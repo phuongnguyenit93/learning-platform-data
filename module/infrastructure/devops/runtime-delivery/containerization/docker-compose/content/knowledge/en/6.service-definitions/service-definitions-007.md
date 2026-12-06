@@ -1,62 +1,62 @@
-# Quản lý thiết bị, capabilities và tùy chọn đặc quyền khi thật sự cần trong Docker Compose
+# Managing Devices, Capabilities, and Privileged Options Only When Truly Needed in Docker Compose
 
 > **Module:** `DEVOPS_DOCKER_COMPOSE`  
-> **Chương:** Khai báo service  
-> **Bài học:** Quản lý thiết bị, capabilities và tùy chọn đặc quyền khi thật sự cần
+> **Chapter:** Service Definitions  
+> **Lesson:** Managing Devices, Capabilities, and Privileged Options Only When Truly Needed
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt quyền truy cập **thiết bị** trên host với **Linux capabilities**, quyền người dùng và chế độ `privileged`.
-2. Biết lúc nào nên dùng `devices`, `group_add`, `cap_add`, `cap_drop`, `device_cgroup_rules` và `security_opt`.
-3. Chọn mức quyền nhỏ nhất đủ đáp ứng yêu cầu của một service, thay vì bật `privileged: true` ngay khi xuất hiện lỗi quyền.
-4. Khai báo, kiểm tra và chẩn đoán quyền của container bằng Docker Compose CLI cùng `docker inspect`.
-5. Hiểu các giới hạn khi chạy Linux container trên Docker Desktop, Docker rootless, CI hoặc host có phần cứng chuyên dụng.
-6. Giữ các chức năng khác của stack như network, volume, secret, healthcheck và phụ thuộc service hoạt động mà không mở rộng đặc quyền không cần thiết.
+1. Distinguish host **device** access from **Linux capabilities**, user permissions, and `privileged` mode.
+2. Know when to use `devices`, `group_add`, `cap_add`, `cap_drop`, `device_cgroup_rules`, and `security_opt`.
+3. Grant the smallest permission set required by a service instead of reaching for `privileged: true` at the first permission error.
+4. Declare, inspect, and troubleshoot container permissions using the Docker Compose CLI and `docker inspect`.
+5. Understand limitations when running Linux containers on Docker Desktop, rootless Docker, CI, or hosts with specialized hardware.
+6. Keep the rest of the stack—networks, volumes, secrets, healthchecks, and service dependencies—working without expanding unnecessary privileges.
 
-## 1. Vì sao một số container cần quyền đặc biệt?
+## 1. Why Do Some Containers Need Special Privileges?
 
-Trong mô hình Docker Compose, mỗi **service** xác định cách tạo và vận hành một hoặc nhiều container. Hầu hết service ứng dụng, ví dụ API HTTP, worker hàng đợi hay PostgreSQL, có thể chạy với quyền mặc định của Docker và không cần truy cập trực tiếp thiết bị của máy chủ.
+In the Docker Compose model, each **service** defines how to create and operate one or more containers. Most application services—such as HTTP APIs, queue workers, or PostgreSQL—can run with Docker's default permissions without direct access to host hardware devices.
 
-Tuy nhiên, có một số trường hợp đặc thù:
+However, special cases exist:
 
-- Worker đọc dữ liệu từ **USB serial** hoặc thiết bị đo gắn vào máy Linux.
-- Service xử lý hình ảnh cần quyền truy cập **GPU** qua cơ chế runtime và driver tương thích.
-- Công cụ giám sát mạng cần thao tác trong **network namespace** của container.
-- Trình gỡ lỗi cần theo dõi tiến trình bằng `ptrace`, khi chính sách hệ điều hành và cơ chế sandbox cho phép.
-- Công cụ xây dựng hoặc kiểm thử cấp hệ thống cần thao tác vốn vượt quá quyền mặc định của container.
+- A worker reading data from a **USB serial** device or measurement instrument attached to a Linux machine.
+- An image-processing service needing **GPU** access through a compatible runtime and driver.
+- A network monitoring tool needing to manipulate settings inside a container's **network namespace**.
+- A debugger needing to trace processes via `ptrace`, where permitted by OS policy and sandboxing.
+- A system-level build or testing tool requiring operations beyond default container privileges.
 
-Container Linux cùng chia sẻ kernel với host, nhưng Docker tạo **namespaces**, áp dụng **cgroups**, danh sách **Linux capabilities**, chính sách **seccomp**, cơ chế **LSM** như AppArmor/SELinux (nếu có), và kiểm tra quyền người dùng/file. Chỉ cấp đường dẫn thiết bị cho container **chưa chắc** tiến trình bên trong đã sử dụng được thiết bị; chỉ cấp capability cũng **chưa chắc** vượt qua tất cả các lớp kiểm soát khác.
+Linux containers share a kernel with the host, while Docker creates **namespaces** and enforces **cgroups**, a **Linux capabilities** list, **seccomp** policies, **LSM** profiles such as AppArmor/SELinux (when active), and user/file permissions. Granting a device path alone **does not guarantee** processes inside can use it; granting a capability alone **does not guarantee** bypassing all other security layers.
 
-Đó là lý do cần phân tích **hành động thực tế mà ứng dụng phải làm** trước khi chỉnh quyền.
+That is why you must analyze **the actual operation the application must perform** before adjusting permissions.
 
-### Quy tắc thiết kế
+### Design Rule
 
-> Chỉ cấp **thiết bị, capability hoặc quyền truy cập cần thiết** cho một service cụ thể. Nếu cần thay đổi cơ chế bảo vệ rộng hơn, phải xác định lý do kỹ thuật và phạm vi môi trường áp dụng.
+> Grant **only the specific devices, capabilities, or access permissions required** by a single service. If broader protections must be relaxed, identify the technical justification and the exact environment scope where it applies.
 
-Một cấu hình Compose hợp lý có thể cho service truy cập đúng một thiết bị serial, trong khi API và database của cùng stack vẫn chạy với quyền hạn chế. Không cần và không nên nâng quyền cho toàn bộ stack chỉ vì một service phụ trợ có nhu cầu riêng.
+A sensible Compose config might give one collector service access to a single serial device while the stack's API and database continue running with restricted privileges. You neither need nor want to elevate privileges for the entire stack just because one helper service has special requirements.
 
-## 2. Sáu lớp thường quyết định thao tác có được phép hay không
+## 2. Six Layers That Typically Decide Whether an Operation Is Allowed
 
-| Lớp | Câu hỏi cần trả lời | Compose/Docker liên quan |
+| Layer | Question to answer | Related Compose/Docker setting |
 | --- | --- | --- |
-| Thiết bị có nhìn thấy không? | Node `/dev/...` có được đưa vào container không? | `devices` hoặc cơ chế phân bổ GPU/CDI phù hợp |
-| Device cgroup có cho phép không? | Loại và số major/minor của thiết bị có được phép đọc/ghi/tạo không? | `devices`, `device_cgroup_rules` |
-| Quyền UNIX có đủ không? | UID/GID tiến trình có quyền với node thiết bị hoặc file không? | `user`, `group_add` và quyền host |
-| Capability có đủ không? | Kernel operation có yêu cầu capability riêng? | `cap_add`, `cap_drop` |
-| Bộ lọc hệ thống có chặn không? | Syscall, profile LSM hoặc user namespace có ngăn thao tác không? | `security_opt`, cấu hình Engine/host |
-| Môi trường chạy hỗ trợ không? | Phần cứng, driver, runtime và context có đúng? | Docker Engine, Docker Desktop, rootless, GPU toolkit |
+| Is the device visible? | Is the `/dev/...` node exposed inside the container? | `devices` or suitable GPU/CDI allocation mechanism |
+| Does the device cgroup allow it? | Are the device's type and major/minor numbers permitted for read/write/create? | `devices`, `device_cgroup_rules` |
+| Are UNIX permissions sufficient? | Does the process UID/GID have access to the device node or file? | `user`, `group_add`, and host permissions |
+| Are capabilities sufficient? | Does the kernel operation require a specific capability? | `cap_add`, `cap_drop` |
+| Do system filters block it? | Do syscalls, LSM profiles, or user namespaces block the operation? | `security_opt`, Engine/host configuration |
+| Does the runtime environment support it? | Are the hardware, driver, runtime, and context valid? | Docker Engine, Docker Desktop, rootless, GPU toolkit |
 
-**Ví dụ:** service đọc `/dev/ttyUSB0`. Nếu container không thấy node này, cần kiểm tra `devices`. Nếu thấy node nhưng nhận `Permission denied`, nguyên nhân có thể là quyền sở hữu GID thiết bị; cần xem `group_add` và quyền host trước khi nghĩ tới `privileged`. Nếu `Operation not permitted` xảy ra với thao tác mạng, có thể liên quan capability, seccomp, namespace hoặc giới hạn runtime.
+**Example:** a service reads `/dev/ttyUSB0`. If the container cannot see the node, check `devices`. If the node exists yet returns `Permission denied`, the cause may be device GID ownership; inspect `group_add` and host permissions before even thinking about `privileged`. If `Operation not permitted` occurs on a network action, it may involve capabilities, seccomp, namespaces, or runtime limits.
 
-Thông báo lỗi giống nhau không nhất thiết dẫn tới cùng một cách sửa.
+Identical error messages do not always point to the same fix.
 
-## 3. `devices`: cấp một thiết bị host cho service
+## 3. `devices`: Exposing a Host Device to a Service
 
-### 3.1. Cú pháp cơ bản
+### 3.1. Basic Syntax
 
-Trên Docker Engine Linux có thiết bị serial `/dev/ttyUSB0`:
+On a Linux Docker Engine with serial device `/dev/ttyUSB0`:
 
 ~~~yaml
 services:
@@ -67,64 +67,64 @@ services:
       - "/dev/ttyUSB0:/dev/ttyUSB0:rw"
 ~~~
 
-Dòng `devices` theo dạng:
+A `devices` entry follows the format:
 
 ~~~text
 HOST_DEVICE_PATH:CONTAINER_DEVICE_PATH:CGROUP_PERMISSIONS
 ~~~
 
-Trong đó:
+Where:
 
-- `HOST_DEVICE_PATH`: đường dẫn node thiết bị thực sự có trên máy **chạy Docker Engine**.
-- `CONTAINER_DEVICE_PATH`: đường dẫn thiết bị mà tiến trình bên trong container thấy.
-- `CGROUP_PERMISSIONS`: tổ hợp các chữ cái `r` (read), `w` (write), `m` (mknod). Trường này có thể được bỏ qua để dùng quyền mặc định theo cách Docker xử lý thiết bị.
+- `HOST_DEVICE_PATH`: path to the device node that actually exists on the machine **running Docker Engine**.
+- `CONTAINER_DEVICE_PATH`: path where processes inside the container see the device.
+- `CGROUP_PERMISSIONS`: combination of `r` (read), `w` (write), `m` (mknod). This field can be omitted to use Docker's default device handling.
 
-`rw` cho phép yêu cầu đọc/ghi qua device cgroup trong cấu hình này. Nó **không tự thay đổi** quyền file `crw-rw----` trên node thiết bị, quyền UID/GID, driver hoặc chính sách seccomp.
+`rw` requests read/write access at the device cgroup layer in this config. It **does not automatically alter** `crw-rw----` file permissions on the device node, UID/GID permissions, drivers, or seccomp policies.
 
-### 3.2. Chọn thiết bị cụ thể, không mở toàn bộ `/dev`
+### 3.2. Pick the Exact Device—Do Not Expose All of `/dev`
 
-Nếu service chỉ cần một thiết bị, hãy cấp **đúng node đó**. Việc bind mount cả thư mục `/dev` hoặc mở tất cả thiết bị tạo ra quyền truy cập rộng hơn nhiều. Những đường dẫn như `/dev/ttyUSB0` có thể thay đổi sau khi cắm lại thiết bị; nếu hệ thống có udev symlink ổn định như `/dev/serial/by-id/...`, hãy kiểm tra đường dẫn đó và quy tắc Docker/host giải quyết symlink trước khi dùng.
+If a service needs one device, pass **that exact node**. Bind-mounting all of `/dev` or exposing all devices grants far broader access than necessary. Paths like `/dev/ttyUSB0` can also shift after replugging; if the host provides stable udev symlinks like `/dev/serial/by-id/...`, check that path and how Docker/the host resolves symlinks before using it.
 
-Trong một ví dụ hoàn chỉnh, không cần thêm `privileged: true` chỉ để làm cho `devices` có hiệu lực.
+In a complete configuration, there is no need to add `privileged: true` just to make `devices` work.
 
-### 3.3. Không phải mọi host đều có cùng thiết bị
+### 3.3. Not Every Host Has the Same Devices
 
-**Docker trên Linux:** `/dev/ttyUSB0` phải tồn tại trên host của Docker Engine; thiết bị gắn trực tiếp với máy có thể được cấp qua `devices` nếu driver, quyền và cơ chế container cho phép.
+**Docker on Linux:** `/dev/ttyUSB0` must exist on the Docker Engine host; hardware attached directly to the machine can be passed via `devices` when drivers, permissions, and container settings allow.
 
-**Docker Desktop trên Windows/macOS:** Linux container chạy qua lớp ảo hóa. Một thiết bị USB của hệ điều hành máy tính **không mặc nhiên** xuất hiện tại `/dev/ttyUSB0` của Linux VM. Cần cơ chế chuyển tiếp hoặc tích hợp phần cứng phù hợp với môi trường; không thể sửa một đường dẫn YAML để biến thiết bị không có trong Engine thành thiết bị có thật.
+**Docker Desktop on Windows/macOS:** Linux containers run inside a virtualization layer. A USB device plugged into your desktop OS **does not automatically** appear at `/dev/ttyUSB0` inside the Linux VM. Appropriate passthrough or hardware integration for that environment is required; editing a YAML path cannot conjure a device that does not exist in the Engine.
 
-**Docker context từ xa:** đường dẫn nguồn được hiểu theo nơi Engine hoạt động, không nhất thiết theo laptop chạy lệnh `docker compose`.
+**Remote Docker context:** source paths refer to where the Engine runs, not necessarily the laptop invoking `docker compose`.
 
-**CI dùng runner chia sẻ:** thiết bị có thể không tồn tại, hoặc runner không cho phép pass-through. Đối với kiểm thử logic nghiệp vụ, cân nhắc mock/emulator thiết bị khi không cần kiểm thử phần cứng thật.
+**CI on shared runners:** physical devices may not exist, or the runner may forbid passthrough. For testing business logic, consider a device mock/emulator when real hardware tests are unnecessary.
 
-## 4. `user` và `group_add`: xử lý quyền node thiết bị
+## 4. `user` and `group_add`: Handling Device Node Permissions
 
-Trên nhiều hệ thống Linux, thiết bị serial có quyền tương tự:
+On many Linux systems, a serial device has permissions like:
 
 ~~~text
 crw-rw---- root dialout ... /dev/ttyUSB0
 ~~~
 
-Nghĩa là tiến trình thuộc nhóm quản lý thiết bị có thể đọc/ghi, còn tiến trình UID/GID không phù hợp có thể bị từ chối.
+This means processes belonging to the device's managing group can read/write it, whereas processes with unmatched UID/GID are denied.
 
-### 4.1. Xác định GID trên host Linux
+### 4.1. Find the GID on the Linux Host
 
 ~~~bash
 ls -l /dev/ttyUSB0
 stat -c '%g' /dev/ttyUSB0
 ~~~
 
-`ls -l` cho biết chủ sở hữu, nhóm và mode; `stat -c '%g'` in GID dạng số trên Linux dùng GNU coreutils. Hãy lấy **GID thật** từ host, không giả định mọi bản phân phối đều dùng cùng số GID cho nhóm `dialout`.
+`ls -l` shows owner, group, and mode; `stat -c '%g'` prints the numeric GID on Linux systems with GNU coreutils. Read the **actual GID** from the host rather than assuming every distribution uses the same numeric GID for `dialout`.
 
-### 4.2. Ví dụ thêm nhóm phụ cho tiến trình
+### 4.2. Example Adding a Supplementary Group to the Process
 
-Khi đã biết GID phù hợp, bạn có thể đưa nó vào `.env`:
+Once you know the right GID, place it in `.env`:
 
 ~~~dotenv
 SERIAL_GID=20
 ~~~
 
-**`20` chỉ là số minh họa**; thay bằng GID vừa đo được trên host của bạn. Trong `compose.yaml`:
+**`20` is only an example number**; replace it with the GID measured on your host. In `compose.yaml`:
 
 ~~~yaml
 services:
@@ -138,29 +138,29 @@ services:
     command: ["sh", "-c", "id; ls -l /dev/ttyUSB0; sleep 3600"]
 ~~~
 
-Diễn giải:
+Explanation:
 
-- `user: "10001:10001"` chạy tiến trình bằng UID/GID cụ thể, không mặc định chạy root.
-- `group_add` thêm supplementary group với GID của thiết bị. Docker truyền thông tin nhóm cho tiến trình; không nhất thiết phải tạo tên nhóm tương ứng trong image nếu dùng numeric GID.
-- `${SERIAL_GID:?...}` yêu cầu đặt biến nội suy trước khi chạy; nếu không có, Compose báo lỗi cấu hình.
-- `devices` vẫn cần thiết để node thiết bị xuất hiện và được device cgroup cho phép.
+- `user: "10001:10001"` runs the process with an explicit UID/GID instead of defaulting to root.
+- `group_add` adds a supplementary group matching the device's GID. Docker passes that group membership to the process; you do not necessarily have to create a matching group name inside the image when passing a numeric GID.
+- `${SERIAL_GID:?...}` requires the interpolation variable to be set beforehand; if missing, Compose raises a configuration error.
+- `devices` is still needed so the device node appears and is allowed by the device cgroup.
 
-Không tự động mở quyền thiết bị thành `chmod 666` trên host để sửa nhanh. Việc thay đổi mode/owner của thiết bị trên host ảnh hưởng cả những tiến trình khác, và có thể bị udev ghi đè.
+Do not blindly open device permissions to `chmod 666` on the host as a quick fix. Changing host device mode/ownership affects all other host processes and can be overwritten by udev.
 
-### 4.3. Hai loại “quyền” khác nhau
+### 4.3. Two Distinct Kinds of "Permissions"
 
-| Thành phần | Kiểm soát | Nếu thiếu |
+| Component | What it controls | If missing |
 | --- | --- | --- |
-| `devices` / device cgroup | Container có thể thấy và thao tác với loại thiết bị được cấp | Không thấy node, hoặc thao tác bị chặn ở tầng device |
-| `user` / `group_add` / mode trên host | Tiến trình có đủ quyền UNIX với node thiết bị hay không | Thường thấy node nhưng đọc/ghi bị `Permission denied` |
+| `devices` / device cgroup | Whether the container sees and is allowed by cgroup to access that device | Node is missing, or access is blocked at the device layer |
+| `user` / `group_add` / host mode | Whether the process has sufficient UNIX permissions on the node | Node is usually visible, yet reading/writing gets `Permission denied` |
 
-Giải quyết quyền ở một lớp không tự động giải quyết lớp còn lại.
+Fixing permissions at one layer does not automatically fix the other layer.
 
-## 5. `device_cgroup_rules`: trường hợp cần quy tắc thiết bị động
+## 5. `device_cgroup_rules`: When Dynamic Device Rules Are Needed
 
-`devices` phù hợp khi biết **chính xác một node thiết bị**. Trong một số bài toán cấp hệ thống, thiết bị có thể được tạo động, hoặc một service cần quyền với nhiều node thuộc cùng lớp thiết bị. Compose hỗ trợ `device_cgroup_rules` để đặt quy tắc device cgroup.
+`devices` fits when you know **one exact device node**. In some system-level workloads, devices are created dynamically or a service needs access across multiple nodes of the same device class. Compose supports `device_cgroup_rules` to specify device cgroup rules.
 
-Ví dụ minh họa cho loại thiết bị ký tự có major `188` (thường gặp với USB serial trên Linux):
+Illustrative example for character devices with major number `188` (common for USB serial on Linux):
 
 ~~~yaml
 services:
@@ -171,27 +171,27 @@ services:
       - "c 188:* rw"
 ~~~
 
-Giải thích biểu thức:
+Breaking down the expression:
 
 ~~~text
 c 188:* rw
 │  │   │
-│  │   └─ Quyền read và write
-│  └───── Major 188, mọi minor (*)
+│  │   └─ Read and write permissions
+│  └───── Major 188, any minor (*)
 └──────── Character device (c)
 ~~~
 
-Các quy tắc cgroup quy định **loại/major/minor và quyền**, nhưng **không tự đưa node /dev/... vào container**. Ứng dụng còn cần cách tiếp cận node thiết bị, ví dụ mount một đường dẫn phù hợp, và quyền UNIX tương ứng.
+Cgroup rules govern **type/major/minor and access rights**, but **do not automatically place `/dev/...` nodes inside the container**. The application still needs a way to reach the device node—such as mounting an appropriate path—and matching UNIX permissions.
 
-Vì `188:*` áp dụng cho nhiều minor, phạm vi quyền **rộng hơn** một `devices` chỉ cấp node cụ thể. Chỉ dùng khi bài toán thật sự cần nhiều thiết bị động và đã kiểm soát cách mount, quyền và sự thay đổi device ở host. Major/minor thực tế cần được xác minh bằng công cụ hệ điều hành như `ls -l` và `stat`; không áp dụng ví dụ một cách máy móc cho thiết bị khác.
+Because `188:*` covers all minor numbers, its scope is **broader** than `devices` targeting a single node. Use it only when your workload genuinely needs dynamic multiple devices and you control mounting, permissions, and host device changes. Actual major/minor numbers must be checked using OS tools like `ls -l` and `stat`; never copy examples blindly for other hardware.
 
-Trên Docker rootless, các cấu hình cgroups hoặc runtime đặc thù, khả năng áp dụng device rules có thể hạn chế. Lỗi từ Engine cần được chẩn đoán theo môi trường, không nên tự chuyển sang `privileged` như giải pháp mặc định.
+On rootless Docker or specialized cgroup/runtime setups, device rule support may be restricted. Engine errors must be diagnosed per environment rather than defaulting to `privileged`.
 
-## 6. Linux capabilities: quyền kernel chia nhỏ thay vì một quyền root toàn năng
+## 6. Linux Capabilities: Fine-Grained Kernel Privileges Instead of All-Powerful Root
 
-### 6.1. Capability là gì?
+### 6.1. What Is a Capability?
 
-Kernel Linux chia nhiều đặc quyền truyền thống của root thành các **capabilities**. Docker mặc định cấp cho container một tập capability giới hạn. Compose cho phép **thêm** hoặc **bỏ** capability ở cấp service:
+The Linux kernel splits traditional root privileges into distinct **capabilities**. Docker grants containers a restricted default set of capabilities. Compose lets you **add** or **drop** capabilities per service:
 
 ~~~yaml
 services:
@@ -204,24 +204,24 @@ services:
       - NET_RAW
 ~~~
 
-Ví dụ này bổ sung `CAP_NET_ADMIN` và bỏ `CAP_NET_RAW` khỏi tập quyền theo cơ chế Docker. Đây chỉ là minh họa cú pháp; một công cụ thực tế cần được kiểm tra xem thao tác nào yêu cầu quyền nào. Không nên thêm `NET_ADMIN` khi chương trình chỉ cần kết nối TCP thông thường.
+This example adds `CAP_NET_ADMIN` and drops `CAP_NET_RAW` from Docker's container capability set. This is only syntax illustration; for a real tool, verify exactly which operation needs which privilege. Do not add `NET_ADMIN` when a program only makes normal TCP connections.
 
-Một số capability hay gặp:
+Commonly encountered capabilities:
 
-| Capability | Ví dụ thao tác thường liên quan | Lưu ý phạm vi |
+| Capability | Typical related operations | Scope notes |
 | --- | --- | --- |
-| `NET_ADMIN` | Thay đổi cấu hình mạng, route, interface, một số thao tác firewall | Thường tác động trong network namespace mà container sử dụng; rủi ro lớn nếu chia sẻ network host |
-| `NET_RAW` | Tạo raw sockets và một số thao tác packet-level | Không cần cho phần lớn HTTP API hoặc database |
-| `NET_BIND_SERVICE` | Bind cổng TCP/UDP đặc quyền trên hệ thống có áp dụng ngưỡng cổng đặc quyền | Mức ngưỡng có thể thay đổi theo sysctl; không nên giả định mọi container bắt buộc cần quyền này cho cổng 80 |
-| `SYS_PTRACE` | Truy vết hoặc gỡ lỗi tiến trình bằng ptrace | Còn chịu ràng buộc seccomp, PID namespace và chính sách kernel khác |
-| `MKNOD` | Tạo special file bằng mknod | Tạo node không tự cấp quyền truy cập thiết bị trên host |
-| `SYS_ADMIN` | Rất nhiều thao tác quản trị kernel, mount và namespace | Phạm vi rất rộng; cần xem xét đặc biệt trước khi cấp |
+| `NET_ADMIN` | Modify network config, routes, interfaces, some firewall actions | Usually scoped to the container's network namespace; high risk if sharing host network |
+| `NET_RAW` | Create raw sockets and certain packet-level operations | Unnecessary for most HTTP APIs or databases |
+| `NET_BIND_SERVICE` | Bind privileged TCP/UDP ports on systems enforcing a privileged port threshold | Threshold varies by sysctl; do not assume every container requires this for port 80 |
+| `SYS_PTRACE` | Trace or debug processes with ptrace | Still constrained by seccomp, PID namespaces, and kernel policies |
+| `MKNOD` | Create special files via mknod | Creating a node does not grant access to host hardware |
+| `SYS_ADMIN` | Broad set of kernel admin, mount, and namespace operations | Very wide scope; scrutinize carefully before granting |
 
-Tên trong `cap_add`/`cap_drop` thường được ghi như `NET_ADMIN`, `SYS_PTRACE`, `ALL`; Docker áp dụng vào các capability set thích hợp của container. Việc nhìn thấy tên capability được khai báo **không tự chứng minh** một syscall cụ thể sẽ thành công, vì còn lớp sandbox và cấu hình hệ thống.
+Names in `cap_add`/`cap_drop` are typically written like `NET_ADMIN`, `SYS_PTRACE`, `ALL`; Docker applies them to the container's capability sets. Seeing a capability declared **does not prove** a given syscall will succeed, since sandboxing and system settings still apply.
 
-### 6.2. Bỏ quyền thay vì thêm quyền
+### 6.2. Dropping Privileges Instead of Adding Them
 
-Với một ứng dụng không cần capability nào:
+For an application needing no capabilities:
 
 ~~~yaml
 services:
@@ -232,9 +232,9 @@ services:
       - ALL
 ~~~
 
-`cap_drop: [ALL]` là biện pháp giảm tập capability mà Docker sẽ cấp. Nhiều service xử lý dữ liệu và giao tiếp qua socket thông thường vẫn có thể hoạt động; nhưng không nên áp dụng mù quáng nếu ứng dụng cần quyền thực sự như chuyển UID, thay quyền file, bind đặc biệt hoặc thao tác hệ thống.
+`cap_drop: [ALL]` reduces the capability set Docker assigns. Many data-processing services and standard socket apps continue working fine; however, do not apply it blindly if an app genuinely needs capabilities such as switching UIDs, changing file ownership, special binds, or system calls.
 
-Có thể thêm lại **một capability cụ thể** sau khi đã xác định nhu cầu:
+You can add back **one specific capability** once the need is verified:
 
 ~~~yaml
 services:
@@ -247,17 +247,17 @@ services:
       - NET_BIND_SERVICE
 ~~~
 
-Ví dụ này cho thấy cách mô tả tập quyền đích theo nguyên tắc tối thiểu. Khả năng tác vụ thực tế sử dụng capability còn phụ thuộc UID, capability set của tiến trình, kernel và runtime; cần kiểm thử trên môi trường đích.
+This illustrates declaring a minimal target privilege set. Whether a task can actually exercise a capability also depends on UID, process capability sets, kernel, and runtime; verify on the target environment.
 
-### 6.3. `cap_add: ALL` khác `privileged: true`
+### 6.3. `cap_add: ALL` Differs from `privileged: true`
 
-`cap_add: [ALL]` yêu cầu cấp thêm tất cả Linux capabilities mà runtime hỗ trợ. Nó đã là thay đổi quyền rất lớn, **nhưng không giống hệt** `privileged: true`: container còn có device cgroups, profiles và những ranh giới khác. Ngược lại, `privileged` điều chỉnh nhiều lớp bảo vệ cùng lúc. Không dùng một trong hai chỉ vì một câu lệnh báo `Operation not permitted` mà chưa xác định nguyên nhân.
+`cap_add: [ALL]` requests granting all Linux capabilities supported by the runtime. That is already a huge privilege expansion, **yet it is not identical to** `privileged: true`: the container still has device cgroups, security profiles, and other boundaries. `privileged`, by contrast, relaxes many protection layers at once. Do not use either one simply because a command returned `Operation not permitted` before finding the root cause.
 
-## 7. `privileged: true` và các tùy chọn làm yếu cô lập
+## 7. `privileged: true` and Options That Weaken Isolation
 
-### 7.1. `privileged` thay đổi những gì?
+### 7.1. What Does `privileged` Change?
 
-Khai báo:
+The declaration:
 
 ~~~yaml
 services:
@@ -267,28 +267,28 @@ services:
     privileged: true
 ~~~
 
-tạo container trong chế độ đặc quyền, cho phép phạm vi truy cập rất rộng đến thiết bị và các thao tác kernel; Docker cũng điều chỉnh một số cơ chế cô lập như capability, device policy và các cấu hình bảo vệ khác. Đây là sự nâng quyền đáng kể **đối với host**, không chỉ với ứng dụng trong container.
+creates the container in privileged mode, granting very broad access to devices and kernel operations; Docker also relaxes isolation controls such as capabilities, device policies, and other protective settings. This is a major privilege escalation **toward the host**, not merely within the container app.
 
-**Ví dụ trên chỉ để nhận diện cú pháp, không phải cấu hình khuyên dùng cho ứng dụng thường ngày.**
+**This snippet is only for syntax recognition, not a recommended configuration for everyday apps.**
 
-Chế độ này có thể xuất hiện trong một số công việc cấp hệ thống, như công cụ cần thao tác sâu với runtime hoặc môi trường kiểm thử đặc thù đã được cô lập. Khi ấy cần hiểu chính xác lý do kỹ thuật, kiểm soát image chạy và giới hạn host/runner dùng riêng. Trên một số môi trường rootless hoặc Docker Desktop, hiệu lực thực tế còn bị giới hạn bởi lớp ảo hóa và quyền của Engine.
+Privileged mode may appear in specialized system-level tasks, such as tools deeply manipulating container runtimes or isolated test harnesses. Even then, verify the exact technical justification, control the image being run, and restrict dedicated hosts/runners. In some rootless or Docker Desktop setups, effective access is still bounded by the virtualization layer and Engine permissions.
 
-### 7.2. Thứ tự lựa chọn thực dụng
+### 7.2. Pragmatic Selection Order
 
-| Nhu cầu thực tế | Nên đánh giá đầu tiên | Có cần `privileged` không? |
+| Actual need | Evaluate first | Is `privileged` needed? |
 | --- | --- | --- |
-| API gọi HTTP, worker xử lý job, database | Mặc định Docker; `user`, `cap_drop` nếu tương thích | Thông thường không |
-| Đọc USB serial cụ thể | `devices` + `group_add` / quyền host | Thông thường không |
-| Thao tác cấu hình mạng bên trong container | Capability `NET_ADMIN` nếu chứng minh được cần | Thông thường không |
-| Công cụ debug cần ptrace | `SYS_PTRACE` + kiểm tra seccomp/PID namespace | Không mặc định |
-| Xử lý GPU | Tích hợp GPU runtime/toolkit và cơ chế gán GPU phù hợp | Không mặc định |
-| Thực thi công cụ cấp hệ thống đặc biệt | Phân tích từng syscall, capability, thiết bị và namespace | Chỉ cân nhắc nếu các lựa chọn hẹp không đáp ứng được và môi trường đã được cô lập |
+| HTTP API, job worker, database | Docker defaults; `user`, `cap_drop` if compatible | Normally no |
+| Reading a specific USB serial device | `devices` + `group_add` / host permissions | Normally no |
+| Configuring networking inside a container | `NET_ADMIN` capability if proven necessary | Normally no |
+| Debug tool requiring ptrace | `SYS_PTRACE` + check seccomp/PID namespace | Not by default |
+| GPU processing | GPU runtime/toolkit integration and proper GPU assignment | Not by default |
+| Specialized system-level utility | Analyze specific syscalls, capabilities, devices, and namespaces | Consider only if narrower options cannot work and the environment is isolated |
 
-Một lỗi thường gặp là chuyển ngay sang `privileged: true` sau khi thấy `Permission denied`. Cách này làm mất thông tin chẩn đoán: quyền thiếu có thể chỉ là GID của thiết bị hoặc một capability duy nhất.
+A frequent mistake is immediately switching to `privileged: true` upon hitting `Permission denied`. That hides diagnostic clues: the missing permission might simply be a device GID or a single capability.
 
 ### 7.3. `security_opt`
 
-Compose có `security_opt` để truyền các tùy chọn bảo mật đến Docker Engine, ví dụ:
+Compose provides `security_opt` to pass security options to Docker Engine, for example:
 
 ~~~yaml
 services:
@@ -299,11 +299,11 @@ services:
       - no-new-privileges:true
 ~~~
 
-`no-new-privileges:true` yêu cầu tiến trình không được nhận **đặc quyền mới** qua các cơ chế nâng quyền khi thực thi chương trình, như setuid/setgid trong phạm vi áp dụng. Nó **không xóa** quyền mà tiến trình đã có trước đó.
+`no-new-privileges:true` prevents the process from gaining **new privileges** via privilege-escalation mechanisms during program execution, such as setuid/setgid binaries where applicable. It **does not strip** privileges the process already held.
 
-Bạn có thể bắt gặp các cấu hình như `seccomp=unconfined` hoặc `apparmor=unconfined` trong ví dụ debug trên mạng. Các cấu hình đó nới lỏng lớp bảo vệ syscall/LSM; không nên coi là bước sửa lỗi thông thường. Chỉ xem xét khi đã xác định profile nào chặn thao tác, có lý do kiểm thử rõ ràng và chính sách môi trường cho phép.
+You may encounter settings like `seccomp=unconfined` or `apparmor=unconfined` in online debugging posts. Those weaken syscall/LSM protections and should never be treated as routine fixes. Consider them only after identifying which profile blocks an operation, with a clear testing reason and environmental policy approval.
 
-### 7.4. Những tùy chọn giảm quyền nên cân nhắc cùng service
+### 7.4. Privilege-Reducing Options to Consider Together on a Service
 
 ~~~yaml
 services:
@@ -320,21 +320,21 @@ services:
     command: ["sleep", "3600"]
 ~~~
 
-- `user` chạy tiến trình bằng UID/GID không phải root.
-- `cap_drop: ALL` giảm capability; phải xác nhận image không cần những quyền bị bỏ.
-- `no-new-privileges` giảm đường nâng quyền khi exec.
-- `read_only: true` làm filesystem gốc của container ở chế độ chỉ đọc.
-- `tmpfs: /tmp` cung cấp chỗ ghi tạm vào bộ nhớ cho tiến trình cần file tạm.
+- `user` runs the process under a non-root UID/GID.
+- `cap_drop: ALL` drops capabilities; confirm the image does not rely on any dropped capability.
+- `no-new-privileges` blocks privilege escalation on `exec`.
+- `read_only: true` mounts the container's root filesystem read-only.
+- `tmpfs: /tmp` provides an in-memory writable area for processes needing temporary files.
 
-Khi ứng dụng cần ghi dữ liệu bền vững, hãy gắn named volume/bind mount vào đúng thư mục ghi cần thiết, quản lý quyền tương ứng và backup. `read_only` không biến volume có thể ghi thành chỉ đọc. Phân biệt **filesystem gốc** và **các mount bổ sung**.
+When an app needs persistent writes, attach a named volume or bind mount to the specific writable directory, manage its permissions, and back it up. `read_only` does not make writable volumes read-only. Distinguish the **root filesystem** from **additional mounts**.
 
-## 8. Thực hành an toàn: so sánh capability mặc định và service giảm quyền
+## 8. Safe Lab: Comparing Default Capabilities vs. a Reduced-Privilege Service
 
-Ví dụ này **không cần thiết bị thật** và không yêu cầu `privileged`. Nó giúp quan sát cách Compose áp dụng cấu hình bảo mật tới từng service.
+This lab **needs no physical hardware** and does not use `privileged`. It lets you observe how Compose applies security configurations per service.
 
-### 8.1. Tệp `compose.yaml`
+### 8.1. `compose.yaml` File
 
-Trong thư mục bài thực hành, tạo:
+In a lab directory, create:
 
 ~~~yaml
 name: service-permissions-lab
@@ -363,19 +363,19 @@ services:
       - "id; grep '^Cap' /proc/self/status; sleep 3600"
 ~~~
 
-Hai service dùng cùng image, nhưng:
+Both services use the same image, yet:
 
-| Thuộc tính | `baseline` | `reduced` |
+| Property | `baseline` | `reduced` |
 | --- | --- | --- |
-| Người dùng | Mặc định của image (`root` trong Alpine ví dụ này) | UID/GID 10001 |
-| Linux capabilities | Tập mặc định do Docker cấp | Bỏ toàn bộ bằng `cap_drop: ALL` |
-| No-new-privileges | Không khai báo riêng | Có |
-| Root filesystem | Theo mặc định container | Chỉ đọc |
-| `/tmp` | Theo filesystem container | Mount tmpfs để ghi tạm |
+| User | Image default (`root` in this Alpine example) | UID/GID 10001 |
+| Linux capabilities | Docker's default set | All dropped via `cap_drop: ALL` |
+| No-new-privileges | Not explicitly set | Enabled |
+| Root filesystem | Default container behavior | Read-only |
+| `/tmp` | Part of container filesystem | Mounted `tmpfs` for temporary writes |
 
-Không dùng `ports` vì bài này không chạy server HTTP; không cần `volumes` vì không lưu dữ liệu bền vững. Mỗi service là một container độc lập và có quyền được áp dụng riêng.
+No `ports` are used because there is no HTTP server; no `volumes` are needed because no persistent data is stored. Each service runs as an independent container with its own privileges applied.
 
-### 8.2. Khởi động và quan sát
+### 8.2. Start and Observe
 
 ~~~bash
 docker compose config --quiet
@@ -387,28 +387,28 @@ docker compose exec baseline grep Cap /proc/self/status
 docker compose exec reduced grep Cap /proc/self/status
 ~~~
 
-`id` cho biết UID/GID/group hiện tại. Trong `/proc/self/status`, các dòng `CapInh`, `CapPrm`, `CapEff`, `CapBnd` và `CapAmb` mô tả capability sets dạng bitmask hệ thập lục phân.
+`id` shows the current UID/GID/groups. In `/proc/self/status`, `CapInh`, `CapPrm`, `CapEff`, `CapBnd`, and `CapAmb` show capability sets as hexadecimal bitmasks.
 
-Kết quả `CapEff` của tiến trình mặc định có thể khác `reduced`. Giá trị chính xác phụ thuộc Docker Engine, runtime, bản kernel và tiến trình bạn đang kiểm tra. Không ghi cứng một bitmask làm kết quả phải có ở mọi máy.
+`CapEff` for the default process can differ from `reduced`. Exact values depend on Docker Engine, runtime, kernel version, and the process inspected. Do not hardcode a single bitmask as universally expected on every machine.
 
-Thử ghi file:
+Test writing files:
 
 ~~~bash
 docker compose exec reduced touch /tmp/probe.txt
 docker compose exec reduced touch /etc/probe.txt
 ~~~
 
-Lệnh đầu dự kiến thành công vì `/tmp` là tmpfs ghi được. Lệnh thứ hai dự kiến thất bại vì root filesystem chỉ đọc và người dùng không có quyền sửa `/etc`. Đây là phép thử về **filesystem và quyền người dùng**, không phải bằng chứng trực tiếp về capability cụ thể.
+The first command is expected to succeed because `/tmp` is a writable `tmpfs`. The second is expected to fail because the root filesystem is read-only and the user lacks permission to modify `/etc`. This tests **filesystem and user permissions**, not a specific capability directly.
 
-### 8.3. Đối chiếu cấu hình hiệu lực qua inspect
+### 8.3. Cross-Check Effective Configuration with `inspect`
 
-Lấy container ID:
+Fetch the container ID:
 
 ~~~bash
 docker compose ps -q reduced
 ~~~
 
-Thay `CONTAINER_ID` bằng ID vừa nhận rồi chạy:
+Replace `CONTAINER_ID` with the returned ID and run:
 
 ~~~bash
 docker container inspect CONTAINER_ID --format '{{json .HostConfig.CapDrop}}'
@@ -418,35 +418,35 @@ docker container inspect CONTAINER_ID --format '{{.HostConfig.ReadonlyRootfs}}'
 docker container inspect CONTAINER_ID --format '{{json .HostConfig.SecurityOpt}}'
 ~~~
 
-Bạn sẽ thấy thông tin Compose đã chuyển đến Docker Engine, trong đó `Privileged` của `reduced` phải là `false`. Nếu cấu hình đã đúng nhưng thao tác trong container vẫn lỗi, tiếp tục kiểm tra UID/GID và các giới hạn runtime khác.
+You will see the settings Compose passed to Docker Engine, with `Privileged` for `reduced` equal to `false`. If the configuration is right yet an operation inside the container still fails, keep checking UID/GID and other runtime constraints.
 
-Dọn môi trường:
+Clean up the environment:
 
 ~~~bash
 docker compose down
 ~~~
 
-Ví dụ không tạo named volume nên không có dữ liệu database phải giữ. Trong dự án có volume, `down` thông thường vẫn giữ named volume; chỉ dùng `down -v` khi có chủ đích xóa dữ liệu.
+This example creates no named volumes, so there is no database data to preserve. In projects with volumes, plain `down` keeps named volumes; only pass `down -v` when intentionally deleting data.
 
-### 8.4. Vì sao không thêm capability ngay trong ví dụ?
+### 8.4. Why Not Add Capabilities in This Example?
 
-Mục tiêu của bài này là **quan sát và phân biệt quyền**. Nếu thêm `NET_ADMIN` hoặc `SYS_ADMIN` khi service chỉ chạy `sleep`, ta không chứng minh được nhu cầu thực sự. Trong dự án, bước thêm capability phải bắt đầu từ một thao tác xác định đang thất bại, có thể tái hiện được và có bằng chứng nó thật sự cần capability nào.
+The goal here is **observing and distinguishing privilege layers**. Adding `NET_ADMIN` or `SYS_ADMIN` to a service merely running `sleep` does not demonstrate an actual need. In real projects, adding a capability should start from a specific failing operation that is reproducible and clearly requires that capability.
 
-## 9. Tình huống thực tế: service thu thập dữ liệu cảm biến qua serial
+## 9. Real-World Scenario: Sensor Data Collection Over Serial
 
-Giả sử một stack tích hợp có các service:
+Suppose an integration stack includes:
 
-- `api` nhận truy vấn và ghi dữ liệu vào PostgreSQL.
-- `db` lưu dữ liệu bằng named volume.
-- `collector` đọc cảm biến thông qua `/dev/ttyUSB0` và gửi dữ liệu đến API qua mạng nội bộ.
+- `api` receiving requests and writing to PostgreSQL.
+- `db` storing data in a named volume.
+- `collector` reading a sensor via `/dev/ttyUSB0` and posting data to the API over the internal network.
 
-Chỉ `collector` cần thiết bị host. Điều đó **không kéo theo** `api` hoặc `db` phải nhận cùng quyền. Mô hình cô lập:
+Only `collector` needs the host device. That **does not mean** `api` or `db` should receive the same privileges. Isolation model:
 
 ~~~mermaid
 flowchart LR
-    D["Thiết bị host /dev/ttyUSB0"] -->|"devices: rw"| C["collector"]
-    C -->|"HTTP qua backend"| A["api"]
-    A -->|"Kết nối DB qua tên service"| P["db"]
+    D["Host device /dev/ttyUSB0"] -->|"devices: rw"| C["collector"]
+    C -->|"HTTP over backend"| A["api"]
+    A -->|"DB connection via service name"| P["db"]
     P --> V[("Named volume data")]
     subgraph B["Compose network backend"]
       C
@@ -455,7 +455,7 @@ flowchart LR
     end
 ~~~
 
-Phần khai báo liên quan đến quyền của `collector`:
+Privilege-related configuration for `collector`:
 
 ~~~yaml
 services:
@@ -475,31 +475,31 @@ networks:
   backend: {}
 ~~~
 
-**Đây là trích đoạn thiết kế, không phải stack chạy độc lập:** image `example/serial-collector:1.0.0` chỉ minh họa, còn service `api` phải được khai báo và triển khai riêng. Khi dùng trong ứng dụng thật, thay image bằng image collector có driver/thư viện phù hợp.
+**This is a design excerpt, not a standalone runnable stack:** `example/serial-collector:1.0.0` is illustrative, and the `api` service must be declared and deployed separately. In real applications, use a collector image with the appropriate drivers/libraries.
 
-Điều đáng chú ý là **không có `privileged` và không có `cap_add`** trong cấu hình collector. Trong nhiều trường hợp chỉ đọc/ghi thiết bị serial đã được pass-through và cấp đúng quyền group là đủ.
+Notice there is **no `privileged` and no `cap_add`** on `collector`. In many cases, passing through the serial device and granting the right group membership is all that is required.
 
-Nếu ứng dụng yêu cầu token để gọi API, cung cấp qua secret hay cơ chế quản lý bí mật thích hợp. Việc có token **không thay** cho quyền đọc device node, và quyền thiết bị cũng **không thay** cho xác thực ứng dụng.
+If the app needs a token to call the API, supply it via secrets or an appropriate secret-management mechanism. Having a token **does not substitute** for device node permissions, and device permissions **do not substitute** for application authentication.
 
-### 9.1. Trạng thái sẵn sàng của thiết bị
+### 9.1. Device Availability
 
-`depends_on` kết hợp `healthcheck` có thể giúp bảo đảm API hoặc database sẵn sàng ở thời điểm khởi động, nhưng **không bảo đảm** thiết bị vật lý luôn cắm và đang phát dữ liệu.
+`depends_on` combined with `healthcheck` can help ensure the API or database is ready at startup, but it **cannot guarantee** physical hardware stays plugged in and streaming data.
 
-Collector nên có logic:
+`collector` should implement logic to:
 
-1. Phát hiện thiết bị được cấu hình có tồn tại.
-2. Mở thiết bị với timeout và xử lý lỗi quyền.
-3. Nhận biết khi thiết bị ngắt kết nối hoặc được cắm lại.
-4. Retry có kiểm soát, log lý do thất bại và xuất trạng thái health phản ánh chức năng đọc dữ liệu.
-5. Tránh gây mất dữ liệu hoặc gửi trùng khi kết nối lại.
+1. Detect whether the configured device exists.
+2. Open the device with timeouts and handle permission errors.
+3. Detect when the device disconnects or is replugged.
+4. Retry in a controlled manner, log failure reasons, and expose health status reflecting data-reading readiness.
+5. Avoid data loss or duplicate sends upon reconnection.
 
-Một container được đánh dấu `unhealthy` **không mặc nhiên bị Docker khởi động lại** chỉ vì healthcheck thất bại. Cần thiết kế restart policy, cơ chế phục hồi trong ứng dụng và giám sát thích hợp.
+A container marked `unhealthy` **is not automatically restarted by Docker** solely because its healthcheck failed. Design suitable restart policies, in-app recovery, and monitoring.
 
-## 10. GPU và Container Device Interface (CDI): trường hợp thiết bị chuyên biệt
+## 10. GPUs and Container Device Interface (CDI): Specialized Hardware
 
-Không phải mọi thiết bị đều nên ánh xạ bằng một đường dẫn `/dev/...` đơn lẻ. GPU thường cần **driver kernel trên host**, thư viện người dùng và tích hợp container runtime phù hợp.
+Not every device should be mapped via a single `/dev/...` path. GPUs typically require **host kernel drivers**, user-space libraries, and compatible container runtime integration.
 
-Với Compose plugin hỗ trợ thuộc tính `gpus` và host đã có tích hợp GPU thích hợp, có thể gặp cấu hình minh họa:
+With a Compose plugin supporting `gpus` on a properly configured GPU host, you may see an illustrative config like:
 
 ~~~yaml
 services:
@@ -508,62 +508,62 @@ services:
     gpus: all
 ~~~
 
-Cấu hình trên chỉ thể hiện yêu cầu GPU. Image `your-gpu-ready-image:tested-tag` là chỗ giữ vị trí cần thay bằng image đã chuẩn bị; `gpus: all` sẽ không tự cài driver, không biến máy không có GPU thành có GPU. Với yêu cầu chặt chẽ hơn, hệ sinh thái Docker/Compose còn hỗ trợ khai báo reservation thiết bị theo khả năng và runtime, tùy phiên bản triển khai.
+This snippet only expresses a GPU requirement. `your-gpu-ready-image:tested-tag` is a placeholder to replace with a prepared image; `gpus: all` will not install drivers or turn a CPU-only machine into a GPU host. For stricter requirements, Docker/Compose also supports device reservations by capabilities and runtime depending on the deployed version.
 
-**CDI** (Container Device Interface) là cơ chế mô tả thiết bị theo định danh do nhà cung cấp/runtime cung cấp; Compose có thể sử dụng định danh CDI phù hợp trong những trường hợp được hỗ trợ. Cách cấp quyền sẽ phụ thuộc runtime và driver thiết bị. Không tự sao chép tên CDI từ máy khác nếu host chưa cấu hình thiết bị đó.
+**CDI** (Container Device Interface) is a specification for describing devices via vendor/runtime-provided identifiers; Compose can use valid CDI identifiers in supported setups. Access control still depends on the runtime and device driver. Do not copy CDI names from another machine if the host has not configured that device.
 
-### Điều cần kiểm tra trước khi debug Compose
+### What to Check Before Debugging Compose
 
-- Docker Engine và Compose plugin ở phiên bản có hỗ trợ cú pháp dự kiến.
-- Host thật sự có GPU và driver hoạt động.
-- Container runtime/toolkit hỗ trợ GPU đã được cài và cấu hình đúng.
-- Image ứng dụng có thư viện và chương trình tương thích.
-- Runner CI có được phân bổ GPU hay chỉ chạy trên máy dùng CPU.
+- Docker Engine and Compose plugin versions support the expected syntax.
+- The host actually has a GPU and functioning drivers.
+- The GPU container runtime/toolkit is installed and configured properly.
+- The application image contains compatible libraries and binaries.
+- The CI runner actually has a GPU allocated rather than being CPU-only.
 
-Không sửa lỗi GPU bằng `privileged: true` khi lỗi gốc là thiếu driver/toolkit hoặc sai yêu cầu thiết bị.
+Never try to "fix" GPU issues with `privileged: true` when the root cause is a missing driver/toolkit or misconfigured device requirement.
 
-## 11. Những lỗi và hướng xử lý thường gặp
+## 11. Common Errors and Remedies
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra / xử lý |
+| Symptom | Possible cause | How to check / resolve |
 | --- | --- | --- |
-| `error gathering device information` hoặc `no such file` | Đường dẫn thiết bị host không tồn tại | Kiểm tra thiết bị trên host Engine, không chỉ trên máy chạy CLI |
-| Container thấy `/dev/ttyUSB0` nhưng mở bị `Permission denied` | UID/GID hoặc mode trên node không cho phép | Xem `id` trong container, quyền `ls -l` và GID thực của thiết bị; dùng `group_add` phù hợp |
-| `Operation not permitted` khi sửa route/interface | Có thể thiếu `NET_ADMIN` hoặc bị sandbox/namespace giới hạn | Xác nhận thao tác và network namespace, kiểm tra capabilities/Engine; chỉ thêm capability cần thiết |
-| Debugger không attach được | Có thể thiếu `SYS_PTRACE`, seccomp hoặc kernel policy đang chặn | Kiểm tra thông báo và cấu hình PID namespace/host; không tự tắt toàn bộ sandbox |
-| `cap_add` đã có nhưng thao tác vẫn lỗi | Quyền file, seccomp, LSM, cgroup hoặc user namespace vẫn hạn chế | Kiểm tra từng lớp, không kết luận capability là nguyên nhân duy nhất |
-| `devices` không hoạt động trên Docker Desktop | Thiết bị vật lý chưa được chuyển tiếp vào Linux VM | Kiểm tra khả năng passthrough và đường dẫn trên Engine |
-| `device_cgroup_rules` đã cấu hình nhưng vẫn không thấy device | Quy tắc cgroup không tạo node thiết bị | Cần cách đưa node vào container và kiểm tra quyền UNIX |
-| GPU không được nhận diện | Thiếu host driver/toolkit, sai image hoặc runtime | Kiểm tra host/runtime trước khi đổi Compose |
-| Bật `privileged` thì chạy được nhưng vẫn không rõ nguyên nhân | Quyền được mở rất rộng, che khuất thiếu quyền cụ thể | Thu hẹp dần và đo lại; ghi nhận nhu cầu thật và loại bỏ `privileged` nếu có thể |
-| Container không tạo được vì chính sách CI | Shared runner cấm thiết bị/privileged | Dùng runner chuyên dụng hoặc thiết kế test với mock thiết bị |
-| Service báo `unhealthy` khi sensor bị rút | Healthcheck phản ánh thiết bị không sẵn sàng | Kiểm tra log và trạng thái device; thiết kế reconnect/recovery |
-| Đổi quyền trong Compose nhưng container cũ chưa nhận | Chưa tái tạo container theo cấu hình mới | Kiểm tra `docker compose config`, `up -d` và `docker inspect` |
+| `error gathering device information` or `no such file` | Host device path does not exist | Check the device on the Engine host, not just the CLI machine |
+| Container sees `/dev/ttyUSB0` but gets `Permission denied` | Process UID/GID or node mode denies access | Check `id` inside container, `ls -l`, and actual device GID; use appropriate `group_add` |
+| `Operation not permitted` modifying routes/interfaces | Possibly missing `NET_ADMIN` or blocked by sandbox/namespace | Verify the operation and network namespace, check capabilities/Engine; add only required capabilities |
+| Debugger cannot attach | Possibly missing `SYS_PTRACE`, or blocked by seccomp or kernel policy | Inspect error output and PID namespace/host settings; do not blindly disable all sandboxing |
+| `cap_add` set yet operation still fails | File permissions, seccomp, LSM, cgroups, or user namespaces still restrict it | Check each layer; do not assume capabilities are the only factor |
+| `devices` does not work on Docker Desktop | Physical device not forwarded into the Linux VM | Check passthrough support and Engine-side paths |
+| `device_cgroup_rules` configured yet device missing | Cgroup rules do not create device nodes | Provide a way to expose the node inside the container and verify UNIX permissions |
+| GPU not detected | Missing host driver/toolkit, wrong image, or wrong runtime | Check host/runtime before modifying Compose |
+| `privileged` makes it work yet root cause is unclear | Overly broad privileges mask the missing piece | Narrow permissions step by step and retest; document actual needs and remove `privileged` if possible |
+| Container creation blocked by CI policy | Shared runner forbids devices/privileged containers | Use a dedicated runner or mock hardware in tests |
+| Service turns `unhealthy` when sensor is unplugged | Healthcheck reflects hardware unavailability | Check logs and device state; implement reconnect/recovery |
+| Changed privileges in Compose but old container ignores them | Container not recreated with new config | Check `docker compose config`, run `up -d`, and verify with `docker inspect` |
 
-### Quy trình chẩn đoán từ hẹp đến rộng
+### Diagnostic Flow from Narrow to Broad
 
 ~~~text
-Xác định syscall / device / hành động thất bại
+Identify failing syscall / device / action
                  │
                  ▼
-Xác nhận host/Engine thật sự có device hoặc tính năng đó
+Confirm host/Engine actually has the device or feature
                  │
                  ▼
-Kiểm tra devices và device cgroup
+Check devices and device cgroup
                  │
                  ▼
-Kiểm tra UID/GID, permission, group_add
+Check UID/GID, permissions, group_add
                  │
                  ▼
-Kiểm tra cap_add / cap_drop cần thiết
+Check needed cap_add / cap_drop
                  │
                  ▼
-Kiểm tra seccomp, LSM, namespaces, rootless
+Check seccomp, LSM, namespaces, rootless constraints
                  │
                  ▼
-Thử lại trên môi trường kiểm soát và ghi nhận thay đổi tối thiểu
+Retest in a controlled environment and record minimal change
 ~~~
 
-Khi không biết container được tạo từ service nào hoặc đang dùng cấu hình nào, bắt đầu bằng:
+When unsure which container belongs to a service or what config it runs with, start with:
 
 ~~~bash
 docker compose config --quiet
@@ -572,43 +572,43 @@ docker compose logs --tail=100 SERVICE_NAME
 docker compose ps -q SERVICE_NAME
 ~~~
 
-Thay `SERVICE_NAME` bằng tên service thực, rồi dùng ID để `docker container inspect`. `config` xác minh cú pháp; `inspect` và phép thử bên trong container mới xác nhận quyền runtime.
+Replace `SERVICE_NAME` with the actual service name, then pass the ID to `docker container inspect`. `config` validates syntax; `inspect` and in-container tests confirm runtime privileges.
 
-## 12. Checklist trước khi chấp nhận một thay đổi đặc quyền
+## 12. Checklist Before Approving a Privilege Change
 
-Khi một service yêu cầu chỉnh `devices`, `cap_add`, `security_opt` hoặc `privileged`, hãy ghi lại tối thiểu những thông tin sau để người review hiểu sự cần thiết:
+Whenever a service requests changes to `devices`, `cap_add`, `security_opt`, or `privileged`, document at least the following so reviewers understand why it is needed:
 
-| Câu hỏi | Ví dụ câu trả lời tốt |
+| Question | Example good answer |
 | --- | --- |
-| Service nào cần quyền? | Chỉ `collector`, không phải toàn bộ stack |
-| Hành động cụ thể nào thất bại? | Mở `/dev/ttyUSB0` để đọc sensor |
-| Host/runtime đang dùng là gì? | Docker Engine trên Linux có USB serial thật |
-| Đã kiểm tra quyền file và group chưa? | Đã xác minh GID từ `stat`; dùng `group_add` |
-| Có cần capability riêng không? | Không cần nếu chỉ đọc/ghi serial thông thường |
-| Có phải mở `privileged` không? | Không; `devices` với `rw` đã đáp ứng yêu cầu |
-| Làm sao xác minh? | `compose config`, `inspect`, kiểm tra mở device và health ứng dụng |
-| Nếu thiết bị biến mất thì sao? | Collector log lỗi, trả health phù hợp và thử kết nối lại |
+| Which service needs the privilege? | Only `collector`, not the entire stack |
+| Which specific operation fails? | Opening `/dev/ttyUSB0` to read the sensor |
+| What host/runtime is used? | Docker Engine on Linux with physical USB serial |
+| Were file and group permissions checked? | Verified GID with `stat`; using `group_add` |
+| Is any extra capability needed? | None needed for standard serial read/write |
+| Is `privileged` required? | No; `devices` with `rw` satisfies the requirement |
+| How is it verified? | `compose config`, `inspect`, testing device open and app health |
+| What happens if the device disappears? | `collector` logs error, reports unhealthy, and retries connection |
 
-Một thiết kế Compose tốt giải thích được **vì sao quyền được cấp**, **chỉ service nào nhận quyền**, **cách kiểm chứng** và **cách thu hẹp lại nếu không còn dùng**. Điều đó đặc biệt quan trọng khi stack được tái sử dụng trên laptop, runner kiểm thử tích hợp hoặc server triển khai lâu dài.
+A solid Compose design explains **why privileges are granted**, **which single service receives them**, **how to verify them**, and **how to narrow them again if no longer needed**. This is especially important when stacks are reused across laptops, integration-test runners, and long-lived servers.
 
-## 13. Câu hỏi tự kiểm tra và bài tập
+## 13. Self-Check Questions and Exercises
 
-**Bài 1 — Phân biệt quyền.** Service đã khai báo `devices: ["/dev/ttyUSB0:/dev/ttyUSB0:rw"]` nhưng chạy với UID không thuộc nhóm được phép mở thiết bị. Vì sao `devices` chưa đủ? Bạn sẽ kiểm tra và sửa ở lớp nào?
+**Exercise 1 — Distinguish permission layers.** A service declares `devices: ["/dev/ttyUSB0:/dev/ttyUSB0:rw"]` but runs with a UID not in the group allowed to open the device. Why is `devices` alone insufficient? Which layer will you inspect and fix?
 
-**Bài 2 — Capabilities.** So sánh `cap_add: [NET_ADMIN]`, `cap_drop: [ALL]` và `privileged: true`. Nêu trường hợp nào có thể phù hợp với một công cụ cần chỉnh cấu hình mạng trong network namespace riêng và vì sao không nên dùng `privileged` theo mặc định.
+**Exercise 2 — Capabilities.** Compare `cap_add: [NET_ADMIN]`, `cap_drop: [ALL]`, and `privileged: true`. Give a scenario suited to a tool needing to configure networking inside its own network namespace, and explain why `privileged` should not be the default choice.
 
-**Bài 3 — Đọc kết quả runtime.** Dựng stack mục 8, dùng `docker compose exec` và `docker container inspect` để so sánh UID, `CapDrop`, `Privileged` và `ReadonlyRootfs` của hai service. Giải thích vì sao cấu hình `read_only` khác với `cap_drop`.
+**Exercise 3 — Read runtime state.** Bring up the stack from section 8 and use `docker compose exec` plus `docker container inspect` to compare UID, `CapDrop`, `Privileged`, and `ReadonlyRootfs` across the two services. Explain why `read_only` differs from `cap_drop`.
 
-**Bài 4 — Tìm lỗi device cgroup.** Một service có `device_cgroup_rules: ["c 188:* rw"]` nhưng không thấy `/dev/ttyUSB0`. Quy tắc cgroup đã làm gì, và còn thiếu bước nào để node thiết bị xuất hiện?
+**Exercise 4 — Diagnose a device cgroup error.** A service has `device_cgroup_rules: ["c 188:* rw"]` yet does not see `/dev/ttyUSB0`. What did the cgroup rule do, and what step is still missing for the device node to appear?
 
-**Bài 5 — Docker Desktop.** Một thiết bị serial được cắm trên laptop Windows nhưng Engine Linux của Docker Desktop không có node `/dev/ttyUSB0`. Vì sao sao chép một khai báo `devices` từ máy Linux có thể không chạy? Bạn cần xác minh khả năng nào của môi trường?
+**Exercise 5 — Docker Desktop.** A serial device is plugged into a Windows laptop, yet Docker Desktop's Linux Engine has no `/dev/ttyUSB0` node. Why might copying a `devices` declaration from a Linux host fail to run? Which environment capability must you verify?
 
-**Bài 6 — Thiết kế stack.** Một API, PostgreSQL và collector cùng chạy trong một Compose project. Chỉ collector đọc thiết bị serial. Viết cấu hình `services.collector` với `devices`, `user` và `group_add`; chỉ ra phần nào nên để tại `.env` và cách xác minh nó hoạt động mà không bật `privileged`.
+**Exercise 6 — Stack design.** An API, PostgreSQL, and collector run in one Compose project. Only the collector reads a serial device. Write `services.collector` with `devices`, `user`, and `group_add`; indicate which part belongs in `.env` and how to verify it works without enabling `privileged`.
 
-**Bài 7 — Quyết định đặc quyền.** Một công cụ debug thất bại với `Operation not permitted`. Viết thứ tự kiểm tra từ quyền người dùng, capability, namespace đến seccomp/LSM; giải thích vì sao việc tắt tất cả bộ lọc ngay lập tức khiến kết quả khó đánh giá.
+**Exercise 7 — Privilege decision.** A debug tool fails with `Operation not permitted`. Write the inspection order across user permissions, capabilities, namespaces, and seccomp/LSM; explain why disabling every filter immediately makes evaluation harder.
 
-**Tiêu chí hoàn thành:** Bạn nêu được quyền cần thiết cho một use case cụ thể, cấu hình ở cấp **service** trong Compose, kiểm tra runtime bằng CLI/inspect, và giải thích được vì sao chỉ cấp thiết bị hay capability cần thiết sẽ phù hợp hơn bật đặc quyền toàn diện.
+**Completion criteria:** You can identify the privileges needed for a concrete use case, configure them at the **service** level in Compose, verify runtime state via CLI/inspect, and explain why granting only needed devices or capabilities is better than enabling full privileged mode.
 
-## Kết luận
+## Conclusion
 
-`devices`, `group_add`, `cap_add`, `cap_drop`, `device_cgroup_rules` và `security_opt` giải quyết **những lớp quyền khác nhau** của container. `privileged: true` là lựa chọn nâng quyền rộng, chỉ phù hợp với trường hợp đặc biệt được xác định rõ và môi trường kiểm soát thích hợp. Đối với module `DEVOPS_DOCKER_COMPOSE`, mục tiêu là khai báo service chính xác, kết nối network và volume phù hợp, cấp secrets đúng chỗ, theo dõi healthcheck và xử lý sự cố có căn cứ. Hiểu các ranh giới quyền giúp stack nhiều container hoạt động tái tạo được mà vẫn giữ nguyên tắc chỉ cấp những quyền thật sự cần thiết.
+`devices`, `group_add`, `cap_add`, `cap_drop`, `device_cgroup_rules`, and `security_opt` address **different container permission layers**. `privileged: true` is a sweeping privilege expansion suitable only for well-defined special cases in properly isolated environments. Within the `DEVOPS_DOCKER_COMPOSE` module, the goal is declaring services accurately, wiring networks and volumes cleanly, supplying secrets securely, monitoring healthchecks, and troubleshooting with evidence. Understanding privilege boundaries keeps multi-container stacks reproducible while adhering to least privilege.

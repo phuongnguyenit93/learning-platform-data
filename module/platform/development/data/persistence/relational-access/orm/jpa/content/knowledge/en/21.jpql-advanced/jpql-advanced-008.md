@@ -1,51 +1,51 @@
-# Biểu diễn điều kiện bằng CASE, COALESCE và NULLIF
+# Expressing Conditionals with CASE, COALESCE, and NULLIF
 
-> **Chủ đề:** Data Persistence Relational Access ORM JPA  
-> **Chương:** JPQL nâng cao
+> **Topic:** Data Persistence Relational Access ORM JPA  
+> **Chapter:** Advanced JPQL
 
-Khi viết truy vấn JPA, nhiều tình huống nghiệp vụ cần **tính ra một giá trị dựa trên điều kiện** ngay ở phía truy vấn: hiển thị tên ưu tiên, phân loại khách hàng theo điểm, hiển thị nhãn theo trạng thái đơn hàng, thay giá trị `NULL` bằng một mặc định, hoặc coi một chuỗi rỗng như dữ liệu chưa có.
+When writing JPA queries, many business scenarios need to **compute a value conditionally** right at the query side: displaying a preferred name, classifying customers by points, showing labels for order statuses, replacing `NULL` with a default, or treating an empty string as missing data.
 
-JPQL (Jakarta Persistence Query Language) hỗ trợ ba nhóm biểu thức đặc biệt hữu ích:
+JPQL (Jakarta Persistence Query Language) supports three especially useful conditional expression constructs:
 
-- **`CASE`**: chọn kết quả theo một hoặc nhiều điều kiện.
-- **`COALESCE`**: trả về biểu thức đầu tiên không phải `NULL`.
-- **`NULLIF`**: trả về `NULL` nếu hai biểu thức bằng nhau, ngược lại trả về biểu thức thứ nhất.
+- **`CASE`**: selects a result based on one or more conditions.
+- **`COALESCE`**: returns the first expression that is not `NULL`.
+- **`NULLIF`**: returns `NULL` if two expressions are equal, otherwise returns the first expression.
 
-Chúng giúp biểu đạt logic **phục vụ truy vấn** mà không bắt buộc tải toàn bộ entity rồi mới dùng `if/else` trong Java. Tuy nhiên, cần hiểu đúng **logic ba giá trị của SQL**, khả năng xử lý `NULL`, kiểu trả về, phép JOIN và các giới hạn khi chuyển JPQL sang SQL. Một biểu thức ngắn có thể làm kết quả không đúng hoặc làm index kém hiệu quả nếu đặt không phù hợp.
+They let you express **query-oriented** logic without loading all entities just to run `if/else` in Java. However, you must accurately understand **SQL three-valued logic**, `NULL` handling, return types, JOIN behavior, and the limits of translating JPQL to SQL. A short expression can yield wrong results or hinder index usage if placed carelessly.
 
-Bài này sử dụng các ví dụ thống nhất với `Customer` và `PurchaseOrder`, giải thích từ cú pháp đến cách dùng với `SELECT`, `WHERE`, `ORDER BY`, aggregate, DTO và Spring Data JPA.
+This lesson uses consistent examples with `Customer` and `PurchaseOrder`, covering syntax through usage in `SELECT`, `WHERE`, `ORDER BY`, aggregates, DTOs, and Spring Data JPA.
 
 ---
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Viết đúng **searched CASE**: `CASE WHEN ... THEN ... ELSE ... END`.
-2. Viết đúng **simple CASE**: `CASE expression WHEN value THEN ... END`.
-3. Phân biệt điều kiện theo thứ tự, nhánh `ELSE` và kết quả `NULL`.
-4. Dùng `COALESCE` để chọn giá trị dự phòng có kiểu phù hợp.
-5. Dùng `NULLIF` để biến một giá trị đặc biệt thành `NULL` khi so sánh bằng.
-6. Kết hợp `TRIM`, `NULLIF` và `COALESCE` để chuẩn hóa dữ liệu hiển thị.
-7. Giải thích `IS NULL`, `IS NOT NULL`, logic `TRUE/FALSE/UNKNOWN` và khác biệt giữa `NULL`, chuỗi trống và số không.
-8. Đặt biểu thức điều kiện trong `SELECT`, `WHERE`, `ORDER BY`, `HAVING` và các câu truy vấn tổng hợp phù hợp.
-9. Dùng `LEFT JOIN` để bảo toàn bản ghi không có association và tránh nhầm `NULL` do join.
-10. Tạo DTO projection từ JPQL constructor expression có `CASE` hoặc `COALESCE`.
-11. Dùng tham số truy vấn an toàn và kiểm soát kiểu của enum, số, chuỗi.
-12. Đánh giá việc dùng biểu thức trong điều kiện lọc/sắp xếp ảnh hưởng ra sao tới index và query plan.
-13. Nhận diện các khác biệt provider/database cần kiểm tra trước khi dùng trên production.
+1. Write **searched CASE** accurately: `CASE WHEN ... THEN ... ELSE ... END`.
+2. Write **simple CASE** accurately: `CASE expression WHEN value THEN ... END`.
+3. Distinguish condition ordering, the `ELSE` branch, and `NULL` results.
+4. Use `COALESCE` to select fallback values with compatible types.
+5. Use `NULLIF` to turn a specific sentinel value into `NULL` on equality.
+6. Combine `TRIM`, `NULLIF`, and `COALESCE` to normalize display data.
+7. Explain `IS NULL`, `IS NOT NULL`, `TRUE/FALSE/UNKNOWN` logic, and differences between `NULL`, empty strings, and zero.
+8. Place conditional expressions in `SELECT`, `WHERE`, `ORDER BY`, `HAVING`, and aggregate queries appropriately.
+9. Use `LEFT JOIN` to preserve records without associations and avoid misreading `NULL`s introduced by joins.
+10. Build DTO projections from JPQL constructor expressions containing `CASE` or `COALESCE`.
+11. Use query parameters safely and control types for enums, numbers, and strings.
+12. Evaluate how placing expressions in filters/sorts affects indexes and query plans.
+13. Identify provider/database differences that need testing before production use.
 
-## 2. Bối cảnh nghiệp vụ xuyên suốt
+## 2. Running Business Context
 
-Giả sử hệ thống bán hàng có hai entity:
+Suppose a sales system has two entities:
 
 ```text
 Customer
   id: Long
   fullName: String
-  nickname: String?             (có thể NULL hoặc chuỗi trắng)
-  phone: String?                (có thể NULL)
-  loyaltyPoints: Integer?       (có thể NULL)
+  nickname: String?             (nullable or blank string)
+  phone: String?                (nullable)
+  loyaltyPoints: Integer?       (nullable)
   status: CustomerStatus
   orders: List<PurchaseOrder>
 
@@ -56,29 +56,29 @@ PurchaseOrder
   totalAmount: BigDecimal
 ```
 
-Một số yêu cầu:
+Several requirements:
 
-- Hiển thị `nickname` nếu đã có, nếu không thì `fullName`.
-- Nếu nickname chỉ có dấu cách, cũng coi như chưa có.
-- Điểm loyalty chưa xác định được hiển thị bằng 0 **trong báo cáo**.
-- Chuyển `CustomerStatus` thành nhãn dễ đọc.
-- Phân loại khách hàng thành **GOLD**, **SILVER**, **BRONZE** theo ngưỡng điểm.
-- Hiển thị tổng tiền của các đơn đã thanh toán; khách chưa có đơn thanh toán hiển thị 0.
-- Ưu tiên sắp xếp khách hàng hoạt động lên trước.
-- Biết sự khác nhau giữa **thiếu dữ liệu** và **giá trị 0 thật sự**.
+- Display `nickname` if present, otherwise `fullName`.
+- If nickname contains only spaces, treat it as missing too.
+- Undetermined loyalty points are displayed as 0 **in reports**.
+- Convert `CustomerStatus` into readable labels.
+- Classify customers into **GOLD**, **SILVER**, **BRONZE** by point thresholds.
+- Display the sum of paid orders; customers without paid orders show 0.
+- Sort active customers first.
+- Distinguish **missing data** from **an actual zero value**.
 
-Các biểu thức `CASE`, `COALESCE`, `NULLIF` giải quyết những yêu cầu này theo những cách khác nhau.
+`CASE`, `COALESCE`, and `NULLIF` address these requirements in different ways.
 
-### 2.1. Dữ liệu mẫu
+### 2.1. Sample Data
 
 | Customer ID | fullName | nickname | phone | loyaltyPoints | status |
 |---|---|---|---|---:|---|
 | 1 | Nguyễn An | An | NULL | 80 | ACTIVE |
 | 2 | Trần Bình | NULL | 0902000000 | NULL | SUSPENDED |
-| 3 | Lê Chi | chuỗi gồm dấu cách | NULL | 0 | ACTIVE |
+| 3 | Lê Chi | space-only string | NULL | 0 | ACTIVE |
 | 4 | Phạm Dung | NULL | NULL | 35 | INACTIVE |
 
-Một số đơn hàng:
+Some orders:
 
 | Order ID | customer_id | status | totalAmount |
 |---|---:|---|---:|
@@ -86,11 +86,11 @@ Một số đơn hàng:
 | 102 | 1 | NEW | 60.00 |
 | 103 | 2 | CANCELLED | 90.00 |
 
-Customer 3 và 4 chưa có đơn hàng. Chúng ta sẽ dùng dữ liệu này để dự đoán kết quả truy vấn. Các trạng thái được khai báo bằng Java enum; trong database, ví dụ dùng `EnumType.STRING`.
+Customers 3 and 4 have no orders yet. We will use this dataset to predict query results. Statuses are declared as Java enums; in the database, examples use `EnumType.STRING`.
 
-## 3. JPQL không phải SQL thuần
+## 3. JPQL Is Not Raw SQL
 
-Ví dụ JPQL:
+JPQL example:
 
 ```jpql
 SELECT c.fullName
@@ -98,14 +98,14 @@ FROM Customer c
 WHERE c.status = :status
 ```
 
-Trong đó:
+In which:
 
-- `Customer` là **tên entity JPA**, không phải tên bảng `customers`.
-- `c.fullName` là **tên persistent attribute Java**, không phải cột `full_name`.
-- `:status` là **named parameter**.
-- JPA provider phân tích JPQL rồi tạo SQL theo mapping và SQL dialect.
+- `Customer` is the **JPA entity name**, not table `customers`.
+- `c.fullName` is the **Java persistent attribute name**, not column `full_name`.
+- `:status` is a **named parameter**.
+- The JPA provider parses JPQL and generates SQL according to mappings and SQL dialect.
 
-SQL tương đương có thể gần như:
+Equivalent SQL might look roughly like:
 
 ```sql
 SELECT c.full_name
@@ -113,11 +113,11 @@ FROM customers c
 WHERE c.customer_status = ?;
 ```
 
-Với biểu thức điều kiện cũng vậy: viết theo cú pháp **JPQL**, không viết tên bảng/cột trực tiếp trừ khi dùng native SQL.
+The same applies to conditional expressions: write them in **JPQL** syntax, not directly using table/column names unless using native SQL.
 
-## 4. Mô hình entity để chạy ví dụ
+## 4. Entity Model for Running Examples
 
-### 4.1. Enum trạng thái
+### 4.1. Status Enums
 
 ```java
 package demo.domain;
@@ -186,7 +186,7 @@ public class Customer {
     private List<PurchaseOrder> orders = new ArrayList<>();
 
     protected Customer() {
-        // JPA cần constructor không tham số.
+        // JPA requires a no-arg constructor.
     }
 
     public Customer(String fullName, CustomerStatus status) {
@@ -316,9 +316,9 @@ public class PurchaseOrder {
 }
 ```
 
-Với quan hệ hai chiều, `PurchaseOrder.customer` là owning side của foreign key. Phần lớn ví dụ JPQL dưới đây chỉ đọc dữ liệu; chúng không phụ thuộc việc cascade persist/remove.
+In the bidirectional relationship, `PurchaseOrder.customer` is the owning side of the foreign key. Most JPQL examples below are read-only and do not depend on cascade persist/remove.
 
-### 4.4. Schema minh họa
+### 4.4. Illustrative Schema
 
 ```sql
 CREATE TABLE customers (
@@ -339,23 +339,23 @@ CREATE TABLE purchase_orders (
 );
 ```
 
-DDL mang tính minh họa cho một hệ quản trị quan hệ phù hợp. Production cần migration, constraint, index và cách lưu enum đúng với database thực tế.
+This DDL illustrates a suitable relational DBMS. Production requires migrations, constraints, indexes, and enum storage aligned with the actual database.
 
 ---
 
-## 5. Trước hết: hiểu NULL trong JPQL
+## 5. First: Understanding NULL in JPQL
 
-`NULL` diễn đạt **không có giá trị được xác định**. Nó khác:
+`NULL` represents **no defined value**. It differs from:
 
-- Chuỗi rỗng `''`.
-- Chuỗi chỉ gồm dấu cách `'   '`.
-- Số 0.
+- Empty string `''`.
+- Space-only string `'   '`.
+- Number 0.
 - Boolean `false`.
-- Một enum có giá trị đặc biệt như `UNKNOWN` được ứng dụng định nghĩa.
+- An application-defined special enum value such as `UNKNOWN`.
 
-Trong SQL và JPQL, các phép so sánh có `NULL` thường tuân theo **logic ba giá trị**:
+In SQL and JPQL, comparisons involving `NULL` usually follow **three-valued logic**:
 
-| Biểu thức | Kết quả về mặt logic |
+| Expression | Logical Result |
 |---|---|
 | `5 = 5` | TRUE |
 | `5 = 6` | FALSE |
@@ -365,11 +365,11 @@ Trong SQL và JPQL, các phép so sánh có `NULL` thường tuân theo **logic 
 | `NULL IS NULL` | TRUE |
 | `5 IS NOT NULL` | TRUE |
 
-`UNKNOWN` không phải Java `false`, dù trong `WHERE` chỉ những hàng có predicate TRUE được giữ lại. Trong `CASE WHEN`, nhánh chỉ được chọn khi điều kiện TRUE; FALSE và UNKNOWN đều không kích hoạt nhánh đó.
+`UNKNOWN` is not Java `false`, though in `WHERE` only rows whose predicate evaluates to TRUE are kept. In `CASE WHEN`, a branch is selected only when its condition is TRUE; both FALSE and UNKNOWN fail to trigger that branch.
 
-### 5.1. Không so sánh NULL bằng dấu bằng
+### 5.1. Do Not Compare NULL Using Equals
 
-Sai:
+Wrong:
 
 ```jpql
 SELECT c
@@ -377,7 +377,7 @@ FROM Customer c
 WHERE c.nickname = NULL
 ```
 
-Đúng:
+Right:
 
 ```jpql
 SELECT c
@@ -385,11 +385,11 @@ FROM Customer c
 WHERE c.nickname IS NULL
 ```
 
-Tương tự, dùng `IS NOT NULL` thay vì `<> NULL`.
+Similarly, use `IS NOT NULL` instead of `<> NULL`.
 
-### 5.2. UNKNOWN ảnh hưởng đến CASE như thế nào?
+### 5.2. How Does UNKNOWN Affect CASE?
 
-Giả sử `loyaltyPoints` là NULL:
+Suppose `loyaltyPoints` is NULL:
 
 ```jpql
 CASE
@@ -398,15 +398,15 @@ CASE
 END
 ```
 
-Điều kiện `NULL >= 50` có kết quả UNKNOWN, nên nhánh `WHEN` **không chạy** và kết quả là `'OTHER'`.
+The condition `NULL >= 50` evaluates to UNKNOWN, so the `WHEN` branch **does not execute** and the result is `'OTHER'`.
 
-Nếu nghiệp vụ cần phân biệt **chưa có điểm** với **điểm thấp**, phải viết nhánh `IS NULL` tường minh hoặc dùng `COALESCE` theo chính sách có chủ đích.
+If the business needs to distinguish **no points yet** from **low points**, write an explicit `IS NULL` branch or apply `COALESCE` intentionally.
 
 ---
 
-## 6. CASE dạng điều kiện: searched CASE
+## 6. Conditional CASE: Searched CASE
 
-Searched CASE là cách diễn đạt gần với chuỗi `if / else if / else` trong Java:
+Searched CASE is the closest expression to an `if / else if / else` chain in Java:
 
 ```jpql
 CASE
@@ -416,9 +416,9 @@ CASE
 END
 ```
 
-JPA lần lượt xét các điều kiện. **Nhánh WHEN đầu tiên có điều kiện TRUE** quyết định giá trị trả về. Nếu không điều kiện nào TRUE thì dùng `ELSE`; khi không viết ELSE, kết quả mặc định là `NULL`.
+JPA evaluates conditions in order. **The first WHEN branch whose condition is TRUE** determines the return value. If no condition is TRUE, `ELSE` is used; if ELSE is omitted, the default result is `NULL`.
 
-### 6.1. Phân loại khách hàng theo điểm
+### 6.1. Classifying Customers by Points
 
 ```jpql
 SELECT
@@ -435,7 +435,7 @@ FROM Customer c
 ORDER BY c.id
 ```
 
-Binding tham số:
+Parameter binding:
 
 ```java
 List<Object[]> rows = em.createQuery(
@@ -459,20 +459,20 @@ for (Object[] row : rows) {
 }
 ```
 
-Với dữ liệu mẫu:
+With the sample data:
 
-| Customer | Điểm | Kết quả |
+| Customer | Points | Result |
 |---|---:|---|
 | Nguyễn An | 80 | GOLD |
 | Trần Bình | NULL | BRONZE |
 | Lê Chi | 0 | BRONZE |
 | Phạm Dung | 35 | SILVER |
 
-Kết quả của Trần Bình rất đáng chú ý: `NULL` không được phân loại riêng mà rơi vào ELSE. Điều này **chỉ đúng nếu nghiệp vụ thực sự muốn coi “chưa có điểm” là BRONZE**.
+Trần Bình's result is noteworthy: `NULL` is not categorized separately and falls into ELSE. This is **only right if the business genuinely intends to treat "no points yet" as BRONZE**.
 
-### 6.2. Xử lý NULL tường minh trong CASE
+### 6.2. Handling NULL Explicitly in CASE
 
-Nếu muốn nhãn `UNRATED`:
+If you want label `UNRATED`:
 
 ```jpql
 CASE
@@ -483,11 +483,11 @@ CASE
 END
 ```
 
-Khi đó Trần Bình có hạng `UNRATED` thay vì BRONZE.
+Then Trần Bình gets tier `UNRATED` instead of BRONZE.
 
-### 6.3. Thứ tự WHEN quyết định kết quả
+### 6.3. WHEN Order Determines the Result
 
-Sai logic:
+Logic error:
 
 ```jpql
 CASE
@@ -497,9 +497,9 @@ CASE
 END
 ```
 
-Khách hàng có 80 điểm sẽ vào `SILVER` ngay ở điều kiện đầu. Nhánh GOLD không còn cơ hội được chọn.
+A customer with 80 points enters `SILVER` at the very first condition. The GOLD branch never gets a chance.
 
-Đúng:
+Correct:
 
 ```jpql
 CASE
@@ -509,13 +509,13 @@ CASE
 END
 ```
 
-**Searched CASE chọn nhánh phù hợp đầu tiên**, không tự chọn nhánh “cụ thể nhất”.
+**Searched CASE picks the first matching branch**, not automatically the "most specific" branch.
 
 ---
 
-## 7. CASE dạng so khớp: simple CASE
+## 7. Value-Matching CASE: Simple CASE
 
-Simple CASE dùng khi muốn so sánh **một biểu thức** với nhiều giá trị:
+Simple CASE is used when comparing **one expression** against multiple values:
 
 ```jpql
 CASE expression
@@ -525,15 +525,15 @@ CASE expression
 END
 ```
 
-Ví dụ chuyển trạng thái Customer sang nhãn hiển thị:
+Example converting Customer status to display labels:
 
 ```jpql
 SELECT
     c.fullName,
     CASE c.status
-        WHEN :activeStatus THEN 'Đang hoạt động'
-        WHEN :suspendedStatus THEN 'Tạm khóa'
-        ELSE 'Không hoạt động'
+        WHEN :activeStatus THEN 'Active'
+        WHEN :suspendedStatus THEN 'Suspended'
+        ELSE 'Inactive'
     END
 FROM Customer c
 ```
@@ -544,9 +544,9 @@ Java:
 List<Object[]> rows = em.createQuery(
     "SELECT c.fullName, " +
     "CASE c.status " +
-    "  WHEN :active THEN 'Đang hoạt động' " +
-    "  WHEN :suspended THEN 'Tạm khóa' " +
-    "  ELSE 'Không hoạt động' END " +
+    "  WHEN :active THEN 'Active' " +
+    "  WHEN :suspended THEN 'Suspended' " +
+    "  ELSE 'Inactive' END " +
     "FROM Customer c",
     Object[].class)
     .setParameter("active", CustomerStatus.ACTIVE)
@@ -554,11 +554,11 @@ List<Object[]> rows = em.createQuery(
     .getResultList();
 ```
 
-`CustomerStatus.ACTIVE` và `CustomerStatus.SUSPENDED` là enum values. Dùng parameter binding giúp JPQL tách biệt giá trị enum với chuỗi người dùng nhập và tránh phụ thuộc cách ghi tên enum literal trong JPQL của provider.
+`CustomerStatus.ACTIVE` and `CustomerStatus.SUSPENDED` are enum values. Using parameter binding separates enum values from user-supplied strings and avoids relying on how a provider writes enum literals in JPQL.
 
-### 7.1. Simple CASE và searched CASE khác nhau thế nào?
+### 7.1. How Do Simple CASE and Searched CASE Differ?
 
-Hai biểu thức:
+These two expressions:
 
 ```jpql
 CASE c.status
@@ -567,7 +567,7 @@ CASE c.status
 END
 ```
 
-và:
+and:
 
 ```jpql
 CASE
@@ -576,9 +576,9 @@ CASE
 END
 ```
 
-có ý nghĩa tương tự với trường hợp so sánh bằng một enum value.
+have similar meaning when checking equality against an enum value.
 
-Nhưng searched CASE linh hoạt hơn vì mỗi điều kiện có thể là một predicate khác:
+However, searched CASE is more flexible because each condition can be a completely different predicate:
 
 ```jpql
 CASE
@@ -589,11 +589,11 @@ CASE
 END
 ```
 
-Simple CASE chỉ thích hợp khi so sánh một biểu thức với những giá trị cần so khớp.
+Simple CASE is only suitable when comparing a single expression against matching values.
 
-### 7.2. Simple CASE không dùng WHEN NULL để xét null
+### 7.2. Do Not Use WHEN NULL in Simple CASE to Test for Null
 
-Không nên viết:
+Do not write:
 
 ```jpql
 CASE c.nickname
@@ -602,9 +602,9 @@ CASE c.nickname
 END
 ```
 
-Vì `NULL = NULL` không trả TRUE, nhánh này không phải cách đáng tin cậy để nhận diện null.
+Because `NULL = NULL` does not return TRUE, this branch is not a reliable way to detect null.
 
-Hãy dùng searched CASE:
+Use searched CASE instead:
 
 ```jpql
 CASE
@@ -613,13 +613,13 @@ CASE
 END
 ```
 
-Hoặc ngắn hơn: `COALESCE(c.nickname, c.fullName)`.
+Or more concisely: `COALESCE(c.nickname, c.fullName)`.
 
 ---
 
-## 8. Nhánh ELSE và kết quả NULL
+## 8. The ELSE Branch and NULL Results
 
-`ELSE` trong CASE có thể được bỏ qua:
+`ELSE` in CASE can be omitted:
 
 ```jpql
 CASE
@@ -627,17 +627,17 @@ CASE
 END
 ```
 
-Khi điều kiện không TRUE, kết quả là `NULL`.
+When the condition is not TRUE, the result is `NULL`.
 
-Đôi khi đó là ý định hợp lệ, chẳng hạn dùng biểu thức như một nhãn chỉ xuất hiện ở một loại bản ghi. Nhưng nếu DTO hoặc Java code luôn kỳ vọng String không null, bỏ ELSE có thể gây lỗi hoặc hiển thị thiếu.
+Sometimes that is valid intent, such as using an expression as a label that only applies to one category of record. However, if a DTO or Java code expects a non-null String, omitting ELSE can cause errors or missing display values.
 
-Một nguyên tắc đơn giản:
+A simple rule:
 
-- Nếu mọi bản ghi phải có nhãn, dùng `ELSE` tường minh.
-- Nếu `NULL` mang ý nghĩa “không áp dụng”, có thể bỏ ELSE, nhưng DTO phải cho phép null.
-- Không đặt một giá trị mặc định ngẫu nhiên chỉ để tránh NULL nếu điều đó làm mất khác biệt nghiệp vụ.
+- If every record needs a label, use an explicit `ELSE`.
+- If `NULL` means "not applicable", you can omit ELSE, provided the DTO permits null.
+- Do not put an arbitrary default just to dodge NULL if doing so erases a business distinction.
 
-### 8.1. CASE có thể trả giá trị số
+### 8.1. CASE Can Return Numeric Values
 
 ```jpql
 CASE
@@ -647,22 +647,22 @@ CASE
 END
 ```
 
-Biểu thức này trả một thứ hạng số, hữu ích cho sắp xếp.
+This returns a numeric rank, useful for sorting.
 
-### 8.2. CASE có thể trả chuỗi
+### 8.2. CASE Can Return Strings
 
 ```jpql
 CASE
-    WHEN c.phone IS NULL THEN 'Chưa cung cấp'
+    WHEN c.phone IS NULL THEN 'Not provided'
     ELSE c.phone
 END
 ```
 
-Các nhánh nên có kiểu kết quả tương thích. Không trộn một nhánh String với một nhánh Integer rồi kỳ vọng provider tự xử lý portable.
+All branches should have compatible result types. Do not mix a String branch with an Integer branch expecting the provider to resolve it portably.
 
-### 8.3. CASE lồng nhau
+### 8.3. Nested CASE
 
-JPQL có thể biểu đạt một quyết định nhiều tầng:
+JPQL can express multi-level decisions:
 
 ```jpql
 CASE
@@ -677,28 +677,28 @@ CASE
 END
 ```
 
-CASE lồng nhau hợp lệ về mặt ý tưởng, nhưng nếu nhiều tầng làm truy vấn khó đọc, nên cân nhắc:
+Nested CASE is conceptually valid, yet if multiple levels hurt readability, consider:
 
-- Tách biểu thức thành các bước báo cáo.
-- Thiết kế một projection DTO có thuộc tính đơn giản.
-- Đưa business policy phức tạp vào domain service khi cần test/quản lý version.
-- Tránh nhân bản công thức ở nhiều repository.
+- Splitting expressions into separate reporting steps.
+- Designing a DTO projection with simple attributes.
+- Moving complex business policies into a domain service for testability and versioning.
+- Avoiding duplicating formulas across multiple repositories.
 
-Không dùng JPQL CASE để thay thế toàn bộ business rules của hệ thống.
+Do not use JPQL CASE to replace all business rules of the system.
 
 ---
 
-## 9. COALESCE: chọn giá trị đầu tiên không NULL
+## 9. COALESCE: Selecting the First Non-NULL Value
 
-Cú pháp:
+Syntax:
 
 ```jpql
 COALESCE(expression_1, expression_2, ..., expression_n)
 ```
 
-Kết quả là **biểu thức đầu tiên có giá trị khác `NULL`**. Nếu tất cả đều NULL, kết quả NULL.
+The result is **the first expression whose value is not `NULL`**. If all are NULL, the result is NULL.
 
-Ví dụ:
+Example:
 
 ```jpql
 SELECT
@@ -708,32 +708,32 @@ FROM Customer c
 ORDER BY c.id
 ```
 
-Với dữ liệu mẫu:
+With the sample data:
 
 | Customer | nickname | fullName | COALESCE |
 |---|---|---|---|
 | 1 | An | Nguyễn An | An |
 | 2 | NULL | Trần Bình | Trần Bình |
-| 3 | chuỗi dấu cách | Lê Chi | chuỗi dấu cách |
+| 3 | space-only string | Lê Chi | space-only string |
 | 4 | NULL | Phạm Dung | Phạm Dung |
 
-**COALESCE chỉ kiểm tra NULL, không kiểm tra nội dung có rỗng hoặc chỉ chứa dấu cách hay không.**
+**COALESCE checks only for NULL; it does not check whether the content is empty or whitespace-only.**
 
-### 9.1. Nhiều mức fallback
+### 9.1. Multiple Fallback Levels
 
 ```jpql
 COALESCE(c.nickname, c.fullName, :unknownName)
 ```
 
-Nó thử lần lượt:
+It tries in order:
 
-1. `nickname` nếu không NULL.
-2. Nếu nickname NULL, dùng `fullName` nếu không NULL.
-3. Nếu cả hai NULL, dùng tham số `:unknownName`.
+1. `nickname` if non-NULL.
+2. If nickname is NULL, `fullName` if non-NULL.
+3. If both are NULL, `:unknownName`.
 
-Với mapping hiện tại `fullName` không cho NULL, fallback thứ ba thường không được dùng nếu dữ liệu tuân thủ schema. Nhưng ví dụ cho thấy ý nghĩa của chuỗi fallback.
+With the current mapping where `fullName` forbids NULL, the third fallback is normally unused when data follows the schema. Yet the example demonstrates the fallback chain.
 
-### 9.2. COALESCE với số
+### 9.2. COALESCE with Numbers
 
 ```jpql
 SELECT
@@ -742,45 +742,45 @@ SELECT
 FROM Customer c
 ```
 
-Nếu `loyaltyPoints` là NULL, kết quả của biểu thức là 0.
+If `loyaltyPoints` is NULL, the expression evaluates to 0.
 
-**Nhưng cần phân biệt tầng dữ liệu với tầng hiển thị:**
+**However, distinguish the data layer from the display layer:**
 
-- `NULL` có thể nghĩa là **chưa xác định điểm**.
-- 0 có thể nghĩa là **điểm đã xác định và bằng 0**.
+- `NULL` may mean **points not yet determined**.
+- 0 may mean **points determined to be 0**.
 
-Dùng `COALESCE(..., 0)` trong báo cáo có thể thuận tiện nhưng **không tự sửa dữ liệu gốc thành 0**, và có thể làm hai trạng thái nghiệp vụ trông giống nhau. Nếu cần phân biệt, dùng CASE hoặc thêm cột/field mô tả trạng thái.
+Using `COALESCE(..., 0)` in a report is convenient, yet **does not update the underlying data to 0**, and can make two distinct business states look identical. If you need to distinguish them, use CASE or add a status-describing field.
 
-### 9.3. COALESCE không giống OR
+### 9.3. COALESCE Is Not OR
 
-`COALESCE` chọn **giá trị**, không phải chọn predicate đúng đầu tiên. Nó không phải cú pháp tương đương cho một loạt điều kiện Boolean dùng `OR`.
+`COALESCE` picks a **value**, not the first true predicate. It is not equivalent syntax for a chain of Boolean conditions joined by `OR`.
 
-Nếu muốn kiểm tra “có số điện thoại hoặc tên”, dùng predicate thích hợp:
+To check "has a phone number or nickname", use an appropriate predicate:
 
 ```jpql
 WHERE c.phone IS NOT NULL
    OR c.nickname IS NOT NULL
 ```
 
-Không thay bằng `COALESCE(c.phone, c.nickname)` đứng trần trong WHERE rồi giả định nó là Boolean.
+Do not put a bare `COALESCE(c.phone, c.nickname)` in WHERE assuming it acts as a Boolean.
 
 ---
 
-## 10. NULLIF: trả NULL khi hai biểu thức bằng nhau
+## 10. NULLIF: Returning NULL When Two Expressions Are Equal
 
-Cú pháp:
+Syntax:
 
 ```jpql
 NULLIF(expression_1, expression_2)
 ```
 
-Ngữ nghĩa:
+Semantics:
 
-- Nếu `expression_1 = expression_2` là TRUE, trả `NULL`.
-- Ngược lại, trả giá trị `expression_1`.
-- Kết quả có kiểu tương ứng với biểu thức thứ nhất theo khả năng tương thích của provider.
+- If `expression_1 = expression_2` is TRUE, return `NULL`.
+- Otherwise, return the value of `expression_1`.
+- The result type matches the first expression per provider compatibility.
 
-Ví dụ:
+Example:
 
 ```jpql
 SELECT
@@ -789,17 +789,17 @@ SELECT
 FROM Customer c
 ```
 
-Với nickname `''`, biểu thức trả NULL. Với nickname `'An'`, trả `'An'`. Nếu nickname đầu vào đã NULL, kết quả cũng NULL.
+With nickname `''`, the expression returns NULL. With nickname `'An'`, it returns `'An'`. If the input nickname is already NULL, the result is also NULL.
 
-### 10.1. NULLIF tương đương CASE nào?
+### 10.1. Which CASE Is NULLIF Equivalent To?
 
-Về ngữ nghĩa so sánh:
+In comparison semantics:
 
 ```jpql
 NULLIF(c.nickname, '')
 ```
 
-tương đương ý tưởng:
+is conceptually equivalent to:
 
 ```jpql
 CASE
@@ -808,24 +808,24 @@ CASE
 END
 ```
 
-Nếu nickname NULL thì phép so sánh bằng chuỗi rỗng có kết quả UNKNOWN, nhánh ELSE trả chính nickname NULL.
+If nickname is NULL, comparing with empty string yields UNKNOWN, and the ELSE branch returns nickname NULL itself.
 
-### 10.2. NULLIF không có chức năng chọn fallback
+### 10.2. NULLIF Does Not Pick a Fallback
 
-`NULLIF` có thể **tạo ra NULL**, nhưng nó không tự chọn giá trị thay thế. Muốn có fallback, kết hợp với `COALESCE`:
+`NULLIF` can **produce NULL**, yet it does not pick a replacement value on its own. To provide a fallback, combine it with `COALESCE`:
 
 ```jpql
 COALESCE(NULLIF(c.nickname, ''), c.fullName)
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. Nếu nickname bằng chuỗi rỗng, biến nó thành NULL.
-2. Nếu nickname NULL sau bước đó, dùng fullName.
+1. If nickname equals empty string, turn it into NULL.
+2. If nickname is NULL after that step, use fullName.
 
-### 10.3. NULLIF với một mã đặc biệt
+### 10.3. NULLIF with a Special Marker
 
-Giả sử dữ liệu cũ có `phone='N/A'`. Nếu nghiệp vụ coi `'N/A'` là không có số điện thoại:
+Suppose legacy data has `phone='N/A'`. If the business considers `'N/A'` as having no phone number:
 
 ```jpql
 NULLIF(c.phone, :missingMarker)
@@ -837,13 +837,13 @@ Binding:
 .setParameter("missingMarker", "N/A")
 ```
 
-Khi phone đúng bằng marker, biểu thức trả NULL. Đây là phép biến đổi trong kết quả query, **không cập nhật cột phone trong DB**.
+When phone equals the marker, the expression returns NULL. This is a query-result transformation; it **does not update the phone column in the DB**.
 
 ---
 
-## 11. Kết hợp TRIM, NULLIF và COALESCE để xử lý chuỗi trắng
+## 11. Combining TRIM, NULLIF, and COALESCE to Handle Blank Strings
 
-Một công thức thực tế:
+A practical formula:
 
 ```jpql
 COALESCE(
@@ -852,24 +852,24 @@ COALESCE(
 )
 ```
 
-Các bước:
+Steps:
 
-1. `TRIM(c.nickname)` bỏ dấu cách đầu/cuối theo ngữ nghĩa TRIM của JPQL/database.
-2. `NULLIF(..., '')` biến nickname rỗng sau trim thành NULL.
-3. `COALESCE(..., c.fullName)` chọn fullName nếu nickname không có giá trị sử dụng được.
+1. `TRIM(c.nickname)` removes leading/trailing spaces per JPQL/database TRIM semantics.
+2. `NULLIF(..., '')` turns a trimmed empty nickname into NULL.
+3. `COALESCE(..., c.fullName)` picks fullName when nickname has no usable value.
 
-### 11.1. Kết quả với dữ liệu mẫu
+### 11.1. Results on Sample Data
 
-| nickname | TRIM(nickname) | NULLIF(TRIM(...), '') | Kết quả cuối |
+| nickname | TRIM(nickname) | NULLIF(TRIM(...), '') | Final Result |
 |---|---|---|---|
 | `"An"` | `"An"` | `"An"` | An |
 | NULL | NULL | NULL | fullName |
 | `"   "` | `""` | NULL | fullName |
 | `"  Binh  "` | `"Binh"` | `"Binh"` | Binh |
 
-Công thức này chỉ giải quyết **dấu cách** theo quy tắc TRIM mặc định. Các trường hợp tab, newline, Unicode whitespace hoặc quy tắc chuẩn hóa tên riêng có thể cần xử lý khác ở application layer hoặc database.
+This formula only handles **spaces** under default TRIM rules. Tabs, newlines, Unicode whitespace, or person-name normalization rules may need different handling in the application layer or database.
 
-### 11.2. Query hoàn chỉnh
+### 11.2. Complete Query
 
 ```jpql
 SELECT
@@ -882,19 +882,19 @@ FROM Customer c
 ORDER BY c.id
 ```
 
-Ứng dụng có thể dùng kết quả làm tên hiển thị mà không phải tự viết fallback ở từng màn hình.
+The application can use the result directly as the display name without writing fallback logic on every screen.
 
-### 11.3. Cẩn thận với database coi chuỗi rỗng như NULL
+### 11.3. Beware Databases Treating Empty Strings as NULL
 
-Một số DBMS có semantics riêng về chuỗi rỗng (ví dụ Oracle thường coi chuỗi rỗng trong cột VARCHAR2 như NULL). Khi chạy thực tế, nên kiểm tra kết quả `TRIM` và `NULLIF` trên database đang dùng, nhất là với dữ liệu legacy.
+Some DBMSs have specific semantics for empty strings (e.g., Oracle commonly treats empty strings in `VARCHAR2` columns as NULL). In production runs, check `TRIM` and `NULLIF` behavior on your database, especially with legacy data.
 
-Không phải database nào cũng phân biệt `''` với `NULL` giống nhau ở tất cả kiểu cột.
+Not every database distinguishes `''` from `NULL` identically across all column types.
 
 ---
 
-## 12. Kết hợp CASE với COALESCE
+## 12. Combining CASE with COALESCE
 
-Một yêu cầu điển hình: phân hạng theo điểm, nhưng NULL nghĩa là 0 **chỉ trong công thức phân hạng**.
+A typical requirement: assign tiers by points, treating NULL as 0 **solely inside the tiering formula**.
 
 ```jpql
 CASE
@@ -906,9 +906,9 @@ CASE
 END
 ```
 
-Không cần viết `IS NULL` riêng nếu nghiệp vụ đã quyết định NULL được xử lý như 0.
+No separate `IS NULL` branch is needed if business policy treats NULL as 0.
 
-Ngược lại, nếu muốn phân biệt “chưa có điểm”:
+Conversely, if you want to distinguish "unrated":
 
 ```jpql
 CASE
@@ -919,49 +919,49 @@ CASE
 END
 ```
 
-Hai câu query **không tương đương về nghiệp vụ**. Công thức đúng là công thức phản ánh rõ chính sách mong muốn.
+These two queries **are not business-equivalent**. The right formula is the one reflecting the intended policy.
 
-### 12.1. Nên chọn cách nào?
+### 12.1. Which One Should You Choose?
 
-| Nhu cầu | Gợi ý |
+| Need | Suggestion |
 |---|---|
-| Thiếu điểm được xem là 0 khi tính hạng | `COALESCE(points, 0)` |
-| Thiếu điểm phải là trạng thái riêng | `CASE WHEN points IS NULL ...` |
-| Chỉ muốn hiển thị 0 trong báo cáo | `SELECT COALESCE(points, 0)` |
-| Cần sửa dữ liệu lưu trữ để hết NULL | Migration/update có kiểm soát, không chỉ COALESCE |
-| Logic phân hạng phức tạp, thay đổi thường xuyên | Cân nhắc domain service/rule engine hoặc một policy được quản lý tập trung |
+| Missing points count as 0 for tiering | `COALESCE(points, 0)` |
+| Missing points must be a separate status | `CASE WHEN points IS NULL ...` |
+| Only want to display 0 in a report | `SELECT COALESCE(points, 0)` |
+| Need to clean stored data to eliminate NULLs | Controlled migration/update, not just COALESCE |
+| Complex, frequently changing tier logic | Consider a domain service/rule engine or centrally managed policy |
 
 ---
 
-## 13. Dùng CASE trong SELECT
+## 13. Using CASE in SELECT
 
-Một cách phổ biến là tính cột hiển thị thay vì trả toàn bộ entity.
+A common pattern computes display columns instead of returning entire entities.
 
 ```jpql
 SELECT
     c.id,
     c.fullName,
     CASE
-        WHEN c.status = :active THEN 'Hoạt động'
-        WHEN c.status = :suspended THEN 'Tạm khóa'
-        ELSE 'Không hoạt động'
+        WHEN c.status = :active THEN 'Active'
+        WHEN c.status = :suspended THEN 'Suspended'
+        ELSE 'Inactive'
     END
 FROM Customer c
 ```
 
-Nếu dùng `Object[]`, các vị trí lần lượt:
+If using `Object[]`, positions are:
 
 ```text
 row[0] -> Long ID
 row[1] -> String fullName
-row[2] -> String label được tính từ CASE
+row[2] -> String label computed by CASE
 ```
 
-Dữ liệu do CASE tạo ra **không tự trở thành một persistent field** của entity. Nếu gọi `SELECT c` và c có entity mapping như trước, một CASE trong query khác không làm thêm cột `statusLabel` vào entity.
+Data produced by CASE **does not become a persistent field** of the entity. Calling `SELECT c` later still uses the entity's mapping; a CASE in another query does not add a `statusLabel` column to the entity.
 
-### 13.1. Dùng constructor expression thay Object[]
+### 13.1. Using Constructor Expressions Instead of Object[]
 
-Để tránh cast theo vị trí, định nghĩa DTO:
+To avoid positional casts, define a DTO:
 
 ```java
 package demo.dto;
@@ -984,9 +984,9 @@ SELECT NEW demo.dto.CustomerCard(
         c.fullName
     ),
     CASE c.status
-        WHEN :active THEN 'Hoạt động'
-        WHEN :suspended THEN 'Tạm khóa'
-        ELSE 'Không hoạt động'
+        WHEN :active THEN 'Active'
+        WHEN :suspended THEN 'Suspended'
+        ELSE 'Inactive'
     END,
     COALESCE(c.loyaltyPoints, 0)
 )
@@ -1003,9 +1003,9 @@ List<CustomerCard> cards = em.createQuery(
         c.id,
         COALESCE(NULLIF(TRIM(c.nickname), ''), c.fullName),
         CASE c.status
-            WHEN :active THEN 'Hoạt động'
-            WHEN :suspended THEN 'Tạm khóa'
-            ELSE 'Không hoạt động'
+            WHEN :active THEN 'Active'
+            WHEN :suspended THEN 'Suspended'
+            ELSE 'Inactive'
         END,
         COALESCE(c.loyaltyPoints, 0)
     )
@@ -1018,23 +1018,23 @@ List<CustomerCard> cards = em.createQuery(
     .getResultList();
 ```
 
-Ví dụ dùng Java text block (Java 15+) và record (Java 16+); trên Java cũ có thể dùng String ghép và DTO class có constructor public tương ứng.
+Examples use Java text blocks (Java 15+) and records (Java 16+); on older Java versions, use concatenated Strings and a DTO class with a matching public constructor.
 
-### 13.2. Điều kiện để constructor projection hoạt động
+### 13.2. Requirements for Constructor Projection to Work
 
-- Dùng tên class đầy đủ `demo.dto.CustomerCard` trong `NEW`.
-- Class có constructor truy cập được với đúng số lượng và kiểu tham số.
-- Type của CASE và COALESCE tương thích với kiểu constructor.
-- Nếu một biểu thức có thể trả NULL, DTO nên dùng wrapper/reference type thay vì primitive không chấp nhận null.
-- Provider cần hỗ trợ cú pháp/kiểu của constructor expression đúng phiên bản JPA/Jakarta Persistence đang dùng.
+- Use the fully qualified class name `demo.dto.CustomerCard` in `NEW`.
+- The class has an accessible constructor with the exact parameter count and types.
+- Types of CASE and COALESCE match the constructor's parameter types.
+- If an expression can return NULL, the DTO should use wrapper/reference types rather than primitives that reject null.
+- The provider must support constructor expression syntax/types for your JPA/Jakarta Persistence version.
 
-Record có canonical constructor public khi record public; nhưng nếu dùng provider/phiên bản cũ không tương thích, có thể thay bằng POJO DTO truyền thống.
+A public record has a public canonical constructor; if an older provider/version is incompatible, use a traditional POJO DTO instead.
 
 ---
 
-## 14. Kiểu kết quả của CASE, COALESCE và NULLIF
+## 14. Result Types of CASE, COALESCE, and NULLIF
 
-JPQL là ngôn ngữ truy vấn có hệ thống kiểu. Không nên tạo các nhánh hoàn toàn không tương thích:
+JPQL is a typed query language. Do not construct completely incompatible branches:
 
 ```jpql
 CASE
@@ -1043,9 +1043,9 @@ CASE
 END
 ```
 
-Một nhánh String, một nhánh Integer dễ gây lỗi phân tích hoặc chuyển kiểu không portable.
+One String branch and one Integer branch easily cause parse errors or non-portable type conversions.
 
-Nên chọn cùng loại:
+Use matching types:
 
 ```jpql
 CASE
@@ -1054,7 +1054,7 @@ CASE
 END
 ```
 
-hoặc:
+or:
 
 ```jpql
 CASE
@@ -1063,9 +1063,9 @@ CASE
 END
 ```
 
-### 14.1. Số và BigDecimal
+### 14.1. Numbers and BigDecimal
 
-Giả sử Order có `totalAmount: BigDecimal`:
+Suppose Order has `totalAmount: BigDecimal`:
 
 ```jpql
 COALESCE(o.totalAmount, :zeroAmount)
@@ -1077,23 +1077,23 @@ Java:
 .setParameter("zeroAmount", BigDecimal.ZERO)
 ```
 
-Điều này giúp bảo toàn ý định dùng số thập phân. Không nhất thiết mọi provider/dialect sẽ xử lý giống nhau khi trộn literal Integer `0` với `BigDecimal`; nên ràng buộc tham số đúng kiểu cho biểu thức quan trọng.
+This preserves decimal intent. Not every provider/dialect handles mixing an Integer literal `0` with `BigDecimal` identically; bind typed parameters for important expressions.
 
-### 14.2. NULLIF giữ ý nghĩa kiểu của biểu thức đầu
+### 14.2. NULLIF Preserves the Type Semantics of the First Expression
 
-Ví dụ:
+Example:
 
 ```jpql
 NULLIF(o.totalAmount, :zeroAmount)
 ```
 
-Trả giá trị số của `o.totalAmount` nếu khác zero, hoặc NULL nếu bằng zero. Không dùng một String parameter để so sánh với `BigDecimal` rồi mong tự chuyển kiểu đáng tin cậy.
+Returns `o.totalAmount` if non-zero, or NULL if equal to zero. Do not pass a String parameter to compare against `BigDecimal` expecting reliable automatic conversion.
 
-### 14.3. Kiểu trả về aggregate
+### 14.3. Aggregate Return Types
 
-Khi `SUM` trên thuộc tính BigDecimal, kết quả thường là BigDecimal theo quy tắc JPQL aggregate. Khi `COUNT`, kiểu kết quả là Long. Nếu dùng các kết quả đó trong constructor projection, phải khai báo kiểu constructor phù hợp.
+When `SUM` runs on a BigDecimal attribute, the result is typically BigDecimal per JPQL aggregate rules. For `COUNT`, the result type is Long. When passing these into a constructor projection, declare matching constructor parameter types.
 
-### 14.4. Literal NULL trong CASE
+### 14.4. NULL Literal in CASE
 
 ```jpql
 CASE
@@ -1102,15 +1102,15 @@ CASE
 END
 ```
 
-Kết quả có thể NULL; DTO nên dùng `String` (reference type). Với các CASE số có ELSE NULL, không dùng primitive `int` trong constructor nếu có khả năng nhận NULL.
+The result can be NULL; the DTO should use `String` (reference type). With numeric CASEs having `ELSE NULL`, do not use primitive `int` in the constructor if NULL is possible.
 
 ---
 
-## 15. Dùng biểu thức trong WHERE
+## 15. Using Expressions in WHERE
 
-Trong `WHERE`, CASE, COALESCE hoặc NULLIF có thể tham gia một predicate.
+In `WHERE`, CASE, COALESCE, or NULLIF can participate in a predicate.
 
-### 15.1. Lọc theo điểm với NULL mặc định bằng 0
+### 15.1. Filtering by Points with NULL Defaulting to 0
 
 ```jpql
 SELECT c
@@ -1118,14 +1118,14 @@ FROM Customer c
 WHERE COALESCE(c.loyaltyPoints, 0) >= :minimum
 ```
 
-Nếu `minimum = 30`:
+If `minimum = 30`:
 
-- Nguyễn An (80) được chọn.
-- Phạm Dung (35) được chọn.
-- Trần Bình (NULL → 0) không được chọn.
-- Lê Chi (0) không được chọn.
+- Nguyễn An (80) is selected.
+- Phạm Dung (35) is selected.
+- Trần Bình (NULL → 0) is not selected.
+- Lê Chi (0) is not selected.
 
-### 15.2. Lọc khách có nickname dùng được
+### 15.2. Filtering Customers with a Usable Nickname
 
 ```jpql
 SELECT c
@@ -1133,9 +1133,9 @@ FROM Customer c
 WHERE NULLIF(TRIM(c.nickname), '') IS NOT NULL
 ```
 
-Khách có nickname NULL, rỗng hoặc chỉ toàn dấu cách bị loại, theo semantics TRIM và database.
+Customers whose nickname is NULL, empty, or space-only are excluded, per TRIM and database semantics.
 
-### 15.3. CASE trả số cho một phép so sánh
+### 15.3. CASE Returning a Number for Comparison
 
 ```jpql
 SELECT c
@@ -1148,7 +1148,7 @@ WHERE
     END >= :threshold
 ```
 
-Về nghiệp vụ, chỉ khách ACTIVE đạt ngưỡng điểm mới được chọn. Nhưng câu này **khó đọc hơn** một predicate Boolean tương đương:
+In business terms, only ACTIVE customers meeting the point threshold are selected. Yet this query is **harder to read** than an equivalent Boolean predicate:
 
 ```jpql
 SELECT c
@@ -1157,11 +1157,11 @@ WHERE c.status = :active
   AND COALESCE(c.loyaltyPoints, 0) >= :threshold
 ```
 
-Thường nên ưu tiên predicate Boolean trực tiếp cho `WHERE` vì dễ giải thích và có thể giúp optimizer hơn, thay vì đưa mọi điều kiện vào CASE.
+Usually prefer direct Boolean predicates in `WHERE` because they are easier to explain and can help the optimizer, rather than packing every condition into CASE.
 
-### 15.4. CASE không phải predicate Boolean mặc định
+### 15.4. CASE Is Not a Boolean Predicate by Default
 
-Không nên viết một CASE trả String trong `WHERE`:
+Do not write a String-returning CASE bare in `WHERE`:
 
 ```jpql
 WHERE CASE
@@ -1170,7 +1170,7 @@ WHERE CASE
 END
 ```
 
-`WHERE` cần một điều kiện; một String không phải predicate. Có thể so sánh kết quả CASE với giá trị:
+`WHERE` requires a boolean condition; a String is not a predicate. You could compare the CASE result against a value:
 
 ```jpql
 WHERE (
@@ -1181,7 +1181,7 @@ WHERE (
 ) = 'YES'
 ```
 
-Nhưng đây thường là cách viết vòng vèo so với:
+Yet that is usually a roundabout way to write:
 
 ```jpql
 WHERE c.status = :active
@@ -1189,11 +1189,11 @@ WHERE c.status = :active
 
 ---
 
-## 16. Dùng CASE trong ORDER BY
+## 16. Using CASE in ORDER BY
 
-Một nhu cầu thực tế là sắp xếp theo thứ tự nghiệp vụ thay vì thứ tự alphabet.
+A practical need is sorting by business priority rather than alphabetical order.
 
-Ví dụ trạng thái ưu tiên:
+For example, priority status order:
 
 1. ACTIVE.
 2. SUSPENDED.
@@ -1211,9 +1211,9 @@ ORDER BY
     c.id ASC
 ```
 
-Đây là sắp xếp theo **biểu thức hạng số**. Thêm `c.id ASC` làm khóa phụ để có thứ tự ổn định hơn khi nhiều Customer cùng hạng, rất quan trọng nếu có phân trang.
+This sorts by a **numeric rank expression**. Adding `c.id ASC` as a secondary key gives a stable order when multiple Customers share the same rank, which is critical for pagination.
 
-### 16.1. COALESCE trong ORDER BY
+### 16.1. COALESCE in ORDER BY
 
 ```jpql
 SELECT c
@@ -1222,9 +1222,9 @@ ORDER BY COALESCE(c.loyaltyPoints, 0) DESC,
          c.id ASC
 ```
 
-Khách chưa có điểm được xem như 0 trong thứ tự sắp xếp.
+Customers without points are treated as 0 in the sort order.
 
-Nếu muốn NULL luôn đứng cuối mà không trộn với 0:
+If you want NULLs always last without mixing them with 0:
 
 ```jpql
 SELECT c
@@ -1235,25 +1235,25 @@ ORDER BY
     c.id ASC
 ```
 
-Nhờ rank `0/1`, hàng có điểm thật được đặt trước hàng NULL; trong nhóm có điểm thật, thứ tự giảm dần.
+With the `0/1` rank, rows with real points come before NULL rows; within the real-points group, order is descending.
 
-### 16.2. Những lưu ý về ORDER BY
+### 16.2. Notes on ORDER BY
 
-- Tên field JPQL là thuộc tính Java.
-- Biểu thức sort có thể khiến DB phải tính giá trị cho nhiều hàng.
-- Có trường hợp index trên cột gốc không được dùng trực tiếp để đáp ứng thứ tự tính toán.
-- Hỗ trợ biểu thức phức tạp và cách sinh SQL phụ thuộc provider/dialect; nên thử query trên stack đang dùng.
-- Khi phân trang, nên có tie-breaker như ID để tránh thứ tự thay đổi khó dự đoán giữa các trang.
+- JPQL field names are Java attributes.
+- Computed sort expressions can force the DB to evaluate them across many rows.
+- In some cases, an index on the base column cannot be used directly for a computed sort order.
+- Complex expression support and SQL generation vary by provider/dialect; test the query on your target stack.
+- With pagination, add a tie-breaker like ID to prevent unpredictable order shifts across pages.
 
 ---
 
-## 17. CASE, COALESCE và aggregation
+## 17. CASE, COALESCE, and Aggregation
 
-Biểu thức điều kiện đặc biệt hữu ích trong báo cáo, nhưng cần phân biệt `NULL` do không có hàng ghép với `NULL` từ dữ liệu cột.
+Conditional expressions are especially helpful in reports, though you must distinguish `NULL` caused by unmatched join rows from `NULL` in column data.
 
-### 17.1. SUM khi không có hàng phù hợp
+### 17.1. SUM When No Matching Rows Exist
 
-Giả sử muốn tổng `totalAmount` của các đơn đã thanh toán, theo từng Customer. Một cách dùng JPQL association join với điều kiện ON:
+Suppose you want the sum of `totalAmount` for paid orders per Customer. One approach uses a JPQL association join with an ON condition:
 
 ```jpql
 SELECT
@@ -1274,42 +1274,42 @@ Binding:
 .setParameter("zeroAmount", BigDecimal.ZERO)
 ```
 
-Kết quả mong muốn:
+Expected results:
 
-| Customer | Đơn PAID | SUM trước COALESCE | Kết quả cuối |
+| Customer | PAID Orders | SUM before COALESCE | Final Result |
 |---|---|---|---:|
 | Nguyễn An | 150.00 | 150.00 | 150.00 |
-| Trần Bình | Không có | NULL | 0.00 |
-| Lê Chi | Không có | NULL | 0.00 |
-| Phạm Dung | Không có | NULL | 0.00 |
+| Trần Bình | None | NULL | 0.00 |
+| Lê Chi | None | NULL | 0.00 |
+| Phạm Dung | None | NULL | 0.00 |
 
-`SUM` trên tập giá trị rỗng/thực chất không có giá trị non-null thường trả NULL; `COALESCE` đưa về 0 cho mục đích báo cáo.
+`SUM` over an empty or effectively all-null value set normally returns NULL; `COALESCE` turns it into 0 for reporting.
 
-### 17.2. Tại sao dùng LEFT JOIN?
+### 17.2. Why Use LEFT JOIN?
 
-`LEFT JOIN` giữ Customer ngay cả khi không có đơn tương ứng:
+`LEFT JOIN` preserves Customer even when there are no matching orders:
 
 ```text
 Customer ---- LEFT JOIN ---- PurchaseOrder
      |
-     +-- Có order  -> lấy các hàng ghép
+     +-- Has orders   -> retrieves matched rows
      |
-     +-- Không order -> vẫn giữ Customer
-                         cột phía Order có thể NULL
+     +-- No orders    -> still keeps Customer
+                         Order-side columns can be NULL
 ```
 
-Nếu dùng `INNER JOIN`, Customer không có Order có thể biến mất khỏi kết quả hoàn toàn. `COALESCE(SUM(...), 0)` **không tự tạo lại những Customer đã bị INNER JOIN loại bỏ**.
+If using `INNER JOIN`, Customers without Orders disappear completely. `COALESCE(SUM(...), 0)` **cannot resurrect Customers already dropped by INNER JOIN**.
 
-### 17.3. Tại sao đặt điều kiện PAID trong ON thay vì WHERE?
+### 17.3. Why Place the PAID Condition in ON Instead of WHERE?
 
-So sánh:
+Compare:
 
 ```jpql
 FROM Customer c
 LEFT JOIN c.orders o ON o.status = :paid
 ```
 
-với:
+with:
 
 ```jpql
 FROM Customer c
@@ -1317,27 +1317,27 @@ LEFT JOIN c.orders o
 WHERE o.status = :paid
 ```
 
-Trong cách thứ hai, khi không có Order PAID, `o.status` có thể NULL, điều kiện WHERE không TRUE, dẫn tới **loại bỏ Customer**. LEFT JOIN lúc ấy không còn bảo toàn nhóm khách không có đơn thanh toán như mong muốn.
+In the second form, when there is no PAID Order, `o.status` can be NULL, the WHERE condition fails to be TRUE, and the **Customer is dropped**. LEFT JOIN then fails to preserve customers without paid orders as desired.
 
-Đây là một nguyên nhân phổ biến khiến báo cáo “tổng bằng 0” bỏ mất khách hàng.
+This is a common reason "zero-total" reports lose customers.
 
-### 17.4. COUNT khác SUM
+### 17.4. COUNT Differs from SUM
 
-`COUNT` thường trả `Long` và bằng 0 khi không có giá trị/hàng phù hợp trong nhóm. `SUM` có thể trả NULL khi không có giá trị phù hợp.
+`COUNT` typically returns `Long` and equals 0 when no matching values/rows exist in the group. `SUM` can return NULL when there are no matching values.
 
-Vì thế:
+Therefore:
 
 ```jpql
 COUNT(o)
 ```
 
-không cần `COALESCE(..., 0)` chỉ để xử lý “nhóm có 0 order” nếu nhóm Customer vẫn tồn tại do LEFT JOIN. Nhưng khi nhóm đã bị loại bởi WHERE/INNER JOIN thì cả COUNT và COALESCE đều không thể trả ra nhóm đó.
+does not need `COALESCE(..., 0)` just to handle a "0-order group" if the Customer group remains thanks to LEFT JOIN. Yet if the group was dropped by WHERE/INNER JOIN, neither COUNT nor COALESCE can return that group.
 
 ---
 
-## 18. CASE với kết quả aggregate
+## 18. CASE with Aggregate Results
 
-Một ví dụ phân loại khách hàng theo số đơn:
+Example classifying customers by order count:
 
 ```jpql
 SELECT
@@ -1354,39 +1354,39 @@ GROUP BY c.id, c.fullName
 ORDER BY c.id
 ```
 
-Kết quả với `frequentMin = 2`:
+Results with `frequentMin = 2`:
 
-- Nguyễn An có hai đơn → `FREQUENT`.
-- Trần Bình có một đơn → `OCCASIONAL`.
-- Lê Chi không có đơn → `NO_ORDERS`.
-- Phạm Dung không có đơn → `NO_ORDERS`.
+- Nguyễn An has two orders → `FREQUENT`.
+- Trần Bình has one order → `OCCASIONAL`.
+- Lê Chi has zero orders → `NO_ORDERS`.
+- Phạm Dung has zero orders → `NO_ORDERS`.
 
-### 18.1. Aggregate trước, CASE sau
+### 18.1. Aggregate First, CASE After
 
-`COUNT(o)` tính số order của nhóm, CASE sử dụng kết quả đó để chọn nhãn.
+`COUNT(o)` computes the group's order count, and CASE uses that result to choose a label.
 
-Không phải cùng một công thức với “đếm số đơn PAID”. Muốn đếm chỉ đơn PAID, hãy đặt điều kiện phù hợp ở JOIN hoặc dùng một truy vấn khác thể hiện rõ loại đơn nào được đếm.
+This is not the same formula as "counting PAID orders". To count only PAID orders, place the proper condition on the JOIN or use a separate query clarifying which orders are counted.
 
-### 18.2. Biểu thức trong GROUP BY và tính portable
+### 18.2. Expressions in GROUP BY and Portability
 
-JPQL yêu cầu các biểu thức chọn ngoài aggregate được group hợp lệ. Trong ví dụ, `c.id` và `c.fullName` xuất hiện ở `GROUP BY` để query portable và rõ ý nghĩa.
+JPQL requires non-aggregate selected expressions to be validly grouped. In the example, `c.id` and `c.fullName` appear in `GROUP BY` so the query is portable and clear.
 
-Một số SQL dialect cho phép group theo biểu thức phức tạp, alias hoặc chỉ primary key dựa trên functional dependency; nhưng JPQL và provider có những giới hạn riêng. **Không mặc định** mọi biểu thức CASE/COALESCE đều được phép viết trực tiếp trong `GROUP BY` hoặc dùng alias SELECT ở đó trên mọi JPA provider.
+Some SQL dialects allow grouping by complex expressions, aliases, or just primary key via functional dependency; however, JPQL and providers have constraints. **Do not assume** every CASE/COALESCE expression can be placed directly in `GROUP BY` or referenced by SELECT alias across every JPA provider.
 
-Nếu cần report group theo “hạng điểm” tính bằng CASE, đôi khi giải pháp dễ quản lý hơn là:
+If a report needs grouping by a CASE-computed "point tier", often cleaner options are:
 
-- Query các thành phần cần thiết và group ở application với tập dữ liệu đủ nhỏ.
-- Dùng native SQL hoặc view khi report nặng/cần cú pháp DB cụ thể.
-- Thiết kế field hạng lưu riêng nếu dữ liệu cần index và có lifecycle cập nhật rõ.
-- Thử query JPQL trên provider trước khi quyết định hỗ trợ.
+- Query the required components and group in the application when datasets are small enough.
+- Use native SQL or views when reports are heavy or need DB-specific syntax.
+- Store a dedicated tier field if it needs indexing and has a clear update lifecycle.
+- Test the JPQL query on your target provider before committing to it.
 
 ---
 
-## 19. Dùng CASE hoặc COALESCE trong HAVING
+## 19. Using CASE or COALESCE in HAVING
 
-`HAVING` lọc **nhóm sau aggregation**, khác `WHERE` lọc từng hàng trước aggregation.
+`HAVING` filters **groups after aggregation**, whereas `WHERE` filters individual rows before aggregation.
 
-Ví dụ lấy Customer có tổng tiền PAID đủ ngưỡng:
+Example: fetch Customers whose PAID total meets a threshold:
 
 ```jpql
 SELECT
@@ -1408,50 +1408,50 @@ Binding:
 .setParameter("minimumTotal", new BigDecimal("100.00"))
 ```
 
-Một biểu thức CASE cũng có thể dựa vào kết quả aggregate trong SELECT/HAVING theo những gì JPQL provider hỗ trợ. Tuy nhiên, nếu chỉ cần điều kiện “tổng >= ngưỡng”, so sánh aggregate trực tiếp như trên dễ đọc hơn so với thêm CASE không cần thiết.
+A CASE expression can also reference aggregate results in SELECT/HAVING as supported by the JPQL provider. Still, if you only need "sum >= threshold", comparing the aggregate directly as above is easier to read than wrapping an unnecessary CASE.
 
-### 19.1. WHERE và HAVING khác nhau
+### 19.1. WHERE and HAVING Differ
 
-| Vị trí | Thời điểm logic | Ví dụ |
+| Position | Logical Timing | Example |
 |---|---|---|
-| WHERE | Lọc hàng trước khi group | `WHERE c.status = :active` |
-| JOIN ON | Hạn chế hàng ghép theo điều kiện join | `LEFT JOIN c.orders o ON o.status = :paid` |
-| HAVING | Lọc nhóm sau khi aggregate | `HAVING SUM(o.totalAmount) >= :min` |
+| WHERE | Filter rows before grouping | `WHERE c.status = :active` |
+| JOIN ON | Restrict matched rows per join condition | `LEFT JOIN c.orders o ON o.status = :paid` |
+| HAVING | Filter groups after aggregation | `HAVING SUM(o.totalAmount) >= :min` |
 
-Không đặt điều kiện lên Order trong WHERE khi muốn giữ những Customer không có Order phù hợp, trừ khi đã phân tích semantics mong muốn.
+Do not place Order conditions in WHERE when wanting to preserve Customers without matching Orders, unless you have analyzed the exact intended semantics.
 
 ---
 
-## 20. NULLIF trong công thức số
+## 20. NULLIF in Numeric Formulas
 
-Một cách dùng `NULLIF` là coi một giá trị số đặc biệt là “không thể dùng làm mẫu số”.
+One use of `NULLIF` is marking a special numeric value as "cannot be used as a denominator".
 
-Giả sử một entity báo cáo có:
+Suppose a reporting entity has:
 
 ```text
 totalAmount: BigDecimal
 discountAmount: BigDecimal
 ```
 
-Tỷ lệ giảm giá thường là:
+Discount ratio is normally:
 
 ```text
 discountAmount / totalAmount
 ```
 
-Nhưng với `totalAmount = 0`, phép chia có thể lỗi hoặc trả kết quả không phù hợp.
+Yet when `totalAmount = 0`, division can fail or produce unwanted results.
 
-Biểu thức minh họa:
+Illustrative expression:
 
 ```jpql
 o.discountAmount / NULLIF(o.totalAmount, :zeroAmount)
 ```
 
-Nếu mẫu số bằng 0, `NULLIF` trả NULL, từ đó phép tính có thể trả NULL theo semantics số học của database thay vì chia cho zero.
+If the denominator equals 0, `NULLIF` returns NULL, so the arithmetic expression can yield NULL under database numeric semantics instead of dividing by zero.
 
-**Lưu ý tính portable:** phép chia số thập phân, kiểu kết quả, độ chính xác và cách database xử lý biểu thức chứa NULL có thể khác nhau. Cần thử với dialect thật, đặc biệt trong báo cáo tài chính. Trong ví dụ entity trước đó chưa có field `discountAmount`; đoạn này mô tả một mapping mở rộng giả định.
+**Portability note:** decimal division, result types, precision, and how databases handle expressions containing NULL vary. Test on the real dialect, especially for financial reports. The earlier example entity did not have `discountAmount`; this section describes a hypothetical extended mapping.
 
-Nếu chỉ muốn diễn đạt kết quả bằng CASE:
+If expressing the outcome with CASE:
 
 ```jpql
 CASE
@@ -1460,27 +1460,27 @@ CASE
 END
 ```
 
-Nhưng không dùng CASE như cơ chế chắc chắn để tránh mọi lỗi đánh giá sớm trên mọi DBMS; cách optimizer xử lý biểu thức có thể khác nhau. Với nghiệp vụ quan trọng, dùng validation dữ liệu đầu vào và công thức được kiểm thử trên DB thật.
+Still, do not treat CASE as a guarantee against eager evaluation errors across all DBMSs; optimizer expression evaluation order can differ. For critical business logic, validate input data and test formulas on the real DB.
 
-### 20.1. NULLIF với một giá trị “sentinel”
+### 20.1. NULLIF with a "Sentinel" Value
 
-Ngoài 0, NULLIF có thể đổi những giá trị quy ước như `'N/A'`, `'-'` hoặc `'UNKNOWN'` thành NULL trong projection.
+Besides 0, NULLIF can turn convention values like `'N/A'`, `'-'`, or `'UNKNOWN'` into NULL in projections.
 
-Tuy nhiên, nếu sentinel tồn tại trong database do legacy design, giải pháp dài hạn có thể là migration và constraint đúng, không chỉ bọc mọi query bằng NULLIF mãi mãi.
+However, if sentinels exist in the database due to legacy design, the long-term solution is migration and proper constraints rather than wrapping every query in NULLIF forever.
 
 ---
 
-## 21. Kết hợp biểu thức trong một báo cáo tổng hợp
+## 21. Combining Expressions in an Aggregated Report
 
-Giả sử muốn danh sách Customer với:
+Suppose you want a Customer list with:
 
 - ID.
-- Tên hiển thị đã chuẩn hóa.
-- Nhãn trạng thái.
-- Điểm hiển thị.
-- Tổng tiền các đơn PAID.
+- Normalized display name.
+- Status label.
+- Displayed points.
+- Total amount of PAID orders.
 
-Định nghĩa DTO:
+Define DTO:
 
 ```java
 package demo.dto;
@@ -1506,9 +1506,9 @@ SELECT NEW demo.dto.CustomerSummary(
         c.fullName
     ),
     CASE c.status
-        WHEN :active THEN 'Hoạt động'
-        WHEN :suspended THEN 'Tạm khóa'
-        ELSE 'Không hoạt động'
+        WHEN :active THEN 'Active'
+        WHEN :suspended THEN 'Suspended'
+        ELSE 'Inactive'
     END,
     COALESCE(c.loyaltyPoints, 0),
     COALESCE(SUM(o.totalAmount), :zeroAmount)
@@ -1525,36 +1525,36 @@ GROUP BY
 ORDER BY c.id
 ```
 
-Ở đây:
+Here:
 
-1. `NULLIF(TRIM(...), '')` xử lý nickname trắng.
-2. `COALESCE` chọn tên hiển thị.
-3. `CASE` đổi enum sang nhãn.
-4. `COALESCE(loyaltyPoints, 0)` cho điểm mặc định trong DTO.
-5. `LEFT JOIN ... ON ...` bảo toàn Customer không có đơn PAID.
-6. `COALESCE(SUM(...), zeroAmount)` cho tổng PAID bằng 0 trong DTO.
-7. `GROUP BY` liệt kê các thuộc tính Customer ngoài aggregate được dùng trong projection.
+1. `NULLIF(TRIM(...), '')` handles blank nicknames.
+2. `COALESCE` chooses the display name.
+3. `CASE` maps enum to label.
+4. `COALESCE(loyaltyPoints, 0)` provides default points in the DTO.
+5. `LEFT JOIN ... ON ...` preserves Customers without PAID orders.
+6. `COALESCE(SUM(...), zeroAmount)` makes PAID total 0 in the DTO.
+7. `GROUP BY` lists all non-aggregate Customer attributes used in the projection.
 
-### 21.1. Vì sao không GROUP BY ngay nickname đã COALESCE?
+### 21.1. Why Not GROUP BY the COALESCEd Nickname Directly?
 
-Một số provider/DBMS cho phép group theo biểu thức phức tạp hoặc alias; nhưng cách portable hơn trong JPQL là group theo các state-valued path expressions tương ứng, sau đó dùng biểu thức tính toán trong SELECT. Đối với báo cáo phức tạp, luôn kiểm tra JPQL trên phiên bản provider dự kiến triển khai.
+Some providers/DBMSs allow grouping by complex expressions or aliases; however, the more portable JPQL approach is grouping by the underlying state-valued path expressions and placing the computed expression in SELECT. For complex reports, always test JPQL on the target provider version.
 
-### 21.2. Có bị nhân số hàng do JOIN không?
+### 21.2. Can JOIN Multiply Rows Here?
 
-Mỗi Customer có thể có nhiều Order; SQL JOIN sẽ tạo nhiều hàng trước aggregation. Vì vậy:
+Each Customer can have multiple Orders; the SQL JOIN produces multiple rows before aggregation. Therefore:
 
-- Không chọn các cột Order không nằm trong aggregate hoặc GROUP BY nếu chúng làm thay đổi hạt dữ liệu của báo cáo.
-- Phân biệt tổng theo toàn bộ order với tổng chỉ PAID.
-- Nếu join thêm một collection khác (ví dụ Customer có nhiều Address), có thể tạo phép nhân hàng, khiến `SUM` bị tính lặp.
-- Không xử lý bằng `DISTINCT` một cách máy móc; cần thiết kế query theo đúng mức dữ liệu muốn group.
+- Do not select Order columns outside aggregates or GROUP BY if they change the report's grain.
+- Distinguish totals over all orders from PAID-only totals.
+- Joining another collection (e.g., Customer has multiple Addresses) can multiply rows, causing `SUM` to double-count.
+- Do not blindly patch it with `DISTINCT`; design the query at the exact grain you want to group.
 
-Đây là một vấn đề độc lập với CASE/COALESCE, nhưng rất quan trọng khi các biểu thức được đưa vào report.
+This is independent of CASE/COALESCE, yet critical whenever expressions enter reports.
 
 ---
 
-## 22. Spring Data JPA với @Query
+## 22. Spring Data JPA with @Query
 
-Trong Spring Data JPA, có thể khai báo query và DTO projection trực tiếp ở repository.
+In Spring Data JPA, queries and DTO projections can be declared directly on repositories.
 
 ```java
 package demo.repository;
@@ -1577,9 +1577,9 @@ public interface CustomerRepository
             c.id,
             COALESCE(NULLIF(TRIM(c.nickname), ''), c.fullName),
             CASE c.status
-                WHEN :active THEN 'Hoạt động'
-                WHEN :suspended THEN 'Tạm khóa'
-                ELSE 'Không hoạt động'
+                WHEN :active THEN 'Active'
+                WHEN :suspended THEN 'Suspended'
+                ELSE 'Inactive'
             END,
             COALESCE(c.loyaltyPoints, 0)
         )
@@ -1593,7 +1593,7 @@ public interface CustomerRepository
 }
 ```
 
-Gọi từ service:
+Calling from a service:
 
 ```java
 @Service
@@ -1615,84 +1615,84 @@ public class CustomerQueryService {
 }
 ```
 
-Các import Spring `@Service` và `@Transactional` được bỏ khỏi snippet service cho gọn; class cần import `org.springframework.stereotype.Service` và `org.springframework.transaction.annotation.Transactional` khi chạy.
+Spring imports `@Service` and `@Transactional` are omitted from the service snippet for brevity; the class needs `org.springframework.stereotype.Service` and `org.springframework.transaction.annotation.Transactional` when running.
 
-### 22.1. Tại sao DTO phù hợp với biểu thức tính toán?
+### 22.1. Why Do DTOs Suit Computed Expressions?
 
-Nếu API chỉ cần những field hiển thị, DTO tránh:
+When an API only needs display fields, DTOs avoid:
 
-- Trả entity managed ra khỏi transaction.
-- Lazy loading ngoài ý muốn khi serialize.
-- Tính đi tính lại fallback ở nhiều tầng.
-- Tải các association không cần cho danh sách.
-- Ràng buộc response schema trực tiếp với entity schema.
+- Returning managed entities outside transactions.
+- Accidental lazy loading during serialization.
+- Re-implementing fallback logic across multiple layers.
+- Loading associations unneeded for list screens.
+- Coupling response schemas directly to entity schemas.
 
-Tuy nhiên, logic tính ở JPQL không tự biến thành một business invariant. Nếu hệ thống cần cùng một quy tắc ở nơi khác, hãy quản lý định nghĩa policy nhất quán.
+Still, calculation logic in JPQL does not automatically become a business invariant. If the system needs the same rule elsewhere, manage policy definitions consistently.
 
-### 22.2. Named parameter thay vì ghép chuỗi
+### 22.2. Named Parameters Instead of String Concatenation
 
-Tốt:
+Good:
 
 ```java
 .setParameter("active", CustomerStatus.ACTIVE)
 .setParameter("minimum", 30)
 ```
 
-Không nối input người dùng trực tiếp vào JPQL:
+Do not concatenate user input directly into JPQL:
 
 ```java
 String jpql = "SELECT c FROM Customer c WHERE c.fullName = '"
     + userInput + "'";
 ```
 
-Ghép chuỗi làm tăng nguy cơ JPQL injection, lỗi dấu nháy và mất khả năng tái sử dụng query plan. Hãy dùng bound parameters, bao gồm với giá trị so sánh trong CASE và NULLIF.
+String concatenation invites JPQL injection, quoting errors, and prevents query plan reuse. Use bound parameters, including for comparison values inside CASE and NULLIF.
 
 ---
 
-## 23. Hiệu năng: biểu thức có thể làm index khó dùng hơn
+## 23. Performance: Expressions Can Make Indexes Harder to Use
 
-Giả sử bảng `customers` có index:
+Suppose table `customers` has an index:
 
 ```sql
 CREATE INDEX idx_customers_loyalty
 ON customers (loyalty_points);
 ```
 
-Query:
+A query:
 
 ```jpql
 WHERE COALESCE(c.loyaltyPoints, 0) >= :min
 ```
 
-có thể khiến database phải tính biểu thức trên cột trước khi so sánh, thay vì dùng trực tiếp index trên cột theo cách tối ưu. Một số DBMS có function-based/expression index hoặc optimizer rewrite, nhưng đó là hành vi DB-specific.
+can force the database to evaluate the expression on the column before comparing, instead of directly using the column index optimally. Some DBMSs offer function-based/expression indexes or optimizer rewrites, though that behavior is DB-specific.
 
-### 23.1. Có thể viết lại predicate
+### 23.1. Predicates Can Sometimes Be Rewritten
 
-Nếu `:min` luôn dương và NULL được coi như 0, thì:
+If `:min` is always positive and NULL is treated as 0, then:
 
 ```jpql
 WHERE c.loyaltyPoints >= :min
 ```
 
-cho cùng tập kết quả về mặt chọn hàng: giá trị NULL không thỏa điều kiện, 0 cũng không đạt ngưỡng dương.
+produces the same row selection: NULL values do not satisfy the condition, and 0 does not reach a positive threshold either.
 
-Nếu `:min = 0`, hai biểu thức không còn giống nhau:
+If `:min = 0`, the two expressions are no longer identical:
 
-- `COALESCE(NULL, 0) >= 0` là TRUE.
-- `NULL >= 0` là UNKNOWN, row bị loại.
+- `COALESCE(NULL, 0) >= 0` is TRUE.
+- `NULL >= 0` is UNKNOWN, so the row is dropped.
 
-Vì vậy không thể bỏ COALESCE mà không chứng minh điều kiện biên.
+Thus you cannot drop COALESCE without proving boundary conditions.
 
-Một cách viết minh bạch nếu muốn cả NULL được xem như 0 cho ngưỡng không âm:
+A transparent way to write it when NULL should count as 0 for non-negative thresholds:
 
 ```jpql
 WHERE c.loyaltyPoints >= :min
    OR (c.loyaltyPoints IS NULL AND :min <= 0)
 ```
 
-Cách nào nhanh hơn còn phụ thuộc dữ liệu, index, kế hoạch thực thi và loại tham số. Cần benchmark chứ không có quy tắc “OR luôn tốt hơn COALESCE”.
+Which is faster depends on data, indexes, execution plans, and parameter types. Benchmark rather than assuming "OR is always better than COALESCE".
 
-### 23.2. CASE trong ORDER BY có thể cần sort
+### 23.2. CASE in ORDER BY Can Require Sorting
 
 ```jpql
 ORDER BY
@@ -1703,110 +1703,110 @@ ORDER BY
     c.id
 ```
 
-Sắp xếp theo rank tính toán có thể khiến DB không dùng trực tiếp index đơn giản trên `customer_status` cho toàn bộ thứ tự. Với query lớn, cần xem `EXPLAIN` và cân nhắc index biểu thức hoặc cột rank có chiến lược cập nhật rõ nếu workload đòi hỏi.
+Sorting by a computed rank can prevent the DB from directly using a simple index on `customer_status` for the full order. For large queries, inspect `EXPLAIN` and consider expression indexes or an explicitly updated rank column if workloads demand it.
 
-### 23.3. Lặp công thức trong nhiều nơi
+### 23.3. Repeating Formulas in Multiple Places
 
-Nếu cùng `CASE` xuất hiện trong SELECT, ORDER BY, HAVING và nhiều endpoint:
+If the same `CASE` appears in SELECT, ORDER BY, HAVING, and across many endpoints:
 
-- Truy vấn khó đọc/khó bảo trì.
-- Business policy thay đổi dễ gây lệch giữa endpoint.
-- Nhà phát triển có thể quên cập nhật một nơi.
-- Optimizer có thể xử lý biểu thức lặp theo cách khác nhau.
+- Queries become hard to read and maintain.
+- Business policy changes easily drift across endpoints.
+- Developers may forget to update one spot.
+- The optimizer may handle repeated expressions differently.
 
-Cân nhắc xây query builder/repository abstraction, materialized/reporting view, hoặc đưa policy sang service nếu dữ liệu nhỏ và không cần lọc/sắp xếp ở database.
+Consider building a query builder/repository abstraction, materialized/reporting views, or moving policy into services when datasets are small and DB-level filtering/sorting is unnecessary.
 
-Không tạo cột computed/index một cách tự động cho mọi CASE: hãy đo xem truy vấn thực sự là bottleneck.
-
----
-
-## 24. Giới hạn portable của JPQL và provider
-
-Các hàm `CASE`, `COALESCE`, `NULLIF` thuộc phần cú pháp điều kiện của JPQL. Tuy nhiên, khi kết hợp với những vị trí phức tạp, database và JPA provider có thể tạo ra khác biệt:
-
-- **Kiểu literal:** Integer, Long, BigDecimal, String, enum cần tương thích.
-- **Enum mapping:** cách so sánh parameter/literal khác giữa mapping STRING và ORDINAL.
-- **NULL và chuỗi rỗng:** Oracle và một số database có hành vi đáng chú ý.
-- **TRIM/chuỗi Unicode:** không tự chuẩn hóa mọi whitespace/diacritics.
-- **ORDER BY expressions:** khả năng đẩy sort xuống DB và hỗ trợ vị trí/alias khác nhau.
-- **GROUP BY expressions:** cú pháp hợp lệ trên một database không mặc nhiên là JPQL portable.
-- **Nested CASE trong aggregate:** provider có thể hỗ trợ khác nhau, nhất là khi aggregate nhận biểu thức phức tạp.
-- **HQL riêng của Hibernate:** có những extension không phải cú pháp JPA chuẩn.
-- **Native SQL functions:** chỉ dùng nếu đã quyết định chấp nhận phụ thuộc dialect.
-- **Parameter inference:** COALESCE với nhiều kiểu khác nhau hoặc NULL parameter có thể gây lỗi type inference.
-
-**Nguyên tắc:** viết JPQL với entity attributes, các giá trị tương thích và cấu trúc chuẩn trước. Khi yêu cầu query vượt khả năng portable, hãy dùng extension/native SQL có chủ đích, ghi rõ phụ thuộc và kiểm thử trên database triển khai.
+Do not create computed columns/indexes automatically for every CASE: measure whether the query is actually a bottleneck.
 
 ---
 
-## 25. Các lỗi thường gặp
+## 24. Portable Limits of JPQL and Providers
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+`CASE`, `COALESCE`, and `NULLIF` belong to JPQL's conditional syntax. However, when combined in complex positions, databases and JPA providers can differ:
+
+- **Literal types:** Integer, Long, BigDecimal, String, and enums must align.
+- **Enum mapping:** parameter/literal comparison differs between STRING and ORDINAL mappings.
+- **NULL and empty string:** Oracle and some databases have notable behavior.
+- **TRIM/Unicode strings:** does not normalize all whitespace/diacritics automatically.
+- **ORDER BY expressions:** push-down sort capabilities and alias/position support differ.
+- **GROUP BY expressions:** syntax valid on one database is not automatically portable JPQL.
+- **Nested CASE in aggregates:** provider support varies, especially when aggregates wrap complex expressions.
+- **Hibernate-specific HQL:** includes extensions beyond standard JPA syntax.
+- **Native SQL functions:** use only after deliberately accepting dialect dependency.
+- **Parameter inference:** COALESCE with mixed types or NULL parameters can trigger type inference errors.
+
+**Principle:** write JPQL first with entity attributes, compatible types, and standard structures. When query needs exceed portable limits, deliberately use extensions/native SQL, document the dependency, and test on the deployment database.
+
+---
+
+## 25. Common Mistakes
+
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| `CASE` cho kết quả không mong muốn khi field NULL | Predicate có NULL trả UNKNOWN | Dùng `IS NULL` hoặc COALESCE có chủ đích |
-| Khách có 80 điểm thành SILVER thay vì GOLD | WHEN ít nghiêm ngặt đứng trước | Sắp xếp điều kiện từ ưu tiên cao xuống |
-| `CASE nickname WHEN NULL` không hoạt động | Simple CASE không dùng so sánh NULL đúng cách | Dùng searched CASE với `IS NULL` |
-| COALESCE trả chuỗi gồm dấu cách | Chuỗi trắng khác NULL | `NULLIF(TRIM(...), '')` |
-| Query thiếu khách không có đơn | INNER JOIN hoặc WHERE trên phía LEFT JOIN | Dùng LEFT JOIN và ON đúng chỗ |
-| Tổng doanh thu trả NULL | SUM không có giá trị | `COALESCE(SUM(...), zeroAmount)` |
-| Dùng COALESCE nhưng Customer vẫn biến mất | Hàng bị loại bởi JOIN/WHERE | Phân tích cardinality trước khi fallback |
-| DTO constructor lỗi | Số/kiểu tham số không khớp | Khớp Long/Integer/BigDecimal/String, xử lý NULL |
-| CASE trả String ở một nhánh, số ở nhánh khác | Type không tương thích | Dùng cùng kiểu kết quả |
-| Truy vấn lọc chậm | Hàm bọc cột làm giảm sử dụng index | Kiểm tra EXPLAIN, cân nhắc rewrite/index |
-| JPQL báo unknown column | Dùng tên cột SQL trong JPQL | Dùng attribute Java và entity name |
-| GROUP BY lỗi | Chọn thuộc tính không aggregate và không group hợp lệ | Group theo state-valued paths tương ứng |
-| COUNT trả 0 còn SUM trả NULL | Semantics aggregate khác nhau | Dùng fallback đúng trên SUM |
-| NULLIF không ghi NULL xuống DB | NULLIF chỉ là biểu thức query | Muốn sửa dữ liệu phải update/migrate |
-| Dùng query nối chuỗi input | Injection/cú pháp lỗi | Named parameters |
-| Sort phân trang thiếu ổn định | Nhiều hàng cùng rank CASE | Thêm khóa phụ như c.id |
-| Kết quả sai khi tên không có dấu cách chuẩn | TRIM không xử lý mọi whitespace | Thiết kế chuẩn hóa đầu vào |
-| Query chạy ở Hibernate nhưng lỗi ở provider khác | Dùng extension ngoài JPQL portable | Kiểm tra spec, đổi query hoặc ghi rõ phụ thuộc |
+| `CASE` gives unexpected result on NULL field | Predicate with NULL evaluates to UNKNOWN | Use `IS NULL` or intentional COALESCE |
+| Customer with 80 points becomes SILVER instead of GOLD | Less strict WHEN appears first | Order conditions from highest priority down |
+| `CASE nickname WHEN NULL` fails to match | Simple CASE cannot test NULL with `=` | Use searched CASE with `IS NULL` |
+| COALESCE returns a space-only string | Blank string differs from NULL | `NULLIF(TRIM(...), '')` |
+| Query misses customers with zero orders | INNER JOIN or WHERE on LEFT JOIN side | Use LEFT JOIN and ON in the right place |
+| Total revenue returns NULL | SUM has no values | `COALESCE(SUM(...), zeroAmount)` |
+| Customer still vanishes despite COALESCE | Row already dropped by JOIN/WHERE | Analyze cardinality before applying fallback |
+| DTO constructor error | Parameter count/types mismatch | Match Long/Integer/BigDecimal/String, handle NULLs |
+| CASE returns String in one branch, number in another | Incompatible types | Use identical result types |
+| Filter query is slow | Wrapping column in function hinders index use | Check EXPLAIN, consider rewrite/index |
+| JPQL reports unknown column | SQL column name used in JPQL | Use Java attribute and entity name |
+| GROUP BY fails | Selecting unaggregated, ungrouped attribute | Group by matching state-valued paths |
+| COUNT returns 0 while SUM returns NULL | Aggregate semantics differ | Apply fallback properly on SUM |
+| NULLIF does not write NULL to DB | NULLIF is only a query expression | Updating data requires update/migration |
+| Query concatenates user input strings | Injection/syntax bugs | Use named parameters |
+| Paginated sort is unstable | Multiple rows tie on CASE rank | Add secondary key like c.id |
+| Wrong results with non-standard whitespace | TRIM does not strip all whitespace | Design input normalization |
+| Query runs on Hibernate, fails on other providers | Using non-portable extension | Check spec, adjust query, or document dependency |
 
-### 25.1. CASE không thay thế validation dữ liệu
+### 25.1. CASE Does Not Replace Data Validation
 
-Một query `COALESCE(loyaltyPoints, 0)` không khiến cột `loyalty_points` luôn hợp lệ. Nếu domain cấm điểm âm, vẫn cần validation và constraint thích hợp.
+A `COALESCE(loyaltyPoints, 0)` query does not make the `loyalty_points` column valid. If the domain forbids negative points, proper validation and constraints are still required.
 
-### 25.2. Không dùng CASE để cố ép những type không tương thích
+### 25.2. Do Not Use CASE to Force Incompatible Types Together
 
-`CASE WHEN ... THEN c.fullName ELSE c.loyaltyPoints END` không có kiểu kết quả rõ ràng, dễ lỗi ngay khi provider phân tích hoặc DB thực thi. Nếu cần hai loại dữ liệu, trả hai cột hoặc chuyển đổi có chủ đích ở application/DB theo công nghệ đã chọn.
+`CASE WHEN ... THEN c.fullName ELSE c.loyaltyPoints END` has no clear result type and easily fails during provider parsing or DB execution. If two data types are needed, return two columns or convert intentionally in application/DB per chosen technology.
 
-### 25.3. Không giả định tất cả trường hợp NULL đều giống nhau
+### 25.3. Do Not Assume All NULL Cases Mean the Same Thing
 
-`COALESCE(phone, 'Chưa có')` có nghĩa thay thế NULL trong **kết quả**, không có nghĩa số điện thoại thiếu đã được cập nhật vào database. Đừng dùng kết quả projection đó để ghi ngược lên entity mà không phân biệt giá trị gốc.
+`COALESCE(phone, 'Not provided')` substitutes NULL in the **query result**, not updating missing phone numbers in the database. Do not write projection values back onto entities without distinguishing original values.
 
 ---
 
-## 26. Thực hành A — CASE phân loại khách hàng
+## 26. Practice A — CASE Customer Classification
 
-1. Tạo `Customer` và dữ liệu mẫu trong phần 2.
+1. Create `Customer` and sample data from section 2.
 2. Query `CASE WHEN points >= 70 THEN GOLD ...`.
-3. Ghi kết quả cho 80, 35, 0, NULL.
-4. Đảo ngược thứ tự WHEN để xem tác động.
-5. Bổ sung `WHEN points IS NULL THEN 'UNRATED'`.
-6. So sánh với `COALESCE(points, 0)`.
-7. Giải thích vì sao UNRATED và BRONZE không luôn có cùng ý nghĩa.
+3. Record results for 80, 35, 0, NULL.
+4. Reverse the WHEN order to observe the effect.
+5. Add `WHEN points IS NULL THEN 'UNRATED'`.
+6. Compare with `COALESCE(points, 0)`.
+7. Explain why UNRATED and BRONZE do not always mean the same thing.
 
-**Bảng ghi kết quả:**
+**Result Log Table:**
 
-| Điểm | CASE không xử lý NULL riêng | CASE có nhánh IS NULL |
+| Points | CASE without separate NULL handling | CASE with IS NULL branch |
 |---:|---|---|
 | 80 | GOLD | GOLD |
 | 35 | SILVER | SILVER |
 | 0 | BRONZE | BRONZE |
 | NULL | BRONZE | UNRATED |
 
-## 27. Thực hành B — Simple CASE với enum
+## 27. Practice B — Simple CASE with Enum
 
-1. Tạo các trạng thái ACTIVE, SUSPENDED, INACTIVE.
-2. Viết `CASE c.status WHEN :active ...`.
-3. Binding enum parameters đúng type.
-4. Đọc kết quả nhãn cho từng trạng thái.
-5. Viết biểu thức tương đương bằng searched CASE.
-6. Thử một field nullable trong simple CASE và xem vì sao `WHEN NULL` không thay thế `IS NULL`.
+1. Create ACTIVE, SUSPENDED, INACTIVE statuses.
+2. Write `CASE c.status WHEN :active ...`.
+3. Bind enum parameters with proper types.
+4. Read label results for each status.
+5. Write the equivalent expression using searched CASE.
+6. Try a nullable field in simple CASE and see why `WHEN NULL` does not replace `IS NULL`.
 
-## 28. Thực hành C — Tên hiển thị
+## 28. Practice C — Display Name
 
-Tạo nickname:
+Create nicknames:
 
 ```text
 "An"
@@ -1816,7 +1816,7 @@ NULL
 "  Chi  "
 ```
 
-So sánh ba công thức:
+Compare three formulas:
 
 ```jpql
 COALESCE(c.nickname, c.fullName)
@@ -1830,171 +1830,170 @@ COALESCE(NULLIF(c.nickname, ''), c.fullName)
 COALESCE(NULLIF(TRIM(c.nickname), ''), c.fullName)
 ```
 
-Yêu cầu:
+Tasks:
 
-1. Dự đoán kết quả từng trường hợp.
-2. Chạy query và đối chiếu.
-3. Xác định công thức nào xử lý được chuỗi dấu cách.
-4. Kiểm tra cách database được chọn xử lý chuỗi rỗng.
-5. Giải thích vì sao COALESCE một mình chưa đủ cho blank nickname.
+1. Predict results for each case.
+2. Run queries and verify.
+3. Identify which formula handles space-only strings.
+4. Check how your chosen database handles empty strings.
+5. Explain why COALESCE alone is insufficient for blank nicknames.
 
-## 29. Thực hành D — WHERE và chỉ số
+## 29. Practice D — WHERE and Indexes
 
-1. Tạo index trên `customers.loyalty_points`.
-2. Dùng `WHERE COALESCE(c.loyaltyPoints, 0) >= :min`.
-3. So sánh với `WHERE c.loyaltyPoints >= :min` khi min = 30.
-4. So sánh khi min = 0.
-5. Kiểm tra bản ghi NULL.
-6. Chạy `EXPLAIN` cho SQL do JPA provider phát.
-7. Ghi lại row count và cách dùng index, không suy đoán từ cú pháp.
+1. Create an index on `customers.loyalty_points`.
+2. Run `WHERE COALESCE(c.loyaltyPoints, 0) >= :min`.
+3. Compare with `WHERE c.loyaltyPoints >= :min` when min = 30.
+4. Compare when min = 0.
+5. Inspect NULL records.
+6. Run `EXPLAIN` on the SQL emitted by the JPA provider.
+7. Record row counts and index usage without guessing from syntax.
 
-## 30. Thực hành E — Tổng tiền PAID và LEFT JOIN
+## 30. Practice E — PAID Total and LEFT JOIN
 
-1. Tạo khách có nhiều loại Order: PAID, NEW, CANCELLED.
-2. Tạo thêm khách không có Order.
-3. Chạy `LEFT JOIN c.orders o ON o.status = :paid`.
-4. Group theo `c.id, c.fullName`.
-5. Query `SUM(o.totalAmount)` và ghi kết quả NULL.
-6. Dùng `COALESCE(SUM(...), :zeroAmount)`.
-7. Đổi JOIN thành INNER JOIN và so sánh số Customer.
-8. Đưa điều kiện PAID từ ON xuống WHERE và giải thích vì sao khách không có PAID bị loại.
+1. Create customers with various Order statuses: PAID, NEW, CANCELLED.
+2. Add a customer with no Orders.
+3. Run `LEFT JOIN c.orders o ON o.status = :paid`.
+4. Group by `c.id, c.fullName`.
+5. Query `SUM(o.totalAmount)` and observe NULL results.
+6. Apply `COALESCE(SUM(...), :zeroAmount)`.
+7. Change JOIN to INNER JOIN and compare Customer counts.
+8. Move the PAID condition from ON down to WHERE and explain why customers without PAID orders get dropped.
 
-## 31. Thực hành F — CASE và COUNT trong báo cáo
+## 31. Practice F — CASE and COUNT in Reports
 
-1. Dùng `COUNT(o)` theo Customer với LEFT JOIN.
-2. CASE phân loại `NO_ORDERS`, `OCCASIONAL`, `FREQUENT`.
-3. Thay `frequentMin` từ 2 sang 3 để thấy tác động.
-4. Tạo thêm một Order ở Customer 2 và kiểm tra nhóm.
-5. Dùng `HAVING COUNT(o) >= :min` để chỉ lấy nhóm đủ đơn.
-6. So sánh kết quả với việc lọc trước bằng WHERE.
+1. Use `COUNT(o)` per Customer with LEFT JOIN.
+2. Use CASE to classify `NO_ORDERS`, `OCCASIONAL`, `FREQUENT`.
+3. Change `frequentMin` from 2 to 3 to see the impact.
+4. Add another Order to Customer 2 and inspect groups.
+5. Use `HAVING COUNT(o) >= :min` to return only qualifying groups.
+6. Compare with pre-filtering via WHERE.
 
-## 32. Thực hành G — DTO projection
+## 32. Practice G — DTO Projection
 
-1. Tạo record `CustomerCard` trong phần 13.
-2. Viết JPQL `SELECT NEW` với COALESCE, NULLIF và CASE.
-3. Kiểm tra constructor types.
-4. Chạy query bằng `EntityManager.createQuery(..., CustomerCard.class)`.
-5. Đối chiếu với query trả `Object[]`.
-6. Thêm một CASE không có ELSE và quan sát NULL khi DTO field cho phép.
-7. Thử dùng primitive không phù hợp với NULL và lý giải lỗi.
-8. Cân nhắc vì sao DTO tiện hơn trả managed entity trực tiếp cho API.
+1. Create record `CustomerCard` from section 13.
+2. Write JPQL `SELECT NEW` with COALESCE, NULLIF, and CASE.
+3. Verify constructor types.
+4. Run the query via `EntityManager.createQuery(..., CustomerCard.class)`.
+5. Compare against a query returning `Object[]`.
+6. Add a CASE without ELSE and observe NULL when the DTO field allows it.
+7. Try an unsuitable primitive with NULL and explain the error.
+8. Reflect on why DTOs are handier than returning managed entities directly to APIs.
 
-## 33. Thực hành H — ORDER BY theo ưu tiên
+## 33. Practice H — Priority ORDER BY
 
-1. Viết CASE xếp ACTIVE trước, SUSPENDED thứ hai, INACTIVE cuối.
-2. Thêm khóa phụ `c.id`.
-3. Phân trang danh sách bằng `setFirstResult` và `setMaxResults`.
-4. Thử bỏ khóa phụ và quan sát thứ tự khi nhiều Customer cùng trạng thái.
-5. So sánh CASE sort với sort alphabet theo enum string.
-6. Với tập dữ liệu đủ lớn, quan sát SQL sort và index.
+1. Write CASE sorting ACTIVE first, SUSPENDED second, INACTIVE last.
+2. Add secondary key `c.id`.
+3. Paginate the list using `setFirstResult` and `setMaxResults`.
+4. Try removing the secondary key and observe ordering when multiple Customers share a status.
+5. Compare CASE sorting with alphabetical sorting on enum strings.
+6. With a sufficiently large dataset, inspect SQL sorting and indexes.
 
-## 34. Bài tập tổng hợp
+## 34. Capstone Exercise
 
-Yêu cầu viết một truy vấn JPQL cho dashboard:
+Requirement: write a JPQL query for a dashboard:
 
-- Chỉ lấy Customer đang ACTIVE.
-- Tên hiển thị: nickname đã trim và không rỗng; nếu không có, dùng fullName.
-- Hiển thị điểm 0 nếu loyaltyPoints NULL.
-- Nhãn phân hạng: GOLD từ 70 điểm, SILVER từ 30 điểm, BRONZE còn lại.
-- Tổng tiền chỉ tính Order PAID.
-- Khách ACTIVE chưa có Order PAID vẫn phải xuất hiện với tổng 0.
-- Sắp xếp GOLD trước SILVER trước BRONZE, sau đó theo ID.
-- Kết quả trả DTO, không phải entity.
-- Phải suy nghĩ về index và tính ổn định khi phân trang.
+- Only ACTIVE Customers.
+- Display name: trimmed, non-empty nickname; if unavailable, use fullName.
+- Show 0 points if loyaltyPoints is NULL.
+- Tier label: GOLD from 70 points, SILVER from 30 points, BRONZE otherwise.
+- Total amount sums only PAID Orders.
+- ACTIVE Customers without PAID Orders must still appear with total 0.
+- Sort GOLD before SILVER before BRONZE, then by ID.
+- Return DTOs, not entities.
+- Consider indexes and pagination stability.
 
-**Gợi ý phân tích:**
+**Analysis Hints:**
 
 - `WHERE c.status = :active`.
-- Tên: `COALESCE(NULLIF(TRIM(c.nickname), ''), c.fullName)`.
-- Điểm: `COALESCE(c.loyaltyPoints, 0)`.
-- Hạng: searched CASE theo ngưỡng từ cao xuống thấp.
-- Doanh thu: `LEFT JOIN c.orders o ON o.status = :paid` và `COALESCE(SUM(o.totalAmount), :zeroAmount)`.
-- Group theo những thuộc tính Customer không nằm trong aggregate.
-- Order theo CASE rank và ID; kiểm tra provider khi kết hợp CASE sort với grouped query.
+- Name: `COALESCE(NULLIF(TRIM(c.nickname), ''), c.fullName)`.
+- Points: `COALESCE(c.loyaltyPoints, 0)`.
+- Tier: searched CASE ordered from highest threshold down.
+- Revenue: `LEFT JOIN c.orders o ON o.status = :paid` and `COALESCE(SUM(o.totalAmount), :zeroAmount)`.
+- Group by Customer attributes not inside aggregates.
+- Order by CASE rank and ID; test provider behavior when combining CASE sort with grouped queries.
 
-Với dashboard dữ liệu lớn, hãy xem query plan thực tế. Một JPQL duy nhất không luôn nhanh hơn hai query có mục đích rõ ràng; tối ưu cần dựa trên workload chứ không chỉ số lượng dòng code.
-
----
-
-## 35. Câu hỏi ôn tập
-
-1. JPQL `CASE` có hai dạng cú pháp chính nào?
-2. Searched CASE khác simple CASE về cách chọn điều kiện ra sao?
-3. Khi nhiều WHEN TRUE, nhánh nào được chọn?
-4. Nếu không có ELSE và không WHEN nào TRUE, CASE trả giá trị gì?
-5. Vì sao `CASE c.nickname WHEN NULL` không phải cách nhận diện nickname NULL?
-6. Sự khác biệt giữa `NULL`, chuỗi rỗng và chuỗi chỉ chứa dấu cách là gì?
-7. `COALESCE(a, b, c)` chọn giá trị theo thứ tự nào?
-8. Nếu tất cả tham số COALESCE đều NULL, kết quả là gì?
-9. `NULLIF(a, b)` trả NULL khi nào?
-10. `NULLIF` khác `COALESCE` về hướng biến đổi dữ liệu như thế nào?
-11. Vì sao `COALESCE(nickname, fullName)` có thể trả một chuỗi chỉ gồm dấu cách?
-12. Biểu thức `COALESCE(NULLIF(TRIM(nickname), ''), fullName)` xử lý vấn đề gì?
-13. Vì sao `NULL = NULL` không TRUE trong logic ba giá trị?
-14. Khi `points=NULL`, `points >= 70` có giá trị logic gì?
-15. Khi nào nên coi NULL points là 0 và khi nào nên giữ trạng thái UNRATED?
-16. Vì sao các nhánh CASE nên có kiểu kết quả tương thích?
-17. Có nên trộn String và Integer trong cùng CASE không?
-18. Sử dụng CASE trong `ORDER BY` giúp giải quyết loại sắp xếp nào?
-19. Tại sao cần thêm khóa phụ ổn định khi phân trang?
-20. COALESCE trong WHERE có thể ảnh hưởng khả năng sử dụng index ra sao?
-21. Vì sao bỏ COALESCE khỏi một điều kiện có thể thay đổi kết quả khi ngưỡng bằng 0?
-22. SUM và COUNT xử lý nhóm không có giá trị như nhau không?
-23. Vì sao cần `LEFT JOIN` khi muốn giữ Customer không có Order?
-24. Tại sao điều kiện Order trong WHERE có thể làm mất hàng từ LEFT JOIN?
-25. `GROUP BY` và `HAVING` khác `WHERE` như thế nào?
-26. Constructor expression `SELECT NEW` có lợi gì so với `Object[]`?
-27. DTO nên dùng wrapper hay primitive khi biểu thức có thể trả NULL?
-28. Query dùng CASE có tự cập nhật cột persistent entity hay không?
-29. NULLIF có sửa dữ liệu legacy trong database không?
-30. Khi nào nên chuyển một công thức báo cáo phức tạp từ JPQL sang native SQL/view hoặc domain service?
-31. Vì sao query chạy được trên một provider không chắc portable với provider khác?
-32. Nếu COALESCE(SUM(...), 0) vẫn không trả khách không có đơn, bạn sẽ kiểm tra phần nào của query?
+For large-data dashboards, inspect real query plans. A single JPQL query is not always faster than two well-scoped queries; optimization should follow workload rather than code line count.
 
 ---
 
-## 36. Bảng ghi nhớ
+## 35. Review Questions
 
-| Bài toán | Biểu thức JPQL |
+1. What are the two main syntax forms of JPQL `CASE`?
+2. How does searched CASE differ from simple CASE in condition selection?
+3. When multiple WHENs are TRUE, which branch is chosen?
+4. If there is no ELSE and no WHEN is TRUE, what value does CASE return?
+5. Why is `CASE c.nickname WHEN NULL` not a valid way to detect a NULL nickname?
+6. What is the difference between `NULL`, empty string, and space-only string?
+7. In what order does `COALESCE(a, b, c)` pick a value?
+8. If all COALESCE arguments are NULL, what is the result?
+9. When does `NULLIF(a, b)` return NULL?
+10. How does `NULLIF` differ from `COALESCE` in data transformation direction?
+11. Why can `COALESCE(nickname, fullName)` return a space-only string?
+12. What problem does `COALESCE(NULLIF(TRIM(nickname), ''), fullName)` solve?
+13. Why is `NULL = NULL` not TRUE in three-valued logic?
+14. When `points=NULL`, what logical value does `points >= 70` have?
+15. When should NULL points be treated as 0 vs preserved as UNRATED?
+16. Why should CASE branches have compatible result types?
+17. Should String and Integer be mixed inside the same CASE?
+18. What kind of sorting does using CASE in `ORDER BY` solve?
+19. Why is a stable secondary key needed when paginating?
+20. How can COALESCE in WHERE affect index usability?
+21. Why can dropping COALESCE from a condition change results when threshold equals 0?
+22. Do SUM and COUNT handle groups with no values identically?
+23. Why is `LEFT JOIN` needed to preserve Customers without Orders?
+24. Why can placing an Order condition in WHERE lose rows from LEFT JOIN?
+25. How do `GROUP BY` and `HAVING` differ from `WHERE`?
+26. What advantages does `SELECT NEW` constructor expression have over `Object[]`?
+27. Should a DTO use wrapper or primitive types when expressions can return NULL?
+28. Does a query using CASE update persistent entity columns automatically?
+29. Does NULLIF modify legacy data in the database?
+30. When should a complex reporting formula move from JPQL to native SQL/views or a domain service?
+31. Why is a query running on one provider not guaranteed portable to another provider?
+32. If `COALESCE(SUM(...), 0)` still fails to return customers without orders, which part of the query will you inspect?
+
+---
+
+## 36. Cheat Sheet
+
+| Problem | JPQL Expression |
 |---|---|
-| Phân loại theo nhiều điều kiện | `CASE WHEN condition THEN value ELSE value END` |
-| Ánh xạ enum sang nhãn | `CASE c.status WHEN :active THEN 'Hoạt động' ELSE 'Khác' END` |
-| Chọn giá trị không NULL đầu tiên | `COALESCE(c.nickname, c.fullName)` |
-| Biến chuỗi rỗng thành NULL | `NULLIF(c.nickname, '')` |
-| Xử lý chuỗi chỉ có dấu cách | `NULLIF(TRIM(c.nickname), '')` |
-| Tên hiển thị có fallback | `COALESCE(NULLIF(TRIM(c.nickname), ''), c.fullName)` |
-| Điểm hiển thị mặc định bằng 0 | `COALESCE(c.loyaltyPoints, 0)` |
-| Phân biệt chưa có điểm | `CASE WHEN c.loyaltyPoints IS NULL THEN 'UNRATED' ... END` |
-| Tổng tiền không có order | `COALESCE(SUM(o.totalAmount), :zeroAmount)` |
-| Hạng sắp xếp ưu tiên | `ORDER BY CASE WHEN ... THEN 0 ELSE 1 END, c.id` |
-| Kiểm tra missing nickname sau chuẩn hóa | `NULLIF(TRIM(c.nickname), '') IS NULL` |
-| Tránh chia mẫu số bằng 0 | `NULLIF(denominator, :zero)`, kiểm tra dialect và kiểu |
-| Trả về DTO | `SELECT NEW demo.dto.CustomerCard(...)` |
-| Bảo toàn bản ghi không có child | `LEFT JOIN` cùng điều kiện `ON` phù hợp |
+| Classify by multiple conditions | `CASE WHEN condition THEN value ELSE value END` |
+| Map enum to label | `CASE c.status WHEN :active THEN 'Active' ELSE 'Other' END` |
+| Pick first non-NULL value | `COALESCE(c.nickname, c.fullName)` |
+| Turn empty string into NULL | `NULLIF(c.nickname, '')` |
+| Handle space-only strings | `NULLIF(TRIM(c.nickname), '')` |
+| Display name with fallback | `COALESCE(NULLIF(TRIM(c.nickname), ''), c.fullName)` |
+| Display points defaulting to 0 | `COALESCE(c.loyaltyPoints, 0)` |
+| Distinguish missing points | `CASE WHEN c.loyaltyPoints IS NULL THEN 'UNRATED' ... END` |
+| Order sum when no orders | `COALESCE(SUM(o.totalAmount), :zeroAmount)` |
+| Priority sort rank | `ORDER BY CASE WHEN ... THEN 0 ELSE 1 END, c.id` |
+| Check missing nickname after normalization | `NULLIF(TRIM(c.nickname), '') IS NULL` |
+| Avoid dividing by zero denominator | `NULLIF(denominator, :zero)`, check dialect and types |
+| Return DTO | `SELECT NEW demo.dto.CustomerCard(...)` |
+| Preserve records without children | `LEFT JOIN` with appropriate `ON` condition |
 
-### Sơ đồ tổng hợp
+### Summary Diagram
 
 ```text
-                  DỮ LIỆU JPQL
+                   JPQL DATA
                        |
           +------------+------------+
           |            |            |
          CASE       COALESCE       NULLIF
           |            |            |
-   Chọn nhánh theo    Chọn giá trị  Trả NULL khi
-   điều kiện hoặc     không NULL   hai giá trị bằng
-   giá trị so khớp    đầu tiên     nhau
+   Pick branch by    Pick first   Return NULL when
+   condition or      non-NULL     two values are
+   matched value     value        equal
           |            |            |
           +------------+------------+
                        |
              SELECT / WHERE / ORDER BY
                HAVING / REPORT / DTO
                        |
-                SQL do JPA sinh
+               SQL generated by JPA
                        |
-             DATABASE xử lý NULL,
-             kiểu dữ liệu, JOIN, index
+             DATABASE handles NULLs,
+             data types, JOINs, indexes
 ```
 
-**Nguyên tắc cuối cùng:** dùng **`CASE`** khi cần *quyết định theo điều kiện*, **`COALESCE`** khi cần *fallback cho giá trị NULL*, và **`NULLIF`** khi cần *biến một giá trị đặc biệt thành NULL*. Phối hợp chúng với `IS NULL`, JOIN và aggregation có chủ đích; luôn phân biệt **NULL với số 0/chuỗi trống**, kiểm soát kiểu trả về và đo SQL trên provider/database thực tế. Những biểu thức này làm truy vấn rõ ràng và mạnh hơn khi chúng mô tả đúng semantics dữ liệu, không phải khi chúng che đi các quy tắc nghiệp vụ chưa được xác định.
-
+**Final rule:** use **`CASE`** when you need *conditional decisions*, **`COALESCE`** when you need *a fallback for NULL values*, and **`NULLIF`** when you need *to convert a special value to NULL*. Combine them intentionally with `IS NULL`, JOINs, and aggregations; always distinguish **NULL from 0/empty string**, control return types, and measure SQL on the actual provider/database. These expressions make queries clearer and stronger when they accurately model data semantics, not when they mask undefined business rules.

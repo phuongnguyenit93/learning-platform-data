@@ -1,34 +1,34 @@
-# Ánh xạ mô hình đọc bất biến và kiểm thử giá trị null
+# Mapping Immutable Read Models and Testing Null Values
 
-Mô hình đọc bất biến nhận đủ dữ liệu qua constructor và không cung cấp setter. MyBatis có thể ánh xạ kiểu này bằng constructor resultMap, nhưng cần phân biệt rõ cột nào cho phép null, kiểu Java nào nhận được null và khi nào một truy vấn không có hàng kết quả.
+An immutable read model receives all its data via its constructor and provides no setters. MyBatis can map this type using a constructor resultMap, but you must clearly distinguish which columns permit null, which Java types can receive null, and when a query returns no rows.
 
-Bài thực hành dùng Java record, MyBatis thuần và H2 để kiểm tra ba tình huống thường bị gom nhầm: một hàng có vài cột null, một hàng mà toàn bộ cột được chọn đều null và một truy vấn không có hàng nào. Bạn cũng sẽ chứng minh vì sao `Integer` giữ được khác biệt giữa SQL NULL với số 0, còn method trả `int` không nhận được null.
+This hands-on exercise uses Java records, plain MyBatis, and H2 to verify three cases that are often conflated: a row with some null columns, a row where all selected columns are null, and a query returning no rows at all. You will also prove why `Integer` preserves the distinction between SQL NULL and 0, whereas a method returning `int` cannot receive null.
 
-## 1. Hợp đồng mô hình đọc
+## 1. Read Model Contract
 
-Mô hình cần ánh xạ:
+Model to map:
 
 ```text
 OrderReadModel
-  id        : bắt buộc
-  code      : bắt buộc, không rỗng
-  total     : bắt buộc, không âm
-  note      : cho phép null và chuỗi rỗng
-  priority  : cho phép null; nếu có thì không âm
-  paidAt    : cho phép null
+  id        : required
+  code      : required, non-blank
+  total     : required, non-negative
+  note      : allows null and empty string
+  priority  : allows null; if present, non-negative
+  paidAt    : allows null
 ```
 
-Chúng ta giữ null khi nó mang nghĩa “chưa có thông tin”. Không tự đổi note thành chuỗi rỗng, priority thành 0 hoặc paidAt thành một thời điểm mặc định.
+We preserve null when it means "no information yet". Never silently convert note to an empty string, priority to 0, or paidAt to a default timestamp.
 
-Ứng dụng còn có một projection chỉ gồm hai cột nullable:
+The application also has a projection consisting solely of two nullable columns:
 
 ```text
 NullableFields(note, priority)
 ```
 
-Projection này được dùng để quan sát hành vi khi một hàng có tất cả giá trị được ánh xạ là null.
+This projection is used to observe behavior when a row has all mapped values equal to null.
 
-Cấu trúc:
+Structure:
 
 ```text
 mybatis-immutable-read/
@@ -45,9 +45,9 @@ mybatis-immutable-read/
         └── mappers/OrderMapper.xml
 ```
 
-## 2. Chuẩn bị Java và Maven
+## 2. Preparing Java and Maven
 
-Dùng JDK 17 cho record và POM sau:
+Use JDK 17 for records and the following POM:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -91,11 +91,11 @@ Dùng JDK 17 cho record và POM sau:
 </project>
 ```
 
-Version cố định bộ ví dụ, không biểu thị lựa chọn mới nhất. Khi dùng phiên bản hoặc database khác, kiểm thử lại constructor mapping và các kiểu JDBC tương ứng.
+The versions pin the example set and do not indicate the latest release. When using a different version or database, re-test constructor mapping and the corresponding JDBC types.
 
-## 3. Tạo schema và dữ liệu phân biệt null với giá trị cụ thể
+## 3. Creating Schema and Data Distinguishing Null from Concrete Values
 
-Tạo `schema.sql`:
+Create `schema.sql`:
 
 ```sql
 CREATE TABLE order_read_source (
@@ -116,20 +116,20 @@ VALUES
     (3, 'ORD-EMPTY', 10.00, '', 2, NULL);
 ```
 
-Bộ dữ liệu có chủ đích:
+Intentional dataset:
 
-| Id | Điều cần kiểm tra |
+| Id | What to check |
 | --- | --- |
-| 1 | Các trường tùy chọn là SQL NULL nhưng hàng có id rõ ràng |
-| 2 | Priority bằng 0 phải được giữ là 0; thời gian được ánh xạ đúng |
-| 3 | Note là chuỗi rỗng và khác null trong H2 của ví dụ |
-| 99 | Không có hàng, khác hàng tồn tại nhưng có cột null |
+| 1 | Optional fields are SQL NULL while the row has a clear id |
+| 2 | Priority of 0 must stay 0; timestamp maps properly |
+| 3 | Note is an empty string and distinct from null in this H2 example |
+| 99 | No row exists, distinct from an existing row with null columns |
 
-Ngữ nghĩa chuỗi rỗng phụ thuộc hệ quản trị; không suy ra mọi database đều phân biệt nó với null theo cùng một cách như ví dụ H2.
+Empty-string semantics depend on the database engine; do not assume every database distinguishes it from null the same way this H2 example does.
 
-## 4. Khai báo record và quy tắc dữ liệu
+## 4. Declaring Records and Data Rules
 
-Tạo `OrderReadModel.java`:
+Create `OrderReadModel.java`:
 
 ```java
 package com.example.readmodel;
@@ -165,7 +165,7 @@ public record OrderReadModel(
 }
 ```
 
-Tạo `NullableFields.java`:
+Create `NullableFields.java`:
 
 ```java
 package com.example.readmodel;
@@ -174,15 +174,15 @@ public record NullableFields(String note, Integer priority) {
 }
 ```
 
-Các component trong ví dụ đều là kiểu bất biến. Với record chứa collection hoặc object mutable, record chỉ giữ tham chiếu final; cần thiết kế sao chép/phòng vệ riêng nếu yêu cầu bất biến sâu.
+The components in the example are immutable types. For records holding collections or mutable objects, a record only keeps final references; design defensive copying separately if deep immutability is required.
 
-Constructor của `OrderReadModel` là hàng rào kiểm tra hợp đồng kết quả. Nếu SQL vô tình trả null cho total, việc ánh xạ cần thất bại rõ ràng thay vì tạo một object sai trạng thái.
+`OrderReadModel`'s constructor acts as a guard validating the result contract. If SQL accidentally returns null for total, mapping must fail explicitly instead of constructing an object in an invalid state.
 
-`priority` dùng `Integer` vì SQL NULL là giá trị hợp lệ của hợp đồng. Một `int` không có biểu diễn cho null; đổi sang primitive chỉ phù hợp khi nguồn dữ liệu và mapping bảo đảm không null hoặc có quy tắc chuyển đổi được yêu cầu rõ ràng.
+`priority` uses `Integer` because SQL NULL is a valid value under the contract. An `int` has no representation for null; switching to a primitive is only appropriate when the data source and mapping guarantee non-null or have an explicitly requested conversion rule.
 
-## 5. Tạo Mapper cho các tình huống kiểm thử
+## 5. Creating the Mapper for Test Scenarios
 
-Tạo `OrderMapper.java`:
+Create `OrderMapper.java`:
 
 ```java
 package com.example.readmodel;
@@ -206,19 +206,19 @@ public interface OrderMapper {
 }
 ```
 
-Một số method chỉ nhằm chứng minh hành vi:
+Some methods exist purely to demonstrate behavior:
 
-- `findPriorityAsPrimitive` cố ý có hợp đồng không phù hợp với cột nullable.
-- `findWithNullTotal` cố ý làm SQL trả null cho trường bắt buộc.
-- `findNullableFieldsById` dùng để kiểm tra một hàng toàn null trong projection.
+- `findPriorityAsPrimitive` intentionally has a contract incompatible with a nullable column.
+- `findWithNullTotal` intentionally makes SQL return null for a required field.
+- `findNullableFieldsById` tests an all-null row in a projection.
 
-Không đưa các method thử lỗi này vào API nghiệp vụ thật mà không có mục đích tương ứng.
+Do not expose these failure-demonstration methods in a real business API without a corresponding purpose.
 
-`Optional<OrderReadModel>` biểu diễn sự có/không của kết quả method Mapper. Nó không tự biến các component nullable bên trong record thành `Optional` và không giải quyết mọi trường hợp một hàng được ánh xạ thành null.
+`Optional<OrderReadModel>` expresses presence or absence of the Mapper method result. It does not automatically turn nullable components inside the record into `Optional` and does not resolve every case where a row maps to null.
 
-## 6. Constructor resultMap tường minh
+## 6. Explicit Constructor resultMap
 
-Tạo `mappers/OrderMapper.xml`:
+Create `mappers/OrderMapper.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -295,33 +295,33 @@ Tạo `mappers/OrderMapper.xml`:
 </mapper>
 ```
 
-### 6.1. Thứ tự và kiểu phải khớp constructor
+### 6.1. Order and Types Must Match the Constructor
 
-Trong ví dụ, các argument theo đúng thứ tự canonical constructor của record:
+In the example, arguments match the exact order of the record's canonical constructor:
 
 ```text
 Long, String, BigDecimal, String, Integer, LocalDateTime
 ```
 
-Mapping không dựa vào setter hoặc tự đoán constructor từ thứ tự cột. Các `column` chỉ rõ nhãn cột dùng cho từng argument, còn `javaType` chỉ rõ kiểu cần tạo.
+The mapping does not rely on setters or guessing the constructor from column order. Each `column` identifies the column label used for that argument, and `javaType` specifies the type to instantiate.
 
-Nếu đổi component hoặc constructor, cập nhật mapping tương ứng. `Long` và `long` là các kiểu khác nhau khi đối chiếu chữ ký constructor; không xem primitive và wrapper là có thể thay tùy ý trong cấu hình reflection.
+If components or constructors change, update the mapping accordingly. `Long` and `long` are different types when matching constructor signatures; do not treat primitives and wrappers as interchangeable in reflection configuration.
 
-### 6.2. Built-in TypeHandler xử lý kiểu chuẩn
+### 6.2. Built-in TypeHandlers Handle Standard Types
 
-MyBatis đã có các handler cho các kiểu chuẩn trong ví dụ. Handler đọc số nullable cần giữ khác biệt giữa SQL NULL và 0; với JDBC primitive getter, việc kiểm tra `wasNull()` là một phần quan trọng của phép đọc đó.
+MyBatis already provides handlers for the standard types in the example. Handlers reading nullable numbers must preserve the distinction between SQL NULL and 0; with JDBC primitive getters, checking `wasNull()` is an essential part of that read.
 
-Không cần viết handler riêng chỉ để `Integer` nhận null. Với kiểu domain tùy chỉnh, cần thiết kế handler tương ứng và kiểm tra null theo hợp đồng của kiểu đó.
+You do not need a custom handler just for `Integer` to accept null. For custom domain types, design the corresponding handler and test null behavior per that type's contract.
 
-### 6.3. Constructor vẫn kiểm tra dữ liệu từ SQL
+### 6.3. The Constructor Still Validates Data from SQL
 
-Ràng buộc `NOT NULL` ở bảng không bảo đảm mọi biểu thức SELECT đều không null. `CAST(NULL ...) AS total` là một ví dụ; `LEFT JOIN`, CASE hoặc phép tính cũng có thể tạo null.
+A `NOT NULL` constraint on a table does not guarantee every SELECT expression is non-null. `CAST(NULL ...) AS total` is one example; `LEFT JOIN`, `CASE`, or expressions can also yield null.
 
-Việc constructor từ chối null cho total là hành vi mong muốn. Lỗi được MyBatis bọc qua các tầng phản chiếu/query, nên khi chẩn đoán cần đọc nguyên nhân sâu nhất.
+Having the constructor reject null for total is intended behavior. MyBatis wraps the failure through reflection/query layers, so inspect the root cause when diagnosing.
 
-## 7. Cấu hình hai chế độ cho thí nghiệm hàng toàn null
+## 7. Configuring Two Modes for the All-Null Row Experiment
 
-Tạo `mybatis-config.xml`:
+Create `mybatis-config.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -352,15 +352,15 @@ Tạo `mybatis-config.xml`:
 </configuration>
 ```
 
-Chương trình sẽ tạo hai factory riêng, truyền `returnEmpty=false` và `true` khi build. Cả hai dùng cùng database H2 trong bộ nhớ để đối chiếu một bộ dữ liệu, nhưng không thay setting trên một factory đang phục vụ truy vấn.
+The program builds two separate factories, passing `returnEmpty=false` and `true` at build time. Both share the same in-memory H2 database to compare against one dataset, without mutating settings on a factory actively serving queries.
 
-`returnInstanceForEmptyRow` liên quan một hàng đã được đọc mà mọi giá trị ánh xạ đều null. Nó không tạo một hàng mới khi SQL không trả hàng nào và không tự thay null bằng giá trị mặc định.
+`returnInstanceForEmptyRow` relates to a read row where all mapped values are null. It does not invent a row when SQL returns zero rows and does not replace null with default values.
 
-Đây là setting phạm vi cấu hình, có thể ảnh hưởng các resultMap khác. Thí nghiệm giúp hiểu hành vi; không có nghĩa nên bật toàn cục để chữa mọi vấn đề null.
+This is a configuration-wide setting that can affect other resultMaps. The experiment illustrates the behavior; it does not imply you should enable it globally to fix every null issue.
 
-## 8. Chương trình kiểm tra
+## 8. Verification Program
 
-Tạo `Main.java`:
+Create `Main.java`:
 
 ```java
 package com.example.readmodel;
@@ -533,88 +533,88 @@ public final class Main {
 }
 ```
 
-Chạy từ thư mục POM, ví dụ PowerShell:
+Run from the POM directory, for example PowerShell:
 
 ```powershell
 mvn compile org.codehaus.mojo:exec-maven-plugin:3.3.0:java "-Dexec.mainClass=com.example.readmodel.Main"
 ```
 
-Khi các kiểm tra đạt, chương trình in:
+When all checks pass, the program prints:
 
 ```text
 Immutable/null mapping: OK
 ```
 
-Bộ kiểm tra cố ý gọi hai tình huống lỗi rồi xác nhận loại lỗi/nguyên nhân mong đợi. Không nên bắt chung mọi exception và coi đó là kiểm thử thành công, vì thiếu tài nguyên hoặc sai SQL cũng có thể làm test ném lỗi.
+The test suite intentionally triggers two failure cases and verifies the expected exception type and root cause. Never catch every exception broadly and treat that as a passing test, because missing resources or invalid SQL would also throw exceptions.
 
-## 9. Diễn giải kết quả null một cách chính xác
+## 9. Interpreting Null Results Accurately
 
-| Truy vấn/tình huống | Kết quả mong đợi |
+| Query/scenario | Expected result |
 | --- | --- |
-| Full model của id 1 | Object có id và các component tùy chọn null |
-| Full model của id 2 | Priority là 0, thời gian và note có giá trị |
-| Full model của id 3 | Note là chuỗi rỗng theo H2 của ví dụ |
-| Full model của id 99 | Không có hàng nên trả null hoặc Optional rỗng |
-| Scalar priority của id 1 | `Integer` null |
-| Scalar priority của id 2 | `Integer` bằng 0 |
-| Scalar priority null nhưng method trả `int` | Lỗi binding, không tự đổi thành 0 |
-| Projection note/priority đều null, setting false | Có thể được trả thành null theo đường mapping đã kiểm tra |
-| Cùng projection, setting true | Tạo `NullableFields(null, null)` |
-| Không có hàng, setting true | Vẫn không có object |
-| Full model có total bị SQL biến thành null | Constructor từ chối dữ liệu |
+| Full model of id 1 | Object with id and null optional components |
+| Full model of id 2 | Priority is 0, timestamp and note have values |
+| Full model of id 3 | Note is empty string per this H2 example |
+| Full model of id 99 | No row, so returns null or empty Optional |
+| Scalar priority of id 1 | Null `Integer` |
+| Scalar priority of id 2 | `Integer` equal to 0 |
+| Null scalar priority with `int` return type | Binding error, not silently converted to 0 |
+| All-null note/priority projection, setting false | May be returned as null on the tested mapping path |
+| Same projection, setting true | Instantiates `NullableFields(null, null)` |
+| No row, setting true | Still no object |
+| Full model with total turned null by SQL | Constructor rejects the data |
 
-### Giữ cột định danh khi cần phân biệt sự tồn tại
+### Keeping an Identity Column When Existence Needs Distinction
 
-`OrderReadModel` có id không null nên một hàng tồn tại không bị nhầm chỉ vì các trường tùy chọn đều null.
+`OrderReadModel` has a non-null id, so an existing row is never mistaken for absent just because its optional fields are all null.
 
-Nếu projection chỉ chọn các cột nullable, kết quả null mặc định có thể không cho biết đó là không có hàng hay một hàng toàn null. Khi sự phân biệt này quan trọng, đưa một khóa/sentinel không null vào projection hoặc chọn một cấu trúc truy vấn và cấu hình có hợp đồng rõ ràng.
+If a projection selects only nullable columns, the default null result may not tell you whether no row matched or an all-null row matched. When that distinction matters, include a non-null key or sentinel in the projection or choose a query and configuration with an explicit contract.
 
-Bọc kết quả trong `Optional` không tạo thêm thông tin đã mất: một giá trị result null vẫn trở thành Optional rỗng.
+Wrapping the result in `Optional` does not recover lost information: a null mapped result still becomes an empty Optional.
 
-## 10. Những cách sửa dễ làm mất ý nghĩa dữ liệu
+## 10. Fixes That Easily Erase Data Meaning
 
-### 10.1. Dùng COALESCE cho mọi cột nullable
+### 10.1. Using COALESCE on Every Nullable Column
 
 ```sql
 SELECT COALESCE(priority, 0) AS priority
 FROM order_read_source
 ```
 
-Câu này hợp lệ nếu nghiệp vụ định nghĩa chưa có priority tương đương priority 0. Trong bộ ví dụ, hai trạng thái đó khác nhau nên phép đổi làm mất thông tin.
+This is valid if business rules define "missing priority" as equivalent to priority 0. In our example, those two states are distinct, so the substitution erases information.
 
-Tương tự, đổi note null thành chuỗi rỗng hoặc paidAt null thành một ngày cố định cần có yêu cầu nghiệp vụ rõ ràng.
+Similarly, turning a null note into an empty string or a null paidAt into a fixed date requires an explicit business requirement.
 
-### 10.2. Bật setting toàn cục để chữa một DTO
+### 10.2. Turning On Global Settings to Patch One DTO
 
-`returnInstanceForEmptyRow` tác động đến cách xử lý hàng toàn null trong phạm vi cấu hình, có thể ảnh hưởng các mapping lồng khác. Nó không sửa constructor sai kiểu hoặc tự đáp ứng điều kiện non-null trong domain.
+`returnInstanceForEmptyRow` affects all-null row handling across the configuration scope and can impact other nested mappings. It does not fix wrong constructor types or satisfy non-null domain invariants automatically.
 
-`callSettersOnNulls` thuộc cơ chế gán giá trị qua setter/map phù hợp; record không có setter. Thay setting này không phải cách sửa constructor mapping cho record.
+`callSettersOnNulls` belongs to setter/map-based value assignment; records have no setters. Changing that setting does not fix record constructor mapping.
 
-### 10.3. Thêm constructor rỗng cho mô hình bất biến
+### 10.3. Adding a No-Arg Constructor to an Immutable Model
 
-Record có canonical constructor; mục tiêu là ánh xạ qua constructor đó. Chuyển sang đối tượng mutable chỉ để tránh lỗi có thể làm mất hàng rào kiểm tra trạng thái.
+A record has a canonical constructor; the goal is to map through that constructor. Switching to a mutable object just to avoid an error can strip away state-validation guards.
 
-Trước tiên đối chiếu thứ tự, kiểu argument, nhãn cột và TypeHandler. Lỗi dữ liệu do constructor phát hiện cần được xử lý như lỗi hợp đồng dữ liệu, không phải một lý do bỏ validation.
+First compare argument order, argument types, column labels, and TypeHandlers. Data errors caught by the constructor should be treated as data contract violations, not a reason to drop validation.
 
-### 10.4. Dùng Optional làm component mà không có mapping tương ứng
+### 10.4. Using Optional as a Component Without Matching Mapping
 
-Việc MyBatis hỗ trợ method trả `Optional<OrderReadModel>` không có nghĩa một constructor argument `Optional<String>` sẽ tự được tạo từ cột VARCHAR.
+MyBatis supporting methods returning `Optional<OrderReadModel>` does not mean an `Optional<String>` constructor argument will automatically be constructed from a VARCHAR column.
 
-Với read model của bài, component nullable dùng kiểu Java thông thường và hợp đồng null rõ ràng. Nếu chọn biểu diễn Optional bên trong model, cần một chiến lược chuyển đổi/ánh xạ được kiểm tra riêng.
+For this exercise's read model, nullable components use standard Java types with a clear null contract. If you choose `Optional` inside a model, you need a separately tested conversion/mapping strategy.
 
-## 11. Mở rộng bộ kiểm thử
+## 11. Expanding the Test Suite
 
-Khi chuyển bài sang database thật hoặc thêm kiểu tùy chỉnh, kiểm tra thêm:
+When moving this exercise to a real database or adding custom types, additionally test:
 
-- SQL NULL ở mỗi component cho phép null.
-- Giá trị 0, chuỗi rỗng và giá trị biên vẫn khác null nếu database/hợp đồng yêu cầu.
-- Constructor từ chối các trường bắt buộc bị null do JOIN hoặc biểu thức SQL.
-- `LEFT JOIN` không có đối tượng con được ánh xạ thành quan hệ vắng mặt đúng.
-- TypeHandler tùy chỉnh kiểm tra `wasNull()` khi dùng JDBC getter nguyên thủy.
-- Precision/scale của decimal và precision/timezone của dữ liệu thời gian.
-- Sự khác biệt khi query không có hàng và khi có hàng nhưng projection toàn null.
-- Hành vi cùng cấu hình, driver và artifact được triển khai.
+- SQL NULL on every nullable component.
+- 0, empty string, and boundary values remaining distinct from null if required by the database/contract.
+- Constructor rejecting required fields turned null by JOINs or SQL expressions.
+- `LEFT JOIN` with no child object mapping to an absent relationship properly.
+- Custom TypeHandlers checking `wasNull()` when using primitive JDBC getters.
+- Decimal precision/scale and timestamp precision/timezone.
+- Distinction between zero rows returned and an existing row whose projection is all null.
+- Behavior with the exact configuration, driver, and packaged artifact.
 
-Với mô hình có collection hoặc nested object, kiểm tra riêng việc object con vắng mặt và collection rỗng. Bật tạo instance cho hàng toàn null có thể làm hợp đồng lồng thay đổi, nên cần dữ liệu test đại diện cho các trường hợp đó.
+For models with collections or nested objects, test absent child objects and empty collections separately. Enabling instance creation for empty rows can change nested contracts, so include representative test data for those cases.
 
-Bài hoàn tất khi model bất biến được tạo qua đúng constructor, null giữ đúng ý nghĩa và kiểm thử phân biệt được giá trị cụ thể, giá trị vắng mặt và hàng không tồn tại. Những phân biệt này giúp tránh các lỗi đọc dữ liệu im lặng dù truy vấn không báo exception.
+This exercise is complete when immutable models are instantiated through the exact constructor, null keeps its meaning, and tests distinguish concrete values, absent values, and non-existent rows. Those distinctions prevent silent data-reading bugs even when queries throw no exceptions.

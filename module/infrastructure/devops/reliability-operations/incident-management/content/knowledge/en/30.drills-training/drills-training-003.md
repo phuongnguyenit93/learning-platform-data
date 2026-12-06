@@ -1,248 +1,248 @@
-# Chọn phạm vi, môi trường và giới hạn ảnh hưởng được phép
+# Selecting Scope, Environment, and Permitted Blast Radius
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Chuyển mục tiêu diễn tập thành một phạm vi kỹ thuật và nghiệp vụ có thể kiểm soát.
-- Chọn môi trường phù hợp với loại bài tập, mức độ thực tế cần mô phỏng và hậu quả nếu thao tác sai.
-- Xác định service, dependency, region, tenant/cohort, traffic, data set, thời lượng và người dùng có thể chịu ảnh hưởng.
-- Đặt giới hạn blast radius định lượng, có owner, cách quan sát và ngưỡng dừng.
-- Phân biệt tabletop, simulation, game day, fault injection và production exercise; xác định loại nào cần phê duyệt riêng.
-- Xây dựng allowlist/denylist, test data, isolation, access control và guardrails trước khi bắt đầu.
-- Chuẩn bị stop authority, kill switch, rollback/fallback và xác nhận phục hồi.
-- Viết scope plan, authorization record, checklist và evidence để diễn tập incident management an toàn trong **DEVOPS_INCIDENT_MANAGEMENT**.
+- Translate an exercise objective into a controllable technical and business scope.
+- Select an environment matching the exercise type, required realism, and consequences of error.
+- Specify in-scope services, dependencies, regions, tenants/cohorts, traffic, datasets, duration, and potentially affected users.
+- Set quantitative blast-radius limits with owners, observability signals, and stop thresholds.
+- Distinguish tabletops, simulations, game days, fault injections, and production exercises, identifying which require dedicated approvals.
+- Establish allowlists/denylists, test data, isolation, access controls, and guardrails before starting.
+- Prepare stop authority, kill switches, rollback/fallback plans, and recovery verification.
+- Write scope plans, authorization records, checklists, and evidence for safe drills in **DEVOPS_INCIDENT_MANAGEMENT**.
 
-## 1. Vì sao phải chốt phạm vi trước khi diễn tập?
+## 1. Why Lock Down Scope Before Exercising?
 
-Một bài diễn tập sự cố có thể bắt đầu bằng một câu đơn giản: “Giả lập payment provider chậm để xem đội phản ứng thế nào.” Nhưng nếu không chốt phạm vi, thao tác mô phỏng có thể ảnh hưởng nhầm production, tạo retry storm, làm queue backlog, phát sinh giao dịch trùng hoặc gửi thông báo thật tới khách hàng.
+An incident drill can start with a simple sentence: "Simulate a slow payment provider to see how the team responds." Without a locked-down scope, however, simulated actions can accidentally affect production, trigger retry storms, build queue backlogs, create duplicate transactions, or send real notifications to customers.
 
-Phạm vi diễn tập phải trả lời được:
-- Đội đang kiểm tra năng lực hoặc giả thuyết nào?
-- Hệ thống, môi trường và nhóm dữ liệu nào được phép tham gia?
-- Thành phần nào nằm ngoài phạm vi và phải được bảo vệ?
-- Mức tác động tối đa được phép là bao nhiêu?
-- Ai có quyền bắt đầu, thay đổi phạm vi và dừng bài tập?
-- Nếu có dấu hiệu ảnh hưởng thật, làm sao dừng và chuyển sang incident response?
-- Bằng chứng nào xác nhận môi trường đã trở lại trạng thái bình thường?
+Exercise scope must answer:
+- Which capability or hypothesis is the team testing?
+- Which systems, environments, and datasets are permitted to participate?
+- Which components are out of scope and must be protected?
+- What is the maximum permitted impact?
+- Who holds authority to start, change scope, and stop the exercise?
+- If signs of real impact appear, how do we stop and transition to incident response?
+- What evidence confirms the environment has returned to normal?
 
-Trong **DEVOPS_INCIDENT_MANAGEMENT**, diễn tập nhằm cải thiện phát hiện, phân cấp severity, Incident Command, truyền thông, điều tra, mitigation, recovery và postmortem. Một bài tập chỉ thành công khi mục tiêu học tập đạt được trong giới hạn được phê duyệt. Tạo sự cố thật ngoài dự kiến không phải là bằng chứng của một bài diễn tập tốt.
+In **DEVOPS_INCIDENT_MANAGEMENT**, exercises aim to improve detection, severity classification, Incident Command, communication, investigation, mitigation, recovery, and postmortems. An exercise succeeds only when learning objectives are met within approved boundaries. Causing an unplanned real outage is not evidence of a good exercise.
 
-> **Nguyên tắc:** Chọn phạm vi nhỏ nhất đủ kiểm tra giả thuyết; xác định trước môi trường, đối tượng chịu ảnh hưởng, giới hạn định lượng, quyền dừng và phương án quay về trạng thái an toàn.
+> **Principle:** Choose the smallest scope sufficient to test the hypothesis; specify beforehand the environment, affected targets, quantitative limits, stop authority, and path back to a safe state.
 
-### 1.1. Scope không chỉ là tên service
+### 1.1. Scope Is More Than a Service Name
 
-“Checkout API” chưa đủ để xác định phạm vi. Cần làm rõ:
-- Environment: dev, test, staging, pre-production hay production.
+"Checkout API" is not sufficient to define scope. You must clarify:
+- Environment: dev, test, staging, pre-production, or production.
 - Service/component: API, worker, database, queue, provider adapter.
 - Region/zone/cluster/namespace.
-- Route, endpoint, job class hoặc dependency.
+- Route, endpoint, job class, or dependency.
 - Version/configuration/feature flag.
-- Tenant, account cohort, synthetic user hoặc traffic percentage.
-- Data set, partition và thời gian dữ liệu.
-- Duration, start/end window và rollback window.
-- Downstream systems và side effects.
+- Tenant, account cohort, synthetic user, or traffic percentage.
+- Dataset, partition, and data time range.
+- Duration, start/end window, and rollback window.
+- Downstream systems and side effects.
 
-Scope càng rộng thì blast radius tiềm tàng càng lớn. Không mặc định một thay đổi ở một component chỉ ảnh hưởng component đó; dependency graph và shared infrastructure có thể mở rộng tác động.
+Broader scope increases potential blast radius. Never assume changing one component affects only that component; dependency graphs and shared infrastructure can amplify impact.
 
-### 1.2. Phạm vi kỹ thuật và phạm vi học tập
+### 1.2. Technical Scope vs. Learning Scope
 
-Phạm vi kỹ thuật xác định nơi bài tập diễn ra. Phạm vi học tập xác định vai trò và năng lực được quan sát.
+Technical scope defines where the exercise runs. Learning scope defines which roles and capabilities are observed.
 
-Ví dụ:
-- Mục tiêu học tập: IC phải chỉ định Communications Lead và đặt nhịp cập nhật.
-- Phạm vi kỹ thuật: tabletop, không kết nối hệ thống.
-- Người tham gia: on-call, IC, scribe và stakeholder observer.
-- Giới hạn tác động: không có thay đổi service hoặc thông báo bên ngoài.
+Example:
+- Learning objective: The IC must assign a Communications Lead and establish an update cadence.
+- Technical scope: tabletop, no system connections.
+- Participants: on-call, IC, scribe, and stakeholder observers.
+- Impact limit: zero service changes or external notifications.
 
-Nếu mục tiêu chỉ là kiểm tra truyền thông, không cần inject lỗi vào service. Nếu mục tiêu là xác minh worker concurrency cap, cần môi trường có worker và telemetry tương đương nhưng tách biệt khỏi workload thật.
+If the goal is purely testing communication, there is no need to inject faults into a service. If the goal is verifying worker concurrency caps, you need an environment with equivalent workers and telemetry isolated from live workloads.
 
-### 1.3. Phân biệt diễn tập với thử nghiệm thay đổi production
+### 1.3. Distinguishing Exercises from Production Change Experiments
 
-Diễn tập có thể bao gồm:
-- Tabletop: thảo luận theo tình huống, không thay đổi hệ thống.
-- Simulation: hệ thống giả lập hoặc dữ liệu mô phỏng.
-- Game day: nhóm thực hiện quy trình trong môi trường kiểm soát.
-- Fault injection/chaos exercise: chủ động tạo điều kiện lỗi có giới hạn.
-- Production exercise: bài tập trên production, có phê duyệt và bảo vệ bổ sung.
+Exercises may include:
+- Tabletop: scenario discussion with no system changes.
+- Simulation: simulated systems or synthetic data.
+- Game day: team executes procedures in a controlled environment.
+- Fault injection/chaos exercise: intentionally creating bounded fault conditions.
+- Production exercise: exercise on production with dedicated approvals and extra protections.
 
-Tên gọi không quyết định mức rủi ro. Một script “game day” có thể thực hiện thay đổi thật; một “simulation” có thể gửi message vào queue production nếu cấu hình sai. Phải đánh giá hành vi thực tế, quyền và side effect.
+The label alone does not determine risk. A "game day" script can perform live mutations; a "simulation" can push messages into a production queue if misconfigured. Evaluate actual behavior, permissions, and side effects.
 
-## 2. Chọn loại môi trường phù hợp
+## 2. Selecting the Right Environment
 
-### 2.1. Thang môi trường
+### 2.1. Environment Spectrum
 
-| Môi trường | Mục đích phù hợp | Giới hạn điển hình |
+| Environment | Suitable Purpose | Typical Limits |
 | --- | --- | --- |
-| Local/dev | Kiểm tra logic, parser, script, state machine | Dữ liệu tổng hợp; không có production credential |
-| Test/QA | Kiểm tra integration và luồng nghiệp vụ | Dataset/tenant thử nghiệm, dependency sandbox |
-| Staging | Diễn tập gần production về topology/config | Cô lập traffic, data và credentials; xác minh dependency |
-| Pre-production | Kiểm tra quy trình release/rollback và capacity gần thực tế | Cần quản lý tải, dữ liệu và kết nối ngoài |
-| Production read-only | Kiểm tra alert, dashboard, access, communication workflow | Không inject lỗi hoặc mutate state |
-| Production controlled | Chỉ khi có phê duyệt riêng và guardrails đã chứng minh | Blast radius nhỏ, stop authority trực, rollback/fallback sẵn sàng |
+| Local/dev | Testing logic, parsers, scripts, state machines | Synthetic data; no production credentials |
+| Test/QA | Testing integrations and business flows | Test datasets/tenants, sandbox dependencies |
+| Staging | Exercises close to production topology/config | Isolated traffic, data, and credentials; verify dependencies |
+| Pre-production | Testing release/rollback procedures and near-live capacity | Requires load, data, and external connection controls |
+| Production read-only | Testing alerts, dashboards, access, communication workflows | No fault injection or state mutation |
+| Production controlled | Only with dedicated approval and proven guardrails | Small blast radius, active stop authority, ready rollback/fallback |
 
-Không phải tổ chức nào cũng có đủ các môi trường trên. Ghi chính xác environment đang dùng và giới hạn của nó.
+Not every organization has all of these environments. Document the exact environment used and its limitations.
 
-### 2.2. Chọn môi trường theo câu hỏi cần kiểm chứng
+### 2.2. Choosing Environment by Verification Question
 
-| Câu hỏi diễn tập | Môi trường thường phù hợp |
+| Exercise Question | Typically Suitable Environment |
 | --- | --- |
-| Người trực có hiểu alert và mở incident đúng không? | Tabletop hoặc simulation |
-| Runbook có thu thập metric đúng không? | Staging; production read-only nếu được phép |
-| Handoff giữa IC và Communications Lead có rõ không? | Tabletop/game day |
-| Worker có áp dụng config mới và verify được không? | Staging với topology tương đương |
-| Retry/backoff có gây amplification không? | Test/staging với dependency sandbox |
-| Recovery có giữ data correctness không? | Integration/staging với synthetic data |
-| Production failover procedure có đủ evidence? | Shadow/production read-only trước; controlled exercise chỉ sau approval chuyên biệt |
+| Does on-call understand alerts and open incidents properly? | Tabletop or simulation |
+| Does the runbook collect the right metrics? | Staging; production read-only if permitted |
+| Is handoff between IC and Comms Lead clear? | Tabletop/game day |
+| Can workers apply new config and be verified? | Staging with equivalent topology |
+| Does retry/backoff cause amplification? | Test/staging with dependency sandbox |
+| Does recovery preserve data correctness? | Integration/staging with synthetic data |
+| Does production failover have sufficient evidence? | Shadow/production read-only first; controlled exercise only after specialized approval |
 
-Chọn môi trường ít rủi ro nhất vẫn trả lời được câu hỏi. Nếu staging không mô phỏng được một dependency, có thể mock dependency hoặc chỉ kiểm tra phần quan sát; không tự kết nối sandbox vào production data để “thực tế hơn”.
+Choose the lowest-risk environment that still answers the question. If staging cannot simulate a dependency, mock the dependency or test only the observation portion; never connect a sandbox to production data just to feel "more realistic."
 
-### 2.3. Kiểm tra mức tương đồng của môi trường
+### 2.3. Checking Environment Parity
 
-Trước khi chọn staging/pre-production, so sánh:
-- Topology và dependency graph.
-- Version và configuration.
-- Traffic profile và load pattern.
-- Quota/rate limits.
-- Data shape và retention.
+Before choosing staging/pre-production, compare:
+- Topology and dependency graph.
+- Versions and configurations.
+- Traffic profiles and load patterns.
+- Quotas/rate limits.
+- Data shapes and retention.
 - IAM/permissions.
-- Monitoring, alert routing và log pipeline.
-- Network policy, DNS, certificates.
-- Feature flags và rollout controller.
+- Monitoring, alert routing, and log pipelines.
+- Network policies, DNS, certificates.
+- Feature flags and rollout controllers.
 
-Ghi những khác biệt ảnh hưởng kết quả. Một staging nhỏ hơn production có thể kiểm tra logic nhưng không chứng minh capacity hoặc failover time ở production.
+Document differences that affect conclusions. A staging environment smaller than production can test logic, but cannot prove production capacity or failover times.
 
-### 2.4. Tránh nhầm môi trường
+### 2.4. Preventing Environment Confusion
 
-Dùng nhiều lớp xác nhận:
-- Context/account/project/cluster hiển thị rõ.
-- Namespace hoặc tenant nằm trong allowlist.
-- Credential riêng cho exercise.
-- Banner hoặc label “EXERCISE” ở dashboard/incident channel.
-- Preflight query read-only xác nhận target.
-- Người thứ hai kiểm tra trước thao tác có side effect.
+Use layered verification:
+- Clearly display context/account/project/cluster.
+- Ensure namespace or tenant is in the allowlist.
+- Use dedicated exercise credentials.
+- Display "EXERCISE" banners or labels on dashboards/incident channels.
+- Run read-only preflight queries to confirm targets.
+- Require a second pair of eyes before actions with side effects.
 
-Không chỉ dựa vào tên tab hoặc biến shell. Nếu không xác minh được environment, trạng thái là BLOCKED; không bắt đầu.
+Do not rely solely on tab names or shell variables. If the environment cannot be verified, status is BLOCKED; do not proceed.
 
-## 3. Phân rã phạm vi theo nhiều chiều
+## 3. Decomposing Scope Across Dimensions
 
-### 3.1. Ma trận scope
+### 3.1. Scope Matrix
 
-| Chiều | Câu hỏi | Ví dụ giới hạn |
+| Dimension | Question | Example Limit |
 | --- | --- | --- |
-| Service | Service nào tham gia? | checkout-api và worker sandbox |
-| Dependency | Dependency nào được mô phỏng? | provider simulator |
-| Environment | Nơi chạy là gì? | staging |
-| Region/zone | Khu vực nào? | region-a-staging |
-| Traffic | Bao nhiêu traffic? | synthetic traffic, tối đa 1% trong staging |
-| Cohort | Ai được đưa vào? | synthetic tenant exercise-01 |
-| Data | Dataset/partition nào? | seed dataset riêng |
-| Duration | Kéo dài bao lâu? | 10 phút, gồm 5 phút observation |
-| Action | Được phép làm gì? | delay response ở simulator |
-| Exclusion | Cái gì không được chạm? | production provider, real payment ledger |
-| Side effects | Có thể tạo ra điều gì? | synthetic timeout và retry events |
-| Recovery | Làm sao kết thúc? | tắt fault, drain test queue, verify baseline |
+| Service | Which services participate? | checkout-api and sandbox worker |
+| Dependency | Which dependencies are simulated? | provider simulator |
+| Environment | Where does it run? | staging |
+| Region/zone | Which area? | region-a-staging |
+| Traffic | How much traffic? | synthetic traffic, max 1% in staging |
+| Cohort | Who is included? | synthetic tenant exercise-01 |
+| Data | Which dataset/partition? | dedicated seed dataset |
+| Duration | How long? | 10 minutes, including 5 minutes observation |
+| Action | What is permitted? | delay responses in simulator |
+| Exclusion | What must not be touched? | production provider, real payment ledger |
+| Side effects | What might be generated? | synthetic timeouts and retry events |
+| Recovery | How does it conclude? | disable fault, drain test queue, verify baseline |
 
-Các con số ví dụ chỉ minh họa. Mỗi bài tập cần lấy giới hạn từ capacity, SLO, data contract và policy của service.
+Numeric values are illustrative. Each exercise must derive limits from service capacity, SLOs, data contracts, and policy.
 
-### 3.2. Allowlist và denylist
+### 3.2. Allowlist and Denylist
 
-**Allowlist** xác định đối tượng được phép:
+**Allowlist** specifies permitted targets:
 - Environment/cluster/namespace.
 - Service/route/worker pool.
 - Synthetic tenant/account.
 - Test dataset/partition.
 - Dependency simulator.
-- Command/API action được duyệt.
+- Approved commands/API actions.
 
-**Denylist** xác định đối tượng tuyệt đối không được tác động:
-- Production payment provider hoặc real financial side effect.
-- Customer data/PII ngoài dataset đã phê duyệt.
-- Shared identity, IAM hoặc secrets.
-- Production database/queue không thuộc scope.
-- Security controls, audit logging và monitoring.
-- Backup/restore system nếu không phải mục tiêu được phê duyệt.
+**Denylist** specifies strictly prohibited targets:
+- Production payment providers or real financial side effects.
+- Customer data/PII outside approved datasets.
+- Shared identity, IAM, or secrets.
+- Out-of-scope production databases/queues.
+- Security controls, audit logging, and monitoring.
+- Backup/restore systems unless specifically approved as the target.
 - External customer notification channels.
 
-Denylist phải được kiểm tra bằng policy hoặc validation trước action, không chỉ ghi trong tài liệu.
+Denylists must be enforced by policy or pre-action validation, not merely written in documentation.
 
-### 3.3. Shared dependency và blast radius gián tiếp
+### 3.3. Shared Dependencies and Indirect Blast Radius
 
-Một service staging có thể vẫn dùng chung:
-- DNS, identity provider hoặc secrets service.
-- Message broker/cluster.
-- Database instance.
-- Observability backend.
-- CI/CD runner.
-- Rate-limited third-party sandbox.
-- Network gateway hoặc NAT.
+A staging service may still share:
+- DNS, identity providers, or secrets services.
+- Message brokers/clusters.
+- Database instances.
+- Observability backends.
+- CI/CD runners.
+- Rate-limited third-party sandboxes.
+- Network gateways or NAT.
 
-Shared dependency làm phạm vi tác động rộng hơn tên service. Trước khi inject fault, xác định ai khác đang dùng resource và liệu bài tập có ảnh hưởng họ không. Nếu không thể cô lập, chọn simulation hoặc tabletop.
+Shared dependencies expand blast radius beyond the service name. Before injecting faults, determine who else shares the resource and whether the exercise could affect them. If isolation is not possible, choose simulation or tabletop.
 
-### 3.4. Định nghĩa excluded scope
+### 3.4. Defining Excluded Scope
 
-Ghi rõ các phần không tham gia:
-- Service/region/tenant ngoài mục tiêu.
-- Data và account thật.
-- Side effects tài chính.
-- Notification bên ngoài.
-- Automation khác có thể bị trigger.
-- Production on-call paging nếu bài tập không nhằm test paging thật.
+Explicitly list non-participating components:
+- Out-of-target services/regions/tenants.
+- Real data and accounts.
+- Financial side effects.
+- External notifications.
+- Other automations that could be triggered.
+- Production on-call paging if the exercise is not testing live paging.
 
-Nếu một hệ thống có thể bị ảnh hưởng gián tiếp, phải có cách quan sát và stop. “Không nằm trong scope” không có nghĩa “không thể bị ảnh hưởng”.
+If a system could be affected indirectly, you need visibility into it and a way to stop. "Out of scope" does not mean "impossible to affect."
 
-## 4. Đặt giới hạn blast radius được phép
+## 4. Setting Permitted Blast-Radius Limits
 
-### 4.1. Blast radius là gì?
+### 4.1. What Is Blast Radius?
 
-Blast radius là phạm vi tối đa mà một thao tác hoặc lỗi trong bài tập có thể tác động. Nó có thể được đo bằng:
-- Số service/instance/worker.
-- Tỷ lệ traffic hoặc request.
-- Số tenant/account/cohort.
-- Số operation/job/message.
-- Data partition hoặc volume.
+Blast radius is the maximum extent to which an exercise action or fault can impact systems. It can be measured by:
+- Number of services/instances/workers.
+- Percentage of traffic or requests.
+- Number of tenants/accounts/cohorts.
+- Number of operations/jobs/messages.
+- Data partitions or volume.
 - Region/zone.
-- Thời lượng.
-- Capacity headroom hoặc latency/error budget.
+- Duration.
+- Capacity headroom or latency/error budget.
 - Financial/security side effects.
 
-Giới hạn cần đo được và gắn với một tín hiệu giám sát. “Ảnh hưởng nhỏ” không phải giới hạn đủ rõ.
+Limits must be measurable and tied to a monitoring signal. "Minimal impact" is not a clear enough limit.
 
-### 4.2. Viết impact budget
+### 4.2. Writing an Impact Budget
 
-Một impact budget có thể bao gồm:
-- **Scope budget:** tối đa một service, một region, một synthetic cohort.
-- **Traffic budget:** tỷ lệ request tối đa được đưa qua fault path.
-- **Volume budget:** số message/job/operation tối đa.
-- **Duration budget:** thời lượng tối đa trước auto-stop.
-- **Capacity budget:** mức CPU, memory, connection hoặc queue headroom tối thiểu phải giữ.
-- **Error budget:** ngưỡng error/latency để dừng.
-- **Data budget:** chỉ dữ liệu giả lập, không có real financial side effect.
-- **Communication budget:** chỉ kênh có nhãn exercise; không gửi thông báo thật ra ngoài.
+An impact budget may include:
+- **Scope budget:** at most one service, one region, one synthetic cohort.
+- **Traffic budget:** maximum percentage of requests routed through the fault path.
+- **Volume budget:** maximum number of messages/jobs/operations.
+- **Duration budget:** maximum time before auto-stop.
+- **Capacity budget:** minimum CPU, memory, connection, or queue headroom to preserve.
+- **Error budget:** error/latency thresholds triggering stop.
+- **Data budget:** synthetic data only, zero real financial side effects.
+- **Communication budget:** exercise-labeled channels only; zero external real notices.
 
-Mỗi budget có owner, source of truth, sampling interval và stop action.
+Each budget item requires an owner, source of truth, sampling interval, and stop action.
 
-### 4.3. Ví dụ impact budget cho staging
+### 4.3. Example Impact Budget for Staging
 
-Giả sử bài tập delay provider response trong staging:
-- Một service: payment-adapter-staging.
-- Một region: region-a-staging.
-- Chỉ synthetic tenant: exercise-01.
-- Tối đa 1% synthetic requests đi qua fault injector.
-- Tối đa 100 operations.
-- Fault duration tối đa 5 phút.
-- DB/queue headroom phải trên 30%.
-- Không gọi real provider và không tạo capture/refund thật.
-- Auto-stop nếu error rate vượt 10% hoặc queue age vượt 60 giây.
-- Người điều khiển có kill switch và người quan sát độc lập.
+Suppose an exercise delays provider responses in staging:
+- One service: payment-adapter-staging.
+- One region: region-a-staging.
+- Synthetic tenant only: exercise-01.
+- Max 1% of synthetic requests routed through the fault injector.
+- Max 100 operations.
+- Max fault duration 5 minutes.
+- DB/queue headroom must stay above 30%.
+- Zero calls to real provider and zero real captures/refunds.
+- Auto-stop if error rate exceeds 10% or queue age exceeds 60 seconds.
+- Controller holds kill switch with an independent observer.
 
-Các ngưỡng trên là giả định đào tạo. Không dùng làm cấu hình production hoặc policy mặc định.
+These thresholds are training assumptions. Never use them as production configuration or default policy.
 
-### 4.4. Giới hạn theo cả thời gian và volume
+### 4.4. Limiting Both Duration and Volume
 
-Một bài tập có thể không vượt số lượng operation nhưng vẫn kéo dài quá lâu. Ngược lại, một fault chỉ tồn tại một phút nhưng có thể ảnh hưởng lượng traffic rất lớn.
+An exercise might stay under the operation count limit yet run too long. Conversely, a fault lasting one minute can hit massive traffic volume.
 
-Đặt cả:
+Set all of:
 - Max duration.
 - Max affected requests/operations.
 - Max concurrency.
@@ -252,155 +252,155 @@ Một bài tập có thể không vượt số lượng operation nhưng vẫn k
 - Max resource utilization.
 - Max scope expansion.
 
-Nếu bất kỳ budget nào chạm giới hạn, controller phải dừng hoặc giảm cường độ theo kế hoạch.
+If any budget reaches its limit, the controller must stop or throttle down as planned.
 
-### 4.5. Đặt guardrail dựa trên tín hiệu độc lập
+### 4.5. Basing Guardrails on Independent Signals
 
-Không dùng chính tín hiệu bị làm hỏng làm cơ chế duy nhất để quyết định stop. Nếu bài tập mô phỏng metrics outage, cần external observer hoặc control-plane heartbeat độc lập.
+Do not rely solely on the degraded signal itself to trigger stops. If the exercise simulates a metrics outage, you need an external observer or independent control-plane heartbeat.
 
-Ví dụ:
-- Fault injector có watchdog riêng.
-- Control plane theo dõi thời gian và target.
-- Synthetic canary ngoài fault scope.
-- Queue guardrail từ broker control plane.
-- Người điều khiển có thể ngắt độc lập.
+Examples:
+- Fault injector with its own watchdog.
+- Control plane tracking duration and target.
+- Synthetic canary outside the fault scope.
+- Queue guardrails from the broker control plane.
+- Controller able to abort independently.
 
-Guardrail phải được thử trước trong staging.
+Guardrails must be tested in staging beforehand.
 
-## 5. Phê duyệt và quyền hạn
+## 5. Approvals and Authority
 
-### 5.1. Phân loại quyền phê duyệt
+### 5.1. Approval Tiers
 
-| Loại bài tập | Phê duyệt tối thiểu cần xác định |
+| Exercise Type | Minimum Approvals to Identify |
 | --- | --- |
-| Tabletop không có system action | Exercise owner và người điều phối |
+| Tabletop with no system action | Exercise owner and facilitator |
 | Local/dev/test | Service/test environment owner |
-| Staging có fault injection | Service owner, platform/operations owner |
-| Pre-production có tải hoặc dependency | Service owner, platform, security/data owner khi liên quan |
-| Production read-only | Service owner và production operations theo policy |
-| Production mutation/fault | Quy trình change/incident/exercise approval riêng, risk owner và stop authority |
+| Staging with fault injection | Service owner, platform/operations owner |
+| Pre-production with load or dependencies | Service owner, platform, security/data owner as applicable |
+| Production read-only | Service owner and production operations per policy |
+| Production mutation/fault | Dedicated change/incident/exercise approval workflow, risk owner, and stop authority |
 
-Đây là khung tham khảo. Quyền thực tế phải theo policy và delegation của tổ chức.
+This is a reference framework. Actual authority must follow organizational policy and delegation.
 
-### 5.2. Những người phải được chỉ định
+### 5.2. Required Role Assignments
 
-- **Exercise Sponsor:** chịu trách nhiệm mục tiêu và nguồn lực.
-- **Exercise Controller:** phát inject, điều khiển nhịp và theo dõi giới hạn.
-- **Technical Executor:** thực hiện thao tác đã được duyệt.
-- **Safety Officer/Stop Authority:** có quyền dừng độc lập.
-- **Incident Commander (trainee):** thực hành điều phối sự cố giả lập.
-- **Observers/Evaluators:** ghi hành vi, thời gian và bằng chứng.
-- **Service/Platform Owner:** xác nhận phạm vi và recovery.
-- **Security/Data/Business owner:** tham gia nếu có liên quan.
+- **Exercise Sponsor:** accountable for objectives and resources.
+- **Exercise Controller:** delivers injects, controls pacing, monitors limits.
+- **Technical Executor:** runs approved actions.
+- **Safety Officer/Stop Authority:** holds independent stop authority.
+- **Incident Commander (trainee):** practices simulated incident coordination.
+- **Observers/Evaluators:** record behaviors, timestamps, and evidence.
+- **Service/Platform Owner:** confirms scope and recovery.
+- **Security/Data/Business owner:** participates when relevant.
 
-Trong bài tập có side effect, controller không nên đồng thời là người duy nhất xác nhận an toàn. Cần một observer/stop authority độc lập.
+In exercises with side effects, the controller should not be the sole person confirming safety. An independent observer/stop authority is required.
 
-### 5.3. Authorization record
+### 5.3. Authorization Record
 
-Ghi:
-- Mục tiêu và loại bài tập.
-- Ngày/giờ, timezone, duration.
-- Environment, target và excluded scope.
+Document:
+- Objectives and exercise type.
+- Date/time, timezone, duration.
+- Environment, targets, and excluded scope.
 - Allowlist/denylist.
-- Impact budget và stop thresholds.
-- Action được phép và action bị cấm.
-- Người phê duyệt, controller, executor, stop authority.
-- Rollback/fallback và owner.
+- Impact budget and stop thresholds.
+- Permitted and prohibited actions.
+- Approvers, controller, executor, stop authority.
+- Rollback/fallback plan and owner.
 - Notification audience.
-- Điều kiện bắt đầu và điều kiện đóng.
+- Start criteria and exit criteria.
 
-Không bắt đầu nếu thiếu phê duyệt bắt buộc hoặc không có người có quyền dừng.
+Do not start without mandatory approvals or named stop authority.
 
-## 6. Safety gates trước khi bắt đầu
+## 6. Pre-Start Safety Gates
 
-### 6.1. Gate về môi trường và target
+### 6.1. Environment and Target Gate
 
-- Environment được xác minh bằng context/account/project.
-- Target nằm trong allowlist.
-- Excluded scope được policy chặn.
-- Credentials đúng môi trường và least privilege.
-- Không có production endpoint hoặc real provider trong test path.
-- Synthetic data/tenant được nhận diện rõ.
-- Các automation/alert ngoài dự kiến đã được xem xét.
+- Environment verified via context/account/project.
+- Target within allowlist.
+- Excluded scope blocked by policy.
+- Credentials match environment with least privilege.
+- Zero production endpoints or real providers in test path.
+- Synthetic data/tenants clearly tagged.
+- Unintended automations/alerts reviewed.
 
-### 6.2. Gate về hệ thống và dữ liệu
+### 6.2. System and Data Gate
 
-- Baseline health đã được ghi.
-- Capacity headroom đủ cho bài tập.
-- Backup/recovery path được xác minh nếu dữ liệu có thể thay đổi.
-- Không có migration/maintenance đồng thời ảnh hưởng kết quả.
-- Không có incident thật đang hoạt động trong cùng scope.
-- Queue/replay/worker state đã hiểu.
-- Data retention và cleanup đã có owner.
+- Baseline health recorded.
+- Capacity headroom sufficient for the exercise.
+- Backup/recovery path verified if data may change.
+- No concurrent migrations/maintenance skewing results.
+- No active real incidents within the same scope.
+- Queue/replay/worker states understood.
+- Data retention and cleanup assigned an owner.
 
-Nếu có incident thật trong cùng scope, exercise controller dừng bài tập và chuyển ưu tiên cho incident response.
+If a real incident occurs in the same scope, the exercise controller halts the drill and yields priority to incident response.
 
-### 6.3. Gate về giám sát và dừng
+### 6.3. Monitoring and Stop Gate
 
-- Dashboard và alert phục vụ exercise đã sẵn sàng.
-- Guardrail có nguồn độc lập với fault path.
-- Kill switch đã test.
-- Auto-expiry hoặc time limit đã cấu hình.
-- Stop authority có mặt và liên lạc được.
-- Rollback/fallback có owner và thời gian dự kiến.
-- Kênh thông báo exercise được đánh dấu rõ.
+- Dashboards and alerts for the exercise are ready.
+- Guardrails use sources independent of the fault path.
+- Kill switch tested.
+- Auto-expiry or time limit configured.
+- Stop authority is present and reachable.
+- Rollback/fallback has an owner and expected duration.
+- Exercise notification channel is clearly labeled.
 
-### 6.4. Gate về con người và truyền thông
+### 6.4. People and Communication Gate
 
-- Người tham gia biết đây là exercise, trừ khi blind exercise đã được phê duyệt.
-- Người trực không tham gia vẫn có cách phân biệt exercise với incident thật.
-- Stakeholder biết phạm vi và kênh escalation.
-- Customer support không phát thông báo thật do inject giả.
-- Có từ khóa/kênh “EXERCISE” và câu lệnh kết thúc.
-- Có quy tắc dừng nếu xuất hiện tín hiệu incident thật.
+- Participants know it is an exercise, unless a blind exercise was formally approved.
+- Non-participating on-call responders can tell the exercise apart from real incidents.
+- Stakeholders know the scope and escalation paths.
+- Customer support will not issue real notices from simulated injects.
+- An "EXERCISE" keyword/channel and termination phrase exist.
+- Stop rules exist if real-incident signals appear.
 
-Blind exercise chỉ được thực hiện khi audience, risk và escalation đã được phê duyệt; không dùng sự bất ngờ để tạo rủi ro cho khách hàng hoặc nhóm không được chuẩn bị.
+Blind exercises may run only when audience, risk, and escalation are pre-approved; never use surprise to endanger customers or unprepared teams.
 
-## 7. Stop conditions và quyền dừng
+## 7. Stop Conditions and Stop Authority
 
-### 7.1. Stop ngay khi
+### 7.1. Stop Immediately When
 
-- Target hoặc environment không khớp allowlist.
-- Có dấu hiệu chạm production/excluded scope.
-- Real customer data hoặc financial side effect xuất hiện.
-- Error/latency/queue/capacity vượt impact budget.
-- Kill switch hoặc observer mất khả năng hoạt động.
-- Telemetry không còn đủ để quan sát blast radius.
-- Có incident thật hoặc security event trong scope.
-- Automation chạy lặp, vượt concurrency hoặc không idempotent.
-- Rollback/fallback không sẵn sàng.
-- Stop authority yêu cầu dừng.
+- Target or environment mismatches the allowlist.
+- Signs of touching production/excluded scope appear.
+- Real customer data or financial side effects occur.
+- Errors/latency/queues/capacity exceed the impact budget.
+- Kill switch or observer loses ability to operate.
+- Telemetry is no longer sufficient to observe blast radius.
+- A real incident or security event occurs in scope.
+- Automation loops, exceeds concurrency, or proves non-idempotent.
+- Rollback/fallback is no longer ready.
+- Stop authority orders a stop.
 
-Không chờ hết cửa sổ thống kê nếu đã chạm hard safety limit.
+Do not wait for a statistical window to finish if a hard safety limit is hit.
 
-### 7.2. Ai có quyền dừng?
+### 7.2. Who Holds Stop Authority?
 
-Bất kỳ người tham gia nào cũng có thể phát tín hiệu STOP nếu phát hiện rủi ro. Safety Officer/Stop Authority có quyền dừng cuối cùng, không cần chờ Exercise Sponsor đồng ý. Controller phải thực hiện stop action và thông báo cho các owner.
+Any participant may raise a STOP signal upon spotting risk. The Safety Officer/Stop Authority holds final stop power without waiting for the Exercise Sponsor's consent. The Controller must execute the stop action and notify owners.
 
-Quyền dừng phải được nói rõ trong briefing và được kiểm thử bằng một lần diễn tập stop giả lập.
+Stop authority must be stated clearly in the briefing and tested via a simulated stop drill.
 
-### 7.3. Quy trình stop
+### 7.3. Stop Procedure
 
-1. Phát thông điệp STOP/ABORT với incident/exercise ID.
-2. Dừng fault injector hoặc automation.
-3. Chặn các lần trigger mới và retry.
-4. Giữ lại evidence cần điều tra.
-5. Thực hiện rollback/fallback theo kế hoạch.
-6. Xác minh target và shared dependencies.
-7. Kiểm tra side effects/data/queue.
-8. Thông báo các nhóm liên quan.
-9. Chỉ restart khi có phê duyệt mới và nguyên nhân stop đã được xử lý.
+1. Broadcast STOP/ABORT message with incident/exercise ID.
+2. Halt fault injector or automation.
+3. Block new triggers and retries.
+4. Preserve evidence needed for investigation.
+5. Execute planned rollback/fallback.
+6. Verify targets and shared dependencies.
+7. Check side effects/data/queues.
+8. Notify relevant teams.
+9. Restart only with fresh approval after the stop cause is resolved.
 
-### 7.4. Stop không đồng nghĩa đã phục hồi
+### 7.4. Stopping Does Not Equal Recovery
 
-Sau khi tắt fault, hệ thống có thể vẫn có backlog, config drift, in-flight request hoặc delayed side effect. Cần check:
-- Fault injector thực sự disabled.
-- Không còn active rule/trigger.
-- Traffic và config trở về baseline.
-- Queue/DLQ được xử lý đúng.
-- Data/operation outcomes được đối soát.
-- Alert và dashboard bình thường.
-- Residual có owner và deadline.
+After disabling the fault, the system may retain backlogs, config drift, in-flight requests, or delayed side effects. Check:
+- Fault injector is genuinely disabled.
+- No active rules/triggers remain.
+- Traffic and config have returned to baseline.
+- Queues/DLQs are handled properly.
+- Data/operation outcomes are reconciled.
+- Alerts and dashboards are normal.
+- Residuals have owners and deadlines.
 
 ```mermaid
 flowchart TD
@@ -420,151 +420,151 @@ flowchart TD
     M --> N[Sign off and capture lessons]
 ```
 
-## 8. Phân biệt exercise signal với incident thật
+## 8. Distinguishing Exercise Signals from Real Incidents
 
-### 8.1. Nhãn và metadata
+### 8.1. Labels and Metadata
 
-Dùng:
-- Exercise ID duy nhất.
-- Tag/label EXERCISE trên event/log/metric nếu công cụ hỗ trợ.
-- Synthetic tenant/traffic marker.
-- Incident channel riêng có nhãn.
-- Dashboard panel tách exercise traffic.
-- Message template ghi rõ “EXERCISE – NO CUSTOMER IMPACT EXPECTED”.
+Use:
+- A unique Exercise ID.
+- EXERCISE tags/labels on events/logs/metrics if supported by tooling.
+- Synthetic tenant/traffic markers.
+- A dedicated labeled incident channel.
+- Dashboard panels isolating exercise traffic.
+- Message templates stating "EXERCISE – NO CUSTOMER IMPACT EXPECTED".
 
-Không thêm nhãn vào metric label có cardinality cao hoặc làm hỏng SLI production. Thiết kế tag theo observability standards.
+Do not add high-cardinality labels to metrics or corrupt production SLIs. Design tags per observability standards.
 
-### 8.2. Không làm nhiễu on-call ngoài mục tiêu
+### 8.2. Avoid Disrupting Uninvolved On-Call
 
-Nếu bài tập không kiểm tra paging:
-- Route exercise alert vào channel/sink riêng.
-- Không gọi pager production.
-- Đặt rõ người nhận inject.
-- Đảm bảo alert suppression không che incident thật.
-- Có cách phân biệt exercise và real event.
+If the exercise does not test paging:
+- Route exercise alerts to a dedicated channel/sink.
+- Do not trigger production pagers.
+- Define inject recipients clearly.
+- Ensure alert suppression does not mask real incidents.
+- Maintain a clear way to separate exercise from real events.
 
-Nếu mục tiêu là kiểm tra paging thật, phải có phê duyệt, lịch, audience và stop protocol riêng.
+If testing live paging is an objective, obtain separate approval, scheduling, audience sign-off, and a stop protocol.
 
-### 8.3. Exercise biến thành incident thật
+### 8.3. When an Exercise Becomes a Real Incident
 
-Nếu phát hiện tác động ngoài scope:
-- Dừng exercise.
-- Thông báo “EXERCISE ABORTED – REAL INCIDENT SUSPECTED”.
-- Chuyển quyền điều phối theo incident procedure.
-- Giữ nguyên evidence và timeline.
-- Không tiếp tục inject hoặc cố “hoàn thành bài tập”.
-- Incident Commander thật xác nhận scope, severity và response.
+If out-of-scope impact is detected:
+- Stop the exercise.
+- Announce "EXERCISE ABORTED – REAL INCIDENT SUSPECTED".
+- Hand over coordination under the real incident procedure.
+- Preserve evidence and timeline.
+- Do not continue injects or try to "finish the exercise."
+- The real Incident Commander confirms scope, severity, and response.
 
-## 9. Case study giả định: diễn tập provider latency trong staging
+## 9. Hypothetical Case Study: Staging Provider Latency Drill
 
-> **Tên service, scope, số liệu và ngưỡng trong case là giả định đào tạo.** Chúng không phải production policy.
+> **Service names, scopes, figures, and thresholds in this case are training assumptions.** They are not production policy.
 
-### 9.1. Mục tiêu
+### 9.1. Objectives
 
-Kiểm tra đội có thể:
-- Phát hiện provider latency tăng.
-- Mở incident và chỉ định IC.
-- Đọc đúng retry/timeout/circuit-breaker signals.
-- Giới hạn retry amplification.
-- Thực hiện mitigation đã duyệt.
-- Xác nhận service state và payment outcome.
+Verify the team can:
+- Detect increased provider latency.
+- Open an incident and assign an IC.
+- Read retry/timeout/circuit-breaker signals accurately.
+- Limit retry amplification.
+- Execute an approved mitigation.
+- Confirm service state and payment outcomes.
 
-Mục tiêu không phải kiểm tra production provider hoặc tạo giao dịch tài chính thật.
+The objective is not to test the production provider or generate real financial transactions.
 
-### 9.2. Scope được duyệt
+### 9.2. Approved Scope
 
-| Thuộc tính | Phạm vi |
+| Attribute | Scope |
 | --- | --- |
 | Environment | staging |
 | Service | payment-adapter-staging |
 | Region | region-a-staging |
 | Dependency | provider simulator |
 | Cohort | synthetic tenant exercise-01 |
-| Traffic | tối đa 1% synthetic traffic |
-| Volume | tối đa 100 operations |
-| Fault | response delay 2 giây trên simulator |
-| Duration | tối đa 5 phút |
+| Traffic | max 1% synthetic traffic |
+| Volume | max 100 operations |
+| Fault | 2-second response delay on simulator |
+| Duration | max 5 minutes |
 | Excluded | production, real provider, real ledger, customer PII |
 | Stop authority | Safety Officer |
 | Controller | Exercise Controller |
 | Executor | Payments Operations |
 
-### 9.3. Impact budget
+### 9.3. Impact Budget
 
 - Max 100 synthetic operations.
-- Max duration 5 phút.
-- Max queue age 60 giây.
-- DB pool headroom tối thiểu 30%.
-- Không có real provider request.
-- Không có real capture/refund.
-- Không có traffic ngoài synthetic tenant.
-- Kill switch phải tắt fault trong 10 giây hoặc ít hơn theo test đã xác minh.
-- Stop ngay khi có target mismatch hoặc side effect ngoài dự kiến.
+- Max duration 5 minutes.
+- Max queue age 60 seconds.
+- Minimum 30% DB pool headroom.
+- Zero real provider requests.
+- Zero real captures/refunds.
+- Zero traffic outside synthetic tenant.
+- Kill switch must disable fault in 10 seconds or less per verified test.
+- Stop immediately on target mismatch or unexpected side effects.
 
 ### 9.4. Preflight
 
-1. Xác minh kube context và namespace staging.
-2. Xác nhận endpoint provider trỏ tới simulator.
-3. Xác minh synthetic tenant marker.
-4. Kiểm tra queue chỉ chứa exercise messages.
-5. Ghi baseline latency/error/queue/DB pool.
-6. Kiểm tra dashboard và external watchdog.
+1. Verify staging kube context and namespace.
+2. Confirm provider endpoint points to simulator.
+3. Verify synthetic tenant marker.
+4. Check queue contains only exercise messages.
+5. Record baseline latency/error/queue/DB pool metrics.
+6. Verify dashboards and external watchdog.
 7. Test kill switch.
-8. Xác nhận stop authority và executor sẵn sàng.
-9. Nhắc người tham gia kênh EXERCISE.
-10. Controller xác nhận start authorization.
+8. Confirm stop authority and executor are ready.
+9. Remind participants of the EXERCISE channel.
+10. Controller confirms start authorization.
 
-Nếu bất kỳ bước nào không đạt, kết quả BLOCKED và không inject fault.
+If any step fails, result is BLOCKED and no fault is injected.
 
-### 9.5. Thực hiện và quan sát
+### 9.5. Execution and Observation
 
-Controller bật delay trên simulator cho synthetic cohort. Người tham gia quan sát:
-- Provider latency p95/p99.
-- Timeout/retry rate.
+The controller enables delay on the simulator for the synthetic cohort. Participants observe:
+- Provider p95/p99 latency.
+- Timeout/retry rates.
 - Circuit breaker state.
-- Queue age và worker concurrency.
-- Checkout/payment journey synthetic.
-- Operation final state.
+- Queue age and worker concurrency.
+- Synthetic checkout/payment journey.
+- Final operation states.
 
-Người tham gia phải phân biệt provider response delay với payment final state. Timeout không chứng minh operation thất bại; synthetic operation vẫn phải đối soát theo simulator ledger.
+Participants must distinguish provider response delay from final payment state. A timeout does not prove an operation failed; synthetic operations must still be reconciled against the simulator ledger.
 
-### 9.6. Stop và phục hồi
+### 9.6. Stop and Recovery
 
-Khi đạt 5 phút hoặc chạm budget:
-1. Tắt fault rule.
-2. Xác minh simulator latency trở về baseline.
-3. Dừng tạo synthetic traffic.
-4. Drain queue theo runbook staging.
-5. Đối chiếu 100 operations hoặc subset đã tạo.
-6. Xác minh không có real provider call.
-7. Kiểm tra DB pool, retry và DLQ.
-8. Lưu evidence và controller sign-off.
+Upon reaching 5 minutes or hitting a budget limit:
+1. Disable the fault rule.
+2. Verify simulator latency returns to baseline.
+3. Stop synthetic traffic generation.
+4. Drain the queue per staging runbook.
+5. Reconcile all 100 operations or the generated subset.
+6. Confirm zero real provider calls.
+7. Check DB pool, retries, and DLQ.
+8. Save evidence and controller sign-off.
 
-Nếu có real provider call hoặc target mismatch, abort và xử lý theo incident procedure.
+If a real provider call or target mismatch occurred, abort and follow the real incident procedure.
 
-### 9.7. Kết quả giả định
+### 9.7. Hypothetical Results
 
-- 100 synthetic operations được tạo.
-- 12 timeout response trong fault window.
-- 12 outcomes đều có final state trong simulator ledger.
-- Không có real provider call.
-- Queue age cao nhất 42 giây, dưới budget 60 giây.
-- DB pool headroom thấp nhất 46%, trên mức tối thiểu 30%.
-- Fault injector tắt sau 4 phút 30 giây.
-- Baseline latency trở lại sau 2 phút observation.
-- Không có DLQ growth hoặc residual.
+- 100 synthetic operations generated.
+- 12 timeout responses during the fault window.
+- All 12 outcomes have final states in the simulator ledger.
+- Zero real provider calls.
+- Peak queue age 42 seconds, under the 60-second budget.
+- Lowest DB pool headroom 46%, above the 30% minimum.
+- Fault injector disabled after 4 minutes 30 seconds.
+- Baseline latency restored after 2 minutes of observation.
+- Zero DLQ growth or residuals.
 
-Tỷ lệ timeout response trong tập synthetic operations:
+Timeout response ratio across the synthetic operations:
 
 ```text
 12 / 100 * 100 = 12%
 ```
 
-Kết luận chỉ áp dụng cho staging scope và simulator contract. Không suy ra production provider sẽ có cùng hành vi hoặc production capacity đủ.
+Conclusions apply solely to the staging scope and simulator contract. Do not extrapolate that the production provider behaves identically or that production capacity is sufficient.
 
-## 10. Mẫu scope plan và authorization
+## 10. Scope Plan and Authorization Templates
 
-### 10.1. Mẫu văn bản
+### 10.1. Text Template
 
 ```text
 EXERCISE ID / TITLE:
@@ -630,9 +630,9 @@ RECOVERY / EXIT:
 - Sign-off:
 ```
 
-### 10.2. Mẫu YAML
+### 10.2. YAML Template
 
-Mẫu sau phục vụ đào tạo, không phải cấu hình tự chạy:
+The following template is for training purposes, not an executable configuration:
 
 ```yaml
 exercise:
@@ -685,26 +685,26 @@ exercise:
     verify_baseline_before_signoff: true
 ```
 
-### 10.3. Mẫu preflight checklist
+### 10.3. Preflight Checklist Template
 
 ```text
-[ ] Mục tiêu học tập và loại exercise được xác định.
-[ ] Environment/context/account/cluster đã xác minh độc lập.
-[ ] Target nằm trong allowlist; excluded scope được chặn.
-[ ] Dependency và shared-resource map đã review.
-[ ] Synthetic tenant/data được nhận diện; không có real side effect.
-[ ] Traffic, volume, duration và capacity budget được ghi.
-[ ] Baseline và monitoring có sẵn.
-[ ] Independent watchdog và kill switch đã test.
-[ ] Rollback/fallback có owner.
-[ ] Controller, executor và stop authority có mặt.
-[ ] Phê duyệt bắt buộc đã được ghi nhận.
-[ ] Exercise channel và real-incident escalation đã thông báo.
-[ ] Không có incident thật đang hoạt động trong scope.
-[ ] Start authorization được controller xác nhận.
+[ ] Learning objectives and exercise type are defined.
+[ ] Environment/context/account/cluster independently verified.
+[ ] Target is on allowlist; excluded scope is blocked.
+[ ] Dependency and shared-resource map reviewed.
+[ ] Synthetic tenant/data identified; no real side effects.
+[ ] Traffic, volume, duration, and capacity budgets recorded.
+[ ] Baselines and monitoring are available.
+[ ] Independent watchdog and kill switch tested.
+[ ] Rollback/fallback has an owner.
+[ ] Controller, executor, and stop authority are present.
+[ ] Required approvals recorded.
+[ ] Exercise channel and real-incident escalation communicated.
+[ ] No active real incident in scope.
+[ ] Start authorization confirmed by controller.
 ```
 
-### 10.4. Mẫu stop message
+### 10.4. Stop Message Template
 
 ```text
 EXERCISE ABORTED — <exercise-id>
@@ -719,232 +719,231 @@ Next step: <rollback, verify, escalate>
 Do not restart until a new authorization is recorded.
 ```
 
-## 11. Phân tích giới hạn và đo kết quả
+## 11. Analyzing Limits and Measuring Results
 
-### 11.1. Đo tác động thực tế của bài tập
+### 11.1. Measuring Actual Exercise Impact
 
-Ghi:
-- Số request/operation trong scope.
-- Số request bị fault.
-- Tỷ lệ traffic thực tế so với budget.
+Record:
+- Number of in-scope requests/operations.
+- Number of faulted requests.
+- Actual traffic percentage vs. budget.
 - Max/average duration.
-- Capacity headroom thấp nhất.
-- Queue age/retry/DLQ.
+- Lowest capacity headroom.
+- Queue age/retries/DLQ.
 - Shared dependency impact.
-- Số target ngoài scope (phải là zero).
-- Side effect/data mismatch (phải là zero nếu bài tập không cho phép).
-- Thời gian từ stop command tới fault disabled.
-- Thời gian từ fault disabled tới baseline restored.
+- Out-of-scope targets touched (must be zero).
+- Side effects/data mismatches (must be zero if prohibited).
+- Time from stop command to fault disabled.
+- Time from fault disabled to baseline restored.
 
-Không chỉ ghi “exercise completed”. Cần chứng minh impact budget không bị vượt.
+Do not simply write "exercise completed." Prove that the impact budget was respected.
 
-### 11.2. Đánh giá độ chính xác của scope
+### 11.2. Evaluating Scope Precision
 
-Sau bài tập, kiểm tra:
-- Target đúng allowlist?
-- Có shared dependency nào bị tác động?
-- Có traffic ngoài cohort?
-- Có alert/page tới người không nằm trong audience?
-- Có log/metric/data leakage?
-- Có automation khác bị kích hoạt?
-- Kill switch có dừng toàn bộ trigger?
-- Rollback có để lại config drift?
+After the exercise, verify:
+- Did targets stay within the allowlist?
+- Were any shared dependencies impacted?
+- Did any traffic outside the cohort get affected?
+- Did any alerts/pages reach uninvolved people?
+- Was there any log/metric/data leakage?
+- Were any unintended automations triggered?
+- Did the kill switch stop all triggers?
+- Did rollback leave behind config drift?
 
-Một bài tập không tạo lỗi ngoài ý muốn vẫn có thể phát hiện scope control yếu.
+An exercise that causes no unintended failures can still uncover weak scope controls.
 
-### 11.3. Ghi nhận sai lệch và quyết định
+### 11.3. Recording Deviations and Decisions
 
-Nếu thực tế khác plan:
-- Ghi planned vs observed scope.
-- Ghi budget đã dùng và peak.
-- Xác định nguyên nhân sai lệch.
-- Đánh giá tác động và confidence.
-- Giao owner/priority/deadline.
-- Cập nhật allowlist, denylist, guardrail hoặc environment choice.
-- Không tăng scope ở lần sau cho tới khi remediation được xác minh.
+If reality differed from the plan:
+- Record planned vs. observed scope.
+- Record budget consumed and peak values.
+- Identify the root cause of the deviation.
+- Assess impact and confidence.
+- Assign owner/priority/deadline.
+- Update allowlists, denylists, guardrails, or environment selection.
+- Do not expand scope next time until remediation is verified.
 
-## 12. Những anti-pattern cần tránh
+## 12. Anti-Patterns to Avoid
 
-| Anti-pattern | Rủi ro | Cách sửa |
+| Anti-Pattern | Risk | Fix |
 | --- | --- | --- |
-| “Chạy ở staging nên an toàn” | Staging có thể dùng chung dependency/data | Review dependency graph và credentials |
-| Chỉ ghi tên service | Không giới hạn region/tenant/traffic | Ghi scope đa chiều |
-| Không có denylist | Có thể chạm production hoặc real data | Policy chặn target ngoài allowlist |
-| Chỉ giới hạn duration | Volume/traffic có thể quá lớn trong thời gian ngắn | Budget theo cả volume, rate và duration |
-| Dùng cùng credential production | Sai target có thể gây side effect thật | Credential riêng và least privilege |
-| Dựa vào dashboard bị fault | Không thể quan sát để stop | Independent watchdog |
-| Không có stop authority | Chậm dừng khi rủi ro xuất hiện | Chỉ định người có quyền dừng độc lập |
-| Không kiểm tra side effects | Timeout/retry có thể tạo giao dịch trùng | Synthetic data và reconciliation |
-| Tắt alert để tránh noise | Có thể che incident thật | Tách exercise routing, giữ real monitoring |
-| Dừng injector rồi kết luận xong | Backlog/config/data có thể còn residual | Recovery verification |
-| Blind exercise không thông báo governance | Người ngoài scope có thể phản ứng sai | Phê duyệt audience và escalation |
-| Không ghi excluded scope | Người thực hiện không biết ranh giới | Allowlist + denylist + preflight |
+| "It's in staging, so it's safe" | Staging may share dependencies/data | Review dependency graph and credentials |
+| Listing only the service name | Fails to bound region/tenant/traffic | Specify multi-dimensional scope |
+| Lacking a denylist | May touch production or real data | Policy blocks out-of-allowlist targets |
+| Limiting duration only | Volume/traffic can spike hugely in a short window | Budget across volume, rate, and duration |
+| Reusing production credentials | Wrong target can cause real side effects | Separate credentials with least privilege |
+| Relying on the faulted dashboard | Lose visibility needed to stop | Independent watchdog |
+| Lacking stop authority | Delayed stop when risk emerges | Assign independent stop authority |
+| Skipping side-effect checks | Timeouts/retries may create duplicate transactions | Synthetic data and reconciliation |
+| Disabling alerts to reduce noise | Can mask real incidents | Separate exercise routing; keep live monitoring |
+| Stopping injector and declaring done | Backlog/config/data residuals may persist | Recovery verification |
+| Blind exercise without governance | Out-of-scope people may react wrongly | Approved audience and escalation |
+| Omitting excluded scope | Executors do not see the boundaries | Allowlist + denylist + preflight |
 
-## 13. Handoff, recovery và đóng exercise
+## 13. Handoff, Recovery, and Closing the Exercise
 
-### 13.1. Điều kiện exit
+### 13.1. Exit Criteria
 
-Chỉ đóng exercise khi:
-- Fault injector/rule đã disabled.
-- Không còn trigger/retry mới.
-- Target và shared dependencies ổn định.
-- Traffic/config/worker state trở về baseline hoặc deviation có owner.
-- Queue, DLQ và in-flight operations được xử lý.
-- Data/financial side effects được xác minh.
-- Monitoring/alert routing hoạt động bình thường.
-- Residual có owner, deadline và re-escalation.
-- Controller và service owner ký xác nhận.
+Close the exercise only when:
+- Fault injector/rules are disabled.
+- No new triggers/retries remain.
+- Targets and shared dependencies are stable.
+- Traffic/config/worker state returned to baseline or deviations have owners.
+- Queues, DLQs, and in-flight operations are handled.
+- Data/financial side effects are verified.
+- Monitoring/alert routing works normally.
+- Residuals have owners, deadlines, and re-escalation paths.
+- Controller and service owner sign off.
 
-Nếu một điều kiện chưa đạt, ghi exercise kết thúc nhưng recovery follow-up còn mở; không đánh dấu hệ thống sạch.
+If any criterion is unmet, record the exercise as ended with open recovery follow-ups; do not mark the system clean.
 
 ### 13.2. Handoff
 
-Bàn giao gồm:
-- Exercise ID và scope đã thực tế chạy.
-- Environment, target, excluded scope.
+Handoff includes:
+- Exercise ID and actual executed scope.
+- Environment, targets, excluded scope.
 - Planned/observed impact budget.
-- Actions, timestamps và T_effective.
-- Stop/rollback nếu có.
-- Queue/data/side effect reconciliation.
+- Actions, timestamps, and T_effective.
+- Stop/rollback details if any.
+- Queue/data/side-effect reconciliation.
 - Monitoring/baseline verification.
-- Residual, owner và deadline.
+- Residuals, owners, and deadlines.
 - Evidence links.
-- Bài học và change request.
+- Lessons learned and change requests.
 
-### 13.3. Retrospective không đổ lỗi
+### 13.3. Blameless Retrospective
 
-Hỏi:
-- Scope có đủ rõ để người thực hiện không nhầm target?
-- Môi trường có đại diện cho câu hỏi cần kiểm chứng?
-- Có shared dependency bị bỏ sót?
-- Impact budget có đủ đo được và có guardrail độc lập?
-- Ai có quyền dừng và họ có thể thực hiện nhanh?
-- Có người ngoài audience bị ảnh hưởng?
-- Recovery/cleanup có để lại residual?
-- Runbook, dashboard và authorization record cần sửa gì?
+Ask:
+- Was scope clear enough that executors could not pick the wrong target?
+- Did the environment represent the question being verified?
+- Were any shared dependencies overlooked?
+- Were impact budgets measurable with independent guardrails?
+- Who held stop authority and could they act quickly?
+- Was anyone outside the audience impacted?
+- Did recovery/cleanup leave residuals?
+- What needs updating in runbooks, dashboards, and authorization records?
 
-Tập trung vào thiết kế, guardrails, quyền hạn và khả năng quan sát. Không đổ lỗi cho người dừng bài tập hoặc người báo tín hiệu STOP.
+Focus on design, guardrails, authority, and observability. Never blame anyone who stopped the exercise or called STOP.
 
-## 14. Checklist chọn scope và environment
+## 14. Scope and Environment Selection Checklist
 
-- [ ] Learning objective được viết thành câu hỏi kiểm chứng.
-- [ ] Exercise type được phân loại theo hành vi thực tế.
-- [ ] Môi trường ít rủi ro nhất vẫn đáp ứng mục tiêu.
-- [ ] Environment/account/cluster được xác minh độc lập.
-- [ ] Scope gồm service, dependency, region, route, cohort, data và duration.
-- [ ] Allowlist và denylist có thể kiểm tra trước action.
-- [ ] Shared dependencies và blast radius gián tiếp đã được review.
-- [ ] Impact budget có scope, traffic, volume, duration, capacity và data.
-- [ ] Mỗi budget có signal, owner và stop action.
-- [ ] Preflight kiểm tra baseline, telemetry và incident thật.
-- [ ] Authorization và risk owner được ghi.
-- [ ] Controller, executor, observer và stop authority được chỉ định.
-- [ ] Kill switch/auto-expiry/fallback đã được thử.
-- [ ] Exercise signals không che alert thật.
-- [ ] Real side effects bị loại trừ hoặc được phê duyệt riêng.
-- [ ] Stop message và real-incident escalation rõ.
-- [ ] Recovery/cleanup và exit criteria được định nghĩa.
-- [ ] Evidence, handoff và retrospective có owner.
+- [ ] Learning objective phrased as a verifiable question.
+- [ ] Exercise type classified by actual behavior.
+- [ ] Lowest-risk environment capable of answering the objective is chosen.
+- [ ] Environment/account/cluster independently verified.
+- [ ] Scope includes service, dependency, region, route, cohort, data, and duration.
+- [ ] Allowlist and denylist enforceable before action.
+- [ ] Shared dependencies and indirect blast radius reviewed.
+- [ ] Impact budget covers scope, traffic, volume, duration, capacity, and data.
+- [ ] Each budget item has a signal, owner, and stop action.
+- [ ] Preflight checks baseline, telemetry, and real incidents.
+- [ ] Authorizations and risk owners recorded.
+- [ ] Controller, executor, observers, and stop authority assigned.
+- [ ] Kill switch/auto-expiry/fallback tested.
+- [ ] Exercise signals do not mask real alerts.
+- [ ] Real side effects excluded or separately approved.
+- [ ] Stop message and real-incident escalation are clear.
+- [ ] Recovery/cleanup and exit criteria defined.
+- [ ] Evidence, handoff, and retrospective assigned owners.
 
-## 15. Bài tập tự kiểm tra và gợi ý đáp án
+## 15. Self-Check Exercises and Suggested Answers
 
-**Bài 1 – Scope.** “Diễn tập payment timeout” có đủ scope chưa?
+**Exercise 1 – Scope.** Is "Payment timeout drill" a sufficient scope?
 
-**Gợi ý:** Chưa. Cần environment, service, region, dependency, cohort/data, traffic, volume, duration, excluded scope, impact budget, owner và stop criteria.
+**Suggested Answer:** No. You need environment, service, region, dependency, cohort/data, traffic, volume, duration, excluded scope, impact budget, owners, and stop criteria.
 
-**Bài 2 – Environment.** Mục tiêu là kiểm tra Incident Commander viết thông báo mở sự cố. Có cần inject lỗi vào production?
+**Exercise 2 – Environment.** The objective is testing whether the Incident Commander can draft an incident opening notice. Do we need to inject faults into production?
 
-**Gợi ý:** Không. Tabletop hoặc simulation đủ kiểm tra mục tiêu truyền thông.
+**Suggested Answer:** No. A tabletop or simulation suffices to test communication objectives.
 
-**Bài 3 – Staging shared dependency.** Staging dùng chung message broker với production. Có thể pause queue staging?
+**Exercise 3 – Staging Shared Dependency.** Staging shares a message broker with production. Can we pause the staging queue?
 
-**Gợi ý:** Chỉ khi namespace/topic isolation và broker-level impact đã được xác minh; nếu không, dùng simulator hoặc môi trường cô lập.
+**Suggested Answer:** Only if namespace/topic isolation and broker-level impact are verified; otherwise use a simulator or isolated environment.
 
-**Bài 4 – Allowlist.** Một script nhận region từ payload tự do. Cần guardrail gì?
+**Exercise 4 – Allowlist.** A script accepts an arbitrary region payload. What guardrails are needed?
 
-**Gợi ý:** Validate region theo allowlist, xác minh environment/context, deny target ngoài scope và dry-run trước action.
+**Suggested Answer:** Validate region against an allowlist, verify environment/context, deny out-of-scope targets, and dry-run before executing.
 
-**Bài 5 – Duration.** Fault chỉ kéo dài 30 giây nhưng ảnh hưởng 100% traffic. Có nằm trong blast radius nhỏ?
+**Exercise 5 – Duration.** A fault lasts only 30 seconds but hits 100% of traffic. Is that a small blast radius?
 
-**Gợi ý:** Không. Duration thấp không bù traffic scope quá lớn; cần giới hạn rate/volume/cohort.
+**Suggested Answer:** No. Short duration does not offset full traffic scope; cap rate/volume/cohort as well.
 
-**Bài 6 – Volume.** Bài tập giới hạn 100 operations nhưng retry loop tạo 500 attempts. Đã vượt budget chưa?
+**Exercise 6 – Volume.** The exercise caps operations at 100, but a retry loop generates 500 attempts. Is the budget exceeded?
 
-**Gợi ý:** Có thể đã vượt nếu budget định nghĩa operations hoặc attempts. Cần ghi cả logical operations và attempts, chặn retry amplification.
+**Suggested Answer:** Potentially yes, depending on whether the budget specifies operations or attempts. Track both logical operations and attempts, and block retry amplification.
 
-**Bài 7 – Stop authority.** Exercise Sponsor không muốn dừng nhưng Safety Officer phát hiện target mismatch. Ai quyết định?
+**Exercise 7 – Stop Authority.** The Exercise Sponsor does not want to stop, but the Safety Officer spots a target mismatch. Who decides?
 
-**Gợi ý:** Safety Officer có quyền dừng độc lập; mọi người đều có thể báo STOP.
+**Suggested Answer:** The Safety Officer holds independent stop authority; anyone can call STOP.
 
-**Bài 8 – Kill switch.** Kill switch nằm trên chính service đang bị fault. Rủi ro?
+**Exercise 8 – Kill Switch.** The kill switch runs on the same service being faulted. What is the risk?
 
-**Gợi ý:** Không độc lập; fault có thể làm mất khả năng dừng. Cần control path/watchdog độc lập đã kiểm thử.
+**Suggested Answer:** Lack of independence; the fault may disable the ability to stop it. You need a tested independent control path/watchdog.
 
-**Bài 9 – Production read-only.** Có thể chạy dashboard/query production để kiểm tra runbook không?
+**Exercise 9 – Production Read-Only.** Can production dashboards/queries be run to test a runbook?
 
-**Gợi ý:** Theo policy và quyền được duyệt; phải read-only, bounded, không export dữ liệu nhạy cảm và không tạo tải đáng kể.
+**Suggested Answer:** Per policy and approved permissions; must be read-only, bounded, avoid exporting sensitive data, and create negligible load.
 
-**Bài 10 – Blind exercise.** Có nên bất ngờ gửi pager cho toàn bộ on-call mà không báo governance?
+**Exercise 10 – Blind Exercise.** Should we surprise-page the entire on-call rotation without governance notice?
 
-**Gợi ý:** Không. Blind exercise cần audience, lịch/approval, escalation và cách phân biệt real incident được phê duyệt.
+**Suggested Answer:** No. Blind exercises require approved audience, scheduling/approval, escalation paths, and clear distinction from real incidents.
 
-**Bài 11 – Data.** Test dùng account thật nhưng không gửi payment. Có mặc nhiên an toàn?
+**Exercise 11 – Data.** A test uses real accounts without submitting payments. Is it automatically safe?
 
-**Gợi ý:** Không. Account thật có PII, audit và side effects khác; ưu tiên synthetic tenant/data, nếu ngoại lệ phải có data owner approval.
+**Suggested Answer:** No. Real accounts involve PII, audit trails, and other side effects; prefer synthetic tenants/data, or obtain data owner approval for exceptions.
 
-**Bài 12 – Shared dependency.** Fault ở provider simulator nhưng simulator dùng chung quota với team khác. Cần làm gì?
+**Exercise 12 – Shared Dependency.** A fault hits the provider simulator, which shares rate quotas with another team. What should you do?
 
-**Gợi ý:** Xác minh quota/isolation và thông báo owner; nếu không giới hạn được tác động, đổi simulator riêng hoặc mock.
+**Suggested Answer:** Verify quota/isolation and notify the owner; if impact cannot be bounded, switch to a dedicated simulator or mock.
 
-**Bài 13 – Impact budget.** Một bài tập chỉ ghi “max 5 minutes”. Thiếu gì?
+**Exercise 13 – Impact Budget.** An exercise plan only states "max 5 minutes." What is missing?
 
-**Gợi ý:** Scope, traffic, volume, concurrency, queue age, capacity, data/side effects, telemetry, owner và stop thresholds.
+**Suggested Answer:** Scope, traffic, volume, concurrency, queue age, capacity, data/side effects, telemetry, owners, and stop thresholds.
 
-**Bài 14 – No telemetry.** Dashboard mất dữ liệu trong khi fault đang chạy. Tiếp tục?
+**Exercise 14 – No Telemetry.** Dashboards lose data while a fault is running. Continue?
 
-**Gợi ý:** STOP/HOLD theo kế hoạch vì không quan sát được blast radius; dùng independent watchdog để dừng.
+**Suggested Answer:** STOP/HOLD per plan because blast radius cannot be observed; use the independent watchdog to halt.
 
-**Bài 15 – Incident thật.** Có production alert thật trong scope staging exercise dùng chung dependency. Xử lý?
+**Exercise 15 – Real Incident.** A real production alert fires within the scope of a staging exercise sharing a dependency. How to handle?
 
-**Gợi ý:** Dừng exercise, bảo vệ dependency và chuyển ưu tiên cho incident thật theo incident procedure.
+**Suggested Answer:** Stop the exercise, protect the dependency, and prioritize the real incident per incident procedure.
 
-**Bài 16 – Side effect.** Simulator bất ngờ gọi real provider. Hành động?
+**Exercise 16 – Side Effect.** The simulator unexpectedly calls the real provider. What action?
 
-**Gợi ý:** Abort ngay, chặn call tiếp theo, giữ evidence, xác định side effect và kích hoạt incident/payment procedure.
+**Suggested Answer:** Abort immediately, block further calls, preserve evidence, determine side effects, and activate the incident/payment procedure.
 
-**Bài 17 – Queue cleanup.** Fault đã tắt nhưng queue backlog còn 10.000 messages. Đã hoàn tất exercise?
+**Exercise 17 – Queue Cleanup.** The fault is disabled, but the queue still holds 10,000 backlogged messages. Is the exercise finished?
 
-**Gợi ý:** Chưa đóng recovery. Phải drain/reconcile theo runbook, kiểm tra DLQ và giao residual owner.
+**Suggested Answer:** Recovery is not closed. Drain/reconcile per runbook, check DLQ, and assign a residual owner.
 
-**Bài 18 – Baseline.** Staging không có traffic tương tự production. Có thể kết luận capacity production đạt?
+**Exercise 18 – Baseline.** Staging traffic does not resemble production. Can we conclude production capacity is sufficient?
 
-**Gợi ý:** Không. Staging kiểm tra logic; capacity cần môi trường/load model phù hợp và bằng chứng riêng.
+**Suggested Answer:** No. Staging validates logic; capacity claims require a representative environment/load model and separate evidence.
 
-**Bài 19 – Exercise tag.** Gắn label exercise vào mọi metric với user ID làm label. Rủi ro?
+**Exercise 19 – Exercise Tag.** Adding an exercise label to every metric with user ID as a label value. What is the risk?
 
-**Gợi ý:** Cardinality cao và lộ định danh. Dùng tag tổng quát/low-cardinality và pseudonymous data theo chuẩn.
+**Suggested Answer:** High cardinality and identity exposure. Use coarse/low-cardinality tags and pseudonymous data per standards.
 
-**Bài 20 – Stop threshold.** Error rate đạt hard stop nhưng chưa đủ hai cửa sổ liên tiếp. Chờ đủ mẫu?
+**Exercise 20 – Stop Threshold.** Error rate hits the hard stop, though two consecutive windows haven't elapsed. Wait for enough samples?
 
-**Gợi ý:** Không nếu hard stop được định nghĩa tức thời. Dừng ngay; statistical window không được trì hoãn safety gate.
+**Suggested Answer:** No, if the hard stop is defined as immediate. Stop right away; statistical windows must not delay safety gates.
 
-**Bài 21 – Rollback.** Tắt fault injector nhưng config worker còn thay đổi. Cần kiểm tra gì?
+**Exercise 21 – Rollback.** Fault injector is off, but worker config remains modified. What must be checked?
 
-**Gợi ý:** Effective config, worker/lease state, queue, DLQ, capacity và baseline trước sign-off.
+**Suggested Answer:** Effective config, worker/lease state, queues, DLQs, capacity, and baseline before sign-off.
 
-**Bài 22 – Excluded scope.** Production không nằm trong scope nhưng một alert production bị suppress do exercise. Đây là gì?
+**Exercise 22 – Excluded Scope.** Production was out of scope, yet a production alert was suppressed by the exercise. What is this?
 
-**Gợi ý:** Scope/control breach. Khôi phục alert routing, đánh giá khoảng thời gian bị che và cập nhật guardrails.
+**Suggested Answer:** A scope/control breach. Restore alert routing, assess the masked window, and update guardrails.
 
-**Bài 23 – Planned vs observed.** Budget cho phép 1% synthetic traffic nhưng thực tế 3%. Báo cáo?
+**Exercise 23 – Planned vs. Observed.** Budget permitted 1% synthetic traffic, but actual reached 3%. How to report?
 
-**Gợi ý:** Ghi budget breach, dừng/giảm fault, phân tích nguyên nhân, xác định affected scope và không mở rộng lần sau trước remediation.
+**Suggested Answer:** Log a budget breach, stop/reduce fault, investigate root cause, identify affected scope, and do not expand future scope until remediated.
 
-**Bài 24 – Viết scope.** Soạn scope ngắn cho bài tập provider latency trong staging.
+**Exercise 24 – Writing Scope.** Draft a concise scope statement for a staging provider latency drill.
 
-**Gợi ý:** “Exercise DRILL-PAY-001 chạy tại staging region A trên payment-adapter-staging, chỉ với synthetic tenant exercise-01 và provider simulator. Tối đa 1% synthetic traffic, 100 operations, 5 phút; không kết nối production, real provider, real ledger hoặc customer data. Queue age tối đa 60 giây, DB pool headroom tối thiểu 30%. Controller là Payments Operations; Safety Officer có quyền STOP độc lập. Kill switch, watchdog và rollback đã được test. Kết thúc khi fault disabled, queue/data được đối soát và baseline được xác minh.”
+**Suggested Answer:** "Exercise DRILL-PAY-001 runs in staging region A on payment-adapter-staging, restricted to synthetic tenant exercise-01 and the provider simulator. Max 1% synthetic traffic, 100 operations, 5 minutes; zero connection to production, real provider, real ledger, or customer data. Max queue age 60 seconds, min DB pool headroom 30%. Controller is Payments Operations; Safety Officer holds independent STOP authority. Kill switch, watchdog, and rollback are tested. Closes once fault is disabled, queues/data are reconciled, and baseline is verified."
 
 ---
 
-**Ghi nhớ:** **Chọn phạm vi, môi trường và giới hạn ảnh hưởng được phép** là bước thiết kế an toàn đầu tiên của mọi diễn tập. Hãy xác định mục tiêu học tập, chọn môi trường phù hợp, khóa allowlist/denylist, đo blast radius bằng traffic/volume/duration/capacity/data, chỉ định người phê duyệt và stop authority, thử kill switch, rồi xác minh recovery trước khi đóng bài. Nếu không xác định được target, không quan sát được tác động hoặc không có cách dừng độc lập, không bắt đầu exercise.
-
+**Key Takeaway:** **Selecting scope, environment, and permitted blast radius** is the first safety design step of any exercise. Define learning objectives, choose an appropriate environment, lock allowlists/denylists, bound blast radius across traffic/volume/duration/capacity/data, assign approvers and stop authority, test the kill switch, and verify recovery before closing. If targets cannot be verified, impact cannot be observed, or independent stop capability is lacking, do not start the exercise.

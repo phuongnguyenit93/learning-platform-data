@@ -1,85 +1,85 @@
-# Hiểu provider là lớp giao tiếp giữa Terraform với API bên ngoài
+# Understanding Providers as the Interface Layer Between Terraform and External APIs
 
-Terraform mô tả trạng thái hạ tầng mong muốn bằng HCL, nhưng bản thân Terraform Core không chứa mã tích hợp riêng cho mọi nền tảng cloud, dịch vụ SaaS hay hệ thống nội bộ. Provider bổ sung khả năng đó. Provider là plugin mà Terraform sử dụng để hiểu schema của resource và data source, cấu hình kết nối, đọc trạng thái thực tế và thực hiện các thao tác cần thiết thông qua API của hệ thống đích.
+Terraform describes desired infrastructure state using HCL, but Terraform Core itself does not contain built-in integration code for every cloud platform, SaaS service, or internal system. Providers add that capability. A provider is a plugin that Terraform uses to understand resource and data source schemas, configure connections, read actual state, and perform the necessary operations through the target system's API.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, provider là một phần của chuỗi từ cấu hình HCL đến tài nguyên đang chạy. Người học cần hiểu vai trò của provider trong kiến trúc Terraform, cách Terraform tìm và cài plugin từ registry, cách ràng buộc phiên bản và cách resource chọn provider để giao tiếp với API. Những kiến thức này giúp cấu hình có thể tái lập và giúp xác định lỗi thuộc về Terraform, provider, xác thực hay dịch vụ đích.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, providers are part of the chain from HCL configuration to running resources. Learners need to understand the role of a provider in Terraform's architecture, how Terraform finds and installs plugins from a registry, how version constraints work, and how resources select a provider to communicate with an API. This knowledge helps keep configurations reproducible and makes it easier to determine whether an error belongs to Terraform, the provider, authentication, or the target service.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích provider là plugin kết nối Terraform với API bên ngoài.
-- Phân biệt trách nhiệm của Terraform Core, provider, resource, data source và backend.
-- Đọc địa chỉ nguồn provider và hiểu cách registry phân phối plugin.
-- Khai báo provider trong `required_providers` và khóa phiên bản phù hợp.
-- Hiểu cách provider được cấu hình, xác thực và gắn với resource hoặc module.
-- Nhận biết các lỗi thường gặp khi tải, cấu hình hoặc gọi provider.
+- Explain that a provider is a plugin connecting Terraform to an external API.
+- Distinguish the responsibilities of Terraform Core, providers, resources, data sources, and backends.
+- Read a provider source address and understand how a registry distributes plugins.
+- Declare providers in `required_providers` and lock appropriate versions.
+- Understand how a provider is configured, authenticated, and attached to a resource or module.
+- Recognize common errors when downloading, configuring, or invoking providers.
 
-## 1. Vì sao Terraform cần provider?
+## 1. Why Does Terraform Need Providers?
 
-Terraform Core cung cấp ngôn ngữ cấu hình, bộ đánh giá biểu thức, dependency graph, cơ chế lập kế hoạch, state và quy trình điều phối thao tác. Nhưng mỗi nền tảng có API, kiểu tài nguyên, quy tắc xác thực và vòng đời riêng. Provider là plugin mở rộng Terraform để làm việc với những hệ thống đó.
+Terraform Core provides the configuration language, expression evaluator, dependency graph, planning mechanism, state, and operation orchestration workflow. However, each platform has its own API, resource types, authentication rules, and lifecycle. Providers are plugins that extend Terraform to work with those systems.
 
-Ví dụ:
+For example:
 
-- `hashicorp/aws` cung cấp resource và data source để quản lý Amazon Web Services.
-- `hashicorp/azurerm` cung cấp tích hợp với Azure Resource Manager.
-- `hashicorp/google` cung cấp tích hợp với Google Cloud.
-- `hashicorp/kubernetes` làm việc với Kubernetes API.
-- `hashicorp/local` quản lý một số đối tượng cục bộ trên máy chạy Terraform.
+- `hashicorp/aws` provides resources and data sources to manage Amazon Web Services.
+- `hashicorp/azurerm` provides integration with Azure Resource Manager.
+- `hashicorp/google` provides integration with Google Cloud.
+- `hashicorp/kubernetes` works with the Kubernetes API.
+- `hashicorp/local` manages certain local objects on the machine running Terraform.
 
-Provider thường cung cấp hai nhóm giao diện chính:
+A provider typically exposes two main groups of interfaces:
 
-- **Resource:** mô tả đối tượng Terraform có thể tạo, đọc, cập nhật hoặc xóa, ví dụ một bucket lưu trữ, mạng ảo hoặc namespace Kubernetes.
-- **Data source:** đọc thông tin từ hệ thống bên ngoài để cấu hình có thể sử dụng, ví dụ thông tin tài khoản hiện tại, một image đã có hoặc một subnet được tạo trước.
+- **Resource:** describes an object that Terraform can create, read, update, or delete, such as a storage bucket, a virtual network, or a Kubernetes namespace.
+- **Data source:** reads information from an external system for use in configuration, such as current account details, an existing image, or a pre-created subnet.
 
-Resource thể hiện vòng đời mà Terraform quản lý. Data source thường chỉ truy vấn dữ liệu; nó không yêu cầu Terraform sở hữu vòng đời của đối tượng được đọc.
+A resource represents a lifecycle managed by Terraform. A data source typically only queries data; it does not require Terraform to own the lifecycle of the object being read.
 
-## 2. Provider hoạt động trong kiến trúc Terraform như thế nào?
+## 2. How Do Providers Work in Terraform Architecture?
 
-Provider được phân phối dưới dạng plugin thực thi riêng. Khi chạy Terraform, Core khởi động và giao tiếp với plugin theo giao thức provider của Terraform. Provider công bố schema và xử lý các yêu cầu liên quan đến resource, data source và cấu hình của chính nó.
+Providers are distributed as separate executable plugins. When Terraform runs, Core starts and communicates with the plugin over Terraform's provider protocol. The provider advertises its schema and handles requests related to its resources, data sources, and configuration.
 
-Luồng xử lý khái quát:
+High-level execution flow:
 
 ```mermaid
 flowchart TD
     A[HCL: provider, resource, data source] --> B[Terraform Core]
-    B --> C[Dependency graph và plan]
+    B --> C[Dependency graph and plan]
     B <--> D[Provider plugin]
-    D --> E[API bên ngoài]
+    D --> E[External API]
     E --> D
     D --> B
-    B --> F[Terraform state và output]
+    B --> F[Terraform state and outputs]
 ```
 
-Một lần chạy thường diễn ra theo các bước sau:
+A run typically proceeds through the following steps:
 
-1. Terraform đọc các file `.tf`, xác định provider cần thiết và kiểm tra cấu hình.
-2. Terraform khởi động provider plugin đã được cài đặt và lấy schema mà plugin công bố.
-3. Terraform xây dựng dependency graph, xác định thứ tự đọc dữ liệu và xử lý tài nguyên.
-4. Khi lập kế hoạch, Terraform phối hợp với provider để làm mới dữ liệu hiện tại và tính toán hành động dự kiến.
-5. Khi apply, Terraform gửi yêu cầu thao tác tới provider; provider gọi API của hệ thống đích.
-6. Kết quả được trả về Terraform để cập nhật state và tiếp tục xử lý các node phụ thuộc.
+1. Terraform reads the `.tf` files, identifies the required providers, and checks the configuration.
+2. Terraform launches the installed provider plugin and retrieves the schema published by the plugin.
+3. Terraform builds the dependency graph, determining the order for reading data and processing resources.
+4. During planning, Terraform coordinates with the provider to refresh current state data and compute the planned actions.
+5. During apply, Terraform sends operation requests to the provider; the provider calls the target system's API.
+6. Results are returned to Terraform to update state and continue processing dependent nodes.
 
-Provider không phải một proxy HTTP đơn giản. Mỗi provider hiểu mô hình tài nguyên của dịch vụ đích, chuyển đổi giữa schema Terraform và API, xử lý lỗi, làm mới thuộc tính và thực hiện các thao tác theo khả năng của nền tảng.
+A provider is not a simple HTTP proxy. Each provider understands the target service's resource model, translates between the Terraform schema and the API, handles errors, refreshes attributes, and performs operations according to the platform's capabilities.
 
-## 3. Phân biệt Terraform Core, provider, resource và backend
+## 3. Distinguishing Terraform Core, Provider, Resource, and Backend
 
-Các thành phần có liên hệ với nhau nhưng đảm nhiệm những việc khác nhau:
+These components are related but handle different responsibilities:
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 | --- | --- | --- |
-| Terraform Core | Đọc HCL, đánh giá biểu thức, xây dependency graph, lập kế hoạch, điều phối plugin và quản lý state. | Lệnh `terraform plan`, `terraform apply`. |
-| Provider | Cung cấp schema và tích hợp API của một hệ thống. | `hashicorp/aws`. |
-| Resource | Khai báo một đối tượng mà Terraform quản lý vòng đời. | `aws_s3_bucket`, `azurerm_resource_group`. |
-| Data source | Đọc dữ liệu từ hệ thống đích để dùng trong cấu hình. | `aws_caller_identity`, `aws_ami`. |
-| Backend | Quy định nơi và cách lưu state, cùng cơ chế khóa nếu backend hỗ trợ. | Local backend hoặc S3 backend. |
-| Module | Đóng gói các resource, data source, variable và output thành một đơn vị cấu hình có thể tái sử dụng. | Module mạng hoặc module ứng dụng. |
+| Terraform Core | Reads HCL, evaluates expressions, builds the dependency graph, creates plans, orchestrates plugins, and manages state. | `terraform plan`, `terraform apply` commands. |
+| Provider | Supplies schemas and API integration for a system. | `hashicorp/aws`. |
+| Resource | Declares an object whose lifecycle Terraform manages. | `aws_s3_bucket`, `azurerm_resource_group`. |
+| Data source | Reads data from the target system for use in configuration. | `aws_caller_identity`, `aws_ami`. |
+| Backend | Defines where and how state is stored, along with locking mechanisms if supported by the backend. | Local backend or S3 backend. |
+| Module | Packages resources, data sources, variables, and outputs into a reusable configuration unit. | Network module or application module. |
 
-Provider và backend đặc biệt dễ bị nhầm. AWS provider gọi AWS API để quản lý tài nguyên AWS; S3 backend lưu Terraform state trong một bucket. Một dự án có thể sử dụng AWS provider cùng một remote backend, nhưng hai thành phần có cấu hình và nhiệm vụ riêng.
+Providers and backends are especially easy to confuse. The AWS provider calls the AWS API to manage AWS resources; the S3 backend stores Terraform state in a bucket. A project can use the AWS provider together with a remote backend, but the two components have separate configurations and responsibilities.
 
-## 4. Resource và data source sử dụng provider
+## 4. Resources and Data Sources Using a Provider
 
-Tên resource thường có dạng `provider_type.resource_name`, trong đó phần đầu cho biết provider cung cấp schema. Ví dụ:
+A resource type name usually follows the form `provider_type.resource_name` (where the prefix indicates the provider supplying the schema). For example:
 
 ```hcl
 terraform {
@@ -106,66 +106,66 @@ output "account_id" {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `required_providers` khai báo provider có tên cục bộ `aws`, nguồn `hashicorp/aws` và ràng buộc phiên bản.
-- `provider "aws"` cấu hình region mà provider sử dụng khi gọi AWS API.
-- `data "aws_caller_identity" "current"` yêu cầu provider đọc danh tính AWS hiện tại.
-- `resource "aws_s3_bucket" "logs"` yêu cầu provider quản lý một bucket.
-- `output` lấy thuộc tính do data source trả về.
+- `required_providers` declares a provider with local name `aws`, source `hashicorp/aws`, and a version constraint.
+- `provider "aws"` configures the region the provider uses when calling the AWS API.
+- `data "aws_caller_identity" "current"` asks the provider to read the current AWS identity.
+- `resource "aws_s3_bucket" "logs"` asks the provider to manage a bucket.
+- `output` retrieves an attribute returned by the data source.
 
-Tên bucket trong ví dụ chỉ minh họa cấu trúc. Trước khi apply thực tế, hãy thay bằng tên duy nhất theo quy tắc đặt tên của Amazon S3 và kiểm tra quyền của danh tính đang dùng.
+The bucket name in the example only illustrates the structure. Before an actual apply, replace it with a unique name following Amazon S3 naming rules and verify the permissions of the identity in use.
 
-Tên local `aws` trong `required_providers` là tên module dùng để tham chiếu tới provider requirement trong khối `provider` và meta-argument `provider`. Hãy dùng nhất quán tên này trong module và khai báo source address đầy đủ để Terraform biết chính xác plugin cần tải.
+The local name `aws` in `required_providers` is the name the module uses to refer to the provider requirement in the `provider` block and the `provider` meta-argument. Use this name consistently within the module and declare the full source address so Terraform knows exactly which plugin to download.
 
-Resource và data source được gắn với provider phù hợp dựa trên tên loại và cấu hình provider đang có. Khi có nhiều cấu hình của cùng provider, có thể chọn cấu hình bằng meta-argument `provider`; phần alias được trình bày ở phần sau.
+Resources and data sources are matched to the appropriate provider based on the type name and available provider configurations. When multiple configurations of the same provider exist, a specific configuration can be selected using the `provider` meta-argument; aliases are covered in a later section.
 
-## 5. Provider Registry là gì?
+## 5. What Is a Provider Registry?
 
-Provider Registry là nơi công bố và phân phối provider. Registry lưu thông tin về provider, phiên bản phát hành, nền tảng được hỗ trợ, gói cài đặt và checksum. Khi chạy `terraform init`, Terraform dùng địa chỉ nguồn đã khai báo để tìm provider và tải gói tương ứng.
+A Provider Registry is where providers are published and distributed. The registry stores metadata about providers, released versions, supported platforms, installation packages, and checksums. When you run `terraform init`, Terraform uses the declared source address to locate the provider and download the corresponding package.
 
-Terraform Registry công khai mặc định tại `registry.terraform.io`. Ngoài registry công khai, tổ chức có thể dùng private registry để phân phối provider nội bộ hoặc kiểm soát nguồn cung plugin. Private registry thường có hostname riêng và có thể được tích hợp với quy trình xác thực của tổ chức.
+The default public Terraform Registry is at `registry.terraform.io`. Beyond the public registry, organizations can use a private registry to distribute internal providers or control plugin supply sources. A private registry usually has its own hostname and can be integrated with the organization's authentication workflow.
 
-Một trang provider trên registry thường cung cấp:
+A provider page on a registry typically provides:
 
-- Namespace và tên provider.
-- Nhà phát hành hoặc tổ chức duy trì.
-- Các phiên bản phát hành và nền tảng tương thích.
-- Tài liệu cấu hình provider, resource và data source.
-- Hướng dẫn xác thực, ví dụ và thông tin thay đổi theo phiên bản.
+- The provider's namespace and name.
+- The publisher or maintaining organization.
+- Released versions and compatible platforms.
+- Documentation for provider configuration, resources, and data sources.
+- Authentication guides, examples, and version-by-version change details.
 
-Trước khi sử dụng một provider, hãy kiểm tra nhà phát hành, địa chỉ nguồn, tài liệu chính thức, phiên bản mới nhất tương thích và các thay đổi có thể ảnh hưởng đến cấu hình. Không chọn provider chỉ dựa vào tên hiển thị gần giống một sản phẩm.
+Before using a provider, check the publisher, source address, official documentation, latest compatible version, and any changes that could affect your configuration. Do not choose a provider solely because its display name resembles a product name.
 
-## 6. Đọc địa chỉ nguồn provider
+## 6. Reading a Provider Source Address
 
-Địa chỉ provider thường có dạng:
+A provider address typically has the form:
 
 ```text
 hostname/namespace/type
 ```
 
-Trong đó:
+Where:
 
-- `hostname` xác định registry lưu provider. Nếu bỏ qua, Terraform mặc định dùng `registry.terraform.io`.
-- `namespace` xác định tổ chức hoặc nhà phát hành trong registry.
-- `type` là tên provider.
+- `hostname` identifies the registry hosting the provider. If omitted, Terraform defaults to `registry.terraform.io`.
+- `namespace` identifies the organization or publisher within the registry.
+- `type` is the provider name.
 
-Ví dụ:
+Examples:
 
-| Địa chỉ đầy đủ | Ý nghĩa |
+| Full Address | Meaning |
 | --- | --- |
-| `registry.terraform.io/hashicorp/aws` | AWS provider do namespace `hashicorp` phát hành trên Terraform Registry công khai. |
-| `registry.terraform.io/hashicorp/random` | Random provider trên Terraform Registry. |
-| `registry.terraform.io/hashicorp/kubernetes` | Kubernetes provider trên Terraform Registry. |
-| `registry.example.internal/platform/network` | Ví dụ provider `network` do namespace `platform` cung cấp trên registry nội bộ. |
+| `registry.terraform.io/hashicorp/aws` | The AWS provider published by the `hashicorp` namespace on the public Terraform Registry. |
+| `registry.terraform.io/hashicorp/random` | The Random provider on the Terraform Registry. |
+| `registry.terraform.io/hashicorp/kubernetes` | The Kubernetes provider on the Terraform Registry. |
+| `registry.example.internal/platform/network` | Example `network` provider provided by the `platform` namespace on an internal registry. |
 
-Khi khai báo `source = "hashicorp/aws"`, Terraform hiểu hostname mặc định là `registry.terraform.io`. Với private registry, hostname là một phần của source address. Source address xác định danh tính provider; nó không phải URL của API cloud mà provider sẽ gọi.
+When declaring `source = "hashicorp/aws"`, Terraform infers the default hostname `registry.terraform.io`. For a private registry, the hostname is part of the source address. The source address identifies the provider; it is not the URL of the cloud API that the provider will call.
 
-Tên trong `required_providers` là tên local mà module dùng trong khối `provider` và meta-argument `provider`. Với các provider phổ biến, hãy giữ tên local theo quy ước quen thuộc, chẳng hạn `aws`, `azurerm` hoặc `google`, để cách khai báo resource và provider dễ nhận biết. Khi cần dùng nhiều cấu hình của cùng một provider, dùng `alias` thay vì tạo thêm một tên local cho cùng plugin.
+The name in `required_providers` is the local name the module uses in `provider` blocks and the `provider` meta-argument. For common providers, keep familiar local names such as `aws`, `azurerm`, or `google` so resource and provider declarations remain easy to recognize. When multiple configurations of the same provider are needed, use `alias` instead of creating another local name for the same plugin.
 
-## 7. Khai báo provider requirement và ràng buộc phiên bản
+## 7. Declaring Provider Requirements and Version Constraints
 
-Provider requirement được khai báo trong khối `terraform`:
+Provider requirements are declared inside the `terraform` block:
 
 ```hcl
 terraform {
@@ -185,58 +185,58 @@ terraform {
 }
 ```
 
-`required_version` ràng buộc phiên bản Terraform CLI; `required_providers` khai báo các plugin mà module cần. `source` xác định provider; `version` xác định tập phiên bản được phép chọn.
+`required_version` constrains the Terraform CLI version; `required_providers` declares the plugins the module needs. `source` identifies the provider; `version` defines the set of versions permitted for selection.
 
-Một số toán tử phiên bản thường gặp:
+Common version constraint operators:
 
-| Ràng buộc | Ý nghĩa khái quát |
+| Constraint | General Meaning |
 | --- | --- |
-| `= 6.2.0` | Chỉ chấp nhận đúng phiên bản 6.2.0. |
-| `>= 6.0.0` | Chấp nhận 6.0.0 và các phiên bản mới hơn đáp ứng điều kiện. |
-| `~> 6.2` | Cho phép các phiên bản từ 6.2.0 trở lên nhưng vẫn trong nhánh 6.x. |
-| `~> 6.2.0` | Cho phép các bản patch thuộc nhánh 6.2.x. |
-| `>= 6.0.0, < 7.0.0` | Chấp nhận các phiên bản trong khoảng từ 6.0.0 đến trước 7.0.0. |
+| `= 6.2.0` | Accepts only version 6.2.0. |
+| `>= 6.0.0` | Accepts 6.0.0 and newer versions satisfying the condition. |
+| `~> 6.2` | Allows versions from 6.2.0 upward within the 6.x branch. |
+| `~> 6.2.0` | Allows patch releases within the 6.2.x branch. |
+| `>= 6.0.0, < 7.0.0` | Accepts versions from 6.0.0 up to, but not including, 7.0.0. |
 
-Ràng buộc quá rộng có thể khiến một lần khởi tạo mới chọn phiên bản chưa được nhóm kiểm thử. Ràng buộc quá chặt có thể làm dự án khó nhận bản sửa lỗi. Chọn khoảng phiên bản theo chính sách cập nhật của dự án và kiểm tra tài liệu thay đổi của provider.
+Constraints that are too broad can cause a fresh initialization to pick a version the team has not tested. Constraints that are too tight can make it hard for the project to receive bug fixes. Choose a version range aligned with your project's update policy and review the provider's changelog.
 
-Mỗi module khai báo provider requirement mà chính module đó sử dụng. Root module thường quản lý provider configuration và truyền provider phù hợp xuống child module. Child module nên khai báo source và version constraint của provider cần dùng, nhưng thường không tự cấu hình credentials hoặc region cho người gọi.
+Each module declares the provider requirements that it directly uses. The root module typically manages provider configurations and passes appropriate providers down to child modules. A child module should declare the source and version constraints of the providers it needs, but generally should not configure credentials or regions on behalf of the caller.
 
-## 8. Điều gì xảy ra khi chạy terraform init?
+## 8. What Happens When Running terraform init?
 
-`terraform init` chuẩn bị thư mục làm việc cho một root module. Với provider, lệnh này thực hiện các công việc chính:
+`terraform init` prepares the working directory for a root module. For providers, this command performs these main tasks:
 
-1. Đọc `required_providers` từ các file cấu hình.
-2. Xác định source address và tìm phiên bản đáp ứng các ràng buộc.
-3. Tải gói provider phù hợp với hệ điều hành và kiến trúc máy chạy Terraform.
-4. Kiểm tra checksum và ghi nhận lựa chọn phiên bản vào `.terraform.lock.hcl` khi phù hợp.
-5. Chuẩn bị plugin để Terraform sử dụng trong các lệnh tiếp theo.
+1. Reads `required_providers` from the configuration files.
+2. Resolves source addresses and finds versions that satisfy the constraints.
+3. Downloads the provider package matching the operating system and architecture of the machine running Terraform.
+4. Verifies checksums and records the selected version in `.terraform.lock.hcl` when appropriate.
+5. Prepares the plugin for Terraform to use in subsequent commands.
 
-Ví dụ:
+Example:
 
 ```bash
 terraform init
 terraform providers
 ```
 
-`terraform providers` hiển thị các provider được yêu cầu trong cấu hình và module. Có thể quan sát thư mục `.terraform/providers/` để biết plugin đã được cài cục bộ ở đâu. Đường dẫn cụ thể phụ thuộc source address, phiên bản, hệ điều hành và kiến trúc máy.
+`terraform providers` displays the providers required by the configuration and modules. You can inspect the `.terraform/providers/` directory to see where plugins are installed locally. The exact path depends on the source address, version, operating system, and machine architecture.
 
-Khi chạy `terraform init` lần đầu, Terraform thường tạo `.terraform.lock.hcl`. File này ghi phiên bản provider đã chọn và checksum của các gói đã xác minh. Nên commit lock file để các lần chạy tiếp theo dùng cùng lựa chọn provider và để reviewer thấy thay đổi phiên bản trong Git diff.
+When running `terraform init` for the first time, Terraform typically creates `.terraform.lock.hcl`. This file records the selected provider versions and the checksums of verified packages. You should commit the lock file so subsequent runs use the same provider selection and reviewers can see version changes in Git diffs.
 
-Khi chủ động nâng cấp provider trong phạm vi version constraint, dùng:
+To intentionally upgrade providers within the version constraint range, run:
 
 ```bash
 terraform init -upgrade
 ```
 
-Lệnh này yêu cầu Terraform tìm các phiên bản mới hơn thỏa mãn ràng buộc và cập nhật lock file. Sau khi nâng cấp, cần đọc diff, xem changelog và chạy lại các bước kiểm tra, plan hoặc test phù hợp. Không xóa lock file chỉ để khắc phục lỗi tải plugin; hãy xác định nguyên nhân trước.
+This command tells Terraform to look for newer versions that satisfy the constraints and update the lock file. After upgrading, review the diff, read the changelog, and re-run appropriate checks, plans, or tests. Do not delete the lock file just to work around a plugin download error; identify the root cause first.
 
-## 9. Provider configuration và thông tin xác thực
+## 9. Provider Configuration and Credentials
 
-`required_providers` khai báo plugin nào cần có. Khối `provider` cấu hình cách một instance của plugin hoạt động, chẳng hạn region, endpoint hoặc tùy chọn dịch vụ:
+`required_providers` declares which plugins are needed. The `provider` block configures how an instance of a plugin behaves, such as region, endpoint, or service options:
 
 ```hcl
 variable "aws_region" {
-  description = "Region AWS dùng cho triển khai"
+  description = "AWS region used for deployment"
   type        = string
   default     = "ap-southeast-1"
 }
@@ -246,9 +246,9 @@ provider "aws" {
 }
 ```
 
-Thông tin xác thực thường được provider lấy từ các nguồn chuẩn của SDK hoặc nền tảng, ví dụ profile CLI, biến môi trường, SSO, workload identity hoặc role gắn với máy chạy. Cách cụ thể phụ thuộc provider. Không nên ghi access key, client secret hay token trực tiếp trong file HCL được commit.
+Credentials are typically obtained by the provider from standard SDK or platform sources, such as CLI profiles, environment variables, SSO, workload identity, or roles attached to the runner. The exact mechanism depends on the provider. Do not write access keys, client secrets, or tokens directly into committed HCL files.
 
-Ví dụ với AWS, có thể dùng profile đã đăng nhập bằng AWS CLI:
+For AWS, for example, you can use a profile logged in via the AWS CLI:
 
 ```hcl
 provider "aws" {
@@ -257,11 +257,11 @@ provider "aws" {
 }
 ```
 
-Trước khi chạy plan, hãy xác minh profile trỏ tới đúng account và role. Trong CI/CD, ưu tiên thông tin xác thực ngắn hạn hoặc cơ chế liên kết danh tính như OIDC khi nền tảng hỗ trợ. Provider configuration không thay thế việc cấp quyền IAM tối thiểu cho danh tính thực thi.
+Before running `plan`, verify that the profile points to the right account and role. In CI/CD, prefer short-lived credentials or identity federation such as OIDC when supported by the platform. Provider configuration is no substitute for granting least-privilege IAM permissions to the executing identity.
 
-## 10. Nhiều cấu hình của cùng một provider
+## 10. Multiple Configurations of the Same Provider
 
-Một root module có thể cần làm việc với nhiều region, account hoặc subscription. Dùng `alias` để khai báo nhiều provider configuration cùng loại:
+A root module may need to work with multiple regions, accounts, or subscriptions. Use `alias` to declare multiple provider configurations of the same type:
 
 ```hcl
 provider "aws" {
@@ -283,13 +283,13 @@ resource "aws_s3_bucket" "tokyo_logs" {
 }
 ```
 
-Provider configuration không có alias là cấu hình mặc định. Resource đầu tiên sử dụng cấu hình mặc định; resource thứ hai chọn alias `aws.tokyo` bằng meta-argument `provider`.
+A provider configuration without an alias is the default configuration. The first resource uses the default configuration; the second selects the `aws.tokyo` alias using the `provider` meta-argument.
 
-Alias giúp thể hiện rõ resource nào thuộc account hoặc region nào. Hãy đặt tên alias theo mục đích hoặc môi trường, ví dụ `primary`, `dr` hoặc `audit`, và bảo đảm thông tin xác thực của từng cấu hình có quyền đúng trên đích tương ứng.
+Aliases make it clear which resource belongs to which account or region. Name aliases according to purpose or environment, such as `primary`, `dr`, or `audit`, and ensure the credentials for each configuration have the right permissions on the corresponding target.
 
-### Truyền provider vào child module
+### Passing Providers into a Child Module
 
-Child module có thể kế thừa provider mặc định từ module cha. Khi cần cấu hình có alias hoặc tên local khác, root module truyền rõ qua meta-argument `providers`:
+A child module can inherit the default provider from its parent module. When an aliased configuration or a different local name is needed, the root module passes it explicitly via the `providers` meta-argument:
 
 ```hcl
 module "regional_logs" {
@@ -301,13 +301,13 @@ module "regional_logs" {
 }
 ```
 
-Child module cần khai báo provider requirement tương ứng trong `required_providers`. Provider configuration thường được đặt ở root module để người gọi kiểm soát account, region và credentials. Việc truyền provider tường minh giúp tránh nhầm môi trường khi module được tái sử dụng.
+The child module must declare the corresponding provider requirements in `required_providers`. Provider configurations are usually placed in the root module so the caller controls the account, region, and credentials. Explicit provider passing helps avoid targeting the wrong environment when a module is reused.
 
-## 11. Provider, module và dependency graph
+## 11. Providers, Modules, and the Dependency Graph
 
-Một resource phụ thuộc provider để thực hiện các thao tác. Terraform cũng xây dependency graph giữa các resource, data source và module. Provider là một thành phần trong graph và phải được cấu hình trước khi Terraform có thể gọi các thao tác tương ứng.
+A resource depends on a provider to execute operations. Terraform also builds a dependency graph across resources, data sources, and modules. A provider is part of that graph and must be configured before Terraform can invoke its operations.
 
-Ví dụ một data source đọc account ID trước khi tạo tên bucket:
+For example, a data source reading the account ID before forming a bucket name:
 
 ```hcl
 data "aws_caller_identity" "current" {}
@@ -317,15 +317,15 @@ resource "aws_s3_bucket" "audit" {
 }
 ```
 
-Terraform nhận ra resource cần kết quả của data source qua biểu thức tham chiếu, từ đó xác định thứ tự xử lý phù hợp. Provider thực hiện truy vấn API cho data source và thao tác API cho resource. Nếu provider không thể xác thực hoặc API không phản hồi, các node cần provider đó có thể không hoàn tất.
+Terraform detects through the reference expression that the resource needs the data source's result and determines the proper execution order. The provider performs the API query for the data source and the API operations for the resource. If the provider cannot authenticate or the API does not respond, nodes requiring that provider cannot complete.
 
-Không phải mọi lỗi plan đều do provider. Lỗi cú pháp HCL, kiểu dữ liệu, tham chiếu vòng hoặc cấu hình graph có thể được phát hiện trước khi provider gọi API. Phân biệt giai đoạn lỗi giúp xử lý nhanh hơn.
+Not every `plan` error is caused by the provider. HCL syntax errors, type mismatches, cyclic references, or graph configuration issues can be caught before the provider makes API calls. Distinguishing the failure stage speeds up troubleshooting.
 
-## 12. Registry công khai, private registry và nguồn provider nội bộ
+## 12. Public Registry, Private Registry, and Internal Provider Sources
 
-Với registry công khai, Terraform có thể tải provider từ Terraform Registry khi máy chạy có kết nối phù hợp. Với tổ chức cần quản lý provider nội bộ, private registry cho phép công bố provider theo hostname và namespace riêng.
+With the public registry, Terraform can download providers from the Terraform Registry when the runner has appropriate connectivity. For organizations that need to manage internal providers, a private registry allows publishing providers under a private hostname and namespace.
 
-Ví dụ source address của provider nội bộ:
+Example source address for an internal provider:
 
 ```hcl
 terraform {
@@ -338,47 +338,47 @@ terraform {
 }
 ```
 
-Địa chỉ ví dụ này minh họa cấu trúc source address; hostname và namespace phải được thay bằng thông tin registry thật của tổ chức. Máy chạy Terraform cần được cấu hình để truy cập registry, xác thực nếu cần và tin cậy chứng chỉ TLS của endpoint.
+This example address illustrates the source address structure; hostname and namespace must be replaced with your organization's real registry details. The machine running Terraform must be configured to reach the registry, authenticate if required, and trust the endpoint's TLS certificate.
 
-Trong môi trường doanh nghiệp, việc sử dụng private registry hoặc mirror có thể giúp:
+In enterprise environments, using a private registry or mirror helps:
 
-- Kiểm soát provider được phép dùng trong tổ chức.
-- Phân phối provider nội bộ đã được phát triển cho API riêng.
-- Giảm phụ thuộc trực tiếp vào registry công khai trong môi trường hạn chế mạng.
-- Áp dụng quy trình kiểm duyệt, ký phát hành và quản lý phiên bản thống nhất.
+- Control which providers are approved for use within the organization.
+- Distribute internal providers developed for proprietary APIs.
+- Reduce direct reliance on the public registry in network-restricted environments.
+- Enforce consistent review, release signing, and version management workflows.
 
-Terraform CLI cũng hỗ trợ cấu hình mirror hoặc cache plugin theo chính sách cài đặt. Cấu hình mirror ảnh hưởng nơi Terraform lấy gói; source address trong module vẫn là danh tính provider mà cấu hình yêu cầu. Hãy làm theo cấu hình CLI và quy trình cung cấp plugin của tổ chức, không thay source address tùy tiện để né kiểm soát nguồn.
+Terraform CLI also supports configuring plugin mirrors or caches via installation policies. Mirror configuration affects where Terraform fetches packages; the source address in the module remains the identity of the provider required by the configuration. Follow your organization's CLI configuration and plugin provisioning process rather than arbitrarily changing source addresses to bypass source controls.
 
-## 13. Quản lý cập nhật và tính toàn vẹn provider
+## 13. Managing Provider Updates and Integrity
 
-Provider là mã thực thi có quyền truy cập API và thông tin xác thực của môi trường. Vì vậy, chọn nguồn và quản lý phiên bản là một phần của bảo vệ chuỗi cung ứng phần mềm.
+Providers are executable code with access to APIs and environment credentials. Therefore, selecting sources and managing versions is part of software supply chain security.
 
-Các thực hành nên áp dụng:
+Practices to apply:
 
-- Dùng source address chính xác và xác minh nhà phát hành trước khi thêm provider.
-- Khai báo version constraint phù hợp với chính sách tương thích.
-- Commit `.terraform.lock.hcl` để cố định lựa chọn phiên bản và checksum.
-- Review lock file diff khi cập nhật provider.
-- Dùng registry hoặc mirror được tổ chức tin cậy trong môi trường doanh nghiệp.
-- Hạn chế quyền truy cập network và credentials mà provider cần.
-- Kiểm tra changelog, migration notes và hành vi resource trước khi nâng major version.
-- Dùng `terraform providers lock` khi cần cập nhật checksum lock file cho các nền tảng mục tiêu theo quy trình nhóm.
+- Use exact source addresses and verify the publisher before adding a provider.
+- Declare version constraints aligned with compatibility policies.
+- Commit `.terraform.lock.hcl` to pin the selected version and checksums.
+- Review lock file diffs when updating providers.
+- Use registries or mirrors trusted by the organization in enterprise environments.
+- Restrict network access and credentials needed by the provider.
+- Review changelogs, migration notes, and resource behavior before upgrading a major version.
+- Use `terraform providers lock` when updating lock file checksums for target platforms according to team workflow.
 
-Version constraint và lock file giải quyết hai vấn đề khác nhau. Constraint mô tả tập phiên bản được phép; lock file ghi lại phiên bản cụ thể đã được chọn cùng checksum. Constraint không tự cố định một phiên bản duy nhất nếu khoảng cho phép còn nhiều lựa chọn.
+Version constraints and the lock file solve two different problems. Constraints describe the set of allowed versions; the lock file records the specific selected version along with its checksums. A constraint alone does not pin a single version if multiple choices fall within the allowed range.
 
-## 14. Chẩn đoán lỗi provider thường gặp
+## 14. Diagnosing Common Provider Errors
 
-| Biểu hiện | Nguyên nhân có thể | Cách kiểm tra và xử lý |
+| Symptom | Possible Cause | How to Check and Resolve |
 | --- | --- | --- |
-| `Failed to query available provider packages` | Source address sai, registry không truy cập được hoặc version constraint không có phiên bản phù hợp | Kiểm tra `required_providers`, hostname, mạng, proxy và ràng buộc phiên bản. |
-| `Provider installation was canceled` hoặc tải plugin thất bại | Kết nối gián đoạn, registry/mirror lỗi hoặc checksum không xác minh được | Kiểm tra registry, mirror, chứng chỉ và thử lại theo chính sách cài đặt. |
-| `No provider configuration` hoặc provider configuration không được tìm thấy | Resource/module tham chiếu provider alias chưa được khai báo hoặc truyền vào | Kiểm tra `provider` và `providers` map của module. |
-| Provider yêu cầu region hoặc subscription | Thiếu cấu hình bắt buộc cho provider hoặc biến môi trường chưa được đặt | Đọc tài liệu provider và khai báo giá trị đích rõ ràng. |
-| `Unauthorized`, `AccessDenied` hoặc `Forbidden` | Danh tính đã được nhận diện nhưng thiếu quyền hoặc token không hợp lệ | Xác minh account/role, làm mới phiên đăng nhập và cấp quyền tối thiểu cần thiết. |
-| Resource không tồn tại trong schema provider | Sai loại resource, dùng tài liệu của phiên bản khác hoặc plugin chưa được cập nhật | Kiểm tra source, version lock và tài liệu đúng phiên bản. |
-| Sau nâng cấp provider, plan thay đổi nhiều | Thay đổi schema, default, diff logic hoặc hành vi resource | Đọc changelog, xem plan, kiểm thử trong môi trường lab và đánh giá migration. |
+| `Failed to query available provider packages` | Wrong source address, unreachable registry, or no version matching the constraint | Check `required_providers`, hostname, network, proxy, and version constraints. |
+| `Provider installation was canceled` or plugin download failure | Interrupted connection, registry/mirror issue, or checksum verification failure | Check registry, mirror, certificates, and retry according to installation policy. |
+| `No provider configuration` or provider configuration not found | Resource/module references an undeclared or unpassed provider alias | Check `provider` and the module's `providers` map. |
+| Provider requests region or subscription | Missing required provider configuration or unset environment variable | Read provider documentation and explicitly declare the target value. |
+| `Unauthorized`, `AccessDenied`, or `Forbidden` | Identity is recognized but lacks permissions, or token is invalid | Verify account/role, refresh login session, and grant least-privilege permissions needed. |
+| Resource does not exist in provider schema | Wrong resource type, reading docs for another version, or plugin not updated | Check source, version lock, and documentation for the exact version. |
+| Plan shows large changes after provider upgrade | Changes in schema, defaults, diff logic, or resource behavior | Read changelog, review plan, test in lab environment, and assess migration impact. |
 
-Có thể dùng các lệnh sau để quan sát yêu cầu và lựa chọn provider:
+You can use these commands to inspect provider requirements and selections:
 
 ```bash
 terraform providers
@@ -388,13 +388,13 @@ terraform validate
 terraform plan
 ```
 
-Nếu lỗi xảy ra trước khi plugin được cài, tập trung vào source address, registry và kết nối. Nếu plugin đã khởi động nhưng API từ chối, tập trung vào provider configuration, danh tính và quyền. Nếu schema không nhận thuộc tính, kiểm tra tài liệu của đúng phiên bản provider đã khóa.
+If an error occurs before plugins are installed, focus on source address, registry, and connectivity. If the plugin starts but the API rejects requests, focus on provider configuration, identity, and permissions. If the schema does not recognize an attribute, check the documentation for the exact locked provider version.
 
-## 15. Bài thực hành
+## 15. Hands-on Exercise
 
-Mục tiêu bài thực hành là quan sát provider plugin và phân biệt các bước cài đặt với bước giao tiếp API.
+The goal of this exercise is to observe provider plugins and distinguish installation steps from API communication steps.
 
-Tạo root module mới với nội dung:
+Create a new root module with the following content:
 
 ```hcl
 terraform {
@@ -418,29 +418,29 @@ output "deployment_label" {
 }
 ```
 
-Provider `random` không cần credentials cloud; nó giúp quan sát cơ chế cài plugin và quản lý resource mà không tạo tài nguyên cloud.
+The `random` provider does not require cloud credentials; it lets you observe plugin installation and resource management without creating cloud resources.
 
-Thực hiện các yêu cầu:
+Complete these tasks:
 
-1. Chạy `terraform init` và quan sát thư mục `.terraform/providers/`.
-2. Mở `.terraform.lock.hcl`, xác định source address, phiên bản và checksum đã ghi.
-3. Chạy `terraform providers` để xem provider requirement của root module.
-4. Chạy `terraform validate` và `terraform plan`; xác định resource nào do provider `random` cung cấp.
-5. Chạy `terraform apply` trong thư mục lab và xem output `deployment_label`.
-6. Chạy `terraform state show random_pet.deployment_label` để xem thuộc tính resource trong state.
-7. Đổi version constraint sang một khoảng khác phù hợp, chạy `terraform init -upgrade` và quan sát thay đổi trong lock file; không nâng cấp tùy tiện trong dự án đang triển khai.
-8. Giải thích vì sao provider `random` không gọi API cloud nhưng vẫn là provider plugin của Terraform.
+1. Run `terraform init` and inspect the `.terraform/providers/` directory.
+2. Open `.terraform.lock.hcl` and identify the recorded source address, version, and checksums.
+3. Run `terraform providers` to view the root module's provider requirements.
+4. Run `terraform validate` and `terraform plan`; identify which resource is supplied by the `random` provider.
+5. Run `terraform apply` in the lab directory and inspect the `deployment_label` output.
+6. Run `terraform state show random_pet.deployment_label` to inspect the resource attributes in state.
+7. Change the version constraint to another suitable range, run `terraform init -upgrade`, and observe changes in the lock file; do not upgrade arbitrarily in active production projects.
+8. Explain why the `random` provider does not call a cloud API yet is still a Terraform provider plugin.
 
-Sau bài tập, trả lời: provider được tải ở bước nào, Terraform Core giao tiếp với plugin ra sao, resource schema đến từ đâu và lock file giúp tái lập điều gì?
+After the exercise, answer: at which step is the provider downloaded, how does Terraform Core communicate with the plugin, where does the resource schema come from, and what does the lock file help reproduce?
 
-## Tự kiểm tra
+## Self-Check
 
-- Vì sao Terraform Core cần provider để quản lý các nền tảng bên ngoài?
-- Provider khác resource và data source ở điểm nào?
-- Provider khác backend lưu state như thế nào?
-- Source address `hostname/namespace/type` xác định điều gì?
-- `terraform init` làm gì với provider và lock file?
-- Version constraint khác lock file như thế nào?
-- Vì sao nên đặt provider configuration ở root module và truyền vào child module?
-- Khi một resource dùng provider alias, cấu hình được chọn bằng cách nào?
-- Khi gặp `AccessDenied`, nên kiểm tra phần nào trước?
+- Why does Terraform Core need providers to manage external platforms?
+- How does a provider differ from a resource and a data source?
+- How does a provider differ from a state backend?
+- What does the source address `hostname/namespace/type` identify?
+- What does `terraform init` do with providers and the lock file?
+- How does a version constraint differ from a lock file?
+- Why should provider configuration be placed in the root module and passed to child modules?
+- When a resource uses a provider alias, how is the configuration selected?
+- When encountering `AccessDenied`, what should you check first?

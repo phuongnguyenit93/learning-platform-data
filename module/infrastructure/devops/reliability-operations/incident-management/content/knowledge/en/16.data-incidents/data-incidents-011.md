@@ -1,40 +1,40 @@
-# Kiểm soát replay, xử lý trùng và tác động nghiệp vụ khi chạy bù
+# Controlling Replays, Deduplication, and Business Side Effects During Catch-Up
 
-Replay (phát lại) và reprocessing (xử lý lại) thường cần thiết sau outage, restore, consumer lỗi, thay đổi schema hoặc khi batch bị dừng giữa chừng. Nhưng chạy lại một message không đơn giản là “thử lần nữa”: lần đầu có thể đã commit nhưng response bị mất; event có thể đã tạo payment, gửi email hoặc phát lệnh giao hàng; consumer có thể xử lý xong nhưng chết trước khi lưu checkpoint. Replay thiếu kiểm soát có thể tạo **đơn hàng, khoản thu, shipment hoặc thông báo trùng**, đảo thứ tự trạng thái, ghi đè dữ liệu mới và gây tác động dây chuyền tới khách hàng hoặc đối tác.
+Replays and reprocessing are often required after outages, restores, consumer failures, schema changes, or interrupted batches. Yet re-running a message is never simply "trying again": the first attempt may have committed before its response dropped; an event may already have charged a card, sent an email, or booked a shipment; or a consumer may have processed an event and crashed right before saving its checkpoint. Uncontrolled replays can create **duplicate orders, double charges, duplicate shipments, or repeated notifications**, reverse state transitions, overwrite newer data, and cascade across customers and partners.
 
-Bài thuộc chương **Sự cố dữ liệu** của module **DEVOPS_INCIDENT_MANAGEMENT**. Nội dung giúp đội ứng cứu xác định replay có cần thiết không, phân biệt retry với replay và rebuild, hiểu delivery semantics, thiết kế idempotency/deduplication, bảo toàn ordering và version, giới hạn phạm vi chạy bù, dự đoán side effects, điều phối phê duyệt, quan sát tiến độ, đối soát kết quả, truyền thông và cải tiến runbook.
+This lesson belongs to the **Data Incidents** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. It equips responders to decide whether replay is truly needed, distinguish retries from replays and rebuilds, understand delivery semantics, design idempotency/deduplication, preserve ordering and versioning, scope catch-up runs, anticipate side effects, coordinate approvals, monitor progress, reconcile outcomes, communicate, and refine runbooks.
 
-> **Nguyên tắc:** Trước khi replay, hãy trả lời **lần xử lý trước đã làm gì, side effect nào đã xảy ra, nguồn chuẩn nào đang giữ trạng thái đúng và cùng một ý định nghiệp vụ sẽ được nhận diện ra sao**. Replay chỉ an toàn khi có phạm vi rõ, điều kiện idempotency/version phù hợp, giới hạn tải, điểm dừng, audit và cách chứng minh kết quả sau chạy.
+> **Principle:** Before replaying, answer **what the first attempt already did, which side effects occurred, which system of record holds the right state, and how the same business intent is uniquely identified**. Replay is safe only with a clear scope, proper idempotency/version guards, rate limits, stop conditions, audits, and post-run outcome verification.
 
-Các event, ID, số liệu, SQL và trạng thái trong bài là ví dụ đào tạo. Không có lệnh replay, retry, publish, update hay repair nào được ủy quyền sẵn. Mọi thao tác trên dữ liệu hoặc hệ thống bên ngoài cần owner và approver theo policy, dry-run, kế hoạch dừng, audit và đối soát hậu kiểm.
+Events, IDs, counts, SQL, and states here are training examples. No replay, retry, publish, update, or repair command is pre-authorized. Every action affecting data or external systems requires policy-based owner/approver sign-off, dry-runs, stop plans, audits, and post-run reconciliation.
 
-## 1. Phân biệt retry, replay, reprocess và rebuild
+## 1. Distinguishing Retry, Replay, Reprocess, and Rebuild
 
-| Hành động | Ý nghĩa | Ví dụ | Rủi ro chính |
+| Action | Meaning | Example | Primary Risk |
 |---|---|---|---|
-| **Retry** | Thử lại cùng một thao tác vừa thất bại hoặc có kết quả chưa rõ | Client gửi lại request sau timeout | Lần đầu có thể đã commit; tạo duplicate |
-| **Replay** | Phát lại một message/event/record đã từng nằm trong luồng xử lý | Đưa event từ archive/DLQ trở lại consumer | Side effect lặp, sai thứ tự |
-| **Reprocess** | Chạy lại logic trên một tập dữ liệu với code/config mới hoặc đã sửa | Recompute projection sau bug transform | Logic mới có thể thay đổi semantics |
-| **Backfill** | Xử lý dữ liệu lịch sử chưa được xử lý hoặc cần bổ sung | Điền field mới cho bản ghi cũ | Ghi đè cập nhật mới, tải DB |
-| **Rebuild** | Dựng lại projection/index/cache từ source of truth | Tạo lại search index | Có thể thiếu cutoff hoặc tạo lại side effects nếu consumer thiết kế sai |
-| **Compensation/reversal** | Tạo hành động nghiệp vụ bù cho side effect đã xảy ra | Hoàn tiền một charge trùng | Không giống rollback kỹ thuật; cần quyết định nghiệp vụ |
+| **Retry** | Re-attempt the same failed or ambiguous operation | Client resends request after timeout | First attempt may have committed; creates duplicates |
+| **Replay** | Re-emit a message/event/record previously in the stream | Move events from archive/DLQ back to consumer | Repeated side effects, out-of-order state |
+| **Reprocess** | Re-run logic on a dataset with new or fixed code/config | Recompute projections after a transform bug | New logic may alter business semantics |
+| **Backfill** | Populate historical data not previously processed | Fill a new field on legacy records | Overwriting newer updates, heavy DB load |
+| **Rebuild** | Reconstruct projections/indexes/caches from system of record | Rebuild search index | Missing cutoffs or re-triggering side effects if consumers are poorly designed |
+| **Compensation / reversal** | Execute a compensating business action for an already-occurred side effect | Refund a duplicate charge | Not a technical rollback; requires business decisions |
 
-Retry thường nhắm một request; replay nhắm một sự kiện/tập sự kiện; reprocess có thể chạy lại logic; rebuild tái tạo read model; compensation xử lý hậu quả đã xảy ra. Không dùng các từ này thay thế nhau trong incident record vì mỗi loại cần cổng kiểm soát khác nhau.
+Retries target single requests; replays target streams/sets of events; reprocessing reruns logic; rebuilds recreate read models; compensation fixes real-world consequences. Never swap these terms loosely in incident logs because each demands different safety gates.
 
-## 2. Delivery semantics: vì sao message có thể được xử lý hơn một lần?
+## 2. Delivery Semantics: Why Messages Execute More Than Once
 
-### 2.1. At-most-once, at-least-once và effectively-once
+### 2.1. At-Most-Once, At-Least-Once, and Effectively-Once
 
-| Semantics | Đảm bảo | Đánh đổi |
+| Semantics | Guarantee | Trade-off |
 |---|---|---|
-| **At-most-once** | Message được giao/áp dụng tối đa một lần theo cơ chế | Có thể mất message khi lỗi xảy ra trước khi xử lý |
-| **At-least-once** | Hệ thống tiếp tục giao lại cho tới khi đạt điều kiện ACK | Có thể nhận trùng; consumer cần idempotency |
-| **Exactly-once trong phạm vi hẹp** | Một protocol/transaction boundary đảm bảo hiệu ứng một lần trong phạm vi được định nghĩa | Không tự mở rộng qua DB, broker, payment provider và email |
-| **Effectively-once business outcome** | Thiết kế idempotency/deduplication làm nhiều lần giao nhận có cùng một kết quả nghiệp vụ | Phụ thuộc key, retention, atomicity, ordering và side effects |
+| **At-most-once** | Delivered/applied at most once per mechanism | May drop messages if faults happen pre-processing |
+| **At-least-once** | Redelivered until ACK condition succeeds | Duplicates possible; consumers must be idempotent |
+| **Narrowly scoped exactly-once** | Protocol/transaction boundary guarantees single effect within defined scope | Does not automatically span DBs, brokers, payment providers, and emails |
+| **Effectively-once business outcome** | Idempotency/deduplication makes repeated deliveries yield one business result | Relies on keys, retention, atomicity, ordering, and side-effect guards |
 
-Một broker có thể đảm bảo một lần xử lý trong phạm vi transaction của broker, nhưng điều đó **không tự bảo đảm** một payment provider chỉ capture một lần hoặc email chỉ gửi một lần. Phải xác định ranh giới của bảo đảm.
+A broker may guarantee single processing within its own transaction boundary, yet that **never guarantees** a payment provider charges once or an email sends once. Define the exact boundary of every guarantee.
 
-### 2.2. Commit xong nhưng ACK/checkpoint chưa kịp lưu
+### 2.2. Committed Before ACK/Checkpoint Was Saved
 
 ```mermaid
 sequenceDiagram
@@ -49,207 +49,207 @@ sequenceDiagram
     C->>D: Apply again
 ```
 
-Nếu lần áp dụng đầu đã commit nhưng consumer chết trước ACK, broker có thể giao lại. Không có dedupe/idempotency phù hợp, lần hai có thể tạo duplicate hoặc ghi đè trạng thái. Nếu ACK trước khi commit, ngược lại có thể mất event khi process chết. Thứ tự **business effect, durable record và acknowledgment** phải được thiết kế rõ.
+If the first apply commits and the consumer crashes pre-ACK, the broker redelivers. Without dedupe/idempotency, the second pass duplicates work or corrupts state. ACKing before committing risks losing events on crash. The sequence of **business effect, durable record, and acknowledgment** must be designed explicitly.
 
-### 2.3. Xác định điểm xác nhận
+### 2.3. Mapping Confirmation Points
 
-Trong mỗi pipeline, ghi rõ: khi nào message được coi là nhận; khi nào business transaction bắt đầu; khi nào DB commit; khi nào external side effect hoàn tất; khi nào outbox/offset/checkpoint được lưu; khi nào broker nhận ACK; điều gì xảy ra nếu process chết giữa hai bước.
+For every pipeline, document when a message is considered received; when the business transaction opens; when the DB commits; when external side effects complete; when outbox/offset/checkpoint writes persist; when the broker receives ACK; and what happens if the process crashes between any two steps.
 
-Một dashboard “consumer lag = 0” không trả lời message đã được áp đúng hay có bị skip. Một DLQ rỗng cũng không chứng minh không có event bị drop.
+A dashboard showing `consumer lag = 0` never proves messages applied cleanly or weren't skipped. An empty DLQ never proves zero events were dropped.
 
-## 3. Idempotency: cùng ý định, nhiều lần xử lý, một kết quả nghiệp vụ
+## 3. Idempotency: Same Intent, Multiple Attempts, One Business Outcome
 
-### 3.1. Định nghĩa và ví dụ
+### 3.1. Definition and Example
 
-Một thao tác idempotent có thể được thực hiện lặp lại mà trạng thái cuối cùng tương đương với việc thực hiện một lần, trong phạm vi được định nghĩa. Với nghiệp vụ, điều quan trọng là **cùng một ý định** phải được nhận diện nhất quán, dù request/event có thể được gửi nhiều lần.
+An idempotent operation can repeat with the final state matching a single execution within defined scope. For business logic, **the same intent** must be recognized consistently across repeated requests or events.
 
-Ví dụ: tạo payment intent với key pay-intent-7f2 được gửi lại 3 lần; hệ thống trả cùng kết quả intent thay vì tạo 3 khoản thu. Key này không được dùng lại cho một ý định khác.
+Example: creating a payment intent with key `pay-intent-7f2` sent three times returns the same intent outcome rather than charging three times. That key must never be reused for a different intent.
 
-### 3.2. Thiết kế idempotency key
+### 3.2. Designing Idempotency Keys
 
-Một key tốt cần xác định identity (ý định nghiệp vụ); scope (tenant, client, operation, resource hoặc merchant); stability (không đổi giữa các retry); uniqueness (không đụng ý định khác trong scope); retention (lâu hơn cửa sổ retry/replay/recovery); payload binding (phát hiện cùng key nhưng payload khác); result storage (lưu trạng thái và kết quả đủ để trả lại); concurrency (hai request đồng thời cùng key không tạo hai effect).
+A sound key defines identity (business intent); scope (tenant, client, operation, resource, or merchant); stability (unchanged across retries); uniqueness (never collides with another intent in scope); retention (longer than retry/replay/recovery windows); payload binding (catches same key with differing payloads); result storage (persists state/result to return reliably); and concurrency (two simultaneous calls with one key never trigger two effects).
 
-Không lấy timestamp ngẫu nhiên hoặc message delivery attempt làm business identity. Một event có thể có event ID khác với idempotency key của thao tác nghiệp vụ bên ngoài.
+Never use random timestamps or delivery-attempt IDs as business identity. An event's ID may differ from the external operation's idempotency key.
 
-### 3.3. Key phải gắn với payload/semantics
+### 3.3. Binding Keys to Payload/Semantics
 
-Nếu cùng idempotency key nhưng payload khác, hệ thống nên phát hiện conflict theo contract thay vì im lặng trả kết quả cũ hoặc chạy payload mới. Có thể lưu payload digest/canonical form, operation type, scope và trạng thái kết quả. Việc canonicalize phải ổn định về decimal, timezone, null và field order.
+When the same idempotency key arrives with a different payload, reject/flag the conflict per contract instead of silently returning cached outputs or running the new payload. Store a canonical payload digest alongside operation type, scope, and outcome state—canonicalizing decimals, timezones, nulls, and field ordering consistently.
 
-### 3.4. Retention của dedupe record
+### 3.4. Retention of Dedupe Records
 
-Nếu dedupe record bị xóa sau 24 giờ nhưng archive có thể replay event sau 7 ngày, replay có thể tạo lại side effect. Retention cần tính tới client retry window; broker retention; DLQ retention; backup/PITR recovery window; disaster recovery/replay horizon; external provider idempotency window; thời gian giải quyết incident và audit.
+If dedupe records expire after 24 hours while archives allow replaying events 7 days later, replays will re-trigger side effects. Retention must span client retry windows; broker retention; DLQ retention; backup/PITR recovery windows; DR/replay horizons; external provider idempotency windows; and incident resolution/audit durations.
 
-Nếu không thể giữ dedupe vô hạn, cần một **business ledger/unique constraint** hoặc quy trình kiểm tra nguồn chuẩn trước replay cũ.
+When infinite retention is infeasible, use a **business ledger / unique constraint** or source-of-truth verification before old replays.
 
-## 4. Dedupe ledger và transaction boundary
+## 4. Dedupe Ledgers and Transaction Boundaries
 
-### 4.1. Lưu dấu vết xử lý bền vững
+### 4.1. Persisting Processing History Durably
 
-Một dedupe ledger có thể lưu:
+A dedupe ledger may track:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| consumer_name | Phạm vi consumer |
-| event_id | Identity của event |
-| business_key | Entity/ý định nghiệp vụ |
-| payload_digest | Phát hiện cùng ID nhưng payload khác |
-| status | Received, applied, failed, quarantined |
-| result_reference | Kết quả/transaction đã tạo |
-| entity_version | Version sau khi áp dụng |
-| first_seen_at | Lần đầu quan sát |
-| last_attempt_at | Lần thử gần nhất |
-| attempt_count | Số lần delivery/processing |
-| source_partition_offset | Vị trí nguồn |
-| trace_id | Liên kết telemetry |
+| `consumer_name` | Consumer scope |
+| `event_id` | Event identity |
+| `business_key` | Entity / business intent |
+| `payload_digest` | Detects same ID with differing payloads |
+| `status` | Received, applied, failed, quarantined |
+| `result_reference` | Created result/transaction reference |
+| `entity_version` | Version post-application |
+| `first_seen_at` | First observed time |
+| `last_attempt_at` | Most recent attempt |
+| `attempt_count` | Delivery/processing attempt count |
+| `source_partition_offset` | Source position |
+| `trace_id` | Telemetry correlation |
 
-Không nhất thiết phải có bảng đúng tên như vậy; có thể dùng unique constraint, inbox table, outbox, event store hoặc provider idempotency API.
+This does not require one exact table schema; unique constraints, inbox tables, outboxes, event stores, or provider idempotency APIs serve similar roles.
 
-### 4.2. Atomicity giữa dedupe và business update
+### 4.2. Atomicity Between Dedupe and Business Updates
 
-Nếu lưu dedupe marker trước business update nhưng process chết, event có thể bị coi là đã xử lý dù nghiệp vụ chưa commit. Nếu cập nhật business trước marker và chết giữa chừng, event có thể được áp lại. Khi cùng database hỗ trợ, một transaction có thể ghi **inbox/dedupe marker và business effect** nguyên tử.
+Recording a dedupe marker before business updates risks marking an event handled even if the process crashes pre-commit. Updating business state before saving the marker risks re-applying on crash. When inside one database, commit the **inbox/dedupe marker and business change atomically** in one transaction.
 
-Khi side effect nằm ngoài DB (payment, email, shipping), không có một transaction ACID chung tự động. Dùng outbox/saga, provider idempotency, trạng thái pending/confirmed và reconciliation. Không tuyên bố “exactly once end-to-end” nếu chỉ một bước có transaction.
+When side effects happen outside the DB (payments, emails, shipping), no single ACID transaction spans both. Use outbox/saga patterns, provider idempotency, pending/confirmed states, and reconciliation. Never claim "end-to-end exactly-once" when only one step is transactional.
 
-### 4.3. Unique constraint là một lớp bảo vệ
+### 4.3. Unique Constraints Are One Layer of Defense
 
-Unique constraint trên business key có thể ngăn duplicate record, nhưng cần xem identity có đúng không; có nhiều attempt hợp lệ cho cùng intent không; soft-delete/historical rows có cần partial uniqueness không; retry nên trả kết quả cũ hay lỗi conflict; duplicate side effect ngoài DB đã xảy ra chưa.
+Unique constraints on business keys prevent duplicate rows, yet verify identity correctness; whether multiple attempts are valid per intent; whether soft-deletes/history require partial unique indexes; whether retries return prior results or conflict errors; and whether external side effects already ran.
 
-Constraint có thể từ chối duplicate row nhưng không tự hoàn tiền khoản charge trùng ở provider.
+A constraint blocks a duplicate DB row—it never refunds a duplicate provider charge.
 
-## 5. Ordering, version và stale event
+## 5. Ordering, Versions, and Stale Events
 
-### 5.1. Vì sao đúng event nhưng sai thứ tự vẫn gây sai?
+### 5.1. Why Valid Events Out of Order Still Corrupt Data
 
-Giả sử order có các trạng thái CREATED, PAID, SHIPPED, DELIVERED. Nếu replay PAID sau SHIPPED, một consumer ngây thơ có thể đưa order lùi trạng thái. Event ID không trùng nhưng business state sai.
+Suppose orders move `CREATED → PAID → SHIPPED → DELIVERED`. Replaying `PAID` after `SHIPPED` on a naive consumer reverts order state backward. Event IDs aren't duplicated, yet business state breaks.
 
-### 5.2. Cơ chế bảo vệ ordering
+### 5.2. Ordering Protection Mechanisms
 
-- **Partition key:** các event của cùng aggregate đi vào cùng partition khi contract yêu cầu thứ tự.
-- **Sequence/version:** mỗi aggregate có version tăng theo thứ tự.
-- **Optimistic concurrency:** chỉ áp event nếu version hiện tại bằng version mong đợi.
-- **Monotonic state transition:** từ chối chuyển trạng thái ngược nếu không có compensation hợp lệ.
-- **Causal dependency:** event chỉ áp khi prerequisite đã có.
-- **Quarantine:** event đến sai thứ tự được giữ lại để xử lý sau, không bỏ qua.
+- **Partition keys:** route one aggregate's events to one partition when ordering is required.
+- **Sequences/versions:** monotonically increment entity versions.
+- **Optimistic concurrency:** apply events only when current version matches expected version.
+- **Monotonic state transitions:** reject backward transitions without valid compensating events.
+- **Causal dependencies:** apply events only once prerequisites exist.
+- **Quarantine:** park out-of-order events for later handling rather than dropping them.
 
-Ordering broker không bảo đảm ordering giữa nhiều topic, partition hoặc hệ thống ngoài. Cần kiểm tra semantics ở consumer.
+Broker ordering never holds across topics, partitions, or external systems—enforce semantics in consumers.
 
-### 5.3. Version guard minh họa
+### 5.3. Illustrative Version Guard
 
-Giả sử entity hiện ở version 12, event yêu cầu version 13 và mang expected_previous_version=12. Nếu entity đã ở version 14, event cũ không được ghi đè; nó cần được đánh dấu stale/duplicate hoặc điều tra theo contract.
+Suppose an entity sits at version 12; an event targets version 13 with `expected_previous_version=12`. If the entity already reached version 14, the older event must not overwrite it—mark it stale/duplicate or investigate per contract.
 
-Không dùng timestamp đơn thuần làm version nếu clock có thể lệch. Không ép event version 13 vào version 14 chỉ vì muốn giảm DLQ.
+Never rely on raw timestamps as versions under clock skew. Never force version 13 over version 14 merely to drain a DLQ.
 
-## 6. Phân loại replay theo phạm vi và mục đích
+## 6. Classifying Replays by Scope and Purpose
 
-| Loại replay | Mục tiêu | Cổng kiểm soát |
+| Replay Type | Goal | Control Gates |
 |---|---|---|
-| **Single-message retry** | Thử lại một event lỗi tạm thời | Kiểm tra first attempt, idempotency, retry budget |
-| **DLQ replay** | Khôi phục event đã quarantine/dead-letter | Phân loại error, schema, dependency và ordering |
-| **Time-window replay** | Phát lại event trong một khoảng | Chốt cutoff, partition, duplicate guard và event scope |
-| **Full topic replay** | Dựng lại consumer/sink từ đầu | Consumer side-effect-free hoặc idempotent; checkpoint mới |
-| **Historical reprocessing** | Chạy logic mới trên dữ liệu cũ | Version hóa logic, dry-run, output comparison |
-| **Backfill** | Điền dữ liệu lịch sử còn thiếu | Version guard, concurrency limit, checkpoint |
-| **Compensation batch** | Sửa hậu quả nghiệp vụ của effect đã xảy ra | Business approval, allowlist và audit riêng |
+| **Single-message retry** | Retry one transient failure | Check first attempt, idempotency, retry budget |
+| **DLQ replay** | Recover quarantined/dead-lettered events | Classify errors, schemas, dependencies, ordering |
+| **Time-window replay** | Replay events within an interval | Lock cutoffs, partitions, duplicate guards, event scope |
+| **Full topic replay** | Rebuild consumer/sink from scratch | Side-effect-free or idempotent consumers; fresh checkpoints |
+| **Historical reprocessing** | Run updated logic over old data | Versioned logic, dry-runs, output diffs |
+| **Backfill** | Populate missing historical data | Version guards, concurrency caps, checkpoints |
+| **Compensation batch** | Fix business impact of occurred effects | Business approval, allowlists, dedicated audits |
 
-Replay càng rộng thì blast radius càng lớn. Chỉ replay tập cần thiết, với **event IDs, partition/offset, time window, tenant, schema version và lý do** được ghi rõ.
+Wider replays carry larger blast radii. Replay only the required subset with explicit **event IDs, partitions/offsets, time windows, tenants, schema versions, and rationale**.
 
-## 7. Kiểm tra trước replay: điều gì đã xảy ra ở lần đầu?
+## 7. Pre-Replay Checks: What Happened on the First Attempt?
 
-### 7.1. Điều tra first attempt
+### 7.1. Investigating the First Attempt
 
-Trước khi đưa message vào lại luồng, thu thập event ID, business key, idempotency key; payload/schema version và digest; partition/offset, sequence, timestamp; consumer version, code/config/feature flag; trace ID, attempt count và error class; DB transaction ID, commit status, row version; dedupe/inbox/outbox marker; provider/partner reference và side effect status; DLQ reason, retry history và manual intervention.
+Before re-injecting messages, gather event IDs, business keys, and idempotency keys; payload/schema versions and digests; partitions/offsets, sequences, and timestamps; consumer versions, code/config/feature flags; trace IDs, attempt counts, and error classes; DB transaction IDs, commit statuses, and row versions; dedupe/inbox/outbox markers; provider/partner references and side-effect states; and DLQ reasons, retry histories, and manual interventions.
 
-Cần phân biệt **thất bại trước commit**, **commit thành công nhưng ACK mất**, **commit một phần**, **side effect ngoài DB thành công nhưng local state chưa cập nhật**, và **event đã xử lý nhưng projection bị hỏng**.
+Distinguish **failed pre-commit**, **committed yet ACK lost**, **partial commit**, **external side effect succeeded while local state missed**, and **event processed yet projection broke**.
 
-### 7.2. Bảng quyết định first attempt
+### 7.2. First-Attempt Decision Table
 
-| Trạng thái | Replay có thể phù hợp? | Cần kiểm tra |
+| State | Replay Suitable? | Checks Required |
 |---|---|---|
-| Confirmed failed before any effect | Có, nếu nguyên nhân đã sửa | Dependency/code/schema và retry budget |
-| DB committed, consumer ACK mất | Chỉ khi idempotency/dedupe đảm bảo | Transaction/row version và inbox marker |
-| External provider accepted, DB state unknown | Không replay charge trực tiếp | Provider reference/status và reconciliation |
-| Partial side effects | Cần saga/compensation hoặc tiếp tục từ checkpoint | Step state, ordering và owner |
-| Payload invalid/schema incompatible | Chưa replay trước khi sửa decoder/contract | Schema version, mapping, consumer compatibility |
-| Stale/out-of-order event | Có thể quarantine/resequence theo policy | Aggregate version và prerequisite |
-| Unknown | Giữ nguyên trạng thái và điều tra | Thiếu audit/telemetry/ledger nào |
+| Confirmed failed before any effect | Yes, once root cause fixed | Dependencies/code/schema and retry budget |
+| DB committed, consumer ACK lost | Only if idempotency/dedupe guaranteed | Transaction/row version and inbox marker |
+| External provider accepted, DB unknown | Do not replay charge directly | Provider reference/status and reconciliation |
+| Partial side effects | Needs saga/compensation or resume from checkpoint | Step states, ordering, owner |
+| Payload invalid / schema incompatible | Do not replay before fixing decoder/contract | Schema versions, mappings, consumer compatibility |
+| Stale / out-of-order event | Quarantine / resequence per policy | Aggregate version and prerequisites |
+| Unknown | Hold state and investigate | Which audit/telemetry/ledger is missing |
 
-Nếu trạng thái chưa biết, **unknown không có nghĩa failed**. Không tự động đẩy lại toàn bộ DLQ chỉ vì consumer đã online.
+When unknown, **unknown does not mean failed**. Never flush an entire DLQ automatically just because consumers came back online.
 
-## 8. Dry-run và canary trước khi chạy bù rộng
+## 8. Dry-Runs and Canaries Before Broad Catch-Up
 
-### 8.1. Dry-run phải cho thấy điều gì?
+### 8.1. What a Dry-Run Must Show
 
-Một dry-run tốt nên báo số event/record đủ điều kiện; số duplicate đã xử lý trước đây; số event stale/out-of-order; số payload/schema không tương thích; số business key bị conflict; số external side effects có thể kích hoạt; các bảng/partition/tenant sẽ thay đổi; ước lượng writes, locks, I/O, queue và thời gian; danh sách quarantine và lý do; hash/manifest của input set để bảo đảm tập chạy thật không âm thầm thay đổi.
+A proper dry-run reports eligible event/record counts; previously deduplicated duplicates; stale/out-of-order events; incompatible payloads/schemas; business-key conflicts; potential external side effects triggered; target tables/partitions/tenants modified; estimated writes, locks, I/O, queue load, and duration; quarantined items and reasons; and input-set hash/manifest ensuring live execution runs on the exact same input.
 
-Dry-run phải dùng cùng logic eligibility/ordering/idempotency với execution, nhưng không phát side effect. Nếu chỉ chạy SELECT kiểm tra cú pháp, đó chưa phải dry-run replay.
+Dry-runs must execute the exact same eligibility/ordering/idempotency logic as live runs without firing side effects. A syntax-check `SELECT` is not a replay dry-run.
 
-### 8.2. Canary
+### 8.2. Canarying
 
-Sau dry-run và phê duyệt:
+After dry-run and approval:
 
-1. Chọn một tập nhỏ có đại diện nhưng hậu quả giới hạn;
-2. Chỉ định tenant/partition/key range rõ;
-3. Chạy theo concurrency thấp;
-4. Theo dõi dedupe hit, conflict, duplicate, latency, DB load và downstream;
-5. Đối chiếu kết quả với expected outcome;
-6. Dừng nếu vượt stop condition;
-7. Chỉ mở rộng khi owner xác nhận.
+1. Pick a small representative cohort with bounded impact;
+2. Define exact tenants, partitions, or key ranges;
+3. Run at low concurrency;
+4. Watch dedupe hits, conflicts, duplicates, latency, DB load, and downstreams;
+5. Compare results against expected outcomes;
+6. Halt on any stop condition breach;
+7. Expand only upon owner confirmation.
 
-Canary không nên chọn các giao dịch có rủi ro cao nhất chỉ để “thử cho biết”. Dùng dữ liệu/tenant đã được phép và có phương án khôi phục.
+Never pick the highest-risk transactions as a canary "just to test." Use approved cohorts/data with rollback plans.
 
-### 8.3. Giới hạn tốc độ và backpressure
+### 8.3. Rate Limiting and Backpressure
 
-Replay có thể cạnh tranh CPU, I/O, locks, connection pool, WAL, broker partitions và external API quota với traffic live. Cần concurrency limit theo consumer và downstream; batch size và pause interval; rate limit/token bucket; retry với exponential backoff và jitter; circuit breaker; admission control ưu tiên traffic live; quota và provider rate limits; theo dõi queue age, DB wait, storage latency và error budget.
+Replays compete with live traffic for CPU, I/O, locks, connection pools, WAL, broker partitions, and external API quotas. Enforce per-consumer and downstream concurrency caps; batch sizes and pause intervals; rate limits / token buckets; exponential backoff with jitter; circuit breakers; admission controls prioritizing live traffic; provider quotas/rate limits; and monitoring of queue age, DB waits, storage latency, and error budgets.
 
-Không tăng concurrency chỉ để lag giảm nhanh nếu làm checkout hoặc thanh toán suy giảm.
+Never crank up concurrency just to drain lag faster if checkout or payments degrade.
 
-## 9. Tác động nghiệp vụ khi replay
+## 9. Business Side Effects During Replays
 
-### 9.1. Bảng side effects
+### 9.1. Side-Effect Matrix
 
-| Event/operation | Side effect có thể lặp | Rủi ro | Biện pháp kiểm soát |
+| Event / Operation | Repeatable Side Effect | Risk | Controls |
 |---|---|---|---|
-| OrderCreated | Tạo đơn, gửi email, giữ tồn kho | Duplicate order/reservation/notification | Unique business key, inbox, outbox và state check |
-| PaymentRequested | Capture/authorize tiền | Charge trùng | Provider idempotency/reference reconciliation |
-| ShipmentRequested | Tạo lệnh giao hàng | Hai shipment cho một order | Shipment key, provider status, compensation |
-| PasswordResetRequested | Gửi email/SMS | Spam hoặc link cũ | Notification dedupe, expiry, suppress policy |
-| AccessGranted | Cấp quyền | Quyền vượt hạn hoặc khôi phục quyền đã revoke | Policy version, revocation check, audit |
-| InventoryReserved | Trừ available stock | Reservation trùng, tồn kho âm | Reservation ID, atomic constraint, ledger |
-| InvoiceIssued | Phát hành hóa đơn | Số hóa đơn trùng, sai nghĩa vụ | Fiscal identity/sequence, approval và reconciliation |
-| WebhookDelivered | Gọi đối tác | Partner thực hiện action lần nữa | Delivery ID, partner idempotency và receipt |
+| `OrderCreated` | Create order, send email, reserve stock | Duplicate orders/reservations/notifications | Unique business keys, inbox, outbox, state checks |
+| `PaymentRequested` | Capture/authorize funds | Double charge | Provider idempotency / reference reconciliation |
+| `ShipmentRequested` | Create shipping label/order | Two shipments for one order | Shipment keys, provider status, compensation |
+| `PasswordResetRequested` | Send email/SMS | Spam or stale links | Notification dedupe, expiry, suppression policies |
+| `AccessGranted` | Grant permissions | Excessive access or restoring revoked rights | Policy versions, revocation checks, audits |
+| `InventoryReserved` | Deduct available stock | Double reservation, negative stock | Reservation IDs, atomic constraints, ledgers |
+| `InvoiceIssued` | Issue fiscal invoice | Duplicate invoice numbers, compliance errors | Fiscal sequences, approvals, reconciliation |
+| `WebhookDelivered` | Notify partner | Partner executes action twice | Delivery IDs, partner idempotency, receipts |
 
-### 9.2. Tác động không chỉ nằm trong database
+### 9.2. Impact Extends Beyond the Database
 
-Replay có thể gửi email lần hai, gửi SMS sai nội dung, capture tiền trùng, tạo shipment trùng, cấp lại quyền đã thu hồi, phát webhook gây side effect, ghi đè search index hoặc làm báo cáo thay đổi. Một DB transaction rollback không thể tự undo các side effect này.
+Replays can send duplicate emails, wrong SMS alerts, double charges, duplicate shipments, re-granted revoked permissions, partner webhooks with external effects, overwritten search indexes, or skewed reports. A DB rollback cannot undo any of these.
 
-### 9.3. Compensation không phải replay ngược
+### 9.3. Compensation Is Not Reverse Replay
 
-- **Reversal:** đảo giao dịch theo nghiệp vụ, ví dụ void/refund theo trạng thái provider.
-- **Compensation:** tạo hành động mới để bù cho một bước đã hoàn tất, ví dụ hủy reservation.
-- **Rollback:** hoàn tác transaction/schema trong phạm vi hỗ trợ.
-- **Replay:** thực hiện lại event/logic.
+- **Reversal:** undo a business transaction, e.g., void/refund per provider state.
+- **Compensation:** create a new forward action offsetting a completed step, e.g., canceling a reservation.
+- **Rollback:** revert DB transactions/schemas within supported bounds.
+- **Replay:** re-execute events/logic.
 
-Không dùng compensation khi chưa biết side effect ban đầu có xảy ra; có thể tạo tác động ngược hai lần. Cần owner nghiệp vụ và đối tác xác nhận.
+Never trigger compensation without knowing whether the initial side effect actually ran—you could double-reverse or double-compensate. Require business owner and partner confirmation.
 
-## 10. Saga và quy trình nhiều bước
+## 10. Sagas and Multi-Step Workflows
 
-### 10.1. Trạng thái của từng bước
+### 10.1. Per-Step State Tracking
 
-Một quy trình tạo đơn có thể tạo order, reserve inventory, authorize payment, tạo shipment và gửi notification. Nếu process chết sau bước 3, replay toàn bộ event từ bước 1 có thể tạo order hoặc reservation trùng. Cần một saga/process state lưu saga/transaction ID; step ID và sequence; status pending/started/succeeded/failed/compensated; idempotency key của từng step; external reference; retry count và next action; compensation state; deadline/expiry; owner khi cần can thiệp thủ công.
+An order flow may create an order, reserve inventory, authorize payment, book a shipment, and send notifications. Crashing after step 3 and replaying from step 1 risks duplicating orders or reservations. Maintain saga/process state storing saga/transaction ID; step ID and sequence; status (`pending`/`started`/`succeeded`/`failed`/`compensated`); per-step idempotency keys; external references; retry counts and next actions; compensation states; deadlines/expiries; and manual-intervention owners.
 
-### 10.2. Tiếp tục từ checkpoint đã xác minh
+### 10.2. Resuming from Verified Checkpoints
 
-Replay nên tiếp tục từ bước chưa hoàn thành **sau khi xác minh** bước trước đã hoàn tất hoặc được bù. Không giả định checkpoint được lưu đồng thời với side effect bên ngoài. Một payment provider có thể đã authorize nhưng callback bị mất; cần query/reconcile provider trước khi gọi authorize lần nữa.
+Replays should resume from the first incomplete step **after verifying** prior steps completed or were compensated. Never assume checkpoints saved atomically with external calls. A payment provider might have authorized funds before the callback dropped—query/reconcile the provider before calling authorize again.
 
-### 10.3. State machine không được đi lùi
+### 10.3. State Machines Must Not Move Backward
 
-Nếu order đã SHIPPED, replay event PAYMENT_AUTHORIZED không được đưa aggregate trở lại PAID theo một update đơn giản. Consumer cần validate transition, version và prerequisite. Event cũ có thể vẫn cần được ghi nhận là duplicate/late nhưng không được áp làm state mới.
+If an order is `SHIPPED`, replaying `PAYMENT_AUTHORIZED` must never blindly reset it to `PAID`. Consumers must validate transitions, versions, and prerequisites. Old events may still log as duplicate/late without overwriting current state.
 
-## 11. PostgreSQL: quan sát trạng thái replay và dedupe bằng SQL đọc
+## 11. PostgreSQL: Observing Replay and Dedupe State with Read-Only SQL
 
-Các ví dụ chỉ để đọc dữ liệu trong môi trường được cấp quyền. Tên bảng/cột giả định; query cần scope, index và giới hạn phù hợp. Không dùng các câu lệnh này để tự sửa hoặc xóa dữ liệu.
+Examples read data in authorized environments with assumed schemas. Scope queries with indexes and limits; never use these to edit or delete rows.
 
-### 11.1. Thống kê inbox/dedupe theo trạng thái
+### 11.1. Summarizing Inbox/Dedupe by Status
 
 ```sql
 SELECT
@@ -265,9 +265,9 @@ GROUP BY consumer_name, status
 ORDER BY consumer_name, status;
 ```
 
-Bảng inbox là ví dụ; nếu hệ thống dùng broker-native offset hoặc event store, lấy số liệu từ nguồn tương ứng. Không kết luận dedupe đầy đủ nếu retention đã xóa marker cũ.
+The inbox table is illustrative; pull equivalent stats from broker offsets or event stores if used. Never assume complete dedupe if retention already purged older markers.
 
-### 11.2. Phát hiện event ID trùng trong tập đã nạp
+### 11.2. Detecting Duplicate Event IDs in Loaded Sets
 
 ```sql
 SELECT
@@ -281,9 +281,9 @@ ORDER BY copies DESC
 LIMIT 100;
 ```
 
-Nhiều delivery attempts có thể hợp lệ trong audit; cần phân biệt **delivery record** với **business effect**. Duplicate event ID không tự chứng minh duplicate payment/order.
+Multiple delivery attempts may be valid in audit logs; separate **delivery records** from **business effects**. Duplicate event IDs do not automatically prove duplicate payments/orders.
 
-### 11.3. Tìm cùng idempotency key nhưng payload khác
+### 11.3. Finding Same Idempotency Key with Differing Payloads
 
 ```sql
 SELECT
@@ -297,9 +297,9 @@ ORDER BY digest_versions DESC
 LIMIT 100;
 ```
 
-Payload digest cần cùng canonicalization. Một key có nhiều digest có thể là conflict, schema migration hoặc cách hash đã thay đổi; không tự chọn digest mới nhất.
+Payload digests require identical canonicalization. Multiple digests per key can signal conflicts, schema migrations, or changed hash rules—never blindly pick the newest digest.
 
-### 11.4. Tìm event stale so với aggregate version
+### 11.4. Finding Stale Events Relative to Aggregate Versions
 
 ```sql
 SELECT
@@ -315,9 +315,9 @@ ORDER BY e.aggregate_id
 LIMIT 100;
 ```
 
-Đây là bộ lọc stale candidate theo giả định version. Một số event lịch sử có thể cần apply để rebuild audit/projection nhưng không được phép thay state hiện tại. Consumer contract phải định nghĩa.
+This filters stale candidates under assumed versioning. Some historical events may still need applying to audit logs or projections without mutating current state—follow the consumer contract.
 
-### 11.5. Kiểm tra side effect theo provider reference
+### 11.5. Checking Side Effects by Provider Reference
 
 ```sql
 SELECT
@@ -331,164 +331,164 @@ ORDER BY local_effect_records DESC
 LIMIT 100;
 ```
 
-Cần đối chiếu trực tiếp provider status theo quy trình bảo mật/ủy quyền và business intent. Không thực hiện refund/void chỉ từ kết quả SQL.
+Verify actual status directly with the provider under security/authorization procedures and business intents. Never trigger refunds/voids solely from SQL outputs.
 
-## 12. Thiết kế replay runbook
+## 12. Designing a Replay Runbook
 
-### 12.1. Metadata bắt buộc của một replay job
+### 12.1. Mandatory Metadata for a Replay Job
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| replay_job_id | ID duy nhất cho lần chạy |
-| incident_id | Liên kết incident |
-| source | Topic/archive/DLQ/table/snapshot |
-| input_manifest | Danh sách/range event ID, partition, offset hoặc key |
-| cutoff | Time/offset/version boundary |
-| consumer_logic_version | Code/schema/config version |
-| idempotency_policy | Key scope, retention và dedupe source |
-| ordering_policy | Sequence/version/partition |
-| side_effect_policy | Suppress, simulate, allow hoặc compensate |
-| rate_limit | Concurrency/batch/backpressure |
-| approval_reference | Người/phê duyệt |
-| stop_conditions | Ngưỡng dừng |
-| result_manifest | Applied, duplicate, skipped, failed, quarantined |
+| `replay_job_id` | Unique ID for the run |
+| `incident_id` | Linked incident |
+| `source` | Topic/archive/DLQ/table/snapshot |
+| `input_manifest` | Event IDs, partitions, offsets, or key ranges |
+| `cutoff` | Time/offset/version boundary |
+| `consumer_logic_version` | Code/schema/config version |
+| `idempotency_policy` | Key scope, retention, and dedupe source |
+| `ordering_policy` | Sequence/version/partition rules |
+| `side_effect_policy` | Suppress, simulate, allow, or compensate |
+| `rate_limit` | Concurrency/batch/backpressure caps |
+| `approval_reference` | Approvers / decision ID |
+| `stop_conditions` | Halt thresholds |
+| `result_manifest` | Applied, duplicate, skipped, failed, quarantined counts |
 
-### 12.2. Quy trình 10 bước
+### 12.2. Ten-Step Workflow
 
-1. Declare mục tiêu replay và incident/business impact.
-2. Chốt source of truth, input manifest và cutoff.
-3. Điều tra first attempt và side effects.
-4. Xác minh idempotency, dedupe retention, ordering và version.
-5. Phân loại event eligible, stale, invalid, unknown.
-6. Dry-run, dự báo tải và danh sách side effects.
-7. Phê duyệt scope, rate limit, stop conditions và owner.
-8. Canary nhỏ, kiểm tra kết quả.
-9. Mở rộng có kiểm soát, lưu checkpoint/audit và dừng khi trigger.
-10. Đối soát business outcomes, downstream và phần không chạy; handoff/postmortem.
+1. Declare replay goal and incident/business impact.
+2. Lock system of record, input manifest, and cutoff.
+3. Investigate first attempts and side effects.
+4. Verify idempotency, dedupe retention, ordering, and versioning.
+5. Classify eligible, stale, invalid, and unknown events.
+6. Dry-run, forecasting load and side-effect lists.
+7. Approve scope, rate limits, stop conditions, and owners.
+8. Run small canary and verify outcomes.
+9. Scale carefully, persisting checkpoints/audits and halting on triggers.
+10. Reconcile business outcomes, downstreams, and unrun subsets; hand off / postmortem.
 
-### 12.3. Stop conditions
+### 12.3. Stop Conditions
 
-Dừng hoặc pause theo runbook khi duplicate business effect vượt ngưỡng; idempotency key conflict hoặc dedupe store không khả dụng; version/ordering conflict tăng; payload/schema không tương thích; DB latency/lock/WAL/storage hoặc live SLO xấu đi; provider quota/throttle hoặc external side effect không rõ; input manifest thay đổi giữa dry-run và execution; audit/checkpoint không được ghi bền vững; consumer bắt đầu skip event ngoài policy.
+Stop or pause per runbook if duplicate business effects cross thresholds; idempotency conflicts spike or dedupe stores become unavailable; version/ordering conflicts climb; payload/schema incompatibilities appear; DB latency/locks/WAL/storage or live SLIs degrade; provider quotas/throttles or external side effects look unclear; input manifests shift between dry-run and run; audits/checkpoints fail to persist; or consumers start skipping events outside policy.
 
-Stop không có nghĩa xóa input hoặc reset offset. Giữ trạng thái và evidence để điều tra tiếp.
+Stopping never means deleting inputs or resetting offsets—retain state and evidence for further investigation.
 
-## 13. Reprocessing sau thay đổi code hoặc schema
+## 13. Reprocessing After Code or Schema Changes
 
-### 13.1. Version hóa logic
+### 13.1. Versioning Logic
 
-Khi sửa bug transform, phải biết event nào được xử lý bằng logic cũ và mới. Lưu processor_version, schema_version, mapping_version hoặc equivalent. Nếu reprocess cùng event bằng logic mới, kết quả có thể khác và cần so expected diff.
+When fixing transform bugs, track which events used old vs. new logic. Store `processor_version`, `schema_version`, `mapping_version`, or equivalents. Reprocessing historical events under new logic changes outputs—compare expected diffs beforehand.
 
-### 13.2. Tách replay side-effect-free khỏi side-effecting
+### 13.2. Separating Side-Effect-Free from Side-Effecting Replays
 
-- **Projection rebuild:** có thể chỉ ghi search/read model, thường có thể rebuild nếu source chuẩn và idempotent.
-- **Business command:** có thể tạo payment, shipment, entitlement hoặc email; cần side-effect guard và approval.
-- **Audit reconstruction:** có thể ghi lại lịch sử nhưng không được tái thực hiện hành động bên ngoài.
-- **Backfill field:** có thể chỉ update dữ liệu nội bộ nhưng vẫn cần version guard để tránh ghi đè.
+- **Projection rebuilds:** write only to search/read models; usually rebuildable if sources are clean and idempotent.
+- **Business commands:** trigger payments, shipments, entitlements, or emails; require side-effect guards and approvals.
+- **Audit reconstruction:** rebuilds history without re-executing external actions.
+- **Field backfills:** update internal data only, still needing version guards to avoid overwrites.
 
-Có thể dùng chế độ simulation/no-side-effect cho dry-run, nhưng cần chứng minh simulation đi qua cùng eligibility logic.
+Simulation/no-side-effect modes help dry-runs, provided simulation exercises identical eligibility logic.
 
-### 13.3. Schema compatibility và event evolution
+### 13.3. Schema Compatibility and Event Evolution
 
-Consumer cũ có thể không hiểu field/enum mới. Trước replay historical event, xác minh schema registry/compatibility; có default/mapping cho field vắng; giữ semantics của enum và units; không diễn giải null thành zero nếu khác nghĩa; xử lý unknown enum theo policy; kiểm tra ordering khi event được transform; ghi version logic đã dùng.
+Legacy consumers may fail on new fields/enums. Before replaying historical events, check schema registry/compatibility; supply defaults/mappings for missing fields; preserve enum and unit semantics; never equate null with zero unless valid; handle unknown enums per policy; verify ordering across transformed events; and log the logic version used.
 
-Không reprocess toàn bộ lịch sử chỉ vì code mới deploy; cần phạm vi và lợi ích cụ thể.
+Never reprocess full history just because new code deployed—require clear scope and justification.
 
-## 14. Xác minh tác động nghiệp vụ sau replay
+## 14. Verifying Business Impact Post-Replay
 
-### 14.1. Các chỉ số không thể chỉ là throughput
+### 14.1. Metrics Must Go Beyond Throughput
 
-Theo dõi event eligible, attempted, applied, duplicate, skipped, failed, quarantined; unique business intents/effects; idempotency conflict; aggregate version/transition violation; payment capture/refund/authorization; order/shipment/reservation counts và state; external provider response/reference; DB latency, locks, WAL, storage, CPU, connection pool; queue age, partition lag, DLQ, consumer freshness; user-facing SLI và complaints/support signals.
+Track eligible, attempted, applied, duplicate, skipped, failed, and quarantined events; unique business intents/effects; idempotency conflicts; aggregate version/transition violations; payment captures/refunds/authorizations; order/shipment/reservation counts and states; external provider responses/references; DB latency, locks, WAL, storage, CPU, and pools; queue age, partition lag, DLQs, and freshness; plus user-facing SLIs and support tickets.
 
-Số event xử lý tăng không chứng minh nghiệp vụ đúng. Lag giảm nhưng duplicate tăng là một replay thất bại.
+Rising processed event counts never prove business accuracy. Shrinking lag paired with rising duplicates is a failed replay.
 
-### 14.2. Đối soát trước/sau
+### 14.2. Before/After Reconciliation
 
-Lập baseline trước replay theo consistency point: số unique business keys; số confirmed effects và trạng thái; version/sequence watermark; các bất biến nghiệp vụ; side effect references; DLQ/unknown set.
+Capture a pre-replay baseline at a consistency point: unique business keys; confirmed effects and states; version/sequence watermarks; business invariants; side-effect references; and DLQ/unknown sets.
 
-Sau replay, so lại cùng scope, phân loại thay đổi dự kiến và ngoài dự kiến, xác minh phần không nằm trong input manifest không bị tác động.
+Post-replay, re-measure the exact scope, separating expected from unexpected changes and confirming untouched records outside the manifest remained unchanged.
 
-### 14.3. Xử lý duplicate đã xảy ra
+### 14.3. Handling Duplicates That Occurred
 
-1. Dừng nguồn replay tạo thêm duplicate.
-2. Giữ event/transaction/provider references.
-3. Phân biệt duplicate record, duplicate event và duplicate external effect.
-4. Xác định canonical business intent và trạng thái thật ở hệ ngoài.
-5. Owner nghiệp vụ chọn no-op, reversal, refund, cancel, merge hoặc manual review.
-6. Chạy compensation có approval và audit.
-7. Đối soát lại ledger, customer state và downstream.
-8. Cập nhật dedupe/idempotency design và incident timeline.
+1. Stop the replay source generating more duplicates.
+2. Preserve event, transaction, and provider references.
+3. Separate duplicate records, duplicate events, and duplicate external effects.
+4. Identify the canonical business intent and real external status.
+5. Business owner selects no-op, reversal, refund, cancellation, merge, or manual review.
+6. Execute compensation with approval and audits.
+7. Re-reconcile ledgers, customer states, and downstreams.
+8. Update dedupe/idempotency designs and the incident timeline.
 
-Không tự xóa row trùng để “đưa COUNT về đúng”; có thể xóa mất dấu vết và không đảo được side effect.
+Never delete duplicate rows just to "fix COUNTs"—you destroy audit trails and leave external side effects intact.
 
-## 15. Incident Command, vai trò và quyền quyết định
+## 15. Incident Command, Roles, and Decision Authority
 
-### 15.1. Phân vai
+### 15.1. Role Assignment
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 |---|---|
-| **Incident Commander (IC)** | Severity, ưu tiên, scope replay, nguồn lực, stop/escalation và nhịp truyền thông |
-| **Replay/Consumer Lead** | Input manifest, code/schema version, offset, ordering, execution và checkpoint |
-| **Database/Data Owner** | Source of truth, transaction state, dedupe ledger, data repair và invariants |
-| **Application/Domain Owner** | Business identity, idempotency, state transitions và customer impact |
-| **Integration/Partner Owner** | Payment, shipment, webhook, email/SMS và external reconciliation |
-| **SRE/Platform** | Capacity, rate limits, queue/broker, observability và rollback/pause mechanism |
-| **Security/Privacy** | PII, authorization, audit, data disclosure và abuse controls |
-| **Comms/Scribe** | Decision log, known/unknown, stakeholder updates và handoff |
+| **Incident Commander (IC)** | Severity, priorities, replay scope, resources, stop/escalation gates, comms cadence |
+| **Replay / Consumer Lead** | Input manifests, code/schema versions, offsets, ordering, execution, checkpoints |
+| **Database / Data Owner** | System of record, transaction states, dedupe ledgers, data repairs, invariants |
+| **Application / Domain Owner** | Business identities, idempotency, state transitions, customer impact |
+| **Integration / Partner Owner** | Payments, shipments, webhooks, email/SMS, external reconciliation |
+| **SRE / Platform** | Capacity, rate limits, queues/brokers, observability, pause/rollback controls |
+| **Security / Privacy** | PII, authorization, audits, disclosures, abuse controls |
+| **Comms / Scribe** | Decision log, knowns/unknowns, stakeholder updates, handoffs |
 
-### 15.2. Những quyết định cần approval
+### 15.2. Decisions Requiring Explicit Approval
 
-- Replay scope và cutoff;
-- Cho phép external side effects hay chỉ rebuild projection;
-- Thay đổi idempotency/dedupe policy;
-- Compensation/refund/cancel/merge;
-- Replay trên production hay isolated target;
-- Rate limit vượt ngân sách thông thường;
-- Xóa DLQ/archive hoặc rút ngắn retention;
-- Mở lại consumer sau stop;
-- Đóng incident khi còn unknown.
+- Replay scope and cutoffs;
+- Allowing external side effects vs. projection-only rebuilds;
+- Altering idempotency/dedupe policies;
+- Compensations, refunds, cancellations, or merges;
+- Running replays on production vs. isolated targets;
+- Rate limits exceeding normal service budgets;
+- Purging DLQs/archives or shortening retention;
+- Resuming consumers after a halt;
+- Closing incidents while unknowns remain.
 
-Người có quyền chạy command không mặc nhiên có quyền chấp nhận tác động tài chính hoặc dữ liệu. Decision log ghi người đề xuất, approver, executor, verifier và evidence.
+Command execution access never grants financial or data-impact authority. Log proposers, approvers, operators, verifiers, and evidence.
 
-### 15.3. Nhịp bridge
+### 15.3. Bridge Cadence
 
-IC cần cập nhật theo mỗi batch/canary hoặc cadence đã đặt: input manifest và số event đã xử lý; applied/duplicate/skipped/failed/quarantined; side effects và business impact; live SLI/capacity; stop condition còn cách bao xa; quyết định tiếp theo và người chịu trách nhiệm.
+Update per batch/canary or set cadence: input manifest and processed count; applied/duplicate/skipped/failed/quarantined counts; side effects and business impact; live SLIs/capacity; margin to stop conditions; and next decision plus owner.
 
-## 16. Truyền thông khi chạy bù
+## 16. Communicating During Catch-Up Replays
 
-### 16.1. Cách nói có căn cứ
+### 16.1. Substantiated Phrasing
 
-| Không nên nói | Nên nói |
+| Avoid Saying | Say Instead |
 |---|---|
-| “Replay xong, queue sạch” | “Input manifest đã xử lý; đang xác minh business effects và các event bị quarantine” |
-| “Exactly once nên không thể trùng” | “Consumer có idempotency trong phạm vi DB; external provider effects vẫn đang đối soát” |
-| “Event bị lỗi nên retry tất cả” | “Đang phân loại first-attempt state và chọn tập đủ điều kiện replay” |
-| “Duplicate đã xóa” | “Duplicate effects được phân loại; phương án bù trừ đang được business owner phê duyệt” |
-| “Lag giảm là khôi phục xong” | “Lag giảm; cần xác nhận ordering, completeness, uniqueness và user outcomes” |
-| “Không có duplicate vì unique constraint” | “DB constraint ngăn một dạng duplicate record; provider và các side effects khác đang được kiểm tra” |
+| "Replay done, queue is clean" | "Input manifest processed; verifying business effects and quarantined events" |
+| "Exactly-once so duplicates are impossible" | "Consumer enforces DB-scoped idempotency; reconciling external provider effects" |
+| "Events failed so retry everything" | "Classifying first-attempt states and selecting eligible replay set" |
+| "Duplicates deleted" | "Duplicate effects classified; business owner approving compensation plan" |
+| "Lag dropped so recovery is done" | "Lag dropped; verifying ordering, completeness, uniqueness, and user outcomes" |
+| "No duplicates because unique constraint" | "DB constraint blocks one row-duplicate class; checking providers and other side effects" |
 
-### 16.2. Mẫu cập nhật nội bộ
+### 16.2. Internal Update Template
 
-> **11:40 ICT — INC-REPLAY-EXAMPLE — Đang chạy canary**
+> **11:40 ICT — INC-REPLAY-EXAMPLE — Canary Running**
 >
-> **Phạm vi:** 4.200 event trong manifest theo partition và cutoff đã phê duyệt; consumer logic version v3.
+> **Scope:** 4,200 events in manifest across approved partitions and cutoff; consumer logic v3.
 >
-> **Kết quả hiện tại:** 3.900 applied, 250 duplicate được dedupe, 30 stale được quarantine, 20 lỗi schema chưa xử lý. Đây là số event, chưa phải số business outcomes.
+> **Current results:** 3,900 applied, 250 deduplicated, 30 stale quarantined, 20 schema errors unhandled. These are event counts, not final business outcomes.
 >
-> **Side effects:** Payment owner chưa xác nhận 4 intent có provider status không rõ; notification đang ở chế độ suppress theo policy.
+> **Side effects:** Payment owner verifying 4 intents with unclear provider status; notifications suppressed per policy.
 >
-> **Tải:** DB latency trong ngưỡng, queue age giảm; chưa mở rộng concurrency.
+> **Load:** DB latency within bounds, queue age falling; holding concurrency flat.
 >
-> **Quyết định tiếp:** Giữ canary, đối soát 4 payment intent và sửa schema mapping cho 20 event trước khi xin mở batch tiếp theo.
+> **Next decision:** Hold canary, reconcile the 4 payment intents, and fix schema mapping for the 20 events before requesting the next batch.
 
-### 16.3. Thông báo người dùng
+### 16.3. User Notifications
 
-Chỉ thông báo tác động đã xác nhận: giao dịch nào đang xử lý, người dùng có cần thao tác lại hay không, trạng thái hoàn tiền/hủy nếu đã được nghiệp vụ duyệt, và mốc cập nhật tiếp. Không nói “đã xử lý” khi mới chạy xong message.
+Communicate only verified impacts: which transactions are processing, whether users need to act or avoid retrying, approved refund/cancellation status, and next update time. Never say "processed" merely because messages finished draining.
 
-## 17. Mẫu replay record và mã giả
+## 17. Replay Record Template and Pseudocode
 
-### 17.1. YAML minh họa
+### 17.1. Illustrative YAML
 
-Đây là mẫu học tập, không phải cấu hình chạy production:
+Learning sample—not a production config:
 
 ```yaml
 replay_job_id: REPLAY-INC-EXAMPLE-001
@@ -540,9 +540,9 @@ approval:
   approval_reference: "decision-id"
 ```
 
-Số liệu là minh họa. Trong hồ sơ thật, manifest phải bất biến, timestamp có timezone, offsets có semantics chính xác và approval tham chiếu được.
+Figures are illustrative. Real records require immutable manifests, timezone-aware timestamps, exact offset semantics, and traceable approvals.
 
-### 17.2. Mã giả replay gate
+### 17.2. Replay Gate Pseudocode
 
 ```text
 scope = freeze_input_manifest(source, cutoff, partitions, ids)
@@ -571,62 +571,62 @@ reconcile_business_outcomes_and_external_providers()
 record_applied_duplicate_skipped_failed_quarantined_and_unknown()
 ```
 
-Mã giả không tự phát message, không gọi provider và không thay thế replay tooling đã được phê duyệt.
+This pseudocode emits no messages, calls no providers, and never replaces approved replay tooling.
 
-## 18. Recovery gates và postmortem
+## 18. Recovery Gates and Postmortems
 
-### 18.1. Cổng xác nhận sau replay
+### 18.1. Post-Replay Verification Gates
 
-| Cổng | Bằng chứng | Không đủ |
+| Gate | Evidence | Insufficient |
 |---|---|---|
-| **G1 — Scope** | Input manifest, cutoff, partition và consumer version cố định | “Replay all” không có manifest |
-| **G2 — First attempt** | Commit/ACK/provider/dedupe state đã phân loại | Error log của client |
-| **G3 — Idempotency** | Key scope, retention, payload binding, atomicity và concurrency đạt | Chỉ có unique constraint |
-| **G4 — Ordering/version** | Aggregate version, sequence và state transition hợp lệ | Broker lag giảm |
-| **G5 — Side effects** | Payment/order/shipment/email/provider effects được xác minh | Consumer báo success |
-| **G6 — Execution safety** | Dry-run/canary/rate limit/checkpoint/stop gates hoạt động | Job exit code 0 |
-| **G7 — Reconciliation** | Unique business outcomes và invariants đúng; duplicate được xử lý | Event count bằng input count |
-| **G8 — User outcome** | Người dùng thấy trạng thái đúng, không bị charge/ship/notify trùng | Queue rỗng |
-| **G9 — Audit/handoff** | Applied/deduped/skipped/quarantined/unknown có owner | DLQ đã xóa |
+| **G1 — Scope** | Locked input manifest, cutoff, partitions, and consumer version | "Replay all" without manifest |
+| **G2 — First attempt** | Commit/ACK/provider/dedupe states classified | Client error logs alone |
+| **G3 — Idempotency** | Key scope, retention, payload binding, atomicity, concurrency verified | Unique constraint alone |
+| **G4 — Ordering / version** | Aggregate versions, sequences, and state transitions valid | Broker lag dropped |
+| **G5 — Side effects** | Payment/order/shipment/email/provider effects verified | Consumer logged success |
+| **G6 — Execution safety** | Dry-run/canary/rate limits/checkpoints/stop gates active | Job exited code 0 |
+| **G7 — Reconciliation** | Unique business outcomes and invariants pass; duplicates handled | Event count equals input count |
+| **G8 — User outcomes** | Users see accurate state without duplicate charges/shipments/emails | Empty queue |
+| **G9 — Audit / handoff** | Applied/deduped/skipped/quarantined/unknown have counts and owners | DLQ purged |
 
-### 18.2. Câu hỏi postmortem
+### 18.2. Postmortem Questions
 
-- Vì sao event được giao lại mà không có dedupe/idempotency?
-- ACK/checkpoint có được lưu trước hoặc sau business commit đúng semantics?
-- Dedupe retention có ngắn hơn replay/recovery horizon?
-- Business identity và idempotency key scope có được định nghĩa?
-- Side effect ngoài DB có provider idempotency/reconciliation không?
-- Ordering/version guard có bảo vệ aggregate transition?
-- Replay manifest, cutoff và input set có thể tái lập?
-- Dry-run có mô phỏng đúng eligibility và side effect?
-- Rate limit/backpressure có bảo vệ live traffic?
-- DLQ/quarantine có lý do, owner và retry policy?
-- Duplicate được xử lý bằng business compensation hay chỉ xóa row?
-- Có dashboard phân biệt message throughput với business outcome?
+- Why were events redelivered without dedupe/idempotency?
+- Were ACKs/checkpoints persisted relative to business commits with right semantics?
+- Was dedupe retention shorter than replay/recovery horizons?
+- Were business identities and idempotency key scopes well-defined?
+- Did external side effects support provider idempotency/reconciliation?
+- Did ordering/version guards protect aggregate transitions?
+- Were replay manifests, cutoffs, and input sets reproducible?
+- Did dry-runs accurately simulate eligibility and side effects?
+- Did rate limits/backpressure shield live traffic?
+- Did DLQs/quarantines track reasons, owners, and retry policies?
+- Were duplicates handled via business compensation rather than deleting rows?
+- Did dashboards separate message throughput from business outcomes?
 
-Hành động cải tiến có owner/deadline/tiêu chí nghiệm thu: inbox/outbox pattern, idempotency registry, dedupe retention policy, event schema compatibility, replay simulator, side-effect suppression mode, provider reconciliation, version guard, replay rate limits, DLQ ownership và tabletop.
+Improvements need owners/deadlines/acceptance criteria: inbox/outbox patterns, idempotency registries, dedupe retention policies, event schema compatibility, replay simulators, side-effect suppression modes, provider reconciliation, version guards, replay rate limits, DLQ ownership, and tabletops.
 
-## 19. Checklist kiểm soát replay và tác động nghiệp vụ
+## 19. Checklist for Controlling Replays and Business Impact
 
-- [ ] Phân biệt retry, replay, reprocess, backfill, rebuild và compensation.
-- [ ] Xác định delivery semantics và ranh giới của bảo đảm “exactly once”.
-- [ ] Thu thập first-attempt state, commit/ACK/checkpoint, transaction ID và provider reference.
-- [ ] Chốt source of truth, business identity, input manifest, cutoff, partition và consumer version.
-- [ ] Phân loại confirmed failed, already applied, uncertain, stale, invalid và unknown.
-- [ ] Idempotency key có scope, payload binding, uniqueness, retention và concurrency control.
-- [ ] Dedupe/inbox/business effect có atomicity hoặc reconciliation phù hợp.
-- [ ] Ordering, aggregate version, state transition và prerequisite được kiểm tra.
-- [ ] External side effects có policy suppress/allow/compensate rõ ràng.
-- [ ] Dry-run cho biết applied/duplicate/stale/invalid/side effects/tải dự kiến.
-- [ ] Canary nhỏ, rate limit, backpressure, checkpoint và stop conditions được phê duyệt.
-- [ ] Không replay toàn DLQ hoặc toàn topic chỉ vì consumer đã online.
-- [ ] Monitor live SLO, DB/storage/locks, queue age, provider quota và duplicate.
-- [ ] Pause giữ nguyên evidence/offset/checkpoint; không xóa DLQ để làm sạch dashboard.
-- [ ] Reconcile business outcomes, payment, shipment, inventory, notification và quyền.
-- [ ] Duplicate đã phát sinh được xử lý theo owner nghiệp vụ, không chỉ xóa record.
-- [ ] Re-run invariants và xác minh phần ngoài replay scope không bị thay đổi.
-- [ ] Truyền thông phân biệt message count với business outcome.
-- [ ] Applied/deduped/skipped/failed/quarantined/unknown có số liệu và owner.
-- [ ] Postmortem tạo cải tiến idempotency, ordering, retention, replay tooling và diễn tập.
+- [ ] Distinguished retry, replay, reprocess, backfill, rebuild, and compensation.
+- [ ] Identified delivery semantics and exact boundaries of "exactly-once" claims.
+- [ ] Gathered first-attempt states, commits/ACKs/checkpoints, transaction IDs, and provider references.
+- [ ] Locked system of record, business identities, input manifests, cutoffs, partitions, and consumer versions.
+- [ ] Classified confirmed failed, already applied, uncertain, stale, invalid, and unknown.
+- [ ] Verified idempotency key scopes, payload bindings, uniqueness, retention, and concurrency guards.
+- [ ] Verified atomicity or reconciliation between dedupe/inbox and business effects.
+- [ ] Verified ordering, aggregate versions, state transitions, and prerequisites.
+- [ ] Defined explicit suppress/allow/compensate policies for external side effects.
+- [ ] Dry-run quantified expected applied/duplicate/stale/invalid counts, side effects, and load.
+- [ ] Approved small canary, rate limits, backpressure, checkpoints, and stop conditions.
+- [ ] Never replayed entire DLQs or topics merely because consumers came online.
+- [ ] Monitored live SLIs, DB/storage/locks, queue age, provider quotas, and duplicates.
+- [ ] Pauses preserve evidence/offsets/checkpoints; never purged DLQs just to clean dashboards.
+- [ ] Reconciled business outcomes, payments, shipments, inventory, notifications, and permissions.
+- [ ] Handled any occurring duplicates via business owners rather than deleting rows.
+- [ ] Re-ran invariants and verified out-of-scope records stayed untouched.
+- [ ] Communications separate message counts from business outcomes.
+- [ ] Recorded counts and owners for applied, deduped, skipped, failed, quarantined, and unknown.
+- [ ] Postmortem drives improvements in idempotency, ordering, retention, replay tooling, and drills.
 
-**Ghi nhớ:** Replay an toàn không bắt đầu bằng nút “run again”. Nó bắt đầu bằng việc biết **lần đầu đã xảy ra điều gì, ý định nghiệp vụ được nhận diện bằng khóa nào, side effect nào đã hoàn tất và event có còn đúng thứ tự/version không**. Giới hạn input, dry-run, canary, rate limit và stop gate; đối soát kết quả ở cấp nghiệp vụ; chỉ kết thúc khi **không còn duplicate ngoài contract, giao dịch đúng và người dùng không chịu tác động lặp**.
+**Remember:** Safe replay never starts with clicking "run again." It starts with knowing **what happened the first time, which key identifies the business intent, which side effects already ran, and whether ordering/versions remain valid**. Bound inputs, dry-run, canary, throttle, enforce stop gates, reconcile at the business level, and conclude only when **zero out-of-contract duplicates remain, transactions are accurate, and users suffer no repeated side effects**.

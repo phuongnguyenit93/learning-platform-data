@@ -1,32 +1,32 @@
-# Ghi nhận lỗi qua MessageContext
+# Recording Errors via MessageContext
 
-Trong một flow nhiều bước, validation không chỉ trả lời dữ liệu có hợp lệ hay không. Ứng dụng còn phải chỉ ra trường nào cần sửa, nguyên nhân là gì và thông báo nên xuất hiện ở đâu trên màn hình. Spring Web Flow cung cấp `MessageContext` để validator và các thành phần xử lý flow ghi nhận những thông điệp này theo một giao ước thống nhất.
+In a multi-step flow, validation does more than answer whether data is valid or not. The application must also show which field needs fixing, why it failed, and where the message should appear on screen. Spring Web Flow provides `MessageContext` so validators and flow-processing components record these messages under a unified contract.
 
-`MessageContext` là nơi chứa các message phát sinh trong quá trình xử lý một flow request. Một message có thể là lỗi gắn với thuộc tính của model, lỗi chung của cả biểu mẫu, cảnh báo hoặc thông tin. View dùng những message đã ghi nhận để phản hồi cho người dùng; flow dựa vào trạng thái validation để quyết định có tiếp tục sang state kế tiếp hay giữ người dùng ở màn hình hiện tại.
+`MessageContext` holds messages produced while processing a flow request. A message can be an error attached to a model property, a form-wide error, a warning, or an informational note. Views use recorded messages to give feedback to the user; the flow relies on validation status to decide whether to advance to the next state or keep the user on the current screen.
 
-Trong module Spring Web Flow, cơ chế này kết nối trực tiếp với form binding và validation của `view-state`. Nó giúp hành trình nhiều bước có thể phản hồi lỗi ngay tại đúng bước, thay vì để controller tự tổng hợp lỗi và điều hướng bằng những nhánh điều kiện rời rạc.
+In the Spring Web Flow module, this mechanism connects directly to `view-state` form binding and validation. It lets a multi-step journey report errors immediately at the right step instead of forcing controllers to aggregate errors and branch manually.
 
-## 1. Vai trò của MessageContext
+## 1. Role of MessageContext
 
-`MessageContext` là API của Spring Binding, được Spring Web Flow sử dụng để quản lý message trong ngữ cảnh thực thi. Validator nhận được context này thông qua `ValidationContext`; action hoặc thành phần tích hợp khác có thể làm việc với message context của request khi cần.
+`MessageContext` is a Spring Binding API used by Spring Web Flow to manage messages within the execution context. Validators receive it through `ValidationContext`; actions or other integration components can interact with the request's message context when needed.
 
-Một message thường có các thông tin sau:
+A message typically includes:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Part | Meaning | Example |
 |---|---|---|
-| Severity | Mức độ của message | `error`, `warning`, `info` |
-| Source | Trường hoặc vùng mà message liên quan đến | `email`, `startDate`, hoặc không có source cho lỗi chung |
-| Code | Khóa để tra nội dung trong message bundle | `profile.email.invalid` |
-| Arguments | Giá trị thay đổi được chèn vào thông báo | Tên trường, giới hạn ký tự hoặc mã đơn |
-| Default text | Nội dung dự phòng nếu không tra được code | `Địa chỉ email không hợp lệ.` |
+| Severity | Message level | `error`, `warning`, `info` |
+| Source | Field or area the message relates to | `email`, `startDate`, or no source for a global error |
+| Code | Key for looking up text in a message bundle | `profile.email.invalid` |
+| Arguments | Dynamic values interpolated into the message | Field name, character limit, or order code |
+| Default text | Fallback text when the code cannot be resolved | `Invalid email address.` |
 
-Ví dụ, nếu người dùng nhập email sai định dạng, validator có thể ghi một message với severity `error`, source `email` và code `profile.email.invalid`. View có thể hiển thị thông báo cạnh trường email. Nếu ngày kết thúc sớm hơn ngày bắt đầu, validator có thể ghi lỗi gắn với `endDate` hoặc một lỗi chung cho toàn biểu mẫu, tùy cách thiết kế giao diện.
+For example, if a user enters a malformed email, the validator can record a message with severity `error`, source `email`, and code `profile.email.invalid`. The view displays the message beside the email field. If the end date precedes the start date, the validator can attach an error to `endDate` or record a form-wide error depending on UI design.
 
-`MessageContext` không phải nơi lưu dữ liệu nghiệp vụ như hồ sơ, đơn hàng hay tài khoản. Nó lưu phản hồi validation và message phục vụ tương tác. Quy tắc nghiệp vụ và việc lưu dữ liệu vẫn thuộc service/domain layer.
+`MessageContext` is not for storing business data such as profiles, orders, or accounts. It stores validation feedback and interaction messages. Business rules and persistence still belong to the service/domain layer.
 
-## 2. Ghi message bằng MessageBuilder
+## 2. Recording messages with MessageBuilder
 
-Cách phổ biến để thêm message là tạo một `MessageResolver` bằng `MessageBuilder`, sau đó truyền vào `MessageContext.addMessage(...)`. Builder cho phép chỉ định severity, source, code, tham số và nội dung dự phòng.
+The common way to add a message is building a `MessageResolver` via `MessageBuilder`, then passing it to `MessageContext.addMessage(...)`. The builder lets you specify severity, source, code, arguments, and default text.
 
 ```java
 import org.springframework.binding.message.MessageBuilder;
@@ -41,38 +41,38 @@ public class ProfileChecks {
                     .error()
                     .source("email")
                     .code("profile.email.invalid")
-                    .defaultText("Vui lòng nhập địa chỉ email hợp lệ.")
+                    .defaultText("Please enter a valid email address.")
                     .build());
         }
     }
 }
 ```
 
-Các lời gọi trong builder có ý nghĩa:
+Each builder call has a specific purpose:
 
-- `error()` đánh dấu đây là lỗi validation. Có thể dùng `warning()` hoặc `info()` cho thông báo không làm validation thất bại.
-- `source("email")` liên kết message với thuộc tính `email` của model. Source cần khớp với tên property mà view dùng để binding.
-- `code(...)` cung cấp khóa để tra nội dung theo locale.
-- `defaultText(...)` là nội dung dự phòng khi không tìm được message tương ứng.
-- `build()` tạo resolver mà `MessageContext` có thể giải quyết và lưu lại.
+- `error()` marks this as a validation error. Use `warning()` or `info()` for messages that should not fail validation.
+- `source("email")` links the message to the model's `email` property. The source must match the property name used by the view for binding.
+- `code(...)` supplies a key to resolve text by locale.
+- `defaultText(...)` provides fallback text when no matching bundle message is found.
+- `build()` creates the resolver that `MessageContext` resolves and stores.
 
-Để thêm lỗi không gắn với một trường cụ thể, bỏ qua `source(...)`:
+To add an error not tied to a specific field, omit `source(...)`:
 
 ```java
 messages.addMessage(new MessageBuilder()
         .error()
         .code("profile.address.incomplete")
-        .defaultText("Vui lòng kiểm tra lại thông tin địa chỉ.")
+        .defaultText("Please review your address details.")
         .build());
 ```
 
-Lỗi toàn cục phù hợp với điều kiện liên quan nhiều trường hoặc không thể gắn chính xác với một input. Nếu có thể xác định trường chịu trách nhiệm, nên gắn source để người dùng biết cần sửa ở đâu.
+Global errors suit multi-field conditions or rules that cannot be pinned accurately to one input. Whenever a responsible field can be identified, specify `source` so the user knows where to edit.
 
-## 3. Lấy MessageContext từ ValidationContext
+## 3. Obtaining MessageContext from ValidationContext
 
-Khi một `view-state` khai báo model, Spring Web Flow có thể gọi validator theo quy ước đặt tên. Phương thức validator nhận model và `ValidationContext`; từ context này, ta lấy `MessageContext` để ghi lỗi.
+When a `view-state` declares a model, Spring Web Flow can invoke a validator by naming convention. The validator method receives the model and `ValidationContext`; from this context, you obtain `MessageContext` to record errors.
 
-Ví dụ một biểu mẫu tạo hồ sơ có email và tuổi:
+Example of a profile-creation form with email and age:
 
 ```java
 import org.springframework.binding.message.MessageBuilder;
@@ -94,7 +94,7 @@ public class ProfileValidator {
                     .error()
                     .source("email")
                     .code("profile.email.invalid")
-                    .defaultText("Địa chỉ email không đúng định dạng.")
+                    .defaultText("Email address format is invalid.")
                     .build());
         }
 
@@ -104,32 +104,32 @@ public class ProfileValidator {
                     .source("age")
                     .code("profile.age.minimum")
                     .arg(18)
-                    .defaultText("Tuổi phải từ {0} trở lên.")
+                    .defaultText("Age must be at least {0}.")
                     .build());
         }
     }
 }
 ```
 
-Trong ví dụ, `validateEnterProfile` gắn với state có id `enterProfile`. `ValidationContext.getMessageContext()` trả về nơi ghi nhận message cho lần validation đó. Mỗi lỗi có source trùng với property của model để view có thể hiển thị ở đúng vị trí.
+In this example, `validateEnterProfile` corresponds to the state with ID `enterProfile`. `ValidationContext.getMessageContext()` returns where messages are recorded for that validation run. Each error carries a source matching the model property so the view can display it in the right place.
 
-Biểu thức kiểm tra email ở đây chỉ minh họa một kiểm tra định dạng đơn giản. Trong ứng dụng thực tế, nên dùng validation phù hợp với quy tắc sản phẩm và không xem regex là cách chứng minh một địa chỉ có thể nhận thư. Nếu email phải duy nhất, validator có thể gọi service để kiểm tra sớm, nhưng service vẫn phải bảo đảm tính duy nhất khi lưu vì hai request có thể kiểm tra đồng thời.
+The email pattern here merely illustrates a simple format check. Real applications should use validation matching product requirements and never treat regexes as proof that an address can receive mail. If emails must be unique, the validator can query a service early, while the service must still enforce uniqueness on save because two requests can check concurrently.
 
-## 4. Validator theo state và validation mặc định
+## 4. Per-state validators and default validation
 
-Spring Web Flow tìm validator cho model theo quy ước bean name dựa trên model expression. Với model `profile`, bean thường có tên `profileValidator`. Validator có thể cung cấp phương thức chung `validate(...)` và các phương thức riêng theo state, ví dụ `validateEnterProfile(...)`.
+Spring Web Flow locates a model's validator via a bean naming convention derived from the model expression. For model `profile`, the bean is typically named `profileValidator`. The validator can provide a general `validate(...)` method plus state-specific methods such as `validateEnterProfile(...)`.
 
-- Phương thức `validateEnterProfile(Profile, ValidationContext)` chứa quy tắc riêng cho state `enterProfile`.
-- Phương thức `validate(Profile, ValidationContext)` chứa các quy tắc cần áp dụng mặc định cho model ở những state có validation.
-- Khi có cả phương thức theo state và phương thức mặc định, Web Flow áp dụng kiểm tra theo state và kiểm tra mặc định theo quy ước validator.
+- `validateEnterProfile(Profile, ValidationContext)` contains rules specific to the `enterProfile` state.
+- `validate(Profile, ValidationContext)` contains default rules applied to the model across states that run validation.
+- When both a state-specific method and a default method exist, Web Flow applies both per validator conventions.
 
-Việc chia validation theo state hữu ích khi cùng một model đi qua nhiều màn hình. Ví dụ, state `enterContact` chỉ kiểm tra email và số điện thoại; state `reviewProfile` có thể kiểm tra thêm các điều kiện cần thiết trước khi xác nhận. Tránh đặt mọi kiểm tra vào một phương thức khổng lồ khiến state nào cũng chạy các quy tắc không liên quan.
+Splitting validation per state helps when one model travels across multiple screens. For example, `enterContact` validates only email and phone number; `reviewProfile` can verify additional conditions before confirmation. Avoid dumping every check into one giant method so unrelated rules do not fire on the wrong screen.
 
-Khai báo validator thành Spring bean bằng component scanning hoặc cấu hình bean XML. Tên bean, tên model expression và tên state phải khớp quy ước. Nếu Web Flow không tìm thấy validator, hãy kiểm tra model expression, tên bean và phạm vi Spring application context được dùng bởi flow.
+Register the validator as a Spring bean via component scanning or XML bean config. The bean name, model expression, and state name must match conventions. If Web Flow fails to locate the validator, check the model expression, bean name, and the Spring application context scope used by the flow.
 
-## 5. Kết hợp MessageContext với view-state
+## 5. Combining MessageContext with view-state
 
-`view-state` xác định model được binding và các event có thể phát ra. Khi người dùng gửi event trên transition cần validation, Web Flow bind dữ liệu request vào model rồi chạy validation. Nếu có error message, flow giữ người dùng ở view state để sửa dữ liệu; khi validation thành công, flow mới tiếp tục transition.
+A `view-state` defines the bound model and the events it can emit. When the user submits an event on a transition requiring validation, Web Flow binds request data into the model and runs validation. If error messages exist, the flow keeps the user on the view-state to fix data; only when validation succeeds does the flow execute the transition.
 
 ```xml
 <view-state id="enterProfile" model="profile">
@@ -142,32 +142,32 @@ Khai báo validator thành Spring bean bằng component scanning hoặc cấu h�
 </view-state>
 
 <view-state id="reviewProfile">
-    <!-- Hiển thị dữ liệu đã được kiểm tra -->
+    <!-- Display the validated data -->
 </view-state>
 ```
 
-Transition `continue` sử dụng validation mặc định. Nếu validator thêm lỗi vào `MessageContext`, người dùng ở lại `enterProfile` và view có thể render các message. Transition `cancel` đặt `validate="false"` để người dùng rời màn hình mà không phải hoàn tất form. Bỏ qua validation ở transition hủy không được bỏ qua kiểm tra quyền hoặc quy tắc nghiệp vụ ở những thao tác khác.
+The `continue` transition uses default validation. If the validator adds errors to `MessageContext`, the user stays on `enterProfile` and the view renders the messages. The `cancel` transition sets `validate="false"` so the user can leave the screen without completing the form. Skipping validation on cancel must never skip authorization checks or business rules on other actions.
 
-Có thể chủ động cấu hình `validate="true"` để làm rõ ý định. Khi transition cần bỏ qua validation, dùng `validate="false"` một cách có chủ đích và kiểm tra rằng hành vi đó phù hợp với trải nghiệm người dùng.
+You can explicitly set `validate="true"` to make intent clear. When a transition needs to skip validation, set `validate="false"` deliberately and verify that the behavior matches the user experience.
 
-## 6. Source và cách gắn lỗi với trường
+## 6. Source and attaching errors to fields
 
-Source là tên thuộc tính mà message muốn chỉ đến. Ví dụ model có `email`, `phoneNumber` và `address.postalCode`, thì source cần được chọn theo cách binding/view truy cập các thuộc tính đó. Với lỗi ở một trường, source cụ thể giúp giao diện đặt thông báo cạnh input và có thể đánh dấu trường cần sửa.
+`source` is the property name the message targets. For example, if the model has `email`, `phoneNumber`, and `address.postalCode`, choose `source` to match how binding and the view access those properties. For a single-field error, a specific source lets the UI place the message next to the input and highlight the field needing attention.
 
-| Loại lỗi | Source gợi ý | Lý do |
+| Error type | Suggested source | Reason |
 |---|---|---|
-| Email thiếu hoặc sai định dạng | `email` | Lỗi thuộc riêng trường email |
-| Mã bưu chính sai định dạng | `address.postalCode` | Lỗi thuộc một thuộc tính lồng nhau |
-| Ngày kết thúc trước ngày bắt đầu | `endDate` hoặc source chung | Có thể hướng người dùng đến trường cần điều chỉnh |
-| Điều kiện áp dụng cho toàn biểu mẫu | Không đặt source | Không có một trường đơn lẻ chịu trách nhiệm |
+| Missing or invalid email | `email` | Error belongs solely to the email field |
+| Invalid postal code format | `address.postalCode` | Error belongs to a nested property |
+| End date before start date | `endDate` or global source | Can guide the user to the field to adjust |
+| Condition covering the entire form | Omit source | No single field is solely responsible |
 
-Không dùng tên hiển thị như `Email address` làm source nếu property thực tế là `email`. Source là định danh thuộc tính trong model, còn nhãn thân thiện là trách nhiệm của view/message bundle.
+Do not use a display label like `Email address` as `source` when the actual property is `email`. `source` is the model property identifier, whereas friendly labels belong to the view/message bundle.
 
-Với một quy tắc liên trường, hãy chọn source theo cách giúp người dùng sửa dễ nhất. Ví dụ, nếu `endDate` phải sau `startDate`, có thể gắn lỗi với `endDate` và viết thông báo giải thích mối quan hệ giữa hai giá trị. Nếu cả hai giá trị cùng thiếu hoặc không thể đánh giá, một message toàn cục có thể rõ ràng hơn.
+For a cross-field rule, choose `source` to make fixing the issue easiest for the user. For instance, if `endDate` must follow `startDate`, attach the error to `endDate` and write a message explaining the relationship between both values. If both values are missing or cannot be compared, a global message can be clearer.
 
-## 7. Tham số hóa message và bản địa hóa
+## 7. Parameterized messages and localization
 
-Message nên dùng code ổn định thay vì nhúng câu chữ vào validator. `MessageBuilder.arg(...)` hoặc `args(...)` truyền giá trị thay đổi để message bundle tạo câu hoàn chỉnh theo locale.
+Messages should use stable codes instead of hardcoding prose inside validators. `MessageBuilder.arg(...)` or `args(...)` passes dynamic values so the message bundle formats complete sentences per locale.
 
 ```java
 messages.addMessage(new MessageBuilder()
@@ -175,11 +175,11 @@ messages.addMessage(new MessageBuilder()
         .source("password")
         .code("profile.password.minimumLength")
         .arg(12)
-        .defaultText("Mật khẩu phải có ít nhất {0} ký tự.")
+        .defaultText("Password must contain at least {0} characters.")
         .build());
 ```
 
-Trong bundle tiếng Việt:
+In the Vietnamese bundle:
 
 ```properties
 profile.password.minimumLength=Mật khẩu phải có ít nhất {0} ký tự.
@@ -188,7 +188,7 @@ profile.age.minimum=Tuổi phải từ {0} trở lên.
 profile.address.incomplete=Vui lòng kiểm tra lại thông tin địa chỉ.
 ```
 
-Bundle tiếng Anh có thể giữ nguyên code nhưng thay câu chữ:
+The English bundle keeps the same codes while swapping the text:
 
 ```properties
 profile.password.minimumLength=Password must contain at least {0} characters.
@@ -197,100 +197,100 @@ profile.age.minimum=Age must be at least {0}.
 profile.address.incomplete=Check the address information.
 ```
 
-Không ghép các mảnh câu đã dịch trong Java. Một số ngôn ngữ có trật tự từ và cách biến đổi ngữ pháp khác nhau; để cả câu trong bundle và chỉ truyền giá trị động qua tham số sẽ dễ bản địa hóa hơn. Luôn cung cấp nội dung dự phòng phù hợp khi tạo message từ code và duy trì bundle mặc định để tránh thiếu thông báo.
+Do not concatenate translated sentence fragments in Java. Languages differ in word order and inflection; keeping full sentences in bundles and passing only dynamic values via arguments makes localization cleaner. Always supply sensible default text when creating messages from codes, and maintain a fallback bundle to avoid missing messages.
 
-## 8. Đọc và phân loại message
+## 8. Reading and classifying messages
 
-`MessageContext` có các thao tác để thêm và truy xuất message. Những phương thức thường gặp gồm:
+`MessageContext` exposes operations to add and retrieve messages. Common methods include:
 
-| Phương thức | Công dụng |
+| Method | Purpose |
 |---|---|
-| `addMessage(...)` | Thêm một `MessageResolver` vào context |
-| `getAllMessages()` | Lấy các message đã ghi nhận |
-| `getMessagesBySource(source)` | Lấy message gắn với một source |
-| `getMessagesByCriteria(criteria)` | Lọc message theo tiêu chí |
-| `hasErrorMessages()` | Kiểm tra context có lỗi hay không |
-| `clearMessages()` | Xóa message trong context khi có lý do phù hợp |
+| `addMessage(...)` | Adds a `MessageResolver` to the context |
+| `getAllMessages()` | Retrieves all recorded messages |
+| `getMessagesBySource(source)` | Retrieves messages tied to a given source |
+| `getMessagesByCriteria(criteria)` | Filters messages by criteria |
+| `hasErrorMessages()` | Checks whether the context contains errors |
+| `clearMessages()` | Clears messages in the context when warranted |
 
-Ví dụ, một thành phần có thể kiểm tra context trước khi thực hiện một bước xử lý tiếp theo:
+For example, a component might inspect the context before running a subsequent step:
 
 ```java
 if (messages.hasErrorMessages()) {
-    // Giữ nguyên kết quả validation để view hiển thị và yêu cầu người dùng sửa.
+    // Keep validation results so the view displays them and prompts the user to fix them.
     return;
 }
 ```
 
-Đây là minh họa cách đọc trạng thái message; trong luồng validation chuẩn của `view-state`, Spring Web Flow tự điều phối việc ở lại view khi validation có lỗi. Không cần tự viết action để thay thế cơ chế mặc định chỉ nhằm kiểm tra lỗi form.
+This illustrates reading message state; in the standard `view-state` validation flow, Spring Web Flow automatically handles staying on the view when validation fails. You do not need to write custom actions replacing the built-in mechanism merely to check form errors.
 
-Không nên gọi `clearMessages()` một cách tùy tiện sau khi validator vừa thêm lỗi, vì view sẽ mất phản hồi cần thiết. Chỉ xóa khi bắt đầu một chu kỳ xử lý mới hoặc khi nghiệp vụ thực sự yêu cầu loại bỏ message cũ. Việc giữ hay xóa message cần nhất quán với vòng đời view và cách ứng dụng hiển thị lỗi.
+Do not call `clearMessages()` casually right after a validator adds errors, or the view loses the feedback it needs. Clear messages only when starting a fresh processing cycle or when business logic explicitly requires discarding stale messages. Retaining or clearing messages must align with the view lifecycle and how the application displays errors.
 
-## 9. Phân biệt lỗi binding và lỗi validation
+## 9. Distinguishing binding errors from validation errors
 
-Khi người dùng gửi form, lỗi có thể xuất hiện ở nhiều giai đoạn:
+When a user submits a form, errors can arise at multiple stages:
 
-1. **Binding/conversion:** dữ liệu request không chuyển được sang kiểu của model. Ví dụ nhập `abc` vào trường `age` kiểu số.
-2. **Validation:** dữ liệu đã chuyển thành công nhưng vi phạm điều kiện. Ví dụ `age` là số `15` trong khi quy tắc yêu cầu ít nhất `18`.
-3. **Nghiệp vụ:** dữ liệu hình thức hợp lệ nhưng thao tác không còn được phép. Ví dụ email đã tồn tại hoặc mã giảm giá đã hết hạn.
+1. **Binding/conversion:** request data cannot be converted to the model's type, such as entering `abc` in a numeric `age` field.
+2. **Validation:** data converted cleanly yet violates a rule, such as `age` being `15` when at least `18` is required.
+3. **Business rules:** data is syntactically valid yet the operation is no longer allowed, such as an email already registered or an expired promo code.
 
-Binding và validation thường được phản ánh qua message của quá trình xử lý form. Với lỗi nghiệp vụ, service trả về kết quả có ý nghĩa hoặc exception phù hợp; action có thể chuyển kết quả đó thành message cho người dùng nếu cần. Dù validator kiểm tra sớm một quy tắc, service vẫn phải kiểm tra lại các điều kiện quan trọng tại thời điểm ghi dữ liệu vì dữ liệu có thể thay đổi giữa hai request.
+Binding and validation typically surface through form-processing messages. For business errors, the service returns a meaningful result or appropriate exception; an action can translate that outcome into a user message if needed. Even when a validator checks a rule early, the service must re-verify critical conditions at write time because state can change between requests.
 
-Ví dụ nhập tuổi:
+Age-input example:
 
-| Dữ liệu gửi lên | Giai đoạn | Phản hồi |
+| Submitted value | Stage | Feedback |
 |---|---|---|
-| `abc` | Chuyển đổi kiểu thất bại | Message về giá trị không phải số |
-| `15` | Binding thành công, validation thất bại | Message `profile.age.minimum` |
-| `25`, nhưng tài khoản không đủ điều kiện tạo hồ sơ | Nghiệp vụ thất bại | Service trả kết quả từ chối; flow hiển thị message phù hợp |
+| `abc` | Type conversion fails | Message about non-numeric value |
+| `15` | Binding succeeds, validation fails | Message `profile.age.minimum` |
+| `25`, but account ineligible to create profile | Business rule fails | Service returns rejection; flow displays suitable message |
 
-Không dùng validator của view làm lớp bảo vệ duy nhất. Client có thể bỏ qua form hoặc gọi service từ một entry point khác. Các bất biến quan trọng cần được bảo vệ ở service/domain và database.
+Do not treat the view validator as the sole line of defense. Clients can bypass forms or invoke services from another entry point. Critical invariants must be protected in the service/domain layer and database.
 
-## 10. Lỗi nghiệp vụ phát sinh sau validation
+## 10. Business errors occurring after validation
 
-Một số lỗi chỉ xuất hiện khi service thực hiện thao tác. Ví dụ, validator kiểm tra email chưa tồn tại, nhưng một request khác tạo tài khoản cùng email ngay sau đó. Database có thể từ chối insert do unique constraint. Service cần chuyển tình huống này thành kết quả nghiệp vụ có thể xử lý; action có thể thêm message phù hợp vào context hoặc đưa người dùng đến state xử lý tương ứng.
+Some errors appear only when the service performs the operation. For instance, the validator checks that an email is not taken, yet another request registers that email moments later. The database rejects the insert due to a unique constraint. The service must turn that situation into a handleable business outcome; an action can add an appropriate message to the context or route the user to a dedicated handling state.
 
-Khi tạo message từ kết quả service, cần phân biệt lỗi có thể giải thích cho người dùng với sự cố kỹ thuật. Email đã được sử dụng là lỗi nghiệp vụ dự kiến; database mất kết nối là lỗi hạ tầng cần ghi nhận và xử lý theo cơ chế exception. Không nên bắt mọi exception rồi hiển thị chung là dữ liệu không hợp lệ.
+When creating messages from service outcomes, separate user-explainable errors from technical failures. An email already in use is an expected business error; a dropped database connection is an infrastructure failure that must be logged and routed through exception handling. Never catch every exception and show a generic "invalid input" message.
 
-Thông báo không nên tiết lộ thông tin nhạy cảm. Ví dụ, tùy yêu cầu bảo mật, hệ thống có thể không xác nhận công khai một email có tài khoản hay chưa. Message nên giúp người dùng biết bước tiếp theo mà không làm lộ dữ liệu của người khác.
+Messages must not leak sensitive details. For example, depending on security requirements, the system may avoid publicly confirming whether an email belongs to an existing account. Messages should guide the user on next steps without exposing other users' data.
 
-## 11. Kiểm thử MessageContext
+## 11. Testing MessageContext
 
-Kiểm thử validator cần xác minh cả nội dung lẫn cấu trúc message. Không chỉ kiểm tra rằng validator trả về hoặc không ném exception.
+Validator tests should verify both message content and message structure—not merely that the validator returns or avoids throwing exceptions.
 
-Các trường hợp nên có:
+Cases to include:
 
-1. Dữ liệu hợp lệ không tạo error message.
-2. Email sai định dạng tạo message có source `email`, severity `error` và code đúng.
-3. Tuổi dưới giới hạn tạo message gắn với `age` và truyền tham số giới hạn chính xác.
-4. Lỗi liên trường được gắn với source phù hợp hoặc message toàn cục theo thiết kế.
-5. Nhiều lỗi cùng xuất hiện thì tất cả message cần thiết đều được ghi nhận.
-6. Message không có bản dịch riêng vẫn có default text hoặc bundle fallback.
-7. Transition có `validate="false"` cho phép rời view theo yêu cầu mà không chạy validation của model.
-8. Lỗi nghiệp vụ từ service được ánh xạ thành phản hồi phù hợp, còn lỗi kỹ thuật đi theo exception handling.
+1. Valid data adds no error messages.
+2. Malformed email adds a message with source `email`, severity `error`, and the right code.
+3. Under-minimum age adds a message attached to `age` with the exact threshold argument.
+4. Cross-field errors attach to the intended source or global message per design.
+5. When multiple errors occur together, all expected messages are recorded.
+6. Messages without a specific translation still have default text or bundle fallback.
+7. A transition with `validate="false"` allows leaving the view as requested without running model validation.
+8. Service business errors map to appropriate feedback, while technical errors follow exception handling.
 
-Ví dụ kiểm thử ở mức validator có thể tạo một `MessageContext` giả lập hoặc dùng implementation phù hợp từ thư viện Spring Binding, gọi phương thức validator rồi kiểm tra message theo source và severity. Với kiểm thử tích hợp, khởi chạy flow, gửi event từ view-state và xác minh người dùng ở lại màn hình khi có lỗi; sau khi sửa dữ liệu, xác minh flow chuyển tiếp.
+Validator-level tests can create a mock `MessageContext` or use an implementation from Spring Binding, invoke the validator method, and assert messages by source and severity. Integration tests start the flow, send events from the `view-state`, verify the user remains on screen when errors exist, and confirm the flow advances once corrected.
 
-Nên kiểm thử riêng cả binding/conversion và validation. Một input không chuyển được sang kiểu model có thể khiến validator không nhận được giá trị như mong đợi; do đó không nên chỉ dùng unit test validator để kết luận form binding hoạt động đúng.
+Test binding/conversion and validation separately as well. An input that fails conversion to the model type may prevent the validator from seeing the expected value; therefore, never rely on validator unit tests alone to conclude form binding works properly.
 
-## 12. Lỗi thiết kế thường gặp
+## 12. Common design mistakes
 
-- **Không đặt source cho lỗi trường:** view không biết message thuộc input nào. Dùng tên property đúng với model binding.
-- **Dùng câu chữ làm code:** message code thay đổi theo ngôn ngữ sẽ khiến validator và view khó phối hợp. Dùng khóa ổn định, câu chữ nằm trong bundle.
-- **Dùng warning thay cho error khi cần chặn transition:** message không mang severity phù hợp có thể không làm validation thất bại như mong muốn. Chọn `error()` cho lỗi phải sửa trước khi tiếp tục.
-- **Đưa quy tắc nghiệp vụ quan trọng chỉ vào validator:** request khác có thể bỏ qua validation. Bảo vệ bất biến ở service/domain và database.
-- **Xóa message trước khi render:** người dùng không nhìn thấy lý do form bị giữ lại. Chỉ xóa khi chu kỳ message cũ thực sự kết thúc.
-- **Dùng source không khớp property:** view không liên kết được lỗi với trường. Đồng bộ source với tên thuộc tính trong model.
-- **Bắt mọi exception thành message validation:** lỗi kỹ thuật bị che khuất và khó vận hành. Phân loại kết quả nghiệp vụ với exception.
-- **Tạo một validator khổng lồ cho mọi state:** các quy tắc không liên quan chạy ở sai màn hình. Chia phương thức theo state và dùng validation mặc định cho quy tắc thực sự chung.
+- **Omitting `source` on field errors:** the view cannot tell which input owns the message. Use the exact property name bound by the model.
+- **Using prose as message codes:** codes that vary by language break coordination between validators and views. Use stable keys and keep prose in bundles.
+- **Using warning instead of error when blocking transitions:** messages without error severity may not fail validation as expected. Use `error()` for issues that must be fixed before advancing.
+- **Placing critical business rules only in validators:** other requests can bypass validation. Enforce invariants in the service/domain and database.
+- **Clearing messages before rendering:** users cannot see why the form stayed on screen. Clear only when the prior message cycle genuinely ends.
+- **Using a `source` that mismatches the property:** the view cannot associate the error with the field. Align `source` with the model property name.
+- **Turning every exception into a validation message:** technical failures get hidden and become hard to operate. Separate business results from exceptions.
+- **Writing one giant validator for all states:** unrelated rules execute on the wrong screens. Split methods by state and reserve default validation for genuinely shared rules.
 
-## 13. Nguyên tắc áp dụng
+## 13. Principles for applying MessageContext
 
-1. Lấy `MessageContext` từ `ValidationContext` trong validator của `view-state`.
-2. Tạo message bằng `MessageBuilder` với severity, source, code, tham số và default text phù hợp.
-3. Gắn lỗi trường với đúng tên property; dùng message toàn cục cho lỗi không thuộc một input cụ thể.
-4. Chia validation theo state để mỗi màn hình chỉ kiểm tra những điều kiện liên quan.
-5. Để Spring Web Flow điều phối validation của transition; chỉ bỏ qua bằng `validate="false"` khi hành trình yêu cầu.
-6. Phân biệt lỗi binding, validation và lỗi nghiệp vụ; bảo vệ quy tắc quan trọng ở service/domain.
-7. Kiểm thử message theo source, severity, code, tham số, locale và hành vi transition.
+1. Obtain `MessageContext` from `ValidationContext` inside `view-state` validators.
+2. Build messages via `MessageBuilder` with appropriate severity, source, code, arguments, and default text.
+3. Attach field errors to exact property names; use global messages for errors not tied to a single input.
+4. Split validation per state so each screen checks only relevant conditions.
+5. Let Spring Web Flow orchestrate transition validation; suppress with `validate="false"` only when the journey requires it.
+6. Distinguish binding, validation, and business errors; guard critical rules in the service/domain layer.
+7. Test messages across source, severity, code, arguments, locale, and transition behavior.
 
-`MessageContext` giúp validation trở thành phản hồi có cấu trúc trong hành trình Spring Web Flow. Khi validator ghi đúng source và severity, message dùng code ổn định, còn view-state điều phối việc ở lại hay chuyển bước, người dùng sẽ biết cần sửa điều gì và ứng dụng giữ được ranh giới rõ ràng giữa tương tác, validation và nghiệp vụ.
+`MessageContext` turns validation into structured feedback inside a Spring Web Flow journey. When validators supply accurate sources and severities, messages use stable codes, and `view-state` coordinates staying or advancing, users know exactly what to fix and the application maintains clear boundaries among interaction, validation, and business logic.

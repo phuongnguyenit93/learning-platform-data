@@ -1,129 +1,129 @@
-# Lab quan sát writable layer khi tạo lại container từ cùng digest
+# Lab Observing the Writable Layer When Recreating a Container from the Same Digest
 
-Mỗi container được tạo từ image có một lớp filesystem ghi riêng trong suốt vòng đời của container đó. Các layer của image được chia sẻ dưới dạng chỉ đọc; thay đổi phát sinh khi container chạy được lưu vào writable layer của container. Khi xóa container và tạo một container mới từ cùng image digest, Docker tạo writable layer mới. Vì vậy, file được tạo hoặc sửa trong writable layer cũ không tự xuất hiện trong container mới, dù image digest không thay đổi.
+Every container created from an image gets its own writable filesystem layer for the duration of that container's lifecycle. Image layers are shared as read-only; changes made while the container runs are stored in the container's writable layer. When a container is removed and a new container is created from the same image digest, Docker creates a new writable layer. Therefore, files created or modified in the old writable layer do not automatically appear in the new container, even though the image digest has not changed.
 
-Lab này giúp quan sát trực tiếp sự khác nhau giữa image layer, writable layer và volume. Người học sẽ cố định image bằng digest, tạo container, ghi và sửa file, quan sát thay đổi bằng docker diff, kiểm tra image ID và container ID, sau đó xóa container rồi tạo lại từ cùng digest. Kết quả cần chứng minh image được giữ nguyên, container ID thay đổi và dữ liệu chỉ nằm trong writable layer cũ biến mất. Một phần mở rộng sẽ đặt dữ liệu vào volume để so sánh vòng đời lưu trữ.
+This lab provides direct observation of the differences between image layers, the writable layer, and volumes. Learners will pin an image by digest, create a container, write and modify files, observe changes with `docker diff`, inspect the image ID and container ID, and then remove the container and recreate it from the same digest. The results must demonstrate that the image remains unchanged, the container ID changes, and data residing only in the old writable layer disappears. An extension places data into a volume to compare storage lifecycles.
 
-Nội dung thuộc chương **Bài thực hành tổng hợp và đánh giá năng lực nền tảng** của module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**. Module giúp người học hiểu cách container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối, chạy image, quản lý network, storage, tài nguyên, bảo mật và vòng đời triển khai.
+This content belongs to the **Comprehensive Hands-On Labs and Fundamental Competency Assessment** chapter of the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module. The module helps learners understand how containers package and isolate applications via images, layers, runtimes, namespaces, and cgroups; and practice building, distributing, and running images, as well as managing networking, storage, resources, security, and deployment lifecycles.
 
-## 1. Mục tiêu và kết quả cần đạt
+## 1. Objectives and Expected Outcomes
 
-Sau lab, người học có thể:
+After completing this lab, learners will be able to:
 
-- Giải thích vai trò của các image layer chỉ đọc và writable layer của container.
-- Cố định image bằng registry digest thay vì phụ thuộc vào tag có thể thay đổi.
-- Tạo container và ghi file vào writable layer.
-- Dùng docker diff để quan sát file được thêm, sửa hoặc xóa.
-- Dùng docker inspect để phân biệt image reference, image ID và container ID.
-- Xóa container rồi tạo lại từ cùng digest.
-- Chứng minh writable layer của container mới là một lớp ghi mới.
-- Phân biệt dữ liệu trong writable layer với dữ liệu được lưu trên volume hoặc bind mount.
-- Đưa ra lựa chọn lưu trữ phù hợp với vòng đời dữ liệu của ứng dụng.
+- Explain the role of read-only image layers and a container's writable layer.
+- Pin an image by registry digest instead of relying on mutable tags.
+- Create a container and write files into its writable layer.
+- Use `docker diff` to observe added, changed, or deleted files.
+- Use `docker inspect` to distinguish image reference, image ID, and container ID.
+- Remove a container and recreate it from the same digest.
+- Prove that the new container's writable layer is a fresh write layer.
+- Distinguish data in the writable layer from data stored in a volume or bind mount.
+- Choose appropriate storage aligned with an application's data lifecycle.
 
-Kết quả mong đợi:
+Expected outcomes:
 
-| Thành phần | Trước khi xóa container | Sau khi tạo lại từ cùng digest |
+| Component | Before Removing Container | After Recreating from Same Digest |
 |---|---|---|
-| Image digest | Giữ nguyên | Giữ nguyên |
-| Image ID/config digest | Giữ nguyên trên cùng platform | Giữ nguyên |
-| Container ID | Có giá trị A | Có giá trị B khác A |
-| File tạo trong writable layer | Tồn tại | Không tồn tại |
-| Thay đổi quan sát bằng docker diff | Có thay đổi | Không còn thay đổi cũ |
-| Dữ liệu trên volume riêng | Tồn tại nếu volume còn được giữ | Vẫn tồn tại khi gắn lại đúng volume |
+| Image digest | Unchanged | Unchanged |
+| Image ID/config digest | Unchanged on the same platform | Unchanged |
+| Container ID | Has value A | Has value B different from A |
+| File created in writable layer | Exists | Does not exist |
+| Changes observed via `docker diff` | Has changes | Old changes no longer present |
+| Data on separate volume | Exists if volume is preserved | Still exists when the same volume is reattached |
 
-## 2. Kiến thức nền: image layer và writable layer
+## 2. Background: Image Layers and the Writable Layer
 
-Image container thường được biểu diễn bằng nhiều filesystem layer. Các layer được tạo trong quá trình build và phân phối cùng image manifest. Khi tạo container, runtime kết hợp các layer image theo thứ tự để tạo filesystem nhìn thấy từ bên trong container, rồi bổ sung một lớp ghi dành riêng cho container đó.
+Container images are typically represented as multiple filesystem layers. Layers are created during the build process and distributed alongside the image manifest. When creating a container, the runtime stacks the image layers in order to form the filesystem visible inside the container, then adds a writable layer dedicated to that container.
 
-Mô hình khái niệm:
+Conceptual model:
 
 ~~~text
-Filesystem mà process trong container nhìn thấy
+Filesystem seen by processes in the container
                   |
                   v
        +-----------------------+
-       | Writable layer        |  <- thay đổi của container
+       | Writable layer        |  <- container changes
        +-----------------------+
-       | Image layer 3         |  <- chỉ đọc
+       | Image layer 3         |  <- read-only
        +-----------------------+
-       | Image layer 2         |  <- chỉ đọc
+       | Image layer 2         |  <- read-only
        +-----------------------+
-       | Image layer 1         |  <- chỉ đọc
+       | Image layer 1         |  <- read-only
        +-----------------------+
-       | Base image            |  <- chỉ đọc
+       | Base image            |  <- read-only
        +-----------------------+
 ~~~
 
-Với storage driver dựa trên OverlayFS, các image layer có thể được dùng làm lower layers và writable layer của container là upper layer. Overlay mount trình bày chúng như một filesystem hợp nhất. Cách triển khai cụ thể phụ thuộc storage driver hoặc snapshotter; không phải mọi runtime đều dùng OverlayFS, nhưng nguyên tắc vòng đời writable layer vẫn cần được hiểu.
+With an OverlayFS-based storage driver, image layers can serve as lower layers and the container's writable layer as the upper layer. An overlay mount presents them as a unified filesystem. The exact implementation depends on the storage driver or snapshotter; not every runtime uses OverlayFS, but the writable-layer lifecycle principle remains essential to understand.
 
-### 2.1. Image layer chỉ đọc
+### 2.1. Read-Only Image Layers
 
-Image layer chứa filesystem được tạo khi build image, ví dụ:
+Image layers contain the filesystem created during the image build, such as:
 
-- Executable và thư viện ứng dụng.
-- File cấu hình mặc định.
-- Runtime và package đã cài.
-- Thư mục và nội dung được COPY vào image.
+- Application executables and libraries.
+- Default configuration files.
+- Installed runtimes and packages.
+- Directories and contents copied (`COPY`) into the image.
 
-Nhiều container có thể dùng chung các image layer của cùng image. Khi container chạy, việc ghi file không sửa trực tiếp layer dùng chung này. Cơ chế copy-on-write hoặc cơ chế tương đương giúp giữ layer gốc không đổi.
+Multiple containers can share the image layers of the same image. While a container runs, file writes do not modify these shared layers directly. Copy-on-write or an equivalent mechanism keeps the original layers unchanged.
 
-### 2.2. Writable layer của container
+### 2.2. Container Writable Layer
 
-Writable layer chứa thay đổi phát sinh trong vòng đời của một container, chẳng hạn:
+The writable layer holds changes occurring during a container's lifecycle, such as:
 
-- File mới được tạo trong filesystem của container.
-- Nội dung file image bị sửa.
-- File hoặc thư mục bị xóa thông qua whiteout hoặc metadata tương đương.
-- Một số metadata filesystem thay đổi.
+- New files created in the container's filesystem.
+- Modified contents of image files.
+- Files or directories deleted via whiteout or equivalent metadata.
+- Certain filesystem metadata changes.
 
-Writable layer thuộc về một container cụ thể. Khi container bị xóa, lớp ghi này thường bị loại bỏ cùng container. Tạo container mới từ cùng image sẽ tạo lớp ghi mới, ban đầu không chứa những thay đổi chỉ có trong lớp ghi cũ.
+The writable layer belongs to a specific container. When the container is removed, this write layer is typically discarded along with the container. Creating a new container from the same image creates a new write layer that initially contains none of the changes that existed only in the old write layer.
 
-### 2.3. Copy-on-write
+### 2.3. Copy-on-Write
 
-Nếu process sửa một file vốn nằm trong image layer, runtime không sửa layer chỉ đọc. Với cơ chế copy-on-write, file được đưa vào writable layer rồi thay đổi được ghi ở đó. Khi đọc filesystem hợp nhất, process nhìn thấy phiên bản mới. Các container khác dùng cùng image vẫn nhìn thấy nội dung gốc.
+If a process modifies a file that originates from an image layer, the runtime does not edit the read-only layer. Through copy-on-write, the file is copied up into the writable layer and changes are written there. When reading the unified filesystem, the process sees the new version. Other containers using the same image still see the original content.
 
-Ví dụ: image chứa /etc/app.conf với giá trị mặc định. Container A sửa file thành cấu hình thử nghiệm. Container B được tạo từ cùng image vẫn nhìn thấy cấu hình mặc định vì nó có writable layer riêng.
+For example, an image contains `/etc/app.conf` with default values. Container A edits the file to a test configuration. Container B created from the same image still sees the default configuration because it has its own writable layer.
 
-### 2.4. Xóa file trong filesystem hợp nhất
+### 2.4. Deleting Files in the Unified Filesystem
 
-Khi xóa file đến từ image layer, runtime không xóa nội dung layer chỉ đọc. Nó ghi metadata che khuất file đó trong filesystem hợp nhất, thường được biểu diễn bằng whiteout trong mô hình OverlayFS. Vì vậy, khi container mới được tạo từ image gốc, file lại xuất hiện nếu image vẫn chứa file đó.
+When deleting a file originating from an image layer, the runtime does not delete content from the read-only layer. It records metadata masking that file in the unified filesystem, typically represented as a whiteout in the OverlayFS model. Thus, when a new container is created from the original image, the file reappears if the image still contains it.
 
-### 2.5. Writable layer không phải nơi lưu dữ liệu bền vững
+### 2.5. The Writable Layer Is Not for Persistent Data Storage
 
-Writable layer phù hợp với thay đổi tạm thời trong vòng đời container, nhưng không phù hợp làm nơi duy nhất lưu dữ liệu cần giữ sau khi recreate, rollback hoặc reschedule. Dữ liệu quan trọng nên được lưu trong volume, bind mount được quản lý hoặc dịch vụ lưu trữ ngoài theo yêu cầu ứng dụng.
+The writable layer is suitable for temporary changes within a container's lifecycle, but unsuitable as the sole storage location for data that must survive recreate, rollback, or rescheduling. Important data should be stored in volumes, managed bind mounts, or external storage services as required by the application.
 
-## 3. Phân biệt image digest, image ID và container ID
+## 3. Distinguishing Image Digest, Image ID, and Container ID
 
-Lab phải cố định đúng artifact trước khi quan sát writable layer. Có ba định danh cần phân biệt:
+The lab must pin the exact artifact before observing the writable layer. Three/four identifiers need to be distinguished:
 
-| Định danh | Mô tả | Vòng đời |
+| Identifier | Description | Lifecycle |
 |---|---|---|
-| Image tag | Tên dễ đọc như busybox:1.36 | Có thể được registry chuyển sang nội dung khác |
-| Registry digest | Digest của manifest hoặc image index, ví dụ repository@sha256:... | Định danh nội dung registry cụ thể |
-| Image ID | ID của image config mà Docker Engine dùng cục bộ | Không đổi khi cùng image config được sử dụng |
-| Container ID | Định danh một container được tạo từ image | Thay đổi mỗi lần tạo container mới |
+| Image tag | Human-readable name such as `busybox:1.36` | Can be moved by the registry to point to different content |
+| Registry digest | Digest of a manifest or image index, e.g., `repository@sha256:...` | Identifies specific registry content |
+| Image ID | ID of the image config used locally by Docker Engine | Unchanged when the same image config is used |
+| Container ID | Identifier of a specific container created from an image | Changes each time a new container is created |
 
-Không được dùng tag làm bằng chứng rằng hai container dùng cùng artifact nếu tag có thể thay đổi. Lab cần lấy digest đầy đủ rồi dùng digest đó trong tất cả lệnh tạo container.
+Do not use a tag as proof that two containers use the same artifact if the tag is mutable. The lab must retrieve the full digest and use that digest in all container creation commands.
 
-### 3.1. Digest của image đa nền tảng
+### 3.1. Digest of Multi-Platform Images
 
-Nếu digest trỏ tới OCI image index đa nền tảng, host sẽ chọn manifest con tương ứng với OS và architecture. Trên cùng một host và cùng platform, hai lần tạo container từ cùng index digest sẽ chọn cùng biến thể, nếu registry và runtime truy cập đúng nội dung đó.
+If a digest points to a multi-platform OCI image index, the host selects the child manifest matching its OS and architecture. On the same host and same platform, creating two containers from the same index digest selects the same variant, provided the registry and runtime access that exact content.
 
-Để lab dễ so sánh, dùng cùng Docker daemon, cùng OS/architecture và cùng platform. Ghi platform của daemon cùng image ID. Không so sánh image ID giữa hai kiến trúc rồi kết luận image đã thay đổi, vì manifest con và image config có thể khác nhau theo platform.
+To keep comparisons straightforward in the lab, use the same Docker daemon, OS/architecture, and platform. Record the daemon's platform alongside the image ID. Do not compare image IDs across two architectures and conclude the image changed, because child manifests and image configs can differ by platform.
 
-## 4. Chuẩn bị môi trường lab
+## 4. Preparing the Lab Environment
 
-Yêu cầu:
+Requirements:
 
-- Docker Engine và Docker CLI hoạt động.
-- Quyền pull image từ registry.
-- Quyền tạo, inspect, stop và xóa container.
-- Một terminal Bash hoặc shell tương đương.
-- Có thể dùng BusyBox image có shell để tạo file thử nghiệm.
+- Working Docker Engine and Docker CLI.
+- Permission to pull images from a registry.
+- Permissions to create, inspect, stop, and remove containers.
+- A Bash terminal or equivalent shell.
+- A BusyBox image with a shell can be used to create test files.
 
-Ví dụ dùng BusyBox 1.36. Tag chỉ được dùng để tải lần đầu và tìm digest. Sau khi đã lấy digest, các bước còn lại phải dùng image reference có digest đầy đủ.
+This example uses BusyBox 1.36. The tag is used only for the initial pull and to look up the digest. Once the digest is obtained, all remaining steps must use the image reference with the full digest.
 
-### 4.1. Kiểm tra Docker
+### 4.1. Checking Docker
 
 ~~~bash
 docker version
@@ -131,70 +131,70 @@ docker info --format 'os={{.OSType}} arch={{.Architecture}} name={{.Name}}'
 docker buildx version
 ~~~
 
-Ghi lại Docker Engine version, OS type, architecture và Docker context. Nếu Docker CLI kết nối tới remote daemon, container được tạo trên daemon đó; đừng nhầm host terminal với host thực sự chạy container.
+Record the Docker Engine version, OS type, architecture, and Docker context. If the Docker CLI connects to a remote daemon, containers are created on that daemon; do not confuse the terminal host with the host actually running the containers.
 
-### 4.2. Pull image thử nghiệm
+### 4.2. Pulling the Test Image
 
 ~~~bash
 docker pull busybox:1.36
 ~~~
 
-Lệnh này lấy image để xác định digest và chuẩn bị lab. Không dùng tag này cho các lần tạo container tiếp theo.
+This command fetches the image to determine its digest and prepare the lab. Do not use this tag for subsequent container creation steps.
 
-### 4.3. Lấy registry digest đầy đủ
+### 4.3. Retrieving the Full Registry Digest
 
 ~~~bash
 docker image inspect --format '{{json .RepoDigests}}' busybox:1.36
 ~~~
 
-Output thường là một danh sách repository digest. Chọn reference đầy đủ thuộc repository BusyBox, có dạng:
+The output is typically a list of repository digests. Choose the full reference belonging to the BusyBox repository, in the form:
 
 ~~~text
 busybox@sha256:FULL_DIGEST
 ~~~
 
-Giá trị FULL_DIGEST chỉ là chỗ giữ chỗ trong tài liệu. Thay bằng digest thực tế mà registry và Docker trả về. Nếu RepoDigests rỗng, truy vấn registry bằng công cụ OCI phù hợp hoặc dùng image reference đã được pipeline cung cấp dưới dạng digest; không tự tạo digest.
+The value `FULL_DIGEST` is only a placeholder in the documentation. Replace it with the actual digest returned by the registry and Docker. If `RepoDigests` is empty, query the registry with an appropriate OCI tool or use a digest-form image reference provided by your pipeline; never fabricate a digest.
 
-Gán digest thực tế vào biến:
+Assign the actual digest to a variable:
 
 ~~~bash
 IMAGE_REF='busybox@sha256:FULL_DIGEST'
 ~~~
 
-Kiểm tra biến đã là reference theo digest:
+Verify that the variable is a digest-based reference:
 
 ~~~bash
 printf '%s\n' "$IMAGE_REF"
 ~~~
 
-Không đưa tag vào IMAGE_REF. Nếu digest thuộc repository khác hoặc registry private, giữ nguyên hostname/repository chính xác trong reference.
+Do not include a tag in `IMAGE_REF`. If the digest belongs to another repository or a private registry, preserve the exact hostname/repository in the reference.
 
-### 4.4. Pull lại bằng digest
+### 4.4. Pulling Again by Digest
 
 ~~~bash
 docker pull "$IMAGE_REF"
 docker image inspect "$IMAGE_REF"
 ~~~
 
-Bước này xác nhận digest có thể được pull và image đã có trong local store. Ghi lại Image ID, OS và architecture:
+This step confirms the digest can be pulled and the image is present in the local store. Record the Image ID, OS, and architecture:
 
 ~~~bash
 docker image inspect --format 'id={{.Id}} os={{.Os}} arch={{.Architecture}} variant={{.Variant}} repo_digests={{json .RepoDigests}}' "$IMAGE_REF"
 ~~~
 
-Nếu digest không pull được, dừng lab và kiểm tra repository, quyền truy cập hoặc giá trị digest. Không chuyển sang tag khác mà không ghi nhận đó là một artifact khác.
+If the digest cannot be pulled, stop the lab and check the repository, access permissions, or digest value. Do not switch to another tag without noting that it represents a different artifact.
 
-## 5. Tạo container đầu tiên
+## 5. Creating the First Container
 
-Chọn tên dễ nhận diện và bảo đảm tên đó chưa được dùng:
+Choose an easily recognizable name and ensure it is not already in use:
 
 ~~~bash
 docker ps -a --filter name=layer-lab
 ~~~
 
-Nếu container cũ tên layer-lab còn tồn tại, kiểm tra nó trước. Chỉ xóa container thử nghiệm đã được xác định thuộc lab; không xóa container của workload khác.
+If an old container named `layer-lab` already exists, inspect it first. Remove only test containers confirmed to belong to the lab; never remove containers belonging to other workloads.
 
-Tạo container chạy nền:
+Create a background container:
 
 ~~~bash
 docker run -d \
@@ -203,178 +203,178 @@ docker run -d \
   sh -c 'while true; do sleep 3600; done'
 ~~~
 
-BusyBox cung cấp shell và sleep trong image thử nghiệm. Tiến trình vòng lặp giữ container ở trạng thái running để có thể exec lệnh vào bên trong. Nếu dùng image khác, phải xác nhận image có shell và lệnh tương ứng.
+BusyBox provides a shell and `sleep` in the test image. The loop process keeps the container running so commands can be executed inside via `exec`. If using another image, verify it contains a compatible shell and command.
 
-Kiểm tra trạng thái:
+Check status:
 
 ~~~bash
 docker ps --filter name=layer-lab
 docker inspect --format 'container={{.Id}} image_ref={{.Config.Image}} image_id={{.Image}} status={{.State.Status}}' layer-lab
 ~~~
 
-Ghi lại:
+Record:
 
-- Container ID lần 1.
-- Config.Image: reference đã dùng để tạo container.
-- Image: image ID thực tế.
-- State.Status.
-- Thời điểm Created và StartedAt nếu cần hồ sơ chi tiết.
+- Container ID (run 1).
+- `Config.Image`: the reference used to create the container.
+- `Image`: the actual image ID.
+- `State.Status`.
+- `Created` and `StartedAt` timestamps if detailed records are needed.
 
-Kiểm tra container không có volume mount cho đường dẫn thử nghiệm:
+Verify the container has no volume mount on the test path:
 
 ~~~bash
 docker inspect --format '{{json .Mounts}}' layer-lab
 ~~~
 
-Trong lab cơ bản, không mount volume vào /lab-data. Nếu đường dẫn thử nghiệm nằm trên volume hoặc bind mount, file sẽ không đại diện cho writable layer và kết quả docker diff có thể khác mong đợi.
+In the basic lab, do not mount a volume at `/lab-data`. If the test path resides on a volume or bind mount, the file will not represent the writable layer and `docker diff` results may differ from expectations.
 
-## 6. Tạo file trong writable layer
+## 6. Creating Files in the Writable Layer
 
-Tạo thư mục và file mới bên trong container:
+Create a new directory and file inside the container:
 
 ~~~bash
 docker exec layer-lab sh -c 'mkdir -p /lab-data && printf "created by container A\n" > /lab-data/note.txt'
 ~~~
 
-Đọc nội dung:
+Read the contents:
 
 ~~~bash
 docker exec layer-lab sh -c 'cat /lab-data/note.txt'
 ~~~
 
-File /lab-data/note.txt được tạo trong filesystem của container. Vì đường dẫn này không phải volume hoặc bind mount, thay đổi được ghi vào writable layer.
+The file `/lab-data/note.txt` is created in the container's filesystem. Because this path is not a volume or bind mount, the change is written to the writable layer.
 
-### 6.1. Sửa một file có sẵn trong image
+### 6.1. Modifying an Existing File in the Image
 
-Để quan sát hành vi copy-on-write, có thể sửa một file trong BusyBox nếu image có file phù hợp. Tuy nhiên, nội dung và đường dẫn của file có thể khác theo image. Một cách chắc chắn hơn là tạo file rồi sửa nó:
+To observe copy-on-write behavior, you can edit a file in BusyBox if the image has a suitable file. However, file contents and paths may vary by image. A more reliable approach is to create a file and then modify it:
 
 ~~~bash
 docker exec layer-lab sh -c 'printf "updated in container A\n" >> /lab-data/note.txt'
 docker exec layer-lab sh -c 'cat /lab-data/note.txt'
 ~~~
 
-Đây là file mới được tạo trong writable layer rồi cập nhật tại đó. Nếu muốn quan sát copy-on-write trên file image gốc, chọn một file chắc chắn tồn tại trong image, đọc nội dung gốc, sửa file đó trong container và so sánh với một container khác được tạo từ cùng digest.
+This is a newly created file in the writable layer that is then updated there. If you want to observe copy-on-write on an original image file, pick a file guaranteed to exist in the image, read its original content, modify it in the container, and compare it against another container created from the same digest.
 
-### 6.2. Tạo thêm file và xóa file
+### 6.2. Creating and Deleting Additional Files
 
 ~~~bash
 docker exec layer-lab sh -c 'printf "temporary\n" > /tmp/lab-temporary.txt'
 docker exec layer-lab sh -c 'rm /tmp/lab-temporary.txt'
 ~~~
 
-File tạm được tạo rồi xóa trong cùng writable layer. Docker diff có thể chỉ ra các thay đổi theo trạng thái filesystem cuối cùng và metadata của storage driver. Không nên kỳ vọng mỗi thao tác trung gian luôn được hiển thị như một lịch sử sự kiện đầy đủ.
+The temporary file is created and deleted within the same writable layer. `docker diff` may reflect changes based on the final filesystem state and storage driver metadata. Do not expect every intermediate operation to always appear as a complete event history.
 
-## 7. Quan sát thay đổi bằng docker diff
+## 7. Observing Changes with `docker diff`
 
-Chạy:
+Run:
 
 ~~~bash
 docker diff layer-lab
 ~~~
 
-Docker diff liệt kê thay đổi của filesystem container so với image, với các ký hiệu phổ biến:
+`docker diff` lists changes to the container's filesystem relative to the image, using common indicators:
 
-| Ký hiệu | Ý nghĩa |
+| Indicator | Meaning |
 |---|---|
-| A | Added: đường dẫn được thêm |
-| C | Changed: đường dẫn có thay đổi |
-| D | Deleted: đường dẫn bị xóa |
+| `A` | Added: path was added |
+| `C` | Changed: path was modified |
+| `D` | Deleted: path was removed |
 
-Ví dụ output minh họa:
+Illustrative example output:
 
 ~~~text
 A /lab-data
 A /lab-data/note.txt
 ~~~
 
-Output thực tế phụ thuộc image, runtime và các file được ứng dụng tạo khi chạy. Có thể xuất hiện thay đổi khác do process hoặc entrypoint. Tập trung vào đường dẫn do lab tạo và xác nhận nó nằm ngoài các mount.
+Actual output depends on the image, runtime, and files created by running applications. Other changes from processes or the entrypoint may appear. Focus on the paths created by the lab and confirm they lie outside any mounts.
 
-### 7.1. Lưu bằng chứng trước khi xóa
+### 7.1. Saving Evidence Before Removal
 
-Lưu output vào file trên host:
+Save outputs to host files:
 
 ~~~bash
 docker diff layer-lab > layer-diff-before.txt
 docker inspect layer-lab > layer-container-before.json
 ~~~
 
-Các file bằng chứng này nằm trên host, không phải trong writable layer của container. File inspect có thể chứa environment, mount path hoặc metadata nhạy cảm; chỉ lưu trong thư mục lab riêng và không chia sẻ công khai nếu chưa kiểm tra.
+These evidence files reside on the host, not in the container's writable layer. An `inspect` file may contain environment variables, mount paths, or sensitive metadata; store it only in a dedicated lab directory and do not share it publicly without reviewing it first.
 
-Có thể chỉ xuất các trường cần thiết:
+You can export only the needed fields:
 
 ~~~bash
 docker inspect --format 'container={{.Id}} image_ref={{.Config.Image}} image_id={{.Image}} created={{.Created}} status={{.State.Status}}' layer-lab > layer-identity-before.txt
 ~~~
 
-### 7.2. Đọc docker diff đúng cách
+### 7.2. Interpreting `docker diff` Correctly
 
-docker diff là ảnh chụp các thay đổi filesystem mà Docker ghi nhận cho container so với image. Nó không phải log thao tác đầy đủ, không hiển thị nội dung file và không đo chính xác dung lượng layer. Nó cũng không phải công cụ liệt kê dữ liệu trong volume.
+`docker diff` is a snapshot of filesystem changes Docker records for a container relative to its image. It is not a complete operation log, does not display file contents, and does not accurately measure layer disk usage. Nor is it a tool for listing data inside volumes.
 
-Nếu cần biết nội dung file, dùng docker exec khi container còn chạy hoặc docker cp để sao chép file ra host. Nếu cần đo dung lượng, dùng docker ps -s hoặc công cụ storage/runtime phù hợp; kết quả size không thay thế phân tích file.
+If you need file contents, use `docker exec` while the container is running or `docker cp` to copy files to the host. If you need size measurements, use `docker ps -s` or appropriate storage/runtime tools; size results do not replace file-level inspection.
 
-### 7.3. Kiểm tra file vẫn tồn tại trước khi xóa
+### 7.3. Verifying the File Still Exists Before Removal
 
 ~~~bash
 docker exec layer-lab sh -c 'test -f /lab-data/note.txt && cat /lab-data/note.txt'
 ~~~
 
-Lưu nội dung mong đợi và xác nhận file thực sự nằm trong writable layer. Đây là điểm đối chiếu với container mới sau recreate.
+Record the expected content and confirm the file truly resides in the writable layer. This serves as the baseline comparison against the new container after recreation.
 
-## 8. Ghi nhận image ID và container ID
+## 8. Recording the Image ID and Container ID
 
-Lấy thông tin:
+Retrieve the details:
 
 ~~~bash
 docker inspect --format 'container_id={{.Id}} requested_ref={{.Config.Image}} image_id={{.Image}}' layer-lab
 ~~~
 
-Ghi riêng Image ID:
+Record the Image ID separately:
 
 ~~~bash
 docker inspect --format '{{.Image}}' layer-lab
 ~~~
 
-Ghi riêng Container ID:
+Record the Container ID separately:
 
 ~~~bash
 docker inspect --format '{{.Id}}' layer-lab
 ~~~
 
-Hai giá trị này có vai trò khác nhau. Image ID đại diện image config được container dùng; Container ID định danh một instance. Khi tạo container mới từ cùng image digest trên cùng platform, image ID thường giữ nguyên còn Container ID sẽ khác.
+These two values serve different roles. Image ID represents the image config used by the container; Container ID identifies an instance. When creating a new container from the same image digest on the same platform, the Image ID typically remains the same while the Container ID changes.
 
-Nếu cùng digest là OCI image index đa nền tảng, host phải dùng cùng platform để so sánh. Index digest có thể giữ nguyên trong khi child manifest và image config khác giữa amd64 và arm64.
+If the same digest is a multi-platform OCI image index, the host must use the same platform for comparison. The index digest remains constant while child manifests and image configs differ between `amd64` and `arm64`.
 
-## 9. Xóa container đầu tiên
+## 9. Removing the First Container
 
-Trước khi xóa, kiểm tra tên và ID để tránh nhầm workload:
+Before removing, check the name and ID to avoid removing the wrong workload:
 
 ~~~bash
 docker inspect --format 'name={{.Name}} id={{.Id}} image={{.Image}}' layer-lab
 ~~~
 
-Dừng container:
+Stop the container:
 
 ~~~bash
 docker stop --time 10 layer-lab
 ~~~
 
-Sau đó xóa:
+Then remove it:
 
 ~~~bash
 docker rm layer-lab
 ~~~
 
-Khi container bị xóa, writable layer riêng của nó được loại bỏ theo vòng đời storage của runtime. Image vẫn còn trong local image store nếu không bị xóa riêng. File /lab-data/note.txt chỉ nằm trong writable layer cũ nên không còn thuộc filesystem của một container đang tồn tại.
+When a container is removed, its dedicated writable layer is discarded according to the runtime's storage lifecycle. The image remains in the local image store unless deleted separately. Because `/lab-data/note.txt` existed only in the old writable layer, it no longer belongs to any existing container filesystem.
 
-### 9.1. Không nhầm stop với remove
+### 9.1. Do Not Confuse Stop with Remove
 
-docker stop chỉ dừng tiến trình container; nó không xóa container và không xóa writable layer. Nếu start lại cùng container đã stop, các thay đổi trong writable layer vẫn còn.
+`docker stop` only stops the container's processes; it does not remove the container or delete its writable layer. If you start the same stopped container again, changes in its writable layer remain intact.
 
-docker rm xóa container và lớp ghi gắn với nó. Tạo container mới từ cùng image là một thao tác khác, tạo một writable layer mới.
+`docker rm` removes the container and its associated write layer. Creating a new container from the same image is a separate operation that creates a new writable layer.
 
-## 10. Tạo container thứ hai từ cùng digest
+## 10. Creating the Second Container from the Same Digest
 
-Dùng lại chính biến IMAGE_REF đã cố định:
+Reuse the exact pinned `IMAGE_REF` variable:
 
 ~~~bash
 docker pull "$IMAGE_REF"
@@ -384,81 +384,81 @@ docker run -d \
   sh -c 'while true; do sleep 3600; done'
 ~~~
 
-Không dùng lại tag busybox:1.36 ở bước này. Việc pull theo digest giúp xác nhận artifact không đổi giữa hai lần tạo container.
+Do not reuse the `busybox:1.36` tag in this step. Pulling by digest confirms the artifact did not change between the two container creations.
 
-Kiểm tra danh tính:
+Check identity:
 
 ~~~bash
 docker inspect --format 'container_id={{.Id}} requested_ref={{.Config.Image}} image_id={{.Image}} status={{.State.Status}}' layer-lab
 ~~~
 
-Kết quả mong đợi:
+Expected results:
 
-- Config.Image vẫn là IMAGE_REF có digest.
-- Image ID giống image ID đã ghi trước khi xóa.
-- Container ID khác container ID lần 1.
-- Container ở trạng thái running.
+- `Config.Image` is still the digest-based `IMAGE_REF`.
+- Image ID matches the image ID recorded before removal.
+- Container ID differs from run 1's container ID.
+- Container is in the `running` state.
 
-### 10.1. Kiểm tra file cũ không còn
+### 10.1. Verifying the Old File Is Gone
 
 ~~~bash
 docker exec layer-lab sh -c 'if test -f /lab-data/note.txt; then echo "UNEXPECTED: file exists"; exit 1; else echo "PASS: file absent"; fi'
 ~~~
 
-Kết quả mong đợi là PASS: file absent. File đã được tạo trong writable layer của container A và lớp ghi đó đã bị loại bỏ khi container A bị xóa.
+Expected output is `PASS: file absent`. The file was created in container A's writable layer, and that write layer was discarded when container A was removed.
 
-### 10.2. Quan sát docker diff của container mới
+### 10.2. Observing `docker diff` on the New Container
 
 ~~~bash
 docker diff layer-lab
 ~~~
 
-Nếu container mới chưa tạo hoặc sửa file, đường dẫn /lab-data/note.txt không xuất hiện như một thay đổi của lab. Có thể có thay đổi khác do image entrypoint hoặc process; kiểm tra riêng các đường dẫn lab tạo để kết luận.
+If the new container has not created or modified files yet, `/lab-data/note.txt` will not appear as a lab change. Other changes from the image entrypoint or processes may appear; inspect specifically for the lab-created paths before drawing conclusions.
 
-Lưu bằng chứng:
+Save evidence:
 
 ~~~bash
 docker diff layer-lab > layer-diff-after.txt
 docker inspect --format 'container_id={{.Id}} requested_ref={{.Config.Image}} image_id={{.Image}} created={{.Created}}' layer-lab > layer-identity-after.txt
 ~~~
 
-## 11. So sánh hai lần tạo container
+## 11. Comparing the Two Container Runs
 
-Tổng hợp bằng chứng:
+Summarize the evidence:
 
-| Bằng chứng | Container A | Container B | Kết luận |
+| Evidence | Container A | Container B | Conclusion |
 |---|---|---|---|
-| Image reference | Cùng digest | Cùng digest | Artifact được yêu cầu giữ nguyên |
-| Image ID | IMAGE_ID | IMAGE_ID | Cùng image config trên cùng platform |
-| Container ID | CONTAINER_ID_A | CONTAINER_ID_B | Hai instance khác nhau |
-| File /lab-data/note.txt | Có | Không | Writable layer cũ không được tái sử dụng |
-| docker diff | Có thay đổi lab | Không còn thay đổi lab cũ | Lớp ghi mới bắt đầu từ trạng thái image |
+| Image reference | Same digest | Same digest | Requested artifact remained unchanged |
+| Image ID | `IMAGE_ID` | `IMAGE_ID` | Same image config on the same platform |
+| Container ID | `CONTAINER_ID_A` | `CONTAINER_ID_B` | Two distinct instances |
+| File `/lab-data/note.txt` | Present | Absent | Old writable layer was not reused |
+| `docker diff` | Had lab changes | No old lab changes | New write layer starts from image state |
 
-Điền giá trị thật vào bảng từ output đã lưu. Không dùng các placeholder như IMAGE_ID hoặc CONTAINER_ID_A làm bằng chứng.
+Fill the table with actual values from your saved outputs. Do not submit placeholders such as `IMAGE_ID` or `CONTAINER_ID_A` as evidence.
 
-### 11.1. Kết luận từ phép thử
+### 11.1. Conclusions from the Experiment
 
-Nếu digest và image ID giữ nguyên nhưng container ID thay đổi, còn file thử nghiệm biến mất, lab đã xác nhận:
+If the digest and image ID remained unchanged while the container ID changed and the test file disappeared, the lab has confirmed:
 
-1. Image artifact không đổi.
-2. Container mới là một instance mới.
-3. Writable layer gắn với container cũ không được dùng lại.
-4. Thay đổi chỉ có trong writable layer không được bảo đảm tồn tại sau khi recreate.
+1. The image artifact did not change.
+2. The new container is a new instance.
+3. The writable layer attached to the old container was not reused.
+4. Changes existing only in the writable layer are not guaranteed to survive recreation.
 
-Nếu file vẫn còn, kiểm tra đường dẫn có được mount từ volume/bind mount hay không, container cũ có thực sự bị xóa không, lệnh run có vô tình dùng cùng container không, và file có nằm trong image gốc hay không.
+If the file still exists, check whether the path is mounted from a volume/bind mount, whether the old container was actually removed, whether the `run` command accidentally targeted the same container, and whether the file exists in the base image.
 
-## 12. Phần mở rộng: so sánh writable layer với volume
+## 12. Extension: Comparing the Writable Layer with a Volume
 
-Volume có vòng đời độc lập với container. Dữ liệu trên volume có thể tiếp tục tồn tại sau khi container bị xóa, nếu volume không bị xóa và container mới được gắn lại đúng volume đó.
+A volume has a lifecycle independent of a container. Data on a volume can persist after a container is removed, provided the volume itself is not deleted and the new container reattaches that exact volume.
 
-### 12.1. Tạo named volume
+### 12.1. Creating a Named Volume
 
 ~~~bash
 docker volume create layer-lab-data
 docker volume inspect layer-lab-data
 ~~~
 
-Tạo container A gắn volume vào /persistent:
+Create container A mounting the volume at `/persistent`:
 
 ~~~bash
 docker run -d \
@@ -468,26 +468,26 @@ docker run -d \
   sh -c 'while true; do sleep 3600; done'
 ~~~
 
-Ghi một file vào volume và một file vào writable layer:
+Write one file to the volume and one file to the writable layer:
 
 ~~~bash
 docker exec volume-lab-a sh -c 'printf "kept in volume\n" > /persistent/kept.txt'
 docker exec volume-lab-a sh -c 'printf "temporary in container\n" > /tmp/temporary.txt'
 ~~~
 
-Xác nhận mount:
+Verify mounts:
 
 ~~~bash
 docker inspect --format '{{json .Mounts}}' volume-lab-a
 ~~~
 
-### 12.2. Xóa container nhưng giữ volume
+### 12.2. Removing the Container While Keeping the Volume
 
 ~~~bash
 docker rm -f volume-lab-a
 ~~~
 
-Lệnh trên xóa container; named volume không bị xóa vì không dùng tùy chọn xóa volume. Tạo container mới và gắn lại đúng volume:
+This command removes the container; the named volume is not deleted because no volume-removal option was used. Create a new container and reattach the same volume:
 
 ~~~bash
 docker run -d \
@@ -497,32 +497,32 @@ docker run -d \
   sh -c 'while true; do sleep 3600; done'
 ~~~
 
-Kiểm tra:
+Verify:
 
 ~~~bash
 docker exec volume-lab-b sh -c 'cat /persistent/kept.txt'
 docker exec volume-lab-b sh -c 'if test -f /tmp/temporary.txt; then echo "UNEXPECTED"; exit 1; else echo "PASS"; fi'
 ~~~
 
-Kết quả mong đợi:
+Expected results:
 
-- File /persistent/kept.txt vẫn tồn tại vì nó nằm trên named volume được gắn lại.
-- File /tmp/temporary.txt không tồn tại vì nó nằm trong writable layer của container A.
+- `/persistent/kept.txt` still exists because it resides on the reattached named volume.
+- `/tmp/temporary.txt` does not exist because it resided in container A's writable layer.
 
-### 12.3. Cleanup volume
+### 12.3. Volume Cleanup
 
-Sau khi đã lưu bằng chứng và không còn cần dữ liệu:
+After saving evidence and confirming data is no longer needed:
 
 ~~~bash
 docker rm -f volume-lab-b
 docker volume rm layer-lab-data
 ~~~
 
-Chỉ xóa volume do lab tạo. Không chạy lệnh volume prune trên môi trường dùng chung vì có thể xóa volume không thuộc lab.
+Remove only the volume created by the lab. Do not run `volume prune` in shared environments because it may delete volumes not belonging to the lab.
 
-## 13. Phần mở rộng: bind mount
+## 13. Extension: Bind Mounts
 
-Bind mount gắn một đường dẫn trên host vào filesystem container. Dữ liệu nằm ở host nên tồn tại độc lập với writable layer. Ví dụ:
+A bind mount attaches a host path into the container filesystem. Because the data resides on the host, it exists independently of the writable layer. Example:
 
 ~~~bash
 mkdir -p ./layer-lab-host-data
@@ -535,105 +535,105 @@ docker run -d \
   sh -c 'while true; do sleep 3600; done'
 ~~~
 
-Mount readonly giúp container đọc dữ liệu nhưng không ghi được qua mount. Nếu cần kiểm tra dữ liệu bền vững qua recreate, có thể dùng mount read-write trong một lab riêng, sau đó xác minh file trên host.
+A `readonly` mount allows the container to read data without writing through the mount. To test persistent writes across recreate, you can use a read-write mount in a separate lab and verify the file on the host afterward.
 
-Bind mount phụ thuộc filesystem và path của host. Với Docker Desktop hoặc remote daemon, source path có thể được xử lý qua VM hoặc host khác; cần hiểu nơi dữ liệu thực sự nằm.
+Bind mounts depend on the host filesystem and paths. With Docker Desktop or a remote daemon, the source path may be handled via a VM or another host; understand where the data actually resides.
 
-## 14. docker diff không phải lịch sử thay đổi đầy đủ
+## 14. `docker diff` Is Not a Complete Change History
 
-docker diff hữu ích để quan sát khác biệt filesystem của container so với image, nhưng có giới hạn:
+`docker diff` is useful for observing filesystem differences between a container and its image, but it has limitations:
 
-- Không hiển thị nội dung file đã thay đổi.
-- Không ghi lại mọi thao tác theo trình tự thời gian.
-- Không đo chính xác dung lượng writable layer.
-- Không thay thế việc inspect mount.
-- Không liệt kê dữ liệu nằm trên volume như một phần của writable layer.
-- Output có thể khác theo storage driver/snapshotter.
+- It does not display the contents of modified files.
+- It does not record every operation in chronological order.
+- It does not accurately measure writable layer disk usage.
+- It does not replace inspecting mounts.
+- It does not list data residing on volumes as part of the writable layer.
+- Output may vary depending on the storage driver or snapshotter.
 
-Nếu cần phân tích sâu hơn:
+For deeper analysis:
 
-- Dùng docker cp để lấy file ra host.
-- Dùng docker inspect để xem Mounts và image identity.
-- Dùng docker ps -s để xem size thông tin container theo Docker.
-- Dùng công cụ storage driver hoặc snapshotter của runtime khi cần phân tích dung lượng.
-- Dùng log ứng dụng hoặc audit filesystem nếu cần lịch sử thao tác.
+- Use `docker cp` to copy files to the host.
+- Use `docker inspect` to check `Mounts` and image identity.
+- Use `docker ps -s` to view Docker's reported container size information.
+- Use runtime storage driver or snapshotter tools when analyzing disk usage.
+- Use application logs or filesystem auditing if an operation history is needed.
 
-Không sửa trực tiếp thư mục storage nội bộ của Docker để tìm file. Cách đó có thể làm hỏng metadata hoặc dữ liệu runtime.
+Do not directly modify Docker's internal storage directories to look for files. Doing so can corrupt metadata or runtime data.
 
-## 15. Những yếu tố có thể làm kết quả lab sai lệch
+## 15. Factors That Can Skew Lab Results
 
-### 15.1. Dùng tag thay vì digest
+### 15.1. Using a Tag Instead of a Digest
 
-Nếu dùng tag ở lần chạy thứ hai, registry có thể đã chuyển tag sang image khác. Khi đó file biến mất có thể do image mới chứ không phải writable layer mới. Cố định digest ngay từ đầu và dùng lại chính reference đó.
+If a tag is used on the second run, the registry may have moved the tag to a different image. In that case, a missing file might result from a new image rather than a new writable layer. Pin the digest from the start and reuse that exact reference.
 
-### 15.2. File nằm trong volume hoặc bind mount
+### 15.2. File Located in a Volume or Bind Mount
 
-Nếu đường dẫn thử nghiệm được mount, dữ liệu có thể tồn tại sau khi container bị xóa. Kiểm tra docker inspect Mounts và chọn đường dẫn không bị mount cho phần writable layer.
+If the test path is mounted, data can survive container removal. Check `docker inspect` `Mounts` and choose an unmounted path for the writable-layer test.
 
-### 15.3. Container chỉ được restart
+### 15.3. Container Was Only Restarted
 
-docker restart dừng rồi khởi động lại cùng container, nên writable layer vẫn còn. Lab yêu cầu xóa container và tạo container mới. So sánh Container ID để xác nhận.
+`docker restart` stops and starts the same container, so the writable layer is preserved. The lab requires removing the container and creating a new one. Compare Container IDs to confirm.
 
-### 15.4. File đã có sẵn trong image
+### 15.4. File Already Exists in the Image
 
-Nếu image gốc đã chứa file ở đường dẫn thử nghiệm, file sẽ xuất hiện trong container mới. Chọn tên file ngẫu nhiên hoặc thư mục riêng do lab tạo, và xác minh nó chưa tồn tại trước khi ghi.
+If the base image already contains a file at the test path, the file will appear in the new container. Choose a unique filename or a dedicated lab directory and verify it does not exist before writing.
 
-### 15.5. Ứng dụng tự tạo file khi khởi động
+### 15.5. Application Creates Files at Startup
 
-Một số image tạo cache, pid file, log hoặc cấu hình runtime trong writable layer. docker diff có thể có output ngay cả khi người học chưa thao tác. Ghi baseline ngay sau khi container start, sau đó so sánh phần thay đổi do lab.
+Some images create caches, PID files, logs, or runtime configs in the writable layer. `docker diff` may show output even before the learner performs any action. Record a baseline right after container startup, then compare changes introduced by the lab.
 
-### 15.6. So sánh khác platform
+### 15.6. Cross-Platform Comparison
 
-Cùng OCI index digest có thể chọn manifest con khác trên AMD64 và ARM64. Trong lab này, dùng cùng Docker daemon và platform để so sánh image ID. Nếu chạy trên nhiều platform, ghi rõ child manifest và image ID riêng cho mỗi nền tảng.
+The same OCI index digest can select different child manifests on AMD64 and ARM64. In this lab, use the same Docker daemon and platform to compare image IDs. If running across multiple platforms, record the child manifest and image ID separately for each platform.
 
-## 16. Câu hỏi kiểm tra và bài tập mở rộng
+## 16. Review Questions and Extended Exercises
 
-1. Vì sao hai container từ cùng image digest có thể có Container ID khác nhau?
-2. Vì sao Image ID có thể giữ nguyên trong khi Container ID thay đổi?
-3. File được tạo trong writable layer sẽ ra sao khi container chỉ stop rồi start lại?
-4. Điều gì xảy ra với file đó khi container bị remove?
-5. Vì sao docker diff không hiển thị nội dung file?
-6. Tại sao file trong named volume vẫn tồn tại sau khi recreate container?
-7. Vì sao không nên lưu database data trong writable layer?
-8. Nếu digest là OCI image index, tại sao image ID có thể khác giữa ARM64 và AMD64?
-9. Nếu docker diff hiển thị thay đổi ngoài thư mục lab, cần làm gì trước khi kết luận?
-10. Làm thế nào chứng minh hai lần tạo container dùng cùng artifact chứ không chỉ cùng tag?
+1. Why do two containers from the same image digest have different Container IDs?
+2. Why can the Image ID stay the same while the Container ID changes?
+3. What happens to a file created in the writable layer when a container is only stopped and started again?
+4. What happens to that file when the container is removed?
+5. Why does `docker diff` not display file contents?
+6. Why does a file in a named volume still exist after recreating the container?
+7. Why should database data not be stored in the writable layer?
+8. If a digest is an OCI image index, why can the Image ID differ between ARM64 and AMD64?
+9. If `docker diff` shows changes outside the lab directory, what should be checked before drawing conclusions?
+10. How can you prove two container creations used the exact same artifact rather than merely the same tag?
 
-### 16.1. Bài tập: sửa file image gốc
+### 16.1. Exercise: Modifying an Original Image File
 
-Chọn một file văn bản có sẵn trong image thử nghiệm. Tạo hai container từ cùng digest:
+Choose a text file already present in the test image. Create two containers from the same digest:
 
-- Container A sửa file và ghi lại nội dung mới.
-- Container B chỉ đọc file ban đầu.
-- So sánh nội dung, image ID và docker diff.
+- Container A modifies the file and writes new content.
+- Container B only reads the initial file.
+- Compare the contents, image ID, and `docker diff`.
 
-Kết quả mong đợi là thay đổi của A không làm thay đổi filesystem nhìn thấy trong B. Hai container chia sẻ image layer chỉ đọc nhưng có writable layer riêng.
+The expected result is that A's modification does not alter the filesystem visible in B. Both containers share the read-only image layers while having separate writable layers.
 
-### 16.2. Bài tập: đo writable layer
+### 16.2. Exercise: Measuring the Writable Layer
 
-Tạo một file lớn trong writable layer và quan sát docker ps -s trước/sau. Sau đó xóa container và tạo lại. So sánh kích thước hiển thị với docker diff.
+Create a large file in the writable layer and observe `docker ps -s` before and after. Then remove the container and recreate it. Compare the displayed size with `docker diff`.
 
-Lưu ý: kích thước writable layer có thể phản ánh cách storage driver tính toán và có thể chịu ảnh hưởng copy-on-write, sparse file hoặc metadata. Không suy ra dung lượng vật lý chính xác chỉ từ số liệu hiển thị.
+Note: writable layer size can reflect how the storage driver calculates usage and can be affected by copy-on-write, sparse files, or metadata. Do not deduce exact physical disk usage solely from the displayed figure.
 
-### 16.3. Bài tập: chứng minh volume độc lập
+### 16.3. Exercise: Proving Volume Independence
 
-Lặp lại phép thử với named volume, nhưng dùng hai container khác nhau. Ghi cùng volume vào container A, xóa A, gắn volume vào B và xác minh dữ liệu. Sau đó tạo B mà không gắn volume để thấy file không nằm trong writable layer mới.
+Repeat the experiment with a named volume, using two different containers. Write to the volume in container A, remove A, attach the volume to B, and verify the data. Then create B without attaching the volume to confirm the file does not reside in the new writable layer.
 
-## 17. Tiêu chí đánh giá lab
+## 17. Lab Grading Criteria
 
-| Tiêu chí | Bằng chứng cần nộp | Đạt khi |
+| Criterion | Required Evidence | Pass Condition |
 |---|---|---|
-| Cố định artifact | Image reference có digest đầy đủ | Không dùng tag mutable ở lần tạo container |
-| Nhận diện image | Output image ID, OS và architecture | Ghi được image identity và platform |
-| Tạo writable change | File do lab tạo trong container A | File nằm ngoài mọi mount |
-| Quan sát thay đổi | Output docker diff trước khi xóa | Nhìn thấy đường dẫn thử nghiệm |
-| Xóa đúng container | Container ID và lệnh remove | Container A không còn tồn tại |
-| Tạo container mới | Container ID lần 2 và image ID | Container ID khác, image ID giữ nguyên trên cùng platform |
-| Xác minh mất dữ liệu | Kết quả test file absent | File writable layer cũ không có trong B |
-| Phân biệt volume | Output inspect Mounts và kiểm tra file | File volume còn khi gắn lại volume |
-| Báo cáo | Bảng đối chiếu và giải thích | Kết luận dựa trên digest, ID, diff và file thực tế |
+| Artifact pinning | Image reference with full digest | No mutable tag used during container creation |
+| Image identification | Image ID, OS, and architecture output | Image identity and platform recorded |
+| Writable change created | Lab-created file in container A | File lies outside all mounts |
+| Change observation | `docker diff` output before removal | Test path is visible |
+| Proper container removal | Container ID and remove command | Container A no longer exists |
+| New container created | Run 2 Container ID and Image ID | Container ID differs; Image ID unchanged on same platform |
+| Data loss verification | `test` output showing file absent | Old writable-layer file absent in B |
+| Volume distinction | `inspect Mounts` output and file check | Volume file persists when volume is reattached |
+| Report | Comparison table and explanation | Conclusions based on digest, IDs, diff, and actual files |
 
-## 18. Mẫu báo cáo kết quả
+## 18. Result Report Template
 
 ~~~text
 LAB: Writable layer lifecycle
@@ -652,17 +652,17 @@ IMAGE_ID_AFTER_RECREATE:
 DIFF_AFTER_RECREATE:
 TEST_FILE_PRESENT_AFTER_RECREATE:
 
-VOLUME_NAME (nếu làm phần mở rộng):
+VOLUME_NAME (if extension completed):
 VOLUME_FILE_PRESENT_AFTER_RECREATE:
 
 CONCLUSION:
 ~~~
 
-Không điền giá trị suy đoán. Lấy thông tin từ output Docker và ghi thời điểm thu thập. Nếu có lỗi, lưu nguyên văn thông báo và giải thích bước nào chưa đạt.
+Do not fill in guessed values. Extract values from Docker output and record the collection timestamp. If an error occurs, preserve the exact error message and explain which step did not pass.
 
-## 19. Cleanup môi trường
+## 19. Environment Cleanup
 
-Sau khi hoàn thành, dừng và xóa container do lab tạo:
+After completing the lab, stop and remove the containers created by the lab:
 
 ~~~bash
 docker rm -f layer-lab
@@ -671,16 +671,16 @@ docker rm -f volume-lab-a
 docker rm -f volume-lab-b
 ~~~
 
-Một số lệnh có thể báo container không tồn tại nếu phần mở rộng tương ứng chưa được thực hiện. Chỉ xóa đúng tên container do lab tạo. Nếu có named volume, xóa riêng sau khi xác nhận không còn cần dữ liệu:
+Some commands may report that a container does not exist if the corresponding extension was not performed. Remove only the exact lab container names. If a named volume was created, remove it separately after confirming the data is no longer needed:
 
 ~~~bash
 docker volume rm layer-lab-data
 ~~~
 
-Image có thể được giữ lại để dùng cho lab khác. Không chạy docker system prune hoặc docker volume prune trên host dùng chung để dọn lab.
+The image can be kept for other labs. Do not run `docker system prune` or `docker volume prune` on a shared host to clean up the lab.
 
-## 20. Kết luận
+## 20. Conclusion
 
-Image layer là các lớp filesystem dùng chung và chỉ đọc; writable layer thuộc về một container cụ thể. Khi tạo container, runtime tạo filesystem hợp nhất từ image layer và lớp ghi mới. Thay đổi trong writable layer không làm thay đổi image gốc hoặc container khác. Khi chỉ restart, container và writable layer vẫn được giữ. Khi remove container rồi tạo mới từ cùng digest, lớp ghi cũ bị loại bỏ và lớp ghi mới bắt đầu từ image.
+Image layers are shared, read-only filesystem layers; the writable layer belongs to a specific container. When a container is created, the runtime constructs a unified filesystem from the image layers and a new write layer. Changes in the writable layer do not affect the original image or other containers. When a container is only restarted, the container and its writable layer are preserved. When a container is removed and recreated from the same digest, the old write layer is discarded and the new write layer starts clean from the image.
 
-Lab chứng minh điều này bằng cách giữ nguyên image digest, ghi file trong container A, quan sát docker diff, xóa A rồi tạo B từ cùng digest. Image ID giữ nguyên trên cùng platform, Container ID thay đổi và file chỉ nằm trong writable layer cũ biến mất. Dữ liệu cần tồn tại qua recreate phải được đặt trong volume, bind mount hoặc hệ thống lưu trữ ngoài với vòng đời được quản lý riêng.
+This lab demonstrates this behavior by keeping the image digest constant, writing a file in container A, observing `docker diff`, removing A, and creating B from the same digest. The Image ID stays the same on the same platform, the Container ID changes, and the file residing only in the old writable layer disappears. Data that must persist across recreates must be placed in a volume, bind mount, or external storage system with an independently managed lifecycle.

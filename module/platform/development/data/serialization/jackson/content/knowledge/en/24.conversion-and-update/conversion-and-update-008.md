@@ -1,29 +1,29 @@
-# Đánh giá cách cập nhật collection, Map và đối tượng bất biến
+# Evaluating How to Update Collections, Maps, and Immutable Objects
 
-Khi Jackson đọc JSON vào một object mới, nó tạo trạng thái từ dữ liệu đầu vào. Nhưng nhiều ứng dụng cần cập nhật một object đã tồn tại: giữ lại field không được gửi, thay đổi một vài field, thêm phần tử vào collection hoặc cập nhật một số key trong map. Đây là bài toán khác với deserialization thông thường vì kết quả phụ thuộc vào trạng thái hiện tại và chính sách đối với field bị thiếu, null hoặc có giá trị mới.
+When Jackson reads JSON into a new object, it constructs state from the input data. However, many applications need to update an existing object: keeping unsent fields, modifying a few fields, adding elements to a collection, or updating some keys in a map. This is a different problem from regular deserialization because the outcome depends on the current state and policies for missing fields, null, or new values.
 
-Jackson hỗ trợ cập nhật object qua **ObjectReader.readerForUpdating()** và **ObjectMapper.updateValue()**. Với property lồng nhau, annotation **@JsonMerge** có thể yêu cầu gộp dữ liệu vào giá trị hiện có thay vì thay thế toàn bộ property. Tuy nhiên, collection, map và object bất biến có đặc điểm khác nhau. List thường được merge bằng cách nối thêm phần tử; Map được merge theo key; POJO mutable có thể được cập nhật theo property; còn record và value object bất biến cần được tạo thành instance mới.
+Jackson supports updating objects via **ObjectReader.readerForUpdating()** and **ObjectMapper.updateValue()**. For nested properties, the **@JsonMerge** annotation can request merging data into the existing value instead of replacing the entire property. Still, collections, maps, and immutable objects have distinct characteristics. Lists are typically merged by appending elements; Maps are merged by key; mutable POJOs can be updated property by property; whereas records and immutable value objects need to be reconstructed as new instances.
 
-Để chọn đúng cơ chế, cần xác định rõ mục tiêu: thay thế toàn bộ giá trị, gộp nội dung, bỏ qua null, xóa bằng null hay tạo object mới từ trạng thái cũ và phần thay đổi. Không nên coi mọi cơ chế update của Jackson là cùng một loại merge.
+To choose the right mechanism, clarify the goal: replacing the whole value, merging contents, skipping null, deleting via null, or creating a new object from old state and incoming changes. Do not treat every Jackson update mechanism as the same kind of merge.
 
-## 1. Deserialization mới và cập nhật object có sẵn
+## 1. Fresh deserialization vs. updating an existing object
 
-Đọc JSON thông thường tạo một object mới:
+Normal JSON reading creates a new object:
 
 ~~~java
 UserProfile profile = mapper.readValue(json, UserProfile.class);
 ~~~
 
-Nếu đã có profile và muốn áp dụng dữ liệu mới lên nó, có thể dùng:
+If you already have a profile and want to apply new data onto it, you can use:
 
 ~~~java
 UserProfile updated = mapper.readerForUpdating(profile)
         .readValue(json);
 ~~~
 
-readerForUpdating(profile) tạo một ObjectReader gắn với object đích. Jackson dùng deserializer để cập nhật object đó theo các property có trong input. Với bean mutable thông thường, property không xuất hiện trong JSON thường không bị thay đổi; property được gửi sẽ được xử lý theo quy tắc deserialization và merge của nó.
+readerForUpdating(profile) creates an ObjectReader bound to the target object. Jackson uses deserializers to update that object according to the properties present in the input. With a typical mutable bean, properties absent from JSON usually remain unchanged; sent properties are processed according to their deserialization and merge rules.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class UserProfile {
@@ -40,7 +40,7 @@ public class UserProfile {
 }
 ~~~
 
-Object hiện tại có displayName = "An Nguyen", email = "an@example.com" và active = true. JSON cập nhật chỉ gửi:
+The current object has displayName = "An Nguyen", email = "an@example.com", and active = true. Update JSON sends only:
 
 ~~~json
 {
@@ -48,58 +48,58 @@ Object hiện tại có displayName = "An Nguyen", email = "an@example.com" và 
 }
 ~~~
 
-Sau khi gọi readerForUpdating(), displayName được đổi thành An N., còn email và active giữ nguyên vì chúng không xuất hiện trong JSON.
+After calling readerForUpdating(), displayName is changed to An N., while email and active remain unchanged because they did not appear in the JSON.
 
-### 1.1. readerForUpdating() và updateValue()
+### 1.1. readerForUpdating() and updateValue()
 
-Hai API có mục đích gần nhau nhưng đầu vào khác nhau:
+The two APIs have similar goals but different inputs:
 
 ~~~java
-// Đọc JSON text trực tiếp vào object đã tồn tại.
+// Read JSON text directly into an existing object.
 mapper.readerForUpdating(existing).readValue(jsonText);
 
-// Cập nhật từ một object Java hoặc JsonNode.
+// Update from a Java object or JsonNode.
 mapper.updateValue(existing, overrides);
 ~~~
 
-readerForUpdating() nhận dữ liệu JSON qua các overload readValue(). updateValue() nhận một object Java làm nguồn override; Jackson chuyển nguồn đó qua cơ chế token nội bộ rồi áp dụng vào target. Nếu overrides là JsonNode, node có thể được dùng như cấu trúc dữ liệu để cập nhật. Nếu overrides là String, Jackson xem nó là giá trị Java kiểu string, không tự phân tích nội dung string thành JSON text.
+readerForUpdating() accepts JSON data through readValue() overloads. updateValue() accepts a Java object as the override source; Jackson passes that source through internal token machinery and applies it onto the target. If overrides is a JsonNode, the node can serve as the data structure for the update. If overrides is a String, Jackson treats it as a Java string value, without parsing its text as JSON.
 
-updateValue() trả về giá trị sau cập nhật; với object mutable, thường chính là target đã truyền vào. Không mặc định mọi kiểu đích đều có thể được cập nhật tại chỗ. Đặc biệt, object bất biến cần chiến lược tạo instance mới.
+updateValue() returns the updated value; for mutable objects, this is usually the target passed in. Do not assume every target type can be updated in place. In particular, immutable objects require a strategy to create a new instance.
 
-## 2. Ba trạng thái cần phân biệt khi cập nhật
+## 2. Three states to distinguish during updates
 
-Trong một request cập nhật, mỗi property có thể rơi vào một trong ba tình huống:
+In an update request, each property can fall into one of three situations:
 
-| Trạng thái JSON | Ý nghĩa thường dùng trong update |
+| JSON state | Common meaning in update |
 |---|---|
-| Field không xuất hiện | Không yêu cầu thay đổi field đó; giữ giá trị hiện tại. |
-| Field xuất hiện với null | Gửi giá trị null; theo null policy có thể đặt null, bỏ qua hoặc từ chối. |
-| Field xuất hiện với giá trị | Thay thế hoặc gộp theo kiểu property và cấu hình. |
+| Field absent | No change requested for that field; keep current value. |
+| Field present with null | Null value sent; depending on null policy, may set null, skip, or reject. |
+| Field present with value | Replace or merge depending on property type and configuration. |
 
-Ví dụ {} không có yêu cầu cập nhật nickname; {"nickname":null} có field hiện diện với giá trị null; {"nickname":"An"} gửi giá trị mới.
+For example, {} makes no request to update nickname; {"nickname":null} has the field present with null; {"nickname":"An"} sends a new value.
 
-Sự phân biệt này rất quan trọng với API PATCH. Nếu client gửi null để xóa giá trị, cấu hình Nulls.SKIP sẽ làm request không thực hiện ý định đó. Nếu client muốn null có nghĩa “không cập nhật”, Nulls.SKIP có thể phù hợp.
+This distinction is critical for PATCH APIs. If a client sends null to clear a value, configuring Nulls.SKIP prevents the request from fulfilling that intent. If the client expects null to mean "do not update", Nulls.SKIP may be appropriate.
 
-## 3. Hành vi mặc định: property lồng nhau thường được thay thế
+## 3. Default behavior: nested object properties are usually replaced
 
-Giả sử một bean có property object lồng nhau:
+Suppose a bean has a nested object property:
 
 ~~~java
 public class Address {
     private String city;
     private String district;
     private String postalCode;
-    // Getter/setter.
+    // Getters/setters.
 }
 
 public class CustomerProfile {
     private String name;
     private Address address;
-    // Getter/setter.
+    // Getters/setters.
 }
 ~~~
 
-Object hiện tại có địa chỉ gồm city = "Ho Chi Minh City", district = "District 1" và postalCode = "700000". JSON cập nhật:
+The current object has an address with city = "Ho Chi Minh City", district = "District 1", and postalCode = "700000". Update JSON:
 
 ~~~json
 {
@@ -109,13 +109,13 @@ Object hiện tại có địa chỉ gồm city = "Ho Chi Minh City", district =
 }
 ~~~
 
-Nếu không bật merge cho property address, Jackson mặc định deserialize giá trị address thành một object mới rồi gán vào property. Object mới chỉ có dữ liệu được cung cấp và các giá trị mặc định còn lại. district và postalCode cũ có thể bị mất vì toàn bộ address đã bị thay thế.
+Without enabling merge for the address property, Jackson by default deserializes the address value into a new object and assigns it to the property. The new object contains only the provided data and defaults for the rest. The old district and postalCode can be lost because the entire address was replaced.
 
-Việc gọi readerForUpdating(customer) không tự động có nghĩa mọi object con đều được cập nhật đệ quy vào instance cũ. Nếu muốn giữ các property con không được gửi, cần cấu hình merge cho property tương ứng.
+Calling readerForUpdating(customer) does not automatically mean every child object is recursively updated into its old instance. To keep unsent child properties, configure merge on the corresponding property.
 
-## 4. Dùng @JsonMerge cho property object
+## 4. Using @JsonMerge for object properties
 
-@JsonMerge yêu cầu Jackson gộp nội dung JSON mới vào giá trị property đang có, nếu kiểu property và deserializer hỗ trợ cập nhật. Với POJO mutable, Jackson có thể cập nhật các property bên trong object hiện có thay vì thay toàn bộ reference.
+@JsonMerge instructs Jackson to merge new JSON content into the existing property value, provided the property type and deserializer support updating. For mutable POJOs, Jackson can update properties inside the existing object instead of replacing the entire reference.
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonMerge;
@@ -126,23 +126,23 @@ public class CustomerProfile {
     @JsonMerge
     private Address address;
 
-    // Getter/setter.
+    // Getters/setters.
 }
 ~~~
 
-Với cùng JSON {"address":{"city":"Thu Duc City"}}, Jackson cập nhật city trong Address hiện có; district và postalCode giữ giá trị cũ. @JsonMerge không có nghĩa mọi kiểu Java đều có thể được cập nhật. Property phải có giá trị hiện tại có thể dùng để merge và deserializer phải hỗ trợ update semantics.
+With the same JSON {"address":{"city":"Thu Duc City"}}, Jackson updates city inside the existing Address; district and postalCode keep their old values. @JsonMerge does not mean every Java type can be updated. The property must have an existing value suitable for merging, and the deserializer must support update semantics.
 
-### 4.1. @JsonMerge không phải deep merge tổng quát
+### 4.1. @JsonMerge is not a general-purpose deep merge
 
-Merge được thực hiện theo quy tắc của deserializer cho kiểu cụ thể. Nó không phải thuật toán đệ quy tùy ý trên mọi object graph, cũng không tự giải quyết identity, tham chiếu vòng hoặc xung đột nghiệp vụ. Nếu property bên trong Address lại là collection/map, cần đánh giá merge semantics của property đó riêng.
+Merging follows the rules of the deserializer for that specific type. It is not an arbitrary recursive algorithm over every object graph, nor does it automatically resolve identity, cyclic references, or business conflicts. If a property inside Address is itself a collection/map, evaluate its merge semantics separately.
 
-Nếu property hiện tại là null, Jackson không có object cũ để cập nhật; thông thường nó phải tạo giá trị mới từ input. Nếu kiểu không thể cập nhật tại chỗ, kết quả phụ thuộc deserializer. Hãy kiểm tra hành vi với kiểu thực tế.
+If the current property is null, Jackson has no old object to update; normally it must instantiate a new value from the input. If a type cannot be updated in place, the outcome depends on the deserializer. Verify behavior with the actual types.
 
-## 5. Cập nhật Collection: thay thế hay nối thêm?
+## 5. Updating Collections: replace or append?
 
-Collection có nhiều cách hiểu khi cập nhật. Với một property List<String>, JSON mới có thể mang nghĩa thay thế toàn bộ danh sách, nối phần tử vào cuối, gộp theo khóa logic hoặc cập nhật theo vị trí index. Jackson không tự suy ra ý nghĩa nghiệp vụ như “gộp người dùng có cùng ID” hay “xóa phần tử đã biến mất khỏi JSON”.
+Collections have multiple interpretations when updating. For a List<String> property, incoming JSON might mean replacing the whole list, appending elements to the end, merging by logical key, or updating by index position. Jackson cannot automatically infer business meanings such as "merge users sharing the same ID" or "delete elements missing from JSON".
 
-### 5.1. Mặc định: property collection được thay thế
+### 5.1. Default: collection property is replaced
 
 ~~~java
 public class Team {
@@ -153,15 +153,15 @@ public class Team {
 }
 ~~~
 
-Giả sử danh sách cũ là [An, Binh, Chi] và JSON gửi:
+Suppose the old list is [An, Binh, Chi] and JSON sends:
 
 ~~~json
 {"members": ["Dung"]}
 ~~~
 
-Khi property không được đánh dấu merge, Jackson deserialize thành collection mới và gán vào members. Kết quả là danh sách chỉ còn Dung. Đây thường là semantics phù hợp cho PUT hoặc khi field đại diện toàn bộ tập phần tử hiện tại.
+When the property is not annotated for merge, Jackson deserializes a new collection and assigns it to members. As a result, the list contains only Dung. This is usually the right semantics for PUT or when a field represents the full current set of elements.
 
-### 5.2. @JsonMerge với List thường nối thêm phần tử
+### 5.2. @JsonMerge with List typically appends elements
 
 ~~~java
 public class Team {
@@ -173,40 +173,40 @@ public class Team {
 }
 ~~~
 
-Với cùng trạng thái cũ và JSON {"members":["Dung"]}, merge collection thường thêm phần tử đầu vào vào collection hiện có:
+With the same old state and JSON {"members":["Dung"]}, collection merge usually adds incoming elements to the existing collection:
 
 ~~~text
-Trước: [An, Binh, Chi]
-Input: [Dung]
-Sau:   [An, Binh, Chi, Dung]
+Before: [An, Binh, Chi]
+Input:  [Dung]
+After:  [An, Binh, Chi, Dung]
 ~~~
 
-Đây là thao tác append, không phải ghép theo index và cũng không tự loại phần tử trùng. Nếu gửi lại cùng request hai lần, Dung có thể xuất hiện hai lần. Vì vậy, @JsonMerge với List chỉ phù hợp khi semantics “thêm các phần tử mới” là điều API muốn.
+This is an append operation, not merging by index and not automatically deduplicating. If the same request is sent twice, Dung may appear twice. Therefore, @JsonMerge on a List is only suitable when "append new elements" is what the API intends.
 
-### 5.3. Merge collection không đồng nghĩa merge theo ID
+### 5.3. Collection merge does not mean merge by ID
 
-Giả sử collection chứa các dòng đơn hàng:
+Suppose a collection holds order lines:
 
 ~~~java
 public record OrderLine(String lineId, String productCode, int quantity) {
 }
 ~~~
 
-JSON gửi một line có lineId = "line-1" không có nghĩa Jackson sẽ tìm line cũ cùng ID rồi cập nhật nó. @JsonMerge không biết lineId là khóa nghiệp vụ. Collection deserializer xử lý phần tử theo kiểu collection, thường là thêm giá trị mới.
+JSON sending a line with lineId = "line-1" does not mean Jackson will locate the old line with the same ID and update it. @JsonMerge does not know lineId is a business key. The collection deserializer handles elements per collection behavior, usually appending new values.
 
-Nếu cần upsert theo ID, hãy thực hiện ở tầng service/domain:
+If upsert by ID is required, implement it in the service/domain layer:
 
-1. Lập map các phần tử hiện tại theo ID.
-2. Duyệt các phần tử patch.
-3. Nếu ID đã có, tạo/cập nhật phần tử theo quy tắc nghiệp vụ.
-4. Nếu ID chưa có, thêm phần tử mới nếu được phép.
-5. Xử lý phần tử bị thiếu theo chính sách xóa hoặc giữ nguyên.
+1. Index existing elements in a map by ID.
+2. Iterate through patch elements.
+3. If the ID already exists, construct/update the element per business rules.
+4. If the ID does not exist, add the new element if permitted.
+5. Handle missing elements according to deletion or retention policy.
 
-Đừng dùng append semantics thay cho upsert semantics.
+Do not use append semantics as a substitute for upsert semantics.
 
-## 6. Cập nhật Map theo key
+## 6. Updating Maps by key
 
-Map có cấu trúc key-value nên semantics merge tự nhiên hơn collection. Khi property Map được đánh dấu @JsonMerge, Jackson có thể gộp các entry mới vào map hiện tại:
+Maps have a key-value structure, so merge semantics are more natural than for collections. When a Map property is marked with @JsonMerge, Jackson can merge new entries into the existing map:
 
 ~~~java
 public class RuntimeConfig {
@@ -218,7 +218,7 @@ public class RuntimeConfig {
 }
 ~~~
 
-Map cũ:
+Old map:
 
 ~~~text
 language -> vi
@@ -237,7 +237,7 @@ JSON:
 }
 ~~~
 
-Sau merge, map giữ các key không được gửi và cập nhật/thêm key có trong input:
+After merging, the map preserves unsent keys and updates/adds keys from input:
 
 ~~~text
 language -> vi
@@ -246,35 +246,35 @@ region   -> ap-southeast
 timezone -> Asia/Ho_Chi_Minh
 ~~~
 
-Với key đã tồn tại, value mới thường thay value cũ. Với key mới, entry được thêm. Đây là merge theo key của Map, không phải merge theo vị trí.
+For existing keys, the new value usually replaces the old value. For new keys, the entry is added. This is key-based Map merging, not positional merging.
 
-### 6.1. Map value là object
+### 6.1. Map values as objects
 
-Nếu map có value là POJO, ví dụ Map<String, NotificationSettings>, cần xem xét cả semantics của map và semantics của value. @JsonMerge trên property map yêu cầu merge map; việc một value hiện có được cập nhật sâu hay bị thay thế còn phụ thuộc cách deserializer xử lý value và cấu hình merge của kiểu đó.
+If a map has POJO values, e.g., Map<String, NotificationSettings>, consider both map semantics and value semantics. @JsonMerge on the map property requests merging the map; whether an existing value is deeply updated or replaced still depends on how the deserializer handles values and merge settings on that type.
 
 ~~~java
 public class NotificationSettings {
     private boolean emailEnabled;
     private boolean smsEnabled;
-    // Getter/setter.
+    // Getters/setters.
 }
 
 public class UserSettings {
     @JsonMerge
     private Map<String, NotificationSettings> channels = new LinkedHashMap<>();
-    // Getter/setter.
+    // Getters/setters.
 }
 ~~~
 
-Nếu input chỉ cập nhật emailEnabled cho key primary, đừng giả định smsEnabled của object cũ chắc chắn được giữ nếu chưa kiểm tra merge behavior của value deserializer. Khi yêu cầu merge sâu quan trọng, hãy thiết kế/test rõ từng lớp hoặc thực hiện merge trong service bằng logic tường minh.
+If input only updates emailEnabled for key primary, do not assume the old object's smsEnabled is guaranteed to be preserved without testing the value deserializer's merge behavior. When deep merging is critical, explicitly design/test each layer or perform merging in the service with clear logic.
 
-### 6.2. Map không tự hiểu null là xóa key
+### 6.2. Map does not treat null as key deletion automatically
 
-Với JSON {"labels":{"theme":null}}, map có thể nhận key theme với value null theo null policy. Điều này khác với việc xóa entry khỏi map. Nếu muốn null mang nghĩa xóa key, cần xử lý rõ ràng trong service/patch logic hoặc custom deserializer. Đừng giả định @JsonMerge sẽ biến null thành thao tác remove.
+With JSON {"labels":{"theme":null}}, the map may receive key theme with value null per the null policy. This differs from deleting the entry from the map. If null should mean deleting the key, handle it explicitly in service/patch logic or a custom deserializer. Do not assume @JsonMerge turns null into a remove operation.
 
-## 7. @JsonMerge cho Collection và Map
+## 7. @JsonMerge for Collection and Map together
 
-Một ví dụ kết hợp:
+A combined example:
 
 ~~~java
 public class ProjectSettings {
@@ -286,11 +286,11 @@ public class ProjectSettings {
     @JsonMerge
     private Map<String, String> properties = new LinkedHashMap<>();
 
-    // Getter/setter.
+    // Getters/setters.
 }
 ~~~
 
-Trạng thái ban đầu:
+Initial state:
 
 ~~~text
 projectName = "Billing"
@@ -310,25 +310,25 @@ Input:
 }
 ~~~
 
-Sau cập nhật theo merge semantics:
+After updating per merge semantics:
 
 ~~~text
-projectName = "Billing"                 // field thiếu: giữ nguyên
-tags        = [java, backend, jackson]  // collection: nối thêm
-properties  = {                         // map: gộp theo key
+projectName = "Billing"                 // missing field: kept unchanged
+tags        = [java, backend, jackson]  // collection: appended
+properties  = {                         // map: merged by key
   region=ap-southeast,
   mode=strict,
   timezone=UTC
 }
 ~~~
 
-Một JSON request có thể áp dụng quy tắc khác nhau cho từng kiểu property. Field scalar được cập nhật khi có mặt; collection được append; map được gộp theo key. Đây là chính sách cụ thể, không phải quy tắc chung cho mọi API. Nếu API muốn list được thay thế nhưng map được merge, chỉ đánh dấu @JsonMerge trên map.
+A single JSON request can apply different rules to different property types. Scalar fields update when present; collections append; maps merge by key. This is a specific policy, not a universal rule for every API. If an API wants lists replaced while maps are merged, annotate @JsonMerge only on the map.
 
-## 8. Null policy khi cập nhật collection và Map
+## 8. Null policies when updating collections and Maps
 
-@JsonMerge điều khiển merge value có cấu trúc; nó không tự định nghĩa ý nghĩa của JSON null. Jackson có @JsonSetter và Nulls để chọn hành vi khi property hoặc phần tử nhận null.
+@JsonMerge controls merging structured values; it does not define the meaning of JSON null on its own. Jackson offers @JsonSetter and Nulls to choose behavior when a property or element receives null.
 
-### 8.1. Giữ giá trị hiện tại khi property nhận null
+### 8.1. Keeping current value when property receives null
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonSetter;
@@ -341,40 +341,40 @@ public class ProjectSettings {
 }
 ~~~
 
-Với {"tags":null}, Jackson bỏ qua việc gán null và giữ list hiện tại. Điều này phù hợp nếu null được quy ước là “không cập nhật”.
+With {"tags":null}, Jackson skips assigning null and preserves the current list. This fits if null is defined as "do not update".
 
-### 8.2. Chuyển null thành collection rỗng
+### 8.2. Converting null to an empty collection
 
 ~~~java
 @JsonSetter(nulls = Nulls.AS_EMPTY)
 private List<String> tags = new ArrayList<>();
 ~~~
 
-AS_EMPTY yêu cầu dùng giá trị rỗng do deserializer cung cấp cho kiểu đó. Với collection, thường là collection rỗng. Nếu áp dụng trên property mà không merge, điều này có thể thay list cũ bằng list rỗng; nếu merge được bật, cần xác nhận behavior của kiểu và phiên bản Jackson.
+AS_EMPTY requests using the empty value supplied by the deserializer for that type. For collections, that is usually an empty collection. If applied to a property without merge, it can replace the old list with an empty list; if merge is enabled, verify behavior for your specific type and Jackson version.
 
-### 8.3. Từ chối null
+### 8.3. Rejecting null
 
 ~~~java
 @JsonSetter(nulls = Nulls.FAIL)
 private Map<String, String> properties = new LinkedHashMap<>();
 ~~~
 
-Input có property properties: null sẽ bị từ chối thay vì gán null.
+Input containing properties: null will be rejected rather than assigning null.
 
-### 8.4. Null bên trong collection/map
+### 8.4. Null inside collections/maps
 
-nulls điều khiển null của property; contentNulls điều khiển null bên trong collection hoặc map:
+nulls controls null for the property; contentNulls controls null inside the collection or map:
 
 ~~~java
 @JsonSetter(contentNulls = Nulls.SKIP)
 private List<String> tags = new ArrayList<>();
 ~~~
 
-Với input {"tags":["java",null,"jackson"]}, null entry có thể bị bỏ qua. Tùy hợp đồng, có thể chọn FAIL, SKIP, AS_EMPTY hoặc SET. Hãy phân biệt null của cả collection với null của một phần tử.
+With input {"tags":["java",null,"jackson"]}, the null entry can be skipped. Depending on the contract, you can choose FAIL, SKIP, AS_EMPTY, or SET. Distinguish null for the entire collection from null for an individual element.
 
-## 9. Java array khác Collection khi cập nhật
+## 9. Java arrays differ from Collections when updating
 
-Java array có kích thước cố định sau khi tạo và không có thao tác append. Vì vậy, không nên mong @JsonMerge nối thêm phần tử vào array như List. Với array property, cách cập nhật thông thường là tạo array mới và thay thế tham chiếu.
+Java arrays have fixed size once created and have no append operation. Therefore, do not expect @JsonMerge to append elements to an array like a List. For array properties, the usual update behavior is creating a new array and replacing the reference.
 
 ~~~java
 public class Snapshot {
@@ -385,32 +385,32 @@ public class Snapshot {
 }
 ~~~
 
-Nếu input gửi labels, Jackson thường tạo array mới và gán vào property. Nếu cần append, hãy dùng List, hoặc tự tạo array mới bằng cách sao chép phần tử cũ và thêm phần tử mới ở tầng ứng dụng.
+If input sends labels, Jackson normally creates a new array and assigns it to the property. If appending is needed, use a List, or manually construct a new array by copying old elements and adding new ones at the application layer.
 
-## 10. Collection bất biến và collection không thể sửa
+## 10. Immutable collections and unmodifiable collections
 
-Một property có kiểu List<T> không bảo đảm instance hiện tại có thể sửa đổi. Ví dụ:
+A property typed as List<T> does not guarantee the runtime instance is modifiable. For example:
 
 ~~~java
 List<String> roles = List.of("USER", "EDITOR");
 ~~~
 
-List.of() trả về list không thể sửa đổi. Nếu merge yêu cầu append vào list đó, thao tác có thể ném UnsupportedOperationException khi Jackson hoặc collection deserializer cố thêm phần tử.
+List.of() returns an unmodifiable list. If merging requires appending to that list, the operation can throw UnsupportedOperationException when Jackson or the collection deserializer attempts to add elements.
 
-Tương tự, Collections.unmodifiableList() và một số collection từ thư viện bên ngoài có thể không hỗ trợ update tại chỗ. Kiểu khai báo là List không nói lên khả năng mutate của object runtime.
+Similarly, Collections.unmodifiableList() and some third-party library collections may not support in-place updates. A declared type of List does not indicate the mutability of the runtime object.
 
-Nếu cần merge mutable, hãy khởi tạo collection có thể sửa:
+If mutable merging is needed, initialize modifiable collections:
 
 ~~~java
 private List<String> roles = new ArrayList<>();
 private Map<String, String> attributes = new LinkedHashMap<>();
 ~~~
 
-Hoặc không dùng in-place merge: tạo collection mới từ dữ liệu cũ và dữ liệu patch, sau đó gán vào object mới. Cách thứ hai thường phù hợp hơn với domain model bất biến.
+Or avoid in-place merging: construct a new collection from the old data and patch data, then assign it to a new object. The second approach usually fits immutable domain models better.
 
-## 11. Đối tượng bất biến: không thể cập nhật bằng cách sửa field tại chỗ
+## 11. Immutable objects: cannot be updated by mutating fields in place
 
-Object bất biến không cho phép thay đổi trạng thái sau khi được tạo. Các kiểu thường gặp gồm Java record, class chỉ có final field và constructor thiết lập toàn bộ state, value object trả về collection immutable và kiểu dùng builder rồi tạo instance cuối cùng không thể sửa.
+Immutable objects do not permit changing state after creation. Common types include Java records, classes with only final fields and constructors setting all state, value objects returning immutable collections, and types built via builders that produce an unmodifiable final instance.
 
 ~~~java
 public record UserProfile(
@@ -425,19 +425,19 @@ public record UserProfile(
 }
 ~~~
 
-Record không có setter để Jackson cập nhật component riêng lẻ. readerForUpdating(existingRecord) không thể biến record thành mutable bean. Cơ chế update tại chỗ không phù hợp; cần tạo một record mới từ các giá trị cũ và những thay đổi đã được áp dụng.
+Records have no setters for Jackson to update individual components. readerForUpdating(existingRecord) cannot turn a record into a mutable bean. In-place updating is unsuitable; a new record must be constructed from old values and applied changes.
 
-Không nên cố mở rộng quyền truy cập field hoặc thêm setter chỉ để làm cho Jackson update được nếu domain model cần bất biến. Hãy giữ bất biến ở domain và thực hiện patch bằng một bước tạo instance mới.
+Do not widen field visibility or add setters merely to make Jackson updates work if the domain model needs immutability. Keep immutability in the domain and perform patches via a step that constructs a new instance.
 
-## 12. Tạo instance mới từ object bất biến và patch JSON
+## 12. Creating a new instance from an immutable object and a JSON patch
 
-Để phân biệt field thiếu, null và giá trị mới, có thể đọc patch thành JsonNode, sau đó xây dựng record mới. Ví dụ dưới đây quy định:
+To distinguish missing fields, null, and new values, the patch can be read as a JsonNode and used to construct a new record. The example below specifies:
 
-- Field thiếu: giữ giá trị cũ.
-- displayName: null: xóa tên hiển thị.
-- roles hiện diện: thay toàn bộ danh sách roles.
-- preferences hiện diện dạng object: merge key vào map cũ.
-- preferences là null: xóa toàn bộ preferences.
+- Missing field: keep old value.
+- displayName: null: clear display name.
+- roles present: replace entire roles list.
+- preferences present as object: merge keys into old map.
+- preferences is null: clear all preferences.
 
 ~~~java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -499,13 +499,13 @@ public static UserProfile applyPatch(
 }
 ~~~
 
-Trong ví dụ, roles được thay thế toàn bộ khi field xuất hiện; preferences được merge theo key. Đây là quyết định riêng của API. Nếu null trong preferences cần xóa từng key, phải xử lý từng entry thay vì putAll() đơn giản.
+In this example, roles is replaced completely when the field appears; preferences is merged by key. This is an API-specific decision. If null inside preferences should delete individual keys, handle entries individually rather than with a simple putAll().
 
-Đoạn code dùng JsonNode.has() để nhận biết field có xuất hiện, kể cả khi giá trị là null. path()/asText() đơn thuần không đủ để phân biệt field thiếu với field null trong mọi tình huống.
+The code uses JsonNode.has() to detect whether a field is present, even when its value is null. path()/asText() alone is insufficient to distinguish missing from null in all situations.
 
-### 12.1. Với record, có thể dùng constructor hoặc wither
+### 12.1. With records, constructors or withers can be used
 
-Một record có thể cung cấp method tạo bản sao với một thay đổi:
+A record can provide a method creating a copy with one change:
 
 ~~~java
 public UserProfile withDisplayName(String newName) {
@@ -513,13 +513,13 @@ public UserProfile withDisplayName(String newName) {
 }
 ~~~
 
-Đây là wither: method không mutate object hiện tại mà trả về instance mới. Với nhiều field, một phương thức apply(patch) hoặc mapper chuyên biệt có thể tập trung quy tắc cập nhật. Mọi instance mới đều đi qua constructor/invariant validation.
+This is a wither: a method that does not mutate the current object and returns a new instance. With multiple fields, an apply(patch) method or dedicated mapper can centralize update rules. Every new instance passes through constructor/invariant validation.
 
-Jackson cũng hỗ trợ builder-based deserialization qua @JsonDeserialize(builder = ...) và @JsonPOJOBuilder, nhưng deserialize một JSON hoàn chỉnh thành object builder-backed khác với patch một instance bất biến đã có. Để patch, ứng dụng vẫn cần kết hợp trạng thái cũ với input rồi build object mới.
+Jackson also supports builder-based deserialization via @JsonDeserialize(builder = ...) and @JsonPOJOBuilder, but deserializing a complete JSON document into a builder-backed object differs from patching an existing immutable instance. For patching, the application still needs to combine old state with input and build a new object.
 
-## 13. Builder-based immutable object
+## 13. Builder-based immutable objects
 
-Một class bất biến có thể dùng builder để tạo instance mới:
+An immutable class can use a builder to create a new instance:
 
 ~~~java
 public final class ServerConfig {
@@ -566,41 +566,41 @@ public final class ServerConfig {
 }
 ~~~
 
-Khi nhận patch, có thể bắt đầu từ current.toBuilder(), áp dụng field được gửi rồi gọi build(). Như vậy object cũ không bị thay đổi và validation được thực hiện khi tạo instance mới.
+When receiving a patch, you can start from current.toBuilder(), apply sent fields, and call build(). That way the old object is untouched and validation executes when building the new instance.
 
-Jackson hỗ trợ builder-based deserialization qua @JsonDeserialize(builder = ...) và @JsonPOJOBuilder, nhưng việc deserialize JSON hoàn chỉnh thành object builder-backed khác với cập nhật instance bất biến đã có. Với patch, ứng dụng vẫn cần kết hợp trạng thái cũ và input rồi build object mới.
+Jackson supports builder-based deserialization via @JsonDeserialize(builder = ...) and @JsonPOJOBuilder, but deserializing a complete JSON document into a builder-backed object differs from updating an existing immutable instance. For patching, the application still needs to combine old state and input and build a new object.
 
-## 14. @JsonMerge không thay thế cơ chế cập nhật immutable
+## 14. @JsonMerge does not replace immutable update mechanisms
 
-@JsonMerge hữu ích khi có giá trị hiện tại mà deserializer có thể cập nhật. Với record hoặc class bất biến, không có setter để sửa component và collection bên trong có thể cũng immutable. Vì vậy, không nên dựa vào @JsonMerge để thay đổi instance bất biến tại chỗ.
+@JsonMerge is useful when there is an existing value that a deserializer can update. With records or immutable classes, there are no setters to modify components and inner collections may also be immutable. Therefore, do not rely on @JsonMerge to mutate immutable instances in place.
 
-Nếu property là immutable value object, lựa chọn an toàn thường là:
+If a property is an immutable value object, the safe choice is usually:
 
-1. Đọc patch thành DTO hoặc JsonNode.
-2. Kết hợp patch với giá trị hiện tại.
-3. Tạo value object mới qua constructor/builder.
-4. Thay tham chiếu ở aggregate/root hoặc lưu object mới theo transaction.
+1. Read the patch into a DTO or JsonNode.
+2. Combine the patch with the current value.
+3. Construct a new value object via constructor/builder.
+4. Replace the reference on the aggregate/root or persist the new object within a transaction.
 
-Nếu kiểu bất biến có custom deserializer hỗ trợ update đặc biệt, hành vi đó phải được tài liệu hóa và kiểm thử riêng; không suy ra từ annotation chung.
+If an immutable type has a custom deserializer supporting special update behavior, that behavior must be documented and tested independently; do not infer it from general annotations.
 
-## 15. So sánh merge của Jackson với PATCH contract
+## 15. Comparing Jackson's merge with a PATCH contract
 
-readerForUpdating() và @JsonMerge là cơ chế Jackson để cập nhật object. Chúng không tự động đồng nghĩa với một chuẩn HTTP PATCH cụ thể.
+readerForUpdating() and @JsonMerge are Jackson mechanisms for updating objects. They do not automatically equate to a specific HTTP PATCH standard.
 
-JSON Merge Patch (RFC 7396) có quy tắc riêng: object member bị bỏ qua thường giữ nguyên; member có null có nghĩa xóa; array được thay thế toàn bộ chứ không append phần tử. Trong khi đó, @JsonMerge trên List có thể append phần tử. Vì vậy, không nên tuyên bố endpoint đang triển khai JSON Merge Patch chỉ vì dùng @JsonMerge.
+JSON Merge Patch (RFC 7396) has its own rules: omitted object members are usually preserved; members with null mean deletion; arrays are replaced completely rather than appended. Meanwhile, @JsonMerge on a List can append elements. Therefore, do not claim an endpoint implements JSON Merge Patch solely because it uses @JsonMerge.
 
-Nếu API cần tuân thủ một format patch chuẩn, hãy dùng implementation đúng semantics của chuẩn đó và viết test theo các trường hợp null, missing, array, nested object. Nếu API dùng semantics riêng, tài liệu hóa rõ:
+If the API must comply with a standard patch format, use an implementation matching that standard's semantics and write tests covering null, missing, arrays, and nested objects. If the API uses custom semantics, clearly document:
 
-- Field thiếu có giữ nguyên không?
-- Null có xóa, đặt null, bỏ qua hay bị từ chối?
-- Collection được thay thế hay append?
-- Map được merge theo key hay thay toàn bộ?
-- Có hỗ trợ xóa một phần tử collection theo ID không?
-- Object con được merge sâu đến mức nào?
+- Are missing fields kept unchanged?
+- Does null delete, set null, skip, or get rejected?
+- Are collections replaced or appended?
+- Are Maps merged by key or replaced completely?
+- Is deleting a collection element by ID supported?
+- How deeply are child objects merged?
 
-## 16. Cập nhật root Collection hoặc Map
+## 16. Updating root Collections or Maps
 
-Ngoài cập nhật property bên trong bean, có thể truyền trực tiếp collection/map hiện có cho readerForUpdating():
+Besides updating properties inside a bean, an existing collection/map can be passed directly to readerForUpdating():
 
 ~~~java
 List<String> existing = new ArrayList<>(List.of("java", "jackson"));
@@ -615,9 +615,9 @@ mapper.readerForUpdating(existing)
         .readValue("{\\"theme\\":\\"dark\\"}");
 ~~~
 
-Với root container, deserializer có thể sử dụng instance được cung cấp để thêm hoặc đưa entry vào container. Hành vi cụ thể phụ thuộc loại container và deserializer. Collection không mutable có thể ném lỗi; Map có thể ghi đè key trùng. Hãy xác nhận behavior của kiểu root đang dùng bằng test thay vì suy luận từ cách property được gán trong bean.
+For root containers, the deserializer can use the supplied instance to add or put entries into the container. Exact behavior depends on the container type and deserializer. Unmodifiable collections may throw errors; Maps may overwrite matching keys. Verify the behavior of your specific root type with tests rather than inferring from how bean properties are assigned.
 
-Khi cần thay thế hoàn toàn root collection/map, cách rõ ràng hơn là deserialize thành instance mới rồi gán/thay tham chiếu:
+When complete replacement of a root collection/map is needed, a clearer approach is to deserialize into a new instance and reassign/replace the reference:
 
 ~~~java
 List<String> replacement = mapper.readValue(
@@ -626,21 +626,21 @@ List<String> replacement = mapper.readValue(
 );
 ~~~
 
-## 17. Cập nhật collection có phần tử là object
+## 17. Updating collections whose elements are objects
 
-Giả sử một nhóm người dùng có danh sách thành viên:
+Suppose a user group has a list of members:
 
 ~~~java
 public class Member {
     private String id;
     private String displayName;
-    // Getter/setter.
+    // Getters/setters.
 }
 
 public class Group {
     @JsonMerge
     private List<Member> members = new ArrayList<>();
-    // Getter/setter.
+    // Getters/setters.
 }
 ~~~
 
@@ -654,7 +654,7 @@ Input:
 }
 ~~~
 
-Merge collection không tự tìm phần tử hiện tại có id = "u-1" để cập nhật. Nó thường thêm một Member mới vào cuối list. Nếu cần cập nhật theo ID, hãy viết logic riêng:
+Collection merging does not automatically look up the existing element with id = "u-1" to update it. It normally adds a new Member to the end of the list. If updating by ID is needed, write custom logic:
 
 ~~~java
 Map<String, Member> byId = existingMembers.stream()
@@ -663,33 +663,33 @@ Map<String, Member> byId = existingMembers.stream()
 for (MemberPatch patch : incomingPatches) {
     Member current = byId.get(patch.id());
     if (current == null) {
-        // Thêm mới nếu chính sách cho phép.
+        // Add new if policy allows.
     } else {
-        // Tạo member mới hoặc cập nhật member theo quy tắc nghiệp vụ.
+        // Create new member or update member per business rules.
     }
 }
 ~~~
 
-Đối với domain object bất biến, nhánh cập nhật sẽ tạo Member mới. Đối với mutable object, có thể cập nhật instance cũ nếu domain cho phép. Trong cả hai trường hợp, key logic và xử lý phần tử trùng phải do ứng dụng quyết định.
+For immutable domain objects, the update branch constructs a new Member. For mutable objects, the old instance can be updated if the domain permits. In both cases, the logical key and duplicate handling must be decided by the application.
 
-## 18. Kiểm soát collection và Map sau khi cập nhật
+## 18. Controlling collections and Maps after updating
 
-| Đặc điểm | Câu hỏi cần quyết định |
+| Aspect | Question to decide |
 |---|---|
-| Duplicate trong List | Có cho phép phần tử trùng không? Có cần deduplicate theo ID không? |
-| Thứ tự List | Phần tử mới nối cuối hay cần vị trí cụ thể? |
-| Set | Dựa trên equals()/hashCode() nào để nhận diện trùng? |
-| Map key | Key mới có được thêm không? Key cũ có được ghi đè không? |
-| Map null value | Null là giá trị hợp lệ hay có nghĩa xóa key? |
-| Collection immutable | Có thể mutate tại chỗ hay cần tạo bản sao? |
-| Kích thước | Có giới hạn số phần tử/key mới được thêm không? |
-| Idempotency | Gửi lại cùng patch có tạo duplicate hoặc thay đổi thêm không? |
+| Duplicates in List | Are duplicate elements allowed? Should items be deduplicated by ID? |
+| List order | Are new elements appended at the end or placed at specific positions? |
+| Set | Which equals()/hashCode() detects duplicates? |
+| Map key | Can new keys be added? Can old keys be overwritten? |
+| Map null value | Is null a valid value or does it mean key deletion? |
+| Immutable collection | Can it be mutated in place or must a copy be made? |
+| Size | Is there a limit on newly added elements/keys? |
+| Idempotency | Does re-sending the same patch create duplicates or further changes? |
 
-Với Set, việc thêm phần tử phụ thuộc equality của kiểu phần tử. Với List, Jackson không biết khóa nghiệp vụ. Với Map, key là điểm định danh tự nhiên nhưng null value vẫn cần semantics riêng. Không nên coi @JsonMerge là chính sách deduplication hoặc validation.
+For Set, adding elements depends on element equality. For List, Jackson does not know business keys. For Map, the key is a natural identifier, yet null values still need explicit semantics. Do not treat @JsonMerge as a deduplication or validation policy.
 
-## 19. Cấu hình merge ở cấp property
+## 19. Configuring merge at the property level
 
-@JsonMerge có thể được đặt trên field hoặc property thích hợp:
+@JsonMerge can be placed on an appropriate field or property:
 
 ~~~java
 public class Preferences {
@@ -704,7 +704,7 @@ public class Preferences {
 }
 ~~~
 
-Nếu không muốn sửa class, có thể áp dụng annotation thông qua mix-in:
+If modifying the class is undesirable, the annotation can be applied via a mix-in:
 
 ~~~java
 abstract class PreferencesMixin {
@@ -721,11 +721,11 @@ abstract class PreferencesMixin {
 mapper.addMixIn(Preferences.class, PreferencesMixin.class);
 ~~~
 
-Mix-in chỉ bổ sung metadata annotation cho Jackson. Nó không thay đổi khả năng mutable của object runtime, không biến record thành mutable và không tạo semantics upsert theo ID cho collection.
+A mix-in only supplies annotation metadata to Jackson. It does not change the mutability of runtime objects, does not make records mutable, and does not create ID-based upsert semantics for collections.
 
-## 20. Kiểm thử update behavior
+## 20. Testing update behavior
 
-Vì update phụ thuộc trạng thái ban đầu, test cần chuẩn bị object trước, áp dụng JSON rồi kiểm tra cả field được gửi lẫn field không được gửi.
+Because updates depend on initial state, tests must prepare an object beforehand, apply JSON, and assert both sent fields and unsent fields.
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonMerge;
@@ -775,59 +775,59 @@ class MergeUpdateTest {
 }
 ~~~
 
-Test này thể hiện chính sách cụ thể của Jackson version và container đang dùng. Nếu ứng dụng nâng cấp Jackson hoặc thay collection implementation, test sẽ phát hiện thay đổi hành vi mà API đang dựa vào.
+This test captures the specific policy of the Jackson version and containers in use. If the application upgrades Jackson or swaps collection implementations, the test will catch behavioral shifts the API depends on.
 
-Các test khác nên bao gồm:
+Additional tests should cover:
 
-- Field bị thiếu giữ nguyên giá trị cũ.
-- Explicit null theo SET, SKIP, AS_EMPTY hoặc FAIL.
-- Null bên trong list/map theo contentNulls.
-- List có phần tử trùng và gửi lại patch lần hai.
-- Map có key trùng và value null.
-- Collection immutable hoặc unmodifiable.
-- Nested POJO có/không có @JsonMerge.
-- Root collection/map update.
-- Record/immutable class được tạo instance mới thay vì update tại chỗ.
-- PATCH có phân biệt missing và null.
+- Missing fields retain old values.
+- Explicit null under SET, SKIP, AS_EMPTY, or FAIL.
+- Nulls inside lists/maps under contentNulls.
+- Lists with duplicate elements and re-sending the patch a second time.
+- Maps with duplicate keys and null values.
+- Immutable or unmodifiable collections.
+- Nested POJOs with/without @JsonMerge.
+- Root collection/map updates.
+- Records/immutable classes producing new instances instead of in-place updates.
+- PATCH distinguishing missing and null.
 
-## 21. Chọn chiến lược theo loại dữ liệu
+## 21. Choosing a strategy by data type
 
-| Loại property | Hành vi thay thế | Hành vi merge có thể chọn | Lưu ý |
+| Property type | Replace behavior | Optional merge behavior | Notes |
 |---|---|---|---|
-| Scalar (String, số, boolean) | Giá trị mới thay giá trị cũ | Không có merge sâu; thường thay thế | Null policy điều khiển riêng. |
-| Nested mutable POJO | Thay object property | @JsonMerge cập nhật property con | Cần object hiện tại và deserializer hỗ trợ. |
-| List/Collection | Thay collection | @JsonMerge thường append phần tử | Không upsert theo ID, không tự deduplicate. |
-| Set | Thay set | Thêm phần tử theo equality | Kết quả phụ thuộc equals()/hashCode(). |
-| Map | Thay map | @JsonMerge gộp theo key | Key trùng thường nhận value mới; null không tự xóa key. |
-| Java array | Thay array | Không có append merge như Collection | Tạo array mới nếu cần thêm phần tử. |
-| Record/immutable POJO | Tạo object mới | Không update field tại chỗ | Kết hợp patch với state cũ rồi gọi constructor/builder. |
-| Immutable Collection | Thay bằng collection mới | In-place append có thể thất bại | Dùng copy-on-write hoặc tạo object mới. |
+| Scalar (String, number, boolean) | New value replaces old value | No deep merge; usually replaced | Null policy controls nulls separately. |
+| Nested mutable POJO | Replace object property | @JsonMerge updates child properties | Requires existing object and supporting deserializer. |
+| List/Collection | Replace collection | @JsonMerge usually appends elements | Does not upsert by ID or auto-deduplicate. |
+| Set | Replace set | Adds elements per equality | Outcome depends on equals()/hashCode(). |
+| Map | Replace map | @JsonMerge merges by key | Matching keys usually take new value; null does not auto-delete key. |
+| Java array | Replace array | No Collection-style append merge | Construct a new array if elements must be added. |
+| Record/immutable POJO | Construct new object | No in-place field updates | Combine patch with old state and invoke constructor/builder. |
+| Immutable Collection | Replace with new collection | In-place append can fail | Use copy-on-write or construct new object. |
 
-## 22. Quy trình đánh giá một API cập nhật
+## 22. Process for evaluating an update API
 
-Trước khi chọn readerForUpdating(), @JsonMerge hay code merge thủ công, hãy xác định:
+Before choosing readerForUpdating(), @JsonMerge, or manual merge code, clarify:
 
-1. **Phạm vi update:** cập nhật root bean, một property lồng nhau hay toàn bộ aggregate?
-2. **Field missing:** giữ nguyên hay dùng default?
-3. **Null:** đặt null, bỏ qua, xóa hay từ chối?
-4. **Collection:** thay toàn bộ, append, union hay upsert theo ID?
-5. **Map:** merge theo key, thay toàn bộ hay xóa key khi null?
-6. **Nested object:** thay thế hay merge đệ quy? Merge sâu đến cấp nào?
-7. **Mutability:** container và object hiện tại có sửa được không?
-8. **Immutability:** có cần tạo instance mới qua constructor, record hoặc builder không?
-9. **Idempotency:** gửi lại cùng request có tạo duplicate hoặc kết quả khác không?
-10. **Contract:** API có tuân theo PUT, PATCH, JSON Merge Patch hay semantics riêng?
-11. **Validation:** kiểm tra invariant trước khi lưu và bảo đảm cập nhật nằm trong transaction phù hợp.
+1. **Update scope:** updating the root bean, a nested property, or the entire aggregate?
+2. **Missing fields:** keep unchanged or use default?
+3. **Null:** set null, skip, delete, or reject?
+4. **Collection:** replace whole list, append, union, or upsert by ID?
+5. **Map:** merge by key, replace whole map, or delete key on null?
+6. **Nested object:** replace or merge recursively? Merge to what depth?
+7. **Mutability:** are current containers and objects modifiable?
+8. **Immutability:** must a new instance be created via constructor, record, or builder?
+9. **Idempotency:** does re-sending the same request create duplicates or different results?
+10. **Contract:** does the API follow PUT, PATCH, JSON Merge Patch, or custom semantics?
+11. **Validation:** check invariants before saving and ensure updates occur inside an appropriate transaction.
 
-## 23. Kết luận lựa chọn
+## 23. Decision summary
 
-- Dùng readerForUpdating(existing) khi cần đọc JSON text vào object mutable đã có và muốn giữ property không được gửi.
-- Dùng @JsonMerge trên property POJO, collection hoặc map khi semantics merge của kiểu đó phù hợp với hợp đồng.
-- Với List, hiểu rằng merge thường là append; muốn upsert theo ID phải viết logic ứng dụng.
-- Với Map, merge theo key thường phù hợp, nhưng phải quy định rõ cách xử lý value null và nested object.
-- Với array hoặc collection immutable, ưu tiên tạo giá trị mới thay vì mutate tại chỗ.
-- Với record và immutable POJO, đọc patch, kết hợp với trạng thái hiện tại rồi tạo instance mới bằng constructor/builder/wither.
-- Dùng @JsonSetter(nulls = ...) và contentNulls = ... để diễn đạt null policy, nhưng không nhầm null với field thiếu.
-- Không xem @JsonMerge là triển khai tự động của một chuẩn HTTP PATCH; semantics phải được định nghĩa và kiểm thử.
+- Use readerForUpdating(existing) when reading JSON text into an existing mutable object and wanting to preserve unsent properties.
+- Use @JsonMerge on POJO, collection, or map properties when that type's merge semantics match the contract.
+- For List, understand that merging usually appends; upserting by ID requires application logic.
+- For Map, key-based merging is usually appropriate, but explicitly specify handling for null values and nested objects.
+- For arrays or immutable collections, prefer creating new values rather than mutating in place.
+- For records and immutable POJOs, read the patch, combine with current state, and create a new instance via constructor/builder/wither.
+- Use @JsonSetter(nulls = ...) and contentNulls = ... to express null policies, without confusing null with missing fields.
+- Do not treat @JsonMerge as an automatic implementation of an HTTP PATCH standard; semantics must be defined and tested.
 
-Jackson có thể hỗ trợ cập nhật object hiện có, nhưng lựa chọn đúng phụ thuộc vào kiểu dữ liệu và ý nghĩa của request. Property scalar thường được thay thế; @JsonMerge có thể cập nhật POJO mutable, nối thêm Collection hoặc gộp Map theo key. Những hành vi đó không tự thực hiện upsert theo ID, xóa phần tử hay phân biệt mọi trạng thái PATCH. Với object bất biến, cách phù hợp là tạo instance mới từ trạng thái cũ và phần thay đổi. Hãy xác định rõ semantics của missing, null, collection, map và nested object trước khi cấu hình mapper; sau đó kiểm thử với trạng thái ban đầu thực tế để bảo đảm request có kết quả ổn định, idempotent và phù hợp hợp đồng API.
+Jackson can assist with updating existing objects, but the right choice depends on the data type and request intent. Scalar properties are typically replaced; @JsonMerge can update mutable POJOs, append to Collections, or merge Maps by key. Those behaviors do not automatically perform ID-based upserts, element deletions, or distinguish all PATCH states. For immutable objects, the right approach is creating a new instance from old state and incoming changes. Define the semantics of missing, null, collections, maps, and nested objects before configuring the mapper; then test with realistic initial states to ensure requests yield consistent, idempotent results matching the API contract.

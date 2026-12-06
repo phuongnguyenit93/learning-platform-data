@@ -1,12 +1,12 @@
-# Chấp nhận tên cũ bằng @JsonAlias
+# Accepting Legacy Names with @JsonAlias
 
-Khi một API hoặc file JSON thay đổi tên thuộc tính, ứng dụng có thể cần tiếp tục đọc dữ liệu từ các client cũ trong một khoảng thời gian. Jackson cung cấp annotation `@JsonAlias` để một thuộc tính Java chấp nhận nhiều tên JSON khi **deserialization**.
+When an API or JSON file changes a property name, the application may need to continue reading data from older clients for a period of time. Jackson provides the `@JsonAlias` annotation so a Java property can accept multiple JSON names during **deserialization**.
 
-Alias giúp quá trình chuyển đổi hợp đồng dữ liệu diễn ra từng bước: ứng dụng nhận cả tên mới và tên cũ, trong khi vẫn có thể phát ra một tên chuẩn duy nhất khi serialize. Đây là cách hữu ích để duy trì tương thích ngược mà không phải tạo nhiều thuộc tính Java trùng ý nghĩa.
+Aliases allow data contract transitions to happen incrementally: the application accepts both new and old names while still emitting a single canonical name when serializing. This is a useful way to maintain backward compatibility without having to create multiple Java properties with duplicate meanings.
 
-## 1. Vấn đề khi tên thuộc tính JSON thay đổi
+## 1. The problem when JSON property names change
 
-Giả sử API ban đầu nhận JSON có thuộc tính `name`:
+Suppose an API initially receives JSON with a `name` property:
 
 ```json
 {
@@ -14,7 +14,7 @@ Giả sử API ban đầu nhận JSON có thuộc tính `name`:
 }
 ```
 
-Sau này, hợp đồng API được chuẩn hóa thành `display_name` để thống nhất cách đặt tên giữa các dịch vụ:
+Later, the API contract is standardized to `display_name` to unify naming across services:
 
 ```json
 {
@@ -22,36 +22,36 @@ Sau này, hợp đồng API được chuẩn hóa thành `display_name` để th
 }
 ```
 
-Nếu ứng dụng chỉ ánh xạ tên mới, client cũ gửi `name` có thể không còn cập nhật được thuộc tính Java như mong đợi. Nếu đổi hẳn tên thuộc tính trong DTO mà không có quy tắc tương thích, những payload đã phát hành trước đó sẽ gặp vấn đề.
+If the application maps only the new name, older clients sending `name` might no longer update the Java property as expected. If you simply rename the property in the DTO without compatibility rules, previously issued payloads will run into issues.
 
-Ta muốn đạt được hai điều:
+We want to achieve two things:
 
-- Khi đọc JSON, chấp nhận cả `display_name` và tên cũ `name`.
-- Khi ghi JSON, luôn phát ra tên chuẩn `display_name`.
+- When reading JSON, accept both `display_name` and the old name `name`.
+- When writing JSON, always emit the canonical name `display_name`.
 
-`@JsonAlias` được thiết kế cho tình huống này.
+`@JsonAlias` is designed for this situation.
 
-## 2. @JsonAlias hoạt động như thế nào?
+## 2. How does @JsonAlias work?
 
-`@JsonAlias` khai báo một hoặc nhiều tên thay thế mà Jackson chấp nhận khi đọc JSON. Annotation thuộc package `com.fasterxml.jackson.annotation` trong Jackson 2.x và được giới thiệu từ phiên bản 2.9.
+`@JsonAlias` declares one or more alternative names that Jackson accepts when reading JSON. The annotation belongs to the `com.fasterxml.jackson.annotation` package in Jackson 2.x and was introduced in version 2.9.
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```java
 @JsonAlias("old_name")
 private String newName;
 ```
 
-Có thể khai báo nhiều alias:
+Multiple aliases can be declared:
 
 ```java
 @JsonAlias({"old_name", "legacyName", "previous_name"})
 private String newName;
 ```
 
-Các tên trong alias được ánh xạ vào cùng một logical property của Java. Alias là tên đầu vào bổ sung; nó không tạo thêm field Java và không làm xuất hiện nhiều thuộc tính khác nhau trong object.
+The names in the alias are mapped to the same Java logical property. An alias is an additional input name; it does not create extra Java fields and does not produce multiple distinct properties on the object.
 
-### 2.1. Ví dụ đầy đủ với tên chuẩn và tên cũ
+### 2.1. Full example with canonical and legacy names
 
 ```java
 import com.fasterxml.jackson.annotation.JsonAlias;
@@ -75,13 +75,13 @@ public class UserRequest {
 }
 ```
 
-Trong ví dụ:
+In the example:
 
-- `displayName` là tên thuộc tính trong Java.
-- `@JsonProperty("display_name")` xác định tên JSON chuẩn.
-- `@JsonAlias({"name", "displayName", "full_name"})` cho phép đọc thêm ba tên cũ.
+- `displayName` is the property name in Java.
+- `@JsonProperty("display_name")` specifies the canonical JSON name.
+- `@JsonAlias({"name", "displayName", "full_name"})` allows reading three additional legacy names.
 
-Jackson có thể ánh xạ từng payload sau vào cùng một thuộc tính `displayName`:
+Jackson can map each of the following payloads into the same `displayName` property:
 
 ```json
 {"display_name": "An"}
@@ -99,7 +99,7 @@ Jackson có thể ánh xạ từng payload sau vào cùng một thuộc tính `d
 {"full_name": "An"}
 ```
 
-Mã Java sử dụng cùng một cách đọc:
+Java code uses the exact same reading logic:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -114,19 +114,19 @@ UserRequest request = mapper.readValue(
 System.out.println(request.getDisplayName());
 ```
 
-Kết quả:
+Output:
 
 ```text
 An
 ```
 
-Không cần viết nhánh `if/else` để kiểm tra từng tên JSON trước khi gán vào object. Quy tắc tên thay thế được khai báo ngay tại thuộc tính cần ánh xạ.
+There is no need to write `if/else` branches to check each JSON name before assigning to the object. Alternative name rules are declared right on the property to be mapped.
 
-## 3. Alias chỉ ảnh hưởng đến deserialization
+## 3. Aliases affect only deserialization
 
-Đây là đặc điểm quan trọng nhất cần nhớ: **`@JsonAlias` chỉ bổ sung tên được chấp nhận khi đọc JSON; nó không thay đổi tên được phát ra khi serialize.**
+This is the most important characteristic to remember: **`@JsonAlias` only adds accepted names when reading JSON; it does not change the name emitted when serializing.**
 
-Ví dụ:
+Example:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -143,18 +143,18 @@ String output = mapper.writeValueAsString(request);
 System.out.println(output);
 ```
 
-Kết quả:
+Output:
 
 ```json
 {"display_name":"An"}
 ```
 
-Mặc dù đầu vào dùng tên cũ `name`, đầu ra vẫn dùng tên chuẩn `display_name` do `@JsonProperty` xác định.
+Even though the input used the old name `name`, the output still uses the canonical name `display_name` specified by `@JsonProperty`.
 
-Có thể mô tả luồng ánh xạ như sau:
+The mapping flow can be illustrated as follows:
 
 ```text
-JSON đầu vào
+Input JSON
    |
    +-- "display_name" --+
    +-- "name" ----------+--> Java property: displayName
@@ -165,18 +165,18 @@ JSON đầu vào
                          Java object
                               |
                               v
-                       JSON đầu ra
+                       Output JSON
                               |
                               +--> "display_name"
 ```
 
-Cơ chế này giúp API tiếp tục tiếp nhận client cũ nhưng dần thống nhất dữ liệu phát ra theo hợp đồng mới.
+This mechanism lets an API keep accepting older clients while gradually unifying emitted data under the new contract.
 
-Nếu yêu cầu là **serialize ra nhiều tên khác nhau cho những client khác nhau**, `@JsonAlias` không giải quyết được chiều đó. Khi ấy cần thiết kế DTO response riêng, custom serializer hoặc một lớp chuyển đổi response theo phiên bản API.
+If the requirement is to **serialize out different names for different clients**, `@JsonAlias` does not solve that direction. In that case, design separate response DTOs, a custom serializer, or a response transformation layer per API version.
 
-## 4. Dùng @JsonAlias khi không cần đổi tên chuẩn
+## 4. Using @JsonAlias without renaming the canonical name
 
-Không bắt buộc phải kết hợp `@JsonAlias` với `@JsonProperty`. Nếu tên chuẩn chính là tên Java theo quy tắc Jackson hiện hành, có thể chỉ khai báo alias:
+Combining `@JsonAlias` with `@JsonProperty` is not mandatory. If the canonical name is already the Java name under Jackson's active rules, you can declare only the alias:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonAlias;
@@ -198,21 +198,21 @@ public class CustomerRequest {
 }
 ```
 
-Trong trường hợp này, Jackson đọc được các tên:
+In this case, Jackson reads these names:
 
-- `name` — tên property thông thường.
+- `name` — the regular property name.
 - `customer_name` — alias.
 - `full_name` — alias.
 
-Khi serialize, tên phát ra vẫn là tên chuẩn mà Jackson xác định cho property, ở ví dụ đơn giản này là `name`.
+When serializing, the emitted name remains the canonical name Jackson determines for the property, which in this simple example is `name`.
 
-Nếu hợp đồng JSON có tên chuẩn rõ ràng và khác tên Java, nên khai báo `@JsonProperty` để người đọc code thấy ngay tên đầu ra dự kiến. Alias chỉ mô tả các tên tương thích ở chiều vào.
+If the JSON contract has a clear canonical name that differs from the Java name, declare `@JsonProperty` so readers of the code immediately see the expected output name. Aliases only describe compatible names on the input side.
 
-## 5. Đặt @JsonAlias ở đâu?
+## 5. Where to place @JsonAlias?
 
-`@JsonAlias` có thể được đặt trên field, setter hoặc tham số creator/constructor được Jackson sử dụng để tạo object. Nên chọn một vị trí nhất quán với cách lớp đang khai báo property.
+`@JsonAlias` can be placed on a field, setter, or creator/constructor parameter used by Jackson to instantiate the object. Choose a location consistent with how the class declares properties.
 
-### 5.1. Đặt trên field
+### 5.1. Placing on a field
 
 ```java
 public class ProductRequest {
@@ -233,11 +233,11 @@ public class ProductRequest {
 }
 ```
 
-Cách này dễ đọc khi annotation mô tả trực tiếp một thuộc tính. Jackson cần nhận diện field theo metadata và quy tắc visibility tương ứng; annotation trên field có thể làm field tham gia quá trình introspection ngay cả khi field không public.
+This approach is readable when annotations directly describe a property. Jackson needs to recognize the field according to metadata and corresponding visibility rules; placing annotations on a field can cause it to participate in introspection even when not public.
 
-### 5.2. Đặt trên setter
+### 5.2. Placing on a setter
 
-Nếu dự án tổ chức annotation tại setter, có thể viết:
+If a project organizes annotations on setters, you can write:
 
 ```java
 public class ProductRequest {
@@ -255,11 +255,11 @@ public class ProductRequest {
 }
 ```
 
-Setter là điểm nhận giá trị trong quá trình data binding kiểu JavaBean. Khi một property có annotation ở nhiều thành phần như field, getter và setter, Jackson hợp nhất metadata theo quy tắc property introspection. Tránh khai báo những tên chuẩn hoặc alias mâu thuẫn ở nhiều vị trí khác nhau vì cấu hình sẽ khó hiểu và khó bảo trì.
+A setter is the value-receiving point during JavaBean-style data binding. When a property has annotations on multiple members such as field, getter, and setter, Jackson merges metadata according to property introspection rules. Avoid declaring conflicting canonical names or aliases across different locations because the configuration becomes hard to understand and maintain.
 
-### 5.3. Đặt trên constructor parameter
+### 5.3. Placing on a constructor parameter
 
-Với lớp bất biến, constructor có thể là điểm tạo object. Khi đó, khai báo tên chuẩn và alias tại tham số:
+For immutable classes, a constructor can be the object instantiation point. In that case, declare the canonical name and aliases on the parameter:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonAlias;
@@ -283,9 +283,9 @@ public class ImmutableUserRequest {
 }
 ```
 
-Ở đây, `@JsonProperty` xác định tên property để creator nhận giá trị; `@JsonAlias` thêm các tên đầu vào thay thế. Với constructor nhiều tham số, cần khai báo metadata cho từng tham số theo đúng property tương ứng.
+Here, `@JsonProperty` specifies the property name for the creator to receive the value; `@JsonAlias` adds alternative input names. For multi-parameter constructors, declare metadata for each parameter matching its corresponding property.
 
-Đối với Java record, có thể đặt annotation trên record component khi phiên bản Jackson đang dùng hỗ trợ record và annotation được truyền tới phần tử mà Jackson introspect:
+For Java records, annotations can be placed on record components when the Jackson version in use supports records and propagates annotations to the elements Jackson introspects:
 
 ```java
 public record UserRecord(
@@ -296,20 +296,20 @@ public record UserRecord(
 }
 ```
 
-Record support phụ thuộc major/minor version Jackson và JDK; nếu dự án dùng phiên bản cũ, hãy kiểm tra khả năng hỗ trợ record trước khi áp dụng mẫu này.
+Record support depends on the Jackson major/minor version and JDK; if a project uses an older version, verify record support before adopting this pattern.
 
-## 6. Chấp nhận nhiều thế hệ tên trong quá trình đổi hợp đồng
+## 6. Accepting multiple generations of names during contract changes
 
-Một API có thể đã trải qua nhiều lần đổi tên:
+An API may have undergone several renames:
 
-| Thế hệ client | Tên JSON |
+| Client Generation | JSON Name |
 |---|---|
-| Client cũ nhất | `full_name` |
-| Client trung gian | `name` |
-| Client hiện tại | `displayName` |
-| Hợp đồng chuẩn mới | `display_name` |
+| Oldest client | `full_name` |
+| Intermediate client | `name` |
+| Current client | `displayName` |
+| New canonical contract | `display_name` |
 
-Có thể khai báo tất cả tên đầu vào tại một property:
+You can declare all input names on one property:
 
 ```java
 public class ProfileRequest {
@@ -330,58 +330,58 @@ public class ProfileRequest {
 }
 ```
 
-Cách này đặc biệt hữu ích khi:
+This approach is especially useful when:
 
-- Có nhiều phiên bản client đang được sử dụng ngoài thực tế.
-- Hệ thống nhận dữ liệu từ nhiều nguồn có quy ước đặt tên khác nhau.
-- Cần di chuyển dần từ tên snake_case sang camelCase hoặc ngược lại.
-- Có dữ liệu lịch sử cần đọc lại sau khi mô hình Java được chuẩn hóa.
+- Multiple client versions are active in production.
+- The system receives data from multiple sources with different naming conventions.
+- You need to migrate gradually from snake_case to camelCase or vice versa.
+- Historical data needs to be re-read after the Java model has been standardized.
 
-Dù có thể khai báo nhiều alias, không nên giữ vô hạn các tên cũ. Mỗi alias là một phần của hợp đồng đầu vào mà ứng dụng phải tiếp tục hỗ trợ và kiểm thử. Hãy ghi nhận nguồn dữ liệu nào còn gửi tên cũ, đặt kế hoạch loại bỏ và xóa alias khi không còn client hoặc dữ liệu cần tương thích.
+Although many aliases can be declared, old names should not be kept indefinitely. Each alias is part of the input contract that the application must continue supporting and testing. Track which data sources still send old names, set a deprecation plan, and remove aliases once no clients or data require compatibility.
 
-## 7. @JsonAlias không thay thế các annotation khác
+## 7. @JsonAlias does not replace other annotations
 
-Một số annotation có tên hoặc mục tiêu gần nhau nhưng giải quyết vấn đề khác nhau:
+Several annotations have similar names or goals, yet solve different problems:
 
-| Annotation | Mục đích |
+| Annotation | Purpose |
 |---|---|
-| `@JsonAlias` | Chấp nhận thêm tên property khi deserialize |
-| `@JsonProperty` | Xác định tên property JSON chuẩn và các metadata liên quan |
-| `@JsonNaming` | Áp dụng chiến lược đặt tên property cho một lớp |
-| `@JsonIgnore` | Bỏ qua property theo quy tắc annotation |
-| `@JsonIgnoreProperties` | Bỏ qua các property được liệt kê hoặc property không biết theo cấu hình annotation |
-| `@JsonCreator` | Chỉ định constructor/factory dùng để tạo object khi deserialize |
+| `@JsonAlias` | Accepts additional property names during deserialization |
+| `@JsonProperty` | Specifies the canonical JSON property name and related metadata |
+| `@JsonNaming` | Applies a property naming strategy to a class |
+| `@JsonIgnore` | Ignores a property according to annotation rules |
+| `@JsonIgnoreProperties` | Ignores listed properties or unknown properties according to annotation configuration |
+| `@JsonCreator` | Designates the constructor/factory used to instantiate an object during deserialization |
 
-Ví dụ, `@JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)` có thể đổi quy tắc tên từ `displayName` thành `display_name` cho toàn lớp. Nếu chỉ một property cần nhận tên lịch sử, `@JsonAlias` thường diễn đạt ý định cụ thể hơn.
+For example, `@JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)` can change the naming rule from `displayName` to `display_name` across the entire class. If only one property needs to accept historical names, `@JsonAlias` usually expresses that specific intent better.
 
-Không nên dùng `@JsonIgnoreProperties(ignoreUnknown = true)` để thay cho alias. Cấu hình bỏ qua unknown property làm Jackson bỏ qua mọi tên không nhận diện được theo phạm vi cấu hình; nó không ánh xạ tên cũ vào property cần thiết. Nếu client gửi `name` và ứng dụng chỉ bỏ qua unknown property, giá trị đó có thể không được gán vào `displayName`.
+Do not use `@JsonIgnoreProperties(ignoreUnknown = true)` in place of an alias. Configuring unknown property ignoring makes Jackson ignore all unrecognized names within its scope; it does not map old names into the needed property. If a client sends `name` and the application only ignores unknown properties, that value might not be assigned to `displayName`.
 
-## 8. Alias là tên thuộc tính, không phải bí danh của giá trị
+## 8. Aliases are property names, not value aliases
 
-`@JsonAlias` tác động lên **key của object JSON**, không tác động lên value.
+`@JsonAlias` operates on **JSON object keys**, not on values.
 
-Ví dụ, alias sau cho phép hai tên key:
+For example, the following alias allows two key names:
 
 ```java
 @JsonAlias({"state", "current_state"})
 private String status;
 ```
 
-Nó có thể đọc:
+It can read:
 
 ```json
 {"state": "ACTIVE"}
 ```
 
-hoặc:
+or:
 
 ```json
 {"current_state": "ACTIVE"}
 ```
 
-Nhưng nếu hệ thống cũ gửi giá trị `"enabled"` thay cho `"ACTIVE"`, `@JsonAlias` không tự chuyển đổi giá trị đó. Đó là bài toán ánh xạ giá trị, có thể xử lý bằng enum, `@JsonCreator`, custom deserializer hoặc tầng chuyển đổi dữ liệu.
+However, if a legacy system sends the value `"enabled"` instead of `"ACTIVE"`, `@JsonAlias` does not automatically convert that value. That is a value-mapping problem, which can be handled via an enum, `@JsonCreator`, a custom deserializer, or a data transformation layer.
 
-Ví dụ enum nhận các giá trị lịch sử:
+Example enum accepting historical values:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonCreator;
@@ -403,13 +403,13 @@ public enum AccountStatus {
 }
 ```
 
-Trong ví dụ này, `@JsonCreator` xử lý các cách viết của value. Nó độc lập với việc `@JsonAlias` xử lý tên property.
+In this example, `@JsonCreator` handles variations of the value. It is independent of `@JsonAlias` handling property names.
 
-## 9. Alias có phân biệt chữ hoa/chữ thường không?
+## 9. Are aliases case-sensitive?
 
-Mặc định, tên property JSON được so khớp theo quy tắc phân biệt chữ hoa/chữ thường. Ví dụ alias `user_name` không mặc nhiên có nghĩa là `USER_NAME` hoặc `User_Name` cũng được chấp nhận.
+By default, JSON property names are matched using case-sensitive rules. For example, an alias `user_name` does not implicitly mean `USER_NAME` or `User_Name` is also accepted.
 
-Nếu hệ thống thực sự cần so khớp không phân biệt chữ hoa/chữ thường, Jackson có tính năng cấu hình:
+If a system genuinely needs case-insensitive matching, Jackson provides a configuration feature:
 
 ```java
 import com.fasterxml.jackson.databind.json.JsonMapper;
@@ -419,11 +419,11 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ```
 
-Tính năng này ảnh hưởng đến việc nhận diện property nói chung, không chỉ riêng alias. Vì vậy, chỉ bật khi hợp đồng đầu vào cho phép sự khác biệt về chữ hoa/chữ thường; tránh bật toàn cục chỉ để sửa một tên cũ đơn lẻ.
+This feature affects property recognition in general, not just aliases. Therefore, enable it only when the input contract permits case differences; avoid enabling it globally just to fix a single legacy name.
 
-## 10. Xử lý payload chứa đồng thời tên chuẩn và alias
+## 10. Handling payloads containing both canonical name and alias
 
-Một payload không nên gửi nhiều key cùng đại diện cho một property:
+A payload should not send multiple keys representing the same property:
 
 ```json
 {
@@ -432,17 +432,17 @@ Một payload không nên gửi nhiều key cùng đại diện cho một proper
 }
 ```
 
-Cả `display_name` và `name` đều trỏ đến `displayName`. Trong quá trình binding, giá trị được gán có thể bị ghi đè theo thứ tự các thuộc tính được xử lý và cơ chế tạo object đang dùng. Với creator property hoặc cấu hình đặc biệt, kết quả cũng cần được kiểm tra theo trường hợp cụ thể.
+Both `display_name` and `name` point to `displayName`. During binding, the assigned value can be overwritten depending on the order properties are processed and the object instantiation mechanism used. With creator properties or special configurations, the outcome also needs to be checked per specific case.
 
-Không nên dựa vào thứ tự key để quyết định giá trị nghiệp vụ. Cách an toàn hơn là quy định client chỉ gửi một trong các tên được chấp nhận. Nếu cần phát hiện payload mơ hồ, hãy xác thực JSON trước khi bind hoặc dùng custom deserializer để từ chối khi có nhiều tên cùng xuất hiện.
+Do not rely on key order to determine business values. A safer approach is to require clients to send only one of the accepted names. If ambiguous payloads must be detected, validate the JSON before binding or use a custom deserializer to reject payloads when multiple names appear together.
 
-Tương tự, nếu payload chứa một alias nhiều lần hoặc lặp lại key JSON, không nên xem hành vi ghi đè mặc định là một quy tắc nghiệp vụ. Dữ liệu đầu vào cần có một biểu diễn duy nhất cho mỗi giá trị logic.
+Similarly, if a payload repeats an alias multiple times or duplicates JSON keys, do not treat default overwrite behavior as a business rule. Input data should have a single representation per logical value.
 
-## 11. Kiểm thử @JsonAlias
+## 11. Testing @JsonAlias
 
-Nên kiểm thử cả hai chiều: mọi tên cũ được đọc đúng và tên chuẩn được phát ra khi serialize.
+Test both directions: all legacy names are read properly and the canonical name is emitted during serialization.
 
-Ví dụ JUnit:
+JUnit example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -490,48 +490,47 @@ class UserRequestTest {
 }
 ```
 
-Các test nên được mở rộng theo hợp đồng thực tế:
+Tests should be expanded to match the actual contract:
 
-- Một test cho mỗi alias còn được hỗ trợ.
-- Một test cho tên chuẩn.
-- Một test xác nhận đầu ra chỉ dùng tên chuẩn.
-- Một test cho giá trị null hoặc thiếu trường nếu hai trường hợp có ý nghĩa khác nhau.
-- Một test cho payload chứa đồng thời alias và tên chuẩn nếu ứng dụng cần từ chối hoặc xác định chính sách rõ ràng.
-- Một test cho phiên bản DTO/record/creator thực tế đang dùng.
+- One test for each supported alias.
+- One test for the canonical name.
+- One test verifying that output uses only the canonical name.
+- One test for null values or missing fields if those two cases have different meanings.
+- One test for payloads containing both an alias and the canonical name if the application needs to reject them or define a clear policy.
+- One test for the actual DTO/record/creator version in use.
 
-## 12. Những giới hạn cần nhớ
+## 12. Limitations to keep in mind
 
-`@JsonAlias` là công cụ tương thích tên property đơn giản, không phải cơ chế chuyển đổi schema tổng quát.
+`@JsonAlias` is a simple property-name compatibility tool, not a general-purpose schema migration mechanism.
 
-- Alias không đổi tên thuộc tính trong Java.
-- Alias không làm thay đổi tên được serialize.
-- Alias không chuyển đổi value, kiểu dữ liệu hoặc cấu trúc JSON lồng nhau.
-- Alias không tự động chấp nhận mọi tên gần giống hoặc khác chữ hoa/chữ thường.
-- Alias không thay thế xác thực payload hoặc quản lý phiên bản API.
-- Alias không giải quyết trường hợp hai key cùng xuất hiện nhưng mang giá trị mâu thuẫn.
+- Aliases do not rename properties in Java.
+- Aliases do not alter serialized output names.
+- Aliases do not convert values, data types, or nested JSON structures.
+- Aliases do not automatically accept similar names or different letter casing.
+- Aliases do not replace payload validation or API versioning.
+- Aliases do not resolve cases where two keys appear together with conflicting values.
 
-Nếu cần đổi cấu trúc sâu hơn, ví dụ một trường cũ dạng chuỗi được thay bằng object lồng nhau, nên dùng DTO tương thích riêng hoặc custom deserializer để kiểm soát việc chuyển đổi. Không nên cố ép một danh sách alias xử lý một thay đổi schema lớn.
+If deeper structural changes are needed—for example, an old string field replaced by a nested object—use a separate compatibility DTO or custom deserializer to control the transformation. Do not try to force a list of aliases to handle a major schema change.
 
-## 13. Quy trình loại bỏ tên cũ
+## 13. Process for retiring legacy names
 
-Một quy trình chuyển đổi có thể triển khai theo các bước:
+A migration process can follow these steps:
 
-1. Xác định tên chuẩn mới và các tên lịch sử đang xuất hiện trong dữ liệu.
-2. Thêm `@JsonAlias` cho những tên cũ cần tiếp tục hỗ trợ.
-3. Giữ tên chuẩn bằng `@JsonProperty` khi hợp đồng cần quy định rõ.
-4. Kiểm thử đọc dữ liệu của từng thế hệ client và kiểm thử JSON đầu ra.
-5. Theo dõi nguồn hoặc phiên bản client còn gửi alias cũ bằng log/metric phù hợp, tránh ghi log dữ liệu nhạy cảm.
-6. Thông báo thời hạn ngừng hỗ trợ tên cũ theo chính sách API.
-7. Sau khi dữ liệu và client cũ đã được di chuyển, xóa alias không còn cần thiết và cập nhật test.
+1. Identify the new canonical name and historical names appearing in data.
+2. Add `@JsonAlias` for the legacy names that still need support.
+3. Keep the canonical name with `@JsonProperty` when the contract needs to state it explicitly.
+4. Test reading data from each client generation and test the output JSON.
+5. Monitor which sources or client versions still send old aliases using appropriate logs/metrics, avoiding logging sensitive data.
+6. Announce the deprecation deadline for old names according to API policy.
+7. Once legacy clients and data have migrated, remove unnecessary aliases and update tests.
 
-Alias là một cầu nối trong giai đoạn chuyển đổi. Nó hữu ích nhất khi có kế hoạch kết thúc rõ ràng, thay vì tích lũy mãi các tên cũ trong DTO.
+An alias is a bridge during a transition period. It is most effective when there is a clear retirement plan, rather than accumulating legacy names in DTOs indefinitely.
 
-## 14. Ghi nhớ
+## 14. Key takeaways
 
-- `@JsonAlias` cho phép một property nhận nhiều tên JSON khi deserialize.
-- Kết hợp `@JsonProperty("canonical_name")` với `@JsonAlias({"oldName", "older_name"})` để tách tên chuẩn và tên tương thích.
-- Serialize vẫn dùng tên chuẩn; alias không tạo nhiều key trong JSON đầu ra.
-- Alias áp dụng cho key/property, không đổi value; dùng enum creator hoặc custom deserializer nếu cần ánh xạ giá trị.
-- Tránh payload chứa đồng thời nhiều tên cho cùng một property và kiểm thử chính sách khi có xung đột.
-- Giữ danh sách alias ngắn gọn, theo dõi client cũ và loại bỏ alias khi hết nhu cầu tương thích.
-
+- `@JsonAlias` allows a property to accept multiple JSON names during deserialization.
+- Combine `@JsonProperty("canonical_name")` with `@JsonAlias({"oldName", "older_name"})` to separate the canonical name from compatibility names.
+- Serialization still uses the canonical name; aliases do not create multiple keys in output JSON.
+- Aliases apply to keys/properties, not values; use an enum creator or custom deserializer if value mapping is needed.
+- Avoid payloads containing multiple names for the same property simultaneously and test conflict policies.
+- Keep alias lists concise, track legacy clients, and remove aliases once compatibility is no longer required.

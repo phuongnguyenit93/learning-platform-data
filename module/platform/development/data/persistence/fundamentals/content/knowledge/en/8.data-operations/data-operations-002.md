@@ -1,80 +1,80 @@
-# Đọc theo khóa và biểu diễn trường hợp không tìm thấy
+# Reading by Key and Representing Not Found
 
-Một ứng dụng Java thường nhận một định danh, chẳng hạn `orderId` hoặc `customerId`, rồi cần lấy đúng bản ghi tương ứng. Khi bản ghi tồn tại, câu chuyện khá đơn giản: đọc dữ liệu, ánh xạ sang đối tượng và trả về cho tầng nghiệp vụ. Khi không có kết quả, quyết định trở nên quan trọng hơn: **trả `null`, `Optional.empty()`, ném ngoại lệ, trả HTTP 404, hay thử lại?**
+A Java application often receives an identifier, such as `orderId` or `customerId`, and needs to retrieve the exact corresponding record. When the record exists, the story is straightforward: read the data, map it to an object, and return it to the business layer. When no result is returned, the decision becomes far more critical: **return `null`, `Optional.empty()`, throw an exception, return HTTP 404, or retry?**
 
-Cần phân biệt “không tìm thấy bản ghi phù hợp” với “không được phép xem bản ghi”, “bản ghi đã bị xóa mềm”, “đang đọc replica chưa cập nhật” và “database không thể trả lời”. Nếu gộp tất cả vào một kết quả rỗng, hệ thống có thể che giấu lỗi vận hành, tạo bản ghi trùng hoặc để lộ thông tin giữa các tenant.
+It is essential to distinguish "no matching record found" from "not authorized to view the record," "record was soft-deleted," "reading from a lagging replica," and "database cannot answer." If all of these are collapsed into an empty result, the system can hide operational failures, create duplicate records, or leak information across tenants.
 
-Bài học nằm trong chương **Thao tác dữ liệu** của module **DATA_PERSISTENCE_FUNDAMENTALS**. Mục tiêu là thiết kế đường đọc theo khóa từ SQL, repository và Java service tới API, đặt trong bối cảnh persistence bền vững: mô hình dữ liệu, lược đồ và chỉ mục, giao dịch, cô lập, kiểm soát đồng thời, bảo mật, phục hồi và hiệu năng.
+This lesson is part of the **Data Operations** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. The goal is to design key-based read paths from SQL, repositories, and Java services up to the API, within the context of durable persistence: data models, schemas and indexes, transactions, isolation, concurrency control, security, recovery, and performance.
 
-## 1. Mục tiêu và tình huống xuất phát
+## 1. Objectives and starting scenario
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt khóa định danh, khóa tra cứu và các điều kiện giới hạn khả năng nhìn thấy bản ghi.
-2. Viết truy vấn đọc theo khóa trả về **0 hoặc 1 hàng** dựa trên constraint được thiết kế đúng.
-3. Biểu diễn trường hợp vắng mặt bằng `Optional<T>` hoặc kiểu kết quả có ý nghĩa, không đồng nhất với lỗi truy cập dữ liệu.
-4. Dùng JDBC, JPA/Spring Data hoặc tầng repository với hợp đồng trả kết quả rõ ràng.
-5. Ánh xạ kết quả đọc sang HTTP 200, 404, 403, 410 hay 5xx theo đúng chính sách API.
-6. Đánh giá tác động của transaction, xóa mềm, quyền theo tenant, cache và replica đến ý nghĩa “không tìm thấy”.
-7. Kiểm thử cả trường hợp bản ghi có thật, vắng mặt, bị che theo quyền, đã xóa và database gặp lỗi.
+1. Distinguish identity keys, lookup keys, and visibility conditions that restrict record visibility.
+2. Write key-based read queries returning **0 or 1 row** backed by properly designed constraints.
+3. Represent absence using `Optional<T>` or a meaningful result type rather than conflating it with data-access failures.
+4. Use JDBC, JPA/Spring Data, or a repository layer with an explicit return contract.
+5. Map read outcomes to HTTP 200, 404, 403, 410, or 5xx according to API policy.
+6. Assess how transactions, soft deletes, tenant permissions, caches, and replicas affect the meaning of "not found."
+7. Test cases where the record exists, is absent, is hidden by authorization, is deleted, or the database fails.
 
-### Tình huống minh họa
+### Illustrative scenario
 
-Giả sử API phục vụ yêu cầu:
+Suppose an API serves the request:
 
 ```http
 GET /api/orders/19b5246b-ccbc-410b-a02f-dcde7a29df97
 Authorization: Bearer <access-token>
 ```
 
-Đường xử lý dự kiến:
+Expected processing path:
 
 ```mermaid
 flowchart TD
-    A["HTTP GET /orders/{id}"] --> B["Xác thực người dùng và tenant"]
-    B --> C["Tạo khóa tra cứu<br/>(tenantId, orderId)"]
-    C --> D["SELECT bằng khóa + chính sách hiển thị"]
-    D --> E{"Kết quả?"}
-    E -->|"1 hàng hợp lệ"| F["Kiểm tra quyền bổ sung / ánh xạ DTO"]
-    E -->|"0 hàng"| G["Trả vắng mặt theo chính sách"]
-    E -->|"Lỗi DB / timeout"| H["Xử lý lỗi vận hành, không giả vắng mặt"]
-    F --> I["HTTP 200 + dữ liệu"]
-    G --> J["HTTP 404 hoặc trạng thái phù hợp"]
-    H --> K["5xx / thông báo có thể retry"]
+    A["HTTP GET /orders/{id}"] --> B["Authenticate user and tenant"]
+    B --> C["Build lookup key<br/>(tenantId, orderId)"]
+    C --> D["SELECT by key + visibility policy"]
+    D --> E{"Outcome?"}
+    E -->|"1 valid row"| F["Additional authorization check / DTO mapping"]
+    E -->|"0 rows"| G["Return absence per policy"]
+    E -->|"DB error / timeout"| H["Handle operational error, do not fake absence"]
+    F --> I["HTTP 200 + data"]
+    G --> J["HTTP 404 or appropriate status"]
+    H --> K["5xx / retryable notice"]
 ```
 
-Một định danh trong URL không tự mang theo quyền truy cập. `orderId` giúp chọn đối tượng; danh tính người dùng và chính sách bảo mật quyết định đối tượng đó có được lộ hay không.
+An identifier in a URL does not carry access permission by itself. `orderId` selects the target object; the user's identity and security policy determine whether that object may be disclosed.
 
-## 2. “Đọc theo khóa” là một hợp đồng dữ liệu
+## 2. "Reading by key" is a data contract
 
-**Khóa định danh** là một giá trị hoặc một bộ giá trị được thiết kế để xác định duy nhất một thực thể trong phạm vi đã nêu. **Khóa truy cập** là giá trị hoặc bộ giá trị dùng trong điều kiện tìm kiếm. Chúng có thể giống nhau, nhưng không nhất thiết.
+An **identity key** is a value or tuple of values designed to uniquely identify an entity within a stated scope. An **access/lookup key** is the value or tuple used in search criteria. They may be the same, but not necessarily.
 
-| Loại khóa | Ví dụ | Kết quả mong muốn |
+| Key type | Example | Expected result |
 | --- | --- | --- |
-| Khóa chính của đơn | `(tenant_id, order_id)` | Tối đa một đơn |
-| Khóa nghiệp vụ duy nhất | `(tenant_id, source_system, external_order_id)` | Tối đa một ánh xạ đến đơn |
-| Khóa ngoại | `(tenant_id, customer_id)` trong bảng đơn | Có thể tìm nhiều đơn của một khách |
-| Chỉ mục tìm kiếm | `(tenant_id, status, created_at)` | Một danh sách đơn |
-| Khóa đối tượng ngoài DB | `bucket + object_key` | Một object hoặc một version, tùy hợp đồng |
-| Khóa phân vùng | `tenant_id` hoặc ngày tạo | Xác định vùng dữ liệu, không tự bảo đảm duy nhất |
+| Order primary key | `(tenant_id, order_id)` | At most one order |
+| Unique business key | `(tenant_id, source_system, external_order_id)` | At most one mapping to an order |
+| Foreign key | `(tenant_id, customer_id)` in the orders table | May match multiple orders for one customer |
+| Search index | `(tenant_id, status, created_at)` | A list of orders |
+| External storage key | `bucket + object_key` | One object or one version, depending on contract |
+| Partition key | `tenant_id` or creation date | Locates a data partition; does not guarantee uniqueness |
 
-Gọi một phương thức là `findOneByStatus` không khiến `status` trở thành khóa duy nhất. Nhiều đơn có trạng thái `PAID`. Nếu nghiệp vụ yêu cầu lấy đúng một hàng, phải có **bất biến duy nhất** tương ứng trong schema hoặc hợp đồng dữ liệu.
+Naming a method `findOneByStatus` does not make `status` a unique key. Many orders have status `PAID`. If business logic expects at most one row, there must be a corresponding **uniqueness invariant** in the schema or data contract.
 
-### 2.1. Ba kết quả cần phân biệt
+### 2.1. Three outcomes to distinguish
 
-Với truy vấn được kỳ vọng trả tối đa một hàng:
+For a query expected to return at most one row:
 
-| Số hàng phù hợp | Ý nghĩa | Xử lý |
+| Matching row count | Meaning | Handling |
 | --- | --- | --- |
-| **0** | Không có hàng *phù hợp với điều kiện đọc tại thời điểm và góc nhìn hiện tại* | Trả giá trị vắng mặt có chủ đích |
-| **1** | Có một hàng thỏa khóa và bộ lọc | Đọc, kiểm tra quyền và ánh xạ dữ liệu |
-| **Nhiều hơn 1** | Giả định duy nhất đã sai, hoặc truy vấn JOIN nhân dòng | Điều tra constraint/truy vấn; không âm thầm lấy hàng đầu |
+| **0** | No row *matches the read condition at the current time and visibility scope* | Return an intentional absence value |
+| **1** | One row satisfies the key and filters | Read, check permissions, and map data |
+| **More than 1** | Uniqueness assumption is false, or a JOIN multiplied rows | Investigate constraint/query; do not silently pick the first row |
 
-Một câu `SELECT ... LIMIT 1` không chứng minh dữ liệu là duy nhất; nó chỉ cắt kết quả. Nếu bộ khóa phải duy nhất, đặt `PRIMARY KEY` hoặc `UNIQUE` ở database và kiểm tra đúng phạm vi.
+A `SELECT ... LIMIT 1` does not prove data is unique; it only truncates the output. If a key tuple must be unique, place a `PRIMARY KEY` or `UNIQUE` constraint in the database and verify the proper scope.
 
-### 2.2. “Không tìm thấy” luôn phụ thuộc ngữ cảnh
+### 2.2. "Not found" always depends on context
 
-Truy vấn:
+This query:
 
 ```sql
 SELECT *
@@ -82,7 +82,7 @@ FROM orders
 WHERE order_id = :order_id;
 ```
 
-và truy vấn:
+and this query:
 
 ```sql
 SELECT *
@@ -92,13 +92,13 @@ WHERE tenant_id = :authorized_tenant_id
   AND deleted_at IS NULL;
 ```
 
-có thể trả kết quả khác nhau. Truy vấn thứ hai định nghĩa “tìm thấy” là **một đơn thuộc tenant được phép và chưa bị xóa mềm**. Giá trị vắng mặt của nó không chứng minh rằng ID chưa từng tồn tại trong toàn bộ database.
+can return different results. The second query defines "found" as **an order belonging to the authorized tenant that has not been soft-deleted**. Its empty result does not prove that the ID never existed anywhere in the database.
 
-Do đó, chữ ký repository và tài liệu API cần mô tả điều kiện đọc: theo tenant, trạng thái hiển thị, thời điểm, phiên bản hay khả năng tồn tại vật lý.
+Therefore, repository signatures and API documentation should state the read criteria: tenant scope, visibility status, point in time, version, or physical existence.
 
-## 3. Thiết kế schema và khóa trước khi viết Java
+## 3. Design schema and keys before writing Java
 
-Ví dụ PostgreSQL cho hệ thống nhiều tenant:
+PostgreSQL example for a multi-tenant system:
 
 ```sql
 CREATE TABLE customers (
@@ -125,12 +125,12 @@ CREATE TABLE orders (
 );
 ```
 
-Hai quyết định chính:
+Two key design decisions:
 
-- `PRIMARY KEY (tenant_id, order_id)` bảo đảm tối đa một hàng ứng với bộ khóa trong bảng.
-- FK ghép `(tenant_id, customer_id)` ngăn đơn của tenant này tham chiếu khách hàng của tenant khác.
+- `PRIMARY KEY (tenant_id, order_id)` guarantees at most one row per key tuple in the table.
+- The composite FK `(tenant_id, customer_id)` prevents an order in one tenant from referencing a customer in another tenant.
 
-Truy vấn tìm đơn còn hoạt động:
+Query to find an active order:
 
 ```sql
 SELECT
@@ -142,26 +142,26 @@ WHERE tenant_id = :tenant_id
   AND deleted_at IS NULL;
 ```
 
-Nếu không có hàng, đó là kết quả vắng mặt **theo hợp đồng chỉ đọc đơn chưa xóa**. Nếu cần biết bản ghi đã bị xóa mềm, phải có một đường đọc khác với quyền phù hợp.
+If no row is returned, that is an absence result **under the active-orders-only read contract**. If callers need to know whether a record was soft-deleted, a separate read path with appropriate authorization is required.
 
-### 3.1. Chỉ mục của khóa chính và truy vấn thực tế
+### 3.1. Primary key indexes and actual queries
 
-PostgreSQL thường tạo một unique B-tree index cho PK. Với điều kiện `tenant_id = ... AND order_id = ...`, index từ PK có thể phục vụ tìm kiếm rất hiệu quả. Thông thường **không cần tạo lại một index trùng hệt**.
+PostgreSQL normally creates a unique B-tree index for a PK. For `tenant_id = ... AND order_id = ...`, the PK index serves lookups very efficiently. Typically **there is no need to create an identical duplicate index**.
 
-Tuy nhiên, “đọc theo một khóa” không đồng nghĩa mọi truy vấn đều cần index mới:
+However, "reading by a key" does not mean every query needs a new index:
 
-- Một bảng rất nhỏ có thể được quét tuần tự hiệu quả hơn.
-- Chỉ mục ghép có thứ tự cột; tìm theo cột thứ hai mà bỏ cột đầu có thể khác về hiệu năng.
-- Bộ lọc `deleted_at IS NULL` và quyền có thể ảnh hưởng access plan.
-- Mọi index tăng chi phí ghi, dung lượng, WAL và bảo trì.
+- A very small table may be scanned sequentially more efficiently.
+- Composite indexes depend on column order; filtering on the second column without the first can perform differently.
+- `deleted_at IS NULL` and permission filters can affect the access plan.
+- Every index adds write cost, storage overhead, WAL volume, and maintenance work.
 
-Dùng `EXPLAIN`, `EXPLAIN (ANALYZE, BUFFERS)` trong môi trường phù hợp và đo dữ liệu thực. Không dùng câu `LIMIT 1` để che việc thiếu ràng buộc duy nhất.
+Use `EXPLAIN` and `EXPLAIN (ANALYZE, BUFFERS)` in an appropriate environment and measure against realistic data. Never use `LIMIT 1` to hide missing uniqueness constraints.
 
-### 3.2. Khóa nghiệp vụ không phải lúc nào cũng bền vững
+### 3.2. Business keys are not always immutable
 
-Email, số điện thoại và tên hiển thị thường thay đổi. Nếu API đọc khách hàng theo email, phương thức có thể là `findByCurrentEmail` chứ không nên giả định đó là ID bất biến.
+Emails, phone numbers, and display names change. If an API looks up a customer by email, the method might be named `findByCurrentEmail` rather than assuming it is an immutable ID.
 
-Với ID từ hệ thống ngoài, cần namespace:
+For IDs from external systems, namespace them:
 
 ```sql
 CREATE TABLE external_order_ids (
@@ -175,82 +175,82 @@ CREATE TABLE external_order_ids (
 );
 ```
 
-Khóa `(tenant_id, source_system, external_order_id)` chỉ ra đúng một ánh xạ. Nếu không có ánh xạ, điều đó chưa nhất thiết có nghĩa đơn nội bộ không tồn tại; có thể mã nguồn chưa được đăng ký hoặc đang chờ đồng bộ.
+The key `(tenant_id, source_system, external_order_id)` identifies exactly one mapping. If no mapping exists, that does not necessarily mean the internal order does not exist; the external code may simply not have been registered yet or may still be syncing.
 
-## 4. Biểu diễn sự vắng mặt: không đồng nhất với lỗi
+## 4. Representing absence: never conflate it with errors
 
-Tầng persistence cần đưa ra một **hợp đồng trả kết quả** đủ rõ để caller không phải đoán ý nghĩa.
+The persistence layer must expose a **return contract** clear enough that callers do not have to guess what a result means.
 
-| Tình huống | Biểu diễn phù hợp | Không nên làm |
+| Scenario | Appropriate representation | What not to do |
 | --- | --- | --- |
-| Truy vấn hợp lệ, không có hàng phù hợp | `Optional.empty()`, kiểu `NotFound`, hoặc `null` nếu API đã định nghĩa chặt chẽ | Ném “database unavailable” |
-| Có hàng | `Optional.of(value)`, `Found(value)` | Trả payload không kiểm tra quyền |
-| Kết nối hỏng, timeout, lỗi SQL | Ngoại lệ/kiểu lỗi vận hành riêng | Trả `Optional.empty()` |
-| Nhiều hàng dù khóa phải duy nhất | Lỗi bất biến/dữ liệu hoặc truy vấn | Chỉ lấy hàng đầu và tiếp tục |
-| Bản ghi bị xóa mềm | `NotFound` hoặc `Gone` tùy quyền và hợp đồng | Mặc định tiết lộ lịch sử xóa cho mọi caller |
-| Người dùng không có quyền | Kết quả từ lớp authorization, có thể che sự tồn tại | Xem ID khó đoán là có quyền |
-| Replica chưa thấy ghi mới | Kết quả chưa đồng bộ với primary theo consistency contract | Kết luận “chưa từng tồn tại” |
-| Không parse được dữ liệu đã đọc | Lỗi dữ liệu/cấu trúc hoặc compatibility | Coi như không có bản ghi |
+| Valid query, no matching row | `Optional.empty()`, a `NotFound` type, or `null` if strictly defined by the API | Throw "database unavailable" |
+| Row exists | `Optional.of(value)`, `Found(value)` | Return payload without checking permissions |
+| Broken connection, timeout, SQL error | Exception / dedicated operational error type | Return `Optional.empty()` |
+| Multiple rows when key should be unique | Invariant/data or query error | Pick the first row and continue |
+| Soft-deleted record | `NotFound` or `Gone` depending on permissions and contract | Expose deletion history to every caller by default |
+| User lacks permission | Result from authorization layer, possibly hiding existence | Treat hard-to-guess IDs as authorization |
+| Replica has not seen recent write | Result not yet synced with primary per consistency contract | Conclude "never existed" |
+| Unparseable stored data | Data/structural or compatibility error | Treat as no record |
 
-### 4.1. Vì sao `Optional<T>` phù hợp cho một phép tìm đơn giản?
+### 4.1. Why is `Optional<T>` suited for a simple lookup?
 
-`Optional<OrderSnapshot>` thể hiện một phép đọc **có thể có hoặc không có một giá trị**. Caller buộc phải xem xét trường hợp vắng mặt thông qua API của kiểu đó.
+`Optional<OrderSnapshot>` expresses a read that **may or may not yield a value**. The caller is forced to consider the absent case through the type's API.
 
 ```java
 Optional<OrderSnapshot> result = repository.findActiveById(key);
 
 if (result.isPresent()) {
     OrderSnapshot order = result.get();
-    // Xử lý đơn hợp lệ.
+    // Process valid order.
 } else {
-    // Không có đơn đang hiển thị tương ứng với key.
+    // No visible order matches key.
 }
 ```
 
-Có thể diễn đạt gọn hơn bằng `map`, `orElseGet` hoặc `orElseThrow`, tùy tầng nghiệp vụ. `Optional` **không biểu diễn nguyên nhân vắng mặt**; nếu cần phân biệt “đã xóa”, “đang chờ công bố” hay “không tồn tại”, nên dùng một kiểu kết quả chi tiết hơn.
+This can be expressed more concisely with `map`, `orElseGet`, or `orElseThrow`, depending on the business layer. `Optional` **does not express why a record is absent**; if you need to distinguish "deleted," "pending publication," or "does not exist," use a richer result type.
 
-Quy ước hữu ích cho Java:
+Useful conventions in Java:
 
-- Phương thức repository kiểu `findBy...` trả `Optional<T>` khi tối đa một hàng và vắng mặt là bình thường.
-- Phương thức bắt buộc tồn tại kiểu `require...` có thể chuyển `Optional.empty()` thành ngoại lệ miền nghiệp vụ.
-- Không trả `null` từ phương thức khai báo `Optional<T>`; dùng `Optional.empty()`.
-- Không nhét `null` vào `Optional.of(...)`. Nếu mapping cho phép giá trị nullable, cần xử lý rõ.
-- Không dùng `Optional` để nuốt `SQLException` hay lỗi kết nối.
+- Repository `findBy...` methods return `Optional<T>` when at most one row is expected and absence is normal.
+- Mandatory-existence `require...` methods can convert `Optional.empty()` into a domain exception.
+- Never return `null` from a method declared to return `Optional<T>`; return `Optional.empty()`.
+- Never pass `null` into `Optional.of(...)`. If a mapping allows nullable values, handle it explicitly.
+- Never use `Optional` to swallow `SQLException` or connection failures.
 
-### 4.2. Phân biệt “không có hàng” với “cột có giá trị NULL”
+### 4.2. Distinguishing "no row" from "column with NULL value"
 
-Hai tình huống rất khác:
+Two very different situations:
 
 ```text
-SELECT trả 0 hàng:
-    -> Không có bản ghi phù hợp.
+SELECT returns 0 rows:
+    -> No matching record exists.
 
-SELECT trả 1 hàng, note = NULL:
-    -> Có bản ghi, riêng trường note chưa có giá trị.
+SELECT returns 1 row, note = NULL:
+    -> Record exists; only the note field has no value.
 ```
 
-Nếu map một hàng mà `note` là `NULL` thành `Optional.empty()` cho toàn bộ entity, ứng dụng đã đánh mất sự tồn tại của bản ghi. `ResultSet.next()` trong JDBC xác định **có hàng hay không**; các getter của cột xác định **giá trị bên trong hàng**. Với cột primitive getter, có thể cần `wasNull()` để phân biệt SQL NULL với giá trị mặc định primitive.
+If mapping a row whose `note` is `NULL` produces `Optional.empty()` for the whole entity, the application loses the existence of the record. In JDBC, `ResultSet.next()` determines **whether a row exists**; column getters determine **values inside the row**. With primitive getters, `wasNull()` may be needed to distinguish SQL NULL from a primitive default.
 
-### 4.3. Ngoại lệ cho “không thấy” nên đặt ở đúng tầng
+### 4.3. Place "not found" exceptions at the right layer
 
-Repository có thể coi vắng mặt là kết quả bình thường:
+A repository can treat absence as a normal result:
 
 ```java
 Optional<OrderSnapshot> findActiveById(OrderKey key);
 ```
 
-Nhưng nghiệp vụ “xác nhận một đơn” yêu cầu đơn phải tồn tại, nên service có thể ném:
+But a use case such as "confirm an order" requires the order to exist, so the service can throw:
 
 ```java
 OrderSnapshot order = repository.findActiveById(key)
         .orElseThrow(() -> new OrderNotFoundException(key.orderId()));
 ```
 
-Đây là **ngoại lệ nghiệp vụ**, không phải lỗi database. Nó nên được ánh xạ sang kết quả hợp đồng API (ví dụ 404) tại ranh giới HTTP, không bị bắt chung với mọi ngoại lệ để trả 500 hoặc che lỗi.
+This is a **business exception**, not a database failure. It should be mapped to the API contract response (e.g., 404) at the HTTP boundary rather than caught in a catch-all handler that returns 500 or masks real failures.
 
-## 5. JDBC: đọc đúng một hàng bằng khóa
+## 5. JDBC: reading exactly one row by key
 
-Ví dụ Java 17 dưới đây đọc một đơn đang hoạt động. `tenantId` phải đến từ ngữ cảnh tenant đã được xác thực; `orderId` được parse/kiểm tra trước khi truy vấn. Ví dụ không tự xử lý toàn bộ phân quyền theo chủ đơn.
+The Java 17 example below reads an active order. `tenantId` must come from an authenticated tenant context; `orderId` is parsed/validated prior to querying. The example does not handle full per-owner authorization on its own.
 
 ```java
 import javax.sql.DataSource;
@@ -314,7 +314,7 @@ public final class JdbcOrderReader {
                         result.getBigDecimal("total_amount"),
                         result.getLong("row_version"));
 
-                // PK bảo đảm tối đa một hàng theo bộ khóa trong bảng.
+                // The PK guarantees at most one row for this key tuple in the table.
                 return Optional.of(order);
             }
         }
@@ -322,19 +322,19 @@ public final class JdbcOrderReader {
 }
 ```
 
-Những nguyên tắc cần chú ý:
+Principles to keep in mind:
 
-- Dùng `PreparedStatement` thay vì nối chuỗi đầu vào vào SQL để tránh SQL injection và xử lý kiểu dữ liệu đúng.
-- Phân biệt `!result.next()` (không có hàng) với lỗi `executeQuery()` hoặc `getConnection()`.
-- Dùng `try-with-resources` để đóng `ResultSet`, `PreparedStatement` và `Connection`.
-- PK của ví dụ bảo đảm 0 hoặc 1 hàng khi truy vấn trực tiếp bảng `orders` với đủ bộ khóa; với một JOIN 1-N khác, không thể suy rằng kết quả vẫn một hàng.
-- Không bắt `SQLException` rồi trả `Optional.empty()`. Caller cần biết dịch vụ dữ liệu đã thất bại.
-- `row_version` được khai báo `NOT NULL` với mặc định; nếu là cột nullable, `getLong` cần `wasNull()` để biết có NULL hay không.
-- Ví dụ không thiết lập timeout và policy retry; ứng dụng production nên dùng connection pool, query/transaction timeout và giám sát phù hợp.
+- Use `PreparedStatement` instead of string concatenation into SQL to prevent SQL injection and ensure proper type binding.
+- Distinguish `!result.next()` (no rows) from failures in `executeQuery()` or `getConnection()`.
+- Use `try-with-resources` to close `ResultSet`, `PreparedStatement`, and `Connection`.
+- The example PK guarantees 0 or 1 row when querying `orders` directly with all key columns; in a 1-to-N JOIN, you cannot assume the result remains a single row.
+- Do not catch `SQLException` and return `Optional.empty()`. Callers must know the data service failed.
+- `row_version` is declared `NOT NULL` with a default; for nullable numeric columns, `getLong` needs `wasNull()` to detect NULL.
+- This example omits query timeouts and retry policies; production applications should use connection pools, query/transaction timeouts, and monitoring.
 
-### 5.1. Khi nghi ngờ dữ liệu trùng
+### 5.1. When duplicate data is suspected
 
-Một phương thức tìm theo mã nghiệp vụ chưa được bảo vệ bằng UNIQUE có thể trả hai hàng. Nên xử lý như **vi phạm bất biến**, không dùng `LIMIT 1` để chọn tùy ý.
+A lookup by a business code not yet protected by a UNIQUE constraint might return two rows. Treat that as an **invariant violation**, not an excuse to add `LIMIT 1` and pick arbitrarily.
 
 ```java
 try (ResultSet rs = statement.executeQuery()) {
@@ -353,25 +353,25 @@ try (ResultSet rs = statement.executeQuery()) {
 }
 ```
 
-Trong đoạn minh họa này, `mapOrder` là hàm ánh xạ nội bộ giả định đã được viết. Nếu truy vấn JOIN một-nhiều tạo bản sao cùng order, phải sửa shape của truy vấn và mapping; không kết luận ngay có hai thực thể cùng identity.
+In this snippet, `mapOrder` is an assumed internal mapper method. If a one-to-many JOIN duplicates rows for the same order, fix the query shape and mapping rather than concluding two entities share the same identity.
 
-## 6. Java API: `Optional`, ngoại lệ và kiểu kết quả tường minh
+## 6. Java API: `Optional`, exceptions, and explicit result types
 
-### 6.1. Lựa chọn thiết kế theo ý nghĩa của hàm
+### 6.1. Choosing the design by method intent
 
-| Chữ ký Java | Thông điệp với caller | Khi thích hợp |
+| Java signature | Message to caller | When appropriate |
 | --- | --- | --- |
-| `Optional<Order> findById(Key key)` | Có thể không có hàng | Repository, truy vấn không bắt buộc |
-| `Order requireById(Key key)` | Không có hàng là lỗi của thao tác được yêu cầu | Nghiệp vụ cần thực thể tồn tại |
-| `List<Order> findByCustomer(Key key)` | Có thể có 0..N kết quả | Truy vấn danh sách |
-| `LookupResult lookup(Key key)` | Cần phân biệt trạng thái có nghĩa trong miền | Nhìn thấy / đã xóa / đang xử lý |
-| `Order getReference(...)` | Chưa nhất thiết đã đọc hoặc xác minh tồn tại | ORM proxy/association, **không phải kiểm tra tồn tại** |
+| `Optional<Order> findById(Key key)` | Row may be absent | Repositories, optional lookups |
+| `Order requireById(Key key)` | Absence is an error for the requested operation | Business flows requiring the entity to exist |
+| `List<Order> findByCustomer(Key key)` | 0..N results possible | List queries |
+| `LookupResult lookup(Key key)` | Need to distinguish meaningful domain states | Visible / deleted / processing |
+| `Order getReference(...)` | Not necessarily fetched or verified to exist yet | ORM proxies/associations, **not an existence check** |
 
-**Không dùng một kiểu kết quả duy nhất cho mọi thao tác.** Phép tra đúng một ID khác phép lấy danh sách, khác yêu cầu cập nhật một thực thể bắt buộc có.
+**Do not force a single return type on every operation.** Looking up a single ID differs from listing orders, which differs from requiring an entity to exist for an update.
 
-### 6.2. Kiểu kết quả khi cần phân biệt nhiều trạng thái
+### 6.2. Result types when multiple states must be distinguished
 
-Java 17 có thể dùng sealed interface:
+Java 17 can use a sealed interface:
 
 ```java
 import java.util.Objects;
@@ -396,50 +396,50 @@ public sealed interface DocumentLookup
 }
 ```
 
-Trong ví dụ, `DocumentSnapshot` là kiểu dữ liệu miền đã được định nghĩa ở nơi khác. Kiểu kết quả giúp caller biết một document đang `PENDING` hay đã xóa. **Không tự động trả các trạng thái này cho mọi người dùng:** chỉ nên tiết lộ `Gone` hay `Pending` khi người gọi có quyền biết sự tồn tại và vòng đời của tài nguyên.
+In this example, `DocumentSnapshot` is a domain data type defined elsewhere. The result type lets callers see whether a document is `PENDING` or deleted. **Do not expose these states automatically to all users:** only reveal `Gone` or `Pending` when the caller is authorized to know the resource exists and its lifecycle state.
 
-Một lỗi DB vẫn nên được biểu diễn bằng đường lỗi riêng, ví dụ ngoại lệ hạ tầng hoặc một kiểu `Failure` có cấu trúc, chứ không nhét vào `NotFound`. Nếu dùng hệ thống functional với `Either<Error, Option<Value>>`, ý nghĩa cũng là tách **lỗi đọc** khỏi **kết quả đọc vắng mặt**.
+A DB error should still travel through a separate error path, such as an infrastructure exception or structured `Failure` type, rather than being folded into `NotFound`. In functional styles using `Either<Error, Option<Value>>`, the idea is likewise to separate **read failure** from **absent read result**.
 
-### 6.3. Vì sao `null` dễ gây lỗi?
+### 6.3. Why `null` is error-prone
 
-Hàm `Order findById(...)` trả `null` khi vắng mặt khiến caller dễ vô tình dereference:
+A method `Order findById(...)` returning `null` on absence makes accidental dereferencing easy:
 
 ```java
 Order order = repository.findById(orderId);
-sendInvoice(order.customerId()); // Có thể NullPointerException.
+sendInvoice(order.customerId()); // Potential NullPointerException.
 ```
 
-`Optional<Order>` không tự động làm logic đúng, nhưng đẩy trạng thái vắng mặt vào chữ ký phương thức. Trong code legacy dùng `null`, nên có quy tắc rõ và chuyển sang `Optional` tại ranh giới repository để tránh lan truyền cách biểu diễn mơ hồ.
+`Optional<Order>` does not automatically make logic right, but it puts absence into the method signature. In legacy code using `null`, enforce clear rules and convert to `Optional` at the repository boundary to prevent ambiguous representations from spreading.
 
-Không dùng `Optional` làm field bắt buộc của JPA entity chỉ vì repository trả Optional: đó là hai bài toán khác nhau về mapping và API.
+Do not use `Optional` as a persistent field type on JPA entities just because repositories return `Optional`: entity mapping and API contracts are separate concerns.
 
-## 7. JPA và Spring Data: find, getReference và “không tìm thấy”
+## 7. JPA and Spring Data: find, getReference, and "not found"
 
-JPA thường truy xuất theo khóa chính bằng `EntityManager.find(...)`:
+JPA commonly loads by primary key with `EntityManager.find(...)`:
 
 ```java
 OrderEntity entity = entityManager.find(OrderEntity.class, orderPk);
 
 if (entity == null) {
-    // Không tìm thấy theo identity và các chính sách filter phù hợp.
+    // Not found under identity and configured filter policies.
 }
 ```
 
-Với Spring Data JPA:
+With Spring Data JPA:
 
 ```java
 Optional<OrderEntity> result = repository.findById(orderPk);
 ```
 
-Hai cách trên có thể phù hợp cho tra cứu, nhưng cần hiểu:
+Both can work for key lookups, provided you understand:
 
-- `find`/`findById` nhắm đến identity (PK), không tự bao gồm bộ lọc nghiệp vụ “chưa xóa” trừ khi được mapping/filter/query cấu hình phù hợp.
-- `getReference(...)` hoặc `getReferenceById(...)` thường lấy reference/proxy mà **không bắt buộc thực hiện SELECT ngay**. Việc truy cập proxy có thể phát hiện thực thể không tồn tại sau đó; không dùng chúng như phép thử “có bản ghi hay không”.
-- Trong cùng persistence context, entity có thể đã có sẵn trong cache cấp một; điều đó khác với snapshot luôn mới từ database.
-- Truy cập quan hệ lazy ngoài transaction/session có thể gây lỗi loading; nó không có nghĩa bản ghi không tồn tại.
-- Với composite key, `@EmbeddedId` hoặc `@IdClass` cần mapping thống nhất cùng PK/FK thật sự của schema.
+- `find`/`findById` targets identity (PK) and does not automatically apply a "not deleted" business filter unless configured via mapping/filters/queries.
+- `getReference(...)` or `getReferenceById(...)` typically obtains a reference/proxy **without necessarily executing a SELECT immediately**. Accessing the proxy later may reveal the entity does not exist; do not use them as an existence test.
+- Within the same persistence context, an entity may already reside in the first-level cache; that differs from always reading a fresh snapshot from the database.
+- Accessing a lazy association outside a transaction/session can cause a loading error; it does not mean the record does not exist.
+- With composite keys, `@EmbeddedId` or `@IdClass` must align consistently with the schema's real PK/FK definitions.
 
-### 7.1. Ví dụ repository Spring Data có điều kiện hiển thị
+### 7.1. Spring Data repository example with visibility condition
 
 ```java
 public interface OrderRepository
@@ -451,29 +451,29 @@ public interface OrderRepository
 }
 ```
 
-Đây là **minh họa tên phương thức** khi entity có các thuộc tính trực tiếp `tenantId`, `orderId` và `deletedAt`. Nếu `tenantId`/`orderId` nằm trong một `@EmbeddedId`, đường dẫn thuộc tính trong derived query sẽ khác, ví dụ cần truy cập qua `id`. Khi triển khai, phải chỉnh tên phương thức theo entity mapping thực tế hoặc dùng JPQL/SQL tường minh.
+This is an **illustrative method name** assuming the entity exposes direct properties `tenantId`, `orderId`, and `deletedAt`. If `tenantId`/`orderId` live inside an `@EmbeddedId`, the property path in a derived query differs (e.g., traversing through `id`). In actual implementation, match your entity mapping or write explicit JPQL/SQL.
 
-Đặc biệt, đừng để thông tin tenant được lấy vô điều kiện từ request body. Service phải suy ra tenant được phép từ phiên xác thực và kiểm tra quyền truy cập hàng nếu nghiệp vụ yêu cầu.
+In particular, never accept tenant information unconditionally from a request body. The service must derive the authorized tenant from the authenticated session and verify row access rules as required by business policy.
 
-## 8. Từ repository đến HTTP: 404, 403, 410 và 5xx
+## 8. From repository to HTTP: 404, 403, 410, and 5xx
 
-Khi API yêu cầu một tài nguyên đơn lẻ, cần ánh xạ các trạng thái theo hợp đồng của ứng dụng.
+When an API requests a single resource, states must map consistently with the application's contract.
 
-| Trường hợp | HTTP thường xem xét | Ghi chú |
+| Case | Typical HTTP status | Notes |
 | --- | --- | --- |
-| Đơn tồn tại và caller có quyền | **200 OK** | Trả DTO chỉ chứa thông tin được phép |
-| Không có tài nguyên hiển thị theo khóa | **404 Not Found** | Không tiết lộ liệu tài nguyên khác tenant có tồn tại |
-| Caller đã xác thực nhưng không có quyền đối với tài nguyên và chính sách cho phép tiết lộ | **403 Forbidden** | Không bắt buộc phải lộ rằng ID hợp lệ |
-| Tài nguyên từng tồn tại, đã bị xóa vĩnh viễn và được phép công bố | **410 Gone** | Chỉ dùng khi hệ thống thực sự biết tình trạng đó và hợp đồng API cần phân biệt |
-| Dữ liệu đang chờ xử lý và caller có quyền biết | **200/202** hoặc trạng thái miền rõ ràng | Phụ thuộc hợp đồng resource/job |
-| Database timeout, pool cạn hoặc không truy cập được | **5xx**, thường 503 khi dịch vụ tạm không khả dụng | Không trả 404 để che sự cố |
-| ID trong URL sai cú pháp | **400 Bad Request** hoặc quy tắc router tương đương | Không cần truy vấn DB khi parse đã thất bại |
+| Order exists and caller is authorized | **200 OK** | Return DTO containing only permitted fields |
+| No visible resource for the key | **404 Not Found** | Do not disclose whether another tenant has that ID |
+| Caller is authenticated but lacks permission and policy allows disclosure | **403 Forbidden** | Not required to confirm the ID is valid |
+| Resource existed, was permanently removed, and disclosure is allowed | **410 Gone** | Use only when the system actually knows this state and the API contract distinguishes it |
+| Data is pending processing and caller may know | **200/202** or explicit domain status | Depends on the resource/job contract |
+| Database timeout, pool exhausted, or unreachable | **5xx**, often 503 when temporarily unavailable | Never return 404 to mask outages |
+| Malformed ID in URL | **400 Bad Request** or equivalent router rule | No need to query the DB when parsing fails |
 
-Một phản hồi 404 **không chứng minh** ID chưa từng được cấp. Có thể đó là một tài nguyên đã xóa mềm, chưa được đồng bộ đến nơi đọc, hoặc không được phép nhìn thấy theo chính sách bảo mật.
+A `404` response **does not prove** an ID was never issued. It could be a soft-deleted resource, not yet synced to the read store, or hidden by security policy.
 
-### 8.1. Thiết kế service và controller
+### 8.1. Service and controller design
 
-Giả sử service tìm đơn trong đúng tenant được phép và thực thi các chính sách bổ sung khi cần:
+Suppose a service looks up an order within the authorized tenant and enforces additional policies when required:
 
 ```java
 public OrderView requireVisibleOrder(
@@ -490,9 +490,9 @@ public OrderView requireVisibleOrder(
 }
 ```
 
-Ví dụ dùng các kiểu đã có trong ứng dụng (`AuthenticatedActor`, `OrderKey`, `OrderView`, v.v.). Điểm quan trọng: **lọc quyền trước khi lộ dữ liệu**. Nếu chính sách muốn che sự tồn tại, cả “không có hàng” lẫn “không được xem” có thể được ánh xạ về 404 sau bước xác thực. Với những API khác, 403 là lựa chọn phù hợp nếu người gọi được phép biết tài nguyên tồn tại.
+The example references application types (`AuthenticatedActor`, `OrderKey`, `OrderView`, etc.). Key principle: **filter authorization before exposing data**. If policy dictates hiding existence, both "no row" and "not permitted" can map to 404 after authentication. For other APIs, 403 is appropriate when callers are allowed to know a resource exists.
 
-Ví dụ controller (Spring MVC):
+Controller example (Spring MVC):
 
 ```java
 @GetMapping("/api/orders/{id}")
@@ -511,11 +511,11 @@ public ResponseEntity<OrderView> getOrder(
 }
 ```
 
-Các thành phần là ví dụ kiến trúc, không phải dự án có thể biên dịch nguyên khối nếu chưa định nghĩa type/service. Ngoại lệ `OrderNotFoundException` cần một handler để trả 404 đồng nhất; lỗi `DataAccessException` hoặc lỗi kết nối không được handler đó bắt thành 404.
+These components are architectural illustrations, not a standalone compilable project without defining the referenced types/services. `OrderNotFoundException` needs an exception handler to return 404 consistently; `DataAccessException` or connection failures must not be caught by that handler and turned into 404.
 
-### 8.2. Có nên trả 200 với `null`?
+### 8.2. Should you return 200 with `null`?
 
-Nếu một endpoint mang nghĩa “lấy một đơn”, trả `200 OK` kèm literal JSON `null` có thể khiến client không phân biệt tài nguyên thiếu với payload hợp lệ. Thông thường 404 rõ ràng hơn. Nhưng API thiết kế kiểu **lookup có trạng thái** hoặc batch lookup có thể trả 200 với cấu trúc:
+If an endpoint means "fetch one order," returning `200 OK` with a JSON `null` literal can keep clients from distinguishing a missing resource from a valid payload. Usually 404 is clearer. However, an API designed as a **statused lookup** or batch lookup may return 200 with a structure such as:
 
 ```json
 {
@@ -525,13 +525,13 @@ Nếu một endpoint mang nghĩa “lấy một đơn”, trả `200 OK` kèm li
 }
 ```
 
-Cấu trúc này phù hợp **nếu hợp đồng API định nghĩa như vậy** và client không dựa vào 404 để điều khiển luồng. Không có yêu cầu mọi giao diện đều dùng cùng một kiểu biểu diễn.
+This structure is appropriate **when the API contract defines it** and clients do not rely on 404 for control flow. Not every interface must use the same representation.
 
-## 9. Đọc theo khóa trong hệ thống nhiều tenant và bảo mật
+## 9. Key-based reads in multi-tenant systems and security
 
-**Insecure Direct Object Reference (IDOR)** xảy ra khi API nhận ID do người dùng cung cấp rồi trả bản ghi mà không kiểm tra quyền đối với đối tượng đó.
+**Insecure Direct Object Reference (IDOR)** occurs when an API accepts a user-supplied ID and returns a record without verifying authorization for that object.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```sql
 SELECT *
@@ -539,9 +539,9 @@ FROM orders
 WHERE order_id = :order_id;
 ```
 
-Nếu `order_id` có thể được đoán hoặc lộ qua log, người dùng tenant A có thể thử ID của tenant B. UUID ngẫu nhiên khiến đoán khó hơn nhưng **không thay thế authorization**.
+If `order_id` can be guessed or leaked via logs, a user in tenant A can probe tenant B's IDs. Random UUIDs make guessing harder, **but do not replace authorization**.
 
-Truy vấn tốt hơn về phạm vi:
+Better scoped query:
 
 ```sql
 SELECT o.order_id, o.customer_id, o.status
@@ -551,59 +551,59 @@ WHERE o.tenant_id = :authorized_tenant_id
   AND o.deleted_at IS NULL;
 ```
 
-Tuy vậy, một tenant có nhiều người dùng với quyền khác nhau: biết `tenant_id` chưa chắc cho phép xem mọi đơn trong tenant. Tùy chính sách, có thể thêm điều kiện owner, dùng bảng quyền, filter trong service hoặc Row-Level Security (RLS) ở DB.
+Even so, one tenant contains multiple users with different roles: knowing `tenant_id` does not automatically authorize viewing every order in that tenant. Depending on policy, add owner conditions, permission tables, service-layer filters, or DB Row-Level Security (RLS).
 
-### 9.1. 404 hay 403 khi không có quyền?
+### 9.1. 404 or 403 when unauthorized?
 
-Có hai cách thiết kế hợp lệ tùy bối cảnh:
+Two valid design choices depending on context:
 
-- **Che sự tồn tại:** tài nguyên ngoài phạm vi quyền trả 404, tránh xác nhận ID có thật.
-- **Báo thiếu quyền:** trả 403 khi sản phẩm có thể cho người gọi biết tài nguyên tồn tại nhưng không có quyền thao tác.
+- **Hide existence:** resources outside the caller's permission scope return 404 to avoid confirming an ID is real.
+- **Report missing permission:** return 403 when the product permits telling the caller a resource exists without access rights.
 
-Điều không hợp lệ là để endpoint đọc dữ liệu trước khi kiểm tra quyền rồi vô tình trả thông tin nhạy cảm kèm thông báo lỗi. Quy tắc trả trạng thái phải nhất quán và có test.
+What is invalid is reading data before checking permissions and accidentally leaking sensitive details in error messages. Status rules must be consistent and tested.
 
-### 9.2. Không tin tham số tenant từ client
+### 9.2. Never trust client-supplied tenant parameters
 
 ```text
 GET /api/tenants/{tenantId}/orders/{orderId}
 ```
 
-Ngay cả khi route có `tenantId`, server phải xác nhận caller có quyền truy cập tenant đó. Các bộ lọc SQL không tự bảo đảm tham số đã được xác thực. Với RLS, cần đặc biệt kiểm tra cách connection pooling thiết lập/đặt lại ngữ cảnh tenant để không tái sử dụng context sai giữa các request.
+Even when `tenantId` is in the route, the server must verify the caller has access to that tenant. SQL filters alone do not guarantee a parameter was authenticated. With RLS, check carefully how connection pooling sets and resets tenant context so context never bleeds across requests.
 
-## 10. Xóa mềm, lưu trữ lịch sử và trạng thái không tìm thấy
+## 10. Soft deletes, archival, and not-found state
 
-`deleted_at IS NULL` giúp chỉ đọc các bản ghi chưa xóa mềm. Điều này là một quyết định nghiệp vụ, không chỉ là cách tối ưu truy vấn.
+`deleted_at IS NULL` ensures only non-soft-deleted records are read. That is a business decision, not just query tuning.
 
-| Trạng thái bản ghi | Đường đọc công khai | Đường đọc quản trị/audit |
+| Record state | Public read path | Admin/audit read path |
 | --- | --- | --- |
-| Đang hoạt động | Có thể trả 200 nếu có quyền | Có thể trả dữ liệu với lịch sử |
-| Đã xóa mềm | Thường 404 | Có thể trả trạng thái đã xóa nếu được phép |
-| Đã archive khỏi DB hoạt động | Thường 404 hoặc điều hướng tới API lịch sử | Có thể truy vấn kho lưu trữ khác |
-| Đã xóa vật lý | Không có bản ghi | Có thể chỉ còn tombstone hoặc audit tối thiểu theo chính sách |
-| Đang đồng bộ/chưa công bố | Tùy hợp đồng | Có thể trả trạng thái pending cho người có quyền |
+| Active | May return 200 if authorized | May return data with history |
+| Soft-deleted | Usually 404 | May return deleted status if permitted |
+| Archived out of hot DB | Usually 404 or redirected to history API | May query separate archive store |
+| Hard-deleted | No record exists | May retain only tombstone or minimal audit per policy |
+| Syncing/unpublished | Depends on contract | May return pending state to authorized users |
 
-Một hàng xóa mềm không nên được coi là “đã hoàn toàn biến mất khỏi hệ thống”. FK, audit, chỉ mục unique, backup và sự kiện cũ vẫn có thể liên quan tới nó.
+A soft-deleted row should not be treated as "completely gone from the system." Foreign keys, audits, unique indexes, backups, and old events can still reference it.
 
-Đặc biệt, nếu uniqueness chỉ áp dụng cho bản ghi đang hoạt động, **khôi phục** bản ghi đã xóa mềm có thể thất bại vì một bản ghi mới đã dùng lại khóa nghiệp vụ. Xử lý trường hợp này bằng workflow có kiểm soát, không tự phục hồi mù.
+In particular, if uniqueness applies only to active records, **restoring** a soft-deleted record can fail because a newer record reused the business key. Handle restoration with a controlled workflow rather than blind recovery.
 
-### 10.1. `404` không đồng nghĩa được phép tạo lại
+### 10.1. `404` does not mean it is safe to recreate
 
-Một workflow có thể làm:
+A workflow might do:
 
 ```text
-findById(key) -> không có
-insert(key, data) -> tạo mới
+findById(key) -> not found
+insert(key, data) -> create new
 ```
 
-Nếu record bị ẩn do xóa mềm, quyền, replica lag hoặc vừa bị transaction khác tạo, suy luận “không có” sẽ sai. Nếu dùng read-before-create, vẫn cần `UNIQUE`/`PRIMARY KEY` và xử lý xung đột. API tạo mới nên có quy tắc danh tính, idempotency và trạng thái riêng; không để 404 từ một truy vấn có filter quyết định toàn bộ quá trình.
+If the record was hidden by soft deletion, permissions, replica lag, or was just created by another transaction, inferring "does not exist" is wrong. Even with read-before-create, you still need `UNIQUE`/`PRIMARY KEY` constraints and conflict handling. Create APIs need their own identity, idempotency, and state rules; never let a 404 from a filtered query drive the entire lifecycle.
 
-## 11. Tính nhất quán: không tìm thấy ở thời điểm nào?
+## 11. Consistency: not found as of when?
 
-Trong một database có transaction và nhiều replica, kết quả đọc phụ thuộc **thời điểm quan sát** và nguồn đọc.
+In a database with transactions and replicas, read results depend on **the observation time** and the read source.
 
-### 11.1. Đọc sau ghi
+### 11.1. Read after write
 
-Giả sử client tạo đơn thành công trên primary, sau đó ngay lập tức gọi GET qua read replica:
+Suppose a client creates an order on the primary, then immediately calls GET against a read replica:
 
 ```mermaid
 sequenceDiagram
@@ -614,26 +614,26 @@ sequenceDiagram
     Client->>Primary: INSERT order O-17
     Primary-->>Client: COMMIT / success
     Client->>Replica: GET O-17
-    Replica-->>Client: Không tìm thấy (chưa apply log)
-    Primary-->>Replica: Replication bắt kịp
+    Replica-->>Client: Not found (log not yet applied)
+    Primary-->>Replica: Replication catches up
     Client->>Replica: GET O-17
-    Replica-->>Client: Tìm thấy
+    Replica-->>Client: Found
 ```
 
-Đây là **replica lag**, không nhất thiết là mất dữ liệu. Nếu API cần *read-your-writes*, có thể:
+This is **replica lag**, not necessarily data loss. If an API needs *read-your-writes*, you can:
 
-- Đọc từ primary trong khoảng sau ghi hoặc cho những truy vấn cần nhất quán mạnh.
-- Dùng session stickiness hoặc cơ chế nhận biết commit position và chờ replica bắt kịp, nếu nền tảng hỗ trợ.
-- Trả kết quả tạo kèm thông tin cần thiết và chỉ thực hiện đọc lại khi phù hợp.
-- Ghi rõ mô hình consistency của endpoint cho client.
+- Read from the primary during a post-write window or for queries requiring strong consistency.
+- Use session stickiness or commit-position tracking to wait for the replica to catch up, if supported by the platform.
+- Return the necessary creation details in the write response and only re-read when appropriate.
+- Document the endpoint's consistency model explicitly for clients.
 
-Không retry vô hạn mọi 404: tài nguyên có thể thực sự không tồn tại, và thử lại liên tục gây tải không cần thiết. Retry chỉ hợp lý khi **có căn cứ** rằng nguồn đọc đang trễ hoặc thao tác bất đồng bộ chưa hoàn tất.
+Do not endlessly retry every 404: a resource may truly not exist, and continuous retries create unnecessary load. Retry only when there is **sound reason** to believe the read source is lagging or an asynchronous operation has not completed.
 
-### 11.2. Race giữa đọc và cập nhật
+### 11.2. Race between read and update
 
-Một lần đọc trả “có đơn đang hoạt động” không bảo đảm đơn vẫn hoạt động tại thời điểm gọi `UPDATE` sau đó. Giữa hai câu SQL, giao dịch khác có thể xóa, hủy hoặc thay đổi version.
+A read returning "active order exists" does not guarantee the order remains active when a subsequent `UPDATE` runs. Between the two SQL statements, another transaction may delete, cancel, or increment the version.
 
-Ví dụ cập nhật có điều kiện:
+Conditional update example:
 
 ```sql
 UPDATE orders
@@ -646,118 +646,118 @@ WHERE tenant_id = :tenant_id
 RETURNING order_id;
 ```
 
-Không có hàng được cập nhật có thể do:
+Zero updated rows can mean:
 
-- ID không tồn tại.
-- Bản ghi đã bị xóa mềm.
-- Version đã thay đổi.
-- Điều kiện quyền/trạng thái bổ sung không còn thỏa.
+- The ID does not exist.
+- The record was soft-deleted.
+- The version changed.
+- Additional permission/status conditions no longer hold.
 
-Vì vậy, `UPDATE ... RETURNING` trả 0 hàng **không tự có nghĩa là 404**. Để trả 409 Conflict hay 404, có thể cần truy vấn chẩn đoán sau đó theo chính sách quyền và isolation; hãy nhớ trạng thái có thể tiếp tục đổi trong lúc chẩn đoán. Nếu thao tác phải bảo vệ bất biến, dùng transaction, optimistic locking hoặc `SELECT ... FOR UPDATE` khi thích hợp.
+Therefore, `UPDATE ... RETURNING` returning 0 rows **does not automatically mean 404**. Deciding between 409 Conflict and 404 may require a diagnostic read consistent with permission and isolation policies; remember state can keep changing during diagnosis. When invariants must be protected, use transactions, optimistic locking, or `SELECT ... FOR UPDATE` where appropriate.
 
-### 11.3. Isolation và snapshot
+### 11.3. Isolation and snapshots
 
-- Với `READ COMMITTED` của PostgreSQL, các câu lệnh SELECT liên tiếp trong transaction có thể quan sát các trạng thái đã commit khác nhau.
-- Với `REPEATABLE READ`, transaction thường thấy một snapshot ổn định theo quy tắc engine, nhưng giao dịch vẫn cần xử lý xung đột cập nhật.
-- Với `SERIALIZABLE`, cơ sở dữ liệu có thể hủy một transaction để bảo đảm khả năng tuần tự hóa; ứng dụng phải retry toàn bộ giao dịch khi phù hợp và an toàn.
+- Under PostgreSQL `READ COMMITTED`, consecutive SELECTs inside a transaction can observe different committed states.
+- Under `REPEATABLE READ`, a transaction generally sees a stable snapshot per engine rules, though it must still handle update conflicts.
+- Under `SERIALIZABLE`, the database may abort a transaction to preserve serializability; the application must retry the whole transaction when safe and appropriate.
 
-Không dùng isolation cao hơn như cách tự động “biến Optional.empty thành đúng mãi mãi”. Kết quả vắng mặt chỉ đúng trong snapshot và phạm vi truy vấn của nó. Database constraints và giao thức nghiệp vụ mới bảo vệ việc tạo/cập nhật sau đó.
+Do not rely on higher isolation as a magic way to "make `Optional.empty` stay true forever." Absence is only true within its snapshot and query scope. Database constraints and business protocols protect subsequent creates/updates.
 
-## 12. Cache và “negative caching”
+## 12. Caches and "negative caching"
 
-Đọc theo khóa là ứng viên phổ biến cho cache:
+Key lookups are common candidates for caching:
 
 ```text
 cacheKey = (tenantId, orderId, visibilityPolicyVersion)
-value    = OrderSnapshot hoặc kết quả vắng mặt có TTL
+value    = OrderSnapshot or absent result with TTL
 ```
 
-**Negative caching** lưu tạm kết quả “không tìm thấy” để tránh lặp truy vấn DB cho các key không tồn tại. Nó có thể hữu ích nhưng cũng mang rủi ro:
+**Negative caching** temporarily stores "not found" results to avoid repeatedly hitting the DB for nonexistent keys. It can help, but carries risks:
 
-- Bản ghi vừa được tạo nhưng cache vẫn giữ “không có”.
-- Bản ghi đang chờ replica đồng bộ bị cache là không tồn tại quá lâu.
-- Dùng cache key thiếu tenant khiến kết quả giữa tổ chức bị trộn.
-- Cache chung của `403` và `404` có thể làm rò rỉ hoặc che sai quyền người dùng.
-- Một lỗi DB bị map thành “not found” rồi cache sẽ làm sự cố kéo dài ngay cả khi DB phục hồi.
+- A record was just created while the cache still holds "not found."
+- A record waiting for replica sync gets cached as nonexistent for too long.
+- Missing tenant in the cache key mixes results across organizations.
+- Sharing cached entries for `403` and `404` leaks or misapplies user permissions.
+- Mapping a DB outage to "not found" and caching it prolongs the incident after the DB recovers.
 
-Các quy tắc hữu ích:
+Useful rules:
 
-1. Chỉ cache **kết quả vắng mặt đã được xác nhận theo hợp đồng**, không cache exception hạ tầng như miss.
-2. Dùng TTL ngắn hoặc cơ chế invalidation khi tạo/khôi phục tài nguyên; không có một TTL đúng cho mọi nghiệp vụ.
-3. Gắn cache key với đúng namespace/tenant và điều kiện nhìn thấy; không đưa secret vào key/log.
-4. Nếu quyền thay đổi thường xuyên, ưu tiên cache dữ liệu nội bộ rồi **kiểm tra quyền mỗi lần trả**, hoặc cache theo policy/actor có version và giới hạn rõ.
-5. Theo dõi hit/miss, stale read, tỷ lệ cache và độ trễ; đừng coi hiệu năng tốt hơn là đủ nếu mất tính đúng.
+1. Cache only **confirmed contract-level absences**, never infrastructure exceptions as misses.
+2. Use short TTLs or invalidation on resource creation/restoration; no single TTL fits all domains.
+3. Include proper namespace/tenant and visibility conditions in cache keys; never put secrets in keys/logs.
+4. When permissions change frequently, prefer caching internal data and **checking permissions on every response**, or key caches with versioned, bounded policy/actor scopes.
+5. Monitor hit/miss rates, stale reads, cache ratios, and latency; better speed is not enough if correctness breaks.
 
-Đối với HTTP, phản hồi 404 đôi khi có thể được cache theo chính sách cache của giao thức và header. Với dữ liệu riêng tư hoặc dễ thay đổi, nên thiết lập `Cache-Control` phù hợp (ví dụ `no-store` khi cần); tránh để CDN dùng chung kết quả của tài nguyên cá nhân.
+For HTTP, 404 responses can sometimes be cached under protocol rules and headers. For private or mutable data, set appropriate `Cache-Control` headers (e.g., `no-store` when needed); avoid letting CDNs share personal resource responses.
 
-## 13. Phân biệt lỗi vận hành với kết quả không tồn tại
+## 13. Distinguishing operational failures from nonexistent results
 
-Một truy vấn SQL hoàn tất hợp lệ và không trả hàng khác hẳn một truy vấn không thể thực hiện.
+A SQL query that completes normally with zero rows is fundamentally different from a query that could not execute.
 
-| Tình huống | Đặc điểm | Cách xử lý |
+| Situation | Characteristics | Handling |
 | --- | --- | --- |
-| `ResultSet.next() == false` | Truy vấn thành công, 0 hàng | Trả vắng mặt |
-| Mất kết nối, pool hết connection | Không có câu trả lời đáng tin từ nguồn dữ liệu | Báo lỗi hạ tầng, giám sát, có thể retry có kiểm soát |
-| Timeout query | Chưa có kết quả đọc theo hợp đồng | Không biến thành 404 |
-| Lỗi cú pháp SQL / mapping | Lỗi triển khai | Sửa code/schema, không retry mù |
-| Bản ghi hỏng/không parse được | Có dữ liệu nhưng không đọc hợp lệ | Báo lỗi tính toàn vẹn/compatibility |
-| Kết quả nhiều hàng khi phải duy nhất | Constraint hoặc câu truy vấn sai | Lỗi bất biến, đối soát |
-| Không có quyền / bị RLS lọc | Không thấy bản ghi trong góc nhìn quyền | Xử lý theo chính sách authorization, không suy ra vắng mặt vật lý |
+| `ResultSet.next() == false` | Query succeeded, 0 rows | Return absence |
+| Connection lost, pool exhausted | No reliable answer from data source | Report infrastructure error, monitor, controlled retry if appropriate |
+| Query timeout | No read result per contract | Do not turn into 404 |
+| SQL syntax / mapping error | Implementation bug | Fix code/schema; do not blindly retry |
+| Corrupt/unparseable record | Data exists but cannot be read validly | Report integrity/compatibility error |
+| Multiple rows when uniqueness expected | Broken constraint or query | Invariant violation; reconcile |
+| Unauthorized / filtered by RLS | Record not visible in permission scope | Handle per authorization policy; do not infer physical absence |
 
-### 13.1. Retry đọc an toàn khác với retry ghi
+### 13.1. Safe read retries differ from write retries
 
-Phép GET về nguyên tắc không tạo hiệu ứng nghiệp vụ như thanh toán, nên retry ở tầng HTTP/DB thường ít nguy hiểm hơn retry write. Tuy nhiên:
+In principle, GETs do not create business side effects such as payments, so HTTP/DB retries are generally less hazardous than write retries. However:
 
-- Retry liên tục khi DB quá tải có thể gây *retry storm*.
-- Timeout cần ngân sách tổng cho request, không chỉ timeout từng lần.
-- Nếu kết quả đọc vắng mặt là hợp lệ, **không mặc định retry 404**.
-- Retry trên bản ghi có thể thay đổi giữa hai lần đọc; caller phải hiểu snapshot/consistency.
-- Nếu GET âm thầm gây side effect như ghi sự kiện thanh toán, đó là thiết kế API sai cần sửa.
+- Continuous retries when the DB is overloaded can trigger a *retry storm*.
+- Timeouts need a total request budget, not just per-attempt timeouts.
+- When an absent read result is valid, **do not retry 404 by default**.
+- Retrying across a mutable record can observe state changes between attempts; callers must understand snapshot/consistency semantics.
+- If a GET silently causes side effects like recording a billing event, that is a broken API design that must be fixed.
 
-Dùng backoff và jitter cho lỗi tạm thời, circuit breaker khi hợp lý và metrics phân loại rõ `not_found`, `forbidden`, `timeout`, `unavailable`.
+Use backoff and jitter for transient errors, circuit breakers where appropriate, and metrics separating `not_found`, `forbidden`, `timeout`, and `unavailable`.
 
-### 13.2. Log và quan sát có kiểm soát
+### 13.2. Controlled logging and observability
 
-Các chỉ số nên tách:
+Metrics to separate:
 
-- `lookup_found_total` và `lookup_not_found_total` theo tài nguyên/luồng.
-- `lookup_error_total` theo loại lỗi vận hành.
-- p50/p95/p99 latency và tốc độ đọc.
-- Tỷ lệ 404 theo endpoint và tenant/nguồn đã được ẩn danh phù hợp.
-- Replica lag, cache negative-hit và các tình huống đọc sau ghi.
-- Lỗi mapping, dữ liệu hỏng hoặc phát hiện trùng khóa.
+- `lookup_found_total` and `lookup_not_found_total` by resource/flow.
+- `lookup_error_total` by operational error category.
+- p50/p95/p99 latency and read throughput.
+- 404 rate by endpoint and appropriately anonymized tenant/source.
+- Replica lag, negative-cache hits, and read-after-write events.
+- Mapping errors, corrupt data, or duplicate-key detections.
 
-Không log toàn bộ dữ liệu khách hàng hoặc token chỉ để điều tra 404. Có thể dùng trace ID và định danh kỹ thuật không nhạy cảm, phân quyền cho log và chính sách lưu giữ rõ ràng.
+Do not log full customer records or tokens just to investigate 404s. Use trace IDs and non-sensitive technical identifiers with proper log access controls and clear retention policies.
 
-## 14. Hiệu năng của đọc theo khóa
+## 14. Performance of key-based reads
 
-Một phép đọc theo PK với index thường hiệu quả, nhưng hiệu năng thực tế phụ thuộc vào nhiều yếu tố:
+A PK read with an index is usually fast, yet real-world performance depends on many factors:
 
-- Bảng/index có vừa trong RAM hay phải đọc nhiều page đĩa?
-- Khóa có quá rộng hoặc composite key quá dài?
-- Dữ liệu liên quan nằm trong bảng khác, ORM có tự phát sinh N+1 query?
-- Một request đọc một bản ghi hay thực ra đọc thêm hàng trăm quan hệ?
-- Connection pool có bị tranh chấp, transaction đọc có bị giữ quá lâu?
-- Replica/cache có giảm tải nhưng tạo dữ liệu cũ hoặc vi phạm SLO?
-- Dữ liệu có được partition theo tenant/ngày, và truy vấn có đủ điều kiện để prune partition?
+- Do the table and index fit in RAM, or do reads hit disk pages?
+- Is the key overly wide or the composite key excessively long?
+- Does related data live in other tables, causing the ORM to trigger N+1 queries?
+- Does a single request read one record or actually traverse hundreds of associations?
+- Is the connection pool contended, or are read transactions held open too long?
+- Do replicas/caches offload work at the cost of stale data or SLO violations?
+- Is data partitioned by tenant/date, and does the query include conditions allowing partition pruning?
 
-### 14.1. Chỉ SELECT các trường cần thiết
+### 14.1. SELECT only the required columns
 
 ```sql
--- Khi chỉ cần trạng thái và phiên bản:
+-- When only status and version are needed:
 SELECT status, row_version
 FROM orders
 WHERE tenant_id = :tenant_id
   AND order_id = :order_id;
 ```
 
-Tải nguyên entity với các blob hoặc quan hệ lazy không cần thiết có thể làm tăng I/O, network và bộ nhớ. DTO projection giúp giảm dữ liệu truyền, nhưng phải giữ quyền và logic mapping đúng.
+Loading full entities with unnecessary blobs or lazy relationships increases I/O, network traffic, and memory usage. DTO projections reduce data transfer while still requiring proper authorization and mapping logic.
 
-### 14.2. Đọc nhiều khóa trong một lần
+### 14.2. Reading multiple keys at once
 
-Nếu API cần đọc 100 đơn, gọi repository 100 lần có thể tạo nhiều round trip. Có thể batch bằng điều kiện `IN`, `ANY` hay một bảng tạm theo công cụ đang dùng; kết quả là **tập những khóa tìm thấy**.
+If an API needs 100 orders, calling the repository 100 times creates excessive round trips. You can batch using `IN`, `ANY`, or a temporary table depending on the tooling; the result is **the set of keys found**.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 SELECT order_id, status, total_amount
@@ -766,13 +766,13 @@ WHERE tenant_id = :tenant_id
   AND order_id = ANY(:order_ids);
 ```
 
-Cách bind mảng UUID phụ thuộc driver/JDBC; đoạn SQL chỉ minh họa ý tưởng. Khi caller yêu cầu 100 khóa nhưng chỉ nhận 97 hàng, cần trả rõ **3 khóa nào không tìm thấy**, không lấy thứ tự hàng từ DB làm thứ tự đầu vào.
+How a UUID array is bound depends on the driver/JDBC; the SQL snippet illustrates the concept. When a caller requests 100 keys and receives 97 rows, report clearly **which 3 keys were not found**, and never assume DB row order matches input order.
 
-Khi batch theo nhiều tenant, phải kiểm tra quyền đối với từng khóa hoặc giới hạn tập khóa theo ngữ cảnh được phép. Với tập ID rất lớn, tránh câu SQL vô hạn; phân lô theo giới hạn engine và đo query plan.
+When batching across scopes, verify authorization per key or constrain the key set to the permitted context. For very large ID lists, avoid unbounded SQL statements; chunk within engine limits and inspect query plans.
 
-### 14.3. Phân biệt `exists` và `find`
+### 14.3. Distinguishing `exists` and `find`
 
-Đôi khi caller chỉ cần biết có bản ghi hiển thị hay không:
+Sometimes the caller only needs to know whether a visible record exists:
 
 ```sql
 SELECT EXISTS (
@@ -784,70 +784,70 @@ SELECT EXISTS (
 );
 ```
 
-`EXISTS` phù hợp để kiểm tra sự có mặt trong **snapshot của câu truy vấn**, nhưng không bảo đảm bản ghi còn tồn tại ở bước ghi tiếp theo. Dùng `exists` rồi `insert` không thay thế `UNIQUE`, và dùng `exists` rồi `update` không thay thế optimistic locking/transaction.
+`EXISTS` is suited to checking presence in the **query's snapshot**, but it does not guarantee the record still exists at a subsequent write. Calling `exists` then `insert` does not replace `UNIQUE`, and calling `exists` then `update` does not replace optimistic locking/transactions.
 
-Khi caller cần dữ liệu, đọc hai lần kiểu `existsById` rồi `findById` thường tạo round trip thừa và tăng cơ hội gặp race. Gọi `findById` một lần và xử lý `Optional` sẽ hợp lý hơn trong nhiều trường hợp.
+When the caller needs the data, issuing `existsById` followed by `findById` creates an extra round trip and widens the race window. Calling `findById` once and handling `Optional` is preferable in most cases.
 
-## 15. Test hợp đồng đọc theo khóa
+## 15. Testing the key-based read contract
 
-Một tập kiểm thử nên có cả hành vi bình thường lẫn các ranh giới dễ sai.
+A test suite should cover both normal behavior and common failure boundaries.
 
-| Test | Dữ liệu/điều kiện | Kết quả mong muốn |
+| Test | Data/condition | Expected outcome |
 | --- | --- | --- |
-| Có bản ghi | PK hợp lệ, hàng đang hoạt động | `Found`/`Optional.of` |
-| Không có bản ghi | PK hợp lệ nhưng không tồn tại | `NotFound`/`Optional.empty` |
-| ID sai định dạng | Chuỗi URL không parse thành UUID | Lỗi đầu vào (thường 400), không gọi DB |
-| Bản ghi của tenant khác | ID chỉ có ở tenant khác | Không lộ dữ liệu; 404 hoặc xử lý theo chính sách |
-| Bản ghi cùng tenant nhưng actor không được xem | Authz deny | Không trả nội dung; trạng thái theo hợp đồng |
-| Bản ghi bị xóa mềm | `deleted_at != NULL` | Đường đọc công khai trả vắng mặt |
-| Cột nullable | Có hàng nhưng trường tùy chọn NULL | Vẫn trả bản ghi; field tùy chọn đúng |
-| Database timeout | Query không hoàn tất | Lỗi hạ tầng, không trả 404 |
-| Nhiều hàng ngoài giả định uniqueness | Dữ liệu lỗi hoặc JOIN làm nhân hàng | Phát hiện lỗi, không chọn ngẫu nhiên |
-| Replica lag | Vừa ghi thành công nhưng replica chưa bắt kịp | Hành vi đúng theo consistency contract |
-| Negative cache stale | Miss đã cache rồi tài nguyên được tạo | Invalidated hoặc hết TTL như hợp đồng |
-| Read-then-update race | Version thay đổi giữa các bước | Trả conflict/retry an toàn theo nghiệp vụ |
-| Khôi phục bản ghi đã xóa | Chuyển sang active theo policy | Lookup quan sát trạng thái mới, cache cập nhật |
-| Batch lookup thiếu một số ID | Danh sách ID gồm có/không tồn tại | Biết đúng ID nào thiếu, không phụ thuộc thứ tự SQL |
+| Record exists | Valid PK, active row | `Found`/`Optional.of` |
+| Record absent | Valid PK, does not exist | `NotFound`/`Optional.empty` |
+| Malformed ID | URL string fails UUID parse | Input error (usually 400), no DB call |
+| Other tenant's record | ID exists only in another tenant | No data leaked; 404 or policy response |
+| Same tenant, actor unauthorized | Authz deny | No content returned; status per contract |
+| Soft-deleted record | `deleted_at != NULL` | Public read path returns absent |
+| Nullable column | Row exists, optional field is NULL | Record returned; optional field properly null |
+| Database timeout | Query fails to complete | Infrastructure error, never 404 |
+| Multiple rows breaking uniqueness | Corrupt data or row-multiplying JOIN | Error detected, never random selection |
+| Replica lag | Newly written, replica behind | Behavior matches consistency contract |
+| Stale negative cache | Cached miss, then resource created | Invalidated or expires per contract |
+| Read-then-update race | Version changes between steps | Safe conflict/retry per business rules |
+| Restored deleted record | Transitioned back to active per policy | Lookup sees new state, cache updated |
+| Batch lookup missing some IDs | Mix of existing/missing IDs | Identifies exact missing IDs regardless of SQL order |
 
-Một test repository dùng database thật hoặc môi trường tương đương giúp xác nhận unique constraint, FK, transaction isolation và semantics của `NULL`. Mock chỉ chứng minh logic Java đã viết, **không chứng minh** database thực thi như mong muốn.
+Repository tests against a real database or equivalent environment verify unique constraints, FKs, transaction isolation, and `NULL` semantics. Mocks only verify Java logic; **they do not prove** the database behaves as intended.
 
-### 15.1. Test lỗi DB khác test không tìm thấy
+### 15.1. Testing DB errors separately from not found
 
-Một mẫu test nên bảo vệ nguyên tắc:
+Tests should enforce this separation:
 
 ```java
-// Pseudocode: repository trả một giá trị vắng mặt hợp lệ.
+// Pseudocode: repository returns a valid absence value.
 when(repository.findActiveById(key))
         .thenReturn(Optional.empty());
 assertThrows(OrderNotFoundException.class,
         () -> service.requireOrder(actor, key.orderId()));
 
-// Pseudocode: lỗi đọc không bị đổi thành NotFound.
+// Pseudocode: read failure is never converted into NotFound.
 when(repository.findActiveById(key))
         .thenThrow(new DataAccessResourceFailureException("DB unavailable"));
 assertThrows(DataAccessResourceFailureException.class,
         () -> service.requireOrder(actor, key.orderId()));
 ```
 
-Tên lớp exception thuộc ứng dụng/framework và ví dụ có thể cần các import, mock và setup tương ứng. Điều cần kiểm tra là **kết quả vắng mặt đi một nhánh; lỗi hạ tầng đi nhánh khác**.
+Exception class names belong to the application/framework and the snippet omits imports, mocks, and setup. The essential check is that **absence follows one branch while infrastructure failures follow another**.
 
-## 16. Case study: tra cứu hóa đơn qua mã nội bộ và mã đối tác
+## 16. Case study: looking up an invoice by internal ID and partner code
 
-Một dịch vụ hóa đơn Java có hai cách tra cứu:
+A Java invoice service offers two lookups:
 
-- `GET /invoices/{invoiceId}`: tra theo ID nội bộ.
-- `GET /partners/{partnerId}/invoices/{externalInvoiceNo}`: tra theo mã từ đối tác.
+- `GET /invoices/{invoiceId}`: look up by internal ID.
+- `GET /partners/{partnerId}/invoices/{externalInvoiceNo}`: look up by partner-assigned number.
 
-Yêu cầu:
+Requirements:
 
-- Cùng một `externalInvoiceNo` có thể được hai đối tác sử dụng.
-- Mỗi tenant chỉ đọc hóa đơn của mình; một nhân viên có thể bị giới hạn quyền theo phòng ban.
-- Hóa đơn đã hủy vẫn lưu để audit nhưng không có trong API tra cứu công khai thông thường.
-- Dữ liệu metadata lưu trong database; PDF có thể được lưu ở object storage.
-- Đôi khi metadata vừa được tạo nhưng file PDF còn đang xử lý.
-- Dịch vụ có read replica và cache cho các lượt đọc phổ biến.
+- Two partners can use the same `externalInvoiceNo`.
+- Each tenant may read only its own invoices; an employee may be restricted by department.
+- Cancelled invoices are retained for audit but excluded from normal public lookup APIs.
+- Metadata lives in the database; PDFs may live in object storage.
+- Sometimes metadata exists while the PDF file is still being generated.
+- The service uses read replicas and caching for hot reads.
 
-### 16.1. Mô hình khóa và trạng thái
+### 16.1. Key and state model
 
 ```sql
 CREATE TABLE invoices (
@@ -872,9 +872,9 @@ CREATE TABLE partner_invoice_ids (
 );
 ```
 
-Nếu PDF đang xử lý, metadata có thể ở trạng thái `PENDING`. Đây là **bản ghi đã tồn tại** dù nội dung file chưa sẵn sàng. Vì vậy, một phương thức `findInvoiceMetadata` không nên trả `Optional.empty()` chỉ vì `pdf_object_key` đang NULL.
+While the PDF is generating, metadata can be in `PENDING`. This is an **existing record** even though the file content is not ready yet. Therefore, `findInvoiceMetadata` must not return `Optional.empty()` solely because `pdf_object_key` is NULL.
 
-### 16.2. Tra cứu theo mã ngoài
+### 16.2. Looking up by external code
 
 ```sql
 SELECT
@@ -891,91 +891,91 @@ WHERE m.tenant_id = :authorized_tenant_id
   AND m.external_invoice_no = :external_invoice_no;
 ```
 
-Các nhánh kết quả:
+Outcome branches:
 
-| Kết quả query | Ý nghĩa miền nghiệp vụ | Hướng phản hồi |
+| Query result | Domain meaning | Response direction |
 | --- | --- | --- |
-| 0 hàng | Không có ánh xạ hiển thị trong tenant/partner | 404 theo hợp đồng |
-| Hàng `PENDING` | Hóa đơn có thật nhưng PDF chưa sẵn sàng | Trạng thái job/pending được phép |
-| Hàng `READY`, caller có quyền phòng ban | Có dữ liệu sẵn sàng | 200 metadata, hoặc tải PDF sau kiểm tra quyền |
-| Hàng `CANCELLED` | Vẫn tồn tại cho audit | Thường 404 ở API công khai; admin có thể xem lịch sử |
-| Hàng có thật nhưng caller không có quyền phòng ban | Không được phép lộ | 403/404 theo chính sách |
-| DB lỗi | Không xác định được trạng thái | 5xx, có giám sát và retry hợp lý |
-| DB nói READY nhưng file thiếu | Trạng thái xuyên DB-object không nhất quán | Lỗi/đối soát; không gọi đó là invoice không tồn tại |
+| 0 rows | No visible mapping for tenant/partner | 404 per contract |
+| `PENDING` row | Invoice exists, PDF not ready yet | Permitted pending/job status |
+| `READY` row, caller has department permission | Ready data available | 200 metadata, or download PDF after authz check |
+| `CANCELLED` row | Kept for audit | Usually 404 in public API; admins can view history |
+| Row exists, caller lacks department permission | Must not disclose | 403/404 per policy |
+| DB failure | Status cannot be determined | 5xx, with monitoring and appropriate retry |
+| DB says READY, file missing | Cross-DB/object inconsistency | Consistency error + reconciliation; do not call it nonexistent invoice |
 
-### 16.3. Đường xử lý có khả năng phục hồi
+### 16.3. Resilient processing path
 
 ```mermaid
 flowchart TD
-    A["Request theo ID nội bộ / mã đối tác"] --> B["Xác thực tenant, partner và actor"]
-    B --> C["Tra khóa trong DB"]
-    C --> D{"Có metadata hiển thị?"}
-    D -->|Không| E["Kết quả NotFound theo policy"]
-    D -->|Có| F{"Có quyền xem?"}
-    F -->|Không| G["403 hoặc 404 để che tồn tại"]
-    F -->|Có| H{"Trạng thái?"}
-    H -->|PENDING| I["Trả trạng thái đang xử lý"]
-    H -->|CANCELLED| J["Trả Gone/NotFound theo policy"]
-    H -->|READY| K["Tìm PDF bằng object key"]
-    K --> L{"PDF có sẵn?"}
-    L -->|Có| M["Trả tài nguyên"]
-    L -->|Không| N["Ghi lỗi nhất quán + đối soát"]
+    A["Request by internal ID / partner code"] --> B["Authenticate tenant, partner, and actor"]
+    B --> C["Look up key in DB"]
+    C --> D{"Visible metadata exists?"}
+    D -->|No| E["NotFound result per policy"]
+    D -->|Yes| F{"Authorized to view?"}
+    F -->|No| G["403 or 404 to hide existence"]
+    F -->|Yes| H{"Status?"}
+    H -->|PENDING| I["Return processing status"]
+    H -->|CANCELLED| J["Return Gone/NotFound per policy"]
+    H -->|READY| K["Fetch PDF by object key"]
+    K --> L{"PDF available?"}
+    L -->|Yes| M["Return resource"]
+    L -->|No| N["Log consistency error + reconcile"]
 ```
 
-Trong quy trình này, có **hai phép đọc theo hai khóa khác nhau**: lookup hóa đơn theo ID/mã đối tác ở DB và lookup file theo object key ở object storage. “File không thấy” **không đồng nghĩa** “hóa đơn không thấy”. Cần tách nguyên nhân và biết nguồn chân lý của trạng thái.
+In this flow, there are **two reads using two different keys**: looking up the invoice by ID/partner code in the DB, and looking up the file by object key in object storage. "File not found" **does not mean** "invoice not found." Separate the causes and know the source of truth for state.
 
-## 17. Những sai lầm phổ biến và cách sửa
+## 17. Common mistakes and how to fix them
 
-**Sai lầm 1 — Bắt mọi ngoại lệ rồi trả null.** Khi database mất kết nối, ứng dụng báo “không thấy đơn” và có thể tạo lại dữ liệu. Hãy chỉ trả vắng mặt khi query thành công và không có hàng phù hợp.
+**Mistake 1 — Catching all exceptions and returning null.** When the database loses connectivity, the app reports "order not found" and may recreate data. Return absence only when the query succeeds with no matching rows.
 
-**Sai lầm 2 — Dùng `LIMIT 1` thay cho uniqueness.** Dữ liệu trùng vẫn tồn tại; caller nhận một hàng tùy ý. Thiết kế PK/UNIQUE và kiểm tra kỳ vọng số hàng.
+**Mistake 2 — Using `LIMIT 1` instead of uniqueness.** Duplicate data remains; callers receive an arbitrary row. Design PK/UNIQUE constraints and assert expected row counts.
 
-**Sai lầm 3 — Truy vấn chỉ theo ID mà bỏ tenant.** Có thể lộ dữ liệu giữa tổ chức. Dùng khóa đủ phạm vi và kiểm tra quyền ở service/DB.
+**Mistake 3 — Querying by ID alone without tenant.** Risks cross-organization data exposure. Use properly scoped keys and enforce authorization in service/DB.
 
-**Sai lầm 4 — Dùng `exists` trước `find` khi chỉ cần đọc.** Tăng truy vấn và tạo cơ hội race. Dùng `find` và xử lý vắng mặt một lần.
+**Mistake 4 — Calling `exists` before `find` when reading.** Adds extra queries and race windows. Call `find` once and handle absence.
 
-**Sai lầm 5 — Biến cột NULL thành “không có entity”.** Cần phân biệt thiếu hàng với giá trị thuộc tính chưa có.
+**Mistake 5 — Turning a NULL column into "no entity."** Distinguish missing rows from unset attributes.
 
-**Sai lầm 6 — Cho rằng `getReference` đã xác minh tồn tại.** ORM có thể trả proxy chưa SELECT; lỗi xuất hiện khi dùng reference.
+**Mistake 6 — Assuming `getReference` verified existence.** ORMs may return an unfetched proxy; failure surfaces later on access.
 
-**Sai lầm 7 — Đọc từ replica chưa đồng bộ rồi kết luận bản ghi chưa được tạo.** Hợp đồng read-after-write phải xác định rõ nguồn đọc và tính nhất quán.
+**Mistake 7 — Reading from a lagging replica and concluding a record was never created.** Read-after-write contracts must specify read source and consistency guarantees.
 
-**Sai lầm 8 — Cache 404 quá lâu hoặc thiếu tenant/policy trong key.** Tạo stale miss và rủi ro sai quyền. Thiết kế TTL, invalidation và key namespace.
+**Mistake 8 — Caching 404 too long or omitting tenant/policy from keys.** Causes stale misses and authorization leaks. Design TTLs, invalidation, and key namespaces carefully.
 
-**Sai lầm 9 — Coi 0 hàng ở UPDATE là 404 chắc chắn.** Có thể là conflict version, xóa mềm hoặc điều kiện nghiệp vụ thay đổi. Chẩn đoán theo chính sách và giữ transaction đúng.
+**Mistake 9 — Treating 0 affected rows on UPDATE as a definite 404.** It could be a version conflict, soft delete, or changed business predicate. Diagnose per policy and keep transactions sound.
 
-**Sai lầm 10 — Trả `410 Gone` cho mọi tài nguyên đã xóa mềm.** Trạng thái đó có thể làm lộ sự tồn tại trước đây, chỉ dùng khi caller được phép biết.
+**Mistake 10 — Returning `410 Gone` for every soft-deleted resource.** That status can disclose prior existence; use it only when callers are permitted to know.
 
-**Sai lầm 11 — Nạp toàn bộ entity/quan hệ khi chỉ cần vài cột.** Làm tăng I/O, N+1 và độ trễ. Dùng projection khi phù hợp.
+**Mistake 11 — Loading full entities/associations when only a few columns are needed.** Increases I/O, N+1 queries, and latency. Use projections where appropriate.
 
-**Sai lầm 12 — Đổi 404 từ một phép đọc có filter thành lệnh INSERT.** Record có thể bị ẩn hoặc đang được ghi đồng thời. Bảo vệ create bằng constraint, transaction và idempotency.
+**Mistake 12 — Turning a 404 from a filtered read directly into an INSERT.** The record may be hidden or concurrently inserted. Protect creation with constraints, transactions, and idempotency.
 
-## 18. Bài tập và câu hỏi tự kiểm tra
+## 18. Exercises and self-check questions
 
-**Bài tập 1 — Đọc theo khóa với JDBC.** Dùng schema `orders` ở phần 3. Viết `Optional<OrderSnapshot> findActiveById(OrderKey key)`, một hàm `requireActiveOrder` chuyển vắng mặt thành `OrderNotFoundException`, và một HTTP handler trả 404 đúng hợp đồng. Kiểm thử khi `total_amount` hoặc thuộc tính tùy chọn có NULL và khi query phát sinh `SQLException`.
+**Exercise 1 — Key-based read with JDBC.** Using the `orders` schema in Section 3, implement `Optional<OrderSnapshot> findActiveById(OrderKey key)`, a `requireActiveOrder` method converting absence into `OrderNotFoundException`, and an HTTP handler returning 404 per contract. Test when `total_amount` or an optional attribute is NULL and when the query throws `SQLException`.
 
-**Bài tập 2 — Read-after-write.** Giả sử POST tạo đơn thành công, nhưng GET ngay sau đó qua replica trả 404. Viết hai phương án xử lý: đọc primary cho read-your-writes hoặc theo dõi vị trí commit chờ replica bắt kịp. So sánh latency, độ phức tạp và hành vi timeout.
+**Exercise 2 — Read-after-write.** Suppose POST creates an order successfully, but an immediate GET via a replica returns 404. Write two solutions: reading from primary for read-your-writes, or tracking commit position to wait for replica catch-up. Compare latency, complexity, and timeout behavior.
 
-**Bài tập 3 — Multi-tenant authorization.** Một nhân viên tenant A thử ID của đơn tenant B. Viết truy vấn có phạm vi tenant và điều kiện quyền theo phòng ban. Quyết định API có trả 403 hay 404 và giải thích nguy cơ tiết lộ sự tồn tại.
+**Exercise 3 — Multi-tenant authorization.** An employee in tenant A probes an order ID from tenant B. Write a tenant-scoped query with a department permission check. Decide whether the API returns 403 or 404 and explain existence-disclosure risks.
 
-**Bài tập 4 — Cache âm.** Thiết kế cache cho phép tra tài liệu mới tạo với TTL ngắn. Nêu cache key, chính sách invalidation khi tạo/phục hồi/xóa, và cách tránh cache lỗi kết nối như kết quả NotFound.
+**Exercise 4 — Negative caching.** Design a cache for looking up newly created documents with a short TTL. Specify the cache key, invalidation policy on create/restore/delete, and how to prevent caching connection errors as NotFound.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao `SELECT` trả 0 hàng không chứng minh ID chưa từng tồn tại?
-2. Khác biệt giữa `findById` trả `Optional.empty()` và lỗi kết nối DB là gì?
-3. Khi nào `Optional<T>` đủ dùng, khi nào cần kiểu `Found/NotFound/Pending/Gone`?
-4. `ResultSet.next() == false` khác gì một hàng có `note = NULL`?
-5. Vì sao index trên `status` không biến `status` thành khóa duy nhất?
-6. Tại sao phải có `UNIQUE` ngay cả khi Java kiểm tra `exists` trước khi tạo?
-7. `EntityManager.getReference` có bảo đảm bản ghi tồn tại khi được gọi không?
-8. Nếu API nhận `tenantId` từ path, bước nào xác định tenant thực sự được phép?
-9. Vì sao đôi khi nên trả 404 thay cho 403 với tài nguyên không được phép?
-10. Khi có replica lag, vì sao 404 ngay sau POST có thể không phải lỗi mất dữ liệu?
-11. Nếu `UPDATE ... WHERE row_version = ?` ảnh hưởng 0 hàng, tại sao chưa đủ để xác định 404?
-12. Negative caching cần điều kiện nào để không giữ kết quả cũ quá lâu?
-13. Khi batch đọc 100 khóa mà chỉ có 97 kết quả, caller nên nhận thông tin gì?
-14. Tại sao hóa đơn `PENDING` có metadata nhưng chưa có PDF không nên được xem là không có bản ghi?
-15. Những thử nghiệm nào giúp phân biệt lỗi hạ tầng với kết quả vắng mặt hợp lệ?
+1. Why does a `SELECT` returning 0 rows not prove an ID never existed?
+2. What is the difference between `findById` returning `Optional.empty()` and a DB connection error?
+3. When is `Optional<T>` sufficient, and when is a `Found/NotFound/Pending/Gone` result type needed?
+4. How does `ResultSet.next() == false` differ from a row where `note = NULL`?
+5. Why does an index on `status` not turn `status` into a unique key?
+6. Why is `UNIQUE` necessary even if Java calls `exists` before creating?
+7. Does `EntityManager.getReference` guarantee the record exists when called?
+8. If an API receives `tenantId` in the path, which step determines the actually authorized tenant?
+9. Why should unauthorized resources sometimes return 404 instead of 403?
+10. Under replica lag, why might a 404 right after POST not indicate lost data?
+11. If `UPDATE ... WHERE row_version = ?` affects 0 rows, why is that not enough to conclude 404?
+12. What conditions does negative caching need to avoid holding stale misses too long?
+13. When batch-reading 100 keys and only 97 rows return, what information should the caller receive?
+14. Why should a `PENDING` invoice with metadata but no PDF yet not be treated as nonexistent?
+15. Which tests distinguish infrastructure failures from valid absent results?
 
-**Kết luận:** Đọc theo khóa là thao tác tưởng đơn giản nhưng chứa một hợp đồng quan trọng: **phép đọc thành công và không có hàng** là một kết quả có nghĩa, khác với **lỗi khi truy cập dữ liệu** và khác với **không có quyền nhìn thấy dữ liệu**. Khi thiết kế khóa/constraint đúng, dùng `Optional` hoặc kiểu kết quả phù hợp, giữ ranh giới tenant, hiểu snapshot và replica, đồng thời xử lý HTTP/cache/retry nhất quán, ứng dụng Java có thể biểu diễn sự vắng mặt rõ ràng mà không che giấu lỗi, gây trùng dữ liệu hoặc làm lộ thông tin.
+**Conclusion:** Reading by key looks simple yet carries a crucial contract: **a successful read with zero rows** is a meaningful outcome, distinct from **a data-access failure** and distinct from **lacking permission to view the data**. By designing proper keys and constraints, using `Optional` or explicit result types, enforcing tenant boundaries, understanding snapshots and replicas, and handling HTTP/caching/retries consistently, a Java application can represent absence clearly without hiding errors, causing duplicates, or leaking information.

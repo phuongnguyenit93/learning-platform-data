@@ -1,70 +1,70 @@
-# Kiểm tra phiên đăng nhập hoặc token do phiên bản mới tạo có đọc được ở bản cũ
+# Verifying Whether Sessions or Tokens Created by a New Version Are Readable by the Old Version
 
-Trong module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, khả năng tương thích phiên đăng nhập và token là điều kiện quan trọng khi nhiều phiên bản ứng dụng cùng chạy trong Rolling Update, Canary hoặc Blue-Green. Một phiên bản mới có thể tạo session hoặc token theo định dạng mới; nếu phiên bản cũ không đọc, xác minh hoặc xử lý được dữ liệu đó, request tiếp theo có thể thất bại khi load balancer chuyển người dùng sang instance cũ. Tình huống tương tự xảy ra khi rollback: phiên bản cũ được khởi động lại nhưng session đã được phiên bản mới tạo trong thời gian phát hành vẫn còn hiệu lực.
+In the `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` module, login session and token compatibility is a critical requirement when multiple application versions run concurrently during Rolling Update, Canary, or Blue-Green deployments. A new version may issue sessions or tokens in a new format; if the old version cannot read, verify, or process that data, subsequent requests can fail when a load balancer routes the user to an old instance. The same situation occurs on rollback: the old version starts back up while sessions created by the new version during the release are still valid.
 
-Vì vậy, cần kiểm tra rõ câu hỏi: **session hoặc token được tạo bởi phiên bản mới có được phiên bản cũ chấp nhận và xử lý đúng, an toàn hay không?** Việc kiểm tra phải bao gồm định dạng lưu trữ, cookie, claim, chữ ký, khóa mã hóa, trạng thái thu hồi, thời hạn và các thay đổi về quyền. Chỉ xác minh rằng token mới được phiên bản mới đọc thành công là chưa đủ.
+Therefore, you must explicitly verify the question: **are sessions or tokens created by the new version accepted and processed correctly and safely by the old version?** Verification must cover storage format, cookies, claims, signatures, encryption keys, revocation state, expiration, and permission changes. Checking only that the new version can read its own new tokens is not enough.
 
-## 1. Vì sao session và token có thể hỏng khi đổi phiên bản?
+## 1. Why Can Sessions and Tokens Break Across Version Changes?
 
-Một phiên đăng nhập có thể đi qua nhiều thành phần và tồn tại lâu hơn một lần deploy:
+A login session can cross multiple components and outlive a single deployment:
 
-1. Người dùng đăng nhập qua phiên bản `v2`.
-2. `v2` tạo cookie hoặc token, đồng thời có thể ghi session vào Redis, database hoặc session store.
-3. Load balancer chuyển request tiếp theo đến instance `v1`.
-4. `v1` nhận cookie/token và đọc session để xác thực người dùng.
-5. Nếu cấu trúc, claim, thuật toán chữ ký, khóa hoặc quy tắc nghiệp vụ không tương thích, `v1` có thể từ chối session hoặc hiểu sai quyền của người dùng.
+1. A user logs in through version `v2`.
+2. `v2` creates a cookie or token and may write session state to Redis, a database, or a session store.
+3. The load balancer routes the next request to a `v1` instance.
+4. `v1` receives the cookie/token and reads the session to authenticate the user.
+5. If structure, claims, signing algorithms, keys, or business rules are incompatible, `v1` may reject the session or misinterpret the user's permissions.
 
-Điều này thường xuất hiện trong các tình huống:
+This commonly arises in scenarios such as:
 
-- Rolling Update có Pod cũ và mới cùng phục vụ.
-- Canary chỉ chuyển một phần request đến phiên bản mới; request sau đó có thể quay lại stable.
-- Blue-Green giữ hai môi trường cùng chạy và có thể chuyển traffic về môi trường cũ.
-- Rollback sau khi phiên bản mới đã phát hành cookie, access token, refresh token hoặc ghi session mới.
-- Worker hoặc API gateway ở phiên bản cũ đọc dữ liệu xác thực do service mới tạo.
+- Rolling Updates with old and new Pods serving concurrently.
+- Canary routing only part of requests to the new version while subsequent requests go back to stable.
+- Blue-Green keeping both environments running and potentially shifting traffic back to the old environment.
+- Rollback after the new version has issued cookies, access tokens, refresh tokens, or written new sessions.
+- Old-version workers or API gateways reading auth data created by a newer service.
 
-Sticky session có thể giảm khả năng request đi qua nhiều phiên bản, nhưng không giải quyết vấn đề tương thích. Người dùng có thể đổi node, mất kết nối, bị failover hoặc quay lại phiên bản cũ sau rollback. Hãy thiết kế session/token tương thích ngay cả khi request được phục vụ bởi bất kỳ phiên bản nào còn nằm trong phạm vi hỗ trợ.
+Sticky sessions can reduce how often requests cross versions, but they do not solve compatibility. Users can switch nodes, drop connections, fail over, or return to the old version after rollback. Design sessions and tokens to remain compatible even when requests are served by any supported version.
 
-Trong bốn chiến lược của module, Rolling Update và Canary tạo tình huống hai phiên bản cùng xử lý request; Blue-Green có thể chuyển traffic về môi trường trước; còn Recreate vẫn cần kiểm tra session/token cũ khi phiên bản mới khởi động hoặc khi rollback. Dù cách thay workload khác nhau, session và token thường tồn tại lâu hơn một lần triển khai nên hợp đồng dữ liệu xác thực phải được duy trì qua toàn bộ cửa sổ phát hành và khôi phục.
+Among the module's four strategies, Rolling Update and Canary create situations where two versions process requests concurrently; Blue-Green can shift traffic back to the previous environment; and even Recreate requires checking old sessions/tokens when the new version starts up or on rollback. Regardless of how workloads are replaced, sessions and tokens typically outlive a deployment, so auth data contracts must hold across the entire release and recovery window.
 
-## 2. Phân biệt backward compatibility và forward compatibility
+## 2. Distinguishing Backward Compatibility and Forward Compatibility
 
-Trong giai đoạn chuyển tiếp, hai chiều tương thích đều quan trọng:
+During transition, both compatibility directions matter:
 
-- **Backward compatibility:** phiên bản mới đọc và xử lý được session/token do phiên bản cũ tạo.
-- **Forward compatibility:** phiên bản cũ đọc và xử lý được session/token do phiên bản mới tạo. Đây là chiều tương thích quan trọng khi mixed-version hoặc rollback.
+- **Backward compatibility:** the new version can read and process sessions/tokens created by the old version.
+- **Forward compatibility:** the old version can read and process sessions/tokens created by the new version. This is the critical compatibility direction for mixed-version runs and rollbacks.
 
-Với rollout có hai phiên bản cùng tồn tại, cần kiểm tra cả hai chiều. Khi rollback, forward compatibility đặc biệt quan trọng vì phiên bản cũ có thể phải xử lý session/token đã được phiên bản mới tạo trong thời gian phát hành.
+In rollouts where two versions coexist, test both directions. During rollback, forward compatibility is especially crucial because the old version may have to process sessions/tokens issued by the new version during the release.
 
-| Nơi tạo dữ liệu | Nơi đọc dữ liệu | Câu hỏi kiểm tra |
+| Created By | Read By | Verification Question |
 |---|---|---|
-| `v1` | `v1` | Luồng hiện tại còn hoạt động đúng không? Đây là baseline |
-| `v1` | `v2` | Phiên bản mới có đọc được session/token cũ trong lúc rollout không? |
-| `v2` | `v2` | Phiên bản mới có đọc được dữ liệu do chính nó tạo không? |
-| `v2` | `v1` | Phiên bản cũ có đọc được dữ liệu mới khi mixed-version hoặc rollback không? |
+| `v1` | `v1` | Does the existing flow still work properly? This is the baseline |
+| `v1` | `v2` | Can the new version read old sessions/tokens during rollout? |
+| `v2` | `v2` | Can the new version read data it created itself? |
+| `v2` | `v1` | Can the old version read new data during mixed-version execution or rollback? |
 
-Không nên chỉ kiểm tra ba ô đầu. Ô `v2 → v1` là phép thử trực tiếp cho yêu cầu của bài học.
+Do not test only the first three cells. The `v2 → v1` cell is the direct test for this lesson's requirement.
 
-## 3. Xác định session/token đang được lưu và truyền ở đâu
+## 3. Identifying Where Sessions and Tokens Are Stored and Transmitted
 
-Trước khi kiểm tra tương thích, lập bản đồ các thành phần tham gia xác thực:
+Before testing compatibility, map all components involved in authentication:
 
-| Thành phần | Ví dụ | Rủi ro khi đổi phiên bản |
+| Component | Example | Risk When Changing Versions |
 |---|---|---|
-| Browser cookie | Session ID, JWT, cookie được ký hoặc mã hóa | Tên, format, thuộc tính, thuật toán, key hoặc payload thay đổi |
-| Server-side session store | Redis, database, distributed cache | Schema, serialization, key prefix, TTL hoặc kiểu dữ liệu thay đổi |
-| Access token | JWT hoặc opaque token | Claim mới, audience/issuer, scope, signing key hoặc introspection thay đổi |
-| Refresh token | Token dài hạn hoặc token rotation family | Trạng thái đã dùng, token family, reuse detection hoặc hash format khác |
-| CSRF token | Token gắn với session/cookie | Cách sinh, ký, liên kết session hoặc kiểm tra thay đổi |
-| Gateway/service mesh | Token validation, JWKS cache, auth policy | Cache khóa, issuer/audience hoặc policy giữa các phiên bản không đồng nhất |
-| Signing/encryption keys | HMAC secret, private/public key, encryption key | Key ID, thuật toán, thời gian overlap hoặc quyền truy cập key không tương thích |
+| Browser cookie | Session ID, JWT, signed or encrypted cookie | Name, format, attributes, algorithm, key, or payload changes |
+| Server-side session store | Redis, database, distributed cache | Schema, serialization, key prefix, TTL, or data type changes |
+| Access token | JWT or opaque token | New claims, audience/issuer, scopes, signing keys, or introspection changes |
+| Refresh token | Long-lived token or rotation family | Used state, token family, reuse detection, or hash format differences |
+| CSRF token | Token bound to session/cookie | Generation, signing, session binding, or validation changes |
+| Gateway/service mesh | Token validation, JWKS cache, auth policy | Key caches, issuer/audience, or policies inconsistent across versions |
+| Signing/encryption keys | HMAC secret, private/public key, encryption key | Key IDs, algorithms, overlap windows, or key access permissions incompatible |
 
-Một hệ thống có thể dùng cookie chỉ chứa session ID, trong khi dữ liệu session nằm ở Redis; hệ thống khác có thể chứa JWT trong cookie; cũng có hệ thống mã hóa toàn bộ session payload ở client. Cần kiểm tra đúng kiến trúc đang dùng, không giả định mọi session đều là JWT hoặc mọi token đều được lưu trong database.
+One system may use a cookie containing only a session ID while session data lives in Redis; another may store a JWT in a cookie; yet another may encrypt the entire session payload client-side. Inspect the actual architecture rather than assuming every session is a JWT or every token lives in a database.
 
-## 4. Tương thích định dạng server-side session
+## 4. Server-Side Session Format Compatibility
 
-### 4.1. Schema và serialization
+### 4.1. Schema and Serialization
 
-Session store thường chứa các trường như:
+A session store typically holds fields like:
 
 ```json
 {
@@ -77,218 +77,218 @@ Session store thường chứa các trường như:
 }
 ```
 
-Giả sử `v2` bổ sung `device_trust`, thay `roles` bằng cấu trúc object, hoặc đổi timestamp từ số nguyên sang chuỗi. Nếu `v1` dùng parser cứng hoặc giả định trường luôn có mặt, session do `v2` tạo có thể khiến `v1` lỗi khi deserialize.
+Suppose `v2` adds `device_trust`, replaces `roles` with an object structure, or changes timestamps from integers to strings. If `v1` uses a rigid parser or assumes fields are always present, sessions created by `v2` can cause `v1` to fail deserialization.
 
-Các quy tắc tương thích nên áp dụng:
+Compatibility rules to apply:
 
-- Khi thêm field, phiên bản cũ phải bỏ qua field chưa biết nếu field đó không cần thiết cho quyết định bảo mật.
-- Field mới nên có giá trị mặc định rõ ràng khi đọc session cũ.
-- Không đổi kiểu dữ liệu hoặc ý nghĩa của field đang dùng nếu phiên bản cũ còn cần đọc.
-- Không xóa hoặc đổi tên field trước khi tất cả phiên bản cũ đã ngừng sử dụng.
-- Serializer nên xử lý field thiếu, field thừa và giá trị null một cách có chủ đích.
-- Nếu dùng enum, phiên bản cũ cần có cách xử lý giá trị mới an toàn; không tự động ánh xạ trạng thái không biết thành quyền cao hơn.
+- When adding fields, the old version must ignore unknown fields if they are not required for security decisions.
+- New fields should have explicit defaults when reading old sessions.
+- Do not change the data type or meaning of existing fields while the old version still needs to read them.
+- Do not remove or rename fields until all old versions are retired.
+- Serializers should intentionally handle missing fields, extra fields, and null values.
+- If using enums, the old version needs a safe fallback for new values; never automatically map an unknown state to higher privileges.
 
-### 4.2. Version hóa schema
+### 4.2. Schema Versioning
 
-Có thể thêm `schema_version` để parser biết cách đọc cấu trúc session. Tuy nhiên, chỉ thêm version không tự tạo tương thích. Phiên bản cũ vẫn cần hiểu các version mới hoặc có cơ chế chuyển đổi được kiểm thử.
+You can add `schema_version` so parsers know how to read the session structure. However, adding a version field alone does not create compatibility. The old version still needs to understand new versions or have a tested conversion mechanism.
 
-Ví dụ chiến lược:
+Example strategy:
 
-1. `v1` đọc schema 1.
-2. `v2` được phát hành với khả năng đọc schema 1 và 2, nhưng ban đầu vẫn ghi schema 1.
-3. Sau khi xác nhận mọi instance có thể đọc schema 2 hoặc phiên bản cũ đã được loại bỏ, mới bật ghi schema 2.
-4. Chỉ loại bỏ hỗ trợ schema 1 sau khi hết thời gian rollback và session schema cũ đã hết hạn hoặc được migrate.
+1. `v1` reads schema 1.
+2. `v2` is released with the ability to read schemas 1 and 2, while initially still writing schema 1.
+3. Only after confirming all instances can read schema 2 or old versions are gone is writing schema 2 enabled.
+4. Remove schema 1 support only after the rollback window closes and schema 1 sessions have expired or migrated.
 
-Nếu yêu cầu rollback về `v1`, không bật ghi schema 2 cho đến khi `v1` có thể đọc schema 2 hoặc đã xác nhận không còn session schema 2 nào cần được xử lý trong thời gian rollback.
+If rollback to `v1` is required, delay enabling schema 2 writes until `v1` can read schema 2 or you have confirmed no schema 2 sessions need to be handled during the rollback window.
 
-### 4.3. TTL và key namespace
+### 4.3. TTL and Key Namespaces
 
-Thay đổi session key prefix, Redis database, namespace hoặc TTL có thể khiến phiên bản cũ không tìm thấy session dù payload vẫn tương thích. Cần kiểm tra:
+Changing the session key prefix, Redis database, namespace, or TTL can prevent the old version from finding sessions even when the payload remains compatible. Verify:
 
-- Cả hai phiên bản dùng đúng store, namespace và key format trong thời gian chuyển tiếp.
-- TTL của session không bị rút ngắn ngoài dự kiến.
-- Phiên bản cũ có thể đọc session được tạo ở region hoặc node khác.
-- Cache eviction hoặc serialization failure không làm session bị mất hàng loạt.
-- Migration session có thể chạy lại an toàn và không làm mất dữ liệu đang hoạt động.
+- Both versions use the same store, namespace, and key format during the transition.
+- Session TTL is not shortened unexpectedly.
+- The old version can read sessions created in another region or node.
+- Cache eviction or serialization failures do not cause mass session loss.
+- Session migrations can be re-run safely without losing active session data.
 
-## 5. Tương thích cookie, JWT và opaque token
+## 5. Cookie, JWT, and Opaque Token Compatibility
 
-### 5.1. Cookie chứa session ID hoặc payload
+### 5.1. Cookies Containing Session IDs or Payloads
 
-Cookie có thể chứa một ID tham chiếu đến session store hoặc một payload đã ký/mã hóa. Khi thay đổi cookie, kiểm tra:
+Cookies may carry a reference ID to a session store or a signed/encrypted payload. When changing cookies, check:
 
-- Tên cookie, domain, path và thuộc tính `Secure`, `HttpOnly`, `SameSite`.
-- Cách serialize payload và thứ tự/định dạng các field.
-- Thuật toán ký hoặc mã hóa.
-- Key ID và khóa mà phiên bản cũ dùng để xác minh/giải mã.
-- Thời hạn, cách refresh và cách thu hồi cookie.
+- Cookie name, domain, path, and `Secure`, `HttpOnly`, and `SameSite` attributes.
+- Payload serialization and field ordering/formatting.
+- Signing or encryption algorithms.
+- Key IDs and keys used by the old version to verify/decrypt.
+- Expiration, refresh mechanics, and cookie revocation.
 
-Đổi tên cookie có thể khiến `v1` không nhận thấy cookie mới dù nội dung bên trong hoàn toàn hợp lệ. Nếu cần đổi tên, có thể triển khai giai đoạn đọc cả tên cũ và mới trước khi chuyển ghi, nhưng cần tránh tạo hai session độc lập hoặc làm tăng bề mặt tấn công.
+Renaming a cookie can make `v1` miss the new cookie even though the contents are completely valid. If renaming is necessary, roll out a phase that reads both old and new names before switching writes, while avoiding creating two independent sessions or widening the attack surface.
 
-### 5.2. JWT và claim
+### 5.2. JWTs and Claims
 
-JWT thường có header, payload và chữ ký. Khi `v2` tạo JWT mới, `v1` cần xác minh đúng chữ ký và xử lý các claim cần thiết.
+JWTs typically consist of header, payload, and signature. When `v2` mints a new JWT, `v1` must verify the signature properly and handle the required claims.
 
-Các trường cần kiểm tra:
+Fields to verify:
 
-- `iss` (issuer): phiên bản cũ có tin cậy issuer của token mới không?
-- `aud` (audience): token có được phát hành cho đúng service/resource không?
-- `sub`: định danh subject có cùng ý nghĩa và format không?
-- `exp`, `nbf`, `iat`: thời gian hết hạn, thời điểm có hiệu lực và thời điểm phát hành có được xử lý thống nhất không?
-- `scope`, `roles`, `permissions`: cách biểu diễn quyền có thay đổi không?
-- `kid`: phiên bản cũ có thể lấy đúng public key hoặc secret tương ứng không?
-- Claim tùy chỉnh: phiên bản cũ có bỏ qua claim không biết một cách an toàn không?
+- `iss` (issuer): does the old version trust the new token's issuer?
+- `aud` (audience): was the token issued for the right service/resource?
+- `sub`: does the subject identifier keep the same meaning and format?
+- `exp`, `nbf`, `iat`: are expiration, not-before, and issued-at times handled consistently?
+- `scope`, `roles`, `permissions`: has the representation of permissions changed?
+- `kid`: can the old version fetch the corresponding public key or secret?
+- Custom claims: does the old version safely ignore unknown claims?
 
-Việc thêm claim không quan trọng thường có thể tương thích nếu parser bỏ qua claim không biết. Nhưng nếu `v2` thêm claim bắt buộc để giảm quyền hoặc ràng buộc tenant, `v1` không hiểu claim đó có thể đưa ra quyết định authorization sai. Trong trường hợp này, không được coi việc bỏ qua claim là tương thích an toàn; cần giữ nguyên quy tắc quyền mà cả hai phiên bản hiểu, hoặc không phát hành token mới cho đến khi phiên bản cũ đã được loại bỏ.
+Adding non-critical claims is often compatible if parsers ignore unknown claims. However, if `v2` adds a mandatory claim to restrict permissions or bind a tenant, `v1` ignoring that claim could make an incorrect authorization decision. In that case, do not treat ignoring the claim as safe compatibility; preserve permission rules both versions understand, or do not issue new tokens until the old version is gone.
 
-Không nới lỏng kiểm tra chữ ký, issuer, audience, thời hạn hoặc thuật toán để “làm cho token mới đọc được ở bản cũ”. Tuyệt đối không chấp nhận `alg=none`, không tự động tin thuật toán lấy từ token và không bỏ qua lỗi xác minh chữ ký. Tương thích phải được đạt bằng quản lý khóa và hợp đồng token đúng cách, không bằng cách hạ thấp xác thực.
+Never relax signature, issuer, audience, expiration, or algorithm checks just to "make new tokens readable by the old version." Never accept `alg=none`, never blindly trust the algorithm header from the token, and never bypass signature verification failures. Compatibility must be achieved through proper key management and token contracts, never by weakening authentication.
 
-### 5.3. Opaque access token và introspection
+### 5.3. Opaque Access Tokens and Introspection
 
-Opaque token thường là chuỗi ngẫu nhiên; resource server gọi authorization server hoặc introspection endpoint để biết trạng thái, subject, scope và thời hạn. Cần xác minh:
+Opaque tokens are typically random strings; resource servers call an authorization server or introspection endpoint to obtain status, subject, scopes, and expiration. Verify:
 
-- Phiên bản cũ gọi được endpoint introspection đang hoạt động.
-- Response schema mới vẫn có các field mà phiên bản cũ yêu cầu.
-- Field mới được xử lý theo chính sách an toàn.
-- Cache introspection và thời gian thu hồi không khiến token bị chấp nhận quá lâu.
-- Service cũ có quyền và credential phù hợp để xác minh token.
+- The old version can reach the active introspection endpoint.
+- The new response schema still includes fields required by the old version.
+- New fields are handled according to security policy.
+- Introspection caching and revocation propagation do not leave revoked tokens accepted too long.
+- Old services hold valid permissions and credentials to verify tokens.
 
-Nếu `v2` thay endpoint hoặc response schema, giữ endpoint cũ và response tương thích trong suốt thời gian mixed-version/rollback.
+If `v2` changes the endpoint or response schema, keep the old endpoint and compatible responses throughout the mixed-version/rollback window.
 
-### 5.4. Refresh token rotation
+### 5.4. Refresh Token Rotation
 
-Refresh token thường có vòng đời dài và có thể được xoay vòng mỗi lần sử dụng. Nếu `v2` thay cấu trúc token family, trạng thái đã dùng hoặc cách lưu hash, `v1` có thể từ chối refresh token mới hoặc không phát hiện được token bị reuse.
+Refresh tokens typically have long lifetimes and may rotate on every use. If `v2` changes the token family structure, consumed state, or hash storage, `v1` may reject new refresh tokens or fail to detect token reuse.
 
-Cần kiểm tra:
+Check:
 
-- `v1` có nhận diện refresh token do `v2` tạo không?
-- Token family ID, parent/child relationship và trạng thái rotation có cùng ý nghĩa không?
-- Việc refresh đồng thời từ hai thiết bị có tạo race condition không?
-- Reuse detection và revocation có hoạt động nhất quán giữa hai phiên bản không?
-- Rollback có làm mất trạng thái rotation hoặc vô tình chấp nhận lại token đã bị thu hồi không?
+- Does `v1` recognize refresh tokens minted by `v2`?
+- Do token family IDs, parent/child relationships, and rotation states share the same meaning?
+- Do concurrent refreshes from two devices create race conditions?
+- Do reuse detection and revocation behave consistently across both versions?
+- Can rollback lose rotation state or accidentally re-accept revoked tokens?
 
-## 6. Quản lý signing key và encryption key khi đổi phiên bản
+## 6. Managing Signing and Encryption Keys Across Versions
 
-Một lỗi phổ biến là `v2` bắt đầu ký token bằng key mới trong khi `v1` chỉ biết key cũ. Người dùng đăng nhập qua `v2` thành công, nhưng request tiếp theo đi đến `v1` bị trả 401 vì không xác minh được chữ ký.
+A common mistake is `v2` starting to sign tokens with a new key while `v1` knows only the old key. Users log in on `v2` successfully, but the next request hitting `v1` gets a 401 because signature verification fails.
 
-### 6.1. Quy trình xoay khóa an toàn
+### 6.1. Safe Key Rotation Sequence
 
-Với asymmetric signing (ví dụ private key ký và public key xác minh), trình tự thường là:
+For asymmetric signing (private key signs, public key verifies), the standard sequence is:
 
-1. Phân phối public key mới và `kid` đến tất cả verifier đang chạy, bao gồm `v1`.
-2. Xác nhận các verifier đã tải và tin cậy public key mới; kiểm tra JWKS cache và thời gian refresh.
-3. Chuyển signer sang private key mới, nhưng tiếp tục công bố public key cũ trong thời gian token cũ còn hiệu lực.
-4. Theo dõi xác minh token từ cả hai key trên tất cả phiên bản.
-5. Chỉ loại bỏ public key cũ khi token ký bằng key cũ đã hết hạn/được thu hồi và không còn verifier cần dùng.
+1. Distribute the new public key and `kid` to all active verifiers, including `v1`.
+2. Confirm all verifiers have loaded and trust the new public key; check JWKS caches and refresh intervals.
+3. Switch signers to the new private key while continuing to publish the old public key while old tokens remain valid.
+4. Monitor token verification for both keys across all versions.
+5. Remove the old public key only after tokens signed with it have expired or been revoked and no verifiers need it.
 
-Với HMAC, các phiên bản cần chia sẻ secret xác minh/ký tương ứng. Secret phải được phân phối qua secret manager, giới hạn quyền đọc và không ghi vào image, manifest hoặc log. Nếu dùng nhiều key, cần có key ID hoặc cơ chế lựa chọn key rõ ràng; không thử hàng loạt key tùy tiện làm tăng rủi ro và chi phí.
+For HMAC, versions must share the corresponding signing/verification secrets. Secrets must be distributed via a secret manager with restricted read permissions and never embedded in images, manifests, or logs. When using multiple keys, use a clear key ID or key selection mechanism; do not arbitrarily trial-decrypt/verify across a list of keys, which raises risk and cost.
 
-### 6.2. Encryption key cho cookie/session
+### 6.2. Encryption Keys for Cookies and Sessions
 
-Nếu cookie hoặc session payload được mã hóa, phiên bản cũ phải có khả năng giải mã dữ liệu được mã hóa bởi key mới trong thời gian tương thích. Có thể dùng mô hình encrypt-with-new, decrypt-with-old-and-new trong giai đoạn chuyển tiếp, nhưng chỉ khi implementation hỗ trợ và quy trình quản lý key được kiểm soát.
+If cookies or session payloads are encrypted, the old version must be able to decrypt data encrypted by the new key during the compatibility window. You can use an encrypt-with-new, decrypt-with-old-and-new pattern during transition, but only when the implementation supports it and key management is controlled.
 
-Không loại bỏ key giải mã cũ trước khi cookie/session được mã hóa bằng key đó hết hạn hoặc được chuyển đổi. Cũng không giữ key cũ vô thời hạn; đặt thời điểm loại bỏ và xác minh không còn dữ liệu cần giải mã bằng key đó.
+Do not remove the old decryption key before cookies/sessions encrypted with it expire or are migrated. Nor should you keep old keys forever; set a removal deadline and verify no data still needs decryption with that key.
 
-## 7. Quy trình Expand-Migrate-Contract cho session và token
+## 7. Expand-Migrate-Contract Workflow for Sessions and Tokens
 
-Một quy trình an toàn tách việc triển khai khả năng đọc khỏi việc bắt đầu ghi định dạng mới.
+A safe workflow separates rolling out read capability from enabling new writes.
 
-1. **Expand — mở rộng khả năng đọc:** phát hành phiên bản có thể đọc cả định dạng cũ và mới; giữ nguyên đường ghi cũ.
-2. **Deploy readers — cập nhật consumer:** triển khai parser, verifier và key mới đến mọi service/region cần đọc token/session.
-3. **Verify — xác minh:** kiểm thử chéo `v1 → v2` và `v2 → v1`, xác minh key, claim, TTL, revocation và fallback.
-4. **Switch writers — chuyển bên ghi:** chỉ sau khi mọi reader cần thiết đã tương thích mới cho phép `v2` ghi schema/claim/token format mới.
-5. **Observe — quan sát:** theo dõi lỗi parse, 401/403, session lookup miss, refresh failure và tỷ lệ đăng xuất bất thường.
-6. **Contract — loại bỏ định dạng cũ:** sau khi hết thời gian rollback, hết hạn session/token cũ và xác nhận không còn consumer cũ, mới xóa hỗ trợ format cũ hoặc key cũ.
+1. **Expand — extend read capability:** release versions capable of reading both old and new formats while keeping writes on the old path.
+2. **Deploy readers — update consumers:** roll out new parsers, verifiers, and keys to every service/region that reads tokens/sessions.
+3. **Verify:** cross-test `v1 → v2` and `v2 → v1`, verifying keys, claims, TTL, revocation, and fallbacks.
+4. **Switch writers:** only after all necessary readers are compatible, allow `v2` to write the new schema/claims/token format.
+5. **Observe:** monitor parse errors, 401/403s, session lookup misses, refresh failures, and abnormal logout rates.
+6. **Contract — remove old format:** only after the rollback window closes, old sessions/tokens expire, and no old consumers remain, remove old format support or old keys.
 
-Nếu vẫn cần rollback về `v1`, bước chuyển writer phải được hoãn cho đến khi `v1` đọc được định dạng mới. Một lựa chọn khác là giữ khả năng ghi định dạng cũ trong toàn bộ cửa sổ rollback, dù `v2` đã có code hỗ trợ định dạng mới.
+If rollback to `v1` is still required, defer switching writers until `v1` can read the new format. Another option is to keep writing the old format throughout the entire rollback window, even if `v2` already includes code supporting the new format.
 
-## 8. Ma trận kiểm thử tương thích phiên bản
+## 8. Version Compatibility Test Matrix
 
-Kiểm thử cần tạo dữ liệu thật bằng một phiên bản rồi đưa sang phiên bản còn lại để đọc. Không chỉ tạo JSON giả theo suy đoán vì có thể bỏ sót chữ ký, cookie attributes, serialization hoặc trạng thái store.
+Tests must generate real data using one version and pass it to the other version to read. Do not rely solely on hand-crafted mock JSON, as that can miss signatures, cookie attributes, serialization quirks, or store state.
 
-| Phiên bản tạo | Phiên bản đọc | Kết quả mong đợi | Mục đích |
+| Created By | Read By | Expected Result | Purpose |
 |---|---|---|---|
-| `v1` | `v1` | Thành công | Baseline |
-| `v1` | `v2` | Thành công, giữ nguyên subject/quyền/TTL | Backward compatibility |
-| `v2` | `v2` | Thành công | Luồng mới tự đọc được |
-| `v2` | `v1` | Thành công và không nâng quyền | Forward compatibility, trọng tâm rollback |
+| `v1` | `v1` | Success | Baseline |
+| `v1` | `v2` | Success, preserving subject/permissions/TTL | Backward compatibility |
+| `v2` | `v2` | Success | New flow reads its own data |
+| `v2` | `v1` | Success and no privilege escalation | Forward compatibility, rollback focus |
 
-Mỗi ô nên có các trường hợp:
+Each cell should cover:
 
-- Session mới tạo, session cũ còn hiệu lực và session gần hết hạn.
-- User có một role, nhiều role, không có role và role mới chưa được phiên bản cũ biết.
-- Cookie thiếu, sai chữ ký, hết hạn, bị thu hồi hoặc bị chỉnh sửa.
-- JWT ký bằng key cũ và key mới, `kid` hợp lệ/không tồn tại, issuer/audience không đúng.
-- Claim tùy chỉnh được thêm, bị thiếu hoặc có kiểu dữ liệu thay đổi.
-- Refresh token mới, refresh token đã dùng, token family bị thu hồi và hai request refresh đồng thời.
-- Session store mất kết nối, cache stale hoặc dữ liệu deserialize lỗi.
-- Request được chuyển qua nhiều Pod/region, không dựa vào sticky session.
+- Newly created sessions, older valid sessions, and nearly expired sessions.
+- Users with one role, multiple roles, no roles, and new roles unknown to the old version.
+- Missing, invalid-signature, expired, revoked, or tampered cookies.
+- JWTs signed with old and new keys, valid/missing `kid`, and mismatched issuer/audience.
+- Added, missing, or type-changed custom claims.
+- Fresh refresh tokens, already-used refresh tokens, revoked token families, and concurrent refresh requests.
+- Session store disconnects, stale caches, or deserialization errors.
+- Requests routed across multiple Pods/regions without relying on sticky sessions.
 
-Kết quả không chỉ là HTTP 200. Cần xác nhận đúng subject, tenant, scope, role, expiry và trạng thái thu hồi. Một phiên bản cũ đọc được token nhưng vô tình cấp thêm quyền là lỗi bảo mật nghiêm trọng.
+Passing is not just HTTP 200. Verify exact subject, tenant, scopes, roles, expiry, and revocation status. An old version that reads a token yet accidentally grants extra permissions is a severe security bug.
 
-## 9. Kiểm thử trong Rolling Update, Canary và Blue-Green
+## 9. Testing in Rolling Update, Canary, and Blue-Green
 
 ### 9.1. Rolling Update
 
-Trong khi `v1` và `v2` cùng chạy, tạo session ở Pod `v2`, sau đó gửi request tiếp theo đến Pod `v1`. Lặp lại theo chiều ngược lại. Không dùng sticky session trong bài test tương thích vì nó có thể che giấu lỗi mixed-version.
+While `v1` and `v2` run together, create a session on a `v2` Pod, then send the next request to a `v1` Pod. Repeat in reverse. Do not enable sticky sessions in compatibility tests because they mask mixed-version bugs.
 
 ### 9.2. Canary
 
-Một người dùng có thể được định tuyến đến canary ở request đăng nhập rồi đến stable ở request tiếp theo. Kiểm tra assignment và routing không làm session/token mất hiệu lực. Đo riêng 401/403, parse error, refresh failure và tỷ lệ login lại theo version.
+A user may be routed to canary on login and to stable on the next request. Verify that cohort assignment and routing do not invalidate sessions or tokens. Measure 401/403 rates, parse errors, refresh failures, and re-login rates separately by version.
 
 ### 9.3. Blue-Green
 
-Tạo session/token ở Green, chuyển route về Blue và xác minh Blue đọc được. Tiếp tục tạo session ở Blue rồi chuyển sang Green để kiểm tra chiều còn lại. Nếu hai môi trường dùng chung store hoặc key, xác nhận cấu hình đồng nhất và không có cache JWKS/session bị lệch.
+Create sessions/tokens on Green, switch routing back to Blue, and verify Blue can read them. Then create sessions on Blue and switch to Green to verify the reverse direction. If both environments share a store or keys, verify consistent configuration and no stale JWKS/session caches.
 
 ### 9.4. Rollback
 
-Diễn tập rollback sau khi `v2` đã tạo session/token mới và đã có request refresh hoặc thay đổi trạng thái session. Kiểm tra phiên bản cũ đọc được dữ liệu mới, thu hồi token đúng cách và không tái sử dụng refresh token đã bị đánh dấu consumed. Đừng chỉ rollback trước khi có người dùng đăng nhập vào `v2`; tình huống đó không kiểm tra được rủi ro thực tế.
+Rehearse rollback after `v2` has created new sessions/tokens and performed refreshes or session state mutations. Verify the old version reads the new data, revokes tokens properly, and does not reuse refresh tokens already marked consumed. Never rehearse rollback only before any user has logged into `v2`; that fails to test the real risk.
 
-## 10. Ví dụ thực hành: JWT mới phải được phiên bản cũ xác minh
+## 10. Practical Example: New JWTs Must Be Verifiable by the Old Version
 
-Giả sử `v1` ký JWT bằng key có `kid: key-2025`, còn `v2` chuẩn bị chuyển sang `kid: key-2026`. Nếu `v2` phát token mới trước khi `v1` biết public key mới, request tiếp theo có thể bị từ chối ở Pod cũ.
+Suppose `v1` signs JWTs using a key with `kid: key-2025`, and `v2` is preparing to switch to `kid: key-2026`. If `v2` issues new tokens before `v1` knows the new public key, subsequent requests may be rejected by old Pods.
 
-**Bước 1 — Chuẩn bị verifier.** Cập nhật cấu hình/JWKS để `v1` và `v2` đều biết public key `key-2025` và `key-2026`. Chờ tất cả instance tải key mới; kiểm tra cache refresh và log xác minh.
+**Step 1 — Prepare verifiers.** Update configuration/JWKS so both `v1` and `v2` know public keys `key-2025` and `key-2026`. Wait for all instances to fetch the new key; check cache refresh intervals and verification logs.
 
-**Bước 2 — Kiểm thử chéo.** Tạo token bằng signer `v2` với `kid: key-2026`, sau đó gửi đến endpoint xác minh của cả `v2` và `v1`. Xác nhận cả hai kiểm tra chữ ký, `iss`, `aud`, `exp`, `nbf`, `sub` và quyền như nhau.
+**Step 2 — Cross-test.** Mint a token with the `v2` signer using `kid: key-2026`, then send it to verification endpoints on both `v2` and `v1`. Confirm both validate signature, `iss`, `aud`, `exp`, `nbf`, `sub`, and permissions identically.
 
-**Bước 3 — Chuyển signer.** Chỉ sau khi tất cả verifier đã nhận key mới, chuyển `v2` sang ký bằng `key-2026`. Giữ public key `key-2025` để xác minh token cũ trong suốt thời gian token đó còn hiệu lực.
+**Step 3 — Switch signer.** Only after all verifiers have loaded the new key, switch `v2` to sign with `key-2026`. Retain public key `key-2025` to verify old tokens for as long as they remain valid.
 
-**Bước 4 — Diễn tập rollback.** Tạo token bằng `v2`, sau đó route request sang `v1`. Nếu `v1` xác minh thành công và authorization không thay đổi ngoài dự kiến, tiếp tục kiểm tra refresh và revocation. Nếu thất bại, dừng chuyển signer hoặc đưa traffic về phiên bản ổn định; không tắt kiểm tra chữ ký để khắc phục tạm.
+**Step 4 — Rehearse rollback.** Mint a token on `v2`, then route requests to `v1`. If `v1` verifies successfully and authorization stays unchanged, continue testing refresh and revocation. If it fails, halt the signer switch or route traffic back to the stable version; never disable signature checks as a temporary workaround.
 
-**Bước 5 — Kết thúc vòng đời key cũ.** Chỉ loại `key-2025` sau khi token ký bằng key đó đã hết hạn hoặc được thu hồi, cache verifier đã cập nhật và không còn quy trình rollback cần xác minh token cũ.
+**Step 5 — Retire the old key.** Remove `key-2025` only after tokens signed with it have expired or been revoked, verifier caches have updated, and no rollback procedure requires verifying old tokens.
 
-## 11. Quan sát và cảnh báo sau khi phát hành
+## 11. Post-Release Observability and Alerting
 
-Tách metric theo phiên bản tạo token và phiên bản đọc token nếu có thể. Một số chỉ số cần theo dõi:
+Segment metrics by the version that created the token and the version that read it if possible. Key signals to watch:
 
-| Chỉ số | Dấu hiệu bất thường |
+| Metric | Anomaly Signal |
 |---|---|
-| Login success/failure theo version | Người dùng đăng nhập được ở `v2` nhưng thất bại ở `v1` |
-| Token verification failure theo `kid`/algorithm | Verifier cũ không biết key hoặc thuật toán mới |
-| Session deserialize error | Schema mới không được parser cũ hỗ trợ |
-| Session lookup miss | Key prefix, namespace hoặc store khác nhau |
-| 401/403 theo version/region | Mixed-version làm xác thực hoặc quyền không nhất quán |
-| Refresh failure/reuse detection | Token rotation hoặc token family không tương thích |
-| Unexpected logout | Cookie/session bị từ chối hoặc mất sau chuyển traffic |
-| Revocation propagation delay | Token đã thu hồi vẫn được chấp nhận ở một số instance |
+| Login success/failure by version | Users log in on `v2` but fail on `v1` |
+| Token verification failures by `kid`/algorithm | Old verifier lacks new key or algorithm |
+| Session deserialization errors | New schema unsupported by old parser |
+| Session lookup misses | Mismatched key prefix, namespace, or store |
+| 401/403 by version/region | Mixed-version auth or authorization inconsistency |
+| Refresh failures / reuse detection | Incompatible token rotation or token family |
+| Unexpected logouts | Cookies/sessions rejected or lost after traffic shift |
+| Revocation propagation delay | Revoked tokens still accepted by some instances |
 
-Không ghi nguyên token, cookie hoặc session payload vào log/metric. Dùng request ID, `kid`, schema version và mã lỗi đã chuẩn hóa để chẩn đoán. Cảnh báo khi tỷ lệ lỗi xác thực tăng so với baseline, nhưng phân biệt lỗi token hết hạn bình thường với lỗi xác minh do phiên bản.
+Never log or emit raw tokens, cookies, or session payloads in logs or metrics. Use request IDs, `kid`, schema versions, and standardized error codes for diagnosis. Alert when auth failure rates rise above baseline, while distinguishing normal token expirations from version-induced verification errors.
 
-## 12. Checklist trước khi mở rộng rollout
+## 12. Checklist Before Expanding Rollout
 
-- [ ] Đã lập bản đồ cookie, session store, access token, refresh token, CSRF token và key liên quan.
-- [ ] Đã xác định phiên bản cũ và mới có thể cùng đọc/ghi các định dạng nào.
-- [ ] Đã kiểm thử session/token do `v2` tạo được `v1` đọc trong mixed-version và rollback.
-- [ ] Đã kiểm thử chiều `v1 → v2` để bảo đảm backward compatibility.
-- [ ] Schema có version hoặc quy tắc thêm field tương thích; parser xử lý field thiếu/thừa an toàn.
-- [ ] Cookie name/attributes, JWT claim, issuer/audience và token TTL không bị thay đổi ngoài kế hoạch.
-- [ ] Signing/encryption key mới đã được phân phối đến verifier cũ trước khi signer bắt đầu sử dụng.
-- [ ] Key cũ được giữ đủ lâu cho token còn hiệu lực và cửa sổ rollback.
-- [ ] Refresh rotation, revocation và concurrent refresh đã được kiểm thử chéo.
-- [ ] Test không phụ thuộc sticky session; request được chuyển qua nhiều instance/region.
-- [ ] Dashboard có metric login, 401/403, parse error, key ID, session lookup và refresh theo version.
-- [ ] Có kế hoạch dừng rollout, giữ writer format cũ hoặc rollback nếu phiên bản cũ không đọc được dữ liệu mới.
-- [ ] Chỉ contract/xóa format và key cũ sau khi hết cửa sổ rollback và dữ liệu cũ không còn cần thiết.
+- [ ] Mapped cookies, session stores, access tokens, refresh tokens, CSRF tokens, and related keys.
+- [ ] Identified which formats old and new versions can read and write concurrently.
+- [ ] Tested sessions/tokens created by `v2` being read by `v1` in mixed-version and rollback scenarios.
+- [ ] Tested `v1 → v2` to ensure backward compatibility.
+- [ ] Schemas are versioned or follow compatible field-addition rules; parsers handle missing/extra fields safely.
+- [ ] Cookie names/attributes, JWT claims, issuer/audience, and token TTLs are not altered unexpectedly.
+- [ ] New signing/encryption keys are distributed to old verifiers before signers begin using them.
+- [ ] Old keys are retained long enough for active tokens and the rollback window.
+- [ ] Refresh rotation, revocation, and concurrent refreshes are cross-tested.
+- [ ] Tests do not rely on sticky sessions; requests cross multiple instances/regions.
+- [ ] Dashboards track logins, 401/403s, parse errors, key IDs, session lookups, and refreshes by version.
+- [ ] Plans exist to halt rollout, keep old writer formats, or roll back if the old version cannot read new data.
+- [ ] Contract/delete old formats and keys only after the rollback window closes and old data is no longer needed.
 
-Tương thích phiên đăng nhập và token cần được kiểm chứng bằng dữ liệu do phiên bản mới thực sự tạo ra rồi chuyển đến phiên bản cũ đọc. Khi cả hai phiên bản có thể xác minh đúng danh tính, quyền, thời hạn và trạng thái thu hồi, nhóm mới có cơ sở an toàn để tiếp tục Rolling Update, Canary, Blue-Green hoặc rollback. Không đánh đổi kiểm tra bảo mật để đạt tương thích; hãy điều chỉnh schema, reader, key distribution và thứ tự chuyển writer trước khi mở rộng phát hành.
+Session and token compatibility must be proven using real data created by the new version and handed to the old version to read. When both versions accurately verify identity, permissions, expiration, and revocation state, the team has a safe foundation to proceed with Rolling Update, Canary, Blue-Green, or rollback. Never compromise security checks for compatibility; adjust schemas, readers, key distribution, and writer cutover order before expanding a release.

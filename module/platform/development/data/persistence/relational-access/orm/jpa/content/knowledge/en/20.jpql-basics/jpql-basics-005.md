@@ -1,11 +1,11 @@
-# Lọc dữ liệu với toán tử so sánh, logic và điều kiện NULL
+# Filtering Data with Comparison, Logical, and NULL Conditions
 
-> **Chủ đề:** Data Persistence Relational Access ORM JPA  
-> **Nhóm kiến thức:** JPQL cơ bản
+> **Topic:** Data Persistence Relational Access ORM JPA  
+> **Knowledge group:** JPQL Basics
 
-Trong ứng dụng JPA, truy vấn thường không chỉ lấy toàn bộ entity mà cần **lọc đúng tập dữ liệu theo điều kiện nghiệp vụ**: sản phẩm có giá trong khoảng cho phép, đơn hàng chưa được giao, khách hàng có email, tài khoản đang hoạt động, hoặc bản ghi chưa được gán cho một danh mục nào. **JPQL (Jakarta Persistence Query Language)** cung cấp mệnh đề **WHERE**, các toán tử **so sánh**, **logic**, **kiểm tra NULL** và những biểu thức tiện dụng như **BETWEEN**, **IN**, **LIKE** để diễn đạt yêu cầu đó ở cấp **entity và thuộc tính Java**.
+In JPA applications, queries usually do not just fetch every entity; they need to **filter for the exact dataset matching business conditions**: products priced within an allowed range, unshipped orders, customers with an email, active accounts, or records not yet assigned to any category. **JPQL (Jakarta Persistence Query Language)** provides the **WHERE** clause, **comparison** operators, **logical** operators, **NULL checks**, and convenient expressions such as **BETWEEN**, **IN**, and **LIKE** to express those requirements at the level of **entities and Java attributes**.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Product> products = em.createQuery(
@@ -23,23 +23,23 @@ List<Product> products = em.createQuery(
 .getResultList();
 ~~~
 
-Đoạn JPQL đọc thuộc tính **p.price**, **p.active**, **p.deletedAt** của entity, không viết tên cột database như **unit_price**, **is_active** hay **deleted_at** nếu các property Java có tên khác. Provider JPA chịu trách nhiệm chuyển JPQL sang SQL phù hợp với mapping và dialect.
+The JPQL snippet reads entity attributes **p.price**, **p.active**, and **p.deletedAt**, rather than writing database column names like **unit_price**, **is_active**, or **deleted_at** if the Java properties have different names. The JPA provider is responsible for translating JPQL into SQL matching the mapping and dialect.
 
-Điểm dễ gây lỗi nhất không phải dấu **>** hoặc **=**, mà là **NULL**: trong SQL/JPQL, so sánh với một giá trị NULL thường cho kết quả **UNKNOWN** chứ không phải **TRUE** hoặc **FALSE**. Vì thế:
+The easiest place to introduce subtle bugs is not **>** or **=**, but **NULL**: in SQL/JPQL, comparing against a NULL value usually yields **UNKNOWN** rather than **TRUE** or **FALSE**. Therefore:
 
 ~~~sql
--- Ý tưởng sai cho truy vấn kiểm tra giá trị NULL:
+-- Wrong idea for a query checking NULL values:
 WHERE p.deletedAt = NULL
 
--- Cách đúng trong JPQL:
+-- Correct way in JPQL:
 WHERE p.deletedAt IS NULL
 ~~~
 
-Bài học đi từ cú pháp cơ bản tới cách phối hợp nhiều điều kiện, bảng chân trị ba giá trị, tham số an toàn, quan hệ tùy chọn, hiệu năng và kiểm thử. Sau khi học, bạn sẽ có thể viết các bộ lọc JPQL chính xác ngay cả khi dữ liệu thiếu giá trị hoặc người dùng nhập tiêu chí tìm kiếm tùy chọn.
+This lesson moves from basic syntax to combining multiple conditions, three-valued truth tables, safe parameters, optional relationships, performance, and testing. After studying it, you will be able to write accurate JPQL filters even when data has missing values or users provide optional search criteria.
 
-## 1. JPQL lọc entity, không lọc trực tiếp bảng SQL
+## 1. JPQL Filters Entities, Not SQL Tables Directly
 
-JPQL trông giống SQL nhưng sử dụng **entity name** và **persistent attributes**:
+JPQL looks like SQL, but uses **entity names** and **persistent attributes**:
 
 ~~~java
 select p
@@ -47,16 +47,16 @@ from Product p
 where p.price > :minimum
 ~~~
 
-Ở đây:
+Here:
 
-- **Product** là tên entity JPA, mặc định theo tên class nếu không chỉ định tên khác trong **@Entity(name = "...")**.
-- **p** là identification variable (alias) đại diện entity Product.
-- **p.price** là đường dẫn property được JPA ánh xạ.
-- **:minimum** là named parameter; provider bind giá trị khi query chạy.
-- **WHERE** chọn những entity thỏa biểu thức điều kiện; không thay đổi trực tiếp database.
-- **SELECT p** cho kết quả entity Product; có thể chọn scalar/DTO ở những use case khác.
+- **Product** is the JPA entity name, defaulting to the class name unless overridden in **@Entity(name = "...")**.
+- **p** is the identification variable (alias) representing the `Product` entity.
+- **p.price** is the JPA-mapped property path.
+- **:minimum** is a named parameter; the provider binds its value when the query runs.
+- **WHERE** selects entities satisfying the conditional expression; it does not directly modify the database.
+- **SELECT p** returns `Product` entities; scalars/DTOs can be selected in other use cases.
 
-SQL tương ứng có thể là:
+The corresponding SQL might be:
 
 ~~~sql
 SELECT p.id, p.code, p.name, p.unit_price, p.is_active, p.deleted_at
@@ -64,11 +64,11 @@ FROM products p
 WHERE p.unit_price > ?;
 ~~~
 
-SQL chỉ nhằm minh họa: column list, alias, SQL cast và kiểu placeholder do provider quyết định.
+The SQL is purely illustrative: column lists, aliases, SQL casts, and placeholder styles are decided by the provider.
 
-### 1.1. Không sử dụng tên bảng/cột trong JPQL
+### 1.1. Do Not Use Table/Column Names in JPQL
 
-Nếu entity được khai báo:
+If the entity is declared as:
 
 ~~~java
 @Entity
@@ -79,33 +79,33 @@ public class Product {
 }
 ~~~
 
-thì JPQL dùng **Product** và **p.price**, không phải **products** và **p.unit_price**:
+then JPQL uses **Product** and **p.price**, not **products** and **p.unit_price**:
 
 ~~~java
-// Đúng:
+// Correct:
 "select p from Product p where p.price >= :minPrice"
 
-// Sai với mapping đã cho:
+// Incorrect for the given mapping:
 "select p from products p where p.unit_price >= :minPrice"
 ~~~
 
-Khi thực sự cần cú pháp theo tên bảng/cột, đó là **native SQL** (ví dụ EntityManager.createNativeQuery), không phải JPQL.
+When table/column-based syntax is genuinely needed, that is **native SQL** (e.g., `EntityManager.createNativeQuery`), not JPQL.
 
-### 1.2. WHERE chỉ ảnh hưởng những hàng được chọn
+### 1.2. WHERE Only Affects Selected Rows
 
-Một truy vấn:
+A query:
 
 ~~~java
 select p from Product p where p.active = true
 ~~~
 
-không sửa active, không xóa bản ghi inactive, cũng không thay đổi persistence context tự nó chỉ vì WHERE có điều kiện. Nó xác định tập entity được trả về tại thời điểm thực thi query theo trạng thái database, transaction, flush mode và provider.
+does not modify `active`, does not delete inactive records, and does not alter the persistence context on its own just because `WHERE` has a condition. It determines the set of entities returned at query execution time based on database state, transaction, flush mode, and provider.
 
-## 2. Mô hình dữ liệu xuyên suốt bài học
+## 2. Data Model Used Throughout the Lesson
 
-Ta sử dụng **Product** liên kết tùy chọn với **Category**, có giá, tên, trạng thái và thời điểm ngừng hiển thị. Một phần dữ liệu có thể cố ý mang NULL để minh họa.
+We use **Product** optionally associated with **Category**, having price, name, status, and soft-deletion timestamp. Some sample data intentionally holds NULL to illustrate behavior.
 
-### 2.1. Entity Category
+### 2.1. Category Entity
 
 ~~~java
 package com.example.catalog;
@@ -136,7 +136,7 @@ public class Category {
 }
 ~~~
 
-### 2.2. Entity Product
+### 2.2. Product Entity
 
 ~~~java
 package com.example.catalog;
@@ -207,9 +207,9 @@ public class Product {
 }
 ~~~
 
-Ở đây **price**, **stockQuantity**, **category** và **deletedAt** có thể NULL; **active** là primitive boolean nên không mang NULL trong object Java. Đây là lựa chọn cho ví dụ, không phải quy tắc chung mọi Product.
+Here **price**, **stockQuantity**, **category**, and **deletedAt** can be NULL; **active** is a primitive boolean so it cannot hold NULL in the Java object. This is a choice for the example, not a universal rule for all `Product` entities.
 
-### 2.3. SQL schema minh họa
+### 2.3. Illustrative SQL Schema
 
 ~~~sql
 CREATE TABLE categories (
@@ -229,39 +229,39 @@ CREATE TABLE products (
 );
 ~~~
 
-Cú pháp trên là ví dụ PostgreSQL; các kiểu dữ liệu và cách sinh ID khác nhau theo RDBMS. JPQL tương đối độc lập với những khác biệt SQL đó.
+The syntax above is a PostgreSQL example; data types and ID generation vary by RDBMS. JPQL is largely independent of those SQL differences.
 
-### 2.4. Dữ liệu giả định để dự đoán kết quả
+### 2.4. Hypothetical Dataset for Predicting Results
 
-| Mã | Tên | Giá (VND) | Số lượng | Active | deletedAt | Danh mục |
+| Code | Name | Price (VND) | Quantity | Active | deletedAt | Category |
 |---|---|---:|---:|---|---|---|
 | P01 | Laptop Basic | 12000000 | 4 | true | NULL | Electronics |
 | P02 | Mouse Wireless | 350000 | 20 | true | NULL | Electronics |
 | P03 | Chair Office | 950000 | 0 | true | NULL | Furniture |
 | P04 | Desk Wood | 2500000 | NULL | false | NULL | Furniture |
 | P05 | Mystery Box | NULL | NULL | true | NULL | NULL |
-| P06 | Keyboard Old | 700000 | 3 | true | Có timestamp | Electronics |
+| P06 | Keyboard Old | 700000 | 3 | true | Has timestamp | Electronics |
 | P07 | Cable USB | 100000 | 15 | true | NULL | NULL |
 | P08 | Monitor | 3500000 | 2 | false | NULL | Electronics |
 
-Bảng này chỉ là dataset giải thích biểu thức, không phải dữ liệu đã được ghi tự động vào DB. Mọi ví dụ sau giả định các giá trị tương ứng đã tồn tại.
+This table is merely a dataset for explaining expressions, not data automatically written into a DB. Subsequent examples assume corresponding values exist.
 
-## 3. Các toán tử so sánh thông dụng
+## 3. Common Comparison Operators
 
-JPQL hỗ trợ toán tử so sánh áp dụng cho các biểu thức có kiểu thích hợp:
+JPQL supports comparison operators applicable to expressions of compatible types:
 
-| Toán tử | Ý nghĩa | Ví dụ |
+| Operator | Meaning | Example |
 |---|---|---|
-| **=** | Bằng | p.code = :code |
-| **<>** | Khác | p.code <> :code |
-| **>** | Lớn hơn | p.price > :price |
-| **>=** | Lớn hơn hoặc bằng | p.price >= :minPrice |
-| **<** | Nhỏ hơn | p.stockQuantity < :limit |
-| **<=** | Nhỏ hơn hoặc bằng | p.price <= :maxPrice |
+| **=** | Equal | p.code = :code |
+| **<>** | Not equal | p.code <> :code |
+| **>** | Greater than | p.price > :price |
+| **>=** | Greater than or equal to | p.price >= :minPrice |
+| **<** | Less than | p.stockQuantity < :limit |
+| **<=** | Less than or equal to | p.price <= :maxPrice |
 
-**<>** là toán tử khác chuẩn của JPQL. Không dùng toán tử Java **!=** hoặc **==** trong các câu JPQL portable dù một số provider có thể hỗ trợ cú pháp mở rộng.
+**<>** is the standard inequality operator in JPQL. Do not use Java operators **!=** or **==** in portable JPQL queries, even though some providers may support them as extensions.
 
-### 3.1. Lọc một giá trị chính xác
+### 3.1. Filtering for an Exact Value
 
 ~~~java
 Product found = em.createQuery(
@@ -276,9 +276,9 @@ Product found = em.createQuery(
 .getSingleResult();
 ~~~
 
-Nếu không có bản ghi phù hợp, **getSingleResult()** có thể ném **NoResultException**; nếu kết quả có nhiều hàng, có thể ném **NonUniqueResultException**. Nếu điều kiện code unique ở database, tối đa một hàng, nhưng vẫn cần xử lý trường hợp không tồn tại.
+If no matching record exists, **getSingleResult()** may throw **NoResultException**; if multiple rows match, it may throw **NonUniqueResultException**. Even if `code` is unique in the database (at most one row), you still need to handle the non-existent case.
 
-Một lựa chọn khi có thể không tìm thấy:
+An alternative when a record might not be found:
 
 ~~~java
 List<Product> found = em.createQuery(
@@ -290,7 +290,7 @@ List<Product> found = em.createQuery(
 .getResultList();
 ~~~
 
-### 3.2. Lọc theo ngưỡng lớn hơn/nhỏ hơn
+### 3.2. Filtering by Greater-Than / Less-Than Thresholds
 
 ~~~java
 List<Product> expensive = em.createQuery(
@@ -305,38 +305,38 @@ List<Product> expensive = em.createQuery(
 .getResultList();
 ~~~
 
-Với dataset, các sản phẩm có giá **lớn hơn 1.000.000** là P01, P04, P08, kể cả khi inactive vì truy vấn chưa lọc active. P05 có price NULL và **không khớp**, không phải vì price được coi là zero mà vì kết quả so sánh NULL là UNKNOWN.
+With the dataset, products priced **greater than 1,000,000** are P01, P04, and P08, including inactive ones because the query does not filter `active`. P05 has `price` NULL and **does not match**, not because price is treated as zero, but because comparing against NULL evaluates to UNKNOWN.
 
-### 3.3. Phân biệt > và >= ở ranh giới
+### 3.3. Distinguishing `>` and `>=` at Boundaries
 
 ~~~java
-// Lấy sản phẩm giá đúng 350000 cũng được tính:
+// Include products priced at exactly 350000:
 "select p from Product p where p.price >= :minPrice"
 ~~~
 
-Nếu minPrice = 350000, P02 được giữ lại. Với **p.price > :minPrice**, P02 bị loại. Ranh giới inclusive/exclusive rất quan trọng đối với giá, ngày đến hạn, phân trang theo cursor hoặc chính sách “ít nhất”.
+If `minPrice = 350000`, P02 is kept. With **p.price > :minPrice**, P02 is excluded. Inclusive/exclusive boundaries matter greatly for prices, due dates, cursor pagination, or "at least" policies.
 
-### 3.4. So sánh các loại dữ liệu khác nhau
+### 3.4. Comparing Different Data Types
 
-- **BigDecimal/BigInteger và numeric fields:** dùng parameter cùng loại phù hợp, không so sánh giá tiền bằng chuỗi.
-- **Integer/Long:** các phép so sánh số phải tương thích type JPA/provider.
-- **String:** phép bằng thường phụ thuộc cách so sánh chuỗi của database/collation, đặc biệt chữ hoa, dấu tiếng Việt và Unicode.
-- **Instant/LocalDate/LocalDateTime:** so sánh thời gian có ý nghĩa theo kiểu cột, precision và timezone của mapping.
-- **Enum:** so sánh với enum value tương ứng, không mặc định gắn tên chuỗi ngay trong query nếu có thể bind enum typed.
-- **Entity-valued association:** có thể so sánh association bằng entity reference phù hợp, hoặc so sánh ID qua đường dẫn.
+- **BigDecimal/BigInteger and numeric fields:** use parameters of the matching type; do not compare monetary values as strings.
+- **Integer/Long:** numeric comparisons must match the JPA/provider types.
+- **String:** equality often depends on database/collation string comparison rules, especially letter casing, Vietnamese diacritics, and Unicode.
+- **Instant/LocalDate/LocalDateTime:** time comparisons depend on column type, precision, and mapping timezone.
+- **Enum:** compare with the corresponding enum value; do not hardcode string names in the query when you can bind a typed enum.
+- **Entity-valued associations:** you can compare associations with an appropriate entity reference, or compare IDs via a path.
 
-Không nên dùng mọi toán tử với mọi kiểu. Ví dụ so sánh lớn hơn với object entity không phải bài toán sắp thứ tự portable; hãy so sánh thuộc tính scalar có nghĩa.
+Do not apply every operator to every type. For example, ordering (`>`) on entity objects is not a portable sorting operation; compare meaningful scalar attributes instead.
 
-### 3.5. Parameter binding thay vì ghép chuỗi
+### 3.5. Parameter Binding Instead of String Concatenation
 
-Không viết:
+Do not write:
 
 ~~~java
 String jpql =
     "select p from Product p where p.code = '" + userInput + "'";
 ~~~
 
-Hãy dùng:
+Use:
 
 ~~~java
 TypedQuery<Product> query = em.createQuery(
@@ -346,13 +346,13 @@ TypedQuery<Product> query = em.createQuery(
 query.setParameter("code", userInput);
 ~~~
 
-Bind parameters giúp tách cấu trúc query khỏi dữ liệu đầu vào, giảm rủi ro injection và lỗi quote/escape; cũng cho phép provider xử lý type phù hợp.
+Parameter binding separates query structure from input data, reducing injection risks and quote/escape bugs, and allows the provider to handle typing appropriately.
 
-**Parameter chỉ thay dữ liệu, không thay tên entity, column, alias hoặc một đoạn JPQL tùy ý.** Muốn dynamic sorting hoặc dynamic predicates, dùng whitelist thuộc tính/cấu trúc query được kiểm soát.
+**Parameters only substitute data, not entity names, columns, aliases, or arbitrary JPQL snippets.** For dynamic sorting or dynamic predicates, use a controlled whitelist of attributes/query structures.
 
-## 4. Toán tử logic AND, OR, NOT
+## 4. Logical Operators AND, OR, NOT
 
-Một biểu thức WHERE có thể kết hợp nhiều điều kiện:
+A `WHERE` expression can combine multiple conditions:
 
 ~~~java
 select p
@@ -362,12 +362,12 @@ where p.active = true
   and p.deletedAt is null
 ~~~
 
-Ở đây sản phẩm phải thỏa **đồng thời**:
-1. active = true;
-2. price >= minPrice;
-3. deletedAt IS NULL.
+Here a product must satisfy **all** conditions simultaneously:
+1. `active = true`;
+2. `price >= minPrice`;
+3. `deletedAt IS NULL`.
 
-### 4.1. AND: mọi điều kiện phải đúng
+### 4.1. AND: Every Condition Must Be True
 
 ~~~java
 List<Product> available = em.createQuery(
@@ -382,9 +382,9 @@ List<Product> available = em.createQuery(
 ).getResultList();
 ~~~
 
-Trong dataset, P01 và P02 và P07 được chọn. P03 có stockQuantity = 0; P05 có stockQuantity NULL; P06 đã có deletedAt; P04/P08 không active.
+In the dataset, P01, P02, and P07 are selected. P03 has `stockQuantity = 0`; P05 has `stockQuantity` NULL; P06 has `deletedAt`; P04/P08 are not active.
 
-### 4.2. OR: ít nhất một nhánh đúng
+### 4.2. OR: At Least One Branch Must Be True
 
 ~~~java
 List<Product> selected = em.createQuery(
@@ -400,9 +400,9 @@ List<Product> selected = em.createQuery(
 .getResultList();
 ~~~
 
-P03 có stockQuantity = 0, P07 có price = 100000 nên được chọn. Những hàng có cả hai vế UNKNOWN có thể không được chọn; sẽ giải thích bằng logic ba giá trị.
+P03 has `stockQuantity = 0` and P07 has `price = 100000`, so both are selected. Rows where both sides are UNKNOWN are not selected; this is explained by three-valued logic.
 
-### 4.3. NOT: phủ định biểu thức
+### 4.3. NOT: Negating an Expression
 
 ~~~java
 select p
@@ -410,9 +410,9 @@ from Product p
 where not (p.active = true)
 ~~~
 
-Với field active không nullable, có thể hiểu tương đương **p.active = false**, chọn P04 và P08. Tuy nhiên với biểu thức có NULL, **NOT UNKNOWN vẫn là UNKNOWN**, không thành TRUE.
+For a non-nullable `active` field, this is effectively equivalent to **p.active = false**, selecting P04 and P08. However, for expressions involving NULL, **NOT UNKNOWN remains UNKNOWN**, not TRUE.
 
-Ví dụ:
+For example:
 
 ~~~java
 select p
@@ -420,15 +420,15 @@ from Product p
 where not (p.price > :threshold)
 ~~~
 
-không chọn P05 có price NULL, vì **NOT (NULL > threshold)** là UNKNOWN. Nếu muốn xem cả NULL như “không có giá lớn hơn ngưỡng”, cần viết rõ:
+does not select P05 whose `price` is NULL, because **NOT (NULL > threshold)** is UNKNOWN. If you want to treat NULL as "not priced above the threshold," write it explicitly:
 
 ~~~java
 where p.price <= :threshold or p.price is null
 ~~~
 
-### 4.4. Độ ưu tiên toán tử
+### 4.4. Operator Precedence
 
-Trong điều kiện JPQL, **NOT** có mức ưu tiên logic cao hơn **AND**, và **AND** cao hơn **OR**. Vì thế:
+In JPQL conditions, **NOT** has higher logical precedence than **AND**, and **AND** has higher precedence than **OR**. Therefore:
 
 ~~~java
 where p.active = true
@@ -436,25 +436,25 @@ where p.active = true
   and p.deletedAt is null
 ~~~
 
-được hiểu theo nhóm logic:
+is grouped logically as:
 
 ~~~java
 where p.active = true
    or (p.stockQuantity = 0 and p.deletedAt is null)
 ~~~
 
-Nếu nghiệp vụ thực sự yêu cầu **active hoặc stock bằng 0**, nhưng luôn phải chưa bị xóa, cần đặt ngoặc:
+If business logic actually requires **active or stock equal to 0**, while always being non-deleted, you must add parentheses:
 
 ~~~java
 where (p.active = true or p.stockQuantity = 0)
   and p.deletedAt is null
 ~~~
 
-Hai câu truy vấn có thể trả kết quả rất khác nhau. Hãy **đặt ngoặc chủ động** khi có cả AND và OR, ngay cả khi đã biết precedence; nó giúp người bảo trì hiểu đúng yêu cầu.
+These two queries can return very different results. **Use parentheses proactively** whenever mixing `AND` and `OR`, even if you already know precedence; it helps maintainers understand the exact requirement.
 
-### 4.5. Một ví dụ nghiệp vụ với nhiều điều kiện
+### 4.5. A Multi-Condition Business Example
 
-Yêu cầu: “Tìm sản phẩm chưa xóa, đang active, đồng thời **hoặc** có tồn kho **hoặc** có giá dưới 500.000”.
+Requirement: "Find products that are not deleted, currently active, and **either** in stock **or** priced under 500,000."
 
 ~~~java
 List<Product> results = em.createQuery(
@@ -474,47 +474,47 @@ List<Product> results = em.createQuery(
 .getResultList();
 ~~~
 
-Trong dataset, P01, P02, P07 được giữ vì có stock > 0; P03 không có stock > 0 và giá 950000; P05 có stock NULL và price NULL nên hai vế OR đều UNKNOWN, không được chọn.
+In the dataset, P01, P02, and P07 are kept because `stock > 0`; P03 does not have `stock > 0` and its price is 950000; P05 has `stock` NULL and `price` NULL so both sides of `OR` are UNKNOWN and it is excluded.
 
-## 5. Logic ba giá trị: TRUE, FALSE, UNKNOWN
+## 5. Three-Valued Logic: TRUE, FALSE, UNKNOWN
 
-Đây là trọng tâm khi lọc dữ liệu có NULL. Trong SQL và JPQL, biểu thức điều kiện có thể ở một trong ba trạng thái:
+This is central when filtering data that may contain NULL. In SQL and JPQL, a conditional expression can evaluate to one of three states:
 
-- **TRUE**: điều kiện được xác nhận đúng.
-- **FALSE**: điều kiện được xác nhận sai.
-- **UNKNOWN**: không đủ thông tin để kết luận đúng/sai, thường do so sánh với NULL.
+- **TRUE**: the condition is confirmed true.
+- **FALSE**: the condition is confirmed false.
+- **UNKNOWN**: insufficient information to conclude true/false, usually due to comparing with NULL.
 
-Khi áp dụng WHERE, **chỉ những hàng có predicate đánh giá TRUE mới được trả về**. Hàng có FALSE hoặc UNKNOWN đều không thỏa bộ lọc.
+When `WHERE` is applied, **only rows whose predicate evaluates to TRUE are returned**. Rows evaluating to FALSE or UNKNOWN do not pass the filter.
 
-### 5.1. Vì sao NULL không phải số 0 hoặc chuỗi rỗng?
+### 5.1. Why Is NULL Not Zero or an Empty String?
 
-**NULL** biểu diễn sự vắng mặt của một giá trị trong mô hình quan hệ. Nó không tự được xem là:
-- Giá trị số 0;
-- Chuỗi rỗng;
-- Ngày giờ mặc định;
-- Boolean false;
-- Một entity “có ID bằng 0”.
+**NULL** represents the absence of a value in the relational model. It is not automatically treated as:
+- The number 0;
+- An empty string;
+- A default date/time;
+- Boolean `false`;
+- An entity "with ID 0."
 
-Nếu Product.price là NULL, điều kiện **p.price > 100000** không trả false theo nghĩa toán học thông thường; kết quả là UNKNOWN.
+If `Product.price` is NULL, **p.price > 100000** does not return `false` in the ordinary mathematical sense; the result is UNKNOWN.
 
-### 5.2. So sánh trực tiếp với NULL
+### 5.2. Direct Comparisons Against NULL
 
-| Biểu thức | Kết quả nếu price là NULL |
+| Expression | Result if `price` is NULL |
 |---|---|
-| price = 100000 | UNKNOWN |
-| price <> 100000 | UNKNOWN |
-| price > 100000 | UNKNOWN |
-| price >= 100000 | UNKNOWN |
-| price < 100000 | UNKNOWN |
-| price <= 100000 | UNKNOWN |
-| price = NULL | UNKNOWN; không dùng để kiểm tra NULL |
-| price <> NULL | UNKNOWN; không dùng để tìm NOT NULL |
-| price IS NULL | TRUE |
-| price IS NOT NULL | FALSE |
+| `price = 100000` | UNKNOWN |
+| `price <> 100000` | UNKNOWN |
+| `price > 100000` | UNKNOWN |
+| `price >= 100000` | UNKNOWN |
+| `price < 100000` | UNKNOWN |
+| `price <= 100000` | UNKNOWN |
+| `price = NULL` | UNKNOWN; do not use to check for NULL |
+| `price <> NULL` | UNKNOWN; do not use to find NOT NULL |
+| `price IS NULL` | TRUE |
+| `price IS NOT NULL` | FALSE |
 
-Đây là lý do **= NULL** và **<> NULL** đều không phải cách kiểm tra giá trị NULL trong JPQL.
+This is why neither **= NULL** nor **<> NULL** is the proper way to check for NULL values in JPQL.
 
-### 5.3. Bảng chân trị NOT
+### 5.3. Truth Table for NOT
 
 | P | NOT P |
 |---|---|
@@ -522,7 +522,7 @@ Nếu Product.price là NULL, điều kiện **p.price > 100000** không trả f
 | FALSE | TRUE |
 | UNKNOWN | UNKNOWN |
 
-### 5.4. Bảng chân trị AND
+### 5.4. Truth Table for AND
 
 | P | Q | P AND Q |
 |---|---|---|
@@ -536,9 +536,9 @@ Nếu Product.price là NULL, điều kiện **p.price > 100000** không trả f
 | UNKNOWN | FALSE | FALSE |
 | UNKNOWN | UNKNOWN | UNKNOWN |
 
-**FALSE AND UNKNOWN = FALSE** vì chỉ cần một vế sai là cả điều kiện AND không thể đúng.
+**FALSE AND UNKNOWN = FALSE** because a single false side makes the entire `AND` condition impossible to be true.
 
-### 5.5. Bảng chân trị OR
+### 5.5. Truth Table for OR
 
 | P | Q | P OR Q |
 |---|---|---|
@@ -552,17 +552,17 @@ Nếu Product.price là NULL, điều kiện **p.price > 100000** không trả f
 | UNKNOWN | FALSE | UNKNOWN |
 | UNKNOWN | UNKNOWN | UNKNOWN |
 
-**TRUE OR UNKNOWN = TRUE** vì có một vế chắc chắn đúng.
+**TRUE OR UNKNOWN = TRUE** because one side is definitely true.
 
-### 5.6. Ví dụ giải thích kết quả không trực giác
+### 5.6. Example Explaining Non-Intuitive Results
 
-Giả sử P05 có **price = NULL**, **stockQuantity = NULL**, **active = true**.
+Suppose P05 has **price = NULL**, **stockQuantity = NULL**, **active = true**.
 
 ~~~java
 where p.price >= :minimum or p.active = true
 ~~~
 
-Đánh giá với P05:
+Evaluation for P05:
 
 ~~~text
 NULL >= 100000  → UNKNOWN
@@ -570,35 +570,35 @@ active = true   → TRUE
 UNKNOWN OR TRUE → TRUE
 ~~~
 
-P05 được trả về.
+P05 is returned.
 
-Nhưng:
+However:
 
 ~~~java
 where p.price >= :minimum and p.active = true
 ~~~
 
-trở thành:
+becomes:
 
 ~~~text
 UNKNOWN AND TRUE → UNKNOWN
 ~~~
 
-P05 không được trả về.
+P05 is not returned.
 
-Tương tự:
+Similarly:
 
 ~~~java
 where not (p.price >= :minimum)
 ~~~
 
-trở thành **NOT UNKNOWN = UNKNOWN**, nên P05 vẫn không được chọn.
+becomes **NOT UNKNOWN = UNKNOWN**, so P05 is still not selected.
 
-**Kết luận trung tâm:** các phép so sánh trên dữ liệu có NULL không thể được suy luận hoàn toàn bằng logic boolean hai giá trị của Java.
+**Core conclusion:** comparisons on data containing NULL cannot be reasoned about purely with Java's two-valued boolean logic.
 
-## 6. IS NULL và IS NOT NULL: kiểm tra dữ liệu thiếu giá trị
+## 6. IS NULL and IS NOT NULL: Checking Missing Data
 
-Để tìm row có giá trị NULL, dùng **IS NULL**:
+To find rows with a NULL value, use **IS NULL**:
 
 ~~~java
 List<Product> productsWithoutPrice = em.createQuery(
@@ -611,9 +611,9 @@ List<Product> productsWithoutPrice = em.createQuery(
 ).getResultList();
 ~~~
 
-Với dataset, truy vấn này trả **P05**, vì **price** của sản phẩm ấy là NULL.
+With the dataset, this query returns **P05**, because its **price** is NULL.
 
-Để tìm những row có giá đã biết:
+To find rows with a known price:
 
 ~~~java
 select p
@@ -621,31 +621,31 @@ from Product p
 where p.price is not null
 ~~~
 
-Truy vấn trả tất cả Product trừ P05, không phân biệt active/deletedAt nếu không có điều kiện bổ sung.
+The query returns every `Product` except P05, regardless of `active` or `deletedAt` unless additional conditions are added.
 
-### 6.1. Sai: dùng = null hoặc <> null
+### 6.1. Wrong: Using `= null` or `<> null`
 
 ~~~java
-// Sai:
+// Wrong:
 where p.category = null
 
-// Sai:
+// Wrong:
 where p.deletedAt <> null
 
-// Đúng:
+// Right:
 where p.category is null
 
-// Đúng:
+// Right:
 where p.deletedAt is not null
 ~~~
 
-**IS NULL** là một predicate đặc biệt dùng để kiểm tra trạng thái vắng mặt. **=** và **<>** là phép so sánh giá trị; khi có NULL, chúng không trả TRUE như nhiều người mong đợi.
+**IS NULL** is a special predicate for checking absence. **=** and **<>** are value comparisons; when NULL is involved, they do not evaluate to TRUE as many expect.
 
-JPQL keywords không phân biệt chữ hoa/chữ thường, nhưng nên sử dụng kiểu chữ nhất quán trong dự án.
+JPQL keywords are case-insensitive, but you should keep casing consistent across the project.
 
-### 6.2. Kiểm tra một association tùy chọn
+### 6.2. Checking an Optional Association
 
-Vì Product.category là association @ManyToOne có thể NULL:
+Since `Product.category` is a nullable `@ManyToOne` association:
 
 ~~~java
 List<Product> uncategorized = em.createQuery(
@@ -658,51 +658,51 @@ List<Product> uncategorized = em.createQuery(
 ).getResultList();
 ~~~
 
-Truy vấn này chọn **P05** và **P07**.
+This query selects **P05** and **P07**.
 
-Khi cần kiểm tra **có category**:
+When checking **has a category**:
 
 ~~~java
 where p.category is not null
 ~~~
 
-Điều kiện có thể được provider dịch thành kiểm tra FK **category_id IS NOT NULL** hoặc biểu thức SQL tương đương. Không tự suy rằng query nhất thiết cần JOIN categories chỉ để kiểm tra association có NULL hay không.
+The condition can be translated by the provider into checking FK **category_id IS NOT NULL** or an equivalent SQL expression. Do not assume a query must JOIN `categories` merely to check whether the association is NULL.
 
-### 6.3. Kiểm tra soft delete
+### 6.3. Checking Soft Delete
 
-Ví dụ Product có:
+For example, `Product` has:
 
 ~~~java
 @Column(name = "deleted_at")
 private Instant deletedAt;
 ~~~
 
-Quy tắc “chưa bị xóa mềm”:
+"Not soft-deleted" rule:
 
 ~~~java
 where p.deletedAt is null
 ~~~
 
-Quy tắc “đã được đánh dấu xóa”:
+"Marked as deleted" rule:
 
 ~~~java
 where p.deletedAt is not null
 ~~~
 
-Nếu muốn danh sách sản phẩm đang bán:
+To list products currently on sale:
 
 ~~~java
 where p.active = true
   and p.deletedAt is null
 ~~~
 
-**Hai thuộc tính active và deletedAt có nghĩa khác nhau.** active=false có thể là tạm ngừng bán nhưng chưa bị xóa; deletedAt không null là đã bị xóa mềm theo mô hình này.
+**The two attributes `active` and `deletedAt` have distinct meanings.** `active = false` may mean temporarily paused from sale without being deleted; non-null `deletedAt` means soft-deleted in this model.
 
-Đừng quên điều kiện soft delete trong truy vấn nghiệp vụ chỉ vì một ví dụ WHERE ngắn gọn. Với hệ thống đa tenant, điều kiện tenant cũng cần được áp dụng nhất quán hoặc bằng cơ chế kiểm soát truy cập phù hợp.
+Do not omit the soft-delete condition in business queries just because short `WHERE` examples leave it out. In multi-tenant systems, tenant conditions must also be applied consistently or via an appropriate access-control mechanism.
 
-### 6.4. NULL của enum/boolean
+### 6.4. NULL on Enum/Boolean
 
-Nếu có enum:
+Suppose there is an enum:
 
 ~~~java
 public enum ReviewStatus {
@@ -710,48 +710,48 @@ public enum ReviewStatus {
 }
 ~~~
 
-và field:
+and field:
 
 ~~~java
 @Enumerated(EnumType.STRING)
 private ReviewStatus reviewStatus;
 ~~~
 
-thì có thể lọc:
+then you can filter:
 
 ~~~java
 where p.reviewStatus is null
 ~~~
 
-nếu field nullable. Còn nếu field boolean primitive:
+if the field is nullable. On the other hand, if a boolean field is primitive:
 
 ~~~java
 private boolean active;
 ~~~
 
-thì **active** trong object Java không có null, và schema khai báo NOT NULL. Nếu muốn ba trạng thái **true/false/chưa xác định**, sử dụng **Boolean** wrapper cùng mapping nullable và xác định rõ semantics nghiệp vụ; lúc đó **where e.flag = false** sẽ không trả các row flag NULL.
+then **active** in the Java object cannot be null, and the schema declares `NOT NULL`. If you want three states **true/false/undetermined**, use the **`Boolean`** wrapper with a nullable mapping and define business semantics clearly; in that case **where e.flag = false** will not return rows where `flag` is NULL.
 
-### 6.5. Cột NULL và chuỗi rỗng
+### 6.5. NULL Columns vs. Empty Strings
 
-Điều kiện:
+Condition:
 
 ~~~java
 where p.name is null
 ~~~
 
-khác:
+differs from:
 
 ~~~java
 where p.name = ''
 ~~~
 
-Ở nhiều RDBMS, chuỗi rỗng là một giá trị cụ thể; ở một số sản phẩm như Oracle, string rỗng có những quy tắc NULL đặc thù. Không viết một query JPQL kỳ vọng mọi database phân biệt NULL/empty string giống nhau trong mọi cấu hình.
+In many RDBMSs, an empty string is a concrete value; in some products like Oracle, empty strings have special NULL rules. Do not write a JPQL query expecting every database to distinguish NULL and empty strings identically in every configuration.
 
-Trong mô hình mẫu, name NOT NULL, nhưng ứng dụng vẫn có thể cần xử lý **name = ''** nếu dữ liệu hợp lệ ở mức DB mà domain không cho phép. Nên có validation/constraint phù hợp thay vì dựa vào bộ lọc để che dữ liệu không hợp lệ.
+In the sample model, `name` is `NOT NULL`, yet an application might still encounter **name = ''** if data was valid at the DB level while disallowed in the domain. Enforce proper validation/constraints instead of relying on query filters to mask invalid data.
 
-## 7. BETWEEN: lọc giá trị nằm trong khoảng
+## 7. BETWEEN: Filtering Values Within a Range
 
-**BETWEEN** diễn đạt điều kiện khoảng **bao gồm cả hai đầu mút**.
+**BETWEEN** expresses a range condition **inclusive of both endpoints**.
 
 ~~~java
 List<Product> midRange = em.createQuery(
@@ -767,23 +767,23 @@ List<Product> midRange = em.createQuery(
 .getResultList();
 ~~~
 
-Trong dataset: P02 (350000), P03 (950000) và P06 (700000) khớp; P06 vẫn xuất hiện vì query chưa lọc deletedAt.
+In the dataset: P02 (350000), P03 (950000), and P06 (700000) match; P06 still appears because the query does not filter `deletedAt`.
 
-### 7.1. BETWEEN tương đương hai phép so sánh bao gồm ranh giới
+### 7.1. BETWEEN Is Equivalent to Two Inclusive Comparisons
 
-Về ý nghĩa:
+Semantically:
 
 ~~~java
 p.price between :min and :max
 ~~~
 
-tương đương:
+is equivalent to:
 
 ~~~java
 p.price >= :min and p.price <= :max
 ~~~
 
-với các toán hạng thông thường có kiểu tương thích. Nếu price là NULL, kết quả là UNKNOWN và row không được chọn.
+for typical operands of compatible types. If `price` is NULL, the result is UNKNOWN and the row is not selected.
 
 ### 7.2. NOT BETWEEN
 
@@ -791,25 +791,25 @@ với các toán hạng thông thường có kiểu tương thích. Nếu price 
 where p.price not between :min and :max
 ~~~
 
-tương ứng phủ định điều kiện nằm trong khoảng. Tuy nhiên **price NULL không tự được xem là nằm ngoài khoảng**: NOT UNKNOWN vẫn UNKNOWN.
+corresponds to negating the in-range condition. However, **NULL price is not automatically considered outside the range**: `NOT UNKNOWN` remains `UNKNOWN`.
 
-Nếu nghiệp vụ nói “ngoài khoảng hoặc chưa có giá”, hãy viết:
+If business logic says "outside the range or unpriced," write:
 
 ~~~java
 where p.price not between :min and :max
    or p.price is null
 ~~~
 
-### 7.3. Khoảng thời gian và ranh giới ngày
+### 7.3. Time Intervals and Day Boundaries
 
-Giả sử một entity **Order** có:
+Suppose an **Order** entity has:
 
 ~~~java
 @Column(name = "created_at", nullable = false)
 private Instant createdAt;
 ~~~
 
-Muốn lấy orders từ thời điểm start **bao gồm** đến end **không bao gồm**:
+To fetch orders from `start` **inclusive** to `end` **exclusive**:
 
 ~~~java
 List<Order> orders = em.createQuery(
@@ -826,18 +826,18 @@ List<Order> orders = em.createQuery(
 .getResultList();
 ~~~
 
-Ví dụ này giả định Order là một entity được mapping với property createdAt. Khoảng **[start, end)** thường tiện khi chia theo ngày/tháng liên tiếp, vì không cần suy đoán “thời điểm cuối ngày” với millisecond/microsecond/nanosecond.
+This example assumes `Order` is a mapped entity with a `createdAt` property. The **[start, end)** interval is convenient when partitioning consecutive days/months, because you do not need to guess an "end of day" timestamp down to milliseconds/microseconds/nanoseconds.
 
 ~~~text
-Ngày 01: [00:00 ngày 01, 00:00 ngày 02)
-Ngày 02: [00:00 ngày 02, 00:00 ngày 03)
+Day 01: [00:00 Day 01, 00:00 Day 02)
+Day 02: [00:00 Day 02, 00:00 Day 03)
 ~~~
 
-Nếu dùng **BETWEEN**, end là inclusive, nên phải định nghĩa end đúng theo quy tắc nghiệp vụ. Chú ý timezone, precision của DB, và sự khác nhau giữa **Instant**, **LocalDateTime**, **LocalDate**.
+If using **BETWEEN**, `end` is inclusive, so `end` must be defined strictly according to business rules. Pay attention to timezones, DB precision, and the differences between **Instant**, **LocalDateTime**, and **LocalDate**.
 
-### 7.4. Bảo đảm minimum không lớn hơn maximum
+### 7.4. Ensure Minimum Is Not Greater Than Maximum
 
-Nếu người dùng gửi minPrice > maxPrice, query BETWEEN có thể không trả row nào thay vì báo validation error. Trong API, hãy xác thực:
+If a user sends `minPrice > maxPrice`, a `BETWEEN` query may return zero rows instead of reporting a validation error. In the API, validate:
 
 ~~~java
 if (minPrice != null && maxPrice != null
@@ -847,11 +847,11 @@ if (minPrice != null && maxPrice != null
 }
 ~~~
 
-Việc xử lý input invalid là quyết định của application layer, không phải nhiệm vụ tự động của JPQL.
+Handling invalid input is the responsibility of the application layer, not an automatic task of JPQL.
 
-## 8. IN và NOT IN: lọc nhiều giá trị
+## 8. IN and NOT IN: Filtering Multiple Values
 
-**IN** cho phép điều kiện giá trị thuộc một tập.
+**IN** tests whether a value belongs to a set.
 
 ~~~java
 List<Product> products = em.createQuery(
@@ -866,9 +866,9 @@ List<Product> products = em.createQuery(
 .getResultList();
 ~~~
 
-Trong dataset, query chọn P01, P03 và P07. Trong ứng dụng thực, danh sách có thể được lấy từ request đã validate.
+In the dataset, the query selects P01, P03, and P07. In a real application, the list may come from a validated request.
 
-### 8.1. IN với tập cố định
+### 8.1. IN with a Fixed Set
 
 ~~~java
 select p
@@ -876,9 +876,9 @@ from Product p
 where p.code in ('P01', 'P02', 'P03')
 ~~~
 
-Đây là cú pháp JPQL có literal strings. Nhưng với giá trị do người dùng nhập, nên bind parameter thay vì nối literal.
+This is JPQL syntax with string literals. However, for user-supplied values, bind parameters rather than concatenating literals.
 
-### 8.2. IN với parameter collection
+### 8.2. IN with a Collection Parameter
 
 ~~~java
 TypedQuery<Product> query = em.createQuery(
@@ -892,24 +892,24 @@ query.setParameter(
 );
 ~~~
 
-Cách bind collection là cách thông dụng với Hibernate và những JPA provider hiện đại hỗ trợ dạng collection-valued parameter ở IN. Tính portable chính xác và cách provider mở rộng placeholder phụ thuộc phiên bản/spec/provider; hãy kiểm tra cấu hình mục tiêu, đặc biệt với collection rỗng và kích thước lớn.
+Collection binding is standard practice with Hibernate and modern JPA providers supporting collection-valued parameters in `IN`. Exact portability and how the provider expands placeholders depend on spec/provider versions; verify your target configuration, especially for empty collections and large lists.
 
-### 8.3. Tập rỗng: không tự sinh IN ()
+### 8.3. Empty Set: Do Not Generate `IN ()`
 
-Một input:
+An input:
 
 ~~~java
 List<String> codes = List.of();
 ~~~
 
-không nên mặc định bind vào **IN :codes** rồi mong mọi database/provider xử lý giống nhau. SQL **IN ()** có thể không hợp lệ trong nhiều dialect.
+should not blindly be bound to **IN :codes** expecting every database/provider to behave identically. SQL **IN ()** is invalid syntax in many dialects.
 
-Chọn semantics nghiệp vụ rõ:
-- Danh sách lọc rỗng có nghĩa **không chọn gì**: return List.of() mà không query.
-- Danh sách rỗng có nghĩa **không áp bộ lọc**: bỏ predicate IN.
-- Danh sách rỗng là request invalid: báo validation error.
+Choose explicit business semantics:
+- Empty filter list means **select nothing**: return `List.of()` without querying.
+- Empty list means **no filter applied**: omit the `IN` predicate.
+- Empty list is an invalid request: throw a validation error.
 
-Ví dụ khi rỗng có nghĩa không có kết quả:
+Example when empty means no results:
 
 ~~~java
 public List<Product> findByCodes(
@@ -927,15 +927,15 @@ public List<Product> findByCodes(
 }
 ~~~
 
-### 8.4. NOT IN và bẫy NULL
+### 8.4. NOT IN and the NULL Trap
 
 ~~~java
 where p.code not in :excludedCodes
 ~~~
 
-Nếu danh sách **excludedCodes chứa NULL**, biểu thức có thể đánh giá UNKNOWN ngay cả với những giá trị không nằm trong danh sách. Đặc biệt trong SQL, **NOT IN (1, NULL)** thường không khớp các giá trị khác 1 vì **NOT (value = 1 OR value = NULL)** mang UNKNOWN.
+If **excludedCodes contains NULL**, the expression can evaluate to UNKNOWN even for values not in the list. Specifically in SQL, **NOT IN (1, NULL)** generally matches nothing other than failing on `1` because **NOT (value = 1 OR value = NULL)** evaluates to UNKNOWN.
 
-Ví dụ logic:
+Logic example:
 
 ~~~text
 code = 'P02'
@@ -946,33 +946,33 @@ code = 'P02'
 'P02' NOT IN ('P01', NULL)
   = NOT UNKNOWN
   = UNKNOWN
-→ WHERE không chọn P02.
+→ WHERE does not select P02.
 ~~~
 
-**Đừng cho phép NULL vô ý xuất hiện trong collection dùng cho NOT IN.** Validate/filter những giá trị null theo nghiệp vụ.
+**Do not accidentally allow NULL inside a collection passed to `NOT IN`.** Validate or filter out null values according to business rules.
 
-Nếu muốn loại trừ các hàng theo kết quả query phức tạp, có thể cân nhắc **NOT EXISTS** với correlation rõ ràng, đặc biệt khi subquery có khả năng trả NULL. Không khẳng định NOT EXISTS và NOT IN luôn tương đương khi có NULL.
+If you want to exclude rows based on a complex query result, consider **NOT EXISTS** with explicit correlation, especially when the subquery might return NULL. Do not claim `NOT EXISTS` and `NOT IN` are always equivalent in the presence of NULL.
 
-### 8.5. Số lượng phần tử IN rất lớn
+### 8.5. Very Large IN Lists
 
-Danh sách hàng chục nghìn IDs có thể gây SQL rất dài, vượt giới hạn số bind parameters của DB/driver hoặc có plan không tốt.
+A list of tens of thousands of IDs can produce huge SQL, exceed DB/driver bind-parameter limits, or yield poor execution plans.
 
-Với lượng dữ liệu lớn, có thể:
-- Chia input thành các phần phù hợp và hợp nhất kết quả có chủ đích;
-- Dùng temporary/staging table, table-valued parameter hoặc native SQL theo DB;
-- Dùng subquery/join thay vì chuyển toàn bộ IDs sang Java;
-- Xem execution plan và giới hạn của dialect.
+For large volumes, you can:
+- Partition the input into manageable chunks and merge results intentionally;
+- Use temporary/staging tables, table-valued parameters, or DB-specific native SQL;
+- Use a subquery/join instead of transferring all IDs to Java and back;
+- Inspect execution plans and dialect limits.
 
-Đây là bài toán hiệu năng của query/filter, không giải quyết chỉ bằng sửa cú pháp IN.
+This is a query/filter performance problem, not solvable merely by tweaking `IN` syntax.
 
-## 9. LIKE: lọc chuỗi theo mẫu
+## 9. LIKE: Pattern Matching on Strings
 
-**LIKE** dùng để so khớp mẫu chuỗi. Hai ký tự đặc biệt trong mẫu phổ biến là:
+**LIKE** is used for string pattern matching. Two common special characters in patterns are:
 
-- **%**: đại diện cho **không hoặc nhiều** ký tự.
-- **_**: đại diện cho **một** ký tự.
+- **%**: represents **zero or more** characters.
+- **_**: represents **a single** character.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Product> laptops = em.createQuery(
@@ -987,23 +987,23 @@ List<Product> laptops = em.createQuery(
 .getResultList();
 ~~~
 
-Với dataset, kết quả là P01.
+With the dataset, the result is P01.
 
-### 9.1. Các mẫu LIKE cơ bản
+### 9.1. Basic LIKE Patterns
 
-| Pattern | Ý nghĩa |
+| Pattern | Meaning |
 |---|---|
-| 'Laptop%' | Bắt đầu bằng Laptop |
-| '%Wireless%' | Có chứa Wireless |
-| '%Office' | Kết thúc bằng Office |
-| 'P0_' | Ba ký tự: P, 0 và một ký tự bất kỳ |
-| '%' | Khớp chuỗi không NULL, kể cả chuỗi rỗng theo semantics DB |
+| `'Laptop%'` | Starts with Laptop |
+| `'%Wireless%'` | Contains Wireless |
+| `'%Office'` | Ends with Office |
+| `'P0_'` | Three characters: P, 0, and any single character |
+| `'%'` | Matches any non-NULL string, including empty strings depending on DB semantics |
 
-Chú ý **LIKE '%'** không phải phép tìm cả các hàng có property NULL. NULL LIKE '%' là UNKNOWN, nên row NULL vẫn không được chọn.
+Note that **LIKE '%'** does not find rows where the property is NULL. `NULL LIKE '%'` is UNKNOWN, so NULL rows are still excluded.
 
-### 9.2. Tham số LIKE phải chứa wildcard nếu cần
+### 9.2. LIKE Parameters Must Include Wildcards When Needed
 
-Nếu muốn tìm chứa một cụm từ:
+To search for strings containing a phrase:
 
 ~~~java
 String keyword = "Wireless";
@@ -1011,9 +1011,9 @@ String keyword = "Wireless";
 query.setParameter("pattern", "%" + keyword + "%");
 ~~~
 
-Không nên nhầm **LIKE :keyword** với việc provider tự thêm %; nó không tự làm vậy. Nếu keyword = "Wireless" mà không có %, query thường chỉ khớp chuỗi đúng bằng pattern "Wireless" theo semantics LIKE.
+Do not confuse **LIKE :keyword** with the provider automatically adding `%`; it does not do so. If `keyword = "Wireless"` without `%`, the query normally matches only strings equal to `"Wireless"` per LIKE semantics.
 
-### 9.3. Không phân biệt hoa/thường: cân nhắc LOWER
+### 9.3. Case-Insensitive Matching: Considering LOWER
 
 ~~~java
 List<Product> matched = em.createQuery(
@@ -1028,7 +1028,7 @@ List<Product> matched = em.createQuery(
 .getResultList();
 ~~~
 
-Đặt tên input đã chuyển thành lowercase:
+Lowercasing the input:
 
 ~~~java
 String normalized =
@@ -1036,15 +1036,15 @@ String normalized =
 String pattern = "%" + normalized + "%";
 ~~~
 
-Đây là một cách thường gặp để tìm không phân biệt hoa/thường theo case conversion, nhưng **kết quả thực tế còn phụ thuộc Unicode, locale, collation và database**. Tiếng Việt có dấu có thể không được xử lý như người dùng mong muốn nếu chỉ LOWER; cần thiết kế search/collation/full-text phù hợp.
+This is a common way to do case-insensitive searches via case folding, yet **actual results still depend on Unicode, locale, collation, and the database**. Vietnamese diacritics may not be handled as users expect with `LOWER` alone; design appropriate search/collation/full-text strategies.
 
-Ngoài ra, dùng **lower(p.name)** có thể làm database khó tận dụng index thông thường trên name; function-based index hoặc cơ chế search riêng có thể cần thiết.
+In addition, wrapping a column in **lower(p.name)** can make it harder for the database to use a standard index on `name`; function-based indexes or dedicated search engines may be needed.
 
-### 9.4. Escape % và _ trong input người dùng
+### 9.4. Escaping `%` and `_` in User Input
 
-Nếu người dùng nhập chuỗi chứa **%** hoặc **_**, nối thẳng vào pattern sẽ làm ký tự đó mang nghĩa wildcard, không còn là ký tự literal.
+If a user enters a string containing **%** or **_**, concatenating it directly into the pattern gives those characters wildcard meaning instead of literal meaning.
 
-Ví dụ người dùng tìm ký tự **%** trong tên sản phẩm. Muốn LIKE coi % là ký tự thường, cần dùng **ESCAPE** trong JPQL.
+For instance, a user searches for the **%** character in a product name. To make `LIKE` treat `%` as an ordinary character, use **ESCAPE** in JPQL.
 
 ~~~java
 TypedQuery<Product> query = em.createQuery(
@@ -1057,7 +1057,7 @@ TypedQuery<Product> query = em.createQuery(
 );
 ~~~
 
-Hàm tạo phần mẫu literal:
+Helper function to build the literal pattern segment:
 
 ~~~java
 static String escapeLike(String text) {
@@ -1075,50 +1075,50 @@ String pattern = "%" + escapeLike(userInput) + "%";
 query.setParameter("pattern", pattern);
 ~~~
 
-Ở đây **!** được chọn làm escape character:
-- **!%** có nghĩa ký tự % literal;
-- **!_** có nghĩa ký tự _ literal;
-- **!!** có nghĩa ký tự ! literal.
+Here **!** is chosen as the escape character:
+- **!%** means a literal `%` character;
+- **!_** means a literal `_` character;
+- **!!** means a literal `!` character.
 
-Việc escape wildcard **khác** với chống SQL injection. **Named parameter** giúp bind dữ liệu thay vì ghép query; **escapeLike** giúp bảo đảm ý nghĩa tìm kiếm literal của ký tự % và _ trong mẫu. Hai việc giải quyết hai vấn đề khác nhau.
+Escaping wildcards is **different** from preventing SQL injection. **Named parameters** bind data instead of concatenating query syntax; **escapeLike** preserves literal search semantics for `%` and `_` in the pattern. The two solve different problems.
 
-### 9.5. NOT LIKE với NULL
+### 9.5. NOT LIKE with NULL
 
 ~~~java
 where p.name not like :pattern
 ~~~
 
-không tự chọn các hàng có **name NULL**. Nếu trường name nullable và muốn “không khớp mẫu hoặc chưa có tên”, phải thêm:
+does not automatically select rows with **name NULL**. If `name` is nullable and you want "does not match pattern or has no name yet," add:
 
 ~~~java
 where p.name not like :pattern
    or p.name is null
 ~~~
 
-Trong entity mẫu, name NOT NULL nên trường hợp NULL sẽ bị DB constraint ngăn ở data layer nếu schema nhất quán.
+In the sample entity, `name` is `NOT NULL`, so NULL is prevented by the DB constraint if the schema is consistent.
 
-### 9.6. LIKE không thay thế full-text search
+### 9.6. LIKE Does Not Replace Full-Text Search
 
-Pattern bắt đầu bằng wildcard:
+A leading-wildcard pattern:
 
 ~~~java
 where lower(p.name) like '%keyword%'
 ~~~
 
-có thể cần scan nhiều rows, nhất là bảng lớn. Với search ngôn ngữ tự nhiên, tiếng Việt, nhiều từ khóa, typo tolerance hay ranking, có thể dùng full-text index hoặc search engine riêng. JPQL LIKE phù hợp nhất cho bộ lọc chuỗi đơn giản mà người dùng hiểu semantics.
+may scan many rows, especially on large tables. For natural language search, Vietnamese text, multi-keyword queries, typo tolerance, or ranking, consider full-text indexes or dedicated search engines. JPQL `LIKE` is best suited for simple string filters whose semantics users understand.
 
-## 10. Toán tử logic và tập NULL với IS EMPTY, MEMBER OF
+## 10. Logical Operators and NULL Sets with IS EMPTY, MEMBER OF
 
-Ngoài **IS NULL**, JPA còn có các predicate liên quan collection-valued associations như **IS EMPTY** và **MEMBER OF**. Chúng khác với việc so sánh một property nullable.
+Beyond **IS NULL**, JPA offers predicates for collection-valued associations such as **IS EMPTY** and **MEMBER OF**. These differ from checking a nullable scalar property.
 
-Ví dụ entity Category có collection:
+For example, entity `Category` has a collection:
 
 ~~~java
 @OneToMany(mappedBy = "category")
 private List<Product> products = new ArrayList<>();
 ~~~
 
-Khi đó:
+Then:
 
 ~~~java
 select c
@@ -1126,9 +1126,9 @@ from Category c
 where c.products is empty
 ~~~
 
-tìm những Category không có Product liên kết theo mapping.
+finds `Category` entities with no associated `Product` according to the mapping.
 
-Đối chiếu:
+Contrast with:
 
 ~~~java
 select p
@@ -1136,11 +1136,11 @@ from Product p
 where p.category is null
 ~~~
 
-tìm những Product chưa có Category. Hai query trả **hai loại entity** và hỏi những câu hỏi khác nhau:
-- Category nào **không có phần tử liên kết**?
-- Product nào **không có parent reference**?
+which finds `Product` entities without a `Category`. The two queries return **two different entity types** and ask different questions:
+- Which `Category` has **no associated child elements**?
+- Which `Product` has **no parent reference**?
 
-Cũng có thể dùng **IS NOT EMPTY** và **MEMBER OF** khi mapping collection phù hợp:
+You can also use **IS NOT EMPTY** and **MEMBER OF** when collection mappings apply:
 
 ~~~java
 select c
@@ -1148,15 +1148,15 @@ from Category c
 where :product member of c.products
 ~~~
 
-Đừng viết **c.products is null** để kiểm tra “collection rỗng” trong JPQL. Collection association rỗng không giống một scalar NULL; dùng **IS EMPTY**.
+Do not write **c.products is null** to check for an "empty collection" in JPQL. An empty collection association is not the same as a scalar NULL; use **IS EMPTY**.
 
-### 10.1. Cẩn thận với NULL khi tham số entity
+### 10.1. Caution with NULL Entity Parameters
 
-Nếu bind một object entity vào **:product**, nó cần có loại/identity phù hợp. Với một tham số null muốn tìm Category chứa “NULL product”, đó không phải semantics tự nhiên của MEMBER OF; hãy xử lý null ở tầng service hoặc xác định truy vấn khác.
+If you bind an entity object to **:product**, it must have the right type/identity. Passing a null parameter hoping to find Categories containing a "NULL product" is not natural `MEMBER OF` semantics; handle null at the service layer or define a different query.
 
-## 11. Tham số NULL: vì sao setParameter(null) không tự thành IS NULL?
+## 11. NULL Parameters: Why `setParameter(null)` Does Not Become `IS NULL`
 
-Một hiểu nhầm phổ biến:
+A common misconception:
 
 ~~~java
 TypedQuery<Product> query = em.createQuery(
@@ -1171,13 +1171,13 @@ TypedQuery<Product> query = em.createQuery(
 query.setParameter("category", null);
 ~~~
 
-Khi **:category** mang NULL, phép so sánh bình thường **p.category = NULL** không biến thành **p.category IS NULL** một cách portable. Kết quả so sánh với NULL là UNKNOWN, nên thường không trả những Product chưa có Category.
+When **:category** holds NULL, a regular comparison **p.category = NULL** does not portably transform into **p.category IS NULL**. Comparing with NULL produces UNKNOWN, so Products without a Category will typically not be returned.
 
-### 11.1. Hai mục đích nghiệp vụ khác nhau
+### 11.1. Two Different Business Intents
 
-Giả sử tham số categoryId được phép null. Ta phải quyết định **null có ý nghĩa gì**:
+Suppose a nullable `categoryId` parameter is accepted. You must decide **what null means**:
 
-**Mục đích A: null nghĩa là “chỉ tìm sản phẩm chưa có danh mục”.**
+**Intent A: null means "find only uncategorized products."**
 
 ~~~java
 String jpql = categoryId == null
@@ -1185,9 +1185,9 @@ String jpql = categoryId == null
     : "select p from Product p where p.category.id = :categoryId";
 ~~~
 
-Khi categoryId khác null, bind ID; khi null, dùng predicate **IS NULL**.
+When `categoryId` is non-null, bind the ID; when null, use the **IS NULL** predicate.
 
-**Mục đích B: null nghĩa là “không lọc theo danh mục”.**
+**Intent B: null means "do not filter by category."**
 
 ~~~java
 String jpql = """
@@ -1197,35 +1197,35 @@ String jpql = """
     """;
 ~~~
 
-Trong case categoryId null, nhánh **:categoryId IS NULL** là TRUE và query không hạn chế theo category. Tuy nhiên có nuance về **implicit joins** và cách provider dịch **p.category.id**, sẽ phân tích ở phần 12; để bảo toàn các Product không có category theo cách rõ ràng, có thể tránh path navigation phức tạp bằng dynamic predicate hoặc explicit LEFT JOIN khi phù hợp.
+When `categoryId` is null, the **:categoryId IS NULL** branch is TRUE and the query does not restrict by category. However, there is a nuance with **implicit joins** and how providers translate **p.category.id**, analyzed in section 12; to preserve Products without a category cleanly, avoid complex path navigation via dynamic predicates or explicit `LEFT JOIN` when appropriate.
 
-**Mục đích C: null là input không hợp lệ.**
+**Intent C: null is invalid input.**
 
 ~~~java
 Objects.requireNonNull(categoryId, "categoryId");
 ~~~
 
-Khi yêu cầu tìm theo danh mục bắt buộc, từ chối null từ service là đúng hơn việc chạy query mơ hồ.
+When searching by category is mandatory, rejecting null in the service is better than running an ambiguous query.
 
-### 11.2. NULL không tự giống “không có bộ lọc”
+### 11.2. NULL Does Not Automatically Mean "No Filter"
 
-Với minimumPrice:
+With `minimumPrice`:
 
 ~~~java
 where p.price >= :minimumPrice
 ~~~
 
-nếu bind **minimumPrice=null**, JPQL không tự hiểu đó là “mọi giá đều được chấp nhận”. Muốn khi không có minPrice thì bỏ điều kiện:
+if you bind **minimumPrice = null**, JPQL does not automatically interpret that as "all prices accepted." To omit the condition when `minPrice` is absent:
 
 ~~~java
 where (:minimumPrice is null or p.price >= :minimumPrice)
 ~~~
 
-Với **minimumPrice=null**, nhánh đầu TRUE, và biểu thức OR thành TRUE ngay cả khi p.price NULL. Nhưng với minimumPrice khác null, p.price NULL vẫn cho UNKNOWN và bị loại.
+With **minimumPrice = null**, the first branch is TRUE, so the OR expression becomes TRUE even when `p.price` is NULL. When `minimumPrice` is non-null, NULL `p.price` still yields UNKNOWN and is excluded.
 
-### 11.3. Optional parameter pattern
+### 11.3. Optional Parameter Pattern
 
-Một mẫu tiện cho query nhỏ:
+A handy pattern for small queries:
 
 ~~~java
 List<Product> result = em.createQuery(
@@ -1244,42 +1244,42 @@ List<Product> result = em.createQuery(
 .getResultList();
 ~~~
 
-Điểm cần hiểu:
-- Null của **parameter** ở đây được quy ước là **bỏ filter**.
-- Null của **p.price** có thể được giữ lại nếu cả minPrice và maxPrice đều null.
-- Khi có ít nhất một giới hạn giá, các Product price NULL không được chọn.
-- Điều kiện **p.deletedAt IS NULL** vẫn áp dụng trong mọi tình huống.
+Key points:
+- Parameter null here means **skip filter**.
+- Rows with NULL **p.price** are kept if both `minPrice` and `maxPrice` are null.
+- As soon as at least one price bound is provided, Products with NULL price are excluded.
+- The **p.deletedAt IS NULL** condition applies in all cases.
 
-### 11.4. Giới hạn về type inference khi bind null
+### 11.4. Type Inference Limitations When Binding Null
 
-Một JPQL parameter xuất hiện trong biểu thức:
+A JPQL parameter appearing in:
 
 ~~~java
 :minimumPrice is null
 ~~~
 
-có thể gây khó khăn cho một số provider/driver/dialect khi giá trị bind thực sự null và kiểu JDBC không được suy luận rõ. Khi cùng parameter xuất hiện ở **p.price >= :minimumPrice**, provider thường có thêm ngữ cảnh type; nhưng không nên coi mọi hệ quản trị đều xử lý như nhau.
+can trouble some providers/drivers/dialects when the bound value is actually null and JDBC type cannot be cleanly inferred. When the same parameter also appears in **p.price >= :minimumPrice**, the provider usually has extra type context; even so, do not assume every DBMS behaves identically.
 
-Nếu muốn portable và có performance tối ưu cho nhiều tổ hợp bộ lọc, **xây predicate động và bỏ hẳn điều kiện khi tham số null** thường dễ kiểm soát hơn mẫu **:param IS NULL OR ...**.
+If you want portability and optimal performance across many filter combinations, **building dynamic predicates and omitting conditions when parameters are null** is usually easier to control than **:param IS NULL OR ...**.
 
-### 11.5. Một biểu thức “null-safe equality” có chủ đích
+### 11.5. Intentional "Null-Safe Equality" Expression
 
-Giả sử business rule cần xem hai giá trị cùng NULL là “tương đương”:
+Suppose a business rule considers two NULL values "equivalent":
 
 ~~~java
 where p.someField = :value
    or (p.someField is null and :value is null)
 ~~~
 
-Cách này thường được sử dụng cho equality giữa nullable field và nullable parameter, nhưng cần chú ý type inference và provider. Một phương án sạch hơn là **tạo query với predicate IS NULL khi value null, còn lại dùng equality**.
+This is sometimes used for equality between a nullable field and a nullable parameter, though type inference and provider behavior need attention. A cleaner option is **building the query with an `IS NULL` predicate when `value` is null, and equality otherwise**.
 
-JPQL chuẩn không tự sử dụng cú pháp **IS NOT DISTINCT FROM** trên mọi provider/dialect như một biểu thức portable; một số DB có cú pháp null-safe equality riêng, nhưng không nên đưa nguyên cú pháp SQL đó vào JPQL mà không kiểm tra khả năng hỗ trợ.
+Standard JPQL does not provide **IS NOT DISTINCT FROM** portably across all providers/dialects; some DBs have dedicated null-safe equality syntax, so do not put raw SQL syntax into JPQL without verifying support.
 
-## 12. NULL và association path: implicit JOIN có thể làm mất bản ghi
+## 12. NULL and Association Paths: Implicit JOINs Can Drop Records
 
-Đây là bẫy thực tế khi lọc trên thuộc tính của association tùy chọn.
+This is a real-world trap when filtering on attributes of an optional association.
 
-Entity Product có:
+Entity `Product` has:
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -1287,9 +1287,9 @@ Entity Product có:
 private Category category;
 ~~~
 
-Với một Product không có category, tham chiếu **p.category** là NULL.
+For a `Product` with no category, the **p.category** reference is NULL.
 
-### 12.1. Lọc theo tên danh mục
+### 12.1. Filtering by Category Name
 
 ~~~java
 select p
@@ -1297,17 +1297,17 @@ from Product p
 where p.category.name = :categoryName
 ~~~
 
-Đường dẫn **p.category.name** đi qua association Category. Trong nhiều mapping/query trường hợp, provider có thể dùng **implicit inner join** để truy cập thuộc tính Category. Product không có category sẽ bị loại khỏi kết quả.
+The path **p.category.name** traverses the `Category` association. In many mappings/queries, the provider may generate an **implicit inner join** to access `Category` attributes. Products without a category are excluded from the results.
 
-Điều đó hợp lý với yêu cầu “Category phải có tên X”, nhưng có thể sai khi điều kiện nằm trong một OR.
+That makes sense for "Category must have name X," but can be wrong when the condition sits inside an `OR`.
 
-### 12.2. Bẫy với OR và association path
+### 12.2. Trap with OR and Association Paths
 
-Giả sử yêu cầu:
+Suppose the requirement is:
 
-> Lấy Product có Category tên Electronics **hoặc** Product chưa có Category.
+> Fetch Products in the Electronics Category **or** Products with no Category.
 
-Câu dễ viết nhưng không nên phụ thuộc cách provider xử lý join:
+An intuitive query that should not rely on provider join handling:
 
 ~~~java
 select p
@@ -1316,11 +1316,11 @@ where p.category.name = :categoryName
    or p.category is null
 ~~~
 
-Nếu **p.category.name** tạo implicit inner join, hàng không có Category có thể đã bị loại khỏi tập trung gian trước khi xét OR. Dù biểu thức **p.category IS NULL** đúng, row ấy vẫn không xuất hiện từ join.
+If **p.category.name** produces an implicit inner join, rows without a `Category` may already be dropped from the intermediate join set before evaluating `OR`. Even though **p.category IS NULL** would be true, the row never emerges from the inner join.
 
-### 12.3. Dùng explicit LEFT JOIN
+### 12.3. Using Explicit LEFT JOIN
 
-Cách rõ ràng:
+The clear approach:
 
 ~~~java
 List<Product> products = em.createQuery(
@@ -1337,11 +1337,11 @@ List<Product> products = em.createQuery(
 .getResultList();
 ~~~
 
-**LEFT JOIN** giữ Product chưa có Category, tạo cột phía Category là NULL. Predicate **p.category IS NULL** sau đó có thể chọn những Product chưa liên kết.
+**LEFT JOIN** preserves Products without a `Category`, filling the `Category` side with NULL. The **p.category IS NULL** predicate can then match unlinked Products.
 
-Với dataset, kết quả gồm P01, P02, P05, P06, P07, P08. P06 vẫn được chọn vì đã có category Electronics dù deletedAt có timestamp; muốn loại soft-deleted Product phải thêm điều kiện riêng.
+With the dataset, results are P01, P02, P05, P06, P07, and P08. P06 is still selected because its category is Electronics despite `deletedAt` having a timestamp; to exclude soft-deleted Products, add a separate condition.
 
-### 12.4. LEFT JOIN và điều kiện trong WHERE
+### 12.4. LEFT JOIN and Conditions in WHERE
 
 ~~~java
 select p
@@ -1350,13 +1350,13 @@ left join p.category c
 where c.name = :categoryName
 ~~~
 
-Dù đã dùng LEFT JOIN, điều kiện WHERE **c.name = :categoryName** vẫn loại những hàng Category NULL; hiệu ứng đối với Product không có Category tương tự inner join cho điều kiện này.
+Even with `LEFT JOIN`, the `WHERE` condition **c.name = :categoryName** still filters out rows with a NULL Category; the effect on uncategorized Products is the same as an inner join for this condition.
 
-Nếu muốn chọn **các Product không có Category cùng với Electronics**, phải viết logic OR rõ như trên.
+To keep **uncategorized Products alongside Electronics**, you must write the explicit `OR` logic shown above.
 
-### 12.5. Điều kiện ON khác WHERE
+### 12.5. ON Condition vs. WHERE
 
-JPQL hỗ trợ join condition với **ON** trong các phiên bản JPA hiện đại:
+Modern JPA versions support join conditions with **ON** in JPQL:
 
 ~~~java
 select p
@@ -1364,12 +1364,12 @@ from Product p
 left join p.category c on c.name = :categoryName
 ~~~
 
-Đặt điều kiện tên Category ở **ON** giới hạn những Category rows được match, nhưng **vẫn giữ Product** từ phía trái kể cả khi category không match. Vì câu query này không có WHERE, nó có thể trả **mọi Product**, không phải chỉ Electronics.
+Putting the `Category` name filter in **ON** limits which `Category` rows match the join, while **keeping all `Product` rows** from the left side even when no category matches. Because this query has no `WHERE`, it can return **every Product**, not just Electronics.
 
-So sánh:
+Compare:
 
 ~~~java
--- Ý tưởng 1: chỉ Product thuộc Electronics:
+// Idea 1: only Products belonging to Electronics:
 select p
 from Product p
 join p.category c
@@ -1377,25 +1377,25 @@ where c.name = :categoryName
 ~~~
 
 ~~~java
--- Ý tưởng 2: tất cả Product; join Category chỉ khi tên match:
+// Idea 2: all Products; join Category only when name matches:
 select p
 from Product p
 left join p.category c on c.name = :categoryName
 ~~~
 
-Ý nghĩa của ON/WHERE với outer join là khác nhau; đừng chuyển điều kiện từ WHERE sang ON chỉ vì muốn “giữ NULL” mà không xác định tập entity cần trả.
+The semantics of `ON` and `WHERE` with outer joins differ; do not move a condition from `WHERE` to `ON` just to "keep NULLs" without checking which entity set should be returned.
 
-### 12.6. Kiểm tra không có liên kết đơn giản hơn
+### 12.6. Simpler Check for Missing Association
 
-Nếu chỉ muốn Product không có Category, viết:
+If you only want Products without a Category, writing:
 
 ~~~java
 where p.category is null
 ~~~
 
-thường rõ ràng và đơn giản hơn một LEFT JOIN rồi kiểm tra **c.id IS NULL**. Nếu cần kiểm tra Category có trạng thái hoặc metadata khác, explicit join mới cần thiết.
+is usually clearer and simpler than a `LEFT JOIN` followed by **c.id IS NULL**. Only when you need to inspect `Category` status or metadata is an explicit join needed.
 
-### 12.7. Fetch join không phải bộ lọc mặc định
+### 12.7. Fetch Join Is Not a Default Filter
 
 ~~~java
 select p
@@ -1404,11 +1404,11 @@ left join fetch p.category
 where p.active = true
 ~~~
 
-**LEFT JOIN FETCH** điều khiển việc nạp association cùng query; nó không thay thế bộ lọc **p.active** hoặc **category IS NULL**. Sử dụng fetch join khi phần kết quả cần đọc Category, không chỉ vì muốn điều kiện WHERE có JOIN. Với collection fetch, còn có rủi ro nhân row và phân trang; trong ví dụ Category là to-one nên thường đơn giản hơn.
+**LEFT JOIN FETCH** controls eager association loading in the query; it does not replace filtering **p.active** or **category IS NULL**. Use fetch join when the result consumer needs to read `Category`, not simply because a `WHERE` clause joins it. With collection fetches, there are also row multiplication and pagination risks; in this example `Category` is to-one, so it is simpler.
 
-## 13. Boolean, enum và ngày giờ trong điều kiện JPQL
+## 13. Booleans, Enums, and Dates/Times in JPQL Conditions
 
-### 13.1. Boolean literal
+### 13.1. Boolean Literals
 
 ~~~java
 select p
@@ -1416,7 +1416,7 @@ from Product p
 where p.active = true
 ~~~
 
-hoặc:
+or:
 
 ~~~java
 select p
@@ -1424,17 +1424,17 @@ from Product p
 where p.active = false
 ~~~
 
-Với Boolean nullable, **= false** sẽ không bao gồm NULL. Khi nghiệp vụ muốn “không xác nhận true” gồm false và NULL, có thể viết:
+With a nullable `Boolean`, **= false** will not include NULL. When business logic means "not confirmed true" (both `false` and `NULL`), write:
 
 ~~~java
 where p.flag = false or p.flag is null
 ~~~
 
-Tuy nhiên null có thể mang nghĩa **chưa xác định** thay vì false; không nên tự gộp hai trạng thái nếu nghiệp vụ cần phân biệt.
+However, null might mean **undetermined** rather than false; do not merge the two states if business rules need to distinguish them.
 
-### 13.2. Enum parameter
+### 13.2. Enum Parameters
 
-Giả sử một entity Order có:
+Suppose an `Order` entity has:
 
 ~~~java
 public enum OrderStatus {
@@ -1442,7 +1442,7 @@ public enum OrderStatus {
 }
 ~~~
 
-và:
+and:
 
 ~~~java
 @Enumerated(EnumType.STRING)
@@ -1465,53 +1465,53 @@ List<Order> paid = em.createQuery(
 .getResultList();
 ~~~
 
-Bind enum type thay vì tự ghép literal chuỗi giúp giữ đúng kiểu mapping và không phụ thuộc việc enum lưu STRING hay ORDINAL. **ORDINAL** có nguy cơ thay đổi ý nghĩa dữ liệu khi sắp thứ tự enum, vì vậy khi xây hệ thống lâu dài thường cân nhắc lưu enum dạng STRING hoặc mã ổn định phù hợp.
+Binding the typed enum instead of concatenating string literals preserves mapping types and avoids depending on whether the enum is stored as `STRING` or `ORDINAL`. **ORDINAL** risks corrupting data meaning if enum constants are reordered, so long-lived systems usually store enums as `STRING` or stable codes.
 
-### 13.3. Instant và LocalDate không tự tương đương
+### 13.3. Instant and LocalDate Are Not Directly Interchangeable
 
-Ví dụ:
+Example:
 
 ~~~java
 where o.createdAt >= :start
   and o.createdAt < :end
 ~~~
 
-nên bind **Instant** khi property createdAt là Instant. Nếu người dùng chọn một **LocalDate**, service cần chuyển thành các mốc thời gian theo timezone nghiệp vụ rõ ràng (ví dụ UTC hay múi giờ cửa hàng), không giả định mọi ngày đều có 24 giờ trong mọi timezone.
+should bind **Instant** when `createdAt` is an `Instant`. If a user selects a **LocalDate**, the service must convert it into timestamps in an explicit business timezone (e.g., UTC or store timezone), rather than assuming every day is 24 hours in every timezone.
 
-Một ngày ở khu vực có daylight saving có thể không kéo dài đúng 24 giờ. Khi tạo khoảng ngày, nên dùng timezone phù hợp và lấy **start-of-next-day**, thay vì cộng bừa 24 giờ nếu yêu cầu là ngày theo giờ địa phương.
+A day in a region with daylight saving time may not last exactly 24 hours. When constructing a day range, use the appropriate timezone and compute **start-of-next-day**, instead of blindly adding 24 hours when the requirement is a local calendar day.
 
-### 13.4. NULL trong ngày hạn
+### 13.4. NULL in Expiration Dates
 
-Giả sử Promotion.expiresAt nullable, với null có nghĩa **không hết hạn**. Bộ lọc “còn hiệu lực tại now”:
+Suppose `Promotion.expiresAt` is nullable, where null means **never expires**. Filter "still valid at `now`":
 
 ~~~java
 where (p.expiresAt is null or p.expiresAt > :now)
 ~~~
 
-Nếu còn điều kiện startsAt:
+If there is also a `startsAt` condition:
 
 ~~~java
 where p.startsAt <= :now
   and (p.expiresAt is null or p.expiresAt > :now)
 ~~~
 
-Chọn ranh giới **>** hay **>=** dựa vào cách hiểu “hết hạn tại đúng thời điểm expiresAt”. Ví dụ trên coi promotion hết hiệu lực **ngay khi now bằng expiresAt**.
+Choosing **>** vs. **>=** depends on what "expires at `expiresAt`" means. The example above treats a promotion as expired **as soon as `now` equals `expiresAt`**.
 
-### 13.5. Không dùng function thiếu tính portable tùy tiện
+### 13.5. Avoid Arbitrary Non-Portable Functions
 
-Những biểu thức thời gian, case-insensitive search hoặc JSON operators có thể được provider/dialect hỗ trợ với các functions mở rộng. Khi cần logic portable, ưu tiên toán tử và chức năng chuẩn JPQL, bind các tham số đã được tính ở application layer khi hợp lý.
+Time expressions, case-insensitive searches, or JSON operators may be supported by provider/dialect extensions. When portable logic is required, prefer standard JPQL operators/functions and bind pre-computed parameters from the application layer when reasonable.
 
-Không ghép SQL fragment như **DATE_TRUNC(...)** vào JPQL nếu provider không hỗ trợ; có thể dùng **FUNCTION(...)** theo đặc tả/provider hoặc native SQL khi thực sự cần, nhưng phải ghi rõ database dependency.
+Do not paste raw SQL fragments like **DATE_TRUNC(...)** into JPQL unless supported by the provider; use **FUNCTION(...)** per spec/provider or native SQL when truly needed, and document the database dependency.
 
-## 14. COALESCE, NULLIF và CASE trong lọc dữ liệu
+## 14. COALESCE, NULLIF, and CASE in Filtering
 
-Khi cần biến đổi giá trị NULL thành một giá trị có nghĩa trước khi so sánh, JPQL có các biểu thức hữu ích.
+When you need to transform a NULL value into a meaningful fallback before comparing, JPQL provides helpful expressions.
 
 ### 14.1. COALESCE
 
-**COALESCE(expr1, expr2, ...)** trả biểu thức đầu tiên không NULL.
+**COALESCE(expr1, expr2, ...)** returns the first non-NULL expression.
 
-Giả sử stockQuantity null có nghĩa “chưa cập nhật tồn kho”, nhưng ở một màn hình nghiệp vụ muốn **tạm coi là 0**:
+Suppose `stockQuantity` null means "inventory not updated yet," yet a screen wants to **temporarily treat it as 0**:
 
 ~~~java
 select p
@@ -1519,15 +1519,15 @@ from Product p
 where coalesce(p.stockQuantity, 0) = 0
 ~~~
 
-Điều kiện chọn P03 có stockQuantity=0 và P04/P05 có stockQuantity=NULL. Đây là **quy ước nghiệp vụ cụ thể của query**; không có nghĩa NULL và 0 luôn tương đương ở mọi nơi.
+This selects P03 (`stockQuantity = 0`) and P04/P05 (`stockQuantity = NULL`). This is a **query-specific business convention**; it does not mean NULL and 0 are equivalent everywhere.
 
-Nếu muốn giữ khác biệt “hết hàng” và “chưa biết tồn kho” thì dùng:
-- **p.stockQuantity = 0** cho hết hàng đã biết;
-- **p.stockQuantity IS NULL** cho chưa biết.
+If you want to distinguish "out of stock" from "unknown inventory," use:
+- **p.stockQuantity = 0** for confirmed out-of-stock;
+- **p.stockQuantity IS NULL** for unknown.
 
-### 14.2. COALESCE với tên hiển thị
+### 14.2. COALESCE with Display Names
 
-Một entity Customer có **nickname** nullable:
+A `Customer` entity has a nullable **nickname**:
 
 ~~~java
 select c
@@ -1535,23 +1535,23 @@ from Customer c
 where coalesce(c.nickname, c.fullName) like :pattern
 ~~~
 
-Query lọc theo nickname nếu có, ngược lại theo fullName. Loại dữ liệu các đối số phải tương thích.
+The query filters by `nickname` if present, otherwise by `fullName`. Argument types must be compatible.
 
 ### 14.3. NULLIF
 
-**NULLIF(a, b)** trả NULL nếu hai biểu thức bằng nhau, ngược lại trả a. Ví dụ một trường text có dữ liệu legacy chuỗi rỗng, muốn coi chuỗi rỗng như NULL:
+**NULLIF(a, b)** returns NULL if the two expressions are equal, otherwise returns `a`. For example, a legacy text field contains empty strings and you want to treat empty strings as NULL:
 
 ~~~java
 where nullif(p.name, '') is null
 ~~~
 
-Predicate có thể khớp name NULL hoặc name bằng chuỗi rỗng theo SQL semantics của DB. Trong entity mẫu, name NOT NULL nhưng vẫn có thể chứa chuỗi rỗng nếu dữ liệu được chèn ngoài constructor.
+The predicate can match NULL names or empty-string names per DB SQL semantics. In the sample entity, `name` is `NOT NULL`, though empty strings could still exist if inserted bypassing the constructor.
 
-Không dùng NULLIF vô điều kiện để né ràng buộc dữ liệu: khi dữ liệu sai theo domain, có thể cần migration/validation/constraint.
+Do not use `NULLIF` unconditionally to work around missing data constraints: when domain data is invalid, fix it with migrations, validation, and constraints.
 
 ### 14.4. CASE
 
-Biểu thức CASE diễn đạt nhiều nhánh theo điều kiện:
+A `CASE` expression handles conditional branches:
 
 ~~~java
 select p
@@ -1563,31 +1563,31 @@ where
     end > :minimumStock
 ~~~
 
-Ví dụ minh họa giá trị NULL được quy đổi thành 0 trước khi lọc. Với nhu cầu đơn giản, **coalesce(p.stockQuantity, 0)** thường ngắn gọn hơn.
+This illustrates converting NULL to 0 before filtering. For simple fallbacks, **coalesce(p.stockQuantity, 0)** is more concise.
 
-CASE có ích khi điều kiện tính toán phức tạp hoặc khi projection cần biểu diễn trạng thái. Tuy nhiên quá nhiều function/case trong WHERE có thể làm query khó tận dụng index và khó tối ưu.
+`CASE` is useful for complex conditional logic or status projections. However, too many functions/cases in `WHERE` can hinder index utilization and query optimization.
 
-### 14.5. Index và sargability
+### 14.5. Indexes and Sargability
 
-So sánh trực tiếp:
+Direct comparison:
 
 ~~~java
 where p.price >= :minimum
 ~~~
 
-thường dễ tận dụng index trên unit_price hơn một biểu thức tùy ý bao quanh cột:
+is generally more likely to use an index on `unit_price` than wrapping the column in an expression:
 
 ~~~java
 where coalesce(p.price, 0) >= :minimum
 ~~~
 
-Tùy DB có thể có function-based/expression index; không phải mọi function đều làm mất khả năng dùng index, nhưng cần đo kế hoạch truy vấn và lựa chọn semantics đúng trước khi tối ưu.
+Depending on the DB, function-based/expression indexes may exist; not every function prevents index usage, yet you should check the query plan and get semantics right before optimizing.
 
-## 15. Criteria API: xây predicate động an toàn
+## 15. Criteria API: Building Dynamic Predicates Safely
 
-Khi form tìm kiếm có nhiều trường tùy chọn, một JPQL với nhiều nhánh **:param IS NULL OR ...** có thể dài và khó bảo trì. **Criteria API** cho phép xây biểu thức điều kiện theo những giá trị hiện có.
+When a search form has many optional fields, a JPQL query with many **:param IS NULL OR ...** branches becomes long and hard to maintain. The **Criteria API** lets you construct conditions dynamically based on present values.
 
-Ví dụ input:
+Example input:
 
 ~~~java
 public record ProductFilter(
@@ -1600,14 +1600,14 @@ public record ProductFilter(
 ) {}
 ~~~
 
-Thiết kế semantics:
-- minPrice/maxPrice null: **không áp điều kiện biên**.
-- active null: **không áp trạng thái active**.
-- keyword null hoặc blank: **không lọc name**.
-- categoryId null: **không lọc category** trừ khi onlyUncategorized=true.
-- onlyUncategorized=true: **lọc Category NULL**, không chỉ “không áp bộ lọc”.
+Designed semantics:
+- `minPrice`/`maxPrice` null: **do not apply bound**.
+- `active` null: **do not filter active state**.
+- `keyword` null or blank: **do not filter name**.
+- `categoryId` null: **do not filter category** unless `onlyUncategorized=true`.
+- `onlyUncategorized=true`: **filter for NULL Category**, not "skip filter."
 
-### 15.1. Xây danh sách Predicate
+### 15.1. Building a List of Predicates
 
 ~~~java
 public List<Product> searchProducts(
@@ -1619,7 +1619,7 @@ public List<Product> searchProducts(
 
     List<Predicate> predicates = new ArrayList<>();
 
-    // Quy tắc luôn được áp dụng.
+    // Rule that is always applied.
     predicates.add(cb.isNull(p.get("deletedAt")));
 
     if (filter.minPrice() != null) {
@@ -1667,7 +1667,7 @@ public List<Product> searchProducts(
 }
 ~~~
 
-Các imports tương ứng:
+Corresponding imports:
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -1682,31 +1682,31 @@ import java.util.List;
 import java.util.Locale;
 ~~~
 
-Đây là ví dụ Java hiện đại (phương thức **toArray(Predicate[]::new)**), có thể thay bằng **toArray(new Predicate[0])** nếu cần. Class Product/Category là những entity ở phần đầu.
+This is a modern Java example (**toArray(Predicate[]::new)**), replaceable by **toArray(new Predicate[0])** if needed. `Product`/`Category` are the entities from the start of the lesson.
 
-### 15.2. Đọc semantics của Criteria rõ ràng
+### 15.2. Reading Criteria Semantics Clearly
 
 ~~~java
 cb.equal(path, value)
 ~~~
 
-diễn đạt phép bằng với giá trị đã biết. Nếu **value=null**, đừng mặc định coi equal là IS NULL portable. Dùng:
+expresses equality with a known value. If **value = null**, do not assume `equal` portably turns into `IS NULL`. Use:
 
 ~~~java
 cb.isNull(path)
 ~~~
 
-hoặc:
+or:
 
 ~~~java
 cb.isNotNull(path)
 ~~~
 
-cho NULL checks.
+for NULL checks.
 
-Khi điều kiện tùy chọn không có giá trị, **không thêm predicate** là cách diễn đạt “bỏ lọc”. Điều này khác hoàn toàn với việc thêm một predicate so sánh bằng NULL.
+When an optional condition has no value, **not adding the predicate** expresses "skip filter." That is completely different from adding a predicate comparing against NULL.
 
-### 15.3. AND/OR/NOT trong Criteria
+### 15.3. AND/OR/NOT in Criteria
 
 ~~~java
 Predicate active = cb.isTrue(p.get("active"));
@@ -1719,36 +1719,35 @@ Predicate visible = cb.isNull(p.get("deletedAt"));
 cq.where(cb.and(match, visible));
 ~~~
 
-Cách này tương đương:
+This is equivalent to:
 
 ~~~java
 where (p.active = true or p.stockQuantity > 0)
   and p.deletedAt is null
 ~~~
 
-**cb.and** và **cb.or** tạo nhóm điều kiện rõ ràng. Khi cần phủ định, có thể dùng **cb.not(predicate)** hoặc predicate.not() theo API.
+**cb.and** and **cb.or** group conditions cleanly. For negation, use **cb.not(predicate)** or `predicate.not()` per the API.
 
-### 15.4. Criteria API không tự giải quyết mọi vấn đề
+### 15.4. Criteria API Does Not Solve Everything Automatically
 
-Dù không ghép JPQL string thủ công, vẫn phải xử lý:
-- Semantics NULL và các bộ lọc tùy chọn;
-- Implicit/explicit joins và việc mất row không có association;
-- Wildcards của LIKE;
-- Bộ lọc tenant/authorization;
-- Pagination và order ổn định;
-- N+1/plan/index;
-- Tránh để user nhập tên property bất kỳ mà code dùng trực tiếp trong path.
+Even without manual JPQL string building, you still must handle:
+- NULL semantics and optional filters;
+- Implicit/explicit joins and dropping rows missing associations;
+- `LIKE` wildcards;
+- Tenant/authorization filters;
+- Pagination and stable ordering;
+- N+1/execution plans/indexes;
+- Never passing arbitrary user-supplied property names directly into `path`.
 
-Criteria giúp **xây cấu trúc query an toàn và composable**, nhưng không tự quyết định đúng nghiệp vụ.
+Criteria helps **build query structure safely and composably**, but does not automatically enforce business correctness.
 
+## 16. Spring Data JPA: Repository Methods and `@Query`
 
-## 16. Spring Data JPA: phương thức repository và @Query
+When using Spring Data JPA, you can express `WHERE` conditions with **derived query methods** or JPQL inside **@Query**.
 
-Khi sử dụng Spring Data JPA, bạn có thể diễn đạt điều kiện WHERE bằng **derived query methods** hoặc JPQL trong **@Query**.
+### 16.1. Derived Query Methods
 
-### 16.1. Derived query method
-
-Ví dụ:
+Example:
 
 ~~~java
 public interface ProductRepository
@@ -1766,16 +1765,16 @@ public interface ProductRepository
 }
 ~~~
 
-Spring Data suy ra predicate dựa trên tên property của entity:
-- **ActiveTrue** tương ứng active = true.
-- **DeletedAtIsNull** tương ứng deletedAt IS NULL.
-- **PriceGreaterThanEqual** tương ứng price >= parameter.
-- **CategoryIsNull** tương ứng association NULL.
-- **ContainingIgnoreCase** là pattern string search theo cơ chế provider/framework.
+Spring Data derives predicates from entity property names:
+- **ActiveTrue** corresponds to `active = true`.
+- **DeletedAtIsNull** corresponds to `deletedAt IS NULL`.
+- **PriceGreaterThanEqual** corresponds to `price >= parameter`.
+- **CategoryIsNull** corresponds to NULL association.
+- **ContainingIgnoreCase** performs pattern string search per provider/framework behavior.
 
-Các derived methods này là tính năng Spring Data JPA, **không phải cú pháp JPQL chuẩn**. Khi quy tắc lọc phức tạp, method name dài và khó đọc; chuyển sang @Query, Specifications/Criteria hoặc một query service chuyên biệt.
+These derived methods are a Spring Data JPA feature, **not standard JPQL syntax**. When filtering rules get complex, method names grow long and unreadable; switch to `@Query`, Specifications/Criteria, or a dedicated query service.
 
-### 16.2. JPQL tường minh qua @Query
+### 16.2. Explicit JPQL via `@Query`
 
 ~~~java
 public interface ProductRepository
@@ -1796,18 +1795,18 @@ public interface ProductRepository
 }
 ~~~
 
-Cần import:
+Imports needed:
 - **org.springframework.data.jpa.repository.JpaRepository**;
 - **org.springframework.data.jpa.repository.Query**;
 - **org.springframework.data.repository.query.Param**;
 - **java.math.BigDecimal**;
 - **java.util.List**.
 
-Phương thức minh họa dùng khoảng bao gồm hai biên; nếu minPrice/maxPrice null, phải xử lý input trước hoặc viết predicate tùy chọn khác, không mong BETWEEN tự bỏ điều kiện.
+The example uses a range inclusive of both endpoints; if `minPrice`/`maxPrice` can be null, handle inputs upfront or write separate optional predicates rather than expecting `BETWEEN` to skip conditions.
 
-### 16.3. Tránh viết static @Query với quá nhiều điều kiện OR tùy chọn
+### 16.3. Avoid Static `@Query` with Too Many Optional OR Conditions
 
-Ví dụ:
+Example:
 
 ~~~java
 @Query("""
@@ -1827,18 +1826,18 @@ List<Product> search(
 );
 ~~~
 
-Mẫu này có thể hữu ích với form nhỏ; tuy nhiên có nhiều vấn đề cần quản lý:
-- **keyword** phải được chuẩn bị theo nghĩa LIKE mong muốn, bao gồm escape wildcard nếu cần.
-- **null parameter type inference** không giống nhau ở mọi dialect/provider.
-- Predicate OR có thể khó được optimizer dùng index trong một số tổ hợp.
-- Khi form tăng lên 20–30 bộ lọc, query trở nên khó bảo trì.
-- Phải luôn áp các điều kiện security/tenant/soft delete theo policy.
+This pattern works for small forms, yet introduces several issues to manage:
+- **keyword** must be prepared with intended `LIKE` semantics, including wildcard escaping if needed.
+- **null parameter type inference** varies across dialects and providers.
+- OR predicates can prevent the optimizer from using indexes effectively in certain combinations.
+- When a form grows to 20–30 filters, the query becomes hard to maintain.
+- Mandatory security/tenant/soft-delete predicates must still be enforced.
 
-Với nhiều điều kiện tùy chọn, dùng Criteria API hoặc Spring Data Specification có thể làm logic **thêm/bỏ predicate** rõ ràng hơn.
+With many optional conditions, Criteria API or Spring Data Specifications make **adding/omitting predicates** much cleaner.
 
-## 17. Phân biệt điều kiện lọc với việc sắp xếp NULL
+## 17. Distinguishing Filtering Conditions from NULL Sorting
 
-**WHERE** quyết định row nào được giữ; **ORDER BY** quyết định thứ tự các row đó.
+**WHERE** decides which rows are kept; **ORDER BY** decides the order of those rows.
 
 ~~~java
 select p
@@ -1847,9 +1846,9 @@ where p.price is not null
 order by p.price asc
 ~~~
 
-Ở đây price NULL bị loại từ WHERE, nên thứ tự NULL không còn quan trọng.
+Here NULL `price` rows are filtered out in `WHERE`, so NULL ordering does not matter.
 
-Nhưng:
+However:
 
 ~~~java
 select p
@@ -1857,9 +1856,9 @@ from Product p
 order by p.price asc
 ~~~
 
-sẽ gồm cả price NULL nếu không có filter khác. **Vị trí NULL trong ORDER BY có thể khác theo database/provider và dialect**. Không mặc định NULL luôn đứng đầu hay cuối trên mọi DB.
+will include NULL `price` rows unless another filter removes them. **NULL placement in ORDER BY can vary by database/provider and dialect.** Do not assume NULLs always sort first or last across all databases.
 
-Nếu cần quy tắc portable hơn, có thể dùng CASE trong ORDER BY:
+If you need a more portable rule, use `CASE` in `ORDER BY`:
 
 ~~~java
 select p
@@ -1870,24 +1869,24 @@ order by
     p.id asc
 ~~~
 
-Ý nghĩa:
-1. Giá không NULL trước (CASE = 0);
-2. Giá NULL sau (CASE = 1);
-3. Trong từng nhóm, sắp theo giá và ID.
+Meaning:
+1. Non-NULL prices first (`CASE = 0`);
+2. NULL prices last (`CASE = 1`);
+3. Within each group, sort by price and ID.
 
-Việc thêm **p.id** làm thứ tự ổn định hơn khi nhiều sản phẩm cùng giá, quan trọng đối với pagination. Một số JPQL provider có cú pháp **NULLS FIRST / NULLS LAST** mở rộng, nhưng không giả định portable trên mọi cấu hình JPA.
+Adding **p.id** stabilizes ordering when multiple products share the same price, which is critical for pagination. Some JPQL providers support extended **NULLS FIRST / NULLS LAST** syntax, though you should not assume it is portable across all JPA setups.
 
-## 18. Lọc chính xác khi dữ liệu liên quan NULL
+## 18. Filtering Accurately When Related Data Is NULL
 
-### 18.1. “Không phải Electronics” có bao gồm chưa gán Category không?
+### 18.1. Does "Not Electronics" Include Unassigned Category?
 
-Yêu cầu mơ hồ:
+Ambiguous requirement:
 
-> Hiển thị những Product không thuộc Electronics.
+> Show Products not belonging to Electronics.
 
-Có hai cách hiểu:
+There are two interpretations:
 
-**Cách A:** Chỉ các Product đã có Category, nhưng tên không phải Electronics.
+**Interpretation A:** Only Products that have a Category, whose name is not Electronics.
 
 ~~~java
 select p
@@ -1896,9 +1895,9 @@ join p.category c
 where c.name <> :electronics
 ~~~
 
-Trong dataset, P03 và P04 có Category Furniture, nên được chọn (nếu chưa áp soft delete). P05 và P07 không có Category, bị loại.
+In the dataset, P03 and P04 have Category Furniture, so they are selected (without soft-delete filtering). P05 and P07 have no Category and are excluded.
 
-**Cách B:** Mọi Product không thuộc Electronics, bao gồm cả Product chưa có Category.
+**Interpretation B:** All Products not belonging to Electronics, including uncategorized Products.
 
 ~~~java
 select p
@@ -1908,64 +1907,64 @@ where c.name <> :electronics
    or c.id is null
 ~~~
 
-Trong dataset, P03, P04, P05 và P07 được chọn. Sự khác nhau không nằm ở cú pháp ngẫu nhiên, mà ở **định nghĩa nghiệp vụ của “không thuộc” khi dữ liệu category vắng mặt**.
+In the dataset, P03, P04, P05, and P07 are selected. The difference is not accidental syntax, but the **business definition of "not belonging to" when category data is absent**.
 
-### 18.2. “Giá không cao hơn X” có bao gồm chưa có giá không?
+### 18.2. Does "Price Not Higher Than X" Include Unpriced Items?
 
-Diễn đạt:
+Expression:
 
 ~~~java
 where p.price <= :maximum
 ~~~
 
-chỉ chọn sản phẩm có price so sánh được và không quá X. Product price NULL bị loại.
+selects only products with a comparable price not exceeding X. Products with NULL price are excluded.
 
-Nếu muốn coi **chưa có giá** cũng thuộc nhóm “chưa vượt X”:
+If you want **unpriced** items to also count as "not exceeding X":
 
 ~~~java
 where p.price <= :maximum
    or p.price is null
 ~~~
 
-Đây là một lựa chọn semantics cần được giải thích cho người dùng, không phải phép tương đương toán học bắt buộc.
+This is a semantic choice that should be clarified with users, not a mandatory mathematical equivalence.
 
-### 18.3. “Không phải inactive” với Boolean nullable
+### 18.3. "Not Inactive" with a Nullable Boolean
 
-Nếu state có kiểu Boolean nullable:
+If `state` uses a nullable `Boolean`:
 
 ~~~java
 where p.active <> false
 ~~~
 
-không chọn active NULL. Nếu nghiệp vụ muốn mọi trạng thái trừ false:
+does not select `active` NULL. If business logic wants every state except `false`:
 
 ~~~java
 where p.active = true
    or p.active is null
 ~~~
 
-Một hệ thống có nhiều trạng thái nên cân nhắc enum rõ ràng như ACTIVE/SUSPENDED/PENDING, thay vì dùng Boolean nullable như một enum ba giá trị không được tài liệu hóa.
+A system with multiple states should consider an explicit enum like `ACTIVE/SUSPENDED/PENDING`, rather than using a nullable `Boolean` as an undocumented three-state enum.
 
-### 18.4. NULL ở cột FK khác NULL trong bảng target
+### 18.4. NULL in the FK Column vs. NULL in the Target Table
 
-Một Product có **category_id NULL** là thiếu association; một Product có **category_id** trỏ tới Category tồn tại nhưng Category.name NULL (nếu được phép) là **có association nhưng thiếu tên**.
+A Product with **category_id NULL** is missing an association; a Product with **category_id** pointing to an existing `Category` whose `Category.name` is NULL (if allowed) **has an association but lacks a name**.
 
-Hai điều kiện khác:
-- **p.category IS NULL**: không có Category liên kết.
-- **c.name IS NULL** qua LEFT JOIN: có thể gồm Product không liên kết **và** Product có Category nhưng Category.name NULL.
+Two different conditions:
+- **p.category IS NULL**: no linked Category.
+- **c.name IS NULL** via `LEFT JOIN`: can match both unlinked Products **and** Products with a Category whose name is NULL.
 
-Nếu muốn tách:
-- Không có Category: **p.category IS NULL**.
-- Có Category nhưng tên NULL: **p.category IS NOT NULL AND c.name IS NULL** với LEFT JOIN rõ ràng.
-- Mọi trường hợp không có tên Category: LEFT JOIN và **c.name IS NULL**, biết rằng nó gộp hai nguyên nhân.
+To separate them:
+- No Category: **p.category IS NULL**.
+- Has Category with NULL name: **p.category IS NOT NULL AND c.name IS NULL** with an explicit `LEFT JOIN`.
+- Any case lacking a Category name: `LEFT JOIN` and **c.name IS NULL**, knowing it combines both causes.
 
-Khi dữ liệu có ý nghĩa khác nhau, nên dùng predicate phản ánh khác biệt ấy thay vì coi mọi NULL là như nhau.
+When data carries distinct meanings, use predicates reflecting that distinction rather than treating all NULLs alike.
 
-## 19. Subquery, EXISTS và NULL trong bộ lọc
+## 19. Subqueries, EXISTS, and NULL in Filters
 
-Dù bài tập trung JPQL cơ bản, cần hiểu sơ bộ cách xử lý NULL khi điều kiện dựa vào một tập kết quả khác.
+Even though this lesson focuses on basic JPQL, you should understand the basics of NULL handling when a condition depends on another result set.
 
-Giả sử muốn lọc Category **chưa có Product**. Nếu Category có collection Products đã mapping, ta có thể dùng:
+Suppose you want Categories **with no Products**. If `Category` maps a `products` collection, you can use:
 
 ~~~java
 select c
@@ -1973,7 +1972,7 @@ from Category c
 where c.products is empty
 ~~~
 
-Một cách khác là correlated subquery:
+Another way is a correlated subquery:
 
 ~~~java
 select c
@@ -1985,11 +1984,11 @@ where not exists (
 )
 ~~~
 
-**EXISTS** quan tâm có ít nhất một row từ subquery, không so sánh mỗi giá trị trả về với một danh sách có NULL. Vì vậy trong nhiều trường hợp chống bẫy NOT IN NULL, **NOT EXISTS** là lựa chọn dễ hiểu hơn.
+**EXISTS** checks whether at least one row comes back from the subquery, rather than comparing each value against a list that might contain NULL. Therefore, in many situations avoiding the `NOT IN` NULL trap, **NOT EXISTS** is easier to reason about.
 
-### 19.1. So sánh NOT IN và NOT EXISTS
+### 19.1. Comparing NOT IN and NOT EXISTS
 
-Một truy vấn:
+A query:
 
 ~~~java
 where c.id not in (
@@ -1998,9 +1997,9 @@ where c.id not in (
 )
 ~~~
 
-có thể gây nhầm vì subquery lấy category ID từ Product có category nullable; NULL trong tập subquery làm **NOT IN** có semantics ba giá trị không như người viết mong muốn. Ngoài ra, path navigation có thể sinh join và ảnh hưởng cách xử lý null.
+can mislead because the subquery pulls category IDs from Products with a nullable category; NULL in the subquery set gives **NOT IN** three-valued semantics that may not match the author's intent. Additionally, path navigation can introduce joins affecting null behavior.
 
-Viết:
+Writing:
 
 ~~~java
 where not exists (
@@ -2010,25 +2009,25 @@ where not exists (
 )
 ~~~
 
-thường diễn đạt trực tiếp “không có Product nào thuộc Category này”.
+directly expresses "there is no Product belonging to this Category."
 
-Đừng vì thế khẳng định **NOT EXISTS luôn nhanh hơn NOT IN**. Chọn theo semantics rồi xem execution plan trên database thực tế.
+Do not claim **NOT EXISTS is always faster than NOT IN** because of this. Choose for correct semantics first, then inspect execution plans on the actual database.
 
-### 19.2. Phân biệt tập rỗng và phần tử NULL
+### 19.2. Distinguishing an Empty Set from an Element Equal to NULL
 
-Trong logic set/subquery:
-- **Không có hàng trả về** là tập rỗng.
-- **Có một hàng mang giá trị NULL** là một tập có phần tử NULL.
+In set/subquery logic:
+- **Zero rows returned** is an empty set.
+- **One row carrying a NULL value** is a set containing a NULL element.
 
-Hai trường hợp này có thể dẫn đến kết quả khác với NOT IN, ANY/ALL và phép so sánh. Khi query theo association nullable, phải xác định mình đang kiểm tra **không tồn tại bản ghi** hay **bản ghi tồn tại nhưng một field NULL**.
+These two cases can produce different outcomes with `NOT IN`, `ANY/ALL`, and comparisons. When querying nullable associations, clarify whether you are checking **no record exists** or **a record exists with a NULL field**.
 
-## 20. Hiệu năng và tính đúng đắn của bộ lọc JPQL
+## 20. Performance and Correctness of JPQL Filters
 
-Một câu JPQL “đúng cú pháp” chưa chắc đúng nghiệp vụ hoặc đủ nhanh khi dữ liệu lớn.
+A "syntactically valid" JPQL query is not guaranteed to be business-correct or fast at scale.
 
-### 20.1. Không tự đưa logic của WHERE xuống Java
+### 20.1. Do Not Move WHERE Logic Into Java
 
-Không nên:
+Avoid doing:
 
 ~~~java
 List<Product> all = em.createQuery(
@@ -2042,7 +2041,7 @@ List<Product> selected = all.stream()
     .toList();
 ~~~
 
-nếu có thể lọc bằng database:
+when filtering can happen in the database:
 
 ~~~java
 List<Product> selected = em.createQuery(
@@ -2057,27 +2056,27 @@ List<Product> selected = em.createQuery(
 .getResultList();
 ~~~
 
-Lọc ở DB có thể giảm số row chuyển qua mạng, số entities ORM phải tạo, memory và chi phí dirty checking. Ngoại lệ là khi điều kiện không biểu diễn được ở DB hoặc business logic có lý do chính đáng để xử lý trong RAM, và tập dữ liệu đã được giới hạn.
+Filtering in the DB reduces rows transferred over the network, ORM entity instantiation, memory consumption, and dirty-checking overhead. Exceptions apply when a condition cannot be expressed in the DB or business logic legitimately requires RAM processing on an already bounded dataset.
 
-### 20.2. Không gọi function lên cột khi không cần
+### 20.2. Do Not Wrap Columns in Functions Unnecessarily
 
-So sánh trực tiếp:
+Direct comparison:
 
 ~~~java
 where p.price >= :minimum
 ~~~
 
-thường dễ dùng index trên unit_price hơn:
+is more likely to use an index on `unit_price` than:
 
 ~~~java
 where coalesce(p.price, 0) >= :minimum
 ~~~
 
-nhưng cái thứ hai còn có **semantics khác với NULL**, nên không chỉ là vấn đề tối ưu. Luôn chọn điều kiện đúng ý nghĩa trước.
+and the second one also has **different NULL semantics**, so it is not merely an optimization concern. Always pick the semantically right condition first.
 
-### 20.3. Index cho bộ lọc phổ biến
+### 20.3. Indexes for Common Filters
 
-Ví dụ schema:
+Schema example:
 
 ~~~sql
 CREATE INDEX idx_products_active_deleted
@@ -2090,21 +2089,21 @@ CREATE INDEX idx_products_category
     ON products(category_id);
 ~~~
 
-Đây là các chỉ mục minh họa, không phải danh sách bắt buộc. Tác dụng phụ thuộc độ chọn lọc, số row, quy tắc DB optimizer và workload. Index một boolean có ít giá trị có thể không hiệu quả nếu phần lớn row cùng giá trị; index kết hợp hoặc partial index có thể phù hợp hơn tùy database.
+These are illustrative indexes, not a mandatory list. Effectiveness depends on selectivity, row count, DB optimizer behavior, and workload. Indexing a low-cardinality boolean may be ineffective if most rows share one value; composite or partial indexes may fit better depending on the database.
 
-Khi đọc EXPLAIN/EXPLAIN ANALYZE, xem số row scan, index usage, joins, sort, memory và thời gian thực tế. Không đánh giá tốc độ chỉ từ độ dài câu JPQL.
+When reading `EXPLAIN`/`EXPLAIN ANALYZE`, look at scanned rows, index usage, joins, sorts, memory, and actual timing. Never judge speed solely by JPQL string length.
 
-### 20.4. Optional OR có thể ảnh hưởng execution plan
+### 20.4. Optional ORs Can Affect Execution Plans
 
 ~~~java
 where (:minimum is null or p.price >= :minimum)
 ~~~
 
-tiện để dùng một query cho nhiều trường hợp, nhưng tùy DB, cached query plan và cách parameter binding, điều kiện OR có thể được tối ưu kém hơn một query thực sự chỉ chứa **p.price >= :minimum** khi parameter không null.
+is convenient for reusing a single query across cases, yet depending on the DB, cached query plans, and parameter binding, OR conditions may optimize worse than a query containing only **p.price >= :minimum** when the parameter is non-null.
 
-Nếu màn hình nhiều filter tùy chọn và lượng dữ liệu lớn, Criteria API hoặc query builder tạo **chỉ những predicate cần thiết** có thể cho SQL rõ ràng hơn. Không khẳng định mọi OR đều chậm; cần đo trên dữ liệu thật.
+If a screen has many optional filters and large tables, Criteria API or a query builder generating **only the active predicates** can yield cleaner SQL. Do not claim all ORs are slow; measure on realistic data.
 
-### 20.5. Giới hạn kết quả và thứ tự ổn định
+### 20.5. Result Limits and Stable Ordering
 
 ~~~java
 List<Product> page = em.createQuery(
@@ -2121,11 +2120,11 @@ List<Product> page = em.createQuery(
 .getResultList();
 ~~~
 
-Nếu order by price có NULL, thứ tự NULL phụ thuộc DB; nếu cần nhất quán giữa dialect, thêm CASE như phần 17. Thêm **ID** làm tie-breaker giúp kết quả ít bị đảo vị trí khi nhiều hàng cùng giá, nhưng pagination OFFSET vẫn có thể biến động khi dữ liệu được insert/delete đồng thời.
+If sorting by `price` with NULLs, NULL ordering depends on the DB; for cross-dialect consistency, add `CASE` as in section 17. Adding **ID** as a tie-breaker stabilizes ties, though `OFFSET` pagination can still drift under concurrent inserts/deletes.
 
-### 20.6. Vấn đề N+1 khác logic WHERE
+### 20.6. N+1 Is Separate from WHERE Logic
 
-Một query:
+A query:
 
 ~~~java
 select p
@@ -2133,13 +2132,13 @@ from Product p
 where p.category is not null
 ~~~
 
-chỉ lọc Product. Nếu category là LAZY và sau đó code duyệt mọi Product rồi gọi **p.getCategory().getName()**, có thể sinh N+1 SELECT.
+only filters `Product`. If `category` is `LAZY` and code subsequently loops over every `Product` calling **p.getCategory().getName()**, it may issue N+1 SELECTs.
 
-Khi cần dữ liệu Category trong cùng response, dùng **join fetch**, entity graph hoặc DTO projection phù hợp. Không nhầm việc WHERE dùng association với việc association đã được fetch đầy đủ.
+When `Category` data is needed in the same response, use **join fetch**, entity graphs, or an appropriate DTO projection. Do not confuse referencing an association in `WHERE` with having fetched that association.
 
-### 20.7. Bộ lọc bảo mật không phải input tùy chọn
+### 20.7. Security Filters Are Not Optional Inputs
 
-Nếu hệ thống có **tenantId**, **ownerId**, **visibility** hoặc soft-delete policy, đừng để user tùy ý bỏ những predicate bảo mật bằng tham số null. Ví dụ:
+If a system has **tenantId**, **ownerId**, **visibility**, or soft-delete policies, never let users bypass security predicates via null parameters. For example:
 
 ~~~java
 where p.tenantId = :authorizedTenantId
@@ -2147,27 +2146,27 @@ where p.tenantId = :authorizedTenantId
   and (:minimum is null or p.price >= :minimum)
 ~~~
 
-Trong ví dụ giả định Product có field tenantId phù hợp. **authorizedTenantId** phải được xác định từ context xác thực/ủy quyền của server, không tin hoàn toàn vào request input.
+This example assumes `Product` has an appropriate `tenantId` field. **authorizedTenantId** must be resolved from the server's trusted authentication/authorization context, never trusting request input blindly.
 
-Bộ lọc tùy chọn chỉ nên áp dụng cho **tiêu chí tìm kiếm**; điều kiện bảo mật/quyền truy cập là bất biến nghiệp vụ cần luôn được thực thi.
+Optional filters should apply only to **search criteria**; security/access-control predicates are business invariants that must always execute.
 
-## 21. Kiểm thử bộ lọc JPQL và NULL
+## 21. Testing JPQL Filters and NULLs
 
-Một test tốt cần có dữ liệu đủ đa dạng để phát hiện lỗi ưu tiên logic, giá trị biên, NULL và association tùy chọn. Chỉ test bằng những row “đẹp” có đầy đủ field sẽ bỏ sót lỗi nghiêm trọng.
+Good tests need sufficiently diverse data to catch operator precedence bugs, boundary values, NULLs, and optional associations. Testing only with "clean" rows that have every field populated misses critical bugs.
 
-### 21.1. Chuẩn bị dataset kiểm thử
+### 21.1. Preparing Test Datasets
 
-Tạo những Product:
-- giá 100000, 350000, 950000, NULL;
-- stock 0, dương và NULL;
+Create Products with:
+- prices 100000, 350000, 950000, NULL;
+- stock 0, positive, and NULL;
 - active true/false;
-- deletedAt NULL/có timestamp;
-- category có liên kết/không có liên kết;
-- name bắt đầu/kết thúc/chứa keyword, và một tên chứa ký tự wildcard literal như **20% OFF**.
+- deletedAt NULL/timestamp;
+- category linked/unlinked;
+- names starting/ending/containing a keyword, plus a name containing a literal wildcard character such as **20% OFF**.
 
-Dùng migration/schema giống production khi có thể. Khác biệt database về NULL ordering, collation và LIKE là lý do quan trọng để có integration tests trên DB mục tiêu, không chỉ unit tests giả lập trong Java.
+Use production-like migrations/schemas when possible. Database differences in NULL ordering, collation, and `LIKE` are key reasons to run integration tests against the target DB rather than relying solely on mocked Java unit tests.
 
-### 21.2. Test IS NULL và IS NOT NULL
+### 21.2. Testing IS NULL and IS NOT NULL
 
 ~~~java
 @Test
@@ -2187,9 +2186,9 @@ void findsProductsWithoutPrice() {
 }
 ~~~
 
-Mẫu giả định fixture có P05 như phần đầu; để test chính xác, nên assert tập mã đầy đủ theo dữ liệu test đã cố định.
+This snippet assumes the fixture includes P05 as shown earlier; for thorough tests, assert the complete expected set of codes for your fixed test fixture.
 
-### 21.3. Test biên BETWEEN
+### 21.3. Testing BETWEEN Boundaries
 
 ~~~java
 @Test
@@ -2215,43 +2214,43 @@ void betweenIncludesBothBoundaries() {
 }
 ~~~
 
-Đây là JUnit với **java.util.Set** và **java.util.stream.Collectors**. Test dựa vào fixture có đúng các mức giá tương ứng.
+This uses JUnit with **java.util.Set** and **java.util.stream.Collectors**. The test relies on a fixture having those exact prices.
 
-### 21.4. Test precedence AND/OR
+### 21.4. Testing AND/OR Precedence
 
-Hai query:
+Two queries:
 
 ~~~java
 where p.active = true
    or (p.stockQuantity = 0 and p.deletedAt is null)
 ~~~
 
-và:
+and:
 
 ~~~java
 where (p.active = true or p.stockQuantity = 0)
   and p.deletedAt is null
 ~~~
 
-có thể cho tập kết quả khác, ví dụ P06 active nhưng đã deleted: query đầu có thể giữ P06 vì vế active TRUE; query sau loại P06 vì deletedAt không NULL. Test nên assert sự khác biệt, để tránh người bảo trì xóa ngoặc làm sai semantics.
+can yield different result sets, e.g., P06 is active yet deleted: the first query keeps P06 because its `active` branch is TRUE; the second excludes P06 because `deletedAt` is non-NULL. Tests should assert this distinction so a future maintainer removing parentheses does not silently break semantics.
 
-### 21.5. Test NULL với NOT
+### 21.5. Testing NULL with NOT
 
 ~~~java
 where not (p.price > :threshold)
 ~~~
 
-không nên trả Product có price NULL. Test thêm:
+must not return Products with NULL `price`. Also test:
 
 ~~~java
 where p.price <= :threshold or p.price is null
 ~~~
 
-để khẳng định trường hợp muốn bao gồm NULL được viết rõ.
+to verify the case where NULLs are intentionally included is written explicitly.
 
-### 21.6. Test category NULL với LEFT JOIN
+### 21.6. Testing Category NULL with LEFT JOIN
 
-Với:
+For:
 
 ~~~java
 select p
@@ -2261,41 +2260,41 @@ where c.name = :name
    or p.category is null
 ~~~
 
-test phải có ít nhất một Product chưa gán category. Nếu chỉ test Product có category, không thể phát hiện lỗi do thay LEFT JOIN bằng implicit INNER JOIN.
+the test must include at least one uncategorized Product. If you only test Products with categories, you will fail to detect a bug replacing `LEFT JOIN` with an implicit `INNER JOIN`.
 
-### 21.7. Test LIKE wildcard literal
+### 21.7. Testing Literal LIKE Wildcards
 
-Tạo Product có tên chứa **20% OFF** và Product khác có tên **20X OFF**. Truy vấn tìm ký tự **%** literal phải chỉ khớp tên có dấu phần trăm, không coi % trong input là wildcard. Dùng **ESCAPE** và hàm escapeLike tương ứng.
+Create a Product named with **20% OFF** and another named **20X OFF**. A query searching for the literal **%** character must match only the name with an actual percent sign, not treating `%` in the input as a wildcard. Use **ESCAPE** and the corresponding `escapeLike` function.
 
-### 21.8. Test tham số tùy chọn
+### 21.8. Testing Optional Parameters
 
-Kiểm tra ít nhất:
-- minPrice = null, maxPrice = null;
-- minPrice có giá trị, maxPrice null;
-- minPrice null, maxPrice có giá trị;
-- cả hai có giá trị;
-- minPrice > maxPrice;
-- categoryId null nghĩa bỏ filter;
-- onlyUncategorized true nghĩa category IS NULL;
-- keyword blank;
-- code list rỗng;
-- NOT IN list có NULL nếu đó là lỗi cần được chặn.
+Test at least:
+- `minPrice = null`, `maxPrice = null`;
+- `minPrice` present, `maxPrice = null`;
+- `minPrice = null`, `maxPrice` present;
+- both present;
+- `minPrice > maxPrice`;
+- `categoryId` null meaning skip filter;
+- `onlyUncategorized` true meaning `category IS NULL`;
+- blank `keyword`;
+- empty `code` list;
+- `NOT IN` list containing NULL if that error must be rejected.
 
-### 21.9. Test không chỉ so Java stream
+### 21.9. Do Not Test Only Against Java Streams
 
-Đừng lấy mọi Product rồi filter bằng Java trong test và kết luận JPQL đúng mà chưa thực thi query. Integration test nên chạy **TypedQuery thực sự** với persistence provider/database, kiểm tra tập IDs/codes mong đợi.
+Do not fetch all Products, filter them with Java streams in a test, and assume JPQL works without executing the query. Integration tests should execute the **actual `TypedQuery`** against the persistence provider/database and assert the expected IDs/codes.
 
-Nếu test cần xác nhận dữ liệu đã persist, có thể flush/clear trước khi truy vấn để không vô tình dựa vào object graph còn trong persistence context. Đây là kiểm tra readback và query semantics, không phải dấu hiệu commit nếu transaction còn mở.
+If a test needs to verify persisted state, flush/clear before querying so you do not accidentally read stale/in-memory state from the persistence context. Note that flushing/clearing checks readback and query semantics, not commit behavior while a transaction remains open.
 
-## 22. Bài tập thực hành
+## 22. Practice Exercises
 
-Các bài tập dùng dataset Product ở phần 2, trừ khi đề bài nêu một entity khác. Hãy **viết JPQL**, dự đoán kết quả và giải thích rõ khi có NULL. Với bài có mã Java, dùng named parameters và TypedQuery phù hợp.
+Exercises use the `Product` dataset from section 2 unless stated otherwise. **Write JPQL**, predict results, and explain NULL behavior clearly. For Java code exercises, use named parameters and `TypedQuery`.
 
-### Bài 1. So sánh giá cơ bản
+### Exercise 1. Basic Price Comparison
 
-Viết JPQL lấy các Product có giá **lớn hơn hoặc bằng 350.000**, sắp theo giá tăng dần. Trong dataset, những mã nào được chọn? Tại sao Product P05 không nằm trong kết quả?
+Write JPQL to fetch Products priced **greater than or equal to 350,000**, sorted ascending by price. In the dataset, which codes are selected? Why is Product P05 not in the result?
 
-**Định hướng:**
+**Guidance:**
 
 ~~~java
 select p
@@ -2304,67 +2303,67 @@ where p.price >= :minPrice
 order by p.price asc
 ~~~
 
-P05 có price NULL, so sánh với minPrice cho UNKNOWN nên bị loại.
+P05 has NULL `price`; comparing against `minPrice` yields UNKNOWN, so it is excluded.
 
-### Bài 2. Phân biệt > và >=
+### Exercise 2. Distinguishing `>` and `>=`
 
-MinPrice là **350.000**. Hãy so sánh:
+`minPrice` is **350,000**. Compare:
 
 ~~~java
 where p.price > :minPrice
 ~~~
 
-với:
+with:
 
 ~~~java
 where p.price >= :minPrice
 ~~~
 
-Truy vấn nào giữ P02? Nếu yêu cầu “tối thiểu 350.000” thì dùng toán tử nào?
+Which query retains P02? If the requirement says "at least 350,000," which operator should be used?
 
-### Bài 3. Lọc sản phẩm chưa xóa và đang bán
+### Exercise 3. Filtering Non-Deleted Active Products
 
-Yêu cầu: Product **active=true** và **deletedAt NULL**.
+Requirement: Products with **active = true** and **deletedAt NULL**.
 
-Viết JPQL cùng Java TypedQuery. Dự đoán P06 có được chọn không. Giải thích vì sao chỉ kiểm tra active=true là chưa đủ trong model soft delete.
+Write JPQL along with Java `TypedQuery`. Predict whether P06 is selected. Explain why checking `active = true` alone is insufficient in a soft-delete model.
 
-### Bài 4. Tìm số lượng hàng bằng 0
+### Exercise 4. Finding Stock Quantity Equal to 0
 
-Viết truy vấn tìm Product có **stockQuantity = 0**. Có nên coi P04/P05 (stockQuantity NULL) là hàng hết tồn kho không?
+Write a query finding Products with **stockQuantity = 0**. Should P04/P05 (NULL `stockQuantity`) be treated as out of stock?
 
-Viết hai phiên bản:
-1. Chỉ lấy tồn kho có giá trị 0;
-2. Quy ước NULL được coi như 0.
+Write two versions:
+1. Only stock equal to 0;
+2. Convention treating NULL as 0.
 
-**Định hướng:** bản một dùng **p.stockQuantity = 0**; bản hai có thể dùng **p.stockQuantity = 0 OR p.stockQuantity IS NULL** hoặc COALESCE nếu nghiệp vụ chấp thuận.
+**Guidance:** version one uses **p.stockQuantity = 0**; version two can use **p.stockQuantity = 0 OR p.stockQuantity IS NULL** or `COALESCE` if business rules approve.
 
-### Bài 5. Lọc các sản phẩm trong khoảng giá
+### Exercise 5. Filtering Products in a Price Range
 
-Lấy Product có giá từ **350.000** đến **950.000**, bao gồm hai đầu. Dùng:
-1. BETWEEN;
-2. >= và <=.
+Fetch Products priced from **350,000** to **950,000**, inclusive of both endpoints. Use:
+1. `BETWEEN`;
+2. `>=` and `<=`.
 
-Giải thích vì sao hai cách có cùng ý nghĩa với dữ liệu giá bình thường và cách NULL được xử lý.
+Explain why both have the same semantics for normal prices and how NULL is handled.
 
-### Bài 6. Điều kiện nhiều nhánh
+### Exercise 6. Multi-Branch Conditions
 
-Yêu cầu: Product **chưa xóa** và (**còn tồn kho** hoặc **giá dưới 500.000**). Viết JPQL có dấu ngoặc rõ ràng:
+Requirement: Products **not deleted** and (**in stock** or **priced under 500,000**). Write JPQL with explicit parentheses:
 
 ~~~java
 where p.deletedAt is null
   and (p.stockQuantity > 0 or p.price < :limit)
 ~~~
 
-Nếu lược bỏ ngoặc và thay đổi thứ tự OR/AND, sản phẩm đã xóa nào có thể xuất hiện? Dùng P06 để giải thích.
+If parentheses are omitted and OR/AND order changes, which deleted product might appear? Use P06 to explain.
 
-### Bài 7. Bảng chân trị ba giá trị
+### Exercise 7. Three-Valued Truth Table
 
-Cho:
+Given:
 - A = UNKNOWN;
 - B = TRUE;
 - C = FALSE.
 
-Hãy tính:
+Evaluate:
 1. A AND B;
 2. A OR B;
 3. NOT A;
@@ -2372,34 +2371,34 @@ Hãy tính:
 5. A OR C;
 6. NOT (A AND C).
 
-Sau đó giải thích câu WHERE chỉ giữ những biểu thức có kết quả nào.
+Then explain which result values are kept by a `WHERE` clause.
 
-### Bài 8. Sai lầm với NOT
+### Exercise 8. Mistake with NOT
 
-Một developer viết:
+A developer writes:
 
 ~~~java
 where not (p.price > :threshold)
 ~~~
 
-và kỳ vọng Product giá NULL được xem như “không đắt”. Tại sao P05 không được chọn? Viết lại để bao gồm NULL:
+and expects NULL-priced Products to count as "not expensive." Why is P05 not selected? Rewrite to include NULL:
 
 ~~~java
 where p.price <= :threshold
    or p.price is null
 ~~~
 
-Phân tích sự khác biệt về nghĩa nghiệp vụ.
+Analyze the difference in business meaning.
 
-### Bài 9. Category NULL
+### Exercise 9. NULL Category
 
-Lấy những Product chưa gán Category bằng **p.category IS NULL**. Theo dataset, có những mã nào?
+Fetch Products with no Category assigned using **p.category IS NULL**. In the dataset, which codes match?
 
-Sau đó viết truy vấn lấy Product đã có Category và lọc theo tên Furniture, không dùng tên cột **category_id** trực tiếp trong JPQL.
+Then write a query fetching Products that have a Category and filtering by name `Furniture`, without using the column name **category_id** directly in JPQL.
 
-### Bài 10. Implicit INNER JOIN và LEFT JOIN
+### Exercise 10. Implicit INNER JOIN vs. LEFT JOIN
 
-Một câu JPQL:
+A JPQL query:
 
 ~~~java
 select p
@@ -2408,262 +2407,262 @@ where p.category.name = :name
    or p.category is null
 ~~~
 
-có thể gặp vấn đề gì đối với Product chưa có Category nếu path navigation tạo implicit join?
+what problem might occur for uncategorized Products if path navigation creates an implicit join?
 
-Viết lại bằng **LEFT JOIN p.category c** và dự đoán kết quả với name="Electronics". Giải thích vì sao đặt **c.name = :name** vào WHERE có thể lại loại Product không có Category nếu không có nhánh OR.
+Rewrite using **LEFT JOIN p.category c** and predict results for `name = "Electronics"`. Explain why putting **c.name = :name** in `WHERE` without the `OR` branch drops uncategorized Products.
 
-### Bài 11. Tham số NULL có ba nghĩa khác nhau
+### Exercise 11. Three Different Meanings of a NULL Parameter
 
-Một API nhận **categoryId** nullable. Hãy thiết kế ba phiên bản:
-1. null nghĩa **chưa gán category**;
-2. null nghĩa **không áp bộ lọc**;
-3. null là **input không hợp lệ**.
+An API accepts a nullable **categoryId**. Design three versions:
+1. null means **uncategorized**;
+2. null means **skip filter**;
+3. null is **invalid input**.
 
-Tại sao không thể dùng mỗi câu:
+Why can you not use just:
 
 ~~~java
 where p.category.id = :categoryId
 ~~~
 
-và bind null để đáp ứng cả ba mục tiêu?
+and bind null to satisfy all three goals?
 
-### Bài 12. IN với danh sách mã
+### Exercise 12. IN with a List of Codes
 
-Input gồm **P01, P03, P07**. Viết JPQL dùng named parameter collection. Nếu input rỗng:
-- Khi nào nên return List.of()?
-- Khi nào nên bỏ predicate?
-- Tại sao không nên tạo SQL IN () một cách máy móc?
+Input contains **P01, P03, P07**. Write JPQL using a named collection parameter. If input is empty:
+- When should you return `List.of()`?
+- When should you omit the predicate?
+- Why should you not blindly generate SQL `IN ()`?
 
-### Bài 13. NOT IN và phần tử NULL
+### Exercise 13. NOT IN and NULL Elements
 
-Cho code list:
+Given code list:
 
 ~~~text
 ['P01', NULL]
 ~~~
 
-Hãy giải thích vì sao:
+Explain why:
 
 ~~~java
 where p.code not in :excludedCodes
 ~~~
 
-không tự trả về mọi Product trừ P01. Sử dụng logic **UNKNOWN** để phân tích. Đề xuất validation/filter NULL ở tầng service hoặc query **NOT EXISTS** nếu nghiệp vụ yêu cầu.
+does not automatically return all Products except P01. Use **UNKNOWN** logic to analyze. Propose service-layer NULL validation/filtering or a **NOT EXISTS** query if business logic requires it.
 
-### Bài 14. Tìm tên chứa dấu % literal
+### Exercise 14. Searching Names Containing a Literal `%`
 
-Người dùng tìm Product có tên chứa đúng chuỗi **20% OFF**.
+A user searches for Products whose name contains the exact string **20% OFF**.
 
-Viết:
-1. JPQL LIKE với **ESCAPE '!'**;
-2. Hàm escape ký tự **!**, **%**, **_** trong input;
-3. Bind pattern có wildcard ở hai đầu.
+Write:
+1. JPQL `LIKE` with **ESCAPE '!'**;
+2. A function escaping **!**, **%**, and **_** in input;
+3. Binding a pattern with wildcards on both ends.
 
-Giải thích vì sao vừa cần parameter binding, vừa cần escape wildcard theo semantics LIKE.
+Explain why both parameter binding and wildcard escaping are needed under `LIKE` semantics.
 
-### Bài 15. Tìm không phân biệt hoa/thường
+### Exercise 15. Case-Insensitive Search
 
-Viết query tìm Product có tên chứa **wireless**, bất kể chữ hoa/chữ thường. Dùng **LOWER** và named parameter. Nếu dữ liệu chứa tiếng Việt có dấu, tại sao kết quả có thể còn phụ thuộc collation/Unicode?
+Write a query finding Products whose name contains **wireless**, regardless of case. Use **LOWER** and a named parameter. If data contains Vietnamese diacritics, why might results still depend on collation/Unicode?
 
-### Bài 16. Tìm đơn hàng theo khoảng thời gian
+### Exercise 16. Finding Orders in a Time Interval
 
-Một Order có createdAt kiểu Instant. Người dùng muốn tất cả Order trong ngày 15/11 theo timezone cửa hàng. Thiết kế khoảng **[startOfDay, startOfNextDay)** và JPQL:
+An `Order` has `createdAt` of type `Instant`. A user wants all Orders on November 15 in the store's timezone. Design the **[startOfDay, startOfNextDay)** interval and JPQL:
 
 ~~~java
 where o.createdAt >= :start
   and o.createdAt < :end
 ~~~
 
-Tại sao cách này thường an toàn hơn BETWEEN với “23:59:59.999”? Những điều gì phải xác định khi chuyển LocalDate sang Instant?
+Why is this safer than `BETWEEN` with `"23:59:59.999"`? What must be specified when converting `LocalDate` to `Instant`?
 
-### Bài 17. Dùng COALESCE có chủ đích
+### Exercise 17. Intentional Use of COALESCE
 
-Một báo cáo coi stockQuantity NULL là 0. Viết query có **COALESCE** để tìm những Product mà số tồn kho quy đổi là 0.
+A report treats NULL `stockQuantity` as 0. Write a query using **COALESCE** to find Products whose normalized stock is 0.
 
-Sau đó giải thích tại sao trong báo cáo chất lượng dữ liệu, nên dùng **IS NULL** riêng để phân biệt “không có số liệu” với “thực sự hết hàng”.
+Then explain why in data quality reports, you should use **IS NULL** separately to distinguish "missing data" from "genuinely out of stock."
 
-### Bài 18. Xây Criteria API có điều kiện
+### Exercise 18. Building Conditional Criteria API Queries
 
-Nhận input:
-- minPrice tùy chọn;
-- maxPrice tùy chọn;
-- active tùy chọn;
-- onlyUncategorized boolean.
+Given inputs:
+- optional `minPrice`;
+- optional `maxPrice`;
+- optional `active`;
+- boolean `onlyUncategorized`.
 
-Hãy tạo danh sách Predicate, chỉ thêm giới hạn giá khi parameter khác null, dùng **cb.isNull** để lọc Category NULL và **cb.and** để kết hợp.
+Create a list of `Predicate`s, adding price bounds only when parameters are non-null, using **cb.isNull** to filter NULL `Category`, and **cb.and** to combine them.
 
-Giải thích vì sao **cb.equal(path, null)** không phải lựa chọn nên dùng thay cho cb.isNull.
+Explain why **cb.equal(path, null)** should not be used instead of `cb.isNull`.
 
-### Bài 19. Tối ưu một màn hình tìm kiếm
+### Exercise 19. Optimizing a Search Screen
 
-Màn hình có 20 filter tùy chọn trên bảng nhiều triệu Product. Developer viết một @Query rất dài với **(:param IS NULL OR ...)** cho tất cả filter.
+A screen has 20 optional filters over a table of millions of Products. A developer writes a huge `@Query` using **(:param IS NULL OR ...)** for every filter.
 
-Hãy phân tích:
-- Độ rõ của semantics;
-- Type inference cho parameter NULL;
-- Kế hoạch dùng index;
-- Khả năng xây SQL tối ưu từ Criteria/Specification;
-- Cách đo bằng EXPLAIN và thống kê DB;
-- Yêu cầu luôn áp tenant/soft-delete filters.
+Analyze:
+- Semantic clarity;
+- Type inference for NULL parameters;
+- Index usage plans;
+- Building optimal SQL from Criteria/Specifications;
+- Measuring with `EXPLAIN` and DB statistics;
+- Enforcing tenant/soft-delete filters unconditionally.
 
-Không kết luận kiểu “OR luôn chậm”; đề xuất cách đo phù hợp.
+Do not conclude "OR is always slow"; propose an appropriate measurement approach.
 
-### Bài 20. Kiểm thử bộ lọc không bị sai bởi NULL
+### Exercise 20. Testing Filters Against NULL Bugs
 
-Thiết kế test fixtures với:
-- một Product price NULL;
-- một Product stock 0;
-- một Product stock NULL;
-- một Product category NULL;
-- một Product active true nhưng deletedAt khác NULL;
-- một Product name chứa ký tự %.
+Design test fixtures with:
+- a Product with NULL price;
+- a Product with stock 0;
+- a Product with NULL stock;
+- a Product with NULL category;
+- a Product with active true yet non-NULL deletedAt;
+- a Product whose name contains `%`.
 
-Viết test case cho **IS NULL, NOT, AND/OR precedence, LEFT JOIN** và **LIKE ESCAPE**, rồi giải thích vì sao chỉ dùng test fixture có đầy đủ giá trị khác NULL sẽ bỏ sót bug.
+Write test cases for **IS NULL, NOT, AND/OR precedence, LEFT JOIN**, and **LIKE ESCAPE**, then explain why fixtures containing only non-NULL values miss bugs.
 
-### Bài 21. Soft delete và tenant isolation
+### Exercise 21. Soft Delete and Tenant Isolation
 
-Hệ thống nhiều tenant có Product. Yêu cầu:
-- chỉ trả records thuộc tenant đã xác thực;
-- luôn loại deletedAt khác NULL;
-- người dùng được chọn minPrice tùy ý.
+A multi-tenant system has `Product`. Requirements:
+- return only records belonging to the authenticated tenant;
+- always exclude non-NULL `deletedAt`;
+- allow the user to specify an optional `minPrice`.
 
-Hãy viết JPQL với điều kiện bắt buộc **tenantId** và **deletedAt IS NULL**, trong khi minPrice được bỏ qua khi không cung cấp. Tại sao không được lấy tenantId từ request rồi cho user sửa tùy ý?
+Write JPQL with mandatory **tenantId** and **deletedAt IS NULL** conditions, while skipping `minPrice` when not provided. Why must `tenantId` not be taken directly from a user-editable request field?
 
-### Bài 22. Sắp xếp giá và NULL ổn định
+### Exercise 22. Stable Price and NULL Sorting
 
-Viết JPQL lấy tất cả Product, sắp theo:
-1. giá khác NULL trước;
-2. giá tăng dần;
-3. ID tăng dần khi giá bằng nhau;
-4. giá NULL ở cuối.
+Write JPQL fetching all Products, sorted by:
+1. non-NULL price first;
+2. ascending price;
+3. ascending ID when prices tie;
+4. NULL price last.
 
-Dùng **CASE WHEN p.price IS NULL THEN 1 ELSE 0 END** trong ORDER BY. Giải thích vì sao không thể luôn dựa vào thứ tự NULL mặc định giữa các DB.
+Use **CASE WHEN p.price IS NULL THEN 1 ELSE 0 END** in `ORDER BY`. Explain why you cannot always rely on default NULL ordering across databases.
 
-### Bài 23. Truy vấn “không có child”
+### Exercise 23. Querying "No Children"
 
-Category có mapped collection products. Viết:
+`Category` has a mapped `products` collection. Write:
 1. **c.products IS EMPTY**;
-2. một correlated **NOT EXISTS**.
+2. a correlated **NOT EXISTS**.
 
-Giải thích vì sao **c.products IS NULL** không phải phép kiểm tra collection rỗng phù hợp và vì sao **NOT IN** có thể gây rắc rối khi tập subquery chứa NULL.
+Explain why **c.products IS NULL** is not the right empty-collection check and why **NOT IN** can cause trouble when the subquery set contains NULL.
 
-### Bài 24. Chọn đúng cách khi yêu cầu mơ hồ
+### Exercise 24. Choosing Correctly When Requirements Are Ambiguous
 
-Bộ phận kinh doanh nói: “Lấy những mặt hàng không đắt và không thuộc Electronics”. Hãy hỏi rõ hai điểm:
-- Price NULL có được coi là “không đắt” không?
-- Category NULL có được coi là “không thuộc Electronics” không?
+Business asks: "Fetch items that are not expensive and not in Electronics." Ask two clarifying questions:
+- Should NULL price count as "not expensive"?
+- Should NULL Category count as "not in Electronics"?
 
-Viết hai truy vấn khác nhau cho hai cách hiểu (loại NULL và bao gồm NULL), dùng LEFT JOIN khi cần. Đây là bài tập mô hình hóa **nghĩa nghiệp vụ** trước khi chọn toán tử.
+Write two different queries for the two interpretations (excluding NULL vs. including NULL), using `LEFT JOIN` where needed. This exercises modeling **business meaning** before choosing operators.
 
-## 23. Bảng tra cứu nhanh
+## 23. Quick Reference Table
 
-| Yêu cầu | Mẫu JPQL |
+| Requirement | JPQL Pattern |
 |---|---|
-| Bằng giá trị | p.code = :code |
-| Khác giá trị | p.code <> :code |
-| Lớn hơn | p.price > :threshold |
-| Lớn hơn hoặc bằng | p.price >= :minimum |
-| Nhỏ hơn | p.price < :maximum |
-| Nhỏ hơn hoặc bằng | p.price <= :maximum |
-| Cùng thỏa hai điều kiện | conditionA AND conditionB |
-| Thỏa ít nhất một điều kiện | conditionA OR conditionB |
-| Phủ định điều kiện | NOT (condition) |
-| Nhóm logic | (A OR B) AND C |
-| NULL | p.price IS NULL |
-| Không NULL | p.price IS NOT NULL |
-| Khoảng bao gồm hai biên | p.price BETWEEN :min AND :max |
-| Không nằm trong khoảng | p.price NOT BETWEEN :min AND :max |
-| Nằm trong tập | p.code IN :codes |
-| Không nằm trong tập | p.code NOT IN :codes |
-| Bắt đầu bằng mẫu | p.name LIKE :prefixPattern |
-| Chứa mẫu | p.name LIKE :containsPattern |
-| Escape wildcard | p.name LIKE :pattern ESCAPE '!' |
-| Association không gán | p.category IS NULL |
-| Association đã gán | p.category IS NOT NULL |
-| Collection không phần tử | c.products IS EMPTY |
-| Có ít nhất một child phù hợp | EXISTS (subquery) |
-| Không có child phù hợp | NOT EXISTS (subquery) |
-| Giá trị thay thế NULL | COALESCE(p.stockQuantity, 0) |
-| Null nếu hai biểu thức bằng nhau | NULLIF(a, b) |
-| Chỉ apply filter khi parameter có giá trị | Tạo predicate động hoặc :p IS NULL OR ... |
+| Equal to value | `p.code = :code` |
+| Not equal to value | `p.code <> :code` |
+| Greater than | `p.price > :threshold` |
+| Greater than or equal to | `p.price >= :minimum` |
+| Less than | `p.price < :maximum` |
+| Less than or equal to | `p.price <= :maximum` |
+| Both conditions satisfied | `conditionA AND conditionB` |
+| At least one condition satisfied | `conditionA OR conditionB` |
+| Negate condition | `NOT (condition)` |
+| Logical grouping | `(A OR B) AND C` |
+| NULL | `p.price IS NULL` |
+| Not NULL | `p.price IS NOT NULL` |
+| Inclusive range | `p.price BETWEEN :min AND :max` |
+| Outside range | `p.price NOT BETWEEN :min AND :max` |
+| In set | `p.code IN :codes` |
+| Not in set | `p.code NOT IN :codes` |
+| Starts with pattern | `p.name LIKE :prefixPattern` |
+| Contains pattern | `p.name LIKE :containsPattern` |
+| Escape wildcard | `p.name LIKE :pattern ESCAPE '!'` |
+| Unassigned association | `p.category IS NULL` |
+| Assigned association | `p.category IS NOT NULL` |
+| Empty collection | `c.products IS EMPTY` |
+| At least one matching child | `EXISTS (subquery)` |
+| No matching child | `NOT EXISTS (subquery)` |
+| Fallback for NULL | `COALESCE(p.stockQuantity, 0)` |
+| Null if two expressions equal | `NULLIF(a, b)` |
+| Apply filter only if parameter has value | Dynamic predicates or `:p IS NULL OR ...` |
 
-Bảng này là ký pháp minh họa. Khi viết query hoàn chỉnh cần có **SELECT ... FROM ...** và bind parameters đúng type; nhiều mẫu ở đây không thể dùng một mình như câu JPQL độc lập.
+This table is illustrative notation. When writing complete queries, include **SELECT ... FROM ...** and bind parameters with proper types; many snippets here cannot stand alone as independent JPQL queries.
 
-## 24. Checklist trước khi đưa bộ lọc JPQL vào ứng dụng
+## 24. Checklist Before Shipping JPQL Filters to Production
 
-1. **Đã dùng entity/property names chưa?** JPQL dùng Product.price, không dùng products.unit_price.
-2. **Toán tử có đúng ngưỡng không?** Kiểm tra > so với >=, < so với <=.
-3. **Đã bao ngoặc khi kết hợp AND/OR chưa?** Tránh precedence thay đổi semantics.
-4. **Có NULL nào ảnh hưởng kết quả không?** So sánh NULL dẫn tới UNKNOWN.
-5. **Đã dùng IS NULL / IS NOT NULL chưa?** Không dùng = NULL hoặc <> NULL.
-6. **NOT có cần bao gồm các row NULL không?** NOT UNKNOWN vẫn UNKNOWN.
-7. **Danh sách IN có rỗng hoặc chứa NULL không?** Quy định semantics trước khi bind.
-8. **NOT IN có thể gặp NULL không?** Cân nhắc NOT EXISTS hoặc validation.
-9. **BETWEEN có đúng ranh giới inclusive không?** Với ngày giờ cân nhắc [start, end).
-10. **LIKE có cần escape % và _ từ input không?** Parameter binding không tự escape wildcard.
-11. **Case/diacritics có cần chuẩn hóa không?** Kiểm tra collation/Unicode/locale.
-12. **Parameter NULL có nghĩa gì?** Bỏ filter, tìm NULL, hay invalid?
-13. **Có navigation qua association nullable không?** Xem implicit join và LEFT JOIN.
-14. **Điều kiện ON/WHERE có làm thay đổi outer join không?** Kiểm tra tập row thực tế.
-15. **Collection rỗng và scalar NULL có bị nhầm không?** Dùng IS EMPTY cho collection.
-16. **Boolean nullable có ba trạng thái nghiệp vụ không?** Không tự coi NULL là false.
-17. **Có DTO/query dynamic an toàn không?** Không map partial DTO thành entity rồi dựa vào magic filter.
-18. **Tenant/authorization/soft delete đã áp bắt buộc chưa?** Không để filter bảo mật thành tùy chọn.
-19. **Có hạn chế số row trả về không?** Pagination, order ổn định, tránh load toàn DB.
-20. **Có nguy cơ N+1 không?** Filter association không tự fetch dữ liệu association.
-21. **DB indexes và kế hoạch query có phù hợp không?** Đo với dữ liệu thực.
-22. **Đã có integration test với NULL/boundary/wildcard chưa?** Test cả trường hợp dữ liệu thiếu.
-23. **SQL/dialect có đặc thù cần ghi chú không?** Không mặc định mọi provider có cùng extension.
-24. **Kết quả có đúng định nghĩa nghiệp vụ không?** Đặc biệt các yêu cầu “không phải”, “không đắt”, “chưa gán”, “chưa hết hạn”.
+1. **Using entity/property names?** JPQL uses `Product.price`, not `products.unit_price`.
+2. **Right boundary operator?** Check `>` vs. `>=`, `<` vs. `<=`.
+3. **Parentheses around combined AND/OR?** Prevent precedence from altering semantics.
+4. **Can NULL affect results?** Comparing NULL produces UNKNOWN.
+5. **Using IS NULL / IS NOT NULL?** Never use `= NULL` or `<> NULL`.
+6. **Does NOT need to include NULL rows?** `NOT UNKNOWN` remains `UNKNOWN`.
+7. **Can the IN list be empty or contain NULL?** Define semantics before binding.
+8. **Can NOT IN encounter NULL?** Consider `NOT EXISTS` or validation.
+9. **Are BETWEEN endpoints meant to be inclusive?** For timestamps, consider `[start, end)`.
+10. **Does LIKE need to escape `%` and `_` from input?** Parameter binding does not escape wildcards automatically.
+11. **Does case/diacritics need normalization?** Check collation/Unicode/locale.
+12. **What does a NULL parameter mean?** Skip filter, find NULL, or invalid?
+13. **Navigating a nullable association?** Watch implicit joins and `LEFT JOIN`.
+14. **Do ON/WHERE conditions alter outer joins?** Inspect the actual result row set.
+15. **Confusing empty collections with scalar NULL?** Use `IS EMPTY` for collections.
+16. **Does nullable Boolean carry three business states?** Do not silently treat NULL as false.
+17. **Safe DTOs/dynamic queries?** Do not map partial DTOs into entities or rely on magic filters.
+18. **Tenant/authorization/soft delete enforced?** Never make security filters optional.
+19. **Result size bounded?** Use pagination, stable ordering, avoid loading the entire DB.
+20. **Risk of N+1?** Filtering an association does not automatically fetch it.
+21. **Appropriate DB indexes and query plans?** Measure on realistic data.
+22. **Integration tests covering NULLs/boundaries/wildcards?** Test missing-data scenarios too.
+23. **SQL/dialect specifics documented?** Do not assume all providers share extensions.
+24. **Do results match business definitions?** Especially "not in," "not expensive," "unassigned," and "not expired."
 
-### 24.1. Sơ đồ quyết định nhanh khi lọc một thuộc tính
+### 24.1. Quick Decision Tree for Filtering an Attribute
 
 ~~~text
-Cần lọc thuộc tính X
+Need to filter attribute X
         |
-        +-- X không được phép NULL?
+        +-- X cannot be NULL?
         |       |
-        |       +-- So sánh bằng/ngưỡng/khoảng/tập/mẫu
-        |           với parameter đúng type và ngữ nghĩa
+        |       +-- Compare equality/threshold/range/set/pattern
+        |           with parameter of matching type and semantics
         |
-        +-- X có thể NULL?
+        +-- X can be NULL?
                 |
-                +-- Tìm đúng những row thiếu X?
+                +-- Find rows missing X?
                 |       → X IS NULL
                 |
-                +-- Tìm những row có X?
+                +-- Find rows having X?
                 |       → X IS NOT NULL
                 |
-                +-- So sánh X với giá trị V?
+                +-- Compare X to value V?
                 |       → X <op> :value
-                |         nhớ rằng X NULL → UNKNOWN
+                |         remember X NULL → UNKNOWN
                 |
-                +-- Có cần bao gồm X NULL khi phủ định?
-                |       → (điều kiện phủ định) OR X IS NULL
+                +-- Must negation include X NULL?
+                |       → (negated condition) OR X IS NULL
                 |
-                +-- Parameter V có thể NULL?
+                +-- Can parameter V be NULL?
                         |
-                        +-- NULL nghĩa "bỏ lọc"?
-                        |       → bỏ predicate động
-                        |         hoặc :v IS NULL OR ...
+                        +-- NULL means "skip filter"?
+                        |       → omit predicate dynamically
+                        |         or :v IS NULL OR ...
                         |
-                        +-- NULL nghĩa "tìm X NULL"?
+                        +-- NULL means "find X NULL"?
                         |       → X IS NULL
                         |
-                        +-- NULL không hợp lệ?
-                                → validate trước query
+                        +-- NULL is invalid?
+                                → validate before query
 ~~~
 
-### 24.2. Ví dụ hoàn chỉnh kết hợp các chủ điểm
+### 24.2. Complete Example Combining Key Topics
 
-Yêu cầu:
-- Chỉ lấy Product **chưa xóa mềm**;
-- Có thể lọc **giá tối thiểu/tối đa**;
-- Có thể lọc **tên chứa một chuỗi**;
-- Có thể chọn **chỉ sản phẩm chưa gán danh mục**;
-- Sắp theo **giá khác NULL trước**, sau đó theo giá và ID.
+Requirements:
+- Fetch only **non-soft-deleted** Products;
+- Optionally filter by **minimum/maximum price**;
+- Optionally filter by **name containing a string**;
+- Optionally select **only uncategorized products**;
+- Sort by **non-NULL price first**, then price and ID.
 
-Một phiên bản query tĩnh cho điều kiện giá và tên, với category filter được chọn trước từ service:
+A static query version for price and name conditions, with the category filter chosen upfront in the service:
 
 ~~~java
 String jpql = """
@@ -2679,39 +2678,38 @@ String jpql = """
       p.id asc
     """;
 
-// Nếu chỉ tìm Product chưa gán Category, thêm predicate
-// "and p.category is null" vào WHERE trước ORDER BY bằng
-// query builder/Criteria thay vì nối sau ORDER BY.
+// To find only uncategorized Products, add the predicate
+// "and p.category is null" into WHERE before ORDER BY using
+// a query builder/Criteria instead of appending after ORDER BY.
 ~~~
 
-Khi form có nhiều tổ hợp tùy chọn, nên dùng Criteria API để tạo đúng các predicates; đoạn trên chỉ minh họa các biểu thức WHERE/ORDER BY. **pattern** phải được tạo bằng hàm escapeLike và chuẩn hóa hoa/thường nếu có input, hoặc bind null để bỏ filter theo thiết kế. Với category filter, đừng ghép chuỗi sau ORDER BY; chọn query shape/Criteria ngay từ đầu.
+When a form has many optional combinations, prefer the Criteria API to build exact predicates; the snippet above only illustrates `WHERE`/`ORDER BY` expressions. **pattern** must be built with `escapeLike` and case-normalized if input is present, or bound to null to skip the filter by design. For the category filter, never append clauses after `ORDER BY`; choose the query shape/Criteria from the start.
 
-Một ví dụ Criteria ở phần 15 đã trình bày cách chủ động thêm bộ lọc dựa trên tham số hiện hữu và giữ bắt buộc **p.deletedAt IS NULL**.
+The Criteria example in section 15 demonstrated proactively adding filters based on present parameters while always enforcing **p.deletedAt IS NULL**.
 
-## 25. Tổng kết
+## 25. Summary
 
-Lọc dữ liệu trong JPQL là việc diễn đạt **những hàng nào thuộc tập kết quả** ở tầng entity model. Các toán tử **=, <>, >, >=, <, <=, BETWEEN, IN và LIKE** giúp so sánh thuộc tính; **AND, OR, NOT** giúp kết hợp điều kiện; **IS NULL / IS NOT NULL** giúp xử lý sự thiếu vắng giá trị một cách chính xác.
+Filtering data in JPQL means expressing **which rows belong to the result set** at the entity-model layer. Operators **=, <>, >, >=, <, <=, BETWEEN, IN, and LIKE** compare attributes; **AND, OR, and NOT** combine conditions; **IS NULL / IS NOT NULL** handle missing values accurately.
 
-Ba nguyên tắc quan trọng nhất:
+Three core principles:
 
 ~~~text
-1. JPQL dùng entity và thuộc tính Java.
+1. JPQL uses entities and Java attributes.
    FROM Product p WHERE p.price >= :minimum
 
-2. NULL không hoạt động như một giá trị bình thường.
-   p.price = NULL       → không phải cách kiểm tra NULL
-   p.price IS NULL      → đúng
-   NOT UNKNOWN          → vẫn UNKNOWN
-   WHERE chỉ giữ TRUE
+2. NULL does not behave like an ordinary value.
+   p.price = NULL       → not how to check for NULL
+   p.price IS NULL      → correct
+   NOT UNKNOWN          → still UNKNOWN
+   WHERE keeps only TRUE
 
-3. Nghĩa của filter phải được định nghĩa trước cú pháp.
-   Parameter null = bỏ lọc? tìm NULL? hay invalid?
-   "không thuộc X" có gồm chưa gán X không?
-   "chưa vượt giá" có gồm chưa có giá không?
+3. Filter semantics must be defined before syntax.
+   Null parameter = skip filter? find NULL? or invalid?
+   Does "not in X" include unassigned X?
+   Does "not exceeding price" include unpriced?
 ~~~
 
-Khi biểu thức bắt đầu có nhiều điều kiện tùy chọn, association nullable hoặc tính chất bảo mật, hãy chủ động sử dụng dấu ngoặc, parameter binding, **LEFT JOIN** khi cần bảo toàn row chưa liên kết, và **Criteria API** để xây predicate đúng nghĩa. Cuối cùng, xác minh bộ lọc bằng integration tests có dữ liệu **NULL**, giá trị ranh giới và chuỗi chứa wildcard để tránh những kết quả sai âm thầm mà một câu JPQL vẫn có thể chạy thành công.
-
+When expressions grow to include multiple optional conditions, nullable associations, or security constraints, proactively use parentheses, parameter binding, **LEFT JOIN** when unlinked rows must be preserved, and the **Criteria API** to construct semantically accurate predicates. Finally, verify filters using integration tests containing **NULL** data, boundary values, and strings with wildcards to avoid silent wrong results from syntactically valid JPQL queries.
 
 
 

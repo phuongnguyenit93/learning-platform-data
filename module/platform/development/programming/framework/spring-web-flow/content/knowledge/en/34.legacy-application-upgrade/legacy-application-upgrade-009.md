@@ -1,78 +1,78 @@
-# Nâng cấp Jakarta Faces và thư viện thành phần liên quan
+# Upgrading Jakarta Faces and Related Component Libraries
 
-Nâng cấp giao diện Faces trong một ứng dụng Spring Web Flow không chỉ là đổi dependency JSF. Faces implementation, Servlet container, CDI, Expression Language, thư viện component và lớp tích hợp Spring Faces cùng tham gia vào một request. Một trang mở được lần đầu vẫn có thể hỏng khi postback, validate, chuyển state hoặc gửi Ajax.
+Upgrading Faces views in a Spring Web Flow application is not merely changing the JSF dependency. The Faces implementation, Servlet container, CDI, Expression Language, component library, and Spring Faces integration layer all participate in a single request. A page that renders fine on initial GET can still fail on postback, validation, state transition, or Ajax submission.
 
-Trong chương **Nâng cấp ứng dụng cũ** của module **SPRING_WEB_FLOW**, bài học này trình bày cách chọn bộ phiên bản tương thích, chuyển mã và cấu hình sang Jakarta, rồi kiểm tra lại hành trình nhiều bước. Mục tiêu là giữ điều hướng trong state, event, transition và subflow, đồng thời bảo toàn binding, validation, scope và đường phục hồi khi phiên cũ không còn tương thích.
+Within the **Legacy Application Upgrade** chapter of the **SPRING_WEB_FLOW** module, this lesson covers selecting a compatible version set, migrating code and configurations to Jakarta, and re-verifying multi-step journeys. The goal is to preserve navigation across states, events, transitions, and subflows while safeguarding binding, validation, scopes, and recovery paths when legacy sessions are no longer compatible.
 
-## 1. Xác định những lớp phải nâng cấp cùng nhau
+## 1. Identify Which Layers Must Upgrade Together
 
-Một ứng dụng có thể dùng Faces như thư viện component, còn Spring Web Flow điều phối hành trình qua Spring MVC. Vì vậy, cần nhìn toàn bộ đường request:
+An application may use Faces as its component library while Spring Web Flow orchestrates the journey through Spring MVC. Therefore, examine the entire request path:
 
 ```mermaid
 flowchart TD
-    A[Trình duyệt: HTML, JavaScript, Ajax] --> B[Servlet container và filter]
+    A[Browser: HTML, JavaScript, Ajax] --> B[Servlet container and filters]
     B --> C[Spring MVC DispatcherServlet]
-    C --> D[JsfFlowHandlerAdapter và FlowExecutor]
-    D --> E[State, event, transition, subflow]
-    E --> F[Spring Faces: lifecycle và view]
+    C --> D[JsfFlowHandlerAdapter and FlowExecutor]
+    D --> E[States, events, transitions, subflows]
+    E --> F[Spring Faces: lifecycle and views]
     F --> G[Jakarta Faces implementation]
-    G --> H[PrimeFaces, OmniFaces hoặc component tùy biến]
-    G --> I[CDI, EL và Bean Validation khi cần]
-    E --> J[Service và dữ liệu nghiệp vụ]
+    G --> H[PrimeFaces, OmniFaces, or custom components]
+    G --> I[CDI, EL, and Bean Validation as needed]
+    E --> J[Business services and data]
 ```
 
-Trước khi sửa, phân biệt bốn nhóm tài nguyên:
+Before making edits, separate four resource groups:
 
-| Nhóm | Ví dụ cần kiểm kê |
+| Group | Examples to Inventory |
 | --- | --- |
 | Runtime | JDK, container, Servlet, EL, CDI, Bean Validation |
-| Framework điều phối | Spring Framework, `spring-webflow`, `spring-faces` |
-| Giao diện | Faces API/implementation, XHTML, component library, theme, JavaScript |
-| Trạng thái đang tồn tại | HTTP session, Faces view state, execution và snapshot Web Flow |
+| Orchestration framework | Spring Framework, `spring-webflow`, `spring-faces` |
+| UI layer | Faces API/implementation, XHTML, component libraries, themes, JavaScript |
+| Live state | HTTP sessions, Faces view state, Web Flow executions and snapshots |
 
-Đừng coi một bản build không có lỗi compile là bằng chứng toàn bộ nhóm đã tương thích. Component tùy biến hoặc JAR bên thứ ba có thể chỉ được nạp lúc render, restore view hoặc xử lý event.
+Never treat a compile-clean build as proof that the entire group is compatible. Custom components or third-party JARs may load only during rendering, view restoration, or event processing.
 
-## 2. Chọn đích theo một ma trận tương thích có nguồn
+## 2. Select Targets From a Sourced Compatibility Matrix
 
-Tên Jakarta Faces không đủ để kết luận package Java đang dùng. Faces 2.3 thuộc thế hệ Jakarta EE 8 nhưng vẫn ở hệ `javax.*`; thay đổi sang `jakarta.faces.*` xuất hiện ở Faces 3.0. Xem [Jakarta Server Faces 3.0](https://jakarta.ee/specifications/faces/3.0/).
+The name "Jakarta Faces" alone does not tell you which Java packages are used. Faces 2.3 belonged to Jakarta EE 8 yet stayed on `javax.*`; the shift to `jakarta.faces.*` happened in Faces 3.0. See [Jakarta Server Faces 3.0](https://jakarta.ee/specifications/faces/3.0/).
 
-Các mốc cần phân biệt:
+Key milestones to distinguish:
 
-| Mốc Faces | Điểm ảnh hưởng khi nâng cấp |
+| Faces Milestone | Impact on Upgrade |
 | --- | --- |
-| Faces 3.0 | Chuyển namespace Java từ `javax.faces` sang `jakarta.faces` |
-| Faces 4.0 | Bỏ native managed beans, hỗ trợ JSP và một số API cũ; dùng URN Facelets mới |
-| Faces 4.1 | Thuộc Jakarta EE 11, yêu cầu Java SE 17 trở lên |
+| Faces 3.0 | Shifts Java namespace from `javax.faces` to `jakarta.faces` |
+| Faces 4.0 | Removes native managed beans, JSP support, and several legacy APIs; introduces new Facelets URNs |
+| Faces 4.1 | Part of Jakarta EE 11; requires Java SE 17 or higher |
 
-Các thay đổi của Faces 4.0 được liệt kê trong [trang đặc tả Faces 4.0](https://jakarta.ee/specifications/faces/4.0/); mức Java tối thiểu của Faces 4.1 nằm trong [trang đặc tả Faces 4.1](https://jakarta.ee/specifications/faces/4.1/).
+Changes in Faces 4.0 are listed in the [Faces 4.0 specification page](https://jakarta.ee/specifications/faces/4.0/); the minimum Java version for Faces 4.1 is specified in the [Faces 4.1 specification page](https://jakarta.ee/specifications/faces/4.1/).
 
-Phía Spring Web Flow cũng có baseline riêng:
+Spring Web Flow also sets its own baselines:
 
-| Dòng Web Flow | Yêu cầu được tài liệu nêu | Hệ quả với tích hợp Faces |
+| Web Flow Line | Documented Requirements | Impact on Faces Integration |
 | --- | --- | --- |
-| Web Flow 3.0 | Java 17+, Spring Framework 6.0+ | Tích hợp yêu cầu Faces 4.0+ |
-| Web Flow 4.0 | Java 17+, Spring Framework 7.0, Servlet 6.1 | Tích hợp yêu cầu Faces 4.1+ |
+| Web Flow 3.0 | Java 17+, Spring Framework 6.0+ | Integration requires Faces 4.0+ |
+| Web Flow 4.0 | Java 17+, Spring Framework 7.0, Servlet 6.1 | Integration requires Faces 4.1+ |
 
-Đối chiếu với [hướng dẫn Web Flow 3.0](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/) và [hướng dẫn Web Flow 4.0](https://docs.spring.io/spring-webflow/docs/current/reference/). Dấu `+` mô tả mức tối thiểu trong tài liệu, không chứng minh mọi tổ hợp phiên bản tương lai đã được kiểm thử cùng nhau.
+Cross-check the [Web Flow 3.0 Guide](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/) and the [Web Flow 4.0 Guide](https://docs.spring.io/spring-webflow/docs/current/reference/). The `+` sign indicates the minimum stated in docs, not proof that every future version combination has been tested together.
 
-Một đích nâng cấp phải chốt cả patch version và nguồn cung cấp runtime. Ví dụ, chọn Web Flow 3.0/Faces 4.0 trên nền Jakarta EE 10 là một phạm vi khác với Web Flow 4.0/Faces 4.1 trên nền Servlet 6.1. Không ghép Web Flow 4.0 với một runtime chỉ cung cấp Faces 4.0 rồi kỳ vọng chỉ sửa import là đủ.
+An upgrade target must lock both patch versions and runtime providers. For example, targeting Web Flow 3.0/Faces 4.0 on Jakarta EE 10 is a distinct scope from Web Flow 4.0/Faces 4.1 on Servlet 6.1. Do not pair Web Flow 4.0 with a runtime supplying only Faces 4.0 and expect import fixes alone to suffice.
 
-Đặc tả Faces 4.1 dựa trên Servlet 6.1, EL 6.0, CDI 4.1 và Bean Validation 3.1. Đây là các lớp cần đối chiếu nếu tự lắp runtime trên servlet container, thay vì dùng server cung cấp sẵn nền Jakarta tương ứng. Xem [các công nghệ liên quan trong đặc tả Faces 4.1](https://jakarta.ee/specifications/faces/4.1/jakarta-faces-4.1.html).
+The Faces 4.1 specification rests on Servlet 6.1, EL 6.0, CDI 4.1, and Bean Validation 3.1. Those are the layers to align if assembling a runtime on a plain servlet container instead of using an application server providing the corresponding Jakarta platform. See [related technologies in the Faces 4.1 spec](https://jakarta.ee/specifications/faces/4.1/jakarta-faces-4.1.html).
 
-## 3. Kiểm kê dependency và quyền sở hữu runtime
+## 3. Inventory Dependencies and Runtime Ownership
 
-Lập danh sách phiên bản thực sự được resolve và được đóng gói, không chỉ các dependency khai báo trực tiếp.
+List versions that are actually resolved and packaged, not just directly declared dependencies.
 
-Những điểm cần kiểm tra:
+Check the following:
 
-- `spring-webflow` và `spring-faces` dùng cùng bản phát hành thích hợp.
-- Chỉ một Faces implementation được chọn trong classloader ứng dụng: Mojarra hoặc MyFaces theo đích đã kiểm chứng.
-- Không có JAR component còn tham chiếu `javax.faces.*` trong runtime Jakarta.
-- Không đóng gói thêm một bản Faces/CDI/EL cạnh bản server đang cung cấp ngoài chủ đích.
-- Thư viện extension, theme và component tùy biến được nâng cùng dòng tương thích.
-- Không còn artifact cũ được chép thủ công trong `WEB-INF/lib` nhưng không xuất hiện trong dependency tree.
+- `spring-webflow` and `spring-faces` use the same matching release.
+- Only one Faces implementation is present in the application classloader: Mojarra or MyFaces according to the verified target.
+- No component JAR still references `javax.faces.*` on a Jakarta runtime.
+- Do not unintentionally package an extra Faces/CDI/EL copy alongside server-provided ones.
+- Extension, theme, and custom component libraries are upgraded to compatible versions.
+- No legacy artifacts were manually dropped into `WEB-INF/lib` outside the dependency tree.
 
-Các lệnh minh họa khi áp dụng trong dự án Maven:
+Illustrative commands for a Maven project:
 
 ```text
 mvn dependency:tree
@@ -80,23 +80,23 @@ mvn help:effective-pom
 jar tf application.war
 ```
 
-Đây là hướng dẫn kiểm kê, không phải bằng chứng các lệnh đã được chạy cho một ứng dụng cụ thể. Nếu dự án dùng công cụ khác, cần lấy báo cáo tương đương về dependency đã resolve và nội dung artifact cuối.
+These are inventory guidelines, not proof that commands were executed for any specific application. If the project uses another build tool, obtain an equivalent report of resolved dependencies and final artifact contents.
 
-### 3.1. Server cung cấp sẵn hay ứng dụng tự đóng gói?
+### 3.1. Server-Provided or Application-Packaged?
 
-| Cách triển khai | Câu hỏi cần trả lời |
+| Deployment Style | Questions to Answer |
 | --- | --- |
-| Jakarta EE server cung cấp Faces/CDI/EL | Phiên bản server cung cấp có khớp đích không? API nào dùng scope `provided`? |
-| Servlet container với runtime do ứng dụng bổ sung | Đã có implementation Faces, CDI và EL cần thiết chưa? Ai khởi tạo chúng? |
-| Ứng dụng chủ động thay implementation của server | Có cơ chế chính thức để tắt hoặc cô lập module server không? |
+| Jakarta EE server supplies Faces/CDI/EL | Do server-provided versions match the target? Which APIs use `provided` scope? |
+| Servlet container with app-supplied runtime | Are the required Faces, CDI, and EL implementations included? Who bootstraps them? |
+| App intentionally overrides server implementation | Is there an official mechanism to disable or isolate the server module? |
 
-Chỉ thêm `jakarta.faces-api` không tạo ra một Faces runtime hoàn chỉnh. Ngược lại, thêm cả hai implementation cũng không làm tăng khả năng tương thích; nó có thể tạo factory, service provider hoặc class trùng nhau.
+Adding only `jakarta.faces-api` does not provide a runnable Faces implementation. Conversely, bundling two implementations does not improve compatibility; it can cause duplicate factories, service providers, or classes.
 
-Không thêm JAR JSF cũ chỉ để làm biến mất `ClassNotFoundException: javax.faces...` trong ứng dụng Jakarta. Exception đó thường là dấu hiệu một dependency chưa được chuyển sang đúng thế hệ.
+Do not add legacy JSF JARs just to silence `ClassNotFoundException: javax.faces...` in a Jakarta app. That exception usually signals a dependency not yet migrated to the right generation.
 
-### 3.2. Ví dụ chọn đúng biến thể component
+### 3.2. Example: Selecting the Right Component Variant
 
-Một số dòng PrimeFaces xuất bản riêng artifact Jakarta thông qua classifier. Ví dụ khai báo sau chỉ phù hợp với phiên bản thực sự có biến thể đó:
+Some PrimeFaces lines publish dedicated Jakarta artifacts via a classifier. The following snippet applies only to versions that actually publish that variant:
 
 ```xml
 <dependency>
@@ -107,29 +107,29 @@ Một số dòng PrimeFaces xuất bản riêng artifact Jakarta thông qua clas
 </dependency>
 ```
 
-POM của bản PrimeFaces 15.0.0 có cấu hình tạo artifact với classifier `jakarta`. Đây là ví dụ cụ thể về cách đóng gói, không phải khuyến nghị chọn bản đó cho mọi dự án hoặc khẳng định mọi dòng PrimeFaces đều dùng cùng quy ước. Xem [POM PrimeFaces 15.0.0](https://github.com/primefaces/primefaces/blob/15.0.0/primefaces/pom.xml).
+PrimeFaces 15.0.0's POM builds an artifact with the `jakarta` classifier. This is a concrete packaging example, not a recommendation to pick that exact version for every project or a claim that all PrimeFaces lines use the same convention. See [PrimeFaces 15.0.0 POM](https://github.com/primefaces/primefaces/blob/15.0.0/primefaces/pom.xml).
 
-## 4. Chuyển namespace có chọn lọc: Java, descriptor và Facelets
+## 4. Selective Namespace Migration: Java, Descriptors, and Facelets
 
-Có nhiều loại namespace khác nhau; chúng không được chuyển bằng một thao tác thay chuỗi toàn cục.
+Different namespaces exist; they cannot be converted with one global string replacement.
 
-| Loại | Ví dụ chuyển đổi |
+| Category | Example Conversion |
 | --- | --- |
-| Package Java EE đã chuyển | `javax.faces.context.FacesContext` → `jakarta.faces.context.FacesContext` |
-| Servlet API | `javax.servlet.*` → `jakarta.servlet.*` khi chuyển sang runtime Jakarta tương ứng |
+| Migrated Java EE packages | `javax.faces.context.FacesContext` → `jakarta.faces.context.FacesContext` |
+| Servlet API | `javax.servlet.*` → `jakarta.servlet.*` when moving to a matching Jakarta runtime |
 | Validation API | `javax.validation.*` → `jakarta.validation.*` |
-| Inject/CDI | Các import tương ứng chuyển sang `jakarta.inject.*`, `jakarta.enterprise.*` |
-| Descriptor Jakarta EE | XML namespace/schema phải phù hợp với version descriptor |
-| Tag library Faces | Ví dụ `jakarta.faces.html`, `jakarta.faces.core`, `jakarta.faces.facelets` |
-| Tag library bên thứ ba | Theo tài liệu của thư viện, không suy từ package Java |
+| Inject/CDI | Corresponding imports move to `jakarta.inject.*`, `jakarta.enterprise.*` |
+| Jakarta EE descriptors | XML namespaces/schemas must match the descriptor version |
+| Faces tag libraries | e.g., `jakarta.faces.html`, `jakarta.faces.core`, `jakarta.faces.facelets` |
+| Third-party tag libraries | Follow each library's docs; do not guess from Java packages |
 
-Các package thuộc Java SE như `javax.sql.DataSource`, `javax.naming.*`, `javax.crypto.*` hoặc `javax.xml.parsers.*` không được đổi sang một tên `jakarta` tự suy ra.
+Java SE packages such as `javax.sql.DataSource`, `javax.naming.*`, `javax.crypto.*`, or `javax.xml.parsers.*` must never be changed to an invented `jakarta` name.
 
-Ngoài import trong source, kiểm tra tên lớp nằm trong XML, reflection, service provider, annotation, custom renderer, converter, validator và listener. Một lớp đã compile từ trước không đổi tham chiếu nhị phân chỉ vì source của ứng dụng đã đổi import.
+Beyond source imports, inspect class names in XML, reflection, service providers, annotations, custom renderers, converters, validators, and listeners. A precompiled class does not change its binary references merely because application source updated its imports.
 
-### 4.1. Descriptor phải có namespace và version đồng nhất
+### 4.1. Descriptors Must Align Namespace and Version
 
-Ví dụ tối thiểu cho `faces-config.xml` ở đích Faces 4.0:
+Minimal example for `faces-config.xml` targeting Faces 4.0:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -141,13 +141,13 @@ Ví dụ tối thiểu cho `faces-config.xml` ở đích Faces 4.0:
 </faces-config>
 ```
 
-Đây chỉ là phần khung namespace. Khi sửa file thật, giữ các đăng ký application, factory, converter, validator và resource handler vẫn cần thiết. Không thay toàn bộ cấu hình cũ bằng file rỗng.
+This shows only the namespace skeleton. When editing real files, keep all necessary application, factory, converter, validator, and resource handler registrations. Never replace an existing config with an empty file.
 
-Chọn schema đúng cho đích đã chốt; không đổi riêng `version` rồi để namespace hoặc schema của thế hệ khác. Các descriptor của thư viện và CDI cũng cần được xem xét theo runtime tương ứng.
+Choose the right schema for your target; do not bump `version` alone while leaving an older generation's namespace or schema. Library and CDI descriptors must also match the target runtime.
 
-### 4.2. Namespace tag không phải địa chỉ tải thư viện
+### 4.2. Tag Namespaces Are Not Download URLs
 
-Một trang Facelets cho Faces 4 có thể dùng:
+A Facelets page for Faces 4 may use:
 
 ```xml
 <html xmlns="http://www.w3.org/1999/xhtml"
@@ -158,25 +158,25 @@ Một trang Facelets cho Faces 4 có thể dùng:
 </html>
 ```
 
-Namespace `p` phải được component library đã chọn hỗ trợ. Không tự đổi nó thành `jakarta.primefaces` hoặc suy rằng mọi namespace cũ phải bị thay giống package Java.
+The `p` namespace must be supported by the chosen component library. Do not rename it to `jakarta.primefaces` or assume all legacy URIs change just like Java packages.
 
-Với Faces 4.0, các URI tag library Faces cũ vẫn được hỗ trợ theo hướng dẫn chuyển đổi Jakarta EE 10, dù nên chuyển sang URN mới khi phù hợp. Vì vậy, chỉ thấy URI cũ trong XHTML chưa đủ để kết luận nó là nguyên nhân lỗi. Xem [hướng dẫn Faces 4.0 trong Jakarta EE 10](https://jakarta.ee/news/developer-guide-for-jakarta-ee-10-and-microprofile-6.0/).
+In Faces 4.0, legacy Faces tag library URIs remain supported according to the Jakarta EE 10 migration guide, though moving to the new URNs is recommended where appropriate. Thus, seeing an old URI in XHTML does not automatically prove it is the cause of a failure. See [Faces 4.0 guidance in Jakarta EE 10](https://jakarta.ee/news/developer-guide-for-jakarta-ee-10-and-microprofile-6.0/).
 
-## 5. Chuyển bean và scope mà không tạo hai chủ sở hữu
+## 5. Migrating Beans and Scopes Without Creating Two Owners
 
-Faces 4.0 bỏ native managed beans. Một lớp dùng `javax.faces.bean.ManagedBean` không thể được sửa đơn giản thành `jakarta.faces.bean.ManagedBean` rồi tiếp tục dùng như cũ.
+Faces 4.0 removes native managed beans. A class using `javax.faces.bean.ManagedBean` cannot simply be edited to `jakarta.faces.bean.ManagedBean` and keep working as before.
 
-Trước khi chuyển, phân loại từng đối tượng:
+Before migrating, classify each object:
 
-| Đối tượng hiện tại | Chủ sở hữu sau nâng cấp cần xác định |
+| Current Object | Post-Upgrade Owner to Establish |
 | --- | --- |
-| Bean trang JSF độc lập | Có thể chuyển sang CDI nếu phù hợp và có CDI runtime |
-| Service nghiệp vụ của Spring | Tiếp tục do Spring quản lý, giữ transaction và dependency injection |
-| DTO được `<var>` của Web Flow tạo | Tiếp tục thuộc flow, không tự gắn thêm `@Named` hoặc `@Component` |
-| Dữ liệu dùng qua các state/subflow | Giữ scope và mapping của Web Flow theo hợp đồng hành trình |
-| Converter/validator có injection | Chọn cơ chế quản lý được Faces/CDI hoặc tích hợp hiện tại hỗ trợ |
+| Standalone JSF page bean | Can move to CDI if appropriate and a CDI runtime exists |
+| Spring business service | Remains Spring-managed, preserving transactions and DI |
+| DTO created by Web Flow `<var>` | Remains owned by the flow; do not slap on `@Named` or `@Component` |
+| Data shared across states/subflows | Preserve Web Flow scopes and mappings per journey contract |
+| Converter/validator needing injection | Choose a management mechanism supported by Faces/CDI or the active integration |
 
-### 5.1. Ví dụ bean trang độc lập dùng CDI
+### 5.1. Example Standalone Page Bean Using CDI
 
 ```java
 import java.io.Serializable;
@@ -200,29 +200,29 @@ public class LegacyPage implements Serializable {
 }
 ```
 
-Ví dụ áp dụng cho bean trang do CDI quản lý. `jakarta.faces.view.ViewScoped` là scope CDI có yêu cầu về serialization và khả năng proxy của bean; nó không phải Web Flow `viewScope`. Xem [API ViewScoped](https://jakarta.ee/specifications/faces/4.1/apidocs/jakarta.faces/jakarta/faces/view/ViewScoped.html).
+This example applies to a CDI-managed page bean. `jakarta.faces.view.ViewScoped` is a CDI scope requiring serializability and proxyability; it is not Web Flow's `viewScope`. See the [ViewScoped API](https://jakarta.ee/specifications/faces/4.1/apidocs/jakarta.faces/jakarta/faces/view/ViewScoped.html).
 
-`@Named` không tự biến service Spring thành bean CDI. Nếu một bean CDI cần gọi service Spring, phải có cơ chế tích hợp được cấu hình và kiểm thử; không đổi `@Autowired` thành `@Inject` rồi giả định mọi dependency sẽ tự nối.
+`@Named` does not automatically turn a Spring service into a CDI bean. If a CDI bean needs to call a Spring service, a properly configured and tested integration mechanism is required; do not switch `@Autowired` to `@Inject` assuming everything wires itself.
 
-### 5.2. DTO của flow nên giữ cách tạo rõ ràng
+### 5.2. Flow DTOs Should Keep Explicit Ownership
 
 ```xml
 <var name="registrationForm" class="example.RegistrationForm"/>
 ```
 
-Nếu XHTML đang resolve `registrationForm` từ flow, việc thêm một bean CDI cùng tên có thể tạo hai instance với hai vòng đời khác nhau. Triệu chứng thường là view hiển thị dữ liệu từ một instance trong khi action đọc instance khác.
+If XHTML resolves `registrationForm` from the flow, adding a CDI bean with the same name can create two instances with conflicting lifecycles. A classic symptom is the view displaying data from one instance while actions read another.
 
-Tương tự, `jakarta.faces.flow.FlowScoped` của Faces không phải `flowScope` của Spring Web Flow. Chuyển annotation theo tên gần giống không bảo toàn các transition, input/output của subflow hoặc thời điểm dọn dữ liệu.
+Similarly, Faces' `jakarta.faces.flow.FlowScoped` is not Spring Web Flow's `flowScope`. Swapping annotations by name similarity does not preserve transitions, subflow inputs/outputs, or cleanup timing.
 
-Nếu ứng dụng sử dụng `SpringBeanFacesELResolver` để tra service Spring từ Faces, kiểm tra nó trong cấu hình hiện tại và context chứa service. Resolver đó giải quyết việc tra bean Spring, không cung cấp toàn bộ CDI runtime. Xem [tích hợp JSF của Spring Framework](https://docs.spring.io/spring-framework/reference/6.2/web/integration.html).
+If the app uses `SpringBeanFacesELResolver` to look up Spring services from Faces, verify it in the active config and service-bearing context. That resolver handles Spring bean lookup, not a full CDI runtime. See [Spring Framework JSF Integration](https://docs.spring.io/spring-framework/reference/6.2/web/integration.html).
 
-## 6. Giữ đúng lớp tích hợp Faces với Spring Web Flow
+## 6. Preserve the Faces–Spring Web Flow Integration Layer
 
-### 6.1. Khởi tạo FacesServlet, nhưng giữ đường request của flow
+### 6.1. Initialize FacesServlet, While Keeping the Flow Request Path
 
-Với tích hợp Web Flow/Faces, FacesServlet cần được khởi tạo để Faces runtime bootstrap. Tuy nhiên, request của flow thường đi qua Spring `DispatcherServlet`; không đổi tất cả form action sang URL trực tiếp của FacesServlet.
+With Web Flow/Faces integration, `FacesServlet` must be initialized so the Faces runtime bootstraps. However, flow requests normally route through Spring's `DispatcherServlet`; do not rewrite form actions to hit `FacesServlet` URLs directly.
 
-Phần cấu hình servlet minh họa trong `web.xml` Jakarta:
+Illustrative servlet snippet in a Jakarta `web.xml`:
 
 ```xml
 <servlet>
@@ -237,20 +237,20 @@ Phần cấu hình servlet minh họa trong `web.xml` Jakarta:
 </servlet-mapping>
 ```
 
-Đây là trích đoạn, không phải `web.xml` đầy đủ. Giữ mapping và cấu hình DispatcherServlet của ứng dụng. Kiểm tra filter của component library: filter chỉ gắn với tên FacesServlet có thể không chạy trên request thực tế đi qua DispatcherServlet.
+This is an excerpt, not a complete `web.xml`. Retain your application's `DispatcherServlet` mappings and config. Inspect component-library filters: a filter mapped solely to `FacesServlet` by servlet name may not run on requests routed through `DispatcherServlet`.
 
-### 6.2. Dùng thành phần tích hợp chuyên biệt
+### 6.2. Use Dedicated Integration Components
 
-Các điểm cần giữ sau khi đổi dependency:
+Items to retain after updating dependencies:
 
-- Flow builder services dành cho Faces, thay vì cấu hình MVC view factory thông thường.
-- `FlowFacesContextLifecycleListener` cho vòng đời FacesContext của request Web Flow.
-- `JsfFlowHandlerAdapter` cho cách nhận diện Ajax theo Faces.
-- Handler phục vụ resource Faces/component qua mapping phù hợp.
+- Faces-specific flow builder services instead of plain MVC view factory configuration.
+- `FlowFacesContextLifecycleListener` for the `FacesContext` lifecycle on Web Flow requests.
+- `JsfFlowHandlerAdapter` for Faces-aware Ajax detection.
+- Handlers serving Faces/component resources under appropriate mappings.
 
-`FlowFacesContextLifecycleListener` tạo FacesContext khi request được gửi vào và giải phóng sau xử lý. `JsfFlowHandlerAdapter` thay Ajax handler mặc định bằng handler dành cho JSF. Xem [API lifecycle listener](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/faces/webflow/FlowFacesContextLifecycleListener.html) và [API JsfFlowHandlerAdapter](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/faces/webflow/JsfFlowHandlerAdapter.html).
+`FlowFacesContextLifecycleListener` creates `FacesContext` on request entry and releases it afterward. `JsfFlowHandlerAdapter` replaces the default Ajax handler with one tailored for JSF. See the [FlowFacesContextLifecycleListener API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/faces/webflow/FlowFacesContextLifecycleListener.html) and [JsfFlowHandlerAdapter API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/faces/webflow/JsfFlowHandlerAdapter.html).
 
-Ví dụ cấu hình Java cho phần tích hợp flow; context MVC và bootstrap servlet vẫn phải được cung cấp bởi ứng dụng:
+Example Java configuration for flow integration; the MVC context and servlet bootstrap must still be supplied by the application:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -297,40 +297,40 @@ public class FacesFlowConfig extends AbstractFacesFlowConfiguration {
 }
 ```
 
-`AbstractFacesFlowConfiguration` cung cấp builder dành cho tích hợp Faces và các bean xử lý resource tương ứng. Không đăng ký trùng các handler resource nếu cấu hình đang dùng đã cung cấp chúng. Xem [API AbstractFacesFlowConfiguration](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/faces/config/AbstractFacesFlowConfiguration.html).
+`AbstractFacesFlowConfiguration` provides builders for Faces integration and corresponding resource-handling beans. Do not register duplicate resource handlers if your existing setup already provides them. See [AbstractFacesFlowConfiguration API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/faces/config/AbstractFacesFlowConfiguration.html).
 
-Form của flow phải post về URL chứa execution key thích hợp. `FlowViewHandler` tham gia cung cấp action URL này cho form JSF. Nếu render được nhưng submit làm mở flow mới hoặc đi vào trang JSF độc lập, kiểm tra form action và chuỗi tích hợp trước khi sửa transition. Xem [API FlowViewHandler](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/faces/webflow/FlowViewHandler.html).
+Flow forms must post back to a URL carrying the proper execution key. `FlowViewHandler` participates in supplying this action URL to JSF forms. If a page renders yet submitting opens a brand-new flow or lands on a standalone JSF page, inspect the form action and integration chain before editing transitions. See [FlowViewHandler API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/faces/webflow/FlowViewHandler.html).
 
-## 7. Nâng thư viện component theo từng nhóm thay đổi
+## 7. Upgrade Component Libraries by Change Group
 
-Đổi sang JAR Jakarta chỉ giải quyết một lớp tương thích nhị phân. API component, renderer, JavaScript và CSS vẫn có thể thay đổi độc lập.
+Switching to a Jakarta JAR only solves one layer of binary compatibility. Component APIs, renderers, JavaScript, and CSS can still evolve independently.
 
-Lập danh sách component thực sự dùng:
+Inventory components actually in use:
 
-| Nhóm | Những điểm cần kiểm tra khi nâng |
+| Group | What to Check When Upgrading |
 | --- | --- |
-| Input/converter | Kiểu value, conversion, thông báo lỗi, thuộc tính bị đổi tên |
-| Data table/tree | Selection, lazy model, row key, sort/filter và trạng thái phân trang |
-| Ajax/dialog | Phạm vi process/update, widget API, dynamic content và form chứa component |
-| Upload/download | Multipart handling, filter, Servlet mapping, API file và validation |
-| Theme/CSS | Tên theme, cấu trúc DOM, icon và selector tùy biến |
-| Component tự viết | Base class, renderer, taglib, resource dependency và JavaScript |
+| Input/converter | Value types, conversion, error messages, renamed attributes |
+| Data table/tree | Selection, lazy models, row keys, sorting/filtering, pagination state |
+| Ajax/dialog | `process`/`update` scopes, widget APIs, dynamic content, enclosing forms |
+| Upload/download | Multipart handling, filters, Servlet mappings, file APIs, validation |
+| Theme/CSS | Theme names, DOM structure, icons, custom selectors |
+| Custom components | Base classes, renderers, taglibs, resource dependencies, JavaScript |
 
-Đọc migration guide của từng major version đi qua, không chỉ release note của đích cuối.
+Read the migration guide for every major version crossed, not only the final target's release notes.
 
-Ví dụ trong hướng dẫn PrimeFaces 14 → 15: hỗ trợ Apache Commons FileUpload cũ bị bỏ; một số thuộc tính validation file chuyển sang `p:validateFile`; theme và cấu trúc phần tử paginator cũng có thay đổi. Đây là thay đổi hành vi cần sửa và kiểm tra, không phải lỗi có thể xử lý bằng thêm dependency thiếu. Xem [migration guide PrimeFaces 15](https://github.com/primefaces/primefaces/blob/15.0.0/docs/migrationguide/15_0_0.md).
+For example, in the PrimeFaces 14 → 15 guide: legacy Apache Commons FileUpload support was removed; several file validation attributes moved to `p:validateFile`; themes and paginator element structures also changed. These are behavioral/API changes to fix and test, not errors solved by adding missing dependencies. See [PrimeFaces 15 Migration Guide](https://github.com/primefaces/primefaces/blob/15.0.0/docs/migrationguide/15_0_0.md).
 
-Nếu dùng OmniFaces, cũng phải chọn theo runtime. OmniFaces 4.x công bố mức tối thiểu Java 11/Faces 3.0/CDI 3.0, còn 5.x chuyển mức tối thiểu sang Java 17/Faces 4.1/Servlet 6.1/CDI 4.1. Đây không phải lý do tự động chọn cùng major cho mọi dự án. Xem [yêu cầu tối thiểu của OmniFaces](https://omnifaces.org/).
+If using OmniFaces, match it to your runtime too. OmniFaces 4.x specifies minimums of Java 11/Faces 3.0/CDI 3.0, while 5.x raises minimums to Java 17/Faces 4.1/Servlet 6.1/CDI 4.1. That is no reason to blindly adopt the same major everywhere. See [OmniFaces minimum requirements](https://omnifaces.org/).
 
-OmniFaces 5.0 còn thay đổi namespace tag và loại bỏ các API đã deprecated trong dòng trước. Nếu nâng thư viện tiện ích cùng lúc với Faces, tách các thay đổi này trong danh sách sửa để không nhầm lỗi taglib với lỗi Web Flow. Xem [thay đổi OmniFaces 5.0](https://showcase.omnifaces.org/whatsnew).
+OmniFaces 5.0 also changes tag namespaces and removes APIs deprecated in the prior line. If upgrading utility libraries alongside Faces, separate these changes in your checklist so taglib errors are not mistaken for Web Flow failures. See [OmniFaces 5.0 changes](https://showcase.omnifaces.org/whatsnew).
 
-Nếu thư viện component cũ không có bản Jakarta tương thích, lựa chọn cần được cụ thể hóa: thay component, thay thư viện ở các trang liên quan, hoặc duy trì ứng dụng cũ trong runtime tách biệt trong thời gian chuyển đổi. Trộn JAR `javax` vào classloader Jakarta không tạo ra một cầu nối tương thích.
+If a legacy component library lacks a Jakarta-compatible release, formalize the path forward: replace the component, swap the library on affected pages, or keep the old app on an isolated runtime during transition. Mixing `javax` JARs into a Jakarta classloader does not build a compatibility bridge.
 
-## 8. Dùng một màn hình flow nhỏ làm mốc kiểm tra
+## 8. Use a Small Flow Screen as a Verification Checkpoint
 
-Chọn một flow có ít nhất hai bước, một input có validation, một nút chuyển state và một request Ajax. Nó cần đủ để bộc lộ lỗi vòng đời, thay vì chỉ kiểm tra trang tĩnh.
+Pick a flow with at least two steps, one validated input, one state-transition button, and one Ajax request. It should exercise enough of the lifecycle to expose lifecycle bugs rather than checking static rendering alone.
 
-### 8.1. Form thuộc flow
+### 8.1. Flow-Owned Form
 
 ```java
 package example;
@@ -354,9 +354,9 @@ public class RegistrationForm implements Serializable {
 }
 ```
 
-DTO không có `@Named` hoặc `@Component`; nó được flow tạo. Bean Validation cần provider và tích hợp phù hợp trong runtime đích, không chỉ có annotation API trên classpath.
+This DTO has no `@Named` or `@Component`; it is instantiated by the flow. Bean Validation requires a matching provider and integration in the target runtime, not just the annotation API on the classpath.
 
-### 8.2. Định nghĩa flow
+### 8.2. Flow Definition
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -381,9 +381,9 @@ DTO không có `@Named` hoặc `@Component`; nó được flow tạo. Bean Valid
 </flow>
 ```
 
-Ví dụ chỉ kiểm tra giao diện và điều hướng; chưa ghi dữ liệu nghiệp vụ khi confirm. Với flow thật, giữ action service và kiểm thử transaction/idempotency riêng.
+This example verifies UI and navigation only; it does not persist business data on confirm. In real flows, preserve service actions and test transactions/idempotency separately.
 
-### 8.3. Trang nhập dùng Faces và PrimeFaces
+### 8.3. Input Page Using Faces and PrimeFaces
 
 ```xml
 <!DOCTYPE html>
@@ -391,17 +391,17 @@ Ví dụ chỉ kiểm tra giao diện và điều hướng; chưa ghi dữ liệ
       xmlns:h="jakarta.faces.html"
       xmlns:p="http://primefaces.org/ui">
 <h:head>
-    <title>Kiểm tra nâng cấp Faces</title>
+    <title>Faces Upgrade Verification</title>
 </h:head>
 <h:body>
     <h:form id="registration">
         <p:messages id="messages"/>
-        <p:outputLabel for="displayName" value="Tên hiển thị"/>
+        <p:outputLabel for="displayName" value="Display Name"/>
         <p:inputText id="displayName"
                      value="#{registrationForm.displayName}"
                      required="true"/>
         <p:commandButton id="next"
-                         value="Tiếp tục"
+                         value="Continue"
                          action="next"
                          process="@form"
                          update="@form"/>
@@ -410,148 +410,148 @@ Ví dụ chỉ kiểm tra giao diện và điều hướng; chưa ghi dữ liệ
 </html>
 ```
 
-Trang review tối thiểu có thể dùng command không Ajax để phân biệt đường submit toàn trang:
+The minimal review page can use non-Ajax commands to isolate full-page submission paths:
 
 ```xml
 <!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml"
       xmlns:h="jakarta.faces.html">
-<h:head><title>Xem lại</title></h:head>
+<h:head><title>Review</title></h:head>
 <h:body>
     <h:form id="review">
         <h:outputText value="#{registrationForm.displayName}"/>
-        <h:commandButton id="back" value="Quay lại" action="back"/>
-        <h:commandButton id="confirm" value="Xác nhận" action="confirm"/>
+        <h:commandButton id="back" value="Back" action="back"/>
+        <h:commandButton id="confirm" value="Confirm" action="confirm"/>
     </h:form>
 </h:body>
 </html>
 ```
 
-`action="next"`, `back` và `confirm` là các outcome để lớp tích hợp chuyển thành event của flow. Không thêm navigation rule Faces trùng tên chỉ để làm màn hình tiếp theo xuất hiện; cần kiểm tra flow thực sự chuyển đúng state.
+`action="next"`, `back`, and `confirm` are outcomes translated into flow events by the integration layer. Never add competing Faces navigation rules with the same names just to force the next view to appear; verify the flow actually transitions to the right state.
 
-## 9. Chẩn đoán postback, Ajax và resource sau nâng cấp
+## 9. Diagnosing Postbacks, Ajax, and Resources After Upgrading
 
-Một lần GET đầu tiên chưa đi qua toàn bộ vòng đời của Faces. Thực hiện cả submit sai dữ liệu, submit đúng, quay lại, Ajax và kết thúc flow.
+An initial GET request does not traverse the full Faces lifecycle. Exercise invalid submissions, valid submissions, back navigation, Ajax, and flow completion.
 
-### 9.1. Phân biệt các loại trạng thái
+### 9.1. Distinguish State Types
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| Faces view state | Khôi phục component tree và trạng thái của view |
-| Web Flow execution key | Tiếp tục đúng execution/snapshot của hành trình |
-| HTTP session/cookie | Gắn request với phiên ở server |
-| CSRF token | Kiểm tra yêu cầu theo cơ chế bảo vệ ứng dụng |
+| Faces view state | Restores the component tree and view state |
+| Web Flow execution key | Resumes the right journey execution/snapshot |
+| HTTP session/cookie | Binds the request to a server-side session |
+| CSRF token | Validates requests per the app's protection mechanism |
 
-Các giá trị này không thay thế nhau. Không chép cố định token từ bản cũ vào test mới; lấy chúng từ response/form hiện tại và giữ cùng session khi phát lại.
+These values are not interchangeable. Never hardcode tokens copied from an older release into new tests; extract them from the current response/form and keep the same session during replay.
 
-### 9.2. Với Ajax, kiểm tra cả response và dữ liệu
+### 9.2. For Ajax, Inspect Both Response and Payload
 
-Nếu bấm Next nhưng không thấy chuyển màn hình, kiểm tra:
+If clicking Next does not transition screens, check:
 
-1. JavaScript component có tải thành công và không có lỗi trên console không?
-2. Form action có đi qua đúng DispatcherServlet và mang execution key không?
-3. Request có submit đúng input, source component, view state và thông tin partial request không?
-4. Phạm vi `process` có chứa input cần cập nhật model không?
-5. Response có đúng dạng partial response/redirect mà client Faces mong đợi không?
-6. Có lỗi validation khiến action không được thực hiện không?
-7. Vùng `update` có tồn tại với client ID thực tế sau thay đổi component tree không?
+1. Did component JavaScript load cleanly with zero console errors?
+2. Does the form action route through `DispatcherServlet` and carry the execution key?
+3. Did the request submit the expected inputs, source component, view state, and partial-request markers?
+4. Does the `process` scope include inputs that must update the model?
+5. Is the response in the partial-response/redirect format expected by the Faces client?
+6. Did a validation error prevent the action from executing?
+7. Does the `update` target exist with the actual client ID after component tree changes?
 
-`update="@form"` chỉ quyết định phần được render lại; nó không có nghĩa mọi input đã được process. `immediate="true"` cũng không phải cách sửa tổng quát cho nút không chạy, vì nó thay đổi thời điểm xử lý và có thể bỏ qua bước cập nhật model mà hành trình cần.
+`update="@form"` controls only what gets re-rendered; it does not mean every input was processed. Nor is `immediate="true"` a blanket fix for a non-firing button, because it shifts phase execution and can skip model updates required by the journey.
 
-### 9.3. Với resource, HTTP 200 chưa đủ
+### 9.3. For Resources, HTTP 200 Is Not Enough
 
-Kiểm tra URL resource mà trang thực tế sinh ra, library name, query string và đường mapping sau reverse proxy. Một request JavaScript nhận HTTP 200 nhưng body là trang đăng nhập vẫn là lỗi.
+Inspect generated resource URLs, library names, query strings, and reverse-proxy path mappings. A JavaScript request returning HTTP 200 whose body is a login page is still broken.
 
-Tránh nạp đồng thời JavaScript Faces/component từ JAR mới và một bản cũ được chép thủ công hoặc cache lâu ở CDN. CSS cũ cũng có thể khiến component đúng dữ liệu nhưng sai bố cục, vùng bấm hoặc khả năng thao tác bằng bàn phím.
+Avoid loading Faces/component JavaScript from a new JAR alongside a manually copied old file or stale CDN cache. Outdated CSS can also leave a component functionally intact yet broken in layout, hit targets, or keyboard usability.
 
-## 10. Xây dựng bộ kiểm thử hồi quy theo hợp đồng hành trình
+## 10. Building a Journey-Contract Regression Suite
 
-Chia kiểm thử theo tầng để biết lỗi xuất hiện ở đâu:
+Layer tests so you can immediately pinpoint where failures occur:
 
-| Tầng | Bằng chứng cần có |
+| Layer | Required Evidence |
 | --- | --- |
-| Dependency và đóng gói | Đúng namespace, đúng biến thể component, không trùng implementation |
-| Bootstrap | Faces/CDI/EL và Spring context khởi tạo theo runtime đã chọn |
-| Flow execution | State, event, transition, subflow và input/output vẫn đúng |
-| Faces lifecycle | Restore view, decode, conversion, validation và cập nhật model đúng |
-| Trình duyệt/component | Ajax, widget, resource, dialog, upload và CSS hoạt động |
-| Service | Kết quả commit và chống ghi lặp vẫn đáp ứng hợp đồng |
+| Dependencies & packaging | Matching namespaces, matching component variants, no duplicate implementations |
+| Bootstrap | Faces/CDI/EL and Spring contexts initialize on the chosen runtime |
+| Flow execution | States, events, transitions, subflows, and inputs/outputs remain intact |
+| Faces lifecycle | Restore view, decode, conversion, validation, and model update succeed |
+| Browser/components | Ajax, widgets, resources, dialogs, uploads, and CSS work |
+| Services | Commits and duplicate-write guards honor contracts |
 
-Flow execution test có mock view không chứng minh renderer, JavaScript hay restore view thật đã hoạt động. Cần thêm kiểm thử trên runtime có Faces được bootstrap và một số kịch bản trình duyệt đại diện.
+Flow execution tests with mocked views do not prove renderers, JavaScript, or real view restoration work. Include tests on a runtime with Faces bootstrapped plus representative browser scenarios.
 
-Chuỗi kiểm thử cho flow nhỏ ở phần 8:
+Test sequence for the small flow in Section 8:
 
 ```text
-S1. Mở details bằng session mới, lấy form và token từ response.
-S2. Gửi tên rỗng qua command Ajax.
-    Mong đợi: còn details, có thông báo validation, không sang review.
-S3. Nhập tên hợp lệ, gửi Next với dữ liệu/token hiện tại.
-    Mong đợi: flow ở review, tên đúng, không lỗi JavaScript/partial response.
-S4. Bấm Back bằng command toàn trang.
-    Mong đợi: về details, model giữ tên đúng.
-S5. Chỉnh tên, gửi Next rồi Confirm.
-    Mong đợi: kết thúc đúng outcome và chỉ có tác dụng phụ được thiết kế.
-S6. Mở lại URL hoặc tab cũ.
-    Mong đợi: phản hồi theo chính sách execution/view hết hạn, không xác nhận lặp.
+S1. Open details in a fresh session; capture form and tokens from the response.
+S2. Submit an empty name via the Ajax command.
+    Expected: remains on details, displays validation message, does not advance to review.
+S3. Enter a valid name and trigger Next with current payload/tokens.
+    Expected: flow reaches review, name is accurate, zero JS/partial-response errors.
+S4. Click Back via full-page command.
+    Expected: returns to details, model preserves the name.
+S5. Edit the name, submit Next, then Confirm.
+    Expected: ends with expected outcome and only the intended side effects.
+S6. Reopen the old URL or tab.
+    Expected: responds per expired execution/view policy with no duplicate confirmation.
 ```
 
-Mở rộng theo component thật đang dùng: sort/filter bảng lazy, selection, converter tùy biến, upload, dialog động và composite component. Nếu có subflow, kiểm tra dữ liệu cha trước khi gọi, input của con và output khi con kết thúc.
+Expand coverage to real components in use: lazy table sort/filter, selection, custom converters, uploads, dynamic dialogs, and composite components. When subflows exist, verify parent data prior to call, child inputs, and outputs upon child completion.
 
-Với rolling deployment, thêm kịch bản tạo view/execution trên bản cũ rồi gửi request sau chuyển phiên bản. Chỉ đánh dấu hỗ trợ tiếp tục phiên cũ khi đã có bằng chứng cho đúng đường triển khai đó.
+For rolling deployments, add a scenario creating a view/execution on the old version and submitting after version cutover. Only mark cross-version session continuation as supported when verified along that exact deployment path.
 
-## 11. Triển khai và phục hồi khi view/session cũ không tương thích
+## 11. Deploying and Recovering When Old Views/Sessions Are Incompatible
 
-Faces view state và snapshot Web Flow có thể chứa trạng thái gắn với lớp Java, component tree, renderer hoặc định nghĩa flow của bản cũ. Đổi package từ `javax` sang `jakarta`, thay component hoặc đổi model có thể làm trạng thái đó không khôi phục được.
+Faces view state and Web Flow snapshots can embed state tied to Java classes, component trees, renderers, or flow definitions from the previous version. Changing packages from `javax` to `jakarta`, swapping components, or altering models can render that state unrestorable.
 
-Không coi việc giữ nguyên session cookie hoặc `serialVersionUID` là bằng chứng tương thích. Cũng không bắt mọi lỗi restore rồi tự động phát lại event xác nhận, vì nghiệp vụ có thể đã commit trước khi lỗi response xuất hiện.
+Never treat keeping the same session cookie or `serialVersionUID` as proof of compatibility. Nor should you catch every restore error and blindly replay confirmation events, because business actions may already have committed before the response failed.
 
-Chọn chính sách triển khai cụ thể:
+Choose an explicit deployment policy:
 
-| Chính sách | Điều kiện và hành vi cần làm rõ |
+| Policy | Conditions and Behaviors to Clarify |
 | --- | --- |
-| Để execution cũ hoàn tất trên cụm cũ | Ngừng nhận hành trình mới ở cụm cũ, định tuyến nhất quán và có thời hạn kết thúc |
-| Bắt đầu execution mới trên cụm mới | Lưu bản nháp bền vững, kiểm tra quyền khi mở lại, thông báo rõ cho người dùng |
-| Tiếp tục trực tiếp trạng thái cũ | Chỉ dùng khi đã có kiểm thử và thiết kế tương thích cho Faces state, model và execution |
+| Drain old executions on the old cluster | Stop routing new journeys to the old cluster, keep routing consistent, and enforce a drain window |
+| Start fresh executions on the new cluster | Persist durable drafts, check authorization on reopen, and communicate clearly to users |
+| Resume old state directly | Use only with tested, compatible designs for Faces state, models, and executions |
 
-Khi hai cụm dùng runtime không tương thích, cần cô lập không gian session/snapshot phù hợp. Sticky session đơn thuần không bảo đảm một node mới sẽ đọc được object cũ nếu kho dùng chung vẫn chứa trạng thái của bản trước.
+When two clusters run incompatible runtimes, isolate session/snapshot storage appropriately. Sticky sessions alone do not guarantee a new node can deserialize old objects if a shared store holds state from the prior release.
 
-Kế hoạch quay lui cũng phải xét trạng thái do bản mới tạo ra. Trả binary về bản cũ không có nghĩa bản cũ đọc được view hoặc session mới. Chuẩn bị cách tra kết quả nghiệp vụ, phục hồi từ bản nháp và dọn trạng thái tạm theo chính sách đã chọn.
+Rollback plans must also account for state created by the new release. Reverting binaries to the old release does not mean the old release can read new views or sessions. Prepare ways to look up business outcomes, recover from drafts, and clean up temporary state under your chosen policy.
 
-## 12. Chẩn đoán nhanh và bài thực hành nâng cấp
+## 12. Quick Diagnostics and Upgrade Exercise
 
-| Triệu chứng | Điểm kiểm tra trước |
+| Symptom | First Place to Check |
 | --- | --- |
-| `ClassNotFoundException` có `javax.faces` | Component/custom JAR cũ hoặc dependency bắc cầu sai thế hệ |
-| `NoSuchMethodError` trong Faces/component | API và implementation lệch phiên bản, JAR trùng hoặc extension chưa tương thích |
-| Bean không resolve hoặc dữ liệu tách đôi | Chủ sở hữu Spring/CDI/Web Flow, tên bean và EL resolver |
-| Không có CDI provider/context cần thiết | Runtime và cách bootstrap CDI, không chỉ annotation/import |
-| Unknown tag hoặc attribute | Namespace taglib, phiên bản component, thuộc tính đã bị bỏ |
-| Render được nhưng postback mở flow mới | Form action, execution key, adapter và wrapper tích hợp |
-| Ajax nhận HTML đầy đủ hoặc trang login | Adapter, filter/security, mapping và partial request/response |
-| View expired sau triển khai | Trạng thái phiên cũ, định tuyến và chính sách tương thích |
-| Upload hỏng sau đổi component | API upload, multipart handling, filter và validation file theo migration guide |
-| Giao diện sai dù server không báo lỗi | Theme, resource cache, DOM/CSS selector và JavaScript tùy biến |
+| `ClassNotFoundException` mentioning `javax.faces` | Legacy component/custom JAR or transitive dependency from the wrong generation |
+| `NoSuchMethodError` in Faces/components | API and implementation mismatch, duplicate JARs, or incompatible extension |
+| Bean fails to resolve or state splits in two | Spring/CDI/Web Flow ownership, bean names, and EL resolvers |
+| Missing required CDI provider/context | Runtime and CDI bootstrap setup, not just annotations/imports |
+| Unknown tag or attribute | Taglib namespace, component version, removed attributes |
+| Renders fine yet postback starts a new flow | Form action, execution key, adapter, and integration wrappers |
+| Ajax receives full HTML or login page | Adapter, filters/security, mappings, and partial request/response handling |
+| View expired after deployment | Legacy session state, routing, and compatibility policy |
+| Upload broken after component upgrade | Upload API, multipart handling, filters, and file validation per migration guide |
+| Broken layout despite zero server errors | Themes, resource caching, DOM/CSS selectors, and custom JavaScript |
 
-### Bài thực hành
+### Hands-On Exercise
 
-Giả sử ứng dụng cũ có một flow đăng ký dùng JSF, PrimeFaces, service Spring và một trang độc lập dùng native managed bean:
+Suppose a legacy application has a registration flow using JSF, PrimeFaces, Spring services, and a standalone page using a native managed bean:
 
-1. Chọn đích Web Flow/Faces/runtime, ghi rõ phiên bản và nguồn cung cấp từng API/implementation.
-2. Lập dependency inventory, xác định biến thể Jakarta của component và JAR tùy biến phải sửa.
-3. Chuyển import/descriptor có chọn lọc; giữ các package Java SE không đổi.
-4. Chuyển bean trang độc lập sang mô hình quản lý phù hợp; giữ DTO của flow do Web Flow tạo.
-5. Kiểm tra FacesServlet bootstrap, Faces builder services, listener, adapter và resource handling.
-6. Dựng flow nhỏ ở phần 8, kiểm tra validation, Ajax, postback và dữ liệu khi quay lại.
-7. Đưa lại từng component phức tạp và sửa theo migration guide của chính dòng phiên bản đó.
-8. Thử đường phiên cũ sau triển khai, đường phục hồi và đường quay lui đã chọn.
+1. Choose Web Flow/Faces/runtime targets, documenting exact versions and providers for every API/implementation.
+2. Build a dependency inventory, identifying Jakarta variants of components and custom JARs needing updates.
+3. Selectively migrate imports/descriptors; leave Java SE packages untouched.
+4. Move the standalone page bean to an appropriate management model; keep flow DTOs instantiated by Web Flow.
+5. Verify `FacesServlet` bootstrap, Faces builder services, listeners, adapters, and resource handling.
+6. Build the small flow from Section 8 and test validation, Ajax, postbacks, and data retention on Back.
+7. Reintroduce complex components one by one, updating according to each version line's migration guide.
+8. Test post-deploy legacy session handling, recovery paths, and the planned rollback path.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Bộ phiên bản có căn cứ từ tài liệu của Web Flow, Faces, runtime và component library.
-- Artifact triển khai không chứa các bản runtime/namespace xung đột ngoài chủ đích.
-- Mỗi model hoặc bean có chủ sở hữu và scope rõ ràng.
-- Binding, validation, postback, Ajax và subflow có bằng chứng kiểm thử trên đường thật cần bảo vệ.
-- Flow vẫn điều phối bằng state, event và transition; không thêm navigation cạnh tranh để che lỗi tích hợp.
-- Phiên cũ được tiếp tục hoặc kết thúc/phục hồi theo chính sách đã kiểm chứng.
+- Version set is grounded in official Web Flow, Faces, runtime, and component library docs.
+- Deployed artifacts contain no unintended conflicting runtimes or namespaces.
+- Every model or bean has clear ownership and scope.
+- Binding, validation, postbacks, Ajax, and subflows have test evidence on critical protected paths.
+- Flows continue orchestrating via states, events, and transitions; no competing navigation rules are added to mask integration errors.
+- Old sessions either resume or terminate/recover per a verified policy.
 
-Nâng cấp hoàn tất khi người dùng đi trọn hành trình trên runtime mới, dữ liệu và tác dụng phụ vẫn đúng, còn trạng thái không thể phục hồi được xử lý rõ ràng. Việc đổi namespace và dependency là bước mở đầu; hợp đồng giữa Faces, component library và Spring Web Flow mới quyết định ứng dụng có hoạt động đúng sau chuyển đổi hay không.
+An upgrade is complete when users complete the entire journey on the new runtime, data and side effects remain accurate, and unrecoverable states are handled cleanly. Updating namespaces and dependencies is only the opening step; the contract among Faces, component libraries, and Spring Web Flow determines whether the application works correctly after migration.

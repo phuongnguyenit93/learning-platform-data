@@ -1,62 +1,62 @@
-# Checksum, tác vụ quét và công bố tệp sau xử lý
+# Checksums, Scanning Jobs, and Post-Processing File Publication
 
-## 1. Bài toán: đã nhận tệp chưa có nghĩa được phép tải xuống
+## 1. The problem: receiving a file does not mean it is safe to download
 
-Một API nhận tài liệu hợp đồng, ảnh người dùng hoặc báo cáo CSV dung lượng lớn. Client upload xong và nhận phản hồi thành công. Nếu ứng dụng đưa ngay tệp vào vùng công khai, người khác có thể tải một tệp **bị hỏng, giả mạo định dạng hoặc chứa mã độc** trước khi các bước kiểm tra hoàn tất. Ngược lại, nếu chờ quét virus ngay trong request HTTP, upload lớn có thể timeout, chiếm thread và làm khó việc retry.
+An API accepts contract documents, user avatars, or large CSV reports. The client finishes uploading and receives a success response. If the application immediately exposes the file publicly, others may download a **corrupted, format-spoofed, or malware-laden** file before checks finish. Conversely, running virus scans synchronously inside the upload HTTP request can cause timeouts, tie up threads, and complicate retries for large files.
 
-Một thiết kế đáng tin cần tách ba lời khẳng định:
+A reliable design separates three assertions:
 
-1. **Đã nhận đủ bytes:** quá trình truyền và lưu tạm hoàn thành; checksum được xác minh theo hợp đồng.
-2. **Đã xử lý an toàn theo chính sách:** hệ thống đã xác định loại tệp, quét mã độc/nội dung và thu được verdict hợp lệ.
-3. **Đã công bố:** metadata và đường tải xuống được mở có kiểm soát **chỉ sau khi** các bước bắt buộc thành công.
+1. **All bytes received:** transfer and temporary storage finished; checksum is verified per contract.
+2. **Safely processed per policy:** the system identified the file type, scanned for malware/content policy violations, and obtained a valid verdict.
+3. **Published:** metadata and download paths are opened under access controls **only after** mandatory steps succeed.
 
-Trong chương **Tệp và dữ liệu lớn** của module **INTEGRATION_API_REST**, bài này kết nối thiết kế resource, URI, phương thức và mã trạng thái HTTP với xử lý bất đồng bộ, idempotency, bảo mật, hợp đồng dữ liệu và kiểm thử Java/Spring. Trọng tâm không phải thuật toán antivirus, mà là **giao thức REST và ranh giới tin cậy** xung quanh checksum, tác vụ quét và xuất bản.
+In the **Files and Large Payloads** chapter of module **INTEGRATION_API_REST**, this lesson links resource, URI, HTTP method, and status design with asynchronous processing, idempotency, security, data contracts, and Java/Spring testing. The focus is not antivirus algorithms, but **REST protocols and trust boundaries** around checksums, scanning jobs, and publication.
 
-Sau bài học, bạn sẽ biết thiết kế vòng đời tệp, phân biệt **integrity** với **safety**, triển khai lưu cách ly (*quarantine*), ghi công việc quét bền vững, đóng các cửa sổ race khi công bố, và kiểm thử việc **không tệp chưa đạt kiểm tra nào được phân phối**.
+After this lesson, you will know how to design the file lifecycle, distinguish **integrity** from **safety**, implement isolated storage (*quarantine*), record durable scan jobs, close publication race windows, and test that **no unvetted file is ever distributed**.
 
-## 2. Checksum không phải chứng nhận an toàn
+## 2. A checksum is not a safety certificate
 
-### 2.1. SHA-256 trả lời câu hỏi gì?
+### 2.1. What does SHA-256 answer?
 
-Client có thể tính **SHA-256 của đúng bytes nội dung tệp** trước khi upload, gửi giá trị kỳ vọng và để server tự tính lại từ bytes đã nhận:
+The client can compute **SHA-256 of the exact file content bytes** before uploading, send the expected digest, and have the server recompute it from the received bytes:
 
 ~~~text
 expectedSha256 (client)
          |
          v
-Upload bytes ----> Quarantine riêng tư
+Upload bytes ----> Private quarantine
          |                |
-         +---- SHA-256 ---+-- so expected
+         +---- SHA-256 ---+-- compare expected
                                 |
-                     khớp: tiếp tục kiểm tra
-                     khác: từ chối/không công bố
+                     match: continue checks
+                     mismatch: reject / do not publish
 ~~~
 
-Ví dụ tệp giả định có SHA-256 (dạng hex 64 ký tự):
+Example hypothetical file SHA-256 (64 hex characters):
 
 ~~~text
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 ~~~
 
-Đây là SHA-256 của **chuỗi bytes rỗng**; nó chỉ minh họa cú pháp. Một API tài liệu thường **không cho tệp rỗng** và phải kiểm tra kích thước độc lập. Với tệp thực, digest phụ thuộc **toàn bộ bytes**, không phụ thuộc tên tệp.
+This is the SHA-256 of an **empty byte string**; it illustrates syntax only. Document APIs typically **disallow empty files** and must check size independently. For real files, the digest depends on **all bytes**, never on the filename.
 
-Checksum giúp phát hiện sai lệch bytes do truyền/lưu/xử lý. Nó **không chứng minh** client đáng tin, không chứng minh nội dung an toàn và **không phải chữ ký số**: kẻ tấn công có thể sửa tệp rồi cung cấp SHA-256 mới tương ứng. Muốn xác minh **nguồn phát hành** hoặc tính xác thực từ một bên tin cậy, cần chữ ký số/MAC hoặc cơ chế xác thực thích hợp **ngoài** checksum thuần túy.
+Checksums detect byte corruption during transfer, storage, or processing. They **do not prove** the client is trustworthy, do not prove content is benign, and **are not digital signatures**: an attacker can modify a file and supply the matching new SHA-256. Proving **publisher origin** or authenticity from a trusted party requires digital signatures/MACs or appropriate authentication **in addition to** plain checksums.
 
-### 2.2. Định nghĩa đúng dữ liệu được hash
+### 2.2. Defining the exact hashed data
 
-Với `multipart/form-data`, `expectedSha256` trong bài là digest của **bytes thuộc phần file**, không phải toàn bộ multipart body có boundary và form fields. Nếu dùng `Content-Digest` (RFC 9530), phải tuân thủ ngữ nghĩa **HTTP message content**, không tự đồng nhất nó với file part. Hợp đồng cần cố định thuật toán, encoding, phạm vi bytes và cách báo lỗi.
+For `multipart/form-data`, `expectedSha256` in this lesson is the digest of the **file part's bytes**, not the entire multipart body with boundaries and form fields. When using `Content-Digest` (RFC 9530), follow **HTTP message content** semantics rather than conflating it with a single file part. The contract must pin algorithm, encoding, byte scope, and error reporting.
 
-### 2.3. Ba loại kiểm tra phục vụ ba mục đích
+### 2.3. Three checks serving three distinct purposes
 
-| Kiểm tra | Câu hỏi | Không bảo đảm |
+| Check | Question answered | What it does NOT guarantee |
 |---|---|---|
-| **SHA-256** | Bytes server có giống bytes mà request khai báo? | Nguồn đáng tin hay không, có mã độc không |
-| **Kiểm tra định dạng** | Bytes có phù hợp loại tệp được phép, cấu trúc có hợp lệ? | Không tồn tại payload khai thác trong định dạng hợp lệ |
-| **Malware/content scanning** | Bộ quét với phiên bản quy tắc hiện tại có phát hiện nguy cơ thuộc chính sách? | Tệp an toàn tuyệt đối trước mọi mối đe dọa mới |
+| **SHA-256** | Do the server's bytes match the bytes the request declared? | Whether the source is trusted or malware-free |
+| **Format inspection** | Do bytes match an allowed file type with valid structure? | Absence of exploits inside a valid format |
+| **Malware/content scanning** | Does the scanner with current rules detect policy threats? | Absolute safety against all zero-day/novel threats |
 
-Không dùng kết quả `checksumValid=true` làm điều kiện duy nhất để phát link download.
+Never use `checksumValid=true` as the sole condition for issuing a download link.
 
-## 3. Kiến trúc: vùng cách ly, worker quét và cổng công bố
+## 3. Architecture: quarantine, scanner workers, and publication gate
 
 ~~~mermaid
 flowchart TD
@@ -64,44 +64,44 @@ flowchart TD
     API -->|stream + SHA-256| Q[("Private quarantine storage")]
     API -->|metadata + outbox| DB[("Database")]
     DB -->|event| W["Scanner worker"]
-    W -->|đọc immutable version| Q
-    W -->|quét / kiểm tra policy| V{"Verdict?"}
-    V -->|Không đạt| R["REJECTED - không cấp download"]
-    V -->|Không rõ/lỗi| F["SCAN_FAILED - retry/đối soát"]
-    V -->|Đạt| P["Private published object"]
-    P -->|ghi metadata READY| DB
+    W -->|read immutable version| Q
+    W -->|scan / policy check| V{"Verdict?"}
+    V -->|Fail| R["REJECTED - no download issued"]
+    V -->|Unknown/error| F["SCAN_FAILED - retry/reconcile"]
+    V -->|Pass| P["Private published object"]
+    P -->|write READY metadata| DB
     C -->|GET /files/id/content| G{"Auth + READY?"}
-    G -->|Không| N["Không phát bytes hoặc URL"]
-    G -->|Có| D["Đường download có kiểm soát"]
+    G -->|No| N["No bytes or URL issued"]
+    G -->|Yes| D["Controlled download path"]
     DB --> G
 ~~~
 
-**Quarantine** và **published storage** đều nên private. Worker chỉ đọc quarantine với quyền tối thiểu; API/gateway chỉ cấp tải từ published storage sau khi kiểm tra `READY` và quyền người gọi. Copy object **không tự mở public-read**.
+Both **quarantine** and **published storage** should remain private. Workers only read quarantine with least privilege; the API/gateway serves from published storage only after verifying `READY` and caller permissions. Copying an object **must never automatically grant public-read access**.
 
-### 3.1. Trạng thái tài nguyên tệp
+### 3.1. File resource states
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> QUARANTINED: Upload + checksum thành công
-    QUARANTINED --> SCANNING: Worker claim
-    SCANNING --> VERIFIED: Scan đạt, version cố định
-    SCANNING --> REJECTED: Phát hiện nguy cơ/loại cấm
-    SCANNING --> SCAN_FAILED: Scanner lỗi/chưa có verdict
-    SCAN_FAILED --> SCANNING: Retry có giới hạn
-    VERIFIED --> PUBLISHING: Tạo bản phát hành riêng tư
-    PUBLISHING --> READY: Object + metadata nhất quán
-    PUBLISHING --> SCAN_FAILED: Lỗi publish cần phục hồi
+    [*] --> QUARANTINED: Upload + checksum succeeded
+    QUARANTINED --> SCANNING: Worker claims job
+    SCANNING --> VERIFIED: Scan passed, version pinned
+    SCANNING --> REJECTED: Threat / prohibited type detected
+    SCANNING --> SCAN_FAILED: Scanner error / no verdict
+    SCAN_FAILED --> SCANNING: Bounded retry
+    VERIFIED --> PUBLISHING: Create private published copy
+    PUBLISHING --> READY: Object + metadata consistent
+    PUBLISHING --> SCAN_FAILED: Publish error needing recovery
 ~~~
 
-`READY` là trạng thái **duy nhất** cho phép API cấp nội dung tải xuống thông thường. `VERIFIED` mới nói bộ kiểm tra đã cho verdict đạt; nó **chưa cho phép công bố**. `SCAN_FAILED` nghĩa là **chưa thể kết luận**, không đồng nghĩa tệp chứa mã độc. `REJECTED` là kết quả từ chính sách (mã độc, loại tệp không cho phép, cấu trúc nguy hiểm...) và phải có mã lý do được lọc thông tin khi trả cho client.
+`READY` is the **only** state permitting the API to serve normal downloads. `VERIFIED` merely means the checks returned a passing verdict; it **does not permit publication yet**. `SCAN_FAILED` means **inconclusive**, not that the file contains malware. `REJECTED` is a policy verdict (malware, disallowed type, dangerous structure...) and should expose a sanitized reason code to the client.
 
-Những hệ thống yêu cầu quét lại sau khi cập nhật chữ ký antivirus có thể chuyển một bản `READY` sang trạng thái hạn chế truy cập hoặc quản lý **scan-policy-version** và hạn hiệu lực kết quả. Không coi một lần quét “sạch” là cam kết vĩnh viễn.
+Systems requiring re-scans after antivirus signature updates can move a `READY` copy back to restricted access or track **scan-policy-version** and verdict expiration. Never treat one "clean" scan as a permanent guarantee.
 
-## 4. Hợp đồng REST: upload, theo dõi, tải về
+## 4. REST contract: upload, track, download
 
-Ví dụ dùng **multipart upload qua API** để minh họa một đường đi đầy đủ. Dữ liệu lớn hơn khả năng gateway tiếp nhận có thể chuyển sang **direct-to-object-storage** (Mục 5), nhưng các bất biến về checksum, scan và công bố vẫn giữ nguyên.
+This example uses **API-proxied multipart upload** to illustrate a complete path. Payloads exceeding gateway capacity can shift to **direct-to-object-storage** (Section 5), while keeping the same invariants for checksums, scanning, and publication.
 
-### 4.1. POST nhận file vào quarantine
+### 4.1. POST accepting the file into quarantine
 
 ~~~http
 POST /v1/files HTTP/1.1
@@ -122,11 +122,11 @@ Content-Disposition: form-data; name="expectedSha256"
 Content-Disposition: form-data; name="file"; filename="invoice.pdf"
 Content-Type: application/pdf
 
-<bytes của PDF>
+<PDF bytes>
 --uploadBoundary--
 ~~~
 
-Chuỗi `expectedSha256` trong ví dụ **viết rút gọn để dễ đọc**, không phải giá trị hợp lệ; request thực phải chứa **đúng 64 ký tự hex**. Server kiểm tra `purpose`, giới hạn kích thước, checksum và quyền upload, sau đó lưu một object bất biến ở quarantine; chỉ khi metadata và yêu cầu quét được ghi bền vững, nó trả:
+The `expectedSha256` string in the example is **abbreviated for readability**, not a valid value; real requests must send **exactly 64 hex characters**. The server validates `purpose`, size limits, checksum, and upload permissions, then stores an immutable object in quarantine; only once metadata and scan request are durably saved does it respond:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -145,11 +145,11 @@ Content-Type: application/json
 }
 ~~~
 
-**202 nghĩa là đã tiếp nhận để xử lý bất đồng bộ**, không có nghĩa file đã an toàn. Nếu API chọn cách tạo một file resource ngay khi đã lưu quarantine, `201 Created` cũng có thể hợp lệ về mặt resource, nhưng cần công bố rõ `status=QUARANTINED`; bài chọn 202 để nhấn mạnh pipeline chưa kết thúc.
+**202 means accepted for asynchronous processing**, not that the file is safe. If an API opts to create a file resource right upon saving to quarantine, `201 Created` can also be resource-valid when explicitly documenting `status=QUARANTINED`; this lesson uses 202 to emphasize the pipeline is incomplete.
 
-Client nên xem `Location` như URI để **GET trạng thái**, không tự suy ra URI object storage từ `file-102`.
+Clients should treat `Location` as a URI for **GET status**, never inferring object storage URIs from `file-102`.
 
-### 4.2. GET trạng thái sau khi worker chạy
+### 4.2. GET status after worker execution
 
 ~~~http
 GET /v1/files/file-102 HTTP/1.1
@@ -176,11 +176,11 @@ Content-Type: application/json
 }
 ~~~
 
-Không đưa vào response thông tin nội bộ về chữ ký quét, đường lưu trữ thật, quyền truy cập bucket hoặc tên file riêng tư của tenant khác. Nếu job đang `SCAN_FAILED`, response nên mô tả **chưa có verdict** và trạng thái xử lý; không tự động trả `READY` sau khi hết timeout quét.
+Never include internal scanner signature details, real storage paths, bucket access rules, or private filenames of other tenants in the response. If a job is `SCAN_FAILED`, the response should indicate **no verdict yet** and processing state; never automatically transition to `READY` when scanning times out.
 
-### 4.3. Chỉ cấp download khi READY và được phép
+### 4.3. Issuing downloads only when READY and authorized
 
-Client gọi:
+Client calls:
 
 ~~~http
 GET /v1/files/file-102/content HTTP/1.1
@@ -191,28 +191,28 @@ Location: https://objects.example.net/<short-lived-signed-reference>
 Cache-Control: no-store
 ~~~
 
-Đây là **một phương án**: API xác thực và phân quyền, kiểm tra `status=READY`, rồi phát URL tải **thời hạn ngắn** tới object đã công bố. Có thể thay bằng stream `200 OK` từ backend hoặc content gateway. Nếu URL đã ký là *bearer capability*, ai có URL trong thời hạn hiệu lực có thể truy cập; phải cân nhắc TTL, log/referrer, phạm vi và thu hồi quyền.
+This is **one approach**: the API authenticates and authorizes, checks `status=READY`, and issues a **short-lived** download URL to the published object. Alternatively, the backend or a content gateway can stream `200 OK`. Because a signed URL is a *bearer capability*, anyone holding it while valid can access it; weigh TTL, log/referrer leaks, scope, and permission revocation.
 
-Khi file chưa READY, API có thể trả `409 Conflict` với lỗi `FILE_NOT_READY`, không gửi object bytes hoặc signed URL. Khi file bị `REJECTED`, trả mã phù hợp với chính sách và **không cấp nội dung**; nếu principal không có quyền biết file tồn tại, trả **404 trung tính** trước khi tiết lộ trạng thái.
+When a file is not READY, the API can return `409 Conflict` with error `FILE_NOT_READY` without sending bytes or a signed URL. When `REJECTED`, return an error matching policy and **never serve content**; if the principal lacks permission to know the file exists, return a **neutral 404** before leaking state.
 
-### 4.4. Mã trạng thái và lỗi rõ nghĩa
+### 4.4. Clear status codes and errors
 
-| Tình huống | HTTP status gợi ý | Hành vi |
+| Scenario | Suggested HTTP status | Behavior |
 |---|---|---|
-| Upload đã lưu quarantine và queue quét | **202 Accepted** | `Location` để theo dõi |
-| GET metadata của file được phép xem | **200 OK** | Trạng thái và metadata an toàn |
-| Kích thước vượt giới hạn | **413 Content Too Large** | Từ chối; không để object tải được |
-| Media type/format không được hỗ trợ | **415 Unsupported Media Type** hoặc **422** theo hợp đồng | Không xếp hàng quét như file hợp lệ |
-| SHA-256 khai báo không khớp bytes | **422 Unprocessable Content** | Xóa/đánh dấu bản tạm không được công bố |
-| Body sai cấu trúc, digest sai cú pháp | **400 Bad Request** | Problem Details rõ trường sai |
-| Download khi `QUARANTINED/SCANNING` | **409 Conflict** | `FILE_NOT_READY`; không phát link |
-| File bị chính sách quét loại | **200** metadata `REJECTED`; download bị chặn | Không đồng nhất malware với lỗi hệ thống |
-| Thiếu credential hợp lệ | **401 Unauthorized** | Challenge phù hợp |
-| Có tài khoản nhưng không đủ quyền | **403 Forbidden**, hoặc **404** khi cần che giấu | Không lộ object key/tenant |
-| Scanner/storage tạm thời ngừng hoạt động | **503 Service Unavailable** cho thao tác không thể nhận/xử lý | Retry an toàn có giới hạn, không fail-open |
-| Client gọi quá nhiều | **429 Too Many Requests** | `Retry-After` nếu thích hợp |
+| Upload stored in quarantine and queued for scan | **202 Accepted** | `Location` for tracking |
+| GET metadata of authorized file | **200 OK** | Safe status and metadata |
+| Size exceeds limit | **413 Content Too Large** | Reject; never leave downloadable object |
+| Unsupported media type/format | **415 Unsupported Media Type** or **422** per contract | Do not queue for scan as a valid file |
+| Declared SHA-256 mismatches bytes | **422 Unprocessable Content** | Delete/mark temp copy unpublished |
+| Malformed body, invalid digest syntax | **400 Bad Request** | Problem Details naming invalid field |
+| Download while `QUARANTINED/SCANNING` | **409 Conflict** | `FILE_NOT_READY`; no link issued |
+| File blocked by scan policy | **200** metadata `REJECTED`; download blocked | Do not conflate malware with server errors |
+| Missing valid credentials | **401 Unauthorized** | Appropriate challenge |
+| Authenticated but lacking permissions | **403 Forbidden**, or **404** when concealing | Never expose object key/tenant |
+| Scanner/storage temporarily down | **503 Service Unavailable** for unprocessable operations | Bounded safe retry, never fail-open |
+| Client exceeds rate limit | **429 Too Many Requests** | `Retry-After` if appropriate |
 
-Ví dụ checksum sai:
+Checksum mismatch example:
 
 ~~~http
 HTTP/1.1 422 Unprocessable Content
@@ -224,42 +224,42 @@ Cache-Control: no-store
   "title": "Unprocessable Content",
   "status": 422,
   "code": "CHECKSUM_MISMATCH",
-  "detail": "Checksum của tệp nhận được khác giá trị đã khai báo."
+  "detail": "Received file checksum differs from declared value."
 }
 ~~~
 
-Không trả 500 vì “quét phát hiện malware”: đó là **kết quả chính sách**. Ngược lại, scanner timeout là **lỗi vận hành** chưa có kết luận, không được coi mặc định là tệp sạch hoặc bị nhiễm.
+Never return 500 because "scan found malware": that is a **policy outcome**. Conversely, a scanner timeout is an **operational failure** with no verdict, and must never default to clean or infected.
 
-## 5. Tệp rất lớn và direct-to-object-storage
+## 5. Very large files and direct-to-object-storage
 
-Đưa mọi file vài GB qua một instance ứng dụng có thể tốn băng thông, disk tạm và thời gian giữ kết nối. Một kiến trúc khác:
+Routing multi-GB files through a single application instance consumes bandwidth, temp disk, and connection time. An alternative architecture:
 
-1. **POST /v1/upload-sessions**: xác thực, quota và quyền; phát session ID cùng thông tin upload tạm thời vào **quarantine private**, giới hạn size/type/key/TTL.
-2. Client upload từng phần bằng cơ chế của object storage, dùng retry có kiểm soát và checksum **cho từng phần hoặc toàn object** theo hợp đồng provider.
-3. **POST /v1/upload-sessions/{id}/completions**: client báo hoàn tất; server **xác minh trên storage** kích thước, object version và digest toàn object từ bytes tin cậy hoặc checksum đã được provider xác thực. Không tin riêng lời khai của client.
-4. Server khóa object/version bất biến, lưu metadata và outbox; worker quét trước khi công bố như pipeline ở trên.
+1. **POST /v1/upload-sessions**: verify auth, quota, and permissions; issue a session ID and temporary upload target in **private quarantine**, scoped by size/type/key/TTL.
+2. Client uploads parts using object storage mechanisms, with controlled retries and checksums **per part or whole object** per provider contract.
+3. **POST /v1/upload-sessions/{id}/completions**: client signals completion; server **verifies directly with storage** the size, object version, and whole-object digest from trusted bytes or provider-verified checksums. Never trust client claims alone.
+4. Server locks an immutable object/version, saves metadata and outbox; worker scans prior to publication as above.
 
-Nếu dùng multipart upload của object storage, **ETag của object không nhất thiết là MD5 của toàn file** (nhất là upload nhiều part hoặc có mã hóa). Không dùng ETag của storage làm SHA-256 dự kiến trừ khi provider và chế độ upload thực sự định nghĩa như vậy. Thống nhất thuật toán và xác minh bằng cơ chế checksum được provider hỗ trợ hoặc stream đọc lại bytes khi cần.
+With object storage multipart uploads, **the object's ETag is not necessarily the whole-file MD5** (especially for multi-part or encrypted objects). Never treat a storage ETag as expected SHA-256 unless the provider and upload mode explicitly guarantee it. Standardize the algorithm and verify using provider-supported checksums or re-streaming bytes when needed.
 
-Một lần client gửi “complete” lặp lại do timeout **không được tạo hai file resource**. Gắn session/operation với idempotency key, unique constraint và phiên bản object được xác minh; chỉ một lần chuyển trạng thái vào pipeline quét. Khi session hết hạn hoặc upload thất bại, dọn các phần dở dang bằng job riêng và không phát signed download URL.
+Retrying "complete" after a client timeout **must never create two file resources**. Bind the session/operation with an idempotency key, unique constraint, and verified object version; transition into the scan pipeline at most once. When sessions expire or uploads fail, clean up incomplete parts with a dedicated job and never issue signed download URLs.
 
-## 6. Tác vụ quét: không được tin tên file, MIME hay một lần retry
+## 6. Scanning jobs: never trust filenames, MIME, or single retries
 
-### 6.1. Những bước nên thực hiện
+### 6.1. Checks to perform
 
-Một pipeline tùy loại tệp có thể kết hợp:
+Depending on file types, a pipeline may combine:
 
-- **Kiểm tra kích thước và quota:** trên bytes thực, không chỉ `Content-Length` do client khai; giới hạn theo principal/tenant và loại tài liệu.
-- **Xác định định dạng từ nội dung:** kiểm tra magic bytes, cấu trúc parser an toàn, extension và MIME do client khai. `Content-Type: application/pdf` hoặc tên `invoice.pdf` không chứng minh nội dung là PDF.
-- **Malware scanning:** engine chạy cô lập với quyền tối thiểu, chữ ký/cấu hình có version; có timeout, giới hạn CPU/RAM và trạng thái kết quả được lưu.
-- **Đánh giá nội dung theo policy:** khi cần, kiểm tra nội dung nhạy cảm, file thực thi, macro, script nhúng hoặc dùng *content disarm and reconstruction* (CDR) cho định dạng thích hợp.
-- **Quản lý archive:** giới hạn số mục, độ sâu lồng nhau, kích thước sau giải nén, tổng bytes, tỉ lệ nén để tránh zip bomb; xử lý path traversal và symlink bên trong archive.
+- **Size and quota checks:** on actual bytes, not just client-sent `Content-Length`; bounded per principal/tenant and document purpose.
+- **Content-derived format identification:** check magic bytes, safe structural parsers, extensions, and client MIME. `Content-Type: application/pdf` or filename `invoice.pdf` never proves the content is PDF.
+- **Malware scanning:** run the engine isolated with least privilege and versioned signatures/rules; enforce timeouts, CPU/RAM limits, and persist result state.
+- **Policy-based content evaluation:** when needed, inspect sensitive content, executables, macros, embedded scripts, or apply *content disarm and reconstruction* (CDR) for suitable formats.
+- **Archive management:** limit entry counts, nesting depth, decompressed size, total bytes, and compression ratios against zip bombs; block path traversal and symlinks inside archives.
 
-Không nên tự chạy hoặc preview tệp chưa tin cậy trong process chính. Các parser/decoder cũng có thể có lỗ hổng; đặt worker trong sandbox, dùng user không đặc quyền, file system tạm an toàn và chặn kết nối mạng không cần thiết.
+Never execute or preview untrusted files inside the main process. Parsers/decoders themselves can have vulnerabilities; isolate workers in sandboxes, run as unprivileged users on safe temp filesystems, and block unnecessary network egress.
 
-### 6.2. Bằng chứng verdict phải gắn với đúng object
+### 6.2. Verdict evidence must bind to the exact object
 
-Một bản ghi kết quả quét nên chứa ít nhất:
+A scan result record should include at least:
 
 ~~~json
 {
@@ -273,14 +273,14 @@ Một bản ghi kết quả quét nên chứa ít nhất:
 }
 ~~~
 
-Verdict chỉ hợp lệ với **fileId + object version + digest** đã quét. Không cho ghi đè object quarantine: mỗi upload dùng key/version bất biến; nếu bytes thay đổi phải quét lại.
+The verdict is valid only for that exact **fileId + object version + digest**. Never allow overwriting quarantine objects: each upload uses an immutable key/version; any byte change requires a fresh scan.
 
-### 6.3. Queue giao trùng và worker chạy lại
+### 6.3. Duplicate queue deliveries and worker retries
 
-Message broker/outbox có thể giao lại event sau timeout. Hai worker cũng có thể nhận cùng job khi lease hết hạn. Dùng **claim có điều kiện** tại database, lease và generation/fencing để một scanner run cũ không ghi verdict đè run mới:
+Message brokers/outboxes can redeliver events after timeouts. Two workers may also pick up the same job when a lease expires. Use **conditional claiming** in the database, leases, and generation/fencing tokens so an old scanner run cannot overwrite a newer run's verdict:
 
 ~~~sql
--- Ví dụ PostgreSQL: chỉ claim job đang chờ quét.
+-- PostgreSQL example: claim only jobs awaiting scan.
 UPDATE files
 SET status = 'SCANNING',
     scan_generation = scan_generation + 1
@@ -289,7 +289,7 @@ WHERE id = :fileId
 RETURNING scan_generation, quarantine_key, object_version, sha256;
 ~~~
 
-Sau khi quét:
+After scanning:
 
 ~~~sql
 UPDATE files
@@ -301,24 +301,24 @@ WHERE id = :fileId
   AND object_version = :scannedObjectVersion;
 ~~~
 
-Nếu UPDATE cuối trả **0 hàng**, kết quả quét đã cũ hoặc job đã chuyển trạng thái: không tự công bố. Việc claim nên có lease/heartbeat và quy trình phục hồi khi worker chết; không chuyển `SCANNING` thành `READY` chỉ vì đã quá thời gian chờ.
+If the final UPDATE returns **0 rows**, the scan result is stale or the job transitioned elsewhere: never publish. Claims should use leases/heartbeats and recovery for crashed workers; never turn `SCANNING` into `READY` merely because a timeout elapsed.
 
-### 6.4. Fail closed nhưng vẫn có đường phục hồi
+### 6.4. Fail closed while retaining recovery paths
 
-Scanner lỗi/timeout phải trả **SCAN_FAILED / NEEDS_REVIEW**, không phải `PASSED`. Retry giới hạn với backoff, theo dõi dead-letter và job kẹt; malware verdict thật dẫn tới `REJECTED`. **Fail closed** nghĩa là không phát nội dung khi chưa đạt kiểm tra, nhưng vẫn có thể lưu cách ly theo chính sách. Không cho sửa tay `READY` mà thiếu verdict/audit hợp lệ.
+Scanner errors/timeouts must yield **SCAN_FAILED / NEEDS_REVIEW**, never `PASSED`. Retry with bounded backoff, monitor dead-letter queues and stuck jobs; true malware verdicts go to `REJECTED`. **Fail closed** means never serving unvetted content, while optionally retaining quarantined objects per policy. Never allow manual overrides to `READY` without a valid verdict/audit trail.
 
-## 7. Công bố tệp: đóng cửa sổ race giữa scan và download
+## 7. File publication: closing the scan-to-download race window
 
-Không thể atomically commit **copy object storage** và **transaction database** bằng một transaction thông thường. Vì vậy cần chọn **điểm mở quyền tải** thật rõ.
+You cannot atomically commit an **object storage copy** and a **database transaction** in one standard transaction. Therefore, define a crystal-clear **download activation point**.
 
-### 7.1. Quy trình an toàn
+### 7.1. Safe workflow
 
-1. Worker quét **phiên bản object cố định** từ quarantine, ghi verdict `PASSED` gắn với SHA-256 và scan-generation.
-2. Chuyển metadata `VERIFIED → PUBLISHING` bằng CAS, kiểm tra verdict vẫn phù hợp phiên bản hiện tại.
-3. Copy/transform object sang **vùng published vẫn private** bằng key mới, bất biến; nếu transform làm thay đổi bytes, tính **digest đầu ra riêng** và quét lại nếu policy yêu cầu.
-4. Kiểm tra object đã tồn tại bền vững, kích thước và digest của **bytes sẽ phục vụ cho download**.
-5. Trong transaction, cập nhật metadata `READY` cùng `publishedKey/version/digest` bằng điều kiện `status=PUBLISHING`, `scanGeneration` và `objectVersion` còn khớp.
-6. Download endpoint chỉ cấp nội dung khi `READY` và caller có quyền; mọi trạng thái khác bị chặn.
+1. Worker scans a **pinned object version** from quarantine, recording `PASSED` bound to SHA-256 and scan-generation.
+2. Transition metadata `VERIFIED → PUBLISHING` via CAS, confirming the verdict still matches the current version.
+3. Copy/transform the object into **private published storage** at a new immutable key; if transforming alters bytes, compute a **separate output digest** and re-scan if policy requires.
+4. Confirm the object exists durably with expected size and digest for the **bytes that will serve downloads**.
+5. In a transaction, update metadata to `READY` with `publishedKey/version/digest` guarded by `status=PUBLISHING`, matching `scanGeneration`, and `objectVersion`.
+6. The download endpoint serves content only when `READY` and the caller is authorized; all other states are blocked.
 
 ~~~mermaid
 sequenceDiagram
@@ -327,35 +327,35 @@ sequenceDiagram
     participant DB as Metadata DB
     participant C as Client
     W->>DB: CAS VERIFIED -> PUBLISHING
-    W->>S: Copy/verify đúng object version
+    W->>S: Copy/verify exact object version
     S-->>W: Published key + digest
     W->>DB: CAS PUBLISHING -> READY, save published key
     C->>DB: GET /files/id/content, auth + READY?
-    DB-->>C: READY + được phép
-    C->>S: Tải bằng quyền/URL có hạn
+    DB-->>C: READY + authorized
+    C->>S: Download with scoped auth/URL
 ~~~
 
-**Điểm công bố là commit READY**, không phải lúc copy object. Crash trước commit tạo orphan private để reconciler dọn/hoàn tất; object mất sau commit cần cảnh báo và khôi phục, không cấp link tải hỏng.
+**Publication happens at the READY commit**, not when the object is copied. Crashing before commit leaves a private orphan for the reconciler to clean or finish; losing the object after commit triggers alerts and recovery rather than issuing broken download links.
 
-### 7.2. TOCTOU: quét file A, lại phục vụ file B
+### 7.2. TOCTOU: scan file A, serve file B
 
-Sai:
+Wrong:
 
 ~~~text
 scan("quarantine/user-a/file.pdf") -> PASSED
-client ghi đè cùng key bằng bytes khác
+client overwrites same key with different bytes
 publish("quarantine/user-a/file.pdf") -> READY
 ~~~
 
-Đúng: gắn scan verdict với **object version hoặc immutable key**, có checksum xác nhận, copy đúng version đó và cấm thay thế. Một `ETag` do object storage cấp có thể được dùng để kiểm tra điều kiện khi provider hỗ trợ, nhưng **không thay thế checksum SHA-256 đã được định nghĩa**. Khi storage hỗ trợ version ID, ưu tiên khóa theo version rõ ràng.
+Right: bind the scan verdict to an **object version or immutable key**, verified by checksum, copy that exact version, and forbid overwrites. An object-storage `ETag` can serve as a conditional check where supported, yet **never replaces the defined SHA-256 checksum**. When storage supports version IDs, lock explicitly by version.
 
-### 7.3. Giới hạn của signed download URL
+### 7.3. Limits of signed download URLs
 
-URL tải đã ký có thể **còn hiệu lực đến hết TTL** sau khi DB đánh dấu `REVOKED`. Khi cần thu hồi tức thì, dùng gateway kiểm tra mỗi lần tải hoặc cơ chế thu hồi của provider. Khi phục vụ file, đặt `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff` và Content-Type đúng; đây là lớp bổ sung, không thay scan.
+A signed download URL can **remain valid until its TTL expires** even after the DB marks `REVOKED`. When instant revocation is needed, route downloads through a gateway checking permissions per request or use provider revocation mechanisms. When serving files, set `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, and accurate Content-Type; these are defense-in-depth layers, not substitutes for scanning.
 
-## 8. Java/Spring Boot: nhận file, tính checksum và xếp hàng quét
+## 8. Java/Spring Boot: ingesting files, computing checksums, and enqueuing scans
 
-Ví dụ **Java 17+, Spring Boot 3/Spring MVC** dùng `MultipartFile`, lưu tạm riêng tư rồi đưa vào quarantine. Đoạn mã tập trung vào logic cốt lõi, chưa phải ứng dụng chạy độc lập: `PrivateObjectStorage`, `FileMetadataService`, `ActorFactory`, validator/exception và lớp DTO cần được hiện thực.
+**Java 17+, Spring Boot 3/Spring MVC** example using `MultipartFile`, staging privately, and placing into quarantine. This snippet focuses on core logic and is not standalone runnable: `PrivateObjectStorage`, `FileMetadataService`, `ActorFactory`, validators/exceptions, and DTOs must be implemented.
 
 ~~~java
 record UploadAccepted(String id, String status) {}
@@ -385,7 +385,7 @@ class FileUploadController {
 }
 ~~~
 
-### 8.1. Stream bytes với giới hạn cứng
+### 8.1. Streaming bytes with a hard limit
 
 ~~~java
 @Service
@@ -436,7 +436,7 @@ class FileIngestionService {
             policy.validateContentTypeFromBytes(temp, purpose);
             String objectKey = "quarantine/" + UUID.randomUUID();
             storage.putPrivateImmutable(objectKey, temp);
-            // Transaction DB riêng: file metadata + outbox scan event.
+            // Separate DB transaction: file metadata + outbox scan event.
             return metadata.createQuarantinedAndEnqueue(
                 actor, purpose, key, objectKey, actualSize,
                 HexFormat.of().formatHex(actual));
@@ -447,9 +447,9 @@ class FileIngestionService {
 }
 ~~~
 
-**Khi triển khai:** xử lý checked exception của `MessageDigest.getInstance`; giới hạn size tại proxy/servlet, disk quota và số upload đồng thời. `MultipartFile` có thể đã spool lên memory/disk nên đây **chưa phải streaming end-to-end**. Temp phải private/no-execute, có cleanup; không dùng filename client làm đường dẫn. `putPrivateImmutable` chỉ ghi quarantine; DB transaction ghi metadata+outbox nguyên tử, ledger chống replay, reconciler dọn orphan private object khi commit lỗi.
+**When implementing:** handle checked exceptions from `MessageDigest.getInstance`; enforce size caps at proxy/servlet, disk quotas, and concurrent upload limits. Because `MultipartFile` may already spool to memory/disk, this is **not yet end-to-end streaming**. Temp space must be private/no-execute with cleanup; never use client filenames as paths. `putPrivateImmutable` writes to quarantine only; the DB transaction atomically writes metadata+outbox and an idempotency ledger, while a reconciler removes orphan private objects if DB commit fails.
 
-### 8.2. Worker quét có điều kiện
+### 8.2. Conditional scanning worker
 
 ~~~java
 @Component
@@ -459,14 +459,14 @@ class ScanWorker {
 
     void onScanRequested(UUID fileId) {
         Optional<ScanClaim> claim = workflow.tryClaim(fileId);
-        if (claim.isEmpty()) return;  // Event lặp hoặc job đã xử lý.
+        if (claim.isEmpty()) return;  // Duplicate event or job already handled.
 
         ScanClaim c = claim.get();
         ScanVerdict verdict;
         try (InputStream in = workflow.openExactQuarantineVersion(c)) {
             verdict = scanner.scanWithLimits(in, c.policyVersion());
         } catch (Exception ex) {
-            workflow.markScanFailedIfCurrent(c); // Không READY.
+            workflow.markScanFailedIfCurrent(c); // Never READY.
             return;
         }
 
@@ -482,32 +482,32 @@ class ScanWorker {
 }
 ~~~
 
-`FileWorkflow` phải kiểm tra object version/digest, lease-generation và CAS **ở mọi bước chuyển trạng thái**; `publishPrivateThenMarkReady` thực hiện quy trình Mục 7 chứ không đơn giản set `READY`. Không dùng `@Async` trong memory làm nguồn duy nhất cho tác vụ: khi pod restart có thể mất job. Outbox/queue bền vững, retry giới hạn và reconciliation là thành phần cần thiết.
+`FileWorkflow` must check object version/digest, lease-generation, and CAS **at every state transition**; `publishPrivateThenMarkReady` executes the Section 7 pipeline rather than simply setting `READY`. Never rely solely on in-memory `@Async` for jobs: pod restarts would lose work. Durable outboxes/queues, bounded retries, and reconciliation are mandatory.
 
-## 9. Bảo mật truy cập và vận hành
+## 9. Access security and operations
 
-**Quyền upload, đọc metadata, xem kết quả quét và tải nội dung là các quyền khác nhau.** Kiểm tra tenant/owner/ACL trên mọi request, kể cả khi client đã biết `fileId`, nhận `Location` hay có idempotency key. Áp quota, rate limit và chặn dò ID. Worker dùng credential riêng chỉ đọc quarantine và ghi verdict; không cần quyền public-read hoặc quyền xem dữ liệu tenant ngoài phạm vi xử lý.
+**Permission to upload, read metadata, view scan outcomes, and download content are distinct permissions.** Enforce tenant/owner/ACL checks on every request, even if the caller knows `fileId`, received `Location`, or holds an idempotency key. Apply quotas, rate limits, and ID-enumeration defenses. Workers use separate credentials limited to reading quarantine and writing verdicts, without public-read or cross-tenant data access.
 
-Các response trạng thái có thể bị cache sai: với file riêng tư dùng `Cache-Control: no-store` hoặc thiết kế private cache rõ ràng. Không log toàn bộ file, access token, signed URL hoặc chi tiết scanner tiết lộ đường lưu trữ. Theo dõi tỷ lệ checksum mismatch, thời gian chờ quét, số job `SCAN_FAILED`, kích thước quarantine, object mồ côi và số lần từ chối tải khi chưa READY. Tạo alert cho backlog và cảnh báo phiên bản chữ ký scanner quá cũ.
+Status responses can be mis-cached: for private files, use `Cache-Control: no-store` or explicit private caching. Never log whole files, access tokens, signed URLs, or scanner details revealing storage paths. Monitor checksum mismatch rates, scan queue wait times, `SCAN_FAILED` counts, quarantine size, orphan objects, and pre-READY download rejections. Alert on queue backlogs and stale scanner signature versions.
 
-## 10. Kiểm thử theo trạng thái và lỗi
+## 10. Testing by state and failure
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expectation |
 |---|---|---|
-| F01 | File và SHA-256 đúng | `202`, metadata `QUARANTINED`, chưa có download |
-| F02 | Thay một byte nhưng giữ checksum cũ | `422 CHECKSUM_MISMATCH`, không enqueue/publish |
-| F03 | File vượt max thực tế dù header khai thấp | `413`, không lưu file phát hành |
-| F04 | Đổi tên thành .pdf nhưng bytes là executable | Bị từ chối theo chính sách loại tệp |
-| F05 | Scanner `PASSED` trên đúng immutable version | `VERIFIED → PUBLISHING → READY` |
-| F06 | Scanner `BLOCKED` hoặc hết hạn | `REJECTED` hoặc `SCAN_FAILED`, không cấp link |
-| F07 | Hai worker quét cùng file/queue giao lặp | Stale generation không ghi đè verdict |
-| F08 | Worker crash sau copy, trước READY commit | Object private mồ côi; download vẫn bị chặn |
-| F09 | Object bị thay sau quét | Không công bố vì version/digest không khớp |
-| F10 | Tenant khác GET file hoặc content URI | 404 trung tính hoặc chính sách 403; không lộ key |
-| F11 | Retry upload/complete với cùng key | Một file resource và một pipeline logic |
-| F12 | Archive giải nén phình quá quota | Scanner dừng có giới hạn; fail closed |
+| F01 | Valid file and SHA-256 | `202`, `QUARANTINED` metadata, no download yet |
+| F02 | Flip one byte while keeping old checksum | `422 CHECKSUM_MISMATCH`, not enqueued/published |
+| F03 | File exceeds actual limit despite smaller header | `413`, no published file stored |
+| F04 | Renamed to .pdf with executable bytes | Rejected per file-type policy |
+| F05 | Scanner `PASSED` on exact immutable version | `VERIFIED → PUBLISHING → READY` |
+| F06 | Scanner `BLOCKED` or timed out | `REJECTED` or `SCAN_FAILED`, no link issued |
+| F07 | Two workers scan same file / redelivered queue message | Stale generation cannot overwrite verdict |
+| F08 | Worker crashes after copy, before READY commit | Private orphan object; downloads remain blocked |
+| F09 | Object mutated after scan | Not published because version/digest mismatches |
+| F10 | Other tenant GETs file or content URI | Neutral 404 or 403 policy; no key leaked |
+| F11 | Upload/complete retried with same key | Single file resource and single logical pipeline |
+| F12 | Decompressing archive balloons past quota | Scanner stops within limits; fails closed |
 
-### MockMvc: checksum sai phải dừng trước khi xếp hàng
+### MockMvc: invalid checksum must stop before queuing
 
 ~~~java
 @SpringBootTest
@@ -532,22 +532,22 @@ class FileUploadContractTest {
                 .header("Idempotency-Key", "\"test-upload-1\"")
                 .with(jwt()))
             .andExpect(status().isUnprocessableEntity());
-        // Assert qua fake storage/repository: không file READY,
-        // không outbox scan và không signed URL.
+        // Assert via fake storage/repository: no READY file,
+        // no scan outbox, and no signed URL.
     }
 }
 ~~~
 
-Test minh họa cần fixture actor có quyền upload và Problem Details mapper. `jwt()` của Spring Security Test **không kiểm tra chữ ký token thực**. Ngoài MockMvc, phải test tích hợp trên database/object storage giả lập có version, queue giao lặp và scanner fake điều khiển `PASSED/BLOCKED/TIMEOUT`. Dùng barrier để tái hiện race; không chỉ assert HTTP status mà còn assert **không có bytes/signed URL nào được phát trước READY**.
+This illustrative test needs an actor fixture with upload rights and a Problem Details mapper. Spring Security Test's `jwt()` **does not verify real token signatures**. Beyond MockMvc, run integration tests against versioned DB/object storage stubs, redelivering queues, and a controllable fake scanner (`PASSED/BLOCKED/TIMEOUT`). Use barriers to reproduce races; assert not only HTTP status, but also that **zero bytes or signed URLs are ever issued before READY**.
 
-## 11. Bài tập và checklist triển khai
+## 11. Exercise and implementation checklist
 
-**Bài tập:** một file PDF được upload, client gửi SHA-256 đúng, scanner quét `PASSED`. Trong lúc worker copy sang vùng phát hành, nó crash. Đồng thời, một request khác ghi đè object quarantine cùng key; người dùng gọi download. Bạn sẽ xử lý thế nào?
+**Exercise:** a PDF is uploaded with valid SHA-256 and the scanner returns `PASSED`. While the worker is copying it to published storage, it crashes. Simultaneously, another request overwrites the quarantine object at the same key; a user calls download. How do you handle this?
 
-**Đáp án tham khảo:** không cho ghi đè key/version quarantine; verdict gắn với phiên bản bất biến. Bản copy sau crash vẫn private, metadata chưa `READY` nên download trả `409 FILE_NOT_READY`. Reconciler dọn hoặc hoàn tất copy sau khi xác minh đúng digest và generation, rồi commit `READY` bằng CAS. Nếu source version đã thay đổi, bắt buộc quét lại hoặc từ chối công bố; checksum đúng **không thay** verdict scan.
+**Reference answer:** forbid overwriting quarantine keys/versions; bind verdicts to immutable versions. The partial post-crash copy stays private and metadata is not `READY`, so download returns `409 FILE_NOT_READY`. The reconciler cleans up or completes the copy after verifying matching digest and generation, then commits `READY` via CAS. If the source version changed, require a re-scan or refuse publication; a matching checksum **never replaces** a scan verdict.
 
-**Checklist:** xác định bytes được hash và thuật toán; giới hạn kích thước thực và quota; không tin tên/MIME do client gửi; lưu quarantine private; metadata/outbox bền vững; quét trong sandbox có giới hạn; verdict gắn version+digest; fail closed khi scanner lỗi; publish private trước rồi mới commit `READY`; download kiểm tra quyền+trạng thái; retry/idempotency và orphan cleanup; kiểm thử race, timeout, cross-tenant và quyền thu hồi.
+**Checklist:** define hashed bytes and algorithm; cap real sizes and quotas; distrust client names/MIME; store in private quarantine; persist metadata/outbox durably; scan in bounded sandboxes; bind verdicts to version+digest; fail closed on scanner errors; publish privately before committing `READY`; authorize and check state on download; handle retry/idempotency and orphan cleanup; test races, timeouts, cross-tenant access, and revoked permissions.
 
-**Đọc thêm:** [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110); [RFC 9530 — Digest Fields](https://www.rfc-editor.org/rfc/rfc9530); [RFC 9457 — Problem Details](https://www.rfc-editor.org/rfc/rfc9457); [OWASP File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html).
+**Further reading:** [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110); [RFC 9530 — Digest Fields](https://www.rfc-editor.org/rfc/rfc9530); [RFC 9457 — Problem Details](https://www.rfc-editor.org/rfc/rfc9457); [OWASP File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html).
 
-**Kết luận:** checksum xác nhận **bytes**, scanner cung cấp **verdict theo chính sách**, còn trạng thái `READY` đánh dấu **quyền công bố**. Chỉ khi ba lớp này gắn với **đúng object bất biến** và được bảo vệ bằng transaction/CAS, API mới có thể cho phép tải file lớn an toàn trước retry, lỗi worker và thay đổi đồng thời.
+**Conclusion:** checksums confirm **bytes**, scanners supply **policy verdicts**, and `READY` marks **publication authorization**. Only when all three layers bind to an **immutable object** and are guarded by transactions/CAS can an API safely serve large files across retries, worker crashes, and concurrent mutations.

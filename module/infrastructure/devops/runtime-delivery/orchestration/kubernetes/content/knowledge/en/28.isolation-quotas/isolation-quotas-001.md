@@ -1,87 +1,87 @@
-# Lựa chọn cách ly bằng namespace, nhóm node hoặc cụm riêng
+# Choosing Isolation via Namespaces, Node Pools, or Dedicated Clusters
 
-## 1. Bài toán: nhiều nhóm dùng Kubernetes, nên tách ở đâu?
+## 1. The Problem: Multiple Teams Sharing Kubernetes—Where Should You Separate?
 
-Một nền tảng Kubernetes đang chạy ba nhóm workload:
+A Kubernetes platform is running three workload groups:
 
-- **Đội website nội bộ** cần môi trường dev/test tiết kiệm, rủi ro thấp và thường xuyên tạo Deployment, Job, Service.
-- **Dịch vụ thanh toán** có yêu cầu ổn định cao, tránh cạnh tranh CPU/memory và cần kiểm soát ai được triển khai vào tài nguyên chạy ứng dụng.
-- **Khách hàng bên ngoài hoặc workload được quản lý độc lập** có yêu cầu kiểm toán, biên giới dữ liệu, độc lập thay đổi và giảm ảnh hưởng khi một tenant bị xâm nhập.
+- **The internal website team** needs a cost-effective, low-risk dev/test environment and frequently creates Deployments, Jobs, and Services.
+- **The payments service** has strict stability requirements, must avoid CPU/memory contention, and needs strict control over who can deploy to the resources running the application.
+- **External customers or independently managed workloads** require auditing, data boundaries, independent change management, and blast-radius reduction if a tenant is compromised.
 
-Nếu dùng **một namespace cho tất cả**, quyền truy cập, quota và network policies sẽ khó quản lý. Nếu dùng **một node pool riêng cho từng tenant**, chi phí tăng nhưng tenant vẫn chia sẻ API server, CRDs, admission webhooks và một số thành phần cấp cluster. Nếu dùng **một cluster riêng cho mỗi workload**, vận hành phức tạp và có nguy cơ tài nguyên nhàn rỗi.
+If you use **one namespace for everything**, access permissions, quotas, and network policies become difficult to manage. If you use **a dedicated node pool per tenant**, costs increase while tenants still share the API server, CRDs, admission webhooks, and several cluster-level components. If you use **a dedicated cluster per workload**, operations become complex and you risk idle resource capacity.
 
-Câu hỏi đúng không phải “namespace hay cluster tốt hơn?” mà là:
+The right question is not “is a namespace or a cluster better?” but rather:
 
-> **Cần cách ly khỏi loại rủi ro nào, giữa những chủ thể nào, với mức ảnh hưởng chấp nhận được và ngân sách vận hành ra sao?**
+> **What types of risk do you need to isolate against, between which principals, with what acceptable blast radius, and under what operational budget?**
 
-Bài thuộc chương **Cách ly và hạn mức** của module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Nội dung kết nối Pod, Deployment, Service, networking, storage, scheduler, RBAC, autoscaling và vận hành an toàn theo cơ chế desired state.
+This lesson belongs to the **Isolation and Quotas** chapter of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module. The content connects Pods, Deployments, Services, networking, storage, scheduling, RBAC, autoscaling, and safe operations under the desired-state model.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **logical isolation** bằng namespace, **compute placement isolation** bằng node pool và **control-plane isolation** bằng cluster riêng.
-2. Nhận diện lớp nào thực sự giới hạn **RBAC, mạng, CPU/memory, dữ liệu, kernel, API server và blast radius**.
-3. Giải thích vì sao namespace **không phải một security boundary tuyệt đối** và node pool **không tự chứng minh hard multi-tenancy**.
-4. Thiết kế bộ chính sách namespace gồm RoleBinding, ServiceAccount, ResourceQuota, LimitRange, Pod Security Admission và NetworkPolicy khi phù hợp.
-5. Dùng `nodeSelector`/`nodeAffinity` kết hợp taints và tolerations để mô tả placement lên node pool chuyên biệt.
-6. Phân biệt **toleration** với **đảm bảo được schedule**; phân biệt nhãn node với một ranh giới tin cậy được kiểm soát.
-7. Xác định khi nào cần cluster riêng cho compliance, tenant không tin cậy, control-plane ownership hoặc khống chế blast radius.
-8. Ước lượng trade-off chi phí, nâng cấp, quota cloud, observability, incident response và tính sẵn sàng.
-9. Thực hành khảo sát hiện trạng chỉ đọc và tạo namespace lab với ResourceQuota/LimitRange, có kiểm thử admission an toàn.
-10. Lập hồ sơ ra quyết định, kế hoạch triển khai từng bước và runbook khi workload bị Pending/Forbidden/QuotaExceeded.
+1. Distinguish **logical isolation** using namespaces, **compute placement isolation** using node pools, and **control-plane isolation** using dedicated clusters.
+2. Identify which layer actually constrains **RBAC, networking, CPU/memory, data, kernel, API server, and blast radius**.
+3. Explain why a namespace is **not an absolute security boundary** and a node pool **does not by itself prove hard multi-tenancy**.
+4. Design a namespace policy set comprising RoleBindings, ServiceAccounts, ResourceQuotas, LimitRanges, Pod Security Admission, and NetworkPolicies where appropriate.
+5. Use `nodeSelector`/`nodeAffinity` combined with taints and tolerations to express placement onto dedicated node pools.
+6. Distinguish a **toleration** from a **scheduling guarantee**, and distinguish node labels from a controlled trust boundary.
+7. Determine when dedicated clusters are required for compliance, untrusted tenants, control-plane ownership, or blast-radius containment.
+8. Estimate trade-offs in cost, upgrades, cloud quotas, observability, incident response, and availability.
+9. Practice read-only discovery of the current state and create a lab namespace with ResourceQuota/LimitRange, including safe admission testing.
+10. Produce an architecture decision record, a phased rollout plan, and a runbook for when workloads hit Pending/Forbidden/QuotaExceeded.
 
-> **An toàn:** Chỉ làm lab trên cluster dev/lab được phê duyệt; không thay labels/taints của node thật, không tạo/xóa node pool hoặc cluster cloud, không sửa ClusterRoleBindings hay admission policies cấp cluster. Các manifest node affinity là **mẫu phân tích hoặc server dry-run**, không áp lên production. Namespace lab chỉ được xóa sau khi xác minh ownership và không có tài nguyên người khác.
+> **Safety:** Only run labs on an approved dev/lab cluster; do not modify labels/taints on real nodes, do not create/delete cloud node pools or clusters, and do not modify ClusterRoleBindings or cluster-level admission policies. Node affinity manifests are **analytical examples or server dry-runs**, not for applying to production. Lab namespaces may only be deleted after verifying ownership and confirming no one else's resources reside in them.
 
-## 2. Định nghĩa “cách ly” trước khi chọn công cụ
+## 2. Defining “Isolation” Before Choosing a Tool
 
-### 2.1. Có nhiều lớp cách ly, không chỉ một nút bật/tắt
+### 2.1. Isolation Has Many Layers, Not a Single On/Off Switch
 
-| Khía cạnh | Câu hỏi cần trả lời |
+| Dimension | Questions to Answer |
 | --- | --- |
-| **Danh tính và quyền API** | Tenant A có thể `get/list/update` resource của B không? Có thể tạo Pod dùng ServiceAccount mạnh không? |
-| **Mạng** | Pod của A có thể mở kết nối tới B, DNS, database, metadata service hay API server không? |
-| **Năng lực tính toán** | A có thể chiếm CPU/memory của B, làm B `Pending` hoặc gây `DiskPressure` không? |
-| **Kernel và node** | Pod của A và B có chạy chung Linux kernel, kubelet, runtime, device hay filesystem không? |
-| **Lưu trữ và dữ liệu** | PVC, Secret, key, snapshot, bucket, backup có cùng quyền cloud IAM không? |
-| **Control plane** | A có thể ảnh hưởng API server, CRD, admission webhook, scheduler, etcd hoặc upgrade của B không? |
-| **Vận hành và sự cố** | Nâng cấp, lỗi CNI/CSI, autoscaler, sai cấu hình cluster ảnh hưởng bao nhiêu tenant? |
-| **Địa lý và tuân thủ** | Dữ liệu/keys/logs có đúng vùng, pháp lý, hệ quản trị và quy trình audit không? |
-| **Chi phí** | Ai chi trả node, phí control plane, monitoring, networking, capacity dự phòng? |
+| **Identity and API permissions** | Can tenant A `get/list/update` B's resources? Can it create a Pod using a privileged ServiceAccount? |
+| **Networking** | Can A's Pod open connections to B, DNS, databases, metadata services, or the API server? |
+| **Compute capacity** | Can A consume B's CPU/memory, leave B `Pending`, or trigger `DiskPressure`? |
+| **Kernel and node** | Do Pods from A and B share the Linux kernel, kubelet, runtime, devices, or filesystem? |
+| **Storage and data** | Do PVCs, Secrets, keys, snapshots, buckets, and backups share the same cloud IAM permissions? |
+| **Control plane** | Can A impact the API server, CRDs, admission webhooks, scheduler, etcd, or upgrades affecting B? |
+| **Operations and incidents** | How many tenants are impacted by upgrades, CNI/CSI bugs, the autoscaler, or cluster misconfiguration? |
+| **Geography and compliance** | Are data/keys/logs in the right region, jurisdiction, governance system, and audit workflow? |
+| **Cost** | Who pays for nodes, control plane fees, monitoring, networking, and reserve capacity? |
 
-Một namespace có thể tách **tên đối tượng** và phần lớn RBAC namespaced, nhưng không tạo kernel riêng. Một node pool tách nơi Pod chạy, nhưng vẫn thường nằm trong **cùng cluster, cùng API server và policy nền tảng**. Một cluster riêng tăng mức phân tách control plane, nhưng không tự tách cloud account, VPC, IAM, registry hay hệ giám sát.
+A namespace can separate **object names** and most namespaced RBAC, but it does not create a separate kernel. A node pool separates where Pods run, but it still typically resides within the **same cluster, same API server, and shared platform policies**. A dedicated cluster increases control-plane separation, but it does not automatically separate cloud accounts, VPCs, IAM, registries, or monitoring systems.
 
-### 2.2. Ba cấp lựa chọn
+### 2.2. Three Option Tiers
 
 ```mermaid
 flowchart TB
-    ORG["Một tổ chức / nhiều workload"] --> A["Lựa chọn A: Namespace khác nhau"]
-    ORG --> B["Lựa chọn B: Namespace + Node pool chuyên biệt"]
-    ORG --> C["Lựa chọn C: Cluster riêng"]
-    A --> A1["Chung cluster, scheduler, nodes, control plane"]
-    B --> B1["Chung control plane; ưu tiên phân tách nodes"]
-    C --> C1["Tách Kubernetes control plane và node fleets"]
+    ORG["One organization / multiple workloads"] --> A["Option A: Separate Namespaces"]
+    ORG --> B["Option B: Namespace + Dedicated Node Pool"]
+    ORG --> C["Option C: Dedicated Cluster"]
+    A --> A1["Shared cluster, scheduler, nodes, control plane"]
+    B --> B1["Shared control plane; prioritizes separating nodes"]
+    C --> C1["Separate Kubernetes control plane and node fleets"]
     A1 --> POLICY["RBAC + Quota + PSA + NetworkPolicy"]
     B1 --> POOL["Taints/tolerations + affinity + policy + capacity"]
-    C1 --> CLOUD["Tách IAM, mạng, key, dữ liệu và governance nếu cần"]
+    C1 --> CLOUD["Separate IAM, networking, keys, data, and governance if needed"]
 ```
 
-Đây là một **phổ lựa chọn**, không phải ba mô hình loại trừ hoàn toàn. Mô hình node pool chuyên biệt **vẫn nên dùng namespace**, và cluster riêng vẫn cần namespaces, RBAC, quotas, admission, network policies để vận hành bên trong cluster đó.
+This is a **spectrum of options**, not three mutually exclusive models. A dedicated node pool model **should still use namespaces**, and a dedicated cluster still needs namespaces, RBAC, quotas, admission, and network policies to operate internally.
 
-### 2.3. Soft multi-tenancy và hard multi-tenancy
+### 2.3. Soft Multi-Tenancy vs. Hard Multi-Tenancy
 
-- **Soft multi-tenancy**: nhiều đội thuộc một tổ chức hoặc mức tin cậy tương đương, có chính sách và quy trình dùng chung. Namespace + quotas + RBAC thường là điểm bắt đầu hợp lý.
-- **Hard multi-tenancy**: các tenant có thể không tin cậy lẫn nhau hoặc yêu cầu security/compliance độc lập. Namespace và node pool thuần túy **thường không đủ** nếu threat model có kẻ tấn công chiếm container, tác động shared kernel/control plane hoặc quản trị viên của tenant khác.
-- **Node isolation bổ sung**: dedicated nodes giúp giảm đồng cư trú workload và phần nào giảm rủi ro/ảnh hưởng ở node, nhưng không tách API cluster.
-- **Cluster isolation bổ sung**: giảm chia sẻ control plane và node; vẫn cần kiểm tra hệ thống cloud/IAM/network/KMS/observability nằm ngoài cluster.
+- **Soft multi-tenancy**: multiple teams belonging to one organization or similar trust level, sharing policies and operational processes. Namespaces + quotas + RBAC are usually a reasonable starting point.
+- **Hard multi-tenancy**: tenants that may not trust one another or require independent security/compliance boundaries. Namespaces and node pools alone are **usually insufficient** if the threat model includes an attacker compromising a container, affecting a shared kernel/control plane, or another tenant's administrators.
+- **Additional node isolation**: dedicated nodes reduce workload co-location and partially reduce node-level risk/blast radius, but do not separate the cluster API.
+- **Additional cluster isolation**: reduces control-plane and node sharing; you still need to examine external cloud/IAM/network/KMS/observability systems outside the cluster.
 
-Đừng gọi một namespace hoặc một node pool là “cách ly tuyệt đối”. Phải mô tả **loại tài nguyên và tác nhân bị cách ly**.
+Do not call a namespace or a node pool “absolute isolation.” You must describe **the specific resource types and actors being isolated**.
 
-## 3. Namespace: ranh giới tổ chức và API object
+## 3. Namespace: Organizational and API Object Boundary
 
-### 3.1. Namespace làm tốt điều gì?
+### 3.1. What Do Namespaces Do Well?
 
-Một namespace chứa nhiều resource có phạm vi namespaced như:
+A namespace holds many namespaced resources such as:
 
 - `Pod`, `Deployment`, `StatefulSet`, `DaemonSet`, `Job`, `CronJob`.
 - `Service`, `Ingress`, `NetworkPolicy`.
@@ -89,9 +89,9 @@ Một namespace chứa nhiều resource có phạm vi namespaced như:
 - `Secret`, `ConfigMap`, `PersistentVolumeClaim`.
 - `HorizontalPodAutoscaler`, `ResourceQuota`, `LimitRange`.
 
-Bạn có thể tạo namespaces `dev-team-a` và `dev-team-b`, sau đó dùng RoleBindings để cho từng nhóm quyền trên resource **trong namespace được quản lý**. Tên ConfigMap `app-config` có thể tồn tại ở cả hai namespace mà không trùng resource identity.
+You can create namespaces `dev-team-a` and `dev-team-b`, then use RoleBindings to grant each team permissions on resources **within their managed namespace**. A ConfigMap named `app-config` can exist in both namespaces without colliding in resource identity.
 
-Ví dụ đọc hiện trạng:
+Example read-only inspection:
 
 ```bash
 kubectl config current-context
@@ -100,49 +100,49 @@ kubectl --context=kind-lab-k8s -n dev-team-a get deployments,pods,services
 kubectl --context=kind-lab-k8s -n dev-team-b get deployments,pods,services
 ```
 
-`kind-lab-k8s` là context ví dụ, không mặc định tồn tại trên máy người học. Luôn xác minh context thật và quyền trước khi chạy.
+`kind-lab-k8s` is an example context and does not exist by default on the learner's machine. Always verify the actual context and permissions before running commands.
 
-### 3.2. Namespace **không** tách mọi thứ
+### 3.2. Namespaces Do **Not** Separate Everything
 
-Resource **cluster-scoped** như `Node`, `Namespace`, `PersistentVolume`, `StorageClass`, `ClusterRole`, `ClusterRoleBinding`, `CustomResourceDefinition` và `APIService` không thuộc namespace của ứng dụng.
+**Cluster-scoped** resources such as `Node`, `Namespace`, `PersistentVolume`, `StorageClass`, `ClusterRole`, `ClusterRoleBinding`, `CustomResourceDefinition`, and `APIService` do not belong to an application namespace.
 
-Nhiều namespaces trong một cluster thường chia sẻ:
+Multiple namespaces in a single cluster typically share:
 
-- API server/control plane và API availability.
-- Các node nếu scheduler không được cấu hình placement riêng.
-- CNI/CSI, kube-proxy hoặc data plane networking theo kiến trúc.
-- Admission webhooks và CRDs cấp cluster.
-- Node autoscaler, telemetry pipeline và DNS hạ tầng.
-- Rủi ro thay đổi cluster-wide, network/kernel/driver nếu được chia sẻ.
+- The API server/control plane and API availability.
+- Nodes, if the scheduler is not configured with separate placement.
+- CNI/CSI, kube-proxy, or data-plane networking depending on architecture.
+- Cluster-level admission webhooks and CRDs.
+- Node autoscalers, telemetry pipelines, and infrastructure DNS.
+- Cluster-wide change risks, and network/kernel/driver risks when shared.
 
-**Một namespace không tạo “mini cluster” độc lập.** Một tenant có quyền sửa webhook cấp cluster hoặc một controller chạy cluster-admin vẫn có thể ảnh hưởng nhiều namespaces. Ngược lại, tenant chỉ có quyền namespace không mặc nhiên xem Secrets của namespace khác theo RBAC đúng.
+**A namespace does not create an independent “mini cluster.”** A tenant with permissions to modify a cluster-level webhook or a controller running as `cluster-admin` can still affect multiple namespaces. Conversely, a tenant with only namespace-scoped permissions cannot by default view Secrets in another namespace under properly configured RBAC.
 
-### 3.3. DNS và Service không tự giới hạn ở namespace
+### 3.3. DNS and Services Are Not Automatically Restricted to a Namespace
 
-Một Service trong namespace khác vẫn có thể được phân giải theo DNS dạng:
+A Service in another namespace can still be resolved via DNS in the form:
 
 ```text
 api.team-b.svc.cluster.local
 ```
 
-Tên và namespace giúp **định vị** Service, không phải một cơ chế chặn kết nối. Nếu network path cho phép, Pod team A có thể kết nối đến Service team B, tùy NetworkPolicy/CNI/firewall và bảo vệ ở cấp ứng dụng.
+Names and namespaces **locate** a Service; they are not a mechanism that blocks connections. If the network path allows it, a Team A Pod can connect to a Team B Service, depending on NetworkPolicy/CNI/firewalls and application-level protections.
 
-**Không nhầm** RBAC hạn chế `get services` với chặn TCP tới Service ClusterIP. Đọc metadata của Service và gửi lưu lượng tới Service là hai kiểu quyền khác nhau.
+**Do not confuse** RBAC restricting `get services` with blocking TCP traffic to a Service ClusterIP. Reading Service metadata and sending traffic to a Service are two different kinds of access.
 
-### 3.4. Namespace và bảo mật dữ liệu
+### 3.4. Namespaces and Data Security
 
-`Secret` thuộc namespace, nhưng vẫn có rủi ro:
+`Secret` objects belong to a namespace, yet risks remain:
 
-- Role/RoleBinding/ClusterRoleBinding rộng có thể cho phép xem Secret.
-- Người có quyền tạo/patch Pod để mount Secret hoặc dùng SA mạnh có thể tạo đường lấy dữ liệu tùy ràng buộc platform.
-- External Secrets operator, KMS, cloud IAM và backup có thể vượt scope namespace.
-- Logs/metrics/traces tập trung có thể chứa dữ liệu nhiều tenant.
+- Broad Role/RoleBinding/ClusterRoleBinding grants may allow reading Secrets.
+- Anyone with permission to create/patch Pods to mount a Secret or use a privileged SA may create a path to extract data depending on platform constraints.
+- External Secrets operators, KMS, cloud IAM, and backups can span beyond namespace scope.
+- Centralized logs/metrics/traces may contain data from multiple tenants.
 
-Do đó namespace isolation chỉ là **một lớp**. Cần RBAC ít quyền, ServiceAccount riêng, Pod Security, admission, tách cloud credentials và audit.
+Therefore, namespace isolation is only **one layer**. You need least-privilege RBAC, dedicated ServiceAccounts, Pod Security, admission controls, separate cloud credentials, and auditing.
 
-## 4. Bảo vệ namespace bằng RBAC và danh tính workload
+## 4. Protecting Namespaces with RBAC and Workload Identity
 
-### 4.1. RoleBinding cho namespace, ClusterRoleBinding có thể rộng toàn cluster
+### 4.1. RoleBinding for Namespaces; ClusterRoleBinding Can Span the Whole Cluster
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -171,46 +171,46 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ```
 
-Mẫu chỉ cấp `get` ConfigMap `team-a/public-settings` cho SA `team-a/reader` nếu resources thật tồn tại. **Không apply mẫu vào namespace người khác**; lab sau dùng manifest riêng.
+This sample only grants `get` on ConfigMap `team-a/public-settings` to SA `team-a/reader` if the real resources exist. **Do not apply samples into someone else's namespace**; the lab later uses dedicated manifests.
 
-Một `RoleBinding` có thể trỏ `ClusterRole` dùng chung, nhưng vẫn giới hạn quyền **trên namespaced resources trong namespace của binding**. `ClusterRoleBinding` có thể cấp quyền rộng hơn theo rules của ClusterRole. Hãy review các nhóm `system:serviceaccounts` và `system:authenticated`; binding theo nhóm có thể vô tình ảnh hưởng tenant khác.
+A `RoleBinding` can reference a shared `ClusterRole` while still scoping permissions **to namespaced resources within the binding's namespace**. A `ClusterRoleBinding` can grant broader permissions according to the ClusterRole's rules. Review bindings to groups such as `system:serviceaccounts` and `system:authenticated`; group-based bindings can unintentionally impact other tenants.
 
-### 4.2. Chọn ServiceAccount theo ứng dụng
+### 4.2. Choosing ServiceAccounts per Application
 
-- Pod không chỉ định `serviceAccountName` thông thường dùng `ServiceAccount/default` của namespace.
-- Không cấp quyền ứng dụng rộng cho `default` vì các Pod dùng chung sẽ hưởng quyền.
-- Ứng dụng cần Kubernetes API thì dùng SA riêng, Role/RoleBinding đúng verb/resource/name.
-- Ứng dụng không gọi API thì cân nhắc `automountServiceAccountToken: false`.
-- Không lưu bearer token dài hạn trong image/ConfigMap; dùng projected bound token và client rotation khi cần.
+- Pods that do not specify `serviceAccountName` normally use the namespace's `ServiceAccount/default`.
+- Do not grant broad application permissions to `default`, because any Pod using it will inherit those permissions.
+- Applications that need the Kubernetes API should use a dedicated SA with Roles/RoleBindings scoped to exact verbs, resources, and names.
+- Applications that do not call the API should consider `automountServiceAccountToken: false`.
+- Do not store long-lived bearer tokens in images or ConfigMaps; use projected bound tokens and client rotation when needed.
 
-Một tenant có quyền `create pods` nên được kiểm soát khả năng chọn ServiceAccount/volume hoặc truy cập workload đặc quyền. Namespace không tự ngăn mọi cách dùng credentials nếu tenant được quyền tạo workload bất kỳ.
+A tenant with `create pods` permissions should have its ability to choose ServiceAccounts/volumes or access privileged workloads controlled. A namespace does not automatically prevent all credential misuse if a tenant is allowed to create arbitrary workloads.
 
-### 4.3. Quyền namespace không suy ra quyền cluster
+### 4.3. Namespace Permissions Do Not Imply Cluster Permissions
 
-Ví dụ:
+For example:
 
 ```text
-kubectl get pods -n team-a  # LIST pods scope team-a
-kubectl get pods -n team-b  # LIST pods scope team-b
+kubectl get pods -n team-a  # LIST pods scoped to team-a
+kubectl get pods -n team-b  # LIST pods scoped to team-b
 kubectl get pods -A         # LIST pods cluster-wide
 kubectl get nodes           # LIST nodes cluster-scoped
 ```
 
-RoleBinding ở `team-a` không tự cho phép các lệnh còn lại. Ngay cả RoleBindings ở hai namespaces cũng không bảo đảm quyền một request `list pods -A`. Tách rõ API scope khi viết role và khi thiết kế monitoring collector.
+A RoleBinding in `team-a` does not automatically allow the other commands. Even RoleBindings in two separate namespaces do not grant permission for a `list pods -A` request. Separate API scopes clearly when writing roles and designing monitoring collectors.
 
-## 5. ResourceQuota và LimitRange: hạn mức namespace chứ không phải tường ngăn kernel
+## 5. ResourceQuota and LimitRange: Namespace Caps, Not Kernel Firewalls
 
-### 5.1. Quota giải quyết bài toán gì?
+### 5.1. What Problem Does Quota Solve?
 
-`ResourceQuota` là policy **theo namespace**, được admission kiểm tra khi tạo/sửa resource phù hợp. Nó có thể hạn chế:
+`ResourceQuota` is a **namespaced** policy checked at admission when creating/updating matching resources. It can restrict:
 
-- Số lượng `pods` hoặc các đối tượng namespaced theo quota keys.
-- Tổng `requests.cpu`, `requests.memory`.
-- Tổng `limits.cpu`, `limits.memory`.
-- Số lượng PVC, storage requests, một số object counts.
-- Các scope/scopeSelector theo capabilities Kubernetes và phiên bản.
+- The number of `pods` or namespaced objects by quota keys.
+- Total `requests.cpu`, `requests.memory`.
+- Total `limits.cpu`, `limits.memory`.
+- Number of PVCs, storage requests, and certain object counts.
+- Scopes/scopeSelectors according to Kubernetes capabilities and version.
 
-Ví dụ:
+Example:
 
 ```yaml
 apiVersion: v1
@@ -228,11 +228,11 @@ spec:
     count/configmaps: "10"
 ```
 
-Quota ở đây **không đặt trước một node riêng cho team A**. Nó giới hạn tổng quyền **xin tài nguyên hoặc số object** được chấp nhận ở namespace team A; scheduler sau đó vẫn phải tìm capacity node thực.
+This quota **does not reserve a dedicated node for team A**. It caps the total **resource requests or object counts** accepted in team A's namespace; the scheduler still must find actual node capacity afterward.
 
-### 5.2. LimitRange bổ sung default/min/max
+### 5.2. LimitRange Adds Default/Min/Max Constraints
 
-`LimitRange` có thể yêu cầu hoặc mặc định hóa requests/limits cho từng container, Pod hoặc PVC theo `type`, min/max và các rule được hỗ trợ.
+`LimitRange` can require or default requests/limits for each container, Pod, or PVC by `type`, min/max, and supported rules.
 
 ```yaml
 apiVersion: v1
@@ -257,49 +257,49 @@ spec:
         memory: "512Mi"
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Thiếu requests/limits có thể được LimitRange **điền giá trị mặc định**.
-- Request/limit không đạt min/max có thể bị **từ chối ở admission**.
-- Quota tổng có thể tiếp tục từ chối Pod dù mỗi container đạt LimitRange.
-- Default limits không thay thế sizing theo profiling và SLO.
+- Missing requests/limits can be **filled with default values** by LimitRange.
+- Requests/limits outside min/max can be **rejected at admission**.
+- The aggregate quota can still reject a Pod even when each container satisfies LimitRange.
+- Default limits do not replace sizing based on profiling and SLOs.
 
-**Không suy:** “Có LimitRange/ResourceQuota nghĩa CPU/RAM đã được bảo lưu trên một node.” Scheduling và runtime enforcement là giai đoạn khác.
+**Do not assume:** “Having LimitRange/ResourceQuota means CPU/RAM are reserved on a node.” Scheduling and runtime enforcement are separate stages.
 
-### 5.3. HPA và quota tương tác thế nào?
+### 5.3. How Do HPA and Quotas Interact?
 
-HPA có thể đề xuất từ 3 lên 12 replicas theo CPU/custom metric. Nếu namespace đã gần `ResourceQuota.hard.pods` hoặc tổng requests quota, ReplicaSet có thể gặp **`FailedCreate` hoặc `exceeded quota`** khi tạo Pod mới.
+HPA may propose scaling from 3 to 12 replicas based on CPU or custom metrics. If the namespace is already near `ResourceQuota.hard.pods` or total request quota, the ReplicaSet may hit **`FailedCreate` or `exceeded quota`** when creating new Pods.
 
-Tình huống:
+Scenario:
 
 ```text
 HPA desiredReplicas: 12
 Deployment desiredReplicas: 12
 ResourceQuota hard.pods: 5
-Pods thực tế được tạo: tối đa trong quota/điều kiện khác
+Actual Pods created: capped within quota/other conditions
 ```
 
-**HPA cập nhật desired state không được quyền vượt quota**. Cần quan sát HPA conditions, Deployment/ReplicaSet Events, Quota used/hard và Pod readiness. Không xử lý bằng cách xóa quota trên production.
+**HPA updates desired state without authority to bypass quota.** You must observe HPA conditions, Deployment/ReplicaSet Events, Quota used/hard, and Pod readiness. Do not resolve this by deleting quotas in production.
 
-### 5.4. Quota không đo mọi mức tiêu thụ
+### 5.4. Quotas Do Not Measure All Consumption
 
-- `requests.cpu` và `limits.cpu` dựa trên khai báo cấu hình; ứng dụng có thể có CPU usage dao động.
-- Memory limit có thể dẫn tới OOMKilled nếu process vượt hạn mức thực thi theo runtime.
-- Local ephemeral storage, node disk/inodes, network bandwidth và I/O cần cơ chế riêng tùy hạ tầng.
-- Namespace quota không hạn chế tất cả loại tài nguyên cluster-scoped (ví dụ Nodes).
-- Quota không đảm bảo “fair share” control plane hoặc chống noisy neighbor trong mọi đường I/O/network.
+- `requests.cpu` and `limits.cpu` are based on declared configuration; actual application CPU usage can fluctuate.
+- Memory limits can lead to OOMKilled if a process exceeds its runtime enforcement limit.
+- Local ephemeral storage, node disk/inodes, network bandwidth, and I/O require separate infrastructure mechanisms.
+- Namespace quotas do not restrict all cluster-scoped resource types (for example, Nodes).
+- Quotas do not guarantee control-plane “fair share” or prevent noisy neighbors across every I/O or network path.
 
-Nên kết hợp quota với capacity planning, node-level requests/limits, QoS, priority/preemption có governance, monitoring và admission.
+Combine quotas with capacity planning, node-level requests/limits, QoS, governed priority/preemption, monitoring, and admission controls.
 
-## 6. NetworkPolicy: cách ly lưu lượng trong cluster khi CNI hỗ trợ
+## 6. NetworkPolicy: In-Cluster Traffic Isolation When Supported by the CNI
 
-### 6.1. Mặc định Pod không bị NetworkPolicy cô lập tự động
+### 6.1. By Default, Pods Are Not Automatically Isolated by NetworkPolicy
 
-Trong Kubernetes, nếu không có NetworkPolicy chọn Pod ở một hướng nhất định, lưu lượng thường **không bị cô lập bởi NetworkPolicy** theo hướng đó. Nếu có policy chọn Pod, các policy được **cộng gộp allow rules**; muốn kết nối thành công, hướng **egress của nguồn** và **ingress của đích** phải được cho phép nếu chúng được cô lập.
+In Kubernetes, if no NetworkPolicy selects a Pod for a given direction, traffic is normally **not isolated by NetworkPolicy** in that direction. When policies select a Pod, their **allow rules are additive**; for a connection to succeed, both the **source's egress** and the **destination's ingress** must be allowed if they are isolated.
 
-**Điều kiện bắt buộc:** CNI/network plugin phải **thực thi NetworkPolicy**. Chỉ tạo object NetworkPolicy mà CNI không hỗ trợ enforcement sẽ không bảo vệ được lưu lượng.
+**Mandatory condition:** The CNI/network plugin must **enforce NetworkPolicy**. Merely creating a NetworkPolicy object without CNI enforcement support will not protect traffic.
 
-### 6.2. Default-deny ingress làm gì?
+### 6.2. What Does Default-Deny Ingress Do?
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -313,13 +313,13 @@ spec:
     - Ingress
 ```
 
-Mẫu này, **nếu CNI thực thi**, làm các Pods trong `team-a` bị cô lập về **ingress** và không cho ingress nào theo policy này, trừ khi một NetworkPolicy khác bổ sung allow. Nó **không tự chặn egress**, không cấm API users tạo Pod và không thiết lập TLS.
+This sample, **if enforced by the CNI**, isolates Pods in `team-a` for **ingress** and allows no ingress under this policy unless another NetworkPolicy adds allow rules. It **does not automatically block egress**, does not prohibit API users from creating Pods, and does not establish TLS.
 
-**Không apply mặc định vào ứng dụng thật**: có thể cắt traffic từ Ingress/Gateway/Prometheus/health probes, tùy đường mạng và CNI. Trong lab, chỉ server dry-run mẫu để kiểm tra admission; không áp dụng policy network khi chưa có kế hoạch connectivity test và rollback.
+**Do not apply this blindly to real applications**: it can cut off traffic from Ingress/Gateway/Prometheus/health probes depending on the network path and CNI. In the lab, only server dry-run the sample to test admission; do not apply network policies without a connectivity test and rollback plan.
 
-### 6.3. Cho phép có chọn lọc từ namespace khác
+### 6.3. Allowing Selectively from Another Namespace
 
-Ví dụ mang tính thiết kế:
+Design example:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -346,22 +346,22 @@ spec:
           port: 8080
 ```
 
-**Sự kết hợp `namespaceSelector` và `podSelector` trong cùng phần tử `from[]` là phép AND**: nguồn phải thuộc namespace có nhãn tương ứng **và** Pod có `role=frontend`. Nếu tách thành hai phần tử `from[]` độc lập, nghĩa sẽ rộng hơn (OR). Kiểm soát ai có quyền sửa nhãn namespace; nhãn do tenant tự đổi không nên là security trust anchor duy nhất.
+**Combining `namespaceSelector` and `podSelector` within the same `from[]` item is an AND**: the source must belong to a namespace with the matching label **and** be a Pod with `role=frontend`. Splitting them into two separate `from[]` elements produces a broader OR meaning. Control who has permission to edit namespace labels; tenant-editable labels should not be the sole security trust anchor.
 
-### 6.4. DNS, kube-apiserver và external dependencies
+### 6.4. DNS, kube-apiserver, and External Dependencies
 
-Nếu cấu hình **default-deny egress**, Pod có thể không gọi DNS/CoreDNS, Kubernetes API, service discovery, database hoặc endpoints ngoài cluster nữa. Cần policy egress rõ cho DNS và các đích được duyệt, hiểu CNI implementation và cách Service IP/Node traffic được xử lý.
+If you configure **default-deny egress**, Pods may no longer be able to reach DNS/CoreDNS, the Kubernetes API, service discovery, databases, or external endpoints. You need explicit egress policies for DNS and approved destinations, and an understanding of the CNI implementation and how Service IP/Node traffic is handled.
 
-NetworkPolicy Kubernetes tiêu chuẩn tập trung vào layer 3/4; nó **không thay thế** mTLS, application authorization, HTTP routing policy, WAF hoặc mã hóa storage. Một Pod có thể có đường mạng hợp lệ nhưng bị API app trả 403; đó là **application auth**, không phải NetworkPolicy.
+Standard Kubernetes NetworkPolicy focuses on Layer 3/4; it **does not replace** mTLS, application authorization, HTTP routing policy, WAF, or storage encryption. A Pod may have a valid network path yet receive HTTP 403 from the API app; that is **application auth**, not NetworkPolicy.
 
-## 7. Pod Security, admission và runtime isolation cho namespace
+## 7. Pod Security, Admission, and Runtime Isolation for Namespaces
 
-### 7.1. Pod Security Admission theo nhãn namespace
+### 7.1. Pod Security Admission via Namespace Labels
 
-Namespace có thể có:
+A namespace can have:
 
 ```yaml
-# Minh họa metadata Namespace; không áp vào namespace shared
+# Illustrative Namespace metadata; do not apply to shared namespaces
 metadata:
   labels:
     pod-security.kubernetes.io/enforce: restricted
@@ -369,63 +369,63 @@ metadata:
     pod-security.kubernetes.io/audit: restricted
 ```
 
-Các chính sách `privileged`, `baseline` và `restricted` là Pod Security Standards. Với Linux, Restricted thường yêu cầu non-root, `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]` và seccomp phù hợp. **`readOnlyRootFilesystem: true` là hardening khuyến nghị nhưng không phải điều kiện mặc định bắt buộc của PSS Restricted**.
+The `privileged`, `baseline`, and `restricted` policies are the Pod Security Standards. On Linux, Restricted typically requires non-root, `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`, and an appropriate seccomp profile. **`readOnlyRootFilesystem: true` is recommended hardening, not a default mandatory requirement of PSS Restricted**.
 
-Không sửa `enforce` trên namespace đã có workload chỉ để lab pass; có thể khiến Pods mới của Deployment/StatefulSet/Job không được admission chấp nhận.
+Do not change `enforce` on a namespace that already hosts workloads just to pass a lab; it can prevent new Pods from a Deployment/StatefulSet/Job from passing admission.
 
-### 7.2. Namespace không tự hạn chế host access
+### 7.2. Namespaces Do Not Automatically Restrict Host Access
 
-Nếu một principal được phép tạo `privileged` Pods, sử dụng `hostPath`, `hostPID` hoặc các host namespaces và runtime classes nguy hiểm, ranh giới namespace có thể trở nên yếu nghiêm trọng.
+If a principal is allowed to create `privileged` Pods or use `hostPath`, `hostPID`, or dangerous host namespaces and runtime classes, the namespace boundary can become severely weakened.
 
-Cần policy/admission kiểm soát:
+Admission/policies are needed to control:
 
-- `privileged`, Linux capabilities như `SYS_ADMIN`.
-- HostNetwork/hostPID/hostIPC và hostPath.
-- Unsafe sysctls, device access, proc mount theo threat model.
-- ServiceAccount token/credentials và khả năng exec vào workload nhạy cảm.
-- Image provenance, update policy và resource limits.
-- Các exception có owner, TTL và audit.
+- `privileged` and Linux capabilities such as `SYS_ADMIN`.
+- `hostNetwork`/`hostPID`/`hostIPC` and `hostPath`.
+- Unsafe sysctls, device access, and proc mount according to the threat model.
+- ServiceAccount tokens/credentials and the ability to exec into sensitive workloads.
+- Image provenance, update policies, and resource limits.
+- Exceptions with an owner, TTL, and audit trail.
 
-**RBAC + NetworkPolicy + PSA + quotas** giúp giảm rủi ro, nhưng vẫn chia sẻ kernel/node/control plane nếu không tách hạ tầng.
+**RBAC + NetworkPolicy + PSA + quotas** reduce risk, but the kernel/node/control plane remain shared unless infrastructure is separated.
 
-### 7.3. Namespace labels cần governance
+### 7.3. Namespace Labels Need Governance
 
-Labels dùng cho PSA, NetworkPolicy namespaceSelector, admission policies và billing/team ownership phải được quản lý bởi principal có quyền phù hợp. Nếu tenant tự do thay label `access-team-a=approved` hoặc hạ `pod-security.kubernetes.io/enforce`, các ranh giới chính sách dựa vào nhãn có thể bị vô hiệu.
+Labels used for PSA, NetworkPolicy `namespaceSelector`, admission policies, and billing/team ownership must be managed by principals with appropriate authorization. If tenants can freely alter `access-team-a=approved` or downgrade `pod-security.kubernetes.io/enforce`, label-based policy boundaries can be bypassed.
 
-Điều này quan trọng đặc biệt trong shared cluster: **policy chỉ đáng tin khi đối tượng và labels dùng cho policy cũng được bảo vệ**.
+This is especially important in shared clusters: **a policy is only as trustworthy as the protection of the objects and labels it relies on**.
 
-## 8. Nhóm node chuyên biệt: tách nơi đặt workload
+## 8. Dedicated Node Pools: Separating Where Workloads Are Placed
 
-### 8.1. Node pool là tập node do hạ tầng quản lý
+### 8.1. A Node Pool Is an Infrastructure-Managed Set of Nodes
 
-Một **node pool / node group** thường là tập các nodes có cấu hình tương đồng theo cloud provider/autoscaler: instance type, vùng sẵn sàng, AMI/node image, architecture, GPU, disk, taints/labels, autoscaling bounds, maintenance policy.
+A **node pool / node group** is typically a set of similarly configured nodes managed by the cloud provider or autoscaler: instance type, availability zone, AMI/node image, architecture, GPU, disk, taints/labels, autoscaling bounds, and maintenance policy.
 
-Kubernetes core API có `Node`, labels, taints, scheduler, nhưng khái niệm **managed node pool** và cơ chế tạo/xóa node do nền tảng cloud/cluster provisioning cung cấp. Không có một `kind: NodePool` tiêu chuẩn áp dụng cho tất cả Kubernetes clusters; tên CRD nếu có thuộc một hệ thống cụ thể.
+The Kubernetes core API has `Node`, labels, taints, and the scheduler, whereas the concept of a **managed node pool** and node provisioning/deletion is provided by the cloud/cluster provisioning layer. There is no single standard `kind: NodePool` applicable across all Kubernetes clusters; any CRD name belongs to a specific system.
 
-### 8.2. Vì sao dùng node pool chuyên biệt?
+### 8.2. Why Use Dedicated Node Pools?
 
-- **Giảm noisy neighbor** do CPU/memory/disk pressure của workload khác trên cùng node.
-- Chọn phần cứng phù hợp: GPU, high-memory, NVMe, architecture, compliance configuration.
-- Tách maintenance/reboot/upgrade một số nodes.
-- Giảm chia sẻ Linux kernel và kubelet giữa những workload được phân tách.
-- Đặt cost attribution/capacity budget theo nhóm nodes.
-- Dùng dedicated node images/hardening và network routing khác khi hạ tầng hỗ trợ.
+- **Reduce noisy neighbors** caused by CPU/memory/disk pressure from other workloads on the same node.
+- Select appropriate hardware: GPU, high-memory, NVMe, architecture, or compliance configurations.
+- Isolate maintenance/reboots/upgrades for specific sets of nodes.
+- Reduce sharing of the Linux kernel and kubelet between separated workloads.
+- Set cost attribution/capacity budgets per node group.
+- Use dedicated node images/hardening and distinct network routing where supported by infrastructure.
 
-Tuy nhiên, nodes trong cùng cluster vẫn dùng chung control plane, admission, CRDs và nhiều controllers. Không coi dedicated node pool là tương đương cluster riêng.
+However, nodes in the same cluster still share the control plane, admission, CRDs, and many controllers. Do not treat a dedicated node pool as equivalent to a dedicated cluster.
 
-### 8.3. Ba công cụ thường đi cùng
+### 8.3. Three Tools That Often Work Together
 
-1. **Node labels:** mô tả đặc tính node, dùng cho `nodeSelector`/`nodeAffinity`.
-2. **Taints:** yêu cầu Pod phải có toleration phù hợp mới được scheduler chọn node trong các trường hợp `NoSchedule/PreferNoSchedule`; `NoExecute` còn ảnh hưởng Pods đang chạy theo quy tắc eviction.
-3. **Tolerations:** cho Pod *được phép cân nhắc* node bị taint; **không buộc Pod phải chọn node đó**.
+1. **Node labels:** describe node attributes, used by `nodeSelector`/`nodeAffinity`.
+2. **Taints:** require a Pod to have a matching toleration before the scheduler will select the node for `NoSchedule/PreferNoSchedule`; `NoExecute` also affects running Pods according to eviction rules.
+3. **Tolerations:** allow a Pod *to be considered* for a tainted node; **they do not force the Pod onto that node**.
 
-Cần phối hợp để vừa đưa workload A vào đúng pool, vừa hạn chế workload khác tự động được schedule vào pool.
+You must coordinate them both to direct workload A onto the right pool and to prevent other workloads from automatically scheduling onto that pool.
 
-## 9. Taints, tolerations và node affinity: vị trí đặt đúng
+## 9. Taints, Tolerations, and Node Affinity: Placing Workloads Correctly
 
-### 9.1. Chỉ toleration là **chưa đủ**
+### 9.1. A Toleration Alone Is **Not Enough**
 
-Giả sử node pool thanh toán có taint:
+Suppose the payments node pool has the taint:
 
 ```text
 dedicated=payments:NoSchedule
@@ -434,7 +434,7 @@ dedicated=payments:NoSchedule
 Pod:
 
 ```yaml
-# Trích đoạn Pod.spec
+# Pod.spec excerpt
 tolerations:
   - key: dedicated
     operator: Equal
@@ -442,14 +442,14 @@ tolerations:
     effect: NoSchedule
 ```
 
-Pod này **được phép schedule lên node có taint tương ứng**, nhưng vẫn có thể schedule lên node không bị taint nếu resource và rules khác cho phép.
+This Pod **is allowed to schedule onto nodes with that taint**, but it can still schedule onto untainted nodes if resources and other rules permit.
 
-**Sai lầm điển hình:** “Có toleration nên Pod sẽ chạy ở node payments.” Toleration chỉ gỡ một rào cản, **không phải chỉ định đích**.
+**Classic mistake:** “It has the toleration, so the Pod will run on payments nodes.” A toleration only removes a barrier; **it is not a target selector**.
 
-### 9.2. Required node affinity chọn pool
+### 9.2. Required Node Affinity Selects the Pool
 
 ```yaml
-# Trích đoạn Pod.spec
+# Pod.spec excerpt
 affinity:
   nodeAffinity:
     requiredDuringSchedulingIgnoredDuringExecution:
@@ -461,13 +461,13 @@ affinity:
                 - payments
 ```
 
-Đây là yêu cầu **cứng lúc scheduling**: scheduler chỉ cân nhắc nodes có label `workload-pool=payments`, cùng các ràng buộc khác.
+This is a **hard requirement at scheduling time**: the scheduler only considers nodes with label `workload-pool=payments`, along with other constraints.
 
-`requiredDuringSchedulingIgnoredDuringExecution` không có nghĩa Pod đã chạy sẽ tự bị đuổi nếu label node bị thay. Nó nói điều kiện cần **khi lên lịch** và phần `IgnoredDuringExecution` không tự xử lý việc label drift khi đang chạy.
+`requiredDuringSchedulingIgnoredDuringExecution` does not mean a running Pod will automatically be evicted if the node label changes. It defines the condition required **when scheduling**, and the `IgnoredDuringExecution` part does not handle runtime label drift.
 
-`preferredDuringSchedulingIgnoredDuringExecution` chỉ là **ưu tiên mềm**, không bảo đảm isolation. Với chính sách đòi hỏi node pool nhất định, cần required affinity/selector.
+`preferredDuringSchedulingIgnoredDuringExecution` is only a **soft preference** and does not guarantee isolation. For policies requiring a specific node pool, use required affinity/selector.
 
-### 9.3. Kết hợp cả hai trong một Pod
+### 9.3. Combining Both in One Pod
 
 ```yaml
 apiVersion: v1
@@ -498,47 +498,47 @@ spec:
           drop: ["ALL"]
 ```
 
-**Chỉ minh họa**; không apply trên cluster shared hoặc production. Pod còn phải đáp ứng resource quota, image policy và Pod Security policy. Trong trường hợp node pool chưa có label/taint tương ứng, Pod có thể Pending do **không có node thỏa**.
+**Illustrative only**; do not apply to shared or production clusters. The Pod must still satisfy resource quotas, image policies, and Pod Security policies. If no node pool has the matching label/taint, the Pod may remain Pending due to **no matching nodes**.
 
-### 9.4. NodeSelector hay NodeAffinity?
+### 9.4. NodeSelector or NodeAffinity?
 
-| Công cụ | Vai trò | Khi thích hợp |
+| Tool | Role | When Appropriate |
 | --- | --- | --- |
-| `nodeSelector` | AND giữa các label key/value đơn giản | Chọn một node pool label cố định |
-| `requiredDuringSchedulingIgnoredDuringExecution` | AND/OR theo NodeSelectorTerms/MatchExpressions, hỗ trợ nhiều operators | Placement cứng theo nhiều thuộc tính |
-| `preferredDuringSchedulingIgnoredDuringExecution` | Score ưu tiên node phù hợp | Mục tiêu tối ưu, không phải isolation bắt buộc |
-| `taints: NoSchedule` | Tránh scheduling Pod không có toleration phù hợp | Giữ pool cho workload dự kiến |
-| `taints: NoExecute` | Có thể evict Pod không có toleration và chặn Pod mới theo semantics | Tình huống cần enforcement lúc chạy, phải xem disruption |
-| `topologySpreadConstraints` | Phân phối Pod theo topology domains | Chống dồn replica vào một node/zone khi có capacity |
+| `nodeSelector` | Simple AND across label key/values | Selecting a fixed node pool label |
+| `requiredDuringSchedulingIgnoredDuringExecution` | AND/OR via NodeSelectorTerms/MatchExpressions, supports multiple operators | Hard placement across multiple attributes |
+| `preferredDuringSchedulingIgnoredDuringExecution` | Scores and prioritizes matching nodes | Optimization goal, not mandatory isolation |
+| `taints: NoSchedule` | Prevents scheduling Pods without matching tolerations | Reserving a pool for intended workloads |
+| `taints: NoExecute` | Can evict Pods without tolerations and block new Pods per semantics | Runtime enforcement scenarios; must consider disruption |
+| `topologySpreadConstraints` | Spreads Pods across topology domains | Preventing replicas from piling onto one node/zone when capacity exists |
 
-Taints/tolerations và affinity **không tự là authorization/security boundary**. Người có quyền tạo Pod có thể khai báo toleration hoặc nodeSelector khác nếu không bị admission/policy kiểm soát.
+Taints/tolerations and affinity are **not by themselves an authorization/security boundary**. Anyone permitted to create Pods can declare different tolerations or `nodeSelector`s unless constrained by admission/policies.
 
-### 9.5. `nodeName` là một góc khó trong threat model
+### 9.5. `nodeName` Is a Tricky Corner in the Threat Model
 
-Nếu người tạo Pod có thể đặt `spec.nodeName` trực tiếp, họ có thể **bỏ qua scheduler** và một số scheduling constraints thông thường (chẳng hạn `NoSchedule`) không được xử lý theo cùng đường. Taint `NoExecute` có cơ chế eviction riêng; không nên dựa một mình vào nó.
+If a Pod creator can set `spec.nodeName` directly, they can **bypass the scheduler**, and certain standard scheduling constraints (such as `NoSchedule`) are not processed along the same path. `NoExecute` taints have separate eviction mechanics; do not rely on them alone.
 
-Vì vậy muốn node pool trở thành một ranh giới đáng tin, phải có **authorization/admission** kiểm soát ai được chỉ định nodeName, tolerations, affinity và những fields liên quan. Không xem scheduler policy là lớp bảo vệ duy nhất trước tenant chủ động tìm cách vượt ranh giới.
+Therefore, for a node pool to act as a trustworthy boundary, **authorization/admission** must control who may specify `nodeName`, tolerations, affinity, and related fields. Do not treat scheduler policy as the sole defense against an active tenant attempting to cross boundaries.
 
-## 10. Bảo vệ node labels và tính toàn vẹn của placement
+## 10. Protecting Node Labels and Placement Integrity
 
-### 10.1. Nhãn node là một tuyên bố phải có nguồn đáng tin
+### 10.1. Node Labels Are Claims That Require a Trusted Source
 
-Nếu node mang label `workload-pool=payments`, ai có quyền sửa label đó? Nếu một node bị xâm nhập có thể tự gắn label “trusted”, scheduler có thể điều hướng workload nhạy cảm vào node sai.
+If a node carries the label `workload-pool=payments`, who is allowed to modify that label? If a compromised node can label itself “trusted,” the scheduler could route sensitive workloads onto the wrong node.
 
-Kubernetes có cơ chế **Node authorizer** và **NodeRestriction admission plugin** để hạn chế những gì kubelet có thể sửa; các nhãn có prefix được bảo vệ có thể dùng trong chiến lược isolation.
+Kubernetes provides the **Node authorizer** and **NodeRestriction admission plugin** to restrict what a kubelet can modify; protected label prefixes can be used in an isolation strategy.
 
-Ví dụ label key tham khảo:
+Reference example label key:
 
 ```text
 example.com.node-restriction.kubernetes.io/isolated=payments
 ```
 
-Cần xác nhận Node authorizer/NodeRestriction và quy trình provisioning thực sự hoạt động đúng. Một prefix nhãn **không tự chứng minh độ tin cậy của hardware hoặc chủ thể quản trị**; platform admins vẫn có thể sửa label theo quyền và security posture. Label cũng không phải attestation cryptographic.
+Verify that Node authorizer/NodeRestriction and provisioning workflows are actually functioning properly. A label prefix **does not by itself prove hardware integrity or administrative ownership**; platform admins can still modify labels according to their privileges and security posture. Nor is a label cryptographic attestation.
 
-### 10.2. Mẫu required node affinity với nhãn được bảo vệ
+### 10.2. Required Node Affinity Pattern with a Protected Label
 
 ```yaml
-# Trích đoạn Pod.spec để thảo luận, không áp
+# Pod.spec excerpt for discussion, do not apply
 affinity:
   nodeAffinity:
     requiredDuringSchedulingIgnoredDuringExecution:
@@ -550,174 +550,174 @@ affinity:
                 - payments
 ```
 
-Nhãn trong ví dụ **không tồn tại sẵn** trên cluster. Không tự gắn vào node hoặc tạo node pool trong lab. Với production, platform team phải quản lý node provenance, permissions, autoscaler templates, scale up/down và posture của node.
+The label in this example **does not exist by default** on a cluster. Do not attach it to nodes or create node pools in the lab. In production, the platform team must manage node provenance, permissions, autoscaler templates, scale up/down, and node posture.
 
-### 10.3. Những thành phần vẫn có thể đồng cư trú trên node pool
+### 10.3. Components That Can Still Co-Locate on a Node Pool
 
-Ngay cả dedicated node pool cũng có thể chạy:
+Even a dedicated node pool can run:
 
-- DaemonSet CNI, log/metrics agents, CSI node plugins, security agents.
-- System components hoặc Pod có tolerations phổ biến.
-- Pod được gán bằng đặc quyền nodeName nếu governance cho phép.
-- Runtime/kubelet processes và hệ điều hành node.
+- CNI DaemonSets, log/metrics agents, CSI node plugins, and security agents.
+- System components or Pods with broad tolerations.
+- Pods assigned via privileged `nodeName` if governance permits.
+- Runtime/kubelet processes and the node operating system.
 
-Mức cô lập cần được đo theo **danh sách Pods thực chạy trên nodes**, không chỉ tên node pool trong cloud console. Trong các hệ dùng sandboxed runtime/VM per Pod, threat model có thể thay đổi nhưng cần xác minh cơ chế và chi phí, không giả định tự có.
+Isolation must be measured by the **list of Pods actually running on the nodes**, not just the node pool name in a cloud console. In systems using sandboxed runtimes or per-Pod VMs, the threat model can change, but mechanisms and costs must be verified rather than assumed.
 
-## 11. Khi nào nên dùng node pool chuyên biệt?
+## 11. When Should You Use Dedicated Node Pools?
 
-### 11.1. Workload cần profile phần cứng đặc biệt
+### 11.1. Workloads Needing Special Hardware Profiles
 
-Ví dụ:
+Examples:
 
-- GPU inference/training cần driver/accelerator.
-- ETL/batch cần CPU hoặc RAM lớn, có thể dễ gây noisy neighbor.
-- Stateful/low-latency workload dùng disk local NVMe với thiết kế dữ liệu rõ.
-- Workload xử lý dữ liệu có yêu cầu node image, kernel settings và maintenance schedule riêng.
+- GPU inference/training requiring drivers/accelerators.
+- ETL/batch needing high CPU or RAM that easily causes noisy-neighbor contention.
+- Stateful/low-latency workloads using local NVMe disks with clear data designs.
+- Data-processing workloads requiring separate node images, kernel settings, and maintenance schedules.
 
-Node pool chuyên biệt thường hợp lý khi **nguyên nhân chính là placement, performance hoặc node hardening**, không phải yêu cầu tách hẳn Kubernetes control plane.
+Dedicated node pools usually make sense when the **primary driver is placement, performance, or node hardening**, rather than a requirement to completely separate the Kubernetes control plane.
 
-### 11.2. Vấn đề capacity và bin packing
+### 11.2. Capacity and Bin-Packing Issues
 
-Một pool dành riêng không tự đảm bảo Pod luôn chạy:
+A dedicated pool does not guarantee Pods will always run:
 
-- Nodes có thể ít, không đủ CPU/memory hoặc không thuộc topology/zone mà PVC yêu cầu.
-- Autoscaler cần biết taints/labels/templates và có quyền tăng đúng node group.
-- Cloud quotas, IP exhaustion hoặc instance availability có thể chặn scale up.
-- PodDisruptionBudget có thể ảnh hưởng voluntary drain/upgrade.
-- Requests/limits quá lớn khiến Pod không vừa trên node dù CPU usage hiện tại thấp.
-- Taints và affinity sai có thể tạo `FailedScheduling`, không phải lỗi admission.
+- Nodes may be scarce, lack CPU/memory, or not belong to the topology/zone required by a PVC.
+- The autoscaler must understand taints/labels/templates and have permission to scale the right node group.
+- Cloud quotas, IP exhaustion, or instance availability can block scale-up.
+- PodDisruptionBudgets can affect voluntary drains/upgrades.
+- Oversized requests/limits can prevent Pods from fitting on a node even when current CPU usage is low.
+- Mismatched taints and affinity produce `FailedScheduling`, not an admission error.
 
-**Dùng requests/limits theo đo đạc**, quota namespace, node capacity planning và SLO; không chỉ đặt taint rồi kết luận có isolation tốt.
+**Use measured requests/limits**, namespace quotas, node capacity planning, and SLOs; do not merely add a taint and conclude you have strong isolation.
 
-### 11.3. Noisy neighbor vẫn có thể tồn tại ở lớp khác
+### 11.3. Noisy Neighbors Can Still Exist at Other Layers
 
-Node pool riêng giúp tách CPU/memory/disk kernel resources ở node. Nhưng các tenants còn có thể chung:
+A separate node pool isolates node-level CPU/memory/disk kernel resources. Yet tenants can still share:
 
-- Database/queue/backend service.
-- VPC/NAT/gateway, load balancer và network quotas.
-- Cloud API quotas, IAM account, registry rate limits.
-- API server/etcd, admission webhooks, metrics pipeline.
-- Shared external storage và observability backend.
+- Databases, queues, and backend services.
+- VPC/NAT/gateways, load balancers, and network quotas.
+- Cloud API quotas, IAM accounts, and registry rate limits.
+- The API server/etcd, admission webhooks, and metrics pipelines.
+- Shared external storage and observability backends.
 
-Nếu bottleneck thật là database chung, việc tạo node pool riêng không giải quyết vấn đề. Hãy đo đúng nơi phát sinh contention.
+If the real bottleneck is a shared database, creating a separate node pool will not solve the issue. Measure where contention actually occurs.
 
-## 12. Cluster riêng: ranh giới control plane và vận hành
+## 12. Dedicated Clusters: Control-Plane and Operational Boundaries
 
-### 12.1. Cluster riêng tách được những gì?
+### 12.1. What Does a Dedicated Cluster Separate?
 
-Một Kubernetes cluster riêng thường có:
+A dedicated Kubernetes cluster typically provides:
 
-- API server/control plane và datastore quản trị Kubernetes riêng.
-- Tập Nodes, kubelet và runtime riêng.
-- Hệ Namespaces/ServiceAccounts/RBAC objects riêng.
-- CRDs, admission webhooks/policies, scheduler/controller-manager theo cluster riêng.
-- Lịch nâng cấp, thay đổi phiên bản và rollout policy có thể quản trị độc lập.
-- Phạm vi lỗi của một số thành phần nội bộ cluster giảm khi cluster khác không chia sẻ chúng.
+- A dedicated API server/control plane and Kubernetes management datastore.
+- A dedicated set of Nodes, kubelets, and runtimes.
+- Dedicated Namespaces/ServiceAccounts/RBAC objects.
+- Per-cluster CRDs, admission webhooks/policies, scheduler, and controller-manager.
+- Independently managed upgrade schedules, version changes, and rollout policies.
+- Reduced blast radius for internal cluster component failures when other clusters do not share them.
 
-Đây là lợi ích mạnh khi tenant không tin cậy lẫn nhau, cần audit/compliance rạch ròi hoặc muốn giới hạn impact của cluster-wide configuration mistake.
+This is a strong advantage when tenants do not trust each other, require crisp audit/compliance boundaries, or want to limit the impact of cluster-wide configuration mistakes.
 
-### 12.2. Cluster riêng **chưa đủ** nếu cloud dependencies còn chung
+### 12.2. A Dedicated Cluster Is **Not Enough** If Cloud Dependencies Remain Shared
 
-Hai cluster có thể vẫn dùng chung:
+Two clusters can still share:
 
-| Lớp ngoài cluster | Rủi ro nếu chia sẻ |
+| External Layer | Risk If Shared |
 | --- | --- |
-| Cloud account/subscription/project | IAM policy sai hoặc quota cloud có thể ảnh hưởng cả hai |
-| VPC/subnets/NAT/VPN/DNS | Network incident hoặc cấu hình firewall sai lan rộng |
-| KMS keys/Secret backend | Rò rỉ/cấp quyền key, backup, token dùng chung |
-| Container registry/CI/CD | Image supply-chain attack hoặc pipeline bị chiếm |
-| Object storage/database/queue | Cross-tenant data access và service rate limits |
-| Central logging/metrics/traces | Data leakage, noisy-neighbor ingestion/cost |
-| SSO/IdP và break-glass credentials | Một danh tính tổ chức quá mạnh có thể quản cả hai cluster |
-| GitOps controller/automation | Automation bị lỗi có thể cập nhật đồng thời nhiều cluster |
+| Cloud account/subscription/project | Misconfigured IAM policies or cloud quotas can affect both |
+| VPC/subnets/NAT/VPN/DNS | Network incidents or firewall misconfigurations spread broadly |
+| KMS keys/Secret backends | Key leaks/over-permissioning, shared backups or tokens |
+| Container registry/CI/CD | Image supply-chain attacks or compromised pipelines |
+| Object storage/databases/queues | Cross-tenant data access and service rate limits |
+| Central logging/metrics/traces | Data leakage, ingestion/cost noisy-neighbor effects |
+| SSO/IdP and break-glass credentials | An overly broad organizational identity can administer both clusters |
+| GitOps controllers/automation | Buggy automation can update multiple clusters simultaneously |
 
-Muốn cô lập mạnh, cần xem cả **mạng, IAM, tài khoản cloud, KMS, backup, data retention và operator access**. Cluster riêng không tự tương đương tài khoản cloud/VPC riêng, càng không tự bảo đảm máy chủ vật lý riêng.
+For strong isolation, examine **networking, IAM, cloud accounts, KMS, backups, data retention, and operator access**. A dedicated cluster is not automatically equivalent to a dedicated cloud account/VPC, nor does it guarantee dedicated physical hosts.
 
-### 12.3. Khi nào cluster riêng có cơ sở rõ?
+### 12.3. When Is a Dedicated Cluster Clearly Justified?
 
-Một số tín hiệu:
+Signals include:
 
-- Tenant bên ngoài có quyền deploy workloads khó tin cậy và threat model yêu cầu loại bỏ shared Kubernetes control plane/kernel.
-- Quy định pháp lý hoặc hợp đồng đòi hạ tầng quản trị, data boundary, keys, audit và incident response độc lập.
-- Vòng nâng cấp và thay đổi API/CRD/admission cần độc lập vì rủi ro xung đột cao.
-- Một nhóm workload có SLO/availability cực kỳ nhạy cảm với lỗi control plane hoặc plugin cấp cluster.
-- Yêu cầu region/sovereignty/data residency không phù hợp một cluster chung.
-- Ranh giới bảo mật phải được audit độc lập bởi một đội hoặc khách hàng khác.
+- External tenants have permission to deploy untrusted workloads and the threat model requires eliminating a shared Kubernetes control plane/kernel.
+- Regulatory or contractual mandates require independent management infrastructure, data boundaries, keys, audits, and incident response.
+- Upgrade cycles and API/CRD/admission changes must be independent due to high conflict risk.
+- A workload group has an SLO/availability requirement extremely sensitive to control-plane or cluster-wide plugin failures.
+- Regional/sovereignty/data-residency requirements do not fit a shared cluster.
+- The security boundary must be independently audited by another team or customer.
 
-Vẫn cần xác minh bằng kiến trúc và compliance owner; **không tự hứa rằng cluster riêng đủ thỏa mọi chuẩn**.
+Always verify with architecture and compliance owners; **never promise that a dedicated cluster alone satisfies every standard**.
 
-### 12.4. Chi phí và gánh nặng vận hành
+### 12.4. Cost and Operational Overhead
 
-Cluster riêng thường tăng:
+Dedicated clusters typically increase:
 
-- Phí control plane của dịch vụ managed (tùy nhà cung cấp).
-- Nodes nền tảng, capacity dư, Autoscaler/Ingress/DNS/observability.
-- Quản lý CNI/CSI/CRDs/certificates/admission/backup.
-- Số cluster phải nâng cấp và bảo trì.
-- Quy trình secrets/keys, GitOps, incident runbooks, release gates và inventory.
-- Chi phí cross-cluster networking, routing, replication, data egress và vận hành đa vùng.
+- Managed service control-plane fees (provider-dependent).
+- Baseline system nodes, spare capacity, and Autoscaler/Ingress/DNS/observability overhead.
+- Management of CNI/CSI/CRDs/certificates/admission/backups.
+- Number of clusters to upgrade and maintain.
+- Secrets/keys workflows, GitOps, incident runbooks, release gates, and inventory.
+- Cross-cluster networking, routing, replication, data egress, and multi-region operational costs.
 
-Không nên chọn cluster riêng chỉ vì “trông an toàn hơn” mà chưa có threat model, budget và owner sẵn sàng duy trì.
+Do not choose a dedicated cluster simply because it “looks safer” without a threat model, budget, and an owner ready to maintain it.
 
-## 13. Ma trận quyết định: namespace, node pool hay cluster riêng?
+## 13. Decision Matrix: Namespace, Node Pool, or Dedicated Cluster?
 
-### 13.1. Bảng so sánh tổng hợp
+### 13.1. Summary Comparison Table
 
-| Tiêu chí | Namespace trong cluster chung | Namespace + node pool chuyên biệt | Cluster riêng |
+| Criterion | Namespace in Shared Cluster | Namespace + Dedicated Node Pool | Dedicated Cluster |
 | --- | --- | --- | --- |
-| **Tách tên API object** | Có với namespaced resources | Có | Có, thêm ranh giới API cluster |
-| **RBAC theo đội** | Có qua RoleBinding/SA | Có, vẫn cần RBAC | Có, quản độc lập mỗi cluster |
-| **Quota namespace** | Có | Có | Có, thêm capacity/quota cloud theo cluster |
-| **NetworkPolicy** | Cần CNI thực thi | Vẫn cần CNI/policy | Vẫn cần security/network controls |
-| **Tách CPU/RAM node** | Không nếu chạy chung node | Có khi placement thực sự được thực thi | Có theo node fleet cluster |
-| **Tách Linux kernel node** | Không nếu đồng cư trú | Có giữa các node chuyên biệt, không loại bỏ shared control plane | Có theo nodes của mỗi cluster |
-| **Tách API server/etcd** | Không | Không | Thường có |
-| **Tách CRDs/admission cluster** | Không | Không | Có theo cluster |
-| **Blast radius node failure** | Có thể ảnh hưởng nhiều tenants | Tách tốt hơn nếu placement nghiêm | Tách theo cluster, tùy external dependencies |
-| **Blast radius policy/control-plane error** | Chung | Chung | Giảm nếu quản trị/automation độc lập |
-| **Chi phí** | Thường thấp nhất | Trung bình; có capacity chuyên biệt | Thường cao hơn |
-| **Độ phức tạp** | Thấp đến trung bình | Trung bình đến cao | Cao |
-| **Tenant không tin cậy** | Cần threat model bổ sung, thường chưa đủ | Tốt hơn ở node nhưng chưa hard isolation | Thường phù hợp hơn, vẫn cần IAM/network tách biệt |
+| **API object name separation** | Yes, for namespaced resources | Yes | Yes, plus cluster API boundary |
+| **Per-team RBAC** | Yes, via RoleBinding/SA | Yes, RBAC still required | Yes, managed independently per cluster |
+| **Namespace quota** | Yes | Yes | Yes, plus per-cluster cloud capacity/quotas |
+| **NetworkPolicy** | Requires CNI enforcement | Still requires CNI/policy | Still requires security/network controls |
+| **Node CPU/RAM separation** | No, if co-located on shared nodes | Yes, when placement is genuinely enforced | Yes, per cluster node fleet |
+| **Node Linux kernel separation** | No, if co-located | Yes across dedicated nodes; does not remove shared control plane | Yes, across each cluster's nodes |
+| **API server/etcd separation** | No | No | Typically yes |
+| **Cluster CRD/admission separation** | No | No | Yes, per cluster |
+| **Node failure blast radius** | Can affect multiple tenants | Better isolated if placement is strict | Isolated per cluster, subject to external dependencies |
+| **Policy/control-plane error blast radius** | Shared | Shared | Reduced if governance/automation are independent |
+| **Cost** | Usually lowest | Medium; includes dedicated capacity | Usually higher |
+| **Complexity** | Low to medium | Medium to high | High |
+| **Untrusted tenants** | Needs additional threat modeling; usually insufficient | Better at node layer, not hard isolation | Often more appropriate; still needs IAM/network separation |
 
-**Không đánh dấu “an toàn tuyệt đối” ở cột nào.** Mỗi chọn lựa chỉ thay ranh giới nhất định, còn quyền Cloud IAM, observability, network và ứng dụng vẫn cần thiết kế.
+**Do not mark “100% secure” in any column.** Each choice only shifts specific boundaries; Cloud IAM, observability, networking, and application controls still require design.
 
-### 13.2. Quy trình chọn nhanh
+### 13.2. Quick Selection Flow
 
 ```mermaid
 flowchart TD
-    START["Định nghĩa tenant, dữ liệu, quyền và threat model"] --> TRUST{"Tenant không tin cậy / bắt buộc tách control plane?"}
-    TRUST -->|Có| CL["Ưu tiên đánh giá cluster riêng + IAM/network/data isolation"]
-    TRUST -->|Không| PERF{"Noisy-neighbor hoặc yêu cầu node đặc biệt?"}
-    PERF -->|Có| NP["Namespace + dedicated node pool + policy placement"]
-    PERF -->|Không| NS["Namespace + RBAC + Quota + PSA + NetworkPolicy"]
-    CL --> REVIEW["Review compliance, chi phí, vận hành, rollback"]
+    START["Define tenant, data, permissions, and threat model"] --> TRUST{"Untrusted tenant / mandatory control-plane separation?"}
+    TRUST -->|Yes| CL["Prioritize evaluating dedicated cluster + IAM/network/data isolation"]
+    TRUST -->|No| PERF{"Noisy-neighbor or special node requirements?"}
+    PERF -->|Yes| NP["Namespace + dedicated node pool + placement policies"]
+    PERF -->|No| NS["Namespace + RBAC + Quota + PSA + NetworkPolicy"]
+    CL --> REVIEW["Review compliance, cost, operations, rollback"]
     NP --> REVIEW
     NS --> REVIEW
-    REVIEW --> TEST["Kiểm chứng thực tế bằng positive/negative tests"]
+    REVIEW --> TEST["Verify in practice with positive/negative tests"]
 ```
 
-Đây là heuristic để **mở đầu đánh giá**, không thay quy định của security/compliance hoặc kiểm toán. Có những hệ yêu cầu cụm riêng vì vòng đời điều hành độc lập dù tenant cùng tổ chức.
+This is a heuristic to **start the evaluation**, not a replacement for security/compliance rules or audits. Some systems require dedicated clusters for independent operational lifecycles even when tenants belong to the same organization.
 
-### 13.3. Scorecard định lượng trước khi quyết định
+### 13.3. Qualitative Scorecard Before Deciding
 
-Gợi ý chấm mức **thấp/trung bình/cao**:
+Suggested **low/medium/high** rating:
 
-| Câu hỏi | Thấp | Trung bình | Cao |
+| Question | Low | Medium | High |
 | --- | --- | --- | --- |
-| Rủi ro tenant xâm nhập | Chỉ đội nội bộ có cùng quyền | Nhiều đội với API access khác nhau | Tenant ngoài / code không tin cậy |
-| Nhạy cảm dữ liệu | Dev/test không nhạy cảm | Dữ liệu nội bộ quan trọng | Dữ liệu regulated/đặc biệt |
-| Noisy-neighbor sensitivity | Tolerate latency dao động | Có SLO ổn định | Latency cực nhạy / GPU / disk I/O |
-| Cần thay đổi control plane độc lập | Không | Một số CRD/operator khác | Lịch upgrade/CRD/policy đối nghịch |
-| Khả năng chấp nhận downtime lan rộng | Cao | Trung bình | Thấp |
-| Ngân sách & đội vận hành | Rất hạn chế | Có platform team | Có đội/on-call, nhiều cluster |
+| Tenant compromise risk | Only internal teams with equal trust | Multiple teams with differing API access | External tenants / untrusted code |
+| Data sensitivity | Non-sensitive dev/test | Important internal data | Regulated/special data |
+| Noisy-neighbor sensitivity | Tolerates latency variance | Stable SLO required | Ultra-sensitive latency / GPU / disk I/O |
+| Independent control-plane changes needed | No | Some differing CRDs/operators | Conflicting upgrade/CRD/policy schedules |
+| Tolerance for widespread downtime | High | Medium | Low |
+| Budget & operations team | Very limited | Platform team available | Dedicated on-call team, multi-cluster capable |
 
-Không cộng điểm kiểu “> 10 thì cluster riêng” nếu không xác định trọng số được phê duyệt. Ví dụ requirement pháp lý bắt buộc có thể **ghi đè** mọi tiêu chí chi phí.
+Do not sum arbitrary scores like “> 10 means dedicated cluster” without approved weightings. For example, a mandatory legal requirement can **override** every cost criterion.
 
-## 14. Lab A — Khảo sát ranh giới hiện hữu (chỉ đọc)
+## 14. Lab A — Surveying Existing Boundaries (Read-Only)
 
-### 14.1. Preflight context và quyền
+### 14.1. Context and Permission Preflight
 
-Chỉ chạy trên cluster dev/lab được phê duyệt. Thay `kind-lab-k8s` bằng context đã được xác nhận; không chạy trên production nếu không có quyền/authorization.
+Run only on an approved dev/lab cluster. Replace `kind-lab-k8s` with your confirmed context; do not run on production without authorization.
 
 ```bash
 kubectl config get-contexts
@@ -728,9 +728,9 @@ kubectl --context=kind-lab-k8s auth can-i list nodes
 kubectl --context=kind-lab-k8s auth can-i list networkpolicies -A
 ```
 
-Nếu không có quyền đọc một loại resource, ghi lại `Forbidden`; **không cấp cluster-admin để làm lab**. `auth can-i` ở đây kiểm tra principal trong kubeconfig, không giả lập quyền của ServiceAccount trong Pod.
+If you lack permission to read a resource type, record `Forbidden`; **do not grant `cluster-admin` to run the lab**. Here `auth can-i` checks the principal in your kubeconfig, not a Pod's ServiceAccount permissions.
 
-### 14.2. Khảo sát namespace policies
+### 14.2. Survey Namespace Policies
 
 ```bash
 kubectl --context=kind-lab-k8s get namespaces --show-labels
@@ -742,17 +742,17 @@ kubectl --context=kind-lab-k8s -n APP_NAMESPACE \
   get serviceaccounts
 ```
 
-Thay `APP_NAMESPACE` bằng namespace lab/app được phép đọc. Ghi nhận:
+Replace `APP_NAMESPACE` with a lab/app namespace you are permitted to read. Record:
 
-- PSA labels `enforce`, `warn`, `audit`; có thể có admission policy khác.
+- PSA labels `enforce`, `warn`, `audit`; any other admission policies.
 - ResourceQuota `hard/used`, LimitRange defaults/min/max.
-- NetworkPolicy `podSelector`, `policyTypes`, ingress/egress rules; **CNI có thực thi** không?
-- RoleBindings và ServiceAccounts, đặc biệt những grant tới `default` hoặc group rộng.
-- Các PVC và Secrets nhạy cảm tồn tại ở phạm vi namespace (không cần đọc secret values).
+- NetworkPolicy `podSelector`, `policyTypes`, ingress/egress rules; **does the CNI enforce them**?
+- RoleBindings and ServiceAccounts, especially grants to `default` or broad groups.
+- Sensitive PVCs and Secrets present within the namespace scope (no need to read secret values).
 
-Không sửa các policies đang tồn tại.
+Do not modify existing policies.
 
-### 14.3. Khảo sát placement nếu được phép
+### 14.3. Survey Placement If Permitted
 
 ```bash
 kubectl --context=kind-lab-k8s get nodes -o wide
@@ -764,39 +764,39 @@ kubectl --context=kind-lab-k8s -n APP_NAMESPACE \
   get pods -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.spec.nodeName}{"\n"}{end}'
 ```
 
-`NODE_NAME` phải lấy từ danh sách có thật; chỉ đọc nếu quyền phù hợp. Tìm labels của pool, taints, node capacity/allocatable, pods đang chạy trên node, scheduler placement và `topology.kubernetes.io/zone`.
+`NODE_NAME` must come from an actual node list; read only if permissions allow. Look for pool labels, taints, node capacity/allocatable, Pods running on the node, scheduler placement, and `topology.kubernetes.io/zone`.
 
-**Không chạy `kubectl taint nodes ...`, `kubectl label nodes ...` hoặc mở cloud console tạo pool** trong bài này. Đây là quyền sửa hạ tầng dùng chung.
+**Do not run `kubectl taint nodes ...`, `kubectl label nodes ...`, or open the cloud console to create pools** in this lesson. Those modify shared infrastructure.
 
-### 14.4. Bản ghi kết quả
+### 14.4. Findings Record
 
 ```text
 Cluster/context:
 Namespace/owner:
 Risk classification: internal / external / regulated:
 RBAC/ServiceAccount boundaries:
-ResourceQuota hard/used và LimitRange:
-PSA/enforcement và NetworkPolicy/CNI:
+ResourceQuota hard/used and LimitRange:
+PSA/enforcement and NetworkPolicy/CNI:
 Node pool labels/taints:
-Pod placements và noisy-neighbor evidence:
-Cluster-wide components được chia sẻ:
+Pod placements and noisy-neighbor evidence:
+Shared cluster-wide components:
 Cloud IAM/VPC/storage/logging dependencies:
-Chọn namespace / node pool / cluster riêng:
-Khoảng trống cần platform/security kiểm chứng:
+Choice: namespace / node pool / dedicated cluster:
+Gaps requiring platform/security verification:
 ```
 
-**Lab A hoàn tất** khi bạn có thể mô tả rõ “đang tách những gì, chưa tách những gì” dựa trên quan sát, không phải dựa vào tên namespace hoặc node pool.
+**Lab A is complete** when you can clearly state “what is currently isolated and what is not” based on observation, not based on namespace or node pool names.
 
-## 15. Lab B — Hai namespaces và hạn mức tài nguyên (dev/lab)
+## 15. Lab B — Two Namespaces and Resource Quotas (Dev/Lab)
 
-Lab này tạo **hai namespaces riêng** để quan sát namespace scope và admission của ResourceQuota/LimitRange. Không tạo nodes, cloud disks, privileged Pod, NetworkPolicy chặn lưu lượng hay các binding cấp cluster.
+This lab creates **two dedicated namespaces** to observe namespace scope and ResourceQuota/LimitRange admission. Do not create nodes, cloud disks, privileged Pods, traffic-blocking NetworkPolicies, or cluster-level bindings.
 
-### 15.1. Kiểm tra quyền và ownership trước
+### 15.1. Check Permissions and Ownership First
 
-Ví dụ namespaces:
+Example namespaces:
 
-- `isolation-lab-team-a`: có quota và LimitRange.
-- `isolation-lab-team-b`: đối chứng namespace riêng, **không tự nhận là không bị policy** vì cluster có thể đặt mặc định khác.
+- `isolation-lab-team-a`: has a quota and LimitRange.
+- `isolation-lab-team-b`: separate control namespace; **do not assume it has no policies** because the cluster may apply other defaults.
 
 ```bash
 kubectl config current-context
@@ -806,7 +806,7 @@ kubectl --context=kind-lab-k8s get namespace isolation-lab-team-b
 kubectl --context=kind-lab-k8s auth can-i create namespaces
 ```
 
-Hai lệnh GET namespace chỉ được phép trả `NotFound` hoặc trả object đã có. **Nếu tồn tại, dừng và kiểm tra owner**; không tái sử dụng namespace của nhóm khác. Sau khi xác nhận cả hai chưa tồn tại và được phê duyệt:
+Both GET namespace commands should return either `NotFound` or an existing object. **If they already exist, stop and check the owner**; do not reuse another team's namespace. Once you confirm both do not exist and you have approval:
 
 ```bash
 kubectl --context=kind-lab-k8s create namespace isolation-lab-team-a
@@ -819,11 +819,11 @@ kubectl --context=kind-lab-k8s -n isolation-lab-team-a \
   auth can-i create pods
 ```
 
-Nếu thiếu quyền, **không tự mở quyền**. Dùng Lab A và các ví dụ dry-run chỉ khi được phép.
+If permissions are missing, **do not grant yourself permissions**. Use Lab A and the dry-run examples only where permitted.
 
-### 15.2. Quota + LimitRange dành cho team A
+### 15.2. Quota + LimitRange for Team A
 
-Lưu `team-a-guardrails.yaml`:
+Save `team-a-guardrails.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -862,15 +862,15 @@ spec:
         memory: "256Mi"
 ```
 
-Giải thích:
+Explanation:
 
-- ResourceQuota giới hạn **tổng** requests/limits của các Pods và object counts trong namespace.
-- LimitRange điều chỉnh **mỗi container** theo min/max/default.
-- CPU `200m` là **0,2 CPU core** theo đơn vị Kubernetes; memory `256Mi` khác `256M`.
-- `count/configmaps` có thể bao gồm ConfigMap hạ tầng được tạo tự động như `kube-root-ca.crt`, vì vậy đừng đoán số lượng còn lại chỉ bằng số ConfigMap bạn tạo.
-- Quota không cấp phát trước 200m CPU trên một node; scheduler vẫn cần capacity thực.
+- ResourceQuota caps **total** Pod requests/limits and object counts in the namespace.
+- LimitRange constrains **each container** by min/max/default.
+- CPU `200m` is **0.2 CPU core** in Kubernetes units; memory `256Mi` differs from `256M`.
+- `count/configmaps` may include automatically created platform ConfigMaps such as `kube-root-ca.crt`, so do not guess remaining capacity solely from ConfigMaps you created.
+- Quota does not pre-allocate 200m CPU on a node; the scheduler still needs actual capacity.
 
-Áp sau khi dry-run thành công:
+Apply after server dry-run succeeds:
 
 ```bash
 kubectl --context=kind-lab-k8s apply --dry-run=server \
@@ -883,11 +883,11 @@ kubectl --context=kind-lab-k8s -n isolation-lab-team-a \
   describe limitrange team-a-container-defaults
 ```
 
-Nếu server dry-run bị admission/restrictions từ chối, không áp thật; xem policy và yêu cầu platform sửa theo quy trình.
+If server dry-run is rejected by admission/restrictions, do not apply for real; inspect the policy and ask the platform team to remediate through proper channels.
 
-### 15.3. Manifest Pod có giới hạn nhỏ, không dùng token API
+### 15.3. Small Bounded Pod Manifest Without API Token
 
-Lưu `team-a-small-pod.yaml`:
+Save `team-a-small-pod.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -926,14 +926,14 @@ spec:
           memory: "128Mi"
 ```
 
-Pod này không tạo Service public, PVC, hostPath hoặc privileged container. Có thể hoàn thành lab chỉ bằng **server dry-run**; apply Pod thật là tùy chọn nếu cluster dev/lab, quota, registry và ownership đều được phê duyệt.
+This Pod creates no public Service, PVC, hostPath, or privileged container. You can complete the lab using **server dry-run** alone; applying a real Pod is optional if the dev/lab cluster, quota, registry, and ownership are all approved.
 
 ```bash
 kubectl --context=kind-lab-k8s apply --dry-run=server \
   -f team-a-small-pod.yaml
 ```
 
-Nếu muốn quan sát Quota usage sau một Pod thực (tùy chọn):
+If you want to observe Quota usage after a real Pod (optional):
 
 ```bash
 kubectl --context=kind-lab-k8s apply -f team-a-small-pod.yaml
@@ -945,11 +945,11 @@ kubectl --context=kind-lab-k8s -n isolation-lab-team-a \
   get events --sort-by=.metadata.creationTimestamp
 ```
 
-Nếu Pod `Pending` vì không có node/image/quota/admission, đó là dữ liệu troubleshooting; không sửa node pool hoặc quota toàn tổ chức để ép Pod chạy.
+If the Pod stays `Pending` due to missing node/image/quota/admission, that is troubleshooting data; do not modify node pools or organization-wide quotas to force the Pod to run.
 
-### 15.4. Negative test A: LimitRange min/max
+### 15.4. Negative Test A: LimitRange Min/Max
 
-Lưu `team-a-below-min.yaml`:
+Save `team-a-below-min.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -982,18 +982,18 @@ spec:
           memory: "128Mi"
 ```
 
-`5m` thấp hơn `LimitRange.min.cpu=10m`. Chỉ gửi server dry-run:
+`5m` is lower than `LimitRange.min.cpu=10m`. Send only a server dry-run:
 
 ```bash
 kubectl --context=kind-lab-k8s create \
   --dry-run=server -f team-a-below-min.yaml
 ```
 
-Kỳ vọng trên cluster có LimitRanger admission: request bị từ chối vì tối thiểu CPU. Nếu thất bại do policy khác, đọc chính xác reason/message; **không đánh dấu test LimitRange PASS khi chưa có bằng chứng từ lỗi**. **Không apply** manifest dưới min.
+Expected on a cluster with LimitRanger admission: the request is rejected for violating minimum CPU. If it fails due to another policy, read the exact reason/message; **do not mark the LimitRange test PASS without error evidence**. **Do not apply** the below-min manifest.
 
-### 15.5. Negative test B: ResourceQuota tổng CPU
+### 15.5. Negative Test B: ResourceQuota Total CPU
 
-Lưu `team-a-over-quota.yaml`:
+Save `team-a-over-quota.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -1026,18 +1026,18 @@ spec:
           memory: "128Mi"
 ```
 
-`210m` **nằm trong LimitRange.max.cpu=250m**, nhưng **vượt ResourceQuota.hard.requests.cpu=200m** ngay cả khi namespace chưa có Pod nào khác. Chỉ thử bằng server dry-run:
+`210m` **is within LimitRange.max.cpu=250m**, yet **exceeds ResourceQuota.hard.requests.cpu=200m** even when the namespace has no other Pods. Test only via server dry-run:
 
 ```bash
 kubectl --context=kind-lab-k8s create \
   --dry-run=server -f team-a-over-quota.yaml
 ```
 
-Kỳ vọng nếu ResourceQuota admission đánh giá đầy đủ request dry-run theo cấu hình cluster: `exceeded quota` hoặc thông báo tương ứng. **Không suy** một dry-run thành công rằng apply thật được phép vì admission/webhooks, quota accounting và cluster state có thể thay đổi. Không apply Pod vượt hạn mức chỉ để ép lỗi.
+Expected when ResourceQuota admission fully evaluates dry-run requests per cluster config: `exceeded quota` or a corresponding message. **Do not infer** from a successful dry-run that a real apply is permitted, as admission/webhooks, quota accounting, and cluster state can differ or change. Do not apply an over-quota Pod just to force an error.
 
-### 15.6. Khác biệt của namespace B
+### 15.6. How Namespace B Differs
 
-Namespace `isolation-lab-team-b` không được bài tạo `ResourceQuota/team-a-budget` hay `LimitRange/team-a-container-defaults`. Kiểm tra:
+Namespace `isolation-lab-team-b` did not have `ResourceQuota/team-a-budget` or `LimitRange/team-a-container-defaults` created by this lesson. Verify:
 
 ```bash
 kubectl --context=kind-lab-k8s -n isolation-lab-team-a \
@@ -1046,11 +1046,11 @@ kubectl --context=kind-lab-k8s -n isolation-lab-team-b \
   get resourcequota,limitrange
 ```
 
-Đây là cách thấy **policy resource namespaced** không tự lan sang namespace khác. Tuy nhiên namespace B vẫn có thể chịu defaults/quota/admission do tổ chức đã áp từ trước; **không** dùng B làm nơi apply workload vi phạm quota chỉ để chứng minh điều đó.
+This demonstrates that **namespaced policy resources** do not automatically carry over to another namespace. However, namespace B may still be subject to pre-existing organizational defaults/quotas/admission; **do not** use B to apply quota-violating workloads just to prove it.
 
-### 15.7. Dọn lab theo ownership
+### 15.7. Ownership-Aware Lab Cleanup
 
-Trước cleanup:
+Before cleanup:
 
 ```bash
 kubectl config current-context
@@ -1062,33 +1062,33 @@ kubectl --context=kind-lab-k8s \
   get namespace isolation-lab-team-a isolation-lab-team-b
 ```
 
-**Chỉ khi cả hai namespace được tạo riêng cho lab, không có tài nguyên/dữ liệu của người khác và đã được phép xóa**:
+**Only when both namespaces were created solely for the lab, contain no one else's resources/data, and deletion is permitted:**
 
 ```bash
 kubectl --context=kind-lab-k8s delete namespace isolation-lab-team-a
 kubectl --context=kind-lab-k8s delete namespace isolation-lab-team-b
 ```
 
-Xóa namespace sẽ yêu cầu xóa **mọi resource namespaced** trong đó, không chỉ resources bài tạo. Nếu namespace có owner khác, **không xóa namespace**; chỉ dọn đúng resource của bài đã xác minh quyền sở hữu. Không xóa node, taints/labels, ClusterRoles, PV hoặc cloud resources trong cleanup này.
+Deleting a namespace requests deletion of **every namespaced resource** inside it, not just those created by this lesson. If a namespace has another owner, **do not delete the namespace**; delete only the lesson's own resources whose ownership you have verified. Do not delete nodes, taints/labels, ClusterRoles, PVs, or cloud resources during this cleanup.
 
-## 16. Lab C — Thiết kế node pool placement bằng YAML, không thay node thật
+## 16. Lab C — Designing Node Pool Placement in YAML Without Modifying Real Nodes
 
-### 16.1. Yêu cầu an toàn
+### 16.1. Safety Requirements
 
-Lab C là **bài phân tích và server dry-run**. Không tạo node pool, không chạy `kubectl taint nodes`, không gắn labels mới vào Nodes và **không apply Pod thật** vào pool dành riêng.
+Lab C is an **analysis and server dry-run exercise**. Do not create node pools, run `kubectl taint nodes`, add new labels to Nodes, or **apply real Pods** to dedicated pools.
 
-Nhiệm vụ: phác thảo pool `payments` gồm nodes đã được platform cấu hình với:
+Task: sketch a `payments` pool consisting of nodes configured by the platform with:
 
 ```text
 Label: example.com.node-restriction.kubernetes.io/isolated=payments
 Taint: dedicated=payments:NoSchedule
 ```
 
-Những giá trị này **chỉ mô phỏng**, không được bảo đảm tồn tại. Platform phải xác minh NodeRestriction/Node authorizer, taints trong node group template và quyền quản labels.
+These values are **simulated only** and are not guaranteed to exist. The platform must verify NodeRestriction/Node authorizer, taints in node group templates, and label management permissions.
 
-### 16.2. Manifest placement mẫu
+### 16.2. Sample Placement Manifest
 
-Lưu `payments-placement-review.yaml`:
+Save `payments-placement-review.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -1137,7 +1137,7 @@ spec:
           memory: "128Mi"
 ```
 
-### 16.3. Chỉ kiểm tra schema/admission
+### 16.3. Check Schema/Admission Only
 
 ```bash
 kubectl config current-context
@@ -1147,109 +1147,109 @@ kubectl --context=kind-lab-k8s apply --dry-run=server \
   -f payments-placement-review.yaml
 ```
 
-Kỳ vọng server dry-run chấp nhận nếu namespace, quota, API và policy phù hợp. **Server dry-run không chạy scheduler**, do đó không chứng minh Pod sẽ được schedule hoặc có node payments. Nếu API trả Forbidden vì RBAC/PSA/quota, cần ghi đúng tầng lỗi.
+Server dry-run is expected to accept it if the namespace, quota, API, and policies allow. **Server dry-run does not run the scheduler**, so it does not prove the Pod will schedule or that a `payments` node exists. If the API returns Forbidden due to RBAC/PSA/quota, record the exact failing layer.
 
-### 16.4. Kiểm tra vì sao Taint + Toleration + Affinity là cần thiết
+### 16.4. Verify Why Taint + Toleration + Affinity Are All Needed
 
-| Thiết kế | Hành vi scheduling dự kiến | Rủi ro |
+| Design | Expected Scheduling Behavior | Risk |
 | --- | --- | --- |
-| Chỉ toleration `dedicated=payments` | Pod có thể chạy cả ở node khác không taint | Không bảo đảm Pod nằm trong pool |
-| Chỉ required affinity pool=payments | Pod nhắm đúng pool label nhưng có thể bị taint chặn | Pod Pending nếu thiếu toleration |
-| Chỉ taint ở nodes pool | Workload khác không toleration thường bị chặn | App cũng bị chặn nếu thiếu toleration |
-| Affinity + toleration | Pod hợp lệ cho pool và có ràng buộc vị trí | Vẫn cần quota, node capacity và admission |
-| Dùng `nodeName` tùy tiện | Bỏ qua một số bước scheduler | Không thể coi scheduler placement là security boundary |
+| Toleration `dedicated=payments` only | Pod can also run on untainted nodes | Does not guarantee the Pod stays in the pool |
+| Required affinity `pool=payments` only | Pod targets the pool label but may be blocked by taint | Pod stays Pending if toleration is missing |
+| Taint on pool nodes only | Other workloads without toleration are usually blocked | App is also blocked if missing toleration |
+| Affinity + toleration | Pod is eligible for the pool and constrained to it | Still needs quota, node capacity, and admission |
+| Arbitrary use of `nodeName` | Bypasses parts of the scheduler | Scheduler placement cannot be treated as a security boundary |
 
-**Không apply thật** manifest để “xem nó Pending hay không”. Khả năng apply được không chứng minh isolation vì nó có thể chạy nếu node labels/taints trùng vô tình hoặc bị scheduling theo cách khác.
+**Do not apply for real** just to “see if it goes Pending.” Being able to apply does not prove isolation, because it could run if node labels/taints accidentally match or get scheduled differently.
 
-## 17. Ba trường hợp kiến trúc minh họa
+## 17. Three Illustrative Architecture Cases
 
-### 17.1. Trường hợp A: nhiều microservices của một đội nội bộ
+### 17.1. Case A: Multiple Microservices Owned by One Internal Team
 
-**Bối cảnh:** 15 microservices cùng nhóm sở hữu, dev/staging data không nhạy cảm, có CI/CD chung, ưu tiên tiết kiệm.
+**Context:** 15 microservices owned by the same team, non-sensitive dev/staging data, shared CI/CD, cost-efficiency prioritized.
 
-Thiết kế thường hợp lý:
+Generally reasonable design:
 
-- Một hoặc vài namespaces theo môi trường/đội.
-- RoleBindings theo GitOps owner, SA riêng theo workload.
-- ResourceQuota/LimitRange, requests/limits và default Pod Security.
-- NetworkPolicy chỉ cho traffic cần thiết, CNI phải hỗ trợ.
-- Chung node pool với capacity, monitoring và fair-share phù hợp.
+- One or a few namespaces per environment/team.
+- RoleBindings per GitOps owner, separate SA per workload.
+- ResourceQuota/LimitRange, requests/limits, and default Pod Security.
+- NetworkPolicy allowing only needed traffic, provided the CNI supports it.
+- Shared node pool with proper capacity, monitoring, and fair-share controls.
 
-**Không cần lập tức tạo 15 node pools hoặc clusters**, trừ khi dữ liệu/threat model thực tế yêu cầu.
+**No need to immediately create 15 node pools or clusters**, unless actual data or threat models require it.
 
-### 17.2. Trường hợp B: thanh toán và analytics cùng tổ chức
+### 17.2. Case B: Payments and Analytics in the Same Organization
 
-**Bối cảnh:** payment API nhạy latency, batch analytics có burst CPU, cùng platform/security ownership.
+**Context:** latency-sensitive payment API, CPU-bursty batch analytics, shared platform/security ownership.
 
-Thiết kế đáng đánh giá:
+Design worth evaluating:
 
-- Namespace `payments` và `analytics` riêng.
-- Node pool payments với cấu hình dedicated + admission kiểm soát placement.
-- Node pool analytics có autoscaling, budgets và taints riêng.
-- Quota/capacity/pool budgets, PDB, topology spread và rollout kiểm soát.
-- Isolation mạng đến database/broker, SA/IAM riêng.
-- Quan sát compute/node pressure và backend dependencies.
+- Separate `payments` and `analytics` namespaces.
+- Dedicated `payments` node pool + admission controlling placement.
+- Separate `analytics` node pool with its own autoscaling, budgets, and taints.
+- Quotas/capacity/pool budgets, PDBs, topology spread, and controlled rollouts.
+- Network isolation to databases/brokers, separate SAs/IAM.
+- Observability for compute/node pressure and backend dependencies.
 
-**Vẫn chia sẻ control plane**, do đó change tới CRD/PSA/webhook hoặc cloud quota có thể ảnh hưởng cả hai. Nếu yêu cầu compliance đòi độc lập quản trị cluster, phải đánh giá cluster riêng.
+**Still shares the control plane**, so changes to CRDs/PSA/webhooks or cloud quotas can affect both. If compliance requires independent cluster administration, evaluate dedicated clusters.
 
-### 17.3. Trường hợp C: khách hàng bên ngoài triển khai code không tin cậy
+### 17.3. Case C: External Customers Deploying Untrusted Code
 
-**Bối cảnh:** multi-tenant SaaS cho phép khách hàng upload container workloads, dữ liệu giữa tenants nhạy cảm và yêu cầu hợp đồng độc lập.
+**Context:** multi-tenant SaaS allowing customers to upload container workloads, sensitive cross-tenant data, and contractual independence requirements.
 
-Điểm xuất phát: threat model có host/kernel/control-plane attack. Namespace isolation đơn thuần thường quá yếu để tuyên bố hard tenancy. Node pool chuyên biệt giảm đồng cư trú với workload khác nhưng vẫn cùng API server/admission/cluster admin.
+Starting point: threat model includes host/kernel/control-plane attacks. Namespace isolation alone is typically too weak to claim hard tenancy. Dedicated node pools reduce co-location with other workloads but still share the API server, admission, and cluster admins.
 
-Thiết kế nên đánh giá **cluster riêng theo tenant hoặc theo trust domain**, cùng với:
+Design should evaluate **dedicated clusters per tenant or trust domain**, along with:
 
-- Cloud project/account/VPC/IAM/KMS boundaries phù hợp.
-- Dedicated secrets/data stores hoặc scopes được chứng minh.
-- Security admission, sandboxed runtimes nếu chọn và được xác minh.
-- Giới hạn tenant API permissions, image/runtime constraints, network egress.
-- Cost attribution, monitoring, patch/upgrade và incident response độc lập.
-- Chính sách operator access và break-glass có audit.
+- Appropriate cloud project/account/VPC/IAM/KMS boundaries.
+- Dedicated secrets/data stores or proven scopes.
+- Security admission, and sandboxed runtimes if selected and verified.
+- Restricted tenant API permissions, image/runtime constraints, and network egress controls.
+- Independent cost attribution, monitoring, patching/upgrades, and incident response.
+- Audited operator access and break-glass policies.
 
-Không có một số replicas hoặc số khách hàng cố định nào tự động bắt buộc cluster riêng; phụ thuộc **mức tin cậy và compliance contract**.
+No fixed replica count or customer count automatically mandates a dedicated cluster; it depends on **trust level and compliance contracts**.
 
-## 18. Troubleshooting: cách ly sai tầng và tác động phụ
+## 18. Troubleshooting: Wrong-Layer Isolation and Side Effects
 
-### 18.1. Bảng tình huống
+### 18.1. Scenario Table
 
-| Triệu chứng | Khả năng | Kiểm tra đúng |
+| Symptom | Possible Cause | Proper Check |
 | --- | --- | --- |
-| Team A xem Pod Team B qua kubectl | RoleBinding/ClusterRoleBinding/group grants quá rộng | `kubectl auth can-i` đúng principal, RBAC scope |
-| Team A gọi được Service của B dù không đọc Service object | Network path chưa bị policy chặn | NetworkPolicy, CNI, DNS/service routing, app auth |
-| Pod Team A không vào pool chuyên biệt | Thiếu required affinity/selector | Pod spec, labels nodes, scheduler Events |
-| Pod có toleration nhưng chạy ở node chung | Toleration không ép placement | Required affinity/nodeSelector |
-| Pod affinity đúng vẫn Pending | Node taints khác, insufficient CPU/memory, volume topology | `describe pod`, nodes taints/allocatable, PVC |
-| Node pool dành riêng vẫn có Pod hệ thống | DaemonSet/tolerations system pods | Danh sách Pod trên node, platform design |
-| Một Pod tự chỉ định nodeName ngoài pool | Bỏ qua scheduler | Admission guardrails, quyền tạo Pod, nodeName policy |
-| HPA muốn tăng nhưng ReplicaSet FailedCreate | Quota/PSA/admission từ chối Pod | ReplicaSet Events, ResourceQuota hard/used |
-| ResourceQuota báo exceeded | Tổng requests/limits/count namespace đã vượt | `describe quota`, Pod templates |
-| CPU throttling dù quota còn | Container CPU limit/CFS, node contention | CPU limits/requests, runtime metrics |
-| Memory OOMKilled | Container limit, app memory usage | `describe pod`, memory metrics |
-| Pod Pending sau autoscaler scale-up | Node group giới hạn, cloud quota, IP shortage, affinity | Node autoscaler/provider Events |
-| Pod Ready nhưng latency cao | Backend shared DB/queue/network hoặc CPU throttling | SLO tracing, data-plane metrics |
-| Pod bị PSA deny | Non-root/capabilities/seccomp/host access không hợp policy | API error/ReplicaSet Events |
-| NetworkPolicy không chặn traffic | CNI không enforce hoặc allow rules bổ sung | CNI config, NetworkPolicy union, connectivity test |
-| Service-to-service lỗi sau default deny | DNS/egress/ingress chưa allow | NetworkPolicy cả hai hướng, DNS |
-| PV/PVC khác namespace gây lỗi | PVC namespaced, PV/StorageClass cluster-scoped, binding topology | PVC Events, StorageClass, PV, scheduler |
-| Hai clusters vẫn ảnh hưởng nhau | Cloud IAM/VPC/backend/quota/logging chung | Inventory dependencies ngoài cluster |
-| Tài nguyên bị xóa dù cluster “tách” | GitOps/CI principal chung hoặc policy sai | Audit logs, GitOps scope, IAM ownership |
-| Node label thay mà Pod không bị chuyển | `IgnoredDuringExecution` | Scheduler semantics; rollout/reschedule theo quy trình |
+| Team A sees Team B Pods via `kubectl` | Overly broad RoleBinding/ClusterRoleBinding/group grants | `kubectl auth can-i` for the right principal, RBAC scope |
+| Team A calls Team B's Service despite lacking Service object read access | Network path not blocked by policy | NetworkPolicy, CNI, DNS/service routing, app auth |
+| Team A Pod does not land in dedicated pool | Missing required affinity/selector | Pod spec, node labels, scheduler Events |
+| Pod has toleration but runs on shared node | Toleration does not force placement | Required affinity/`nodeSelector` |
+| Pod with right affinity stays Pending | Other node taints, insufficient CPU/memory, volume topology | `describe pod`, node taints/allocatable, PVC |
+| Dedicated node pool still runs system Pods | DaemonSets / system Pod tolerations | List Pods on node, platform design |
+| Pod specifies `nodeName` outside its pool | Bypasses scheduler | Admission guardrails, Pod create permissions, `nodeName` policy |
+| HPA wants to scale up but ReplicaSet `FailedCreate` | Quota/PSA/admission rejects Pod | ReplicaSet Events, ResourceQuota hard/used |
+| ResourceQuota reports exceeded | Namespace total requests/limits/counts exceeded | `describe quota`, Pod templates |
+| CPU throttling despite remaining quota | Container CPU limit/CFS, node contention | CPU limits/requests, runtime metrics |
+| Memory `OOMKilled` | Container limit, app memory usage | `describe pod`, memory metrics |
+| Pod Pending after autoscaler scale-up | Node group limit, cloud quota, IP shortage, affinity | Node autoscaler/provider Events |
+| Pod Ready but latency is high | Shared backend DB/queue/network or CPU throttling | SLO tracing, data-plane metrics |
+| Pod denied by PSA | Non-root/capabilities/seccomp/host access violates policy | API error/ReplicaSet Events |
+| NetworkPolicy does not block traffic | CNI does not enforce or additional allow rules exist | CNI config, NetworkPolicy union, connectivity test |
+| Service-to-service fails after default-deny | DNS/egress/ingress not allowed | NetworkPolicy in both directions, DNS |
+| Cross-namespace PV/PVC error | PVC namespaced, PV/StorageClass cluster-scoped, binding topology | PVC Events, StorageClass, PV, scheduler |
+| Two clusters still affect each other | Shared cloud IAM/VPC/backend/quotas/logging | Inventory external cluster dependencies |
+| Resources deleted despite “separate” clusters | Shared GitOps/CI principal or wrong policy | Audit logs, GitOps scope, IAM ownership |
+| Node label changed but Pod did not move | `IgnoredDuringExecution` | Scheduler semantics; rollout/reschedule via workflow |
 
-### 18.2. Runbook ngắn
+### 18.2. Short Runbook
 
-1. **Context và workload:** xác minh cluster/context, namespace, Deployment/Pod/owner và thời điểm.
-2. **Phạm vi mong đợi:** team/service chỉ nên ở namespace, pool hoặc cluster nào?
-3. **RBAC:** principal nào đang gọi API, grant từ đâu, có cross-namespace/ClusterRoleBinding không?
-4. **Admission:** quota, LimitRange, PSA, webhook có từ chối API write không?
-5. **Scheduler:** Pod có nodeSelector/affinity/tolerations đúng? Có taints/labels/resources/PV topology phù hợp?
-6. **Node/runtime:** Pod có chạy đồng cư trú ngoài dự kiến? Có node pressure, OOM/evictions không?
-7. **Mạng:** CNI có enforce NetworkPolicy? Ingress/egress cho phép gì? DNS/NAT/cloud firewall thế nào?
-8. **Dữ liệu/IAM:** Storage/Secrets/KMS/cloud role và backup có bị chia sẻ ngoài dự kiến?
-9. **Control-plane/cluster:** API server, webhook, CRD, autoscaler, GitOps có phạm vi ảnh hưởng chung?
-10. **Khắc phục/rollback:** sửa manifest/source of truth trong change process; không tự taint node/xóa namespace/cloud pool để chữa nhanh.
+1. **Context and workload:** verify cluster/context, namespace, Deployment/Pod/owner, and timestamp.
+2. **Expected scope:** which namespace, pool, or cluster should the team/service be in?
+3. **RBAC:** which principal is calling the API, where do grants come from, are there cross-namespace/ClusterRoleBindings?
+4. **Admission:** are quotas, LimitRange, PSA, or webhooks rejecting API writes?
+5. **Scheduler:** does the Pod have the right `nodeSelector`/affinity/tolerations? Are taints/labels/resources/PV topology compatible?
+6. **Node/runtime:** is the Pod co-located unexpectedly? Is there node pressure, OOM, or evictions?
+7. **Network:** does the CNI enforce NetworkPolicy? What do ingress/egress allow? How are DNS/NAT/cloud firewalls configured?
+8. **Data/IAM:** are storage/Secrets/KMS/cloud roles or backups shared unexpectedly?
+9. **Control-plane/cluster:** do the API server, webhooks, CRDs, autoscaler, or GitOps have a shared blast radius?
+10. **Remediation/rollback:** fix the manifest/source of truth through change control; do not manually taint nodes or delete namespaces/cloud pools as a quick fix.
 
-Lệnh đọc tình huống:
+Read-only inspection commands:
 
 ```bash
 kubectl config current-context
@@ -1262,153 +1262,153 @@ kubectl --context=kind-lab-k8s -n APP_NAMESPACE \
 kubectl --context=kind-lab-k8s get nodes -o wide
 ```
 
-Thay tên thật/được phép đọc. Không coi `get nodes` thất bại vì RBAC là dấu hiệu nodes không tồn tại.
+Substitute real names you are permitted to read. Do not treat `get nodes` failing due to RBAC as proof that nodes do not exist.
 
-## 19. Checklist thiết kế và migration
+## 19. Design and Migration Checklists
 
-### 19.1. Trước khi chuyển từ namespace chung sang node pool
+### 19.1. Before Moving from a Shared Namespace to a Node Pool
 
-- Xác định nguyên nhân: noisy-neighbor, hardware đặc biệt, security hardening hay compliance?
+- Identify the reason: noisy-neighbor, special hardware, security hardening, or compliance?
 - Inventory workloads: CPU/memory requests/limits, storage locality, DaemonSets, ServiceAccounts.
-- Đặt node labels đáng tin, taints có governance, autoscaler node templates tương thích.
-- Bắt buộc placement bằng required affinity/nodeSelector; toleration cần thiết và đầy đủ.
-- Admission policy ngăn tenant tùy tiện dùng `nodeName`/labels/tolerations ngoài phạm vi.
-- Capacity planning, zones, PDB, topologySpreadConstraints, drain/upgrade SLO.
-- Networking/data dependencies, endpoints và Service không đổi vì node pool chuyển chỗ.
-- Thử canary, kiểm tra Pod `spec.nodeName`, nodes labels/taints và runtime health.
-- Giám sát Pending, FailedScheduling, autoscaler errors, eviction và cost.
-- Rollback kế hoạch Pod template, **không taint lại node live không có kiểm soát**.
+- Configure trusted node labels, governed taints, and compatible autoscaler node templates.
+- Enforce placement with required affinity/`nodeSelector`; add necessary and complete tolerations.
+- Add admission policies preventing tenants from arbitrarily using `nodeName`/labels/tolerations outside scope.
+- Plan capacity, zones, PDBs, `topologySpreadConstraints`, and drain/upgrade SLOs.
+- Verify networking/data dependencies, endpoints, and Services do not break when Pods move pools.
+- Run a canary, verify Pod `spec.nodeName`, node labels/taints, and runtime health.
+- Monitor Pending, `FailedScheduling`, autoscaler errors, evictions, and cost.
+- Plan Pod template rollback; **do not retaint live nodes without change control**.
 
-### 19.2. Trước khi tách cluster
+### 19.2. Before Separating Clusters
 
-- Viết threat model và lý do cần độc lập control plane.
-- Chọn account/VPC/IAM/KMS/registry/CI/CD/data scope phù hợp compliance.
-- Dựng cluster mới theo IaC/GitOps, kiểm soát API endpoint, RBAC, admission, audit.
-- Thiết kế CNI/CSI, DNS/Ingress/Gateway, certs, cloud load balancers và node autoscaler.
-- Xác định nơi lưu Secret/PVC/backup, quy trình cutover và consistency dữ liệu.
-- Lập kế hoạch API compatibility/CRD versions và việc di chuyển workloads.
-- Kiểm thử traffic, performance, rollback route/DNS, HPA, quotas và node capacity.
-- Bố trí on-call, SLO, alerts, upgrade cycles, disaster recovery drill và phí cluster nền.
-- Chuyển nguồn cấu hình trong GitOps tránh hai controller cùng quản hoặc hai cluster cùng xử lý queue/job.
-- Chốt audit evidence và data deletion/retention theo chính sách.
+- Document the threat model and why control-plane independence is required.
+- Select account/VPC/IAM/KMS/registry/CI/CD/data scopes meeting compliance.
+- Provision the new cluster via IaC/GitOps, controlling API endpoints, RBAC, admission, and audit.
+- Design CNI/CSI, DNS/Ingress/Gateway, certs, cloud load balancers, and node autoscalers.
+- Determine Secret/PVC/backup storage, cutover workflow, and data consistency.
+- Plan API/CRD version compatibility and workload migration.
+- Test traffic, performance, route/DNS rollback, HPA, quotas, and node capacity.
+- Establish on-call, SLOs, alerts, upgrade cycles, disaster recovery drills, and baseline cluster cost.
+- Migrate GitOps configuration sources so two controllers do not manage the same resources or two clusters do not consume the same queue/job.
+- Finalize audit evidence and data deletion/retention per policy.
 
-### 19.3. Mẫu Architecture Decision Record
+### 19.3. Architecture Decision Record Template
 
 ```text
-ADR: Lựa chọn mức cách ly cho workload ...
-Tenant và chủ sở hữu:
+ADR: Selecting isolation level for workload ...
+Tenant and owner:
 Threat model / compliance constraints:
 Data classification / residency:
-Yêu cầu API/RBAC/ServiceAccount:
-Network ingress/egress và app auth:
+API/RBAC/ServiceAccount requirements:
+Network ingress/egress and app auth:
 Compute/scheduling/noisy-neighbor SLO:
 Storage/backup/KMS/cloud IAM:
 Control-plane blast radius:
-Lựa chọn: namespace / node pool / cluster riêng:
-Các lớp vẫn cần bổ sung:
-Chi phí dự tính và capacity dự phòng:
-Các lựa chọn bị loại và lý do:
+Selected option: namespace / node pool / dedicated cluster:
+Additional layers still required:
+Estimated cost and reserve capacity:
+Rejected options and rationale:
 Evidence/test plan + negative tests:
 Migration/canary/rollback:
 Policy/owner/approval:
-Thời điểm review lại quyết định:
+Decision review date:
 ```
 
-Một quyết định có thể thay đổi khi sản phẩm lớn lên: namespace phù hợp khi là một nhóm nội bộ, nhưng yêu cầu khách hàng, dữ liệu và quyền vận hành có thể khiến tenant đó cần node pool hoặc cluster riêng về sau.
+A decision can evolve as a product grows: namespaces fit an internal team, but customer requirements, data sensitivity, and operational autonomy may later require a dedicated node pool or dedicated cluster.
 
-## 20. Bài tập tình huống và tài liệu tham khảo
+## 20. Scenario Exercises and Official References
 
-### Bài 1 — Ba tenant, ba lựa chọn
+### Exercise 1 — Three Tenants, Three Choices
 
-Một đội dev, một dịch vụ thanh toán SLO nghiêm ngặt và một khách hàng ngoài được quyền chạy container riêng cùng đề nghị lên cluster. Chọn mức cách ly sơ bộ cho từng nhóm và nêu rõ những rủi ro còn lại.
+A dev team, a strict-SLO payments service, and an external customer allowed to run custom containers all request onboarding onto the cluster. Select an initial isolation tier for each group and list the remaining risks.
 
-### Bài 2 — Namespace có chặn network không?
+### Exercise 2 — Does a Namespace Block Networking?
 
-Team A không có quyền RBAC `get services` ở Team B nhưng vẫn gọi HTTP `api.team-b.svc.cluster.local` thành công. Giải thích khác biệt giữa API authorization và data-plane networking; đề xuất NetworkPolicy/CNI và app authentication.
+Team A lacks RBAC `get services` permission in Team B, yet successfully makes an HTTP call to `api.team-b.svc.cluster.local`. Explain the difference between API authorization and data-plane networking; propose NetworkPolicy/CNI and app authentication controls.
 
-### Bài 3 — ResourceQuota không giữ chỗ node
+### Exercise 3 — ResourceQuota Does Not Reserve Nodes
 
-Namespace `team-a` có quota `requests.cpu=2`. Node pool chung chỉ còn 100m CPU allocatable. Pod xin 500m bị Pending hay admission deny? Xác định những điều kiện có thể gây mỗi kết quả và cách quan sát.
+Namespace `team-a` has quota `requests.cpu=2`. The shared node pool has only 100m allocatable CPU remaining. Will a Pod requesting 500m go Pending or be denied at admission? Identify the conditions producing each outcome and how to observe them.
 
-### Bài 4 — LimitRange và HPA
+### Exercise 4 — LimitRange and HPA
 
-Namespace có `pods=5`, HPA muốn 12 replicas. Vì sao Deployment desired có thể là 12 nhưng số Pod thực thấp hơn? Nêu Events và quota fields cần xem.
+A namespace has `pods=5`, and HPA wants 12 replicas. Why can Deployment desired be 12 while actual Pods are lower? Name the Events and quota fields to inspect.
 
-### Bài 5 — Toleration không phải placement
+### Exercise 5 — Toleration Is Not Placement
 
-Pod có toleration `dedicated=payments:NoSchedule` nhưng chạy ở node chung. Có bug scheduler không? Hãy bổ sung required node affinity và giải thích vì sao hai trường có vai trò khác.
+A Pod has toleration `dedicated=payments:NoSchedule` yet runs on a shared node. Is that a scheduler bug? Add required node affinity and explain why the two fields serve different roles.
 
-### Bài 6 — NodeSelector là security boundary?
+### Exercise 6 — Is NodeSelector a Security Boundary?
 
-Một tenant có quyền tạo Pod tùy ý đặt `nodeName` vào node payment hoặc tự thêm tolerations. Vì sao scheduler constraints không đủ chống tenant chủ động? Đề xuất admission và quyền cần kiểm soát.
+A tenant with permission to create Pods arbitrarily sets `nodeName` to a payments node or adds tolerations itself. Why are scheduler constraints insufficient against an active tenant? Propose the admission controls and permissions to restrict.
 
-### Bài 7 — NodeRestriction
+### Exercise 7 — NodeRestriction
 
-Giải thích vai trò của nhãn `example.com.node-restriction.kubernetes.io/isolated`, Node authorizer/NodeRestriction và đội quản lý provisioning. Vì sao label không thay thế hardware attestation?
+Explain the role of the label `example.com.node-restriction.kubernetes.io/isolated`, the Node authorizer/NodeRestriction plugin, and the team managing provisioning. Why does a label not replace hardware attestation?
 
-### Bài 8 — NetworkPolicy mặc định
+### Exercise 8 — Default NetworkPolicy
 
-Tạo NetworkPolicy `podSelector: {}` chỉ có `policyTypes: [Ingress]` trong namespace A. Hướng egress có bị chặn không? Policy khác có thể bổ sung allow ingress không? Điều kiện CNI là gì?
+Create a NetworkPolicy with `podSelector: {}` and only `policyTypes: [Ingress]` in namespace A. Is egress blocked? Can another policy add ingress allow rules? What is the CNI condition?
 
-### Bài 9 — NamespaceSelector + PodSelector
+### Exercise 9 — NamespaceSelector + PodSelector
 
-NetworkPolicy ingress có một phần tử `from[]` chứa cả `namespaceSelector` và `podSelector`. Nó là AND hay OR? Nếu tách thành hai phần tử from riêng, rủi ro mở rộng scope thế nào?
+An ingress NetworkPolicy has a single `from[]` element containing both `namespaceSelector` and `podSelector`. Is that AND or OR? If split into two separate `from` elements, what is the risk of scope expansion?
 
-### Bài 10 — Namespace labels do ai sửa?
+### Exercise 10 — Who Modifies Namespace Labels?
 
-Nếu developers có thể tự gắn nhãn `access=trusted` vào namespace của họ, policy chỉ dựa vào nhãn đó có còn đáng tin để bảo vệ database không? Đề xuất governance và defense in depth.
+If developers can freely attach the label `access=trusted` to their namespace, is a policy relying solely on that label trustworthy for protecting a database? Propose governance and defense in depth.
 
-### Bài 11 — Pod Security Restricted và node pool
+### Exercise 11 — Pod Security Restricted and Node Pools
 
-Một Pod privileged chạy trong namespace có Restricted enforcement. Nó có chạy được chỉ vì dùng node pool “trusted” không? Phân biệt admission policy và scheduler placement.
+A privileged Pod runs in a namespace with Restricted enforcement. Can it run just because it uses a “trusted” node pool? Distinguish admission policy from scheduler placement.
 
-### Bài 12 — PVC và cụm riêng
+### Exercise 12 — PVCs and Dedicated Clusters
 
-Hai clusters được tách nhưng cùng dùng object storage bucket và KMS key. Điều đó có thể vi phạm mục tiêu data isolation thế nào? Đề xuất IAM, key/backup và audit boundary phù hợp.
+Two clusters are separated yet share an object storage bucket and a KMS key. How might that violate data isolation goals? Propose appropriate IAM, key/backup, and audit boundaries.
 
-### Bài 13 — Noisy neighbor đến từ database
+### Exercise 13 — Noisy Neighbor from a Database
 
-Payment service dùng dedicated pool nhưng latency tăng khi batch ETL chạy. Metrics cho thấy CPU nodes khỏe, database chung quá tải. Vì sao thêm node payment không xử lý bottleneck? Cần thay đổi gì ở downstream/capacity?
+The payments service uses a dedicated pool, yet latency spikes when batch ETL runs. Metrics show node CPUs are healthy while the shared database is overloaded. Why does adding payments nodes not fix the bottleneck? What downstream/capacity changes are needed?
 
-### Bài 14 — Một lỗi webhook lan nhiều nhóm
+### Exercise 14 — A Webhook Failure Spanning Multiple Teams
 
-Một ValidatingAdmissionWebhook fail-closed match mọi Pod CREATE trong cluster, rồi backend down. Các node pools tách riêng có bảo vệ việc tạo Pod mới không? Cluster riêng thay đổi blast radius thế nào?
+A fail-closed ValidatingAdmissionWebhook matches all Pod CREATEs in the cluster, and its backend goes down. Do separate node pools protect new Pod creation? How does a dedicated cluster change the blast radius?
 
-### Bài 15 — Chi phí cluster riêng
+### Exercise 15 — Cost of Dedicated Clusters
 
-Một đội muốn tạo một cluster cho mỗi microservice để “an toàn tối đa”. Liệt kê phí control plane/node base, monitoring, upgrades, certs, cloud network, CI/GitOps và quy trình incident; khi nào quyết định ấy có căn cứ?
+A team wants one cluster per microservice for “maximum security.” List the baseline control-plane/node, monitoring, upgrade, cert, cloud network, CI/GitOps, and incident-process costs; when is that decision justified?
 
-### Bài 16 — Lab quota với 210m
+### Exercise 16 — Quota Lab with 210m
 
-ResourceQuota yêu cầu tổng requests.cpu ≤ 200m, LimitRange cho container max.cpu 250m. Pod mới xin 210m request và 250m limit. Rule nào phải phân biệt? Vì sao 210m hợp lệ theo LimitRange nhưng có thể bị quota deny?
+ResourceQuota requires total `requests.cpu <= 200m`, while LimitRange allows container `max.cpu` of 250m. A new Pod requests 210m and has a 250m limit. Which rules must be distinguished? Why is 210m valid under LimitRange yet potentially denied by quota?
 
-### Bài 17 — Pod ở zone sai
+### Exercise 17 — Pod in the Wrong Zone
 
-Pod có required node affinity pool=payments nhưng PVC Bound có node affinity trong zone khác. Vì sao Pod Pending? Có nên xóa PVC hoặc đổi node label để ép scheduling? Đề xuất cách chẩn đoán an toàn.
+A Pod has required node affinity `pool=payments`, while its Bound PVC has node affinity in another zone. Why is the Pod Pending? Should you delete the PVC or change node labels to force scheduling? Propose a safe diagnostic approach.
 
-### Bài 18 — Kế hoạch nâng mức cách ly
+### Exercise 18 — Plan to Upgrade Isolation Level
 
-Một ứng dụng từ namespace chung chuyển sang dedicated pool, rồi khách hàng yêu cầu cluster riêng. Viết ADR ngắn và migration plan theo từng bước, bao gồm DNS/data, IAM, placement, HPA, GitOps và rollback.
+An application moves from a shared namespace to a dedicated pool, and later a customer requires a dedicated cluster. Write a short ADR and step-by-step migration plan covering DNS/data, IAM, placement, HPA, GitOps, and rollback.
 
-### Bài 19 — Audit quyền xuyên namespace
+### Exercise 19 — Auditing Cross-Namespace Permissions
 
-Một ServiceAccount tenant A đọc được Secrets của tenant B. Hãy xác định các đường grant khả dĩ: RoleBinding ở B trỏ subject A, ClusterRoleBinding, group bindings hoặc controller/service credential. Vì sao chỉ xem Role của A là chưa đủ?
+A Tenant A ServiceAccount can read Tenant B's Secrets. Identify the possible grant paths: a RoleBinding in B pointing to subject A, a ClusterRoleBinding, group bindings, or controller/service credentials. Why is inspecting only A's Roles insufficient?
 
-### Bài 20 — Kiểm chứng end-to-end
+### Exercise 20 — End-to-End Verification
 
-Thiết kế bộ kiểm thử **PASS / FAIL / INCONCLUSIVE** cho một tenancy boundary: RBAC deny đúng namespace, network policy egress/ingress, quota admission, PodSecurity, node placement/taints, data IAM, control-plane blast radius. Bước nào kiểm thử được ở lab, bước nào cần platform/security và cloud account riêng?
+Design a **PASS / FAIL / INCONCLUSIVE** test suite for a tenancy boundary: namespace-scoped RBAC denials, network policy egress/ingress, quota admission, PodSecurity, node placement/taints, data IAM, and control-plane blast radius. Which steps can be tested in a lab, and which require platform/security and separate cloud accounts?
 
-### Ghi nhớ
+### Key Takeaways
 
-- **Namespace** tách tên API objects và là nơi đặt RBAC, quotas, LimitRange, Pod Security và NetworkPolicy, nhưng không tự tách node/kernel/control plane.
-- **Node pool chuyên biệt** giải quyết placement và contention ở node; phải kết hợp **taints/tolerations + required node affinity/selector**, capacity và admission policy. Toleration đơn lẻ không ép đặt Pod.
-- **Cluster riêng** tăng mức cách ly control plane/node và vòng đời vận hành, nhưng phải tách tiếp **IAM/VPC/KMS/data/CI/observability** theo threat model.
-- **ResourceQuota** kiểm tra hạn mức namespace ở admission; không bảo đảm node có CPU/RAM thật. LimitRange đặt default/min/max cho từng container.
-- **NetworkPolicy** chỉ thực thi khi CNI hỗ trợ; mặc định không có policy không đồng nghĩa mạng đã bị chặn.
-- **RBAC không lọc lưu lượng TCP; Pod Security không cấp node riêng; dedicated node không đổi quyền trên API server.** Thiết kế nhiều lớp theo đúng tầng.
-- **Một lựa chọn tốt là lựa chọn có bằng chứng**: threat model, SLO, compliance, quan sát hiện trạng, kiểm thử dương/âm, cost và rollback.
+- **Namespaces** separate API object names and host RBAC, quotas, LimitRanges, Pod Security, and NetworkPolicies, but do not isolate nodes, kernels, or the control plane.
+- **Dedicated node pools** address placement and node-level contention; you must combine **taints/tolerations + required node affinity/selector**, capacity planning, and admission policies. A toleration alone does not force Pod placement.
+- **Dedicated clusters** increase control-plane/node and operational lifecycle isolation, but you must still isolate **IAM/VPC/KMS/data/CI/observability** per your threat model.
+- **ResourceQuota** enforces namespace limits at admission; it does not guarantee physical node CPU/RAM. LimitRange sets per-container defaults/min/max.
+- **NetworkPolicy** only enforces when supported by the CNI; having no policy by default does not mean the network is blocked.
+- **RBAC does not filter TCP traffic; Pod Security does not grant dedicated nodes; dedicated nodes do not change API server permissions.** Design multiple layers matched to the exact layer of concern.
+- **A good decision is backed by evidence**: threat model, SLOs, compliance, current-state observation, positive/negative tests, cost, and rollback.
 
-### Tài liệu chính thức
+### Official Documentation
 
 - [Kubernetes — Namespaces](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/)
 - [Kubernetes — Multi-tenancy](https://kubernetes.io/docs/concepts/security/multi-tenancy/)

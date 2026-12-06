@@ -1,25 +1,25 @@
-# Thứ tự trong partition và xử lý nhiều consumer với RabbitMQ Streams
+# Per-Partition Ordering and Multi-Consumer Processing with RabbitMQ Streams
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích ý nghĩa của **thứ tự trong một partition** và vì sao super stream không cung cấp thứ tự toàn cục giữa các partition.
-2. Chọn **partition key** đúng để các sự kiện của cùng một thực thể nghiệp vụ đi đến cùng một partition.
-3. Phân biệt hai mô hình nhiều consumer: **mỗi consumer đều nhận dữ liệu** và **các instance cùng một nhóm chia nhau partition**.
-4. Kết hợp **super stream** với **Single Active Consumer (SAC)** trong RabbitMQ Stream Java Client.
-5. Thiết kế xử lý song song, lưu offset, failover và idempotency mà không làm sai thứ tự cập nhật nghiệp vụ.
-6. Đọc log, kiểm thử phân vùng và chẩn đoán những tình huống consumer trùng dữ liệu, dừng chờ hoặc xử lý sai thứ tự.
+1. Explain what **per-partition ordering** means and why a super stream does not provide global ordering across partitions.
+2. Choose the right **partition key** so events for the same business entity land in the same partition.
+3. Distinguish two multi-consumer models: **every consumer receives all data** vs. **instances in the same group share partitions**.
+4. Combine **super streams** with **Single Active Consumer (SAC)** in the RabbitMQ Stream Java Client.
+5. Design parallel processing, offset storage, failover, and idempotency without corrupting business update order.
+6. Read logs, test partitioning, and diagnose consumer duplicates, stalled reads, or out-of-order processing.
 
-**Bối cảnh:** Module **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ** đi từ exchange, queue, binding, routing và Java/Spring AMQP đến publisher confirm, consumer acknowledgement, retry, dead-letter, quorum queue, bảo mật và vận hành cluster. Trong chương **Streams**, việc chia một dòng sự kiện thành nhiều partition giúp tăng năng lực lưu trữ và xử lý. Đổi lại, ứng dụng phải xác định rõ phạm vi thứ tự và cơ chế phối hợp giữa các consumer.
+**Context:** The **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ** module progresses from exchanges, queues, bindings, routing, and Java/Spring AMQP to publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, security, and cluster operations. In the **Streams** chapter, splitting an event stream across multiple partitions boosts storage and processing capacity. In return, the application must clearly define ordering boundaries and coordination across consumers.
 
-## 1. Bắt đầu từ mô hình dữ liệu: stream, super stream và partition
+## 1. Starting From the Data Model: Stream, Super Stream, and Partition
 
-Một **stream** trong RabbitMQ là nhật ký bản tin được ghi nối tiếp (append-only log), có thể đọc lại theo **offset**. Một **super stream** là đối tượng logic gồm nhiều stream con, gọi là **partition**. Ví dụ super stream `orders` có ba partition:
+A RabbitMQ **stream** is an append-only message log readable by **offset**. A **super stream** is a logical entity composed of multiple sub-streams called **partitions**. For example, super stream `orders` with three partitions:
 
 ```text
                          Super stream: orders
-                  routing key = orderId (ổn định)
+                  routing key = orderId (stable)
                                 |
                     hash/orderId routing
                      /          |          \
@@ -30,87 +30,87 @@ Một **stream** trong RabbitMQ là nhật ký bản tin được ghi nối ti�
               O-100:B       O-200:B      O-300:B
               O-100:C       O-200:C      O-300:C
                 |             |            |
-             offset riêng  offset riêng  offset riêng
+           own offsets   own offsets   own offsets
 ```
 
-Trong sơ đồ, `A` là sự kiện được tạo, `B` là cập nhật, `C` là hoàn thành. Tất cả sự kiện của `O-100` đi vào `orders-0` **nếu** producer dùng cùng `orderId` làm routing key và giữ cách định tuyến nhất quán. Tương tự, `O-200` có thể nằm trong `orders-1`.
+In the diagram, `A` is a creation event, `B` is an update, and `C` is completion. All events for `O-100` go into `orders-0` **if** the producer uses the same `orderId` as the routing key and keeps routing consistent. Likewise, `O-200` may land in `orders-1`.
 
-**Quy tắc cốt lõi:** RabbitMQ duy trì thứ tự của các bản ghi **trong một partition** theo vị trí chúng được ghi vào stream. Không có một offset hay thứ tự chung duy nhất bao trùm `orders-0`, `orders-1`, `orders-2`.
+**Core rule:** RabbitMQ preserves record order **within a single partition** according to the order records are written to the stream. There is no single shared offset or global order spanning `orders-0`, `orders-1`, and `orders-2`.
 
-> **Chú ý:** Routing không cam kết ba mã đơn hàng trong sơ đồ rơi vào ba partition khác nhau. Đó chỉ là ví dụ minh họa. Hash có thể đưa nhiều key vào cùng một partition.
+> **Note:** Routing does not promise that the three order IDs in the diagram land in three separate partitions. That is purely illustrative. Hashing can map multiple keys to the same partition.
 
-### 1.1. Vì sao “đúng thứ tự” cần được định nghĩa rõ?
+### 1.1. Why Must "Correct Order" Be Defined Explicitly?
 
-Xét nghiệp vụ:
+Consider the business flow:
 
 ```text
-Đơn O-100: CREATED -> PAID -> SHIPPED
-Đơn O-200: CREATED -> CANCELLED
+Order O-100: CREATED -> PAID -> SHIPPED
+Order O-200: CREATED -> CANCELLED
 ```
 
-Yêu cầu nghiệp vụ thông thường là `PAID` của **O-100** không được áp dụng trước `CREATED` của chính **O-100**. Nhưng `CANCELLED` của **O-200** có thể được xử lý đồng thời với `SHIPPED` của **O-100**. Khi định tuyến theo `orderId`, bạn có thể bảo toàn thứ tự **trong từng đơn hàng**, đồng thời cho các đơn hàng ở partition khác nhau chạy song song.
+The typical business rule is that `PAID` for **O-100** must not be applied before `CREATED` for **O-100**. However, `CANCELLED` for **O-200** can be processed concurrently with `SHIPPED` for **O-100**. By routing on `orderId`, you preserve ordering **per individual order** while allowing different orders in separate partitions to run in parallel.
 
-| Khái niệm | RabbitMQ bảo đảm / hỗ trợ gì? | Ứng dụng còn phải làm gì? |
+| Concept | What RabbitMQ Guarantees / Supports | What the Application Must Still Do |
 | --- | --- | --- |
-| Thứ tự lưu trong một partition | Mỗi message được đặt vào một vị trí (offset) trong stream tương ứng | Publisher phải gửi sự kiện nghiệp vụ theo trình tự mong muốn |
-| Thứ tự giữa nhiều partition | Không tồn tại thứ tự toàn cục do super stream tự tạo | Tránh giả định A ở partition 0 luôn xảy ra trước B ở partition 1 |
-| Thứ tự callback trong cùng partition | Consumer nhận dữ liệu theo thứ tự stream, với một active consumer cho group | Không xử lý song song rồi commit kết quả theo thứ tự hoàn thành ngẫu nhiên |
-| Thứ tự sau failover/replay | Consumer mới có thể tiếp tục từ offset/checkpoint của partition | Chống xử lý trùng và không bỏ qua message chưa xử lý thành công |
-| Thứ tự theo thời gian nghiệp vụ | Offset phản ánh vị trí ghi, không phải global event time | Nếu cần sắp xếp theo thời gian thực, thiết kế bổ sung version/sequence/timestamp |
+| Storage order within one partition | Each message is placed at a position (offset) in its stream | Publishers must emit business events in the intended sequence |
+| Order across multiple partitions | No global ordering is created automatically by super streams | Never assume A on partition 0 always occurs before B on partition 1 |
+| Callback order within one partition | Consumer receives data in stream order, with one active consumer per group | Do not process in parallel and commit results in arbitrary completion order |
+| Order after failover/replay | New consumer can resume from the partition's offset/checkpoint | Guard against duplicate processing and avoid skipping failed messages |
+| Business time ordering | Offsets reflect write position, not global event time | If sorting by real-world time is needed, add version/sequence/timestamp |
 
-### 1.2. Thứ tự ghi khác thứ tự hoàn tất xử lý
+### 1.2. Write Order Differs From Processing Completion Order
 
-Giả sử consumer thấy ba message của `O-100` lần lượt:
+Suppose a consumer receives three messages for `O-100` in sequence:
 
 ```text
-offset 10: CREATED   -- xử lý mất 500 ms
-offset 11: PAID      -- xử lý mất  20 ms
-offset 12: SHIPPED   -- xử lý mất  30 ms
+offset 10: CREATED   -- takes 500 ms to process
+offset 11: PAID      -- takes  20 ms to process
+offset 12: SHIPPED   -- takes  30 ms to process
 ```
 
-Nếu callback đưa cả ba message vào thread pool không ràng buộc, `PAID` và `SHIPPED` có thể **hoàn tất trước** `CREATED` dù stream lưu đúng thứ tự 10 → 11 → 12. SAC ngăn **nhiều consumer cùng active cho một partition trong cùng group**, nhưng SAC **không tự sửa lỗi xử lý bất đồng bộ trong code**.
+If the callback hands all three messages off to an unconstrained thread pool, `PAID` and `SHIPPED` can **finish before** `CREATED` even though the stream stored them in exact order 10 → 11 → 12. SAC prevents **multiple active consumers on one partition within the same group**, yet SAC **does not fix asynchronous out-of-order execution bugs in your code**.
 
-Với state machine, ledger và các hệ thống yêu cầu tính nhất quán theo thực thể, hãy xử lý tuần tự cho từng key; chỉ xác nhận tiến độ sau khi công việc trước đó đã thành công.
+For state machines, ledgers, and entity-consistent systems, process sequentially per key, and advance progress markers only after prior work has succeeded.
 
-## 2. Partition key quyết định phạm vi thứ tự
+## 2. The Partition Key Defines the Ordering Scope
 
-### 2.1. Chọn key theo thực thể phải giữ thứ tự
+### 2.1. Choosing the Key by the Entity Requiring Order
 
-| Nghiệp vụ | Partition key phù hợp | Lý do | Key nên tránh |
+| Use Case | Suitable Partition Key | Reason | Keys to Avoid |
 | --- | --- | --- | --- |
-| Vòng đời đơn hàng | `orderId` | CREATED/PAID/SHIPPED của cùng đơn đi cùng partition | `eventId` ngẫu nhiên |
-| Dòng giao dịch tài khoản | `accountId` | Biến động cùng tài khoản được xử lý tuần tự | `transactionId` khác nhau theo giao dịch |
-| Thay đổi tồn kho theo SKU | `skuId` hoặc `warehouseId:skuId` | Các cập nhật cùng đơn vị tồn kho giữ thứ tự | Round-robin không xét SKU |
-| Trạng thái thiết bị IoT | `deviceId` | Mỗi thiết bị có chuỗi trạng thái nhất quán | Timestamp của message |
-| Theo dõi phiên người dùng | `sessionId` | Các bước trong phiên được giữ cùng luồng | UUID mới trên từng sự kiện |
+| Order lifecycle | `orderId` | CREATED/PAID/SHIPPED for the same order share a partition | Random `eventId` |
+| Account transaction stream | `accountId` | Movements on the same account are processed sequentially | Per-transaction `transactionId` |
+| Inventory updates per SKU | `skuId` or `warehouseId:skuId` | Updates to the same stock item stay ordered | Round-robin ignoring SKU |
+| IoT device state | `deviceId` | Each device maintains a consistent state stream | Message timestamp |
+| User session tracking | `sessionId` | Steps in a session stay in the same lane | Fresh UUID per event |
 
-Nếu chọn `eventId` ngẫu nhiên làm key, các sự kiện của một đơn có thể đi tới nhiều partition và bị xử lý cạnh tranh. Nếu chọn `country` cho hệ thống toàn cầu, mọi bản tin của quốc gia có lưu lượng lớn có thể dồn vào một partition và gây **hot partition**.
+Choosing a random `eventId` as the key scatters events for one order across multiple partitions where they race. Choosing `country` in a global system funnels all traffic from the highest-volume country into one partition, creating a **hot partition**.
 
-### 2.2. Điều kiện để cùng key tiếp tục đi cùng partition
+### 2.2. Conditions for Keeping the Same Key on the Same Partition
 
-- Producer phải rút đúng **cùng một key logic** từ mọi sự kiện liên quan. `orderId = "O-100"` và `"o-100"` thường bị xem là hai key khác nhau.
-- Dùng nhất quán chiến lược định tuyến (ví dụ cùng hash, cùng tập partition và cấu hình), đặc biệt nếu có producer viết bằng nhiều ngôn ngữ.
-- Khi đổi số lượng partition hoặc thay thuật toán hash, ánh xạ `key -> partition` **có thể thay đổi**. Đừng mặc định việc tăng partition từ 3 lên 6 vẫn giữ toàn bộ key cũ ở đúng partition cũ. Cần lập kế hoạch chuyển đổi, version hóa định tuyến hoặc kiểm soát producer trong giai đoạn migration.
-- Cùng key đến cùng partition chỉ giúp giữ **thứ tự ghi**. Nếu hai publisher độc lập phát sự kiện `PAID` và `CREATED` đồng thời, broker không tự suy luận thứ tự nghiệp vụ; thứ tự sẽ phụ thuộc trình tự ghi thực tế. Để đảm bảo đúng chuỗi nghiệp vụ cần có một nguồn tuần tự, phiên bản sự kiện hoặc điều phối nhất quán ở tầng producer.
-- Kiểm soát retry/publisher confirm: retry có thể tạo message trùng hoặc gây thay đổi thứ tự nếu không quản lý thứ tự publish và publishing ID. Cần gắn `eventId` và `entityVersion` cho kiểm tra nghiệp vụ.
+- Producers must extract the exact **same logical key** across all related events. `orderId = "O-100"` and `"o-100"` are normally treated as two different keys.
+- Use a consistent routing strategy (same hash function, partition set, and config), especially when producers are written in multiple languages.
+- Changing partition counts or switching hash algorithms **can change** the `key -> partition` mapping. Never assume scaling from 3 to 6 partitions keeps every existing key on its original partition. Plan migrations, versioned routing, or producer coordination during transitions.
+- Routing the same key to the same partition preserves **write order** only. If two independent publishers emit `PAID` and `CREATED` concurrently, the broker does not infer business sequence; order depends on actual write arrival. Enforce business sequencing via a single sequence owner, event versions, or producer coordination.
+- Control retries and publisher confirms: retries can duplicate messages or alter order if publish sequence and publishing IDs are unmanaged. Include `eventId` and `entityVersion` for business validation.
 
-### 2.3. Một ví dụ quan trọng về thứ tự liên partition
+### 2.3. An Important Example of Cross-Partition Interleaving
 
 ```text
 orders-0:  [O-100 CREATED] [O-100 PAID] [O-100 SHIPPED]
 orders-1:  [O-200 CREATED] [O-200 CANCELLED]
 
-Thời điểm xử lý tại ứng dụng:
+Application processing timeline:
            O-200 CREATED → O-100 CREATED → O-200 CANCELLED → O-100 PAID...
 ```
 
-Trật tự xen kẽ khi in log là bình thường. Bạn chỉ nên kết luận **sai thứ tự** nếu hai sự kiện của cùng một thực thể được áp dụng ngược phiên bản, hoặc nếu hệ thống công bố một yêu cầu thứ tự liên partition nhưng không có cơ chế đáp ứng yêu cầu đó.
+Interleaved console logs are normal. You should only diagnose **out-of-order processing** if two events for the same entity are applied in reverse version order, or if the system claims a cross-partition ordering requirement without a mechanism to enforce it.
 
-## 3. Nhiều consumer: đăng ký độc lập hay chia việc?
+## 3. Multiple Consumers: Independent Subscriptions or Work Sharing?
 
-Ở RabbitMQ Streams, chỉ tạo thêm consumer **không tự biến chúng thành competing consumers** như cách thường hình dung với classic/quorum queue.
+In RabbitMQ Streams, simply creating more consumers **does not turn them into competing consumers** as in classic or quorum queues.
 
-### 3.1. Hai consumer đọc độc lập từ cùng một stream
+### 3.1. Two Consumers Reading Independently From the Same Stream
 
 ```text
          orders-0 (append-only)
@@ -121,37 +121,37 @@ Trật tự xen kẽ khi in log là bình thường. Bạn chỉ nên kết lu�
      A B C D              A B C D
 ```
 
-Mỗi consumer có thể đọc lại cùng dữ liệu, giữ tiến độ offset riêng, và không xóa message của consumer khác. Đây là cơ chế phù hợp để nhiều **dịch vụ khác nghiệp vụ** cùng nhận sự kiện: một dịch vụ xây báo cáo, một dịch vụ cập nhật tìm kiếm, một dịch vụ ghi audit.
+Each consumer can read the same data, maintain its own offset progress, and never delete messages from the other consumer. This suits multiple **distinct business services** reacting to events: one builds reports, one updates search indexes, and one writes audit trails.
 
-Nếu chạy hai bản sao **cùng một service** bằng cách tạo hai consumer bình thường (không SAC), cả hai có thể xử lý **cùng message**. Nếu chúng cùng ghi vào một bảng kết quả mà không chống trùng, kết quả bị cộng đôi.
+Running two replicas of **the same service** as ordinary consumers (without SAC) means both process **the exact same messages**. If both update the same target table without deduplication, totals get double-counted.
 
-### 3.2. Single Active Consumer (SAC) cho một stream
+### 3.2. Single Active Consumer (SAC) on a Single Stream
 
-SAC trên stream (RabbitMQ từ phiên bản 3.11) cho phép nhiều consumer instance chia sẻ **cùng tên consumer** trên **cùng stream**, nhưng chỉ **một instance active** trong group đó tại một thời điểm:
+SAC on streams (available since RabbitMQ 3.11) lets multiple consumer instances share **the same consumer name** on **the same stream**, while keeping only **one active instance** in that group at a time:
 
 ```text
            stream: orders-0
                   |
           group name: billing-v1
                   |
-              [ACTIVE] ──> instance A (nhận message)
+              [ACTIVE] ──> instance A (receives messages)
                   |
               [IDLE]   ──> instance B (standby)
                   |
               [IDLE]   ──> instance C (standby)
 
-    Nếu A mất kết nối: B hoặc C có thể được kích hoạt.
+    If A disconnects: B or C can be promoted.
 ```
 
-Tên consumer là danh tính group và cũng là mốc tham chiếu khi tracking offset. Một consumer group khác, ví dụ `analytics-v1`, có thể có **một active riêng** trên cùng stream và độc lập xử lý toàn bộ message phục vụ nghiệp vụ khác.
+The consumer name serves as both the group identity and the reference key for offset tracking. Another consumer group, such as `analytics-v1`, can have its **own active consumer** on the same stream, independently processing all messages for a different business purpose.
 
-**Giới hạn:** Một stream + một SAC group = **tối đa một active consumer** tại một thời điểm. Chạy thêm 10 instance không biến một stream thành 10 luồng xử lý đồng thời cho cùng group; các instance dư đóng vai trò chờ failover.
+**Limitation:** One stream + one SAC group = **at most one active consumer** at a time. Running 10 extra instances does not turn a single stream into 10 parallel workers for the same group; extra instances simply wait on standby for failover.
 
-### 3.3. SAC trên super stream: một active **cho mỗi partition**
+### 3.3. SAC on a Super Stream: One Active **Per Partition**
 
-Khi dùng super stream, client tạo **composite consumer**: một consumer logic đại diện cho nhiều consumer con, mỗi consumer con đọc một partition.
+With a super stream, the client creates a **composite consumer**: a logical consumer managing multiple child consumers, one per partition.
 
-Giả sử super stream có 3 partition và 3 instance JVM chạy cùng code, cùng `name("order-projector-v1")` và đều bật `singleActiveConsumer()`:
+Suppose a super stream has 3 partitions and 3 JVM instances running the same code, with the same `name("order-projector-v1")` and `singleActiveConsumer()` enabled:
 
 ```text
                          Group: order-projector-v1
@@ -161,32 +161,32 @@ orders-0                 -> [A]   (B)   (C)
 orders-1                 -> (A)   [B]   (C)
 orders-2                 -> (A)   (B)   [C]
 
-[X] = active của partition; (X) = standby của partition
+[X] = active for partition; (X) = standby for partition
 ```
 
-Đây là **một phương án phân bổ minh họa**, không phải thuật toán phân bổ cố định hoặc cam kết lúc nào cũng cân bằng hoàn toàn. Trong ví dụ có **3 × 3 = 9 consumer con**, nhưng chỉ **3 active** cùng lúc đối với một group: mỗi partition đúng một active. Client và broker có thể tái phân bổ khi instance rời nhóm.
+This is **one illustrative assignment**, not a fixed placement algorithm or guarantee of perfectly balanced distribution at all times. In the example there are **3 × 3 = 9 child consumers**, yet only **3 active** at once for that group: one active per partition. The client and broker rebalance when instances join or leave.
 
-Nếu chỉ có **2 partition** và bạn chạy **5 instance** cùng group, số consumer con active nhiều nhất vẫn là **2**. Muốn tăng parallelism hữu ích, cần có thêm partition phù hợp với thiết kế key và tải.
+If you have only **2 partitions** and run **5 instances** in the same group, at most **2** child consumers will be active. To achieve greater useful parallelism, you need more partitions matched to your key design and load.
 
-### 3.4. So sánh nhanh các mô hình
+### 3.4. Quick Model Comparison
 
-| Cấu hình | Ai nhận message? | Có chia tải trong một group? | Phù hợp |
+| Configuration | Who Receives Messages? | Load Shared Within One Group? | Best Fit |
 | --- | --- | --- | --- |
-| Một stream, 2 consumer thường | Cả 2 cùng có thể nhận mọi message theo offset của mình | Không | Hai hệ thống độc lập |
-| Một stream, 3 consumer SAC cùng tên | Một active, hai standby | Không song song trên stream ấy | Đòi hỏi thứ tự nghiêm ngặt trên một luồng |
-| Super stream 3 partition, 2 consumer thường | Mỗi composite consumer đọc cả 3 partition | Không; dễ xử lý trùng | Hai ứng dụng nghiệp vụ khác nhau |
-| Super stream 3 partition, 3 SAC instance cùng tên | Tổng 3 active, mỗi partition 1 active | Có, theo partition | Scale out mà giữ thứ tự trong partition |
-| Super stream, 2 tên group khác nhau | Mỗi group có active của riêng mình trên mỗi partition | Trong từng group, có | Ví dụ `billing-v1` và `analytics-v1` cùng chạy |
+| One stream, 2 regular consumers | Both can receive all messages according to their offsets | No | Two independent systems |
+| One stream, 3 SAC consumers with same name | One active, two standby | Not parallel on that stream | Strict total order on one log |
+| 3-partition super stream, 2 regular consumers | Each composite consumer reads all 3 partitions | No; causes duplicate work | Two separate business applications |
+| 3-partition super stream, 3 SAC instances with same name | 3 active total, 1 active per partition | Yes, per partition | Scale out while keeping per-partition order |
+| Super stream, 2 different group names | Each group has its own active consumer per partition | Within each group, yes | E.g., `billing-v1` and `analytics-v1` running concurrently |
 
-**Đừng nhầm tên group với partition key:** `name("billing-v1")` xác định **nhóm nhận**, còn `orderId` định tuyến **message nào vào partition nào**. Cả hai đều cần đúng để scale và giữ thứ tự.
+**Do not confuse group name with partition key:** `name("billing-v1")` identifies **the consumer group**, while `orderId` routes **which message goes to which partition**. Both must be right to scale and keep order.
 
-## 4. Thực hành với RabbitMQ Stream Java Client
+## 4. Practice with the RabbitMQ Stream Java Client
 
-Các ví dụ dùng **native Stream Java Client**, kết nối tới RabbitMQ stream protocol (mặc định thường là TCP 5552), thay vì listener AMQP 0-9-1 trên cổng 5672. Giả định plugin Streams, network, quyền truy cập và dependency `com.rabbitmq:stream-client` đã được cấu hình.
+The examples use the **native Stream Java Client**, connecting to the RabbitMQ stream protocol (default typically TCP 5552) rather than an AMQP 0-9-1 listener on port 5672. Assume the Streams plugin, networking, permissions, and `com.rabbitmq:stream-client` dependency are configured.
 
-### 4.1. Tạo super stream ba partition
+### 4.1. Creating a Three-Partition Super Stream
 
-Chạy một lần khi thiết lập hạ tầng:
+Run once during infrastructure setup:
 
 ```java
 import com.rabbitmq.stream.Environment;
@@ -203,16 +203,16 @@ environment.streamCreator()
     .creator()
     .create();
 
-// Các stream con thường được đặt tên: orders-0, orders-1, orders-2.
-// Đóng environment khi ứng dụng quản trị kết thúc.
+// Child streams are typically named: orders-0, orders-1, orders-2.
+// Close environment when the admin utility finishes.
 environment.close();
 ```
 
-Super stream có topology tương ứng exchange, partition streams và bindings; Stream Java Client tự lấy metadata để tìm các partition và định tuyến. Không cần tự mở một connection riêng cho từng partition khi dùng composite client.
+A super stream has topology corresponding to an exchange, partition streams, and bindings; the Stream Java Client fetches metadata automatically to locate partitions and route. You do not open separate connections per partition manually when using the composite client.
 
-### 4.2. Producer: tất cả sự kiện cùng đơn hàng đi về cùng partition
+### 4.2. Producer: Routing All Events for an Order to the Same Partition
 
-Đoạn mã này minh họa producer sử dụng **`orderId` làm routing key**, còn `eventId` là mã sự kiện duy nhất. Giả định `orders` đã được tạo, dùng cùng `Environment` hợp lệ như mục trước:
+This snippet demonstrates a producer using **`orderId` as the routing key**, with `eventId` as a unique event identifier. Assume `orders` already exists, using a valid `Environment` as in the prior section:
 
 ```java
 import com.rabbitmq.stream.Message;
@@ -225,14 +225,14 @@ Producer producer = environment.producerBuilder()
     .routing(message -> {
         Object key = message.getApplicationProperties().get("orderId");
         if (key == null) {
-            throw new IllegalArgumentException("Message thiếu orderId");
+            throw new IllegalArgumentException("Message missing orderId");
         }
         return key.toString();
     })
     .producerBuilder()
     .build();
 
-// Gọi tuần tự với cùng orderId để giữ thứ tự nghiệp vụ.
+// Call sequentially for the same orderId to preserve business order.
 String orderId = "O-100";
 String[] states = {"CREATED", "PAID", "SHIPPED"};
 
@@ -251,24 +251,24 @@ for (int version = 0; version < states.length; version++) {
 
     producer.send(message, status -> {
         if (!status.isConfirmed()) {
-            // Ví dụ: ghi log/đưa vào luồng retry có kiểm soát.
-            // Production phải đảm bảo retry không làm đảo thứ tự nghiệp vụ.
-            System.err.println("Publisher confirm thất bại: " + eventId);
+            // Example: log / route to a controlled retry flow.
+            // Production must ensure retries do not reorder business events.
+            System.err.println("Publisher confirm failed: " + eventId);
         }
     });
 }
 
-// Chỉ đóng producer sau khi đã xử lý/xác nhận các publish còn chờ.
+// Close producer only after pending publishes are confirmed/handled.
 // producer.close();
 ```
 
-**Điều cần quan sát:** ba message có `orderId=O-100` luôn đi qua cùng thuật toán hash và cùng topology, vì vậy được route về một partition. `eventId` khác nhau không ảnh hưởng lựa chọn partition. Không dùng `eventId` ngẫu nhiên làm partition key nếu muốn giữ thứ tự theo `orderId`.
+**What to observe:** the three messages with `orderId=O-100` always go through the same hash algorithm and topology, so they route to the same partition. Distinct `eventId` values do not affect partition selection. Never use a random `eventId` as the partition key when you want ordering per `orderId`.
 
-Đoạn code phát các lệnh `send` liên tiếp; callback publisher confirm chạy bất đồng bộ. Nó **không** bảo đảm mọi message đều đã được broker xác nhận trước khi kết thúc vòng lặp. Khi xây publisher production, phải xử lý retry, timeout và in-flight message để giữ đúng thứ tự, nhất là nếu có nhiều producer cùng ghi cho một `orderId`. Với stream, publisher confirm cho biết tiến độ ghi; consumer checkpoint là tiến độ đọc, hai cơ chế khác nhau.
+This code issues `send` calls in a loop; publisher confirm callbacks execute asynchronously. It does **not** guarantee every message is broker-confirmed before the loop finishes. In a production publisher, handle retries, timeouts, and in-flight tracking to preserve order—especially if multiple producers can write for the same `orderId`. With streams, publisher confirms measure write progress while consumer checkpoints measure read progress—two distinct mechanisms.
 
-### 4.3. Consumer: nhiều instance cùng group, mỗi partition chỉ một active
+### 4.3. Consumer: Multiple Instances in One Group, One Active per Partition
 
-Chạy đoạn ứng dụng sau trên **ba process/JVM**, sử dụng cùng tên `order-projector-v1`. Mỗi process tạo một composite consumer:
+Run the following application across **three processes/JVMs**, using the same name `order-projector-v1`. Each process creates a composite consumer:
 
 ```java
 import com.rabbitmq.stream.Consumer;
@@ -283,43 +283,43 @@ Environment environment = Environment.builder()
 
 Consumer consumer = environment.consumerBuilder()
     .superStream("orders")
-    .name("order-projector-v1")           // cùng một group trên mọi instance
-    .singleActiveConsumer()              // một active cho mỗi partition
-    .offset(OffsetSpecification.first())  // khi chưa có offset đã lưu
+    .name("order-projector-v1")           // same group across all instances
+    .singleActiveConsumer()              // one active per partition
+    .offset(OffsetSpecification.first())  // when no offset is stored yet
     .messageHandler((context, message) -> {
         String partition = context.stream();  // orders-0 / orders-1 / orders-2
-        long offset = context.offset();        // offset riêng của partition
+        long offset = context.offset();        // partition-specific offset
         String orderId = String.valueOf(
             message.getApplicationProperties().get("orderId"));
         String state = new String(
             message.getBodyAsBinary(), StandardCharsets.UTF_8);
 
-        // Ví dụ đơn giản: xử lý đồng bộ, tuần tự trong handler.
-        // Production: cập nhật state + chống trùng theo eventId/version.
+        // Simple example: synchronous, sequential processing inside handler.
+        // Production: update state + deduplicate by eventId/version.
         System.out.printf(
             "partition=%s offset=%d order=%s state=%s%n",
             partition, offset, orderId, state);
     })
     .build();
 
-// Giữ ứng dụng chạy; đóng consumer và environment khi shutdown.
+// Keep app running; close consumer and environment on shutdown.
 // consumer.close();
 // environment.close();
 ```
 
-Ý nghĩa của các cấu hình:
+Meaning of the configuration calls:
 
-1. `.superStream("orders")` tạo composite consumer và đọc thông tin các partition.
-2. `.name("order-projector-v1")` định danh cùng group và cho phép theo dõi offset.
-3. `.singleActiveConsumer()` yêu cầu RabbitMQ chỉ kích hoạt một consumer con cho mỗi partition ở group này.
-4. `.offset(first())` là điểm bắt đầu khi group chưa có offset lưu. Khi đã có checkpoint, client có thể tiếp tục từ offset đã lưu thay vì phát lại từ đầu.
-5. `context.stream()` và `context.offset()` là **cặp định danh vị trí** để log/checkpoint. Không lưu mỗi offset rồi áp dụng chung cho tất cả partition.
+1. `.superStream("orders")` creates a composite consumer and discovers partitions.
+2. `.name("order-projector-v1")` identifies the shared group and enables offset tracking.
+3. `.singleActiveConsumer()` instructs RabbitMQ to keep only one active child consumer per partition for this group.
+4. `.offset(first())` sets the start position when the group has no stored offset yet. Once a checkpoint exists, the client can resume from the stored offset instead of replaying from the beginning.
+5. `context.stream()` and `context.offset()` form the **location pair** for logging and checkpointing. Never store only an offset number and apply it across all partitions.
 
-**Đừng kết luận sai khi đọc console:** các dòng của `orders-0` và `orders-1` có thể xen kẽ vì partition được xử lý song song. Thứ tự cần kiểm tra là thứ tự offset và version nghiệp vụ **trong cùng partition/cùng orderId**.
+**Do not misread console output:** lines from `orders-0` and `orders-1` may interleave because partitions are processed in parallel. Verify ordering by checking offset and business version sequence **within the same partition / same orderId**.
 
-### 4.4. Consumer không bật SAC thì sao?
+### 4.4. What If the Consumer Does Not Enable SAC?
 
-Nếu thay `.name(...).singleActiveConsumer()` bằng một consumer thường:
+If you replace `.name(...).singleActiveConsumer()` with an ordinary consumer:
 
 ```java
 Consumer auditConsumer = environment.consumerBuilder()
@@ -331,41 +331,41 @@ Consumer auditConsumer = environment.consumerBuilder()
     .build();
 ```
 
-Mỗi process chạy code trên đều có thể đọc tất cả partition từ vị trí đã chọn. Đây là cách hợp lý cho các **dịch vụ độc lập** muốn replay, nhưng sẽ **xử lý trùng** nếu bạn kỳ vọng nhiều bản sao của cùng một service tự chia phần công việc.
+Every process running this code can read all partitions from the specified position. That works well for **independent services** wanting a full feed or replay, yet causes **duplicate processing** if you expected multiple replicas of the same service to divide the workload.
 
-## 5. Offset/checkpoint: một vị trí cho mỗi partition
+## 5. Offsets and Checkpoints: One Position per Partition
 
-Ví dụ nhóm `order-projector-v1` đã xử lý:
+Suppose group `order-projector-v1` has processed:
 
-| Partition | Offset cuối đã xử lý và lưu | Tác dụng khi khởi động lại |
+| Partition | Last Processed and Stored Offset | Effect on Restart |
 | --- | ---: | --- |
-| `orders-0` | 120 | Có thể resume ngay sau tiến độ của `orders-0` |
-| `orders-1` | 450 | Không lấy 120 của `orders-0` áp cho `orders-1` |
-| `orders-2` | 87 | Tiếp tục độc lập theo checkpoint của `orders-2` |
+| `orders-0` | 120 | Can resume right after `orders-0`'s progress |
+| `orders-1` | 450 | Does not apply `orders-0`'s 120 to `orders-1` |
+| `orders-2` | 87 | Resumes independently using `orders-2`'s checkpoint |
 
-Trong Stream Java Client, consumer có tên mặc định dùng **automatic offset tracking**; client định kỳ lưu tiến độ. Với composite consumer trên super stream, cơ chế tracking thực hiện theo các partition tương ứng. Nếu muốn quản lý ngoài broker, hãy lưu khóa dạng `(consumerGroup, partitionName, lastSuccessfullyProcessedOffset)`.
+In the Stream Java Client, a named consumer uses **automatic offset tracking** by default; the client periodically persists progress. With a composite consumer on a super stream, tracking operates per partition. If storing externally, key your checkpoints by `(consumerGroup, partitionName, lastSuccessfullyProcessedOffset)`.
 
-### 5.1. Automatic tracking và giới hạn của handler async
+### 5.1. Automatic Tracking and Limitations of Async Handlers
 
-Automatic tracking thích hợp khi `messageHandler` hoàn thành xử lý đồng bộ, bởi client có thể lưu offset sau khi callback thực thi. Nếu callback chỉ gọi `executor.submit(...)` rồi trả về ngay, checkpoint có thể tiến lên **trước** khi tác vụ nền cập nhật database thành công.
+Automatic tracking fits when `messageHandler` completes work synchronously, because the client can store the offset after the callback finishes. If the callback only calls `executor.submit(...)` and returns immediately, the checkpoint can advance **before** the background task updates the database.
 
 ```java
-// MẪU CÓ RỦI RO - không dùng cho nghiệp vụ cần checkpoint chính xác:
+// RISKY PATTERN - do not use where accurate checkpoints are required:
 .messageHandler((ctx, msg) -> {
     executor.submit(() -> updateDatabase(msg));
-    // Callback kết thúc, nhưng updateDatabase có thể vẫn chạy hoặc đã thất bại.
+    // Callback finishes, yet updateDatabase may still be running or have failed.
 })
 ```
 
-Nếu cần xử lý async, nên áp dụng một trong các thiết kế sau:
+If async processing is needed, adopt one of these designs:
 
-- Một worker tuần tự cho mỗi partition/key; chỉ lưu offset khi mọi message **đến offset đó** đã xử lý thành công.
-- Dùng cơ chế completion barrier: theo dõi trạng thái các tác vụ đang chạy và không commit vượt qua offset còn dang dở.
-- Nếu nghiệp vụ không thể đảm bảo commit cùng transaction với checkpoint, ghi **eventId + version** vào storage để chống xử lý lặp.
+- One sequential worker per partition/key; only store the offset once all messages **up to that offset** succeed.
+- Use a completion barrier: track in-flight tasks and never commit past an incomplete offset.
+- If checkpoints and database writes cannot share an atomic transaction, persist **eventId + version** in storage to reject duplicates.
 
-### 5.2. Manual tracking cho consumer nhiều partition
+### 5.2. Manual Tracking for Multi-Partition Consumers
 
-Java Stream Client hỗ trợ `.manualTrackingStrategy()` và `context.storeOffset()`. Với composite consumer của super stream, dùng **`context.storeOffset()`**, không gọi `consumer.store(offset)` trên composite consumer: một offset số không đủ để nhận diện partition.
+The Java Stream Client supports `.manualTrackingStrategy()` and `context.storeOffset()`. With a composite super stream consumer, use **`context.storeOffset()`**—do not call `consumer.store(offset)` on the composite consumer, because a bare numeric offset cannot identify which partition to update.
 
 ```java
 Consumer consumerWithManualCheckpoint = environment.consumerBuilder()
@@ -375,17 +375,17 @@ Consumer consumerWithManualCheckpoint = environment.consumerBuilder()
     .manualTrackingStrategy()
     .builder()
     .messageHandler((context, message) -> {
-        applyEventIdempotently(message); // hàm nghiệp vụ tự triển khai
-        context.storeOffset();           // ví dụ dễ hiểu, nhưng ghi mỗi message khá tốn
+        applyEventIdempotently(message); // business method you implement
+        context.storeOffset();           // clear example, though storing per message is costly
     })
     .build();
 ```
 
-Đây là ví dụ ngắn để thấy vị trí gọi API. Trong tải thực tế, lưu offset theo lô/thời gian phù hợp để giảm I/O, giữ checkpoint của từng partition và bảo đảm xử lý thành công trước khi lưu. Nếu handler ném exception, phải có chính sách retry/replay và tuyệt đối tránh vô tình ghi checkpoint vượt sự kiện lỗi.
+This is a short snippet showing where to call the API. Under real load, store offsets in batches or on a timer to cut I/O, maintain per-partition checkpoints, and ensure processing succeeds before storing. If the handler throws an exception, enforce a retry/replay policy and never accidentally store a checkpoint past a failing event.
 
-### 5.3. Chuyển quyền active khi một consumer chết
+### 5.3. Active Ownership Handoff When a Consumer Dies
 
-Đường đi thường gặp:
+Typical sequence:
 
 ```mermaid
 sequenceDiagram
@@ -393,50 +393,50 @@ sequenceDiagram
     participant R as RabbitMQ
     participant B as Instance B (standby orders-0)
     participant DB as Database
-    R->>A: Giao offset 101
-    A->>DB: Áp dụng event 101
-    Note over A,R: A ngắt kết nối trước khi checkpoint mới được lưu
-    R-->>B: Kích hoạt B cho orders-0
-    B->>R: Lấy vị trí resume/checkpoint
-    R->>B: Có thể giao lại offset 101
-    B->>DB: Kiểm tra eventId/version, bỏ qua nếu đã áp dụng
+    R->>A: Deliver offset 101
+    A->>DB: Apply event 101
+    Note over A,R: A disconnects before storing new checkpoint
+    R-->>B: Promote B for orders-0
+    B->>R: Fetch resume position / checkpoint
+    R->>B: May redeliver offset 101
+    B->>DB: Check eventId/version, skip if already applied
 ```
 
-SAC hỗ trợ **continuity** bằng cách chuyển active sang instance khác. Tuy nhiên, nếu database đã commit mà offset chưa kịp lưu, consumer kế tiếp **có thể thấy lại message cũ**. Đây là cơ chế xử lý ít nhất một lần trong các thiết kế phổ biến; không được kết luận “có SAC là exactly once”.
+SAC provides **continuity** by promoting a standby instance. However, if the database committed before the offset was stored, the successor consumer **may see the old message again**. This gives at-least-once delivery in typical architectures; never claim "having SAC means exactly-once."
 
-Đối với **manual tracking** và SAC, client không thể tự biết offset nào đã được ứng dụng xử lý thành công khi một partition bị chuyển đi. Cần thiết kế `consumerUpdateListener` hoặc một cơ chế checkpoint tương đương: lúc active thì đọc checkpoint phù hợp; lúc inactive thì lưu mốc **đã xử lý xong** của chính partition đó. Callback có `context.stream()` để phân biệt partition. Với automatic tracking và handler đồng bộ, client hỗ trợ quá trình chuyển active và lưu tiến độ theo cơ chế tracking của nó.
+With **manual tracking** and SAC, the client cannot automatically know which offset the application actually finished processing when a partition changes hands. Implement `consumerUpdateListener` or an equivalent checkpoint mechanism: read the right checkpoint when becoming active, and store the **completed** position for that specific partition when becoming inactive. The callback provides `context.stream()` to identify the partition. With automatic tracking and synchronous handlers, the client coordinates ownership transitions and persists progress using its tracking strategy.
 
-## 6. Giữ thứ tự nghiệp vụ khi cần nhiều luồng xử lý
+## 6. Preserving Business Order When Using Multiple Processing Threads
 
-### 6.1. Cách đúng: song song giữa partition, tuần tự trong partition
+### 6.1. Right Way: Parallel Across Partitions, Sequential Within Each Partition
 
 ```text
-orders-0:  O-100 v1 -> O-100 v2 -> O-100 v3     Worker partition 0
-orders-1:  O-200 v1 -> O-200 v2                 Worker partition 1
-orders-2:  O-300 v1 -> O-300 v2 -> O-300 v3     Worker partition 2
+orders-0:  O-100 v1 -> O-100 v2 -> O-100 v3     Partition 0 worker
+orders-1:  O-200 v1 -> O-200 v2                 Partition 1 worker
+orders-2:  O-300 v1 -> O-300 v2 -> O-300 v3     Partition 2 worker
 
-        Ba worker có thể chạy đồng thời.
-        Mỗi worker áp dụng sự kiện theo thứ tự đã lưu của partition.
+        Three workers can run concurrently.
+        Each worker applies events in the partition's stored order.
 ```
 
-Đây là lựa chọn đơn giản cho state machine theo `orderId`. Nếu các message cùng partition chứa nhiều `orderId`, bạn có thể phân công per-key trong worker, nhưng việc commit checkpoint theo partition vẫn phải đợi mọi message trước offset đã hoàn thành.
+This is the straightforward choice for an `orderId`-keyed state machine. If messages in the same partition span multiple `orderId`s, you can dispatch per-key inside the worker, but per-partition checkpoint commits must still wait until every message below the target offset finishes.
 
-### 6.2. Vì sao “cứ tạo thread pool” dễ gây lỗi?
+### 6.2. Why "Just Spin Up a Thread Pool" Causes Bugs
 
-Giả sử:
+Suppose:
 
 ```text
-offset 50: UPDATE balance +100  (tốn 800 ms)
-offset 51: UPDATE balance -70   (tốn  20 ms)
+offset 50: UPDATE balance +100  (takes 800 ms)
+offset 51: UPDATE balance -70   (takes  20 ms)
 ```
 
-Một executor chạy song song có thể áp dụng `-70` trước `+100`. Với cập nhật đơn giản có tính giao hoán, kết quả số học có thể trùng hợp đúng, nhưng với kiểm tra hạn mức, khóa tài khoản, chuyển trạng thái, cảnh báo gian lận… thứ tự thay đổi sẽ làm sai nghiệp vụ.
+A parallel executor can apply `-70` before `+100`. For simple commutative arithmetic the final number might happen to match, yet for credit checks, account freezes, state transitions, or fraud alerts, changing order breaks business logic.
 
-Giải pháp là ràng buộc các event của cùng thực thể về một luồng xử lý tuần tự hoặc kiểm tra version/optimistic locking tại database. Nếu xử lý khác partition mà cùng sửa **một hàng dữ liệu**, partition theo `orderId` có thể chưa đủ; hãy cân nhắc dùng `accountId`, `skuId` hoặc khóa đúng với đối tượng cần cập nhật tuần tự.
+The fix is pinning events for the same entity to a sequential lane or checking versions / optimistic locking in the database. If events across different partitions modify **the same database row**, partitioning by `orderId` may be insufficient; consider partitioning by `accountId`, `skuId`, or whichever entity requires serialized updates.
 
-### 6.3. Version hóa event để phát hiện sự cố
+### 6.3. Versioning Events to Detect Anomalies
 
-Ví dụ payload:
+Example payload:
 
 ```json
 {
@@ -448,108 +448,108 @@ Ví dụ payload:
 }
 ```
 
-Trong read model, có thể lưu `lastAppliedVersion` theo `orderId`:
+In the read model, store `lastAppliedVersion` per `orderId`:
 
-1. Nếu `version == lastAppliedVersion + 1`: áp dụng event, cập nhật version.
-2. Nếu `version <= lastAppliedVersion`: xem xét bỏ qua event đã áp dụng, kiểm tra `eventId` để xác nhận trùng.
-3. Nếu `version > lastAppliedVersion + 1`: dừng xử lý thực thể đó, cảnh báo thiếu event hoặc cơ chế phát hành không đúng thứ tự.
+1. If `version == lastAppliedVersion + 1`: apply the event and update the version.
+2. If `version <= lastAppliedVersion`: treat as already applied (check `eventId` to confirm duplicate) and skip safely.
+3. If `version > lastAppliedVersion + 1`: halt updates for that entity and alert on a missing event or out-of-order publish.
 
-Quy tắc chính xác tùy nghiệp vụ: một số hệ thống có nhiều loại event không tăng version liên tục. Khi đó cần định nghĩa sequence riêng. **Timestamp không thay thế được version** vì có thể bị trùng, lệch đồng hồ hoặc sự kiện đến trễ.
+Exact rules depend on the domain: some systems emit multiple event types without contiguous entity versions, requiring a dedicated sequence field. **Timestamps cannot replace versions** because timestamps can collide, suffer clock skew, or arrive late.
 
-## 7. Scale và vận hành một nhóm consumer
+## 7. Scaling and Operating a Consumer Group
 
-### 7.1. Số partition là giới hạn song song của một SAC group
+### 7.1. Partition Count Caps Parallelism for a Single SAC Group
 
-| Số partition | Số app instance trong cùng SAC group | Số active consumer con tối đa | Điều thực tế cần hiểu |
+| Partitions | App Instances in Same SAC Group | Max Active Child Consumers | Practical Reality |
 | ---: | ---: | ---: | --- |
-| 1 | 4 | 1 | Ba instance còn lại chủ yếu standby |
-| 3 | 1 | 3 | Một instance vẫn có thể xử lý đồng thời ba partition |
-| 3 | 3 | 3 | Active có thể phân bổ sang nhiều instance |
-| 3 | 8 | 3 | Thêm instance không tăng số partition được xử lý song song |
-| 8 | 4 | 8 | Mỗi instance có thể active nhiều partition |
+| 1 | 4 | 1 | Three remaining instances sit mostly on standby |
+| 3 | 1 | 3 | One instance can still process all three partitions concurrently |
+| 3 | 3 | 3 | Actives can spread across multiple instances |
+| 3 | 8 | 3 | Adding instances does not increase active partition concurrency |
+| 8 | 4 | 8 | Each instance can be active on multiple partitions |
 
-Số active trong bảng là **tối đa** khi hệ thống ổn định và mọi partition có consumer sẵn sàng. Thông lượng thực tế còn phụ thuộc phân bố key, kích thước message, broker, I/O, tốc độ handler và chi phí database. **Một key quá nóng vẫn có thể tạo bottleneck dù thêm partition**, vì tất cả sự kiện của key đó phải đi cùng partition.
+The active counts above are **maximums** when healthy and every partition has an eligible consumer. Actual throughput also depends on key distribution, message size, broker I/O, handler speed, and database overhead. **A single hot key still bottlenecks throughput even with more partitions**, because all events for that key land in one partition.
 
-### 7.2. Rebalance, failover và các ranh giới cần kiểm soát
+### 7.2. Rebalancing, Failover, and Operational Boundaries
 
-- **Instance ngừng hoạt động:** RabbitMQ có thể chọn một consumer standby cho các partition bị ảnh hưởng. Consumer mới tiếp tục theo offset đã lưu hoặc theo chính sách resume.
-- **Thêm instance:** hệ thống có thể phân bổ lại các consumer active; không được giả định mỗi instance sẽ luôn sở hữu cùng partition.
-- **Đổi tên group:** `order-projector-v2` là danh tính consumer mới; không tự kế thừa checkpoint của `order-projector-v1`. Phải chọn vị trí bắt đầu đọc phù hợp.
-- **Mở hai nhóm nghiệp vụ:** `inventory-v1` và `billing-v1` có checkpoint độc lập, cùng đọc các partition để phục vụ mục đích khác nhau.
-- **Retention:** checkpoint cũ hơn dữ liệu còn lưu không thể khôi phục các message đã bị loại bỏ khỏi stream.
+- **An instance stops:** RabbitMQ promotes a standby consumer for affected partitions. The new consumer resumes from the stored offset or configured policy.
+- **Adding instances:** active assignments may redistribute; never assume a given instance permanently owns a specific partition.
+- **Renaming the group:** `order-projector-v2` is a new consumer identity; it does not automatically inherit `order-projector-v1`'s checkpoints. Choose the initial read offset deliberately.
+- **Running two business groups:** `inventory-v1` and `billing-v1` keep independent checkpoints and read the same partitions for separate purposes.
+- **Retention:** a checkpoint older than retained data cannot recover messages already pruned from the stream.
 
-### 7.3. Nên theo dõi những chỉ số nào?
+### 7.3. What Metrics Should You Monitor?
 
-| Chỉ số / log | Quan sát | Tác dụng |
+| Metric / Log Field | What to Observe | Purpose |
 | --- | --- | --- |
-| `groupName`, `partition`, `instanceId` | Ai đang active/standby | Phát hiện phân bổ bất thường hoặc failover liên tục |
-| Last received / processed / stored offset **theo partition** | Chênh lệch giữa nhận, xử lý và checkpoint | Phát hiện backlog hoặc commit vượt tiến độ |
-| End offset / consumer lag **theo partition** | Partition nào tụt lại | Nhận diện hot partition và xử lý chậm |
-| Tốc độ nhận/xử lý message, latency handler | Throughput và thời gian xử lý | Phân tích bottleneck và sizing |
-| Số event trùng, sai version, retry, poison event | Lỗi nghiệp vụ hoặc failover | Bảo toàn dữ liệu và điều tra sự cố |
-| Publisher confirm timeout/negative confirm | Ghi message chưa chắc thành công | Không bỏ qua lỗi publish; kiểm soát retry |
+| `groupName`, `partition`, `instanceId` | Which instance is active vs. standby | Detect skewed assignments or rebalance thrashing |
+| Last received / processed / stored offset **per partition** | Gap between delivery, completion, and checkpoint | Detect backlogs or premature checkpoints |
+| End offset / consumer lag **per partition** | Which partition is falling behind | Spot hot partitions and slow handlers |
+| Receive/process rate, handler latency | Throughput and processing time | Bottleneck analysis and sizing |
+| Duplicate, version-mismatch, retry, poison counts | Business logic errors or failovers | Data integrity and incident investigation |
+| Publisher confirm timeouts / negative confirms | Uncertain write persistence | Never ignore publish errors; control retries |
 
-Khi làm dashboard, tránh cộng trừ offset giữa **các partition khác nhau** để tính thứ tự hay số bản tin. Offset là phạm vi của một partition, có thể có khoảng trống và không nhất thiết đại diện cho số message.
+When building dashboards, never add or subtract offsets across **different partitions** to compute ordering or message counts. Offsets are scoped to one partition, can have gaps, and do not equate to message counts.
 
-## 8. Các tình huống lỗi thường gặp
+## 8. Common Failure Scenarios
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Likely Cause | Resolution |
 | --- | --- | --- |
-| Chạy hai app và cả hai cùng xử lý một event | Dùng composite consumer thường, không bật SAC | Nếu muốn chia tải trong cùng service, dùng cùng `name` và bật `singleActiveConsumer()` |
-| App thứ tư không có log dù có dữ liệu | Ba partition đã có ba active, app thứ tư standby | Đây có thể là đúng thiết kế SAC; kiểm tra ownership |
-| `OrderPaid` cập nhật trước `OrderCreated` | Dùng routing key khác nhau hoặc xử lý async không giữ thứ tự | Cố định key theo `orderId`; xử lý tuần tự/kiểm tra version |
-| Sau failover thấy event cũ lặp lại | DB commit trước khi offset được lưu | Idempotency theo `eventId`; kiểm tra checkpoint và chính sách retry |
-| Một partition luôn lag lớn | Hot key hoặc nhiều key nóng rơi cùng partition | Phân tích phân bố key, workload và thiết kế phân vùng |
-| Thêm nhiều instance nhưng throughput không tăng | Số partition hoặc database là giới hạn | Đo lag/CPU/DB; xem xét partition key và sizing |
-| Đổi `name` rồi bị replay hoặc bỏ backlog | Group mới không có checkpoint cũ | Quy định rõ chính sách khởi tạo offset cho group mới |
-| Offset 250 của `orders-2` bị áp cho `orders-1` | External checkpoint thiếu partition trong khóa | Lưu `(group, partition, offset)` |
-| Scale partition làm key chuyển nơi | Hash mapping thay đổi theo topology | Lập kế hoạch migration/version routing, không tự ý đổi khi yêu cầu thứ tự cao |
-| Log tổng bị xen kẽ dù từng đơn hàng đúng | Song song giữa partition | Phân tích theo `orderId`, `partition`, `version`; không sắp xếp dựa trên thứ tự log console |
+| Two app instances both process every event | Regular composite consumer without SAC | To share load within one service, share `name` and enable `singleActiveConsumer()` |
+| Fourth app instance logs nothing despite traffic | Three partitions already have three actives; fourth is standby | Expected SAC design; verify ownership |
+| `OrderPaid` updates before `OrderCreated` | Different routing keys or unordered async execution | Pin routing key to `orderId`; process sequentially / validate versions |
+| Old events repeat after failover | DB committed before offset was stored | Enforce idempotency by `eventId`; audit checkpoint timing and retries |
+| One partition always has huge lag | Hot key or multiple hot keys colliding on one partition | Analyze key distribution, workload, and partitioning strategy |
+| Adding instances does not raise throughput | Partition count or database is the bottleneck | Measure lag/CPU/DB; revisit partition key and sizing |
+| Renaming `name` triggers replay or skips backlog | New group has no prior checkpoint | Define explicit initial offset policy for new groups |
+| Offset 250 from `orders-2` applied to `orders-1` | External checkpoint key omits partition name | Key checkpoints by `(group, partition, offset)` |
+| Scaling partitions shifts where keys land | Hash mapping changes with topology | Plan migration/versioned routing; avoid ad-hoc changes when order is strict |
+| Combined logs interleave despite valid per-order sequence | Parallel partition execution | Inspect by `orderId`, `partition`, `version`; do not sort by console log order |
 
-## 9. Bài thực hành có thể kiểm chứng
+## 9. Verifiable Practice Lab
 
-**Bước 1: Tạo super stream** `orders` với 3 partition như mục 4.1.
+**Step 1: Create super stream** `orders` with 3 partitions as in Section 4.1.
 
-**Bước 2: Publish** `O-100` các event version 1, 2, 3; `O-200` các event version 1, 2. Giữ cùng routing key cho từng order. Ghi `eventId` và `version` vào message để sau đó đối chiếu.
+**Step 2: Publish** `O-100` events versions 1, 2, 3 and `O-200` events versions 1, 2. Keep the routing key consistent per order. Include `eventId` and `version` in messages for later verification.
 
-**Bước 3: Mở 2 consumer thường** với `first()`. Quan sát cả hai có thể cùng in ra các message lịch sử từ cả ba partition.
+**Step 3: Start 2 regular consumers** with `first()`. Observe both printing historical messages across all three partitions.
 
-**Bước 4: Chạy 3 instance SAC** cùng tên `order-projector-lab-v1`. Ghi instance, partition, offset và orderId vào log. Kiểm tra tại một thời điểm mỗi partition có tối đa một active thuộc group; các partition có thể được phân bố giữa các instance.
+**Step 4: Run 3 SAC instances** sharing `name("order-projector-lab-v1")`. Log instance, partition, offset, and `orderId`. Verify each partition has at most one active consumer in the group at a time, and partitions distribute across instances.
 
-**Bước 5: Cho dừng instance đang active** của một partition và quan sát consumer khác nhận quyền active. Xác minh message tiếp tục được xử lý; chấp nhận khả năng đọc lặp trong trường hợp checkpoint trễ.
+**Step 5: Stop the active instance** holding a partition and watch another instance take over. Verify processing continues, accepting potential redelivery if checkpoints lagged.
 
-**Bước 6: Thử handler bất đồng bộ** trong môi trường kiểm thử: cố tình làm event version 1 chậm hơn version 2 và xem database nhận thứ tự nào. Sau đó sửa bằng cơ chế xử lý tuần tự hoặc kiểm tra version; chạy lại và đối chiếu.
+**Step 6: Test an async handler** in a test environment: intentionally delay version 1 relative to version 2 and observe what order reaches the database. Fix it with sequential processing or version checking, re-run, and compare.
 
-**Bước 7: Kiểm tra checkpoint theo partition**. Ghi riêng offset đã xử lý cho `orders-0`, `orders-1`, `orders-2`; khởi động lại nhóm và xác minh không trộn lẫn checkpoint.
+**Step 7: Verify per-partition checkpoints.** Record processed offsets separately for `orders-0`, `orders-1`, `orders-2`; restart the group and verify checkpoints are never mixed across partitions.
 
-Tiêu chí đạt:
+Pass criteria:
 
-- Các event của **cùng một `orderId`** nhất quán ở cùng partition trong cấu hình test.
-- Trình tự version của mỗi đơn được **áp dụng đúng** vào read model.
-- Chỉ có **một consumer active cho từng partition trong một SAC group**.
-- Việc thêm instance không làm xử lý trùng trong trạng thái vận hành bình thường; khi failover, cơ chế idempotent xử lý được bản tin giao lại.
-- Có thể giải thích chính xác vì sao log tổng từ nhiều partition bị xen kẽ.
+- Events for the **same `orderId`** consistently land in the same partition under the test configuration.
+- Each order's version sequence is **applied in order** to the read model.
+- There is **only one active consumer per partition within an SAC group**.
+- Adding instances does not cause duplicate processing during normal operation; during failover, idempotency handles redelivered messages.
+- You can accurately explain why combined logs across multiple partitions interleave.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-1. **Một super stream có 4 partition, một nhóm SAC chạy 7 instance. Tối đa bao nhiêu consumer con active?** — Tối đa **4**, một trên mỗi partition của group.
-2. **Có hai consumer bình thường cùng `first()` đọc super stream. Mỗi message có bị “chia đôi” cho hai consumer không?** — **Không**. Mỗi consumer có thể tự đọc cùng tập dữ liệu.
-3. **Tại sao `orderId` thường phù hợp hơn `eventId` làm partition key?** — Để mọi sự kiện của cùng đơn hàng tới cùng partition, giúp duy trì thứ tự theo thực thể.
-4. **SAC có bảo đảm `exactly once` với database không?** — **Không**. Sự cố giữa DB commit và checkpoint có thể gây xử lý lại.
-5. **Hai partition cùng có offset 100 nghĩa là message của chúng có thứ tự liên quan nhau?** — **Không**. Offset thuộc phạm vi riêng từng partition.
-6. **Đã bật SAC nhưng thấy version 3 hoàn tất trước version 2, cần kiểm tra gì?** — Kiểm tra routing key, trình tự producer và cách callback xử lý bất đồng bộ.
-7. **Có thể scale vô hạn bằng cách tăng replica dù chỉ một partition?** — **Không**. Một SAC group chỉ có một active cho partition đó.
+1. **A super stream has 4 partitions and an SAC group runs 7 instances. At most how many child consumers are active?** — At most **4**, one per partition for the group.
+2. **Two regular consumers both use `first()` on a super stream. Is each message "split in half" between them?** — **No.** Both consumers can read the same dataset independently.
+3. **Why is `orderId` generally better than `eventId` as a partition key?** — So all events for the same order go to the same partition, preserving per-entity order.
+4. **Does SAC guarantee `exactly once` with a database?** — **No.** A crash between DB commit and checkpointing can still cause reprocessing.
+5. **Two partitions both having offset 100 means their messages have a related order?** — **No.** Offsets are scoped independently per partition.
+6. **SAC is enabled yet version 3 finishes before version 2—what should you check?** — Check the routing key, producer send order, and whether the callback processes asynchronously.
+7. **Can you scale indefinitely by adding consumer replicas on a single partition?** — **No.** One SAC group has at most one active consumer on that partition.
 
-## Kết luận
+## Conclusion
 
-- **Thứ tự được xác định theo từng partition**, không có thứ tự toàn cục của super stream.
-- **Routing key ổn định theo thực thể nghiệp vụ** giúp các sự kiện liên quan có cơ hội giữ đúng trình tự trong cùng partition.
-- **Multiple consumers** mặc định có thể đọc độc lập cùng dữ liệu; muốn nhiều instance của cùng service chia việc theo partition, dùng **Single Active Consumer + cùng consumer name**.
-- **Một active/partition/group** giúp giữ thứ tự khi giao nhận nhưng không tự bảo đảm kết quả nghiệp vụ đúng thứ tự nếu handler xử lý song song tùy ý.
-- **Offset/checkpoint theo partition, idempotency và version kiểm tra dữ liệu** là những phần cần có khi chạy production và failover.
+- **Ordering is defined per partition**, with no global super-stream ordering.
+- **Stable routing keys per business entity** allow related events to preserve sequence within a partition.
+- **Multiple consumers** read the same data independently by default; to have replicas of one service split partitions, use **Single Active Consumer + a shared consumer name**.
+- **One active consumer per partition per group** preserves delivery order, yet does not preserve business commit order if your handler fans out work arbitrarily in parallel.
+- **Per-partition offsets/checkpoints, idempotency, and version checks** are essential for production and failover.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Streams and Superstreams](https://www.rabbitmq.com/docs/streams): stream semantics, super stream, Single Active Consumer.
-- [RabbitMQ Stream Java Client — Stable reference](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/htmlsingle/): Super Streams, routing, consuming, SAC, offset tracking và `consumerUpdateListener`.
+- [RabbitMQ — Streams and Superstreams](https://www.rabbitmq.com/docs/streams): stream semantics, super streams, Single Active Consumer.
+- [RabbitMQ Stream Java Client — Stable reference](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/htmlsingle/): Super Streams, routing, consuming, SAC, offset tracking, and `consumerUpdateListener`.
 - [RabbitMQ Stream Java Client — Java API](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/api/): `ConsumerBuilder`, `MessageHandler.Context`, `ProducerBuilder`, `MessageBuilder`.

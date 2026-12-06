@@ -1,24 +1,24 @@
-# Kiểm tra yêu cầu phiên bản Node.js, Yarn và hệ điều hành trước khi khởi tạo Backstage
+# Checking Node.js, Yarn, and Operating System Version Requirements Before Initializing Backstage
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trước khi tạo cổng thông tin lập trình viên bằng **Backstage**, cần xác nhận máy phát triển sử dụng đúng **hệ điều hành**, **Node.js** và **Yarn**. Ba thành phần này quyết định liệu lệnh khởi tạo ứng dụng, cài dependencies, build frontend/backend và chạy plugin có hoạt động ổn định hay không.
+Before creating a developer portal with **Backstage**, you need to verify that your development machine uses the correct **operating system**, **Node.js**, and **Yarn**. These three components determine whether app initialization commands, dependency installation, frontend/backend builds, and plugin execution will run reliably.
 
-Bài học thuộc chương **Khởi tạo** của module `DEVOPS_BACKSTAGE`. Khi hoàn thành, bạn có thể:
+This lesson belongs to the **Getting Started** chapter of the `DEVOPS_BACKSTAGE` module. Upon completion, you will be able to:
 
-1. Xác định mức phiên bản Node.js và Yarn tương thích với bản Backstage định dùng.
-2. Kiểm tra Linux, macOS và Windows qua Windows Subsystem for Linux (WSL) bằng các lệnh thực tế.
-3. Phân biệt phiên bản Node/Yarn trên máy với yêu cầu của **repository Backstage cụ thể**.
-4. Chuẩn bị môi trường phù hợp để sau đó xây dựng Software Catalog, quản lý owner, Software Templates, TechDocs, phát triển plugin và tích hợp DevOps.
-5. Chẩn đoán những lỗi thường gặp trước khi chạy `npx @backstage/create-app@latest` hoặc `yarn install`.
+1. Identify the compatible Node.js and Yarn version ranges for the Backstage version you plan to use.
+2. Inspect Linux, macOS, and Windows via Windows Subsystem for Linux (WSL) using practical commands.
+3. Distinguish between the Node/Yarn versions installed on your machine and the requirements of a **specific Backstage repository**.
+4. Prepare an appropriate environment to subsequently build the Software Catalog, manage ownership, Software Templates, TechDocs, develop plugins, and integrate DevOps tools.
+5. Diagnose common errors before running `npx @backstage/create-app@latest` or `yarn install`.
 
-**Nguyên tắc:** luôn xác nhận yêu cầu từ bản Backstage đang dùng và từ `package.json` trong repository. Những số phiên bản trong bài phản ánh tài liệu chính thức tại thời điểm biên soạn (30/11/2026); khi nâng cấp Backstage, cần kiểm tra lại [chính sách hỗ trợ phiên bản](https://backstage.io/docs/overview/versioning-policy/).
+**Principle:** Always verify the requirements from the Backstage version you are using and from `package.json` in the repository. The version numbers in this lesson reflect official documentation at the time of writing (30/11/2026); when upgrading Backstage, re-check the [versioning policy](https://backstage.io/docs/overview/versioning-policy/).
 
-## 2. Yêu cầu phiên bản cần biết
+## 2. Essential Version Requirements
 
-### 2.1. Ma trận cho bản Backstage hiện hành
+### 2.1. Compatibility Matrix for the Current Backstage Release
 
-Tại Backstage **v1.57.0**, hai dòng Node.js được hỗ trợ là **24** và **26**. Release notes công bố dải phiên bản trong `engines.node` của ứng dụng mới:
+As of Backstage **v1.57.0**, the two supported Node.js release lines are **24** and **26**. The release notes specify the version range in `engines.node` for a newly created application:
 
 ```json
 {
@@ -28,44 +28,44 @@ Tại Backstage **v1.57.0**, hai dòng Node.js được hỗ trợ là **24** v�
 }
 ```
 
-| Hạng mục | Yêu cầu hoặc khuyến nghị cho ví dụ bài học | Kiểm tra nhanh |
+| Item | Requirement or Recommendation for Lesson Examples | Quick Check |
 | --- | --- | --- |
-| Node.js | **24.15.0 trở lên trong dòng 24**, hoặc **26.13.0 trở lên trong dòng 26** | `node --version` |
-| npm | Được cài cùng Node.js; dùng để chạy `npx` hoặc cài Corepack khi cần | `npm --version` |
-| Yarn | Hướng dẫn cài Backstage hiện sử dụng **Yarn 4.4.1**; dự án cụ thể có thể khóa bản khác | `yarn --version` |
-| Hệ điều hành | Môi trường kiểu Unix: **Linux**, **macOS**, hoặc **Linux trong WSL trên Windows** | `uname -s` |
-| Công cụ biên dịch | GNU-like toolchain, có `make`, trình biên dịch C/C++ và các gói cần thiết | `make --version`, `cc --version` |
-| Tài nguyên tối thiểu cho bản demo standalone | Khoảng **6 GB RAM** và **20 GB dung lượng trống**; nhiều plugin cần thêm | Kiểm tra theo OS |
-| Công cụ khác | Git; `curl` hoặc `wget`; Docker khi sử dụng workflow có container | `git --version`, `docker --version` |
+| Node.js | **24.15.0 or higher in line 24**, or **26.13.0 or higher in line 26** | `node --version` |
+| npm | Installed alongside Node.js; used to run `npx` or install Corepack when needed | `npm --version` |
+| Yarn | The current Backstage installation guide uses **Yarn 4.4.1**; a specific project may pin another version | `yarn --version` |
+| Operating System | Unix-like environment: **Linux**, **macOS**, or **Linux inside WSL on Windows** | `uname -s` |
+| Build Tools | GNU-like toolchain with `make`, a C/C++ compiler, and required packages | `make --version`, `cc --version` |
+| Minimum Resources for Standalone Demo | Around **6 GB RAM** and **20 GB free disk space**; more plugins require additional resources | Check per OS |
+| Other Tools | Git; `curl` or `wget`; Docker when using container-based workflows | `git --version`, `docker --version` |
 
-Nguồn: [Standalone Installation](https://backstage.io/docs/getting-started/), [Backstage v1.57.0 release notes](https://backstage.io/docs/releases/v1.57.0/) và [Release & Versioning Policy](https://backstage.io/docs/overview/versioning-policy/).
+Sources: [Standalone Installation](https://backstage.io/docs/getting-started/), [Backstage v1.57.0 release notes](https://backstage.io/docs/releases/v1.57.0/), and [Release & Versioning Policy](https://backstage.io/docs/overview/versioning-policy/).
 
-**Đọc đúng cú pháp phiên bản:**
+**Reading Version Range Syntax Correctly:**
 
-- `^24.15.0` nhận các bản tương thích trong dòng `24.x` từ `24.15.0` trở lên, nhưng không nhận `25.x`.
-- `^26.13.0` nhận các bản từ `26.13.0` trở lên trong dòng `26.x`, nhưng không nhận `27.x`.
-- Dấu `||` nghĩa là **một trong hai** dải hợp lệ. Ví dụ `v24.15.0` và `v26.13.0` hợp lệ; `v22.x`, `v24.14.0` hoặc `v25.x` không đạt yêu cầu của bản ứng dụng nói trên.
-- Các bản Backstage cũ có thể có `engines.node` khác. Đừng tự nâng hoặc hạ Node trên một repository đang hoạt động trước khi đọc ràng buộc của chính repository đó.
+- `^24.15.0` accepts compatible versions in the `24.x` line from `24.15.0` upward, but does not accept `25.x`.
+- `^26.13.0` accepts versions from `26.13.0` upward in the `26.x` line, but does not accept `27.x`.
+- The `||` operator means **either** range is valid. For example, `v24.15.0` and `v26.13.0` are valid; `v22.x`, `v24.14.0`, or `v25.x` do not meet the requirements of the application version noted above.
+- Older Backstage releases may specify a different `engines.node`. Do not arbitrarily upgrade or downgrade Node on an active repository before reading that repository's own constraints.
 
-Node.js cung cấp runtime cho backend, các lệnh CLI và công cụ build frontend. Yarn là trình quản lý dependencies và workspaces. Việc Node.js được hỗ trợ **không** đồng nghĩa mọi package/plugin ngoài hệ sinh thái Backstage đã tương thích với nó; cần kiểm tra thêm dependency khi phát triển hoặc nâng cấp plugin.
+Node.js provides the runtime for the backend, CLI commands, and frontend build tools. Yarn is the dependency and workspaces manager. Having a supported Node.js version does **not** guarantee that every third-party package or plugin outside the Backstage ecosystem is compatible with it; you still need to check dependencies when developing or upgrading plugins.
 
-### 2.2. Vì sao không chỉ cài “bản mới nhất”?
+### 2.2. Why Not Just Install the "Latest Version"?
 
-Backstage có chính sách hỗ trợ các dòng Node.js LTS gần nhất và công bố mức **minor/patch tối thiểu** khi các dependencies yêu cầu. Dòng có số lớn hơn chưa chắc được hỗ trợ ngay, còn dòng đã ngừng hỗ trợ có thể vẫn chạy một số lệnh nhưng lỗi ở bước cài hoặc build.
+Backstage maintains a policy of supporting recent Node.js LTS lines and publishes minimum **minor/patch** levels when dependencies require them. A higher major release line is not necessarily supported immediately, while an end-of-life release line might still execute some commands yet fail during installation or build steps.
 
-Yarn cũng có các thế hệ khác nhau:
+Yarn also has different generations:
 
-- **Yarn Classic (1.x)** không phải phiên bản Yarn 4 mà hướng dẫn tạo Backstage mới sử dụng.
-- **Yarn 4.x** thường được khóa theo dự án qua trường `packageManager` trong `package.json` và được kích hoạt bởi Corepack.
-- `yarn --version` chạy ở **ngoài** repository có thể cho kết quả khác với khi chạy **bên trong** repository có `packageManager`.
+- **Yarn Classic (1.x)** is not the Yarn 4 version used by the current Backstage creation guide.
+- **Yarn 4.x** is typically pinned per project via the `packageManager` field in `package.json` and activated by Corepack.
+- Running `yarn --version` **outside** a repository may return a different result from running it **inside** a repository that defines `packageManager`.
 
-Vì vậy, cần kiểm tra **môi trường chạy thực tế**, không chỉ đọc một dòng version từ tài liệu.
+Therefore, you must verify the **actual runtime environment**, rather than merely reading a single version line from documentation.
 
-## 3. Kiểm tra hệ điều hành trước khi cài Node/Yarn
+## 3. Checking the Operating System Before Installing Node/Yarn
 
 ### 3.1. Linux
 
-Mở terminal trong Linux (Ubuntu, Debian hoặc distro phù hợp) và chạy:
+Open a terminal in Linux (Ubuntu, Debian, or an appropriate distro) and run:
 
 ```bash
 uname -s
@@ -74,9 +74,9 @@ cat /etc/os-release
 uname -r
 ```
 
-Kết quả `uname -s` thường là `Linux`. `uname -m` cho biết kiến trúc CPU (chẳng hạn `x86_64` hoặc `aarch64`); thông tin này hữu ích khi chọn bản Node.js và binary của các dependencies.
+The output of `uname -s` is typically `Linux`. `uname -m` shows the CPU architecture (such as `x86_64` or `aarch64`); this information is useful when selecting Node.js builds and dependency binaries.
 
-Để kiểm tra công cụ build và tiện ích mạng:
+To check build tools and network utilities:
 
 ```bash
 command -v git
@@ -87,18 +87,18 @@ git --version
 make --version
 ```
 
-Nếu thiếu `make`, trình biên dịch hoặc headers trong Ubuntu/Debian, có thể cài theo chính sách của máy:
+If `make`, the compiler, or headers are missing on Ubuntu/Debian, you can install them according to your machine's policy:
 
 ```bash
 sudo apt update
 sudo apt install -y build-essential git curl
 ```
 
-Lệnh cài gói thay đổi hệ thống và chỉ cần chạy khi có quyền, mạng và đúng họ distro. Với Fedora, RHEL, Alpine hoặc distro khác, sử dụng trình quản lý gói và bộ công cụ biên dịch tương ứng; không sao chép lệnh `apt` sang hệ thống không có `apt`.
+Package installation commands modify the system and should only be run when you have the appropriate permissions, network access, and the matching distro family. For Fedora, RHEL, Alpine, or other distros, use the corresponding package manager and compiler toolchain; do not copy `apt` commands onto a system without `apt`.
 
 ### 3.2. macOS
 
-Trong Terminal, dùng:
+In Terminal, run:
 
 ```bash
 uname -s
@@ -108,30 +108,30 @@ xcode-select -p
 git --version
 ```
 
-`uname -s` cho kết quả `Darwin` trên macOS. `uname -m` phân biệt kiến trúc `arm64` (Apple Silicon) và `x86_64` (Intel). `xcode-select -p` giúp kiểm tra Command Line Tools đã có hay chưa.
+`uname -s` outputs `Darwin` on macOS. `uname -m` distinguishes between `arm64` (Apple Silicon) and `x86_64` (Intel) architectures. `xcode-select -p` checks whether Command Line Tools are installed.
 
-Nếu máy chưa có công cụ biên dịch:
+If the machine does not yet have build tools:
 
 ```bash
 xcode-select --install
 ```
 
-Sau khi cài, mở một terminal mới và kiểm tra lại `xcode-select -p`, `make --version` và `cc --version`. Không cần cài toàn bộ Xcode IDE cho mọi tình huống; Command Line Tools thường cung cấp các công cụ build cần thiết.
+After installation, open a new terminal and re-check `xcode-select -p`, `make --version`, and `cc --version`. Installing the full Xcode IDE is not required for all scenarios; Command Line Tools generally provide the necessary build utilities.
 
-### 3.3. Windows: kiểm tra WSL trước
+### 3.3. Windows: Check WSL First
 
-Hướng dẫn Backstage chính thức yêu cầu môi trường dạng Unix; trên Windows, lựa chọn phù hợp là **Windows Subsystem for Linux**. Đừng coi kết quả `node --version` ở **PowerShell của Windows** là bằng chứng rằng Node trong **WSL** cũng đã sẵn sàng: đây là hai môi trường có cài đặt và đường dẫn riêng.
+The official Backstage guide requires a Unix-like environment; on Windows, the appropriate choice is **Windows Subsystem for Linux**. Do not treat `node --version` output in **Windows PowerShell** as proof that Node inside **WSL** is ready: these are two separate environments with independent installations and paths.
 
-Trong **PowerShell của Windows**, kiểm tra:
+In **Windows PowerShell**, check:
 
 ```powershell
 wsl --status
 wsl --list --verbose
 ```
 
-Lệnh thứ hai hiển thị distro được cài và cột `VERSION`. Nên sử dụng **WSL 2** cho môi trường phát triển hiện đại. Nếu chưa cài WSL, thực hiện theo [hướng dẫn cài WSL của Microsoft](https://learn.microsoft.com/windows/wsl/install) trong PowerShell có quyền phù hợp, rồi khởi chạy distro Linux.
+The second command displays installed distros and the `VERSION` column. You should use **WSL 2** for a modern development environment. If WSL is not installed yet, follow [Microsoft's WSL installation guide](https://learn.microsoft.com/windows/wsl/install) in PowerShell with appropriate privileges, then launch a Linux distro.
 
-Trong **terminal Linux của WSL** (ví dụ Ubuntu), kiểm tra tiếp:
+Inside the **WSL Linux terminal** (for example, Ubuntu), check further:
 
 ```bash
 uname -s
@@ -141,25 +141,25 @@ command -v node
 node --version
 ```
 
-Ví dụ, `uname -s` trả `Linux` và `uname -r` có thể chứa `microsoft-standard-WSL2`. Bạn sẽ thực hiện các lệnh cài đặt Node.js, Yarn và Backstage **trong terminal WSL**. Nên lưu workspace tại filesystem Linux, như `~/projects/backstage-portal`, để giảm vấn đề về hiệu năng và đường dẫn khi chạy công cụ Node trong WSL.
+For example, `uname -s` returns `Linux` and `uname -r` may contain `microsoft-standard-WSL2`. You will execute Node.js, Yarn, and Backstage installation commands **inside the WSL terminal**. You should store the workspace on the Linux filesystem, such as `~/projects/backstage-portal`, to minimize performance and path issues when running Node tooling inside WSL.
 
-### 3.4. Bộ nhớ và dung lượng
+### 3.4. Memory and Disk Space
 
-Bản demo standalone trong hướng dẫn chính thức cần ít nhất khoảng 6 GB RAM và 20 GB dung lượng trống. Để kiểm tra:
+The standalone demo in the official guide requires at least around 6 GB of RAM and 20 GB of free disk space. To check:
 
-| Hệ điều hành | Lệnh ví dụ | Cách diễn giải |
+| Operating System | Example Command | How to Interpret |
 | --- | --- | --- |
-| Linux/WSL | `free -h` và `df -h .` | Xem RAM khả dụng và dung lượng filesystem chứa project |
-| macOS | `sysctl -n hw.memsize` và `df -h .` | RAM trả về theo byte; `df` cho biết dung lượng đĩa |
-| Windows host | Xem Task Manager và File Explorer; trong WSL vẫn chạy `free -h`, `df -h .` | Giới hạn tài nguyên WSL có thể khác tài nguyên host |
+| Linux/WSL | `free -h` and `df -h .` | Shows available RAM and disk space on the project's filesystem |
+| macOS | `sysctl -n hw.memsize` and `df -h .` | RAM is returned in bytes; `df` reports disk space |
+| Windows host | Check Task Manager and File Explorer; inside WSL still run `free -h`, `df -h .` | WSL resource limits may differ from host resources |
 
-Con số này là **ngưỡng tham khảo để học và chạy demo**, không phải cấu hình sizing production. Khi xây portal có nhiều plugin, Catalog backend, database, TechDocs và integrations, cần dự trù tài nguyên lớn hơn.
+These figures are **reference thresholds for learning and running the demo**, not production sizing specifications. When building a portal with many plugins, a Catalog backend, a database, TechDocs, and integrations, plan for larger resource allocations.
 
-## 4. Kiểm tra Node.js và npm
+## 4. Checking Node.js and npm
 
-### 4.1. Xác định bản Node đang được terminal sử dụng
+### 4.1. Identifying the Node Version Active in the Terminal
 
-Trong Linux, macOS hoặc WSL:
+In Linux, macOS, or WSL:
 
 ```bash
 node --version
@@ -169,7 +169,7 @@ command -v npm
 node -p 'process.platform + "/" + process.arch'
 ```
 
-Ví dụ kết quả:
+Example output:
 
 ```text
 $ node --version
@@ -182,13 +182,13 @@ $ node -p 'process.platform + "/" + process.arch'
 linux/x64
 ```
 
-Đây là **kết quả minh họa**, không phải kết quả đo trên máy người học. Phiên bản npm không nhất thiết có cùng số major với Node. Điều cần đối chiếu là `node --version` với `engines.node`.
+This is **illustrative output**, not a measurement from the learner's machine. The npm version does not necessarily share the same major number as Node. What must be compared is `node --version` against `engines.node`.
 
-Nếu `node: command not found` hoặc `node is not recognized`, Node chưa được cài hoặc terminal không tìm thấy executable trong PATH. Nếu `command -v node` trỏ đến bản cũ, có thể trình quản lý phiên bản chưa được kích hoạt hoặc PATH đang ưu tiên một bản Node khác.
+If you see `node: command not found` or `node is not recognized`, Node is not installed or the terminal cannot find the executable in `PATH`. If `command -v node` points to an older version, the version manager may not be activated yet, or `PATH` may be prioritizing a different Node installation.
 
-### 4.2. Dùng trình quản lý phiên bản Node
+### 4.2. Using a Node Version Manager
 
-Backstage khuyến nghị **nvm** trên môi trường Unix. Sau khi cài nvm theo [dự án nvm chính thức](https://github.com/nvm-sh/nvm), có thể cài và chuyển sang dòng Node 24:
+Backstage recommends **nvm** on Unix environments. After installing nvm according to the [official nvm project](https://github.com/nvm-sh/nvm), you can install and switch to the Node 24 line:
 
 ```bash
 nvm install 24
@@ -196,7 +196,7 @@ nvm use 24
 node --version
 ```
 
-Hoặc, nếu cần dòng Node 26:
+Or, if you need the Node 26 line:
 
 ```bash
 nvm install 26
@@ -204,19 +204,19 @@ nvm use 26
 node --version
 ```
 
-Lệnh `nvm install 24` thường lấy bản mới nhất của dòng 24 ở thời điểm thực thi; vẫn phải kiểm tra phiên bản thực tế có đạt **24.15.0** hay không. Tương tự với dòng 26 và mức tối thiểu **26.13.0**. Đối với repository đã có `.nvmrc`, ưu tiên kiểm tra và sử dụng cấu hình của repository nếu tương thích với `engines.node`.
+Running `nvm install 24` typically fetches the latest release in the 24 line at execution time; you must still verify that the actual version reaches at least **24.15.0**. The same applies to line 26 and the minimum level of **26.13.0**. For a repository that already includes a `.nvmrc`, prioritize checking and using the repository's configuration if it is compatible with `engines.node`.
 
-**Lưu ý với Windows:** các lệnh nvm phía trên dành cho Linux/macOS/WSL; `nvm-windows` là công cụ khác, không đồng nhất với `nvm-sh/nvm`.
+**Note for Windows:** The nvm commands above apply to Linux/macOS/WSL; `nvm-windows` is a different tool and is not identical to `nvm-sh/nvm`.
 
-### 4.3. Kiểm tra yêu cầu của repository hiện có
+### 4.3. Checking the Requirements of an Existing Repository
 
-Trong **thư mục gốc** repository Backstage, xem trường `engines` (ví dụ):
+In the **root directory** of a Backstage repository, inspect the `engines` field (for example):
 
 ```bash
 node -p 'JSON.stringify(require("./package.json").engines ?? {}, null, 2)'
 ```
 
-Nếu trả về:
+If it returns:
 
 ```json
 {
@@ -224,15 +224,15 @@ Nếu trả về:
 }
 ```
 
-thì terminal phải chạy một trong các dải phù hợp. Nếu app cũ quy định dải khác, giữ ràng buộc theo repository và xem kế hoạch nâng cấp trước khi đổi. Không tự sửa `engines.node` chỉ để vượt kiểm tra tương thích: thay đổi text không khiến dependencies tương thích hơn.
+then the terminal must run one of the matching ranges. If an older app specifies a different range, keep the repository's constraint and review an upgrade plan before changing it. Do not modify `engines.node` on your own just to bypass compatibility checks: changing text does not make dependencies compatible.
 
-## 5. Kiểm tra Yarn và Corepack
+## 5. Checking Yarn and Corepack
 
-### 5.1. Vai trò của Corepack
+### 5.1. Role of Corepack
 
-**Corepack** giúp dự án chỉ định phiên bản package manager để các thành viên và CI dùng cùng Yarn. Node.js 24 có thể cung cấp Corepack tùy cách phân phối; từ **Node.js 25**, bản phát hành Node.js chính thức **không còn đóng gói Corepack**, vì vậy với Node 26 thường cần cài Corepack riêng.
+**Corepack** helps a project specify a package manager version so team members and CI use the same Yarn release. Node.js 24 may provide Corepack depending on the distribution; starting with **Node.js 25**, official Node.js releases **no longer bundle Corepack**, so on Node 26 you typically need to install Corepack separately.
 
-Kiểm tra trước:
+Check first:
 
 ```bash
 corepack --version
@@ -241,31 +241,31 @@ command -v corepack
 command -v yarn
 ```
 
-Nếu `corepack: command not found`, làm theo [tài liệu cài đặt của Yarn](https://yarnpkg.com/getting-started/install):
+If `corepack: command not found` appears, follow [Yarn's installation documentation](https://yarnpkg.com/getting-started/install):
 
 ```bash
 npm install -g corepack
 corepack enable
 ```
 
-Nếu Corepack có sẵn nhưng lệnh `yarn` chưa hoạt động, thường chỉ cần:
+If Corepack is available but the `yarn` command does not work yet, usually all you need is:
 
 ```bash
 corepack enable
 ```
 
-Việc cài Corepack có thể cần quyền ghi thư mục package toàn cục hoặc cấu hình npm phù hợp. Trong môi trường công ty, dùng cách cài đã được quản trị viên phê duyệt.
+Installing Corepack may require write permissions to the global package directory or an appropriate npm configuration. In corporate environments, use an installation method approved by your administrator.
 
-### 5.2. Kiểm tra phiên bản Yarn được khóa trong project
+### 5.2. Checking the Yarn Version Pinned in the Project
 
-Với một repository Backstage có sẵn, trước hết kiểm tra `packageManager`:
+For an existing Backstage repository, first inspect `packageManager`:
 
 ```bash
-node -p 'require("./package.json").packageManager ?? "(không khai báo)"'
+node -p 'require("./package.json").packageManager ?? "(not declared)"'
 yarn --version
 ```
 
-Một cấu hình thường gặp:
+A common configuration is:
 
 ```json
 {
@@ -273,36 +273,36 @@ Một cấu hình thường gặp:
 }
 ```
 
-`packageManager` cho Corepack biết phiên bản Yarn cần dùng **trong repository**. Không nên tự chạy `yarn set version stable` hoặc cài Yarn 1 global để “sửa” một dự án đã khóa Yarn 4, vì thao tác đó có thể đổi phiên bản và làm sai sự nhất quán với lockfile.
+`packageManager` tells Corepack which Yarn version to use **inside the repository**. You should not arbitrarily run `yarn set version stable` or install Yarn 1 globally to "fix" a project pinned to Yarn 4, because that operation can change the version and break consistency with the lockfile.
 
-**Nếu đang khởi tạo một dự án Backstage mới** và muốn chọn phiên bản như hướng dẫn hiện hành, sau khi `corepack enable` và đứng ở **thư mục gốc dự án**, có thể chạy:
+**If you are initializing a new Backstage project** and want to choose the version used in the current guide, after running `corepack enable` and while inside the **project root directory**, you can run:
 
 ```bash
 yarn set version 4.4.1
 yarn --version
 ```
 
-Lệnh `yarn set version` **có thay đổi cấu hình dự án**, thường là `packageManager` và đôi khi các tệp Yarn liên quan; chỉ dùng khi được phép thiết lập hoặc nâng cấp package manager. Với project hiện có, ưu tiên phiên bản đã khóa.
+The `yarn set version` command **modifies project configuration**, usually `packageManager` and sometimes related Yarn files; only use it when authorized to set up or upgrade the package manager. For an existing project, prioritize the pinned version.
 
-### 5.3. Hiểu khác biệt giữa Yarn trong và ngoài project
+### 5.3. Understanding the Difference Between Yarn Inside and Outside a Project
 
-Xét một máy có lệnh `yarn` ở PATH, nhưng:
+Consider a machine that has `yarn` in `PATH`, where:
 
-- Chạy `yarn --version` trong `~/` cho `1.22.x`.
-- Chạy trong repository có `"packageManager": "yarn@4.4.1"` cho `4.4.1` khi Corepack được cấu hình đúng.
+- Running `yarn --version` in `~/` outputs `1.22.x`.
+- Running it inside a repository with `"packageManager": "yarn@4.4.1"` outputs `4.4.1` when Corepack is properly configured.
 
-Điều này có thể xảy ra do Corepack chọn Yarn theo project hoặc do các executable khác nhau trong PATH. Vì thế, kết quả cần lưu vào biên bản kiểm tra là **`yarn --version` chạy tại đúng project root**, kèm `packageManager`.
+This can happen because Corepack selects Yarn per project or because different executables exist in `PATH`. Therefore, the result recorded in your verification log should be **`yarn --version` executed at the exact project root**, alongside `packageManager`.
 
-## 6. Quy trình kiểm tra tổng hợp trước khi tạo Backstage
+## 6. Consolidated Pre-Creation Verification Workflow for Backstage
 
-Thực hiện tuần tự trong terminal Linux/macOS/WSL. Các lệnh phía dưới chủ yếu dùng để quan sát, **chưa tạo Backstage app**:
+Run these sequentially in a Linux/macOS/WSL terminal. The commands below are primarily for observation and **do not create a Backstage app yet**:
 
 ```bash
-# (1) Hệ điều hành, kiến trúc
+# (1) Operating system and architecture
 uname -s
 uname -m
 
-# (2) Node.js và npm đang hoạt động
+# (2) Active Node.js and npm
 node --version
 npm --version
 command -v node
@@ -312,93 +312,93 @@ corepack --version
 yarn --version
 command -v yarn
 
-# (4) Công cụ phục vụ build và lấy mã nguồn
+# (4) Tools for building and fetching source code
 git --version
 make --version
 cc --version
 command -v curl || command -v wget
 
-# (5) Dung lượng còn trống tại thư mục định tạo app
+# (5) Available disk space in the target directory
 df -h .
 ```
 
-Nếu đang kiểm tra **repository đã tồn tại**, chạy thêm ở project root:
+If inspecting an **existing repository**, run these additional commands at the project root:
 
 ```bash
 node -p 'JSON.stringify(require("./package.json").engines ?? {}, null, 2)'
-node -p 'require("./package.json").packageManager ?? "(không khai báo)"'
+node -p 'require("./package.json").packageManager ?? "(not declared)"'
 yarn --version
 ```
 
-Một số lệnh có thể báo lỗi khi công cụ chưa được cài: đây là tín hiệu cần xử lý, không phải lý do bỏ qua kiểm tra. Ở một số cấu hình, Corepack có thể tải Yarn lần đầu khi gọi `yarn --version`, vì vậy cần có kết nối mạng và quyền ghi cache phù hợp.
+Some commands may fail when a tool is not yet installed: this is a signal to resolve, not a reason to skip verification. In some configurations, Corepack may download Yarn on the first invocation of `yarn --version`, so network connectivity and appropriate cache write permissions are required.
 
-### Bảng ghi nhận kết quả mẫu
+### Sample Verification Table
 
-| Tiêu chí | Ví dụ ghi nhận | Đánh giá |
+| Criterion | Example Record | Assessment |
 | --- | --- | --- |
-| OS | Ubuntu trong WSL 2, `uname -s=Linux` | Đạt nền tảng hỗ trợ |
-| Node.js | `v24.15.0`, dùng nvm trong WSL | Đạt theo Backstage v1.57.0 |
-| npm | `npm --version` chạy bình thường | Sẵn sàng chạy công cụ CLI |
-| Yarn tại project root | `4.4.1` và `packageManager=yarn@4.4.1` | Khớp phiên bản dự án |
-| Build tools | `git`, `make`, `cc` có thể chạy | Sẵn sàng cho các dependency native |
-| Tài nguyên | Có ≥6 GB RAM và ≥20 GB trống cho demo | Đạt ngưỡng học tập |
+| OS | Ubuntu in WSL 2, `uname -s=Linux` | Meets supported platform |
+| Node.js | `v24.15.0`, using nvm in WSL | Meets Backstage v1.57.0 requirement |
+| npm | `npm --version` runs normally | Ready to execute CLI tools |
+| Yarn at project root | `4.4.1` and `packageManager=yarn@4.4.1` | Matches project version |
+| Build tools | `git`, `make`, `cc` are executable | Ready for native dependencies |
+| Resources | ≥6 GB RAM and ≥20 GB free for demo | Meets learning threshold |
 
-Đây chỉ là **biên bản ví dụ**, không chứng nhận máy người học đã đạt. Khi xây portal nội bộ thật, cần ghi nhận thêm chính sách truy cập Git, mạng/proxy, credential, Docker, hệ quản trị database và phân quyền cho tích hợp plugin.
+This is only an **example log**, not certification that the learner's machine is compliant. When building a real internal portal, you also need to record Git access policies, network/proxy settings, credentials, Docker, database management system, and permissions for plugin integrations.
 
-## 7. Các lỗi thường gặp và cách xử lý
+## 7. Common Errors and How to Resolve Them
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra hoặc xử lý |
+| Symptom | Possible Cause | How to Check or Resolve |
 | --- | --- | --- |
-| `node: command not found` | Chưa cài Node hoặc PATH không có binary | Kiểm tra `command -v node`; kích hoạt nvm, mở lại terminal |
-| Node `22.x` hoặc `24.14.x` bị từ chối khi tạo app v1.57.0 | Không nằm trong `^24.15.0 || ^26.13.0` | Cài bản Node thuộc dải hỗ trợ; chạy lại `node --version` |
-| PowerShell có Node nhưng Ubuntu/WSL báo thiếu | Node được cài ở Windows host | Cài và kiểm tra Node riêng trong distro WSL |
-| `corepack: command not found` trên Node 26 | Node 26 không đóng gói Corepack theo mặc định | `npm install -g corepack` rồi `corepack enable` |
-| `yarn --version` cho `1.22.x` ở project đòi Yarn 4 | Yarn Classic đang được ưu tiên hoặc Corepack chưa kích hoạt | Xem `command -v yarn`, `packageManager`; khôi phục Corepack và kiểm tra trong project |
-| `yarn install` lỗi bất thường sau đổi Yarn | Phiên bản Yarn khác lockfile và cấu hình đã khóa | Dùng đúng `packageManager`; không đổi version tùy tiện |
-| Cài dependency native lỗi `make` hoặc compiler | Thiếu bộ công cụ build | Cài `build-essential` trên Debian/Ubuntu hoặc Xcode Command Line Tools trên macOS |
-| Build chậm hoặc lỗi I/O trên WSL | Source đặt trên filesystem Windows (`/mnt/c/...`) | Cân nhắc chuyển workspace sang thư mục `~/...` của Linux |
-| Chạy tạo app rồi lỗi thiếu RAM/dung lượng | Tài nguyên thực tế thấp hơn nhu cầu demo | Dùng `free -h`, `df -h .`; giải phóng hoặc tăng tài nguyên |
+| `node: command not found` | Node is not installed or binary is missing from `PATH` | Check `command -v node`; activate nvm and reopen the terminal |
+| Node `22.x` or `24.14.x` rejected when creating a v1.57.0 app | Not within `^24.15.0 || ^26.13.0` | Install a Node version in the supported range; re-run `node --version` |
+| PowerShell has Node, but Ubuntu/WSL reports missing | Node is installed on the Windows host | Install and verify Node separately inside the WSL distro |
+| `corepack: command not found` on Node 26 | Node 26 does not bundle Corepack by default | Run `npm install -g corepack` then `corepack enable` |
+| `yarn --version` returns `1.22.x` in a project requiring Yarn 4 | Yarn Classic takes precedence or Corepack is not enabled | Inspect `command -v yarn`, `packageManager`; restore Corepack and verify inside the project |
+| `yarn install` fails unexpectedly after changing Yarn | Yarn version differs from lockfile and pinned config | Use the exact `packageManager`; do not change versions arbitrarily |
+| Native dependency install fails on `make` or compiler | Missing build toolchain | Install `build-essential` on Debian/Ubuntu or Xcode Command Line Tools on macOS |
+| Slow builds or I/O errors on WSL | Source code placed on the Windows filesystem (`/mnt/c/...`) | Consider moving the workspace into a Linux `~/...` directory |
+| App creation fails due to insufficient RAM/disk | Actual resources below demo requirements | Run `free -h`, `df -h .`; free up or allocate more resources |
 
-Không phải mọi lỗi `yarn install` đều do phiên bản: lỗi proxy, chứng chỉ TLS, registry, DNS hoặc quyền truy cập package cũng rất phổ biến trong môi trường doanh nghiệp. Sau khi xác nhận Node/Yarn/OS hợp lệ, mới chuyển sang kiểm tra kết nối và cấu hình dependency.
+Not every `yarn install` error is caused by versions: proxy issues, TLS certificates, registry errors, DNS, or package access permissions are also very common in enterprise environments. Only move on to checking connectivity and dependency configuration after confirming that Node, Yarn, and the OS are valid.
 
-## 8. Ví dụ áp dụng cho DEVOPS_BACKSTAGE
+## 8. Applied Example for DEVOPS_BACKSTAGE
 
-Nhóm platform muốn khởi tạo `developer-portal` để tập hợp Software Catalog, owner metadata, Software Templates, TechDocs và các plugin DevOps. Trước khi tạo repository:
+The platform team wants to initialize `developer-portal` to bring together Software Catalog, owner metadata, Software Templates, TechDocs, and DevOps plugins. Before creating the repository:
 
-1. Một thành viên dùng Windows mở Ubuntu trong WSL 2; thành viên dùng macOS mở Terminal. Hai người cùng ghi `uname -s`, kiến trúc máy và phiên bản toolchain.
-2. Cả hai chọn Node `24.x` với bản tối thiểu `24.15.0` theo yêu cầu ứng dụng Backstage v1.57.0 và kiểm tra `node --version`.
-3. Nhóm xác nhận Yarn `4.4.1` trên project mới, khóa `packageManager` để CI và các developer không vô tình dùng Yarn 1 hoặc một bản Yarn khác.
-4. Đội tạo portal bằng CLI rồi thêm metadata Catalog, Templates, TechDocs và tích hợp plugin theo các phần tiếp theo. CI và Docker image được cấu hình cùng dải Node hợp lệ.
-5. Khi nâng cấp Backstage trong tương lai, nhóm xem release notes, `engines.node` và `packageManager` của repository, rồi cập nhật máy phát triển/CI/runtime theo cùng kế hoạch.
+1. A team member on Windows opens Ubuntu in WSL 2; a team member on macOS opens Terminal. Both record `uname -s`, machine architecture, and toolchain versions.
+2. Both select Node `24.x` with a minimum version of `24.15.0` per Backstage v1.57.0 app requirements and verify `node --version`.
+3. The team confirms Yarn `4.4.1` on the new project and pins `packageManager` so CI and developers do not accidentally use Yarn 1 or a different Yarn release.
+4. The team creates the portal using the CLI and then adds Catalog metadata, Templates, TechDocs, and plugin integrations in subsequent sections. CI and Docker images are configured with the same valid Node range.
+5. When upgrading Backstage in the future, the team reviews release notes, `engines.node`, and the repository's `packageManager`, then updates developer machines, CI, and runtime according to the same plan.
 
-Nhờ kiểm tra ban đầu, các lỗi phiên bản được phát hiện trước khi nhóm phải gỡ lỗi plugin, API backend, pipeline TechDocs hay tích hợp Kubernetes. Đây là bước **chuẩn bị môi trường**, chưa phải bước cấu hình danh tính, phân quyền hay triển khai portal an toàn.
+Thanks to upfront checks, version mismatches are caught before the team has to debug plugins, backend APIs, TechDocs pipelines, or Kubernetes integrations. This is an **environment preparation** step, not yet identity configuration, authorization, or secure portal deployment.
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-Check Exercises
 
-**Tình huống A:** máy Linux có Node `v24.14.0`, Yarn `4.4.1`, Git và công cụ build đầy đủ. Mục tiêu là tạo app Backstage v1.57.0.
+**Scenario A:** A Linux machine has Node `v24.14.0`, Yarn `4.4.1`, Git, and full build tools. The goal is to create a Backstage v1.57.0 app.
 
-- Phiên bản nào cần thay đổi trước?
-- Bạn chạy lệnh gì để xác nhận sau khi chuyển phiên bản?
+- Which version needs to be changed first?
+- What command do you run to confirm after switching versions?
 
-**Tình huống B:** trong PowerShell, `node -v` là `v26.13.0`, nhưng trong Ubuntu/WSL, `node: command not found`.
+**Scenario B:** In PowerShell, `node -v` outputs `v26.13.0`, but inside Ubuntu/WSL, `node: command not found` appears.
 
-- Có thể tiếp tục tạo Backstage trong terminal Ubuntu ngay không?
-- Node phải được cài và xác minh tại môi trường nào?
+- Can you proceed to create Backstage in the Ubuntu terminal right away?
+- In which environment must Node be installed and verified?
 
-**Tình huống C:** `package.json` của repository ghi `"packageManager": "yarn@4.4.1"`, nhưng `yarn --version` tại root trả `1.22.22`.
+**Scenario C:** The repository's `package.json` specifies `"packageManager": "yarn@4.4.1"`, but `yarn --version` at the root returns `1.22.22`.
 
-- Cấu hình nào cần được kiểm tra?
-- Tại sao không nên chạy `yarn set version stable` ngay để khắc phục?
+- What configuration needs to be inspected?
+- Why should you not immediately run `yarn set version stable` to fix it?
 
-**Đáp án gợi ý:** A cần nâng Node lên ≥24.15.0 trong dòng 24 hoặc ≥26.13.0 trong dòng 26 và xác nhận bằng `node --version`. B phải cài Node trong WSL vì Node trên host Windows không đủ. C cần xem PATH/Corepack và `packageManager`, sau đó dùng Yarn mà repository khóa; lệnh `stable` có thể làm thay đổi phiên bản và cấu hình dự án.
+**Suggested Answers:** In A, upgrade Node to ≥24.15.0 in line 24 or ≥26.13.0 in line 26 and verify with `node --version`. In B, Node must be installed inside WSL because Node on the Windows host is insufficient. In C, inspect `PATH`/Corepack and `packageManager`, then use the Yarn version pinned by the repository; the `stable` command can alter the project's version and configuration.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [Backstage – Standalone Installation / Prerequisites](https://backstage.io/docs/getting-started/)
 - [Backstage – Release and Versioning Policy](https://backstage.io/docs/overview/versioning-policy/)
 - [Backstage v1.57.0 – Supported Node.js versions](https://backstage.io/docs/releases/v1.57.0/)
-- [Yarn – Installation và Corepack](https://yarnpkg.com/getting-started/install)
+- [Yarn – Installation and Corepack](https://yarnpkg.com/getting-started/install)
 - [Yarn – Corepack](https://yarnpkg.com/corepack)
-- [Node.js v25.0.0 – Thay đổi đóng gói Corepack](https://nodejs.org/en/blog/release/v25.0.0)
+- [Node.js v25.0.0 – Corepack packaging change](https://nodejs.org/en/blog/release/v25.0.0)
 - [Microsoft – Install WSL](https://learn.microsoft.com/windows/wsl/install)
 - [nvm-sh – Node Version Manager](https://github.com/nvm-sh/nvm)

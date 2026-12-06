@@ -1,86 +1,86 @@
-# Đọc plan dạng JSON để hỗ trợ công cụ kiểm tra tự động
+# Reading Plans in JSON Format to Support Automated Policy Checks
 
-## 1. Vì sao cần plan ở dạng JSON?
+## 1. Why Do We Need Plans in JSON Format?
 
-Terraform tạo kế hoạch triển khai bằng cách so sánh cấu hình mong muốn với state và thông tin provider đọc được từ hạ tầng. Khi chạy `terraform plan`, người vận hành thường đọc bản tóm tắt dạng văn bản để xem resource nào sẽ được tạo, cập nhật, thay thế hoặc xóa.
+Terraform creates a deployment plan by comparing the desired configuration against state and information the provider reads from infrastructure. When running `terraform plan`, operators typically read a text summary to see which resources will be created, updated, replaced, or destroyed.
 
-Trong quy trình tự động, chỉ đọc văn bản có thể không đủ. Công cụ kiểm tra cần biết chính xác resource nào thay đổi, hành động nào được đề xuất, thuộc tính nào chưa xác định và output nào bị ảnh hưởng. Phân tích văn bản tự do dễ bị lỗi khi định dạng hiển thị thay đổi hoặc khi Terraform bổ sung thông tin mới.
+In automated workflows, reading text output alone is often insufficient. Inspection tools need to know exactly which resources change, which actions are proposed, which attributes are unknown, and which outputs are affected. Parsing free-form text is fragile when display formatting changes or when Terraform adds new information.
 
-Terraform cung cấp định dạng JSON cho plan để công cụ khác có thể đọc cấu trúc dữ liệu ổn định hơn. JSON có thể được dùng để:
+Terraform provides a JSON format for plans so external tools can consume a more stable data structure. JSON can be used to:
 
-- Kiểm tra một plan có đề xuất xóa hoặc thay thế resource quan trọng hay không.
-- Phát hiện resource mới được tạo ngoài danh sách cho phép.
-- Áp dụng chính sách về vùng triển khai, loại máy, nhãn hoặc cấu hình mạng.
-- So sánh thay đổi giữa các lần triển khai.
-- Tạo báo cáo review cho pull request hoặc pipeline.
-- Chặn quy trình khi dữ liệu đầu vào chưa đủ để đánh giá an toàn.
+- Check whether a plan proposes deleting or replacing critical resources.
+- Detect new resources created outside an approved allowlist.
+- Enforce policies on deployment regions, instance types, tags, or network settings.
+- Compare changes across deployments.
+- Generate review reports for pull requests or pipelines.
+- Block execution when input data is insufficient for safe evaluation.
 
-JSON plan không tự quyết định thay đổi có an toàn hay không. Nó cung cấp dữ liệu có cấu trúc để chính sách của tổ chức phân tích. Kết quả kiểm tra vẫn cần được đặt trong ngữ cảnh module, workspace, backend, môi trường và quy trình phê duyệt.
+A JSON plan does not by itself decide whether a change is safe. It provides structured data for organizational policies to analyze. Evaluation results must still be placed in the context of module, workspace, backend, environment, and approval workflows.
 
-## 2. Tạo saved plan và xuất JSON
+## 2. Creating a Saved Plan and Exporting JSON
 
-Để lấy biểu diễn JSON của một kế hoạch cụ thể, trước tiên tạo saved plan bằng `terraform plan -out`:
+To obtain the JSON representation of a specific plan, first create a saved plan using `terraform plan -out`:
 
 ```bash
 terraform plan -out=tfplan
 ```
 
-Lệnh này lưu kế hoạch đã tính toán vào tệp `tfplan`. Sau đó dùng `terraform show -json` để xuất plan thành một JSON document:
+This command saves the computed plan into the `tfplan` file. Then use `terraform show -json` to export the plan as a JSON document:
 
 ```bash
 terraform show -json tfplan > tfplan.json
 ```
 
-Kết quả là một tài liệu JSON có cấu trúc, mô tả kế hoạch đã lưu. Công cụ tự động có thể đọc tệp này để kiểm tra resource changes, output changes, thông tin unknown và các trường khác.
+The output is a structured JSON document describing the saved plan. Automated tools can read this file to inspect resource changes, output changes, unknown information, and other fields.
 
-Có thể hình dung quy trình như sau:
+The workflow looks like this:
 
 ```mermaid
 flowchart TD
-    A["Cấu hình HCL + state"] --> B["terraform plan -out=tfplan"]
+    A["HCL configuration + state"] --> B["terraform plan -out=tfplan"]
     B --> C["Saved plan"]
     C --> D["terraform show -json tfplan"]
     D --> E["JSON plan document"]
     E --> F["Parser / policy checks"]
-    F --> G{"Kết quả kiểm tra"}
-    G -->|Đạt| H["Review và approval"]
-    G -->|Không đạt| I["Dừng pipeline và điều tra"]
+    F --> G{"Check result"}
+    G -->|Pass| H["Review and approval"]
+    G -->|Fail| I["Halt pipeline and investigate"]
     H --> J["terraform apply tfplan"]
 ```
 
-Dùng cùng saved plan cho bước xuất JSON, review và apply giúp các bước kiểm tra gắn với đúng kế hoạch đã được tạo. Nếu sau khi review lại chạy một lệnh plan mới, kế hoạch mới có thể khác với JSON đã kiểm tra; pipeline cần tạo lại và kiểm tra lại artifact tương ứng.
+Using the same saved plan for JSON export, review, and apply keeps verification steps tied to the exact plan that was generated. If a new plan command runs after review, the new plan may differ from the inspected JSON; the pipeline must regenerate and re-verify the corresponding artifact.
 
-### Không nhầm hai cách xuất JSON
+### Do Not Confuse the Two JSON Output Modes
 
-Terraform có hai giao diện JSON thường gặp:
+Terraform has two common JSON interfaces:
 
-| Cách dùng | Mục đích | Dữ liệu |
+| Usage | Purpose | Data |
 |---|---|---|
-| `terraform show -json tfplan` | Xuất saved plan hoặc state thành JSON document | Cấu trúc plan/state để phân tích resource và output |
-| `terraform plan -json` | Xuất thông tin giao diện của quá trình plan theo dạng machine-readable | Một luồng JSON events mô tả tiến trình và thông báo |
+| `terraform show -json tfplan` | Export a saved plan or state as a JSON document | Plan/state structure for analyzing resources and outputs |
+| `terraform plan -json` | Emit UI information during planning in machine-readable form | A stream of JSON events describing progress and messages |
 
-Nếu cần kiểm tra các trường như `resource_changes`, `planned_values` hoặc `output_changes`, hãy dùng JSON document từ `terraform show -json`. Luồng `terraform plan -json` phục vụ tích hợp giao diện và theo dõi tiến trình; nó không phải cùng một cấu trúc với plan JSON document.
+If you need to inspect fields such as `resource_changes`, `planned_values`, or `output_changes`, use the JSON document from `terraform show -json`. The `terraform plan -json` stream is meant for UI integration and progress tracking; it does not share the same structure as a plan JSON document.
 
-## 3. Cấu trúc tổng thể của plan JSON
+## 3. Overall Structure of Plan JSON
 
-Một plan JSON document thường có các trường cấp cao như:
+A plan JSON document typically includes top-level fields such as:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `format_version` | Phiên bản định dạng JSON của Terraform |
-| `terraform_version` | Phiên bản Terraform tạo ra plan |
-| `planned_values` | Giá trị dự kiến sau khi áp dụng plan |
-| `resource_changes` | Các thay đổi được đề xuất cho resource |
-| `resource_drift` | Những sai lệch thực tế Terraform phát hiện so với state trước đó |
-| `output_changes` | Thay đổi dự kiến của các output |
-| `prior_state` | Biểu diễn state trước khi áp dụng plan |
-| `configuration` | Cấu trúc cấu hình Terraform liên quan đến plan |
-| `checks` | Kết quả hoặc trạng thái các điều kiện kiểm tra trong plan |
-| `relevant_attributes` | Các thuộc tính liên quan đến những thay đổi hoặc đánh giá của plan |
+| `format_version` | Terraform JSON format version |
+| `terraform_version` | Terraform version that generated the plan |
+| `planned_values` | Expected values after applying the plan |
+| `resource_changes` | Proposed changes for resources |
+| `resource_drift` | Actual discrepancies Terraform detected compared to prior state |
+| `output_changes` | Expected changes to outputs |
+| `prior_state` | Representation of state before applying the plan |
+| `configuration` | Terraform configuration structure associated with the plan |
+| `checks` | Results or status of check conditions in the plan |
+| `relevant_attributes` | Attributes relevant to plan changes or evaluations |
 
-Không phải mọi trường đều xuất hiện trong mọi plan. Một trường có thể bị thiếu, có giá trị rỗng hoặc chứa thông tin phụ thuộc vào phiên bản Terraform và nội dung cấu hình. Consumer nên xử lý trường tùy chọn một cách an toàn.
+Not every field appears in every plan. A field may be absent, empty, or contain details depending on the Terraform version and configuration content. Consumers should handle optional fields safely.
 
-Ví dụ minh họa rút gọn:
+Abbreviated illustrative example:
 
 ```json
 {
@@ -96,37 +96,37 @@ Ví dụ minh họa rút gọn:
 }
 ```
 
-Đây chỉ là ví dụ cấu trúc để minh họa các trường chính, không phải một plan hoàn chỉnh để đưa vào Terraform. Phiên bản định dạng thực tế do Terraform ghi trong `format_version`; công cụ cần đọc giá trị đó thay vì giả định cố định theo ví dụ.
+This is only a structural example illustrating key fields, not a complete plan to feed into Terraform. The actual format version is written by Terraform in `format_version`; tools must read that value rather than hardcoding the example.
 
-## 4. Kiểm tra format_version và terraform_version
+## 4. Checking `format_version` and `terraform_version`
 
-Trước khi phân tích nội dung, consumer nên kiểm tra metadata của tài liệu:
+Before parsing content, consumers should inspect document metadata:
 
-- `format_version` cho biết phiên bản schema JSON mà Terraform sử dụng.
-- `terraform_version` cho biết phiên bản CLI tạo ra plan.
+- `format_version` indicates the JSON schema version used by Terraform.
+- `terraform_version` indicates the CLI version that generated the plan.
 
-Hai trường này có mục đích khác nhau. Không nên dùng `terraform_version` thay cho `format_version` để quyết định parser có hiểu cấu trúc JSON hay không.
+These two fields serve different purposes. Do not use `terraform_version` in place of `format_version` to decide whether a parser understands the JSON structure.
 
-### Quy tắc tương thích cho consumer
+### Compatibility Rules for Consumers
 
-Một công cụ kiểm tra tự động nên:
+An automated checker should:
 
-1. Đọc `format_version` trước khi truy cập các trường sâu hơn.
-2. Từ chối hoặc yêu cầu nâng cấp parser nếu gặp major format version không được hỗ trợ.
-3. Chấp nhận thay đổi tương thích trong phạm vi minor version theo chính sách đã thiết kế.
-4. Bỏ qua trường mới mà parser không sử dụng, thay vì mặc định chúng không hợp lệ.
-5. Xử lý trường tùy chọn hoặc bị thiếu một cách rõ ràng.
-6. Ghi lại `terraform_version` để phục vụ điều tra và tái tạo kết quả.
+1. Read `format_version` before accessing deeper fields.
+2. Reject or require a parser upgrade if an unsupported major format version is encountered.
+3. Accept compatible changes within the minor version range per designed policy.
+4. Ignore new fields the parser does not use, rather than assuming they are invalid.
+5. Handle optional or missing fields explicitly.
+6. Record `terraform_version` for investigation and reproducibility.
 
-Không nên giả định mọi phiên bản Terraform đều xuất JSON giống hệt nhau. Khi nâng cấp Terraform CLI, hãy kiểm tra tài liệu định dạng JSON và chạy bộ kiểm thử consumer với plan được tạo từ phiên bản mới.
+Do not assume every Terraform version emits identical JSON. When upgrading the Terraform CLI, check the JSON format documentation and run consumer tests against plans produced by the new version.
 
-Nếu parser không nhận diện được định dạng, cách an toàn là dừng bước policy check và yêu cầu cập nhật công cụ. Không nên tiếp tục triển khai chỉ vì parser không tìm thấy trường cần kiểm tra.
+If the parser does not recognize the format, the safe action is to fail the policy check step and require updating the tool. Do not allow deployment to proceed simply because the parser could not find the fields to inspect.
 
-## 5. Đọc resource_changes
+## 5. Reading `resource_changes`
 
-Trường `resource_changes` là nơi quan trọng để biết resource nào có thay đổi. Mỗi phần tử thường mô tả một resource address, loại resource, provider và nội dung thay đổi.
+The `resource_changes` field is the primary place to see which resources have changes. Each element typically describes a resource address, resource type, provider, and change details.
 
-Một phần tử có cấu trúc khái niệm như sau:
+An element has a conceptual structure like this:
 
 ```json
 {
@@ -150,51 +150,51 @@ Một phần tử có cấu trúc khái niệm như sau:
 }
 ```
 
-Các trường thường được dùng:
+Commonly used fields:
 
-- `address`: địa chỉ resource trong cấu hình/state, có thể bao gồm module path và instance key.
-- `mode`: loại đối tượng, thường là managed resource hoặc data resource.
-- `type`: loại resource.
-- `name`: tên cục bộ của resource.
-- `provider_name`: source address của provider.
-- `change`: mô tả hành động và các giá trị trước/sau.
+- `address`: the resource address in configuration/state, potentially including module path and instance key.
+- `mode`: object mode, typically managed resource or data resource.
+- `type`: resource type.
+- `name`: local name of the resource.
+- `provider_name`: source address of the provider.
+- `change`: describes the action and before/after values.
 
-Địa chỉ resource rất quan trọng khi tạo báo cáo hoặc áp dụng policy. Không nên chỉ dựa vào `name`, vì nhiều module hoặc resource type khác nhau có thể dùng cùng tên cục bộ. Dùng `address` đầy đủ để phân biệt đối tượng.
+The resource address is crucial when generating reports or applying policies. Do not rely solely on `name`, because different modules or resource types can share the same local name. Use the full `address` to distinguish objects.
 
-### Các hành động trong change.actions
+### Actions in `change.actions`
 
-Trường `change.actions` là một mảng mô tả hành động Terraform dự kiến:
+The `change.actions` field is an array describing the actions Terraform plans to take:
 
-| Giá trị thường gặp | Ý nghĩa |
+| Common Value | Meaning |
 |---|---|
-| `["no-op"]` | Không cần thay đổi |
-| `["create"]` | Tạo resource |
-| `["read"]` | Đọc data source |
-| `["update"]` | Cập nhật resource |
-| `["delete"]` | Xóa resource |
-| `["delete", "create"]` | Thay thế theo thứ tự xóa cũ rồi tạo mới |
-| `["create", "delete"]` | Thay thế theo thứ tự tạo mới rồi xóa cũ |
+| `["no-op"]` | No changes needed |
+| `["create"]` | Create resource |
+| `["read"]` | Read data source |
+| `["update"]` | Update resource |
+| `["delete"]` | Delete resource |
+| `["delete", "create"]` | Replace in destroy-then-create order |
+| `["create", "delete"]` | Replace in create-then-destroy order |
 
-Hai hành động liên tiếp trong mảng biểu thị một thao tác replace. Thứ tự cho biết chiến lược thay thế mà plan dự kiến, có thể chịu ảnh hưởng của lifecycle như `create_before_destroy`.
+Two consecutive actions in the array represent a replacement operation. Their order indicates the replacement strategy planned, which can be affected by lifecycle rules such as `create_before_destroy`.
 
-Policy cần kiểm tra cả hai dạng replace. Chỉ tìm `"delete"` như một phần tử đơn lẻ sẽ bỏ sót resource bị thay thế vì hành động xóa nằm trong mảng có nhiều phần tử.
+Policies must check both replacement forms. Searching only for `"delete"` as a standalone single-element array will miss replaced resources because the delete action sits inside a multi-element array.
 
-Ví dụ, một quy tắc chặn xóa có thể cần phát hiện:
+For example, a rule blocking deletions may need to detect:
 
-- `["delete"]`: resource bị xóa.
-- `["delete", "create"]`: resource bị thay thế theo hướng xóa trước.
-- `["create", "delete"]`: resource bị thay thế theo hướng tạo trước.
+- `["delete"]`: resource is deleted.
+- `["delete", "create"]`: resource is replaced destroy-first.
+- `["create", "delete"]`: resource is replaced create-first.
 
-Tùy chính sách, nhóm có thể phân loại replace riêng với delete để người review hiểu đúng mức độ tác động.
+Depending on policy, teams can categorize replacements separately from pure deletes so reviewers understand the true level of impact.
 
-## 6. So sánh before và after
+## 6. Comparing `before` and `after`
 
-Trong `change`, hai trường quan trọng là:
+Inside `change`, two key fields are:
 
-- `before`: giá trị resource theo trạng thái trước khi áp dụng.
-- `after`: giá trị dự kiến sau khi áp dụng.
+- `before`: resource values per state before applying.
+- `after`: planned values after applying.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -216,15 +216,15 @@ Ví dụ:
 }
 ```
 
-Từ hai phần này, công cụ có thể phát hiện loại máy được nâng cấp và tag môi trường thay đổi. Policy có thể yêu cầu review bổ sung nếu resource production bị đổi loại máy hoặc nếu tag bắt buộc bị xóa.
+From these two sections, tools can detect that the instance type was upgraded and the environment tag changed. A policy can require additional review if a production resource changes instance type or if a required tag is removed.
 
-Không nên giả định `before` và `after` luôn có đầy đủ mọi thuộc tính. Một thuộc tính có thể không xuất hiện, có giá trị null, unknown hoặc được đánh dấu sensitive. Cần phân biệt các trường hợp đó thay vì coi tất cả là cùng một giá trị rỗng.
+Do not assume `before` and `after` always contain every attribute. An attribute may be absent, `null`, unknown, or marked sensitive. Distinguish these cases rather than treating all of them as the same empty value.
 
-### replace_paths
+### `replace_paths`
 
-Một số plan cung cấp `replace_paths` để chỉ ra các đường dẫn thuộc tính khiến resource phải được thay thế. Thông tin này hữu ích khi muốn giải thích vì sao Terraform đề xuất replace.
+Some plans include `replace_paths` to identify the attribute paths forcing a resource to be replaced. This information is helpful for explaining why Terraform proposes replacement.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```json
 {
@@ -237,21 +237,21 @@ Ví dụ minh họa:
 }
 ```
 
-Trong ví dụ, thay đổi thuộc tính `availability_zone` được chỉ ra là nguyên nhân dẫn đến thay thế. Consumer có thể đưa thông tin này vào báo cáo để reviewer hiểu thay đổi nào gây ra replace.
+In this example, modifying the `availability_zone` attribute is indicated as the cause of replacement. Consumers can include this in reports so reviewers understand which change triggered the replacement.
 
-Không phải mọi resource change đều có `replace_paths`. Hãy xử lý trường thiếu như một trường hợp hợp lệ và không suy luận nguyên nhân thay thế nếu JSON không cung cấp đủ dữ liệu.
+Not every resource change has `replace_paths`. Handle a missing field as a valid case and do not infer replacement reasons if JSON does not supply sufficient data.
 
-## 7. Xử lý giá trị unknown
+## 7. Handling Unknown Values
 
-Khi plan được tạo, một số giá trị chưa thể xác định cho đến khi resource dependency được tạo hoặc provider trả kết quả. Terraform biểu diễn các giá trị đó bằng cơ chế unknown.
+When a plan is generated, some values cannot be determined until a dependency resource is created or the provider returns results. Terraform represents these values using its unknown mechanism.
 
-Trong JSON plan:
+In JSON plans:
 
-- `after` có thể dùng `null` tại vị trí chưa biết.
-- `after_unknown` đánh dấu các thuộc tính chưa biết trong kết quả dự kiến.
-- Với object hoặc collection lồng nhau, `after_unknown` có thể là một cấu trúc tương ứng để chỉ ra chính xác nhánh nào unknown.
+- `after` may use `null` at an unknown position.
+- `after_unknown` marks which attributes are unknown in the planned result.
+- For nested objects or collections, `after_unknown` can be a corresponding structure pointing out the exact unknown branches.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -273,24 +273,24 @@ Ví dụ:
 }
 ```
 
-Ở đây, `private_ip` chưa biết trước khi tạo resource. Giá trị `null` trong `after` không đủ để kết luận thuộc tính sẽ có giá trị null thực tế; cần đọc `after_unknown` để biết đây là giá trị unknown.
+Here, `private_ip` is unknown before resource creation. Having `null` in `after` is insufficient to conclude the attribute will actually be null; you must inspect `after_unknown` to see that this is an unknown value.
 
-Điều này đặc biệt quan trọng với policy. Nếu công cụ chỉ kiểm tra `after.private_ip == null`, nó có thể nhầm giữa giá trị thực sự null và giá trị chưa được xác định.
+This is especially important for policies. If a tool only checks `after.private_ip == null`, it can confuse a genuinely null value with an undetermined value.
 
-Một chính sách kiểm tra vùng triển khai, CIDR hoặc public exposure nên quyết định rõ cách xử lý khi dữ liệu liên quan unknown:
+A policy checking deployment region, CIDR, or public exposure should explicitly define how to handle unknown related data:
 
-- Có thể trì hoãn đánh giá cho đến khi có giá trị.
-- Có thể yêu cầu review thủ công.
-- Có thể từ chối plan nếu thuộc tính bắt buộc phải biết trước.
-- Có thể đánh giá các thuộc tính đầu vào đã biết thay vì thuộc tính đầu ra unknown.
+- Defer evaluation until the value is available.
+- Require manual review.
+- Reject the plan if a required attribute must be known beforehand.
+- Evaluate known input attributes instead of unknown output attributes.
 
-Không nên coi unknown là giá trị an toàn mặc định. Unknown nghĩa là công cụ chưa đủ thông tin để kết luận.
+Do not treat unknown as a safe default value. Unknown means the tool lacks enough information to conclude.
 
-## 8. Nhận diện dữ liệu sensitive
+## 8. Identifying Sensitive Data
 
-Terraform có thể đánh dấu thuộc tính hoặc output là sensitive trong cấu hình. Trong plan JSON, các trường như `before_sensitive`, `after_sensitive` và `sensitive_values` cung cấp metadata về những vị trí chứa dữ liệu nhạy cảm.
+Terraform can mark attributes or outputs as sensitive in configuration. In plan JSON, fields such as `before_sensitive`, `after_sensitive`, and `sensitive_values` provide metadata indicating where sensitive data resides.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -312,29 +312,29 @@ Ví dụ:
 }
 ```
 
-Các mask sensitive cho biết thuộc tính nào được đánh dấu nhạy cảm. Tuy nhiên, không nên cho rằng JSON plan đã tự động che hoặc loại bỏ giá trị secret. Giá trị thực tế vẫn có thể xuất hiện trong `before`, `after`, output hoặc các phần khác của JSON.
+Sensitive masks indicate which attributes are marked sensitive. However, do not assume JSON plans automatically redact or strip secret values. Actual values can still appear inside `before`, `after`, outputs, or other parts of the JSON.
 
-Vì vậy, cần xem saved plan và JSON plan như dữ liệu nhạy cảm:
+Therefore, treat saved plans and JSON plans as sensitive data:
 
-- Không in toàn bộ JSON ra log CI/CD.
-- Không đưa nội dung plan vào comment công khai của pull request.
-- Hạn chế quyền tải artifact plan.
-- Mã hóa nơi lưu trữ và truyền tải artifact theo chính sách tổ chức.
-- Đặt thời hạn lưu giữ phù hợp.
-- Không ghi giá trị secret vào báo cáo policy.
-- Chỉ lưu các trường đã được chọn lọc và làm sạch khi cần tạo báo cáo.
+- Never print full JSON to CI/CD logs.
+- Never paste plan contents into public pull request comments.
+- Restrict permissions to download plan artifacts.
+- Encrypt artifact storage and transit according to organizational policy.
+- Set appropriate retention limits.
+- Never write secret values into policy reports.
+- Store only curated, sanitized fields when generating reports.
 
-Thuộc tính `sensitive = true` giúp kiểm soát cách hiển thị trong một số giao diện Terraform, nhưng không thay thế bảo vệ state, saved plan, JSON artifact hoặc log.
+`sensitive = true` helps control display in certain Terraform interfaces, but it does not replace protecting state, saved plans, JSON artifacts, or logs.
 
-## 9. Đọc planned_values và output_changes
+## 9. Reading `planned_values` and `output_changes`
 
-### planned_values
+### `planned_values`
 
-`planned_values` mô tả giá trị dự kiến của các resource và output sau khi plan được áp dụng. Nó hữu ích khi công cụ cần đánh giá trạng thái mục tiêu, không chỉ những resource có thay đổi.
+`planned_values` describes the expected values of resources and outputs after the plan is applied. It is useful when tools need to evaluate target state, not only resources that have diffs.
 
-Cấu trúc resource thường nằm dưới `planned_values.root_module.resources`, và module con có thể xuất hiện trong `child_modules`.
+The resource structure normally resides under `planned_values.root_module.resources`, and child modules may appear under `child_modules`.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ```json
 {
@@ -356,11 +356,11 @@ Ví dụ rút gọn:
 }
 ```
 
-Một số giá trị có thể unknown hoặc không xuất hiện. Consumer không nên coi planned_values là bản ghi đầy đủ mọi giá trị cuối cùng khi còn các thuộc tính chỉ được provider xác định trong apply.
+Some values may be unknown or absent. Consumers should not treat `planned_values` as a complete record of every final value when attributes exist that are only determined by the provider during apply.
 
-### output_changes
+### `output_changes`
 
-`output_changes` mô tả thay đổi của các output trong root module:
+`output_changes` describes changes to root module outputs:
 
 ```json
 {
@@ -377,63 +377,63 @@ Một số giá trị có thể unknown hoặc không xuất hiện. Consumer kh
 }
 ```
 
-Công cụ có thể dùng trường này để tạo báo cáo về output thay đổi. Tuy nhiên, nếu output nhạy cảm, không được đưa giá trị vào log hoặc báo cáo không được bảo vệ.
+Tools can use this field to report output changes. However, if an output is sensitive, do not send its value to unprotected logs or reports.
 
-Output không thay thế `resource_changes`. Một resource có thể thay đổi nhưng output không đổi; ngược lại, output có thể thay đổi do giá trị phụ thuộc khác. Nên kiểm tra cả hai tùy mục đích policy.
+Outputs do not replace `resource_changes`. A resource can change while outputs stay identical; conversely, an output can change due to another dependent value. Check both depending on policy goals.
 
-## 10. Phân biệt planned changes với resource drift
+## 10. Distinguishing Planned Changes from Resource Drift
 
-`resource_changes` mô tả các hành động Terraform dự định thực hiện theo plan. `resource_drift` mô tả các khác biệt mà Terraform phát hiện giữa state trước đó và trạng thái thực tế được provider đọc lại.
+`resource_changes` describes actions Terraform intends to execute under the plan. `resource_drift` describes discrepancies Terraform detected between prior state and actual state read back by the provider.
 
-Ví dụ:
+Example:
 
-- State ghi máy ảo dùng `t3.small`.
-- Một người thay đổi trực tiếp trên cloud console thành `t3.medium`.
-- Khi refresh trong quá trình plan, Terraform phát hiện giá trị thực tế khác state.
-- `resource_drift` có thể thể hiện khác biệt đó.
+- State records a VM using `t3.small`.
+- Someone changes it directly in the cloud console to `t3.medium`.
+- During refresh in the plan run, Terraform detects the actual value differs from state.
+- `resource_drift` can reflect that discrepancy.
 
-Drift và planned change có quan hệ nhưng không đồng nghĩa:
+Drift and planned changes are related, not identical:
 
-| Trường | Trả lời câu hỏi |
+| Field | Question Answered |
 |---|---|
-| `resource_drift` | Hạ tầng thực tế đã lệch khỏi state trước đó ở đâu? |
-| `resource_changes` | Terraform dự định làm gì để đạt trạng thái theo cấu hình? |
-| `planned_values` | Trạng thái dự kiến sau khi áp dụng plan là gì? |
+| `resource_drift` | Where has actual infrastructure diverged from prior state? |
+| `resource_changes` | What does Terraform intend to do to reach the configured state? |
+| `planned_values` | What is the expected state after applying the plan? |
 
-Một resource có drift có thể được cập nhật về cấu hình mong muốn, được chấp nhận theo thay đổi mới hoặc có một hành động khác tùy cấu hình và provider. Công cụ kiểm tra nên xem cả drift lẫn hành động dự kiến để phân biệt phát hiện sai lệch với quyết định khắc phục.
+A drifted resource may be updated back to the desired configuration, accepted under new configuration, or receive another action depending on configuration and provider. Inspection tools should inspect both drift and planned actions to distinguish divergence detection from remediation decisions.
 
-Không nên tự động coi mọi drift là lỗi cần xóa hoặc sửa ngay. Có thể đó là thay đổi có chủ đích cần được đưa trở lại cấu hình; cũng có thể là thao tác ngoài quy trình cần điều tra.
+Do not automatically treat every drift as an error to delete or revert immediately. It may be an intentional change that needs to be brought into configuration, or an out-of-process edit requiring investigation.
 
-## 11. Xây dựng policy checks từ JSON plan
+## 11. Building Policy Checks from JSON Plans
 
-Một công cụ kiểm tra tự động thường thực hiện các bước:
+An automated checker typically performs these steps:
 
-1. Đọc JSON document và xác minh `format_version`.
-2. Xác nhận `terraform_version` nằm trong phạm vi đã kiểm thử.
-3. Duyệt `resource_changes`.
-4. Phân loại hành động trong `change.actions`.
-5. Kiểm tra thuộc tính trước/sau và các mask unknown/sensitive.
-6. Áp dụng quy tắc theo resource type, address, module hoặc môi trường.
-7. Tạo kết quả pass, warning hoặc fail cùng lý do.
-8. Chỉ cho phép bước approval tiếp tục khi policy đạt yêu cầu.
+1. Read the JSON document and verify `format_version`.
+2. Confirm `terraform_version` is within the tested range.
+3. Iterate through `resource_changes`.
+4. Classify actions in `change.actions`.
+5. Inspect before/after attributes along with unknown/sensitive masks.
+6. Apply rules by resource type, address, module, or environment.
+7. Emit pass, warn, or fail results with explanations.
+8. Allow the approval step to proceed only when policies pass.
 
-Một số ví dụ policy:
+Example policies:
 
-| Chính sách | Dữ liệu cần kiểm tra |
+| Policy | Data to Inspect |
 |---|---|
-| Không xóa database production | `address`, `change.actions`, tag hoặc metadata môi trường |
-| Không tạo bucket không mã hóa | `type`, `change.after`, trạng thái unknown của thuộc tính mã hóa |
-| Không mở cổng quản trị ra Internet | Rule ingress trong `after`, CIDR và port |
-| Bắt buộc tag Owner | Tag trong `planned_values` hoặc `change.after` |
-| Cảnh báo thay thế máy chủ | `change.actions` và `replace_paths` |
-| Kiểm tra drift | `resource_drift` và địa chỉ resource |
-| Review output endpoint | `output_changes` và sensitive masks |
+| No deleting production databases | `address`, `change.actions`, environment tags or metadata |
+| No unencrypted buckets | `type`, `change.after`, unknown state of encryption attribute |
+| No opening admin ports to the Internet | Ingress rules in `after`, CIDR, and ports |
+| Mandatory Owner tag | Tags in `planned_values` or `change.after` |
+| Alert on server replacement | `change.actions` and `replace_paths` |
+| Detect drift | `resource_drift` and resource addresses |
+| Review endpoint outputs | `output_changes` and sensitive masks |
 
-Policy cần được thiết kế theo schema thực tế của từng resource type. Không nên giả định mọi provider dùng cùng tên thuộc tính hoặc cùng cấu trúc lồng nhau.
+Policies must be authored against the actual schema of each resource type. Do not assume all providers use the same attribute names or nested structures.
 
-### Ví dụ truy vấn JSON với jq
+### Example JSON Queries with `jq`
 
-Có thể dùng `jq` để trích xuất các resource có hành động delete hoặc replace:
+You can use `jq` to extract resources with delete or replace actions:
 
 ```bash
 jq -r '
@@ -446,9 +446,9 @@ jq -r '
 ' tfplan.json
 ```
 
-Truy vấn này liệt kê địa chỉ và chuỗi hành động của resource có chứa hành động delete. Nó sẽ bao gồm cả resource bị xóa và resource bị thay thế; nếu policy cần phân loại riêng, hãy kiểm tra chính xác toàn bộ mảng `actions`.
+This query lists the address and action list of resources containing a delete action. It includes both deleted resources and replaced resources; if a policy must classify them separately, inspect the exact `actions` array.
 
-Ví dụ lọc riêng hành động xóa thuần:
+Example filtering pure delete actions only:
 
 ```bash
 jq -r '
@@ -458,7 +458,7 @@ jq -r '
 ' tfplan.json
 ```
 
-Ví dụ liệt kê resource được tạo:
+Example listing created resources:
 
 ```bash
 jq -r '
@@ -468,11 +468,11 @@ jq -r '
 ' tfplan.json
 ```
 
-Các ví dụ trên chỉ minh họa cách truy vấn. Trong pipeline thực tế, cần xử lý trường thiếu, JSON lỗi, version không hỗ trợ và dữ liệu sensitive; không nên chỉ dựa vào một lệnh lọc ngắn để quyết định apply production.
+These examples only illustrate query patterns. In real pipelines, handle missing fields, malformed JSON, unsupported versions, and sensitive data; never rely on a short filter command alone to decide production applies.
 
-## 12. Thiết kế kết quả policy rõ ràng
+## 12. Designing Clear Policy Results
 
-Một công cụ policy nên trả kết quả có cấu trúc, giải thích được vì sao plan được chấp nhận hoặc từ chối. Ví dụ:
+A policy tool should return structured results explaining why a plan was accepted or rejected. Example:
 
 ```json
 {
@@ -492,21 +492,21 @@ Một công cụ policy nên trả kết quả có cấu trúc, giải thích đ
 }
 ```
 
-Kết quả minh họa này là output của công cụ policy, không phải cấu trúc do Terraform tạo ra.
+This illustrative output is generated by a policy tool, not by Terraform itself.
 
-Nên phân biệt ít nhất ba trạng thái:
+Distinguish at least three statuses:
 
-- **Pass:** dữ liệu đủ và không vi phạm chính sách.
-- **Warn:** phát hiện điều cần reviewer chú ý nhưng chưa đủ căn cứ để tự động chặn.
-- **Fail:** vi phạm chính sách hoặc thiếu dữ liệu bắt buộc để đánh giá an toàn.
+- **Pass:** sufficient data and no policy violations.
+- **Warn:** something flagged for reviewer attention, though insufficient grounds to block automatically.
+- **Fail:** policy violation or missing mandatory data needed for safe evaluation.
 
-Nếu parser không hỗ trợ format version, không đọc được JSON hoặc không thể xác định thuộc tính quan trọng vì unknown, không nên tự động coi là pass. Có thể trả trạng thái fail hoặc review-required tùy mức độ rủi ro.
+If the parser does not support the format version, cannot read the JSON, or cannot evaluate a critical attribute because it is unknown, do not default to pass. Return fail or review-required depending on risk severity.
 
-Kết quả policy nên chỉ chứa resource address, tên rule và lý do cần thiết. Tránh sao chép toàn bộ `before`, `after` hoặc output có thể chứa secret vào báo cáo.
+Policy results should include only the resource address, rule name, and necessary reason. Avoid copying full `before`, `after`, or outputs that may contain secrets into reports.
 
-## 13. Tích hợp JSON plan vào CI/CD
+## 13. Integrating JSON Plans into CI/CD
 
-Một pipeline có thể tách thành các giai đoạn:
+A pipeline can be divided into stages:
 
 ```mermaid
 flowchart TD
@@ -514,69 +514,69 @@ flowchart TD
     B --> C["terraform validate"]
     C --> D["terraform plan -out=tfplan"]
     D --> E["terraform show -json tfplan"]
-    E --> F["JSON parser và policy checks"]
-    F --> G{"Policy đạt?"}
-    G -->|Không| H["Fail pipeline và báo lý do"]
-    G -->|Có| I["Review / approval"]
+    E --> F["JSON parser and policy checks"]
+    F --> G{"Policies pass?"}
+    G -->|No| H["Fail pipeline and report reason"]
+    G -->|Yes| I["Review / approval"]
     I --> J["Apply saved plan"]
-    J --> K["Ghi nhận kết quả triển khai"]
+    J --> K["Record deployment result"]
 ```
 
-Các điểm cần bảo đảm:
+Key guarantees to maintain:
 
-- Plan và JSON được tạo từ cùng một commit, cấu hình, workspace và backend.
-- Artifact plan được gắn với đúng lần chạy pipeline.
-- JSON parser kiểm tra format version và xử lý trường tùy chọn.
-- Policy không chỉ tìm chuỗi trong output mà đọc cấu trúc JSON.
-- Approval gate tham chiếu đúng saved plan đã kiểm tra.
-- Nếu cấu hình, state hoặc plan thay đổi, cần tạo và kiểm tra lại artifact.
-- Saved plan và JSON artifact được bảo vệ như dữ liệu nhạy cảm.
-- Log chỉ chứa thông tin cần thiết để review, không in secret.
+- Plan and JSON are generated from the same commit, configuration, workspace, and backend.
+- The plan artifact is bound to the exact pipeline run.
+- The JSON parser verifies format version and handles optional fields.
+- Policies inspect JSON structure rather than grepping text output.
+- Approval gates reference the exact inspected saved plan.
+- If configuration, state, or plan changes, regenerate and re-check artifacts.
+- Saved plans and JSON artifacts are protected as sensitive data.
+- Logs contain only details needed for review, never secrets.
 
-Khi đã kiểm tra saved plan, bước apply nên dùng chính tệp plan đó:
+Once the saved plan passes checks, the apply step should use that exact plan file:
 
 ```bash
 terraform apply tfplan
 ```
 
-Không chạy một `terraform apply` mới không có saved plan nếu mục tiêu là bảo đảm artifact đã review chính là artifact được triển khai. Nếu saved plan không còn hợp lệ do state hoặc cấu hình thay đổi, hãy tạo plan mới và chạy lại policy checks.
+Do not run a fresh `terraform apply` without a saved plan if the goal is ensuring the reviewed artifact is what gets deployed. If the saved plan becomes invalid due to state or configuration changes, generate a new plan and rerun policy checks.
 
-## 14. Lỗi thường gặp khi đọc plan JSON
+## 14. Common Mistakes When Reading Plan JSON
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Phân tích `terraform plan -json` như plan document | Không tìm thấy `resource_changes` ở dạng mong đợi | Dùng `terraform show -json tfplan` cho plan document |
-| Bỏ qua `format_version` | Parser có thể đọc sai schema mới | Kiểm tra phiên bản định dạng trước khi parse |
-| Chỉ tìm `["delete"]` | Bỏ sót replace có hành động delete | Phân tích toàn bộ mảng `actions` |
-| Xem null là giá trị cuối cùng | Nhầm unknown với null thực | Kiểm tra `after_unknown` |
-| Bỏ qua sensitive masks | Có thể làm lộ secret trong báo cáo | Kiểm tra mask và bảo vệ toàn bộ artifact |
-| Chỉ đọc `resource_changes` | Bỏ qua drift hoặc output changes | Kiểm tra thêm `resource_drift`, `planned_values`, `output_changes` khi phù hợp |
-| Giả định mọi trường đều có mặt | Parser lỗi với trường tùy chọn | Xử lý trường thiếu và collection rỗng |
-| Apply một plan khác với plan đã kiểm tra | Policy không còn gắn với thay đổi thực tế | Apply saved plan đã review |
+| Parsing `terraform plan -json` as a plan document | Expected `resource_changes` structure not found | Use `terraform show -json tfplan` for plan documents |
+| Ignoring `format_version` | Parser may misread a new schema | Verify format version before parsing |
+| Checking only `["delete"]` | Misses replacements containing a delete action | Inspect the entire `actions` array |
+| Treating null as the final value | Confuses unknown with true null | Check `after_unknown` |
+| Ignoring sensitive masks | May leak secrets into reports | Check masks and protect the entire artifact |
+| Reading only `resource_changes` | Misses drift or output changes | Also check `resource_drift`, `planned_values`, and `output_changes` when appropriate |
+| Assuming every field is always present | Parser crashes on optional fields | Handle missing fields and empty collections |
+| Applying a different plan from the checked one | Policies no longer match actual changes | Apply the exact reviewed saved plan |
 
-Một consumer tốt phải xử lý dữ liệu không đầy đủ và phiên bản mới một cách có chủ đích. Không nên âm thầm bỏ qua lỗi parse rồi cho pipeline tiếp tục.
+A solid consumer must handle incomplete data and new versions intentionally. Never silently swallow parse errors and allow the pipeline to proceed.
 
-## 15. Quy trình review plan JSON trước khi triển khai
+## 15. JSON Plan Review Workflow Before Deployment
 
-Khi xây dựng hoặc vận hành công cụ kiểm tra, có thể dùng checklist sau:
+When building or operating inspection tools, follow this checklist:
 
-1. Xác minh đúng thư mục root module, workspace và backend.
-2. Khởi tạo provider theo lock file đã review.
-3. Tạo saved plan từ commit cần triển khai.
-4. Xuất JSON bằng `terraform show -json`.
-5. Kiểm tra `format_version` và `terraform_version`.
-6. Đọc `resource_changes` để phân loại create, update, delete và replace.
-7. Kiểm tra `before`, `after`, `after_unknown` và các sensitive masks.
-8. Kiểm tra `resource_drift` nếu cần đánh giá sai lệch thực tế.
-9. Kiểm tra `planned_values` và `output_changes` theo policy.
-10. Tạo báo cáo pass/warn/fail mà không làm lộ secret.
-11. Yêu cầu reviewer phê duyệt đúng saved plan.
-12. Apply chính saved plan đã kiểm tra và lưu kết quả triển khai.
+1. Verify the correct root module directory, workspace, and backend.
+2. Initialize providers per the reviewed lock file.
+3. Generate a saved plan from the commit to deploy.
+4. Export JSON using `terraform show -json`.
+5. Check `format_version` and `terraform_version`.
+6. Read `resource_changes` to classify create, update, delete, and replace.
+7. Inspect `before`, `after`, `after_unknown`, and sensitive masks.
+8. Inspect `resource_drift` if evaluating actual divergence.
+9. Evaluate `planned_values` and `output_changes` against policies.
+10. Produce pass/warn/fail reports without leaking secrets.
+11. Require reviewers to approve the exact saved plan.
+12. Apply the exact checked saved plan and record deployment results.
 
-Với resource quan trọng như database, network gateway hoặc bucket lưu dữ liệu, policy nên xác định rõ hành động nào cần chặn, hành động nào cần approval bổ sung và trường hợp nào phải yêu cầu người vận hành đánh giá thủ công.
+For critical resources such as databases, network gateways, or data buckets, policies should clearly define which actions to block, which require extra approval, and which require manual operator evaluation.
 
-## 16. Ghi nhớ
+## 16. Summary
 
-`terraform show -json tfplan` xuất saved plan thành một JSON document để công cụ tự động đọc cấu trúc thay đổi. `format_version` giúp xác định schema, `resource_changes` mô tả hành động theo từng resource, `planned_values` thể hiện trạng thái dự kiến, `output_changes` mô tả output và `resource_drift` phản ánh sai lệch được phát hiện.
+`terraform show -json tfplan` exports a saved plan into a JSON document so automated tools can inspect structured changes. `format_version` identifies the schema, `resource_changes` describes per-resource actions, `planned_values` reflects expected state, `output_changes` describes outputs, and `resource_drift` reflects detected divergence.
 
-Khi phân tích, hãy xử lý đầy đủ các dạng action, phân biệt unknown với null, đọc sensitive masks và bảo vệ artifact vì JSON có thể chứa dữ liệu nhạy cảm. Công cụ policy cần xử lý version và trường tùy chọn, giải thích rõ pass/warn/fail, rồi gắn kết quả review với chính saved plan được apply. Cách làm này giúp tự động hóa kiểm tra mà vẫn giữ được khả năng truy vết và kiểm soát thay đổi hạ tầng.
+During analysis, handle all action forms, distinguish unknown from null, inspect sensitive masks, and protect artifacts because JSON can contain sensitive data. Policy tools must handle versions and optional fields, explain pass/warn/fail clearly, and tie review results to the exact saved plan applied. This enables automated checks while maintaining traceability and control over infrastructure changes.

@@ -1,14 +1,14 @@
-# Truyền tham số vào phương thức provider
+# Passing Parameters to Provider Methods
 
-Trong MyBatis, phương thức Mapper nhận dữ liệu từ ứng dụng, còn phương thức provider sử dụng dữ liệu đó để quyết định hình dạng SQL. Sau khi provider trả chuỗi, MyBatis tiếp tục giải quyết các placeholder và bind giá trị bằng JDBC.
+In MyBatis, a Mapper method receives data from the application, while the provider method uses that data to decide the SQL shape. After the provider returns a string, MyBatis proceeds to resolve placeholders and bind values using JDBC.
 
-Hai bước này dùng chung dữ liệu đầu vào nhưng có hợp đồng khác nhau. Provider có thể nhận một JavaBean, một map tham số hoặc các đối số được phân giải theo tên. Placeholder trong SQL vẫn phải bám vào cấu trúc tham số của Mapper, không tự đổi theo tên biến cục bộ trong provider.
+These two steps share the same input data but have different contracts. The provider can receive a JavaBean, a parameter map, or arguments resolved by name. Placeholders in the SQL must still follow the Mapper's parameter structure and do not automatically change based on local variable names inside the provider.
 
-Bài học sử dụng `@SelectProvider` để minh họa. Nguyên tắc đặt tên và truyền dữ liệu cũng áp dụng cho các provider ghi dữ liệu tương ứng.
+This lesson uses `@SelectProvider` for illustration. The same naming and data-passing principles apply to write-operation providers as well.
 
-## 1. Phân biệt ba nơi có tên tham số
+## 1. Distinguishing three places where parameter names appear
 
-Xét mapper:
+Consider the mapper:
 
 ```java
 List<AccountRow> search(
@@ -16,33 +16,33 @@ List<AccountRow> search(
         @Param("limit") int limit);
 ```
 
-Có ba tầng cần tách rõ:
+There are three levels to keep separate:
 
-| Tầng | Ví dụ | Vai trò |
+| Level | Example | Role |
 | --- | --- | --- |
-| Tham số Mapper | `@Param("filter")` | Định nghĩa tên mà MyBatis công khai trong đối tượng tham số |
-| Tham số provider | `@Param("filter") AccountFilter criteria` | Hướng dẫn lấy giá trị nào để truyền vào đối số của provider |
-| Placeholder SQL | `#{filter.status}` | Đường dẫn MyBatis dùng để lấy giá trị bind cho JDBC |
+| Mapper parameter | `@Param("filter")` | Defines the name MyBatis exposes in the parameter object |
+| Provider parameter | `@Param("filter") AccountFilter criteria` | Directs which value to extract and pass into the provider argument |
+| SQL placeholder | `#{filter.status}` | Path MyBatis uses to look up the value to bind for JDBC |
 
-Tên biến Java `criteria` trong provider không tự tạo ra một khóa tham số mới tên `criteria` cho SQL.
+The Java variable name `criteria` in the provider does not automatically create a new parameter key named `criteria` for SQL.
 
 ```mermaid
 flowchart LR
-    A[Mapper nhận filter và limit] --> B[Đối tượng tham số của MyBatis]
-    B --> C[Provider đọc hoặc nhận các giá trị]
-    C --> D[Trả SQL có placeholder]
-    B --> E[MyBatis giải quyết placeholder]
+    A[Mapper receives filter and limit] --> B[MyBatis parameter object]
+    B --> C[Provider reads or receives values]
+    C --> D[Returns SQL with placeholders]
+    B --> E[MyBatis resolves placeholders]
     D --> E
-    E --> F[Bind giá trị và thực thi JDBC]
+    E --> F[Bind values and execute JDBC]
 ```
 
-Hiểu cấu trúc tham số của Mapper trước, rồi mới chọn chữ ký provider, sẽ giúp tránh phần lớn lỗi không tìm thấy tham số.
+Understanding the Mapper's parameter structure first, and then choosing the provider signature, avoids most parameter-not-found errors.
 
-## 2. Mô hình dùng trong ví dụ
+## 2. Models used in the examples
 
-Bảng `app_account` có các cột `id`, `email`, `status`. Các ví dụ có `LIMIT` sử dụng cú pháp như PostgreSQL; cần đổi phần phân trang khi dùng dialect khác.
+The `app_account` table has columns `id`, `email`, `status`. Examples with `LIMIT` use syntax like PostgreSQL; adjust pagination for other dialects.
 
-Đối tượng điều kiện:
+Criteria object:
 
 ```java
 package com.example.account;
@@ -66,9 +66,9 @@ public final class AccountFilter {
 }
 ```
 
-Quy ước của bài: `null` trong một thuộc tính nghĩa là không áp dụng bộ lọc tương ứng. Bản thân object filter vẫn phải tồn tại.
+Convention for this lesson: `null` in a property means the corresponding filter is not applied. The filter object itself must still exist.
 
-Kiểu kết quả phẳng:
+Flat result type:
 
 ```java
 package com.example.account;
@@ -95,11 +95,11 @@ public class AccountRow {
 }
 ```
 
-Các cột `id`, `email` trùng tên thuộc tính để phần ánh xạ không làm phân tán bài toán tham số. Với quy tắc khác, có thể bổ sung `@Results` hoặc `@ResultMap` độc lập với cách truyền tham số vào provider.
+Columns `id` and `email` match the property names so mapping does not distract from parameter handling. With different rules, `@Results` or `@ResultMap` can be added independently of how parameters are passed to the provider.
 
-## 3. Một JavaBean không có @Param
+## 3. A single JavaBean without @Param
 
-Mapper chỉ nhận một object và không đặt tên bằng `@Param`:
+The Mapper accepts only one object and does not name it with `@Param`:
 
 ```java
 @SelectProvider(type = AccountSqlProvider.class,
@@ -107,7 +107,7 @@ Mapper chỉ nhận một object và không đặt tên bằng `@Param`:
 List<AccountRow> findWithDirectFilter(AccountFilter filter);
 ```
 
-Provider có thể nhận trực tiếp object đó:
+The provider can receive that object directly:
 
 ```java
 public static String findWithDirectFilter(AccountFilter filter) {
@@ -128,15 +128,15 @@ public static String findWithDirectFilter(AccountFilter filter) {
 }
 ```
 
-Các placeholder là `#{status}` và `#{email}` vì tham số gốc là `AccountFilter`, không phải một map có khóa `filter`.
+The placeholders are `#{status}` and `#{email}` because the root parameter is `AccountFilter`, not a map with a `filter` key.
 
-Tên biến `filter` trên chữ ký Java không tự tạo wrapper. Nếu viết `#{filter.status}` trong trường hợp này, ứng dụng có thể gặp lỗi vì MyBatis cố tìm thuộc tính `filter` bên trong object `AccountFilter`.
+The parameter variable name `filter` on the Java signature does not automatically create a wrapper. Writing `#{filter.status}` in this case may cause an error because MyBatis tries to look up a `filter` property inside `AccountFilter`.
 
-Điểm này thường gây nhầm khi chuyển từ một tham số sang nhiều tham số. Chỉ cần thêm `@Param("filter")` hoặc thêm các đối số khác, cấu trúc tham số cần được xem lại; không chỉ sửa chữ ký provider mà giữ nguyên mọi placeholder theo thói quen.
+This point often causes confusion when switching from one parameter to multiple parameters. Simply adding `@Param("filter")` or adding other arguments requires reviewing the parameter structure; do not just edit the provider signature while keeping all placeholders unchanged out of habit.
 
-## 4. Nhiều tham số có tên: nhận Map rõ ràng
+## 4. Multiple named parameters: receiving a Map explicitly
 
-Đối với mapper có nhiều đối số, `@Param` tạo hợp đồng tên ổn định:
+For a mapper with multiple arguments, `@Param` creates a stable naming contract:
 
 ```java
 package com.example.account;
@@ -154,7 +154,7 @@ public interface AccountMapper {
 }
 ```
 
-Provider nhận map:
+Provider receiving a map:
 
 ```java
 package com.example.account;
@@ -196,39 +196,39 @@ public final class AccountSqlProvider {
 }
 ```
 
-Hình dung map tham số có các mục có tên:
+Picture the parameter map as having named entries:
 
 ```text
 filter -> AccountFilter(...)
 limit  -> Integer(...)
 ```
 
-MyBatis có thể cung cấp thêm các tên tổng quát, nhưng code ứng dụng nên dựa vào những tên đã khai báo bằng `@Param`.
+MyBatis may expose additional generic names, but application code should rely on the names declared with `@Param`.
 
-Primitive `int` từ mapper được đóng hộp thành `Integer` khi nằm trong map. Dùng kiểu cast phù hợp với hợp đồng chữ ký. Không mặc định mọi giá trị số trong map đều là `Long` hoặc đều có thể cast qua lại giữa các wrapper.
+A primitive `int` from the mapper is boxed into `Integer` when placed in the map. Use a cast matching the signature contract. Do not assume every numeric value in the map is a `Long` or can be cast freely across wrapper types.
 
-### Đọc object con khác với đọc khóa phẳng
+### Reading a child object vs. reading a flat key
 
-Cách đúng:
+Proper approach:
 
 ```java
 AccountFilter filter = (AccountFilter) parameters.get("filter");
 String status = filter.getStatus();
 ```
 
-Không coi đường dẫn property là một khóa map tự có:
+Do not treat a property path as a built-in map key:
 
 ```java
 Object status = parameters.get("filter.status");
 ```
 
-Map không tự chứa một entry tên `filter.status`. Đối tượng tham số của MyBatis còn có thể báo lỗi khi truy cập khóa không tồn tại, thay vì luôn trả `null` như một `HashMap` thông thường.
+The map does not automatically contain an entry named `filter.status`. MyBatis's parameter object can also throw an error when accessing a non-existent key, rather than always returning `null` like a regular `HashMap`.
 
-Ngược lại, placeholder `#{filter.status}` là một biểu thức truy cập property được MyBatis giải quyết. Nó không yêu cầu map phải có khóa nguyên văn `filter.status`.
+Conversely, the placeholder `#{filter.status}` is a property-access expression resolved by MyBatis. It does not require the map to have a literal key `filter.status`.
 
-## 5. Provider nhận từng tham số bằng @Param
+## 5. Provider receiving individual parameters via @Param
 
-Nếu không muốn cast từ map, provider có thể khai báo các đối số có tên phù hợp. Dùng một phương thức provider tên khác để không tạo overload mơ hồ:
+If you prefer not to cast from a map, the provider can declare matching named arguments. Use a differently named provider method to avoid creating ambiguous overloads:
 
 ```java
 @SelectProvider(type = AccountSqlProvider.class, method = "searchTyped")
@@ -237,7 +237,7 @@ List<AccountRow> searchTyped(
         @Param("limit") int limit);
 ```
 
-Thêm phương thức sau vào provider ở trên:
+Add the following method to the provider above:
 
 ```java
 public static String searchTyped(
@@ -247,45 +247,45 @@ public static String searchTyped(
 }
 ```
 
-Cần import `org.apache.ibatis.annotations.Param` trong lớp provider.
+Import `org.apache.ibatis.annotations.Param` in the provider class.
 
-Ví dụ cố ý đổi thứ tự và tên biến cục bộ:
+The example intentionally swaps order and local variable names:
 
-- `@Param("limit")` lấy giá trị có tên `limit`, dù biến Java gọi là `pageSize`.
-- `@Param("filter")` lấy object có tên `filter`, dù biến Java gọi là `criteria`.
-- SQL trả về vẫn dùng `#{filter.status}`, `#{filter.email}` và `#{limit}`.
+- `@Param("limit")` retrieves the value named `limit`, even though the Java variable is named `pageSize`.
+- `@Param("filter")` retrieves the object named `filter`, even though the Java variable is named `criteria`.
+- The returned SQL still uses `#{filter.status}`, `#{filter.email}`, and `#{limit}`.
 
-Không đổi placeholder thành `#{criteria.status}` hoặc `#{pageSize}` chỉ vì provider dùng các tên biến đó. Khi MyBatis bind SQL, cấu trúc tham số gốc vẫn do mapper xác định.
+Do not change placeholders to `#{criteria.status}` or `#{pageSize}` just because the provider uses those variable names. When MyBatis binds the SQL, the root parameter structure is still defined by the mapper.
 
-### Vai trò của @Param ở hai vị trí
+### Role of @Param in both positions
 
-| Vị trí đặt annotation | Ý nghĩa |
+| Annotation placement | Meaning |
 | --- | --- |
-| Trên tham số Mapper | Tạo tên tham số được công khai cho statement |
-| Trên tham số provider | Chọn giá trị theo tên để gọi phương thức provider |
+| On Mapper parameter | Creates the parameter name exposed to the statement |
+| On provider parameter | Selects the value by name to invoke the provider method |
 
-Hai annotation cùng loại nhưng tham gia hai bước khác nhau. Provider không thay đổi tên của object đầu vào cho statement chỉ vì nó đặt lại tên đối số.
+Both annotations have the same type but participate in two different steps. The provider does not rename the input object for the statement just because it renames its own argument.
 
-Để phương thức có chữ ký rõ ràng và hoạt động ổn định qua cấu hình build, nên dùng tên tường minh thay vì phụ thuộc việc giữ tên tham số Java bằng `-parameters`.
+To keep method signatures clear and working consistently across build configurations, use explicit names rather than relying on preserving Java parameter names via `-parameters`.
 
-## 6. Thêm @Param cho một object cũng thay đổi đường dẫn
+## 6. Adding @Param to a single object also changes paths
 
-Xét phiên bản có đúng một đối số nhưng được đặt tên:
+Consider a version with a single argument that is named:
 
 ```java
 @SelectProvider(type = AccountSqlProvider.class, method = "findNamedFilter")
 List<AccountRow> findNamedFilter(@Param("filter") AccountFilter filter);
 ```
 
-Lúc này tham số đã được bọc theo tên `filter`. Một provider nhận map có thể đọc `parameters.get("filter")`, và SQL cần dùng:
+Now the parameter is wrapped under the name `filter`. A provider taking a map can read `parameters.get("filter")`, and the SQL must use:
 
 ```sql
 WHERE status = #{filter.status}
 ```
 
-Đó là điểm khác với ví dụ một JavaBean không `@Param` ở phần 3, vốn dùng `#{status}`.
+That differs from the single unnamed JavaBean example in section 3, which used `#{status}`.
 
-Nếu provider nhận trực tiếp đối số đã được phân giải theo tên, chữ ký có thể là:
+If the provider takes the resolved named argument directly, the signature can be:
 
 ```java
 public static String findNamedFilter(
@@ -296,9 +296,9 @@ public static String findNamedFilter(
 }
 ```
 
-Ví dụ này luôn có điều kiện trạng thái, nên hợp đồng thực tế còn cần yêu cầu `criteria.status` có giá trị nếu muốn so sánh bằng. Muốn hỗ trợ trạng thái tùy chọn, hãy dùng nhánh tạo SQL như các ví dụ trước; phép `= NULL` không tương đương `IS NULL` trong SQL.
+This example always includes the status condition, so a real contract would also require `criteria.status` to have a value if doing an equality comparison. To support an optional status, use SQL-building branches like the earlier examples; `= NULL` is not equivalent to `IS NULL` in SQL.
 
-## 7. Truyền collection nên đặt tên rõ ràng
+## 7. Passing collections should use explicit names
 
 Mapper:
 
@@ -307,7 +307,7 @@ Mapper:
 List<AccountRow> findByIds(@Param("ids") List<Long> ids);
 ```
 
-Provider nhận collection theo tên:
+Provider receiving collection by name:
 
 ```java
 public static String findByIds(@Param("ids") java.util.List<Long> ids) {
@@ -325,54 +325,54 @@ public static String findByIds(@Param("ids") java.util.List<Long> ids) {
 }
 ```
 
-Danh sách hai ID tạo hai đường dẫn bind:
+A list of two IDs produces two bind paths:
 
 ```text
 #{ids[0]}
 #{ids[1]}
 ```
 
-Vòng lặp ghép chỉ số do chương trình tạo, không ghép giá trị ID vào SQL. Các phần tử vẫn được lấy từ collection gốc lúc bind.
+The loop concatenates indices generated by the program, not ID values into SQL. Elements are still fetched from the original collection during binding.
 
-Một collection không có `@Param` có thể được MyBatis bọc bằng các tên như `collection`, `list` hoặc tên tương ứng theo loại và phiên bản. Không dựa vào những quy tắc ngầm đó nếu một tên `ids` tường minh giúp hợp đồng dễ hiểu hơn.
+A collection without `@Param` may be wrapped by MyBatis under names such as `collection`, `list`, or another name depending on type and version. Do not rely on those implicit rules when an explicit name like `ids` makes the contract easier to understand.
 
-Ví dụ quy định `null` và collection rỗng trả kết quả rỗng. Nếu API yêu cầu coi `null` là lỗi, hãy kiểm tra và báo lỗi rõ. Không tạo `IN ()` hoặc bỏ điều kiện dẫn tới đọc toàn bảng.
+The example defines `null` and an empty collection as returning an empty result. If the API requires treating `null` as an error, check and throw a clear error. Do not generate `IN ()` or omit the condition and accidentally read the entire table.
 
-Collection đầu vào cũng không nên bị sửa đồng thời trong lúc provider tạo SQL và MyBatis bind. Nếu số phần tử thay đổi giữa hai bước, số placeholder và phần tử thực tế có thể không còn khớp. Với dữ liệu do nhiều luồng chia sẻ, tạo snapshot phù hợp trước khi gọi mapper.
+The input collection should also not be modified concurrently while the provider builds SQL and MyBatis binds parameters. If the element count changes between those two steps, placeholder count and actual elements may no longer match. For data shared across threads, take an appropriate snapshot before calling the mapper.
 
-## 8. Một Map do ứng dụng truyền khác với map tham số MyBatis
+## 8. An application-passed Map vs. the MyBatis parameter map
 
-Giả sử ứng dụng tự tạo:
+Suppose the application creates:
 
 ```java
 Map<String, Object> values = Map.of("status", "ACTIVE");
 ```
 
-Có hai hợp đồng khác nhau:
+There are two different contracts:
 
-| Chữ ký Mapper | Placeholder truy cập trạng thái |
+| Mapper signature | Placeholder to access status |
 | --- | --- |
 | `find(Map<String, Object> values)` | `#{status}` |
 | `find(@Param("values") Map<String, Object> values)` | `#{values.status}` |
 
-Ở hàng thứ hai, một provider chỉ có tham số `Map<String, Object>` có thể đang nhận map wrapper do MyBatis tạo, trong đó `values` là map của ứng dụng. Không mặc định đó chính là map con ban đầu.
+In the second row, a provider with only a `Map<String, Object>` parameter may be receiving the wrapper map created by MyBatis, inside which `values` is the application's map. Do not assume it is the original inner map itself.
 
-Cách đọc rõ ràng khi mapper đặt tên `values`:
+Clear way to read when the mapper names it `values`:
 
 ```java
 Map<?, ?> values = (Map<?, ?>) parameters.get("values");
 Object status = values.get("status");
 ```
 
-Nếu mapper không đặt tên và chỉ nhận trực tiếp map ứng dụng, provider có thể đọc `parameters.get("status")` theo cấu trúc đó.
+If the mapper does not name it and directly receives the application map, the provider can read `parameters.get("status")` per that structure.
 
-Điều này cho thấy kiểu Java `Map` chưa đủ để mô tả hợp đồng. Cần biết map đang nằm ở gốc hay dưới một tên tham số.
+This shows that the Java type `Map` alone is not enough to describe the contract. You must know whether the map sits at the root or under a parameter name.
 
-## 9. Provider không bắt buộc nhận mọi giá trị bind
+## 9. Providers are not required to receive every bound value
 
-Một provider chỉ cần biết có bật bộ lọc hay không; những giá trị khác có thể chỉ xuất hiện trong placeholder.
+A provider may only need to know whether a filter is enabled; other values can appear only in placeholders.
 
-Ví dụ mapper nhận `filter`, `limit` và `offset`. Provider có thể đọc filter để quyết định điều kiện rồi trả:
+For example, a mapper takes `filter`, `limit`, and `offset`. The provider can read `filter` to decide conditions and then return:
 
 ```sql
 SELECT id, email
@@ -382,22 +382,22 @@ ORDER BY id
 LIMIT #{limit} OFFSET #{offset}
 ```
 
-Provider không cần tự chuyển `limit` hoặc `offset` thành chuỗi. Nếu không dùng chúng để lựa chọn cấu trúc hoặc kiểm tra hợp đồng, provider có thể không cần đọc chúng.
+The provider does not need to convert `limit` or `offset` to strings itself. If it does not use them to choose structure or validate the contract, the provider does not need to read them.
 
-Một provider không có đối số cũng có thể trả SQL tĩnh chứa placeholder hợp lệ từ mapper. Ngược lại, một provider nhận nhiều đối số không làm chúng tự xuất hiện trong SQL; chỉ placeholder hoặc cấu trúc được tạo ra mới ảnh hưởng statement.
+A provider taking no arguments can also return static SQL containing valid placeholders from the mapper. Conversely, a provider receiving many arguments does not automatically make them appear in SQL; only placeholders or generated structure affect the statement.
 
-Đừng tạo một map mới chỉ có những giá trị provider đã dùng rồi nghĩ MyBatis sẽ bind từ map mới đó. Giá trị trả về của provider là SQL; nó không phải API thay thế toàn bộ đối tượng tham số bằng một cấu trúc tùy ý.
+Do not create a new map containing only the values used by the provider and think MyBatis will bind from that new map. The provider's return value is SQL; it is not an API for replacing the entire parameter object with an arbitrary structure.
 
-## 10. ProviderContext là metadata, không phải dữ liệu nghiệp vụ
+## 10. ProviderContext is metadata, not business data
 
-Có thể bổ sung `ProviderContext` vào chữ ký provider khi cần biết mapper hoặc database ID:
+`ProviderContext` can be added to a provider signature when the mapper or database ID is needed:
 
 ```java
 public static String searchWithContext(
         @Param("filter") AccountFilter filter,
         @Param("limit") int limit,
         ProviderContext context) {
-    // Có thể dùng context để lựa chọn cấu trúc SQL theo cấu hình.
+    // Can use context to select SQL structure based on configuration.
     return buildNamedFilterSql(filter, limit);
 }
 ```
@@ -408,51 +408,51 @@ Import:
 import org.apache.ibatis.builder.annotation.ProviderContext;
 ```
 
-Mapper cần trỏ `method` đến `searchWithContext`, nhưng không phải thêm một đối số `ProviderContext` vào phương thức mà ứng dụng gọi. MyBatis cung cấp ngữ cảnh này cho provider.
+The mapper must point `method` to `searchWithContext`, without adding a `ProviderContext` argument to the method the application calls. MyBatis supplies this context to the provider.
 
-Không viết `#{context.databaseId}` chỉ vì provider có biến tên `context`. Nó không phải tham số nghiệp vụ trong đối tượng đầu vào của Mapper.
+Do not write `#{context.databaseId}` just because the provider has a variable named `context`. It is not a business parameter inside the Mapper's input object.
 
-Database ID trong context là metadata MyBatis đã xác định theo cấu hình. Nếu dùng nó để chọn dialect, cần kiểm thử từng giá trị được ứng dụng hỗ trợ. Nó không tự chuyển DataSource hoặc đảm bảo cùng một câu phân trang hoạt động trên mọi hệ quản trị.
+Database ID in context is metadata resolved by MyBatis from configuration. If using it to pick a dialect, test every value the application supports. It does not switch DataSources automatically or guarantee the same pagination clause works across all database systems.
 
-## 11. Dữ liệu nullable, kiểu primitive và tác dụng phụ
+## 11. Nullable data, primitive types, and side effects
 
-### Null cần có ý nghĩa rõ
+### Null must have a clear meaning
 
-Phân biệt:
+Distinguish:
 
-- Object filter không tồn tại.
-- Object tồn tại nhưng một thuộc tính là `null`.
-- Collection tồn tại nhưng rỗng.
-- Giá trị rỗng như chuỗi `""`.
+- The filter object does not exist.
+- The object exists, but a property is `null`.
+- A collection exists, but is empty.
+- An empty value such as the string `""`.
 
-Chúng không tự mang cùng ý nghĩa. Provider nên tuân theo hợp đồng của command hoặc service, tránh mỗi nhánh tự chuẩn hóa khác nhau.
+They do not automatically carry the same meaning. The provider should follow the command or service contract rather than having each branch normalize differently.
 
-Nếu một đối số provider là primitive, MyBatis không thể truyền `null` vào nó. Chọn wrapper khi `null` là trạng thái hợp lệ; chọn primitive cùng validation khi giá trị bắt buộc phải tồn tại.
+If a provider argument is primitive, MyBatis cannot pass `null` into it. Choose a wrapper type when `null` is a valid state; choose a primitive with validation when a value is required.
 
-### Không sửa tham số khi tạo SQL
+### Do not mutate parameters while generating SQL
 
-Provider nên đọc dữ liệu và tạo SQL bằng biến cục bộ. Không đổi trạng thái filter, không xóa phần tử list và không gắn thêm giá trị vào map gốc như một cách giao tiếp ẩn với bước bind.
+A provider should read data and build SQL using local variables. Do not alter filter state, remove list elements, or attach extra entries to the original map as a hidden communication channel with the binding step.
 
-Sửa dữ liệu có thể làm kết quả phụ thuộc thứ tự gọi, gây lỗi khi caller tái sử dụng object hoặc khi provider được gọi nhiều lần để tạo BoundSql. Với dữ liệu cần chuẩn hóa, thực hiện tại một ranh giới rõ ràng trước khi gọi mapper hoặc tạo một command mới.
+Mutating data can make results depend on call order, causing bugs when callers reuse objects or when the provider is called multiple times to construct BoundSql. Data requiring normalization should be normalized at a clear boundary before calling the mapper or by creating a new command.
 
-## 12. Bảng đối chiếu đường dẫn tham số
+## 12. Parameter path reference table
 
-| Đầu vào Mapper | Cấu trúc cần hình dung | Placeholder mẫu |
+| Mapper input | Structure to picture | Sample placeholder |
 | --- | --- | --- |
-| Một JavaBean, không `@Param` | JavaBean ở gốc | `#{status}` |
-| Một JavaBean, `@Param("filter")` | Map chứa `filter` | `#{filter.status}` |
-| Nhiều đối số có `@Param` | Map chứa các tên đã khai báo | `#{filter.status}`, `#{limit}` |
-| Một map không `@Param` | Các entry map ở gốc | `#{status}` |
-| Một map có `@Param("values")` | Map wrapper chứa map `values` | `#{values.status}` |
-| List có `@Param("ids")` | Map chứa list `ids` | `#{ids[0]}` |
+| Single JavaBean, no `@Param` | JavaBean at root | `#{status}` |
+| Single JavaBean, `@Param("filter")` | Map containing `filter` | `#{filter.status}` |
+| Multiple arguments with `@Param` | Map containing declared names | `#{filter.status}`, `#{limit}` |
+| Single map without `@Param` | Map entries at root | `#{status}` |
+| Single map with `@Param("values")` | Wrapper map containing map `values` | `#{values.status}` |
+| List with `@Param("ids")` | Map containing list `ids` | `#{ids[0]}` |
 
-Bảng mô tả đường dẫn bind. Chữ ký provider có thể chọn nhận toàn bộ cấu trúc hoặc nhận các đối số được phân giải theo tên, nhưng không làm đường dẫn bind tự thay đổi.
+The table describes bind paths. A provider signature can choose to receive the entire structure or receive arguments resolved by name, without changing the bind paths themselves.
 
-## 13. Kiểm thử đúng ranh giới
+## 13. Testing at the right boundary
 
-### Kiểm thử trực tiếp provider
+### Direct provider tests
 
-Ví dụ map tương ứng mapper có `@Param("filter")` và `@Param("limit")`:
+Example map corresponding to a mapper with `@Param("filter")` and `@Param("limit")`:
 
 ```java
 @Test
@@ -471,42 +471,42 @@ void providerUsesMapperParameterPaths() {
 }
 ```
 
-Đối với provider nhận từng đối số, một lời gọi Java trực tiếp chỉ kiểm tra logic tạo SQL. Nó không kiểm tra MyBatis có phân giải đúng `@Param` để truyền các đối số đó hay không.
+For a provider receiving individual arguments, a direct Java call only tests the SQL-building logic. It does not check whether MyBatis properly resolves `@Param` to pass those arguments.
 
-### Kiểm thử tích hợp bằng Mapper thật
+### Integration tests with the real Mapper
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to verify |
 | --- | --- |
-| JavaBean không `@Param` | Placeholder thuộc tính gốc bind đúng |
-| JavaBean có tên | Đường dẫn `filter.property` hoạt động |
-| Provider nhận map | Lấy đúng các khóa Mapper công khai |
-| Provider nhận từng đối số có tên | Thứ tự provider khác mapper vẫn nhận đúng giá trị |
-| List nhiều phần tử | Placeholder có chỉ số được bind đầy đủ |
-| List rỗng hoặc null | Hành vi đúng hợp đồng đã chọn |
-| Map ứng dụng có wrapper | Phân biệt đúng `status` với `values.status` |
-| Null ở thuộc tính tùy chọn | SQL bỏ hoặc xử lý điều kiện đúng thiết kế |
-| Đổi tên biến provider | Placeholder vẫn dùng hợp đồng tên của Mapper |
+| JavaBean without `@Param` | Root-property placeholders bind properly |
+| Named JavaBean | `filter.property` path works |
+| Provider taking map | Reads the exact keys exposed by Mapper |
+| Provider taking named arguments | Different order from mapper still receives right values |
+| Multi-element list | Indexed placeholders bind completely |
+| Empty or null list | Behavior matches chosen contract |
+| Application map with wrapper | Properly distinguishes `status` from `values.status` |
+| Null in optional property | SQL omits or handles condition per design |
+| Provider variable renamed | Placeholders still use Mapper's naming contract |
 
-Nên dùng dữ liệu có giá trị khác nhau rõ ràng để phát hiện việc truyền nhầm đối số. Nếu hai bộ lọc đều nhận cùng một chuỗi, một lỗi đảo tham số có thể không bị nhận ra.
+Use test data with clearly distinct values to detect swapped arguments. If two filters receive the same string, a parameter-swapping bug might go unnoticed.
 
-Kiểm thử mock mapper không đủ để xác nhận phần phân giải tham số của MyBatis. Ít nhất các dạng chữ ký provider thực sự dùng trong dự án cần có đường kiểm thử đi qua mapper proxy và cấu hình thật.
+Mock-mapper tests are not enough to verify MyBatis parameter resolution. At a minimum, the provider signature shapes actually used in the project need a test path running through the mapper proxy and real configuration.
 
-## 14. Chẩn đoán lỗi thường gặp
+## 14. Diagnosing common errors
 
-| Biểu hiện | Nguyên nhân nên kiểm tra |
+| Symptom | Cause to check |
 | --- | --- |
-| Không tìm thấy tham số `filter` | Mapper không có tên đó hoặc provider đang nhận cấu trúc khác dự kiến |
-| Không tìm thấy getter cho `filter` | Dùng `filter.status` trong khi JavaBean đang ở gốc |
-| `ClassCastException` khi đọc map | Cast sai wrapper hoặc nhầm map wrapper với map của ứng dụng |
-| Không truyền được null vào provider | Đối số primitive nhưng dữ liệu thực tế nullable |
-| SQL sinh ra đúng nhưng bind thất bại | Placeholder theo tên biến provider thay vì tên Mapper |
-| Cùng provider lúc đúng lúc sai | Đầu vào hoặc builder dùng chung bị sửa giữa các lần gọi |
-| Phương thức provider không được chọn đúng | Sai `method`, chữ ký không hỗ trợ hoặc overload gây mơ hồ |
+| Parameter `filter` not found | Mapper lacks that name or provider receives a different structure than expected |
+| Getter for `filter` not found | Using `filter.status` while the JavaBean sits at the root |
+| `ClassCastException` reading map | Wrong wrapper cast or confusing wrapper map with application map |
+| Cannot pass null to provider | Primitive argument where actual data is nullable |
+| Generated SQL looks right but bind fails | Placeholders follow provider variable names instead of Mapper names |
+| Same provider works intermittently | Shared input or builder mutated across calls |
+| Wrong provider method chosen | Wrong `method`, unsupported signature, or ambiguous overloads |
 
-Khi gặp lỗi, hãy ghi ra sơ đồ tham số mong đợi trước: object gốc là gì, có những tên nào, mỗi tên chứa kiểu nào. Đối chiếu sơ đồ đó với chữ ký Mapper, chữ ký provider và placeholder thường nhanh hơn việc thay tên ngẫu nhiên tới khi câu lệnh chạy được.
+When an error happens, sketch the expected parameter layout first: what is the root object, what names exist, and what type does each name hold? Comparing that diagram against the Mapper signature, provider signature, and placeholders is usually faster than changing names randomly until the statement runs.
 
-## 15. Những điểm cần nhớ
+## 15. Key takeaways
 
-Tên tham số ở Mapper là hợp đồng cho statement. Provider nhận dữ liệu để tạo SQL, còn placeholder được MyBatis giải quyết từ cấu trúc đầu vào của Mapper. Hai bước không tự đổi tên cho nhau.
+Parameter names on the Mapper form the contract for the statement. The provider receives data to generate SQL, while placeholders are resolved by MyBatis from the Mapper's input structure. Those two steps do not rename things for each other.
 
-Với nhiều tham số, dùng `@Param` tường minh và chọn một chữ ký provider dễ kiểm tra: nhận map có tên hoặc nhận các đối số có tên tương ứng. Đặt quy tắc rõ cho null, collection rỗng và dữ liệu bắt buộc, giữ provider không có tác dụng phụ, rồi kiểm thử cả logic tạo SQL và đường gọi qua MyBatis thật.
+With multiple parameters, use explicit `@Param` annotations and pick an easy-to-test provider signature: accepting a named map or matching named arguments. Set clear rules for null, empty collections, and required data, keep the provider free of side effects, and test both SQL generation logic and calls through real MyBatis.

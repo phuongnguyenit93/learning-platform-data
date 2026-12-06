@@ -1,68 +1,68 @@
-# Kiểm tra tổng tài nguyên của toàn project trên một host
+# Inspecting Total Project Resources on a Single Host
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định chính xác **tất cả container thuộc một Docker Compose project đang chạy trên cùng Docker Engine**, bao gồm các replica được scale và những one-off containers còn hoạt động.
-- Phân biệt **mức sử dụng đo được** (CPU %, RAM đang dùng, PIDs, Net I/O, Block I/O) với **giới hạn cấu hình** (`cpus`, `mem_limit`, `pids_limit`), **reservation**, **dung lượng đĩa đã dùng** và **khả năng chịu tải của host**.
-- Dùng `docker compose stats --no-stream`, `docker compose stats --aggregate --no-stream` khi CLI hỗ trợ, và `docker stats` để quan sát mức tài nguyên của project thay vì chỉ một container.
-- Dùng `docker compose ps`, `config`, `top`, `volumes`, `docker inspect`, `docker info` và `docker system df -v` để bổ sung dữ liệu về replicas, giới hạn thực thi và disk footprint.
-- Ước tính ngân sách khi scale `N` replicas: tổng hạn mức CPU/RAM/PIDs theo từng service, phần dự phòng cho OS/Docker, database, các project khác và spike.
-- Nhận diện sai lầm thường gặp: cộng `MEM %`, cho rằng tổng `mem_limit` là RAM đã cấp phát, coi `NET I/O` là bandwidth hiện thời hoặc xem `docker system df` là số liệu của riêng một project.
-- Thực hành stack Compose ba service (Nginx, Redis, worker) trên một Docker host, scale worker lên ba replica và so sánh **tổng giới hạn lý thuyết** với **thống kê thực tế**.
-- Đưa ra quy trình kiểm tra trước khi scale/đưa vào CI, xử lý OOM, CPU throttling, tiến trình/PIDs, disk đầy, contention và sự khác biệt Docker Desktop/remote context.
+- Identify precisely **every container belonging to a Docker Compose project running on the same Docker Engine**, including scaled replicas and active one-off containers.
+- Distinguish **measured consumption** (CPU %, memory in use, PIDs, Net I/O, Block I/O) from **configured limits** (`cpus`, `mem_limit`, `pids_limit`), **reservations**, **disk occupancy**, and **host capacity**.
+- Use `docker compose stats --no-stream`, `docker compose stats --aggregate --no-stream` where supported by the CLI, and `docker stats` to observe project-wide resources rather than just a single container.
+- Use `docker compose ps`, `config`, `top`, `volumes`, `docker inspect`, `docker info`, and `docker system df -v` to supplement data on replicas, enforced limits, and disk footprint.
+- Estimate budgets when scaling `N` replicas: combined CPU/RAM/PIDs limits per service, headroom for OS/Docker, databases, sibling projects, and spikes.
+- Recognize common mistakes: summing `MEM %`, treating combined `mem_limit` as pre-allocated RAM, mistaking `NET I/O` for instantaneous bandwidth, or treating `docker system df` as belonging to one project alone.
+- Practice on a three-service Compose stack (Nginx, Redis, worker) on a single Docker host, scale workers to three replicas, and compare **theoretical combined limits** against **actual runtime statistics**.
+- Establish a pre-scale/CI checklist and handle OOM, CPU throttling, process/PID exhaustion, disk full, contention, and Docker Desktop/remote context differences.
 
-Bài thuộc chương **Quy mô và tài nguyên**, module **DEVOPS_DOCKER_COMPOSE**. Module hướng dẫn dùng Docker Compose để khai báo, vận hành ứng dụng nhiều container với service, network, volume, biến môi trường và healthcheck; dựng stack phát triển hoặc kiểm thử tích hợp có thể tái tạo; xử lý phụ thuộc, secrets, dữ liệu bền vững và sự cố lúc chạy.
+This lesson belongs to the **Scaling and Resources** chapter of the **DEVOPS_DOCKER_COMPOSE** module. The module teaches declaring and operating multi-container applications with services, networks, volumes, environment variables, and healthchecks; building reproducible dev or integration-testing stacks; and handling dependencies, secrets, persistent data, and runtime issues.
 
-**Bài toán chính:** khi một project có nhiều service và nhiều replica chạy trên **một host**, không thể chỉ xem RAM/CPU của một container rồi kết luận host còn đủ tài nguyên. Phải xác định đúng container thuộc project, cộng các chỉ số tương thích, đối chiếu với giới hạn và với **mọi workload khác đang chia sẻ host**. Compose là công cụ vận hành local/một Docker Engine trong bối cảnh bài này; nó **không tự tạo bộ lập lịch tài nguyên đa host**.
+**Core problem:** when a project has multiple services and multiple replicas running on **one host**, you cannot look at one container's RAM/CPU and conclude the host has plenty of headroom. You must identify every container in the project, sum compatible metrics, compare against limits, and account for **all other workloads sharing the host**. Compose is a local/single-Engine operational tool in this context; it **does not create a multi-host resource scheduler**.
 
-## 1. “Tổng tài nguyên” gồm những con số khác nhau
+## 1. "Total resources" covers distinct numbers
 
-Cụm “project dùng bao nhiêu tài nguyên?” cần được làm rõ ngay từ đầu.
+The phrase "how many resources is the project using?" must be unpacked from the start.
 
-| Nhóm chỉ số | Câu hỏi trả lời | Ví dụ |
+| Metric group | Question answered | Example |
 | --- | --- | --- |
-| **Sử dụng tức thời** | Ngay thời điểm đo, container đang sử dụng bao nhiêu CPU, RAM, PIDs? | CPU 12%, memory 92 MiB, PIDs 11. |
-| **Giới hạn container** | Một container được phép dùng nhiều nhất bao nhiêu RAM, CPU quota hoặc PIDs? | `mem_limit: 192m`, `cpus: "0.50"`, `pids_limit: 128`. |
-| **Ngân sách toàn project** | Với số replica hiện tại, tổng các giới hạn cấu hình là bao nhiêu? | 5 containers, 1,75 CPU core-equivalents, 608 MiB RAM limits. |
-| **Reservation/ưu tiên** | Hệ thống đã khai báo yêu cầu tối thiểu hay trọng số ưu tiên nào? | `mem_reservation`, CPU shares, `deploy.resources.reservations`. |
-| **Sức chứa host/daemon** | Docker Engine thấy bao nhiêu CPU, RAM, swap và disk? | `docker info`, công cụ OS, Docker Desktop VM. |
-| **Tồn trữ trên đĩa** | Images, writable layers, volumes và logs dùng bao nhiêu dung lượng? | `docker system df -v`, kiểm tra data directory. |
-| **Lưu lượng/I/O** | Container đã đọc/ghi bao nhiêu byte qua network/block device? | `NET I/O`, `BLOCK I/O` trong stats. |
-| **Nhu cầu peak** | Khi chạy nhiều request/job, hệ thống sẽ dùng bao nhiêu? | Peak RAM của mỗi worker cao hơn mức idle. |
+| **Instantaneous usage** | At measurement time, how much CPU, RAM, and PIDs are containers using? | CPU 12%, memory 92 MiB, PIDs 11. |
+| **Container limits** | At most how much RAM, CPU quota, or PIDs may one container consume? | `mem_limit: 192m`, `cpus: "0.50"`, `pids_limit: 128`. |
+| **Project-wide budget** | At current replica counts, what is the sum of configured limits? | 5 containers, 1.75 CPU core-equivalents, 608 MiB RAM limits. |
+| **Reservations/priorities** | What minimum requests or priority weights are declared? | `mem_reservation`, CPU shares, `deploy.resources.reservations`. |
+| **Host/daemon capacity** | How much CPU, RAM, swap, and disk does Docker Engine see? | `docker info`, OS tools, Docker Desktop VM. |
+| **Disk occupancy** | How much space do images, writable layers, volumes, and logs occupy? | `docker system df -v`, data directory inspection. |
+| **Traffic/I/O** | How many bytes have containers read/written across network/block devices? | `NET I/O`, `BLOCK I/O` in stats. |
+| **Peak demand** | Under high request/job load, how much will the system consume? | Each worker's peak RAM exceeds its idle level. |
 
-**Không nên cộng các đại lượng khác loại.** Ví dụ: 120 MiB RAM đang dùng + 256 MiB RAM limit không tạo ra một chỉ số có ý nghĩa. Một container có RAM limit 256 MiB nhưng hiện chỉ dùng 45 MiB thì không nhất thiết đã chiếm 256 MiB RAM vật lý.
+**Do not add incompatible quantities.** For instance, 120 MiB used RAM + 256 MiB RAM limit produces no meaningful number. A container with a 256 MiB RAM limit currently using 45 MiB has not necessarily claimed 256 MiB of physical RAM.
 
-Tương tự, CPU % trong `docker stats` là số đo sử dụng CPU trong khoảng lấy mẫu; `cpus: "0.50"` là trần CPU time theo quota. Chúng không cùng đơn vị nếu chưa quy đổi và xác định thời gian đo.
+Likewise, CPU % in `docker stats` measures CPU utilization over the sampling window; `cpus: "0.50"` is a CPU-time quota ceiling. They are not in the same unit without conversion and a defined sampling interval.
 
-### 1.1. Hai tổng số cần ghi riêng trong báo cáo
+### 1.1. Two separate totals to include in a report
 
-Một báo cáo tốt cho project nên có:
+A solid project report includes:
 
-- **Actual usage snapshot**: tổng CPU % đo được, tổng working-set-like memory theo CLI, tổng PIDs và bảng theo service/replica tại thời điểm lấy mẫu.
-- **Configured maximum / capacity budget**: tổng `mem_limit`, `cpus` và `pids_limit` từ cấu hình/runtime của các containers hiện có, cùng tỷ lệ so với năng lực Docker host.
+- **Actual usage snapshot**: summed CPU %, summed CLI working-set-like memory, total PIDs, and a per-service/replica breakdown at sample time.
+- **Configured maximum / capacity budget**: summed `mem_limit`, `cpus`, and `pids_limit` from config/runtime across existing containers, compared against Docker host capacity.
 
-Đặt cạnh nhau giúp nhận ra:
+Putting them side by side reveals:
 
-- Project **đang dùng ít nhưng được phép bùng lên lớn**.
-- Project **đang gần giới hạn** dù host còn dư.
-- Tổng container limits **lớn hơn sức chứa host** (overcommit), có rủi ro khi tải tăng đồng thời.
-- Tài nguyên tiêu thụ nằm ở images/volumes/logs chứ không chỉ RAM.
+- A project **currently using little yet allowed to burst large**.
+- A project **approaching its own limits** even when the host has spare capacity.
+- Combined container limits **exceeding host capacity** (overcommit), risking contention when loads spike together.
+- Resource consumption sitting in images/volumes/logs rather than RAM.
 
-### 1.2. Giới hạn một Docker host
+### 1.2. Single Docker host boundary
 
-Trong bài này, một Docker host nghĩa là **một Docker Engine/daemon đích**. Hàng loạt Compose projects có thể dùng cùng daemon. Nếu Docker CLI trên laptop kết nối đến remote Docker context, host cần đo là **máy chạy daemon từ xa**, không phải laptop đang gõ lệnh.
+In this lesson, a Docker host means **one target Docker Engine/daemon**. Multiple Compose projects can share the same daemon. If a laptop's Docker CLI points to a remote Docker context, the host to measure is **the remote machine running the daemon**, not the laptop typing commands.
 
-Docker Desktop dùng VM/backend để chạy Linux containers: số CPU/RAM daemon nhìn thấy có thể khác cấu hình phần cứng của máy vật lý. Chỉ đọc Task Manager/Activity Monitor của host mà không xem thông tin VM/daemon có thể gây hiểu nhầm.
+Docker Desktop uses a VM/backend to run Linux containers: the CPU/RAM visible to the daemon may differ from the physical machine's hardware specs. Looking only at Task Manager/Activity Monitor on the host without checking VM/daemon specs can mislead you.
 
-## 2. Bước đầu tiên: xác định đúng project và tập container
+## 2. First step: identify the exact project and container set
 
-Không thể tính tổng đáng tin cậy khi không biết **đang cộng những container nào**.
+You cannot compute a reliable total without knowing **which containers are being summed**.
 
-### 2.1. Xác nhận Docker context và Compose project
+### 2.1. Confirm the Docker context and Compose project
 
-Trong thư mục chứa Compose file:
+Inside the directory containing the Compose file:
 
 ```bash
 docker context show
@@ -74,19 +74,19 @@ docker compose config --volumes
 docker compose ps -a
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `docker context show` xác nhận CLI đang nói chuyện với Docker Engine nào.
-- `docker compose config` resolve model sau khi áp dụng file `-f` và biến nội suy; **không** cho biết số replica thực đang chạy.
-- `docker compose ps -a` cho biết container đang chạy **và** đã dừng được Compose nhận diện trong project. Để đo CPU/RAM hiện tại, tập chạy thực tế mới có giá trị.
-- `config --services` liệt kê service definitions, không phải số containers.
-- `config --volumes` liệt kê logical top-level named volume names, không phải kích thước của chúng.
+- `docker context show` confirms which Docker Engine the CLI is talking to.
+- `docker compose config` resolves the model after applying `-f` files and variable interpolation; it does **not** report running replica counts.
+- `docker compose ps -a` lists running **and** stopped containers recognized by Compose in the project. For current CPU/RAM usage, only the actually running set counts.
+- `config --services` lists service definitions, not container counts.
+- `config --volumes` lists logical top-level named volume names, not their disk sizes.
 
-Nếu dùng lệnh có `-p <project>` hoặc `-f <file>`, **phải nhất quán trong tất cả các lệnh đo**; nếu không sẽ vô tình thống kê project khác.
+If using `-p <project>` or `-f <file>`, **pass them consistently across every measurement command**; otherwise you may accidentally inspect a different project.
 
-### 2.2. Số service khác số container
+### 2.2. Service count vs. container count
 
-Ví dụ project có ba service nhưng scale worker thành ba replica:
+Consider a project with three services where `worker` scales to three replicas:
 
 ```text
 project: resource-project-lab
@@ -99,21 +99,21 @@ project: resource-project-lab
                    ├── worker replica 2
                    └── worker replica 3
 
-Tổng service definitions = 3
-Tổng containers chạy    = 5
+Total service definitions = 3
+Total running containers  = 5
 ```
 
-Cộng `mem_limit` của một worker **một lần** sẽ đánh giá thiếu; phải nhân số replica thực tế. Ngược lại, nếu worker chỉ chạy hai trong ba replica vì một container crash, **actual usage** chỉ tính hai container đang chạy; **planning budget** vẫn phải tính đủ ba replicas dự kiến khi chúng phục hồi.
+Counting `worker`'s `mem_limit` **once** underestimates the budget; multiply by actual replicas. Conversely, if only two of three worker replicas are running because one crashed, **actual usage** sums only the two running containers, while the **planning budget** must still account for all three expected replicas once recovered.
 
-### 2.3. Docker labels phân định project
+### 2.3. Docker labels identify the project
 
-Compose thường gắn labels chuẩn lên containers, ví dụ:
+Compose attaches standard labels to containers, such as:
 
-- `com.docker.compose.project`: tên project.
-- `com.docker.compose.service`: tên service.
-- `com.docker.compose.container-number`: định danh replica tương ứng.
+- `com.docker.compose.project`: project name.
+- `com.docker.compose.service`: service name.
+- `com.docker.compose.container-number`: corresponding replica index.
 
-Trên Docker host có thể đối chiếu:
+On the Docker host you can cross-check:
 
 ```bash
 docker ps \
@@ -121,131 +121,131 @@ docker ps \
   --format 'table {{.Names}}\t{{.Status}}\t{{.Image}}'
 ```
 
-Đây là **lệnh minh họa với project tên `resource-project-lab`** trong lab mục 6. Khi dùng project thật, thay đúng tên project.
+This is an **illustrative command for the `resource-project-lab` project** from Section 6's lab. On real projects, substitute your exact project name.
 
-Không chỉ lọc container theo chuỗi `web`/`redis` trong tên: hai project có thể có service tên giống nhau. Labels và các lệnh `docker compose ps` trong đúng project đáng tin cậy hơn so với tự đoán tên container.
+Do not filter containers solely by substrings like `web`/`redis` in names: two projects can share identical service names. Labels and `docker compose ps` inside the right project are far more reliable than guessing container names.
 
-### 2.4. Các container dễ bị bỏ sót
+### 2.4. Containers easily overlooked
 
-Khi đối soát tổng mức tài nguyên, chú ý:
+When reconciling total resources, watch for:
 
-- **Scale replicas** bằng `docker compose up --scale worker=N`.
-- **One-off containers** từ `docker compose run` còn chạy, có thể dùng cùng project label nhưng không có trong mô hình service count bạn ước tính.
-- **Orphan containers** còn lại từ file Compose cũ khi đổi service name/file; chúng có thể vẫn dùng RAM/CPU.
-- **Profile services** đang được kích hoạt như debug, migration, tests hoặc tooling.
-- **Stopped containers** không tiêu thụ CPU/RAM runtime nhưng có thể giữ writable filesystem, logs hoặc metadata.
-- **Containers ngoài project** vẫn dùng tài nguyên của cùng host.
+- **Scaled replicas** from `docker compose up --scale worker=N`.
+- **One-off containers** from `docker compose run` still running; they share the project label yet do not show up in a naive service-count estimate.
+- **Orphan containers** left behind from older Compose files after renaming/removing services; they can still consume RAM/CPU.
+- **Profiled services** currently enabled for debugging, migrations, tests, or tooling.
+- **Stopped containers** consume no runtime CPU/RAM yet hold writable filesystems, logs, and metadata.
+- **Non-project containers** still share the same host's resources.
 
-`docker compose ps -a` và `docker ps -a --filter label=...` giúp phát hiện những container không còn như dự tính. Không mặc định xóa orphan khi chưa biết chúng thuộc ai hoặc còn dữ liệu nào.
+`docker compose ps -a` and `docker ps -a --filter label=...` help uncover unexpected containers. Never delete orphans automatically without knowing who owns them and whether they hold data.
 
-## 3. Dùng `docker compose stats` để đo toàn project
+## 3. Using `docker compose stats` to measure the whole project
 
-Docker Compose có lệnh thống kê tài nguyên:
+Docker Compose provides a resource statistics command:
 
 ```bash
 docker compose stats
 ```
 
-Lệnh này stream các chỉ số của những container thuộc project hiện tại. Để lấy **một snapshot** dễ ghi vào báo cáo:
+This streams stats for containers belonging to the active project. To capture **a single snapshot** suitable for reporting:
 
 ```bash
 docker compose stats --no-stream
 ```
 
-Trong Docker Compose CLI hiện có, tài liệu Docker còn mô tả tùy chọn:
+In current Docker Compose CLIs, Docker documentation also describes:
 
 ```bash
 docker compose stats --aggregate --no-stream
 ```
 
-`--aggregate` hiển thị **một dòng cho mỗi project**, tổng hợp resource usage từ các containers của project; tùy chọn này hỗ trợ các dạng output `table` và `json`. Khi chỉ xem project hiện tại, đây thường là cách nhanh nhất để lấy **số tổng trong thời điểm đó**.
+`--aggregate` shows **one row per project**, aggregating resource usage across the project's containers; it supports `table` and `json` output formats. When inspecting the active project, this is often the fastest way to get **point-in-time totals**.
 
-Để in JSON nếu CLI hỗ trợ:
+To print JSON when supported by your CLI:
 
 ```bash
 docker compose stats --aggregate --no-stream --format json
 ```
 
-**Kiểm tra phiên bản thực tế:** vì CLI và backend có thể khác nhau giữa developer và runner, hãy chạy:
+**Verify your actual CLI version:** because CLIs and backends can differ between developer machines and runners, check:
 
 ```bash
 docker compose version
 docker compose stats --help
 ```
 
-Nếu `--aggregate` không xuất hiện, dùng `docker compose stats --no-stream` rồi tổng hợp theo cùng nguyên tắc, hoặc dùng `docker stats` cho tập container IDs thuộc project. Không cần nâng cấp daemon giữa một phiên production chỉ để có flag mới.
+If `--aggregate` is unavailable, use `docker compose stats --no-stream` and aggregate manually following the same rules, or pass project container IDs to `docker stats`. Never upgrade a daemon mid-production solely to gain a new flag.
 
-### 3.1. Các cột cơ bản và cách đọc
+### 3.1. Core columns and how to read them
 
-Ví dụ **số giả định để luyện đọc**, không phải kết quả lab:
+**Hypothetical reading-practice numbers**, not lab results:
 
 | Container | CPU % | MEM USAGE / LIMIT | MEM % | NET I/O | BLOCK I/O | PIDs |
 | --- | ---: | --- | ---: | --- | --- | ---: |
-| cache-1 | 8.0% | 55 MiB / 192 MiB | 28,6% | 20 MB / 18 MB | 3 MB / 12 MB | 7 |
-| web-1 | 3.0% | 22 MiB / 128 MiB | 17,2% | 10 MB / 10 MB | 1 MB / 0 MB | 6 |
-| worker-1 | 10.0% | 15 MiB / 96 MiB | 15,6% | 2 MB / 1 MB | 0 MB / 0 MB | 3 |
-| worker-2 | 5.0% | 16 MiB / 96 MiB | 16,7% | 2 MB / 1 MB | 0 MB / 0 MB | 3 |
-| worker-3 | 8.0% | 16 MiB / 96 MiB | 16,7% | 2 MB / 1 MB | 0 MB / 0 MB | 3 |
-| **Tổng snapshot** | **34.0%** | **124 MiB đang dùng** | **Không cộng %** | **Cần giải thích phạm vi** | **Không phải disk capacity** | **22** |
+| cache-1 | 8.0% | 55 MiB / 192 MiB | 28.6% | 20 MB / 18 MB | 3 MB / 12 MB | 7 |
+| web-1 | 3.0% | 22 MiB / 128 MiB | 17.2% | 10 MB / 10 MB | 1 MB / 0 MB | 6 |
+| worker-1 | 10.0% | 15 MiB / 96 MiB | 15.6% | 2 MB / 1 MB | 0 MB / 0 MB | 3 |
+| worker-2 | 5.0% | 16 MiB / 96 MiB | 16.7% | 2 MB / 1 MB | 0 MB / 0 MB | 3 |
+| worker-3 | 8.0% | 16 MiB / 96 MiB | 16.7% | 2 MB / 1 MB | 0 MB / 0 MB | 3 |
+| **Snapshot total** | **34.0%** | **124 MiB in use** | **Do not sum %** | **Needs scope note** | **Not disk capacity** | **22** |
 
-Các số chỉ phục vụ minh họa.
+These numbers are for illustration only.
 
-- `CPU %` là tỷ lệ sử dụng trong khoảng mẫu theo cách Docker tính, không phải “34% của host” nếu host có nhiều lõi.
-- `MEM USAGE / LIMIT` có **tử số usage** và **mẫu số memory limit**; cộng usage đúng đơn vị sẽ cho một ước lượng tổng memory theo cách Docker CLI báo.
-- `MEM %` là tỷ lệ **của container**, thường so với memory limit của chính container. **Không cộng 28,6% + 17,2% + ...** để lấy “phần trăm RAM host”.
-- `PIDs` bao gồm tiến trình và **kernel threads** được container tạo ra; không giống số dòng tiến trình từ `ps`.
-- `NET I/O` và `BLOCK I/O` thể hiện byte đã chuyển theo counter của container, **không** trực tiếp là tốc độ mỗi giây hay dung lượng dữ liệu còn nằm trên đĩa.
+- `CPU %` is utilization over the sample window as Docker calculates it—not "34% of the host" on a multi-core host.
+- `MEM USAGE / LIMIT` has a **usage numerator** and a **memory limit denominator**; summing usages in matching units estimates total memory as reported by Docker CLI.
+- `MEM %` is the **per-container** ratio, normally against that container's own memory limit. **Never add 28.6% + 17.2% + ...** to claim "percent of host RAM."
+- `PIDs` includes processes and **kernel threads** spawned by the container; it does not match `ps` line counts.
+- `NET I/O` and `BLOCK I/O` show cumulative bytes transferred per container counters—**not** bytes/second rates or data remaining on disk.
 
-### 3.2. Đặc điểm CPU % trên máy nhiều lõi
+### 3.2. CPU % behavior on multi-core machines
 
-`docker stats` có thể hiển thị CPU usage vượt **100%** cho một container chạy nhiều lõi (trên runtime/Linux phù hợp). Một giá trị khoảng 200% tương đương mức CPU time của **khoảng hai lõi đang bận trong cửa sổ đo**, không đồng nghĩa đã “dùng 200% sức chứa host”.
+`docker stats` can report CPU usage exceeding **100%** for a container spanning multiple cores (on supporting Linux runtimes). Roughly 200% corresponds to the CPU time of **about two busy cores during the sampling window**, not "using 200% of host capacity."
 
-Ví dụ nếu Docker host nhìn thấy 8 CPU logic:
+For example, if the Docker host sees 8 logical CPUs:
 
-- Tổng project CPU usage khoảng 400% theo thang “100% mỗi lõi” tương ứng khoảng bốn lõi đang bận.
-- Đó là khoảng 50% năng lực danh nghĩa 8 CPU logic **nếu** toàn bộ lõi có hiệu năng/quota tương đương.
-- Không suy luận chính xác latency hoặc scheduling chỉ từ CPU%; những project khác, CPU throttling, SMT, CPU affinity và host contention có thể thay đổi kết quả.
+- Combined project CPU usage around 400% on the "100% per core" scale equals about four busy cores.
+- That represents roughly 50% of nominal 8-logical-CPU capacity **if** all cores have equal performance/quotas.
+- Never infer exact latency or scheduling behavior from CPU% alone; sibling projects, CPU throttling, SMT, CPU affinity, and host contention all change outcomes.
 
-Khi cần báo cáo, viết **“tổng CPU% theo Docker stats”** và tách khỏi **“tỷ lệ CPU host”** đã quy đổi.
+In reports, write **"total CPU% per Docker stats"** separately from converted **"host CPU share."**
 
-### 3.3. Memory usage và cache
+### 3.3. Memory usage and cache
 
-Docker Docs ghi rõ trên Linux, Docker CLI có thể hiển thị memory usage **đã trừ một phần cache** theo cgroup:
+Docker Docs note that on Linux, Docker CLI may report memory usage **after subtracting part of inactive file cache** per cgroups:
 
-- cgroup v1: các trường cache như `total_inactive_file`.
-- cgroup v2: trường `inactive_file`.
+- cgroup v1: cache fields such as `total_inactive_file`.
+- cgroup v2: `inactive_file`.
 
-Vì vậy số memory trong `docker stats` **không nhất thiết trùng** với raw cgroup usage, RSS của một process hoặc biểu đồ OS. Nếu trộn số liệu từ CLI, Engine API, cAdvisor/Prometheus và host `free`, hãy ghi rõ **định nghĩa metric**, tránh cộng các bộ số có cách tính khác nhau.
+Hence `docker stats` memory **need not match** raw cgroup usage, single-process RSS, or OS graphs. When combining figures from CLI, Engine API, cAdvisor/Prometheus, and host `free`, document **each metric's definition** rather than adding numbers computed differently.
 
-Việc tổng memory usage của containers **không bằng** tổng RAM host đã dùng là bình thường: kernel, Docker Engine, page cache, logs, network buffers và các containers khác vẫn tiêu thụ tài nguyên.
+It is normal for combined container memory usage **not to equal** total used host RAM: the kernel, Docker Engine, page cache, logs, network buffers, and other containers all consume memory too.
 
-### 3.4. Net I/O và Block I/O không phải tốc độ hoặc kích thước dữ liệu
+### 3.4. Net I/O and Block I/O are neither speeds nor data sizes
 
-`NET I/O` là các counter truyền/nhận; để ước lượng throughput, cần **hai thời điểm đo** và tính delta theo thời gian:
+`NET I/O` shows cumulative transmit/receive counters; to estimate throughput, measure at **two timestamps** and compute the time delta:
 
 ```text
 Network receive rate ≈
    (RX_bytes_time_2 - RX_bytes_time_1) / elapsed_seconds
 ```
 
-Nếu container A gửi dữ liệu tới container B **trong cùng project**, cùng một byte có thể xuất hiện ở TX của A và RX của B. Cộng tất cả RX+TX rồi gọi là **tổng lưu lượng ra internet** sẽ bị **đếm lặp** cho traffic nội bộ.
+If container A sends data to container B **within the same project**, the same bytes appear in A's TX and B's RX. Summing all RX+TX and calling it **total internet egress** **double-counts** internal traffic.
 
-`BLOCK I/O` phản ánh hoạt động đọc/ghi block device theo metric runtime; nó **không phải** tổng kích thước named volume, không cho biết filesystem còn bao nhiêu dung lượng và không đồng nghĩa chỉ số IOPS/latency. Để biết disk footprint, dùng nhóm công cụ riêng ở mục 9.
+`BLOCK I/O` reflects block device reads/writes per runtime metrics; it is **not** named volume size, does not show remaining filesystem free space, and does not equal IOPS/latency. For disk footprint, use the tools in Section 9.
 
-Nguồn: [Docker Compose stats](https://docs.docker.com/reference/cli/docker/compose/stats/), [Docker container stats](https://docs.docker.com/reference/cli/docker/container/stats/) và [Docker runtime metrics](https://docs.docker.com/engine/containers/runmetrics/).
+Sources: [Docker Compose stats](https://docs.docker.com/reference/cli/docker/compose/stats/), [Docker container stats](https://docs.docker.com/reference/cli/docker/container/stats/), and [Docker runtime metrics](https://docs.docker.com/engine/containers/runmetrics/).
 
-## 4. Từ chỉ số từng container sang ngân sách toàn project
+## 4. From per-container metrics to a project-wide budget
 
-Giới hạn được khai báo cho **mỗi container của service**, nên khi scale, tổng ngưỡng lý thuyết thay đổi theo số replica.
+Limits are declared **per service container**, so when scaling, theoretical ceilings change with replica counts.
 
-Gọi:
+Let:
 
-- `n_i`: số replicas dự kiến của service `i` trên host.
-- `cpu_i`: CPU quota mỗi container của service `i`, theo đơn vị core-equivalents.
-- `mem_i`: memory limit mỗi container, quy về MiB hoặc bytes.
-- `pids_i`: PIDs limit mỗi container.
+- `n_i`: expected replicas of service `i` on the host.
+- `cpu_i`: per-container CPU quota for service `i`, in core-equivalents.
+- `mem_i`: per-container memory limit, normalized to MiB or bytes.
+- `pids_i`: per-container PIDs limit.
 
-Khi mọi container có giới hạn hữu hạn và cùng đơn vị:
+When all containers have finite limits in matching units:
 
 \[
 C_{\text{limits}} = \sum_{i=1}^{S} n_i \times cpu_i
@@ -259,78 +259,78 @@ M_{\text{limits}} = \sum_{i=1}^{S} n_i \times mem_i
 P_{\text{limits}} = \sum_{i=1}^{S} n_i \times pids_i
 \]
 
-**Đây là tổng giới hạn cấu hình**, không phải tài nguyên đã thực sự được cấp phát hay usage hiện tại. `P_{\text{limits}}` cũng **không tự tạo** một project-level PIDs cgroup: mỗi container có giới hạn riêng và host còn các giới hạn hệ thống khác.
+**These are sums of configured limits**, not actually allocated resources or current usage. Nor does `P_{\text{limits}}` create a project-level PIDs cgroup: each container keeps its own limit, alongside OS-wide host limits.
 
-### 4.1. Ví dụ số học năm container
+### 4.1. Five-container arithmetic example
 
-Giả sử mô hình:
+Assume this model:
 
-| Service | Replicas trên host | CPU limit/container | RAM limit/container | PIDs limit/container |
+| Service | Replicas on host | CPU limit/container | RAM limit/container | PIDs limit/container |
 | --- | ---: | ---: | ---: | ---: |
-| `cache` | 1 | 0,50 core | 192 MiB | 128 |
-| `web` | 1 | 0,50 core | 128 MiB | 64 |
-| `worker` | 3 | 0,25 core | 96 MiB | 32 |
-| **Tổng ngân sách giới hạn** | **5** | **1,75 core** | **608 MiB** | **288** |
+| `cache` | 1 | 0.50 core | 192 MiB | 128 |
+| `web` | 1 | 0.50 core | 128 MiB | 64 |
+| `worker` | 3 | 0.25 core | 96 MiB | 32 |
+| **Total limit budget** | **5** | **1.75 cores** | **608 MiB** | **288** |
 
-Phép tính:
+Calculation:
 
 ```text
-CPU limits = 1*0.50 + 1*0.50 + 3*0.25 = 1.75 cores
-RAM limits = 1*192  + 1*128  + 3*96   = 608 MiB
+CPU limits  = 1*0.50 + 1*0.50 + 3*0.25 = 1.75 cores
+RAM limits  = 1*192  + 1*128  + 3*96   = 608 MiB
 PIDs limits = 1*128  + 1*64   + 3*32   = 288 tasks
 ```
 
-Nếu host cho Docker sử dụng 2 vCPU logic và 1 GiB RAM, bảng trên chỉ cho biết **các giới hạn danh nghĩa cộng lại** là 1,75 CPU và 608 MiB; host vẫn cần bộ nhớ/CPU cho kernel, daemon, log processing, page cache và những project khác.
+If the host gives Docker 2 logical vCPUs and 1 GiB RAM, the table shows only that **nominal limits sum to** 1.75 CPU and 608 MiB; the host still needs CPU/memory for the kernel, daemon, log processing, page cache, and other projects.
 
-Nếu host có các project A, B khác đang dùng 1 GiB RAM, đừng nhìn 608 MiB rồi khẳng định project mới sẽ an toàn trên host chỉ có 1 GiB. **Ngân sách project không thay thế capacity planning toàn host.**
+If sibling projects A and B on the same host already use 1 GiB RAM, never look at 608 MiB and claim the new project fits safely on a 1 GiB host. **A project budget does not replace host-wide capacity planning.**
 
-### 4.2. Khi service không có giới hạn
+### 4.2. When a service has no limit
 
-Nếu `web` không khai báo `mem_limit` (và runtime cũng không áp đặt giới hạn), **đừng** cộng “host RAM” làm quota của web rồi kết luận tổng budget khổng lồ hoặc đã cấp phát. Hãy ghi:
+If `web` declares no `mem_limit` (and the runtime sets none), **do not** substitute "total host RAM" as `web`'s quota and report a giant budget or pre-allocation. Record:
 
 ```text
-web: memory limit = UNBOUNDED/NOT SET (theo cấu hình/runtime)
-Tổng finite limits = tổng các service có limit
-Tổng maximum project = chưa có cận trên hữu hạn ở mức container
+web: memory limit = UNBOUNDED/NOT SET (per config/runtime)
+Total finite limits = sum across capped services
+Project maximum total = no finite container-level upper bound
 ```
 
-Tương tự, thiếu `cpus` không có nghĩa CPU usage bằng 0. Container có thể dùng nhiều lõi khi host rảnh. Khi muốn kiểm soát spike và ước tính sức chứa, cần có giới hạn/observability hoặc đặc trưng tải thực tế.
+Similarly, omitting `cpus` does not mean 0 CPU usage. The container can consume multiple cores when the host is idle. To bound spikes and estimate capacity, apply limits, observability, or real workload profiling.
 
-### 4.3. Reservation không giống limit
+### 4.3. Reservations are not limits
 
-Theo Compose Deploy Specification:
+Per the Compose Deploy Specification:
 
-- `limits` nhằm giới hạn mức được phép sử dụng.
-- `reservations` mô tả tài nguyên cần đảm bảo/đặt trước trên nền tảng hỗ trợ.
-- Trên Docker Engine local không có scheduler đa host để **đảm bảo host luôn còn RAM tương ứng cho mọi container** chỉ vì bạn khai báo một reservation.
+- `limits` cap maximum permitted usage.
+- `reservations` describe resources to guarantee/reserve on supporting platforms.
+- Local Docker Engine lacks a multi-host scheduler to **guarantee the host keeps enough physical RAM free for every container** merely because you declared a reservation.
 
-Vì vậy, đừng cộng `mem_reservation` rồi báo “đã đặt chỗ vật lý chắc chắn”. Hãy kiểm tra cách CLI/backend chuyển cấu hình vào cgroups và quan sát thực tế. Đặc biệt:
+Therefore, never sum `mem_reservation` and report "physically locked RAM." Check how your CLI/backend translates settings into cgroups and observe actual behavior. Specifically:
 
-- `mem_limit` tương ứng memory cap (trong phạm vi runtime hỗ trợ).
-- `mem_reservation` thường là soft/relative constraint trong Docker Engine, không phải kho RAM bị khóa riêng cho container.
-- `cpu_shares` hoặc CPU weight mang tính **phân chia ưu tiên khi tranh chấp**, không phải CPU capacity được cấp cứng.
-- `cpus` đặt quota CPU time, không làm host có thêm vCPU.
+- `mem_limit` maps to a memory cap (within runtime support).
+- `mem_reservation` is generally a soft/relative constraint in Docker Engine, not a private RAM pool locked to the container.
+- `cpu_shares` or CPU weights govern **relative priority under contention**, not guaranteed dedicated CPU capacity.
+- `cpus` sets a CPU-time quota without adding vCPUs to the host.
 
-### 4.4. Một mục tiêu capacity đơn giản
+### 4.4. A simple capacity target
 
-Ví dụ giả định Docker host có **4 vCPU và 4 GiB RAM khả dụng cho daemon**, hãy **dành headroom** cho OS, kernel, cache, logging, thời điểm restart đồng loạt và project khác. Một phương án kế hoạch nội bộ có thể là:
+Suppose a Docker host provides **4 vCPUs and 4 GiB RAM to the daemon**; **reserve headroom** for OS, kernel, caches, logging, simultaneous restarts, and other projects. One internal planning view might look like:
 
 ```text
-Docker daemon nhìn thấy:       4 vCPU, 4096 MiB
-Headroom chủ động (ví dụ):     1024 MiB
-Ngân sách phần còn lại:        3072 MiB
+Visible to Docker daemon:      4 vCPU, 4096 MiB
+Intentional headroom (e.g.):   1024 MiB
+Remaining budget:              3072 MiB
 Project A finite memory caps:   608 MiB
 Project B finite memory caps:  1024 MiB
-Project C chưa đặt mem_limit:  KHÔNG THỂ suy ra max hữu hạn
+Project C missing mem_limit:   CANNOT infer finite max
 ```
 
-Số headroom 1024 MiB **chỉ là ví dụ minh họa**, không phải khuyến nghị cứng cho mọi hệ thống. Với database có page cache/WAL lớn, burst load, Docker Desktop hoặc máy CI chia sẻ, cần đo peak và dự phòng phù hợp. Nếu một service không có hạn mức, chỉ cộng các giới hạn hữu hạn chưa phải kết luận đủ capacity.
+The 1024 MiB headroom **is illustrative only**, not a universal hard rule. Databases with large page caches/WAL, burst loads, Docker Desktop, or shared CI machines require measuring peaks and sizing reserves accordingly. If any service is uncapped, summing finite limits alone does not prove sufficient capacity.
 
-## 5. Đặt giới hạn tài nguyên trong Compose và kiểm tra hiệu lực
+## 5. Setting resource limits in Compose and verifying enforcement
 
-### 5.1. Các trường service đơn giản
+### 5.1. Simple service fields
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -342,16 +342,16 @@ services:
     pids_limit: 32
 ```
 
-- `cpus` là số CPU core-equivalents mà container có thể sử dụng theo quota, ví dụ `"0.25"`.
-- `mem_limit` là memory cap; đơn vị `m` trong Docker memory syntax tương ứng MiB trong hệ Linux điển hình.
-- `pids_limit` giới hạn số kernel tasks (tiến trình/threads) mà container có thể tạo, **không** phải số dòng trong `docker top`.
-- Đây là limits **cho một container**, không tự nhân hay chia theo `--scale`. Nếu chạy 3 workers, ba container đều nhận cấu hình tương ứng.
+- `cpus` is the CPU core-equivalent quota the container may consume, e.g., `"0.25"`.
+- `mem_limit` is the memory cap; `m` in Docker memory syntax maps to MiB on typical Linux systems.
+- `pids_limit` caps kernel tasks (processes/threads) the container can create, **not** line counts in `docker top`.
+- These limits apply **per container**, not multiplied or divided by `--scale`. Running 3 workers gives all three containers these individual settings.
 
-Không đặt `pids_limit` hoặc `mem_limit` quá thấp chỉ vì thấy hiện tại idle: service có thể cần fork/thread pool hoặc memory spike khi start/reload, và bị lỗi ngoài ý muốn.
+Never set `pids_limit` or `mem_limit` overly tight just because idle readings look low: services often need extra threads/processes or memory spikes during startup/reloads and can fail unexpectedly.
 
-### 5.2. Cú pháp `deploy.resources`
+### 5.2. `deploy.resources` syntax
 
-Compose Deploy Specification còn hỗ trợ cấu trúc:
+Compose Deploy Specification also supports:
 
 ```yaml
 services:
@@ -368,20 +368,20 @@ services:
           memory: 32M
 ```
 
-Đây là **một cách khai báo khác**. Không cần khai báo đồng thời `mem_limit` và `deploy.resources.limits.memory` với giá trị trái nhau. Compose Specification yêu cầu các thuộc tính có cùng ý nghĩa phải **nhất quán** khi cùng được đặt.
+This is **an alternative syntax**. Do not declare both `mem_limit` and `deploy.resources.limits.memory` with conflicting values. Compose Specification requires equivalent attributes to be **consistent** when both appear.
 
-Cần kiểm tra Docker Compose/Engine cụ thể có hỗ trợ/chuyển các trường này vào runtime như dự kiến hay không. Đừng suy từ YAML hợp lệ rằng mọi giới hạn/đặt trước đều đã được thực thi ở Docker host.
+Verify whether your specific Docker Compose/Engine supports and passes these fields into the runtime as intended. Never assume from valid YAML that every limit/reservation is enforced on the Docker host.
 
-### 5.3. Kiểm tra model và runtime riêng
+### 5.3. Inspect the model and runtime separately
 
-Trước khi chạy:
+Before starting:
 
 ```bash
 docker compose config --quiet
 docker compose config
 ```
 
-Sau khi container `worker` đã running, có thể đọc các giá trị Engine HostConfig trong **Docker Engine Linux**:
+Once `worker` is running, read Engine `HostConfig` values on **Linux Docker Engine**:
 
 ```bash
 docker inspect \
@@ -389,54 +389,54 @@ docker inspect \
   "$(docker compose ps -q worker)"
 ```
 
-Đoạn trên chỉ phù hợp khi **chỉ có một worker container**. Sau khi scale nhiều replicas, `docker compose ps -q worker` có thể trả nhiều IDs, cần inspect từng container riêng; đừng truyền cả danh sách IDs có dòng xuống vào một tham số shell rồi xem output lỗi là bằng chứng resource limit chưa áp dụng.
+This snippet works only when **exactly one `worker` container exists**. After scaling to multiple replicas, `docker compose ps -q worker` returns multiple IDs, so inspect each container individually; never pass a multi-line ID list into one shell argument and mistake the resulting error as proof that resource limits were ignored.
 
-Trong lab mục 6 sẽ đo `cache` hoặc `web` vì mỗi service đó chỉ có **một container**, tránh nhập nhằng.
+In Section 6's lab we inspect `cache` or `web` because each has **one container**, avoiding ambiguity.
 
-**Cảnh báo:** `HostConfig.Memory` là số bytes, `NanoCpus` là nano-CPUs, `PidsLimit` là giá trị giới hạn runtime. Giá trị `0` hoặc không hiện phù hợp có thể có nghĩa **không giới hạn bằng cơ chế đó**, hoặc quota được thể hiện qua trường/cgroup khác. Khi cần chắc chắn, kiểm tra `docker inspect` đầy đủ và cgroups/daemon OS tương ứng.
+**Warning:** `HostConfig.Memory` is in bytes, `NanoCpus` is in nano-CPUs, and `PidsLimit` is the runtime limit. Seeing `0` or an unexpected value may mean **uncapped by that mechanism**, or that the quota is recorded in another field/cgroup. When in doubt, run full `docker inspect` and check cgroups/daemon OS.
 
-### 5.4. Memory OOM và CPU throttling
+### 5.4. Memory OOM and CPU throttling
 
-- Khi container vượt memory limit thực thi, kernel/runtime có thể kết thúc process do **OOM**, dẫn tới container exit/restart tùy policy.
-- `docker stats` cung cấp snapshot RAM; một spike ngắn có thể gây OOM **giữa hai lần lấy mẫu**, nên không thể dựa vào một bảng stats thấp để phủ nhận OOM.
-- CPU quota có thể khiến container bị **throttled** dù host còn CPU cho process khác; hiệu ứng thường là tăng latency, hàng đợi dài hoặc throughput thấp.
-- `cpus: "0.25"` **không** có nghĩa mỗi request chỉ được dùng 25% của một lõi liên tục trong mọi thời điểm; Linux scheduling theo quota/cgroup periods có thể tạo burst/throttle.
-- Reservation và soft limits không nên bị coi là cách “khóa tài nguyên chắc chắn” cho từng service trong một host đang overcommitted.
+- Exceeding an enforced memory limit lets the kernel/runtime terminate processes via **OOM**, causing container exit/restart per policy.
+- `docker stats` is a RAM snapshot; a brief spike can trigger OOM **between samples**, so a low stats table cannot refute an OOM.
+- CPU quotas can **throttle** containers even while the host has spare CPU for other processes; typical effects are higher latency, growing queues, or lower throughput.
+- `cpus: "0.25"` **does not** mean every request continuously uses 25% of one core at all times; Linux quota/cgroup period scheduling can burst and then throttle.
+- Reservations and soft limits should not be relied upon to "lock hardware" for each service on an overcommitted host.
 
-Theo dõi exit code, `OOMKilled`, kernel/cgroup events và metrics theo thời gian thay vì kết luận từ một snapshot.
+Track exit codes, `OOMKilled`, kernel/cgroup events, and time-series metrics rather than drawing conclusions from one snapshot.
 
-Nguồn: [Docker Compose container specification](https://docs.docker.com/reference/compose-file/container-spec/), [Compose Deploy Specification](https://docs.docker.com/reference/compose-file/deploy/), [Docker runtime metrics](https://docs.docker.com/engine/containers/runmetrics/).
+Sources: [Docker Compose container specification](https://docs.docker.com/reference/compose-file/container-spec/), [Compose Deploy Specification](https://docs.docker.com/reference/compose-file/deploy/), [Docker runtime metrics](https://docs.docker.com/engine/containers/runmetrics/).
 
-## 6. Bài thực hành: kiểm tra toàn bộ project có 5 containers trên một host
+## 6. Hands-on lab: inspect an entire 5-container project on one host
 
-Lab dùng **một Docker Compose project**, gồm:
+The lab uses **one Docker Compose project** consisting of:
 
-- `web`: một Nginx để xem HTTP và thống kê tài nguyên web.
-- `cache`: một Redis có named volume và healthcheck để xem mức dùng RAM/disk.
-- `worker`: một ứng dụng shell rất nhẹ; scale thành ba replicas để quan sát tổng tăng theo số container.
+- `web`: Nginx to verify HTTP and inspect web resource stats.
+- `cache`: Redis with a named volume and healthcheck to observe RAM/disk usage.
+- `worker`: a lightweight shell container; scaled to three replicas to observe totals growing with container count.
 
-Các giới hạn đều nhỏ và workload chủ yếu **idle**, nên không phải bài stress test CPU/RAM. Mục tiêu là **tập hợp đúng containers** và đọc đúng metrics trước khi làm capacity planning.
+Limits are small and workloads are mostly **idle**, so this is not a CPU/RAM stress test. The goal is **collecting the right containers** and reading metrics accurately before doing capacity planning.
 
-### 6.1. Điều kiện an toàn
+### 6.1. Safety prerequisites
 
-Yêu cầu:
+Requirements:
 
-1. Docker Compose plugin và Docker Engine/Desktop đang chạy **Linux containers**.
-2. Có thể pull `nginx:stable-alpine`, `redis:7-alpine` và `alpine:3.20`.
-3. Docker Engine có ít nhất vài trăm MiB RAM trống cho lab; không chạy trên host gần OOM hoặc chứa dữ liệu quan trọng mà chưa được kiểm tra.
-4. Host TCP port `18080` chưa bị sử dụng.
-5. Chạy trong thư mục **riêng**, không ghép nhầm với Compose project thật.
+1. Docker Compose plugin and Docker Engine/Desktop running **Linux containers**.
+2. Ability to pull `nginx:stable-alpine`, `redis:7-alpine`, and `alpine:3.20`.
+3. Docker Engine has at least a few hundred MiB of free RAM; do not run on a host near OOM or holding unverified critical data.
+4. Host TCP port `18080` is free.
+5. Run inside a **dedicated** directory, separate from real Compose projects.
 
-Không sử dụng quyền `privileged`, Docker socket mount, secret thật hay image không rõ nguồn. Lab chỉ mở cổng HTTP trên `127.0.0.1` của host, không mở Redis ra LAN.
+No `privileged` mode, Docker socket mounts, real secrets, or unknown images are used. The lab binds HTTP only on host `127.0.0.1` and never exposes Redis to the LAN.
 
-Cấu trúc:
+Layout:
 
 ```text
 resource-project-lab/
 └── compose.yaml
 ```
 
-### 6.2. Tệp `compose.yaml`
+### 6.2. The `compose.yaml` file
 
 ```yaml
 name: resource-project-lab
@@ -483,25 +483,25 @@ volumes:
   redis_data:
 ```
 
-**Giải thích từng phần:**
+**Component breakdown:**
 
-| Thuộc tính | Lý do trong lab |
+| Attribute | Purpose in lab |
 | --- | --- |
-| `name: resource-project-lab` | Dùng một tên project rõ để lọc đúng labels và tránh đụng project khác. |
-| `cache` + named volume `redis_data` | Redis AOF có thể ghi dữ liệu bền vững; minh họa rằng disk footprint tồn tại ngoài mức RAM container. |
-| `--maxmemory 48mb` | Giới hạn **memory Redis quản lý cho dữ liệu/key** theo Redis, **khác** `mem_limit: 192m` của container. |
-| `cache.healthcheck` | Đánh giá Redis `PING` hoạt động; không bảo đảm mọi lệnh hoặc I/O disk luôn đúng. |
-| `web.ports` | Chỉ publish HTTP trên host loopback `127.0.0.1:18080` để kiểm tra cục bộ. |
-| `worker.command` | Giữ worker còn chạy với vòng ngủ nhẹ, không tạo tải CPU giả lớn. |
-| `cpus`, `mem_limit`, `pids_limit` | Đặt **giới hạn per-container** để tính toán sau khi scale. |
-| Không khai báo `container_name` | Cho phép Docker Compose tạo nhiều replicas của `worker` mà không đụng tên container cố định. |
-| `redis_data` top-level | Tách dữ liệu bền vững khỏi writable layer của container. |
+| `name: resource-project-lab` | Sets an explicit project name for accurate label filtering and avoiding collisions. |
+| `cache` + named volume `redis_data` | Redis AOF persists data; illustrates disk footprint outside container RAM. |
+| `--maxmemory 48mb` | Limits **key/data memory managed by Redis**, **distinct from** the container's `mem_limit: 192m`. |
+| `cache.healthcheck` | Checks Redis `PING`; does not guarantee all commands or disk I/O always succeed. |
+| `web.ports` | Publishes HTTP only on host loopback `127.0.0.1:18080` for local checks. |
+| `worker.command` | Keeps workers alive via lightweight sleep loop without generating artificial CPU load. |
+| `cpus`, `mem_limit`, `pids_limit` | Sets **per-container limits** to sum after scaling. |
+| No `container_name` | Lets Docker Compose create multiple `worker` replicas without fixed-name collisions. |
+| Top-level `redis_data` | Separates persistent data from container writable layers. |
 
-**Phân biệt hai giới hạn bộ nhớ Redis:** Redis `--maxmemory 48mb` kiểm soát chính sách quản lý key/value theo cơ chế Redis; memory thực của Redis process còn overhead, allocator, kết nối, AOF buffers... Vì vậy `--maxmemory` **không thay** Docker `mem_limit`, và không được cộng hai giá trị 48 MB + 192 MiB như hai khoản “đã dùng”.
+**Distinguish Redis's two memory limits:** Redis `--maxmemory 48mb` governs Redis key/value eviction; the actual Redis process also consumes allocator overhead, connections, AOF buffers, etc. Thus `--maxmemory` **does not replace** Docker's `mem_limit`, and you must never add 48 MB + 192 MiB as two separate "used" pools.
 
-### 6.3. Bước 1 — Xác minh đầu vào
+### 6.3. Step 1 — Verify inputs
 
-Từ thư mục `resource-project-lab`:
+From `resource-project-lab`:
 
 ```bash
 docker context show
@@ -512,37 +512,37 @@ docker compose config --volumes
 docker compose config
 ```
 
-Kỳ vọng có ba service `cache`, `web`, `worker` và một named volume `redis_data`. Các giá trị limits ở `config` cần phù hợp với YAML đã viết.
+Expect three services (`cache`, `web`, `worker`) and one named volume (`redis_data`). Limit values in `config` should match the YAML.
 
-**Đừng nhầm validation cấu hình với cấp tài nguyên thực tế:** `config --quiet` thành công không chắc Docker daemon có đủ RAM, image tải thành công hoặc backend đã thực thi đầy đủ các limits.
+**Do not confuse config validation with real resource allocation:** a passing `config --quiet` does not guarantee the Docker daemon has enough RAM, images pull cleanly, or the backend enforces every limit.
 
-### 6.4. Bước 2 — Xem sức chứa daemon trước khi khởi động
+### 6.4. Step 2 — Check daemon capacity before starting
 
-Trên Bash, thông tin có thể lấy từ Docker Engine:
+In Bash, inspect Docker Engine capacity:
 
 ```bash
 docker info --format \
   'NCPU={{.NCPU}} MemTotalBytes={{.MemTotal}} DockerRootDir={{.DockerRootDir}}'
 ```
 
-Giải thích:
+Explanation:
 
-- `NCPU` là CPU logic mà **daemon nhìn thấy**.
-- `MemTotalBytes` là tổng memory được daemon báo, theo bytes.
-- `DockerRootDir` cho biết nơi lưu dữ liệu Engine theo ngữ cảnh; trên Docker Desktop có thể nằm **bên trong VM** chứ không phải đường dẫn dễ truy cập từ host OS.
+- `NCPU` is the logical CPU count **visible to the daemon**.
+- `MemTotalBytes` is total memory reported by the daemon, in bytes.
+- `DockerRootDir` shows where the Engine stores data in that context; on Docker Desktop this may live **inside the VM**, not at a path directly accessible on the host OS.
 
-Lệnh này **không đo memory đang trống ngay lúc đó**. Cần công cụ hệ điều hành/VM metrics để biết host pressure, swap, filesystem usage và workloads khác. Trên máy remote, lệnh trả thông tin **daemon đích**, không phải máy chạy CLI.
+This command **does not measure currently free memory**. Use OS/VM tools to check host memory pressure, swap, filesystem free space, and sibling workloads. On a remote context, it reports **the target daemon's** info, not your CLI laptop.
 
-Kiểm tra những project/container khác đang dùng cùng host:
+Check other projects/containers sharing the host:
 
 ```bash
 docker compose ls
 docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}'
 ```
 
-Hai lệnh này có phạm vi khác nhau: `docker compose ls` liệt kê projects Compose, còn `docker ps` liệt kê running containers Docker Engine biết, kể cả containers không do Compose tạo.
+These two commands have different scopes: `docker compose ls` lists Compose projects, while `docker ps` lists all running containers known to the Docker Engine, including non-Compose containers.
 
-### 6.5. Bước 3 — Chạy ba worker replicas
+### 6.5. Step 3 — Start three worker replicas
 
 ```bash
 docker compose up -d --scale worker=3
@@ -550,11 +550,11 @@ docker compose ps
 docker compose ps -a
 ```
 
-Kỳ vọng có năm container đang chạy: một `web`, một `cache` và ba `worker`. Redis có healthcheck; nếu chưa healthy ngay, xem `docker compose ps` và `docker compose logs cache` rồi kiểm tra lại, không cố tạo thêm replicas để “sửa” Redis.
+Expect five running containers: one `web`, one `cache`, and three `worker`. Redis has a healthcheck; if not immediately healthy, inspect `docker compose ps` and `docker compose logs cache` rather than adding replicas to "fix" Redis.
 
-**Quan trọng:** lệnh `--scale worker=3` là cấu hình quy mô cho **lượt up**. Nếu lần sau gọi `up` theo model mặc định mà không chỉ định scale, cần kiểm tra số replicas mong muốn đã được giữ hay bị thay đổi theo cách Compose áp dụng cấu hình; trong CI hãy làm scale count **tường minh**.
+**Important:** `--scale worker=3` sets the scale for that **`up` run**. If a subsequent `up` omits `--scale` under a default model, verify whether the desired replica count was kept or reverted by Compose; in CI, always keep scale counts **explicit**.
 
-Quan sát tất cả containers của project bằng label:
+Inspect all project containers by label:
 
 ```bash
 docker ps \
@@ -562,19 +562,19 @@ docker ps \
   --format 'table {{.Names}}\t{{.Status}}'
 ```
 
-Lưu ý container names do Compose sinh có thể khác theo phiên bản hoặc cấu hình tương thích. Dùng nhãn project/service thay vì tự đặt giả định về hậu tố chính xác.
+Note that Compose-generated container names can vary by version or compatibility mode. Use project/service labels instead of assuming exact suffix strings.
 
-### 6.6. Bước 4 — Kiểm tra HTTP và Redis, không tạo tải nặng
+### 6.6. Step 4 — Verify HTTP and Redis without heavy load
 
-Trên host local có `curl`:
+On a local host with `curl`:
 
 ```bash
 curl --fail --silent --show-error http://127.0.0.1:18080/
 ```
 
-Kỳ vọng Nginx trả trang mặc định. Nếu dùng PowerShell có alias `curl`, có thể dùng `curl.exe`.
+Expect Nginx's default page. In PowerShell, if `curl` is aliased, invoke `curl.exe`.
 
-Redis không cần publish host port:
+Redis needs no published host port:
 
 ```bash
 docker compose exec -T cache redis-cli ping
@@ -582,66 +582,66 @@ docker compose exec -T cache redis-cli SET lab:resource-check hello
 docker compose exec -T cache redis-cli GET lab:resource-check
 ```
 
-Kỳ vọng `PONG`, `OK`, `hello`. Một số lệnh có thể ghi AOF vào `/data` trên named volume. Đây là **tải nhỏ để quan sát**, không phải phép benchmark tốc độ Redis hay dung lượng tối đa của host.
+Expect `PONG`, `OK`, and `hello`. Writes may append to AOF under `/data` on the named volume. This is a **tiny observational load**, not a Redis speed or host-capacity benchmark.
 
-### 6.7. Bước 5 — Đo từng container và tổng project
+### 6.7. Step 5 — Measure per-container and project-wide stats
 
-Đo một snapshot:
+Take a snapshot:
 
 ```bash
 docker compose stats --no-stream
 ```
 
-Sau đó thử số tổng theo CLI hỗ trợ:
+Then try the CLI aggregate total where supported:
 
 ```bash
 docker compose stats --aggregate --no-stream
 ```
 
-Nếu cần lưu dữ liệu dạng máy đọc được:
+To capture machine-readable JSON:
 
 ```bash
 docker compose stats --aggregate --no-stream --format json
 ```
 
-Kỳ vọng `--aggregate` có một dòng/tập dữ liệu mô tả **tổng usage của project**, còn `stats --no-stream` cho số liệu theo từng container để truy ra service nào tiêu thụ chính.
+Expect `--aggregate` to output a single row/record representing **the project's total usage**, while `stats --no-stream` shows per-container breakdowns to identify top consumers.
 
-Ghi lại thời điểm và bối cảnh đo:
+Record measurement timestamp and context:
 
 ```text
 Project: resource-project-lab
-Docker context: [giá trị docker context show]
+Docker context: [output of docker context show]
 Expected replicas: web=1, cache=1, worker=3
-Actual running containers: [kết quả ps]
-Snapshot time: [thời điểm lấy số]
-CPU% tổng theo stats: [số quan sát]
-Memory usage tổng: [số quan sát]
-PIDs tổng: [số quan sát]
+Actual running containers: [ps output]
+Snapshot time: [timestamp at capture]
+Total CPU% per stats: [observed value]
+Total memory usage: [observed value]
+Total PIDs: [observed value]
 ```
 
-**Không điền số lượng sử dụng giả định của bảng mục 3 vào báo cáo thật.** Con số phụ thuộc host OS, image, version, thời điểm đo, caching và background activity.
+**Never copy hypothetical numbers from Section 3's table into a real report.** Actual figures depend on host OS, images, versions, measurement timing, caching, and background activity.
 
-### 6.8. Bước 6 — Đối chiếu với ngân sách giới hạn
+### 6.8. Step 6 — Compare against the limit budget
 
-Từ `compose.yaml` và số replicas thực:
+From `compose.yaml` and actual replica counts:
 
-| Service | Số container | CPU limit tổng | RAM limit tổng | PIDs limit tổng |
+| Service | Containers | Total CPU limit | Total RAM limit | Total PIDs limit |
 | --- | ---: | ---: | ---: | ---: |
-| `cache` | 1 | 0,50 core | 192 MiB | 128 |
-| `web` | 1 | 0,50 core | 128 MiB | 64 |
-| `worker` | 3 | 0,75 core | 288 MiB | 96 |
-| **Toàn project** | **5** | **1,75 core** | **608 MiB** | **288** |
+| `cache` | 1 | 0.50 core | 192 MiB | 128 |
+| `web` | 1 | 0.50 core | 128 MiB | 64 |
+| `worker` | 3 | 0.75 core | 288 MiB | 96 |
+| **Whole project** | **5** | **1.75 cores** | **608 MiB** | **288** |
 
-Báo cáo cần có **hai hàng riêng**:
+Your report should keep **two separate rows**:
 
-- **Usage thực tế**: đọc từ `docker compose stats --aggregate --no-stream`.
-- **Limits tổng**: đọc từ `config`/`inspect` và nhân đúng replicas.
+- **Actual usage**: read from `docker compose stats --aggregate --no-stream`.
+- **Combined limits**: read from `config`/`inspect` and multiplied by actual replicas.
 
-Nếu tổng usage idle thấp hơn 608 MiB là bình thường; **608 MiB không phải RAM Docker đã cấp phát trước**. Nếu CPU usage idle gần 0%, không thể kết luận các limits đủ cho production peak. Cần load test được phê duyệt và có kiểm soát.
+Idle usage well below 608 MiB is normal; **608 MiB is not pre-allocated RAM**. Idle CPU near 0% does not prove limits are sufficient for production peaks—run approved, controlled load tests for that.
 
-### 6.9. Bước 7 — Kiểm tra giới hạn đã đến runtime
+### 6.9. Step 7 — Verify limits reached the runtime
 
-Vì `cache` chỉ có một container, trên Bash:
+Since `cache` is a single container, in Bash:
 
 ```bash
 cache_id="$(docker compose ps -q cache)"
@@ -651,35 +651,35 @@ docker inspect \
   "$cache_id"
 ```
 
-Với `mem_limit: 192m` và `cpus: "0.50"` trên Docker Engine Linux có hỗ trợ, ví dụ số tương ứng có thể là:
+With `mem_limit: 192m` and `cpus: "0.50"` on a supporting Linux Docker Engine, expected numbers look like:
 
 ```text
 MemoryBytes=201326592 NanoCpus=500000000 PidsLimit=128
 ```
 
-Đây chỉ là **kỳ vọng cho runtime/quota theo Docker memory units**, không phải lệnh tạo giới hạn; số thực tế cần lấy từ Engine. `NanoCpus=500000000` tương đương quota 0,5 CPU. `MemoryBytes` là bytes, không phải MiB.
+This is **runtime/quota expectation per Docker memory units**, not a limit-setting command; read actual figures from the Engine. `NanoCpus=500000000` equals a 0.5 CPU quota. `MemoryBytes` is in bytes, not MiB.
 
-Trên PowerShell, tránh dùng shell command substitution dạng Bash:
+In PowerShell, avoid Bash-style command substitution quirks:
 
 ```powershell
 $cacheId = docker compose ps -q cache
 docker inspect --format 'MemoryBytes={{.HostConfig.Memory}} NanoCpus={{.HostConfig.NanoCpus}} PidsLimit={{.HostConfig.PidsLimit}}' $cacheId
 ```
 
-Nếu giá trị không khớp `config`, xác minh container đã **recreate** sau khi sửa limits, Docker context có đúng, phiên bản Compose/Engine có hỗ trợ và có cấu hình override `-f` khác tác động hay không. `docker compose restart` không nhất thiết áp dụng thay đổi cấu hình tài nguyên cho container cũ.
+If values disagree with `config`, check whether containers were **recreated** after editing limits, whether Docker context is right, whether your Compose/Engine version supports them, and whether `-f` override files apply. `docker compose restart` does not apply updated resource configs to existing containers.
 
-### 6.10. Bước 8 — Đọc process tree và PIDs
+### 6.10. Step 8 — Inspect process trees and PIDs
 
 ```bash
 docker compose top
 docker compose stats --no-stream
 ```
 
-`docker compose top` hiển thị tiến trình của services, còn cột `PIDs` trong stats có thể tính **cả kernel threads**. Vì vậy tổng số dòng trong `top` không nhất thiết bằng tổng PIDs.
+`docker compose top` shows service processes, whereas `PIDs` in `stats` can count **kernel threads too**. Thus `top` row counts need not equal total `PIDs`.
 
-Nếu số PIDs tăng bất thường khi worker lặp, điều tra process/threads leak, subprocess không được reap hoặc thư viện tạo nhiều worker threads; đừng chỉ tăng `pids_limit` mà không hiểu nguyên nhân.
+If PIDs climb abnormally across worker iterations, investigate process/thread leaks, unreaped subprocesses, or libraries spawning excessive worker threads instead of blindly raising `pids_limit`.
 
-### 6.11. Bước 9 — Dung lượng Redis và toàn Docker daemon
+### 6.11. Step 9 — Redis storage and daemon-wide disk usage
 
 ```bash
 docker compose volumes
@@ -688,18 +688,18 @@ docker system df
 docker system df -v
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `docker compose volumes` liệt kê volumes mà Compose nhận diện trong project, giúp tìm đúng tên.
-- `du -sh /data` bên trong Redis container ước lượng dữ liệu tại mount path trong namespace của container; có thể khác cách Docker tính dung lượng vật lý khi có sparse files, filesystems, driver hoặc shared blocks.
-- `docker system df` và `docker system df -v` là thống kê **toàn Docker daemon**, gồm images, containers và volumes **của nhiều project**. Không được ghi tổng daemon vào mục “disk usage của project resource-project-lab” nếu host đang có dự án khác.
-- Image layers có thể **chia sẻ** giữa nhiều containers/projects. Không nhân size của image Nginx/Redis với số replicas như cách tính memory limit.
+- `docker compose volumes` lists volumes recognized by Compose in the project, helping identify exact names.
+- `du -sh /data` inside the Redis container estimates data at the mount path in its namespace; this may differ from physical disk allocation with sparse files, filesystems, drivers, or shared blocks.
+- `docker system df` and `docker system df -v` report **daemon-wide** statistics covering images, containers, and volumes **across all projects**. Never record daemon totals as "disk usage of `resource-project-lab`" on a multi-project host.
+- Image layers are **shared** across containers/projects. Never multiply Nginx/Redis image size by replica count the way you multiply memory limits.
 
-Cần kiểm tra Docker root filesystem và host/VM capacity riêng; `docker system df` cho biết mức lưu trữ Docker quản lý, **không** thay được chỉ số “còn bao nhiêu GiB trên filesystem”.
+Check the Docker root filesystem and host/VM disk free space separately; `docker system df` shows Docker-managed storage and **cannot** replace "how many GiB remain free on the filesystem."
 
-### 6.12. Bước 10 — So sánh trước và sau scale
+### 6.12. Step 10 — Compare before and after scaling
 
-Chạy lần lượt, lấy stats sau khi hệ thống ổn định:
+Run sequentially, sampling stats after the stack settles:
 
 ```bash
 docker compose up -d --scale worker=1
@@ -711,46 +711,46 @@ docker compose ps
 docker compose stats --aggregate --no-stream
 ```
 
-Bảng ngân sách theo quy mô:
+Budget table by scale:
 
-| Worker replicas | Số container tổng | CPU limits tổng | RAM limits tổng | PIDs limits tổng |
+| Worker replicas | Total containers | Total CPU limits | Total RAM limits | Total PIDs limits |
 | ---: | ---: | ---: | ---: | ---: |
-| 1 | 3 | 1,25 cores | 416 MiB | 224 |
-| 3 | 5 | 1,75 cores | 608 MiB | 288 |
-| 5 | 7 | 2,25 cores | 800 MiB | 352 |
+| 1 | 3 | 1.25 cores | 416 MiB | 224 |
+| 3 | 5 | 1.75 cores | 608 MiB | 288 |
+| 5 | 7 | 2.25 cores | 800 MiB | 352 |
 
-Dòng 5 replicas là **bài toán dự đoán**, không phải bước bắt buộc phải chạy. Không tạo thêm replicas chỉ để điền đủ bảng nếu host đang thiếu RAM/CPU.
+The 5-replica row is a **prediction exercise**, not a mandatory run step. Never spawn extra replicas just to fill out a table if the host is short on RAM/CPU.
 
-Khi worker trong lab chỉ `sleep`, số CPU/RAM **sử dụng thực tế** có thể tăng rất ít khi thêm replicas. Đó không phải lỗi phép đo; nó minh họa rằng **limits và usage khác nhau**. Với worker xử lý job thật, usage và queue latency còn phụ thuộc tải/độ song song, không thể suy ra từ ví dụ idle.
+Because lab workers just `sleep`, **actual CPU/RAM usage** barely changes when adding replicas. That is not a measurement bug; it illustrates **limits vs. usage**. For workers processing real jobs, actual usage and queue latency depend on workload and concurrency and cannot be extrapolated from an idle sleep example.
 
-### 6.13. Dọn lab mà vẫn bảo vệ dữ liệu
+### 6.13. Clean up the lab while protecting data
 
 ```bash
 docker compose down
 ```
 
-`down` mặc định dừng/gỡ containers và network của project, **giữ named volume** `redis_data`. Dữ liệu Redis AOF của lab có thể còn cho lần `up` sau.
+Default `down` stops/removes project containers and networks while **preserving the `redis_data` named volume**. Lab Redis AOF data persists for future `up` runs.
 
-Chỉ nếu bạn **chủ động muốn xóa** dữ liệu demo, đã xác nhận đúng Docker context và project:
+Only if you **explicitly want to delete** demo data and have verified the active Docker context and project:
 
 ```bash
-# CẢNH BÁO: lệnh này có thể xóa named volume redis_data của project.
+# WARNING: this command can delete the project's redis_data named volume.
 docker compose down -v
 ```
 
-Không dùng `docker system prune --volumes` hay `docker volume prune` như bước dọn thường xuyên khi Docker daemon đang chứa dữ liệu của nhiều project khác. Một tài liệu quản trị project nên phân biệt **stop containers**, **remove project resources** và **xóa dữ liệu bền vững**.
+Never use `docker system prune --volumes` or `docker volume prune` as routine cleanup when a Docker daemon holds data from multiple projects. Project runbooks should separate **stopping containers**, **removing project resources**, and **deleting persistent data**.
 
-## 7. Khi chưa có `--aggregate`: dùng số liệu từng container
+## 7. Without `--aggregate`: summing per-container metrics
 
-Trên Compose CLI cũ không hỗ trợ `--aggregate`, vẫn có thể đo theo project:
+On older Compose CLIs lacking `--aggregate`, you can still measure per project:
 
 ```bash
 docker compose stats --no-stream
 ```
 
-Hoặc lấy danh sách IDs thuộc project và truyền cho `docker stats`.
+Or fetch project container IDs and pass them to `docker stats`.
 
-### 7.1. Ví dụ Bash an toàn với tập ID của project
+### 7.1. Safe Bash example over project IDs
 
 ```bash
 #!/usr/bin/env bash
@@ -759,28 +759,28 @@ set -eu
 ids="$(docker compose ps -q)"
 
 if [ -n "$ids" ]; then
-  # IDs không chứa khoảng trắng, nhưng danh sách được tách thành arguments.
+  # IDs contain no spaces, intentionally word-split into arguments.
   # shellcheck disable=SC2086
   docker stats --no-stream $ids
 else
-  echo "Không có container đang chạy thuộc Compose project hiện tại"
+  echo "No running containers in the active Compose project"
 fi
 ```
 
-Mã được trình bày để người học có thể chạy trên Bash/Linux/WSL; **không** phù hợp nguyên xi với Windows PowerShell. `docker compose ps -q` sẽ dựa trên **Compose project hiện tại**, nên cần chạy trong đúng thư mục, dùng đúng `-p`/`-f` nếu có.
+This snippet is intended for Bash/Linux/WSL; it does **not** run verbatim in Windows PowerShell. `docker compose ps -q` targets the **active Compose project**, so run it from the right directory with matching `-p`/`-f` flags if any.
 
-Cách hiển thị/bao gồm các container đã dừng hoặc orphan phụ thuộc tùy chọn `ps` và phiên bản; để tính **usage hiện tại**, chỉ tập container **running** mới có dữ liệu CPU/RAM. Dùng `docker compose ps -a` để audit container dừng riêng.
+Whether stopped or orphan containers appear depends on `ps` flags and version; for **current usage**, only **running** containers report CPU/RAM stats. Use `docker compose ps -a` separately to audit stopped containers.
 
-### 7.2. Dùng Go template cho từng container
+### 7.2. Using Go templates per container
 
 ```bash
 docker compose stats --no-stream \
   --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.PIDs}}'
 ```
 
-Docker docs có hỗ trợ tùy chọn `--format`, nhưng các field Go template cụ thể và cách format có thể khác giữa `docker compose stats` và `docker stats` tùy CLI version. Nếu custom template không được phiên bản của bạn hỗ trợ, dùng `--format json` hoặc bảng mặc định; **không** làm pipeline phụ thuộc vào output chỉ đẹp cho người đọc khi chưa kiểm thử format.
+Docker docs support `--format`, though exact Go template fields and formatting can differ between `docker compose stats` and `docker stats` across CLI versions. If custom templates fail on your version, fall back to `--format json` or the default table; **do not** couple pipelines to human-readable tables without testing the format.
 
-Một cách ổn định cho `docker stats` theo Docker CLI reference:
+A reliable pattern for `docker stats` per Docker CLI reference:
 
 ```bash
 docker stats --no-stream \
@@ -788,29 +788,29 @@ docker stats --no-stream \
   "$(docker compose ps -q cache)"
 ```
 
-Ở ví dụ cuối, `cache` là service chỉ có một container. Với nhiều IDs, dùng danh sách arguments như mục 7.1.
+In this last example, `cache` is a single-container service. For multiple IDs, pass them as separate arguments as in Section 7.1.
 
-### 7.3. Nếu muốn tự viết trình tổng hợp trong CI
+### 7.3. Writing a custom aggregator in CI
 
-Không nhất thiết phải parse các chuỗi `"55MiB / 192MiB"` bằng phép tách dấu cách. Một công cụ tổng hợp đáng tin cậy nên:
+You do not need to split `"55MiB / 192MiB"` strings by whitespace. A reliable aggregator should:
 
-1. **Chọn đúng project** bằng Compose project labels, không bằng prefix container name.
-2. Enumerate **running container IDs** và ghi timestamp/daemon context.
-3. Lấy số liệu dạng **máy đọc được** qua Engine API hoặc output JSON của CLI được phiên bản hỗ trợ.
-4. Normalize về **bytes**, **nano-/core-equivalent CPU** và **task count** trước khi cộng.
-5. Không cộng trực tiếp `MEM %`, không dùng một số `CPU %` ngẫu nhiên làm peak.
-6. Kiểm tra containers có thể **start/stop/recreate ngay giữa hai bước lấy mẫu**; ghi nhận sample race, retry khi cần.
-7. Để thống kê network throughput, dùng delta counters có cùng container ID và chú ý reset sau recreate.
-8. Ghi cả hạn mức runtime và số usage (hai nhóm độc lập).
-9. Lưu metrics/anomaly ngắn hạn theo policy, không đưa secrets/PII từ logs vào báo cáo.
+1. **Select the exact project** via Compose project labels, not container name prefixes.
+2. Enumerate **running container IDs** and record timestamp/daemon context.
+3. Read **machine-readable** stats via Engine API or supported CLI JSON output.
+4. Normalize values to **bytes**, **nano-/core-equivalent CPU**, and **task counts** before summing.
+5. Never sum `MEM %` directly, and never treat a random `CPU %` sample as peak.
+6. Handle containers that **start/stop/recreate between sampling steps**; log sample races and retry as needed.
+7. To measure network throughput, compute deltas across counters with the same container ID, accounting for resets after recreate.
+8. Record both runtime limits and usage (two independent sets).
+9. Retain short-term metrics/anomalies per policy without leaking secrets/PII from logs into reports.
 
-Khi CLI đã hỗ trợ `docker compose stats --aggregate`, nên ưu tiên dùng chức năng đã có để giảm rủi ro tự viết parser sai đơn vị. Với monitoring dài hạn, dùng Prometheus/cAdvisor/Engine API và dashboard có mô hình đo nhất quán thay vì chụp một snapshot duy nhất.
+When your CLI already supports `docker compose stats --aggregate`, prefer the built-in flag to avoid unit-parsing bugs in custom scripts. For continuous monitoring, use Prometheus/cAdvisor/Engine API and dashboards with consistent metric definitions instead of single snapshots.
 
-## 8. Đối chiếu project với sức chứa host và các project khác
+## 8. Comparing the project against host capacity and sibling projects
 
-### 8.1. Tổng project không phải tổng host
+### 8.1. Project total is not host total
 
-Ví dụ cùng daemon chạy:
+Suppose one daemon runs:
 
 ```text
 Docker Engine (1 host)
@@ -824,73 +824,73 @@ Docker Engine (1 host)
 ├── project ci-run-17
 │   ├── tests
 │   └── redis
-└── container standalone (không thuộc Compose project)
+└── standalone container (not part of any Compose project)
 ```
 
-`docker compose stats --aggregate` trong thư mục lab **không báo** mức sử dụng của `analytics`, `ci-run-17` hoặc container standalone. Muốn lập kế hoạch khả năng chịu tải **host**, phải xem các workload này cùng với host OS.
+Running `docker compose stats --aggregate` inside the lab directory **does not report** usage from `analytics`, `ci-run-17`, or the standalone container. To plan **host** capacity, inspect all of those workloads alongside the host OS.
 
-Nếu CLI hỗ trợ, có thể sử dụng:
+If supported by your CLI, you can run:
 
 ```bash
 docker compose stats --all-projects --aggregate --no-stream
 ```
 
-Theo CLI reference, `--all-projects` hiển thị containers của **mọi Compose projects** theo project, và `--aggregate` tổng hợp từng project; các tùy chọn này áp dụng với output `table`/`json`. Tuy nhiên nó vẫn **không bao gồm mọi tài nguyên ngoài Docker hoặc container standalone như một Compose project**. Dùng `docker stats --no-stream` để nhìn mọi running containers và OS metrics để nhìn host.
+Per CLI reference, `--all-projects` displays containers across **all Compose projects** grouped by project, and `--aggregate` aggregates per project; both work with `table`/`json` outputs. Even so, it **excludes non-Docker processes and standalone containers outside Compose projects**. Use `docker stats --no-stream` to view all running containers and OS metrics to view the host.
 
-**Phân biệt:** `docker compose ls` cho danh sách Compose projects nhưng **không phải** báo cáo RAM/CPU. `docker system df` cho disk toàn daemon nhưng **không phải** CPU/RAM của host.
+**Distinction:** `docker compose ls` lists Compose projects, **not** RAM/CPU usage. `docker system df` shows daemon-wide disk usage, **not** host CPU/RAM.
 
-### 8.2. Docker host và VM có sức chứa khác
+### 8.2. Docker hosts and VMs differ in capacity
 
-- **Linux Docker Engine native**: cgroups sử dụng tài nguyên kernel/host Linux, nhưng vẫn có Docker daemon, hệ thống log và các process ngoài Docker.
-- **Docker Desktop trên Windows/macOS**: Linux containers chạy qua VM/backend; CPU/RAM mà daemon nhìn thấy có thể do Settings/VM/WSL limits áp đặt.
-- **Docker context từ xa**: `docker info` và `docker stats` phản ánh **server Docker Engine**, không phải laptop.
-- **Rootless Docker**: khả năng áp dụng resource limits phụ thuộc cgroup delegation/controller, có thể khác môi trường rootful.
-- **Windows containers**: một số cột như `MEM %` hoặc `PIDs` trong Docker CLI có khác biệt hoặc không có; bài lab Linux không áp dụng nguyên xi.
+- **Native Linux Docker Engine**: cgroups draw on the Linux host's kernel/resources alongside the Docker daemon, logging, and non-Docker processes.
+- **Docker Desktop on Windows/macOS**: Linux containers run inside a VM/backend; CPU/RAM visible to the daemon reflect Desktop/VM/WSL limits.
+- **Remote Docker context**: `docker info` and `docker stats` reflect **the remote Docker Engine server**, not your laptop.
+- **Rootless Docker**: enforcing resource limits depends on cgroup delegation/controllers and can differ from rootful setups.
+- **Windows containers**: columns like `MEM %` or `PIDs` behave differently or may be absent in Docker CLI; Linux lab steps do not apply verbatim.
 
-Trước khi chốt sức chứa, ghi lại **Docker Engine version, Compose version, OS/cgroup mode, Docker context và khả năng tài nguyên của daemon**. Cùng một Compose file có thể không tạo ra kết quả đo giống nhau trên mọi nền tảng.
+Before finalizing capacity numbers, record **Docker Engine version, Compose version, OS/cgroup mode, Docker context, and daemon resource capacity**. The same Compose file can yield different measurements across platforms.
 
-### 8.3. Nếu tổng CPU limits vượt CPU host
+### 8.3. When combined CPU limits exceed host CPUs
 
-Giả sử daemon có 4 CPU logic nhưng bạn cấu hình tám worker với `cpus: "1.0"` mỗi worker, cộng giới hạn = 8 core-equivalents:
+Suppose a daemon has 4 logical CPUs, yet you configure eight workers with `cpus: "1.0"` each, totaling 8 core-equivalents:
 
-- Đây là **overcommit** về tổng khả năng tiêu thụ CPU đồng thời.
-- Docker không nhất thiết từ chối tạo container chỉ vì tổng quota > số CPU host.
-- Khi tất cả đều bận, scheduler phải chia sẻ CPU; latency và throughput có thể xấu đi, CPU time bị throttle theo quota, hàng đợi dài.
-- Khi chỉ một vài worker bận, tổng usage có thể thấp và hệ thống vẫn chạy được.
-- Capacity planning phải xét **concurrency/peak thực tế**, không chỉ tổng limits.
+- This is **overcommit** on potential simultaneous CPU consumption.
+- Docker does not reject container creation merely because summed quotas exceed host CPUs.
+- When all workers run busy, the scheduler slices CPU time; latency and throughput degrade, CPU time gets throttled per quota, and queues grow.
+- When only a couple of workers are busy, total usage stays low and the system runs fine.
+- Capacity planning must account for **actual concurrent peaks**, not just summed limits.
 
-**Không đánh đồng overcommit cấu hình với lỗi tức thời.** Nó là rủi ro cần đo dưới tải phù hợp và có headroom.
+**Do not equate configured overcommit with immediate failure.** It is a risk to test under realistic load and manage with headroom.
 
-### 8.4. Nếu tổng memory limits vượt RAM host
+### 8.4. When combined memory limits exceed host RAM
 
-Ví dụ 8 containers × 1 GiB RAM limit trên host chỉ có 4 GiB RAM khả dụng:
+Example: 8 containers × 1 GiB RAM limit on a host with only 4 GiB usable RAM:
 
-- Cấu hình có thể vẫn tạo/start được vì limits không phải pre-allocation.
-- Khi tất cả tăng RAM cùng lúc, host/VM có thể rơi vào memory pressure, swap, OOM hoặc kill process.
-- `mem_reservation` không bảo đảm rằng một Docker Engine local đã giữ trước đủ RAM vật lý.
-- Host còn overhead của OS/daemon, page cache, DB buffers, kernel và project khác.
-- Nếu một container vượt **giới hạn riêng** 1 GiB, nó có thể OOM ngay cả khi host còn RAM.
+- All containers can still create/start because limits are not pre-allocations.
+- If all grow RAM usage together, the host/VM enters memory pressure, swapping, OOM, or process kills.
+- `mem_reservation` does not guarantee a local Docker Engine pre-reserved physical RAM.
+- The host still carries OS/daemon overhead, page cache, DB buffers, kernel memory, and sibling projects.
+- If a single container exceeds its **own** 1 GiB limit, it can OOM even while the host has free RAM.
 
-**Hai sự cố khác nhau:** OOM trong container do giới hạn per-container; OOM/pressure toàn host do cộng mọi workload. Cần kiểm tra cả container `OOMKilled` và host/kernel/VM metrics.
+**Two separate failure modes:** per-container OOM from individual caps versus host-wide OOM/pressure from combined workloads. Inspect both container `OOMKilled` flags and host/kernel/VM metrics.
 
-## 9. Disk, logs, volumes và I/O: những tài nguyên không nằm trong bảng RAM
+## 9. Disk, logs, volumes, and I/O: resources outside the RAM table
 
-Để nói “project sử dụng tổng tài nguyên trên host”, không thể dừng ở `docker compose stats`. Một project có thể dùng RAM thấp nhưng làm Docker filesystem đầy do image layers, WAL/AOF, dữ liệu backup, logs hoặc writable layers.
+To state "total host resources used by the project," you cannot stop at `docker compose stats`. A project with low RAM usage can still fill the Docker filesystem via image layers, WAL/AOF, backups, logs, or writable layers.
 
-### 9.1. Phân biệt bốn nhóm lưu trữ
+### 9.1. Distinguish four storage groups
 
-| Nhóm | Ví dụ | Theo dõi bằng gì? | Cẩn trọng |
+| Group | Examples | How to track | Caution |
 | --- | --- | --- | --- |
-| **Image layers** | Layers của Redis/Nginx/Alpine. | `docker system df -v`, `docker image ls`. | Images có thể được chia sẻ giữa nhiều containers và projects; không nhân size image theo replicas. |
-| **Container writable layer** | File tạm ứng dụng viết ngoài volume. | `docker ps --size`, `docker system df -v`. | Không nhất thiết tính đủ logs, mounted volumes hoặc filesystem khác. |
-| **Volumes / bind mounts** | Redis AOF trong `redis_data`, PostgreSQL data directory. | `docker compose volumes`, `docker volume inspect`, `du` trong mount/container hoặc host nơi được phép. | `docker volume inspect` chủ yếu cho metadata/mountpoint, không tự báo dung lượng sử dụng chính xác. |
-| **Container logs / daemon data** | Stdout/stderr logs, build cache, metadata Engine. | Log driver config, `docker system df`, kiểm tra filesystem/VM. | Log files có thể chiếm đĩa lớn dù app dùng ít memory; driver/backend khác nhau. |
+| **Image layers** | Layers of Redis/Nginx/Alpine. | `docker system df -v`, `docker image ls`. | Images can be shared across containers and projects; never multiply image size by replica count. |
+| **Container writable layer** | Temp files written outside volumes. | `docker ps --size`, `docker system df -v`. | Does not necessarily cover logs, mounted volumes, or external filesystems. |
+| **Volumes / bind mounts** | Redis AOF in `redis_data`, PostgreSQL data dir. | `docker compose volumes`, `docker volume inspect`, `du` inside mount/container or host where permitted. | `docker volume inspect` shows metadata/mountpoints, not exact space used. |
+| **Container logs / daemon data** | Stdout/stderr logs, build cache, Engine metadata. | Log driver config, `docker system df`, filesystem/VM checks. | Log files can consume huge disk even when app RAM is tiny; drivers/backends vary. |
 
-Một replica worker dùng cùng một image có thể tăng **writable layers và logs**, nhưng không bắt Docker lưu một **bản sao đầy đủ của toàn bộ shared image layers** cho mỗi container.
+Adding a worker replica using the same image can increase **writable layers and logs**, without forcing Docker to store **a full duplicate copy of shared image layers** per container.
 
-### 9.2. Những lệnh kiểm tra phù hợp
+### 9.2. Appropriate inspection commands
 
-Trong thư mục project lab:
+Inside the lab project directory:
 
 ```bash
 docker compose volumes
@@ -903,16 +903,16 @@ docker system df
 docker system df -v
 ```
 
-Cách giải thích:
+How to interpret:
 
-- `du -sh /data` là kích thước logic của dữ liệu tại mount path từ trong container Redis; không nhất thiết là toàn bộ disk footprint hoặc mức byte đã ghi vật lý.
-- `docker ps --size` giúp xem writable size của container; không bao gồm đầy đủ volumes/logs/shared image layers.
-- `docker system df -v` báo global Docker daemon, phân biệt shared/unique image size và local volumes khi backend hỗ trợ. **Đừng gán tổng toàn daemon cho project** khi có nhiều projects.
-- Với `bind mount`, dữ liệu nằm ở host path và có thể không được `docker system df` tổng hợp như local Docker-managed volume. Cần đo ở filesystem host phù hợp.
+- `du -sh /data` is the logical data size at that mount path inside the Redis container; it may differ from total physical disk blocks written.
+- `docker ps --size` inspects container writable sizes; it excludes volumes, logs, and shared image layers.
+- `docker system df -v` is global to the Docker daemon, separating shared/unique image sizes and local volumes where supported. **Never attribute the daemon-wide total to one project** on multi-project hosts.
+- For `bind mounts`, data sits at a host path and may not be summed by `docker system df` like Docker-managed local volumes. Measure on the host filesystem directly.
 
-**Không có một phép cộng duy nhất hoàn hảo cho “disk usage sở hữu độc quyền bởi Compose project”** nếu nhiều project cùng dùng image layers, shared external volumes hoặc host bind directories. Hãy ghi rõ phân bổ theo ownership và phần dùng chung.
+**There is no single perfect sum for "disk exclusively owned by one Compose project"** when multiple projects share image layers, external volumes, or host bind directories. Report ownership and shared layers explicitly.
 
-### 9.3. Kiểm tra volume mà không xóa dữ liệu
+### 9.3. Inspect volumes without deleting data
 
 ```bash
 docker compose volumes
@@ -920,9 +920,9 @@ docker volume ls \
   --filter "label=com.docker.compose.project=resource-project-lab"
 ```
 
-Với named volumes do Compose tạo theo project, Docker thường gắn project label. Nhưng **external volume dùng chung** có thể không có label đó; đừng hiểu “không thấy trong list” là không được mount hoặc dữ liệu đã mất.
+Compose-created named volumes normally carry project labels. However, **shared external volumes** may lack that label; do not assume "missing from filtered list" means unmounted or deleted data.
 
-Để xem mount thực tế của singleton service `cache`:
+To inspect actual mounts on singleton service `cache`:
 
 ```bash
 docker inspect \
@@ -930,95 +930,95 @@ docker inspect \
   "$(docker compose ps -q cache)"
 ```
 
-Lệnh trả metadata về mountpoints, sources, destinations, types và quyền đọc/ghi. Không dùng đường dẫn mountpoint để tự xóa file trên host. Với Docker Desktop/remote volume drivers, mountpoint có thể không trực tiếp truy cập từ máy chạy Docker CLI.
+This outputs mountpoint metadata, sources, destinations, types, and RW/RO flags. Never use raw mountpoint paths to delete host files manually. With Docker Desktop or remote volume drivers, mountpoints may not even be directly reachable from the CLI machine.
 
-### 9.4. Đừng nhầm `BLOCK I/O` với disk usage
+### 9.4. Do not confuse `BLOCK I/O` with disk usage
 
-Ví dụ Docker stats báo:
+Suppose Docker stats shows:
 
 ```text
 BLOCK I/O  120MB / 80MB
 ```
 
-Điều này **không** có nghĩa volume chiếm 200 MB. Đó là số byte I/O đọc/ghi theo cách Docker/cgroups đo. Có thể đọc cùng dữ liệu nhiều lần mà disk footprint không tăng; hoặc một file lớn nằm trên volume nhưng ít được đọc trong cửa sổ quan sát.
+This does **not** mean the volume occupies 200 MB. It counts read/written bytes tracked by Docker/cgroups. Reading the same data repeatedly grows `BLOCK I/O` without expanding disk usage; conversely, a large idle file on a volume shows low `BLOCK I/O` during the observation window.
 
-Để biết disk saturation, cần thêm metrics về device throughput, IOPS, I/O latency và filesystem free space. Các dữ liệu đó phụ thuộc Linux host/VM/volume driver, không thể suy từ một cột `BLOCK I/O`.
+To assess disk saturation, collect device throughput, IOPS, I/O latency, and filesystem free space. Those depend on the Linux host/VM/volume driver and cannot be inferred from `BLOCK I/O` alone.
 
-### 9.5. Dự phòng log và AOF/WAL
+### 9.5. Plan for logs and AOF/WAL growth
 
-Khi worker tăng replicas:
+When scaling worker replicas up:
 
-- Số nguồn sinh log thường tăng.
-- Log trong daemon có thể tăng theo throughput/job count, kể cả memory per-worker thấp.
-- Redis AOF hoặc PostgreSQL WAL có thể tăng trong thời gian backup/replication/rewrite.
-- Container crash/restart liên tục có thể sinh nhiều log dù tổng CPU snapshot thấp.
+- The number of log emitters increases.
+- Daemon log files can grow with throughput/job counts even when per-worker memory is tiny.
+- Redis AOF or PostgreSQL WAL can grow during backups, replication, or rewrites.
+- Crash/restart loops can generate massive logs even when snapshot CPU appears low.
 
-Cân nhắc log rotation phù hợp với log driver đã chọn và retention policy của tổ chức. **Không xóa thủ công dữ liệu trong Docker root directory hoặc volume database** để giải phóng dung lượng khi chưa hiểu tính nhất quán/backup.
+Configure log rotation appropriate to your log driver and retention policy. **Never manually delete files inside Docker's root directory or database volumes** to free space without understanding consistency and backups.
 
-### 9.6. NET I/O: traffic nội bộ và băng thông host
+### 9.6. NET I/O: internal traffic vs. host bandwidth
 
-Giả sử worker gửi 100 MB dữ liệu tới cache **trên cùng network project**:
+Suppose a worker sends 100 MB of data to `cache` **on the same project network**:
 
-- Worker có thể hiển thị TX ~100 MB.
-- Cache có thể hiển thị RX ~100 MB.
-- Cộng TX+RX của cả hai thành **200 MB gửi qua internet** sẽ là cách hiểu sai.
+- The worker may report TX ~100 MB.
+- `cache` may report RX ~100 MB.
+- Adding TX+RX to claim **200 MB sent over the internet** is a misunderstanding.
 
-Traffic nội bộ có thể vẫn tạo load cho virtual networking/kernel, nhưng nó khác với egress ra internet/bên ngoài host. Khi đánh giá network capacity, tách:
+Internal traffic still exercises virtual networking/kernel paths, yet it differs from external/internet egress. When assessing network capacity, separate:
 
-1. Container-to-container traffic trên Docker network.
-2. Ingress/egress qua published ports hoặc routing ra host khác.
-3. Traffic ra registry/build/pull image, không nhất thiết thuộc quá trình app đang chạy.
-4. Tốc độ hiện tại tính qua delta counters cùng container ID và cùng khoảng thời gian.
+1. Container-to-container traffic on Docker networks.
+2. Ingress/egress across published ports or off-host routing.
+3. Image registry/build/pull traffic unrelated to steady-state app traffic.
+4. Instantaneous rates computed via counter deltas over the same container ID and interval.
 
-Counters có thể reset khi container recreate. Khi đo peak network rate, dùng monitoring theo thời gian, không cộng mù `NET I/O` từ containers được tái tạo ở các thời điểm khác nhau.
+Counters reset when containers are recreated. For peak network rates, use time-series monitoring rather than blindly summing `NET I/O` across containers recreated at different times.
 
-## 10. Quy trình quyết định có thể scale trên một host hay không
+## 10. Decision workflow: can you scale on one host?
 
-### 10.1. Đừng dựa vào một snapshot idle
+### 10.1. Never decide from an idle snapshot
 
-Một kết quả `docker compose stats --aggregate --no-stream` khi mọi worker `sleep` không phản ánh chi phí của worker xử lý 1000 jobs cùng lúc.
+A `docker compose stats --aggregate --no-stream` reading while every worker sleeps does not reflect the cost of workers processing 1,000 jobs concurrently.
 
-Đề xuất quy trình:
+Recommended process:
 
-1. **Xác định workload**: request rate, job concurrency, database connection counts, cache hit/miss và dữ liệu.
-2. **Đo baseline**: project lúc idle/traffic bình thường, theo từng service và aggregate.
-3. **Đo peak có kiểm soát**: test trên môi trường riêng được phê duyệt, tăng tải từng mức; không stress production bằng vòng lặp vô hạn.
-4. **Quan sát host**: CPU utilization, memory pressure, swap, disk free, I/O latency và projects khác.
-5. **Quan sát ứng dụng**: response time, error rate, queue lag, retries, Redis/PostgreSQL latency và throughput.
-6. **Đọc limits**: inspect `mem_limit`/`cpus`/`pids_limit` đã áp dụng; tìm throttling/OOM.
-7. **Tính budget mới**: số replicas mới nhân limit và peak per replica; thêm overhead/dự phòng.
-8. **Thử scale từng bước**: xác minh health, không mở cổng host trùng, không chia sẻ data directory sai.
-9. **Chốt ngưỡng cảnh báo**: theo SLO/SLI thực tế; không dùng một ngưỡng CPU cố định cho mọi ứng dụng.
-10. **Định kỳ đánh giá lại**: khi image, data size, config, Compose version hoặc host capacity thay đổi.
+1. **Characterize the workload**: request rates, job concurrency, DB connection counts, cache hit/miss ratios, and data sizes.
+2. **Measure baseline**: idle and normal-load project stats, both per service and aggregated.
+3. **Measure controlled peaks**: on an approved isolated environment, step up load gradually; never stress production with unbounded loops.
+4. **Watch the host**: CPU utilization, memory pressure, swap, free disk, I/O latency, and sibling projects.
+5. **Watch the app**: response times, error rates, queue lag, retries, Redis/PostgreSQL latency, and throughput.
+6. **Verify limits**: inspect enforced `mem_limit`/`cpus`/`pids_limit`; look for throttling/OOM.
+7. **Compute new budget**: new replica counts × limits and peak per replica, plus overhead/headroom.
+8. **Scale incrementally**: verify health, avoid host port collisions, and avoid unsafe shared data directories.
+9. **Set alert thresholds**: base them on real SLOs/SLIs rather than a single arbitrary CPU % across all apps.
+10. **Re-evaluate periodically**: whenever images, data volumes, configs, Compose versions, or host capacity change.
 
-### 10.2. Từ số liệu sang quyết định
+### 10.2. Turning metrics into a scaling decision
 
-Ví dụ minh họa một báo cáo trước scale:
+Illustrative pre-scale report example:
 
 ```text
 Project: example-service
 Daemon capacity: 4 vCPU, 4 GiB
-Other workloads: nhiều project, peak khoảng 1.5 GiB
-Current app: 2 workers, CPU usage tăng theo tải, peak memory 220 MiB/worker
-Plan: tăng lên 4 workers
+Other workloads: sibling projects, peak ~1.5 GiB
+Current app: 2 workers, CPU scales with load, peak memory 220 MiB/worker
+Plan: scale to 4 workers
 Per-worker memory cap: 256 MiB
 Expected additional finite memory caps: 2 * 256 MiB = 512 MiB
-Expected additional peak working set: khoảng 2 * 220 MiB = 440 MiB
+Expected additional peak working set: ~2 * 220 MiB = 440 MiB
 ```
 
-**Cẩn trọng:** `220 MiB/worker` là giá trị giả định dùng để minh họa. Không dùng nó như một số tham chiếu chung cho mọi worker.
+**Caution:** `220 MiB/worker` is a hypothetical illustrative value. Never use it as a generic reference for real workers.
 
-Cần so sánh thêm:
+Also compare:
 
-- Peak đồng thời của database/cache và các containers khác, không chỉ peak của workers.
-- Host/VM RAM còn lại sau khi trừ OS/daemon/kernel/page cache cần thiết.
-- CPU contention, DB connection pool, network/disk I/O và số file descriptors.
-- Nếu mỗi replica có `ports` publish host port cố định, scale có thể fail do tranh cổng ngay cả khi còn RAM.
-- Nếu các replicas cùng mount một data directory database theo kiểu nhiều writer, scale có thể phá dữ liệu dù ngân sách RAM/CPU đủ.
+- Concurrent peaks of the database/cache and other containers—not just workers.
+- Remaining host/VM RAM after reserving OS/daemon/kernel/page cache needs.
+- CPU contention, DB connection pools, network/disk I/O, and file descriptor counts.
+- If replicas publish fixed host `ports`, scaling fails on port contention even with ample RAM.
+- If replicas co-mount a database data directory as multiple writers, scaling can corrupt data despite ample RAM/CPU.
 
-### 10.3. Công thức ước lượng tăng thêm
+### 10.3. Incremental budget formulas
 
-Khi tăng worker từ `N_old` lên `N_new` với mức per-container cố định:
+When scaling workers from `N_old` to `N_new` with fixed per-container limits:
 
 \[
 \Delta C_{\text{limits}} = (N_{\text{new}}-N_{\text{old}}) \times cpu_{\text{worker}}
@@ -1028,40 +1028,40 @@ Khi tăng worker từ `N_old` lên `N_new` với mức per-container cố địn
 \Delta M_{\text{limits}} = (N_{\text{new}}-N_{\text{old}}) \times mem_{\text{worker}}
 \]
 
-Ví dụ từ 3 lên 5 workers trong lab:
+Example going from 3 to 5 workers in the lab:
 
 ```text
-Số replicas tăng = 5 - 3 = 2
-CPU limits tăng  = 2 * 0.25 = 0.50 core
-RAM limits tăng  = 2 * 96 MiB = 192 MiB
-PIDs limits tăng = 2 * 32 = 64 tasks
+Added replicas   = 5 - 3 = 2
+Added CPU limits = 2 * 0.25 = 0.50 core
+Added RAM limits = 2 * 96 MiB = 192 MiB
+Added PID limits = 2 * 32 = 64 tasks
 ```
 
-Đây là **ngân sách tăng theo cấu hình**. Usage thực tế phụ thuộc workload, shared caches, image/runtime overhead và số worker đang xử lý công việc. Khi tính host capacity, lấy mức **dự kiến đồng thời**, không dùng quota như lời hứa mọi container sẽ tự phân chia CPU/RAM công bằng.
+This is the **configured budget increase**. Actual usage depends on workload, shared caches, image/runtime overhead, and active worker concurrency. When checking host capacity, budget for **expected concurrent peaks** rather than treating quotas as guarantees that containers share CPU/RAM evenly.
 
-### 10.4. Có nên scale API, worker hay database?
+### 10.4. Should you scale APIs, workers, or databases?
 
-- **Stateless API/worker** thường có thể scale ngang nếu không dùng fixed `container_name`/host ports và không chia sẻ file writable sai cách.
-- **Database** không nên scale như worker stateless bằng `--scale db=3` rồi mount chung một data directory; replication/leader election/quorum cần thiết kế DB-specific.
-- **Redis** cũng cần topology replication/cluster rõ ràng; ba container Redis độc lập không tự trở thành một cluster nhất quán.
-- **Background job workers** có thể scale nếu broker xử lý phân phối, idempotency/ack, giới hạn concurrency và DB connection pools phù hợp.
-- Tăng replicas có thể tăng kết nối tới DB, làm DB hoặc disk thành bottleneck trước CPU host.
+- **Stateless APIs/workers** can generally scale horizontally if they avoid fixed `container_name`/host ports and unsafe shared writable files.
+- **Databases** must not be scaled like stateless workers with `--scale db=3` sharing one data directory; replication/leader election/quorum require DB-specific designs.
+- **Redis** also needs explicit replication/cluster topology; three independent Redis containers do not automatically form a consistent cluster.
+- **Background job workers** scale well when the broker handles distribution, idempotency/acks, concurrency limits, and DB pool sizing.
+- Adding replicas increases DB connections, which can turn the DB or disk into the bottleneck long before host CPU saturates.
 
-**Tổng tài nguyên là điều kiện cần, không đủ.** Một host còn nhiều RAM nhưng database chỉ chịu 50 connections hoặc disk quá chậm vẫn có thể làm cả project suy giảm.
+**Total resource capacity is necessary, not sufficient.** A host with plenty of free RAM whose database allows only 50 connections or whose disk is slow will still degrade as a whole.
 
-## 11. Đo tài nguyên trong CI và môi trường nhiều project
+## 11. Measuring resources in CI and multi-project environments
 
-### 11.1. Mỗi job nên dùng project name riêng
+### 11.1. Every job needs its own project name
 
-Hai CI jobs cùng một Docker host có thể đều chạy service `web`, `cache` và `worker`. Nếu cùng project name, chúng có nguy cơ dùng chung containers/network/volumes. Tạo project name hợp lệ riêng cho từng job.
+Two CI jobs on the same Docker host may both define `web`, `cache`, and `worker`. Sharing a project name risks sharing containers, networks, and volumes. Assign a unique valid project name per job.
 
-Ví dụ trên Bash:
+Bash example:
 
 ```bash
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# Trong CI thực, cấp ID duy nhất; fallback dùng để thử tuần tự.
+# In real CI, supply a unique ID; fallback is for sequential local trials.
 project="ci_resource_${CI_JOB_ID:-local}"
 
 cleanup() {
@@ -1077,88 +1077,88 @@ docker compose -p "$project" up -d --scale worker=3
 docker compose -p "$project" ps
 docker compose -p "$project" stats --no-stream
 
-# Trên Compose CLI có hỗ trợ --aggregate:
+# On Compose CLIs supporting --aggregate:
 docker compose -p "$project" stats --aggregate --no-stream
 ```
 
-**Không dùng nguyên script này nếu CLI chưa hỗ trợ `--aggregate`**: khi flag không tồn tại lệnh sẽ trả lỗi; kiểm tra `docker compose stats --help` trước. Với CI song song, thay fallback `local` bằng job ID thực sự duy nhất.
+**Do not run this verbatim if your CLI lacks `--aggregate`**: unsupported flags exit with an error; check `docker compose stats --help` first. In parallel CI, replace the `local` fallback with a guaranteed unique job ID.
 
-Script dọn bằng `down` nhưng **không có `-v`** để tránh xóa nhầm dữ liệu. Nếu CI hoàn toàn disposable và muốn xóa named volumes của chính job, phải xác định chính sách riêng, xác minh Docker context/project và kết quả backup/artifacts trước khi dùng `-v`.
+The cleanup runs `down` **without `-v`** to avoid accidental data loss. If CI jobs are strictly disposable and should delete their own named volumes, define that policy explicitly and verify Docker context, project name, and artifact collection before passing `-v`.
 
-### 11.2. Lập ngân sách nhiều jobs cùng host
+### 11.2. Budgeting multiple jobs on one host
 
-Giả sử một job lab dùng ngân sách RAM tối đa cấu hình 608 MiB, ba jobs chạy đồng thời trên một daemon:
+Suppose one lab job has a configured finite RAM cap budget of 608 MiB, and three jobs run concurrently on one daemon:
 
 ```text
 3 jobs × 608 MiB finite limits/job = 1824 MiB finite limits
 ```
 
-Con số 1824 MiB **chưa bao gồm** OS, daemon, test process ngoài stack, build containers, cache, logs, image extraction và job khác. Nếu còn một container không giới hạn RAM, dự báo maximum host bằng phép cộng trên **không có cận trên hữu hạn**.
+That 1824 MiB **excludes** the OS, daemon, non-stack test runners, build containers, caches, logs, image extraction, and other jobs. If even one container has no RAM limit, the host maximum **has no finite upper bound** from this sum.
 
-Với CI shared runner, có thể giới hạn số jobs Docker chạy đồng thời và cấp tài nguyên/VM phù hợp. Tăng `COMPOSE_PARALLEL_LIMIT` hoặc dùng `up --scale` không làm host có thêm RAM; chỉ thay số thao tác/container song song.
+On shared CI runners, limit concurrent Docker jobs and size runner VMs appropriately. Raising `COMPOSE_PARALLEL_LIMIT` or calling `up --scale` does not give the host extra RAM; it only changes parallel operations/containers.
 
-### 11.3. Lưu kết quả dưới dạng snapshot có nguồn rõ ràng
+### 11.3. Save snapshots with clear provenance
 
-Một dòng trong report nên lưu:
+Each report entry should record:
 
-| Thuộc tính | Ví dụ |
+| Field | Example |
 | --- | --- |
-| Timestamp | 2026-11-30T12:00:00+07:00 (chỉ minh họa). |
-| Docker context | Tên context từ `docker context show`. |
-| Project name | `resource-project-lab` hoặc job ID. |
-| Compose/Engine version | Output version tại thời điểm đo. |
-| Container count | Tổng running replicas, one-off và orphans đã xác minh. |
-| CPU/memory usage | Kết quả `stats --aggregate --no-stream` theo định nghĩa CLI. |
-| Configured limits | Từ Compose model và `docker inspect` cho containers thực. |
-| Disk footprint | Tách daemon total, volume usage/ownership và filesystem free. |
-| Workload | Idle/normal/peak; kèm request rate hoặc job concurrency nếu có. |
-| Khác biệt nền tảng | Native Linux, Docker Desktop, remote daemon, rootless. |
+| Timestamp | `2026-11-30T12:00:00+07:00` (illustrative only). |
+| Docker context | Context name from `docker context show`. |
+| Project name | `resource-project-lab` or job ID. |
+| Compose/Engine version | Version output at measurement time. |
+| Container count | Verified running replicas, one-offs, and orphans. |
+| CPU/memory usage | Output of `stats --aggregate --no-stream` per CLI definitions. |
+| Configured limits | From Compose model and `docker inspect` of actual containers. |
+| Disk footprint | Daemon total separated from volume usage/ownership and free filesystem space. |
+| Workload | Idle/normal/peak, plus request rate or job concurrency if known. |
+| Platform notes | Native Linux, Docker Desktop, remote daemon, rootless. |
 
-Không dùng thời điểm minh họa trên làm timestamp thực: lấy timestamp từ đồng hồ của hệ thống đo khi lập report. Trong workflow tự động, giữ metadata đủ để tái hiện chênh lệch giữa hai lần chạy.
+Never copy the illustrative timestamp above into a real report: read the clock on the measuring system at capture time. In automated pipelines, keep enough metadata to explain differences across runs.
 
-### 11.4. Không coi aggregate là một hệ thống monitoring dài hạn
+### 11.4. Do not treat aggregate snapshots as long-term monitoring
 
-`--aggregate --no-stream` là **snapshot hữu ích**, nhưng:
+`--aggregate --no-stream` is a **useful snapshot**, yet:
 
-- Không tự cung cấp lịch sử 24h, 7 ngày hoặc peak/p95.
-- Không biết một OOM spike đã xảy ra giữa hai lần đo.
-- Không biết SLO/latency của API có giảm khi CPU throttling.
-- Không phân biệt rõ từng network flow đi internet hay nội bộ.
-- Không phản ánh đầy đủ filesystem/free space, image layers/shared logs.
+- It provides no 24-hour or 7-day history or p95/peak trends.
+- It will not catch an OOM spike that happened between polls.
+- It will not tell you whether API latency/SLOs dropped under CPU throttling.
+- It does not distinguish internet egress from internal network flows.
+- It does not show full filesystem free space or shared image/log footprints.
 
-Khi cần giám sát liên tục, thu metrics bằng Engine API/cgroups và công cụ monitoring được phê duyệt; gắn labels project/service/container để drill down, theo dõi cảnh báo resource saturation và ứng dụng. Định nghĩa metric phải nhất quán để tổng không double-count.
+For continuous monitoring, collect metrics via the Engine API/cgroups and approved monitoring tools; attach project/service/container labels for drill-downs and alert on both resource saturation and application health. Keep metric definitions consistent to avoid double-counting.
 
-## 12. Bảng chẩn đoán các tình huống tài nguyên thực tế
+## 12. Diagnostic table for real-world resource issues
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra/khắc phục |
+| Symptom | Common cause | Check/fix |
 | --- | --- | --- |
-| `docker compose stats` không hiển thị gì | Không có container running trong project đang chọn; sai `-p`, `-f` hoặc Docker context. | `docker context show`, `docker compose ps -a`, `docker compose config --services`. |
-| `stats --aggregate` báo unknown flag | Compose CLI chưa có chức năng tổng hợp này. | `docker compose version`, `stats --help`; dùng `stats --no-stream` và tổng hợp thủ công/Engine API. |
-| Có ba services nhưng `stats` hiển thị năm containers | Một service được scale nhiều replicas. | `docker compose ps`/labels, đếm replica thật thay vì đếm service names. |
-| Báo cáo project ít RAM nhưng host gần OOM | Project khác, OS/daemon/VM, kernel cache, swap hoặc container không giới hạn RAM. | `docker stats --no-stream` trên daemon và host/VM metrics; không chỉ nhìn aggregate project. |
-| Cộng `MEM %` được 130% | Mỗi container tính theo memory limit riêng; cộng phần trăm khác mẫu số là sai. | Cộng usage bằng bytes/MiB rồi quy về **một** denominator host phù hợp. |
-| `MEM USAGE / LIMIT` mẫu số rất lớn khi không có mem_limit | Không có memory cap hữu hạn, runtime có thể dùng mức giới hạn theo host. | Đọc `docker inspect .HostConfig.Memory`, không coi limit hiển thị là RAM được đặt trước. |
-| `CPU %` tổng lớn hơn 100% | Host có nhiều CPU logic, Docker có thể báo hơn 100% theo nhiều lõi. | Đọc `docker info NCPU`, ghi đơn vị/thang đo, theo dõi CPU quota và contention. |
-| CPU cao nhưng latency vẫn tốt | App dùng nhiều lõi, còn headroom/không chạm bottleneck. | Kiểm tra throughput, P95/P99 latency, saturation và CPU quota, không chỉ CPU%. |
-| Host CPU còn rảnh nhưng worker rất chậm | `cpus` quota nhỏ gây throttling, hoặc I/O/DB/lock là bottleneck. | Xem `cpus`/`NanoCpus`, cgroup CPU throttling, request/DB metrics. |
-| RAM snapshot thấp nhưng container bị OOM | Memory spike ngắn, startup overhead, memory limit quá thấp hoặc host pressure. | `docker compose ps -a`, `docker inspect .State.OOMKilled`, events/kernel logs, sampling thường xuyên hơn. |
-| `PIDs` cao dù `top` ít processes | `PIDs` tính cả threads; app tạo nhiều threads. | `docker compose top`, container runtime process/thread metrics và cấu hình worker pool. |
-| Docker không tạo worker thứ tư dù còn RAM | `container_name` cố định, host port trùng, volume conflict hoặc cấu hình khác. | `docker compose up` logs, `docker compose config` và kiểm tra port/mount constraints. |
-| Nhiều workers cùng gắn DB data dir | Scale stateful service không có topology/locking phù hợp. | Dừng để đánh giá data consistency; dùng DB-specific replication hoặc một writer phù hợp. |
-| `docker system df -v` lớn hơn disk của project | Nó bao gồm mọi images/volumes/containers trên daemon, kể cả shared layers/build artifacts. | Lọc theo project labels, xác định ownership, đo data mounts, không gán nhầm total. |
-| Docker stats `BLOCK I/O` cao nhưng volume nhỏ | I/O là số byte đã đọc/ghi, không phải dữ liệu còn chiếm đĩa. | Dùng `du`/volume metrics và host disk space; xem throughput/latency riêng. |
-| `NET I/O` cộng rất lớn trong một project | Các byte nội bộ có thể được đếm ở cả sender và receiver. | Phân loại internal vs external traffic, dùng delta counters theo thời gian. |
-| Cùng một image dùng 5 containers, report disk x5 | Image layers dùng chung bị tính lặp. | Xem shared/unique image size qua `docker system df -v`; tách writable layer. |
-| File logs làm Docker filesystem đầy | Log driver không rotate hoặc ứng dụng tạo log nhiều khi scale. | Kiểm tra log driver, rotation/retention và free space; tránh xóa thủ công Docker root. |
-| Tăng `mem_limit` trong YAML nhưng runtime vẫn giá trị cũ | Container chưa được recreate hoặc đang dùng file override khác. | `docker compose config`, `up -d` để áp dụng, `docker inspect` xác minh. |
-| Project chỉ hiện hai containers trong `ps` dù đang kỳ vọng năm | Replica bị exit/restart, hoặc scale count chưa được áp dụng. | `ps -a`, `logs`, `events` và lệnh `up --scale worker=3`. |
-| `--all-projects --aggregate` vẫn thiếu ứng dụng | Ứng dụng là standalone container, không gắn Compose project labels. | `docker stats --no-stream` và `docker ps` toàn daemon. |
-| Laptop còn RAM nhưng remote Docker daemon báo thiếu | Resource limit nằm ở remote host/VM, không phải laptop. | `docker context show` và `docker info` trên daemon đích. |
-| Worker mới dùng ít RAM, nhưng số connections DB tăng | Mỗi replica tạo pool kết nối riêng; bottleneck là DB, không phải RAM. | Theo dõi DB connections, pool sizes, transaction latency và worker concurrency. |
+| `docker compose stats` prints nothing | No running containers in selected project; wrong `-p`, `-f`, or Docker context. | `docker context show`, `docker compose ps -a`, `docker compose config --services`. |
+| `stats --aggregate` reports unknown flag | Compose CLI lacks this aggregation flag. | `docker compose version`, `stats --help`; use `stats --no-stream` and sum manually/via Engine API. |
+| Three services defined, yet `stats` shows five containers | One service is scaled to multiple replicas. | `docker compose ps`/labels; count real replicas rather than service names. |
+| Project reports low RAM yet host is near OOM | Sibling projects, OS/daemon/VM, kernel cache, swap, or uncapped containers. | `docker stats --no-stream` daemon-wide and host/VM metrics; never rely solely on project aggregate. |
+| Summing `MEM %` gives 130% | Each container uses its own memory limit denominator; summing mismatched % is invalid. | Sum usage in bytes/MiB and divide by **one** host denominator. |
+| `MEM USAGE / LIMIT` shows a huge denominator with no `mem_limit` | No finite container cap; runtime displays host memory ceiling. | Inspect `.HostConfig.Memory`; do not treat displayed limit as reserved RAM. |
+| Total `CPU %` exceeds 100% | Multi-core host; Docker reports 100% per logical core. | Check `docker info NCPU`, document scale, watch CPU quotas and contention. |
+| High CPU yet latency remains healthy | App scales across cores with headroom and no bottleneck. | Verify throughput, p95/p99 latency, saturation, and CPU quotas—not CPU% alone. |
+| Host CPU has spare room yet workers crawl | Small `cpus` quota causes throttling, or I/O/DB/locks are the bottleneck. | Check `cpus`/`NanoCpus`, cgroup CPU throttling, and request/DB metrics. |
+| Low RAM snapshot yet container OOM-killed | Brief memory spike, startup overhead, too-low limit, or host pressure. | `docker compose ps -a`, `docker inspect .State.OOMKilled`, events/kernel logs, finer sampling. |
+| High `PIDs` despite few processes in `top` | `PIDs` counts threads too; app spawns many threads. | `docker compose top`, runtime process/thread metrics, worker pool settings. |
+| Docker fails to create a 4th worker despite free RAM | Fixed `container_name`, host port collision, volume conflict, or config issue. | `docker compose up` logs, `docker compose config`, check port/mount constraints. |
+| Multiple workers mount the same DB data dir | Scaled stateful service without proper topology/locking. | Stop to check data consistency; use DB-specific replication or a single writer. |
+| `docker system df -v` exceeds project disk usage | Includes all images/volumes/containers on daemon, including shared layers/build cache. | Filter by project labels, track ownership, measure data mounts; do not assign daemon total to one project. |
+| `BLOCK I/O` high while volume size stays tiny | I/O counts cumulative read/written bytes, not disk occupancy. | Use `du`/volume metrics and host disk space; track throughput/latency separately. |
+| `NET I/O` sums huge inside one project | Internal bytes counted on both sender and receiver. | Separate internal vs. external traffic; use time deltas. |
+| Same image across 5 containers reported as 5× disk | Shared image layers double-counted. | Check shared/unique image sizes in `docker system df -v`; separate writable layers. |
+| Log files fill Docker filesystem | Log driver lacks rotation or scaled workers emit heavy logs. | Configure log driver rotation/retention and check free space; avoid manual deletions in Docker root. |
+| Raised `mem_limit` in YAML yet runtime shows old value | Container not recreated or another override file applies. | `docker compose config`, `up -d` to recreate, `docker inspect` to confirm. |
+| `ps` shows only two containers when five are expected | Replicas exited/restarted, or scale count wasn't applied. | `ps -a`, `logs`, `events`, and `up --scale worker=3`. |
+| `--all-projects --aggregate` misses an app | App is a standalone container lacking Compose project labels. | Run daemon-wide `docker stats --no-stream` and `docker ps`. |
+| Laptop has plenty of RAM yet remote daemon runs out | Limits sit on the remote Engine host/VM, not the laptop. | `docker context show` and `docker info` on the target daemon. |
+| New workers use little RAM yet DB connections spike | Each replica opens its own connection pool; bottleneck is DB. | Monitor DB connections, pool sizes, transaction latency, and worker concurrency. |
 
-### 12.1. Kiểm tra OOM mà không suy đoán từ exit code
+### 12.1. Checking OOM without guessing from exit codes
 
-Với singleton service `cache` của lab, trên Bash:
+For the lab's singleton `cache` service, in Bash:
 
 ```bash
 docker compose ps -a
@@ -1172,145 +1172,145 @@ if [ -n "$cache_id" ]; then
 fi
 ```
 
-Giải thích:
+Explanation:
 
-- `OOMKilled=true` là tín hiệu từ state của container nếu Docker ghi nhận OOM kill.
-- `ExitCode=137` thường liên quan SIGKILL nhưng **không đủ một mình** để kết luận OOM; lệnh `docker kill` hoặc các nguyên nhân khác có thể tạo tình huống tương tự.
-- Nếu container đã bị xóa, không thể inspect ID cũ như khi còn tồn tại. Cần log/events/monitoring đã lưu trước.
-- Nếu kernel/VM ở tình trạng host-wide OOM, phải xem thêm host events/metrics; không chỉ `State.OOMKilled` của một container.
+- `OOMKilled=true` signals from container state that Docker recorded an OOM kill.
+- `ExitCode=137` typically maps to `SIGKILL` yet **alone does not prove OOM**; `docker kill` or other mechanisms produce the same code.
+- Once a container is deleted, you cannot inspect its old ID; rely on previously captured logs/events/metrics.
+- During a host/VM-wide OOM, check host events/metrics too—not just a single container's `State.OOMKilled`.
 
-**Không chủ động gây OOM trên host đang chia sẻ dữ liệu thật** chỉ để thử lệnh trên. Lab chủ yếu dùng idle workload.
+**Never intentionally trigger OOM on a host sharing real data** just to test these commands. The lab primarily uses an idle workload.
 
-### 12.2. Kiểm tra CPU throttling theo đúng cgroup
+### 12.2. Checking CPU throttling in the right cgroup
 
-Với Linux cgroup v2, một số hệ thống cung cấp `/sys/fs/cgroup/cpu.stat` trong container:
+On Linux cgroup v2, systems expose `/sys/fs/cgroup/cpu.stat` inside the container:
 
 ```bash
 docker compose exec -T cache cat /sys/fs/cgroup/cpu.stat
 ```
 
-Output có thể có các trường như `nr_periods`, `nr_throttled` và `throttled_usec`, giúp chẩn đoán container bị throttle bởi CPU quota. **Không hardcode** rằng mọi platform/cgroup v1/Windows đều có file và field giống nhau.
+Output may include `nr_periods`, `nr_throttled`, and `throttled_usec` to diagnose CPU quota throttling. **Do not hard-code** that every platform, cgroup v1 setup, or Windows host exposes identical files and fields.
 
-Đọc cgroup CPU throttling cùng ứng dụng latency/throughput và host CPU; đừng tăng `cpus` vô hạn nếu bottleneck thực sự là DB, disk hoặc network.
+Evaluate cgroup CPU throttling alongside application latency/throughput and host CPU; do not blindly raise `cpus` if the true bottleneck is DB, disk, or network.
 
-### 12.3. Khi disk đầy nhưng stats bình thường
+### 12.3. When disk is full yet stats look normal
 
-Nếu Docker Engine báo không thể ghi dữ liệu hoặc pull image, thực hiện thứ tự:
+If Docker Engine reports it cannot write data or pull images, follow this order:
 
-1. Xem `docker system df -v` để hiểu images, containers, volumes và phần shared.
-2. Kiểm tra filesystem/VM còn bao nhiêu dung lượng bằng công cụ host phù hợp.
-3. Xem `docker compose volumes` và size của data dirs quan trọng.
-4. Xem writable layers và logs, xác định project/owner.
-5. Kiểm tra chiến lược backup/retention/log rotation.
-6. Chỉ dọn những artifact **đã xác nhận có thể xóa**.
+1. Check `docker system df -v` to review images, containers, volumes, and shared layers.
+2. Check free space on the host/VM filesystem with appropriate host tools.
+3. Check `docker compose volumes` and sizes of key data directories.
+4. Check writable layers and logs, identifying project/owner.
+5. Audit backup, retention, and log rotation policies.
+6. Remove only artifacts **confirmed safe to delete**.
 
-**Không chạy `docker system prune -a --volumes` hoặc `docker volume prune` một cách tự động trên host nhiều project**. Chúng có thể xóa volume, image hoặc cache quan trọng cho dự án khác.
+**Never run `docker system prune -a --volumes` or `docker volume prune` automatically on a multi-project host.** They can delete volumes, images, or caches critical to other projects.
 
-## 13. Bài tập tự đánh giá
+## 13. Self-assessment exercises
 
-### Câu 1 — Ba service, năm containers
+### Question 1 — Three services, five containers
 
-Một project có `web=1`, `cache=1` và `worker=3`. Mỗi worker có `mem_limit: 96m`.
+A project has `web=1`, `cache=1`, and `worker=3`. Each worker has `mem_limit: 96m`.
 
-**Hỏi:** vì sao không được ghi RAM limit của worker service chỉ là 96 MiB cho cả project?
+**Question:** Why is it wrong to record the worker service's RAM limit as 96 MiB for the project?
 
-**Đáp án:** Limit áp dụng **per-container**. Ba worker replicas có tổng finite memory caps **3 × 96 MiB = 288 MiB**. Khi cộng thêm `web` 128 MiB và `cache` 192 MiB trong lab, tổng là **608 MiB**. Đây vẫn không phải RAM đã được cấp phát.
+**Answer:** Limits apply **per container**. Three worker replicas have combined finite memory caps of **3 × 96 MiB = 288 MiB**. Adding `web` (128 MiB) and `cache` (192 MiB) in the lab brings the total to **608 MiB**—which is still not pre-allocated RAM.
 
-### Câu 2 — CPU % tổng vượt 100%
+### Question 2 — Combined `CPU %` over 100%
 
-Project có CPU usage tổng theo `stats` khoảng 210%, trên daemon có 8 CPU logic.
+A project's combined `CPU %` in `stats` is ~210% on an 8-logical-CPU daemon.
 
-**Đáp án:** `210%` theo thang CPU time của Docker có thể tương đương khoảng **2,1 lõi đang bận** trong cửa sổ mẫu, không phải 210% tổng host. Để ước tính tỷ lệ năng lực host danh nghĩa, so với 8 CPU logic và hiểu giới hạn quota/SMT/scheduling.
+**Answer:** `210%` on Docker's per-core scale represents roughly **2.1 busy cores** during the sampling window, not 210% of the entire host. Compare against 8 logical CPUs while accounting for quotas, SMT, and scheduling.
 
-### Câu 3 — Tổng `MEM %`
+### Question 3 — Summing `MEM %`
 
-`cache` dùng 50% của limit 192 MiB; `worker` dùng 50% của limit 96 MiB. Cộng ra 100% có nghĩa toàn host đầy RAM không?
+`cache` uses 50% of its 192 MiB limit; `worker` uses 50% of its 96 MiB limit. Does adding them to 100% mean the host is out of RAM?
 
-**Đáp án:** Không. Usage là 96 MiB + 48 MiB = **144 MiB**, còn hai mẫu số khác nhau. Không cộng `MEM %` để ra một con số host%; muốn tỷ lệ host, cần tổng memory usage đã chuẩn hóa so với dung lượng daemon/host phù hợp, kèm chú ý cách Docker CLI tính cache.
+**Answer:** No. Actual usage is 96 MiB + 48 MiB = **144 MiB**, and the two denominators differ. Never sum `MEM %` for a host percentage; sum normalized memory usage against daemon/host capacity while noting how Docker CLI accounts for cache.
 
-### Câu 4 — Hai projects trên cùng host
+### Question 4 — Two projects on one host
 
-`docker compose stats --aggregate` trong project A báo dùng 500 MiB; host báo dùng tổng 3 GiB RAM.
+`docker compose stats --aggregate` in Project A reports 500 MiB used; the host reports 3 GiB total RAM used.
 
-**Đáp án:** Hai số không mâu thuẫn. Host còn OS, daemon, kernel cache, containers của project B, standalone containers và phần khác. Xem `docker stats` toàn daemon và metrics của host/VM. `--aggregate` project A **không** đo toàn host.
+**Answer:** There is no contradiction. The host also runs the OS, daemon, kernel cache, Project B's containers, standalone containers, and more. Check daemon-wide `docker stats` and host/VM metrics; Project A's `--aggregate` **does not** measure the whole host.
 
-### Câu 5 — Giới hạn nhiều hơn sức chứa
+### Question 5 — Limits exceeding capacity
 
-Trên host 4 GiB RAM có 8 containers, mỗi container `mem_limit: 1g`. Compose vẫn start được.
+A 4 GiB RAM host runs 8 containers, each with `mem_limit: 1g`. Compose starts them without error.
 
-**Đáp án:** Giới hạn không phải pre-allocation. Tổng maxima cao hơn host capacity là overcommit, có nguy cơ pressure/OOM khi nhiều containers cùng tăng RAM. Phải đo peak, thêm headroom/giới hạn concurrency và không dùng số idle để bảo đảm an toàn.
+**Answer:** Limits are not pre-allocations. Summed ceilings exceeding host capacity represent overcommit, risking memory pressure/OOM when containers grow together. Measure peaks, reserve headroom/bound concurrency, and never rely on idle stats for safety.
 
-### Câu 6 — `docker system df -v`
+### Question 6 — `docker system df -v`
 
-Daemon có nhiều projects và `docker system df -v` báo images 10 GiB, volumes 20 GiB. Có phải project đang đo dùng 30 GiB?
+A daemon hosts multiple projects and `docker system df -v` reports 10 GiB in images and 20 GiB in volumes. Does the project under inspection use 30 GiB?
 
-**Đáp án:** Không. Lệnh này là thống kê **daemon-wide**. Images có shared layers và volumes thuộc nhiều owner; cần tách project-managed volumes, writable layers, logs và shared resources. Không gán toàn bộ cho một project.
+**Answer:** No. That output is **daemon-wide**. Images share layers and volumes belong to different owners; separate project-managed volumes, writable layers, logs, and shared assets rather than blaming the whole total on one project.
 
-### Câu 7 — Redis AOF và `BLOCK I/O`
+### Question 7 — Redis AOF and `BLOCK I/O`
 
-Redis có `BLOCK I/O` 200 MB / 250 MB, còn `du -sh /data` báo dưới 10 MB.
+Redis shows `BLOCK I/O` of 200 MB / 250 MB while `du -sh /data` reports under 10 MB.
 
-**Đáp án:** Không nhất thiết có lỗi. `BLOCK I/O` là counter số byte đọc/ghi; cùng dữ liệu có thể bị ghi/đọc lại nhiều lần, AOF rewrite có thể tạo IO lớn mà footprint cuối nhỏ hơn. Disk usage phải đo riêng.
+**Answer:** Nothing is necessarily wrong. `BLOCK I/O` counts cumulative read/written bytes; the same data can be read/rewritten repeatedly, and AOF rewrites generate significant I/O while keeping final footprint small. Measure disk occupancy separately.
 
-### Câu 8 — Worker idle sau scale
+### Question 8 — Idle workers after scaling
 
-Scale `worker` từ 1 lên 3; CPU usage tổng gần như không thay đổi.
+Scaling `worker` from 1 to 3 leaves total CPU usage almost flat.
 
-**Đáp án:** Hợp lý vì worker trong lab chủ yếu `sleep`. Giới hạn CPU/RAM của project **tăng theo số replica**, nhưng actual usage phụ thuộc tải. Muốn capacity planning cho worker thật, cần đo peak workload có kiểm soát.
+**Answer:** Expected when lab workers mostly `sleep`. Project CPU/RAM limits **increase with replica count**, while actual usage depends on workload. Capacity planning for real workers requires controlled peak load testing.
 
-### Câu 9 — `OOMKilled=false` nhưng exit code 137
+### Question 9 — `OOMKilled=false` with exit code 137
 
-Có thể khẳng định container không gặp bất kỳ sự cố bộ nhớ nào chỉ vì `OOMKilled=false`?
+Can you rule out all memory issues just because `OOMKilled=false`?
 
-**Đáp án:** Không. Exit 137 có thể là SIGKILL từ nguyên nhân khác; metrics/host events có thể thiếu nếu container đã bị thay/xóa. Kiểm tra Docker state, kernel/VM metrics và lịch sử events/logs, không kết luận từ một trường.
+**Answer:** No. Exit 137 can come from another `SIGKILL`, and prior metrics/host events may be missing if containers were replaced/deleted. Inspect Docker state, kernel/VM metrics, and event/log history rather than relying on one field.
 
-### Câu 10 — Khi scale database
+### Question 10 — Scaling a database
 
-Database service có một named volume dữ liệu, người dùng muốn `--scale db=3` và mount cả ba vào cùng đường dẫn.
+A database service has one data named volume, and someone wants `--scale db=3` mounting all three to the same path.
 
-**Đáp án:** Không thể xem đây là cách scale database an toàn. Cần cơ chế replication/leader/quorum hoặc topology do database hỗ trợ, không cho nhiều independent processes cùng ghi một data directory khi không được thiết kế. Đủ RAM/CPU **không** bảo đảm nhất quán dữ liệu.
+**Answer:** This is not safe database scaling. You need DB-supported replication/leader/quorum or proper topology rather than multiple independent processes writing to one data directory. Ample RAM/CPU **does not** guarantee data consistency.
 
-### Câu 11 — Nhầm Docker context
+### Question 11 — Wrong Docker context
 
-Laptop có 16 GiB RAM, Docker Engine nằm trên server có 4 GiB. Kết quả `docker info` cho MemTotal gần 4 GiB.
+A laptop has 16 GiB RAM, while the Docker Engine sits on a 4 GiB server. `docker info` shows `MemTotal` near 4 GiB.
 
-**Đáp án:** Đây là dung lượng daemon **đích**. Capacity planning cho Compose phải dựa vào server/VM của Docker Engine đang chạy, không dựa vào laptop CLI.
+**Answer:** That reflects the **target** daemon's capacity. Compose capacity planning must use the server/VM where the Docker Engine actually runs, not the CLI laptop.
 
-### Câu 12 — CI jobs cùng project
+### Question 12 — CI jobs sharing a project name
 
-Hai CI jobs cùng dùng `-p resource-project-lab`, cả hai đều chạy `up --scale worker=3` và đo stats.
+Two CI jobs both use `-p resource-project-lab`, run `up --scale worker=3`, and collect stats.
 
-**Đáp án:** Chúng có thể nhìn/chỉnh sửa cùng một tập container và gây sai lệch đo, tranh tài nguyên hoặc dọn nhầm. Dùng project name duy nhất cho mỗi CI job và giới hạn số jobs chạy song song trên host theo ngân sách.
+**Answer:** They will inspect/mutate the same set of containers, skewing measurements, contending for resources, or tearing down each other's stack. Use a unique project name per CI job and cap concurrent jobs per host budget.
 
-### Checklist hoàn thành
+### Completion checklist
 
-- Tôi xác định đúng Docker context, project name và toàn bộ running containers trước khi cộng metrics.
-- Tôi phân biệt service count, replica count và one-off/orphan containers.
-- Tôi biết dùng `docker compose stats --no-stream` và `--aggregate` khi CLI hỗ trợ.
-- Tôi không cộng `MEM %` và không gọi memory limit là memory usage.
-- Tôi hiểu `CPU %` có thể vượt 100% trên host nhiều lõi và cần biết thang đo.
-- Tôi tính được tổng finite limits bằng số replica nhân limit per-container.
-- Tôi kiểm tra `docker inspect` để xác nhận limits đã được áp dụng ở runtime.
-- Tôi hiểu reservation không đương nhiên là RAM/CPU đã đặt trước vật lý trên một host local.
-- Tôi phân biệt `NET I/O`/`BLOCK I/O` với network throughput và disk occupancy.
-- Tôi biết `docker system df -v` là daemon-wide, không phải tổng disk riêng cho một project.
-- Tôi biết cách xác định nguy cơ OOM, CPU throttling, PIDs exhaustion, data volume hoặc logs đầy.
-- Tôi biết Docker Desktop/remote context/host OS có thể thay đổi sức chứa và số liệu.
-- Tôi có thể chạy lab, scale worker, so sánh usage và limits, sau đó dọn đúng project mà không xóa nhầm dữ liệu.
+- I verified the right Docker context, project name, and all running containers before summing metrics.
+- I distinguish service count, replica count, and one-off/orphan containers.
+- I know how to use `docker compose stats --no-stream` and `--aggregate` where supported.
+- I never sum `MEM %` and never call a memory limit actual memory usage.
+- I understand `CPU %` can exceed 100% on multi-core hosts and document the scale used.
+- I calculate total finite limits as replica count × per-container limit.
+- I verify via `docker inspect` that limits are enforced at runtime.
+- I understand reservations are not guaranteed physically locked RAM/CPU on a single local host.
+- I distinguish `NET I/O` and `BLOCK I/O` from network throughput and disk occupancy.
+- I recognize `docker system df -v` is daemon-wide, not single-project disk usage.
+- I know how to diagnose risks of OOM, CPU throttling, PID exhaustion, and full volumes/logs.
+- I understand Docker Desktop, remote contexts, and host OS affect capacity and metrics.
+- I can run the lab, scale workers, compare usage vs. limits, and clean up the right project without deleting data unintentionally.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-- [Docker Docs — docker compose stats](https://docs.docker.com/reference/cli/docker/compose/stats/) — lệnh đo resources theo Compose project, `--no-stream`, `--aggregate`, `--all-projects` và JSON.
-- [Docker Docs — docker container stats](https://docs.docker.com/reference/cli/docker/container/stats/) — CPU %, memory usage/cache, NET/BLOCK I/O, PIDs và Go templates.
-- [Docker Docs — Runtime metrics](https://docs.docker.com/engine/containers/runmetrics/) — cgroups và nguồn metrics.
-- [Docker Docs — Compose container specification](https://docs.docker.com/reference/compose-file/container-spec/) — `cpus`, `mem_limit`, `mem_reservation`, `pids_limit`, I/O configuration.
-- [Docker Docs — Compose Deploy Specification](https://docs.docker.com/reference/compose-file/deploy/) — `deploy.resources.limits` và `reservations`.
-- [Docker Docs — docker compose ps](https://docs.docker.com/reference/cli/docker/compose/ps/) — xác định container và services trong project.
-- [Docker Docs — docker compose top](https://docs.docker.com/reference/cli/docker/compose/top/) — hiển thị tiến trình các containers.
-- [Docker Docs — docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/) — mô hình Compose sau khi resolve.
-- [Docker Docs — docker compose up](https://docs.docker.com/reference/cli/docker/compose/up/) — `--scale`, tạo/start/recreate containers.
-- [Docker Docs — docker compose volumes](https://docs.docker.com/reference/cli/docker/compose/volumes/) — liệt kê volumes của Compose project.
-- [Docker Docs — docker system df](https://docs.docker.com/reference/cli/docker/system/df/) — disk usage toàn daemon, shared/unique image layers, local volumes.
-- [Docker Docs — docker info](https://docs.docker.com/reference/cli/docker/system/info/) — Docker daemon và host metadata.
-- [Docker Docs — docker compose down](https://docs.docker.com/reference/cli/docker/compose/down/) — dọn containers/networks, chú ý `-v` xóa named volumes.
-- [Docker Docs — Memory resource constraints](https://docs.docker.com/engine/containers/resource_constraints/) — container limits, OOM, swap và giới hạn CPU.
+- [Docker Docs — docker compose stats](https://docs.docker.com/reference/cli/docker/compose/stats/) — measuring resources by Compose project, `--no-stream`, `--aggregate`, `--all-projects`, and JSON output.
+- [Docker Docs — docker container stats](https://docs.docker.com/reference/cli/docker/container/stats/) — CPU %, memory usage/cache, NET/BLOCK I/O, PIDs, and Go templates.
+- [Docker Docs — Runtime metrics](https://docs.docker.com/engine/containers/runmetrics/) — cgroups and metric sources.
+- [Docker Docs — Compose container specification](https://docs.docker.com/reference/compose-file/container-spec/) — `cpus`, `mem_limit`, `mem_reservation`, `pids_limit`, and I/O configuration.
+- [Docker Docs — Compose Deploy Specification](https://docs.docker.com/reference/compose-file/deploy/) — `deploy.resources.limits` and `reservations`.
+- [Docker Docs — docker compose ps](https://docs.docker.com/reference/cli/docker/compose/ps/) — identifying containers and services in a project.
+- [Docker Docs — docker compose top](https://docs.docker.com/reference/cli/docker/compose/top/) — displaying processes inside containers.
+- [Docker Docs — docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/) — resolved Compose model.
+- [Docker Docs — docker compose up](https://docs.docker.com/reference/cli/docker/compose/up/) — `--scale`, creating/starting/recreating containers.
+- [Docker Docs — docker compose volumes](https://docs.docker.com/reference/cli/docker/compose/volumes/) — listing volumes of a Compose project.
+- [Docker Docs — docker system df](https://docs.docker.com/reference/cli/docker/system/df/) — daemon-wide disk usage, shared/unique image layers, local volumes.
+- [Docker Docs — docker info](https://docs.docker.com/reference/cli/docker/system/info/) — Docker daemon and host metadata.
+- [Docker Docs — docker compose down](https://docs.docker.com/reference/cli/docker/compose/down/) — cleaning up containers/networks, noting `-v` removes named volumes.
+- [Docker Docs — Memory resource constraints](https://docs.docker.com/engine/containers/resource_constraints/) — container limits, OOM, swap, and CPU constraints.

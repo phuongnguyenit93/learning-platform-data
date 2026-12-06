@@ -1,51 +1,51 @@
-# Seal, unseal và trạng thái sẵn sàng của máy chủ HashiCorp Vault
+# Seal, unseal, and readiness states of a HashiCorp Vault server
 
-HashiCorp Vault bảo vệ bí mật bằng một lớp mã hóa gọi là **security barrier**. Sau khi một Vault server được khởi động, chỉ việc tiến trình đang chạy và cổng HTTP mở **chưa đủ** để ứng dụng đọc được bí mật. Máy chủ phải được **khởi tạo (initialized)** và ở trạng thái **unsealed**; trong hệ thống HA còn cần xét nút **active** hay **standby** để định tuyến request đúng.
+HashiCorp Vault protects secrets with an encryption layer called the **security barrier**. After a Vault server starts, simply having the process running and its HTTP port open is **not enough** for applications to read secrets. The server must be **initialized** and **unsealed**; in an HA cluster, you also need to consider whether a node is **active** or **standby** to route requests properly.
 
-Đối với ứng dụng Java dùng **Spring Vault**, đây là kiến thức nền tảng trước khi cấu hình `ClientAuthentication` và `VaultTemplate`. Nếu Vault chưa sẵn sàng, việc đăng nhập theo workload, đọc KV, gia hạn token/lease, gọi Transit hoặc PKI đều có thể thất bại. Nhận biết chính xác trạng thái máy chủ giúp phân biệt lỗi hạ tầng với lỗi token, policy, secret path và API.
+For Java applications using **Spring Vault**, this is foundational knowledge before configuring `ClientAuthentication` and `VaultTemplate`. If Vault is not ready, workload login, KV reads, token/lease renewals, Transit calls, and PKI issuance can all fail. Accurately identifying server status separates infrastructure issues from token, policy, secret path, and API errors.
 
-Bài này thuộc chương **Nền tảng Vault**. Các lệnh quản trị nhạy cảm chỉ được minh họa cho **Vault lab được phép thao tác**, không dành cho một cluster đang phục vụ ứng dụng thật.
+This lesson belongs to **Vault Foundations**. Sensitive administrative commands are illustrated solely for an **authorized Vault lab**, never for a cluster serving real applications.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **seal**, **unseal**, **initialized**, **active** và **standby** theo đúng chức năng của từng trạng thái.
-2. Phân biệt **Shamir unseal** với **auto-unseal qua KMS/HSM**, đặc biệt là khác biệt giữa unseal keys và recovery keys.
-3. Dùng `vault status`, `vault operator unseal`, `/v1/sys/seal-status` và `/v1/sys/health` theo mục đích.
-4. Hiểu mã trạng thái health mặc định của Vault và vì sao standby không nhất thiết là máy chủ hỏng.
-5. Thiết kế kiểm tra availability/readiness, retry và xử lý lỗi cho ứng dụng Spring Vault mà không lưu hoặc phát tán unseal keys.
-6. Lập bài kiểm thử tích hợp có thể xác nhận hành vi khi Vault sealed, unsealed, token không hợp lệ hoặc một nút HA chuyển vai trò.
+1. Explain **seal**, **unseal**, **initialized**, **active**, and **standby** according to the exact role of each state.
+2. Distinguish **Shamir unseal** from **auto-unseal via KMS/HSM**, especially the difference between unseal keys and recovery keys.
+3. Use `vault status`, `vault operator unseal`, `/v1/sys/seal-status`, and `/v1/sys/health` for their intended purposes.
+4. Understand Vault's default health status codes and why a standby node is not necessarily broken.
+5. Design availability/readiness checks, retries, and error handling for Spring Vault applications without storing or leaking unseal keys.
+6. Design integration tests that verify behavior when Vault is sealed, unsealed, receives an invalid token, or switches HA roles.
 
-## 2. Seal là gì và giải quyết vấn đề nào?
+## 2. What is sealing and what problem does it solve?
 
-Khi Vault **sealed**, security barrier ở trạng thái khóa: Vault không có khả năng phục vụ phần lớn thao tác cần truy cập dữ liệu bí mật bên trong kho lưu trữ. Dữ liệu vẫn được lưu ở dạng mã hóa trên storage backend; **seal không phải xóa dữ liệu**. Các endpoint chẩn đoán trạng thái nhất định vẫn có thể hoạt động để người vận hành biết máy chủ đang sealed hay chưa initialized.
+When Vault is **sealed**, the security barrier is locked: Vault cannot serve most operations that access secret data inside its storage backend. Data remains encrypted in storage; **sealing does not delete data**. Specific status diagnostic endpoints may still respond so operators can tell whether the server is sealed or uninitialized.
 
-Vault thường chuyển sang sealed trong những tình huống:
+Vault typically enters the sealed state in these situations:
 
-- Tiến trình mới khởi động hoặc được khởi động lại và chưa unseal thành công.
-- Người quản trị có đủ quyền **chủ động seal** trong một quy trình vận hành.
-- Có sự kiện hoặc lỗi liên quan đến cơ chế seal, tùy loại seal và trạng thái của hệ thống.
-- Một node trong cụm mới được đưa lên, còn các node khác có thể đang phục vụ bình thường.
+- The process has just started or restarted and has not yet been unsealed.
+- An authorized administrator **explicitly seals** Vault during an operational procedure.
+- An event or error occurs in the seal mechanism, depending on seal type and system state.
+- A node in a cluster has just been brought up, while other nodes may still be serving normally.
 
-Khi **unsealed**, Vault đã có khả năng sử dụng những khóa cần thiết để mở security barrier và xử lý request bình thường, **nếu** các thành phần khác như storage, HA, mạng, TLS và chính sách truy cập cũng hoạt động. Unsealed **không đồng nghĩa** mọi API sẽ trả `200 OK`: request vẫn có thể bị từ chối bởi auth method, token, ACL policy hoặc đường dẫn không tồn tại.
+When **unsealed**, Vault can use the required keys to open the security barrier and handle normal requests, **provided** other components such as storage, HA, networking, TLS, and access policies are also healthy. Being unsealed **does not mean** every API returns `200 OK`: requests can still be rejected by auth methods, tokens, ACL policies, or nonexistent paths.
 
-### Hình dung security barrier
+### Visualizing the security barrier
 
 ```mermaid
 flowchart LR
-    A["Vault storage<br/>dữ liệu ở dạng mã hóa"] --> B["Security barrier"]
-    K["Cơ chế unseal<br/>Shamir hoặc KMS/HSM"] --> B
-    B --> C{"Barrier đã mở?"}
-    C -->|Chưa: sealed| D["Chưa phục vụ phần lớn API secrets"]
-    C -->|Đã: unsealed| E["Auth, ACL và secrets engine"]
-    E --> F["VaultTemplate / ứng dụng Java"]
+    A["Vault storage<br/>data stored encrypted"] --> B["Security barrier"]
+    K["Unseal mechanism<br/>Shamir or KMS/HSM"] --> B
+    B --> C{"Barrier open?"}
+    C -->|No: sealed| D["Most secrets APIs unavailable"]
+    C -->|Yes: unsealed| E["Auth, ACL, and secrets engines"]
+    E --> F["VaultTemplate / Java application"]
 ```
 
-Nhìn theo vòng đời:
+Viewed along the lifecycle:
 
 ```text
-Khởi động Vault server
+Start Vault server
          |
          v
    Initialized?
@@ -53,87 +53,87 @@ Khởi động Vault server
     No      Yes
      |       |
      v       v
-  Cần init  Sealed?
+ Needs init Sealed?
              |     |
             Yes    No
              |     |
              v     v
-         Unseal   Kiểm tra HA / health
-           |              |
-           +--------------+
-                          v
-           Phục vụ các API được phép
+          Unseal  Check HA / health
+            |              |
+            +--------------+
+                           v
+           Serve permitted APIs
 ```
 
-Seal là lớp bảo vệ quyền sử dụng dữ liệu bên trong Vault. Nó **không tự động xóa** credential tĩnh đã từng được client đọc ra bộ nhớ, không thay thế ACL policy và không bảo đảm một tài khoản Database động bên ngoài Vault đã bị vô hiệu hóa ngay khi máy chủ sealed.
+Sealing protects access to data inside Vault. It **does not automatically erase** static credentials already read into client memory, does not replace ACL policies, and does not guarantee an external dynamic Database account is invalidated the instant Vault is sealed.
 
-## 3. Phân biệt initialized, sealed, unsealed và HA role
+## 3. Distinguishing initialized, sealed, unsealed, and HA role
 
-Đây là bốn câu hỏi khác nhau:
+These are four separate questions:
 
-| Câu hỏi | Trạng thái/thuộc tính | Ý nghĩa |
+| Question | State/attribute | Meaning |
 |---|---|---|
-| Vault đã được thiết lập dữ liệu bảo mật ban đầu chưa? | `initialized: true/false` | **Initialize** tạo cấu trúc và vật liệu khóa nền tảng ban đầu cho triển khai |
-| Security barrier đã được mở chưa? | `sealed: true/false` | **Seal/unseal** quyết định khả năng Vault xử lý phần lớn thao tác bí mật |
-| Node này đang đảm nhiệm vai trò nào? | **active**, **standby**, các vai trò HA khác tùy edition | **HA role** quyết định xử lý/forward request trong cụm nhiều node |
-| API mà ứng dụng cần đã dùng được chưa? | Health + mạng/TLS/token/policy/backend | **Readiness theo mục đích**; phải xét thêm ngữ cảnh ứng dụng |
+| Has Vault been set up with initial security material? | `initialized: true/false` | **Initialize** creates the initial structure and foundational key material for the deployment |
+| Is the security barrier open? | `sealed: true/false` | **Seal/unseal** governs whether Vault can process most secret operations |
+| Which role does this node currently hold? | **active**, **standby**, other HA roles per edition | **HA role** governs request handling/forwarding in a multi-node cluster |
+| Is the API the application needs usable? | Health + network/TLS/token/policy/backend | **Purpose-specific readiness**; must account for application context |
 
-Các trạng thái điển hình:
+Typical states:
 
-| Initialized | Sealed | Trạng thái quan sát | Ý nghĩa vận hành |
+| Initialized | Sealed | Observed state | Operational meaning |
 |---|---|---|---|
-| `false` | Thường chưa thể phục vụ secrets | **Uninitialized** | Chỉ được init một lần cho một storage/deployment mới |
-| `true` | `true` | **Initialized, sealed** | Cần unseal thành công hoặc khôi phục lỗi auto-unseal |
-| `true` | `false` | **Unsealed, active** | Node đang phục vụ vai trò active khi HA có hiệu lực |
-| `true` | `false` | **Unsealed, standby** | Node HA chờ hoặc chuyển tiếp; không tự xem là lỗi |
+| `false` | Cannot serve secrets yet | **Uninitialized** | Run init only once for a fresh storage/deployment |
+| `true` | `true` | **Initialized, sealed** | Requires successful unsealing or fixing auto-unseal failure |
+| `true` | `false` | **Unsealed, active** | Node currently serves the active role when HA is in effect |
+| `true` | `false` | **Unsealed, standby** | HA node waiting or forwarding; not inherently an error |
 
-Một node active còn phải có storage và mạng khỏe mạnh để phục vụ request. Một node standby có thể unsealed nhưng không trực tiếp xử lý tất cả thao tác như active. Tùy cấu hình HA và loại request, Vault có thể **forward** hoặc **redirect** tới active; client/load balancer phải hiểu topology.
+An active node also needs healthy storage and networking to serve requests. A standby node may be unsealed yet not handle every operation directly the way the active node does. Depending on HA configuration and request type, Vault may **forward** or **redirect** to active; clients/load balancers must understand the topology.
 
-> **Đừng nhầm:** `sealed=false` chỉ trả lời về security barrier. Một lỗi `403` do token thiếu quyền, một `404` do KV path sai hoặc sự cố DNS/TLS đều có thể xuất hiện khi Vault hoàn toàn unsealed.
+> **Do not confuse:** `sealed=false` only answers about the security barrier. A `403` from missing token permissions, a `404` from a wrong KV path, or a DNS/TLS issue can all occur while Vault is completely unsealed.
 
-## 4. Initialize khác unseal
+## 4. Initialize vs. unseal
 
-**Initialize (`vault operator init`)** là bước **thiết lập ban đầu** cho một storage Vault mới chưa được initialized. Nó tạo vật liệu khóa và các thông tin bootstrap cần thiết. Trong mô hình Shamir, quá trình này có thể tạo các **unseal key shares** theo số lượng và ngưỡng được cấu hình, cùng initial root token.
+**Initialize (`vault operator init`)** is the **one-time initial setup** for fresh, uninitialized Vault storage. It generates key material and required bootstrap information. In the Shamir model, this process generates **unseal key shares** according to the configured share count and threshold, along with an initial root token.
 
-**Unseal** là bước mở barrier cho một Vault đã initialized. Khi node restart và sealed trở lại, bạn **không chạy lại init**; bạn thực hiện quy trình unseal phù hợp loại seal. Trong cụm HA dùng chung storage, trạng thái initialized thuộc triển khai/storage; không khởi tạo lặp lại riêng từng node.
+**Unseal** is the step that opens the barrier for an already initialized Vault. When a node restarts and becomes sealed again, you **do not re-run init**; you run the unseal procedure matching the seal type. In an HA cluster sharing storage, initialized state belongs to the deployment/storage; do not re-initialize individual nodes.
 
-### Ví dụ initialize chỉ cho Vault lab dùng Shamir seal
+### Initialize example only for a Shamir-sealed Vault lab
 
 ```bash
-# Chỉ chạy một lần trên storage Vault mới, chưa initialized, trong lab.
+# Run only once on fresh, uninitialized Vault storage in a lab.
 vault operator init -key-shares=5 -key-threshold=3
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `-key-shares=5`: tạo 5 phần khóa unseal theo cơ chế Shamir.
-- `-key-threshold=3`: cần tối thiểu 3 phần khóa **khác nhau** hợp lệ để đạt ngưỡng unseal.
-- Lệnh còn có thể hiển thị **initial root token** và thông tin rất nhạy cảm.
+- `-key-shares=5`: generates 5 Shamir unseal key shares.
+- `-key-threshold=3`: requires at least 3 **distinct** valid shares to reach the unseal threshold.
+- The command may also display an **initial root token** and highly sensitive material.
 
-Không chạy lệnh trên Vault đã initialized hoặc Vault production đang chứa dữ liệu. Không sao chép output chứa unseal shares/root token vào CI logs, ticket, chat, bản ghi terminal hoặc repository. Việc giữ khóa theo nhiều người/cơ chế lưu ký phải tuân theo quy trình bảo mật riêng của tổ chức.
+Never run this command against an already initialized Vault or a production Vault holding data. Never copy output containing unseal shares or root tokens into CI logs, tickets, chat, terminal recordings, or repositories. Multi-person key custody/escrow must follow your organization's dedicated security procedures.
 
-Với **auto-unseal**, thông tin bootstrap và loại khóa xuất ra có thể khác: thường là **recovery key shares** cho những tác vụ quản trị cần quorum, thay vì Shamir unseal shares dùng trực tiếp mở barrier. Không áp dụng mù quáng flags của ví dụ Shamir cho triển khai auto-unseal.
+With **auto-unseal**, bootstrap output and key types differ: typically **recovery key shares** for quorum-protected administrative tasks, rather than Shamir unseal shares used directly to open the barrier. Never blindly apply Shamir example flags to an auto-unseal deployment.
 
-## 5. Manual unseal bằng Shamir shares
+## 5. Manual unsealing with Shamir shares
 
-Trong mô hình Shamir, Vault phân tách vật liệu unseal thành nhiều shares và yêu cầu đạt **ngưỡng** để khôi phục khả năng mở barrier. Chẳng hạn cấu hình `5 shares, threshold 3` yêu cầu **3 phần hợp lệ khác nhau**. Dùng lại cùng một phần không tạo thêm tiến độ hợp lệ.
+In the Shamir model, Vault splits unseal key material into multiple shares and requires reaching a **threshold** to restore barrier unlocking. For instance, `5 shares, threshold 3` requires **3 distinct valid shares**. Submitting the same share repeatedly makes no valid progress.
 
 ```mermaid
 flowchart TD
-    S["Node Vault đã initialized và đang sealed"] --> A["Nhận share hợp lệ thứ 1"]
-    A --> B["Nhận share hợp lệ thứ 2"]
-    B --> C["Nhận share hợp lệ thứ 3"]
-    C --> D["Đạt threshold"]
+    S["Initialized and sealed Vault node"] --> A["Receive valid share #1"]
+    A --> B["Receive valid share #2"]
+    B --> C["Receive valid share #3"]
+    C --> D["Threshold reached"]
     D --> E["Vault unsealed"]
-    E --> F["Xét vai trò active/standby và health"]
+    E --> F["Evaluate active/standby role and health"]
 ```
 
-Quy trình quan sát trong lab:
+Procedure observed in a lab:
 
 ```bash
 vault status
 
-# Gõ share bằng prompt tương tác, không đưa khóa vào tham số dòng lệnh.
+# Enter shares via interactive prompt; never pass keys as command-line arguments.
 vault operator unseal
 vault operator unseal
 vault operator unseal
@@ -141,94 +141,94 @@ vault operator unseal
 vault status
 ```
 
-Lệnh `vault operator unseal` không kèm key sẽ dùng prompt phù hợp của CLI để nhận share. Ví dụ có 3 lần do ngưỡng lab là 3; ngưỡng thực tế phải lấy từ cấu hình. **Không điền share thật vào ví dụ, biến môi trường chung hay command history**. Các share được giao cho người giữ khóa theo quy trình thực tế, thay vì dồn vào một máy/người chỉ để làm đủ lệnh.
+Running `vault operator unseal` without a key argument uses the CLI's interactive prompt to accept the share. The example runs three times because the lab threshold is 3; the actual threshold comes from configuration. **Never place real shares into examples, shared environment variables, or command history**. Shares are distributed to key holders under real operational procedures rather than collected onto one machine or person just to complete the command.
 
-Trong quá trình unseal, `vault status` có thể cho biết **unseal progress** và **threshold**; sau khi đạt ngưỡng và mở barrier thành công, `Sealed` chuyển sang `false`. Nếu nhập nhầm hoặc phải làm lại một phiên unseal dở dang, CLI có cơ chế reset tiến độ; chỉ dùng theo runbook của môi trường.
+During unsealing, `vault status` displays **unseal progress** and **threshold**; once the threshold is met and the barrier opens, `Sealed` changes to `false`. If you mistype or need to restart a partial unseal session, the CLI offers a progress reset mechanism; use it only according to your environment's runbook.
 
-Trong cụm HA thủ công, các node thường phải được unseal theo cơ chế phù hợp sau khi khởi động; một node đã unsealed **không tự chứng minh** mọi node còn lại cũng đã unsealed.
+In a manually unsealed HA cluster, nodes typically must be unsealed appropriately after startup; one unsealed node **does not prove** every other node is also unsealed.
 
-## 6. Auto-unseal bằng KMS/HSM và recovery keys
+## 6. Auto-unseal with KMS/HSM and recovery keys
 
-**Auto-unseal** sử dụng một dịch vụ hoặc thiết bị tin cậy, ví dụ cloud KMS hay HSM được Vault hỗ trợ, để giúp Vault mở security barrier sau khởi động mà không cần nhân sự nhập Shamir shares mỗi lần.
+**Auto-unseal** uses a trusted service or device, such as a cloud KMS or HSM supported by Vault, to open the security barrier on startup without operators entering Shamir shares each time.
 
 ```mermaid
 sequenceDiagram
-    participant Node as Vault node vừa khởi động
+    participant Node as Newly started Vault node
     participant Seal as Seal configuration
-    participant KMS as KMS / HSM được cấu hình
-    participant Store as Storage Vault
-    Node->>Seal: Đọc cấu hình seal
-    Node->>KMS: Yêu cầu xử lý khóa theo cơ chế seal
-    KMS-->>Node: Kết quả nếu quyền và dịch vụ hợp lệ
-    Node->>Store: Mở security barrier
-    Store-->>Node: Barrier sẵn sàng
+    participant KMS as Configured KMS / HSM
+    participant Store as Vault Storage
+    Node->>Seal: Read seal configuration
+    Node->>KMS: Request key operation per seal mechanism
+    KMS-->>Node: Result if permissions and service are valid
+    Node->>Store: Open security barrier
+    Store-->>Node: Barrier ready
     Node->>Node: Sealed=false
 ```
 
-Auto-unseal có lợi ích vận hành: giảm thao tác thủ công khi node restart và hỗ trợ tự phục hồi trong nhiều tình huống. Nhưng nó tạo thêm **dependency** vào KMS/HSM, cấu hình khóa, quyền gọi API và kết nối mạng. Nếu khóa bị vô hiệu hóa, quyền bị thu hồi hoặc dịch vụ KMS không sẵn sàng khi node khởi động, auto-unseal có thể thất bại và Vault tiếp tục sealed.
+Auto-unseal provides operational benefits: it reduces manual intervention on node restarts and supports automated recovery in many scenarios. However, it introduces a **dependency** on the KMS/HSM, key configuration, API permissions, and network connectivity. If the key is disabled, permissions are revoked, or the KMS service is unavailable at node startup, auto-unseal fails and Vault stays sealed.
 
-### Unseal keys và recovery keys không thể dùng thay nhau
+### Unseal keys and recovery keys are not interchangeable
 
-| Cơ chế | Khóa được quản lý | Mục đích |
+| Mechanism | Managed keys | Purpose |
 |---|---|---|
-| Shamir manual unseal | **Unseal key shares** | Kết hợp đạt threshold để unseal |
-| Auto-unseal qua KMS/HSM | Khóa/thiết bị bảo vệ của seal provider | Hỗ trợ Vault unseal theo cấu hình |
-| Auto-unseal | **Recovery key shares** (khi được cấu hình/phát hành) | Dùng cho các thao tác quản trị/quorum được hỗ trợ, **không thay** KMS/HSM để unseal thông thường |
+| Shamir manual unseal | **Unseal key shares** | Combined to meet threshold and unseal |
+| Auto-unseal via KMS/HSM | Seal provider's key/hardware protection | Assists Vault in unsealing per configuration |
+| Auto-unseal | **Recovery key shares** (when configured/issued) | Used for supported administrative/quorum operations, **does not replace** KMS/HSM for routine unsealing |
 
-**Recovery keys không tự mở security barrier của auto-unseal khi KMS bị mất.** Vì vậy backup và phương án khôi phục phải bao gồm cả tính sẵn sàng/quyền của seal provider, chứ không chỉ cất recovery keys. Quy trình di chuyển seal provider, thay khóa hoặc khôi phục sau mất KMS/HSM cần runbook được kiểm chứng cho release Vault đang dùng; không đơn giản sửa cấu hình `seal` rồi restart cluster production.
+**Recovery keys do not open an auto-unsealed security barrier when the KMS is lost.** Therefore, backups and recovery plans must cover the availability and permissions of the seal provider, not just safeguarding recovery keys. Migrating seal providers, rotating seal keys, or recovering from KMS/HSM loss requires runbooks verified for your exact Vault release; never simply edit the `seal` stanza and restart a production cluster.
 
-## 7. Trạng thái HA: active, standby và các vai trò khác
+## 7. HA states: active, standby, and other roles
 
-Trong mô hình Vault HA, nhiều node có thể cùng tham gia một cluster nhưng chỉ một node đảm nhiệm vai trò **active** tại một thời điểm theo cơ chế HA thông thường. Những node **standby** có thể đã unsealed, theo dõi leadership và được sử dụng khi active thay đổi.
+In Vault HA, multiple nodes join a cluster while only one node holds the **active** role at a time under standard HA mechanics. **Standby** nodes can already be unsealed, follow leadership, and take over when active changes.
 
-Một số phiên bản/gói thương mại còn có **performance standby** hoặc **disaster recovery secondary** với semantics riêng. Không suy ra mọi node unsealed đều xử lý được cùng loại request hoặc mọi node standby đều có thể dùng làm endpoint read/write trực tiếp.
+Some commercial editions/tiers also offer **performance standby** or **disaster recovery secondary** modes with distinct semantics. Do not assume every unsealed node handles the same request types or that every standby node can serve as a direct read/write endpoint.
 
 ```text
-Vault cluster (ví dụ)
+Vault cluster (example)
 ├── node-1   initialized=true, sealed=false, active
 ├── node-2   initialized=true, sealed=false, standby
-└── node-3   initialized=true, sealed=true, chưa sẵn sàng
+└── node-3   initialized=true, sealed=true, not ready
 ```
 
-Những node trong cùng cluster không phải ba bộ secrets độc lập. Ứng dụng và load balancer cần phân biệt:
+Nodes in the same cluster are not three independent secret stores. Applications and load balancers must distinguish:
 
-- **Node liveness:** process và network stack còn phản hồi không?
-- **Node seal/readiness:** có initialized, unsealed và tham gia cluster theo vai trò phù hợp không?
-- **Service availability:** có tuyến đường hợp lệ để request đến active hoặc node có thể phục vụ loại thao tác đó không?
-- **Application authorization:** token và policy có cho phép API được gọi không?
+- **Node liveness:** are the process and network stack still responsive?
+- **Node seal/readiness:** is the node initialized, unsealed, and participating in the cluster in an appropriate role?
+- **Service availability:** is there a valid route for requests to reach active or a node able to serve that operation?
+- **Application authorization:** do the token and policies allow the API call?
 
-Các khái niệm này liên quan nhưng không đồng nhất. Một standby nhận HTTP health status khác `200` theo mặc định **không có nghĩa** nó đang sealed hoặc phải bị restart.
+These concepts are related but distinct. A standby node returning an HTTP health status other than `200` by default **does not mean** it is sealed or must be restarted.
 
-## 8. Kiểm tra nhanh bằng `vault status` và `sys/seal-status`
+## 8. Quick checks with `vault status` and `sys/seal-status`
 
-Nếu có Vault CLI và địa chỉ máy chủ phù hợp:
+With the Vault CLI and an appropriate server address:
 
 ```bash
 vault status
 vault status -format=json
 ```
 
-Các trường thường hữu ích:
+Commonly useful fields:
 
-| Trường CLI/JSON | Ý nghĩa |
+| CLI/JSON field | Meaning |
 |---|---|
-| `Initialized` / `initialized` | Storage Vault đã hoàn tất bước init chưa |
-| `Sealed` / `sealed` | Security barrier đang khóa hay đã mở |
-| `Seal Type` / `type` | Kiểu seal đang sử dụng, ví dụ Shamir hoặc seal tích hợp theo provider |
-| `Total Shares` / `n` | Tổng số shares trong cấu hình liên quan |
-| `Threshold` / `t` | Ngưỡng shares cần thiết với kiểu seal tương ứng |
-| `Unseal Progress` | Tiến độ nhập shares khi có thao tác manual unseal |
-| `HA Enabled`, `HA Mode` | Thông tin vai trò HA, khi áp dụng |
+| `Initialized` / `initialized` | Whether Vault storage has completed initialization |
+| `Sealed` / `sealed` | Whether the security barrier is locked or open |
+| `Seal Type` / `type` | Seal type in use, e.g., Shamir or provider-integrated seal |
+| `Total Shares` / `n` | Total share count in the relevant configuration |
+| `Threshold` / `t` | Required share threshold for the corresponding seal type |
+| `Unseal Progress` | Share entry progress during a manual unseal |
+| `HA Enabled`, `HA Mode` | HA role details, when applicable |
 
-`vault status` có thể sử dụng **exit code khác 0 khi Vault sealed**, vì vậy script giám sát không nên coi mọi kết quả có thông tin sealed là lỗi chạy lệnh không đọc được. Cần xử lý cả exit code và dữ liệu phù hợp, thay vì giả định exit code `0` ở mọi trạng thái.
+`vault status` may return a **non-zero exit code when Vault is sealed**, so monitoring scripts must not treat every non-zero exit with seal info as an unreadable command failure. Handle both the exit code and the parsed payload rather than assuming exit code `0` in every state.
 
-Một HTTP endpoint dành cho việc quan sát seal state:
+An HTTP endpoint dedicated to observing seal state:
 
 ```http
 GET /v1/sys/seal-status
 ```
 
-Phản hồi minh họa (đã lược bớt):
+Illustrative response (trimmed):
 
 ```json
 {
@@ -241,102 +241,102 @@ Phản hồi minh họa (đã lược bớt):
 }
 ```
 
-`progress=1` trong ví dụ thể hiện tiến độ mở khóa thủ công, **không phải** token TTL hay lease TTL. Những trường xuất hiện thực tế phụ thuộc phiên bản, kiểu seal và trạng thái. Endpoint trạng thái có thể dùng khi Vault sealed nhưng không cung cấp khả năng đọc secret.
+`progress=1` in the example indicates manual unseal progress, **not** token TTL or lease TTL. Actual fields returned depend on version, seal type, and state. Status endpoints work while Vault is sealed, yet provide no ability to read secrets.
 
-**Quy tắc bảo mật:** Trạng thái seal và thông tin cluster cũng có giá trị với người ngoài. Dù các health/status endpoint có thể được truy cập không cần Vault token trong nhiều triển khai, cần giới hạn tiếp cận ở mạng quản trị/giám sát phù hợp và bảo vệ log.
+**Security rule:** Seal status and cluster metadata are still valuable to outsiders. Even though health/status endpoints can be accessed without a Vault token in many deployments, restrict network access to appropriate management/monitoring networks and protect logs.
 
-## 9. `/v1/sys/health`: trạng thái HTTP để điều phối lưu lượng
+## 9. `/v1/sys/health`: HTTP statuses for traffic routing
 
-Endpoint health là công cụ hữu ích cho load balancer, Kubernetes probes và giám sát:
+The health endpoint is a useful tool for load balancers, Kubernetes probes, and monitoring:
 
 ```bash
 curl --silent --show-error --include \
   "$VAULT_ADDR/v1/sys/health"
 ```
 
-Trong ví dụ, `VAULT_ADDR` là Vault base URL, chẳng hạn `https://vault.example.internal:8200`, **không** chứa sẵn `/v1/`. Hãy sử dụng TLS với CA được tin cậy; không tắt xác minh chứng chỉ để “vượt qua” lỗi sức khỏe.
+In this example, `VAULT_ADDR` is the Vault base URL, such as `https://vault.example.internal:8200`, **without** a trailing `/v1/`. Always use TLS with a trusted CA; never disable certificate verification to “pass” a health check.
 
-Các **mã HTTP phổ biến theo mặc định**:
+**Common default HTTP status codes:**
 
-| Mã | Trạng thái Vault | Cách diễn giải |
+| Code | Vault state | Interpretation |
 |---|---|---|
-| `200` | Initialized, unsealed, active | Node active theo semantics health thông thường |
-| `429` | Initialized, unsealed, standby | Node standby; không nhất thiết đã hỏng |
-| `472` | DR secondary | Trạng thái node ở secondary cho disaster recovery, khi tính năng được hỗ trợ |
-| `473` | Performance standby | Vai trò performance standby, khi edition/cấu hình hỗ trợ |
-| `501` | Uninitialized | Vault chưa init |
-| `503` | Sealed | Security barrier đang sealed |
+| `200` | Initialized, unsealed, active | Active node under standard health semantics |
+| `429` | Initialized, unsealed, standby | Standby node; not necessarily unhealthy |
+| `472` | DR secondary | Disaster recovery secondary node state, when supported |
+| `473` | Performance standby | Performance standby role, when supported by edition/config |
+| `501` | Uninitialized | Vault has not been initialized |
+| `503` | Sealed | Security barrier is currently sealed |
 
-Mã/semantics cụ thể có thể được **tùy biến bằng query parameters** và còn phụ thuộc phiên bản/gói Vault. Một số chế độ HA không xuất hiện trong mọi triển khai; bảng là định hướng cho cấu hình health phổ biến, không phải cam kết bất biến trên mọi server.
+Specific codes and semantics can be **customized via query parameters** and also depend on Vault version/edition. Some HA modes do not appear in every deployment; this table guides common health configurations rather than promising fixed behavior on every server.
 
-### Điều chỉnh cách đánh giá standby
+### Adjusting standby evaluation
 
-Vault cung cấp các query parameter như `standbyok` và `perfstandbyok` để điều chỉnh cách endpoint health báo trạng thái HTTP cho standby:
+Vault provides query parameters such as `standbyok` and `perfstandbyok` to customize how the health endpoint reports HTTP status for standbys:
 
 ```bash
 curl --silent --show-error --include \
   "$VAULT_ADDR/v1/sys/health?standbyok=true&perfstandbyok=true"
 ```
 
-Tùy mục tiêu của probe, việc coi standby unsealed là khỏe mạnh có thể hợp lý, ví dụ khi tầng HA/forwarding đã xử lý request. Ngược lại, load balancer cần **chỉ chọn node active** có thể muốn giữ phân biệt `200` và `429`. **Không biến mọi non-200 thành “sealed”**; `429`, `472`, `473` mang ý nghĩa khác `503`.
+Depending on the probe's purpose, treating unsealed standbys as healthy can make sense—for example, when HA request forwarding handles traffic. Conversely, a load balancer that **must pick only the active node** may want to preserve the distinction between `200` and `429`. **Do not lump every non-200 into “sealed”**; `429`, `472`, and `473` mean something different from `503`.
 
-### Health status không chứng minh được token có quyền
+### Health status does not prove a token has permissions
 
-`GET /v1/sys/health` thành công chỉ cho biết tình trạng chung của Vault theo tiêu chí endpoint đó. Nó **không chứng minh** token Java có thể login, đọc `kv/data/...` hoặc gọi Transit/PKI. Để kiểm thử đường truy cập thật, cần thêm kiểm thử auth và quyền tối thiểu bằng workload credential.
+A successful `GET /v1/sys/health` only reports Vault's general condition according to that endpoint's criteria. It **does not prove** the Java token can log in, read `kv/data/...`, or invoke Transit/PKI. To verify real access paths, add authentication and least-privilege checks using workload credentials.
 
-## 10. Liveness, readiness và startup probes
+## 10. Liveness, readiness, and startup probes
 
-Trong Kubernetes hoặc môi trường điều phối tương tự, có thể cần ba mục tiêu quan sát:
+In Kubernetes or similar orchestrators, three observability goals may apply:
 
-| Loại probe | Câu hỏi | Cách ứng dụng |
+| Probe type | Question | How to apply |
 |---|---|---|
-| **Startup** | Node đã có cơ hội hoàn thành bước khởi động chưa? | Tránh restart liên tục khi boot/unseal tốn thời gian |
-| **Liveness** | Tiến trình còn vận hành đủ để tiếp tục kiểm tra/phục hồi không? | Chỉ restart khi có lý do rõ ràng; sealed không luôn đồng nghĩa process hỏng |
-| **Readiness** | Node có thể nhận loại lưu lượng dự kiến ngay bây giờ không? | Loại node sealed/uninitialized khỏi endpoint phục vụ; xử lý standby theo chiến lược HA |
+| **Startup** | Has the node had a chance to finish startup? | Prevent restart loops when boot/unseal takes time |
+| **Liveness** | Is the process healthy enough to keep checking/recovering? | Restart only with clear justification; sealed does not always mean the process is broken |
+| **Readiness** | Can the node accept expected traffic right now? | Remove sealed/uninitialized nodes from service endpoints; handle standbys per HA strategy |
 
-Ví dụ logic readiness cho **một đường truy cập chấp nhận active hoặc standby có forwarding đúng**:
+Example readiness logic for **an access path accepting active or properly forwarding standbys**:
 
 ```text
 GET /v1/sys/health?standbyok=true&perfstandbyok=true
-    HTTP 200 -> node đạt điều kiện health của probe này
-    HTTP 501 -> chưa initialized, chưa ready
-    HTTP 503 -> sealed, chưa ready
-    các mã khác -> xét riêng vai trò HA, DR, lỗi mạng và cấu hình
+    HTTP 200 -> node meets this probe's health criteria
+    HTTP 501 -> uninitialized, not ready
+    HTTP 503 -> sealed, not ready
+    other codes -> evaluate HA role, DR, network errors, and configuration individually
 ```
 
-Nếu đường truy cập chỉ nên chọn active, một probe khác có thể giữ `429` để phân biệt standby. Tùy sản phẩm, các mã health và cờ query có thể được tùy chỉnh. Khi thiết kế Kubernetes probes, phải kiểm tra thực tế trên cluster đang dùng, gồm thời gian khởi động, thay đổi active/standby, TLS và sức khỏe storage.
+If an access path should select only active, a separate probe can keep `429` to distinguish standbys. Depending on the product, health codes and query flags can be customized. When designing Kubernetes probes, test against your actual cluster—accounting for startup time, active/standby failovers, TLS, and storage health.
 
-**Sai lầm vận hành thường gặp:** dùng liveness probe quá chặt khiến mỗi lần Vault sealed hoặc KMS chậm, Kubernetes liên tục kill/restart process. Điều đó có thể làm vấn đề trầm trọng hơn. Liveness nên phản ánh khả năng phục hồi của tiến trình; readiness chịu trách nhiệm rút node khỏi đường nhận request khi chưa phục vụ được.
+**Common operational mistake:** setting an overly strict liveness probe so that whenever Vault is sealed or KMS is slow, Kubernetes repeatedly kills and restarts the process. That can make the outage worse. Liveness should reflect process recoverability; readiness is responsible for taking the node out of traffic until it can serve.
 
-## 11. Spring Vault phản ứng thế nào khi Vault sealed?
+## 11. How does Spring Vault react when Vault is sealed?
 
-`VaultTemplate` không có khả năng tự unseal Vault theo mặc định. Nó gửi request đến Vault bằng một Vault token được session manager cung cấp; khi Vault sealed, các API đăng nhập và secrets engine thường không thể phục vụ bình thường. Các thao tác như đọc KV, `Transit encrypt`, phát hành chứng chỉ PKI hoặc gia hạn token/secret lease có thể thất bại cho tới khi Vault sẵn sàng.
+`VaultTemplate` cannot unseal Vault on its own by default. It sends requests to Vault using a Vault token supplied by the session manager; when Vault is sealed, login and secrets engine APIs generally cannot serve normally. Operations such as KV reads, `Transit encrypt`, PKI certificate issuance, or token/secret lease renewals fail until Vault becomes available.
 
-### Luồng ứng dụng nên tách ba lớp lỗi
+### Applications should separate three error layers
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng Java gọi Vault"] --> B{"Kết nối/TLS hoạt động?"}
-    B -->|Không| N["Lỗi mạng/TLS: retry có giới hạn"]
-    B -->|Có| C{"Vault đã initialized/unsealed?"}
-    C -->|Không| D["Lỗi khả dụng: đợi hạ tầng khôi phục"]
-    C -->|Có| E{"Token hợp lệ, ACL cho phép?"}
-    E -->|Không| F["Lỗi auth/policy: xử lý credential hoặc cấu hình"]
-    E -->|Có| G["Gọi secrets engine: KV, Transit, PKI..."]
+    A["Java application calls Vault"] --> B{"Network/TLS working?"}
+    B -->|No| N["Network/TLS error: bounded retry"]
+    B -->|Yes| C{"Vault initialized/unsealed?"}
+    C -->|No| D["Availability error: wait for infrastructure recovery"]
+    C -->|Yes| E{"Token valid, ACL allows?"}
+    E -->|No| F["Auth/policy error: fix credentials or config"]
+    E -->|Yes| G["Call secrets engine: KV, Transit, PKI..."]
 ```
 
-Phân loại trước khi retry:
+Classify before retrying:
 
-- **Vault sealed (`503` ở health)**: lỗi khả dụng, thường cần vận hành khắc phục manual/auto-unseal; không sửa policy để chữa.
-- **Uninitialized (`501` ở health)**: deployment chưa được bootstrap; ứng dụng không nên tự chạy `operator init`.
-- **Standby (`429` health)**: là vai trò HA; kiểm tra forwarding, redirect và load balancer.
-- **`403` khi gọi API**: có thể thiếu quyền, token không hợp lệ hoặc ngữ cảnh auth sai; cần kiểm tra auth/token/policy.
-- **`404` khi đọc KV**: có thể sai mount, KV v1/v2 segment, tên secret hoặc namespace.
-- **Lỗi TLS/DNS/connection refused**: là vấn đề kết nối; kiểm tra trước khi quy cho trạng thái seal.
+- **Vault sealed (`503` on health)**: availability issue requiring manual/auto-unseal operations; do not edit policies to “fix” it.
+- **Uninitialized (`501` on health)**: deployment has not been bootstrapped; applications must never run `operator init` themselves.
+- **Standby (`429` health)**: HA role; check forwarding, redirects, and load balancer behavior.
+- **`403` on API calls**: likely missing permissions, invalid token, or wrong auth context; inspect auth/token/policy.
+- **`404` when reading KV**: likely wrong mount, KV v1/v2 segment, secret name, or namespace.
+- **TLS/DNS/connection refused errors**: connectivity issue; investigate before blaming seal status.
 
-### Readiness trong ứng dụng Spring Boot
+### Readiness in a Spring Boot application
 
-Một dịch vụ có thể cần theo dõi sức khỏe Vault để phản ánh khả năng phục vụ các chức năng phụ thuộc Vault. Ví dụ sau dùng **Java 11+ và Spring Boot Actuator**, chủ động gọi health endpoint bằng `HttpClient`. Nó minh họa **readiness theo trạng thái cluster**, không thực hiện login và không thay thế kiểm thử ACL thực tế.
+A service may need to track Vault's health to reflect the availability of Vault-dependent features. The example below uses **Java 11+ and Spring Boot Actuator**, actively querying the health endpoint with `HttpClient`. It illustrates **cluster-state readiness**, does not perform login, and does not replace real ACL checks.
 
 ```java
 import java.io.IOException;
@@ -389,7 +389,7 @@ public class VaultAvailabilityHealthIndicator implements HealthIndicator {
 }
 ```
 
-Ví dụ cấu hình URI health theo environment:
+Example health URI configuration per environment:
 
 ```yaml
 app:
@@ -397,76 +397,76 @@ app:
     health-url: "https://vault.example.internal:8200/v1/sys/health?standbyok=true&perfstandbyok=true"
 ```
 
-Lớp Java dùng SSL truststore/context mặc định; nếu tổ chức sử dụng CA nội bộ, phải cấu hình TLS trust phù hợp. Để đưa indicator này vào **readiness** của Spring Boot Actuator, cần cấu hình health groups/probes theo cách triển khai và phân biệt với liveness. Nếu một Vault outage tạm thời khiến readiness của toàn bộ Java service chuyển DOWN, Kubernetes có thể dừng gửi traffic cho service; chỉ chọn cách này khi chức năng của service **thực sự không thể phục vụ** trong lúc Vault unavailable. Một ứng dụng đã cache dữ liệu an toàn và vẫn xử lý được request có thể cần health policy khác.
+The Java class uses the default SSL truststore/context; if your organization uses an internal CA, configure appropriate TLS trust. To include this indicator in Spring Boot Actuator **readiness**, configure health groups/probes per your deployment setup and keep it distinct from liveness. If a temporary Vault outage flips the entire Java service's readiness to DOWN, Kubernetes may stop routing traffic to the service; choose that behavior only when the service **genuinely cannot operate** while Vault is unavailable. An application that safely caches data and continues serving requests may need a different health policy.
 
-Không đưa token vào health URL hoặc log response chứa bí mật. Health endpoint không thay thế việc kiểm tra `VaultTemplate` đọc secret bằng token quyền tối thiểu.
+Never include tokens in health URLs or log responses containing secrets. Health endpoints do not replace testing `VaultTemplate` secret reads with a least-privilege token.
 
-## 12. Recovery, khởi động lại và tác động tới token/lease
+## 12. Recovery, restarts, and impact on tokens/leases
 
-Vault sealed không làm mất dữ liệu đang được lưu an toàn chỉ vì barrier bị đóng; nhưng ứng dụng **không thể trông chờ** các API Vault tiếp tục hoạt động trong giai đoạn sealed. Một số hệ quả:
+Sealing Vault does not destroy safely stored data merely because the barrier closed; however, applications **cannot expect** Vault APIs to keep functioning while sealed. Some consequences:
 
-| Thành phần phụ thuộc | Tác động có thể gặp | Cách chuẩn bị |
+| Dependent component | Potential impact | How to prepare |
 |---|---|---|
-| **Workload login** | Không nhận Vault token mới khi server chưa phục vụ | Retry có giới hạn, quan sát health và tránh đăng nhập dồn dập |
-| **Token renewal** | Không gọi renew kịp khi Vault unavailable | TTL phù hợp, re-login sau recovery, xử lý token hết hạn |
-| **Dynamic secret lease** | Không yêu cầu renew/reissue được trong outage | Giám sát TTL, thiết kế credential rotation/pool và kế hoạch suy giảm dịch vụ |
-| **KV secret** | Không đọc lại được trong khi sealed | Xác định chức năng nào có thể dùng cache hợp lệ và chính sách hạn chế dữ liệu nhạy cảm |
-| **Transit encrypt/decrypt** | Không gọi được API khóa mã hóa | Thiết kế hành vi lỗi rõ ràng; không tự làm lộ khóa để bypass Vault |
-| **PKI issue/revoke** | Không gọi được API PKI tương ứng | Quản lý thời gian sống/chứng chỉ và cơ chế phục hồi |
-| **HA failover** | Node active thay đổi, request có thể bị gián đoạn | Endpoint/forwarding và retry có timeout phù hợp |
+| **Workload login** | Cannot obtain new Vault tokens while server is unavailable | Bounded retries, observe health, avoid login storms |
+| **Token renewal** | Cannot renew on time during Vault outage | Appropriate TTLs, re-login after recovery, handle expired tokens |
+| **Dynamic secret lease** | Cannot request renewal/reissuance during outage | Monitor TTLs, design credential rotation/pool behavior and graceful degradation |
+| **KV secret** | Cannot re-read while sealed | Identify which features may use valid caching and sensitive-data retention limits |
+| **Transit encrypt/decrypt** | Cannot invoke encryption key APIs | Design explicit failure behavior; never expose keys to bypass Vault |
+| **PKI issue/revoke** | Cannot call corresponding PKI APIs | Manage certificate lifetimes and recovery mechanisms |
+| **HA failover** | Active node changes; requests may be interrupted | Proper endpoints/forwarding and bounded-timeout retries |
 
-**Token TTL và secret lease TTL là hai vòng đời khác nhau.** Unseal lại không tự gia hạn token đã hết hạn, không tạo lại credential động đã mất hiệu lực và không sửa policy thiếu quyền. Khi Vault trở lại, Spring Vault phải phục hồi session và lớp quản lý lease cần quyết định renew hay reissue theo trạng thái thực tế.
+**Token TTL and secret lease TTL are two separate lifecycles.** Unsealing does not automatically extend expired tokens, regenerate invalidated dynamic credentials, or fix missing-permission policies. Once Vault recovers, Spring Vault must restore its session and the lease management layer must decide whether to renew or reissue based on actual state.
 
-### Runbook vận hành nên có gì?
+### What should an operational runbook include?
 
-1. Xác định URL node/cluster, TLS, storage và HA role.
-2. Kiểm tra `vault status`, `sys/seal-status`, `sys/health` cho **từng node liên quan**, không chỉ một load balancer.
-3. Nếu dùng Shamir, kích hoạt quy trình unseal có kiểm soát với người giữ shares.
-4. Nếu dùng auto-unseal, kiểm tra KMS/HSM connectivity, quyền và trạng thái key, không cố dùng recovery shares thay thế.
-5. Xác minh node trở lại trạng thái unsealed và vai trò HA phù hợp; sau đó kiểm tra workload authentication và một API an toàn theo quyền tối thiểu.
-6. Theo dõi lỗi login, `403`, `503`, token renewal, dynamic lease và khả năng hoạt động của ứng dụng sau phục hồi.
+1. Identify node/cluster URLs, TLS, storage, and HA roles.
+2. Check `vault status`, `sys/seal-status`, and `sys/health` for **every relevant node**, not only behind a load balancer.
+3. If using Shamir, trigger a controlled unseal procedure with key share holders.
+4. If using auto-unseal, check KMS/HSM connectivity, permissions, and key status—do not attempt to substitute recovery shares.
+5. Verify nodes return to unsealed state and expected HA roles; then verify workload authentication and a safe API call under least privilege.
+6. Monitor login errors, `403`, `503`, token renewals, dynamic leases, and application health after recovery.
 
-Thay seal provider, chuyển loại seal, thay vật liệu khóa hoặc điều chỉnh quorum là các thao tác chuyên biệt cần quy trình đã được kiểm chứng theo release; không suy diễn các lệnh từ một bài thực hành nền tảng.
+Changing seal providers, switching seal types, rotating root key material, or altering quorum are specialized operations requiring release-verified procedures; never extrapolate those commands from a foundational lesson.
 
-## 13. Thực hành trong Vault lab
+## 13. Practice in a Vault lab
 
-Các bước dưới đây chỉ dành cho **lab riêng, được phép khởi tạo/seal/unseal**, không dùng cluster đang chia sẻ hoặc production. Nếu lab dùng `vault server -dev`, server thường đã tự initialized và unsealed; chế độ đó thuận tiện thử API nhưng **không phản ánh quy trình unseal production**.
+The steps below are strictly for a **dedicated lab authorized for init/seal/unseal**, never a shared or production cluster. If your lab uses `vault server -dev`, the server usually starts pre-initialized and unsealed; that mode is convenient for testing APIs, yet **does not reflect production unseal procedures**.
 
-### Bài A — Quan sát trạng thái trước khi làm gì
+### Exercise A — Observe state before changing anything
 
-1. Đặt `VAULT_ADDR` tới Vault lab có TLS/endpoint phù hợp.
-2. Chạy `vault status` và `vault status -format=json` để ghi nhận `Initialized`, `Sealed`, `Seal Type` và HA mode.
-3. Gọi `GET /v1/sys/seal-status` và `GET /v1/sys/health`.
-4. Đối chiếu kết quả: sealed có thể hiển thị qua trường JSON và mã `503`; uninitialized thường tương ứng `501` ở health; active unsealed thông thường `200`.
-5. Giải thích tại sao `sys/health` hoạt động không đồng nghĩa có thể đọc secrets.
+1. Point `VAULT_ADDR` to a lab Vault with proper TLS/endpoint.
+2. Run `vault status` and `vault status -format=json` to record `Initialized`, `Sealed`, `Seal Type`, and HA mode.
+3. Call `GET /v1/sys/seal-status` and `GET /v1/sys/health`.
+4. Compare results: sealed appears in the JSON field and status `503`; uninitialized typically corresponds to `501` on health; active unsealed is normally `200`.
+5. Explain why `sys/health` responding does not mean secrets can be read.
 
-### Bài B — Init và manual unseal nếu lab dùng Shamir
+### Exercise B — Init and manual unseal if the lab uses Shamir
 
-1. Xác nhận storage của lab **chưa initialized**; chỉ trong điều kiện này mới chạy `vault operator init -key-shares=5 -key-threshold=3`.
-2. Lưu các unseal shares và initial root token theo cơ chế bảo vệ dành riêng cho lab, không đưa vào bài nộp.
-3. Chạy `vault operator unseal` bằng prompt tương tác theo số shares cần thiết.
-4. Giữa các lần, quan sát `vault status`; sau khi đạt threshold, xác nhận `Sealed=false`.
-5. Kiểm tra `/v1/sys/health` và giải thích sự khác biệt giữa “unsealed” và “request đã có quyền”.
+1. Confirm lab storage is **uninitialized**; only under that condition run `vault operator init -key-shares=5 -key-threshold=3`.
+2. Store unseal shares and the initial root token in a lab-dedicated secure store, never in submitted coursework.
+3. Run `vault operator unseal` via interactive prompt for the required number of shares.
+4. Between entries, observe `vault status`; once the threshold is reached, confirm `Sealed=false`.
+5. Check `/v1/sys/health` and explain the difference between “unsealed” and “request is authorized.”
 
-### Bài C — Thử một chu kỳ seal/recovery trong lab
+### Exercise C — Test one seal/recovery cycle in the lab
 
-**Chỉ trong lab riêng có kế hoạch mở lại Vault và người giữ khóa sẵn sàng:**
+**Only in a private lab with a recovery plan and key holders ready:**
 
 ```bash
-# Thao tác này làm node được chỉ định ngừng phục vụ phần lớn Vault API.
+# This operation stops the targeted node from serving most Vault APIs.
 vault operator seal
 
-# Kiểm tra trạng thái; sau đó dùng quy trình unseal phù hợp.
+# Check status; then follow the appropriate unseal procedure.
 vault status
 ```
 
-Với Shamir, thực hiện `vault operator unseal` theo quorum để mở lại node; với auto-unseal, quan sát cách node khởi động và kết nối KMS/HSM theo quy trình lab. Xác minh sau phục hồi rằng `vault status` báo unsealed và workload có thể đăng nhập, đọc một secret **giả** bằng policy phù hợp.
+With Shamir, run `vault operator unseal` to quorum to reopen the node; with auto-unseal, observe how the node starts and connects to KMS/HSM per lab procedures. After recovery, verify `vault status` reports unsealed and that a workload can log in and read a **dummy** secret with an appropriate policy.
 
-Không dùng `vault operator seal` như cách “refresh” lỗi `403`, `404` hoặc lỗi cấu hình Spring Vault. Trong cluster đang có ứng dụng, lệnh này có thể gây gián đoạn và cần quyền quản trị cao.
+Never use `vault operator seal` as a way to “refresh” `403`, `404`, or Spring Vault configuration errors. In clusters serving applications, this command causes disruption and requires high administrative privileges.
 
-### Bài D — Suy luận cho Spring Vault và HA
+### Exercise D — Reasoning for Spring Vault and HA
 
-Cho ba kết quả health:
+Given three health results:
 
 ```text
 node-a: HTTP 200, initialized=true, sealed=false
@@ -474,33 +474,33 @@ node-b: HTTP 429, initialized=true, sealed=false
 node-c: HTTP 503, initialized=true, sealed=true
 ```
 
-Hãy trả lời:
+Answer:
 
-1. Node nào nhiều khả năng đang active? **node-a**, với semantics mặc định.
-2. Node nào đang standby nhưng không sealed? **node-b**; không mặc định restart nó.
-3. Node nào cần quy trình unseal/khắc phục seal provider? **node-c**.
-4. Nếu `VaultTemplate` nhận `403` từ API KV sau khi node-a khỏe mạnh, có thể kết luận Vault sealed không? **Không**; kiểm tra token, policy, mount và path.
-5. Nếu readiness coi standby hợp lệ, query flag nào giúp health báo phù hợp? **`standbyok=true`**, và **`perfstandbyok=true`** nếu cần xử lý performance standby.
+1. Which node is most likely active? **node-a**, under default semantics.
+2. Which node is standby yet unsealed? **node-b**; do not restart it by default.
+3. Which node needs an unseal or seal-provider fix? **node-c**.
+4. If `VaultTemplate` gets `403` from the KV API while node-a is healthy, can you conclude Vault is sealed? **No**; check token, policy, mount, and path.
+5. If readiness considers standbys valid, which query flags make health report accordingly? **`standbyok=true`**, plus **`perfstandbyok=true`** if handling performance standbys.
 
-Tiêu chí đạt bài thực hành là bạn phân biệt được initialized/sealed/HA, dùng đúng endpoint quan sát, giải thích được Shamir so với auto-unseal, và mô tả được hành vi Spring Vault trước/sau khi Vault phục hồi mà không cần sử dụng credential nhạy cảm trong báo cáo.
+Completion criteria require distinguishing initialized/sealed/HA states, using the proper inspection endpoints, explaining Shamir vs. auto-unseal, and describing Spring Vault's behavior before and after Vault recovery without putting sensitive credentials in reports.
 
-## 14. Các nhầm lẫn cần tránh
+## 14. Misconceptions to avoid
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| “Server trả HTTP nên Vault đã sẵn sàng.” | Health/status có thể phản hồi dù server sealed hoặc uninitialized |
-| “Đã initialized thì luôn unsealed.” | Init là bước ban đầu; sau restart hoặc seal, có thể phải unseal |
-| “Unseal xóa hoặc tạo lại dữ liệu.” | Unseal mở security barrier, không phải reinitialize storage |
-| “Unseal bằng bất kỳ 3 shares nào, kể cả lặp.” | Shamir đòi số shares **hợp lệ, khác nhau** đạt threshold |
-| “Recovery key trong auto-unseal mở barrier thay KMS.” | Recovery key dành cho thao tác/quorum phù hợp; phụ thuộc seal provider để unseal thông thường |
-| “Standby trả 429 nghĩa là node chết.” | 429 thường biểu thị standby unsealed theo health mặc định |
-| “Mọi lỗi 503 ứng dụng đều do sealed.” | Phải đối chiếu `sys/health`, load balancer và lỗi mạng/backends |
-| “Chỉ cần auto-unseal thì không cần DR plan.” | KMS/HSM và cấu hình/quyền seal provider là dependency quan trọng |
-| “Vault unsealed thì Spring Vault có quyền đọc mọi bí mật.” | Auth, token, policy và API path vẫn quyết định quyền |
-| “Vault token được renew thì secret lease cũng tự gia hạn.” | Token và dynamic secret lease có lifecycle khác nhau |
+| “The server answers HTTP, so Vault is ready.” | Health/status endpoints can respond even while sealed or uninitialized |
+| “Once initialized, it stays unsealed forever.” | Init is a one-time setup; restarts or explicit seals require unsealing |
+| “Unsealing deletes or recreates data.” | Unsealing opens the security barrier; it does not reinitialize storage |
+| “Unseal with any 3 shares, even duplicates.” | Shamir requires **distinct, valid** shares reaching the threshold |
+| “Auto-unseal recovery keys open the barrier instead of KMS.” | Recovery keys are for quorum/admin tasks; routine unsealing depends on the seal provider |
+| “A standby returning 429 means the node is dead.” | 429 normally indicates an unsealed standby under default health rules |
+| “Every application 503 comes from Vault being sealed.” | Cross-check `sys/health`, load balancers, and network/backend errors |
+| “Auto-unseal removes the need for a DR plan.” | KMS/HSM and seal-provider config/permissions are critical dependencies |
+| “When Vault is unsealed, Spring Vault can read any secret.” | Auth, tokens, policies, and API paths still govern authorization |
+| “Renewing the Vault token automatically renews secret leases.” | Tokens and dynamic secret leases have separate lifecycles |
 
-## 15. Ghi nhớ
+## 15. Key takeaway
 
-**Initialized** cho biết Vault đã được thiết lập ban đầu; **sealed** cho biết security barrier đang khóa; **unsealed** cho biết barrier đã mở; **active/standby** là vai trò HA. Shamir dùng quorum unseal shares khi mở thủ công, còn auto-unseal phụ thuộc vào KMS/HSM được cấu hình; **recovery keys không thay thế tự động cho seal provider**.
+**Initialized** indicates Vault has completed initial setup; **sealed** indicates the security barrier is locked; **unsealed** indicates the barrier is open; **active/standby** are HA roles. Shamir uses a quorum of unseal shares for manual opening, while auto-unseal relies on a configured KMS/HSM; **recovery keys do not automatically substitute for the seal provider**.
 
-Đối với vận hành và Spring Vault, hãy dùng `vault status`/`sys/seal-status` để kiểm tra barrier, `sys/health` để hiểu trạng thái phục vụ và thiết kế probe phù hợp active/standby, rồi xác minh auth/token/policy riêng. Tránh unseal/init từ ứng dụng Java; thiết kế retry, session và quản lý lease theo tình trạng thực tế để ứng dụng phục hồi an toàn khi Vault trở lại.
+For operations and Spring Vault, use `vault status`/`sys/seal-status` to check the barrier, `sys/health` to understand service readiness and design active/standby-aware probes, and verify auth/tokens/policies separately. Avoid unsealing or initializing from Java applications; design retries, sessions, and lease management around real cluster states so applications recover safely when Vault comes back.

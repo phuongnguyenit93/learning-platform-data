@@ -1,69 +1,69 @@
-# Kiểm thử giải phóng tài nguyên sau lỗi, hủy và đóng kết nối
+# Testing Resource Cleanup After Errors, Cancellation, and Connection Close
 
-Một pipeline RSocket có thể kết thúc theo nhiều cách: xử lý xong bình thường, phát sinh lỗi, subscriber chủ động hủy, hoặc transport/connection bị đóng khi stream vẫn đang chạy. Những đường kết thúc này không tương đương nhau. Một resource được giải phóng đúng ở nhánh complete vẫn có thể bị rò rỉ khi publisher lỗi hoặc khi client disconnect giữa chừng.
+An RSocket pipeline can terminate in several ways: normal completion, an error, subscriber cancellation, or transport/connection closure while streams are still active. These termination paths are not equivalent. A resource released properly on the completion path can still leak when a publisher errors or when a client disconnects mid-stream.
 
-Trong ứng dụng Java reactive, tài nguyên cần cleanup có thể là `ByteBuf`/`Payload` được reference-counted, file hoặc channel, database cursor, subscription, timer, scheduler task, queue, session registry entry hoặc connection RSocket. Bài kiểm thử cần chứng minh mỗi tài nguyên được giải phóng đúng một lần khi lifecycle kết thúc, không bị release quá sớm khi downstream còn dùng và không còn tác vụ nền sau khi stream đã đóng.
+In reactive Java applications, resources needing cleanup may include reference-counted `ByteBuf`/`Payload` instances, files or channels, database cursors, subscriptions, timers, scheduler tasks, queues, session registry entries, or RSocket connections. Tests must prove each resource is released exactly once when its lifecycle ends, is not released prematurely while downstream still uses it, and leaves no background tasks running after the stream closes.
 
-Bài này hướng dẫn mô hình hóa ownership, dùng `using`, `usingWhen`, `doFinally` và `doOnDiscard`, kiểm tra complete/error/cancel bằng Reactor `StepVerifier`, kiểm tra `ByteBuf`/`Payload`, và viết integration test cho việc đóng connection RSocket.
+This article covers modeling ownership, using `using`, `usingWhen`, `doFinally`, and `doOnDiscard`, testing complete/error/cancel paths with Reactor `StepVerifier`, testing `ByteBuf`/`Payload`, and writing integration tests for closing RSocket connections.
 
-## 1. Vì sao phải kiểm thử từng đường kết thúc?
+## 1. Why Must Every Termination Path Be Tested?
 
-Một luồng dữ liệu có thể kết thúc bởi các signal khác nhau:
+A data stream can end through different signals:
 
-| Đường kết thúc | Signal hoặc sự kiện | Ví dụ |
+| Termination Path | Signal or Event | Example |
 |---|---|---|
-| Hoàn tất | `onComplete` | Server phát xong một request-stream hữu hạn |
-| Lỗi | `onError` | Handler lỗi, codec thất bại hoặc downstream database ném exception |
-| Hủy | `cancel` từ subscriber | Client gọi `take(1)`, timeout hoặc người dùng rời màn hình |
-| Đóng connection | Transport/RSocket đóng | TCP reset, WebSocket close, peer shutdown hoặc server drain |
-| Shutdown ứng dụng | Lifecycle process dừng | Spring context đóng, service dispose các connection và scheduler |
+| Completion | `onComplete` | Server finishes emitting a bounded request-stream |
+| Error | `onError` | Handler fails, codec fails, or downstream database throws an exception |
+| Cancellation | `cancel` from subscriber | Client calls `take(1)`, hits a timeout, or user navigates away |
+| Connection close | Transport/RSocket closes | TCP reset, WebSocket close, peer shutdown, or server drain |
+| Application shutdown | Process lifecycle stops | Spring context closes, service disposes connections and schedulers |
 
-Khi subscriber hủy, publisher không phát `onComplete` như một luồng hoàn tất bình thường. Khi connection đóng, stream có thể nhận lỗi hoặc cancellation tùy vị trí và implementation. Vì vậy, chỉ kiểm tra `verifyComplete()` không đủ để chứng minh cleanup an toàn.
+When a subscriber cancels, the publisher does not emit `onComplete` as in normal completion. When a connection closes, streams may see an error or cancellation depending on position and implementation. Consequently, calling `verifyComplete()` alone is not enough to prove cleanup is safe.
 
-Hãy kiểm tra ba thuộc tính cho từng loại resource:
+Check three properties for every resource type:
 
-1. **Không leak:** sau khi lifecycle kết thúc, resource không còn bị giữ ngoài ý muốn.
-2. **Không release sớm:** resource vẫn hợp lệ trong toàn bộ thời gian code được phép sử dụng.
-3. **Không cleanup lặp:** cùng một ownership không bị release/close nhiều lần do nhiều nhánh cùng chạy.
+1. **No leaks:** once the lifecycle ends, no resource remains held unintentionally.
+2. **No premature release:** the resource stays valid for the entire window code is allowed to access it.
+3. **No duplicate cleanup:** a single ownership handle is not released/closed multiple times by overlapping branches.
 
-## 2. Lập bản đồ ownership trước khi viết test
+## 2. Mapping Ownership Before Writing Tests
 
-Mỗi tài nguyên cần một hợp đồng ownership rõ ràng. Ba kiểu thường gặp:
+Every resource needs an explicit ownership contract. Three common models are:
 
-- **Own:** component nhận quyền sở hữu và phải giải phóng resource khi xong.
-- **Borrow:** component chỉ mượn resource trong phạm vi gọi; không được tự release quyền sở hữu của bên khác.
-- **Transfer:** component chuyển quyền sở hữu cho thành phần tiếp theo; bên nhận chịu trách nhiệm cleanup.
+- **Own:** the component holds ownership and must release the resource when finished.
+- **Borrow:** the component borrows the resource for the duration of a call; it must not release another party's ownership.
+- **Transfer:** the component hands ownership to the next component; the receiver becomes responsible for cleanup.
 
-Ví dụ với `ByteBuf`:
+Example with `ByteBuf`:
 
 ```mermaid
 flowchart TD
     A[Allocate ByteBuf, refCnt = 1] --> B[Component A owns reference]
-    B --> C{Chuyển sang async task?}
-    C -->|Không| D[Đọc đồng bộ]
-    D --> E[release đúng một lần]
-    C -->|Có| F[retain / retainedDuplicate]
+    B --> C{Hand off to async task?}
+    C -->|No| D[Read synchronously]
+    D --> E[release exactly once]
+    C -->|Yes| F[retain / retainedDuplicate]
     F --> G[Async task owns retained reference]
     G --> H{Complete / Error / Cancel}
     H --> I[release retained reference]
 ```
 
-Với mỗi resource, ghi lại:
+For each resource, document:
 
-- Ai tạo hoặc acquire resource?
-- API có chuyển ownership cho caller không?
-- Có bao nhiêu reference được retain?
-- Nhánh nào chịu trách nhiệm cleanup khi complete, error và cancel?
-- Connection close có hủy subscription và giải phóng queue không?
-- Resource có được dùng chung giữa nhiều subscriber không?
+- Who creates or acquires the resource?
+- Does the API transfer ownership to the caller?
+- How many references are retained?
+- Which branch is responsible for cleanup on complete, error, and cancel?
+- Does connection close cancel subscriptions and clear queues?
+- Is the resource shared across multiple subscribers?
 
-Không suy đoán ownership chỉ từ tên biến. Đọc contract của API Netty, RSocket, Reactor hoặc thư viện file/database đang sử dụng. Đặc biệt với raw `Payload`/`ByteBuf`, không release một reference do runtime hoặc handler khác đang sở hữu.
+Never guess ownership from variable names alone. Read the API contracts of Netty, RSocket, Reactor, or the file/database library you use. Especially with raw `Payload`/`ByteBuf`, never release a reference owned by the runtime or another handler.
 
-## 3. Chọn cơ chế cleanup phù hợp trong Reactor
+## 3. Choosing the Right Cleanup Mechanism in Reactor
 
-### 3.1. `using` cho resource đồng bộ
+### 3.1. `using` for Synchronous Resources
 
-`Mono.using` và `Flux.using` phù hợp khi resource có thể được acquire đồng bộ và cleanup bằng một thao tác đồng bộ như `close()` hoặc `release()`.
+`Mono.using` and `Flux.using` fit resources that can be acquired synchronously and cleaned up via a synchronous call such as `close()` or `release()`.
 
 ```java
 Mono<Result> loadReport() {
@@ -75,13 +75,13 @@ Mono<Result> loadReport() {
 }
 ```
 
-Reactor gọi resource supplier khi subscription bắt đầu, dùng resource trong publisher được trả về và gọi cleanup khi publisher kết thúc, lỗi hoặc bị cancel. Vì resource được tạo theo subscription, mỗi subscriber có lifecycle riêng.
+Reactor invokes the resource supplier when subscription starts, uses the resource inside the returned publisher, and runs cleanup when the publisher completes, errors, or is cancelled. Because the resource is created per subscription, each subscriber gets an isolated lifecycle.
 
-Không tạo cursor ở ngoài `using` rồi tái sử dụng cho nhiều subscriber nếu cursor không được thiết kế để dùng chung. Cũng không gọi `close()` thủ công ở cả publisher con và cleanup callback nếu cùng một ownership.
+Do not create a cursor outside `using` and reuse it across multiple subscribers unless the cursor is designed to be shared. Also avoid calling `close()` manually inside both the inner publisher and the cleanup callback for the same ownership.
 
-### 3.2. `usingWhen` cho cleanup bất đồng bộ
+### 3.2. `usingWhen` for Asynchronous Cleanup
 
-Một số resource cần cleanup bất đồng bộ, ví dụ đóng channel từ service từ xa hoặc trả connection vào reactive pool. Dùng `usingWhen` để định nghĩa cleanup riêng cho complete, error và cancel:
+Some resources require asynchronous cleanup, such as closing a channel with a remote storage service or returning a connection to a reactive pool. Use `usingWhen` to define separate cleanup handlers for complete, error, and cancel:
 
 ```java
 Mono<WriteReceipt> writeFile(UploadRequest request) {
@@ -95,13 +95,13 @@ Mono<WriteReceipt> writeFile(UploadRequest request) {
 }
 ```
 
-Trong ví dụ, thành công thì đóng channel; lỗi thì abort để tránh công bố file chưa hoàn chỉnh; cancellation thì đóng channel và dừng thao tác đang chờ. Tùy API storage, cleanup khi cancel có thể cần abort thay vì close bình thường.
+In this example, success closes the channel; errors abort to avoid publishing an incomplete file; cancellation closes the channel and stops pending work. Depending on the storage API, cancel cleanup may need abort rather than normal close.
 
-Các callback cleanup phải trả publisher hoàn tất khi cleanup xong. Nếu cleanup có thể lỗi, hãy quyết định cách xử lý lỗi cleanup để không che mất lỗi gốc hoặc bỏ qua tài nguyên chưa được giải phóng.
+Cleanup callbacks must return a publisher that completes once cleanup finishes. If cleanup itself can fail, decide how cleanup errors are handled so you neither mask the original failure nor ignore an unreleased resource.
 
-### 3.3. `doFinally` và `doOnCancel`
+### 3.3. `doFinally` and `doOnCancel`
 
-`doFinally` được gọi khi sequence kết thúc bằng complete, error hoặc cancel. Nó hữu ích để dừng timer, giảm gauge hoặc giải phóng một reference mà operator hiện tại sở hữu:
+`doFinally` runs when a sequence ends via complete, error, or cancel. It is useful for stopping timers, decrementing gauges, or releasing a reference owned by the current operator:
 
 ```java
 Mono<DecodedMessage> decodeAsync(ByteBuf inbound) {
@@ -112,15 +112,15 @@ Mono<DecodedMessage> decodeAsync(ByteBuf inbound) {
 }
 ```
 
-Ví dụ giả định `decode` đọc buffer đồng bộ và trả về object độc lập, không giữ view trỏ vào `owned`. `retainedDuplicate()` tạo thêm một reference cho tác vụ; `doFinally` giải phóng đúng reference đó sau complete/error/cancel.
+This example assumes `decode` reads the buffer synchronously and returns an independent object retaining no view into `owned`. `retainedDuplicate()` creates an extra reference for the task; `doFinally` releases that exact reference upon complete/error/cancel.
 
-Hãy compose publisher này ngay vào pipeline, ví dụ `inbound.flatMap(this::decodeAsync)`, để inner publisher được subscribe và cleanup có cơ hội chạy. Vì retain xảy ra khi method được gọi, nếu caller tạo `Mono` rồi bỏ nó mà không subscribe, reference đã retain sẽ không được `doFinally` giải phóng. Nếu publisher có thể bị bỏ trước subscribe, hãy đổi hợp đồng để resource được acquire bên trong lifecycle được quản lý, hoặc copy dữ liệu sang object độc lập ngay trong callback.
+Compose this publisher directly into a pipeline, such as `inbound.flatMap(this::decodeAsync)`, so the inner publisher gets subscribed to and cleanup runs. Because the retain happens when the method is called, if a caller builds the `Mono` and discards it without subscribing, the retained reference will not be released by `doFinally`. If a publisher might be discarded before subscription, change the contract so the resource is acquired inside a managed lifecycle, or copy data into an independent object right in the callback.
 
-`doOnCancel` chỉ chạy khi subscriber cancel. Nó không thay thế cleanup cho complete hoặc error. Nếu chỉ đặt `release()` trong `doOnCancel`, buffer sẽ leak khi xử lý thành công hoặc phát sinh lỗi.
+`doOnCancel` runs only when the subscriber cancels. It does not substitute for cleanup on complete or error. Placing `release()` solely in `doOnCancel` leaks buffers on success and error paths.
 
-### 3.4. `doOnDiscard` cho phần tử bị loại bỏ
+### 3.4. `doOnDiscard` for Discarded Elements
 
-Một số operator có thể loại bỏ phần tử khi filter, drop, overflow, prefetch queue bị cancel hoặc downstream không còn nhận dữ liệu. Nếu phần tử là reference-counted, cần cleanup cho phần tử bị discard:
+Some operators discard items during filtering, dropping, overflow, cancellation of prefetch queues, or when downstream stops consuming. When elements are reference-counted, clean up discarded items:
 
 ```java
 Flux<ByteBuf> accepted = inboundBuffers
@@ -128,20 +128,20 @@ Flux<ByteBuf> accepted = inboundBuffers
     .doOnDiscard(ByteBuf.class, ReferenceCountUtil::safeRelease);
 ```
 
-Đặt `doOnDiscard` ở downstream của operator có khả năng discard để hook được truyền ngược qua context đến operator đó. Hook chỉ có tác dụng với operator hỗ trợ discard; nó không tự động bao phủ mọi queue hoặc mọi loại cancellation.
+Place `doOnDiscard` downstream of discard-capable operators so the hook propagates upstream through context to those operators. This hook only works with operators that support discard hooks; it does not automatically cover every queue or every kind of cancellation.
 
-Với operator có callback drop riêng, có thể release phần tử bị drop ngay tại callback:
+For operators with dedicated drop callbacks, you can release dropped elements directly in the callback:
 
 ```java
 Flux<ByteBuf> latest = inboundBuffers
     .onBackpressureDrop(ReferenceCountUtil::safeRelease);
 ```
 
-Chỉ dùng cleanup hook khi pipeline sở hữu reference bị loại bỏ. Không release buffer đang được một subscriber khác sử dụng hoặc reference đã được chuyển ownership.
+Only register cleanup hooks when the pipeline owns the discarded reference. Never release a buffer still used by another subscriber or a reference whose ownership was already transferred.
 
-## 4. Kiểm thử cleanup khi hoàn tất bình thường
+## 4. Testing Cleanup on Normal Completion
 
-Một resource test đơn giản giúp xác nhận cleanup chạy đúng một lần:
+A simple test resource helps verify cleanup executes exactly once:
 
 ```java
 final class TrackedResource implements AutoCloseable {
@@ -162,7 +162,7 @@ final class TrackedResource implements AutoCloseable {
 }
 ```
 
-Test complete:
+Completion test:
 
 ```java
 @Test
@@ -183,11 +183,11 @@ void closesResourceAfterCompletion() {
 }
 ```
 
-Test này kiểm tra resource được acquire theo subscription, giá trị được phát và close chạy đúng một lần sau complete.
+This verifies the resource is acquired per subscription, the value is emitted, and `close` runs once after completion.
 
-## 5. Kiểm thử cleanup khi publisher phát sinh lỗi
+## 5. Testing Cleanup When the Publisher Errors
 
-Cleanup phải chạy cả khi publisher con lỗi. Dùng `Mono.error` để tạo lỗi có kiểm soát:
+Cleanup must also run when the inner publisher fails. Use `Mono.error` to trigger a controlled failure:
 
 ```java
 @Test
@@ -208,13 +208,13 @@ void closesResourceAfterError() {
 }
 ```
 
-Test cần xác nhận cả hai điều: lỗi gốc vẫn được truyền đến subscriber và cleanup vẫn chạy đúng một lần. Nếu cleanup tự phát sinh lỗi, cần xác định chính sách của ứng dụng: log/metric lỗi cleanup, giữ lỗi gốc làm nguyên nhân chính hoặc kết hợp lỗi theo semantics Reactor.
+The test must verify both facts: the original error still reaches the subscriber and cleanup runs exactly once. If cleanup itself throws, define your application's policy: log/meter the cleanup error, preserve the original error as primary, or combine errors per Reactor semantics.
 
-Đừng dùng `onErrorResume` để trả kết quả thành công giả chỉ nhằm làm test xanh. Mục tiêu là xác minh tài nguyên được cleanup trong khi tín hiệu lỗi vẫn phản ánh đúng vấn đề.
+Never use `onErrorResume` to return a fake success just to make a test green. The goal is verifying resources clean up while the error signal faithfully reports the failure.
 
-## 6. Kiểm thử cleanup khi subscriber hủy
+## 6. Testing Cleanup When the Subscriber Cancels
 
-Cancellation là đường dễ bị bỏ sót vì không có `onComplete` hoặc `onError` gửi về subscriber. Dùng `Flux.never()` để giữ resource mở cho đến khi test chủ động cancel:
+Cancellation is easy to overlook because neither `onComplete` nor `onError` is delivered to the subscriber. Use `Flux.never()` to hold the resource open until the test explicitly cancels:
 
 ```java
 @Test
@@ -235,11 +235,11 @@ void closesResourceAfterCancellation() {
 }
 ```
 
-Test chứng minh cleanup được gọi khi subscription bị cancel. Với resource cleanup bất đồng bộ, dùng `usingWhen` và chờ cleanup publisher hoàn tất hoặc xác minh bằng signal/latch có timeout; không chỉ kiểm tra ngay một counter nếu cleanup còn đang chạy.
+This proves cleanup is invoked when the subscription cancels. For asynchronous resource cleanup, use `usingWhen` and wait for the cleanup publisher to finish or synchronize with a timed signal/latch; do not read a counter immediately if cleanup is still in flight.
 
-### 6.1. Phân biệt cancel với complete
+### 6.1. Distinguishing Cancel from Complete
 
-Một số operator như `take(1)` có thể phát một phần tử rồi cancel upstream. Downstream có thể quan sát complete do `take` phát ra, trong khi upstream nhận cancellation. Nếu cleanup nằm ở upstream, test cần kiểm tra hành vi cancellation thực tế chứ không chỉ nhìn signal của downstream.
+Some operators like `take(1)` emit one item and then cancel upstream. Downstream observes completion emitted by `take`, whereas upstream receives cancellation. When cleanup lives upstream, tests must verify real cancellation behavior rather than looking only at downstream signals.
 
 ```java
 @Test
@@ -260,11 +260,11 @@ void takeCancelsUpstreamAndReleasesResource() {
 }
 ```
 
-Downstream complete không có nghĩa upstream đã chạy đến hết nguồn; `take(1)` hủy phần còn lại. Resource thuộc upstream vẫn phải được cleanup.
+Downstream completing does not mean upstream ran to the end of the source; `take(1)` cancelled the rest. Upstream resources must still be cleaned up.
 
-## 7. Kiểm thử `doFinally` cho cả ba signal
+## 7. Testing `doFinally` for All Three Signals
 
-`doFinally` nhận `SignalType` để phân biệt `ON_COMPLETE`, `ON_ERROR` và `CANCEL`. Có thể dùng counter riêng trong test để xác minh đường kết thúc:
+`doFinally` receives a `SignalType` distinguishing `ON_COMPLETE`, `ON_ERROR`, and `CANCEL`. You can use a dedicated tracker in tests to confirm the termination path:
 
 ```java
 AtomicReference<SignalType> terminalSignal = new AtomicReference<>();
@@ -279,15 +279,15 @@ StepVerifier.create(result)
 assertEquals(SignalType.ON_COMPLETE, terminalSignal.get());
 ```
 
-Viết test tương tự với `Mono.error(...)` để xác nhận `ON_ERROR` và `Flux.never()` cùng `thenCancel()` để xác nhận `CANCEL`. Nếu `doFinally` vừa cập nhật metric vừa release resource, hãy bảo đảm test xác minh mỗi side effect chỉ chạy đúng một lần.
+Write parallel tests with `Mono.error(...)` to verify `ON_ERROR` and `Flux.never()` with `thenCancel()` to verify `CANCEL`. If `doFinally` both updates metrics and releases a resource, make sure tests assert each side effect executes only once.
 
-Không đặt cleanup của shared resource vào `doFinally` của từng subscriber nếu nhiều subscriber cùng dùng tài nguyên đó. Khi subscriber đầu tiên kết thúc, shared resource có thể bị đóng trong khi subscriber khác vẫn đang dùng. Shared resource cần lifecycle do component sở hữu, reference counting hoặc cơ chế quản lý riêng.
+Do not place cleanup of a shared resource inside per-subscriber `doFinally` if multiple subscribers share that resource. When the first subscriber finishes, the shared resource could be closed while other subscribers are still using it. Shared resources need component-owned lifecycles, reference counting, or dedicated resource management.
 
-## 8. Kiểm thử ByteBuf và RSocket Payload
+## 8. Testing ByteBuf and RSocket Payloads
 
-### 8.1. Kiểm tra reference count của ByteBuf do test sở hữu
+### 8.1. Checking Reference Counts of Test-Owned ByteBufs
 
-Với buffer do test cấp phát và ownership thuộc test, có thể xác minh reference count sau cleanup:
+For buffers allocated and owned by the test, you can assert the reference count after cleanup:
 
 ```java
 @Test
@@ -305,9 +305,9 @@ void releasesOwnedByteBufAfterDecode() {
 }
 ```
 
-Không áp dụng đoạn test này cho buffer mà framework hoặc RSocket runtime đang sở hữu. Nếu pipeline nhận ownership từ upstream, test phải tuân theo contract đó và không release thêm lần nữa.
+Do not apply this check to buffers owned by the framework or RSocket runtime. If a pipeline receives ownership from upstream, tests must obey that contract and not double-release.
 
-### 8.2. Kiểm tra retained reference qua tác vụ bất đồng bộ
+### 8.2. Testing Retained References Across Asynchronous Tasks
 
 ```java
 Mono<String> decodeOnWorker(ByteBuf inbound) {
@@ -319,21 +319,21 @@ Mono<String> decodeOnWorker(ByteBuf inbound) {
 }
 ```
 
-Test cần kiểm tra:
+Tests must verify:
 
-- Kết quả được decode trước khi retained reference bị release.
-- Reference được release khi callable complete.
-- Reference được release khi callable ném exception.
-- Reference được release nếu subscription bị cancel trước khi tác vụ hoàn tất.
-- Không còn callback nào truy cập `owned` sau cleanup.
+- The result is decoded before the retained reference is released.
+- The reference is released when the callable completes.
+- The reference is released when the callable throws an exception.
+- The reference is released if the subscription cancels before the task finishes.
+- No callback accesses `owned` after cleanup.
 
-Trong ví dụ, `decodeOnWorker` retain ngay khi được gọi. Hãy gọi nó từ operator như `flatMap`/`concatMap` để publisher con được subscribe; nếu code có thể tạo rồi bỏ publisher, phải có cleanup cho reference chưa được sử dụng hoặc chuyển sang copy/defer theo lifetime thực tế của buffer gốc.
+In this example, `decodeOnWorker` retains immediately upon invocation. Call it from an operator like `flatMap`/`concatMap` so the inner publisher is subscribed to; if code can construct and discard the publisher, add cleanup for unused references or copy/defer based on the source buffer's actual lifetime.
 
-Với race giữa task đang chạy và cancellation, cần bảo đảm việc cleanup chỉ diễn ra sau khi tác vụ không còn truy cập buffer. `doFinally` của publisher phải bao quanh đúng lifetime của tác vụ; nếu tác vụ bên ngoài không thể bị hủy hoặc tiếp tục chạy sau cancel, cần cơ chế phối hợp dừng task trước khi release buffer.
+For races between an active task and cancellation, ensure cleanup runs only after the task stops accessing the buffer. The publisher's `doFinally` must enclose the task's actual lifetime; if an external task cannot be cancelled or continues running after cancel, coordinate stopping the task before releasing the buffer.
 
-### 8.3. Payload ở raw RSocket API và DTO Spring
+### 8.3. Payloads in the Raw RSocket API vs. Spring DTOs
 
-`Payload` của RSocket là tài nguyên reference-counted. Khi handler nhận raw `Payload`, hãy đọc contract của API để xác định ownership. Nếu API chuyển ownership cho handler, release payload sau khi đã chuyển data/metadata sang object độc lập:
+RSocket `Payload` is a reference-counted resource. When a handler receives raw `Payload`, check the API contract to determine ownership. If the API transfers ownership to the handler, release the payload once data/metadata have been copied into independent objects:
 
 ```java
 String decodePayload(Payload payload) {
@@ -345,13 +345,13 @@ String decodePayload(Payload payload) {
 }
 ```
 
-Ví dụ chỉ đúng khi handler sở hữu reference nhận được. Không release nếu contract nói runtime hoặc thành phần khác sẽ release. Không trả về `ByteBuf` view trỏ vào payload rồi release payload ngay; view có thể mất hiệu lực.
+This is right only when the handler owns the received reference. Never release if the contract states the runtime or another component will release it. Never return a `ByteBuf` view pointing into the payload and then immediately release the payload; the view may become invalid.
 
-Với Spring `@MessageMapping` nhận DTO đã decode, ứng dụng không trực tiếp sở hữu `Payload`/`ByteBuf` nội bộ của codec. Không gọi release trên DTO. Chỉ kiểm thử ownership trực tiếp khi dùng raw RSocket/Netty API hoặc khi ứng dụng tự tạo reference-counted buffer.
+With Spring `@MessageMapping` receiving decoded DTOs, the application does not directly own the codec's internal `Payload`/`ByteBuf`. Never call release on DTOs. Test reference-count ownership directly only when using raw RSocket/Netty APIs or creating reference-counted buffers yourself.
 
-### 8.4. Kiểm thử phần tử bị discard
+### 8.4. Testing Discarded Elements
 
-Nếu pipeline có filter/drop, test cần xác nhận buffer bị loại được giải phóng:
+When a pipeline filters or drops items, tests should verify discarded buffers are released:
 
 ```java
 @Test
@@ -375,20 +375,20 @@ void releasesDiscardedBuffer() {
 }
 ```
 
-Test này giả định source chuyển quyền sở hữu cả hai buffer cho pipeline. Nhánh được emit được test release; nhánh bị filter loại được `doOnDiscard` release. Nếu source hoặc operator khác đã có cleanup riêng, điều chỉnh fixture để mỗi reference chỉ có một owner.
+This test assumes the source transfers ownership of both buffers to the pipeline. The emitted branch is released by the test; the filtered-out branch is released by `doOnDiscard`. If the source or another operator has its own cleanup, adjust the fixture so every reference has exactly one owner.
 
-## 9. Kiểm thử connection RSocket đóng khi stream đang chạy
+## 9. Testing RSocket Connection Close While Streams Are Active
 
-Một integration test cần chứng minh rằng connection close làm các stream liên quan kết thúc và tài nguyên gắn với connection được dọn. Các resource thường cần kiểm tra:
+An integration test must prove that closing a connection terminates active streams and cleans up connection-bound resources. Resources typically checked include:
 
-- Subscription đang chạy trên client và server.
-- Queue/prefetch chứa payload chưa xử lý.
-- Timer, heartbeat và retry task gắn với connection.
-- Registry entry ánh xạ client/session đến requester.
-- File/channel hoặc cursor được mở cho stream.
-- Reference-counted payload/buffer mà ứng dụng đã retain.
+- Active subscriptions on client and server.
+- Queues/prefetch buffers holding unprocessed payloads.
+- Connection-bound timers, heartbeats, and retry tasks.
+- Registry entries mapping clients/sessions to requesters.
+- Files/channels or cursors opened for the stream.
+- Application-retained reference-counted payloads/buffers.
 
-Mô hình test:
+Test model:
 
 ```mermaid
 sequenceDiagram
@@ -407,13 +407,13 @@ sequenceDiagram
     R-->>T: closeCount = 1, activeStreams = 0
 ```
 
-Trong fixture thực tế, dùng TCP transport trên port động hoặc transport test phù hợp, mở stream dài hạn, chờ server xác nhận resource đã acquire rồi đóng connection. Sau đó đợi cleanup hoàn tất với timeout và xác minh resource tracker về trạng thái rỗng.
+In an actual fixture, use TCP transport on a dynamic port or an appropriate test transport, open a long-lived stream, wait until the server confirms resource acquisition, and then close the connection. Wait with a timeout for cleanup to finish and assert that the resource tracker returns to an empty state.
 
-Không chỉ kiểm tra client nhận lỗi. Cần xác minh phía server đã nhận cancellation/connection close và cleanup resource server-side. Nếu stream bị tách khỏi connection bằng `subscribe()` thủ công và không giữ `Disposable`, connection close có thể không hủy tác vụ ứng dụng như mong đợi.
+Do not verify only that the client receives an error. Verify that the server received cancellation/connection close and cleaned up server-side resources. If a stream was detached from the connection via a manual `subscribe()` without tracking its `Disposable`, connection close may fail to cancel the application work as expected.
 
-### 9.1. Theo dõi lifecycle connection
+### 9.1. Tracking Connection Lifecycle
 
-Ở nơi sở hữu `RSocket`, có thể quan sát close signal và dọn registry/subscription gắn với connection:
+Where `RSocket` is owned, observe the close signal and clean up registries/subscriptions bound to the connection:
 
 ```java
 Disposable watchConnection(
@@ -427,13 +427,13 @@ Disposable watchConnection(
 }
 ```
 
-Đây là ví dụ minh họa; component quản lý socket phải giữ và dispose subscription theo lifecycle của chính nó. Nếu `onClose()` đã được compose vào một lifecycle publisher khác, không tạo thêm subscription chỉ để quan sát mà không quản lý `Disposable`.
+This is an illustrative example; the component managing the socket must retain and dispose that subscription alongside its own lifecycle. If `onClose()` is already composed into another lifecycle publisher, do not create an extra untracked subscription solely to observe it.
 
-Khi ứng dụng đóng connection chủ động, hãy dừng nhận công việc mới, cancel stream phụ thuộc, cleanup resource theo policy rồi dispose socket. Khi peer đóng bất ngờ, cần cùng cleanup path nhưng vẫn ghi nhận nguyên nhân transport để chẩn đoán.
+When the application closes a connection intentionally, stop accepting new work, cancel dependent streams, clean up resources per policy, and dispose the socket. When the peer closes unexpectedly, execute the same cleanup path while recording the transport reason for diagnostics.
 
-## 10. Kiểm thử cleanup khi timeout và retry
+## 10. Testing Cleanup on Timeout and Retry
 
-Timeout thường được triển khai bằng operator hủy upstream rồi phát lỗi timeout xuống downstream. Resource upstream phải được cleanup như cancellation/error tùy vị trí operator.
+Timeouts are typically implemented by operators that cancel upstream and emit a timeout error downstream. Upstream resources must clean up under cancellation or error semantics depending on operator placement.
 
 ```java
 Mono<Result> result = Mono.using(
@@ -443,20 +443,20 @@ Mono<Result> result = Mono.using(
 ).timeout(Duration.ofSeconds(2));
 ```
 
-Test cần xác minh timeout xảy ra, upstream được cancel và resource được close đúng một lần. Nếu retry tạo subscription mới, mỗi lần retry có thể acquire resource mới; test phải xác minh resource của lần trước đã cleanup trước hoặc theo đúng semantics retry trước khi lần sau tiếp tục.
+Tests must verify the timeout fires, upstream is cancelled, and the resource closes exactly once. When retries create fresh subscriptions, each attempt may acquire a new resource; tests must verify the prior attempt's resource cleaned up before or in accordance with retry semantics before the next attempt proceeds.
 
-Không đặt `using` ngoài một publisher đã materialize resource dùng chung cho mọi retry nếu resource không được thiết kế để tái sử dụng. Thường nên đặt acquisition bên trong `defer`/resource operator để mỗi subscription có ownership riêng.
+Do not place `using` outside a publisher that materializes a shared resource across all retries unless the resource is designed for reuse. Acquisition should normally sit inside `defer` or a resource operator so every subscription owns its own lifecycle.
 
-## 11. TestPublisher, PublisherProbe và StepVerifier
+## 11. TestPublisher, PublisherProbe, and StepVerifier
 
-Reactor cung cấp các công cụ giúp kiểm soát tín hiệu và xác minh publisher được subscribe/cancel:
+Reactor provides utilities to drive signals and verify whether publishers were subscribed to or cancelled:
 
-- `StepVerifier`: xác minh phần tử, error, complete, demand và cancellation.
-- `TestPublisher`: điều khiển thời điểm phát next/error/complete, hữu ích cho race và cleanup.
-- `PublisherProbe`: xác minh publisher nhánh nào được subscribe, request hoặc cancel.
-- `withVirtualTime`: kiểm tra timeout/retry/backoff mà không chờ thời gian thực.
+- `StepVerifier`: verifies items, errors, completion, demand, and cancellation.
+- `TestPublisher`: controls when next/error/complete signals fire, useful for races and cleanup.
+- `PublisherProbe`: verifies which publisher branches were subscribed to, requested, or cancelled.
+- `withVirtualTime`: tests timeouts/retries/backoff without real wall-clock waiting.
 
-Ví dụ kiểm tra cancellation được truyền lên nguồn:
+Example checking cancellation propagation to the source:
 
 ```java
 @Test
@@ -472,93 +472,93 @@ void propagatesCancellationToSource() {
 }
 ```
 
-Với resource thật, ghép probe với `using`/`usingWhen` và một tracker đếm acquire/close. Không chỉ assert publisher bị cancel; cần assert resource đã cleanup.
+With real resources, pair probes with `using`/`usingWhen` and a tracker counting acquires and closes. Do not assert only that the publisher was cancelled; assert that the resource actually cleaned up.
 
-## 12. Ma trận kiểm thử resource lifecycle
+## 12. Resource Lifecycle Test Matrix
 
-Hãy xây ma trận theo loại resource và đường kết thúc:
+Build a matrix covering resource types and termination paths:
 
-| Resource | Complete | Error | Cancel | Connection close | Shutdown |
+| Resource | Complete | Error | Cancel | Connection Close | Shutdown |
 |---|---|---|---|---|---|
-| ByteBuf/Payload do ứng dụng sở hữu | Release reference | Release reference | Release retained reference và discard queue | Dừng stream rồi release reference còn giữ | Release mọi reference còn thuộc component |
-| File/channel | Close/commit theo policy | Abort/close | Cancel I/O và close | Dừng I/O, close và giữ/xóa partial data theo policy | Flush/close có deadline |
-| Database cursor | Close | Close/rollback nếu cần | Cancel query và close | Hủy subscription, close cursor | Đóng cursor trước khi pool shutdown |
-| Timer/retry task | Dispose khi không còn cần | Dispose | Dispose | Dispose task gắn connection | Dispose scheduler/task group |
-| Subscription | Terminal tự nhiên | Terminal lỗi | Propagate cancel | Cancel stream phụ thuộc | Dispose subscription thuộc service |
-| Connection registry | Giữ đến khi close | Remove khi setup/handler lỗi theo policy | Remove khi owner dispose | Remove đúng connection | Clear sau khi drain |
-| Queue/buffer | Drain hoặc clear | Clear phần tử còn lại | Release discard | Clear/terminate queue | Drain có giới hạn rồi release |
+| App-owned ByteBuf/Payload | Release reference | Release reference | Release retained reference and discard queue | Stop stream then release remaining references | Release all references owned by component |
+| File/channel | Close/commit per policy | Abort/close | Cancel I/O and close | Stop I/O, close, and retain/delete partial data per policy | Flush/close with deadline |
+| Database cursor | Close | Close/rollback if needed | Cancel query and close | Cancel subscription, close cursor | Close cursors before pool shutdown |
+| Timer/retry task | Dispose when no longer needed | Dispose | Dispose | Dispose connection-bound tasks | Dispose scheduler/task groups |
+| Subscription | Natural terminal | Error terminal | Propagate cancel | Cancel dependent streams | Dispose service-owned subscriptions |
+| Connection registry | Retain until close | Remove on setup/handler error per policy | Remove when owner disposes | Remove matching connection | Clear after drain |
+| Queue/buffer | Drain or clear | Clear remaining items | Release discarded items | Clear/terminate queue | Bounded drain then release |
 
-Ma trận này là checklist thiết kế; hành vi chính xác phụ thuộc hợp đồng nghiệp vụ. Ví dụ, file upload bị cancel có thể được giữ partial để resume hoặc xóa ngay, nhưng test phải xác minh policy đã chọn.
+This matrix is a design checklist; exact behavior depends on business contracts. For instance, a cancelled file upload might retain partial data for resumption or delete it immediately, but tests must enforce the chosen policy.
 
-## 13. Các race condition cần tái hiện
+## 13. Race Conditions to Reproduce
 
-Cleanup có thể chạy đồng thời với `onNext`, error, timeout hoặc connection close. Những trường hợp sau nên có test riêng:
+Cleanup can run concurrently with `onNext`, errors, timeouts, or connection closure. Add dedicated tests for these scenarios:
 
-1. Connection đóng đúng lúc consumer đang decode một `ByteBuf` đã retain.
-2. Timeout xảy ra cùng lúc downstream nhận response.
-3. Subscriber cancel trong lúc async file write đang chạy.
-4. Error xảy ra sau khi một phần chunk đã được ghi xuống storage.
-5. Hai nhánh cleanup cùng cố đóng một resource.
-6. Server shutdown trong khi stream request-channel vẫn có payload outstanding.
-7. Queue bị overflow cùng lúc consumer cancel.
-8. Retry bắt đầu khi cleanup của attempt trước chưa hoàn tất.
+1. Connection closes right as a consumer is decoding a retained `ByteBuf`.
+2. Timeout fires at the same moment downstream receives a response.
+3. Subscriber cancels while an async file write is in progress.
+4. An error occurs after some chunks have already been written to storage.
+5. Two cleanup branches attempt to close the same resource simultaneously.
+6. Server shuts down while a request-channel stream still has outstanding payloads.
+7. A queue overflows at the same time the consumer cancels.
+8. A retry begins before the previous attempt's cleanup finishes.
 
-Dùng `AtomicBoolean` hoặc cơ chế idempotent close khi resource có thể được nhiều callback yêu cầu cleanup, nhưng đừng dùng cờ để che một ownership model sai. Với async cleanup, `usingWhen` thường giúp ràng buộc thời điểm kết thúc publisher với thời điểm cleanup hoàn tất.
+Use `AtomicBoolean` or idempotent close guards when multiple callbacks can request cleanup of a resource, but never use flags to paper over a broken ownership model. For async cleanup, `usingWhen` generally aligns publisher completion with cleanup completion.
 
-## 14. Phát hiện leak trong test
+## 14. Detecting Leaks in Tests
 
-Ngoài counter cleanup, có thể bật Netty leak detector ở mức mạnh hơn trong test:
+In addition to cleanup counters, you can raise Netty's leak detector level in tests:
 
 ```text
 -Dio.netty.leakDetection.level=paranoid
 ```
 
-`PARANOID` có overhead cao; chỉ bật trong test hoặc một phiên điều tra ngắn. Có thể dùng `ADVANCED` khi cần access record với chi phí thấp hơn. Leak detector dựa trên sampling/GC và không bảo đảm một lần test không log leak đồng nghĩa code không có leak.
+`PARANOID` carries high overhead; enable it only in tests or focused investigations. You can use `ADVANCED` when access records are needed at lower cost. Leak detection relies on sampling and GC, so a single test run with no leak logs does not guarantee leak-free code.
 
-Kết hợp các kiểm tra:
+Combine multiple checks:
 
-- Counter acquire và release cân bằng sau test.
-- `refCnt()` bằng 0 với buffer mà test sở hữu sau cleanup.
-- Active stream/connection registry trở về 0.
-- Timer/scheduler task được dispose.
-- Queue depth/bytes trở về 0 hoặc trạng thái policy đã định nghĩa.
-- Không có `IllegalReferenceCountException` hoặc Netty leak report.
-- Memory không tăng qua nhiều chu kỳ test tương đương.
+- Acquire and release counters balance after tests.
+- `refCnt()` equals 0 on test-owned buffers after cleanup.
+- Active stream/connection registries return to 0.
+- Timers and scheduler tasks are disposed.
+- Queue depth/bytes return to 0 or the defined post-termination state.
+- Zero `IllegalReferenceCountException` or Netty leak reports occur.
+- Memory does not climb across many repeated test cycles.
 
-Đừng gọi `System.gc()` liên tục hoặc dùng heap usage tức thời làm assertion duy nhất. Pooled allocator có thể giữ vùng nhớ đã release để tái sử dụng; kiểm tra ownership/counter và xu hướng qua nhiều chu kỳ đáng tin cậy hơn.
+Do not call `System.gc()` repeatedly or rely on instantaneous heap usage as your sole assertion. Pooled allocators keep freed memory chunks for reuse; verifying ownership counters and trends over many cycles is far more reliable.
 
-## 15. Checklist cho integration test RSocket
+## 15. RSocket Integration Test Checklist
 
-- [ ] Client và server thiết lập connection thật bằng transport dùng trong môi trường mục tiêu.
-- [ ] Mở request-stream hoặc request-channel có resource được tracker.
-- [ ] Test complete xác nhận cleanup đúng một lần ở cả hai peer.
-- [ ] Test handler error xác nhận lỗi được truyền và cleanup vẫn chạy.
-- [ ] Test client cancel xác nhận upstream/server dừng công việc.
-- [ ] Test server/peer đóng connection khi stream còn active.
-- [ ] Test timeout và retry không để lại resource từ attempt cũ.
-- [ ] Test buffer bị discard/drop giải phóng reference-counted element.
-- [ ] Test async task không truy cập buffer sau khi release.
-- [ ] Test connection registry, timer và subscription được dọn khi disconnect.
-- [ ] Test shutdown có deadline và không để task nền tiếp tục vô hạn.
-- [ ] Bật leak detector phù hợp và kiểm tra log sau nhiều lần lặp.
+- [ ] Client and server establish a real connection using the target transport.
+- [ ] Open a request-stream or request-channel with a tracked resource.
+- [ ] Completion test verifies cleanup runs once on both peers.
+- [ ] Handler error test verifies error propagation and cleanup execution.
+- [ ] Client cancel test verifies upstream/server stops work.
+- [ ] Server/peer close test exercises closing connections while streams are active.
+- [ ] Timeout and retry tests leave no leaked resources from prior attempts.
+- [ ] Discarded/dropped buffer tests release reference-counted elements.
+- [ ] Async task tests never access buffers after release.
+- [ ] Connection registries, timers, and subscriptions are cleared on disconnect.
+- [ ] Shutdown tests enforce a deadline and leave no infinite background tasks.
+- [ ] Appropriate leak detector level is enabled and logs are checked after repeated iterations.
 
-## 16. Quy trình điều tra khi test phát hiện resource chưa được giải phóng
+## 16. Investigation Workflow When Tests Catch Unreleased Resources
 
-1. Xác định resource và nơi acquire/allocate.
-2. Đọc ownership contract của API và ghi lại từng lần retain/release hoặc open/close.
-3. Xác định test đang kết thúc bằng complete, error, cancel hay connection close.
-4. Kiểm tra cleanup operator nằm ở đúng phạm vi subscription và resource lifetime.
-5. Kiểm tra discard hook cho phần tử bị loại khỏi queue/operator.
-6. Kiểm tra async task có tiếp tục chạy sau cancellation không.
-7. Kiểm tra connection close có thực sự cancel subscription và dispose timer/registry không.
-8. Thêm test tái hiện lỗi trước khi sửa code.
-9. Sửa tại owner chịu trách nhiệm cleanup; tránh thêm release/close ở nhiều tầng.
-10. Chạy lại toàn bộ ma trận complete/error/cancel/disconnect và lặp dưới tải.
+1. Identify the resource and where it is acquired/allocated.
+2. Read the API ownership contract and trace every retain/release or open/close.
+3. Determine whether the test ends via complete, error, cancel, or connection close.
+4. Check whether cleanup operators sit at the right subscription and resource lifetime scope.
+5. Check discard hooks for elements removed from queues or operators.
+6. Check whether async tasks continue running after cancellation.
+7. Verify connection close actually cancels subscriptions and disposes timers/registries.
+8. Add a reproducing test before fixing code.
+9. Fix cleanup at the owner responsible for the resource; avoid scattering release/close across multiple layers.
+10. Re-run the full complete/error/cancel/disconnect matrix and repeat under load.
 
-Nếu gặp `IllegalReferenceCountException`, tìm double release hoặc use-after-release trước khi thêm `safeRelease()`. Nếu gặp leak report, lần theo allocation/access record để tìm nhánh chưa release. Một lỗi có thể chỉ xuất hiện dưới tải vì race giữa cancellation và async callback; hãy giữ test concurrency đủ nhỏ để tái hiện nhưng vẫn có assertion xác định.
+If you hit `IllegalReferenceCountException`, locate the double-release or use-after-release instead of blindly adding `safeRelease()`. If you see a leak report, trace allocation and access records to find the unreleased branch. A bug may appear only under load due to a race between cancellation and an async callback; keep test concurrency small enough to reproduce while maintaining deterministic assertions.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Kiểm thử giải phóng tài nguyên phải bao phủ mọi đường kết thúc của reactive stream: complete, error, cancel và connection close. `using` phù hợp với resource đồng bộ, `usingWhen` phù hợp với cleanup bất đồng bộ, `doFinally` quan sát cả ba terminal signal và `doOnDiscard` xử lý phần tử bị operator loại bỏ. Với `ByteBuf`/`Payload`, ownership và reference count phải rõ ràng; retain chỉ khi cần kéo dài lifetime và mỗi reference được tạo thêm phải có nơi release tương ứng.
+Resource cleanup testing must cover every termination path of reactive streams: complete, error, cancel, and connection close. `using` fits synchronous resources, `usingWhen` fits asynchronous cleanup, `doFinally` observes all three terminal signals, and `doOnDiscard` handles elements dropped by operators. For `ByteBuf`/`Payload`, ownership and reference counts must be explicit; retain only when extending lifetime, and ensure every created reference has a matching release.
 
-`StepVerifier` xác minh signal và cancellation; `TestPublisher`/`PublisherProbe` giúp điều khiển và quan sát subscription; integration test RSocket xác nhận connection close thực sự dừng stream và cleanup ở cả hai peer. Một bộ test tốt chứng minh resource được giải phóng đúng một lần, không bị release sớm và không còn task/queue/registry entry sau khi connection kết thúc.
+`StepVerifier` verifies signals and cancellation; `TestPublisher`/`PublisherProbe` drive and observe subscriptions; RSocket integration tests verify that connection close genuinely stops streams and cleans up on both peers. A solid test suite proves resources are released exactly once, never freed too early, and leave zero lingering tasks, queues, or registry entries after connections close.

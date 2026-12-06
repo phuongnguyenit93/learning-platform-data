@@ -1,49 +1,49 @@
-# wakeup, WakeupException và dừng consumer an toàn
+# `wakeup`, `WakeupException`, and Stopping a Consumer Safely
 
-Kafka consumer thường chạy trong một vòng lặp gọi `poll()` để lấy record. Khi ứng dụng cần dừng, vòng lặp có thể đang chờ dữ liệu hoặc đang xử lý một batch. Nếu chỉ đặt một biến boolean rồi chờ, consumer có thể phải đợi hết thời gian poll hoặc tiếp tục chạy ngoài ý muốn.
+A Kafka consumer typically runs inside a loop calling `poll()` to fetch records. When the application needs to stop, the loop may be waiting for data or processing a batch. Simply setting a boolean flag and waiting can force the consumer to wait out the full poll timeout or continue running unexpectedly.
 
-Kafka cung cấp `wakeup()` để một thread khác yêu cầu consumer thoát khỏi thao tác đang chờ. Consumer sẽ nhận `WakeupException` ở thread đang sử dụng KafkaConsumer. Ứng dụng cần nhận diện đây là tín hiệu dừng có chủ đích, hoàn tất phần xử lý được phép, commit offset phù hợp và đóng consumer trên chính thread sở hữu nó.
+Kafka provides `wakeup()` so another thread can request the consumer to exit a blocking wait operation. The consumer will receive a `WakeupException` on the thread using `KafkaConsumer`. The application must recognize this as an intentional stop signal, finish permitted work, commit appropriate offsets, and close the consumer on its owning thread.
 
-## 1. Vì sao cần dừng consumer có kiểm soát?
+## 1. Why Is Controlled Consumer Shutdown Necessary?
 
-Một consumer chạy lâu dài thường thực hiện chu trình:
+A long-running consumer typically follows this cycle:
 
-1. Gọi `poll()` để lấy record.
-2. Xử lý record trong ứng dụng.
-3. Commit offset sau khi xử lý đạt điều kiện thành công.
-4. Quay lại `poll()` để nhận batch tiếp theo.
+1. Call `poll()` to fetch records.
+2. Process records in the application.
+3. Commit offsets once processing meets success conditions.
+4. Return to `poll()` to fetch the next batch.
 
-Khi process nhận tín hiệu dừng, cần bảo đảm:
+When the process receives a shutdown signal, ensure:
 
-- Không nhận thêm batch mới ngoài ý muốn.
-- Record đã lấy về được xử lý hoặc để lại khả năng đọc lại.
-- Offset chỉ tiến lên sau khi công việc tương ứng hoàn tất.
-- Consumer rời group và giải phóng network connection, thread cùng tài nguyên nội bộ.
-- Thời gian shutdown nằm trong giới hạn của môi trường chạy.
+- No unintended new batches are pulled.
+- Already fetched records are either processed or left eligible to be re-read.
+- Offsets advance only after the corresponding work completes.
+- The consumer leaves the group and releases network connections, threads, and internal resources.
+- Shutdown duration stays within the runtime environment's limits.
 
-Nếu process kết thúc đột ngột, broker sẽ phát hiện consumer rời group theo cơ chế heartbeat/session timeout và có thể rebalance partition sang consumer khác. Điều này có thể làm tăng thời gian gián đoạn và tạo thêm lần xử lý lặp nếu offset chưa được commit.
+If the process terminates abruptly, the broker detects the consumer leaving via heartbeat/session timeout and may rebalance partitions to other consumers. This can lengthen disruption and cause extra duplicate processing if offsets were not committed.
 
-## 2. KafkaConsumer không thread-safe
+## 2. `KafkaConsumer` Is Not Thread-Safe
 
-`KafkaConsumer` không được thiết kế để nhiều thread cùng gọi các phương thức như `poll()`, `commitSync()`, `subscribe()` hoặc `close()`. Thông thường, một thread ứng dụng sở hữu consumer và thực hiện toàn bộ thao tác vòng đời của nó.
+`KafkaConsumer` is not designed for multiple threads to concurrently call methods such as `poll()`, `commitSync()`, `subscribe()`, or `close()`. Typically, one application thread owns the consumer and performs all its lifecycle operations.
 
-Có một ngoại lệ quan trọng: **`wakeup()` được thiết kế để gọi an toàn từ thread khác**. Đây là cách chuẩn để yêu cầu thread đang chạy consumer thoát khỏi thao tác chờ.
+There is one important exception: **`wakeup()` is designed to be safe to call from another thread**. This is the standard way to request the thread running the consumer to exit a blocking operation.
 
-| Thao tác | Có thể gọi từ thread khác không? | Ghi chú |
+| Operation | Can Be Called from Another Thread? | Notes |
 |---|---|---|
-| `poll()` | Không | Chỉ thread sở hữu consumer gọi |
-| `subscribe()` / `assign()` | Không | Không thay đổi subscription từ shutdown thread |
-| `commitSync()` / `commitAsync()` | Không | Commit trên thread sở hữu consumer |
-| `close()` | Không nên | Để thread sở hữu consumer đóng tài nguyên |
-| `wakeup()` | Có | Thread khác có thể gọi để đánh thức consumer |
+| `poll()` | No | Called only by the consumer-owning thread |
+| `subscribe()` / `assign()` | No | Do not modify subscriptions from the shutdown thread |
+| `commitSync()` / `commitAsync()` | No | Commit on the consumer-owning thread |
+| `close()` | Should not | Let the consumer-owning thread close resources |
+| `wakeup()` | Yes | Another thread can call it to wake up the consumer |
 
-Không gọi `consumer.close()` trực tiếp trong shutdown hook trong khi thread chính vẫn đang poll hoặc xử lý record. Hãy gọi `wakeup()` từ shutdown thread, sau đó để thread sở hữu consumer đi vào `finally` và đóng consumer.
+Do not call `consumer.close()` directly inside a shutdown hook while the main thread is still polling or processing records. Call `wakeup()` from the shutdown thread, then let the consumer-owning thread enter `finally` and close the consumer.
 
-## 3. wakeup() và WakeupException hoạt động thế nào?
+## 3. How Do `wakeup()` and `WakeupException` Work?
 
-`wakeup()` là tín hiệu đánh thức consumer. Khi thread sở hữu consumer đang ở một thao tác có thể bị đánh thức, chẳng hạn `poll()`, Kafka client ném `WakeupException` để thoát khỏi thao tác đó.
+`wakeup()` is a signal to wake the consumer. When the consumer-owning thread is in a wakeup-able operation such as `poll()`, the Kafka client throws `WakeupException` to break out of that call.
 
-Luồng cơ bản:
+Basic flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -52,27 +52,27 @@ sequenceDiagram
     participant Kafka as Kafka broker
 
     App->>Kafka: poll()
-    Note over App,Kafka: Consumer đang chờ record
+    Note over App,Kafka: Consumer is waiting for records
     Hook->>App: consumer.wakeup()
-    App->>App: Kafka client đánh thức thao tác poll
+    App->>App: Kafka client wakes up poll operation
     App->>App: WakeupException
-    App->>App: Nhận diện đang shutdown
+    App->>App: Detects shutdown in progress
     App->>App: finally -> consumer.close()
 ~~~
 
-Một số điểm quan trọng:
+Important points:
 
-- `wakeup()` không phải lỗi kết nối broker; nó là tín hiệu điều khiển từ ứng dụng.
-- `WakeupException` thường xuất hiện trên thread đang thực hiện thao tác consumer.
-- Nếu gọi `wakeup()` khi consumer chưa ở trong `poll()`, thao tác blocking tiếp theo có thể nhận `WakeupException`.
-- Nếu consumer đang chạy logic xử lý record trong Java code, `wakeup()` không tự ngắt đoạn code đó. Nó có hiệu lực ở thao tác consumer tiếp theo có thể bị đánh thức.
-- Nếu `WakeupException` xuất hiện trong khi ứng dụng không có ý định dừng, cần xử lý như một tín hiệu bất thường và không được âm thầm bỏ qua.
+- `wakeup()` is not a broker connection error; it is a control signal from the application.
+- `WakeupException` is normally thrown on the thread performing consumer operations.
+- If `wakeup()` is called when the consumer is not currently inside `poll()`, the next blocking operation may receive `WakeupException`.
+- If the consumer is currently running Java record-processing code, `wakeup()` does not interrupt that code directly. It takes effect at the next wakeup-able consumer operation.
+- If `WakeupException` occurs while the application has no intention of stopping, treat it as an abnormal signal and do not silently ignore it.
 
-Vì vậy, catch `WakeupException` cần kiểm tra trạng thái shutdown. Không nên bắt exception rồi luôn tiếp tục vòng lặp, vì điều đó có thể làm consumer không bao giờ dừng.
+Therefore, catching `WakeupException` must check the shutdown state. Never catch the exception and unconditionally continue the loop, as that can prevent the consumer from ever stopping.
 
-## 4. Mẫu dừng an toàn với shutdown hook
+## 4. Safe Shutdown Pattern with a Shutdown Hook
 
-Ví dụ dưới đây dùng một thread chính sở hữu KafkaConsumer và một shutdown hook chỉ thay đổi cờ chạy rồi gọi `wakeup()`.
+The example below uses one main thread owning `KafkaConsumer` and a shutdown hook that only flips the running flag and calls `wakeup()`.
 
 ~~~java
 import java.time.Duration;
@@ -130,131 +130,131 @@ public class SafeOrderConsumer {
                 ConsumerRecords<String, String> records =
                     consumer.poll(Duration.ofMillis(1000));
 
-                // Hoàn tất batch hiện tại trước khi thoát vòng lặp.
+                // Finish current batch before exiting the loop.
                 for (var record : records) {
                     processOrder(record.key(), record.value());
                 }
 
-                // Chỉ commit sau khi toàn bộ batch đã xử lý thành công.
+                // Commit only after the entire batch succeeds.
                 if (!records.isEmpty()) {
                     consumer.commitSync();
                 }
             }
         } catch (WakeupException exception) {
-            // Wakeup là bình thường khi ứng dụng đang shutdown.
+            // Wakeup is expected when the application is shutting down.
             if (running.get()) {
-                // Wakeup ngoài ý muốn: truyền lỗi để xử lý ở tầng ứng dụng.
+                // Unexpected wakeup: propagate to application error handling.
                 throw exception;
             }
         } finally {
-            // Chỉ thread sở hữu consumer thực hiện close().
+            // Only the consumer-owning thread executes close().
             consumer.close(Duration.ofSeconds(10));
         }
     }
 
     private static void processOrder(String key, String value) {
-        // Thay bằng xử lý nghiệp vụ thực tế.
+        // Replace with actual business processing.
     }
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Shutdown hook không gọi `poll()`, `commitSync()` hay `close()`.
-- Hook đặt `running=false` rồi gọi `wakeup()`.
-- Consumer thread bắt `WakeupException` và chỉ xem đó là kết thúc bình thường khi cờ `running` đã tắt.
-- `finally` luôn đóng consumer.
-- Auto commit bị tắt; ứng dụng chỉ commit sau khi xử lý batch thành công.
+- The shutdown hook does not call `poll()`, `commitSync()`, or `close()`.
+- The hook sets `running=false` and calls `wakeup()`.
+- The consumer thread catches `WakeupException` and treats it as normal termination only when the `running` flag is off.
+- `finally` always closes the consumer.
+- Auto commit is disabled; the application commits only after batch processing succeeds.
 
-Ví dụ hoàn tất batch đã được poll trước khi thoát. Nếu batch có nhiều record hoặc xử lý lâu, hãy đặt `max.poll.records` và giới hạn thời gian xử lý sao cho shutdown không vượt quá grace period của nền tảng. Trong ứng dụng cần dừng nhanh hơn, có thể kiểm tra cờ dừng giữa các record nhưng phải commit offset riêng cho những record đã xử lý liên tục và thành công; không commit vượt qua record chưa hoàn tất.
+The example finishes the already polled batch before exiting. If batches can be large or slow, configure `max.poll.records` and bound processing duration so shutdown does not exceed the platform's grace period. In applications needing faster stops, you can check the stop flag between records, but you must commit offsets individually only for contiguously completed records; never commit past unfinished records.
 
-## 5. Xử lý batch và commit offset khi shutdown
+## 5. Handling Batches and Committing Offsets During Shutdown
 
-Dừng consumer an toàn phụ thuộc vào thời điểm commit offset. Với manual commit, chỉ commit tiến độ mà ứng dụng đã hoàn tất.
+Safe consumer shutdown depends on offset commit timing. With manual commit, commit only the progress the application has completed.
 
-Giả sử `poll()` trả về các offset 10, 11, 12 của partition `orders-0`:
+Suppose `poll()` returns offsets 10, 11, and 12 of partition `orders-0`:
 
-| Tình huống | Offset đã xử lý | Hành động commit phù hợp |
+| Situation | Processed Offsets | Appropriate Commit Action |
 |---|---|---|
-| Cả 10, 11, 12 thành công | 10–12 | Commit offset tiếp theo là 13 |
-| 10 và 11 thành công, 12 lỗi | 10–11 | Có thể commit 12 để record 12 được đọc lại |
-| Chưa xử lý record nào | Không có | Không tiến offset |
-| Xử lý xong nhưng commit bị wakeup/timeout | Nghiệp vụ đã chạy, offset chưa chắc được lưu | Có thể đọc lại; xử lý cần idempotent |
+| 10, 11, and 12 all succeeded | 10–12 | Commit next offset 13 |
+| 10 and 11 succeeded, 12 failed | 10–11 | May commit 12 so record 12 is read again |
+| No records processed yet | None | Do not advance offset |
+| Processing succeeded, but commit hit wakeup/timeout | Business logic ran, commit persistence uncertain | May be read again; processing must be idempotent |
 
-Offset commit là vị trí tiếp theo cần đọc. Nếu record cuối cùng đã xử lý là offset 11, commit offset 12 để lần sau consumer tiếp tục từ 12.
+The committed offset is the next position to read. If the last processed record was offset 11, commit offset 12 so the consumer resumes at 12 next time.
 
-### 5.1. Đơn giản: xử lý hết batch rồi commit
+### 5.1. Simple: Process Entire Batch Then Commit
 
-Đây là cách dùng trong ví dụ Java phía trên. Chỉ khi mọi record trong batch xử lý thành công, consumer mới gọi `commitSync()`.
+This is the pattern used in the Java example above. Only when all records in the batch succeed does the consumer call `commitSync()`.
 
-Ưu điểm:
+Advantages:
 
-- Logic dễ hiểu.
-- Không commit vượt qua record chưa xử lý.
-- Nếu một record lỗi, batch có thể được đọc lại sau restart hoặc rebalance.
+- Straightforward logic.
+- Never commits past unprocessed records.
+- If a record fails, the batch can be read again after restart or rebalance.
 
-Đánh đổi là những record đã xử lý thành công trước record lỗi có thể được xử lý lại. Vì vậy, handler cần idempotent hoặc dùng event ID để chống side effect trùng.
+The trade-off is that records processed successfully before the failed record may be reprocessed. Therefore, handlers must be idempotent or use event IDs to prevent duplicate side effects.
 
-### 5.2. Xử lý từng record và commit theo partition
+### 5.2. Process Record-by-Record and Commit per Partition
 
-Nếu muốn tiếp tục từ record đầu tiên chưa hoàn tất, ứng dụng có thể theo dõi offset tiếp theo cần commit cho từng partition. Chỉ commit offset liên tục đã xử lý thành công; không commit một offset cao hơn khi còn khoảng trống chưa hoàn tất phía trước.
+To resume from the first unfinished record, the application can track the next offset to commit for each partition. Commit only contiguously completed offsets; never commit a higher offset while an earlier gap remains unfinished.
 
-Khi xử lý song song, không thể chỉ lấy offset lớn nhất đã hoàn thành. Ví dụ offset 12 hoàn tất trước offset 11 thì commit 13 có thể làm mất cơ hội đọc lại offset 11. Cần quản lý watermark hoàn tất theo từng partition hoặc thiết kế xử lý tuần tự theo partition.
+With parallel processing, you cannot simply take the highest completed offset. For instance, if offset 12 finishes before offset 11, committing 13 risks losing the chance to re-read offset 11. Manage a per-partition completion watermark or design sequential processing per partition.
 
-### 5.3. Không dựa vào close() để lưu tiến độ thủ công
+### 5.3. Do Not Rely on `close()` to Save Manual Progress
 
-`close()` giải phóng consumer và rời group. Nếu dùng manual commit, hãy commit ở điểm nghiệp vụ đã xác định. Không coi `close()` là lệnh tự động commit mọi record mà ứng dụng đã lấy về.
+`close()` releases the consumer and leaves the group. With manual commit, commit at defined business checkpoints. Never assume `close()` automatically commits all records the application fetched.
 
-Nếu commit bị gián đoạn bởi `WakeupException`, timeout hoặc lỗi mạng, trạng thái commit có thể không chắc chắn. Đọc lại record là hành vi bình thường của at-least-once; consumer cần idempotent để xử lý an toàn.
+If a commit is interrupted by `WakeupException`, timeout, or network error, the commit state may be uncertain. Re-reading records is normal at-least-once behavior; the consumer must be idempotent to handle it safely.
 
-## 6. Shutdown trong lúc đang xử lý record
+## 6. Shutting Down While Processing Records
 
-`wakeup()` không dừng một đoạn Java code đang chạy. Nếu consumer đang ở trong `processOrder()`, shutdown hook chỉ đặt cờ và gửi tín hiệu wakeup. Consumer tiếp tục chạy cho đến khi quay lại một thao tác Kafka có thể bị đánh thức.
+`wakeup()` does not halt Java code currently running. If the consumer is inside `processOrder()`, the shutdown hook only flips the flag and sends the wakeup signal. The consumer keeps executing until it returns to a wakeup-able Kafka operation.
 
-Có hai chính sách thường dùng:
+Two common policies:
 
-| Chính sách | Cách làm | Khi phù hợp |
+| Policy | Approach | When Suitable |
 |---|---|---|
-| Hoàn tất batch hiện tại | Tiếp tục xử lý mọi record đã poll, commit nếu toàn batch thành công, sau đó thoát | Batch nhỏ, xử lý có giới hạn thời gian |
-| Dừng sau record hiện tại | Kiểm tra cờ giữa các record, dừng nhận việc mới và commit chính xác phần liên tục đã hoàn tất | Batch lớn hoặc shutdown cần nhanh |
+| Complete current batch | Keep processing all polled records, commit if whole batch succeeds, then exit | Small batches, time-bounded processing |
+| Stop after current record | Check flag between records, stop taking new work, and commit exact contiguous completed progress | Large batches or fast shutdown requirements |
 
-Nếu xử lý record có thể chạy lâu, hãy đặt timeout cho lời gọi downstream và hỗ trợ cancellation ở tầng nghiệp vụ. Kafka không thể tự hủy một HTTP request hoặc transaction database đang chạy trong code ứng dụng.
+If record processing can run for a long time, set timeouts on downstream calls and support cancellation at the business layer. Kafka cannot abort an ongoing HTTP request or database transaction in application code.
 
-Không commit offset của toàn batch chỉ vì consumer chuẩn bị shutdown. Nếu chỉ xử lý một phần batch, cần commit đúng offset tiếp theo của phần đã hoàn tất liên tục theo từng partition hoặc để các record chưa xử lý được phát lại.
+Never commit the entire batch's offsets merely because the consumer is preparing to shut down. If only part of a batch was processed, commit the exact next offset of the contiguously completed part per partition, or let unprocessed records be redelivered.
 
-## 7. Phân biệt wakeup với các cơ chế timeout khác
+## 7. Distinguishing `wakeup` from Other Timeout Mechanisms
 
-Các cấu hình consumer có mục tiêu khác nhau:
+Consumer configurations have different goals:
 
-| Cơ chế | Mục đích | Có thay thế wakeup không? |
+| Mechanism | Purpose | Does It Replace `wakeup`? |
 |---|---|---|
-| `poll(Duration)` | Giới hạn thời gian một lần chờ record | Không; chỉ giới hạn thời gian poll |
-| `wakeup()` | Chủ động đánh thức thao tác consumer từ thread khác | Đây là cơ chế yêu cầu dừng tức thời |
-| `max.poll.interval.ms` | Giới hạn thời gian giữa các lần poll để phát hiện consumer không tiến triển | Không; liên quan đến group membership |
-| `session.timeout.ms` | Thời gian coordinator chờ heartbeat trước khi loại consumer | Không; phát hiện consumer mất hoạt động |
-| `close(Duration)` | Đóng consumer trong thời gian chờ giới hạn | Không; dùng sau khi vòng lặp đã dừng |
+| `poll(Duration)` | Limits how long one poll waits for records | No; only bounds poll wait time |
+| `wakeup()` | Actively wakes a consumer operation from another thread | This is the immediate stop signal mechanism |
+| `max.poll.interval.ms` | Limits time between polls to detect stalled consumers | No; relates to group membership |
+| `session.timeout.ms` | Time coordinator waits for heartbeats before evicting consumer | No; detects inactive consumers |
+| `close(Duration)` | Closes consumer within a bounded wait timeout | No; used after the loop stops |
 
-Nếu chỉ dùng `poll(Duration.ofSeconds(1))`, consumer có thể phải chờ tối đa khoảng thời gian poll mới kiểm tra lại cờ dừng. `wakeup()` giúp đánh thức ngay khi đang ở thao tác chờ.
+Relying only on `poll(Duration.ofSeconds(1))` means the consumer might wait up to that full duration before rechecking the stop flag. `wakeup()` wakes it immediately while waiting.
 
-Không tăng `max.poll.interval.ms` để thay thế shutdown signal. Cấu hình này xử lý tiến độ consumer group, không phải cơ chế dừng ứng dụng.
+Never increase `max.poll.interval.ms` as a substitute for a shutdown signal. That setting governs consumer group progress, not application shutdown.
 
-## 8. Xử lý WakeupException đúng cách
+## 8. Handling `WakeupException` Properly
 
-Một số cách xử lý sai thường gặp:
+Some common anti-patterns:
 
-**Sai: bỏ qua mọi WakeupException**
+**Wrong: ignoring all `WakeupException`s**
 
 ~~~java
 try {
     consumer.poll(Duration.ofSeconds(1));
 } catch (WakeupException ignored) {
-    // Không làm gì rồi tiếp tục.
+    // Do nothing and continue.
 }
 ~~~
 
-Nếu không có cờ dừng, vòng lặp có thể tiếp tục poll và consumer không thoát.
+Without a stop flag, the loop may keep polling and the consumer will never exit.
 
-**Sai: đóng consumer từ shutdown hook**
+**Wrong: closing consumer from the shutdown hook**
 
 ~~~java
 Runtime.getRuntime().addShutdownHook(new Thread(() -> {
@@ -262,9 +262,9 @@ Runtime.getRuntime().addShutdownHook(new Thread(() -> {
 }));
 ~~~
 
-Nếu thread chính đang dùng consumer, thao tác này vi phạm nguyên tắc sở hữu một thread và có thể gây lỗi đồng thời.
+If the main thread is using the consumer, this violates the single-owner-thread rule and can cause concurrency errors.
 
-**Đúng: wakeup từ thread khác, close trên thread sở hữu**
+**Right: `wakeup` from another thread, `close` on the owning thread**
 
 ~~~java
 AtomicBoolean running = new AtomicBoolean(true);
@@ -287,36 +287,36 @@ try {
 }
 ~~~
 
-Đoạn code rút gọn minh họa nguyên tắc. Ứng dụng thực tế vẫn cần xử lý batch, commit offset, lỗi nghiệp vụ và timeout đóng consumer.
+This condensed snippet illustrates the principle. Real applications still need batch handling, offset commits, business error handling, and consumer close timeouts.
 
-## 9. Dừng consumer khi ứng dụng có nhiều thread
+## 9. Stopping Consumers in Multi-Threaded Applications
 
-Một service có thể có HTTP thread, scheduler, worker thread và consumer thread. Chỉ consumer thread được gọi các API KafkaConsumer thông thường. Các thread khác gửi tín hiệu dừng thông qua một đối tượng điều phối.
+A service may have HTTP threads, schedulers, worker threads, and consumer threads. Only the consumer thread may call standard `KafkaConsumer` APIs. Other threads signal shutdown through a coordination component.
 
-Có thể thiết kế một lifecycle component:
+You can design a lifecycle component:
 
-- `start()`: tạo consumer và khởi động consumer thread.
-- `stop()`: đặt cờ dừng và gọi `wakeup()`.
-- Consumer thread: sở hữu `subscribe()`, `poll()`, commit và close.
-- `awaitTermination()`: chờ consumer thread kết thúc trong giới hạn thời gian.
+- `start()`: creates the consumer and starts the consumer thread.
+- `stop()`: sets the stop flag and calls `wakeup()`.
+- Consumer thread: owns `subscribe()`, `poll()`, commits, and `close`.
+- `awaitTermination()`: waits for the consumer thread to finish within a time limit.
 
-Không dùng `Future.cancel(true)` hoặc `Thread.interrupt()` làm cơ chế chính để điều khiển KafkaConsumer. Dùng API `wakeup()` được Kafka cung cấp; nếu ứng dụng có công việc khác cần interrupt, hãy xử lý riêng theo hợp đồng của công việc đó.
+Do not use `Future.cancel(true)` or `Thread.interrupt()` as the primary control mechanism for `KafkaConsumer`. Use Kafka's `wakeup()` API; if the application has other work needing interruption, handle it separately per that work's contract.
 
-Khi có nhiều consumer, mỗi instance cần tín hiệu wakeup riêng và thread sở hữu riêng. Không dùng một consumer instance chung cho nhiều thread chỉ để giảm số kết nối.
+When running multiple consumers, each instance needs its own `wakeup` signal and its own owning thread. Never share one consumer instance across multiple threads just to reduce connection count.
 
-## 10. Spring Kafka: để listener container quản lý lifecycle
+## 10. Spring Kafka: Let the Listener Container Manage the Lifecycle
 
-Khi dùng `@KafkaListener`, Spring Kafka tạo và quản lý KafkaMessageListenerContainer hoặc ConcurrentMessageListenerContainer. Container sở hữu consumer thread, poll loop, rebalance và lifecycle.
+When using `@KafkaListener`, Spring Kafka creates and manages `KafkaMessageListenerContainer` or `ConcurrentMessageListenerContainer`. The container owns consumer threads, the poll loop, rebalances, and lifecycle.
 
-Trong trường hợp này:
+In this case:
 
-- Không tự gọi `wakeup()` hoặc `close()` trên consumer do container quản lý.
-- Dùng `KafkaListenerEndpointRegistry` để tìm và dừng listener container khi cần.
-- Có thể gọi `stop()` để yêu cầu container dừng theo lifecycle của Spring.
-- Cấu hình acknowledgement mode và error handler để quyết định offset nào được commit.
-- Chờ container dừng trước khi đóng các dependency mà listener đang sử dụng.
+- Do not manually call `wakeup()` or `close()` on a container-managed consumer.
+- Use `KafkaListenerEndpointRegistry` to look up and stop listener containers when needed.
+- Call `stop()` to ask the container to shut down per Spring's lifecycle.
+- Configure acknowledgement modes and error handlers to determine which offsets get committed.
+- Wait for the container to stop before closing dependencies used by the listener.
 
-Ví dụ dừng listener container theo ID:
+Example stopping a listener container by ID:
 
 ~~~java
 @Component
@@ -340,7 +340,7 @@ public class ListenerShutdown {
 }
 ~~~
 
-Listener cần có ID tương ứng:
+The listener needs the corresponding ID:
 
 ~~~java
 @KafkaListener(
@@ -353,50 +353,50 @@ public void onOrder(String payload) {
 }
 ~~~
 
-Cách dừng cụ thể phụ thuộc cấu hình container và phiên bản Spring Kafka. Với ứng dụng Spring Boot, nên tích hợp vào lifecycle/shutdown phase của Spring để listener dừng trước khi database, executor hoặc HTTP client mà listener phụ thuộc bị đóng.
+Exact shutdown behavior depends on container configuration and Spring Kafka version. In Spring Boot applications, integrate with Spring's lifecycle/shutdown phases so listeners stop before the databases, executors, or HTTP clients they depend on are closed.
 
-## 11. Các lỗi thường gặp khi shutdown
+## 11. Common Errors During Shutdown
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Ứng dụng không dừng sau Ctrl+C | Chỉ đặt cờ nhưng poll đang chờ lâu hoặc không gọi wakeup | Gọi `consumer.wakeup()` từ shutdown thread |
-| WakeupException bị log như lỗi nghiêm trọng | Không phân biệt tín hiệu shutdown với lỗi ngoài ý muốn | Kiểm tra cờ running trong catch |
-| Consumer vẫn xử lý sau khi nhận shutdown | Đang ở trong logic xử lý record; wakeup không ngắt code ứng dụng | Đặt timeout/cancellation cho công việc và chọn chính sách drain batch |
-| Record bị đọc lại sau restart | Offset chưa commit hoặc commit không xác định | Thiết kế xử lý idempotent và commit sau khi xử lý |
-| Record bị bỏ qua | Commit offset trước khi xử lý hoàn tất | Chỉ commit offset của phần liên tục đã xử lý thành công |
-| Lỗi concurrent access | Shutdown thread gọi close/commit trong khi consumer thread đang chạy | Chỉ gọi wakeup từ thread khác; để owner thread đóng |
-| Shutdown kéo dài | Batch quá lớn hoặc downstream xử lý chậm | Giới hạn max.poll.records, timeout và thời gian xử lý |
-| Spring listener không dừng đúng | Đóng consumer do container quản lý trực tiếp | Dừng container qua KafkaListenerEndpointRegistry |
+| Application does not stop after Ctrl+C | Only set flag while poll waits a long time or `wakeup` was not called | Call `consumer.wakeup()` from the shutdown thread |
+| `WakeupException` logged as critical error | Failed to distinguish shutdown signal from unexpected error | Check `running` flag inside `catch` |
+| Consumer keeps processing after shutdown signal | Inside record processing logic; wakeup does not abort application code | Set timeouts/cancellation for work and pick a batch drain policy |
+| Records re-read after restart | Offsets uncommitted or commit uncertain | Design idempotent processing and commit after processing |
+| Records skipped | Offsets committed before processing completed | Commit only offsets of contiguously completed records |
+| Concurrent access error | Shutdown thread called `close`/`commit` while consumer thread was running | Only call `wakeup` from another thread; let owner thread close |
+| Prolonged shutdown | Batch too large or slow downstream | Limit `max.poll.records`, timeouts, and processing duration |
+| Spring listener fails to stop cleanly | Directly closed container-managed consumer | Stop the container via `KafkaListenerEndpointRegistry` |
 
-## 12. Quy trình shutdown đề xuất
+## 12. Recommended Shutdown Sequence
 
-Một trình tự có thể áp dụng cho consumer Java thuần:
+A sequence applicable to plain Java consumers:
 
-1. Ngừng nhận công việc mới từ nguồn gọi bên ngoài.
-2. Đặt cờ dừng để vòng lặp không bắt đầu batch tiếp theo.
-3. Gọi `consumer.wakeup()` từ shutdown thread.
-4. Consumer thread nhận `WakeupException` và xác nhận đó là tín hiệu shutdown.
-5. Hoàn tất batch hiện tại theo chính sách đã chọn.
-6. Commit offset chỉ khi record tương ứng đã xử lý thành công.
-7. Trong `finally`, gọi `consumer.close(Duration)` trên thread sở hữu.
-8. Chờ thread kết thúc trong shutdown grace period.
-9. Ghi metric/log về batch chưa hoàn tất và event có thể được đọc lại.
+1. Stop accepting new work from external callers.
+2. Set the stop flag so the loop does not start the next batch.
+3. Call `consumer.wakeup()` from the shutdown thread.
+4. Consumer thread receives `WakeupException` and confirms it is a shutdown signal.
+5. Finish the current batch per the chosen policy.
+6. Commit offsets only for records processed successfully.
+7. In `finally`, call `consumer.close(Duration)` on the owning thread.
+8. Wait for the thread to exit within the shutdown grace period.
+9. Log/record metrics for incomplete batches and events eligible for re-reading.
 
-Với Spring Kafka, thay bước gọi wakeup/close trực tiếp bằng dừng listener container qua lifecycle của Spring.
+With Spring Kafka, replace direct `wakeup`/`close` calls with stopping the listener container through Spring's lifecycle.
 
-## 13. Checklist trước khi triển khai
+## 13. Pre-Deployment Checklist
 
-- [ ] Mỗi KafkaConsumer chỉ được sở hữu bởi một thread.
-- [ ] Thread khác chỉ gọi `wakeup()` để đánh thức consumer.
-- [ ] Có cờ trạng thái để phân biệt shutdown có chủ đích và WakeupException bất thường.
-- [ ] Catch WakeupException đúng chỗ và không âm thầm tiếp tục poll khi đang dừng.
-- [ ] Có chính sách hoàn tất hoặc dừng giữa batch rõ ràng.
-- [ ] Chỉ commit offset sau khi xử lý thành công và liên tục theo từng partition.
-- [ ] Xử lý nghiệp vụ có tính idempotent để chịu được redelivery.
-- [ ] Có timeout cho downstream và giới hạn kích thước batch.
-- [ ] Consumer được close trên thread sở hữu trong finally.
-- [ ] Shutdown grace period đủ cho xử lý batch và đóng consumer.
-- [ ] Với Spring Kafka, dừng listener container thay vì tự quản lý consumer bên trong container.
-- [ ] Đã thử nghiệm shutdown khi consumer đang poll, đang xử lý và đang commit.
+- [ ] Each `KafkaConsumer` is owned by a single thread.
+- [ ] Other threads only call `wakeup()` to wake the consumer.
+- [ ] A state flag distinguishes intentional shutdown from abnormal `WakeupException`.
+- [ ] `WakeupException` is caught in the right place and does not silently resume polling while stopping.
+- [ ] Clear policy exists for completing or stopping mid-batch.
+- [ ] Offsets are committed only after successful, contiguous processing per partition.
+- [ ] Business logic is idempotent to handle redelivery.
+- [ ] Downstream timeouts and batch size limits are in place.
+- [ ] Consumer is closed on its owning thread inside `finally`.
+- [ ] Shutdown grace period is sufficient for batch processing and closing the consumer.
+- [ ] With Spring Kafka, stop the listener container instead of manually managing internal consumers.
+- [ ] Tested shutdown while consumer is polling, processing, and committing.
 
-`wakeup()` là cơ chế điều khiển an toàn để thread khác yêu cầu KafkaConsumer thoát khỏi thao tác chờ. `WakeupException` là tín hiệu mà consumer thread cần phân biệt với lỗi thực sự. Một quy trình shutdown đúng sẽ giữ quyền sở hữu consumer trên một thread, xử lý batch và offset theo trạng thái hoàn tất, rồi đóng consumer trong `finally`. Cách này giúp ứng dụng dừng nhanh, giảm rebalance kéo dài và giữ khả năng đọc lại an toàn khi một phần công việc chưa được commit.
+`wakeup()` is the safe control mechanism for another thread to tell a `KafkaConsumer` to exit a waiting operation. `WakeupException` is the signal the consumer thread must distinguish from real errors. A proper shutdown routine keeps consumer ownership on one thread, handles batches and offsets according to completion status, and closes the consumer in `finally`. This allows applications to stop quickly, reduce prolonged rebalances, and preserve safe replay when part of the work remains uncommitted.

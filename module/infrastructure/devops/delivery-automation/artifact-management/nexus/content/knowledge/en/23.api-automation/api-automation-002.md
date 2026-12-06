@@ -1,64 +1,64 @@
-# Xác thực và phân quyền cho công cụ gọi REST API
+# Authentication and Authorization for Tools Calling the REST API
 
-> **Chương:** API và tự động hóa  
+> **Chapter:** API and Automation  
 > **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS  
-> **Phạm vi:** Thiết kế xác thực và authorization cho REST API của Sonatype Nexus Repository; chọn credential theo client, cấp least privilege cho từng endpoint, quản lý service account/token, kiểm thử lỗi HTTP và vận hành credential trong CI/CD. Hostname, account, repository và token trong ví dụ đều là giả định.
+> **Scope:** Designing authentication and authorization for the Sonatype Nexus Repository REST API; selecting credentials by client, granting least privilege per endpoint, managing service accounts/tokens, testing HTTP errors, and operating credentials in CI/CD. Hostnames, accounts, repositories, and tokens in examples are fictional.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
-1. Tìm và sử dụng API Reference/OpenAPI của đúng Nexus instance.
-2. Phân biệt authentication (AuthN) và authorization (AuthZ) trong REST request.
-3. Chọn Basic authentication, user token hoặc service account token theo version, edition và khả năng client.
-4. Hiểu role/privilege mà endpoint REST yêu cầu, kể cả khi endpoint không phải repository view.
-5. Tạo account automation riêng và cấp role có scope tối thiểu.
-6. Gọi REST API bằng curl, script và CI secret injection mà không làm lộ credential.
-7. Phân biệt 401, 403, 404, 409, 400 và 5xx khi điều tra API.
-8. Quản lý vòng đời token: tạo, lưu, rotate, revoke và audit.
-9. Kiểm tra quyền dương tính/âm tính trước khi đưa automation vào production.
-10. Xử lý pagination, rate limit, retry và thay đổi API theo phiên bản.
+After this lesson, you will be able to:
+1. Locate and use the API Reference/OpenAPI spec for the exact Nexus instance.
+2. Distinguish authentication (AuthN) from authorization (AuthZ) in a REST request.
+3. Choose Basic authentication, user tokens, or service account tokens based on version, edition, and client capabilities.
+4. Understand the roles/privileges required by REST endpoints, even when the endpoint is not a repository view.
+5. Create dedicated automation accounts and assign minimally scoped roles.
+6. Call the REST API using curl, scripts, and CI secret injection without exposing credentials.
+7. Distinguish `401`, `403`, `404`, `409`, `400`, and `5xx` when investigating API issues.
+8. Manage the token lifecycle: creation, storage, rotation, revocation, and auditing.
+9. Verify permissions using positive and negative tests before moving automation to production.
+10. Handle pagination, rate limits, retries, and version-specific API changes.
 
-**Nguyên tắc:** xác thực chứng minh request dùng danh tính nào; phân quyền quyết định danh tính đó được gọi endpoint nào và thực hiện hành động gì. Biết URL API không đồng nghĩa có quyền sử dụng API.
+**Principle:** Authentication proves which identity a request uses; authorization decides which endpoints that identity can call and which actions it can perform. Knowing an API URL does not mean having permission to use the API.
 
-## 2. REST API trong Nexus Repository
+## 2. The REST API in Nexus Repository
 
-Nexus cung cấp REST API để automation tìm kiếm asset/component, đọc trạng thái repository, quản lý repository, upload/download theo format, quản lý security và phối hợp quy trình phát hành.
+Nexus provides a REST API for automation to search assets/components, read repository status, manage repositories, upload/download by format, manage security, and coordinate release workflows.
 
-API reference là hợp đồng kỹ thuật cho từng instance/version. Đường dẫn OpenAPI thường có dạng:
+The API reference is the technical contract for each instance/version. The OpenAPI path typically takes the form:
 
 ```text
 https://nexus.example.com/service/rest/swagger.json
 ```
 
-Có thể mở Swagger UI từ mục **API** trong Nexus One UI hoặc **Settings → System → API** trong Classic UI. Theo Sonatype, file swagger.json có thể tải từ instance mà không cần privilege; để mở API view trong UI cần nx-settings-read. API view liệt kê API và ví dụ; người dùng chỉ thực thi được endpoint mà họ có quyền. [Sonatype — Automation](https://help.sonatype.com/en/automation.html)
+Swagger UI can be opened from **API** in Nexus One UI or **Settings → System → API** in Classic UI. According to Sonatype, `swagger.json` can be downloaded from the instance without privileges; opening the API view in the UI requires `nx-settings-read`. The API view lists APIs and examples; users can only execute endpoints they have permission to access. [Sonatype — Automation](https://help.sonatype.com/en/automation.html)
 
-### 2.1. Luôn dùng API reference của instance đang chạy
+### 2.1. Always Use the Running Instance's API Reference
 
-Trước khi viết script:
-1. Xác nhận Nexus version, edition và deployment type.
-2. Mở API Reference của instance.
-3. Tìm endpoint theo chức năng: search assets, repositories, components hoặc security.
-4. Ghi HTTP method, path, query/path parameters, body schema và response.
-5. Đọc phần permissions/required privileges nếu endpoint công bố.
-6. Gửi request thử bằng account test.
-7. Kiểm tra API có trong release đang cài và phù hợp license/edition.
+Before writing scripts:
+1. Confirm the Nexus version, edition, and deployment type.
+2. Open the instance's API Reference.
+3. Find endpoints by function: search assets, repositories, components, or security.
+4. Record the HTTP method, path, query/path parameters, body schema, and responses.
+5. Read the permissions/required privileges section if published by the endpoint.
+6. Send a test request using a test account.
+7. Verify the API exists in the installed release and matches your license/edition.
 
-Không copy endpoint hoặc JSON body từ phiên bản khác rồi giả định tương thích. Endpoint mới có thể không tồn tại trên Nexus cũ; API theo license có thể có phạm vi khác.
+Do not copy an endpoint or JSON body from another version and assume compatibility. Newer endpoints may not exist on older Nexus builds; license-gated APIs may have different scopes.
 
-### 2.2. Đường dẫn API và URL repository là hai loại endpoint
+### 2.2. API Paths and Repository URLs Are Two Different Endpoint Types
 
-| Loại endpoint | Ví dụ | Mục đích |
+| Endpoint Type | Example | Purpose |
 |---|---|---|
-| REST management API | /service/rest/v1/repositories | Đọc hoặc quản lý cấu hình repository |
-| REST search API | /service/rest/v1/search | Tìm component/asset theo điều kiện |
-| REST asset API | /service/rest/v1/assets | Liệt kê hoặc thao tác asset theo API hỗ trợ |
-| Repository protocol URL | /repository/maven-public/ | Maven client resolve artifact |
-| Docker/OCI registry endpoint | Registry host và repository path | Docker/OCI client pull/push |
-| Raw content URL | /repository/raw-releases/path/file.zip | GET/PUT file theo Raw format |
+| REST management API | `/service/rest/v1/repositories` | Read or manage repository configuration |
+| REST search API | `/service/rest/v1/search` | Search components/assets by criteria |
+| REST asset API | `/service/rest/v1/assets` | List or act on assets as supported by API |
+| Repository protocol URL | `/repository/maven-public/` | Maven client artifact resolution |
+| Docker/OCI registry endpoint | Registry host and repository path | Docker/OCI client pull/push |
+| Raw content URL | `/repository/raw-releases/path/file.zip` | GET/PUT files for Raw format |
 
-Một số thao tác upload/download dùng repository protocol endpoint, không phải REST management endpoint. Xác định đúng loại endpoint trước khi thiết kế role.
+Some upload/download operations use repository protocol endpoints rather than REST management endpoints. Identify the right endpoint type before designing roles.
 
-## 3. AuthN và AuthZ trong một REST request
+## 3. AuthN and AuthZ in a REST Request
 
 ```mermaid
 sequenceDiagram
@@ -78,35 +78,35 @@ sequenceDiagram
   end
 ```
 
-- **Authentication (AuthN):** Nexus xác định principal từ credential và realm.
-- **Authorization (AuthZ):** Nexus kiểm tra role/privilege đối với API operation, repository, format hoặc resource.
-- **Transport security:** HTTPS/TLS bảo vệ credential và dữ liệu trong lúc truyền.
+- **Authentication (AuthN):** Nexus identifies the principal from the credential and realm.
+- **Authorization (AuthZ):** Nexus evaluates roles/privileges against the API operation, repository, format, or resource.
+- **Transport security:** HTTPS/TLS protects credentials and data in transit.
 
-Một token hợp lệ không tự có quyền admin. Một role có privilege đúng cũng không tác dụng nếu credential sai, token hết hạn hoặc authentication realm chưa được bật.
+A valid token does not automatically confer admin privileges. A role with the right privileges is equally ineffective if credentials are wrong, the token is expired, or the authentication realm is not enabled.
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| User | Danh tính con người hoặc account được quản lý trong Nexus/identity provider |
-| Service account | Danh tính automation, tách khỏi thao tác cá nhân |
-| Realm | Cơ chế xác thực Nexus chấp nhận |
-| Role | Tập privilege được gán cho user/service account |
-| Privilege | Cho phép hành động trên API hoặc repository resource |
-| Token | Bí mật đại diện credential theo cơ chế cụ thể |
-| Audit event | Dấu vết hành động bảo mật/quản trị được ghi nhận |
+| User | Human identity or account managed in Nexus/identity provider |
+| Service account | Automation identity, separated from personal actions |
+| Realm | Authentication mechanism accepted by Nexus |
+| Role | Collection of privileges assigned to a user/service account |
+| Privilege | Permits actions on an API or repository resource |
+| Token | Secret representing a credential under a specific mechanism |
+| Audit event | Recorded trail of security/administrative actions |
 
-## 4. Chọn phương thức xác thực
+## 4. Choosing an Authentication Method
 
-| Phương thức | Khi phù hợp | Điểm cần chú ý |
+| Method | When Appropriate | Points to Note |
 |---|---|---|
-| Basic với user/password | API client hỗ trợ HTTP Basic | Dễ cấu hình nhưng phải bảo vệ password |
-| User token | Instance bật chức năng user token | Là token pair của user, không phải service account token |
-| Service account token | Nexus hỗ trợ feature, automation cần identity/role riêng | Có tên, role, expiration; token value chỉ hiện một lần |
-| Bearer token | Client gửi Authorization header và token/API hỗ trợ | Xác minh đúng token type và endpoint |
-| Anonymous | Chỉ endpoint public đã duyệt | Không dùng cho API ghi hoặc quản trị |
+| Basic with user/password | API client supports HTTP Basic | Simple to configure, but password must be protected |
+| User token | Instance enables user tokens | Tied to a user token pair, not a service account token |
+| Service account token | Nexus supports the feature; automation needs dedicated identity/role | Has name, role, expiration; token value shown once |
+| Bearer token | Client sends Authorization header and token/API supports it | Verify exact token type and endpoint |
+| Anonymous | Approved public endpoints only | Never use for write or admin APIs |
 
-### 4.1. Basic authentication
+### 4.1. Basic Authentication
 
-HTTP Basic gửi username/password trong Authorization header dưới dạng Base64. Base64 không phải mã hóa; chỉ dùng qua HTTPS.
+HTTP Basic sends username/password in the `Authorization` header as Base64. Base64 is not encryption; use it only over HTTPS.
 
 ```bash
 curl --fail-with-body --silent --show-error \
@@ -114,28 +114,28 @@ curl --fail-with-body --silent --show-error \
   "https://nexus.example.com/service/rest/v1/search?repository=maven-public"
 ```
 
-Không truyền credential literal vào script, source control hoặc command history. Trong CI, đọc từ secret manager/environment được bảo vệ. Hạn chế log verbose có thể in request header hoặc thông tin nhạy cảm.
+Do not pass literal credentials into scripts, source control, or command history. In CI, read from a secret manager or protected environment variables. Restrict verbose logging that might print request headers or sensitive data.
 
-### 4.2. User token
+### 4.2. User Tokens
 
-User token là credential gắn với user, nếu tính năng đó có trong cấu hình/version đang chạy. Dùng theo hướng dẫn đúng instance/client; không mặc định mọi Nexus deployment đều bật user token hoặc dùng cùng cách cấu hình.
+A user token is a credential tied to a user, if that feature is enabled in your running configuration/version. Follow the exact instructions for your instance and client; do not assume every Nexus deployment enables user tokens or uses identical configuration.
 
-Nếu user rời tổ chức hoặc đổi vai trò, review role assignment và token lifecycle. Token của user không phải danh tính automation độc lập nếu policy yêu cầu ownership riêng cho pipeline.
+If a user leaves the organization or changes roles, review role assignments and the token lifecycle. A user token is not an independent automation identity if policy requires separate pipeline ownership.
 
 ### 4.3. Service Account Tokens
 
-Sonatype ghi nhận **Service Account Tokens là tính năng mới từ Nexus Repository 3.97.0** cho deployment/edition được hỗ trợ. Token là bearer credential có tên, gắn một role và có thể đặt expiration. Self-hosted cần bật **ServiceAccountRealm** trong **Security → Realms**; Nexus Cloud theo tài liệu đã bật realm. Xác nhận license/edition trên instance. [Sonatype — Service Account Tokens](https://help.sonatype.com/en/service-account-tokens.html)
+Sonatype notes that **Service Account Tokens are a new feature starting in Nexus Repository 3.97.0** for supported deployments/editions. A token is a named bearer credential bound to a single role with an optional expiration. Self-hosted instances must enable **ServiceAccountRealm** in **Security → Realms**; according to documentation, Nexus Cloud has the realm enabled by default. Verify license/edition on your instance. [Sonatype — Service Account Tokens](https://help.sonatype.com/en/service-account-tokens.html)
 
-Các điểm quan trọng:
-- Token có dạng sat.<value>.
-- Quyền hiệu lực đến từ role gán cho service account token.
-- Có thể dùng Basic: service account name là username, token là password.
-- Có thể dùng Bearer nếu API/client hỗ trợ Authorization header.
-- Token value chỉ hiển thị một lần khi tạo; lưu ngay vào secret manager.
-- Ưu tiên token có thời hạn; hạn chế Never expire.
-- Thu hồi token khi job/owner không còn nhu cầu hoặc khi nghi bị lộ.
+Key points:
+- Tokens have the format `sat.<value>`.
+- Effective permissions come from the role assigned to the service account token.
+- Can be used with Basic auth: service account name as username, token as password.
+- Can be used as Bearer auth if the API/client supports the `Authorization` header.
+- The token value is displayed only once upon creation; store it immediately in a secret manager.
+- Prefer tokens with an expiration date; avoid `Never expire`.
+- Revoke tokens when a job/owner no longer needs them or upon suspected exposure.
 
-Ví dụ Bearer:
+Bearer example:
 
 ```bash
 curl --fail-with-body --silent --show-error \
@@ -143,7 +143,7 @@ curl --fail-with-body --silent --show-error \
   "https://nexus.example.com/service/rest/v1/repositories"
 ```
 
-Ví dụ Basic:
+Basic example:
 
 ```bash
 curl --fail-with-body --silent --show-error \
@@ -151,58 +151,58 @@ curl --fail-with-body --silent --show-error \
   "https://nexus.example.com/service/rest/v1/repositories"
 ```
 
-Dùng Bearer chỉ khi endpoint và client hỗ trợ. Với format mà standard client không gửi Bearer, cấu hình token như password trong Basic auth theo bảng hỗ trợ của Sonatype.
+Use Bearer only when both the endpoint and client support it. For formats where standard clients do not send Bearer headers, configure the token as the password in Basic auth per Sonatype's support matrix.
 
-### 4.4. Phân biệt token authentication và API key
+### 4.4. Distinguishing Token Authentication from API Keys
 
-Không tự đặt token vào query string hoặc field API key chỉ vì client có chỗ nhập credential. Ví dụ với NuGet, Sonatype hướng dẫn dùng service account token làm password trong credential flow; không đưa vào --api-key hoặc X-NuGet-ApiKey. Endpoint/client phải theo cách xác thực được tài liệu format quy định. [Sonatype — Service Account Tokens](https://help.sonatype.com/en/service-account-tokens.html)
+Do not put a token into a query string or API key field simply because a client exposes a credential field. For example, with NuGet, Sonatype instructs using the service account token as the password in the credential flow rather than putting it into `--api-key` or `X-NuGet-ApiKey`. Endpoints and clients must follow the authentication method specified by the format documentation. [Sonatype — Service Account Tokens](https://help.sonatype.com/en/service-account-tokens.html)
 
-## 5. Authorization: quyền API đến từ đâu?
+## 5. Authorization: Where Do API Permissions Come From?
 
-Một endpoint REST có thể yêu cầu privilege riêng, không chỉ repository view privilege. Ví dụ:
-- Đọc/tìm kiếm component hoặc asset.
-- Đọc repository configuration.
-- Tạo/cập nhật/xóa repository.
-- Quản lý user, role, realm hoặc token.
-- Upload component vào hosted repository.
-- Xóa asset/component cụ thể.
-- Quản lý task hoặc system settings.
+A REST endpoint may require dedicated privileges beyond repository view privileges. Examples:
+- Reading/searching components or assets.
+- Reading repository configuration.
+- Creating/updating/deleting repositories.
+- Managing users, roles, realms, or tokens.
+- Uploading components to hosted repositories.
+- Deleting specific assets/components.
+- Managing tasks or system settings.
 
-Không suy ra quyền endpoint chỉ từ HTTP method. GET có thể đọc thông tin nhạy cảm; POST có thể tìm kiếm hoặc tạo tài nguyên; DELETE có thể ảnh hưởng artifact đã phát hành.
+Do not infer endpoint permissions solely from the HTTP method. `GET` can read sensitive data; `POST` can search or create resources; `DELETE` can impact released artifacts.
 
-### 5.1. Repository view và API administration privilege
+### 5.1. Repository View and API Administration Privileges
 
-| Nhóm | Ví dụ dạng privilege | Mục đích |
+| Group | Example Privilege Format | Purpose |
 |---|---|---|
-| Repository view | nx-repository-view-<format>-<repo>-read | Đọc artifact/repository content |
-| Repository write | ...-add, ...-edit, ...-delete | Publish, cập nhật hoặc xóa theo endpoint/format |
-| Repository administration | nx-repository-admin-... | Tạo/sửa cấu hình repository |
-| Settings/system | nx-settings và privilege system liên quan | Cấu hình hoặc đọc setting được bảo vệ |
-| Service account token management | nx-sa-viewer, nx-sa-admin | Xem/quản lý token theo feature |
-| Endpoint-specific | ID hiển thị trong API Reference | Quyền chuyên biệt theo API |
+| Repository view | `nx-repository-view-<format>-<repo>-read` | Read artifact/repository content |
+| Repository write | `...-add`, `...-edit`, `...-delete` | Publish, update, or delete per endpoint/format |
+| Repository administration | `nx-repository-admin-...` | Create/modify repository configuration |
+| Settings/system | `nx-settings` and related system privileges | Configure or read protected settings |
+| Service account token management | `nx-sa-viewer`, `nx-sa-admin` | View/manage tokens where feature is supported |
+| Endpoint-specific | IDs shown in API Reference | Specialized permissions per API |
 
-Consumer tìm và tải artifact thường cần read/browse trên repository/group. Script tạo repository cần repository administration privilege tương ứng; repository view add không tự biến thành quyền tạo repository.
+Consumers resolving and downloading artifacts usually need read/browse on the repository/group. Scripts creating repositories need the corresponding repository administration privileges; repository view `add` does not grant repository creation rights.
 
-### 5.2. Đọc permission trước khi triển khai
+### 5.2. Reading Permissions Before Implementation
 
-Trong API Reference/Swagger:
-1. Mở endpoint.
-2. Xem method/path và mô tả operation.
-3. Tìm mục Permissions/Required privileges nếu có.
-4. Đối chiếu privilege ID với Security → Privileges/Roles trên instance.
-5. Kiểm tra account có role cung cấp privilege đó hay không.
-6. Test endpoint bằng account giới hạn.
-7. Lưu endpoint + required privilege trong tài liệu automation.
+In the API Reference/Swagger:
+1. Open the endpoint.
+2. Review the method/path and operation description.
+3. Look for the Permissions/Required privileges section if present.
+4. Cross-reference privilege IDs under **Security → Privileges/Roles** on the instance.
+5. Check whether the account holds a role providing that privilege.
+6. Test the endpoint with a restricted account.
+7. Document the endpoint and required privileges in your automation docs.
 
-Nếu API reference không nêu permission rõ, kiểm thử bằng role lab và log Nexus; không cấp admin toàn cục để thử.
+If the API reference does not state permissions explicitly, test with a lab role and Nexus logs; never grant global admin just to test.
 
-## 6. Tìm endpoint và thử API bằng Swagger
+## 6. Finding Endpoints and Testing APIs with Swagger
 
-Swagger UI giúp khám phá schema và permission: xem method/path/parameter/body, response schema, thực thi bằng account lab nếu được phép, tải OpenAPI để sinh client và đối chiếu endpoint theo version.
+Swagger UI helps explore schemas and permissions: inspect methods/paths/parameters/bodies, response schemas, execute calls with a lab account if allowed, download OpenAPI to generate clients, and cross-check version-specific endpoints.
 
-OpenAPI có thể lấy tại /service/rest/swagger.json; API UI nằm ở mục API của Nexus One UI hoặc Settings → System → API của Classic UI. API view trong UI yêu cầu nx-settings-read, nhưng file Swagger có thể tải mà không cần privilege đó. [Sonatype — Automation](https://help.sonatype.com/en/automation.html) [Sonatype — API Reference](https://help.sonatype.com/en/api-reference.html)
+OpenAPI is available at `/service/rest/swagger.json`; the API UI is under **API** in Nexus One UI or **Settings → System → API** in Classic UI. The UI API view requires `nx-settings-read`, while the Swagger file can be downloaded without that privilege. [Sonatype — Automation](https://help.sonatype.com/en/automation.html) [Sonatype — API Reference](https://help.sonatype.com/en/api-reference.html)
 
-### 6.1. Tải API contract
+### 6.1. Downloading the API Contract
 
 ```bash
 NEXUS_URL="https://nexus.example.com"
@@ -212,9 +212,9 @@ curl --fail --silent --show-error \
   -o nexus-openapi.json
 ```
 
-File OpenAPI có thể chứa endpoint theo version/edition. Dùng làm đầu vào contract review, không tự động coi mọi operation đều khả dụng trên mọi instance.
+The OpenAPI file may contain endpoints specific to a version/edition. Use it for contract review, without assuming every operation is enabled on every instance.
 
-### 6.2. Search API mẫu
+### 6.2. Sample Search API Call
 
 ```bash
 curl --fail-with-body --silent --show-error \
@@ -222,77 +222,77 @@ curl --fail-with-body --silent --show-error \
   "$NEXUS_URL/service/rest/v1/search?repository=maven-public"
 ```
 
-Tìm theo coordinates hoặc query parameters phải căn cứ API Reference của instance. Không đoán tên query parameter/body. Response có thể có continuation token; xử lý trang kế tiếp theo schema thay vì giả định mọi kết quả nằm trong một response.
+Coordinate searches or query parameters must align with your instance's API Reference. Do not guess query parameter or body names. Responses may include a continuation token; paginate per schema rather than assuming all results fit in one response.
 
-## 7. Cấp role riêng cho từng automation
+## 7. Assigning Dedicated Roles per Automation
 
-Mỗi integration nên có identity và role phản ánh đúng nhiệm vụ.
+Each integration should have an identity and role reflecting its exact task.
 
-| Automation | Nhiệm vụ | Quyền ví dụ |
+| Automation | Task | Example Permissions |
 |---|---|---|
-| Inventory reader | Liệt kê repository/asset | Read/search privileges cần thiết |
-| Maven consumer | Resolve dependency | Read/browse trên Maven group |
-| Docker pull job | Pull image | Read trên Docker group |
-| Release publisher | Deploy package | Add vào hosted được chỉ định |
-| Repository provisioner | Tạo/sửa repository | Repository administration privileges cần thiết |
-| Security token manager | Tạo/revoke service token | Service account token management |
-| Cleanup automation | Xóa artifact theo policy | Delete/task privileges được duyệt |
+| Inventory reader | List repositories/assets | Required read/search privileges |
+| Maven consumer | Resolve dependencies | Read/browse on Maven group |
+| Docker pull job | Pull images | Read on Docker group |
+| Release publisher | Deploy packages | Add to specified hosted repo |
+| Repository provisioner | Create/modify repositories | Required repository administration privileges |
+| Security token manager | Create/revoke service tokens | Service account token management |
+| Cleanup automation | Delete artifacts per policy | Approved delete/task privileges |
 
-Không dùng một super-user cho mọi automation. Inventory reader không nên có quyền xóa asset; publisher không nên có quyền tạo user hoặc sửa realm.
+Do not use one super-user for all automation. An inventory reader should not be able to delete assets; a publisher should not be able to create users or edit realms.
 
 **ROLE_NEXUS_INVENTORY_READER**
-- Đọc repository metadata mà inventory job cần.
-- Search/list assets theo scope.
-- Không add/edit/delete.
-- Không đọc security secrets hoặc quản lý user/token.
+- Read repository metadata needed by the inventory job.
+- Search/list assets within scope.
+- No add/edit/delete.
+- No reading security secrets or managing users/tokens.
 
 **ROLE_NEXUS_MAVEN_PUBLISHER**
-- Add vào maven-releases được chỉ định.
-- Read nếu pipeline cần verify/readback.
-- Không delete hoặc quản trị repository nếu không có use case.
+- Add to designated `maven-releases`.
+- Read if the pipeline needs verification/readback.
+- No delete or repository administration unless a valid use case exists.
 
 **ROLE_NEXUS_REPOSITORY_PROVISIONER**
-- Chỉ cấp repository administration privileges cần để tạo/cập nhật loại repository được phép.
-- Không mặc định cấp security admin/system admin.
-- Dùng change approval trước khi script thay đổi production.
+- Grant only the repository administration privileges required to create/update permitted repository types.
+- Do not grant security admin/system admin by default.
+- Require change approval before scripts modify production.
 
-Tên role và privilege chính xác phụ thuộc Nexus instance. Tạo role trong Security → Roles, gắn privilege rồi gán role cho service account theo hướng dẫn phiên bản.
+Exact role and privilege names depend on the Nexus instance. Create roles in **Security → Roles**, attach privileges, and assign the role to the service account per your version's guide.
 
-## 8. REST API quản lý Service Account Token
+## 8. REST API for Managing Service Account Tokens
 
-Trong Nexus hỗ trợ feature Service Account Tokens, token management có REST endpoint riêng dưới:
+On Nexus versions supporting Service Account Tokens, token management has a dedicated REST endpoint under:
 
 ```text
 /service/rest/v1/security/service-account-tokens
 ```
 
-Tài liệu Sonatype nêu thao tác và privilege tương ứng:
+Sonatype documentation lists the operations and corresponding privileges:
 
 | Method | Endpoint | Privilege |
 |---|---|---|
-| GET | /v1/security/service-account-tokens | nexus:service-accounts:read |
-| POST | /v1/security/service-account-tokens | nexus:service-accounts:create |
-| DELETE | /v1/security/service-account-tokens/{id} | nexus:service-accounts:delete |
+| GET | `/v1/security/service-account-tokens` | `nexus:service-accounts:read` |
+| POST | `/v1/security/service-account-tokens` | `nexus:service-accounts:create` |
+| DELETE | `/v1/security/service-account-tokens/{id}` | `nexus:service-accounts:delete` |
 
-Đây là endpoint quản lý token, không phải endpoint đọc artifact. Chỉ token administrator/automation được duyệt mới nên có các privilege này. Đối chiếu API Reference của version hỗ trợ. [Sonatype — Service Account Tokens](https://help.sonatype.com/en/service-account-tokens.html)
+These are token management endpoints, not artifact read endpoints. Only approved token administrators or automation should hold these privileges. Cross-check the API Reference for supported versions. [Sonatype — Service Account Tokens](https://help.sonatype.com/en/service-account-tokens.html)
 
-Token service account có role riêng. Tách quyền:
-- Người tạo/quản lý token cần quyền quản lý token.
-- Token được tạo cần role chứa quyền nghiệp vụ automation thực hiện.
-- Không cấp nx-sa-admin cho token chỉ dùng tải Maven dependency.
-- Token quản lý token không mặc nhiên cần quyền publish artifact.
+Service account tokens carry their own roles. Separate permissions:
+- The user creating/managing tokens needs token management permissions.
+- The created token needs a role containing the business permissions the automation executes.
+- Do not grant `nx-sa-admin` to a token used only to download Maven dependencies.
+- A token-management token does not inherently need artifact publish permissions.
 
-Sonatype mô tả privilege UI nx-sa-viewer và nx-sa-admin cho thao tác xem/quản lý token. Phân biệt privilege UI/role và permission REST endpoint theo API Reference.
+Sonatype describes UI privileges `nx-sa-viewer` and `nx-sa-admin` for viewing/managing tokens. Distinguish UI/role privileges from REST endpoint permissions per the API Reference.
 
-## 9. Gọi API an toàn từ script và CI/CD
+## 9. Calling APIs Safely from Scripts and CI/CD
 
-### 9.1. Không hardcode secret
+### 9.1. Never Hardcode Secrets
 
-Không đưa password/token vào source control, Dockerfile/image layer, command literal/history, URL query string, log debug hoặc artifact build.
+Never place passwords/tokens in source control, Dockerfile/image layers, command literals/history, URL query strings, debug logs, or build artifacts.
 
-Dùng secret store của CI, inject environment variable hoặc file tạm có quyền hạn chế. Mask secret trong log; không bật trace shell ở đoạn xử lý credential.
+Use your CI secret store, inject environment variables, or use temporary files with restricted permissions. Mask secrets in logs; disable shell tracing in credential-handling sections.
 
-### 9.2. Mẫu shell có kiểm tra lỗi
+### 9.2. Shell Template with Error Checking
 
 ```bash
 set -euo pipefail
@@ -310,9 +310,9 @@ curl --fail-with-body \
   "$NEXUS_URL/service/rest/v1/repositories"
 ```
 
-Skeleton này cần HTTPS và hostname được client trust; endpoint phải có trong version đang chạy; retry chỉ dành cho lỗi tạm thời phù hợp; không retry vô hạn 401/403/400. Redact response/log có thể chứa dữ liệu nhạy cảm. Phân biệt lỗi transport, HTTP và JSON parse.
+This skeleton requires HTTPS and a client-trusted hostname; the endpoint must exist in the running version; retries apply only to appropriate transient errors; never retry `401`/`403`/`400` indefinitely. Redact responses/logs that could expose sensitive data. Distinguish transport, HTTP, and JSON parsing errors.
 
-### 9.3. Mẫu Python
+### 9.3. Python Template
 
 ```python
 import os
@@ -343,18 +343,18 @@ for repository in repositories:
     print(repository.get("name"), repository.get("format"), repository.get("type"))
 ```
 
-Không đặt verify=False để bỏ qua certificate validation. Nếu dùng private CA, cấu hình CA bundle đã xác minh. Với service account token, thay Basic/Bearer theo đúng hướng dẫn token và client.
+Never set `verify=False` to bypass certificate validation. If using a private CA, configure a verified CA bundle. For service account tokens, substitute Basic/Bearer as required by the token and client documentation.
 
-## 10. Pagination, retry và idempotency
+## 10. Pagination, Retries, and Idempotency
 
 ### 10.1. Pagination
 
-Một số list/search endpoint dùng continuation token hoặc page parameter. Kiểm tra response schema:
-- Nếu response trả continuationToken, gửi token trong request kế tiếp theo API Reference.
-- Dừng khi token rỗng/null hoặc API chỉ định không còn trang.
-- Không giả định page size cố định.
-- Tránh chạy song song nhiều trang nếu token phụ thuộc cursor tuần tự.
-- Ghi tổng số item, số trang và thời điểm inventory.
+Some list/search endpoints use continuation tokens or page parameters. Inspect the response schema:
+- If the response returns `continuationToken`, send that token in the next request per the API Reference.
+- Stop when the token is empty/null or the API indicates no more pages remain.
+- Do not assume a fixed page size.
+- Avoid fetching multiple pages in parallel when tokens depend on a sequential cursor.
+- Record total items, page count, and inventory timestamp.
 
 ```text
 GET page 1 → items + continuationToken
@@ -363,162 +363,162 @@ GET page 2 with continuationToken → items + next token
 Stop when continuationToken is absent
 ```
 
-### 10.2. Retry
+### 10.2. Retries
 
-- Có thể retry 429/502/503/504 theo backoff và Retry-After nếu có.
-- Timeout/connection reset có thể retry có giới hạn.
-- Không retry mãi 400, 401, 403 hoặc lỗi schema.
-- 409 cần đọc nội dung để biết xung đột có thể giải quyết hay không.
+- `429`/`502`/`503`/`504` may be retried with backoff and `Retry-After` if present.
+- Timeouts/connection resets may be retried a bounded number of times.
+- Never repeatedly retry `400`, `401`, `403`, or schema errors.
+- `409` requires reading the response body to determine if the conflict is resolvable.
 
-Với POST tạo tài nguyên, timeout sau khi server đã xử lý có thể khiến client không biết tài nguyên đã được tạo chưa. Trước khi retry, tìm tài nguyên theo tên/ID để tránh tạo trùng. Không tự giả định POST idempotent.
+With `POST` resource creation, a timeout after server processing can leave the client unsure whether the resource was created. Before retrying, search for the resource by name/ID to avoid duplicates. Never assume `POST` is idempotent.
 
-### 10.3. URL encoding và Nexus 3.81+
+### 10.3. URL Encoding and Nexus 3.81+
 
-Nexus Repository chuyển sang Jetty 12 từ phiên bản 3.81.0; URL parsing chặt hơn, request malformed có thể trả 404 dù có thể được chấp nhận ở bản cũ. Theo Sonatype, dấu ngoặc kép trong query parameter cần percent-encode thành %22; tốt hơn là gửi giá trị không có dấu quote nếu schema cho phép.
+Nexus Repository switched to Jetty 12 in version 3.81.0; URL parsing is stricter, and malformed requests may return `404` even if accepted in older versions. According to Sonatype, quotes in query parameters must be percent-encoded as `%22`; better yet, send unquoted values when the schema allows.
 
 ```text
 repository=maven-releases
 ```
 
-Nếu API yêu cầu value có quote literal:
+If the API requires a literally quoted value:
 
 ```text
 repository=%22maven-releases%22
 ```
 
-URL encode query parameters theo RFC 3986 và dùng URL builder thay vì ghép chuỗi thủ công. [Sonatype — Automation](https://help.sonatype.com/en/automation.html)
+URL-encode query parameters per RFC 3986 and use a URL builder instead of manual string concatenation. [Sonatype — Automation](https://help.sonatype.com/en/automation.html)
 
-## 11. Kiểm thử authorization bằng positive và negative test
+## 11. Testing Authorization with Positive and Negative Tests
 
-Không chỉ kiểm tra request được phép. Phải xác nhận request ngoài scope bị từ chối.
+Do not test only allowed requests. You must verify that out-of-scope requests are denied.
 
-| Principal | API đọc cần thiết | API ghi được chỉ định | API xóa/quản trị |
+| Principal | Required Read APIs | Designated Write APIs | Delete/Admin APIs |
 |---|---|---|---|
 | Inventory reader | Allow | Deny | Deny |
-| CI consumer | Allow trong repository scope | Deny | Deny |
-| CI publisher | Readback cần thiết | Allow trên hosted được chỉ định | Deny mặc định |
-| Repository provisioner | Read cấu hình cần thiết | Allow thao tác repo được duyệt | Theo change scope |
-| Token administrator | Quản lý token | Tạo/revoke theo quyền | Không mặc định publish artifact |
+| CI consumer | Allow within repo scope | Deny | Deny |
+| CI publisher | Required readback | Allow on designated hosted repo | Deny by default |
+| Repository provisioner | Read required configs | Allow approved repo ops | Per change scope |
+| Token administrator | Manage tokens | Create/revoke per permissions | Do not publish artifacts by default |
 
-**Positive test**
-1. Đăng nhập bằng account automation.
-2. Gọi endpoint mà workflow yêu cầu.
-3. Kiểm tra status 2xx và response schema.
-4. Kiểm tra dữ liệu trả về nằm trong scope mong đợi.
-5. Ghi principal, endpoint, method và timestamp.
+**Positive tests**
+1. Authenticate as the automation account.
+2. Call the endpoints required by the workflow.
+3. Verify `2xx` status and response schema.
+4. Verify returned data stays within the expected scope.
+5. Record principal, endpoint, method, and timestamp.
 
-**Negative test**
-1. Gọi endpoint ngoài repository scope.
-2. Thử POST/PUT/DELETE ngoài nhiệm vụ.
-3. Thử đọc security/system data không được cấp.
-4. Thử dùng token đã revoke trong lab.
-5. Thử credential sai/hết hạn.
-6. Xác nhận request bị từ chối và không tạo side effect.
+**Negative tests**
+1. Call endpoints outside the repository scope.
+2. Attempt `POST`/`PUT`/`DELETE` outside the assigned duties.
+3. Attempt to read ungranted security/system data.
+4. Test with a revoked token in lab.
+5. Test with wrong/expired credentials.
+6. Verify requests are rejected and create no side effects.
 
-Không test delete trên production artifact thật. Dùng repository lab hoặc tài nguyên có thể loại bỏ an toàn.
+Never test deletes on real production artifacts. Use a lab repository or safely disposable resources.
 
-| Status | Ý nghĩa thường gặp | Hướng điều tra |
+| Status | Common Meaning | Investigation Direction |
 |---|---|---|
-| 400 Bad Request | Body/query/header không hợp lệ | Schema, encoding, required field |
-| 401 Unauthorized | Thiếu/sai credential, token hết hạn/revoke hoặc realm | Auth header, realm, credential |
-| 403 Forbidden | Identity hợp lệ nhưng thiếu privilege hoặc policy chặn | Role, privilege, scope, endpoint |
-| 404 Not Found | Sai path/ID hoặc resource không tồn tại; có thể hạn chế tiết lộ | API version, URL, repository/path |
-| 409 Conflict | Trạng thái xung đột hoặc redeploy policy | Response body, component state |
-| 429 Too Many Requests | Rate limit | Backoff, Retry-After, token/client |
-| 5xx | Server/upstream failure | Nexus logs, task, database, remote health |
+| `400 Bad Request` | Invalid body/query/header | Schema, encoding, required fields |
+| `401 Unauthorized` | Missing/invalid credentials, expired/revoked token, or realm | Auth header, realm, credential |
+| `403 Forbidden` | Valid identity but missing privilege or blocked by policy | Role, privilege, scope, endpoint |
+| `404 Not Found` | Wrong path/ID or nonexistent resource; may limit disclosure | API version, URL, repository/path |
+| `409 Conflict` | Conflicting state or redeploy policy | Response body, component state |
+| `429 Too Many Requests` | Rate limit | Backoff, `Retry-After`, token/client |
+| `5xx` | Server/upstream failure | Nexus logs, tasks, database, remote health |
 
-Status code không tự chỉ ra nguyên nhân. Đọc response body, request/log correlation và endpoint permission trước khi sửa role.
+Status codes alone do not pinpoint root cause. Inspect the response body, request/log correlation, and endpoint permissions before changing roles.
 
-## 12. Audit và vòng đời credential
+## 12. Auditing and Credential Lifecycle
 
-Mỗi automation credential cần owner, mục đích, role/privilege, repository scope, token ID/name (không lưu secret value), ngày tạo/expiration/last used nếu có, nơi lưu secret, quy trình rotate/revoke, người phê duyệt và ngày review tiếp theo.
+Every automation credential needs an owner, purpose, role/privileges, repository scope, token ID/name (never store secret values), creation/expiration/last-used dates if available, secret storage location, rotation/revocation procedure, approver, and next review date.
 
-Với Service Account Tokens, Sonatype mô tả audit event khi token được tạo, revoke hoặc dọn do hết hạn; cleanup task mặc định chạy hằng ngày theo tài liệu. Token value là secret và chỉ hiển thị khi tạo. Không phụ thuộc audit log để khôi phục token value sau khi mất. [Sonatype — Service Account Tokens](https://help.sonatype.com/en/service-account-tokens.html)
+For Service Account Tokens, Sonatype documents audit events when tokens are created, revoked, or cleaned up upon expiration; the cleanup task runs daily by default per documentation. The token value is a secret shown only once at creation. Do not rely on audit logs to recover a lost token value. [Sonatype — Service Account Tokens](https://help.sonatype.com/en/service-account-tokens.html)
 
 ### 12.1. Rotation
 
-1. Tạo token mới với role tương đương hoặc hẹp hơn.
-2. Cập nhật secret store của job.
-3. Chạy smoke test endpoint read-only/operation an toàn.
-4. Chuyển job sang token mới.
-5. Xác minh last-used/audit hoặc job success.
-6. Revoke token cũ.
-7. Xác nhận token cũ không còn authenticate.
-8. Cập nhật inventory và ngày review.
+1. Create a new token with an equivalent or narrower role.
+2. Update the job's secret store.
+3. Run a read-only smoke test or safe operation.
+4. Switch the job to the new token.
+5. Verify last-used/audit records or job success.
+6. Revoke the old token.
+7. Confirm the old token no longer authenticates.
+8. Update the inventory and review date.
 
-Không revoke token cũ trước khi biết mọi consumer đã chuyển, trừ khi đang xử lý compromise.
+Do not revoke the old token until all consumers have switched, unless responding to a compromise.
 
-### 12.2. Khi token bị lộ
+### 12.2. When a Token Is Exposed
 
-1. Revoke token ngay theo incident authority.
-2. Tạm dừng workflow publish nếu credential có quyền ghi.
-3. Xác định token owner, role, endpoint, thời gian và repository ảnh hưởng.
-4. Review audit/request logs và artifact xuất bản trong khoảng thời gian đó.
-5. So digest với release evidence.
-6. Tạo token mới có scope hẹp sau khi xử lý nguyên nhân.
-7. Kiểm tra source/log/runner để loại bỏ secret bị lộ.
-8. Ghi incident timeline và remediation.
+1. Revoke the token immediately per incident authority.
+2. Pause publish workflows if the credential had write privileges.
+3. Identify the token owner, role, endpoints, timeframe, and affected repositories.
+4. Review audit/request logs and artifacts published during that window.
+5. Compare digests against release evidence.
+6. Create a new narrowly scoped token after resolving root cause.
+7. Inspect source/logs/runners to scrub the exposed secret.
+8. Record the incident timeline and remediation.
 
-Không chỉ xóa secret khỏi commit mới: token đã lộ phải được revoke/rotate vì history, cache và log có thể còn bản cũ.
+Do not just delete the secret from a new commit: an exposed token must be revoked/rotated because history, caches, and logs may retain the old copy.
 
-## 13. Lỗi automation thường gặp
+## 13. Common Automation Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách khắc phục |
+| Symptom | Possible Cause | Fix |
 |---|---|---|
-| Swagger mở được nhưng endpoint 403 | API view không đồng nghĩa quyền operation | Đọc required privileges và gán role tối thiểu |
-| REST API trả 401 trong CI | Secret không inject, token sai/expired hoặc realm chưa active | Kiểm tra secret mapping, auth method, realm |
-| GET hoạt động nhưng POST bị 403 | Role chỉ có read; endpoint cần add/admin | Kiểm tra privilege của operation |
-| Có repository view add nhưng tạo repo 403 | Endpoint cần repository administration privilege | Dùng quyền admin đúng scope |
-| Service token không authenticate | Feature/version/edition không hỗ trợ hoặc realm chưa active | Xác minh 3.97+, entitlement và realm |
-| Bearer 401 nhưng Basic chạy | Client/format không hỗ trợ Bearer hoặc header sai | Dùng Basic theo format support matrix |
-| Search chỉ trả một phần | Không theo continuation token | Pagination theo response schema |
-| Query trả 404 sau upgrade | URL encoding không đúng Jetty 12 | Encode theo RFC 3986 |
-| POST retry tạo tài nguyên trùng | Request đầu đã xử lý trước timeout | Search/GET kiểm tra trước retry |
-| 429 khi inventory lớn | Rate limit hoặc concurrency quá cao | Giới hạn concurrency, backoff |
-| Script in token ra log | Debug/trace hoặc command echo | Mask secret và tắt trace |
-| Token vẫn có quyền sau khi bỏ role user | Token/service account có role assignment riêng | Review role token và revoke/rotate |
+| Swagger opens, but endpoint returns 403 | API view does not grant operation permission | Read required privileges and assign least-privilege role |
+| REST API returns 401 in CI | Secret not injected, wrong/expired token, or realm inactive | Check secret mapping, auth method, realm |
+| GET works, but POST returns 403 | Role only has read; endpoint requires add/admin | Check operation privileges |
+| Has repository view add, but repo creation returns 403 | Endpoint requires repository administration privilege | Use properly scoped admin permission |
+| Service token fails to authenticate | Unsupported feature/version/edition or inactive realm | Verify 3.97+, entitlement, and realm |
+| Bearer returns 401, but Basic works | Client/format lacks Bearer support or malformed header | Use Basic per format support matrix |
+| Search returns partial results | Continuation token not followed | Paginate per response schema |
+| Query returns 404 after upgrade | URL encoding incompatible with Jetty 12 | Encode per RFC 3986 |
+| POST retry creates duplicate resources | First request completed before timeout | Search/GET before retrying |
+| 429 during large inventory | Rate limit or excessive concurrency | Cap concurrency, add backoff |
+| Script prints token to logs | Debug/trace or command echo | Mask secrets and disable tracing |
+| Token keeps permissions after removing user role | Token/service account has independent role assignment | Review token roles and revoke/rotate |
 
-## 14. Lab: REST automation với least privilege
+## 14. Lab: Least-Privilege REST Automation
 
-**Bối cảnh:** cần một job inventory đọc repository và một job publisher upload vào hosted. Hai job dùng credential riêng.
+**Scenario:** You need an inventory job to read repositories and a publisher job to upload into a hosted repository. Both jobs use separate credentials.
 
-### A — Khám phá API
+### A — API Discovery
 
-1. Ghi Nexus version/edition của lab.
-2. Mở API Reference hoặc tải /service/rest/swagger.json.
-3. Tìm endpoint list repositories và search assets.
-4. Ghi method, path, query, response schema và required privileges.
-5. Không gọi endpoint create/delete trong bước khám phá.
+1. Record the lab Nexus version/edition.
+2. Open the API Reference or download `/service/rest/swagger.json`.
+3. Locate the endpoints to list repositories and search assets.
+4. Record method, path, query, response schema, and required privileges.
+5. Do not call create/delete endpoints during discovery.
 
-### B — Reader role
+### B — Reader Role
 
-1. Tạo role chỉ có privilege đọc cần cho inventory.
-2. Gán cho user/service account test.
-3. Gọi list/search API.
-4. Thử create/update/delete repository và xác nhận bị từ chối.
-5. Lưu status và response.
+1. Create a role containing only the read privileges needed for inventory.
+2. Assign it to a test user/service account.
+3. Call the list/search APIs.
+4. Attempt to create/update/delete a repository and verify denial.
+5. Save the statuses and responses.
 
-### C — Publisher role
+### C — Publisher Role
 
-1. Tạo hosted repository lab.
-2. Tạo role publisher chỉ có quyền add vào repository đó và readback nếu cần.
-3. Gọi upload flow đúng format.
-4. Thử publish vào repository khác và xác nhận bị từ chối.
-5. Thử API quản trị user/role và xác nhận bị từ chối.
+1. Create a lab hosted repository.
+2. Create a publisher role with only `add` permission on that repository and readback if needed.
+3. Run the format-appropriate upload flow.
+4. Attempt to publish to another repository and verify denial.
+5. Attempt user/role administration APIs and verify denial.
 
-### D — Token
+### D — Tokens
 
-Nếu Nexus edition/version hỗ trợ Service Account Tokens:
-1. Bật realm theo hướng dẫn.
-2. Tạo token lab với role reader hoặc publisher phù hợp.
-3. Lưu token vào secret store lab.
-4. Thử Basic và Bearer khi client/format hỗ trợ.
-5. Revoke token, kiểm tra request mới bị 401.
-6. Ghi audit event.
+If your Nexus edition/version supports Service Account Tokens:
+1. Enable the realm per the guide.
+2. Create a lab token with the appropriate reader or publisher role.
+3. Store the token in the lab secret store.
+4. Test Basic and Bearer where supported by the client/format.
+5. Revoke the token and verify new requests receive `401`.
+6. Record the audit event.
 
-Nếu instance không hỗ trợ feature này, dùng credential mechanism được tổ chức phê duyệt và ghi rõ giới hạn; không tự bật feature trên production chỉ để hoàn thành lab.
+If your instance does not support this feature, use an organization-approved credential mechanism and document the limitation; never enable features in production just to finish a lab.
 
-Bảng kết quả:
+Results sheet:
 
 ```text
 Nexus version / edition: _________________________________
@@ -526,7 +526,7 @@ API Reference version: ____________________________________
 Automation name / owner: _________________________________
 Principal / service account: ______________________________
 Authentication method: ___________________________________
-Token type / expiry (không ghi token value): ______________
+Token type / expiry (do not record token value): ___________
 Endpoint + HTTP method: ___________________________________
 Required privileges: ______________________________________
 Assigned role: ____________________________________________
@@ -538,37 +538,37 @@ Rotation / revoke owner: __________________________________
 Audit evidence / review date: _____________________________
 ```
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. AuthN và AuthZ khác nhau thế nào trong một REST request?
-2. Vì sao API Reference của đúng Nexus instance quan trọng?
-3. swagger.json và Swagger UI khác nhau ở quyền truy cập nào?
-4. Repository protocol URL khác REST management endpoint thế nào?
-5. Khi nào dùng Basic và khi nào có thể dùng Bearer?
-6. Vì sao Base64 trong Basic không thay thế TLS?
-7. Service Account Tokens được giới thiệu từ Nexus version nào theo tài liệu hiện hành?
-8. ServiceAccountRealm cần cấu hình thế nào trên self-hosted instance?
-9. Service account token nhận quyền từ đâu?
-10. Vì sao token value phải được lưu ngay khi tạo?
-11. Endpoint REST nào dùng để quản lý service account token?
-12. Vì sao quyền đọc repository không đủ để tạo repository mới?
-13. Required privileges nên tìm ở đâu trước khi code?
-14. Vì sao POST cần chú ý idempotency sau timeout?
-15. Pagination token cần xử lý thế nào?
-16. 401, 403, 404, 409 và 429 khác nhau ra sao?
-17. Vì sao phải có negative test cho publisher?
-18. Token rotation an toàn nên theo thứ tự nào?
+1. How do AuthN and AuthZ differ in a REST request?
+2. Why does using the API Reference of the exact Nexus instance matter?
+3. How do `swagger.json` and Swagger UI differ in access permissions?
+4. How do repository protocol URLs differ from REST management endpoints?
+5. When should you use Basic versus when can you use Bearer?
+6. Why does Base64 in Basic auth not replace TLS?
+7. From which Nexus version were Service Account Tokens introduced according to current documentation?
+8. How must `ServiceAccountRealm` be configured on a self-hosted instance?
+9. Where does a service account token get its permissions?
+10. Why must a token value be saved immediately upon creation?
+11. Which REST endpoint manages service account tokens?
+12. Why is repository read permission insufficient to create a new repository?
+13. Where should you look up required privileges before coding?
+14. Why does `POST` require attention to idempotency after a timeout?
+15. How should pagination tokens be handled?
+16. How do `401`, `403`, `404`, `409`, and `429` differ?
+17. Why are negative tests necessary for a publisher?
+18. What order should safe token rotation follow?
 
-## 16. Tài liệu tham khảo chính thức
+## 16. Official References
 
-1. [Sonatype — Automation](https://help.sonatype.com/en/automation.html) — OpenAPI endpoint, Swagger UI, URL parsing và Jetty 12.
-2. [Sonatype — Nexus Repository API Reference](https://help.sonatype.com/en/api-reference.html) — operation, schema, parameter và API permissions theo version.
-3. [Sonatype — Service Account Tokens](https://help.sonatype.com/en/service-account-tokens.html) — feature từ Nexus 3.97.0, realm, Basic/Bearer, privilege, lifecycle và format support.
-4. [Sonatype — Authentication](https://help.sonatype.com/en/authentication.html) — authentication realms, anonymous, local/external authentication và user token.
-5. [Sonatype — Privileges](https://help.sonatype.com/en/privileges.html) — quyền repository và system.
-6. [Sonatype — Roles](https://help.sonatype.com/en/roles.html) — tạo role và gắn privilege.
-7. [Sonatype — Securing Nexus Repository](https://help.sonatype.com/en/securing-nexus-repository-manager.html) — least privilege và bảo vệ Nexus.
-8. [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) — HTTP methods và status codes.
-9. [OpenAPI Specification](https://spec.openapis.org/oas/latest.html) — mô tả API contract.
+1. [Sonatype — Automation](https://help.sonatype.com/en/automation.html) — OpenAPI endpoint, Swagger UI, URL parsing, and Jetty 12.
+2. [Sonatype — Nexus Repository API Reference](https://help.sonatype.com/en/api-reference.html) — operations, schemas, parameters, and API permissions by version.
+3. [Sonatype — Service Account Tokens](https://help.sonatype.com/en/service-account-tokens.html) — feature from Nexus 3.97.0, realm, Basic/Bearer, privileges, lifecycle, and format support.
+4. [Sonatype — Authentication](https://help.sonatype.com/en/authentication.html) — authentication realms, anonymous, local/external authentication, and user tokens.
+5. [Sonatype — Privileges](https://help.sonatype.com/en/privileges.html) — repository and system privileges.
+6. [Sonatype — Roles](https://help.sonatype.com/en/roles.html) — creating roles and attaching privileges.
+7. [Sonatype — Securing Nexus Repository](https://help.sonatype.com/en/securing-nexus-repository-manager.html) — least privilege and securing Nexus.
+8. [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) — HTTP methods and status codes.
+9. [OpenAPI Specification](https://spec.openapis.org/oas/latest.html) — API contract specification.
 
-> **Tiêu chí hoàn thành:** automation khám phá được API contract của đúng instance; xác thực qua HTTPS bằng credential/token được hỗ trợ; role chỉ có privilege cho endpoint và repository cần thiết; positive/negative tests đạt; pagination/retry đúng; token được lưu, rotate, revoke và audit mà không xuất hiện trong source hoặc log.
+> **Completion criteria:** Automation discovers the exact instance's API contract; authenticates over HTTPS with supported credentials/tokens; uses roles granting only privileges for the needed endpoints and repositories; passes positive/negative tests; handles pagination/retries accurately; and stores, rotates, revokes, and audits tokens without exposing them in source code or logs.

@@ -1,14 +1,14 @@
-# Đọc vị trí và đường dẫn thuộc tính trong thông tin lỗi
+# Reading Error Locations and Property Paths
 
-Khi Jackson deserialize JSON thành object Java, lỗi có thể xảy ra sâu bên trong cấu trúc lồng nhau. Một request có thể chứa danh sách đơn hàng, mỗi đơn có địa chỉ và nhiều dòng hàng; một giá trị ở property cuối cùng lại không thể chuyển thành kiểu Java đích. Thông báo “Cannot deserialize value” cho biết phép chuyển đổi thất bại, nhưng chưa đủ để tìm đúng record và field trong payload.
+When Jackson deserializes JSON into Java objects, errors can happen deep inside nested structures. A request might contain a list of orders, each with an address and multiple order lines, where a value in the innermost property cannot be converted to the target Java type. A "Cannot deserialize value" message shows that conversion failed, but it is not enough to pinpoint the exact record and field in the payload.
 
-Jackson lưu đường dẫn đi qua object graph trong các exception thuộc databind. Với JsonMappingException, có thể đọc đường dẫn bằng getPath() hoặc getPathReference(), đồng thời lấy thông báo gốc bằng getOriginalMessage(). Đường dẫn thuộc tính khác với vị trí cú pháp trong input: JsonLocation cho biết dòng, cột hoặc offset byte/ký tự; property path cho biết field và index trong cấu trúc đang được ánh xạ.
+Jackson stores the path traversed through the object graph in databind exceptions. With `JsonMappingException`, you can read the path using `getPath()` or `getPathReference()`, and retrieve the original message with `getOriginalMessage()`. Property paths differ from syntax locations in the input: `JsonLocation` indicates the line, column, or byte/character offset; the property path indicates the fields and indices within the structure being mapped.
 
-Bài này trình bày cách đọc hai loại thông tin đó, diễn giải path của nested DTO, list và map, xử lý lỗi unknown property và custom deserializer, rồi chuẩn hóa chúng thành thông báo hữu ích cho log hoặc API.
+This lesson explains how to read both kinds of information, interpret paths for nested DTOs, lists, and maps, handle unknown property errors and custom deserializers, and normalize them into useful messages for logs or APIs.
 
-## 1. Vì sao cần đọc property path?
+## 1. Why read the property path?
 
-Xét các DTO:
+Consider these DTOs:
 
 ~~~java
 public class OrderRequest {
@@ -16,32 +16,32 @@ public class OrderRequest {
     private Customer customer;
     private List<OrderLine> lines;
 
-    // Getter và setter
+    // Getter and setter
 }
 
 public class Customer {
     private String name;
     private Address address;
 
-    // Getter và setter
+    // Getter and setter
 }
 
 public class Address {
     private String city;
     private Integer postalCode;
 
-    // Getter và setter
+    // Getter and setter
 }
 
 public class OrderLine {
     private String sku;
     private Integer quantity;
 
-    // Getter và setter
+    // Getter and setter
 }
 ~~~
 
-Payload có thể chứa lỗi ở nhiều cấp:
+A payload may contain errors at multiple levels:
 
 ~~~json
 {
@@ -66,31 +66,31 @@ Payload có thể chứa lỗi ở nhiều cấp:
 }
 ~~~
 
-Hai giá trị không hợp lệ nằm ở:
+Two invalid values are located at:
 
-- customer.address.postalCode
-- lines[1].quantity
+- `customer.address.postalCode`
+- `lines[1].quantity`
 
-Nếu chỉ nhìn class đích hoặc dòng JSON, người xử lý phải tự tìm trong payload. Property path cho phép Jackson mô tả nhánh đang deserialize khi exception phát sinh.
+Looking only at the target class or JSON line forces the developer to search the payload manually. The property path allows Jackson to describe the branch being deserialized when the exception occurred.
 
-Thông tin path hữu ích cho log và điều tra payload lỗi, trả lỗi binding cho API client, xác định index của phần tử lỗi trong batch, theo dõi lỗi từ custom deserializer và phân biệt nhiều field cùng kiểu dữ liệu.
+Path information is helpful for logging and investigating faulty payloads, returning binding errors to API clients, identifying the index of a failing item in a batch, tracing errors from custom deserializers, and distinguishing multiple fields of the same data type.
 
-## 2. JsonMappingException lưu những thông tin nào?
+## 2. What information does JsonMappingException store?
 
-JsonMappingException là exception nền quan trọng trong Jackson Databind. Nhiều lỗi ánh xạ như sai kiểu dữ liệu, property không biết hoặc không thể tạo object được biểu diễn bằng lớp này hoặc lớp con của nó.
+`JsonMappingException` is a key base exception in Jackson Databind. Many mapping errors such as wrong data types, unknown properties, or inability to instantiate an object are represented by this class or its subclasses.
 
-Các phương thức thường dùng:
+Commonly used methods:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| getMessage() | Thông báo đầy đủ; thường bao gồm path nếu Jackson đã gắn path |
-| getOriginalMessage() | Thông báo gốc trước phần path được nối thêm |
-| getPath() | Danh sách các segment của đường dẫn |
-| getPathReference() | Đường dẫn ở dạng chuỗi để log hoặc hiển thị |
-| getLocation() | Vị trí parser trong input, nếu có |
-| getProcessor() | Parser hoặc generator liên quan đến lỗi, nếu có |
+| getMessage() | Full message; usually includes the path if Jackson attached one |
+| getOriginalMessage() | Original message before the path portion is appended |
+| getPath() | List of path segments |
+| getPathReference() | Path as a string for logging or display |
+| getLocation() | Parser location in the input, if available |
+| getProcessor() | Parser or generator associated with the error, if available |
 
-Ví dụ:
+Example:
 
 ~~~java
 try {
@@ -101,11 +101,11 @@ try {
 }
 ~~~
 
-Thông báo gốc trả lời “Jackson không thể làm gì?”. Path trả lời “lỗi xảy ra khi đang đi qua nhánh nào?”. Nên giữ cả hai thông tin thay vì chỉ log một chuỗi message đã ghép.
+The original message answers "what could Jackson not do?". The path answers "which branch was being traversed when the error occurred?". Keep both pieces of information rather than logging only a single concatenated message string.
 
-### 2.1. getMessage() và getOriginalMessage()
+### 2.1. getMessage() and getOriginalMessage()
 
-getMessage() có thể chứa phần path do Jackson thêm vào, thường có dạng “through reference chain”. Ví dụ minh họa:
+`getMessage()` can include a path section added by Jackson, typically formatted as "through reference chain". Illustrative example:
 
 ~~~text
 Cannot deserialize value of type java.lang.Integer from String "many":
@@ -116,18 +116,18 @@ not a valid Integer value
  com.example.OrderLine["quantity"])
 ~~~
 
-Định dạng cụ thể phụ thuộc phiên bản Jackson, parser và kiểu container. Không nên viết code parse chuỗi getMessage() để trích path vì message là văn bản dành cho chẩn đoán và có thể thay đổi.
+The exact format depends on the Jackson version, parser, and container type. Do not write code to parse the `getMessage()` string to extract the path, because the message is diagnostic text and may change.
 
-getOriginalMessage() giúp lấy phần mô tả lỗi mà không cần tự loại bỏ đoạn path ở cuối:
+`getOriginalMessage()` retrieves the error description without having to strip the trailing path manually:
 
 ~~~java
 String message = ex.getOriginalMessage();
 String path = ex.getPathReference();
 ~~~
 
-### 2.2. getPath() trả về dữ liệu có cấu trúc
+### 2.2. getPath() returns structured data
 
-Nếu cần xử lý từng segment, dùng getPath():
+If you need to process each segment, use `getPath()`:
 
 ~~~java
 List<JsonMappingException.Reference> path = ex.getPath();
@@ -137,30 +137,30 @@ for (JsonMappingException.Reference reference : path) {
 }
 ~~~
 
-Mỗi Reference mô tả một bước trong đường dẫn, chẳng hạn property name hoặc array/list index. Cách này tốt hơn việc phân tích chuỗi path vì code có thể phân biệt field và index bằng API.
+Each `Reference` describes one step in the path, such as a property name or an array/list index. This approach is better than parsing the path string because code can distinguish fields from indices via the API.
 
-## 3. JsonMappingException.Reference: từng segment của đường dẫn
+## 3. JsonMappingException.Reference: each segment of the path
 
-Một path thường đi qua nhiều loại thành phần:
+A path often passes through several types of components:
 
-- Một property của bean.
-- Một phần tử ở index cụ thể trong array hoặc collection.
-- Một entry trong map.
-- Một object lồng nhau khác.
+- A bean property.
+- An element at a specific index in an array or collection.
+- An entry in a map.
+- Another nested object.
 
-Jackson biểu diễn từng bước bằng JsonMappingException.Reference.
+Jackson represents each step with `JsonMappingException.Reference`.
 
-Các phương thức hữu ích:
+Useful methods:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| getFrom() | Object hoặc class làm điểm xuất phát của segment |
-| getFieldName() | Tên property nếu segment là field; có thể null nếu là index |
-| getIndex() | Index nếu segment là phần tử; thường là -1 nếu không phải index |
-| getDescription() | Mô tả segment dưới dạng chuỗi |
-| toString() | Biểu diễn văn bản của reference |
+| getFrom() | Object or class serving as the origin of the segment |
+| getFieldName() | Property name if the segment is a field; may be null if it is an index |
+| getIndex() | Index if the segment is an element; usually -1 if not an index |
+| getDescription() | String description of the segment |
+| toString() | Textual representation of the reference |
 
-Ví dụ đọc từng segment:
+Example of reading each segment:
 
 ~~~java
 for (JsonMappingException.Reference ref : ex.getPath()) {
@@ -180,13 +180,13 @@ for (JsonMappingException.Reference ref : ex.getPath()) {
 }
 ~~~
 
-Không phải segment nào cũng có cả field name và index. Với property, thường có field name; với phần tử collection, thường có index. Hãy kiểm tra null và giá trị âm trước khi sử dụng.
+Not every segment has both a field name and an index. Properties typically have a field name; collection elements typically have an index. Check for null and negative values before using them.
 
-### 3.1. getFrom() là object nguồn của segment
+### 3.1. getFrom() is the source object of the segment
 
-getFrom() giúp xác định segment thuộc object hoặc kiểu nào. Tùy thời điểm Jackson ghi nhận path, giá trị này có thể là instance bean, class hoặc container liên quan. Không nên giả định nó luôn là instance đầy đủ đã được tạo xong.
+`getFrom()` helps identify which object or type the segment belongs to. Depending on when Jackson recorded the path, this value may be a bean instance, a class, or a related container. Do not assume it is always a fully constructed instance.
 
-Nếu chỉ cần log, class name thường đủ:
+If only logging is needed, the class name is usually sufficient:
 
 ~~~java
 Object from = ref.getFrom();
@@ -201,11 +201,11 @@ if (from == null) {
 }
 ~~~
 
-Không nên gọi toString() trên toàn bộ object nguồn để ghi log; object có thể chứa dữ liệu nhạy cảm hoặc tạo chuỗi rất lớn.
+Do not call `toString()` on the entire source object for logging; the object might contain sensitive data or produce a very large string.
 
-## 4. Đọc path của object lồng nhau
+## 4. Reading the path of nested objects
 
-Với payload có nhánh:
+With a payload containing the branch:
 
 ~~~json
 {
@@ -217,7 +217,7 @@ Với payload có nhánh:
 }
 ~~~
 
-Nếu postalCode là Integer, Jackson có thể phát sinh lỗi chuyển đổi. Path logic đi qua:
+If `postalCode` is an `Integer`, Jackson may throw a conversion error. The logical path passes through:
 
 ~~~text
 OrderRequest
@@ -226,7 +226,7 @@ OrderRequest
   -> postalCode
 ~~~
 
-Một path reference hiển thị có thể gần giống:
+A displayed path reference might look close to:
 
 ~~~text
 com.example.OrderRequest["customer"]->
@@ -234,11 +234,11 @@ com.example.Customer["address"]->
 com.example.Address["postalCode"]
 ~~~
 
-Đây là ví dụ minh họa; không nên phụ thuộc chính xác dấu phân cách hoặc tên class trong chuỗi hiển thị. Để xử lý máy móc, đọc getPath().
+This is an illustrative example; do not depend on exact delimiters or class names in the display string. For programmatic processing, read `getPath()`.
 
-### 4.1. Chuyển path thành danh sách field
+### 4.1. Converting a path into a list of fields
 
-Có thể viết helper chỉ lấy tên field:
+You can write a helper that retrieves only field names:
 
 ~~~java
 static List<String> fieldNames(JsonMappingException exception) {
@@ -254,23 +254,23 @@ static List<String> fieldNames(JsonMappingException exception) {
 }
 ~~~
 
-Với path của ví dụ trên, danh sách có thể là:
+With the path from the example above, the list may be:
 
 ~~~text
 ["customer", "address", "postalCode"]
 ~~~
 
-Helper này bỏ qua index. Nếu payload có collection, nên giữ cả field và index thay vì chỉ nối tên property.
+This helper omits indices. If the payload contains collections, preserve both fields and indices rather than concatenating only property names.
 
-### 4.2. Không phải lỗi nào cũng có path đầy đủ
+### 4.2. Not every error has a complete path
 
-Path chỉ có những segment Jackson có thể xác định trong quá trình databinding. Lỗi parser xảy ra trước khi Jackson biết object/property đích có thể chỉ có location mà không có property path. Lỗi cấu hình kiểu hoặc lỗi khởi tạo serializer/deserializer cũng có thể không có path giống lỗi binding của một field.
+A path contains only the segments Jackson can determine during databinding. A parser error occurring before Jackson knows the target object/property may have only a location without a property path. Type configuration errors or serializer/deserializer initialization errors may also lack a path like a field binding error.
 
-Vì vậy, code chẩn đoán nên chấp nhận path rỗng. Không coi path rỗng là lỗi của helper.
+Therefore, diagnostic code should accept an empty path. Do not treat an empty path as a bug in the helper.
 
-## 5. Đọc index của array và collection
+## 5. Reading array and collection indices
 
-Với JSON array:
+With a JSON array:
 
 ~~~json
 {
@@ -281,7 +281,7 @@ Với JSON array:
 }
 ~~~
 
-Path logic của giá trị lỗi:
+Logical path of the failing value:
 
 ~~~text
 OrderRequest
@@ -290,13 +290,13 @@ OrderRequest
   -> quantity
 ~~~
 
-Đường dẫn chuỗi có thể hiển thị:
+The string path may display:
 
 ~~~text
 OrderRequest["lines"]->ArrayList[1]->OrderLine["quantity"]
 ~~~
 
-Đọc index bằng getIndex():
+Read the index using `getIndex()`:
 
 ~~~java
 for (JsonMappingException.Reference ref : ex.getPath()) {
@@ -306,11 +306,11 @@ for (JsonMappingException.Reference ref : ex.getPath()) {
 }
 ~~~
 
-Index thường bắt đầu từ 0. Nếu API hiển thị cho người dùng cuối theo thứ tự đếm từ 1, chỉ đổi ở tầng trình bày; giữ index gốc trong log để dễ đối chiếu với JSON và code.
+Indices typically start at 0. If an API displays 1-based numbering to end users, convert only at the presentation layer; keep the 0-based index in logs for easy cross-referencing with JSON and code.
 
-### 5.1. Mảng lồng nhau
+### 5.1. Nested arrays
 
-Với cấu trúc:
+With the structure:
 
 ~~~json
 {
@@ -325,19 +325,19 @@ Với cấu trúc:
 }
 ~~~
 
-Path có thể đi qua nhiều segment:
+The path can traverse multiple segments:
 
 ~~~text
 batches -> index 0 -> items -> index 1 -> code
 ~~~
 
-Không nên chỉ lấy index đầu tiên hoặc cuối cùng. Một đường dẫn có thể chứa nhiều index ở các cấp collection khác nhau.
+Do not take only the first or last index. A single path can contain multiple indices at different collection levels.
 
-## 6. Đọc path của Map
+## 6. Reading the path of a Map
 
-Map có key động nên path có thể chứa key thay vì tên property được khai báo trong class.
+Maps have dynamic keys, so the path may contain a key instead of a property name declared in a class.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -348,19 +348,19 @@ Ví dụ:
 }
 ~~~
 
-Nếu kiểu đích là Map<String, Integer>, lỗi có thể nằm tại value của key SKU-2. Đường dẫn hiển thị tùy Jackson version có thể mô tả map cùng key hoặc phần tử liên quan.
+If the target type is `Map<String, Integer>`, the error may occur at the value of key `SKU-2`. Depending on the Jackson version, the displayed path may describe the map along with the associated key or element.
 
-Map key khác list index:
+A map key differs from a list index:
 
-- Index là vị trí số trong array/collection.
-- Key là giá trị định danh entry trong map.
-- Tên property là một field được khai báo trong object bean.
+- An index is a numeric position in an array/collection.
+- A key is a value identifying an entry in a map.
+- A property name is a field declared in a bean object.
 
-Không nên ép mọi segment thành fieldName. Với map, API path có thể dùng mô tả container/key mà không có một field name JavaBean tương ứng. Hãy giữ getDescription() cho chẩn đoán hoặc dùng getPathReference() khi cần chuỗi tổng hợp.
+Do not force every segment into `fieldName`. For maps, the path API may use a container/key description without a corresponding JavaBean field name. Keep `getDescription()` for diagnostics or use `getPathReference()` when a combined string is needed.
 
-## 7. Path của lỗi unknown property
+## 7. Path for unknown property errors
 
-Một trường hợp phổ biến là JSON có field mà DTO không khai báo:
+A common case is JSON containing a field not declared by the DTO:
 
 ~~~json
 {
@@ -372,9 +372,9 @@ Một trường hợp phổ biến là JSON có field mà DTO không khai báo:
 }
 ~~~
 
-Ở đây, adress có thể là lỗi đánh máy của address. Nếu FAIL_ON_UNKNOWN_PROPERTIES bật, Jackson có thể ném UnrecognizedPropertyException.
+Here, `adress` may be a typo for `address`. If `FAIL_ON_UNKNOWN_PROPERTIES` is enabled, Jackson may throw `UnrecognizedPropertyException`.
 
-Ví dụ:
+Example:
 
 ~~~java
 try {
@@ -386,51 +386,51 @@ try {
 }
 ~~~
 
-UnrecognizedPropertyException cung cấp thêm:
+`UnrecognizedPropertyException` additionally provides:
 
-- getPropertyName(): tên property không được nhận diện.
-- getKnownPropertyIds(): tập các property mà Jackson biết tại object đó.
-- Path kế thừa từ JsonMappingException: nhánh dẫn tới object có field lạ.
+- `getPropertyName()`: the unrecognized property name.
+- `getKnownPropertyIds()`: the set of properties Jackson knows on that object.
+- The path inherited from `JsonMappingException`: the branch leading to the object containing the unknown field.
 
-Với object lồng nhau, path giúp xác định field lạ nằm trong object nào. Ví dụ customer.adress khác với shippingAddress.adress, dù cả hai đều có key sai chính tả.
+With nested objects, the path identifies which object contains the unknown field. For example, `customer.adress` is different from `shippingAddress.adress`, even though both have the misspelled key.
 
-### 7.1. Unknown property và FAIL_ON_UNKNOWN_PROPERTIES
+### 7.1. Unknown properties and FAIL_ON_UNKNOWN_PROPERTIES
 
-Nếu tắt:
+If disabled:
 
 ~~~java
 mapper.disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 ~~~
 
-Jackson thường bỏ qua property không biết thay vì ném UnrecognizedPropertyException. Khi đó sẽ không có lỗi path cho field đó vì lỗi đã không được xem là lỗi.
+Jackson normally ignores unknown properties rather than throwing `UnrecognizedPropertyException`. In that case, there will be no error path for that field because it is no longer treated as an error.
 
-Nếu cần giữ field mở rộng, có thể dùng @JsonAnySetter hoặc JsonNode. Chọn policy dựa trên hợp đồng: strict để phát hiện producer sai schema, tolerant để tương thích field mới, preserve để chuyển tiếp dữ liệu chưa biết.
+If extension fields need to be preserved, `@JsonAnySetter` or `JsonNode` can be used. Choose the policy based on the contract: strict to catch schema mistakes from producers, tolerant for compatibility with new fields, and preserve to forward unknown data.
 
-## 8. Path khác với JsonLocation
+## 8. Path differs from JsonLocation
 
-Đây là hai loại thông tin dễ bị nhầm.
+These are two types of information that are easily confused.
 
-| Thông tin | Trả lời câu hỏi | API |
+| Information | Question answered | API |
 |---|---|---|
-| Property path | Lỗi xảy ra trong property/index nào của object graph? | JsonMappingException.getPath(), getPathReference() |
-| Parser location | Parser đang ở dòng, cột hoặc offset nào trong input? | JsonProcessingException.getLocation() / JsonLocation |
+| Property path | Which property/index in the object graph failed? | `JsonMappingException.getPath()`, `getPathReference()` |
+| Parser location | Which line, column, or offset in the input was the parser at? | `JsonProcessingException.getLocation()` / `JsonLocation` |
 
-Ví dụ path:
+Example path:
 
 ~~~text
 OrderRequest["lines"]->ArrayList[1]->OrderLine["quantity"]
 ~~~
 
-Ví dụ location:
+Example location:
 
 ~~~text
 line: 14, column: 22
 byte offset: 318
 ~~~
 
-Path giúp tìm property trong mô hình dữ liệu. Location giúp tìm vùng ký tự trong file hoặc request body.
+The path helps locate the property in the data model. The location helps locate the character region in the file or request body.
 
-### 8.1. Đọc JsonLocation
+### 8.1. Reading JsonLocation
 
 ~~~java
 JsonLocation location = ex.getLocation();
@@ -443,30 +443,30 @@ if (location != null) {
 }
 ~~~
 
-Một số nguồn input không cung cấp đầy đủ mọi offset. Giá trị offset có thể không xác định tùy parser/source. Vì vậy, đừng giả định byte offset luôn có sẵn hoặc luôn trùng với character offset.
+Some input sources do not provide all offsets. Offset values may be undefined depending on the parser/source. Therefore, do not assume byte offset is always available or always equals character offset.
 
-### 8.2. Vì sao path và location không thay thế nhau?
+### 8.2. Why path and location do not replace each other
 
-Một property có thể trải qua nhiều token và parser location chỉ trỏ đến token nơi lỗi được phát hiện. Ngược lại, lỗi do constructor hoặc custom validation có thể có path nhưng không có một vị trí token chính xác.
+A single property may span multiple tokens, and the parser location points only to the token where the error was detected. Conversely, errors from constructors or custom validation may have a path but no exact token position.
 
-Trong log tốt, thường lưu cả loại exception, original message, property path, line/column hoặc byte offset nếu có, và correlation ID của request hoặc record.
+In good logs, you typically store the exception type, original message, property path, line/column or byte offset if available, and the correlation ID of the request or record.
 
-## 9. Phân biệt các loại exception khi chẩn đoán
+## 9. Distinguishing exception types during diagnosis
 
-Không phải mọi lỗi Jackson đều có cùng ý nghĩa.
+Not all Jackson errors have the same meaning.
 
-| Exception | Ý nghĩa thường gặp | Thông tin nên xem |
+| Exception | Common meaning | Information to inspect |
 |---|---|---|
-| JsonParseException | JSON sai cú pháp/token không hợp lệ | getLocation(), message |
-| MismatchedInputException | Input shape/token không phù hợp kiểu đích | Path, location, target type |
-| InvalidFormatException | Giá trị có format không chuyển được sang kiểu đích | Path, value, target type |
-| UnrecognizedPropertyException | JSON có property không được nhận diện | Property name, known IDs, path |
-| InvalidDefinitionException | Cấu hình/model không thể được Jackson xử lý | Message, target type; path có thể không có |
-| JsonMappingException | Lỗi databinding tổng quát | Original message, path, location |
+| JsonParseException | Invalid JSON syntax/token | `getLocation()`, message |
+| MismatchedInputException | Input shape/token does not match target type | Path, location, target type |
+| InvalidFormatException | Value format cannot be converted to target type | Path, value, target type |
+| UnrecognizedPropertyException | JSON has an unrecognized property | Property name, known IDs, path |
+| InvalidDefinitionException | Configuration/model cannot be processed by Jackson | Message, target type; path may be absent |
+| JsonMappingException | General databinding error | Original message, path, location |
 
 ### 9.1. MismatchedInputException
 
-Ví dụ field cần object nhưng input là string:
+For example, a field expects an object but the input is a string:
 
 ~~~json
 {
@@ -474,11 +474,11 @@ Ví dụ field cần object nhưng input là string:
 }
 ~~~
 
-Nếu property customer có kiểu Customer, Jackson có thể ném MismatchedInputException. Path chỉ ra property đang được binding.
+If the `customer` property has type `Customer`, Jackson may throw `MismatchedInputException`. The path indicates the property being bound.
 
 ### 9.2. InvalidFormatException
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -486,7 +486,7 @@ Ví dụ:
 }
 ~~~
 
-Nếu age là integer, Jackson có thể ném InvalidFormatException. Có thể lấy giá trị lỗi và kiểu đích:
+If `age` is an integer, Jackson may throw `InvalidFormatException`. You can retrieve the failing value and target type:
 
 ~~~java
 catch (InvalidFormatException ex) {
@@ -501,11 +501,11 @@ catch (InvalidFormatException ex) {
 }
 ~~~
 
-Tránh log rejectedValue nếu có khả năng chứa token, mật khẩu hoặc dữ liệu cá nhân. Giá trị lỗi hữu ích cho debug nhưng cần tuân thủ chính sách bảo vệ dữ liệu.
+Avoid logging `rejectedValue` if it might contain tokens, passwords, or personal data. The failing value is useful for debugging, but data protection policies must be followed.
 
 ### 9.3. JsonParseException
 
-JSON sai cú pháp, ví dụ thiếu dấu nháy hoặc dấu ngoặc, thường phát sinh ở parser layer:
+Syntactically invalid JSON, such as missing quotes or braces, usually arises at the parser layer:
 
 ~~~json
 {
@@ -514,17 +514,17 @@ JSON sai cú pháp, ví dụ thiếu dấu nháy hoặc dấu ngoặc, thường
 }
 ~~~
 
-Ở giai đoạn này, Jackson có thể chưa xác định được một bean property cụ thể để tạo path. Hãy đọc location và thông báo parser trước. Không nên kết luận path rỗng nghĩa là JSON sai ở root; parser có thể dừng trước khi databinding bắt đầu.
+At this stage, Jackson may not yet have identified a specific bean property to construct a path. Read the location and parser message first. Do not conclude that an empty path means the JSON error is at the root; the parser may have stopped before databinding began.
 
 ### 9.4. InvalidDefinitionException
 
-Ví dụ class đích không có constructor phù hợp hoặc cấu hình serializer/deserializer không hợp lệ. Đây thường là lỗi model/configuration của ứng dụng hơn là dữ liệu JSON do client gửi sai.
+For example, the target class lacks a suitable constructor or has an invalid serializer/deserializer configuration. This is usually an application model/configuration error rather than invalid JSON sent by the client.
 
-Không nên trả mọi JsonMappingException thành HTTP 400 mà không phân loại. Một lỗi cấu hình server có thể cần xử lý như lỗi nội bộ thay vì báo client sửa payload.
+Do not return HTTP 400 for every `JsonMappingException` without classifying it. A server configuration error may need to be handled as an internal error rather than telling the client to fix the payload.
 
-## 10. Xây dựng helper trích path có cấu trúc
+## 10. Building a structured path extraction helper
 
-Một helper có thể trả về danh sách segment mà không phụ thuộc định dạng chuỗi hiển thị:
+A helper can return a list of segments without depending on display string formatting:
 
 ~~~java
 public record PathSegment(
@@ -566,19 +566,19 @@ public static List<PathSegment> extractPath(
 }
 ~~~
 
-Ví dụ các segment logic:
+Example logical segments:
 
-| Thứ tự | Field | Index | Source type minh họa |
+| Order | Field | Index | Illustrative source type |
 |---:|---|---:|---|
 | 1 | lines | — | com.example.OrderRequest |
 | 2 | — | 1 | java.util.ArrayList |
 | 3 | quantity | — | com.example.OrderLine |
 
-Đây là dạng minh họa. Nội dung description và sourceType phụ thuộc kiểu thực tế và phiên bản Jackson. Nếu cần schema ổn định cho API, nên tự định nghĩa cấu trúc segment của ứng dụng từ fieldName và index, không trả nguyên toString() của Jackson như một contract lâu dài.
+This is an illustrative representation. The contents of `description` and `sourceType` depend on the actual types and Jackson version. If an API requires a stable schema, define your own application segment structure from `fieldName` and `index`, rather than returning Jackson's `toString()` verbatim as a long-term contract.
 
-### 10.1. Tạo path dạng dot/bracket notation
+### 10.1. Creating a dot/bracket notation path
 
-Một chuỗi dễ đọc có thể dùng quy ước:
+A human-readable string can follow the convention:
 
 ~~~text
 lines[1].quantity
@@ -610,24 +610,24 @@ public static String toSimplePath(JsonMappingException exception) {
 }
 ~~~
 
-Helper trên là định dạng phục vụ log/UI. Nó không phải cú pháp JSON Pointer hay JSONPath. Nếu tên field chứa dấu chấm hoặc dấu ngoặc vuông, dot notation có thể mơ hồ. Với tên field tùy ý, nên trả segment array có cấu trúc hoặc dùng JSON Pointer với quy tắc escape phù hợp.
+The helper above formats for logs/UI. It is not JSON Pointer or JSONPath syntax. If field names contain dots or square brackets, dot notation can become ambiguous. For arbitrary field names, return a structured segment array or use JSON Pointer with proper escaping rules.
 
-## 11. Gắn path khi viết custom deserializer
+## 11. Attaching paths when writing custom deserializers
 
-Khi viết custom deserializer, hãy tạo lỗi mapping có liên hệ với parser:
+When writing a custom deserializer, create mapping errors associated with the parser:
 
 ~~~java
 if (parser.currentToken() != JsonToken.VALUE_STRING) {
     throw JsonMappingException.from(
             parser,
-            "code phải là JSON string"
+            "code must be a JSON string"
     );
 }
 ~~~
 
-Khi lỗi đi qua bean deserializer, Jackson thường bổ sung path của property đang gọi custom deserializer. Nếu custom deserializer được dùng ở order.customer.code, path bên ngoài có thể được thêm khi exception truyền ngược qua các lớp binding.
+When the error passes through a bean deserializer, Jackson usually adds the path of the property that invoked the custom deserializer. If the custom deserializer is used at `order.customer.code`, the outer path can be prepended as the exception propagates back through the binding layers.
 
-### 11.1. Dùng handleUnexpectedToken khi token sai
+### 11.1. Using handleUnexpectedToken when the token is wrong
 
 ~~~java
 if (parser.currentToken() != JsonToken.VALUE_NUMBER_INT) {
@@ -638,11 +638,11 @@ if (parser.currentToken() != JsonToken.VALUE_NUMBER_INT) {
 }
 ~~~
 
-API này cho phép Jackson tạo lỗi mismatch theo ngữ cảnh target type. Nếu cần message nghiệp vụ cụ thể, có thể tạo JsonMappingException từ parser.
+This API lets Jackson create a mismatch error in the context of the target type. If a specific business message is needed, you can create a `JsonMappingException` from the parser.
 
-### 11.2. Giữ nguyên cause và path khi wrap exception
+### 11.2. Preserving cause and path when wrapping exceptions
 
-Nếu bắt exception từ thư viện parse bên ngoài, có thể wrap thành mapping exception:
+If catching an exception from an external parsing library, wrap it into a mapping exception:
 
 ~~~java
 try {
@@ -650,23 +650,23 @@ try {
 } catch (IllegalArgumentException ex) {
     throw JsonMappingException.from(
             parser,
-            "Giá trị không hợp lệ cho DomainValue",
+            "Invalid value for DomainValue",
             ex
     );
 }
 ~~~
 
-Không nên tạo một exception mới chỉ từ ex.getMessage() rồi bỏ cause. Giữ cause giúp log và điều tra nguyên nhân sâu hơn. Cũng không nên bắt JsonMappingException rồi thay bằng exception mới không giữ path đã có.
+Do not create a new exception using only `ex.getMessage()` and drop the cause. Keeping the cause aids logging and deeper root cause investigation. Also avoid catching a `JsonMappingException` and replacing it with a new exception that loses the existing path.
 
-### 11.3. Không tự gắn path trùng lặp
+### 11.3. Avoid attaching duplicate paths manually
 
-Trong đa số custom deserializer được gọi thông qua property databinding, Jackson sẽ gắn context path khi exception được truyền ra ngoài. Không nên tự gọi wrapWithPath() cho cùng property nếu framework đã gắn segment đó; kết quả có thể lặp field trong đường dẫn.
+In most custom deserializers invoked via property databinding, Jackson attaches the context path as the exception propagates outward. Do not manually call `wrapWithPath()` for the same property if the framework already attaches that segment; doing so can duplicate the field in the path.
 
-Nếu tự parse một cấu trúc ngoài bean binding hoặc tự gọi deserializer lồng nhau, cần hiểu rõ exception path hiện tại trước khi thêm segment. JsonMappingException.wrapWithPath(...) và prependPath(...) là API thấp hơn, chỉ nên dùng khi ứng dụng thực sự chịu trách nhiệm quản lý path.
+If manually parsing a structure outside bean binding or invoking nested deserializers manually, understand the current exception path before adding segments. `JsonMappingException.wrapWithPath(...)` and `prependPath(...)` are lower-level APIs and should only be used when the application is genuinely responsible for managing the path.
 
-## 12. Path của lỗi trong nested collection và map
+## 12. Error paths in nested collections and maps
 
-Ví dụ một request có nhiều cấp:
+Consider a multi-level request:
 
 ~~~json
 {
@@ -687,19 +687,19 @@ Ví dụ một request có nhiều cấp:
 }
 ~~~
 
-Path logic của lỗi:
+Logical path of the error:
 
 ~~~text
 warehouse -> bins -> index 0 -> products -> key SKU-2 -> quantity
 ~~~
 
-Đây là lý do nên giữ path dạng danh sách segment thay vì chỉ một field cuối. Nếu chỉ log quantity, sẽ không biết nó thuộc sản phẩm nào và kho nào.
+This is why keeping the path as a list of segments is preferable to keeping only the final field. Logging only `quantity` would not show which product or warehouse it belongs to.
 
-Khi xử lý map, tên key có thể do người dùng hoặc hệ thống ngoài cung cấp. Trước khi đưa key vào log/UI, hãy giới hạn độ dài và escape ký tự điều khiển để tránh log injection. Không nên giả định key luôn là một tên field Java hợp lệ.
+When dealing with maps, key names may come from users or external systems. Before putting keys into logs/UI, limit their length and escape control characters to prevent log injection. Do not assume keys are always valid Java field names.
 
-## 13. Root collection và batch record
+## 13. Root collections and batch records
 
-Nếu JSON root là array:
+If the JSON root is an array:
 
 ~~~json
 [
@@ -709,7 +709,7 @@ Nếu JSON root là array:
 ]
 ~~~
 
-Đọc vào:
+Reading into:
 
 ~~~java
 List<Payment> payments = mapper.readValue(
@@ -718,9 +718,9 @@ List<Payment> payments = mapper.readValue(
 );
 ~~~
 
-Lỗi ở phần tử thứ hai có thể có path chứa index 1. Path giúp xác định vị trí phần tử trong batch.
+An error in the second element can produce a path containing index `1`. The path helps identify the element's position in the batch.
 
-Nếu đọc JSON Lines và parse từng dòng riêng, index trong root list không còn là số dòng của file. Khi đó cần lưu thêm line number ở tầng framing:
+If reading JSON Lines and parsing each line individually, an index in a root list is no longer the file's line number. In that case, track the line number at the framing layer:
 
 ~~~java
 long lineNumber = 0;
@@ -741,13 +741,13 @@ while ((line = reader.readLine()) != null) {
 }
 ~~~
 
-Property path và record number bổ sung cho nhau: line number định vị record trong stream; path định vị field trong record.
+The property path and record number complement each other: the line number locates the record in the stream; the path locates the field within the record.
 
-## 14. Path trong lỗi constructor và creator property
+## 14. Paths in constructor and creator property errors
 
-Khi Jackson dùng @JsonCreator hoặc constructor để tạo immutable object, lỗi có thể xảy ra khi binding một tham số constructor.
+When Jackson uses `@JsonCreator` or a constructor to create an immutable object, errors can occur while binding a constructor parameter.
 
-Ví dụ:
+Example:
 
 ~~~java
 public final class Customer {
@@ -765,15 +765,15 @@ public final class Customer {
 }
 ~~~
 
-Nếu age không thể chuyển đổi, path có thể tham chiếu property/creator parameter age. Nếu constructor tự ném exception do invariant, Jackson có thể biểu diễn lỗi thông qua exception mapping của creator và path có thể chỉ đến object hoặc parameter liên quan tùy điểm phát sinh.
+If `age` cannot be converted, the path can reference the `age` property/creator parameter. If the constructor itself throws an exception due to an invariant, Jackson may represent the error via a creator mapping exception, and the path may point to the related object or parameter depending on where it arose.
 
-Đừng giả định mọi lỗi trong constructor sẽ có cùng path chi tiết như setter-based binding. Với lỗi do invariant domain, có thể tốt hơn khi validate riêng sau deserialize hoặc tạo exception domain có field path của ứng dụng.
+Do not assume every constructor error has the exact same path granularity as setter-based binding. For errors caused by domain invariants, it can be better to validate separately after deserialization or throw a domain exception carrying the application's own field path.
 
-## 15. Property path của Jackson khác path của Bean Validation
+## 15. Jackson property path vs. Bean Validation path
 
-Jackson path mô tả nơi lỗi xảy ra trong quá trình parse/bind JSON. Bean Validation mô tả constraint vi phạm sau khi object đã được tạo hoặc trong quá trình validate.
+Jackson paths describe where an error occurred during JSON parsing/binding. Bean Validation describes constraint violations after the object has been created or during validation.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class UserRequest {
@@ -794,47 +794,47 @@ JSON:
 }
 ~~~
 
-Jackson có thể deserialize thành công vì cả hai giá trị đều đúng kiểu. Sau đó Bean Validation mới báo email vi phạm @NotBlank và age vi phạm @Min(18).
+Jackson can deserialize this successfully because both values have the right types. Bean Validation then reports that `email` violates `@NotBlank` and `age` violates `@Min(18)`.
 
-Với Bean Validation, đọc path từ ConstraintViolation.getPropertyPath(), không phải JsonMappingException.getPath().
+With Bean Validation, read the path from `ConstraintViolation.getPropertyPath()`, not `JsonMappingException.getPath()`.
 
-| Tình huống | Nguồn path |
+| Scenario | Path source |
 |---|---|
-| String không chuyển được sang Integer | Jackson JsonMappingException |
-| Unknown JSON property | Jackson UnrecognizedPropertyException |
-| JSON sai cú pháp | Parser location; có thể không có bean path |
-| Email rỗng vi phạm @NotBlank | Bean Validation ConstraintViolation.getPropertyPath() |
-| Quy tắc nghiệp vụ trong service không hợp lệ | Domain/application error path do ứng dụng định nghĩa |
+| String cannot be converted to Integer | Jackson `JsonMappingException` |
+| Unknown JSON property | Jackson `UnrecognizedPropertyException` |
+| Invalid JSON syntax | Parser location; bean path may be absent |
+| Empty email violating `@NotBlank` | Bean Validation `ConstraintViolation.getPropertyPath()` |
+| Invalid business rule in service | Domain/application error path defined by the application |
 
-Một API có thể chuẩn hóa các lỗi này về cùng một response schema, nhưng nên giữ nguồn và loại lỗi bên trong để không nhầm lỗi dữ liệu đầu vào với lỗi cấu hình hoặc nghiệp vụ.
+An API can normalize these errors into the same response schema, yet should keep the internal source and error category distinct so input data errors are not confused with configuration or business logic errors.
 
-## 16. Xử lý path khi tạo response lỗi API
+## 16. Handling paths when building API error responses
 
-Không nên trả nguyên stack trace hoặc toàn bộ exception message cho client. Thay vào đó, có thể chuẩn hóa lỗi thành cấu trúc:
+Do not return raw stack traces or full exception messages to clients. Instead, normalize errors into a structure:
 
 ~~~json
 {
   "code": "INVALID_REQUEST",
-  "message": "Dữ liệu gửi lên không hợp lệ",
+  "message": "Submitted data is invalid",
   "errors": [
     {
       "path": "lines[1].quantity",
-      "message": "Giá trị phải là số nguyên"
+      "message": "Value must be an integer"
     }
   ]
 }
 ~~~
 
-Ở tầng API:
+At the API layer:
 
-1. Bắt các exception Jackson thuộc nhóm input mapping.
-2. Lấy getOriginalMessage() hoặc map exception subtype sang thông báo an toàn.
-3. Lấy path có cấu trúc từ getPath().
-4. Chuyển sang định dạng path của API.
-5. Không trả class name nội bộ, stack trace hoặc raw value nhạy cảm.
-6. Giữ correlation ID để liên kết với log server.
+1. Catch Jackson exceptions belonging to input mapping.
+2. Retrieve `getOriginalMessage()` or map the exception subtype to a safe message.
+3. Extract the structured path from `getPath()`.
+4. Convert it to the API's path format.
+5. Do not return internal class names, stack traces, or sensitive raw values.
+6. Retain a correlation ID to link with server logs.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 @ExceptionHandler(JsonMappingException.class)
@@ -845,24 +845,24 @@ public ResponseEntity<ApiError> handleJsonMapping(
 
     ApiError body = new ApiError(
             "INVALID_REQUEST",
-            "Dữ liệu tại " + path + " không hợp lệ"
+            "Data at " + path + " is invalid"
     );
 
     return ResponseEntity.badRequest().body(body);
 }
 ~~~
 
-Đây là ví dụ Spring MVC ở mức ý tưởng. Trong ứng dụng thực tế, cần phân loại exception trước khi trả 400: InvalidDefinitionException có thể là lỗi cấu hình server; một số lỗi parser cũng có thể đến từ request bị truncate; và lỗi validation không thuộc JsonMappingException.
+This is a conceptual Spring MVC example. In a real application, classify exceptions before returning 400: `InvalidDefinitionException` may be a server configuration error; some parser errors can also stem from truncated requests; and validation errors do not belong to `JsonMappingException`.
 
-### 16.1. Tránh trả thông tin nội bộ
+### 16.1. Avoid returning internal details
 
-Không trả trực tiếp tên package/class nội bộ nếu không cần, stack trace, raw JSON có token hoặc thông tin cá nhân, giá trị bị từ chối nếu chứa bí mật, đường dẫn file hoặc thông tin source parser nội bộ.
+Do not directly return internal package/class names when unnecessary, stack traces, raw JSON containing tokens or personal data, rejected values if they contain secrets, file paths, or internal parser source details.
 
-Path dạng customer.address.postalCode thường đủ hữu ích cho client. Log nội bộ có thể giữ thêm exception type, location, source type và correlation ID.
+A path like `customer.address.postalCode` is usually useful enough for clients. Internal logs can retain the exception type, location, source type, and correlation ID.
 
-## 17. Ghi log chẩn đoán có cấu trúc
+## 17. Structured diagnostic logging
 
-Thay vì ghi toàn bộ getMessage() vào một chuỗi, có thể log các field riêng:
+Instead of logging the entire `getMessage()` in one string, log individual fields:
 
 ~~~java
 catch (JsonMappingException ex) {
@@ -881,55 +881,55 @@ catch (JsonMappingException ex) {
 }
 ~~~
 
-Lợi ích:
+Benefits:
 
-- Có thể tìm kiếm theo exception type.
-- Có thể gom metric theo path hoặc field.
-- Dễ phân biệt lỗi ở property với lỗi cú pháp.
-- Có thể ẩn hoặc mask một số giá trị riêng biệt.
-- Tránh parse message text trong hệ thống log analytics.
+- Searchable by exception type.
+- Metrics can be aggregated by path or field.
+- Easy to distinguish property errors from syntax errors.
+- Individual values can be hidden or masked.
+- Avoids parsing message text in log analytics systems.
 
-Nếu path chứa tên key do người dùng kiểm soát, cần giới hạn độ dài và escape newline/control character trước khi log. Điều này giảm nguy cơ log injection và log quá lớn.
+If the path contains user-controlled key names, cap the length and escape newlines/control characters before logging. This reduces the risk of log injection and oversized logs.
 
-## 18. Path và vị trí trong streaming parser
+## 18. Paths and locations in the streaming parser
 
-Khi dùng JsonParser trực tiếp, ứng dụng có thể không có đầy đủ bean path vì không có databinding context tạo property reference tự động.
+When using `JsonParser` directly, the application may not have a full bean path because there is no databinding context automatically creating property references.
 
-Ví dụ:
+Example:
 
 ~~~java
 try (JsonParser parser = mapper.getFactory().createParser(json)) {
     while (parser.nextToken() != null) {
-        // Ứng dụng tự điều khiển token
+        // Application drives tokens manually
     }
 }
 ~~~
 
-Parser vẫn cung cấp vị trí hiện tại qua currentLocation() hoặc getCurrentLocation() tùy API/version, nhưng đó là vị trí trong input. Nếu tự viết logic duyệt token, ứng dụng phải tự theo dõi field name, array index và path nếu muốn thông báo lỗi theo cấu trúc.
+The parser still provides the current position via `currentLocation()` or `getCurrentLocation()` depending on the API/version, though that is the position in the input. If writing custom token traversal logic, the application must track field names, array indices, and paths itself if structured error messages are desired.
 
-Trong databinding, Jackson biết property đang được gán và có thể bổ sung path. Trong streaming thuần, parser chỉ biết token và vị trí; path nghiệp vụ là trách nhiệm của code xử lý.
+In databinding, Jackson knows which property is being assigned and can attach the path. In pure streaming, the parser knows only tokens and positions; the business path is the responsibility of the handling code.
 
-Một chiến lược trung gian là đọc một nhánh thành JsonNode, rồi chuyển nhánh đó thành DTO bằng treeToValue(). Khi lỗi xảy ra trong conversion, Jackson có thể cung cấp path tương ứng với phần tree được chuyển, nhưng ứng dụng vẫn nên giữ path ngoài của nhánh đó nếu đã tách payload từ root.
+An intermediate strategy is reading a branch into a `JsonNode`, then converting that branch into a DTO with `treeToValue()`. When an error occurs during conversion, Jackson can provide a path corresponding to the converted tree portion, while the application still preserves the outer path of that branch if extracted from the root.
 
-## 19. Các giới hạn khi diễn giải property path
+## 19. Limitations when interpreting property paths
 
-Một vài lưu ý giúp tránh kết luận sai:
+A few notes to avoid wrong conclusions:
 
-- Path không phải JSONPath chuẩn. getPathReference() là định dạng hiển thị của Jackson; không coi nó là cú pháp query ổn định cho hệ thống khác.
-- Path có thể rỗng hoặc chưa đầy đủ. Parser error, lỗi cấu hình và lỗi xảy ra trước khi binding property có thể không có path.
-- Tên class/container có thể xuất hiện. Chuỗi path có thể chứa class name hoặc loại collection, không chỉ tên field.
-- Map key không giống bean property. Path của map có thể mô tả key/container theo cách riêng.
-- Path không phải line number. Dùng JsonLocation để biết dòng/cột.
-- Path không phải validation path. Bean Validation có API path riêng.
-- Không parse chuỗi message để lấy field. Dùng getPath() và Reference.
-- Không phụ thuộc chính xác format path text. Có thể thay đổi theo phiên bản hoặc kiểu nguồn.
-- Path không chứng minh payload sai nghiệp vụ. Nó chỉ chỉ ra vị trí Jackson gặp lỗi mapping.
+- The path is not standard JSONPath. `getPathReference()` is Jackson's display format; do not treat it as a stable query syntax for other systems.
+- The path may be empty or incomplete. Parser errors, configuration errors, and errors occurring before binding a property may have no path.
+- Class/container names may appear. Path strings can include class names or collection types, not just field names.
+- Map keys are not like bean properties. Map paths may describe keys/containers in their own way.
+- The path is not a line number. Use `JsonLocation` for lines/columns.
+- The path is not a validation path. Bean Validation has its own path API.
+- Do not parse message strings to extract fields. Use `getPath()` and `Reference`.
+- Do not depend on the exact text format of the path. It may vary by version or source type.
+- The path does not prove a payload is invalid by business logic. It only indicates where Jackson encountered a mapping error.
 
-## 20. Kiểm thử property path
+## 20. Testing property paths
 
-Nên test path ở mức API công khai mà ứng dụng dựa vào, thay vì so sánh toàn bộ message string vốn dễ thay đổi theo phiên bản.
+Test paths at the public API level that the application relies on, rather than comparing full message strings that easily change across versions.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -965,13 +965,13 @@ void shouldExposeNestedPropertyPath() {
 }
 ~~~
 
-Test kiểm tra các segment quan trọng mà không phụ thuộc toàn bộ chuỗi class name hoặc dấu phân cách.
+The test checks key segments without depending on full class name strings or separators.
 
-### 20.1. Kiểm thử location riêng
+### 20.1. Testing locations separately
 
-Nếu parser source là String hoặc byte array, location có thể cung cấp line/column. Test location nên kiểm tra giá trị trong đúng parser/version và không nên dùng byte offset như character offset.
+If the parser source is a `String` or byte array, location can provide line/column. Location tests should verify values in the exact parser/version and should not treat byte offset as character offset.
 
-### 20.2. Kiểm thử unknown property
+### 20.2. Testing unknown properties
 
 ~~~java
 @Test
@@ -995,29 +995,29 @@ void shouldExposeUnknownPropertyNameAndPath() {
 }
 ~~~
 
-Test này giả định mapper bật FAIL_ON_UNKNOWN_PROPERTIES. Nếu cấu hình ứng dụng bỏ qua field lạ, exception sẽ không được phát sinh.
+This test assumes the mapper has `FAIL_ON_UNKNOWN_PROPERTIES` enabled. If the application configuration ignores unknown fields, the exception will not be thrown.
 
-## 21. Quy trình chẩn đoán một lỗi Jackson
+## 21. Step-by-step diagnosis of a Jackson error
 
-Khi nhận exception từ readValue(), có thể theo trình tự:
+When receiving an exception from `readValue()`, follow this sequence:
 
-1. Xác định loại exception: parser, mapping, format, unknown property hay definition/configuration.
-2. Lấy original message: dùng getOriginalMessage() để biết lỗi gốc.
-3. Đọc property path: dùng getPath() hoặc getPathReference().
-4. Đọc segment: field name, index, source type và description.
-5. Đọc parser location: line, column, byte/char offset nếu có.
-6. Xác định tầng lỗi: JSON syntax, coercion, bean construction, custom deserializer hay validation.
-7. Đối chiếu payload và DTO: kiểm tra token thực tế ở path đó so với kiểu đích.
-8. Chuẩn hóa thông báo: tạo lỗi API an toàn, giữ log nội bộ có cấu trúc.
-9. Kiểm thử regression: tạo test cho payload sai và xác nhận path hữu ích vẫn được giữ.
+1. Identify the exception type: parser, mapping, format, unknown property, or definition/configuration.
+2. Retrieve the original message: use `getOriginalMessage()` to see the underlying error.
+3. Read the property path: use `getPath()` or `getPathReference()`.
+4. Read the segments: field name, index, source type, and description.
+5. Read the parser location: line, column, byte/char offset if available.
+6. Identify the error layer: JSON syntax, coercion, bean construction, custom deserializer, or validation.
+7. Cross-check payload and DTO: inspect the actual token at that path versus the target type.
+8. Normalize the message: build a safe API error while keeping structured internal logs.
+9. Regression test: write a test for the invalid payload and verify useful path information is preserved.
 
-## 22. Kết luận
+## 22. Conclusion
 
-Property path của Jackson cho biết đường đi trong object graph dẫn tới lỗi mapping. JsonMappingException.getPath() cung cấp các segment có cấu trúc qua Reference; getPathReference() tạo chuỗi dễ đọc; getOriginalMessage() lấy thông báo lỗi gốc. Với từng segment, getFieldName(), getIndex(), getFrom() và getDescription() giúp xác định field, vị trí collection và kiểu nguồn.
+Jackson's property path shows the path in the object graph leading to a mapping error. `JsonMappingException.getPath()` provides structured segments via `Reference`; `getPathReference()` produces a readable string; `getOriginalMessage()` retrieves the original error message. For each segment, `getFieldName()`, `getIndex()`, `getFrom()`, and `getDescription()` help identify the field, collection position, and source type.
 
-Path khác với JsonLocation: path xác định property/index trong mô hình Java, còn location xác định dòng/cột/offset trong input. Unknown property, sai kiểu và lỗi custom deserializer thường có thể mang path; lỗi cú pháp parser hoặc lỗi cấu hình có thể không có. Hãy đọc exception theo API có cấu trúc, không parse chuỗi message, đồng thời phân biệt lỗi Jackson với Bean Validation. Khi log và trả lỗi API, chỉ phát thông tin cần thiết, tránh raw payload nhạy cảm và giữ correlation ID để truy vết.
+The path differs from `JsonLocation`: the path identifies the property/index in the Java model, while the location identifies the line/column/offset in the input. Unknown properties, type mismatches, and custom deserializer errors usually carry a path; parser syntax errors or configuration errors may not. Read exceptions using structured APIs instead of parsing message strings, and distinguish Jackson errors from Bean Validation. When logging and returning API errors, emit only necessary information, avoid sensitive raw payloads, and retain correlation IDs for tracing.
 
-## Tài liệu tham khảo
+## References
 
 - [Jackson Databind — JsonMappingException API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/JsonMappingException.html)
 - [Jackson Databind — JsonMappingException.Reference API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/JsonMappingException.Reference.html)
@@ -1025,4 +1025,3 @@ Path khác với JsonLocation: path xác định property/index trong mô hình 
 - [Jackson Core — JsonLocation API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-core/latest/com/fasterxml/jackson/core/JsonLocation.html)
 - [Jackson Databind — UnrecognizedPropertyException API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/exc/UnrecognizedPropertyException.html)
 - [Jackson Databind — MismatchedInputException API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/exc/MismatchedInputException.html)
-

@@ -1,29 +1,29 @@
-# Dừng có kiểm soát và tiếp tục từ vị trí đã xác nhận
+# Graceful Shutdown and Resuming from a Committed Position
 
-> **Chương:** Luồng sự kiện  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections và Stream API; phân biệt batch, streaming, xử lý phân tán, đồng thời giải quyết trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Event Streams  
+> **Module:** DATA_PROCESSING — Designing data pipelines across normalization, filtering, transformation, grouping, joins, and aggregation using Java Collections and Stream API; distinguishing batch, streaming, and distributed processing while addressing state, time windows, load regulation, errors, and result verification.
 
-Một dịch vụ liên tục đọc sự kiện thanh toán, chuẩn hóa đơn vị tiền, khử trùng lặp theo `eventId` rồi tổng hợp doanh thu theo khu vực và cửa sổ 5 phút. Khi cần triển khai phiên bản mới, đội vận hành yêu cầu dịch vụ **dừng có kiểm soát** (*graceful shutdown*). Nếu tiến trình dừng ngay sau khi đọc một sự kiện nhưng trước khi ghi kết quả, dữ liệu có thể bị mất. Nếu ghi xong kết quả nhưng chưa xác nhận vị trí đọc, khởi động lại có thể nhận sự kiện ấy lần nữa và cộng doanh thu hai lần.
+A service continuously reads payment events, normalizes currencies, deduplicates by `eventId`, and aggregates revenue by region and 5-minute windows. When deploying a new release, operations instructs the service to perform a **graceful shutdown**. If the process halts right after reading an event yet before writing outputs, data can be lost. If it writes outputs yet crashes before acknowledging the read position, restarting can re-deliver that event and double-count revenue.
 
-Vì vậy, một pipeline không thể chỉ dừng bằng `break` hay ghi lại “dòng cuối đã nhìn thấy”. Phải phân biệt **đọc**, **xử lý xong**, **ghi kết quả bền vững** và **xác nhận tiến độ** (*commit/acknowledge checkpoint*). Khi chạy lại, consumer tiếp tục từ **vị trí đã được xác nhận theo đúng hợp đồng**, và chuẩn bị xử lý lại những bản ghi có kết quả chưa chắc đã được cam kết.
+Hence a pipeline cannot stop simply via `break` or by recording "last line seen." You must separate **reading**, **completing processing**, **persisting outputs durably**, and **committing progress** (*commit/acknowledge checkpoint*). On restart, the consumer resumes from the **committed position per contract**, prepared to reprocess records whose outcomes may not yet have been finalized.
 
-**Nguyên tắc cốt lõi:** khi dừng, ngừng nhận công việc mới, hoàn tất hoặc xử lý dở dang một cách tường minh, bảo đảm trạng thái và đầu ra theo chính sách, rồi mới xác nhận tiến độ an toàn. Khi tiếp tục, sử dụng checkpoint đã cam kết — **không suy ra từ con trỏ đọc xa nhất, thời gian hiện tại hay log cuối cùng vừa in**.
+**Core principle:** on shutdown, stop accepting new work, resolve in-flight work explicitly, finalize state and outputs per policy, and only then commit safe progress. On resume, use the committed checkpoint—**never infer from the farthest read cursor, wall-clock time, or the last printed log line**.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt `read cursor`, `in-flight`, `processed`, `sink committed` và `checkpoint/acknowledged position`.
-2. Thiết kế trình tự dừng: yêu cầu dừng → ngừng nạp → đợi/giải quyết tác vụ đang chạy → flush/commit → checkpoint → bàn giao/đóng tài nguyên.
-3. Hiểu ngữ nghĩa lưu **offset kế tiếp** theo partition và vì sao không được xác nhận qua một “khoảng trống” chưa xử lý.
-4. Phân biệt các bảo đảm *at-most-once*, *at-least-once* và *exactly-once* theo **toàn đường source–state–sink**, không chỉ tại consumer.
-5. Viết mô phỏng Java 17 đọc sự kiện theo thứ tự, dừng có kiểm soát, tạo lỗi giữa ghi sink và checkpoint rồi phục hồi bằng sink idempotent.
-6. Xử lý sự kiện lỗi (*poison event*), retry, dead-letter/quarantine, cancellation, timeout, backpressure và state theo cửa sổ.
-7. Thiết kế đối soát offset, lag, checkpoint, đầu ra đã commit và các ca kiểm thử restart/rebalance trong streaming và phân tán.
+1. Distinguish `read cursor`, `in-flight`, `processed`, `sink committed`, and `checkpoint/acknowledged position`.
+2. Design a shutdown sequence: stop requested → quiesce intake → wait/resolve active tasks → flush/commit → checkpoint → hand off/close resources.
+3. Understand per-partition **next-offset** semantics and why you must never commit across an unprocessed "gap."
+4. Distinguish *at-most-once*, *at-least-once*, and *exactly-once* across the **entire source–state–sink path**, not solely at the consumer.
+5. Write a Java 17 simulation reading events in order, stopping gracefully, injecting a crash between sink write and checkpoint, and recovering cleanly via an idempotent sink.
+6. Handle poison events, retries, dead-letter/quarantine, cancellation, timeouts, backpressure, and windowed state.
+7. Design reconciliation across offsets, lag, checkpoints, and committed outputs, plus restart/rebalance tests for streaming and distributed systems.
 
-## 2. Từ vựng về tiến độ: đọc không phải đã xác nhận
+## 2. Progress Vocabulary: Read Is Not Acknowledged
 
-Xét một partition có các bản ghi mang offset tăng dần:
+Consider a partition with monotonically increasing offsets:
 
 ```text
 Partition p0:
@@ -33,159 +33,159 @@ Partition p0:
   offset 103 -> event D
 ```
 
-Các mức tiến độ khác nhau:
+Distinct progress levels:
 
-| Khái niệm | Nghĩa | Có thể dùng làm điểm tiếp tục an toàn không? |
+| Concept | Meaning | Safe as a resume point? |
 | --- | --- | --- |
-| **Read/fetched position** | Broker/client đã trả về bản ghi tới vị trí nào | Không, vì còn bản ghi chưa xử lý |
-| **Scheduled position** | Bản ghi đã được đưa vào queue/task | Không, task có thể chưa chạy hoặc bị hủy |
-| **Processed** | Logic parse, normalize, filter, join, aggregate đã chạy | Chưa đủ nếu trạng thái/đầu ra chưa bền vững |
-| **Sink committed** | Tác động cần thiết ở sink được xác nhận theo hợp đồng | Quan trọng, nhưng checkpoint có thể chưa theo kịp |
-| **Acknowledged/committed position** | Vị trí nguồn được xác nhận để không cần đọc lại phần trước | Chỉ an toàn nếu mọi tác động tương ứng đã được cam kết hoặc có cơ chế phục hồi đúng |
-| **Checkpointed state** | Snapshot keyed/window/dedup state được lưu nhất quán với nguồn | Bắt buộc với xử lý có trạng thái khi yêu cầu khôi phục tương ứng |
+| **Read/fetched position** | How far the broker/client has returned records | No, records may still be unprocessed |
+| **Scheduled position** | Records queued or submitted to tasks | No, tasks may not have run or may cancel |
+| **Processed** | Parse, normalize, filter, join, aggregate logic ran | Insufficient if state/output is not durable |
+| **Sink committed** | Required sink effects confirmed per contract | Important, though checkpoint may still lag behind |
+| **Acknowledged/committed position** | Source position persisted so prior records need not be re-read | Safe only if all corresponding effects committed or recovery handles replay |
+| **Checkpointed state** | Keyed/window/dedup state snapshot aligned with source | Mandatory for stateful pipelines requiring consistent restore |
 
-Một `poll` có thể lấy sẵn 500 message vào bộ đệm, trong khi thực tế chỉ 200 message đã được ghi bền vững. Nếu commit offset cuối của 500 message, việc restart có thể **bỏ qua 300 message chưa hoàn tất**.
+A single `poll` may prefetch 500 messages into buffers while only 200 are durably written. Committing the offset of all 500 risks **skipping 300 unfinished messages** on restart.
 
-### Offset kế tiếp và offset cuối đã xử lý
+### Next Offset vs. Last Processed Offset
 
-Một số hệ thống ghi checkpoint theo **offset kế tiếp sẽ đọc**; đây là quy ước thường gặp với consumer offset theo partition. Nếu offset 100, 101 và 102 đã an toàn, checkpoint theo quy ước này là `nextOffset = 103`. Khi chạy lại, consumer bắt đầu từ offset 103.
+Some systems checkpoint **the next offset to read**; this is a common convention for per-partition consumer offsets. If offsets 100, 101, and 102 are safe, this convention records `nextOffset = 103`. On restart, the consumer resumes at 103.
 
 ```text
-Đã commit kết quả: 100, 101, 102
-Chưa commit:       103, 104, ...
+Committed outputs: 100, 101, 102
+Uncommitted:       103, 104, ...
 
 Checkpoint: nextOffset = 103
-Resume:     đọc từ 103 (bao gồm)
+Resume:     read from 103 (inclusive)
 ```
 
-Một hệ thống khác có thể lưu **offset cuối đã xác nhận** là 102. Hai cách đều có thể dùng, nhưng **không được lẫn** hai quy ước vì rất dễ bỏ sót hoặc xử lý lại một dòng do lỗi ±1.
+Another system may store **last acknowledged offset** as 102. Both conventions work, yet **never mix them**: storing `lastProcessed=2` and restoring as `next=2` re-reads a record; storing `next=3` and restoring as `last=3` plus one skips a record.
 
-Offset thường có phạm vi **riêng cho từng partition**; không giả định offset 103 của partition 0 có quan hệ thứ tự toàn cục với offset 103 của partition 1. Khi nguồn là file, token tiếp tục có thể là byte offset, logical record index hoặc cursor opaque, tùy hợp đồng nguồn; không thể mặc nhiên dùng số dòng CSV nếu record có xuống dòng bên trong.
+Offsets normally scope **per partition**; never assume partition 0 offset 103 has any global ordering with partition 1 offset 103. For file sources, resume tokens may be byte offsets, logical record indices, or opaque cursors per source contract; never assume CSV line numbers work when fields contain embedded newlines.
 
-## 3. Bất biến an toàn trước khi xác nhận tiến độ
+## 3. Safety Invariant Before Acknowledging Progress
 
-Giả sử partition xử lý tuần tự và checkpoint lưu `nextOffset = c`. Hợp đồng an toàn tối thiểu:
+Assume sequential per-partition processing where checkpoints store `nextOffset = c`. Minimal safety contract:
 
-> Mọi bản ghi thuộc phạm vi nguồn cần xử lý có offset **nhỏ hơn c** đã có quyết định hoàn tất và tác động cần thiết được ghi bền vững hoặc được thay bằng một quyết định bỏ/quarantine cũng đã được lưu bền vững theo chính sách.
+> Every required source record with offset **less than c** has reached a terminal decision, and required effects are durably written or replaced by an equally durable skip/quarantine decision per policy.
 
-Nếu consumer đã nhận các offset `[100, 105)` nhưng chỉ 100–102 được hoàn tất, ta chỉ được xác nhận `nextOffset = 103`. Các bản 103–104 có thể đang xử lý hoặc chưa được xử lý.
+If a consumer fetched offsets `[100, 105)` yet only 100–102 finished, you may commit only `nextOffset = 103`. Records 103–104 may still be executing or pending.
 
-Với partition xử lý song song, **không thể** commit bằng `max(completedOffset)+1`. Phải tìm một **tiền tố liên tục** (*contiguous completed prefix*) của các bản đã được xác nhận, không bỏ qua lỗ hổng.
+With concurrent per-partition execution, **never** commit `max(completedOffset)+1`. Track a **contiguous completed prefix** with no holes.
 
-Ví dụ:
+Example:
 
-| Offset | Trạng thái |
+| Offset | Status |
 | ---: | --- |
-| 100 | Đã commit tác động |
-| 101 | Đang chờ retry |
-| 102 | Đã commit tác động |
-| 103 | Đã commit tác động |
+| 100 | Effect committed |
+| 101 | Waiting for retry |
+| 102 | Effect committed |
+| 103 | Effect committed |
 
-Dù 103 đã xong, checkpoint vẫn là `nextOffset = 101`, không phải 104. Khi 101 được hoàn tất và các tác động của 102–103 còn hợp lệ, checkpoint mới có thể tiến tới 104.
+Even though 103 finished, checkpoint remains `nextOffset = 101`, never 104. Only after 101 finishes—and 102–103 effects remain valid—can the checkpoint advance to 104.
 
-Điều kiện này tính theo offset **có mặt trong log đã được nguồn xác nhận** và thứ tự nguồn: nếu log cho phép offset không liên tục, ứng dụng phải dùng cơ chế xác định vị trí hợp lệ kế tiếp của nguồn, không tự giả định mọi số nguyên đều hiện diện. Một số broker quản lý offset và ack bằng API riêng; hãy tuân theo hợp đồng của broker và framework.
+This follows offsets **present in the source-confirmed log** in source order: if a log permits non-contiguous offsets, applications must advance along valid source-issued positions or use the broker's ack API. Follow the specific broker and framework contract.
 
-### Quy tắc lỗi và bản ghi bị bỏ
+### Error Rules and Dropped Records
 
-“Hoàn tất” không đồng nghĩa “tính vào doanh thu”. Một message có thể:
+"Completed" does not mean "counted in revenue." A message may end as:
 
-- **SUCCESS:** ghi kết quả chính hoặc cập nhật state thành công.
-- **REJECTED:** bị bỏ theo quy tắc đã công bố, ví dụ trạng thái không phải PAID; quyết định đã được ghi nhận nếu hợp đồng yêu cầu.
-- **FAILED_QUARANTINED:** dữ liệu sai đã được đưa vào dead-letter/quarantine một cách bền vững.
-- **PENDING/RETRYING:** chưa hoàn tất; **không** được vượt checkpoint qua record ấy.
-- **ABORTED/CANCELLED:** attempt dừng khi chưa hoàn tất; phải replay hoặc phục hồi từ một checkpoint nhất quán.
+- **SUCCESS:** primary result written or state updated cleanly.
+- **REJECTED:** excluded by published rule, e.g., non-PAID status; decision recorded if contract mandates.
+- **FAILED_QUARANTINED:** invalid data durably persisted to dead-letter/quarantine.
+- **PENDING/RETRYING:** unfinished; **must never** advance checkpoints past this record.
+- **ABORTED/CANCELLED:** attempt halted mid-flight; must replay or restore from a consistent checkpoint.
 
-Với các nhóm loại trừ được lưu đầy đủ, một micro-batch có thể đối chiếu `input = success + rejected + failedQuarantined`. Nhưng một source không giới hạn vẫn cần chọn phạm vi **offset/checkpoint cụ thể**; không thể lấy tổng “đã nhận từ đầu lịch sử” lúc này trừ tổng “đã commit” lúc khác rồi kết luận mất dữ liệu.
+With mutually exclusive, fully recorded branches, a micro-batch reconciles `input = success + rejected + failedQuarantined`. Unbounded sources still require choosing explicit **offset/checkpoint bounds**; never subtract "total committed at time T2" from "total read since dawn of time at time T1" and claim data loss.
 
-## 4. Quy trình dừng có kiểm soát: quiesce, drain, commit, close
+## 4. Graceful Shutdown Sequence: Quiesce, Drain, Commit, Close
 
 ```mermaid
 flowchart TD
-    A["RUNNING: nhận và xử lý sự kiện"] --> B["Nhận yêu cầu dừng / deploy"]
-    B --> C["QUIESCE: ngừng poll / ngừng nhận việc mới"]
-    C --> D["DRAIN: xử lý hoặc quyết định số phận in-flight"]
-    D --> E{"Mọi tác động đã bền vững theo hợp đồng?"}
-    E -->|Có| F["Flush / commit sink và state cần thiết"]
-    F --> G["Checkpoint / ack tiền tố an toàn"]
-    G --> H["CLOSE: giải phóng resource, bàn giao partition"]
-    H --> I["STOPPED, có thể resume từ checkpoint"]
-    E -->|Chưa| J["Giữ checkpoint trước đó; đánh dấu incomplete"]
+    A["RUNNING: ingesting and processing events"] --> B["Receive stop / deploy signal"]
+    B --> C["QUIESCE: stop polling / stop accepting new work"]
+    C --> D["DRAIN: finish or resolve in-flight tasks"]
+    D --> E{"All effects durable per contract?"}
+    E -->|Yes| F["Flush / commit required sink and state"]
+    F --> G["Checkpoint / ack safe prefix"]
+    G --> H["CLOSE: release resources, hand off partitions"]
+    H --> I["STOPPED, resumable from checkpoint"]
+    E -->|No| J["Keep prior checkpoint; mark incomplete"]
     J --> H
 ```
 
-Trình tự cụ thể phụ thuộc cơ chế của engine. Một framework có checkpoint barrier có thể phối hợp snapshot state, source offset và sink commit khác với một vòng `poll` thủ công. Sơ đồ dùng để giải thích **ràng buộc**, không thay thế giao thức checkpoint riêng của framework.
+Exact mechanics depend on the engine. Frameworks using checkpoint barriers coordinate state snapshots, source offsets, and sink commits differently from manual `poll` loops. The diagram illustrates **constraints**, not a replacement for framework-specific checkpoint protocols.
 
-### 4.1. Quiesce — ngừng tạo công việc mới
+### 4.1. Quiesce — Stop Admitting New Work
 
-Khi nhận `SIGTERM`, yêu cầu shutdown từ orchestrator hoặc lệnh của vận hành:
+Upon receiving `SIGTERM`, an orchestrator stop request, or an operator command:
 
-- Đặt tín hiệu `stopping` một cách thread-safe.
-- Ngừng poll/subscribe/dispatch thêm task, hoặc pause source theo API.
-- Ghi lại danh sách partition và vị trí nguồn đang sở hữu.
-- Không dùng thời điểm nhận tín hiệu làm offset; công việc đang in-flight có thể ở nhiều offset khác nhau.
+- Set a thread-safe `stopping` flag.
+- Stop polling/subscribing/dispatching new tasks, or pause the source via API.
+- Record owned partitions and source positions.
+- Never use shutdown signal time as an offset; in-flight work may span various offsets.
 
-Nếu source đã prefetch, cần giữ rõ đâu là bản đã xử lý và đâu là bản chỉ nằm trong queue. Prefetch **không cấp quyền** commit offset.
+If the source prefetched records, track separately which finished processing vs. which merely sit in queues. Prefetching **grants no permission** to commit offsets.
 
-### 4.2. Drain — giải quyết in-flight
+### 4.2. Drain — Resolve In-Flight Work
 
-Đợi các task đang chạy hoàn tất trong một ngân sách thời gian có giới hạn; các task không hoàn tất phải được để **chưa xác nhận** để restart xử lý lại. Nếu có record lỗi, áp chính sách retry/backoff/quarantine; đừng tự động “ack để unblock” mà chưa có kết quả bền vững.
+Wait for running tasks to finish within a bounded timeout; unfinished tasks remain **unacknowledged** so restarts replay them. For failing records, apply retry/backoff/quarantine rules—never blindly "ack to unblock" without durable outcomes.
 
-Với xử lý song song, phải xác định **contiguous ack prefix** sau khi các task kết thúc. Với actor/keyed operator, state cũng phải được flush/snapshot nhất quán.
+Under concurrency, compute the **contiguous ack prefix** after tasks wrap up. For actors/keyed operators, flush/snapshot state consistently as well.
 
-### 4.3. Commit — chốt tác động
+### 4.3. Commit — Finalize Effects
 
-Trước khi tiến offset, bảo đảm tác động cần thiết đã được commit vào sink hoặc vào cơ chế trạng thái bền vững có giao thức rõ. Một lệnh ghi file vào buffer, một `Future` trả “scheduled” hay một HTTP request chưa nhận xác nhận **không phải commit**.
+Before advancing offsets, confirm required effects committed to sinks or durable state stores under a clear protocol. Writing to a file buffer, scheduling a `Future`, or firing an unconfirmed HTTP call **is not a commit**.
 
-Nếu sink dùng transaction, hãy cam kết theo giao thức. Nếu sink dùng output file, có thể staging → validate → atomic publish/manifest. Nếu hệ thống ghi trực tiếp vào DB, dùng idempotent upsert/unique key hoặc transaction phù hợp.
+With transactional sinks, commit per protocol. With file sinks, stage → validate → atomic publish/manifest. With direct DB sinks, use idempotent upserts/unique keys or transactions.
 
-### 4.4. Checkpoint — xác nhận phần công việc an toàn
+### 4.4. Checkpoint — Acknowledge Safe Progress
 
-Sau khi các tác động cần thiết thành công, cập nhật checkpoint cho từng partition tới **offset kế tiếp chưa được xác nhận**. Checkpoint phải được lưu bền theo yêu cầu khôi phục. Với stateful operator, snapshot state/dedup/window phải tương ứng với checkpoint nguồn; không lưu offset mới nhưng để state cũ thiếu sự kiện.
+Once required effects succeed, update each partition's checkpoint to **the next unacknowledged offset**. Persist checkpoints durably per recovery requirements. For stateful operators, align state/dedup/window snapshots with source checkpoints; never advance offsets while leaving older state missing those events.
 
-### 4.5. Close — giải phóng tài nguyên, không xóa trạng thái phục hồi
+### 4.5. Close — Release Resources Without Deleting Recovery State
 
-Đóng consumer/reader, connection, file handle, pool do mình sở hữu và dọn scratch tạm theo policy. **Không xóa** checkpoint, changelog, idempotency key hoặc output vừa commit chỉ vì tiến trình dừng.
+Close owned consumers/readers, connections, file handles, and thread pools, and clean temporary scratch per policy. **Never delete** checkpoints, changelogs, idempotency keys, or newly committed outputs merely because the process is shutting down.
 
-Với shared executor hoặc source client do framework sở hữu, không tự shutdown thay cho owner. Với shutdown hook, cũng không nên phụ thuộc vào một lệnh cleanup cuối cùng để “tự sửa” dữ liệu đã commit sai.
+For shared executors or framework-owned clients, never shut down pools owned elsewhere. Never rely on JVM shutdown hooks to "patch up" wrongly committed data at the last millisecond.
 
-## 5. So sánh các ngữ nghĩa giao nhận
+## 5. Comparing Delivery Semantics
 
-Giữa thao tác ghi sink và xác nhận offset luôn có một “khoảng nguy hiểm” nếu hai hành động không được phối hợp nguyên tử.
+Between writing a sink and committing offsets lies a "danger window" whenever the two actions lack atomic coordination.
 
-| Chiến lược | Thứ tự phổ biến | Rủi ro khi crash | Khi nào phù hợp |
+| Strategy | Common Order | Crash Risk | When Suitable |
 | --- | --- | --- | --- |
-| **At-most-once** | Ack/commit offset trước khi xử lý/ghi bền vững | Crash sau ack có thể **mất kết quả** | Chấp nhận mất dữ liệu, dữ liệu không quan trọng hoặc có thể tái tạo theo contract |
-| **At-least-once** | Xử lý và commit sink trước, sau đó ack | Crash sau commit sink nhưng trước ack gây **replay** | Thường dùng khi ưu tiên không bỏ sót, kết hợp sink idempotent |
-| **Exactly-once end-to-end** | Source offset, state và tác động sink được phối hợp bằng giao thức transaction/checkpoint tương ứng | Hạn chế hiệu ứng trùng theo phạm vi được bảo đảm, cần kiểm tra tất cả thành phần | Khi framework và source/sink thật sự hỗ trợ và đã cấu hình đúng |
+| **At-most-once** | Ack/commit offset before processing/durable write | Crash post-ack may **lose results** | Acceptable loss, non-critical telemetry, or contract-reconstructible data |
+| **At-least-once** | Process and commit sink first, then ack | Crash post-sink pre-ack triggers **replay** | Preferred when avoiding loss matters, paired with idempotent sinks |
+| **End-to-end exactly-once** | Source offsets, state, and sink effects coordinated via transactions/checkpoints | Prevents duplicate effects within guaranteed scope; verify every hop | When framework and source/sink truly support and configure it properly |
 
-**Không gọi “đã ack” là exactly-once.** Một consumer có thể xử lý một message đúng một lần trong lần chạy bình thường nhưng bị replay sau crash. Một sink `INSERT` cộng thêm dòng có thể nhân doanh thu nếu nhận lại cùng event. Ngược lại, một sink dùng idempotent upsert có thể cho **kết quả quan sát không nhân đôi** trên retry, dù message đã được xử lý nhiều lần.
+**Never equate "acked" with "exactly-once."** A consumer may process a message once normally yet replay after a crash. An additive `INSERT` sink inflates revenue on redelivery. Conversely, an idempotent upsert sink produces **zero duplicate observable effects** across retries even if the message runs multiple times.
 
-### Ví dụ thứ tự lỗi
+### Failure Ordering Example
 
 ```text
-offset 42: đọc sự kiện thanh toán +100
-  -> ghi và commit +100 vào sink
-  -> crash trước khi commit nextOffset = 43
-  -> restart từ checkpoint 42
-  -> đọc lại offset 42
+offset 42: read payment event +100
+  -> write and commit +100 to sink
+  -> crash before committing nextOffset = 43
+  -> restart from checkpoint 42
+  -> re-read offset 42
 ```
 
-Nếu sink thực hiện `UPDATE total = total + 100` một lần nữa, doanh thu thành 200 — sai. Nếu sink lưu kết quả theo khóa định danh bền vững `(tenantId,eventId,version)` và duplicate được xử lý theo chính sách, replay có thể không tạo thêm đóng góp. Điều này cần cả kiểm tra payload xung đột và chính sách revision; không chỉ là một `HashSet` sống trong RAM của consumer.
+If the sink executes `UPDATE total = total + 100` again, revenue becomes 200—wrong. If the sink keys records by durable identity `(tenantId,eventId,version)` and handles duplicates per policy, replay adds nothing extra. This also needs payload-conflict checks and revision rules, not just an in-memory `HashSet` on the consumer.
 
-## 6. Java 17: mô phỏng dừng, crash và resume theo checkpoint
+## 6. Java 17: Simulating Stop, Crash, and Checkpoint Resume
 
-Ví dụ độc lập này sử dụng **một partition** để làm rõ tiến độ tuần tự. Mỗi event mang offset 0-based, event ID, region và số tiền. Một lần chạy:
+This standalone example uses **one partition** to make sequential progress clear. Each event carries a 0-based offset, event ID, region, and amount. A run:
 
-1. Đọc từ `checkpoint.nextOffset`.
-2. Chỉ xử lý sự kiện tại offset đang được kỳ vọng — không bỏ qua lỗ hổng.
-3. Ghi vào sink **idempotent** theo event ID; bản lặp cùng payload không thay đổi số tiền.
-4. Chỉ sau khi sink xác nhận ghi mới commit `nextOffset = currentOffset + 1`.
-5. Nếu nhận yêu cầu stop, dừng **trước khi bắt đầu record tiếp theo**.
-6. Mô phỏng crash sau khi ghi event offset 3 nhưng trước khi checkpoint: khi resume, event 3 được đọc lại và sink vẫn không đếm gấp đôi.
+1. Reads from `checkpoint.nextOffset`.
+2. Processes only the expected offset—never skipping gaps.
+3. Writes to an **idempotent** sink keyed by event ID; redeliveries with identical payloads leave totals unchanged.
+4. Advances `nextOffset = currentOffset + 1` only after sink write confirmation.
+5. On stop request, halts **before starting the next record**.
+6. Simulates a crash after writing offset 3 to the sink yet before checkpointing: on resume, offset 3 re-reads and the sink still does not double-count.
 
-**Quan trọng:** `InMemorySink` và `Checkpoint` của ví dụ đều nằm trong RAM. Chúng được **giữ nguyên qua ba lần gọi trong cùng tiến trình** để mô phỏng recovery; đây **không phải bằng chứng** chống crash hệ điều hành hoặc durability thực. Trong production, phải thay bằng sink và checkpoint lưu bền nhất quán, gắn với source partition/consumer ownership.
+**Important:** `InMemorySink` and `Checkpoint` live in RAM and are **reused across three calls in the same process** to simulate recovery; this is **not proof** of OS-crash survival or true durability. Production requires durable, aligned sinks and checkpoints tied to partition/consumer ownership.
 
-Lưu thành `GracefulResumeDemo.java` và chạy bằng Java 17+:
+Save as `GracefulResumeDemo.java` and run with Java 17+:
 
 ```java
 import java.math.BigDecimal;
@@ -219,7 +219,7 @@ public class GracefulResumeDemo {
 
     record StoredSale(String region, BigDecimal amount) {}
 
-    // Mô hình sink có tác động idempotent theo eventId.
+    // Models a sink with idempotent effect keyed by eventId.
     static final class InMemorySink {
         private final Map<String, StoredSale> rows =
             new HashMap<>();
@@ -231,8 +231,8 @@ public class GracefulResumeDemo {
             StoredSale previous = rows.putIfAbsent(
                 event.eventId(), value);
 
-            // Cùng eventId nhưng khác dữ liệu là xung đột,
-            // không thể tự bỏ qua như một duplicate.
+            // Same eventId with different data is a conflict,
+            // never silently skipped as a harmless duplicate.
             if (previous != null && !previous.equals(value)) {
                 throw new IllegalStateException(
                     "Conflicting eventId: " + event.eventId()
@@ -256,7 +256,7 @@ public class GracefulResumeDemo {
         }
     }
 
-    // Demo chỉ có một partition. nextOffset=0 lúc đầu.
+    // Single-partition demo. nextOffset starts at 0.
     static final class Checkpoint {
         private long nextOffset;
 
@@ -287,7 +287,7 @@ public class GracefulResumeDemo {
         }
     }
 
-    // stopAfter xác định mốc yêu cầu dừng để test tái lập.
+    // stopAfter sets a deterministic stop point for reproducible tests.
     static int consume(
         List<Event> source,
         InMemorySink sink,
@@ -310,10 +310,10 @@ public class GracefulResumeDemo {
 
         for (Event event : source) {
             if (event.offset() < next) {
-                continue; // Phần trước checkpoint đã xác nhận.
+                continue; // Already acknowledged before checkpoint.
             }
 
-            // Dừng ở ranh giới record, không bỏ công việc dở.
+            // Stop at record boundary, never abandoning half-done work.
             if (stop.isStopRequested()) {
                 break;
             }
@@ -323,10 +323,10 @@ public class GracefulResumeDemo {
                     "Missing/unexpected offset " + next);
             }
 
-            // Ghi kết quả trước khi tiến checkpoint.
+            // Persist effect before advancing checkpoint.
             sink.upsert(event);
 
-            // Một lỗi có thể xảy ra SAU ghi nhưng TRƯỚC ack.
+            // Failure may occur AFTER sink write yet BEFORE ack.
             if (crashAfterSinkAtOffset != null
                     && event.offset() ==
                         crashAfterSinkAtOffset.longValue()) {
@@ -373,7 +373,7 @@ public class GracefulResumeDemo {
         InMemorySink sink = new InMemorySink();
         Checkpoint checkpoint = new Checkpoint();
 
-        // Lần 1: yêu cầu dừng sau đúng 2 record đã ack.
+        // Run 1: stop gracefully after exactly 2 acked records.
         StopSignal stop = new StopSignal();
         int firstProcessed = consume(
             source, sink, checkpoint, stop, 2, null);
@@ -384,7 +384,7 @@ public class GracefulResumeDemo {
             "Wrong checkpoint after graceful stop");
         check(sink.uniqueCount() == 2, "Wrong sink row count");
 
-        // Lần 2: tiếp tục từ 2; crash sau sink của offset 3.
+        // Run 2: resume from 2; crash right after sinking offset 3.
         boolean simulatedCrash = false;
         try {
             consume(source, sink, checkpoint,
@@ -403,8 +403,8 @@ public class GracefulResumeDemo {
         check(sink.uniqueCount() == 4,
             "Sink should already contain event at offset 3");
 
-        // Lần 3: resume từ 3. e4 được giao lại và upsert
-        // không nhân tổng; xử lý tiếp e5 ở offset 4.
+        // Run 3: resume from 3. e4 replays and upserts without
+        // inflating totals; continues through e5 at offset 4.
         int resumed = consume(
             source, sink, checkpoint,
             new StopSignal(), Integer.MAX_VALUE, null);
@@ -434,7 +434,7 @@ public class GracefulResumeDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 After graceful stop: next=2
@@ -445,48 +445,48 @@ HN=25.00
 Unique events=5
 ```
 
-### Diễn tiến chính xác của ba lần chạy
+### Exact Progression Across Three Runs
 
-| Bước | Hành động | Checkpoint `nextOffset` | Số event ID trong sink |
+| Step | Action | Checkpoint `nextOffset` | Event IDs in Sink |
 | --- | --- | ---: | ---: |
-| Khởi tạo | Chưa xử lý | 0 | 0 |
-| Lần 1 | Xử lý offset 0, 1 rồi dừng có kiểm soát | 2 | 2 |
-| Lần 2 | Xử lý offset 2 và commit | 3 | 3 |
-| Lần 2 | Ghi event ở offset 3, **crash trước checkpoint** | 3 | 4 |
-| Lần 3 | Đọc lại offset 3, sink nhận duplicate cùng payload | 4 | 4 |
-| Lần 3 | Xử lý offset 4 | 5 | 5 |
+| Init | Unprocessed | 0 | 0 |
+| Run 1 | Process offsets 0, 1 then stop gracefully | 2 | 2 |
+| Run 2 | Process offset 2 and commit | 3 | 3 |
+| Run 2 | Write offset 3 event, **crash before checkpoint** | 3 | 4 |
+| Run 3 | Re-read offset 3, sink gets identical duplicate | 4 | 4 |
+| Run 3 | Process offset 4 | 5 | 5 |
 
-Ví dụ làm rõ rằng **tiến độ đã đọc/ghi sink có thể đi trước checkpoint**. Việc đọc lại offset 3 sau restart là điều bình thường của ngữ nghĩa *at-least-once*. Điều cần bảo đảm là **không tạo tác động nghiệp vụ trùng**.
+The example clarifies that **read/sink progress can get ahead of checkpoints**. Re-reading offset 3 after restart is normal under *at-least-once* semantics. What matters is **zero duplicate business effects**.
 
-### Các giới hạn của mã mô phỏng
+### Limitations of the Simulation Code
 
-- `source` là một `List` hữu hạn, đã sắp theo offset. Trong thực tế, offset là thuộc tính do nguồn cấp, có thể có nhiều partition hoặc API cursor riêng; không được giả định cứ cộng một là có bản ghi tiếp theo trong mọi nguồn.
-- `InMemorySink` dùng `HashMap`, không an toàn cho nhiều thread nếu chia sẻ trực tiếp. Bài tập một partition chạy tuần tự nên không phát sinh tranh chấp. Trong production, dùng một sink hỗ trợ concurrency, transaction hoặc phân vùng đúng khóa.
-- `Checkpoint` chỉ là biến RAM, sẽ mất khi process chết. Ví dụ cố ý **mô phỏng lỗi bằng exception mà không hủy JVM**, để chứng minh logic restart; muốn phục hồi thật phải lưu checkpoint bền vững.
-- `StoredSale` không mang revision nên xung đột cùng event ID bị từ chối. Với correction hợp lệ cần version, chính sách winner và cập nhật delta/upsert đúng, không chỉ `putIfAbsent`.
-- `StopSignal` minh họa cơ chế tín hiệu, còn `stopAfter` chỉ là phương pháp tạo tình huống dừng lặp lại được trong ví dụ. Dịch vụ thực sẽ nhận stop từ control plane/shutdown hook và phải drain task async.
-- `sink.upsert` trong demo là một hành động cục bộ tức thời. Với sink qua mạng, phải đợi **xác nhận commit bền vững**, không chỉ `sendAsync` hay đặt vào buffer, trước khi checkpoint.
+- `source` is a finite, offset-sorted `List`. Real offsets come from sources, span multiple partitions or custom cursors, and do not always increment by +1.
+- `InMemorySink` uses `HashMap`, unsafe for unsynchronized multi-threaded sharing. Sequential single-partition execution avoids races here; production requires concurrent, transactional, or key-partitioned sinks.
+- `Checkpoint` is an in-memory field lost if the process dies. The demo **simulates failures via exceptions without killing the JVM** to show restart logic; real recovery requires durable checkpoints.
+- `StoredSale` lacks revisions, rejecting conflicting payloads for the same event ID. Valid corrections need versions, winner rules, and delta/upsert updates rather than bare `putIfAbsent`.
+- `StopSignal` illustrates signaling, while `stopAfter` gives reproducible test stops. Real services receive stops from control planes/shutdown hooks and must drain async tasks.
+- `sink.upsert` in the demo is an instant local call. Over networks, await **durable commit confirmations**—never `sendAsync` or client buffering—before checkpointing.
 
-## 7. Xử lý bất đồng bộ: ack theo tiền tố liên tục
+## 7. Asynchronous Processing: Acking by Contiguous Prefix
 
-Một pipeline muốn tăng throughput có thể dispatch nhiều record trên nhiều thread. Khi đó thứ tự hoàn tất khác thứ tự đọc.
+To boost throughput, pipelines may dispatch multiple records across worker threads, causing completion order to differ from read order.
 
-Ví dụ partition p1 có offset 10–13:
+For example, partition p1 has offsets 10–13:
 
 ```text
-Đã đọc:      10  11  12  13
-Hoàn tất:    OK  ??  OK  OK
-Ack an toàn: nextOffset = 11
+Read:        10  11  12  13
+Completed:   OK  ??  OK  OK
+Safe ack:    nextOffset = 11
 ```
 
-Dù 12 và 13 hoàn tất, không được “nhảy” tới 14 vì offset 11 vẫn chưa bền vững.
+Even though 12 and 13 finished, never jump to 14 while 11 remains unpersisted.
 
-### Duy trì bộ chỉ báo hoàn tất theo partition
+### Maintaining a Contiguous Completion Tracker per Partition
 
-Giả sử `nextUnacknowledged` là offset đầu chưa xác nhận và `completed` là tập các offset có tác động đã commit. Về mặt thuật toán:
+Let `nextUnacknowledged` be the first unconfirmed offset and `completed` the set of offsets whose effects committed. Algorithmically:
 
 ```java
-// Pseudocode Java cho một partition có offset nguyên liên tiếp.
+// Java pseudocode for a partition with contiguous integer offsets.
 Set<Long> completed = new HashSet<>();
 long nextUnacknowledged = checkpoint.nextOffset();
 
@@ -495,16 +495,16 @@ void markDone(long offset) {
     while (completed.remove(nextUnacknowledged)) {
         nextUnacknowledged++;
     }
-    // Chỉ commit checkpoint <= nextUnacknowledged
-    // sau khi mọi tác động liên quan đã bền vững.
+    // Commit checkpoint <= nextUnacknowledged only
+    // after all corresponding effects are durable.
 }
 ```
 
-Đây là **pseudocode về tiền tố liên tục**, chưa phải class Java độc lập. Với callback đồng thời, bản thân `completed` và `nextUnacknowledged` phải được bảo vệ bằng synchronization/actor ownership hoặc cấu trúc/thuật toán thread-safe. Không chỉ đổi `HashSet` thành concurrent set rồi đọc/sửa `nextUnacknowledged` không đồng bộ.
+This is **contiguous-prefix pseudocode**, not a standalone class. With concurrent callbacks, `completed` and `nextUnacknowledged` must be protected via synchronization, actor ownership, or thread-safe coordination—never swap `HashSet` for a concurrent set while reading/updating `nextUnacknowledged` unsafely.
 
-Nếu nguồn không có offset nguyên liên tục, thay logic `++` bằng cách di chuyển qua **thứ tự vị trí hợp lệ mà source đã cấp**, hoặc dùng giao thức ack tương ứng. Không tự suy ra có message tại mọi số nguyên.
+If a source lacks contiguous integer offsets, replace `++` with advancing along **source-issued valid positions**, or use the source's ack protocol. Never assume every integer holds a record.
 
-### Một checkpoint cho từng partition
+### One Checkpoint per Partition
 
 ```text
 Checkpoint:
@@ -513,256 +513,256 @@ Checkpoint:
   partition-2 -> nextOffset 301
 ```
 
-Không chọn một `maxOffset = 301` rồi áp cho mọi partition. Partition 1 còn cần đọc từ 47; nếu bị seek tới 301, dữ liệu ở khoảng giữa có thể mất.
+Never take `maxOffset = 301` and apply it to every partition. Partition 1 still needs to read from 47; seeking to 301 loses everything in between.
 
-Trong distributed consumer group, owner của partition có thể thay đổi khi rebalance. Khi bàn giao, cần phối hợp offset/state đã xác nhận theo **partition và generation/epoch** để worker cũ không commit một checkpoint cũ lên tiến độ của worker mới.
+In distributed consumer groups, partition ownership shifts during rebalances. On handoff, coordinate acknowledged offsets/state by **partition and generation/epoch** so stale workers cannot overwrite newer workers' progress with older checkpoints.
 
-## 8. Đối chiếu trạng thái khi dừng giữa chừng
+## 8. Reconciling State on Mid-Stream Shutdown
 
-Một shutdown report nên trả lời: có bao nhiêu message đã đọc, bao nhiêu đã phân loại, bao nhiêu task còn in-flight, bao nhiêu kết quả đã được sink xác nhận và checkpoint cuối cùng ở đâu?
+A shutdown report should answer: how many messages were read, classified, still in-flight, confirmed by sinks, and where is the final checkpoint?
 
-| Chỉ số | Điều đo | Không được nhầm với |
+| Metric | What It Measures | Do Not Confuse With |
 | --- | --- | --- |
-| `fetchedCount` | Số message trả về từ source trong attempt | Số message đã xử lý |
-| `dispatchedCount` | Số message đưa vào task queue | Số đã ghi thành công |
-| `processedCount` | Số record có quyết định của logic xử lý | Số đã commit ở sink |
-| `sinkCommittedCount` | Số tác động được sink xác nhận theo định nghĩa | Số event ID duy nhất toàn lịch sử |
-| `acknowledgedCount` | Số vị trí nguồn đã commit trong phạm vi xác định | Tổng số lần gọi ack |
-| `inFlightCount` | Công việc chưa có trạng thái terminal/durable | Tự động là FAILED |
-| `rejectedCount` | Bản ghi chủ động loại đúng policy | Record lỗi cần retry |
-| `quarantinedCount` | Record lỗi đã ghi bền vững vào side output | Record chỉ log exception rồi mất |
-| `replayedCount` | Sự kiện giao lại sau restart/rebalance | Bản ghi nghiệp vụ mới |
-| `checkpointNextOffset` | Vị trí tiếp tục trên từng partition | Vị trí đọc cao nhất |
+| `fetchedCount` | Messages returned by source in attempt | Messages processed |
+| `dispatchedCount` | Messages queued into task pools | Writes succeeded |
+| `processedCount` | Records decided by processing logic | Sink commits |
+| `sinkCommittedCount` | Effects confirmed by sink per definition | All-time unique event IDs |
+| `acknowledgedCount` | Source positions committed in defined scope | Total ack calls |
+| `inFlightCount` | Work lacking terminal/durable status | Automatically FAILED |
+| `rejectedCount` | Records intentionally excluded by policy | Error records needing retry |
+| `quarantinedCount` | Error records durably saved to side outputs | Exceptions logged then lost |
+| `replayedCount` | Events redelivered post-restart/rebalance | New business records |
+| `checkpointNextOffset` | Resume position per partition | Highest fetched position |
 
-Nếu cùng một message được nhận lại ba lần, `fetchedCount` của các attempt có thể tăng thêm ba, nhưng **logical committed unique events** chỉ được tăng theo nghiệp vụ. Vì vậy metric cần scope như `runId`, `partition`, `attemptId`, `checkpointEpoch` và rule version; không dùng `eventId` làm nhãn metric không giới hạn vì cardinality tăng lớn.
+If the same message redelivers three times, attempt-level `fetchedCount` climbs by three, yet **logical committed unique events** increment per business rules. Scope metrics by `runId`, `partition`, `attemptId`, `checkpointEpoch`, and rule version; never put unbounded `eventId` into metric labels.
 
-### Bất biến khi một partition xử lý tuần tự
+### Invariants for Sequential Partition Processing
 
-Với tập offset nguồn đang xét, cần kiểm tra:
+Within the considered source offset range, verify:
 
-- Không có offset được xác nhận trước khi quyết định tương ứng bền vững.
-- `checkpointNextOffset` không vượt qua khoảng trống in-flight chưa xử lý.
-- Mỗi event đã commit có thể truy ra `eventId`/source position và version đầu ra.
-- Replay cùng source và chính sách cho kết quả nghiệp vụ tương đương, kể cả nếu số lượt xử lý thực tế lớn hơn.
+- No offset is acknowledged before its decision/effects are durable.
+- `checkpointNextOffset` never crosses an unfinished in-flight hole.
+- Every committed event traces back to `eventId`/source position and output version.
+- Replaying the same source and policy yields equivalent business outcomes, even if attempt counts rise.
 
-Trong ví dụ Java 17, sau lần 2 checkpoint là 3 nhưng sink đã chứa bốn event: **đó không phải thất thoát**; nó minh họa một output đi trước ack. Sau lần 3, sink vẫn chỉ có năm event duy nhất.
+In the Java 17 demo, after Run 2 the checkpoint stays at 3 while the sink holds four events: **that is not a leak**; it demonstrates output advancing ahead of ack. After Run 3, the sink still holds exactly five unique events.
 
-## 9. Lỗi từng bản ghi: retry hay dead-letter trước khi ack?
+## 9. Per-Record Failures: Retry or Dead-Letter Before Ack?
 
-Một message không parse được có thể khiến partition dừng mãi nếu consumer luôn đọc lại nó. Nhưng tự động ack message lỗi cũng có thể gây **mất bằng chứng**.
+An unparseable message can stall a partition forever if consumers keep re-reading it. Yet blindly acking failing messages risks **losing evidence**.
 
-### 9.1. Lỗi tạm thời
+### 9.1. Transient Errors
 
-Ví dụ database timeout, network chưa sẵn sàng, API tham chiếu trả lỗi. Quy trình phổ biến:
+Examples: database timeouts, transient network drops, lookup API errors. Typical flow:
 
-1. Không xác nhận qua offset đang lỗi.
-2. Retry có giới hạn và backoff, tránh vòng lặp nóng làm nghẽn broker.
-3. Giữ thứ tự per-key/partition khi thứ tự là hợp đồng.
-4. Nếu vượt ngưỡng, áp chính sách dừng partition, retry queue hoặc cách ly riêng có lưu bền vững.
+1. Never ack past the failing offset.
+2. Retry with caps and backoff, avoiding hot loops that hammer brokers.
+3. Preserve per-key/partition order when required by contract.
+4. Past thresholds, apply partition pause, retry-queue, or durable quarantine policies.
 
-Nếu message ở offset 101 lỗi tạm thời, việc xử lý xong offset 102 trên thread khác **không** cho phép ack qua 101.
+If offset 101 fails transiently, finishing offset 102 on another thread **must never** permit acking past 101.
 
-### 9.2. Lỗi dữ liệu không thể tự chữa
+### 9.2. Unrecoverable Data Errors
 
-Ví dụ JSON sai schema, amount không parse được, thiếu khóa định danh. Nếu chính sách cho phép **quarantine**:
+Examples: malformed JSON, unparseable amount, missing identity keys. If policy permits **quarantine**:
 
-1. Lưu bản gốc hoặc con trỏ an toàn tới nguồn, vị trí, reason code, schema/rule version và thời điểm.
-2. Đợi xác nhận side output được ghi bền vững theo giao thức.
-3. Chỉ sau đó mới coi record có một quyết định terminal đủ điều kiện cho checkpoint.
-4. Có công cụ tái xử lý từ quarantine khi dữ liệu được sửa, không tự cộng chồng vào kết quả cũ.
+1. Save the raw payload or safe source pointer, position, reason code, schema/rule version, and timestamp.
+2. Wait for durable side-output write confirmation per protocol.
+3. Only then treat the record as terminal and eligible for checkpoint advancement.
+4. Provide quarantine replay tooling once data is fixed, without double-adding onto old results.
 
-Một log `logger.error(...)` không tự tương đương một dead-letter queue durable. Nếu nguồn không thể replay, checkpoint qua message lỗi trước khi lưu bằng chứng có thể khiến không còn cách khôi phục.
+A `logger.error(...)` statement is not a durable dead-letter queue. If the source cannot replay, checkpointing past bad messages without saving evidence leaves no recovery path.
 
-### 9.3. Sai khác với bản ghi bị filter
+### 9.3. Distinction from Filtered Records
 
-Nếu `status != PAID` và hợp đồng nghiệp vụ chủ động bỏ bản ấy, có thể coi nó là `REJECTED` rồi tiến checkpoint — với điều kiện các metric/decision mà hệ thống hứa sẽ giữ đã được ghi nhận theo chính sách.
+If `status != PAID` and business rules intentionally exclude it, mark it `REJECTED` and advance the checkpoint—provided any contracted metrics/decision logs have persisted per policy.
 
-**Không gọi mọi skip là thành công nghiệp vụ.** Dấu vết phải cho biết event nào đã được xử lý thành công, bị loại đúng chính sách, thất bại cần điều tra hay chưa xử lý.
+**Never call every skip a business success.** Trails must distinguish succeeded, policy-excluded, failed-needing-investigation, and unprocessed events.
 
-## 10. Graceful shutdown khi có in-flight task và timeout
+## 10. Graceful Shutdown Under In-Flight Tasks and Timeouts
 
-Trên một dịch vụ thực, stop không phải lúc nào cũng hoàn thành tức thì. Có thể có task đang chờ DB, đang batch write, hoặc checkpoint lớn chưa kết thúc.
+In real services, stopping is rarely instantaneous. Tasks may await DB writes, batch flushes, or large checkpoints.
 
-Một mô hình điều khiển:
+Control state machine:
 
 ```text
 RUNNING
   -> STOP_REQUESTED
   -> PAUSE_FETCH / QUIESCE
-  -> DRAIN_IN_FLIGHT (có deadline)
+  -> DRAIN_IN_FLIGHT (with deadline)
   -> COMMIT_DURABLE_EFFECTS
   -> COMMIT_SAFE_CHECKPOINT
   -> CLOSE_OWNED_RESOURCES
   -> STOPPED
 ```
 
-Nếu deadline hết mà một task vẫn chưa dừng, an toàn hơn là **không xác nhận offset của task ấy**, giữ checkpoint trước đó và cho attempt sau replay. Với ghi ngoài hệ thống, task cũ vẫn có thể còn tiếp tục trong nền, vì vậy cần **fencing/cancel hợp tác** hoặc cơ chế idempotent/transaction chống việc old attempt ghi muộn.
+If the drain deadline expires with tasks still running, safely **leave those offsets unacknowledged**, retain the prior checkpoint, and let the next run replay. For external writes, lingering background tasks may still finish late—pair with **cooperative cancellation/fencing** or idempotency/transactions blocking stale writes.
 
-### Interruption trong Java
+### Interruption in Java
 
-`Thread.interrupt()` là tín hiệu hợp tác; không bảo đảm tự hủy mọi I/O đang thực hiện. Nếu một API blocking ném `InterruptedException`, tầng điều phối thường cần khôi phục interrupt flag khi thích hợp và không tiếp tục nhận việc mới:
+`Thread.interrupt()` is cooperative; it does not force-abort every blocking I/O call. When blocking APIs throw `InterruptedException`, orchestrators normally restore the interrupt flag appropriately and stop admitting new work:
 
 ```java
 try {
     inFlightFuture.get();
 } catch (InterruptedException interrupted) {
     Thread.currentThread().interrupt();
-    // Báo yêu cầu hủy; cleanup/rollback theo owner.
+    // Signal cancellation; owner performs cleanup/rollback.
     throw interrupted;
 }
 ```
 
-Đây là snippet theo ngữ cảnh, không phải chương trình riêng. Nếu task chạy trên executor, việc gọi `shutdownNow()` chỉ **yêu cầu** interrupt các task; không chứng minh task đã dừng hay sink write đã rollback. Đừng xóa scratch hoặc đóng resource dùng chung khi task vẫn có quyền truy cập.
+This is a contextual snippet, not a standalone program. On executors, `shutdownNow()` merely **requests** interruption; it neither proves tasks stopped nor rolls back sink writes. Never delete scratch files or close shared resources while tasks might still touch them.
 
-Với Java 17, `ExecutorService` được quản lý bằng `shutdown`, `awaitTermination`, `shutdownNow` và các `Future` tương ứng. Nếu pool thuộc service dùng chung, một request không được tự tắt toàn pool khi stop một stream.
+In Java 17, manage owned `ExecutorService` instances with `shutdown`, `awaitTermination`, `shutdownNow`, and `Future` tracking. If a thread pool is shared service-wide, stopping one stream must never shut down the whole pool.
 
-### Stop hook không thay thế giao thức commit
+### Shutdown Hooks Do Not Replace Commit Protocols
 
-Một JVM shutdown hook có thể giúp đặt tín hiệu stop, nhưng không có bảo đảm chạy đầy đủ khi process bị kill cưỡng bức hoặc máy mất điện. Những mốc quan trọng phải được checkpoint thường xuyên **trong vận hành bình thường**; không chỉ làm ở giây cuối trước khi thoát.
+A JVM shutdown hook can flip a stop signal, yet is not guaranteed to complete on forced kills or power loss. Checkpoint critical milestones regularly **during normal operation**—never leave everything for the final second before exit.
 
-## 11. Khôi phục có trạng thái: offset, accumulator và dedup phải nhất quán
+## 11. Stateful Recovery: Offsets, Accumulators, and Dedup Must Align
 
-Với `map`/`filter` stateless, replay message thường chỉ cần bảo đảm side effect idempotent. Nhưng với pipeline chứa:
+For stateless `map`/`filter`, replaying messages mainly needs idempotent side effects. Yet when pipelines retain:
 
-- `seenEventIds` để khử trùng lặp;
-- tổng theo `(region, windowStart)`;
-- trạng thái phiên/session;
-- bảng tham chiếu đã version hóa;
-- watermark và trigger progress;
+- `seenEventIds` for deduplication;
+- totals by `(region, windowStart)`;
+- session state;
+- versioned reference tables;
+- watermarks and trigger progress;
 
-thì checkpoint không thể chỉ lưu offset và bỏ qua state.
+checkpoints cannot save offsets while ignoring state.
 
-Giả sử đã xử lý event 42 và tăng state doanh thu `HCM = 100`, sau đó checkpoint offset được lưu là 43 nhưng snapshot state còn `HCM = 0`. Restart từ 43 sẽ **không đọc lại** event 42, khiến tổng state bị thiếu 100.
+Suppose event 42 added `HCM = 100`, then offset checkpoint saves 43 while state snapshot holds `HCM = 0`. Restarting from 43 **skips** event 42, leaving state short by 100.
 
-Ngược lại, nếu snapshot state đã chứa 100 nhưng nguồn restart lại từ 42 mà không có cơ chế dedup/transaction, event 42 có thể bị cộng thêm lần nữa. Do đó cần checkpoint **nhất quán giữa source offset, keyed state và sink**.
+Conversely, if state holds 100 while the source restarts at 42 without dedup/transactions, event 42 adds again. Align **source offsets, keyed state, and sinks** in checkpoints.
 
-### Checkpoint barrier và snapshot
+### Checkpoint Barriers and Snapshots
 
-Một số streaming engine triển khai barrier/snapshot để ghi lại vị trí nguồn và state ở một mốc nhất quán. Tại recovery, chúng khôi phục các phần tương ứng rồi replay những message sau checkpoint. Với sink transactional, kết quả chỉ được công bố theo checkpoint hoàn tất; với sink idempotent, event lặp được upsert/dedup theo khóa.
+Streaming engines use barriers/snapshots to align source positions and state at consistent cuts. Recovery restores matching components and replays messages post-checkpoint. Transactional sinks reveal outputs only per completed checkpoint; idempotent sinks deduplicate/upsert replayed records by key.
 
-Chi tiết phụ thuộc engine và connector. **Không suy ra exactly-once end-to-end chỉ vì bật checkpoint**: sink, source, external API và dữ liệu tham chiếu đều phải đáp ứng ngữ nghĩa tương ứng.
+Exact guarantees depend on engine and connectors. **Enabling checkpoints does not automatically grant end-to-end exactly-once**: sinks, sources, external APIs, and reference data must all meet matching semantics.
 
-### Cửa sổ thời gian và late event sau restart
+### Time Windows and Late Events Post-Restart
 
-Một event có `eventTime=01:03` nhưng được giao lại lúc 01:15 vẫn thuộc cửa sổ `[01:00,01:05)` nếu quy tắc dựa trên event time. Không nhóm theo thời điểm consumer restart, không tự chuyển sang cửa sổ mới.
+An event with `eventTime=01:03` redelivered at 01:15 still belongs to window `[01:00,01:05)` under event-time rules. Never assign windows from consumer restart time.
 
-Watermark và chính sách allowed lateness quyết định có chấp nhận/sửa cửa sổ cũ hay cách ly event muộn. Sau recovery, state/window expiry phải nhất quán với checkpoint; nếu TTL xóa dedup key quá sớm, duplicate được replay có thể tăng doanh thu.
+Watermarks and allowed lateness govern whether to update old windows or quarantine late records. Post-recovery, state/window expiry must match checkpoints; pruning dedup keys too early lets replayed duplicates inflate revenue.
 
-### Điều chỉnh revision sau khi khôi phục
+### Revision Adjustments After Recovery
 
-Sự kiện mới sửa giao dịch cũ từ HCM 100 thành HN 120 đòi hỏi:
+A new event revising an older transaction from HCM 100 to HN 120 requires:
 
 ```text
-Đóng góp cũ: HCM / window cũ  -> trừ 100
-Đóng góp mới: HN  / window mới -> cộng 120
+Old contribution: HCM / old window -> subtract 100
+New contribution: HN  / new window -> add 120
 ```
 
-Không chỉ dùng `eventId` như “đã thấy rồi nên bỏ” nếu nguồn cho phép revision hợp lệ. Cần lưu bản đóng góp cũ, revision/sequence và chính sách winner, rồi commit hiệu chỉnh cùng checkpoint theo hợp đồng.
+Never treat `eventId` purely as "seen before, ignore" when sources emit valid revisions. Retain prior contributions, revisions/sequences, and winner rules, committing adjustments alongside checkpoints per contract.
 
-## 12. Rebalance và bàn giao partition giữa các worker
+## 12. Rebalancing and Partition Handoff Between Workers
 
-Trong một consumer group, partition có thể chuyển từ worker A sang B khi A dừng, mất heartbeat hoặc hệ thống tăng/giảm số worker.
+In consumer groups, partitions move from worker A to B when A stops, misses heartbeats, or workers scale.
 
-Quy trình mong muốn:
+Desired handoff sequence:
 
-1. Worker A nhận tín hiệu dừng/bàn giao partition.
-2. A ngừng cấp việc mới cho partition, giải quyết phần in-flight trong giới hạn cho phép.
-3. A cố gắng commit tiến độ và state an toàn **nếu còn quyền sở hữu hợp lệ**.
-4. Coordinator xác nhận A không còn quyền xử lý/commit partition.
-5. Worker B nhận partition, lấy checkpoint/state được chọn, rồi tiếp tục từ vị trí đã xác nhận.
-6. Nếu A vẫn hoàn thành tác động cũ muộn, sink/idempotency/fencing phải ngăn nó ghi đè hoặc cộng trùng một cách không hợp lệ.
+1. Worker A receives partition revocation/stop signal.
+2. A stops feeding new work for that partition and resolves bounded in-flight tasks.
+3. A attempts to commit progress and state safely **while still holding valid ownership**.
+4. Coordinator confirms A lost processing/commit authority for the partition.
+5. Worker B receives the partition, loads the selected checkpoint/state, and resumes from the committed position.
+6. If A finishes a stale write late, sink idempotency/fencing prevents overwriting or double-counting.
 
-Một số hệ thống dùng **generation/epoch** hoặc **fencing token** để phân biệt owner hiện tại với attempt cũ. Điều đó đặc biệt quan trọng nếu A bị timeout chứ không thực sự dừng: cả A và B có thể cùng cố ghi.
+Systems use **generations/epochs** or **fencing tokens** to distinguish current owners from stale attempts. This is vital when A hangs rather than cleanly stopping, leaving A and B both trying to write.
 
-### Offset không tự động là “quyền sở hữu”
+### Offsets Are Not Automatically Ownership
 
-Một worker biết `checkpoint.nextOffset = 200` không có nghĩa nó được commit 201 sau khi đã mất partition. Phải phối hợp với quyền sở hữu/generation của consumer group và giao thức nguồn.
+Knowing `checkpoint.nextOffset = 200` does not grant worker A permission to commit 201 after losing the partition. Coordinate with group ownership/generation and source protocols.
 
-Trong xử lý phân tán, giữ đúng checkpoint per partition là cần thiết nhưng chưa đủ. Cần kết hợp:
+In distributed execution, per-partition checkpoints are necessary yet insufficient. Combine:
 
-- Định danh partition/tenant, tránh nhầm namespace.
-- Checkpoint/version nhất quán với keyed state.
-- Lựa chọn attempt có quyền commit.
-- Idempotent hoặc transactional sink.
-- Truy vết source offset và event ID để đối soát.
-- Quy tắc xác nhận output durable trước khi tiến checkpoint.
+- Partition/tenant identification to avoid namespace collisions.
+- Checkpoints/versions aligned with keyed state.
+- Attempt fencing on commits.
+- Idempotent or transactional sinks.
+- Source offset and event ID provenance for reconciliation.
+- Durable output confirmation before advancing checkpoints.
 
-## 13. Batch so với streaming: cùng nguyên tắc, khác điểm tiếp tục
+## 13. Batch vs. Streaming: Shared Principles, Different Resume Points
 
-Trong batch hữu hạn, vị trí tiếp tục có thể là:
+In finite batches, resume points may be:
 
-- File/manifest đã hoàn tất.
-- Chunk/partition index được commit.
-- Offset bản ghi hoặc byte position có thể seek một cách chính xác.
-- Transaction ID/batch ID và output staging manifest.
+- Completed files/manifests.
+- Committed chunks/partition indices.
+- Seekable record offsets or byte positions.
+- Transaction/batch IDs and output staging manifests.
 
-Trong streaming không giới hạn, vị trí tiếp tục thường là checkpoint per partition, offset/cursor của nguồn hoặc savepoint của engine.
+In unbounded streaming, resume points are typically per-partition checkpoints, source offsets/cursors, or engine savepoints.
 
-| Khía cạnh | Batch hữu hạn | Streaming liên tục |
+| Aspect | Finite Batch | Continuous Streaming |
 | --- | --- | --- |
-| Phạm vi đầu vào | File snapshot, manifest, tập offset hữu hạn | Nguồn thay đổi liên tục |
-| Điểm dừng tự nhiên | Cuối batch/chunk | Cần tín hiệu stop, savepoint/checkpoint |
-| Tác động tạm | Spill file, staging report | Buffer, keyed/window state, checkpoint |
-| Vị trí tiếp tục | File/chunk/cursor đã commit | Offset/checkpoint per partition |
-| Lỗi cuối job | Retry chunk hoặc toàn batch | Replay từ checkpoint |
-| Commit output | Staging → validate → publish | Sink upsert/transaction/checkpoint-aware |
-| Chênh lệch số lượng | Input manifest vs accepted/rejected/failed | Đối chiếu theo offset range hoặc checkpoint epoch |
-| Rủi ro khi dừng | File output nửa chừng, dữ liệu tạm bỏ lại | In-flight mất ack, duplicate và state chưa nhất quán |
+| Input scope | File snapshots, manifests, finite offset sets | Continuously evolving sources |
+| Natural end | End of batch/chunk | Requires stop signal, savepoint/checkpoint |
+| Temporary state | Spill files, staging reports | Buffers, keyed/window state, checkpoints |
+| Resume point | Committed file/chunk/cursor | Per-partition offset/checkpoint |
+| Failure handling | Retry chunk or full batch | Replay from checkpoint |
+| Output commit | Staging → validate → publish | Sink upsert/transaction/checkpoint-aware |
+| Count reconciliation | Input manifest vs. accepted/rejected/failed | By offset range or checkpoint epoch |
+| Stop risk | Half-written output files, dangling temp data | Unacked in-flight work, duplicates, skewed state |
 
-**Không lưu vị trí tiếp tục bằng “số dòng đã đọc” nếu parser không giữ quan hệ một-một với dữ liệu nguồn.** Ví dụ CSV có trường chứa newline, file bị nén hoặc API phân trang dùng opaque cursor có thể khiến số dòng không đủ để seek chính xác. Nếu không có cursor ổn định, checkpoint theo **chunk/file có checksum/manifest** đôi khi đáng tin hơn một offset tự dựng.
+**Never store resume position as "lines read" if the parser lacks a one-to-one mapping to source records.** Embedded newlines in CSVs, compressed streams, or opaque paginated API cursors prevent line counts from seeking accurately. Without stable cursors, **checksummed chunk/file manifests** can be far safer than fragile custom offsets.
 
-## 14. Backpressure, lưu lượng và giới hạn shutdown
+## 14. Backpressure, Throughput, and Shutdown Limits
 
-Khi tốc độ vào cao hơn tốc độ xử lý, consumer có thể có nhiều bản đã fetch nhưng chưa hoàn tất. Một lúc dừng, số lượng in-flight/queued có thể lớn. Nếu cố drain vô hạn, deploy/scale-down sẽ kéo dài; nếu kill ngay, nhiều bản phải replay.
+When intake outpaces processing, consumers hold many fetched-yet-unfinished records. At stop time, in-flight/queued depths can be huge. Draining indefinitely delays deployments/scale-ins; killing immediately forces heavy replays.
 
-Cần có chính sách giới hạn:
+Configure explicit bounds:
 
-| Thông số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| `maxInFlight` | Số message cho phép đồng thời chưa có tác động bền vững |
-| `pollBatchSize` | Số message một lần lấy từ nguồn |
-| `drainDeadline` | Thời gian dành cho tác vụ đang chạy sau stop |
-| `checkpointInterval` | Khoảng giữa những lần checkpoint bình thường |
-| `retryBudget` | Giới hạn retry/backoff trước khi quarantine hoặc dừng |
-| `maxUncommittedDistance` | Khoảng cách giữa read cursor và checkpoint đã xác nhận |
-| `allowedLateness` | Khoảng sự kiện muộn còn được xử lý cho window |
-| `stateRetention` | TTL theo yêu cầu replay, dedup, correction và windows |
-| `rebalanceTimeout` | Khoảng bàn giao partition phù hợp giao thức nhóm consumer |
+| `maxInFlight` | Maximum concurrent messages lacking durable effects |
+| `pollBatchSize` | Records fetched per poll |
+| `drainDeadline` | Time allotted to drain running tasks after stop |
+| `checkpointInterval` | Normal interval between periodic checkpoints |
+| `retryBudget` | Retry/backoff cap before quarantine or halt |
+| `maxUncommittedDistance` | Gap allowed between read cursor and committed checkpoint |
+| `allowedLateness` | Late window acceptance span |
+| `stateRetention` | TTL matching replay, dedup, correction, and window needs |
+| `rebalanceTimeout` | Partition handoff budget per consumer group protocol |
 
-Không chọn con số cứng mà không có căn cứ. Với một workload, drain 30 giây có thể đủ; workload khác có transaction hoặc checkpoint dài hơn. Quan trọng là **khi không đủ thời gian vẫn giữ checkpoint an toàn**, không xác nhận các record dở dang chỉ để tắt nhanh.
+Never pick hardcoded numbers without justification. One workload drains in 30 seconds; another with long transactions/checkpoints takes more. Crucially, **when time runs out, keep checkpoints safe**—never ack unfinished records just to exit faster.
 
-### Hạn chế nạp sẵn
+### Limiting Prefetching
 
-Nếu `readCursor - committedCursor` tăng nhanh, đây là tín hiệu backlog chưa hoàn tất. Có thể tạm pause source, giới hạn in-flight, điều chỉnh số worker, xử lý hot key hoặc giảm downstream latency. Nhưng việc tăng tốc không được thay đổi thứ tự ack an toàn hoặc nhân đầu ra.
+Rapid growth in `readCursor - committedCursor` signals accumulating unfinished work. Pause sources, cap in-flight items, tune workers, address hot keys, or cut sink latency. Acceleration must never compromise safe ack order or duplicate outputs.
 
-### Không giải phóng state quá sớm
+### Never Prune State Too Early
 
-Nếu vừa dừng consumer vừa xóa toàn bộ `seenEventIds` và window state, một retry sau restart có thể đếm duplicate dù offset hợp lệ. Trạng thái cần sống qua restart phải được checkpoint hoặc duy trì ở sink/store đúng retention; dọn dữ liệu tạm là thao tác khác.
+Wiping all `seenEventIds` and window state during shutdown lets post-restart retries double-count despite valid offsets. State needed across restarts must checkpoint or persist durably with proper retention; cleaning temporary scratch is separate.
 
-## 15. Metric và dấu vết giúp kiểm chứng resume
+## 15. Metrics and Traces for Verifying Resume Behavior
 
-Một báo cáo vận hành tối thiểu nên bao gồm:
+A minimal operational report should track:
 
-| Metric / trường | Mục đích |
+| Metric / Field | Purpose |
 | --- | --- |
-| `source_partition` và `owner_epoch` | Xác định partition/attempt có quyền xử lý |
-| `fetched_position` | Biết nguồn đã trả tới đâu |
-| `checkpoint_next_offset` | Vị trí sẽ đọc lại khi restart |
-| `last_checkpoint_time` / `duration` | Phát hiện checkpoint chậm hoặc thất bại |
-| `in_flight_count`, `queued_count` | Dự báo thời gian drain và lượng replay có thể có |
-| `sink_committed_events` | Số tác động nguồn đã cam kết theo đơn vị thích hợp |
-| `replay_count`, `dedup_hit_count` | Theo dõi tác động của restart/rebalance |
-| `gap_blocked_offset` | Offset đầu tiên cản checkpoint tiến tới |
-| `quarantine_committed_count` | Số bản lỗi đã được lưu bền trước ack |
-| `state_bytes`, `active_windows` | Chi phí stateful recovery và TTL |
-| `event_time_lag`, `processing_lag` | Phân biệt sự kiện đến muộn với backlog xử lý |
-| `stop_requested_at`, `drain_duration` | Giám sát việc dừng có kiểm soát |
-| `shutdown_timeout_count` | Số lần không drain xong theo deadline |
-| `commit_unknown_count` | Lỗi không rõ sink commit thành công hay chưa |
+| `source_partition` and `owner_epoch` | Identify authoritative partition/attempt |
+| `fetched_position` | How far the source has delivered |
+| `checkpoint_next_offset` | Where restart will resume |
+| `last_checkpoint_time` / `duration` | Catch slow or failing checkpoints |
+| `in_flight_count`, `queued_count` | Estimate drain time and potential replay volume |
+| `sink_committed_events` | Committed source effects in appropriate units |
+| `replay_count`, `dedup_hit_count` | Measure restart/rebalance impact |
+| `gap_blocked_offset` | First offset blocking checkpoint progression |
+| `quarantine_committed_count` | Error records durably persisted pre-ack |
+| `state_bytes`, `active_windows` | Stateful recovery footprint and TTLs |
+| `event_time_lag`, `processing_lag` | Separate late events from processing backlog |
+| `stop_requested_at`, `drain_duration` | Monitor graceful shutdowns |
+| `shutdown_timeout_count` | Instances missing drain deadlines |
+| `commit_unknown_count` | Ambiguous sink commit outcomes |
 
-**Đừng dùng giá trị tuyệt đối của offset như số event duy nhất đã hoàn tất.** Offset có thể có khoảng trống, phân vùng độc lập, retention khác nhau hoặc được reset theo nguồn. Nếu cần lượng bản ghi, phải đếm theo phạm vi nguồn/record xác nhận, không lấy một phép trừ offset mà không hiểu semantics.
+**Never treat raw offset deltas as unique completed event counts.** Offsets can have gaps, independent partitions, retention drops, or source resets. Count processed records explicitly within confirmed scopes rather than subtracting offsets blindly.
 
-### Mẫu nhật ký có cấu trúc
+### Structured Log Pattern
 
 ```text
 run=stream-20261129-A partition=p0 ownerEpoch=17
@@ -777,87 +777,87 @@ run=stream-20261129-A partition=p0 ownerEpoch=17
 action=STOPPED checkpointNext=103 status=PARTIAL_DRAIN
 ```
 
-Các giá trị minh họa; nếu không thể commit sau drain, checkpoint có thể giữ ở 101. Điều quan trọng là log **phân biệt trạng thái** và không gọi `PARTIAL_DRAIN` là “đã xử lý hết”.
+Values are illustrative; if draining fails to commit anything, the checkpoint stays at 101. Crucially, logs **distinguish partial states** and never report `PARTIAL_DRAIN` as "everything processed."
 
-Khi log chứa event ID, nguồn lỗi hoặc thông tin nhạy cảm, cần tuân thủ chính sách bảo vệ và thời hạn lưu; không đưa payload thanh toán thô vào metric label/cardinality cao.
+When logs include event IDs, error sources, or sensitive details, enforce data-protection and retention policies; never put raw payment payloads into high-cardinality metric labels.
 
-## 16. Các lỗi thiết kế thường gặp
+## 16. Common Design Pitfalls
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Commit `lastFetchedOffset + 1` | Bỏ qua message còn trong queue | Commit tiền tố đã xử lý/ghi bền |
-| Ack trước khi ghi sink | Crash gây mất kết quả | Chọn ngữ nghĩa rõ; thường commit kết quả trước rồi ack |
-| Ghi sink nhưng không idempotent | Replay có thể tăng doanh thu | Key/transaction/upsert hoặc correction có version |
-| Lấy offset lớn nhất của mọi partition | Bỏ qua dữ liệu ở partition có tiến độ thấp | Checkpoint riêng từng partition |
-| Commit `maxCompletedOffset` khi xử lý song song | Bỏ qua lỗ hổng offset chưa hoàn tất | Dùng contiguous completion prefix |
-| Chỉ lưu offset mà không snapshot state | Sau restart mất tổng/dedup state | Checkpoint source position và state nhất quán |
-| Hủy task bằng interrupt rồi cho là đã rollback | Task cũ có thể còn ghi | Dừng hợp tác, fencing, idempotent/transactional sink |
-| Gặp poison event thì ack và log | Mất khả năng tái xử lý có kiểm chứng | Durable quarantine/DLQ trước ack |
-| Retry không backoff, không giới hạn | Hot loop, nghẽn partition | Retry budget, backoff, cảnh báo |
-| Xóa state dedup khi stop | Replay sau restart đếm duplicate | Retention và checkpoint phù hợp |
-| Dùng processing time thay event time khi replay | Sự kiện rơi vào sai window | Giữ `Instant` và window theo event time |
-| Báo “exactly-once” vì không thấy duplicate trong test | Hứa sai khi crash giữa commit–ack | Kiểm thử failure windows và toàn source–state–sink |
-| Coi commit response timeout là chắc chắn thất bại | Retry có thể tạo tác động trùng | Trạng thái commit unknown, truy vấn/idempotency key |
-| Quên quyền sở hữu partition khi rebalance | Worker cũ commit sau worker mới | Generation/epoch và fencing |
-| Xóa checkpoint cùng scratch | Không thể tiếp tục an toàn | Phân biệt dữ liệu tạm với trạng thái phục hồi |
-| Chỉ kiểm tra happy path | Lỗi chỉ xuất hiện khi deploy/restart | Fault injection giữa mọi bước |
+| Committing `lastFetchedOffset + 1` | Skips queued messages | Commit prefix safely processed/persisted |
+| Acking before sink write | Crashes lose results | Clarify semantics; usually commit effects before ack |
+| Non-idempotent sink writes | Replays inflate revenue | Keys/transactions/upserts or versioned corrections |
+| Using max offset across partitions | Skips lagging partitions | Checkpoint per partition |
+| Committing `maxCompletedOffset` under concurrency | Skips unfinished holes | Track contiguous completion prefix |
+| Saving offsets without state snapshots | Restarts lose sums/dedup | Checkpoint source positions and state consistently |
+| Interrupting tasks and assuming rollback | Stale tasks may still write | Cooperative stop, fencing, idempotent/transactional sinks |
+| Acking and logging poison events | Loses recoverable evidence | Durable quarantine/DLQ pre-ack |
+| Unbounded retries without backoff | Hot loops, stalled partitions | Retry budgets, backoff, alerts |
+| Clearing dedup state on stop | Post-restart replays double-count | Proper retention and checkpoints |
+| Using processing time instead of event time on replay | Events land in wrong windows | Preserve `Instant` and event-time windowing |
+| Claiming "exactly-once" because happy tests lack duplicates | Breaks on mid-commit crashes | Inject faults across entire source–state–sink path |
+| Treating commit timeout as guaranteed failure | Retries duplicate effects | Unknown commit state; query/idempotency keys |
+| Ignoring partition ownership on rebalance | Old worker commits past new worker | Generations/epochs and fencing |
+| Deleting checkpoints with temp scratch | Breaks safe resumption | Separate scratch from recovery state |
+| Testing only happy paths | Bugs surface only on deploys/restarts | Fault injection between every step |
 
-## 17. Kiểm thử stop–resume và bất biến end-to-end
+## 17. Stop–Resume Testing and End-to-End Invariants
 
-Các test nên cố tình tạo lỗi ở **mọi khoảng giữa những hành động quan trọng**, không chỉ lúc toàn pipeline kết thúc.
+Tests must inject failures **between every critical step**, never only at the happy end of a run.
 
-| Ca kiểm thử | Thao tác | Kết quả kỳ vọng |
+| Test Case | Action | Expected Outcome |
 | --- | --- | --- |
-| Dừng lúc không có việc | Gửi stop khi in-flight rỗng | Checkpoint không đổi, đóng resource đúng |
-| Dừng sau một event | Sink commit rồi checkpoint thành công | Resume từ offset kế tiếp |
-| Dừng khi batch đã fetch xa | Fetch tới 100 nhưng mới commit tới 70 | Restart từ checkpoint 70, không từ cursor 100 |
-| Crash trước sink | Đọc event nhưng chưa ghi | Offset không tiến, event được đọc lại |
-| Crash sau sink trước ack | Sink đã ghi, checkpoint chưa tiến | Replay và idempotent sink không nhân tổng |
-| Crash sau checkpoint | Cả sink/state đã commit tương ứng | Resume ở offset kế tiếp, không mất dữ liệu |
-| Out-of-order completion | 10,12,13 xong; 11 pending | Không commit vượt 11 |
-| Một partition chậm | p0 đã đến 100, p1 mới 20 | Checkpoint độc lập cho p0/p1 |
-| Poison event | Sai schema không thể sửa tại chỗ | Durable quarantine rồi mới ack theo policy |
-| Transient sink outage | Ghi DB lỗi tạm | Retry/backoff, không ack trước commit |
-| Sink commit response timeout | Không biết ghi đã xảy ra chưa | Tra idempotency/commit marker, không cộng mù |
-| Graceful stop timeout | Task chưa dừng khi deadline hết | Giữ offset chưa ack, không xóa resource task còn dùng |
-| Rebalance song song | A chưa dừng khi B nhận partition | Owner fencing; không ghi sai/commit chồng |
-| Replay sau TTL | Dedup state đã xóa | Hành vi đúng giới hạn retention công bố |
-| Late event | Event thuộc window cũ đến sau trigger | Đúng policy watermark/allowed lateness |
-| Correction thay region | Bản mới đổi HCM sang HN | Trừ nhóm cũ, cộng nhóm mới, output version đúng |
-| Recovery checkpoint/state | Restore cùng offset và keyed state | Không mất/nhân đóng góp |
-| Đổi rule/reference version | Restart với cấu hình mới | Pin version hoặc ghi nhận backfill có chủ ý |
-| Nhiều attempt | Attempt A crash, B commit | Final metrics không cộng hai attempt chồng |
-| Source retention hết | Checkpoint trỏ vị trí không còn | Không silently seek latest; có quy trình restore/backfill hoặc báo BLOCKER |
+| Stop when idle | Request stop with empty in-flight | Checkpoint unchanged, resources closed cleanly |
+| Stop after one event | Sink commits, then checkpoint succeeds | Resumes at next offset |
+| Stop with far-fetched buffer | Fetched to 100, committed only to 70 | Restarts at checkpoint 70, never cursor 100 |
+| Crash before sink | Read event without writing | Offset unchanged, event re-read |
+| Crash post-sink pre-ack | Sink wrote, checkpoint lagged | Replay + idempotent sink avoids double-counting |
+| Crash post-checkpoint | Both sink/state committed consistently | Resumes at next offset, zero loss |
+| Out-of-order completion | 10, 12, 13 done; 11 pending | Never commits past 11 |
+| One slow partition | p0 at 100, p1 at 20 | Independent p0/p1 checkpoints |
+| Poison event | Unfixable malformed schema | Durable quarantine before ack per policy |
+| Transient sink outage | Temporary DB failure | Retry/backoff, never ack pre-commit |
+| Sink commit timeout | Uncertain commit status | Check idempotency/commit marker, never blind-add |
+| Graceful stop timeout | Task misses deadline | Keep offset unacked, don't wipe resources still in use |
+| Concurrent rebalance | A still running as B acquires partition | Owner fencing; no conflicting writes/commits |
+| Post-TTL replay | Dedup state expired | Matches documented retention limits |
+| Late event | Old-window event arrives post-trigger | Matches watermark/allowed-lateness policy |
+| Region-changing correction | New revision moves HCM to HN | Retracts old group, adds new, proper output version |
+| Checkpoint/state recovery | Restore aligned offsets and keyed state | Zero lost or duplicated contributions |
+| Rule/ref version upgrade | Restart with new config | Pinned versions or intentional tracked backfill |
+| Multi-attempt execution | Attempt A crashes, B commits | Final metrics never sum overlapping attempts |
+| Expired source retention | Checkpoint points to deleted offset | Never silently seek latest; trigger restore/backfill or BLOCKER |
 
-### Bất biến kiểm chứng
+### Verification Invariants
 
-**Bất biến 1 — Ack không vượt kết quả bền vững:**
+**Invariant 1 — Acks never overtake durable outcomes:**
 
-Với checkpoint theo tiền tố của một partition, tất cả vị trí trước `checkpointNext` trong phạm vi cần xử lý đều đã có quyết định cuối và những tác động được yêu cầu đã commit theo chính sách.
+For prefix-based partition checkpoints, all positions before `checkpointNext` within processing scope have reached final decisions and required effects committed per policy.
 
-**Bất biến 2 — Bảo toàn đầu ra nghiệp vụ:**
+**Invariant 2 — Business output conservation:**
 
-Nếu mỗi logical payment chỉ đóng góp một amount sau dedup/revision, tổng tiền trong sink phải bằng tổng đóng góp cuối cùng, không phụ thuộc số lần retry hay số attempt.
+If each logical payment contributes one amount post-dedup/revision, sink totals equal the sum of final contributions regardless of retries or attempt counts.
 
-**Bất biến 3 — Phục hồi tại checkpoint:**
+**Invariant 3 — Checkpoint recovery:**
 
-Khi khôi phục từ `checkpointNext`, phần tử chưa được xác nhận phải được đọc lại hoặc phục hồi bằng một cơ chế tương đương được chứng minh đúng. Không tự coi “đã fetch” là “đã hoàn tất”.
+On resuming from `checkpointNext`, unacknowledged items re-read or recover via an equivalent proven mechanism—never treating "fetched" as "finished."
 
-**Bất biến 4 — Phân vùng độc lập:**
+**Invariant 4 — Partition independence:**
 
-Mỗi partition có checkpoint và owner rõ. Không được commit vị trí của partition B bằng progress quan sát từ partition A.
+Every partition keeps distinct checkpoints and owners. Never commit partition B's position from progress observed on partition A.
 
-**Bất biến 5 — Trạng thái nhất quán:**
+**Invariant 5 — Consistent state:**
 
-Nếu keyed/window state đã phản ánh event trước checkpoint, source offset và sink phải tương ứng. Nếu replay, phải có chống trùng/correction theo đúng ngữ nghĩa.
+If keyed/window state reflects pre-checkpoint events, source offsets and sinks align. On replay, deduplication/corrections match exact semantics.
 
-**Bất biến 6 — Ngữ nghĩa lỗi rõ ràng:**
+**Invariant 6 — Explicit failure semantics:**
 
-Một bản ghi bị loại/quarantine chỉ đủ điều kiện ack nếu quyết định cuối mà hệ thống hứa bảo toàn đã được ghi bền vững; pending retry không được bị coi là success.
+Excluded/quarantined records become eligible for ack only once promised final decisions are durably persisted; pending retries never count as successes.
 
-### Fault injection theo thứ tự
+### Sequential Fault Injection
 
-Một cách thiết kế test là chèn lỗi ngay sau từng thao tác:
+Design tests by injecting failures immediately after each step:
 
 ```text
 poll -> decode -> validate -> transform -> sink write
@@ -865,52 +865,51 @@ poll -> decode -> validate -> transform -> sink write
      -> release ownership
 ```
 
-Ở mỗi điểm, khởi tạo lại cùng input/checkpoint/sink theo mô hình lưu bền. So sánh tập `(eventId, revision, committedContribution)` và tổng theo key. **Đừng chỉ so số message đã đọc**, vì replay theo at-least-once có thể khiến số lượt đọc cao hơn nhưng kết quả cuối vẫn đúng.
+At every injection point, restart from persisted input/checkpoint/sink state. Compare `(eventId, revision, committedContribution)` sets and per-key sums. **Never compare only message read counts**, since at-least-once replays raise read counts while final outputs remain exact.
 
-## 18. Bài tập vận dụng
+## 18. Practice Exercise
 
-Một hệ thống DATA_PROCESSING có ba partition sự kiện đơn hàng. Mỗi event có `tenantId`, `eventId`, `revision`, `region`, `status`, `amount`, `eventTime`, `partitionId` và `offset`. Pipeline:
+A DATA_PROCESSING system has three order-event partitions. Each event carries `tenantId`, `eventId`, `revision`, `region`, `status`, `amount`, `eventTime`, `partitionId`, and `offset`. Pipeline:
 
 ```text
 poll source
   -> parse / normalize
-  -> resolve duplicate + revision
-  -> join reference version theo event time
+  -> resolve duplicates + revisions
+  -> join reference version by event time
   -> filter status PAID
-  -> groupBy(region, tumbling 5-minute window)
+  -> groupBy(region, 5-minute tumbling window)
   -> update state
   -> sink upsert / correction
   -> checkpoint source position + state
 ```
 
-Các điều kiện:
+Conditions:
 
-- Partition p0 đã fetch tới offset 149 nhưng chỉ các offset 100–119 có tác động durable; 120 đang retry, 121–130 đã có tác động sink.
-- Partition p1 đã commit `nextOffset=57` và không có in-flight.
-- Partition p2 đang rebalance, worker cũ A có một HTTP write chưa có xác nhận; worker mới B chuẩn bị nhận partition.
-- Một sự kiện có cùng `eventId` được replay sau restart; một sự kiện khác mang revision mới sửa khu vực và số tiền.
-- Consumer cần hỗ trợ cả dừng để deploy lẫn dừng do mất kết nối sink.
+- Partition p0 fetched up to offset 149, yet only offsets 100–119 have durable effects; 120 is retrying, while 121–130 already wrote sink effects.
+- Partition p1 committed `nextOffset=57` with zero in-flight.
+- Partition p2 is rebalancing: old worker A has an unconfirmed HTTP write while new worker B prepares to take over.
+- One event replays with the same `eventId` after restart; another carries a new revision updating region and amount.
+- The consumer must handle both planned deployment stops and stops triggered by sink outages.
 
-Yêu cầu:
+Requirements:
 
-1. Định nghĩa rõ `readCursor`, `processed`, `sinkCommitted`, `checkpointNext` và `inFlight`. Với p0, checkpoint cao nhất có thể xác nhận là bao nhiêu nếu offset 120 vẫn chưa hoàn tất?
-2. Vẽ state machine `RUNNING → STOP_REQUESTED → QUIESCING → DRAINING → CHECKPOINTING → STOPPED`, thêm nhánh `STOPPED_INCOMPLETE` khi quá deadline.
-3. Thiết kế cấu trúc checkpoint theo `(tenantId, partitionId, ownerEpoch)` và lưu vị trí kế tiếp, rule/reference version cùng state liên quan.
-4. Thiết kế hàng đợi task bất đồng bộ và thuật toán **contiguous ack prefix** không commit qua offset đang retry. Giải thích vì sao `max(completedOffset)` sai.
-5. Chọn chính sách cho `BAD_AMOUNT`, `UNKNOWN_REGION`, sink timeout và DLQ unavailable. Trường hợp nào được ack, trường hợp nào phải giữ offset?
-6. Giả lập crash sau khi sink commit nhưng trước ack. Đề xuất khóa idempotency bền vững và cách kiểm tra duplicate cùng ID nhưng payload khác.
-7. Mô tả cách A nhường p2 cho B, sử dụng owner epoch/fencing để ngăn callback đến muộn của A tạo đầu ra sai.
-8. Thiết kế checkpoint state cho `seenEventIds` và tổng theo `(region, windowStart)`, có watermark, TTL, allowed lateness và correction.
-9. Nêu chính sách khi source checkpoint chỉ tới offset đã bị retention xóa. Khi nào cần báo lỗi, restore từ snapshot khác hoặc backfill thay vì âm thầm bắt đầu từ “latest”?
-10. Đề xuất ít nhất tám metric, bao gồm gap offset, checkpoint lag, drain duration, replay count, dedup hit, commit-unknown, late event và active state bytes.
-11. Viết ít nhất mười test/fault injection, gồm crash trước/sau sink, dừng khi in-flight rỗng, dừng timeout, out-of-order completion, rebalance, poison event, recovery state và correction.
-12. Đề xuất cách đối chiếu số logical event/đóng góp cuối trong sink sau hai lần deploy/restart khác nhau mà không cộng trùng attempt counters.
+1. Clearly define `readCursor`, `processed`, `sinkCommitted`, `checkpointNext`, and `inFlight`. For p0, what is the highest commit-eligible checkpoint if offset 120 remains unfinished?
+2. Sketch the state machine `RUNNING → STOP_REQUESTED → QUIESCING → DRAINING → CHECKPOINTING → STOPPED`, adding `STOPPED_INCOMPLETE` on deadline expiry.
+3. Design a checkpoint schema keyed by `(tenantId, partitionId, ownerEpoch)` storing next position, rule/reference versions, and associated state.
+4. Design an async task queue and **contiguous ack prefix** algorithm that never commits past retrying offsets. Explain why `max(completedOffset)` fails.
+5. Choose policies for `BAD_AMOUNT`, `UNKNOWN_REGION`, sink timeouts, and DLQ unavailability. Which cases may ack, and which must hold offsets?
+6. Simulate a crash after sink commit yet before ack. Propose durable idempotency keys and checks for same-ID differing-payload duplicates.
+7. Describe how A hands p2 to B using owner epochs/fencing to prevent late callbacks from A corrupting outputs.
+8. Design checkpointed state for `seenEventIds` and `(region, windowStart)` totals with watermarks, TTLs, allowed lateness, and corrections.
+9. Define a policy when source checkpoints point to retention-expired offsets. When must you fail, restore from snapshots, or backfill instead of silently jumping to "latest"?
+10. Propose at least eight metrics covering gap offsets, checkpoint lag, drain duration, replays, dedup hits, commit-unknowns, late events, and active state bytes.
+11. List at least ten tests/fault injections covering pre/post-sink crashes, idle stops, stop timeouts, out-of-order completion, rebalances, poison events, state recovery, and corrections.
+12. Propose how to reconcile logical events and final sink contributions across two restarts without double-counting attempt metrics.
 
-**Tiêu chí hoàn thành:** một reviewer có thể chỉ ra **vị trí tiếp tục an toàn cho từng partition**, lý do offset ấy đã được phép xác nhận, tác động nào còn có thể bị replay, state/sink nào cần khôi phục và cách chứng minh không mất hoặc nhân dữ liệu nghiệp vụ.
+**Completion criteria:** a reviewer can identify the **safe resume position per partition**, why that offset was eligible, which effects may still replay, which state/sink entries must recover, and how zero lost or duplicated business data is proved.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Dừng có kiểm soát là một giao thức giữ nhất quán, không phải chỉ gọi `stop()`.** Phải ngừng nhận công việc mới, giải quyết in-flight theo deadline, chốt kết quả và trạng thái bền vững rồi xác nhận **tiền tố offset an toàn**; khi restart chỉ tiếp tục theo checkpoint đã commit và chính sách replay, không theo vị trí poll xa nhất.
+**Graceful shutdown is a consistency protocol, not merely calling `stop()`.** Stop admitting new work, resolve in-flight items within deadlines, finalize durable effects and state, and commit only **safe offset prefixes**; on restart, resume strictly from committed checkpoints and replay policies rather than the farthest polled cursor.
 
-Trong DATA_PROCESSING, offset thuộc từng partition và không thay cho event ID; state theo khóa/cửa sổ, dedup, watermark, TTL và sink phải khớp tiến độ nguồn. Ghi sink trước ack giúp tránh bỏ sót theo hướng at-least-once nhưng đòi hỏi idempotency/transaction để xử lý phát lại. **Một pipeline đáng tin có thể giải thích chính xác bản ghi nào đã bền vững, bản ghi nào phải chạy lại, ai còn quyền commit và kết quả nào được công bố sau mọi lần dừng, lỗi hoặc rebalance.**
-
+In DATA_PROCESSING, offsets belong per partition and never substitute for event IDs; keyed/window state, dedup, watermarks, TTLs, and sinks must align with source progress. Writing sinks before acking avoids drops under at-least-once delivery yet demands idempotency/transactions to survive replays. **A trustworthy pipeline can account precisely for which records are durable, which must replay, who holds commit authority, and which outputs stand published after any stop, crash, or rebalance.**

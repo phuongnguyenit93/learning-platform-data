@@ -1,19 +1,19 @@
-# Truyền provider vào child module và khai báo configuration_aliases
+# Passing Providers into Child Modules and Declaring `configuration_aliases`
 
-**Chương: Provider và Registry**
+**Chapter: Providers and Registry**
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, người học thực hành quản lý hạ tầng bằng Terraform và HCL, từ provider, resource, module đến quy trình plan/apply và đồ thị phụ thuộc. Khi một hệ thống được chia thành nhiều module hoặc triển khai trên nhiều vùng, mỗi module cần nhận đúng cấu hình provider để tạo, đọc, cập nhật và xóa tài nguyên trên nền tảng đích. Truyền provider rõ ràng giúp module con tái sử dụng được, tránh cấu hình sai vùng hoặc tài khoản và giữ quyền kiểm soát kết nối ở root module.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, learners practice managing infrastructure with Terraform and HCL, from providers, resources, and modules to `plan`/`apply` workflows and the dependency graph. When a system is divided into multiple modules or deployed across multiple regions, each module must receive the right provider configuration to create, read, update, and delete resources on the target platform. Explicit provider passing keeps child modules reusable, avoids targeting the wrong region or account, and keeps connection control in the root module.
 
-Bài học này giải thích cách Terraform kế thừa cấu hình provider mặc định, cách truyền provider qua đối số **providers** của khối **module**, và cách khai báo **configuration_aliases** khi module con cần nhiều cấu hình của cùng một provider. Các ví dụ dùng AWS provider để minh họa triển khai hai VPC ở hai vùng; nguyên tắc tương tự áp dụng cho những provider khác có hỗ trợ nhiều configuration.
+This lesson explains how Terraform inherits default provider configurations, how to pass providers via the **providers** argument of a **module** block, and how to declare **configuration_aliases** when a child module needs multiple configurations of the same provider. Examples use the AWS provider to illustrate deploying two VPCs in two regions; the same principles apply to other providers that support multiple configurations.
 
-## 1. Phân biệt provider requirement và provider configuration
+## 1. Distinguishing Provider Requirement and Provider Configuration
 
-Trước khi truyền provider, cần phân biệt hai khái niệm thường bị gọi chung là “provider”:
+Before passing providers, distinguish two concepts commonly referred to together as "provider":
 
-- **Provider requirement** xác định module sử dụng provider nào, địa chỉ nguồn của provider và các ràng buộc phiên bản. Phần này được khai báo trong khối **terraform.required_providers**.
-- **Provider configuration** chứa các thiết lập để provider kết nối và thao tác với nền tảng, ví dụ region, endpoint, credential hoặc subscription. Phần này được khai báo trong khối **provider**.
+- **Provider requirement** specifies which provider a module uses, its source address, and version constraints. This is declared in the **terraform.required_providers** block.
+- **Provider configuration** contains settings for the provider to connect and interact with the platform, such as region, endpoint, credentials, or subscription. This is declared in a **provider** block.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 terraform {
@@ -30,17 +30,17 @@ provider "aws" {
 }
 ~~~
 
-Khối **required_providers** nói rằng module cần AWS provider từ **hashicorp/aws** với phiên bản tương thích ràng buộc đã khai báo. Khối **provider "aws"** tạo một cấu hình kết nối cụ thể, ở đây là vùng **ap-southeast-1**.
+The **required_providers** block states that the module needs the AWS provider from **hashicorp/aws** compatible with the declared version constraint. The **provider "aws"** block creates a concrete connection configuration, here for region **ap-southeast-1**.
 
-Mỗi module cần khai báo provider requirement mà chính module đó sử dụng. Terraform dùng các yêu cầu này để lựa chọn và cài provider trong quá trình **terraform init**. Provider configuration thường được định nghĩa ở root module và được truyền xuống các module con.
+Each module should declare the provider requirements it directly uses. Terraform uses these requirements to select and install providers during **terraform init**. Provider configurations are usually defined in the root module and passed down to child modules.
 
-## 2. Provider configuration thuộc về root module
+## 2. Provider Configurations Belong to the Root Module
 
-Root module là module tại thư mục nơi người vận hành chạy các lệnh Terraform như **init**, **plan** và **apply**. Đây là nơi phù hợp để quản lý cấu hình kết nối đến các tài khoản, dự án, vùng hoặc endpoint khác nhau.
+The root module is the module in the directory where operators run Terraform commands such as **init**, **plan**, and **apply**. This is the appropriate place to manage connection settings for different accounts, projects, regions, or endpoints.
 
-Một module con có thể khai báo resource và data source cần provider, nhưng module con có thể tái sử dụng không nên tự tạo provider configuration riêng bằng khối **provider**. Thay vào đó, module con khai báo provider requirement và nhận cấu hình từ module gọi nó.
+A child module can declare resources and data sources requiring a provider, yet a reusable child module should not create its own provider configuration with a **provider** block. Instead, the child module declares provider requirements and receives configurations from its calling module.
 
-Ví dụ, root module cấu hình AWS:
+For example, the root module configures AWS:
 
 ~~~hcl
 terraform {
@@ -57,13 +57,13 @@ provider "aws" {
 }
 ~~~
 
-Nếu module con sử dụng AWS provider và module được gọi theo cơ chế kế thừa mặc định, cấu hình AWS mặc định từ root module có thể được truyền xuống tự động. Module con không cần lặp lại khối **provider "aws"**.
+If a child module uses the AWS provider and is called using default inheritance, the default AWS configuration from the root module can be passed down automatically. The child module does not need to repeat the **provider "aws"** block.
 
-Việc đặt provider configuration bên trong module con có thể gây khó khăn khi module được gọi nhiều lần, khi module sử dụng **count** hoặc **for_each**, hoặc khi cần quản lý vòng đời tài nguyên tập trung ở root. Vì vậy, hãy giữ cấu hình kết nối ở root module và để module con nhận cấu hình cần thiết qua cơ chế kế thừa hoặc ánh xạ tường minh.
+Putting provider configurations inside a child module creates difficulties when the module is called multiple times, when the module uses **count** or **for_each**, or when resource lifecycles must be managed centrally at the root. Therefore, keep connection configurations in the root module and let child modules receive needed configurations through inheritance or explicit mapping.
 
-## 3. Kế thừa provider configuration mặc định
+## 3. Inheriting the Default Provider Configuration
 
-Khi một khối **module** không có đối số **providers**, Terraform tự động truyền provider configuration mặc định của root module xuống module con cho những provider có cùng local name và cùng provider source.
+When a **module** block has no **providers** argument, Terraform automatically passes the root module's default provider configuration down to the child module for providers sharing the same local name and provider source.
 
 Root module:
 
@@ -88,7 +88,7 @@ module "application_network" {
 }
 ~~~
 
-Module con tại **./modules/network**:
+Child module at **./modules/network**:
 
 ~~~hcl
 terraform {
@@ -105,15 +105,15 @@ resource "aws_vpc" "main" {
 }
 ~~~
 
-Trong ví dụ, resource **aws_vpc.main** trong module con sử dụng cấu hình AWS mặc định được kế thừa từ root module. Module con cần khai báo input variable **vpc_cidr**, nhưng không cần khai báo lại khối provider.
+In this example, the **aws_vpc.main** resource in the child module uses the default AWS configuration inherited from the root module. The child module declares the **vpc_cidr** input variable, without redeclaring a provider block.
 
-Kế thừa mặc định phù hợp khi module con chỉ cần một cấu hình provider mặc định. Khi module con cần nhiều cấu hình khác nhau của cùng provider, chẳng hạn hai tài khoản hoặc hai vùng AWS, cần khai báo alias và truyền chúng rõ ràng.
+Default inheritance works well when a child module needs only a single default provider configuration. When a child module needs multiple different configurations of the same provider, such as two AWS accounts or two regions, aliases must be declared and passed explicitly.
 
-## 4. Provider alias ở root module
+## 4. Provider Aliases in the Root Module
 
-Một provider có thể có nhiều cấu hình trong cùng root module. Cấu hình không có thuộc tính **alias** là cấu hình mặc định; mỗi cấu hình bổ sung phải có một alias duy nhất.
+A provider can have multiple configurations in the same root module. A configuration without an **alias** attribute is the default configuration; each additional configuration must have a unique alias.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 variable "primary_region" {
@@ -136,14 +136,14 @@ provider "aws" {
 }
 ~~~
 
-Trong cấu hình này:
+In this configuration:
 
-- **aws** là cấu hình mặc định, kết nối tới vùng chính.
-- **aws.replica_region** là cấu hình có alias, kết nối tới vùng bản sao.
+- **aws** is the default configuration, connecting to the primary region.
+- **aws.replica_region** is an aliased configuration, connecting to the replica region.
 
-Alias là tên định danh cho một provider configuration trong module hiện tại. Nó không tạo một provider mới và không thay đổi source address **hashicorp/aws**. Một alias khác có thể dùng cùng provider source nhưng thiết lập region, endpoint, credential hoặc tài khoản khác.
+An alias is an identifier name for a provider configuration within the current module. It does not create a new provider and does not change the source address **hashicorp/aws**. Another alias can use the same provider source while setting a different region, endpoint, credentials, or account.
 
-Có thể dùng trực tiếp alias ở resource thuộc root module:
+Aliases can be used directly on resources in the root module:
 
 ~~~hcl
 resource "aws_vpc" "primary" {
@@ -156,13 +156,13 @@ resource "aws_vpc" "replica" {
 }
 ~~~
 
-Resource **aws_vpc.primary** dùng cấu hình mặc định; **aws_vpc.replica** chỉ định rõ cấu hình **aws.replica_region**. Meta-argument **provider** nhận tham chiếu provider configuration tĩnh. Không thể chọn alias bằng một biểu thức điều kiện hoặc giá trị biến như chọn một chuỗi thông thường.
+The **aws_vpc.primary** resource uses the default configuration; **aws_vpc.replica** explicitly specifies the **aws.replica_region** configuration. The **provider** meta-argument accepts a static provider configuration reference. You cannot choose an alias using a conditional expression or variable value as you would a regular string.
 
-## 5. Vì sao module con cần configuration_aliases?
+## 5. Why Do Child Modules Need `configuration_aliases`?
 
-Khi module con cần dùng nhiều provider configuration của cùng một provider, module con phải khai báo các cấu hình bổ sung mà nó mong đợi. Việc khai báo này được thực hiện trong thuộc tính **configuration_aliases** của provider requirement.
+When a child module needs multiple provider configurations of the same provider, it must declare the additional configurations it expects. This declaration is placed in the **configuration_aliases** attribute of the provider requirement.
 
-Ví dụ, module con cần cấu hình AWS mặc định để tạo VPC chính và cấu hình AWS alias **replica** để tạo VPC ở vùng thứ hai. Trong file cấu hình của module con:
+For example, suppose a child module needs the default AWS configuration to create the primary VPC and an aliased AWS configuration **replica** to create a VPC in a second region. In the child module's configuration file:
 
 ~~~hcl
 terraform {
@@ -176,17 +176,17 @@ terraform {
 }
 ~~~
 
-**configuration_aliases = [aws.replica]** khai báo rằng module con chấp nhận thêm một cấu hình AWS có tên alias **replica**. Đây là khai báo về các provider configuration mà module sử dụng; nó không tạo cấu hình kết nối và không cung cấp region hay credential.
+**configuration_aliases = [aws.replica]** declares that the child module accepts an additional AWS configuration named with alias **replica**. This is a declaration of the provider configurations the module uses; it does not create a connection configuration and does not supply a region or credentials.
 
-Module con vẫn không định nghĩa khối **provider "aws"** cho alias đó. Cấu hình thực tế được module gọi truyền vào thông qua **providers** map của khối module.
+The child module still does not define a **provider "aws"** block for that alias. The actual configuration is passed in by the calling module through the **providers** map of the module block.
 
-Nếu module con chỉ dùng cấu hình mặc định, không cần khai báo **configuration_aliases**. Nếu module con tham chiếu **aws.replica** mà không khai báo alias tương ứng, Terraform sẽ báo lỗi về provider configuration chưa được khai báo hoặc không được cấu hình đúng.
+If a child module uses only the default configuration, **configuration_aliases** is not needed. If a child module references **aws.replica** without declaring the corresponding alias, Terraform reports an error that the provider configuration is undeclared or improperly configured.
 
-## 6. Truyền provider qua đối số providers của module
+## 6. Passing Providers via the `providers` Module Argument
 
-Đối số **providers** trong khối **module** là một ánh xạ giữa tên provider configuration mà module con sử dụng và cấu hình provider do module gọi cung cấp.
+The **providers** argument in a **module** block is a mapping between provider configuration names used inside the child module and provider configurations supplied by the calling module.
 
-Ví dụ root module truyền cả cấu hình mặc định và cấu hình alias:
+Example root module passing both the default configuration and an aliased configuration:
 
 ~~~hcl
 module "network" {
@@ -202,16 +202,16 @@ module "network" {
 }
 ~~~
 
-Ý nghĩa của từng ánh xạ:
+Meaning of each mapping:
 
-| Khóa trong providers | Provider configuration ở root | Ý nghĩa trong module con |
+| Key in `providers` | Provider configuration in root | Meaning in child module |
 |---|---|---|
-| **aws** | **aws** | Cấu hình AWS mặc định |
-| **aws.replica** | **aws.replica_region** | Cấu hình AWS có alias replica mà module con đã khai báo trong configuration_aliases |
+| **aws** | **aws** | Default AWS configuration |
+| **aws.replica** | **aws.replica_region** | AWS configuration with alias `replica` declared by the child module in `configuration_aliases` |
 
-Tên alias ở hai phía không bắt buộc phải giống nhau. Khóa bên trái là tên cấu hình mà module con biết; giá trị bên phải là cấu hình provider cụ thể trong module gọi.
+Alias names on both sides do not have to match. The left-hand key is the configuration name known to the child module; the right-hand value is the concrete provider configuration in the calling module.
 
-Module con có thể sử dụng hai cấu hình đó:
+The child module can use both configurations:
 
 ~~~hcl
 resource "aws_vpc" "primary" {
@@ -224,13 +224,13 @@ resource "aws_vpc" "replica" {
 }
 ~~~
 
-Resource **primary** dùng cấu hình mặc định đã được truyền vào khóa **aws**; resource **replica** dùng alias đã được ánh xạ vào khóa **aws.replica**.
+The **primary** resource uses the default configuration passed to the **aws** key; the **replica** resource uses the alias mapped to the **aws.replica** key.
 
-Khi đã chỉ định đối số **providers** trong một khối module, không nên dựa vào việc Terraform tự kế thừa các cấu hình khác. Hãy ánh xạ đầy đủ tất cả provider configuration mà module con sử dụng, bao gồm cấu hình mặc định nếu module con cần nó.
+Once the **providers** argument is specified on a module block, do not rely on Terraform automatically inheriting other configurations. Explicitly map all provider configurations used by the child module, including the default configuration if the child module needs it.
 
-## 7. Ví dụ hoàn chỉnh: module triển khai hai vùng AWS
+## 7. Complete Example: Module Deploying Across Two AWS Regions
 
-Một cấu trúc thư mục có thể được tổ chức như sau:
+A directory structure can be organized as follows:
 
 ~~~text
 terraform/
@@ -244,7 +244,7 @@ terraform/
         └── versions.tf
 ~~~
 
-### 7.1. Root module
+### 7.1. Root Module
 
 File **versions.tf**:
 
@@ -302,7 +302,7 @@ module "network" {
 }
 ~~~
 
-### 7.2. Child module modules/network
+### 7.2. Child Module `modules/network`
 
 File **versions.tf**:
 
@@ -353,29 +353,29 @@ resource "aws_vpc" "replica" {
 }
 ~~~
 
-Khi chạy **terraform plan** ở root module, Terraform biết VPC chính sử dụng cấu hình AWS mặc định và VPC bản sao sử dụng cấu hình alias **replica_region**. Provider alias được ánh xạ tường minh vào tên **aws.replica** mà child module đã khai báo.
+When running **terraform plan** in the root module, Terraform knows the primary VPC uses the default AWS configuration and the replica VPC uses the **replica_region** alias configuration. The provider alias is explicitly mapped to the **aws.replica** name declared by the child module.
 
-Ví dụ này chỉ minh họa cách truyền provider. Để triển khai thực tế, cần xác thực credential và quyền IAM cho cả hai vùng, kiểm tra CIDR không xung đột với mạng hiện có, bổ sung subnet và route phù hợp, đồng thời đánh giá chi phí và yêu cầu kết nối giữa hai vùng.
+This example only illustrates provider passing. For real deployment, verify credentials and IAM permissions for both regions, confirm CIDRs do not conflict with existing networks, add appropriate subnets and routes, and evaluate costs and connectivity requirements between the two regions.
 
-## 8. Phạm vi và quy tắc của provider mapping
+## 8. Scope and Rules of Provider Mapping
 
-Khi đọc hoặc thiết kế provider mapping, cần nắm một số quy tắc:
+When reading or designing provider mappings, keep these rules in mind:
 
-1. **Tên provider local phải nhất quán trong module.** Tên **aws** trong **required_providers** là local name; source address xác định provider thực tế là **hashicorp/aws**.
-2. **Alias thuộc phạm vi module.** Root module có thể đặt alias **replica_region**, trong khi child module gọi alias tương ứng là **replica**. **providers** map nối hai tên này.
-3. **Alias phải được khai báo trong child module.** Mọi alias mà child module tham chiếu cần có trong **configuration_aliases**.
-4. **Provider configuration được truyền từ module gọi.** Child module khai báo requirement và alias, còn root module cung cấp region, credential và các thiết lập kết nối.
-5. **providers map cần đầy đủ.** Khi dùng map tường minh, ánh xạ mọi cấu hình mà child module cần, bao gồm cấu hình mặc định nếu có sử dụng.
-6. **Provider meta-argument là tham chiếu tĩnh.** **provider = aws.replica** là hợp lệ; chọn provider bằng điều kiện hoặc biến chuỗi không phải cách cấu hình provider.
-7. **Module con có thể nhận nhiều provider.** Cùng một module có thể dùng nhiều cấu hình của cùng provider hoặc nhiều provider khác nhau nếu khai báo và ánh xạ tương ứng.
+1. **Local provider names must be consistent within a module.** The name **aws** in **required_providers** is a local name; the source address identifies the actual provider as **hashicorp/aws**.
+2. **Aliases are module-scoped.** The root module can name an alias **replica_region**, while the child module refers to the corresponding alias as **replica**. The **providers** map bridges these two names.
+3. **Aliases must be declared in the child module.** Every alias referenced by a child module must appear in **configuration_aliases**.
+4. **Provider configurations are passed from the calling module.** The child module declares requirements and aliases, while the root module supplies regions, credentials, and connection settings.
+5. **The `providers` map must be complete.** When using an explicit map, map every configuration the child module needs, including the default configuration if used.
+6. **The `provider` meta-argument is a static reference.** **provider = aws.replica** is valid; selecting a provider via conditionals or string variables is not how providers are configured.
+7. **A child module can receive multiple providers.** The same module can use multiple configurations of the same provider or multiple different providers if declared and mapped accordingly.
 
-Nếu child module gọi thêm module con khác, việc truyền provider tiếp xuống tầng sâu hơn cũng cần được thiết kế rõ ràng. Mỗi module phải khai báo provider requirement và alias mà chính nó sử dụng; module cha truyền các cấu hình cần thiết cho module con qua **providers**.
+If a child module calls another nested child module, passing providers deeper down the hierarchy must also be designed explicitly. Each module must declare the provider requirements and aliases it directly uses; the parent module passes required configurations to its child via **providers**.
 
-## 9. Truyền nhiều provider khác nhau
+## 9. Passing Multiple Different Providers
 
-Một module có thể cần nhiều provider source, chẳng hạn AWS để tạo hạ tầng và Kubernetes để triển khai một số đối tượng trong cụm. Mỗi provider có local name riêng trong module và có thể có alias riêng.
+A module may require multiple provider sources, such as AWS to provision infrastructure and Kubernetes to deploy objects inside a cluster. Each provider has its own local name in the module and can have its own aliases.
 
-Ví dụ phần khai báo requirement ở child module:
+Example requirement declaration in a child module:
 
 ~~~hcl
 terraform {
@@ -393,38 +393,38 @@ terraform {
 }
 ~~~
 
-Nếu module chỉ cần một cấu hình mặc định của mỗi provider, root module có thể truyền các cấu hình tương ứng hoặc dùng kế thừa mặc định khi phù hợp. Nếu module cần nhiều configuration của một provider, khai báo alias bằng **configuration_aliases** và ánh xạ từng alias.
+If the module needs only a default configuration for each provider, the root module can pass the corresponding configurations or rely on default inheritance where appropriate. If the module needs multiple configurations of one provider, declare aliases via **configuration_aliases** and map each alias.
 
-Không dùng một alias của provider này thay cho provider khác. Ví dụ **aws.replica** chỉ là một cấu hình của AWS provider; nó không thể được ánh xạ vào local name **kubernetes** vì hai provider có source và schema khác nhau.
+Never use an alias of one provider in place of another provider. For example, **aws.replica** is strictly a configuration of the AWS provider; it cannot be mapped to the local name **kubernetes** because the two providers have different sources and schemas.
 
-## 10. Lỗi thường gặp khi truyền provider
+## 10. Common Errors When Passing Providers
 
-| Lỗi | Nguyên nhân | Cách khắc phục |
+| Error | Cause | How to Fix |
 |---|---|---|
-| Child module báo thiếu provider configuration | Child module tham chiếu alias chưa được truyền | Khai báo alias trong **configuration_aliases** và ánh xạ ở root module |
-| Dùng **aws.replica** nhưng quên khai báo alias | Terraform không biết module con cần cấu hình bổ sung nào | Thêm **configuration_aliases = [aws.replica]** trong provider requirement |
-| Gán nhầm hai alias | Nhầm tên alias cục bộ với tên alias ở root module | Kiểm tra khóa bên trái và giá trị bên phải của **providers** map |
-| Resource tạo ở sai region | Resource dùng provider mặc định trong khi cần alias | Thêm meta-argument **provider** vào đúng resource |
-| Chỉ truyền alias mà quên default provider | Module con vẫn có resource dùng cấu hình mặc định | Ánh xạ cả **aws = aws** và các alias cần thiết |
-| Định nghĩa provider block trong child module tái sử dụng | Cấu hình kết nối bị gắn chặt vào module con | Chuyển provider configuration lên root module |
-| Dùng biến để chọn provider alias | Provider meta-argument yêu cầu tham chiếu provider configuration tĩnh | Tổ chức module call hoặc cấu hình riêng với mapping tĩnh |
-| Khai báo sai source address | Local name hoặc source của provider không khớp giữa các module | Kiểm tra **required_providers** trong root và child module |
-| Xóa provider configuration quá sớm | Terraform không còn provider cần thiết để quản lý hoặc xóa resource cũ | Giữ cấu hình provider cho đến khi các tài nguyên sử dụng nó đã được xử lý |
+| Child module reports missing provider configuration | Child module references an alias that was not passed | Declare the alias in **configuration_aliases** and map it in the root module |
+| Used **aws.replica** without declaring the alias | Terraform does not know which extra configurations the child module expects | Add **configuration_aliases = [aws.replica]** in the provider requirement |
+| Mapped two aliases incorrectly | Confused the child's local alias name with the root module's alias name | Check left-hand keys and right-hand values of the **providers** map |
+| Resource created in the wrong region | Resource uses the default provider when an alias was intended | Add the **provider** meta-argument to the right resource |
+| Passed only the alias and forgot the default provider | Child module still has resources using the default configuration | Map both **aws = aws** and the required aliases |
+| Defined a `provider` block inside a reusable child module | Connection settings are tightly coupled to the child module | Move provider configuration up to the root module |
+| Used a variable to select a provider alias | The `provider` meta-argument requires a static provider configuration reference | Structure separate module calls or configurations with static mappings |
+| Declared the wrong source address | Provider local names or sources do not match across modules | Check **required_providers** in root and child modules |
+| Deleted a provider configuration too early | Terraform no longer has the provider needed to manage or destroy old resources | Keep the provider configuration until dependent resources are handled |
 
-## 11. Kiểm tra provider mapping trước khi apply
+## 11. Verifying Provider Mapping Before Apply
 
-Một quy trình kiểm tra có thể thực hiện theo thứ tự:
+A verification workflow can follow this order:
 
-1. Đọc **required_providers** của root module và child module để xác nhận local name, source address và version constraint.
-2. Liệt kê các provider configuration ở root module, gồm cấu hình mặc định và từng alias.
-3. Đọc các resource và data source trong child module để xác định chúng dùng cấu hình mặc định hay alias nào.
-4. Đối chiếu từng alias trong **configuration_aliases** với khóa tương ứng trong **providers** map.
-5. Chạy **terraform init** để tải provider theo yêu cầu.
-6. Chạy **terraform validate** để kiểm tra cấu hình.
-7. Chạy **terraform plan** và xác nhận các resource được tạo ở đúng tài khoản, project, subscription hoặc region dự kiến.
-8. Review các thay đổi thay thế hoặc xóa trước khi apply.
+1. Inspect **required_providers** in root and child modules to confirm local names, source addresses, and version constraints.
+2. List provider configurations in the root module, including the default configuration and each alias.
+3. Inspect resources and data sources in the child module to identify whether they use the default configuration or an alias.
+4. Match each alias in **configuration_aliases** to the corresponding key in the **providers** map.
+5. Run **terraform init** to download required providers.
+6. Run **terraform validate** to check configuration validity.
+7. Run **terraform plan** and verify resources are created in the intended account, project, subscription, or region.
+8. Review replacements or deletions before running `apply`.
 
-Các lệnh kiểm tra cơ bản:
+Basic verification commands:
 
 ~~~bash
 terraform init
@@ -433,12 +433,12 @@ terraform validate
 terraform plan
 ~~~
 
-**terraform validate** kiểm tra cấu trúc và tính nhất quán nội bộ của cấu hình; nó không chứng minh credential có đủ quyền trên nền tảng đích hoặc resource sẽ được tạo ở đúng tài khoản. Plan và các kiểm tra xác thực phù hợp với nền tảng vẫn cần được thực hiện trước khi apply.
+**terraform validate** checks syntax and internal consistency of the configuration; it does not prove credentials have sufficient permissions on the target platform or that resources will be created in the right account. Plans and platform-appropriate authentication checks must still be performed before `apply`.
 
-Trong CI/CD, nên review cấu hình provider và mapping cùng với plan. Nếu một thay đổi làm chuyển provider alias, thay đổi account hoặc region, tác động có thể rất lớn dù phần resource HCL chỉ thay đổi một dòng.
+In CI/CD, review provider configurations and mappings alongside the plan. If a change switches a provider alias, changes an account, or changes a region, the impact can be massive even if only one line of resource HCL changed.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Provider requirement xác định module cần provider nào; provider configuration xác định cách kết nối đến nền tảng. Root module thường sở hữu các cấu hình kết nối, còn child module khai báo provider requirement và nhận cấu hình từ module gọi.
+Provider requirements specify which providers a module needs; provider configurations define how to connect to the platform. The root module typically owns connection configurations, while child modules declare provider requirements and receive configurations from the calling module.
 
-Kế thừa mặc định phù hợp khi child module chỉ cần một cấu hình provider mặc định. Khi child module cần nhiều cấu hình của cùng provider, hãy khai báo từng alias bằng **configuration_aliases**, sau đó truyền chúng qua **providers** map. Ánh xạ đúng tên local, alias và source giúp module tái sử dụng được giữa nhiều vùng hoặc tài khoản, đồng thời giữ plan/apply có thể kiểm tra và kiểm soát.
+Default inheritance fits when a child module needs only a single default provider configuration. When a child module needs multiple configurations of the same provider, declare each alias with **configuration_aliases** and pass them through the **providers** map. Properly mapping local names, aliases, and sources keeps modules reusable across regions or accounts while keeping `plan`/`apply` auditable and controlled.

@@ -1,25 +1,25 @@
-# Xử lý giá trị số không hữu hạn theo định dạng và cấu hình
+# Handling Non-Finite Numeric Values by Format and Configuration
 
-Java có thể biểu diễn các giá trị số không hữu hạn như `NaN`, `Double.POSITIVE_INFINITY` và `Double.NEGATIVE_INFINITY` bằng kiểu `double` hoặc `float`. Các giá trị này có thể xuất hiện sau phép tính, ví dụ chia một số thực cho 0, lấy căn bậc hai của số âm hoặc thực hiện phép toán gây tràn số.
+Java can represent non-finite numeric values such as `NaN`, `Double.POSITIVE_INFINITY`, and `Double.NEGATIVE_INFINITY` using `double` or `float`. These values can arise from calculations such as dividing a floating-point number by 0, taking the square root of a negative number, or performing an overflowing arithmetic operation.
 
-JSON chuẩn không định nghĩa `NaN`, `Infinity` hay `-Infinity` là các giá trị number. Vì vậy, khi dùng Jackson để chuyển dữ liệu Java sang JSON hoặc đọc JSON vào `Double`/`Float`, cần hiểu rõ chính sách của parser và generator. Một giá trị có thể hợp lệ trong Java nhưng không thể được biểu diễn như một JSON number chuẩn.
+Standard JSON does not define `NaN`, `Infinity`, or `-Infinity` as number values. Therefore, when using Jackson to convert Java data to JSON or read JSON into `Double`/`Float`, you must understand the parser and generator policies. A value may be valid in Java yet cannot be represented as a standard JSON number.
 
-Trong chương **Số, chuỗi và enum** của Data Serialization Jackson, chủ đề này liên quan trực tiếp đến tính tương thích giữa hệ thống: Jackson có thể ghi các giá trị không hữu hạn dưới dạng chuỗi có dấu ngoặc kép theo cấu hình mặc định; parser có thể được cấu hình để chấp nhận token mở rộng không thuộc JSON chuẩn. API công khai nên quyết định rõ cách xử lý các giá trị này thay vì phụ thuộc vào coercion ngầm.
+In the **Numbers, Strings, and Enums** chapter of Data Serialization Jackson, this topic relates directly to cross-system interoperability: Jackson can write non-finite values as quoted strings under its default configuration, and the parser can be configured to accept extended tokens outside standard JSON. Public APIs should explicitly decide how to handle these values instead of relying on implicit coercion.
 
-## 1. NaN và Infinity trong Java
+## 1. NaN and Infinity in Java
 
-Kiểu dấu phẩy động `double` và `float` có các giá trị đặc biệt:
+The floating-point types `double` and `float` have special values:
 
-| Giá trị Java | Ý nghĩa |
+| Java Value | Meaning |
 |---|---|
-| `Double.NaN` | Not a Number, kết quả không phải một số thực hữu hạn. |
-| `Double.POSITIVE_INFINITY` | Dương vô cực. |
-| `Double.NEGATIVE_INFINITY` | Âm vô cực. |
-| `Float.NaN` | NaN ở độ chính xác `float`. |
-| `Float.POSITIVE_INFINITY` | Dương vô cực ở kiểu `float`. |
-| `Float.NEGATIVE_INFINITY` | Âm vô cực ở kiểu `float`. |
+| `Double.NaN` | Not a Number, a result that is not a finite real number. |
+| `Double.POSITIVE_INFINITY` | Positive infinity. |
+| `Double.NEGATIVE_INFINITY` | Negative infinity. |
+| `Float.NaN` | NaN at `float` precision. |
+| `Float.POSITIVE_INFINITY` | Positive infinity for type `float`. |
+| `Float.NEGATIVE_INFINITY` | Negative infinity for type `float`. |
 
-Một số phép tính có thể tạo ra các giá trị này:
+Certain operations can produce these values:
 
 ```java
 double positiveInfinity = 1.0 / 0.0;
@@ -33,9 +33,9 @@ System.out.println(notANumber);       // NaN
 System.out.println(invalidRoot);      // NaN
 ```
 
-Không phải mọi phép chia cho 0 trong Java đều tạo Infinity. Chia số nguyên cho 0 sẽ ném `ArithmeticException`; các ví dụ trên sử dụng toán hạng `double`, nên tuân theo quy tắc dấu phẩy động.
+Not every division by 0 in Java produces Infinity. Integer division by 0 throws `ArithmeticException`; the examples above use `double` operands, so they follow floating-point rules.
 
-Có thể kiểm tra một giá trị có hữu hạn hay không bằng:
+You can check whether a value is finite with:
 
 ```java
 double value = calculateMeasurement();
@@ -45,11 +45,11 @@ if (!Double.isFinite(value)) {
 }
 ```
 
-`Double.isFinite()` trả về `false` cho NaN và cả hai giá trị Infinity. `Float.isFinite()` cung cấp phép kiểm tra tương tự cho `float`. Đây là cách kiểm tra hữu ích trước khi lưu, tính toán tiếp hoặc tạo JSON.
+`Double.isFinite()` returns `false` for NaN and both Infinity values. `Float.isFinite()` provides the same check for `float`. This is a useful check before persisting, performing further calculations, or generating JSON.
 
-## 2. JSON chuẩn không có number NaN hoặc Infinity
+## 2. Standard JSON does not have NaN or Infinity numbers
 
-Các dạng number hợp lệ của JSON bao gồm số nguyên, số thập phân và ký pháp số mũ, ví dụ:
+Valid JSON number forms include integers, decimals, and exponent notation, for example:
 
 ```json
 {
@@ -60,7 +60,7 @@ Các dạng number hợp lệ của JSON bao gồm số nguyên, số thập ph�
 }
 ```
 
-Các token sau không phải JSON chuẩn:
+The following tokens are not standard JSON:
 
 ```text
 NaN
@@ -68,9 +68,9 @@ Infinity
 -Infinity
 ```
 
-Một số thư viện hoặc hệ thống có thể chấp nhận các token này như phần mở rộng, nhưng tài liệu JSON không định nghĩa chúng là number. Nếu gửi chúng cho một parser tuân thủ JSON nghiêm ngặt, dữ liệu sẽ bị từ chối.
+Some libraries or systems may accept these tokens as extensions, but the JSON specification does not define them as numbers. If sent to a strict JSON-compliant parser, the data will be rejected.
 
-Có thể biểu diễn các tên đó dưới dạng JSON string:
+Those names can be represented as JSON strings:
 
 ```json
 {
@@ -80,13 +80,13 @@ Có thể biểu diễn các tên đó dưới dạng JSON string:
 }
 ```
 
-Đây là JSON hợp lệ, nhưng các giá trị đã trở thành **string**, không còn là JSON number. Client phải hiểu hợp đồng chuỗi đặc biệt và tự chuyển đổi nếu muốn tạo giá trị số tương ứng.
+This is valid JSON, but the values have become **strings**, no longer JSON numbers. Clients must understand the special string contract and convert them themselves if they want to produce corresponding numeric values.
 
-## 3. Jackson ghi NaN và Infinity như thế nào?
+## 3. How does Jackson write NaN and Infinity?
 
-Jackson có serializer cho `Double` và `Float`. Khi gặp giá trị không hữu hạn, generator mặc định thường ghi chúng dưới dạng chuỗi có dấu ngoặc kép, chẳng hạn `"NaN"`, `"Infinity"` hoặc `"-Infinity"`. Cách ghi này giữ đầu ra là JSON hợp lệ.
+Jackson has serializers for `Double` and `Float`. When encountering non-finite values, the default generator typically writes them as quoted strings, such as `"NaN"`, `"Infinity"`, or `"-Infinity"`. This keeps the output valid JSON.
 
-Ví dụ:
+Example:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -105,7 +105,7 @@ String json = mapper.writeValueAsString(metrics);
 System.out.println(json);
 ```
 
-Đầu ra có dạng:
+Output looks like:
 
 ```json
 {
@@ -115,19 +115,19 @@ System.out.println(json);
 }
 ```
 
-Điểm cần chú ý là hai property cuối có kiểu JSON string. Một client mong đợi mọi giá trị của `metrics` đều là number có thể không xử lý được chúng theo cùng một cách.
+The key point to note is that the last two properties have the JSON string type. A client expecting every value in `metrics` to be a number may not be able to process them in the same way.
 
-### 3.1. Feature điều khiển cách ghi
+### 3.1. Feature controlling writing behavior
 
-Trong Jackson Core, feature truyền thống là:
+In Jackson Core, the traditional feature is:
 
 ```java
 JsonGenerator.Feature.QUOTE_NON_NUMERIC_NUMBERS
 ```
 
-Feature này quyết định các giá trị dấu phẩy động không hữu hạn có được đặt trong dấu ngoặc kép khi ghi hay không. Mặc định thường được bật để tránh tạo token không thuộc JSON chuẩn.
+This feature determines whether non-finite floating-point values are enclosed in quotes when written. It is typically enabled by default to avoid generating tokens outside standard JSON.
 
-Ví dụ bật rõ ràng:
+Example of enabling explicitly:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -136,7 +136,7 @@ mapper.getFactory().enable(
 );
 ```
 
-Ở các phiên bản Jackson 2 mới hơn, có thể gặp API cấu hình tương ứng trong `JsonWriteFeature`:
+In newer Jackson 2 versions, you may encounter the corresponding configuration API in `JsonWriteFeature`:
 
 ```java
 JsonFactory factory = JsonFactory.builder()
@@ -146,34 +146,34 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ```
 
-Tên feature và cách cấu hình có thể khác theo phiên bản Jackson. Hãy kiểm tra API của phiên bản dependency đang dùng. Dù dùng tên cũ hay mới, ý nghĩa vẫn là ghi giá trị không hữu hạn dưới dạng chuỗi JSON.
+Feature names and configuration locations may differ by Jackson version. Check the API of the dependency version you are using. Whether using the old or new name, the meaning remains writing non-finite values as JSON strings.
 
-### 3.2. Vì sao không nên tắt quote để ghi token trần?
+### 3.2. Why shouldn't quoting be disabled to write bare tokens?
 
-Nếu tắt `QUOTE_NON_NUMERIC_NUMBERS` (hoặc feature tương ứng), generator có thể ghi:
+If `QUOTE_NON_NUMERIC_NUMBERS` (or the corresponding feature) is disabled, the generator may write:
 
 ```text
 {"value":NaN}
 ```
 
-Đây không phải JSON chuẩn. Một parser nghiêm ngặt ở phía nhận có thể từ chối toàn bộ document. Chỉ nên dùng cách này khi cả hai đầu giao tiếp thống nhất rõ một phần mở rộng ngoài chuẩn và hệ thống nhận chắc chắn hỗ trợ nó. Với API REST hoặc dữ liệu trao đổi giữa nhiều nền tảng, hãy giữ đầu ra tuân thủ JSON chuẩn.
+This is not standard JSON. A strict parser on the receiving end may reject the entire document. Only use this approach when both communicating sides explicitly agree on a non-standard extension and the receiving system definitely supports it. For REST APIs or cross-platform data exchange, keep output compliant with standard JSON.
 
-Không nhầm `QUOTE_NON_NUMERIC_NUMBERS` với feature ghi mọi số thành chuỗi. Feature này chỉ liên quan đến các giá trị dấu phẩy động không hữu hạn; số hữu hạn vẫn được ghi thành JSON number.
+Do not confuse `QUOTE_NON_NUMERIC_NUMBERS` with features that write all numbers as strings. This feature only applies to non-finite floating-point values; finite numbers are still written as JSON numbers.
 
-## 4. Jackson đọc token NaN và Infinity như thế nào?
+## 4. How does Jackson read NaN and Infinity tokens?
 
-Theo mặc định, parser Jackson từ chối các token không thuộc JSON chuẩn như `NaN`, `Infinity` và `-Infinity`. Ví dụ:
+By default, the Jackson parser rejects tokens outside standard JSON such as `NaN`, `Infinity`, and `-Infinity`. For example:
 
 ```java
 String json = "{\"value\": NaN}";
 Measurement measurement = mapper.readValue(json, Measurement.class);
 ```
 
-Nếu không bật tính năng mở rộng, parser thường ném `JsonParseException` vì `NaN` không phải token JSON hợp lệ.
+Without enabling the extension feature, the parser typically throws `JsonParseException` because `NaN` is not a valid JSON token.
 
-### 4.1. Cho phép token không hữu hạn bằng `JsonReadFeature`
+### 4.1. Allowing non-finite tokens with `JsonReadFeature`
 
-Trong Jackson 2.10 trở lên, có thể bật `JsonReadFeature.ALLOW_NON_NUMERIC_NUMBERS` khi tạo `JsonFactory`:
+In Jackson 2.10 and later, you can enable `JsonReadFeature.ALLOW_NON_NUMERIC_NUMBERS` when building `JsonFactory`:
 
 ```java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -187,7 +187,7 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ```
 
-Sau đó parser có thể chấp nhận các token mở rộng này và ánh xạ chúng vào kiểu dấu phẩy động phù hợp:
+Then the parser can accept these extended tokens and map them into the appropriate floating-point type:
 
 ```java
 public class Measurement {
@@ -210,17 +210,17 @@ Measurement result = mapper.readValue(
 System.out.println(Double.isNaN(result.getValue())); // true
 ```
 
-Với các phiên bản cũ hơn, Jackson có feature tương ứng `JsonParser.Feature.ALLOW_NON_NUMERIC_NUMBERS`. API cũ có thể được đánh dấu deprecated trong phiên bản mới; ưu tiên `JsonReadFeature` khi phiên bản hỗ trợ.
+In older versions, Jackson has the corresponding feature `JsonParser.Feature.ALLOW_NON_NUMERIC_NUMBERS`. The older API may be marked deprecated in newer versions; prefer `JsonReadFeature` when supported by your version.
 
-### 4.2. Cho phép đọc không có nghĩa dữ liệu là JSON chuẩn
+### 4.2. Allowing reading does not make the data standard JSON
 
-`ALLOW_NON_NUMERIC_NUMBERS` mở rộng ngữ pháp mà parser chấp nhận. Nó không làm `NaN` hoặc `Infinity` trở thành number theo chuẩn JSON. Một hệ thống khác dùng parser strict vẫn có thể từ chối dữ liệu đó.
+`ALLOW_NON_NUMERIC_NUMBERS` expands the grammar accepted by the parser. It does not turn `NaN` or `Infinity` into standard JSON numbers. Another system using a strict parser may still reject that data.
 
-Chỉ bật feature này khi đầu vào đến từ một nguồn được kiểm soát và hợp đồng dữ liệu cho phép các token mở rộng. Đối với request public, thông thường nên yêu cầu client gửi JSON chuẩn và dùng một biểu diễn được thỏa thuận nếu cần thể hiện trạng thái không hữu hạn.
+Only enable this feature when input comes from a controlled source and the data contract permits extended tokens. For public requests, it is normally better to require clients to send standard JSON and use an agreed-upon representation if non-finite states need to be expressed.
 
-## 5. Xử lý giá trị không hữu hạn trước khi tuần tự hóa
+## 5. Handling non-finite values before serialization
 
-Nếu hợp đồng API yêu cầu field phải luôn là JSON number hữu hạn, cách rõ ràng nhất là kiểm tra giá trị ở tầng ứng dụng trước khi gọi Jackson.
+If the API contract requires a field to always be a finite JSON number, the clearest approach is to validate the value in the application layer before calling Jackson.
 
 ```java
 public record SensorReading(String sensorId, Double value) {
@@ -234,7 +234,7 @@ public record SensorReading(String sensorId, Double value) {
 }
 ```
 
-Khi chuẩn bị response:
+When preparing the response:
 
 ```java
 SensorReading reading = sensorService.read(sensorId);
@@ -243,18 +243,18 @@ reading.validate();
 String json = mapper.writeValueAsString(reading);
 ```
 
-Kiểm tra trước giúp lỗi xuất hiện tại ranh giới nghiệp vụ với thông báo rõ ràng, thay vì phụ thuộc vào việc generator chuyển giá trị thành chuỗi hoặc ghi token mở rộng. Trong ứng dụng thực tế, có thể dùng Bean Validation với custom constraint `@Finite` cho `Double`/`Float`, hoặc kiểm tra trong service/domain model.
+Validating upfront causes errors to surface at the business boundary with clear messages, rather than relying on the generator converting values to strings or writing extended tokens. In real applications, you can use Bean Validation with a custom `@Finite` constraint for `Double`/`Float`, or validate in the service/domain model.
 
-### 5.1. Chọn chính sách thay thế một cách tường minh
+### 5.1. Choosing an alternative policy explicitly
 
-Không phải ứng dụng nào cũng muốn từ chối dữ liệu. Tùy ý nghĩa nghiệp vụ, có thể:
+Not every application wants to reject the data. Depending on business semantics, you can:
 
-- **Từ chối:** ném lỗi validation nếu giá trị không hữu hạn.
-- **Biểu diễn trạng thái riêng:** thay giá trị bằng enum hoặc trường trạng thái như `"status": "UNAVAILABLE"`.
-- **Dùng null:** chỉ khi hợp đồng định nghĩa rõ null có nghĩa là không có số đo; không nên âm thầm đổi Infinity hoặc NaN thành null.
-- **Dùng string:** chỉ khi API định nghĩa rõ các giá trị đặc biệt như `"NaN"` và `"Infinity"` là chuỗi sentinel.
+- **Reject:** throw a validation error if the value is non-finite.
+- **Represent status separately:** replace the value with an enum or status field such as `"status": "UNAVAILABLE"`.
+- **Use null:** only when the contract explicitly defines null as meaning no measurement; do not silently turn Infinity or NaN into null.
+- **Use string:** only when the API explicitly defines special values like `"NaN"` and `"Infinity"` as sentinel strings.
 
-Ví dụ biểu diễn số đo và trạng thái tách biệt:
+Example of representing measurement and status separately:
 
 ```java
 public record MeasurementResponse(
@@ -276,7 +276,7 @@ public record MeasurementResponse(
 }
 ```
 
-JSON đầu ra giữ `value` là number hữu hạn hoặc null và dùng `status` để mô tả lý do:
+The JSON output keeps `value` as a finite number or null and uses `status` to describe the reason:
 
 ```json
 {
@@ -285,20 +285,20 @@ JSON đầu ra giữ `value` là number hữu hạn hoặc null và dùng `statu
 }
 ```
 
-Đây là hợp đồng rõ ràng hơn việc để client phải đoán một chuỗi đặc biệt có ý nghĩa gì.
+This is a clearer contract than leaving clients to guess what a special string means.
 
-## 6. `BigDecimal` không biểu diễn NaN hoặc Infinity
+## 6. `BigDecimal` does not represent NaN or Infinity
 
-`BigDecimal` chỉ biểu diễn các giá trị thập phân hữu hạn. Không thể tạo:
+`BigDecimal` only represents finite decimal values. You cannot construct:
 
 ```java
 new BigDecimal("NaN");
 new BigDecimal("Infinity");
 ```
 
-Các biểu thức này ném `NumberFormatException`. Nếu nghiệp vụ cần biểu diễn trạng thái không xác định hoặc vượt miền, hãy dùng một kiểu mô hình khác thay vì cố gắng lưu các giá trị đặc biệt vào `BigDecimal`.
+These expressions throw `NumberFormatException`. If business logic needs to represent an undefined or out-of-range state, use a different model type instead of trying to store special values in `BigDecimal`.
 
-Ví dụ có thể dùng wrapper:
+For example, a wrapper can be used:
 
 ```java
 public record DecimalMeasurement(
@@ -315,11 +315,11 @@ public enum MeasurementStatus {
 }
 ```
 
-Khi `status` là `VALID`, `value` chứa `BigDecimal` hữu hạn. Với trạng thái khác, `value` có thể null theo hợp đồng đã định nghĩa. Cách này tránh trộn khái niệm số học với trạng thái đo lường.
+When `status` is `VALID`, `value` holds a finite `BigDecimal`. For other statuses, `value` may be null according to the defined contract. This avoids mixing arithmetic concepts with measurement status.
 
-## 7. Phân biệt NaN với giá trị null và chuỗi đặc biệt
+## 7. Distinguishing NaN from null and special strings
 
-Ba dạng dữ liệu sau có ý nghĩa khác nhau:
+The following three forms have different meanings:
 
 ```json
 {"value": null}
@@ -333,21 +333,21 @@ Ba dạng dữ liệu sau có ý nghĩa khác nhau:
 {"value": NaN}
 ```
 
-| Biểu diễn | JSON chuẩn? | Kiểu JSON | Ý nghĩa |
+| Representation | Standard JSON? | JSON Type | Meaning |
 |---|---|---|---|
-| `null` | Có | Null | Không có giá trị theo hợp đồng. |
-| `"NaN"` | Có | String | Một chuỗi có nội dung `NaN`; cần quy ước riêng nếu dùng làm sentinel. |
-| `NaN` | Không | Không có kiểu JSON chuẩn tương ứng | Token mở rộng mà một số parser có thể chấp nhận. |
+| `null` | Yes | Null | No value according to contract. |
+| `"NaN"` | Yes | String | A string with content `NaN`; requires a separate convention if used as a sentinel. |
+| `NaN` | No | No standard JSON type counterpart | Extended token that some parsers may accept. |
 
-Đừng dùng ba dạng này thay thế nhau mà không xác định ý nghĩa nghiệp vụ. Ví dụ, null có thể có nghĩa thiết bị chưa gửi số đo, trong khi NaN có thể có nghĩa phép tính không xác định. Nếu hai trạng thái cần được phân biệt, hãy mô hình hóa bằng trường trạng thái riêng.
+Do not use these three forms interchangeably without defining their business semantics. For example, null may mean the device has not sent a measurement yet, whereas NaN may mean an undefined calculation. If two states need to be distinguished, model them with a separate status field.
 
-## 8. Ảnh hưởng tới client và hệ thống tích hợp
+## 8. Impact on clients and integrated systems
 
-Một client có thể xử lý JSON number theo quy tắc riêng của ngôn ngữ. Nếu Jackson ghi `"NaN"`, client nhận string và không thể coi đó là number mà không chuyển đổi. Nếu server ghi token `NaN` không có dấu ngoặc kép, parser strict có thể từ chối toàn bộ document.
+A client may process JSON numbers according to its language's own rules. If Jackson writes `"NaN"`, the client receives a string and cannot treat it as a number without conversion. If the server writes an unquoted `NaN` token, a strict parser may reject the entire document.
 
-Với JavaScript, `JSON.parse()` không chấp nhận token trần `NaN` hoặc `Infinity`. JavaScript có giá trị `NaN` và `Infinity` trong runtime, nhưng `JSON.stringify()` có quy tắc riêng: các giá trị không hữu hạn trong object thường được chuyển thành `null`. Vì vậy, việc round-trip giữa Java và JavaScript có thể làm mất sự khác biệt giữa các trạng thái nếu API không mô hình hóa chúng rõ ràng.
+In JavaScript, `JSON.parse()` does not accept bare `NaN` or `Infinity` tokens. JavaScript has `NaN` and `Infinity` values at runtime, but `JSON.stringify()` has its own rule: non-finite values in objects are normally converted to `null`. Consequently, round-tripping between Java and JavaScript can lose distinctions between states if the API does not model them explicitly.
 
-Khi tích hợp nhiều ngôn ngữ, hãy định nghĩa schema cho field có thể không hữu hạn. Ví dụ:
+When integrating across multiple languages, define a schema for fields that may be non-finite. For example:
 
 ```json
 {
@@ -356,7 +356,7 @@ Khi tích hợp nhiều ngôn ngữ, hãy định nghĩa schema cho field có th
 }
 ```
 
-hoặc:
+or:
 
 ```json
 {
@@ -365,13 +365,13 @@ hoặc:
 }
 ```
 
-Hợp đồng có thể giới hạn `value` là number hữu hạn hoặc null và giới hạn `status` vào enum đã công bố. Điều này dễ kiểm tra và tương thích hơn token mở rộng.
+The contract can restrict `value` to a finite number or null and restrict `status` to a published enum. This is easier to validate and more compatible than extended tokens.
 
-## 9. Kiểm thử hành vi của Jackson
+## 9. Testing Jackson's behavior
 
-Khi API có property `Double` hoặc `Float`, nên kiểm thử cả giá trị hữu hạn lẫn không hữu hạn để xác nhận cấu hình mapper.
+When an API has `Double` or `Float` properties, test both finite and non-finite values to verify mapper configuration.
 
-Ví dụ kiểm tra serializer mặc định ghi NaN dưới dạng chuỗi:
+Example testing that the default serializer writes NaN as a string:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -403,17 +403,17 @@ class NonFiniteNumberTest {
 }
 ```
 
-Nếu ứng dụng bật `ALLOW_NON_NUMERIC_NUMBERS`, cần có test cho cả parser mở rộng và parser strict để tránh vô tình áp dụng cấu hình cho những API không được phép nhận token này. Kiểm thử nên gắn với mapper thực tế mà ứng dụng inject, không chỉ một mapper mặc định được tạo riêng trong test.
+If the application enables `ALLOW_NON_NUMERIC_NUMBERS`, include tests for both the extended parser and the strict parser to avoid accidentally applying the setting to APIs not permitted to accept these tokens. Tests should target the actual mapper injected by the application, not just a default mapper created separately inside a test.
 
-## 10. Lựa chọn cấu hình theo hợp đồng dữ liệu
+## 10. Choosing configuration by data contract
 
-| Nhu cầu | Cách xử lý phù hợp |
+| Need | Appropriate handling |
 |---|---|
-| Chỉ chấp nhận JSON chuẩn | Không bật `ALLOW_NON_NUMERIC_NUMBERS`; kiểm tra `Double`/`Float` hữu hạn trước khi ghi. |
-| Đầu ra phải luôn là JSON number hữu hạn | Từ chối NaN/Infinity ở validation hoặc serializer tùy chỉnh. |
-| Cần ghi giá trị đặc biệt dưới dạng chuỗi | Giữ quote non-numeric numbers và công bố rõ sentinel string trong schema. |
-| Đọc token NaN/Infinity từ hệ thống cũ đã thỏa thuận | Bật `JsonReadFeature.ALLOW_NON_NUMERIC_NUMBERS` trên mapper riêng cho tích hợp đó. |
-| Cần phân biệt không có số đo với phép tính không xác định | Dùng null/status hoặc enum trạng thái tường minh. |
-| Dữ liệu cần độ chính xác thập phân | Dùng `BigDecimal`; mô hình hóa trạng thái ngoài miền riêng. |
+| Only accept standard JSON | Do not enable `ALLOW_NON_NUMERIC_NUMBERS`; verify `Double`/`Float` finiteness before writing. |
+| Output must always be a finite JSON number | Reject NaN/Infinity in validation or a custom serializer. |
+| Need to write special values as strings | Keep non-numeric numbers quoted and explicitly publish sentinel strings in the schema. |
+| Read NaN/Infinity tokens from an agreed legacy system | Enable `JsonReadFeature.ALLOW_NON_NUMERIC_NUMBERS` on a dedicated mapper for that integration. |
+| Need to distinguish missing measurement from undefined calculation | Use null/status or an explicit status enum. |
+| Data requires decimal precision | Use `BigDecimal`; model out-of-range states separately. |
 
-NaN và Infinity là giá trị hợp lệ của kiểu dấu phẩy động Java, nhưng không phải JSON number chuẩn. Jackson cung cấp feature riêng cho việc ghi chúng dưới dạng chuỗi và cho phép parser đọc token mở rộng. Đối với API trao đổi dữ liệu, hãy quyết định rõ có chấp nhận các giá trị này không, kiểm tra `Double.isFinite()` hoặc `Float.isFinite()` tại ranh giới phù hợp, và mô hình hóa trạng thái đặc biệt bằng một hợp đồng JSON tường minh để các client khác ngôn ngữ có thể xử lý nhất quán.
+NaN and Infinity are valid values for Java floating-point types, but they are not standard JSON numbers. Jackson provides dedicated features for writing them as strings and allowing the parser to read extended tokens. For data-exchange APIs, decide explicitly whether to accept these values, check `Double.isFinite()` or `Float.isFinite()` at appropriate boundaries, and model special states with an explicit JSON contract so clients in other languages can handle them consistently.

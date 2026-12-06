@@ -1,35 +1,35 @@
-# Quyền lookup, renew và revoke theo vòng đời cần sử dụng trong Spring Vault
+# Lookup, Renew, and Revoke Permissions by Required Lifecycle in Spring Vault
 
-Khi một ứng dụng Java dùng **Spring Vault** truy cập **HashiCorp Vault**, đăng nhập và đọc được secret mới chỉ là phần đầu của câu chuyện. Token có thời gian sống, có thể được gia hạn (*renew*) hoặc thu hồi (*revoke*). Một số secrets engine còn phát hành **dynamic secrets có lease** với vòng đời riêng. Nếu nhầm giữa token và lease, hoặc cấp quyền quản trị quá rộng để xử lý gia hạn, ứng dụng dễ gặp lỗi gián đoạn và tạo ra rủi ro phân quyền.
+When a Java application uses **Spring Vault** to access **HashiCorp Vault**, logging in and reading a secret is only the beginning of the story. Tokens have a lifetime and can be renewed or revoked. Some secrets engines also issue **leased dynamic secrets** with their own separate lifecycle. Confusing tokens with leases, or granting overly broad administrative permissions just to handle renewals, exposes the application to outages and authorization risks.
 
-Bài học nằm trong chương **Phân quyền truy cập** của module **SPRING_VAULT**, tập trung vào ba thao tác **lookup – renew – revoke** ở hai lớp: **Vault token** và **dynamic-secret lease**. Nội dung kết nối với `VaultTemplate`, xác thực workload Kubernetes/AppRole, KV v2, Transit encryption, PKI, xử lý lỗi, giám sát và kiểm thử tích hợp. Mục tiêu là cấp **đúng API path và capability cần dùng** cho từng thành phần, tránh mặc định cấp `auth/token/*` hoặc `sys/leases/*`.
+This lesson sits in the **Access Control** chapter of the **SPRING_VAULT** module and focuses on three operations—**lookup, renew, and revoke**—across two layers: **Vault tokens** and **dynamic-secret leases**. The content connects with `VaultTemplate`, Kubernetes/AppRole workload authentication, KV v2, Transit encryption, PKI, error handling, monitoring, and integration testing. The goal is to grant **only the exact API paths and capabilities each component needs**, avoiding blanket grants like `auth/token/*` or `sys/leases/*`.
 
-## 1. Mục tiêu học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích tác dụng và giới hạn của `lookup`, `renew`, `revoke` đối với token và lease.
-- Phân biệt capability ACL với tên thao tác: Vault không định nghĩa capability `lookup`/`renew`/`revoke`; các endpoint thường cần `read` hoặc `update`.
-- Chọn endpoint tự phục vụ `auth/token/lookup-self`, `renew-self`, `revoke-self` thay vì endpoint quản trị token khác.
-- Phân biệt TTL/renewable/max TTL của token với TTL của database dynamic credential, KV v2 version và chứng chỉ PKI.
-- Ánh xạ nhu cầu quản lý phiên Spring Vault sang `SessionManager` và vòng đời dynamic secrets sang `SecretLeaseContainer` khi phù hợp.
-- Viết policy HCL theo quyền tối thiểu; kiểm tra hành vi được phép và bị từ chối bằng token của workload.
-- Phân loại lỗi ACL, token hết hạn, lease không gia hạn được, lỗi backend và lỗi mạng.
+- Explain the purpose and limits of `lookup`, `renew`, and `revoke` for tokens and leases.
+- Distinguish ACL capabilities from operation verbs: Vault does not define `lookup`/`renew`/`revoke` capabilities; those endpoints typically require `read` or `update`.
+- Choose the self-service endpoints `auth/token/lookup-self`, `renew-self`, and `revoke-self` rather than other token-administration endpoints.
+- Distinguish token TTL/renewable/max TTL from database dynamic credential TTL, KV v2 versions, and PKI certificate TTL.
+- Map Spring Vault session management requirements to `SessionManager` and dynamic secret lifecycles to `SecretLeaseContainer` where appropriate.
+- Write least-privilege HCL policies; verify allowed and denied behavior using a workload token.
+- Classify ACL errors, expired tokens, non-renewable leases, backend failures, and network errors.
 
-## 2. Ba thao tác trên những đối tượng khác nhau
+## 2. Three Operations on Different Objects
 
-| Thao tác | Ý nghĩa | Không được hiểu thành |
+| Operation | Meaning | Must NOT be misunderstood as |
 | --- | --- | --- |
-| **Lookup** | Đọc trạng thái, thuộc tính TTL hoặc thông tin quản lý của token/lease | Đọc được mọi secret hoặc mọi token |
-| **Renew** | Yêu cầu tăng thời gian sống trong giới hạn được cho phép | Cấp thêm ACL capability, vượt max TTL hoặc làm sống lại credential đã revoke |
-| **Revoke** | Chấm dứt token/lease theo cơ chế Vault và backend | Xóa toàn bộ KV versions hay tự động làm chứng chỉ PKI đã cấp trở nên không hợp lệ |
+| **Lookup** | Read status, TTL attributes, or management metadata of a token/lease | Reading all secrets or all tokens |
+| **Renew** | Request extending lifetime within allowed limits | Granting extra ACL capabilities, exceeding max TTL, or reviving a revoked credential |
+| **Revoke** | Terminate a token/lease through Vault and backend mechanisms | Deleting all KV versions or automatically invalidating previously issued PKI certificates |
 
 ```mermaid
 flowchart TD
-    A["Workload Java"] -->|"Kubernetes/AppRole login"| B["Vault token + policies"]
+    A["Java Workload"] -->|"Kubernetes/AppRole login"| B["Vault token + policies"]
     B --> C["lookup-self"]
-    B --> D["renew-self nếu renewable"]
-    B --> E["revoke-self khi kết thúc phiên có kiểm soát"]
+    B --> D["renew-self if renewable"]
+    B --> E["revoke-self on controlled session end"]
     B --> F["GET db-prod/creds/orders-ro"]
     F --> G["DB credential + lease ID"]
     G --> H["Lease lookup / renew / revoke"]
@@ -37,29 +37,29 @@ flowchart TD
     I --> J["KV version / ciphertext / certificate"]
 ```
 
-Sự khác biệt cốt lõi:
+Core distinctions:
 
-| Đối tượng | Cấp phát bởi | Vòng đời |
+| Object | Issued by | Lifecycle |
 | --- | --- | --- |
-| **Vault token** | Auth method hoặc token subsystem | TTL, renewable, max TTL, re-login và revoke |
-| **Database dynamic-secret lease** | Database secrets engine khi cấp credential | Lease ID, lease TTL, khả năng gia hạn/thu hồi theo engine |
-| **KV v2 version** | KV engine khi ghi secret | CAS, version retention, soft delete, undelete, destroy; thường không có lease động |
-| **PKI certificate** | PKI engine theo PKI role | Thời hạn chứng chỉ, cấp lại và thu hồi theo PKI; không tự gia hạn bởi token renewal |
-| **Transit operation** | Transit engine xử lý encrypt/decrypt | Phép toán theo ACL/token; ciphertext không phải lease DB |
+| **Vault token** | Auth method or token subsystem | TTL, renewable, max TTL, re-login, and revoke |
+| **Database dynamic-secret lease** | Database secrets engine when issuing credentials | Lease ID, lease TTL, engine-dependent renewal/revocation |
+| **KV v2 version** | KV engine when writing a secret | CAS, version retention, soft delete, undelete, destroy; typically has no dynamic lease |
+| **PKI certificate** | PKI engine per PKI role | Certificate validity window, re-issuance, and PKI revocation; not extended by token renewal |
+| **Transit operation** | Transit engine handling encrypt/decrypt | Operations governed by ACL/token; ciphertexts are not DB leases |
 
-Một token vẫn còn hiệu lực **không bảo đảm** database credential đã lấy trước đó chưa hết lease. Ngược lại, renew Vault token không cập nhật một KV version và không kéo dài `notAfter` của certificate.
+A still-valid token **does not guarantee** previously fetched database credentials still have an active lease. Conversely, renewing a Vault token does not update a KV version or extend a certificate's `notAfter`.
 
-## 3. Lookup token: tự xem phiên hay tra cứu token khác?
+## 3. Token Lookup: Inspecting Your Own Session or Looking Up Other Tokens?
 
-### 3.1. Token tự tra cứu thông tin của mình
+### 3.1. Token Self-Inspection
 
-Sau khi workload đăng nhập Vault qua Kubernetes/AppRole, nó có token để gọi API. Thành phần quản lý session có thể cần kiểm tra TTL và trạng thái `renewable` của token bằng:
+Once a workload logs into Vault via Kubernetes/AppRole, it receives a token for API calls. The session-management component may need to inspect the token's TTL and `renewable` status via:
 
 ```text
 GET /v1/auth/token/lookup-self
 ```
 
-ACL cho phép:
+Allowing ACL:
 
 ```hcl
 path "auth/token/lookup-self" {
@@ -67,32 +67,32 @@ path "auth/token/lookup-self" {
 }
 ```
 
-Lệnh CLI tương ứng:
+Corresponding CLI command:
 
 ```bash
-# Sử dụng chính token workload trong môi trường test.
+# Run with the workload token itself in a test environment.
 vault token lookup
 ```
 
-Thông tin trả về có thể gồm TTL, ngày tạo, policies, metadata và thuộc tính token tùy loại token/Vault version. **Không log nguyên response**, vì danh tính, policies và các tham chiếu token có thể nhạy cảm.
+Returned details can include TTL, creation time, policies, metadata, and token attributes depending on token type and Vault version. **Never log the raw response**, as identities, policies, and token references can be sensitive.
 
-`lookup-self` thành công chỉ chứng minh token được phép **xem trạng thái của chính mình**. Nó không cấp `read` trên `app-kv/data/orders-api/runtime` hoặc một secret bất kỳ.
+A successful `lookup-self` only proves the token may **inspect its own state**. It does not grant `read` on `app-kv/data/orders-api/runtime` or any other secret.
 
-### 3.2. Lookup token khác là chức năng nhạy cảm
+### 3.2. Looking Up Other Tokens Is a Sensitive Function
 
-| Endpoint | HTTP điển hình | Capability | Đối tượng |
+| Endpoint | Typical HTTP | Capability | Target |
 | --- | --- | --- | --- |
-| `auth/token/lookup-self` | GET | `read` | Token của caller |
-| `auth/token/lookup` | POST, gửi token ID | `update` | Token được chỉ định |
-| `auth/token/lookup-accessor` | POST, gửi accessor | `update` | Token qua accessor được chỉ định |
+| `auth/token/lookup-self` | GET | `read` | Caller's own token |
+| `auth/token/lookup` | POST, sending token ID | `update` | Specified token |
+| `auth/token/lookup-accessor` | POST, sending accessor | `update` | Token via specified accessor |
 
-`auth/token/lookup` và `lookup-accessor` phục vụ quy trình quản lý/kiểm toán token được ủy quyền. **Token ứng dụng thường không cần** chúng. Token accessor hỗ trợ thao tác quản trị mà không dùng giá trị bearer token gốc; tuy vậy accessor vẫn là thông tin cần bảo vệ vì liên quan đến tra cứu/thu hồi.
+`auth/token/lookup` and `lookup-accessor` serve authorized token management/auditing workflows. **Application tokens normally do not need them.** A token accessor supports administrative actions without using the raw bearer token value; nevertheless, accessors must still be protected because they relate to lookup and revocation.
 
-Một policy tự tra cứu `lookup-self` không tự mở rộng thành quyền lookup tất cả token. Khi cần xây dựng token broker, phải thiết kế riêng ranh giới identity/namespace, điều kiện kiểm soát và audit.
+A self-lookup policy `lookup-self` does not expand into permission to look up all tokens. If building a token broker, design dedicated identity/namespace boundaries, guardrails, and auditing.
 
-## 4. Renew token: quyền gọi không bảo đảm được gia hạn
+## 4. Token Renewal: Permission to Call Does Not Guarantee Extension
 
-Token renewable có thể yêu cầu gia hạn bằng:
+A renewable token can request an extension via:
 
 ```text
 POST /v1/auth/token/renew-self
@@ -109,26 +109,26 @@ path "auth/token/renew-self" {
 }
 ```
 
-Giá trị `increment` chỉ là **thời gian đề nghị**. Vault quyết định thời hạn thực dựa trên trạng thái token, auth method, loại token, renewable, max TTL và period nếu cấu hình có liên quan.
+The `increment` value is only a **requested duration**. Vault determines the actual granted lifetime based on token state, auth method, token type, `renewable`, max TTL, and period if configured.
 
-### Khi nào renew thất bại?
+### When Does Renewal Fail?
 
-| Điều kiện | Kết quả có thể gặp | Xử lý |
+| Condition | Possible outcome | Handling |
 | --- | --- | --- |
-| Token còn sống, renewable và chưa chạm giới hạn | Renew được với TTL Vault chấp nhận | Dùng TTL thực tế từ response |
-| Token không renewable | Không thể renew dù ACL cho gọi endpoint | Re-login bằng auth method ban đầu |
-| Token đã đến max TTL hoặc giới hạn liên quan | Không thể gia hạn thêm như yêu cầu | Re-login nếu workload còn cần dùng Vault |
-| Token hết hạn hoặc bị revoke | Không còn credential hợp lệ | Xác thực lại; tránh retry renew vô hạn |
-| Vault hoặc mạng tạm thời lỗi | Renew/re-login có thể gián đoạn | Retry/backoff có giới hạn, giám sát |
-| Loại token không hỗ trợ renew | Vòng đời không tương thích chiến lược renew | Chọn token type/session strategy phù hợp |
+| Token alive, renewable, and below limits | Renewed with Vault-accepted TTL | Use the actual TTL from the response |
+| Non-renewable token | Cannot renew even with ACL access to the endpoint | Re-login via the original auth method |
+| Token reached max TTL or related limit | Cannot extend further as requested | Re-login if the workload still needs Vault |
+| Token expired or revoked | Credential no longer valid | Re-authenticate; avoid infinite renew retries |
+| Temporary Vault or network error | Renew/re-login interrupted | Bounded retry/backoff and monitoring |
+| Token type does not support renewal | Lifecycle incompatible with renew strategy | Pick an appropriate token type/session strategy |
 
-Đặc biệt, **renew không tăng quyền**. Token không có quyền đọc secret trước renew cũng không được cấp thêm `read` sau renew. Lỗi `403` do thiếu ACL phải sửa ở chính sách truy cập, không chữa bằng cách gia hạn token.
+Crucially, **renewal never elevates privileges**. A token lacking `read` on a secret before renewal will not gain `read` afterward. A `403` due to missing ACLs must be fixed in access policies, not by renewing the token.
 
-Để gia hạn **token được chỉ định** (khác self), Vault có API `auth/token/renew`, thường dùng POST với token ID và capability `update`. Đây là hành vi quản lý token khác, không cần thiết cho Java runtime chỉ gia hạn phiên của chính mình.
+To renew a **specified token** (other than self), Vault provides `auth/token/renew`, usually via POST with token ID and `update` capability. That is a separate token-management operation, unnecessary for a Java runtime merely extending its own session.
 
-## 5. Revoke token: tự kết thúc phiên và quản trị token khác
+## 5. Token Revocation: Ending Your Own Session vs. Managing Other Tokens
 
-Nếu workload có quy trình kết thúc phiên có chủ đích, Vault cung cấp:
+If a workload has an intentional session-shutdown workflow, Vault offers:
 
 ```text
 POST /v1/auth/token/revoke-self
@@ -142,33 +142,33 @@ path "auth/token/revoke-self" {
 }
 ```
 
-Khi revoke-self thành công, token đó không còn dùng được. Nếu nhiều thread của `VaultTemplate` dùng chung một session, tự revoke sau mỗi thao tác đọc KV sẽ làm các request kế tiếp lỗi. Vì thế, `revoke-self` là **quyết định vòng đời phiên**, không phải thao tác cleanup mặc định sau mọi API call.
+Once `revoke-self` succeeds, that token can no longer be used. If multiple `VaultTemplate` threads share one session, revoking after every KV read will break subsequent requests. Thus, `revoke-self` is a **session-lifecycle decision**, not a default cleanup after every API call.
 
 ```java
-// PHẢN VÍ DỤ: không thu hồi token dùng chung sau mỗi lần đọc.
+// ANTI-PATTERN: never revoke a shared token after every read.
 try {
     readSecret();
 } finally {
-    revokeSharedToken(); // Các request khác có thể mất phiên.
+    revokeSharedToken(); // Other requests may lose their session.
 }
 ```
 
-Các API thu hồi token cần phân biệt:
+Token revocation APIs to distinguish:
 
-| Endpoint | Hành vi | Phạm vi nên dùng |
+| Endpoint | Behavior | Intended scope |
 | --- | --- | --- |
-| `auth/token/revoke-self` | Tự thu hồi token đang xác thực | Phiên ứng dụng/test khi đã được thiết kế |
-| `auth/token/revoke` | Thu hồi token được chỉ định | Vận hành/điều phối có kiểm soát |
-| `auth/token/revoke-accessor` | Thu hồi qua accessor | Quản trị token chuyên biệt |
-| `auth/token/revoke-orphan` | Biến thể thu hồi với cách xử lý quan hệ token đặc thù | Tác vụ quản trị cần hiểu cây token |
+| `auth/token/revoke-self` | Revokes the authenticating token itself | Designed application/test sessions |
+| `auth/token/revoke` | Revokes a specified token | Controlled operations/orchestration |
+| `auth/token/revoke-accessor` | Revokes via accessor | Specialized token administration |
+| `auth/token/revoke-orphan` | Revocation variant with specific token-tree handling | Admin tasks understanding token hierarchy |
 
-Với các API quản trị token qua POST, capability thường là `update` tại endpoint được dùng. **Quyền `revoke-self` không tự cấp quyền `revoke` token khác.**
+For POST-based token-management APIs, the required capability is typically `update` on the chosen endpoint. **Permission for `revoke-self` does not grant `revoke` on other tokens.**
 
-Thu hồi token có thể dẫn tới thu hồi các child tokens và các leases gắn với token theo quan hệ Vault áp dụng, với ngoại lệ về orphan/kiểu token và đặc tính backend. Tuy nhiên, **không được giả định** token revoke sẽ xóa KV data hoặc lập tức làm mọi certificate PKI từng phát hành mất hiệu lực. Với chứng chỉ, cần quản lý riêng cơ chế revoke/CRL/OCSP theo PKI đã triển khai.
+Revoking a token can cascade to child tokens and attached leases according to Vault's hierarchy rules, subject to orphan/token-type exceptions and backend behavior. However, **never assume** revoking a token deletes KV data or immediately invalidates all issued PKI certificates. For certificates, manage revocation/CRL/OCSP separately according to your PKI deployment.
 
-## 6. Policy HCL theo nhu cầu thực tế
+## 6. HCL Policies Based on Real Requirements
 
-Giả sử `orders-api` chỉ cần đọc KV v2 và mã hóa PII bằng Transit. Session manager cần tự lookup và renew token. Policy:
+Suppose `orders-api` only needs to read KV v2 and encrypt PII via Transit. Its session manager needs to look up and renew its own token. Policy:
 
 ```hcl
 # orders-api-runtime.hcl
@@ -180,8 +180,8 @@ path "crypto/encrypt/orders-pii" {
   capabilities = ["update"]
 }
 
-# Chỉ khai báo khi session thực sự cần,
-# và token chưa có quyền tương ứng qua policy hiệu lực.
+# Declare only when the session genuinely needs these,
+# and the token does not already receive them via effective policies.
 path "auth/token/lookup-self" {
   capabilities = ["read"]
 }
@@ -191,7 +191,7 @@ path "auth/token/renew-self" {
 }
 ```
 
-Nếu workload có cơ chế tự chấm dứt session, thêm riêng:
+If the workload also has a self-termination mechanism, add separately:
 
 ```hcl
 path "auth/token/revoke-self" {
@@ -199,16 +199,16 @@ path "auth/token/revoke-self" {
 }
 ```
 
-**Không cấp** `auth/token/lookup`, `auth/token/renew`, `auth/token/revoke`, `auth/token/create` hay `auth/token/*` cho service chỉ cần phiên của chính mình. Việc một quản trị viên cần những endpoint đó là một yêu cầu khác và phải có danh tính/policy riêng.
+**Do not grant** `auth/token/lookup`, `auth/token/renew`, `auth/token/revoke`, `auth/token/create`, or `auth/token/*` to a service that only manages its own session. An administrator needing those endpoints is a separate requirement needing a separate identity/policy.
 
-Policy mặc định tên `default` thường cung cấp một số quyền token self-service; nhưng một role/token có thể cấu hình **không nhận default policy**. Hãy kiểm tra effective policies trước khi thêm rule. Đừng mặc định mọi workload đều có đúng bộ quyền giống nhau.
+The `default` policy often provides several token self-service permissions; however, a role or token creation configuration may **omit the `default` policy**. Inspect effective policies before adding rules. Do not assume every workload starts with the same baseline rights.
 
-### Quyền quản trị thao tác token khác
+### Admin Rights to Operate on Other Tokens
 
-Nếu một thành phần vận hành được giao thu hồi token qua accessor, policy minh họa:
+If an operations component is authorized to revoke tokens via accessor, an illustrative policy:
 
 ```hcl
-# Ví dụ đặc quyền quản trị; không gắn vào runtime ứng dụng.
+# Privileged admin example; never attach to application runtimes.
 path "auth/token/lookup-accessor" {
   capabilities = ["update"]
 }
@@ -218,17 +218,17 @@ path "auth/token/revoke-accessor" {
 }
 ```
 
-Các request có thể chứa accessor trong **body**, nên ACL path trên **không tự bảo đảm** chỉ tác động được token của một service cụ thể. Phải xác định giới hạn API, identity, namespace, audit và kiểm soát tổ chức trước khi giao quyền.
+Requests pass the accessor in the **request body**, so the ACL path above **does not by itself restrict** impact to a single service's tokens. Evaluate API limits, identities, namespaces, auditing, and organizational controls before granting such rights.
 
-## 7. Dynamic-secret lease dùng các endpoint khác
+## 7. Dynamic-Secret Leases Use Different Endpoints
 
-Khi service lấy dynamic credential từ database secrets engine:
+When a service fetches dynamic credentials from the database secrets engine:
 
 ```text
 GET /v1/db-prod/creds/orders-ro
 ```
 
-Policy cấp phát credential:
+Credential-issuing policy:
 
 ```hcl
 path "db-prod/creds/orders-ro" {
@@ -236,7 +236,7 @@ path "db-prod/creds/orders-ro" {
 }
 ```
 
-Phản hồi minh họa có lease:
+Illustrative response carrying a lease:
 
 ```json
 {
@@ -250,19 +250,19 @@ Phản hồi minh họa có lease:
 }
 ```
 
-Giá trị `renewable` phụ thuộc cấu hình engine/role/lease; không phải credential nào cũng renewable.
+Whether `renewable` is true depends on engine/role/lease configuration; not every credential is renewable.
 
-### 7.1. Lookup, renew, revoke lease
+### 7.1. Lease Lookup, Renew, Revoke
 
-| API path | HTTP thông thường | Capability điển hình | Nhu cầu |
+| API path | Typical HTTP | Typical capability | Purpose |
 | --- | --- | --- | --- |
-| `sys/leases/lookup` | POST | `update` | Xem thông tin lease được chỉ định |
-| `sys/leases/renew` | POST | `update` | Xin gia hạn lease cụ thể |
-| `sys/leases/revoke` | POST | `update` | Thu hồi lease cụ thể |
-| `sys/leases/revoke-prefix/<prefix>` | POST | Đặc quyền quản trị theo endpoint, có thể cần `sudo` | Thu hồi nhiều lease theo prefix |
-| `sys/leases/revoke-force/<prefix>` | POST | Đặc quyền quản trị đặc biệt theo endpoint | Force revoke; cần giới hạn nghiêm ngặt |
+| `sys/leases/lookup` | POST | `update` | Inspect details of a specified lease |
+| `sys/leases/renew` | POST | `update` | Request renewal of a specific lease |
+| `sys/leases/revoke` | POST | `update` | Revoke a specific lease |
+| `sys/leases/revoke-prefix/<prefix>` | POST | Endpoint-specific admin privilege, may require `sudo` | Revoke multiple leases by prefix |
+| `sys/leases/revoke-force/<prefix>` | POST | Special admin privilege per endpoint | Force revoke; requires strict restriction |
 
-Các request tới `lookup`/`renew`/`revoke` thường chứa **lease ID trong body**:
+Requests to `lookup`/`renew`/`revoke` typically pass the **lease ID in the body**:
 
 ```json
 {
@@ -271,10 +271,10 @@ Các request tới `lookup`/`renew`/`revoke` thường chứa **lease ID trong b
 }
 ```
 
-Chỉ với một thành phần **được giao quản lý dynamic leases**, policy có thể cần:
+Only for a component **explicitly tasked with managing dynamic leases**, the policy might require:
 
 ```hcl
-# Ví dụ cho thành phần lease manager đã được review.
+# Example for a reviewed lease-manager component.
 path "sys/leases/lookup" {
   capabilities = ["update"]
 }
@@ -286,35 +286,35 @@ path "sys/leases/revoke" {
 }
 ```
 
-**Lưu ý phạm vi:** ACL trên các endpoint này khớp đường dẫn cố định `sys/leases/renew` hoặc `sys/leases/revoke`. Lease ID nằm trong **payload**, không nằm trong ACL path. Vì vậy, việc cấp quyền trên endpoint **chưa tự giới hạn** request vào mỗi lease dưới `db-prod/creds/orders-ro`. Cần đánh giá cơ chế kiểm tra của Vault, identity/namespace, mức độ có thể thao tác, các ràng buộc bổ sung và quy trình vận hành; tránh cấp mặc định cho mọi workload.
+**Scope warning:** ACLs on these endpoints match the fixed paths `sys/leases/renew` or `sys/leases/revoke`. The lease ID sits in the **payload**, not in the ACL path. Therefore, granting access to the endpoint **does not automatically restrict** requests to leases under `db-prod/creds/orders-ro`. Evaluate Vault's validation behavior, identity/namespace, blast radius, additional constraints, and operational processes; avoid granting these to all workloads by default.
 
-### 7.2. Lease renew khác token renew
+### 7.2. Lease Renewal vs. Token Renewal
 
-| Đặc điểm | Token renew | Lease renew |
+| Aspect | Token renewal | Lease renewal |
 | --- | --- | --- |
-| Endpoint | `auth/token/renew-self` | `sys/leases/renew` kèm lease ID |
-| Đối tượng kéo dài | Vault token dùng xác thực API | Credential động do secrets engine phát hành |
-| Điều kiện | Renewable, loại token, TTL/max TTL, auth method | Renewable, TTL/max TTL, engine/role và trạng thái lease |
-| Tác động ACL | Không tăng quyền | Không tăng quyền |
-| Khi không gia hạn được | Re-login nếu workload còn cần API | Renew không được thì cấp credential mới và cập nhật kết nối |
+| Endpoint | `auth/token/renew-self` | `sys/leases/renew` with lease ID |
+| Object extended | Vault token used to authenticate APIs | Dynamic credential issued by a secrets engine |
+| Conditions | Renewable, token type, TTL/max TTL, auth method | Renewable, TTL/max TTL, engine/role, and lease state |
+| ACL impact | Does not expand permissions | Does not expand permissions |
+| When renewal fails | Re-login if the workload still needs APIs | Fetch fresh credentials and update connections |
 
-KV v2 **thường lưu static secret có version**, không phải dynamic credential có lease. `sys/leases/renew` không gia hạn KV version hoặc phục hồi version đã soft-delete. PKI certificate cũng có thời hạn chứng chỉ riêng; thường cần **cấp lại chứng chỉ**, không dùng token renew để đổi `notAfter`.
+KV v2 **normally stores versioned static secrets**, not leased dynamic credentials. `sys/leases/renew` does not extend KV versions or restore soft-deleted versions. PKI certificates also have their own validity period; they typically require **certificate re-issuance**, not token renewal, to change `notAfter`.
 
-## 8. Spring Vault: SessionManager và SecretLeaseContainer
+## 8. Spring Vault: `SessionManager` and `SecretLeaseContainer`
 
-Spring Vault hỗ trợ quản lý session/token và vòng đời secret động. Với ứng dụng chạy liên tục, nên cấu hình đúng các thành phần vòng đời thay vì tự chạy vòng lặp renew hoặc revoke theo từng HTTP request.
+Spring Vault supports session/token management and dynamic secret lifecycles. For long-running applications, configure these lifecycle components properly rather than writing custom renew or revoke loops around individual HTTP requests.
 
-| Nhu cầu | Cơ chế Spring Vault | Điểm cần kiểm tra |
+| Requirement | Spring Vault mechanism | What to check |
 | --- | --- | --- |
-| Xác thực workload | `ClientAuthentication` với Kubernetes/AppRole hoặc cơ chế phù hợp | Đúng identity/auth role, không hard-code root token |
-| Quản lý token/session | `SessionManager` với lifecycle strategy phù hợp | TTL/renewable, khả năng re-login, lỗi Vault |
-| Đọc KV v2 | `VaultTemplate.opsForKeyValue(..., KV_2)` | `read` trên `<mount>/data/<key>` |
-| Xin credential động | `VaultTemplate.read("db-prod/creds/orders-ro")` hoặc API chuyên dụng | Lease ID/TTL và dữ liệu nhạy cảm |
-| Theo dõi/gia hạn secret lease | `SecretLeaseContainer` khi phù hợp | Quyền lease API, renewal, rotation và cleanup |
+| Workload authentication | `ClientAuthentication` with Kubernetes/AppRole or matching method | Right identity/auth role, no hardcoded root token |
+| Token/session management | `SessionManager` with appropriate lifecycle strategy | TTL/renewable, re-login capability, Vault error handling |
+| Reading KV v2 | `VaultTemplate.opsForKeyValue(..., KV_2)` | `read` on `<mount>/data/<key>` |
+| Requesting dynamic credentials | `VaultTemplate.read("db-prod/creds/orders-ro")` or dedicated API | Lease ID/TTL and sensitive credential handling |
+| Tracking/renewing secret leases | `SecretLeaseContainer` where applicable | Lease API permissions, renewal, rotation, and cleanup |
 
-### 8.1. Java ví dụ endpoint lookup/renew/revoke-self
+### 8.1. Java Example for `lookup`/`renew`/`revoke-self` Endpoints
 
-Đoạn sau minh họa API; **không dùng đồng thời với cơ chế session auto-renew trên cùng token** nếu chưa điều phối rõ ràng. `revokeSelfForTest()` chỉ dành cho một **session kiểm thử riêng**, vì nó vô hiệu hóa token của client.
+The snippet below illustrates the APIs; **do not run it alongside automatic session renewal on the same token** without explicit coordination. `revokeSelfForTest()` is solely for an **isolated test session**, since it invalidates the client's token.
 
 ```java
 import java.util.Map;
@@ -346,9 +346,9 @@ public final class TokenLifecycleDemo {
 }
 ```
 
-Phản hồi của token operations có thể khác cấu trúc `data` của KV. Đừng mặc định `VaultResponse.getData()` luôn chứa TTL mới; đọc phần phản hồi phù hợp với endpoint/phiên bản client. Nếu có token operations API chuyên dụng trong phiên bản Spring Vault đang dùng, có thể sử dụng lớp đó theo cách tài liệu SDK hướng dẫn.
+Responses from token operations may differ from KV `data` structures. Never assume `VaultResponse.getData()` always holds the new TTL; inspect the response fields matching your endpoint and client version. If your Spring Vault version offers dedicated token-operations APIs, use those classes per the SDK documentation.
 
-### 8.2. Đọc static KV và dynamic credential là hai nghiệp vụ
+### 8.2. Static KV Reads and Dynamic Credentials Are Separate Operations
 
 ```java
 import java.util.Map;
@@ -371,130 +371,130 @@ public final class OrdersSecrets {
     public Map<String, Object> staticConfig() {
         VaultResponse response = kv.get("orders-api/runtime");
         if (response == null || response.getData() == null) {
-            throw new IllegalStateException("Thiếu orders-api/runtime");
+            throw new IllegalStateException("Missing orders-api/runtime");
         }
         return response.getData();
     }
 
     public VaultResponse requestDbCredentials() {
-        // Có thể phát hành credential và lease mới mỗi lần gọi.
+        // Can issue a new credential and lease on each call.
         return vaultTemplate.read("db-prod/creds/orders-ro");
     }
 }
 ```
 
-`staticConfig()` cần `read` trên `app-kv/data/orders-api/runtime`. `requestDbCredentials()` cần `read` trên `db-prod/creds/orders-ro`; nếu ứng dụng phải giữ credential lâu, cần cơ chế riêng quản lý lease và cập nhật connection pool. **Không gọi lấy credential mới ở mỗi request người dùng cuối**, vì điều đó có thể phát hành quá nhiều DB users/leases và tạo tải không cần thiết.
+`staticConfig()` needs `read` on `app-kv/data/orders-api/runtime`. `requestDbCredentials()` needs `read` on `db-prod/creds/orders-ro`; if the application holds credentials over time, a dedicated mechanism must manage leases and refresh connection pools. **Never fetch fresh dynamic credentials on every end-user request**, as that can generate excessive DB users/leases and unnecessary load.
 
-## 9. Thực hành CLI và kiểm tra quyền
+## 9. CLI Practice and Permission Checks
 
-Tất cả các lệnh dưới đây dành cho **Vault test** với auth role, KV mount và database backend được chuẩn bị trước. Dùng token test riêng, không phải root token hoặc token production.
+All commands below target a **test Vault** with auth roles, KV mount, and database backend pre-provisioned. Use a dedicated test token, never a root token or production token.
 
 ```bash
-# Tự tra cứu trạng thái token nếu được cấp quyền.
+# Self-inspect token state if permitted.
 vault token lookup
 
-# Yêu cầu tự gia hạn token, chỉ khi token renewable.
+# Request token self-renewal, only when token is renewable.
 vault write auth/token/renew-self increment=15m
 
-# CẢNH BÁO: vô hiệu hóa chính token CLI đang sử dụng.
-# Chỉ chạy trong phiên test có thể bỏ.
+# WARNING: invalidates the very token the CLI is using.
+# Run only inside a disposable test session.
 vault write -force auth/token/revoke-self
 ```
 
-Để kiểm tra quyền trước khi thử hành vi hủy phiên:
+To verify permissions before testing session termination:
 
 ```bash
-# Kỳ vọng: read (nếu policy self-service cho lookup).
+# Expected: read (if self-service policy allows lookup).
 vault token capabilities auth/token/lookup-self
 
-# Kỳ vọng: update (nếu policy cho renew).
+# Expected: update (if policy allows renew).
 vault token capabilities auth/token/renew-self
 
-# Kỳ vọng: deny với token không được phép quản trị token khác.
+# Expected: deny for tokens not permitted to manage other tokens.
 vault token capabilities auth/token/lookup
 vault token capabilities auth/token/renew
 vault token capabilities auth/token/revoke
 vault token capabilities auth/token/create
 
-# Kiểm tra các endpoint lease theo chính sách của workload.
+# Check lease endpoints according to workload policy.
 vault token capabilities sys/leases/renew
 vault token capabilities sys/leases/revoke
 ```
 
-Kết quả thật phụ thuộc **toàn bộ effective policies** của token, bao gồm `default` nếu có. Ví dụ `revoke-self` có thể đã được cấp bởi policy `default` dù policy ứng dụng không khai báo. `vault token capabilities` cũng gọi một API tự tra cứu capability; nếu token không được phép dùng endpoint đó thì công cụ chẩn đoán có thể thất bại. Khi ấy dùng phương pháp được quản trị cho phép, không cấp quyền quản trị quá rộng chỉ để lệnh chạy.
+Actual outcomes depend on **all effective policies** of the token, including `default` if present. For instance, `revoke-self` may already be granted by `default` even if the app policy omits it. `vault token capabilities` also calls a self-inspection capability API; if the token is barred from that endpoint, the diagnostic tool can fail. In that case, use an admin-approved evaluation method—never grant broad administrative permissions to runtime just to make the check command run.
 
-Với dynamic lease:
+For dynamic leases:
 
 ```bash
-# Chỉ ở database test, response có thể chứa password.
+# Test database only; response may contain a password.
 vault read db-prod/creds/orders-ro
 
-# Thay <lease-id> bằng lease ID có thật trong môi trường test.
+# Replace <lease-id> with a real lease ID from the test environment.
 vault lease lookup <lease-id>
 vault lease renew <lease-id>
 vault lease revoke <lease-id>
 ```
 
-Các lệnh renew/revoke lease phải dùng **lease thật, còn hợp lệ khi cần**, và người gọi có quyền phù hợp. Không revoke credential production hoặc của workload khác.
+Lease renew/revoke commands must use a **real, currently active lease** where needed, and a caller with proper permissions. Never revoke production credentials or another workload's leases.
 
-## 10. Kiểm thử tích hợp theo vòng đời
+## 10. Lifecycle Integration Testing
 
-Chuẩn bị một Vault test instance hoặc namespace tích hợp, KV v2 `app-kv/`, key `orders-api/runtime`, Transit `crypto/` và database engine test `db-prod/`. Tạo auth role/token runtime theo policy hẹp; dùng token/danh tính vận hành test riêng để chuẩn bị và cleanup fixtures.
+Provision a test Vault instance or integration namespace with KV v2 `app-kv/`, key `orders-api/runtime`, Transit `crypto/`, and test database engine `db-prod/`. Create a runtime auth role/token with a narrow policy; use a separate test operations token/identity to set up and clean up fixtures.
 
-| Kịch bản | Kỳ vọng | Ý nghĩa |
+| Scenario | Expected | Meaning |
 | --- | --- | --- |
-| Workload login qua đúng Kubernetes/AppRole | Vault cấp token | Auth method/role đúng |
-| Lookup-self với token có `read` | Trả trạng thái phiên | Self-service được phép |
-| Renew-self với token renewable, chưa tới giới hạn | Gia hạn theo TTL Vault chấp nhận | ACL + token lifecycle đúng |
-| Renew-self với token không renewable | Bị từ chối có kiểm soát | Client có lộ trình re-login |
-| Runtime lookup/renew/revoke **token khác** | Bị từ chối | Không lạm quyền quản trị token |
-| Revoke-self trong session **test riêng** | Token không gọi API tiếp được | Chấm dứt phiên đúng |
-| GET `app-kv/data/orders-api/runtime` | Thành công | ACL đọc KV đúng |
-| Sau renew, GET secret ngoài phạm vi | Bị từ chối | Renew không nâng quyền |
-| GET `db-prod/creds/orders-ro` | Có credential và lease nếu backend hỗ trợ | Lease tách khỏi token |
-| Lease renewable được renew | Gia hạn theo giới hạn backend | Lease lifecycle đúng |
-| Renew lease đã hết hạn/revoke | Thất bại có kiểm soát | Không giả định lease được hồi sinh |
-| Runtime không được thu hồi lease hàng loạt | Bị từ chối | Phạm vi quản trị giữ hẹp |
+| Workload logs in via right Kubernetes/AppRole | Vault issues token | Auth method/role configured properly |
+| `lookup-self` with token having `read` | Returns session status | Self-service allowed |
+| `renew-self` with renewable token below limits | Extends to Vault-accepted TTL | ACL + token lifecycle work |
+| `renew-self` with non-renewable token | Controlled rejection | Client uses re-login path |
+| Runtime looks up/renews/revokes **another token** | Denied | No token-administration abuse |
+| `revoke-self` in an **isolated test session** | Token can no longer call APIs | Proper session termination |
+| GET `app-kv/data/orders-api/runtime` | Succeeds | KV read ACL works |
+| After renewal, GET out-of-scope secret | Denied | Renewal never elevates rights |
+| GET `db-prod/creds/orders-ro` | Returns credentials and lease when backend supports | Lease separated from token |
+| Renewable lease is renewed | Extended within backend limits | Lease lifecycle works |
+| Renew expired/revoked lease | Controlled failure | Never assumes leases revive |
+| Runtime blocked from bulk prefix lease revocation | Denied | Admin scope stays tight |
 
-Không dùng lỗi `404` của lease ID giả hoặc mount không tồn tại làm bằng chứng quyền đã chặn. Với test âm tính, endpoint/resource phải hợp lệ và cần xác minh **mã lỗi authorization**. Tách test token và lease để một bước revoke không ảnh hưởng không mong muốn đến các testcase khác.
+Never treat a `404` from a fake lease ID or missing mount as proof permissions blocked the call. For negative tests, endpoints/resources must be valid and tests must verify **authorization error codes**. Isolate token tests and lease tests so a revocation step does not break unrelated test cases.
 
-### Lỗi thường gặp
+### Common Errors
 
-| Triệu chứng | Khả năng cần xét | Hướng xử lý |
+| Symptom | Possibilities to check | How to handle |
 | --- | --- | --- |
-| `lookup-self` bị `403` | Thiếu `read`, token hết hiệu lực hoặc sai session | Đối chiếu ACL và token |
-| `renew-self` bị `403` | Thiếu `update` hoặc token không hợp lệ | Kiểm tra endpoint/quyền; re-login nếu cần |
-| Renew trả TTL ngắn hơn đề nghị | Giới hạn TTL/max TTL/period | Sử dụng TTL thực Vault trả về |
-| Token không renewable | Loại token/auth role không hỗ trợ | Chọn re-login thay vì retry vô hạn |
-| Revoke-self xong mọi request thất bại | Chính token đã bị thu hồi | Cấp lại session khi workload còn cần |
-| Lookup token khác bị từ chối | Runtime không có quyền quản trị token | Giữ quyền từ chối, tách vận hành |
-| Lease renew bị `403` | Thiếu quyền `sys/leases/renew` hoặc hạn chế liên quan | Kiểm tra chính sách, namespace, lease |
-| Lease không renew dù đã có ACL | Lease không renewable/hết hạn hoặc engine từ chối | Cấp lại credential và cập nhật kết nối |
-| KV đọc sai sau token renew | Sai mount, `data/`, policy hoặc version | Chẩn đoán KV riêng; renew không tăng ACL |
+| `lookup-self` returns `403` | Missing `read`, invalid token, or wrong session | Check ACL and token |
+| `renew-self` returns `403` | Missing `update` or invalid token | Check endpoint/rights; re-login if needed |
+| Renewal returns shorter TTL than requested | TTL/max TTL/period bounds | Use actual TTL returned by Vault |
+| Token is non-renewable | Token type/auth role does not support it | Re-login instead of retrying indefinitely |
+| After `revoke-self`, every request fails | The active token itself was revoked | Re-establish session if workload still needs it |
+| Looking up another token is denied | Runtime lacks token-admin permissions | Keep denied; separate operational duties |
+| Lease renewal returns `403` | Missing `sys/leases/renew` or related constraint | Check policy, namespace, and lease |
+| Lease fails to renew despite ACL | Lease non-renewable/expired, or engine rejects | Re-issue credential and refresh connections |
+| KV reads fail after token renewal | Wrong mount, `data/`, policy, or version | Diagnose KV separately; renewal does not add ACLs |
 
-Lỗi authentication/session, ACL authorization, backend/lease và network có cách khắc phục khác nhau. Dùng HTTP status/response có cấu trúc và Vault audit, không chỉ dò chuỗi trong exception. Chỉ retry lỗi tạm thời với giới hạn/backoff; không retry vô hạn một `403` do thiếu policy.
+Authentication/session, ACL authorization, backend/lease, and network errors have different fixes. Use structured HTTP status/responses and Vault audits rather than substring-matching exceptions. Only retry transient failures with bounded backoff; never retry a `403` due to missing policies forever.
 
-## 11. Vận hành và giám sát
+## 11. Operations and Monitoring
 
-1. **Theo dõi token:** số lần login, renew, re-login, TTL gần hết hạn, renew thất bại và token bị revoke theo workload.
-2. **Theo dõi dynamic leases:** renewal/revocation, số credential còn sống và lỗi connection pool khi credential hết hạn.
-3. **Bảo vệ credential:** không ghi Vault token, SecretID, JWT, DB password, private key, lease ID nhạy cảm hoặc accessor vào log công khai.
-4. **Tách danh tính:** runtime service, rotation job, lease manager và người quản trị có auth role/policy riêng.
-5. **Kiểm soát quyền:** hạn chế `auth/token/*`, `sys/leases/*`, sudo, revoke-prefix và các endpoint force revoke.
-6. **Quan sát lỗi:** kết hợp Vault audit với telemetry ứng dụng theo request ID, mã lỗi, loại operation và timestamp đã được xử lý an toàn.
-7. **Có quy trình kết thúc phiên:** nếu dùng `revoke-self`, phải tránh thu hồi token dùng chung khi còn request đang chạy.
-8. **Rà soát sau thay đổi:** thay token type, TTL, auth role, ACL hay cấu hình lease đều cần kiểm thử và theo dõi rollout.
+1. **Track tokens:** login counts, renewals, re-logins, tokens near expiration, failed renewals, and revocations per workload.
+2. **Track dynamic leases:** renewals/revocations, active credential counts, and connection-pool errors when credentials expire.
+3. **Protect credentials:** never put Vault tokens, SecretIDs, JWTs, DB passwords, private keys, sensitive lease IDs, or accessors into public logs.
+4. **Separate identities:** runtime services, rotation jobs, lease managers, and operators each have distinct auth roles/policies.
+5. **Restrict powerful endpoints:** lock down `auth/token/*`, `sys/leases/*`, `sudo`, `revoke-prefix`, and force-revoke endpoints.
+6. **Observe failures:** correlate Vault audits with application telemetry via request IDs, error codes, operation types, and sanitized timestamps.
+7. **Have a session-shutdown plan:** when using `revoke-self`, ensure a shared token is not revoked while other requests remain in flight.
+8. **Review after changes:** updates to token type, TTL, auth roles, ACLs, or lease settings require testing and rollout monitoring.
 
-Không cần renew quá dày để “chắc chắn token còn sống”. Dùng TTL thực từ Vault, kế hoạch renew/re-login của session manager và cảnh báo vận hành để tránh tải thừa và vòng lặp lỗi.
+Do not renew overly aggressively just "to be sure the token is alive". Rely on actual TTLs from Vault, session manager renew/re-login schedules, and operational alerts to avoid unnecessary load and retry loops.
 
-## 12. Bài tập vận dụng
+## 12. Practice Exercises
 
-### Bài 1 — Policy tự quản lý token
+### Exercise 1 — Self-Managed Token Policy
 
-Service `notification-api` chỉ đọc `app-kv/data/notification-api/runtime` và cần tự lookup/renew token. Viết policy tối thiểu nếu những quyền self-service chưa có từ `default`.
+Service `notification-api` only reads `app-kv/data/notification-api/runtime` and needs to look up and renew its own token. Write the minimal policy assuming these self-service permissions are not provided by `default`.
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested answer</summary>
 
 ```hcl
 path "app-kv/data/notification-api/runtime" {
@@ -508,76 +508,76 @@ path "auth/token/renew-self" {
 }
 ```
 
-Không cấp `auth/token/lookup`, `renew`, `revoke` hoặc `auth/token/create` vì service chỉ cần phiên của chính mình.
+Do not grant `auth/token/lookup`, `renew`, `revoke`, or `auth/token/create` because the service only needs to manage its own session.
 
 </details>
 
-### Bài 2 — Renew không mở rộng ACL
+### Exercise 2 — Renewal Does Not Expand ACLs
 
-Token `orders-api` renew thành công nhưng GET `app-kv/data/payroll-api/runtime` vẫn bị `403`. Vì sao?
+Token `orders-api` renews successfully, yet GET `app-kv/data/payroll-api/runtime` still returns `403`. Why?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested answer</summary>
 
-Gia hạn chỉ kéo dài token trong giới hạn Vault, không thêm quyền `read`. Token của `orders-api` không có yêu cầu truy cập `payroll-api` thì phải tiếp tục bị từ chối.
+Renewal only extends token lifetime within Vault limits; it never adds `read` permissions. The `orders-api` token has no business accessing `payroll-api`, so it must continue to be denied.
 
 </details>
 
-### Bài 3 — Có `revoke-self` thì revoke token khác được không?
+### Exercise 3 — Does `revoke-self` Allow Revoking Other Tokens?
 
-Token có `update` trên `auth/token/revoke-self`, nhưng không có capability khác. Có thể POST tới `auth/token/revoke` để thu hồi token của service khác?
+A token has `update` on `auth/token/revoke-self`, and no other capabilities. Can it POST to `auth/token/revoke` to revoke another service's token?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested answer</summary>
 
-Không. Đây là hai API path khác nhau. Quyền tự kết thúc phiên không phải quyền quản trị token khác.
+No. Those are two different API paths. Permission to end one's own session is not permission to administer other tokens.
 
 </details>
 
-### Bài 4 — Quyền lease manager có tự giới hạn role DB?
+### Exercise 4 — Does Lease Manager Permission Automatically Scope DB Roles?
 
-Một worker có `update` trên `sys/leases/revoke`. Có thể kết luận worker chỉ revoke được các lease thuộc `db-prod/creds/orders-ro` không?
+A worker has `update` on `sys/leases/revoke`. Can you conclude the worker can only revoke leases belonging to `db-prod/creds/orders-ro`?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested answer</summary>
 
-Không. ACL path là `sys/leases/revoke`, còn lease ID thường nằm trong body. Phải kiểm tra cơ chế scope của endpoint, identity, namespace, backend và bổ sung kiểm soát khi cần. Không dùng ba chữ `sys/leases/revoke` như một bảo đảm ranh giới theo role DB.
+No. The ACL path is `sys/leases/revoke`, while the lease ID is passed in the body. Check endpoint scoping mechanics, identity, namespace, and backend, and add extra controls as needed. Never treat `sys/leases/revoke` as a DB-role boundary guarantee.
 
 </details>
 
-### Bài 5 — Version KV v2 có renew bằng lease API được không?
+### Exercise 5 — Can KV v2 Versions Be Renewed via Lease APIs?
 
-Secret KV v2 có version 1, 2 và 3. Có nên gọi `sys/leases/renew` để version 3 không bị xóa mềm?
+A KV v2 secret has versions 1, 2, and 3. Should `sys/leases/renew` be called to prevent version 3 from being soft-deleted?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested answer</summary>
 
-Không. Phiên bản KV v2 chịu chính sách metadata/retention và các endpoint quản lý version, không phải dynamic-secret lease. Renew lease không tác động đến KV version.
+No. KV v2 versions are governed by metadata/retention policies and version-management endpoints, not dynamic-secret leases. Renewing a lease has no effect on KV versions.
 
 </details>
 
-### Bài 6 — Token hết hạn, database lease còn sống?
+### Exercise 6 — Token Expired, Database Lease Still Alive?
 
-Một Vault token đã hết TTL nhưng database credential từng được cấp có lease chưa hết. Có thể kết luận credential chắc chắn còn dùng được hoặc chắc chắn đã hết hạn?
+A Vault token has exceeded its TTL, yet a previously issued database credential's lease has not expired. Can you conclude the credential definitely still works or definitely expired?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested answer</summary>
 
-Không nên suy luận theo một chiều. Token và DB lease có vòng đời riêng nhưng có thể liên quan qua cơ chế revoke/parent token. Kiểm tra trạng thái lease và hành vi backend thực tế; ứng dụng cần sẵn sàng lấy credential mới khi cần.
+Do not assume either way unconditionally. Tokens and DB leases have independent lifecycles, yet can still be coupled through revocation/parent-token rules. Verify lease status and actual backend behavior; the application should be prepared to fetch fresh credentials when needed.
 
 </details>
 
-## 13. Checklist trước khi triển khai
+## 13. Pre-Deployment Checklist
 
-1. Token lấy từ **đúng auth role/workload identity** và không phải token admin/root?
-2. `lookup-self` cần `read`; `renew-self`/`revoke-self` cần `update` khi dùng, trong khi các endpoint token khác được kiểm soát riêng?
-3. Đã kiểm tra policy `default` và **effective policies** thay vì cấp quyền trùng hoặc mở wildcard?
-4. Token type, renewable, TTL/max TTL và period có tương thích session strategy?
-5. Khi token không renew được, Spring Vault có thể re-login hay báo lỗi có kiểm soát?
-6. Nếu revoke-self, có tránh ảnh hưởng những request khác dùng chung session?
-7. Với dynamic secret, có theo dõi **lease ID/TTL** và chỉ cấp quyền renew/revoke cho thành phần được giao?
-8. Đã phân biệt KV versions, chứng chỉ PKI và Transit operations với dynamic-secret lease?
-9. Đã kiểm thử self versus other-token operations, quyền đúng endpoint và các ca ACL bị từ chối?
-10. Audit/monitoring có đủ dữ liệu chẩn đoán mà không làm lộ token, password, private key hoặc metadata nhạy cảm?
+1. Is the token issued from the **right auth role/workload identity** rather than an admin/root token?
+2. Does `lookup-self` use `read`, and `renew-self`/`revoke-self` use `update` when needed, while other token endpoints remain strictly controlled?
+3. Have the `default` policy and **effective policies** been checked instead of duplicating permissions or opening wildcards?
+4. Are token type, `renewable`, TTL/max TTL, and period compatible with the session strategy?
+5. When a token cannot be renewed, can Spring Vault re-login or fail in a controlled manner?
+6. If `revoke-self` is used, does it avoid disrupting other requests sharing the same session?
+7. For dynamic secrets, are **lease IDs/TTLs** tracked and renew/revoke permissions granted only to designated components?
+8. Are KV versions, PKI certificates, and Transit operations clearly distinguished from dynamic-secret leases?
+9. Have self vs. other-token operations, exact endpoint permissions, and ACL-denied cases been tested?
+10. Do audits/monitoring capture sufficient diagnostic data without leaking tokens, passwords, private keys, or sensitive metadata?
 
-**Ghi nhớ:** `lookup` để kiểm tra trạng thái, `renew` để yêu cầu gia hạn khi đủ điều kiện và `revoke` để kết thúc quyền sử dụng token hoặc lease. **Đúng đối tượng, đúng API path, đúng capability và đúng thời điểm vòng đời** là các nguyên tắc giúp Spring Vault vận hành an toàn, tránh đặc quyền dư và xử lý lỗi chính xác.
+**Remember:** `lookup` inspects status, `renew` requests extension when eligible, and `revoke` terminates token or lease usage. **Right object, right API path, right capability, and right lifecycle timing** are the principles that keep Spring Vault secure, free of excess privileges, and accurate in error handling.

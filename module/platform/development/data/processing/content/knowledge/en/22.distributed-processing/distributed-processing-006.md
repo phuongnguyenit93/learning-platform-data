@@ -1,31 +1,31 @@
-# Tổng hợp cục bộ trước khi hợp nhất toàn cục
+# Local Aggregation Before Global Merging
 
-> **Chương:** Xử lý phân tán  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections và Stream API. Người học phân biệt batch, streaming và xử lý phân tán, đồng thời xử lý trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Distributed Processing  
+> **Module:** DATA_PROCESSING — Designing data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation using Java Collections and the Stream API. Learners distinguish batch, streaming, and distributed processing while handling state, time windows, backpressure, failures, and result verification.
 
-Một nền tảng thương mại điện tử nhận 100 triệu giao dịch mỗi ngày từ nhiều partition. Mục tiêu là tính **số giao dịch và doanh thu theo (khu vực, đơn vị tiền tệ, cửa sổ 5 phút)**. Nếu mỗi worker gửi toàn bộ các giao dịch đã chuẩn hóa đến một worker tổng hợp theo khóa, mạng phải mang gần như toàn bộ dữ liệu qua bước **shuffle**. Nhưng nhiều giao dịch cùng khu vực và cùng cửa sổ đã nằm ngay trên worker nguồn: có thể cộng chúng **trước khi truyền**, rồi chỉ gửi bản tóm tắt có kích thước nhỏ cho mỗi khóa cục bộ.
+An e-commerce platform receives 100 million transactions per day across multiple partitions. The goal is computing **transaction count and revenue by `(region, currency, 5-minute window)`**. If every worker ships all normalized transactions to a key-aggregating worker, the network must carry nearly the entire dataset through **shuffle**. Yet many transactions sharing the same region and window already sit together on a source worker: they can be summed **before transmission**, sending only compact summaries per local key.
 
-Đó là ý tưởng **tổng hợp cục bộ trước khi hợp nhất toàn cục** (*local/partial aggregation before global aggregation*), thường được gọi là *pre-aggregation* hoặc *combiner* trong các hệ thống xử lý dữ liệu phân tán. Một phép gộp đúng có thể giảm số bản ghi qua mạng, giảm số object và giảm lượng công việc của stage toàn cục. Tuy nhiên, việc “gộp bớt dữ liệu” **không mặc nhiên giữ đúng kết quả**: trung bình, trùng ID, giá trị đến muộn, cập nhật revision, phép join nhân dòng, top-K và các phép toán phụ thuộc thứ tự đều cần điều kiện riêng.
+This is **local aggregation before global merging** (*local/partial aggregation before global aggregation*), commonly called *pre-aggregation* or a *combiner* in distributed data processing. A sound combine step cuts network record counts, object allocations, and global-stage work. However, "collapsing data early" **does not automatically preserve correctness**: averages, duplicate IDs, late arrivals, revision updates, multiplying joins, top-K, and order-dependent operations all impose specific conditions.
 
-**Nguyên tắc cốt lõi:** chỉ thay các bản ghi gốc bằng một **trạng thái tổng hợp đủ thông tin** (*sufficient partial state*) khi có một phép hợp nhất trả đúng cùng kết quả nghiệp vụ như xử lý tất cả bản ghi một lần tại cùng một ranh giới logic. Trong hệ thống có retry, chỉ đúng về công thức toán học chưa đủ: còn phải bảo đảm mỗi đóng góp được tính **đúng một lần theo hợp đồng** hoặc có cơ chế bù trừ tương ứng.
+**Core principle:** replace raw records with a **sufficient partial state** only when a merge operator yields the exact same business outcome as processing every record once at the same logical boundary. With retries, mathematical correctness alone is insufficient: you must also ensure each contribution is counted **once per contract** or compensated properly.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Mô tả luồng **map/normalize → local aggregate → shuffle theo key → global merge → finalize → sink**, và chỉ ra bước nào giảm dữ liệu mạng.
-2. Phân biệt **số bản ghi N**, **số khóa toàn cục K**, **số khóa xuất hiện tại từng worker Kᵢ**, **số partial được truyền M** và **số worker P**.
-3. Thiết kế accumulator hỗ trợ `add(record)`, `merge(partial)` và `finish()`, đồng thời giải thích tính kết hợp, phần tử đơn vị và vai trò của tính giao hoán.
-4. Gộp đúng `count`, `sum`, `min/max` và **trung bình có trọng số theo số bản ghi**; nhận ra các phép không thể gộp bằng một scalar đơn giản.
-5. Viết ví dụ Java 17 sử dụng `record`, `HashMap.merge`, `BigDecimal`, `Map.copyOf` và Stream API để so sánh tổng hợp trực tiếp với hai tầng cục bộ/toàn cục.
-6. Ước lượng lợi ích và overhead khi `Kᵢ ≪ Nᵢ`, khi cardinality cao, khi có *hot key*, khi nhiều partition và khi partial state lớn.
-7. Đặt pre-aggregation đúng vị trí tương đối với validation, dedup, filter, join/enrichment, window và correction.
-8. Thiết kế checkpoint, idempotency, fencing, watermark, TTL và kiểm thử để tránh cộng trùng partial khi chạy lại worker hoặc cập nhật kết quả.
-9. Đo hiệu quả bằng số byte shuffle, tỷ lệ giảm partial, peak state, CPU, checkpoint, độ trễ và **bất biến kết quả**.
+1. Describe the flow **map/normalize → local aggregate → shuffle by key → global merge → finalize → sink**, identifying where network volume shrinks.
+2. Distinguish **record count `N`**, **global key count `K`**, **per-worker local key count `Kᵢ`**, **transmitted partials `M`**, and **worker count `P`**.
+3. Design accumulators supporting `add(record)`, `merge(partial)`, and `finish()`, explaining associativity, identity elements, and the role of commutativity.
+4. Correctly merge `count`, `sum`, `min/max`, and **count-weighted averages**; recognize operations that cannot merge via a simple scalar.
+5. Write Java 17 examples using `record`, `HashMap.merge`, `BigDecimal`, `Map.copyOf`, and Stream API to compare direct vs. two-stage local/global aggregation.
+6. Estimate benefits and overhead when `Kᵢ ≪ Nᵢ`, under high cardinality, with *hot keys*, across many partitions, and with large partial states.
+7. Position pre-aggregation properly relative to validation, dedup, filtering, join/enrichment, windows, and corrections.
+8. Design checkpoints, idempotency, fencing, watermarks, TTL, and tests to prevent double-counting partials on worker restarts or result updates.
+9. Measure effectiveness via shuffle bytes, partial reduction ratio, peak state, CPU, checkpoints, latency, and **result invariants**.
 
-## 2. Từ hàng triệu sự kiện sang vài bản tổng hợp theo khóa
+## 2. From Millions of Events to a Few Keyed Summaries
 
-Giả sử worker 0 nhận:
+Suppose worker 0 receives:
 
 ```text
 eventId   region   amount
@@ -35,21 +35,21 @@ e03       HCM       50.00
 e04       HCM       25.00
 ```
 
-Thay vì gửi bốn dòng tới stage hợp nhất, worker 0 có thể phát:
+Instead of sending four rows to the merge stage, worker 0 can emit:
 
 ```text
 key=HCM, count=3, sum=175.00, min=25.00, max=100.00
 key=HN,  count=1, sum=30.00,  min=30.00, max=30.00
 ```
 
-Worker 1 có thể nhận các giao dịch khác và phát partial cho chính các key đó:
+Worker 1 may receive other transactions and emit partials for those very keys:
 
 ```text
 key=HCM, count=2, sum=80.00, min=20.00, max=60.00
 key=HN,  count=1, sum=70.00, min=70.00, max=70.00
 ```
 
-Stage toàn cục chỉ cần gộp hai partial HCM và hai partial HN:
+The global stage only merges two HCM partials and two HN partials:
 
 ```text
 HCM: count = 3 + 2 = 5
@@ -61,181 +61,181 @@ HN:  count = 1 + 1 = 2
      sum   = 30.00 + 70.00 = 100.00
 ```
 
-Ví dụ này chưa xét window/currency, nhưng minh họa nguyên tắc: **không cần chuyển từng event nếu kết quả cuối chỉ cần một số ít thống kê có thể merge**.
+This example omits windows/currencies yet shows the principle: **never ship individual events if the final result needs only a small set of mergeable statistics**.
 
-### Sơ đồ pipeline
+### Pipeline Diagram
 
 ```mermaid
 flowchart TD
-    S["Dữ liệu nguồn N bản ghi"] --> P0["Worker 0: parse → normalize → local aggregate"]
+    S["Source data: N records"] --> P0["Worker 0: parse → normalize → local aggregate"]
     S --> P1["Worker 1: parse → normalize → local aggregate"]
     S --> P2["Worker 2: parse → normalize → local aggregate"]
-    P0 -->|K0 partial theo key| H["Shuffle / repartition theo key"]
-    P1 -->|K1 partial theo key| H
-    P2 -->|K2 partial theo key| H
-    H --> G["Global merge: một summary cho mỗi key"]
+    P0 -->|K0 partials by key| H["Shuffle / repartition by key"]
+    P1 -->|K1 partials by key| H
+    P2 -->|K2 partials by key| H
+    H --> G["Global merge: one summary per key"]
     G --> V["Finalize: average, output version, validation"]
     V --> O["Commit / publish sink"]
 ```
 
-**Lưu ý:** “local” là phạm vi worker/task/partition **trước mạng**, không nhất thiết là một process vật lý duy nhất. “Global” là bước hợp nhất trên **tất cả dữ liệu của phạm vi và phiên bản được giao**, có thể tiếp tục chạy phân tán theo key; không nhất thiết là một máy chủ gom hết mọi key.
+**Note:** "local" means worker/task/partition scope **before network exchange**, not necessarily one physical process. "Global" means the merge step over **all data in the assigned scope and version**, which itself can run distributed by key rather than on one central server holding every key.
 
-## 3. Chọn biến để phân tích hiệu quả
+## 3. Variables for Efficiency Analysis
 
-Đặt:
+Define:
 
-| Ký hiệu | Ý nghĩa |
+| Symbol | Meaning |
 | --- | --- |
-| `N` | Số bản ghi thuộc một batch hoặc phạm vi đo được xác định |
-| `P` | Số worker/task/partition nguồn trước shuffle |
-| `Nᵢ` | Số bản ghi được worker `i` nhận trong phạm vi đó |
-| `K` | Số khóa tổng hợp khác nhau trên **toàn bộ** dữ liệu |
-| `Kᵢ` | Số khóa xuất hiện ở worker `i` |
-| `M = ΣᵢKᵢ` | Số partial output nếu mỗi worker phát đúng **một partial cho mỗi key** |
-| `Q` | Số cặp `(key, window)` đang có keyed/window state trong stream |
-| `Sᵣ` | Kích thước trung bình một record cần shuffle, tính theo byte |
-| `Sₚ` | Kích thước trung bình một partial cần shuffle, tính theo byte |
-| `F` | Hệ số fan-out nếu một event đóng góp vào nhiều group/window |
-| `R` | Số epoch/batch flush partial trong một khoảng, nếu local state phải flush nhiều lần |
+| `N` | Records within a defined batch or measurement scope |
+| `P` | Number of source workers/tasks/partitions before shuffle |
+| `Nᵢ` | Records received by worker `i` within that scope |
+| `K` | Distinct aggregation keys across the **entire** dataset |
+| `Kᵢ` | Keys appearing on worker `i` |
+| `M = ΣᵢKᵢ` | Emitted partials if each worker emits **one partial per key** |
+| `Q` | Active `(key, window)` pairs holding keyed/window state in a stream |
+| `Sᵣ` | Average bytes per record shuffled |
+| `Sₚ` | Average bytes per partial shuffled |
+| `F` | Fan-out factor if one event contributes to multiple groups/windows |
+| `R` | Partial flush count per interval if local state flushes repeatedly |
 
-Khi một event thuộc đúng một khóa trong phạm vi tổng hợp, và mỗi worker chỉ phát một partial cho mỗi key của mình:
+When each event belongs to one aggregation key and each worker emits one partial per local key:
 
 \[
 \sum_{i=1}^{P}N_i=N,
 \qquad K\le M=\sum_{i=1}^{P}K_i\le N.
 \]
 
-Bất đẳng thức trên cần điều kiện: không phát partial rỗng, mỗi local key có ít nhất một record và không đếm cùng input vào nhiều nhóm. Nếu một sự kiện có thể đóng góp cho `F` cửa sổ hoặc nhãn, tổng **đóng góp** có thể lên tới khoảng `NF`, lúc đó cần đặt lại biến ở ranh giới sau fan-out.
+This inequality assumes no empty partials, at least one record per local key, and no single input counted into multiple groups. If one event contributes to `F` windows or labels, total **contributions** can reach roughly `NF`; reset variables at the post-fan-out boundary.
 
-Không nên gọi `M` là “số bản ghi nguồn còn lại”: đó là **số partial result**; mỗi partial có thể đại diện cho hàng nghìn sự kiện.
+Never call `M` "remaining source records": it is the **partial result count**; each partial can represent thousands of events.
 
-### Byte mạng mới là metric quan trọng
+### Network Bytes Are the Metric That Matters
 
-Không thể khẳng định giảm số message luôn giảm tổng byte nếu partial rất lớn.
+Fewer messages do not guarantee fewer total bytes if partials are huge.
 
-- Không pre-aggregate: khoảng `N × Sᵣ` byte shuffle, chưa tính overhead.
-- Có pre-aggregate: khoảng `M × Sₚ` byte shuffle, cộng overhead tạo key, state, serialize và flush.
+- Without pre-aggregation: roughly `N × Sᵣ` shuffle bytes, excluding overhead.
+- With pre-aggregation: roughly `M × Sₚ` shuffle bytes, plus key-creation, state, serialization, and flush overhead.
 
-Với partial nhỏ và `M ≪ N`, lợi ích có thể rất lớn. Nhưng với `Kᵢ ≈ Nᵢ`, mỗi event tạo một key riêng, `M≈N`; partial có thêm metadata nên **byte shuffle có thể còn tăng**. Quyết định bật combiner cần dựa trên cardinality thực và số byte đo được.
+With compact partials and `M ≪ N`, savings can be huge. When `Kᵢ ≈ Nᵢ` so nearly every event creates its own key, `M ≈ N`; because partials add metadata, **shuffle bytes can actually increase**. Enable combiners based on observed cardinality and measured bytes.
 
-### Khi local state được flush nhiều lần
+### When Local State Flushes Multiple Times
 
-Trong streaming hoặc batch dùng spill, worker có thể không giữ summary cho cả phạm vi: nó flush nhiều lần, tạo **nhiều partial cho cùng một key**. Khi đó `M` thực là tổng số partial được phát qua mọi lần flush, không nhất thiết bằng `ΣKᵢ` cho toàn bộ epoch. Nếu gọi `Kᵢ,r` là số khóa trong flush r của worker i:
+In streaming or spilled batch jobs, a worker may not retain summaries for the entire scope: it flushes repeatedly, emitting **multiple partials for the same key**. Actual `M` is total partials emitted across flushes, not simply `ΣKᵢ` for the whole epoch. Letting `Kᵢ,r` be keys in flush `r` of worker `i`:
 
 \[
 M=\sum_i\sum_r K_{i,r}.
 \]
 
-Tổng số partial vẫn có thể thấp hơn số record, nhưng phụ thuộc buffer size, memory quota, flush cadence và việc key tái xuất hiện qua các lần flush.
+Total partials can still remain below raw records, depending on buffer sizes, memory quotas, flush cadence, and key recurrence across flushes.
 
-## 4. Điều kiện toán học để phép gộp đúng
+## 4. Mathematical Conditions for Valid Merging
 
-Mô hình một phép tổng hợp gồm ba hoạt động:
+An aggregation exposes three operations:
 
-1. `add(state, record)`: đưa bản ghi vào state cục bộ.
-2. `merge(stateA, stateB)`: hợp nhất hai state từ những tập đóng góp **không chồng lấp** hoặc đã được dedup đúng.
-3. `finish(state)`: tính kết quả cuối cho sink, ví dụ trung bình từ `sum/count`.
+1. `add(state, record)`: fold a record into local state.
+2. `merge(stateA, stateB)`: combine two states from **disjoint** or properly deduplicated contribution sets.
+3. `finish(state)`: compute the sink value, e.g., average from `sum/count`.
 
-Nếu `⊕` là phép merge và `e` là trạng thái đơn vị, một thiết kế tốt thường có:
+With merge operator `⊕` and identity `e`, a clean design satisfies:
 
 \[
 (a\oplus b)\oplus c=a\oplus(b\oplus c)
-\quad\text{(kết hợp)}
+\quad\text{(associative)}
 \]
 
 \[
 a\oplus e=e\oplus a=a
-\quad\text{(phần tử đơn vị)}.
+\quad\text{(identity element)}.
 \]
 
-Đây là cấu trúc thường được gọi là một *monoid* khi tập trạng thái đóng dưới phép merge. Nếu thứ tự kết quả partial không được bảo đảm, một điều kiện bổ sung hữu ích là:
+This structure is known as a *monoid* when the state space is closed under merge. When partial arrival order is uncontrolled, a helpful extra property is:
 
 \[
 a\oplus b=b\oplus a
-\quad\text{(giao hoán)}.
+\quad\text{(commutative)}.
 \]
 
-**Tính kết hợp** cho phép đặt ngoặc gộp lại. **Tính giao hoán** cho phép đổi thứ tự partial. Nhiều framework có thể merge các partial theo cây, theo thời điểm worker hoàn thành hoặc sau retry; nếu phép merge không giao hoán, thứ tự ấy phải được quản lý bằng một hợp đồng riêng.
+**Associativity** lets you regroup merges. **Commutativity** lets you reorder partials. Frameworks often merge partials in trees, by worker completion order, or after retries; if merging is non-commutative, ordering requires an explicit contract.
 
-### Phép merge đúng không đồng nghĩa duplicate-safe
+### Valid Merge Does Not Mean Duplicate-Safe
 
-Cộng số là kết hợp và giao hoán, nhưng **không idempotent**:
+Number addition is associative and commutative, yet **not idempotent**:
 
 \[
 a + a \ne a
 \]
 
-nếu `a≠0`. Gửi lại một partial `sum=100` hai lần vẫn làm global sum tăng 200, dù cả hai lần đều dùng phép cộng “đúng”.
+when `a ≠ 0`. Resending a partial `sum=100` twice still inflates global sum by 200, even though both additions are mathematically "right."
 
-Trong distributed processing cần phân biệt:
+In distributed processing, separate:
 
-- **Merge correctness:** hợp nhất các tập đóng góp đã xác định và không trùng cho ra kết quả đúng.
-- **Delivery correctness:** retry/rebalance không khiến cùng tập đóng góp được tính hai lần.
-- **Publication correctness:** sink nhận đúng một kết quả final hoặc bản cập nhật có version, không lấy nhiều snapshot rồi cộng chồng.
+- **Merge correctness:** combining disjoint, well-defined contribution sets gives the right answer.
+- **Delivery correctness:** retries/rebalances do not count the same contributions twice.
+- **Publication correctness:** sinks receive one final result or versioned update, never summing multiple snapshots together.
 
-### Tính bất biến của state khi merge
+### State Immutability During Merging
 
-Một partial đã phát nên là **snapshot bất biến hoặc được chuyển quyền sở hữu rõ ràng**. Nếu worker tiếp tục sửa chung object `Accumulator` sau khi gửi, global merge có thể nhìn thấy dữ liệu thay đổi giữa chừng, tạo race hoặc sai số liệu. Khi truyền qua mạng, serialize thường tạo bản độc lập, nhưng trong Java local simulation vẫn phải bảo vệ ownership.
+An emitted partial should be an **immutable snapshot or have clear ownership transfer**. If a worker keeps mutating a shared `Accumulator` object after sending it, global merge can observe mid-flight changes, causing races or wrong totals. Network serialization usually creates copies, yet in-JVM Java simulations must still guard ownership.
 
-## 5. Những thống kê nào gộp được?
+## 5. Which Statistics Can Merge?
 
-| Nhu cầu | Partial state đủ dùng | Phép hợp nhất | Chú ý |
+| Need | Sufficient Partial State | Merge Operator | Caveats |
 | --- | --- | --- | --- |
-| Count | `count` | Cộng count | Mỗi logical record đóng góp đúng một lần; kiểm tra tràn |
-| Sum số tiền | `sum` | Cộng theo cùng currency/scale | `BigDecimal`, rounding/correction |
-| Min/max | `min`/`max` | Lấy min/max | Comparator và null/empty group rõ |
-| Average | `(sum,count)` | Cộng sum và count, **chia ở cuối** | Không lấy trung bình của hai average chưa trọng số |
-| Weighted average | `(Σwx,Σw)` | Cộng hai tổng | Quy tắc weight/currency và zero-weight |
-| Variance | State có đủ count/mean/M2 | Dùng công thức merge ổn định | Không chỉ merge hai độ lệch chuẩn |
-| Distinct exact | Set ID hoặc cấu trúc dedup có đủ identity | Union set | Dễ chiếm bộ nhớ theo số ID duy nhất |
-| Approximate distinct | Sketch có phép merge tương thích | Merge sketch | Có sai số; không dùng quyết định payment ID chính xác |
-| Top-T | Cần điều kiện phân vùng/score đặc biệt | Không tự mặc định local top-T đủ | Key xuất hiện nhiều worker có thể bị loại sai |
-| Median/percentile exact | Cần đủ phân bố hoặc state đặc biệt | Không thể chỉ cộng các median | Có thể dùng mergeable sketch với sai số được công bố |
-| First/last theo revision | `(version,value,tie-break)` | Chọn winner theo comparator xác định | Không dựa vào worker hoàn thành sau |
-| Nối chuỗi theo input | Sequence/ordering state | Merge theo thứ tự có nghĩa | Không giao hoán, thường tăng state |
+| Count | `count` | Add counts | Count each logical record once; watch overflow |
+| Money sum | `sum` | Add within same currency/scale | `BigDecimal`, rounding/corrections |
+| Min/max | `min`/`max` | Take min/max | Clarify comparators and null/empty groups |
+| Average | `(sum,count)` | Add sums and counts; **divide at the end** | Never average two unweighted averages |
+| Weighted average | `(Σwx,Σw)` | Add both sums | Clarify weight/currency rules and zero weights |
+| Variance | State with count/mean/M2 | Use numerically stable merge formula | Never merge two standard deviations directly |
+| Exact distinct | ID set or full-identity dedup structure | Set union | Memory grows with distinct IDs |
+| Approximate distinct | Compatible mergeable sketch | Merge sketches | Approximate; never use for exact payment ID decisions |
+| Top-T | Requires partitioning/scoring conditions | Never assume local top-T suffices | Keys split across workers can be dropped prematurely |
+| Exact median/percentile | Full distribution or specialized state | Never merge medians directly | Mergeable sketches carry stated error bounds |
+| First/last by revision | `(version,value,tie-break)` | Pick winner via deterministic comparator | Never rely on which worker finishes last |
+| Ordered string concat | Sequence/ordering state | Order-preserving merge | Non-commutative; typically expands state |
 
-### Sai lầm kinh điển: trung bình của các trung bình
+### Classic Mistake: Average of Averages
 
-Worker A có 100 giao dịch, trung bình 10. Worker B có một giao dịch, trung bình 100.
+Worker A sees 100 transactions averaging 10. Worker B sees 1 transaction averaging 100.
 
-Nếu lấy trung bình hai average:
+Averaging the two averages:
 
 \[
 (10+100)/2=55
 \]
 
-thì **sai**. Trung bình toàn cục đúng:
+is **wrong**. The true global average is:
 
 \[
 (100\times10+1\times100)/(100+1)
 =1100/101\approx10.89.
 \]
 
-Partial đúng là `(sum=1000,count=100)` và `(sum=100,count=1)`. Chỉ sau khi hợp nhất `(1100,101)` mới tính trung bình.
+Correct partials are `(sum=1000,count=100)` and `(sum=100,count=1)`. Divide only after merging to `(1100,101)`.
 
-### Sai lầm khác: top-T theo worker rồi trộn
+### Another Mistake: Combining Per-Worker Top-T
 
-Worker A có key X điểm 100 và key Z điểm 99; worker B có key Y điểm 100 và Z điểm 99. Mỗi worker chọn top-1 cục bộ sẽ chỉ gửi X hoặc Y. Nhưng tổng điểm toàn cục:
+Worker A has key X=100 and key Z=99; worker B has key Y=100 and Z=99. Each worker keeps local top-1, sending only X or Y. Globally:
 
 ```text
 X = 100
 Y = 100
-Z =  99 + 99 = 198  ← top-1 toàn cục!
+Z =  99 + 99 = 198  ← global top-1!
 ```
 
-Z bị mất vì không lọt vào **top-1 tại worker nào**. Vì vậy không được tùy tiện lấy local top-T rồi merge làm global top-T khi **một khóa có đóng góp ở nhiều worker**. Chỉ có thể cắt ứng viên cục bộ an toàn dưới những điều kiện/phép chặn được chứng minh, hoặc khi mọi key được phân vùng duy nhất vào một owner, hay khi giữ đủ upper bounds.
+Z vanishes because it missed **every worker's local top-1**. Never slice local top-T and merge into global top-T when **one key receives contributions across workers**. Local candidate pruning is safe only under proven bounding conditions, when keys are uniquely owned by one partition, or when upper bounds are retained.
 
-## 6. Chọn đúng khóa tổng hợp trước khi tối ưu
+## 6. Pick the Right Aggregation Key Before Optimizing
 
-Một key không chỉ là `region`. Với pipeline doanh thu, khóa có thể gồm:
+A key is not merely `region`. For a revenue pipeline, the key might be:
 
 ```text
 (tenantId, currency, region, windowStart, ruleVersion)
 ```
 
-Nếu bỏ `currency`, tổng `100 USD + 100 VND` thành 200 một đơn vị không rõ nghĩa. Nếu bỏ `tenantId`, các khách hàng/tenant bị trộn. Nếu bỏ `windowStart`, dữ liệu 10:00 và 10:05 bị cộng cùng nhóm. Nếu rule hoặc bảng tham chiếu thay đổi, partial cũ và mới có thể dùng logic khác nhau.
+Dropping `currency` turns `100 USD + 100 VND` into a meaningless 200. Dropping `tenantId` mixes tenants. Dropping `windowStart` merges 10:00 and 10:05 data. If rules or reference tables change, old and new partials can mix differing logic.
 
-Trong Java 17, một `record` bất biến thích hợp:
+In Java 17, an immutable `record` fits cleanly:
 
 ```java
 record WindowKey(
@@ -245,27 +245,27 @@ record WindowKey(
 ) {}
 ```
 
-Trong pipeline đa tenant, thêm tenant/rule version nếu cần theo hợp đồng. Không dùng object key mutable sau khi cho vào `HashMap`; hash/equals thay đổi có thể khiến không tìm lại được nhóm.
+In multi-tenant pipelines, include tenant or rule version per contract. Never mutate a key object after inserting it into a `HashMap`; changing hash/equals breaks group lookup.
 
-### Chuẩn hóa trước khi tạo key
+### Normalize Before Key Creation
 
-`hcm`, `HCM` và `" HCM "` có thể là cùng một khu vực theo chính sách. Nếu worker A tổng hợp theo `"hcm"`, worker B theo `"HCM"`, hai partial có thể bị phân thành hai khóa khác nhau và không tự hợp nhất.
+`hcm`, `HCM`, and `" HCM "` may denote the same region by policy. If worker A aggregates `"hcm"` and worker B `"HCM"`, partials land under separate keys and fail to merge.
 
-Cần chốt `normalizationVersion` và áp dụng thống nhất: kiểu dữ liệu, timezone/UTC, mã vùng, currency, null handling, mã tham chiếu và phép làm tròn.
+Lock down `normalizationVersion` and apply uniformly: types, UTC/timezones, region codes, currencies, null handling, reference codes, and rounding.
 
-### Có nên group trước join?
+### Should You Group Before Joining?
 
-Không có một vị trí đúng cho mọi join. Nếu kết quả phải nhóm theo `productCategory` nhưng category chỉ biết sau join theo SKU, không thể aggregate theo category trước khi join mà không giữ đủ thông tin để phân bổ. Có thể aggregate theo `SKU` trước join **nếu** join là many-to-one, cùng phiên bản tham chiếu hợp lệ và phép phân bổ về category là tuyến tính; nhưng nếu bảng reference one-to-many, filter/revenue split hoặc interval validity theo event time khác nhau, pre-aggregation trước join có thể **làm sai kết quả**.
+No single placement fits every join. If output groups by `productCategory` yet category comes only from joining on SKU, you cannot aggregate by category before joining without preserving allocation info. Aggregating by `SKU` before joining **works** if the join is many-to-one with consistent reference versions and linear attribution; if the reference table is one-to-many, has filters/revenue splits, or event-time validity intervals, pre-aggregating before the join can **corrupt results**.
 
-**Quy tắc:** chỉ đẩy aggregate lên trước join/filter/transform khi chứng minh được các phép biến đổi **giao hoán** hoặc summary vẫn mang đủ thông tin cần cho bước sau.
+**Rule:** push aggregation ahead of join/filter/transform only when operations are proven **commutative** or the summary keeps everything downstream needs.
 
-## 7. Java 17: mô phỏng ba worker và global merge
+## 7. Java 17: Simulating Three Workers and Global Merge
 
-Ví dụ sau triển khai hai tầng bằng Java 17, không cần framework phân tán. Nó minh họa cách worker nhận các phân vùng đầu vào **không chồng lấp**; mỗi worker giữ một `Map<WindowKey,Summary>` cục bộ; global merge gom partial theo cùng key rồi tạo kết quả cuối. Bài dùng `BigDecimal` để giữ phép cộng tiền chính xác, tách tiền theo currency và gán event-time vào cửa sổ 5 phút.
+The following example implements two stages in Java 17 without distributed frameworks. It shows workers receiving **disjoint** input partitions, each keeping a local `Map<WindowKey,Summary>`, and a global merge combining partials by key to produce final results. It uses `BigDecimal` for exact money arithmetic, isolates currencies, and assigns event times to 5-minute windows.
 
-Dữ liệu có 12 giao dịch, ba worker, năm khóa toàn cục. Số partial theo worker tương ứng 2, 3 và 3, tổng **8 partial thay cho 12 record**. Quy mô nhỏ chỉ để dễ xác minh; lợi ích thực tế phải đo theo số byte, CPU và cardinality.
+The dataset has 12 transactions, three workers, and five global keys. Partial counts per worker are 2, 3, and 3—**8 partials instead of 12 records**. The small scale aids verification; real gains depend on measured bytes, CPU, and cardinality.
 
-Lưu thành `LocalThenGlobalAggregationDemo.java`, chạy với Java 17+:
+Save as `LocalThenGlobalAggregationDemo.java` and run with Java 17+:
 
 ```java
 import java.math.BigDecimal;
@@ -316,7 +316,7 @@ public class LocalThenGlobalAggregationDemo {
         }
     }
 
-    // Partial state bất biến, đủ để merge.
+    // Immutable, merge-ready partial state.
     record Summary(
         long count,
         BigDecimal sum,
@@ -370,7 +370,7 @@ public class LocalThenGlobalAggregationDemo {
         );
     }
 
-    // Local aggregate: không giữ List<Sale> theo key.
+    // Local aggregate: does not retain List<Sale> per key.
     static Map<WindowKey, Summary> aggregateLocal(
         List<Sale> partition
     ) {
@@ -386,7 +386,7 @@ public class LocalThenGlobalAggregationDemo {
         return Map.copyOf(partial);
     }
 
-    // Global merge: nhận các partial, không cần raw Sale.
+    // Global merge: consumes partials without needing raw Sales.
     static Map<WindowKey, Summary> mergeGlobal(
         List<Map<WindowKey, Summary>> partials
     ) {
@@ -455,8 +455,8 @@ public class LocalThenGlobalAggregationDemo {
         List<List<Sale>> partitions = List.of(
             worker0, worker1, worker2);
 
-        // Ba worker có thể chạy song song; tại đây mô phỏng
-        // tuần tự để kiểm tra cùng phép merge, không đo tốc độ.
+        // Three workers could run in parallel; simulated sequentially
+        // here to test merge invariants, not benchmark speed.
         List<Map<WindowKey, Summary>> partials =
             partitions.stream()
                 .map(LocalThenGlobalAggregationDemo::aggregateLocal)
@@ -465,8 +465,8 @@ public class LocalThenGlobalAggregationDemo {
         Map<WindowKey, Summary> global =
             mergeGlobal(partials);
 
-        // Oracle: tính trực tiếp từ toàn bộ 12 record,
-        // không làm pre-aggregation theo worker.
+        // Oracle: computed directly over all 12 records
+        // without per-worker pre-aggregation.
         List<Sale> all = partitions.stream()
             .flatMap(List::stream)
             .toList();
@@ -476,8 +476,8 @@ public class LocalThenGlobalAggregationDemo {
         check(global.equals(direct),
             "Local/global aggregate differs from direct");
 
-        // Đổi thứ tự PARTIAL khi merge vẫn phải đúng vì
-        // count, sum, min, max đã được thiết kế mergeable.
+        // Reordering PARTIALS on merge must stay valid because
+        // count, sum, min, and max are designed to be mergeable.
         List<Map<WindowKey, Summary>> reversed =
             new ArrayList<>(partials);
         Collections.reverse(reversed);
@@ -542,7 +542,7 @@ public class LocalThenGlobalAggregationDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Input records=12
@@ -552,39 +552,39 @@ HCM/VND 10:00: count=7 sum=295.00 avg=42.14 min=10.00 max=100.00
 Validation: PASS
 ```
 
-### 7.1. Cách dữ liệu đi qua hai tầng
+### 7.1. How Data Flows Through Two Stages
 
-| Worker | Nᵢ giao dịch | Kᵢ partial được phát | Một số khóa có mặt |
+| Worker | `Nᵢ` transactions | `Kᵢ` partials emitted | Present Keys |
 | --- | ---: | ---: | --- |
 | Worker 0 | 4 | 2 | HCM/VND/10:00; HN/VND/10:00 |
 | Worker 1 | 4 | 3 | HCM/VND/10:00; HN/VND/10:00; HCM/VND/10:05 |
 | Worker 2 | 4 | 3 | HCM/VND/10:00; HN/VND/10:05; HCM/USD/10:00 |
-| **Tổng partial** | **12** | **8** | **5 khóa khác nhau toàn cục** |
+| **Total partials** | **12** | **8** | **5 globally distinct keys** |
 
-Một partial không phải một bản ghi nguồn. Ví dụ partial `HCM/VND/10:00` của worker 0 đại diện cho **ba** giao dịch có cùng khóa. Sau global merge, summary chính có bảy giao dịch, tổng `295.00`, min `10.00`, max `100.00` và average `42.14` theo policy làm tròn cuối.
+One partial is not one source record. Worker 0's `HCM/VND/10:00` partial represents **three** transactions sharing that key. After global merging, that summary covers seven transactions totaling `295.00`, min `10.00`, max `100.00`, and average `42.14` under the final rounding policy.
 
-### 7.2. Vì sao phép kiểm chứng trực tiếp quan trọng?
+### 7.2. Why Direct Verification Matters
 
-`direct` duyệt cả 12 bản ghi trong một map duy nhất. `global` merge các map local. Nếu hai map khác nhau, có thể stage local đã bỏ record, dùng sai key, tính sai window hoặc merge sai summary.
+`direct` scans all 12 records in one map. `global` merges local maps. If the two diverge, the local stage may have dropped records, used wrong keys, miscomputed windows, or merged summaries erroneously.
 
-Đổi thứ tự danh sách partial rồi so lại giúp xác minh **tính giao hoán với chính bộ dữ liệu này**, nhưng không thay thế chứng minh tổng quát hoặc kiểm thử đa dạng. Chương trình cố ý không dựa vào thứ tự iteration của `HashMap`/`Map.copyOf` để in toàn bộ báo cáo.
+Reversing the partial list and re-checking verifies **commutativity on this specific dataset**, yet does not replace general proofs or broad testing. The program intentionally avoids relying on `HashMap`/`Map.copyOf` iteration order to print full reports.
 
-### 7.3. Những giả định quan trọng của ví dụ
+### 7.3. Key Assumptions of the Example
 
-- Mỗi event có ID riêng, không có duplicate hay correction; ba partition chứa các tập input **không chồng lấp**.
-- Mỗi event chỉ thuộc một tumbling window 5 phút, không có fan-out.
-- Currency và region được chuẩn hóa; `BigDecimal` dùng cùng scale, không chuyển tỷ giá.
-- Mỗi partial bất biến và được merge **một lần**.
-- Chưa có network, broker, checkpoint, sink transaction, retries hay watermark.
-- Các `List` chứa tất cả input để mô phỏng nên bộ nhớ chương trình vẫn có `O(N)`, dù **state của từng aggregate** chỉ phụ thuộc số key cục bộ.
-- Thời gian stamp là `Instant` UTC; cửa sổ cố định 300 giây, không phải business day theo timezone.
-- `mergeGlobal` nhận các partial của **cùng phạm vi tổng hợp và cùng rule/reference version**. Không cộng kết quả của hai lần chạy cùng input như hai tập dữ liệu độc lập.
+- Each event has a distinct ID with no duplicates or corrections; the three partitions hold **disjoint** input sets.
+- Each event belongs to one 5-minute tumbling window with no fan-out.
+- Currency and region are normalized; `BigDecimal` uses matching scale with no FX conversion.
+- Every partial is immutable and merged **once**.
+- No network, brokers, checkpoints, sink transactions, retries, or watermarks exist here.
+- Input `List`s hold everything for demo purposes so overall memory is `O(N)`, even though **each aggregate's state** scales only with local key count.
+- Timestamps are UTC `Instant`s; windows are fixed 300-second buckets rather than timezone business days.
+- `mergeGlobal` receives partials from the **same aggregation scope and rule/reference version**. Never sum outputs from two runs of the same input as independent datasets.
 
-**Không gọi ví dụ này là exactly-once end-to-end.** Nó chứng minh phép merge toán học và các bất biến trên dữ liệu mô phỏng, còn tính bền vững khi crash/retry phải được triển khai ở hệ thống thật.
+**Never call this example end-to-end exactly-once.** It proves algebraic merging and invariants over simulated data, whereas crash/retry durability belongs in real infrastructure.
 
-## 8. Java Collections và Stream API: chọn collector phù hợp
+## 8. Java Collections and Stream API: Picking the Right Collector
 
-### 8.1. `groupingBy` mặc định có thể giữ toàn bộ record
+### 8.1. Default `groupingBy` Can Retain All Records
 
 ```java
 Map<WindowKey, List<Sale>> byKey = sales.stream()
@@ -593,11 +593,11 @@ Map<WindowKey, List<Sale>> byKey = sales.stream()
     ));
 ```
 
-Collector mặc định giữ danh sách record cho mỗi key, nên bộ nhớ phụ có thể là `O(N+K)` reference. Nếu chỉ cần count/sum/min/max, việc giữ danh sách có thể khiến local pre-aggregation không còn tiết kiệm RAM.
+The default collector retains a list of records per key, costing `O(N+K)` references. When you need only count/sum/min/max, retaining lists defeats local pre-aggregation's RAM savings.
 
-### 8.2. Chỉ giữ state cần thiết bằng downstream collector
+### 8.2. Retain Only Needed State via Downstream Collectors
 
-Trong bài toán đơn giản chỉ đếm:
+For simple counting:
 
 ```java
 Map<WindowKey, Long> counts = sales.stream()
@@ -607,9 +607,9 @@ Map<WindowKey, Long> counts = sales.stream()
     ));
 ```
 
-State count theo `K` key, không cần list record. Nếu cần nhiều chỉ số, có thể dùng `Collector.of` để tạo accumulator cục bộ, hoặc dùng `Map.merge` trên một vòng lặp như ví dụ chính.
+Count state scales with `K` keys, avoiding record lists. For multiple metrics, build a local accumulator via `Collector.of`, or loop with `Map.merge` as in the main example.
 
-Đối với một collector mutable:
+For a mutable collector:
 
 ```java
 record ImmutableSummary(long count, BigDecimal sum) {}
@@ -635,9 +635,9 @@ static final class Acc {
 }
 ```
 
-`Acc` trong snippet là **state do collector/task sở hữu**. Không dùng một `static Acc` cho mọi key/worker; không chia sẻ một instance mutable qua nhiều lần chạy đồng thời. Snippet chỉ minh họa accumulator; code chính ở mục 7 dùng record `Summary` bất biến để dễ kiểm chứng.
+`Acc` here is **state owned by the collector/task**. Never use a shared `static Acc` across keys/workers or reuse one mutable instance across concurrent runs. This snippet illustrates an accumulator; the main code in Section 7 uses immutable `Summary` records for straightforward verification.
 
-### 8.3. `parallelStream` không có nghĩa tự giảm shuffle mạng
+### 8.3. `parallelStream` Does Not Automatically Cut Network Shuffles
 
 ```java
 Map<String, Long> byRegion = sales.parallelStream()
@@ -646,33 +646,33 @@ Map<String, Long> byRegion = sales.parallelStream()
     ));
 ```
 
-Trên một JVM, `parallelStream` có thể chia công việc cho nhiều task rồi combine. Nhưng Java Stream API **không tự tạo một cluster hay network shuffle**. Bài học distributed cần xác định rõ điểm tạo partial, partition key, serialize, gửi/nhận, retry và checkpoint.
+Within one JVM, `parallelStream` splits work across threads and combines results. Yet the Java Stream API **does not create a cluster or network shuffle**. Distributed designs must specify partial emission, partition keys, serialization, transport, retries, and checkpoints.
 
-Với collector chạy song song, các map/accumulator tạm có thể tăng peak RAM và chi phí merge. Đừng mặc nhiên cho rằng `parallelStream` nhanh hơn trên mọi workload; cần đo CPU, allocation/GC, kích thước key và contention.
+With parallel collectors, thread-local maps/accumulators can raise peak RAM and merge cost. Never assume `parallelStream` is faster on every workload; measure CPU, allocation/GC, key sizes, and contention.
 
-### 8.4. Tại sao `toConcurrentMap` không giải quyết mọi vấn đề?
+### 8.4. Why `toConcurrentMap` Does Not Solve Everything
 
-Cấu trúc concurrent map giúp các thread cập nhật đồng thời theo contract của nó, nhưng không tự ngăn duplicate event hoặc đảm bảo snapshot bền vững khi process crash. Các phép cập nhật state theo key phải được thiết kế atomic và không trộn dữ liệu từ các job khác nhau. Với correctness theo event-time window, còn phải kiểm soát watermark, allowed lateness và cleanup.
+Concurrent maps allow safe multi-threaded updates under their API contract, yet neither block duplicate events nor guarantee durable snapshots across process crashes. Keyed state mutations must still be atomic and isolated across jobs. For event-time window correctness, you must also manage watermarks, allowed lateness, and cleanup.
 
-## 9. Độ phức tạp: giảm shuffle nhưng thêm CPU, state và serialize
+## 9. Complexity: Less Shuffle vs. More CPU, State, and Serialization
 
-Giả sử hashing tốt, mỗi event đóng góp vào đúng một group, accumulator có kích thước bị chặn:
+Assuming good hashing, one group per event, and bounded-size accumulators:
 
-**Không pre-aggregate:**
+**Without pre-aggregation:**
 
-- Tối thiểu xử lý `N` bản ghi trước shuffle; gửi gần `N` record qua mạng.
-- Stage global hash group có thời gian trung bình gần `O(N)` cho cập nhật.
-- Có thể cần giữ `O(K)` state ở các global owner, nhưng phải nhận/deserialize `N` record.
+- At least `N` records processed pre-shuffle; nearly `N` records shipped over the network.
+- Global hash-group stage runs in roughly `O(N)` expected time for updates.
+- Global owners hold `O(K)` state, yet must receive and deserialize all `N` records.
 
-**Có local pre-aggregation:**
+**With local pre-aggregation:**
 
-- Mỗi worker cập nhật map local bằng `Nᵢ` event; tổng CPU dự kiến `O(N)` trung bình cho local updates.
-- State local worker i khoảng `O(Kᵢ)` khi mỗi key có summary kích thước bị chặn.
-- Phát `M=ΣKᵢ` partial result (trong một flush per worker).
-- Global merge dự kiến `O(M)` trung bình, state kết quả theo `O(K)`.
-- Thêm CPU/bytes cho serialize partial, hash lookup ở cả hai tầng và có thể checkpoint local state.
+- Each worker updates local maps across `Nᵢ` events; `O(N)` expected total CPU for local updates.
+- Local state on worker `i` is `O(Kᵢ)` when summaries are bounded-size.
+- Emits `M=ΣKᵢ` partials (assuming one flush per worker).
+- Global merge runs in `O(M)` expected time with `O(K)` result state.
+- Adds CPU/bytes for partial serialization, two-tier hash lookups, and possibly local state checkpoints.
 
-So sánh tương đối:
+Relative comparison:
 
 \[
 \begin{aligned}
@@ -682,13 +682,13 @@ So sánh tương đối:
 \end{aligned}
 \]
 
-Trong ví dụ Java, `N/M=12/8=1.5` lần giảm số message tượng trưng. Với một triệu event và chỉ 20 key mỗi worker trên 10 worker, một flush mỗi worker có thể tạo khoảng 200 partial thay cho một triệu event; nhưng đó là **kịch bản lý tưởng**, chưa tính kích thước partial, flush lặp, skew và state overhead.
+In the Java demo, `N/M=12/8=1.5` illustrates message reduction. With one million events across 20 keys per worker on 10 workers, one flush per worker emits ~200 partials instead of one million events—yet that is an **ideal case**, ignoring partial sizes, repeated flushes, skew, and state overhead.
 
-### Khi tối ưu phản tác dụng
+### When Optimization Backfires
 
-Nếu nhóm theo `eventId` và gần như mỗi event có ID duy nhất, `Kᵢ≈Nᵢ`. Worker vẫn mất công tạo summary/map, rồi gửi gần N partial có metadata lớn hơn raw record; kết quả có thể **chậm hơn**.
+If grouping by `eventId` where nearly every event is unique, `Kᵢ ≈ Nᵢ`. Workers still pay to allocate maps/summaries and ship nearly `N` partials carrying heavier metadata than raw records; runtime can **get worse**.
 
-Nếu summary chứa nguyên một danh sách bản ghi, một tập ID kích thước lớn hoặc một sketch rất nặng, số message ít nhưng byte mạng không nhất thiết giảm. Cần đo:
+If a summary embeds a record list, huge ID set, or heavy sketch, message counts drop while network bytes may stay high or grow. Measure:
 
 \[
 \text{shuffleByteRatio} =
@@ -696,200 +696,200 @@ Nếu summary chứa nguyên một danh sách bản ghi, một tập ID kích th
 {\text{bytesWithPreAgg}},
 \]
 
-không chỉ `N/M`.
+not `N/M` alone.
 
-### Tải và key skew
+### Load and Key Skew
 
-Một key nóng có thể nhận 70% sự kiện. Local pre-aggregation giúp giảm lượng record phải shuffle cho key ấy, nhưng nếu accumulator vẫn cần xử lý 70% update trên một worker cục bộ, worker đó có thể là bottleneck. Có thể dùng nhiều shard cục bộ rồi merge theo key khi phép merge cho phép; nhưng phải giữ đúng isolation/dedup/revision và tránh tạo quá nhiều state.
+A hot key may receive 70% of events. Local pre-aggregation shrinks shuffle volume for that key, yet if a local worker still processes 70% of updates into one accumulator, that worker can bottleneck. You can shard/salt locally and merge by key when semantics permit, while preserving isolation, dedup, revision rules, and state limits.
 
-Ngược lại, global owner của hot key có thể nhận một partial từ mỗi worker thay vì hàng triệu event, giảm tải merge đáng kể.
+Conversely, the global owner of a hot key receives one partial per worker instead of millions of raw events, slashing merge load dramatically.
 
-## 10. Đặt pre-aggregation sau hay trước các phép xử lý khác?
+## 10. Place Pre-Aggregation Before or After Other Steps?
 
-Chuỗi xử lý điển hình:
+Typical pipeline order:
 
 ```text
 Read / parse
   → validate / normalize
   → dedup / resolve version
-  → enrich / join khi cần thiết
-  → filter theo policy
+  → enrich / join as needed
+  → filter per policy
   → keyBy(tenant, currency, region, window)
   → LOCAL AGGREGATE
-  → shuffle theo key
+  → shuffle by key
   → GLOBAL MERGE
   → finalize / validate
-  → sink transaction hoặc upsert
+  → sink transaction or upsert
 ```
 
-Đây là cách đặt **tham khảo**, không phải thứ tự bắt buộc của mọi pipeline.
+This is a **reference placement**, not a rigid order for every pipeline.
 
-| Công đoạn | Điều phải đúng trước khi đẩy aggregate qua |
+| Stage | What Must Hold Before Pushing Aggregate Past It |
 | --- | --- |
-| Validation | Không để record sai schema/currency được cộng vào summary rồi mất dấu vết |
-| Normalize | Hai worker phải dùng cùng canonical key/rule version |
-| Dedup | Cùng logical event phải được loại trùng trong đúng phạm vi; local dedup không đủ nếu duplicate ở worker khác |
-| Version resolution | Không cộng cả bản cũ và bản sửa như hai giao dịch nếu contract chỉ tính trạng thái cuối |
-| Filter | Policy cần áp vào từng record hay có thể suy từ summary? Nếu không, filter trước aggregate |
-| Join many-to-one | Có thể đẩy aggregate qua khi bảo toàn đầy đủ khóa/phiên bản và giá trị cần ghép |
-| Join one-to-many | Một input có thể nhân output; aggregate trước join phải tính được fan-out chính xác |
-| Grouping/window | Khóa phải chứa mọi chiều phân tách cần cho global |
-| Currency conversion | Tổng trước/sau đổi tỷ giá có thể khác nếu tỷ giá theo từng event time hoặc rounding từng record |
-| Sink | Global phải phát version/commit bảo đảm không double count partial khi retry |
+| Validation | Never fold schema/currency-invalid records into summaries and lose traces |
+| Normalization | Workers must share identical canonical key/rule versions |
+| Dedup | Logical duplicates must be eliminated at full scope; local dedup fails if duplicates span workers |
+| Version resolution | Never sum both old and revised states if contract tracks current state only |
+| Filtering | Does policy need per-record fields or can it derive from summaries? If not, filter first |
+| Many-to-one join | Aggregate can move earlier if join keys/versions and values remain intact |
+| One-to-many join | One input multiplies outputs; pre-agg must account for fan-out accurately |
+| Grouping/windowing | Key must retain every dimension needed globally |
+| Currency conversion | Pre- vs. post-FX sums can differ if rates vary by event time or round per record |
+| Sink | Global stage must emit versions/commits preventing double-counting on partial retries |
 
-### Dedup cục bộ không đủ cho duplicate xuyên worker
+### Local Dedup Is Insufficient for Cross-Worker Duplicates
 
-Giả sử event `pay-007` được đọc ở worker A và cũng được phát lại ở worker B. Mỗi worker có `HashSet` riêng: cả hai đều xem là lần đầu và cộng `+100`. Global nhận hai partial và cộng thành `200`.
+Suppose event `pay-007` arrives on worker A and is replayed on worker B. With separate local `HashSet`s, both treat it as first-seen and add `+100`. Global merge sees two partials and sums `200`.
 
-Cách xử lý có thể là **repartition theo identity** để resolver nhìn thấy mọi bản cùng ID, hoặc dùng kho dedup có transaction/idempotency, hay một giao thức source đảm bảo tập đóng góp disjoint theo phạm vi xác nhận. Chỉ nói “dedup trước local aggregate” là chưa đủ nếu phạm vi dedup không bao phủ duplicate xuyên partition.
+Fix via **repartitioning by identity** so one resolver sees all copies of an ID, a transactional/idempotent dedup store, or a source protocol guaranteeing disjoint contributions across acknowledged scopes. Saying "dedup before local aggregate" fails unless dedup scope covers cross-partition duplicates.
 
-### Không được group mất khóa cần cho truy vết
+### Never Group Away Keys Needed for Downstream Logic
 
-Nếu tổng hợp theo `region` nhưng sau đó cần loại giao dịch theo `merchantStatus`, một partial chỉ có `(count,sum)` đã mất thông tin merchant để filter. Có thể giữ merchant trong key hoặc chuyển bước lọc lên trước, tùy độ lớn state/semantics.
+If aggregating by `region` yet later needing to exclude transactions by `merchantStatus`, a `(count,sum)` partial has already lost merchant identity. Either include merchant in the key or move the filter earlier, balancing state size against semantics.
 
-Nếu sau aggregate còn cần phân tích từng giao dịch lỗi để quarantine, nên giữ **decision ledger/side output** trước khi mất chi tiết raw input.
+If you also need per-transaction error analysis for quarantine, emit a **decision ledger/side output** before discarding raw input details.
 
-## 11. Streaming: local partial theo cửa sổ và thời điểm flush
+## 11. Streaming: Local Partials by Window and Flush Timing
 
-Trong batch hữu hạn, có thể giữ local summary tới cuối chunk/partition rồi phát. Streaming không có “cuối dữ liệu” tự nhiên: phải quyết định **khi nào phát partial**.
+Finite batches can hold local summaries until chunk/partition end. Streams have no natural "end of data": you must decide **when to flush partials**.
 
-Một số cơ chế:
+Common triggers:
 
-1. **Micro-batch/epoch:** xử lý các source offset thuộc một phạm vi hữu hạn, phát partial cho mỗi key trong epoch rồi commit.
-2. **Processing-time flush:** mỗi khoảng thời gian, chụp snapshot hoặc phát delta — phải khai báo rõ dạng gì.
-3. **Count/size threshold:** flush khi state vượt giới hạn key/byte; cần nhận biết cùng key có thể xuất hiện ở nhiều flush.
-4. **Event-time trigger:** phát theo watermark/window, vẫn có thể nhận late event sau on-time emission.
-5. **Checkpoint coordinated:** đồng bộ vị trí nguồn, local state và partial output theo barrier/transaction của engine.
+1. **Micro-batch/epoch:** process bounded source offsets per batch, emit per-key partials, then commit.
+2. **Processing-time flush:** emit snapshots or deltas periodically—explicitly declare which.
+3. **Count/size threshold:** flush when local state exceeds key/byte bounds; same key can span multiple flushes.
+4. **Event-time trigger:** emit by watermark/window while still handling late events after on-time emission.
+5. **Coordinated checkpoint:** align source positions, local state, and partial outputs via engine barriers/transactions.
 
-**Phải phân biệt partial snapshot và partial delta.**
+**Always distinguish partial snapshots from partial deltas.**
 
-- **Snapshot:** `sumSoFar=100` rồi sau đó `sumSoFar=120`. Nếu global cộng cả hai sẽ sai thành 220.
-- **Delta:** lần đầu `+100`, lần sau `+20`. Nếu global cộng hai delta một lần mỗi cái, được 120.
-- **Upsert versioned:** global thay thế snapshot version 1 bằng version 2, hoặc tính chênh `+20` rồi cập nhật.
+- **Snapshot:** `sumSoFar=100`, then `sumSoFar=120`. Global summing both produces 220 (wrong).
+- **Delta:** `+100`, then `+20`. Global summing each delta once yields 120.
+- **Versioned upsert:** global replaces snapshot v1 with v2, or computes diff `+20` and updates.
 
-Một hệ thống có thể dùng cả ba nhưng không được trộn mà không có metadata xác định.
+A system may combine all three, yet must never mix them without explicit metadata.
 
-### Local state và global state có thể cùng giữ một key
+### Local and Global State May Hold the Same Key Simultaneously
 
-Cửa sổ `[10:00,10:05)` có thể có partial trên ba worker; global state cũng có summary theo key-window đó. Một phần dữ liệu có thể bị late sau khi partial on-time đã phát.
+Window `[10:00,10:05)` for a region can hold partials on three workers while global state holds the merged window summary. Late records can arrive after on-time emission.
 
-Cần tính ngân sách:
+Budget both:
 
 \[
 Q_{\mathrm{local}} =
-\sum_i \text{số key-window còn hoạt động ở worker }i,
+\sum_i \text{active key-windows on worker }i,
 \]
 
-và `Q_global` cho số cặp key-window tại stage merge. Khi watermark bị giữ bởi một input idle/chậm, nhiều cửa sổ có thể còn sống lâu hơn dự kiến.
+and `Q_global` for key-window pairs at the merge stage. When an idle/slow input holds back the watermark, windows stay open longer than expected.
 
-TTL/allowed lateness phải tương thích với:
+TTL and allowed lateness must accommodate:
 
-- Các event đến muộn từ upstream.
-- Retry/replay sau crash.
-- Dedup state cần để ngăn partial trùng.
-- Cửa sổ đã phát nhưng còn có thể sửa.
-- Khả năng source/sink replay và retention.
+- Late upstream arrivals.
+- Crash retries/replays.
+- Dedup state preventing duplicate partials.
+- Already-emitted windows still open to corrections.
+- Source/sink replay and retention horizons.
 
-Không xóa local state quá sớm chỉ để giảm RAM nếu sau đó global cần retraction/correction chính xác.
+Never evict local state prematurely just to save RAM if global retractions/corrections still depend on it.
 
-## 12. Watermark và dữ liệu muộn trong hai tầng aggregation
+## 12. Watermarks and Late Data in Two-Stage Aggregation
 
-Giả sử cửa sổ 5 phút `[10:00,10:05)` của một region:
+Consider 5-minute window `[10:00,10:05)` for a region:
 
-1. Worker A thấy tổng 100 và phát partial version 1 khi trigger.
-2. Worker B thấy tổng 50 và phát partial version 1.
-3. Global merge ra 150 rồi xuất kết quả on-time.
-4. Một event cũ với event time 10:03 đến worker A sau đó, làm tổng thực của A thành 120.
+1. Worker A sees 100 and emits partial v1 on trigger.
+2. Worker B sees 50 and emits partial v1.
+3. Global merges to 150 and emits on-time output.
+4. A late event at event time 10:03 later reaches Worker A, raising A's true total to 120.
 
-Nếu worker A phát **snapshot mới 120**, global không được `150 + 120`. Global có thể:
+If Worker A emits a **new snapshot 120**, global must not compute `150 + 120`. Instead, global must either:
 
-- Thay partial của A từ 100 bằng 120, khiến global tổng thành 170.
-- Hoặc nhận delta `+20` (được định danh/đảm bảo exactly-once theo contract) để cập nhật 150 thành 170.
+- Replace A's partial from 100 to 120, bringing the global total to 170; or
+- Apply delta `+20` (uniquely identified / exactly-once per contract), updating 150 to 170.
 
-Nếu event mới lại là **correction** thay đổi amount từ 100 sang 120 hoặc chuyển region, việc điều chỉnh có thể cần trừ đóng góp cũ và cộng nhóm mới. Đơn giản “merge sum mới” không còn đúng nếu không biết dữ liệu trước đó.
+If the late event is a **correction** revising an amount from 100 to 120 or changing region, updates must subtract the old contribution and add the new one. Blindly "merging new sums" fails without prior-contribution tracking.
 
-### Watermark không phải tín hiệu mỗi worker đã gửi xong mọi partial
+### A Watermark Does Not Prove Every Worker Finished Sending Partials
 
-Một số engine điều phối watermark và checkpoint, nhưng một watermark không tự chứng minh sink đã commit tất cả output. Global có thể cần chờ partial theo nguồn/window, barrier hoặc tiến độ từ input được xem là active để kích hoạt chính xác.
+Engines coordinate watermarks and checkpoints, yet a watermark alone does not prove sinks committed all outputs. Global stages may wait on partials across active sources/windows, barriers, or input progress to fire accurately.
 
-Partition idle có thể làm min watermark bị giữ. Mark idle giúp tiến watermark nhưng late event khi partition hoạt động lại có thể cần correction hoặc side output. Cần tách:
+Idle partitions can pin the minimum watermark. Marking them idle advances watermarks, yet resuming partitions with late data requires corrections or side outputs. Separate:
 
-- **On-time aggregate**: kết quả lúc đủ điều kiện trigger.
-- **Late update**: kết quả sửa trong allowed lateness.
-- **Cleanup**: hết trách nhiệm giữ state/đầu ra theo policy.
+- **On-time aggregate**: result when first eligible to trigger.
+- **Late update**: revised result within allowed lateness.
+- **Cleanup**: end of state/output responsibility per policy.
 
-## 13. Retry, partial ID và tính đúng khi worker chạy lại
+## 13. Retries, Partial IDs, and Correctness on Worker Restarts
 
-Một lỗi rất thường gặp:
+A classic failure:
 
 ```text
 worker A (partition p0, epoch 12)
   -> partial HCM sum=100
-  -> global nhận và cộng 100
-  -> worker A crash trước khi được xác nhận
+  -> global receives and adds 100
+  -> worker A crashes before receiving confirmation
 
-retry A' chạy lại p0, epoch 12
+retry A' reruns p0, epoch 12
   -> partial HCM sum=100
-  -> global nhận và cộng thêm 100   # SAI
+  -> global receives and adds another 100   # WRONG
 ```
 
-Tính kết hợp/giao hoán của `BigDecimal.add` không ngăn việc này. Muốn không double count cần một giao thức định danh **đóng góp logic**, không chỉ tên attempt.
+Associativity/commutativity of `BigDecimal.add` does not stop this. Avoiding double-counting requires identifying the **logical contribution**, not just attempt names.
 
-### Hai chiến lược thiết kế thường gặp
+### Two Common Design Strategies
 
-**Chiến lược 1 — Exactly-once/transactional commit theo epoch.**
+**Strategy 1 — Epoch-based exactly-once/transactional commits.**
 
-- Source offset/partition range xác định phạm vi đóng góp.
-- Local state/partial output chỉ được công bố theo checkpoint/transaction thành công.
-- Global nhìn đúng một bộ partial hợp lệ cho mỗi phạm vi nguồn, dưới một owner/epoch hợp lệ.
-- Sink final commit đồng bộ với tiến độ đã xác nhận theo khả năng framework.
+- Source offset/partition range defines contribution scope.
+- Local state/partials become visible only upon successful checkpoint/transaction.
+- Global sees one valid partial set per source scope under a valid owner/epoch.
+- Final sink commits synchronize with confirmed progress per framework capabilities.
 
-**Chiến lược 2 — Idempotent upsert cho partial có định danh.**
+**Strategy 2 — Idempotent upsert for uniquely identified partials.**
 
-Đặt khóa partial như:
+Key partials as:
 
 ```text
 (jobId, sourcePartition, sourceRangeOrEpoch,
  groupKey, partialVersion)
 ```
 
-Hoặc dùng khóa logic không chứa attempt ID cho một snapshot có version, cộng thêm **fencing/owner epoch** để ngăn attempt cũ ghi chồng. Nếu cùng logical partial được gửi lại, global nhận diện và **không áp dụng đóng góp lần hai**. Khi version mới thay thế version cũ, tính delta hoặc thay snapshot một cách có phiên bản.
+Or use a logical key omitting `attemptId` for a versioned snapshot, paired with **fencing/owner epochs** to block stale attempts from overwriting. When the same logical partial is resent, global recognizes and **ignores the duplicate contribution**. When a newer version replaces an older one, apply the delta or replace the versioned snapshot.
 
-**Cần lưu ý:** nếu mỗi retry tạo một attemptId mới và global coi mỗi attempt là một partial độc lập, duplicate vẫn bị cộng. Attempt ID hữu ích cho trace và fencing, nhưng không thay thế **logical contribution ID**.
+**Note:** if every retry mints a fresh `attemptId` and global treats each attempt as an independent partial, duplicates still sum. Attempt IDs aid tracing and fencing, yet never replace **logical contribution IDs**.
 
-### Trạng thái commit không chắc chắn
+### Uncertain Commit Outcomes
 
-Một worker gửi partial, timeout khi nhận phản hồi. Có thể partial **đã commit** rồi nhưng ack bị mất. Không được giả định chắc chắn chưa ghi và cộng lại mù. Cần tra trạng thái contribution/commit marker, hoặc retry idempotent với cùng logical ID.
+A worker sends a partial and times out waiting for a reply. The partial **may already be committed** with a lost ACK. Never assume non-commit and blindly add again. Check contribution/commit markers, or perform an idempotent retry with the same logical ID.
 
-### Fencing khi rebalance
+### Fencing During Rebalance
 
-Khi partition p0 chuyển từ worker A sang B, worker A có thể vẫn gửi callback muộn. Global/sink phải kiểm tra owner epoch/generation để chỉ chấp nhận contribution phù hợp và không để attempt cũ ghi đè snapshot mới. Nếu các partial từ hai owner đã lọt vào hệ thống, cần protocol reconcile để tránh duplicate/chồng phạm vi offset.
+When partition `p0` moves from worker A to B, worker A can still deliver late callbacks. Global/sink must verify owner epochs/generations to accept only valid contributions and prevent stale attempts from overwriting newer snapshots. If partials from both owners slipped in, run reconciliation to prevent duplicates or overlapping offset ranges.
 
-## 14. Kiểm soát độ chính xác của phép hợp nhất
+## 14. Controlling Merge Precision
 
-### `BigDecimal`, scale và rounding
+### `BigDecimal`, Scale, and Rounding
 
-Cộng `BigDecimal` cùng currency cho kết quả chính xác theo số biểu diễn thập phân, nhưng **vẫn phải chốt cách làm tròn**. Làm tròn từng event, từng partial hoặc chỉ ở global có thể cho tổng khác nhau khi phép biến đổi (thuế, tỷ giá, phí) tạo phần thập phân dư.
+Adding `BigDecimal` values in the same currency is exact in decimal arithmetic, yet **rounding policies must still be locked down**. Rounding per event, per partial, or only globally can yield different totals when taxes, FX rates, or fees introduce fractional digits.
 
-Nếu nghiệp vụ định nghĩa “phí được làm tròn cho từng giao dịch”, phải làm tròn trước khi add. Nếu định nghĩa “làm tròn tổng cuối”, phải giữ đủ precision đến finalize. Không thể đổi thứ tự làm tròn chỉ vì tối ưu shuffle.
+If business rules define "fees rounded per transaction," round before adding. If "round final total," preserve full precision until `finish()`. Never alter rounding placement merely to optimize shuffles.
 
-### `double` và khả năng tái lập bit-for-bit
+### `double` and Bit-for-Bit Reproducibility
 
-Phép cộng `double` không kết hợp chính xác do rounding IEEE 754. Hai cây merge khác nhau có thể cho chênh vài bit, dù về toán học cùng tổng. Với thống kê chấp nhận sai số, cần công bố tolerance và phương pháp giảm sai số; với số tiền cần exact decimal, dùng `BigDecimal`/số nguyên đơn vị nhỏ nhất theo policy.
+IEEE 754 `double` addition is not bit-for-bit associative due to rounding. Two merge trees can differ by a few ULPs despite representing the same mathematical sum. For approximate statistics, document tolerances and error-reduction techniques; for exact money, use `BigDecimal` or integer minor units per policy.
 
-### Min/max có tie
+### Min/Max with Ties
 
-Nếu chỉ cần giá trị min, `min(a,b)` có thể merge. Nhưng nếu cần “bản ghi nào có min”, phải giữ cả `(value,eventTime,eventId)` và một comparator có tie-break xác định. Nếu hai worker có cùng min, chọn theo completion order sẽ khiến kết quả audit thay đổi sau replay.
+If you only want the minimum value, `min(a,b)` merges cleanly. If you need "which record holds the min," keep `(value,eventTime,eventId)` with a deterministic tie-breaking comparator. When two workers tie on min, picking by completion order causes audit results to drift on replay.
 
-### Trung bình và phương sai
+### Mean and Variance
 
-Trung bình cần `(sum,count)`. Phương sai có thể dùng trạng thái `(count,mean,M2)` và phép merge chuyên dụng ổn định về số học. **Không** lấy trung bình hai phương sai cục bộ; chênh lệch giữa trung bình các nhóm cũng đóng góp vào phương sai toàn bộ.
+Mean requires `(sum,count)`. Variance can use `(count,mean,M2)` with a numerically stable combine formula. **Never** average two local variances; differences between group means also contribute to overall variance.
 
-## 15. Phân vùng theo key, hot key và partial aggregation nhiều tầng
+## 15. Key Partitioning, Hot Keys, and Multi-Tier Partial Aggregation
 
-Nếu dữ liệu đã được phân vùng đúng theo group key, mọi record cùng key có thể nằm tại một worker. Khi ấy stage global đôi khi chỉ cần thu kết quả của từng key, không cần merge nhiều partial cùng key. Tuy nhiên, với key nóng, một owner có thể quá tải.
+When data is already partitioned by group key, all records for a key land on one worker. The global stage may simply collect each key's result without merging multiple same-key partials. For hot keys, however, one owner can overload.
 
-Một chiến lược là **tổng hợp theo shard/salt cục bộ rồi hợp nhất lại**:
+One strategy is **local shard/salt aggregation followed by global merging**:
 
 ```text
 input key=HCM
@@ -903,40 +903,40 @@ shard (HCM,0)   shard (HCM,1)   shard (HCM,2)
                final HCM
 ```
 
-Điều kiện: phép merge đúng, mọi event chỉ được định tuyến tới một shard logic trong phạm vi, không thiếu/trùng, và bản ghi correction có cách tìm/thu hồi đóng góp cũ.
+Requirements: valid merge operator, each event routed deterministically to one logical shard within scope, no drops/duplicates, and corrections able to locate/retract prior contributions.
 
-### Kết hợp theo cây
+### Tree-Based Combining
 
-Thay vì để mọi worker gửi trực tiếp vào một global coordinator, có thể có tầng trung gian:
+Instead of every worker sending directly to one global coordinator, insert an intermediate tier:
 
 ```text
-P worker → local partial → rack/region combiner
-         → key-owner global merge → sink
+P workers → local partial → rack/region combiner
+          → key-owner global merge → sink
 ```
 
-Mỗi tầng thêm CPU/state/latency nhưng có thể giảm byte đi qua các liên kết mạng đắt và giảm số message global. Lợi ích phụ thuộc vị trí dữ liệu, số key, hot key, kích thước partial và batch/flush cadence.
+Each tier adds CPU/state/latency yet can cut bytes across costly network links and shrink global message counts. Net gain depends on data placement, key counts, hot keys, partial sizes, and batch/flush cadence.
 
-Không nên gộp nhiều **currency/tenant/rule version** chỉ để làm số key ít hơn; đó là thay đổi nghĩa dữ liệu, không phải một tối ưu hợp lệ.
+Never drop **currency/tenant/rule version** just to shrink key count; that changes data semantics rather than optimizing validly.
 
-## 16. Quản lý bộ nhớ, flush và backpressure
+## 16. Memory Management, Flushing, and Backpressure
 
-Local pre-aggregation thường thay việc giữ N raw records bằng việc giữ Kᵢ accumulator. Nhưng nếu Kᵢ rất lớn hoặc một accumulator chứa tập ID rất lớn, state vẫn có thể hết RAM.
+Local pre-aggregation replaces keeping `N` raw records with `Kᵢ` accumulators. Yet if `Kᵢ` is huge or an accumulator holds a massive ID set, state can still OOM.
 
-Một số phương án:
+Mitigations:
 
-| Phương án | Lợi ích | Đánh đổi |
+| Strategy | Benefit | Trade-off |
 | --- | --- | --- |
-| Giữ map tới cuối micro-batch | Ít lần phát partial | Peak RAM theo số local key |
-| Flush theo số key/byte | Giới hạn RAM, giảm OOM | Cùng key có thể tạo nhiều partial; tăng merge/I/O |
-| Spill partial xuống disk | Chuyển áp lực sang đĩa | Serialize/I/O, quota, cleanup và recovery |
-| Partition local hash map | Chia tải khi worker có nhiều thread | Tăng local merge và contention |
-| Backpressure upstream | Không nhận vô hạn | Latency/source backlog tăng |
-| Hot-key salting | Giảm bottleneck của một owner | Thêm tầng merge, định tuyến/revision phức tạp |
-| Adaptive combine | Bỏ preagg cho key cardinality cao | Cần metric và chính sách thay đổi ổn định |
+| Hold map until micro-batch end | Fewer partial emissions | Peak RAM scales with local key count |
+| Flush by key/byte threshold | Caps RAM, reduces OOM | Same key emits multiple partials; higher merge/I/O |
+| Spill partials to disk | Offloads pressure to disk | Serialization/I/O, quotas, cleanup, and recovery |
+| Partition local hash map | Splits load across worker threads | More local merges and contention |
+| Upstream backpressure | Prevents unbounded ingest | Higher latency / source backlog |
+| Hot-key salting | Relieves single-owner bottleneck | Extra merge tier, complex routing/revisions |
+| Adaptive combine | Bypasses pre-agg on high-cardinality keys | Needs metrics and stable switching thresholds |
 
-### Quota theo byte và số key
+### Byte and Key Quotas
 
-Đặt `maxKeys` chỉ giới hạn số entry; một key có accumulator là `HashSet` vài triệu ID vẫn có thể dùng rất nhiều RAM. Nên đo:
+Capping `maxKeys` bounds entry count only; a key whose accumulator holds a `HashSet` of millions of IDs still consumes massive RAM. Track:
 
 - `local_state_bytes`, `local_key_count`, `partial_bytes`.
 - `peak_memory`, `allocation_rate`, `gc_pause`.
@@ -944,47 +944,47 @@ Một số phương án:
 - `flush_count`, `partial_records_sent`, `shuffle_bytes`.
 - `backpressure_wait`, `processing_lag`, `checkpoint_duration`.
 
-### Bản tóm tắt đã ghi ra đĩa có còn cần giữ raw event?
+### Once Summaries Hit Disk, Are Raw Events Still Needed?
 
-Nếu partial là đủ theo nghiệp vụ và việc replay/lineage đã được đảm bảo ở một nơi khác, có thể không cần raw event tại global stage. Nhưng nếu cần truy vết audit, điều tra lỗi, sửa revision hay backfill với quy tắc mới, **partial không thay được lịch sử nguồn**. Phải có retention và quyền truy cập nguồn/audit phù hợp; đừng xóa raw source chỉ vì đã có một summary.
+If partials suffice for business output and replay/lineage are guaranteed elsewhere, the global stage may not need raw events. Yet for audit trails, debugging, revision corrections, or backfills under new rules, **partials cannot replace source history**. Maintain proper source/audit retention and access; never delete raw sources merely because summaries exist.
 
-## 17. Batch, streaming và distributed: khác nhau ở ranh giới nhất quán
+## 17. Batch, Streaming, and Distributed: Differing Consistency Boundaries
 
-| Khía cạnh | Batch hữu hạn | Streaming liên tục | Distributed processing nói chung |
+| Aspect | Bounded Batch | Continuous Streaming | General Distributed Processing |
 | --- | --- | --- | --- |
-| Phạm vi đóng góp | File/chunk/manifest và runId | Offset range, epoch, window/key | Partition/task attempt và owner |
-| Khi phát partial | Cuối chunk hoặc spill | Flush theo trigger/size/checkpoint | Theo chiến lược shuffle/combiner |
-| Tính đầy đủ | Có thể kiểm chứng manifest cuối batch | Cần progress/watermark/late policy | Cần thống nhất partition/attempt |
-| Giao thức retry | Chạy lại chunk/job với staging idempotent | Replay từ checkpoint | Fencing, attempt, owner epoch |
-| State | Local Kᵢ rồi global K | Local/global key-window state | Có thể phân tán và nhân bản |
-| Chi phí chính | CPU, spill, network shuffle | Throughput, lag, state, checkpoint | Key skew, shuffle, serialization |
-| Đầu ra | Báo cáo đã validate/commit | Upsert/delta/retraction theo thời gian | Transactional/idempotent sink |
-| Kiểm chứng | So direct batch oracle | So replay/epoch/window invariants | So partition merge và fault injection |
+| Contribution scope | File/chunk/manifest and `runId` | Offset range, epoch, window/key | Partition/task attempt and owner |
+| When partials emit | End of chunk or spill | Trigger/size/checkpoint flush | Per shuffle/combiner strategy |
+| Completeness | Verified via end-of-batch manifest | Requires progress/watermarks/late policy | Requires aligned partitions/attempts |
+| Retry protocol | Rerun chunk/job with idempotent staging | Replay from checkpoint | Fencing, attempts, owner epochs |
+| State | Local `Kᵢ` then global `K` | Local/global key-window state | Can be distributed and replicated |
+| Primary costs | CPU, spill, network shuffle | Throughput, lag, state, checkpoints | Key skew, shuffle, serialization |
+| Output | Validated/committed report | Upserts/deltas/retractions over time | Transactional/idempotent sinks |
+| Verification | Compare direct batch oracle | Check replay/epoch/window invariants | Partition merge checks and fault injection |
 
-Một thiết kế có thể xuất hiện đồng thời trong cả ba cột: micro-batch streaming trên nhiều worker vẫn dùng local combiner, window, shuffle, checkpoint và sink có version.
+A single architecture can span all three columns: multi-worker micro-batch streaming still uses local combiners, windows, shuffles, checkpoints, and versioned sinks.
 
-### Không coi partial “đến sớm nhất” là bản chính
+### Never Treat "Earliest-Arriving" Partial as Authoritative
 
-Trong distributed job, worker có thể retry và speculative execution. Nếu global cộng mọi partial nhận được, nó có thể nhận hai bản của cùng logical range. Nếu chỉ chọn “partial đến sớm nhất”, có thể chọn attempt không được commit hoặc rule version sai. Phải chọn theo **logical work unit, version và commit authority**, không theo thời gian đến của message.
+In distributed jobs, workers retry and run speculative execution. If global adds every partial received, it may add two copies of one logical range. If it naively picks "earliest partial," it may pick an uncommitted attempt or wrong rule version. Select by **logical work unit, version, and commit authority**, not message arrival time.
 
-## 18. Kiểm chứng bằng bất biến và đo thực nghiệm
+## 18. Verification via Invariants and Empirical Measurement
 
-Để chứng minh pre-aggregation **không làm sai dữ liệu**, cần so cả số lượng lẫn giá trị, ở đúng phạm vi.
+To prove pre-aggregation **never alters data**, check both counts and values at the proper scopes.
 
-### Bất biến 1 — Bảo toàn số đóng góp
+### Invariant 1 — Conservation of Contributions
 
-Với các record hợp lệ, được dedup đúng và mỗi event thuộc đúng một group:
+For valid, deduplicated records where each event belongs to one group:
 
 \[
 \sum_{g}\mathrm{count}_{global}(g)
 =N_{\mathrm{accepted}}.
 \]
 
-Nếu một event đóng góp cho F sliding windows hoặc nhiều nhãn, vế phải phải là **số đóng góp** chứ không chỉ số raw records. Nếu group/aggregate được cập nhật bằng correction, count cuối có thể giảm/tăng tương ứng với trạng thái logic.
+If an event contributes to `F` sliding windows or multiple labels, the right-hand side must be **contribution count**, not raw record count. When groups update via corrections, final counts rise or fall with logical state.
 
-### Bất biến 2 — Tổng giá trị theo currency
+### Invariant 2 — Total Value per Currency
 
-Với mỗi currency c và cùng policy:
+For each currency `c` under the same policy:
 
 \[
 \sum_{g:\,\mathrm{currency}(g)=c}
@@ -993,9 +993,9 @@ Với mỗi currency c và cùng policy:
 \sum_{\mathrm{accepted\ events\ in\ }c}\mathrm{amount}.
 \]
 
-Không cộng các currency khác đơn vị rồi so một tổng chung không có ý nghĩa. Nếu có conversion, chốt tỷ giá theo thời điểm và rounding policy.
+Never sum across differing currencies into a meaningless combined total. If converting currencies, lock FX rates by timestamp and rounding policy.
 
-### Bất biến 3 — Hai tầng bằng tổng hợp trực tiếp
+### Invariant 3 — Two-Stage Equals Direct Aggregation
 
 \[
 \mathrm{merge}\bigl(
@@ -1004,96 +1004,95 @@ Không cộng các currency khác đơn vị rồi so một tổng chung không 
 \mathrm{direct}(D_1\cup\cdots\cup D_P)
 \]
 
-khi các `Dᵢ` là các tập đóng góp không chồng lấp, cùng rule/version. Không lấy phép hợp của **multiset có duplicate** rồi coi nó là tập ID duy nhất.
+when `Dᵢ` are disjoint contribution sets under identical rules/versions. Never take the set union of a **multiset containing duplicates** and treat it as a unique ID set.
 
-### Bất biến 4 — Không nhạy với chia partition
+### Invariant 4 — Partitioning Invariance
 
-Chia lại cùng một multiset input thành các partition khác nhau, chạy local aggregate và merge đúng, phải cho cùng kết quả cuối đối với các phép merge **kết hợp và giao hoán** tương ứng. Nếu dùng float, cần so với tolerance/precision policy; nếu logic chọn winner theo thứ tự nguồn thì cần bảo toàn sequence/tie-break, không tự đòi bất biến khi gặp xung đột chưa phân giải.
+Re-splitting the same input multiset across different partitions, running local aggregates, and merging properly must produce identical final results for **associative and commutative** merges. With floats, verify within tolerance/precision policies; if winner selection depends on source order, preserve sequences/tie-breakers instead of expecting invariance across unresolved conflicts.
 
-### Bất biến 5 — Replay không cộng trùng
+### Invariant 5 — Replay Never Double-Counts
 
-Cùng một partial của source range đã được commit, nếu được gửi lại với cùng logical contribution ID, global result **không thay đổi**. Nếu gửi version mới của cùng partial, kết quả được thay/cập nhật delta theo hợp đồng thay vì cộng snapshot hai lần.
+Resending an already-committed source range's partial with the same logical contribution ID leaves the global result **unchanged**. Sending a newer version of that partial replaces or updates by delta per contract rather than summing snapshots twice.
 
-### Bất biến 6 — Cửa sổ và lateness đúng
+### Invariant 6 — Correct Windows and Lateness
 
-Mỗi event hợp lệ phải đóng góp vào cửa sổ theo **event time**, không theo lúc partial đến global. Late event và correction phải theo watermark/retention/sink version đã công bố; không được “đổi cửa sổ” khi worker retry.
+Every valid event contributes to the window determined by **event time**, not when its partial reached global. Late events and corrections must follow declared watermark/retention/sink-version policies; worker retries must never "shift windows."
 
-### Thí nghiệm hiệu năng nên thực hiện
+### Performance Experiments to Run
 
-| Thí nghiệm | Giữ cố định | Thay đổi | Cần đo |
+| Experiment | Held Fixed | Varied | Measure |
 | --- | --- | --- | --- |
-| Ít key, nhiều record | N, P, schema | K nhỏ | M, shuffle bytes, CPU, latency |
-| Gần mỗi record một key | N, P, payload | K≈N | Overhead preagg, peak memory |
-| Key skew | N, K | Phân bố đều → một hot key | Lag worker, global merge bottleneck |
-| Kích thước partial | N, K | Count-only → summary lớn | Serialized bytes và network |
-| Flush cadence | Source/rule | Flush thường xuyên vs ít | M thực tế, RAM, checkpoint |
-| Số worker | N, K | P tăng | ΣKᵢ, shuffle cost, speedup |
-| Window count | Event rate, K | Số active windows tăng | Q, state bytes, checkpoint |
-| Retry/attempt overlap | Input/rule | Fault injection | Partial dedup, final correctness |
-| Late correction | Window/rule | Event đến muộn/revision | Upsert/retraction, sum cuối |
-| Bật/tắt combiner | Cùng input snapshot | Algorithm | Throughput, network, GC, correctness |
+| Few keys, many rows | N, P, schema | Small K | M, shuffle bytes, CPU, latency |
+| Nearly unique keys | N, P, payload | K ≈ N | Pre-agg overhead, peak memory |
+| Key skew | N, K | Uniform → one hot key | Worker lag, global merge bottleneck |
+| Partial size | N, K | Count-only → heavy summary | Serialized bytes and network |
+| Flush cadence | Source/rules | Frequent vs. rare flushes | Actual M, RAM, checkpoints |
+| Worker count | N, K | Increasing P | `ΣKᵢ`, shuffle cost, speedup |
+| Window count | Event rate, K | Active windows increasing | Q, state bytes, checkpoints |
+| Overlapping retries | Input/rules | Fault injection | Partial dedup, final accuracy |
+| Late corrections | Windows/rules | Late/revised events | Upserts/retractions, final sums |
+| Combiner on/off | Same input snapshot | Algorithm | Throughput, network, GC, correctness |
 
-**Khi benchmark**, không chỉ so `records shuffled`; cần so **byte thực tế**, serialize/deserialization, heap, số lần spill, CPU của stage local/global, p95/p99 latency và tổng tiền đúng. Một tối ưu giảm mạng nhưng làm CPU local tăng gấp đôi có thể không đáng nếu bottleneck thật nằm ở CPU.
+**When benchmarking**, compare more than `records shuffled`: compare **actual bytes**, serialization/deserialization, heap, spill counts, local/global CPU, p95/p99 latency, and accurate monetary totals. Cutting network traffic while doubling local CPU can hurt if CPU is the true bottleneck.
 
-## 19. Các lỗi thiết kế phổ biến
+## 19. Common Design Pitfalls
 
-| Sai lầm | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Dùng `groupingBy` mặc định giữ list | Giữ N reference, dễ OOM | Collector chỉ giữ accumulator cần thiết |
-| Gộp trung bình trực tiếp | Sai khi nhóm có count khác nhau | Merge `(sum,count)`, chia khi finalize |
-| Gộp nhiều currency | Doanh thu vô nghĩa | Currency là chiều khóa hoặc convert với policy |
-| Local dedup rồi tin rằng toàn cục không trùng | Duplicate giữa worker bị cộng hai lần | Dedup toàn phạm vi identity/source delivery |
-| Gộp trước filter cần field raw | Không còn đủ thông tin lọc | Filter trước hoặc summary giữ dữ liệu đủ |
-| Join one-to-many sau preagg mà không xét cardinality | Nhân tiền/số lượng | Kiểm chứng join contract và fan-out |
-| Top-1 mỗi worker rồi lấy top-1 global | Có thể mất key thực sự đứng đầu | Chứng minh pruning an toàn hoặc giữ đủ ứng viên |
-| Cộng partial snapshot nhiều version | Double count | Upsert snapshot hoặc áp delta có ID |
-| Cộng partial từ cả retry attempt | Double count dù phép cộng kết hợp | Logical contribution ID, transactional commit/fencing |
-| Dùng arrival/completion order làm winner | Kết quả đổi theo lịch worker | Revision/sequence và comparator xác định |
-| Một global aggregator cho mọi key | Bottleneck toàn cục | Repartition by key, fan-in nhiều tầng |
-| Bỏ mọi eventId sau khi preagg | Không thể audit, dedup/correction | Giữ lineage/source theo retention hợp đồng |
-| Local state vô hạn với K cao | OOM, checkpoint quá lớn | Quota, flush, spill, backpressure |
-| Phát theo processing time thay event time | Giao dịch rơi sai cửa sổ | Giữ `Instant` và window key |
-| Mark idle sai khi có backpressure | Watermark đi trước dữ liệu cũ | Idle detection theo source progress |
-| Dọn state ngay lúc on-time firing | Không thể sửa late event | TTL/allowed lateness phù hợp |
-| Dựa vào `Map.copyOf` có thứ tự duyệt | Output không xác định | Sort key khi cần publish có thứ tự |
-| Chỉ kiểm tra tốc độ, không so tổng | Tối ưu nhanh nhưng mất tiền/record | Direct oracle, per-currency invariants |
-| Merge `double` rồi đòi bit-identical | Sai khác rounding theo cây merge | Tolerance hoặc fixed/exact decimal |
-| Xóa checkpoint cùng spill | Mất khả năng recovery | Ranh giới ownership/retention rõ |
+| Default `groupingBy` retaining lists | Keeps N references, risks OOM | Use collectors retaining only needed accumulators |
+| Averaging averages directly | Wrong when groups differ in size | Merge `(sum,count)`, divide at finalize |
+| Mixing currencies | Meaningless revenue | Keep currency in key or convert per policy |
+| Local dedup assuming global uniqueness | Cross-worker duplicates double-count | Dedup across full identity/delivery scope |
+| Pre-aggregating before raw-field filter | Filtering info lost | Filter earlier or keep required fields in summary |
+| One-to-many join after pre-agg without cardinality check | Inflated money/counts | Verify join contracts and fan-out |
+| Per-worker top-1 merged as global top-1 | True overall winner can be dropped | Prove pruning bounds or retain sufficient candidates |
+| Summing multiple partial snapshot versions | Double-counting | Upsert snapshots or apply uniquely identified deltas |
+| Summing partials from retried attempts | Double-counting despite associative addition | Logical contribution IDs, transactional commits/fencing |
+| Arrival/completion order picks winner | Output varies with worker timing | Use revisions/sequences and deterministic comparators |
+| Single global aggregator for all keys | Global bottleneck | Repartition by key, multi-tier fan-in |
+| Dropping all `eventId`s post-pre-agg | Impossible to audit, dedup, or correct | Retain source/audit lineage per contract retention |
+| Unbounded local state with high K | OOM, oversized checkpoints | Quotas, flushes, spill, backpressure |
+| Using processing time instead of event time | Events land in wrong windows | Preserve `Instant` and window keys |
+| Premature idle marking under backpressure | Watermark jumps past valid backlog | Detect idle from source progress |
+| Evicting state immediately at on-time firing | Cannot correct late events | Set appropriate TTL/allowed lateness |
+| Relying on `Map.copyOf` iteration order | Non-deterministic output formatting | Sort keys when ordered publication is needed |
+| Checking speed only, not totals | Fast optimization losing money/records | Direct oracle, per-currency invariants |
+| Merging `double` expecting bit-identical results | Merge-tree rounding drift | Tolerance policy or exact decimal arithmetic |
+| Deleting checkpoints alongside spill | Recovery impossible | Separate ownership/retention boundaries |
 
-## 20. Bài tập vận dụng
+## 20. Practice Exercises
 
-Một nền tảng DATA_PROCESSING nhận 50 triệu sự kiện giao dịch mỗi ngày qua 24 partition. Mỗi event có:
+A DATA_PROCESSING platform ingests 50 million transaction events per day across 24 partitions. Each event carries:
 
 ```text
 tenantId, eventId, revision, region, currency, amount,
 productId, eventTime, partitionId, offset
 ```
 
-Mục tiêu là tính `count`, `sum`, `min`, `max`, `average` theo `(tenantId,region,currency,5-minute-window)`. Một số sự kiện đến muộn, có revision thay thế bản cũ, và product category chỉ biết sau join với bảng tham chiếu có version theo event time. Có 32 worker chạy trên nhiều máy; hai worker đôi lúc bị retry cùng logical source range.
+Goal: compute `count`, `sum`, `min`, `max`, and `average` by `(tenantId,region,currency,5-minute-window)`. Some events arrive late, revisions replace older versions, and product category requires joining an event-time versioned reference table. 32 workers run across machines; two workers occasionally retry the same logical source range.
 
-Yêu cầu:
+Tasks:
 
-1. Vẽ pipeline từ parse/normalize, dedup/resolver, join, filter đến local aggregate, shuffle, global merge và sink. Chỉ rõ **điểm pre-aggregation** và lý do chọn vị trí ấy.
-2. Định nghĩa `N`, `P`, `K`, `Kᵢ`, `M`, `Q` cùng đơn vị và ranh giới đo. Ước lượng shuffle record/byte khi có và không combiner.
-3. Thiết kế `WindowKey` bao gồm mọi chiều cần thiết, rule/reference version hoặc metadata thích hợp. Giải thích vì sao không trộn currency và tenant.
-4. Thiết kế `Summary` mergeable cho `count,sum,min,max,average`; chứng minh average phải tính từ `sum/count` và không lấy trung bình các average worker.
-5. Đánh giá việc aggregate trước/sau join product reference. Nếu product category thay đổi theo event time hoặc join one-to-many, cần giữ thêm trường nào để vẫn đúng?
-6. Tạo dữ liệu thử có hai tập cùng N nhưng K rất khác; so sánh số partial, state bytes, shuffle bytes và chi phí serialize.
-7. Tạo trường hợp top-1 local của mọi worker **không chứa global top-1**. Giải thích tại sao không dùng local top-1 như một pre-aggregation tổng quát.
-8. Thiết kế partial ID, checkpoint và owner fencing để retry cùng source range không cộng doanh thu hai lần. Phân biệt **snapshot** và **delta**.
-9. Mô tả một late event bổ sung vào cửa sổ đã phát, và một revision chuyển giao dịch từ HCM sang HN; thiết kế upsert/retraction đúng số tiền.
-10. Tính tác động khi một hot key nhận 80% event. Đề xuất sharding/two-level merge và những điều kiện để không làm mất thứ tự/identity.
-11. Xây quota cho `localKeys`, `stateBytes`, `spillBytes`, số lần flush và backpressure. Khi local state không còn chỗ, pipeline phải làm gì thay vì bỏ dữ liệu?
-12. Viết Java 17 dùng `Map.merge` và `BigDecimal` để so kết quả direct với local/global trên các partition ngẫu nhiên có cùng input snapshot.
-13. Đề xuất ít nhất mười test gồm input rỗng, K≈N, duplicate xuyên partition, conflict revision, late event, merge order, retry, watermark, spill và sink timeout.
-14. Thiết kế dashboard thể hiện `inputRecords`, `partialRecords`, `shuffleBytes`, `globalKeys`, `hotKeyFraction`, `checkpointAge`, `lateCorrections` và `outputAmountByCurrency`; chỉ rõ metric nào có thể chồng lấp.
-15. Lập một *decision record* ngắn khi nào bật/tắt combiner cho từng stage, điều kiện về correctness và ngưỡng hiệu quả dựa trên số liệu đo.
+1. Diagram the pipeline from parse/normalize, dedup/resolver, join, and filter to local aggregate, shuffle, global merge, and sink. Mark the **pre-aggregation point** and justify its placement.
+2. Define `N`, `P`, `K`, `Kᵢ`, `M`, and `Q` with units and measurement boundaries. Estimate shuffled records/bytes with and without combiners.
+3. Design `WindowKey` including all required dimensions and rule/reference versions or metadata. Explain why currencies and tenants must never mix.
+4. Design a mergeable `Summary` for `count,sum,min,max,average`; prove average must divide `sum/count` rather than averaging worker averages.
+5. Evaluate aggregating before vs. after joining product reference data. If product category changes over event time or the join is one-to-many, what extra fields must be kept?
+6. Construct two test datasets with identical `N` but vastly different `K`; compare partial counts, state bytes, shuffle bytes, and serialization cost.
+7. Construct a case where every worker's local top-1 **excludes the global top-1**. Explain why local top-1 fails as a general pre-aggregation.
+8. Design partial IDs, checkpoints, and owner fencing so retrying the same source range never double-counts revenue. Distinguish **snapshots** from **deltas**.
+9. Trace a late event updating an already-emitted window and a revision moving a transaction from HCM to HN; design accurate upserts/retractions.
+10. Analyze a hot key receiving 80% of events. Propose sharding/two-tier merging and the invariants needed to preserve ordering and identity.
+11. Establish quotas for `localKeys`, `stateBytes`, `spillBytes`, flush counts, and backpressure. When local state fills up, what must the pipeline do instead of dropping data?
+12. Write Java 17 code using `Map.merge` and `BigDecimal` comparing direct vs. local/global results across randomized partitions of the same snapshot.
+13. Propose at least ten tests covering empty input, `K ≈ N`, cross-partition duplicates, conflicting revisions, late events, merge order, retries, watermarks, spill, and sink timeouts.
+14. Design a dashboard displaying `inputRecords`, `partialRecords`, `shuffleBytes`, `globalKeys`, `hotKeyFraction`, `checkpointAge`, `lateCorrections`, and `outputAmountByCurrency`; note which metrics may overlap.
+15. Draft a concise *decision record* specifying when to enable/disable combiners per stage, correctness preconditions, and metric thresholds.
 
-**Tiêu chí hoàn thành:** reviewer có thể chỉ ra **điều gì được gộp, khóa nào xác định phạm vi, trạng thái partial có đủ thông tin hay không, đóng góp nào được nhận đúng một lần, khi nào global được phép công bố, và network/state thực sự giảm bao nhiêu**.
+**Completion criteria:** a reviewer can identify **what is being merged, which key defines scope, whether partial state is sufficient, which contributions are counted once, when global output can publish, and how much network/state is truly saved**.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Tổng hợp cục bộ trước khi hợp nhất toàn cục giúp giảm shuffle khi nhiều bản ghi trong cùng worker chia sẻ một khóa.** Thay vì gửi từng record, worker gửi partial state; stage global merge chúng thành summary cuối. Lợi ích phụ thuộc `N`, `Kᵢ`, tần suất flush, kích thước partial và phân bố hot key, không chỉ số worker.
+**Local aggregation before global merging shrinks shuffles when many records on the same worker share keys.** Instead of shipping individual records, workers send partial state; the global stage merges them into final summaries. Gains depend on `N`, `Kᵢ`, flush frequency, partial size, and hot-key skew—not worker count alone.
 
-Trong DATA_PROCESSING, chọn khóa có đủ tenant/currency/window/version; xử lý validation, dedup, filter và join đúng trước khi bỏ chi tiết raw; giữ state mergeable như `(sum,count,min,max)` và chỉ finalize trung bình ở cuối. **Tính kết hợp của phép merge không ngăn retry làm double count**, nên partial cần định danh logic, checkpoint/owner fencing và sink idempotent/transactional. Với streaming, phải phân biệt delta với snapshot, cho late correction và retention phù hợp. **Một pre-aggregation tốt phải vừa giảm chi phí truyền và trạng thái, vừa chứng minh kết quả cuối bằng tổng hợp trực tiếp, bất biến đóng góp và khả năng replay an toàn.**
-
+In DATA_PROCESSING, include tenant/currency/window/version in keys; resolve validation, dedup, filtering, and joins cleanly before discarding raw detail; retain mergeable state such as `(sum,count,min,max)` and finalize averages only at the end. **Merge associativity does not prevent retries from double-counting**, so partials need logical IDs, checkpoints/owner fencing, and idempotent/transactional sinks. In streaming, distinguish deltas from snapshots and plan for late corrections and state retention. **Strong pre-aggregation cuts transfer and state costs while proving final accuracy against direct aggregation, contribution invariants, and safe replay.**

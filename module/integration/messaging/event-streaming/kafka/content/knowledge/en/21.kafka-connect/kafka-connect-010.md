@@ -1,20 +1,20 @@
-# tasks.max, phân chia công việc và giới hạn song song của nguồn
+# tasks.max, Work Splitting, and Source Parallelism Limits
 
-Kafka Connect dùng connector để kết nối Kafka với hệ thống bên ngoài. Một connector thường được chia thành nhiều task để xử lý công việc song song. Thuộc tính `tasks.max` đặt giới hạn số task tối đa mà connector được phép tạo.
+Kafka Connect uses connectors to link Kafka with external systems. A connector is typically split into multiple tasks to process work in parallel. The `tasks.max` property sets the maximum number of tasks a connector is allowed to create.
 
-Điểm cần nhớ là `tasks.max` là **giới hạn trên**, không phải cam kết rằng Connect sẽ luôn chạy đúng số task đó. Connector quyết định cách chia công việc và có thể tạo ít task hơn giới hạn. Khả năng song song thực tế còn phụ thuộc vào cách nguồn dữ liệu được phân vùng, số partition của topic đối với sink connector, năng lực worker và giới hạn của hệ thống đích.
+The key point to remember is that `tasks.max` is an **upper bound**, not a guarantee that Connect will always run that exact number of tasks. The connector decides how to divide work and may create fewer tasks than the limit. Actual parallelism also depends on how the source data is partitioned, the topic partition count for sink connectors, worker capacity, and destination system limits.
 
-Hiểu rõ quan hệ giữa connector, task và worker giúp tăng throughput có kiểm soát, tránh tăng task nhưng không tăng năng lực xử lý hoặc gây quá tải hệ thống nguồn/đích.
+Understanding the relationship between connector, task, and worker helps scale throughput under control, avoiding adding tasks that yield no extra processing capacity or overload source/destination systems.
 
-## 1. Connector, task và worker khác nhau thế nào?
+## 1. How do connector, task, and worker differ?
 
-Kafka Connect có ba thành phần cần phân biệt:
+Kafka Connect has three components to distinguish:
 
-- **Connector:** thành phần quản lý cấu hình và tạo task. Connector mô tả cách kết nối với hệ thống nguồn hoặc đích.
-- **Task:** đơn vị thực thi công việc. Source task đọc dữ liệu từ hệ thống bên ngoài rồi tạo SourceRecord; sink task nhận SinkRecord từ Kafka rồi ghi sang hệ thống đích.
-- **Worker:** tiến trình Kafka Connect chạy connector và task. Một worker có thể chạy nhiều task.
+- **Connector:** component that manages configuration and generates tasks. A connector describes how to connect to a source or destination system.
+- **Task:** unit of work execution. A source task reads data from an external system and creates `SourceRecord` instances; a sink task receives `SinkRecord` instances from Kafka and writes them to a destination system.
+- **Worker:** Kafka Connect process executing connectors and tasks. One worker can run many tasks.
 
-Sơ đồ tổng quát:
+Overview diagram:
 
 ~~~mermaid
 flowchart TB
@@ -28,70 +28,70 @@ flowchart TB
     W2 --> K
 ~~~
 
-Trong distributed mode, nhiều worker tham gia cùng một Connect cluster. Framework phân phối task giữa các worker. Một worker có thể chạy nhiều task, và tổng số task của cluster có thể lớn hơn số worker.
+In distributed mode, multiple workers join a single Connect cluster. The framework distributes tasks across workers. One worker can run multiple tasks, and the total number of tasks in the cluster can exceed the number of workers.
 
-Vì vậy:
+Therefore:
 
-- `tasks.max=8` không có nghĩa phải có 8 worker.
-- Có 3 worker vẫn có thể chạy 8 task nếu tài nguyên đủ.
-- Có 8 worker cũng không bảo đảm connector tạo được 8 task.
-- `tasks.max` được cấu hình theo từng connector, không phải giới hạn tổng task của toàn Connect cluster.
+- `tasks.max=8` does not mean you must have 8 workers.
+- 3 workers can still run 8 tasks if resources are sufficient.
+- Having 8 workers does not guarantee the connector can create 8 tasks.
+- `tasks.max` is configured per connector, not as a global task limit for the entire Connect cluster.
 
-## 2. tasks.max thực sự điều khiển điều gì?
+## 2. What does `tasks.max` actually control?
 
-`tasks.max` là số task tối đa mà connector có thể yêu cầu Kafka Connect tạo. Framework truyền giới hạn này cho connector khi lấy cấu hình task. Connector trả về danh sách task config phù hợp với khả năng chia công việc của nó.
+`tasks.max` is the maximum number of tasks a connector may request Kafka Connect to create. The framework passes this limit to the connector when fetching task configurations. The connector returns a list of task configs matching its ability to split work.
 
-Ví dụ:
+Example:
 
 ~~~properties
 connector.class=com.example.OrdersSourceConnector
 tasks.max=8
 ~~~
 
-Nếu connector có thể chia nguồn thành 6 phần độc lập, nó có thể tạo 6 task. Nếu nguồn chỉ có 2 phần hoặc connector chỉ hỗ trợ một task, số task thực tế có thể thấp hơn.
+If the connector can split the source into 6 independent parts, it may create 6 tasks. If the source has only 2 parts or the connector supports only one task, the actual task count will be lower.
 
-| tasks.max | Khả năng chia việc của connector | Số task thực tế |
+| `tasks.max` | Connector's ability to split work | Actual task count |
 |---:|---:|---:|
-| 8 | Có 8 phần độc lập | Có thể là 8 |
-| 8 | Chỉ có 3 phần độc lập | Có thể là 3 |
-| 8 | Connector chỉ tạo một task | 1 |
-| 2 | Có 8 phần độc lập | Tối đa 2 |
+| 8 | Has 8 independent parts | May be 8 |
+| 8 | Has only 3 independent parts | May be 3 |
+| 8 | Connector creates only one task | 1 |
+| 2 | Has 8 independent parts | At most 2 |
 
-Không nên xem số task đang chạy là bằng `tasks.max` nếu chưa kiểm tra trạng thái connector. Muốn biết số task thực tế, hãy dùng Connect REST API để đọc task configs và task status.
+Do not assume the running task count equals `tasks.max` without checking connector status. To see the actual task count, use the Connect REST API to read task configs and task status.
 
-## 3. tasks.max không phải số worker và không phải số partition
+## 3. `tasks.max` is neither worker count nor partition count
 
-Ba con số này biểu diễn các giới hạn khác nhau:
+These three numbers represent distinct limits:
 
-| Thuộc tính | Đại diện cho | Được điều khiển ở đâu |
+| Property | Represents | Controlled at |
 |---|---|---|
-| `tasks.max` | Giới hạn task của một connector | Connector configuration |
-| Số worker | Số tiến trình Kafka Connect tham gia cluster | Hạ tầng triển khai Connect |
-| Số partition Kafka | Mức chia nhỏ log của topic | Topic configuration |
+| `tasks.max` | Task cap for a single connector | Connector configuration |
+| Worker count | Number of Kafka Connect processes joining the cluster | Connect deployment infrastructure |
+| Kafka partition count | Log subdivision level of a topic | Topic configuration |
 
-Tăng `tasks.max` không tự động:
+Increasing `tasks.max` does not automatically:
 
-- Tạo thêm worker.
-- Tăng số partition của topic.
-- Tăng số shard/table/query partition ở database nguồn.
-- Tăng connection limit của database.
-- Tăng năng lực ghi của hệ thống đích.
+- Add more workers.
+- Increase the topic's partition count.
+- Increase the number of shards/tables/query partitions in the source database.
+- Increase the database connection limit.
+- Increase the destination system's write capacity.
 
-Muốn tăng song song thực tế, phải xác định nút thắt đang nằm ở connector, nguồn, topic partitions, worker hay downstream.
+To increase actual parallelism, you must identify whether the bottleneck lies in the connector, source, topic partitions, workers, or downstream.
 
-## 4. Source connector: task song song bị giới hạn bởi cách chia nguồn
+## 4. Source connector: task parallelism is bounded by source splitting
 
-Source connector đọc dữ liệu từ hệ thống bên ngoài rồi ghi record vào Kafka. Connector phải chia công việc thành các phần độc lập để nhiều source task có thể đọc song song.
+A source connector reads data from an external system and writes records to Kafka. The connector must divide work into independent units so multiple source tasks can read in parallel.
 
-Tùy connector, các phần này có thể là:
+Depending on the connector, these units may be:
 
-- Database table hoặc nhóm table.
-- Database shard hoặc partition.
-- Các query range không chồng lấn.
-- File, collection, bucket hoặc logical source partition.
-- Các luồng CDC hoặc đơn vị công việc do connector định nghĩa.
+- Database tables or groups of tables.
+- Database shards or partitions.
+- Non-overlapping query ranges.
+- Files, collections, buckets, or logical source partitions.
+- CDC streams or connector-defined units of work.
 
-Ví dụ một source connector đọc dữ liệu đơn hàng từ 4 shard:
+Example of a source connector reading order data from 4 shards:
 
 ~~~mermaid
 flowchart LR
@@ -109,25 +109,25 @@ flowchart LR
     T3 --> K
 ~~~
 
-Nếu cấu hình `tasks.max=10` nhưng connector chỉ có 4 shard có thể đọc độc lập, connector thường chỉ tạo tối đa 4 task hữu ích. Đặt cao hơn không tạo thêm shard hoặc query range.
+If configured with `tasks.max=10` while the connector has only 4 shards that can be read independently, the connector typically creates at most 4 useful tasks. Setting it higher does not create extra shards or query ranges.
 
-### 4.1. Connector quyết định cách chia nguồn
+### 4.1. The connector decides how to split the source
 
-Không phải source connector nào cũng có thể scale tuyến tính bằng `tasks.max`. Một connector có thể:
+Not every source connector can scale linearly with `tasks.max`. A connector might:
 
-- Tạo một task duy nhất vì nguồn chỉ cung cấp một stream.
-- Tạo một task cho mỗi database partition.
-- Chia table hoặc query theo cấu hình riêng.
-- Giới hạn số task theo plugin hoặc edition.
-- Dùng một task điều phối và nhiều task thực thi, tùy thiết kế.
+- Create a single task because the source provides only one stream.
+- Create one task per database partition.
+- Split tables or queries according to custom configuration.
+- Cap the number of tasks by plugin or edition.
+- Use one coordinator task and multiple execution tasks, depending on design.
 
-Đọc tài liệu của đúng connector và phiên bản đang dùng. Đừng suy ra số task từ số bảng hoặc số database connection nếu connector không hỗ trợ cách chia đó.
+Read the documentation for the exact connector and version in use. Do not infer task counts from table counts or database connections unless the connector supports splitting that way.
 
-### 4.2. Source partition và source offset
+### 4.2. Source partition and source offset
 
-Kafka Connect theo dõi vị trí đọc của source connector bằng source partition và source offset. Connector cần định danh source partition ổn định để framework biết một vị trí đọc thuộc phần nguồn nào.
+Kafka Connect tracks a source connector's reading position via source partition and source offset. The connector must assign stable source partition identifiers so the framework knows which portion of the source a position belongs to.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~json
 {
@@ -141,34 +141,34 @@ Ví dụ khái niệm:
 }
 ~~~
 
-Khi tăng số task, connector có thể phân phối lại các phần nguồn giữa task. Tính đúng đắn phụ thuộc vào cách connector:
+When increasing tasks, the connector may redistribute source segments across tasks. Correctness depends on how the connector:
 
-- Chia nguồn không chồng lấn hoặc có cơ chế deduplicate.
-- Giữ source partition identity ổn định.
-- Khôi phục offset sau khi task được chuyển worker.
-- Xử lý restart và rebalance mà không bỏ sót dữ liệu.
-- Duy trì semantics của snapshot và streaming nếu connector hỗ trợ CDC.
+- Splits the source without overlap or provides deduplication.
+- Keeps source partition identities stable.
+- Restores offsets after tasks move between workers.
+- Handles restarts and rebalances without missing data.
+- Preserves snapshot and streaming semantics if the connector supports CDC.
 
-Không tự thay đổi source partition identity hoặc offset schema khi tăng task. Hãy dùng cơ chế scale được tài liệu connector hỗ trợ.
+Do not manually alter source partition identities or offset schemas when scaling tasks. Use the scaling mechanism supported by the connector documentation.
 
-### 4.3. Giới hạn của hệ thống nguồn
+### 4.3. Source system limits
 
-Tăng source task có thể làm tăng đồng thời:
+Increasing source tasks concurrently increases:
 
-- Số database connection.
-- Số query hoặc cursor đang mở.
-- CPU và I/O ở database.
-- Số request tới API nguồn.
-- Băng thông đọc và số file handle.
-- Áp lực lên log/CDC retention.
+- Number of database connections.
+- Number of open queries or cursors.
+- Database CPU and I/O.
+- Request rate to source APIs.
+- Read bandwidth and file handle usage.
+- Pressure on log/CDC retention.
 
-Nếu database chỉ chịu được 5 query đồng thời, tăng task từ 5 lên 20 có thể làm nguồn quá tải mà throughput không tăng. Hãy phối hợp `tasks.max` với connection pool, query partitioning, rate limit và giới hạn tài nguyên nguồn.
+If a database can sustain only 5 concurrent queries, increasing tasks from 5 to 20 can overload the source without improving throughput. Coordinate `tasks.max` with connection pools, query partitioning, rate limits, and source resource limits.
 
-## 5. Sink connector: task song song bị giới hạn bởi Kafka partitions và hệ thống đích
+## 5. Sink connector: task parallelism is bounded by Kafka partitions and destination system
 
-Sink connector đọc record từ Kafka rồi ghi sang hệ thống bên ngoài. Các sink task nhận partition assignment từ consumer group do Kafka Connect quản lý.
+A sink connector reads records from Kafka and writes them to an external system. Sink tasks receive partition assignments from a consumer group managed by Kafka Connect.
 
-Ví dụ topic `orders` có 6 partition:
+Example topic `orders` with 6 partitions:
 
 ~~~mermaid
 flowchart TB
@@ -193,38 +193,38 @@ flowchart TB
     T5 --> D
 ~~~
 
-Nếu connector có 6 partition đầu vào và `tasks.max=10`, không có nghĩa 10 task đều có thể đọc dữ liệu từ cùng một partition trong cùng consumer group. Một partition tại một thời điểm chỉ được gán cho tối đa một consumer trong group. Một số task có thể không nhận partition nào.
+If the connector has 6 input partitions and `tasks.max=10`, all 10 tasks cannot read from the same partition within the same consumer group. At any point in time, a partition is assigned to at most one consumer in the group. Some tasks may receive zero partitions.
 
-Nếu `tasks.max=3`, mỗi task có thể nhận nhiều partition. Điều đó có thể giảm số connection đến hệ thống đích, nhưng mỗi task phải xử lý nhiều dữ liệu hơn.
+If `tasks.max=3`, each task may receive multiple partitions. That can reduce connections to the destination system, though each task must process more data.
 
-### 5.1. Không dùng công thức cứng cho mọi sink connector
+### 5.1. Never apply a rigid formula to every sink connector
 
-Với một topic đơn giản, số sink task có việc làm hữu ích thường bị giới hạn bởi số partition đang được subscribe. Với nhiều topic, số partition tổng cộng và logic connector cùng ảnh hưởng assignment.
+For a single simple topic, the number of sink tasks doing useful work is typically bounded by the number of subscribed partitions. With multiple topics, total partition count and connector logic together influence assignments.
 
-Tuy nhiên, không thể luôn lấy:
+However, you cannot always apply:
 
 `actual tasks = min(tasks.max, total topic partitions)`
 
-làm công thức chính xác cho mọi connector. Connector có thể tự giới hạn task, quản lý subscription đặc biệt hoặc áp dụng cơ chế song song riêng. Hãy kiểm tra task configs, partition assignment và metric thực tế.
+as an exact formula for every connector. A connector may cap tasks itself, manage special subscriptions, or use custom parallelism. Inspect actual task configs, partition assignments, and metrics.
 
-### 5.2. Giới hạn của hệ thống đích
+### 5.2. Destination system limits
 
-Mỗi sink task có thể tạo connection pool, batch writer hoặc request riêng. Tăng task có thể làm tăng:
+Each sink task may open its own connection pool, batch writer, or requests. Increasing tasks can increase:
 
-- Số database connection.
-- Số transaction đồng thời.
-- Lượng batch ghi cùng lúc.
-- CPU, lock contention và I/O ở database.
-- Request rate tới REST API.
-- Khả năng gặp rate limit hoặc throttling.
+- Number of database connections.
+- Number of concurrent transactions.
+- Number of concurrent batch writes.
+- Database CPU, lock contention, and I/O.
+- Request rate to REST APIs.
+- Likelihood of hitting rate limits or throttling.
 
-Ví dụ database chỉ cho phép 30 connection và các ứng dụng khác đã dùng 20. Nếu mỗi sink task mở 3 connection, tăng từ 2 lên 6 task có thể vượt giới hạn còn lại. Cần xem cấu hình pool của connector trước khi scale.
+For example, a database allows 30 connections and other applications already use 20. If each sink task opens 3 connections, raising tasks from 2 to 6 can exceed remaining capacity. Check the connector's pool configuration before scaling.
 
-## 6. Worker capacity và distributed mode
+## 6. Worker capacity and distributed mode
 
-Trong distributed mode, các worker cùng tham gia một Connect cluster thông qua cấu hình worker chung, gồm group ID và các internal topics lưu config, offset và status.
+In distributed mode, workers join a Connect cluster via shared worker configuration, including group ID and internal topics storing configs, offsets, and status.
 
-Framework phân phối connector/task giữa worker. Khi worker mới tham gia hoặc worker cũ rời cluster, task có thể được reassigned và khởi động lại ở worker khác.
+The framework distributes connectors/tasks across workers. When a new worker joins or an old worker leaves the cluster, tasks can be reassigned and restarted on other workers.
 
 ~~~mermaid
 flowchart TB
@@ -238,105 +238,105 @@ flowchart TB
     W3 --> E["Source task 2"]
 ~~~
 
-Một worker có thể chạy nhiều task. Nếu số task tăng nhưng số worker và tài nguyên không tăng, worker hiện tại phải gánh thêm CPU, heap, thread, connection và network I/O.
+One worker can run multiple tasks. If task count grows while worker count and resources remain fixed, existing workers must shoulder additional CPU, heap, threads, connections, and network I/O.
 
 ### 6.1. Standalone mode
 
-Trong standalone mode, một worker process chạy connector và task trong cùng tiến trình. Tăng `tasks.max` có thể cho connector tạo thêm task trong process đó, nhưng không phân phối công việc sang các worker khác.
+In standalone mode, a single worker process runs connectors and tasks in the same process. Increasing `tasks.max` can let the connector create more tasks within that process, but does not distribute work across other workers.
 
-Nếu mục tiêu là scale ngang qua nhiều máy, cần dùng distributed mode và triển khai thêm worker trong cùng Connect cluster.
+If the goal is horizontal scaling across multiple machines, use distributed mode and deploy additional workers in the same Connect cluster.
 
-### 6.2. Nhiều task trên một worker
+### 6.2. Multiple tasks on one worker
 
-Một worker chạy nhiều task không có nghĩa mỗi task được cấp CPU hoặc connection riêng biệt. Các task chia sẻ tài nguyên tiến trình và máy chủ.
+A worker running multiple tasks does not isolate CPU or connections per task. Tasks share process and host resources.
 
-Khi tăng task, cần theo dõi:
+When increasing tasks, monitor:
 
-- CPU và load average.
-- JVM heap, GC pause và thread count.
+- CPU and load average.
+- JVM heap, GC pauses, and thread counts.
 - Network throughput.
-- Số connection đến nguồn/đích.
-- Worker task failure và restart.
-- Độ trễ xử lý batch.
+- Connections to source/destination.
+- Worker task failures and restarts.
+- Batch processing latency.
 
-Đừng scale task vượt năng lực worker chỉ vì cluster còn ít worker. Thêm worker có thể giúp phân phối tải, nhưng chỉ hiệu quả nếu connector và nguồn/đích có đủ khả năng song song.
+Do not scale tasks beyond worker capacity simply because the cluster has few workers. Adding workers can help distribute load, but only helps if the connector and source/destination have sufficient parallelism.
 
-## 7. Cách chọn tasks.max cho source connector
+## 7. How to choose `tasks.max` for a source connector
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. Xác định nguồn có thể chia thành bao nhiêu phần độc lập.
-2. Đọc tài liệu connector để biết cách nó tạo task configs.
-3. Kiểm tra giới hạn connection, query và rate limit của nguồn.
-4. Xác định tài nguyên worker có thể dành cho connector.
-5. Bắt đầu với số task nhỏ và đo throughput.
-6. Tăng dần khi nguồn và worker còn dư năng lực.
-7. Kiểm tra source offsets, duplicate, gap và thứ tự dữ liệu.
-8. Dừng tăng khi throughput không cải thiện hoặc nguồn bắt đầu quá tải.
+1. Determine how many independent parts the source can be split into.
+2. Read the connector documentation to understand how it builds task configs.
+3. Check source connection limits, query limits, and rate limits.
+4. Determine the worker resources available for the connector.
+5. Start with a small task count and measure throughput.
+6. Increase gradually while source and workers still have headroom.
+7. Verify source offsets, duplicates, gaps, and data ordering.
+8. Stop increasing once throughput stops improving or the source begins overloading.
 
-Ví dụ nguồn có 12 shard độc lập, database cho phép 8 reader đồng thời và worker đủ tài nguyên. Có thể bắt đầu với `tasks.max=4`, quan sát rồi tăng lên 6 hoặc 8. Không nhất thiết đặt 12 chỉ vì có 12 shard.
+For example, a source has 12 independent shards, the database permits 8 concurrent readers, and workers have ample resources. You might start at `tasks.max=4`, observe, and scale up to 6 or 8. You do not have to set 12 just because there are 12 shards.
 
-### 7.1. Đo hiệu quả scale
+### 7.1. Measuring scaling effectiveness
 
-Theo dõi:
+Monitor:
 
 - Source records polled per second.
 - Source records written per second.
-- Thời gian đọc mỗi batch.
-- Độ trễ từ nguồn đến Kafka.
-- Lỗi query, timeout và reconnect.
-- Số task đang RUNNING/FAILED.
-- Tải database nguồn và worker.
+- Read duration per batch.
+- Source-to-Kafka latency.
+- Query errors, timeouts, and reconnects.
+- Count of `RUNNING`/`FAILED` tasks.
+- Source database and worker load.
 
-Nếu số task tăng gấp đôi nhưng throughput chỉ tăng nhẹ, có thể nguồn đã chạm giới hạn I/O hoặc worker đang bão hòa.
+If doubling tasks only slightly raises throughput, the source may have hit an I/O limit or workers may be saturated.
 
-## 8. Cách chọn tasks.max cho sink connector
+## 8. How to choose `tasks.max` for a sink connector
 
-Với sink connector, bắt đầu từ số partition của các topic được subscribe và khả năng ghi của hệ thống đích.
+For sink connectors, start from the partition counts of subscribed topics and the destination system's write capacity.
 
-Quy trình:
+Workflow:
 
-1. Xác định danh sách topic và số partition mỗi topic.
-2. Kiểm tra connector hỗ trợ bao nhiêu sink task và cách nó phân phối partition.
-3. Xác định giới hạn connection/batch/transaction của hệ thống đích.
-4. Đặt `tasks.max` ban đầu đủ để tận dụng partition nhưng không vượt capacity.
-5. Quan sát task assignment và sink throughput.
-6. Tăng dần nếu còn partition chưa được xử lý đủ nhanh và target còn dư năng lực.
-7. Giảm task nếu target gặp lock contention, rate limit hoặc connection exhaustion.
+1. List subscribed topics and partition counts per topic.
+2. Check how many sink tasks the connector supports and how it distributes partitions.
+3. Determine connection/batch/transaction limits of the destination system.
+4. Set an initial `tasks.max` high enough to utilize partitions without exceeding capacity.
+5. Observe task assignments and sink throughput.
+6. Increase gradually if partitions lag behind and the target still has headroom.
+7. Reduce tasks if the target hits lock contention, rate limits, or connection exhaustion.
 
-Ví dụ topic có 12 partition, database đích chịu được 6 writer đồng thời. Có thể bắt đầu với 4 hoặc 6 task. Đặt 20 không tạo thêm partition và có thể làm một số task idle hoặc gây quá tải nếu connector mở nhiều connection.
+For example, a topic has 12 partitions and the target database sustains 6 concurrent writers. You might start with 4 or 6 tasks. Setting 20 does not create extra partitions and can leave some tasks idle or overload the target if the connector opens many connections.
 
-### 8.1. Sink task không nhất thiết bằng một partition
+### 8.1. One sink task does not necessarily equal one partition
 
-Một task có thể được gán nhiều partition. Số partition là nguồn song song của consumer group, còn cách task xử lý batch và ghi đích phụ thuộc connector.
+One task can be assigned multiple partitions. Partition count is the consumer group's source of parallelism, while how tasks batch and write to the destination depends on the connector.
 
-Nếu một partition chứa hot key hoặc lượng record lớn hơn nhiều partition khác, một task có thể trở thành nút thắt dù tổng số task bằng số partition. Hãy xem throughput và lag theo partition, không chỉ tổng lag của connector.
+If one partition holds a hot key or far more records than others, one task can become a bottleneck even when total tasks equal total partitions. Inspect per-partition throughput and lag, not just total connector lag.
 
-## 9. tasks.max và thứ tự record
+## 9. `tasks.max` and record ordering
 
-Tăng task có thể thay đổi cách công việc được phân chia, nhưng không tạo ra thứ tự toàn cục giữa nhiều partition.
+Increasing tasks can change how work is partitioned, but it does not establish global ordering across multiple partitions.
 
 ### 9.1. Source connector
 
-Khi source connector đọc nhiều phần nguồn song song, thứ tự giữa các task thường không được bảo đảm. Nếu nghiệp vụ yêu cầu thứ tự theo entity, connector cần dùng source partition/offset ổn định hoặc Kafka key phù hợp để các event cùng entity được đưa về cùng Kafka partition.
+When a source connector reads multiple source portions in parallel, ordering across tasks is usually not guaranteed. If business logic requires per-entity ordering, the connector must use stable source partitions/offsets or an appropriate Kafka key so events for the same entity route to the same Kafka partition.
 
-Tăng task không nên làm hai task đồng thời đọc chồng lấn cùng một source range mà không có cơ chế phối hợp.
+Increasing tasks must never cause two tasks to concurrently read overlapping source ranges without coordination.
 
 ### 9.2. Sink connector
 
-Kafka giữ thứ tự record trong từng partition. Consumer group phân phối các partition cho sink task, nhưng không có thứ tự tổng thể giữa các partition.
+Kafka preserves record ordering within each partition. The consumer group distributes partitions across sink tasks, so there is no total order across partitions.
 
-Nếu sink connector ghi song song hoặc batch bất đồng bộ, thứ tự ghi tới hệ thống đích còn phụ thuộc implementation. Hãy kiểm tra semantics của connector nếu thứ tự ghi là yêu cầu bắt buộc.
+If a sink connector writes concurrently or batches asynchronously, write ordering at the destination also depends on the implementation. Check connector semantics if strict write ordering is mandatory.
 
-### 9.3. Tăng partition khác với tăng task
+### 9.3. Increasing partitions differs from increasing tasks
 
-Tăng số partition của topic có thể tăng mức song song của sink connector, nhưng có thể thay đổi key-to-partition mapping đối với record mới. Điều này ảnh hưởng thứ tự theo key nếu partitioner mặc định được sử dụng.
+Increasing a topic's partition count can increase sink connector parallelism, but it can change key-to-partition mapping for new records. That affects key-based ordering when using the default partitioner.
 
-Không tăng partition chỉ để làm cho số partition bằng `tasks.max`. Chọn partition count theo throughput, key distribution, ordering và kế hoạch dài hạn của topic.
+Do not increase partitions just to make the partition count equal `tasks.max`. Choose partition counts based on throughput, key distribution, ordering, and long-term topic planning.
 
-## 10. Cấu hình tasks.max trong connector config
+## 10. Configuring `tasks.max` in connector config
 
-`tasks.max` là thuộc tính trong cấu hình của từng connector. Ví dụ source connector:
+`tasks.max` is a property in each connector's configuration. Source connector example:
 
 ~~~json
 {
@@ -347,7 +347,7 @@ Không tăng partition chỉ để làm cho số partition bằng `tasks.max`. C
 }
 ~~~
 
-Ví dụ sink connector:
+Sink connector example:
 
 ~~~json
 {
@@ -358,21 +358,21 @@ Ví dụ sink connector:
 }
 ~~~
 
-Tên class và các thuộc tính kết nối trong ví dụ là placeholder; thay bằng plugin thực tế đã cài đặt. Giá trị config của Kafka Connect REST thường được truyền dưới dạng chuỗi.
+Class names and connection properties in the examples are placeholders; replace them with an installed real plugin. Kafka Connect REST config values are usually passed as strings.
 
-Không đặt `tasks.max` trong worker properties để điều khiển toàn bộ cluster. Hãy đặt trong connector configuration tương ứng.
+Do not set `tasks.max` in worker properties to govern the entire cluster. Set it inside each connector configuration.
 
-## 11. Cập nhật tasks.max qua Kafka Connect REST API
+## 11. Updating `tasks.max` via Kafka Connect REST API
 
-Để thay đổi giới hạn task, đọc cấu hình hiện tại rồi cập nhật toàn bộ connector config.
+To change the task limit, read the current configuration and then update the complete connector config.
 
-Đọc config:
+Read config:
 
 ~~~bash
 curl -s http://connect-1:8083/connectors/orders-source/config
 ~~~
 
-Ví dụ file `orders-source-config.json` sau khi điều chỉnh:
+Example `orders-source-config.json` after adjustment:
 
 ~~~json
 {
@@ -383,7 +383,7 @@ Ví dụ file `orders-source-config.json` sau khi điều chỉnh:
 }
 ~~~
 
-Gửi cấu hình mới:
+Submit the new configuration:
 
 ~~~bash
 curl -X PUT \
@@ -392,21 +392,21 @@ curl -X PUT \
   http://connect-1:8083/connectors/orders-source/config
 ~~~
 
-Endpoint PUT nhận cấu hình connector đầy đủ. Không chỉ gửi mỗi trường `tasks.max` nếu các thuộc tính khác đang tồn tại; hãy giữ lại cấu hình cần thiết, gồm converter, transforms, connection, topic và security settings.
+The `PUT` endpoint takes the complete connector configuration. Do not send only `tasks.max` when other properties exist; keep all required settings including converters, transforms, connections, topics, and security settings.
 
-Cập nhật config có thể khiến connector/task được reconfigure và cluster phân phối lại task. Tác động cụ thể phụ thuộc phiên bản Kafka Connect và connector. Thực hiện trong cửa sổ triển khai phù hợp nếu việc dừng/restart task ảnh hưởng nguồn hoặc đích.
+Updating config can cause connectors/tasks to reconfigure and the cluster to redistribute tasks. Exact impact depends on Kafka Connect and connector versions. Perform updates in an appropriate deployment window if stopping/restarting tasks affects the source or destination.
 
-## 12. Kiểm tra số task thực tế và trạng thái
+## 12. Checking actual task count and status
 
-Sau khi cập nhật, không chỉ nhìn giá trị `tasks.max`. Hãy kiểm tra số task được tạo và trạng thái từng task.
+After updating, do not check only the `tasks.max` value. Inspect how many tasks were created and the status of each task.
 
-Lấy trạng thái connector và task:
+Fetch connector and task status:
 
 ~~~bash
 curl -s http://connect-1:8083/connectors/orders-source/status
 ~~~
 
-Kết quả minh họa:
+Illustrative output:
 
 ~~~json
 {
@@ -430,130 +430,130 @@ Kết quả minh họa:
 }
 ~~~
 
-Đọc task configs:
+Read task configs:
 
 ~~~bash
 curl -s http://connect-1:8083/connectors/orders-source/tasks
 ~~~
 
-Đọc trạng thái một task:
+Read status of a single task:
 
 ~~~bash
 curl -s http://connect-1:8083/connectors/orders-source/tasks/1/status
 ~~~
 
-Các API hữu ích:
+Useful APIs:
 
-| Endpoint | Mục đích |
+| Endpoint | Purpose |
 |---|---|
-| `GET /connectors/{name}/config` | Đọc cấu hình connector |
-| `GET /connectors/{name}/status` | Trạng thái connector và các task |
-| `GET /connectors/{name}/tasks` | Danh sách task config |
-| `GET /connectors/{name}/tasks/{taskId}/status` | Trạng thái một task |
-| `PUT /connectors/{name}/config` | Cập nhật cấu hình connector |
-| `GET /connectors` | Liệt kê connector |
+| `GET /connectors/{name}/config` | Read connector configuration |
+| `GET /connectors/{name}/status` | Status of connector and tasks |
+| `GET /connectors/{name}/tasks` | List of task configs |
+| `GET /connectors/{name}/tasks/{taskId}/status` | Status of a single task |
+| `PUT /connectors/{name}/config` | Update connector configuration |
+| `GET /connectors` | List connectors |
 
-Worker ID cho biết task đang chạy ở worker nào. Nếu số task ít hơn `tasks.max`, hãy xem task configs và tài liệu plugin để hiểu connector đang giới hạn ở đâu.
+`worker_id` shows which worker runs each task. If the task count is lower than `tasks.max`, inspect task configs and plugin documentation to see where the connector caps it.
 
-## 13. Rebalance và vòng đời task khi scale
+## 13. Rebalances and task lifecycle when scaling
 
-Trong distributed mode, Connect phân phối task giữa worker. Khi cấu hình connector thay đổi hoặc worker tham gia/rời cluster, framework có thể reconfigure và rebalance.
+In distributed mode, Connect distributes tasks across workers. When connector config changes or workers join/leave the cluster, the framework may reconfigure and rebalance.
 
-Một số tác động có thể xảy ra:
+Possible impacts:
 
-- Task cũ dừng và task mới được tạo.
-- Task chuyển sang worker khác.
-- Source task khôi phục source offset trước khi tiếp tục đọc.
-- Sink task tham gia lại consumer group và nhận partition assignment mới.
-- Trong thời gian chuyển tiếp, throughput có thể giảm hoặc lag tăng.
+- Old tasks stop and new tasks are created.
+- Tasks move to different workers.
+- Source tasks recover source offsets before resuming reads.
+- Sink tasks rejoin the consumer group and receive new partition assignments.
+- During the transition, throughput may dip or lag may rise.
 
-Do đó, tăng `tasks.max` không phải thao tác hoàn toàn không gián đoạn. Cần theo dõi trạng thái task cho đến khi ổn định.
+Thus, increasing `tasks.max` is not completely disruption-free. Monitor task status until stable.
 
-### 13.1. Không tự sửa Connect internal topics
+### 13.1. Do not manually edit Connect internal topics
 
-Distributed Connect sử dụng internal topics để lưu connector config, source offsets và status. Không chỉnh sửa trực tiếp các topic này để ép số task hoặc điều khiển assignment.
+Distributed Connect uses internal topics to store connector configs, source offsets, and statuses. Never directly edit these topics to force task counts or control assignments.
 
-Số task được điều khiển qua connector configuration và framework. Thay đổi nội dung internal topics có thể làm mất metadata, offset hoặc trạng thái cluster.
+Task counts are governed via connector configuration and the framework. Altering internal topic contents can corrupt cluster metadata, offsets, or state.
 
-## 14. Giới hạn song song và dấu hiệu cần scale
+## 14. Parallelism limits and signs you need to scale
 
-| Dấu hiệu | Nút thắt có thể | Hướng xử lý |
+| Symptom | Possible bottleneck | Resolution |
 |---|---|---|
-| Source task ít hơn tasks.max | Connector không chia được thêm nguồn | Kiểm tra source partitions và plugin capability |
-| Sink task nhiều nhưng một số task idle | Ít Kafka partitions hơn task hoặc assignment không cân bằng | Kiểm tra topic partitions và task assignment |
-| Task đều RUNNING nhưng throughput không tăng | Nguồn/đích hoặc worker đã bão hòa | Đo CPU, I/O, connection và batch latency |
-| Worker CPU/GC cao sau khi tăng task | Quá nhiều task trên cùng worker | Thêm worker hoặc giảm tasks.max |
-| Database nguồn nhiều query timeout | Quá nhiều source task đồng thời | Giảm task, giới hạn connection và query concurrency |
-| Database đích lock contention | Quá nhiều sink writer | Giảm task, tăng batch hợp lý, tối ưu index/transaction |
-| Một task có lag lớn hơn hẳn | Hot partition hoặc công việc chia không đều | Kiểm tra key distribution và partition assignment |
-| Task liên tục FAILED sau scale | Connector không hỗ trợ mức song song hoặc resource limit | Kiểm tra task logs, connector docs và giới hạn nguồn/đích |
+| Fewer source tasks than `tasks.max` | Connector cannot split source further | Check source partitions and plugin capability |
+| Many sink tasks but some are idle | Fewer Kafka partitions than tasks or unbalanced assignment | Check topic partitions and task assignments |
+| All tasks `RUNNING` yet throughput flat | Source/destination or workers saturated | Measure CPU, I/O, connections, and batch latency |
+| High worker CPU/GC after increasing tasks | Too many tasks on the same worker | Add workers or reduce `tasks.max` |
+| Many source database query timeouts | Too many concurrent source tasks | Reduce tasks, cap connections and query concurrency |
+| Destination database lock contention | Too many sink writers | Reduce tasks, tune batch sizes, optimize indexes/transactions |
+| One task has far higher lag | Hot partition or uneven work split | Check key distribution and partition assignment |
+| Tasks repeatedly `FAILED` after scaling | Connector lacks parallelism support or hits resource limits | Inspect task logs, connector docs, and source/destination limits |
 
-### 14.1. Đo trước và sau khi tăng task
+### 14.1. Measure before and after increasing tasks
 
-Ghi nhận baseline:
+Record a baseline:
 
-- Số task thực tế.
+- Actual task count.
 - Records per second.
-- Batch size và batch latency.
-- Source-to-Kafka latency hoặc sink write latency.
-- Consumer lag đối với sink.
-- CPU, heap và GC trên worker.
-- Connection count và tải nguồn/đích.
+- Batch size and batch latency.
+- Source-to-Kafka latency or sink write latency.
+- Consumer lag for sinks.
+- CPU, heap, and GC on workers.
+- Connection count and source/destination load.
 - Task failure/restart count.
 
-Sau khi tăng task, so sánh cùng khoảng thời gian và tải đầu vào tương đương. Nếu throughput không tăng nhưng CPU, connection hoặc error rate tăng, hãy rollback về mức task trước đó và tìm bottleneck.
+After increasing tasks, compare over an equivalent time window and similar input load. If throughput does not improve while CPU, connections, or error rates climb, roll back to the previous task count and locate the bottleneck.
 
-## 15. Quy trình scale tasks.max an toàn
+## 15. Safe `tasks.max` scaling workflow
 
-Một quy trình có thể áp dụng:
+An applicable workflow:
 
-1. Xác định connector là source hay sink.
-2. Đọc tài liệu đúng phiên bản plugin để biết giới hạn task.
-3. Xác định nguồn có thể chia thành bao nhiêu phần độc lập hoặc sink có bao nhiêu partition đầu vào.
-4. Kiểm tra connection limit và capacity của hệ thống nguồn/đích.
-5. Kiểm tra số worker, CPU, heap, GC và network.
-6. Ghi lại cấu hình và metric baseline.
-7. Tăng `tasks.max` theo từng bước nhỏ.
-8. PUT lại toàn bộ connector config qua REST API.
-9. Theo dõi connector/task status đến khi ổn định.
-10. Xác minh source offset hoặc sink partition assignment không có gap/duplicate ngoài dự kiến.
-11. So sánh throughput, latency, lag và tài nguyên.
-12. Tiếp tục tăng chỉ khi còn bottleneck có thể giải quyết bằng thêm task.
-13. Giảm `tasks.max` hoặc khôi phục config trước nếu task lỗi, nguồn/đích quá tải hoặc throughput giảm.
+1. Identify whether the connector is a source or sink.
+2. Read the exact plugin version documentation to learn task limits.
+3. Determine how many independent parts the source can split into, or how many input partitions the sink has.
+4. Check connection limits and capacity of source/destination systems.
+5. Check worker count, CPU, heap, GC, and network.
+6. Record baseline configuration and metrics.
+7. Increase `tasks.max` in small increments.
+8. `PUT` the complete connector config via the REST API.
+9. Monitor connector/task status until stable.
+10. Verify source offsets or sink partition assignments have no unexpected gaps/duplicates.
+11. Compare throughput, latency, lag, and resource usage.
+12. Continue increasing only if a bottleneck remains that adding tasks can solve.
+13. Lower `tasks.max` or restore the prior config if tasks fail, source/destination overloads, or throughput degrades.
 
-Không scale nhiều connector cùng lúc nếu chúng dùng chung database hoặc API có giới hạn connection. Thay đổi từng connector giúp xác định tác động và rollback chính xác hơn.
+Do not scale multiple connectors simultaneously if they share a connection-limited database or API. Changing one connector at a time makes impact attribution and rollback accurate.
 
-## 16. Những lỗi thường gặp
+## 16. Common mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to handle |
 |---|---|---|
-| Đặt tasks.max=10 nhưng chỉ có 2 task | Connector chỉ tạo 2 task configs | Kiểm tra plugin capability và cách chia nguồn |
-| Tăng tasks.max nhưng throughput không tăng | Nguồn/đích, worker hoặc partition đã là bottleneck | Đo từng tầng trước khi scale tiếp |
-| Có task RUNNING nhưng không có record | Task không có source split hoặc sink partition được gán | Kiểm tra task assignment và connector logs |
-| Tăng task làm database timeout | Quá nhiều connection/query đồng thời | Giảm tasks.max và giới hạn concurrency |
-| Sink có task idle | Số task vượt số partition hữu ích | Điều chỉnh task count theo partition và connector |
-| Scale làm lag tăng | Rebalance, task restart hoặc target chậm | Theo dõi thời gian reconfiguration và downstream |
-| Source tạo duplicate sau reconfiguration | Connector không chia/khôi phục source offset đúng | Kiểm tra source partition identity và offset behavior |
-| Thứ tự record thay đổi | Nhiều source task hoặc retry/partition khác nhau | Xác định ordering key và semantics của connector |
-| PUT config làm mất thuộc tính khác | Chỉ gửi tasks.max thay vì toàn bộ config | GET config trước, giữ đầy đủ field rồi PUT |
-| Worker bão hòa sau khi tăng task | Nhiều task chia sẻ CPU/heap/connection | Thêm worker hoặc giảm task |
+| Set `tasks.max=10` but only 2 tasks appear | Connector only generates 2 task configs | Check plugin capability and source splitting |
+| Increased `tasks.max` but throughput unchanged | Source/destination, workers, or partitions already bottlenecked | Measure every layer before scaling further |
+| Task `RUNNING` yet zero records | Task assigned no source split or sink partition | Check task assignment and connector logs |
+| Adding tasks causes database timeouts | Too many concurrent connections/queries | Reduce `tasks.max` and limit concurrency |
+| Sink has idle tasks | Task count exceeds useful partition count | Adjust task count to match partitions and connector |
+| Scaling increases lag | Rebalance, task restarts, or slow target | Monitor reconfiguration duration and downstream |
+| Source creates duplicates after reconfiguration | Connector fails to split/restore source offsets cleanly | Check source partition identity and offset behavior |
+| Record ordering changes | Multiple source tasks or differing retries/partitions | Verify ordering keys and connector semantics |
+| `PUT` config drops other properties | Sent only `tasks.max` instead of full config | `GET` config first, keep all fields, then `PUT` |
+| Workers saturate after increasing tasks | Multiple tasks competing for CPU/heap/connections | Add workers or reduce tasks |
 
-## 17. Checklist chọn và vận hành tasks.max
+## 17. Checklist for choosing and operating `tasks.max`
 
-- [ ] Đã phân biệt connector, task và worker.
-- [ ] Hiểu `tasks.max` là giới hạn trên, không phải số task bảo đảm.
-- [ ] Đã xác minh connector thực tế tạo bao nhiêu task configs.
-- [ ] Source connector có đủ source partitions/ranges độc lập.
-- [ ] Sink connector có đủ Kafka partitions hữu ích.
-- [ ] Đã kiểm tra giới hạn connection, query và rate limit của nguồn/đích.
-- [ ] Worker có đủ CPU, heap, network và thread capacity.
-- [ ] Đã đánh giá source offset, duplicate và ordering khi task reassign.
-- [ ] Không nhầm tasks.max với số worker hoặc số partition.
-- [ ] Cập nhật bằng REST API với toàn bộ connector config.
-- [ ] Đã kiểm tra status của connector và từng task sau thay đổi.
-- [ ] Theo dõi throughput, latency, lag, CPU, GC và connection count.
-- [ ] Có baseline và kế hoạch rollback.
-- [ ] Không chỉnh sửa trực tiếp Connect internal topics.
-- [ ] Đã thử scale trong môi trường test với tải gần thực tế.
+- [ ] Distinguished connector, task, and worker.
+- [ ] Understood `tasks.max` is an upper bound, not a guaranteed task count.
+- [ ] Verified how many task configs the connector actually produces.
+- [ ] Source connector has sufficient independent source partitions/ranges.
+- [ ] Sink connector has sufficient useful Kafka partitions.
+- [ ] Checked source/destination connection, query, and rate limits.
+- [ ] Workers have adequate CPU, heap, network, and thread capacity.
+- [ ] Assessed source offsets, duplicates, and ordering on task reassignment.
+- [ ] Did not confuse `tasks.max` with worker count or partition count.
+- [ ] Updated via REST API with the complete connector config.
+- [ ] Verified status of connector and every task after changes.
+- [ ] Monitored throughput, latency, lag, CPU, GC, and connection counts.
+- [ ] Prepared baseline and rollback plan.
+- [ ] Never manually edited Connect internal topics.
+- [ ] Tested scaling in a test environment under near-realistic load.
 
-`tasks.max` giới hạn số task mà một connector có thể tạo; connector mới là thành phần quyết định cách chia công việc thực tế. Source connector bị giới hạn bởi khả năng phân vùng hệ thống nguồn, còn sink connector thường bị giới hạn bởi số Kafka partition được gán và năng lực ghi của hệ thống đích. Worker cung cấp tài nguyên để chạy task, nhưng số worker không quyết định số task. Hãy tăng `tasks.max` từng bước, kiểm tra task status và đo throughput, lag cùng tải nguồn/đích để xác định mức song song thực sự có ích.
+`tasks.max` caps the number of tasks a connector can create; the connector itself decides how to divide actual work. Source connectors are bounded by source system splittability, while sink connectors are typically bounded by assigned Kafka partitions and destination write capacity. Workers supply execution resources, yet worker count does not dictate task count. Scale `tasks.max` incrementally, inspect task status, and measure throughput, lag, and source/destination load to find truly useful parallelism.

@@ -1,16 +1,16 @@
-# Tái sử dụng `PreparedStatement` và quản lý giá trị tham số cũ trong JDBC
+# Reusing `PreparedStatement` and Managing Stale Parameter Values in JDBC
 
-Trong chương **Truy vấn tham số**, `PreparedStatement` là công cụ cốt lõi của **JDBC (Java Database Connectivity API for relational database access)** khi cần thực thi cùng một mẫu SQL với nhiều bộ giá trị. Thay vì tạo một `PreparedStatement` mới cho từng bản ghi hoặc từng lần tìm kiếm, ứng dụng có thể chuẩn bị câu SQL một lần, **gán lại tham số** rồi thực thi nhiều lần trên cùng đối tượng.
+In the **Parameterized Queries** chapter, `PreparedStatement` is the core tool of **JDBC (Java Database Connectivity API for relational database access)** when you need to execute the same SQL template with multiple sets of values. Instead of creating a new `PreparedStatement` for every record or search, an application can prepare the SQL statement once, **rebind parameters**, and execute it multiple times on the same object.
 
-Tái sử dụng có ích vì giảm số lần tạo đối tượng và có thể tận dụng cơ chế chuẩn bị lệnh hoặc cache của JDBC driver và database. Nhưng nó đi kèm một quy tắc dễ bỏ sót: **giá trị của tham số đã gán thường được giữ lại cho những lần thực thi tiếp theo cho đến khi bị thay thế hoặc được xóa**.
+Reuse helps by reducing object allocations and potentially leveraging statement preparation or caching mechanisms in the JDBC driver and database. However, it comes with an easily overlooked rule: **bound parameter values typically persist for subsequent executions until replaced or cleared**.
 
-Nếu một vòng lặp, nhánh `if` hoặc request tiếp theo không gán đủ tham số, lệnh SQL có thể vô tình sử dụng **giá trị cũ** và trả về kết quả sai. Đây là lỗi logic đặc biệt đáng chú ý đối với tham số phân quyền, mã khách hàng hoặc mã tenant.
+If a loop, `if` branch, or subsequent request fails to bind every parameter, the SQL statement can accidentally reuse **stale values** and return incorrect results. This logic bug is especially critical for authorization parameters, customer IDs, or tenant IDs.
 
-Bài này giải thích khi nào nên tái sử dụng `PreparedStatement`, cách gán và xóa giá trị tham số an toàn, sự khác biệt giữa `clearParameters()` và `clearBatch()`, cũng như các giới hạn vòng đời, transaction và đa luồng.
+This lesson explains when to reuse a `PreparedStatement`, how to bind and clear parameter values safely, the difference between `clearParameters()` and `clearBatch()`, and lifecycle, transaction, and concurrency boundaries.
 
-## 1. `PreparedStatement` lưu những gì?
+## 1. What does `PreparedStatement` hold?
 
-`PreparedStatement` mở rộng `Statement` và gắn với một mẫu câu SQL có vị trí tham số `?`:
+`PreparedStatement` extends `Statement` and is tied to an SQL template containing `?` parameter slots:
 
 ```java
 String sql = """
@@ -23,45 +23,45 @@ String sql = """
 PreparedStatement ps = connection.prepareStatement(sql);
 ```
 
-Trong ví dụ có hai **parameter markers**, đánh số từ **1**:
+This example has two **parameter markers**, numbered starting from **1**:
 
-- Vị trí `1`: `customer_id`.
-- Vị trí `2`: `status`.
+- Position `1`: `customer_id`.
+- Position `2`: `status`.
 
-Các lời gọi như `setLong(1, ...)`, `setString(2, ...)` gán giá trị theo vị trí. JDBC driver chịu trách nhiệm truyền những giá trị được bind dưới dạng tham số, thay vì yêu cầu ứng dụng tự nối chúng thành một chuỗi SQL.
+Calls like `setLong(1, ...)` and `setString(2, ...)` bind values by position. The JDBC driver is responsible for transmitting bound values as parameters rather than requiring the application to concatenate them into an SQL string.
 
-Có thể hình dung đối tượng như một cấu trúc gồm:
+You can visualize the object as a structure containing:
 
-| Phần | Nội dung | Khi tái sử dụng |
+| Part | Contents | When Reused |
 | --- | --- | --- |
-| Mẫu SQL | `SELECT ... WHERE customer_id = ? AND status = ?` | Thường giữ nguyên trong toàn bộ vòng đời `PreparedStatement`. |
-| Tham số tại vị trí 1 | Giá trị `customer_id` hiện tại. | Có thể ghi đè bằng `setLong(1, ...)`. |
-| Tham số tại vị trí 2 | Giá trị `status` hiện tại. | Có thể ghi đè bằng `setString(2, ...)`. |
-| Thuộc tính statement | Timeout, fetch size, max rows... tùy API/driver. | Có trạng thái riêng; không mặc nhiên reset theo tham số. |
-| `ResultSet` hiện tại | Kết quả của lần thực thi gần nhất nếu có. | Cần xử lý và đóng trước khi thực thi lại để tránh mất kết quả. |
+| SQL template | `SELECT ... WHERE customer_id = ? AND status = ?` | Remains fixed throughout the `PreparedStatement` lifecycle. |
+| Parameter at position 1 | Current `customer_id` value. | Can be overwritten with `setLong(1, ...)`. |
+| Parameter at position 2 | Current `status` value. | Can be overwritten with `setString(2, ...)`. |
+| Statement settings | Timeout, fetch size, max rows, etc., depending on API/driver. | Have their own state; not automatically reset with parameters. |
+| Current `ResultSet` | Results from the most recent execution, if any. | Must be read and closed before re-executing to avoid losing results. |
 
-### Sơ đồ vòng đời
+### Lifecycle diagram
 
 ```mermaid
 flowchart TD
-    A[Connection còn mở] --> B[prepareStatement mẫu SQL]
-    B --> C[Bind tất cả tham số cho lượt 1]
-    C --> D[executeQuery hoặc executeUpdate]
-    D --> E[Đọc và đóng ResultSet nếu có]
-    E --> F{Còn lượt thực thi?}
-    F -- Có --> G[Ghi đè đầy đủ tham số cho lượt mới]
+    A[Connection is open] --> B[prepareStatement SQL template]
+    B --> C[Bind all parameters for run 1]
+    C --> D[executeQuery or executeUpdate]
+    D --> E[Read and close ResultSet if any]
+    E --> F{More executions?}
+    F -- Yes --> G[Overwrite all parameters for next run]
     G --> D
-    F -- Không --> H[Đóng PreparedStatement]
-    H --> I[Trả hoặc đóng Connection đúng vòng đời]
+    F -- No --> H[Close PreparedStatement]
+    H --> I[Return or close Connection per lifecycle]
 ```
 
-**Chú ý:** “SQL được chuẩn bị” không nhất thiết có nghĩa server đã lập và giữ một execution plan ngay tại `prepareStatement()`. Một số driver chuẩn bị phía client, một số chuẩn bị phía server, có driver đợi đến lần thực thi hoặc phụ thuộc ngưỡng và cấu hình. Mức lợi ích hiệu năng phải được đo trong môi trường cụ thể.
+**Note:** "Prepared SQL" does not necessarily mean the server immediately compiles and caches an execution plan at `prepareStatement()`. Some drivers prepare client-side, some prepare server-side, and some wait until execution or rely on thresholds and configuration. Actual performance gains must be measured in your specific environment.
 
-## 2. Giá trị tham số cũ được giữ lại như thế nào?
+## 2. How are stale parameter values retained?
 
-Theo cách sử dụng thông thường của JDBC, sau khi gọi `setXXX()`, giá trị tham số vẫn có hiệu lực cho lần thực thi tiếp theo, trừ khi ứng dụng gán giá trị khác hoặc gọi `clearParameters()`.
+Under standard JDBC usage, after calling `setXXX()`, a parameter value remains active for the next execution unless the application assigns another value or calls `clearParameters()`.
 
-Xét cùng một câu SQL:
+Consider the same SQL statement:
 
 ```sql
 SELECT id, name
@@ -69,7 +69,7 @@ FROM orders
 WHERE customer_id = ? AND status = ?;
 ```
 
-Các thao tác Java:
+Java operations:
 
 ```java
 ps.setLong(1, 1001L);
@@ -80,34 +80,34 @@ ps.setLong(1, 1002L);
 readRows(ps.executeQuery());
 ```
 
-`readRows(...)` ở trên là phương thức minh họa để đọc và đóng `ResultSet`, không phải API có sẵn của JDBC. Ở lần thứ hai, code chỉ đổi vị trí 1; vị trí 2 **vẫn là `"NEW"`**. Lệnh thực tế sẽ tương đương với điều kiện tìm kiếm `customer_id = 1002 AND status = 'NEW'`.
+`readRows(...)` above is an illustrative helper to read and close a `ResultSet`, not a built-in JDBC API. On the second run, the code only updates position 1; position 2 **is still `"NEW"`**. The effective query will search with `customer_id = 1002 AND status = 'NEW'`.
 
-Bảng theo dõi trạng thái:
+State tracking table:
 
-| Thời điểm | Tham số 1 (`customer_id`) | Tham số 2 (`status`) | Lệnh sẽ tìm |
+| Moment | Parameter 1 (`customer_id`) | Parameter 2 (`status`) | Query Will Search For |
 | --- | --- | --- | --- |
-| Vừa tạo `PreparedStatement` | Chưa gán | Chưa gán | Chưa đủ điều kiện thực thi. |
-| Sau hai lời gọi `setXXX` lần 1 | `1001` | `NEW` | Đơn của khách 1001, trạng thái NEW. |
-| Gọi `executeQuery()` lần 1 | `1001` | `NEW` | Tham số vẫn có hiệu lực. |
-| Chỉ gọi `setLong(1, 1002)` | `1002` | **`NEW` từ lượt trước** | Đơn của khách 1002, trạng thái NEW. |
-| Gọi `setString(2, "PAID")` | `1002` | `PAID` | Đơn của khách 1002, trạng thái PAID. |
+| Just created `PreparedStatement` | Unbound | Unbound | Not ready to execute. |
+| After first two `setXXX` calls | `1001` | `NEW` | Orders for customer 1001, status NEW. |
+| First `executeQuery()` call | `1001` | `NEW` | Parameters remain active. |
+| Only `setLong(1, 1002)` called | `1002` | **`NEW` from previous run** | Orders for customer 1002, status NEW. |
+| `setString(2, "PAID")` called | `1002` | `PAID` | Orders for customer 1002, status PAID. |
 
-Không có bước tự động “quên” các giá trị sau `executeQuery()`, `executeUpdate()` hoặc `execute()` mà ứng dụng có thể dựa vào để tránh lỗi này.
+There is no automatic "forgetting" of values after `executeQuery()`, `executeUpdate()`, or `execute()` that an application can rely on to avoid this bug.
 
-### Hệ quả thực tế
+### Practical consequences
 
-- **Sai dữ liệu trả về:** lượt truy vấn mới vẫn lọc bởi điều kiện cũ.
-- **Sai dữ liệu cập nhật:** lệnh `UPDATE` hoặc `DELETE` có thể dùng tham số `WHERE` cũ.
-- **Rò rỉ dữ liệu giữa ngữ cảnh:** nếu mã tenant hoặc quyền truy cập được giữ lại không đúng, hệ thống có thể truy vấn nhầm phạm vi.
-- **Khó phát hiện khi test đơn lẻ:** lỗi thường chỉ xuất hiện sau khi cùng đối tượng được thực thi từ hai lượt trở lên.
+- **Wrong data returned:** the new query still filters by the old condition.
+- **Wrong data modified:** `UPDATE` or `DELETE` may run with stale `WHERE` parameters.
+- **Cross-context data leaks:** if a tenant ID or authorization parameter is accidentally retained, the system may query the wrong scope.
+- **Hard to catch in single-call tests:** the bug often only surfaces when the same object executes two or more times.
 
-Vì vậy, phải kiểm thử cả **chuỗi nhiều lần thực thi**, không chỉ một lần gọi thành công.
+Therefore, always test **sequences of multiple executions**, not just a single successful call.
 
-## 3. Quy tắc an toàn nhất: gán đủ tham số trước mỗi lượt
+## 3. Safest rule: bind all parameters before every run
 
-Khi tái sử dụng một `PreparedStatement`, cách đơn giản và dễ review nhất là **gán đầy đủ các placeholder cho mỗi lần thực thi**, kể cả khi giá trị giống lượt trước.
+When reusing a `PreparedStatement`, the simplest and easiest-to-review rule is to **bind every placeholder for every execution**, even when a value matches the previous run.
 
-Ví dụ lấy nhiều danh sách đơn hàng liên tiếp:
+Example fetching multiple order lists sequentially:
 
 ```java
 import java.sql.Connection;
@@ -131,7 +131,7 @@ public final class OrderQueryLoop {
 
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
             for (Filter filter : filters) {
-                // Gán TẤT CẢ tham số cho lượt hiện tại.
+                // Bind ALL parameters for the current run.
                 ps.setLong(1, filter.customerId());
                 ps.setString(2, filter.status());
 
@@ -150,43 +150,43 @@ public final class OrderQueryLoop {
 }
 ```
 
-Ví dụ dùng **Java 16+** vì `record` và Java 15+ vì text block `"""`. Trên Java cũ hơn, có thể thay bằng lớp POJO và chuỗi SQL thông thường. Bảng `orders` và các cột được giả định tồn tại trong database thử nghiệm.
+This example uses **Java 16+** for `record` and Java 15+ for text blocks `"""`. On older Java versions, use a POJO class and regular string concatenation. The `orders` table and its columns are assumed to exist in the test database.
 
-Những điểm quan trọng:
+Key points:
 
-1. Tạo `PreparedStatement` một lần trên **một `Connection` còn mở**.
-2. Trước mỗi `executeQuery()`, gọi đủ `setLong` và `setString`.
-3. Đọc và đóng `ResultSet` ngay trong lượt thực thi.
-4. Đóng `PreparedStatement` khi kết thúc vòng lặp.
-5. `Connection` được quản lý bởi bên đã cấp cho phương thức; phương thức này không tự đóng connection mà nó **không sở hữu**.
+1. Create the `PreparedStatement` once on an **open `Connection`**.
+2. Before each `executeQuery()`, call both `setLong` and `setString`.
+3. Read and close the `ResultSet` within each execution.
+4. Close the `PreparedStatement` when the loop ends.
+5. The `Connection` is managed by whoever passed it in; this method does not close a connection it **does not own**.
 
-Cách này tạo thêm các lời gọi setter rất nhỏ nhưng ngăn được lỗi khó chẩn đoán do phụ thuộc giá trị cũ.
+This adds a tiny amount of setter calls while preventing hard-to-diagnose bugs from stale parameter dependencies.
 
-### Có thể cố ý giữ lại tham số không đổi không?
+### Can you intentionally keep an invariant parameter?
 
-Có thể, nhưng phải biết rõ tất cả vị trí và vòng đời:
+Yes, if you clearly account for every position and lifecycle:
 
 ```java
-// Trong một đơn vị công việc, tenantId được kiểm soát và không thay đổi.
+// Within a single unit of work, tenantId is controlled and invariant.
 ps.setLong(1, tenantId);
 
 for (String status : statuses) {
     ps.setString(2, status);
     try (ResultSet rs = ps.executeQuery()) {
         while (rs.next()) {
-            // Xử lý kết quả.
+            // Process results.
         }
     }
 }
 ```
 
-Đây là cách dùng hợp lệ nếu tham số 1 thực sự là **hằng số cho toàn bộ vòng đời statement**, đã được gán trước vòng lặp và không có code nào có thể đổi nó. Tuy nhiên, việc cố ý giữ tham số cần dễ hiểu và được kiểm soát chặt, nhất là giá trị liên quan quyền truy cập, tenant hoặc dữ liệu nhạy cảm.
+This is valid if parameter 1 is truly a **constant for the entire statement lifecycle**, bound before the loop, and no code can change it. Still, intentionally retaining parameters must be obvious and tightly controlled—especially for values involving permissions, tenants, or sensitive data.
 
-Trong mã có nhiều nhánh, yêu cầu thay đổi thường xuyên hoặc nhiều người bảo trì, **gán lại tất cả tham số ở mỗi lần thực thi** thường ít rủi ro hơn lợi ích rất nhỏ từ việc bỏ qua vài lệnh `setXXX()`.
+In code with many branches, frequent requirement changes, or multiple maintainers, **rebinding all parameters on every execution** is usually far less risky than the negligible gain of skipping a few `setXXX()` calls.
 
-## 4. Lỗi phổ biến: nhánh `if` không gán lại tham số
+## 4. Common bug: an `if` branch skips rebinding a parameter
 
-Xét câu SQL:
+Consider the SQL:
 
 ```sql
 SELECT id, customer_id, status
@@ -194,10 +194,10 @@ FROM orders
 WHERE customer_id = ? AND status = ?;
 ```
 
-Đoạn mã sau có lỗi:
+The following code has a bug:
 
 ```java
-// Ví dụ SAI: không bảo đảm tham số thứ hai được cập nhật.
+// WRONG example: does not guarantee the second parameter is updated.
 ps.setLong(1, currentCustomerId);
 
 if (newStatusFilter != null) {
@@ -205,15 +205,15 @@ if (newStatusFilter != null) {
 }
 
 try (ResultSet rs = ps.executeQuery()) {
-    // Lọc có thể vẫn dùng status từ lượt trước.
+    // Filter may still use status from the previous run.
 }
 ```
 
-Nếu `newStatusFilter == null`, điều kiện `if` không chạy. Với `PreparedStatement` đã được dùng trước đó, vị trí 2 có thể vẫn chứa `"PAID"` hoặc giá trị khác từ lượt cũ.
+If `newStatusFilter == null`, the `if` body does not run. On a previously used `PreparedStatement`, position 2 may still hold `"PAID"` or some value from the previous run.
 
-### Vì sao `setNull()` không đồng nghĩa “bỏ điều kiện”?
+### Why doesn't `setNull()` mean "skip this condition"?
 
-Một người có thể cố chữa lỗi bằng:
+Someone might try to patch the bug with:
 
 ```java
 if (newStatusFilter == null) {
@@ -223,11 +223,11 @@ if (newStatusFilter == null) {
 }
 ```
 
-Điều này **thiết lập SQL `NULL` tại vị trí 2** và tránh dùng giá trị cũ, nhưng câu `status = NULL` không có nghĩa “không lọc trạng thái”. Trong SQL chuẩn, so sánh với `NULL` bằng `=` cho kết quả *UNKNOWN*, nên điều kiện `WHERE` thường không chọn các hàng đó.
+This **binds SQL `NULL` at position 2** and avoids reusing the old value, yet `status = NULL` does not mean "do not filter by status". In standard SQL, comparing with `NULL` using `=` yields *UNKNOWN*, so `WHERE` normally selects no rows.
 
-Nếu nghiệp vụ yêu cầu **không lọc status khi tham số vắng mặt**, phải thiết kế điều kiện SQL tương ứng.
+If business logic requires **omitting the status filter when absent**, design the SQL condition accordingly.
 
-### Giải pháp A: dùng hai mẫu SQL rõ ràng
+### Solution A: use two explicit SQL templates
 
 ```java
 String sqlWithStatus = """
@@ -245,7 +245,7 @@ if (statusFilter == null) {
         ps.setLong(1, customerId);
         try (ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
-                // Đọc đơn hàng không lọc status.
+                // Read orders without status filter.
             }
         }
     }
@@ -256,18 +256,18 @@ if (statusFilter == null) {
 
         try (ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
-                // Đọc đơn hàng có lọc status.
+                // Read orders with status filter.
             }
         }
     }
 }
 ```
 
-Trong ví dụ, `customerId` và `statusFilter` là các giá trị do ứng dụng cung cấp. Mỗi đường đi dùng SQL cố định, bind đủ tham số và xử lý kết quả trong phạm vi tài nguyên hợp lệ.
+Here `customerId` and `statusFilter` are application-provided values. Each path uses fixed SQL, binds all parameters, and processes results within valid resource scope.
 
-### Giải pháp B: viết SQL hỗ trợ bộ lọc tùy chọn
+### Solution B: write SQL supporting an optional filter
 
-Một số hệ quản trị hỗ trợ dạng:
+Some DBMSs support the form:
 
 ```sql
 SELECT id, status
@@ -276,7 +276,7 @@ WHERE customer_id = ?
   AND (? IS NULL OR status = ?);
 ```
 
-Khi sử dụng dạng này, **có ba placeholder** dù chỉ có hai dữ liệu nghiệp vụ:
+When using this form, **there are three placeholders** even though there are only two business values:
 
 ```java
 ps.setLong(1, customerId);
@@ -290,23 +290,23 @@ if (statusFilter == null) {
 }
 ```
 
-Cú pháp/kiểu dữ liệu của placeholder trong biểu thức `? IS NULL` có thể cần ép kiểu rõ ràng ở một số driver/database, đặc biệt khi database không suy ra được kiểu tham số. Cách này cũng có thể ảnh hưởng tối ưu truy vấn và khả năng tận dụng chỉ mục; hãy chọn theo database và kết quả đo thực tế.
+The syntax/type of the placeholder inside `? IS NULL` may require an explicit cast on some drivers/databases, especially when the database cannot infer the parameter type. This pattern can also affect query optimization and index usage; choose based on your database and actual measurements.
 
-**Điểm quan trọng:** SQL gồm bao nhiêu dấu `?` thì phải quản lý đủ bấy nhiêu vị trí. Việc cùng một giá trị nghiệp vụ xuất hiện hai lần không làm JDBC tự chia sẻ một placeholder.
+**Key point:** however many `?` marks appear in the SQL, you must manage that exact number of positions. Having the same business value appear twice does not make JDBC share a placeholder.
 
-## 5. `clearParameters()` dùng để làm gì?
+## 5. What is `clearParameters()` for?
 
-JDBC cung cấp:
+JDBC provides:
 
 ```java
 preparedStatement.clearParameters();
 ```
 
-Phương thức này **xóa các giá trị tham số hiện tại** của `PreparedStatement`. Một mục đích quan trọng là giải phóng sớm các tài nguyên mà driver đang giữ cho giá trị tham số, chẳng hạn dữ liệu lớn, trước khi statement được dùng tiếp hoặc đóng.
+This method **clears the current parameter values** of the `PreparedStatement`. An important purpose is releasing resources held by the driver for parameter values—such as large payloads—early before the statement is reused or closed.
 
-Sau khi gọi `clearParameters()`, ứng dụng phải **gán lại các tham số cần thiết** trước lần thực thi tiếp theo.
+After calling `clearParameters()`, the application must **rebind all required parameters** before the next execution.
 
-Ví dụ:
+Example:
 
 ```java
 String sql = "SELECT id FROM orders WHERE customer_id = ? AND status = ?";
@@ -321,10 +321,10 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
         }
     }
 
-    // Bỏ bộ tham số hiện có.
+    // Drop the existing parameter set.
     ps.clearParameters();
 
-    // Gán lại đầy đủ bộ tham số mới.
+    // Rebind the complete new parameter set.
     ps.setLong(1, 1002L);
     ps.setString(2, "PAID");
 
@@ -336,38 +336,38 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
 }
 ```
 
-Với cách làm này, `clearParameters()` đánh dấu một ranh giới rõ ràng giữa hai bộ giá trị. Tuy vậy, nếu ta đã chủ động **gán đủ tham số ở mọi lượt**, việc gọi `clearParameters()` trước mỗi lần thực thi thường **không bắt buộc**.
+In this style, `clearParameters()` marks a clear boundary between two sets of values. Still, if you already proactively **bind every parameter on every run**, calling `clearParameters()` before each execution is generally **not required**.
 
-### Những điều `clearParameters()` không làm
+### What `clearParameters()` does NOT do
 
-| Hiểu nhầm | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| `clearParameters()` xóa dấu `?` trong SQL. | Không. Mẫu SQL vẫn giữ nguyên. |
-| Nó chuyển toàn bộ tham số thành SQL `NULL`. | Không. Giá trị đã bị xóa; muốn bind `NULL` phải gọi setter thích hợp như `setNull()`. |
-| Nó đóng `PreparedStatement`. | Không. Statement vẫn tồn tại và có thể bind tham số rồi thực thi. |
-| Nó tự động giải phóng mọi `ResultSet`. | Không nên dựa vào nó để quản lý `ResultSet`; dùng `ResultSet.close()` đúng lúc. |
-| Nó xóa batch đã tích lũy bằng `addBatch()`. | Không. Đó là trách nhiệm của `clearBatch()`. |
-| Nó thay SQL hoặc chuẩn bị lại toàn bộ câu SQL. | Không. Nó chỉ liên quan giá trị tham số hiện tại. |
-| Nó tự chạy lại câu SQL. | Không. Phải gọi `executeQuery()`, `executeUpdate()` hoặc `execute()` riêng. |
+| `clearParameters()` removes `?` marks from the SQL. | No. The SQL template remains intact. |
+| It sets all parameters to SQL `NULL`. | No. Values are cleared; to bind `NULL`, call a setter such as `setNull()`. |
+| It closes the `PreparedStatement`. | No. The statement stays open and can be bound and executed again. |
+| It automatically frees all `ResultSet`s. | Do not rely on it for `ResultSet` management; close `ResultSet`s properly. |
+| It clears batches queued via `addBatch()`. | No. That is the responsibility of `clearBatch()`. |
+| It swaps SQL or re-prepares the statement. | No. It only affects the current parameter values. |
+| It re-executes the SQL automatically. | No. You must call `executeQuery()`, `executeUpdate()`, or `execute()` separately. |
 
-Nếu sau `clearParameters()` ứng dụng chỉ gán một phần tham số rồi thực thi, driver thường báo lỗi vì chưa có giá trị cho các vị trí bắt buộc. Đây có thể là cách phát hiện lỗi *thiếu bind*, nhưng **không thay thế quy ước gán đủ tham số**.
+If after `clearParameters()` the application binds only some parameters and executes, the driver typically throws an error for missing required values. That can help surface *missing bind* bugs, though it **does not replace the discipline of binding all parameters**.
 
-### Trường hợp giá trị lớn hoặc streaming
+### Large values or streaming cases
 
-Với tham số BLOB/CLOB hoặc stream, driver có thể giữ bộ đệm, luồng hoặc tài nguyên trong quá trình bind/thực thi. `clearParameters()` có thể hỗ trợ giải phóng tài nguyên tham số sớm theo hợp đồng JDBC, nhưng mức độ giải phóng và thời điểm thực tế phụ thuộc driver. Không được cho rằng gọi `clearParameters()` sẽ luôn đóng một `InputStream` do ứng dụng sở hữu; cần đọc tài liệu driver và **đóng stream của chính ứng dụng theo vòng đời riêng**.
+For BLOB/CLOB or stream parameters, the driver may hold buffers, streams, or resources during binding/execution. `clearParameters()` may help release parameter resources early under the JDBC contract, though the extent and timing depend on the driver. Never assume `clearParameters()` closes an `InputStream` owned by your application; check driver documentation and **close application-owned streams according to their own lifecycle**.
 
-## 6. Gán `NULL` đúng cách và phân biệt “chưa gán”
+## 6. Binding `NULL` properly and distinguishing "unbound"
 
-Trong JDBC, **“chưa có giá trị được bind”** và **“đã bind giá trị SQL `NULL`”** là hai trạng thái khác nhau.
+In JDBC, **"no value bound yet"** and **"bound SQL `NULL`"** are two distinct states.
 
-| Trạng thái | Ví dụ | Ý nghĩa |
+| State | Example | Meaning |
 | --- | --- | --- |
-| Chưa gán | Tạo statement, chưa gọi setter cho vị trí 2. | Chưa có giá trị hợp lệ cho tham số đó trong lần thực thi. |
-| Đã gán giá trị bình thường | `ps.setString(2, "NEW")` | Vị trí 2 có giá trị `NEW`. |
-| Đã gán SQL `NULL` | `ps.setNull(2, Types.VARCHAR)` | Vị trí 2 có giá trị `NULL` đúng kiểu SQL yêu cầu. |
-| Đã xóa tham số | `ps.clearParameters()` | Các giá trị hiện tại không còn được bind; phải gán lại trước khi thực thi. |
+| Unbound | Created statement, haven't called setter for position 2. | No valid value exists for that parameter on this execution. |
+| Normal value bound | `ps.setString(2, "NEW")` | Position 2 holds `"NEW"`. |
+| SQL `NULL` bound | `ps.setNull(2, Types.VARCHAR)` | Position 2 holds `NULL` with the required SQL type. |
+| Parameters cleared | `ps.clearParameters()` | Current values are no longer bound; must rebind before executing. |
 
-Ví dụ cập nhật cột `note` có thể là `NULL`:
+Example updating a nullable `note` column:
 
 ```java
 import java.sql.Connection;
@@ -396,15 +396,15 @@ public final class OrderNoteUpdater {
 }
 ```
 
-Với cả hai nhánh của `if`, vị trí **1 luôn được bind**. Vị trí **2 luôn được bind** từ `orderId`. Lúc này, `note == null` có nghĩa là **cập nhật cột `note` thành SQL `NULL`**, một ý nghĩa nghiệp vụ khác hẳn “không cập nhật cột note”.
+In both `if` branches, position **1 is always bound**. Position **2 is always bound** from `orderId`. Here `note == null` means **updating the `note` column to SQL `NULL`**, a business meaning quite different from "leave the note column unchanged".
 
-`setObject(index, null, sqlType)` cũng có thể là lựa chọn khi cần chỉ định kiểu SQL tường minh. Kiểu `Types.VARCHAR` chỉ phù hợp nếu cột và driver mong đợi kiểu tương ứng; `Types.TIMESTAMP`, `Types.BIGINT`, `Types.DECIMAL` và các kiểu khác phải được lựa chọn theo dữ liệu thực.
+`setObject(index, null, sqlType)` is also an option when you need an explicit SQL type. `Types.VARCHAR` is only suitable if the column and driver expect that type; `Types.TIMESTAMP`, `Types.BIGINT`, `Types.DECIMAL`, and others must match the actual data.
 
-**Không tự động dùng `setString(index, null)` cho mọi kiểu** rồi giả định driver sẽ xử lý như nhau. Đặc biệt với tham số `NULL`, chỉ định kiểu SQL khi phù hợp giúp tránh mơ hồ về kiểu dữ liệu.
+**Do not automatically use `setString(index, null)` for every type** assuming all drivers treat it identically. Especially for `NULL` parameters, specifying the SQL type avoids data-type ambiguity.
 
-## 7. Tái sử dụng trong vòng lặp `INSERT`/`UPDATE`
+## 7. Reusing in an `INSERT`/`UPDATE` loop
 
-Một lợi ích rõ ràng của `PreparedStatement` là dùng cùng một mẫu lệnh DML cho nhiều hàng:
+A clear benefit of `PreparedStatement` is reusing one DML template across many rows:
 
 ```java
 import java.math.BigDecimal;
@@ -425,7 +425,7 @@ public final class PriceUpdates {
 
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
             for (PriceChange change : changes) {
-                // Mọi lượt đều gán CẢ HAI tham số.
+                // Every iteration binds BOTH parameters.
                 ps.setBigDecimal(1, change.newPrice());
                 ps.setLong(2, change.productId());
 
@@ -438,23 +438,23 @@ public final class PriceUpdates {
 }
 ```
 
-Ví dụ dùng `record` của Java 16+. Mã trên giả định `products.id` là khóa duy nhất, dữ liệu kiểm thử hợp lệ, giá có kiểu tương thích `DECIMAL` và `newPrice()` không `null`.
+This example uses Java 16+ `record`. The code assumes `products.id` is a unique key, test data is valid, price is `DECIMAL`-compatible, and `newPrice()` is non-null.
 
-Nếu cần tất cả cập nhật thành công hoặc tất cả thất bại, phải đặt chúng trong một **transaction** chung. Việc dùng một `PreparedStatement` **không tự động gộp nhiều lời gọi `executeUpdate()` thành một transaction** khi connection vẫn ở chế độ `autoCommit=true`.
+If all updates must succeed or fail together, place them inside a shared **transaction**. Reusing a `PreparedStatement` **does not automatically wrap multiple `executeUpdate()` calls into one transaction** when the connection has `autoCommit=true`.
 
-### Có nên tái sử dụng cho mọi trường hợp?
+### Should you reuse in every situation?
 
-Không nhất thiết. Với một lệnh chỉ chạy một lần, cách tạo statement trong `try-with-resources` thường đã đủ. Khi tái sử dụng nhiều lần, lợi ích có thể gồm giảm tạo đối tượng, tối ưu đường đi driver và cơ chế statement caching/prepare của database. Nhưng tốc độ cải thiện phụ thuộc driver, số lần thực thi, SQL, server và cấu hình.
+Not necessarily. For a one-off statement, creating the statement inside `try-with-resources` is usually enough. When reusing many times, benefits can include fewer object allocations, optimized driver code paths, and database statement caching/preparation. Still, actual speedup depends on the driver, iteration count, SQL, server, and configuration.
 
-Nếu SQL thay đổi cấu trúc hoàn toàn giữa các lượt (ví dụ số cột hoặc tên bảng thay đổi), `PreparedStatement` hiện có không thể thay mẫu SQL bằng cách gọi setter. Cần chuẩn bị một statement khác tương ứng với SQL mới.
+If the SQL structure changes completely between iterations (e.g., column count or table name changes), the existing `PreparedStatement` cannot swap its SQL template via setters. You must prepare a new statement for the new SQL.
 
-## 8. `ResultSet` của lượt trước phải được xử lý ra sao?
+## 8. How must the previous run's `ResultSet` be handled?
 
-Khi thực thi nhiều truy vấn với **cùng một `PreparedStatement`**, ứng dụng nên **đọc và đóng `ResultSet` của lượt trước rồi mới gọi `executeQuery()` lần tiếp theo**.
+When running multiple queries with the **same `PreparedStatement`**, the application should **read and close the previous `ResultSet` before calling `executeQuery()` again**.
 
-Theo quy tắc thông thường của `Statement`, một statement chỉ duy trì một kết quả `ResultSet` đang mở tại một thời điểm; các lời gọi thực thi mới có thể **tự đóng `ResultSet` hiện tại**. Vì thế, giữ lại một `ResultSet` và tiếp tục duyệt sau khi thực thi lại statement là thiết kế không an toàn.
+Under standard `Statement` rules, a statement maintains at most one open `ResultSet` at a time; a new execution call may **implicitly close the current `ResultSet`**. Keeping an old `ResultSet` and continuing to iterate it after re-executing the statement is unsafe design.
 
-Ví dụ **không nên dùng**:
+Example to **avoid**:
 
 ```java
 ResultSet first = ps.executeQuery();
@@ -462,41 +462,41 @@ ResultSet first = ps.executeQuery();
 ps.setLong(1, anotherId);
 ResultSet second = ps.executeQuery();
 
-// first có thể đã bị đóng do lời gọi executeQuery thứ hai.
+// first may have been closed by the second executeQuery call.
 while (first.next()) {
-    // Lỗi vòng đời hoặc đọc không hợp lệ.
+    // Lifecycle error or invalid read.
 }
 ```
 
-Cách đúng:
+Correct approach:
 
 ```java
 ps.setLong(1, firstId);
 try (ResultSet first = ps.executeQuery()) {
     while (first.next()) {
-        // Đọc hết dữ liệu lần 1.
+        // Read all data from run 1.
     }
 }
 
 ps.setLong(1, secondId);
 try (ResultSet second = ps.executeQuery()) {
     while (second.next()) {
-        // Đọc hết dữ liệu lần 2.
+        // Read all data from run 2.
     }
 }
 ```
 
-Nếu nghiệp vụ thực sự cần hai kết quả đang mở đồng thời, hãy cân nhắc hai `PreparedStatement` riêng (và xác minh khả năng của driver/connection), hoặc sao chép dữ liệu của lượt đầu vào DTO/list trước khi chạy lượt sau.
+If business logic genuinely needs two open result sets simultaneously, consider two separate `PreparedStatement`s (and verify driver/connection support), or materialize the first run's rows into a DTO/list before running the next.
 
-### Mỗi `PreparedStatement` có thể có cấu hình riêng
+### Each `PreparedStatement` can have its own settings
 
-Các lời gọi như `setFetchSize()`, `setQueryTimeout()`, `setMaxRows()` tác động đến **statement**, không phải các giá trị bind của dấu `?`. `clearParameters()` không có nghĩa là reset mọi thiết lập statement này. Khi tái sử dụng, cần hiểu cấu hình nào giữ nguyên để tránh một lượt thực thi vô tình áp dụng giới hạn từ lượt trước.
+Calls like `setFetchSize()`, `setQueryTimeout()`, and `setMaxRows()` affect the **statement**, not the bound values of `?`. `clearParameters()` does not reset these statement settings. When reusing a statement, know which settings persist so a subsequent run does not accidentally inherit limits from an earlier run.
 
-## 9. `addBatch()` và sự khác biệt với `clearBatch()`
+## 9. `addBatch()` and how it differs from `clearBatch()`
 
-Tái sử dụng `PreparedStatement` còn quan trọng khi cần thực thi nhiều thao tác ghi theo **batch**. Thay vì gọi `executeUpdate()` sau mỗi hàng, có thể bind các tham số, gọi `addBatch()` nhiều lần rồi thực thi bằng `executeBatch()`.
+Reusing `PreparedStatement` is also essential for **batched** write operations. Instead of calling `executeUpdate()` per row, bind parameters, call `addBatch()` repeatedly, then execute with `executeBatch()`.
 
-Ví dụ:
+Example:
 
 ```java
 import java.sql.Connection;
@@ -517,7 +517,7 @@ public final class BatchInsertExample {
 
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
             for (Item item : items) {
-                // Gán đủ bộ tham số cho TỪNG phần tử batch.
+                // Bind the full parameter set for EACH batch entry.
                 ps.setLong(1, item.id());
                 ps.setString(2, item.name());
                 ps.setInt(3, item.quantity());
@@ -526,35 +526,35 @@ public final class BatchInsertExample {
             }
 
             int[] counts = ps.executeBatch();
-            System.out.println("Số lệnh batch đã báo kết quả: "
+            System.out.println("Batch commands reporting counts: "
                     + counts.length);
         }
     }
 }
 ```
 
-Ví dụ dùng Java 16+ vì `record`, Java 15+ vì text block. `inventory` phải là bảng có các cột tương ứng.
+This example uses Java 16+ for `record` and Java 15+ for text blocks. `inventory` must be a table with matching columns.
 
-Trong mô hình này:
+In this model:
 
-- `setXXX()` thay đổi **bộ tham số hiện tại**.
-- `addBatch()` đưa **một lượt thực thi với bộ tham số đã đặt** vào danh sách batch.
-- `executeBatch()` yêu cầu driver xử lý các phần tử batch, trả mảng `int[]` gồm update count hoặc mã kết quả đặc biệt.
-- `clearBatch()` xóa **các lệnh đã được thêm vào batch mà chưa muốn thực thi tiếp**.
-- `clearParameters()` xóa **các giá trị tham số hiện tại**, chứ **không phải** thao tác hủy danh sách batch.
+- `setXXX()` updates the **current parameter set**.
+- `addBatch()` queues **one execution with the configured parameter set** into the batch list.
+- `executeBatch()` instructs the driver to process the queued entries, returning an `int[]` array of update counts or special status codes.
+- `clearBatch()` clears **queued batch commands you no longer want to execute**.
+- `clearParameters()` clears the **current parameter values**, and is **not** a way to cancel queued batches.
 
-### So sánh `clearParameters()` và `clearBatch()`
+### Comparing `clearParameters()` and `clearBatch()`
 
-| Phương thức | Xử lý gì? | Điều không nên giả định |
+| Method | What It Affects | What Not to Assume |
 | --- | --- | --- |
-| `clearParameters()` | Xóa giá trị tham số đang được bind trên `PreparedStatement`. | Không hủy các lượt đã thêm bằng `addBatch()`. |
-| `clearBatch()` | Hủy danh sách batch đã tích lũy của statement. | Không bảo đảm xóa các giá trị tham số đang bind. |
-| `executeBatch()` | Thực thi batch và trả báo cáo kết quả. | Không tự bảo đảm các lệnh thành công như một transaction nếu chưa cấu hình transaction. |
-| `close()` | Kết thúc sử dụng statement, giải phóng tài nguyên tương ứng. | Không thay cho `commit()` hoặc `rollback()`. |
+| `clearParameters()` | Clears currently bound parameter values on `PreparedStatement`. | Does not cancel entries added via `addBatch()`. |
+| `clearBatch()` | Clears the statement's accumulated batch list. | Does not guarantee clearing currently bound parameter values. |
+| `executeBatch()` | Executes the batch and returns result counts. | Does not make statements atomic as a transaction unless transactions are configured. |
+| `close()` | Ends statement use and releases associated resources. | Does not substitute for `commit()` or `rollback()`. |
 
-Trong từng vòng `addBatch()`, **vẫn phải bind đầy đủ các giá trị cho hàng hiện tại**. Nếu bỏ một setter, bộ tham số được thêm vào batch có thể mang giá trị còn lại từ lượt trước.
+Within each `addBatch()` loop iteration, **you must still bind all values for the current row**. Skipping a setter can cause the queued batch entry to carry over values from the previous iteration.
 
-### Hủy batch đang chờ
+### Canceling a pending batch
 
 ```java
 try (PreparedStatement ps = connection.prepareStatement(
@@ -564,10 +564,10 @@ try (PreparedStatement ps = connection.prepareStatement(
     ps.setLong(2, 1001L);
     ps.addBatch();
 
-    // Quyết định nghiệp vụ thay đổi: không thực thi batch vừa tích lũy.
+    // Business decision changed: do not execute the queued batch.
     ps.clearBatch();
 
-    // Nếu muốn thực thi lệnh khác, gán đủ mọi tham số rồi addBatch lại.
+    // To run another command, bind all parameters then addBatch again.
     ps.setInt(1, 7);
     ps.setLong(2, 1002L);
     ps.addBatch();
@@ -576,13 +576,13 @@ try (PreparedStatement ps = connection.prepareStatement(
 }
 ```
 
-Không dùng `clearParameters()` thay cho `clearBatch()` trong tình huống muốn bỏ các lệnh đã xếp vào batch.
+Do not use `clearParameters()` in place of `clearBatch()` when you intend to discard queued batch commands.
 
-### Batch, transaction và lỗi
+### Batches, transactions, and errors
 
-Khi một phần tử batch thất bại, JDBC có thể ném `BatchUpdateException`; tùy driver, những phần tử khác có thể đã được thử thực thi hoặc không. `getUpdateCounts()` có thể chứa các giá trị đặc biệt như `Statement.SUCCESS_NO_INFO` và `Statement.EXECUTE_FAILED`. Không mặc định mọi phần tử đã chạy thành công nếu `executeBatch()` ném lỗi.
+When a batch entry fails, JDBC may throw `BatchUpdateException`; depending on the driver, other entries may or may not have been attempted. `getUpdateCounts()` may contain special values such as `Statement.SUCCESS_NO_INFO` and `Statement.EXECUTE_FAILED`. Do not assume all entries succeeded if `executeBatch()` throws.
 
-Với lô cập nhật cần tính nguyên tử theo nghiệp vụ:
+For a batch requiring business atomicity:
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
@@ -611,122 +611,122 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ```
 
-Đoạn mã mang tính minh họa: `dataSource` là `javax.sql.DataSource` đã được cấu hình, `items` là danh sách các phần tử có phương thức `id()` và `quantity()`. Khi triển khai thật, xác minh database hỗ trợ transaction cho thao tác này, xử lý các update count theo hợp đồng ứng dụng và cân nhắc trạng thái commit không chắc chắn nếu mất kết nối. Nếu một phần tử không tìm thấy hàng, `executeBatch()` có thể vẫn thành công và trả update count bằng `0`; kiểm tra nghiệp vụ vẫn cần thiết.
+This snippet is illustrative: `dataSource` is a configured `javax.sql.DataSource`, and `items` is a list whose elements expose `id()` and `quantity()`. In production, verify the database supports transactions for the operation, inspect update counts per application contract, and account for uncertain commit states on connection loss. If an entry matches no row, `executeBatch()` may still succeed and return an update count of `0`; business validation remains necessary.
 
-## 10. `PreparedStatement` không dùng chung tùy tiện giữa nhiều thread
+## 10. `PreparedStatement` must not be arbitrarily shared across threads
 
-Một `PreparedStatement` là đối tượng có **trạng thái tham số thay đổi** và gắn với một `Connection`. Nếu hai luồng cùng dùng một statement mà không có cơ chế điều phối hợp lệ, một luồng có thể ghi đè tham số giữa lúc luồng kia đang bind hoặc execute.
+A `PreparedStatement` is an object with **mutable parameter state** tied to a single `Connection`. If two threads use the same statement without proper synchronization, one thread can overwrite parameters while the other is binding or executing.
 
-Ví dụ luồng A:
+For example, Thread A:
 
 ```text
 A: setLong(1, 1001)
 A: setString(2, "NEW")
 ```
 
-Trong khi luồng B chen vào:
+While Thread B interleaves:
 
 ```text
 B: setLong(1, 2002)
 B: setString(2, "PAID")
-A: executeQuery()  <-- Bộ tham số có thể đã bị B thay đổi
+A: executeQuery()  <-- Parameter set may have been overwritten by B
 ```
 
-Không dựa vào việc driver “có thể chịu được” để chia sẻ `PreparedStatement` giữa các request. Với ứng dụng web có nhiều request đồng thời:
+Do not rely on a driver "possibly tolerating it" to share a `PreparedStatement` across requests. In a web application with concurrent requests:
 
-1. Dùng một `DataSource` có pooling phù hợp cho toàn ứng dụng.
-2. Mỗi đơn vị công việc **mượn một `Connection`** theo phạm vi cần thiết.
-3. Tạo `PreparedStatement` trong phạm vi connection đó.
-4. Bind đầy đủ tham số, thực thi và đóng `ResultSet`.
-5. Đóng statement và trả connection về pool khi hoàn tất.
+1. Use an appropriately pooled `DataSource` across the application.
+2. Each unit of work **borrows a `Connection`** for its needed scope.
+3. Create the `PreparedStatement` within that connection's scope.
+4. Bind all parameters, execute, and close `ResultSet`.
+5. Close the statement and return the connection to the pool when done.
 
-**Có thể dùng chung một hằng `String` chứa SQL** giữa nhiều luồng; đó là mẫu bất biến. Không suy ra rằng cũng có thể chia sẻ cùng đối tượng `PreparedStatement`.
+**You can safely share a `String` SQL constant** across threads; it is an immutable pattern. Do not infer from that that you can also share the `PreparedStatement` object.
 
-Một `PreparedStatement` được tạo từ `Connection A` không thể đem sang `Connection B` để thực thi. Nếu connection đã đóng hoặc đã được trả về pool, giữ statement của connection đó để dùng vào request sau là lỗi vòng đời. Nếu thư viện pool/driver có **statement cache**, hãy để cơ chế đó quản lý, thay vì tự giữ JDBC objects vượt ra ngoài phạm vi của connection được mượn.
+A `PreparedStatement` created from `Connection A` cannot be taken to `Connection B` for execution. Once a connection is closed or returned to the pool, keeping its statement for a later request is a lifecycle bug. If your pool or driver has a **statement cache**, let that mechanism manage it instead of holding JDBC objects beyond the borrowed connection's scope.
 
-## 11. Hiệu năng: tái sử dụng tiết kiệm gì và giới hạn ở đâu?
+## 11. Performance: what does reuse save and where are its limits?
 
-Việc tái sử dụng `PreparedStatement` có thể giảm số lần tạo đối tượng Java và một phần công việc phân tích/chuẩn bị SQL, nhất là khi thực thi cùng SQL nhiều lần. Tuy nhiên, **không có bảo đảm mọi driver đều chuẩn bị server-side một lần rồi dùng lại cùng plan mãi mãi**.
+Reusing a `PreparedStatement` can reduce Java object allocations and some SQL parsing/preparation work, especially when running the same SQL many times. However, **there is no guarantee every driver prepares server-side once and reuses the same plan forever**.
 
-Tùy hệ quản trị và driver:
+Depending on the DBMS and driver:
 
-- `prepareStatement()` có thể chỉ tạo đối tượng phía client hoặc thực sự trao đổi với server.
-- Driver có thể bắt đầu dùng server-side prepared statement sau một số lần thực thi hoặc theo cấu hình.
-- Database có thể lập kế hoạch lại hoặc chọn cách tối ưu theo giá trị tham số.
-- Driver hoặc connection pool có thể có cơ chế cache statement, nhưng không phải lúc nào cũng bật.
-- Chất lượng index, thiết kế SQL, số hàng trả về, network và transaction có thể chi phối thời gian lớn hơn phần chuẩn bị.
+- `prepareStatement()` may only create a client-side object or actually communicate with the server.
+- A driver may switch to server-side prepared statements only after a number of executions or per configuration.
+- The database may replan or optimize differently depending on parameter values.
+- The driver or connection pool may have a statement cache, though it is not always enabled.
+- Index quality, SQL design, returned row count, network, and transactions often dominate execution time over preparation.
 
-### Mô hình so sánh
+### Comparison model
 
 ```text
-Mỗi lượt tạo statement mới:
-    prepare -> bind -> execute -> đọc kết quả -> close
-    prepare -> bind -> execute -> đọc kết quả -> close
-    prepare -> bind -> execute -> đọc kết quả -> close
+Creating a new statement every run:
+    prepare -> bind -> execute -> read results -> close
+    prepare -> bind -> execute -> read results -> close
+    prepare -> bind -> execute -> read results -> close
 
-Tái sử dụng trong cùng phạm vi:
+Reusing within the same scope:
     prepare
-       -> bind bộ 1 -> execute -> đọc/đóng kết quả
-       -> bind bộ 2 -> execute -> đọc/đóng kết quả
-       -> bind bộ 3 -> execute -> đọc/đóng kết quả
+       -> bind set 1 -> execute -> read/close results
+       -> bind set 2 -> execute -> read/close results
+       -> bind set 3 -> execute -> read/close results
     close
 ```
 
-Mô hình thể hiện số thao tác tạo đối tượng giảm đi. Nó **không đồng nghĩa mọi lần `execute` sau chỉ tốn thời gian SQL**; driver và database có thể vẫn cần truyền/giải mã tham số, thực hiện tối ưu hay xử lý khác.
+This model shows reduced object creation. It **does not imply subsequent `execute` calls incur only pure SQL execution time**; the driver and database may still need to transmit/decode parameters, optimize, or perform other work.
 
-### Khi nào lợi ích đáng đo?
+### When are benefits worth measuring?
 
-- Vòng lặp chạy một mẫu `INSERT`/`UPDATE` nhiều lần.
-- Một đơn vị công việc cần lặp lại cùng `SELECT` với nhiều ID.
-- Một ứng dụng có kết nối đang được mượn từ pool và có thể tái sử dụng statement trong phạm vi công việc.
-- SQL có chi phí chuẩn bị đáng kể và driver hỗ trợ một mức độ caching/prepare hữu ích.
+- Loops running an `INSERT`/`UPDATE` template many times.
+- A unit of work repeating the same `SELECT` for many IDs.
+- An application holding a borrowed pooled connection and reusing a statement within that unit of work.
+- SQL with significant preparation cost where the driver offers useful caching/preparation.
 
-Cần đo **thông lượng**, **p95/p99 latency**, số lần prepare/execute, thời gian DB thực thi và sử dụng tài nguyên; tránh đánh giá chỉ dựa vào số lần gọi `prepareStatement()` trên source code.
+Measure **throughput**, **p95/p99 latency**, prepare/execute counts, DB execution time, and resource usage; avoid judging solely by `prepareStatement()` call counts in source code.
 
-## 12. Khi nào nên đóng hoặc tạo lại `PreparedStatement`?
+## 12. When should you close or recreate a `PreparedStatement`?
 
-`PreparedStatement` nên được đóng khi hết đơn vị công việc, đổi mẫu SQL, không còn nhu cầu thực thi hoặc connection sắp được đóng/trả về pool.
+A `PreparedStatement` should be closed when the unit of work ends, the SQL template changes, it is no longer needed, or the connection is about to close or return to the pool.
 
-| Tình huống | Quyết định gợi ý | Lý do |
+| Scenario | Recommended Decision | Reason |
 | --- | --- | --- |
-| Cùng SQL, nhiều ID trong một vòng lặp | Tái sử dụng một statement trong phạm vi vòng lặp. | Giảm thao tác prepare và cho phép bind lại. |
-| Mỗi request có SQL khác hẳn | Tạo statement theo đúng mẫu SQL của request. | Không thể đổi mẫu SQL bằng `setXXX()`. |
-| Mượn connection từ pool cho một request | Đóng statement trước khi trả connection. | Giữ đúng ownership và tránh giữ handle quá vòng đời. |
-| Cần hai `ResultSet` mở đồng thời | Dùng các statement riêng phù hợp hoặc vật hóa kết quả. | Một statement thường quản lý một result set hiện tại. |
-| Nhiều thread/request đồng thời | Mỗi phạm vi sử dụng có statement riêng. | Tránh tranh chấp trạng thái tham số. |
-| Bind LOB/stream lớn | Xem xét `clearParameters()` và đóng tài nguyên liên quan đúng lúc. | Có thể giảm thời gian giữ bộ đệm/stream. |
-| Cần hủy batch đã tích lũy | Gọi `clearBatch()`. | `clearParameters()` không thay cho hủy batch. |
+| Same SQL, many IDs in a loop | Reuse one statement within the loop scope. | Reduces prepare overhead and allows rebinding. |
+| Each request has completely different SQL | Create statement for the request's SQL template. | Cannot swap SQL template using `setXXX()`. |
+| Borrowed pooled connection for a request | Close statement before returning connection. | Preserves ownership and avoids holding handles past scope. |
+| Need two `ResultSet`s open concurrently | Use separate statements or materialize results. | One statement normally manages one active result set. |
+| Multiple concurrent threads/requests | Each execution scope uses its own statement. | Prevents parameter state contention. |
+| Binding large LOBs/streams | Consider `clearParameters()` and closing associated resources promptly. | Can reduce buffer/stream retention time. |
+| Need to cancel queued batch | Call `clearBatch()`. | `clearParameters()` does not discard batches. |
 
-Việc giữ statement mở vô thời hạn cũng có chi phí: driver/server có thể dành handle, metadata, cache hoặc tài nguyên cho nó. Vì vậy, không tối ưu theo hướng “chuẩn bị một lần cho toàn vòng đời ứng dụng” nếu statement gắn với connection có vòng đời ngắn hoặc thay đổi liên tục.
+Keeping statements open indefinitely also has costs: the driver/server may hold handles, metadata, caches, or resources for them. Therefore, do not optimize by "preparing once for the entire application lifetime" when statements are tied to short-lived or changing connections.
 
-## 13. Lỗi thường gặp và cách sửa
+## 13. Common errors and fixes
 
-| Triệu chứng | Nguyên nhân có thể | Cách khắc phục |
+| Symptom | Possible Cause | Fix |
 | --- | --- | --- |
-| Lượt thứ hai trả kết quả theo status trước đó | Chỉ thay `customer_id` nhưng không gán lại `status`. | Gán mọi tham số trong mỗi lượt. |
-| Dữ liệu được cập nhật theo ID cũ | Bỏ quên setter của tham số `WHERE`. | Bind đầy đủ, kiểm tra số hàng và transaction. |
-| Gọi `clearParameters()` rồi `executeQuery()` lỗi thiếu tham số | Chưa gán lại đủ vị trí sau khi xóa. | Bind lại theo thứ tự SQL và số placeholder. |
-| Gán `NULL` nhưng truy vấn không trả hàng | Dùng `column = NULL` trong `WHERE`. | Thiết kế điều kiện `IS NULL` hoặc bỏ bộ lọc bằng SQL khác. |
-| `clearParameters()` nhưng batch cũ vẫn còn | Nhầm với `clearBatch()`. | Dùng đúng API theo trạng thái muốn xóa. |
-| `getResultSet()` của lượt trước không đọc được | Statement đã execute lần mới và đóng kết quả cũ. | Đóng/đọc hết `ResultSet` trước khi tái thực thi. |
-| Hai request có tham số lẫn nhau | Cùng chia sẻ một `PreparedStatement` có trạng thái giữa các thread. | Đưa statement vào phạm vi connection/request; không dùng chung trực tiếp. |
-| `PreparedStatement` bị lỗi khi dùng sau khi trả connection về pool | Statement đã hết vòng đời hoặc connection không còn thuộc request. | Tạo lại statement từ connection hiện hành. |
-| Kết quả sai khi có hai dấu `?` cho cùng một giá trị | Chỉ bind một vị trí. | Bind từng placeholder theo chỉ số bắt đầu từ 1. |
-| Thấy nhiều lần prepare dù có dùng một statement | Driver/server có chính sách prepare/cache riêng. | Đọc tài liệu driver, đo thực tế trước khi tối ưu. |
+| Second run returns results for previous status | Changed `customer_id` without rebinding `status`. | Bind all parameters on every run. |
+| Data updated using an old ID | Forgot setter for a `WHERE` parameter. | Bind completely, verify row counts and transactions. |
+| Calling `clearParameters()` then `executeQuery()` fails with missing parameter | Did not rebind all positions after clearing. | Rebind matching SQL order and placeholder count. |
+| Bound `NULL` but query returns no rows | Used `column = NULL` in `WHERE`. | Use `IS NULL` or omit the filter in a separate SQL template. |
+| `clearParameters()` called yet old batch still runs | Confused with `clearBatch()`. | Use the API matching the state you want to clear. |
+| Cannot read previous run's `ResultSet` | Statement executed again and closed the old result set. | Read and close `ResultSet` before re-executing. |
+| Two requests mix up parameters | Shared one stateful `PreparedStatement` across threads. | Scope statements per connection/request; never share directly. |
+| `PreparedStatement` fails after connection returned to pool | Statement outlived its scope or connection no longer belongs to request. | Recreate statement from the active connection. |
+| Wrong results when two `?` marks share one value | Bound only one position. | Bind every placeholder using 1-based indices. |
+| Multiple prepares observed despite using one statement | Driver/server has its own prepare/cache policy. | Consult driver docs and measure before optimizing. |
 
-### Có thể dùng `ParameterMetaData` để đếm vị trí không?
+### Can `ParameterMetaData` be used to count positions?
 
-JDBC cung cấp `PreparedStatement.getParameterMetaData()` và `ParameterMetaData.getParameterCount()`, nhưng mức hỗ trợ metadata, khả năng suy ra kiểu và chi phí truy vấn có thể khác nhau giữa các driver. Đây là công cụ trợ giúp khi cần chẩn đoán, **không thay cho việc thiết kế SQL và bind theo hợp đồng đã biết**.
+JDBC offers `PreparedStatement.getParameterMetaData()` and `ParameterMetaData.getParameterCount()`, though metadata support, type inference, and query cost vary across drivers. It is a diagnostic helper, **not a substitute for designing SQL and binding against a known contract**.
 
-### Bảo mật
+### Security
 
-`PreparedStatement` giúp phân biệt **giá trị dữ liệu** với cấu trúc SQL khi bind bằng `?`, giảm nguy cơ SQL injection. Nhưng nó không thay thế **kiểm tra quyền**: nếu một tham số định danh tenant bị giữ từ request trước hoặc được lấy từ nguồn không đáng tin cậy, vẫn có thể xuất hiện lỗi truy cập sai phạm vi.
+`PreparedStatement` separates **data values** from SQL structure when binding via `?`, reducing SQL injection risk. However, it does not replace **authorization checks**: if a tenant ID or permission parameter persists from an earlier request or comes from an untrusted source, unauthorized data access can still occur.
 
-Bảo đảm luôn xác minh quyền với ngữ cảnh xác thực hiện hành, tạo ranh giới sở hữu statement rõ ràng, tránh log dữ liệu bí mật của tham số và kiểm soát cả số hàng `UPDATE`/`DELETE` tác động.
+Always verify permissions against the active authenticated context, define clear statement ownership boundaries, avoid logging sensitive parameter values, and validate affected row counts for `UPDATE`/`DELETE`.
 
-## 14. Ví dụ đầy đủ: tìm kiếm nhiều bộ lọc và kiểm soát tham số cũ
+## 14. Complete example: multi-filter search and managing stale parameters
 
-Ví dụ dùng JDBC API chuẩn, `DataSource` và một phương thức repository thực thi cùng SQL nhiều lần. Bảng `orders` có ít nhất `id`, `customer_id`, `status`, `total_amount`. Java 11+ được dùng ở đoạn sau (không cần `record`).
+This example uses standard JDBC APIs, `DataSource`, and a repository method running the same SQL repeatedly. The `orders` table has at least `id`, `customer_id`, `status`, and `total_amount`. Java 11+ is used below (no `record` needed).
 
 ```java
 import java.sql.Connection;
@@ -753,7 +753,7 @@ public final class OrderSearchService {
              PreparedStatement ps = connection.prepareStatement(sql)) {
 
             for (long customerId : customerIds) {
-                // Không phụ thuộc vào tham số từ lượt trước.
+                // Do not depend on parameters from the previous iteration.
                 ps.setLong(1, customerId);
                 ps.setString(2, requiredStatus);
 
@@ -773,61 +773,61 @@ public final class OrderSearchService {
 }
 ```
 
-**Điều kiện sử dụng ví dụ:** `dataSource` đã được cấu hình với JDBC driver, tài khoản và URL đúng; `requiredStatus` là một trạng thái hợp lệ, không `null` nếu SQL dùng `status = ?`; người gọi có quyền truy cập những `customerId` được yêu cầu.
+**Preconditions for the example:** `dataSource` is configured with the proper JDBC driver, credentials, and URL; `requiredStatus` is a valid status, non-null when SQL uses `status = ?`; the caller is authorized to access the requested `customerIds`.
 
-Những đặc điểm:
+Key characteristics:
 
-1. `PreparedStatement` được tạo **một lần** trong phạm vi một connection.
-2. Mỗi vòng lặp gán lại **cả `customer_id` lẫn `status`**.
-3. `ResultSet` được đọc và đóng trước vòng lặp tiếp theo.
-4. `PreparedStatement` và `Connection` đều đóng bằng `try-with-resources`.
-5. Nếu `DataSource` có pooling, đóng connection thường trả nó về pool sau khi xong công việc.
+1. `PreparedStatement` is created **once** within a single connection's scope.
+2. Each loop iteration rebinds **both `customer_id` and `status`**.
+3. `ResultSet` is read and closed before the next iteration.
+4. `PreparedStatement` and `Connection` are both closed via `try-with-resources`.
+5. If `DataSource` is pooled, closing the connection typically returns it to the pool once work completes.
 
-Không tái sử dụng đối tượng `OrderSearchService` theo cách lưu một `PreparedStatement` trong field toàn cục; dịch vụ chỉ giữ `DataSource`, còn mỗi phương thức tạo statement trong phạm vi tài nguyên cụ thể.
+Do not reuse `OrderSearchService` by storing a `PreparedStatement` in a global field; the service only holds the `DataSource`, while each method creates statements within a bounded resource scope.
 
-## 15. Bài tập thực hành
+## 15. Practice exercises
 
-1. **Quan sát tham số còn hiệu lực:** dùng một `PreparedStatement` có `WHERE customer_id = ? AND status = ?`. Ở lần 1, bind hai vị trí; lần 2 chỉ đổi vị trí 1. So sánh kết quả và giải thích tham số nào được giữ lại.
-2. **Khắc phục lỗi:** sửa ví dụ sao cho mọi lần `executeQuery()` đều có `setLong(1, ...)` và `setString(2, ...)`, kể cả khi status không đổi.
-3. **`clearParameters()`:** gọi phương thức này giữa hai lượt, thử thực thi khi chưa bind lại đầy đủ, quan sát `SQLException`; sau đó bind đủ và chạy lại.
-4. **`NULL` và bộ lọc tùy chọn:** so sánh `status = ?` với tham số `NULL` và phiên bản SQL bỏ điều kiện `status`. Giải thích vì sao kết quả khác nhau.
-5. **Batch:** tạo ba bộ tham số `INSERT` rồi gọi `addBatch()`. Dùng `clearBatch()` trước `executeBatch()` để hủy lượt thêm trước đó, đối chiếu với `clearParameters()`.
-6. **Vòng đời:** giữ `ResultSet` của lần `executeQuery()` đầu, thực thi lại statement và quan sát lỗi khi đọc kết quả cũ; sửa bằng `try-with-resources` trong từng lượt.
-7. **Connection pool:** trình bày vì sao nên chia sẻ `DataSource` giữa các request nhưng không nên lưu một `PreparedStatement` dùng chung giữa nhiều thread.
-8. **Đo hiệu năng:** chạy 1.000 thao tác cùng mẫu SQL trên database thử nghiệm, so sánh việc chuẩn bị mới mỗi lần với tái sử dụng trong một phạm vi connection; đo thời gian và giải thích tại sao kết quả tùy driver/database.
+1. **Observe persistent parameters:** use a `PreparedStatement` with `WHERE customer_id = ? AND status = ?`. On run 1, bind both positions; on run 2, change only position 1. Compare results and explain which parameter persisted.
+2. **Fix the bug:** modify the snippet so every `executeQuery()` call has both `setLong(1, ...)` and `setString(2, ...)`, even when status does not change.
+3. **`clearParameters()`:** call this method between two runs, try executing without rebinding everything, observe the `SQLException`, then bind all parameters and run again.
+4. **`NULL` and optional filters:** compare `status = ?` with a `NULL` parameter against an SQL version omitting the `status` condition. Explain why the results differ.
+5. **Batching:** create three `INSERT` parameter sets and call `addBatch()`. Call `clearBatch()` before `executeBatch()` to discard the earlier entries, and contrast with `clearParameters()`.
+6. **Lifecycle:** hold onto the `ResultSet` from the first `executeQuery()`, re-execute the statement, and observe the failure when reading the old results; fix using per-iteration `try-with-resources`.
+7. **Connection pool:** explain why a `DataSource` should be shared across requests while a `PreparedStatement` should not be stored and shared across threads.
+8. **Measure performance:** run 1,000 operations of the same SQL template on a test database, comparing preparing fresh each time vs. reusing within a connection scope; measure elapsed time and explain why results depend on driver/database.
 
-## 16. Tự kiểm tra kiến thức
+## 16. Self-check
 
-**Hỏi:** Sau `executeQuery()`, các giá trị đã bind có tự động trở về trạng thái “chưa gán” không?
+**Question:** After `executeQuery()`, do bound values automatically reset to "unbound"?
 
-**Đáp:** Không nên giả định như vậy. Theo cách dùng chuẩn, giá trị còn hiệu lực cho những lần thực thi tiếp theo cho đến khi được thay thế hoặc xóa; vì thế cần bind rõ ràng.
+**Answer:** Do not assume so. Under standard usage, values remain active for subsequent executions until replaced or cleared; therefore bind explicitly.
 
-**Hỏi:** Nếu cùng SQL có hai dấu `?`, gọi một lần `setString(1, value)` có đặt cả hai không?
+**Question:** If SQL has two `?` marks, does one `setString(1, value)` call set both?
 
-**Đáp:** Không. Mỗi marker có chỉ số riêng, bắt đầu từ 1; vị trí 2 cần setter tương ứng.
+**Answer:** No. Each marker has its own index starting at 1; position 2 requires its own setter call.
 
-**Hỏi:** `clearParameters()` có tương đương `setNull()` cho mọi vị trí không?
+**Question:** Is `clearParameters()` equivalent to calling `setNull()` for every position?
 
-**Đáp:** Không. `clearParameters()` xóa các giá trị đang bind; `setNull(index, sqlType)` bind một giá trị SQL `NULL` cụ thể cho một vị trí.
+**Answer:** No. `clearParameters()` removes bound values; `setNull(index, sqlType)` binds a specific SQL `NULL` value to a position.
 
-**Hỏi:** `clearParameters()` có xóa các phần tử đã gọi `addBatch()` không?
+**Question:** Does `clearParameters()` remove entries queued via `addBatch()`?
 
-**Đáp:** Không. Để hủy batch, dùng `clearBatch()`.
+**Answer:** No. To discard a batch, call `clearBatch()`.
 
-**Hỏi:** Có thể tái sử dụng một `PreparedStatement` trên một connection khác hoặc sau khi connection đã trả về pool không?
+**Question:** Can you reuse a `PreparedStatement` on another connection or after the connection has been returned to the pool?
 
-**Đáp:** Không. Statement gắn với connection đã tạo ra nó và phải được quản lý trong vòng đời hợp lệ của connection đó.
+**Answer:** No. A statement is tied to the connection that created it and must be managed within that connection's valid lifecycle.
 
-**Hỏi:** Tại sao `PreparedStatement` đã bind tham số vẫn có thể gây lỗi bảo mật?
+**Question:** Why can a `PreparedStatement` with properly bound parameters still cause a security bug?
 
-**Đáp:** Nếu ứng dụng dùng sai mã tenant/quyền do giữ tham số cũ, hoặc không kiểm tra quyền với ngữ cảnh hiện hành, dữ liệu có thể bị truy cập sai dù câu SQL dùng placeholder an toàn trước injection.
+**Answer:** If the application uses a wrong tenant/permission ID due to retaining a stale parameter, or fails to validate permissions against the current context, unauthorized data access can still happen even though the SQL uses placeholders safe from injection.
 
-## Ghi nhớ
+## Takeaway
 
-- `PreparedStatement` phù hợp khi **cùng mẫu SQL** được thực thi nhiều lần trên **cùng một connection** đang còn hiệu lực.
-- **Tham số đã bind thường được giữ lại** giữa các lượt thực thi; bỏ qua một setter có thể làm lần sau sử dụng giá trị cũ.
-- Cách dễ bảo trì nhất là **gán đủ mọi tham số trước mỗi lần `executeQuery()`, `executeUpdate()` hoặc `execute()`**.
-- `clearParameters()` xóa giá trị tham số hiện tại; muốn bind SQL `NULL` dùng `setNull()` phù hợp; muốn hủy danh sách batch dùng **`clearBatch()`**.
-- Đọc và đóng `ResultSet` của lượt trước trước khi gọi thực thi tiếp theo; đóng statement và connection theo phạm vi sở hữu.
-- Không chia sẻ `PreparedStatement` có trạng thái giữa các thread hoặc request; chia sẻ `DataSource` và mẫu SQL khi phù hợp.
-- Lợi ích hiệu năng thực tế tùy driver, database, cơ chế cache và workload; việc giữ statement mở lâu không mặc nhiên tốt hơn quản lý vòng đời rõ ràng.
+- `PreparedStatement` is suited when the **same SQL template** executes repeatedly on the **same active connection**.
+- **Bound parameters generally persist** across executions; skipping a setter can cause the next run to use stale values.
+- The most maintainable practice is to **bind all parameters before every `executeQuery()`, `executeUpdate()`, or `execute()`**.
+- `clearParameters()` clears current parameter values; to bind SQL `NULL`, use `setNull()` appropriately; to discard queued batches, use **`clearBatch()`**.
+- Read and close the previous `ResultSet` before the next execution; close statements and connections according to ownership scope.
+- Never share stateful `PreparedStatement` instances across threads or requests; share `DataSource` and SQL templates where appropriate.
+- Actual performance gains depend on the driver, database, caching, and workload; keeping statements open long-term is not automatically better than clear lifecycle management.

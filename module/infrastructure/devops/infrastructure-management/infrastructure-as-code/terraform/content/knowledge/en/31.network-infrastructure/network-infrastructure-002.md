@@ -1,31 +1,31 @@
-# Thiết kế đầu vào CIDR và kiểm tra quan hệ giữa các dải mạng
+# Designing CIDR Inputs and Checking Relationships Between Network Ranges
 
-## 1. Vì sao phải thiết kế CIDR trước khi tạo network?
+## 1. Why Design CIDRs Before Creating Networks?
 
-CIDR (Classless Inter-Domain Routing) mô tả một dải địa chỉ IP bằng địa chỉ mạng và độ dài prefix. Trong Terraform, CIDR thường được dùng để khai báo VPC/VNet, subnet, route, security rule, peering và nhiều tài nguyên mạng khác.
+CIDR (Classless Inter-Domain Routing) describes an IP address range using a network address and a prefix length. In Terraform, CIDRs are commonly used to declare VPCs/VNets, subnets, routes, security rules, peering, and many other network resources.
 
-Thiết kế CIDR không chỉ là chọn một dải IP còn trống. Các dải mạng phải có quan hệ rõ ràng để những hệ thống cần liên lạc có thể định tuyến được:
+CIDR design is not merely picking an unused IP range. Network ranges must have clear relationships so systems that need to communicate can route properly:
 
-- Subnet phải nằm trong dải mạng cha.
-- Các subnet cùng cấp cần không chồng lấn.
-- Các VPC/VNet kết nối qua peering, VPN hoặc transit gateway cần có dải tương thích.
-- Dải pod và service của Kubernetes không được xung đột với mạng node hoặc mạng doanh nghiệp.
-- Địa chỉ dành cho tương lai cần được dự phòng để mở rộng mà không phải đánh lại toàn bộ sơ đồ.
-- Dải IPv4 và IPv6 cần được quản lý riêng theo quy tắc của từng giao thức.
+- Subnets must reside within the parent network range.
+- Peer subnets at the same level must not overlap.
+- VPCs/VNets connected via peering, VPN, or transit gateway must have compatible ranges.
+- Kubernetes pod and service ranges must not conflict with node networks or corporate networks.
+- Future address space must be reserved for growth without renumbering the entire layout.
+- IPv4 and IPv6 ranges must be managed separately according to each protocol's rules.
 
-Nếu chọn CIDR không phù hợp, hệ thống có thể gặp lỗi route, không kết nối được qua peering/VPN, không thể mở rộng subnet hoặc phải di chuyển workload sang dải địa chỉ mới. Di chuyển địa chỉ mạng thường ảnh hưởng nhiều resource và có thể gây gián đoạn dịch vụ.
+If an inappropriate CIDR is chosen, the system may experience routing errors, fail to connect over peering/VPN, be unable to expand subnets, or have to migrate workloads to a new address range. Renumbering network addresses typically affects many resources and can cause service disruption.
 
-Vì vậy, CIDR nên được xem là một phần của kiến trúc và hợp đồng đầu vào của module Terraform. Module cần kiểm tra định dạng, prefix, quan hệ cha-con và quy tắc phân bổ trước khi tạo tài nguyên.
+Therefore, CIDRs should be treated as part of the architecture and the input contract of a Terraform module. Modules should validate format, prefixes, parent-child relationships, and allocation rules before creating resources.
 
-## 2. Cấu trúc của một CIDR
+## 2. Structure of a CIDR
 
-Một CIDR có dạng:
+A CIDR has the form:
 
 ~~~text
 <network-address>/<prefix-length>
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~text
 10.40.0.0/16
@@ -34,48 +34,48 @@ Ví dụ:
 2001:db8:1200:1::/64
 ~~~
 
-Prefix length cho biết số bit dành cho phần network. Phần bit còn lại biểu diễn địa chỉ host trong dải.
+The prefix length indicates the number of bits dedicated to the network portion. The remaining bits represent host addresses within the range.
 
-Với IPv4 có 32 bit:
+With 32-bit IPv4:
 
-- `10.40.0.0/16`: 16 bit network, 16 bit host.
-- `10.40.10.0/24`: 24 bit network, 8 bit host.
-- `10.40.10.0/28`: 28 bit network, 4 bit host.
+- `10.40.0.0/16`: 16 network bits, 16 host bits.
+- `10.40.10.0/24`: 24 network bits, 8 host bits.
+- `10.40.10.0/28`: 28 network bits, 4 host bits.
 
-Với IPv6 có 128 bit:
+With 128-bit IPv6:
 
-- `2001:db8:1200::/48`: 48 bit prefix, 80 bit còn lại.
-- `2001:db8:1200:1::/64`: 64 bit prefix, 64 bit interface identifier.
+- `2001:db8:1200::/48`: 48 prefix bits, 80 remaining bits.
+- `2001:db8:1200:1::/64`: 64 prefix bits, 64 interface identifier bits.
 
-Prefix càng lớn thì dải càng nhỏ. Ví dụ `/24` có ít địa chỉ hơn `/16`; `/28` nhỏ hơn `/24`.
+A larger prefix length means a smaller range. For example, `/24` has fewer addresses than `/16`; `/28` is smaller than `/24`.
 
-## 3. Tính số địa chỉ từ prefix
+## 3. Calculating Address Count from Prefix
 
-Với IPv4, tổng số địa chỉ trong một CIDR là:
+For IPv4, the total number of addresses in a CIDR is:
 
 $$
 2^{32-p}
 $$
 
-Trong đó p là prefix length.
+Where p is the prefix length.
 
-| CIDR | Tổng địa chỉ IPv4 | Ghi chú |
+| CIDR | Total IPv4 addresses | Notes |
 |---|---:|---|
-| `10.40.0.0/16` | 65.536 | Dải lớn, có thể chia thành nhiều subnet |
-| `10.40.0.0/20` | 4.096 | 16 subnet /24 tương đương |
-| `10.40.0.0/24` | 256 | Thường dùng cho một subnet workload |
-| `10.40.0.0/26` | 64 | Phù hợp subnet nhỏ nếu provider cho phép |
-| `10.40.0.0/28` | 16 | Dải nhỏ, cần kiểm tra giới hạn dịch vụ |
+| `10.40.0.0/16` | 65,536 | Large range, can be split into many subnets |
+| `10.40.0.0/20` | 4,096 | Equivalent to 16 `/24` subnets |
+| `10.40.0.0/24` | 256 | Commonly used for a workload subnet |
+| `10.40.0.0/26` | 64 | Suitable for small subnets if provider allows |
+| `10.40.0.0/28` | 16 | Small range, check service limits |
 
-Trong mạng IPv4 truyền thống, network address và broadcast address không được gán cho host thông thường. Một số cloud provider còn giữ lại thêm địa chỉ cho gateway, DNS hoặc mục đích nội bộ. Do đó, số địa chỉ dùng được thực tế phụ thuộc nền tảng.
+In traditional IPv4 networking, the network address and broadcast address are not assigned to regular hosts. Some cloud providers also reserve additional addresses for gateways, DNS, or internal purposes. Therefore, the actual usable address count depends on the platform.
 
-Không lấy tổng số địa chỉ CIDR làm số workload có thể triển khai. Hãy kiểm tra quy tắc reserve address, giới hạn prefix và yêu cầu của dịch vụ trên cloud provider đang sử dụng.
+Do not equate the total CIDR address count with the number of deployable workloads. Check address reservation rules, prefix limits, and service requirements on the cloud provider in use.
 
-IPv6 không có broadcast theo cách của IPv4. Cách tính và quy tắc cấp phát cũng khác; không áp dụng phép trừ network/broadcast của IPv4 cho IPv6.
+IPv6 does not use broadcast in the IPv4 manner. Calculation and allocation rules also differ; do not apply IPv4 network/broadcast subtraction to IPv6.
 
-## 4. Phân biệt CIDR cha và CIDR con
+## 4. Distinguishing Parent CIDR and Child CIDR
 
-Một dải mạng lớn có thể được chia thành nhiều dải nhỏ hơn. Ví dụ:
+A large network range can be divided into smaller ranges. For example:
 
 ~~~text
 VPC:          10.40.0.0/16
@@ -86,73 +86,73 @@ Private AZ-b: 10.40.11.0/24
 Database:     10.40.20.0/24
 ~~~
 
-Các subnet con cần nằm hoàn toàn trong dải VPC cha. Một subnet `10.41.0.0/24` không thuộc `10.40.0.0/16`, dù prefix length của nó nhỏ hơn.
+Child subnets must sit completely inside the parent VPC range. A subnet `10.41.0.0/24` does not belong to `10.40.0.0/16`, even though its prefix length is larger (a smaller block).
 
-Với CIDR cùng độ dài prefix, các subnet có network address khác nhau theo đúng ranh giới prefix sẽ là các block riêng. Với prefix khác nhau, cần kiểm tra quan hệ bao chứa: `10.40.0.0/16` bao phủ `10.40.10.0/24`, nhưng `10.40.10.0/24` không bao phủ `10.40.0.0/16`.
+For CIDRs with the same prefix length, subnets with distinct network addresses aligned on prefix boundaries are separate blocks. For different prefix lengths, check containment: `10.40.0.0/16` covers `10.40.10.0/24`, whereas `10.40.10.0/24` does not cover `10.40.0.0/16`.
 
-Không suy ra quan hệ cha-con chỉ bằng cách nhìn vài octet đầu. Hãy dùng phép tính CIDR hoặc công cụ IPAM/policy để xác minh.
+Do not infer parent-child relationships merely by looking at the first few octets. Use CIDR math or IPAM/policy tools to verify.
 
-## 5. Các dải IPv4 private và những dải cần lưu ý
+## 5. Private IPv4 Ranges and Ranges Requiring Attention
 
-Ba dải private IPv4 thường dùng theo RFC 1918:
+Three common private IPv4 ranges per RFC 1918:
 
-| Dải | Prefix | Phạm vi |
+| Range | Prefix | Scope |
 |---|---|---|
 | `10.0.0.0 - 10.255.255.255` | `10.0.0.0/8` | Private |
 | `172.16.0.0 - 172.31.255.255` | `172.16.0.0/12` | Private |
 | `192.168.0.0 - 192.168.255.255` | `192.168.0.0/16` | Private |
 
-Một dải thường bị nhầm là `100.64.0.0/10`, dải shared address dùng cho carrier-grade NAT theo RFC 6598. Đây không phải một trong ba dải RFC 1918. Trước khi sử dụng, cần kiểm tra khả năng xung đột với ISP, VPN hoặc hệ thống kết nối bên ngoài.
+A commonly confused range is `100.64.0.0/10`, the shared address space used for carrier-grade NAT per RFC 6598. It is not one of the three RFC 1918 ranges. Before using it, check for potential conflicts with ISPs, VPNs, or external connected systems.
 
-Dùng dải private không tự bảo đảm không trùng. Nhiều tổ chức chọn `10.0.0.0/16` cho mọi VPC và sau đó gặp xung đột khi kết nối qua VPN hoặc transit network.
+Using a private range does not automatically guarantee uniqueness. Many organizations pick `10.0.0.0/16` for every VPC and later run into conflicts when connecting via VPN or transit networks.
 
-Hãy xem toàn bộ không gian địa chỉ của tổ chức, bao gồm data center, chi nhánh, cloud account, cluster, đối tác và mạng người dùng trước khi cấp dải mới.
+Review the organization's entire address space—including data centers, branch offices, cloud accounts, clusters, partners, and user networks—before allocating new ranges.
 
-## 6. IPv6 và quy tắc phân bổ riêng
+## 6. IPv6 and Separate Allocation Rules
 
-IPv6 có không gian địa chỉ rất lớn nhưng vẫn cần thiết kế phân cấp và tránh xung đột.
+IPv6 has a very large address space but still requires hierarchical design and conflict avoidance.
 
-Một số loại địa chỉ:
+Some address types:
 
-- Global unicast thường thuộc `2000::/3`.
-- Unique local address thuộc `fc00::/7`.
-- Link-local thuộc `fe80::/10`.
-- Documentation prefix `2001:db8::/32` dành cho ví dụ tài liệu, không dùng làm địa chỉ production.
+- Global unicast typically falls within `2000::/3`.
+- Unique local addresses fall within `fc00::/7`.
+- Link-local falls within `fe80::/10`.
+- Documentation prefix `2001:db8::/32` is reserved for documentation examples, not for production addresses.
 
-Một subnet IPv6 trong nhiều kiến trúc thường dùng prefix /64, đặc biệt khi cần SLAAC. Tuy nhiên, yêu cầu cụ thể phụ thuộc cloud provider, loại subnet và dịch vụ.
+An IPv6 subnet in many architectures typically uses a `/64` prefix, especially when SLAAC is required. However, specific requirements depend on the cloud provider, subnet type, and services.
 
-Không giả định mọi hàm CIDR, policy hoặc provider xử lý IPv4 và IPv6 giống nhau. Cần xác định module nhận một giao thức hay cả hai, validate riêng từng loại và tránh dùng hàm IPv4-only cho IPv6.
+Do not assume all CIDR functions, policies, or providers treat IPv4 and IPv6 identically. Define whether a module accepts one protocol or both, validate each type separately, and avoid using IPv4-only functions for IPv6.
 
-Ví dụ biến IPv6:
+Example IPv6 variable:
 
 ~~~hcl
 variable "ipv6_subnet_cidr" {
-  description = "CIDR IPv6 của subnet"
+  description = "IPv6 CIDR of the subnet"
   type        = string
 
   validation {
     condition = can(cidrhost(var.ipv6_subnet_cidr, 0)) &&
       can(regex(":", var.ipv6_subnet_cidr)) &&
       try(tonumber(split("/", var.ipv6_subnet_cidr)[1]) == 64, false)
-    error_message = "ipv6_subnet_cidr phải là một CIDR IPv6 hợp lệ với prefix /64."
+    error_message = "ipv6_subnet_cidr must be a valid IPv6 CIDR with a /64 prefix."
   }
 }
 ~~~
 
-Ví dụ trên kiểm tra CIDR có thể được xử lý, có dấu hiệu định dạng IPv6 và dùng prefix /64 theo yêu cầu của module minh họa. Nếu provider hoặc kiến trúc yêu cầu prefix khác, hãy thay điều kiện /64 bằng giới hạn đã được xác nhận. Kiểm tra này không thay thế việc xác minh allocation với IPAM.
+The example above checks that the CIDR can be parsed, shows IPv6 formatting, and uses a `/64` prefix as required by the illustrative module. If your provider or architecture requires a different prefix, replace the `/64` condition with the confirmed constraint. This check does not replace verifying the allocation against IPAM.
 
-## 7. Lập kế hoạch địa chỉ theo tầng
+## 7. Hierarchical Address Planning
 
-Một sơ đồ địa chỉ dễ vận hành thường phân bổ từ lớn đến nhỏ:
+An operable addressing scheme typically allocates from largest to smallest:
 
-1. Enterprise aggregate hoặc dải IP do IPAM quản lý.
-2. Region, cloud account hoặc business unit.
-3. Environment như dev, staging và production.
-4. VPC/VNet hoặc network domain.
-5. Subnet theo tier và availability zone.
-6. Dải dành riêng cho pod, service, VPN hoặc endpoint.
+1. Enterprise aggregate or IP ranges managed by IPAM.
+2. Region, cloud account, or business unit.
+3. Environment such as dev, staging, and production.
+4. VPC/VNet or network domain.
+5. Subnets by tier and availability zone.
+6. Dedicated ranges for pods, services, VPNs, or endpoints.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 Enterprise allocation: 10.64.0.0/10
@@ -164,84 +164,84 @@ Enterprise allocation: 10.64.0.0/10
 └── Development region-a: 10.66.0.0/16
 ~~~
 
-Đây là ví dụ về cách chia block, không phải quy tắc bắt buộc cho mọi tổ chức. Kích thước từng vùng phải dựa trên số subnet, số workload, số zone, tăng trưởng và giới hạn provider.
+This is an example of block partitioning, not a mandatory rule for every organization. Sizing each zone must be based on subnet count, workload count, zone count, growth, and provider limits.
 
-Phân cấp giúp nhóm biết dải nào thuộc môi trường nào, dễ tổng hợp route và giảm nguy cơ cấp trùng.
+Hierarchy helps teams tell which range belongs to which environment, makes route summarization easier, and reduces duplicate allocation risk.
 
-## 8. Dành chỗ cho tăng trưởng
+## 8. Reserving Room for Growth
 
-Không phân bổ toàn bộ dải cha ngay từ đầu. Hãy để các block chưa dùng cho:
+Do not allocate the entire parent range upfront. Leave unused blocks for:
 
-- Thêm availability zone.
-- Tách workload mới.
-- Mở rộng cluster.
-- Thêm subnet database hoặc cache.
-- Kết nối thêm VPC/VNet.
-- Thêm VPN, transit gateway hoặc private endpoint.
-- Mở rộng sang region khác.
+- Adding availability zones.
+- Isolating new workloads.
+- Expanding clusters.
+- Adding database or cache subnets.
+- Connecting additional VPCs/VNets.
+- Adding VPNs, transit gateways, or private endpoints.
+- Expanding to other regions.
 
-Ví dụ, một VPC `10.64.0.0/16` có thể dùng một phần các subnet /24 ban đầu và giữ các netnum khác cho tương lai. Ghi lại block đã cấp và block dự trữ trong IPAM hoặc source of truth.
+For example, a `10.64.0.0/16` VPC can initially use a subset of `/24` subnets and keep other `netnum` slots for the future. Record allocated and reserved blocks in IPAM or a source of truth.
 
-Không tái sử dụng một dải đang được giữ chỗ cho hệ thống khác nếu chưa xác nhận trạng thái ownership và route. Một dải “chưa thấy resource trong Terraform” không đồng nghĩa với dải đó chưa được hệ thống khác sử dụng.
+Do not reuse a range reserved for another system without confirming ownership and routing status. A range "not seen in Terraform resources" does not mean it is unused by other systems.
 
-## 9. CIDR phải tương thích với mạng kết nối
+## 9. CIDRs Must Be Compatible with Connected Networks
 
-Khi thiết kế một VPC/VNet, hãy xét các mạng mà nó có thể kết nối trong tương lai:
+When designing a VPC/VNet, consider networks it may connect to in the future:
 
-- On-premises qua VPN hoặc Direct Connect/ExpressRoute.
-- VPC/VNet khác qua peering.
-- Transit gateway hoặc hub network.
-- Kubernetes pod và service network.
-- Shared services và management network.
-- Partner network hoặc SaaS private connectivity.
-- Mạng container và môi trường developer.
+- On-premises via VPN or Direct Connect/ExpressRoute.
+- Other VPCs/VNets via peering.
+- Transit gateway or hub network.
+- Kubernetes pod and service networks.
+- Shared services and management networks.
+- Partner networks or SaaS private connectivity.
+- Container networks and developer environments.
 
-Hai mạng có CIDR overlap thường không thể định tuyến trực tiếp với nhau theo cách thông thường. NAT hoặc một lớp chuyển đổi địa chỉ có thể giải quyết một số tình huống, nhưng làm tăng độ phức tạp và không nên là phương án mặc định.
+Two networks with overlapping CIDRs generally cannot route directly to each other in the standard way. NAT or an address translation layer can address some cases, but it adds complexity and should not be the default approach.
 
-Kiểm tra overlap trước khi tạo peering, VPN hoặc route propagation. Việc Terraform tạo được resource không có nghĩa đường mạng sẽ hoạt động.
+Check for overlap before creating peering, VPN, or route propagation. Being able to create resources in Terraform does not mean the network path will work.
 
-## 10. Những quan hệ cần kiểm tra giữa các dải
+## 10. Relationships to Check Between Ranges
 
-Khi nhận đầu vào CIDR, cần phân loại quan hệ:
+When accepting CIDR inputs, classify their relationships:
 
-| Quan hệ | Ý nghĩa | Ví dụ |
+| Relationship | Meaning | Example |
 |---|---|---|
-| Containment | Dải con nằm trong dải cha | `10.64.1.0/24` thuộc `10.64.0.0/16` |
-| Disjoint | Hai dải không có địa chỉ chung | `10.64.1.0/24` và `10.64.2.0/24` |
-| Overlap | Hai dải có một phần địa chỉ chung | `10.64.0.0/20` và `10.64.8.0/21` |
-| Equal | Hai CIDR biểu diễn cùng một block | `10.64.0.0/24` và cùng block ở cách biểu diễn tương đương |
-| Adjacent | Hai dải liền kề nhưng không overlap | `10.64.0.0/24` và `10.64.1.0/24` |
+| Containment | Child range lies inside parent range | `10.64.1.0/24` belongs to `10.64.0.0/16` |
+| Disjoint | Two ranges share no addresses | `10.64.1.0/24` and `10.64.2.0/24` |
+| Overlap | Two ranges share some addresses | `10.64.0.0/20` and `10.64.8.0/21` |
+| Equal | Two CIDRs represent the same block | `10.64.0.0/24` and the same block in an equivalent representation |
+| Adjacent | Two ranges are contiguous without overlapping | `10.64.0.0/24` and `10.64.1.0/24` |
 
-Một dải con hợp lệ phải thỏa mãn containment và không overlap với sibling subnet khác. Hai dải adjacent có thể gộp thành một aggregate lớn hơn nếu ranh giới và prefix phù hợp, nhưng không nên gộp chỉ dựa trên việc chúng nằm cạnh nhau.
+A valid child range must satisfy containment and not overlap with other sibling subnets. Two adjacent ranges can be aggregated into a larger block if boundaries and prefixes align, though they should not be merged solely because they sit next to each other.
 
-## 11. Vì sao overlap nguy hiểm?
+## 11. Why Overlap Is Dangerous
 
-CIDR overlap có thể gây:
+CIDR overlap can cause:
 
-- Route ambiguity: router không thể chọn đường đi mong muốn cho mọi địa chỉ.
-- Peering failure: cloud provider từ chối kết nối giữa các mạng có dải trùng.
-- VPN conflict: địa chỉ remote trùng với local network.
-- Kubernetes routing issue: pod/service CIDR xung đột với VPC hoặc mạng doanh nghiệp.
-- DNS confusion: cùng địa chỉ được hiểu là hai endpoint khác nhau theo vị trí truy cập.
-- NAT complexity: phải dịch địa chỉ để kết nối hai vùng trùng nhau.
-- Security boundary confusion: policy dựa trên CIDR có thể áp dụng sai phạm vi.
+- Route ambiguity: routers cannot choose the intended path for all addresses.
+- Peering failure: cloud providers reject connections between networks with overlapping ranges.
+- VPN conflict: remote addresses collide with the local network.
+- Kubernetes routing issues: pod/service CIDRs conflict with the VPC or corporate network.
+- DNS confusion: the same address is interpreted as two different endpoints depending on access location.
+- NAT complexity: address translation is required to bridge overlapping zones.
+- Security boundary confusion: CIDR-based policies may apply to the wrong scope.
 
-Overlap có thể không gây lỗi ngay khi tạo một VPC cô lập. Vấn đề xuất hiện khi cần kết nối mạng đó với hệ thống khác. Vì vậy, kiểm tra phải bao gồm cả các dải đã cấp trong IPAM, không chỉ các resource nằm trong một state Terraform.
+Overlap may not cause errors immediately when creating an isolated VPC. Problems surface when that network needs to connect to other systems. Therefore, checks must include all ranges allocated in IPAM, not just resources within a single Terraform state.
 
-## 12. Terraform CIDR functions
+## 12. Terraform CIDR Functions
 
-Terraform có các hàm quan trọng để xử lý CIDR:
+Terraform provides important functions for working with CIDRs:
 
-| Hàm | Mục đích |
+| Function | Purpose |
 |---|---|
-| `cidrhost(prefix, hostnum)` | Tính địa chỉ host tại chỉ số trong dải |
-| `cidrnetmask(prefix)` | Trả subnet mask IPv4 dạng dotted decimal |
-| `cidrsubnet(prefix, newbits, netnum)` | Tạo một subnet con có kích thước cố định từ dải cha |
-| `cidrsubnets(prefix, newbits...)` | Cấp tuần tự nhiều subnet con với kích thước có thể khác nhau |
+| `cidrhost(prefix, hostnum)` | Calculates the host address at an index within a range |
+| `cidrnetmask(prefix)` | Returns the IPv4 subnet mask in dotted-decimal notation |
+| `cidrsubnet(prefix, newbits, netnum)` | Creates a fixed-size child subnet from a parent range |
+| `cidrsubnets(prefix, newbits...)` | Sequentially allocates multiple child subnets of potentially varying sizes |
 
-Các hàm này giúp module tính địa chỉ nhất quán và giảm việc nhập thủ công từng subnet. Chúng không thay thế IPAM hoặc kiểm tra toàn cục với mạng ngoài Terraform.
+These functions help modules compute addresses consistently and reduce manual entry of individual subnets. They do not replace IPAM or global checks against networks outside Terraform.
 
-Ví dụ tính subnet:
+Example subnet calculation:
 
 ~~~hcl
 locals {
@@ -254,21 +254,21 @@ locals {
 }
 ~~~
 
-Với parent /16, thêm 8 bit subnet tạo ra /24. Netnum 0 và 1 tạo hai block đầu; netnum 10 và 11 tạo các block khác. Các block có cùng prefix và netnum khác nhau không overlap.
+With a `/16` parent, adding 8 subnet bits produces `/24`. `netnum` 0 and 1 create the first two blocks; `netnum` 10 and 11 create separate blocks. Blocks with the same prefix and different `netnum` values do not overlap.
 
-## 13. Hiểu cidrsubnet
+## 13. Understanding cidrsubnet
 
-Cú pháp:
+Syntax:
 
 ~~~hcl
 cidrsubnet(prefix, newbits, netnum)
 ~~~
 
-- `prefix`: CIDR cha.
-- `newbits`: số bit thêm vào prefix để tạo subnet nhỏ hơn.
-- `netnum`: chỉ số subnet trong không gian được tạo bởi các bit mới.
+- `prefix`: parent CIDR.
+- `newbits`: number of bits added to the prefix to create a smaller subnet.
+- `netnum`: subnet index within the space created by the new bits.
 
-Ví dụ:
+Examples:
 
 ~~~hcl
 cidrsubnet("10.64.0.0/16", 8, 0)  # 10.64.0.0/24
@@ -276,13 +276,13 @@ cidrsubnet("10.64.0.0/16", 8, 1)  # 10.64.1.0/24
 cidrsubnet("10.64.0.0/16", 8, 10) # 10.64.10.0/24
 ~~~
 
-Khi parent là /16 và newbits là 8, có (2^8 = 256) subnet /24. Netnum hợp lệ nằm từ 0 đến 255.
+When the parent is `/16` and `newbits` is 8, there are (2^8 = 256) `/24` subnets. Valid `netnum` values range from 0 to 255.
 
-Nếu netnum vượt phạm vi hoặc newbits tạo prefix không hợp lệ, Terraform sẽ báo lỗi khi đánh giá expression. Nên validate input trước để người dùng nhận thông báo dễ hiểu hơn.
+If `netnum` is out of range or `newbits` produces an invalid prefix, Terraform raises an error during expression evaluation. Validate inputs beforehand so callers receive clearer error messages.
 
-## 14. Hiểu cidrsubnets
+## 14. Understanding cidrsubnets
 
-`cidrsubnets` cấp nhiều block liên tiếp theo kích thước được yêu cầu:
+`cidrsubnets` allocates multiple contiguous blocks of requested sizes:
 
 ~~~hcl
 locals {
@@ -295,32 +295,32 @@ locals {
 }
 ~~~
 
-Kết quả là hai block /20 và một block /24 được cấp tuần tự từ dải cha, căn chỉnh theo ranh giới CIDR. Hàm phù hợp khi muốn phân bổ nhiều block kích thước khác nhau mà không tự tính netnum.
+The result is two `/20` blocks and one `/24` block allocated sequentially from the parent range, aligned on CIDR boundaries. This function is convenient when allocating multiple blocks of varying sizes without manually computing `netnum`.
 
-Tuy nhiên, thứ tự tham số có ý nghĩa. Thêm hoặc thay đổi một kích thước ở giữa danh sách có thể làm thay đổi vị trí các block được cấp sau đó. Nếu các subnet đã tồn tại và được Terraform quản lý, thay đổi allocation có thể gây diff hoặc replacement.
+However, parameter order matters. Adding or changing a size in the middle of the list can shift the positions of subsequent allocated blocks. If subnets already exist and are managed by Terraform, changing allocations can trigger diffs or replacements.
 
-Đối với hạ tầng lâu dài, hãy coi danh sách allocation là hợp đồng ổn định. Không chèn thêm phần tử ở đầu danh sách mà chưa đánh giá tác động. Khi cần địa chỉ ổn định theo tên, dùng `cidrsubnet` với netnum được quản lý rõ ràng.
+For long-lived infrastructure, treat the allocation list as a stable contract. Do not insert items at the beginning of the list without evaluating the impact. When stable name-based addressing is needed, use `cidrsubnet` with explicitly managed `netnum` values.
 
-## 15. Validate một CIDR IPv4 đầu vào
+## 15. Validating an Input IPv4 CIDR
 
-Một variable CIDR cần kiểm tra ít nhất:
+A CIDR variable should check at least:
 
-- Chuỗi có thể phân tích thành CIDR IPv4.
-- Prefix nằm trong phạm vi module cho phép.
-- Dải có đủ địa chỉ cho các subnet dự kiến.
-- CIDR thuộc vùng địa chỉ được tổ chức cấp.
-- Không xung đột với các dải đã tồn tại.
+- The string parses as an IPv4 CIDR.
+- The prefix falls within the range permitted by the module.
+- The range has enough addresses for planned subnets.
+- The CIDR belongs to an organization-allocated address space.
+- It does not conflict with existing ranges.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 variable "vpc_cidr" {
-  description = "CIDR IPv4 của VPC"
+  description = "IPv4 CIDR of the VPC"
   type        = string
 
   validation {
     condition     = can(cidrnetmask(var.vpc_cidr))
-    error_message = "vpc_cidr phải là một CIDR IPv4 hợp lệ."
+    error_message = "vpc_cidr must be a valid IPv4 CIDR."
   }
 
   validation {
@@ -329,29 +329,29 @@ variable "vpc_cidr" {
       tonumber(split("/", var.vpc_cidr)[1]) <= 20,
       false
     )
-    error_message = "VPC CIDR trong module này phải có prefix từ /16 đến /20."
+    error_message = "VPC CIDR in this module must have a prefix between /16 and /20."
   }
 }
 ~~~
 
-Dải /16 đến /20 chỉ là giới hạn ví dụ cho module này. Không sao chép giới hạn đó sang mọi cloud provider hoặc mọi workload. Hãy chọn prefix theo nhu cầu địa chỉ, quy tắc provider và IPAM.
+The `/16` to `/20` range is only an example constraint for this module. Do not copy that limit blindly to every cloud provider or every workload. Choose prefixes based on addressing needs, provider rules, and IPAM.
 
-`can(cidrnetmask(...))` kiểm tra CIDR IPv4 có thể được xử lý bởi hàm netmask. Biểu thức prefix dùng `try` để chuyển lỗi parse thành false thay vì làm thông báo validation bị thay bằng lỗi expression.
+`can(cidrnetmask(...))` checks whether an IPv4 CIDR can be handled by the netmask function. The prefix expression uses `try` to turn parse errors into `false` instead of letting an expression error replace the validation message.
 
-## 16. Validate subnet netnum
+## 16. Validating Subnet netnum
 
-Nếu module tạo các subnet /24 từ VPC CIDR, có thể nhận map tên subnet sang netnum:
+If a module creates `/24` subnets from a VPC CIDR, it can accept a map from subnet name to `netnum`:
 
 ~~~hcl
 variable "subnet_netnums" {
-  description = "Netnum /24 cho từng subnet"
+  description = "/24 netnum for each subnet"
   type        = map(number)
 
   validation {
     condition = length(var.subnet_netnums) > 0 &&
       length(distinct(values(var.subnet_netnums))) == length(var.subnet_netnums)
 
-    error_message = "Mỗi subnet phải có một netnum riêng, không được trùng."
+    error_message = "Each subnet must have a distinct netnum without duplicates."
   }
 
   validation {
@@ -360,12 +360,12 @@ variable "subnet_netnums" {
       n >= 0 && floor(n) == n && n < 256
     ])
 
-    error_message = "Netnum phải là số nguyên từ 0 đến 255 khi chia VPC thành subnet /24."
+    error_message = "Netnum must be an integer from 0 to 255 when splitting a VPC into /24 subnets."
   }
 }
 ~~~
 
-Ví dụ input:
+Example input:
 
 ~~~hcl
 subnet_netnums = {
@@ -377,7 +377,7 @@ subnet_netnums = {
 }
 ~~~
 
-Tạo CIDR bằng:
+Generate CIDRs using:
 
 ~~~hcl
 locals {
@@ -388,17 +388,17 @@ locals {
 }
 ~~~
 
-Với cùng parent và cùng newbits, netnum khác nhau tạo các subnet không overlap. Validation đảm bảo không dùng cùng netnum hai lần và không vượt phạm vi 256 block /24.
+With the same parent and same `newbits`, distinct `netnum` values produce non-overlapping subnets. Validation ensures no `netnum` is reused and none exceeds the 256 `/24` blocks.
 
-Nếu prefix VPC hoặc số bit chia subnet thay đổi, phải cập nhật giới hạn netnum tương ứng. Không giữ cố định 256 khi thiết kế mới dùng số newbits khác.
+If the VPC prefix or subnet bit split changes, update the `netnum` limit accordingly. Do not hardcode 256 when a new design uses a different `newbits` value.
 
-## 17. Tạo subnet từ một allocation map
+## 17. Creating Subnets from an Allocation Map
 
-Có thể mô hình hóa subnet theo tier và availability zone:
+Subnets can be modeled by tier and availability zone:
 
 ~~~hcl
 variable "subnets" {
-  description = "Subnet allocation theo tên"
+  description = "Subnet allocation by name"
   type = map(object({
     netnum = number
     tier   = string
@@ -423,7 +423,7 @@ locals {
 }
 ~~~
 
-Input ví dụ:
+Example input:
 
 ~~~hcl
 subnets = {
@@ -445,30 +445,30 @@ subnets = {
 }
 ~~~
 
-Cách tổ chức này tách allocation khỏi resource implementation. Module có thể dùng `for_each` trên map để tạo subnet, route table hoặc association theo metadata.
+This structure decouples allocation from resource implementation. The module can use `for_each` over the map to create subnets, route tables, or associations based on metadata.
 
-Khi dùng map, key nên ổn định và mang ý nghĩa vận hành. Không dùng index list thay đổi theo thứ tự nếu resource address cần giữ ổn định qua nhiều lần chỉnh sửa.
+When using maps, keys should be stable and operationally meaningful. Do not use list indexes that shift with ordering if resource addresses must remain stable across edits.
 
-## 18. Kiểm tra trùng netnum và trùng CIDR
+## 18. Checking Duplicate netnum and Duplicate CIDR
 
-Nếu mọi subnet được tạo từ cùng một parent, cùng một `newbits` và netnum khác nhau, các block sẽ không overlap. Đây là cách đơn giản để bảo đảm không trùng trong phạm vi allocation do module quản lý.
+If all subnets are generated from the same parent, same `newbits`, and distinct `netnum` values, the blocks will not overlap. This is a simple way to guarantee no overlap within module-managed allocations.
 
-Nếu nhận trực tiếp danh sách CIDR tự do, việc chỉ kiểm tra `distinct(var.subnet_cidrs)` là chưa đủ. Hai CIDR khác nhau vẫn có thể overlap, ví dụ:
+If accepting an arbitrary list of CIDRs directly, checking `distinct(var.subnet_cidrs)` alone is insufficient. Two different CIDRs can still overlap, for example:
 
 ~~~text
 10.64.0.0/20
 10.64.8.0/21
 ~~~
 
-Hai chuỗi không giống nhau nhưng dải thứ hai nằm bên trong dải thứ nhất.
+The two strings are not equal, yet the second range lies inside the first.
 
-Không dùng so sánh chuỗi để kiểm tra overlap. Địa chỉ IP là giá trị số theo bit và prefix; so sánh văn bản có thể cho kết quả sai, đặc biệt với IPv6 hoặc biểu diễn rút gọn.
+Do not use string comparison to check for overlap. IP addresses are bit-level numeric values with prefixes; text comparison can yield wrong results, especially for IPv6 or compressed notations.
 
-Với allocation tùy ý, dùng IPAM hoặc policy engine có khả năng tính CIDR overlap. Ví dụ, OPA có thể dùng built-in CIDR overlap để kiểm tra cặp dải sau khi lấy dữ liệu từ plan hoặc input đã chuẩn hóa.
+For arbitrary allocations, use IPAM or a policy engine capable of CIDR overlap math. For example, OPA can use built-in CIDR overlap checks on range pairs extracted from a plan or normalized input.
 
-## 19. Ví dụ policy kiểm tra overlap bằng OPA
+## 19. Example Policy Checking Overlap with OPA
 
-Một rule Rego minh họa kiểm tra các subnet trong một danh sách:
+An illustrative Rego rule checking subnets in a list:
 
 ~~~rego
 package terraform.network
@@ -487,52 +487,52 @@ deny[msg] {
 }
 ~~~
 
-Policy này kiểm tra mọi cặp CIDR trong input và phát hiện các cặp overlap. Cần kiểm tra cú pháp Rego và built-in theo phiên bản OPA đang dùng, đồng thời xác định schema input chính xác.
+This policy checks every pair of CIDRs in the input and detects overlapping pairs. Verify Rego syntax and built-ins for your OPA version, and define the exact input schema.
 
-Có thể chạy policy trên dữ liệu đầu vào đã chuẩn hóa hoặc JSON plan được xuất từ Terraform. JSON plan có thể chứa thông tin nhạy cảm, vì vậy cần giữ file trong môi trường CI có phân quyền và xóa sau khi hoàn tất.
+The policy can run against normalized input data or a JSON plan exported from Terraform. JSON plans may contain sensitive information, so keep the file in a permission-restricted CI environment and delete it after completion.
 
-OPA policy không tự biết toàn bộ mạng on-premises hoặc các account khác. Muốn kiểm tra overlap toàn doanh nghiệp, cần đưa allocation từ IPAM/source of truth vào policy hoặc dùng API IPAM làm cổng cấp phát.
+An OPA policy does not automatically know about all on-premises networks or other accounts. To check overlap enterprise-wide, feed allocations from IPAM/source of truth into the policy or use the IPAM API as the allocation gate.
 
-## 20. Kiểm tra subnet nằm trong VPC cha
+## 20. Checking That Subnets Reside in the Parent VPC
 
-Nếu module tự sinh subnet bằng `cidrsubnet`, containment được bảo đảm bởi cách tính từ prefix cha. Đây là cách tốt để giảm lỗi nhập nhầm CIDR con.
+If a module generates subnets using `cidrsubnet`, containment is guaranteed by derivation from the parent prefix. This is a good way to reduce child CIDR input mistakes.
 
-Nếu module nhận CIDR con trực tiếp từ caller, cần xác minh:
+If a module receives child CIDRs directly from the caller, verify:
 
-- CIDR con hợp lệ.
-- CIDR con cùng giao thức với parent theo yêu cầu.
-- Prefix con dài hơn hoặc bằng prefix cha theo quy tắc.
-- Toàn bộ range nằm trong parent.
-- CIDR con không overlap với sibling.
-- CIDR con đáp ứng giới hạn provider.
+- The child CIDR is valid.
+- The child CIDR uses the same protocol as the parent as required.
+- The child prefix is longer than or equal to the parent prefix per rules.
+- The entire range lies within the parent.
+- The child CIDR does not overlap with siblings.
+- The child CIDR meets provider limits.
 
-Không chỉ kiểm tra địa chỉ đầu của subnet có nằm trong VPC. Một subnet có địa chỉ đầu nằm trong VPC nhưng phần cuối vượt ra ngoài VPC vẫn không hợp lệ.
+Do not check only whether the first address of a subnet falls inside the VPC. A subnet whose start address is inside the VPC while its end extends beyond the VPC is still invalid.
 
-Dùng IPAM hoặc policy CIDR-aware để kiểm tra containment và overlap của CIDR tùy ý. Nếu muốn HCL tự sinh subnet, dùng `cidrsubnet` hoặc `cidrsubnets` và validate các tham số allocation.
+Use IPAM or CIDR-aware policies to check containment and overlap for arbitrary CIDRs. If you want HCL to generate subnets automatically, use `cidrsubnet` or `cidrsubnets` and validate allocation parameters.
 
-## 21. Dùng IPAM làm nguồn sự thật
+## 21. Using IPAM as the Source of Truth
 
-Khi tổ chức có nhiều VPC/VNet, data center và kết nối đối tác, một module đơn lẻ không đủ thông tin để bảo đảm toàn cục không overlap.
+When an organization has multiple VPCs/VNets, data centers, and partner connections, a single module lacks enough visibility to guarantee global non-overlap.
 
-IP Address Management (IPAM) lưu nguồn sự thật về:
+IP Address Management (IPAM) stores the source of truth for:
 
-- Dải aggregate được cấp.
-- Dải đã phân bổ cho account, project hoặc environment.
-- Dải đã dùng và dải được giữ chỗ.
-- Owner của mỗi block.
-- Thời điểm cấp phát và thu hồi.
-- Quan hệ với region, VPC/VNet và network domain.
-- Trạng thái kết nối với on-premises, VPN và transit.
+- Allocated aggregate ranges.
+- Ranges assigned to accounts, projects, or environments.
+- Used ranges and reserved ranges.
+- Owner of each block.
+- Allocation and reclamation timestamps.
+- Relationships with regions, VPCs/VNets, and network domains.
+- Connectivity status with on-premises, VPN, and transit.
 
-Terraform có thể nhận CIDR đã được cấp từ IPAM thông qua input, data source hoặc quy trình pipeline. Khi có nhiều team cùng tạo mạng, nên có một allocation workflow để tránh hai pipeline cùng chọn một block.
+Terraform can receive IPAM-allocated CIDRs via inputs, data sources, or pipeline workflows. When multiple teams create networks concurrently, establish an allocation workflow so two pipelines do not pick the same block.
 
-Không coi Terraform state của một workspace là danh sách IPAM toàn tổ chức. Một state chỉ thể hiện phần tài nguyên mà root module quản lý.
+Do not treat a single workspace's Terraform state as an organization-wide IPAM registry. One state reflects only the resources managed by that root module.
 
-## 22. Quan hệ CIDR với VPC peering và transit
+## 22. CIDR Relationships with VPC Peering and Transit
 
-Trước khi tạo VPC peering hoặc kết nối qua transit gateway, cần kiểm tra CIDR của các mạng liên quan.
+Before creating VPC peering or connecting through a transit gateway, check the CIDRs of the involved networks.
 
-Ví dụ:
+Example:
 
 ~~~text
 VPC-A: 10.64.0.0/16
@@ -540,256 +540,256 @@ VPC-B: 10.65.0.0/16
 On-prem: 10.80.0.0/16
 ~~~
 
-Các dải trên tách biệt, có thể định tuyến nếu route table, attachment, security policy và quyền cần thiết được cấu hình đúng.
+The ranges above are disjoint and can route if route tables, attachments, security policies, and required permissions are properly configured.
 
-Ví dụ có xung đột:
+Conflicting example:
 
 ~~~text
 VPC-A: 10.64.0.0/16
 VPC-B: 10.64.16.0/20
 ~~~
 
-VPC-B nằm trong VPC-A. Kết nối trực tiếp giữa hai mạng này sẽ gặp vấn đề định tuyến do overlap.
+VPC-B lies inside VPC-A. Direct connectivity between these two networks will encounter routing issues due to overlap.
 
-Peering và transit có quy tắc khác nhau theo cloud provider. Một số nền tảng từ chối overlap ngay khi tạo kết nối; một số mô hình có thể dùng NAT hoặc route isolation để xử lý tình huống đặc biệt. Hãy kiểm tra tài liệu provider và thiết kế mạng tổng thể.
+Peering and transit rules vary by cloud provider. Some platforms reject overlap immediately upon connection creation; some models may use NAT or route isolation for special cases. Check provider documentation and the overall network design.
 
-## 23. Quan hệ với Kubernetes và container networks
+## 23. Relationships with Kubernetes and Container Networks
 
-CIDR không chỉ dùng cho VPC/VNet. Một cluster có thể sử dụng nhiều không gian địa chỉ:
+CIDRs are not only for VPCs/VNets. A cluster can use multiple address spaces:
 
-- Node subnet: địa chỉ của VM hoặc node.
-- Pod CIDR: địa chỉ cấp cho pod.
-- Service CIDR: địa chỉ ảo của service.
-- CNI overlay network: dải địa chỉ nội bộ của plugin mạng.
-- Container bridge network: dải dùng trên host hoặc runtime.
+- Node subnet: addresses of VMs or nodes.
+- Pod CIDR: addresses assigned to pods.
+- Service CIDR: virtual addresses of services.
+- CNI overlay network: internal address range of the network plugin.
+- Container bridge network: range used on the host or runtime.
 
-Các dải này cần được kiểm tra với VPC, on-premises và VPN. Nếu Pod CIDR overlap với mạng có thể truy cập từ cluster, traffic có thể bị định tuyến sai hoặc không thể tới endpoint mong muốn.
+These ranges must be checked against the VPC, on-premises, and VPN. If a Pod CIDR overlaps with a network reachable from the cluster, traffic may be misrouted or unable to reach intended endpoints.
 
-Không giả định tất cả Kubernetes distribution dùng cùng cách cấp phát. Một số CNI cấp IP pod trực tiếp từ subnet VPC; một số dùng overlay; Service CIDR có thể được cấu hình riêng. Hãy xác định CNI và mô hình route trước khi chọn dải.
+Do not assume all Kubernetes distributions allocate addresses the same way. Some CNIs assign pod IPs directly from VPC subnets; some use overlays; Service CIDRs may be configured separately. Identify the CNI and routing model before choosing ranges.
 
-## 24. Subnet theo tier và availability zone
+## 24. Subnets by Tier and Availability Zone
 
-Một sơ đồ phổ biến chia subnet theo vai trò:
+A common layout separates subnets by role:
 
-| Tier | Mục đích | Ví dụ tên |
+| Tier | Purpose | Example name |
 |---|---|---|
-| Public | Load balancer hoặc ingress cần public route | `public-a` |
-| Private application | Máy chủ ứng dụng không nhận public inbound | `app-a` |
-| Data | Database hoặc cache | `data-a` |
-| Management | Bastion, endpoint quản trị hoặc công cụ vận hành | `mgmt-a` |
-| Endpoint | Private service endpoint theo yêu cầu provider | `endpoint-a` |
+| Public | Load balancers or ingress needing public routes | `public-a` |
+| Private application | Application servers not receiving public inbound traffic | `app-a` |
+| Data | Databases or caches | `data-a` |
+| Management | Bastions, administrative endpoints, or operations tools | `mgmt-a` |
+| Endpoint | Private service endpoints per provider requirements | `endpoint-a` |
 
-Tên tier không quyết định subnet có public hay private. Route table, gateway, security group/network ACL và provider-specific settings mới quyết định khả năng truy cập.
+The tier name does not determine whether a subnet is public or private. Route tables, gateways, security groups/network ACLs, and provider-specific settings determine reachability.
 
-Mỗi AZ thường cần subnet riêng nếu workload yêu cầu phân tán. Khi thiết kế, phải tính tổng số subnet và số địa chỉ mỗi subnet theo từng AZ.
+Each AZ typically needs its own subnet if the workload requires distribution. During design, calculate the total subnet count and address count per subnet for each AZ.
 
-## 25. Ước lượng capacity trước khi chọn prefix
+## 25. Estimating Capacity Before Choosing a Prefix
 
-Để chọn subnet size, hãy ước lượng:
+To choose subnet sizes, estimate:
 
-- Số instance hoặc node tối đa.
-- Số IP được cấp cho pod/ENI.
-- Số địa chỉ reserve của provider.
-- Tăng trưởng trong thời hạn thiết kế.
-- Số endpoint và dịch vụ dùng IP riêng.
-- Nhu cầu blue/green hoặc rolling deployment.
-- Địa chỉ dành cho failover hoặc autoscaling.
+- Maximum number of instances or nodes.
+- Number of IPs allocated to pods/ENIs.
+- Number of provider-reserved addresses.
+- Growth over the design horizon.
+- Number of endpoints and services using private IPs.
+- Blue/green or rolling deployment needs.
+- Addresses reserved for failover or autoscaling.
 
-Ví dụ một subnet /24 có 256 địa chỉ tổng. Nếu provider giữ lại 5 địa chỉ, số địa chỉ còn lại cho các resource khác sẽ thấp hơn 256. Nếu cluster có thể tăng tới 180 node và mỗi node tiêu thụ nhiều IP phụ, /24 có thể không đủ.
+For example, a `/24` subnet has 256 total addresses. If the provider reserves 5 addresses, fewer than 256 remain for other resources. If a cluster can grow to 180 nodes and each node consumes multiple secondary IPs, a `/24` may not suffice.
 
-Không chọn /28 chỉ vì hiện tại có ít máy. Hãy xem peak capacity và kế hoạch mở rộng, đồng thời không cấp subnet quá lớn nếu làm cạn aggregate nhanh chóng.
+Do not pick `/28` just because there are few machines today. Account for peak capacity and expansion plans, while avoiding oversized subnets that rapidly exhaust the aggregate.
 
-## 26. Terraform module interface cho CIDR
+## 26. Terraform Module Interface for CIDRs
 
-Một module network nên làm rõ caller phải truyền gì và module sẽ tự tính gì.
+A network module should make clear what the caller must pass in and what the module calculates internally.
 
-Một interface có thể gồm:
+An interface might include:
 
 ~~~hcl
 variable "vpc_cidr" {
-  description = "CIDR IPv4 của mạng cha"
+  description = "IPv4 CIDR of the parent network"
   type        = string
 }
 
 variable "subnet_netnums" {
-  description = "Netnum /24 cho từng subnet"
+  description = "/24 netnum for each subnet"
   type        = map(number)
 }
 
 variable "availability_zones" {
-  description = "Danh sách AZ được dùng"
+  description = "List of AZs to use"
   type        = list(string)
 }
 ~~~
 
-Các quy tắc nên được công bố trong description và validation:
+Rules should be published in descriptions and validations:
 
-- Parent CIDR là IPv4 hay IPv6.
-- Prefix được phép.
-- Kích thước subnet con.
-- Phạm vi netnum.
-- Netnum phải duy nhất.
-- Key map có ý nghĩa ổn định.
-- Số subnet tối thiểu/tối đa.
-- Quan hệ subnet với AZ và tier.
-- Dải nào được dành riêng.
+- Whether parent CIDR is IPv4 or IPv6.
+- Permitted prefixes.
+- Child subnet sizes.
+- `netnum` range.
+- `netnum` must be unique.
+- Map keys have stable meaning.
+- Minimum/maximum subnet counts.
+- Relationship of subnets to AZs and tiers.
+- Which ranges are reserved.
 
-Không để caller truyền đồng thời một CIDR con và netnum tạo ra CIDR khác cho cùng subnet. Hai nguồn sự thật cho cùng một giá trị dễ gây drift cấu hình và lỗi review.
+Do not let the caller simultaneously pass both a child CIDR and a `netnum` that computes a different CIDR for the same subnet. Two sources of truth for the same value easily cause configuration drift and review errors.
 
-## 27. Validate danh sách Availability Zone
+## 27. Validating the Availability Zone List
 
-CIDR allocation thường gắn với AZ. Danh sách AZ không nên rỗng hoặc chứa phần tử trùng:
+CIDR allocation is often tied to AZs. The AZ list should not be empty or contain duplicate elements:
 
 ~~~hcl
 variable "availability_zones" {
-  description = "Các AZ được dùng để tạo subnet"
+  description = "AZs used to create subnets"
   type        = list(string)
 
   validation {
     condition = length(var.availability_zones) > 0 &&
       length(distinct(var.availability_zones)) == length(var.availability_zones)
 
-    error_message = "availability_zones phải có ít nhất một AZ và không được trùng."
+    error_message = "availability_zones must contain at least one AZ and no duplicates."
   }
 }
 ~~~
 
-Tên AZ hợp lệ vẫn phụ thuộc account, region và provider. Validation trên chỉ kiểm tra danh sách không rỗng và không lặp; nó không chứng minh AZ tồn tại hoặc còn capacity.
+Valid AZ names still depend on account, region, and provider. The validation above only checks that the list is non-empty and has no duplicates; it does not prove an AZ exists or has capacity.
 
-Nếu cần xác minh AZ thực tế, dùng data source/provider hoặc policy phù hợp trong plan context.
+If actual AZ verification is required, use a provider data source or an appropriate policy within the plan context.
 
-## 28. CIDR allocation có tính ổn định qua các lần apply
+## 28. Keeping CIDR Allocation Stable Across Applies
 
-Địa chỉ subnet là một phần của identity vận hành. Nếu thay đổi netnum hoặc thứ tự allocation, subnet có thể bị thay thế hoặc các route/resource phụ thuộc có thể thay đổi.
+Subnet addresses are part of operational identity. Changing a `netnum` or allocation order may cause subnets to be replaced or dependent routes/resources to change.
 
-Một số nguyên tắc:
+Several principles:
 
-- Gán netnum cố định cho subnet đã tồn tại.
-- Ghi allocation trong source of truth.
-- Không tái sử dụng netnum của subnet đã xóa trước khi xác minh network cleanup.
-- Không đổi parent CIDR tùy tiện.
-- Không chèn phần tử đầu danh sách `cidrsubnets` mà chưa đánh giá dịch chuyển các block sau.
-- Dùng map key ổn định để quản lý resource address.
-- Review plan để phát hiện replacement trước khi apply.
+- Assign fixed `netnum` values to existing subnets.
+- Record allocations in the source of truth.
+- Do not reuse the `netnum` of a deleted subnet before verifying network cleanup.
+- Do not change the parent CIDR arbitrarily.
+- Do not insert items at the beginning of a `cidrsubnets` list without assessing shifts to subsequent blocks.
+- Use stable map keys to manage resource addresses.
+- Review the plan to catch replacements before applying.
 
-Thay đổi CIDR của VPC hoặc subnet thường không giống đổi một tag. Nhiều provider không cho phép sửa CIDR theo cách đơn giản; có thể phải tạo subnet hoặc VPC mới và di chuyển workload.
+Changing a VPC or subnet CIDR is generally not like changing a tag. Many providers do not allow modifying a CIDR in place; you may have to create a new subnet or VPC and migrate workloads.
 
-## 29. Kiểm tra quan hệ CIDR ngoài Terraform
+## 29. Checking CIDR Relationships Outside Terraform
 
-Một module có thể xác minh input cục bộ nhưng không biết toàn bộ dải đã được cấp trong tổ chức. Do đó, cần phối hợp:
+A module can validate local inputs, but it does not know all ranges allocated across the organization. Therefore, coordinate:
 
-- IPAM để cấp phát và lưu ownership.
-- Policy-as-code để kiểm tra overlap, containment và allowlist.
-- Pipeline để chặn plan không phù hợp.
-- Network inventory để đối chiếu hệ thống đang chạy.
-- Review kiến trúc trước khi tạo kết nối giữa các network domain.
+- IPAM to allocate and store ownership.
+- Policy-as-code to check overlap, containment, and allowlists.
+- Pipelines to block non-compliant plans.
+- Network inventory to reconcile against running systems.
+- Architecture review before connecting network domains.
 
-Một policy có thể kiểm tra các dải trong plan với danh sách allocation đã được phê duyệt. Nếu policy phát hiện overlap, pipeline nên fail trước apply và đưa ra cả hai CIDR cùng owner để xử lý.
+A policy can check ranges in a plan against a list of approved allocations. If the policy detects an overlap, the pipeline should fail before apply and surface both CIDRs and their owners for resolution.
 
-Không tự động “sửa” CIDR sang dải khác trong pipeline. Thay đổi địa chỉ có thể làm thay đổi resource identity, route và kết nối; cần quyết định của network owner.
+Do not automatically "fix" a CIDR to another range in a pipeline. Changing addresses can alter resource identities, routes, and connectivity; it requires a decision by the network owner.
 
-## 30. Các lỗi thường gặp
+## 30. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Mitigation |
 |---|---|---|
-| Chọn dải private trùng với on-premises | VPN/peering không định tuyến đúng | Kiểm tra IPAM toàn tổ chức trước khi cấp |
-| Chỉ kiểm tra subnet khác chuỗi | Bỏ sót CIDR overlap | Dùng phép tính CIDR hoặc policy CIDR-aware |
-| Chỉ kiểm tra địa chỉ đầu | Subnet có thể vượt khỏi parent | Kiểm tra toàn bộ range/containment |
-| Dùng sai prefix length | Thiếu địa chỉ hoặc lãng phí không gian | Ước lượng capacity và provider reserve |
-| Dùng IPv4 netmask cho IPv6 | Validation sai giao thức | Tách logic IPv4/IPv6 |
-| Tạo subnet bằng netnum trùng | Hai logical subnet trỏ cùng block | Validate netnum duy nhất |
-| Thay thứ tự cidrsubnets | Allocation phía sau có thể dịch chuyển | Giữ danh sách allocation ổn định |
-| Tái sử dụng block vừa xóa | Route hoặc resource cũ có thể còn tồn tại | Xác minh cleanup và IPAM release |
-| Bỏ qua Pod/Service CIDR | Cluster không kết nối được mạng khác | Tính cả CNI và service network |
-| Cho rằng tạo resource thành công là network hoạt động | Route hoặc firewall vẫn có thể sai | Kiểm tra end-to-end và policy |
-| Dùng dải documentation trong production | Địa chỉ không phù hợp định tuyến công cộng | Dùng dải được IPAM cấp |
-| Chọn subnet quá nhỏ | Hết IP khi autoscale | Tính peak capacity và reserve |
+| Choosing private ranges overlapping on-premises | VPN/peering does not route properly | Check organization-wide IPAM before allocating |
+| Checking only string inequality of subnets | Misses CIDR overlaps | Use CIDR math or CIDR-aware policy |
+| Checking only the starting address | Subnet may extend past the parent | Check full range/containment |
+| Using wrong prefix length | IP exhaustion or wasted address space | Estimate capacity and provider reservations |
+| Using IPv4 netmask for IPv6 | Wrong-protocol validation | Separate IPv4 and IPv6 logic |
+| Creating subnets with duplicate netnum | Two logical subnets point to the same block | Validate unique `netnum` |
+| Reordering cidrsubnets | Subsequent allocations may shift | Keep allocation lists stable |
+| Reusing a recently deleted block | Old routes or resources may still exist | Verify cleanup and IPAM release |
+| Ignoring Pod/Service CIDRs | Cluster cannot connect to other networks | Account for CNI and service networks |
+| Assuming successful resource creation means the network works | Routes or firewalls may still be wrong | Run end-to-end checks and policies |
+| Using documentation ranges in production | Addresses unsuitable for public routing | Use IPAM-allocated ranges |
+| Choosing overly small subnets | Running out of IPs during autoscale | Calculate peak capacity and reservations |
 
-## 31. Quy trình thiết kế và review CIDR
+## 31. CIDR Design and Review Workflow
 
-Một quy trình thực tế:
+A practical workflow:
 
-**Bước 1 — Thu thập mạng hiện có**
+**Step 1 — Inventory existing networks**
 
-- Lấy allocation từ IPAM.
-- Liệt kê VPC/VNet, on-premises, VPN, peering và transit.
-- Thu thập pod/service/container CIDR.
-- Xác định mạng đối tác và shared services.
+- Pull allocations from IPAM.
+- List VPCs/VNets, on-premises, VPNs, peering, and transit.
+- Gather pod/service/container CIDRs.
+- Identify partner networks and shared services.
 
-**Bước 2 — Xác định nhu cầu**
+**Step 2 — Define requirements**
 
-- Số region, account và environment.
-- Số VPC/VNet.
-- Số AZ và subnet tier.
-- Peak workload IP requirement.
-- Kế hoạch mở rộng.
+- Number of regions, accounts, and environments.
+- Number of VPCs/VNets.
+- Number of AZs and subnet tiers.
+- Peak workload IP requirements.
+- Expansion plans.
 
-**Bước 3 — Chọn parent block**
+**Step 3 — Select the parent block**
 
-- Chọn dải được IPAM cấp.
-- Kiểm tra private/global scope phù hợp.
-- Kiểm tra không overlap với mạng kết nối.
-- Dự phòng block cho tương lai.
+- Choose an IPAM-allocated range.
+- Verify appropriate private/global scope.
+- Verify no overlap with connected networks.
+- Reserve blocks for the future.
 
-**Bước 4 — Thiết kế subnet allocation**
+**Step 4 — Design subnet allocation**
 
-- Chọn prefix từng tier.
-- Gán netnum ổn định hoặc dùng allocation tuần tự có kiểm soát.
-- Ghi lại owner, AZ và purpose.
-- Xác định dải dành riêng.
+- Select prefix per tier.
+- Assign stable `netnum` values or use controlled sequential allocation.
+- Record owner, AZ, and purpose.
+- Identify reserved ranges.
 
-**Bước 5 — Thêm validation và policy**
+**Step 5 — Add validation and policy**
 
-- Kiểm tra CIDR syntax và prefix.
-- Kiểm tra netnum hoặc subnet key duy nhất.
-- Kiểm tra containment và overlap.
-- Kiểm tra provider-specific limits.
-- Kiểm tra IPAM allocation còn hiệu lực.
+- Check CIDR syntax and prefix.
+- Check unique `netnum` or subnet keys.
+- Check containment and overlap.
+- Check provider-specific limits.
+- Verify the IPAM allocation is still valid.
 
-**Bước 6 — Review plan**
+**Step 6 — Review plan**
 
-- Kiểm tra create/update/replace/delete.
-- Xác minh subnet CIDR không dịch chuyển ngoài ý muốn.
-- Kiểm tra route, peering và security rule.
-- Chỉ apply sau khi network owner chấp thuận.
+- Check creates/updates/replaces/deletes.
+- Verify subnet CIDRs do not shift unexpectedly.
+- Check routes, peering, and security rules.
+- Apply only after network owner approval.
 
-## 32. Checklist review đầu vào CIDR
+## 32. CIDR Input Review Checklist
 
-**Định dạng và prefix**
+**Format and prefix**
 
-- CIDR có đúng IPv4/IPv6 theo module không?
-- Prefix nằm trong giới hạn provider không?
-- Subnet có đủ địa chỉ cho peak workload không?
-- Có dùng documentation/test range trong production không?
+- Does the CIDR match the module's expected IPv4/IPv6 family?
+- Is the prefix within provider limits?
+- Does the subnet have enough addresses for peak workloads?
+- Are any documentation/test ranges used in production?
 
-**Quan hệ mạng**
+**Network relationships**
 
-- Subnet con có nằm hoàn toàn trong parent không?
-- Sibling subnet có disjoint không?
-- CIDR có overlap với on-premises, VPN hoặc peering không?
-- Pod/service/container CIDR đã được tính chưa?
-- Dải reserved có owner và lý do rõ ràng không?
+- Do child subnets reside completely inside the parent?
+- Are sibling subnets disjoint?
+- Does the CIDR overlap with on-premises, VPN, or peering?
+- Have pod/service/container CIDRs been accounted for?
+- Do reserved ranges have clear owners and reasons?
 
 **Terraform interface**
 
-- Variable type và validation đã rõ chưa?
-- Netnum có duy nhất và nằm trong phạm vi không?
-- Allocation map có key ổn định không?
-- cidrsubnets có bị thay đổi thứ tự ngoài ý muốn không?
-- Module có tránh hai nguồn input mâu thuẫn cho cùng subnet không?
+- Are variable types and validations clear?
+- Are `netnum` values unique and within range?
+- Does the allocation map have stable keys?
+- Has `cidrsubnets` order changed unintentionally?
+- Does the module avoid two conflicting input sources for the same subnet?
 
-**Vận hành**
+**Operations**
 
-- Allocation có được đăng ký trong IPAM không?
-- Có policy check trước apply không?
-- Plan có thể hiện subnet replacement hoặc route changes không?
-- Có người chịu trách nhiệm phê duyệt network design không?
-- Có kế hoạch mở rộng và thu hồi dải không?
+- Is the allocation registered in IPAM?
+- Are pre-apply policy checks in place?
+- Does the plan show subnet replacements or route changes?
+- Is there an owner responsible for approving the network design?
+- Is there a plan for expansion and range reclamation?
 
-## 33. Ghi nhớ
+## 33. Key Takeaways
 
-CIDR mô tả một block địa chỉ bằng network prefix và phần host còn lại. Thiết kế tốt bắt đầu từ dải aggregate được cấp, chia theo region/account/environment rồi mới chia thành VPC/VNet và subnet. Mọi subnet con phải nằm trong parent, các block sibling phải không overlap, và toàn bộ dải phải tương thích với on-premises, VPN, peering, transit, Kubernetes và các network domain có thể kết nối.
+CIDR describes an address block using a network prefix and the remaining host portion. Good design starts from an allocated aggregate range, splits by region/account/environment, and then divides into VPCs/VNets and subnets. Every child subnet must fit within its parent, sibling blocks must not overlap, and all ranges must be compatible with on-premises, VPN, peering, transit, Kubernetes, and other connectable network domains.
 
-Terraform cung cấp `cidrhost`, `cidrnetmask`, `cidrsubnet` và `cidrsubnets` để phân tích hoặc tạo subnet. Dùng parent CIDR cùng netnum cố định giúp allocation có tính lặp lại; validate netnum duy nhất để tránh hai subnet dùng cùng block. Với CIDR tùy ý, không kiểm tra overlap bằng so sánh chuỗi; hãy dùng IPAM hoặc policy engine có phép tính CIDR-aware.
+Terraform provides `cidrhost`, `cidrnetmask`, `cidrsubnet`, and `cidrsubnets` to analyze or generate subnets. Using a parent CIDR with fixed `netnum` values keeps allocations repeatable; validate unique `netnum` values so two subnets never share the same block. For arbitrary CIDRs, do not check overlap by string comparison; use IPAM or a policy engine with CIDR-aware math.
 
-CIDR là đầu vào kiến trúc và ảnh hưởng lâu dài đến route, peering, VPN, cluster và resource identity. Hãy kiểm tra capacity, provider-specific reserved addresses, prefix constraints và toàn bộ network inventory trước khi apply. Khi allocation đã được sử dụng, thay đổi CIDR cần được review như một migration hạ tầng có kiểm soát.
+CIDR is an architectural input with long-term effects on routes, peering, VPNs, clusters, and resource identity. Verify capacity, provider-specific reserved addresses, prefix constraints, and the full network inventory before applying. Once an allocation is in use, CIDR changes should be reviewed as controlled infrastructure migrations.

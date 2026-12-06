@@ -1,136 +1,136 @@
-# Thiết kế bước chuẩn hóa có thể thực hiện lặp mà không làm sai dữ liệu
+# Designing Idempotent Normalization Steps That Can Run Repeatedly Without Corrupting Data
 
-## 1. Bài toán: chuẩn hóa một lần đúng, chạy lần hai lại sai
+## 1. The Problem: Right on the First Run, Wrong on the Second
 
-Trong module **DATA_PROCESSING**, dữ liệu đi qua nhiều bước: đọc nguồn, chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp bằng Java Collections, Stream API hoặc các hệ thống batch, streaming, xử lý phân tán. Trong vận hành, cùng một bản ghi có thể đi qua bước chuẩn hóa nhiều lần: job chạy lại sau lỗi, consumer nhận lại sự kiện, backfill dữ liệu lịch sử, hoặc một nhánh pipeline dùng dữ liệu đã được chuẩn hóa ở nhánh trước.
+In the **DATA_PROCESSING** module, data passes through multiple stages: ingestion, normalization, filtering, transformation, joining, grouping, and aggregation using Java Collections, the Stream API, or batch, streaming, and distributed systems. In operations, the same record can traverse normalization multiple times: a job retries after failure, a consumer redelivers an event, historical data is backfilled, or a downstream branch consumes data already normalized upstream.
 
-Nếu mỗi lần chuẩn hóa lại thay đổi thêm một chút, kết quả nghiệp vụ sẽ **phụ thuộc số lần xử lý**, dù bản ghi gốc không đổi.
+If each normalization pass alters data slightly further, business results will **depend on execution count**, even when the source record did not change.
 
-Ví dụ hệ thống tiếp nhận mã khu vực `" hcm "` và chuẩn hóa thành `"HCM"`. Lần chạy tiếp theo phải giữ nguyên `"HCM"`. Ngược lại, một hàm “chuẩn hóa” mã đơn hàng bằng cách nối thêm hậu tố `"-CLEAN"` sẽ biến `"DH01"` thành `"DH01-CLEAN"`, rồi `"DH01-CLEAN-CLEAN"` nếu chạy lần hai. Những mã này có thể không còn join được với dữ liệu giao hàng.
+For instance, a system receives region code `" hcm "` and normalizes it to `"HCM"`. The next pass must keep `"HCM"` unchanged. Conversely, a function that "normalizes" order IDs by appending `"-CLEAN"` turns `"DH01"` into `"DH01-CLEAN"`, and `"DH01-CLEAN-CLEAN"` on a second pass. Those IDs may fail to join with shipping records.
 
-Một bước chuẩn hóa đáng tin cậy cần có hai đặc điểm:
+A reliable normalization step requires two properties:
 
-1. **Ngữ nghĩa ổn định:** giá trị đầu ra thuộc một dạng chuẩn (*canonical form*) đã được xác định, phù hợp với ý nghĩa nghiệp vụ.
-2. **Tính lũy đẳng của phép chuẩn hóa (*idempotence*):** sau khi giá trị đã ở dạng chuẩn, áp dụng lại đúng phiên bản quy tắc không làm thay đổi nó.
+1. **Stable semantics:** outputs belong to a well-defined **canonical form** matching business meaning.
+2. **Idempotence of normalization (*idempotence*):** once a value is in canonical form, reapplying the same rule version leaves it unchanged.
 
-Với hàm chuẩn hóa `N` trên miền dữ liệu `D` bao gồm cả đầu vào hợp lệ và đầu ra chuẩn, điều kiện quan trọng là:
+For a normalization function `N` over a domain `D` covering both valid inputs and canonical outputs, the essential condition is:
 
 \[
 \forall x \in D_{\text{valid}},\qquad N(N(x)) = N(x)
 \]
 
-Đẳng thức được hiểu theo **các trường mang ý nghĩa nghiệp vụ và quy tắc so sánh đã công bố**. Nếu yêu cầu so sánh byte hay JSON chính xác, cần nêu rõ thứ tự trường, biểu diễn số, encoding và các metadata liên quan.
+Equality is evaluated over **business-meaningful fields under the published comparison rules**. When byte-exact or JSON-exact comparison is required, explicitly specify field ordering, numeric formatting, encoding, and relevant metadata.
 
-**Tính lũy đẳng không đồng nghĩa với mọi lần chạy pipeline đều có đầu ra giống nhau.** Pipeline còn chịu tác động của nguồn thay đổi, trạng thái phép join, việc ghi kết quả, dedup, thời gian và các hiệu ứng bên ngoài. Bài này thiết kế bước chuẩn hóa an toàn để các thành phần phía sau có thể dựa vào một dạng dữ liệu ổn định.
+**Idempotence does not mean every pipeline run produces identical overall outputs.** Pipelines also respond to changing sources, join states, sink writes, deduplication, time, and external side effects. This lesson designs safe normalization so downstream stages can depend on a stable data representation.
 
-## 2. Từ dữ liệu thô đến dạng chuẩn: thiết kế ranh giới
+## 2. From Raw Data to Canonical Form: Designing Boundaries
 
-Một pipeline minh họa cho đơn hàng gồm:
+An illustrative order pipeline includes:
 
 ~~~mermaid
 flowchart LR
-    A["Nguồn JSON / CSV / sự kiện"] --> B["Parse và giữ trạng thái gốc"]
-    B --> C["Kiểm tra schema và ý nghĩa"]
-    C --> D["Chuẩn hóa N theo contract version"]
-    D --> E["Dạng chuẩn + provenance"]
+    A["JSON / CSV / event source"] --> B["Parse and keep raw status"]
+    B --> C["Validate schema and semantics"]
+    C --> D["Normalize N per contract version"]
+    D --> E["Canonical form + provenance"]
     E --> F["Filter / join / groupBy / aggregate"]
-    C --> G["Lỗi hợp đồng / quarantine"]
+    C --> G["Contract errors / quarantine"]
 ~~~
 
-**Parse** là thao tác đọc cấu trúc; **validate** là kiểm tra dữ liệu hợp lệ; **normalize** là đưa giá trị hợp lệ về một biểu diễn đã thống nhất. Ba thao tác có thể nằm trong một thành phần phần mềm, nhưng phải được phân biệt khi xác định điều kiện và nguyên nhân lỗi.
+**Parse** reads structure; **validate** checks data validity; **normalize** converts valid values into a standardized representation. All three may live in one software component, yet must stay distinct when specifying conditions and error causes.
 
-Ví dụ hợp đồng cho một bản ghi đơn hàng:
+Example contract for an order record:
 
-| Trường | Dạng dữ liệu nguồn có thể nhận | Dạng chuẩn mong muốn | Ràng buộc về lặp lại |
+| Field | Accepted source representations | Desired canonical form | Repeatability constraint |
 | --- | --- | --- | --- |
-| `orderId` | Chuỗi có thể có khoảng trắng bao quanh | NFC, bỏ khoảng trắng đầu/cuối theo quy tắc nguồn, **giữ nguyên chữ hoa/thường** | Chuẩn hóa lại không đổi ID |
-| `region` | `" hcm "`, `"Hcm"`, `"HCM"` | `"HCM"` thuộc danh mục vùng đã chốt | Không tạo mã vùng mới khi chạy lại |
-| `amount` | Số thập phân hợp lệ như `120.0` hoặc `120.00` | `BigDecimal("120.00")`, hai chữ số thập phân, không làm tròn ngầm | Giá trị và scale ổn định |
-| `occurredAt` | Dấu thời gian có offset rõ ràng | `Instant` UTC đại diện cùng thời điểm thực tế | Không diễn giải lại múi giờ khi gặp dữ liệu đã chuẩn |
-| Trạng thái thiếu/null | Thiếu khóa, null tường minh hoặc giá trị có mặt | Phân loại theo hợp đồng, rồi mới quyết định chấp nhận/lỗi/mặc định | Không mất nghĩa do áp mặc định lặp lại |
+| `orderId` | Strings possibly padded with spaces | NFC, boundary whitespace stripped per source rules, **preserve letter case** | Re-normalizing does not alter ID |
+| `region` | `" hcm "`, `"Hcm"`, `"HCM"` | `"HCM"` in finalized region catalog | Never generates new region codes on re-run |
+| `amount` | Valid decimals such as `120.0` or `120.00` | `BigDecimal("120.00")`, 2 decimal places, no silent rounding | Value and scale remain stable |
+| `occurredAt` | Timestamps with explicit offset | UTC `Instant` representing the same real instant | Never re-applies timezone offsets to canonical timestamps |
+| Missing/null state | Missing key, explicit null, or present value | Classified per contract before deciding accept/error/default | Never loses meaning from repeated defaulting |
 
-Bảng này là **một hợp đồng minh họa**. Nếu mã `orderId` phân biệt khoảng trắng, không được tự ý cắt khoảng trắng. Nếu nguồn dùng mã vùng phân biệt chữ hoa/thường, cũng không được tự động uppercase. Mục tiêu của chuẩn hóa là áp dụng **quy tắc đã được chủ sở hữu dữ liệu đồng ý**, không phải sửa cho dữ liệu “trông đẹp hơn”.
+This table is **an illustrative contract**. If `orderId` treats whitespace as significant, never strip whitespace automatically. If the source uses case-sensitive region codes, never uppercase automatically. Normalization exists to apply **rules agreed by data owners**, not to make data "look nicer."
 
-### 2.1. Một dạng chuẩn cần có đặc tính gì?
+### 2.1. What Properties Should a Canonical Form Have?
 
-- **Rõ ràng:** mỗi trường có miền giá trị được chấp nhận, kiểu dữ liệu, encoding, múi giờ, đơn vị và quy tắc xử lý null/thiếu trường.
-- **Ổn định:** dữ liệu đầu ra luôn thuộc tập các giá trị mà cùng phép chuẩn hóa sẽ giữ nguyên.
-- **Có thể kiểm chứng:** các quy tắc được diễn đạt thành ví dụ đầu vào → đầu ra và bất biến.
-- **Có phiên bản:** thay đổi cách chuẩn hóa có thể đổi khóa join hoặc nhóm tổng hợp, nên cần `normalizationVersion` để truy vết và quyết định backfill.
-- **Giữ dấu vết hợp lý:** nếu có áp dụng mặc định, sửa chữ, loại bỏ khoảng trắng hay mã hóa lại, ghi được lý do và giá trị nguồn khi cần điều tra.
+- **Explicit:** every field defines its valid domain, data type, encoding, timezone, unit, and null/missing handling rules.
+- **Stable:** outputs always lie in the fixed-point set preserved by the same normalizer.
+- **Verifiable:** rules translate into concrete input → output examples and invariants.
+- **Versioned:** changing normalization rules can change join keys or aggregate groups, so `normalizationVersion` is required for traceability and backfill decisions.
+- **Reasonably traceable:** whenever defaults, casing fixes, whitespace stripping, or re-encodings apply, preserve the reason and raw value for investigation.
 
-## 3. Ba thuộc tính cần phân biệt
+## 3. Three Properties to Distinguish
 
-| Thuộc tính | Diễn giải | Kiểm tra ví dụ |
+| Property | Explanation | Example check |
 | --- | --- | --- |
-| **Determinism – tính xác định** | Cùng dữ liệu, phiên bản quy tắc và tham số thì một lần gọi cho cùng kết quả | Hai lời gọi `N(x)` độc lập cho kết quả bằng nhau |
-| **Idempotence – tính lũy đẳng** | Chuẩn hóa đầu ra đã chuẩn không làm đổi kết quả | `N(N(x)) = N(x)` |
-| **Replay safety – an toàn khi phát lại** | Chạy lại toàn pipeline không nhân đôi kết quả và tác dụng phụ | Cùng sự kiện gửi lại không tăng doanh thu hai lần |
+| **Determinism** | Identical data, rule version, and parameters yield identical output on a single call | Two independent calls to `N(x)` return equal results |
+| **Idempotence** | Re-normalizing an already-canonical output leaves it unchanged | `N(N(x)) = N(x)` |
+| **Replay safety** | Re-running the entire pipeline does not duplicate outputs or side effects | Redelivering the same event does not double revenue |
 
-Một hàm thêm hậu tố cố định `normalize(x) = x + "-OK"` là **xác định** nhưng **không lũy đẳng**. Một hàm tạo timestamp `normalizedAt = Instant.now()` trong dữ liệu chuẩn có thể làm hai lần chạy khác nhau; ngay cả khi mã khu vực giống nhau, toàn bộ record vẫn khác nhau. Một phép chuẩn hóa chuỗi hoàn toàn lũy đẳng cũng **không làm cho** thao tác `INSERT` vô điều kiện vào bảng kết quả trở nên an toàn trước retry.
+A function appending a constant suffix `normalize(x) = x + "-OK"` is **deterministic** yet **not idempotent**. Putting `normalizedAt = Instant.now()` inside the canonical record causes two runs to differ; even if the region code matches, the full record differs. Even a completely idempotent string normalizer **does not make** unconditional `INSERT` statements into an output table safe against retries.
 
-Ngoài ra, **lũy đẳng không có nghĩa có thể đảo ngược**. Hai biểu diễn `"Hcm"` và `" hcm "` có thể cùng thành `"HCM"`; thông tin cách viết gốc sẽ mất nếu không lưu raw data. Phép chuẩn hóa có thể mang tính nhiều-đến-một một cách có chủ đích, nhưng trước khi áp dụng cho **khóa định danh**, phải chắc chắn việc hợp nhất này không làm trộn hai thực thể khác nhau.
+Moreover, **idempotence does not imply invertibility**. Both `"Hcm"` and `" hcm "` may map to `"HCM"`; original spelling is lost unless raw data is saved. Normalization may intentionally be many-to-one, yet before applying it to **identifier keys**, confirm the merge never conflates two distinct entities.
 
-## 4. Chọn phép chuẩn hóa sao cho chạy lại vẫn đúng
+## 4. Choosing Normalization Rules That Stay Correct on Re-Runs
 
-### 4.1. Chuỗi, khoảng trắng, Unicode và mã định danh
+### 4.1. Strings, Whitespace, Unicode, and Identifiers
 
-Ví dụ quy tắc cho **mã khu vực**:
+Example rules for **region codes**:
 
-1. Chỉ chấp nhận đầu vào kiểu chuỗi, không tự ép số hoặc boolean thành chuỗi.
-2. Đưa chuỗi về dạng Unicode **NFC** nếu hợp đồng cho phép.
-3. Loại khoảng trắng đầu/cuối bằng `strip()`.
-4. Đổi mã sang chữ hoa bằng `toUpperCase(Locale.ROOT)` để kết quả không phụ thuộc locale mặc định của máy.
-5. Kiểm tra mã sau chuẩn hóa có trong **danh mục khu vực được chốt phiên bản**.
+1. Accept only string inputs; never silently coerce numbers or booleans to strings.
+2. Convert strings to Unicode **NFC** if permitted by contract.
+3. Trim leading/trailing whitespace with `strip()`.
+4. Uppercase with `toUpperCase(Locale.ROOT)` so results stay independent of the host's default locale.
+5. Verify the normalized code exists in the **versioned region catalog**.
 
-Khi kết quả đã là `"HCM"`, việc chạy lại năm bước này không thay đổi nó. Trong thực tế, **NFC và NFKC không tương đương**: NFKC có thể gộp ký tự tương thích và đổi ý nghĩa của một số mã. Không dùng NFKC hoặc quy tắc bỏ dấu chỉ vì muốn hợp nhất nhiều chuỗi; phải xác định nghiệp vụ có cho phép hay không.
+Once the result is `"HCM"`, running those five steps again leaves it unchanged. In practice, **NFC and NFKC are not equivalent**: NFKC merges compatibility characters and can alter the meaning of certain codes. Never apply NFKC or diacritic stripping merely to collapse more strings; confirm whether business rules permit it.
 
-Đối với tên hiển thị, đơn vị hay địa chỉ, dấu cách bên trong có thể có ý nghĩa. Quy tắc thay toàn bộ khoảng trắng có thể làm sai nội dung. Ngay cả một quy tắc có vẻ đơn giản như:
+For display names, units, or addresses, internal spaces may carry meaning. Rules that replace all whitespace can corrupt text. Even a deceptively simple rule like:
 
 ~~~java
 String once = raw.replace("  ", " ");
 ~~~
 
-vẫn có thể **không lũy đẳng**: bốn dấu cách liền nhau thành hai dấu cách sau một lượt, rồi thành một dấu cách ở lượt tiếp theo. Nếu hợp đồng thực sự yêu cầu gộp mọi chuỗi khoảng trắng, hãy dùng thuật toán cho ra kết quả chuẩn ngay trong một lượt và kiểm thử cả đầu vào có nhiều khoảng trắng. Không áp một quy tắc cho tất cả các trường.
+can be **non-idempotent**: four consecutive spaces shrink to two spaces on the first pass, then to one space on the second pass. If the contract genuinely requires collapsing whitespace runs, use a single-pass algorithm that hits canonical form immediately and test inputs with long runs of spaces. Never apply one rule across all fields.
 
-### 4.2. Số, tiền tệ và đơn vị
+### 4.2. Numbers, Currency, and Units
 
-Với dữ liệu tiền, số lượng hoặc trọng lượng, cần phân biệt **parse**, **đổi đơn vị**, **làm tròn** và **biểu diễn chuẩn**:
+For monetary amounts, quantities, or weights, separate **parsing**, **unit conversion**, **rounding**, and **canonical representation**:
 
-- Chuỗi `"1,234.50"` có thể hiểu là một nghìn hai trăm ba mươi tư phẩy năm mươi trong locale này nhưng có thể sai cách hiểu ở locale khác. Cần chốt locale/format tại bước đọc.
-- Nếu đơn vị đầu vào là gram còn đầu ra là kilogram, không được cứ mỗi lượt chạy lại chia cho 1.000. Sau lượt đầu, đơn vị phải được thể hiện bằng kiểu dữ liệu hoặc trường rõ ràng để phép chuyển đổi không lặp vô hạn.
-- Với tiền tệ cần chính xác, dùng `BigDecimal` hoặc số nguyên của đơn vị nhỏ nhất theo hợp đồng. Không đổi qua `double` rồi làm tròn ở nhiều bước.
-- Nếu hợp đồng đòi hai chữ số thập phân, có thể dùng `setScale(2, RoundingMode.UNNECESSARY)` để **từ chối giá trị đòi hỏi làm tròn**, hoặc quy định rõ phương pháp làm tròn, **vị trí được làm tròn** và phiên bản luật.
+- `"1,234.50"` means one thousand two hundred thirty-four point five zero in one locale yet may be invalid in another. Lock down locale/format at read time.
+- If input units are grams and canonical output is kilograms, never divide by 1,000 on every pass. After the first pass, express the unit via data type or explicit field so conversion never repeats endlessly.
+- For exact money arithmetic, use `BigDecimal` or integers in minor units per contract. Avoid converting through `double` and rounding across multiple stages.
+- If the contract requires two decimal places, use `setScale(2, RoundingMode.UNNECESSARY)` to **reject values requiring rounding**, or specify the rounding mode, **exact rounding boundary**, and rule version.
 
-Ví dụ `120.0` và `120.00` có cùng giá trị toán học nhưng `BigDecimal.equals()` phân biệt **scale**. Sau khi cùng được đưa về `120.00`, cả giá trị và scale ổn định. Không nên dùng thay đổi scale ngẫu nhiên trong bước tổng hợp nếu đầu ra yêu cầu so sánh bản ghi chính xác.
+For instance, `120.0` and `120.00` have equal numeric value, yet `BigDecimal.equals()` distinguishes **scale**. Normalizing both to `120.00` stabilizes both value and scale. Avoid inconsistent scale changes during aggregation when exact record comparisons are needed.
 
-### 4.3. Thời gian và múi giờ
+### 4.3. Dates, Times, and Timezones
 
-Đầu vào `2026-11-29T09:15:00+07:00` và `2026-11-29T02:15:00Z` biểu diễn **cùng một thời điểm**; có thể đưa về `Instant.parse("2026-11-29T02:15:00Z")`. Nếu sau đó lại coi một `Instant` là giờ địa phương rồi gắn tiếp offset +07:00, timestamp sẽ lệch bảy giờ.
+Inputs `2026-11-29T09:15:00+07:00` and `2026-11-29T02:15:00Z` denote **the exact same instant**; both normalize to `Instant.parse("2026-11-29T02:15:00Z")`. If a subsequent pass treats an `Instant` as local time and applies `+07:00` again, timestamps shift by seven hours.
 
-Cần tách rõ các trường mang nghĩa **thời điểm tuyệt đối** (`Instant`), **ngày/giờ địa phương** (`LocalDateTime`), **ngày nghiệp vụ** (`LocalDate`) và **múi giờ** (`ZoneId`). Các khoảng thời gian theo tuần/ngày cần chính sách xử lý múi giờ và giờ mùa hè phù hợp nguồn; không được dùng múi giờ mặc định của máy.
+Clearly separate fields representing **absolute instants** (`Instant`), **local date-times** (`LocalDateTime`), **business dates** (`LocalDate`), and **timezones** (`ZoneId`). Weekly/daily intervals need timezone and DST policies aligned with the source; never rely on the host machine's default timezone.
 
-### 4.4. Null, thiếu trường và giá trị mặc định
+### 4.4. Nulls, Missing Fields, and Default Values
 
-Với sự kiện JSON, `{"region":null}` khác với `{}`. Nếu hợp đồng cho phép mặc định `region = "UNKNOWN"` khi **thiếu** nhưng coi null tường minh là lỗi, parser phải giữ được trạng thái hiện diện trước khi tạo record chuẩn. Sau khi mặc định hóa, cần lưu `defaultApplied` hoặc thông tin provenance nếu nghiệp vụ muốn đo tỷ lệ dữ liệu bị thiếu.
+In JSON events, `{"region":null}` differs from `{}`. If the contract defaults `region = "UNKNOWN"` when **absent** yet treats explicit `null` as an error, the parser must retain field presence before building the canonical record. After applying defaults, record `defaultApplied` or provenance metadata if the business tracks missingness rates.
 
-**Không được mặc định lần nữa trên giá trị đã chuẩn hóa.** Ví dụ một bước khác thấy `"UNKNOWN"` rồi thay bằng `"HCM"` sẽ biến nhóm không xác định thành dữ liệu khu vực giả. Khi nhận sự kiện cập nhật một phần, thiếu trường có thể mang nghĩa **giữ nguyên** chứ không phải gán mặc định như khi tạo mới.
+**Never apply defaults again to already-normalized values.** For example, a downstream stage seeing `"UNKNOWN"` and replacing it with `"HCM"` turns unknown records into bogus regional figures. For partial-update events, missing fields may mean **keep existing value** rather than applying creation defaults.
 
-### 4.5. Dedup, khóa join và phiên bản danh mục
+### 4.5. Deduplication, Join Keys, and Catalog Versions
 
-Một phép chuẩn hóa khóa như viết hoa, loại dấu gạch hoặc bỏ tiền tố có thể làm **hai ID khác nhau trở thành một**. Trước khi dùng khóa đã chuẩn hóa để join hoặc dedup, cần xác nhận tính tương đương thực thể. Với bảng tham chiếu vùng hoặc đơn vị, phải cố định phiên bản danh mục hoặc tra cứu theo thời điểm hiệu lực.
+Key normalization such as uppercasing, stripping hyphens, or dropping prefixes can collapse **two distinct IDs into one**. Before using a normalized key for joins or dedup, confirm entity equivalence. For region or unit lookup tables, pin catalog versions or perform temporal as-of lookups.
 
-Nếu mã cũ `"SG"` được ánh xạ thành `"HCM"` ở phiên bản bảng khu vực v2 nhưng giữ là `"SG"` ở v1, hai lần xử lý theo hai phiên bản là **hai hợp đồng khác nhau**. Không nên dùng bảng tham chiếu “mới nhất” rồi yêu cầu chạy lại dữ liệu lịch sử với kết quả giống hệt.
+If old code `"SG"` maps to `"HCM"` in region catalog v2 while remaining `"SG"` in v1, runs under those two versions follow **two different contracts**. Never look up against "latest" reference tables and expect identical historical re-run outputs.
 
-## 5. Minh họa Java 17: một hàm chuẩn hóa thuần và lũy đẳng
+## 5. Java 17 Illustration: A Pure, Idempotent Normalization Function
 
-Ví dụ này nhận dữ liệu đã được parse thành kiểu Java, chưa chuẩn hóa chuỗi và biểu diễn `BigDecimal`. Hợp đồng minh họa quy định:
+This example receives values already parsed into Java types, before string canonicalization and `BigDecimal` scale normalization. The illustrative contract specifies:
 
-- `orderId` được đưa về NFC và `strip()` nhưng **giữ phân biệt hoa/thường**.
-- `region` được đưa về NFC, `strip()`, chữ hoa không phụ thuộc locale và thuộc tập `HCM`, `HN`, `DN`.
-- `amount` có giá trị không âm, biểu diễn hai chữ số thập phân. Giá trị có phần thập phân vượt quá mức cho phép sẽ bị từ chối thay vì làm tròn ngầm.
-- `occurredAt` đã được parser giải mã thành `Instant`, không chuyển múi giờ lại.
-- Hàm không gọi đồng hồ, API, database, không thay đổi record đầu vào và không tạo ID ngẫu nhiên.
+- `orderId` is converted to NFC and `strip()`ed while **preserving case sensitivity**.
+- `region` is converted to NFC, `strip()`ed, uppercased locale-independently, and must belong to `HCM`, `HN`, `DN`.
+- `amount` is non-negative with two decimal places. Values carrying excess fractional precision are rejected rather than silently rounded.
+- `occurredAt` is already decoded to `Instant`, without re-shifting timezones.
+- The function never reads clocks, APIs, or databases, never mutates inputs, and never generates random IDs.
 
 ~~~java
 import java.math.BigDecimal;
@@ -172,7 +172,7 @@ public final class IdempotentNormalization {
         return result;
     }
 
-    // N nhận và trả cùng kiểu Order để có thể kiểm tra N(N(x)).
+    // N accepts and returns the same Order type so N(N(x)) can be verified.
     public static Order normalize(Order input) {
         Objects.requireNonNull(input, "input");
         BigDecimal amount = Objects.requireNonNull(
@@ -225,106 +225,106 @@ public final class IdempotentNormalization {
 }
 ~~~
 
-Kết quả chuẩn của đơn đầu tiên là `orderId = "DH01"`, `region = "HCM"`, `amount = 120.00` và `occurredAt` giữ nguyên. Gọi `normalize(first)` trả về record bằng `first`, kể cả scale của `BigDecimal`. Trong `sumByRegion`, mọi bản ghi đi qua chuẩn hóa trước khi gom nhóm; cộng số tiền bằng `BigDecimal` giúp tránh các sai khác dấu phẩy động thường gặp.
+The canonical output for the first order is `orderId = "DH01"`, `region = "HCM"`, `amount = 120.00`, with `occurredAt` preserved. Calling `normalize(first)` returns a record equal to `first`, including `BigDecimal` scale. In `sumByRegion`, every record passes through normalization before grouping; summing with `BigDecimal` avoids common floating-point discrepancies.
 
-**Giới hạn của ví dụ:** danh mục khu vực đang cố định trong code để làm rõ luật. Hệ thống thực nên gắn nó với một phiên bản danh mục có thể phục hồi. Dữ liệu đầu vào đã được parse sang `Instant` và `BigDecimal` đúng hợp đồng; lỗi thiếu trường, sai kiểu và các dạng ngày không hợp lệ phải được xử lý ở bước parse/validation. Nếu cần phân biệt missing với explicit null, dùng kiểu bao trạng thái hoặc metadata riêng thay vì gộp cả hai vào một field Java null. Hàm từ chối bản ghi lỗi; tầng ingestion có thể bắt lỗi theo từng bản ghi để đưa vào quarantine thay vì làm cả lô thất bại.
+**Example limitations:** the region catalog is hardcoded to keep the rules clear. Real systems should bind it to a recoverable catalog version. Inputs are assumed already parsed into `Instant` and `BigDecimal` per contract; missing fields, wrong types, and invalid dates belong in the parse/validation step. To distinguish missing fields from explicit nulls, use a wrapper state type or separate metadata instead of collapsing both into a Java `null`. The function rejects invalid records; the ingestion layer can catch per-record errors for quarantine rather than failing the whole batch.
 
-## 6. Những cách chuẩn hóa dễ phá vỡ tính lũy đẳng
+## 6. Normalization Patterns That Easily Break Idempotence
 
-| Cách làm | Điều xảy ra khi lặp | Cách thiết kế phù hợp |
+| Practice | What happens on repeat | Better design |
 | --- | --- | --- |
-| `id + "-OK"` ở mỗi lượt | Hậu tố bị nối thêm liên tục | Kiểm tra dạng chuẩn, hoặc tách trạng thái xử lý ra khỏi ID |
-| Mỗi lượt thay đúng hai dấu cách thành một | Nhiều dấu cách vẫn còn sau lượt đầu | Dùng thuật toán đưa về dạng chuẩn ngay trong một lượt |
-| Mỗi lượt chia `amount` cho 100 để đổi đơn vị | Giá trị bị chia nhiều lần | Thể hiện đơn vị trong kiểu dữ liệu, chuyển sang kiểu đích một lần |
-| Mỗi lượt lấy thời gian hiện tại | Dữ liệu chuẩn thay đổi theo thời điểm chạy | Giữ timestamp nguồn; để thời gian thực thi trong metadata ngoài dữ liệu chuẩn |
-| Tự động đổi `NULL` sang một mã vùng thật | Làm sai miền dữ liệu và tỷ lệ theo vùng | Định nghĩa trạng thái thiếu và quy tắc mặc định riêng, có provenance |
-| Làm tròn trong mỗi bước trung gian | Có thể tích lũy sai số khi đổi quy tắc/thứ tự | Dùng độ chính xác phù hợp; làm tròn tại ranh giới được hợp đồng quy định |
-| Hash bằng salt ngẫu nhiên mới mỗi lần | Kết quả mã hóa/hash khác nhau | Nếu nghiệp vụ cần dạng ổn định, chốt cách tạo khóa và quản trị phiên bản salt |
-| Join với bảng mã “mới nhất” | Cùng đầu vào cũ có thể sinh vùng mới | Cố định phiên bản bảng mã hoặc truy vấn theo thời điểm hiệu lực |
-| Xóa dấu vết dữ liệu gốc sau khi sửa | Không giải thích được sai lệch khi chạy lại | Lưu raw input hoặc provenance cần thiết theo chính sách dữ liệu |
+| `id + "-OK"` on every pass | Suffix keeps getting appended | Validate canonical form or separate processing status from ID |
+| Replacing exactly two spaces with one per pass | Multiple spaces linger after the first pass | Use a single-pass algorithm that reaches canonical form immediately |
+| Dividing `amount` by 100 each pass to convert units | Value keeps shrinking repeatedly | Encode unit in type/metadata and convert to target once |
+| Taking current time on each pass | Canonical record mutates by run time | Preserve source timestamp; keep execution time in external metadata |
+| Turning `NULL` into a real region code | Corrupts data domain and regional shares | Define explicit missing state and separate defaulting with provenance |
+| Rounding at every intermediate step | Rounding error accumulates if rules/order change | Retain sufficient precision; round only at contracted boundaries |
+| Hashing with a fresh random salt each pass | Hash output varies across calls | If stability is required, fix key derivation and manage salt versions |
+| Joining against the "latest" code table | Same historical input yields a new region | Pin code table version or query by effective validity time |
+| Deleting raw data lineage after fixing | Cannot explain drift during re-runs | Retain raw input or required provenance per data policy |
 
-Cũng cần phân biệt **bước chỉ chuẩn hóa giá trị** với **bước có hiệu ứng phụ**. Một hàm `normalize(x)` thuần, lũy đẳng có thể được gọi nhiều lần an toàn trên cùng dữ liệu. Nhưng việc ghi một log audit, tăng bộ đếm, phát sự kiện hoặc gọi API mỗi lần gọi vẫn có thể tạo trùng. Hãy để các hành động đó ở ranh giới xử lý riêng, có khóa và chính sách retry rõ ràng.
+Also distinguish **pure value normalization** from **side-effecting steps**. A pure, idempotent `normalize(x)` can be called safely many times on the same record. Yet writing an audit log, incrementing a counter, emitting an event, or calling an API per invocation still creates duplicates. Place side effects at explicit processing boundaries with keys and retry policies.
 
-## 7. Thiết kế thứ tự các bước trong pipeline
+## 7. Ordering Pipeline Stages
 
-Một cách chia ranh giới hữu ích là:
+A practical boundary layout is:
 
-1. **Đọc nguồn và ghi nhận trạng thái thô:** bảo toàn khóa nào thiếu, khóa nào null, encoding, đơn vị và định danh sự kiện.
-2. **Parse/validate:** kiểm tra kiểu, giá trị bắt buộc, dữ liệu không hợp lệ, ranh giới thời gian và danh mục được phép.
-3. **Normalize:** áp dụng hàm xác định, đưa từng giá trị hợp lệ về dạng chuẩn và kiểm tra `N(N(x)) = N(x)`.
-4. **Khử trùng theo khóa sự kiện hoặc phiên bản:** xử lý bản ghi được gửi lại và xung đột theo hợp đồng. Chuẩn hóa khóa không thay thế chính sách nhận diện một sự kiện duy nhất.
-5. **Filter/join:** áp dụng điều kiện nghiệp vụ và ghép dữ liệu theo khóa chuẩn đã được chấp nhận; kiểm tra join không vô tình nhân bản bản ghi.
-6. **Group/aggregate:** tính số lượng và tổng trên các bản ghi đủ điều kiện; kiểm tra bất biến và mẫu số.
-7. **Ghi đầu ra:** upsert, replace hoặc commit theo khóa nghiệp vụ/phiên bản ổn định; công bố kèm phiên bản quy tắc và nguồn dữ liệu.
+1. **Read source and capture raw state:** preserve missing vs. null presence, encoding, units, and event identity.
+2. **Parse/validate:** verify types, required fields, invalid values, time bounds, and allowed catalogs.
+3. **Normalize:** apply deterministic functions turning each valid value into canonical form and verify `N(N(x)) = N(x)`.
+4. **Deduplicate by event key or version:** handle redeliveries and conflicts per contract. Key normalization does not replace unique-event policy.
+5. **Filter/join:** apply business predicates and join on accepted canonical keys; verify joins do not accidentally multiply records.
+6. **Group/aggregate:** compute counts and sums over eligible records; check invariants and denominators.
+7. **Write outputs:** upsert, replace, or commit by stable business key/version; publish alongside rule versions and data sources.
 
-Thứ tự giữa chuẩn hóa và khử trùng có thể phụ thuộc nguồn. Ví dụ phải kiểm tra event ID ở dạng nguồn **trước khi** thay đổi chuỗi nếu quy tắc chuyển đổi có thể hợp nhất các ID khác nhau. Quy tắc thực tế cần trả lời: *khóa nào định danh sự kiện, khóa nào định danh thực thể, và khóa nào chỉ là thuộc tính phân nhóm?*
+The ordering between normalization and deduplication can depend on the source. For instance, inspect source-form event IDs **before** transforming strings if the transformation could merge distinct IDs. Practical rules must answer: *which key identifies the event, which identifies the entity, and which is merely a grouping attribute?*
 
-### Minh họa lỗi khi join
+### Illustration of a Join Failure
 
-Bảng đơn hàng ghi `region = " hcm "`, còn danh mục khu vực ghi `region = "HCM"`. Nếu không chuẩn hóa theo cùng hợp đồng, inner join có thể không khớp và bỏ mất đơn hợp lệ. Ngược lại, nếu áp dụng quy tắc “xóa hết ký tự không phải chữ số” lên `orderId`, các mã `A-12` và `B-12` đều có thể thành `12`, khiến join nhầm hai đơn độc lập.
+The orders table stores `region = " hcm "`, while the region catalog stores `region = "HCM"`. Without shared normalization rules, an inner join misses and drops valid orders. Conversely, applying "strip all non-digits" to `orderId` turns both `A-12` and `B-12` into `12`, misjoining two independent orders.
 
-Do đó, **tính lũy đẳng là điều kiện cần cho phép chuẩn hóa ổn định, nhưng chưa đủ cho tính đúng nghiệp vụ**. Cần thêm điều kiện bảo toàn định danh, kiểu, đơn vị và miền giá trị.
+Therefore, **idempotence is necessary for stable normalization, yet insufficient for business correctness**. You must also preserve identity, types, units, and value domains.
 
-## 8. Khi chạy bằng batch, streaming hoặc xử lý phân tán
+## 8. Running in Batch, Streaming, or Distributed Processing
 
-### 8.1. Batch và backfill
+### 8.1. Batch and Backfill
 
-Job batch thường đọc một snapshot dữ liệu rồi chuẩn hóa trước khi tổng hợp. Khi chạy lại cùng snapshot, cùng `normalizationVersion`, cùng bảng tham chiếu và cùng tham số, cần nhận cùng các bản ghi chuẩn. Nếu chuẩn hóa lại từ **bảng đã chuẩn**, điều kiện `N(N(x)) = N(x)` giúp tránh biến dạng.
+Batch jobs read a data snapshot and normalize before aggregating. Re-running the same snapshot with the same `normalizationVersion`, lookup tables, and parameters must yield identical canonical records. When re-normalizing from **an already-canonical table**, `N(N(x)) = N(x)` prevents distortion.
 
-Tuy nhiên, việc backfill dữ liệu lịch sử theo phiên bản quy tắc mới có thể làm thay đổi kết quả một cách hợp lệ. Ví dụ danh mục mới gộp hai mã vùng. Khi đó cần phát hành `resultVersion` mới hoặc đối soát tác động, không coi đây là retry thuần của phiên bản cũ.
+However, backfilling historical data under a newer rule version can legitimately change outputs—for instance, if a new catalog merges two region codes. Publish a new `resultVersion` or reconcile the impact rather than treating it as a pure retry of the old version.
 
-### 8.2. Streaming, sự kiện lặp và trạng thái
+### 8.2. Streaming, Duplicate Events, and State
 
-Consumer có thể nhận cùng sự kiện nhiều lần do retry và khôi phục từ checkpoint. Chuẩn hóa lũy đẳng giúp giá trị của một sự kiện ổn định, nhưng **không ngăn bộ tổng hợp cộng lặp hai lần**. Để an toàn, cần event ID/version làm khóa dedup, trạng thái tổng hợp có checkpoint nhất quán với offset nguồn và sink hỗ trợ thao tác lũy đẳng hoặc giao dịch phù hợp.
+Consumers can receive the same event multiple times due to retries and checkpoint recovery. Idempotent normalization stabilizes an event's fields, yet **does not stop an accumulator from adding it twice**. Safety requires `eventId`/version dedup keys, checkpointed aggregate state aligned with source offsets, and sinks supporting idempotent writes or transactions.
 
-Ví dụ một sự kiện `event_id = E07` có `amount = 120.0`. Sau chuẩn hóa, `amount = 120.00` ở mọi lần nhận. Nếu ứng dụng thực hiện `sum = sum + 120.00` mỗi khi nhận E07, hai lần phát lại vẫn tạo `240.00`. Phải nhận diện E07 đã xử lý, hoặc thay thế kết quả theo khóa ổn định, hoặc có cơ chế ghi exactly-once trong phạm vi hệ thống hỗ trợ.
+For example, event `event_id = E07` has `amount = 120.0`. After normalization, `amount = 120.00` on every delivery. If the application runs `sum = sum + 120.00` whenever E07 arrives, two replays still produce `240.00`. You must track processed E07 state, overwrite results by stable keys, or use system-supported exactly-once sinks.
 
-Khi xử lý theo cửa sổ thời gian, thời điểm sự kiện phải được chuẩn hóa nhất quán trước khi phân cửa sổ. Sự kiện đến muộn có thể thay đổi kết quả của cửa sổ; cần watermark, chính sách late data và phiên bản điều chỉnh, chứ không thể trông cậy vào tính lũy đẳng của chuẩn hóa để giải quyết độ trễ.
+In windowed processing, normalize event timestamps consistently before assigning windows. Late events can change window results; use watermarks, late-data policies, and revision versioning rather than expecting normalization idempotence to handle lateness.
 
-### 8.3. Phân tán, song song và điều tiết tải
+### 8.3. Distributed, Parallel, and Backpressure
 
-Các worker hoặc partition phải sử dụng **cùng phiên bản quy tắc, danh mục, locale, múi giờ và chính sách lỗi**. Nếu một worker chuẩn hóa `"hcm"` thành `"HCM"` còn worker khác giữ `"hcm"`, cùng dữ liệu sẽ rơi vào hai nhóm khi tổng hợp.
+Workers or partitions must use **identical rule versions, catalogs, locales, timezones, and error policies**. If one worker normalizes `"hcm"` to `"HCM"` while another leaves `"hcm"`, identical inputs split across two groups during aggregation.
 
-Thay thứ tự xử lý không được làm thay đổi dạng chuẩn của từng bản ghi. Với phép tổng hợp số thực dấu phẩy động, thứ tự cộng song song có thể ảnh hưởng bit kết quả; cần dùng số học chính xác cho tiền hoặc xác định sai số cho phép. Khi downstream chậm, backpressure giới hạn số bản ghi đang xử lý; retry và tái cân bằng không được tạo thêm thay đổi từ cùng bản ghi.
+Changing execution order must not change a record's canonical form. For floating-point sums, parallel summation order can alter low-order bits; use exact arithmetic for money or specify acceptable tolerances. When downstream slows down, backpressure bounds in-flight records; retries and rebalances must never apply extra mutations to the same record.
 
-Các phép chuẩn hóa tốn CPU (Unicode, kiểm tra mã, parse thời gian) có thể được đo lường, tối ưu hoặc cache **theo dữ liệu đầu vào và phiên bản quy tắc**. Cache không được dùng phiên bản bảng mã mới cho một bản ghi cần tái lập theo luật cũ.
+CPU-heavy normalizations (Unicode, code validation, time parsing) can be profiled, optimized, or cached **keyed by raw input and rule version**. Caches must never serve newer catalog versions to jobs reproducing results under older rules.
 
-## 9. Kiểm thử đúng: một lượt, nhiều lượt và thay đổi môi trường
+## 9. Testing Properly: Single Pass, Repeated Passes, and Environment Changes
 
-Chỉ viết vài ví dụ `" hcm " -> "HCM"` chưa đủ. Phải kiểm chứng **điểm cố định** của phép chuẩn hóa, dữ liệu không hợp lệ và các thuộc tính quan trọng của kết quả.
+Testing a couple of `" hcm " -> "HCM"` examples is not enough. Verify the normalizer's **fixed points**, invalid inputs, and key output invariants.
 
-| Nhóm kiểm thử | Đầu vào / thao tác | Kết quả mong đợi |
+| Test category | Input / action | Expected outcome |
 | --- | --- | --- |
-| Khoảng trắng đầu/cuối | `" hcm "` | `"HCM"`; chạy lại không đổi |
-| Chữ hoa/thường | `"Hcm"` và `"HCM"` | Cùng `"HCM"` nếu hợp đồng cho phép |
-| Nhiều khoảng trắng | `"A    B"` cho trường được phép gộp khoảng trắng | Đưa về dạng chuẩn trong một lượt, lượt hai không đổi |
-| ID phân biệt chữ hoa | `"dh01"` và `"DH01"` | Vẫn khác nếu luật ID không cho viết hoa |
-| Unicode NFC | Hai chuỗi tương đương chuẩn tắc | Cho cùng dạng NFC nếu hợp đồng cho phép |
-| Null/missing/empty | Các trạng thái JSON khác nhau | Không tự gộp sai; lỗi hoặc mặc định đúng điều kiện |
-| Tiền có scale khác | `120.0`, `120.00` | Cùng biểu diễn `120.00` nếu nghiệp vụ chốt scale 2 |
-| Tiền vượt độ chính xác | `120.005` | Từ chối hoặc làm tròn theo quy tắc được phê duyệt |
-| Mốc thời gian có offset khác | Hai chuỗi cùng một instant | Sau parse/normalize biểu diễn cùng thời điểm |
-| Mã vùng ngoài danh mục | `"ABC"` | Phân loại lỗi; không tự chọn khu vực khác |
-| Chạy N hai lần | `N(N(x))` | Bằng `N(x)` |
-| Chạy N nhiều lần | `N^k(x)` với k lớn hơn 1 | Cùng kết quả như một lần đối với đầu vào hợp lệ |
-| Thay thứ tự hoặc partition | Cùng bộ bản ghi, khác lịch thực thi | Cùng kết quả chuẩn theo khóa nghiệp vụ |
-| Thay locale mặc định | Môi trường hệ điều hành khác | Không thay đổi mã chuẩn nếu dùng Locale.ROOT theo hợp đồng |
-| Đổi danh mục/version | Cùng bản ghi, luật mới | Thay đổi có phiên bản và được đánh giá là phép xử lý khác |
-| Retry ghi sink | Cùng event ID nhiều lần | Không tạo output trùng hoặc cộng lặp |
+| Leading/trailing whitespace | `" hcm "` | `"HCM"`; unchanged on re-run |
+| Uppercase/lowercase | `"Hcm"` and `"HCM"` | Same `"HCM"` if contract permits |
+| Multiple spaces | `"A    B"` on fields allowing space collapsing | Canonicalized in one pass; unchanged on pass two |
+| Case-sensitive IDs | `"dh01"` and `"DH01"` | Remain distinct if ID rules disallow uppercasing |
+| Unicode NFC | Two canonically equivalent strings | Same NFC output if contract permits |
+| Null/missing/empty | Distinct JSON states | Never conflated; errors or defaults applied properly |
+| Money with different scales | `120.0`, `120.00` | Same `120.00` if business fixes scale 2 |
+| Money exceeding precision | `120.005` | Rejected or rounded per approved policy |
+| Timestamps with differing offsets | Two strings denoting one instant | Equal instant after parse/normalize |
+| Out-of-catalog region code | `"ABC"` | Classified as error; never substituted with another region |
+| Calling N twice | `N(N(x))` | Equals `N(x)` |
+| Calling N repeatedly | `N^k(x)` for k > 1 | Same result as a single pass for valid inputs |
+| Reordering or repartitioning | Same dataset, different execution schedule | Identical canonical outputs by business key |
+| Changing default locale | Different OS environments | Canonical code unchanged when using `Locale.ROOT` per contract |
+| Changing catalog/version | Same record, newer rules | Versioned change evaluated as a distinct processing run |
+| Sink write retries | Same event ID multiple times | No duplicate output rows or double-counted totals |
 
-### 9.1. Kiểm thử tính chất (property-based / metamorphic)
+### 9.1. Property-Based / Metamorphic Testing
 
-Với tập dữ liệu hợp lệ, tạo nhiều biến thể cùng nghĩa: khoảng trắng ở hai đầu, cách viết hoa/thường được phép, biểu diễn tiền có scale khác, hoặc timestamp có offset khác nhưng cùng instant. Kiểm tra:
+Over a set of valid records, generate equivalent variations: leading/trailing spaces, permitted casing changes, different monetary scales, or differing offsets for the same instant. Verify:
 
 \[
 N(x) = N(N(x)) = N(N(N(x)))
 \]
 
-Nếu hợp đồng cho phép hai biểu diễn `a` và `b` tương đương ngữ nghĩa, kiểm tra `N(a) = N(b)`. Nhưng **không** tự yêu cầu mọi chuỗi khác nhau cho cùng kết quả: điều đó có thể hợp nhất những ID không được phép hợp nhất.
+When the contract defines two representations `a` and `b` as semantically equivalent, verify `N(a) = N(b)`. However, **never** require arbitrary distinct strings to collapse together—that would merge IDs that must stay separate.
 
-Với dữ liệu đã chuẩn, kiểm tra **giữ nguyên khóa**, miền giá trị, thứ tự thời gian theo `Instant`, số bản ghi và tổng tiền sau chuẩn hóa theo bất biến nghiệp vụ. Với lỗi, kiểm tra nhiều lần áp dụng cùng luật cho cùng input lỗi luôn đưa ra **cùng phân loại lỗi**, không lúc hợp lệ lúc không.
+On canonical outputs, verify **key preservation**, domain bounds, `Instant` ordering, record counts, and post-normalization monetary sums against business invariants. For errors, verify repeated runs on the same bad input always emit **the exact same error classification**, never alternating between valid and invalid.
 
-### 9.2. Ví dụ test ngắn cho hàm Java ở trên
+### 9.2. Short Test Snippet for the Java Example Above
 
 ~~~java
 import java.math.BigDecimal;
@@ -346,11 +346,11 @@ assert all.stream().map(IdempotentNormalization::normalize)
         .allMatch(normalized::equals);
 ~~~
 
-Đây là đoạn kiểm tra minh họa; để chạy độc lập, đặt các câu lệnh trong một phương thức hoặc môi trường JShell. Trong sản phẩm nên dùng JUnit và không chỉ dựa vào Java `assert`, vì assertion có thể bị tắt khi chạy JVM thông thường.
+This is an illustrative test snippet; to run standalone, place the statements inside a method or JShell. In production, use JUnit rather than relying solely on Java `assert`, since assertions can be disabled in standard JVM runs.
 
-## 10. Hợp đồng chuẩn hóa cần lưu những gì?
+## 10. What Should a Normalization Contract Record?
 
-Một mô tả ngắn có thể dùng để trao đổi giữa người sở hữu dữ liệu, lập trình viên và nhóm kiểm chứng:
+A concise specification shared among data owners, engineers, and QA:
 
 ~~~yaml
 normalization:
@@ -373,20 +373,20 @@ normalization:
     - "event id and original data lineage retained outside canonical fields"
 ~~~
 
-Trong triển khai thật, dữ liệu mô tả phải liên kết tới phiên bản luật/schema/danh mục có thể tra cứu lại, không chỉ là nhãn văn bản. Khi kết quả được dùng để **join và tổng hợp**, nên công bố số lượng input, accepted, rejected, defaulted, số khóa bị xung đột và số bản ghi sau dedup. Bất biến đối soát phải phù hợp với việc một event có thể bị gửi lại hoặc một bản ghi bị quarantine.
+In production, metadata should link to retrievable rule/schema/catalog versions rather than plain text labels alone. When outputs feed **joins and aggregations**, publish counts of input, accepted, rejected, defaulted, conflicted keys, and post-dedup records. Reconciliation invariants must account for redelivered events and quarantined records.
 
-## 11. Bài thực hành: phát hiện phép chuẩn hóa không an toàn
+## 11. Practice Walkthrough: Spotting Unsafe Normalization
 
-Cho một pipeline nhận ba bản ghi với giá trị `region` lần lượt là `" hcm "`, `"HCM"` và `"hn"`. Quy tắc chuẩn hóa được duyệt: bỏ khoảng trắng đầu/cuối, viết hoa theo `Locale.ROOT`, kiểm tra mã thuộc `HCM` hoặc `HN`. Mỗi bản ghi có event ID duy nhất; pipeline tổng hợp số đơn theo vùng.
+A pipeline receives three records with `region` values `" hcm "`, `"HCM"`, and `"hn"`. Approved normalization rules: strip boundary whitespace, uppercase via `Locale.ROOT`, verify membership in `HCM` or `HN`. Each record has a unique event ID; the pipeline counts orders by region.
 
-**Câu hỏi 1:** Sau chuẩn hóa một lần, các vùng là gì? — `HCM, HCM, HN`. Kết quả đếm đúng là **HCM: 2, HN: 1**.
+**Question 1:** After one normalization pass, what are the regions? — `HCM, HCM, HN`. Correct counts are **HCM: 2, HN: 1**.
 
-**Câu hỏi 2:** Khi chuẩn hóa lại chính ba bản ghi đã chuẩn, kết quả có được thay đổi không? — **Không**; mọi mã đã thuộc dạng chuẩn. Nếu kết quả thay đổi, phép chuẩn hóa vi phạm `N(N(x)) = N(x)`.
+**Question 2:** If the three already-canonical records are normalized again, may the result change? — **No**; all codes are already in canonical form. If outputs change, normalization violates `N(N(x)) = N(x)`.
 
-**Câu hỏi 3:** Nếu consumer nhận lại bản ghi `event_id = E01` hai lần, tính lũy đẳng có đảm bảo HCM vẫn là 2 không? — **Không tự động**. Cả hai lần chuẩn hóa vẫn cho HCM nhưng thao tác cộng dồn có thể đưa HCM thành 3; cần dedup hoặc sink/aggregation có chính sách replay an toàn.
+**Question 3:** If the consumer receives `event_id = E01` twice, does idempotence guarantee `HCM` stays 2? — **Not automatically**. Both normalization passes still yield `HCM`, yet naive accumulation could push `HCM` to 3; you need deduplication or replay-safe sinks/aggregations.
 
-**Câu hỏi 4:** Nếu ngày mai danh mục mới đổi `HN` thành `HA_NOI`, liệu chạy lại cùng dữ liệu theo phiên bản mới phải cho kết quả cũ? — **Không bắt buộc**. Đây là **thay đổi luật có phiên bản**; cần đánh giá và công bố ảnh hưởng. Muốn tái lập báo cáo cũ phải dùng phiên bản danh mục/quy tắc cũ.
+**Question 4:** If tomorrow a new catalog renames `HN` to `HA_NOI`, must re-running the same data under the new version reproduce the old result? — **Not necessarily**. That is a **versioned rule change**; evaluate and publish its impact. Reproducing the old report requires running the old catalog/rule version.
 
-**Câu hỏi 5:** Nếu ai đó đề xuất bỏ toàn bộ dấu gạch khỏi order ID để “dễ join”, cần hỏi gì? — Hỏi **liệu hai ID khác nhau có thể bị gộp thành một hay không**, hệ nguồn định danh ra sao, và cách đo tỉ lệ xung đột. Chỉ áp dụng nếu chủ sở hữu dữ liệu xác nhận phép biến đổi bảo toàn định danh.
+**Question 5:** If someone proposes stripping all hyphens from order IDs to "make joins easier," what should you ask? — Ask **whether two distinct IDs could merge into one**, how the upstream source assigns IDs, and how collisions will be measured. Apply it only if the data owner confirms the transformation preserves identity.
 
-Trước khi đưa một bước chuẩn hóa vào pipeline, hãy trả lời rõ: **đầu vào hợp lệ là gì, dạng chuẩn là gì, quy tắc phiên bản nào áp dụng, N(N(x)) có bằng N(x) không, và khi retry ai chịu trách nhiệm tránh ghi/cộng trùng?** Khi các điều kiện này có thể kiểm thử, việc chuẩn hóa sẽ không làm biến dạng dữ liệu chỉ vì hệ thống phải xử lý lại trên batch, streaming hoặc môi trường phân tán.
+Before shipping any normalization step into a pipeline, explicitly answer: **what are valid inputs, what is canonical form, which rule version applies, does N(N(x)) equal N(x), and who prevents duplicate writes/sums on retry?** Once those conditions are testable, normalization will never distort data when re-running across batch, streaming, or distributed environments.

@@ -1,25 +1,25 @@
-# Quản lý quyền sở hữu topic, schema và consumer group
+# Managing Topic, Schema, and Consumer Group Ownership
 
-Trong hệ thống Kafka có nhiều domain và nhiều nhóm phát triển, topic, schema và consumer group cần có chủ sở hữu rõ ràng. Thiếu ownership thường dẫn đến topic trùng tên, schema thay đổi làm hỏng consumer cũ, nhiều ứng dụng dùng chung một consumer group ngoài ý muốn, hoặc không ai chịu trách nhiệm khi dữ liệu bị giữ quá lâu và lag tăng.
+In a Kafka system spanning multiple domains and engineering teams, topics, schemas, and consumer groups require clear owners. Lacking ownership often leads to duplicate topic names, schema changes breaking older consumers, unrelated applications accidentally sharing a consumer group, or no one being accountable when data is retained too long or consumer lag climbs.
 
-Ownership là trách nhiệm vận hành và quản trị một tài nguyên, không phải quyền độc quyền đọc dữ liệu. Nhóm domain phát sự kiện chịu trách nhiệm về ý nghĩa, chất lượng và hợp đồng dữ liệu. Nhóm nền tảng Kafka chịu trách nhiệm về cluster, khả năng sẵn sàng, bảo mật và chính sách chung. Mỗi ứng dụng consumer chịu trách nhiệm về consumer group, tiến độ xử lý và side effect của chính nó. Một topic có thể được nhiều consumer group đọc độc lập.
+Ownership means operational and governance accountability for a resource—not exclusive read rights. The domain team emitting events is responsible for meaning, quality, and data contracts. The Kafka platform team is responsible for cluster health, availability, security, and shared policies. Each consumer application team is responsible for its consumer group, processing progress, offsets, and side effects. One topic can be read independently by many consumer groups.
 
-## 1. Xác định ranh giới ownership
+## 1. Defining Ownership Boundaries
 
-### 1.1. Ba lớp trách nhiệm
+### 1.1. Three Layers of Responsibility
 
-| Tài nguyên | Chủ sở hữu chính | Trách nhiệm |
+| Resource | Primary Owner | Responsibilities |
 |---|---|---|
-| Topic và event contract | Domain/team phát sự kiện | Định nghĩa tên, key, ý nghĩa event, schema, retention theo nhu cầu nghiệp vụ, tương thích khi thay đổi |
-| Kafka cluster và policy | Platform/data infrastructure | Broker, KRaft, replication, ACL framework, quota, capacity, monitoring, backup/restore và nâng cấp |
-| Consumer group | Team sở hữu ứng dụng tiêu thụ | `group.id`, xử lý record, offset, retry/DLQ, lag, scaling, idempotency và quyền truy cập |
-| Schema Registry subject | Producer domain cùng các consumer phụ thuộc; platform vận hành Registry | Quy trình đăng ký, kiểm tra compatibility, quản lý version và quyền thay đổi schema |
+| Topic and event contract | Event-producing domain/team | Defining name, key, event semantics, schema, business-driven retention, and compatible changes |
+| Kafka cluster and policies | Platform/data infrastructure | Brokers, KRaft, replication, ACL framework, quotas, capacity, monitoring, backup/restore, and upgrades |
+| Consumer group | Team owning the consuming application | `group.id`, record processing, offsets, retry/DLQ, lag, scaling, idempotency, and access permissions |
+| Schema Registry subject | Producer domain with dependent consumers; platform operates Registry | Registration workflow, compatibility checks, versioning, and schema change permissions |
 
-Một team có thể đảm nhận nhiều vai trò ở hệ thống nhỏ, nhưng trách nhiệm vẫn nên được ghi riêng. Ví dụ, team Orders sở hữu topic `commerce.orders.events`; team Payments có thể đọc topic bằng group riêng nhưng không tự ý đổi schema hoặc retention của topic Orders.
+A single team may wear multiple hats in smaller systems, yet responsibilities should still be documented separately. For example, the Orders team owns `commerce.orders.events`; the Payments team can read it with its own group, but cannot unilaterally alter the topic's schema or retention.
 
-### 1.2. Topic ownership không đồng nghĩa consumer ownership
+### 1.2. Topic Ownership Does Not Mean Consumer Ownership
 
-Producer/domain định nghĩa event contract và chịu trách nhiệm giữ ý nghĩa sự kiện ổn định. Consumer chọn subscription riêng và tự quản lý offset. Không nên tạo một consumer group chung cho nhiều dịch vụ độc lập chỉ vì chúng cùng đọc một topic: các member trong cùng group chia nhau partition, nên mỗi record thường chỉ được một member trong group xử lý. Nếu Payments và Analytics đều cần nhận mọi sự kiện, chúng cần hai group khác nhau.
+The producer/domain defines the event contract and keeps event semantics stable. Consumers choose their own subscriptions and manage their own offsets. Never place multiple independent services into one shared consumer group merely because they read the same topic: members of a group split partitions, so each record is normally processed by only one member. If Payments and Analytics both need every event, they need two distinct groups.
 
 ```mermaid
 flowchart LR
@@ -32,13 +32,13 @@ flowchart LR
     R --- G2
 ```
 
-Trong sơ đồ, topic có một domain owner nhưng có nhiều consumer group. Mỗi group duy trì offset riêng; việc Payments xử lý xong không làm Analytics mất record của nó.
+In this diagram, the topic has one domain owner and multiple consumer groups. Each group tracks its own offsets; Payments finishing a record never removes it from Analytics.
 
-## 2. Thiết kế và đăng ký topic
+## 2. Designing and Registering Topics
 
-### 2.1. Quy ước tên có thể truy ra domain và event
+### 2.1. Traceable Naming Conventions
 
-Tên topic nên thể hiện domain, entity hoặc luồng dữ liệu và mục đích. Một quy ước thường dùng:
+Topic names should identify the domain, entity or stream, and purpose. A common convention is:
 
 ```text
 <domain>.<entity>.<event-or-purpose>
@@ -49,37 +49,37 @@ identity.users.changes
 logistics.shipments.commands
 ```
 
-Chọn một quy ước nhất quán trong toàn tổ chức. Tránh đưa tên cá nhân, tên pod, môi trường tạm thời hoặc thông tin nhạy cảm vào tên topic. Nếu cluster dùng chung nhiều môi trường, có thể phân tách bằng cluster/namespace riêng; nếu cần tiền tố môi trường trong tên, phải thống nhất một mẫu duy nhất.
+Standardize one convention organization-wide. Avoid putting personal names, pod names, temporary environments, or sensitive data into topic names. If one cluster spans environments, isolate via clusters or namespaces; if environment prefixes are used in topic names, enforce one consistent pattern.
 
-Phân biệt event với command. Event mô tả việc đã xảy ra (`orders.created`), còn command yêu cầu một hành động (`orders.create`). Không dùng một topic với ý nghĩa lúc là event, lúc là command vì consumer khó xác định semantics và retry policy.
+Distinguish events from commands. Events describe what happened (`orders.created`), whereas commands request an action (`orders.create`). Never mix events and commands in the same topic, as consumers cannot cleanly reason about semantics and retry policies.
 
-Không tạo topic mới cho mọi thay đổi nhỏ của schema. Thay đổi tương thích thường có thể tiếp tục trên cùng topic và tăng schema version. Tạo topic version mới khi có thay đổi semantics, key/partitioning, retention, security boundary hoặc migration không thể tương thích an toàn; khi đó cần kế hoạch dual-publish/bridge và thời điểm ngừng topic cũ.
+Do not create a new topic for every small schema tweak. Compatible changes can stay on the same topic while bumping the schema version. Create a new versioned topic only when semantics, key/partitioning, retention, security boundaries, or incompatible migrations require separation—and pair it with a dual-publish/bridge plan and retirement date for the old topic.
 
-### 2.2. Hồ sơ ownership cho mỗi topic
+### 2.2. Ownership Registry per Topic
 
-Topic cần có một hồ sơ được quản lý cùng hạ tầng hoặc catalog dữ liệu. Tối thiểu ghi nhận:
+Every topic needs a record maintained alongside infrastructure code or a data catalog, capturing at minimum:
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 |---|---|---|
-| Topic | `commerce.orders.events` | Định danh tài nguyên |
-| Owner team | `commerce-orders` | Nhóm chịu trách nhiệm contract và vận hành producer |
-| Contact/on-call | Nhóm trực hoặc kênh hỗ trợ | Liên hệ khi lỗi dữ liệu hoặc incident |
-| Purpose | Sự kiện vòng đời đơn hàng | Ngăn dùng sai mục đích |
-| Key | `orderId` | Xác định partitioning và ordering |
-| Schema subjects | `commerce.orders.events-value` | Liên kết contract với Registry |
-| Data classification | Internal / Confidential / PII | Chọn ACL, masking và retention |
-| Retention/cleanup | 7 ngày, `delete` | Thời gian lưu và chính sách xóa/compact |
-| Replication/availability | RF, min ISR, SLA | Yêu cầu độ bền và khả dụng |
-| Consumers | Tên service và group ID | Biết ai phụ thuộc topic |
-| Lifecycle | Active, deprecated, sunset date | Quản lý thay đổi và ngừng sử dụng |
+| Topic | `commerce.orders.events` | Resource identifier |
+| Owner team | `commerce-orders` | Team accountable for contract and producer operations |
+| Contact/on-call | Team rotation or support channel | Escalation point during data issues or incidents |
+| Purpose | Order lifecycle events | Prevents unintended reuse |
+| Key | `orderId` | Defines partitioning and ordering |
+| Schema subjects | `commerce.orders.events-value` | Links contract to the Registry |
+| Data classification | Internal / Confidential / PII | Drives ACLs, masking, and retention |
+| Retention/cleanup | 7 days, `delete` | Retention duration and delete/compact policy |
+| Replication/availability | RF, min ISR, SLA | Durability and availability targets |
+| Consumers | Service names and group IDs | Tracks downstream dependencies |
+| Lifecycle | Active, deprecated, sunset date | Governs changes and retirement |
 
-Catalog không thay thế ACL hoặc cấu hình broker. Nó giúp người vận hành biết ai có quyền phê duyệt thay đổi và những consumer nào cần được thông báo.
+A catalog does not replace ACLs or broker configuration. It tells operators who approves changes and which consumers must be notified.
 
-### 2.3. Provision topic qua quy trình có kiểm soát
+### 2.3. Controlled Topic Provisioning
 
-Trong production, topic nên được tạo qua IaC, pipeline hoặc quy trình provisioning của platform. Không phụ thuộc vào `auto.create.topics.enable` để ứng dụng tự tạo topic lần đầu, vì topic có thể được tạo với partition count, replication factor hoặc retention mặc định không phù hợp.
+In production, provision topics through IaC, pipelines, or platform provisioning workflows. Never rely on `auto.create.topics.enable` to let applications create topics implicitly on first access, as defaults may yield inappropriate partition counts, replication factors, or retention.
 
-Ví dụ tạo topic bằng CLI:
+Example topic creation via CLI:
 
 ```bash
 kafka-topics.sh \
@@ -93,9 +93,9 @@ kafka-topics.sh \
   --config min.insync.replicas=2
 ```
 
-Các con số trên chỉ minh họa: 12 partition, replication factor 3 và retention 7 ngày. Chọn partition count theo throughput, số consumer song song, ordering key và khả năng mở rộng. Replication factor phải phù hợp số broker; `min.insync.replicas` phải nhỏ hơn hoặc bằng replication factor và được chọn cùng `acks=all` nếu muốn producer chỉ nhận xác nhận khi số replica trong ISR đáp ứng yêu cầu.
+These values are illustrative: 12 partitions, replication factor 3, and 7-day retention. Size partitions for throughput, consumer parallelism, ordering keys, and growth. Replication factor must fit broker count; `min.insync.replicas` must be less than or equal to replication factor and paired with `acks=all` when producers require in-sync replica acknowledgements.
 
-Lệnh kiểm tra:
+Verification command:
 
 ```bash
 kafka-topics.sh \
@@ -104,27 +104,27 @@ kafka-topics.sh \
   --topic commerce.orders.events
 ```
 
-Kiểm tra partition leader, replica, ISR và topic config sau provisioning. `--partitions` khi tạo topic là số partition ban đầu; tăng partition sau này có thể đổi mapping key sang partition và ảnh hưởng ordering theo key, vì vậy không xem tăng partition là thay đổi vô hại.
+Inspect partition leaders, replicas, ISR, and topic configs after provisioning. `--partitions` sets initial partition count; increasing partitions later can change key-to-partition mappings and disrupt key ordering, so never treat partition expansion as a harmless change.
 
-### 2.4. Chọn partition key và retention theo hợp đồng
+### 2.4. Selecting Partition Keys and Retention by Contract
 
-Nếu cần thứ tự sự kiện cho cùng một đơn hàng, dùng `orderId` làm key để các record có cùng key thường được đưa vào cùng partition. Kafka chỉ bảo đảm thứ tự trong một partition, không bảo đảm thứ tự toàn topic. Key phân bố lệch có thể tạo hot partition; cần đo phân bố key và throughput thực tế.
+When events for an order must stay ordered, use `orderId` as the key so matching keys route to the same partition. Kafka guarantees order within a partition, not across an entire topic. Skewed key distributions can create hot partitions; measure real key distributions and throughput.
 
-Chính sách cleanup phụ thuộc loại dữ liệu:
+Cleanup policies depend on data semantics:
 
-- `cleanup.policy=delete`: giữ log theo thời gian/kích thước rồi xóa segment cũ; phù hợp event history có thời hạn.
-- `cleanup.policy=compact`: giữ giá trị mới nhất theo key sau các đợt compaction; phù hợp changelog/state snapshot, không thay thế một event history đầy đủ.
-- `cleanup.policy=compact,delete`: kết hợp compaction và giới hạn thời gian lưu theo chính sách phù hợp.
+- `cleanup.policy=delete`: retains logs by time or size and deletes older segments; fits bounded event histories.
+- `cleanup.policy=compact`: keeps the latest value per key across compaction runs; fits changelogs/state snapshots, not complete event histories.
+- `cleanup.policy=compact,delete`: combines compaction with time/size retention limits per policy.
 
-Retention phải xét yêu cầu replay, khôi phục consumer, điều tra sự cố, quy định lưu trữ và dữ liệu cá nhân. Nếu consumer có thể ngừng nhiều ngày, retention ngắn hơn thời gian ngừng có thể khiến consumer không còn dữ liệu để bắt kịp. Topic compacted cần thiết kế key, tombstone và thời gian giữ tombstone cẩn thận.
+Retention must account for replay, consumer recovery, incident investigation, compliance rules, and personal data. If a consumer can be down for days, retention shorter than the outage causes the consumer to miss data. Compacted topics require careful key, tombstone, and tombstone-retention design.
 
-## 3. Quản lý schema như một hợp đồng dữ liệu
+## 3. Governing Schemas as Data Contracts
 
-### 3.1. Schema định nghĩa cấu trúc và semantics
+### 3.1. Schemas Define Structure and Semantics
 
-Schema mô tả tên field, kiểu dữ liệu, required/optional, default và các quy tắc serialization. Kafka lưu byte; producer và consumer cần thống nhất serializer/deserializer. Schema Registry hỗ trợ quản lý version cho Avro, Protobuf hoặc JSON Schema và kiểm tra compatibility trước khi chấp nhận schema mới.
+A schema defines field names, types, required/optional status, defaults, and serialization rules. Kafka stores raw bytes; producers and consumers must agree on serializers and deserializers. Schema Registry versions schemas for Avro, Protobuf, or JSON Schema and enforces compatibility before accepting new versions.
 
-Ví dụ event Avro đơn giản:
+Simple Avro event example:
 
 ```json
 {
@@ -140,47 +140,47 @@ Ví dụ event Avro đơn giản:
 }
 ```
 
-Schema không thể hiện toàn bộ ý nghĩa nghiệp vụ. Contract cần mô tả thêm timezone/format của timestamp, đơn vị tiền, ý nghĩa null, quy tắc event ID, semantics của key và điều kiện phát sự kiện. Hai schema có cấu trúc tương thích vẫn có thể phá consumer nếu producer đổi ý nghĩa field mà không đổi tên hoặc type.
+A schema cannot capture all business meaning on its own. Contracts must also document timestamp timezones/formats, currency units, null semantics, event ID rules, key semantics, and emission triggers. Two structurally compatible schemas can still break consumers if the producer silently changes a field's meaning without changing its name or type.
 
-### 3.2. Subject và chiến lược đặt tên
+### 3.2. Subjects and Naming Strategies
 
-Schema Registry lưu schema theo subject. Với `TopicNameStrategy` mặc định phổ biến, subject cho value thường là `<topic>-value`, key là `<topic>-key`. Ví dụ topic `commerce.orders.events` có subject `commerce.orders.events-value` và `commerce.orders.events-key`.
+Schema Registry organizes schemas under subjects. Under the common default `TopicNameStrategy`, value subjects follow `<topic>-value` and key subjects follow `<topic>-key`. Thus `commerce.orders.events` uses `commerce.orders.events-value` and `commerce.orders.events-key`.
 
-Các naming strategy khác có thể gom schema theo record name hoặc topic/record name. Lựa chọn này ảnh hưởng phạm vi compatibility: subject theo topic thường gắn contract với một topic; subject theo record name cho phép chia sẻ cùng schema giữa nhiều topic nhưng cần kiểm soát version và consumer phụ thuộc chặt hơn. Chọn strategy trước khi đưa dữ liệu vào production; đổi strategy sau này có thể làm xuất hiện subject mới và bỏ qua lịch sử compatibility của subject cũ.
+Other naming strategies group schemas by record name or topic/record name. This choice defines compatibility scope: topic-scoped subjects bind the contract to one topic, whereas record-name subjects let schemas span multiple topics while requiring tighter version coordination across consumers. Choose a strategy before production launch; switching strategies later creates new subjects and bypasses prior compatibility history.
 
-### 3.3. Compatibility và quy tắc thay đổi
+### 3.3. Compatibility Modes and Change Rules
 
-Các chế độ phổ biến:
+Common compatibility modes:
 
-| Chế độ | Ý nghĩa khái quát | Dùng khi |
+| Mode | General Meaning | When Used |
 |---|---|---|
-| `BACKWARD` | Schema mới có thể đọc dữ liệu được ghi theo schema trước đó | Consumer được nâng cấp trước producer |
-| `BACKWARD_TRANSITIVE` | Schema mới tương thích ngược với mọi version trước | Cần replay dữ liệu cũ qua consumer mới |
-| `FORWARD` | Consumer/schema cũ có thể đọc dữ liệu được ghi theo schema mới theo quy tắc format | Producer được nâng cấp trước consumer |
-| `FULL` | Tương thích cả backward và forward với version trước | Producer và consumer triển khai lệch phiên bản |
-| `FULL_TRANSITIVE` | Tương thích cả hai chiều với mọi version trước | Cần bảo đảm với toàn bộ lịch sử schema |
-| `NONE` | Không kiểm tra compatibility | Chỉ dùng khi có kế hoạch migration được kiểm soát rõ |
+| `BACKWARD` | New schema can read data written with the previous schema | Consumers upgrade before producers |
+| `BACKWARD_TRANSITIVE` | New schema is backward-compatible with all prior versions | Old data must be replayed through new consumers |
+| `FORWARD` | Older consumers/schemas can read data written with the new schema per format rules | Producers upgrade before consumers |
+| `FULL` | Both backward- and forward-compatible with the previous version | Producers and consumers deploy out of sync |
+| `FULL_TRANSITIVE` | Compatible in both directions across all prior versions | Guarantees needed across entire schema history |
+| `NONE` | No compatibility checks enforced | Only during tightly controlled migrations |
 
-Compatibility cụ thể phụ thuộc format và cách serializer/deserializer áp dụng schema. Với Avro, thêm field có default thường hỗ trợ backward compatibility; xóa field hoặc đổi type cần xem kỹ reader/writer resolution. Không coi việc thêm field optional là luôn an toàn với mọi JSON Schema hoặc Protobuf rule.
+Exact compatibility rules depend on serialization format and serializer/deserializer behavior. In Avro, adding a field with a default usually preserves backward compatibility; deleting fields or changing types requires careful reader/writer resolution checks. Never assume optional fields are automatically safe under every JSON Schema or Protobuf rule.
 
-Ví dụ thay đổi thường an toàn hơn:
+Changes that are usually safer:
 
-- Thêm field có default/optional phù hợp với format.
-- Giữ nguyên tên và ý nghĩa field cũ.
-- Consumer bỏ qua field chưa biết khi format/implementation hỗ trợ.
+- Adding fields with format-appropriate defaults/optionality.
+- Preserving existing field names and meanings.
+- Configuring consumers to ignore unknown fields where supported.
 
-Thay đổi có nguy cơ phá contract:
+Changes that risk breaking contracts:
 
-- Xóa hoặc đổi tên field đang được consumer sử dụng.
-- Đổi kiểu dữ liệu hoặc thay đổi nullability không tương thích.
-- Đổi ý nghĩa đơn vị, currency, timestamp hoặc trạng thái mà vẫn giữ tên field.
-- Thay key hoặc partitioning strategy mà không có migration plan.
+- Removing or renaming fields consumers rely on.
+- Changing data types or making incompatible nullability changes.
+- Altering unit, currency, timestamp, or status semantics while keeping the same field name.
+- Changing keys or partitioning strategies without a migration plan.
 
-Trong pipeline CI, đăng ký thử schema mới với Registry compatibility check trước khi deploy producer. Chạy contract tests với fixture của version cũ và mới, rồi deploy consumer có khả năng đọc schema mới trước khi producer phát field mới nếu rollout cần backward compatibility.
+In CI pipelines, test registering candidate schemas against Registry compatibility checks before deploying producers. Run contract tests against fixtures of old and new versions, and deploy consumers capable of reading new schemas first when rollout relies on backward compatibility.
 
-### 3.4. Đăng ký schema trước khi phát dữ liệu
+### 3.4. Pre-Registering Schemas Before Publishing
 
-Ở môi trường production, có thể quản lý schema bằng migration pipeline: kiểm tra lint/compatibility, đăng ký schema, xác nhận subject/version, rồi mới cho phép deploy producer. Khi đã pre-register, cấu hình serializer không tự đăng ký schema ngoài quy trình:
+In production, schemas can be managed through a migration pipeline: lint/compatibility check, schema registration, subject/version verification, and only then producer deployment. Once pre-registered, disable implicit registration in serializers:
 
 ```yaml
 spring:
@@ -192,15 +192,15 @@ spring:
         auto.register.schemas: false
 ```
 
-Thuộc tính thực tế cần đặt ở cấu hình serializer/producer tương ứng với thư viện đang dùng; ví dụ trên minh họa cách cấu hình qua Spring Boot. Đảm bảo schema cần dùng đã được đăng ký đúng subject trước khi producer khởi động. Nếu để `auto.register.schemas=true`, lần gửi đầu tiên có thể tự tạo version mới và làm thay đổi contract mà không qua review.
+Place properties on the serializer/producer settings appropriate to your library; the snippet illustrates Spring Boot configuration. Ensure required schemas are registered under the exact expected subject before producers start. Leaving `auto.register.schemas=true` allows the first message sent to register an unreviewed schema version.
 
-Quyền đăng ký/đổi schema nên giới hạn cho pipeline hoặc service owner được phê duyệt. Consumer runtime thường chỉ cần quyền đọc schema. Bật compatibility ở mức subject hoặc global theo policy; ghi rõ ai được phép thay đổi policy và cách xử lý ngoại lệ.
+Restrict schema registration/modification permissions to approved pipelines or service owners. Runtime consumers normally need only schema read access. Configure subject-level or global compatibility policies and document who can approve exceptions.
 
-## 4. Quản lý consumer group theo ứng dụng
+## 4. Managing Consumer Groups by Application
 
-### 4.1. group.id đại diện một logical subscription
+### 4.1. group.id Represents a Logical Subscription
 
-`group.id` xác định consumer group và không gian offset của group. Nhiều instance của cùng một ứng dụng dùng cùng `group.id` để chia partition và tăng throughput. Hai ứng dụng độc lập cần hai group ID khác nhau để mỗi ứng dụng nhận toàn bộ record theo tốc độ riêng.
+`group.id` identifies a consumer group and its offset namespace. Multiple instances of the same application share one `group.id` to split partitions and scale throughput. Two independent applications need distinct group IDs so each receives every record at its own pace.
 
 ```yaml
 spring:
@@ -211,30 +211,30 @@ spring:
       auto-offset-reset: earliest
 ```
 
-Ví dụ `payments-service-v1` là group của logical subscription Payments. Nếu chạy bốn replica của cùng service, cả bốn replica dùng group này; Kafka phân phối partition giữa chúng. Analytics phải dùng `analytics-pipeline-v1`, không dùng chung `payments-service-v1`.
+Here, `payments-service-v1` is the Payments logical subscription. Four replicas of that service all use this group ID so Kafka distributes partitions across them. Analytics must use `analytics-pipeline-v1`, never `payments-service-v1`.
 
-Không dùng `group.id` chứa pod name cho một consumer group cần chia tải, vì mỗi pod sẽ tạo group độc lập và cùng đọc toàn bộ topic. Ngược lại, không dùng một group ID chung cho các ứng dụng khác nhau nếu mỗi ứng dụng phải nhận mọi record.
+Never embed pod names in `group.id` for a load-sharing consumer group, as every pod would form its own group and read the entire topic. Conversely, never share one group ID across distinct applications that each need every record.
 
-### 4.2. Đặt tên group và quản lý vòng đời
+### 4.2. Group Naming and Lifecycle Management
 
-Group ID nên thể hiện ứng dụng hoặc subscription ổn định, không gắn với tên người vận hành hay hostname tạm thời. Có thể thêm version khi tạo một logical subscription mới cần replay độc lập, nhưng phải hiểu rằng group mới có offset riêng và có thể đọc lại toàn bộ dữ liệu còn retention.
+Group IDs should identify a stable application or subscription rather than an operator name or ephemeral hostname. You may version a group ID when launching a new logical subscription for independent replay, understanding that a new group starts with fresh offsets and may re-read all retained data.
 
-Trước khi đổi `group.id`, xác định mục tiêu:
+Before changing `group.id`, clarify your goal:
 
-- Muốn scale cùng một consumer application: giữ group ID, tăng/giảm replica.
-- Muốn một ứng dụng mới nhận độc lập toàn bộ sự kiện: tạo group ID mới và đặt offset reset policy rõ ràng.
-- Muốn thay thế consumer nhưng giữ tiến độ: dùng lại group ID sau khi dừng consumer cũ và kiểm tra assignment/offset.
-- Muốn replay: dùng group mới hoặc reset offset theo quy trình có kiểm soát, xác định side effect và idempotency trước.
+- Scaling the same consumer application: keep the group ID and adjust replica count.
+- Onboarding a new application that needs all events independently: create a new group ID with an explicit offset reset policy.
+- Replacing a consumer while preserving progress: reuse the group ID after stopping the old consumer and verifying assignments/offsets.
+- Replaying data: create a new group or run a controlled offset reset after confirming side effects and idempotency.
 
-`auto.offset.reset` chỉ áp dụng khi group chưa có committed offset hợp lệ hoặc offset không còn trong log. `earliest` không tự tua một group đã có offset về đầu. Để replay group hiện có, cần dùng quy trình reset offset phù hợp và dừng consumer group trong thời gian thao tác.
+`auto.offset.reset` applies only when a group has no valid committed offset or its offset falls out of log bounds. Setting `earliest` does not rewind a group that already has committed offsets. To replay an existing group, stop the consumer group and run an explicit offset reset workflow.
 
-Không xóa group chỉ để làm mất lag trên dashboard. Trước khi xóa hoặc reset, xác nhận service đã dừng, offset hiện tại đã được lưu/đối soát và owner nghiệp vụ chấp thuận việc bỏ hoặc phát lại dữ liệu.
+Never delete a consumer group merely to clear lag alerts on a dashboard. Before deleting or resetting a group, confirm the service is stopped, current offsets are recorded/reconciled, and the business owner approves skipping or replaying records.
 
-### 4.3. Partition, concurrency và ordering
+### 4.3. Partitions, Concurrency, and Ordering
 
-Trong một consumer group, mỗi partition tại một thời điểm được gán cho tối đa một consumer member. Số consumer active hữu ích thường không vượt số partition đang subscribe. Tăng concurrency vượt partition count không tăng số partition xử lý song song và tạo member idle.
+Within a consumer group, each partition is assigned to at most one consumer member at a time. Useful active consumers generally cannot exceed the subscribed partition count. Raising concurrency beyond partition count leaves extra consumers idle.
 
-Spring Kafka cho phép cấu hình concurrency của listener container. Ví dụ:
+Spring Kafka configures listener container concurrency like this:
 
 ```yaml
 spring:
@@ -243,116 +243,116 @@ spring:
       concurrency: 4
 ```
 
-Giá trị này là số consumer thread/container concurrency cho listener, không phải cam kết có bốn consumer hoạt động nếu topic chỉ có hai partition. Cần cân bằng concurrency với partition count, CPU, database pool và giới hạn downstream. Nếu nhiều listener cùng group trong một ứng dụng, kiểm tra cấu hình group và topic subscription để tránh tạo assignment ngoài dự kiến.
+This sets the number of consumer threads/containers for the listener; it does not guarantee four active threads will process records if the topic only has two partitions. Balance concurrency against partition counts, CPU, database pools, and downstream limits. If one application declares multiple listeners in the same group, review subscriptions carefully to avoid unintended partition assignments.
 
-Ordering chỉ được bảo đảm trong một partition. Nếu consumer xử lý bất đồng bộ, cần duy trì thứ tự hoàn tất/commit theo partition; không commit offset cao hơn khi record trước đó còn đang xử lý. Thay đổi partition count có thể làm key chuyển sang partition khác đối với record mới, nên không mặc định rằng thứ tự toàn vòng đời của một key sẽ được giữ xuyên suốt thay đổi partition.
+Ordering is guaranteed only within a partition. When consumers process asynchronously, track and commit completion order per partition; never commit a higher offset while an earlier record is still running. Changing partition counts can remap keys to different partitions for new records, so do not assume lifetime per-key ordering survives partition resizing.
 
-## 5. Bảo mật ownership bằng ACL và quota
+## 5. Enforcing Ownership with ACLs and Quotas
 
-### 5.1. Tách principal theo service
+### 5.1. Separate Principals per Service
 
-Mỗi producer/consumer service nên có principal riêng, ví dụ `User:orders-producer`, `User:payments-consumer`. Cấp quyền tối thiểu theo chức năng:
+Assign each producer and consumer service its own principal, such as `User:orders-producer` and `User:payments-consumer`. Grant least-privilege permissions by role:
 
-- Producer cần `Write` và thường cần `Describe` trên topic; quyền tạo/alter topic nên thuộc provisioning identity.
-- Consumer cần `Read` và `Describe` trên topic, cùng quyền `Read` trên consumer group của nó để quản lý offset/group membership.
-- Pipeline đăng ký schema cần quyền ghi subject/schema theo policy của Schema Registry.
-- Runtime consumer thường chỉ cần quyền đọc schema.
+- Producers need `Write` and usually `Describe` on topics; topic creation/alteration belongs to provisioning identities.
+- Consumers need `Read` and `Describe` on topics, plus `Read` on their own consumer groups to manage offsets and group membership.
+- Schema registration pipelines need write permissions on subjects/schemas per Registry policy.
+- Runtime consumers typically need only schema read access.
 
-Ví dụ ACL minh họa cho producer và consumer:
+Illustrative ACL commands for producer and consumer:
 
 ```bash
-# Producer được ghi vào topic Orders
+# Allow producer to write to Orders topic
 kafka-acls.sh --bootstrap-server kafka-1:9092 \
   --add --allow-principal User:orders-producer \
   --operation Write --operation Describe \
   --topic commerce.orders.events
 
-# Consumer được đọc topic Orders
+# Allow consumer to read Orders topic
 kafka-acls.sh --bootstrap-server kafka-1:9092 \
   --add --allow-principal User:payments-consumer \
   --operation Read --operation Describe \
   --topic commerce.orders.events
 
-# Consumer chỉ được tham gia group Payments
+# Restrict consumer to Payments group
 kafka-acls.sh --bootstrap-server kafka-1:9092 \
   --add --allow-principal User:payments-consumer \
   --operation Read \
   --group payments-service-v1
 ```
 
-Cú pháp và quyền hiệu lực phụ thuộc authorizer, Kafka version và cấu hình cluster. Một số thao tác quản trị cần thêm quyền cluster hoặc quyền resource khác; kiểm tra ACL thực tế sau khi áp dụng. Không cấp `--cluster`/`All` cho service runtime chỉ để xử lý lỗi authorization tạm thời.
+Exact syntax and effective permissions depend on the authorizer, Kafka version, and cluster settings. Some operations require additional cluster or resource permissions; always verify effective ACLs after applying them. Never grant `--cluster` or `All` to runtime services simply to silence temporary authorization errors.
 
-### 5.2. Dùng prefix ACL có kiểm soát
+### 5.2. Controlled Prefix ACLs
 
-Nếu một domain có nhiều topic cùng tiền tố, có thể cấp ACL theo resource pattern prefix. Prefix phải đủ hẹp để không vô tình cho service truy cập topic của domain khác. Định kỳ liệt kê ACL và đối chiếu với catalog owner/consumer registry.
+When one domain owns multiple topics sharing a prefix, prefix ACLs can simplify grants. Keep prefixes narrow enough that a service cannot accidentally access another domain's topics. Periodically audit ACLs against the ownership and consumer catalog.
 
-Schema Registry thường có authentication/authorization riêng, không mặc định dùng ACL của Kafka topic. Cần bảo vệ endpoint Registry, giới hạn quyền subject và bảo đảm producer/consumer dùng đúng credential/TLS. Không lưu credential trực tiếp trong source code hoặc file cấu hình được commit vào repository.
+Schema Registry usually enforces its own authentication and authorization rather than inheriting Kafka topic ACLs. Secure Registry endpoints, scope subject permissions, and use proper credentials/TLS on producers and consumers. Never commit credentials into source code or repository configuration files.
 
-### 5.3. Quota và giới hạn tài nguyên
+### 5.3. Quotas and Resource Limits
 
-Topic owner và consumer owner cần phối hợp với platform để thiết lập quota phù hợp cho producer/consumer principal hoặc client ID. Quota giúp một service lỗi hoặc phát dữ liệu đột biến không chiếm hết broker capacity. Theo dõi byte rate, request rate, throttling time và consumer fetch throughput; tăng quota phải dựa trên capacity của cluster.
+Topic owners and consumer owners should partner with platform teams to configure quotas per principal or client ID. Quotas stop a malfunctioning or spiking service from saturating broker capacity. Monitor byte rates, request rates, throttle times, and consumer fetch throughput, scaling quotas only in line with cluster capacity.
 
-## 6. Quy trình thay đổi contract và ownership
+## 6. Contract and Ownership Change Process
 
-Một thay đổi schema/topic/group nên đi qua quy trình có thể kiểm tra:
+Any schema, topic, or group change should follow an auditable workflow:
 
-1. **Đề xuất:** owner mô tả mục đích, topic/subject/group liên quan, lý do thay đổi và ngày áp dụng.
-2. **Phân tích phụ thuộc:** tra catalog để biết consumer nào đang đọc topic và group nào chịu ảnh hưởng.
-3. **Kiểm tra compatibility:** chạy Registry compatibility check và contract tests với schema cũ.
-4. **Thiết kế rollout:** xác định thứ tự deploy consumer/producer, dual-read/dual-publish nếu cần, thời gian hỗ trợ version cũ.
-5. **Provisioning:** cập nhật topic config, ACL, schema hoặc group policy qua pipeline được phê duyệt.
-6. **Triển khai:** deploy theo canary/rolling strategy và theo dõi lỗi serialization, authorization, lag, throughput.
-7. **Xác nhận:** kiểm tra consumer group ổn định, schema subject đúng version, dữ liệu mới được xử lý và không phát sinh lỗi contract.
-8. **Ngừng phiên bản cũ:** chỉ xóa topic/subject/ACL hoặc group cũ sau khi xác nhận không còn producer/consumer phụ thuộc và retention/replay obligation đã hoàn tất.
+1. **Proposal:** owner states purpose, affected topics/subjects/groups, rationale, and target date.
+2. **Dependency analysis:** check the catalog to identify all consuming groups and owners impacted.
+3. **Compatibility check:** run Registry compatibility checks and contract tests against prior schemas.
+4. **Rollout plan:** sequence consumer/producer deployments, dual-read/dual-publish if required, and deprecation windows.
+5. **Provisioning:** apply topic config, ACL, schema, or group policy updates via approved pipelines.
+6. **Rollout:** deploy via canary or rolling updates while monitoring serialization errors, authorization errors, lag, and throughput.
+7. **Verification:** confirm consumer groups stabilize, subjects carry expected versions, new data processes cleanly, and zero contract errors occur.
+8. **Decommissioning:** remove legacy topics, subjects, ACLs, or groups only after confirming zero active dependencies and fulfilled retention/replay obligations.
 
-### 6.1. Ví dụ migration schema tương thích
+### 6.1. Example Compatible Schema Migration
 
-Giả sử event `OrderCreated` ban đầu có `eventId`, `orderId`, `createdAt`. Cần bổ sung `salesChannel`:
+Suppose `OrderCreated` initially has `eventId`, `orderId`, and `createdAt`, and needs `salesChannel`:
 
-1. Thêm `salesChannel` theo cách tương thích với format, có default/optional phù hợp.
-2. Đăng ký schema mới và kiểm tra compatibility trong CI.
-3. Deploy consumer có thể đọc cả record cũ không có field này và record mới có field.
-4. Deploy producer bắt đầu ghi `salesChannel`.
-5. Theo dõi lỗi deserialization và consumer lag.
-6. Chỉ loại bỏ fallback cũ khi dữ liệu trong retention và mọi consumer đã đáp ứng contract mới.
+1. Add `salesChannel` compatibly for your format with an appropriate default or optionality.
+2. Register the new schema and verify compatibility in CI.
+3. Deploy consumers able to read both older records without the field and newer records with it.
+4. Deploy producers populating `salesChannel`.
+5. Monitor deserialization errors and consumer lag.
+6. Remove legacy fallback code only after retained history and all consumers meet the new contract.
 
-Không xóa field cũ ngay trong cùng lần deploy nếu consumer cũ còn chạy. Schema Registry có thể xác nhận cấu trúc tương thích nhưng không xác nhận logic nghiệp vụ của mọi consumer; contract test vẫn cần thiết.
+Never drop an old field in the same deployment while older consumers are still running. Schema Registry checks structural compatibility, not every consumer's business logic—contract tests remain essential.
 
-### 6.2. Ví dụ thay đổi consumer group
+### 6.2. Example Consumer Group Change
 
-Giả sử thay `payments-service-v1` bằng một phiên bản xử lý mới:
+Suppose you are replacing `payments-service-v1` with a new processing version:
 
-- Nếu muốn giữ tiến độ liên tục, triển khai phiên bản mới trong cùng group theo rolling strategy có kiểm soát; kiểm tra tương thích logic và assignment khi hai phiên bản chạy đồng thời.
-- Nếu muốn chạy song song để so sánh, tạo `payments-service-shadow-v1` với quyền read riêng. Group shadow có offset độc lập; side effect phải bị vô hiệu hóa hoặc ghi sang vùng kiểm thử.
-- Nếu muốn replay từ đầu, tạo group mới với `auto.offset.reset=earliest` hoặc thực hiện reset offset có kiểm soát. Đảm bảo idempotency và capacity để xử lý lượng dữ liệu phát lại.
+- To preserve progress continuously, roll out the new version within the same group carefully after checking logic and assignment compatibility while both versions run concurrently.
+- To run side-by-side for comparison, create `payments-service-shadow-v1` with read access; the shadow group tracks independent offsets, with external side effects disabled or directed to test sinks.
+- To replay from the start, create a new group with `auto.offset.reset=earliest` or execute a controlled offset reset after verifying idempotency and replay capacity.
 
-Không để hai phiên bản cùng group xử lý event theo hai hợp đồng nghiệp vụ không tương thích mà không có kế hoạch rollout. Cùng group đồng nghĩa chia partition, không phải broadcast record cho từng phiên bản.
+Never run two versions with incompatible business interpretations in the same group without a rollout plan. Sharing a group splits partitions; it does not broadcast records to each version.
 
-## 7. Theo dõi ownership và sức khỏe hệ thống
+## 7. Monitoring Ownership and System Health
 
-| Phạm vi | Chỉ số/sự kiện | Owner xử lý |
+| Scope | Metrics / Signals | Responsible Owner |
 |---|---|---|
-| Topic | Partition count, bytes in/out, retention, under-replicated partitions, disk usage | Domain phối hợp platform |
-| Producer | Send error, retry, request latency, serialization error, unauthorized | Producer/domain owner |
-| Schema | Compatibility failure, schema registration, version drift, deserialization error | Domain owner và Registry operator |
-| Consumer group | Lag theo partition, rebalance rate, commit failure, processing latency | Consumer application owner |
-| Security | ACL changes, authorization failure, credential expiry, quota throttling | Platform/security cùng service owner |
-| Lifecycle | Topic/group không còn owner, consumer không hoạt động, schema subject không dùng | Catalog owner và platform |
+| Topic | Partition count, bytes in/out, retention, under-replicated partitions, disk usage | Domain with platform |
+| Producer | Send errors, retries, request latency, serialization errors, unauthorized errors | Producer/domain owner |
+| Schema | Compatibility failures, registrations, version drift, deserialization errors | Domain owner and Registry operator |
+| Consumer group | Per-partition lag, rebalance rate, commit failures, processing latency | Consumer application owner |
+| Security | ACL changes, authorization failures, credential expiry, quota throttling | Platform/security with service owner |
+| Lifecycle | Ownerless topics/groups, inactive consumers, unused schema subjects | Catalog owner and platform |
 
-Đặt cảnh báo có owner và runbook rõ ràng. Ví dụ, lag tăng cần xác định producer rate có tăng, consumer throughput có giảm, partition có skew hay downstream bị chậm. Không gán mọi lỗi lag cho platform nếu nguyên nhân là truy vấn database của consumer.
+Attach clear owners and runbooks to every alert. Rising lag requires checking whether producer rates jumped, consumer throughput dropped, partitions skewed, or downstream dependencies slowed. Never blame the platform team for every lag spike when the cause is a slow database query inside a consumer.
 
-## 8. Checklist ownership trước khi đưa vào production
+## 8. Pre-Production Ownership Checklist
 
-- [ ] Topic có tên theo convention và một domain owner được ghi trong catalog.
-- [ ] Có purpose, key, schema subject, data classification, retention và lifecycle.
-- [ ] Partition count, replication factor, min ISR và cleanup policy được review.
-- [ ] Schema có compatibility policy; thay đổi được kiểm tra trong CI.
-- [ ] Producer chỉ có quyền ghi topic được giao; quyền tạo/alter do provisioning identity quản lý.
-- [ ] Mỗi logical consumer có group ID riêng; replica của cùng ứng dụng dùng chung group ID.
-- [ ] Consumer group có owner, lag alert, retry/DLQ policy và quy trình replay.
-- [ ] ACL topic, group và Schema Registry theo nguyên tắc least privilege.
-- [ ] Quota và capacity phù hợp tải dự kiến.
-- [ ] Có danh sách consumer phụ thuộc và quy trình thông báo khi contract thay đổi.
-- [ ] Có kế hoạch deprecate và sunset cho topic, schema subject hoặc group cũ.
+- [ ] Topic follows naming conventions and has a documented domain owner in the catalog.
+- [ ] Purpose, key, schema subject, data classification, retention, and lifecycle are recorded.
+- [ ] Partition count, replication factor, min ISR, and cleanup policy are reviewed.
+- [ ] Schema compatibility policies are set and checked in CI.
+- [ ] Producers hold write access only to assigned topics; topic creation/alteration belongs to provisioning identities.
+- [ ] Each logical consumer has its own `group.id`; replicas of one app share that `group.id`.
+- [ ] Every consumer group has an owner, lag alerts, retry/DLQ policy, and replay procedure.
+- [ ] Topic, group, and Schema Registry ACLs follow least privilege.
+- [ ] Quotas and cluster capacity match projected load.
+- [ ] Dependent consumers are cataloged with a notification workflow for contract changes.
+- [ ] Deprecation and sunset plans exist for legacy topics, schema subjects, and groups.
 
-Quản lý ownership tốt giúp Kafka trở thành nền tảng tích hợp có hợp đồng rõ ràng: domain chịu trách nhiệm về sự kiện, platform bảo vệ và vận hành cluster, còn từng consumer group chịu trách nhiệm về tiến độ xử lý riêng. Khi topic, schema và group có owner cùng quy trình thay đổi minh bạch, các team có thể phát triển độc lập mà vẫn duy trì khả năng tương thích và vận hành an toàn.
+Strong ownership turns Kafka into an integration platform with explicit contracts: domains own their events, platform teams protect and run clusters, and each consumer group owns its processing progress. When topics, schemas, and groups have accountable owners and transparent change workflows, teams ship independently while keeping compatibility and operations safe.

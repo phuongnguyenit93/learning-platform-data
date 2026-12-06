@@ -1,53 +1,53 @@
-# Xử lý giá trị boolean và các biểu diễn do JDBC driver hỗ trợ
+# Handling Boolean Values and Representations Supported by JDBC Drivers
 
-## 1. Vì sao boolean trong SQL không đơn giản như `boolean` của Java?
+## 1. Why aren't booleans in SQL as simple as Java's `boolean`?
 
-**JDBC (Java Database Connectivity)** là API chuẩn giúp Java truy cập cơ sở dữ liệu quan hệ. Khi đọc hoặc ghi một trường biểu thị trạng thái bật/tắt, ứng dụng thường muốn dùng `boolean` hoặc `Boolean`. Nhưng ở phía database, giá trị đó có thể được lưu bằng kiểu `BOOLEAN`, `BIT`, số `0/1`, hoặc chuỗi `Y/N`, tùy hệ quản trị, phiên bản, schema và JDBC driver.
+**JDBC (Java Database Connectivity)** is the standard API enabling Java to access relational databases. When reading or writing a field representing an on/off flag, applications often want to use `boolean` or `Boolean`. On the database side, however, that value might be stored using `BOOLEAN`, `BIT`, numbers `0/1`, or strings `Y/N`, depending on the DBMS, version, schema, and JDBC driver.
 
-Vấn đề quan trọng hơn sự khác biệt tên kiểu là **SQL có thể biểu diễn giá trị `NULL`**, trong khi kiểu nguyên thủy `boolean` của Java chỉ có `true` hoặc `false`. Nếu bỏ qua `NULL` khi đọc `ResultSet`, ứng dụng có thể hiểu nhầm “chưa xác định” thành “không”.
+A more important issue than type-name differences is that **SQL can represent `NULL`**, whereas Java's primitive `boolean` only has `true` or `false`. Ignoring `NULL` when reading a `ResultSet` can cause the application to misinterpret “undetermined” as “no”.
 
-Ví dụ, bảng theo dõi việc đồng ý nhận thông báo có ba trạng thái:
+For example, a table tracking notification consent has three states:
 
-| Giá trị database | Ý nghĩa nghiệp vụ | Giá trị Java phù hợp |
+| Database value | Business meaning | Appropriate Java value |
 |---|---|---|
-| `TRUE` | Người dùng đã đồng ý | `Boolean.TRUE` |
-| `FALSE` | Người dùng đã từ chối | `Boolean.FALSE` |
-| `NULL` | Chưa có lựa chọn hoặc chưa được xác nhận | `null` |
+| `TRUE` | User has consented | `Boolean.TRUE` |
+| `FALSE` | User has declined | `Boolean.FALSE` |
+| `NULL` | No choice made yet or unconfirmed | `null` |
 
-Nếu một trường chỉ được phép có hai trạng thái, schema có thể dùng `NOT NULL` và quy định giá trị mặc định hợp lệ. Nếu nghiệp vụ thực sự có ba trạng thái, dùng `Boolean` nullable hoặc một enum ba trạng thái sẽ truyền đạt ý nghĩa tốt hơn.
+If a field is only permitted to have two states, the schema can enforce `NOT NULL` and specify a valid default. If the business logic genuinely has three states, using a nullable `Boolean` or a three-state enum conveys the meaning better.
 
-Bài thuộc chương **Kiểu dữ liệu và NULL**, tập trung vào bốn câu hỏi: database lưu boolean theo kiểu gì; JDBC driver trả về kiểu nào; đọc/ghi mà không làm mất trạng thái `NULL` ra sao; và cách thiết kế mã đủ rõ ràng khi chuyển giữa các driver.
+This lesson in the **Data Types and NULLs** chapter focuses on four questions: how databases store booleans; which types JDBC drivers return; how to read/write without losing `NULL` state; and how to design code clearly across different drivers.
 
-## 2. Hai trạng thái ở Java, ba trạng thái trong SQL
+## 2. Two states in Java, three states in SQL
 
-### 2.1. `boolean` và `Boolean`
+### 2.1. `boolean` and `Boolean`
 
 ~~~java
-boolean enabled = false; // Chỉ true hoặc false.
+boolean enabled = false; // Only true or false.
 
 Boolean accepted = Boolean.TRUE;
 Boolean rejected = Boolean.FALSE;
 Boolean unanswered = null;
 ~~~
 
-`boolean` là primitive: không thể nhận `null`. `Boolean` là kiểu tham chiếu: có thể nhận `true`, `false` hoặc `null`.
+`boolean` is a primitive: it cannot hold `null`. `Boolean` is a reference type: it can hold `true`, `false`, or `null`.
 
-Điều này dẫn đến quy tắc lựa chọn kiểu:
+This leads to a type-selection rule:
 
-- Cột bảo đảm `NOT NULL` và có ý nghĩa hai trạng thái: có thể ánh xạ thành `boolean`.
-- Cột cho phép SQL `NULL`: dùng `Boolean`, enum hoặc một kiểu biểu diễn trạng thái rõ nghĩa.
-- Nếu `NULL` không hợp lệ với nghiệp vụ dù database đang cho phép, phải kiểm tra và báo lỗi dữ liệu, thay vì âm thầm thay `NULL` thành `false`.
+- Column guaranteed `NOT NULL` with two-state semantics: can map to `boolean`.
+- Column allowing SQL `NULL`: use `Boolean`, an enum, or an explicit state-representing type.
+- If `NULL` is invalid per business rules even though the database allows it, validate and report a data error instead of silently turning `NULL` into `false`.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~java
 Boolean consent = null;
-if (consent) { // Ném NullPointerException do auto-unboxing.
+if (consent) { // Throws NullPointerException due to auto-unboxing.
     sendNotification();
 }
 ~~~
 
-Khi muốn chỉ xử lý giá trị `true`:
+When you only want to act on `true`:
 
 ~~~java
 if (Boolean.TRUE.equals(consent)) {
@@ -55,11 +55,11 @@ if (Boolean.TRUE.equals(consent)) {
 }
 ~~~
 
-Biểu thức trên không ném `NullPointerException`, nhưng vẫn phải quyết định hành vi riêng cho `NULL` nếu nghiệp vụ cần phân biệt “chưa trả lời” với “từ chối”.
+This expression does not throw `NullPointerException`, though you still must decide separate behavior for `NULL` if business rules distinguish “not yet answered” from “declined”.
 
-### 2.2. Logic ba giá trị của SQL
+### 2.2. SQL's three-valued logic
 
-Trong SQL, biểu thức boolean có thể là `TRUE`, `FALSE` hoặc `UNKNOWN`; điều kiện liên quan đến `NULL` thường cho kết quả `UNKNOWN`.
+In SQL, a boolean expression can evaluate to `TRUE`, `FALSE`, or `UNKNOWN`; conditions involving `NULL` typically yield `UNKNOWN`.
 
 | `active` | `active = TRUE` | `NOT (active = TRUE)` |
 |---|---|---|
@@ -67,9 +67,9 @@ Trong SQL, biểu thức boolean có thể là `TRUE`, `FALSE` hoặc `UNKNOWN`;
 | `FALSE` | FALSE | TRUE |
 | `NULL` | UNKNOWN | UNKNOWN |
 
-Trong mệnh đề `WHERE`, chỉ hàng có điều kiện đánh giá là **TRUE** được giữ lại; cả `FALSE` và `UNKNOWN` đều không được chọn.
+In a `WHERE` clause, only rows whose condition evaluates to **TRUE** are retained; both `FALSE` and `UNKNOWN` are excluded.
 
-Ví dụ với database hỗ trợ SQL `BOOLEAN`:
+Example on a database supporting SQL `BOOLEAN`:
 
 ~~~sql
 SELECT id FROM accounts WHERE active = TRUE;
@@ -77,31 +77,31 @@ SELECT id FROM accounts WHERE active = FALSE;
 SELECT id FROM accounts WHERE active IS NULL;
 ~~~
 
-Để tìm các hàng có giá trị `NULL`, phải dùng `IS NULL`, không dùng `active = NULL`. Cú pháp boolean literal/predicate và hỗ trợ `BOOLEAN` khác nhau giữa các hệ quản trị; riêng phần minh họa này giả định database hỗ trợ kiểu boolean SQL.
+To find rows with `NULL`, you must use `IS NULL`, not `active = NULL`. Boolean literal/predicate syntax and `BOOLEAN` support vary across DBMSs; this illustration assumes the database supports a SQL boolean type.
 
-**Hệ quả nghiệp vụ:** “không bật” có thể được định nghĩa là chỉ `FALSE` hoặc gồm cả `FALSE` và `NULL`. Hai cách hiểu này không giống nhau; phải làm rõ yêu cầu trước khi viết câu SQL hoặc mã Java.
+**Business consequence:** “not enabled” might be defined as only `FALSE`, or as both `FALSE` and `NULL`. These two interpretations are not the same; clarify requirements before writing SQL or Java code.
 
-## 3. Các cách lưu cờ boolean trong cơ sở dữ liệu
+## 3. Ways boolean flags are stored in databases
 
-Không có một cách biểu diễn duy nhất được mọi database và JDBC driver dùng giống hệt nhau:
+There is no single representation used identically by every database and JDBC driver:
 
-| Hệ thống / loại schema | Biểu diễn thường gặp | Điều cần kiểm tra khi dùng JDBC |
+| System / schema type | Common representation | What to verify with JDBC |
 |---|---|---|
-| PostgreSQL | `BOOLEAN` với `TRUE`/`FALSE`/`NULL` | Driver hỗ trợ đọc `getBoolean` và bind boolean cho cột tương ứng |
-| MySQL | `BOOLEAN`/`BOOL` là alias của `TINYINT(1)` | Kiểm tra cả giá trị dữ liệu lẫn metadata và thiết lập chuyển đổi của Connector/J |
-| Microsoft SQL Server | `BIT` nhận 0, 1 hoặc `NULL` | Phân biệt kiểu database `BIT` với bitstring của hệ quản trị khác |
-| Oracle Database trước dòng hỗ trợ SQL `BOOLEAN` (trước 23c) | Thường dùng `NUMBER(1)`, `CHAR(1)` hoặc quy ước tương đương | Cần mapping 0/1 hoặc Y/N theo schema; không giả định mọi driver chấp nhận `setBoolean` |
-| Oracle Database phiên bản mới có SQL `BOOLEAN` | Có kiểu boolean SQL, tùy phiên bản và driver | Kiểm tra tính năng SQL, phiên bản JDBC driver và khả năng chuyển đổi |
-| SQLite | Thường quy ước số 0/1; không có lớp lưu trữ BOOLEAN độc lập như PostgreSQL | Kiểm tra cột, dữ liệu thực tế và driver; giá trị khác 0/1 có thể cần bị từ chối |
-| Hệ thống cũ hoặc schema tùy biến | `CHAR(1)` lưu `Y/N`, `T/F`, `1/0`; số `SMALLINT/INTEGER` | Dùng quy tắc giải mã tường minh và kiểm tra dữ liệu không hợp lệ |
+| PostgreSQL | `BOOLEAN` with `TRUE`/`FALSE`/`NULL` | Driver supports reading `getBoolean` and binding boolean for the corresponding column |
+| MySQL | `BOOLEAN`/`BOOL` as an alias for `TINYINT(1)` | Check data values, metadata, and Connector/J conversion settings |
+| Microsoft SQL Server | `BIT` accepting 0, 1, or `NULL` | Distinguish SQL Server's `BIT` type from bitstrings in other DBMSs |
+| Oracle Database prior to SQL `BOOLEAN` support (pre-23c) | Often uses `NUMBER(1)`, `CHAR(1)`, or similar conventions | Requires 0/1 or Y/N mapping per schema; do not assume every driver accepts `setBoolean` |
+| Newer Oracle Database versions with SQL `BOOLEAN` | Has a SQL boolean type, depending on version and driver | Check SQL features, JDBC driver version, and conversion support |
+| SQLite | Commonly uses 0/1 numbers by convention; no standalone BOOLEAN storage class like PostgreSQL | Check column, actual data, and driver; non-0/1 values may need rejection |
+| Legacy systems or custom schemas | `CHAR(1)` storing `Y/N`, `T/F`, `1/0`; `SMALLINT/INTEGER` numbers | Use explicit decoding rules and validate invalid data |
 
-Bảng mô tả **các trường hợp phổ biến**, không phải danh sách chuyển đổi mà mọi driver bắt buộc triển khai. Cả phiên bản database lẫn cấu hình driver có thể ảnh hưởng đến kiểu JDBC được báo qua metadata hoặc kiểu đối tượng trả về bởi `getObject`.
+This table describes **common cases**, not a conversion list every driver is required to implement. Both the database version and driver configuration can affect the JDBC type reported via metadata or the object type returned by `getObject`.
 
-Lưu ý thêm: `BIT` có thể mang ý nghĩa khác giữa các hệ quản trị. Ví dụ, `BIT` trong SQL Server thường được dùng làm cờ logic, còn PostgreSQL có kiểu `bit string` khác với `boolean`. Vì vậy, **không suy luận nghĩa chỉ từ tên kiểu** khi chuyển schema sang database khác.
+Additional note: `BIT` can carry different meanings across DBMSs. For instance, `BIT` in SQL Server is commonly used as a logical flag, whereas PostgreSQL has a `bit string` type distinct from `boolean`. Therefore, **do not infer meaning solely from type names** when migrating a schema to another database.
 
-### 3.1. Chọn schema theo ý nghĩa nghiệp vụ
+### 3.1. Choosing schema based on business semantics
 
-Với cơ sở dữ liệu hỗ trợ `BOOLEAN` SQL, ví dụ:
+For a database supporting SQL `BOOLEAN`, for example:
 
 ~~~sql
 CREATE TABLE accounts (
@@ -110,7 +110,7 @@ CREATE TABLE accounts (
 );
 ~~~
 
-Ở đây, `active` có thể `NULL`. Nếu mọi tài khoản bắt buộc phải xác định trạng thái:
+Here, `active` can be `NULL`. If every account must have a defined status:
 
 ~~~sql
 CREATE TABLE accounts (
@@ -119,21 +119,21 @@ CREATE TABLE accounts (
 );
 ~~~
 
-Nếu dùng MySQL và cần bảo đảm cờ chỉ nhận 0/1, cần biết `BOOLEAN` ở đó là alias của `TINYINT(1)` và có thể lưu những số khác theo quy tắc kiểu số; nên đặt **ràng buộc kiểm tra phù hợp và kiểm soát đầu vào** theo phiên bản database. Tương tự, một cột `INTEGER` lưu cờ nên có ràng buộc miền giá trị và xử lý dữ liệu cũ không hợp lệ.
+If using MySQL and needing to ensure the flag only accepts 0/1, remember that `BOOLEAN` there is an alias for `TINYINT(1)` and can store other numbers per numeric rules; add an **appropriate check constraint and input validation** according to the database version. Similarly, an `INTEGER` column storing a flag should have a domain constraint and handle invalid legacy data.
 
-## 4. Đọc cột boolean đúng cách bằng `getBoolean` và `wasNull`
+## 4. Reading boolean columns properly with `getBoolean` and `wasNull`
 
-`ResultSet.getBoolean(...)` trả về primitive `boolean`. Theo hợp đồng JDBC, khi cột SQL là `NULL`, getter này trả về `false`. Vì thế **chỉ gọi `getBoolean` là chưa đủ** khi bạn cần bảo toàn ba trạng thái.
+`ResultSet.getBoolean(...)` returns primitive `boolean`. Per the JDBC contract, when the SQL column is `NULL`, this getter returns `false`. Thus **calling `getBoolean` alone is insufficient** when you need to preserve three states.
 
-### 4.1. Ví dụ tối thiểu
+### 4.1. Minimal example
 
 ~~~java
 boolean raw = rs.getBoolean("active");
-boolean sqlNull = rs.wasNull(); // Phải kiểm tra ngay sau getter tương ứng.
+boolean sqlNull = rs.wasNull(); // Must be checked right after the corresponding getter.
 Boolean active = sqlNull ? null : raw;
 ~~~
 
-Kết quả:
+Results:
 
 | SQL `active` | `getBoolean("active")` | `wasNull()` | `active` |
 |---|---|---|---|
@@ -141,15 +141,15 @@ Kết quả:
 | FALSE | false | false | `Boolean.FALSE` |
 | NULL | false | true | `null` |
 
-`wasNull()` phản ánh **giá trị cột được đọc gần nhất**. Không đọc một cột khác trước khi kiểm tra:
+`wasNull()` reflects **the most recently read column value**. Do not read another column before checking it:
 
 ~~~java
 boolean active = rs.getBoolean("active");
 String label = rs.getString("label");
-boolean wasActiveNull = rs.wasNull(); // SAI ý định: kiểm tra "label".
+boolean wasActiveNull = rs.wasNull(); // WRONG intent: checks "label".
 ~~~
 
-Đúng phải là:
+Correctly written:
 
 ~~~java
 boolean active = rs.getBoolean("active");
@@ -157,18 +157,18 @@ boolean wasActiveNull = rs.wasNull();
 String label = rs.getString("label");
 ~~~
 
-Nếu schema bảo đảm `active NOT NULL`, bạn có thể dùng primitive và có thể kiểm tra dữ liệu không đúng kỳ vọng:
+If the schema guarantees `active NOT NULL`, you can use a primitive and optionally verify unexpected data:
 
 ~~~java
 boolean active = rs.getBoolean("active");
 if (rs.wasNull()) {
-    throw new java.sql.SQLException("Dữ liệu active bất ngờ là NULL");
+    throw new java.sql.SQLException("active data was unexpectedly NULL");
 }
 ~~~
 
-### 4.2. Ví dụ repository đầy đủ
+### 4.2. Complete repository example
 
-Ví dụ dùng bảng `accounts(id, active)` có cột `active` kiểu boolean SQL, `javax.sql.DataSource` đã cấu hình và JDBC driver phù hợp:
+Example using an `accounts(id, active)` table with a SQL boolean `active` column, a configured `javax.sql.DataSource`, and a compatible JDBC driver:
 
 ~~~java
 import java.sql.Connection;
@@ -197,7 +197,7 @@ public final class AccountStatusRepository {
 
             try (ResultSet rs = statement.executeQuery()) {
                 if (!rs.next()) {
-                    return Optional.empty(); // Không tồn tại bản ghi.
+                    return Optional.empty(); // Record does not exist.
                 }
 
                 long id = rs.getLong("id");
@@ -211,39 +211,39 @@ public final class AccountStatusRepository {
 }
 ~~~
 
-Ví dụ dùng Java 17+ để có `record`. Phải phân biệt **không có hàng** (phương thức trả `Optional.empty()`) với **hàng có `active = NULL`** (trả một `AccountStatus` mà thành phần `active` bằng `null`). Đây là hai trạng thái nghiệp vụ khác nhau.
+The example uses Java 17+ for `record`. You must distinguish **no row found** (method returns `Optional.empty()`) from **row with `active = NULL`** (returns an `AccountStatus` whose `active` component is `null`). These are two different business states.
 
-Tất cả lần đọc `ResultSet` diễn ra trước khi đóng `ResultSet`, `PreparedStatement` và `Connection`. Khi đã ánh xạ thành `AccountStatus`, đối tượng Java có thể được dùng sau khi connection được trả về pool.
+All `ResultSet` reads happen before closing `ResultSet`, `PreparedStatement`, and `Connection`. Once mapped into `AccountStatus`, the Java object can be used after the connection is returned to the pool.
 
-## 5. Có nên dùng `getObject(..., Boolean.class)`?
+## 5. Should `getObject(..., Boolean.class)` be used?
 
-JDBC hỗ trợ một overload typed getter:
+JDBC supports a typed getter overload:
 
 ~~~java
 Boolean active = rs.getObject("active", Boolean.class);
 ~~~
 
-Đây có thể là cách đọc gọn cho cột kiểu boolean được driver hỗ trợ: nếu SQL `NULL`, phương thức trả `null` theo hợp đồng của typed `getObject`; nếu giá trị không `NULL` và chuyển đổi được, nó trả một `Boolean`.
+This can be a clean way to read boolean columns when supported by the driver: if SQL `NULL`, the method returns `null` per the typed `getObject` contract; if non-`NULL` and convertible, it returns a `Boolean`.
 
-Tuy nhiên, **khả năng chuyển đổi và hỗ trợ kiểu đích phụ thuộc driver và kiểu SQL thực tế**. Không giả định `getObject(..., Boolean.class)` sẽ luôn chuyển được `CHAR('Y')` hoặc `NUMBER(1)` sang `Boolean`. Driver có thể ném `SQLException` nếu không hỗ trợ chuyển đổi.
+However, **conversion capability and target-type support depend on the driver and actual SQL type**. Do not assume `getObject(..., Boolean.class)` will always convert `CHAR('Y')` or `NUMBER(1)` to `Boolean`. The driver may throw `SQLException` if the conversion is unsupported.
 
-Một hướng đánh giá thực tế:
+A practical guideline:
 
-1. Với cột kiểu boolean/bit mà driver đã xác nhận hỗ trợ, dùng `getBoolean` + `wasNull` là cách tường minh và phổ biến.
-2. Dùng typed `getObject(..., Boolean.class)` nếu đã kiểm tra hợp đồng driver và muốn nhận một `Boolean` nullable trực tiếp.
-3. Với cột legacy `0/1`, `Y/N`, hãy ánh xạ theo **quy ước dữ liệu đã định**, kiểm tra giá trị không hợp lệ thay vì dựa vào chuyển đổi ngầm.
+1. For boolean/bit columns confirmed to be supported by the driver, `getBoolean` + `wasNull` is explicit and widely used.
+2. Use typed `getObject(..., Boolean.class)` if you have verified the driver contract and want a nullable `Boolean` directly.
+3. For legacy `0/1` or `Y/N` columns, map according to the **defined data convention** and reject invalid values rather than relying on implicit conversion.
 
-Overload không có kiểu đích — `rs.getObject("active")` — có thể trả về đối tượng với lớp khác nhau tùy driver và cấu hình. Không cast mù quáng kết quả sang `Boolean`.
+The untyped overload — `rs.getObject("active")` — may return objects of different classes depending on the driver and configuration. Do not blindly cast the result to `Boolean`.
 
-## 6. Đọc cờ dạng số `0/1`
+## 6. Reading numeric `0/1` flags
 
-Nhiều schema cũ dùng `SMALLINT`, `INTEGER`, `NUMBER(1)` hoặc `TINYINT` để lưu:
+Many legacy schemas use `SMALLINT`, `INTEGER`, `NUMBER(1)`, or `TINYINT` to store:
 
-- `1`: đúng/bật/đồng ý.
-- `0`: sai/tắt/từ chối.
-- `NULL`: chưa xác định, nếu cột cho phép.
+- `1`: true/enabled/agreed.
+- `0`: false/disabled/declined.
+- `NULL`: undetermined, if allowed by the column.
 
-Trong trường hợp này, ứng dụng nên **kiểm tra đúng 0 và 1**, thay vì tự quy ước “mọi số khác 0 là true” nếu schema nghiệp vụ chỉ cho phép hai giá trị.
+In this case, the application should **check strictly for 0 and 1**, rather than assuming “any non-zero number is true” if business schema rules allow only two values.
 
 ~~~java
 import java.sql.ResultSet;
@@ -261,16 +261,16 @@ public final class NumericFlagMapper {
             case 0 -> Boolean.FALSE;
             case 1 -> Boolean.TRUE;
             default -> throw new SQLException(
-                    "Giá trị cờ không hợp lệ tại cột " + columnLabel
+                    "Invalid flag value in column " + columnLabel
                             + ": " + value);
         };
     }
 }
 ~~~
 
-Đoạn này dành cho cột **số nguyên có miền 0/1**; ví dụ dùng cú pháp `switch` hiện đại của Java 17+. Đối với `DECIMAL` có thể chứa phần thập phân, cần dùng getter kiểu thích hợp như `getBigDecimal` để không vô tình chuyển `1.5` thành một số nguyên trước khi kiểm tra. Cũng phải phân biệt giá trị thực tế và lỗi chuyển đổi từ driver.
+This snippet is for **integer columns with a 0/1 domain**; the example uses modern Java 17+ `switch` syntax. For `DECIMAL` columns that could contain fractional parts, use an appropriate getter like `getBigDecimal` so `1.5` is not accidentally truncated to an integer before validation. Also distinguish actual values from driver conversion errors.
 
-Ví dụ:
+Example:
 
 ~~~sql
 SELECT id, enabled_flag
@@ -282,27 +282,27 @@ WHERE id = ?;
 Boolean enabled = NumericFlagMapper.readFlag(rs, "enabled_flag");
 ~~~
 
-Nếu cột nhận `2` hoặc `-1`, phương thức ném `SQLException` để người vận hành phát hiện dữ liệu sai, thay vì giải thích ngầm thành `true`.
+If the column holds `2` or `-1`, the method throws `SQLException` so operators notice bad data instead of silently interpreting it as `true`.
 
-### Một lưu ý riêng với MySQL
+### A specific note about MySQL
 
-MySQL dùng `BOOLEAN`/`BOOL` như alias của `TINYINT(1)`. Việc driver trình bày `TINYINT(1)` như kiểu JDBC `BIT`/`BOOLEAN` hay `TINYINT` có thể phụ thuộc các thiết lập Connector/J và phiên bản. Nếu schema thật sự dùng `TINYINT(1)` để chứa **số đếm** hoặc giá trị không phải cờ, việc ép mọi cột đó thành `Boolean` là sai ngữ nghĩa.
+MySQL treats `BOOLEAN`/`BOOL` as an alias for `TINYINT(1)`. Whether the driver presents `TINYINT(1)` as JDBC type `BIT`/`BOOLEAN` or `TINYINT` can depend on Connector/J settings and versions. If a schema genuinely uses `TINYINT(1)` to store a **count** or non-flag value, forcing every such column to `Boolean` is semantically wrong.
 
-Vì vậy, cần xem **schema, dữ liệu và cấu hình driver** trước khi lựa chọn getter và kiểu Java. Giá trị SQL 0/1 không tự tạo ra hợp đồng nghiệp vụ nếu không có ràng buộc hoặc kiểm soát đầu vào.
+Therefore, inspect **the schema, data, and driver configuration** before choosing getters and Java types. SQL values `0/1` do not by themselves establish a business contract without constraints or input validation.
 
-## 7. Đọc cờ dạng chuỗi `Y/N` hoặc `T/F`
+## 7. Reading string `Y/N` or `T/F` flags
 
-Một số hệ thống lưu trạng thái qua `CHAR(1)` hoặc `VARCHAR` thay vì boolean SQL:
+Some systems store status via `CHAR(1)` or `VARCHAR` instead of SQL boolean:
 
 ~~~sql
--- Minh họa một cột legacy:
--- newsletter_flag CHAR(1) cho phép 'Y', 'N', NULL
+-- Illustrating a legacy column:
+-- newsletter_flag CHAR(1) allowing 'Y', 'N', NULL
 SELECT id, newsletter_flag
 FROM users
 WHERE id = ?;
 ~~~
 
-Khi đó, dùng `getString` và ánh xạ tường minh:
+In this case, use `getString` and map explicitly:
 
 ~~~java
 import java.sql.ResultSet;
@@ -321,23 +321,23 @@ public final class YesNoFlagMapper {
             case "Y" -> Boolean.TRUE;
             case "N" -> Boolean.FALSE;
             default -> throw new SQLException(
-                    "Cờ Y/N không hợp lệ ở cột " + columnLabel);
+                    "Invalid Y/N flag in column " + columnLabel);
         };
     }
 }
 ~~~
 
-`trim()` xử lý khoảng trắng đệm thường gặp ở `CHAR`; `Locale.ROOT` giúp phép đổi hoa/thường không phụ thuộc ngôn ngữ của máy chạy Java. Nhưng ứng dụng không nên tùy tiện chấp nhận các biểu diễn `YES`, `T`, `1` nếu schema chính thức chỉ quy định `Y` và `N`.
+`trim()` handles trailing padding spaces common in `CHAR`; `Locale.ROOT` keeps case conversion independent of the JVM host locale. However, the application should not arbitrarily accept `YES`, `T`, or `1` if the official schema specifies only `Y` and `N`.
 
-Nếu hệ thống dùng `T/F`, hãy định nghĩa mapper riêng hoặc tham số hóa **tập giá trị được chấp nhận**. Một hàm “đoán boolean” quá rộng có thể che dữ liệu bẩn hoặc thay đổi ngữ nghĩa nghiệp vụ.
+If a system uses `T/F`, define a dedicated mapper or parameterize the **accepted value set**. An overly permissive “guess boolean” helper can mask dirty data or alter business semantics.
 
-**Không phụ thuộc ngầm vào `getBoolean("newsletter_flag")`:** driver có thể không hỗ trợ chuyển `Y/N` sang boolean hoặc sử dụng quy tắc khác. Với cờ ký tự, ánh xạ minh bạch sẽ dễ chuyển database và dễ kiểm thử hơn.
+**Do not rely implicitly on `getBoolean("newsletter_flag")`:** drivers may not support converting `Y/N` to boolean or may follow different rules. For character flags, explicit mapping is more database-portable and easier to test.
 
-## 8. Ghi boolean bằng `PreparedStatement`
+## 8. Writing booleans with `PreparedStatement`
 
-### 8.1. Cột SQL kiểu boolean/bit
+### 8.1. SQL boolean/bit columns
 
-Khi database/driver hỗ trợ kiểu boolean phù hợp, dùng `setBoolean` để bind một giá trị primitive:
+When the database/driver supports an appropriate boolean type, use `setBoolean` to bind a primitive value:
 
 ~~~java
 String sql = "UPDATE accounts SET active = ? WHERE id = ?";
@@ -350,14 +350,14 @@ try (Connection connection = dataSource.getConnection();
 }
 ~~~
 
-Ví dụ ở trên đặt trong một phương thức có `dataSource`, `accountId` và xử lý `SQLException`. Các tham số JDBC được đánh số từ **1**. Driver chịu trách nhiệm chuyển giá trị Java thành cách biểu diễn phù hợp với cột đích nếu chuyển đổi được hỗ trợ.
+The example above sits inside a method with `dataSource`, `accountId`, and `SQLException` handling. JDBC parameters are numbered starting from **1**. The driver is responsible for converting the Java value to the representation fitting the target column if supported.
 
-Để ghi giá trị nullable, không gọi `setBoolean` với một biến `Boolean` đang `null`: Java sẽ phải **auto-unbox** và gây `NullPointerException`. Thay vào đó:
+To write a nullable value, do not call `setBoolean` with a `Boolean` variable that is `null`: Java will **auto-unbox** it and throw `NullPointerException`. Instead:
 
 ~~~java
 import java.sql.Types;
 
-Boolean newStatus = null; // Ví dụ chưa biết trạng thái.
+Boolean newStatus = null; // Example: status unknown.
 
 if (newStatus == null) {
     statement.setNull(1, Types.BOOLEAN);
@@ -366,13 +366,13 @@ if (newStatus == null) {
 }
 ~~~
 
-`setNull(index, sqlType)` yêu cầu SQL type của parameter. Với cột thực sự được driver báo là `BIT` thay vì `BOOLEAN`, hoặc database dùng kiểu riêng, có thể cần `Types.BIT` hay cơ chế bind tương thích với driver. Khi SQL null type không thống nhất, hãy kiểm tra schema và tài liệu driver; không giả định `Types.BOOLEAN` hoạt động với mọi cột số/ký tự.
+`setNull(index, sqlType)` requires the parameter's SQL type. For columns actually reported by the driver as `BIT` rather than `BOOLEAN`, or databases using a custom type, you may need `Types.BIT` or a driver-compatible binding mechanism. When SQL null types vary across systems, inspect the schema and driver documentation; do not assume `Types.BOOLEAN` works for all numeric/character columns.
 
-Có thể gặp các cách viết như `setObject(index, nullableBoolean, Types.BOOLEAN)` hoặc typed overload của `setObject`. Những cách đó phải được đánh giá theo khả năng driver, đặc biệt khi giá trị `null` và kiểu SQL đích không rõ ràng. `setNull` và `setBoolean` theo từng nhánh giúp mục đích hiển thị rõ hơn.
+You may encounter patterns like `setObject(index, nullableBoolean, Types.BOOLEAN)` or typed overloads of `setObject`. These must be evaluated against driver capabilities, especially when the value is `null` and the target SQL type is ambiguous. Branched `setNull` and `setBoolean` makes intent clearer.
 
-### 8.2. Cột số và cột chuỗi legacy
+### 8.2. Legacy numeric and string columns
 
-Với cột số nguyên quy ước 0/1:
+For integer columns using the 0/1 convention:
 
 ~~~java
 if (flag == null) {
@@ -382,7 +382,7 @@ if (flag == null) {
 }
 ~~~
 
-Với cột `CHAR(1)` lưu `Y/N`:
+For `CHAR(1)` columns storing `Y/N`:
 
 ~~~java
 if (flag == null) {
@@ -392,11 +392,11 @@ if (flag == null) {
 }
 ~~~
 
-Ở hai ví dụ, `flag` là `Boolean` nullable đã có trong ngữ cảnh; `statement` là `PreparedStatement` hợp lệ. Dùng `Types.SMALLINT`, `Types.TINYINT`, `Types.NUMERIC` hoặc `Types.VARCHAR` khi đó mới là kiểu cột thực tế. Không đặt `Types.INTEGER` cho mọi số cờ mà bỏ qua schema và loại tham số.
+In both examples, `flag` is a nullable `Boolean` in scope, and `statement` is a valid `PreparedStatement`. Use `Types.SMALLINT`, `Types.TINYINT`, `Types.NUMERIC`, or `Types.VARCHAR` when that is the actual column type. Do not use `Types.INTEGER` for every numeric flag while ignoring schema and parameter types.
 
-**Tại sao nên bind giá trị thay vì ghép SQL?** `PreparedStatement` tách dữ liệu khỏi cú pháp câu lệnh, giúp xử lý `NULL` và các kiểu cột đúng hơn, đồng thời hạn chế SQL injection.
+**Why bind values instead of concatenating SQL?** `PreparedStatement` separates data from statement syntax, helping handle `NULL` and column types properly while mitigating SQL injection.
 
-### 8.3. Một ví dụ update đầy đủ với nullable boolean
+### 8.3. A complete update example with nullable boolean
 
 ~~~java
 import java.sql.Connection;
@@ -432,11 +432,11 @@ public final class AccountStatusWriter {
 }
 ~~~
 
-Ví dụ giả định cột `accounts.active` có SQL type `BOOLEAN`, cho phép `NULL`, driver hỗ trợ bind tương ứng và `id` là khóa chính. Trả về `false` từ phương thức này có nghĩa **không có đúng một hàng được cập nhật**, khác với việc lưu boolean `false` trong cột. Đây là hai loại giá trị cần phân biệt.
+The example assumes `accounts.active` has SQL type `BOOLEAN` and allows `NULL`, the driver supports the corresponding binding, and `id` is the primary key. Returning `false` from this method means **not exactly one row was updated**, which differs from storing boolean `false` in the column. These are two distinct kinds of values to keep separate.
 
-## 9. Metadata: xác minh driver đang nhìn cột như thế nào
+## 9. Metadata: verifying how the driver sees the column
 
-Khi kết nối với schema lạ, `ResultSetMetaData` giúp xem JDBC driver báo kiểu cột ra sao:
+When connecting to an unfamiliar schema, `ResultSetMetaData` helps check how the JDBC driver reports the column type:
 
 ~~~java
 import java.sql.ResultSetMetaData;
@@ -454,121 +454,121 @@ System.out.println("Database type: " + databaseType);
 System.out.println("Java class for getObject: " + javaClass);
 ~~~
 
-Ví dụ nằm trong ngữ cảnh có `ResultSet rs` đang mở và khai báo `SQLException`. `getColumnType` trả mã trong `java.sql.Types`, `getColumnTypeName` trả tên kiểu do database/driver báo, `getColumnClassName` mô tả kiểu Java thường được tạo khi gọi `getObject` theo khả năng triển khai.
+This example assumes an open `ResultSet rs` and a declared `SQLException`. `getColumnType` returns a code from `java.sql.Types`, `getColumnTypeName` returns the type name reported by the database/driver, and `getColumnClassName` describes the Java type typically created when calling `getObject` per the implementation.
 
-Metadata là **tín hiệu kỹ thuật về driver**, không thay thế hợp đồng dữ liệu nghiệp vụ. Nếu cột `TINYINT(1)` báo lớp `Boolean`, điều đó vẫn không chứng minh mọi giá trị của cột là cờ 0/1 hợp lệ. Ngược lại, nếu cột `BIT` báo kiểu đặc biệt, cần xác minh getter/binder phù hợp và dữ liệu thật.
+Metadata is a **technical signal about the driver**, not a replacement for the business data contract. Even if a `TINYINT(1)` column reports the `Boolean` class, that does not prove all column values are valid 0/1 flags. Conversely, if a `BIT` column reports a special type, verify the appropriate getter/binder and real data.
 
-Khi cần thông tin từ schema ngay cả khi không có hàng, `DatabaseMetaData.getColumns(...)` có thể cung cấp metadata cột theo khả năng JDBC driver và quyền truy cập của tài khoản. Việc tìm schema/catalog, chuẩn hóa chữ hoa/thường của tên bảng cũng tùy database.
+When schema information is needed even without rows, `DatabaseMetaData.getColumns(...)` can provide column metadata subject to driver support and account privileges. Schema/catalog lookup and table-name case normalization also vary by database.
 
-## 10. Thiết kế mã portable qua nhiều JDBC driver
+## 10. Designing code that is portable across JDBC drivers
 
-Không có lời gọi getter duy nhất bảo đảm đúng mọi quy ước lưu trữ boolean. Mã dễ kiểm soát thường đặt **quy tắc ánh xạ tại tầng repository hoặc adapter** thay vì lan truyền khác biệt driver khắp mã nghiệp vụ.
+No single getter call guarantees correctness across every boolean storage convention. Maintainable code usually places **mapping rules in the repository or adapter layer** rather than spreading driver differences throughout business logic.
 
 ~~~mermaid
 flowchart TD
     DB[("Database: BOOLEAN / BIT / 0-1 / Y-N")] --> JDBC["JDBC driver<br/>Connection + ResultSet"]
-    JDBC --> M{"Kiểu SQL và quy ước schema?"}
-    M -->|"BOOLEAN/BIT được hỗ trợ"| B["getBoolean + wasNull<br/>hoặc getObject(Boolean.class) đã xác minh"]
-    M -->|"Số nguyên 0/1"| N["getInt + wasNull<br/>kiểm tra chỉ 0 hoặc 1"]
-    M -->|"CHAR Y/N"| S["getString<br/>kiểm tra chỉ Y hoặc N"]
-    B --> D["Boolean / enum của miền nghiệp vụ"]
+    JDBC --> M{"SQL type and schema convention?"}
+    M -->|"Supported BOOLEAN/BIT"| B["getBoolean + wasNull<br/>or verified getObject(Boolean.class)"]
+    M -->|"0/1 integer"| N["getInt + wasNull<br/>validate only 0 or 1"]
+    M -->|"CHAR Y/N"| S["getString<br/>validate only Y or N"]
+    B --> D["Domain Boolean / enum"]
     N --> D
     S --> D
 ~~~
 
-Chọn cách tiếp cận:
+Choosing an approach:
 
-| Câu hỏi | Hướng xử lý |
+| Question | Approach |
 |---|---|
-| Cột có thể SQL `NULL` không? | Dùng `Boolean` hoặc enum có trạng thái thiếu dữ liệu; bảo toàn `NULL` khi cần |
-| Cột có kiểu BOOLEAN/BIT thực sự không? | Ưu tiên `getBoolean` + `wasNull` và `setBoolean`/`setNull` nếu driver hỗ trợ |
-| Cột là số 0/1? | Dùng getter số, kiểm tra chính xác miền giá trị, bind số phù hợp |
-| Cột là Y/N? | Dùng getter chuỗi, chỉ chấp nhận mã đã định, bind chuỗi |
-| Chuyển database hoặc nâng driver? | Kiểm tra metadata, đọc tài liệu phiên bản tương ứng và chạy thử hành vi thực tế |
-| Có thể thay đổi schema? | Chọn kiểu/ràng buộc phản ánh đúng miền nghiệp vụ, không chỉ dựa vào chuyển đổi của driver |
-| `NULL` có nghĩa nghiệp vụ rõ không? | Nếu chưa có sự lựa chọn, giữ trạng thái thứ ba; nếu không hợp lệ, dùng `NOT NULL` và kiểm tra đầu vào |
+| Can the column be SQL `NULL`? | Use `Boolean` or an enum with an absent-data state; preserve `NULL` when needed |
+| Does the column have a true BOOLEAN/BIT type? | Prefer `getBoolean` + `wasNull` and `setBoolean`/`setNull` if supported by the driver |
+| Is the column 0/1 numeric? | Use a numeric getter, validate the exact value domain, and bind the matching number |
+| Is the column Y/N? | Use a string getter, accept only defined codes, and bind strings |
+| Switching databases or upgrading drivers? | Inspect metadata, read the corresponding version docs, and test actual behavior |
+| Can the schema be changed? | Choose types/constraints reflecting the exact business domain, not just driver conversions |
+| Does `NULL` have clear business meaning? | If no choice has been made, keep the third state; if invalid, use `NOT NULL` and validate inputs |
 
-### Những kiểm tra cần có khi tích hợp driver
+### Necessary checks during driver integration
 
-Trong môi trường test với **driver và database thực tế**, cần xác minh:
+In a test environment with the **real driver and database**, verify:
 
-1. Đọc được **true**, **false** và **NULL** theo quy tắc đã chọn.
-2. Ghi cả ba trạng thái rồi đọc lại đúng ý nghĩa; kiểm tra riêng các cột có `NOT NULL`.
-3. Mã hóa legacy 0/1, Y/N không chấp nhận giá trị ngoài miền một cách âm thầm.
-4. `getObject(..., Boolean.class)` (nếu dùng) được driver hỗ trợ như mong đợi.
-5. Metadata và hành vi chuyển đổi không thay đổi ngoài dự kiến khi nâng phiên bản driver hoặc thay cấu hình.
-6. Truy vấn `WHERE` với `TRUE`, `FALSE`, `IS NULL` có đúng tập bản ghi mà nghiệp vụ cần.
+1. **true**, **false**, and **NULL** are read according to the chosen rule.
+2. Writing all three states and reading them back preserves meaning; separately test `NOT NULL` columns.
+3. Legacy 0/1 and Y/N encodings do not silently accept out-of-domain values.
+4. `getObject(..., Boolean.class)` (if used) is supported by the driver as expected.
+5. Metadata and conversion behavior do not change unexpectedly when upgrading driver versions or changing configuration.
+6. `WHERE` queries with `TRUE`, `FALSE`, and `IS NULL` return the exact record set required by business logic.
 
-Đây là những điểm nên được xác minh bằng kiểm thử tích hợp thực sự với database. Kiểm tra kiểu Java của một mock `ResultSet` không đủ chứng minh cách driver chuyển giá trị SQL trong môi trường vận hành.
+These points should be verified with actual database integration tests. Checking the Java type of a mocked `ResultSet` is insufficient to prove how the driver converts SQL values in production.
 
-## 11. Các lỗi dễ gây sai dữ liệu
+## 11. Mistakes likely to corrupt data
 
-### 11.1. Đọc `getBoolean` rồi quên `wasNull`
+### 11.1. Reading `getBoolean` and forgetting `wasNull`
 
 ~~~java
-boolean agreed = rs.getBoolean("consent"); // NULL cũng đọc ra false.
+boolean agreed = rs.getBoolean("consent"); // NULL also reads as false.
 ~~~
 
-Nếu “chưa hỏi” khác “đã từ chối”, đoạn mã này đã **làm mất thông tin**. Đọc `wasNull()` ngay sau đó hoặc dùng typed getter đã được driver xác minh.
+If “not yet asked” differs from “declined”, this snippet **loses information**. Read `wasNull()` right afterward or use a driver-verified typed getter.
 
-### 11.2. Auto-unboxing `Boolean` nullable
+### 11.2. Auto-unboxing a nullable `Boolean`
 
 ~~~java
 Boolean active = null;
-statement.setBoolean(1, active); // NullPointerException khi auto-unbox.
+statement.setBoolean(1, active); // NullPointerException on auto-unboxing.
 ~~~
 
-Phải dùng nhánh `setNull(...)` riêng khi giá trị là `null`.
+You must use a separate `setNull(...)` branch when the value is `null`.
 
-### 11.3. Coi mọi số khác 0 là true
+### 11.3. Treating every non-zero number as true
 
 ~~~java
 boolean active = rs.getInt("flag") != 0;
 ~~~
 
-Nếu schema chỉ định 0/1, giá trị 2 hoặc -1 có thể là dữ liệu lỗi. Đoạn mã trên còn làm mất SQL `NULL` vì `getInt` trả 0 cho `NULL`. Hãy kiểm tra `wasNull` và từ chối giá trị ngoài miền.
+If the schema specifies 0/1, values like 2 or -1 may represent corrupted data. The snippet above also loses SQL `NULL` because `getInt` returns 0 for `NULL`. Check `wasNull` and reject out-of-domain values.
 
-### 11.4. Gọi `getBoolean` trên cột Y/N mà không xác minh driver
+### 11.4. Calling `getBoolean` on a Y/N column without verifying the driver
 
-Kết quả chuyển đổi ký tự không nhất thiết giống nhau giữa JDBC driver; mapper tường minh `Y → true`, `N → false`, `NULL → null` giúp hợp đồng rõ ràng và dự đoán được.
+Character conversion behavior is not necessarily identical across JDBC drivers; an explicit mapper `Y → true`, `N → false`, `NULL → null` keeps the contract clear and predictable.
 
-### 11.5. Mặc định SQL `BOOLEAN` giống nhau ở mọi database
+### 11.5. Assuming SQL `BOOLEAN` is identical across all databases
 
-Trong MySQL, `BOOLEAN` là alias của `TINYINT(1)`. SQL Server thường dùng `BIT`; một số Oracle bản cũ không hỗ trợ SQL `BOOLEAN` như các phiên bản mới. Cú pháp SQL literal, metadata, ràng buộc và cách bind phải được xác minh với đúng database.
+In MySQL, `BOOLEAN` is an alias for `TINYINT(1)`. SQL Server commonly uses `BIT`; some older Oracle releases do not support SQL `BOOLEAN` the way newer releases do. SQL literal syntax, metadata, constraints, and binding methods must be verified against the exact database.
 
-### 11.6. Nhầm “không có bản ghi” với “giá trị boolean là NULL”
+### 11.6. Confusing “no record found” with “boolean value is NULL”
 
 ~~~java
 if (!rs.next()) {
-    // Không tồn tại bản ghi.
+    // Record does not exist.
 } else {
-    // Có bản ghi, nhưng cột active có thể là NULL.
+    // Record exists, though active column may be NULL.
 }
 ~~~
 
-Không sử dụng một `Boolean` nullable duy nhất để biểu diễn đồng thời cả **không tìm thấy hàng**, **chưa có trạng thái** và **true/false** nếu chúng có ý nghĩa nghiệp vụ khác nhau.
+Do not use a single nullable `Boolean` to simultaneously represent **row not found**, **status unset**, and **true/false** if they have distinct business meanings.
 
-### 11.7. Dùng `Boolean.TRUE.equals` rồi vô tình gộp FALSE và NULL
+### 11.7. Using `Boolean.TRUE.equals` and accidentally merging FALSE and NULL
 
 ~~~java
 if (Boolean.TRUE.equals(consent)) {
-    // Chỉ khi đã đồng ý.
+    // Only when consented.
 }
 ~~~
 
-Câu lệnh là an toàn với `null`, nhưng nhánh còn lại bao gồm cả `false` và `null`. Nếu cần phân biệt “đã từ chối” với “chưa được hỏi”, hãy rẽ nhánh riêng hoặc dùng enum `AGREED / REJECTED / UNKNOWN`.
+This statement is `null`-safe, but the `else` branch includes both `false` and `null`. If you need to distinguish “declined” from “not yet asked”, branch separately or use an `AGREED / REJECTED / UNKNOWN` enum.
 
-## 12. Tình huống nghiệp vụ minh họa
+## 12. Illustrative business scenario
 
-Một hệ thống tiếp thị có trường `newsletter_consent` với ba trạng thái:
+A marketing system has a `newsletter_consent` field with three states:
 
-- `TRUE`: được phép gửi newsletter theo sự đồng ý hợp lệ.
-- `FALSE`: người dùng từ chối.
-- `NULL`: chưa có phản hồi hoặc dữ liệu chưa được xác nhận.
+- `TRUE`: permitted to send newsletters based on valid consent.
+- `FALSE`: user declined.
+- `NULL`: no response yet or data not yet confirmed.
 
-Thiết kế sai là đọc `NULL` thành `false` rồi dùng chung một trạng thái cho cả “từ chối” và “chưa xin ý kiến”. Điều đó có thể che mất tình trạng dữ liệu cần xử lý và làm báo cáo sai.
+A flawed design reads `NULL` as `false` and shares one state for both “declined” and “not yet asked”. That can hide data needing follow-up and skew reports.
 
-Ở phía Java, có thể dùng `Boolean` nullable khi tầng dữ liệu cần giữ đúng ba giá trị. Ở tầng nghiệp vụ, enum thể hiện rõ hơn:
+On the Java side, a nullable `Boolean` can be used when the data layer needs to retain all three values. At the business layer, an enum expresses this more clearly:
 
 ~~~java
 enum ConsentState {
@@ -583,41 +583,41 @@ static ConsentState toConsentState(Boolean consent) {
 }
 ~~~
 
-Khi cần soạn truy vấn cho kết quả chưa có câu trả lời, hãy viết điều kiện `IS NULL` trên cột lưu trạng thái; đừng suy luận rằng `WHERE NOT consent` sẽ lấy cả những hàng SQL `NULL`.
+When querying for unanswered records, write an `IS NULL` condition on the status column; do not assume `WHERE NOT consent` will include SQL `NULL` rows.
 
-Ở cấp thiết kế, cũng phải xác định `NULL` là “chưa biết” hay “không áp dụng”, vì hai ý nghĩa này có thể cần **hai trạng thái miền nghiệp vụ riêng** thay vì gộp vào một giá trị SQL.
+At the design level, also determine whether `NULL` means “unknown” or “not applicable”, because those two meanings may require **two separate domain states** instead of merging into a single SQL value.
 
-## 13. Checklist áp dụng trong dự án
+## 13. Project implementation checklist
 
-- [ ] Tôi biết **kiểu SQL thực tế** của cột: `BOOLEAN`, `BIT`, số hay ký tự.
-- [ ] Tôi biết **miền giá trị được phép**: chỉ true/false, 0/1, Y/N hay có SQL `NULL`.
-- [ ] Tôi phân biệt rõ `boolean` nguyên thủy và `Boolean` nullable trong Java.
-- [ ] Khi dùng `getBoolean` trên cột nullable, tôi gọi `wasNull()` **ngay sau getter**.
-- [ ] Với cột 0/1 hoặc Y/N, tôi ánh xạ bằng quy ước rõ ràng và từ chối dữ liệu ngoài miền.
-- [ ] Khi bind giá trị nullable, tôi dùng `setNull` với loại SQL thích hợp, tránh auto-unboxing `null`.
-- [ ] Tôi không dựa vào `getObject` hay metadata để suy ra nghiệp vụ mà chưa kiểm tra driver thực tế.
-- [ ] Các điều kiện SQL về true/false/NULL thể hiện đúng yêu cầu của người dùng.
-- [ ] Tôi đã kiểm tra hành vi khi nâng cấp driver, đổi database hoặc thay schema.
+- [ ] I know the column's **actual SQL type**: `BOOLEAN`, `BIT`, numeric, or character.
+- [ ] I know the **permitted value domain**: only true/false, 0/1, Y/N, or also SQL `NULL`.
+- [ ] I clearly distinguish primitive `boolean` from nullable `Boolean` in Java.
+- [ ] When using `getBoolean` on a nullable column, I call `wasNull()` **immediately after the getter**.
+- [ ] For 0/1 or Y/N columns, I map with explicit rules and reject out-of-domain data.
+- [ ] When binding nullable values, I use `setNull` with the appropriate SQL type, avoiding auto-unboxing `null`.
+- [ ] I do not rely on `getObject` or metadata to infer business rules without testing the real driver.
+- [ ] SQL conditions for true/false/NULL match user requirements accurately.
+- [ ] I have verified behavior when upgrading drivers, switching databases, or altering schemas.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-1. Nếu SQL `active = NULL`, `rs.getBoolean("active")` trả về gì? Cần gọi phương thức nào ngay sau đó để biết giá trị gốc là `NULL`?
-2. Khi nào nên dùng `Boolean` thay vì `boolean` trong Java?
-3. Vì sao `rs.getInt("flag") != 0` không an toàn với cột số có thể chứa `NULL` hoặc giá trị sai như 2?
-4. Tại sao không thể mặc định `getBoolean("flag")` hiểu ký tự `Y/N` giống nhau ở mọi driver?
-5. Với giá trị `Boolean status = null`, vì sao `statement.setBoolean(1, status)` có thể lỗi ngay ở Java?
-6. MySQL diễn giải kiểu `BOOLEAN` như thế nào, và vì sao điều đó ảnh hưởng đến việc kiểm tra miền giá trị?
-7. `getObject("active", Boolean.class)` có thể hữu ích thế nào và cần xác minh điều gì trước khi dùng?
-8. `WHERE active = FALSE` có lấy các hàng `active IS NULL` không? Nếu nghiệp vụ cần cả hai nhóm, phải thiết kế điều kiện ra sao?
-9. Vì sao việc JDBC driver báo `BIT` hoặc `BOOLEAN` qua metadata chưa đủ để quyết định trạng thái nghiệp vụ?
+1. If SQL `active = NULL`, what does `rs.getBoolean("active")` return? Which method must be called immediately afterward to tell the original value was `NULL`?
+2. When should `Boolean` be used instead of `boolean` in Java?
+3. Why is `rs.getInt("flag") != 0` unsafe for a numeric column that might contain `NULL` or invalid values like 2?
+4. Why can't you assume `getBoolean("flag")` interprets `Y/N` characters identically across all drivers?
+5. With `Boolean status = null`, why can `statement.setBoolean(1, status)` fail immediately in Java?
+6. How does MySQL interpret the `BOOLEAN` type, and why does that affect domain validation?
+7. How can `getObject("active", Boolean.class)` be useful, and what should be verified before using it?
+8. Does `WHERE active = FALSE` fetch rows where `active IS NULL`? If business logic needs both groups, how should the condition be written?
+9. Why isn't the JDBC driver reporting `BIT` or `BOOLEAN` via metadata sufficient to decide business states?
 
-**Điểm cần nhớ:** một cờ trong database có thể được lưu thành **BOOLEAN, BIT, 0/1 hoặc Y/N**. Trước hết phải đọc đúng hợp đồng schema và khả năng của JDBC driver. Với `getBoolean`, **SQL `NULL` cũng tạo kết quả primitive `false`**, nên cần `wasNull()` ngay sau getter để bảo toàn trạng thái thứ ba. Khi dữ liệu là số/ký tự legacy, ánh xạ và kiểm tra miền giá trị tường minh giúp ngăn sai lệch dữ liệu giữa các hệ quản trị.
+**Key point to remember:** a flag in a database can be stored as **BOOLEAN, BIT, 0/1, or Y/N**. First read the schema contract and JDBC driver capabilities accurately. With `getBoolean`, **SQL `NULL` also produces primitive `false`**, so `wasNull()` is required right after the getter to preserve the third state. When data is legacy numeric or character-based, explicit mapping and domain validation prevent data discrepancies across DBMSs.
 
-### Tài liệu tham khảo chính thức
+### Official references
 
 - [Java SE 21 — `ResultSet` (`getBoolean`, `wasNull`, `getObject`)](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/ResultSet.html)
 - [Java SE 21 — `PreparedStatement` (`setBoolean`, `setNull`, `setObject`)](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/PreparedStatement.html)
-- [Java SE 21 — `Types` (`BOOLEAN`, `BIT`, các mã SQL type)](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/Types.html)
+- [Java SE 21 — `Types` (`BOOLEAN`, `BIT`, SQL type codes)](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/Types.html)
 - [Java SE 21 — `ResultSetMetaData`](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/ResultSetMetaData.html)
 - [PostgreSQL — Boolean type](https://www.postgresql.org/docs/current/datatype-boolean.html)
 - [MySQL 8.4 — Numeric type syntax, BOOL/BOOLEAN](https://dev.mysql.com/doc/refman/8.4/en/numeric-type-syntax.html)

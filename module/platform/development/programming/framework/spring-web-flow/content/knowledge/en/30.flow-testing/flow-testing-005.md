@@ -1,14 +1,14 @@
-# MockExternalContext cho input, sự kiện và người dùng trong Spring Web Flow
+# MockExternalContext for Inputs, Events, and Users in Spring Web Flow
 
-Một flow đặt phòng khách sạn có thể nhận `hotelId` khi khởi chạy, đọc thông tin người dùng hiện tại để tạo bản nháp, nhận event `proceed` khi người dùng hoàn tất form và nhận event `confirm` ở bước cuối. Khi kiểm thử, ta cần mô phỏng đúng **ngữ cảnh bên ngoài** của từng request: dữ liệu khởi chạy, tham số request, event ID, người dùng và đôi khi cả locale hoặc session.
+A hotel booking flow might receive `hotelId` at startup, read the current user's details to create a draft, receive a `proceed` event when the user finishes the form, and receive a `confirm` event at the final step. During testing, you need to simulate the **external context** of each request accurately: startup data, request parameters, event IDs, the user, and sometimes locale or session state.
 
-Spring Web Flow (SWF) cung cấp `MockExternalContext` để làm việc đó trong flow execution test. Đây là implementation giả của `ExternalContext`, cho phép bài test thiết lập những thông tin mà flow nhìn thấy khi bắt đầu hoặc tiếp tục một execution. Bài thuộc chương **Kiểm thử flow** của module `SPRING_WEB_FLOW`, tập trung vào ba nhóm dữ liệu quan trọng: **input của flow**, **sự kiện và request parameters**, và **người dùng hiện tại**.
+Spring Web Flow (SWF) provides `MockExternalContext` for that purpose in flow execution tests. It is a mock implementation of `ExternalContext`, letting tests configure the information a flow sees when starting or resuming an execution. This lesson belongs to the **Flow Testing** chapter of the `SPRING_WEB_FLOW` module, focusing on three key data groups: **flow inputs**, **events and request parameters**, and **the current user**.
 
-Điểm cần phân biệt ngay từ đầu: input của flow được truyền qua đối số riêng của `startFlow(input, context)`; request parameters được đưa vào `MockExternalContext`; event được mô phỏng bằng `setEventId(...)` khi tiếp tục flow; principal được cung cấp bằng `setCurrentUser(...)`. Bốn thứ này có liên quan nhưng không thay thế nhau.
+A distinction to make up front: flow inputs are passed via the dedicated argument of `startFlow(input, context)`; request parameters are put onto `MockExternalContext`; events are simulated via `setEventId(...)` when resuming a flow; and the principal is supplied via `setCurrentUser(...)`. These four mechanisms are related but not interchangeable.
 
-## 1. MockExternalContext đại diện cho điều gì?
+## 1. What Does MockExternalContext Represent?
 
-`ExternalContext` là giao diện trừu tượng hóa môi trường bên ngoài đã gọi vào Web Flow. Trong ứng dụng web, môi trường đó thường là request/session của servlet; trong kiểm thử flow, ta không cần dựng servlet container để cung cấp các giá trị cơ bản. `MockExternalContext` cho phép tạo một ngữ cảnh có thể điều khiển được.
+`ExternalContext` is the abstraction over the external environment calling into Web Flow. In a web application, that environment is typically the servlet request/session; in flow tests, you do not need to spin up a servlet container to supply basic values. `MockExternalContext` lets you build a controllable context.
 
 ~~~java
 import org.springframework.webflow.test.MockExternalContext;
@@ -19,27 +19,27 @@ context.putRequestParameter("campaign", "summer");
 context.setEventId("submit");
 ~~~
 
-Đoạn trên tạo một context kiểm thử, đặt principal tên `minh`, thêm request parameter `campaign` và chọn event ID `submit`. Nó chưa khởi chạy flow; context chỉ được truyền cho thao tác bắt đầu hoặc tiếp tục execution.
+This snippet creates a test context, sets the principal name `minh`, adds request parameter `campaign`, and selects event ID `submit`. It does not start the flow yet; the context is passed to the operation that starts or resumes an execution.
 
-| Thành phần | API của MockExternalContext | Flow có thể đọc qua |
+| Component | MockExternalContext API | Accessible in the flow via |
 |---|---|---|
-| Flow input | Không đặt trực tiếp ở đây; truyền riêng cho `startFlow(input, context)` | Input được khai báo trong flow, được lưu vào flow scope |
+| Flow input | Not set directly here; passed separately to `startFlow(input, context)` | Inputs declared in the flow, stored in flow scope |
 | Request parameter | `putRequestParameter(name, value)` | `requestParameters.name` |
-| Event ID | `setEventId(id)` | Transition `on="id"` và `currentEvent.id` |
-| Người dùng | `setCurrentUser(String/Principal)` | `currentUser` |
-| Locale | `setLocale(locale)` | `externalContext.locale` hoặc context phù hợp |
+| Event ID | `setEventId(id)` | Transition `on="id"` and `currentEvent.id` |
+| User | `setCurrentUser(String/Principal)` | `currentUser` |
+| Locale | `setLocale(locale)` | `externalContext.locale` or the appropriate context |
 | Context path | `setContextPath(path)` | `externalContext.contextPath` |
 | Request/session attributes | `setRequestMap(...)`, `setSessionMap(...)` | `externalContext.requestMap`, `externalContext.sessionMap` |
 
-`MockExternalContext` không thay thế `FlowExecutor` hoặc flow execution. Nó cũng không tự kiểm tra mọi transition; bài test vẫn phải khởi chạy flow, gửi event và assert state/outcome.
+`MockExternalContext` does not replace `FlowExecutor` or a flow execution. Nor does it test transitions automatically; the test still must start the flow, send events, and assert states/outcomes.
 
-## 2. Phân biệt flow input với request parameter
+## 2. Distinguishing Flow Inputs from Request Parameters
 
-Đây là điểm dễ nhầm nhất khi viết test. **Flow input** là dữ liệu đầu vào theo hợp đồng của flow, được truyền khi bắt đầu execution. **Request parameter** là dữ liệu thuộc một request cụ thể, thường do form hoặc URL gửi lên.
+This is the most common source of confusion when writing tests. A **flow input** is startup data defined by the flow's contract, passed when starting an execution. A **request parameter** is data belonging to a specific request, usually submitted by a form or URL.
 
-### 2.1. Flow input được truyền qua startFlow
+### 2.1. Flow Inputs Are Passed via startFlow
 
-Giả sử flow khai báo:
+Suppose a flow declares:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -69,9 +69,9 @@ Giả sử flow khai báo:
 </flow>
 ~~~
 
-`<input name="hotelId" .../>` định nghĩa một input attribute của flow. SWF đưa giá trị input vào flow scope theo tên `hotelId`. Vì vậy biểu thức `bookingService.createBooking(hotelId, currentUser.name)` có thể đọc input này khi flow khởi chạy.
+`<input name="hotelId" .../>` defines an input attribute of the flow. SWF places the input value into flow scope under `hotelId`. Therefore, `bookingService.createBooking(hotelId, currentUser.name)` can read this input when the flow starts.
 
-Trong test, tạo input map và truyền riêng:
+In the test, build an input map and pass it separately:
 
 ~~~java
 import org.springframework.webflow.core.collection.LocalAttributeMap;
@@ -87,11 +87,11 @@ context.setCurrentUser("minh");
 startFlow(input, context);
 ~~~
 
-`startFlow(input, context)` là helper của lớp test flow. Nó chuyển input map vào flow execution và dùng context làm môi trường của request khởi chạy.
+`startFlow(input, context)` is a helper on the flow test class. It passes the input map into the flow execution and uses `context` as the environment for the startup request.
 
-### 2.2. Request parameter được đặt trên context
+### 2.2. Request Parameters Are Set on the Context
 
-Nếu flow cần đọc tham số của request hiện tại, dùng `putRequestParameter`:
+If the flow needs to read parameters from the current request, use `putRequestParameter`:
 
 ~~~java
 MockExternalContext context = new MockExternalContext();
@@ -99,7 +99,7 @@ context.putRequestParameter("campaign", "summer");
 context.putRequestParameter("page", "2");
 ~~~
 
-Flow có thể đọc các giá trị đó qua `requestParameters`:
+The flow can read those values via `requestParameters`:
 
 ~~~xml
 <on-start>
@@ -110,26 +110,26 @@ Flow có thể đọc các giá trị đó qua `requestParameters`:
 </on-start>
 ~~~
 
-Đoạn expression chỉ minh họa cách đọc parameter; cần bảo đảm method service và input contract trong ứng dụng khớp nhau.
+This expression snippet only illustrates reading a parameter; ensure the service method and input contract match in your application.
 
-### 2.3. Hai loại dữ liệu không tự động thay thế nhau
+### 2.3. The Two Data Types Do Not Automatically Substitute for Each Other
 
-Bảng sau tóm tắt sự khác biệt:
+The following table summarizes the differences:
 
-| Cách thiết lập trong test | Flow nhận ở đâu? | Vòng đời / ý nghĩa |
+| Setup in test | Where the flow receives it | Lifecycle / meaning |
 |---|---|---|
-| `input.put("hotelId", 42L)` rồi `startFlow(input, context)` | Input attribute, sau đó có trong flow scope | Dữ liệu khởi chạy theo hợp đồng flow |
-| `context.putRequestParameter("campaign", "summer")` | `requestParameters.campaign` | Dữ liệu của request cụ thể |
-| `context.setEventId("proceed")` | Event đang được gửi khi resume | Tín hiệu chuyển state |
-| `context.setCurrentUser("minh")` | `currentUser` | Principal của request hiện tại |
+| `input.put("hotelId", 42L)` then `startFlow(input, context)` | Input attribute, then stored in flow scope | Startup data per the flow's contract |
+| `context.putRequestParameter("campaign", "summer")` | `requestParameters.campaign` | Data for a specific request |
+| `context.setEventId("proceed")` | Event dispatched on resume | State transition signal |
+| `context.setCurrentUser("minh")` | `currentUser` | Principal of the current request |
 
-Đặt `hotelId` vào request parameter không tự động thỏa mãn `<input name="hotelId" required="true"/>` nếu bài test không truyền input map tương ứng hoặc flow không có mapping rõ ràng từ request parameter sang input. Ngược lại, flow input không đại diện cho mọi field của form ở các request tiếp theo.
+Putting `hotelId` in a request parameter does not automatically satisfy `<input name="hotelId" required="true"/>` if the test does not pass the corresponding input map or the flow has no explicit mapping from request parameters to inputs. Conversely, flow inputs do not represent form fields on subsequent requests.
 
-**Quy tắc thực hành:** input của flow dùng `startFlow(input, context)`; dữ liệu request dùng `putRequestParameter`; event dùng `setEventId`; principal dùng `setCurrentUser`.
+**Practical rule:** use `startFlow(input, context)` for flow inputs; `putRequestParameter` for request data; `setEventId` for events; and `setCurrentUser` for the principal.
 
-## 3. Mô phỏng event và tiếp tục flow
+## 3. Simulating Events and Resuming a Flow
 
-Một `view-state` đợi event từ người dùng. Trong kiểm thử XML flow, `MockExternalContext.setEventId(...)` đặt ID của event sẽ được gửi khi flow tiếp tục. Sau đó gọi `resumeFlow(context)`.
+A `view-state` waits for an event from the user. In XML flow tests, `MockExternalContext.setEventId(...)` sets the ID of the event to dispatch when the flow resumes. Then call `resumeFlow(context)`.
 
 ~~~java
 MockExternalContext context = new MockExternalContext();
@@ -140,13 +140,13 @@ resumeFlow(context);
 assertCurrentStateEquals("reviewBooking");
 ~~~
 
-Trong ví dụ, test giả lập người dùng nhấn nút phát event `proceed` ở state hiện tại. Transition `on="proceed"` được chọn nếu state đó có khai báo transition phù hợp.
+In this example, the test simulates the user clicking a button that fires the `proceed` event from the current state. The `on="proceed"` transition is selected if that state declares a matching transition.
 
-### 3.1. Event ID không phải request parameter tùy ý
+### 3.1. Event IDs Are Not Arbitrary Request Parameters
 
-Có thể nhìn thấy HTML form gửi một field như `_eventId_proceed`. Khi chạy qua Web Flow MVC, hạ tầng view/handler đọc field đó và biến thành event ID. Trong flow test, ta thường bỏ qua việc parse HTML và đặt event trực tiếp bằng `setEventId("proceed")`.
+You may see HTML forms send a field like `_eventId_proceed`. When running through Web Flow MVC, view/handler infrastructure parses that field and turns it into an event ID. In flow tests, we generally skip HTML parsing and set the event directly via `setEventId("proceed")`.
 
-`setEventId` không có nghĩa là thêm request parameter tên `eventId`. Nó cấu hình event cho MockExternalContext. Nếu cần kiểm tra một request parameter khác, phải gọi thêm `putRequestParameter`.
+`setEventId` does not mean adding a request parameter named `eventId`. It configures the event on `MockExternalContext`. If you also need to test another request parameter, call `putRequestParameter` as well.
 
 ~~~java
 MockExternalContext context = new MockExternalContext();
@@ -157,13 +157,13 @@ context.putRequestParameter("direction", "asc");
 resumeFlow(context);
 ~~~
 
-Flow có thể xử lý event `proceed` và đọc `requestParameters.sort`, `requestParameters.direction` trong transition/action phù hợp.
+The flow can handle the `proceed` event and read `requestParameters.sort` and `requestParameters.direction` in the appropriate transition/action.
 
-### 3.2. Event phải hợp lệ với state hiện tại
+### 3.2. Events Must Be Valid for the Current State
 
-Nếu flow đang ở `enterBookingDetails` và chỉ có transition `proceed`, gửi event `confirm` không tự đưa flow tới `bookingConfirmed`. Event được xử lý trong ngữ cảnh state hiện tại; nếu không có transition phù hợp, flow có thể giữ nguyên state hoặc xử lý theo cấu hình transition toàn cục.
+If the flow is in `enterBookingDetails` and only has a `proceed` transition, sending `confirm` will not automatically move the flow to `bookingConfirmed`. Events are processed in the context of the current state; if there is no matching transition, the flow may remain in the same state or follow global transition settings.
 
-Test nên assert state trước khi gửi event để tránh kiểm tra nhầm:
+Tests should assert the state before sending an event to avoid testing the wrong thing:
 
 ~~~java
 assertCurrentStateEquals("enterBookingDetails");
@@ -175,11 +175,11 @@ resumeFlow(context);
 assertCurrentStateEquals("reviewBooking");
 ~~~
 
-Không dùng một event ID đúng tên nhưng gửi ở sai state rồi kết luận transition đã được kiểm tra.
+Never fire a validly named event from the wrong state and conclude that the transition has been tested.
 
-### 3.3. Vì sao dùng resumeFlow thay vì tạo flow mới?
+### 3.3. Why Use resumeFlow Instead of Starting a New Flow?
 
-`startFlow(...)` khởi chạy một flow execution mới. `resumeFlow(...)` tiếp tục execution đã được test harness tạo trước đó. Mỗi lần người dùng gửi event tiếp theo, bài test tạo một external context mới cho request đó rồi gọi `resumeFlow(context)`.
+`startFlow(...)` starts a new flow execution. `resumeFlow(...)` continues the execution previously created by the test harness. Each time the user fires the next event, the test creates a fresh external context for that request and calls `resumeFlow(context)`.
 
 ~~~java
 MockExternalContext startContext = new MockExternalContext();
@@ -197,16 +197,16 @@ confirmContext.setEventId("confirm");
 resumeFlow(confirmContext);
 ~~~
 
-Việc tạo context mới cho mỗi request giúp test mô phỏng đúng dữ liệu có thể thay đổi theo từng lần gọi. Nếu một transition cần principal, locale hoặc request parameter ở request tiếp theo, hãy đặt chúng trên context mới đó.
+Creating a new context per request lets tests accurately model data that can vary from call to call. If a transition requires a principal, locale, or request parameter on the next request, set them on that new context.
 
-## 4. Thiết lập người dùng hiện tại bằng setCurrentUser
+## 4. Setting the Current User with setCurrentUser
 
-`currentUser` là biến EL đặc biệt đại diện cho authenticated `Principal` trong external context. `MockExternalContext` có hai overload hữu ích:
+`currentUser` is a special EL variable representing the authenticated `Principal` in the external context. `MockExternalContext` provides two useful overloads:
 
-- `setCurrentUser(String userName)`: cách viết gọn, tạo principal từ tên người dùng.
-- `setCurrentUser(Principal principal)`: cung cấp một principal do test tự tạo.
+- `setCurrentUser(String userName)`: concise shorthand creating a principal from a username.
+- `setCurrentUser(Principal principal)`: supplies a custom principal constructed by the test.
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~java
 MockExternalContext context = new MockExternalContext();
@@ -214,7 +214,7 @@ context.setCurrentUser("minh");
 startFlow(input, context);
 ~~~
 
-Flow có thể đọc:
+The flow can read:
 
 ~~~xml
 <on-start>
@@ -223,11 +223,11 @@ Flow có thể đọc:
 </on-start>
 ~~~
 
-Trong SpEL, `currentUser.name` lấy tên principal. Nếu flow không có người dùng hiện tại, `currentUser` có thể null; biểu thức truy cập `currentUser.name` khi đó không an toàn nếu không có tiền điều kiện hoặc chính sách xử lý tương ứng.
+In SpEL, `currentUser.name` retrieves the principal's name. If the flow has no current user, `currentUser` can be null; an expression accessing `currentUser.name` is unsafe in that case without a precondition or handling policy.
 
-### 4.1. Dùng Principal tùy chỉnh
+### 4.1. Using a Custom Principal
 
-Nếu logic cần kiểm tra thêm thuộc tính trên principal, test có thể truyền một implementation của `java.security.Principal`:
+If logic needs to inspect additional properties on the principal, tests can pass an implementation of `java.security.Principal`:
 
 ~~~java
 import java.security.Principal;
@@ -243,11 +243,11 @@ MockExternalContext context = new MockExternalContext();
 context.setCurrentUser(user);
 ~~~
 
-Tuy nhiên, `Principal` chỉ cung cấp danh tính theo hợp đồng Java. Việc thêm role hoặc authority vào một object Principal tùy chỉnh không tự động làm cho Spring Security method security hay filter chain công nhận các quyền đó.
+However, `Principal` only provides identity per the Java contract. Adding roles or authorities to a custom `Principal` object does not automatically cause Spring Security method security or filter chains to recognize those permissions.
 
-### 4.2. Đặt user trên từng request cần kiểm tra
+### 4.2. Set the User on Each Request Under Test
 
-Một flow execution có thể đi qua nhiều request. Nếu action ở bước xác nhận đọc `currentUser`, context dùng để resume bước xác nhận cũng cần principal:
+A flow execution can span multiple requests. If an action in the confirmation step reads `currentUser`, the context used to resume the confirmation step also needs the principal:
 
 ~~~java
 MockExternalContext confirmContext = new MockExternalContext();
@@ -256,22 +256,22 @@ confirmContext.setEventId("confirm");
 resumeFlow(confirmContext);
 ~~~
 
-Không nên chỉ đặt user ở context khởi chạy rồi giả định mọi external context được tạo về sau đều tự mang principal đó. Hãy thiết lập principal ở mỗi request test có logic phụ thuộc vào người dùng.
+Do not set the user only on the startup context and assume every subsequently created external context automatically carries that principal. Set the principal on each test request whose logic depends on the user.
 
-### 4.3. setCurrentUser không thay thế Spring Security
+### 4.3. setCurrentUser Does Not Replace Spring Security
 
-Đây là ranh giới quan trọng:
+This is an important boundary:
 
-- `setCurrentUser` cung cấp principal cho `ExternalContext` và biến `currentUser` trong flow expression.
-- Nó **không** chạy `SecurityFilterChain`, không tạo một HTTP authentication session thật, không kiểm tra password và không tự kiểm thử `@PreAuthorize`.
-- Muốn kiểm tra authorization ở service, hãy test service/method security với security context phù hợp.
-- Muốn kiểm tra filter chain, login, CSRF và HTTP status, hãy bổ sung Spring Security Test/MockMvc integration test.
+- `setCurrentUser` supplies the principal to `ExternalContext` and the `currentUser` variable in flow expressions.
+- It does **not** run `SecurityFilterChain`, create a real HTTP authentication session, verify passwords, or test `@PreAuthorize`.
+- To test service authorization, test service/method security with an appropriate security context.
+- To test filter chains, login, CSRF, and HTTP status codes, add Spring Security Test/MockMvc integration tests.
 
-Flow execution test với MockExternalContext trả lời câu hỏi “flow nhận principal nào trong request này?”; nó không tự trả lời câu hỏi “người đó có đăng nhập thành công qua web application hay không?”.
+A flow execution test with `MockExternalContext` answers "which principal does the flow receive in this request?"; it does not answer "did that person successfully log in through the web application?".
 
-## 5. Ví dụ hoàn chỉnh: booking flow nhận input, request parameter, event và user
+## 5. Complete Example: Booking Flow Receiving Input, Request Parameters, Events, and User
 
-Giả sử flow `booking` nhận `hotelId` khi khởi chạy, dùng người dùng hiện tại để tạo bản nháp, đọc `campaign` từ request ở bước đầu, và xử lý event `proceed` rồi `confirm`.
+Suppose the `booking` flow takes `hotelId` at startup, uses the current user to create a draft, reads `campaign` from the request at the first step, and handles `proceed` then `confirm` events.
 
 ### 5.1. Flow XML
 
@@ -319,16 +319,16 @@ Giả sử flow `booking` nhận `hotelId` khi khởi chạy, dùng người dù
 </flow>
 ~~~
 
-Flow có bốn nguồn dữ liệu:
+The flow draws from four data sources:
 
-1. `hotelId` đến từ input map lúc khởi chạy.
-2. `currentUser.name` lấy tên principal từ external context.
-3. `requestParameters.campaign` đọc request parameter tại request phát event `proceed`.
-4. `currentEvent.id` (nếu cần) cho biết event hiện tại; trong ví dụ, các transition đã khai báo ID trực tiếp qua `on`.
+1. `hotelId` comes from the startup input map.
+2. `currentUser.name` retrieves the principal name from the external context.
+3. `requestParameters.campaign` reads the request parameter on the request firing `proceed`.
+4. `currentEvent.id` (if needed) gives the current event; in this example, transitions declare IDs directly via `on`.
 
-`bookingService` là bean nghiệp vụ do ứng dụng cung cấp. Nó phải kiểm tra quyền đặt phòng và điều kiện dữ liệu theo logic thực tế; flow test sẽ thay bean này bằng fake để không truy cập hệ thống thật.
+`bookingService` is a business bean provided by the application. It must enforce booking permissions and data conditions per real logic; the flow test swaps this bean for a fake to avoid hitting real systems.
 
-### 5.2. Fake service ghi nhận dữ liệu nhận được
+### 5.2. Fake Service Recording Received Data
 
 ~~~java
 package com.example.booking;
@@ -375,9 +375,9 @@ public class FakeBookingService {
 }
 ~~~
 
-`Booking` là DTO minh họa cần được định nghĩa trong test hoặc dùng kiểu model của ứng dụng. Fake chỉ ghi nhận tham số và trả object đơn giản; nó không ghi database, gửi email hay gọi API.
+`Booking` is an illustrative DTO that must be defined in the test or use the application's model type. The fake only records arguments and returns a simple object; it does not write to a database, send emails, or call APIs.
 
-### 5.3. Flow execution test
+### 5.3. Flow Execution Test
 
 ~~~java
 package com.example.booking;
@@ -470,21 +470,21 @@ public class BookingFlowExecutionTests
 }
 ~~~
 
-Ví dụ sử dụng test support của Spring Web Flow 2.x, trong đó `AbstractXmlFlowExecutionTests` cung cấp các helper `startFlow(input, context)`, `resumeFlow(context)` và các assertion về state/outcome. Tên resource phải khớp vị trí file XML trong test classpath; các import và test runner phải tương thích với phiên bản SWF mà dự án đang dùng.
+The example uses Spring Web Flow 2.x test support, where `AbstractXmlFlowExecutionTests` provides `startFlow(input, context)`, `resumeFlow(context)`, and state/outcome assertions. The resource name must match the XML file's location on the test classpath; imports and test runner must match your project's SWF version.
 
-### 5.4. Những điều test đang chứng minh
+### 5.4. What the Tests Are Proving
 
-| Test | Dữ liệu đặt trên context | Điều được xác minh |
+| Test | Data placed on context | What is verified |
 |---|---|---|
-| `testStartFlowReceivesInputAndCurrentUser` | Input map `hotelId=42` và principal `minh` | Flow nhận đúng input, service được gọi với user hiện tại |
-| `testProceedReadsRequestParameterAndCurrentUser` | Event `proceed`, parameter `campaign=summer`, principal `minh` | Event chuyển state; transition đọc được request parameter và principal |
-| `testConfirmUsesUserFromConfirmationRequest` | Event `confirm` và principal của request xác nhận | Flow kết thúc đúng outcome; service nhận user ở request cuối |
+| `testStartFlowReceivesInputAndCurrentUser` | Input map `hotelId=42` and principal `minh` | Flow receives input properly, service called with current user |
+| `testProceedReadsRequestParameterAndCurrentUser` | Event `proceed`, parameter `campaign=summer`, principal `minh` | Event transitions state; transition reads request parameter and principal |
+| `testConfirmUsesUserFromConfirmationRequest` | Event `confirm` and confirmation request's principal | Flow ends with expected outcome; service receives user from final request |
 
-Test không chứng minh rằng `hotelId=42` tồn tại trong database, `minh` đã đăng nhập qua form login, hoặc một booking thật được commit. Những việc đó nằm ngoài phạm vi fake service và MockExternalContext.
+These tests do not prove that `hotelId=42` exists in the database, that `minh` logged in via form login, or that a real booking was committed. Those concerns lie outside fake services and `MockExternalContext`.
 
-## 6. Truyền nhiều giá trị request parameter
+## 6. Passing Multi-Valued Request Parameters
 
-`MockExternalContext` hỗ trợ parameter đơn và parameter nhiều giá trị:
+`MockExternalContext` supports both single-valued and multi-valued parameters:
 
 ~~~java
 MockExternalContext context = new MockExternalContext();
@@ -496,26 +496,26 @@ context.putRequestParameter(
 );
 ~~~
 
-Trong flow, `requestParameters.status` đại diện parameter nhiều giá trị theo kiểu mà `ParameterMap` cung cấp. Nếu logic phụ thuộc kiểu dữ liệu cụ thể, hãy kiểm tra API `ParameterMap` của phiên bản SWF đang dùng thay vì giả định nó luôn là một chuỗi duy nhất.
+Inside the flow, `requestParameters.status` represents a multi-valued parameter according to the type provided by `ParameterMap`. If logic depends on a specific type, check the `ParameterMap` API of your SWF version instead of assuming it is always a single string.
 
-Một constructor khác cũng cho phép truyền sẵn `ParameterMap`:
+Another constructor also allows passing an existing `ParameterMap`:
 
 ~~~java
 MockExternalContext context =
     new MockExternalContext(existingParameterMap);
 ~~~
 
-Cách này hữu ích khi test cần chuẩn bị cả một tập request parameters. Với đa số flow test, `putRequestParameter` dễ đọc và đủ dùng.
+This is useful when a test needs to prepare a whole set of request parameters. For most flow tests, `putRequestParameter` is readable and sufficient.
 
-### 6.1. Request parameters chỉ thuộc request hiện tại
+### 6.1. Request Parameters Belong Only to the Current Request
 
-Mỗi lần `resumeFlow(context)` mô phỏng một request mới. Nếu event `proceed` có parameter `campaign`, nhưng event `confirm` không gửi lại parameter đó, không nên mặc định `requestParameters.campaign` vẫn tồn tại ở request xác nhận.
+Each `resumeFlow(context)` simulates a new request. If the `proceed` event carried a `campaign` parameter, but `confirm` does not send that parameter again, do not assume `requestParameters.campaign` still exists on the confirmation request.
 
-Nếu cần giữ giá trị qua nhiều state, flow phải chủ động lưu vào scope, ví dụ `flowScope.campaign`. Đó là lý do ví dụ XML sao chép parameter từ request ở transition `proceed` sang flow scope.
+If a value needs to persist across multiple states, the flow must explicitly store it in a scope, such as `flowScope.campaign`. That is why the sample XML copies the parameter from the request during the `proceed` transition into flow scope.
 
-## 7. Kiểm thử input không hợp lệ và context thiếu dữ liệu
+## 7. Testing Invalid Inputs and Contexts Missing Data
 
-Một test tốt cần bao phủ cả trường hợp có dữ liệu và trường hợp thiếu dữ liệu. Với flow khai báo `required="true"` cho input, cần có test không truyền input bắt buộc:
+A thorough test suite covers both populated and missing data cases. For a flow declaring `required="true"` on an input, include a test that omits the required input:
 
 ~~~java
 public void testMissingRequiredInputIsRejected() {
@@ -533,17 +533,17 @@ public void testMissingRequiredInputIsRejected() {
 }
 ~~~
 
-Exception cụ thể có thể được bọc bởi kiểu `FlowExecutionException` hoặc subtype tùy phiên bản/cấu hình; test integration nên xác minh loại exception thực tế của dự án nếu cần assertion chính xác hơn.
+The exact exception may be wrapped in `FlowExecutionException` or a subtype depending on version/configuration; integration tests should verify the project's actual exception type if stricter assertions are needed.
 
-Với principal, nếu flow bắt buộc phải có người dùng hiện tại, có thể viết test context không gọi `setCurrentUser` để kiểm tra đường lỗi đã thiết kế. Không để một test tình cờ phụ thuộc vào principal được giữ từ fixture dùng chung.
+For the principal, if the flow requires a current user, write a test with a context that does not call `setCurrentUser` to test the designed error path. Never let a test accidentally rely on a principal retained from a shared fixture.
 
-### 7.1. Không biến thiếu user thành dữ liệu mặc định
+### 7.1. Do Not Turn a Missing User into a Default Account
 
-Nếu `currentUser` là null, không nên tự động thay bằng một tài khoản dùng chung trong flow chỉ để test chạy qua. Hãy quyết định chính sách: flow có cho khách ẩn danh hay yêu cầu xác thực? Nếu bắt buộc đăng nhập, nên chặn ở lớp bảo mật thích hợp và kiểm tra thêm hành vi flow khi context không có principal.
+If `currentUser` is null, do not automatically substitute a shared default account inside the flow just to make tests pass. Decide the policy: does the flow allow anonymous guests or require authentication? If login is required, enforce it at the appropriate security layer and also test flow behavior when the context lacks a principal.
 
-## 8. Locale, context path và session map
+## 8. Locale, Context Path, and Session Map
 
-Ngoài input, event và principal, `MockExternalContext` còn có thể mô phỏng một số thuộc tính môi trường:
+Beyond inputs, events, and principals, `MockExternalContext` can simulate several environment attributes:
 
 ~~~java
 import java.util.Locale;
@@ -553,91 +553,91 @@ context.setLocale(Locale.forLanguageTag("vi-VN"));
 context.setContextPath("/shop");
 context.setCurrentUser("minh");
 context.setEventId("search");
-context.putRequestParameter("keyword", "đặt phòng");
+context.putRequestParameter("keyword", "hotel booking");
 ~~~
 
-`setLocale` hữu ích khi flow hoặc view cần chọn nội dung theo ngôn ngữ. `setContextPath` có ích khi kiểm tra cách flow tạo URL tương đối theo context. Các giá trị này không thay thế kiểm thử HTTP thật với servlet container; chúng chỉ cung cấp dữ liệu cho external context.
+`setLocale` is useful when the flow or view selects content by language. `setContextPath` helps when testing how the flow generates context-relative URLs. These values do not replace real HTTP tests with a servlet container; they simply supply data to the external context.
 
-Nếu cần thiết lập session attributes, có thể làm việc với `getSessionMap()` hoặc truyền một `SharedAttributeMap` phù hợp qua `setSessionMap(...)`. Phân biệt:
+If you need to set session attributes, work with `getSessionMap()` or pass an appropriate `SharedAttributeMap` via `setSessionMap(...)`. Distinguish:
 
-- `requestMap`: attribute của request hiện tại.
-- `sessionMap`: attribute trong phiên người dùng.
-- `requestParameterMap`: parameter được gửi từ client.
-- `flowScope`: dữ liệu của flow session.
+- `requestMap`: attributes of the current request.
+- `sessionMap`: attributes in the user session.
+- `requestParameterMap`: parameters sent by the client.
+- `flowScope`: data of the flow session.
 
-Không dùng session map thay cho flow input khi test cần xác minh hợp đồng đầu vào của flow. Cũng không dùng request map thay cho request parameters: một bên là attribute của request, bên kia là dữ liệu parameter gửi lên.
+Do not use the session map in place of flow inputs when tests need to verify the flow's input contract. Similarly, do not use the request map in place of request parameters: one holds request attributes, the other holds submitted parameter data.
 
-## 9. Những giới hạn cần biết
+## 9. Important Limitations to Know
 
-`MockExternalContext` làm cho flow execution test có thể mô phỏng dữ liệu môi trường, nhưng không tự chạy toàn bộ stack web.
+`MockExternalContext` allows flow execution tests to simulate environment data, but it does not run the full web stack.
 
-| Điều cần xác minh | MockExternalContext có đủ không? | Kiểm thử bổ sung |
+| What to verify | Is MockExternalContext enough? | Additional test |
 |---|---|---|
-| Flow nhận input map lúc start | Có, qua `startFlow(input, context)` | Flow execution test |
-| Flow đọc request parameter | Có, qua `putRequestParameter` | Flow execution test |
-| Flow xử lý event ID | Có, qua `setEventId` + `resumeFlow` | Flow execution test |
-| Flow đọc Principal | Có, qua `setCurrentUser` | Flow execution test |
-| Bean/action/service nhận đúng tham số | Có, nếu đăng ký fake/mock | Flow test + unit test |
-| Servlet filter và Spring Security login | Không | MockMvc/Spring Security Test |
-| CSRF token trong HTTP request thật | Không đầy đủ | MockMvc + `with(csrf())` |
-| URL routing và FlowHandlerMapping | Không | Spring MVC integration test |
-| Binding/conversion với request thực | Chỉ trong phạm vi flow test đã dựng | MVC/flow integration test |
-| JSP/Thymeleaf render HTML | Không | View integration test |
-| Database transaction và persistence | Không nếu service đã fake | Repository/service integration test |
+| Flow receives input map on start | Yes, via `startFlow(input, context)` | Flow execution test |
+| Flow reads request parameters | Yes, via `putRequestParameter` | Flow execution test |
+| Flow handles event ID | Yes, via `setEventId` + `resumeFlow` | Flow execution test |
+| Flow reads Principal | Yes, via `setCurrentUser` | Flow execution test |
+| Bean/action/service receives right args | Yes, if fake/mock is registered | Flow test + unit test |
+| Servlet filters and Spring Security login | No | MockMvc/Spring Security Test |
+| CSRF token in real HTTP requests | Not completely | MockMvc + `with(csrf())` |
+| URL routing and `FlowHandlerMapping` | No | Spring MVC integration test |
+| Binding/conversion with real requests | Only within configured flow test scope | MVC/flow integration test |
+| JSP/Thymeleaf HTML rendering | No | View integration test |
+| Database transactions and persistence | No if service is faked | Repository/service integration test |
 
-Đặc biệt, `setCurrentUser("minh")` chỉ đặt principal cho external context. Nếu code của ứng dụng lấy user từ `SecurityContextHolder` hoặc dùng method security qua proxy, test với MockExternalContext có thể chưa thiết lập những thành phần đó. Hãy dùng công cụ Spring Security Test hoặc application context thích hợp cho kiểm thử bảo mật.
+In particular, `setCurrentUser("minh")` only sets the principal on the external context. If application code retrieves the user from `SecurityContextHolder` or uses method security via proxies, tests with `MockExternalContext` may not initialize those components. Use Spring Security Test utilities or an appropriate application context for security testing.
 
-## 10. Lỗi thường gặp khi thiết lập context
+## 10. Common Errors When Configuring Contexts
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 |---|---|---|
-| Flow báo thiếu input dù đã put request parameter | Request parameter không phải flow input | Truyền input map cho `startFlow(input, context)` |
-| Service nhận user null | Chưa gọi `setCurrentUser` trên context của request hiện tại | Đặt principal trên từng context cần dùng |
-| Event không chuyển state | Chưa gọi `setEventId` hoặc gọi `startFlow` thay vì `resumeFlow` | Thiết lập event ID rồi resume execution |
-| Event đúng tên nhưng không có transition | Event được gửi ở sai state | Assert state hiện tại trước khi resume |
-| Request parameter không thấy trong expression | Parameter đặt trên context khác hoặc tên không khớp | Dùng `putRequestParameter` trên context truyền vào thao tác hiện tại |
-| Event ID bị bỏ qua | Custom test factory/view factory không parse event ID | Kiểm tra MockViewFactory và test support |
-| Test user pass nhưng authorization thật fail | Principal mock không tạo SecurityContext/filter chain | Bổ sung Spring Security integration test |
-| Test phụ thuộc thứ tự chạy | Fake/context map hoặc test fixture dùng chung trạng thái | Tạo fixture mới, reset dữ liệu và cô lập test |
-| Request parameter cũ vẫn xuất hiện trong test | Tái sử dụng cùng context giữa nhiều request | Tạo context mới cho từng lần resume |
-| Input sai kiểu | Chưa khai báo type hoặc test truyền kiểu không phù hợp | Kiểm tra `type` và conversion service |
+| Flow reports missing input despite putting request parameter | Request parameter is not a flow input | Pass an input map to `startFlow(input, context)` |
+| Service receives null user | Forgot to call `setCurrentUser` on current request's context | Set principal on each context that needs it |
+| Event does not change state | Forgot `setEventId` or called `startFlow` instead of `resumeFlow` | Set event ID and resume the execution |
+| Event name is right but no transition found | Event sent in the wrong state | Assert current state before calling resume |
+| Request parameter missing in expression | Parameter set on a different context or name mismatch | Call `putRequestParameter` on the context passed to the current operation |
+| Event ID ignored | Custom test factory/view factory does not parse event ID | Inspect `MockViewFactory` and test support |
+| Test user passes but real authorization fails | Mock principal does not create a `SecurityContext`/filter chain | Add Spring Security integration tests |
+| Test depends on execution order | Fake/context map or test fixture shares mutable state | Create fresh fixtures, reset data, and isolate tests |
+| Old request parameters still appear in test | Reused the same context across multiple requests | Create a new context for each resume call |
+| Input has wrong type | Missing `type` declaration or test passed incompatible type | Check `type` and conversion service |
 
-### 10.1. setEventId phụ thuộc MockViewFactory
+### 10.1. setEventId Depends on MockViewFactory
 
-Trong API SWF 2.x, `setEventId` được thiết kế để đặt event sẽ phát khi flow được resume. Việc đọc event ID trên resume phụ thuộc `MockViewFactory` được cấu hình để xử lý event ID. `AbstractXmlFlowExecutionTests` cung cấp test infrastructure mặc định cho trường hợp phổ biến; nếu dự án ghi đè factory hoặc dùng custom view factory, cần kiểm tra lại hành vi này.
+In the SWF 2.x API, `setEventId` is designed to specify the event fired when the flow resumes. Reading the event ID during resume depends on `MockViewFactory` being configured to process event IDs. `AbstractXmlFlowExecutionTests` provides default test infrastructure for the common case; if a project overrides the factory or uses a custom view factory, re-verify this behavior.
 
-### 10.2. Không tái sử dụng một context như thể đó là toàn bộ session
+### 10.2. Do Not Reuse One Context as if It Were the Entire Session
 
-Một external context đại diện cho môi trường của **một lần gọi vào flow**. Tạo context mới cho request kế tiếp giúp phát hiện việc quên thiết lập principal, locale hoặc parameter. Nếu cần chia sẻ session map giữa nhiều context, hãy cấu hình map dùng chung một cách có chủ đích thay vì mặc định mọi context mới đều chia sẻ cùng trạng thái.
+An external context represents the environment of **a single call into the flow**. Creating a fresh context for the next request helps catch forgotten principals, locales, or parameters. If session map sharing across multiple contexts is required, configure a shared map deliberately rather than assuming every new context shares state automatically.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercise
 
-Xây dựng flow `profileSearch` để tìm hồ sơ khách hàng:
+Build a `profileSearch` flow to search customer profiles:
 
-- Flow nhận input `tenantId` bắt buộc khi khởi chạy.
-- Người dùng hiện tại được đọc qua `currentUser.name`.
-- View `searchCriteria` nhận event `search` và request parameters `keyword`, `status`.
-- View `searchResults` nhận event `open` để mở một hồ sơ.
-- View `profileDetails` cho phép `back` hoặc `finish`.
+- The flow receives a required `tenantId` input on startup.
+- The current user is read via `currentUser.name`.
+- View `searchCriteria` accepts the `search` event and request parameters `keyword`, `status`.
+- View `searchResults` accepts the `open` event to open a profile.
+- View `profileDetails` allows `back` or `finish`.
 
-Yêu cầu viết flow execution test:
+Flow execution test requirements:
 
-1. Truyền `tenantId` bằng `LocalAttributeMap` và `startFlow(input, context)`.
-2. Dùng `setCurrentUser("tester")` và xác minh service nhận đúng tên principal.
-3. Đặt `keyword` bằng `putRequestParameter`, gửi event `search` bằng `setEventId` rồi `resumeFlow(context)`.
-4. Gửi parameter nhiều giá trị `status` và xác minh flow/service nhận đúng tập giá trị.
-5. Gửi event `open` ở đúng state và xác minh hồ sơ được chọn.
-6. Gửi event không có transition ở một state để kiểm tra flow không đi sang nhánh không hợp lệ.
-7. Không truyền `tenantId` để kiểm tra input bắt buộc.
-8. Tạo context tiếp tục flow nhưng không đặt user để kiểm tra chính sách khi principal thiếu.
-9. Viết integration test riêng nếu muốn xác minh Spring Security authentication và HTTP filter chain.
+1. Pass `tenantId` using `LocalAttributeMap` and `startFlow(input, context)`.
+2. Use `setCurrentUser("tester")` and verify the service receives the exact principal name.
+3. Set `keyword` via `putRequestParameter`, send event `search` via `setEventId`, and call `resumeFlow(context)`.
+4. Send a multi-valued `status` parameter and verify the flow/service receives the expected values.
+5. Send event `open` in the right state and verify the selected profile.
+6. Send an event with no transition in a state to verify the flow does not enter an invalid branch.
+7. Omit `tenantId` to test the required input check.
+8. Create a resume context without setting a user to verify policy when the principal is missing.
+9. Write a separate integration test if you want to verify Spring Security authentication and the HTTP filter chain.
 
-**Tiêu chí hoàn thành:** người học có thể giải thích chính xác input được truyền qua đâu, request parameter được đặt ở đâu, event được gửi bằng API nào, user được mô phỏng ra sao, và vì sao các context đại diện cho từng request. Khi tách đúng bốn loại dữ liệu này, flow test sẽ kiểm tra được hợp đồng khởi chạy, đường đi của event và những quyết định phụ thuộc người dùng một cách rõ ràng.
+**Completion criteria:** the learner can accurately explain where inputs are passed, where request parameters are placed, which API sends events, how users are simulated, and why contexts represent individual requests. When these four data categories are properly separated, flow tests cleanly verify startup contracts, event paths, and user-dependent decisions.
 
-## Tài liệu tham khảo
+## References
 
 - Spring Web Flow 2.5.1 Reference Guide, *Testing flows*: https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/testing.html
 - Spring Web Flow 2.5.x API, `MockExternalContext`: https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/test/MockExternalContext.html
-- Spring Web Flow 2.5.1 Reference Guide, *Input/Output Mapping* và *Special EL variables*: https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/
+- Spring Web Flow 2.5.1 Reference Guide, *Input/Output Mapping* and *Special EL variables*: https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/
 
-*Ghi chú tương thích:* Các ví dụ API dựa trên Spring Web Flow 2.5.x và test support XML. Kiểm tra package, chữ ký phương thức, JUnit/test runner và view factory khi dùng phiên bản khác.
+*Compatibility note:* API examples are based on Spring Web Flow 2.5.x and XML test support. Verify packages, method signatures, JUnit/test runners, and view factories when using another version.

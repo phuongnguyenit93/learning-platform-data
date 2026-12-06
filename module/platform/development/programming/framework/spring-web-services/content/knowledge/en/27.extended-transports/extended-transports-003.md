@@ -1,14 +1,14 @@
-# BytesMessage, TextMessage và yêu cầu tương thích giữa hai phía
+# BytesMessage, TextMessage, and Bidirectional Compatibility Requirements
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong module **SPRING_WEB_SERVICES**, SOAP có thể đi qua JMS thay vì HTTP. Spring Web Services (Spring-WS) cung cấp `JmsMessageSender` để chuyển `WebServiceMessage` thành JMS Message, gửi qua Queue/Topic và nhận response nếu có. Hai kiểu JMS message thường gặp là `BytesMessage` và `TextMessage`. Chúng khác nhau về semantics, cách đọc/ghi và giới hạn; producer/consumer phải thống nhất message type, encoding và request-reply behavior.
+In the **SPRING_WEB_SERVICES** module, SOAP can travel over JMS instead of HTTP. Spring Web Services (Spring-WS) provides `JmsMessageSender` to convert a `WebServiceMessage` into a JMS Message, send it via a Queue/Topic, and receive a response if configured. Two common JMS message types are `BytesMessage` and `TextMessage`. They differ in semantics, read/write APIs, and limitations; producer and consumer must agree on message type, encoding, and request-reply behavior.
 
-Sau bài học, bạn có thể phân biệt hai message types, cấu hình Spring-WS JMS URI, hiểu server response type, lựa chọn BytesMessage/TextMessage, xác minh Unicode/MTOM, thiết kế correlation/replyTo, kiểm soát TTL/redelivery và kiểm thử tương thích provider giữa hai phía.
+After this lesson, you will be able to distinguish both message types, configure Spring-WS JMS URIs, understand server response types, choose between `BytesMessage` and `TextMessage`, verify Unicode/MTOM handling, design correlation/`replyTo`, control TTL/redelivery, and test cross-party provider compatibility.
 
-## 1. JMS transport trong Spring-WS
+## 1. JMS Transport in Spring-WS
 
-Spring-WS dùng abstraction `WebServiceMessage` cho SOAP message bất kể transport. `JmsMessageSender` chuyển message này thành JMS Message, gửi tới destination rồi chờ response nếu cấu hình request-reply. Phía server, `JmsMessageReceiver` tiếp nhận JMS message, chuyển vào `WebServiceMessageReceiver`/`MessageDispatcher` và gọi endpoint.
+Spring-WS uses the `WebServiceMessage` abstraction for SOAP messages regardless of transport. `JmsMessageSender` converts this message into a JMS Message, sends it to a destination, and waits for a response if configured for request-reply. On the server side, `JmsMessageReceiver` receives the JMS message, hands it off to `WebServiceMessageReceiver`/`MessageDispatcher`, and invokes the endpoint.
 
 ```mermaid
 flowchart LR
@@ -24,27 +24,27 @@ flowchart LR
   C --> B
 ```
 
-JMS message type là lớp transport bao ngoài SOAP payload. Nó không thay SOAP Envelope, SOAP 1.1/1.2, WSDL binding hoặc JAXB contract.
+The JMS message type is a transport wrapper around the SOAP payload. It does not change the SOAP Envelope, SOAP 1.1/1.2, WSDL binding, or JAXB contract.
 
-## 2. BytesMessage và TextMessage khác nhau thế nào?
+## 2. How Do `BytesMessage` and `TextMessage` Differ?
 
-| Đặc điểm | BytesMessage | TextMessage |
+| Characteristic | `BytesMessage` | `TextMessage` |
 | --- | --- | --- |
-| Body | Chuỗi byte | Giá trị String |
-| API body | writeBytes/readBytes/reset | setText/getText |
-| Encoding | Do serialization contract quy định | String được chuyển đổi theo JMS/provider boundary |
-| Binary data | Phù hợp | Không phải mục đích |
-| SOAP XML | Phù hợp, giữ bytes rõ ràng | Có thể dùng nếu hai phía thống nhất encoding |
-| MIME/MTOM | Lựa chọn phù hợp | Không hỗ trợ attachment/encoding đáng tin cậy theo khuyến nghị Spring-WS |
-| Consumer | Phải đọc BytesMessage | Phải đọc TextMessage |
+| Body | Byte sequence | `String` value |
+| Body API | `writeBytes`/`readBytes`/`reset` | `setText`/`getText` |
+| Encoding | Defined by serialization contract | `String` converted across JMS/provider boundary |
+| Binary data | Suitable | Not intended for it |
+| SOAP XML | Suitable, preserves exact bytes | Usable if both sides agree on encoding |
+| MIME/MTOM | Appropriate choice | Does not reliably support attachments/encoding per Spring-WS recommendation |
+| Consumer | Must read `BytesMessage` | Must read `TextMessage` |
 
-`BytesMessage` chứa bytes, không tự biết đó là UTF-8 hay XML. Hai phía cần thống nhất byte serialization, thường là UTF-8. `TextMessage` giữ một Java/JMS String; nó thuận tiện cho consumer legacy đọc text, nhưng không đại diện tốt cho serialized MIME package hoặc binary attachments.
+`BytesMessage` holds raw bytes and does not inherently know whether they are UTF-8 or XML. Both sides must agree on byte serialization, typically UTF-8. `TextMessage` holds a Java/JMS `String`; it is convenient for legacy consumers reading text, but does not accurately represent serialized MIME packages or binary attachments.
 
-## 3. Vì sao Spring-WS mặc định dùng BytesMessage?
+## 3. Why Does Spring-WS Use `BytesMessage` by Default?
 
-`JmsMessageSender` mặc định gửi `BytesMessage`. Có thể override thành TextMessage qua tham số URI `messageType=TEXT_MESSAGE`. Tài liệu Spring-WS khuyến nghị BytesMessage vì TextMessage không hỗ trợ attachments và character encodings một cách đáng tin cậy. Đây là lựa chọn phù hợp hơn cho SOAP có MIME attachments/MTOM và khi cần kiểm soát encoding.
+`JmsMessageSender` sends `BytesMessage` by default. You can override this to `TextMessage` using the URI parameter `messageType=TEXT_MESSAGE`. Spring-WS documentation recommends `BytesMessage` because `TextMessage` does not reliably support attachments and character encodings. It is the better choice for SOAP with MIME attachments/MTOM and when strict encoding control is needed.
 
-Ví dụ JMS URI:
+Example JMS URIs:
 
 ```text
 jms:OrdersRequestQueue
@@ -53,35 +53,35 @@ jms:OrdersRequestQueue?priority=5&deliveryMode=PERSISTENT
 jms:OrdersRequestQueue?replyToName=OrdersReplyQueue
 ```
 
-`BINARY_MESSAGE` là loại mặc định của sender; `TEXT_MESSAGE` chọn text mode. Tham số này chọn kiểu JMS Message, không chọn SOAP 1.1/1.2.
+`BINARY_MESSAGE` is the sender's default; `TEXT_MESSAGE` selects text mode. This parameter selects the JMS Message type, not SOAP 1.1/1.2.
 
-## 4. Khi nào dùng BytesMessage?
+## 4. When to Use `BytesMessage`?
 
-Ưu tiên BytesMessage khi:
-- Cần bảo toàn serialized SOAP XML theo encoding cụ thể.
-- SOAP message có MIME attachments, SwA hoặc MTOM/XOP.
-- Provider/consumer chạy trên nhiều runtime khác nhau.
-- Cần tránh implicit String conversion.
-- Payload có binary content hoặc serialized MIME package.
-- Muốn quản lý bytes, limits và parser behavior rõ ràng.
+Prefer `BytesMessage` when:
+- Serialized SOAP XML must be preserved in a specific encoding.
+- The SOAP message carries MIME attachments, SwA, or MTOM/XOP.
+- Producer and consumer run on heterogeneous runtimes.
+- Implicit `String` conversion must be avoided.
+- The payload contains binary content or serialized MIME packages.
+- Explicit control over bytes, size limits, and parser behavior is desired.
 
-BytesMessage không tự làm hệ thống tương thích. Vẫn cần thống nhất encoding, XML declaration, SOAP version, message factory, attachment handling, max message size và provider behavior. Khi custom consumer đọc body, nhớ quản lý cursor/reset và giới hạn kích thước; không cấp phát buffer vô hạn dựa trên length chưa kiểm soát.
+`BytesMessage` does not make systems compatible automatically. You must still align on encoding, XML declaration, SOAP version, message factory, attachment handling, maximum message size, and provider behavior. When a custom consumer reads the body, manage the cursor/`reset` and enforce size limits; never allocate unbounded buffers based on unvalidated lengths.
 
-## 5. Khi nào dùng TextMessage?
+## 5. When to Use `TextMessage`?
 
-TextMessage có thể cần khi hệ thống legacy chỉ đọc JMS TextMessage hoặc một integration component chỉ nhận String XML. Chỉ chọn khi:
-- Producer và consumer đều support TextMessage.
-- Không cần attachment/MTOM hay binary MIME package.
-- Encoding/Unicode conversion đã được test trên provider thật.
-- Không encode/decode cùng payload nhiều lần.
-- BOM, XML declaration và line endings đã có quy tắc.
-- Consumer không cast cứng sang BytesMessage.
+`TextMessage` may be necessary when a legacy system only reads JMS `TextMessage` or an integration component accepts only XML strings. Choose it only when:
+- Both producer and consumer support `TextMessage`.
+- No attachments/MTOM or binary MIME packages are needed.
+- Encoding/Unicode conversion has been tested on the real provider.
+- The same payload is not repeatedly encoded/decoded.
+- Rules for BOM, XML declaration, and line endings are defined.
+- The consumer does not hard-cast to `BytesMessage`.
 
-Không nên chọn TextMessage chỉ vì SOAP payload là XML text. XML document vẫn có encoding và có thể đi kèm MIME attachments; String representation không thay thế toàn bộ transport semantics.
+Do not pick `TextMessage` solely because a SOAP payload is XML text. An XML document still has an encoding and may accompany MIME attachments; a `String` representation does not replace full transport semantics.
 
-## 6. Cấu hình JmsMessageSender ở client
+## 6. Configuring `JmsMessageSender` on the Client
 
-Ví dụ Spring configuration, giả định ConnectionFactory và JAXB marshaller đã được cấu hình:
+Example Spring configuration, assuming `ConnectionFactory` and JAXB marshaller are already configured:
 
 ```java
 @Configuration
@@ -111,38 +111,38 @@ class SoapJmsClientConfiguration {
 }
 ```
 
-Đây là skeleton: imports, JAXB context và ConnectionFactory phải đến từ project. Với TextMessage, URI có thể là `jms:OrdersRequestQueue?messageType=TEXT_MESSAGE`. Kiểm tra API namespace và dependency version: Spring-WS 4.x thuộc Jakarta ecosystem; không trộn `javax.jms` và `jakarta.jms` tùy tiện.
+This is a skeleton: imports, JAXB context, and `ConnectionFactory` must come from the project. For `TextMessage`, the URI can be `jms:OrdersRequestQueue?messageType=TEXT_MESSAGE`. Check API namespaces and dependency versions: Spring-WS 4.x belongs to the Jakarta ecosystem; never mix `javax.jms` and `jakarta.jms` arbitrarily.
 
-## 7. Server-side response type và tương thích hai chiều
+## 7. Server-Side Response Type and Bidirectional Compatibility
 
-`JmsReceiverConnection` tạo response cùng loại với request mà server nhận:
-- Request BytesMessage → response BytesMessage.
-- Request TextMessage → response TextMessage.
+`JmsReceiverConnection` creates a response of the same type as the request the server received:
+- `BytesMessage` request → `BytesMessage` response.
+- `TextMessage` request → `TextMessage` response.
 
-Điều đó tạo ràng buộc end-to-end. Client gửi BytesMessage thì consumer/client receiver cần đọc được BytesMessage response. Client legacy chỉ đọc TextMessage sẽ không tương thích nếu request/response flow chuyển sang bytes mà không có adapter.
+This creates an end-to-end constraint. If a client sends a `BytesMessage`, the client receiver must be able to read a `BytesMessage` response. A legacy client that only reads `TextMessage` will break if the request/response flow switches to bytes without an adapter.
 
-| Request từ client | Server nhận | Response server tạo | Client cần đọc |
+| Client request | Server receives | Server creates response | Client must read |
 | --- | --- | --- | --- |
-| BytesMessage | BytesMessage | BytesMessage | BytesMessage |
-| TextMessage | TextMessage | TextMessage | TextMessage |
-| BytesMessage | Listener chỉ nhận TextMessage | Không dispatch đúng | Incompatible |
-| TextMessage | TextMessage | TextMessage | Client chỉ đọc BytesMessage sẽ fail |
+| `BytesMessage` | `BytesMessage` | `BytesMessage` | `BytesMessage` |
+| `TextMessage` | `TextMessage` | `TextMessage` | `TextMessage` |
+| `BytesMessage` | `TextMessage`-only listener | Fails to dispatch properly | Incompatible |
+| `TextMessage` | `TextMessage` | `TextMessage` | `BytesMessage`-only client will fail |
 
-Không giả định broker tự chuyển BytesMessage thành TextMessage hoặc ngược lại. JMS provider thường bảo toàn message type; conversion nếu có là chức năng integration cụ thể cần được test.
+Never assume the broker automatically converts `BytesMessage` to `TextMessage` or vice versa. JMS providers typically preserve message types; any conversion is a specific integration feature that must be tested.
 
-## 8. URI options của JmsMessageSender
+## 8. `JmsMessageSender` URI Options
 
-JMS URI có dạng `jms:<destination>[?param=value&...]`. Các tham số phổ biến:
+A JMS URI follows `jms:<destination>[?param=value&...]`. Common parameters:
 
-| Parameter | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| messageType | BINARY_MESSAGE mặc định hoặc TEXT_MESSAGE. |
-| replyToName | Destination nhận response có tên; nếu không, sender dùng temporary queue. |
-| deliveryMode | PERSISTENT hoặc NON_PERSISTENT. |
-| priority | JMS priority từ 0 đến 9. |
-| timeToLive | Tuổi message tại broker, milliseconds. |
+| `messageType` | `BINARY_MESSAGE` (default) or `TEXT_MESSAGE`. |
+| `replyToName` | Named destination for responses; otherwise the sender uses a temporary queue. |
+| `deliveryMode` | `PERSISTENT` or `NON_PERSISTENT`. |
+| `priority` | JMS priority from 0 to 9. |
+| `timeToLive` | Message age on the broker, in milliseconds. |
 
-Ví dụ:
+Examples:
 
 ```text
 jms:OrdersRequestQueue?deliveryMode=PERSISTENT&priority=4
@@ -150,19 +150,19 @@ jms:OrdersRequestQueue?replyToName=OrdersReplyQueue&timeToLive=30000
 jms:LegacyOrdersQueue?messageType=TEXT_MESSAGE
 ```
 
-Đối chiếu parameter với Javadoc của đúng version. `timeToLive` không phải timeout đồng bộ chờ reply của client: TTL quyết định message hết hạn tại broker; reply timeout là cơ chế riêng.
+Cross-check parameters against the Javadoc for your exact version. `timeToLive` is not the client's synchronous wait timeout: TTL controls message expiration at the broker; reply timeout is a separate mechanism.
 
-## 9. Request-reply, replyTo và correlation
+## 9. Request-Reply, `replyTo`, and Correlation
 
-Một JMS request-reply flow cần:
-- Request destination.
-- `JMSReplyTo` hoặc temporary reply queue.
-- `JMSCorrelationID` để ghép response với request.
-- Timeout chờ response.
-- Chính sách xử lý reply đến muộn hoặc trùng.
-- Acknowledgement và transaction boundaries.
+A JMS request-reply flow requires:
+- A request destination.
+- `JMSReplyTo` or a temporary reply queue.
+- `JMSCorrelationID` to match responses with requests.
+- A response wait timeout.
+- Policies for handling late or duplicate replies.
+- Acknowledgement and transaction boundaries.
 
-Nếu nhiều client dùng chung reply queue, correlation ID và selector/listener phải đảm bảo client chỉ nhận response của mình. Temporary queue cần broker policy cho phép và phải tồn tại đủ lâu.
+If multiple clients share a reply queue, correlation IDs and selectors/listeners must ensure each client receives only its own response. Temporary queues require broker permission and must live long enough.
 
 ```mermaid
 sequenceDiagram
@@ -178,13 +178,13 @@ sequenceDiagram
  C->>C: Parse SOAP response/Fault
 ```
 
-Correlation ID không phải business idempotency key. Correlation ghép reply với request; idempotency bảo vệ business side effect khi retry/redelivery.
+A correlation ID is not a business idempotency key. Correlation pairs replies with requests; idempotency protects business side effects on retries/redelivery.
 
-## 10. Character encoding và Unicode
+## 10. Character Encoding and Unicode
 
-### 10.1. BytesMessage
+### 10.1. `BytesMessage`
 
-Với BytesMessage, producer serialize SOAP XML theo encoding đã thỏa thuận, thường UTF-8. XML declaration phải phù hợp byte stream:
+With `BytesMessage`, the producer serializes SOAP XML using an agreed encoding, usually UTF-8. The XML declaration must match the byte stream:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -193,122 +193,122 @@ Với BytesMessage, producer serialize SOAP XML theo encoding đã thỏa thuậ
 </ord:SubmitOrder>
 ```
 
-Nếu bytes UTF-8 nhưng declaration báo ISO-8859-1, consumer có thể giải mã sai. Tránh chuyển bytes sang String bằng platform default charset rồi encode lại.
+If the bytes are UTF-8 while the declaration specifies ISO-8859-1, the consumer may decode them incorrectly. Avoid converting bytes to a `String` with the platform default charset and re-encoding.
 
-### 10.2. TextMessage
+### 10.2. `TextMessage`
 
-TextMessage lưu String. Phía Spring-WS server có property `textMessageEncoding` để quy định encoding khi đọc/ghi TextMessage; API JmsMessageReceiver 4.1.4 ghi nhận default UTF-8. Nếu dùng custom consumer/producer, cần thống nhất encoding và không decode/encode lặp. Không dùng locale hệ điều hành làm contract.
+`TextMessage` stores a `String`. On the Spring-WS server side, the `textMessageEncoding` property sets the encoding used when reading/writing `TextMessage`; the `JmsMessageReceiver` 4.1.4 API documents UTF-8 as the default. For custom consumers/producers, agree on encoding and avoid repeated encode/decode cycles. Never rely on the OS locale as a contract.
 
-### 10.3. Unicode tests
+### 10.3. Unicode Tests
 
-Test ASCII, tiếng Việt có dấu, combining marks, ký tự ngoài BMP, XML entity escaping, dấu nháy và payload lớn. So sánh semantic String sau parse khi mục tiêu là XML content; kiểm tra exact bytes khi contract là byte encoding.
+Test ASCII, accented Vietnamese characters, combining marks, non-BMP characters, XML entity escaping, quotation marks, and large payloads. Compare semantic `String` content after parsing when testing XML content; verify exact bytes when the contract specifies byte encoding.
 
-## 11. XML declaration, BOM và line endings
+## 11. XML Declaration, BOM, and Line Endings
 
-Các yếu tố có thể làm legacy parser lỗi:
-- XML declaration vắng mặt hoặc encoding không khớp.
+Factors that can break legacy parsers:
+- Missing XML declaration or mismatched encoding.
 - UTF-8 BOM.
-- CRLF so với LF.
-- Whitespace trước XML declaration.
+- CRLF vs. LF.
+- Whitespace before the XML declaration.
 - Invalid byte sequences.
-- TextMessage chuyển String qua provider với behavior khác.
-- Double encoding: UTF-8 bytes bị đọc nhầm charset rồi encode lại.
+- `TextMessage` passing a `String` through a provider with differing behavior.
+- Double encoding: UTF-8 bytes decoded with the wrong charset and re-encoded.
 
-Không tự xóa BOM hay normalize mọi bytes nếu chưa biết consumer behavior. Tạo fixtures và chạy qua từng provider/message type trong compatibility suite.
+Do not strip BOMs or normalize all bytes without knowing consumer behavior. Build fixtures and run them across each provider/message type in your compatibility suite.
 
-## 12. SOAP attachments và MTOM
+## 12. SOAP Attachments and MTOM
 
-Spring-WS ưu tiên BytesMessage vì TextMessage không hỗ trợ attachment và character encodings đáng tin cậy. SOAP with Attachments/MTOM có thể tạo MIME multipart package gồm SOAP part, MIME headers, Content-ID và binary parts. TextMessage chỉ chứa String, không thể biểu diễn toàn bộ binary MIME package đúng semantics.
+Spring-WS prefers `BytesMessage` because `TextMessage` does not reliably support attachments and character encodings. SOAP with Attachments/MTOM can produce a MIME multipart package containing the SOAP part, MIME headers, Content-IDs, and binary parts. `TextMessage` holds only a `String` and cannot accurately represent a full binary MIME package.
 
-Khi cần attachments:
-- Chọn BytesMessage.
-- Kiểm tra MIME boundaries, Content-ID và XOP references.
-- Kiểm tra tổng kích thước và giới hạn từng part.
-- Kiểm tra streaming/buffering, temp storage và cleanup.
-- Kiểm tra integrity/signature theo policy.
+When attachments are required:
+- Choose `BytesMessage`.
+- Verify MIME boundaries, Content-IDs, and XOP references.
+- Enforce total size and per-part limits.
+- Verify streaming/buffering, temporary storage, and cleanup.
+- Verify integrity/signatures per policy.
 
-Không Base64 hóa file vào TextMessage chỉ để ép qua transport nếu contract chưa thiết kế cho cách đó; size tăng và semantics/performance thay đổi.
+Never Base64-encode files into a `TextMessage` just to force them over the transport if the contract was not designed that way; payload size increases and semantics/performance change.
 
-## 13. SOAP 1.1/1.2 độc lập với JMS type
+## 13. SOAP 1.1/1.2 Is Independent of JMS Type
 
-| Tổ hợp | Ý nghĩa |
+| Combination | Meaning |
 | --- | --- |
-| BytesMessage + SOAP 1.1 | Bytes chứa serialized SOAP 1.1. |
-| BytesMessage + SOAP 1.2 | Bytes chứa serialized SOAP 1.2. |
-| TextMessage + SOAP 1.1 | String chứa SOAP 1.1 XML theo encoding profile. |
-| TextMessage + SOAP 1.2 | String chứa SOAP 1.2 XML theo encoding profile. |
+| `BytesMessage` + SOAP 1.1 | Bytes contain serialized SOAP 1.1. |
+| `BytesMessage` + SOAP 1.2 | Bytes contain serialized SOAP 1.2. |
+| `TextMessage` + SOAP 1.1 | `String` contains SOAP 1.1 XML per encoding profile. |
+| `TextMessage` + SOAP 1.2 | `String` contains SOAP 1.2 XML per encoding profile. |
 
-Message type không quyết định SOAP version. Server phải cấu hình đúng message factory và endpoint binding. Đừng đổi JMS type để sửa lỗi Envelope namespace hoặc SOAP Fault format.
+The message type does not determine the SOAP version. The server must configure the right message factory and endpoint binding. Never switch the JMS type to fix Envelope namespace or SOAP Fault format errors.
 
-## 14. JMS headers khác SOAP headers
+## 14. JMS Headers Differ from SOAP Headers
 
-JMS metadata gồm `JMSCorrelationID`, `JMSReplyTo`, expiration, priority, delivery mode, redelivery flag và application properties. SOAP Header nằm bên trong Envelope. Hai lớp độc lập.
+JMS metadata includes `JMSCorrelationID`, `JMSReplyTo`, expiration, priority, delivery mode, redelivery flag, and application properties. The SOAP Header sits inside the Envelope. The two layers are independent.
 
-- JMSCorrelationID dùng ghép request-reply.
-- JMSReplyTo chỉ destination trả lời.
-- JMS properties có thể dùng routing/selector.
-- SOAP Header mang WS-Addressing hoặc business context theo WSDL/policy.
+- `JMSCorrelationID` pairs request and reply.
+- `JMSReplyTo` indicates the reply destination.
+- JMS properties can be used for routing/selectors.
+- SOAP Headers carry WS-Addressing or business context per WSDL/policy.
 
-Không coi JMSCorrelationID là WS-Addressing MessageID nếu chưa có mapping. JMS headers không nằm trong XML Signature của SOAP Body/Header; message-level security cần kiểm tra riêng.
+Do not treat `JMSCorrelationID` as a WS-Addressing `MessageID` without an explicit mapping. JMS headers are not covered by XML Signatures over the SOAP Body/Header; message-level security must be checked separately.
 
-## 15. Delivery mode, TTL và priority
+## 15. Delivery Mode, TTL, and Priority
 
-`PERSISTENT` yêu cầu broker lưu bền vững theo durability/provider configuration; `NON_PERSISTENT` có semantics nhẹ hơn và có thể mất message khi provider failure. TTL quyết định expiry; priority hỗ trợ delivery preference nhưng không bảo đảm strict ordering trên mọi broker.
+`PERSISTENT` instructs the broker to persist messages per its durability/provider configuration; `NON_PERSISTENT` has lighter semantics and may lose messages on provider failure. TTL governs expiry; priority offers delivery preference without guaranteeing strict ordering on every broker.
 
-Nếu request hết hạn hoặc reply đến muộn, client có thể timeout dù endpoint đã xử lý. Theo dõi expired messages, dead-letter queue, late replies và broker persistence. Chọn TTL theo nghiệp vụ, không lấy response timeout thay TTL.
+If a request expires or a reply arrives late, the client may time out even though the endpoint processed it. Monitor expired messages, dead-letter queues, late replies, and broker persistence. Set TTL based on business requirements, never substituting response timeout for TTL.
 
-## 16. Transactions, acknowledgement và redelivery
+## 16. Transactions, Acknowledgement, and Redelivery
 
-JMS listener có thể dùng transacted session hoặc acknowledgement mode theo container/provider. Khi endpoint fail:
-- Message có thể rollback và redeliver.
-- Redelivery count có thể tăng và message tới DLQ.
-- Business transaction có thể commit nhưng JMS acknowledgement thất bại, dẫn tới redelivery.
-- Reply có thể được gửi trước hoặc sau transaction commit tùy wiring.
+A JMS listener can use transacted sessions or acknowledgement modes per container/provider. When an endpoint fails:
+- The message may roll back and redeliver.
+- Redelivery count may increment until the message reaches the DLQ.
+- A business transaction may commit while the JMS acknowledgement fails, leading to redelivery.
+- The reply may be sent before or after transaction commit depending on wiring.
 
-Không giả định exactly-once end-to-end. Dùng business request ID, deduplication/inbox table, unique constraint và transaction design để xử lý lặp. Correlation ID không ngăn xử lý business duplicate.
+Never assume end-to-end exactly-once semantics. Use a business request ID, a deduplication/inbox table, unique constraints, and transaction design to handle duplicates. A correlation ID does not prevent duplicate business processing.
 
-## 17. Queue và Topic
+## 17. Queue and Topic
 
-SOAP request-reply thường phù hợp Queue vì request có consumer xử lý và một response tương ứng. Topic broadcast có thể đưa request đến nhiều subscribers, tạo nhiều xử lý hoặc replies. Nếu dùng Topic, xác định durable subscription, số consumer, reply semantics, selector, correlation và duplicate processing.
+SOAP request-reply typically suits a Queue because one consumer processes the request and sends one matching response. Topic broadcasts can deliver a request to multiple subscribers, causing multiple executions or replies. If using a Topic, define durable subscriptions, consumer counts, reply semantics, selectors, correlation, and duplicate handling.
 
-Không chuyển Queue thành Topic chỉ để tăng fan-out mà chưa thiết kế semantics request-reply.
+Never switch a Queue to a Topic just to increase fan-out without designing request-reply semantics.
 
-## 18. Provider compatibility
+## 18. Provider Compatibility
 
-Spring-WS abstraction không xóa khác biệt broker. Khi chọn ActiveMQ Artemis, ActiveMQ Classic, IBM MQ hay provider khác, xác minh:
-- JMS API namespace/version và ConnectionFactory.
-- Client library/provider version.
-- Destination naming/JNDI/destination resolver.
-- BytesMessage/TextMessage handling.
-- Temporary/named reply queues và permissions.
-- Message size/large message limits.
-- TTL, priority, persistence và expiry.
-- Correlation properties, selectors.
-- Transaction, acknowledgement, redelivery và DLQ.
-- Charset/Unicode behavior với consumer ngoài Java.
+Spring-WS abstractions do not erase broker differences. When choosing ActiveMQ Artemis, ActiveMQ Classic, IBM MQ, or another provider, verify:
+- JMS API namespace/version and `ConnectionFactory`.
+- Client library/provider versions.
+- Destination naming/JNDI/destination resolvers.
+- `BytesMessage`/`TextMessage` handling.
+- Temporary/named reply queues and permissions.
+- Message size/large-message limits.
+- TTL, priority, persistence, and expiry.
+- Correlation properties and selectors.
+- Transactions, acknowledgement, redelivery, and DLQs.
+- Charset/Unicode behavior with non-Java consumers.
 
-Không trộn client/provider hoặc javax/jakarta APIs nếu compatibility matrix không xác nhận. Đặt tuning provider-specific ở adapter/config, còn application contract cần mô tả semantics ổn định.
+Never mix client/provider versions or `javax`/`jakarta` APIs unless confirmed by the compatibility matrix. Keep provider-specific tuning in adapters/configuration while keeping the application contract's semantics stable.
 
-## 19. Migration từ TextMessage sang BytesMessage
+## 19. Migrating from `TextMessage` to `BytesMessage`
 
-Chuyển loại JMS message là thay đổi transport contract; không bật producer bytes khi consumer vẫn cast cứng TextMessage.
+Changing the JMS message type is a transport contract change; never turn on byte producers while consumers still hard-cast to `TextMessage`.
 
-Lộ trình:
-1. Inventory producer, consumer, listener, queue, API/provider và versions.
-2. Xác minh server response type theo request type.
-3. Tạo queue/versioned route mới hoặc adapter nhận cả hai types.
-4. Thêm metric phân biệt BytesMessage/TextMessage.
-5. Chuyển một nhóm producer sang BytesMessage.
-6. Test Unicode, SOAP payload, Fault, correlation và attachments.
-7. Chuyển consumer và theo dõi redelivery/DLQ/expiry.
-8. Ngừng TextMessage sau khi không còn legacy consumers.
-9. Giữ rollback route trong migration window.
+Migration path:
+1. Inventory producers, consumers, listeners, queues, APIs/providers, and versions.
+2. Verify server response type behavior relative to request type.
+3. Create a new versioned queue/route or an adapter accepting both types.
+4. Add metrics distinguishing `BytesMessage` and `TextMessage`.
+5. Migrate a subset of producers to `BytesMessage`.
+6. Test Unicode, SOAP payloads, Faults, correlation, and attachments.
+7. Migrate consumers and monitor redelivery/DLQ/expiry.
+8. Retire `TextMessage` once no legacy consumers remain.
+9. Keep a rollback route during the migration window.
 
-Không dual-send write operations vào cùng service nếu không có idempotency hoặc shadow flow không side effect.
+Never dual-send write operations to the same service without idempotency or a side-effect-free shadow flow.
 
-## 20. Adapter tương thích hai message types
+## 20. Adapter Supporting Both Message Types
 
-Một adapter legacy có thể phân nhánh theo class:
+A legacy adapter can branch on message class:
 
 ```java
 Message message = consumer.receive(timeout);
@@ -325,119 +325,119 @@ if (message instanceof BytesMessage bytes) {
 }
 ```
 
-Đây là pseudocode ở adapter boundary, không thay Spring-WS JmsMessageReceiver. Khi đọc BytesMessage, phải xử lý length, cursor, end-of-stream, reset, IOException và size limit. Không cấp phát buffer lớn dựa trên body length chưa kiểm soát. Sau migration, thu hẹp adapter về loại message đã chốt.
+This is pseudocode at the adapter boundary, not a replacement for Spring-WS `JmsMessageReceiver`. When reading a `BytesMessage`, handle length, cursor, end-of-stream, `reset`, `IOException`, and size limits. Never allocate large buffers based on an unvalidated body length. After migration, narrow the adapter down to the finalized message type.
 
-## 21. Compatibility test matrix
+## 21. Compatibility Test Matrix
 
-| ID | Producer | Consumer | Kỳ vọng |
+| ID | Producer | Consumer | Expected behavior |
 | --- | --- | --- | --- |
-| T01 | Bytes UTF-8 | Spring-WS bytes receiver | SOAP parse thành công. |
-| T02 | Text ASCII | Text receiver | Pass theo profile. |
-| T03 | Text tiếng Việt | UTF-8 text receiver | Không mojibake. |
-| T04 | UTF-8 bytes, XML declaration sai | Bytes receiver | Lỗi encoding được phát hiện. |
-| T05 | Text có BOM | Text receiver | Behavior rõ và test. |
+| T01 | UTF-8 Bytes | Spring-WS bytes receiver | SOAP parses successfully. |
+| T02 | ASCII Text | Text receiver | Passes per profile. |
+| T03 | Vietnamese Text | UTF-8 text receiver | No mojibake. |
+| T04 | UTF-8 bytes, wrong XML declaration | Bytes receiver | Encoding error detected. |
+| T05 | Text with BOM | Text receiver | Clear, tested behavior. |
 | T06 | Bytes + MTOM | MTOM endpoint | Attachment preserved. |
-| T07 | Text + MTOM | Consumer | Không hỗ trợ attachment; fail rõ. |
-| T08 | Bytes request | JmsReceiverConnection | Bytes response. |
-| T09 | Text request | JmsReceiverConnection | Text response. |
-| T10 | Bytes producer | Text-only consumer | Compatibility reject. |
-| T11 | Text producer | Bytes-only consumer | Compatibility reject. |
-| T12 | SOAP 1.1 over Bytes | SOAP 1.1 factory | Pass. |
-| T13 | SOAP 1.2 over Bytes | SOAP 1.2 factory | Pass. |
+| T07 | Text + MTOM | Consumer | Attachments unsupported; fails clearly. |
+| T08 | Bytes request | `JmsReceiverConnection` | Bytes response. |
+| T09 | Text request | `JmsReceiverConnection` | Text response. |
+| T10 | Bytes producer | Text-only consumer | Compatibility rejection. |
+| T11 | Text producer | Bytes-only consumer | Compatibility rejection. |
+| T12 | SOAP 1.1 over Bytes | SOAP 1.1 factory | Passes. |
+| T13 | SOAP 1.2 over Bytes | SOAP 1.2 factory | Passes. |
 | T14 | Wrong SOAP version | Incompatible factory | Protocol failure. |
-| T15 | Queue request-reply | ReplyTo/correlation | Ghép đúng response. |
-| T16 | Shared reply queue | Multiple clients | Không nhận nhầm reply. |
-| T17 | Short TTL | Broker | Expiry quan sát được. |
-| T18 | Persistent request | Broker restart test | Behavior theo provider config. |
-| T19 | Endpoint exception | Transacted listener | Redelivery/DLQ đúng policy. |
-| T20 | Late response | Client | Không gán cho request mới. |
-| T21 | Unsupported JMS class | Adapter | Reject có kiểm soát. |
-| T22 | Oversized BytesMessage | Consumer | Size limit, không OOM. |
-| T23 | Malformed SOAP bytes | MessageFactory | Reject/Fault đúng policy. |
-| T24 | SOAP Fault response | Client | Fault resolver map đúng. |
-| T25 | JMS correlation khác WS-Addressing ID | Mapping layer | Không coi hai ID tự động đồng nhất. |
+| T15 | Queue request-reply | ReplyTo/correlation | Matches the right response. |
+| T16 | Shared reply queue | Multiple clients | No cross-client reply consumption. |
+| T17 | Short TTL | Broker | Observable expiry. |
+| T18 | Persistent request | Broker restart test | Behavior matches provider config. |
+| T19 | Endpoint exception | Transacted listener | Redelivery/DLQ matches policy. |
+| T20 | Late response | Client | Not assigned to a new request. |
+| T21 | Unsupported JMS class | Adapter | Controlled rejection. |
+| T22 | Oversized `BytesMessage` | Consumer | Enforces size limit without OOM. |
+| T23 | Malformed SOAP bytes | `MessageFactory` | Reject/Fault per policy. |
+| T24 | SOAP Fault response | Client | Fault resolver maps correctly. |
+| T25 | JMS correlation differs from WS-Addressing ID | Mapping layer | Does not treat both IDs as automatically identical. |
 
 ## 22. Troubleshooting
 
-| Triệu chứng | Nguyên nhân | Kiểm tra |
+| Symptom | Cause | Check |
 | --- | --- | --- |
-| ClassCastException trong listener | Consumer chỉ cast TextMessage/BytesMessage. | JMS class thực tế và listener code. |
-| Client timeout không có reply | ReplyTo/correlation sai hoặc listener không trả. | JMSReplyTo, JMSCorrelationID và queue metrics. |
-| BytesMessage có nhưng XML parse fail | Encoding/declaration hoặc cursor/reset sai. | Bytes/charset/read logic. |
-| TextMessage mojibake | Encoding/provider conversion không thống nhất. | textMessageEncoding và UTF-8. |
-| MTOM thất bại | Dùng TextMessage hoặc mất MIME parts. | BytesMessage/Content-ID/boundary. |
-| Response khác type mong đợi | Server response theo request type. | JmsReceiverConnection behavior. |
-| Temporary queue bị từ chối | Broker policy không cho temporary destination. | ACL hoặc named reply queue. |
-| Reply tới nhầm client | Shared reply queue thiếu correlation filtering. | Selector/listener. |
-| Message hết hạn | TTL ngắn hoặc broker delay. | JMSExpiration/expiry queue. |
-| Duplicate business transaction | Redelivery/timeout không idempotent. | Business request ID/deduplication. |
-| Unicode lỗi | Charset policy/provider mismatch. | Test ký tự ngoài ASCII trên broker thật. |
-| SOAP 1.2 parsing error | Factory/binding chỉ cấu hình SOAP 1.1. | SoapVersion/WSDL binding. |
+| `ClassCastException` in listener | Consumer hard-casts `TextMessage`/`BytesMessage`. | Actual JMS class and listener code. |
+| Client times out with no reply | Wrong `ReplyTo`/correlation or listener did not reply. | `JMSReplyTo`, `JMSCorrelationID`, and queue metrics. |
+| `BytesMessage` arrives but XML parse fails | Wrong encoding/declaration or cursor/reset error. | Bytes/charset/read logic. |
+| `TextMessage` mojibake | Inconsistent encoding/provider conversion. | `textMessageEncoding` and UTF-8. |
+| MTOM fails | Using `TextMessage` or lost MIME parts. | `BytesMessage`/Content-ID/boundaries. |
+| Response has unexpected type | Server response matches request type. | `JmsReceiverConnection` behavior. |
+| Temporary queue rejected | Broker policy disallows temporary destinations. | ACLs or named reply queue. |
+| Reply delivered to wrong client | Shared reply queue missing correlation filtering. | Selectors/listeners. |
+| Message expires | Short TTL or broker delay. | `JMSExpiration`/expiry queue. |
+| Duplicate business transaction | Redelivery/timeout without idempotency. | Business request ID/deduplication. |
+| Unicode errors | Charset policy/provider mismatch. | Test non-ASCII characters on a real broker. |
+| SOAP 1.2 parsing error | Factory/binding configured for SOAP 1.1 only. | `SoapVersion`/WSDL binding. |
 
-## 23. Bài tập và đáp án
+## 23. Exercises and Answers
 
-1. **JmsMessageSender mặc định gửi gì?** BytesMessage (BINARY_MESSAGE).
-2. **Chọn TextMessage?** Dùng messageType=TEXT_MESSAGE trên JMS URI.
-3. **Vì sao BytesMessage được ưu tiên?** TextMessage không hỗ trợ attachment và character encodings đáng tin cậy.
-4. **TextMessage chứa SOAP XML được không?** Được nếu hai phía thống nhất text/encoding và không có attachment.
-5. **BytesMessage tự biết UTF-8?** Không; encoding nằm trong serialization contract.
-6. **Server nhận BytesMessage sẽ trả gì?** JmsReceiverConnection tạo BytesMessage response.
-7. **Text producer gặp bytes-only consumer?** Incompatible nếu không có adapter.
-8. **TextMessage dùng MTOM?** Không nên; dùng BytesMessage.
-9. **SOAP 1.2 bắt buộc BytesMessage?** Không; SOAP version và JMS message type độc lập.
-10. **TTL là response timeout?** Không; TTL điều khiển expiry tại broker.
-11. **Correlation ID chống duplicate?** Không; cần idempotency/business request ID.
-12. **Không có replyToName?** Sender dùng temporary queue theo Javadoc.
-13. **Unicode lỗi ở TextMessage?** Kiểm tra textMessageEncoding và provider conversion.
-14. **Listener cast cứng TextMessage?** BytesMessage gây incompatibility; cần thống nhất hoặc adapter.
-15. **Một queue có thể chứa cả hai types?** Có thể tùy broker; consumer phải đọc cả hai hoặc route riêng.
-16. **Persistent nghĩa exactly-once?** Không; vẫn cần transaction và deduplication.
-17. **JMS Header giống SOAP Header?** Không; thuộc hai lớp khác nhau.
-18. **Có thể trộn javax/jakarta JMS?** Không tùy tiện; API/provider phải tương thích.
+1. **What does `JmsMessageSender` send by default?** `BytesMessage` (`BINARY_MESSAGE`).
+2. **How do you select `TextMessage`?** Use `messageType=TEXT_MESSAGE` in the JMS URI.
+3. **Why is `BytesMessage` preferred?** `TextMessage` does not reliably support attachments and character encodings.
+4. **Can `TextMessage` carry SOAP XML?** Yes, if both sides agree on text/encoding and no attachments are present.
+5. **Does `BytesMessage` inherently know it is UTF-8?** No; encoding belongs to the serialization contract.
+6. **What will a server receiving a `BytesMessage` return?** `JmsReceiverConnection` creates a `BytesMessage` response.
+7. **What happens when a Text producer meets a bytes-only consumer?** Incompatible without an adapter.
+8. **Can `TextMessage` use MTOM?** Not recommended; use `BytesMessage`.
+9. **Does SOAP 1.2 require `BytesMessage`?** No; SOAP version and JMS message type are independent.
+10. **Is TTL the response timeout?** No; TTL controls expiration at the broker.
+11. **Does a correlation ID prevent duplicates?** No; idempotency/business request IDs are required.
+12. **What if `replyToName` is omitted?** The sender uses a temporary queue per Javadoc.
+13. **Unicode corruption in `TextMessage`?** Check `textMessageEncoding` and provider conversions.
+14. **Listener hard-casts `TextMessage`?** `BytesMessage` causes incompatibility; align types or add an adapter.
+15. **Can one queue hold both types?** Possibly depending on the broker; consumers must read both or route separately.
+16. **Does `PERSISTENT` mean exactly-once?** No; transactions and deduplication are still needed.
+17. **Are JMS Headers the same as SOAP Headers?** No; they belong to separate layers.
+18. **Can `javax`/`jakarta` JMS be mixed?** Not arbitrarily; APIs and providers must be compatible.
 
-## 24. Checklist triển khai
+## 24. Deployment Checklist
 
-- [ ] Xác định broker/provider và JMS API namespace/version.
-- [ ] Thống nhất BytesMessage hoặc TextMessage giữa producer/consumer.
-- [ ] Ghi rõ messageType trong JMS URI và contract đối tác.
-- [ ] Nếu dùng TextMessage, xác nhận không attachment/MTOM và test Unicode.
-- [ ] Nếu dùng BytesMessage, thống nhất charset/XML declaration.
-- [ ] Cấu hình JmsMessageSender và JmsMessageReceiver/Listener đúng version.
-- [ ] Xác nhận response message type theo request type.
-- [ ] Thiết kế Queue/Topic semantics.
-- [ ] Cấu hình replyTo, correlation và response timeout.
-- [ ] Phân biệt correlation ID với idempotency key.
-- [ ] Kiểm thử TTL, deliveryMode, priority và expiry.
-- [ ] Kiểm thử transaction, ack, redelivery và DLQ.
-- [ ] Test UTF-8, BOM, line endings và invalid bytes.
-- [ ] Test SOAP 1.1/1.2 độc lập JMS type.
-- [ ] Test MTOM/attachments bằng BytesMessage.
-- [ ] Giới hạn message size, memory và temp storage.
-- [ ] Interoperability test trên provider/broker mục tiêu.
-- [ ] Không log raw SOAP payload/token/PII.
-- [ ] Có migration/rollback plan TextMessage → BytesMessage.
-- [ ] Có metrics cho message class, queue depth, expiry, redelivery, DLQ và timeout.
+- [ ] Identify broker/provider and JMS API namespace/version.
+- [ ] Agree on `BytesMessage` or `TextMessage` between producer and consumer.
+- [ ] Specify `messageType` explicitly in JMS URIs and partner contracts.
+- [ ] If using `TextMessage`, confirm no attachments/MTOM and test Unicode.
+- [ ] If using `BytesMessage`, agree on charset/XML declaration.
+- [ ] Configure `JmsMessageSender` and `JmsMessageReceiver`/Listener for the exact version.
+- [ ] Verify response message type matches request type.
+- [ ] Design Queue/Topic semantics.
+- [ ] Configure `replyTo`, correlation, and response timeouts.
+- [ ] Separate correlation IDs from idempotency keys.
+- [ ] Test TTL, `deliveryMode`, priority, and expiry.
+- [ ] Test transactions, ack, redelivery, and DLQ.
+- [ ] Test UTF-8, BOM, line endings, and invalid bytes.
+- [ ] Test SOAP 1.1/1.2 independently of JMS type.
+- [ ] Test MTOM/attachments using `BytesMessage`.
+- [ ] Bound message size, memory, and temporary storage.
+- [ ] Run interoperability tests on the target provider/broker.
+- [ ] Never log raw SOAP payloads/tokens/PII.
+- [ ] Prepare a `TextMessage` → `BytesMessage` migration/rollback plan.
+- [ ] Monitor metrics for message class, queue depth, expiry, redelivery, DLQ, and timeouts.
 
-## 25. Tài liệu tham khảo chính thức
+## 25. Official References
 
-1. [Spring-WS 4.1.4 Reference — JMS transport](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/) — JmsMessageSender, JMS URI và BytesMessage/TextMessage.
-2. [Spring-WS 4.1.4 JmsMessageSender API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/jms/JmsMessageSender.html) — messageType, replyToName, deliveryMode, priority, timeToLive.
-3. [Spring-WS 4.1.4 JmsReceiverConnection API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/jms/JmsReceiverConnection.html) — response type theo request type.
-4. [Spring-WS 4.1.4 JmsMessageReceiver API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/jms/JmsMessageReceiver.html) — BytesMessage/TextMessage và textMessageEncoding.
-5. [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/) — message types, headers, delivery và transactions.
-6. [Jakarta Messaging 3.1 API](https://jakarta.ee/specifications/messaging/3.1/apidocs/) — BytesMessage/TextMessage.
-7. [ActiveMQ Artemis Documentation](https://activemq.apache.org/components/artemis/documentation/latest/) — broker/client, queues và message configuration.
+1. [Spring-WS 4.1.4 Reference — JMS transport](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/) — `JmsMessageSender`, JMS URIs, and `BytesMessage`/`TextMessage`.
+2. [Spring-WS 4.1.4 JmsMessageSender API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/jms/JmsMessageSender.html) — `messageType`, `replyToName`, `deliveryMode`, `priority`, `timeToLive`.
+3. [Spring-WS 4.1.4 JmsReceiverConnection API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/jms/JmsReceiverConnection.html) — response type matching request type.
+4. [Spring-WS 4.1.4 JmsMessageReceiver API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/jms/JmsMessageReceiver.html) — `BytesMessage`/`TextMessage` and `textMessageEncoding`.
+5. [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/) — message types, headers, delivery, and transactions.
+6. [Jakarta Messaging 3.1 API](https://jakarta.ee/specifications/messaging/3.1/apidocs/) — `BytesMessage`/`TextMessage`.
+7. [ActiveMQ Artemis Documentation](https://activemq.apache.org/components/artemis/documentation/latest/) — broker/client, queues, and message configuration.
 8. [ActiveMQ Classic Documentation](https://activemq.apache.org/components/classic/documentation/) — provider-specific compatibility.
-9. [W3C SOAP 1.1](https://www.w3.org/TR/SOAP/) và [SOAP 1.2](https://www.w3.org/TR/soap12-part1/) — Envelope/Fault độc lập JMS.
+9. [W3C SOAP 1.1](https://www.w3.org/TR/SOAP/) and [SOAP 1.2](https://www.w3.org/TR/soap12-part1/) — Envelope/Fault independent of JMS.
 10. [W3C XML 1.0](https://www.w3.org/TR/xml/) — XML declaration/encoding.
 11. [RFC 3629 UTF-8](https://www.rfc-editor.org/rfc/rfc3629.html) — UTF-8 encoding.
-12. [OASIS WS-Security](https://docs.oasis-open.org/wss-m/wss/v1.1.1/os/wss-SOAPMessageSecurity-v1.1.1-os.html) — SOAP message security; JMS headers là metadata riêng.
+12. [OASIS WS-Security](https://docs.oasis-open.org/wss-m/wss/v1.1.1/os/wss-SOAPMessageSecurity-v1.1.1-os.html) — SOAP message security; JMS headers are separate metadata.
 
-**Phạm vi ví dụ:** Bài hướng tới Spring-WS 4.1.4, Jakarta Messaging và Java 17+. Snippets là skeleton, cần ConnectionFactory, broker, JAXB types và provider version phù hợp. STEP 4 không chạy Maven/Gradle/JMS broker tests. Kiểm tra JmsMessageSender/JmsReceiverConnection Javadoc, API namespace và provider compatibility matrix trước khi áp dụng; không giả định broker tự chuyển đổi BytesMessage/TextMessage.
+**Example scope:** This lesson targets Spring-WS 4.1.4, Jakarta Messaging, and Java 17+. Snippets are skeletons requiring a `ConnectionFactory`, broker, JAXB types, and matching provider versions. STEP 4 does not run Maven/Gradle/JMS broker tests. Verify `JmsMessageSender`/`JmsReceiverConnection` Javadoc, API namespaces, and provider compatibility matrices before applying; never assume the broker automatically converts between `BytesMessage` and `TextMessage`.
 
-## Tổng kết
+## Summary
 
-**BytesMessage và TextMessage không thể hoán đổi vô điều kiện.** Spring-WS JmsMessageSender mặc định gửi BytesMessage, có thể chọn TextMessage bằng messageType=TEXT_MESSAGE và khuyến nghị BytesMessage vì attachments cùng character encodings được hỗ trợ đáng tin cậy hơn. Phía server, JmsReceiverConnection tạo response cùng loại message nhận được; producer và consumer phải thống nhất message type hoặc có adapter kiểm soát được.
+**`BytesMessage` and `TextMessage` are not unconditionally interchangeable.** Spring-WS `JmsMessageSender` sends `BytesMessage` by default, allows selecting `TextMessage` via `messageType=TEXT_MESSAGE`, and recommends `BytesMessage` because attachments and character encodings are supported more reliably. On the server side, `JmsReceiverConnection` creates a response matching the received message type; producer and consumer must agree on the message type or use a controlled adapter.
 
-Tương thích end-to-end còn phụ thuộc encoding, SOAP version, WSDL/XSD, replyTo/correlation, TTL, transaction, redelivery, provider và listener. Hãy ưu tiên BytesMessage cho SOAP transport; chỉ dùng TextMessage khi legacy contract yêu cầu và đã kiểm thử kỹ Unicode/no-attachment behavior. Rollout từng bước, quan sát message type và bảo vệ idempotency khi chuyển đổi để SOAP qua JMS tích hợp ổn định giữa nhiều nền tảng và broker.
+End-to-end compatibility also depends on encoding, SOAP version, WSDL/XSD, `replyTo`/correlation, TTL, transactions, redelivery, providers, and listeners. Prefer `BytesMessage` for SOAP transport; use `TextMessage` only when legacy contracts require it and Unicode/no-attachment behavior is thoroughly tested. Roll out incrementally, monitor message types, and safeguard idempotency during transitions so SOAP over JMS integrates reliably across platforms and brokers.
 

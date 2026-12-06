@@ -1,46 +1,46 @@
-# Quan sát namespaces và cgroups của một container từ máy chủ Linux
+# Observing Container Namespaces and Cgroups from a Linux Host
 
-> **Chương:** Cơ chế cô lập bằng Linux namespaces và cgroups
+> **Chapter:** Isolation Mechanisms Using Linux Namespaces and Cgroups
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối, chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Để vận hành container an toàn, cần biết cách kiểm tra những cơ chế cô lập đang thực sự được kernel áp dụng.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, and managing networking, storage, resources, security, and deployment lifecycles. To operate containers safely, you need to know how to verify which isolation mechanisms the kernel is actually enforcing.
 
-Từ máy chủ Linux, người quản trị có thể xác định tiến trình chính của container, xem các namespace mà tiến trình tham gia, đối chiếu chúng với namespace của host, đọc đường dẫn cgroup và kiểm tra các giới hạn CPU, bộ nhớ, PID và I/O. Các thao tác này giúp xác minh cấu hình thực tế, điều tra lỗi mạng hoặc filesystem, phân tích mức sử dụng tài nguyên và tìm nguyên nhân container ảnh hưởng đến host.
+From a Linux host, an administrator can identify a container's main process, inspect which namespaces that process participates in, compare them against host namespaces, read the cgroup path, and verify CPU, memory, PID, and I/O limits. These checks verify actual runtime configuration, help troubleshoot networking or filesystem errors, analyze resource usage, and pinpoint why a container might affect the host.
 
-Bài viết sử dụng Docker trên Linux làm ví dụ. Những khái niệm về `/proc`, namespace và cgroup cũng áp dụng cho container được tạo bởi các runtime khác, dù cách đặt tên cgroup và công cụ quản lý có thể khác.
+This article uses Docker on Linux as an example. The concepts around `/proc`, namespaces, and cgroups also apply to containers created by other runtimes, though cgroup naming conventions and management tools may vary.
 
-## 1. Phân biệt namespace và cgroup khi quan sát từ host
+## 1. Distinguishing Namespaces and Cgroups When Observing from the Host
 
-Namespace và cgroup đều do Linux kernel quản lý, nhưng cung cấp hai loại thông tin khác nhau.
+Both namespaces and cgroups are managed by the Linux kernel, yet provide two different kinds of information.
 
-**Namespace** xác định phạm vi nhìn thấy và định danh tài nguyên của tiến trình. Một tiến trình có thể tham gia PID namespace, network namespace, mount namespace, user namespace và các namespace khác. Host có thể xem namespace của tiến trình qua các liên kết trong `/proc/<PID>/ns/`.
+**Namespaces** define a process's visibility scope and resource identifiers. A process can participate in a PID namespace, network namespace, mount namespace, user namespace, and other namespaces. The host can inspect a process's namespaces via links under `/proc/<PID>/ns/`.
 
-**Cgroup** xác định nhóm tiến trình được kernel theo dõi và áp dụng giới hạn tài nguyên. Host có thể xem tiến trình thuộc cgroup nào qua `/proc/<PID>/cgroup`, sau đó đọc các tệp điều khiển và thống kê trong hệ thống phân cấp cgroup được mount, thường là `/sys/fs/cgroup/`.
+**Cgroups** define the process group tracked by the kernel and subject to resource limits. The host can see which cgroup a process belongs to via `/proc/<PID>/cgroup`, then read control and statistics files in the mounted cgroup hierarchy, usually `/sys/fs/cgroup/`.
 
-| Cơ chế | Câu hỏi cần trả lời | Nguồn quan sát phổ biến |
+| Mechanism | Question to Answer | Common Observation Sources |
 |---|---|---|
-| PID namespace | Tiến trình có PID nào trong container và host? | `/proc/<PID>/status`, `/proc/<PID>/ns/pid` |
-| Network namespace | Tiến trình dùng network stack nào? | `/proc/<PID>/ns/net`, `lsns`, `nsenter` |
-| Mount namespace | Tiến trình nhìn thấy cây mount nào? | `/proc/<PID>/ns/mnt`, `findmnt`, `nsenter` |
-| User namespace | UID/GID được ánh xạ ra sao? | `/proc/<PID>/ns/user`, `uid_map`, `gid_map` |
-| Cgroup | Tiến trình thuộc nhóm tài nguyên nào? | `/proc/<PID>/cgroup` |
-| Giới hạn tài nguyên | CPU, memory, PID và I/O được giới hạn thế nào? | Tệp điều khiển trong cgroup filesystem |
+| PID namespace | Which PIDs does the process have inside the container and on the host? | `/proc/<PID>/status`, `/proc/<PID>/ns/pid` |
+| Network namespace | Which network stack does the process use? | `/proc/<PID>/ns/net`, `lsns`, `nsenter` |
+| Mount namespace | Which mount tree does the process see? | `/proc/<PID>/ns/mnt`, `findmnt`, `nsenter` |
+| User namespace | How are UIDs/GIDs mapped? | `/proc/<PID>/ns/user`, `uid_map`, `gid_map` |
+| Cgroup | Which resource group does the process belong to? | `/proc/<PID>/cgroup` |
+| Resource limits | How are CPU, memory, PIDs, and I/O constrained? | Control files in the cgroup filesystem |
 
-Điểm quan trọng là **một container không nhất thiết sở hữu độc quyền mọi namespace**. Container có thể chia sẻ network namespace hoặc một namespace khác với container cùng Pod hay với host, tùy cấu hình. Vì vậy, cần quan sát từng tiến trình và từng loại namespace thay vì suy luận rằng mọi tài nguyên đều được tách riêng.
+An important point is that **a container does not necessarily own every namespace exclusively**. A container can share a network namespace or another namespace with a sibling container in the same Pod or with the host, depending on configuration. Therefore, inspect each process and each namespace type rather than assuming all resources are isolated separately.
 
-## 2. Xác định tiến trình container từ máy chủ
+## 2. Identifying the Container Process from the Host
 
-Các công cụ namespace và cgroup trên host thường cần PID host của tiến trình ứng dụng. Với Docker, trường `State.Pid` trong kết quả inspect cung cấp PID host của tiến trình chính trong container.
+Namespace and cgroup tools on the host normally need the host PID of the application process. With Docker, the `State.Pid` field in `inspect` output gives the host PID of the container's main process.
 
-Trước hết, xác định Docker context:
+First, verify your Docker context:
 
 ```bash
 docker context show
 docker info
 ```
 
-Docker CLI thao tác trên daemon mà context hiện tại trỏ tới. Nếu Docker Engine nằm trên host từ xa, những lệnh đọc `/proc` và `/sys/fs/cgroup` phải chạy trên chính host đó. PID do daemon từ xa trả về không có ý nghĩa khi đem tra cứu trong `/proc` của máy client.
+The Docker CLI operates on the daemon targeted by the active context. If Docker Engine resides on a remote host, commands reading `/proc` and `/sys/fs/cgroup` must be executed on that host itself. A PID returned by a remote daemon has no meaning when looked up in `/proc` on a client machine.
 
-Lấy PID host của container:
+Retrieve the container's host PID:
 
 ```bash
 CONTAINER=web-demo
@@ -49,44 +49,44 @@ PID=$(docker inspect --format '{{.State.Pid}}' "$CONTAINER")
 printf 'Container host PID: %s\n' "$PID"
 ```
 
-Nếu container đã dừng, `State.Pid` thường bằng `0`. Không dùng PID này để đọc `/proc`. Có thể kiểm tra trạng thái trước:
+If the container is stopped, `State.Pid` is usually `0`. Do not use that PID to read `/proc`. Check status first:
 
 ```bash
 if [ -z "$PID" ] || [ "$PID" = "0" ]; then
-  echo "Container chưa có tiến trình đang chạy"
+  echo "Container does not have a running process"
 else
   ps -p "$PID" -o pid,ppid,user,stat,comm,args
 fi
 ```
 
-Trên Linux host, tiến trình chính của container là một tiến trình kernel quản lý bình thường. Nó có PID trong PID namespace của container và PID tương ứng trong namespace của host. PID host là đầu mối để tra cứu các liên kết namespace và cgroup.
+On a Linux host, the container's main process is an ordinary kernel-managed process. It holds a PID in the container's PID namespace and a corresponding PID in the host's namespace. The host PID serves as the starting point for looking up namespace and cgroup links.
 
-Có thể xem thông tin PID namespace trong `/proc/<PID>/status`:
+You can inspect PID namespace info in `/proc/<PID>/status`:
 
 ```bash
 grep -E '^(Name|Pid|PPid|NSpid):' "/proc/$PID/status"
 ```
 
-Trường `NSpid` thể hiện các PID theo các cấp PID namespace từ namespace ngoài vào namespace trong. Ví dụ, host có thể thấy chuỗi `24871 1`: tiến trình có PID 24871 trong namespace của host và PID 1 trong namespace của container. Giá trị cụ thể phụ thuộc máy đang chạy.
+The `NSpid` field displays PIDs across PID namespace layers from outer to inner namespaces. For example, the host might see `24871 1`: the process has PID 24871 in the host namespace and PID 1 in the container namespace. Actual values depend on the running machine.
 
-## 3. Xem namespace bằng lsns và /proc
+## 3. Inspecting Namespaces with `lsns` and `/proc`
 
-### 3.1. Dùng lsns
+### 3.1. Using `lsns`
 
-`lsns` thuộc bộ công cụ util-linux, hiển thị các namespace hiện có và những tiến trình tham gia. Với PID host của container:
+`lsns` belongs to the `util-linux` suite and displays active namespaces along with participating processes. Using the container's host PID:
 
 ```bash
 sudo lsns -p "$PID"
 ```
 
-Kết quả thường có các cột như `NS`, `TYPE`, `NPROCS`, `PID`, `USER` và `COMMAND`:
+Output typically includes columns such as `NS`, `TYPE`, `NPROCS`, `PID`, `USER`, and `COMMAND`:
 
-- `NS` là định danh namespace, thường được biểu diễn bằng inode.
-- `TYPE` cho biết loại namespace như `mnt`, `net`, `pid`, `user` hoặc `uts`.
-- `NPROCS` là số tiến trình được công cụ ghi nhận trong namespace.
-- `PID` và `COMMAND` giúp xác định tiến trình đại diện trong kết quả.
+- `NS` is the namespace identifier, normally represented by an inode.
+- `TYPE` indicates the namespace type such as `mnt`, `net`, `pid`, `user`, or `uts`.
+- `NPROCS` is the number of processes observed in that namespace by the tool.
+- `PID` and `COMMAND` help identify a representative process in the output.
 
-Có thể giới hạn theo loại namespace:
+You can filter by namespace type:
 
 ```bash
 sudo lsns -t net -p "$PID"
@@ -94,11 +94,11 @@ sudo lsns -t pid -p "$PID"
 sudo lsns -t mnt -p "$PID"
 ```
 
-Nếu `lsns` không được cài đặt, có thể xem trực tiếp các liên kết namespace trong `/proc`.
+If `lsns` is not installed, you can directly inspect namespace links under `/proc`.
 
-### 3.2. Đọc các liên kết /proc/PID/ns
+### 3.2. Reading `/proc/PID/ns` Links
 
-Mỗi tiến trình có thư mục `/proc/<PID>/ns/`. Các mục trong đó là liên kết đặc biệt tới namespace mà tiến trình tham gia. Dùng `readlink` để đọc loại và inode:
+Every process has a `/proc/<PID>/ns/` directory. Entries inside are special links to the namespaces the process participates in. Use `readlink` to read their type and inode:
 
 ```bash
 for ns in cgroup ipc mnt net pid pid_for_children time user uts; do
@@ -109,7 +109,7 @@ for ns in cgroup ipc mnt net pid pid_for_children time user uts; do
 done
 ```
 
-Kết quả có dạng như:
+Output looks similar to:
 
 ```text
 cgroup             cgroup:[4026533001]
@@ -121,9 +121,9 @@ user               user:[4026531837]
 uts                uts:[4026533006]
 ```
 
-Các số trong ngoặc vuông là ví dụ. Hai tiến trình tham gia cùng một namespace thường có cùng loại namespace và cùng inode. Inode khác nhau cho biết chúng thuộc namespace khác nhau.
+Numbers in brackets are examples. Two processes participating in the same namespace normally show the same namespace type and inode. Different inodes indicate they belong to different namespaces.
 
-Có thể so sánh namespace của container với tiến trình PID 1 trên host:
+You can compare the container's namespaces against host PID 1:
 
 ```bash
 for ns in ipc mnt net pid user uts; do
@@ -137,49 +137,49 @@ for ns in ipc mnt net pid user uts; do
 done
 ```
 
-Phép so sánh này cho biết tiến trình container có tham gia cùng namespace với tiến trình PID 1 của host hay không. Nó không tự đánh giá namespace đó có an toàn hay không; cần diễn giải kết quả theo yêu cầu của workload.
+This comparison tells you whether the container process shares namespaces with host PID 1. It does not by itself evaluate whether that namespace setup is secure; interpret the result according to workload requirements.
 
-Nếu inode network namespace giống nhau, tiến trình dùng chung network namespace với host. Nếu khác nhau, tiến trình có network namespace riêng. Tương tự, mount namespace khác nhau thường cho biết tiến trình có góc nhìn mount riêng, nhưng vẫn cần kiểm tra các bind mount và filesystem được đưa vào container.
+If network namespace inodes match, the process shares the host's network namespace. If they differ, the process has its own network namespace. Similarly, differing mount namespaces indicate the process has a separate mount view, though you must still inspect bind mounts and filesystems passed into the container.
 
-### 3.3. Đọc ánh xạ UID/GID
+### 3.3. Reading UID/GID Mappings
 
-Nếu container dùng user namespace, UID/GID bên trong container có thể được ánh xạ sang UID/GID khác trên host. Hai tệp sau thể hiện các dải ánh xạ của tiến trình:
+If a container uses a user namespace, UIDs/GIDs inside the container may be mapped to different UIDs/GIDs on the host. These two files display the process's mapping ranges:
 
 ```bash
 cat "/proc/$PID/uid_map"
 cat "/proc/$PID/gid_map"
 ```
 
-Mỗi dòng mô tả UID hoặc GID bắt đầu trong namespace, ID bắt đầu tương ứng ở namespace cha và số lượng ID được ánh xạ. Nếu không có ánh xạ riêng hoặc user namespace không được sử dụng theo cách đó, kết quả có thể phản ánh ánh xạ mặc định.
+Each line describes the starting UID or GID inside the namespace, the corresponding starting ID in the parent namespace, and the count of mapped IDs. If no custom mapping exists or user namespaces are not used that way, output reflects the default mapping.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
          0     100000      65536
 ```
 
-Dòng này có nghĩa UID 0 trong user namespace đang xét được ánh xạ sang UID 100000 ở namespace cha, với dải 65536 ID. Khi đó, root trong container không nhất thiết là UID 0 của host. Không nên suy luận ánh xạ chỉ từ việc lệnh `id` bên trong container hiển thị `uid=0`; hãy đọc `uid_map` từ đúng tiến trình trên host.
+This line means UID 0 in the examined user namespace maps to UID 100000 in the parent namespace across a range of 65536 IDs. In that case, root inside the container is not necessarily host UID 0. Do not infer mappings merely because `id` inside the container prints `uid=0`; read `uid_map` from the actual process on the host.
 
-## 4. Đi sâu vào namespace bằng nsenter
+## 4. Entering Namespaces with `nsenter`
 
-`nsenter` cho phép chạy một chương trình trong namespace của một tiến trình khác. Đây là cách hữu ích để kiểm tra network, mount hoặc PID namespace từ host mà không cần sửa cấu hình container.
+`nsenter` lets you run a program inside another process's namespaces. This is useful for inspecting network, mount, or PID namespaces from the host without modifying the container configuration.
 
-### 4.1. Kiểm tra network namespace
+### 4.1. Inspecting the Network Namespace
 
-Xem giao diện mạng và route của container:
+View the container's network interfaces and routes:
 
 ```bash
 sudo nsenter --target "$PID" --net ip address
 sudo nsenter --target "$PID" --net ip route
 ```
 
-Lệnh trên chạy `ip` trong network namespace của tiến trình đích. Nếu muốn xem cổng đang lắng nghe trong namespace đó, có thể dùng:
+These commands run `ip` inside the target process's network namespace. To check listening ports inside that namespace, run:
 
 ```bash
 sudo nsenter --target "$PID" --net ss -lntup
 ```
 
-Đối chiếu với host:
+Compare against the host:
 
 ```bash
 ip address
@@ -187,34 +187,34 @@ ip route
 ss -lntup
 ```
 
-Sự khác biệt giữa hai kết quả giúp xác định địa chỉ, route và socket thuộc namespace nào. Port được publish qua Docker có thể được triển khai bằng NAT, proxy hoặc cơ chế mạng khác tùy cấu hình, vì vậy không phải lúc nào cũng xuất hiện như một socket listen bên trong tiến trình container.
+Differences between the two outputs clarify which addresses, routes, and sockets belong to which namespace. Ports published by Docker may be implemented using NAT, proxies, or other networking mechanisms depending on configuration, so they do not always appear as listening sockets inside the container process itself.
 
-### 4.2. Kiểm tra mount namespace
+### 4.2. Inspecting the Mount Namespace
 
-Có thể xem các điểm mount mà tiến trình container nhìn thấy:
+You can view the mount points visible to the container process:
 
 ```bash
 sudo nsenter --target "$PID" --mount findmnt
 ```
 
-Để xem filesystem gốc và các mount liên quan:
+To inspect the root filesystem and related mounts:
 
 ```bash
 sudo nsenter --target "$PID" --mount findmnt /
 sudo nsenter --target "$PID" --mount cat /proc/self/mountinfo
 ```
 
-Mount namespace tạo góc nhìn mount riêng, nhưng một bind mount vẫn có thể trỏ đến dữ liệu trên host. Khi thấy một đường dẫn được mount vào container, cần kiểm tra nguồn mount, quyền đọc/ghi và nội dung dữ liệu nhạy cảm.
+A mount namespace creates a separate mount view, yet a bind mount can still point to host data. When you see a path mounted into a container, inspect the mount source, read/write permissions, and sensitive data exposure.
 
-### 4.3. Kiểm tra PID namespace
+### 4.3. Inspecting the PID Namespace
 
-Để chạy shell trong các namespace thông dụng của tiến trình container:
+To launch a shell inside common namespaces of the container process:
 
 ```bash
 sudo nsenter --target "$PID" --mount --uts --ipc --net --pid --fork --mount-proc sh
 ```
 
-Trong shell vừa mở, có thể chạy:
+Inside the opened shell, you can run:
 
 ```bash
 echo "PID namespace:"
@@ -225,58 +225,58 @@ echo "Processes:"
 ps -ef
 ```
 
-Tùy chọn `--pid` đưa tiến trình con được tạo bởi `nsenter` vào PID namespace đích; `--fork` tạo tiến trình con để việc tham gia PID namespace có hiệu lực. `--mount-proc` gắn procfs phù hợp trong mount namespace để các công cụ như `ps` đọc đúng góc nhìn tiến trình. Khi thoát shell, quay lại host.
+The `--pid` flag puts the child process created by `nsenter` into the target PID namespace; `--fork` forks a child process so joining the PID namespace takes effect. `--mount-proc` mounts a matching procfs inside the mount namespace so tools like `ps` read the right process view. Exiting the shell returns you to the host.
 
-`nsenter` cần quyền phù hợp, thường là quyền root hoặc các capability cần thiết. Lệnh này thay đổi namespace mà chương trình kiểm tra tham gia, nhưng các lệnh quan sát nêu trên không thay đổi cấu hình namespace của container đang chạy.
+`nsenter` requires appropriate privileges, normally root or the necessary capabilities. It changes which namespaces the inspection program joins, while the read-only inspection commands above do not alter the running container's namespace configuration.
 
-### 4.4. Phân biệt cgroup namespace và membership cgroup
+### 4.4. Distinguishing Cgroup Namespaces from Cgroup Membership
 
-`nsenter --cgroup` (tùy chọn ngắn `-C`) đưa chương trình vào cgroup namespace của tiến trình đích. Nó thay đổi góc nhìn về hệ thống phân cấp cgroup. **Nó không tự chuyển chương trình vào cùng cgroup resource membership của tiến trình đích.**
+`nsenter --cgroup` (short flag `-C`) puts a program into the target process's cgroup namespace. It changes the view of the cgroup hierarchy. **It does not move the program into the target process's cgroup resource membership.**
 
-Muốn biết một tiến trình thực sự thuộc cgroup nào, hãy đọc `/proc/<PID>/cgroup` trên host. Muốn xem giới hạn và thống kê, hãy truy cập đúng thư mục cgroup được mount. Đây là hai việc khác với việc tham gia cgroup namespace.
+To find out which cgroup a process actually belongs to, read `/proc/<PID>/cgroup` on the host. To inspect limits and statistics, access the actual mounted cgroup directory. These are distinct from joining a cgroup namespace.
 
-## 5. Xác định cgroup của container
+## 5. Identifying a Container's Cgroup
 
-### 5.1. Đọc /proc/PID/cgroup
+### 5.1. Reading `/proc/PID/cgroup`
 
-Đọc membership cgroup của tiến trình:
+Read the process's cgroup membership:
 
 ```bash
 cat "/proc/$PID/cgroup"
 ```
 
-Trên hệ thống sử dụng cgroup v2 thống nhất, kết quả thường có một dòng dạng:
+On a system using unified cgroup v2, output normally has a single line like:
 
 ```text
 0::/system.slice/docker-<container-id>.scope
 ```
 
-Đường dẫn thực tế phụ thuộc runtime, cgroup driver, rootless mode và cách hệ thống tổ chức service. Trên Kubernetes, có thể thấy các thành phần `kubepods`, QoS class và Pod UID trong đường dẫn.
+The exact path depends on the runtime, cgroup driver, rootless mode, and how the system organizes services. On Kubernetes, you may see `kubepods`, QoS classes, and Pod UIDs in the path.
 
-Trên cgroup v1, một tiến trình có thể có nhiều dòng, mỗi dòng gắn với một controller hoặc nhóm controller, ví dụ `cpu,cpuacct`, `memory` hoặc `pids`. Vì vậy, đừng giả định mọi hệ thống chỉ có một dòng `0::`.
+On cgroup v1, a process may show multiple lines, one per controller or controller group such as `cpu,cpuacct`, `memory`, or `pids`. Do not assume every system has only one `0::` line.
 
-### 5.2. Xác định phiên bản và điểm mount cgroup
+### 5.2. Determining Cgroup Version and Mount Points
 
-Dùng `findmnt` để xem cgroup filesystem được mount ở đâu:
+Use `findmnt` to check where cgroup filesystems are mounted:
 
 ```bash
 findmnt -t cgroup,cgroup2
 ```
 
-- **cgroup v2:** thường có một hierarchy thống nhất, mount tại `/sys/fs/cgroup`, với các tệp như `cpu.max`, `memory.max`, `pids.max`.
-- **cgroup v1:** các controller có thể được mount riêng, chẳng hạn `/sys/fs/cgroup/cpu`, `/sys/fs/cgroup/memory` hoặc các mount kết hợp.
+- **cgroup v2:** typically has one unified hierarchy mounted at `/sys/fs/cgroup`, with files like `cpu.max`, `memory.max`, `pids.max`.
+- **cgroup v1:** controllers may be mounted separately, such as `/sys/fs/cgroup/cpu`, `/sys/fs/cgroup/memory`, or combined mounts.
 
-Có thể kiểm tra controller khả dụng trên cgroup v2:
+Check available controllers on cgroup v2:
 
 ```bash
 cat /sys/fs/cgroup/cgroup.controllers
 ```
 
-Danh sách này cho biết các controller có thể được phân phối cho cgroup con tại vị trí đó. Việc một controller xuất hiện trong danh sách không tự chứng minh nó đã được bật cho mọi cgroup con; cần xem cấu hình hierarchy và các tệp điều khiển tương ứng.
+This list shows controllers that can be distributed to child cgroups at that location. Seeing a controller in this list does not by itself prove it is enabled for every child cgroup; inspect the hierarchy configuration and corresponding control files.
 
-### 5.3. Tìm thư mục cgroup v2 của tiến trình
+### 5.3. Locating a Process's Cgroup v2 Directory
 
-Trên host Linux dùng cgroup v2 với mount tại `/sys/fs/cgroup`, lấy đường dẫn từ dòng có hierarchy ID `0`:
+On a Linux host using cgroup v2 mounted at `/sys/fs/cgroup`, extract the path from the line with hierarchy ID `0`:
 
 ```bash
 CGROUP_PATH=$(awk -F: '$1 == "0" { print $3 }' "/proc/$PID/cgroup")
@@ -286,7 +286,7 @@ printf 'Cgroup directory: %s\n' "$CGROUP_DIR"
 ls -la "$CGROUP_DIR"
 ```
 
-Nếu thư mục tồn tại, có thể đọc các tệp điều khiển và thống kê thường gặp:
+If the directory exists, you can read common control and statistics files:
 
 ```bash
 for file in cgroup.procs cpu.max cpu.stat memory.current memory.max memory.events pids.current pids.max io.stat; do
@@ -297,49 +297,49 @@ for file in cgroup.procs cpu.max cpu.stat memory.current memory.max memory.event
 done
 ```
 
-Đường dẫn trên giả định mount point của cgroup v2 là `/sys/fs/cgroup`. Nếu `findmnt` cho thấy mount point khác, ghép đường dẫn theo mount point thực tế. Nếu đang đọc từ trong container, cgroup namespace hoặc mount namespace có thể làm đường dẫn nhìn thấy khác với đường dẫn trên host; hãy ưu tiên thực hiện bước này từ host.
+The paths above assume the cgroup v2 mount point is `/sys/fs/cgroup`. If `findmnt` shows another mount point, construct the directory path using the actual mount point. If reading from inside a container, a cgroup namespace or mount namespace can make visible paths differ from host paths; prefer performing this step from the host.
 
-## 6. Diễn giải các chỉ số cgroup v2
+## 6. Interpreting Cgroup v2 Metrics
 
-Cgroup v2 cung cấp các tệp điều khiển theo controller. Một số tệp quan trọng:
+Cgroup v2 exposes control files per controller. Several important files:
 
-| Tệp | Ý nghĩa | Cách đọc |
+| File | Meaning | How to Read |
 |---|---|---|
-| `cgroup.procs` | PID thuộc trực tiếp cgroup | Mỗi dòng là một PID theo góc nhìn của namespace liên quan |
-| `cpu.max` | Giới hạn băng thông CPU | Hai giá trị: quota và period; `max` nghĩa là không đặt giới hạn quota ở cgroup đó |
-| `cpu.stat` | Thống kê sử dụng CPU | Có các bộ đếm thời gian và số lần throttling |
-| `memory.current` | Bộ nhớ hiện dùng | Giá trị tính bằng byte |
-| `memory.max` | Giới hạn bộ nhớ | Giá trị byte hoặc `max` |
-| `memory.events` | Sự kiện liên quan memory | Các bộ đếm như `high`, `max`, `oom`, `oom_kill` |
-| `pids.current` | Số task đang thuộc cgroup | Số lượng tiến trình/thread theo cách kernel đếm |
-| `pids.max` | Giới hạn PID/task | Số nguyên hoặc `max` |
-| `io.stat` | Thống kê I/O theo thiết bị | Các bộ đếm đọc, ghi và số thao tác |
+| `cgroup.procs` | PIDs directly in the cgroup | Each line is a PID in the relevant namespace view |
+| `cpu.max` | CPU bandwidth limit | Two values: quota and period; `max` means no quota cap at this cgroup |
+| `cpu.stat` | CPU usage statistics | Includes time counters and throttling counts |
+| `memory.current` | Current memory used | Value in bytes |
+| `memory.max` | Memory limit | Byte value or `max` |
+| `memory.events` | Memory-related events | Counters such as `high`, `max`, `oom`, `oom_kill` |
+| `pids.current` | Tasks currently in the cgroup | Process/thread count as tracked by the kernel |
+| `pids.max` | PID/task limit | Integer or `max` |
+| `io.stat` | Per-device I/O statistics | Read, write, and operation counters |
 
-Ví dụ `cpu.max`:
+Example `cpu.max`:
 
 ```text
 50000 100000
 ```
 
-Quota 50000 microsecond trong period 100000 microsecond tương ứng mức CPU trung bình tối đa bằng một nửa một CPU logic cho cgroup đó. Đây là giới hạn băng thông CPU; cách phân bổ thực tế còn phụ thuộc tải và giới hạn ở các cgroup cha.
+A quota of 50000 microseconds in a 100000-microsecond period corresponds to an average maximum CPU of half a logical CPU for that cgroup. This is a CPU bandwidth limit; actual allocation also depends on load and limits on parent cgroups.
 
-Ví dụ `memory.max`:
+Example `memory.max`:
 
 ```text
 268435456
 ```
 
-Giá trị này tương đương 256 MiB. Nếu là `max`, cgroup đó không có giới hạn cứng memory được đặt tại chính cấp này; cgroup cha vẫn có thể áp dụng giới hạn.
+This value equals 256 MiB. If it says `max`, that cgroup has no hard memory limit set at this exact level; parent cgroups may still enforce a limit.
 
-`memory.current` cho biết mức bộ nhớ hiện dùng tại thời điểm đọc. `memory.events` giúp nhận biết đã có sự kiện chạm ngưỡng hoặc OOM hay chưa. Cần đọc cùng các chỉ số ở cgroup cha và số liệu của container để hiểu tác động thực tế.
+`memory.current` reports memory used at the moment of inspection. `memory.events` helps determine whether thresholds or OOM events have been hit. Read these alongside parent cgroup metrics and container stats to understand actual impact.
 
-`pids.max` giới hạn số task mà cgroup được phép tạo. Nếu ứng dụng gặp lỗi tạo tiến trình hoặc thread, so sánh `pids.current` với `pids.max` và xem log để xác định có chạm giới hạn hay không.
+`pids.max` caps the number of tasks a cgroup may create. If an application fails to create processes or threads, compare `pids.current` against `pids.max` and check logs to see if the limit was reached.
 
-Các giới hạn có thể được áp dụng ở nhiều cấp trong cây cgroup. Một container có thể có giới hạn riêng, đồng thời chịu giới hạn của cgroup cha như slice của systemd hoặc nhóm Pod. Giá trị đọc tại một thư mục không nhất thiết mô tả toàn bộ ràng buộc kế thừa từ các cấp phía trên.
+Limits can apply at multiple levels of the cgroup tree. A container can have its own limits while also being subject to parent cgroup limits such as a systemd slice or Pod group. Values read in a single directory do not necessarily reflect all constraints inherited from upper levels.
 
-## 7. Đọc cgroup v1
+## 7. Reading Cgroup v1
 
-Trên hệ thống cgroup v1, `/proc/<PID>/cgroup` có thể trả về nhiều dòng:
+On cgroup v1 systems, `/proc/<PID>/cgroup` can return multiple lines:
 
 ```text
 5:cpu,cpuacct:/docker/<container-id>
@@ -347,55 +347,55 @@ Trên hệ thống cgroup v1, `/proc/<PID>/cgroup` có thể trả về nhiều 
 3:pids:/docker/<container-id>
 ```
 
-Đường dẫn ví dụ chỉ minh họa. Cần đối chiếu controller với mount point tương ứng từ `findmnt -t cgroup`.
+Example paths are illustrative only. Match each controller against its corresponding mount point from `findmnt -t cgroup`.
 
-Các tệp thường gặp ở cgroup v1 có tên khác cgroup v2:
+Common cgroup v1 files use different names from cgroup v2:
 
-| Tài nguyên | Tệp cgroup v1 thường gặp | Ý nghĩa |
+| Resource | Common Cgroup v1 Files | Meaning |
 |---|---|---|
-| CPU | `cpu.cfs_quota_us`, `cpu.cfs_period_us` | Quota và chu kỳ CPU |
-| CPU usage | `cpuacct.usage` | Thời gian CPU đã sử dụng, thường tính bằng nanosecond |
-| Memory | `memory.usage_in_bytes` | Bộ nhớ đang sử dụng |
-| Memory limit | `memory.limit_in_bytes` | Giới hạn bộ nhớ |
-| Memory events | `memory.failcnt` | Số lần chạm giới hạn theo cơ chế controller |
-| PIDs | `pids.current`, `pids.max` | Số task hiện tại và giới hạn |
+| CPU | `cpu.cfs_quota_us`, `cpu.cfs_period_us` | CPU quota and period |
+| CPU usage | `cpuacct.usage` | CPU time consumed, typically in nanoseconds |
+| Memory | `memory.usage_in_bytes` | Memory currently in use |
+| Memory limit | `memory.limit_in_bytes` | Memory limit |
+| Memory events | `memory.failcnt` | Number of limit hits per controller mechanism |
+| PIDs | `pids.current`, `pids.max` | Current task count and limit |
 
-Ví dụ, nếu controller memory được mount tại `/sys/fs/cgroup/memory`, thư mục cgroup của tiến trình có thể nằm dưới đường dẫn tương ứng với phần path trong dòng `memory` của `/proc/<PID>/cgroup`. Đọc `memory.usage_in_bytes` và `memory.limit_in_bytes` tại thư mục đó để xem mức dùng và giới hạn.
+For example, if the `memory` controller is mounted at `/sys/fs/cgroup/memory`, the process's cgroup directory resides under the path matching the `memory` line in `/proc/<PID>/cgroup`. Read `memory.usage_in_bytes` and `memory.limit_in_bytes` there to inspect usage and limits.
 
-Không nên áp dụng lệnh đọc cgroup v2 cho hệ thống v1. Trước tiên xác định phiên bản và mount point, sau đó đọc đúng bộ tệp của controller.
+Do not apply cgroup v2 inspection commands to a v1 system. Identify the version and mount points first, then read the corresponding controller files.
 
-## 8. Đối chiếu cấu hình Docker với trạng thái kernel
+## 8. Cross-Checking Docker Configuration with Kernel State
 
-`docker inspect` cho biết cấu hình container mà Docker Engine lưu trữ. Các tệp cgroup cho biết trạng thái kernel đang áp dụng. Hai nguồn thông tin bổ sung cho nhau.
+`docker inspect` shows the container configuration stored by Docker Engine. Cgroup files show the state enforced by the kernel. Both sources complement each other.
 
-Xem PID, trạng thái và cấu hình giới hạn Docker:
+View PID, status, and Docker limit configuration:
 
 ```bash
 docker inspect --format 'PID={{.State.Pid}} Status={{.State.Status}} Memory={{.HostConfig.Memory}} NanoCpus={{.HostConfig.NanoCpus}} CpuQuota={{.HostConfig.CpuQuota}} CpuPeriod={{.HostConfig.CpuPeriod}} PidsLimit={{.HostConfig.PidsLimit}}' "$CONTAINER"
 ```
 
-Xem mức sử dụng hiện tại:
+View current usage:
 
 ```bash
 docker stats --no-stream "$CONTAINER"
 ```
 
-So sánh các thông tin này với `cpu.max`, `memory.max`, `pids.max` và thống kê tương ứng trong cgroup. Cấu hình Docker cho biết giới hạn yêu cầu hoặc cấu hình ở lớp engine; cgroup cho thấy giới hạn ở cấp kernel và có thể chịu ảnh hưởng từ cgroup cha, controller khả dụng và cấu hình host.
+Compare these values against `cpu.max`, `memory.max`, `pids.max`, and corresponding cgroup statistics. Docker configuration shows the requested or engine-level limit; cgroups show the kernel-level limit, which can be influenced by parent cgroups, available controllers, and host configuration.
 
-Nếu giá trị không giống nhau, kiểm tra phiên bản cgroup, cgroup driver, giới hạn ở cấp cha, chế độ rootless và các chính sách của nền tảng. Không kết luận rằng runtime bỏ qua giới hạn chỉ dựa trên một trường đơn lẻ.
+If values do not match, check the cgroup version, cgroup driver, parent-level limits, rootless mode, and platform policies. Do not conclude the runtime ignored a limit based on a single field alone.
 
-## 9. Quy trình quan sát tổng hợp trên Linux host
+## 9. End-to-End Inspection Workflow on a Linux Host
 
-Có thể dùng trình tự sau khi điều tra một container đang chạy:
+You can follow this sequence when investigating a running container:
 
-**Bước 1: Xác nhận Docker context và container.**
+**Step 1: Verify the Docker context and container.**
 
 ```bash
 docker context show
 docker ps --filter "name=web-demo"
 ```
 
-**Bước 2: Lấy host PID.**
+**Step 2: Obtain the host PID.**
 
 ```bash
 CONTAINER=web-demo
@@ -403,16 +403,16 @@ PID=$(docker inspect --format '{{.State.Pid}}' "$CONTAINER")
 printf 'PID=%s\n' "$PID"
 ```
 
-Nếu PID bằng `0`, container không có tiến trình đang chạy. Dừng quy trình quan sát process namespace tại đây.
+If PID equals `0`, the container has no running process. Stop the process namespace inspection workflow here.
 
-**Bước 3: Kiểm tra PID và namespace.**
+**Step 3: Check PID and namespaces.**
 
 ```bash
 grep -E '^(Name|Pid|PPid|NSpid):' "/proc/$PID/status"
 sudo lsns -p "$PID"
 ```
 
-**Bước 4: Đối chiếu namespace với host.**
+**Step 4: Compare namespaces against the host.**
 
 ```bash
 for ns in ipc mnt net pid user uts; do
@@ -423,78 +423,77 @@ for ns in ipc mnt net pid user uts; do
 done
 ```
 
-**Bước 5: Kiểm tra network hoặc mount namespace nếu cần.**
+**Step 5: Inspect network or mount namespaces if needed.**
 
 ```bash
 sudo nsenter --target "$PID" --net ip address
 sudo nsenter --target "$PID" --mount findmnt
 ```
 
-**Bước 6: Xác định cgroup và giới hạn tài nguyên.**
+**Step 6: Identify the cgroup and resource limits.**
 
 ```bash
 cat "/proc/$PID/cgroup"
 findmnt -t cgroup,cgroup2
 ```
 
-Nếu hệ thống dùng cgroup v2, xác định thư mục cgroup theo đường dẫn và đọc các tệp `cpu.max`, `memory.current`, `memory.max`, `pids.current`, `pids.max` và `io.stat`.
+If the system uses cgroup v2, locate the cgroup directory from the path and read `cpu.max`, `memory.current`, `memory.max`, `pids.current`, `pids.max`, and `io.stat`.
 
-**Bước 7: Đối chiếu với Docker.**
+**Step 7: Cross-check with Docker.**
 
 ```bash
 docker inspect --format '{{json .HostConfig.Resources}}' "$CONTAINER"
 docker stats --no-stream "$CONTAINER"
 ```
 
-Ghi lại PID host, namespace inode, cgroup path, giới hạn và số liệu tại thời điểm quan sát. Các giá trị usage thay đổi theo tải nên cần ghi thời điểm khi so sánh nhiều lần.
+Record the host PID, namespace inodes, cgroup path, limits, and metrics at the time of inspection. Usage values fluctuate with load, so note timestamps when comparing across multiple checks.
 
-## 10. Một số khác biệt khi dùng containerd, Kubernetes và Docker Desktop
+## 10. Differences with containerd, Kubernetes, and Docker Desktop
 
-Các công cụ Docker là ví dụ thuận tiện, nhưng cách xác định tiến trình có thể khác ở những nền tảng khác.
+Docker tools are convenient examples, yet locating processes can differ on other platforms.
 
-**Containerd hoặc CRI-O:** dùng công cụ quản lý tương ứng để tìm container ID và host PID của task. Sau đó, vẫn có thể đọc `/proc/<PID>/ns/`, `/proc/<PID>/cgroup`, dùng `lsns`, `nsenter` và kiểm tra cgroup filesystem. Đường dẫn cgroup có thể chứa container ID hoặc thông tin Pod.
+**Containerd or CRI-O:** use the corresponding management tool to find the container ID and the task's host PID. Afterward, you can still inspect `/proc/<PID>/ns/`, `/proc/<PID>/cgroup`, use `lsns`, `nsenter`, and inspect the cgroup filesystem. Cgroup paths may contain the container ID or Pod info.
 
-**Kubernetes:** tiến trình container chạy trên node. Khi điều tra, cần truy cập đúng node chứa Pod và container. Cgroup path có thể chứa `kubepods.slice`, QoS class hoặc Pod UID. Các container trong cùng Pod thường chia sẻ một số namespace, đặc biệt là network namespace, tùy cấu hình runtime và nền tảng.
+**Kubernetes:** container processes run on a node. When investigating, access the exact node hosting the Pod and container. The cgroup path may contain `kubepods.slice`, QoS classes, or the Pod UID. Containers in the same Pod typically share certain namespaces, notably the network namespace, depending on runtime and platform setup.
 
-**Docker Desktop trên Windows hoặc macOS:** container Linux thường chạy trong một Linux VM backend. `/proc` và `/sys/fs/cgroup` mà runtime sử dụng thuộc môi trường Linux đó. Các lệnh Linux cần chạy trong môi trường backend hoặc qua công cụ truy cập phù hợp; PID từ VM không thể tra trực tiếp trong process table của Windows/macOS.
+**Docker Desktop on Windows or macOS:** Linux containers usually run inside a Linux VM backend. The `/proc` and `/sys/fs/cgroup` used by the runtime belong to that Linux environment. Linux commands must be run inside the backend environment or via suitable access tools; PIDs from the VM cannot be looked up directly in the Windows/macOS process table.
 
-**Rootless container:** runtime chạy dưới user không đặc quyền và cgroup có thể nằm trong cây user slice của systemd. Quyền đọc một số namespace hoặc tệp cgroup có thể bị hạn chế. Việc không đọc được một tệp không chứng minh controller không hoạt động; hãy kiểm tra quyền truy cập, mount point và cấu hình rootless.
+**Rootless containers:** the runtime runs under an unprivileged user and cgroups may sit inside systemd's user slice tree. Read access to some namespaces or cgroup files may be restricted. Failing to read a file does not prove a controller is inactive; inspect permissions, mount points, and rootless configuration.
 
-## 11. Những lỗi thường gặp khi quan sát
+## 11. Common Pitfalls When Observing
 
-**Không tìm thấy `/proc/<PID>`.** Container có thể đã dừng hoặc PID đã thay đổi sau khi restart. Lấy lại `State.Pid` và kiểm tra trạng thái ngay trước khi đọc.
+**`/proc/<PID>` not found.** The container may have stopped or its PID changed after a restart. Re-fetch `State.Pid` and check status immediately before reading.
 
-**Không có quyền đọc namespace hoặc cgroup.** Một số thao tác cần root hoặc capability phù hợp. Dùng quyền quản trị trên đúng Linux host và tuân thủ chính sách vận hành của môi trường.
+**Permission denied reading namespaces or cgroups.** Some operations require root or appropriate capabilities. Use administrative privileges on the right Linux host and follow environment operational policies.
 
-**Không thấy network namespace trong `ip netns list`.** Công cụ này thường liệt kê các network namespace được đặt tên và đăng ký dưới thư mục netns. Container runtime có thể tạo namespace không có tên theo cách đó. Dùng `lsns -t net` hoặc `/proc/<PID>/ns/net` để quan sát namespace gắn với tiến trình.
+**Network namespace missing from `ip netns list`.** This tool typically lists named network namespaces registered under the netns directory. Container runtimes may create unnamed namespaces instead. Use `lsns -t net` or `/proc/<PID>/ns/net` to observe process-attached namespaces.
 
-**Cgroup path không khớp thư mục dự đoán.** Kiểm tra `findmnt`, phiên bản cgroup, cgroup driver, rootless mode và namespace của tiến trình đang đọc. Không giả định mọi runtime dùng đường dẫn `/docker/<id>`.
+**Cgroup path does not match predicted directory.** Check `findmnt`, cgroup version, cgroup driver, rootless mode, and the reading process's namespace. Do not assume every runtime uses `/docker/<id>`.
 
-**Không có tệp `cpu.max` hoặc `memory.max`.** Đây có thể là hệ thống cgroup v1, controller chưa được bật, mount point khác hoặc controller không khả dụng. Xác định cấu hình trước khi tìm tệp tương ứng.
+**No `cpu.max` or `memory.max` file.** The system may use cgroup v1, have the controller disabled, use another mount point, or lack controller support. Identify the configuration before searching for those files.
 
-**PID trong container khác PID host.** Đây là hành vi bình thường của PID namespace. Đối chiếu trường `NSpid` trong `/proc/<PID>/status`.
+**PID in container differs from host PID.** This is normal PID namespace behavior. Cross-check the `NSpid` field in `/proc/<PID>/status`.
 
-**Kết quả `nsenter` khác với góc nhìn trong container.** Kiểm tra những namespace đã yêu cầu tham gia, cách mount procfs, quyền user namespace và tiến trình đích. `nsenter` chỉ tham gia các namespace được chỉ định.
+**`nsenter` output differs from the view inside the container.** Check which namespaces were requested, how procfs is mounted, user namespace privileges, and the target process. `nsenter` joins only the specified namespaces.
 
-**Không tìm thấy namespace riêng cho một loại tài nguyên.** Container có thể đang chia sẻ namespace đó với host hoặc container khác. So sánh inode với tiến trình tham chiếu và kiểm tra cấu hình thực tế.
+**No dedicated namespace found for a resource type.** The container may be sharing that namespace with the host or another container. Compare inodes with a reference process and inspect actual configuration.
 
-## 12. Nguyên tắc vận hành an toàn
+## 12. Safe Operational Principles
 
-Các bước quan sát trong bài chủ yếu là đọc thông tin, nhưng quyền truy cập vào Docker daemon và namespace của host có mức ảnh hưởng lớn. Khi điều tra:
+Observation steps in this article are primarily read-only, yet access to the Docker daemon and host namespaces carries major impact. During investigations:
 
-- Xác định đúng Docker context và Linux host trước khi dùng PID.
-- Dùng quyền root tối thiểu cần thiết và chỉ trên host được phép quản trị.
-- Ưu tiên lệnh đọc trạng thái; không ghi vào các tệp điều khiển cgroup trong một buổi kiểm tra thông thường.
-- Không dùng `nsenter` để chạy lệnh thay đổi mạng, mount hoặc tiến trình nếu mục tiêu chỉ là quan sát.
-- Không suy luận rằng label, tên container hoặc namespace inode tự nó chứng minh mức an toàn.
-- Ghi lại thời điểm, container ID, PID host và cgroup path để kết quả có thể đối chiếu.
-- Khi container restart, lấy lại PID vì tiến trình mới có thể mang PID host khác.
+- Verify the correct Docker context and Linux host before using any PID.
+- Use the minimum required root privileges and only on hosts you are authorized to administer.
+- Prefer read-only status commands; do not write to cgroup control files during routine inspections.
+- Do not use `nsenter` to run commands that modify networking, mounts, or processes if the goal is solely observation.
+- Do not infer that labels, container names, or namespace inodes by themselves prove security.
+- Record the timestamp, container ID, host PID, and cgroup path so findings can be correlated.
+- When a container restarts, re-fetch its PID because the new process may receive a different host PID.
 
-Đọc được namespace và cgroup giúp hiểu cấu hình thực tế, nhưng đánh giá bảo mật còn cần xem capabilities, seccomp, LSM, mount, user mapping, quyền truy cập Docker socket và phiên bản kernel.
+Inspecting namespaces and cgroups clarifies actual runtime configuration, while security assessment still requires reviewing capabilities, seccomp, LSMs, mounts, user mappings, Docker socket permissions, and kernel version.
 
-## 13. Kết luận
+## 13. Conclusion
 
-Từ Linux host, có thể quan sát namespace của container bằng `lsns` và các liên kết `/proc/<PID>/ns`, xác định PID theo các cấp qua `/proc/<PID>/status`, rồi đọc membership và giới hạn tài nguyên qua `/proc/<PID>/cgroup` cùng cgroup filesystem. `nsenter` hỗ trợ kiểm tra network, mount và PID namespace trong góc nhìn của tiến trình container.
+From a Linux host, you can inspect a container's namespaces using `lsns` and `/proc/<PID>/ns` links, trace multi-level PIDs via `/proc/<PID>/status`, and read resource membership and limits via `/proc/<PID>/cgroup` alongside the cgroup filesystem. `nsenter` supports inspecting network, mount, and PID namespaces from the container process's perspective.
 
-Hãy bắt đầu bằng việc xác định đúng host PID, xác minh namespace inode, xác định phiên bản cgroup và đọc đúng các tệp điều khiển. Khi đối chiếu thông tin từ Docker với trạng thái kernel, người vận hành có thể hiểu rõ container đang được cô lập và giới hạn như thế nào, từ đó điều tra sự cố và quản lý tài nguyên chính xác hơn.
-
+Start by identifying the right host PID, verifying namespace inodes, determining the cgroup version, and reading the appropriate control files. By cross-checking Docker metadata against kernel state, operators can understand exactly how a container is isolated and constrained, enabling more accurate incident investigation and resource management.

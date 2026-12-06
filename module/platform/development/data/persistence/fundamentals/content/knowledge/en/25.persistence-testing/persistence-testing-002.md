@@ -1,16 +1,16 @@
-# Giới hạn của mock Repository trong chứng minh tính đúng đắn dữ liệu
+# Limitations of Repository Mocks in Proving Data Correctness
 
-Trong chương **Kiểm thử lưu trữ** của module **DATA_PERSISTENCE_FUNDAMENTALS**, một sai lầm dễ mắc phải là viết một unit test sử dụng `mock(Repository.class)`, thấy test xanh và kết luận rằng thao tác lưu dữ liệu đã **đúng, nguyên tử và an toàn khi nhiều người cùng sử dụng**. Mock là công cụ hữu ích, nhưng những kết luận ấy vượt quá phạm vi điều mà mock đã thực sự kiểm chứng.
+In the **Persistence Testing** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module, a common mistake is writing a unit test using `mock(Repository.class)`, seeing it turn green, and concluding that the data persistence operation is **correct, atomic, and safe under concurrent usage**. Mocks are useful tools, but those conclusions go far beyond what a mock actually verifies.
 
-Một repository Java nằm giữa **logic ứng dụng** và **cơ chế lưu trữ có trạng thái**: constraint, transaction, isolation, khóa, thứ tự thực thi, SQL dialect, JDBC driver, ORM mapping và lỗi ở các ranh giới mạng. Khi thay repository bằng một đối tượng trả về dữ liệu do test định sẵn, nhiều cơ chế quan trọng trong danh sách đó **không còn được chạy**. Test vẫn có giá trị để kiểm tra quyết định của service, nhưng không thể dùng riêng nó làm bằng chứng tính đúng đắn của persistence.
+A Java repository sits between **application logic** and a **stateful storage engine**: constraints, transactions, isolation, locks, execution order, SQL dialect, JDBC driver, ORM mapping, and failures at network boundaries. When replacing a repository with an object returning test-defined data, many critical mechanisms on that list **are no longer executed**. The test remains valuable for checking service decisions, but it cannot be used on its own as proof of persistence correctness.
 
-Bài học này hướng dẫn xác định **ranh giới bằng chứng** của mock, xây dựng các phép thử bổ sung với database thực, thiết kế tình huống cạnh tranh và sự cố có kiểm soát, rồi kết hợp chúng thành chiến lược kiểm thử cho ứng dụng Java. Ví dụ chủ yếu dùng JDBC, Spring, JPA/Hibernate và PostgreSQL; các yêu cầu phiên bản cụ thể cần được đối chiếu với stack đang sử dụng.
+This lesson guides you in identifying the **evidence boundary** of mocks, building complementary tests against a real database, designing controlled concurrency and failure scenarios, and combining them into a testing strategy for Java applications. Examples primarily use JDBC, Spring, JPA/Hibernate, and PostgreSQL; specific version requirements should be checked against your stack.
 
-> **Nguyên tắc:** Test chỉ chứng minh một thuộc tính trong **mô hình và điều kiện mà test thực thi**. Nếu database không tham gia test, không được suy ra từ kết quả ấy rằng database đã thực thi đúng constraint, transaction hoặc isolation.
+> **Principle:** A test only proves a property under **the model and conditions the test executes**. If the database does not participate in the test, you must not infer from its result that the database properly enforced constraints, transactions, or isolation.
 
-## 1. Repository là ranh giới abstraction, không phải bản sao database
+## 1. A Repository Is an Abstraction Boundary, Not a Database Copy
 
-Xét một ứng dụng đăng ký khách hàng:
+Consider a customer registration application:
 
 ```mermaid
 flowchart TD
@@ -22,31 +22,31 @@ flowchart TD
     B -. "Unit test" .-> M["Mock CustomerRepository"]
 ```
 
-Ở production, `CustomerRepository` có thể chạy một câu `INSERT`, dịch exception từ JDBC, tham gia một transaction và nhận lỗi unique constraint. Trong unit test, Mockito có thể trả một `Customer` giả lập ngay khi `save()` được gọi, **không kết nối tới DB và không biết một email nào đã tồn tại**.
+In production, `CustomerRepository` might run an `INSERT` statement, translate JDBC exceptions, participate in a transaction, and receive a unique constraint error. In a unit test, Mockito might return a simulated `Customer` as soon as `save()` is called, **without connecting to a DB and without knowing whether an email already exists**.
 
-### 1.1. Bốn cấp độ kiểm tra khác nhau
+### 1.1. Four distinct levels of verification
 
-| Loại test | Tài nguyên thực sự được chạy | Có thể kiểm tra tốt | Điều không tự chứng minh |
+| Test Type | What Actually Runs | What It Tests Well | What It Does Not Automatically Prove |
 | --- | --- | --- | --- |
-| **Unit test với mock Repository** | Service, domain logic, mock | Rẽ nhánh, validate đầu vào, hợp đồng gọi repository, mapping lỗi đã mô phỏng | SQL, constraint, transaction, isolation, JDBC/ORM, dữ liệu bền vững |
-| **Unit test với in-memory fake Repository** | Service và một store mô phỏng | Các luồng CRUD cơ bản, state machine đơn giản, một số invariant do fake cài đặt | Database thật có cùng MVCC, locking, unique/FK, concurrency và failure semantics |
-| **Integration test với database thật** | Adapter, driver, DB, migration và transaction | DDL, SQL, constraints, commit/rollback, query mapping, khóa/isolation trong trường hợp thử | Toàn bộ topology production, outage dài, cache/broker/replica, mọi lịch chạy đồng thời |
-| **System/fault/recovery test** | Nhiều thành phần thực hoặc mô phỏng lỗi có kiểm soát | Hành vi xuyên dịch vụ, retry, crash window, failover, restore, phân phối sự kiện | Một chứng minh hình thức cho mọi trạng thái có thể xảy ra |
+| **Unit test with mock Repository** | Service, domain logic, mock | Branching, input validation, repository call contracts, simulated error mapping | SQL, constraints, transactions, isolation, JDBC/ORM, durable data |
+| **Unit test with in-memory fake Repository** | Service and a simulated store | Basic CRUD flows, simple state machines, invariants implemented by the fake | Real database having the same MVCC, locking, unique/FK, concurrency, and failure semantics |
+| **Integration test with real database** | Adapter, driver, DB, migrations, and transactions | DDL, SQL, constraints, commit/rollback, query mapping, locks/isolation in tested cases | Full production topology, prolonged outages, cache/broker/replica, all concurrent schedules |
+| **System/fault/recovery test** | Multiple real components or controlled fault simulation | Cross-service behavior, retries, crash windows, failover, restore, event delivery | A formal proof for every possible state |
 
-Không có yêu cầu rằng mọi test phải dùng database: **dùng đúng cấp độ cho đúng câu hỏi** giúp test vừa nhanh vừa có bằng chứng phù hợp. Sai lầm là lấy kết quả của cấp độ đầu tiên để kết luận các thuộc tính vốn chỉ được thực thi ở cấp độ sau.
+There is no requirement that every test must hit a database: **using the right level for the right question** keeps tests both fast and backed by appropriate evidence. The mistake is taking results from the first level to conclude properties that are only enforced at later levels.
 
-### 1.2. Mock, stub, fake và spy không giống nhau
+### 1.2. Mock, stub, fake, and spy are not the same
 
-- **Stub:** cung cấp câu trả lời dựng sẵn cho một lời gọi, chẳng hạn `findByEmail()` trả `Optional.empty()`.
-- **Mock:** cho phép cấu hình phản hồi và xác minh tương tác, ví dụ `verify(repository).save(...)`.
-- **Fake:** cài đặt repository đơn giản, có thể lưu trong `Map` để dùng ở test, nhưng vẫn là **một mô hình riêng** của persistence.
-- **Spy:** bọc đối tượng thật hoặc fake để quan sát/điều chỉnh một số lời gọi; điều này không tự thêm bảo đảm database.
+- **Stub:** provides canned answers for a call, such as `findByEmail()` returning `Optional.empty()`.
+- **Mock:** allows configuring responses and verifying interactions, e.g., `verify(repository).save(...)`.
+- **Fake:** a simplified repository implementation, perhaps backed by a `Map` for testing, yet still **a separate model** of persistence.
+- **Spy:** wraps a real object or fake to observe/override certain calls; this does not automatically add database guarantees.
 
-Trong thực tế, thư viện Mockito cho phép dùng cùng một mock để stub và verify. Việc phân biệt thuật ngữ quan trọng ở **nội dung bằng chứng**, không phải tên hàm khởi tạo của thư viện.
+In practice, the Mockito library lets you use the same mock to both stub and verify. Distinguishing the terms matters for **the substance of the evidence**, not the library's factory method name.
 
-## 2. Mock kiểm tra chính xác điều gì?
+## 2. What Exactly Does a Mock Test?
 
-Một service đơn giản:
+A simple service:
 
 ```java
 public final class RegistrationService {
@@ -68,7 +68,7 @@ public final class RegistrationService {
 }
 ```
 
-Với Mockito và JUnit 5, một unit test có thể minh họa:
+With Mockito and JUnit 5, a unit test can illustrate:
 
 ```java
 @Test
@@ -93,40 +93,40 @@ void rejectEmailWhenRepositoryReportsItExists() {
 }
 ```
 
-Các kiểu `CustomerRepository`, `Customer`, `EmailAlreadyUsedException` là abstraction do bài học giả định; imports và setup dự án được lược bớt. Hai test chứng minh những điều hữu ích:
+The types `CustomerRepository`, `Customer`, and `EmailAlreadyUsedException` are abstractions assumed by the lesson; imports and project setup are omitted. The two tests prove useful things:
 
-1. Service không gọi repository với đầu vào email trống.
-2. **Nếu** repository báo email đã có, service từ chối và không gọi `save()`.
+1. The service does not call the repository on a blank email input.
+2. **If** the repository reports that the email exists, the service rejects it and does not call `save()`.
 
-Nhưng hai test **không chứng minh** rằng query `existsByEmail` hoạt động, bảng có unique constraint, hai request đồng thời không tạo trùng hay `save()` commit thành công. Tất cả những thứ ấy thuộc phần **không được chạy** trong unit test.
+However, the two tests **do not prove** that the `existsByEmail` query works, that the table has a unique constraint, that two concurrent requests will not create duplicates, or that `save()` commits successfully. All of those belong to the part **not executed** in the unit test.
 
-### 2.1. `verify(save)` không phải bằng chứng đã ghi bền vững
+### 2.1. `verify(save)` is not proof of durable persistence
 
 ```java
 verify(repository).save(any(Customer.class));
 ```
 
-Lệnh trên chỉ kiểm tra có một tương tác với đối tượng mock. Nó không xác nhận:
+That statement only checks that an interaction occurred with the mock object. It does not confirm:
 
-- Câu SQL được gửi tới DB;
-- Transaction đã commit;
-- Các cột bắt buộc có giá trị hợp lệ;
-- FK/unique/check constraints được tôn trọng;
-- Giá trị đọc lại sau commit bằng giá trị đã ghi;
-- Dữ liệu vẫn tồn tại sau khi ứng dụng hoặc database khởi động lại.
+- The SQL statement sent to the DB;
+- That the transaction committed;
+- That required columns hold valid values;
+- That FK/unique/check constraints were respected;
+- That the value read back after commit equals the written value;
+- That the data survives an application or database restart.
 
-**Interaction correctness** (gọi đúng collaborator) và **data correctness** (dữ liệu giữ đúng bất biến qua commit, rollback và concurrency) có liên quan nhưng không thay thế nhau.
+**Interaction correctness** (calling the right collaborator) and **data correctness** (data preserving invariants across commits, rollbacks, and concurrency) are related, but neither replaces the other.
 
-## 3. Phản ví dụ: kiểm tra rồi chèn không ngăn được đăng ký trùng
+## 3. Counterexample: Check-Then-Insert Does Not Prevent Duplicate Registrations
 
-Giả sử yêu cầu nghiệp vụ là: **mỗi email chuẩn hóa chỉ thuộc tối đa một tài khoản**. Service ở trên dùng:
+Suppose the business requirement is: **each normalized email belongs to at most one account**. The service above uses:
 
 ```text
 if repository.existsByEmail(email) == false:
     repository.save(new Customer(email))
 ```
 
-Mock có thể cho tất cả các test tuần tự đi qua. Nhưng trong production, hai request cạnh tranh:
+Mocks can let every sequential test pass. But in production, two competing requests:
 
 ```mermaid
 sequenceDiagram
@@ -137,14 +137,14 @@ sequenceDiagram
     B->>DB: SELECT EXISTS email → false
     A->>DB: INSERT email
     B->>DB: INSERT email
-    Note over DB: Không có UNIQUE: có thể tạo 2 hàng
+    Note over DB: Without UNIQUE: can create 2 rows
 ```
 
-Vì hai bước `SELECT` và `INSERT` **không nguyên tử**, kết quả kiểm tra của A đã cũ khi B chèn. `synchronized` trong một instance Java cũng không nhất thiết bảo vệ được nhiều instance hoặc một batch job ghi trực tiếp.
+Because `SELECT` and `INSERT` are **not atomic**, A's check result is stale by the time B inserts. Even `synchronized` in a single Java instance does not protect across multiple instances or a batch job writing directly.
 
-### 3.1. Database constraint là rào bảo vệ cuối cùng
+### 3.1. Database constraints are the final line of defense
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE customers (
@@ -154,43 +154,43 @@ CREATE TABLE customers (
 );
 ```
 
-Ràng buộc `UNIQUE` thực thi ở DB trong các lịch chạy đồng thời mà ứng dụng phải hỗ trợ. Khi hai transaction cạnh tranh insert cùng giá trị, một lần insert có thể thành công còn lần kia gặp xung đột unique (trong PostgreSQL thường là SQLSTATE `23505`) sau khi những điều kiện chờ/commit liên quan được giải quyết.
+The `UNIQUE` constraint executes inside the DB across concurrent schedules that the application must support. When two transactions compete to insert the same value, one insert can succeed while the other hits a unique conflict (in PostgreSQL, typically SQLSTATE `23505`) once relevant wait/commit conditions resolve.
 
-Lưu ý: ví dụ sử dụng `email_normalized` do ứng dụng chuẩn hóa; **không tự giả định chuyển lowercase là chuẩn email đúng cho mọi sản phẩm**. Quy tắc chuẩn hóa, collation, ký tự Unicode, case sensitivity và NULL semantics cần được xác định rõ cùng schema, không chỉ viết test bằng một email ASCII.
+Note: the example uses `email_normalized` normalized by the application; **do not assume lowercasing is the right email normalization for every product**. Normalization rules, collations, Unicode characters, case sensitivity, and NULL semantics must be clearly defined alongside the schema, rather than only testing with an ASCII email.
 
-### 3.2. Bắt unique violation là một phần của nghiệp vụ
+### 3.2. Catching unique violations is part of business logic
 
-Service có thể giữ `existsByEmail` để trả lỗi sớm, nhưng vẫn phải xử lý **lỗi unique từ DB** như tình huống cạnh tranh hợp lệ, thay vì coi đó là lỗi nội bộ không thể xảy ra. Khi dùng adapter, hãy ánh xạ **constraint đã biết trong ngữ cảnh thao tác** sang một mã lỗi nghiệp vụ phù hợp; không chuyển mọi `DataIntegrityViolationException` thành `"Email đã tồn tại"`.
+The service can keep `existsByEmail` to fail fast, yet still must handle **unique errors from the DB** as valid concurrency outcomes rather than treating them as impossible internal errors. In the adapter, map a **known constraint in the operation's context** to an appropriate business error code; do not turn every `DataIntegrityViolationException` into `"Email already exists"`.
 
-Đôi khi chính sách bảo mật không cho phép API tiết lộ email đã đăng ký. Một lỗi DB unique vẫn cần được xử lý, nhưng **thông báo công khai** có thể phải dùng cách diễn đạt không giúp dò tài khoản.
+Sometimes security policy prohibits the API from disclosing whether an email is already registered. A DB unique error still needs to be handled, but **the public message** may need wording that prevents account enumeration.
 
-### 3.3. Bằng chứng cần chia thành hai test
+### 3.3. Evidence should be split into two tests
 
-| Phép thử | Kết luận hợp lệ |
+| Test | Valid Conclusion |
 | --- | --- |
-| Mockito stub `existsByEmail=true` rồi kiểm tra exception | Service xử lý kết quả “đã tồn tại” đúng theo nhánh dự kiến |
-| Hai kết nối DB thật cùng insert email, xác minh constraint và số hàng | Schema/DB đang ngăn trùng trong kịch bản cạnh tranh đã thử |
+| Mockito stubs `existsByEmail=true` then checks exception | Service handles the “already exists” result along the expected branch |
+| Two real DB connections concurrently insert the same email, verifying constraint and row count | Schema/DB prevents duplicates in the tested concurrency scenario |
 
-Không cần bỏ test đầu. **Giữ cả hai**, vì một test bảo vệ policy service còn test kia bảo vệ invariant ở tầng lưu trữ.
+There is no need to discard the first test. **Keep both**, as one protects service policy while the other protects the invariant at the persistence layer.
 
-## 4. Những bất biến do schema bảo vệ mà mock không chạy
+## 4. Schema-Protected Invariants That Mocks Do Not Run
 
-Một `Map` fake có thể được viết để từ chối khóa trùng, nhưng nó không tự thực hiện đầy đủ semantics của PostgreSQL. Những điểm khác biệt thường xuất hiện ở:
+A fake `Map` can be written to reject duplicate keys, yet it does not automatically implement full PostgreSQL semantics. Differences commonly appear in:
 
-| Cơ chế database | Ví dụ bất biến | Mock có thể bỏ sót điều gì? |
+| Database Mechanism | Example Invariant | What Can a Mock Miss? |
 | --- | --- | --- |
-| **Primary key / unique** | Không có hai đơn với cùng mã | Cạnh tranh ghi, NULL/collation/case normalization, constraint được áp dụng ở thời điểm nào |
-| **Foreign key** | Không có địa chỉ tham chiếu customer không tồn tại | Thứ tự insert/delete, `ON DELETE` rule, transaction đồng thời với parent |
-| **NOT NULL / CHECK** | `quantity > 0`, `balance >= 0` | Dữ liệu mapper gửi sai, biểu thức SQL, cách xử lý NULL theo SQL |
-| **Data type / range** | Số tiền, timestamp và UUID đúng miền giá trị | Overflow, precision/scale, timezone, mã hóa ký tự |
-| **Unique partial/expression index** | Chỉ một mã đang hoạt động, email đã chuẩn hóa là duy nhất | Predicate của index, quy tắc expression/collation, index bị thiếu sau migration |
-| **Trigger / generated column / default** | Giá trị do DB tự sinh hoặc audit được cập nhật | Fake lưu đúng object đầu vào nhưng không phản ánh DB-generated values |
-| **Transaction-scoped constraint** | Một số constraint có thể kiểm tra ở commit | Test không trải qua `flush`/`commit`, sai timing khi bắt exception |
-| **Row-level security / privileges** | Chỉ tenant được phép truy cập hàng | Fake không thực thi quyền của DB principal, policy, search path |
+| **Primary key / unique** | No two orders with the same code | Concurrent writes, NULL/collation/case normalization, when the constraint is evaluated |
+| **Foreign key** | No address referencing a non-existent customer | Insert/delete ordering, `ON DELETE` rules, concurrent transactions with parent |
+| **NOT NULL / CHECK** | `quantity > 0`, `balance >= 0` | Mapper sending wrong data, SQL expressions, SQL NULL handling |
+| **Data type / range** | Amounts, timestamps, and UUIDs in valid domain | Overflow, precision/scale, timezones, character encoding |
+| **Unique partial/expression index** | Only one active code, normalized email is unique | Index predicate, expression/collation rules, missing index after migration |
+| **Trigger / generated column / default** | DB-generated values or updated audits | Fake stores exact input object without reflecting DB-generated values |
+| **Transaction-scoped constraint** | Some constraints can be checked at commit | Tests that skip `flush`/`commit`, wrong timing when catching exceptions |
+| **Row-level security / privileges** | Only the permitted tenant accesses rows | Fakes do not enforce DB principal privileges, policies, or search paths |
 
-### 4.1. CHECK constraint có semantics của SQL
+### 4.1. CHECK constraints have SQL semantics
 
-Trong PostgreSQL:
+In PostgreSQL:
 
 ```sql
 CREATE TABLE order_items (
@@ -203,55 +203,55 @@ CREATE TABLE order_items (
 );
 ```
 
-Một fake `OrderItemRepository` lưu object vào map có thể chấp nhận `quantity=-1`, hoặc ngược lại từ chối một giá trị mà DB sẽ xử lý khác theo kiểu dữ liệu. Nếu test chỉ xác minh `save()` được gọi với `quantity=1`, nó chưa chứng minh schema thực tế đã có các ràng buộc trên.
+A fake `OrderItemRepository` storing objects in a map might accept `quantity=-1`, or conversely reject a value the DB handles differently by data type. If a test only verifies `save()` was called with `quantity=1`, it has not proved the real schema has those constraints.
 
-**Chi tiết SQL đáng chú ý:** trong PostgreSQL, điều kiện `CHECK` được xem là thỏa nếu biểu thức trả `TRUE` **hoặc `NULL`/unknown**; muốn cấm `NULL` phải dùng `NOT NULL` riêng hoặc điều kiện thích hợp. Unit test trên Java boolean (chỉ true/false) rất dễ bỏ qua logic ba giá trị của SQL.
+**Notable SQL detail:** in PostgreSQL, a `CHECK` condition is considered satisfied if the expression evaluates to `TRUE` **or `NULL`/unknown**; to forbid `NULL`, a separate `NOT NULL` or appropriate condition is required. Unit tests on Java booleans (only true/false) easily overlook SQL's three-valued logic.
 
-### 4.2. Foreign key và cascade
+### 4.2. Foreign keys and cascades
 
-Giả sử `order_items.order_id` tham chiếu `orders.id`. Một fake có thể `save(item)` dù không có order tương ứng vì nó chỉ quản lý một collection. Trong DB, insert có thể nhận `23503` (foreign key violation), hoặc delete parent có thể kích hoạt `ON DELETE CASCADE`/bị từ chối theo schema.
+Suppose `order_items.order_id` references `orders.id`. A fake might `save(item)` with no matching order because it manages only one collection. In the DB, the insert could fail with `23503` (foreign key violation), or deleting the parent could trigger `ON DELETE CASCADE` or be rejected per schema.
 
-Test cần:
+Tests should:
 
-1. Chạy schema/migration tương đương production.
-2. Insert child thiếu parent, xác minh constraint.
-3. Delete parent trong những trạng thái quan hệ khác nhau.
-4. Xác minh hàng nào còn/đã xóa sau **commit**.
-5. Kiểm tra kết quả có phù hợp policy giữ dữ liệu, không chỉ hợp lệ về FK.
+1. Run schema/migrations equivalent to production.
+2. Insert a child missing its parent and verify the constraint.
+3. Delete the parent across different relationship states.
+4. Verify which rows remain/were deleted after **commit**.
+5. Check whether the outcome matches the data retention policy, not merely FK validity.
 
-Không tự bật cascade để làm test xanh: một cascade sai có thể xóa luôn dữ liệu giao dịch mà hệ thống cần giữ.
+Do not blindly enable cascades just to make tests pass: a wrong cascade can wipe transactional data that the system must retain.
 
-### 4.3. Dữ liệu do DB tạo và cách ánh xạ ngược
+### 4.3. DB-generated data and mapping back
 
-Database có thể gán ID, `created_at`, `version` hoặc `generated column`. Mock `save()` thường trả chính object đầu vào:
+The database may assign IDs, `created_at`, `version`, or `generated column` values. A mocked `save()` often returns the input object itself:
 
 ```java
 when(repository.save(any(Customer.class)))
     .thenAnswer(invocation -> invocation.getArgument(0));
 ```
 
-Test service có thể xanh mặc dù adapter thật không lấy generated key, không map đúng kiểu `NUMERIC`, hoặc dùng `Instant`/`LocalDateTime` sai ngữ nghĩa timezone. Để kiểm tra adapter, cần **write → commit → read lại** từ một đơn vị công việc mới và so sánh **giá trị bền vững**, không chỉ object Java vừa được tạo.
+Service tests can pass even if the real adapter fails to retrieve generated keys, maps `NUMERIC` incorrectly, or uses `Instant`/`LocalDateTime` with wrong timezone semantics. To test an adapter, **write → commit → read back** in a new unit of work and compare **persisted values**, not merely the newly constructed Java object.
 
-### 4.4. Migrations cũng là một phần hợp đồng
+### 4.4. Migrations are also part of the contract
 
-Nếu test tạo schema thủ công khác production, test vẫn có thể “chứng minh” nhầm những constraint/index không tồn tại sau migration, hoặc bỏ sót tên cột đã đổi. Do đó integration tests nên sử dụng **migration scripts thực tế của ứng dụng** với database tương thích.
+If tests manually create a schema different from production, they can falsely “prove” constraints/indexes that do not exist after migration, or miss renamed columns. Hence integration tests should use **the application's actual migration scripts** against a compatible database.
 
-Không nhất thiết mọi integration test phải chạy migration từ đầu, nhưng môi trường test phải có cách bảo đảm schema được tạo từ **cùng nguồn thay đổi lược đồ** và kiểm tra phiên bản/khả năng tương thích.
+Not every integration test has to run migrations from scratch, yet the test environment must ensure schemas come from **the same source of schema changes** and check versions/compatibility.
 
-## 5. Transaction: gọi repository thành công khác commit thành công
+## 5. Transactions: Calling a Repository Successfully Is Different from Committing Successfully
 
-Một nghiệp vụ chuyển tiền cần thực hiện **trừ A và cộng B nguyên tử**. Mock có thể xác minh hai lời gọi:
+A money transfer use case needs to **debit A and credit B atomically**. A mock can verify both calls:
 
 ```java
 verify(accounts).debit(fromAccount, amount);
 verify(accounts).credit(toAccount, amount);
 ```
 
-Nhưng hai phương thức có thể dùng **hai connection khác nhau, mỗi phương thức tự commit**, khiến `debit` được lưu rồi `credit` lỗi. Mock không quan sát được connection ownership, `autoCommit`, `TransactionManager` hay kết quả rollback.
+Yet the two methods could use **two different connections, each auto-committing**, causing `debit` to be saved and `credit` to fail. Mocks cannot observe connection ownership, `autoCommit`, `TransactionManager`, or rollback results.
 
-### 5.1. Transaction boundary cần là một phần của phép thử
+### 5.1. Transaction boundaries must be part of the test
 
-Ví dụ với Spring imperative transaction:
+Example with Spring imperative/declarative transactions:
 
 ```java
 @Service
@@ -276,39 +276,39 @@ public class TransferService {
 }
 ```
 
-Đây là API minh họa: `debitIfEnough` phải là một thao tác DB nguyên tử theo điều kiện, `credit` phải tham gia **cùng transaction**, và `InsufficientFundsException` được giả định là runtime exception. `@Transactional` chỉ có hiệu lực khi lời gọi đi qua cơ chế proxy/transaction manager thích hợp và repository sử dụng resource được điều phối.
+This is an illustrative API: `debitIfEnough` must be a conditional atomic DB operation, `credit` must join **the same transaction**, and `InsufficientFundsException` is assumed to be a runtime exception. `@Transactional` only takes effect when invoked through the appropriate proxy/transaction manager mechanism and the repository uses the managed resource.
 
-Một unit test có thể xác nhận nhánh `amount <= 0` hoặc `debited != 1`. Nhưng một integration test cần:
+A unit test can verify the `amount <= 0` or `debited != 1` branches. But an integration test needs to:
 
-- Ghi trạng thái hai tài khoản ban đầu bằng DB thật.
-- Gây lỗi **sau khi trừ A nhưng trước khi cộng B hoàn tất**.
-- Để transaction service **thực sự kết thúc bằng rollback**.
-- Đọc lại A và B từ một connection/transaction mới.
-- Xác nhận **cả hai số dư giữ nguyên** và không có side effect đã commit nửa chừng.
+- Persist the initial states of both accounts in the real DB.
+- Induce a failure **after debiting A but before crediting B completes**.
+- Let the service transaction **actually finish by rolling back**.
+- Re-read A and B from a new connection/transaction.
+- Verify that **both balances remain unchanged** with no half-committed side effects.
 
-Nếu hai repository tự commit riêng, test thật sẽ lộ ra sự lệch mà Mockito không phát hiện.
+If the two repositories commit independently, the real test exposes the mismatch that Mockito missed.
 
-### 5.2. `flush()` không phải `commit()`
+### 5.2. `flush()` is not `commit()`
 
-Trong JPA:
+In JPA:
 
 ```java
 @Transactional
 public void createOrder(Order order) {
     entityManager.persist(order);
     entityManager.flush();
-    // DB có thể đã nhận INSERT.
-    // Transaction vẫn có thể rollback sau bước này.
+    // DB may have received the INSERT.
+    // The transaction can still roll back after this step.
 }
 ```
 
-`flush()` đưa thay đổi tới DB trong transaction hiện tại; nó có thể làm xuất hiện một số lỗi constraint sớm hơn, nhưng **không bảo đảm giao dịch đã commit**. Còn các constraint cấu hình deferrable hoặc lỗi chỉ xảy ra khi hoàn tất transaction có thể xuất hiện muộn hơn.
+`flush()` sends changes to the DB within the current transaction; it can surface some constraint errors earlier, yet **does not guarantee the transaction has committed**. Meanwhile, constraints configured as deferrable or errors occurring only upon transaction completion can appear later.
 
-Unit test `verify(entityManager).flush()` chỉ xác minh phương thức được gọi; test persistence thật cần quan sát **thời điểm lỗi** và **dữ liệu sau commit/rollback**.
+A unit test doing `verify(entityManager).flush()` only checks that the method was called; real persistence tests must observe **error timing** and **data after commit/rollback**.
 
-### 5.3. Bắt exception sai có thể khiến transaction commit ngoài ý muốn
+### 5.3. Catching exceptions improperly can cause unintended commits
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
 @Transactional
@@ -323,13 +323,13 @@ public TransferResult transfer(...) {
 }
 ```
 
-Nếu exception bị nuốt và transaction vẫn được xem là hoàn tất bình thường, transaction manager có thể thử commit, trừ khi resource đã đánh dấu rollback-only hoặc transaction thất bại theo cơ chế khác. Hành vi thực tế phụ thuộc database và framework. Mock cho `credit` ném exception rồi kiểm tra method trả `failed()` **không chứng minh rằng debit đã rollback**.
+If an exception is swallowed and the transaction is considered to have completed normally, the transaction manager may attempt to commit, unless the resource was marked rollback-only or the transaction failed via another mechanism. Actual behavior depends on the database and framework. Mocking `credit` to throw an exception and checking that the method returns `failed()` **does not prove that the debit rolled back**.
 
-Để test, cần mở transaction thật, gây lỗi thích hợp và kiểm tra trạng thái sau khi ranh giới transaction đã kết thúc; khi muốn rollback, hãy thiết kế propagation/rule (`rollbackFor` nếu cần) hoặc rollback-only rõ ràng.
+To test this, open a real transaction, trigger an appropriate error, and inspect state after the transaction boundary ends; when rollback is intended, design propagation/rules (`rollbackFor` if needed) or explicit rollback-only marking.
 
-### 5.4. Vì sao test có `@Transactional` đôi khi che mất bug?
+### 5.4. Why can tests with `@Transactional` sometimes hide bugs?
 
-Trong Spring test, một phương thức test chạy với `@Transactional` có thể tự rollback khi kết thúc. Một test:
+In Spring tests, a test method annotated with `@Transactional` can auto-roll back at the end. A test:
 
 ```java
 @Test
@@ -340,15 +340,15 @@ void savesOrder() {
 }
 ```
 
-có thể đọc thấy hàng từ **chính transaction test** dù dữ liệu chưa bao giờ commit. Nó không kiểm tra listener `AFTER_COMMIT`, constraint kiểm tra ở commit, event sau commit hay read visibility với transaction khác.
+can read back the row from **the test's own transaction** even though the data never committed. It does not test `AFTER_COMMIT` listeners, commit-time constraints, post-commit events, or read visibility for other transactions.
 
-Nếu mục tiêu là kiểm tra commit thật, cần thiết kế test để **transaction thật sự commit**, rồi đọc qua **một transaction/connection mới**. Với Spring test, có thể dùng các cơ chế như `TestTransaction` phù hợp hoặc tách bước chuẩn bị/thực thi/xác minh khỏi transaction của test; phải hiểu cách mỗi cấu hình test quản lý rollback mặc định.
+If the goal is to test real commits, design the test so that **the transaction truly commits**, then read via **a new transaction/connection**. With Spring Test, mechanisms like `TestTransaction` or separating setup/execution/verification from the test transaction can be used; you must understand how each test configuration manages default rollbacks.
 
-**Test rollback tự động là tính năng hữu ích để cô lập dữ liệu**, nhưng không được coi đó là bằng chứng transaction production đã commit đúng.
+**Automatic test rollback is a useful feature for data isolation**, but must never be treated as proof that production transactions commit properly.
 
-## 6. Concurrency: bộ sưu tập trong RAM không mô phỏng isolation
+## 6. Concurrency: In-Memory Collections Do Not Simulate Isolation
 
-Repository fake thường dùng `HashMap`, `ConcurrentHashMap` hoặc list:
+Fake repositories often use `HashMap`, `ConcurrentHashMap`, or lists:
 
 ```java
 final class InMemoryInventoryRepository {
@@ -364,7 +364,7 @@ final class InMemoryInventoryRepository {
 }
 ```
 
-`ConcurrentHashMap` có tính an toàn đồng thời cho các operation phù hợp của map, nhưng chuỗi:
+`ConcurrentHashMap` provides thread safety for appropriate map operations, yet the sequence:
 
 ```java
 if (getAvailable(id) >= requested) {
@@ -372,24 +372,24 @@ if (getAvailable(id) >= requested) {
 }
 ```
 
-**không nguyên tử**. Ngay cả khi fake được thêm `synchronized`, nó vẫn có thể khác PostgreSQL: DB điều phối theo transaction/row lock, còn `synchronized` trong một JVM không bảo vệ nhiều service instance hoặc thao tác ngoài JVM.
+is **not atomic**. Even if `synchronized` is added to the fake, it can still differ from PostgreSQL: the DB coordinates via transactions/row locks, while `synchronized` inside a single JVM does not protect across multiple service instances or operations outside the JVM.
 
 ### 6.1. Lost update
 
-Giả sử tồn kho là `10`, mỗi request đặt `6` đơn vị:
+Suppose inventory is `10`, and each request orders `6` units:
 
 ```text
-A đọc available=10
-B đọc available=10
-A tính available=4
-B tính available=4
+A reads available=10
+B reads available=10
+A computes available=4
+B computes available=4
 A UPDATE available=4; COMMIT
 B UPDATE available=4; COMMIT
 ```
 
-Nếu hệ thống dùng cách ghi giá trị tuyệt đối không có điều kiện/khóa, cả hai thao tác có thể nhận thành công dù đã nhận đặt tổng cộng 12 đơn vị, nhưng DB còn báo 4. Đây là một dạng **lost update/check-then-act race**.
+If the system writes an absolute value without a condition/lock, both operations can report success after accepting 12 total units, while the DB reports 4 remaining. This is a form of **lost update / check-then-act race**.
 
-Một câu SQL kiểu:
+An SQL statement like:
 
 ```sql
 UPDATE inventory
@@ -398,141 +398,141 @@ UPDATE inventory
    AND available >= :quantity;
 ```
 
-kết hợp kiểm tra affected rows giúp đảm bảo điều kiện và cập nhật được DB thực hiện như **một statement nguyên tử** trên hàng liên quan, theo transaction/isolation tương ứng. Hai request muốn trừ 6 từ số 10 không thể cả hai cùng thành công nếu tất cả đường ghi tuân thủ cùng ràng buộc. Mock chỉ trả `1` cho `updateIfEnough` **không chứng minh SQL thật có điều kiện `available >= ?`**.
+combined with checking affected rows ensures the condition and update are executed by the DB as **one atomic statement** on the relevant row, under the corresponding transaction/isolation. Two requests trying to subtract 6 from 10 cannot both succeed if all write paths obey the same constraint. A mock merely returning `1` for `updateIfEnough` **does not prove the real SQL contains `available >= ?`**.
 
 ### 6.2. Write skew
 
-Một số bất biến không nằm trên cùng một hàng:
+Some invariants do not live on a single row:
 
 ```text
-Bảng on_call:
+on_call table:
 doctor A: on_call=true
 doctor B: on_call=true
-Quy tắc: luôn phải có ít nhất một bác sĩ trực.
+Rule: at least one doctor must always be on call.
 ```
 
-Trong một lịch chạy với isolation cho phép hiện tượng write skew, transaction A đọc “B còn trực” rồi bỏ trực cho A; transaction B đồng thời đọc “A còn trực” rồi bỏ trực cho B. Cả hai ghi **hai hàng khác nhau** và có thể commit, khiến không còn ai trực.
+Under a schedule with an isolation level permitting write skew, transaction A reads “B is still on call” and takes A off call; concurrently, transaction B reads “A is still on call” and takes B off call. Both write **two different rows** and can commit, leaving nobody on call.
 
-Một fake chạy test tuần tự sẽ không tạo đúng snapshot/isolation và lịch ghi cạnh tranh này. Muốn bảo vệ invariant, có thể cần serializable isolation với retry, khóa bổ sung hoặc mô hình dữ liệu khiến các thao tác tranh chấp trên một tài nguyên chung. **Không suy rằng unique/FK constraint đơn giản đã bảo vệ mọi invariant nhiều hàng**.
+A sequential fake test will not reproduce the right snapshot/isolation and concurrent write schedule. Protecting the invariant may require serializable isolation with retries, extra locks, or a data model where operations contend on a shared resource. **Do not assume simple unique/FK constraints already protect every multi-row invariant**.
 
-### 6.3. Deadlock, lock timeout và serialization failure
+### 6.3. Deadlocks, lock timeouts, and serialization failures
 
-Trong PostgreSQL, hai transaction giữ khóa theo thứ tự ngược nhau có thể deadlock. Database có thể hủy một transaction và trả SQLSTATE như `40P01`; serialization anomaly dưới `SERIALIZABLE` có thể dẫn tới `40001`.
+In PostgreSQL, two transactions acquiring locks in opposite orders can deadlock. The database can abort one transaction and return an SQLSTATE such as `40P01`; serialization anomalies under `SERIALIZABLE` can lead to `40001`.
 
-Mock có thể được cấu hình:
+A mock can be configured:
 
 ```java
 when(repository.update(...))
     .thenThrow(new RetryablePersistenceException());
 ```
 
-Điều này kiểm tra **chính sách retry của service khi nhận exception đã mô phỏng**. Nó không tạo lock graph, chứng minh DB thực sự ném lỗi đúng lúc, rằng transaction cũ đã rollback hay lần retry sử dụng **transaction mới và dữ liệu đọc mới**.
+This tests **the service's retry policy when receiving a simulated exception**. It does not construct a lock graph, prove the DB actually throws the error at the right moment, prove the old transaction rolled back, or prove the retry uses **a new transaction and freshly read data**.
 
-Để chứng minh phần đó cần integration/concurrency test có nhiều connection, ranh giới transaction và kiểm soát lịch chạy.
+Proving that requires integration/concurrency tests with multiple connections, transaction boundaries, and controlled scheduling.
 
-## 7. Isolation là hành vi của database, không phải kiểu collection
+## 7. Isolation Is Database Behavior, Not a Collection Type
 
-Một fake có thể trả dữ liệu theo thứ tự mà test viết:
+A fake can return data in the exact order written by the test:
 
 ```text
 save(A)
 find(A) → A
 ```
 
-Trong database thực, **transaction đang mở**, snapshot đọc và isolation level quyết định những gì một transaction nhìn thấy. Cùng một lịch gọi repository Java có thể tạo kết quả khác nhau ở `READ COMMITTED`, `REPEATABLE READ` hoặc `SERIALIZABLE`, tùy implementation cụ thể.
+In a real database, **open transactions**, read snapshots, and isolation levels govern what a transaction sees. The exact same sequence of Java repository calls can yield different outcomes under `READ COMMITTED`, `REPEATABLE READ`, or `SERIALIZABLE`, depending on the specific implementation.
 
-### 7.1. Những tình huống phải thử trực tiếp với DB
+### 7.1. Scenarios that must be tested directly against the DB
 
-| Tình huống | Câu hỏi cần kiểm chứng | Vì sao fake dễ sai? |
+| Scenario | Question to Verify | Why Do Fakes Easily Mislead? |
 | --- | --- | --- |
-| Uncommitted write | Transaction B có thấy dữ liệu transaction A chưa commit không? | Fake dùng map chung có thể “đọc bẩn” hoặc thấy ngay mọi thay đổi |
-| Non-repeatable read | Hai lần SELECT trong cùng transaction có thể nhận giá trị khác không? | Fake không có MVCC snapshot và isolation |
-| Phantom/predicate changes | Kết quả của truy vấn điều kiện có đổi trong transaction không? | Fake không mô phỏng predicate locking/SSI |
-| Lost update | Hai writer đồng thời cùng sửa một giá trị có mất cập nhật không? | Test tuần tự không tạo cạnh tranh |
-| Write skew | Hai transaction sửa hai hàng riêng có thể phá invariant không? | Fake không có snapshot isolation đúng |
-| Lock wait / deadlock | Giao dịch nào đợi/hủy, khi nào timeout? | `synchronized` và DB lock manager khác nhau |
-| Serialization retry | Khi transaction hủy, lần retry có được đọc lại dữ liệu không? | Fake không tạo rollback/transaction state thật |
-| Read replica lag | Đọc sau ghi qua replica có thể trả bản cũ không? | Fake thường chỉ có một map luôn mới |
+| Uncommitted write | Does transaction B see uncommitted data from transaction A? | A fake using a shared map might “dirty read” or immediately see all mutations |
+| Non-repeatable read | Can two SELECTs in the same transaction return different values? | Fakes lack MVCC snapshots and isolation |
+| Phantom/predicate changes | Can the result of a conditional query change mid-transaction? | Fakes do not simulate predicate locking/SSI |
+| Lost update | Do two concurrent writers updating the same value lose an update? | Sequential tests create no contention |
+| Write skew | Can two transactions modifying separate rows break an invariant? | Fakes lack proper snapshot isolation |
+| Lock wait / deadlock | Which transaction waits/aborts, when does it timeout? | `synchronized` and the DB lock manager behave differently |
+| Serialization retry | When a transaction aborts, does the retry re-read fresh data? | Fakes do not produce real rollbacks/transaction states |
+| Read replica lag | Can a read-after-write via a replica return stale data? | Fakes typically have a single always-fresh map |
 
-Không được dùng bảng lý thuyết về isolation để tuyên bố rằng mọi database có hành vi đồng nhất. Ví dụ PostgreSQL có những đặc điểm riêng của MVCC/SSI; một mức tên giống nhau ở DB khác có thể có sự khác biệt. **Test trên database thực tế của hệ thống** là cách kiểm tra hợp đồng cụ thể.
+Do not use theoretical isolation tables to claim all databases behave identically. PostgreSQL, for example, has specific MVCC/SSI characteristics; a level with the same name in another DB may have differences. **Testing against the system's actual database** is how you verify the specific contract.
 
-### 7.2. Bối cảnh kết nối phải được quan sát
+### 7.2. Connection context must be observable
 
-Một integration test nên biết:
+An integration test should know:
 
-- `autoCommit` đang bật hay tắt.
-- Connection nào thực hiện thao tác; có chung transaction không.
-- Isolation level và read-only mode hiện tại.
-- Transaction đã thực sự `commit()`/`rollback()` ở đâu.
-- Connection có bị trả về pool khi vẫn còn trạng thái transaction lỗi hay không.
-- Lời gọi retry có dùng lại đối tượng trong persistence context từ transaction cũ hay không.
+- Whether `autoCommit` is enabled or disabled.
+- Which connection executes each operation; whether they share a transaction.
+- The current isolation level and read-only mode.
+- Where the transaction actually calls `commit()`/`rollback()`.
+- Whether a connection is returned to the pool while still in an errored transaction state.
+- Whether a retry call reuses objects in a persistence context from the failed transaction.
 
-Một mock `DataSource` trả `Connection` giả có thể giúp xác minh `commit()` được gọi, nhưng **không chứng minh commit tác động lên hàng nào hoặc database xử lý lỗi gì**.
+A mocked `DataSource` returning a fake `Connection` can verify `commit()` was called, but **does not prove which rows the commit affected or how the database handled errors**.
 
-### 7.3. Kiểm thử cạnh tranh cần điều khiển điểm đồng bộ
+### 7.3. Concurrency tests need controlled synchronization points
 
-Chạy:
+Running:
 
 ```java
 IntStream.range(0, 100).parallel().forEach(i -> service.reserve(...));
 ```
 
-có thể tạo tải, nhưng **không bảo đảm** tạo đúng lịch chạy gây race. Một test có điều khiển nên đặt barrier:
+can generate load, yet **does not guarantee** triggering the race schedule. A controlled test should place barriers:
 
 ```text
 Transaction A:
-    đọc predicate/row
-    báo đã sẵn sàng → chờ barrier
+    reads predicate/row
+    signals ready → waits at barrier
 
 Transaction B:
-    đọc cùng dữ liệu
-    báo đã sẵn sàng → chờ barrier
+    reads the same data
+    signals ready → waits at barrier
 
-Barrier mở:
-    A và B cùng thực hiện ghi
-    cho phép DB giải quyết cạnh tranh
-    quan sát commit/rollback thật
+Barrier opens:
+    A and B execute writes together
+    let DB resolve contention
+    observe real commit/rollback
 ```
 
-Dùng `CountDownLatch`, `CyclicBarrier` hoặc một test hook tương đương; luôn có timeout và cleanup để test không treo nếu một bên lỗi sớm. Với test transaction, barrier phải đặt **trước thời điểm bắt đầu chờ lock** nếu không hai phía có thể deadlock ở chính barrier của test.
+Use `CountDownLatch`, `CyclicBarrier`, or an equivalent test hook; always include timeouts and cleanup so tests do not hang if one side fails early. For transaction tests, barriers must be placed **before lock waiting begins**, otherwise both sides can deadlock on the test's own barrier.
 
-## 8. JPA/Hibernate còn có hành vi không nhìn thấy trong mock
+## 8. JPA/Hibernate Also Has Behavior Invisible in Mocks
 
-Spring Data JPA tạo cảm giác `repository.save(entity)` rất gần với một thao tác trong collection. Nhưng JPA quản lý trạng thái entity và đồng bộ theo **persistence context**:
+Spring Data JPA makes `repository.save(entity)` feel very much like a collection operation. However, JPA manages entity state and synchronization via a **persistence context**:
 
-### 8.1. Managed, detached và dirty checking
+### 8.1. Managed, detached, and dirty checking
 
-Một entity được quản lý có thể được update mà không gọi `save()` lần nữa:
+A managed entity can be updated without calling `save()` again:
 
 ```java
 @Transactional
 public void confirmOrder(Long id) {
     Order order = entityManager.find(Order.class, id);
     order.setStatus(OrderStatus.CONFIRMED);
-    // Dirty checking / flush có thể ghi thay đổi lúc kết thúc transaction.
+    // Dirty checking / flush may write changes at transaction end.
 }
 ```
 
-Một unit test dựa vào `verify(repository).save(order)` có thể thất bại dù implementation JPA đúng; ngược lại, một mock `findById()` trả đối tượng Java có thể khiến test xanh ngay cả khi production entity bị detached và thay đổi không được flush như dự kiến.
+A unit test relying on `verify(repository).save(order)` might fail even though the JPA implementation is correct; conversely, a mocked `findById()` returning a Java object can make a test pass even when the production entity is detached and changes are not flushed as expected.
 
-Test adapter cần quan sát **DB state sau transaction**, không áp đặt việc phải gọi `save()` nếu đó không phải hợp đồng nghiệp vụ.
+Adapter tests should observe **DB state after the transaction**, without forcing `save()` calls if that is not the business contract.
 
-### 8.2. First-level cache và identity map
+### 8.2. First-level cache and identity map
 
-Trong cùng `EntityManager`, `find()` có thể trả lại cùng instance đã quản lý; một transaction khác vừa commit cập nhật không có nghĩa entity đó tự refresh. Mock trả một object mới mỗi lần có thể **giấu** vấn đề stale entity; mock trả cùng object mãi có thể tạo một semantics khác database.
+Within the same `EntityManager`, `find()` can return the same managed instance; another transaction committing an update does not automatically refresh that entity. A mock returning a new object every time can **hide** stale entity issues; a mock always returning the same object can create semantics different from the database.
 
-Khi kiểm tra read-your-writes, refresh và stale read, hãy phân biệt rõ:
+When testing read-your-writes, refreshes, and stale reads, clearly distinguish:
 
-- Đọc cùng persistence context.
-- Đọc bằng `EntityManager`/transaction mới.
-- Đọc trên primary hay read replica.
-- Cache cấp hai hoặc query cache có được bật không.
+- Reading within the same persistence context.
+- Reading with a new `EntityManager`/transaction.
+- Reading from the primary vs. a read replica.
+- Whether second-level cache or query cache is enabled.
 
-### 8.3. Lazy loading và N+1
+### 8.3. Lazy loading and N+1
 
-Nếu entity có quan hệ `LAZY`, việc truy cập field sau khi session đóng có thể gây `LazyInitializationException` hoặc hành vi framework tương ứng. Mock trả `Customer` đã chứa đầy đủ `orders` và `addresses` không làm lộ điều đó.
+If an entity has `LAZY` relationships, accessing a field after the session closes can trigger `LazyInitializationException` or equivalent framework behavior. A mock returning a `Customer` already populated with `orders` and `addresses` will not expose that.
 
-Một lặp:
+A loop:
 
 ```java
 List<Order> orders = orderRepository.findRecent();
@@ -541,9 +541,9 @@ for (Order order : orders) {
 }
 ```
 
-có thể tạo **N+1 SELECT** hoặc lazy-loading ngoài transaction. Unit test chỉ xác minh output đúng không cho biết số SQL round trips. Integration test với SQL logging/statement counting được kiểm soát hoặc metric/query plan mới có thể phát hiện hành vi thực.
+can produce **N+1 SELECTs** or out-of-transaction lazy loading. Unit tests verifying only the output do not reveal the number of SQL round trips. Only integration tests with controlled SQL logging/statement counting or metrics/query plans can detect actual behavior.
 
-### 8.4. `@Version` phải được DB/ORM thực thi
+### 8.4. `@Version` must be enforced by the DB/ORM
 
 ```java
 @Entity
@@ -558,67 +558,67 @@ public class Order {
 }
 ```
 
-`@Version` giúp provider kiểm tra xung đột khi ghi entity theo cơ chế optimistic locking. Mock `save()` trả entity mà không có version check **không chứng minh** hai transaction dùng version cũ bị từ chối.
+`@Version` lets the provider check conflicts when writing entities via optimistic locking. A mocked `save()` returning the entity without version checking **does not prove** two transactions using stale versions are rejected.
 
-Test thật nên:
+Real tests should:
 
-1. Tải cùng một order/version trong hai persistence context độc lập.
-2. Thay đổi và commit context thứ nhất.
-3. Thử cập nhật từ context thứ hai.
-4. Xác nhận optimistic locking conflict ở thời điểm provider phát hiện (flush/commit), rồi đọc lại DB để bảo đảm trạng thái đã commit không bị ghi đè.
+1. Load the same order/version in two independent persistence contexts.
+2. Modify and commit the first context.
+3. Attempt to update from the second context.
+4. Verify the optimistic locking conflict at the point the provider detects it (flush/commit), then re-read the DB to ensure the committed state was not overwritten.
 
-Không dùng một `EntityManager` chung qua hai thread: nó thường **không được thiết kế để dùng đồng thời**. Mỗi luồng/test worker cần ranh giới transaction và persistence context riêng.
+Do not share one `EntityManager` across two threads: it is generally **not designed for concurrent use**. Each thread/test worker needs its own transaction boundary and persistence context.
 
-### 8.5. Tên bảng, tên cột và mapping
+### 8.5. Table names, column names, and mapping
 
-Các vấn đề khác mock không kiểm tra:
+Other issues mocks do not check:
 
-- Tên cột sai sau migration, query JPQL/native query sai.
-- Enum mapping sai giữa Java và DB.
-- `BigDecimal` precision/scale và rounding.
-- `OffsetDateTime`/`Instant` và chính sách timezone.
-- Cascade `PERSIST`, `MERGE`, `REMOVE`, orphan removal.
-- `equals`/`hashCode` của entity với generated ID.
-- Soft-delete filter và tenant scoping trong câu SQL thực.
-- Lỗi permission hoặc schema search path trong môi trường thật.
+- Wrong column names after migrations, invalid JPQL/native queries.
+- Wrong enum mapping between Java and DB.
+- `BigDecimal` precision/scale and rounding.
+- `OffsetDateTime`/`Instant` and timezone policies.
+- Cascade `PERSIST`, `MERGE`, `REMOVE`, and orphan removal.
+- Entity `equals`/`hashCode` with generated IDs.
+- Soft-delete filters and tenant scoping in actual SQL statements.
+- Permission errors or schema search path issues in real environments.
 
-Những vấn đề này cần được kiểm thử tại **adapter + schema + transaction** chứ không chỉ dựa trên một object trả về từ Mockito.
+These issues must be tested at **adapter + schema + transaction** rather than relying on an object returned from Mockito.
 
-## 9. Database giả lập/in-memory DB cũng có giới hạn
+## 9. Simulated / In-Memory Databases Also Have Limits
 
-Thay mock bằng một H2 in-memory database là bước tiến: có thể chạy SQL và một số constraint. Nhưng nó vẫn **không phải PostgreSQL** chỉ vì cùng hỗ trợ cú pháp SQL cơ bản.
+Replacing mocks with an H2 in-memory database is a step forward: it can execute SQL and some constraints. Yet it is still **not PostgreSQL** simply because both support basic SQL syntax.
 
-Một số khác biệt cần kiểm chứng:
+Differences that require verification:
 
-| Vấn đề | Nguy cơ khi test trên DB khác production |
+| Issue | Risk When Testing on a Different DB from Production |
 | --- | --- |
-| SQL dialect | `ON CONFLICT`, `RETURNING`, JSONB, array, partial index, window/locking syntax khác |
-| Types | UUID, NUMERIC, JSON, timezone, collation và Unicode có thể khác |
-| Locks/isolation | Row lock, MVCC snapshot, `FOR UPDATE SKIP LOCKED`, deadlock và serialization |
-| Index/query plan | Cùng SQL có plan/hiệu năng khác, index support khác |
-| Migration DDL | Default/generated column, expression/partial indexes, constraints khác |
-| Transaction failures | SQLSTATE và thời điểm lỗi khác; commit/rollback semantics khác |
-| Concurrency | Fake/in-memory thường quá nhanh hoặc đồng bộ khác, che giấu race |
-| DB extensions | `pg_stat_statements`, `citext`, `pgcrypto` và extensions khác không có |
+| SQL dialect | Different `ON CONFLICT`, `RETURNING`, JSONB, arrays, partial indexes, window/locking syntax |
+| Types | UUID, NUMERIC, JSON, timezones, collations, and Unicode may differ |
+| Locks/isolation | Row locks, MVCC snapshots, `FOR UPDATE SKIP LOCKED`, deadlocks, and serialization |
+| Index/query plan | Same SQL has different plans/performance, different index support |
+| Migration DDL | Default/generated columns, expression/partial indexes, different constraints |
+| Transaction failures | Different SQLSTATE and error timing; different commit/rollback semantics |
+| Concurrency | Fake/in-memory DBs are often too fast or synchronize differently, hiding races |
+| DB extensions | `pg_stat_statements`, `citext`, `pgcrypto`, and other extensions unavailable |
 
-**H2 compatibility mode không phải PostgreSQL production thu nhỏ.** Nó có ích cho test nhanh ở phạm vi phù hợp, nhưng những thuộc tính cần dựa vào PostgreSQL phải được kiểm chứng trên PostgreSQL. SQLite cũng có mô hình ghi/khóa và kiểu dữ liệu riêng; không thay thế tự động cho một DB khác.
+**H2 compatibility mode is not a miniature production PostgreSQL.** It is useful for fast tests in the right scope, but properties relying on PostgreSQL must be verified on PostgreSQL. SQLite also has its own write/locking model and data types; it does not automatically substitute for another DB.
 
-### 9.1. Khi nào fake vẫn là lựa chọn tốt?
+### 9.1. When is a fake still a good choice?
 
-Fake có giá trị khi:
+A fake is valuable when:
 
-- Muốn chạy nhanh hàng nghìn trường hợp domain logic.
-- Mô phỏng kết quả đọc/ghi ở một interface đã ổn định.
-- Kiểm tra state machine, validation, mapping error ở service.
-- Tạo ví dụ giảng dạy cho trường hợp không phụ thuộc đặc tính DB.
+- You want to run thousands of domain logic cases quickly.
+- Simulating read/write outcomes behind a stable interface.
+- Testing state machines, validation, and service-level error mapping.
+- Creating teaching examples for cases independent of DB-specific features.
 
-Điều kiện là **không mở rộng kết luận** sang constraint/isolation/driver mà fake không mô phỏng. Nếu ứng dụng phụ thuộc heavily vào SQL dialect, một fake càng “giống DB” nhưng không đầy đủ có thể tạo cảm giác an toàn giả.
+The condition is **not extending conclusions** to constraints/isolation/drivers that the fake does not simulate. If the application relies heavily on SQL dialects, a fake that tries to look “DB-like” yet remains incomplete can create a false sense of security.
 
-## 10. Kiểm thử trên PostgreSQL thật với Testcontainers
+## 10. Testing on Real PostgreSQL with Testcontainers
 
-**Testcontainers** cho phép khởi tạo database trong container cho integration test Java. Mục đích không phải làm mỗi unit test trở nên chậm, mà là chạy những phép thử **phải phụ thuộc vào semantics của database** trên một backend tương đương production.
+**Testcontainers** lets you spin up a containerized database for Java integration tests. The purpose is not to make every unit test slow, but to run tests **that depend on database semantics** on a production-equivalent backend.
 
-Ví dụ bên dưới dùng JUnit 5, Testcontainers và JDBC PostgreSQL driver (import được lược bớt). Test tạo bảng tối giản để minh họa; **trong dự án thật nên chạy migration scripts mà production sử dụng** thay vì âm thầm tạo một schema test khác.
+The example below uses JUnit 5, Testcontainers, and the PostgreSQL JDBC driver (imports omitted). The test creates a minimal table for illustration; **in real projects, run the migration scripts used in production** rather than silently creating a different test schema.
 
 ```java
 @Testcontainers
@@ -637,7 +637,7 @@ class CustomerConstraintIntegrationTest {
 
     @BeforeEach
     void recreateSchema() throws SQLException {
-        // Ví dụ dạy học; không chạy DDL reset kiểu này trên production.
+        // Teaching example; do not run this DDL reset style in production.
         try (Connection connection = open();
              Statement sql = connection.createStatement()) {
             sql.execute("DROP TABLE IF EXISTS customers");
@@ -674,7 +674,7 @@ class CustomerConstraintIntegrationTest {
     @Test
     void cannotCommitTwoCustomersWithSameEmail() throws SQLException {
         String email = "one@example.invalid";
-        insertEmail(email); // autocommit của kết nối mới theo mặc định.
+        insertEmail(email); // new connection autocommits by default.
 
         SQLException failure = assertThrows(SQLException.class,
             () -> insertEmail(email));
@@ -685,18 +685,18 @@ class CustomerConstraintIntegrationTest {
 }
 ```
 
-Các dependencies, import và cấu hình container runtime phải được cung cấp bởi dự án; version của Testcontainers/JUnit/driver cần tương thích. Ví dụ chỉ nhắm vào **behavior của unique constraint** trên PostgreSQL, không phải test đầy đủ registration service hoặc bảo đảm email normalization ở production.
+Dependencies, imports, and container runtime configuration must be provided by the project; Testcontainers/JUnit/driver versions must be compatible. The example targets only **unique constraint behavior** on PostgreSQL, not a full registration service test or production email normalization guarantees.
 
-Những thứ test thật **đã chạy**, khác mock:
+What the real test **executed**, unlike a mock:
 
-1. Tạo schema với unique constraint.
-2. Gửi hai câu SQL `INSERT` qua JDBC driver.
-3. Nhận lỗi `23505` từ PostgreSQL khi có unique violation.
-4. Đọc lại database qua connection mới, xác nhận chỉ có một hàng.
+1. Created a schema with a unique constraint.
+2. Sent two SQL `INSERT`s through the JDBC driver.
+3. Received error `23505` from PostgreSQL on unique violation.
+4. Re-read the database via a new connection, confirming only one row exists.
 
-### 10.1. Thêm bài thử hai writer cạnh tranh
+### 10.1. Adding a test with two competing writers
 
-Một ví dụ có điều khiển điểm bắt đầu:
+An example controlling the starting point:
 
 ```java
 @Test
@@ -740,38 +740,38 @@ void concurrentInsertOfSameEmailDoesNotCreateDuplicates()
 }
 ```
 
-Hai worker tạo hai connection riêng và cố insert cùng email gần như đồng thời. DB phải phân xử constraint; vì mỗi connection ở autocommit mặc định, một insert thành công và một insert bị từ chối khi không có thao tác bất thường khác. `Set.of(...)` cũng sẽ ném exception nếu hai kết quả trùng, khiến test thất bại — đúng với kỳ vọng có **một thành công, một xung đột**.
+Both workers open two separate connections and attempt to insert the same email nearly simultaneously. The DB must arbitrate the constraint; since each connection is in default autocommit mode, one insert succeeds and one is rejected when no other abnormal operations occur. `Set.of(...)` will also throw an exception if the two results are identical, causing the test to fail — matching the expectation of **one success, one conflict**.
 
-Để dùng trong dự án lớn, tránh chia sẻ/truncate cùng một bảng khi các test class chạy song song; cô lập schema/database theo test suite hoặc cấu hình non-parallel phù hợp. Thêm timeout để không giữ CI bị treo khi connection lỗi. Nếu mục tiêu là kiểm tra **service thật**, thay việc gọi `INSERT` trực tiếp bằng lời gọi service/repository implementation thật, nhưng vẫn giữ DB thật và xác minh trạng thái cuối.
+To use in large projects, avoid sharing/truncating the same table when test classes run in parallel; isolate schemas/databases per test suite or configure appropriate non-parallel execution. Add timeouts to prevent hanging CI on connection failures. If the goal is to test the **real service**, replace the direct `INSERT` call with calls to the real service/repository implementation while keeping the real DB and verifying final state.
 
-### 10.2. Vì sao không chỉ dùng một `@BeforeEach` insert rồi SELECT?
+### 10.2. Why not just use a `@BeforeEach` insert followed by SELECT?
 
-Một integration test tuần tự xác nhận cú pháp SQL và constraint cơ bản rất có giá trị, nhưng **không tự chứng minh** xử lý cạnh tranh. Khi mục tiêu là concurrency:
+A sequential integration test verifying SQL syntax and basic constraints is valuable, yet **does not automatically prove** concurrency handling. When concurrency is the goal:
 
-- Mỗi worker phải có **transaction/connection riêng**.
-- Lịch chạy phải có điểm đồng bộ phù hợp để tạo cạnh tranh.
-- Phải quan sát kết quả **sau commit/rollback**, không chỉ số hàng trả trong transaction đang mở.
-- Cần kiểm tra invariant cuối cùng, ví dụ `COUNT=1` hoặc tổng số dư không đổi.
-- Nên lặp với nhiều lịch chạy/seed khi tìm race khó tái hiện.
+- Each worker must have its **own transaction/connection**.
+- The execution schedule must have suitable synchronization points to create contention.
+- Results must be observed **after commit/rollback**, not just row counts returned inside an open transaction.
+- Final invariants must be checked, such as `COUNT=1` or constant total balance.
+- Runs should be repeated with multiple schedules/seeds when hunting hard-to-reproduce races.
 
-**Database thật là điều kiện cần cho test concurrency của persistence, nhưng không tự đủ** nếu test chưa tạo được lịch chạy gây vấn đề.
+**A real database is a necessary condition for persistence concurrency tests, yet not sufficient by itself** if the test fails to trigger the problematic schedule.
 
-### 10.3. Test schema phải đại diện production
+### 10.3. Test schemas should be representative of production
 
-Môi trường test gần production nên khớp các điểm:
+A production-like test environment should match on key points:
 
-- Database engine và phiên bản chính quan trọng.
-- Extensions, collation, encoding, timezone và transaction isolation.
-- Schema migration (Flyway/Liquibase hoặc quy trình tương đương).
-- Index, FK, CHECK, unique, partition và trigger có ảnh hưởng nghiệp vụ.
-- Driver/JPA dialect, pool configuration và transaction manager.
-- Kiểu dữ liệu đại diện, kể cả độ lớn, tương quan và phân bố giá trị.
+- Database engine and major version.
+- Extensions, collations, encoding, timezone, and transaction isolation.
+- Schema migrations (Flyway/Liquibase or equivalent process).
+- Indexes, FKs, CHECKs, uniques, partitions, and triggers affecting business logic.
+- Driver/JPA dialect, pool configuration, and transaction manager.
+- Representative data types, including magnitudes, correlations, and value distributions.
 
-Không có nghĩa integration test nhỏ phải có kích thước database production. Các bài test về **tính đúng đắn** cần schema/semantics phù hợp; các bài benchmark cần **khối lượng và phân bố tải** riêng để tránh kết luận hiệu năng từ một bảng vài hàng.
+This does not mean every small integration test needs production data volume. Tests for **correctness** need matching schemas/semantics; benchmarks need separate **data volume and load distributions** to avoid drawing performance conclusions from a table with a few rows.
 
-## 11. Đừng dùng một happy-path test làm bằng chứng toàn bộ tính đúng đắn
+## 11. Do Not Use a Single Happy-Path Test as Proof of Overall Correctness
 
-Một test:
+A test like:
 
 ```text
 given account A=100, B=50
@@ -779,36 +779,36 @@ when transfer(A, B, 20)
 then A=80, B=70
 ```
 
-chỉ kiểm tra **một trường hợp**. Để đánh giá persistence cần một tập bất biến và kịch bản:
+checks only **one case**. Evaluating persistence requires a set of invariants and scenarios:
 
-| Bất biến / đặc tính | Dữ liệu test | Sự cố hoặc tình huống đối kháng |
+| Invariant / Property | Test Data | Failure or Adversarial Scenario |
 | --- | --- | --- |
-| Không âm tồn kho | Tồn `0`, `1`, `N`, yêu cầu `0`, `1`, `N+1` | Hai buyer đồng thời, timeout và retry |
-| Một email duy nhất | Email bình thường, case/Unicode theo policy, NULL | Hai request cùng lúc, race trên `exists` |
-| FK đúng | Parent/child tồn tại hoặc không | Delete parent khi child còn, concurrent insert child |
-| Transaction nguyên tử | Hai cập nhật phải cùng thành công | Lỗi sau bước thứ nhất, rollback, commit failure |
-| Optimistic version | Hai entity cùng `version` cũ | Commit một bên trước, bên kia flush/commit |
-| Idempotency | Cùng request ID + cùng/different payload | ACK mất, retry đồng thời, restart |
-| Isolation | Nhiều transaction đọc/ghi cùng predicate | Lost update, write skew, phantom |
-| Dữ liệu bền vững | Giá trị đã commit | Đọc qua connection mới và bài phục hồi DB thích hợp |
-| Phân quyền/tenant | Hai tenant có cùng local ID | Query thiếu tenant predicate, sai principal DB |
-| Cache/read replica | DB đã commit phiên bản mới | Stale fill, replica lag, read-your-writes |
+| Non-negative inventory | Stock `0`, `1`, `N`, requests `0`, `1`, `N+1` | Two concurrent buyers, timeouts, and retries |
+| Single unique email | Normal emails, case/Unicode per policy, NULL | Two simultaneous requests, race on `exists` |
+| Valid FKs | Existing or missing parent/child | Delete parent while child exists, concurrent child insert |
+| Atomic transactions | Two updates must succeed together | Error after first step, rollback, commit failure |
+| Optimistic version | Two entities with the same stale `version` | One commits first, the other flushes/commits |
+| Idempotency | Same request ID + same/different payload | Lost ACK, concurrent retries, restart |
+| Isolation | Multiple transactions reading/writing the same predicate | Lost update, write skew, phantom |
+| Durable data | Committed values | Read via new connection and appropriate DB recovery tests |
+| Authorization/tenancy | Two tenants sharing the same local ID | Query missing tenant predicate, wrong DB principal |
+| Cache/read replica | DB committed newer version | Stale fill, replica lag, read-your-writes |
 
-### 11.1. Kiểm tra invariant thay vì chỉ mock response
+### 11.1. Check invariants instead of mocking responses
 
-Với chuyển tiền:
+For transfers:
 
 \[
 \text{balance}_A + \text{balance}_B = \text{constant}
 \]
 
-trong phạm vi không có phí/giao dịch ngoài làm thay đổi tổng. Nếu 100 request chuyển tiền đồng thời, invariant tổng số dư và không âm (theo hợp đồng) nên đúng **sau khi tất cả transaction xác nhận kết thúc**.
+as long as no fees or external transactions change the total. With 100 concurrent transfer requests, the total-balance and non-negative invariants (per contract) should hold **after all transactions are confirmed finished**.
 
-Mock trả kết quả `TransferResult.success` không xác minh invariant đó. Test thật có thể đọc lại tất cả tài khoản liên quan sau khi các worker hoàn tất, đếm successful operations, so với transaction log và kiểm tra không có transfer bị mất/nhân đôi.
+A mock returning `TransferResult.success` does not verify that invariant. A real test can read back all involved accounts after workers finish, count successful operations, compare against the transaction log, and verify no transfer was lost or duplicated.
 
-### 11.2. Test dựa trên property và sinh lịch sử
+### 11.2. Property-based testing and history generation
 
-Ngoài các case có ví dụ cố định, có thể sinh tập lệnh:
+Beyond fixed-example cases, you can generate sequences of commands:
 
 ```text
 create account
@@ -819,37 +819,37 @@ retry(operation_id)
 restart service worker
 ```
 
-Sau mỗi chuỗi, kiểm tra bất biến: tổng ledger, giới hạn số dư, unique operation ID, phiên bản state monotonic. Có thể dùng property-based testing hoặc state-machine/model-based testing để tăng độ bao phủ. Tuy nhiên **mô hình tham chiếu (oracle)** cũng phải đúng; nếu oracle dùng fake có cùng lỗi thiết kế với production, hai hệ thống có thể sai giống nhau và test vẫn xanh.
+After each sequence, verify invariants: ledger sum, balance limits, unique operation IDs, monotonic state versions. Property-based testing or state-machine/model-based testing can increase coverage. However, **the reference model (oracle) must also be correct**; if the oracle uses a fake sharing the same design bug as production, both systems can fail identically and the test still passes.
 
-### 11.3. Kiểm tra lịch sử cần biết thao tác timeout có thể đã chạy
+### 11.3. History verification must account for timed-out operations that may have executed
 
-Trong các bài test concurrency/linearizability, một write bị timeout ở client không chắc đã rollback ở DB. Khi phân tích lịch sử thao tác, không được tự ghi “failed, không ảnh hưởng trạng thái” cho mọi timeout. Cần phân biệt:
+In concurrency/linearizability tests, a write that timed out on the client is not guaranteed to have rolled back in the DB. When analyzing operation histories, do not automatically record “failed, no state effect” for every timeout. Distinguish:
 
-- **Được xác nhận thành công.**
-- **Được xác nhận từ chối/rollback.**
-- **Kết quả chưa rõ** và phải đối chiếu bằng operation ID hoặc nguồn authoritative.
+- **Confirmed succeeded.**
+- **Confirmed rejected/rolled back.**
+- **Unknown outcome**, requiring reconciliation by operation ID or authoritative source.
 
-Ngược lại, một test mock “khi timeout thì ném exception” không mô tả được trường hợp DB đã commit nhưng response bị mất.
+Conversely, a mocked test saying “on timeout throw exception” cannot describe the case where the DB committed yet the response was lost.
 
-## 12. Kết nối, timeout và lỗi commit: nơi mock dễ cho kết luận giả
+## 12. Connections, Timeouts, and Commit Errors: Where Mocks Easily Give False Conclusions
 
-Lỗi persistence xảy ra ở nhiều pha:
+Persistence failures happen across multiple phases:
 
 ```mermaid
 flowchart TD
     A["Borrow connection"] --> B["BEGIN / set isolation"]
     B --> C["Execute SQL / flush"]
     C --> D["COMMIT"]
-    D --> E["Client nhận ACK"]
+    D --> E["Client receives ACK"]
     A --> F["Pool timeout / connect failure"]
     C --> G["Deadlock / constraint / statement timeout"]
-    D --> H["Commit exception / mất kết nối"]
-    H --> I["Kết quả có thể chưa rõ"]
+    D --> H["Commit exception / connection drop"]
+    H --> I["Outcome may be unknown"]
 ```
 
-### 12.1. Mock có thể kiểm tra nhánh xử lý lỗi
+### 12.1. Mocks can test error-handling branches
 
-Ví dụ service được cài đặt để retry một transaction khi nhận `TransientTransactionConflict`:
+For example, a service configured to retry a transaction on `TransientTransactionConflict`:
 
 ```java
 when(unitOfWork.execute())
@@ -861,42 +861,42 @@ assertEquals(successResult, result);
 verify(unitOfWork, times(2)).execute();
 ```
 
-Đây là test đúng mục đích nếu câu hỏi là **policy retry tối đa và backoff khi collaborator báo conflict**. Nhưng mock không kiểm tra:
+This is a well-targeted test if the question is **max retry policy and backoff when a collaborator reports a conflict**. But the mock does not verify:
 
-- Lỗi PostgreSQL nào thực sự được ánh xạ thành `TransientTransactionConflict`.
-- Transaction thứ nhất đã rollback hay chưa.
-- Lần thứ hai dùng một connection/transaction mới.
-- Các side effect bên ngoài của lần thứ nhất có bị lặp không.
-- Trạng thái commit của lần trước có thật sự chắc chắn thất bại không.
+- Which PostgreSQL errors actually map to `TransientTransactionConflict`.
+- Whether the first transaction rolled back.
+- Whether the second attempt uses a new connection/transaction.
+- Whether external side effects of the first attempt were duplicated.
+- Whether the previous commit state was truly guaranteed to have failed.
 
-### 12.2. Lỗi cần phân biệt theo giai đoạn
+### 12.2. Failures must be distinguished by phase
 
-| Giai đoạn | Ví dụ | Điều cần thử thật |
+| Phase | Example | What Must Be Tested for Real |
 | --- | --- | --- |
-| Trước khi gửi SQL | Pool acquisition timeout | Không có thao tác DB từ lần gọi đó; response/queue phù hợp |
-| Trong statement | Unique, FK, CHECK, syntax, lock wait | DB trả đúng error code, transaction rollback đúng |
-| `flush()` trong ORM | Constraint hay optimistic conflict | Thời điểm lỗi, trạng thái persistence context |
-| `commit()` | Mạng đứt sau khi DB có thể đã commit | Không tạo nghiệp vụ lần hai khi retry |
-| Sau commit | Cache invalidation, broker publish, HTTP provider | DB không bị hiểu nhầm rollback; workflow/outbox tiếp tục |
-| Read replica | Replica chưa replay mốc ghi | API cần freshness không phục vụ bản cũ |
+| Before sending SQL | Pool acquisition timeout | No DB operations from this call; appropriate response/queue |
+| During statement | Unique, FK, CHECK, syntax, lock wait | DB returns right error code, transaction rolls back properly |
+| `flush()` in ORM | Constraint or optimistic conflict | Error timing, persistence context state |
+| `commit()` | Network drops after DB may have committed | Does not perform the business operation a second time on retry |
+| Post-commit | Cache invalidation, broker publish, HTTP provider | DB is not mistakenly assumed rolled back; workflow/outbox continues |
+| Read replica | Replica has not replayed write point | Freshness-sensitive APIs do not serve stale data |
 
-Đặc biệt với `Connection.commit()` hoặc write ACK ở hệ thống phân tán, một exception/timeout **không tự chứng minh thay đổi chưa xảy ra**. Một hệ thống có thể cần lưu `request_id` trong cùng transaction, rồi tra cứu qua nguồn authoritative trước khi retry.
+Especially with `Connection.commit()` or write ACKs in distributed systems, an exception/timeout **does not automatically prove the change did not occur**. A system may need to store `request_id` in the same transaction and query an authoritative source before retrying.
 
-### 12.3. Fault injection phải có phạm vi và môi trường an toàn
+### 12.3. Fault injection must have safe scope and environment
 
-Một số cách dùng trong integration/system test:
+Techniques used in integration/system tests:
 
-- Proxy mạng có thể cắt hoặc trì hoãn kết nối giữa service và DB.
-- Test hook gây exception **sau một bước ghi nhưng trước commit**.
-- Test container bị dừng/restart tại một mốc đã định.
-- Artificial lock contention để kích hoạt `lock_timeout`.
-- Broker trả ACK rồi cố tình làm worker mất kết nối trước khi ghi trạng thái publish.
+- A network proxy that can cut or delay connections between service and DB.
+- A test hook throwing an exception **after a write step but before commit**.
+- Stopping/restarting a test container at a defined milestone.
+- Artificial lock contention to trigger `lock_timeout`.
+- Broker returning ACK then intentionally dropping the worker's connection before saving publish status.
 
-Không làm các bài test phá mạng, dừng DB hoặc tạo deadlock có chủ đích trên production. Một test gây lỗi sau commit phải có **cơ chế quan sát kết quả cuối cùng**; nếu chỉ thấy exception, không thể kết luận failover/recovery đúng.
+Do not run network-breaking, DB-killing, or intentional deadlock tests on production. A test inducing post-commit failures must have **a mechanism to observe final state**; seeing only an exception cannot confirm failover/recovery worked properly.
 
-## 13. Repository mock không kiểm tra các tác dụng phụ ngoài DB
+## 13. Repository Mocks Do Not Test External Side Effects
 
-Một use case đặt hàng thường bao gồm:
+An order-placement use case often involves:
 
 ```text
 BEGIN DB transaction
@@ -907,29 +907,29 @@ PUBLISH OrderCreated
 SEND confirmation email
 ```
 
-Unit test với `mock(orderRepository)` và `mock(eventPublisher)` có thể xác minh **ý định gọi** hai collaborator. Nhưng nó không phát hiện được việc tiến trình Java chết **sau commit nhưng trước publish**, hay việc broker đã nhận message nhưng ACK mất.
+Unit tests with `mock(orderRepository)` and `mock(eventPublisher)` can verify **the intent to call** both collaborators. Yet they cannot catch the Java process dying **after commit but before publishing**, or the broker receiving the message while the ACK is lost.
 
-### 13.1. Vì sao `verify(eventPublisher).publish(...)` chưa đủ?
+### 13.1. Why is `verify(eventPublisher).publish(...)` insufficient?
 
 ```java
 verify(orderRepository).save(any(Order.class));
 verify(eventPublisher).publish(any(OrderCreated.class));
 ```
 
-Những assertion này không kiểm chứng:
+These assertions do not verify:
 
-- Đơn hàng và thay đổi tồn kho đã commit nguyên tử.
-- Event được phát **chỉ khi** DB commit thành công.
-- Khi process crash sau commit, event vẫn được phát về sau.
-- Event không bị gửi **hai lần** do retry.
-- Consumer không chạy side effect hai lần khi broker giao trùng.
-- Email không được gửi cho đơn hàng đã rollback.
+- That the order and inventory change committed atomically.
+- That the event is published **only when** the DB commit succeeds.
+- That if the process crashes post-commit, the event is still published later.
+- That the event is not sent **twice** due to retries.
+- That the consumer does not execute side effects twice on duplicate broker delivery.
+- That an email is not sent for a rolled-back order.
 
-Đó là thuộc tính **xuyên nhiều tài nguyên**. Một database transaction bình thường không tự bao trùm message broker, Redis hoặc HTTP provider, và mock không tạo các crash window cần quan sát.
+Those are **cross-resource** properties. A normal database transaction does not automatically span a message broker, Redis, or an HTTP provider, and mocks do not create the crash windows that must be observed.
 
-### 13.2. Transactional outbox và test bền vững của intent
+### 13.2. Transactional outbox and testing durability of intent
 
-Một thiết kế thường dùng:
+A common design:
 
 ```text
 BEGIN
@@ -938,179 +938,179 @@ BEGIN
   INSERT outbox_events(OrderCreated)
 COMMIT
 
-Worker đọc outbox → publish tới broker → đánh dấu SENT
+Worker reads outbox → publishes to broker → marks SENT
 ```
 
-Ở đây một integration test DB cần kiểm chứng:
+Here a DB integration test needs to verify:
 
-1. Nếu tạo đơn thất bại, transaction rollback **cả order lẫn outbox**.
-2. Nếu tạo đơn thành công, **cả hai hàng cùng tồn tại** khi đọc bằng transaction mới.
-3. Worker crash sau DB commit vẫn có thể đọc và gửi outbox chưa xử lý.
-4. Broker ACK mất sau publish không làm **mất** event, nhưng có thể tạo **gửi trùng**.
-5. Consumer dùng event ID/idempotency để không gây thay đổi nghiệp vụ trùng ngoài ý muốn.
+1. If order creation fails, the transaction rolls back **both the order and the outbox**.
+2. If order creation succeeds, **both rows exist together** when read by a new transaction.
+3. A worker crashing after DB commit can still read and send unprocessed outbox rows.
+4. Losing a broker ACK after publish does not **lose** the event, though it may cause **duplicate delivery**.
+5. The consumer uses event ID/idempotency to avoid unintended duplicate business mutations.
 
-Mock `outboxRepository.insert(...)` chỉ giúp kiểm tra một lời gọi trong service; nó không phải bằng chứng **atomicity giữa outbox và aggregate**.
+Mocking `outboxRepository.insert(...)` only checks a call inside the service; it is not evidence of **atomicity between outbox and aggregate**.
 
-### 13.3. Test cache và replica không chỉ “GET trả đúng value”
+### 13.3. Testing cache and replicas goes beyond “GET returns right value”
 
-Cache-aside có một cuộc đua:
+Cache-aside has a race condition:
 
 ```text
-Reader A: cache miss; SELECT DB lấy version v10; tạm dừng
-Writer B: UPDATE DB thành v11; COMMIT; invalidate cache
-Reader A: PUT v10 vào cache sau invalidate
+Reader A: cache miss; SELECT DB gets version v10; pauses
+Writer B: UPDATE DB to v11; COMMIT; invalidates cache
+Reader A: PUT v10 into cache after invalidation
 Reader C: GET cache → v10
 ```
 
-Mock cache trả/nhận dữ liệu theo kịch bản viết sẵn rất dễ che mất thứ tự thực tế. Muốn kiểm tra quy tắc version hoặc invalidation cần test có barrier ở **sau DB SELECT nhưng trước cache PUT**, và một cache implementation/coordination gần với thực tế.
+A mock cache returning/accepting scripted values easily masks real ordering. Testing version rules or invalidation requires tests with a barrier **after DB SELECT but before cache PUT**, and a cache implementation/coordination close to reality.
 
-Tương tự, một fake read replica luôn đồng bộ ngay sẽ không thể phát hiện lỗi read-your-writes khi primary đã commit mà replica chưa bắt kịp. Mức test phù hợp phải có topology hoặc một fault model có khả năng tạo độ trễ replication.
+Similarly, a fake read replica that is always immediately in sync will fail to catch read-your-writes bugs when the primary committed but the replica lags. The right test tier needs a topology or fault model capable of introducing replication lag.
 
-### 13.4. Không lấy “exactly once” làm giả định vì mock gọi một lần
+### 13.4. Do not assume “exactly once” because a mock is called once
 
-Trong hệ thống có retry, broker hoặc worker restart, cùng logical operation có thể chạy nhiều lần. Một test unit dùng `verify(..., times(1))` chỉ kiểm tra số lời gọi trong **một execution path**; nó không chứng minh hệ thống luôn thực hiện tác dụng phụ đúng một lần trong mọi điều kiện lỗi.
+In systems with retries, brokers, or worker restarts, the same logical operation can execute multiple times. A unit test using `verify(..., times(1))` only counts calls along **one execution path**; it does not prove the system performs side effects exactly once under all failure conditions.
 
-Thay vì dựa vào số lần gọi, hãy kiểm tra invariant có ý nghĩa:
+Instead of relying on call counts, assert meaningful invariants:
 
 ```text
-Cùng request_id được gửi lại 3 lần.
+Same request_id sent 3 times.
 Expected:
-  - Tối đa 1 đơn cho một ý định đặt hàng.
-  - Tối đa 1 charge business operation nếu provider hỗ trợ idempotency.
-  - Event vật lý có thể được giao nhiều lần.
-  - Projection và dữ liệu nghiệp vụ không bị cộng/trừ trùng.
+  - At most 1 order per ordering intent.
+  - At most 1 business charge operation if provider supports idempotency.
+  - Physical event may be delivered multiple times.
+  - Projections and business data are not double-credited/debited.
 ```
 
-**At-least-once delivery + idempotent effects** thường phù hợp hơn kỳ vọng rằng message chỉ được chuyển đúng một lần.
+**At-least-once delivery + idempotent effects** is generally more realistic than expecting messages to be delivered exactly once.
 
-## 14. Thiết kế test suite theo giả thuyết và bằng chứng
+## 14. Designing a Test Suite by Hypothesis and Evidence
 
-Chiến lược tốt không phải “càng nhiều integration test càng tốt”, mà là **mỗi rủi ro có phép thử đúng tầng**, và kết quả của phép thử được diễn giải trong phạm vi của nó.
+A good strategy is not “as many integration tests as possible”, but **matching each risk to the right test layer**, and interpreting results within each test's scope.
 
-### 14.1. Ma trận từ bất biến đến phép thử
+### 14.1. Matrix from invariants to tests
 
-| Mục tiêu cần chứng minh | Unit/mock | DB integration | Multi-component/fault test |
+| Objective to Prove | Unit/Mock | DB Integration | Multi-component/Fault Test |
 | --- | --- | --- | --- |
-| Service từ chối số lượng âm | **Chính** | Có thể bổ sung constraint | Không cần mặc định |
-| Service ánh xạ lỗi nghiệp vụ đúng | **Chính** | Xác minh adapter tạo lỗi thực | Contract API nếu cần |
-| SQL đúng schema và type | Không | **Chính** | Không cần mặc định |
-| Unique/FK/CHECK có hiệu lực | Không | **Chính** | Thử cạnh tranh nếu có rủi ro |
-| Rollback hai repository cùng transaction | Không | **Chính** | Thử crash nếu có yêu cầu recovery |
-| Isolation/optimistic locking | Có thể thử policy retry | **Chính**, nhiều connection | Chaos với failover khi cần |
-| Query plan / N+1 | Không | **Chính**, có metric/plan | Load test để đo p99 |
-| Request retry không tạo đơn trùng | Thử quyết định idempotency | Kiểm tra unique + state | **Chính** với lost ACK/restart |
-| Event không thất lạc sau commit | Không | Atomicity của outbox | **Chính** với worker/broker crash |
-| Cache không trả snapshot cũ vượt SLA | Unit test version policy | Có thể kiểm tra read source | **Chính** với nhiều instance/lag |
-| Backup/restore không hồi sinh dữ liệu đã xóa | Không | Kiểm tra deletion marker | **Chính** qua restore drill |
+| Service rejects negative quantity | **Primary** | Can add constraint check | Not needed by default |
+| Service maps business errors correctly | **Primary** | Verify adapter produces real error | API contract if needed |
+| SQL matches schema and types | No | **Primary** | Not needed by default |
+| Unique/FK/CHECK enforced | No | **Primary** | Test concurrency if risky |
+| Two repositories roll back in one transaction | No | **Primary** | Test crash if recovery required |
+| Isolation/optimistic locking | Can test retry policy | **Primary**, multiple connections | Chaos with failover when needed |
+| Query plan / N+1 | No | **Primary**, with metrics/plans | Load test to measure p99 |
+| Request retry does not create duplicate order | Test idempotency decision | Test unique + state | **Primary** for lost ACK/restart |
+| Event not lost after commit | No | Outbox atomicity | **Primary** with worker/broker crash |
+| Cache does not return stale snapshot past SLA | Unit test version policy | Can verify read source | **Primary** with multiple instances/lag |
+| Backup/restore does not resurrect deleted data | No | Verify deletion markers | **Primary** via restore drill |
 
-**“Chính”** nghĩa là test có mức quan sát phù hợp nhất, không phải duy nhất. Có thể bổ sung các phép thử ở cấp khác để tăng khả năng phát hiện lỗi sớm.
+**“Primary”** means the test level with the most appropriate observability, not the only one. Additional checks at other layers can catch bugs earlier.
 
-### 14.2. Một cấu trúc suite tham khảo
+### 14.2. A reference suite structure
 
 ```text
-Unit tests (nhiều, rất nhanh)
-  - business validation / state machine
-  - mapping kết quả từ repository abstraction
-  - giới hạn số lần retry, deadline, error code
+Unit tests (many, very fast)
+  - business validation / state machines
+  - mapping outcomes from repository abstractions
+  - max retry counts, deadlines, error codes
 
-Repository integration tests (ít hơn, dùng DB thật)
-  - SQL / JDBC / JPA mapping
+Repository integration tests (fewer, using real DB)
+  - SQL / JDBC / JPA mappings
   - migrations, constraints, generated values
   - commit, rollback, optimistic locking
 
-Concurrency integration tests (có điều khiển)
-  - lost update, unique race, write skew, deadlock
-  - version check, retry transaction mới
+Concurrency integration tests (controlled)
+  - lost updates, unique races, write skew, deadlocks
+  - version checks, new-transaction retries
 
-System / fault / recovery tests (chọn theo rủi ro)
-  - lost ACK, crash sau commit, outbox replay
+System / fault / recovery tests (selected by risk)
+  - lost ACKs, post-commit crashes, outbox replay
   - replica lag, cache invalidation, failover
-  - restore, dữ liệu bền vững và reconciliation
+  - restore, durable data, and reconciliation
 ```
 
-Một công ty có thể chạy unit test ở mọi commit, integration test ở mọi pull request và fault tests định kỳ hoặc trước những thay đổi rủi ro cao. Lịch này là **gợi ý vận hành**, không phải một quy tắc cố định. Điều quan trọng là một test không chạy thường xuyên **vẫn phải có owner, trigger và tiêu chí thất bại rõ**.
+An organization might run unit tests on every commit, integration tests on every pull request, and fault tests periodically or before high-risk changes. This schedule is an **operational suggestion**, not a fixed rule. What matters is that tests not run frequently **still have clear owners, triggers, and failure criteria**.
 
-### 14.3. Contract testing cho repository abstraction
+### 14.3. Contract testing for repository abstractions
 
-Nếu ứng dụng có nhiều adapter (PostgreSQL, in-memory fake, service remote), có thể định nghĩa một **bộ test hành vi chung**:
+If an application has multiple adapters (PostgreSQL, in-memory fake, remote service), a **shared behavioral test suite** can be defined:
 
 ```text
-save, then find → dữ liệu phù hợp hợp đồng
-insert duplicate → báo conflict theo contract
-delete missing → trả semantics đã công bố
-update with wrong version → không ghi đè
-list with pagination → thứ tự ổn định theo contract
+save, then find → data matches contract
+insert duplicate → reports conflict per contract
+delete missing → returns published semantics
+update with wrong version → does not overwrite
+list with pagination → stable order per contract
 ```
 
-Chạy chung các scenario trên adapter phù hợp giúp phát hiện fake/production khác behavior. Nhưng **không vì fake pass contract test mà suy ra mọi đặc tính transaction, lock và recovery giống DB**. Bộ contract phải công bố rõ các điều kiện quan sát; test còn cần những case **riêng cho backend**.
+Running shared scenarios across appropriate adapters catches divergence between fakes and production. However, **do not infer from a fake passing contract tests that all transaction, lock, and recovery properties match the DB**. The contract suite must explicitly declare observable conditions; tests still need **backend-specific cases**.
 
-### 14.4. Đừng để in-memory fake trở thành nguồn chân lý của domain
+### 14.4. Do not let in-memory fakes become the domain source of truth
 
-Nếu domain cần invariant phức tạp, hãy xác định nó bằng **quy tắc nghiệp vụ và test độc lập**, rồi kiểm tra DB implementation giữ invariant. Không nên viết fake với cùng một đoạn SQL giả lập không chính xác rồi coi fake là oracle.
+If the domain needs a complex invariant, define it via **business rules and independent tests**, then verify the DB implementation preserves the invariant. Do not write a fake with the same flawed simulated SQL logic and treat the fake as an oracle.
 
-Ví dụ, fake kiểm tra `findByEmail()` rồi `put()` có thể tái hiện đúng bug TOCTOU của service; khi chạy hai test khác nhau dùng fake và production, cả hai cùng xanh theo lịch tuần tự, nhưng không bảo vệ unique. **Oracle đáng tin** có thể là constraint + invariant `count(email) <= 1`, không phải việc hai implementation trả cùng một object trong một lần gọi.
+For instance, a fake checking `findByEmail()` then `put()` can reproduce the service's exact TOCTOU bug; running two separate tests on the fake and production both pass sequentially, yet fail to enforce uniqueness. **A reliable oracle** can be the constraint + invariant `count(email) <= 1`, not whether both implementations return the same object in a single call.
 
-## 15. Test fixture, isolation và CI cũng quyết định chất lượng bằng chứng
+## 15. Test Fixtures, Isolation, and CI Also Determine Evidence Quality
 
-Một integration test có DB thật vẫn có thể **không đáng tin** nếu môi trường test tạo kết quả khác nhau do dữ liệu còn sót, test chạy song song hoặc resource không được đóng.
+An integration test with a real DB can still be **unreliable** if the test environment produces inconsistent outcomes due to leftover data, parallel test runs, or unclosed resources.
 
-### 15.1. Dữ liệu test độc lập
+### 15.1. Independent test data
 
-Những quy tắc thực dụng:
+Pragmatic rules:
 
-1. Mỗi test hoặc nhóm test nên có schema/database/tenant fixture **được cô lập** theo ranh giới của suite.
-2. Dùng dữ liệu giả, ID riêng và thời điểm được kiểm soát; không tải PII production vào container test.
-3. Nếu dùng cleanup qua `TRUNCATE` hoặc `DELETE`, hiểu FK, sequence và trạng thái transaction để không tạo khác biệt với mục tiêu test.
-4. Nếu test kiểm tra commit/rollback, **đừng bọc toàn bộ test trong một transaction luôn rollback** rồi nhầm kết quả đó với semantics production.
-5. Nếu test dùng `@Container` dùng chung và các test chạy parallel, phải kiểm soát xung đột dữ liệu. Một `@BeforeEach` `DROP TABLE` có thể xóa dữ liệu của test khác.
-6. Không để test phụ thuộc thứ tự chạy của test khác.
+1. Each test or test group should have **isolated** schema/database/tenant fixtures matching suite boundaries.
+2. Use synthetic data, dedicated IDs, and controlled timestamps; do not load production PII into test containers.
+3. When cleaning up via `TRUNCATE` or `DELETE`, understand FKs, sequences, and transaction states so you do not alter what the test is trying to verify.
+4. When testing commit/rollback, **do not wrap the entire test in an always-rolling-back transaction** and mistake that result for production semantics.
+5. If tests share `@Container` and run in parallel, manage data collisions. A `@BeforeEach` `DROP TABLE` can wipe another test's data.
+6. Do not let tests depend on the execution order of other tests.
 
-Ví dụ test `transfer` đọc lại bằng connection mới:
+Example `transfer` test reading back with a new connection:
 
 ```text
 Setup: accounts A=100, B=50; COMMIT.
 
 Act:
-  gọi transfer service qua đúng transaction proxy.
-  gây lỗi có chủ đích ở lần ghi B.
-  chờ service thoát transaction bằng rollback.
+  call transfer service through the real transaction proxy.
+  intentionally inject fault on write B.
+  wait for service to exit transaction via rollback.
 
-Assert trên connection/transaction mới:
+Assert on a new connection/transaction:
   A=100
   B=50
-  không có transfer ledger entry đã commit
+  no committed transfer ledger entry
 ```
 
-Nếu service có outbox, assertion còn cần xem outbox event **không tồn tại** sau rollback.
+If the service has an outbox, assertions should also verify that the outbox event **does not exist** after rollback.
 
-### 15.2. Test concurrency phải tránh tự gây deadlock
+### 15.2. Concurrency tests must avoid self-inflicted deadlocks
 
-Các lỗi thường gặp trong chính test:
+Common bugs inside tests themselves:
 
-- Giữ một transaction setup chưa commit rồi khởi động worker; worker đợi khóa của setup mãi.
-- Dùng cùng `Connection` hoặc `EntityManager` cho nhiều thread.
-- Đặt barrier **sau** một câu SQL đang đợi lock, khiến một worker đợi DB còn worker kia đợi barrier.
-- Dùng `Thread.sleep(100)` thay vì đồng bộ sự kiện rõ ràng, khiến test lúc đỏ lúc xanh.
-- Không đặt timeout cho `Future.get()`, `barrier.await()` hoặc SQL statement.
-- Không đóng `ResultSet`, `PreparedStatement`, `Connection` trong `finally`/`try-with-resources`.
+- Holding an uncommitted setup transaction while starting workers; workers block forever on setup's locks.
+- Sharing one `Connection` or `EntityManager` across threads.
+- Placing a barrier **after** an SQL statement waiting on a lock, leaving one worker waiting on the DB and the other waiting on the barrier.
+- Using `Thread.sleep(100)` instead of explicit event synchronization, making tests flake between red and green.
+- Omitting timeouts on `Future.get()`, `barrier.await()`, or SQL statements.
+- Failing to close `ResultSet`, `PreparedStatement`, `Connection` in `finally`/`try-with-resources`.
 
-Một test đánh giá tranh chấp nên có **schedule đã định nghĩa**, bộ đếm kết quả success/failure, thời gian chờ tối đa và kiểm tra dữ liệu cuối cùng.
+A contention test should have a **defined schedule**, outcome counters for success/failure, bounded wait times, and final data verification.
 
-### 15.3. Dùng transaction thật trong test mà vẫn giữ tốc độ
+### 15.3. Using real transactions in tests while keeping speed
 
-Không cần khởi động một PostgreSQL container **mỗi test method** nếu chi phí quá cao. Có thể:
+There is no need to start a PostgreSQL container **per test method** if the cost is too high. You can:
 
-- Tái sử dụng container trong phạm vi test class hoặc suite theo mức isolation phù hợp.
-- Dùng schema riêng cho các test được chạy song song.
-- Chạy migration once và reset dữ liệu theo cách phù hợp.
-- Tách những test lock/concurrency chậm khỏi unit tests rất nhanh.
-- Tận dụng fixture builder với dữ liệu tối thiểu để giảm setup/teardown.
+- Reuse a container per test class or suite at an appropriate isolation level.
+- Use separate schemas for parallel tests.
+- Run migrations once and reset data appropriately.
+- Separate slow lock/concurrency tests from very fast unit tests.
+- Leverage fixture builders with minimal data to cut setup/teardown overhead.
 
-Điểm cần cảnh giác: **tái sử dụng môi trường không được làm test ảnh hưởng lẫn nhau**. Một phép thử cần rollback thật không thể chỉ dựa vào cleanup của JUnit để che trạng thái sau commit.
+Watch out: **reusing environments must not let tests affect one another**. A test needing real rollback cannot rely solely on JUnit cleanup to mask post-commit state.
 
-### 15.4. Đo thời gian và tính ổn định của test
+### 15.4. Measuring test timing and stability
 
-Với test concurrency, việc pass 100 lần có thể tăng độ tin tưởng nhưng **không chứng minh mọi lịch chạy**. Nên lưu:
+For concurrency tests, passing 100 times increases confidence yet **does not prove all schedules**. Record:
 
 ```text
 test_case
@@ -1125,29 +1125,29 @@ timing/timeout
 invariant checks
 ```
 
-Khi test thất bại ngẫu nhiên, đừng chỉ tăng `sleep()` hoặc tắt test. Phải phân biệt:
+When a test fails intermittently, do not just bump `sleep()` or disable it. Distinguish:
 
-- Lỗi logic thật bị kích hoạt theo lịch hiếm.
-- Hạ tầng CI thiếu tài nguyên hoặc DB khởi động chậm.
-- Test fixture bị chia sẻ không an toàn.
-- Timeout đặt quá thấp so với môi trường.
-- Bằng chứng thu thập chưa đủ để xác định nơi xảy ra lỗi.
+- A real logic bug triggered by a rare schedule.
+- Resource-starved CI infrastructure or slow DB startup.
+- Unsafely shared test fixtures.
+- Timeouts set too low for the environment.
+- Insufficient evidence collected to pinpoint where the failure happened.
 
-Đưa lỗi race thành **lịch chạy có thể điều khiển** thường tốt hơn việc “stress nhiều lần để hy vọng bắt gặp”.
+Turning a race bug into a **controlled schedule** is usually far better than “stress-looping in hopes of catching it”.
 
-## 16. Kiểm thử bảo mật dữ liệu: mock rất dễ bỏ qua ranh giới tenant
+## 16. Data Security Testing: Mocks Easily Miss Tenant Boundaries
 
-Trong persistence, tính đúng đắn không chỉ là số dư và constraint. **Không trả dữ liệu của tenant khác** cũng là một invariant quan trọng.
+In persistence, correctness is not only balances and constraints. **Never returning another tenant's data** is also a critical invariant.
 
-Giả sử repository:
+Suppose a repository has:
 
 ```java
 Optional<Customer> findById(long customerId);
 ```
 
-Nếu ứng dụng multi-tenant mà ID chỉ duy nhất trong từng tenant, API này có thể thiếu ngữ cảnh. Unit test với mock luôn trả khách hàng của tenant đang dùng sẽ không phát hiện một câu SQL thiếu predicate `tenant_id`.
+In a multi-tenant application where IDs are only unique per tenant, this API may lack context. A unit test with a mock that always returns the active tenant's customer will miss an SQL query missing the `tenant_id` predicate.
 
-Một interface an toàn hơn cho nhiều use case:
+A safer interface for many use cases:
 
 ```java
 Optional<Customer> findVisibleById(
@@ -1156,162 +1156,162 @@ Optional<Customer> findVisibleById(
 );
 ```
 
-Nhưng **chỉ đổi tên method không chứng minh SQL đúng**. Integration/security test nên tạo:
+Yet **renaming the method does not prove the SQL is right**. Integration/security tests should set up:
 
 ```text
 Tenant A: customer_id=101, email=A@example.invalid
 Tenant B: customer_id=101, email=B@example.invalid
 
-Request dưới danh tính Tenant A:
-  tìm customer_id=101 → chỉ thấy A
-  không được cập nhật/xóa hàng của B
+Request as Tenant A:
+  find customer_id=101 → sees only A
+  must not update/delete B's row
 
-Request dưới danh tính Tenant B:
-  tìm customer_id=101 → chỉ thấy B
+Request as Tenant B:
+  find customer_id=101 → sees only B
 ```
 
-Nếu DB sử dụng row-level security (RLS), test cần thực thi với role/session context phản ánh production, không chỉ với **superuser/bypass role** khiến policy không được đánh giá. Nếu ứng dụng dùng tenant scoping trong query thay vì RLS, cần xác minh SQL thực sự có predicate phù hợp, kể cả native queries và batch operations.
+If the DB uses row-level security (RLS), tests must execute with roles/session contexts reflecting production, not solely with a **superuser/bypass role** that skips policy evaluation. If the app uses query-level tenant scoping instead of RLS, verify the actual SQL includes proper predicates, including native queries and batch operations.
 
-### 16.1. Dữ liệu nhạy cảm trong exception và log
+### 16.1. Sensitive data in exceptions and logs
 
-Mock có thể ném `new DataAccessException("failure") {}`. Driver thật có thể trả thông điệp chứa tên constraint, bảng, giá trị trùng hoặc chuỗi SQL. Vì vậy contract/security test ở API boundary cần kiểm tra:
+A mock might throw `new DataAccessException("failure") {}`. A real driver can return messages containing constraint names, tables, duplicate values, or SQL strings. Therefore, API-boundary contract/security tests should verify:
 
-- Không trả raw `SQLException.getMessage()` hoặc stack trace cho client.
-- Không tự serialize `Throwable`/`cause` trong JSON.
-- Mã lỗi public ổn định, phân biệt validation, conflict và lỗi hệ thống theo chính sách.
-- Log/traces đã lọc, không chứa password, token, bind parameter nhạy cảm.
-- Cùng một lỗi vẫn không cho phép suy đoán dữ liệu của tenant khác.
+- Never return raw `SQLException.getMessage()` or stack traces to clients.
+- Never auto-serialize `Throwable`/`cause` in JSON.
+- Public error codes are stable, distinguishing validation, conflict, and system errors per policy.
+- Logs/traces are sanitized, excluding passwords, tokens, and sensitive bind parameters.
+- Even on error, tenants cannot infer another tenant's data.
 
-Test dùng dữ liệu canary giả, ví dụ `sensitive-case-101@example.invalid`, rồi gây unique violation và xác minh response không chứa canary khi hợp đồng không cho phép tiết lộ. **Không dùng secret thật** làm fixture.
+Test with synthetic canary data, e.g. `sensitive-case-101@example.invalid`, trigger a unique violation, and verify the response excludes the canary when disclosure is prohibited. **Never use real secrets** in fixtures.
 
-### 16.2. Repository behavior có thể phụ thuộc quyền và transaction context
+### 16.2. Repository behavior can depend on privileges and transaction context
 
-Một method Spring Data JPA có thể trả kết quả khi chạy dưới quyền DB rộng trong test nhưng thất bại khi chạy với role production. Ngược lại, test luôn mock repository thành công sẽ che mất SQL permission và RLS policies. Cần có một số integration tests chạy với **credential/quyền tương đương thực tế**, đủ để phát hiện hành vi khác biệt mà không dùng dữ liệu người dùng thật.
+A Spring Data JPA method may succeed under broad DB privileges in tests yet fail under production roles. Conversely, tests that always mock repository success hide SQL permissions and RLS policies. Some integration tests should run with **production-equivalent credentials/privileges**, enough to expose differences without using real user data.
 
-## 17. Khi test xanh nhưng production vẫn sai: phân tích nguyên nhân
+## 17. When Tests Are Green Yet Production Fails: Root Cause Analysis
 
-### 17.1. Test đã xác minh tương tác thay vì trạng thái cuối
+### 17.1. The test verified interaction instead of final state
 
 ```java
 verify(accounts).credit(2L, 50L);
 ```
 
-Trông có vẻ service đã “cộng tiền”. Nhưng DB adapter có thể `UPDATE accounts SET balance=50` thay vì `balance=balance+50`, hoặc update nhầm hàng do thiếu tenant scope. Test mock không nhìn SQL. **Sửa:** thêm adapter integration test và assertion trên trạng thái đã commit.
+It looks as if the service “credited money”. Yet the DB adapter might run `UPDATE accounts SET balance=50` instead of `balance=balance+50`, or update the wrong row due to missing tenant scope. The mock test never sees the SQL. **Fix:** add adapter integration tests and assert committed DB state.
 
-### 17.2. Test dùng một luồng, production có hai writer
+### 17.2. Tests ran single-threaded, production has concurrent writers
 
-Test tạo hai user liên tiếp thì thấy unique check hợp lệ. Production có hai request cùng lúc, cả hai đều thấy `exists=false`. **Sửa:** unique constraint tại DB và test insert cạnh tranh, rồi xác minh service ánh xạ lỗi unique đúng.
+Tests creating two users sequentially see the unique check work. Production receives two simultaneous requests, and both observe `exists=false`. **Fix:** enforce a DB unique constraint and test concurrent inserts, then verify the service maps unique errors properly.
 
-### 17.3. Test chỉ gọi `flush`, chưa bao giờ commit
+### 17.3. Tests only called `flush`, never committed
 
-Trong test transaction rollback mặc định, `saveAndFlush()` thành công nhưng bug xuất hiện lúc commit hoặc listener `AFTER_COMMIT` không chạy. **Sửa:** test commit thật, mở connection/transaction mới để xác minh và kiểm tra workflow sau commit.
+Inside default-rollback test transactions, `saveAndFlush()` passes yet bugs appear at commit or `AFTER_COMMIT` listeners fail to fire. **Fix:** test real commits, open a new connection/transaction to verify, and test post-commit workflows.
 
-### 17.4. Test dùng H2 nhưng production dùng PostgreSQL
+### 17.4. Tests used H2 while production uses PostgreSQL
 
-Native query chạy được trong H2 compatibility mode nhưng PostgreSQL không chấp nhận cú pháp/index/hàm hoặc có isolation khác. **Sửa:** chạy migration và repository tests trên PostgreSQL phù hợp, giữ H2 chỉ nơi nó cung cấp đủ semantics.
+Native queries pass in H2 compatibility mode yet PostgreSQL rejects syntax/indexes/functions or has different isolation. **Fix:** run migrations and repository tests on appropriate PostgreSQL, keeping H2 only where it supplies sufficient semantics.
 
-### 17.5. Test mock return object đã được lưu
+### 17.5. Tests mocked the saved return object
 
-Mock `save()` trả một entity có ID, nhưng adapter thật không đọc generated key hoặc map enum sai. **Sửa:** write rồi read từ DB mới, xác minh generated fields và mapping.
+A mocked `save()` returns an entity with an ID, yet the real adapter fails to read generated keys or maps enums wrongly. **Fix:** write then read from a fresh DB connection, verifying generated fields and mapping.
 
-### 17.6. Test retry nhưng không kiểm tra tác dụng phụ trùng
+### 17.6. Tests checked retries without checking duplicate side effects
 
-Mock ném conflict một lần rồi success, test pass vì service retry hai lần. Production timeout sau khi commit, retry tạo **hai đơn hoặc hai charge**. **Sửa:** operation ID, idempotent write và fault test với lost ACK/unknown outcome.
+A mock throws conflict once then succeeds, so the test passes because the service retries twice. Production times out after commit, and the retry creates **two orders or two charges**. **Fix:** operation IDs, idempotent writes, and fault tests with lost ACK/unknown outcomes.
 
-### 17.7. Test transaction dùng chung một connection giữa các worker
+### 17.7. Transaction tests shared one connection across workers
 
-Hai thread không tạo hai transaction độc lập, khiến kết quả không đại diện cạnh tranh giữa hai client thật. **Sửa:** mỗi worker mượn connection và transaction riêng, kiểm tra cả kết quả lẫn log/metric khi cần.
+Two threads fail to create two independent transactions, so outcomes do not represent contention between real clients. **Fix:** each worker borrows its own connection and transaction, checking both results and logs/metrics when needed.
 
-### 17.8. Test chỉ quan sát dữ liệu qua cache hoặc persistence context cũ
+### 17.8. Tests observed data only via cache or stale persistence context
 
-Service trả entity đã sửa nên test thấy trạng thái mới, nhưng DB rollback hoặc primary vẫn giữ bản cũ. **Sửa:** kiểm tra source authoritative bằng một đơn vị công việc mới, không coi object vừa thay đổi là bằng chứng commit.
+The service returns the mutated entity so the test sees the new state, yet the DB rolled back or the primary still holds the old version. **Fix:** inspect the authoritative source via a new unit of work rather than treating a mutated in-memory object as proof of commit.
 
-## 18. Checklist đánh giá bằng chứng từ một test dùng mock
+## 18. Checklist for Evaluating Evidence from a Mock-Based Test
 
-Khi đọc một test có `mock(CustomerRepository.class)`, hãy hỏi:
+When reviewing a test containing `mock(CustomerRepository.class)`, ask:
 
-1. **Đối tượng đang kiểm tra là gì?** Domain policy, service orchestration hay chính hợp đồng dữ liệu?
-2. **Những method nào bị mock?** Nếu `save`, `findById`, `delete` đều bị mock, có cơ chế persistence thực nào còn chạy không?
-3. **Assertion kiểm tra gì?** Trạng thái nghiệp vụ, lỗi công khai, lời gọi method hay dữ liệu đã commit?
-4. **Có dùng câu chữ quá mạnh không?** Test tên `dataIsPersistedAtomically` nhưng chỉ `verify(save)` là dấu hiệu sai phạm vi.
-5. **Constraint nào bảo vệ invariant?** UNIQUE, FK, CHECK, NOT NULL, version hoặc predicate SQL có được thử trên DB thật chưa?
-6. **Có thử cạnh tranh không?** Ít nhất hai connection/transaction độc lập, lịch chạy có barrier?
-7. **Có thực sự commit/rollback không?** Hay test đang nằm trong transaction tự rollback cuối cùng?
-8. **Đã phân biệt flush và commit chưa?** Lỗi constraint/optimistic lock có thể xuất hiện muộn.
-9. **Adapter SQL/JPA có được test không?** Mapping, generated columns, lazy loading, N+1, native query?
-10. **DB test có đúng engine/schema không?** Migration, collation, version, isolation có đại diện production?
-11. **Có kiểm tra sau lỗi không?** Đọc trạng thái cuối từ transaction mới, kiểm tra không có partial write?
-12. **Retry có an toàn không?** Với unknown commit, có operation ID/idempotency?
-13. **Có test ranh giới hệ thống khác không?** Outbox, cache, read replica, message duplicate, side effects?
-14. **Có bảo vệ tenant và PII không?** RLS/predicate, quyền production, response/log không lộ dữ liệu?
-15. **Test có đáng tin trong CI không?** Fixture độc lập, timeout, không chia sẻ connection sai, không phụ thuộc thứ tự?
-16. **Kết luận được ghi đúng mức không?** “Service xử lý mock response” khác “database giữ invariant dưới mọi lịch chạy”.
+1. **What is the target under test?** Domain policy, service orchestration, or the data contract itself?
+2. **Which methods are mocked?** If `save`, `findById`, and `delete` are all mocked, is any real persistence mechanism left running?
+3. **What do assertions check?** Business state, public errors, method calls, or committed data?
+4. **Is the naming overclaiming?** A test named `dataIsPersistedAtomically` that only runs `verify(save)` signals a scope mismatch.
+5. **Which constraints protect the invariant?** Have UNIQUE, FK, CHECK, NOT NULL, versions, or SQL predicates been tested on a real DB?
+6. **Is concurrency tested?** At least two independent connections/transactions, with a barrier-controlled schedule?
+7. **Does it truly commit/roll back?** Or is the test wrapped in a transaction that auto-rolls back at the end?
+8. **Are flush and commit distinguished?** Constraint/optimistic lock failures can surface late.
+9. **Is the SQL/JPA adapter tested?** Mapping, generated columns, lazy loading, N+1, native queries?
+10. **Does the test DB match engine/schema?** Are migrations, collations, versions, and isolation representative of production?
+11. **Is post-failure state checked?** Reading final state from a new transaction, ensuring no partial writes?
+12. **Are retries safe?** For unknown commits, are operation IDs/idempotency present?
+13. **Are other system boundaries tested?** Outbox, cache, read replicas, duplicate messages, side effects?
+14. **Are tenants and PII protected?** RLS/predicates, production roles, non-leaking responses/logs?
+15. **Is the test reliable in CI?** Independent fixtures, timeouts, no improper connection sharing, no order dependency?
+16. **Are conclusions stated at the right scope?** “Service handles mock response” differs from “database preserves invariant under all schedules”.
 
-### 18.1. Mẫu diễn giải kết quả test
+### 18.1. Template for interpreting test results
 
-Thay vì:
+Instead of:
 
-> “Đã test `save()` với Mockito nên việc đăng ký tài khoản không bao giờ trùng email.”
+> “Tested `save()` with Mockito so account registration can never duplicate emails.”
 
-Hãy viết:
+Write:
 
-> “Unit test xác minh service từ chối đăng ký khi repository báo email tồn tại. Integration test trên PostgreSQL với unique constraint và hai connection cạnh tranh xác minh hai insert cùng email không tạo hai hàng trong các lịch chạy đã thử. Các trường hợp failover/replication/restore chưa được kiểm tra bởi hai test này.”
+> “Unit tests verify the service rejects registration when the repository reports the email exists. Integration tests on PostgreSQL with a unique constraint and two competing connections verify two inserts of the same email do not create two rows in the tested schedules. Failover/replication/restore cases were not covered by these two tests.”
 
-Diễn giải này **đúng giới hạn bằng chứng**, giúp người review thấy phần nào đã được chứng minh thực nghiệm và phần nào cần test tiếp.
+This wording **respects the evidence boundary**, showing reviewers what was empirically proven and what still requires testing.
 
-## 19. Bài tập thực hành: thay nhận định chủ quan bằng phép thử đúng tầng
+## 19. Practical Exercises: Replacing Assumptions with Right-Layered Tests
 
-### 19.1. Bài tập A — đăng ký tài khoản
+### 19.1. Exercise A — account registration
 
-**Đề bài:** `RegistrationService.register(email)` kiểm tra `existsByEmail()` trước khi `save()`. Unit test Mockito đều xanh, nhưng đôi khi production có hai hồ sơ cùng email khác chữ hoa/chữ thường.
+**Prompt:** `RegistrationService.register(email)` checks `existsByEmail()` before `save()`. Mockito unit tests are all green, yet production occasionally gets two profiles with the same email differing in case.
 
-Hãy thiết kế phép thử theo trình tự:
+Design tests in order:
 
-1. Xác định **ngữ nghĩa email duy nhất** của sản phẩm: so sánh phân biệt hay không phân biệt chữ hoa/thường, chuẩn hóa ở đâu và collation nào.
-2. Viết unit test cho validation và lỗi nghiệp vụ khi repository báo conflict.
-3. Tạo schema có **constraint phù hợp với chính ngữ nghĩa đã chọn**, không chỉ `UNIQUE(email)` khi sản phẩm thực sự yêu cầu unique theo normalized email.
-4. Chạy migration trên PostgreSQL test, thực hiện các cặp giá trị gần giống nhau theo quy tắc chuẩn hóa.
-5. Tạo hai request đồng thời dùng hai connection/transaction, kiểm tra chỉ một insert thành công.
-6. Kiểm tra API không lộ tên constraint/giá trị nhạy cảm ngoài hợp đồng công khai.
+1. Define the product's **email uniqueness semantics**: case-sensitive or case-insensitive, where normalization happens, and which collation applies.
+2. Write unit tests for validation and business errors when the repository reports a conflict.
+3. Create a schema with a **constraint matching the chosen semantics**, not merely `UNIQUE(email)` when the product requires uniqueness on normalized email.
+4. Run migrations on test PostgreSQL and test pairs of nearly identical values under normalization rules.
+5. Fire two concurrent requests using two connections/transactions and verify only one insert succeeds.
+6. Verify the API does not leak constraint names/sensitive values beyond the public contract.
 
-**Tiêu chí đạt:** Chỉ một account có thể được commit cho mỗi email theo quy tắc đã định; cạnh tranh được xử lý thành kết quả nghiệp vụ ổn định; test không phụ thuộc `sleep()` hoặc sự may mắn của lịch chạy.
+**Passing criteria:** Only one account can be committed per email under the defined rules; contention yields a stable business outcome; tests do not depend on `sleep()` or scheduling luck.
 
-### 19.2. Bài tập B — chuyển tiền
+### 19.2. Exercise B — money transfer
 
-**Đề bài:** Một service gọi `debit(A, 30)` rồi `credit(B, 30)`. Unit test verify cả hai method được gọi đúng một lần.
+**Prompt:** A service calls `debit(A, 30)` then `credit(B, 30)`. Unit tests verify both methods are called once.
 
-Thêm các test:
+Add tests for:
 
-1. **Transaction rollback:** Gây lỗi ở bước credit và xác minh không có debit đã commit.
-2. **Concurrent transfer:** Hai tác vụ cùng muốn trừ A, kiểm tra số dư không âm và ledger/tổng số dư đúng.
-3. **Optimistic/pessimistic strategy:** Nếu dùng version hoặc locking, gây conflict và xác minh retry toàn transaction.
-4. **Commit uncertainty:** Cắt response sau commit và retry cùng operation ID, xác minh không chuyển tiền hai lần.
-5. **Timeout budget:** Khi DB bị chậm, service trả kết quả hoặc trạng thái chưa rõ theo contract; không retry vô hạn.
+1. **Transaction rollback:** Induce a failure in the credit step and verify no debit was committed.
+2. **Concurrent transfer:** Two tasks both attempt to debit A; verify non-negative balance and accurate ledger/sum.
+3. **Optimistic/pessimistic strategy:** If using versions or locking, trigger conflicts and verify full-transaction retries.
+4. **Commit uncertainty:** Cut the response after commit and retry with the same operation ID; verify money is not transferred twice.
+5. **Timeout budget:** When the DB is slow, the service returns an outcome or unknown status per contract; it does not retry infinitely.
 
-**Tiêu chí đạt:** Các bất biến về số dư và idempotency giữ nguyên dưới các lịch chạy đã thử; những lần kết quả chưa xác định không bị ghi nhận là rollback chắc chắn.
+**Passing criteria:** Balance and idempotency invariants hold under the tested schedules; unknown outcomes are never recorded as guaranteed rollbacks.
 
-### 19.3. Bài tập C — outbox và cache
+### 19.3. Exercise C — outbox and cache
 
-**Đề bài:** Sau khi `UPDATE orders`, service trực tiếp `cache.evict()` và `eventPublisher.publish()`.
+**Prompt:** After `UPDATE orders`, the service directly calls `cache.evict()` and `eventPublisher.publish()`.
 
-Tạo các ca:
+Create cases:
 
 ```text
-Case 1: DB UPDATE thành công, transaction rollback.
-Case 2: DB COMMIT xong, process crash trước publish.
-Case 3: Broker nhận event, ACK mất.
-Case 4: Reader load DB bản cũ, dừng trước cache PUT;
-        writer commit bản mới và invalidate;
-        reader tiếp tục PUT bản cũ.
+Case 1: DB UPDATE succeeds, transaction rolls back.
+Case 2: DB COMMIT completes, process crashes before publish.
+Case 3: Broker receives event, ACK is lost.
+Case 4: Reader loads stale DB version, pauses before cache PUT;
+        writer commits new version and invalidates;
+        reader resumes and PUTs stale version.
 ```
 
-Đề xuất workflow phù hợp: ghi **outbox** trong cùng transaction với order khi sự kiện phải bền vững; consumer idempotent theo event ID; dùng version/repair cho cache khi cần tránh stale fill. Dùng mock cho policy retry/error mapping, nhưng test outbox atomicity với DB thật và fault/replay ở cấp thích hợp.
+Propose an appropriate workflow: write to an **outbox** in the same transaction as the order when events must be durable; idempotent consumers by event ID; use versioning/repair for caches when stale fills must be avoided. Use mocks for retry/error-mapping policies, but test outbox atomicity against a real DB and fault/replay at the proper level.
 
-**Tiêu chí đạt:** Không phát event cho transaction rollback, không mất ý định phát sau commit, chấp nhận message vật lý trùng mà không gây tác dụng phụ nghiệp vụ trùng; cache giữ mức độ mới như hợp đồng công bố.
+**Passing criteria:** No events published for rolled-back transactions, no intent lost after commit, duplicate physical messages accepted without duplicate business side effects; cache preserves its published freshness guarantee.
 
-### 19.4. Bài tập D — review một pull request
+### 19.4. Exercise D — reviewing a pull request
 
-Một pull request thêm test:
+A pull request adds a test:
 
 ```java
 @Test
@@ -1327,77 +1327,71 @@ void savesDataToDatabase() {
 }
 ```
 
-Hãy đặt bốn câu hỏi:
+Ask four questions:
 
-1. Test có chắc chạy tới `save()` không, khi `existsByEmail` đang mặc định trả `false` trên mock? 
-2. Tên test **`savesDataToDatabase`** có phù hợp với điều được kiểm tra không?
-3. Những test nào cần thêm để kiểm tra generated ID, unique constraint, commit và đọc lại?
-4. Nếu `save()` thực tế được gọi nhưng SQL viết nhầm tên cột, test hiện tại có phát hiện không?
+1. Does the test definitely reach `save()`, given `existsByEmail` defaults to `false` on the mock?
+2. Does the test name **`savesDataToDatabase`** fit what is actually tested?
+3. Which tests must be added to check generated IDs, unique constraints, commit, and re-reading?
+4. If `save()` is called in reality yet the SQL uses a misspelled column name, would the current test catch it?
 
-**Đáp án định hướng:** Mock có thể cho `existsByEmail` trả boolean mặc định `false` rồi đi qua `save()`. Test chỉ kiểm tra gọi repository và object được trả; nên đổi tên thể hiện **service interaction**, bổ sung integration tests chạy adapter/schema thật và đọc trạng thái từ connection/transaction mới. Nó không thể phát hiện tên cột SQL sai vì không có SQL nào được gửi.
+**Guidance:** The mock lets `existsByEmail` return the default boolean `false` and proceed to `save()`. The test only verifies repository invocation and the returned object; rename it to reflect **service interaction**, and add integration tests running the real adapter/schema and reading state from a new connection/transaction. It cannot catch misspelled SQL column names because no SQL is sent.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-**Câu 1.** `verify(repository).save(any())` chứng minh điều gì? Nó có chứng minh `COMMIT` thành công không?
+**Question 1.** What does `verify(repository).save(any())` prove? Does it prove `COMMIT` succeeded?
 
-**Gợi ý:** Nó chứng minh mock nhận lời gọi phù hợp. Không có database/transaction nào nhất thiết được thực thi, nên không chứng minh commit hoặc durability.
+**Hint:** It proves the mock received the expected call. No database/transaction necessarily ran, so it does not prove commit or durability.
 
-**Câu 2.** Vì sao unit test của `existsByEmail` rồi `save` vẫn có thể xanh khi hai user đăng ký cùng email?
+**Question 2.** Why can a unit test of `existsByEmail` then `save` pass even when two users can register the same email?
 
-**Gợi ý:** Test không tạo race giữa SELECT và INSERT. Cần unique constraint tại DB và kiểm thử với hai transaction/connection độc lập; service xử lý conflict.
+**Hint:** The test creates no race between SELECT and INSERT. A DB unique constraint and tests with two independent transactions/connections are needed; the service must handle conflicts.
 
-**Câu 3.** Fake repository dùng `ConcurrentHashMap` có chứng minh được isolation của PostgreSQL không?
+**Question 3.** Can a fake repository backed by `ConcurrentHashMap` prove PostgreSQL isolation?
 
-**Gợi ý:** Không. Thread-safety của map khác MVCC, lock, snapshot và transaction semantics. Chuỗi get–compute–put còn có thể không nguyên tử.
+**Hint:** No. Map thread-safety differs from MVCC, locks, snapshots, and transaction semantics. The get–compute–put sequence may also be non-atomic.
 
-**Câu 4.** Tại sao `@Transactional` trên một phương thức Spring test có thể che mất lỗi chỉ xảy ra lúc commit?
+**Question 4.** Why can `@Transactional` on a Spring test method hide bugs that only happen at commit time?
 
-**Gợi ý:** Test thường rollback tự động; nó có thể không commit và listener `AFTER_COMMIT` không chạy. Cần test commit thật khi mục tiêu phụ thuộc commit.
+**Hint:** The test typically auto-rolls back; it may never commit and `AFTER_COMMIT` listeners do not run. Test real commits when behavior depends on committing.
 
-**Câu 5.** JPA `entityManager.flush()` đã đủ chứng minh dữ liệu bền vững chưa?
+**Question 5.** Is JPA `entityManager.flush()` enough to prove data durability?
 
-**Gợi ý:** Chưa. Flush chỉ gửi thay đổi trong transaction hiện tại; transaction vẫn có thể rollback hoặc lỗi ở commit.
+**Hint:** Not yet. Flush only sends changes within the current transaction; the transaction can still roll back or fail at commit.
 
-**Câu 6.** H2 chạy được một native SQL query có chứng minh query tương thích PostgreSQL production không?
+**Question 6.** Does H2 running a native SQL query prove the query is compatible with production PostgreSQL?
 
-**Gợi ý:** Không. Dialect, constraint, type, isolation và các extension có thể khác; chạy integration test trên engine/schema tương thích khi cần.
+**Hint:** No. Dialects, constraints, types, isolation, and extensions can differ; run integration tests on a compatible engine/schema when needed.
 
-**Câu 7.** Muốn kiểm tra lost update cần tối thiểu những thành phần nào?
+**Question 7.** What are the minimum ingredients needed to test lost updates?
 
-**Gợi ý:** Nhiều transaction/connection độc lập, dữ liệu ban đầu xác định, lịch chạy có điều khiển để hai bên cùng đọc bản cũ, và assertion trên trạng thái đã commit cuối cùng.
+**Hint:** Multiple independent transactions/connections, deterministic initial data, a controlled schedule letting both read stale data, and assertions on final committed state.
 
-**Câu 8.** Vì sao một mock được cấu hình ném `SerializationFailure` chưa chứng minh retry production đúng?
+**Question 8.** Why does a mock configured to throw `SerializationFailure` not prove production retries are correct?
 
-**Gợi ý:** Mock chỉ kiểm tra branch xử lý exception. Cần chứng minh DB thực ném lỗi trong hoàn cảnh tương ứng, transaction cũ rollback và lần retry dùng transaction/dữ liệu đọc mới.
+**Hint:** The mock only tests the exception-handling branch. You must prove the real DB throws the error under matching conditions, the old transaction rolled back, and the retry uses a fresh transaction/data read.
 
-**Câu 9.** `@Version` được khai báo trên entity. Test mock `save(entity)` pass có chứng minh optimistic locking hoạt động không?
+**Question 9.** `@Version` is declared on an entity. Does a passing mock `save(entity)` test prove optimistic locking works?
 
-**Gợi ý:** Không. Cần hai persistence context độc lập ghi cạnh tranh và kiểm tra lỗi version ở flush/commit cùng trạng thái DB cuối.
+**Hint:** No. Two independent persistence contexts must write concurrently, checking version errors at flush/commit alongside final DB state.
 
-**Câu 10.** Khi một `Connection.commit()` ném timeout, có chắc DB chưa lưu nên client có thể retry lệnh trừ tiền không?
+**Question 10.** When `Connection.commit()` throws a timeout, can we be sure the DB didn't save so the client can retry the debit?
 
-**Gợi ý:** Không. ACK có thể mất sau commit; cần operation ID bền vững và đối chiếu kết quả, không retry mù quáng.
+**Hint:** No. The ACK may be lost after commit; durable operation IDs and reconciliation are required, not blind retries.
 
-**Câu 11.** Unit test mock cả `orderRepository` và `eventPublisher` gọi một lần có bảo đảm sự kiện không mất sau crash không?
+**Question 11.** Does a unit test mocking both `orderRepository` and `eventPublisher` to be called once guarantee events aren't lost after a crash?
 
-**Gợi ý:** Không. Cần test transactional outbox hoặc workflow bền vững qua commit–crash–publish và idempotent consumer.
+**Hint:** No. You need tests for transactional outbox or durable workflows across commit–crash–publish and idempotent consumers.
 
-**Câu 12.** Integration test thật có đủ chứng minh mọi lần chạy production sẽ đúng không?
+**Question 12.** Are real integration tests sufficient to prove every production execution will succeed?
 
-**Gợi ý:** Chưa. Nó tăng bằng chứng cho các điều kiện/schema/lịch chạy được thử. Failover, replication, hardware faults, workload và những lịch chạy chưa tạo vẫn có thể nằm ngoài phạm vi.
+**Hint:** Not completely. They increase evidence for the tested conditions/schemas/schedules. Failover, replication, hardware faults, workloads, and untested schedules can still lie outside scope.
 
-**Câu 13.** Vì sao đọc lại dữ liệu qua cùng `EntityManager` sau `save()` có thể làm test tưởng dữ liệu đã commit?
+**Question 13.** Why can re-reading data through the same `EntityManager` after `save()` trick a test into thinking data committed?
 
-**Gợi ý:** First-level cache trả managed object đang giữ trạng thái RAM; cần kết thúc transaction và đọc từ context/connection mới khi mục tiêu là dữ liệu đã commit.
+**Hint:** The first-level cache returns the managed object holding RAM state; end the transaction and read from a new context/connection when the goal is committed data.
 
-**Câu 14.** Cách nào tốt nhất để kết hợp unit tests nhanh và kiểm tra dữ liệu đúng?
+**Question 14.** What is the best way to combine fast unit tests with data correctness checks?
 
-**Gợi ý:** Dùng mock kiểm tra domain/service decisions; dùng DB integration cho schema, SQL, commit/rollback; concurrency tests cho race/isolation; system/fault tests cho crash, retry và hệ thống ngoài. Gắn mỗi invariant với loại test có đủ khả năng quan sát.
+**Hint:** Use mocks to test domain/service decisions; DB integration for schema, SQL, commit/rollback; concurrency tests for races/isolation; system/fault tests for crashes, retries, and external systems. Match each invariant to a test level capable of observing it.
 
-**Điểm cần ghi nhớ:** **Mock Repository là công cụ kiểm tra quyết định và tương tác ở ranh giới ứng dụng, không phải bằng chứng thay thế cho database thực.** Để đánh giá tính đúng đắn dữ liệu trong Java persistence, phải kiểm chứng những bất biến ở chính nơi chúng được thực thi: constraint, transaction, isolation, JDBC/JPA mapping và các cơ chế retry/khôi phục. Kết hợp nhiều cấp độ test, đọc trạng thái sau commit từ nguồn có thẩm quyền, tạo các lịch chạy cạnh tranh và **chỉ kết luận trong phạm vi mà test thật sự quan sát**.
-
-
-
-
-
-
+**Key takeaway:** **Repository mocks are tools for testing decisions and interactions at application boundaries, not substitutes for a real database.** To evaluate data correctness in Java persistence, verify invariants right where they are enforced: constraints, transactions, isolation, JDBC/JPA mappings, and retry/recovery mechanisms. Combine multiple test levels, read post-commit state from an authoritative source, construct concurrent schedules, and **only draw conclusions within what the test actually observed**.

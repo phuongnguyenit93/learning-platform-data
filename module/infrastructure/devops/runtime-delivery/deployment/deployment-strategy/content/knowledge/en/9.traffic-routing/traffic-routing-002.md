@@ -1,42 +1,42 @@
-# Phân biệt định tuyến theo trọng số với phân chia nhóm người dùng cố định
+# Distinguishing Weighted Routing from Fixed User Cohort Routing
 
-> **Chương: Điều phối lưu lượng.** Trong module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud. Bài này phân biệt hai cách đưa traffic đến phiên bản mới: **weighted routing phân bổ theo tỷ lệ request/kết nối**, còn **fixed cohort routing gán một nhóm người dùng ổn định vào cùng phiên bản trong suốt đợt phát hành**.
+> **Chapter: Traffic Routing.** In the `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` module, learners compare Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk; and practice traffic shifting, health checks, release observability, data compatibility, and rollbacks on Kubernetes or cloud platforms. This lesson distinguishes two ways of sending traffic to a new version: **weighted routing distributes by request/connection ratio**, whereas **fixed cohort routing assigns a stable group of users to the same version throughout a release**.
 
-## 1. Hai câu hỏi khác nhau khi chia traffic
+## 1. Two Different Questions When Splitting Traffic
 
-Khi nói “cho Canary 10% traffic”, cần làm rõ 10% của đại lượng nào:
+When someone says "give Canary 10% of traffic", you must clarify 10% of what quantity:
 
-- 10% request?
-- 10% kết nối?
-- 10% phiên đăng nhập?
-- 10% người dùng?
-- 10% tenant/tài khoản doanh nghiệp?
+- 10% of requests?
+- 10% of connections?
+- 10% of login sessions?
+- 10% of users?
+- 10% of tenants/enterprise accounts?
 
-Các cách hiểu này không tương đương. Một người dùng gửi 100 request có thể tạo ra lượng traffic lớn hơn hàng trăm người dùng chỉ gửi một request. Nếu hệ thống định tuyến độc lập từng request, một người dùng có thể lúc đi vào Stable, lúc đi vào Canary. Nếu hệ thống gán cohort theo user ID, người dùng đó sẽ được giữ trong cùng nhóm trong suốt thời gian assignment còn hiệu lực.
+These interpretations are not equivalent. One user sending 100 requests generates more traffic than a hundred users who each send one request. If the system routes each request independently, a single user might hit Stable on one request and Canary on the next. If the system assigns a cohort by user ID, that user stays in the same group for as long as the assignment remains active.
 
-Hai phương pháp thường được dùng:
+Two approaches are commonly used:
 
-**Weighted routing (định tuyến theo trọng số):** router chia request hoặc kết nối giữa nhiều đích theo tỷ lệ cấu hình, ví dụ Stable 90%, Canary 10%. Mỗi lần chọn đích có thể độc lập tùy loại router và chính sách affinity.
+**Weighted routing:** the router splits requests or connections across multiple destinations according to configured ratios, such as 90% Stable and 10% Canary. Each destination choice may be independent depending on the router type and affinity policy.
 
-**Fixed cohort routing (định tuyến theo nhóm cố định):** hệ thống gán một định danh ổn định như user ID, tenant ID hoặc cookie vào một nhóm. Tất cả request phù hợp của định danh đó được định tuyến đến cùng phiên bản, ví dụ 10% người dùng thuộc cohort Canary, 90% thuộc cohort Stable.
+**Fixed cohort routing:** the system assigns a stable identifier—such as user ID, tenant ID, or cookie—to a group. All matching requests for that identifier are routed to the same version; for example, 10% of users belong to the Canary cohort and 90% to the Stable cohort.
 
-Weighted routing trả lời “bao nhiêu traffic đi tới mỗi phiên bản?”. Fixed cohort routing trả lời “những ai được trải nghiệm phiên bản nào?”. Khi chọn giải pháp, phải xác định mục tiêu là giới hạn tải, giảm blast radius, giữ trải nghiệm nhất quán hay thực hiện một thí nghiệm sản phẩm.
+Weighted routing answers "how much traffic goes to each version?" Fixed cohort routing answers "who experiences which version?" When choosing a solution, decide whether your goal is limiting load, bounding blast radius, preserving a consistent user experience, or running a product experiment.
 
-## 2. Weighted routing hoạt động như thế nào?
+## 2. How Weighted Routing Works
 
-Router dùng trọng số để chọn backend cho mỗi đơn vị định tuyến mà nó hỗ trợ. Với HTTP layer 7, đơn vị đó thường là request; với TCP/load balancer layer 4, việc phân bổ có thể xảy ra theo connection. Phải kiểm tra tài liệu và cấu hình của router cụ thể.
+A router uses weights to select a backend for whichever routing unit it supports. For Layer 7 HTTP, that unit is typically a request; for TCP/Layer 4 load balancers, distribution may happen per connection. Always check the documentation and configuration of the specific router.
 
-Ví dụ:
+Example:
 
 ```text
-Traffic vào router
+Incoming traffic to router
       |
-      +-- 90% request theo trọng số --> Stable v2.4
+      +-- 90% weighted requests --> Stable v2.4
       |
-      +-- 10% request theo trọng số --> Canary v2.5
+      +-- 10% weighted requests --> Canary v2.5
 ```
 
-Nếu việc chọn đích độc lập theo từng request, một user có thể trải nghiệm cả hai phiên bản:
+If destination selection is independent per request, a single user can hit both versions:
 
 ```text
 User A: request 1 -> Stable
@@ -49,139 +49,139 @@ User B: request 1 -> Canary
         request 3 -> Stable
 ```
 
-Điều này hữu ích khi muốn kiểm tra hành vi của phiên bản mới dưới một tỷ lệ tải nhất định. Tuy nhiên, nó có thể gây trải nghiệm không nhất quán nếu phiên bản thay đổi giao diện, session format, API response hoặc trạng thái người dùng.
+This is useful when testing how a new version behaves under a given traffic share. However, it can cause an inconsistent experience if the version changes UI, session formats, API responses, or user state.
 
-### 2.1. Tỷ lệ cấu hình là tỷ lệ kỳ vọng
+### 2.1. Configured Weight Is an Expected Ratio
 
-Với weighted random routing 90/10, trong một cửa sổ ngắn số request thực tế đến Canary không nhất thiết đúng 10%. Tỷ lệ càng ít request thì dao động tương đối càng lớn. Khi traffic đủ lớn và cách chọn đích không bị affinity làm lệch, tỷ lệ quan sát thường tiến gần tỷ lệ cấu hình.
+With 90/10 weighted random routing, the actual percentage of requests hitting Canary over a short window will not necessarily be an exact 10%. The fewer the requests, the larger the relative variance. When traffic is sufficiently large and destination selection is not skewed by affinity, observed ratios tend to converge toward the configured weight.
 
-Ví dụ, nếu có 100 request và mỗi request độc lập có xác suất 10% vào Canary:
+For example, given 100 requests where each independently has a 10% chance of hitting Canary:
 
-- Số request Canary kỳ vọng: 10.
-- Độ lệch chuẩn xấp xỉ: (sqrt{100 	imes 0,1 	imes 0,9} = 3) request.
-- Quan sát 7 hoặc 13 request Canary trong một mẫu nhỏ không tự chứng minh router sai cấu hình.
+- Expected Canary requests: 10.
+- Approximate standard deviation: \(\sqrt{100 \times 0.1 \times 0.9} = 3\) requests.
+- Observing 7 or 13 Canary requests in a small sample does not by itself prove the router is misconfigured.
 
-Đừng coi weight là cam kết chính xác về số request trong từng phút. Đo traffic thực tế, kiểm tra sample size và điều kiện affinity.
+Do not treat weight as an exact per-minute request guarantee. Measure actual traffic, check sample size, and inspect affinity conditions.
 
-### 2.2. Một người dùng có thể gặp cả hai phiên bản
+### 2.2. A Single User Can Encounter Both Versions
 
-Nếu một user gửi nhiều request và mỗi request được chia độc lập theo tỷ lệ 90/10, xác suất user đó gặp Canary ít nhất một lần sau (n) request là:
+If one user sends multiple requests and each request is split independently at 90/10, the probability that the user encounters Canary at least once over \(n\) requests is:
 
-[
-P(	ext{gặp Canary}) = 1 - (1 - 0,1)^n
-]
+\[
+P(\text{encounters Canary}) = 1 - (1 - 0.1)^n
+\]
 
-Ví dụ, sau 20 request, xác suất gặp Canary ít nhất một lần là khoảng 87,8%, dù weight chỉ là 10%. Vì thế, “10% traffic” không có nghĩa “10% user được thử nghiệm”.
+For instance, after 20 requests, the probability of hitting Canary at least once is roughly 87.8%, even though the weight is only 10%. Thus, "10% of traffic" does not mean "10% of users are exposed".
 
-Weighted routing có thể phù hợp với API stateless, nơi các request độc lập và hai phiên bản tương thích. Nếu một phiên hoặc người dùng cần hành vi nhất quán, hãy cân nhắc cohort assignment hoặc affinity ở đúng tầng.
+Weighted routing works well for stateless APIs where requests are independent and both versions are compatible. If a session or user requires consistent behavior, consider cohort assignment or affinity at the proper layer.
 
-## 3. Fixed cohort routing hoạt động như thế nào?
+## 3. How Fixed Cohort Routing Works
 
-Fixed cohort routing gán định danh vào một nhóm ổn định. Ví dụ, hệ thống lấy user ID đã xác thực, tính bucket bằng hash có salt ổn định, rồi quyết định user thuộc Stable hay Canary.
+Fixed cohort routing assigns an identifier to a stable group. For example, the system takes an authenticated user ID, computes a bucket via a hash with a stable salt, and decides whether the user belongs to Stable or Canary.
 
-Một cách minh họa:
+Illustrative example:
 
 ```text
 bucket = HMAC-SHA256(cohort_secret, stable_user_id) mod 10000
 
 if bucket < 1000:
-    cohort = CANARY       # 10% bucket
+    cohort = CANARY       # 10% buckets
 else:
-    cohort = STABLE       # 90% bucket
+    cohort = STABLE       # 90% buckets
 ```
 
-Kết quả:
+Result:
 
-- Cùng một user ID và cùng cohort configuration tạo ra cùng bucket.
-- Request tiếp theo của user tiếp tục vào cùng cohort.
-- Có thể mở rộng Canary từ 5% lên 10% bằng cách tăng ngưỡng bucket, giữ nguyên salt để cohort cũ vẫn nằm trong nhóm Canary.
-- Không cần lưu danh sách user ID thô nếu hệ thống có thể tính assignment nhất quán; secret/salt và logic assignment vẫn phải được bảo vệ, quản lý version.
+- The same user ID and cohort configuration produce the same bucket.
+- Subsequent requests from that user continue entering the same cohort.
+- You can expand Canary from 5% to 10% by raising the bucket threshold while keeping the salt unchanged so existing Canary users stay in the Canary group.
+- You do not need to store a raw user ID list if the system can compute assignments deterministically; the secret/salt and assignment logic must still be protected and versioned.
 
-Đây là ví dụ thuật toán, không phải đoạn code production hoàn chỉnh. Cần xử lý định danh vắng mặt, thay đổi secret, tenant, cookie, phiên bản policy và yêu cầu bảo mật.
+This is an illustrative algorithm, not complete production code. You must handle missing identities, secret rotation, tenants, cookies, policy versions, and security requirements.
 
-### 3.1. Ví dụ phân nhóm cố định
+### 3.1. Fixed Cohort Example
 
 ```text
-User ID      Bucket      Cohort       Mọi request trong release
+User ID      Bucket      Cohort       All requests in release
 user-101     0042        Canary       -> v2.5
 user-205     2371        Stable       -> v2.4
 user-330     0875        Canary       -> v2.5
 user-404     9320        Stable       -> v2.4
 ```
 
-Trong mô hình này, cùng một người dùng không bị đổi phiên bản giữa các request chỉ vì router bốc thăm lại. Điều này đặc biệt hữu ích khi:
+In this model, a single user does not switch versions between requests just because the router rolls the dice again. This is especially useful when:
 
-- UI hoặc workflow cần nhất quán trong cả phiên.
-- Session/token được tạo theo format riêng của phiên bản.
-- Muốn so sánh tỷ lệ chuyển đổi hoặc hành vi giữa nhóm control và treatment.
-- Cần giới hạn blast radius theo tenant hoặc tài khoản.
+- UI or workflows must stay consistent across an entire session.
+- Sessions or tokens are generated in a version-specific format.
+- You want to compare conversion rates or behavior between control and treatment groups.
+- Blast radius must be bounded by tenant or account.
 
-### 3.2. Cohort cố định không đồng nghĩa sticky session tới một Pod
+### 3.2. Fixed Cohort Does Not Mean Sticky Session to a Single Pod
 
-Cần phân biệt ba khái niệm:
+Distinguish three concepts:
 
-| Khái niệm | Gắn người dùng với | Mục đích |
+| Concept | Binds the user to | Purpose |
 | --- | --- | --- |
-| Fixed cohort | Một phiên bản/release hoặc nhóm thử nghiệm | Giữ trải nghiệm cùng phiên bản và so sánh nhóm |
-| Session affinity/sticky session | Một backend instance hoặc Pod trong một thời gian | Giữ session/cache cục bộ ở cùng backend |
-| Weighted routing | Một tỷ lệ traffic đến mỗi đích | Điều chỉnh tải và tăng dần mức tiếp xúc phiên bản mới |
+| Fixed cohort | A release/version or experiment group | Keep experience on the same version and compare groups |
+| Session affinity / sticky session | A backend instance or Pod for a duration | Keep local session/cache on the same backend |
+| Weighted routing | A proportion of traffic per target | Control load and gradually ramp exposure to a new version |
 
-Một user có thể được gán cố định vào Canary nhưng mỗi request vẫn được load balancer phân phối tới các Pod khác nhau bên trong nhóm Canary. Ngược lại, sticky session tới một Pod không tự bảo đảm Pod đó thuộc phiên bản Canary; nó chỉ giữ client ở backend đã chọn.
+A user can be permanently assigned to Canary while each request is still load-balanced across different Pods inside the Canary group. Conversely, sticky sessions to a Pod do not guarantee that Pod belongs to Canary; they only keep the client on the chosen backend.
 
-Kubernetes Service có `sessionAffinity: ClientIP` có thể giữ traffic từ một client IP tới endpoint trong phạm vi cấu hình, nhưng đây không phải fixed cohort theo user:
+A Kubernetes Service with `sessionAffinity: ClientIP` can keep traffic from one client IP on an endpoint within its configured timeout, but this is not a per-user fixed cohort:
 
-- Nhiều người dùng sau cùng NAT/proxy có thể dùng chung IP.
-- IP của người dùng di động có thể thay đổi.
-- Một user có thể dùng nhiều thiết bị hoặc mạng.
-- Nó gắn với backend endpoint, không phải một release cohort có kiểm soát.
+- Multiple users behind the same NAT or proxy can share one IP.
+- A mobile user's IP can change.
+- One user may use multiple devices or networks.
+- It binds to a backend endpoint, not a controlled release cohort.
 
-Vì vậy, không dùng `ClientIP` như một thay thế mặc định cho cohort assignment.
+Therefore, do not use `ClientIP` as a default substitute for cohort assignment.
 
-## 4. So sánh weighted routing và fixed cohorts
+## 4. Comparing Weighted Routing and Fixed Cohorts
 
-| Tiêu chí | Weighted routing | Fixed cohort routing |
+| Criterion | Weighted Routing | Fixed Cohort Routing |
 | --- | --- | --- |
-| Đơn vị phân bổ | Request, connection hoặc đơn vị router hỗ trợ | User, tenant, account, device hoặc session ID |
-| Tính ổn định của trải nghiệm | Có thể đổi phiên bản giữa các request | Giữ cùng cohort theo định danh trong thời gian policy có hiệu lực |
-| Điều khiển tải | Trực tiếp theo weight, nhưng tỷ lệ thực tế có dao động | Giới hạn theo nhóm người dùng; request volume có thể lệch do user activity |
-| Phù hợp | API stateless, kiểm tra năng lực, progressive delivery theo traffic | Workflow có trạng thái, UI nhất quán, thí nghiệm theo người dùng |
-| Đo lường | Metric theo version và request | Metric theo cohort, user/tenant và version |
-| Rủi ro chính | Một user gặp hai phiên bản; sample ngắn dao động | Nhóm bị lệch tải, assignment không ổn định hoặc định danh thiếu |
-| Mở rộng | Tăng weight theo bước | Nới ngưỡng bucket hoặc thay đổi tỷ lệ assignment có kiểm soát |
-| Rollback | Đặt weight Canary về 0 | Kill switch/override để mọi cohort Canary chuyển về Stable |
+| Allocation unit | Request, connection, or unit supported by the router | User, tenant, account, device, or session ID |
+| Experience stability | Can change versions between requests | Keeps the same cohort by identifier while the policy is active |
+| Load control | Direct via weights, though actual ratios fluctuate | Bounded by user group; request volume may skew based on user activity |
+| Best suited for | Stateless APIs, capacity checks, traffic-based progressive delivery | Stateful workflows, consistent UI, user-level experiments |
+| Measurement | Metrics by version and request | Metrics by cohort, user/tenant, and version |
+| Primary risks | One user hits both versions; short-sample variance | Skewed group load, unstable assignments, or missing identifiers |
+| Scaling up | Increase weight in steps | Widen bucket threshold or adjust assignment share under control |
+| Rollback | Set Canary weight to 0 | Kill switch/override routing all Canary cohorts back to Stable |
 
-Không có phương pháp nào luôn tốt hơn. Có thể kết hợp cả hai: trước tiên gán một cohort cố định nhỏ vào thử nghiệm, sau đó dùng weighted routing trong nhóm đó để kiểm tra tải. Khi kết hợp, cần định nghĩa rõ mẫu số của mỗi tỷ lệ để tránh vô tình nhân hai tỷ lệ hoặc mở rộng lớn hơn dự kiến.
+Neither method is universally superior. You can combine both: first assign a small fixed cohort to the experiment, then apply weighted routing within that group to test load. When combining them, clearly define the denominator of each percentage to avoid accidentally multiplying two ratios or exposing more traffic than intended.
 
-## 5. Chọn đơn vị cohort phù hợp
+## 5. Choosing the Right Cohort Unit
 
-Định danh dùng để gán cohort phải phù hợp với cách hệ thống lưu trạng thái và cách người dùng trải nghiệm sản phẩm.
+The identifier used for cohort assignment must match how the system stores state and how users experience the product.
 
-| Đơn vị | Khi phù hợp | Điểm cần lưu ý |
+| Unit | When Appropriate | Things to Watch |
 | --- | --- | --- |
-| User ID | Ứng dụng có đăng nhập và trạng thái theo từng user | Một user nhiều thiết bị cần cùng assignment |
-| Tenant/account ID | SaaS B2B, nhiều người trong cùng tổ chức dùng chung dữ liệu | Một tenant lớn có thể chiếm tỷ lệ traffic rất lớn |
-| Session ID | Người dùng ẩn danh, trải nghiệm chỉ cần nhất quán trong một phiên | Session hết hạn hoặc đổi thiết bị sẽ được gán lại |
-| Device ID/cookie | Ứng dụng công khai chưa đăng nhập | Xóa cookie, đổi trình duyệt hoặc thiết bị có thể đổi cohort |
-| Organization/project ID | Hệ thống nhiều nhóm cùng chia sẻ tài nguyên | Cần tránh chia một đơn vị nghiệp vụ qua hai phiên bản |
+| User ID | Authenticated apps with per-user state | A user on multiple devices needs the same assignment |
+| Tenant/account ID | B2B SaaS where users in the same org share data | One large tenant can account for a huge traffic share |
+| Session ID | Anonymous users where consistency only matters within a session | Expired sessions or device switches trigger reassignment |
+| Device ID/cookie | Public unauthenticated apps | Clearing cookies or switching browsers/devices can change cohort |
+| Organization/project ID | Multi-team systems sharing resources | Avoid splitting a single business unit across two versions |
 
-Ví dụ, một tenant có nhiều nhân viên cùng sửa một hồ sơ. Nếu chia theo user, một số nhân viên có thể vào Blue, số khác vào Green và cùng thao tác trên dữ liệu chung. Nếu API contract hoặc workflow giữa hai bản khác nhau, điều này tạo lỗi phối hợp. Gán theo tenant có thể phù hợp hơn để cả tổ chức dùng cùng phiên bản.
+For example, suppose a tenant has multiple employees editing the same record. If split by user, some employees might land on Blue while others land on Green while operating on shared data. If the API contract or workflow differs between versions, this causes coordination bugs. Assigning by tenant may be better so the whole organization uses the same version.
 
-Tuy nhiên, gán theo tenant có thể tạo nhóm không cân bằng: một tenant lớn chiếm 30% request dù chỉ là 1% số tenant. Cần đánh giá cả số đơn vị lẫn khối lượng traffic và blast radius.
+However, tenant-based assignment can create skewed groups: one large tenant may generate 30% of requests even though it is only 1% of tenants. Evaluate both unit count and traffic volume along with blast radius.
 
-## 6. Thiết kế cohort assignment ổn định
+## 6. Designing Stable Cohort Assignment
 
-### 6.1. Dùng định danh ổn định và hash có kiểm soát
+### 6.1. Use Stable Identifiers and Controlled Hashing
 
-Một thuật toán assignment nên có:
+An assignment algorithm should have:
 
-- Định danh ổn định, không dùng giá trị dễ thay đổi như IP nếu không có lý do rõ.
-- Salt/secret được giữ ổn định trong suốt rollout.
-- Không dùng raw user ID làm header/cookie công khai nếu không cần.
-- Bucket space đủ lớn để điều chỉnh tỷ lệ mịn.
-- Version của policy để biết user được gán theo quy tắc nào.
-- Kill switch ưu tiên cao hơn assignment bình thường.
+- A stable identifier; avoid volatile values like IP without clear justification.
+- A salt/secret kept stable throughout the rollout.
+- No raw user IDs exposed in public headers or cookies unnecessarily.
+- A bucket space large enough for fine-grained percentage adjustments.
+- A policy version so you know which rule assigned the user.
+- A kill switch with higher priority than normal assignment.
 
-Ví dụ logic:
+Example logic:
 
 ```python
 def assign_cohort(user_id, secret, canary_threshold):
@@ -190,41 +190,41 @@ def assign_cohort(user_id, secret, canary_threshold):
     return "canary" if bucket < canary_threshold else "stable"
 
 # 5%: threshold = 500
-# 10%: threshold = 1000 (giữ nguyên secret)
-# 25%: threshold = 2500 (giữ nguyên secret)
+# 10%: threshold = 1000 (keep secret unchanged)
+# 25%: threshold = 2500 (keep secret unchanged)
 ```
 
-Ví dụ này dùng HMAC để assignment khó bị người dùng chủ động lựa chọn bằng cách thử ID. Trong production cần dùng thư viện crypto chuẩn, quản lý secret, encoding và version policy nhất quán giữa mọi gateway/service.
+This example uses HMAC so users cannot easily game their assignment by trying IDs. In production, use standard cryptographic libraries, manage secrets securely, and keep encoding and policy versions consistent across all gateways and services.
 
-Nếu đổi secret hoặc thay cách chuẩn hóa user ID giữa các bước, nhiều người có thể đổi cohort dù tỷ lệ cấu hình chỉ tăng nhẹ. Khi cần thay thuật toán, tạo một migration/experiment version rõ ràng và đo lượng cohort churn.
+If you change the secret or change how user IDs are normalized between steps, many users may switch cohorts even if the configured ratio only increases slightly. When an algorithm change is necessary, create an explicit migration/experiment version and measure cohort churn.
 
-### 6.2. Giữ cohort khi tăng tỷ lệ
+### 6.2. Preserving Cohorts When Increasing the Ratio
 
-Để mở rộng từ 5% lên 10% mà không chuyển người đang ở Canary về Stable:
+To expand from 5% to 10% without kicking existing Canary users back to Stable:
 
-1. Giữ nguyên hash key và bucket function.
-2. Giữ nguyên thứ tự bucket.
-3. Tăng threshold từ 500 lên 1.000 trên bucket 0–9.999.
-4. Chỉ thêm người có bucket từ 500 đến 999 vào Canary.
-5. Theo dõi số user mới được thêm và traffic thực tế.
+1. Keep the hash key and bucket function unchanged.
+2. Keep the bucket ordering unchanged.
+3. Raise the threshold from 500 to 1,000 over buckets 0–9,999.
+4. Add only users whose buckets fall in 500–999 to Canary.
+5. Monitor newly added users and actual traffic.
 
-Không tính hash theo `user_id + current_weight`, vì thay weight sẽ thay bucket và làm cohort cũ bị xáo trộn.
+Do not hash `user_id + current_weight`, because changing the weight changes every bucket and shuffles the existing cohort.
 
-### 6.3. Xử lý người dùng chưa đăng nhập
+### 6.3. Handling Unauthenticated Users
 
-Với người dùng anonymous, có thể cấp một cohort token ngẫu nhiên, ký số hoặc lưu assignment phía server. Cần:
+For anonymous users, you can issue a random cohort token, sign it, or store the assignment server-side. Requirements:
 
-- Không tin header `x-release-cohort` do client tự gửi.
-- Gateway xóa header do bên ngoài cung cấp rồi tự tạo header nội bộ sau khi xác thực assignment.
-- Cookie chỉ chứa token/assignment không nhạy cảm, có chữ ký và thời hạn rõ.
-- Khi user đăng nhập, xác định chính sách hợp nhất assignment giữa anonymous và authenticated identity.
-- Nếu không thể xác định định danh, dùng fallback đã định nghĩa hoặc route về Stable.
+- Never trust an `x-release-cohort` header sent by the client.
+- Have the gateway strip externally supplied headers and generate internal headers after validating assignment.
+- Cookies should hold only non-sensitive tokens/assignments, signed and with an explicit expiration.
+- When a user logs in, define a policy for reconciling anonymous and authenticated identity assignments.
+- If an identifier cannot be resolved, apply a defined fallback or route to Stable.
 
-Không đưa email, số điện thoại, access token hoặc thông tin cá nhân vào cookie/header chỉ để phân nhóm. Ghi assignment cần tuân theo chính sách privacy, consent và retention của sản phẩm.
+Never put emails, phone numbers, access tokens, or personal information into cookies or headers solely for cohorting. Recording assignments must comply with product privacy, consent, and retention policies.
 
-## 7. Ví dụ weighted routing trên Istio
+## 7. Weighted Routing Example on Istio
 
-Kubernetes Service cơ bản không cung cấp weighted traffic split giữa hai phiên bản. Có thể dùng service mesh hoặc ingress/gateway hỗ trợ. Ví dụ dưới đây dùng Istio DestinationRule để định nghĩa hai subset và VirtualService để chia request 90/10.
+Basic Kubernetes Services do not provide weighted traffic splitting between two versions. You can use a service mesh or supported ingress/gateway. The example below uses an Istio DestinationRule to define two subsets and a VirtualService to split requests 90/10.
 
 ```yaml
 apiVersion: networking.istio.io/v1
@@ -262,21 +262,21 @@ spec:
           weight: 10
 ```
 
-Hai Deployment cần có label `track: stable` và `track: canary`; các subset phải khớp label thực tế. Weight ở đây chia HTTP traffic theo cơ chế routing của Istio. Không nên hiểu đây là “10% user cố định”; một user có thể được định tuyến tới hai subset ở các request khác nhau nếu không có cohort policy riêng.
+Both Deployments must carry labels `track: stable` and `track: canary`; subsets must match actual labels. Weights here split HTTP traffic via Istio's routing mechanism. Do not interpret this as "10% fixed users"; a single user can be routed to either subset across different requests unless a separate cohort policy is in place.
 
-Thay đổi weight theo từng bước 95/5, 90/10, 75/25, 50/50, 0/100 và quan sát metric sau mỗi lần. Trước khi áp dụng, kiểm tra version API Istio, namespace, gateway/host, destination và route precedence.
+Adjust weights in steps—95/5, 90/10, 75/25, 50/50, 0/100—and observe metrics after each step. Before applying, verify the Istio API version, namespace, gateway/host, destination, and route precedence.
 
-## 8. Ví dụ fixed cohort routing qua gateway
+## 8. Fixed Cohort Routing Example via Gateway
 
-Để gán user cố định vào một release, một gateway đáng tin cậy có thể:
+To pin users consistently to a release, a trusted gateway can:
 
-1. Xác thực user hoặc lấy tenant ID.
-2. Tính bucket bằng HMAC theo release policy.
-3. Gắn header nội bộ `x-release-cohort: canary` hoặc `stable`.
-4. Chuyển request tới router nội bộ.
-5. Router định tuyến dựa trên header đã được gateway tạo.
+1. Authenticate the user or extract the tenant ID.
+2. Compute a bucket via HMAC according to the release policy.
+3. Attach an internal header `x-release-cohort: canary` or `stable`.
+4. Forward the request to the internal router.
+5. Have the router route based on the gateway-generated header.
 
-VirtualService minh họa:
+Illustrative VirtualService:
 
 ```yaml
 apiVersion: networking.istio.io/v1
@@ -302,66 +302,66 @@ spec:
             subset: stable
 ```
 
-Đây chỉ là phần routing; nó giả định gateway đã xác thực và ghi đè header. Nếu client có thể tự gửi `x-release-cohort: canary`, người dùng có thể tự đưa mình vào phiên bản thử nghiệm hoặc làm sai kết quả đo. Phải xóa header inbound ở trust boundary, tạo header mới từ assignment đáng tin cậy và bảo vệ đường truy cập trực tiếp tới service.
+This is only the routing portion; it assumes the gateway has authenticated and overwritten the header. If a client can directly send `x-release-cohort: canary`, users can opt themselves into the experimental version or skew measurements. Inbound headers must be stripped at the trust boundary, re-set from a trusted assignment, and direct access paths to the service must be locked down.
 
-Đối với rollout thật, cần ưu tiên emergency override: khi abort, router phải đưa tất cả request về Stable dù cookie/header cũ vẫn ghi cohort Canary. Không để assignment cũ thắng kill switch.
+For real rollouts, prioritize an emergency override: on abort, the router must send every request to Stable even if an old cookie or header still says Canary. Never let an old assignment override the kill switch.
 
-## 9. Đo lường và so sánh kết quả đúng cách
+## 9. Measuring and Comparing Results Properly
 
-### 9.1. Weighted routing: đo theo request và phiên bản
+### 9.1. Weighted Routing: Measure by Request and Version
 
-Theo dõi:
+Track:
 
-- Request count thực tế theo Stable/Canary.
-- Error rate, latency và saturation theo phiên bản.
-- Endpoint, region, client type và loại giao dịch.
-- Retry, reset, timeout và request bị route lại.
+- Actual request counts for Stable and Canary.
+- Error rate, latency, and saturation per version.
+- Endpoint, region, client type, and transaction type.
+- Retries, resets, timeouts, and rerouted requests.
 
-Đảm bảo tổng traffic được phân loại đầy đủ. Nếu request không có version label hoặc telemetry bị mất, không nên tính nó vào cohort pass.
+Ensure all traffic is properly classified. If requests lack version labels or telemetry is dropped, do not count the rollout as passing.
 
-### 9.2. Fixed cohort: đo theo người dùng/tenant
+### 9.2. Fixed Cohorts: Measure by User/Tenant
 
-Theo dõi:
+Track:
 
-- Số user/tenant được gán vào từng cohort.
-- Tỷ lệ assignment thực tế so với policy.
-- Request, doanh thu hoặc giao dịch trên mỗi user/tenant.
-- Tỷ lệ lỗi và chuyển đổi theo cohort.
-- Cohort churn: user bị chuyển nhóm ngoài dự kiến.
-- Phân bố cohort theo region, platform, plan hoặc loại khách hàng.
+- Number of users/tenants assigned to each cohort.
+- Actual assignment ratio compared against policy.
+- Requests, revenue, or transactions per user/tenant.
+- Error and conversion rates by cohort.
+- Cohort churn: users unexpectedly switching groups.
+- Cohort distribution by region, platform, plan, or customer tier.
 
-Khi đánh giá thí nghiệm, đơn vị phân tích phải khớp với đơn vị randomization. Nếu gán theo tenant, không coi từng request hay từng nhân viên trong cùng tenant là quan sát độc lập. Nếu gán theo user, cần xử lý nhiều request của cùng user và các hiệu ứng tương quan.
+When evaluating experiments, the unit of analysis must match the unit of randomization. If assigned by tenant, do not treat each request or each employee in the same tenant as an independent observation. If assigned by user, account for multiple requests from the same user and correlation effects.
 
-### 9.3. Traffic share khác với user share
+### 9.3. Traffic Share Differs from User Share
 
-Ví dụ:
+Example:
 
-| Nhóm | Số user | Request/user trung bình | Tổng request |
+| Group | Users | Average Requests/User | Total Requests |
 | --- | ---: | ---: | ---: |
-| Canary | 100 | 100 | 10.000 |
-| Stable | 900 | 10 | 9.000 |
-| **Tổng** | **1.000** | — | **19.000** |
+| Canary | 100 | 100 | 10,000 |
+| Stable | 900 | 10 | 9,000 |
+| **Total** | **1,000** | — | **19,000** |
 
-Canary chỉ có 10% user nhưng tạo ra khoảng 52,6% request. Nếu mục tiêu là thử 10% user, đây vẫn đúng theo assignment; nếu mục tiêu là giới hạn 10% tải, nó không đạt. Ngược lại, một nhóm ít hoạt động có thể chỉ tạo ra rất ít request dù chiếm 10% user.
+Canary has only 10% of users yet generates roughly 52.6% of requests. If the goal is to test 10% of users, this matches the assignment policy; if the goal is to cap load at 10%, it fails. Conversely, an inactive group might generate very few requests despite representing 10% of users.
 
-Do đó, cần có hai guardrail riêng:
+Therefore, enforce two separate guardrails:
 
-- **Exposure:** bao nhiêu user/tenant đã được gán vào Canary?
-- **Load:** bao nhiêu request, CPU, database query hoặc side effect đang đến từ Canary?
+- **Exposure:** how many users/tenants have been assigned to Canary?
+- **Load:** how many requests, CPU, database queries, or side effects are coming from Canary?
 
-## 10. Kết hợp weighted routing với fixed cohorts
+## 10. Combining Weighted Routing with Fixed Cohorts
 
-Hai phương pháp có thể được dùng cùng nhau nếu mục tiêu được định nghĩa rõ.
+The two methods can be combined if goals are clearly defined.
 
-Ví dụ:
+Example:
 
-1. Gán cố định 10% tenant vào cohort thử nghiệm.
-2. Trong cohort đó, chỉ đưa 50% request tới Green để kiểm tra một tính năng rủi ro.
-3. 90% tenant còn lại luôn dùng Stable.
+1. Assign a fixed cohort of 10% of tenants to the experimental group.
+2. Within that cohort, send only 50% of requests to Green to test a risky feature.
+3. The remaining 90% of tenants always stay on Stable.
 
-Tỷ lệ user exposure là 10%; tỷ lệ request toàn hệ thống phụ thuộc mức hoạt động của nhóm tenant được chọn và weight 50% bên trong cohort. Không thể nhân 10% × 50% rồi mặc định traffic Canary là 5% nếu traffic giữa các tenant không đồng đều.
+User exposure is 10%; system-wide request share depends on the activity level of the chosen tenants and the 50% internal weight. You cannot multiply 10% × 50% and assume Canary traffic is 5% if traffic varies unevenly across tenants.
 
-Khi kết hợp, hãy vẽ rõ thứ tự:
+When combining them, draw the evaluation order explicitly:
 
 ```text
 Request
@@ -384,99 +384,99 @@ Resolve trusted user/tenant cohort
           +-- Canary share ------------> Canary
 ```
 
-Kill switch phải có ưu tiên cao nhất. Khi abort, mọi request phải về Stable ngay cả khi assignment vẫn lưu cohort Canary.
+The kill switch must hold the highest priority. On abort, all requests must go to Stable even if an assignment still caches the Canary cohort.
 
-## 11. Rollback khi dùng fixed cohorts
+## 11. Rollback When Using Fixed Cohorts
 
-Với weighted routing, rollback thường đặt weight Canary về 0. Với fixed cohort, còn phải xử lý assignment đã lưu:
+With weighted routing, rollback usually sets the Canary weight to 0. With fixed cohorts, you also have to handle persisted assignments:
 
-1. Kích hoạt kill switch ở gateway/router.
-2. Override mọi cohort Canary về Stable, kể cả cookie hoặc mapping cũ.
-3. Xác minh route mới đã áp dụng trên tất cả gateway/region.
-4. Drain kết nối đang tồn tại tới Canary.
-5. Tắt worker/scheduler và side effect của phiên bản mới.
-6. Kiểm tra Stable có thể đọc dữ liệu do Canary ghi.
-7. Giữ lại assignment và release metadata để điều tra, không xóa audit trail.
+1. Activate the kill switch at the gateway/router.
+2. Override all Canary cohorts to Stable, including old cookies or mappings.
+3. Verify the new route is active across all gateways and regions.
+4. Drain existing connections to Canary.
+5. Shut down workers/schedulers and side effects of the new version.
+6. Verify Stable can read data written by Canary.
+7. Retain assignment records and release metadata for investigation; do not delete the audit trail.
 
-Không nhất thiết phải xóa cookie/mapping ngay. Giữ dấu vết assignment giúp điều tra user nào đã tiếp xúc với Canary; kill switch mới là cơ chế quyết định routing. Khi mở lại rollout, cần tạo release policy mới hoặc bật lại theo quy trình có phê duyệt.
+You do not necessarily have to purge cookies or mappings immediately. Preserving the assignment trail helps identify which users were exposed to Canary; the kill switch is what enforces routing. When reopening a rollout, create a new release policy or re-enable via an approved process.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Gọi weighted 10% là 10% user | Hiểu sai phạm vi exposure | Ghi rõ mẫu số là request, connection hay user |
-| Dùng weight ở L4 nhưng nghĩ là per-request | Một connection dài có thể mang nhiều request tới cùng backend | Xác minh đơn vị định tuyến của LB |
-| Gán cohort theo IP | Nhiều user chung IP hoặc một user đổi IP | Dùng user/tenant ID hoặc token phù hợp |
-| Đổi hash salt mỗi bước | User đổi cohort liên tục | Giữ assignment key và bucket function ổn định |
-| Header cohort do client tự gửi | Người dùng tự chọn phiên bản, sai kết quả đo | Strip header inbound và chỉ gateway tin cậy được phép gắn |
-| Sticky session nhầm với cohort | User có thể ở cùng Pod nhưng không cùng release | Phân biệt backend affinity và release assignment |
-| Chỉ đo request count | Bỏ qua user exposure hoặc tải lệch | Đo cả user/tenant share và request/resource share |
-| Chia cohort theo user trong hệ thống chia sẻ tenant | Cùng tổ chức dùng hai contract khác nhau | Cân nhắc assignment theo tenant |
-| Rollback chỉ đặt weight 0 | User có assignment Canary vẫn có thể bị route sai ở nơi khác | Kill switch override ở trust boundary |
-| Không kiểm tra dữ liệu | Stable không đọc được record Canary tạo | Contract test và rollback compatibility |
+| Calling 10% weighted traffic "10% of users" | Misinterprets exposure scope | State explicitly whether the denominator is requests, connections, or users |
+| Using L4 weight thinking it is per-request | Long-lived connections carry many requests to the same backend | Verify the LB's routing unit |
+| Assigning cohorts by IP | Multiple users share an IP or one user changes IP | Use user/tenant IDs or appropriate tokens |
+| Changing hash salt at each step | Users flip cohorts constantly | Keep assignment keys and bucket functions stable |
+| Trusting client-sent cohort headers | Users self-select versions and skew measurements | Strip inbound headers and allow only trusted gateways to set them |
+| Confusing sticky sessions with cohorts | Users stay on the same Pod but not necessarily the same release | Distinguish backend affinity from release assignment |
+| Measuring only request counts | Misses user exposure or skewed load | Measure both user/tenant share and request/resource share |
+| Splitting cohorts by user in a shared-tenant system | One org sees two different contracts | Consider tenant-level assignment |
+| Rolling back only by setting weight to 0 | Users with Canary assignments may still be routed wrongly elsewhere | Kill switch override at the trust boundary |
+| Skipping data checks | Stable cannot read records created by Canary | Contract tests and rollback compatibility |
 
-## 13. Bài thực hành: chọn cách chia traffic
+## 13. Practice Scenario: Choosing How to Split Traffic
 
-### Bối cảnh
+### Context
 
-Một nền tảng SaaS có 2.000 tenant. Mỗi tenant có nhiều người dùng cùng thao tác trên dữ liệu chung. Nhóm muốn phát hành phiên bản mới của workflow tạo hóa đơn. Bản mới thay đổi giao diện và thêm trạng thái hóa đơn `REVIEW_REQUIRED`. Một số tenant có khối lượng giao dịch cao hơn nhiều so với phần còn lại.
+A SaaS platform has 2,000 tenants. Each tenant has multiple users collaborating on shared data. The team wants to release a new version of the invoice creation workflow. The new version updates the UI and introduces an invoice status `REVIEW_REQUIRED`. Some tenants have much higher transaction volume than others.
 
-Yêu cầu:
+Requirements:
 
-- Không để người trong cùng tenant nhìn thấy hai workflow khác nhau.
-- Ban đầu chỉ thử nghiệm 5% tenant.
-- Không để Canary chiếm quá 15% tổng request hoặc gây quá tải database.
-- Có thể tăng dần lên 10%, 25% tenant nếu guardrail đạt.
-- Khi abort, mọi tenant phải quay về Stable.
+- Do not let users within the same tenant see two different workflows.
+- Start by testing 5% of tenants.
+- Do not let Canary exceed 15% of total requests or overload the database.
+- Gradually expand to 10% and 25% of tenants if guardrails pass.
+- On abort, all tenants must return to Stable.
 
-### Nhiệm vụ
+### Tasks
 
-1. Chọn weighted routing, fixed cohort hay kết hợp cả hai.
-2. Chọn định danh để gán cohort và giải thích vì sao.
-3. Đề xuất cách giữ cohort ổn định khi tăng 5% → 10% → 25%.
-4. Thiết kế guardrail riêng cho tenant exposure và request/resource load.
-5. Xác định cách xử lý tenant lớn có traffic chiếm tỷ trọng cao.
-6. Kiểm tra Blue/Stable có đọc được trạng thái `REVIEW_REQUIRED` trước khi cho phép rollback.
-7. Viết hành vi kill switch để mọi tenant được route về Stable.
+1. Choose weighted routing, fixed cohorts, or a combination of both.
+2. Choose the cohort assignment identifier and explain why.
+3. Propose how to keep cohorts stable when expanding 5% → 10% → 25%.
+4. Design separate guardrails for tenant exposure and request/resource load.
+5. Decide how to handle high-volume tenants that generate a disproportionate share of traffic.
+6. Verify Blue/Stable can read the `REVIEW_REQUIRED` status before allowing rollback.
+7. Write the kill switch behavior so all tenants route back to Stable.
 
-### Gợi ý lời giải
+### Suggested Solution
 
-Nên gán cohort theo tenant ID để toàn bộ người dùng trong cùng tổ chức dùng một workflow. Dùng hash bucket ổn định để tăng threshold từ 500 lên 1.000 rồi 2.500 trên 10.000 bucket, giữ nguyên salt. Vì tenant lớn có thể tạo nhiều traffic, cần giới hạn request share và database load riêng; có thể đưa tenant có traffic lớn vào nhóm riêng hoặc chọn cohort phân tầng theo kích thước/region để tránh mẫu mất cân bằng.
+Assign cohorts by tenant ID so everyone in the same organization uses a single workflow. Use stable hash bucketing to raise thresholds from 500 to 1,000 and then 2,500 out of 10,000 buckets while keeping the salt constant. Because large tenants can generate heavy traffic, cap request share and database load separately; you can place high-traffic tenants in a dedicated ring or stratify cohort selection by size/region to avoid an imbalanced sample.
 
-Do Green ghi trạng thái `REVIEW_REQUIRED`, phải cập nhật và kiểm thử Stable để đọc đúng trạng thái đó trước khi cho phép rollout. Nếu Stable chưa hiểu trạng thái mới, không thể coi chuyển traffic về Stable là rollback an toàn. Kill switch phải override mọi assignment và route 100% về Stable; sau đó kiểm tra dữ liệu và side effect trước khi mở lại chức năng ghi.
+Because Green writes the `REVIEW_REQUIRED` status, update and test Stable to handle that status properly before permitting the rollout. If Stable cannot understand the new status, shifting traffic back to Stable cannot be considered a safe rollback. The kill switch must override all assignments and route 100% to Stable; afterward, inspect data and side effects before reopening write operations.
 
-## 14. Checklist lựa chọn và nghiệm thu
+## 14. Selection and Acceptance Checklist
 
-### Trước khi chọn cách chia
+### Before Choosing a Split Strategy
 
-- [ ] Đã xác định đơn vị muốn giới hạn: request, connection, user, tenant hay session.
-- [ ] Đã xác định router thực hiện split ở L4 hay L7.
-- [ ] Đã xác định user có thể gặp nhiều phiên bản trong cùng phiên hay không.
-- [ ] Đã chọn định danh cohort ổn định và chính sách cho anonymous user.
-- [ ] Đã xác định tỷ lệ user exposure và tỷ lệ request/resource load riêng.
-- [ ] Đã kiểm tra data/API/session compatibility giữa các phiên bản.
+- [ ] Defined the unit to limit: request, connection, user, tenant, or session.
+- [ ] Identified whether the router splits at L4 or L7.
+- [ ] Determined whether a user may encounter multiple versions in the same session.
+- [ ] Selected a stable cohort identifier and an anonymous-user policy.
+- [ ] Defined separate limits for user exposure and request/resource load.
+- [ ] Verified data/API/session compatibility between versions.
 
-### Trước khi mở rộng
+### Before Expanding
 
-- [ ] Weight/cohort assignment thực tế khớp policy.
-- [ ] Stable và Canary có metric riêng, đủ sample.
-- [ ] Cohort không bị đổi ngoài dự kiến giữa các bước.
-- [ ] Không có tenant/user bị chia qua hai phiên bản trái yêu cầu.
-- [ ] Capacity và dependency chịu được traffic dự kiến.
-- [ ] Có kill switch đưa tất cả request về Stable.
+- [ ] Actual weights/cohort assignments match policy.
+- [ ] Stable and Canary have separate metrics and sufficient sample size.
+- [ ] Cohorts did not churn unexpectedly between steps.
+- [ ] No tenant/user was split across two versions against requirements.
+- [ ] Capacity and dependencies can handle projected traffic.
+- [ ] A kill switch exists to send all requests back to Stable.
 
-### Khi rollback
+### During Rollback
 
-- [ ] Kill switch override assignment và weight.
-- [ ] Tất cả gateway/region đã áp dụng routing về Stable.
-- [ ] Connection cũ đã drain theo deadline.
-- [ ] Worker, scheduler và consumer Canary đã được cô lập.
-- [ ] Stable đọc được dữ liệu Canary đã ghi.
-- [ ] Metric và giao dịch nghiệp vụ đã phục hồi.
-- [ ] Audit assignment và release metadata được giữ lại.
+- [ ] Kill switch overrides assignments and weights.
+- [ ] All gateways/regions have applied the route back to Stable.
+- [ ] Old connections have drained within the deadline.
+- [ ] Canary workers, schedulers, and consumers are isolated.
+- [ ] Stable can read data written by Canary.
+- [ ] Metrics and business transactions have recovered.
+- [ ] Assignment audit trails and release metadata are preserved.
 
-## Ghi nhớ
+## Key Takeaways
 
-Weighted routing phân bổ traffic theo trọng số ở đơn vị mà router hỗ trợ; fixed cohort routing gán user/tenant/session vào một phiên bản ổn định. **10% request không đồng nghĩa 10% người dùng**, và 10% người dùng cũng không đồng nghĩa 10% tải.
+Weighted routing distributes traffic proportionally by the unit a router supports; fixed cohort routing binds users/tenants/sessions to a stable version. **10% of requests does not mean 10% of users**, and 10% of users does not mean 10% of load.
 
-Chọn weighted routing khi cần kiểm soát tỷ lệ request hoặc tải và các request có thể độc lập. Chọn fixed cohorts khi cần giữ trải nghiệm nhất quán hoặc đánh giá theo người dùng/tổ chức. Nếu kết hợp, định nghĩa rõ thứ tự assignment, tỷ lệ và mẫu số. Dù chọn cách nào, vẫn phải đo traffic thực, bảo vệ dữ liệu dùng chung và có kill switch đưa toàn bộ traffic về Stable.
+Choose weighted routing when you need to control request ratios or load and requests are independent. Choose fixed cohorts when you need a consistent experience or per-user/per-organization evaluation. If you combine them, clearly define assignment precedence, ratios, and denominators. Regardless of approach, measure real traffic, protect shared data, and keep a kill switch that returns all traffic to Stable.

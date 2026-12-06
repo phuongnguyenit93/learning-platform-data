@@ -1,8 +1,8 @@
-# Kiểm tra chiến lược sinh định danh, sequence và naming strategy trong Hibernate ORM
+# Auditing Identifier Generation Strategies, Sequences, and Naming Strategies in Hibernate ORM
 
-## 1. Vì sao nâng cấp Hibernate có thể làm lộ lỗi định danh và tên database?
+## 1. Why Can Upgrading Hibernate Expose Identifier and Database Naming Bugs?
 
-Một entity dùng khóa chính tự tăng:
+An entity uses an auto-incrementing primary key:
 
 ~~~java
 @Entity
@@ -13,115 +13,115 @@ public class PurchaseOrder {
 }
 ~~~
 
-Ứng dụng chạy nhiều năm trên PostgreSQL. Khi nâng cấp Spring Boot/Hibernate, môi trường test tạo ra một sequence mới có tên khác; môi trường production lại đã có sequence cũ, allocation size khác với cấu hình entity. Một migration không đồng bộ sequence state, nên INSERT tiếp theo đụng primary key đã tồn tại.
+The application runs for years on PostgreSQL. Upon upgrading Spring Boot/Hibernate, the test environment creates a new sequence with a different name; meanwhile, the production environment already has an old sequence whose increment/allocation size differs from the entity configuration. A migration fails to synchronize sequence state, so the next `INSERT` hits an existing primary key.
 
-Một vấn đề khác: entity khai báo `purchaseOrder`, `createdAt`, nhưng schema production đang dùng `purchase_order`, `created_at`. Sau khi thay Spring Boot hoặc naming strategy, Hibernate có thể tìm tên khác, tạo DDL khác hoặc không validate được schema cũ.
+Another issue: an entity declares `purchaseOrder`, `createdAt`, while the production schema uses `purchase_order`, `created_at`. After changing Spring Boot or the naming strategy, Hibernate may look up different names, generate different DDL, or fail to validate the old schema.
 
-Những lỗi này thường không nằm trong business method. Chúng xuất hiện ở ranh giới giữa:
+These errors usually do not live inside business methods. They emerge at the boundary between:
 
-- Chiến lược sinh identifier của JPA/Hibernate.
-- Cơ chế IDENTITY, SEQUENCE, TABLE hoặc UUID của database.
-- Optimizer và allocation size mà Hibernate dùng để giảm số lần gọi sequence.
-- Tên generator logic trong mapping.
-- Tên sequence/table vật lý trong database.
-- Implicit naming strategy và physical naming strategy.
-- Schema/migration đã tồn tại từ những phiên bản ứng dụng trước.
+- JPA/Hibernate identifier generation strategies.
+- Database `IDENTITY`, `SEQUENCE`, `TABLE`, or `UUID` mechanisms.
+- Optimizers and allocation sizes Hibernate uses to reduce sequence calls.
+- Logical generator names in mappings.
+- Physical sequence/table names in the database.
+- Implicit naming strategies and physical naming strategies.
+- Existing schemas/migrations from earlier application versions.
 
-Khi nâng cấp, cần kiểm tra các thành phần đó như một hợp đồng tương thích dữ liệu. **Không đổi generator hoặc naming strategy chỉ vì cấu hình mới trông gọn hơn**; phải biết schema cũ, dữ liệu cũ và mọi writer đang sử dụng sequence/table nào.
+When upgrading, treat these elements as a data compatibility contract. **Do not change a generator or naming strategy just because a new configuration looks cleaner**; you must know the old schema, legacy data, and every writer using each sequence/table.
 
-### Mục tiêu học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt identifier của entity với business key và public identifier.
-2. So sánh IDENTITY, SEQUENCE, TABLE, UUID và assigned identifiers.
-3. Hiểu cách `allocationSize`, sequence increment và Hibernate optimizers liên hệ với nhau.
-4. Nhận diện gaps trong sequence và lý do không dùng sequence cho số nghiệp vụ gapless.
-5. Kiểm tra `GenerationType.AUTO` khi dialect hoặc Hibernate version thay đổi.
-6. Phân biệt generator name, database sequence name và physical identifier.
-7. Hiểu vai trò của implicit và physical naming strategies.
-8. Kiểm tra quoted identifiers, case folding, schema/catalog và reserved words.
-9. Lập migration an toàn khi đổi generator, sequence hoặc naming strategy.
-10. Xác minh generated IDs, sequence state và SQL thực tế bằng database độc lập.
-11. Dùng Testcontainers để kiểm thử đúng database production.
-12. Xây dựng upgrade tests phát hiện schema drift trước khi deploy.
+1. Distinguish entity identifiers from business keys and public identifiers.
+2. Compare `IDENTITY`, `SEQUENCE`, `TABLE`, `UUID`, and assigned identifiers.
+3. Understand how `allocationSize`, sequence increment, and Hibernate optimizers relate.
+4. Recognize sequence gaps and why sequences should not be used for gapless business numbers.
+5. Audit `GenerationType.AUTO` when dialects or Hibernate versions change.
+6. Distinguish generator names, database sequence names, and physical identifiers.
+7. Understand the roles of implicit and physical naming strategies.
+8. Audit quoted identifiers, case folding, schema/catalog, and reserved words.
+9. Plan safe migrations when changing generators, sequences, or naming strategies.
+10. Verify generated IDs, sequence state, and actual SQL independently against the database.
+11. Use Testcontainers to test against the exact production database.
+12. Build upgrade tests that detect schema drift before deployment.
 
-Ví dụ dùng Java 17+, Jakarta Persistence, Hibernate ORM 6.x, Spring Boot 3.x, Spring Data JPA và PostgreSQL. Một số chi tiết generator/naming thay đổi theo Hibernate version và dialect; khi nâng cấp cần đối chiếu đúng phiên bản đích thay vì giả định mọi version có cùng defaults.
+Examples use Java 17+, Jakarta Persistence, Hibernate ORM 6.x, Spring Boot 3.x, Spring Data JPA, and PostgreSQL. Certain generator/naming details vary by Hibernate version and dialect; when upgrading, verify against the exact target version rather than assuming every version shares the same defaults.
 
-## 2. Identifier, business key và public ID là ba khái niệm khác nhau
+## 2. Identifier, Business Key, and Public ID Are Three Different Concepts
 
-Một bảng Order có thể có:
+An `Order` table may have:
 
-| Trường | Mục đích | Ví dụ |
+| Field | Purpose | Example |
 |---|---|---|
-| Primary key | Định danh row/entity trong database | `id = 901` |
-| Business key | Mã nghiệp vụ người dùng nhận diện | `SO-2026-00042` |
-| Public identifier | ID đưa ra API, khó đoán hoặc ổn định ngoài hệ thống | UUID |
-| Organization scope | Namespace sở hữu dữ liệu | `organization_id = 7` |
+| Primary key | Identifies the row/entity in the database | `id = 901` |
+| Business key | Business code recognized by users | `SO-2026-00042` |
+| Public identifier | ID exposed in APIs, hard to guess or externally stable | UUID |
+| Organization scope | Data ownership namespace | `organization_id = 7` |
 
-### 2.1. Primary key nên ổn định
+### 2.1. Primary Keys Should Be Stable
 
-ID của entity thường không đổi trong suốt vòng đời row. Nó được dùng bởi foreign keys, persistence context, cache và các integration nội bộ.
+An entity's ID normally does not change over the row's lifetime. It is referenced by foreign keys, the persistence context, caches, and internal integrations.
 
-### 2.2. Business key có quy tắc riêng
+### 2.2. Business Keys Have Their Own Rules
 
-Số hóa đơn hoặc mã đơn hàng có thể cần:
+An invoice number or order code may need to be:
 
-- Unique theo organization.
-- Unique theo năm tài chính.
-- Có prefix theo cửa hàng.
-- Có thể thay đổi khi sửa dữ liệu legacy.
-- Có yêu cầu pháp lý về trình tự.
+- Unique per organization.
+- Unique per fiscal year.
+- Prefixed by store.
+- Mutable during legacy data fixes.
+- Subject to legal sequencing requirements.
 
-Không mặc định `@GeneratedValue` trên primary key cũng là cơ chế cấp business number.
+Do not assume `@GeneratedValue` on a primary key also serves as a business-number generator.
 
-### 2.3. UUID không tự bảo vệ authorization
+### 2.3. UUIDs Do Not Automatically Protect Authorization
 
-Một UUID khó đoán có thể hữu ích làm public ID, nhưng server vẫn phải kiểm tra người dùng có quyền truy cập row. Identifier strategy không thay thế tenant/organization authorization.
+An unpredictable UUID can be useful as a public ID, yet the server must still verify the user is authorized to access the row. An identifier strategy does not replace tenant/organization authorization.
 
-### 2.4. Không dùng MAX(id) + 1
+### 2.4. Do Not Use MAX(id) + 1
 
 ~~~sql
 SELECT MAX(id) + 1 FROM purchase_orders;
 ~~~
 
-không phải một generator an toàn. Hai transactions có thể cùng đọc một MAX rồi cùng chọn ID; concurrency sẽ tạo duplicate hoặc race. Dùng identity/sequence, UUID hoặc một cơ chế cấp số có locking/atomic update được thiết kế riêng.
+is not a safe generator. Two transactions can read the same `MAX` and pick the same ID; concurrency will cause duplicates or races. Use identity/sequences, UUIDs, or a purpose-built numbering mechanism with locking/atomic updates.
 
-## 3. Các chiến lược sinh ID của Jakarta Persistence
+## 3. Jakarta Persistence ID Generation Strategies
 
-JPA cung cấp các giá trị chính của `GenerationType`:
+JPA provides the main `GenerationType` values:
 
-| Strategy | Cơ chế | Phù hợp khi |
+| Strategy | Mechanism | Suitable when |
 |---|---|---|
-| `IDENTITY` | Database sinh ID khi INSERT qua identity/auto-increment column | DB hỗ trợ identity; cần generated key trực tiếp |
-| `SEQUENCE` | Lấy ID từ database sequence trước/độc lập với INSERT | Database có sequence; cần tối ưu allocation/batching |
-| `TABLE` | Dùng một bảng để lưu/cấp các giá trị định danh | Cần generator table-based hoặc DB không có sequence/identity phù hợp |
-| `UUID` | Sinh UUID theo provider/JPA support | Muốn ID phân tán, không cần round trip để lấy numeric key |
-| `AUTO` | Provider chọn chiến lược phù hợp theo kiểu ID/dialect/provider | Muốn provider quyết định, chấp nhận phụ thuộc version/dialect |
+| `IDENTITY` | Database generates ID on `INSERT` via identity/auto-increment column | DB supports identity; direct generated key needed |
+| `SEQUENCE` | Obtains ID from database sequence before/independently of `INSERT` | DB has sequences; allocation/batching optimization needed |
+| `TABLE` | Uses a table to store/allocate identifier values | Table-based generator needed or DB lacks suitable sequence/identity |
+| `UUID` | Generates UUID per provider/JPA support | Distributed IDs wanted without round trips for numeric keys |
+| `AUTO` | Provider selects strategy by ID type/dialect/provider | Wanting provider choice and accepting version/dialect coupling |
 
-Jakarta Persistence 3.1 bổ sung `GenerationType.UUID`; dự án cũ hoặc provider cũ có thể không hỗ trợ annotation/enum này. Hibernate cũng có các extension generator riêng. Kiểm tra phiên bản Jakarta Persistence và Hibernate thực tế.
+Jakarta Persistence 3.1 added `GenerationType.UUID`; older projects or providers may not support this annotation/enum value. Hibernate also has its own generator extensions. Check the actual Jakarta Persistence and Hibernate versions.
 
-### 3.1. AUTO không phải một hợp đồng database cố định
+### 3.1. AUTO Is Not a Fixed Database Contract
 
-`AUTO` yêu cầu provider chọn chiến lược. Kết quả có thể phụ thuộc:
+`AUTO` asks the provider to choose a strategy. The result can depend on:
 
-- Kiểu Java của identifier.
+- Java type of the identifier.
 - Database dialect.
-- Khả năng sequence/identity của database.
+- Database sequence/identity capabilities.
 - Hibernate version.
-- Cấu hình generator/naming.
+- Generator/naming configuration.
 
-Nếu schema production cần một sequence tên cụ thể và allocation size cụ thể, khai báo `SEQUENCE` rõ ràng thường dễ kiểm soát hơn `AUTO`.
+If the production schema requires a specific sequence name and allocation size, declaring `SEQUENCE` explicitly is usually easier to control than `AUTO`.
 
-### 3.2. Không suy ra AUTO luôn là IDENTITY
+### 3.2. Do Not Assume AUTO Always Means IDENTITY
 
-Một ứng dụng chuyển từ H2 sang PostgreSQL có thể thấy DDL/generator khác dù entity annotation không đổi. Vì vậy phải kiểm tra SQL, schema và generator thực tế của từng database.
+An application moving from H2 to PostgreSQL may see different DDL/generators even though entity annotations did not change. Always inspect the actual SQL, schema, and generator for each database.
 
-### 3.3. AUTO có thể tiện cho demo, nhưng nâng cấp cần kiểm chứng
+### 3.3. AUTO Can Be Handy for Demos, but Upgrades Require Verification
 
-Khi đổi Hibernate version, đừng chỉ chạy unit tests rồi deploy. Hãy kiểm tra DDL, sequence names, optimizer, generated values và migration path trên database production.
+When changing Hibernate versions, do not just run unit tests and deploy. Inspect DDL, sequence names, optimizers, generated values, and the migration path on the production database.
 
-## 4. IDENTITY: database sinh ID tại INSERT
+## 4. IDENTITY: Database Generates the ID on INSERT
 
 Mapping:
 
@@ -135,7 +135,7 @@ public class PurchaseOrder {
 }
 ~~~
 
-PostgreSQL DDL minh họa:
+Illustrative PostgreSQL DDL:
 
 ~~~sql
 CREATE TABLE purchase_orders (
@@ -144,35 +144,35 @@ CREATE TABLE purchase_orders (
 );
 ~~~
 
-Database tạo giá trị khi INSERT; JDBC driver/Hibernate lấy generated key để gán lại cho entity.
+The database generates the value on `INSERT`; the JDBC driver/Hibernate retrieves the generated key and assigns it back to the entity.
 
-### 4.1. Ưu điểm
+### 4.1. Advantages
 
-- Mapping đơn giản.
-- Database quản lý việc cấp ID.
-- Không cần khai báo sequence riêng trong entity.
-- Dễ tương thích với các schema auto-increment/identity hiện có nếu mapping đúng.
+- Simple mapping.
+- Database manages ID allocation.
+- No separate sequence declaration required on the entity.
+- Easy compatibility with existing auto-increment/identity schemas when mapped properly.
 
-### 4.2. Chi phí
+### 4.2. Costs
 
-- Hibernate thường phải thực hiện INSERT sớm để biết ID.
-- Có thể hạn chế JDBC batching INSERT cho entities dùng IDENTITY.
-- Không có sẵn dải ID để gán trước khi INSERT.
-- Hành vi DDL/identity syntax phụ thuộc database.
+- Hibernate often must execute `INSERT` early to obtain the ID.
+- Can limit JDBC `INSERT` batching for entities using `IDENTITY`.
+- No pre-allocated ID range before `INSERT`.
+- DDL/identity syntax behavior is database-dependent.
 
-### 4.3. Identity và flush timing
+### 4.3. Identity and Flush Timing
 
-Với IDENTITY, Hibernate thường cần INSERT để lấy generated ID. Do đó SQL có thể được phát sớm hơn so với một số generator khác. Không dựa vào giả định “persist luôn chưa gửi SQL cho tới commit”.
+With `IDENTITY`, Hibernate usually needs to `INSERT` to get the generated ID. Therefore SQL may be emitted earlier than with other generators. Do not rely on the assumption "persist never sends SQL until commit".
 
-### 4.4. JDBC batching
+### 4.4. JDBC Batching
 
-`hibernate.jdbc.batch_size` hữu ích cho nhiều INSERT/UPDATE trong các trường hợp hỗ trợ. Tuy nhiên IDENTITY generation thường ngăn Hibernate gom các INSERT theo cách batching thông thường vì mỗi INSERT cần generated key. Nếu write throughput lớn, so sánh SEQUENCE với pooled optimizer trên database hỗ trợ sequence.
+`hibernate.jdbc.batch_size` is helpful for multiple `INSERT`/`UPDATE` statements where supported. However, `IDENTITY` generation typically prevents Hibernate from batching `INSERT`s in the usual way because each `INSERT` needs its generated key. For high write throughput, compare `SEQUENCE` with a pooled optimizer on databases that support sequences.
 
-### 4.5. Identity không bảo đảm ID liên tiếp
+### 4.5. Identity Does Not Guarantee Contiguous IDs
 
-Rollback, concurrent inserts và engine implementation có thể tạo gaps. Không assert IDs 1,2,3 liên tiếp trong test.
+Rollbacks, concurrent inserts, and engine implementations can create gaps. Do not assert contiguous IDs `1, 2, 3` in tests.
 
-## 5. SEQUENCE: lấy ID từ database sequence
+## 5. SEQUENCE: Obtaining IDs from a Database Sequence
 
 Mapping:
 
@@ -194,7 +194,7 @@ public class PurchaseOrder {
 }
 ~~~
 
-Sequence database:
+Database sequence:
 
 ~~~sql
 CREATE SEQUENCE purchase_order_seq
@@ -202,11 +202,11 @@ CREATE SEQUENCE purchase_order_seq
     INCREMENT BY 50;
 ~~~
 
-DDL thực tế phải khớp chiến lược optimizer và Hibernate version. Ví dụ trên minh họa cấu hình allocation block 50; không copy `INCREMENT BY 50` nếu provider/generator được cấu hình theo cách khác.
+Actual DDL must match the optimizer strategy and Hibernate version. The example above illustrates an allocation block of 50; do not copy `INCREMENT BY 50` if the provider/generator is configured differently.
 
-### 5.1. Generator name khác sequenceName
+### 5.1. Generator Name Differs from sequenceName
 
-Trong:
+In:
 
 ~~~java
 @SequenceGenerator(
@@ -215,29 +215,29 @@ Trong:
 )
 ~~~
 
-- `name`: tên generator logic được tham chiếu từ `@GeneratedValue(generator=...)`.
-- `sequenceName`: tên database sequence mà generator sử dụng.
+- `name`: logical generator name referenced by `@GeneratedValue(generator=...)`.
+- `sequenceName`: database sequence name used by the generator.
 
-Hai tên này không bắt buộc giống nhau. `name` thuộc metadata JPA; `sequenceName` là tên đối tượng database, còn có thể chịu ảnh hưởng của schema/catalog và naming rules/provider.
+These two names do not have to match. `name` belongs to JPA metadata; `sequenceName` is a database object name, which may also be affected by schema/catalog and naming rules/provider.
 
-### 5.2. Sequence cấp ID trước INSERT
+### 5.2. Sequences Allocate IDs Before INSERT
 
-Hibernate có thể gọi `nextval` trước khi INSERT row. Entity có thể nhận ID trước flush, tùy generator/optimizer.
+Hibernate can call `nextval` before inserting the row. The entity can receive its ID before flush, depending on the generator/optimizer.
 
-### 5.3. Lợi ích
+### 5.3. Benefits
 
-- Có thể lấy trước ID và gom INSERT bằng JDBC batching trong các trường hợp hỗ trợ.
-- Hỗ trợ allocation/optimizer giảm số lần gọi sequence.
-- Tách việc cấp ID khỏi thao tác INSERT.
-- Phù hợp với database như PostgreSQL, Oracle và các hệ thống có sequence.
+- Can pre-allocate IDs and group `INSERT`s via JDBC batching where supported.
+- Supports allocation/optimizers to reduce sequence calls.
+- Decouples ID allocation from the `INSERT` operation.
+- Fits databases such as PostgreSQL, Oracle, and other sequence-capable systems.
 
-### 5.4. Sequence không phải business counter gapless
+### 5.4. Sequences Are Not Gapless Business Counters
 
-Sequence thường không rollback giá trị đã cấp. Một transaction lấy nextval rồi rollback vẫn có thể làm mất số đó. Optimizer còn có thể cấp trước một block rồi ứng dụng restart, tạo gaps.
+Sequences typically do not roll back allocated values. A transaction that fetches `nextval` and then rolls back still consumes that number. Optimizers can also pre-allocate a block and then the application restarts, leaving gaps.
 
-## 6. allocationSize và sequence increment
+## 6. allocationSize and Sequence Increment
 
-`allocationSize` mô tả số identifier mà provider có thể phân bổ từ một lần lấy giá trị sequence theo cơ chế generator/optimizer.
+`allocationSize` describes how many identifiers the provider can allocate from a single sequence fetch under the generator/optimizer mechanism.
 
 ~~~java
 @SequenceGenerator(
@@ -247,73 +247,73 @@ Sequence thường không rollback giá trị đã cấp. Một transaction lấ
 )
 ~~~
 
-### 6.1. Vì sao cần allocation?
+### 6.1. Why Is Allocation Needed?
 
-Nếu mỗi entity đều gọi database sequence một lần, một batch 10.000 rows có thể tạo nhiều round trips tới sequence. Pooled optimizers lấy một block và cấp các ID trong block ở phía ứng dụng.
+If every entity called the database sequence individually, a batch of 10,000 rows would generate many sequence round trips. Pooled optimizers fetch a block and hand out IDs within that block on the application side.
 
-### 6.2. Khái niệm pooled allocation
+### 6.2. Pooled Allocation Concept
 
-Giả sử block size là 50. Thay vì yêu cầu database cho mỗi entity, Hibernate lấy một giá trị sequence dùng làm mốc theo optimizer rồi cấp một dải IDs trong block. Cách diễn giải chính xác mốc đầu/cuối phụ thuộc optimizer (pooled hay pooled-lo) và initial value.
+Suppose the block size is 50. Instead of querying the database per entity, Hibernate fetches one sequence value as an anchor per the optimizer and allocates a range of IDs within the block. The exact start/end interpretation depends on the optimizer (`pooled` vs `pooled-lo`) and initial value.
 
-Không suy ra rằng giá trị `nextval` chính là ID đầu tiên trong block. Hãy xem SQL/optimizer của Hibernate version đang chạy.
+Do not assume the `nextval` value is always the first ID in the block. Inspect the SQL/optimizer of the running Hibernate version.
 
-### 6.3. Sequence INCREMENT BY phải phù hợp
+### 6.3. Sequence INCREMENT BY Must Match
 
-Với pooled optimizer, sequence increment thường cần khớp allocation size theo generator contract. Nếu annotation khai báo 50 nhưng database sequence increment 1, Hibernate có thể báo mismatch, điều chỉnh theo mismatch strategy hoặc tạo nguy cơ phân bổ không đúng nếu cấu hình sai.
+With a pooled optimizer, the sequence increment generally needs to match the allocation size per the generator contract. If the annotation declares 50 while the database sequence increments by 1, Hibernate may report a mismatch, adjust per a mismatch strategy, or risk unsafe allocation if misconfigured.
 
-### 6.4. Không tùy tiện đổi allocationSize khi hệ thống đang chạy
+### 6.4. Do Not Arbitrarily Change allocationSize While Running
 
-Nếu phiên bản ứng dụng A dùng block 50 và phiên bản B chuyển sang 1, các instances có thể cùng dùng một sequence với assumptions khác nhau. Rolling deployment trong giai đoạn hai version cùng chạy cần tương thích generator; thay đổi này phải có kế hoạch migration và rollout.
+If app version A uses block 50 and version B switches to 1, instances may share a sequence with conflicting assumptions. During rolling deployments where both versions coexist, generator compatibility is required; this change needs a migration and rollout plan.
 
-### 6.5. Tên mismatch strategy
+### 6.5. Mismatch Strategy Setting
 
-Hibernate có cấu hình liên quan sequence increment size mismatch như `hibernate.id.sequence.increment_size_mismatch_strategy` ở các phiên bản hỗ trợ. Các lựa chọn và default có thể thay đổi theo version; kiểm tra tài liệu/provider config của phiên bản đích. Trong production, ưu tiên làm schema sequence khớp generator contract và dùng log/exception để phát hiện mismatch thay vì dựa vào auto-fix không được kiểm soát.
+Hibernate has configuration for sequence increment size mismatches such as `hibernate.id.sequence.increment_size_mismatch_strategy` in supporting versions. Options and defaults vary by version; consult documentation/provider config for the target version. In production, prefer matching the schema sequence to the generator contract and using logs/exceptions to catch mismatches rather than relying on uncontrolled auto-fixes.
 
-## 7. Pooled và pooled-lo optimizers
+## 7. Pooled and pooled-lo Optimizers
 
-Hibernate có nhiều optimizer cho sequence generators. Hai tên thường gặp:
+Hibernate offers several optimizers for sequence generators. Two common names:
 
 - `pooled`
 - `pooled-lo`
 
-Cả hai đều giảm số lần gọi database sequence bằng cách cấp một nhóm IDs cho mỗi lần lấy sequence value, nhưng khác cách diễn giải sequence value và biên allocation.
+Both reduce database sequence calls by allocating a batch of IDs per sequence fetch, but they differ in how they interpret the sequence value and allocation boundaries.
 
-### 7.1. Vì sao optimizer là chi tiết quan trọng khi nâng cấp?
+### 7.1. Why Is the Optimizer an Important Upgrade Detail?
 
-Hai application instances có thể chạy đồng thời. Nếu mỗi instance tự cấp IDs trong block, các blocks phải không chồng nhau. Sequence increment và optimizer phải thống nhất để bảo đảm uniqueness giữa:
+Multiple application instances may run concurrently. When each instance allocates IDs from its block, blocks must not overlap. Sequence increment and optimizer must agree to guarantee uniqueness across:
 
-- Nhiều threads trong một JVM.
-- Nhiều application instances.
-- Nhiều pods/servers.
-- Phiên bản ứng dụng cũ và mới trong rolling deployment.
+- Multiple threads in one JVM.
+- Multiple application instances.
+- Multiple pods/servers.
+- Old and new application versions during a rolling deployment.
 
-### 7.2. Không tự tính block bằng ví dụ đơn giản
+### 7.2. Do Not Compute Blocks Using Naive Formulas
 
-Các ví dụ hi-lo thường có cách dùng high/low khác nhau. Không viết script migration giả định “nextval * allocationSize” nếu chưa biết optimizer thực tế.
+Hi-lo examples often differ in how high/low values are used. Do not write a migration script assuming `nextval * allocationSize` without verifying the actual optimizer.
 
-### 7.3. Restart có thể làm mất phần block chưa dùng
+### 7.3. Restarts Can Discard Unused Portions of a Block
 
-Nếu instance đã lấy một block 50 nhưng chỉ dùng 3 IDs rồi restart, các IDs còn lại có thể không bao giờ được cấp. Gaps là bình thường.
+If an instance acquires a block of 50, uses only 3 IDs, and restarts, the remaining IDs may never be assigned. Gaps are normal.
 
-### 7.4. Sequence values không nhất thiết tăng đúng một
+### 7.4. Sequence Values Do Not Necessarily Step by One
 
-Khi database sequence increment bằng allocation block, các giá trị nextval quan sát được có thể nhảy theo block. Không dùng sequence state để tính “số rows đã tạo”.
+When a database sequence increments by the allocation block, observed `nextval` values jump by the block size. Do not use sequence state to count "how many rows were created".
 
-### 7.5. Kiểm tra optimizer qua SQL/log
+### 7.5. Verify the Optimizer via SQL/Logs
 
-Trong test/diagnostic:
+In tests/diagnostics:
 
-- Bật SQL logging để xem sequence calls.
-- Xác định Hibernate version và generator metadata.
-- Kiểm tra database sequence increment.
-- Tạo nhiều entities qua nhiều transactions.
-- Chạy nhiều application instances nếu cần xác minh concurrency.
+- Enable SQL logging to observe sequence calls.
+- Check the Hibernate version and generator metadata.
+- Check the database sequence increment.
+- Create multiple entities across multiple transactions.
+- Run multiple application instances if concurrency verification is needed.
 
-Không chỉ nhìn annotation allocationSize rồi kết luận runtime optimizer.
+Do not look solely at the `allocationSize` annotation and assume the runtime optimizer.
 
-## 8. Initial value, start value và trạng thái sequence
+## 8. Initial Value, Start Value, and Sequence State
 
-`@SequenceGenerator` có `initialValue` và `allocationSize`. Database sequence cũng có START WITH và INCREMENT BY.
+`@SequenceGenerator` has `initialValue` and `allocationSize`. A database sequence also has `START WITH` and `INCREMENT BY`.
 
 ~~~java
 @SequenceGenerator(
@@ -324,17 +324,17 @@ Không chỉ nhìn annotation allocationSize rồi kết luận runtime optimize
 )
 ~~~
 
-### 8.1. Initial value không phải sequence hiện tại
+### 8.1. Initial Value Is Not the Current Sequence Value
 
-Initial value mô tả giá trị khởi đầu khi generator/schema được tạo theo metadata. Nếu sequence production đã tồn tại, thay đổi annotation không tự đưa sequence hiện tại về initial value.
+`initialValue` describes the starting value when the generator/schema is created from metadata. If the production sequence already exists, changing the annotation does not reset the existing sequence to `initialValue`.
 
-### 8.2. Migration không nên reset sequence một cách mù quáng
+### 8.2. Migrations Should Not Reset Sequences Blindly
 
-Nếu bảng có IDs đến 50000 mà sequence được reset về 1, INSERT mới có thể va chạm primary key. Cần đồng bộ sequence state với dữ liệu thực và optimizer.
+If a table has IDs up to 50000 and the sequence is reset to 1, new `INSERT`s can collide with existing primary keys. Synchronize sequence state with actual data and the optimizer.
 
 ### 8.3. PostgreSQL setval
 
-Với một sequence đơn giản increment 1, ví dụ:
+For a simple sequence with increment 1, for example:
 
 ~~~sql
 SELECT setval(
@@ -344,19 +344,19 @@ SELECT setval(
 );
 ~~~
 
-Nếu bảng rỗng, is_called=false khiến lần nextval tiếp theo trả start value theo sequence; nếu có rows, sequence được đánh dấu đã gọi ở max(id), lần tiếp theo sẽ tiến theo increment. Đây là ví dụ PostgreSQL cho sequence đơn giản, không phải công thức an toàn cho mọi pooled optimizer/allocation size.
+If the table is empty, `is_called=false` causes the next `nextval` to return the sequence's start value; if rows exist, the sequence is marked called at `max(id)`, so the next call advances by the increment. This is a PostgreSQL example for a simple sequence, not a safe formula for every pooled optimizer/allocation size.
 
-### 8.4. Pooled sequence cần đồng bộ theo optimizer
+### 8.4. Pooled Sequences Must Be Synchronized According to the Optimizer
 
-Với allocationSize lớn hơn 1, việc setval phải xét cách Hibernate diễn giải high/low và increment. Có thể cần sequence value nằm đúng block boundary theo generator contract. Không chạy công thức MAX(id) chung cho mọi hệ thống trước khi xác minh optimizer/version.
+With `allocationSize` greater than 1, `setval` must account for how Hibernate interprets high/low values and increments. The sequence value may need to sit on an appropriate block boundary per the generator contract. Do not run a generic `MAX(id)` formula across every system before verifying the optimizer/version.
 
-### 8.5. Sequence có thể được dùng chung nhiều bảng
+### 8.5. A Sequence Can Be Shared Across Multiple Tables
 
-Nếu một sequence cấp IDs cho nhiều entity tables, khi đồng bộ cần xét MAX across all participating tables, không chỉ MAX của một bảng. Tốt hơn là xác định rõ sequence ownership và migration.
+If one sequence allocates IDs for multiple entity tables, synchronization must consider `MAX` across all participating tables, not just one table. Better yet, clearly define sequence ownership and migrations.
 
-## 9. Một sequence riêng cho mỗi entity hay sequence dùng chung?
+## 9. Dedicated Sequence per Entity or Shared Sequence?
 
-### 9.1. Sequence riêng
+### 9.1. Dedicated Sequence
 
 ~~~java
 @SequenceGenerator(
@@ -374,29 +374,29 @@ Nếu một sequence cấp IDs cho nhiều entity tables, khi đồng bộ cần
 )
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Tên dễ hiểu, dễ kiểm tra ownership.
-- Có thể điều chỉnh generator theo entity.
-- Dễ đồng bộ sequence state với bảng tương ứng.
+- Clear names, easy to verify ownership.
+- Generator can be tuned per entity.
+- Easy to synchronize sequence state with its corresponding table.
 
-Chi phí là nhiều database objects và migrations hơn.
+The cost is more database objects and migrations.
 
-### 9.2. Sequence dùng chung
+### 9.2. Shared Sequence
 
-Nhiều entity có thể cùng dùng một sequence nếu ID uniqueness toàn hệ thống được mong muốn. Khi đó một ID có thể thuộc Order hoặc Customer; loại entity vẫn cần xác định riêng.
+Multiple entities can share a sequence if system-wide ID uniqueness is desired. In that case, an ID might belong to an `Order` or a `Customer`; the entity type still needs to be identified separately.
 
-Ưu điểm là ít sequence objects. Nhược điểm là sequence state không ánh xạ trực tiếp với MAX(id) của một bảng; migration/diagnostics phải biết tất cả consumers.
+The advantage is fewer sequence objects. The disadvantage is that sequence state does not map directly to `MAX(id)` of a single table; migrations/diagnostics must know every consumer.
 
-### 9.3. Không chia sẻ sequence chỉ để tránh khai báo
+### 9.3. Do Not Share a Sequence Just to Avoid Declarations
 
-Sequence chung có thể làm ID ranges khó đọc và migration phức tạp. Chọn theo yêu cầu global identity, schema ownership và vận hành.
+A shared sequence can make ID ranges hard to read and migrations complex. Choose based on global identity requirements, schema ownership, and operations.
 
-### 9.4. Không dùng sequence name logic làm business API
+### 9.4. Do Not Use Logical Sequence Names as a Business API
 
-Tên sequence là chi tiết persistence. Consumer bên ngoài không nên gọi trực tiếp sequence để lấy Order number nếu generator contract thuộc Hibernate.
+Sequence names are persistence details. External consumers should not call a sequence directly to obtain an order number if the generator contract belongs to Hibernate.
 
-## 10. TABLE generator
+## 10. TABLE Generator
 
 JPA:
 
@@ -417,7 +417,7 @@ JPA:
 private Long id;
 ~~~
 
-Bảng generator minh họa:
+Illustrative generator table:
 
 ~~~sql
 CREATE TABLE id_generator (
@@ -426,24 +426,24 @@ CREATE TABLE id_generator (
 );
 ~~~
 
-### 10.1. Cách hoạt động
+### 10.1. How It Works
 
-Provider đọc/cập nhật một row trong bảng generator để cấp IDs. Row locking hoặc atomic update bảo vệ việc cấp số giữa các transactions.
+The provider reads/updates a row in the generator table to allocate IDs. Row locking or atomic updates protect number allocation across transactions.
 
-### 10.2. Ưu điểm
+### 10.2. Advantages
 
-- Không cần database sequence/identity.
-- Có thể hoạt động trên nhiều database hỗ trợ table locking/update semantics.
-- Allocation size có thể giảm số lần truy cập bảng generator.
+- Does not require database sequences/identity.
+- Works across databases supporting table locking/update semantics.
+- `allocationSize` can reduce generator-table hits.
 
-### 10.3. Nhược điểm
+### 10.3. Disadvantages
 
-- Có thể tạo contention trên generator row/table.
-- Cần index/PK và locking đúng.
-- Dễ thành bottleneck khi ghi nhiều.
-- Migration/initial row data phải chính xác.
+- Can create contention on the generator row/table.
+- Requires proper indexing/PK and locking.
+- Easily becomes a bottleneck under heavy writes.
+- Migrations/initial row data must be exact.
 
-### 10.4. Kiểm tra row generator
+### 10.4. Inspecting the Generator Row
 
 ~~~sql
 SELECT generator_name, next_value
@@ -451,11 +451,11 @@ FROM id_generator
 WHERE generator_name = 'purchase_order';
 ~~~
 
-Test nên tạo nhiều IDs và xác minh uniqueness/concurrency trên database đích. Không chỉ assert một entity có ID.
+Tests should create multiple IDs and verify uniqueness/concurrency on the target database. Do not just assert a single entity has an ID.
 
-## 11. UUID identifiers
+## 11. UUID Identifiers
 
-Jakarta Persistence 3.1 có:
+Jakarta Persistence 3.1 provides:
 
 ~~~java
 @Id
@@ -463,7 +463,7 @@ Jakarta Persistence 3.1 có:
 private UUID id;
 ~~~
 
-Hibernate cũng hỗ trợ:
+Hibernate also supports:
 
 ~~~java
 @Id
@@ -471,75 +471,75 @@ Hibernate cũng hỗ trợ:
 private UUID id;
 ~~~
 
-### 11.1. Ưu điểm
+### 11.1. Advantages
 
-- Sinh ID mà không cần round trip sequence để lấy numeric key.
-- Có thể tạo ID ở nhiều application instances mà không cần một sequence chung.
-- Hữu ích cho distributed writes, offline creation hoặc public identifiers.
+- Generates IDs without a sequence round trip for a numeric key.
+- Multiple application instances can generate IDs without a shared sequence.
+- Useful for distributed writes, offline creation, or public identifiers.
 
-### 11.2. Chi phí
+### 11.2. Costs
 
-- UUID thường rộng hơn BIGINT.
-- Index/FK có thể lớn hơn.
-- Random UUID có thể gây locality/write amplification trên một số index structures.
-- Cách lưu UUID (native UUID, binary, char) ảnh hưởng kích thước và driver mapping.
+- UUIDs are typically wider than `BIGINT`.
+- Indexes/FKs can be larger.
+- Random UUIDs can reduce locality / cause write amplification in some index structures.
+- UUID storage format (native UUID, binary, char) affects size and driver mapping.
 
-### 11.3. UUID generator style
+### 11.3. UUID Generator Style
 
-Hibernate `@UuidGenerator` có các styles tùy version, ví dụ RANDOM và TIME. Kiểm tra API version và database mapping; không giả định mọi Hibernate version tạo cùng UUID version/ordering.
+Hibernate `@UuidGenerator` offers styles depending on version, such as `RANDOM` and `TIME`. Check the API version and database mapping; do not assume every Hibernate version produces the same UUID version/ordering.
 
-### 11.4. UUID native type và representation
+### 11.4. Native UUID Type and Representation
 
-PostgreSQL có native `uuid`. Một database khác có thể lưu UUID dưới dạng binary hoặc character. Migration và native SQL cần dùng đúng type/cast.
+PostgreSQL has a native `uuid` type. Other databases may store UUIDs as binary or character columns. Migrations and native SQL must use the right type/cast.
 
-### 11.5. UUID có thể được tạo trước persist
+### 11.5. UUIDs Can Be Generated Before Persist
 
-Nếu ID được tạo ở application, entity có thể có identifier ngay khi new. Spring Data `save()` quyết định persist/merge theo entity new-detection strategy; với assigned/generated UUID cần kiểm tra cách nhận diện new state/version.
+If IDs are generated in the application, an entity has an identifier upon instantiation. Spring Data `save()` decides `persist`/`merge` via its entity new-detection strategy; with assigned/pre-generated UUIDs, verify new-state/version detection.
 
-### 11.6. UUID không thay business number
+### 11.6. UUIDs Do Not Replace Business Numbers
 
-UI/hoá đơn vẫn có thể cần số đơn SO-2026-00042. UUID là identifier kỹ thuật, business number có quy tắc cấp riêng.
+UIs/invoices may still require order numbers like `SO-2026-00042`. A UUID is a technical identifier; business numbers have their own issuance rules.
 
-## 12. Assigned identifiers và composite identifiers
+## 12. Assigned Identifiers and Composite Identifiers
 
-Một số hệ thống import ID từ legacy:
+Some systems import IDs from legacy sources:
 
 ~~~java
 @Id
 private Long id;
 ~~~
 
-Không có `@GeneratedValue`; ứng dụng gán ID trước khi persist.
+There is no `@GeneratedValue`; the application assigns the ID before `persist`.
 
-### 12.1. Khi phù hợp
+### 12.1. When Appropriate
 
-- ID đến từ hệ thống nguồn có contract ổn định.
-- Composite key là một phần tự nhiên của domain.
-- Data migration cần giữ ID cũ.
-- ID được sinh bởi một service phân tán riêng.
+- IDs come from a source system with a stable contract.
+- A composite key is a natural part of the domain.
+- Data migration must preserve legacy IDs.
+- IDs are generated by a separate distributed service.
 
-### 12.2. Rủi ro
+### 12.2. Risks
 
-- Duplicate IDs nếu source không bảo đảm uniqueness.
-- Spring Data new detection có thể coi entity có ID là existing và gọi merge.
-- Không có database generator tự bảo vệ nếu app gán trùng.
-- Cần kiểm tra sequence state nếu import vào bảng vẫn dùng sequence cho rows mới.
+- Duplicate IDs if the source does not guarantee uniqueness.
+- Spring Data new detection may treat an entity with an ID as existing and call `merge`.
+- No database generator protection if the app assigns duplicates.
+- Must check sequence state if importing into a table that still uses a sequence for new rows.
 
 ### 12.3. Persistable.isNew
 
-Spring Data JPA cho phép entity implement `Persistable<ID>` để điều khiển new detection. Dùng khi ID được gán trước persist và default detection không phù hợp; cần quản lý flag new/persisted đúng lifecycle.
+Spring Data JPA lets an entity implement `Persistable<ID>` to control new detection. Use this when IDs are assigned before `persist` and default detection does not fit; manage the new/persisted flag accurately across the lifecycle.
 
-### 12.4. Composite ID
+### 12.4. Composite IDs
 
-JPA hỗ trợ `@EmbeddedId` và `@IdClass`. Composite identifier thường không dùng một generated value đơn giản như IDENTITY trên toàn bộ key; thành phần key và association mapping cần được thiết kế rõ.
+JPA supports `@EmbeddedId` and `@IdClass`. Composite identifiers normally do not use a simple generated value like `IDENTITY` for the whole key; key components and association mappings must be designed explicitly.
 
 ### 12.5. @MapsId
 
-`@MapsId` dùng khi association đóng góp một phần/toàn bộ derived identifier, ví dụ child share parent key. Khi nâng cấp Hibernate, kiểm tra insert order, referenced columns và column ownership bằng integration tests.
+`@MapsId` is used when an association contributes part or all of a derived identifier, such as a child sharing a parent key. When upgrading Hibernate, verify insert order, referenced columns, and column ownership with integration tests.
 
-## 13. Sequence và JDBC insert batching
+## 13. Sequences and JDBC Insert Batching
 
-Một batch tạo nhiều Orders:
+A batch creating many orders:
 
 ~~~java
 for (int i = 0; i < 1000; i++) {
@@ -548,38 +548,38 @@ for (int i = 0; i < 1000; i++) {
 entityManager.flush();
 ~~~
 
-### 13.1. Với IDENTITY
+### 13.1. With IDENTITY
 
-Hibernate cần generated key từ database sau INSERT; điều này thường hạn chế batching INSERT theo cơ chế Hibernate/JDBC thông thường.
+Hibernate needs the generated key from the database after `INSERT`; this usually restricts `INSERT` batching under normal Hibernate/JDBC mechanisms.
 
-### 13.2. Với SEQUENCE
+### 13.2. With SEQUENCE
 
-Hibernate có thể cấp ID trước, sau đó gom INSERT statements theo:
+Hibernate can allocate IDs upfront, then group `INSERT` statements via:
 
 ~~~properties
 hibernate.jdbc.batch_size=50
 hibernate.order_inserts=true
 ~~~
 
-### 13.3. Batch size không phải allocationSize
+### 13.3. Batch Size Is Not allocationSize
 
-| Cấu hình | Mục đích |
+| Setting | Purpose |
 |---|---|
-| `allocationSize` | Số IDs được phân bổ theo generator/optimizer block |
-| `hibernate.jdbc.batch_size` | Số JDBC statements có thể gom trong batch |
-| `hibernate.default_batch_fetch_size` | Gom lazy SELECT loads |
+| `allocationSize` | Number of IDs allocated per generator/optimizer block |
+| `hibernate.jdbc.batch_size` | Number of JDBC statements grouped into a batch |
+| `hibernate.default_batch_fetch_size` | Batches lazy `SELECT` loads |
 
-Ba cấu hình này không thay thế nhau.
+These three settings do not substitute for one another.
 
-### 13.4. Sequence preallocation và insert batch phối hợp
+### 13.4. Sequence Preallocation and Insert Batching Together
 
-Một ứng dụng có thể lấy một block IDs rồi gửi INSERT theo JDBC batch. Nếu transaction rollback, block/sequence values vẫn có thể bị tiêu thụ. Đó là trade-off giữa throughput và contiguous IDs.
+An application may fetch a block of IDs and send `INSERT`s in JDBC batches. If the transaction rolls back, the block/sequence values may still be consumed. That is a trade-off between throughput and contiguous IDs.
 
-### 13.5. Đo hiệu năng thật
+### 13.5. Measure Real Performance
 
-So sánh IDENTITY và SEQUENCE bằng cùng database, cùng số rows, cùng batch size, cùng network/transaction settings. Không suy ra từ H2 vì engine/driver có thể khác.
+Compare `IDENTITY` and `SEQUENCE` using the same database, row count, batch size, and network/transaction settings. Do not extrapolate from H2 because engine/driver behavior differs.
 
-## 14. AUTO và thay đổi dialect khi nâng cấp
+## 14. AUTO and Dialect Changes When Upgrading
 
 Entity:
 
@@ -588,19 +588,19 @@ Entity:
 private Long id;
 ~~~
 
-Khi database hoặc dialect thay đổi:
+When the database or dialect changes:
 
-- Provider có thể chọn generator khác.
-- DDL mới có thể yêu cầu sequence/table khác.
-- SQL INSERT có thể thay đổi.
-- Optimizer/allocation size có thể khác.
-- Schema cũ có thể không có database object mà mapping mới mong đợi.
+- The provider may choose a different generator.
+- New DDL may expect a different sequence/table.
+- `INSERT` SQL may change.
+- Optimizer/allocation size may differ.
+- The old schema may lack the database object expected by the new mapping.
 
-### 14.1. AUTO làm tăng tính phụ thuộc provider
+### 14.1. AUTO Increases Provider Coupling
 
-JPA để provider quyết định. Đây có thể là tiện ích, nhưng không phải hợp đồng schema độc lập với Hibernate.
+JPA leaves the decision to the provider. This can be convenient, but it is not a schema contract independent of Hibernate.
 
-### 14.2. Khi cần ổn định schema, khai báo rõ
+### 14.2. When Schema Stability Is Needed, Declare Explicitly
 
 ~~~java
 @GeneratedValue(
@@ -609,32 +609,32 @@ JPA để provider quyết định. Đây có thể là tiện ích, nhưng khô
 )
 ~~~
 
-và `@SequenceGenerator` với tên sequence/schema/allocation size rõ.
+and `@SequenceGenerator` with an explicit sequence name, schema, and allocation size.
 
-### 14.3. Nhưng explicit SEQUENCE cũng cần migration
+### 14.3. Explicit SEQUENCE Still Requires Migration
 
-Annotation không tự bảo đảm sequence production tồn tại, increment đúng hoặc state lớn hơn IDs đã import. DDL/migration và runtime test vẫn cần thiết.
+The annotation does not ensure the production sequence exists, has the right increment, or has a state higher than imported IDs. DDL/migrations and runtime tests are still required.
 
-### 14.4. Kiểm tra generated SQL sau nâng cấp
+### 14.4. Inspect Generated SQL After Upgrading
 
-Trong test integration:
+In integration tests:
 
-- Xem Hibernate gọi sequence nào.
-- Xem INSERT target table/columns.
-- Xác nhận generated ID.
-- Xác nhận sequence state.
-- Xác nhận batch behavior nếu quan trọng.
+- Check which sequence Hibernate calls.
+- Check the `INSERT` target table/columns.
+- Verify generated IDs.
+- Verify sequence state.
+- Verify batch behavior if important.
 
-Không dựa vào annotation diff đơn thuần.
+Do not rely solely on annotation diffs.
 
-## 15. Naming strategy có hai tầng
+## 15. Naming Strategies Have Two Layers
 
-Hibernate có hai khái niệm quan trọng:
+Hibernate has two key concepts:
 
-1. **ImplicitNamingStrategy**: quyết định logical name khi mapping không khai báo tên tường minh.
-2. **PhysicalNamingStrategy**: chuyển logical name thành physical identifier mà database sử dụng.
+1. **ImplicitNamingStrategy**: determines the logical name when the mapping does not declare an explicit name.
+2. **PhysicalNamingStrategy**: transforms the logical name into the physical identifier used by the database.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Entity
@@ -643,41 +643,41 @@ class PurchaseOrder {
 }
 ~~~
 
-Logical names có thể gần với:
+Logical names may resemble:
 
 ~~~text
 PurchaseOrder
 createdAt
 ~~~
 
-Physical naming strategy có thể biến thành:
+The physical naming strategy may turn them into:
 
 ~~~text
 purchase_order
 created_at
 ~~~
 
-### 15.1. Implicit naming
+### 15.1. Implicit Naming
 
-Nếu không chỉ định `@Table(name=...)`, Hibernate cần suy ra tên bảng. Nếu không chỉ định `@Column(name=...)`, Hibernate suy ra tên cột từ property/attribute và context.
+Without `@Table(name=...)`, Hibernate infers the table name. Without `@Column(name=...)`, Hibernate infers the column name from the property/attribute and context.
 
-### 15.2. Physical naming
+### 15.2. Physical Naming
 
-Physical naming strategy có thể áp dụng quy tắc snake_case, lower-case, prefix/suffix hoặc chuẩn tên riêng của dự án lên logical identifiers.
+A physical naming strategy can apply `snake_case`, lowercase, prefix/suffix, or project naming conventions to logical identifiers.
 
-### 15.3. Explicit name vẫn có thể qua physical strategy
+### 15.3. Explicit Names Can Still Pass Through the Physical Strategy
 
-Một `@Table(name = "PurchaseOrder")` thường cung cấp explicit logical name; physical naming strategy vẫn có thể chuyển đổi identifier đó tùy implementation. Đừng cho rằng explicit annotation luôn bypass mọi physical naming transformation.
+`@Table(name = "PurchaseOrder")` generally supplies an explicit logical name; the physical naming strategy may still transform that identifier depending on its implementation. Do not assume an explicit annotation always bypasses every physical naming transformation.
 
-### 15.4. Naming strategy không đổi dữ liệu
+### 15.4. Naming Strategies Do Not Migrate Data
 
-Đổi từ `createdAt` sang `created_at` trong mapping không tự rename column production. Cần migration đổi schema hoặc cấu hình naming tương thích với schema hiện tại.
+Changing `createdAt` to `created_at` in mappings does not automatically rename production columns. You need a migration to change the schema or configure a naming strategy compatible with the current schema.
 
-## 16. ImplicitNamingStrategy và PhysicalNamingStrategy trong Spring Boot
+## 16. ImplicitNamingStrategy and PhysicalNamingStrategy in Spring Boot
 
-Hibernate có các SPI naming strategy; Spring Boot có thể cung cấp defaults/integration riêng.
+Hibernate defines naming strategy SPIs; Spring Boot may provide its own defaults/integrations.
 
-Spring Boot properties thường gặp:
+Common Spring Boot properties:
 
 ~~~yaml
 spring:
@@ -688,42 +688,42 @@ spring:
         physical-strategy: org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy
 ~~~
 
-Tên class và property cần kiểm tra theo Spring Boot/Hibernate version. Một số phiên bản Boot từng dùng class Spring-specific như `SpringPhysicalNamingStrategy`; phiên bản khác dùng `CamelCaseToUnderscoresNamingStrategy`. Không copy class name cũ vào version mới mà không kiểm tra dependency.
+Class and property names must be verified against your Spring Boot/Hibernate version. Some older Boot versions used Spring-specific classes like `SpringPhysicalNamingStrategy`; newer versions use `CamelCaseToUnderscoresNamingStrategy`. Do not copy old class names into a new version without checking dependencies.
 
-### 16.1. Hibernate properties trực tiếp
+### 16.1. Direct Hibernate Properties
 
-Hibernate có thể nhận:
+Hibernate accepts:
 
 ~~~properties
 hibernate.implicit_naming_strategy=...
 hibernate.physical_naming_strategy=...
 ~~~
 
-Spring Boot có namespace cấu hình riêng để truyền vào Hibernate. Tránh khai báo cùng một strategy ở nhiều nơi với giá trị mâu thuẫn.
+Spring Boot has its own configuration namespace that passes values into Hibernate. Avoid declaring the same strategy in multiple places with conflicting values.
 
-### 16.2. Default phụ thuộc integration
+### 16.2. Defaults Depend on Integration
 
-Hibernate standalone, Spring Boot và custom persistence bootstrap có thể chọn defaults khác. Khi nâng cấp, kiểm tra effective configuration/logs hoặc metadata thực tế.
+Standalone Hibernate, Spring Boot, and custom persistence bootstraps can pick different defaults. When upgrading, inspect effective configuration/logs or actual metadata.
 
-### 16.3. Naming strategy custom
+### 16.3. Custom Naming Strategies
 
-Một class implement `PhysicalNamingStrategy` có thể override:
+A class implementing `PhysicalNamingStrategy` can override:
 
-- Table name.
-- Column name.
-- Sequence name.
-- Schema name.
-- Catalog name.
+- Table names.
+- Column names.
+- Sequence names.
+- Schema names.
+- Catalog names.
 
-Nếu custom strategy chỉ xử lý table/column mà bỏ sequence, tên generator có thể không theo quy tắc dự án mong muốn.
+If a custom strategy handles only tables/columns and omits sequences, generator names may deviate from project conventions.
 
-### 16.4. Giữ strategy ổn định qua upgrade
+### 16.4. Keep Strategies Stable Across Upgrades
 
-Nếu production schema được tạo bằng một strategy custom, phải giữ strategy tương thích hoặc viết migration rename object trước khi đổi. Đừng thay class mặc định rồi mong Hibernate tự tìm lại mọi object cũ.
+If the production schema was created with a custom strategy, keep a compatible strategy or run a migration to rename objects before switching. Do not swap default classes expecting Hibernate to magically find old objects.
 
-## 17. Tên generator, logical sequence và physical sequence
+## 17. Generator Name, Logical Sequence, and Physical Sequence
 
-Có ít nhất ba tầng tên:
+There are at least three naming layers:
 
 ~~~java
 @SequenceGenerator(
@@ -733,60 +733,60 @@ Có ít nhất ba tầng tên:
 )
 ~~~
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Element | Example | Meaning |
 |---|---|---|
-| Generator name | `purchase_order_id_gen` | Tên logic được tham chiếu trong mapping |
-| Logical sequence name | `purchase_order_seq` | Tên sequence khai báo trong annotation |
-| Physical qualified name | `app.purchase_order_seq` | Object database sau naming/schema resolution |
+| Generator name | `purchase_order_id_gen` | Logical name referenced in mappings |
+| Logical sequence name | `purchase_order_seq` | Sequence name declared in the annotation |
+| Physical qualified name | `app.purchase_order_seq` | Database object after naming/schema resolution |
 
-### 17.1. Generator name không phải database object
+### 17.1. Generator Name Is Not a Database Object
 
-Không chạy:
+Do not run:
 
 ~~~sql
 SELECT nextval('purchase_order_id_gen');
 ~~~
 
-trừ khi database thật sự có sequence mang tên đó. Thông thường tên này chỉ là generator metadata.
+unless the database actually has a sequence with that name. Normally this name is only generator metadata.
 
-### 17.2. Schema/catalog
+### 17.2. Schema/Catalog
 
-Một sequence có thể nằm trong schema riêng. Nếu mapping bỏ schema và connection search_path thay đổi, Hibernate có thể tìm sequence ở schema khác hoặc báo missing object.
+A sequence may reside in a dedicated schema. If mappings omit `schema` and connection `search_path` changes, Hibernate may look up the sequence in another schema or report a missing object.
 
-### 17.3. Sequence name cũng chịu naming
+### 17.3. Sequence Names Also Go Through Naming
 
-PhysicalNamingStrategy có callback cho sequence names trong Hibernate SPI. Vì vậy kiểm tra DDL/runtime SQL để biết tên cuối cùng; đừng chỉ đọc `sequenceName` trong annotation.
+`PhysicalNamingStrategy` has callbacks for sequence names in the Hibernate SPI. Inspect DDL/runtime SQL to know the final name; do not just read `sequenceName` in the annotation.
 
-### 17.4. Naming collision
+### 17.4. Naming Collisions
 
-Hai generator/entity có thể cùng suy ra tên sequence sau khi:
+Two generators/entities can end up with the same sequence name after:
 
-- Chuyển camelCase thành snake_case.
-- Cắt tên theo giới hạn identifier của database.
-- Thêm prefix/suffix.
-- Lowercase/uppercase.
+- Converting camelCase to `snake_case`.
+- Truncating to database identifier length limits.
+- Adding prefixes/suffixes.
+- Lowercasing/uppercasing.
 
-Test metadata và catalog để phát hiện collision/truncation.
+Test metadata and catalogs to detect collisions/truncation.
 
-## 18. Implicit sequence naming và thay đổi giữa Hibernate versions
+## 18. Implicit Sequence Naming and Changes Across Hibernate Versions
 
-Khi dùng sequence generator mà không khai báo sequenceName rõ, Hibernate cần chọn tên database object theo naming rules của version/provider.
+When using a sequence generator without declaring an explicit `sequenceName`, Hibernate must pick a database object name per the version/provider naming rules.
 
-Hibernate 6 có cơ chế `ImplicitDatabaseObjectNamingStrategy` và property liên quan:
+Hibernate 6 has `ImplicitDatabaseObjectNamingStrategy` and the related property:
 
 ~~~properties
 hibernate.id.db_structure_naming_strategy=...
 ~~~
 
-Các lựa chọn/behavior cụ thể phụ thuộc Hibernate version; thường được nhắc đến với các chiến lược như `standard`, `legacy` và `single`.
+Exact options/behaviors depend on the Hibernate version; strategies such as `standard`, `legacy`, and `single` are commonly referenced.
 
-### 18.1. Vì sao đây là migration concern?
+### 18.1. Why Is This a Migration Concern?
 
-Một version cũ có thể dùng một sequence chung; version mới có thể suy ra tên sequence theo entity hoặc quy tắc khác. Schema production đã có sequence cũ, nhưng mapping mới có thể gọi sequence mới chưa tồn tại.
+An older version might use a shared sequence; a newer version might derive a per-entity sequence name or follow different rules. Production schemas already have the old sequence, whereas new mappings might call a non-existent new sequence.
 
-### 18.2. Không dựa vào default implicit sequence name
+### 18.2. Do Not Rely on Default Implicit Sequence Names
 
-Nếu cần tương thích schema lâu dài, khai báo:
+When long-term schema compatibility is required, declare:
 
 ~~~java
 @SequenceGenerator(
@@ -796,19 +796,19 @@ Nếu cần tương thích schema lâu dài, khai báo:
 )
 ~~~
 
-và tạo object đó bằng migration. Đây là cách làm rõ contract hơn phụ thuộc default naming.
+and create that object via migrations. This establishes a clearer contract than relying on default naming.
 
-### 18.3. Nếu phải giữ legacy naming
+### 18.3. If Legacy Naming Must Be Preserved
 
-Có thể dùng naming strategy compatibility phù hợp với Hibernate version hoặc explicit sequenceName. Trước khi chọn property `hibernate.id.db_structure_naming_strategy`, kiểm tra version đích và behavior được tài liệu hóa; không đoán giá trị vì cùng một tên strategy có thể có default/semantics thay đổi.
+You can use a naming strategy compatibility setting appropriate for your Hibernate version or an explicit `sequenceName`. Before picking `hibernate.id.db_structure_naming_strategy`, check the target version and documented behavior; do not guess values because the same strategy name can have changed defaults/semantics.
 
-### 18.4. Tránh tạo sequence mới song song ngoài ý muốn
+### 18.4. Avoid Accidentally Creating Parallel Sequences
 
-Nếu migration tạo `purchase_order_seq` nhưng Hibernate mới gọi `purchase_order_seq_seq`, hai sequences có thể cùng tồn tại. Ứng dụng vẫn chạy một thời gian nhưng sequence cũ không được dùng; khi rollback app version hoặc deploy một instance cũ, ID allocation có thể va chạm nếu cả hai generators không được phối hợp.
+If a migration creates `purchase_order_seq` while newer Hibernate calls `purchase_order_seq_seq`, two sequences may coexist. The application runs for a while leaving the old sequence unused; when rolling back the app version or deploying an old instance, ID allocations can collide if both generators are uncoordinated.
 
-## 19. Naming strategy cho bảng và cột
+## 19. Naming Strategies for Tables and Columns
 
-Ví dụ:
+Example:
 
 ~~~java
 @Entity
@@ -822,18 +822,18 @@ public class PurchaseOrder {
 }
 ~~~
 
-Physical strategy có thể tạo:
+The physical strategy may produce:
 
 ~~~text
 purchase_order
 created_at
 ~~~
 
-### 19.1. Schema cũ dùng PascalCase
+### 19.1. Legacy Schemas Using PascalCase
 
-Nếu database đã có `"PurchaseOrder"` và `"createdAt"` được tạo bằng quoted identifiers, đổi sang lowercase snake_case không tự tương thích. PostgreSQL phân biệt quoted mixed-case identifiers.
+If the database already has `"PurchaseOrder"` and `"createdAt"` created as quoted identifiers, switching to lowercase `snake_case` is not automatically compatible. PostgreSQL distinguishes quoted mixed-case identifiers.
 
-### 19.2. Schema migration phải rename có chủ đích
+### 19.2. Schema Migrations Must Rename Intentionally
 
 ~~~sql
 ALTER TABLE "PurchaseOrder"
@@ -843,23 +843,23 @@ ALTER TABLE purchase_order
 RENAME COLUMN "createdAt" TO created_at;
 ~~~
 
-Đây là ví dụ PostgreSQL; cần kiểm tra dependencies như views, triggers, functions, grants, indexes và external SQL trước khi rename.
+This is a PostgreSQL example; inspect dependencies such as views, triggers, functions, grants, indexes, and external SQL before renaming.
 
-### 19.3. Không để entity mapping và migration dùng hai quy tắc khác nhau
+### 19.3. Do Not Let Entity Mappings and Migrations Follow Different Rules
 
-Nếu migration tạo `purchase_order` nhưng physical strategy map thành `purchase_orders`, ứng dụng có thể báo table not found. Có thể dùng explicit @Table/@Column và strategy thống nhất, hoặc test schema catalog sau migration.
+If a migration creates `purchase_order` while the physical strategy maps to `purchase_orders`, the application may fail with table not found. Use explicit `@Table`/`@Column` plus a consistent strategy, or test the schema catalog after migrations.
 
-### 19.4. Tên dài và truncation
+### 19.4. Long Names and Truncation
 
-Database có giới hạn độ dài identifiers. Hai logical names dài khác nhau có thể bị cắt thành cùng physical name. Naming strategy custom nên tạo tên ổn định, tránh collision; database catalog tests giúp phát hiện.
+Databases impose identifier length limits. Two distinct logical names can be truncated to the same physical name. Custom naming strategies should generate deterministic names avoiding collisions; database catalog tests help detect them.
 
-## 20. Quoted identifiers, case folding và reserved words
+## 20. Quoted Identifiers, Case Folding, and Reserved Words
 
-Một tên như `order`, `user`, `group`, `key` có thể trùng reserved words hoặc gây khó khi dùng native SQL.
+Names like `order`, `user`, `group`, and `key` can collide with reserved words or complicate native SQL.
 
-### 20.1. Tránh reserved words nếu có thể
+### 20.1. Avoid Reserved Words When Possible
 
-Ưu tiên tên như:
+Prefer names such as:
 
 ~~~text
 purchase_order
@@ -867,27 +867,27 @@ app_user
 order_group
 ~~~
 
-thay vì đặt tên bảng `order` hoặc `user` rồi phải quote ở mọi câu SQL.
+rather than naming tables `order` or `user` and having to quote them in every SQL query.
 
-### 20.2. PostgreSQL unquoted identifiers
+### 20.2. PostgreSQL Unquoted Identifiers
 
-PostgreSQL chuyển unquoted identifiers về lowercase. `PurchaseOrder` không quote được hiểu như `purchaseorder`, còn `"PurchaseOrder"` giữ nguyên case.
+PostgreSQL folds unquoted identifiers to lowercase. Unquoted `PurchaseOrder` is resolved as `purchaseorder`, whereas `"PurchaseOrder"` preserves case.
 
-### 20.3. Quoting trong Hibernate
+### 20.3. Quoting in Hibernate
 
-Hibernate hỗ trợ quoted identifiers theo cách phụ thuộc provider/dialect, ví dụ dùng dấu backtick trong một số annotation mapping hoặc quoted name theo chuẩn JPA. Kiểm tra cú pháp của version đang dùng; không trộn quote syntax giữa Java annotation, SQL migration và database.
+Hibernate supports quoted identifiers in provider/dialect-dependent ways, such as backticks in certain mapping annotations or standard JPA quoted names. Check the syntax of your version; do not mix quoting styles across Java annotations, SQL migrations, and the database.
 
-### 20.4. Global quoting
+### 20.4. Global Quoting
 
-Một số cấu hình có thể quote tất cả identifiers, ví dụ `hibernate.globally_quoted_identifiers`. Bật global quoting trên schema đã tồn tại có thể thay đổi cách database resolve case-sensitive names. Không bật chỉ để tránh reserved word; kiểm tra migration/schema trước.
+Some settings quote all identifiers, such as `hibernate.globally_quoted_identifiers`. Enabling global quoting on an existing schema can change how the database resolves case-sensitive names. Do not enable it merely to work around a reserved word; verify migrations/schema first.
 
-### 20.5. Test native SQL
+### 20.5. Test Native SQL
 
-Native SQL phải dùng đúng physical quoted/unquoted names. JPQL dùng entity/property names; native SQL dùng tên bảng/cột database. Hai namespace này không giống nhau.
+Native SQL must use exact physical quoted/unquoted names. JPQL uses entity/property names; native SQL uses database table/column names. Those two namespaces are not identical.
 
-## 21. Naming strategy và association columns
+## 21. Naming Strategies and Association Columns
 
-Implicit naming đặc biệt dễ gây bất ngờ với:
+Implicit naming especially causes surprises with:
 
 - `@JoinColumn`.
 - `@JoinTable`.
@@ -896,16 +896,16 @@ Implicit naming đặc biệt dễ gây bất ngờ với:
 - Inheritance discriminator columns.
 - Secondary tables.
 
-Ví dụ:
+Example:
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY)
 private Customer customer;
 ~~~
 
-Provider có thể suy ra join column từ property/entity identifiers. Nếu strategy đổi, tên physical FK column có thể khác.
+The provider can derive the join column from property/entity identifiers. If the strategy changes, the physical FK column name may change.
 
-### 21.1. Khai báo tên quan hệ quan trọng
+### 21.1. Declare Important Relationship Names Explicitly
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -913,9 +913,9 @@ Provider có thể suy ra join column từ property/entity identifiers. Nếu st
 private Customer customer;
 ~~~
 
-Explicit name giúp hợp đồng rõ hơn, nhưng vẫn phải xem physical naming transformation và database schema.
+Explicit names clarify the contract, though you must still check physical naming transformations and the database schema.
 
-### 21.2. Join table
+### 21.2. Join Tables
 
 ~~~java
 @ManyToMany
@@ -927,15 +927,15 @@ Explicit name giúp hợp đồng rõ hơn, nhưng vẫn phải xem physical nam
 private Set<Role> roles;
 ~~~
 
-Đổi implicit naming có thể tác động tên join table/cột nếu chúng không được khai báo. Migration cần theo dõi tất cả database objects, không chỉ entity tables.
+Changing implicit naming can affect join table/column names if undeclared. Migrations must track all database objects, not only entity tables.
 
-### 21.3. Composite FK
+### 21.3. Composite FKs
 
-Với @JoinColumns, mỗi physical column name và referencedColumnName phải khớp đúng DDL. Naming strategy có thể làm tên cuối khác annotation logical name; kiểm tra generated SQL và schema.
+With `@JoinColumns`, every physical column name and `referencedColumnName` must match DDL. Naming strategies can make final names differ from annotation logical names; verify generated SQL and schema.
 
-## 22. Schema, catalog và search_path
+## 22. Schema, Catalog, and search_path
 
-Một sequence/table có thể được qualify:
+A sequence/table can be qualified:
 
 ~~~java
 @Table(name = "purchase_orders", schema = "app")
@@ -949,30 +949,30 @@ Một sequence/table có thể được qualify:
 )
 ~~~
 
-### 22.1. Default schema
+### 22.1. Default Schema
 
-Hibernate có thể dùng default schema/catalog config hoặc JDBC connection defaults. PostgreSQL còn có `search_path`.
+Hibernate can use default schema/catalog configuration or JDBC connection defaults. PostgreSQL also has `search_path`.
 
-### 22.2. Search path có thể làm test pass nhưng production fail
+### 22.2. Search Path Can Make Tests Pass While Production Fails
 
-Test database user có thể mặc định schema `public`, production app user có `search_path=app,public`. Một sequence không qualify schema có thể resolve khác nhau.
+A test database user may default to schema `public`, whereas the production app user has `search_path=app,public`. Unqualified sequences may resolve differently.
 
-### 22.3. Kiểm tra current_schema/search_path
+### 22.3. Inspect current_schema/search_path
 
 ~~~sql
 SELECT current_schema(), current_schemas(true);
 SHOW search_path;
 ~~~
 
-Đây là PostgreSQL diagnostic. Test bằng runtime database role để thấy schema resolution thực tế.
+This is a PostgreSQL diagnostic. Test using the runtime database role to see actual schema resolution.
 
 ### 22.4. Grants
 
-Sequence có thể tồn tại nhưng app user thiếu quyền USAGE/SELECT/UPDATE phù hợp. Test bằng role runtime; chạy migration bằng owner rồi test bằng superuser có thể che permission error.
+A sequence may exist while the app user lacks appropriate `USAGE`/`SELECT`/`UPDATE` privileges. Test using the runtime role; running migrations as owner and testing as superuser can mask permission errors.
 
-## 23. Đổi naming strategy là một schema migration
+## 23. Changing a Naming Strategy Is a Schema Migration
 
-Giả sử version cũ:
+Suppose the old version has:
 
 ~~~text
 purchaseOrder
@@ -980,7 +980,7 @@ createdAt
 hibernate_sequence
 ~~~
 
-Version mới dự định:
+And the new version intends:
 
 ~~~text
 purchase_order
@@ -988,65 +988,65 @@ created_at
 purchase_order_seq
 ~~~
 
-Đây là thay đổi database contract, không chỉ refactor Java.
+This is a database contract change, not just a Java refactor.
 
-### 23.1. Lập mapping cũ → mới
+### 23.1. Build an Old → New Mapping
 
-| Object cũ | Object mới | Consumer cần kiểm tra |
+| Old object | New object | Consumers to check |
 |---|---|---|
 | Table `purchaseOrder` | `purchase_order` | Hibernate, views, reports, ETL |
 | Column `createdAt` | `created_at` | Native SQL, BI, triggers |
 | Sequence `hibernate_sequence` | `purchase_order_seq` | Hibernate instances, jobs, scripts |
-| Join table cũ | `user_roles` | Association mappings, migrations |
+| Old join table | `user_roles` | Association mappings, migrations |
 
-### 23.2. Expand–migrate–contract
+### 23.2. Expand–Migrate–Contract
 
-Với hệ thống cần zero/low downtime:
+For systems needing zero/low downtime:
 
-1. Thêm object mới hoặc compatibility layer.
-2. Đồng bộ dữ liệu/sequence state.
-3. Deploy app có thể hoạt động với schema transition.
-4. Chuyển reads/writes sang object mới.
-5. Xác nhận không còn consumer cũ.
-6. Xóa object cũ ở release sau.
+1. Add new objects or a compatibility layer.
+2. Synchronize data/sequence state.
+3. Deploy an app version able to operate with the transitional schema.
+4. Switch reads/writes to new objects.
+5. Confirm no old consumers remain.
+6. Drop old objects in a later release.
 
-Không thể luôn giữ hai sequences độc lập cho cùng một bảng và cho cả hai cấp IDs an toàn; cần một kế hoạch coordination rõ.
+You cannot always keep two independent sequences for the same table and have both safely allocate IDs; you need a clear coordination plan.
 
-### 23.3. View/alias không thay thế mọi object rename
+### 23.3. Views/Aliases Do Not Replace All Object Renames
 
-Một view tương thích có thể giúp một số SELECT cũ, nhưng không nhất thiết hỗ trợ INSERT/UPDATE/sequence calls như table cũ. Đối với sequence, compatibility wrapper cần được thiết kế riêng.
+A compatibility view can help some old `SELECT`s, yet does not necessarily support `INSERT`/`UPDATE`/sequence calls like the old table. For sequences, compatibility wrappers require dedicated design.
 
-### 23.4. Không rename sequence khi app cũ còn gọi
+### 23.4. Do Not Rename a Sequence While Old Apps Still Call It
 
-Rolling deployment có thể có pods cũ và mới cùng chạy. Nếu pod cũ gọi `hibernate_sequence` và pod mới gọi `purchase_order_seq`, hai sequence có thể cấp ranges không phối hợp. Trước khi cutover phải có một cơ chế cấp IDs chung hoặc rollout đảm bảo không có writers đồng thời dùng hai nguồn độc lập.
+Rolling deployments can have old and new pods running concurrently. If an old pod calls `hibernate_sequence` and a new pod calls `purchase_order_seq`, two sequences can allocate uncoordinated ranges. Before cutover, ensure a shared ID source or a rollout guaranteeing no concurrent writers use two independent sources.
 
-## 24. Migration sequence state sau import/backfill
+## 24. Migrating Sequence State After Import/Backfill
 
-Một quy trình data import:
+A data import workflow:
 
-1. Import rows với IDs giữ nguyên từ legacy.
-2. Bảng đã có IDs tới 100000.
-3. Hibernate sequence vẫn ở vùng 1–5000.
-4. INSERT mới có thể va chạm primary key.
+1. Import rows preserving IDs from legacy.
+2. The table already contains IDs up to 100000.
+3. The Hibernate sequence is still around 1–5000.
+4. New `INSERT`s can collide on the primary key.
 
-### 24.1. Kiểm tra max ID
+### 24.1. Check Max ID
 
 ~~~sql
 SELECT MAX(id) FROM purchase_orders;
 ~~~
 
-### 24.2. Kiểm tra sequence state trên PostgreSQL
+### 24.2. Check Sequence State on PostgreSQL
 
 ~~~sql
 SELECT last_value, is_called
 FROM purchase_order_seq;
 ~~~
 
-Quyền đọc sequence metadata có thể cần quyền phù hợp.
+Reading sequence metadata may require appropriate privileges.
 
-### 24.3. Đồng bộ sequence đơn giản
+### 24.3. Simple Sequence Synchronization
 
-Với generator đơn giản increment 1:
+For a simple generator with increment 1:
 
 ~~~sql
 SELECT setval(
@@ -1056,59 +1056,59 @@ SELECT setval(
 );
 ~~~
 
-### 24.4. Xác minh optimizer trước khi dùng công thức
+### 24.4. Verify the Optimizer Before Using the Formula
 
-Nếu allocationSize > 1 và Hibernate dùng pooled/pooled-lo, sequence increment và next value phải được căn theo optimizer. Công thức đơn giản trên có thể không đủ hoặc không an toàn. Xác minh với Hibernate version, generator configuration và SQL sequence calls thực tế.
+If `allocationSize > 1` and Hibernate uses `pooled`/`pooled-lo`, sequence increment and next value must align with the optimizer. The simple formula above may be insufficient or unsafe. Verify against your Hibernate version, generator configuration, and actual SQL sequence calls.
 
-### 24.5. Nhiều bảng dùng chung sequence
+### 24.5. Multiple Tables Sharing a Sequence
 
-Nếu một sequence được dùng cho nhiều tables, MAX(id) phải được xác định trên toàn bộ consumer namespace. Không đồng bộ theo một bảng rồi để bảng khác va chạm.
+If a sequence serves multiple tables, `MAX(id)` must be determined across the entire consumer namespace. Do not synchronize against one table and let another collide.
 
-### 24.6. Đồng bộ sequence không được chạy tùy tiện khi app còn ghi
+### 24.6. Do Not Arbitrarily Reset Sequences While Apps Are Writing
 
-Một app instance có thể đang giữ block IDs đã preallocate. Reset sequence khi instances còn dùng block cũ có thể tạo overlap. Thực hiện maintenance theo rollout/quiesce strategy, hoặc dùng cơ chế chuyển đổi đã được kiểm thử với concurrent writers.
+An app instance may still hold a pre-allocated block of IDs. Resetting the sequence while instances use old blocks can cause overlaps. Perform maintenance under a rollout/quiesce strategy, or use a transition mechanism tested with concurrent writers.
 
-## 25. Migration thay đổi allocationSize
+## 25. Migration Changing allocationSize
 
-Giả sử cũ:
+Suppose old:
 
 ~~~java
 allocationSize = 1
 ~~~
 
-mới:
+new:
 
 ~~~java
 allocationSize = 50
 ~~~
 
-### 25.1. Cần xem cả ba thành phần
+### 25.1. Check All Three Components
 
 - Annotation/generator metadata.
-- Database sequence INCREMENT BY.
-- Runtime optimizer của Hibernate.
+- Database sequence `INCREMENT BY`.
+- Hibernate runtime optimizer.
 
-### 25.2. Sequence increment
+### 25.2. Sequence Increment
 
-Migration PostgreSQL minh họa:
+Illustrative PostgreSQL migration:
 
 ~~~sql
 ALTER SEQUENCE purchase_order_seq INCREMENT BY 50;
 ~~~
 
-Chỉ chạy nếu optimizer/generator contract đích yêu cầu increment 50. Nếu provider đang dùng optimizer khác, DDL này có thể sai.
+Run this only if the target optimizer/generator contract expects increment 50. If the provider uses a different optimizer, this DDL can be wrong.
 
-### 25.3. Rollout version cũ và mới
+### 25.3. Old and New Version Rollout
 
-Không giả định hai versions có thể cùng sử dụng một sequence sau khi increment thay đổi. Cần kiểm tra compatibility matrix hoặc triển khai downtime/stop-the-world cho thay đổi không tương thích.
+Do not assume two versions can share a sequence after the increment changes. Check the compatibility matrix or use a downtime/stop-the-world window for incompatible changes.
 
-### 25.4. Rollback app version
+### 25.4. App Version Rollback
 
-Nếu app mới đã dùng block 50 và sequence increment 50, rollback app cũ allocation 1 có thể gây mismatch hoặc cấp IDs không theo assumptions. Rollback plan phải bao gồm schema/generator compatibility, không chỉ deploy lại binary.
+If the new app has used block 50 and sequence increment 50, rolling back to an old app with allocation 1 can cause mismatches or allocate IDs violating assumptions. The rollback plan must cover schema/generator compatibility, not only binary redeployment.
 
-## 26. Naming strategy custom và compatibility test
+## 26. Custom Naming Strategies and Compatibility Tests
 
-Một custom strategy có thể:
+A custom strategy might look like:
 
 ~~~java
 public class LegacyPhysicalNamingStrategy
@@ -1118,51 +1118,51 @@ public class LegacyPhysicalNamingStrategy
     public Identifier toPhysicalTableName(
             Identifier name,
             JdbcEnvironment context) {
-        // Chuyển logical table name theo quy tắc legacy.
+        // Transform logical table name per legacy rules.
         return name;
     }
 }
 ~~~
 
-Đây là skeleton minh họa; implementation thật cần xử lý quoting, catalog/schema/table/sequence/column nhất quán.
+This is an illustrative skeleton; a real implementation must handle quoting and catalog/schema/table/sequence/column names consistently.
 
-### 26.1. Không override một phần rồi quên sequence
+### 26.1. Do Not Override Partially and Forget Sequences
 
-Nếu strategy đổi table/column nhưng không sequence, generator name có thể đi theo default khác. Đối với naming compatibility, test tất cả object categories.
+If a strategy transforms tables/columns but not sequences, generator names may follow a different default. For naming compatibility, test all object categories.
 
-### 26.2. Naming strategy phải deterministic
+### 26.2. Naming Strategies Must Be Deterministic
 
-Không dùng:
+Do not use:
 
-- Random suffix.
-- Current timestamp.
-- Environment-specific logic khó dự đoán.
-- Locale-dependent lowercasing không ổn định.
+- Random suffixes.
+- Current timestamps.
+- Unpredictable environment-specific logic.
+- Unstable locale-dependent lowercasing.
 
-Một logical identifier phải tạo cùng physical identifier trong mọi instance/version có cùng config.
+One logical identifier must yield the same physical identifier across every instance/version sharing the config.
 
-### 26.3. Tránh tên collision sau normalization
+### 26.3. Avoid Name Collisions After Normalization
 
-Ví dụ `orderItem` và `order_item` có thể cùng map về `order_item`. Custom strategy có thể kiểm tra naming collisions trong bootstrap/schema tests.
+For example, `orderItem` and `order_item` may both map to `order_item`. Custom strategies can check for naming collisions during bootstrap/schema tests.
 
-### 26.4. Test bằng metadata và SQL
+### 26.4. Test Using Metadata and SQL
 
-Khởi động SessionFactory, chạy persist/query, capture SQL và kiểm tra schema catalog. Không chỉ unit test method `toPhysicalColumnName`; behavior cuối cùng phụ thuộc Hibernate bootstrap và dialect.
+Boot the `SessionFactory`, run persist/query operations, capture SQL, and inspect schema catalogs. Unit testing `toPhysicalColumnName` alone is not enough; final behavior depends on Hibernate bootstrap and the dialect.
 
-## 27. Kiểm tra generator metadata và SQL thực tế
+## 27. Inspecting Generator Metadata and Actual SQL
 
-Một quy trình nâng cấp:
+An upgrade process:
 
-1. Ghi lại Hibernate/Spring Boot/JPA version cũ.
-2. Ghi lại version mới.
-3. Xác định entity nào dùng AUTO/IDENTITY/SEQUENCE/TABLE/UUID/assigned.
-4. Ghi generator name, sequenceName, schema, initialValue, allocationSize.
-5. Xác định physical naming strategy và implicit sequence naming strategy.
-6. Chạy integration test trên database production version.
-7. Capture SQL trước/sau.
-8. Kiểm tra schema objects và sequence state.
+1. Record old Hibernate/Spring Boot/JPA versions.
+2. Record new versions.
+3. Identify which entities use `AUTO`/`IDENTITY`/`SEQUENCE`/`TABLE`/`UUID`/assigned.
+4. Record generator name, `sequenceName`, `schema`, `initialValue`, `allocationSize`.
+5. Identify physical naming strategy and implicit sequence naming strategy.
+6. Run integration tests on the production database version.
+7. Capture SQL before/after.
+8. Inspect schema objects and sequence state.
 
-### 27.1. SQL logging
+### 27.1. SQL Logging
 
 ~~~yaml
 logging:
@@ -1171,29 +1171,29 @@ logging:
     org.hibernate.orm.jdbc.bind: TRACE
 ~~~
 
-Bind TRACE có thể log identifiers và dữ liệu nhạy cảm; chỉ bật trong test/diagnostic kiểm soát, không bật rộng trong production.
+Bind `TRACE` can log identifiers and sensitive data; enable only in controlled test/diagnostic environments, not broadly in production.
 
-### 27.2. Xem sequence calls
+### 27.2. Observing Sequence Calls
 
-Với PostgreSQL, có thể thấy SQL dạng:
+With PostgreSQL, you may see SQL like:
 
 ~~~sql
 select nextval('app.purchase_order_seq');
 ~~~
 
-Tên cuối có thể được quote/qualify khác. Đây là SQL minh họa; capture runtime SQL của ứng dụng để xác định chính xác.
+The final name may be quoted/qualified differently. This is illustrative SQL; capture your application's runtime SQL to verify exactly.
 
-### 27.3. Kiểm tra DDL không chỉ từ log Hibernate
+### 27.3. Verify DDL Beyond Hibernate Logs
 
-Schema production do Flyway/Liquibase quản lý. Hãy đọc migration và database catalog; Hibernate-generated DDL trong test không phải source of truth nếu production không dùng ddl-auto.
+Production schemas are managed by Flyway/Liquibase. Read migrations and database catalogs; Hibernate-generated DDL in tests is not the source of truth if production does not use `ddl-auto`.
 
-### 27.4. Không assert alias/query string toàn bộ
+### 27.4. Do Not Assert Full Alias/Query Strings
 
-Hibernate version có thể thay alias/format. Assert tên sequence, bảng, cột và semantics cần thiết; tránh phụ thuộc alias tự sinh.
+Hibernate versions may change aliases/formatting. Assert sequence names, table names, column names, and required semantics; avoid coupling to generated aliases.
 
-## 28. PostgreSQL catalog queries để kiểm tra names
+## 28. PostgreSQL Catalog Queries to Verify Names
 
-### 28.1. Bảng/cột
+### 28.1. Tables/Columns
 
 ~~~sql
 SELECT
@@ -1209,7 +1209,7 @@ WHERE table_schema = 'app'
 ORDER BY ordinal_position;
 ~~~
 
-### 28.2. Sequence
+### 28.2. Sequences
 
 ~~~sql
 SELECT
@@ -1225,7 +1225,7 @@ FROM pg_sequences
 WHERE schemaname = 'app';
 ~~~
 
-### 28.3. Sequence state
+### 28.3. Sequence State
 
 ~~~sql
 SELECT last_value, is_called
@@ -1234,18 +1234,18 @@ FROM app.purchase_order_seq;
 
 ### 28.4. Dependencies
 
-Có thể xem sequence dependency với identity/serial columns qua PostgreSQL catalogs. Identity columns thường có dependency khác với sequence được gọi thủ công; khi migration/rename, kiểm tra dependency thay vì chỉ tìm tên string.
+You can inspect sequence dependencies with identity/serial columns via PostgreSQL catalogs. Identity columns often have different dependencies from manually invoked sequences; when migrating/renaming, inspect dependencies rather than searching only for string names.
 
-### 28.5. Kiểm tra schema và quoting
+### 28.5. Inspect Schema and Quoting
 
 ~~~sql
 SELECT current_schema();
 SHOW search_path;
 ~~~
 
-Các query này PostgreSQL-specific. Dùng runtime role để xác nhận object resolution/permissions.
+These queries are PostgreSQL-specific. Use the runtime role to confirm object resolution/permissions.
 
-## 29. Hibernate schema validation có thể bỏ sót điều gì?
+## 29. What Can Hibernate Schema Validation Miss?
 
 ~~~yaml
 spring:
@@ -1254,11 +1254,11 @@ spring:
       ddl-auto: validate
 ~~~
 
-`validate` hữu ích để phát hiện một số sai lệch giữa entity mapping và schema như table/column/type. Tuy nhiên không xem nó là kiểm toán đầy đủ mọi database object.
+`validate` is useful for catching certain mismatches between entity mappings and schema such as tables/columns/types. However, do not treat it as a complete audit of every database object.
 
-Có thể vẫn cần kiểm tra riêng:
+You may still need separate checks for:
 
-- Sequence increment/allocation compatibility theo provider/version.
+- Sequence increment/allocation compatibility per provider/version.
 - Partial/expression indexes.
 - Trigger/function bodies.
 - RLS policies.
@@ -1269,21 +1269,21 @@ Có thể vẫn cần kiểm tra riêng:
 - Generated column expressions.
 - Naming collisions.
 
-### 29.1. Migration là source of truth
+### 29.1. Migrations Are the Source of Truth
 
-Nếu Flyway/Liquibase quản lý schema, test đúng migration path và dùng Hibernate validate để bổ sung. Không dùng Hibernate `update` để tự điều chỉnh production schema.
+If Flyway/Liquibase manages the schema, test the real migration path and use Hibernate `validate` as a supplement. Do not use Hibernate `update` to adjust the production schema automatically.
 
-### 29.2. Catalog assertion
+### 29.2. Catalog Assertions
 
-Viết test SQL kiểm tra sequence increment/name, indexes và constraints mà Hibernate validate không bao phủ đầy đủ.
+Write SQL tests checking sequence increments/names, indexes, and constraints that Hibernate `validate` does not fully cover.
 
-### 29.3. Runtime assertion
+### 29.3. Runtime Assertions
 
-Thử persist nhiều rows, đọc generated IDs, kiểm tra uniqueness và query bằng tên physical objects. Catalog đúng nhưng app user thiếu quyền vẫn có thể fail runtime.
+Persist multiple rows, read generated IDs, verify uniqueness, and query by physical object names. Catalogs may be right while the app user lacks permissions and still fails at runtime.
 
-## 30. Spring Boot properties khi nâng cấp
+## 30. Spring Boot Properties When Upgrading
 
-Một cấu hình minh họa:
+Illustrative configuration:
 
 ~~~yaml
 spring:
@@ -1302,52 +1302,52 @@ spring:
           db_structure_naming_strategy: standard
 ~~~
 
-Không copy toàn bộ YAML này như cấu hình mặc định cho mọi project. Class names, property binding và accepted strategy values phụ thuộc Hibernate/Spring Boot version.
+Do not copy this entire YAML as a default configuration for every project. Class names, property bindings, and accepted strategy values depend on Hibernate/Spring Boot versions.
 
-### 30.1. Tránh khai báo duplicate config
+### 30.1. Avoid Duplicate Config Declarations
 
-Một property có thể được đặt ở:
+A property can be set in:
 
-- application.yml.
-- application profile.
-- Environment variable.
-- JVM system property.
+- `application.yml`.
+- Application profiles.
+- Environment variables.
+- JVM system properties.
 - Spring test properties.
-- Custom EntityManagerFactory bean.
+- Custom `EntityManagerFactory` beans.
 
-Giá trị cuối cùng có thể không phải file YAML bạn đang đọc. Kiểm tra effective configuration.
+The final effective value may not be what is in the YAML file you are reading. Check the effective configuration.
 
-### 30.2. Test profile không nên đổi naming strategy âm thầm
+### 30.2. Test Profiles Should Not Silently Change Naming Strategies
 
-Nếu H2 test dùng naming strategy khác PostgreSQL production, schema H2 pass không chứng minh schema production. Dùng cùng naming configuration hoặc test đúng DB.
+If H2 tests use a different naming strategy from production PostgreSQL, passing H2 schemas do not prove production schemas. Use the same naming configuration or test against the real DB.
 
-### 30.3. Không hard-code dialect cũ
+### 30.3. Do Not Hardcode Legacy Dialects
 
-Hibernate mới có thể tự detect dialect từ JDBC metadata. Explicit dialect cũ hoặc class đã deprecated/removed có thể gây lỗi upgrade. Chỉ override khi có lý do, dùng class tương thích version.
+Modern Hibernate can auto-detect the dialect from JDBC metadata. An explicit legacy dialect or deprecated/removed class can cause upgrade errors. Override only with a clear reason, using a version-compatible class.
 
-## 31. Nâng cấp Hibernate 5 lên 6 hoặc 6 lên 7: kiểm tra những gì?
+## 31. Upgrading Hibernate 5 to 6 or 6 to 7: What to Check?
 
-Một upgrade lớn có thể thay đổi:
+A major upgrade can change:
 
-- Bootstrapping và APIs.
+- Bootstrapping and APIs.
 - Dialect classes.
-- Type system và JDBC mappings.
+- Type system and JDBC mappings.
 - SQL rendering.
 - Generator defaults/naming.
 - Implicit database object naming.
 - Sequence optimizer behavior/configuration.
 - Schema generation/validation.
-- Identifier quoting và metadata interpretation.
+- Identifier quoting and metadata interpretation.
 
-### 31.1. Không chỉ chạy compile
+### 31.1. Do Not Only Compile
 
-Code compile không chứng minh migration/schema/generator tương thích. Các lỗi thường chỉ xuất hiện khi SessionFactory khởi động hoặc khi INSERT đầu tiên gọi sequence.
+Compiling code does not prove migration/schema/generator compatibility. Errors often surface only when `SessionFactory` boots or on the first `INSERT` calling a sequence.
 
-### 31.2. Kiểm tra deprecations trước upgrade
+### 31.2. Check Deprecations Before Upgrading
 
-Thay generator APIs deprecated, dialect class cũ, naming strategy custom dùng SPI cũ và properties không còn được hỗ trợ. Làm theo migration guide đúng version.
+Replace deprecated generator APIs, old dialect classes, custom naming strategies using old SPIs, and unsupported properties. Follow the migration guide for the exact version.
 
-### 31.3. Baseline schema trước và sau
+### 31.3. Baseline Schema Before and After
 
 Dump database object names/definitions:
 
@@ -1357,25 +1357,25 @@ Dump database object names/definitions:
 - Sequences.
 - Triggers/functions.
 
-So sánh với migration mới dự kiến. Đừng dùng output DDL của H2 làm baseline PostgreSQL.
+Compare against planned new migrations. Do not use H2 DDL output as a PostgreSQL baseline.
 
-### 31.4. Chạy app cũ và mới trên schema compatibility branch
+### 31.4. Run Old and New Apps on the Compatibility Schema Branch
 
-Nếu cần rolling upgrade, kiểm tra cả binary cũ và mới với schema transition. Một app version cũ có thể không hiểu naming/generator mới dù app mới chạy tốt.
+If rolling upgrades are needed, test both old and new binaries against the transitional schema. An older app version might not understand new naming/generators even when the new app runs fine.
 
-## 32. Migration đổi IDENTITY sang SEQUENCE
+## 32. Migration Changing IDENTITY to SEQUENCE
 
-Đây là thay đổi lớn vì generator và DDL khác nhau.
+This is a major change because generators and DDL differ.
 
-### 32.1. Kiểm kê dữ liệu
+### 32.1. Inventory Data
 
 ~~~sql
 SELECT MAX(id) FROM purchase_orders;
 ~~~
 
-Kiểm tra primary key, foreign keys và mọi consumer external lưu ID.
+Check primary keys, foreign keys, and any external consumers storing IDs.
 
-### 32.2. Tạo sequence mới
+### 32.2. Create the New Sequence
 
 ~~~sql
 CREATE SEQUENCE app.purchase_order_seq
@@ -1383,60 +1383,60 @@ CREATE SEQUENCE app.purchase_order_seq
     INCREMENT BY 1;
 ~~~
 
-Đây chỉ là generator đơn giản allocationSize=1. Nếu dùng pooled allocation, thiết kế increment/optimizer tương ứng.
+This is only a simple generator with `allocationSize=1`. If using pooled allocation, design the increment/optimizer accordingly.
 
-### 32.3. Đồng bộ sequence với dữ liệu
+### 32.3. Synchronize Sequence with Data
 
-Với increment 1, có thể dùng setval formula phù hợp. Nếu table rỗng, đảm bảo nextval bắt đầu đúng; nếu có rows, đảm bảo ID mới lớn hơn MAX(id).
+With increment 1, you can use a suitable `setval` formula. If the table is empty, ensure `nextval` starts properly; if rows exist, ensure new IDs exceed `MAX(id)`.
 
-### 32.4. Deploy mapping mới
+### 32.4. Deploy New Mapping
 
-Chuyển `GenerationType.IDENTITY` sang `SEQUENCE` cùng explicit sequenceName và allocationSize đã migration. Test app mới trên database đã có data.
+Switch `GenerationType.IDENTITY` to `SEQUENCE` with the migrated explicit `sequenceName` and `allocationSize`. Test the new app against a database containing existing data.
 
-### 32.5. Rolling deployment
+### 32.5. Rolling Deployment
 
-Nếu app cũ vẫn dùng identity column và app mới dùng sequence, hai generator có thể không đồng bộ. Cần cutover có downtime/maintenance hoặc một thiết kế compatibility để cả hai writers lấy ID từ nguồn thống nhất.
+If the old app still uses the identity column while the new app uses the sequence, the two generators can diverge. You need a maintenance/downtime cutover or a compatibility design so both writers obtain IDs from a unified source.
 
 ### 32.6. Rollback
 
-Rollback app version không tự rollback sequence state/DDL. Giữ schema tương thích hoặc có migration rollback đã được test; không xóa sequence mới ngay khi app mới đã cấp IDs.
+Rolling back the app version does not roll back sequence state/DDL. Keep the schema compatible or have a tested rollback migration; do not immediately drop the new sequence once the new app has issued IDs.
 
-## 33. Migration đổi sequence naming
+## 33. Migration Changing Sequence Naming
 
-Giả sử cũ `hibernate_sequence`, mới `purchase_order_seq`.
+Suppose old `hibernate_sequence`, new `purchase_order_seq`.
 
-### 33.1. Không tạo sequence mới rồi để state mặc định
+### 33.1. Do Not Create a New Sequence and Leave State at Default
 
-Nếu sequence mới bắt đầu từ 1 trong khi bảng đã có IDs, collision có thể xảy ra.
+If the new sequence starts at 1 while the table already has IDs, collisions will occur.
 
-### 33.2. Chuyển sequence state có kiểm soát
+### 33.2. Transition Sequence State in a Controlled Way
 
-Với generator đơn giản, đồng bộ từ MAX(id). Với pooled optimizer, đồng bộ theo increment/block semantics. Nếu sequence dùng chung nhiều entity, xét tất cả consumers.
+For a simple generator, synchronize from `MAX(id)`. For a pooled optimizer, synchronize per increment/block semantics. If the sequence is shared by multiple entities, include all consumers.
 
-### 33.3. Rename hay create-and-copy?
+### 33.3. Rename or Create-and-Copy?
 
-PostgreSQL có thể rename sequence, nhưng cần kiểm tra:
+PostgreSQL can rename sequences, though you must check:
 
-- Mapping cũ còn gọi tên cũ không?
-- Defaults/identity dependencies có theo rename không?
-- Permissions/grants có được giữ không?
-- Monitoring/scripts có tham chiếu tên cũ không?
+- Do old mappings still call the old name?
+- Do defaults/identity dependencies follow the rename?
+- Are permissions/grants preserved?
+- Do monitoring/scripts reference the old name?
 
-Create sequence mới có thể an toàn hơn cho migration staged nhưng cần coordination để tránh hai nguồn cấp IDs độc lập.
+Creating a new sequence can be safer for staged migrations, yet requires coordination to prevent two independent ID sources.
 
-### 33.4. Test app version cũ/mới
+### 33.4. Test Old/New App Versions
 
 Test:
 
-1. App cũ persist một entity.
-2. Chạy migration.
-3. App mới persist entity tiếp.
-4. Kiểm tra IDs không trùng.
-5. Nếu rolling, test hai versions đồng thời trong môi trường kiểm soát.
+1. Old app persists an entity.
+2. Run migration.
+3. New app persists another entity.
+4. Verify no duplicate IDs.
+5. If rolling, test both versions concurrently in a controlled environment.
 
-## 34. Migration thay physical naming strategy
+## 34. Migration Changing Physical Naming Strategy
 
-Ví dụ từ mixed case sang snake_case:
+For example, from mixed case to `snake_case`:
 
 ~~~sql
 ALTER TABLE app."PurchaseOrder"
@@ -1446,9 +1446,9 @@ ALTER TABLE app.purchase_order
 RENAME COLUMN "createdAt" TO created_at;
 ~~~
 
-### 34.1. Lập danh sách tất cả object
+### 34.1. List All Objects
 
-Bao gồm:
+Include:
 
 - Tables.
 - Columns.
@@ -1458,24 +1458,24 @@ Bao gồm:
 - Constraints.
 - Views/materialized views.
 - Functions/triggers.
-- Native SQL trong app.
+- Native SQL in the app.
 - ETL/reporting jobs.
 
-### 34.2. Explicit names giảm phụ thuộc defaults
+### 34.2. Explicit Names Reduce Reliance on Defaults
 
-Có thể thêm `@Table`, `@Column`, `@JoinColumn`, `@SequenceGenerator` rõ ràng. Nhưng physical strategy vẫn có thể biến đổi tên; kiểm tra cuối cùng.
+You can add explicit `@Table`, `@Column`, `@JoinColumn`, `@SequenceGenerator`. Still, the physical strategy may transform names; verify final output.
 
-### 34.3. Không rename chỉ một phía
+### 34.3. Do Not Rename Only One Side
 
-Nếu migration rename column nhưng app version cũ vẫn query tên cũ, deployment sẽ fail. Cần compatibility plan cho readers/writers cũ.
+If a migration renames a column while an old app version still queries the old name, deployment will fail. You need a compatibility plan for legacy readers/writers.
 
-### 34.4. Rollback naming
+### 34.4. Rollback Naming
 
-Rollback migration rename phải xét data mới và object dependencies. Nếu có app version mới đã ghi dữ liệu, rollback schema/app cần được thử trước.
+Rolling back a rename migration must consider new data and object dependencies. If a new app version has written data, test schema/app rollback beforehand.
 
-## 35. Test strategy: kiểm tra generator với database thật
+## 35. Test Strategy: Verifying Generators Against a Real Database
 
-Một integration test tối thiểu:
+A minimal integration test:
 
 ~~~java
 @Test
@@ -1493,31 +1493,31 @@ void generatesDistinctOrderIds() {
 }
 ~~~
 
-### 35.1. Không assert liên tiếp
+### 35.1. Do Not Assert Contiguousness
 
-Không:
+Avoid:
 
 ~~~java
 assertEquals(first.getId() + 1, second.getId());
 ~~~
 
-Sequence, pooling, rollback và concurrent writers tạo gaps là bình thường.
+Sequences, pooling, rollbacks, and concurrent writers naturally create gaps.
 
-### 35.2. Test qua nhiều transactions
+### 35.2. Test Across Multiple Transactions
 
-Tạo entities trong các transactions khác nhau để xác nhận generator tiếp tục hoạt động sau commit/restart context.
+Create entities across separate transactions to confirm the generator continues working after commit/context restart.
 
-### 35.3. Test nhiều threads/instances
+### 35.3. Test Multiple Threads/Instances
 
-Nếu production chạy nhiều pods, concurrency test cần nhiều sessions/connections và nếu cần nhiều application contexts/processes để kiểm tra sequence allocation blocks không overlap.
+If production runs multiple pods, concurrency tests need multiple sessions/connections and, if necessary, multiple application contexts/processes to verify sequence allocation blocks do not overlap.
 
-### 35.4. Test sequence increment
+### 35.4. Test Sequence Increment
 
-Query catalog để xác nhận sequence increment phù hợp allocationSize/optimizer. Đừng chỉ assert ID unique trong một JVM; mismatch có thể xuất hiện giữa các instances.
+Query catalogs to verify sequence increment matches `allocationSize`/optimizer. Do not assert only unique IDs in a single JVM; mismatches can surface across instances.
 
-## 36. Test naming strategy bằng schema metadata
+## 36. Testing Naming Strategies via Schema Metadata
 
-Một test mapping có thể persist entity rồi query physical table:
+A mapping test can persist an entity and then query the physical table:
 
 ~~~java
 entityManager.persist(new PurchaseOrder(...));
@@ -1529,7 +1529,7 @@ Integer count = jdbcTemplate.queryForObject(
 );
 ~~~
 
-### 36.1. Query catalog
+### 36.1. Query Catalogs
 
 PostgreSQL:
 
@@ -1539,7 +1539,7 @@ FROM information_schema.tables
 WHERE table_schema = 'app';
 ~~~
 
-### 36.2. Kiểm tra sequence name
+### 36.2. Check Sequence Name
 
 ~~~sql
 SELECT schemaname, sequencename, increment_by
@@ -1547,17 +1547,17 @@ FROM pg_sequences
 WHERE schemaname = 'app';
 ~~~
 
-### 36.3. Kiểm tra quoted names
+### 36.3. Check Quoted Names
 
-Query catalog phân biệt tên vật lý thực tế; một bảng `"PurchaseOrder"` và `purchase_order` là hai identifiers khác nhau trên PostgreSQL.
+Catalog queries reveal actual physical names; a `"PurchaseOrder"` table and a `purchase_order` table are two distinct identifiers in PostgreSQL.
 
-### 36.4. Test custom naming strategy ở bootstrap
+### 36.4. Test Custom Naming Strategies at Bootstrap
 
-Khởi động SessionFactory với đúng custom strategy, chạy persist/query và xác nhận SQL/metadata. Unit test riêng cho strategy class không đủ để xác minh Hibernate thực sự áp dụng nó cho sequence/schema.
+Boot `SessionFactory` with the actual custom strategy, run persist/query operations, and verify SQL/metadata. A standalone unit test of the strategy class does not prove Hibernate applies it to sequences/schemas.
 
-## 37. Testcontainers và migration compatibility
+## 37. Testcontainers and Migration Compatibility
 
-Khi production là PostgreSQL, chạy Testcontainers PostgreSQL đúng major version:
+When production uses PostgreSQL, run Testcontainers PostgreSQL matching the major version:
 
 ~~~java
 @Testcontainers
@@ -1576,45 +1576,45 @@ class IdentifierUpgradeIntegrationTest {
 }
 ~~~
 
-Dependency/version phải khớp Spring Boot/Testcontainers của project.
+Dependencies/versions must match your project's Spring Boot/Testcontainers setup.
 
-### 37.1. Test migration từ database sạch
+### 37.1. Test Migration from a Clean Database
 
 1. Start container.
 2. Run Flyway/Liquibase migrations.
 3. Hibernate `ddl-auto=validate`.
-4. Persist entities bằng generator mới.
+4. Persist entities with the new generator.
 5. Query physical names/sequence metadata.
 
-### 37.2. Test upgrade từ schema cũ
+### 37.2. Test Upgrade from an Old Schema
 
-1. Tạo database theo migration version cũ.
-2. Seed IDs và dữ liệu thật đại diện.
-3. Đặt sequence state như production cũ.
-4. Chạy migration mới.
-5. Khởi động app version mới.
-6. Persist thêm rows.
-7. Kiểm tra không collision và mappings đúng.
+1. Create a database from the old migration version.
+2. Seed representative IDs and real data.
+3. Set sequence state like old production.
+4. Run the new migration.
+5. Boot the new app version.
+6. Persist more rows.
+7. Verify zero collisions and valid mappings.
 
-### 37.3. Test rolling compatibility
+### 37.3. Test Rolling Compatibility
 
-Nếu cần, chạy app cũ và mới cùng database trong test riêng. Không để hai generator không tương thích cùng ghi trong production chỉ vì mỗi version chạy riêng lẻ đều pass.
+If needed, run old and new apps against the same database in a dedicated test. Do not let two incompatible generators write concurrently in production merely because each version passes alone.
 
-### 37.4. Pin database image
+### 37.4. Pin Database Image
 
-Dùng PostgreSQL image version phù hợp production, không dùng `latest`. Testcontainers kiểm tra engine/version thật; H2 compatibility mode không thay thế.
+Use the PostgreSQL image version matching production; do not use `latest`. Testcontainers tests the real engine/version; H2 compatibility mode is no substitute.
 
-## 38. Spring Data JPA và assigned/generated identifiers
+## 38. Spring Data JPA and Assigned/Generated Identifiers
 
-Spring Data `save()` có thể chọn persist hoặc merge dựa trên entity new detection.
+Spring Data `save()` may choose `persist` or `merge` based on entity new detection.
 
-### 38.1. Generated ID null
+### 38.1. Null Generated ID
 
-Entity có generated Long ID thường được nhận diện new khi ID null, sau đó persist.
+An entity with a generated `Long` ID is typically detected as new when the ID is `null`, then persisted.
 
-### 38.2. UUID được gán trước
+### 38.2. Pre-Assigned UUIDs
 
-Nếu UUID được tạo trong constructor, ID đã non-null trước save. Spring Data có thể coi entity là existing tùy version/new detection rules và version property. Cần test save/merge semantics hoặc implement Persistable khi phù hợp.
+If a UUID is generated in the constructor, the ID is already non-null before `save`. Spring Data may treat the entity as existing depending on version/new-detection rules and `@Version` properties. Test `save`/`merge` semantics or implement `Persistable` when appropriate.
 
 ### 38.3. Persistable
 
@@ -1639,59 +1639,59 @@ public class ImportedRecord implements Persistable<UUID> {
 }
 ~~~
 
-Đây là mẫu minh họa; lifecycle và serialization cần được thiết kế cẩn thận. Không thêm Persistable nếu default new detection đã đúng.
+This is an illustrative template; lifecycle and serialization must be designed carefully. Do not add `Persistable` if default new detection already works properly.
 
-### 38.4. Merge không phải insert
+### 38.4. Merge Is Not Insert
 
-Nếu Spring Data coi entity là existing, `save()` có thể gọi merge. Một entity mới có ID được gán trước có thể dẫn tới SELECT/UPDATE/insert behavior khác mong muốn. Test trực tiếp SQL và row count.
+If Spring Data treats an entity as existing, `save()` may invoke `merge`. A new entity with a pre-assigned ID may trigger `SELECT`/`UPDATE`/`INSERT` behavior different from what you expect. Test SQL and row counts directly.
 
-## 39. Kiểm tra identifier khi import/migrate dữ liệu legacy
+## 39. Checking Identifiers When Importing/Migrating Legacy Data
 
-Một import job có thể insert ID thủ công:
+An import job may insert IDs manually:
 
 ~~~sql
 INSERT INTO purchase_orders(id, order_number, ...)
 VALUES (90001, 'SO-LEGACY', ...);
 ~~~
 
-### 39.1. Đồng bộ generator sau import
+### 39.1. Synchronize the Generator After Import
 
-Nếu bảng dùng sequence, đồng bộ sequence state theo optimizer. Nếu dùng identity, cách explicit identity insert và reset/identity override phụ thuộc database.
+If the table uses a sequence, synchronize sequence state per the optimizer. If using identity, explicit identity inserts and identity resets/overrides depend on the database.
 
-### 39.2. Không chạy reset sequence khi writer còn hoạt động
+### 39.2. Do Not Reset Sequences While Writers Are Active
 
-Pause writers hoặc dùng cutover/locking plan. Một application instance có thể đang giữ allocation block chưa dùng.
+Pause writers or use a cutover/locking plan. An application instance may hold an unused allocation block.
 
-### 39.3. Import nhiều batches
+### 39.3. Multi-Batch Imports
 
-Nếu job import và application online cùng ghi, cần bảo đảm ID ranges không overlap. Có thể dùng sequence chung, staging + remap, hoặc reserved ID range theo contract.
+If an import job and the online application write concurrently, ensure ID ranges cannot overlap. You can use a shared sequence, staging + remapping, or a reserved ID range per contract.
 
-### 39.4. External references
+### 39.4. External References
 
-Nếu ID được gửi tới event bus hoặc hệ thống khác, đổi generator không được tái sử dụng ID cũ. Giữ mapping/public identifier ổn định hoặc phát event migration theo contract.
+If IDs were published to an event bus or external systems, changing generators must not reuse old IDs. Keep stable mappings/public identifiers or emit migration events per contract.
 
-## 40. Sequence không bảo đảm số nghiệp vụ liên tục
+## 40. Sequences Do Not Guarantee Contiguous Business Numbers
 
-Yêu cầu:
+Requirement:
 
 ~~~text
-Invoice number: 000001, 000002, 000003, không được thiếu số
+Invoice number: 000001, 000002, 000003, no gaps allowed
 ~~~
 
-Sequence thông thường không bảo đảm điều này vì:
+Regular sequences do not guarantee this because:
 
-- Transaction rollback tiêu thụ giá trị.
-- Concurrent transactions có thể commit theo thứ tự khác thứ tự cấp số.
-- Pooled blocks có thể bỏ qua giá trị chưa dùng sau restart.
-- Sequence cache có thể mất các giá trị chưa dùng khi database restart/crash.
+- Transaction rollbacks consume values.
+- Concurrent transactions may commit in a different order than allocation.
+- Pooled blocks can skip unused values after restarts.
+- Sequence caches can lose unused values on database restart/crash.
 
-### 40.1. Tách primary key và invoice number
+### 40.1. Separate Primary Key and Invoice Number
 
-Dùng sequence/UUID cho PK. Business invoice number có bảng counter/locking và workflow riêng theo yêu cầu pháp lý.
+Use a sequence/UUID for the PK. Business invoice numbers need a dedicated counter table/locking and workflow complying with legal requirements.
 
-### 40.2. Row counter theo organization
+### 40.2. Per-Organization Row Counter
 
-Một thiết kế có thể dùng:
+A design might use:
 
 ~~~sql
 CREATE TABLE organization_counters (
@@ -1702,87 +1702,87 @@ CREATE TABLE organization_counters (
 );
 ~~~
 
-Cấp số bằng UPDATE atomic/RETURNING hoặc row lock trong transaction, theo quy tắc rollback và commit đã được định nghĩa. PostgreSQL sequence vẫn không rollback; counter row có thể rollback cùng transaction nhưng sẽ tạo contention.
+Allocate numbers via atomic `UPDATE`/`RETURNING` or row locks inside the transaction according to defined rollback/commit rules. PostgreSQL sequences never roll back; counter rows can roll back with the transaction but introduce contention.
 
-### 40.3. Gapless không chỉ là SQL
+### 40.3. Gapless Is Not Just SQL
 
-Yêu cầu pháp lý có thể đòi xử lý hủy hóa đơn, void numbers, audit trail và nhiều loại chứng từ. Không chỉ viết `MAX(invoice_no)+1`; phải thiết kế nghiệp vụ/locking và audit.
+Legal rules may require handling canceled invoices, voided numbers, audit trails, and multiple document types. Do not just write `MAX(invoice_no)+1`; design business rules, locking, and auditing properly.
 
-## 41. Những lỗi naming thường gặp khi nâng cấp
+## 41. Common Naming Errors When Upgrading
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution direction |
 |---|---|---|
-| Table not found | Physical naming strategy đổi | So sánh mapping với schema catalog |
-| Column not found | Implicit/physical column name đổi | Explicit mapping hoặc migration rename |
-| Sequence does not exist | Implicit sequence naming đổi | Explicit sequenceName/migration |
-| Sequence increment mismatch | allocationSize khác DDL | Đồng bộ optimizer/increment |
-| ID duplicate sau import | Sequence state thấp hơn MAX(id) | Đồng bộ sequence có kiểm soát |
-| ID gaps tăng sau upgrade | Pooled allocation/restart | Chấp nhận gaps; không dùng làm business counter |
-| App cũ và mới cấp ID chồng | Hai generator/sequence độc lập | Rollout compatibility và một nguồn cấp chung |
-| Generator name không tìm thấy | Nhầm name với sequenceName | Phân biệt generator logic và DB object |
-| Sequence ở sai schema | schema/search_path khác | Qualify schema và kiểm tra runtime role |
-| Native SQL không tìm bảng | JPQL logical name bị dùng trong SQL | Dùng physical table/column names |
-| Quoted table không được tìm | Case folding/quoting khác | Tránh mixed-case hoặc quote nhất quán |
-| Hai tên bị cắt trùng | DB identifier length limit | Naming strategy deterministic + catalog test |
-| @DataJpaTest pass, production fail | H2 schema/naming khác | Testcontainers production DB |
-| ddl-auto=create-drop pass nhưng migration fail | Hibernate tự tạo schema | Test Flyway/Liquibase thật |
-| UUID entity bị merge thay vì persist | Spring Data new detection | Test isNew/Version/Persistable |
-| IDENTITY batching không hiệu quả | Insert cần generated key | Đo SEQUENCE/pooled nếu DB hỗ trợ |
-| TABLE generator contention | Một row cấp ID chung | Sequence/UUID hoặc tối ưu allocation |
-| Sequence reset gây va chạm | App đang giữ block IDs | Quiesce writers và migration theo optimizer |
-| Rollback app version không chạy | Schema/generator đã đổi một chiều | Compatibility/rollback plan |
+| Table not found | Physical naming strategy changed | Compare mappings with schema catalog |
+| Column not found | Implicit/physical column name changed | Explicit mapping or rename migration |
+| Sequence does not exist | Implicit sequence naming changed | Explicit `sequenceName`/migration |
+| Sequence increment mismatch | `allocationSize` differs from DDL | Align optimizer/increment |
+| Duplicate ID after import | Sequence state below `MAX(id)` | Controlled sequence synchronization |
+| Larger ID gaps after upgrade | Pooled allocation/restart | Accept gaps; do not use as business counter |
+| Old and new apps allocate overlapping IDs | Two independent generators/sequences | Rollout compatibility and single shared source |
+| Generator name not found | Confusing `name` with `sequenceName` | Distinguish logical generator from DB object |
+| Sequence in wrong schema | Different `schema`/`search_path` | Qualify schema and check runtime role |
+| Native SQL cannot find table | JPQL logical name used in SQL | Use physical table/column names |
+| Quoted table not found | Different case folding/quoting | Avoid mixed case or quote consistently |
+| Two truncated names collide | DB identifier length limit | Deterministic naming strategy + catalog tests |
+| `@DataJpaTest` passes, production fails | H2 schema/naming differs | Testcontainers with production DB |
+| `ddl-auto=create-drop` passes, migration fails | Hibernate creates its own schema | Test real Flyway/Liquibase migrations |
+| UUID entity merged instead of persisted | Spring Data new detection | Test `isNew`/Version/`Persistable` |
+| `IDENTITY` batching ineffective | Inserts require generated keys | Benchmark `SEQUENCE`/pooled if DB supports |
+| `TABLE` generator contention | Single row allocating shared IDs | Sequence/UUID or optimize allocation |
+| Sequence reset causes collisions | App holds pre-allocated ID block | Quiesce writers and migrate per optimizer |
+| App rollback fails to run | Schema/generator changed one-way | Compatibility/rollback plan |
 
-## 42. Quy trình kiểm tra trước và sau nâng cấp
+## 42. Pre- and Post-Upgrade Verification Process
 
-### 42.1. Trước nâng cấp
+### 42.1. Before Upgrading
 
-Thu thập:
+Collect:
 
-- Spring Boot, Hibernate ORM, Jakarta Persistence và JDBC driver versions.
+- Spring Boot, Hibernate ORM, Jakarta Persistence, and JDBC driver versions.
 - Database vendor/version.
-- Mọi `@GeneratedValue` và generator definitions.
+- All `@GeneratedValue` and generator definitions.
 - Sequence/table names, schema, increment, cache.
-- allocationSize và optimizer config.
+- `allocationSize` and optimizer config.
 - Implicit/physical naming strategy classes.
-- DDL migrations đã áp dụng.
-- Các native SQL/ETL/scripts gọi sequence trực tiếp.
+- Applied DDL migrations.
+- Native SQL/ETL/scripts calling sequences directly.
 
-### 42.2. Trong branch nâng cấp
+### 42.2. In the Upgrade Branch
 
-1. Chạy test với database production bằng container.
-2. Chạy migration từ schema cũ.
-3. Khởi động Hibernate validate.
-4. Persist entities đại diện cho từng generator.
-5. Capture SQL sequence/INSERT.
-6. Kiểm tra database catalogs.
-7. Test concurrency/rolling compatibility nếu cần.
+1. Run tests against the production database using containers.
+2. Run migrations from the old schema.
+3. Boot Hibernate `validate`.
+4. Persist representative entities for each generator.
+5. Capture sequence/`INSERT` SQL.
+6. Inspect database catalogs.
+7. Test concurrency/rolling compatibility if needed.
 
-### 42.3. So sánh trước/sau
+### 42.3. Before/After Comparison
 
-| Hạng mục | Version cũ | Version mới | Quyết định |
+| Item | Old version | New version | Decision |
 |---|---|---|---|
-| Generator strategy | AUTO/SEQUENCE/... | ... | Giữ/đổi có migration |
-| Sequence name | ... | ... | Tương thích/rename |
-| Allocation size | ... | ... | Khớp increment |
-| Optimizer | ... | ... | Không overlap blocks |
-| Physical naming | ... | ... | Khớp schema |
+| Generator strategy | `AUTO`/`SEQUENCE`/... | ... | Keep/change with migration |
+| Sequence name | ... | ... | Compatible/rename |
+| Allocation size | ... | ... | Match increment |
+| Optimizer | ... | ... | Non-overlapping blocks |
+| Physical naming | ... | ... | Match schema |
 | Implicit naming | ... | ... | Explicit/legacy compatibility |
-| Generated SQL | ... | ... | Đã kiểm chứng |
-| DDL/catalog | ... | ... | Migration đúng |
+| Generated SQL | ... | ... | Verified |
+| DDL/catalog | ... | ... | Migration accurate |
 
-### 42.4. Sau nâng cấp
+### 42.4. After Upgrading
 
-Theo dõi:
+Monitor:
 
 - Duplicate key/sequence mismatch exceptions.
-- SQL errors table/column/sequence not found.
+- SQL table/column/sequence not found errors.
 - Sequence usage rate.
 - ID generation latency.
 - Insert batching effectiveness.
 - Migration logs.
-- DB connection role/schema/search_path.
+- DB connection role/schema/`search_path`.
 
-## 43. Một ví dụ mapping rõ ràng cho PostgreSQL production
+## 43. Example Explicit Mapping for Production PostgreSQL
 
 Entity:
 
@@ -1812,7 +1812,7 @@ public class PurchaseOrder {
 }
 ~~~
 
-Migration minh họa cho pooled allocation 50:
+Illustrative migration for pooled allocation 50:
 
 ~~~sql
 CREATE SCHEMA IF NOT EXISTS app;
@@ -1828,9 +1828,9 @@ CREATE TABLE app.purchase_orders (
 );
 ~~~
 
-**Quan trọng:** đây là ví dụ cần đối chiếu optimizer/Hibernate version. Nếu Hibernate được cấu hình dùng sequence increment 1 hoặc optimizer không pooled, DDL increment 50 không phù hợp. Hãy xác minh SQL nextval và mismatch behavior trên phiên bản đích trước khi áp dụng.
+**Important:** this example must be checked against your optimizer/Hibernate version. If Hibernate is configured with sequence increment 1 or a non-pooled optimizer, DDL increment 50 is inappropriate. Verify `nextval` SQL and mismatch behavior on your target version before applying.
 
-### 43.1. Kiểm tra sau migration
+### 43.1. Post-Migration Check
 
 ~~~sql
 SELECT schemaname, sequencename, increment_by
@@ -1839,7 +1839,7 @@ WHERE schemaname = 'app'
   AND sequencename = 'purchase_order_seq';
 ~~~
 
-### 43.2. Persist và kiểm tra
+### 43.2. Persist and Verify
 
 ~~~java
 entityManager.persist(new PurchaseOrder(...));
@@ -1847,46 +1847,46 @@ entityManager.flush();
 assertNotNull(order.getId());
 ~~~
 
-Sau đó JDBC query row theo ID và catalog query sequence. Không assert ID liên tiếp.
+Then query the row via JDBC by ID and query the sequence catalog. Do not assert contiguous IDs.
 
-## 44. Checklist kiểm tra naming và identifier strategy
+## 44. Checklist for Auditing Naming and Identifier Strategies
 
-1. Mỗi entity đang dùng IDENTITY, SEQUENCE, TABLE, UUID, AUTO hay assigned?
-2. Chiến lược đó có phù hợp database production và write workload không?
-3. AUTO có thể chọn generator khác khi dialect/version đổi không?
-4. Generator logic name có bị nhầm với sequence database name không?
-5. Sequence name/schema/catalog có được khai báo rõ không?
-6. allocationSize có khớp optimizer và database sequence increment không?
-7. Có nhiều app instances hoặc rolling versions cùng cấp IDs không?
-8. Optimizer có phải pooled/pooled-lo hay strategy khác?
-9. Có sequence dùng chung nhiều entity không?
-10. Sequence state có lớn hơn vùng IDs đã import không?
-11. Có application instance giữ block IDs khi migration/reset sequence không?
-12. Có giả định ID liên tiếp/gapless trong business code không?
-13. Có dùng ID primary key làm invoice/order business number không?
-14. IDENTITY có ảnh hưởng JDBC insert batching không?
-15. TABLE generator có gây contention không?
-16. UUID storage type/index size có phù hợp database không?
-17. Spring Data new detection có đúng với assigned UUID/Long IDs không?
-18. ImplicitNamingStrategy hiện tại là class nào?
-19. PhysicalNamingStrategy hiện tại là class nào?
-20. Naming strategy có tác động sequence/schema/catalog names không?
-21. Explicit @Table/@Column/@JoinColumn có khớp physical schema không?
-22. Có quoted identifiers, reserved words, mixed case hoặc identifier truncation không?
-23. search_path/default schema và app role permissions có đúng không?
-24. Hibernate version mới có thay implicit sequence naming defaults không?
-25. Có cấu hình `hibernate.id.db_structure_naming_strategy` cần tương thích không?
-26. Có custom naming strategy dùng SPI cũ/deprecated không?
-27. Flyway/Liquibase đã tạo/rename đúng database objects chưa?
-28. Hibernate ddl-auto validate có được dùng đúng vai trò không?
-29. Testcontainers có dùng đúng database vendor/version không?
-30. Có test upgrade từ schema cũ với dữ liệu và sequence state thực tế không?
-31. Có test nhiều transactions/instances để xác minh uniqueness không?
-32. Có kiểm tra SQL, database catalogs và generated IDs sau flush/commit không?
-33. Có kiểm tra app user thực tế có quyền gọi sequence không?
-34. Rollback binary/schema có giữ tương thích generator/naming không?
+1. Does each entity use `IDENTITY`, `SEQUENCE`, `TABLE`, `UUID`, `AUTO`, or assigned?
+2. Does that strategy fit the production database and write workload?
+3. Could `AUTO` pick a different generator when dialect/version changes?
+4. Is the logical generator name confused with the database sequence name?
+5. Are sequence name/schema/catalog declared explicitly?
+6. Does `allocationSize` match the optimizer and database sequence increment?
+7. Are multiple app instances or rolling versions allocating IDs concurrently?
+8. Is the optimizer `pooled`/`pooled-lo` or another strategy?
+9. Are any sequences shared across multiple entities?
+10. Is sequence state greater than the range of imported IDs?
+11. Does any application instance hold an ID block during sequence migration/reset?
+12. Does business code assume contiguous/gapless IDs?
+13. Is the primary key ID used as an invoice/order business number?
+14. Does `IDENTITY` affect JDBC insert batching?
+15. Does `TABLE` generator cause contention?
+16. Are UUID storage type/index sizes suitable for the database?
+17. Does Spring Data new detection work properly for assigned UUID/Long IDs?
+18. Which class is the current `ImplicitNamingStrategy`?
+19. Which class is the current `PhysicalNamingStrategy`?
+20. Does the naming strategy affect sequence/schema/catalog names?
+21. Do explicit `@Table`/`@Column`/`@JoinColumn` match the physical schema?
+22. Are there quoted identifiers, reserved words, mixed case, or identifier truncation?
+23. Are `search_path`/default schema and app role permissions correct?
+24. Does the new Hibernate version change implicit sequence naming defaults?
+25. Is `hibernate.id.db_structure_naming_strategy` configured for compatibility?
+26. Does any custom naming strategy use old/deprecated SPIs?
+27. Did Flyway/Liquibase create/rename the right database objects?
+28. Is Hibernate `ddl-auto=validate` used in its proper role?
+29. Does Testcontainers use the exact production database vendor/version?
+30. Are upgrades tested from old schemas with realistic data and sequence state?
+31. Are multi-transaction/multi-instance tests verifying uniqueness?
+32. Are SQL, database catalogs, and generated IDs verified after flush/commit?
+33. Has the real app user been verified to have privileges to call the sequence?
+34. Do binary/schema rollbacks preserve generator/naming compatibility?
 
-## 45. Tổng kết: generator và naming là một phần của schema contract
+## 45. Summary: Generators and Naming Are Part of the Schema Contract
 
 ~~~mermaid
 flowchart TD
@@ -1906,22 +1906,22 @@ flowchart TD
     M --> N[Upgrade-safe persistence]
 ~~~
 
-Những nguyên tắc cần nhớ:
+Principles to remember:
 
-1. **IDENTITY** lấy ID từ database tại INSERT; đơn giản nhưng thường hạn chế JDBC insert batching.
-2. **SEQUENCE** cấp ID độc lập với INSERT và có thể dùng pooled optimizers để giảm round trips; sequence increment phải phù hợp allocation/optimizer.
-3. **TABLE** generator dùng một bảng để cấp ID, có thể tạo contention ở write workload lớn.
-4. **UUID/assigned IDs** hữu ích cho distributed/import scenarios nhưng có storage, index và Spring Data new-detection implications riêng.
-5. **AUTO phụ thuộc provider, dialect và version.** Nếu schema cần tên/chiến lược cố định, khai báo explicit generator.
-6. **allocationSize khác JDBC batch size.** Một cái điều khiển block ID, một cái gom SQL writes.
-7. **Sequence không gapless.** Rollback, pooled blocks và restart có thể tạo gaps; business numbers cần cơ chế riêng.
-8. **Generator name khác sequenceName.** Tên logic JPA không phải database object.
-9. **Implicit naming quyết định tên logical còn thiếu; physical naming chuyển thành tên database.** Cả table, column, sequence, schema và join objects cần được kiểm tra.
-10. **Đổi naming strategy là schema migration.** Annotation mới không tự rename tables/columns/sequences production.
-11. **Hibernate version có thể thay implicit sequence naming và generator behavior.** Kiểm tra migration guide/version-specific configuration, đặc biệt khi nâng cấp major version.
-12. **Đồng bộ sequence sau import phải hiểu optimizer.** MAX(id)+1 hoặc setval công thức đơn giản có thể sai với shared sequence/pooled allocation.
-13. **Rolling deployment cần generator compatibility.** Hai app versions không được vô tình cấp IDs từ các sequence/ranges không phối hợp.
-14. **Hibernate validate không phải kiểm toán đầy đủ database objects.** Kết hợp migrations, catalog assertions và runtime tests.
-15. **Testcontainers trên đúng database production** là nơi xác minh sequence, generated IDs, naming, migration, permissions và concurrency.
+1. **`IDENTITY`** gets IDs from the database on `INSERT`; simple, yet typically limits JDBC insert batching.
+2. **`SEQUENCE`** allocates IDs independently of `INSERT` and can use pooled optimizers to reduce round trips; sequence increment must match allocation/optimizer.
+3. **`TABLE`** generators use a table to issue IDs, which can cause contention under heavy write workloads.
+4. **UUID/assigned IDs** fit distributed/import scenarios but carry their own storage, index, and Spring Data new-detection implications.
+5. **`AUTO` depends on provider, dialect, and version.** When a schema needs fixed names/strategies, declare explicit generators.
+6. **`allocationSize` differs from JDBC batch size.** One controls ID blocks; the other groups SQL writes.
+7. **Sequences are not gapless.** Rollbacks, pooled blocks, and restarts create gaps; business numbers need their own mechanism.
+8. **Generator name differs from `sequenceName`.** Logical JPA names are not database objects.
+9. **Implicit naming determines missing logical names; physical naming maps them to database names.** Tables, columns, sequences, schemas, and join objects must all be checked.
+10. **Changing a naming strategy is a schema migration.** New annotations do not automatically rename production tables/columns/sequences.
+11. **Hibernate versions can change implicit sequence naming and generator behavior.** Check migration guides/version-specific config, especially on major upgrades.
+12. **Synchronizing sequences after imports requires understanding the optimizer.** Naive `MAX(id)+1` or `setval` formulas can fail with shared sequences/pooled allocation.
+13. **Rolling deployments require generator compatibility.** Two app versions must never accidentally allocate IDs from uncoordinated sequences/ranges.
+14. **Hibernate `validate` is not a complete audit of database objects.** Combine migrations, catalog assertions, and runtime tests.
+15. **Testcontainers on the exact production database** is where sequences, generated IDs, naming, migrations, permissions, and concurrency are verified.
 
-Khi nâng cấp Hibernate hoặc Spring Boot, hãy xem chiến lược sinh định danh và naming strategy như một phần của **hợp đồng schema đang được nhiều phiên bản ứng dụng cùng sử dụng**. Kiểm tra generator, optimizer, sequence state, tên physical objects và migration path trước khi deploy. Một mapping compile thành công chưa đủ; ứng dụng mới phải tạo ID duy nhất trên dữ liệu cũ, gọi đúng sequence trong đúng schema và đọc/ghi đúng table/column names mà database thực tế đang cung cấp.
+When upgrading Hibernate or Spring Boot, treat identifier generation and naming strategies as part of **a schema contract shared across multiple application versions**. Verify generators, optimizers, sequence state, physical object names, and migration paths before deploying. A mapping that compiles cleanly is not enough; the new application must generate unique IDs over legacy data, call the right sequence in the right schema, and read/write the exact table/column names provided by the real database.

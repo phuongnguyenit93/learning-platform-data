@@ -1,236 +1,236 @@
-# Nhóm frame thiết lập và quản lý kết nối
+# Connection Setup and Management Frames
 
-RSocket dùng một nhóm frame ở cấp kết nối để khởi tạo phiên giao tiếp, duy trì khả năng phát hiện kết nối mất, giới hạn quyền gửi request và khôi phục phiên sau khi transport bị gián đoạn. Các frame này tạo nền tảng cho những luồng request-response, fire-and-forget, request-stream và request-channel chạy bên trên.
+RSocket uses a group of connection-level frames to initialize a communication session, maintain dead-peer detection, limit permission to send requests, and resume a session after transport interruption. These frames form the foundation for request-response, fire-and-forget, request-stream, and request-channel streams running on top.
 
-Nhóm frame cần nhận biết gồm **SETUP**, **KEEPALIVE**, **LEASE**, **RESUME** và **RESUME_OK**. Ngoài ra, **ERROR** với stream ID bằng 0 có thể báo lỗi khiến toàn bộ kết nối RSocket không thể tiếp tục. Hiểu đúng vai trò của từng frame giúp ta phân biệt lỗi transport, lỗi phiên RSocket và lỗi của một stream ứng dụng.
+The key frames to recognize are **SETUP**, **KEEPALIVE**, **LEASE**, **RESUME**, and **RESUME_OK**. Additionally, **ERROR** with stream ID 0 can report an error that prevents the entire RSocket connection from continuing. Understanding each frame's role helps distinguish transport errors, RSocket session errors, and individual application stream errors.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả trình tự thiết lập một phiên RSocket sau khi TCP hoặc WebSocket đã kết nối.
-- Nhận biết thông tin được trao đổi trong frame SETUP và ý nghĩa của các tham số kết nối.
-- Giải thích cách KEEPALIVE phát hiện peer không còn hoạt động.
-- Phân biệt LEASE với backpressure của một request-stream.
-- Mô tả điều kiện và quy trình khôi phục phiên bằng RESUME và RESUME_OK.
-- Đọc stream ID để phân biệt frame điều khiển kết nối với frame thuộc một stream ứng dụng.
+- Describe the sequence for establishing an RSocket session after TCP or WebSocket has connected.
+- Recognize the information exchanged in a SETUP frame and the meaning of connection parameters.
+- Explain how KEEPALIVE detects an unresponsive peer.
+- Distinguish LEASE from backpressure on a request-stream.
+- Describe the conditions and procedure for resuming a session using RESUME and RESUME_OK.
+- Read stream IDs to distinguish connection-control frames from frames belonging to an application stream.
 
-## 1. Frame điều khiển kết nối nằm ở đâu?
+## 1. Where Do Connection-Control Frames Live?
 
-RSocket có thể chạy trên TCP hoặc WebSocket. Transport tạo đường truyền giữa hai tiến trình; sau khi đường truyền sẵn sàng, RSocket mới trao đổi frame để thiết lập và quản lý phiên giao tiếp. Vì vậy, kết nối TCP thành công chưa có nghĩa là phiên RSocket đã được thiết lập thành công.
+RSocket can run over TCP or WebSocket. The transport establishes the channel between two processes; once the channel is ready, RSocket exchanges frames to establish and manage the session. Therefore, a successful TCP connection does not mean the RSocket session has been established successfully.
 
-Một frame RSocket có phần header chứa stream ID, loại frame và các flag. Stream ID bằng **0** dành cho các frame điều khiển ở cấp kết nối. Các frame ứng dụng như REQUEST_RESPONSE, REQUEST_STREAM, REQUEST_CHANNEL, REQUEST_FNF và PAYLOAD thường gắn với stream ID khác 0.
+An RSocket frame has a header containing stream ID, frame type, and flags. Stream ID **0** is dedicated to connection-level control frames. Application frames such as REQUEST_RESPONSE, REQUEST_STREAM, REQUEST_CHANNEL, REQUEST_FNF, and PAYLOAD are typically associated with a non-zero stream ID.
 
-Trên transport TCP, frame còn được phân định bằng phần length prefix của transport. Phần phân định này không phải là stream ID và cũng không phải loại frame. Khi đọc log hoặc bắt gói tin, cần tách ba khái niệm: ranh giới frame, header RSocket và payload của frame.
+On a TCP transport, frames are also delimited by the transport's length prefix. This framing delimiter is neither the stream ID nor the frame type. When reading logs or packet captures, separate three concepts: frame boundary, RSocket header, and frame payload.
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Transport connection | Đường truyền TCP hoặc WebSocket giữa hai peer |
-| RSocket session | Trạng thái giao thức được thiết lập bằng SETUP và được quản lý trong suốt vòng đời kết nối |
-| Connection-level frame | Điều khiển phiên; dùng stream ID bằng 0 |
-| Application stream | Một tương tác RSocket cụ thể, được định danh bằng stream ID khác 0 |
+| Transport connection | The TCP or WebSocket channel between two peers |
+| RSocket session | Protocol state established by SETUP and managed throughout the connection lifecycle |
+| Connection-level frame | Controls the session; uses stream ID 0 |
+| Application stream | A specific RSocket interaction, identified by a non-zero stream ID |
 
-Các frame điều khiển không phải là request nghiệp vụ. Ví dụ, KEEPALIVE không yêu cầu server trả về dữ liệu giá; nó kiểm tra khả năng giao tiếp của peer. LEASE không điều tiết số phần tử trong một Flux; nó giới hạn khả năng khởi tạo request theo một khoảng thời gian.
+Control frames are not business requests. For example, KEEPALIVE does not ask the server to return price data; it checks peer reachability. LEASE does not throttle items inside a Flux; it limits the ability to initiate requests over a time window.
 
-## 2. SETUP: thiết lập phiên RSocket
+## 2. SETUP: Establishing an RSocket Session
 
-### 2.1. Khi nào SETUP được gửi?
+### 2.1. When Is SETUP Sent?
 
-Sau khi client và server đã có transport connection, bên khởi tạo RSocket gửi frame **SETUP** để bắt đầu một phiên giao thức. SETUP là frame đầu tiên cần thiết để khởi tạo phiên RSocket mới. Frame này dùng stream ID bằng 0.
+After the client and server have an active transport connection, the RSocket initiator sends a **SETUP** frame to begin a protocol session. SETUP is the first frame required to initialize a new RSocket session. This frame uses stream ID 0.
 
-SETUP cho hai bên biết cách diễn giải dữ liệu và các giới hạn thời gian cơ bản. Những thông tin chính gồm:
+SETUP informs both sides how to interpret data and basic timing limits. Key fields include:
 
-- **Protocol version**: phiên bản major và minor của RSocket protocol mà bên khởi tạo sử dụng.
-- **Keepalive interval**: khoảng thời gian dự kiến giữa các lần gửi keepalive.
-- **Maximum lifetime**: giới hạn thời gian peer có thể không thể hiện hoạt động hợp lệ trước khi kết nối bị coi là không còn sống.
-- **Data MIME type**: kiểu nội dung của phần data trong payload.
-- **Metadata MIME type**: kiểu nội dung của metadata nếu có.
-- **Flags**: các khả năng hoặc chế độ được yêu cầu, chẳng hạn resume và lease.
-- **Setup payload**: metadata và data ban đầu tùy nhu cầu của ứng dụng.
-- **Resume token**: thông tin nhận diện phiên dùng cho resume nếu chế độ này được bật.
+- **Protocol version**: major and minor version of the RSocket protocol used by the initiator.
+- **Keepalive interval**: expected interval between keepalive transmissions.
+- **Maximum lifetime**: maximum time a peer can go without demonstrating valid activity before the connection is considered dead.
+- **Data MIME type**: content type of the data portion in payloads.
+- **Metadata MIME type**: content type of metadata if used.
+- **Flags**: requested capabilities or modes, such as resume and lease.
+- **Setup payload**: optional initial metadata and data depending on application needs.
+- **Resume token**: session identifier used for resumption if enabled.
 
-Tên trường và cách mã hóa của chúng được quy định trong protocol. Các con số thời gian trong SETUP được truyền theo đơn vị mà protocol định nghĩa; ở tầng ứng dụng, nên cấu hình bằng kiểu Duration để tránh nhầm đơn vị.
+Field names and their encoding are specified by the protocol. Timing values in SETUP are transmitted in protocol-defined units; at the application layer, configure them using `Duration` types to avoid unit confusion.
 
-### 2.2. MIME type và setup payload
+### 2.2. MIME Types and Setup Payload
 
-Data MIME type cho biết cách giải mã phần data, ví dụ JSON hoặc một định dạng nhị phân. Metadata MIME type cho biết cách giải mã metadata, chẳng hạn metadata dạng composite hoặc một định dạng văn bản cụ thể. Hai bên cần thống nhất MIME type để tránh việc một bên gửi dữ liệu mà bên kia giải mã sai.
+Data MIME type specifies how to decode the data section, such as JSON or a binary format. Metadata MIME type specifies how to decode metadata, such as composite metadata or a specific text format. Both sides must agree on MIME types to prevent one side from sending data that the other decodes incorrectly.
 
-Setup payload là dữ liệu đi kèm lúc mở phiên. Ứng dụng có thể dùng metadata ban đầu để gửi thông tin cần thiết cho việc khởi tạo, ví dụ một thông tin xác thực hoặc ngữ cảnh client. Setup payload không phải là một request-response riêng và không tạo application stream.
+The setup payload is data accompanying session opening. Applications can use initial metadata to send information needed for initialization, such as authentication credentials or client context. The setup payload is not a separate request-response and does not create an application stream.
 
-Thông tin xác thực trong setup metadata vẫn cần được kiểm tra ở phía server. Việc gửi một token trong SETUP không tự động cấp quyền cho mọi route; server cần xác thực token, kiểm tra phạm vi truy cập và tiếp tục áp dụng authorization cho các request phù hợp.
+Authentication info in setup metadata must still be verified on the server side. Sending a token in SETUP does not automatically authorize all routes; the server must validate the token, check access scopes, and continue enforcing authorization on appropriate requests.
 
-### 2.3. Các flag quan trọng
+### 2.3. Key Flags
 
-Một số flag trong SETUP làm thay đổi cách hai bên quản lý phiên:
+Certain flags in SETUP change how both sides manage the session:
 
-| Flag | Ý nghĩa |
+| Flag | Meaning |
 |---|---|
-| RESUME | Bên khởi tạo yêu cầu sử dụng khả năng khôi phục phiên; SETUP mang resume token tương ứng |
-| LEASE | Bật cơ chế cấp quyền gửi request theo lease |
-| METADATA | Cho biết setup payload có metadata |
+| RESUME | Initiator requests session resumption capability; SETUP carries the corresponding resume token |
+| LEASE | Enables the lease-based request-granting mechanism |
+| METADATA | Indicates the setup payload contains metadata |
 
-Khả năng có mặt của flag không có nghĩa là tính năng đã được triển khai đầy đủ ở cả hai phía. Resume còn cần trạng thái phiên và dữ liệu để phát lại được lưu giữ; lease cần bên cấp lease gửi quyền hợp lệ và bên gửi request tuân thủ giới hạn.
+The presence of a flag does not mean the feature is fully implemented on both sides. Resume also requires session state and replay data to be retained; lease requires the grantor to issue valid grants and the requester to obey the limits.
 
-### 2.4. Server xử lý SETUP
+### 2.4. Server Handling of SETUP
 
-Server kiểm tra phiên bản protocol, MIME type, flag và dữ liệu khởi tạo. Nếu chấp nhận, server tiếp tục xử lý các frame của phiên. Protocol không dùng một frame SETUP_OK riêng để xác nhận thành công. Nếu setup bị từ chối, server có thể gửi frame ERROR ở cấp kết nối, tức stream ID bằng 0, rồi đóng hoặc kết thúc phiên.
+The server validates the protocol version, MIME types, flags, and initialization data. If accepted, the server proceeds to handle session frames. The protocol does not use a separate SETUP_OK frame to confirm success. If setup is rejected, the server can send a connection-level ERROR frame (stream ID 0) and close or terminate the session.
 
-Một số nguyên nhân khiến setup thất bại:
+Common reasons setup fails:
 
-- Phiên bản protocol không được hỗ trợ.
-- MIME type hoặc tổ hợp flag không được hỗ trợ.
-- Setup payload không hợp lệ.
-- Xác thực thất bại hoặc chính sách server từ chối kết nối.
-- Tham số keepalive không được chấp nhận theo chính sách triển khai.
+- Unsupported protocol version.
+- Unsupported MIME types or flag combinations.
+- Invalid setup payload.
+- Authentication failure or server policy rejecting the connection.
+- Keepalive parameters unacceptable under implementation policy.
 
-Không nên nhầm SETUP với TLS handshake. TLS có thể xác thực server, mã hóa và bảo vệ đường truyền trước khi RSocket SETUP được gửi. SETUP thương lượng thông tin của RSocket session ở tầng ứng dụng.
+Do not confuse SETUP with a TLS handshake. TLS authenticates the server, encrypts, and secures the channel before RSocket SETUP is sent. SETUP negotiates RSocket session details at the application layer.
 
-## 3. KEEPALIVE: theo dõi peer còn hoạt động
+## 3. KEEPALIVE: Monitoring Peer Liveness
 
-### 3.1. Mục đích
+### 3.1. Purpose
 
-Một transport connection có thể tồn tại trong khi peer đã dừng xử lý, tiến trình bị treo hoặc đường truyền bị đứt mà hệ điều hành chưa phát hiện. **KEEPALIVE** giúp hai phía nhận biết peer còn có thể giao tiếp.
+A transport connection may remain open while the peer has stopped processing, the process is hung, or the link has broken without the OS detecting it yet. **KEEPALIVE** helps both sides know whether the peer can still communicate.
 
-Các tham số keepalive được trao đổi trong SETUP:
+Keepalive parameters are exchanged in SETUP:
 
-- Keepalive interval xác định nhịp gửi keepalive dự kiến.
-- Maximum lifetime đặt giới hạn thời gian chờ hoạt động của peer.
+- Keepalive interval determines the expected keepalive sending cadence.
+- Maximum lifetime sets the timeout waiting for peer activity.
 
-Hai phía dựa vào các tham số này để phát hiện kết nối không còn đáp ứng. Khi quá thời gian cho phép mà không nhận được hoạt động phù hợp, implementation có thể kết thúc phiên và báo lỗi cho các stream đang chạy.
+Both sides rely on these parameters to detect an unresponsive connection. When the allowed duration elapses without receiving appropriate activity, the implementation can terminate the session and signal errors to running streams.
 
-### 3.2. Respond flag
+### 3.2. Respond Flag
 
-KEEPALIVE có flag **Respond**. Khi một peer gửi KEEPALIVE với Respond được bật, peer còn lại phải phản hồi bằng KEEPALIVE không yêu cầu phản hồi tiếp. Cơ chế này giúp bên gửi xác nhận rằng peer vẫn nhận và xử lý được frame.
+KEEPALIVE has a **Respond** flag. When a peer sends KEEPALIVE with Respond enabled, the other peer must reply with a KEEPALIVE that does not request a further response. This lets the sender confirm that the peer is still receiving and processing frames.
 
-KEEPALIVE còn mang thông tin vị trí đã nhận trong luồng frame của phiên. Thông tin vị trí này đặc biệt hữu ích khi resume được bật, vì hai bên cần biết dữ liệu nào đã được peer nhận để xác định phần cần phát lại.
+KEEPALIVE also carries last-received position information in the session's frame stream. This position information is especially useful when resume is enabled, because both sides need to know what data the peer has received to determine what must be replayed.
 
-### 3.3. KEEPALIVE không thay thế timeout nghiệp vụ
+### 3.3. KEEPALIVE Does Not Replace Business Timeouts
 
-KEEPALIVE trả lời câu hỏi: peer còn có thể giao tiếp ở cấp kết nối hay không? Nó không chứng minh rằng một truy vấn cụ thể sẽ hoàn tất đúng hạn hoặc dữ liệu nghiệp vụ còn mới.
+KEEPALIVE answers the question: can the peer still communicate at the connection level? It does not prove that a specific query will complete on time or that business data is fresh.
 
-Ví dụ, client vẫn nhận KEEPALIVE đều đặn nhưng một request tìm kiếm có thể bị kẹt do cơ sở dữ liệu chậm. Ứng dụng vẫn cần timeout cho request, giới hạn thời gian xử lý và theo dõi độ trễ của từng route.
+For example, the client may still receive KEEPALIVE frames regularly while a search request hangs due to a slow database. Applications still need per-request timeouts, processing time limits, and per-route latency monitoring.
 
-Không nên đặt keepalive interval quá ngắn. Tần suất quá cao làm tăng lưu lượng điều khiển và có thể tạo cảnh báo mất kết nối giả khi mạng có jitter. Hãy chọn interval và maximum lifetime dựa trên độ trễ mạng, chính sách idle timeout của hạ tầng và mục tiêu phát hiện lỗi.
+Do not set the keepalive interval too short. Excessive frequency increases control traffic and can cause false disconnect alerts during network jitter. Choose interval and maximum lifetime based on network latency, infrastructure idle timeout policies, and failure-detection targets.
 
-## 4. LEASE: giới hạn quyền khởi tạo request
+## 4. LEASE: Limiting Request Initiation Rights
 
-### 4.1. LEASE giải quyết vấn đề gì?
+### 4.1. What Problem Does LEASE Solve?
 
-Trong một hệ thống có nhiều client, server có thể cần giới hạn số request mới mà một client được phép gửi trong một khoảng thời gian. **LEASE** cung cấp cơ chế cấp quyền gửi request có thời hạn và số lượng giới hạn.
+In a multi-client system, a server may need to limit how many new requests a client can send within a time window. **LEASE** provides a mechanism to grant request-sending rights with time and count limits.
 
-Trong mô hình phổ biến, server gửi LEASE cho client. Frame chứa:
+In the common model, the server sends LEASE to the client. The frame contains:
 
-- **Time-to-live (TTL)**: thời gian lease còn hiệu lực.
-- **Number of requests**: số request tối đa được phép khởi tạo trong thời gian lease.
-- Metadata tùy chọn nếu ứng dụng cần truyền thêm ngữ cảnh về lease.
+- **Time-to-live (TTL)**: how long the lease remains valid.
+- **Number of requests**: maximum number of new requests allowed to be initiated during the lease window.
+- Optional metadata if the application needs to pass extra lease context.
 
-Client chỉ nên khởi tạo request trong giới hạn số lượng và thời gian được cấp. Khi hết TTL hoặc đã dùng hết số request, client phải chờ lease tiếp theo trước khi gửi request mới.
+The client should only initiate requests within the granted count and time limits. When TTL expires or the request count is exhausted, the client must wait for the next lease before sending new requests.
 
-LEASE chỉ được sử dụng khi chế độ lease đã được bật trong quá trình thiết lập. Nếu không thương lượng lease, không được tự suy luận rằng server đang áp dụng giới hạn request bằng frame này.
+LEASE is only used when lease mode was enabled during setup. If lease was not negotiated, do not assume the server is enforcing request limits via this frame.
 
-### 4.2. LEASE khác backpressure như thế nào?
+### 4.2. How Does LEASE Differ from Backpressure?
 
-Hai cơ chế kiểm soát hai loại tài nguyên khác nhau:
+The two mechanisms control two different types of resources:
 
-| Cơ chế | Kiểm soát | Ví dụ |
+| Mechanism | Controls | Example |
 |---|---|---|
-| LEASE | Số request mới được khởi tạo trong thời hạn | Client được phép bắt đầu tối đa 50 request trong 10 giây |
-| Reactive Streams demand / REQUEST_N | Số phần tử mà subscriber sẵn sàng nhận trong một stream | Subscriber yêu cầu thêm 20 phần tử |
-| Timeout | Thời gian chờ một thao tác hoàn tất | Request phải hoàn tất trong 2 giây |
+| LEASE | Number of new requests initiated within a time window | Client is allowed to start at most 50 requests in 10 seconds |
+| Reactive Streams demand / REQUEST_N | Number of items a subscriber is ready to receive in a stream | Subscriber requests 20 more items |
+| Timeout | Time allowed for an operation to complete | Request must complete within 2 seconds |
 
-LEASE không giới hạn trực tiếp số phần tử mà một request-stream phát ra. Ngược lại, REQUEST_N không phải cơ chế cấp quota cho số request mới. Một hệ thống có thể cần cả lease, backpressure và timeout để bảo vệ các lớp tài nguyên khác nhau.
+LEASE does not directly limit how many items a request-stream emits. Conversely, REQUEST_N is not a quota mechanism for the number of new requests. A system may need lease, backpressure, and timeouts together to protect different resource layers.
 
-### 4.3. Ví dụ luồng sử dụng lease
+### 4.3. Example Lease Usage Flow
 
-Giả sử server cấp lease với TTL 10 giây và số request tối đa là 50. Client có thể bắt đầu tối đa 50 request trong cửa sổ hiệu lực đó. Sau request thứ 50, client phải đợi lease tiếp theo hoặc áp dụng chính sách chờ phù hợp. Nếu lease hết hạn trước khi client dùng hết quota, phần quota còn lại không tự kéo dài sang lease kế tiếp.
+Suppose the server grants a lease with a 10-second TTL and a maximum of 50 requests. The client can start up to 50 requests in that validity window. After the 50th request, the client must wait for the next lease or apply an appropriate wait policy. If the lease expires before the client uses all quota, unused quota does not carry over to the next lease.
 
-Ứng dụng nên xử lý trạng thái hết lease một cách tường minh: xếp hàng có giới hạn, từ chối sớm ở tầng nghiệp vụ hoặc thử lại sau khi nhận lease mới. Không nên retry liên tục trong khi chưa có quyền gửi request, vì điều đó tạo thêm tải và làm sai ý nghĩa của lease.
+Applications should handle lease exhaustion explicitly: bounded queuing, early rejection at the business layer, or retrying after a new lease arrives. Do not retry continuously without permission to send requests, as that adds load and defeats the purpose of leasing.
 
-## 5. RESUME và RESUME_OK: khôi phục phiên sau gián đoạn
+## 5. RESUME and RESUME_OK: Resuming a Session After Interruption
 
-### 5.1. Vì sao cần resume?
+### 5.1. Why Is Resume Needed?
 
-Một kết nối TCP hoặc WebSocket có thể bị gián đoạn do chuyển mạng, mất Wi-Fi, proxy đóng kết nối hoặc tiến trình tạm thời mất khả năng giao tiếp. Nếu tạo một RSocket session mới, những stream đang chạy trong session cũ không tự động tiếp tục.
+A TCP or WebSocket connection can be interrupted by network switches, Wi-Fi drops, proxy connection closures, or temporary process unreachability. If a new RSocket session is created, active streams from the old session do not continue automatically.
 
-Resume cho phép hai peer cố gắng tiếp tục một phiên RSocket đã tồn tại trên một transport connection mới. Điều này hữu ích cho stream dài hạn, nhưng chỉ hoạt động khi cả hai phía hỗ trợ resume và còn giữ đủ trạng thái cần thiết.
+Resume allows two peers to attempt continuing an existing RSocket session over a new transport connection. This is useful for long-lived streams, but only works when both sides support resume and still retain the required state.
 
-### 5.2. Điều kiện để resume thành công
+### 5.2. Conditions for Successful Resume
 
-Một phiên có thể được resume khi các điều kiện chính sau được đáp ứng:
+A session can be resumed when the following key conditions are met:
 
-1. Khả năng resume đã được bật trong SETUP và hai phía triển khai cơ chế tương ứng.
-2. Client có resume token của phiên trước.
-3. Server vẫn giữ trạng thái phiên và dữ liệu cần thiết để phát lại.
-4. Các vị trí frame mà hai bên báo cáo còn nằm trong phạm vi dữ liệu có thể khôi phục.
-5. Token và thông tin phiên vượt qua kiểm tra hợp lệ của server.
+1. Resume capability was enabled in SETUP and both sides implement the mechanism.
+2. The client has the resume token from the previous session.
+3. The server still retains session state and the data needed for replay.
+4. Frame positions reported by both sides fall within the recoverable data window.
+5. The token and session information pass server validation.
 
-Resume token là định danh opaque đối với ứng dụng. Không nên tự phân tích token hoặc dùng nó làm business identifier. Token cần được bảo vệ như thông tin phiên, vì người có token có thể thử yêu cầu tiếp tục phiên tương ứng.
+The resume token is an opaque identifier to the application. Do not parse the token or use it as a business identifier. Protect the token like session credentials, because anyone holding the token can attempt to resume that session.
 
-### 5.3. Trình tự RESUME
+### 5.3. RESUME Sequence
 
-Khi phát hiện transport cũ bị mất, client tạo một transport connection mới đến server và gửi **RESUME** thay vì SETUP để yêu cầu tiếp tục session cũ. RESUME mang protocol version, resume token và thông tin vị trí nhận của hai hướng truyền.
+When an old transport drop is detected, the client opens a new transport connection to the server and sends **RESUME** instead of SETUP to request continuing the old session. RESUME carries the protocol version, resume token, and received-position info for both transmission directions.
 
-Server tra cứu phiên theo token, kiểm tra khả năng phát lại và đối chiếu vị trí. Nếu chấp nhận, server gửi **RESUME_OK** để xác nhận phiên có thể tiếp tục. Hai bên sử dụng thông tin vị trí để xác định frame nào đã được nhận và frame nào cần phát lại. Sau đó các stream đang hoạt động có thể tiếp tục theo trạng thái được khôi phục.
+The server looks up the session by token, checks replay availability, and compares positions. If accepted, the server sends **RESUME_OK** to confirm the session can continue. Both sides use the position information to determine which frames were received and which frames need to be replayed. Active streams can then continue from the recovered state.
 
-Nếu token không hợp lệ, trạng thái phiên đã hết hạn hoặc dữ liệu cần phát lại không còn, server từ chối resume bằng ERROR ở cấp kết nối. Client khi đó cần xử lý như một phiên mới: thiết lập lại bằng SETUP và để ứng dụng quyết định có cần tạo lại các request hay không.
+If the token is invalid, session state has expired, or required replay data is gone, the server rejects resume with a connection-level ERROR. The client must then treat it as a new session: re-establish with SETUP and let the application decide whether to re-issue requests.
 
-### 5.4. Resume không phải lưu trữ bền vững
+### 5.4. Resume Is Not Durable Storage
 
-Resume dựa vào trạng thái phiên và bộ đệm phát lại còn tồn tại. Nếu server khởi động lại và mất trạng thái đó, hoặc thời gian gián đoạn vượt quá thời gian giữ dữ liệu, resume có thể thất bại.
+Resume relies on surviving session state and replay buffers. If the server restarts and loses that state, or the outage exceeds the retention window, resume can fail.
 
-Resume cũng không thay thế idempotency ở tầng nghiệp vụ. Khi ứng dụng thực hiện một thao tác có side effect, chẳng hạn tạo đơn hàng hoặc trừ tiền, cần có mã định danh nghiệp vụ và cơ chế chống thực hiện trùng. Việc khôi phục luồng frame không tự chứng minh rằng một side effect đã được commit đúng một lần ở hệ thống phía sau.
+Resume also does not replace idempotency at the business layer. When an application performs an operation with side effects, such as creating an order or debiting funds, it needs a business identifier and deduplication mechanism. Recovering a frame stream does not itself prove that a side effect was committed exactly once in a downstream system.
 
-Vì vậy, hãy xem resume là khả năng khôi phục phiên trong một giới hạn được cấu hình, không phải cam kết dữ liệu tồn tại vô thời hạn hoặc bảo đảm exactly-once cho nghiệp vụ.
+Therefore, treat resume as session recovery within configured limits, not an indefinite data durability guarantee or business exactly-once guarantee.
 
-## 6. ERROR ở cấp kết nối
+## 6. Connection-Level ERROR
 
-Frame ERROR có thể báo lỗi cho một stream hoặc cho toàn bộ kết nối. Stream ID giúp xác định phạm vi:
+An ERROR frame can report an error for a single stream or for the entire connection. The stream ID indicates the scope:
 
-- Stream ID bằng 0: lỗi ở cấp kết nối RSocket. Phiên không thể tiếp tục bình thường; ví dụ setup bị từ chối hoặc resume thất bại.
-- Stream ID khác 0: lỗi thuộc một application stream cụ thể. Những stream khác có thể vẫn hoạt động tùy loại lỗi và trạng thái kết nối.
+- Stream ID 0: RSocket connection-level error. The session cannot continue normally; for example, setup was rejected or resume failed.
+- Non-zero stream ID: error belonging to a specific application stream. Other streams may keep running depending on the error type and connection state.
 
-Khi nhận ERROR ở cấp kết nối, ứng dụng nên dừng việc tạo request trên phiên đó, giải phóng tài nguyên liên quan và thực hiện chính sách reconnect phù hợp. Nếu lỗi ở một stream riêng, không nên mặc định đóng toàn bộ kết nối.
+When receiving a connection-level ERROR, the application should stop issuing requests on that session, release related resources, and apply an appropriate reconnect policy. If an error belongs to a single stream, do not close the entire connection by default.
 
-Log cần ghi lại phạm vi lỗi, loại frame, stream ID, mã lỗi và nguyên nhân có thể xác định. Tránh ghi resume token, access token hoặc metadata nhạy cảm vào log.
+Logs should record the error scope, frame type, stream ID, error code, and identifiable cause. Avoid logging resume tokens, access tokens, or sensitive metadata.
 
-## 7. Sơ đồ vòng đời kết nối
+## 7. Connection Lifecycle Diagram
 
-Sơ đồ dưới đây mô tả một phiên có bật lease và resume. Lease là tùy chọn; các frame KEEPALIVE tiếp tục xuất hiện trong khi phiên đang hoạt động.
+The diagram below illustrates a session with lease and resume enabled. Lease is optional; KEEPALIVE frames continue appearing while the session is active.
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant S as RSocket Server
-    C->>S: Transport connect (TCP hoặc WebSocket)
+    C->>S: Transport connect (TCP or WebSocket)
     C->>S: SETUP (version, MIME types, keepalive, flags)
-    alt Server chấp nhận
-        Note over C,S: Phiên RSocket được thiết lập
-        loop Khi phiên còn hoạt động
+    alt Server accepts
+        Note over C,S: RSocket session established
+        loop While session is active
             C->>S: KEEPALIVE
-            S-->>C: KEEPALIVE response nếu được yêu cầu
-            S-->>C: LEASE (nếu lease được bật)
+            S-->>C: KEEPALIVE response if requested
+            S-->>C: LEASE (if lease enabled)
         end
-        Note over C,S: Transport bị gián đoạn
-        C->>S: Transport connect mới
-        C->>S: RESUME (token và vị trí)
-        alt Phiên còn khôi phục được
+        Note over C,S: Transport interrupted
+        C->>S: New transport connect
+        C->>S: RESUME (token and positions)
+        alt Session still recoverable
             S-->>C: RESUME_OK
-            Note over C,S: Phát lại frame còn thiếu và tiếp tục stream
-        else Không thể khôi phục
+            Note over C,S: Replay missing frames and continue streams
+        else Cannot recover
             S-->>C: ERROR (stream ID = 0)
-            Note over C,S: Client cân nhắc tạo phiên mới bằng SETUP
+            Note over C,S: Client considers creating new session via SETUP
         end
-    else Server từ chối
+    else Server rejects
         S-->>C: ERROR (stream ID = 0)
-        Note over C,S: Không có phiên RSocket hoạt động
+        Note over C,S: No active RSocket session
     end
 ~~~
 
-## 8. Cấu hình và quan sát trong ứng dụng Java
+## 8. Configuration and Observability in Java Applications
 
-### 8.1. Cấu hình keepalive với Spring RSocketRequester
+### 8.1. Configuring Keepalive with Spring RSocketRequester
 
-Spring cho phép cấu hình RSocketConnector thông qua builder của RSocketRequester. Ví dụ sau đặt chu kỳ keepalive là 20 giây và maximum lifetime là 90 giây:
+Spring lets you configure `RSocketConnector` through the `RSocketRequester` builder. The example below sets a 20-second keepalive interval and a 90-second maximum lifetime:
 
 ~~~java
 import java.time.Duration;
@@ -244,69 +244,69 @@ RSocketRequester requester = RSocketRequester.builder()
         .tcp("localhost", 7000);
 ~~~
 
-Đây là ví dụ cấu hình client dùng TCP. Nếu dùng WebSocket, phần tạo transport thay đổi theo endpoint và cấu hình ứng dụng; ý nghĩa của các tham số keepalive ở cấp RSocket vẫn cần được hiểu riêng với timeout của WebSocket, proxy hoặc load balancer.
+This example configures a TCP client. If using WebSocket, transport creation changes per endpoint and app configuration; the meaning of RSocket-level keepalive parameters still needs to be understood separately from WebSocket, proxy, or load balancer timeouts.
 
-API cụ thể cho lease và resume phụ thuộc phiên bản thư viện RSocket và cách ứng dụng quản lý session. Hãy kiểm tra tài liệu của phiên bản đang dùng trước khi bật các tính năng này. Cấu hình một cờ resume mà không có nơi lưu trạng thái và buffer phát lại không tạo ra khả năng khôi phục đáng tin cậy.
+Specific APIs for lease and resume depend on the RSocket library version and how the application manages sessions. Check the documentation for your version before enabling these features. Configuring a resume flag without state storage and replay buffers does not provide reliable recovery.
 
-### 8.2. Những tín hiệu nên theo dõi
+### 8.2. Signals to Monitor
 
-Trong môi trường vận hành, nên quan sát ít nhất:
+In production, monitor at least:
 
-- Số lần thiết lập kết nối thành công và thất bại.
-- Số lần keepalive timeout và thời gian phát hiện kết nối mất.
-- Số lần resume thành công, resume bị từ chối và nguyên nhân.
-- Dung lượng, tuổi dữ liệu và số lần tràn của buffer phát lại.
-- Số lease được cấp, số request được phép, số request bị trì hoãn hoặc từ chối do hết lease.
-- Số ERROR ở cấp kết nối và ở cấp stream.
-- Số stream đang hoạt động, thời gian sống của stream và số lần reconnect.
+- Successful and failed connection establishment counts.
+- Keepalive timeout counts and time to detect lost connections.
+- Successful resumes, rejected resumes, and rejection reasons.
+- Replay buffer capacity, data age, and overflow counts.
+- Leases granted, requests permitted, and requests delayed or rejected due to lease exhaustion.
+- Connection-level and stream-level ERROR counts.
+- Active stream count, stream lifetime, and reconnect counts.
 
-Không dùng riêng trạng thái TCP connected để kết luận RSocket session đang khỏe. Một phiên có thể bị lỗi ở tầng giao thức hoặc một stream có thể gặp vấn đề trong khi transport vẫn còn mở.
+Do not rely solely on TCP connected state to conclude an RSocket session is healthy. A session can fail at the protocol layer or a stream can get stuck while the transport remains open.
 
-## 9. Các lỗi thiết kế thường gặp
+## 9. Common Design Mistakes
 
-### Coi TCP connect là RSocket setup thành công
+### Treating TCP Connect as Successful RSocket Setup
 
-Transport chỉ tạo đường truyền. Client vẫn phải gửi SETUP và server phải chấp nhận phiên. Hãy phân biệt log kết nối transport với log khởi tạo RSocket session.
+The transport only creates the channel. The client must still send SETUP and the server must accept the session. Separate transport connection logs from RSocket session initialization logs.
 
-### Cấu hình keepalive quá ngắn
+### Configuring Keepalive Too Short
 
-Interval quá thấp có thể làm tăng lưu lượng điều khiển và gây timeout giả khi mạng có jitter. Chọn interval và maximum lifetime theo điều kiện mạng thực tế.
+An overly low interval increases control traffic and causes false timeouts during network jitter. Choose interval and maximum lifetime based on real network conditions.
 
-### Dùng LEASE như backpressure
+### Using LEASE as Backpressure
 
-LEASE giới hạn số request mới trong một thời hạn. Backpressure điều tiết số phần tử trong một stream. Cần áp dụng đúng cơ chế cho đúng loại tải.
+LEASE limits new requests within a time window. Backpressure throttles items within a stream. Apply each mechanism to the right kind of load.
 
-### Bật resume nhưng không giữ trạng thái
+### Enabling Resume Without Retaining State
 
-Resume cần token, trạng thái phiên và dữ liệu phát lại. Nếu các dữ liệu này bị xóa quá sớm, client sẽ không thể khôi phục session.
+Resume requires tokens, session state, and replay data. If this data is evicted too soon, the client cannot recover the session.
 
-### Giả định resume luôn thành công
+### Assuming Resume Always Succeeds
 
-Resume có thể bị từ chối khi token hết hiệu lực, server không còn trạng thái hoặc vị trí đã vượt quá buffer. Ứng dụng cần có đường xử lý tạo session mới và khởi tạo lại các request cần thiết.
+Resume can be rejected when the token expires, the server no longer holds state, or positions exceed the buffer. Applications need a fallback path to create a new session and re-issue necessary requests.
 
-### Xem resume là bảo đảm exactly-once
+### Treating Resume as an Exactly-Once Guarantee
 
-Resume hỗ trợ tiếp tục trao đổi frame trong giới hạn trạng thái được giữ. Nó không thay thế idempotency, transaction hoặc cơ chế chống xử lý trùng ở tầng nghiệp vụ.
+Resume supports continuing frame exchange within retained state limits. It does not replace idempotency, transactions, or deduplication at the business layer.
 
-### Đóng toàn bộ kết nối khi một stream lỗi
+### Closing the Entire Connection When One Stream Errors
 
-ERROR có thể giới hạn ở một stream. Hãy đọc stream ID và phạm vi lỗi trước khi quyết định đóng session.
+ERROR can be scoped to a single stream. Read the stream ID and error scope before deciding to close the session.
 
-## 10. Checklist kiểm thử
+## 10. Testing Checklist
 
-Khi kiểm thử nhóm frame thiết lập và quản lý kết nối, hãy thử các tình huống sau:
+When testing connection setup and management frames, test these scenarios:
 
-1. Client gửi SETUP với phiên bản và MIME type được hỗ trợ; xác nhận request nghiệp vụ có thể bắt đầu sau khi phiên được chấp nhận.
-2. Gửi SETUP với thông tin không hợp lệ; xác nhận server từ chối bằng lỗi cấp kết nối và client không tiếp tục gửi request trên phiên đó.
-3. Giữ kết nối hoạt động đủ lâu; xác nhận KEEPALIVE được trao đổi và timeout được phát hiện khi peer ngừng phản hồi.
-4. Bật lease; xác nhận client tuân thủ số request và TTL, sau đó tiếp tục khi lease mới được cấp.
-5. Bật resume, ngắt transport tạm thời trong giới hạn buffer; xác nhận client có thể gửi RESUME và nhận RESUME_OK.
-6. Làm resume token không hợp lệ hoặc để trạng thái phiên hết hạn; xác nhận server từ chối và client có thể tạo session mới.
-7. Gây lỗi cho một stream; xác nhận những stream độc lập khác không bị đóng ngoài dự kiến.
-8. Kiểm tra log và metric không làm lộ token hoặc metadata xác thực.
+1. Client sends SETUP with supported version and MIME types; verify business requests can start after the session is accepted.
+2. Send SETUP with invalid parameters; verify the server rejects with a connection-level error and the client stops sending requests on that session.
+3. Keep a connection open long enough; verify KEEPALIVE frames are exchanged and timeouts are detected when the peer stops responding.
+4. Enable lease; verify the client respects the request count and TTL, then resumes when a new lease is granted.
+5. Enable resume and briefly drop the transport within buffer limits; verify the client sends RESUME and receives RESUME_OK.
+6. Invalidate the resume token or let session state expire; verify the server rejects resume and the client can create a new session.
+7. Trigger an error on one stream; verify other independent streams are not closed unexpectedly.
+8. Verify logs and metrics do not leak tokens or authentication metadata.
 
-Các bài kiểm thử nên kiểm tra cả kết quả ở client lẫn trạng thái tài nguyên ở server: số session, số stream, buffer phát lại và subscription còn tồn tại sau reconnect.
+Tests should inspect both client outcomes and server resource state: session counts, stream counts, replay buffers, and remaining subscriptions after reconnect.
 
-## 11. Tóm tắt
+## 11. Summary
 
-SETUP khởi tạo RSocket session sau khi transport đã kết nối và thương lượng phiên bản, MIME type, keepalive cùng các khả năng tùy chọn. KEEPALIVE theo dõi khả năng giao tiếp của peer. LEASE giới hạn số request mới được khởi tạo trong một thời hạn. RESUME và RESUME_OK hỗ trợ tiếp tục một phiên cũ trên transport mới nếu token, trạng thái và dữ liệu phát lại vẫn còn hợp lệ. ERROR với stream ID bằng 0 báo lỗi cấp kết nối. Khi thiết kế ứng dụng Java và Spring Boot, cần kết hợp các frame này với timeout nghiệp vụ, backpressure, idempotency, bảo mật và quan sát vận hành.
+SETUP initializes an RSocket session after transport connection and negotiates version, MIME types, keepalive, and optional capabilities. KEEPALIVE monitors peer reachability. LEASE limits new requests initiated within a time window. RESUME and RESUME_OK support continuing a previous session over a new transport if the token, state, and replay data are still valid. ERROR with stream ID 0 reports a connection-level error. When designing Java and Spring Boot applications, combine these frames with business timeouts, backpressure, idempotency, security, and operational observability.

@@ -1,87 +1,87 @@
-# Phân biệt chỉnh template với sửa trực tiếp Application được sinh
+# Distinguishing Template Edits from Direct Edits to Generated Applications
 
-## Mục tiêu và tình huống mở đầu
+## Objectives and Opening Scenario
 
-Một kỹ sư mở Application `orders-dev`, đổi revision sang một nhánh hotfix và thấy lệnh cập nhật thành công. Một lúc sau, revision lại trở về giá trị cũ. Người khác tắt auto-sync trên Application con nhưng nó được bật lại. Những hiện tượng này thường xuất hiện khi Application đang được ApplicationSet quản lý.
+An engineer opens Application `orders-dev`, switches the revision to a hotfix branch, and sees the update command succeed. Moments later, the revision reverts to the old value. Someone else disables auto-sync on a child Application, only to see it turned back on. These symptoms commonly appear when an Application is managed by an ApplicationSet.
 
-Lệnh sửa thành công chứng minh API đã nhận một thay đổi live ở thời điểm đó. Nó chưa chứng minh thay đổi trở thành trạng thái mong muốn lâu dài. ApplicationSet có template và dữ liệu generator riêng; controller sẽ đối soát các Application được sinh với đầu ra mong muốn theo policy hiệu lực.
+The succeeding edit command proves the API accepted a live change at that moment. It does not prove the change became the durable desired state. ApplicationSet has its own template and generator data; the controller reconciles generated Applications against the desired output per its effective policy.
 
-Bài học thuộc phạm vi DEVOPS_ARGO_CD: Git là nguồn khai báo, Argo CD phân phối ứng dụng Kubernetes và đối soát liên tục. Mục tiêu là xác định đúng nơi sửa, tránh hai chủ thể tranh nhau một field và xử lý ngoại lệ mà vẫn giữ được khả năng kiểm toán.
+This lesson belongs to the DEVOPS_ARGO_CD scope: Git as the declarative source, Argo CD delivering Kubernetes applications and reconciling continuously. The goal is to find the right place to make edits, avoid two actors fighting over a field, and handle exceptions while preserving auditability.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Xác định một Application có được ApplicationSet quản lý hay không.
-- Phân biệt template chung, dữ liệu generator và Application live.
-- Chọn nơi sửa cho thay đổi toàn bộ tập hoặc một thành viên.
-- Giải thích vì sao sửa Application con có thể bị ghi lại.
-- Phân biệt policy quản lý Application với auto-sync workload.
-- Thiết kế ngoại lệ có chủ đích bằng ignore hoặc preserved metadata.
-- Kiểm tra giới hạn của ngoại lệ khi dùng nhiều source.
-- Đóng ngoại lệ và đưa quyền sở hữu field về nguồn khai báo rõ ràng.
+- Determine whether an Application is managed by an ApplicationSet.
+- Distinguish shared template, generator data, and live Application.
+- Choose where to edit for set-wide changes versus single-member changes.
+- Explain why editing a child Application can be overwritten.
+- Distinguish Application management policy from workload auto-sync.
+- Design intentional exceptions using ignore rules or preserved metadata.
+- Check limits of exceptions when using multiple sources.
+- Close exceptions and return field ownership to an explicit declarative source.
 
-Các ca lab là kỳ vọng cần kiểm chứng trên môi trường của người học. Bài không khẳng định đã chạy các lệnh trên cluster cụ thể.
+Lab cases are expectations to be verified in the learner's environment. This lesson does not claim to have run commands on a specific cluster.
 
-## 1. Xác định ai sở hữu trạng thái mong muốn
+## 1. Identify Who Owns the Desired State
 
-### 1.1. Ba lớp cấu hình cần tách
+### 1.1. Three Configuration Layers to Separate
 
 ~~~mermaid
 flowchart TB
-    A[Git hoặc công cụ quản lý ApplicationSet] --> B[ApplicationSet live]
-    C[Dữ liệu generator] --> B
-    B --> D[Template tạo Application mong muốn]
-    D --> E[Application live]
-    E --> F[Source workload]
-    F --> G[Tài nguyên Kubernetes live]
+    A[Git or tool managing ApplicationSet] --> B[Live ApplicationSet]
+    C[Generator data] --> B
+    B --> D[Template builds desired Application]
+    D --> E[Live Application]
+    E --> F[Workload source]
+    F --> G[Live Kubernetes resources]
 ~~~
 
-Có thể có nhiều tầng đối soát:
+There can be multiple reconciliation layers:
 
-1. Một Application quản trị hoặc công cụ khác duy trì ApplicationSet từ Git.
-2. ApplicationSet controller duy trì các Application con.
-3. Argo CD duy trì workload của từng Application khi sync.
+1. An administrative Application or another tool maintains the ApplicationSet from Git.
+2. The ApplicationSet controller maintains child Applications.
+3. Argo CD maintains each Application's workloads upon sync.
 
-Nếu sửa live ở tầng dưới mà không sửa nguồn sở hữu tầng trên, thay đổi có thể bị ghi lại.
+If you edit live at a lower layer without updating the owning source above it, the change can be overwritten.
 
-Ví dụ, sửa trực tiếp ApplicationSet trên cluster cũng có thể chỉ tồn tại tạm nếu parent Application quản trị đang tự đồng bộ manifest ApplicationSet từ Git. “Đã sửa parent” chưa đủ; cần sửa đúng nguồn khai báo được hệ thống quản lý.
+For example, editing an ApplicationSet directly on the cluster may also only persist temporarily if a parent administrative Application is syncing the ApplicationSet manifest from Git. "Already edited the parent" is not enough; you must edit the declarative source managed by the system.
 
-### 1.2. Kiểm tra quan hệ ownership
+### 1.2. Check Ownership Relationships
 
-Với quyền đọc phù hợp:
+With appropriate read permissions:
 
 ~~~bash
 kubectl --context platform-lab -n argocd get application orders-dev -o yaml
 ~~~
 
-Tìm `metadata.ownerReferences`, các nhãn liên quan và spec. Một owner reference có kind `ApplicationSet` chỉ ra quan hệ quản lý với parent trong cấu hình tương ứng.
+Look for `metadata.ownerReferences`, relevant labels, and `spec`. An owner reference with kind `ApplicationSet` indicates a management relationship with the parent in the corresponding configuration.
 
-Đọc tiếp ApplicationSet đó:
+Next, read that ApplicationSet:
 
 ~~~bash
 kubectl --context platform-lab -n argocd get applicationset orders-fleet -o yaml
 ~~~
 
-Không suy luận chỉ từ tên. Application có tên giống mẫu vẫn có thể được tạo độc lập; một ApplicationSet có tên khác vẫn có thể sinh ra nó.
+Do not infer from names alone. An Application with a pattern-like name can still have been created independently; an ApplicationSet with a different name can still have generated it.
 
-Owner reference cũng có vai trò trong vòng đời, không phải toàn bộ cơ chế phân quyền. Xóa owner reference không phải cách chuẩn để “cho phép sửa tạm” một Application.
+Owner references also play a lifecycle role, not the entire access-control mechanism. Deleting an owner reference is not a standard way to "temporarily allow editing" an Application.
 
-### 1.3. Preview là đầu ra khai báo, live có thể khác
+### 1.3. Preview Is Declarative Output; Live May Differ
 
-Để biết parent hiện tại muốn sinh gì:
+To see what the current parent wants to generate:
 
 ~~~bash
 argocd appset generate orders-fleet.yaml --argocd-context lab -o yaml
 ~~~
 
-So sánh output với Application live. Preview cần kết nối và quyền phù hợp theo CLI/server; nó không phải bằng chứng workload đã được áp dụng. [Tham chiếu appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/).
+Compare the output against the live Application. Preview requires connectivity and permissions matching the CLI/server; it is not proof that workloads have been applied. [appset generate reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/).
 
-Nếu có ignore hoặc policy chặn update, Application live có thể cố ý khác đầu ra template. Báo cáo phải ghi cả hai trạng thái thay vì coi preview là bản chụp live.
+If ignore rules or update-blocking policies are active, the live Application may intentionally differ from template output. Reports must capture both states rather than treating preview as a live snapshot.
 
-## 2. Chỉnh template thay đổi phần chung
+## 2. Editing the Template Changes the Shared Part
 
-### 2.1. Template là quy tắc tạo Application
+### 2.1. The Template Is the Rule for Creating Applications
 
-Ví dụ:
+Example:
 
 ~~~yaml
 template:
@@ -100,35 +100,35 @@ template:
       namespace: '{{.namespace}}'
 ~~~
 
-Thay một field cố định trong template có thể ảnh hưởng mọi Application sử dụng field đó.
+Changing a fixed field in the template can affect every Application using that field.
 
-Ví dụ, thêm annotation chung vào `template.metadata.annotations` có thể cập nhật metadata của cả tập. Đổi `source.path` chung có thể chuyển nguồn workload của mọi thành viên.
+For example, adding a shared annotation to `template.metadata.annotations` can update metadata across the whole set. Changing the shared `source.path` can switch the workload source of every member.
 
-Do đó, review template cần nhìn danh sách Application chịu ảnh hưởng. Số dòng YAML nhỏ không phản ánh mức tác động.
+Therefore, template reviews must look at the list of affected Applications. A small YAML diff does not reflect the blast radius.
 
-### 2.2. Không phải mọi giá trị đều đến từ template cấp cao nhất
+### 2.2. Not Every Value Comes from the Top-Level Template
 
-ApplicationSet có thể có template tại generator, dữ liệu kết hợp hoặc patch. Template ở cấp generator có thể ghi đè những field tương ứng của template chung. [Thứ tự ưu tiên template trong generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Template/#generator-templates).
+An ApplicationSet can have generator-level templates, merged data, or patches. A generator-level template can override corresponding fields from the shared template. [Template precedence in generators](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Template/#generator-templates).
 
-Nếu sửa `spec.template` mà một Application không thay đổi, cần kiểm tra nguồn override trước khi kết luận controller không chạy.
+If you edit `spec.template` and an Application does not change, check override sources before concluding the controller is not running.
 
-Quy trình điều tra nên lần theo:
+Investigation should trace backwards:
 
 ~~~text
-Field ở Application live
-  ← Field trong Application đầu ra
+Field on live Application
+  ← Field in output Application
   ← Template/override/patch
-  ← Tham số generator
-  ← Nguồn dữ liệu và revision
+  ← Generator parameters
+  ← Data source and revision
 ~~~
 
-Không sửa nhiều tầng cùng lúc để “cho chắc”, vì như vậy khó biết tầng nào thật sự sở hữu field.
+Do not edit multiple layers at once "just to be sure", as that obscures which layer actually owns the field.
 
-## 3. Chỉnh dữ liệu generator thay đổi một thành viên
+## 3. Editing Generator Data Changes One Member
 
-### 3.1. Tham số hóa phần khác nhau có chủ đích
+### 3.1. Parameterize Intentional Differences
 
-Với List:
+With List:
 
 ~~~yaml
 generators:
@@ -142,7 +142,7 @@ generators:
           revision: main
 ~~~
 
-Template dùng `targetRevision: '{{.revision}}'`. Muốn chỉ dev dùng `hotfix-lab`, thay revision của phần tử dev:
+The template uses `targetRevision: '{{.revision}}'`. To make only dev use `hotfix-lab`, change the revision of the dev element:
 
 ~~~yaml
 - env: dev
@@ -150,78 +150,78 @@ Template dùng `targetRevision: '{{.revision}}'`. Muốn chỉ dev dùng `hotfix
   revision: hotfix-lab
 ~~~
 
-Đây là thay đổi trạng thái mong muốn của một thành viên, không phải ngoại lệ ẩn trên output.
+This is a desired-state change for one member, not a hidden exception on the output.
 
-Nếu dùng Git file generator, nơi sửa tương ứng có thể là file dữ liệu được generator đọc. Nếu dùng cluster generator, cần hiểu tham số đến từ metadata cluster nào và ai quản lý metadata đó.
+If using the Git file generator, the corresponding edit site may be the data file read by the generator. If using the cluster generator, understand which cluster metadata the parameter comes from and who manages that metadata.
 
-### 3.2. Tham số hóa không tự làm dữ liệu an toàn
+### 3.2. Parameterization Does Not Make Data Safe by Itself
 
-Nếu cho dữ liệu chọn project, cluster hoặc repository, người sửa dữ liệu có thể có ảnh hưởng lớn hơn một thay đổi revision.
+If data is allowed to choose project, cluster, or repository, whoever edits the data can exert much greater influence than a revision change.
 
-Cần giữ những ranh giới nhạy cảm cố định hoặc kiểm tra bằng policy và review phù hợp. Không thêm mọi field vào inventory chỉ để người dùng tránh sửa template.
+Keep sensitive boundaries fixed or guard them with appropriate policies and reviews. Do not move every field into the inventory solely so users can avoid editing the template.
 
-### 3.3. Đổi key định danh khác với đổi thuộc tính
+### 3.3. Changing an Identity Key Differs from Changing an Attribute
 
-Nếu tên Application là `orders-{{.env}}`, đổi `env: test` thành `env: qa` làm thay tên đầu ra. Tùy policy, controller có thể tạo `orders-qa` và loại bỏ `orders-test`.
+If Application names are `orders-{{.env}}`, changing `env: test` to `env: qa` changes the output name. Depending on policy, the controller may create `orders-qa` and remove `orders-test`.
 
-Đây không phải cập nhật revision tại chỗ. Review cần phân biệt:
+This is not an in-place revision update. Reviews must distinguish:
 
-- Sửa thuộc tính của thành viên giữ nguyên định danh.
-- Thêm thành viên mới.
-- Loại bỏ thành viên.
-- Đổi thuật toán định danh dẫn tới thay tập.
+- Editing a member's attributes while keeping identity unchanged.
+- Adding a new member.
+- Removing a member.
+- Changing the identity algorithm, causing set replacement.
 
-Không dùng đổi tên để thử việc controller có cập nhật hay không trên ứng dụng chứa dữ liệu thật.
+Do not use a rename to test whether the controller updates on applications holding real data.
 
-## 4. Sửa trực tiếp Application là thay trạng thái live
+## 4. Editing an Application Directly Changes Live State
 
-### 4.1. Cập nhật được nhận không có nghĩa được giữ lại
+### 4.1. Accepted Updates Are Not Guaranteed to Stick
 
-Có thể sửa Application qua UI, CLI Argo CD hoặc Kubernetes API nếu có quyền tương ứng. Trong cả ba trường hợp, nếu thay field do ApplicationSet quản lý thì controller có thể đưa nó về đầu ra mong muốn.
+You can edit an Application via UI, Argo CD CLI, or Kubernetes API if you have corresponding permissions. In all three cases, if you change a field managed by ApplicationSet, the controller can revert it to the desired output.
 
-ApplicationSet controller duy trì Application; việc triển khai Deployment, Service hay ConfigMap thuộc luồng Argo CD phía sau. [Vai trò ApplicationSet controller](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Argo-CD-Integration/).
+The ApplicationSet controller maintains Applications; deploying Deployments, Services, or ConfigMaps belongs to the Argo CD pipeline downstream. [Role of the ApplicationSet controller](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Argo-CD-Integration/).
 
-Ví dụ:
+Example:
 
 ~~~text
-Template/generator muốn revision main.
-Người dùng đổi child thành hotfix-lab.
-API nhận thay đổi.
-ApplicationSet reconcile và update được phép.
-Child trở lại main.
+Template/generator wants revision main.
+User changes child to hotfix-lab.
+API accepts the change.
+ApplicationSet reconciles and updates are allowed.
+Child returns to main.
 ~~~
 
-Thay đổi live vẫn có thể có tác động trong khoảng thời gian trước khi bị ghi lại, đặc biệt nếu child bật auto-sync hoặc có người gửi manual sync. Vì vậy, không gọi sửa con là “không có tác dụng” theo nghĩa tuyệt đối.
+The live edit can still have effects in the window before it is overwritten, especially if the child has auto-sync enabled or someone triggers a manual sync. Therefore, do not call editing a child "a complete no-op".
 
-### 4.2. Không phải mọi metadata đều bị xử lý như spec
+### 4.2. Not All Metadata Is Handled Like Spec
 
-Một số annotation được hệ thống bảo toàn; người vận hành cũng có thể cấu hình preserved fields hoặc ignore có chủ đích.
+Some annotations are preserved by the system; operators can also configure preserved fields or intentional ignores.
 
-Vì thế, không nên nói “mọi byte của Application luôn được chép lại từ template”. Status, metadata hệ thống, field bảo toàn và ngoại lệ có cơ chế riêng.
+Thus, you should not claim "every byte of an Application is always copied verbatim from the template". Status, system metadata, preserved fields, and exceptions have their own handling.
 
-Khi muốn kiểm chứng ownership, chọn một field rõ ràng như `spec.source.targetRevision` ở single-source Application, không dùng một annotation refresh vốn có hành vi đặc biệt.
+When verifying ownership, pick an unambiguous field such as `spec.source.targetRevision` on a single-source Application, not a refresh annotation that has special behavior.
 
-### 4.3. Quyền update không thay nguồn sở hữu
+### 4.3. Update Permission Does Not Change Ownership Source
 
-Một người có quyền update Application có thể gửi thay đổi, nhưng không tự thay policy của ApplicationSet. Ngược lại, việc controller sẽ sửa lại không phải biện pháp thay thế RBAC.
+Someone with Application update permission can submit an edit, which does not change ApplicationSet's policy. Conversely, the fact that the controller will revert it is not a replacement for RBAC.
 
-Nếu trường không nên được người dùng sửa trực tiếp, phải giới hạn đường API/Kubernetes phù hợp. Đừng dựa vào việc “controller sẽ trả về sau vài giây” để bảo vệ destination hoặc source nhạy cảm. [Argo CD RBAC](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/).
+If a field should not be edited directly by users, restrict the appropriate API/Kubernetes path. Do not rely on "the controller will put it back in a few seconds" to protect sensitive destinations or sources. [Argo CD RBAC](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/).
 
-## 5. Hai loại drift và hai loại syncPolicy
+## 5. Two Kinds of Drift and Two Kinds of syncPolicy
 
-### 5.1. Drift của Application khác drift workload
+### 5.1. Application Drift Differs from Workload Drift
 
-| Khác biệt | Ví dụ | Chủ thể thường xử lý |
+| Discrepancy | Example | Typical handling actor |
 |---|---|---|
-| Application khác đầu ra ApplicationSet | Child revision bị sửa tay | ApplicationSet controller theo policy |
-| Workload khác source của Application | ConfigMap live bị sửa | Argo CD sync/self-heal theo policy |
-| ApplicationSet live khác Git quản trị | Parent bị sửa trực tiếp | Cơ chế quản lý parent từ Git |
+| Application differs from ApplicationSet output | Child revision manually edited | ApplicationSet controller per policy |
+| Workload differs from Application source | Live ConfigMap modified | Argo CD sync/self-heal per policy |
+| Live ApplicationSet differs from governance Git | Parent edited directly | Parent Git management mechanism |
 
-Tắt self-heal workload không ngăn ApplicationSet ghi lại spec Application. Chặn ApplicationSet update cũng không tự dừng workload controller, một manual sync hoặc thao tác đang chạy.
+Disabling workload self-heal does not stop ApplicationSet from overwriting the Application spec. Blocking ApplicationSet updates also does not automatically stop the workload controller, a manual sync, or an in-progress operation.
 
-### 5.2. Policy quản lý Application
+### 5.2. Application Management Policy
 
-Ở tầng ApplicationSet:
+At the ApplicationSet layer:
 
 ~~~yaml
 spec:
@@ -229,22 +229,22 @@ spec:
     applicationsSync: create-update
 ~~~
 
-Các policy thường gặp:
+Common policies:
 
-| Policy | Tạo Application | Cập nhật Application | Xóa do tập đầu ra thay đổi |
+| Policy | Create Application | Update Application | Delete when generated set changes |
 |---|---|---|---|
-| `sync` | Có | Có | Có |
-| `create-only` | Có | Không | Không |
-| `create-update` | Có | Có | Không |
-| `create-delete` | Có | Không | Có |
+| `sync` | Yes | Yes | Yes |
+| `create-only` | Yes | No | No |
+| `create-update` | Yes | Yes | No |
+| `create-delete` | Yes | No | Yes |
 
-Bảng mô tả hành vi đối soát của ApplicationSet controller. Nó không bảo đảm chặn mọi đường xóa qua owner reference khi parent bị xóa và không phải quyền API của người dùng.
+This table describes the ApplicationSet controller's reconciliation behavior. It does not guarantee blocking all deletion paths via owner references when the parent is deleted, and it is not a user API permission.
 
-Policy toàn cục, cờ controller và cơ chế cho phép override theo ApplicationSet có thể quyết định giá trị hiệu lực. Không chỉ thêm field vào YAML rồi mặc định hệ thống đã dùng nó. [Kiểm soát sửa đổi Application](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
+Global policy, controller flags, and per-ApplicationSet override settings can determine the effective value. Do not merely put a field in YAML and assume the system uses it. [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
 
-### 5.3. Auto-sync thuộc Application con
+### 5.3. Auto-Sync Belongs to the Child Application
 
-Ở template child:
+In the child template:
 
 ~~~yaml
 spec:
@@ -255,19 +255,19 @@ spec:
           enabled: false
 ~~~
 
-Đây là giá trị được đưa vào Application để điều khiển tự động sync workload trong các phiên bản hỗ trợ field `enabled`.
+This value is placed on the Application to control automated workload syncing in versions supporting the `enabled` field.
 
-`enabled: false` khác với `enabled: null` hoặc chỉ có `automated: {}`. Cần đối chiếu phiên bản CRD/controller; không dựa vào một field mà bản cũ có thể chưa hỗ trợ. [Automated sync policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
+`enabled: false` differs from `enabled: null` or only having `automated: {}`. Check CRD/controller versions; do not rely on a field older versions may not support. [Automated sync policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
 
-Nếu template vẫn khai báo enabled true, sửa enabled false ở child có thể bị ApplicationSet ghi lại. Muốn tạm dừng bền qua reconciliation, sửa nguồn sở hữu hoặc có ngoại lệ được cấu hình rõ.
+If the template still declares `enabled: true`, setting `enabled: false` on the child can be overwritten by ApplicationSet. To pause durably across reconciliations, edit the owning source or configure an explicit exception.
 
-Dù đã tắt auto-sync, manual sync hoặc operation đã được chấp nhận trước đó vẫn cần đánh giá riêng. Đây không phải nút dừng mọi tác động ngay lập tức.
+Even with auto-sync disabled, manual syncs or previously accepted operations must still be evaluated separately. This is not an instant stop button for all effects.
 
-## 6. Ngoại lệ với ignoreApplicationDifferences
+## 6. Exceptions with ignoreApplicationDifferences
 
-### 6.1. Bỏ qua một field của một Application cụ thể
+### 6.1. Ignoring a Field on a Specific Application
 
-Ví dụ cho phép tạm thay revision của `orders-dev`:
+Example allowing temporary revision override on `orders-dev`:
 
 ~~~yaml
 spec:
@@ -277,46 +277,46 @@ spec:
         - /spec/source/targetRevision
 ~~~
 
-Khi cấu hình khớp và cơ chế hoạt động theo phiên bản, ApplicationSet không dùng khác biệt ở field đó để đưa child về revision template theo cách đối soát tương ứng.
+When the configuration matches and works per version, ApplicationSet does not use differences in that field to reset the child to the template revision under that reconciliation mechanism.
 
-Không có `name` thường làm rule áp dụng rộng hơn cho các Application được quản lý. Vì vậy, ưu tiên scope rõ khi nhu cầu chỉ thuộc một ứng dụng.
+Omitting `name` typically makes the rule apply more broadly across managed Applications. Therefore, prefer explicit scoping when the need belongs to a single application.
 
-Ignore không sửa nội dung source và không tự cấp quyền update. Người thực hiện vẫn cần quyền API/Kubernetes để đổi field; AppProject và các ràng buộc khác vẫn áp dụng.
+Ignore does not edit source contents and does not grant update permissions. Actors still need API/Kubernetes permissions to change the field; AppProject and other constraints still apply.
 
-### 6.2. Ngoại lệ là thay đổi hợp đồng sở hữu
+### 6.2. An Exception Alters the Ownership Contract
 
-Trước ignore:
-
-~~~text
-Revision của child do template/generator quyết định.
-~~~
-
-Trong thời gian ignore:
+Before ignore:
 
 ~~~text
-Field live có thể được người hoặc cơ chế được giao quản lý.
-Template không còn là nguồn duy nhất giải thích giá trị live của field.
+Child's revision is determined by template/generator.
 ~~~
 
-Do đó, ngoại lệ cần có người sở hữu, lý do, giá trị được phép, thời hạn và cách kết thúc. Nếu không, revision live trở thành cấu hình khó truy vết.
+While ignore is active:
 
-Một commit parent ghi main nhưng child live chạy hotfix không nhất thiết là lỗi controller khi ignore đang hoạt động. Báo cáo phải nêu ngoại lệ thay vì che khác biệt.
+~~~text
+Live field may be managed by an authorized person or mechanism.
+Template is no longer the sole source explaining the field's live value.
+~~~
 
-### 6.3. Ba cơ chế ignore dễ nhầm
+Hence, an exception needs an owner, reason, permitted values, expiration, and closure plan. Otherwise, live revisions become hard-to-trace configuration.
 
-| Cơ chế | Đối tượng so sánh |
+A parent commit saying `main` while a live child runs `hotfix` is not necessarily a controller bug when ignore is active. Reports must state the exception rather than hiding the discrepancy.
+
+### 6.3. Three Easily Confused Ignore Mechanisms
+
+| Mechanism | Compared objects |
 |---|---|
-| `ApplicationSet.spec.ignoreApplicationDifferences` | Application đầu ra và Application live |
-| `Application.spec.ignoreDifferences` | Manifest workload mong muốn và tài nguyên workload live |
-| `RespectIgnoreDifferences=true` | Cách sync xử lý phần ignoreDifferences ở tầng workload |
+| `ApplicationSet.spec.ignoreApplicationDifferences` | Output Application and live Application |
+| `Application.spec.ignoreDifferences` | Desired workload manifest and live workload resource |
+| `RespectIgnoreDifferences=true` | How sync handles `ignoreDifferences` at the workload layer |
 
-Cấu hình `ignoreDifferences` trong child không tự ngăn ApplicationSet ghi lại revision của chính child. Ngược lại, ignoreApplicationDifferences không tự ngăn Argo CD thay Deployment.
+Configuring `ignoreDifferences` inside a child does not stop ApplicationSet from overwriting that child's revision. Conversely, `ignoreApplicationDifferences` does not stop Argo CD from modifying a Deployment.
 
-Tài liệu diff và sync option mô tả các cơ chế ở tầng Application/workload; cần phân biệt với ignore của ApplicationSet. [Diff customization](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/), [sync options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/).
+Diff and sync option docs describe mechanisms at the Application/workload layer; distinguish them from ApplicationSet's ignore. [Diff customization](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/), [sync options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/).
 
-### 6.4. Giới hạn quan trọng khi field nằm trong list
+### 6.4. Important Limit When Fields Sit Inside a List
 
-Với multi-source:
+With multi-source:
 
 ~~~yaml
 spec:
@@ -329,7 +329,7 @@ spec:
       ref: values
 ~~~
 
-Có thể dùng JQ để chọn revision một source:
+You can use JQ to target one source's revision:
 
 ~~~yaml
 spec:
@@ -339,15 +339,15 @@ spec:
         - .spec.sources[] | select(.repoURL == "https://git.example.com/team/chart.git").targetRevision
 ~~~
 
-Nhưng trong cơ chế MergePatch được tài liệu mô tả, cập nhật list có thể thay toàn bộ list. Một thay đổi ở source khác hoặc field khác trong `sources` có thể làm revision đang ignore bị đưa về giá trị template.
+However, under the documented MergePatch behavior, updating a list can replace the entire list. A change in another source or another field inside `sources` can reset the ignored revision back to the template value.
 
-Không gọi ignore một phần tử list là khóa bảo toàn độc lập cho source đó. Cần kiểm tra cả trường hợp “chỉ field bị ignore thay đổi” và “một field không bị ignore trong cùng list cũng thay đổi”.
+Do not call ignoring a list item an independent lock preserving that source. Test both "only the ignored field changed" and "a non-ignored field in the same list also changed".
 
-Nếu đây là điều kiện quan trọng cho vận hành, chọn thiết kế hoặc quy trình tránh phụ thuộc vào giả định merge từng phần tử; đối chiếu lại hành vi khi nâng cấp.
+If this is critical operationally, choose designs or workflows that do not depend on partial list-element merging assumptions; re-verify behavior on upgrades.
 
-## 7. Preserved metadata và ngoại lệ có phạm vi nhỏ
+## 7. Preserved Metadata and Narrow-Scope Exceptions
 
-Đối với annotation hoặc label do công cụ khác quản lý, có thể khai báo preserved fields theo khả năng phiên bản:
+For annotations or labels managed by another tool, you can declare preserved fields per version support:
 
 ~~~yaml
 spec:
@@ -358,19 +358,19 @@ spec:
       - ops.example.com/maintenance
 ~~~
 
-Đây là lựa chọn khác với bỏ qua toàn bộ spec Application. Dùng khi hợp đồng yêu cầu một chủ thể khác duy trì đúng các key metadata đó.
+This differs from ignoring the entire Application spec. Use it when the contract requires another actor to maintain those specific metadata keys.
 
-Cần kiểm tra cả cấu hình preserved toàn cục của controller nếu có. Đừng dùng một annotation có tên nhạy cảm làm thử nghiệm rồi mặc định hành vi giống mọi annotation khác.
+Check global controller preserved settings too if any exist. Do not use a security-sensitive annotation name as a test and assume all annotations behave identically.
 
-Preserved metadata không tự biến người sửa nhãn thành người được phép đổi source hoặc destination. Tuy nhiên, nếu hệ thống khác dùng nhãn đó để cấp ngoại lệ, nhãn lại có tác động bảo mật và phải được bảo vệ tương ứng.
+Preserved metadata does not turn a label editor into someone allowed to change source or destination. However, if another system uses that label to grant exceptions, the label carries security impact and must be protected accordingly.
 
-## 8. Lab: quan sát child bị ghi lại và ngoại lệ có chủ đích
+## 8. Lab: Observing Child Overwrites and Intentional Exceptions
 
-### 8.1. Chuẩn bị
+### 8.1. Setup
 
-Dùng một Argo CD lab riêng với context Kubernetes `platform-lab` và Argo CD context `lab`. Ví dụ đặt CR ở namespace `argocd`.
+Use a separate Argo CD lab with Kubernetes context `platform-lab` and Argo CD context `lab`. Examples place CRs in the `argocd` namespace.
 
-Chuẩn bị repository thật thay URL placeholder, có:
+Prepare a real repository replacing the placeholder URL, containing:
 
 ~~~text
 main:
@@ -380,7 +380,7 @@ hotfix-lab:
   demo/config/configmap.yaml
 ~~~
 
-Hai revision đều chứa ConfigMap vô hại:
+Both revisions contain a harmless ConfigMap:
 
 ~~~yaml
 apiVersion: v1
@@ -391,13 +391,13 @@ data:
   message: "lab-only"
 ~~~
 
-Không cần nội dung hai nhánh khác nhau để đo ownership của revision. Source hợp lệ giúp tránh nhầm lỗi nhánh không tồn tại với hành vi reconciliation.
+The two branches do not need different contents to measure revision ownership. Valid sources prevent confusing a missing-branch error with reconciliation behavior.
 
-Tạo trước hai namespace `orders-dev` và `orders-test`. AppProject `orders-lab` cần cho phép đúng repository, cluster lab và hai namespace, cùng loại ConfigMap. Không cho phép namespace quản trị chỉ để hoàn thành lab.
+Pre-create two namespaces `orders-dev` and `orders-test`. AppProject `orders-lab` must allow the exact repository, lab cluster, both namespaces, and ConfigMap kind. Do not allow administrative namespaces just to complete the lab.
 
-### 8.2. Parent mẫu
+### 8.2. Sample Parent
 
-Lưu `orders-fleet.yaml`:
+Save `orders-fleet.yaml`:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -438,13 +438,13 @@ spec:
         namespace: '{{.namespace}}'
 ~~~
 
-Mẫu không bật child auto-sync. Trước khi bắt đầu, kiểm tra controller lab cho phép update Application và không có ignore/preserved rule khác ảnh hưởng field thử.
+The sample does not enable child auto-sync. Before starting, verify the lab controller allows updating Applications and has no other ignore/preserved rules affecting the test field.
 
-Nếu policy hiện tại là create-only hoặc controller đang dry-run, bài thử “sửa con bị trả về” sẽ không có cùng kỳ vọng. Ghi lại điều kiện đó trước khi thử, không sửa policy toàn hệ thống đang dùng chung chỉ để tạo kết quả mong muốn.
+If the current policy is `create-only` or the controller is in `dry-run`, the "edit child and see it revert" test will not produce the same expectation. Record that condition before testing; do not edit global policy on a shared system just to produce the desired result.
 
-### 8.3. Preview và tạo parent
+### 8.3. Preview and Create Parent
 
-Sau khi thay URL và chuẩn bị project:
+After replacing the URL and preparing the project:
 
 ~~~bash
 argocd appset generate orders-fleet.yaml --argocd-context lab -o yaml
@@ -454,9 +454,9 @@ kubectl --context platform-lab apply -f orders-fleet.yaml
 kubectl --context platform-lab -n argocd get applications -l app.kubernetes.io/part-of=orders-fleet
 ~~~
 
-Kỳ vọng có `orders-dev` và `orders-test`, cùng revision `main`.
+Expect `orders-dev` and `orders-test`, both on revision `main`.
 
-Đọc child:
+Inspect children:
 
 ~~~bash
 kubectl --context platform-lab -n argocd get application orders-dev -o yaml
@@ -464,68 +464,68 @@ kubectl --context platform-lab -n argocd get application orders-dev -o yaml
 kubectl --context platform-lab -n argocd get application orders-test -o yaml
 ~~~
 
-Xác nhận owner reference và field thử. Không cần manual sync workload để kiểm tra metadata/spec Application trong phần này.
+Confirm owner references and the test field. No manual workload sync is needed to test Application metadata/spec in this section.
 
-### 8.4. Thử A: sửa template chung
+### 8.4. Test A: Edit Shared Template
 
-Đổi annotation trong template:
+Change the annotation in the template:
 
 ~~~yaml
 lab.example.com/template-version: v2
 ~~~
 
-Áp dụng lại file parent và chờ controller xử lý. Kỳ vọng cả hai child được cập nhật annotation v2 nếu không có rule bảo toàn khác.
+Re-apply the parent file and wait for the controller to process. Expect both children to update to annotation `v2` if no other preservation rules apply.
 
-Đây là thay đổi metadata Application, không tự thay annotation ConfigMap workload.
+This is an Application metadata change; it does not automatically change ConfigMap workload annotations.
 
-Ghi lại hai child và revision parent. Một ca chỉ thành công ở dev chưa chứng minh template chung đã được áp dụng đầy đủ cho test.
+Record both children and the parent revision. Succeeding only on dev does not prove the shared template was fully applied to test.
 
-### 8.5. Thử B: sửa trực tiếp child
+### 8.5. Test B: Edit Child Directly
 
-Trên Bash, gửi patch tới đúng child lab:
+In Bash, patch the exact lab child:
 
 ~~~bash
 kubectl --context platform-lab -n argocd patch application orders-dev --type merge -p '{"spec":{"source":{"targetRevision":"hotfix-lab"}}}'
 ~~~
 
-Đọc lại revision để thấy API đã nhận. Sau đó quan sát quá trình đối soát:
+Read back the revision to verify the API accepted it. Then watch reconciliation:
 
 ~~~bash
 kubectl --context platform-lab -n argocd get application orders-dev -w
 ~~~
 
-Lệnh watch là chế độ quan sát; dừng khi đã thu được bằng chứng. Đọc YAML hoặc output tùy chọn để kiểm tra field revision, vì bảng mặc định không nhất thiết hiện nó.
+The watch command is an observation mode; stop it once you collect evidence. Read YAML or custom output to inspect the revision field, because default table columns may not display it.
 
-Kỳ vọng field trở lại main khi ApplicationSet reconciliation và update xảy ra. Thời gian không phải cam kết cố định; không kết luận từ một lần đọc quá sớm.
+Expect the field to return to `main` when ApplicationSet reconciliation and update run. Timing is not a fixed SLA; do not conclude from an overly early read.
 
-Nếu cần yêu cầu làm mới theo tính năng phiên bản:
+If you need to request a refresh per version capability:
 
 ~~~bash
 kubectl --context platform-lab -n argocd annotate applicationset orders-fleet argocd.argoproj.io/application-set-refresh=true --overwrite
 ~~~
 
-Annotation refresh yêu cầu parent được xử lý lại theo cơ chế hỗ trợ; nó không phải một manual sync workload. [ApplicationSet refresh annotation](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/#the-argocdargoprojioapplication-set-refresh-annotation).
+The refresh annotation requests re-processing of the parent per supported mechanism; it is not a manual workload sync. [ApplicationSet refresh annotation](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/#the-argocdargoprojioapplication-set-refresh-annotation).
 
-Không thực hiện patch revision kiểu này trên ứng dụng production đang auto-sync để làm thử nghiệm. Field có thể gây tác động trước khi bị ghi lại.
+Do not perform this kind of revision patch on a production application with auto-sync enabled as an experiment. The field can trigger effects before being overwritten.
 
-### 8.6. Thử C: sửa đúng dữ liệu generator
+### 8.6. Test C: Edit Generator Data Properly
 
-Đổi revision của phần tử dev trong file parent thành hotfix-lab, giữ test là main, preview rồi áp dụng.
+Change the dev element's revision in the parent file to `hotfix-lab`, keep test at `main`, preview, and apply.
 
-Kỳ vọng:
+Expect:
 
 ~~~text
 orders-dev:  hotfix-lab
 orders-test: main
 ~~~
 
-Sau nhiều lần đối soát, dev vẫn có hotfix-lab vì nó đã là đầu ra mong muốn.
+Across multiple reconciliations, dev keeps `hotfix-lab` because it is now the desired output.
 
-Đây là cách phù hợp để biểu diễn một khác biệt có chủ đích lâu dài. Khi hoàn tất ca, đưa dữ liệu về main hoặc giữ revision được lựa chọn theo mục tiêu lab và ghi rõ trạng thái.
+This is the proper way to represent an intentional durable difference. When done with the test, return the data to `main` or keep the chosen revision per lab goal and document the state.
 
-### 8.7. Thử D: ngoại lệ có scope name
+### 8.7. Test D: Name-Scoped Exception
 
-Trước tiên đưa cả hai revision trong dữ liệu về main. Thêm:
+First return both revisions in the data to `main`. Add:
 
 ~~~yaml
 spec:
@@ -535,40 +535,40 @@ spec:
         - /spec/source/targetRevision
 ~~~
 
-Đây là đoạn bổ sung vào spec hiện có, không phải manifest thay thế toàn bộ.
+This is an addition to the existing spec, not a complete replacement manifest.
 
-Áp dụng parent, xác nhận rule live, rồi patch `orders-dev` thành hotfix-lab như thử B. Yêu cầu refresh/quan sát reconciliation và kiểm tra revision.
+Apply the parent, confirm the live rule, and then patch `orders-dev` to `hotfix-lab` as in Test B. Request refresh/observe reconciliation and check the revision.
 
-Kỳ vọng với single-source field trong cấu hình lab: revision dev được giữ theo ngoại lệ. Sửa child test theo cùng cách phải vẫn bị đưa về main, vì rule chỉ nhắm dev.
+Expected for a single-source field in this lab setup: dev's revision is preserved under the exception. Editing the test child the same way must still revert it to `main`, because the rule only targets dev.
 
-Tiếp theo đổi annotation template-version sang v3 để tạo một cập nhật không bị ignore. Kiểm tra dev nhận annotation mới và revision vẫn đúng hành vi ignore của phiên bản. Ca này mạnh hơn việc chỉ đọc child ngay sau patch.
+Next, change annotation `template-version` to `v3` to trigger a non-ignored update. Verify dev receives the new annotation while the revision still matches your version's ignore behavior. This test is stronger than just reading the child immediately after patching.
 
-### 8.8. Đóng ngoại lệ
+### 8.8. Close the Exception
 
-Quyết định trạng thái revision cuối cùng trước khi xóa rule:
+Decide the final revision state before deleting the rule:
 
-- Nếu hotfix là trạng thái cần giữ, cập nhật dữ liệu generator để khai báo hotfix.
-- Nếu quay về main, giữ dữ liệu main rồi loại bỏ ignore theo kế hoạch.
+- If `hotfix` is the state to keep, update generator data to declare `hotfix`.
+- If returning to `main`, keep `main` in data and remove the ignore rule as planned.
 
-Sau khi bỏ rule, refresh và đọc lại child. Kỳ vọng field trở về quyền quản lý của template/generator theo policy.
+After removing the rule, refresh and re-read the child. Expect the field to return to template/generator ownership per policy.
 
-Bỏ ignore khi child auto-sync đang bật có thể dẫn tới workload thay đổi theo revision mới. Trong lab chính auto-sync chưa bật, nhưng quy trình thực tế phải đánh giá tác động đó trước khi đóng ngoại lệ.
+Removing an ignore rule while child auto-sync is enabled can cause workloads to change to the new revision. In the main lab auto-sync is off, yet real workflows must evaluate that impact before closing an exception.
 
-## 9. Tạm dừng auto-sync đúng tầng
+## 9. Pausing Auto-Sync at the Right Layer
 
-Một tình huống phổ biến là cần tạm dừng tự động đồng bộ cho riêng một Application.
+A common scenario is needing to temporarily pause automated syncing for a single Application.
 
-Có hai hướng:
+There are two approaches:
 
-### 9.1. Khai báo trạng thái dừng trong nguồn sở hữu
+### 9.1. Declare the Paused State in the Owning Source
 
-Nếu mọi thành viên cùng dừng, sửa child sync policy trong template. Nếu chỉ một thành viên cần dừng, biểu diễn khác biệt bằng thiết kế template/dữ liệu hoặc nhóm ApplicationSet phù hợp với phiên bản và kiểu field.
+If all members pause together, edit child sync policy in the template. If only one member needs to pause, represent the difference via template/data design or ApplicationSet grouping compatible with your version and field types.
 
-Không đưa chuỗi Go Template vào field boolean một cách tùy tiện. Các field boolean/object cần cơ chế khai báo đúng schema.
+Do not stuff Go Template strings into boolean fields arbitrarily. Boolean/object fields require schema-valid declaration mechanisms.
 
-### 9.2. Cho phép một ngoại lệ live hẹp
+### 9.2. Allow a Narrow Live Exception
 
-Với phiên bản hỗ trợ field enabled, có thể thiết kế rule theo field cụ thể:
+On versions supporting the `enabled` field, you can design a field-specific rule:
 
 ~~~yaml
 spec:
@@ -578,26 +578,26 @@ spec:
         - /spec/syncPolicy/automated/enabled
 ~~~
 
-Sau khi xác minh cấu trúc hiện có và hành vi patch, người được giao quyền có thể đổi enabled của child. Nếu thay toàn bộ automated object hoặc xóa nó, rule hẹp này chưa chắc bao phủ thay đổi đó.
+After verifying existing structure and patch behavior, an authorized person can toggle `enabled` on the child. If replacing or deleting the entire `automated` object, this narrow rule might not cover that change.
 
-Không bỏ qua cả `/spec/syncPolicy` chỉ để cho phép một công tắc nhỏ mà không đánh giá các field khác cũng mất sự quản lý. Tài liệu có ví dụ rộng hơn, nhưng phạm vi ngoại lệ của tổ chức phải theo nhu cầu thực tế.
+Do not ignore all of `/spec/syncPolicy` just to permit one small toggle without evaluating all the other fields that lose management. Docs show broader examples, but an organization's exception scope must match real needs.
 
-Đối với bản cũ chưa hỗ trợ enabled, chọn cơ chế phù hợp theo release. Đừng để một field bị prune hoặc không được controller hiểu tạo cảm giác auto-sync đã tắt.
+For older versions not supporting `enabled`, pick a release-appropriate mechanism. Do not let a pruned or unrecognized controller field give the false impression that auto-sync is off.
 
-Trước khi kết luận đã dừng:
+Before concluding syncing is paused:
 
 ~~~text
-Đúng child và đúng server?
-Parent có còn ghi lại field không?
-Field live đã có trạng thái mong muốn?
-Có operation đang chạy hoặc đã được chấp nhận trước đó không?
-Có người/công cụ còn có thể manual sync không?
-Ngoại lệ sẽ được kết thúc khi nào?
+Right child and right server?
+Does parent still overwrite the field?
+Does live field hold the desired state?
+Is any operation running or previously queued/accepted?
+Can any user/tool still trigger manual sync?
+When will the exception be closed?
 ~~~
 
-## 10. Multi-source cần ca thử riêng
+## 10. Multi-Source Requires Its Own Test Cases
 
-Một ví dụ có hai nguồn:
+An example with two sources:
 
 ~~~yaml
 spec:
@@ -610,149 +610,149 @@ spec:
       ref: values
 ~~~
 
-Nếu ignore revision của source chart, cần thử ít nhất ba tình huống trong lab:
+If ignoring the chart source's revision, test at least three scenarios in the lab:
 
-1. Chỉ sửa revision bị ignore trên child.
-2. Đổi một field không bị ignore trong cùng source.
-3. Đổi revision hoặc field của source values trong template.
+1. Edit only the ignored revision on the child.
+2. Change a non-ignored field in the same source.
+3. Change the revision or a field of the `values` source in the template.
 
-Theo giới hạn MergePatch được tài liệu hiện tại mô tả, trường hợp có thay đổi list không bị ignore có thể làm toàn bộ sources được thay, kéo field đang giữ ngoại lệ về template.
+Under the MergePatch limit described in current documentation, cases where a non-ignored list change occurs can replace the entire `sources` list, pulling the excepted field back to the template.
 
-Bằng chứng cần ghi cả hai source trước/sau và patch nếu có. Không chỉ ghi “ignore có tác dụng” sau ca đầu tiên rồi đem kết luận đó áp dụng cho mọi cập nhật sau.
+Evidence should capture both sources before/after and any patches. Do not record "ignore works" after the first case alone and extrapolate that conclusion to all future updates.
 
-Cũng không dùng số thứ tự source làm định danh bền vững mà không đánh giá việc reorder. Một cấu hình nhìn trỏ vào phần tử đầu có thể đổi nghĩa khi danh sách được sắp lại.
+Also do not treat source array index as a stable identifier without evaluating reordering. A configuration pointing at the first element can change meaning when the list is reordered.
 
-## 11. Các thay đổi không nên giải quyết bằng sửa child
+## 11. Changes That Should Not Be Solved by Editing the Child
 
-| Nhu cầu | Nơi sửa thường phù hợp |
+| Requirement | Usually appropriate edit site |
 |---|---|
-| Đổi source path chung cho cả tập | Template hoặc override đang sở hữu field |
-| Chỉ dev dùng revision khác | Dữ liệu generator có tham số revision |
-| Thêm môi trường | Dữ liệu generator cùng project/destination cần thiết |
-| Thay project hoặc cluster | Nguồn quản trị có review quyền |
-| Thêm annotation do công cụ vận hành quản lý | Preserved fields hoặc ignore metadata có hợp đồng |
-| Tạm kiểm tra revision ở một app lab | Ngoại lệ hẹp và kế hoạch kết thúc |
-| Sửa ConfigMap workload lâu dài | Source workload |
-| Tạm xử lý drift workload | Quy trình vận hành tầng Application/workload |
-| Đổi tên Application | Review tập tạo/xóa và vòng đời trước khi đổi template |
+| Change shared source path for entire set | Template or override owning the field |
+| Only dev uses a different revision | Generator data with revision parameter |
+| Add environment | Generator data plus required project/destination |
+| Switch project or cluster | Governance source with permission review |
+| Add annotation managed by ops tool | Preserved fields or metadata ignore with contract |
+| Temporarily test a revision on one lab app | Narrow exception with closure plan |
+| Durable fix to workload ConfigMap | Workload source |
+| Temporarily handle workload drift | Application/workload operational procedure |
+| Rename Application | Review creation/deletion set and lifecycle before changing template |
 
-Đây là định hướng, không phải luật suy ra chỉ từ tên field. Hệ thống có nhiều template, generator hoặc công cụ quản lý có thể cần nơi sửa khác; phải theo chuỗi ownership thực tế.
+These are guidelines, not rules derived from field names alone. Systems with multiple templates, generators, or management tools may require different edit sites; follow the actual ownership chain.
 
-Không “tách” Application bằng cách xóa owner reference, xóa parent hay đổi controller policy toàn cục để né một cập nhật field. Những hành động đó ảnh hưởng vòng đời và các Application khác.
+Do not "detach" an Application by deleting its owner reference, deleting the parent, or changing global controller policy just to dodge a field update. Those actions affect lifecycle and other Applications.
 
-## 12. Debug khi giá trị không ổn định
+## 12. Debugging Unstable Values
 
-### 12.1. Thu thập ba bản
+### 12.1. Collect Three Snapshots
 
-Để điều tra một field nhảy qua lại, lấy:
+To investigate a field flipping back and forth, collect:
 
 ~~~text
-1. Nguồn khai báo parent và generator tại revision cụ thể.
-2. Application mong muốn được render từ nguồn đó.
-3. Application live ở những thời điểm liên quan.
+1. Declarative parent and generator sources at a specific revision.
+2. Desired Application rendered from those sources.
+3. Live Application at relevant timestamps.
 ~~~
 
-Sau đó ghi policy controller, ignore/preserved rule và những chủ thể có thể ghi vào child.
+Then record controller policy, ignore/preserved rules, and all actors capable of writing to the child.
 
-Nếu có nhiều controller hoặc nhiều nguồn cùng quản lý một Application, các patch có thể luân phiên làm giá trị thay đổi. Không mặc định mọi lần ghi lại đều đến từ ApplicationSet mà người dùng đang xem.
+If multiple controllers or sources manage one Application, patches can alternate and keep flipping the value. Do not assume every overwrite comes from the ApplicationSet the user is looking at.
 
-### 12.2. Quan sát patch và writer
+### 12.2. Observe Patches and Writers
 
-Conditions/events cho biết quá trình xử lý; audit và log controller có thể giúp xác định ai đã cập nhật. Debug logging của ApplicationSet có thể hiển thị patch trong các phiên bản hỗ trợ.
+Conditions/events show processing activity; audit logs and controller logs can help identify who performed updates. ApplicationSet debug logging can display patches on supported versions.
 
-Chỉ bật mức log cao theo phạm vi và quy trình môi trường; template/spec có thể chứa dữ liệu cần bảo vệ. Không bật debug toàn hệ thống dùng chung mà không đánh giá dung lượng và nội dung log.
+Only enable higher log levels per environment scope and procedure; templates/specs may hold data requiring protection. Do not enable debug globally on shared systems without assessing log volume and content.
 
-`managedFields` có thể cung cấp dấu vết công cụ ghi, nhưng không tự thay một bằng chứng audit đầy đủ hoặc giải thích mọi cách patch. Cần đối chiếu thời điểm và thao tác thực tế.
+`managedFields` can provide clues about writing tools, though it does not replace full audit evidence or explain every patch method. Cross-check actual timestamps and operations.
 
-### 12.3. Bảng chẩn đoán
+### 12.3. Diagnostic Table
 
-| Hiện tượng | Điều cần kiểm tra |
+| Symptom | What to check |
 |---|---|
-| Child bị trả về template | Update được phép, không có ignore khớp, parent muốn giá trị cũ |
-| Parent sửa rồi lại về cũ | Parent được GitOps/Helm/operator khác quản lý |
-| Sửa template nhưng child không đổi | Override, lỗi generator, policy create-only/create-delete, ignore, controller |
-| Ignore không giữ revision | Sai name/path, source vs sources, MergePatch list, phiên bản |
-| Annotation được giữ còn spec bị đổi | Preserved metadata hoặc hành vi mặc định |
-| Auto-sync lại bật | Parent sở hữu field, ngoại lệ chưa khớp hoặc đang sửa sai app |
-| Spec đã đúng nhưng workload chưa đổi | Child sync policy/manual sync, render hoặc lỗi triển khai |
-| Child bị xóa thay vì cập nhật | Định danh đầu ra đổi hoặc tập thành viên thay đổi |
-| Bỏ phần tử nhưng child còn | Policy delete bị chặn hoặc reconcile chưa hoàn tất |
-| Tắt update nhưng workload vẫn đổi | Nguồn workload, operation hiện có hoặc manual/auto sync của child |
+| Child reverts to template | Updates allowed, no matching ignore, parent desires old value |
+| Parent edited then reverts | Parent is managed by GitOps/Helm/another operator |
+| Template edited yet child unchanged | Override, generator error, `create-only`/`create-delete` policy, ignore, controller |
+| Ignore fails to keep revision | Wrong name/path, `source` vs `sources`, MergePatch list, version |
+| Annotation kept while spec changed | Preserved metadata or default behavior |
+| Auto-sync turns back on | Parent owns field, exception mismatched, or wrong app edited |
+| Spec right yet workload unchanged | Child sync policy/manual sync, render, or deploy error |
+| Child deleted instead of updated | Output identity changed or membership changed |
+| Element removed yet child remains | Delete policy blocked or reconciliation incomplete |
+| Updates disabled yet workload changes | Workload source, existing operation, or child manual/auto sync |
 
-Không chữa lỗi ownership bằng cách tăng thời gian reconcile để thay đổi live tồn tại lâu hơn. Điều đó chỉ thay thời điểm xung đột, chưa xác định ai chịu trách nhiệm field.
+Do not work around ownership bugs by increasing the reconcile interval so live edits survive longer. That only shifts conflict timing without establishing who owns the field.
 
-## 13. Quy trình ngoại lệ vận hành
+## 13. Operational Exception Workflow
 
-Một ngoại lệ nên có hồ sơ:
+An exception should have a record:
 
 ~~~text
 Application:
 Parent ApplicationSet:
-Field được giao quyền tạm:
-Giá trị hiện tại và giá trị mong muốn:
-Lý do:
-Người thực hiện và reviewer:
-Revision parent/generator:
-Rule ignore/preserved:
-Tác động khi thay field:
-Thời hạn:
-Cách khôi phục quyền sở hữu:
-Ca kiểm tra sau khi kết thúc:
+Field granted temporary authority:
+Current value and desired value:
+Reason:
+Executor and reviewer:
+Parent/generator revision:
+Ignore/preserved rule:
+Impact of changing field:
+Expiration:
+How ownership will be restored:
+Verification test after closing:
 ~~~
 
-Trình tự thực hiện:
+Execution sequence:
 
-1. Xác nhận đúng tầng đang sở hữu field.
-2. Chọn sửa nguồn hay tạo ngoại lệ.
-3. Preview thay đổi và phạm vi ảnh hưởng.
-4. Áp dụng rule ngoại lệ trước khi sửa child nếu thiết kế yêu cầu.
-5. Kiểm tra qua ít nhất một lần đối soát liên quan.
-6. Quan sát workload nếu field có tác động triển khai.
-7. Đưa trạng thái cuối vào nguồn khai báo.
-8. Gỡ ngoại lệ, đối soát lại và xác nhận không còn tranh chấp.
+1. Confirm which layer currently owns the field.
+2. Choose between editing the source or creating an exception.
+3. Preview the change and impact scope.
+4. Apply the exception rule before editing the child if required by design.
+5. Verify across at least one relevant reconciliation cycle.
+6. Observe workloads if the field has deployment impact.
+7. Move the final state into the declarative source.
+8. Remove the exception, re-reconcile, and confirm no more contention.
 
-Revert parent hoặc dữ liệu không tự rollback mọi tác động workload. Nếu ngoại lệ đã chạy migration hoặc thay dữ liệu, cần đánh giá phục hồi riêng.
+Reverting the parent or data does not automatically roll back all workload side effects. If the exception ran migrations or altered data, evaluate recovery separately.
 
-## 14. Vòng đời và kết thúc lab
+## 14. Lifecycle and Ending the Lab
 
-ApplicationSet, Application và workload liên kết qua owner reference, finalizer cùng policy. Các cơ chế giữ Application hoặc giữ workload khác với ignore field. [Vòng đời ApplicationSet và Application](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/).
+ApplicationSet, Application, and workloads are linked through owner references, finalizers, and policies. Mechanisms that keep Applications or workloads differ from ignoring fields. [ApplicationSet and Application lifecycle](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/).
 
-Nếu lab chỉ thử spec và chưa sync workload, xác nhận điều đó trước khi dọn. Kiểm kê parent cùng tất cả child thực tế, kể cả ứng dụng được tạo do đổi tên.
+If the lab only tested specs without syncing workloads, confirm that before cleaning up. Inventory the parent and all actual children, including apps created due to renaming.
 
-Để giữ child khi bỏ parent lab, có thể chọn xóa parent theo kiểu orphan đúng mục tiêu:
+To keep children while removing the lab parent, you can delete the parent with targeted orphan deletion:
 
 ~~~bash
 kubectl --context platform-lab -n argocd delete applicationset orders-fleet --cascade=orphan
 ~~~
 
-Đọc lại Application, owner reference và finalizer. Child còn tồn tại vẫn có thể tiếp tục được Argo CD quản lý; orphan parent không tự dừng auto-sync của child.
+Re-read Applications, owner references, and finalizers. Remaining children can still be managed by Argo CD; orphaning the parent does not automatically stop child auto-sync.
 
-Nếu muốn dọn cả Application, thực hiện theo lựa chọn cascade/giữ workload đã kiểm kê. Không xóa namespace dùng chung để làm sạch lab và không bỏ finalizer mù.
+If cleaning up Applications too, follow the inventoried cascade/preserve-workload choice. Do not delete shared namespaces to clean up the lab, and do not blindly strip finalizers.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao một lệnh patch thành công chưa chứng minh thay đổi child sẽ tồn tại lâu dài?
-2. Nếu ApplicationSet cũng được GitOps quản lý, cần sửa nguồn nào?
-3. Khi nào sửa dữ liệu generator phù hợp hơn sửa template?
-4. Tắt self-heal workload có ngăn ApplicationSet ghi lại revision không?
-5. Policy create-update có ngăn update Application không? Nó có chặn mọi đường xóa không?
-6. IgnoreApplicationDifferences khác ignoreDifferences của child như thế nào?
-7. Vì sao rule không có name có thể rộng hơn nhu cầu?
-8. Một field revision trong sources list có giới hạn gì khi giữ ngoại lệ?
-9. Tắt auto-sync có tự dừng operation đang chạy hoặc manual sync không?
-10. Preserved annotation có thay quyền update spec không?
-11. Đổi env làm tên Application thay đổi có thể gây tác động vòng đời nào?
-12. Cần bằng chứng gì để kết luận ngoại lệ đã đóng và quyền sở hữu field đã rõ ràng?
+1. Why does a successful patch command not prove a child edit will persist long-term?
+2. If an ApplicationSet is itself managed via GitOps, which source must be edited?
+3. When is editing generator data more appropriate than editing the template?
+4. Does disabling workload self-heal stop ApplicationSet from overwriting revision?
+5. Does `create-update` policy prevent Application updates? Does it block all deletion paths?
+6. How does `ignoreApplicationDifferences` differ from a child's `ignoreDifferences`?
+7. Why can a rule without `name` be broader than needed?
+8. What limitation applies to a revision field inside a `sources` list when maintaining an exception?
+9. Does disabling auto-sync automatically stop an active operation or manual syncs?
+10. Does a preserved annotation grant permission to update the spec?
+11. What lifecycle impact can changing `env` (thus changing the Application name) cause?
+12. What evidence is needed to conclude an exception is closed and field ownership is clear?
 
-Bài thực hành đạt mục tiêu khi người học chứng minh được thay đổi ở child bị đối soát, thay đổi đúng nguồn được duy trì và một ngoại lệ có thể được tạo, kiểm tra rồi kết thúc có kiểm soát.
+The hands-on lab achieves its goal when the learner demonstrates child edits being reconciled back, valid source edits persisting, and an exception being created, verified, and closed in a controlled manner.
 
-## Tài liệu đối chiếu
+## Reference Documentation
 
-Các đường dẫn stable có thể thay đổi theo release. Khi áp dụng, đối chiếu đúng bản Argo CD, CRD, controller policy và các tính năng ignore/preserved đang dùng.
+`stable` URLs may change across releases. When applying, verify against your exact Argo CD version, CRDs, controller policies, and active ignore/preserved features.
 
 - [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/)
-- [ApplicationSet templates](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Template/) và [controller integration](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Argo-CD-Integration/)
+- [ApplicationSet templates](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Template/) and [controller integration](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Argo-CD-Integration/)
 - [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/)
-- [Diff customization](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/) và [sync options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/)
+- [Diff customization](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/) and [sync options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/)
 - [ApplicationSet deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/)
-- [CLI appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/) và [Argo CD RBAC](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/)
+- [CLI appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/) and [Argo CD RBAC](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/)

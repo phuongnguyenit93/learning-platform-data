@@ -1,27 +1,27 @@
-# Phân định trách nhiệm bảo vệ giữa gateway và dịch vụ thực thi nghiệp vụ
+# Dividing Protection Responsibilities Between the Gateway and Business Services
 
-Một API được đặt sau gateway không tự động trở thành API an toàn. Gateway có thể từ chối request vượt tốc độ, xác thực token và giới hạn kích thước payload, nhưng nó thường không biết đơn hàng thuộc khách hàng nào, số tiền nào cần phê duyệt, hoặc trạng thái nào cho phép hoàn tiền. Ngược lại, nếu mỗi dịch vụ nghiệp vụ phải tự xử lý tất cả chống DDoS, kiểm tra TLS, CORS, bot detection và quota ở ranh giới Internet, hệ thống dễ trùng lặp logic, cấu hình không thống nhất và tạo điểm yếu ở những route bị bỏ sót.
+Placing an API behind a gateway does not automatically make it secure. A gateway can reject requests exceeding rate limits, validate tokens, and cap payload sizes, yet it rarely knows which customer owns an order, which amounts require approval, or which states allow refunds. Conversely, forcing every business service to independently handle DDoS mitigation, TLS termination, CORS, bot detection, and edge quotas duplicates logic, causes inconsistent configurations, and creates gaps on overlooked routes.
 
-Vấn đề thiết kế là **phân định trách nhiệm**, không phải chọn một trong hai:
+The design challenge is **assigning responsibilities clearly**, not choosing one over the other:
 
-> **Gateway bảo vệ đường vào và áp chính sách chung theo ngữ cảnh nó có thể tin cậy; dịch vụ nghiệp vụ bảo vệ hành động, tài nguyên và dữ liệu mà chỉ nó hiểu rõ.** Những kiểm soát có tính chồng lấp phải có chủ sở hữu, hợp đồng truyền ngữ cảnh và cơ chế xác minh rõ ràng.
+> **The gateway protects the ingress path and enforces broad policies based on context it can reliably verify; business services protect actions, resources, and data that only they fully understand.** Overlapping controls require explicit owners, context-propagation contracts, and verification mechanisms.
 
-Bài học **“Phân định trách nhiệm bảo vệ giữa gateway và dịch vụ thực thi nghiệp vụ”** thuộc chương **Bảo vệ API trước đầu vào và lưu lượng không tin cậy** trong module `INTEGRATION_API_FUNDAMENTALS`. Trong mô hình API như hợp đồng giữa các hệ thống, cần hiểu yêu cầu HTTP, xác thực/phân quyền, độ tin cậy, hiệu năng, lỗi, metadata và các giới hạn bảo vệ xuyên suốt từ client đến nơi thực sự ghi dữ liệu.
+The lesson **"Dividing Protection Responsibilities Between the Gateway and Business Services"** belongs to the chapter **Protecting APIs Against Untrusted Input and Traffic** in the `INTEGRATION_API_FUNDAMENTALS` module. Modeling an API as a contract between systems requires aligning HTTP demands, authentication/authorization, reliability, performance, errors, metadata, and safeguards all the way from clients to persistence.
 
-Tình huống xuyên suốt: ứng dụng bán hàng gọi `Orders API` để tạo và xác nhận đơn; `Orders Service` gọi `Inventory Service`; một ứng dụng đối tác dùng API trong phạm vi tenant của mình. Tại mỗi bước, ta xác định **ai thực sự biết điều gì** và **ai phải chịu trách nhiệm kiểm tra điều đó**.
+Running scenario: a retail app calls `Orders API` to create and confirm orders; `Orders Service` calls `Inventory Service`; a partner app calls the API within its tenant scope. At every step, we identify **who genuinely knows what** and **who owns enforcing each check**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định trust boundary giữa client, CDN/WAF, API gateway, service mesh và backend.
-2. Phân biệt xác thực token ở gateway với phân quyền trên tài nguyên trong dịch vụ nghiệp vụ.
-3. Phân lớp kiểm tra request: giới hạn lưu lượng, cú pháp, schema, ngữ nghĩa nghiệp vụ và quyền truy cập.
-4. Phân định rate limit với quota, chống lặp request với idempotency, timeout với kết quả ghi thực tế.
-5. Thiết kế ngữ cảnh định danh đáng tin, lỗi HTTP nhất quán, logging không lộ dữ liệu và đường kiểm thử từ public endpoint.
-6. Tránh lỗ hổng do tin quá mức vào gateway, do route bypass hoặc do nhiều tầng bảo vệ xung đột.
+1. Identify trust boundaries spanning clients, CDNs/WAFs, API gateways, service meshes, and backends.
+2. Separate gateway token validation from business-service resource authorization.
+3. Layer request checks: rate limits, syntax, schemas, business semantics, and access control.
+4. Distinguish rate limits from quotas, replay defenses from idempotency, and timeouts from actual write outcomes.
+5. Design trusted identity propagation, consistent HTTP errors, non-leaking logs, and public-endpoint testing.
+6. Prevent vulnerabilities caused by over-trusting gateways, bypassing routes, or conflicting defense layers.
 
-## 1. Một request đi qua những lớp nào?
+## 1. Which Layers Does a Request Traverse?
 
-Giả sử đối tác gửi yêu cầu tạo đơn:
+Suppose a partner sends an order-creation request:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -39,7 +39,7 @@ Idempotency-Key: order-partner-7821
 }
 ~~~
 
-Luồng minh họa:
+Illustrative flow:
 
 ~~~mermaid
 flowchart LR
@@ -53,88 +53,88 @@ flowchart LR
     O -.-> T
 ~~~
 
-Tại mỗi lớp có một tập thông tin khác nhau.
+Each layer sees a different slice of information:
 
-| Lớp | Thường thấy gì? | Thường không biết đầy đủ gì? |
+| Layer | Typically Sees | Typically Lacks Full Visibility Into |
 | --- | --- | --- |
-| CDN/WAF | IP/kết nối, host, path, HTTP metadata, mẫu lưu lượng | Quan hệ khách hàng–đơn hàng và giao dịch |
-| API gateway | Route, method, token/client theo cấu hình, kích thước, tốc độ, request ID | Tất cả trạng thái nghiệp vụ và quyền trên từng record |
-| Orders Service | Principal đã xác thực, yêu cầu tạo đơn, tenant, customer, trạng thái đơn | Toàn bộ tình trạng hạ tầng ở mọi edge hoặc luật chống bot chung |
-| Inventory Service | Quyền của caller đối với operation giữ hàng, SKU, kho, tồn kho | Không mặc nhiên biết user ban đầu nếu chưa có delegation |
-| Database | Transaction, constraints, row và index | Không biết toàn bộ chính sách API/gateway nếu không được thiết kế để biết |
+| CDN / WAF | Source IP/connection, host, path, HTTP metadata, traffic patterns | Customer–order relationships and domain transactions |
+| API gateway | Route, method, configured token/client info, sizes, rates, request ID | Full business state and per-record permissions |
+| Orders Service | Verified principal, order payload, tenant, customer, order state | Global edge traffic patterns or broad anti-bot rules |
+| Inventory Service | Caller rights for stock holds, SKUs, warehouses, stock levels | Original end user unless explicitly delegated |
+| Database | Transactions, constraints, rows, indexes | Full API/gateway policies unless explicitly designed in |
 
-**Mỗi lớp cần kiểm tra theo dữ kiện nó thực sự có thẩm quyền**, không suy diễn từ một dấu hiệu không đáng tin.
+**Each layer must enforce checks based on facts over which it is authoritative**, never guessing from untrusted hints.
 
-## 2. Trust boundary là ranh giới quan trọng hơn tên sản phẩm
+## 2. Trust Boundaries Matter More Than Product Names
 
-**Trust boundary** là điểm chuyển từ dữ liệu/kết nối không tin cậy sang một ngữ cảnh mà hệ thống dựa vào để ra quyết định. Ví dụ:
+A **trust boundary** is where untrusted data or connections cross into a context relied upon for security decisions. For example:
 
 ~~~text
 Internet client
-  |  tất cả header và body do client kiểm soát
+  |  all headers and body controlled by client
   v
 Public gateway
-  |  xác thực, xóa header giả mạo, tạo ngữ cảnh đã bảo vệ
+  |  authenticates, strips spoofed headers, creates protected context
   v
 Orders Service
-  |  kiểm tra quyền theo ID, trạng thái và tenant
+  |  checks permissions by ID, state, and tenant
   v
 Inventory Service
-  |  xác thực workload hoặc token được cấp cho Inventory
+  |  authenticates workload or token scoped to Inventory
   v
 Inventory DB
 ~~~
 
-Không phải cứ nằm “trong mạng nội bộ” là đáng tin. Một container bị xâm nhập, một service với credential quá rộng hoặc một route backend lộ ra Internet vẫn có thể gửi request trái quyền.
+Merely running "inside the private network" does not confer trust. A compromised container, an over-privileged service credential, or an exposed backend route can still issue unauthorized requests.
 
-### Đừng nhầm forward request với bảo chứng nội dung
+### Do Not Confuse Forwarding Requests with Certifying Contents
 
-Gateway có thể chuyển tiếp:
+A gateway might forward:
 
 ~~~http
 X-User-Id: usr_admin
 X-Tenant-Id: org_b
 ~~~
 
-nhưng **ai tạo ra hai header này**? Nếu client công khai tự gửi rồi gateway không xóa, backend không được coi chúng là kết quả xác thực.
+yet **who generated those headers?** If a public client sent them and the gateway failed to strip them, the backend must never treat them as authentication results.
 
-Muốn sử dụng ngữ cảnh gateway đã xác minh, phải có hợp đồng về:
+To rely on gateway-verified context, establish an explicit contract covering:
 
-1. Gateway có phải là điểm vào **duy nhất được phép** không?
-2. Các header nội bộ nào bị **strip/overwrite** tại biên?
-3. Gateway xác thực principal theo issuer, audience, credential nào?
-4. Ngữ cảnh truyền xuống được bảo vệ bằng kết nối tin cậy, token nội bộ có chữ ký hay cơ chế phù hợp nào?
-5. Backend kiểm tra nguồn của context bằng cách nào?
-6. Nếu gateway không gửi/không xác minh được context, backend phải **từ chối** hay có cơ chế xác thực độc lập?
+1. Is the gateway the **sole permitted entry point**?
+2. Which internal headers are **stripped/overwritten** at the edge?
+3. Which issuer, audience, and credentials does the gateway verify?
+4. How is forwarded context protected—trusted network links, signed internal tokens, or equivalent?
+5. How does the backend verify the context's source?
+6. If context is absent or unverifiable, does the backend **reject** or run independent verification?
 
-Không có một đáp án bắt buộc cho mọi kiến trúc, nhưng **phải có đáp án rõ**.
+No single answer fits every architecture, yet **every system must have explicit answers**.
 
-## 3. Ma trận chủ sở hữu kiểm soát bảo vệ
+## 3. Control Ownership Matrix
 
-Một bản phân công khởi đầu:
+An initial division of duties:
 
-| Kiểm soát | Gateway/edge thường chủ trì | Dịch vụ nghiệp vụ phải làm |
+| Control | Gateway / Edge Often Leads | Business Service Must Enforce |
 | --- | --- | --- |
-| TLS tại public edge | Kết thúc TLS, chính sách giao thức/chứng chỉ | Bảo vệ hop nội bộ theo trust model |
-| Route/method | Chỉ đưa request tới API được công bố | Chỉ thực hiện operation đã định nghĩa |
-| Xác thực bearer token | Có thể xác minh issuer/audience/signature/profile | Chỉ tin context được bảo vệ hoặc tự xác minh token; kiểm tra principal phù hợp |
-| Scope thô | Có thể chặn token thiếu scope của route | Không dùng scope để bỏ qua object/tenant/field authorization |
-| Rate limiting | Tốc độ và burst theo IP/client/principal | Quota và mức tiêu thụ nghiệp vụ, concurrency bảo vệ tài nguyên |
-| WAF/bot screening | Chặn mẫu tấn công hoặc nguồn lưu lượng phổ biến | Input validation, an toàn parser, truy vấn tham số hóa, output handling |
-| Kích thước request | Limit sớm theo route, header, body | Kiểm tra size sau giải nén/parse và giới hạn từng field/mảng |
-| Schema | Có thể kiểm tra cấu trúc chung đơn giản | Kiểm tra schema đúng operation và các quy tắc nghiệp vụ |
-| BOLA/BFLA | Chặn route/role rộng khi biết đủ | Quyết định trên tài nguyên, tenant, quan hệ, trạng thái, field |
-| Idempotency | Có thể giới hạn replay/throttle theo key | Ghi nhận hiệu ứng nghiệp vụ nguyên tử, trả kết quả lặp an toàn |
-| Timeout | Timeout cho hop đến upstream | Deadline và cancellation/transaction phù hợp |
-| Caching | Điều phối cache theo headers/quyền | Quy định dữ liệu nào có thể cache và invalidation |
-| Errors/telemetry | Chuẩn hóa lỗi hạ tầng và request ID | Lỗi nghiệp vụ có cấu trúc, audit, bảo mật dữ liệu |
-| Service-to-service | Có thể cung cấp chính sách ingress chung | Xác thực caller, audience và quyền operation downstream |
+| TLS at public edge | Terminates TLS, enforces protocol/cert policies | Protects internal hops per trust model |
+| Route / method | Routes only to published APIs | Executes only defined operations |
+| Bearer token auth | Can verify issuer/audience/signature/profile | Trusts only protected context or re-verifies tokens; checks principal |
+| Coarse scopes | Can block tokens lacking route scopes | Never skips object/tenant/field authz based on broad scopes |
+| Rate limiting | IP/client/principal rates and bursts | Business quotas, consumption, concurrency caps protecting resources |
+| WAF / bot screening | Blocks common attack patterns and bad traffic | Input validation, safe parsers, parameterized queries, output escaping |
+| Request size | Early limits per route, headers, body | Post-decompression/parse sizes and per-field/array bounds |
+| Schema | Simple generic structural checks if supported | Operation-specific schemas and business rules |
+| BOLA / BFLA | Blocks broad routes/roles when enough info exists | Resource, tenant, relationship, state, and field decisions |
+| Idempotency | Optional coarse replay/throttle by key | Atomic business-effect deduplication and safe replays |
+| Timeouts | Upstream hop timeouts | Deadlines, cancellation, and transaction boundaries |
+| Caching | Coordinates caching per headers/permissions | Defines what may be cached and invalidation rules |
+| Errors / telemetry | Standardizes infra errors and request IDs | Structured business errors, audits, data privacy |
+| Service-to-service | Provides shared ingress policies | Authenticates callers, audiences, and downstream permissions |
 
-**Không nên đọc bảng như một quy định “chỉ gateway làm X, chỉ service làm Y”.** Nhiều kiểm soát cần **phòng vệ nhiều lớp**, nhưng trách nhiệm chính và nguồn sự thật phải được chỉ định để không có khoảng trống.
+**Never read this table as "only the gateway does X, only the service does Y."** Many controls require **defense in depth**, yet primary ownership and sources of truth must be clear so no gaps remain.
 
-## 4. Xác thực ở gateway không thay phân quyền ở service
+## 4. Gateway Authentication Does Not Replace Service Authorization
 
-Gateway có thể kiểm tra token:
+The gateway can verify a token:
 
 ~~~text
 signature valid
@@ -144,26 +144,26 @@ not expired
 scope includes orders:write
 ~~~
 
-Nhưng Orders Service mới có thể biết:
+Yet only Orders Service knows:
 
 ~~~text
 order.customerId == caller.customerId ?
 order.tenantId == caller.authorizedTenantId ?
-order.status cho phép hủy ?
-caller có được thay đổi amount hoặc address ?
-order có đang bị hold/phê duyệt đặc biệt ?
+does order.status permit cancellation ?
+may caller edit amount or address ?
+is order under hold or special approval ?
 ~~~
 
-Ví dụ request:
+Example request:
 
 ~~~http
 DELETE /v1/orders/ord_901 HTTP/1.1
-Authorization: Bearer <token-cua-org_a>
+Authorization: Bearer <token-of-org_a>
 ~~~
 
-Dù `ord_901` là ID có cú pháp hợp lệ và token có `orders:write`, nếu đơn thuộc `org_b` thì backend phải từ chối. Đây là vấn đề **Broken Object Level Authorization (BOLA)**, không thể giải quyết bằng cách chỉ kiểm tra chữ ký JWT.
+Even if `ord_901` is well-formed and the token holds `orders:write`, if the order belongs to `org_b` the backend must reject it. This is **Broken Object Level Authorization (BOLA)**, which checking JWT signatures alone cannot prevent.
 
-### Quyết định quyền được tạo từ dữ kiện nào?
+### Inputs Feeding Authorization Decisions
 
 ~~~text
 authorize(
@@ -174,18 +174,18 @@ authorize(
 )
 ~~~
 
-Thông tin resource phải được lấy từ nguồn đáng tin. Không lấy `tenantId` trong request body rồi mặc định đó là tenant được cấp quyền.
+Resource attributes must come from trusted records. Never pull `tenantId` from the request body and assume it represents an authorized tenant.
 
-### Kiến trúc có thể phân chia xác thực theo hai cách
+### Two Common Ways to Split Authentication
 
-- **Gateway kiểm tra token; backend tin context đã được bảo vệ:** cần bảo đảm không bypass gateway và không giả mạo context.
-- **Gateway kiểm tra thô; backend tự xác minh token:** tạo lớp xác thực bổ sung nhưng cần nhất quán issuer/audience/clock/key rotation, tránh cấu hình lệch nhau.
+- **Gateway verifies token; backend trusts protected context:** requires guaranteeing zero gateway bypasses and unforgeable context.
+- **Gateway checks coarsely; backend re-verifies token:** adds defense in depth, yet requires keeping issuers, audiences, clocks, and key rotations synchronized.
 
-Không mặc định “backend lúc nào cũng phải decode lại JWT” nếu backend nhận một **internal principal assertion** được thiết kế an toàn; cũng không mặc định gateway đã xác thực thì mọi backend đều được phép bỏ qua việc xác minh nguồn request.
+Neither "backends must always re-decode JWTs" nor "gateways checked auth so backends can skip verifying request origin" holds universally. Choose an explicit, verified model.
 
-## 5. Phân quyền theo operation, tài nguyên và field
+## 5. Operation, Resource, and Field-Level Authorization
 
-Một endpoint:
+Consider:
 
 ~~~http
 PATCH /v1/orders/ord_517 HTTP/1.1
@@ -193,70 +193,70 @@ Authorization: Bearer <access-token>
 Content-Type: application/merge-patch+json
 
 {
-  "deliveryNote": "Giao buổi chiều",
+  "deliveryNote": "Deliver in the afternoon",
   "totalAmountMinor": 1
 }
 ~~~
 
-Gateway có thể biết route `PATCH /orders/{id}` và scope `orders:write`. Nhưng nó thường không đủ dữ liệu để xác định caller chỉ được sửa `deliveryNote`, không được sửa giá tiền.
+The gateway knows `PATCH /orders/{id}` and scope `orders:write`. However, it rarely has the context to allow editing `deliveryNote` while forbidding edits to `totalAmountMinor`.
 
-Dịch vụ phải:
+The service must:
 
-1. Tải tài nguyên trong phạm vi tenant hợp lệ.
-2. Phân quyền operation theo role/scope/relationship.
-3. Xác định các **field được phép ghi** theo action.
-4. Kiểm tra state/version tại thời điểm cập nhật.
-5. Dùng DTO/allowlist để tránh mass assignment.
-6. Ghi audit và trả lỗi đúng ngữ nghĩa.
+1. Load the resource scoped to the authorized tenant.
+2. Authorize the operation by role/scope/relationship.
+3. Determine **writable fields** for that action.
+4. Check state and version at update time.
+5. Map through DTOs/allowlists to prevent mass assignment.
+6. Record audits and return semantically accurate errors.
 
-Không tự map toàn bộ body vào entity và coi đó là cập nhật hợp lệ vì request đã vượt qua gateway. Những field như `tenantId`, `approvedBy`, `internalMarginMinor` hoặc `ownerId` cần chính sách ghi rõ ràng.
+Never bind an entire request body directly onto an entity simply because it passed the gateway. Fields like `tenantId`, `approvedBy`, `internalMarginMinor`, and `ownerId` need explicit write policies.
 
-### Một API có thể vừa cần BFLA vừa cần BOLA
+### APIs Often Need Both BFLA and BOLA
 
-- **BFLA:** một user thường gọi được chức năng xuất toàn bộ dữ liệu quản trị.
-- **BOLA:** user được gọi chức năng đọc đơn, nhưng đọc được ID thuộc tổ chức khác.
+- **BFLA:** a regular user invokes an administrative bulk-export function.
+- **BOLA:** a user authorized to read orders reads an ID owned by another organization.
 
-Gateway có thể chặn nhiều hành vi BFLA theo route/scope, song backend phải kiểm tra chức năng cụ thể và tài nguyên; đặc biệt với các endpoint tổng hợp, batch, export và bulk operations.
+Gateways stop many BFLA flaws by route/scope, yet backends must check specific functions and target objects—especially on aggregate, batch, export, and bulk endpoints.
 
-## 6. Tầng kiểm tra input: từ byte đến ngữ nghĩa nghiệp vụ
+## 6. Input Validation Layers: From Wire Bytes to Business Semantics
 
-Một pipeline hữu ích:
+A practical pipeline:
 
 ~~~mermaid
 flowchart TD
-    A["Raw HTTP request"] --> B["HTTP framing/header limits ở edge"]
+    A["Raw HTTP request"] --> B["Edge HTTP framing and header limits"]
     B --> C["Route, method, token, coarse limits"]
     C --> D["Content-Type, body size, parser safety"]
-    D --> E["Schema + type + field allowlist"]
+    D --> E["Schema + types + field allowlists"]
     E --> F["Business constraints + resource auth"]
-    F --> G["Atomic side effect hoặc safe read"]
+    F --> G["Atomic side effect or safe read"]
 ~~~
 
-Các bước có thể chạy ở lớp khác nhau hoặc theo thứ tự kỹ thuật được tối ưu hóa. Tuy nhiên **mỗi trách nhiệm phải có nơi thực thi thực sự**.
+Steps may span layers or reorder for efficiency, provided **every responsibility has a real enforcement point**.
 
-### Gateway phù hợp với giới hạn chung
+### Gateways Suit Broad Structural Limits
 
-- Header quá lớn, số header quá nhiều.
-- Body vượt giới hạn của endpoint.
-- Content type ngoài tập cho phép ở một số route.
-- Method/path không được công bố.
-- Request rate hoặc connection count quá lớn.
-- Mẫu payload được WAF đánh giá nguy hiểm.
+- Oversized headers or excessive header counts.
+- Bodies exceeding endpoint byte caps.
+- Disallowed `Content-Type`s on routes.
+- Unpublished methods or paths.
+- Excessive request rates or open connections.
+- Payloads matching WAF attack signatures.
 
-### Dịch vụ hiểu dữ liệu sau khi parse
+### Services Understand Post-Parse Semantics
 
-- `quantity` phải là số nguyên dương.
-- `sku` có thực trong danh mục và thuộc kho được phép không.
-- `currency` có khớp nguồn tiền của đơn không.
-- `customerId` có thuộc tenant của caller không.
-- `paymentMethodId` có quyền dùng cho giao dịch này không.
-- Một request có thể lặp ý định nghiệp vụ không.
+- `quantity` must be a positive integer.
+- `sku` exists in the catalog and permitted warehouse.
+- `currency` matches the order's funding currency.
+- `customerId` belongs to the caller's tenant.
+- `paymentMethodId` is authorized for this transaction.
+- Whether the request duplicates an existing business intent.
 
-**Một JSON hợp lệ về cú pháp không đồng nghĩa hợp lệ về nghiệp vụ hoặc an toàn để thực thi.**
+**Syntactically valid JSON does not mean valid for business rules or safe to execute.**
 
-## 7. WAF là bộ lọc hữu ích, không phải bằng chứng dữ liệu an toàn
+## 7. WAFs Are Useful Filters, Not Guarantees of Safe Data
 
-**Web Application Firewall (WAF)** có thể giúp chặn những mẫu tấn công phổ biến, bot hoặc lưu lượng có hành vi bất thường ở tầng HTTP. Nhưng WAF không biết tất cả bối cảnh nghiệp vụ:
+A **Web Application Firewall (WAF)** helps block common exploit signatures, bots, and anomalous HTTP traffic. Yet a WAF lacks domain context:
 
 ~~~json
 {
@@ -265,43 +265,43 @@ Các bước có thể chạy ở lớp khác nhau hoặc theo thứ tự kỹ t
 }
 ~~~
 
-Body này không có cú pháp nguy hiểm. Tuy nhiên nếu các ID thuộc user khác, nó vẫn là một request vượt quyền. WAF khó quyết định điều đó nếu không truy cập nguồn dữ liệu quyền.
+This body contains zero malicious syntax. Still, if those IDs belong to another user, it is an unauthorized request—something a WAF cannot easily judge without access to domain ownership data.
 
-### Tránh hai cực đoan
+### Avoid Two Extremes
 
-**Sai 1:** “Đã có WAF nên backend có thể ghép SQL trực tiếp, không cần validation.”  
-**Sai 2:** “Backend có validation rồi nên gateway không cần giới hạn request hoặc lưu lượng.”
+**Flaw 1:** "We have a WAF, so the backend can concatenate SQL directly without validation."  
+**Flaw 2:** "The backend validates inputs, so the gateway doesn't need request or rate limits."
 
-Cách đúng là kết hợp:
+Combine both:
 
-- WAF/edge lọc sớm những pattern phổ biến và giới hạn bề mặt tấn công.
-- Backend parse bằng thư viện an toàn, validate schema và nghiệp vụ, dùng truy vấn tham số hóa và escape output theo ngữ cảnh.
-- Dịch vụ phát hiện những hành vi lạm dụng cần kiến thức tài nguyên; gateway xử lý lưu lượng ở quy mô lớn.
+- WAF/edge filters known patterns early and shrinks exposure.
+- Backend parses with safe libraries, validates schemas and business logic, parameterizes queries, and encodes outputs per context.
+- Services catch domain-aware abuse; gateways absorb high-volume traffic.
 
-### SQL injection và output handling thuộc trách nhiệm ứng dụng
+### SQL Injection and Output Handling Belong to the Application
 
-Sai:
+Wrong:
 
 ~~~python
-# Ví dụ sai: không được dùng
+# Anti-pattern: never use
 sql = "SELECT * FROM orders WHERE id = '" + order_id + "'"
 ~~~
 
-Tốt hơn:
+Better:
 
 ~~~python
-# Mã minh họa; cú pháp bind phụ thuộc driver.
+# Illustrative code; binding syntax varies by driver.
 sql = "SELECT * FROM orders WHERE id = :order_id AND tenant_id = :tenant_id"
 params = {"order_id": order_id, "tenant_id": authorized_tenant}
 ~~~
 
-Gateway không thể bảo đảm mọi biến thể query được xây an toàn trong service. Tương tự, việc escape HTML, chống injection ở template và không thực thi dữ liệu không tin cậy phải được thực hiện đúng ở nơi dùng dữ liệu.
+A gateway cannot guarantee every downstream query is safely built. Likewise, HTML escaping, template-injection defense, and safe handling of untrusted data must happen right where data is consumed.
 
-## 8. Giới hạn kích thước: edge và service đo những thứ khác nhau
+## 8. Size Limits: Edge and Service Measure Different Things
 
-Gateway có thể giới hạn request body theo số **byte trên đường truyền**. Nhưng service còn phải nghĩ đến kích thước **sau giải nén và parse**.
+A gateway bounds request bodies by **wire bytes**. Services must also account for size **after decompression and parsing**.
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /v1/import-jobs HTTP/1.1
@@ -311,50 +311,50 @@ Content-Encoding: gzip
 <compressed-data>
 ~~~
 
-Một payload nén nhỏ có thể giải ra lượng dữ liệu lớn. Một JSON có kích thước vừa phải vẫn có thể chứa **mảng hàng triệu phần tử**, cấu trúc lồng rất sâu hoặc chuỗi khó xử lý.
+A tiny compressed payload can decompress into gigabytes. A modest JSON file can contain **arrays of millions of elements**, deep nesting, or pathological strings.
 
-### Phân công hợp lý
+### Sensible Division of Limits
 
-| Rủi ro | Edge/gateway | Service |
+| Risk | Edge / Gateway | Service |
 | --- | --- | --- |
-| Body truyền lớn | Giới hạn bytes/request, ngắt sớm | Có giới hạn bổ sung |
-| Header lớn | Giới hạn kích thước/số lượng | Không tin metadata bất thường |
-| Giải nén phình to | Có thể giới hạn nếu gateway giải nén | Phải giới hạn output sau giải nén nơi xử lý |
-| JSON nested quá sâu | Có thể có JSON parser policy | Giới hạn parser depth/array count |
-| Field `quantity=10^100` | Không phải luôn phát hiện | Giới hạn kiểu, khoảng giá trị, overflow |
-| Batch chứa 100.000 operations | Gateway biết kích thước thô | Service giới hạn số item và chi phí |
-| Multipart/file upload | Có thể giới hạn stream | Kiểm tra file type, scan, storage và quyền |
+| Large wire body | Caps bytes/request, aborts early | Applies secondary bounds |
+| Large headers | Caps header size and count | Distrusts abnormal metadata |
+| Decompression expansion | Caps if gateway decompresses | Must cap decompressed output wherever parsed |
+| Deeply nested JSON | Optional parser policy | Caps parser depth and array lengths |
+| `quantity=10^100` | Not always caught | Validates types, ranges, overflows |
+| Batch with 100,000 ops | Gateway sees raw bytes | Service caps item count and work cost |
+| Multipart / file upload | Can bound stream bytes | Inspects file type, scans, isolates storage, checks authz |
 
-Không tăng giới hạn gateway lên “vô hạn” để sửa một use case import lớn. Có thể thiết kế **upload theo từng phần, presigned upload có quyền hẹp hoặc job bất đồng bộ** với hạn mức được công bố.
+Never raise gateway limits to "unlimited" to accommodate a large-import use case. Instead use **chunked uploads, narrow-scoped presigned uploads, or async jobs** with explicit quotas.
 
-### HTTP status hữu ích
+### Useful HTTP Statuses
 
-- `413 Content Too Large`: payload vượt giới hạn đã áp.
-- `431 Request Header Fields Too Large`: header quá lớn theo ngữ nghĩa tương ứng.
-- `415 Unsupported Media Type`: media type request không được hỗ trợ.
-- `400 Bad Request` hoặc `422 Unprocessable Content`: lỗi cú pháp/validation theo contract.
+- `413 Content Too Large`: payload exceeds limit.
+- `431 Request Header Fields Too Large`: headers exceed cap.
+- `415 Unsupported Media Type`: unsupported request media type.
+- `400 Bad Request` or `422 Unprocessable Content`: syntax/validation failures per contract.
 
-Status trả về cần phản ánh **thực tế lỗi**; gateway không nên đổi mọi vấn đề thành `500`.
+Statuses should reflect **actual causes**; gateways should not turn every failure into `500`.
 
-## 9. Rate limiting ở gateway và quota nghiệp vụ ở service
+## 9. Gateway Rate Limiting vs. Service Business Quotas
 
-**Rate limiting** thường hạn chế số request trong một khoảng thời gian hoặc tốc độ/burst. **Quota nghiệp vụ** hạn chế một lượng giá trị hoặc quyền được tiêu thụ, chẳng hạn số lần export dữ liệu, số đơn, tổng tiền hoàn hoặc lượng hàng được giữ.
+**Rate limiting** caps request counts or bursts over time. **Business quotas** cap consumed domain value or allowances—such as daily exports, order counts, total refunded amount, or active inventory holds.
 
-| Khái niệm | Ví dụ | Nơi có dữ kiện cần thiết |
+| Concept | Example | Where Authoritative Facts Live |
 | --- | --- | --- |
-| IP-level rate limit | Tối đa X request/giây theo nguồn | Gateway/edge |
-| OAuth client rate limit | X request/phút theo client | Gateway sau khi xác thực |
-| User/tenant rate limit | Giới hạn theo principal/tổ chức | Gateway hoặc service tùy kiến trúc |
-| Concurrent request cap | Giới hạn request đang xử lý | Gateway và service để bảo vệ downstream |
-| Business quota | Tối đa N lần xuất dữ liệu/ngày | Service nghiệp vụ/quota owner |
-| Financial limit | Hoàn tối đa một số tiền được duyệt | Payment/Policy Service |
-| Resource budget | Một batch tối đa 500 item | Service xử lý operation |
+| IP-level rate limit | Max X requests/second per source | Gateway / edge |
+| OAuth client rate limit | X requests/minute per client | Gateway post-authentication |
+| User/tenant rate limit | Caps per principal/organization | Gateway or service depending on design |
+| Concurrent request cap | Caps in-flight requests | Both gateway and service to protect downstreams |
+| Business quota | Max N data exports/day | Business service / quota owner |
+| Financial limit | Max approved refund amount | Payment / Policy Service |
+| Resource budget | Max 500 items per batch | Operation-owning service |
 
-Một request có thể **qua được rate limit** nhưng vẫn **vượt quota nghiệp vụ**.
+A request can **pass rate limits** yet **breach business quotas**.
 
 ~~~http
 POST /v1/refunds HTTP/1.1
-Authorization: Bearer <token-hop-le>
+Authorization: Bearer <valid-token>
 Content-Type: application/json
 
 {
@@ -363,20 +363,20 @@ Content-Type: application/json
 }
 ~~~
 
-Gateway có thể thấy đây là request hợp lệ về tốc độ; Payment Service mới biết hạn mức hoàn tiền, số tiền còn hoàn được và điều kiện phê duyệt.
+The gateway sees an acceptable request rate; only Payment Service knows refund caps, remaining refundable balances, and approval rules.
 
-### Giới hạn key theo IP không đủ cho mọi API
+### IP-Only Rate Keys Are Insufficient
 
-- Nhiều người dùng có thể chung IP sau NAT.
-- Một caller có thể thay IP hoặc dùng mạng phân tán.
-- Client app có thể phục vụ hàng nghìn end user.
-- Một user trong nhiều tenant có thể có quota theo hợp đồng khác nhau.
+- Multiple users share corporate/mobile NAT IPs.
+- Callers rotate IPs or use distributed networks.
+- One client app serves thousands of end users.
+- A single user across multiple tenants can have differing plan quotas.
 
-Do đó, khi có principal đáng tin, rate key nên được thiết kế theo **client/user/tenant/route** phù hợp mục tiêu. IP vẫn có thể là tín hiệu bổ sung chống lạm dụng trước xác thực, không nên là danh tính nghiệp vụ duy nhất.
+Therefore, once a trusted principal exists, key rate limits by **client/user/tenant/route** suited to the goal. Keep IP as a pre-auth anti-abuse signal rather than sole business identity.
 
-## 10. Thiết kế `429` và `Retry-After` nhất quán
+## 10. Designing Consistent `429` and `Retry-After` Responses
 
-Ví dụ gateway chặn vượt tốc độ:
+Example gateway throttle response:
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -386,32 +386,32 @@ Cache-Control: no-store
 
 {
   "type": "https://api.example.com/problems/rate-limit-exceeded",
-  "title": "Đã vượt giới hạn yêu cầu",
+  "title": "Request limit exceeded",
   "status": 429,
   "code": "RATE_LIMIT_EXCEEDED"
 }
 ~~~
 
-- `429` thông báo quá nhiều request theo chính sách giới hạn.
-- `Retry-After` **có thể** cho biết khi nào nên thử lại; đây không phải header bắt buộc trong mọi `429`.
-- Giá trị `30` trong ví dụ biểu thị 30 giây. HTTP cũng cho phép định dạng ngày hợp lệ theo ngữ nghĩa header.
-- Problem Details body là cách trình bày thêm, không thay thế HTTP status/header.
+- `429` notifies the caller they exceeded limits.
+- `Retry-After` **may** advise when to retry; it is optional on `429`.
+- `30` denotes 30 seconds; HTTP also allows valid HTTP-dates.
+- Problem Details bodies add context without replacing HTTP statuses/headers.
 
-### Không gộp mọi giới hạn vào một mã mơ hồ
+### Avoid Lumping Every Limit Under One Vague Code
 
-Một quota “mỗi khách chỉ được tạo hai yêu cầu xuất trong ngày” có thể được thiết kế theo dạng `429` hoặc lỗi giới hạn nghiệp vụ riêng với một status phù hợp đã công bố. Quan trọng là client phải phân biệt:
+A "two exports per day per customer" quota may use `429` or a published business-limit error code/status. Clients must be able to distinguish:
 
-1. Giảm tốc độ rồi thử lại có ích không?
-2. Phải đợi sang chu kỳ quota?
-3. Cần nâng hạn mức hoặc xin quyền?
-4. Có nên giữ nguyên idempotency key khi retry?
-5. Có thể tra cứu một job đã được tạo trước đó không?
+1. Will slowing down and retrying help?
+2. Must they wait until the next quota reset?
+3. Do they need a quota increase or higher permissions?
+4. Should they reuse the same idempotency key on retry?
+5. Can they look up an already-created job?
 
-Nếu nhiều tầng có thể trả `429`, cần đồng bộ định nghĩa `type`/`code` và header để client không gặp hai hợp đồng trái ngược nhau.
+When multiple layers emit `429`, align `type`/`code` definitions and headers so clients never encounter conflicting contracts.
 
-## 11. Giới hạn phân tán phải có semantics thống nhất
+## 11. Distributed Limits Need Consistent Semantics
 
-Khi gateway có nhiều instance:
+Across multiple gateway instances:
 
 ~~~text
 Gateway A: quota count = 80
@@ -419,27 +419,27 @@ Gateway B: quota count = 10
 Gateway C: quota count = 15
 ~~~
 
-Nếu mỗi instance tự đếm mà không có chính sách phân tán, caller có thể gửi request qua nhiều node và vượt mức dự kiến.
+Independent per-node counters allow callers spread across nodes to exceed intended totals.
 
-Các lựa chọn kiến trúc:
+Architectural choices:
 
-- Bộ đếm tập trung hoặc phân tán với đặc tính nhất quán phù hợp.
-- Token bucket/leaky bucket hoặc thuật toán tương ứng theo contract.
-- Hạn mức “best effort” ở edge để bảo vệ tài nguyên, quota chắc chắn tại service sở hữu nghiệp vụ.
-- Ưu tiên riêng cho request quan trọng; bảo vệ khỏi starvation.
-- Chính sách khi kho lưu counter không sẵn sàng: chặn, giới hạn mềm hoặc chuyển sang chế độ bảo vệ.
+- Central or distributed counters with appropriate consistency guarantees.
+- Token buckets / leaky buckets matching the contract.
+- "Best effort" edge limits for infrastructure safety paired with strict quotas in the domain-owning service.
+- Priority lanes for critical calls; starvation guards.
+- Clear fallback rules when counter stores become unreachable: block, soft-limit, or degraded mode.
 
-Không có một mức consistency duy nhất đúng cho mọi loại giới hạn. **Chống DDoS** có thể chấp nhận giới hạn xấp xỉ trên nhiều edge; **quota tiêu thụ tiền/quyền** có thể cần nguyên tử hoặc cơ chế đối soát chặt hơn.
+No single consistency level fits every limit. **DDoS filtering** tolerates approximate edge counts, whereas **monetary/entitlement quotas** demand atomic accounting or tighter reconciliation.
 
-### “Fail open” không thể là mặc định cho mọi thứ
+### "Fail Open" Cannot Be the Universal Default
 
-Nếu dịch vụ kiểm tra quota gặp lỗi, việc tự động cho phép mọi thanh toán vượt mức có thể nghiêm trọng. Ngược lại, với một limit bảo vệ mềm dành cho đọc dữ liệu công khai, hệ thống có thể chọn chính sách dự phòng khác để giữ tính sẵn sàng.
+If a quota service goes down, blindly approving unlimited payments is dangerous. Conversely, a soft limit on public catalog reads might fall back locally to preserve availability.
 
-Cần xác định **fail-open/fail-closed theo kiểm soát, mức rủi ro và quyền hạn**; không ghi “nếu policy service lỗi thì skip authorization” chỉ vì muốn tránh `503`.
+Define **fail-open vs. fail-closed per control, risk level, and privilege**; never skip authorization if a policy service hiccups merely to avoid `503`.
 
-## 12. Gateway route policy và method-level permission
+## 12. Gateway Route Policies and Method-Level Permissions
 
-Một API có thể công bố:
+An API may publish:
 
 ~~~text
 GET    /v1/orders/{id}                → orders:read
@@ -448,80 +448,80 @@ POST   /v1/orders/{id}/confirmations  → orders:confirm
 POST   /v1/refunds                    → refunds:create
 ~~~
 
-Gateway có thể chặn những method/path không tồn tại và thiếu scope ở mức route. Nhưng nên coi đây là **coarse-grained authorization**.
+The gateway blocks undefined routes/methods and tokens missing coarse scopes. Treat this strictly as **coarse-grained authorization**.
 
-Dịch vụ cần kiểm tra:
+The service still checks:
 
-- Người dùng được xem `ord_517` hay không?
-- Chỉ được sửa `deliveryNote` hay còn được sửa số tiền?
-- Đơn đang `draft` hay `fulfilled`?
-- Có yêu cầu người duyệt khác người tạo không?
-- Hạn mức tiền/nghiệp vụ đã bị tiêu thụ chưa?
+- May this user view `ord_517`?
+- May they edit `deliveryNote` only, or also amounts?
+- Is the order `draft` or `fulfilled`?
+- Is four-eyes approval required (approver ≠ creator)?
+- Are monetary/domain budgets already exhausted?
 
-### Không nhầm `OPTIONS` với quyền CRUD
+### Do Not Confuse `OPTIONS` with CRUD Permissions
 
-`OPTIONS` thường được dùng trong CORS preflight. Cho phép preflight hợp lệ **không cấp quyền** cho request `PATCH` thực tế. Gateway có thể xử lý preflight theo chính sách CORS, nhưng API vẫn phải kiểm tra xác thực/phân quyền khi request thật tới.
+`OPTIONS` handles CORS preflights. Permitting a valid preflight **never authorizes** the actual `PATCH`. Gateways may handle CORS preflights per policy while the API still enforces authentication and authorization on actual requests.
 
-### `HEAD` và `GET`
+### `HEAD` and `GET`
 
-Nếu API hỗ trợ `HEAD`, response không có body nhưng vẫn có thể làm lộ sự tồn tại tài nguyên qua status/header. Không được bỏ kiểm tra quyền chỉ vì `HEAD` không trả JSON.
+If `HEAD` is supported, responses omit bodies yet still leak resource existence via status codes and headers. Never skip authorization merely because `HEAD` returns no JSON.
 
-## 13. CORS và CSRF: hai vấn đề khác nhau
+## 13. CORS and CSRF: Two Separate Concerns
 
-**CORS** là cơ chế của trình duyệt giới hạn việc JavaScript ở một origin truy cập response từ origin khác, theo header server. Nó **không phải hệ thống xác thực** và không ngăn tất cả client ngoài trình duyệt gọi API.
+**CORS** is a browser mechanism limiting how JavaScript on one origin reads responses from another origin based on server headers. It **is not authentication** and never stops non-browser callers.
 
-Gateway có thể quản lý chính sách CORS chung:
+Gateways may centralize general CORS headers:
 
 ~~~http
 Access-Control-Allow-Origin: https://sales.example.com
 Vary: Origin
 ~~~
 
-Nếu cho credential cross-origin, phải hiểu yêu cầu của trình duyệt và tránh cấu hình phản chiếu origin tùy ý. Không dùng `Access-Control-Allow-Origin: *` cùng cơ chế credential cần header cho phép credentials; đó không phải cách kiểm soát truy cập user.
+When permitting cross-origin credentials, enforce browser rules strictly and avoid reflecting arbitrary origins. Never combine `Access-Control-Allow-Origin: *` with credentialed requests requiring allow-credentials; CORS is not user access control.
 
-**CSRF** là nguy cơ trình duyệt tự gửi credential theo môi trường (như cookie) trong một request bị khởi tạo từ ngữ cảnh ngoài ý muốn. Cần lựa chọn biện pháp phù hợp:
+**CSRF** exploits browsers auto-attaching ambient credentials (such as cookies) on requests triggered from unintended contexts. Apply tailored defenses:
 
-- Cookie `SameSite`/`Secure`/`HttpOnly` theo use case.
-- CSRF token hoặc xác minh Origin/Referer đáng tin khi phù hợp.
-- Kiểm soát method và side effects, không làm thay đổi dữ liệu qua GET.
-- Thiết kế session và authorization độc lập.
+- `SameSite`/`Secure`/`HttpOnly` cookies per use case.
+- CSRF tokens or trusted `Origin`/`Referer` checks where appropriate.
+- Method discipline and zero state mutations on `GET`.
+- Independent session and resource authorization.
 
-Một API chỉ dùng bearer token được JavaScript chủ động đặt trong header có mô hình CSRF khác API dùng cookie tự gửi; **không suy ra mọi API đều cần cùng một biện pháp**. Gateway có thể kiểm tra một số tín hiệu, nhưng service vẫn cần bảo vệ operation nghiệp vụ và không nhầm CORS với phân quyền.
+Bearer-token-only APIs explicitly attaching headers in JS face a different CSRF model than cookie-based APIs; **never assume every API needs identical CSRF controls**. Gateways can check some signals, while services protect business operations and never mistake CORS for authorization.
 
-## 14. HTTP parsing và canonicalization phải thống nhất qua các tầng
+## 14. HTTP Parsing and Canonicalization Must Match Across Layers
 
-Gateway và backend có thể dùng thư viện HTTP/parser khác nhau. Nếu hiểu khác về path, percent-encoding, header lặp, transfer framing hoặc nội dung nén, một request có thể vượt kiểm tra ở gateway nhưng được backend hiểu theo nghĩa khác.
+Gateways and backends often use different HTTP stacks. Disagreements on paths, percent-encoding, duplicate headers, transfer framing, or compression allow requests to pass gateway checks while meaning something else to the backend.
 
-Những rủi ro cần cân nhắc ở mức thiết kế:
+Design risks to audit:
 
-- Đường dẫn có percent-encoding, slash được mã hóa, dot segments.
-- Query parameter trùng tên hoặc khác cách parse.
-- Header trùng lặp, kích thước và quy tắc gom giá trị.
-- Cách diễn giải `Content-Length` và `Transfer-Encoding` giữa proxy/backends.
-- Host/authority khi chọn upstream.
-- Ký tự Unicode và normalization khi dùng làm identifier.
-- Content type bị công bố một kiểu nhưng parser thực tế xử lý kiểu khác.
+- Percent-encoded paths, encoded slashes, and dot segments.
+- Duplicate query parameters and parser selection rules.
+- Duplicate headers, header sizes, and value folding.
+- `Content-Length` vs. `Transfer-Encoding` handling across proxies and backends.
+- `Host`/authority headers used in upstream routing.
+- Unicode characters and normalization when used as identifiers.
+- Declared `Content-Type` vs. how the backend parser actually decodes the body.
 
-### Hợp đồng normalization
+### Normalization Contract
 
-Một route có thể áp dụng chuẩn hóa URI ở gateway, nhưng backend phải biết **danh tính tài nguyên sau khi giải mã**. Không dùng sự khác biệt parser làm cách bỏ qua scope, tenant hoặc policy.
+If the gateway normalizes URIs, the backend must agree on **canonical resource identity post-decoding**. Never allow parser discrepancies to bypass scopes, tenants, or policies.
 
-Ví dụ hai đường dẫn:
+Two paths:
 
 ~~~text
 /v1/users/caf%C3%A9
 /v1/users/cafe%CC%81
 ~~~
 
-có thể tương đương chuẩn tắc sau Unicode NFC theo chính sách username, nhưng HTTP path không tự bảo đảm chúng là cùng tài nguyên. Nếu API dùng username trong URI, cần định nghĩa normalization và canonical identity, không để gateway tự lựa chọn khác backend.
+may become identical under Unicode NFC username rules, yet HTTP paths alone do not make them identical resources. When usernames appear in URIs, define canonicalization once rather than letting gateways and backends diverge.
 
-### Không xử lý lỗi parser bằng cách tự đoán
+### Reject Ambiguity Rather Than Guessing
 
-Gateway nên từ chối thông điệp HTTP nhập nhằng hoặc không hợp lệ theo stack/giao thức đã chọn. Đồng thời cần cấu hình backend–proxy nhất quán để giảm rủi ro **request smuggling/desynchronization**. Đây là vấn đề cấu hình/protocol ở nhiều tầng, không thể sửa bằng một regex trong body JSON.
+Gateways should reject malformed or ambiguous HTTP messages per protocol rules. Keep proxy–backend configurations aligned against **request smuggling / desynchronization**. Protocol-level alignment cannot be patched with a JSON body regex.
 
-## 15. mTLS và service-to-service: bảo vệ cả hop nội bộ
+## 15. mTLS and Service-to-Service: Protect Internal Hops Too
 
-Ngoài việc bảo vệ public edge, các kết nối bên trong hệ thống cũng cần trust model.
+Beyond the public edge, internal hops also need a clear trust model.
 
 ~~~mermaid
 flowchart LR
@@ -530,19 +530,19 @@ flowchart LR
     I --> D[("Inventory DB")]
 ~~~
 
-Một số kiến trúc dùng mTLS qua service mesh; kiến trúc khác dùng token dành cho từng API hoặc kết hợp cả hai.
+Some architectures use service-mesh mTLS; others use per-API tokens, or both.
 
-Phân biệt:
+Distinguish:
 
-- **Transport identity:** peer kết nối được xác thực theo chứng chỉ/cơ chế mạng.
-- **API principal:** token/context dành cho resource server.
-- **Business authorization:** caller được làm operation trên resource/tenant cụ thể.
+- **Transport identity:** peer connection authenticated by certificate/network controls.
+- **API principal:** token/context intended for the resource server.
+- **Business authorization:** caller permitted to act on specific resources/tenants.
 
-mTLS không tự chứng minh người dùng ban đầu có quyền với đơn hàng. Ngược lại, token có scope phù hợp không tự bảo đảm kết nối tới service nội bộ được bảo vệ.
+mTLS does not automatically prove the original end user owns an order. Conversely, a scoped user token does not guarantee the internal channel itself is authenticated.
 
-### Không forward token sai audience
+### Never Forward Wrong-Audience Tokens
 
-Nếu client token dành cho `orders-api`:
+If a client token targets `orders-api`:
 
 ~~~json
 {
@@ -551,23 +551,23 @@ Nếu client token dành cho `orders-api`:
 }
 ~~~
 
-Orders Service không nên forward token đó đến Inventory rồi yêu cầu Inventory chấp nhận. Dịch vụ phía sau cần credential được cấp cho **Inventory API**, hoặc một cơ chế delegation/token exchange được chính sách hỗ trợ khi thực sự cần quyền người dùng.
+Orders Service should not blindly forward that token to Inventory expecting Inventory to accept it. Downstream services need credentials scoped to **Inventory API**, or a governed delegation/token-exchange mechanism when user context must travel downstream.
 
-### Bypass gateway là lỗ hổng nghiêm trọng
+### Gateway Bypass Is a Critical Vulnerability
 
-Nếu Orders Service chỉ tin header `X-Authenticated-User` do gateway thêm nhưng một port backend lại truy cập được trực tiếp, attacker có thể đi vòng qua điểm xác thực. Cần bảo vệ ingress nội bộ, xác minh danh tính peer, mạng, workload và context; kiểm thử đường bypass.
+If Orders Service trusts `X-Authenticated-User` from the gateway while a backend port is reachable directly, attackers bypass authentication completely. Lock down internal ingress, verify peers, networks, workloads, and context, and test explicitly for bypass paths.
 
-## 16. Chống replay và idempotency: gateway chỉ thấy request, service biết hiệu ứng
+## 16. Anti-Replay and Idempotency: Gateway Sees Requests; Service Knows Effects
 
-Một request tạo thanh toán có thể được gửi lặp vì client retry sau timeout. Gateway có thể thấy hai HTTP message giống nhau, nhưng thường không đủ thông tin để biết:
+Payment creation requests can repeat due to client retries after timeouts. The gateway sees two similar HTTP messages, yet rarely knows:
 
-- Lần đầu đã commit transaction chưa?
-- Một idempotency key thuộc user/tenant/operation nào?
-- Payload giống nhau nhưng có khác **ý định nghiệp vụ** không?
-- Đã tạo đơn hoặc hoàn tiền rồi chưa?
-- Side effect qua database/queue/external payment provider có hoàn tất không?
+- Did the first call commit a database transaction?
+- Which user/tenant/operation owns an idempotency key?
+- Did an identical key carry a different **business intent**?
+- Was an order or refund already created?
+- Did side effects across DBs, queues, and payment providers complete?
 
-### Ví dụ request ghi có idempotency key
+### Sample Write Request with Idempotency Key
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -581,18 +581,18 @@ Idempotency-Key: order-7821
 }
 ~~~
 
-Gateway có thể áp rate limit hoặc chặn lặp bất thường, nhưng **Orders Service/operation owner** phải thực thi chính sách chống xử lý trùng tại nơi lưu effect.
+The gateway can throttle request bursts, yet **Orders Service / the operation owner** must enforce deduplication atomically where side effects persist.
 
-Một giải pháp cần xác định:
+A sound design defines:
 
-1. Key có phạm vi theo principal, tenant và operation nào?
-2. Key giống nhau + payload tương đương sẽ trả kết quả gì?
-3. Key giống nhau + payload khác nhau bị xử lý ra sao?
-4. Có transaction/unique constraint để ngăn race conditions không?
-5. TTL, retry budget và đối soát sau timeout là gì?
-6. Nếu tác động qua bên thứ ba, idempotency/compensation được đảm bảo đến đâu?
+1. Key scoping by principal, tenant, and operation.
+2. What matching key + matching payload returns.
+3. How matching key + mismatched payload is rejected.
+4. Transactions/unique constraints preventing race conditions.
+5. TTLs, retry budgets, and post-timeout reconciliation.
+6. Idempotency/compensation limits across third-party side effects.
 
-### Không tin `504` nghĩa là chưa có đơn
+### Never Assume `504` Means No Order Was Created
 
 ~~~mermaid
 sequenceDiagram
@@ -602,105 +602,105 @@ sequenceDiagram
     participant D as Database
     C->>G: POST /orders + key=order-7821
     G->>O: Forward request
-    O->>D: Ghi ord_517
-    D-->>O: COMMIT thành công
-    Note over G: Timeout upstream
+    O->>D: Write ord_517
+    D-->>O: COMMIT succeeded
+    Note over G: Upstream timeout
     G-->>C: 504 Gateway Timeout
-    C->>G: Retry cùng key/payload
-    G->>O: Forward theo budget
-    O-->>G: Trả kết quả idempotent
-    G-->>C: Kết quả theo hợp đồng
+    C->>G: Retry same key/payload
+    G->>O: Forward within budget
+    O-->>G: Return idempotent outcome
+    G-->>C: Contracted response
 ~~~
 
-Gateway biết **chờ quá hạn**, không nhất thiết biết liệu transaction ở backend đã commit. Đây là lý do không gửi logic “nếu 504 thì tự tạo lại bằng key mới” vào SDK.
+The gateway knows **its wait timed out**, not whether the backend transaction committed. Never put "on 504, generate a fresh key and retry" inside SDKs.
 
-## 17. Deadline và timeout cần truyền xuyên tầng
+## 17. Propagating Deadlines and Timeouts Across Layers
 
-Giả sử:
+Suppose:
 
 ~~~text
-Client deadline: 5 giây
-Gateway timeout: 4 giây
-Orders Service downstream timeout: 10 giây
-Inventory Service: có thể chạy 8 giây
+Client deadline: 5 seconds
+Gateway timeout: 4 seconds
+Orders Service downstream timeout: 10 seconds
+Inventory Service: can run for 8 seconds
 ~~~
 
-Khi gateway đã trả timeout, backend vẫn có thể đang giữ tài nguyên xử lý, gây lãng phí và áp lực tải. Một thiết kế tốt cần **ngân sách thời gian chung và deadline phù hợp với operation**.
+After the gateway times out, backends can keep burning resources needlessly. Good design aligns **end-to-end time budgets and operation-appropriate deadlines**.
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| Client | Chọn deadline theo trải nghiệm và xử lý timeout như kết quả chưa biết khi có ghi |
-| Gateway | Thiết lập giới hạn hop, chặn hung request, trả lỗi hạ tầng phù hợp |
-| Service | Tính thời gian còn lại, đặt timeout cho DB/downstream và có cancellation khi an toàn |
-| Downstream | Tôn trọng thời hạn nhận được từ context đáng tin; không chạy vô hạn |
-| Workflow dài | Dùng job bất đồng bộ nếu không thể hoàn tất trong ngân sách request |
+| Client | Picks UX-appropriate deadlines and treats write timeouts as unknown outcomes |
+| Gateway | Bounds hops, aborts hung calls, returns proper infra errors |
+| Service | Computes remaining budget, sets DB/downstream timeouts, cancels safely |
+| Downstream | Honors deadlines from trusted context rather than running endlessly |
+| Long workflows | Moves to async jobs when exceeding synchronous HTTP budgets |
 
-Một deadline có thể được mang trong ngữ cảnh nội bộ đã xác minh thay vì tin một header `X-Deadline` do Internet client tự khai báo. **Không để client nâng giới hạn server tùy ý**.
+Propagate deadlines via verified internal context rather than trusting an Internet client's `X-Deadline` header. **Never let clients extend server limits arbitrarily.**
 
-### Phân biệt các lỗi
+### Distinguishing Timeout Errors
 
-- `408 Request Timeout`: server không nhận được request hoàn chỉnh trong thời gian cho phép theo ngữ nghĩa HTTP.
-- `504 Gateway Timeout`: gateway/proxy không nhận upstream response kịp thời.
-- `503 Service Unavailable`: dịch vụ tạm không đáp ứng, ví dụ quá tải hoặc bảo trì.
-- Client socket timeout: có thể **không có HTTP response/status nào**.
+- `408 Request Timeout`: server did not receive the complete request in time per HTTP semantics.
+- `504 Gateway Timeout`: gateway/proxy did not receive a timely upstream response.
+- `503 Service Unavailable`: temporary overload or maintenance.
+- Client socket timeout: may yield **no HTTP response/status at all**.
 
-Không gắn mọi timeout thành `500 Internal Server Error`; client cần biết nguyên nhân và mức độ chắc chắn để retry/đối soát.
+Never collapse every timeout into `500 Internal Server Error`; clients need clear causes to retry or reconcile safely.
 
-## 18. Backpressure và circuit breaker: ai bảo vệ downstream?
+## 18. Backpressure and Circuit Breakers: Who Protects Downstreams?
 
-Một request thành công qua gateway có thể khiến backend fan-out tới năm hệ thống và tiêu thụ nhiều tài nguyên hơn một request thông thường.
+One request passing the gateway can fan out to five backends, multiplying resource usage.
 
 ~~~text
 1 client request
 → Orders Service
 → Inventory + Pricing + Promotion + Payment + Fraud
-→ Nhiều database/queue
+→ Multiple databases/queues
 ~~~
 
-Gateway có thể hạn chế request/giây ở tổng thể, nhưng backend hiểu **fan-out và chi phí thực**. Vì vậy cần:
+The gateway caps total requests/second, yet the backend understands **fan-out and true cost**. Therefore apply:
 
-- Concurrency limit theo operation hoặc resource tốn kém.
-- Queue bound và backpressure.
-- Timeout cho từng downstream, deadline tổng.
-- Circuit breaker khi dependency liên tục lỗi.
-- Bulkhead/isolation để operation chậm không chiếm hết tài nguyên của operation quan trọng.
-- Load shedding có điều kiện khi hệ thống quá tải.
-- Retry có **exponential backoff/jitter** và ngân sách số lần thử.
+- Concurrency caps per expensive operation or resource.
+- Bounded queues and backpressure.
+- Per-downstream timeouts within overall deadlines.
+- Circuit breakers when dependencies fail continuously.
+- Bulkheads/isolation so slow operations cannot starve critical flows.
+- Conditional load shedding during overload.
+- Retries with **exponential backoff/jitter** and attempt budgets.
 
-### Retry storm do nhiều tầng cùng retry
+### Multi-Layer Retry Storms
 
-Nếu client retry 3 lần, gateway retry 3 lần và backend retry 3 lần, một thất bại ban đầu có thể tạo rất nhiều attempt ở downstream. Chính sách nên quy định **tầng nào được phép retry, với loại request nào và trong ngân sách chung**.
+If client, gateway, and backend each retry 3 times independently, one initial failure multiplies downstream attempts exponentially. Define **which layer retries which requests within a shared attempt budget**.
 
-Không retry tự động thao tác ghi không idempotent chỉ vì status thuộc nhóm `5xx`. Khi dùng circuit breaker, việc từ chối sớm có thể bảo vệ dịch vụ nhưng cần phản hồi và telemetry phù hợp.
+Never auto-retry non-idempotent writes solely because status is `5xx`. When circuit breakers trip, fail fast cleanly with proper telemetry.
 
-## 19. Caching: gateway có thể làm rò dữ liệu dù backend đúng
+## 19. Caching: Gateways Can Leak Data Even When Backends Are Correct
 
-Gateway/CDN có thể cache response:
+Gateways/CDNs can cache responses:
 
 ~~~http
 GET /v1/orders/ord_517 HTTP/1.1
 Authorization: Bearer <token-usr_17>
 ~~~
 
-Nếu response cho `usr_17` bị dùng lại cho `usr_91` vì cache key chỉ dựa trên URI, backend đã làm đúng authorization vẫn có thể bị lộ dữ liệu.
+If a response served to `usr_17` gets cached by URI alone and returned to `usr_91`, a backend with flawless authorization still suffers a data breach.
 
-### Phân công trách nhiệm
+### Dividing Caching Duties
 
-**Dịch vụ nghiệp vụ** quyết định:
+**Business services** decide:
 
-- Dữ liệu này có thể cache không?
-- Có phụ thuộc user, tenant, role, locale, content negotiation không?
-- Thời hạn stale nào chấp nhận được?
-- Có cần invalidation khi đơn đổi trạng thái/quyền không?
+- Is this data cacheable?
+- Does it vary by user, tenant, role, locale, or content negotiation?
+- What staleness window is acceptable?
+- When do state/permission changes require invalidation?
 
-**Gateway/cache layer** phải thực thi:
+**Gateway / cache layers** enforce:
 
-- Header `Cache-Control` và quy tắc cache HTTP.
-- Cách tách cache theo ngữ cảnh phù hợp nếu hỗ trợ response riêng tư.
-- Không tự chia sẻ response đã xác thực khi chưa đủ điều kiện.
-- Không cache body lỗi hoặc dữ liệu nhạy cảm trái policy.
+- `Cache-Control` headers and HTTP cache rules.
+- Scoped cache keys if private caching is explicitly supported.
+- Never sharing authenticated responses unless conditions strictly permit.
+- Never caching error bodies or sensitive data contrary to policy.
 
-Ví dụ API dữ liệu riêng tư có thể trả:
+Private APIs may emit:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -713,11 +713,11 @@ Cache-Control: private, no-store
 }
 ~~~
 
-`no-store` biểu thị không lưu response trong cache tuân thủ quy tắc, phù hợp một số dữ liệu nhạy cảm. Không cần áp máy móc cho mọi endpoint công khai. Trong kiến trúc có `Authorization`, cần hiểu quy tắc shared cache của HTTP thay vì chỉ bỏ header và kỳ vọng cache hoạt động an toàn.
+`no-store` prevents compliant caches from storing sensitive responses; avoid applying it mechanically to public catalog endpoints. In architectures using `Authorization`, follow HTTP shared-cache rules strictly instead of stripping headers and hoping caching stays safe.
 
-## 20. Những header do proxy bổ sung phải có quy tắc nguồn gốc
+## 20. Proxy-Injected Headers Need Provenance Rules
 
-Gateway thường thêm:
+Gateways commonly add:
 
 ~~~text
 X-Request-Id
@@ -728,31 +728,31 @@ X-Authenticated-Subject
 X-Authenticated-Tenant
 ~~~
 
-Đây là những **tên ví dụ**, không phải tất cả là tiêu chuẩn bắt buộc. Nhiều header có thể do client tự gửi nếu gateway không kiểm soát.
+These are **example names**, not all mandatory standards. External clients can spoof many of these unless the gateway strips or overwrites them.
 
-### Cần quy định
+### Rules to Define
 
-- Header nào được phép từ Internet?
-- Header nào phải strip/overwrite tại edge?
-- Chuỗi proxy nào được tin khi suy ra client IP?
-- Request ID từ client có được giữ hay server tạo mới?
-- Định dạng context, dấu xác thực và phiên bản của context là gì?
-- Backend có được dùng context để phân quyền không hay chỉ dùng cho telemetry?
-- Nếu thiếu header, backend fail-closed hay tự xác minh bằng credential khác?
+- Which headers are accepted from the Internet?
+- Which headers must be stripped/overwritten at the edge?
+- Which proxy chain is trusted when deriving client IP?
+- Are client request IDs preserved or regenerated?
+- What format, authentication proof, and version govern internal context?
+- May the backend authorize from this context or use it solely for telemetry?
+- If expected headers are missing, does the backend fail closed or re-authenticate?
 
-Đặc biệt, **request ID và trace ID không phải bằng chứng quyền**. Chúng phục vụ quan sát; không thay thế user/session/workload identity.
+Notably, **request IDs and trace IDs are not authorization proof**. They serve observability, never user/session/workload identity.
 
-### IP từ forwarded header không thể tự thành chứng cứ
+### IPs in Forwarded Headers Are Not Self-Certifying
 
-Một caller có thể tự gửi `X-Forwarded-For`. Nếu áp chính sách “chỉ IP văn phòng được export” dựa vào header chưa xác minh, attacker có thể khai báo tùy ý. Phải biết trusted proxy chain, địa chỉ peer thực và chính sách chấp nhận header.
+A caller can inject `X-Forwarded-For`. Enforcing "only office IPs may export" from unverified headers lets attackers spoof freely. Verify trusted proxy chains, actual peer socket addresses, and header-acceptance rules.
 
-## 21. Bảo vệ upload, URL và tích hợp ngoài
+## 21. Protecting Uploads, URLs, and External Integrations
 
-Một số API nhận input khiến backend **chủ động gọi mạng hoặc xử lý file**, điều mà gateway khó đánh giá đầy đủ.
+Some inputs trigger **server-side outbound calls or file parsing** where gateways lack full visibility.
 
-### Server-side request forgery (SSRF)
+### Server-Side Request Forgery (SSRF)
 
-Ví dụ yêu cầu nhập tài liệu:
+Example document import:
 
 ~~~json
 {
@@ -760,66 +760,66 @@ Ví dụ yêu cầu nhập tài liệu:
 }
 ~~~
 
-Nếu backend tự fetch URL, cần:
+When the backend fetches URLs, enforce:
 
-- Quy tắc scheme/host/port được phép.
-- Chống truy cập metadata service, mạng nội bộ và địa chỉ không được phép.
-- Xử lý redirect sau khi xác minh đích.
-- Giới hạn kích thước, loại nội dung và thời gian tải.
-- Cấu hình egress network và DNS resolution phù hợp.
-- Không đưa credential nội bộ vào request tới host do client chọn.
-- Audit và rate limit theo caller/operation.
+- Allowed schemes, hosts, and ports.
+- Blocks on metadata services, internal networks, and disallowed ranges.
+- Re-checking destinations after redirects.
+- Size, content-type, and download-time caps.
+- Controlled egress networking and DNS resolution.
+- Zero internal credentials attached to caller-directed fetches.
+- Audits and caller/operation rate limits.
 
-Gateway có thể validate schema của `documentUrl` nhưng thường **không chứng minh đích cuối cùng sau DNS/redirect** là an toàn. Service chủ động fetch phải bảo vệ egress của chính mình.
+A gateway can validate `documentUrl` schema, yet usually **cannot verify the final destination after DNS and redirects**. The fetching service must guard its own egress.
 
-### File upload
+### File Uploads
 
-Ví dụ một file được upload lên `POST /v1/attachments`. Gateway giới hạn body; service cần kiểm tra:
+On `POST /v1/attachments`, the gateway bounds body size; the service checks:
 
-- Kiểu file thực tế, không chỉ extension hoặc `Content-Type` do client khai báo.
-- Kích thước sau giải nén và số entry trong archive.
-- Quét nội dung theo mức rủi ro, vùng lưu tạm cách ly.
-- Không thực thi, không mở như code/template.
-- Tên file và đường dẫn lưu không gây path traversal.
-- Quyền tải xuống theo tenant/resource.
-- Lifecycle/xóa file và quota lưu trữ.
+- Actual file type, not just extensions or client `Content-Type`.
+- Decompressed sizes and archive entry counts.
+- Risk-tiered content scanning and quarantined staging.
+- Non-execution, never opening as code/templates.
+- Safe filenames/paths preventing traversal.
+- Tenant/resource download authorization.
+- Lifecycle deletion and storage quotas.
 
-### Webhook inbound
+### Inbound Webhooks
 
-Khi đối tác gửi webhook vào API:
+For partner webhooks hitting your API:
 
-- Gateway có thể giới hạn IP/tốc độ/body và bảo vệ TLS.
-- Handler cần **xác minh chữ ký webhook/credential theo hợp đồng**, xét timestamp/nonce hoặc replay protection nếu có, parse payload và phân quyền sự kiện.
-- Đặt idempotency cho event ID để tránh xử lý lặp.
-- Không tin `eventType=payment.completed` chỉ vì string đó xuất hiện trong JSON.
+- Gateway bounds IPs, rates, body sizes, and TLS.
+- Handler **verifies webhook signatures/credentials per contract**, checks timestamps/nonces/replays, parses payloads, and authorizes event actions.
+- Enforces event-ID idempotency to avoid duplicate processing.
+- Never trusts `eventType=payment.completed` solely because it appears in JSON.
 
-Chữ ký webhook có thể yêu cầu xác minh **raw request body** theo quy tắc bên phát hành; nếu gateway tự chuẩn hóa body trước khi kiểm tra hoặc forward, chữ ký có thể không còn khớp. Hãy định nghĩa rõ nơi xác minh và dữ liệu được ký.
+Webhook signatures often require hashing the **exact raw request body**; if a gateway normalizes or alters bodies before verification, signatures break. Define clearly where verification runs and which bytes are signed.
 
-## 22. Chuẩn hóa lỗi: ai trả status và body?
+## 22. Standardizing Errors: Who Emits Statuses and Bodies?
 
-Client có thể nhận lỗi từ ba nguồn:
+Clients receive errors from three places:
 
-1. **Edge/gateway** từ chối request trước backend.
-2. **Backend service** từ chối do validation, quyền hoặc business rule.
-3. **Proxy/gateway** không nhận được phản hồi upstream sau khi đã forward.
+1. **Edge / gateway** rejecting requests before the backend.
+2. **Backend service** rejecting on validation, permissions, or business rules.
+3. **Proxy / gateway** failing to get an upstream response after forwarding.
 
-Một hợp đồng tốt giúp client phân biệt mà không phải biết toàn bộ topology nội bộ.
+A solid contract lets clients distinguish these without knowing internal topology.
 
-| Tình huống | Nguồn thường phát hiện | HTTP status thường phù hợp |
+| Scenario | Typical Detector | Usually Appropriate HTTP Status |
 | --- | --- | --- |
-| Token thiếu/không hợp lệ | Gateway hoặc service | `401` với `WWW-Authenticate` |
-| Thiếu quyền trên tài nguyên | Service | `403` hoặc `404` che giấu theo policy |
-| Route/method không hỗ trợ | Gateway/backend theo route | `404`/`405`, `405` có `Allow` |
-| Body quá lớn | Gateway hoặc service | `413` |
-| Media type không hỗ trợ | Gateway hoặc service | `415` |
-| Schema/đầu vào sai | Service hoặc gateway hỗ trợ schema | `400`/`422` theo contract |
-| Xung đột trạng thái đơn | Service | `409` |
-| Rate limit | Gateway/service tùy key | `429`, `Retry-After` nếu có |
-| Dịch vụ tạm không sẵn sàng | Service/gateway | `503` |
-| Gateway chờ upstream quá hạn | Gateway | `504` |
-| Lỗi HTTP parsing/framing | Edge/gateway | `400` hoặc lỗi thích hợp |
+| Missing/invalid token | Gateway or service | `401` with `WWW-Authenticate` |
+| Missing resource permission | Service | `403` or `404` concealment per policy |
+| Unsupported route/method | Gateway/backend per routing | `404`/`405`, `405` with `Allow` |
+| Oversized body | Gateway or service | `413` |
+| Unsupported media type | Gateway or service | `415` |
+| Invalid schema/input | Service or schema-aware gateway | `400`/`422` per contract |
+| Order state conflict | Service | `409` |
+| Rate limit | Gateway/service by key | `429`, `Retry-After` if available |
+| Temporary service unavailability | Service/gateway | `503` |
+| Gateway upstream wait timeout | Gateway | `504` |
+| HTTP parsing/framing error | Edge/gateway | `400` or appropriate error |
 
-### Problem Details giúp thống nhất biểu diễn
+### Problem Details Unifies Formatting
 
 ~~~http
 HTTP/1.1 403 Forbidden
@@ -828,23 +828,23 @@ X-Request-Id: req_88b
 
 {
   "type": "https://api.example.com/problems/access-denied",
-  "title": "Không có quyền thực hiện thao tác",
+  "title": "Not permitted to perform operation",
   "status": 403,
   "code": "INSUFFICIENT_OBJECT_PERMISSION"
 }
 ~~~
 
-Trong ví dụ, `type/title/status` thuộc mô hình Problem Details, còn `code` là **extension** do API định nghĩa. Mã lỗi trong body không được mâu thuẫn với HTTP status.
+`type`/`title`/`status` follow Problem Details, while `code` is an API extension. Body error codes must never contradict the HTTP status.
 
-### Không hứa mọi lỗi đều là JSON nếu gateway không làm được
+### Do Not Promise Every Error Is JSON If the Gateway Cannot Guarantee It
 
-Trong thực tế, WAF hoặc load balancer có thể trả HTML, text hay đóng kết nối khi quá tải. Nếu API công bố mọi lỗi đi qua public endpoint đều là `application/problem+json`, cần cấu hình/kiểm thử tất cả các thành phần có thể phát lỗi, không chỉ backend.
+WAFs and load balancers sometimes return HTML, plain text, or dropped sockets under overload. If your API promises `application/problem+json` on all public errors, configure and test every error-emitting component—not just backend controllers.
 
-Client vẫn nên có fallback theo **HTTP status thực nhận** khi body không đúng schema hoặc không có response HTTP.
+Clients should still fall back cleanly on **actual HTTP status codes** when bodies fail schema checks or responses drop.
 
-## 23. Bảo mật thông tin trong error response và log
+## 23. Information Security in Error Responses and Logs
 
-Lỗi có thể tự biến thành kênh rò dữ liệu:
+Errors themselves can leak data:
 
 ~~~json
 {
@@ -853,11 +853,11 @@ Lỗi có thể tự biến thành kênh rò dữ liệu:
 }
 ~~~
 
-Nếu caller không được xem `ord_901`, thông tin trên không nên xuất hiện. Gateway có thể bảo vệ lỗi chung, nhưng **backend hiểu dữ liệu nào là bí mật theo đối tượng/tenant**.
+When callers cannot view `ord_901`, omit such details. Gateways handle generic errors, while **backends know which attributes are sensitive per object and tenant**.
 
-### Ghi log đủ để điều tra nhưng không giữ credential
+### Log Enough to Investigate Without Keeping Credentials
 
-Nên ưu tiên:
+Prefer:
 
 ~~~json
 {
@@ -871,38 +871,38 @@ Nên ưu tiên:
 }
 ~~~
 
-Không ghi nguyên:
+Never log verbatim:
 
-- Bearer token, API key, client secret, cookie/session.
-- Password, OTP, chữ ký webhook.
-- Toàn bộ body chứa số điện thoại/địa chỉ/thông tin thanh toán nếu không cần.
-- Raw `Authorization` header hoặc signed URL với secret.
-- Stack trace/SQL có thể lộ nội bộ trong response client.
+- Bearer tokens, API keys, client secrets, or session cookies.
+- Passwords, OTPs, or webhook signatures.
+- Full bodies containing phone numbers, addresses, or payment info unless strictly required.
+- Raw `Authorization` headers or secret-bearing signed URLs.
+- Stack traces or SQL exposing internals in client responses.
 
-Khi logging phải dùng ID tối thiểu để điều tra, vẫn phải có quyền truy cập và retention cho log, không mặc định correlation ID không liên quan cá nhân.
+Even when logging minimal IDs for tracing, enforce log access controls and retention rather than assuming correlation IDs carry zero privacy sensitivity.
 
-### Phân biệt trace và kết quả quyền
+### Distinguish Traces from Permission Audits
 
-Một trace ID giúp tìm nhiều span; nó **không cấp quyền** đọc log. Một audit event về permission phải ghi chủ thể, operation, resource/tenant và quyết định theo nguồn đáng tin, khác với một metric count của gateway.
+A trace ID links distributed spans; it **grants no permission** to read logs. Permission audit events record subject, operation, resource/tenant, and decision from trusted sources—distinct from aggregate gateway metric counters.
 
-## 24. Quản lý secret và credential: gateway không thể bảo vệ hộ toàn bộ
+## 24. Secrets and Credentials: The Gateway Cannot Hold Everything
 
-Gateway có thể dùng certificate, khóa token verification, credential kết nối upstream hoặc API key routing. Service có thể dùng database password, key gọi thanh toán hoặc chứng chỉ workload.
+Gateways manage TLS certs, token-verification keys, upstream credentials, or routing API keys. Services manage DB passwords, payment keys, or workload certs.
 
-Mỗi chủ sở hữu cần quản lý:
+Each owner must enforce:
 
-- Nguồn lưu giữ secret an toàn, phân quyền lấy secret.
-- Vòng đời cấp phát, rotation, expiry/revocation.
-- Không commit vào repository hoặc image build.
-- Không hiển thị trong debug endpoint hoặc metrics.
-- Key rollover không làm gián đoạn đột ngột xác thực hợp lệ.
-- Chỉ cấp quyền tối thiểu cho hệ thống nhận secret.
+- Secure secret storage with scoped retrieval access.
+- Provisioning, rotation, expiration, and revocation lifecycles.
+- Zero secrets committed to repos or container images.
+- Zero secrets exposed in debug endpoints or metrics.
+- Graceful key rollovers without breaking active valid clients.
+- Least-privilege credentials per workload.
 
-Nếu Orders Service gọi Payment API, **không để gateway public giữ toàn bộ credential thanh toán chỉ vì “mọi bảo mật tập trung ở gateway”** trừ khi kiến trúc chính thức giao trách nhiệm đó và bảo vệ đường dùng rõ ràng. Không có lý do để một thành phần cầm tất cả bí mật trong hệ thống nếu chỉ cần một phần.
+If Orders Service calls Payment API, **never store payment credentials on the public gateway** just because "security lives at the gateway" unless formally designed and safeguarded that way. No single component should hold every secret unnecessarily.
 
-## 25. Bảo vệ webhook, queue và tác vụ bất đồng bộ
+## 25. Protecting Webhooks, Queues, and Asynchronous Tasks
 
-Gateway là điểm vào HTTP, nhưng **message queue không phải HTTP gateway**. Nếu một lệnh tạo đơn được đưa vào queue để xử lý sau, consumer vẫn phải bảo vệ ngữ cảnh.
+Gateways guard HTTP ingress, yet **message queues are not HTTP gateways**. When an order request enters a queue for async fulfillment, consumers must still validate context.
 
 ~~~mermaid
 sequenceDiagram
@@ -912,72 +912,72 @@ sequenceDiagram
     participant Q as Queue
     participant W as Fulfillment Worker
     C->>G: POST /orders + token + key
-    G->>O: Request đã qua edge checks
+    G->>O: Request passed edge checks
     O->>O: Object auth + business validation
-    O->>Q: Publish job/event được ghi nhận
+    O->>Q: Publish recorded job/event
     O-->>C: 202 Accepted / job ID
-    Q->>W: Giao message (có thể lặp)
-    W->>W: Xác thực nguồn + idempotency + resource check
-    W-->>Q: Ack khi xử lý phù hợp
+    Q->>W: Deliver message (may repeat)
+    W->>W: Verify origin + idempotency + resource check
+    W-->>Q: Ack upon valid handling
 ~~~
 
-Các điểm cần nhớ:
+Key reminders:
 
-- Producer phải có quyền tạo job/event.
-- Message không phải nguồn sự thật tuyệt đối chỉ vì đến từ queue nội bộ.
-- Consumer phải xử lý **delivery lặp**, message cũ, sai schema, sai version và tenant mismatch.
-- Không lưu access token user dài hạn trong message nếu không có thiết kế bảo mật phù hợp.
-- Worker dùng workload identity riêng cho downstream.
-- Nếu quyền thay đổi giữa enqueue và execution, cần chính sách **thời điểm đánh giá quyền**.
-- Không công bố `202 Accepted` là công việc đã hoàn tất.
+- Producers must be authorized to publish jobs/events.
+- Messages are not infallible truth merely for coming off an internal queue.
+- Consumers must handle **redeliveries**, stale messages, schema mismatches, version skew, and tenant mismatches.
+- Avoid placing long-lived user access tokens in messages without explicit security design.
+- Workers use dedicated workload identities for downstream calls.
+- When permissions can change between enqueue and execution, define **when authorization is re-evaluated**.
+- Never treat `202 Accepted` as completed work.
 
-Đây là một ví dụ trách nhiệm ngoài gateway: **khả năng chống lạm dụng và phân quyền phải đi theo luồng dữ liệu**, không dừng ở HTTP edge.
+This underscores a core rule outside gateways: **abuse defense and authorization must follow the data flow**, never stopping at the HTTP edge.
 
-## 26. Thiết kế một “hợp đồng bảo vệ” cho endpoint
+## 26. Designing an Endpoint "Protection Contract"
 
-Một endpoint nên có bảng chính sách có thể kiểm chứng:
+Every endpoint deserves a verifiable policy table:
 
-| Thuộc tính | Ví dụ với `POST /v1/orders` |
+| Attribute | Example for `POST /v1/orders` |
 | --- | --- |
-| Entry points | Chỉ qua public gateway đã định nghĩa |
-| TLS | HTTPS ở edge; hop nội bộ được bảo vệ |
-| Authentication | Bearer token/partner credential hợp lệ theo profile |
+| Entry points | Strictly via defined public gateway |
+| TLS | Edge HTTPS; internal hops protected |
+| Authentication | Valid bearer token / partner credential per profile |
 | Audience | `orders-api` |
 | Coarse scope | `orders:create` |
-| Authorization | Caller được tạo đơn trong tenant/customer hợp lệ |
+| Authorization | Caller permitted to create orders for valid tenant/customer |
 | Content-Type | `application/json` |
-| Byte limit | Ví dụ 256 KiB request body |
-| Parsed limit | Ví dụ tối đa 100 dòng hàng |
-| Rate limit | Ví dụ hạn theo client/tenant, burst rõ |
-| Business quota | Theo hợp đồng đối tác và hạn mức tạo đơn |
-| Idempotency | Hỗ trợ key theo tenant/client/operation |
-| Deadline | Theo ngân sách đã công bố |
+| Byte limit | e.g., 256 KiB request body |
+| Parsed limit | e.g., max 100 line items |
+| Rate limit | e.g., client/tenant rate with explicit burst |
+| Business quota | Partner contract limits and order caps |
+| Idempotency | Key scoped by tenant/client/operation |
+| Deadline | Per published time budget |
 | Error contract | `400/401/403/409/413/415/422/429/503/504` |
-| Audit/log | Request ID, principal đã xác minh, operation, result |
-| Fallback | Không hoàn tất đúng hạn → đối soát theo key |
+| Audit / logs | Request ID, verified principal, operation, outcome |
+| Fallback | Incomplete by deadline → reconcile via key |
 
-Các con số giới hạn trên chỉ là **ví dụ thiết kế**; không phải tham số chung cho mọi API. Hợp đồng phải được hiệu chỉnh theo tải thực tế, giới hạn backend, độ nhạy dữ liệu và cam kết với đối tác.
+The numbers above are **design examples**, not universal defaults. Tune contracts to live traffic, backend limits, data sensitivity, and partner SLAs.
 
-### Vì sao cần ghi rõ chủ sở hữu?
+### Why Explicit Ownership Matters
 
-Nếu một request hợp lệ về byte nhưng vượt 100 items:
+If a request fits byte limits yet has 150 items:
 
-- Gateway có thể không biết giới hạn item nếu không parse.
-- Orders Service phải trả lỗi validation như đã công bố.
+- The gateway may miss item counts if it skips JSON parsing.
+- Orders Service must return the contracted validation error.
 
-Nếu IP bị chặn trước khi backend:
+If an IP is blocked before reaching the backend:
 
-- Orders Service không có log request này.
-- Gateway phải cung cấp telemetry và khả năng đối soát.
+- Orders Service has zero logs for that call.
+- The gateway must provide telemetry and reconciliation support.
 
-Nếu caller dùng ID đơn của tenant khác:
+If a caller submits another tenant's order ID:
 
-- Gateway có thể không biết quyền đối tượng.
-- Orders Service phải từ chối, dù gateway đã ghi “authenticated”.
+- The gateway lacks object ownership data.
+- Orders Service must deny it even though the gateway logged "authenticated."
 
-## 27. Ví dụ middleware minh họa: trust context và object authorization
+## 27. Middleware Example: Trusted Context and Object Authorization
 
-Mã giả Python nhằm nhấn mạnh **phân lớp kiểm tra**:
+Python pseudocode highlighting **layered checks**:
 
 ~~~python
 from dataclasses import dataclass
@@ -991,10 +991,10 @@ class Principal:
 
 def trusted_principal(request) -> Principal:
     """
-    Giả định deployment đã bảo vệ backend ingress.
-    Hàm bên dưới phải lấy principal từ cơ chế đã xác minh:
-    verified token hoặc internal assertion đã bảo vệ;
-    KHÔNG đọc X-User-Id tự khai báo rồi coi là đáng tin.
+    Assumes deployment protects backend ingress.
+    Must derive principal from a verified mechanism:
+    verified token or protected internal assertion;
+    NEVER read self-asserted X-User-Id and treat it as trusted.
     """
     ctx = request.verified_identity_context
     if ctx is None or ctx.audience != "orders-api":
@@ -1021,7 +1021,7 @@ def cancel_order(request, order_repository):
     principal = trusted_principal(request)
     order_id = request.path_params["orderId"]
 
-    # Tìm trong phạm vi đã xác minh, không chỉ theo ID do client gửi.
+    # Query within verified scope, not solely by client-supplied ID.
     order = order_repository.find_for_tenant(
         tenant_id=principal.tenant_id,
         order_id=order_id,
@@ -1032,8 +1032,8 @@ def cancel_order(request, order_repository):
     if not can_cancel_order(principal, order):
         raise ForbiddenError()
 
-    # Operation thực còn cần transaction/concurrency/idempotency,
-    # chính sách kiểm tra trạng thái gần lúc commit và audit.
+    # Real operation also needs transaction/concurrency/idempotency,
+    # commit-time state rechecks, and auditing.
     return order_repository.cancel_conditionally(
         tenant_id=principal.tenant_id,
         order_id=order_id,
@@ -1041,28 +1041,28 @@ def cancel_order(request, order_repository):
     )
 ~~~
 
-Đây là **mã giả giáo dục, không chạy trực tiếp được**: các exception, context, repository và hàm `can_be_cancelled_by` chưa được triển khai. Nó cố ý không thay thế thư viện auth/authorization production.
+This is **educational pseudocode, not runnable directly**: exceptions, context objects, repositories, and `can_be_cancelled_by` are unimplemented placeholders. It does not replace production auth/authorization libraries.
 
-### Những gì gateway vẫn phải làm trước đó
+### What the Gateway Still Handles Upstream
 
-- TLS và HTTP request validity.
-- Route/method, limits và coarse token policy theo thiết kế.
-- Strip/overwrite identity headers từ client.
-- Gắn request/correlation ID và forward context một cách bảo vệ.
-- Chặn request quá tải hoặc không được phục vụ.
+- TLS and HTTP request validity.
+- Route/method checks, size/rate caps, and coarse token checks per design.
+- Stripping/overwriting client-supplied identity headers.
+- Attaching request/correlation IDs and securely propagating context.
+- Rejecting overloaded or unsupported traffic early.
 
-### Những gì service không được bỏ qua
+### What the Service Must Never Skip
 
-- Resource lookup theo tenant và quyền.
-- Quy tắc state/relationship/field.
-- Concurrency/idempotency cho side effect.
-- Bảo mật dữ liệu response và audit.
+- Tenant- and permission-scoped resource lookups.
+- State, relationship, and field rules.
+- Concurrency and idempotency on side effects.
+- Response data filtering and auditing.
 
-Không nên viết `if request.headers["X-User-Id"] == order.ownerId` khi header là dữ liệu từ vùng không tin cậy.
+Never write `if request.headers["X-User-Id"] == order.ownerId` when headers originate from an untrusted zone.
 
-## 28. Ví dụ OpenAPI: thể hiện những kiểm soát quan sát được
+## 28. OpenAPI Example: Expressing Observable Protections
 
-Một trích đoạn OpenAPI 3.0.3:
+An OpenAPI 3.0.3 excerpt:
 
 ~~~yaml
 openapi: 3.0.3
@@ -1080,12 +1080,12 @@ components:
 paths:
   /v1/orders:
     post:
-      summary: Tạo đơn hàng
+      summary: Create order
       description: >
-        Yêu cầu token dành cho Orders API.
-        Resource server kiểm tra quyền trên tenant/customer và
-        quy tắc nghiệp vụ; gateway giới hạn lưu lượng và body.
-        Request hỗ trợ Idempotency-Key theo contract riêng.
+        Requires a token scoped to Orders API.
+        Resource server enforces tenant/customer permissions and
+        business rules; gateway enforces traffic and body limits.
+        Requests support Idempotency-Key per separate contract.
       security:
         - bearerAuth: []
       parameters:
@@ -1096,7 +1096,7 @@ paths:
             type: string
             maxLength: 128
           description: >
-            Khóa chống tạo trùng theo principal/tenant/operation.
+            Deduplication key scoped by principal/tenant/operation.
       requestBody:
         required: true
         content:
@@ -1122,68 +1122,68 @@ paths:
                         minimum: 1
       responses:
         '201':
-          description: Đơn đã được tạo
+          description: Order created
         '400':
-          description: Request sai cú pháp/định dạng
+          description: Invalid syntax or format
         '401':
-          description: Chưa xác thực hợp lệ
+          description: Unauthenticated or invalid credential
         '403':
-          description: Không có quyền trên đối tượng
+          description: Missing permission on target object
         '409':
-          description: Xung đột/idempotency theo contract
+          description: State or idempotency conflict per contract
         '413':
-          description: Body vượt giới hạn
+          description: Body exceeds limit
         '415':
-          description: Media type không hỗ trợ
+          description: Unsupported media type
         '422':
-          description: Nội dung không thỏa quy tắc nghiệp vụ
+          description: Payload fails business rules
         '429':
-          description: Vượt tốc độ/hạn mức được công bố
+          description: Published rate or quota exceeded
         '503':
-          description: Tạm không thể phục vụ
+          description: Temporarily unavailable
         '504':
-          description: Gateway chờ upstream quá hạn
+          description: Gateway timed out waiting on upstream
 ~~~
 
-Đây là **trích đoạn minh họa**, chưa có full response schema, Problem Details, mô hình scope OAuth, cấu hình WAF hay các giá trị giới hạn thật. OpenAPI mô tả hợp đồng ở lớp API; **nó không tự thiết lập gateway policy hoặc code authorization**.
+This is an **illustrative excerpt**, omitting full response schemas, Problem Details, OAuth scope models, WAF configs, and concrete thresholds. OpenAPI documents the API contract; **it never configures gateway policies or enforces backend authorization**.
 
-Nếu dùng `bearerFormat: JWT`, đó chỉ là gợi ý về định dạng token trong tài liệu; service vẫn phải kiểm tra token theo issuer/profile/audience. Không được suy ra “mọi Bearer token đều là JWT” cho tất cả hệ thống.
+`bearerFormat: JWT` is merely a documentation hint; services must still verify tokens against issuer, profile, and audience. Never assume "all Bearer tokens are JWTs" universally.
 
-## 29. Một case study: API tạo đơn cho đối tác B2B
+## 29. Case Study: B2B Partner Order Creation API
 
-**Bối cảnh:** Partner ERP kết nối Orders API trong phạm vi `org_a`. Hệ thống đôi khi bị bot gửi nhiều request; một số client hợp lệ gửi batch lớn; backend phải gọi Inventory để giữ hàng. Yêu cầu là bảo vệ khỏi lạm dụng mà không làm rơi giao dịch hợp lệ hoặc mở quyền chéo tenant.
+**Context:** Partner ERP connects to Orders API within `org_a`. Bots occasionally flood endpoints, valid clients send large batches, and the backend calls Inventory to reserve stock. The goal is blocking abuse without dropping legitimate orders or opening cross-tenant leaks.
 
-### Quyết định kiến trúc
+### Architectural Decisions
 
-**Gateway sở hữu:**
+**Gateway owns:**
 
-- TLS công khai và route allowlist.
-- Authentication theo profile của partner, audience và scope thô.
-- IP/client/tenant rate limit được thiết kế đúng khi đã có principal.
-- Giới hạn header/body; reject request framing không hợp lệ.
-- CORS nếu endpoint dành cho trình duyệt và có nhu cầu.
-- WAF/bot screening theo risk policy.
-- Correlation ID và lỗi hạ tầng có cấu trúc theo khả năng.
+- Public TLS and route allowlist.
+- Partner authentication per profile, audience, and coarse scopes.
+- Properly keyed IP/client/tenant rate limits once principal is known.
+- Header/body bounds; rejecting invalid HTTP framing.
+- CORS if browsers call endpoints and need cross-origin access.
+- WAF/bot screening per risk policy.
+- Correlation IDs and structured infra errors where possible.
 
-**Orders Service sở hữu:**
+**Orders Service owns:**
 
-- Kiểm tra khách hàng và đơn thuộc `org_a`.
-- Schema, số item, số lượng dương và nghiệp vụ sản phẩm.
-- Quota số đơn/đối tác và quyền tài nguyên.
-- Idempotency theo ý định tạo đơn, transaction và outbox.
-- Quyết định thứ tự gọi Inventory và rollback/compensation.
-- Lỗi business `409/422/403` và audit.
-- Giới hạn fan-out, deadline, backpressure và hiệu ứng bên ngoài.
+- Verifying customer and order belong to `org_a`.
+- Schema, item limits, positive quantities, and product rules.
+- Per-partner order quotas and resource authorization.
+- Intent-based idempotency, transactions, and outbox.
+- Orchestrating Inventory calls and rollback/compensation.
+- Business `409/422/403` errors and auditing.
+- Fan-out bounds, deadlines, backpressure, and external side effects.
 
-**Inventory Service sở hữu:**
+**Inventory Service owns:**
 
-- Xác thực `orders-api` hoặc token dành cho Inventory.
-- Quyền giữ hàng trong kho/tenant theo hợp đồng.
-- Kiểm tra tồn kho và cập nhật nguyên tử.
-- Idempotency cho lời gọi giữ hàng và bảo vệ khỏi replay.
-- Telemetry nguyên nhân thiếu hàng/quá tải.
+- Authenticating `orders-api` or Inventory-scoped tokens.
+- Permission to hold stock in contracted warehouses/tenants.
+- Atomic stock checks and updates.
+- Hold idempotency and anti-replay checks.
+- Telemetry for out-of-stock vs. overload reasons.
 
-### Luồng happy path và lỗi
+### Happy Path and Error Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -1193,269 +1193,269 @@ sequenceDiagram
     participant I as Inventory Service
     P->>G: POST /orders + token + key
     G->>G: TLS/auth/route/rate/body checks
-    G->>O: Principal context đã bảo vệ + request
+    G->>O: Protected principal context + request
     O->>O: Validate + tenant/object auth + quota
-    O->>I: Reserve stock bằng scoped credential
+    O->>I: Reserve stock with scoped credential
     I->>I: Workload auth + inventory policy
     I-->>O: Reservation result
-    O->>O: Ghi order idempotently
+    O->>O: Persist order idempotently
     O-->>G: 201 Created
     G-->>P: 201 Created
 ~~~
 
-Nếu token sai, gateway có thể trả `401` và service không thấy request. Nếu `customerId` thuộc `org_b`, Orders Service trả `403`/`404` theo chính sách. Nếu quá tốc độ, gateway trả `429`. Nếu tồn kho không đủ, Orders Service trả một lỗi nghiệp vụ có type/code nhất quán. Nếu gateway `504` sau khi backend commit, đối tác đối soát bằng idempotency key.
+Invalid tokens receive `401` at the gateway without reaching the service. A `customerId` belonging to `org_b` gets `403`/`404` from Orders Service per policy. Excessive speed gets `429` at the gateway. Insufficient stock yields a consistent domain error from Orders Service. On gateway `504` after backend commit, the partner reconciles using the idempotency key.
 
-### Cần kiểm chứng bằng hai nguồn telemetry
+### Verify Using Both Telemetry Sources
 
-- Gateway: request bị chặn/giới hạn, route, client ID, upstream latency.
-- Orders/Inventory: quyết định quyền, quota nghiệp vụ, trạng thái reservation và transaction.
+- Gateway: blocked/throttled calls, routes, client IDs, upstream latency.
+- Orders/Inventory: authorization decisions, business quotas, reservation states, transactions.
 
-Không dùng một dashboard duy nhất chỉ đếm `2xx` tại gateway để kết luận mọi đơn đã được xử lý đúng.
+Never rely solely on a gateway `2xx` dashboard to declare orders healthy.
 
-## 30. Ma trận kiểm thử phân định trách nhiệm
+## 30. Responsibility-Split Test Matrix
 
-Một bộ contract/integration test nên có cả request bị chặn ở edge và request **qua edge nhưng phải bị backend từ chối**.
+Contract/integration suites should verify both edge-blocked requests and requests that **pass the edge yet must be rejected by the backend**.
 
-| Test | Tầng phát hiện mong đợi | Điều cần xác minh |
+| Test | Expected Detecting Layer | What to Assert |
 | --- | --- | --- |
-| Không có token | Gateway hoặc auth owner | `401` và challenge thích hợp |
-| Token sai audience | Gateway/service theo mô hình | Không được dùng token cho API khác |
-| Token hợp lệ, order ID tenant khác | Orders Service | `403`/`404`, không rò dữ liệu |
-| User có `orders:write` nhưng sửa field nhạy cảm | Orders Service | Field-level deny |
-| Method/route không công bố | Gateway/backend routing | Status/header đúng |
-| Body vượt byte limit | Gateway hoặc first body reader | `413`, không làm backend quá tải |
-| JSON nested sâu sau giải nén | Backend parser | Bị giới hạn, không crash |
-| Dữ liệu `quantity=0` | Orders Service | Validation error đúng field |
-| Request tốc độ quá cao | Gateway | `429`/`Retry-After` khi có |
-| Request trong tốc độ nhưng vượt quota ngày | Orders Service | Quota deny theo hợp đồng |
-| Nhiều gateway node | Distributed limiter | Giới hạn không bị vượt không kiểm soát |
-| Gateway mất kho counter | Gateway policy | Hành vi fallback đúng |
-| Client giả mạo `X-User-Id` | Gateway/backend boundary | Không được mạo danh |
-| Gọi trực tiếp backend ngoài gateway | Network/service ingress | Không bypass auth |
-| Token Orders dùng gọi Inventory | Inventory | Sai audience bị từ chối |
-| 504 sau Orders commit | Gateway và Orders | Không tạo trùng khi retry cùng key |
-| Retry storm nhiều tầng | Gateway/service | Attempt budget được tôn trọng |
-| Cache cùng URI, user khác | Gateway/cache | Không lộ response của người trước |
-| SSRF URL trỏ vào network nội bộ | Import service/egress | Bị chặn theo chính sách |
-| Webhook sai chữ ký | Webhook handler | Không xử lý sự kiện |
-| Queue giao lại message | Consumer | Không nhân đôi tác động |
-| Lỗi WAF trả HTML | SDK/client | Fallback an toàn |
-| Lỗi 401 thiếu `WWW-Authenticate` | Error contract | Phát hiện cấu hình thiếu |
-| Gateway đổi cách parse encoded path | End-to-end | Không vượt quyền/route |
-| Auth policy service tạm lỗi | Gateway/service | Fail mode đúng mức rủi ro |
-| Bulk export trả nhiều tenant | Business service | Lọc quyền trước phân trang/export |
-| Secret trong log | Telemetry pipeline | Redaction và retention phù hợp |
+| Missing token | Gateway or auth owner | `401` and appropriate challenge |
+| Wrong-audience token | Gateway/service per model | Rejected for other APIs |
+| Valid token, other tenant's order ID | Orders Service | `403`/`404`, zero data leaked |
+| User with `orders:write` edits sensitive field | Orders Service | Field-level denial |
+| Unpublished method/route | Gateway/backend routing | Right status and headers |
+| Body exceeds byte cap | Gateway or first body reader | `413` without overloading backend |
+| Deeply nested JSON post-decompression | Backend parser | Bounded without crashing |
+| `quantity=0` | Orders Service | Field-specific validation error |
+| Excessive request speed | Gateway | `429` / `Retry-After` if available |
+| Within rate yet exceeds daily quota | Orders Service | Quota denied per contract |
+| Multiple gateway nodes | Distributed limiter | Limits not bypassed unpredictably |
+| Gateway loses counter store | Gateway policy | Expected fallback mode runs |
+| Client spoofs `X-User-Id` | Gateway/backend boundary | Impersonation blocked |
+| Direct backend call bypassing gateway | Network/service ingress | Auth cannot be bypassed |
+| Orders token sent to Inventory | Inventory | Wrong audience rejected |
+| `504` after Orders commit | Gateway and Orders | Same-key retry causes zero duplicates |
+| Multi-layer retry storm | Gateway/service | Attempt budget enforced |
+| Cache sharing URI across users | Gateway/cache | Previous user's response never leaked |
+| SSRF URL pointing inside VPC | Import service / egress | Blocked per egress policy |
+| Webhook with bad signature | Webhook handler | Event ignored |
+| Queue redelivers message | Consumer | Zero duplicate effects |
+| WAF returns HTML error | SDK/client | Graceful fallback |
+| `401` missing `WWW-Authenticate` | Error contract | Missing challenge caught |
+| Gateway changes encoded path parsing | End-to-end | No route/authz bypass |
+| Auth policy service outage | Gateway/service | Risk-appropriate fail mode |
+| Bulk export spanning tenants | Business service | Permissions filtered ahead of pagination/export |
+| Secrets in logs | Telemetry pipeline | Redaction and retention verified |
 
-### Test qua public endpoint và cả service ingress
+### Test Through Public Endpoints and Service Ingress
 
-Unit test của Orders Service không phát hiện cấu hình WAF, cache hoặc gateway strip header sai. Test trực tiếp gateway cũng không chứng minh backend kiểm tra object ID. Cần kiểm thử:
+Unit tests inside Orders Service will never catch broken WAF rules, cache leaks, or stripped headers at the gateway. Calling only the gateway will not prove the backend checks object IDs. Test:
 
-1. Đường đi ngoài Internet theo route chính thức.
-2. Đường đi bên trong giữa gateway và service, gồm xác thực peer/context.
-3. Tình huống service-to-service với audience và quyền khác nhau.
-4. Đường lỗi: gateway timeout, service timeout, quá tải, policy service tạm lỗi.
-5. Sai dữ liệu/tenant ngay cả khi token đã được xác thực.
-6. Mức tải và độ trễ khi bật kiểm soát thực tế.
+1. Public Internet routes through official ingress.
+2. Internal gateway-to-service hops, including peer/context authentication.
+3. Service-to-service calls with distinct audiences and permissions.
+4. Error paths: gateway timeouts, service timeouts, overload, policy-service outages.
+5. Invalid tenant/data combinations even with valid tokens.
+6. Latency and throughput under realistic protections enabled.
 
-Không chạy thử nghiệm tấn công gây quá tải trên production nếu chưa có môi trường/quy trình phù hợp. Dùng fixture và tải có giới hạn theo phương án kiểm thử được phê duyệt.
+Never run overload attack tests against production without approved environments and safeguards. Use fixtures and bounded traffic per approved test plans.
 
-## 31. Observability: thống nhất nghĩa của các chỉ số
+## 31. Observability: Aligning Metric Meanings
 
-Một hệ thống phòng vệ nhiều lớp cần trả lời:
+A layered defense must answer:
 
-- Bao nhiêu request bị từ chối **trước backend**?
-- Bao nhiêu request đến backend nhưng thất bại vì **quyền tài nguyên**?
-- Các route nào thường bị `429`?
-- Có bao nhiêu request `504` nhưng transaction đã commit?
-- Tỷ lệ CPU/DB/queue khi các limit được kích hoạt?
-- Có client nào nhận `403` tăng đột biến sau thay đổi policy?
-- Có service nào truy cập được bằng đường bypass?
-- Có sự khác biệt giữa WAF false positive và lỗi validation thật?
+- How many requests were rejected **before the backend**?
+- How many reached the backend yet failed **resource authorization**?
+- Which routes trigger `429` most often?
+- How many `504`s occurred on already-committed transactions?
+- What are CPU/DB/queue metrics when limits fire?
+- Did any client's `403` rate jump right after a policy change?
+- Is any service reachable via a bypass path?
+- Are WAF false positives separated from real validation errors?
 
-### Các loại event không thể đồng nhất
+### Distinct Events Must Stay Distinct
 
-| Event | Tầng | Cách diễn giải |
+| Event | Layer | Interpretation |
 | --- | --- | --- |
-| `edge.rate_limited` | Gateway | Không vào backend do limit |
-| `edge.waf_blocked` | WAF | Bị chặn theo rule/risk signal |
-| `auth.token_invalid` | Auth layer | Credential không hợp lệ |
-| `orders.object_access_denied` | Orders | Token có thể hợp lệ nhưng thiếu quyền tài nguyên |
-| `orders.validation_failed` | Orders | Body/logic không hợp lệ |
-| `orders.duplicate_key_replayed` | Orders | Lặp idempotency key đã được xử lý |
-| `gateway.upstream_timeout` | Gateway | Hết thời gian chờ; kết quả backend có thể chưa biết |
+| `edge.rate_limited` | Gateway | Dropped by limit before backend |
+| `edge.waf_blocked` | WAF | Blocked by rule/risk signal |
+| `auth.token_invalid` | Auth layer | Invalid credential |
+| `orders.object_access_denied` | Orders | Token may be valid yet lacks resource rights |
+| `orders.validation_failed` | Orders | Invalid body/business logic |
+| `orders.duplicate_key_replayed` | Orders | Already-processed idempotency key replayed |
+| `gateway.upstream_timeout` | Gateway | Wait timed out; backend state possibly unknown |
 
-Không tạo dashboard “security incidents” chỉ bằng tổng số `4xx` mà không phân biệt `400` do lỗi tích hợp hợp lệ và `403` do truy cập trái quyền.
+Never build a "security incidents" chart from raw `4xx` counts that lump valid client `400` bugs together with unauthorized `403` attempts.
 
-### Dữ liệu telemetry cũng cần privacy
+### Telemetry Also Requires Privacy
 
-Lưu route template thay vì path chứa PII khi có thể. Tránh đưa token, full URL có query secret, body nhạy cảm hoặc nhãn metric cardinality quá lớn. Khi cần đối soát, dùng request ID và audit phù hợp, có quyền truy cập/retention.
+Log route templates rather than PII-bearing paths where possible. Omit tokens, full URLs with secret queries, sensitive bodies, or high-cardinality metric labels. Use request IDs and strictly governed audits for reconciliation.
 
-## 32. Thay đổi một tầng có thể phá hợp đồng toàn hệ thống
+## 32. Changing One Layer Can Break the Whole Contract
 
-Các thay đổi tưởng như “chỉ ở gateway” có thể ảnh hưởng client và dịch vụ:
+Seemingly "gateway-only" changes impact clients and services:
 
-- Đổi body limit làm request hợp lệ trước đây nhận `413`.
-- Thêm WAF rule có false positive với mã SKU hoặc dữ liệu Unicode.
-- Đổi cách strip header làm backend mất context xác thực.
-- Đổi CORS policy khiến browser không đọc response được.
-- Giảm timeout làm các thao tác ghi lâu nhận `504` nhiều hơn.
-- Thay rate limit key từ client sang IP làm nhiều người qua NAT bị chặn.
-- Bật cache cho route riêng tư gây rò dữ liệu.
-- Thêm transform URI làm thay đổi route hoặc signature verification.
-- Đổi JWT issuer/audience policy làm token cũ không còn được chấp nhận.
+- Lowering body limits causes previously valid requests to get `413`.
+- Adding WAF rules triggers false positives on SKU codes or Unicode.
+- Changing header stripping breaks backend auth context.
+- Altering CORS blocks browser response reads.
+- Tightening timeouts turns slow writes into frequent `504`s.
+- Switching rate keys from client to IP locks out users behind NAT.
+- Enabling caching on private routes leaks data.
+- Adding URI rewrites breaks routes or signature verification.
+- Changing JWT issuer/audience policies invalidates existing tokens.
 
-Các thay đổi trong service cũng có thể ảnh hưởng gateway:
+Service-side changes also affect gateways:
 
-- Thêm endpoint mới nhưng quên đăng ký route/scope/rate policy.
-- Đổi request size sau parse mà edge không biết.
-- Thêm batch operation tốn tài nguyên nhưng giữ cùng rate limit đọc.
-- Đổi cấu trúc lỗi trong backend làm gateway error handler chuyển sai `Content-Type`.
-- Thay service name hoặc mTLS identity mà chưa cập nhật upstream policy.
+- Adding endpoints without registering gateway routes, scopes, or rate limits.
+- Expanding post-parse payload size unbeknownst to the edge.
+- Adding expensive batch operations under cheap read rate limits.
+- Changing backend error structures so gateway handlers emit wrong `Content-Type`s.
+- Renaming services or mTLS identities without updating upstream policies.
 
-### Quy trình thay đổi đề xuất
+### Recommended Change Workflow
 
-1. Cập nhật **bảng trách nhiệm** và endpoint contract trước khi deploy.
-2. Thêm test bảo vệ ở đúng tầng.
-3. Kiểm tra backward compatibility với SDK/client cũ.
-4. Thử trên staging với gateway/WAF/mTLS/cache thực tế.
-5. Canary/rollout theo tỷ lệ để đo false positive, latency và lỗi quyền.
-6. Có rollback phù hợp nhưng không tạm mở lỗ hổng bảo mật nghiêm trọng chỉ để giữ lưu lượng.
-7. Đồng bộ log/correlation để biết request bị chặn ở đâu.
+1. Update the **responsibility matrix** and endpoint contract ahead of deployment.
+2. Add tests guarding the right layer.
+3. Verify backward compatibility with older SDKs/clients.
+4. Test in staging with live gateway/WAF/mTLS/caches enabled.
+5. Roll out via percentage/canary watching false positives, latency, and auth errors.
+6. Keep safe rollbacks without opening critical security holes just to keep traffic flowing.
+7. Align logs and correlation IDs to trace where rejections happen.
 
-Không quản lý bảo mật gateway và business service như hai danh mục thay đổi tách biệt hoàn toàn.
+Never treat gateway security and business-service security as two isolated backlogs.
 
-## 33. Những nhầm lẫn phổ biến
+## 33. Common Misconceptions
 
-| Nhầm lẫn | Vì sao sai | Cách sửa |
+| Misconception | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| “Có gateway thì backend không cần authorization” | Gateway không biết mọi object/state | Service kiểm tra quyền tài nguyên |
-| “Có WAF là input đã an toàn” | WAF không kiểm tra hết SQL/SSRF/business logic | Defense in depth, safe coding |
-| “Backend đã bảo mật thì gateway không cần rate limit” | Backend vẫn chịu tải xấu | Edge limits và backpressure |
-| “Token có scope là đọc được mọi record” | Scope không chứng minh tenant/relationship | Object-level authorization |
-| “Header X-User-Id là từ gateway” | Client có thể tự gửi | Strip/overwrite và verified context |
-| “Service nội bộ không cần auth” | Lateral movement/bypass có thể xảy ra | Workload identity và least privilege |
-| “mTLS đã cấp quyền người dùng” | mTLS chỉ chứng thực peer theo cấu hình | Business authz riêng |
-| “CORS là access control cho mọi client” | CORS là quy tắc đọc response của browser | Authentication/authorization thật |
-| “Chỉ giới hạn body nén là đủ” | Giải nén có thể phình to | Limit sau giải nén/parse |
-| “IP là identity của user” | NAT/proxy và thay IP | Key limit theo principal khi có thể |
-| “Rate limit là quota tiền” | Rate và business value khác nhau | Quota tại chủ sở hữu nghiệp vụ |
-| “`429` luôn có Retry-After” | Header tùy trường hợp | Client fallback/backoff |
-| “Gateway retry mọi 5xx” | Có thể nhân side effect và storm | Retry budget/idempotency |
-| “`504` nghĩa backend chưa ghi” | Commit có thể đã xảy ra | Đối soát và same-key retry |
-| “Lưu idempotency key ở gateway là đủ” | Gateway không sở hữu transaction | Operation owner xử lý nguyên tử |
-| “Được cache response 200 của user” | Shared cache có thể lộ tenant | Cache policy và key bảo mật |
-| “File upload kiểm tra extension là xong” | Nội dung có thể khác và phức tạp | Scanner, parser, quota và isolation |
-| “Gateway biết URL import an toàn” | DNS/redirect/egress thuộc service fetch | Chống SSRF tại nơi gọi mạng |
-| “Webhook có JSON hợp lệ tức nguồn đáng tin” | Ai cũng có thể gửi JSON | Xác minh chữ ký/credential |
-| “Chỉ cần unit test từng service” | Bypass/header/cache/WAF nằm xuyên tầng | End-to-end security test |
-| “Đổi gateway không phá API contract” | Limits, status và auth ảnh hưởng client | Quản lý compatibility |
+| "With a gateway, backends need no authorization." | Gateways lack full object/state visibility | Services enforce resource permissions |
+| "A WAF makes all input safe." | WAFs miss SQL/SSRF/business-logic flaws | Defense in depth, safe coding |
+| "Secured backend means gateway needs no rate limits." | Backends still absorb bad traffic | Edge limits and backpressure |
+| "Scoped token can read any record." | Scopes do not prove tenant/relationships | Object-level authorization |
+| "`X-User-Id` definitely came from the gateway." | Clients can spoof headers | Strip/overwrite and verified context |
+| "Internal services need no auth." | Lateral movement and bypasses happen | Workload identity and least privilege |
+| "mTLS grants end-user rights." | mTLS only authenticates transport peers | Separate business authz |
+| "CORS is access control for all callers." | CORS governs browser response reading | Real authentication and authorization |
+| "Capping compressed body size is enough." | Decompression can expand massively | Cap post-decompression/parse size |
+| "IP equals user identity." | NAT/proxies and dynamic IPs | Key limits by principal when possible |
+| "Rate limits equal monetary quotas." | Frequency differs from business value | Enforce quotas at domain owner |
+| "`429` always has `Retry-After`." | Header is optional | Client backoff fallbacks |
+| "Gateway may retry all `5xx`." | Multiplies side effects and storms | Retry budgets and idempotency |
+| "`504` means backend didn't write." | Commit may already have occurred | Reconcile and reuse same keys |
+| "Storing idempotency keys at gateway suffices." | Gateway does not own DB transactions | Operation owner deduplicates atomically |
+| "Okay to cache user `200` responses." | Shared caches leak across tenants | Auth-aware cache policies and keys |
+| "Checking upload extension is enough." | Content can differ and exploit parsers | Scanning, parsers, quotas, isolation |
+| "Gateway knows imported URLs are safe." | DNS/redirects/egress live in fetch service | Stop SSRF where outbound calls occur |
+| "Valid webhook JSON implies trusted sender." | Anyone can send valid JSON | Verify signatures/credentials |
+| "Unit testing each service suffices." | Bypasses, headers, caches, WAF span layers | End-to-end security tests |
+| "Gateway edits never break API contracts." | Limits, statuses, and auth affect callers | Govern compatibility end-to-end |
 
-## 34. Checklist trước khi đưa endpoint ra Internet
+## 34. Pre-Internet Exposure Checklist
 
-- [ ] Có sơ đồ đường đi từ Internet qua gateway đến service và downstream.
-- [ ] Xác định trust boundaries và **điểm nào xác thực ngữ cảnh**.
-- [ ] Backend không thể bị gọi vòng qua cơ chế bảo vệ bắt buộc.
-- [ ] Gateway xóa/ghi đè identity headers do client tự khai báo.
-- [ ] Token/context được xác minh issuer, audience, thời hạn, profile theo thiết kế.
-- [ ] Service kiểm tra object, tenant, relationship và field-level permissions.
-- [ ] Có route/method allowlist và request framing/header/body limits.
-- [ ] Schema và validation nghiệp vụ nằm tại nơi sở hữu operation.
-- [ ] WAF/bot rules được hiệu chỉnh, không thay safe parsing/SQL parameterization.
-- [ ] Giới hạn sau giải nén/parse, batch items, file size và parser depth.
-- [ ] Rate limit theo IP/client/user/tenant phù hợp, có cơ chế phân tán và fallback rõ.
-- [ ] Business quota/concurrency không dựa duy nhất vào số request.
-- [ ] `429`, `Retry-After` và các lỗi `401/403/413/415/422/503/504` có contract nhất quán.
-- [ ] `401` có challenge `WWW-Authenticate` phù hợp; `405` có `Allow`.
-- [ ] CORS và CSRF được xử lý theo đúng mô hình browser/credential.
-- [ ] HTTP parsing/URI normalization nhất quán qua gateway/proxy/backend.
-- [ ] Hop nội bộ có workload identity/mTLS/token audience phù hợp.
-- [ ] Service-to-service tuân thủ least privilege, không forward token sai audience.
-- [ ] Timeout/deadline được phối hợp và có retry budget/backpressure.
-- [ ] Ghi dữ liệu bằng idempotency key/transaction, không giả định `504` là rollback.
-- [ ] Cache không phục vụ response riêng tư chéo user/tenant.
-- [ ] Import URL/file upload được kiểm tra tại nơi fetch/parse, chống SSRF.
-- [ ] Webhook/queue có xác thực nguồn, replay handling và consumer idempotency.
-- [ ] Không log token, secret hoặc dữ liệu cá nhân không cần thiết.
-- [ ] Có audit/correlation giải thích ai chặn request, vì sao và ở tầng nào.
-- [ ] Contract tests chạy qua public endpoint và kiểm tra đường bypass.
-- [ ] Gateway policy và service code được review cùng nhau khi thay route/limit/identity.
+- [ ] Mapped traffic from Internet through gateway to services and downstreams.
+- [ ] Identified trust boundaries and **where context gets verified**.
+- [ ] Backends cannot be called directly bypassing mandatory guards.
+- [ ] Gateway strips/overwrites client-supplied identity headers.
+- [ ] Tokens/context verified for issuer, audience, expiry, and profile per design.
+- [ ] Services enforce object, tenant, relationship, and field permissions.
+- [ ] Route/method allowlists and framing/header/body caps configured.
+- [ ] Schemas and business validation live inside operation owners.
+- [ ] WAF/bot rules tuned without replacing safe parsing or SQL parameterization.
+- [ ] Limits cover post-decompression/parse size, batch counts, file size, and parser depth.
+- [ ] Multi-layer IP/client/user/tenant rate limits distributed with explicit fallbacks.
+- [ ] Business quotas and concurrency caps rely on more than raw request counts.
+- [ ] Consistent contract across `429`, `Retry-After`, and `401/403/413/415/422/503/504`.
+- [ ] `401` carries proper `WWW-Authenticate`; `405` carries `Allow`.
+- [ ] CORS and CSRF match actual browser/credential models.
+- [ ] HTTP parsing and URI normalization match across gateway, proxies, and backends.
+- [ ] Internal hops use appropriate workload identities, mTLS, and token audiences.
+- [ ] Service-to-service follows least privilege without forwarding wrong-audience tokens.
+- [ ] Timeouts/deadlines aligned with retry budgets and backpressure.
+- [ ] Writes use idempotency keys/transactions without assuming `504` rolled back.
+- [ ] Caches never serve private responses across users/tenants.
+- [ ] URL imports and file uploads checked at fetch/parse points against SSRF and parser exploits.
+- [ ] Webhooks and queues verify origin, defend against replay, and run idempotent consumers.
+- [ ] Logs exclude tokens, secrets, and unnecessary personal data.
+- [ ] Audit/correlation trails identify who blocked what, why, and at which layer.
+- [ ] Contract tests exercise public ingress and probe bypass routes.
+- [ ] Gateway policies and service code are co-reviewed on route/limit/identity changes.
 
-## 35. Tự luyện theo tình huống
+## 35. Scenario Practice
 
-**Tình huống A — Token hợp lệ, sai tenant.**
+**Scenario A — Valid token, wrong tenant.**
 
-Gateway xác minh JWT và scope `orders:read`, chuyển request `GET /orders/ord_901` tới backend. `ord_901` thuộc `org_b` nhưng user thuộc `org_a`. Ai phải chặn?
+The gateway verifies a JWT with scope `orders:read` and forwards `GET /orders/ord_901` to the backend. `ord_901` belongs to `org_b` while the user belongs to `org_a`. Who must block it?
 
-**Gợi ý:** Orders Service hoặc policy engine có đủ ngữ cảnh tài nguyên phải chặn; gateway có thể làm kiểm tra thô nhưng không thay object authorization.
+**Hint:** Orders Service or a policy engine holding resource context must block it; the gateway can perform coarse checks yet cannot replace object authorization.
 
-**Tình huống B — Giả mạo header.**
+**Scenario B — Spoofed header.**
 
-Client Internet thêm `X-Authenticated-User: admin`, gateway forward nguyên header, backend cho phép hành động quản trị. Ranh giới hỏng ở đâu?
+An Internet client sends `X-Authenticated-User: admin`, the gateway forwards it unchanged, and the backend allows admin actions. Where did the boundary break?
 
-**Gợi ý:** Gateway không strip/overwrite header và backend tin dữ liệu chưa chứng thực; cần mô hình verified context và kiểm thử bypass.
+**Hint:** The gateway failed to strip/overwrite the header and the backend trusted unverified input; enforce verified context propagation and test bypasses.
 
-**Tình huống C — Upload nén.**
+**Scenario C — Compressed upload.**
 
-Gateway đặt body limit 1 MiB; client gửi file nén 100 KiB giải ra nhiều gigabyte. Tầng nào chịu trách nhiệm?
+The gateway caps bodies at 1 MiB; a client uploads a 100 KiB compressed file expanding to gigabytes. Which layer owns this?
 
-**Gợi ý:** Gateway có thể chặn theo kích thước nhận, nhưng service/processor giải nén phải giới hạn kích thước output, số item và tài nguyên.
+**Hint:** The gateway bounds wire bytes, while the decompressing service/processor must cap decompressed size, entry count, and compute resources.
 
-**Tình huống D — Quota nghiệp vụ.**
+**Scenario D — Business quota.**
 
-Một client gửi đúng 5 request/phút theo rate limit, nhưng mỗi request xin hoàn tiền lớn vượt hạn mức ký kết. Tại sao gateway rate limit chưa đủ?
+A client stays within 5 requests/minute, yet each request asks for huge refunds exceeding contractual caps. Why is gateway rate limiting insufficient?
 
-**Gợi ý:** Request rate và business quota khác nhau; Payment Service phải kiểm tra số tiền, lịch sử hoàn và quyền duyệt.
+**Hint:** Request rate differs from business quota; Payment Service must check amounts, refund history, and approval rules.
 
-**Tình huống E — Timeout sau commit.**
+**Scenario E — Timeout after commit.**
 
-Gateway trả `504`, backend đã tạo đơn. Client retry với key mới. Rủi ro?
+The gateway returns `504` after the backend created the order. The client retries with a fresh key. What is the risk?
 
-**Gợi ý:** Tạo trùng. Service cần idempotency nguyên tử và cách đối soát; gateway không thể chứng minh rollback.
+**Hint:** Duplicate creation. Services need atomic idempotency and reconciliation; gateways cannot prove rollbacks.
 
-**Tình huống F — Direct service call.**
+**Scenario F — Direct service call.**
 
-Orders Service chỉ tin `X-User-Id` từ gateway nhưng pod có ingress trực tiếp trong mạng khác. Bảo vệ nào còn thiếu?
+Orders Service trusts `X-User-Id` from the gateway, yet pods accept direct ingress from another network. What protection is missing?
 
-**Gợi ý:** Giới hạn network/service ingress và xác thực peer/context; không để route bypass gateway làm giả principal.
+**Hint:** Network/service ingress restrictions and peer/context authentication; prevent gateway bypasses from forging principals.
 
-**Tình huống G — Cache.**
+**Scenario G — Caching.**
 
-Backend trả đúng dữ liệu theo quyền cho `usr_17`, nhưng gateway cache theo URI rồi trả cho `usr_91`. Lỗi ở đâu?
+The backend returns properly authorized data for `usr_17`, yet the gateway caches by URI and serves it to `usr_91`. Where is the bug?
 
-**Gợi ý:** Cache policy/keys không xét auth/tenant; backend đúng không đủ khi một lớp trung gian phát tán response riêng tư.
+**Hint:** Cache policies/keys ignore auth/tenancy; backend correctness fails if an intermediary shares private responses.
 
-**Tình huống H — Webhook.**
+**Scenario H — Webhooks.**
 
-Một JSON event `payment.completed` gửi tới public endpoint có đúng schema; gateway cho qua. Có được cập nhật đơn ngay không?
+A schema-valid `payment.completed` JSON event hits a public endpoint and passes the gateway. Should the order update immediately?
 
-**Gợi ý:** Chưa. Webhook handler phải xác minh nguồn/chữ ký, replay và trạng thái nghiệp vụ.
+**Hint:** No. The webhook handler must verify origin/signature, prevent replay, and verify business state.
 
-**Tình huống I — WAF false positive.**
+**Scenario I — WAF false positives.**
 
-Sau khi bật WAF rule mới, nhiều khách hàng không tạo được đơn vì mã sản phẩm có ký tự lạ. Sửa bằng cách tắt toàn bộ WAF có hợp lý?
+After enabling a new WAF rule, customers fail to create orders because product codes contain unusual characters. Is turning off the entire WAF smart?
 
-**Gợi ý:** Không nhất thiết. Cần đo rule, cân bằng false positive/negative, giới hạn theo route và điều chỉnh dựa trên traffic hợp lệ, không xóa mọi kiểm soát.
+**Hint:** Not necessarily. Measure the rule, tune false positives vs. negatives, scope by route, and adjust from real traffic rather than stripping all protections.
 
-**Tình huống J — Retry storm.**
+**Scenario J — Retry storm.**
 
-Client, gateway và Orders Service đều retry 3 lần khi Inventory quá tải. Có rủi ro gì?
+Client, gateway, and Orders Service each retry 3 times when Inventory saturates. What is the risk?
 
-**Gợi ý:** Số attempt tăng theo nhiều tầng, có thể khuếch đại tải. Quy định tầng retry và ngân sách chung, backoff/jitter/circuit breaker.
+**Hint:** Multiplicative attempt amplification. Assign retry ownership, shared attempt budgets, jittered backoff, and circuit breakers.
 
-**Tình huống K — CORS.**
+**Scenario K — CORS.**
 
-Frontend từ origin không được phép không đọc được response, nhưng công cụ dòng lệnh vẫn gọi được API. Có chứng minh API bị lỗi auth không?
+A disallowed origin's frontend cannot read responses, yet a CLI tool calls the API fine. Does that prove an auth bug?
 
-**Gợi ý:** Không. CORS là cơ chế trình duyệt; kiểm soát truy cập phải dựa trên authentication/authorization thực tế.
+**Hint:** No. CORS is browser-enforced; actual access control relies on server authentication and authorization.
 
-**Tình huống L — SQL injection.**
+**Scenario L — SQL injection.**
 
-Gateway có WAF, backend ghép `orderId` vào SQL string. Có thể bỏ parameter binding không?
+The gateway runs a WAF, while the backend concatenates `orderId` into a SQL string. Can parameter binding be skipped?
 
-**Gợi ý:** Không. Service cần truy vấn tham số hóa; WAF không thể chứng minh mọi trường hợp input an toàn.
+**Hint:** No. Services must use parameterized queries; WAFs can never guarantee every input variation is safe.
 
-## Ghi nhớ
+## Remember
 
-**Gateway bảo vệ ranh giới vào, nhưng không sở hữu toàn bộ ý nghĩa nghiệp vụ.** Nó thường chịu trách nhiệm cho TLS/HTTP ingress, route, coarse authentication, WAF, giới hạn header/body/tốc độ và lỗi hạ tầng. **Dịch vụ thực thi nghiệp vụ** phải bảo vệ tài nguyên thực tế: tenant, permission, trạng thái, validation, quota, transaction, idempotency, dữ liệu response và những lời gọi downstream.
+**Gateways protect the ingress perimeter, yet do not own full business semantics.** They typically handle edge TLS/HTTP ingress, routing, coarse authentication, WAF, header/body/rate bounds, and infra errors. **Business services** must protect actual resources: tenants, permissions, lifecycles, validation, quotas, transactions, idempotency, response filtering, and downstream calls.
 
-Đừng suy ra request đã an toàn chỉ vì “đi qua gateway”, hoặc bắt backend giải quyết mọi vấn đề chống DDoS chỉ vì “service mới hiểu nghiệp vụ”. Hãy xác định **trust boundary**, chủ sở hữu mỗi kiểm soát, nguồn ngữ cảnh đáng tin, chính sách lỗi và kiểm thử xuyên tầng. Khi nhiều lớp phối hợp chặt chẽ, hệ thống vừa chống lạm dụng tốt hơn, vừa giảm sai lệch giữa HTTP contract, bảo mật, độ tin cậy và trải nghiệm tích hợp.
+Never assume a request is safe just because it "came through the gateway," nor force backends to absorb raw DDoS floods just because "only services understand business rules." Map **trust boundaries**, assign clear control owners, secure context propagation, standardize error contracts, and test end-to-end across layers. When layers collaborate tightly, systems resist abuse while preserving contract fidelity, security, reliability, and integration ergonomics.

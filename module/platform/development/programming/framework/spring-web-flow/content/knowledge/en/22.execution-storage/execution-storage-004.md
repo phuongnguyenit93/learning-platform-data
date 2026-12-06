@@ -1,171 +1,171 @@
-# Snapshot của flow và thời điểm tạo bản lưu trong Spring Web Flow
+# Flow Snapshots and When Storage Checkpoints Are Created in Spring Web Flow
 
-## 1. Snapshot giải quyết vấn đề gì?
+## 1. What Problem Do Snapshots Solve?
 
-Trong **Spring Web Flow (SWF)**, một hành trình đặt hàng có thể đi qua các `view-state` nhập thông tin, xem lại, xác nhận, gọi service và kết thúc. Mỗi HTTP request chỉ tồn tại trong một khoảng thời gian ngắn, trong khi hành trình có thể kéo dài nhiều phút. Khi trả trang cho trình duyệt, framework cần giữ đủ trạng thái để lần nhấn nút tiếp theo có thể tiếp tục **đúng flow execution**, thay vì chạy lại từ đầu.
+In **Spring Web Flow (SWF)**, an order checkout journey can pass through `view-state` screens for entering details, reviewing, confirming, calling a service, and finishing. Each HTTP request lives briefly, while the journey may last several minutes. When returning a page to the browser, the framework needs to retain enough state so the next button click resumes the **exact flow execution** instead of restarting from scratch.
 
-Một số chiến lược **flow execution repository** hỗ trợ lưu **snapshot**: biểu diễn trạng thái execution tại một thời điểm có thể được dùng để khôi phục. Nhờ đó framework có thể nhận diện mốc trước đó khi trình duyệt gửi một **execution key** tương ứng, nếu mốc đó còn tồn tại và repository cho phép khôi phục.
+Some **flow execution repository** strategies support saving **snapshots**: representations of execution state at a point in time that can be used for restoration. This allows the framework to identify an earlier checkpoint when the browser sends a matching **execution key**, provided that checkpoint still exists and the repository permits restoring it.
 
-Ví dụ người dùng đặt hàng:
+Consider a user placing an order:
 
 ```text
 GET  /shop/checkout
-     -> Launch flow checkout, hiển thị enterDetails.
+     -> Launch flow checkout, display enterDetails.
 
 POST /shop/checkout?execution=e1s1
      body: _eventId=next&email=an%40example.test
-     -> Resume, bind/validate, chuyển sang review.
+     -> Resume, bind/validate, transition to review.
 
 POST /shop/checkout?execution=e1s2
      body: _eventId=back
-     -> Resume và chuyển về enterDetails theo transition back.
+     -> Resume and return to enterDetails via the back transition.
 ```
 
-`e1s1` và `e1s2` là **giá trị giả định mang tính minh họa**, không phải key được phép hardcode. Một repository có thể dùng định dạng khác hoặc có cách cấp key khác; thậm chí key không nhất thiết đổi sau mọi request.
+`e1s1` and `e1s2` are **illustrative placeholder values**, not keys you may hardcode. A repository may use a different format or issue keys differently; a key does not even have to change on every request.
 
-**Tư tưởng quan trọng:** snapshot là trạng thái **do Web Flow/repository quản lý** để tiếp tục một execution. Nó không phải bản sao của mã XML flow, không đồng nghĩa với transaction database, và không phải bản nháp có thể truy cập vĩnh viễn.
+**Key idea:** a snapshot is state **managed by Web Flow/the repository** to continue an execution. It is not a copy of the XML flow source, not equivalent to a database transaction, and not a permanently accessible draft.
 
-## 2. Bốn khái niệm thường bị nhầm
+## 2. Four Frequently Confused Concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Flow definition** | Bản thiết kế state/event/transition được đăng ký | Flow id `checkout` |
-| **Flow execution** | Một lần thực thi cụ thể, với active state và các scope | Hành trình checkout của tab A |
-| **Execution snapshot** | Một mốc trạng thái execution được repository lưu theo chiến lược của nó | Mốc đang chờ ở `review` |
-| **Execution key** | Giá trị dùng để repository tìm execution hoặc snapshot cần khôi phục | `execution=e1s2` trong URL minh họa |
+| **Flow definition** | Registered blueprint of states/events/transitions | Flow id `checkout` |
+| **Flow execution** | A specific running instance, with active state and scopes | Tab A's checkout journey |
+| **Execution snapshot** | An execution state checkpoint saved by the repository under its strategy | Checkpoint paused at `review` |
+| **Execution key** | Value used by the repository to look up the execution or snapshot to restore | `execution=e1s2` in the illustrative URL |
 
-Một flow definition có thể sinh nhiều execution. Một execution có thể trải qua nhiều state và **có thể** có nhiều snapshot. Một execution key có thể đại diện cho execution hiện hành hoặc tham chiếu một snapshot, tùy repository.
+One flow definition can spawn many executions. One execution can pass through many states and **may** have many snapshots. An execution key can represent the current execution or reference a snapshot, depending on the repository.
 
-### 2.1. Snapshot không phải flow definition phiên bản 2
+### 2.1. A Snapshot Is Not Flow Definition Version 2
 
-Giả sử đổi XML từ `<view-state id="review">` sang `<view-state id="confirmOrder">` rồi triển khai bản mới. Snapshot cũ **không phải** bản sao mã XML cũ có thể tự chạy độc lập. Việc resume vẫn chịu ảnh hưởng của definition/classes/configuration mà ứng dụng đang sử dụng và chính sách tương thích phiên bản.
+Suppose you edit the XML from `<view-state id="review">` to `<view-state id="confirmOrder">` and deploy a new build. An old snapshot is **not** a standalone copy of the old XML source. Resuming still depends on the definitions/classes/configuration loaded by the running application and its version compatibility policy.
 
-Khi rolling deployment, một execution tạo từ bản cũ có thể khó khôi phục trên bản mới nếu state id, class form hoặc serialization thay đổi. Vì vậy cần chính sách cho hành trình đang dở và lưu dữ liệu nghiệp vụ quan trọng ở nơi bền vững.
+During rolling deployments, an execution created on an older build can fail to restore on a newer build if state IDs, form classes, or serialization change. Therefore, you need a policy for in-flight journeys and must store critical business data in durable persistence.
 
-### 2.2. Snapshot không phải business checkpoint bền vững
+### 2.2. A Snapshot Is Not a Durable Business Checkpoint
 
-Snapshot giúp Web Flow khôi phục **trạng thái điều hướng**, còn business checkpoint là dữ liệu đã được ghi vào database hoặc hệ thống nghiệp vụ. Hai thứ có vòng đời và cơ chế nhất quán khác nhau.
+Snapshots help Web Flow restore **navigation state**, whereas a business checkpoint is data written to a database or business system. The two have different lifecycles and consistency guarantees.
 
-Nếu service đã tạo đơn hàng rồi trình duyệt quay về snapshot trước đó, đơn hàng **không tự biến mất**. Muốn hoàn tác nghiệp vụ phải có logic compensation/rollback riêng và vẫn phải kiểm tra quyền, idempotency.
+If a service already created an order and the browser returns to an earlier snapshot, the order **does not disappear on its own**. Undoing business work requires explicit compensation/rollback logic plus authorization and idempotency checks.
 
-### 2.3. Session và conversation không phải snapshot
+### 2.3. Sessions and Conversations Are Not Snapshots
 
-Một HTTP session có thể giữ nhiều flow execution độc lập. Mỗi root execution có conversation logic riêng và có thể gọi subflow. Snapshot, khi repository có hỗ trợ, lưu trạng thái của **execution cụ thể**; không nên hiểu rằng một snapshot duy nhất chụp toàn bộ các flow khác đang chạy trong cùng session.
+One HTTP session can hold multiple independent flow executions. Each root execution has its own logical conversation and may invoke subflows. A snapshot, when supported by the repository, saves the state of a **specific execution**; do not assume a single snapshot captures every other flow running in the same session.
 
-## 3. Snapshot có thể chứa những gì?
+## 3. What Can a Snapshot Contain?
 
-Tùy implementation, snapshot cần đủ thông tin để khôi phục execution ở thời điểm lưu, ví dụ:
+Depending on the implementation, a snapshot needs enough information to restore the execution at the moment it was saved, such as:
 
-- Flow ID và thông tin điều phối để xác định active state hoặc chuỗi flow session/subflow đang hoạt động.
-- Giá trị trong các scope thuộc execution như `flowScope`, `viewScope` và những dữ liệu conversation liên quan.
-- Form model đang được nhập, các biến đã được action/evaluate tính toán và trạng thái cần cho transition tiếp theo.
-- Thông tin nội bộ mà repository cần để khôi phục flow execution.
+- Flow ID and control metadata to identify the active state or active flow session/subflow stack.
+- Values in execution scopes such as `flowScope`, `viewScope`, and related conversation data.
+- The form model being edited, variables computed by actions/evaluations, and state needed for subsequent transitions.
+- Internal metadata required by the repository to reconstruct the flow execution.
 
-**Không kết luận tất cả đối tượng sẽ được chụp sâu theo cùng một cách.** Repository có thể serialize, sao chép hoặc giữ reference/representation nội bộ. Phần dữ liệu lưu thực tế, cơ chế chia sẻ object và chi phí bộ nhớ phụ thuộc phiên bản và loại repository.
+**Do not assume all objects are deep-copied in the exact same way.** The repository may serialize, copy, or retain internal references/representations. What is actually stored, how object sharing works, and memory overhead depend on the version and repository type.
 
-### 3.1. Những gì snapshot thường không bảo đảm
+### 3.1. What Snapshots Usually Do Not Guarantee
 
-Snapshot không tự động giữ:
+Snapshots do not automatically preserve:
 
-1. Transaction database đang mở hoặc trạng thái kết nối JDBC.
-2. Một HTTP request, response hay thread Java sống qua nhiều phút.
-3. Toàn bộ session của user, mọi tab khác hoặc các nguồn dữ liệu ngoài như Redis và dịch vụ thanh toán.
-4. Một tài nguyên không serializable có thể được khôi phục trên node khác.
-5. Cam kết rằng dữ liệu tồn tại sau session timeout, server restart hoặc snapshot eviction.
+1. An open database transaction or JDBC connection state.
+2. An HTTP request, response, or Java thread kept alive across minutes.
+3. The user's entire session, other tabs, or external resources such as Redis and payment providers.
+4. A non-serializable resource restored across another node.
+5. Any promise that data survives session timeout, server restart, or snapshot eviction.
 
-Ví dụ sai về mặt thiết kế là đặt raw `InputStream` của file upload hoặc một `EntityManager` vào `flowScope`. Những tài nguyên này có vòng đời riêng và không nên dựa vào cơ chế snapshot để duy trì.
+A classic design error is placing a raw `InputStream` from a file upload or an `EntityManager` inside `flowScope`. Those resources have their own lifecycle and must not rely on snapshots to stay valid.
 
-### 3.2. Tại sao form càng lớn thì snapshot càng tốn kém?
+### 3.2. Why Larger Forms Make Snapshots More Expensive
 
-Một `CheckoutForm` chứa email và ID địa chỉ rất khác với form giữ toàn bộ danh sách 2.000 sản phẩm hoặc ảnh base64. Nếu repository lưu nhiều mốc có các bản sao dữ liệu lớn, chi phí bộ nhớ/serialization tăng theo số mốc được giữ.
+A `CheckoutForm` holding an email and an address ID is very different from a form holding a 2,000-item catalog or base64 images. If the repository retains multiple checkpoints containing copies of large data, memory/serialization cost scales with the number of retained checkpoints.
 
-Thường nên giữ **DTO nhỏ và ID nghiệp vụ** trong execution, còn file, entity graph lớn, bản nháp cần bền vững nên được lưu ở dịch vụ phù hợp. Khi cần hiển thị lại, service tải dữ liệu theo ID và kiểm tra quyền.
+Generally, keep **small DTOs and business IDs** in the execution, while files, large entity graphs, and durable drafts belong in dedicated services. When displaying them again, fetch by ID in the service and check authorization.
 
-## 4. Thời điểm tạo snapshot: nhìn từ vòng đời execution
+## 4. When Snapshots Are Created: Looking at the Execution Lifecycle
 
-Đây là trọng tâm của bài học: **snapshot không đồng nghĩa với mỗi transition, mỗi dòng XML hoặc mỗi lần render HTML**.
+This is the core of the lesson: **snapshots do not correspond 1-to-1 with every transition, every XML line, or every HTML render**.
 
-Trong một execution repository có hỗ trợ snapshot, thời điểm có ý nghĩa thường gắn với việc flow đã thực thi đủ để **tạm dừng/chờ tương tác tiếp theo**, rồi framework lưu trạng thái cần thiết cho lần resume. Tuy vậy, **điểm chụp cụ thể, số snapshot giữ lại, key và việc có chụp lại trên cùng state hay không đều tùy repository, redirect policy và phiên bản**.
+In a snapshot-capable execution repository, the meaningful checkpoint typically occurs when the flow has executed far enough to **pause/wait for the next user interaction**, and the framework saves the state needed for resumption. However, **exact capture points, retained snapshot counts, keys, and whether re-rendering the same state captures again all depend on the repository, redirect policy, and version**.
 
-### 4.1. Từ start URL tới lần chờ đầu tiên
+### 4.1. From Start URL to the First Wait Point
 
-Một yêu cầu launch, ví dụ `GET /checkout`, thường:
+A launch request, such as `GET /checkout`, typically:
 
-1. Chọn flow definition qua flow registry và handler.
-2. Khởi tạo flow execution, chạy các bước khởi đầu.
-3. Đi qua các transition tự động nếu có, cho đến khi cần chờ event từ người dùng.
-4. Chuẩn bị/lưu trạng thái có thể resume thông qua repository theo chiến lược áp dụng.
-5. Render view hoặc redirect tới view theo cấu hình, đồng thời cung cấp continuation URL.
+1. Selects the flow definition via the flow registry and handler.
+2. Initializes the flow execution and runs startup steps.
+3. Passes through automatic transitions, if any, until it needs to wait for a user event.
+4. Prepares/saves resumable state via the repository according to the active strategy.
+5. Renders a view or redirects to a view per configuration while providing a continuation URL.
 
-Nếu flow khởi đầu bằng một chuỗi `action-state` rồi tới `view-state`, **không nên mặc định mỗi action-state đều tạo một snapshot riêng**. Những action có thể xảy ra trong cùng lượt xử lý trước khi execution được tạm dừng.
+If a flow begins with a chain of `action-state` nodes before reaching a `view-state`, **do not assume each `action-state` creates its own snapshot**. Those actions can execute within the same processing pass before the execution pauses.
 
-### 4.2. Sau khi nhận event ở view-state
+### 4.2. After Receiving an Event at a `view-state`
 
-Khi người dùng submit:
+When the user submits:
 
-1. Web Flow đọc key để khôi phục đúng execution/snapshot.
-2. Xác định event như `next` hoặc `back`.
-3. Bind/validate dữ liệu nếu cấu hình transition yêu cầu.
-4. Chạy action và chuyển state.
-5. Nếu execution tiếp tục tới một điểm cần chờ, repository lưu trạng thái để request sau resume.
+1. Web Flow reads the key to restore the matching execution/snapshot.
+2. Identifies the event such as `next` or `back`.
+3. Binds/validates data if the transition configuration requires it.
+4. Runs actions and transitions states.
+5. If the execution reaches another wait point, the repository saves state so a later request can resume.
 
-Khi validation thất bại, execution có thể vẫn ở view-state và render lại lỗi. **Không kết luận chắc chắn có một snapshot mới chỉ vì HTML được render lại**; kết quả còn phụ thuộc cơ chế repository và chính sách về redirect/same-state.
+When validation fails, the execution can remain at the `view-state` and re-render errors. **Do not assume a new snapshot was created merely because HTML was re-rendered**; the exact outcome depends on the repository mechanism and redirect/same-state policy.
 
-### 4.3. Khi flow kết thúc
+### 4.3. When the Flow Ends
 
-Khi execution đi tới `end-state` và hoàn tất, repository thường giải phóng/không còn giữ execution như một hành trình có thể resume. Không có lý do thiết kế để tạo một **continuation snapshot dùng để đi tiếp mãi** sau khi root flow kết thúc.
+When the execution reaches an `end-state` and completes, the repository usually releases and stops holding the execution as a resumable journey. There is no design reason to create a **continuation snapshot for continuing forever** after the root flow finishes.
 
-Nếu cần xem lại kết quả sau khi hoàn tất, hãy chuyển sang URL nghiệp vụ như `/orders/ORD-2048` và truy vấn database bằng service đã kiểm tra quyền.
+If users need to view the result after completion, send them to a business URL like `/orders/ORD-2048` and query the database through an authorization-checked service.
 
-### 4.4. Bảng thời điểm cần nhớ
+### 4.4. Timing Reference Table
 
-| Tình huống | Có nên mặc định một snapshot mới? | Cách hiểu đúng |
+| Situation | Assume a New Snapshot? | Proper Understanding |
 | --- | --- | --- |
-| Launch vào `view-state` đầu | **Không tuyệt đối**; repository phù hợp cần lưu trạng thái resume | Kiểm tra key và trạng thái thực sự được giữ |
-| Qua `action-state` trung gian | **Không** | Transition tự động có thể ở trong cùng một lần xử lý |
-| Gửi `next` tới view kế tiếp | **Có thể** tạo mốc mới khi pause | Cách chụp và cấp key phụ thuộc repository |
-| Validation fail, render lại cùng view | **Không mặc định** | Chính sách snapshot và redirect-in-same-state ảnh hưởng hành vi |
-| Browser Refresh một trang GET | **Không mặc định** | Refresh không có nghĩa một event nghiệp vụ mới |
-| Browser Back rồi submit URL cũ | **Không tự chụp trước khi khôi phục** | Key cũ phải còn snapshot hợp lệ để resume |
-| Root flow đi vào subflow | **Không mặc định mỗi lệnh gọi subflow là một snapshot** | Subflow là một phần cây thực thi; snapshot phụ thuộc điểm pause |
-| Root flow tới end-state | **Không xem là snapshot có thể tiếp tục** | Hành trình hoàn thành và có thể bị repository giải phóng |
+| Launch into the first `view-state` | **Not unconditionally**; appropriate repositories save resumable state | Inspect the actual key and retained state |
+| Passing through intermediate `action-state` | **No** | Automatic transitions can occur in the same pass |
+| Sending `next` to the next view | **May** capture a new checkpoint on pause | Capture and key issuance depend on the repository |
+| Validation fails, re-render same view | **Do not assume** | Snapshot policy and redirect-in-same-state govern behavior |
+| Browser Refresh of a GET page | **Do not assume** | Refresh does not imply a new business event |
+| Browser Back then submitting old URL | **No pre-restore capture** | The old key must still have a valid snapshot to resume |
+| Root flow enters a subflow | **Do not assume each subflow call is a snapshot** | The subflow is part of the execution stack; snapshots follow pause points |
+| Root flow reaches `end-state` | **Do not expect a resumable snapshot** | The journey finished and may be released by the repository |
 
-## 5. Sơ đồ thời gian: execution, pause và key
+## 5. Timeline Diagram: Execution, Pause, and Key
 
 ```mermaid
 sequenceDiagram
-    participant U as Trình duyệt
+    participant U as Browser
     participant F as Flow executor
     participant R as Execution repository
-    participant A as Service nghiệp vụ
+    participant A as Business service
 
     U->>F: GET /checkout (launch)
-    F->>F: Khởi tạo và vào enterDetails
-    F->>R: Lưu trạng thái tại điểm pause
+    F->>F: Initialize and enter enterDetails
+    F->>R: Save state at pause point
     R-->>F: Continuation key A
-    F-->>U: Form enterDetails + URL A
+    F-->>U: enterDetails form + URL A
     U->>F: POST URL A, event next
-    F->>R: Khôi phục execution từ key A
-    F->>F: Bind, validate, chuyển sang review
-    F->>R: Lưu trạng thái review nếu repository áp dụng
+    F->>R: Restore execution from key A
+    F->>F: Bind, validate, transition to review
+    F->>R: Save review state if repository applies
     R-->>F: Continuation key B
-    F-->>U: Form review + URL hiện hành
-    U->>F: POST URL hiện hành, event confirm
-    F->>R: Khôi phục execution
-    F->>A: Tạo đơn hàng (transaction nghiệp vụ)
+    F-->>U: review form + current URL
+    U->>F: POST current URL, event confirm
+    F->>R: Restore execution
+    F->>A: Create order (business transaction)
     A-->>F: orderId
-    F->>F: Tới end-state
-    F->>R: Hoàn tất/giải phóng execution
-    F-->>U: Redirect tới URL kết quả nghiệp vụ
+    F->>F: Reach end-state
+    F->>R: Finalize/release execution
+    F-->>U: Redirect to business result URL
 ```
 
-Trong sơ đồ, `key A` và `key B` là ký hiệu logic, không phải cam kết rằng key luôn thay đổi. “Lưu trạng thái” không đồng nghĩa repository luôn giữ nhiều bản snapshot lịch sử; có thể chỉ giữ trạng thái hiện hành.
+In this diagram, `key A` and `key B` are logical labels, not a guarantee that the key always changes. "Save state" does not imply the repository always keeps multiple historical snapshots; it might keep only the current state.
 
-**Nếu cần trả lời “snapshot được tạo chính xác tại callback nội bộ nào?”**, phải xác minh implementation repository của **phiên bản SWF thực tế**. Ở mức thiết kế flow, nên dựa trên hợp đồng “resume tại điểm tạm dừng hợp lệ”, không gắn logic nghiệp vụ vào một chi tiết snapshot nội bộ.
+**If you must answer "at which exact internal callback is a snapshot created?"**, inspect the repository implementation of your **actual SWF version**. At the flow-design level, rely on the contract of "resuming at valid pause points," without coupling business logic to internal snapshot mechanics.
 
-## 6. Ví dụ XML: các state tạm dừng và state xử lý tự động
+## 6. XML Example: Pause States vs. Automatic States
 
-Giả sử ứng dụng có `CheckoutForm`, `checkoutService` và hai view `checkout/details`, `checkout/review`.
+Suppose the application has `CheckoutForm`, `checkoutService`, and two views `checkout/details` and `checkout/review`.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -210,50 +210,50 @@ Giả sử ứng dụng có `CheckoutForm`, `checkoutService` và hai view `chec
 </flow>
 ```
 
-Ứng dụng cần đăng ký flow ID, executor, handler mapping/adapter, bean `checkoutService`, view resolver, form class và cơ chế validation/CSRF. Ví dụ tập trung vào ranh giới giữa các `view-state`, không phải project hoàn chỉnh.
+The application must register the flow ID, executor, handler mapping/adapter, `checkoutService` bean, view resolver, form class, and validation/CSRF configuration. This example focuses on boundaries between `view-state` nodes rather than being a complete runnable project.
 
-### 6.1. Điểm nào có khả năng gắn với snapshot?
+### 6.1. Which Points Likely Correspond to Snapshots?
 
-Trong hành trình này:
+In this journey:
 
-- `enterDetails`: execution tạm dừng để người dùng nhập form. Repository cần lưu trạng thái phục vụ lần gửi `next`.
-- Sau `next` hợp lệ, `review`: execution tạm dừng lần nữa; repository có thể lưu mốc mới để nhận `confirm` hoặc `back`.
-- `confirm`: gọi service rồi tới `completed`; khi root flow kết thúc, không nên chờ một continuation key mới để tiếp tục đơn hàng.
-- `cancel`: đi tới `cancelled` và kết thúc hành trình; không mặc định tạo snapshot có thể dùng mãi.
+- `enterDetails`: the execution pauses for user input. The repository must save state for the upcoming `next` submission.
+- After a valid `next`, `review`: the execution pauses again; the repository can save a new checkpoint to accept `confirm` or `back`.
+- `confirm`: invokes the service and reaches `completed`; once the root flow finishes, do not expect a new continuation key to continue the order.
+- `cancel`: goes to `cancelled` and ends the journey; do not assume a permanently usable snapshot is created.
 
-Việc nhấn `next` mà validation không đạt có thể chỉ khiến `enterDetails` được render lại. Snapshot/key tiếp theo **phải lấy từ response/view hiện hành**, không được suy ra bằng cách tăng số.
+Clicking `next` when validation fails may simply re-render `enterDetails`. The next snapshot/key **must be read from the current response/view**, never guessed by incrementing a counter.
 
-### 6.2. View phải dùng URL tiếp tục thật
+### 6.2. The View Must Use the Real Continuation URL
 
-Ở JSP tương thích Spring MVC/Web Flow:
+In JSP compatible with Spring MVC/Web Flow:
 
 ```jsp
 <form method="post" action="${flowExecutionUrl}">
     <label for="email">Email</label>
     <input id="email" name="email" type="email">
 
-    <label for="addressId">Mã địa chỉ</label>
+    <label for="addressId">Address ID</label>
     <input id="addressId" name="addressId">
 
     <button type="submit" name="_eventId_next" value="next">
-        Tiếp tục
+        Continue
     </button>
 </form>
 ```
 
-`flowExecutionUrl` được Web Flow cung cấp trong ngữ cảnh view phù hợp, giúp form gửi request về **execution hiện tại**. Không hardcode `/checkout?execution=e1s1` vì key có thể khác trên mỗi lần chạy và có thể thay đổi theo snapshot.
+`flowExecutionUrl` is provided by Web Flow in compatible view contexts, ensuring the form posts back to the **current execution**. Never hardcode `/checkout?execution=e1s1` because keys vary per run and may change per snapshot.
 
-Với JSF hoặc view integration khác, cơ chế truyền event/URL có thể khác mẫu JSP. Khi kiểm thử, hãy dựa vào **request/response thực tế của stack đang sử dụng**.
+With JSF or other view integrations, event and URL mechanics may differ from the JSP example. When testing, inspect the **actual requests/responses of your stack**.
 
-## 7. Snapshot, execution key và URL của trình duyệt
+## 7. Snapshots, Execution Keys, and Browser URLs
 
-Trong tích hợp Spring MVC/Web Flow phổ biến:
+In common Spring MVC/Web Flow setups:
 
 ```text
 Start URL:
     /checkout
 
-Continuation URL minh họa:
+Illustrative continuation URL:
     /checkout?execution=e1s1
 
 Event request:
@@ -261,62 +261,62 @@ Event request:
     _eventId=next&email=an%40example.test
 ```
 
-Tham số `execution` xác định trạng thái cần khôi phục theo repository; `_eventId` chọn hành động trong active state. Hai giá trị này không thay thế nhau.
+The `execution` parameter identifies the state to restore via the repository; `_eventId` selects the action in the active state. These two values do not substitute for one another.
 
-### 7.1. Tại sao không phân tích `e1s1`?
+### 7.1. Why Not Parse `e1s1`?
 
-Một số ví dụ hoặc implementation sử dụng key trông như `e1s1`, `e1s2`, gợi ý phần nhận diện execution/conversation và snapshot. Tuy nhiên **format là chi tiết implementation**, không phải API nghiệp vụ:
+Some examples or implementations use keys looking like `e1s1`, `e1s2`, hinting at execution/conversation and snapshot identifiers. Still, **the format is an implementation detail**, not a business API:
 
-- Không tự tạo `e1s3` từ `e1s2`.
-- Không lấy chữ số `s2` để suy luận người dùng đang ở bước 2.
-- Không dùng `e1` làm `orderId`.
-- Không giả định key cũ còn hợp lệ khi đã có key mới.
-- Không giữ continuation URL như liên kết bookmark hoặc email để dùng sau vài ngày.
+- Do not invent `e1s3` from `e1s2`.
+- Do not take `s2` to infer the user is on step 2.
+- Do not use `e1` as `orderId`.
+- Do not assume an old key remains valid once a new key is issued.
+- Do not save a continuation URL as a bookmark or email link to open days later.
 
-Repository có thể loại snapshot cũ, kết thúc execution hoặc mất session. Ngay cả key có cú pháp hợp lệ vẫn có thể không tìm ra trạng thái.
+The repository can evict old snapshots, end the execution, or lose the session. Even a syntactically valid key can fail to find state.
 
-### 7.2. HTTP session vẫn có vai trò
+### 7.2. The HTTP Session Still Matters
 
-Với repository dựa trên HTTP session, key thường chỉ có nghĩa trong ngữ cảnh session chứa execution. Người dùng cùng lúc mở hai root flow khác nhau có thể có **cùng session cookie nhưng các key khác nhau**.
+With an HTTP-session-based repository, a key usually has meaning only within the session holding that execution. A user opening two distinct root flows simultaneously can have the **same session cookie yet different keys**.
 
-Sao chép URL continuation sang trình duyệt khác không có session gốc không bảo đảm resume được. Nếu xây dựng một repository tùy biến, ứng dụng vẫn phải kiểm tra auth/authorization chặt chẽ; không coi sự hiện diện của key là bằng chứng quyền truy cập.
+Copying a continuation URL to another browser without the original session is not guaranteed to resume. If building a custom repository, the application must still enforce strict authentication/authorization; never treat possessing a key as proof of access rights.
 
-## 8. Snapshot khác với browser Back và transition back
+## 8. Snapshots vs. Browser Back vs. the `back` Transition
 
-Hai thao tác tưởng giống nhau nhưng có thể tạo kết quả khác:
+Two seemingly similar actions can produce very different results:
 
-**Event `back` của flow:** trang hiện tại gửi event `back` về execution đang chạy. Flow definition có `<transition on="back" to="enterDetails">` nên framework điều hướng theo quy tắc của state machine.
+**Flow `back` event:** the current page sends a `back` event to the running execution. Because the flow definition has `<transition on="back" to="enterDetails">`, the framework navigates according to state-machine rules.
 
-**Nút Back của trình duyệt:** trình duyệt mở lại trang hoặc URL đã lưu trong history. Nếu submit từ trang cũ, request có thể mang key của snapshot cũ. Repository có thể khôi phục, có thể báo key không còn hợp lệ, hoặc hành vi bị ảnh hưởng bởi cấu hình redirect.
+**Browser Back button:** the browser reopens a page or URL from history. Submitting from that old page may send a request carrying an old snapshot key. The repository might restore it, report the key is no longer valid, or behave differently depending on redirect configuration.
 
-| Câu hỏi | Event `back` | Browser Back |
+| Question | `back` Event | Browser Back |
 | --- | --- | --- |
-| Ai quyết định state đích? | Transition trong flow definition | History và trạng thái URL/snapshot thực tế |
-| Cần event được khai báo? | Có, để chuyển theo flow | Không cần event để xem trang cũ; submit sau đó mới phát event |
-| Có cần key còn hợp lệ? | Có, để resume execution hiện hành | Có nếu request thực sự quay lại server để resume snapshot |
-| Có hoàn tác database không? | Không tự động | Không |
-| Có nên dùng để thực hiện nghiệp vụ quay lại? | **Nên ưu tiên** | Không thay thế transition chính thức |
+| Who determines the target state? | Transition in the flow definition | Browser history and actual URL/snapshot state |
+| Requires a declared event? | Yes, to transition within the flow | No event needed to view the cached page; submitting afterward sends an event |
+| Needs a valid key? | Yes, to resume the current execution | Yes, if submitting back to the server to resume a snapshot |
+| Automatically undoes database writes? | Not automatically | No |
+| Recommended for business back navigation? | **Prefer this** | Not a replacement for an official transition |
 
-### 8.1. Redirect và Post/Redirect/Get
+### 8.1. Redirects and Post/Redirect/Get
 
-Web Flow có thể dùng redirect khi execution tạm dừng ở view-state. Chiến lược **Post/Redirect/Get (PRG)** giúp giảm tình huống trình duyệt hỏi gửi lại POST khi Refresh. Nhưng redirect **không đồng nghĩa** một snapshot mới được tạo, và PRG **không bảo đảm** service không bị gọi trùng qua retry/double click.
+Web Flow can issue redirects when an execution pauses at a `view-state`. The **Post/Redirect/Get (PRG)** strategy reduces browser re-POST prompts on Refresh. However, a redirect **does not mean** a new snapshot was created, and PRG **does not guarantee** a service cannot be called twice via retries/double-clicks.
 
-Những tùy chọn redirect khi pause hoặc redirect lại cùng view-state cần được kiểm tra theo phiên bản/cấu hình dự án. Một thay đổi redirect policy có thể thay đổi URL người dùng nhìn thấy và hành vi history, vì thế phải kiểm thử Back/Refresh sau khi điều chỉnh.
+Options controlling redirect-on-pause or redirect-in-same-state must be checked for your project's version/configuration. Changing a redirect policy alters visible URLs and history behavior, so always re-test Back/Refresh after adjusting it.
 
-### 8.2. Khi validation thất bại
+### 8.2. When Validation Fails
 
-Giả sử người dùng đang ở `enterDetails`, nhấn `next` với email sai định dạng:
+Suppose the user is at `enterDetails` and clicks `next` with a malformed email:
 
-1. Request gửi key và event `next`.
-2. Binding/validation phát hiện lỗi.
-3. Web Flow có thể giữ người dùng ở view-state, hiển thị lỗi và dữ liệu đã nhập.
-4. View sau lỗi có thể được render/redirect theo cấu hình.
+1. The request sends the key and `next` event.
+2. Binding/validation detects an error.
+3. Web Flow can keep the user at the `view-state`, displaying errors and entered data.
+4. The post-error view may render or redirect per configuration.
 
-Không suy luận “đã có một snapshot mới” chỉ từ việc user thấy trang được render lại. Trong test, hãy lấy URL/key mới nhất mà view cung cấp và xem repository đã lưu gì nếu cần xác minh retention.
+Do not conclude "a new snapshot was created" merely because the page re-rendered. In tests, grab the latest URL/key from the view and inspect what the repository stored if you need to verify retention.
 
-## 9. Cấu hình repository và số snapshot được giữ
+## 9. Repository Configuration and Snapshot Retention Count
 
-Một số phiên bản/cấu hình Spring Web Flow cho phép khai báo giới hạn repository như:
+Some Spring Web Flow versions/configurations allow declaring repository limits such as:
 
 ```xml
 <webflow:flow-executor id="flowExecutor"
@@ -327,81 +327,81 @@ Một số phiên bản/cấu hình Spring Web Flow cho phép khai báo giới h
 </webflow:flow-executor>
 ```
 
-Đoạn XML là **mẫu minh họa cấu hình namespace** cho stack có hỗ trợ các thuộc tính này. Phải đối chiếu cú pháp, mặc định và semantics chính xác với phiên bản Spring Web Flow/repository đang sử dụng.
+This XML is an **illustrative namespace configuration snippet** for stacks supporting these attributes. Verify exact syntax, defaults, and semantics against your Spring Web Flow/repository version.
 
-| Tham số | Mục đích | Điểm dễ hiểu sai |
+| Parameter | Purpose | Common Misconception |
 | --- | --- | --- |
-| `max-executions` | Hạn chế số execution được giữ trong ngữ cảnh repository/session tương ứng | Không phải session nào cũng luôn giữ ngần ấy execution |
-| `max-execution-snapshots` | Hạn chế số mốc snapshot/execution ở repository có hỗ trợ | Không có nghĩa mỗi event đều ghi một snapshot hoặc luôn giữ đủ số mốc |
+| `max-executions` | Caps executions held in the corresponding repository/session context | Not every session always holds that many executions |
+| `max-execution-snapshots` | Caps snapshots retained per execution in snapshot-capable repositories | Does not mean every event writes a snapshot or that that many always exist |
 
-### 9.1. Khi chạm giới hạn
+### 9.1. When Limits Are Reached
 
-Tùy implementation, repository có thể loại execution hoặc snapshot cũ để tuân thủ giới hạn. Một tab mở từ trước có continuation URL tham chiếu trạng thái đã bị loại. Người dùng quay lại và bấm Next có thể gặp lỗi **không thể khôi phục execution/snapshot**.
+Depending on the implementation, the repository can evict old executions or snapshots to stay within limits. An older open tab may hold a continuation URL pointing to an evicted state. When the user switches back and clicks Next, they may see an error stating **the execution/snapshot could not be restored**.
 
-Giảm giới hạn có thể giảm bộ nhớ nhưng ảnh hưởng Back/Refresh, nhiều tab và thời gian hoàn thành flow. Tăng giới hạn có thể hỗ trợ lịch sử dài hơn nhưng tiêu tốn thêm RAM hoặc dung lượng session store. **Chọn giá trị bằng đo đạc và kiểm thử thực tế**, không dựa trên số bước XML.
+Lowering limits saves memory but impacts Back/Refresh, multi-tab usage, and flow completion window. Raising limits supports deeper history but consumes more RAM or session-store capacity. **Choose values through measurement and realistic testing**, not by counting XML steps.
 
-### 9.2. Cần đo trạng thái hiện hành hay lịch sử?
+### 9.2. Measuring Current State vs. History
 
-Một repository chỉ giữ trạng thái hiện hành và một repository giữ lịch sử nhiều snapshot có **khác biệt quan trọng**. Hỏi trước khi tối ưu:
+A repository storing only current state behaves **significantly differently** from one storing multi-snapshot history. Ask before optimizing:
 
-1. Implementation nào đang dùng?
-2. Có tạo snapshot khi pause không? Mốc nào được giữ?
-3. Lưu ở heap, HTTP session được replicate hay kho ngoài JVM?
-4. Số snapshot/execution thực đo là bao nhiêu theo workload?
-5. Khi old key bị evict, ứng dụng báo lỗi và phục hồi thế nào?
+1. Which implementation is in use?
+2. Are snapshots created on pause? Which checkpoints are retained?
+3. Is state stored in heap, replicated HTTP sessions, or an external store?
+4. What is the measured snapshots/execution count under realistic workload?
+5. When an old key is evicted, how does the application report errors and recover?
 
-Không nên coi `max-execution-snapshots="10"` là bằng chứng chắc chắn đang có 10 snapshot tại mọi thời điểm.
+Never treat `max-execution-snapshots="10"` as proof that 10 snapshots always exist.
 
-## 10. Bộ nhớ, serialization và hiệu năng
+## 10. Memory, Serialization, and Performance
 
-Một cách ước lượng thô khi snapshot có footprint lưu độc lập:
+A rough estimation model when snapshots have independent storage footprints:
 
 ```text
 M_snapshots ≈ S × E × K × D
 
-S = số HTTP session có xét tới tải trên node
-E = số root execution còn lưu trung bình/session
-K = số snapshot còn giữ trung bình/execution
-D = footprint tăng thêm/snapshot (byte hoặc KiB)
+S = active HTTP sessions under node load
+E = average retained root executions per session
+K = average retained snapshots per execution
+D = incremental footprint per snapshot (bytes or KiB)
 ```
 
-Giả sử tại giờ cao điểm một node có:
+Suppose during peak load one node has:
 
-- `S = 1.200` HTTP session.
-- `E = 1,5` execution/session.
-- `K = 8` snapshot/execution.
-- `D = 24 KiB` mỗi snapshot theo **phép đo có kiểm soát**.
+- `S = 1,200` HTTP sessions.
+- `E = 1.5` executions/session.
+- `K = 8` snapshots/execution.
+- `D = 24 KiB` per snapshot from **controlled measurement**.
 
-Ta có:
+Then:
 
 ```text
-M_snapshots ≈ 1.200 × 1,5 × 8 × 24 KiB
-            = 345.600 KiB
-            = 337,5 MiB
+M_snapshots ≈ 1,200 × 1.5 × 8 × 24 KiB
+            = 345,600 KiB
+            = 337.5 MiB
 ```
 
-Đây **chưa phải** toàn bộ heap của Web Flow hoặc `-Xmx`. Còn metadata execution, thuộc tính session, application cache, bản sao tạm khi serialize/deserialize, chi phí JVM/GC và các request xử lý đồng thời.
+This is **not** the entire Web Flow heap or `-Xmx`. You also have execution metadata, session attributes, application caches, temporary buffers during serialize/deserialize, JVM/GC overhead, and concurrent request processing.
 
-Nếu snapshot chia sẻ reference hoặc được lưu ở dạng nén/byte array khác, nhân đơn giản `K × D` có thể không phản ánh retained heap. Phải đo object graph thực bằng profiler/heap dump hoặc payload size của session store phù hợp.
+If snapshots share object references or are stored compressed/as byte arrays differently, simply multiplying `K × D` may misrepresent retained heap. Measure real object graphs using a profiler/heap dump or check actual session-store payload sizes.
 
-### 10.1. Cần theo dõi metric nào?
+### 10.1. Which Metrics Should You Monitor?
 
-| Metric | Vì sao quan trọng? |
+| Metric | Why It Matters |
 | --- | --- |
-| Active sessions | Cơ sở ước lượng số ngữ cảnh đang sống |
-| Stored executions/session | Nhận diện nhiều tab/flow song song |
-| Retained snapshots/execution | Đo áp lực từ lịch sử trạng thái |
-| Snapshot/session payload bytes | Hiểu chi phí serialize, network và kho ngoài |
-| Heap used sau GC / old-gen occupancy | Phân biệt footprint tồn tại lâu với allocation tạm |
-| p95/p99 resume latency | Phát hiện chi phí load/deserialization/cạnh tranh |
-| Resume failures theo lý do | Phát hiện key cũ, session timeout, snapshot eviction |
-| Session store TTL/eviction | Nhận biết state biến mất do hạ tầng |
+| Active sessions | Baseline for estimating live contexts |
+| Stored executions/session | Spots multi-tab/parallel flow usage |
+| Retained snapshots/execution | Measures pressure from state history |
+| Snapshot/session payload bytes | Shows serialization, network, and external store costs |
+| Heap used after GC / old-gen occupancy | Separates long-lived footprint from short-lived allocations |
+| p95/p99 resume latency | Detects load/deserialization/contention bottlenecks |
+| Resume failures by reason | Surfaces stale keys, session timeouts, snapshot evictions |
+| Session store TTL/eviction | Shows state disappearing due to infrastructure rules |
 
-Heap dump chứa nhiều dữ liệu người dùng; phải kiểm soát truy cập và xóa theo chính sách bảo mật. Kích thước serialize trên mạng không đồng nghĩa trực tiếp với retained heap size.
+Heap dumps contain user data; restrict access and purge them per security policy. Serialized network payload size does not directly equal retained JVM heap size.
 
-## 11. Snapshot không hoàn tác side effect nghiệp vụ
+## 11. Snapshots Do Not Undo Business Side Effects
 
-Đây là lỗi thiết kế nguy hiểm nhất khi hiểu sai snapshot. Xét flow:
+This is the most dangerous design mistake when snapshots are misunderstood. Consider the flow:
 
 ```text
 enterDetails -> review -> confirm
@@ -409,49 +409,49 @@ enterDetails -> review -> confirm
                         -> completed
 ```
 
-Tại thời điểm service đã commit một đơn hàng, database có bản ghi mới. Nếu một key cũ được khôi phục và người dùng gửi lại `confirm`, **khôi phục snapshot không rollback bản ghi vừa tạo**.
+Once the service commits an order, the database has a new record. If an old key is restored and the user submits `confirm` again, **restoring the snapshot does not roll back the newly created record**.
 
-Ứng dụng cần bảo vệ bằng:
+The application must protect itself with:
 
-- Transaction và ràng buộc duy nhất phù hợp với nghiệp vụ.
-- **Idempotency key** do nghiệp vụ quản lý khi tạo đơn/thanh toán.
-- Kiểm tra trạng thái đơn/phiên thao tác trước khi ghi.
-- Thiết kế retry/compensation khi tương tác với dịch vụ ngoài.
-- Không dùng HTTP GET để kích hoạt event tạo đơn, thanh toán hoặc xóa dữ liệu.
+- Business-appropriate database transactions and unique constraints.
+- A business-managed **idempotency key** when creating orders/payments.
+- Order/workflow status checks before writing.
+- Retry/compensation design when interacting with external services.
+- Never using HTTP GET to trigger order creation, payment, or deletion events.
 
-### 11.1. Lưu bản nháp khác với lưu snapshot
+### 11.1. Saving Drafts Differs from Saving Snapshots
 
-Với form đăng ký cần điền trong nhiều ngày, một bản nháp nên có **draft ID** và quyền sở hữu được lưu ở database. Khi session hết hạn, người dùng đăng nhập lại, khởi chạy **execution mới** và service nạp bản nháp.
+For registration forms filled out over multiple days, a draft should have a **draft ID** and ownership stored in the database. When the session expires, the user logs back in, starts a **new execution**, and the service loads the draft.
 
-Đừng hứa với người dùng “cứ lưu URL có `execution=...` là mở lại được sau một tuần”, vì repository có thể xóa trạng thái do timeout, eviction, deploy hoặc flow end.
+Never promise users "just bookmark the URL with `execution=...` and reopen it next week," because the repository can drop state due to timeout, eviction, deployments, or flow completion.
 
-### 11.2. Snapshot cũ có thể mang dữ liệu cũ
+### 11.2. Old Snapshots Can Carry Stale Data
 
-Nếu tại `review` người dùng sửa địa chỉ rồi quay lại một snapshot trước khi sửa, dữ liệu trong execution được khôi phục có thể phản ánh **giá trị ở mốc cũ**. Cơ sở dữ liệu, giá hàng và những thay đổi từ session khác có thể đã khác.
+If at `review` the user updates their address and later goes back to a snapshot captured before that edit, the restored execution reflects **values from that older checkpoint**. Database records, item prices, and changes from other sessions may have moved on.
 
-Trước `confirm`, service phải tái kiểm tra dữ liệu động (giá, tồn kho, quyền sở hữu, trạng thái đối tượng), không tin rằng snapshot giữ một ảnh chụp nghiệp vụ luôn chính xác.
+Before `confirm`, the service must re-validate dynamic data (pricing, inventory, ownership, entity status) instead of trusting a snapshot as an always-accurate business view.
 
-## 12. Kiểm thử thời điểm lưu snapshot
+## 12. Testing Snapshot Timing
 
-Cần kiểm thử theo **hợp đồng hành vi** trước, rồi mới kiểm tra nội bộ repository nếu chủ đề test thực sự yêu cầu xác minh số mốc.
+Test against the **behavioral contract** first, and inspect repository internals only if a test explicitly requires verifying checkpoint counts.
 
-### 12.1. Chuỗi ca thử chức năng
+### 12.1. Functional Test Matrix
 
-| Ca thử | Hành động | Điều cần xác nhận |
+| Test Case | Action | What to Verify |
 | --- | --- | --- |
-| Launch | Gửi GET start URL | Execution mới tới state đầu, có URL tiếp tục hợp lệ |
-| Next hợp lệ | POST event `next` cùng form đúng | State chuyển tới review, form data còn |
-| Validation fail | POST `next` với email sai | Không đi review; lỗi hiển thị; URL/key hiện hành còn dùng đúng |
-| Back event | Từ review gửi `back` | Quay về enterDetails theo flow, không dựa vào browser history |
-| Browser Back | Giữ URL cũ rồi gửi lại từ view cũ | Hành vi đúng với chính sách snapshot hiện dùng |
-| Nhiều bước không pause | Đi qua chuỗi action-state tự động | Không giả định mỗi action tạo một snapshot |
-| Subflow | Root gọi subflow có view-state | Resume đúng cây flow, scope/input/output còn |
-| Giới hạn snapshot | Tạo nhiều điểm pause vượt limit thử nghiệm | Key cũ bị xử lý theo chính sách retention |
-| End-state | Confirm và kết thúc root flow | Service chạy đúng, execution không bị giả định còn resume vĩnh viễn |
-| Retry confirm | Gửi trùng request gần thời điểm commit | Không tạo đơn hàng/thanh toán hai lần |
-| Session expiry | Hết session rồi dùng URL cũ | Lỗi/phục hồi có kiểm soát, không lộ dữ liệu |
+| Launch | Send GET start URL | New execution reaches initial state with a valid continuation URL |
+| Valid Next | POST `next` event with valid form | State moves to review; form data persists |
+| Validation fail | POST `next` with bad email | Does not reach review; errors shown; current URL/key still works |
+| `back` event | From review send `back` | Returns to enterDetails via flow logic, not browser history |
+| Browser Back | Keep old URL then submit from old page | Behavior matches configured snapshot retention policy |
+| Multi-step no pause | Pass through automatic action-state chain | Do not assume every action writes a snapshot |
+| Subflow | Root invokes subflow containing a view-state | Resumes flow stack properly; scopes/input/output remain intact |
+| Snapshot limit | Create more pause points than test limit | Old keys behave per retention policy |
+| End-state | Confirm and finish root flow | Service runs cleanly; execution is not assumed resumable forever |
+| Retry confirm | Send duplicate request near commit time | Does not create two orders or double-charge |
+| Session expiry | Expire session then submit old URL | Controlled error/recovery without leaking data |
 
-### 12.2. Pseudocode kiểm thử flow
+### 12.2. Flow Test Pseudocode
 
 ```text
 startFlow("checkout")
@@ -472,32 +472,32 @@ assertCurrentState("review")
 
 submitEvent("confirm")
 assertFlowEnded()
-verify(checkoutService).placeOrder(...)   # Theo framework test thực tế
+verify(checkoutService).placeOrder(...)   # Using your actual test framework
 ```
 
-Pseudocode mô tả mục tiêu test, **không phải API chạy được ngay**. Dùng test support của phiên bản SWF để hiện thực. Ở kiểm thử HTTP, cần giữ session/cookie xuyên nhiều request và lấy continuation URL thực tế từ response/view.
+This pseudocode describes test intent, **not runnable API calls**. Implement it with your SWF version's test utilities. In HTTP tests, preserve session cookies across requests and read the actual continuation URL from responses/views.
 
-### 12.3. Khi nào cần đếm snapshot thật?
+### 12.3. When Do You Really Need to Count Snapshots?
 
-Nếu yêu cầu là kiểm thử `max-execution-snapshots`, hãy:
+If a requirement tests `max-execution-snapshots`, do the following:
 
-1. Xác định repository implementation và môi trường lưu state.
-2. Cấu hình giới hạn nhỏ ở staging/test, không sửa dữ liệu thật.
-3. Tạo nhiều lượt tương tác khiến execution dừng tại view-state, giữ từng URL do framework trả.
-4. Gửi lại event bằng một số URL cũ trong **cùng session**, kiểm tra còn resume được hay đã evict.
-5. Đối chiếu với metric/instrumentation thích hợp nếu repository cung cấp API hỗ trợ kiểm tra snapshot.
-6. Lặp lại với validation fail, Back/Refresh và các chính sách redirect để thấy khác biệt.
+1. Identify the repository implementation and state storage backend.
+2. Configure a small limit in staging/test without touching production data.
+3. Perform multiple interactions causing the execution to pause at view-states, saving every URL returned by the framework.
+4. Re-submit events using older URLs in the **same session** to observe which still resume and which were evicted.
+5. Cross-check with metrics/instrumentation if the repository exposes snapshot inspection APIs.
+6. Repeat with validation failures, Back/Refresh, and redirect policies to observe differences.
 
-Không lấy số lần `next` rồi khẳng định đó là số snapshot. Nếu instrumentation không sẵn có, kiểm thử hành vi và profile trạng thái lưu có thể đáng tin hơn suy đoán theo cấu trúc key.
+Never count `next` clicks and declare that to be the snapshot count. When instrumentation is unavailable, behavioral tests and profiling actual stored state are far more reliable than guessing from key formatting.
 
-## 13. Triển khai nhiều node và lỗi khôi phục
+## 13. Multi-Node Deployments and Restoration Errors
 
-Khi HTTP session/repository nằm trên một node, key chỉ có ích nếu request kế tiếp truy cập được đúng state. Trong cụm nhiều node, cần kiểm tra:
+When the HTTP session/repository lives on a single node, a key helps only if the next request reaches the matching state. In multi-node clusters, verify:
 
-- **Sticky session:** request quay về node có session; nếu node chết, execution có thể mất.
-- **Session replication:** dữ liệu execution/snapshot phải serialize/đồng bộ đúng; các object không tương thích có thể làm failover lỗi.
-- **Session store bên ngoài:** state nằm ở kho chung, nhưng mỗi lần resume phải tải/deserialize và lưu lại; snapshot lớn làm tăng độ trễ và băng thông.
-- **Rolling deployment:** thay đổi flow definition/class có thể khiến snapshot từ phiên bản trước không khôi phục được.
+- **Sticky sessions:** requests route back to the node holding the session; if a node dies, the execution may be lost.
+- **Session replication:** execution/snapshot data must serialize and replicate cleanly; incompatible objects break failover.
+- **External session store:** state lives in shared storage, but every resume loads/deserializes and saves back; large snapshots increase latency and bandwidth.
+- **Rolling deployments:** changing flow definitions/classes can prevent snapshots from the prior version from restoring.
 
 ```mermaid
 flowchart LR
@@ -506,84 +506,84 @@ flowchart LR
     LB --> C["Node B"]
     A --> RA["Repository/session A"]
     C --> RB["Repository/session B"]
-    RA --> K{"Snapshot còn tìm được?"}
+    RA --> K{"Snapshot still found?"}
     RB --> K
-    K -->|"Có"| OK["Resume execution"]
-    K -->|"Không"| ERR["Xử lý hết hạn/không khôi phục"]
+    K -->|"Yes"| OK["Resume execution"]
+    K -->|"No"| ERR["Handle expiration / cannot restore"]
 ```
 
-Trong môi trường cluster, cần chạy integration test ở tầng HTTP/hạ tầng thật. Một test flow-level hoặc MockMvc trên một application context không chứng minh sticky session, replication hay failover hoạt động.
+In clustered setups, run integration tests at the real HTTP/infrastructure layer. A flow-level test or MockMvc inside one application context does not verify sticky sessions, replication, or failover.
 
-## 14. Lỗi thường gặp và cách chẩn đoán
+## 14. Common Errors and How to Diagnose Them
 
-| Hiện tượng | Nguyên nhân có thể | Bước kiểm tra |
+| Symptom | Possible Cause | Check Step |
 | --- | --- | --- |
-| Next quay lại bước đầu | Form gửi tới start URL thay vì continuation URL | Kiểm tra `flowExecutionUrl` và form action |
-| Key cũ không resume được | Snapshot bị evict, execution đã end hoặc session timeout | Kiểm tra retention/repository/session |
-| Browser Back hiện form cũ, submit lỗi | History giữ URL không còn hợp lệ | Dùng transition back; có thông báo phục hồi |
-| Refresh gây trạng thái bất ngờ | Redirect policy, snapshot hiện hành, cache browser | Test PRG và URL thực tế |
-| Bộ nhớ tăng khi đi nhiều bước | Repository giữ nhiều snapshot hoặc scope quá lớn | Đo snapshot/execution, retained size |
-| Dữ liệu “quay về bản cũ” | Đã resume snapshot cũ hoặc bị browser cache | Phân biệt state Web Flow và dữ liệu nghiệp vụ |
-| Service tạo đơn trùng | Retry/double click hoặc snapshot cũ không rollback side effect | Bổ sung idempotency/business constraints |
-| Test khẳng định key phải là `e1s2` rồi fail | Hardcode định dạng và lần tạo snapshot | Lấy key từ response/view, không tăng số |
-| Chỉ lỗi sau deploy | Snapshot/class/flow definition cũ không tương thích | Xem rollout strategy và session migration |
-| Chỉ lỗi trên node khác | Session affinity/replication/session store | Đối chiếu node, cookie, repository |
-| Submit hợp lệ nhưng ở lại view | Binding/validation fail | Kiểm tra event, field errors và binder |
+| Next goes back to first step | Form submits to start URL instead of continuation URL | Inspect `flowExecutionUrl` and form `action` |
+| Old key fails to resume | Snapshot evicted, execution ended, or session timed out | Check retention/repository/session |
+| Browser Back shows old form, submit fails | History holds an expired URL | Use a `back` transition; provide recovery messaging |
+| Refresh causes unexpected state | Redirect policy, current snapshot, browser cache | Test PRG and actual URLs |
+| Memory grows over long journeys | Repository keeps many snapshots or large scopes | Measure snapshots/execution and retained size |
+| Data "reverts to an old version" | Resumed an old snapshot or hit browser cache | Separate Web Flow state from business data |
+| Service creates duplicate order | Retry/double-click or old snapshot didn't undo side effects | Add idempotency/business constraints |
+| Test asserts key must be `e1s2` and fails | Hardcoded format and snapshot counter | Extract key from response/view; do not increment |
+| Fails only after deploy | Old snapshot/class/flow definition incompatible | Review rollout strategy and session migration |
+| Fails only on another node | Session affinity/replication/session store issue | Compare node, cookie, repository |
+| Valid submit stays on same view | Binding/validation failure | Check event, field errors, and binder |
 
-### 14.1. Tách lỗi key khỏi lỗi event
+### 14.1. Separating Key Errors from Event Errors
 
-Một request có thể thất bại trước khi flow khôi phục, hoặc khôi phục thành công nhưng không chuyển state:
+A request can fail before restoring the flow, or restore successfully and fail to advance:
 
-**Lỗi tra cứu execution/snapshot:** session không đúng, key không tồn tại, snapshot đã bị xóa, kho lưu gặp lỗi.
+**Execution/snapshot lookup failure:** wrong session, non-existent key, evicted snapshot, storage backend error.
 
-**Lỗi sau khi resume:** event không khớp `on`, binding/conversion fail, validation chặn transition hoặc service ném exception.
+**Post-resume failure:** event doesn't match `on`, binding/conversion failure, validation blocks transition, or service throws an exception.
 
-Nên quan sát các mốc `flow ID → execution key (được che bớt nếu log) → state → event → validation/transition → kết quả service`. Không log toàn bộ session cookie, form dữ liệu nhạy cảm hoặc raw snapshot.
+Track milestones like `flow ID → execution key (masked if logged) → state → event → validation/transition → service outcome`. Do not log full session cookies, sensitive form fields, or raw snapshots.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-### Bài 1 — Xác định điểm pause
+### Exercise 1 — Identify Pause Points
 
-Cho flow: `start → actionStateA → actionStateB → viewStateDetails → viewStateReview → endState`. Hai action-state đầu tự chuyển tiếp mà không chờ input.
+Given flow: `start → actionStateA → actionStateB → viewStateDetails → viewStateReview → endState`. The first two action-states transition automatically without waiting for input.
 
-**Câu hỏi:** Có thể khẳng định số snapshot bằng số state đã đi qua không?
+**Question:** Can you conclude the snapshot count equals the number of states traversed?
 
-**Đáp án:** không. Nếu repository tạo snapshot khi execution tạm dừng, `viewStateDetails` và `viewStateReview` là các điểm phù hợp để xem xét lưu trạng thái resume. Chuỗi action-state không nhất thiết tạo các snapshot riêng. Số snapshot thực tế cần đo theo implementation/configuration.
+**Answer:** No. If the repository creates snapshots when an execution pauses, `viewStateDetails` and `viewStateReview` are the meaningful points to examine for resumable state storage. The `action-state` chain does not necessarily create separate snapshots. Actual snapshot count must be measured against your implementation/configuration.
 
-### Bài 2 — Key trong browser history
+### Exercise 2 — Key in Browser History
 
-Một người đi từ `enterDetails` tới `review`, giữ URL cũ của `enterDetails` rồi quay lại submit sau nhiều lượt điều hướng.
+A user navigates from `enterDetails` to `review`, keeps the old URL from `enterDetails`, and goes back to submit it after several further steps.
 
-**Câu hỏi:** Khi nào request cũ có thể thành công?
+**Question:** When can the old request succeed?
 
-**Đáp án:** phụ thuộc repository còn snapshot tương ứng, HTTP session còn hiệu lực và request gửi event phù hợp. Nếu snapshot đã evict hoặc session mất, cần báo hết hạn/không khôi phục thay vì tự suy ra state từ URL cũ.
+**Answer:** It depends on whether the repository still retains that snapshot, the HTTP session is still valid, and the request submits a valid event. If the snapshot was evicted or the session was lost, display an expiration/cannot-restore notice instead of guessing state from the old URL.
 
-### Bài 3 — Snapshot và database
+### Exercise 3 — Snapshots and the Database
 
-Service đã commit `orderId=ORD-2048`. Người dùng quay về mốc review trước đó rồi bấm Confirm lần nữa.
+The service already committed `orderId=ORD-2048`. The user navigates back to an earlier review checkpoint and clicks Confirm again.
 
-**Câu hỏi:** Snapshot có tự rollback lần commit đầu không? Cần xử lý thế nào?
+**Question:** Does the snapshot automatically roll back the first commit? How should this be handled?
 
-**Đáp án:** không. Service cần kiểm soát idempotency, unique constraint và trạng thái đơn hàng. Không phụ thuộc việc repository từ chối key cũ để bảo vệ dữ liệu nghiệp vụ.
+**Answer:** No. The service must enforce idempotency, unique constraints, and order state validation. Never rely on the repository rejecting an old key to protect business data.
 
-### Bài 4 — Ước lượng footprint
+### Exercise 4 — Footprint Estimation
 
-Có 600 session, trung bình 2 execution/session và 5 snapshot/execution. Mỗi snapshot có footprint đo được là 32 KiB và coi các bản lưu độc lập để ước lượng.
+There are 600 sessions, averaging 2 executions/session and 5 snapshots/execution. Each snapshot has a measured footprint of 32 KiB, assuming independent storage for estimation.
 
-**Đáp án:** `600 × 2 × 5 × 32 KiB = 192.000 KiB = 187,5 MiB` chỉ cho phần snapshot. Cần cộng session metadata, execution overhead, ứng dụng và bộ nhớ tạm trước khi đặt heap size.
+**Answer:** `600 × 2 × 5 × 32 KiB = 192,000 KiB = 187.5 MiB` for snapshots alone. Add session metadata, execution overhead, application state, and temporary buffers before sizing heap.
 
-### Bài 5 — Chọn cấu hình retention
+### Exercise 5 — Choosing Retention Settings
 
-Người dùng cần được quay lại sửa trong ba bước gần nhất, nhưng hệ thống đang giữ rất nhiều snapshot của flow dài.
+Users need to go back and edit across the last three steps, while the system currently holds too many snapshots on long flows.
 
-**Gợi ý:** kiểm tra loại repository và số snapshot thực đo; thử giới hạn retention thấp hơn ở staging; kiểm thử event `back`, browser Back, Refresh, tab cũ, timeout và khả năng phục hồi. Không kết luận chỉ cần đặt `max-execution-snapshots=3` là đúng ba bước nghiệp vụ vì một bước không nhất thiết bằng một snapshot.
+**Hint:** Verify the repository type and measured snapshot counts; test lower retention limits in staging; test the `back` event, browser Back, Refresh, stale tabs, timeouts, and recovery. Do not assume setting `max-execution-snapshots=3` equals exactly three business steps, because one step does not necessarily equal one snapshot.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- **Snapshot là trạng thái execution được repository lưu để khôi phục**, không phải phiên bản file flow XML hay bản ghi nghiệp vụ bền vững.
-- Điểm lưu có ý nghĩa thường gắn với việc execution **tạm dừng để chờ tương tác**; không mặc định mỗi state, transition, HTTP request hay lần render đều tạo snapshot.
-- **Execution key** dùng để tìm execution/snapshot; nó là opaque token, không được hardcode hoặc suy ra từ số bước.
-- Snapshot cũ có thể hết hiệu lực do **retention, session expiry, flow end, deploy hoặc lỗi repository**. Browser Back không thay thế event `back` của flow.
-- Khôi phục snapshot **không rollback database** hoặc side effect của service. Bảo vệ thao tác nhạy cảm bằng transaction, authorization và idempotency.
-- Điều chỉnh `max-executions` và `max-execution-snapshots` cần cân bằng bộ nhớ, số tab, Back/Refresh và khả năng phục hồi, dựa trên đo đạc thực tế.
-- Kiểm thử nên lấy continuation URL thật ở từng bước, giữ đúng HTTP session, phân biệt lỗi snapshot với validation/event và có đường phục hồi từ dữ liệu nghiệp vụ đã lưu.
+- **A snapshot is execution state saved by the repository for resumption**, not a versioned flow XML file or a durable business record.
+- Meaningful checkpoints typically occur when the execution **pauses to wait for interaction**; do not assume every state, transition, HTTP request, or render creates a snapshot.
+- **Execution keys** look up executions/snapshots; they are opaque tokens and must not be hardcoded or inferred from step counts.
+- Old snapshots can expire due to **retention limits, session expiry, flow completion, deployments, or repository errors**. Browser Back does not replace a flow `back` event.
+- Restoring a snapshot **does not roll back database writes** or service side effects. Protect sensitive operations with transactions, authorization, and idempotency.
+- Tuning `max-executions` and `max-execution-snapshots` requires balancing memory, multiple tabs, Back/Refresh, and recovery based on real measurements.
+- Tests should grab real continuation URLs at each step, preserve the HTTP session, distinguish snapshot errors from validation/event errors, and offer recovery from persisted business data.

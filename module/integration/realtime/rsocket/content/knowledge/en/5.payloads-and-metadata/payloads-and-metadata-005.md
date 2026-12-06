@@ -1,26 +1,26 @@
-# Composite metadata và nhiều loại metadata trong cùng payload
+# Composite Metadata and Multiple Metadata Types in the Same Payload
 
-Trong RSocket, một payload có thể mang dữ liệu nghiệp vụ và metadata đi kèm. Metadata thường chứa thông tin điều khiển hoặc ngữ cảnh như route, thông tin xác thực, trace, tenant và phiên bản hợp đồng. Khi một request cần nhiều loại thông tin như vậy, **Composite Metadata** cho phép ghép nhiều mục metadata có định dạng độc lập vào cùng một vùng metadata của payload.
+In RSocket, a payload can carry business data and accompanying metadata. Metadata typically contains control or contextual information such as route, authentication info, trace, tenant, and contract version. When a request needs multiple kinds of such information, **Composite Metadata** allows packing multiple metadata entries with independent formats into the same metadata section of a payload.
 
-Bài học này tập trung vào cách Composite Metadata được biểu diễn trên wire, cách phân biệt metadata chuẩn và metadata tùy chỉnh, cách gửi nhiều mục bằng Java/Spring Boot và cách giải mã chúng ở phía nhận. Đây là một phần của quá trình triển khai RSocket client/server qua TCP hoặc WebSocket: các loại metadata có thể đi cùng request-response, fire-and-forget, request-stream hoặc request-channel.
+This lesson focuses on how Composite Metadata is represented on the wire, how to distinguish standard metadata from custom metadata, how to send multiple entries using Java/Spring Boot, and how to decode them on the receiving side. This is part of implementing RSocket clients/servers over TCP or WebSocket: metadata entries can accompany request-response, fire-and-forget, request-stream, or request-channel interactions.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao một payload cần nhiều mục metadata và Composite Metadata giải quyết vấn đề gì.
-- Đọc cấu trúc một entry gồm MIME type và nội dung metadata.
-- Phân biệt well-known MIME type với MIME type tùy chỉnh.
-- Gửi route cùng metadata nghiệp vụ bằng RSocketRequester.
-- Đăng ký MetadataExtractor và đọc metadata trong handler Spring.
-- Dùng API RSocket Java để mã hóa, giải mã và quản lý vòng đời ByteBuf an toàn.
+- Explain why a payload needs multiple metadata entries and what problem Composite Metadata solves.
+- Read the structure of an entry consisting of a MIME type and metadata content.
+- Distinguish well-known MIME types from custom MIME types.
+- Send a route together with business metadata using RSocketRequester.
+- Register a MetadataExtractor and read metadata in a Spring handler.
+- Use the RSocket Java API to encode, decode, and safely manage ByteBuf lifecycles.
 
-## 1. Payload có hai vùng độc lập: data và metadata
+## 1. A Payload Has Two Independent Regions: Data and Metadata
 
-RSocket biểu diễn nội dung một thông điệp bằng hai vùng:
+RSocket represents message content with two regions:
 
-- **Data** chứa nội dung nghiệp vụ mà ứng dụng trao đổi, chẳng hạn GetOrderRequest, Order, một sự kiện hoặc dữ liệu nhị phân.
-- **Metadata** chứa thông tin mô tả hoặc điều khiển cách xử lý thông điệp, chẳng hạn route, thông tin xác thực, tracing hoặc tenant.
+- **Data** contains the business content exchanged by the application, such as GetOrderRequest, Order, an event, or binary data.
+- **Metadata** contains information describing or controlling how the message is processed, such as route, authentication info, tracing, or tenant.
 
-Hai vùng có thể dùng cách mã hóa khác nhau. MIME type cho data và MIME type cho metadata được khai báo riêng trong SETUP frame và áp dụng cho kết nối. Metadata có thể được gắn với một request hoặc payload cụ thể; metadata push là một frame riêng dùng để gửi thông báo metadata ở cấp kết nối.
+The two regions can use different encodings. The data MIME type and metadata MIME type are declared separately in the SETUP frame and apply to the connection. Metadata can be attached to a specific request or payload; metadata push is a separate frame used to send connection-level metadata notifications.
 
 ~~~mermaid
 flowchart TD
@@ -36,31 +36,31 @@ flowchart TD
     G --> L[Business request or event]
 ~~~
 
-Ví dụ một request lấy đơn hàng có thể mang:
+For example, an order-retrieval request may carry:
 
-| Vùng | Nội dung | Mục đích |
+| Region | Content | Purpose |
 |---|---|---|
-| Data | orderId = order-42 | Xác định đơn hàng cần truy vấn |
-| Metadata: routing | orders.get | Chọn handler xử lý |
-| Metadata: authentication | Bearer credential | Xác thực requester |
-| Metadata: tenant | tenant-17 | Xác định phạm vi dữ liệu |
-| Metadata: tracing | trace/span identifiers | Theo dõi request qua nhiều dịch vụ |
+| Data | orderId = order-42 | Identify the order to query |
+| Metadata: routing | orders.get | Select the processing handler |
+| Metadata: authentication | Bearer credential | Authenticate the requester |
+| Metadata: tenant | tenant-17 | Identify the data scope |
+| Metadata: tracing | trace/span identifiers | Track the request across multiple services |
 
-Nếu không có Composite Metadata, vùng metadata thông thường được diễn giải theo một metadata MIME type đã khai báo cho kết nối. Composite Metadata cung cấp một định dạng bao ngoài để mỗi mục metadata bên trong có MIME type riêng.
+Without Composite Metadata, the metadata region is normally interpreted according to a single metadata MIME type declared for the connection. Composite Metadata provides a wrapper format so that each metadata entry inside has its own MIME type.
 
-Điểm cần nhớ: Composite Metadata chỉ cấu trúc **vùng metadata**. Nó không gộp metadata vào data, không thay thế payload và không tự xác thực hay giải mã dữ liệu nghiệp vụ.
+Key point to remember: Composite Metadata only structures the **metadata region**. It does not merge metadata into data, does not replace the payload, and does not automatically authenticate or decode business data.
 
-## 2. Composite Metadata là gì?
+## 2. What Is Composite Metadata?
 
-Composite Metadata là một phần mở rộng của RSocket, có MIME type:
+Composite Metadata is an RSocket extension with the MIME type:
 
 ~~~text
 message/x.rsocket.composite-metadata.v0
 ~~~
 
-Khi MIME type metadata của kết nối được đặt thành giá trị này, vùng metadata của một payload được hiểu là một chuỗi gồm nhiều entry nối tiếp nhau. Mỗi entry có MIME type riêng và phần byte nội dung tương ứng với MIME type đó.
+When the connection's metadata MIME type is set to this value, a payload's metadata region is interpreted as a sequence of consecutive entries. Each entry has its own MIME type and corresponding content bytes matching that MIME type.
 
-Một composite metadata có thể chứa các entry độc lập như:
+A composite metadata block can contain independent entries such as:
 
 ~~~text
 Composite Metadata
@@ -74,117 +74,117 @@ Composite Metadata
         └── trace and span information
 ~~~
 
-Các mục trên cùng tồn tại trong metadata của một request. Bên nhận dựa vào MIME type của từng entry để chọn đúng decoder hoặc codec. Routing, authentication, tracing và metadata ứng dụng vì thế không phải dùng chung một cấu trúc byte.
+These entries coexist in the metadata of a single request. The receiver inspects the MIME type of each entry to select the appropriate decoder or codec. Routing, authentication, tracing, and application metadata therefore do not have to share a single byte structure.
 
-Composite Metadata cũng cho phép một ứng dụng thêm metadata riêng mà không phải sửa định dạng của các mục chuẩn. Hai bên chỉ cần thống nhất MIME type, cấu trúc nội dung và quy tắc xử lý cho mục tùy chỉnh.
+Composite Metadata also allows an application to add custom metadata without modifying the format of standard entries. Both sides simply need to agree on the MIME type, content structure, and processing rules for the custom entry.
 
-### Khi nào nên dùng?
+### When Should You Use It?
 
-Dùng Composite Metadata khi một thông điệp cần nhiều loại ngữ cảnh độc lập, ví dụ:
+Use Composite Metadata when a message needs multiple independent types of context, for example:
 
-- Route để chọn handler.
-- Authentication để cung cấp credential cho cơ chế bảo mật.
-- Tenant hoặc organization để giới hạn phạm vi dữ liệu.
-- Trace context để nối dấu vết qua các dịch vụ.
-- Locale, API version hoặc feature context nếu hợp đồng ứng dụng thực sự cần.
+- Route to select a handler.
+- Authentication to supply credentials for the security mechanism.
+- Tenant or organization to scope data access.
+- Trace context to link spans across services.
+- Locale, API version, or feature context if the application contract truly needs them.
 
-Nếu chỉ có một mục metadata đơn giản và cả hai phía đã thống nhất một metadata MIME type riêng, có thể dùng định dạng metadata đơn. Không cần tạo nhiều entry chỉ để chuyển một trường dữ liệu nghiệp vụ nhỏ; hãy đặt trường đó trong data nếu nó thuộc nội dung request.
+If there is only one simple metadata item and both sides have agreed on a single dedicated metadata MIME type, single metadata format can be used. Do not create multiple entries just to pass a small business field; put that field in data if it belongs to the request content.
 
-## 3. Cấu trúc nhị phân của một entry
+## 3. Binary Structure of an Entry
 
-Composite Metadata là các entry được nối tiếp trong một vùng byte. Mỗi entry có cấu trúc sau:
+Composite Metadata consists of entries concatenated in a byte region. Each entry has the following structure:
 
 ~~~text
 +----------------------+--------------------------+
 | MIME type header     | 1 byte                   |
 +----------------------+--------------------------+
-| MIME type string     | 0 hoặc 1..128 byte       |
-| (chỉ với MIME tùy chỉnh)                         |
+| MIME type string     | 0 or 1..128 bytes        |
+| (custom MIME only)                              |
 +----------------------+--------------------------+
-| Content length       | 3 byte unsigned integer  |
+| Content length       | 3-byte unsigned integer  |
 +----------------------+--------------------------+
-| Metadata content    | N byte                   |
+| Metadata content     | N bytes                  |
 +----------------------+--------------------------+
 ~~~
 
-Ba thành phần cần hiểu:
+Three components to understand:
 
-1. **MIME type header** dài một byte. Bit cao nhất cho biết MIME type có phải loại well-known hay không.
-2. **MIME type** có thể được nén thành một identifier well-known, hoặc được ghi thành chuỗi US-ASCII khi là MIME type tùy chỉnh.
-3. **Metadata content length** là số nguyên không dấu 24-bit theo thứ tự big-endian, cho biết số byte nội dung theo sau. Phần nội dung có độ dài đúng bằng giá trị này.
+1. **MIME type header** is one byte long. The highest bit indicates whether the MIME type is well-known.
+2. **MIME type** can be compressed into a well-known identifier, or written as a US-ASCII string when it is a custom MIME type.
+3. **Metadata content length** is a 24-bit unsigned integer in big-endian order, indicating how many content bytes follow. The content has length equal to this value.
 
-### Well-known MIME type
+### Well-Known MIME Type
 
-Nếu bit cao nhất của byte đầu tiên bằng 1, bảy bit còn lại là identifier của một well-known MIME type. Không có chuỗi MIME type theo sau byte header; parser tra identifier trong registry để tìm tên MIME type.
+If the highest bit of the first byte is 1, the remaining seven bits are the identifier of a well-known MIME type. No MIME type string follows the header byte; the parser looks up the identifier in the registry to find the MIME type name.
 
 ~~~text
 1 | 7-bit well-known MIME type identifier
 ~~~
 
-Các identifier well-known nằm trong khoảng 0 đến 127. RSocket Java cung cấp enum WellKnownMimeType để làm việc với registry thay vì tự ghi identifier bằng số.
+Well-known identifiers range from 0 to 127. RSocket Java provides the WellKnownMimeType enum to work with the registry rather than hardcoding numeric identifiers.
 
-Một số MIME type thường gặp:
+Some common MIME types:
 
-| Well-known MIME type | Vai trò |
+| Well-known MIME type | Role |
 |---|---|
-| MESSAGE_RSOCKET_COMPOSITE_METADATA | Định dạng tổng thể của metadata trên kết nối |
-| MESSAGE_RSOCKET_ROUTING | Metadata route |
-| MESSAGE_RSOCKET_AUTHENTICATION | Metadata xác thực |
-| MESSAGE_RSOCKET_TRACING_ZIPKIN | Metadata tracing theo định dạng Zipkin được hỗ trợ |
-| APPLICATION_JSON | Nội dung metadata hoặc data được mã hóa JSON |
+| MESSAGE_RSOCKET_COMPOSITE_METADATA | Overall format of metadata on the connection |
+| MESSAGE_RSOCKET_ROUTING | Route metadata |
+| MESSAGE_RSOCKET_AUTHENTICATION | Authentication metadata |
+| MESSAGE_RSOCKET_TRACING_ZIPKIN | Tracing metadata in supported Zipkin format |
+| APPLICATION_JSON | JSON-encoded metadata or data content |
 
-Tên enum là tên trong thư viện Java; giá trị MIME type trên wire là chuỗi tương ứng trong registry. Không tự đoán identifier từ thứ tự enum vì registry có thể mở rộng và thứ tự khai báo không phải hợp đồng wire.
+The enum names are names in the Java library; the MIME type values on the wire are the corresponding strings in the registry. Do not guess identifiers from enum declaration order because the registry can expand and declaration order is not a wire contract.
 
-MESSAGE_RSOCKET_COMPOSITE_METADATA là MIME type khai báo định dạng cho toàn vùng metadata trong SETUP. Nó không phải entry thông thường được lồng bên trong chính composite metadata đó.
+MESSAGE_RSOCKET_COMPOSITE_METADATA is the MIME type declaring the format for the entire metadata region in SETUP. It is not a regular entry nested inside that composite metadata itself.
 
-### MIME type tùy chỉnh
+### Custom MIME Type
 
-Nếu bit cao nhất bằng 0, bảy bit còn lại biểu diễn độ dài MIME type trừ đi một. Các byte tiếp theo chứa MIME type dạng US-ASCII.
+If the highest bit is 0, the remaining seven bits represent the MIME type length minus one. The following bytes contain the MIME type in US-ASCII.
 
 ~~~text
 0 | (MIME type length - 1)
     followed by MIME type bytes
 ~~~
 
-Định dạng này biểu diễn được MIME type dài từ 1 đến 128 byte. Sau header và chuỗi MIME type, entry chứa độ dài nội dung metadata 24-bit rồi đến nội dung thực tế.
+This format can represent MIME types from 1 to 128 bytes long. After the header and MIME type string, the entry contains a 24-bit metadata content length followed by the actual content.
 
-Ví dụ MIME type tùy chỉnh:
+Example custom MIME type:
 
 ~~~text
 application/vnd.acme.tenant-v1+json
 ~~~
 
-MIME type tùy chỉnh nên có tên ổn định, có namespace và thể hiện phiên bản schema nếu cấu trúc có thể thay đổi. Hai phía cần thống nhất cả MIME type lẫn định dạng nội dung; cùng dùng JSON không có nghĩa là hai schema JSON khác nhau có thể giải mã thay thế cho nhau.
+A custom MIME type should have a stable, namespaced name and reflect the schema version if the structure may change. Both sides must agree on both the MIME type and content format; both using JSON does not mean two different JSON schemas can decode interchangeably.
 
-### Giới hạn độ dài và kiểm tra dữ liệu
+### Length Limits and Data Validation
 
-Độ dài nội dung của một entry được biểu diễn bằng 24 bit không dấu, vì vậy trường này có miền giá trị từ 0 đến 16.777.215 byte. Giới hạn thực tế của một thông điệp còn phụ thuộc giới hạn frame, cấu hình fragmentation, bộ nhớ và chính sách của ứng dụng.
+An entry's content length is represented as 24 unsigned bits, so this field ranges from 0 to 16,777,215 bytes. The practical limit for a message also depends on frame limits, fragmentation configuration, memory, and application policy.
 
-Parser phải kiểm tra:
+The parser must verify:
 
-- Có đủ byte để đọc header MIME type.
-- Nếu là MIME tùy chỉnh, số byte chuỗi MIME type nằm trong vùng metadata.
-- Có đủ ba byte để đọc độ dài nội dung.
-- Độ dài khai báo không vượt quá số byte còn lại.
-- MIME type và schema nội dung được ứng dụng hỗ trợ.
+- Enough bytes exist to read the MIME type header.
+- If it is a custom MIME type, the MIME type string bytes fit within the metadata region.
+- Three bytes exist to read the content length.
+- The declared length does not exceed the remaining bytes.
+- The MIME type and content schema are supported by the application.
 
-Không được đọc vượt buffer hoặc tin một độ dài do peer gửi lên mà chưa kiểm tra. Metadata có thể đến từ client không đáng tin cậy.
+Never read past the buffer or trust a length sent by a peer without validation. Metadata may come from an untrusted client.
 
-## 4. Các loại metadata thường gặp trong một payload
+## 4. Common Metadata Types in a Payload
 
-Mỗi entry có một mục đích riêng và cần được giải mã theo định dạng tương ứng.
+Each entry has a dedicated purpose and must be decoded according to its corresponding format.
 
-| Loại metadata | MIME type | Nội dung thường chứa |
+| Metadata Type | MIME Type | Typical Content |
 |---|---|---|
-| Routing | message/x.rsocket.routing.v0 | Một hoặc nhiều route tag |
-| Authentication | message/x.rsocket.authentication.v0 | Authentication type và credential |
-| Tracing | message/x.rsocket.tracing-zipkin.v0 | Trace ID, span ID và cờ tracing |
-| Tenant tùy chỉnh | application/vnd.acme.tenant-v1+json | Tenant ID và thông tin phạm vi |
-| Correlation tùy chỉnh | application/vnd.acme.correlation-v1+json | Correlation ID hoặc request context |
+| Routing | message/x.rsocket.routing.v0 | One or more route tags |
+| Authentication | message/x.rsocket.authentication.v0 | Authentication type and credentials |
+| Tracing | message/x.rsocket.tracing-zipkin.v0 | Trace ID, span ID, and tracing flags |
+| Custom tenant | application/vnd.acme.tenant-v1+json | Tenant ID and scope information |
+| Custom correlation | application/vnd.acme.correlation-v1+json | Correlation ID or request context |
 
-### Routing metadata
+### Routing Metadata
 
-Routing metadata cho biết request cần được chuyển đến route nào. Trong Spring, lời gọi route trên RSocketRequester tạo routing metadata theo định dạng RSocket mà framework hỗ trợ:
+Routing metadata specifies which route a request should be dispatched to. In Spring, calling route on RSocketRequester creates routing metadata in the RSocket format supported by the framework:
 
 ~~~java
 requester
@@ -193,31 +193,31 @@ requester
     .retrieveMono(OrderView.class);
 ~~~
 
-Route được gửi trong metadata, còn GetOrderRequest được mã hóa trong data. Vì routing là một metadata entry, nó có thể nằm cùng tenant, authentication và tracing trong composite metadata.
+The route is sent in metadata, while GetOrderRequest is encoded in data. Because routing is a metadata entry, it can coexist with tenant, authentication, and tracing in composite metadata.
 
-### Authentication metadata
+### Authentication Metadata
 
-Authentication metadata có MIME type chuẩn riêng. Phần content của nó có cấu trúc xác thực, gồm loại xác thực và credential tương ứng. Ví dụ, bearer authentication mang token theo định dạng của Authentication extension.
+Authentication metadata has its own standard MIME type. Its content has an authentication structure consisting of the authentication type and corresponding credentials. For example, bearer authentication carries a token according to the Authentication extension format.
 
-Không gửi một chuỗi token tùy ý rồi giả định nó tự trở thành authentication metadata hợp lệ. Hãy dùng AuthMetadataCodec hoặc integration bảo mật tương ứng để mã hóa đúng định dạng. Ở phía nhận, credential phải được xác thực và chuyển thành principal hoặc authentication context theo cơ chế bảo mật của ứng dụng.
+Do not send an arbitrary token string and assume it automatically becomes valid authentication metadata. Use AuthMetadataCodec or the corresponding security integration to encode in the proper format. On the receiving side, credentials must be verified and converted into a principal or authentication context according to the application's security mechanism.
 
-### Tracing metadata
+### Tracing Metadata
 
-Tracing metadata mang các định danh trace/span và thông tin cần thiết để nối một request với các thao tác downstream. RSocket Java có TracingMetadataCodec cho định dạng tracing được hỗ trợ.
+Tracing metadata carries trace/span identifiers and information needed to link a request with downstream operations. RSocket Java provides TracingMetadataCodec for the supported tracing format.
 
-Metadata tracing nên được tạo từ tracing context hiện tại. Không tự tạo trace ID mới ở từng tầng nếu mục tiêu là nối cùng một trace xuyên suốt request.
+Tracing metadata should be derived from the current tracing context. Do not generate a new trace ID at each layer if the goal is to link a single trace across the request.
 
-### Metadata ứng dụng
+### Application Metadata
 
-Metadata ứng dụng dùng MIME type do hệ thống định nghĩa, ví dụ tenant hoặc correlation. Nội dung có thể là JSON, CBOR hoặc định dạng nhị phân riêng. Một metadata entry nên có một trách nhiệm rõ ràng và schema ổn định.
+Application metadata uses system-defined MIME types, such as tenant or correlation. Its content can be JSON, CBOR, or a custom binary format. A metadata entry should have one clear responsibility and a stable schema.
 
-Không dùng tenant metadata làm bằng chứng xác thực. Tenant ID từ client chỉ là dữ liệu yêu cầu; server cần kiểm tra tenant đó có thuộc phạm vi mà principal đã xác thực được phép truy cập hay không.
+Do not use tenant metadata as proof of authentication. A client-sent tenant ID is only request data; the server must verify whether the authenticated principal is permitted to access that tenant.
 
-## 5. Gửi nhiều metadata bằng Spring RSocketRequester
+## 5. Sending Multiple Metadata Entries with Spring RSocketRequester
 
-Spring RSocketRequester cung cấp API fluent để gửi data và metadata dưới dạng object. Metadata MIME type của kết nối mặc định là Composite Metadata trong cấu hình Spring hiện hành, cho phép nhiều cặp giá trị metadata và MIME type trong cùng một request. Có thể khai báo rõ để hợp đồng kết nối dễ đọc hơn.
+Spring RSocketRequester provides a fluent API to send data and metadata as objects. The connection's metadata MIME type defaults to Composite Metadata in current Spring configurations, allowing multiple pairs of metadata values and MIME types in a single request. You can also declare it explicitly to make the connection contract clearer.
 
-Với RSocket Java ở tầng thấp, RSocketConnector mặc định dùng metadata MIME type application/binary. Nếu tự tạo composite metadata bằng ByteBuf, hãy cấu hình MIME type composite trong SETUP trước khi gửi:
+With low-level RSocket Java, RSocketConnector defaults to metadata MIME type application/binary. When constructing composite metadata manually with ByteBuf, configure the composite MIME type in SETUP before sending:
 
 ~~~java
 RSocketConnector connector = RSocketConnector.create()
@@ -225,9 +225,9 @@ RSocketConnector connector = RSocketConnector.create()
     .dataMimeType("application/json");
 ~~~
 
-Spring RSocketRequester có mặc định riêng như mô tả ở trên; không nên suy ra mặc định của RSocketConnector từ RSocketRequester.
+Spring RSocketRequester has its own defaults as described above; do not infer RSocketConnector's defaults from RSocketRequester.
 
-Ví dụ dưới đây gửi route cùng tenant metadata và correlation metadata. Các metadata object được mã hóa bằng encoder phù hợp đã đăng ký trong RSocketStrategies.
+The example below sends a route along with tenant metadata and correlation metadata. The metadata objects are encoded using suitable encoders registered in RSocketStrategies.
 
 ~~~java
 private static final MimeType COMPOSITE_METADATA =
@@ -267,13 +267,13 @@ Mono<OrderView> response = requester
     .retrieveMono(OrderView.class);
 ~~~
 
-Các kiểu TenantMetadata, CorrelationMetadata, GetOrderRequest và OrderView là DTO của ứng dụng. Ví dụ giả định Jackson encoder/decoder có thể xử lý các metadata DTO. Nếu dùng định dạng khác, hãy đăng ký encoder và decoder tương ứng.
+TenantMetadata, CorrelationMetadata, GetOrderRequest, and OrderView are application DTOs. The example assumes the Jackson encoder/decoder can handle the metadata DTOs. If using a different format, register the corresponding encoder and decoder.
 
-Mỗi lời gọi metadata thêm một cặp giá trị và MIME type. Lời gọi route thêm route metadata. Khi gửi, Spring chuyển các giá trị này thành composite metadata theo định dạng đã cấu hình. Data request vẫn được mã hóa riêng bằng data MIME type.
+Each metadata call adds a value and MIME type pair. The route call adds routing metadata. When sending, Spring converts these values into composite metadata in the configured format. Request data is still encoded separately using the data MIME type.
 
-### Gửi authentication metadata
+### Sending Authentication Metadata
 
-Nếu ứng dụng dùng RSocket Java ở tầng thấp để tự tạo authentication entry, có thể dùng AuthMetadataCodec. Ví dụ bearer token:
+If the application uses low-level RSocket Java to construct an authentication entry manually, AuthMetadataCodec can be used. Bearer token example:
 
 ~~~java
 ByteBuf authContent =
@@ -290,15 +290,15 @@ CompositeMetadataCodec.encodeAndAddMetadata(
 );
 ~~~
 
-Đoạn mã trên minh họa việc tạo content theo Bearer Authentication extension và thêm nó thành một entry có MIME type authentication. Trong ứng dụng Spring Security, ưu tiên cấu hình metadata encoder và cơ chế xác thực do integration bảo mật cung cấp để requester và responder dùng cùng một hợp đồng.
+The snippet above illustrates creating content according to the Bearer Authentication extension and adding it as an entry with the authentication MIME type. In Spring Security applications, prefer configuring the metadata encoder and authentication mechanism provided by the security integration so requester and responder share the same contract.
 
-Không ghi token hoặc nội dung authentication vào log. Nếu dùng TCP hoặc WebSocket qua mạng không tin cậy, cần cấu hình TLS/WSS và xác minh danh tính peer theo kiến trúc triển khai.
+Do not log tokens or authentication content. When using TCP or WebSocket over untrusted networks, configure TLS/WSS and verify peer identity according to your deployment architecture.
 
-## 6. Đăng ký và đọc metadata ở phía Spring responder
+## 6. Registering and Reading Metadata on the Spring Responder Side
 
-Responder phải biết cách giải mã từng MIME type mà ứng dụng muốn sử dụng. Spring cung cấp MetadataExtractor để chuyển metadata đã serialize thành các cặp tên-giá trị. Handler có thể nhận các giá trị này như header bằng @Header hoặc đọc tập hợp bằng @Headers.
+The responder must know how to decode each MIME type the application intends to use. Spring provides MetadataExtractor to convert serialized metadata into name-value pairs. Handlers can receive these values as headers using @Header or read the map using @Headers.
 
-Spring có hỗ trợ sẵn composite metadata và routing metadata. Routing được giải mã thành giá trị route. Với MIME type tùy chỉnh, cần có Decoder tương ứng và đăng ký MIME type vào MetadataExtractor.
+Spring has built-in support for composite metadata and routing metadata. Routing is decoded into the route value. For custom MIME types, a matching Decoder is needed and the MIME type must be registered in MetadataExtractor.
 
 ~~~java
 private static final MimeType TENANT_METADATA =
@@ -332,7 +332,7 @@ RSocketStrategies rsocketStrategies() {
 }
 ~~~
 
-Sau khi đăng ký, handler có thể nhận metadata đã giải mã:
+Once registered, the handler can receive the decoded metadata:
 
 ~~~java
 @Controller
@@ -353,24 +353,24 @@ class OrderController {
 }
 ~~~
 
-Tên trong @Header phải khớp tên được đăng ký trong metadataExtractorRegistry. Ví dụ trên minh họa việc trích xuất metadata tùy chỉnh; routing được Spring xử lý riêng để chọn handler.
+The name in @Header must match the name registered in metadataExtractorRegistry. The example above illustrates extracting custom metadata; routing is handled separately by Spring to select the handler.
 
-Trong cấu hình Spring thuần, hãy gắn RSocketStrategies vào RSocketMessageHandler bằng setRSocketStrategies. Với Spring Boot, dùng cơ chế auto-configuration tương ứng và bảo đảm handler thực tế sử dụng strategies có MetadataExtractor đã đăng ký.
+In plain Spring configuration, attach RSocketStrategies to RSocketMessageHandler via setRSocketStrategies. With Spring Boot, use the corresponding auto-configuration and ensure the active handler uses the strategies containing the registered MetadataExtractor.
 
-Một luồng xử lý điển hình:
+A typical processing flow:
 
-1. Requester gửi payload có route, tenant và correlation metadata.
-2. RSocket nhận frame và tách vùng metadata khỏi vùng data.
-3. Composite Metadata parser đọc từng entry dựa trên MIME type và độ dài.
-4. MetadataExtractor chọn decoder cho các MIME type đã đăng ký.
-5. Spring đưa giá trị đã giải mã vào handler dưới dạng header.
-6. Handler kiểm tra quyền truy cập và xử lý data request.
+1. Requester sends a payload with route, tenant, and correlation metadata.
+2. RSocket receives the frame and separates the metadata region from the data region.
+3. The Composite Metadata parser reads each entry based on MIME type and length.
+4. MetadataExtractor selects the decoder for registered MIME types.
+5. Spring injects decoded values into the handler as headers.
+6. The handler checks access permissions and processes the request data.
 
-Nếu MIME type tùy chỉnh chưa đăng ký hoặc không có decoder phù hợp, responder không thể tự suy ra schema của content. Cần cấu hình codec ở phía nhận trước khi dùng metadata đó trong handler.
+If a custom MIME type is not registered or lacks a matching decoder, the responder cannot infer the content schema automatically. Configure codecs on the receiving side before using that metadata in a handler.
 
-## 7. Giải mã Composite Metadata bằng RSocket Java
+## 7. Decoding Composite Metadata with RSocket Java
 
-Khi cần làm việc trực tiếp với Payload và ByteBuf, RSocket Java cung cấp CompositeMetadata để duyệt các entry. Ví dụ:
+When you need to work directly with Payload and ByteBuf, RSocket Java provides CompositeMetadata to iterate over entries. Example:
 
 ~~~java
 void inspectMetadata(Payload payload) {
@@ -385,8 +385,8 @@ void inspectMetadata(Payload payload) {
         String mimeType = entry.getMimeType();
 
         if (mimeType == null) {
-            // Well-known identifier chưa được phiên bản thư viện nhận biết.
-            // Bỏ qua nếu tùy chọn; nếu bắt buộc, áp dụng chính sách từ chối.
+            // Well-known identifier not recognized by this library version.
+            // Skip if optional; if required, apply rejection policy.
             continue;
         }
 
@@ -394,25 +394,25 @@ void inspectMetadata(Payload payload) {
 
         if (WellKnownMimeType.MESSAGE_RSOCKET_ROUTING
                 .getString().equals(mimeType)) {
-            // Giải mã content bằng routing metadata codec.
+            // Decode content with the routing metadata codec.
         } else if (WellKnownMimeType.MESSAGE_RSOCKET_AUTHENTICATION
                 .getString().equals(mimeType)) {
-            // Chuyển content cho authentication metadata codec.
+            // Pass content to the authentication metadata codec.
         } else if ("application/vnd.acme.tenant-v1+json"
                 .equals(mimeType)) {
-            // Giải mã content bằng JSON decoder của ứng dụng.
+            // Decode content with the application's JSON decoder.
         }
     }
 }
 ~~~
 
-CompositeMetadata duyệt các entry theo thứ tự trong buffer. Entry có MIME type well-known mà phiên bản thư viện chưa nhận biết có thể được biểu diễn bằng ReservedMimeTypeEntry; trong trường hợp đó getMimeType() có thể trả về null. Đây không nhất thiết là metadata bị hỏng: identifier có thể đã được registry mới hơn sử dụng.
+CompositeMetadata iterates over entries in buffer order. An entry with a well-known MIME type not recognized by the current library version may be represented by ReservedMimeTypeEntry; in that case getMimeType() can return null. This is not necessarily corrupted metadata: the identifier may come from a newer registry.
 
-Với content cần giải mã, chọn codec theo MIME type. Không giải mã mọi entry thành JSON hoặc String. Ví dụ authentication và routing có cấu trúc riêng; custom tenant JSON phải được xử lý bằng JSON decoder đã thống nhất.
+For content that needs decoding, select the codec by MIME type. Do not decode every entry as JSON or String. For example, authentication and routing have their own structures; custom tenant JSON must be handled by the agreed JSON decoder.
 
-### Mã hóa entry ở tầng thấp
+### Low-Level Entry Encoding
 
-CompositeMetadataCodec cung cấp các phương thức để thêm entry vào CompositeByteBuf. Có thể dùng MIME type tùy chỉnh hoặc WellKnownMimeType:
+CompositeMetadataCodec provides methods to add entries to a CompositeByteBuf. You can use a custom MIME type or WellKnownMimeType:
 
 ~~~java
 CompositeByteBuf compositeMetadata = allocator.compositeBuffer();
@@ -430,86 +430,86 @@ CompositeMetadataCodec.encodeAndAddMetadata(
 );
 ~~~
 
-Khi MIME type là well-known, dùng overload nhận WellKnownMimeType. Nếu chỉ có chuỗi MIME type và muốn thư viện tự nén MIME type khi tìm thấy trong registry, dùng encodeAndAddMetadataWithCompression.
+When the MIME type is well-known, use the overload accepting WellKnownMimeType. If you only have a MIME type string and want the library to automatically compress it when found in the registry, use encodeAndAddMetadataWithCompression.
 
-Đoạn mã trên mới thêm tenant entry. Để tạo một composite metadata hoàn chỉnh, tiếp tục thêm các entry khác vào cùng compositeMetadata buffer theo thứ tự mà ứng dụng muốn gửi. Khi tạo Payload, truyền buffer này làm metadata và buffer data riêng. Cần quản lý reference count của ByteBuf theo vòng đời Payload; không giải phóng hoặc tái sử dụng buffer khi payload vẫn còn được dùng.
+The snippet above only adds the tenant entry. To build a complete composite metadata block, continue adding other entries to the same compositeMetadata buffer in the order the application wants to send them. When creating the Payload, pass this buffer as metadata and a separate buffer as data. Manage ByteBuf reference counts according to the Payload lifecycle; do not release or reuse buffers while the payload is still in use.
 
-## 8. Phân biệt metadata theo request và metadata theo kết nối
+## 8. Distinguishing Per-Request Metadata from Connection-Level Metadata
 
-Không phải mọi metadata đều có cùng phạm vi.
+Not all metadata has the same scope.
 
-| Cơ chế | Phạm vi | Khi sử dụng |
+| Mechanism | Scope | When to Use |
 |---|---|---|
-| Metadata trong request/payload | Một request hoặc payload trên stream | Route, tenant, auth context hoặc tracing gắn với request |
-| Metadata trong SETUP | Khởi tạo kết nối | Thông tin ban đầu hoặc ngữ cảnh kết nối |
-| METADATA_PUSH | Toàn bộ kết nối, Stream ID bằng 0 | Thông báo metadata bất đồng bộ sau khi kết nối đã được thiết lập |
+| Metadata in request/payload | A single request or payload on a stream | Route, tenant, auth context, or tracing tied to the request |
+| Metadata in SETUP | Connection initialization | Initial info or connection context |
+| METADATA_PUSH | Entire connection, Stream ID 0 | Asynchronous metadata notifications after the connection is established |
 
-Composite Metadata có thể được dùng trong vùng metadata của các payload nếu MIME type metadata của kết nối được cấu hình phù hợp. Metadata Push là một frame riêng ở cấp kết nối; không nên nhầm nó với một entry bổ sung trong payload request.
+Composite Metadata can be used in payload metadata regions if the connection's metadata MIME type is configured accordingly. Metadata Push is a separate connection-level frame; do not confuse it with an extra entry in a request payload.
 
-Ví dụ, tenant context cố định theo một kết nối có thể được xác lập khi SETUP, nhưng nếu một kết nối phục vụ nhiều tenant hoặc mỗi request có quyền truy cập khác nhau, cần truyền và xác thực phạm vi tenant ở đúng cấp request. Không dùng metadata push để thay thế metadata gắn với từng request khi các request có ngữ cảnh khác nhau.
+For example, a tenant context fixed per connection can be established at SETUP, but if a single connection serves multiple tenants or each request has different access rights, tenant scope must be sent and verified at the request level. Do not use metadata push as a substitute for metadata attached to individual requests when requests have different contexts.
 
-## 9. Thiết kế metadata an toàn và dễ tương thích
+## 9. Designing Safe and Compatible Metadata
 
-Composite Metadata giúp mở rộng hợp đồng, nhưng mỗi entry vẫn là dữ liệu đến từ peer. Hãy thiết kế rõ schema và quy tắc tin cậy.
+Composite Metadata makes contracts extensible, yet every entry is still peer-supplied data. Design schemas and trust rules explicitly.
 
-### Tách vai trò của từng entry
+### Separate Responsibilities per Entry
 
-Mỗi metadata type nên có một trách nhiệm rõ ràng:
+Each metadata type should have one clear responsibility:
 
-- Routing chọn handler.
-- Authentication cung cấp credential cho cơ chế xác thực.
-- Tracing liên kết các span.
-- Tenant mô tả phạm vi dữ liệu được yêu cầu.
-- Correlation giúp liên kết log hoặc kết quả với một request.
+- Routing selects the handler.
+- Authentication provides credentials for the security mechanism.
+- Tracing links spans.
+- Tenant describes the requested data scope.
+- Correlation helps link logs or results to a request.
 
-Không gộp tất cả vào một JSON metadata lớn nếu các mục có vòng đời, quyền tin cậy hoặc decoder khác nhau. Ngược lại, cũng không tạo một entry riêng cho từng trường nhỏ nếu chúng cùng một schema và luôn được sử dụng cùng nhau.
+Do not lump everything into one large JSON metadata entry if items have different lifecycles, trust levels, or decoders. Conversely, do not create a separate entry for every tiny field if they share one schema and are always used together.
 
-### Kiểm tra dữ liệu và quyền
+### Data Validation and Authorization
 
-- Xác thực MIME type và giới hạn độ dài metadata trước khi giải mã.
-- Từ chối hoặc bỏ qua metadata tùy theo chính sách đối với loại không được hỗ trợ.
-- Kiểm tra tenant ID dựa trên principal đã xác thực; không tin tenant ID chỉ vì client gửi lên.
-- Không ghi access token, password hoặc credential vào log.
-- Không coi metadata là cơ chế mã hóa. Dùng TLS trên TCP hoặc WSS khi dữ liệu cần bảo vệ trên đường truyền.
-- Giới hạn số lượng entry và tổng kích thước metadata để tránh tiêu thụ CPU/bộ nhớ quá mức.
-- Đảm bảo codec chỉ đọc dữ liệu theo đúng MIME type, không thử lần lượt nhiều decoder trên cùng một byte sequence.
+- Validate MIME types and metadata length limits before decoding.
+- Reject or ignore unsupported metadata types according to policy.
+- Verify tenant ID against the authenticated principal; do not trust a tenant ID merely because the client sent it.
+- Do not log access tokens, passwords, or credentials.
+- Do not treat metadata as an encryption mechanism. Use TLS over TCP or WSS when data needs protection in transit.
+- Limit the number of entries and total metadata size to prevent excessive CPU/memory consumption.
+- Ensure codecs only read data matching their exact MIME type; do not try multiple decoders sequentially on the same byte sequence.
 
-### Quản lý schema và phiên bản
+### Schema Management and Versioning
 
-Với metadata tùy chỉnh, nên dùng MIME type có namespace và version. Ví dụ:
+For custom metadata, use namespaced and versioned MIME types. For example:
 
 ~~~text
 application/vnd.acme.tenant-v1+json
 application/vnd.acme.correlation-v1+json
 ~~~
 
-Khi schema thay đổi không tương thích, tạo MIME type version mới hoặc định nghĩa quy tắc tương thích rõ ràng. Hai phiên bản ứng dụng có thể cùng kết nối nhưng không nhất thiết hiểu cùng một metadata type.
+When a schema changes incompatibly, create a new MIME type version or define explicit compatibility rules. Two application versions may connect together without necessarily understanding the same metadata types.
 
-Một entry không được nhận diện có thể bỏ qua nếu nó là metadata tùy chọn và không ảnh hưởng tính đúng đắn. Nếu entry đó là bắt buộc để xác thực hoặc định tuyến đúng, responder phải từ chối request theo chính sách của ứng dụng. Không âm thầm xử lý request khi thiếu thông tin bảo mật bắt buộc.
+An unrecognized entry can be ignored if it is optional metadata and does not affect correctness. If that entry is required for authentication or proper routing, the responder must reject the request per application policy. Never silently process a request when required security info is missing.
 
-### Thứ tự và entry trùng lặp
+### Ordering and Duplicate Entries
 
-Composite Metadata là chuỗi entry nên thứ tự xuất hiện được giữ trong buffer. Tuy nhiên, không nên để tính đúng đắn của nghiệp vụ phụ thuộc vào thứ tự nếu hợp đồng không quy định rõ.
+Composite Metadata is a sequence of entries, so appearance order is preserved in the buffer. However, business correctness should not depend on ordering unless the contract explicitly specifies it.
 
-Nếu cùng một MIME type xuất hiện nhiều lần, cần xác định chính sách: chỉ cho phép một entry, lấy entry đầu/cuối hay hỗ trợ danh sách. Tránh để các tầng khác nhau hiểu entry trùng lặp theo cách khác nhau, đặc biệt với tenant hoặc authentication metadata.
+If the same MIME type appears multiple times, define a clear policy: allow only one entry, take the first/last entry, or support a list. Avoid letting different layers interpret duplicate entries differently, especially for tenant or authentication metadata.
 
-## 10. Kiểm thử Composite Metadata
+## 10. Testing Composite Metadata
 
-Kiểm thử nên bao gồm cả cấu trúc wire và cách ứng dụng sử dụng metadata đã giải mã.
+Testing should cover both wire structure and how the application uses decoded metadata.
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to Verify |
 |---|---|
-| Một entry well-known | MIME identifier và content được đọc đúng |
-| Một entry MIME tùy chỉnh | Độ dài MIME type và content được giải mã đúng |
-| Nhiều entry nối tiếp | Tất cả entry được đọc đúng thứ tự |
-| Có routing và custom metadata | Spring chọn đúng handler và trích xuất đúng header |
-| Metadata type chưa hỗ trợ | Entry tùy chọn được bỏ qua hoặc entry bắt buộc bị từ chối theo chính sách |
-| Độ dài entry không hợp lệ | Parser phát hiện dữ liệu thiếu hoặc vượt giới hạn |
-| Entry lặp lại | Hành vi đúng theo quy tắc ứng dụng |
-| Payload không có metadata | Handler xử lý trường hợp thiếu metadata rõ ràng |
-| Credential không hợp lệ | Cơ chế bảo mật từ chối request |
+| Single well-known entry | MIME identifier and content are read properly |
+| Single custom MIME entry | MIME type length and content are decoded properly |
+| Multiple consecutive entries | All entries are read in order |
+| Routing plus custom metadata | Spring selects the right handler and extracts the right headers |
+| Unsupported metadata type | Optional entry is ignored or required entry is rejected per policy |
+| Invalid entry length | Parser detects truncated or out-of-bounds data |
+| Repeated entries | Behavior matches application rules |
+| Payload without metadata | Handler handles missing metadata explicitly |
+| Invalid credentials | Security layer rejects the request |
 
-Ví dụ kiểm thử tích hợp ở tầng Spring nên xác nhận rằng handler nhận đúng tenant và correlation từ hai metadata MIME type khác nhau:
+A Spring-layer integration test example should confirm that the handler receives the right tenant and correlation from two different metadata MIME types:
 
 ~~~java
 StepVerifier.create(
@@ -531,37 +531,37 @@ StepVerifier.create(
 .verifyComplete();
 ~~~
 
-Bên cạnh kết quả nghiệp vụ, nên kiểm tra log hoặc tracing test để chắc chắn correlation context được truyền xuyên suốt. Với test bảo mật, cần chứng minh server từ chối tenant không thuộc quyền của principal thay vì chỉ kiểm tra tenant metadata đã được deserialize thành công.
+Beyond business results, check logs or tracing tests to confirm correlation context is propagated end-to-end. For security tests, prove that the server rejects a tenant outside the principal's permissions rather than only testing that tenant metadata deserialized successfully.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Server không đọc được composite metadata | Metadata MIME type trong SETUP không phải composite metadata | Cấu hình metadataMimeType đồng nhất ở hai phía |
-| Chỉ nhận được một loại metadata | Client chỉ gửi một entry hoặc server chỉ trích xuất một MIME type | Kiểm tra các lời gọi metadata và cấu hình MetadataExtractor |
-| Metadata tùy chỉnh không xuất hiện trong @Header | Chưa đăng ký MIME type hoặc thiếu decoder | Đăng ký metadataToExtract và decoder phù hợp |
-| MIME type tùy chỉnh không giải mã được | Chuỗi MIME type không đúng US-ASCII hoặc header length sai | Kiểm tra MIME type và dùng CompositeMetadataCodec |
-| MIME type trả về null khi duyệt entry | Well-known identifier chưa có trong registry của phiên bản thư viện | Kiểm tra reserved entry và quyết định có cần nâng cấp/forward |
-| Authentication bị từ chối | Content không theo Authentication extension hoặc credential không hợp lệ | Dùng AuthMetadataCodec/Spring Security metadata encoder và xác thực ở server |
-| Metadata bị sai khi buffer được giải phóng | ByteBuf slice được giữ sau vòng đời payload | Copy hoặc retain buffer đúng cách và release đúng một lần |
-| Server xử lý sai tenant | Tin metadata tenant do client cung cấp mà không kiểm tra quyền | Ràng buộc tenant với principal đã xác thực |
+| Server cannot read composite metadata | Metadata MIME type in SETUP is not composite metadata | Configure metadataMimeType consistently on both sides |
+| Only one metadata type is received | Client sent only one entry or server only extracts one MIME type | Check metadata calls and MetadataExtractor configuration |
+| Custom metadata does not appear in @Header | MIME type not registered or decoder missing | Register metadataToExtract and appropriate decoder |
+| Custom MIME type fails to decode | MIME string not valid US-ASCII or invalid header length | Check MIME type and use CompositeMetadataCodec |
+| MIME type returns null when iterating entries | Well-known identifier not yet in this library version's registry | Check reserved entry and decide whether to upgrade/forward |
+| Authentication rejected | Content does not match Authentication extension or invalid credentials | Use AuthMetadataCodec/Spring Security metadata encoder and validate on server |
+| Metadata corrupted after buffer release | ByteBuf slice retained beyond payload lifecycle | Copy or retain buffer properly and release exactly once |
+| Server processes wrong tenant | Trusting client-supplied tenant metadata without permission check | Bind tenant to the authenticated principal |
 
-## 12. Quy trình triển khai thực tế
+## 12. Practical Implementation Workflow
 
-Khi thêm một metadata type vào hệ thống RSocket, hãy thực hiện theo thứ tự:
+When adding a metadata type to an RSocket system, follow this sequence:
 
-1. Xác định thông tin đó thuộc metadata hay data. Metadata phù hợp với ngữ cảnh điều khiển; nội dung nghiệp vụ chính nên nằm trong data.
-2. Chọn MIME type chuẩn nếu đã có extension tương ứng. Chỉ tạo MIME type tùy chỉnh khi ứng dụng cần schema riêng.
-3. Chọn encoding cho content, ví dụ JSON, CBOR hoặc byte format chuyên biệt.
-4. Cấu hình metadata MIME type của kết nối là Composite Metadata ở cả requester và responder.
-5. Đăng ký encoder phía gửi và decoder/MetadataExtractor phía nhận.
-6. Xác định chính sách với entry thiếu, lặp, không hỗ trợ hoặc sai định dạng.
-7. Kiểm thử request có nhiều metadata type, trường hợp không có metadata và trường hợp dữ liệu không đáng tin cậy.
-8. Đánh giá kích thước metadata, logging, TLS và quyền truy cập trước khi triển khai.
+1. Determine whether the information belongs in metadata or data. Metadata suits control context; core business content should live in data.
+2. Choose a standard MIME type if an extension already exists. Only create a custom MIME type when the application needs a custom schema.
+3. Choose an encoding for the content, such as JSON, CBOR, or a specialized binary format.
+4. Configure the connection's metadata MIME type as Composite Metadata on both requester and responder.
+5. Register the encoder on the sender side and decoder/MetadataExtractor on the receiver side.
+6. Define policies for missing, duplicate, unsupported, or malformed entries.
+7. Test requests with multiple metadata types, requests without metadata, and untrusted input cases.
+8. Review metadata size, logging, TLS, and access controls before deployment.
 
-Composite Metadata cho phép các thành phần độc lập cùng bổ sung ngữ cảnh cho một request RSocket. Khi mỗi entry có MIME type, schema, decoder và chính sách tin cậy rõ ràng, hệ thống có thể mở rộng metadata mà không làm data payload phụ thuộc vào từng loại ngữ cảnh.
+Composite Metadata lets independent components add context to an RSocket request together. When each entry has a clear MIME type, schema, decoder, and trust policy, the system can extend metadata without coupling data payloads to each type of context.
 
-## Tài liệu tham khảo
+## References
 
 - [RSocket Protocol](https://rsocket.io/about/protocol/)
 - [RSocket Composite Metadata extension](https://github.com/rsocket/rsocket/blob/master/Extensions/CompositeMetadata.md)
@@ -569,4 +569,3 @@ Composite Metadata cho phép các thành phần độc lập cùng bổ sung ng�
 - [RSocket Java: CompositeMetadata](https://javadoc.io/doc/io.rsocket/rsocket-core/latest/io/rsocket/metadata/CompositeMetadata.html)
 - [RSocket Java: CompositeMetadataCodec](https://javadoc.io/doc/io.rsocket/rsocket-core/latest/io/rsocket/metadata/CompositeMetadataCodec.html)
 - [RSocket Java: WellKnownMimeType](https://javadoc.io/doc/io.rsocket/rsocket-core/latest/io/rsocket/metadata/WellKnownMimeType.html)
-

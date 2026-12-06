@@ -1,27 +1,27 @@
-# Envelope phản hồi và đánh đổi khi bọc mọi kết quả
+# Response Envelopes and Trade-offs of Wrapping Every Result
 
-Trong chương **Biểu diễn dữ liệu** của module **INTEGRATION_API_REST**, bài này xem xét cách thiết kế phần thân phản hồi của REST API: trả trực tiếp biểu diễn tài nguyên hay đặt biểu diễn đó vào một đối tượng bao ngoài, thường gọi là **response envelope**.
+In the **Data Representations** chapter of the `INTEGRATION_API_REST` module, this lesson examines how to design REST API response bodies: returning the resource representation directly versus placing that representation inside an outer wrapper object, commonly called a **response envelope**.
 
-Mục tiêu là xây dựng hợp đồng dữ liệu dễ dùng cho client, đồng thời giữ đúng ý nghĩa của resource, URI, phương thức và mã trạng thái HTTP. Những lựa chọn này ảnh hưởng trực tiếp đến phân trang, cache, xác thực, phân quyền, xử lý lỗi, tài liệu OpenAPI và kiểm thử API trong Java/Spring hoặc công nghệ tương đương.
+The goal is building a data contract that is ergonomic for clients while preserving the semantics of resources, URIs, HTTP methods, and status codes. These choices directly affect pagination, caching, authentication, authorization, error handling, OpenAPI documentation, and API testing in Java/Spring or equivalent technologies.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt envelope dữ liệu với thông điệp HTTP và biểu diễn tài nguyên.
-- Chọn khi nào trả tài nguyên trực tiếp, khi nào dùng `data`, `meta`, `links`.
-- Nhận ra các vấn đề của quy tắc “mọi phản hồi đều có cùng một wrapper”.
-- Thiết kế riêng hợp đồng thành công, lỗi, danh sách và phản hồi không có nội dung.
-- Triển khai và kiểm thử hợp đồng đã chọn mà không làm mất ngữ nghĩa HTTP.
+- Distinguish a data envelope from the HTTP message and the resource representation.
+- Choose when to return a resource directly and when to use `data`, `meta`, and `links`.
+- Spot the pitfalls of a "every response uses the same wrapper" rule.
+- Design separate contracts for success, errors, lists, and no-content responses.
+- Implement and test the chosen contract without losing HTTP semantics.
 
-## 1. Envelope phản hồi là gì?
+## 1. What is a response envelope?
 
-Giả sử client yêu cầu một đơn hàng:
+Suppose a client requests an order:
 
 ```http
 GET /orders/184 HTTP/1.1
 Accept: application/json
 ```
 
-Một phản hồi trả trực tiếp biểu diễn tài nguyên có thể là:
+A response returning the resource representation directly might be:
 
 ```http
 HTTP/1.1 200 OK
@@ -36,7 +36,7 @@ ETag: "order-184-v7"
 }
 ```
 
-Nếu dùng envelope, dữ liệu đơn hàng được đặt vào trường `data`:
+With an envelope, order data is placed under a `data` field:
 
 ```http
 HTTP/1.1 200 OK
@@ -56,23 +56,23 @@ ETag: "order-184-v7"
 }
 ```
 
-Ở đây có ba lớp cần phân biệt:
+Three layers must be distinguished here:
 
-| Lớp | Vai trò | Ví dụ |
+| Layer | Role | Example |
 | --- | --- | --- |
-| Thông điệp HTTP | Diễn đạt kết quả giao tiếp và điều khiển truyền tải | `200`, `Content-Type`, `ETag`, `Location` |
-| Envelope trong body | Tổ chức payload và thông tin bổ trợ theo hợp đồng API | `data`, `meta`, `links` |
-| Biểu diễn tài nguyên | Các thuộc tính và liên kết của tài nguyên mà client cần | `id`, `status`, `totalAmount`, `currency` |
+| HTTP message | Conveys communication outcome and transport control | `200`, `Content-Type`, `ETag`, `Location` |
+| Body envelope | Organizes payload and supplemental info per API contract | `data`, `meta`, `links` |
+| Resource representation | Resource attributes and links needed by clients | `id`, `status`, `totalAmount`, `currency` |
 
-Envelope không thay thế HTTP. Một body có `success: false` không làm cho HTTP `200 OK` trở thành lỗi đối với proxy, công cụ giám sát hay client chỉ kiểm tra status.
+An envelope does not replace HTTP. A body containing `success: false` does not turn HTTP `200 OK` into an error for proxies, monitoring tools, or clients that check only status codes.
 
-Ngược lại, HTTP không bắt buộc mọi JSON phải có `data`. Trả trực tiếp tài nguyên không tự động làm API kém REST hơn; thêm envelope cũng không tự động làm API tuân thủ REST hơn.
+Conversely, HTTP does not require every JSON body to have `data`. Returning a resource directly does not automatically make an API less RESTful; adding an envelope does not automatically make an API more REST-compliant either.
 
-## 2. Vì sao nhiều API muốn có một envelope chung?
+## 2. Why do many APIs want a shared envelope?
 
-### 2.1. Có chỗ cho metadata ngoài dữ liệu nghiệp vụ
+### 2.1. Room for metadata outside business data
 
-Danh sách đơn hàng có thể cần con trỏ trang tiếp theo hoặc thông tin giới hạn truy vấn. Nếu root JSON là một mảng, việc bổ sung các trường này vào body sẽ phải đổi hình dạng phản hồi.
+An order list may need a next-page cursor or query limit info. If the JSON root is an array, adding these fields to the body later requires changing the response shape.
 
 ```json
 {
@@ -97,33 +97,33 @@ Danh sách đơn hàng có thể cần con trỏ trang tiếp theo hoặc thông
 }
 ```
 
-`meta` mô tả kết quả truy vấn, không phải thuộc tính của từng đơn hàng. Client có thể đọc `data` để hiển thị và đọc `links.next` để chuyển trang.
+`meta` describes the query result, not attributes of an individual order. Clients can read `data` for display and `links.next` to advance pages.
 
-Liên kết trong ví dụ là URI tương đối; client phân giải theo URI nền phù hợp với hợp đồng API. Trong triển khai thực tế, thứ tự sắp xếp và cấu trúc cursor phải được thiết kế ổn định; `after=185` ở đây chỉ minh họa hình dạng phản hồi.
+Links in the example are relative URIs; clients resolve them against the base URI per the API contract. In real implementations, sort order and cursor structure must be designed stably; `after=185` here only illustrates response shape.
 
-### 2.2. Giúp quy ước giữa các endpoint dễ đoán hơn
+### 2.2. Makes conventions across endpoints more predictable
 
-Khi các endpoint đọc danh sách đều dùng `data`, `meta`, `links`, client và SDK có thể chia sẻ một phần xử lý phân trang. Điều này hữu ích khi nhiều nhóm phát triển cùng một API.
+When list endpoints consistently use `data`, `meta`, and `links`, clients and SDKs can share pagination handling logic. This helps when multiple teams build parts of the same API.
 
-Tuy nhiên, quy ước chỉ mang lại giá trị nếu các trường có ý nghĩa ổn định. Nếu `meta` có lúc là thông tin phân trang, có lúc là chi tiết lỗi, có lúc chứa thuộc tính tài nguyên, client vẫn phải suy đoán theo từng endpoint.
+However, conventions deliver value only when fields have stable meanings. If `meta` is pagination info in one endpoint, error details in another, and resource attributes in a third, clients still have to guess endpoint by endpoint.
 
-### 2.3. Tạo vị trí mở rộng có chủ đích
+### 2.3. Provides an intentional extension point
 
-Một envelope đã tồn tại cho phép thêm thông tin bổ trợ mà không chuyển root JSON từ mảng sang object. Dù vậy, thêm field chỉ tương thích khi client chấp nhận field chưa biết; client dùng bộ kiểm tra schema quá chặt có thể vẫn bị ảnh hưởng.
+An existing envelope allows adding supplemental fields without changing the JSON root from an array to an object. Even so, adding fields is compatible only when clients accept unknown fields; clients using overly strict schema validators may still be affected.
 
-Envelope tạo ra khả năng mở rộng, không phải lời bảo đảm rằng mọi thay đổi đều tương thích.
+An envelope creates an extensibility mechanism, not a guarantee that every change is compatible.
 
-## 3. Cái giá của việc bọc mọi kết quả
+## 3. The cost of wrapping every result
 
-### 3.1. Thêm cấu trúc nhưng không luôn thêm ý nghĩa
+### 3.1. Adds structure without always adding meaning
 
-Với một tài nguyên nhỏ, khác biệt giữa `order.id` và `response.data.id` không lớn. Nhưng nếu wrapper chỉ có `data`, không có metadata hay nhu cầu mở rộng cụ thể, lợi ích có thể thấp hơn chi phí duy trì.
+For a small resource, the difference between `order.id` and `response.data.id` is minor. Yet if the wrapper holds only `data`, with no metadata or concrete extension need, its benefit may be outweighed by maintenance costs.
 
-Chi phí gồm payload lặp lại, kiểu dữ liệu bổ sung trong SDK, schema OpenAPI dài hơn và lớp chuyển đổi trong client. Với các phản hồi nhỏ được gọi thường xuyên, các trường lặp lại cũng góp phần tăng dữ liệu truyền tải; mức ảnh hưởng cần đo theo lưu lượng thực tế.
+Costs include repeated payload boilerplate, extra wrapper types in SDKs, longer OpenAPI schemas, and unwrapping layers in clients. For small, high-frequency responses, repeated fields also increase bytes transferred; actual impact should be measured under real traffic.
 
-### 3.2. Dễ sinh ra hai nguồn sự thật về kết quả
+### 3.2. Easily creates two sources of truth for outcomes
 
-Xem phản hồi sau:
+Look at this response:
 
 ```http
 HTTP/1.1 200 OK
@@ -132,20 +132,20 @@ Content-Type: application/json
 {
   "success": false,
   "code": 404,
-  "message": "Không tìm thấy đơn hàng",
+  "message": "Order not found",
   "data": null
 }
 ```
 
-Client phải tự quyết định tin HTTP status hay `code` trong body. Các công cụ dựa vào HTTP có thể ghi nhận đây là request thành công dù ứng dụng đang báo không tìm thấy tài nguyên.
+Clients must decide whether to trust the HTTP status or the body's `code`. HTTP-based tooling may record this as a successful request even while the application reports a missing resource.
 
-Cách diễn đạt rõ hơn là dùng HTTP `404` và một hợp đồng lỗi đã được tài liệu hóa. Nếu body cần mã lỗi nghiệp vụ, mã đó nên có vai trò riêng, chẳng hạn `ORDER_NOT_FOUND`, thay vì làm bản sao tùy ý của HTTP status.
+A clearer expression uses HTTP `404` and a documented error contract. If the body needs a business error code, it should carry a distinct role such as `ORDER_NOT_FOUND` rather than serving as an arbitrary duplicate of the HTTP status.
 
-Một API vẫn có thể đưa `success` vào hợp đồng, nhưng phải xác định tính nhất quán với HTTP và cân nhắc liệu client có thật sự cần thông tin trùng lặp đó không.
+An API can still include `success` in its contract, provided consistency with HTTP is defined and you weigh whether clients genuinely need that duplicated signal.
 
-### 3.3. Generic wrapper có thể làm hợp đồng yếu đi
+### 3.3. Generic wrappers can weaken the contract
 
-Một kiểu Java như sau trông rất tiện:
+A Java type like this looks convenient:
 
 ```java
 public record ApiResponse(
@@ -156,37 +156,37 @@ public record ApiResponse(
 ) {}
 ```
 
-Nhưng nó cho phép nhiều trạng thái vô nghĩa:
+Yet it permits many nonsensical states:
 
-- `success = true` nhưng `error` có giá trị.
-- `success = false` nhưng không có chi tiết lỗi.
-- `data` vừa là đơn hàng, vừa là chuỗi, vừa là object lỗi tùy endpoint.
-- Cả `data` và `error` đều có giá trị nhưng không có quy tắc giải thích.
+- `success = true` while `error` is populated.
+- `success = false` with no error details.
+- `data` being an order on one endpoint, a string on another, and an error object on a third.
+- Both `data` and `error` populated with no rule explaining why.
 
-Dùng `ApiResponse<T>` cải thiện kiểu của `data`, nhưng vẫn cần xác định schema cụ thể cho từng endpoint và quy tắc cho từng loại phản hồi. Một generic trong Java không tự giải quyết hợp đồng JSON, tài liệu OpenAPI hay khả năng tương thích của client.
+Using `ApiResponse<T>` improves `data` typing, yet you still must specify concrete schemas per endpoint and rules per response type. A Java generic does not automatically solve JSON contracts, OpenAPI docs, or client compatibility.
 
-### 3.4. Wrapper có thể che giấu kiểu biểu diễn thật
+### 3.4. Wrappers can mask the true representation type
 
-Một lớp bọc toàn cục có thể vô tình biến tệp tải xuống, dữ liệu nhị phân, stream hoặc lỗi theo một media type chuyên biệt thành JSON khác cấu trúc. Client đã thương lượng một kiểu dữ liệu nhưng nhận về kiểu khác.
+A global wrapper can accidentally turn file downloads, binary payloads, streams, or specialized media-type errors into differently structured JSON. A client negotiated one data type and received another.
 
-Vì vậy, câu hỏi hữu ích là “loại phản hồi này có cần envelope không?”, thay vì chỉ hỏi “có thể dùng interceptor để bọc tất cả không?”.
+Therefore, the helpful question is "does this response type need an envelope?", not merely "can an interceptor wrap everything?".
 
-## 4. Những phản hồi cần tôn trọng ngữ nghĩa riêng
+## 4. Responses that must honor their own semantics
 
-| Trường hợp | Hợp đồng nên thể hiện | Tác động với envelope |
+| Case | What the contract should express | Impact on envelope |
 | --- | --- | --- |
-| `GET` tài nguyên thành công | `200` với biểu diễn theo media type đã chọn | Có thể trực tiếp hoặc có envelope |
-| `POST` tạo tài nguyên | Thường dùng `201`, trả `Location` khi thích hợp và body đã định nghĩa | Envelope không thay thế `Location` |
-| `DELETE` thành công, chọn không trả nội dung | `204 No Content` | Không gửi JSON, kể cả `{"data": null}` |
-| `GET` có điều kiện, tài nguyên không đổi | `304 Not Modified`, không có nội dung | Không bọc body; client dùng lại biểu diễn đã cache |
-| `HEAD` | Header tương ứng với yêu cầu `GET`, không có nội dung phản hồi | Không chèn envelope vào body |
-| Tải tệp | Media type của tệp và header liên quan | Không tự đổi tệp thành JSON envelope |
-| Luồng sự kiện hoặc dữ liệu | Định dạng luồng đúng hợp đồng | Envelope JSON thông thường có thể phá định dạng |
-| Lỗi HTTP | Status lỗi và schema lỗi tương ứng | Không buộc lỗi phải có cùng schema với dữ liệu thành công |
+| `GET` resource succeeds | `200` with representation in chosen media type | May be direct or enveloped |
+| `POST` creates resource | Typically `201`, returning `Location` when appropriate and defined body | Envelope does not replace `Location` |
+| `DELETE` succeeds, choosing no content | `204 No Content` | Send no JSON, not even `{"data": null}` |
+| Conditional `GET`, resource unchanged | `304 Not Modified`, no content | Do not wrap body; client reuses cached representation |
+| `HEAD` | Headers matching the `GET` request, no response body | Never inject an envelope into the body |
+| File download | File media type and relevant headers | Never auto-convert files into JSON envelopes |
+| Event or data stream | Stream format per contract | Standard JSON envelopes can break stream framing |
+| HTTP error | Error status and matching error schema | Do not force errors into the success data schema |
 
-`204` và `304` không có body nhưng vẫn có thể mang các header được phép và phù hợp với trường hợp cụ thể. “Không có body” không có nghĩa là mọi thông tin bổ trợ đều biến mất.
+`204` and `304` have no body yet can still carry permitted headers appropriate for each case. "No body" does not mean all supplemental metadata disappears.
 
-Ví dụ tạo đơn hàng với envelope:
+Example order creation with envelope:
 
 ```http
 HTTP/1.1 201 Created
@@ -203,21 +203,21 @@ Content-Type: application/json
 }
 ```
 
-Ví dụ xóa theo hợp đồng không trả nội dung:
+Example deletion under a no-content contract:
 
 ```http
 HTTP/1.1 204 No Content
 ```
 
-Nếu API cần trả thông tin sau thao tác xóa, có thể thiết kế phản hồi `200` với body phù hợp. Không chọn `204` rồi vẫn gửi wrapper để giữ “đồng nhất”.
+If an API needs to return information after deletion, design a `200` response with an appropriate body. Never return `204` and still send a wrapper for "consistency."
 
-## 5. Thiết kế ba hợp đồng rõ ràng
+## 5. Designing three explicit contracts
 
-Một hướng thực dụng là phân biệt tài nguyên đơn, tập hợp tài nguyên và lỗi. Chúng có thể chia sẻ một số quy ước mà không cần dùng một object cho mọi trường hợp.
+A pragmatic approach distinguishes single resources, resource collections, and errors. They can share conventions without forcing one object shape on every scenario.
 
-### 5.1. Tài nguyên đơn
+### 5.1. Single resource
 
-Hai lựa chọn hợp lệ:
+Two valid options:
 
 ```json
 {
@@ -226,7 +226,7 @@ Hai lựa chọn hợp lệ:
 }
 ```
 
-Hoặc:
+Or:
 
 ```json
 {
@@ -237,13 +237,13 @@ Hoặc:
 }
 ```
 
-Nếu chọn cách thứ hai, phải nói rõ `data` có bắt buộc không, có thể là `null` không và trường hợp không tìm thấy được biểu diễn thế nào. Trong hợp đồng minh họa của bài này, phản hồi thành công của endpoint tài nguyên đơn có `data` là object khác `null`; không tìm thấy được trả bằng `404`.
+If choosing the second option, state whether `data` is required, whether it can be `null`, and how not-found is represented. In this lesson's illustrative contract, a single-resource endpoint's success response has a non-null object `data`; not-found returns `404`.
 
-Không dùng `200` với `data: null` như một quy tắc chung thay cho `404` cho mọi endpoint tài nguyên đơn. Nếu một truy vấn đặc thù có khái niệm “chưa có giá trị” và trả `null` là hợp lệ, hợp đồng phải mô tả rõ ý nghĩa đó.
+Do not use `200` with `data: null` as a blanket replacement for `404` across all single-resource endpoints. If a specialized query has a "no value yet" concept where returning `null` is valid, document that meaning explicitly.
 
-### 5.2. Tập hợp tài nguyên
+### 5.2. Resource collection
 
-Một truy vấn thành công không có phần tử thường trả `200` với danh sách rỗng:
+A successful query with zero items normally returns `200` with an empty list:
 
 ```json
 {
@@ -259,19 +259,19 @@ Một truy vấn thành công không có phần tử thường trả `200` với
 }
 ```
 
-Trong hợp đồng này:
+Under this contract:
 
-- `data` luôn là mảng, không đổi thành `null` hoặc object khi rỗng.
-- `pageSize` là số phần tử tối đa được áp dụng cho trang, không phải tổng số kết quả.
-- `hasNext` cho biết có trang kế tiếp theo cơ chế phân trang đã định nghĩa.
-- `next` là URI hoặc `null` và luôn xuất hiện theo schema đã chọn.
-- Không có `totalElements` nếu server không cam kết tính tổng chính xác.
+- `data` is always an array, never switching to `null` or an object when empty.
+- `pageSize` is the maximum page limit applied, not the total result count.
+- `hasNext` indicates whether a next page exists under the defined pagination scheme.
+- `next` is a URI or `null` and always appears per the chosen schema.
+- `totalElements` is omitted if the server does not commit to computing exact totals.
 
-Tính tổng có thể tốn truy vấn hoặc không phù hợp với dữ liệu thay đổi nhanh. Không thêm trường tổng chỉ vì một mẫu envelope luôn có trường đó. Nếu có tổng ước lượng, cần đặt tên và mô tả để client biết đó là ước lượng.
+Computing totals can be expensive in queries or ill-suited to rapidly changing data. Do not add a total field merely because an envelope template usually includes one. If an approximate total is provided, name and document it so clients know it is an estimate.
 
-### 5.3. Lỗi
+### 5.3. Errors
 
-Có thể dùng Problem Details theo RFC 9457 với media type `application/problem+json`:
+You can use Problem Details per RFC 9457 with media type `application/problem+json`:
 
 ```http
 HTTP/1.1 404 Not Found
@@ -279,26 +279,26 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/order-not-found",
-  "title": "Không tìm thấy đơn hàng",
+  "title": "Order not found",
   "status": 404,
-  "detail": "Không có đơn hàng phù hợp với yêu cầu.",
+  "detail": "No order matched the request.",
   "instance": "/orders/184",
   "code": "ORDER_NOT_FOUND",
   "traceId": "a73f8d20"
 }
 ```
 
-`type` định danh loại lỗi; `title` và `detail` cung cấp thông tin để con người hiểu. `status`, khi xuất hiện, phải nhất quán với HTTP status. `code` và `traceId` là các trường mở rộng do API định nghĩa; `traceId` không phải trường bắt buộc của Problem Details.
+`type` identifies the error category; `title` and `detail` provide human-readable context. `status`, when present, must match the HTTP status. `code` and `traceId` are API-defined extension fields; `traceId` is not required by Problem Details.
 
-Client nên xử lý theo status, loại lỗi hoặc mã lỗi ổn định, không phân tích câu tiếng Việt trong `detail` để quyết định luồng nghiệp vụ. Không đưa stack trace, thông tin bí mật hoặc chi tiết nội bộ nhạy cảm vào body lỗi.
+Clients should branch on status, problem type, or stable error code rather than parsing prose sentences in `detail`. Never include stack traces, secrets, or sensitive internal details in error bodies.
 
-Không đặt object này vào `data` rồi tiếp tục gắn media type `application/problem+json`: khi đó các thành phần Problem Details không còn ở vị trí mà client mong đợi. Nếu hệ thống chọn schema lỗi riêng, hãy công bố đúng schema và media type của hợp đồng đó.
+Do not place this object inside `data` while labeling it `application/problem+json`: Problem Details members would no longer sit where clients expect. If a system picks a custom error schema, publish that contract's exact schema and media type.
 
-## 6. Envelope và các mối quan tâm xuyên suốt
+## 6. Envelopes and cross-cutting concerns
 
-### 6.1. Cache, ETag và metadata thay đổi theo request
+### 6.1. Caching, ETags, and per-request changing metadata
 
-Một wrapper tĩnh không tự làm mất khả năng cache. Vấn đề xuất hiện khi mọi lần gọi đều thêm `timestamp` hiện tại hoặc mã request duy nhất vào body.
+A static wrapper does not break caching on its own. Trouble arises when every call injects the current `timestamp` or a unique request ID into the body.
 
 ```json
 {
@@ -313,40 +313,40 @@ Một wrapper tĩnh không tự làm mất khả năng cache. Vấn đề xuất
 }
 ```
 
-Nếu cùng một đơn hàng nhưng body thay đổi ở mỗi request, chiến lược so sánh biểu diễn và tạo ETag phải xét các thay đổi đó. Đặc biệt, không được tuyên bố cùng một strong ETag cho các body khác byte chỉ vì phần `data` giống nhau.
+If the same order yields a different body on every request, representation comparison and ETag generation must account for those changes. In particular, never emit the same strong ETag for byte-different bodies simply because `data` is identical.
 
-Các hướng thiết kế cần cân nhắc:
+Design approaches to consider:
 
-- Chỉ đưa timestamp vào body khi đó là thông tin có ý nghĩa đối với biểu diễn.
-- Đưa mã đối soát request vào response header nếu nó chỉ phục vụ việc theo dõi request.
-- Xác định validator và chính sách cache cho toàn bộ biểu diễn đã chọn.
-- Thiết kế cache riêng cho dữ liệu phụ thuộc người dùng, quyền truy cập hoặc nội dung thương lượng.
+- Include timestamps in the body only when meaningful to the representation.
+- Place request correlation IDs in response headers when used solely for request tracing.
+- Define validators and cache policies across the entire chosen representation.
+- Design caching separately for user-dependent, permission-scoped, or negotiated content.
 
-Chuyển `requestId` sang header có thể giúp body ổn định hơn, nhưng không tự giải quyết quyền riêng tư hay mọi vấn đề cache. `Cache-Control`, `Vary` khi thích hợp và các điều kiện xác thực vẫn cần được thiết kế đúng.
+Moving `requestId` to a header makes bodies stabler, yet does not solve privacy or all caching concerns by itself. `Cache-Control`, `Vary` when applicable, and authorization conditions still need proper design.
 
-### 6.2. Idempotency và retry
+### 6.2. Idempotency and retries
 
-Envelope không tạo ra tính idempotent. Thêm `success: true` hay `requestId` không ngăn một lệnh tạo đơn hàng bị thực hiện hai lần khi client retry.
+An envelope does not create idempotency. Adding `success: true` or `requestId` does not prevent an order creation command from executing twice on client retry.
 
-Với endpoint hỗ trợ idempotency key, server phải quản lý khóa và kết quả nghiệp vụ theo hợp đồng: phạm vi khóa, thời gian lưu, cách xử lý cùng khóa với payload khác và phản hồi khi có request đồng thời. Body trả lại có thể được bọc hoặc không bọc; tính đúng đắn nằm ở cơ chế xử lý thao tác.
+For endpoints supporting idempotency keys, the server must manage keys and business outcomes per contract: key scope, retention window, mismatched-payload handling, and concurrent request responses. Returned bodies may be wrapped or unwrapped; correctness lives in operation handling.
 
-Ngoài ra, idempotency không có nghĩa mọi lần gọi đều phải trả body hoặc status giống hệt nhau. Cần phân biệt hiệu ứng lên tài nguyên với chiến lược phát lại phản hồi mà API đã cam kết.
+Furthermore, idempotency does not mean every call must return byte-identical bodies or statuses. Distinguish resource side effects from the response replay strategy committed by the API.
 
-### 6.3. Xác thực và phân quyền
+### 6.3. Authentication and authorization
 
-Một envelope thành công không được che mất lỗi xác thực hoặc phân quyền. Ví dụ, dùng `200` với `success: false` cho lỗi xác thực có thể làm SDK và tầng giám sát bỏ qua cơ chế xử lý lỗi HTTP.
+A success envelope must never mask authentication or authorization failures. For example, returning `200` with `success: false` for auth errors can cause SDKs and monitoring layers to bypass HTTP error handling.
 
-Với `401`, phản hồi cần có challenge `WWW-Authenticate` phù hợp. Với `403`, hợp đồng cần diễn đạt việc từ chối truy cập. Nếu hệ thống dùng `404` để hạn chế tiết lộ sự tồn tại của một tài nguyên, chính sách đó phải nhất quán và không bị phá bởi `detail`, `code`, `meta` hay liên kết trong envelope.
+For `401`, responses need an appropriate `WWW-Authenticate` challenge. For `403`, the contract should express access denial. If a system uses `404` to avoid disclosing resource existence, keep that policy consistent so it is never leaked by `detail`, `code`, `meta`, or envelope links.
 
-Ngoài ra, bọc DTO vào `data` không phải là bước kiểm soát quyền. DTO vẫn chỉ được chứa các field người gọi được phép đọc; liên kết và metadata cũng phải tuân thủ phạm vi truy cập.
+Likewise, wrapping a DTO inside `data` is not an access control step. DTOs must still contain only fields the caller may read; links and metadata must also respect access scope.
 
-## 7. Minh họa trong Java/Spring
+## 7. Illustrations in Java/Spring
 
-Các đoạn mã dưới đây minh họa hợp đồng phản hồi, không phải một ứng dụng hoàn chỉnh. Giả sử tầng dịch vụ xử lý nghiệp vụ, kiểm tra quyền và trả DTO phù hợp; các kiểu `public` được đặt trong tệp Java riêng khi triển khai.
+The snippets below illustrate response contracts, not a complete application. Assume the service layer handles business logic, authorization, and returns appropriate DTOs; `public` types belong in separate Java files when implemented.
 
-### 7.1. Định nghĩa kiểu dữ liệu có phạm vi rõ
+### 7.1. Define clearly scoped data types
 
-Ví dụ dùng Java hỗ trợ `record`:
+Example using Java with `record` support:
 
 ```java
 public record OrderView(
@@ -369,13 +369,13 @@ public record PageResponse<T>(
 ) {}
 ```
 
-`totalAmount` ở đây là số tiền theo đơn vị đã công bố trong hợp đồng của ví dụ, tính bằng đồng với `VND`. Một API đa tiền tệ phải định nghĩa chính xác đơn vị và quy tắc làm tròn; envelope không giải quyết những quy tắc dữ liệu nghiệp vụ này.
+`totalAmount` here is in the unit published by this example's contract, measured in dong for `VND`. A multi-currency API must define exact units and rounding rules; an envelope does not resolve business data rules.
 
-Các record chỉ thể hiện hình dạng dữ liệu. Chúng không tự bảo đảm `data` khác `null`, danh sách không chứa phần tử `null` hay `pageSize` dương. Những bất biến đó cần được kiểm soát tại nơi tạo đối tượng và mô tả trong schema.
+Records express data shape only. They do not guarantee `data` is non-null, lists contain no `null` items, or `pageSize` is positive. Enforce those invariants at construction sites and document them in schemas.
 
-### 7.2. Đặt status và header ở lớp HTTP
+### 7.2. Set status and headers at the HTTP layer
 
-Trích đoạn controller có sẵn `orderService`:
+Controller excerpt assuming an existing `orderService`:
 
 ```java
 import java.net.URI;
@@ -417,28 +417,28 @@ public ResponseEntity<Void> deleteOrder(
 }
 ```
 
-`CreateOrderRequest`, cơ chế xác thực và phần cài đặt dịch vụ thuộc ứng dụng sử dụng ví dụ. Ở luồng đọc, nếu không có đơn hàng được phép trả về, dịch vụ phát sinh lỗi để lớp xử lý lỗi ánh xạ sang HTTP phù hợp. Không thay đường đi lỗi đó bằng `new DataResponse<>(null)`.
+`CreateOrderRequest`, authentication mechanisms, and service implementations belong to the host application. In the read path, if no accessible order exists, the service throws an exception mapped by the error handler to an appropriate HTTP status. Never replace that error path with `new DataResponse<>(null)`.
 
-Ví dụ chủ động tạo envelope ở endpoint để người đọc thấy rõ kiểu trả về. Có thể dùng factory hoặc quy ước dùng chung để giảm mã lặp, miễn là schema thực tế vẫn dễ kiểm tra. Khi chạy sau reverse proxy, việc xây dựng URI công khai và cấu hình tin cậy forwarded header cũng cần được thiết kế đúng.
+The example constructs the envelope explicitly at the endpoint so the return type stays visible. Shared factories or conventions can reduce boilerplate provided actual schemas remain easy to inspect. When running behind a reverse proxy, public URI building and trusted forwarded-header handling must also be configured properly.
 
-### 7.3. Thận trọng với bọc phản hồi toàn cục
+### 7.3. Be cautious with global response wrapping
 
-Spring có cơ chế như `ResponseBodyAdvice` để can thiệp trước khi ghi response body. Dùng nó để bọc mọi phản hồi tạo ra các điểm cần xử lý rõ:
+Spring provides hooks like `ResponseBodyAdvice` to intercept responses before writing the body. Using it to wrap every response creates explicit edge cases to handle:
 
-- Không bọc lần nữa một body đã là `DataResponse` hoặc `PageResponse`.
-- Không thay đổi body lỗi theo Problem Details thành schema thành công.
-- Không thêm body cho `204`, `304` hay phản hồi `HEAD`.
-- Không áp quy tắc JSON cho tệp, dữ liệu nhị phân hoặc cơ chế streaming.
-- Không giả định mọi converter đều xử lý được object envelope; chẳng hạn converter cho chuỗi có thể đã được chọn theo kiểu trả về ban đầu.
-- Không để OpenAPI mô tả DTO trực tiếp trong khi runtime trả `{"data": ...}`.
+- Do not double-wrap a body that is already `DataResponse` or `PageResponse`.
+- Do not rewrite a Problem Details error body into a success schema.
+- Do not attach a body to `204`, `304`, or `HEAD` responses.
+- Do not apply JSON wrapping to files, binary payloads, or streaming.
+- Do not assume every converter handles an envelope object; for example, a string converter may already have been selected from the original return type.
+- Do not let OpenAPI describe the raw DTO while runtime emits `{"data": ...}`.
 
-Nếu dự án chọn cách tự động hóa, nên giới hạn phạm vi áp dụng bằng một quy tắc rõ và có kiểm thử cho các đường đi ngoài JSON thông thường. Mục tiêu là giảm mã lặp mà vẫn giữ hợp đồng dễ nhìn thấy và dễ kiểm chứng.
+If a project chooses automation, restrict its scope with an explicit rule and add tests for non-JSON paths. The aim is reducing boilerplate while keeping the contract transparent and verifiable.
 
-## 8. Mô tả đúng envelope trong OpenAPI
+## 8. Describing envelopes accurately in OpenAPI
 
-Client code generation cần nhìn thấy schema thực tế. Nếu body có `data`, schema phải có `data`; không chỉ khai báo `Order` vì đó là kiểu nghiệp vụ bên trong.
+Client code generation needs to see the actual wire schema. If the body contains `data`, the schema must contain `data`; do not declare only `Order` because that is the internal domain model.
 
-Ví dụ OpenAPI tối thiểu cho endpoint đọc đơn hàng:
+Minimal OpenAPI example for the order-reading endpoint:
 
 ```yaml
 openapi: 3.0.3
@@ -457,13 +457,13 @@ paths:
             format: int64
       responses:
         '200':
-          description: Đơn hàng được phép truy cập
+          description: Accessible order
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/OrderResponse'
         '404':
-          description: Không có đơn hàng phù hợp
+          description: No matching order found
           content:
             application/problem+json:
               schema:
@@ -482,7 +482,7 @@ components:
         totalAmount:
           type: integer
           format: int64
-          description: Số tiền tính bằng đồng trong hợp đồng VND này
+          description: Amount in dong under this VND contract
         currency:
           type: string
           enum: [VND]
@@ -514,28 +514,28 @@ components:
           type: string
 ```
 
-Schema `Problem` trên là hợp đồng cụ thể của API minh họa: API này yêu cầu `type`, `title`, `status`, `code`. Đây không phải khẳng định rằng RFC bắt buộc mọi phản hồi Problem Details đều có đủ các trường đó.
+The `Problem` schema above is a specific contract of the illustrative API: this API requires `type`, `title`, `status`, and `code`. This is not a claim that the RFC mandates every Problem Details response to include all of those fields.
 
-Tài liệu cho endpoint phân trang cần mô tả riêng `data` là mảng, các field metadata và quy tắc `null` của liên kết. Các phản hồi `204` và `304` không khai báo JSON body để cố tạo một schema chung.
+Pagination endpoint docs must explicitly describe `data` as an array, metadata fields, and link `null` rules. `204` and `304` responses do not declare a JSON body merely to force a uniform schema.
 
-## 9. Chọn envelope theo nhu cầu, không theo khẩu hiệu
+## 9. Choose envelopes by need, not by slogan
 
-| Điều kiện | Lựa chọn đáng cân nhắc | Điểm phải chốt |
+| Condition | Option worth considering | What must be finalized |
 | --- | --- | --- |
-| Tài nguyên đơn, ít metadata bổ trợ | Trả trực tiếp DTO | Schema tài nguyên và hợp đồng lỗi |
-| Nhiều client đã thống nhất đọc `data` | Envelope cho phản hồi JSON thành công | Kiểu cụ thể, quy tắc null và ngoại lệ theo HTTP |
-| Danh sách cần phân trang hoặc liên kết | Object chứa `data`, `meta`, `links` | Ý nghĩa kích thước trang, cursor, tổng và liên kết |
-| Lỗi cần cấu trúc nhất quán | Schema lỗi riêng, có thể dùng Problem Details | HTTP status, media type và mã lỗi ổn định |
-| Tệp, stream hoặc phản hồi không có nội dung | Hợp đồng theo loại phản hồi | Không ép vào wrapper JSON |
-| API đang có client hoạt động | Giữ hợp đồng hiện tại hoặc tổ chức migration | Version, lịch hỗ trợ và kiểm tra tương thích |
+| Single resource, minimal supplemental metadata | Return DTO directly | Resource schema and error contract |
+| Multiple clients already standardized on reading `data` | Envelope for JSON success responses | Concrete types, null rules, and HTTP exceptions |
+| List needing pagination or links | Object with `data`, `meta`, `links` | Meaning of page size, cursors, totals, and links |
+| Errors needing consistent structure | Dedicated error schema, optionally Problem Details | HTTP status, media type, and stable error codes |
+| Files, streams, or no-content responses | Contract per response type | Never force into JSON wrappers |
+| API with active clients | Keep current contract or plan migration | Versioning, support schedule, and compatibility checks |
 
-Một quy ước nhất quán có thể là: “JSON thành công trả tài nguyên đơn dùng `data`; JSON danh sách thêm `meta` và `links`; lỗi dùng Problem Details; phản hồi không có nội dung và tệp theo ngữ nghĩa riêng”. Quy ước này cụ thể hơn câu “mọi thứ đều được bọc”.
+A coherent convention might be: "JSON success responses for single resources use `data`; JSON lists add `meta` and `links`; errors use Problem Details; no-content and file responses follow their own semantics." That rule is far more concrete than "wrap everything."
 
-Cũng có thể chọn trả tài nguyên đơn trực tiếp và chỉ dùng envelope cho collection. Client xử lý theo schema của endpoint; sự khác nhau có lý do và được công bố không đồng nghĩa với hợp đồng thiếu nhất quán.
+You can equally choose to return single resources directly and use envelopes only for collections. Clients follow each endpoint's schema; justified and published differences do not mean an inconsistent contract.
 
-## 10. Thay đổi hình dạng phản hồi là thay đổi hợp đồng
+## 10. Changing response shape is a contract change
 
-Chuyển từ:
+Switching from:
 
 ```json
 {
@@ -543,7 +543,7 @@ Chuyển từ:
 }
 ```
 
-sang:
+to:
 
 ```json
 {
@@ -553,36 +553,36 @@ sang:
 }
 ```
 
-làm đường dẫn đọc của client đổi từ `id` thành `data.id`. Đây là thay đổi phá vỡ tương thích dù dữ liệu nghiệp vụ không thay đổi.
+changes the client's access path from `id` to `data.id`. This is a breaking change even when business data is identical.
 
-Khi cần chuyển đổi:
+When migration is needed:
 
-1. Kiểm kê client và cách chúng giải mã phản hồi.
-2. Chọn cơ chế công bố hợp đồng mới, chẳng hạn version mới theo quy ước của API.
-3. Cập nhật OpenAPI, SDK và ví dụ cùng với runtime.
-4. Duy trì hợp đồng cũ trong thời hạn đã cam kết nếu còn client sử dụng.
-5. Kiểm tra tương thích trước khi ngừng hỗ trợ phiên bản cũ.
+1. Inventory clients and how they decode responses.
+2. Select a mechanism to publish the new contract, such as a new API version per convention.
+3. Update OpenAPI, SDKs, and examples alongside runtime behavior.
+4. Maintain the old contract for the committed deprecation window while clients still use it.
+5. Verify compatibility before retiring the old version.
 
-Không tùy tiện trả lúc có wrapper, lúc không có wrapper trên cùng một endpoint, cùng status và cùng media type chỉ để hỗ trợ hai nhóm client. Nếu hỗ trợ nhiều biểu diễn, cơ chế chọn biểu diễn phải tường minh và cache phải phân biệt đúng biến thể.
+Never arbitrarily return wrapped on some calls and unwrapped on others for the same endpoint, status, and media type just to appease two client groups. If multiple representations are supported, selection must be explicit and caches must distinguish variants properly.
 
-## 11. Kiểm thử hợp đồng cần kiểm tra những gì?
+## 11. What should contract tests verify?
 
-Đừng chỉ kiểm tra `response.data != null`. Kiểm thử cần bao gồm cả HTTP lẫn cấu trúc dữ liệu:
+Do not assert only `response.data != null`. Tests must cover both HTTP semantics and payload structure:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to confirm |
 | --- | --- |
-| Đọc tài nguyên có tồn tại | `200`, đúng media type, `data` là object đúng schema |
-| Đọc tài nguyên không có | `404`, đúng schema lỗi và không bị bọc vào schema thành công |
-| Tạo tài nguyên | `201`, `Location` hợp lệ và body đúng hợp đồng |
-| Xóa với hợp đồng không có nội dung | `204`, body rỗng |
-| Danh sách không có kết quả | `200`, `data` là `[]`, metadata và liên kết đúng quy ước |
-| Request có điều kiện khớp validator | `304`, không có JSON body |
-| `HEAD` | Không có nội dung phản hồi |
-| Lỗi xác thực hoặc phân quyền | Status, header cần thiết và dữ liệu lỗi đúng chính sách |
-| Tệp hoặc streaming | Media type và định dạng vẫn đúng sau các lớp xử lý chung |
-| Sinh SDK từ OpenAPI | Kiểu client khớp body mà server thực sự trả |
+| Read existing resource | `200`, right media type, `data` is an object matching schema |
+| Read missing resource | `404`, matches error schema and is not wrapped in success schema |
+| Create resource | `201`, valid `Location`, and body matches contract |
+| Delete under no-content contract | `204`, empty body |
+| List with zero results | `200`, `data` is `[]`, metadata and links match convention |
+| Conditional request matching validator | `304`, no JSON body |
+| `HEAD` | No response body |
+| Authentication or authorization error | Status, required headers, and error payload match policy |
+| File or streaming | Media type and format remain intact after shared middleware |
+| SDK generated from OpenAPI | Client types match the actual server response body |
 
-Ví dụ trích đoạn kiểm thử với Spring MockMvc, giả sử fixture có đơn hàng `184` và người gọi đã được cấp quyền phù hợp:
+Example Spring MockMvc test snippet, assuming a fixture with order `184` and an appropriately authorized caller:
 
 ```java
 mockMvc.perform(get("/orders/184")
@@ -605,17 +605,17 @@ mockMvc.perform(get("/orders/999999")
     .andExpect(jsonPath("$.data").doesNotExist());
 ```
 
-Đây là các đoạn kiểm thử hợp đồng; khi áp dụng cần thiết lập fixture, import và cấu hình bảo mật theo ứng dụng, bao gồm CSRF nếu có. Nếu có bộ bọc tự động, nên chạy các kiểm thử này qua cấu hình MVC thật để phát hiện tương tác với converter và lớp xử lý lỗi.
+These are contract test snippets; when applying them, configure fixtures, imports, and security setup (including CSRF if applicable) for your application. If using automatic wrappers, run tests through the real MVC configuration to catch interactions with converters and error handlers.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common design mistakes
 
-- **Luôn trả `200` và để client đọc `success`:** làm mất tín hiệu lỗi HTTP đối với các thành phần không đọc body. Trả status phản ánh đúng kết quả.
-- **Luôn trả `data: null` khi không có dữ liệu:** làm lẫn danh sách rỗng, tài nguyên không tồn tại và phản hồi không có nội dung. Định nghĩa riêng từng trường hợp.
-- **Cho `message` quyết định luồng xử lý:** khiến thay đổi câu chữ hoặc ngôn ngữ làm client hỏng. Dùng mã hoặc loại lỗi ổn định.
-- **Bọc lại phản hồi đã có envelope:** tạo `data.data` và làm schema khác tài liệu. Xác định nơi chịu trách nhiệm tạo envelope.
-- **Đặt mọi thứ vào `meta`:** biến metadata thành vùng dữ liệu không có schema. Chỉ đưa các trường có tên, kiểu và ý nghĩa rõ ràng.
-- **Đưa request ID và thời gian hiện tại vào mọi body:** có thể làm biểu diễn biến đổi liên tục và gây khó cho validator. Chọn vị trí theo nhu cầu sử dụng.
-- **Tưởng wrapper là cơ chế bảo mật:** dữ liệu nhạy cảm vẫn có thể lộ trong `data`, `meta`, lỗi và liên kết. Quyền phải được kiểm tra ở đúng luồng xử lý.
-- **Đổi wrapper mà không đổi tài liệu:** client sinh từ OpenAPI có thể giải mã sai dù HTTP request thành công. Đồng bộ schema và runtime.
+- **Always returning `200` and letting clients read `success`:** loses HTTP error signals for components that do not inspect bodies. Return statuses reflecting the real outcome.
+- **Always returning `data: null` when no data exists:** conflates empty lists, missing resources, and no-content responses. Define each case separately.
+- **Letting `message` drive control flow:** causes wording or language updates to break clients. Use stable error codes or problem types.
+- **Double-wrapping already enveloped responses:** creates `data.data` and diverges from schema docs. Assign clear responsibility for envelope creation.
+- **Dumping everything into `meta`:** turns metadata into an unschemaed dumping ground. Include only fields with clear names, types, and meanings.
+- **Putting request IDs and current timestamps into every body:** causes representations to mutate constantly and hinders validators. Place them according to actual usage needs.
+- **Treating wrappers as a security mechanism:** sensitive data can still leak inside `data`, `meta`, errors, and links. Enforce permissions in the proper processing path.
+- **Changing wrappers without updating docs:** OpenAPI-generated clients fail decoding even when HTTP calls succeed. Keep schemas and runtime synchronized.
 
-Một envelope có giá trị khi nó tổ chức dữ liệu và metadata theo nhu cầu cụ thể của client. Quyết định tốt cần giữ nguyên ý nghĩa HTTP, mô tả rõ từng hình dạng phản hồi và có bằng chứng kiểm thử rằng hợp đồng thực tế khớp với tài liệu.
+An envelope has value when it organizes data and metadata to meet concrete client needs. Sound decisions preserve HTTP semantics, document every response shape clearly, and prove through tests that runtime behavior matches the documentation.

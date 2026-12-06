@@ -1,34 +1,34 @@
-# So sánh provider với XML SQL động và annotation trực tiếp
+# Comparing Providers with Dynamic SQL XML and Direct Annotations
 
-MyBatis cho phép mô tả SQL bằng XML, đặt SQL trực tiếp trong annotation hoặc dùng phương thức Provider để sinh SQL. Ba cách này chủ yếu khác nhau ở nơi đặt truy vấn và cách diễn đạt các nhánh tạo SQL. Chúng vẫn dựa trên các hợp đồng chung của MyBatis: tên tham số, binding, result mapping, statement, giao dịch và cách thực thi JDBC.
+MyBatis lets you describe SQL in XML, place SQL directly in annotations, or use Provider methods to generate SQL. These three approaches mainly differ in where queries live and how SQL-building branches are expressed. They still rely on MyBatis's shared contracts: parameter names, binding, result mapping, statements, transactions, and JDBC execution.
 
-Không có lựa chọn tốt nhất cho mọi Mapper. Một truy vấn ngắn có thể dễ đọc nhất với `@Select`; một truy vấn báo cáo dài có thể phù hợp với XML; một nhóm truy vấn cần logic Java chung có thể phù hợp với Provider. Cần so sánh dựa trên truy vấn và quy trình bảo trì thực tế, không chỉ dựa trên việc muốn bỏ XML hay muốn viết mọi thứ bằng Java.
+There is no single best choice for every Mapper. A short query may be easiest to read with `@Select`; a long reporting query may fit XML; a group of queries needing shared Java logic may fit a Provider. Compare based on actual queries and maintenance workflows, not just a desire to avoid XML or write everything in Java.
 
-## 1. Ba cách đặt SQL khác nhau ở đâu?
+## 1. Where do the three SQL placement styles differ?
 
-| Cách khai báo | SQL nằm ở đâu? | Nhánh tạo SQL thường được biểu đạt bằng gì? |
+| Declaration style | Where does SQL live? | How are SQL-building branches typically expressed? |
 |---|---|---|
-| Annotation trực tiếp | Chuỗi của `@Select`, `@Insert`, `@Update`, `@Delete` | SQL cố định hoặc thẻ động trong `<script>` |
-| XML SQL động | File mapper XML | `<if>`, `<choose>`, `<where>`, `<set>`, `<foreach>` và biểu thức OGNL |
-| SQL Provider | Phương thức Java được `@SelectProvider`, `@InsertProvider`... tham chiếu | Điều kiện Java, helper, builder hoặc một cơ chế tạo SQL phù hợp |
+| Direct annotation | String inside `@Select`, `@Insert`, `@Update`, `@Delete` | Fixed SQL or dynamic tags inside `<script>` |
+| Dynamic SQL XML | Mapper XML file | `<if>`, `<choose>`, `<where>`, `<set>`, `<foreach>`, and OGNL expressions |
+| SQL Provider | Java method referenced by `@SelectProvider`, `@InsertProvider`, etc. | Java conditions, helpers, builders, or an appropriate SQL-building mechanism |
 
-Hai phân biệt cần giữ:
+Two distinctions to keep in mind:
 
-- **Annotation trực tiếp không chỉ dành cho SQL tĩnh.** Có thể dùng `<script>` để viết các thẻ SQL động trong annotation.
-- **Provider không bắt buộc dùng SQL builder.** Một phương thức trả `String` đã có thể cung cấp SQL; builder chỉ là công cụ hỗ trợ tổ chức chuỗi.
+- **Direct annotations are not only for static SQL.** You can use `<script>` to write dynamic SQL tags inside annotations.
+- **Providers do not require an SQL builder.** Any method returning `String` can already supply SQL; a builder is only a helper for organizing strings.
 
-Các thẻ động và cách dùng `<script>` được mô tả trong [tài liệu Dynamic SQL của MyBatis](https://mybatis.org/mybatis-3/dynamic-sql.html). Cơ chế Provider được mô tả trong [tài liệu Java API](https://mybatis.org/mybatis-3/java-api.html#mapper-annotations).
+Dynamic tags and `<script>` usage are described in the [MyBatis Dynamic SQL documentation](https://mybatis.org/mybatis-3/dynamic-sql.html). The Provider mechanism is described in the [Java API documentation](https://mybatis.org/mybatis-3/java-api.html#mapper-annotations).
 
-## 2. Đặt cùng một bài toán để so sánh công bằng
+## 2. Using the same problem for a fair comparison
 
-Giả sử bảng `app_user` có `id`, `tenant_id`, `email`, `status`. Ca sử dụng tìm các định danh người dùng theo hợp đồng:
+Suppose the `app_user` table has `id`, `tenant_id`, `email`, and `status`. The use case finds user identifiers under this contract:
 
-1. Luôn giới hạn trong một tenant.
-2. Nếu `status` khác null, lọc chính xác theo trạng thái.
-3. Nếu `email` khác null, lọc chính xác theo email.
-4. Trả kết quả tăng dần theo `id`.
+1. Always scope within a single tenant.
+2. If `status` is non-null, filter by exact status.
+3. If `email` is non-null, filter by exact email.
+4. Return results in ascending order by `id`.
 
-Đối tượng tham số dùng chung:
+Shared parameter object:
 
 ```java
 package com.example.users;
@@ -53,15 +53,15 @@ public final class UserSearch {
 }
 ```
 
-Tầng ứng dụng yêu cầu `query` khác null trước khi gọi Mapper. Trong ví dụ, chuỗi rỗng là một giá trị lọc, còn null là không yêu cầu lọc. Nếu sản phẩm muốn coi chuỗi rỗng như không lọc, hãy chuẩn hóa đầu vào theo một chính sách chung trước khi chọn cách khai báo SQL.
+The application layer requires `query` to be non-null before calling the Mapper. In the example, an empty string is a filter value, while null means no filter requested. If a product wants to treat empty strings as no filter, normalize input under a unified policy before choosing how to declare SQL.
 
-Dùng `List<Long>` để tập trung vào việc sinh SQL. Khi trả về DTO phức tạp, cần đánh giá thêm result mapping ở phần sau.
+Using `List<Long>` keeps the focus on SQL generation. When returning complex DTOs, result mapping needs to be evaluated as well in a later section.
 
-Ba cách triển khai tiếp theo là **các phương án thay thế** cho cùng phương thức `searchIds`, không phải ba định nghĩa cần đăng ký đồng thời cho một statement ID.
+The next three implementations are **alternatives** for the same `searchIds` method, not three definitions to register simultaneously for a single statement ID.
 
-## 3. Annotation trực tiếp: ngắn khi SQL còn nhỏ
+## 3. Direct annotations: concise while SQL stays small
 
-Với truy vấn cố định chỉ theo tenant, annotation rất gọn:
+For a fixed query filtering only by tenant, an annotation is very concise:
 
 ```java
 @Select({
@@ -72,9 +72,9 @@ Với truy vấn cố định chỉ theo tenant, annotation rất gọn:
 List<Long> findIdsByTenant(@Param("tenantId") Long tenantId);
 ```
 
-SQL nằm ngay cạnh chữ ký Java. Người đọc nhìn thấy nhanh dữ liệu đầu vào, dữ liệu trả về và điều kiện truy vấn.
+The SQL sits right next to the Java signature. Readers immediately see inputs, return types, and query conditions.
 
-Để đáp ứng hai bộ lọc tùy chọn, có thể dùng `<script>` ngay trong `@Select`:
+To support two optional filters, `<script>` can be used directly inside `@Select`:
 
 ```java
 package com.example.users;
@@ -103,15 +103,15 @@ public interface UserMapper {
 }
 ```
 
-Ưu điểm của phương án này là không cần một file SQL riêng cho truy vấn nhỏ. Nhưng khi thêm nhiều nhánh, chuỗi Java chứa thẻ XML, dấu nháy và các fragment SQL sẽ trở nên khó quét mắt. Với `<script>`, còn phải tuân thủ cách biểu diễn ký tự đặc biệt của XML trong phần nội dung tương ứng.
+The advantage of this option is needing no separate SQL file for small queries. However, as more branches are added, Java strings containing XML tags, quotes, and SQL fragments become harder to scan. With `<script>`, you also have to follow XML escaping rules for special characters in the corresponding content.
 
-Java text block có thể giảm phần dấu nháy khi phiên bản Java của dự án hỗ trợ. Nó không làm mất nhu cầu kiểm tra biểu thức SQL động hoặc tên placeholder; chúng vẫn là nội dung cần được MyBatis phân tích khi chạy.
+Java text blocks can reduce quote clutter when the project's Java version supports them. They do not eliminate the need to verify dynamic SQL expressions or placeholder names; those remain content parsed by MyBatis at runtime.
 
-Annotation trực tiếp phù hợp khi việc đặt SQL cạnh phương thức thực sự giúp đọc hiểu. Không nên lấy việc “ít file” làm mục tiêu nếu một annotation đã dài đến mức che khuất hợp đồng Mapper.
+Direct annotations fit when placing SQL next to the method truly aids readability. Do not treat "fewer files" as the goal if an annotation grows long enough to obscure the Mapper contract.
 
-## 4. XML SQL động: giữ truy vấn và nhánh điều kiện trong tài nguyên riêng
+## 4. Dynamic SQL XML: keeping queries and conditional branches in a separate resource
 
-Mapper chỉ khai báo chữ ký và tên tham số:
+The Mapper only declares the signature and parameter names:
 
 ```java
 package com.example.users;
@@ -129,7 +129,7 @@ XML:
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
-        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+        "https://mybatis.org/mybatis-3-mapper.dtd">
 <mapper namespace="com.example.users.UserMapper">
     <select id="searchIds" resultType="java.lang.Long">
         SELECT id
@@ -148,13 +148,13 @@ XML:
 </mapper>
 ```
 
-Điều kiện giống bản annotation, nhưng không nằm bên trong chuỗi Java. Với truy vấn dài, nhiều join, biểu thức tổng hợp hoặc nhiều nhánh `<choose>`, cấu trúc này thường giúp người kiểm tra SQL tập trung vào truy vấn hơn.
+The conditions match the annotation version, without sitting inside Java strings. For long queries, multiple joins, aggregations, or multi-branch `<choose>` blocks, this structure often helps SQL reviewers focus on the query itself.
 
-XML cũng có các công cụ tái sử dụng như `<sql>` và `<include>`, cùng hệ thống result map phù hợp cho cấu trúc kết quả nhiều tầng. Đổi lại, cần giữ namespace, statement ID, vị trí resource và cấu hình tải XML nhất quán với Mapper.
+XML also offers reuse tools like `<sql>` and `<include>`, plus a result map system suited for multi-level result structures. In return, you must keep namespace, statement ID, resource path, and XML loading configuration aligned with the Mapper.
 
-XML không tự kiểm tra mọi tên thuộc tính theo kiểu Java. Gõ sai `query.stauts` vẫn là lỗi cần được phát hiện qua công cụ hỗ trợ hoặc kiểm chứng mapping. Chỉ đổi định dạng từ chuỗi annotation sang file XML không loại bỏ bước kiểm thử.
+XML does not automatically validate all Java-typed property names. Misspelling `query.stauts` is still a bug that must be caught by tooling or mapping verification. Simply moving from annotation strings to an XML file does not remove the testing step.
 
-## 5. Provider: diễn đạt quyết định tạo SQL bằng Java
+## 5. Provider: expressing SQL-building decisions in Java
 
 Mapper:
 
@@ -171,7 +171,7 @@ public interface UserMapper {
 }
 ```
 
-Provider dùng `org.apache.ibatis.jdbc.SQL`:
+Provider using `org.apache.ibatis.jdbc.SQL`:
 
 ```java
 package com.example.users;
@@ -203,23 +203,23 @@ public final class UserSqlProvider {
 }
 ```
 
-Logic kiểm tra null dùng lời gọi getter Java thông thường. IDE và trình biên dịch có thể hỗ trợ khi đổi `getStatus()` thành một API khác. Phần SQL như tên cột `status` hoặc đường dẫn `#{query.status}` vẫn là chuỗi, không được Java compiler đối chiếu đầy đủ với schema và DTO.
+Null checks use ordinary Java getter calls. IDEs and the compiler can assist when refactoring `getStatus()` to a different API. SQL parts such as the `status` column name or the `#{query.status}` path remain strings, not fully verified by the Java compiler against schema and DTOs.
 
-Provider phù hợp khi việc tạo SQL cần helper Java, metadata có kiểm soát, `ProviderContext` hoặc sự tái sử dụng giữa một số truy vấn có hợp đồng tương đồng. Không nên biến Provider thành một lớp tự gọi database, commit giao dịch hoặc thực hiện thêm nhiều tác dụng phụ chỉ để quyết định chuỗi SQL.
+Providers fit when SQL generation needs Java helpers, controlled metadata, `ProviderContext`, or reuse across several queries with similar contracts. Do not turn a Provider into a class that calls the database itself, commits transactions, or performs extra side effects just to decide an SQL string.
 
-Lớp `SQL` giúp ghép các phần truy vấn, không tự bind giá trị và không tự bảo đảm tính hợp lệ nghiệp vụ. Xem [tài liệu SQL Builder](https://mybatis.org/mybatis-3/statement-builders.html).
+The `SQL` class helps assemble query parts; it does not bind values itself and does not guarantee business validity. See the [SQL Builder documentation](https://mybatis.org/mybatis-3/statement-builders.html).
 
-Mỗi lần gọi nên tạo builder cục bộ. Không dùng một builder mutable chung cho mọi lời gọi hoặc nhiều thread.
+Create a local builder on each call. Never share a single mutable builder across all calls or multiple threads.
 
-## 6. Kết quả SQL nên tương đương dù nguồn khai báo khác nhau
+## 6. SQL output should be equivalent regardless of declaration source
 
-Với đầu vào:
+With the input:
 
 ```java
 UserSearch query = new UserSearch(10L, "ACTIVE", "an@example.test");
 ```
 
-Cả ba phương án phải tạo câu lệnh có ý nghĩa:
+All three approaches must generate a statement with the meaning:
 
 ```sql
 SELECT id
@@ -230,56 +230,56 @@ WHERE tenant_id = ?
 ORDER BY id;
 ```
 
-Khoảng trắng, dấu ngoặc hoặc định dạng có thể khác. Điều cần so sánh là tập điều kiện, thứ tự/tên binding phù hợp và kết quả truy vấn, không chỉ việc hai chuỗi trùng từng ký tự.
+Whitespace, parentheses, or formatting may vary. What to compare is the set of conditions, matching binding order/names, and query results—not merely character-for-character string equality.
 
-Nếu `status` và `email` đều null, cả ba vẫn phải giữ:
+If both `status` and `email` are null, all three must still preserve:
 
 ```sql
 WHERE tenant_id = ?
 ```
 
-Không được vì một phương án thiếu trường mà truy vấn vô tình mở rộng sang tenant khác. Định dạng khai báo không thay thế hợp đồng phạm vi dữ liệu.
+A missing field in any option must never accidentally widen the query to other tenants. Declaration format does not replace the data-scope contract.
 
-Cả ba cách đều nên dùng `#{...}` để bind giá trị. Provider nối chuỗi trực tiếp với email không trở nên đúng chỉ vì code nằm trong Java; XML hoặc annotation dùng `${...}` với dữ liệu không được kiểm soát cũng không tự an toàn.
+All three styles should use `#{...}` to bind values. A Provider concatenating email directly into strings does not become valid just because the code is in Java; XML or annotations using `${...}` with uncontrolled data are not automatically safe either.
 
-## 7. Bảng đánh giá theo nhu cầu bảo trì
+## 7. Evaluation matrix by maintenance needs
 
-| Tiêu chí | Annotation trực tiếp | XML SQL động | Provider |
+| Criterion | Direct annotation | Dynamic SQL XML | Provider |
 |---|---|---|---|
-| Truy vấn tĩnh ngắn | Rất gọn, nằm cạnh phương thức | Có thêm tài nguyên riêng | Thêm một lớp có thể chưa cần thiết |
-| Nhiều nhánh điều kiện | Làm được qua `<script>`, nhưng dễ dài | Cấu trúc thẻ dễ quan sát | Điều kiện Java, cần tổ chức helper rõ |
-| SQL báo cáo dài | Chuỗi annotation dễ che chữ ký | Thường thuận tiện để đọc toàn truy vấn | Có thể bị chia nhỏ qua nhiều fragment |
-| Logic tạo SQL dùng API Java | Chuỗi trực tiếp có giới hạn | Biểu thức động và fragment XML | Thuận lợi khi logic Java mang lại giá trị |
-| Tái sử dụng fragment | Hạn chế ở cách tổ chức chuỗi/helper phù hợp | `<sql>` và `<include>` | Helper/method/builder Java |
-| Mapping kết quả nhiều tầng | Có annotation hoặc tham chiếu result map | Cấu trúc result map rõ và nhiều khả năng biểu đạt | Không tự giải quyết mapping; dùng công cụ MyBatis tương ứng |
-| Refactor getter trong nhánh | Biểu thức là chuỗi | Biểu thức là chuỗi | Lời gọi getter Java được compiler hỗ trợ |
-| Refactor tên cột/placeholder | Vẫn cần kiểm chứng | Vẫn cần kiểm chứng | Vẫn cần kiểm chứng nếu viết SQL bằng chuỗi |
-| Tài nguyên khi đóng gói | Class chứa annotation | Phải đóng gói/nạp XML đúng | Class chứa Mapper và Provider |
-| Dễ review SQL độc lập | Tốt khi truy vấn ngắn | Tốt khi truy vấn dài, tập trung | Tùy mức phân tán logic sinh SQL |
+| Short static query | Very concise, right next to method | Adds a separate resource | Adds a class that may be unnecessary |
+| Many conditional branches | Possible via `<script>`, easily grows long | Tag structure is easy to scan | Java conditions, needs clear helper organization |
+| Long reporting SQL | Annotation string easily hides signature | Often convenient for reading the entire query | Can become fragmented across many builders/snippets |
+| SQL-building logic using Java APIs | Direct strings are limited | Dynamic expressions and XML fragments | Convenient when Java logic adds real value |
+| Fragment reuse | Limited to string/helper organization | `<sql>` and `<include>` | Java helpers/methods/builders |
+| Multi-level result mapping | Annotations or result map reference | Clear result map structure with rich expressiveness | Does not solve mapping itself; uses corresponding MyBatis tools |
+| Refactoring getters in branches | Expressions are strings | Expressions are strings | Java getter calls are compiler-assisted |
+| Refactoring column/placeholder names | Still needs verification | Still needs verification | Still needs verification if SQL is written as strings |
+| Packaging resources | Class containing annotations | Must package/load XML properly | Classes containing Mapper and Provider |
+| Ease of reviewing SQL standalone | Good for short queries | Good for long, centralized queries | Depends on how scattered SQL generation logic is |
 
-Bảng này là tiêu chí lựa chọn, không phải bảng xếp hạng tuyệt đối. Một nhóm quen XML và một nhóm có nhiều helper Provider sẽ có chi phí bảo trì khác nhau cho cùng truy vấn.
+This table is a selection guide, not an absolute ranking. A team familiar with XML and a team with many Provider helpers will have different maintenance costs for the same query.
 
-## 8. Provider không đồng nghĩa với MyBatis Dynamic SQL
+## 8. Provider is not synonymous with MyBatis Dynamic SQL
 
-Có ba tên dễ bị gộp chung:
+Three names are easily conflated:
 
-| Tên | Nội dung |
+| Name | Meaning |
 |---|---|
-| SQL Provider của MyBatis | Cơ chế gọi phương thức để nhận SQL |
-| `org.apache.ibatis.jdbc.SQL` | Builder chuỗi SQL trong MyBatis core |
-| MyBatis Dynamic SQL | Thư viện riêng có DSL, mô hình bảng/cột và cơ chế tạo statement/tham số |
+| MyBatis SQL Provider | Mechanism for calling a method to obtain SQL |
+| `org.apache.ibatis.jdbc.SQL` | String-based SQL builder in MyBatis core |
+| MyBatis Dynamic SQL | Separate library with a DSL, table/column models, and statement/parameter generation |
 
-Provider trong bài dùng builder core và placeholder dạng chuỗi. Không nên gọi nó là một giải pháp kiểm tra kiểu hoàn chỉnh cho tên cột hoặc thuộc tính.
+Providers in this lesson use the core builder and string placeholders. Do not call it a complete type-safe solution for column or property names.
 
-MyBatis Dynamic SQL là một thư viện riêng, có thể tích hợp với MyBatis và cung cấp cách mô hình hóa truy vấn khác. Nếu muốn dùng DSL cùng mô hình bảng/cột, cần đánh giá thư viện đó theo phạm vi riêng; không mặc định mọi dự án dùng `@SelectProvider` đã sử dụng nó. Xem [giới thiệu MyBatis Dynamic SQL](https://mybatis.org/mybatis-dynamic-sql/docs/introduction.html).
+MyBatis Dynamic SQL is a separate library that integrates with MyBatis and offers a different way to model queries. If you want a DSL with table/column models, evaluate that library within its own scope; do not assume every project using `@SelectProvider` is already using it. See the [MyBatis Dynamic SQL introduction](https://mybatis.org/mybatis-dynamic-sql/docs/introduction.html).
 
-Phân biệt này giúp tránh chọn Provider chỉ vì kỳ vọng các lỗi SQL sẽ được Java compiler phát hiện hết.
+Making this distinction prevents choosing Providers under the expectation that the Java compiler will catch all SQL errors.
 
-## 9. Sinh SQL và ánh xạ kết quả là hai quyết định khác nhau
+## 9. SQL generation and result mapping are two separate decisions
 
-Một truy vấn dùng `@Select` hoặc `@SelectProvider` có thể tham chiếu result map XML bằng `@ResultMap`. Không bắt buộc phải mô tả toàn bộ đồ thị bằng annotation chỉ vì phần SQL được viết trong Java.
+A query using `@Select` or `@SelectProvider` can reference an XML result map via `@ResultMap`. You do not have to describe the entire object graph with annotations just because the SQL is written in Java.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 @SelectProvider(type = ReportSqlProvider.class, method = "report")
@@ -287,63 +287,63 @@ Ví dụ khái niệm:
 List<ReportRow> report(@Param("filter") ReportFilter filter);
 ```
 
-Điều kiện là result map đã được tải vào đúng `Configuration` và cột SQL trả về phù hợp với mapping. Tính năng tham chiếu này được mô tả trong [tài liệu @ResultMap](https://mybatis.org/mybatis-3/java-api.html#mapper-annotations).
+The requirement is that the result map is already loaded into the right `Configuration` and the returned SQL columns match the mapping. This referencing feature is described in the [@ResultMap documentation](https://mybatis.org/mybatis-3/java-api.html#mapper-annotations).
 
-Vì vậy, có thể chọn Provider để tổ chức logic tạo SQL và XML để mô tả cấu trúc kết quả phức tạp. Cũng có thể dùng annotation cho các truy vấn nhỏ và XML cho các phương thức khác trong cùng Mapper.
+Thus, you can choose a Provider to organize SQL generation logic and XML to describe complex result structures. You can also use annotations for small queries and XML for other methods in the same Mapper.
 
-Ranh giới phải rõ: không đồng thời tạo SQL annotation/Provider và XML statement cho cùng một phương thức với cùng ID. Trộn các vai trò bổ sung hợp lệ khác với khai báo hai bản statement cạnh tranh.
+Keep the boundary clear: never define both annotation/Provider SQL and an XML statement for the same method with the same ID. Mixing complementary roles is valid, unlike declaring two competing statements.
 
-## 10. Các quyết định nghiệp vụ không thay đổi theo định dạng
+## 10. Business decisions do not change with format
 
-### Giá trị null và trường không được gửi
+### Null values and unsent fields
 
-Ở ví dụ tìm kiếm, null nghĩa là không lọc. Với thao tác PATCH, null có thể nghĩa là xóa giá trị, còn trường vắng mặt nghĩa là không sửa. Cả XML, `<script>` trong annotation và Provider đều cần đầu vào phân biệt được các trạng thái ấy.
+In the search example, null means do not filter. For a PATCH operation, null may mean clear the value, while an omitted field means do not modify. XML, `<script>` in annotations, and Providers all need inputs capable of distinguishing those states.
 
-Chọn Provider không tự giải quyết một DTO đã làm mất thông tin trường có được gửi hay không. Ngược lại, XML không bắt buộc phải bỏ qua mọi cột có giá trị null; điều kiện có thể dựa trên cờ hiện diện hoặc một mô hình khác.
+Choosing a Provider does not magically fix a DTO that has already lost track of whether a field was sent. Conversely, XML does not have to skip every null column; conditions can check presence flags or another model.
 
-### Danh sách rỗng
+### Empty lists
 
-XML và annotation script có thể dùng `<foreach>`; Provider có thể tạo các placeholder theo cấu trúc hoặc dùng công cụ thích hợp. Dù cách nào, vẫn phải quyết định danh sách rỗng là kết quả rỗng, lỗi đầu vào hay không áp dụng bộ lọc.
+XML and annotation scripts can use `<foreach>`; Providers can generate structured placeholders or use suitable utilities. Either way, you still must decide whether an empty list means an empty result, an input error, or no filter applied.
 
-Không để một thao tác `DELETE WHERE id IN (...)` biến thành `DELETE` thiếu điều kiện vì danh sách không có phần tử.
+Never let a `DELETE WHERE id IN (...)` operation turn into an unfiltered `DELETE` because the list has no elements.
 
-### Phạm vi ghi và đồng thời
+### Write scope and concurrency
 
-Cập nhật theo tenant, định danh và version cần các điều kiện đó trong SQL của mọi phương án. Tên trường `version` trong DTO không tự làm MyBatis thêm optimistic locking.
+Updating by tenant, identifier, and version requires those conditions in the SQL across every option. A field named `version` in a DTO does not automatically make MyBatis add optimistic locking.
 
-### Giao dịch, cache và batch
+### Transactions, caching, and batching
 
-Ba cách khai báo đều sử dụng hạ tầng thực thi MyBatis. Provider không tự commit; XML không tự tạo một giao dịch riêng; annotation không tự làm thao tác nguyên tử hơn. Cần quản lý `SqlSession` hoặc transaction manager của Spring theo ca sử dụng.
+All three declaration styles use MyBatis's execution infrastructure. Providers do not auto-commit; XML does not create a separate transaction; annotations do not make operations more atomic. Manage `SqlSession` or Spring's transaction manager according to the use case.
 
-SQL động tạo ra nhiều hình dạng statement có thể ảnh hưởng việc tái sử dụng statement hoặc gom batch. Điều này phụ thuộc SQL thực tế, không chỉ nhãn “Provider” hay “XML”.
+Dynamic SQL generating many statement shapes can affect statement reuse or batching. This depends on the actual SQL, not just the label "Provider" or "XML".
 
-## 11. So sánh hiệu năng bằng SQL và cấu hình thực tế
+## 11. Comparing performance via actual SQL and configuration
 
-Không nên kết luận Provider nhanh hơn XML vì “Java đã biên dịch”, hoặc XML nhanh hơn Provider vì “không gọi thêm phương thức”. Có nhiều lớp chi phí:
+Do not conclude Providers are faster than XML because "Java is compiled", or that XML is faster than Providers because "there is no extra method call". There are multiple layers of cost:
 
 ```text
-Tạo/đánh giá SQL động
-    -> Tạo BoundSql và ánh xạ tham số
-    -> Lấy connection / chuẩn bị statement
-    -> Database thực thi
-    -> Truyền dữ liệu và ánh xạ kết quả
+Build/evaluate dynamic SQL
+    -> Build BoundSql and parameter mappings
+    -> Acquire connection / prepare statement
+    -> Database executes
+    -> Transfer data and map results
 ```
 
-Nếu SQL gửi tới database, tham số và môi trường tương đương, định dạng khai báo không phải một thông tin mà optimizer của database nhìn thấy để tự chọn execution plan khác. Tuy vậy, chi phí tạo SQL ở ứng dụng, cấu hình statement, cách dùng cache và SQL thực sự sinh ra có thể khác nhau.
+If the SQL sent to the database, parameters, and environment are equivalent, the declaration format is not something the database optimizer sees to pick a different execution plan. However, application-side SQL-building cost, statement configuration, cache usage, and the actual generated SQL may differ.
 
-Thứ tự đánh giá hữu ích:
+A useful evaluation order:
 
-1. Xem SQL cuối cùng và giá trị/kiểu binding đại diện.
-2. Kiểm tra execution plan, index, số dòng đọc và dữ liệu trả về.
-3. Đếm số truy vấn, đặc biệt khi có quan hệ và N+1.
-4. Kiểm tra giao dịch, connection pool, timeout và fetch size.
-5. Chỉ đo riêng phần sinh SQL khi có bằng chứng nó chiếm chi phí đáng kể.
+1. Inspect the final SQL and representative binding values/types.
+2. Check the execution plan, indexes, rows scanned, and returned data.
+3. Count queries, especially with associations and N+1 issues.
+4. Check transactions, connection pool, timeouts, and fetch size.
+5. Measure SQL generation separately only when there is evidence it represents a significant cost.
 
-Một truy vấn Provider tạo thêm join không cần thiết và một truy vấn XML thiếu index sẽ có vấn đề vì SQL, không phải vì nơi đặt SQL. Hãy đo trên cùng hợp đồng đầu vào và cùng tập dữ liệu để so sánh có ý nghĩa.
+A Provider query adding an unnecessary join and an XML query missing an index both fail because of SQL, not because of where the SQL sits. Measure using the same input contract and dataset for a meaningful comparison.
 
-## 12. Kiểm chứng tương đương trước khi chuyển cách khai báo
+## 12. Verifying equivalence before switching declaration styles
 
-Dữ liệu minh họa:
+Sample data:
 
 | id | tenant_id | status | email |
 |---|---|---|---|
@@ -352,43 +352,43 @@ Dữ liệu minh họa:
 | 3 | 20 | ACTIVE | an@example.test |
 | 4 | 10 | ACTIVE | tram@example.test |
 
-Với tenant `10`, ba phương án phải giữ các kết quả:
+For tenant `10`, all three options must preserve these results:
 
-| status | email | Các id mong đợi |
+| status | email | Expected IDs |
 |---|---|---|
 | null | null | `1, 2, 4` |
 | ACTIVE | null | `1, 4` |
 | null | an@example.test | `1` |
-| ACTIVE | binh@example.test | Danh sách rỗng |
+| ACTIVE | binh@example.test | Empty list |
 
-Bản ghi `3` giúp phát hiện truy vấn quên điều kiện tenant. Không chỉ dùng dữ liệu một tenant rồi kết luận các cách khai báo tương đương.
+Record `3` helps detect queries that forgot the tenant condition. Do not test only single-tenant data and conclude the declaration styles are equivalent.
 
-Có thể kiểm tra SQL sinh ra qua `MappedStatement.getBoundSql(...)`, nhưng cấu trúc tham số kiểm tra phải phù hợp tên `@Param`, ở đây là đối tượng nằm dưới key `query`. Một kiểm tra gọi trực tiếp phương thức Provider không phát hiện mọi lỗi bind giữa Mapper và SQL.
+You can inspect generated SQL via `MappedStatement.getBoundSql(...)`, provided the test parameter structure matches `@Param` names—here an object under key `query`. A test calling the Provider method directly does not catch all binding mismatches between Mapper and SQL.
 
-Kiểm thử tích hợp nên xác nhận dữ liệu trả về, thứ tự và các trường hợp null/rỗng. Với truy vấn ghi, cần kiểm tra thêm số dòng, khóa sinh và rollback. Mock Mapper không chạy XML, annotation SQL hoặc Provider nên không bảo vệ được các hợp đồng này.
+Integration tests should verify returned data, ordering, and null/empty cases. For write queries, also verify row counts, generated keys, and rollbacks. Mock Mappers do not execute XML, annotation SQL, or Providers, so they cannot protect these contracts.
 
-Khi chuyển giữa các cách khai báo, cần chuyển đầy đủ:
+When migrating between declaration styles, migrate everything completely:
 
-- Tên tham số và tiền tố thuộc tính.
-- Result map, alias cột và constructor mapping.
-- `timeout`, `fetchSize`, `useCache`, `flushCache` hoặc các tùy chọn liên quan.
-- Generated keys hoặc `selectKey` nếu có.
-- SQL động, điều kiện bắt buộc và các biến thể database.
+- Parameter names and property prefixes.
+- Result maps, column aliases, and constructor mappings.
+- `timeout`, `fetchSize`, `useCache`, `flushCache`, or related options.
+- Generated keys or `selectKey` if present.
+- Dynamic SQL, mandatory conditions, and database variants.
 
-Bỏ nguồn statement cũ trong cùng thay đổi để tránh trùng ID. Không chỉ chuyển câu SQL nhìn thấy rồi để các tùy chọn thực thi ở phía cũ với kỳ vọng tự hợp nhất.
+Remove the old statement source in the same change to avoid duplicate IDs. Do not merely move the visible SQL string and leave execution options on the old side expecting them to merge automatically.
 
-## 13. Chọn theo tình huống cụ thể
+## 13. Choosing by specific situation
 
-| Tình huống | Điểm khởi đầu hợp lý |
+| Situation | Reasonable starting point |
 |---|---|
-| Đọc một giá trị theo khóa, SQL vài dòng | Annotation trực tiếp |
-| Một vài bộ lọc đơn giản, nhóm muốn đặt SQL cạnh Mapper | Annotation với `<script>` nếu vẫn dễ đọc |
-| Báo cáo nhiều join, subquery và mapping sâu | XML, có thể tách fragment/result map rõ ràng |
-| Một nhóm truy vấn cần helper Java để chọn cột hoặc điều kiện | Provider với đầu vào có kiểu và fragment được kiểm soát |
-| Cần quyết định SQL theo metadata Mapper hoặc database ID | ProviderContext hoặc biến thể statement, tùy mức độ khác biệt |
-| Cần DSL cùng mô hình bảng/cột để tổ chức truy vấn bằng API | Đánh giá riêng MyBatis Dynamic SQL |
-| Dự án đã có quy ước nhất quán và truy vấn chưa gây khó bảo trì | Giữ quy ước hiện có nếu chưa có lợi ích rõ để đổi |
+| Reading a single value by key, a few lines of SQL | Direct annotation |
+| A few simple filters, team wants SQL alongside Mapper | Annotation with `<script>` if still easy to read |
+| Reports with many joins, subqueries, and deep mapping | XML, cleanly separating fragments/result maps |
+| A group of queries needing Java helpers to pick columns or conditions | Provider with typed inputs and controlled fragments |
+| Need SQL decisions based on Mapper metadata or database ID | ProviderContext or statement variants, depending on degree of difference |
+| Need a DSL with table/column models to build queries via API | Evaluate MyBatis Dynamic SQL separately |
+| Project already has consistent conventions and queries are not hard to maintain | Keep existing conventions if there is no clear benefit to switching |
 
-Không cần chuyển toàn bộ dự án sang một cách khai báo chỉ vì xuất hiện một truy vấn phù hợp với Provider. Một quy ước đơn giản như “truy vấn ngắn dùng annotation, báo cáo dùng XML, logic tạo SQL dùng lại mới đưa vào Provider” có thể hữu ích nếu nhóm áp dụng nhất quán và giải thích được các ngoại lệ.
+There is no need to convert an entire project to one style just because a query appears that fits a Provider. A simple convention like "short queries use annotations, reports use XML, reusable SQL-building logic goes into Providers" can work well if the team applies it consistently and documents exceptions.
 
-Lựa chọn tốt là lựa chọn giúp người bảo trì nhìn rõ SQL, dữ liệu được bind và điều kiện tác động. Khi ba hợp đồng đó được giữ nguyên, Provider, XML SQL động và annotation trực tiếp có thể cùng phục vụ mục tiêu chủ động viết SQL và ánh xạ dữ liệu nhất quán trong MyBatis.
+A good choice is one that helps maintainers clearly see the SQL, bound data, and scope conditions. When those three contracts are preserved, Providers, dynamic SQL XML, and direct annotations can all serve the goal of writing SQL explicitly and mapping data consistently in MyBatis.

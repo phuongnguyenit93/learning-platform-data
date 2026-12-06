@@ -1,286 +1,286 @@
-# Đánh giá phạm vi tài nguyên hiện có trước khi đưa vào Terraform
+# Assessing Existing Resource Scope Before Importing into Terraform
 
-Đưa hạ tầng đang chạy vào Terraform là quá trình tiếp nhận quyền quản lý, không phải chỉ tạo vài block HCL rồi chạy import. Trước khi import, nhóm cần biết tài nguyên nào tồn tại, ai sở hữu, chúng phục vụ hệ thống nào, phụ thuộc vào những thành phần nào và có nên đưa vào cùng một state hay không. Nếu bỏ qua bước đánh giá, Terraform có thể quản lý nhầm tài nguyên dùng chung, tạo ra hai state cùng nhận một resource hoặc đề xuất thay đổi ngoài dự kiến ngay sau khi import.
+Bringing running infrastructure into Terraform is a process of taking over management ownership, not just creating a few HCL blocks and running an import. Before importing, the team needs to know which resources exist, who owns them, which systems they serve, which components they depend on, and whether they should be placed in the same state. If the assessment step is skipped, Terraform may mistakenly manage shared resources, create two states claiming the same resource, or propose unexpected changes immediately after import.
 
-Mục tiêu của bước đánh giá là xác định phạm vi quản lý có chủ đích. Một số tài nguyên nên được Terraform quản lý trực tiếp; một số chỉ cần đọc thông tin qua data source; một số thuộc nhóm hoặc hệ thống khác và cần giữ nguyên; một số đã lỗi thời hoặc cần thay thế theo kế hoạch riêng. Quyết định này phải dựa trên ownership, vòng đời, ranh giới bảo mật, khả năng import của provider và rủi ro vận hành.
+The goal of the assessment step is to define an intentional management scope. Some resources should be managed directly by Terraform; some only need to have their information read via a data source; some belong to another team or system and need to be left as-is; and some are deprecated or need to be replaced under a separate plan. This decision must be based on ownership, lifecycle, security boundaries, provider import capabilities, and operational risk.
 
-Bài học này trình bày cách kiểm kê hạ tầng, phân loại tài nguyên, lập bản đồ phụ thuộc, chọn ranh giới root module/state, đánh giá khả năng import và chuẩn bị một kế hoạch tiếp nhận có thể review trước khi thay đổi state.
+This lesson covers how to inventory infrastructure, classify resources, map dependencies, choose root module/state boundaries, evaluate import capability, and prepare an onboarding plan that can be reviewed before modifying state.
 
-## 1. Import là tiếp nhận quyền quản lý
+## 1. Import means taking over management ownership
 
-Terraform state liên kết địa chỉ resource trong cấu hình với đối tượng thực tế trên nền tảng. Khi import một tài nguyên, Terraform ghi nhận mối liên kết đó vào state để những lần plan/apply sau có thể quản lý tài nguyên theo cấu hình.
+Terraform state binds a resource address in the configuration to an actual object on the platform. When importing a resource, Terraform records that binding in state so that subsequent plan/apply runs can manage the resource according to the configuration.
 
-Import không tạo ra tài nguyên mới và cũng không tự động biến mọi thuộc tính hiện có thành cấu hình HCL hoàn chỉnh. Người vận hành vẫn cần viết hoặc sinh cấu hình, kiểm tra thuộc tính, hiểu quan hệ phụ thuộc và review plan sau khi import.
+Import does not create a new resource, nor does it automatically turn every existing attribute into a complete HCL configuration. Operators still need to write or generate the configuration, inspect attributes, understand dependency relationships, and review the plan after importing.
 
-Quy trình khái quát:
+High-level workflow:
 
 ~~~mermaid
 flowchart TD
-    A["Kiểm kê hạ tầng hiện có"] --> B["Xác định ownership và phạm vi"]
-    B --> C["Phân loại: manage, reference, exclude"]
-    C --> D["Lập bản đồ dependency và state boundary"]
-    D --> E["Kiểm tra provider có hỗ trợ import"]
-    E --> F["Thiết kế địa chỉ và cấu hình HCL"]
-    F --> G["Review kế hoạch tiếp nhận"]
-    G --> H["Import theo từng đợt"]
-    H --> I["Plan và reconcile cấu hình với thực tế"]
-    I --> J["Review, apply thay đổi đã được duyệt"]
+    A["Inventory existing infrastructure"] --> B["Identify ownership and scope"]
+    B --> C["Classify: manage, reference, exclude"]
+    C --> D["Map dependencies and state boundaries"]
+    D --> E["Check provider import support"]
+    E --> F["Design addresses and HCL configuration"]
+    F --> G["Review onboarding plan"]
+    G --> H["Import in batches"]
+    H --> I["Plan and reconcile config with reality"]
+    I --> J["Review and apply approved changes"]
 ~~~
 
-Điểm quan trọng là quyết định phạm vi xảy ra trước thao tác import. Nếu chưa biết ai sở hữu tài nguyên hoặc tài nguyên thuộc state nào, chưa nên ghi nhận nó vào state mới.
+The key point is that scope decisions happen before the import operation. If you do not yet know who owns a resource or which state it belongs to, do not record it into a new state.
 
-### 1.1. Phân biệt import với tạo mới
+### 1.1. Distinguishing import from creating new resources
 
-| Hoạt động | Kết quả |
+| Activity | Result |
 |---|---|
-| Khai báo resource và chạy apply khi chưa có tài nguyên | Terraform yêu cầu provider tạo đối tượng mới |
-| Import tài nguyên có sẵn | Terraform ghi liên kết giữa địa chỉ resource và đối tượng hiện hữu vào state |
-| Khai báo data source | Terraform đọc thông tin đối tượng, không nhận quyền quản lý vòng đời |
-| Đưa resource ra khỏi state | Terraform ngừng quản lý đối tượng qua state đó; bản thân đối tượng thường vẫn tồn tại |
-| Destroy resource được quản lý | Terraform yêu cầu provider xóa đối tượng theo cấu hình và state |
+| Declaring a resource and running apply when no resource exists | Terraform instructs the provider to create a new object |
+| Importing an existing resource | Terraform records the binding between the resource address and the existing object in state |
+| Declaring a data source | Terraform reads object information without taking over lifecycle management |
+| Removing a resource from state | Terraform stops managing the object via that state; the object itself usually continues to exist |
+| Destroying a managed resource | Terraform instructs the provider to delete the object according to the configuration and state |
 
-Import chỉ là một phần của quy trình tiếp nhận. Sau khi import, plan có thể cho thấy Terraform muốn sửa, thay thế hoặc xóa tài nguyên nếu cấu hình không khớp với trạng thái thực tế.
+Import is only one part of the onboarding process. After importing, the plan may show that Terraform wants to modify, replace, or delete the resource if the configuration does not match the actual state.
 
-### 1.2. Không phải mọi tài nguyên được phát hiện đều cần import
+### 1.2. Not every discovered resource needs to be imported
 
-Một tài khoản cloud có thể chứa hàng trăm hoặc hàng nghìn tài nguyên. Đưa tất cả vào Terraform chỉ vì chúng đang tồn tại sẽ tạo ra state lớn, ownership mơ hồ và phạm vi thay đổi khó review.
+A cloud account can contain hundreds or thousands of resources. Bringing everything into Terraform simply because it exists creates a bloated state, ambiguous ownership, and change scopes that are hard to review.
 
-Chỉ import những tài nguyên có lý do quản lý rõ ràng, có owner, có vòng đời phù hợp và có thể mô tả chính xác bằng resource type của provider.
+Only import resources that have a clear management reason, an owner, a suitable lifecycle, and can be accurately described by a provider resource type.
 
-## 2. Xác định ranh giới kiểm kê
+## 2. Defining inventory boundaries
 
-Trước khi lập danh sách, xác định rõ phạm vi mà đợt tiếp nhận sẽ khảo sát. Một cuộc kiểm kê không có ranh giới dễ bỏ sót tài nguyên hoặc trộn nhiều môi trường.
+Before compiling the list, clearly define the scope that the onboarding effort will survey. An inventory without boundaries easily misses resources or mixes multiple environments.
 
-Phạm vi nên ghi rõ:
+The scope should explicitly specify:
 
-- Tổ chức, cloud account, subscription hoặc project.
-- Region, zone hoặc khu vực triển khai.
-- Môi trường: development, staging, production hoặc sandbox.
-- Hệ thống, sản phẩm hoặc dịch vụ liên quan.
-- Nhóm resource type được xem xét.
-- Khoảng thời gian và nguồn dữ liệu kiểm kê.
-- Người yêu cầu và owner xác nhận kết quả.
+- Organization, cloud account, subscription, or project.
+- Region, zone, or deployment area.
+- Environment: development, staging, production, or sandbox.
+- Related system, product, or service.
+- Group of resource types under review.
+- Time range and inventory data sources.
+- Requester and owner confirming the results.
 
-Ví dụ, thay vì ghi “import hạ tầng AWS”, hãy xác định cụ thể “kiểm kê VPC, subnet, route table và security group trong account production của ứng dụng thanh toán tại ap-southeast-1”.
+For example, instead of writing “import AWS infrastructure”, specify “inventory VPCs, subnets, route tables, and security groups in the production account of the payment application in ap-southeast-1”.
 
-### 2.1. Xác nhận đúng tài khoản và môi trường
+### 2.1. Confirming the right account and environment
 
-Trước khi thu thập danh sách, cần xác nhận danh tính đang dùng để truy vấn cloud:
+Before collecting the list, confirm the identity being used to query the cloud:
 
-- Account ID hoặc subscription/project ID.
-- Role hoặc principal được sử dụng.
-- Region mặc định và các region cần khảo sát.
-- Quyền đọc inventory và metadata.
-- Bộ lọc tag hoặc naming convention.
-- Có bao gồm tài nguyên do dịch vụ tự tạo hay không.
+- Account ID or subscription/project ID.
+- Role or principal being used.
+- Default region and regions to survey.
+- Permissions to read inventory and metadata.
+- Tag filters or naming conventions.
+- Whether service-created resources are included.
 
-Tên account như production hoặc shared thường chưa đủ để xác định duy nhất môi trường. Dùng định danh chính thức và ghi vào inventory để người review có thể kiểm tra.
+Account names such as production or shared are often insufficient to uniquely identify an environment. Use official identifiers and record them in the inventory so reviewers can verify them.
 
-### 2.2. Chọn nguồn inventory
+### 2.2. Choosing inventory sources
 
-Có thể thu thập tài nguyên từ:
+Resources can be collected from:
 
-- Cloud console hoặc API của nhà cung cấp.
-- Công cụ cloud asset inventory hoặc resource graph.
-- Danh sách resource trong hệ thống giám sát.
-- CMDB hoặc service catalog.
-- Tag, label và naming convention.
-- Repository IaC hiện có.
-- Tài liệu kiến trúc và runbook.
-- Xác nhận từ nhóm vận hành hoặc owner dịch vụ.
+- Cloud console or provider APIs.
+- Cloud asset inventory or resource graph tools.
+- Resource lists in monitoring systems.
+- CMDB or service catalog.
+- Tags, labels, and naming conventions.
+- Existing IaC repositories.
+- Architecture documentation and runbooks.
+- Confirmation from operations teams or service owners.
 
-Mỗi nguồn có giới hạn khác nhau. Cloud inventory cho biết đối tượng được phát hiện, nhưng có thể không giải thích ai chịu trách nhiệm. CMDB có ownership nhưng có thể chưa cập nhật. Repository cũ có thể chứa resource đã bị xóa hoặc không còn phản ánh thực tế.
+Each source has different limitations. Cloud inventory shows discovered objects, but may not explain who is responsible. A CMDB has ownership information but may be outdated. Old repositories may contain deleted resources or no longer reflect reality.
 
-Nên đối chiếu nhiều nguồn và ghi thời điểm truy vấn. Không coi một danh sách đơn lẻ là bằng chứng đầy đủ cho mọi resource.
+Cross-check multiple sources and record the query timestamp. Do not treat a single list as complete proof of every resource.
 
-### 2.3. Ghi lại chất lượng dữ liệu
+### 2.3. Recording data quality
 
-Với mỗi nguồn, lưu:
+For each source, record:
 
-- Thời điểm thu thập.
-- Phạm vi account/project/region.
-- Bộ lọc được sử dụng.
-- Các loại tài nguyên không được nguồn đó phát hiện.
-- Dữ liệu thiếu hoặc chưa xác minh.
-- Người cung cấp hoặc xác nhận.
+- Collection timestamp.
+- Account/project/region scope.
+- Filters used.
+- Resource types not detected by that source.
+- Missing or unverified data.
+- Provider or confirmer of the data.
 
-Nếu inventory không bao gồm region khác hoặc resource được tạo bởi dịch vụ quản lý, hãy ghi rõ giới hạn. Không suy luận rằng tài nguyên không có trong kết quả là tài nguyên không tồn tại.
+If an inventory does not include other regions or resources created by managed services, explicitly note the limitation. Do not infer that a resource absent from the results does not exist.
 
-## 3. Lập inventory tài nguyên
+## 3. Building a resource inventory
 
-Inventory là danh sách có cấu trúc về các tài nguyên hiện hữu và bối cảnh của chúng. Đây là đầu vào cho quyết định import và là tài liệu đối chiếu sau khi tiếp nhận.
+An inventory is a structured list of existing resources and their context. It serves as the input for import decisions and as a reference document after onboarding.
 
-Một dòng inventory tối thiểu nên có:
+At minimum, an inventory row should contain:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Resource type | Loại đối tượng trên nền tảng |
-| Resource ID | Định danh duy nhất theo provider |
-| Name/Tags | Tên và nhãn nhận diện |
-| Account/Project | Phạm vi sở hữu cloud |
-| Region/Zone | Vị trí triển khai |
-| Environment | Môi trường phục vụ |
-| Service | Dịch vụ hoặc hệ thống sử dụng |
-| Owner | Nhóm chịu trách nhiệm |
-| Dependencies | Các tài nguyên liên quan |
+| Resource type | Object type on the platform |
+| Resource ID | Unique identifier per the provider |
+| Name/Tags | Identifying name and labels |
+| Account/Project | Cloud ownership scope |
+| Region/Zone | Deployment location |
+| Environment | Environment served |
+| Service | Service or system using the resource |
+| Owner | Responsible team |
+| Dependencies | Related resources |
 | Lifecycle | Production, temporary, shared, deprecated |
-| Current manager | Terraform, công cụ khác, console hoặc chưa rõ |
-| Candidate action | Import, reference, exclude hoặc investigate |
-| Evidence | Nguồn và thời điểm xác minh |
+| Current manager | Terraform, another tool, console, or unknown |
+| Candidate action | Import, reference, exclude, or investigate |
+| Evidence | Source and verification timestamp |
 
-### 3.1. Ví dụ inventory rút gọn
+### 3.1. Abbreviated inventory example
 
-| Resource | ID minh họa | Owner | Quan hệ | Đề xuất ban đầu |
+| Resource | Illustrative ID | Owner | Relationship | Initial recommendation |
 |---|---|---|---|---|
-| VPC | vpc-0a12... | Platform Network | Chứa subnet | Import vào network state |
-| Private subnet | subnet-0b23... | Platform Network | Thuộc VPC | Import sau khi xác định VPC |
-| Security group dùng chung | sg-0c34... | Security Platform | Được nhiều ứng dụng dùng | Xác minh owner và ranh giới |
-| IAM role ứng dụng | role/app-runtime | Application Team | Gắn với workload | Import nếu team sở hữu vòng đời |
-| DNS zone trung tâm | zone-0d45... | Core Infrastructure | Nhiều hệ thống sử dụng | Có thể reference hoặc quản lý riêng |
-| Temporary test instance | i-0e56... | Developer | Không có vòng đời dài | Loại khỏi phạm vi hoặc xử lý riêng |
+| VPC | vpc-0a12... | Platform Network | Contains subnets | Import into network state |
+| Private subnet | subnet-0b23... | Platform Network | Belongs to VPC | Import after VPC is identified |
+| Shared security group | sg-0c34... | Security Platform | Used by multiple apps | Verify owner and boundaries |
+| Application IAM role | role/app-runtime | Application Team | Attached to workload | Import if team owns lifecycle |
+| Central DNS zone | zone-0d45... | Core Infrastructure | Used by multiple systems | Can reference or manage separately |
+| Temporary test instance | i-0e56... | Developer | No long-term lifecycle | Exclude from scope or handle separately |
 
-ID trong bảng chỉ minh họa cấu trúc inventory. Khi làm thật, dùng ID lấy từ nguồn inventory và xác minh bằng API/provider phù hợp.
+The IDs in the table only illustrate the inventory structure. In real work, use IDs retrieved from inventory sources and verify them with the appropriate API/provider.
 
-### 3.2. Chuẩn hóa định danh
+### 3.2. Standardizing identifiers
 
-Một resource có thể có tên giống nhau ở nhiều region hoặc account. Không dùng tên hiển thị làm định danh duy nhất.
+A resource can have the same name across multiple regions or accounts. Do not use display names as unique identifiers.
 
-Ưu tiên lưu ID provider, account/project, region và resource type. Với resource có định danh composite, ghi đầy đủ thành phần mà lệnh import hoặc import block cần.
+Prefer recording the provider ID, account/project, region, and resource type. For resources with composite identifiers, record all components required by the import command or import block.
 
-### 3.3. Nhận diện resource trùng hoặc không còn tồn tại
+### 3.3. Identifying duplicate or non-existent resources
 
-Đối chiếu ID với API hiện tại và trạng thái hoạt động. Inventory cũ có thể giữ resource đã bị xóa; tên có thể được tái sử dụng cho đối tượng mới.
+Cross-check IDs against the current API and operational status. Old inventories may retain deleted resources; names may be reused for new objects.
 
-Không import chỉ dựa trên tên trong CMDB hoặc tag. Xác minh resource ID và phạm vi cloud trước khi thêm vào state.
+Do not import based solely on a name in a CMDB or tag. Verify the resource ID and cloud scope before adding it to state.
 
-## 4. Phân loại tài nguyên trước khi import
+## 4. Classifying resources before import
 
-Sau kiểm kê, phân loại mỗi resource theo mục tiêu quản lý. Có thể dùng bốn nhóm chính.
+After inventorying, classify each resource according to management goals. Four main groups can be used.
 
-### 4.1. Nhóm A — Terraform sẽ quản lý trực tiếp
+### 4.1. Group A — Terraform will manage directly
 
-Chọn nhóm này khi:
+Choose this group when:
 
-- Nhóm có quyền và trách nhiệm thay đổi vòng đời resource.
-- Resource thuộc phạm vi của root module/state đã xác định.
-- Provider có resource type và hỗ trợ import.
-- Các thuộc tính cần quản lý có thể mô tả bằng HCL.
-- Có thể kiểm soát dependency và tác động thay đổi.
-- Có owner chịu trách nhiệm review và vận hành.
+- The team has the authority and responsibility to change the resource lifecycle.
+- The resource falls within the scope of the defined root module/state.
+- The provider has a resource type and supports import.
+- The attributes to be managed can be described in HCL.
+- Dependencies and change impacts can be controlled.
+- There is an owner responsible for reviewing and operating it.
 
-Ví dụ: VPC riêng của ứng dụng do Platform Network sở hữu, subnet và route table trong cùng phạm vi quản lý.
+Example: an application-specific VPC owned by Platform Network, along with subnets and route tables within the same management scope.
 
-### 4.2. Nhóm B — Chỉ tham chiếu bằng data source
+### 4.2. Group B — Reference only via data source
 
-Dùng data source khi nhóm cần đọc thông tin nhưng không sở hữu vòng đời của resource.
+Use a data source when the team needs to read information but does not own the resource lifecycle.
 
-Ví dụ:
+Examples:
 
-- VPC trung tâm do đội Core Network quản lý.
-- AMI được phát hành bởi nhóm image platform.
-- Hosted zone dùng chung do đội DNS sở hữu.
-- KMS key do nhóm security quản lý.
-- Subnet được cấp sẵn cho workload nhưng không thuộc quyền thay đổi của nhóm.
+- A central VPC managed by the Core Network team.
+- An AMI published by the image platform team.
+- A shared hosted zone owned by the DNS team.
+- A KMS key managed by the security team.
+- A subnet pre-provisioned for workloads that is outside the team's authority to modify.
 
-Data source cho phép cấu hình đọc các thuộc tính cần dùng. Nó không đưa resource vào state dưới dạng resource do module hiện tại quản lý.
+A data source allows the configuration to read the required attributes. It does not bring the resource into state as a resource managed by the current module.
 
-Không import một resource chỉ để lấy ID hoặc thuộc tính nếu data source đáp ứng nhu cầu. Import tạo trách nhiệm quản lý và có thể dẫn tới plan thay đổi ngoài quyền của nhóm.
+Do not import a resource just to get its ID or attributes if a data source meets the need. Importing creates management responsibility and can lead to plans proposing changes outside the team's authority.
 
-### 4.3. Nhóm C — Loại khỏi phạm vi
+### 4.3. Group C — Exclude from scope
 
-Một số tài nguyên không nên được đưa vào đợt tiếp nhận:
+Some resources should not be included in the onboarding batch:
 
-- Resource thuộc nhóm khác và không có thỏa thuận chuyển ownership.
-- Tài nguyên tạm thời hoặc đang chờ xóa.
-- Resource do dịch vụ quản lý tự tạo và không được hỗ trợ import theo cách dự kiến.
-- Resource có rủi ro cao nhưng chưa có owner hoặc phương án phục hồi.
-- Resource ngoài account, region hoặc hệ thống đã thống nhất.
+- Resources belonging to another team without an ownership transfer agreement.
+- Temporary resources or resources pending deletion.
+- Resources automatically created by a managed service that do not support import in the intended way.
+- High-risk resources without an owner or recovery plan.
+- Resources outside the agreed account, region, or system.
 
-Ghi lý do loại trừ và owner hiện tại. “Không import” cần là quyết định có thể giải thích, không phải một khoảng trống không ai chịu trách nhiệm.
+Record the exclusion reason and current owner. “Do not import” must be an explainable decision, not a gap for which nobody is responsible.
 
-### 4.4. Nhóm D — Cần điều tra hoặc xử lý trước
+### 4.4. Group D — Needs investigation or prerequisite handling
 
-Đưa vào nhóm chờ khi:
+Place in a pending group when:
 
-- Không xác định được owner.
-- Không rõ resource phục vụ dịch vụ nào.
-- ID hoặc trạng thái thực tế chưa xác minh.
-- Provider chưa có import support rõ ràng.
-- Resource đang drift hoặc có thay đổi ngoài kế hoạch.
-- Resource có quan hệ phụ thuộc chưa được hiểu.
-- Có dấu hiệu tài nguyên trùng với state Terraform khác.
+- The owner cannot be identified.
+- It is unclear which service the resource serves.
+- The ID or actual status is unverified.
+- Provider import support is unclear.
+- The resource has drifted or has unplanned changes.
+- Resource dependencies are not yet understood.
+- There are signs the resource overlaps with another Terraform state.
 
-Không cố import để “xem Terraform phản ứng thế nào”. Hoàn tất điều tra, chọn owner và cập nhật phạm vi trước.
+Do not try importing just to “see how Terraform reacts”. Complete the investigation, select an owner, and update the scope first.
 
-### 4.5. Ma trận quyết định
+### 4.5. Decision matrix
 
-| Câu hỏi | Có | Không |
+| Question | Yes | No |
 |---|---|---|
-| Nhóm có ownership và quyền quản lý vòng đời? | Tiếp tục đánh giá | Reference hoặc exclude |
-| Resource thuộc đúng account/environment/scope? | Tiếp tục | Dừng, xác minh phạm vi |
-| Provider có hỗ trợ import cho resource type? | Tiếp tục | Điều tra phương án khác |
-| Có ID/identity chính xác? | Tiếp tục | Chưa import |
-| State đích đã xác định và không có owner khác? | Tiếp tục | Dừng và giải quyết ownership |
-| Có thể mô tả cấu hình và review plan? | Lập kế hoạch import | Hoãn hoặc thiết kế lại |
+| Does the team have ownership and lifecycle management authority? | Continue evaluation | Reference or exclude |
+| Does the resource belong to the right account/environment/scope? | Continue | Stop and verify scope |
+| Does the provider support import for this resource type? | Continue | Investigate alternative approaches |
+| Is the exact ID/identity available? | Continue | Do not import yet |
+| Is the target state defined and free of another owner? | Continue | Stop and resolve ownership |
+| Can the configuration be described and the plan reviewed? | Plan the import | Defer or redesign |
 
-Một câu trả lời “không rõ” được xử lý như điều kiện chưa sẵn sàng. Cần có bằng chứng trước khi chuyển sang bước ghi state.
+An “unknown” answer is treated as an unready condition. Evidence is required before moving to the state-writing step.
 
-## 5. Xác định ownership và quyền quản lý
+## 5. Identifying ownership and management authority
 
-Ownership không chỉ là ai tạo ra resource. Nhóm cần xác định ai chịu trách nhiệm về cấu hình, thay đổi, chi phí, bảo mật và sự cố của resource.
+Ownership is not just who created the resource. The team needs to determine who is responsible for configuration, changes, cost, security, and incidents for the resource.
 
-Các câu hỏi cần làm rõ:
+Questions to clarify:
 
-- Ai là owner kỹ thuật?
-- Ai có quyền thay đổi resource?
-- Ai phê duyệt thay đổi production?
-- Có nhóm nào khác đang quản lý resource bằng Terraform hoặc công cụ IaC khác?
-- Resource có phải tài sản dùng chung không?
-- Nếu import, nhóm nào sẽ xử lý incident và drift?
-- Ai chịu trách nhiệm backup, phục hồi hoặc decommission?
+- Who is the technical owner?
+- Who has permission to modify the resource?
+- Who approves production changes?
+- Is another team already managing the resource with Terraform or another IaC tool?
+- Is the resource a shared asset?
+- If imported, which team will handle incidents and drift?
+- Who is responsible for backup, recovery, or decommissioning?
 
-### 5.1. Không để hai state cùng quản lý một resource
+### 5.1. Do not let two states manage the same resource
 
-Một đối tượng thực tế nên có một địa chỉ quản lý có thẩm quyền trong state được chọn. Import cùng một resource vào hai state độc lập có thể khiến hai root module cùng nghĩ rằng chúng có quyền thay đổi hoặc destroy đối tượng đó.
+An actual object should have one authoritative managed address in the chosen state. Importing the same resource into two independent states can cause two root modules to both believe they have the authority to modify or destroy that object.
 
-Hậu quả có thể gồm:
+Consequences may include:
 
-- Hai pipeline tạo plan trái ngược.
-- Một state cập nhật resource mà state còn lại không biết.
-- Một nhóm vô tình xóa resource do nhóm khác đang sử dụng.
-- Drift và state reconciliation khó giải thích.
-- Không xác định được ai có quyền xử lý sự cố.
+- Two pipelines producing conflicting plans.
+- One state updating the resource without the other state knowing.
+- One team accidentally deleting a resource in use by another team.
+- Drift and state reconciliation becoming hard to explain.
+- Unclear authority during incident response.
 
-Trước khi import, hỏi owner xem resource đã được Terraform quản lý ở state khác chưa. Kiểm tra các repository và hệ thống IaC liên quan theo quy trình nội bộ; nếu không thể xác minh, đánh dấu chưa sẵn sàng.
+Before importing, ask the owner whether the resource is already managed by Terraform in another state. Check relevant IaC repositories and systems according to internal procedures; if it cannot be verified, mark it as not ready.
 
-### 5.2. Xác định chuyển giao ownership
+### 5.2. Defining ownership handover
 
-Nếu resource hiện do nhóm khác quản lý, cần thỏa thuận chuyển giao:
+If a resource is currently managed by another team, a handover agreement is needed:
 
-1. Owner hiện tại xác nhận resource và vòng đời.
-2. Hai nhóm thống nhất state đích và thời điểm chuyển.
-3. Tạm dừng pipeline có thể thay đổi resource trong cửa sổ chuyển giao.
-4. Thực hiện quy trình chuyển state hoặc loại resource khỏi state cũ theo kế hoạch.
-5. Import vào state mới.
-6. Xác minh plan và quyền apply.
-7. Owner mới xác nhận nhận trách nhiệm.
+1. The current owner confirms the resource and its lifecycle.
+2. Both teams agree on the target state and timing of the transfer.
+3. Pause pipelines that could modify the resource during the handover window.
+4. Execute the planned state transfer or remove the resource from the old state.
+5. Import into the new state.
+6. Verify the plan and apply permissions.
+7. The new owner confirms acceptance of responsibility.
 
-Không import vào state mới trước khi xử lý ownership cũ. Việc chỉ thêm resource vào state mới không tự động gỡ nó khỏi state cũ.
+Do not import into the new state before handling the old ownership. Simply adding a resource to a new state does not automatically remove it from the old state.
 
-## 6. Lập bản đồ dependency
+## 6. Mapping dependencies
 
-Tài nguyên hạ tầng thường phụ thuộc vào nhau. Một ứng dụng có thể cần VPC, subnet, route table, security group, IAM role, load balancer, database và DNS. Import thiếu quan hệ sẽ làm cấu hình khó hiểu và plan có thể thay đổi tài nguyên nền tảng không mong muốn.
+Infrastructure resources often depend on one another. An application may require a VPC, subnets, route tables, security groups, IAM roles, a load balancer, a database, and DNS. Importing with missing relationships makes the configuration hard to understand and may cause plans to unexpectedly alter foundational resources.
 
-Bản đồ dependency giúp xác định:
+A dependency map helps determine:
 
-- Resource nào là nền tảng.
-- Resource nào phụ thuộc resource khác.
-- Thuộc tính ID nào cần truyền qua output/input.
-- Thành phần nào dùng chung.
-- Thứ tự tiếp nhận hợp lý.
-- Ranh giới state nào phù hợp.
+- Which resources are foundational.
+- Which resources depend on other resources.
+- Which ID attributes need to be passed via outputs/inputs.
+- Which components are shared.
+- A sensible onboarding order.
+- Appropriate state boundaries.
 
-Ví dụ một phần dependency graph:
+Example partial dependency graph:
 
 ~~~mermaid
 flowchart TD
@@ -296,11 +296,11 @@ flowchart TD
     EC2 --> APP
 ~~~
 
-Sơ đồ cần được điều chỉnh theo hạ tầng thật. Không phải mọi quan hệ vận hành đều là dependency Terraform; chỉ đưa quan hệ dữ liệu hoặc thứ tự cần thiết vào cấu hình khi có cơ sở.
+The diagram must be adjusted to match the actual infrastructure. Not every operational relationship is a Terraform dependency; only include data or ordering relationships in the configuration when warranted.
 
-### 6.1. Phân biệt dependency dữ liệu và quan hệ sử dụng
+### 6.1. Distinguishing data dependencies from usage relationships
 
-Một instance có thể sử dụng security group, nhưng dependency trong HCL nên được biểu diễn bằng tham chiếu ID:
+An instance may use a security group, and the dependency in HCL should be expressed via ID references:
 
 ~~~hcl
 resource "aws_instance" "application" {
@@ -311,93 +311,93 @@ resource "aws_instance" "application" {
 }
 ~~~
 
-Tham chiếu resource tạo dependency graph. Nếu resource được quản lý trong module khác, truyền ID qua output/input của module.
+Resource references create the dependency graph. If a resource is managed in another module, pass the ID through module outputs/inputs.
 
-Không thêm depends_on chỉ vì hai tài nguyên có liên quan về mặt nghiệp vụ. Dùng tham chiếu dữ liệu khi có thể; chỉ dùng depends_on cho quan hệ thứ tự không thể biểu diễn bằng dữ liệu.
+Do not add `depends_on` just because two resources are related at a business level. Use data references whenever possible; only use `depends_on` for ordering relationships that cannot be expressed through data.
 
-### 6.2. Xác định tài nguyên dùng chung
+### 6.2. Identifying shared resources
 
-Một số resource có nhiều consumer:
+Some resources have multiple consumers:
 
-- VPC hoặc subnet trung tâm.
-- DNS zone.
-- KMS key.
-- IAM policy dùng chung.
-- Security group chuẩn của tổ chức.
-- Logging hoặc monitoring workspace.
+- Central VPCs or subnets.
+- DNS zones.
+- KMS keys.
+- Shared IAM policies.
+- Organization-standard security groups.
+- Logging or monitoring workspaces.
 
-Nếu nhiều hệ thống sử dụng một resource, hãy xác định owner và vòng đời của nó. Có thể đặt resource dùng chung trong một root module riêng, còn các root module ứng dụng chỉ tham chiếu output hoặc data source.
+If multiple systems use a resource, determine its owner and lifecycle. You can place shared resources in a separate root module, while application root modules only reference outputs or data sources.
 
-### 6.3. Chọn thứ tự import theo dependency
+### 6.3. Choosing import order based on dependencies
 
-Thường nên tiếp nhận các thành phần nền tảng trước rồi mới tới workload phụ thuộc:
+Foundational components should usually be onboarded before dependent workloads:
 
 1. Network foundation.
-2. Subnet, route table và security group.
-3. IAM role/policy.
-4. Load balancer, compute và database.
-5. DNS, monitoring và integration.
+2. Subnets, route tables, and security groups.
+3. IAM roles/policies.
+4. Load balancers, compute, and databases.
+5. DNS, monitoring, and integrations.
 
-Thứ tự này là gợi ý. Cần dựa trên dependency thực tế và khả năng import của từng resource type. Import không nhất thiết yêu cầu tạo resource theo thứ tự dependency vì đối tượng đã tồn tại, nhưng cấu hình HCL và quá trình reconcile cần thể hiện đúng quan hệ.
+This order is a suggestion. Base it on actual dependencies and the import capabilities of each resource type. Import does not strictly require creating resources in dependency order because the objects already exist, but the HCL configuration and reconciliation process need to accurately reflect relationships.
 
-## 7. Chọn ranh giới root module và state
+## 7. Choosing root module and state boundaries
 
-Một root module sở hữu state cho toàn bộ resource được quản lý trong lần triển khai đó. Trước khi import, quyết định resource thuộc root module nào và state location nào.
+A root module owns the state for all resources managed within that deployment. Before importing, decide which root module and state location a resource belongs to.
 
-Có thể chọn ranh giới theo:
+Boundaries can be chosen based on:
 
-- Ownership team.
-- Vòng đời triển khai.
-- Mức độ phụ thuộc.
+- Owning team.
+- Deployment lifecycle.
+- Degree of coupling.
 - Blast radius.
-- Quyền đọc/ghi backend.
-- Tần suất thay đổi.
-- Quy trình phê duyệt.
-- Yêu cầu bảo mật và audit.
+- Backend read/write permissions.
+- Change frequency.
+- Approval workflows.
+- Security and audit requirements.
 
-### 7.1. Ví dụ chia state theo vòng đời
+### 7.1. Example of splitting state by lifecycle
 
-Một hệ thống có thể tách:
+A system might split:
 
-| Root module | Phạm vi | Owner |
+| Root module | Scope | Owner |
 |---|---|---|
-| network-foundation | VPC, subnet, route, shared network policy | Platform Network |
-| identity-foundation | IAM role và policy nền tảng | Security Platform |
-| application-runtime | Compute, load balancer và scaling | Application Platform |
-| data-platform | Database, storage và backup policy | Data Platform |
+| network-foundation | VPC, subnets, routes, shared network policy | Platform Network |
+| identity-foundation | Foundational IAM roles and policies | Security Platform |
+| application-runtime | Compute, load balancers, and scaling | Application Platform |
+| data-platform | Databases, storage, and backup policy | Data Platform |
 
-Không cần tạo một state cho từng resource. Tách quá nhỏ sẽ làm tăng công việc truyền dữ liệu giữa các state và vận hành pipeline. Tách quá lớn lại tạo blast radius và ownership chồng lấn. Chọn ranh giới theo vòng đời và trách nhiệm thực tế.
+There is no need to create one state per resource. Splitting too finely increases the work of passing data between states and operating pipelines. Grouping too broadly creates a large blast radius and overlapping ownership. Choose boundaries according to actual lifecycles and responsibilities.
 
-### 7.2. Phân biệt module với state boundary
+### 7.2. Distinguishing modules from state boundaries
 
-Chuyển resource vào child module không tạo state riêng. Nếu tất cả child module được gọi từ một root module, chúng vẫn nằm trong cùng state.
+Moving resources into a child module does not create a separate state. If all child modules are called from one root module, they still reside in the same state.
 
-Nếu muốn tách state, cần có root module độc lập và backend/state location riêng. Khi tách, xác định cách các root module trao đổi dữ liệu qua output, remote state, parameter store hoặc cơ chế được tổ chức phê duyệt.
+To split state, you need independent root modules and separate backend/state locations. When splitting, define how the root modules exchange data via outputs, remote state, parameter stores, or an organization-approved mechanism.
 
-### 7.3. Không import cùng một resource vào nhiều state
+### 7.3. Do not import the same resource into multiple states
 
-Trước khi import, đối chiếu resource ID với danh mục state và owner. Nếu resource đã có trong state khác, không tạo một bản ghi thứ hai. Thực hiện chuyển ownership/state theo quy trình riêng và xác minh state cũ không còn quản lý resource đó.
+Before importing, cross-check the resource ID against the catalog of states and owners. If the resource is already in another state, do not create a second record. Perform ownership/state transfer through a separate process and verify the old state no longer manages that resource.
 
-## 8. Đánh giá khả năng import của provider
+## 8. Evaluating provider import capability
 
-Terraform Core cung cấp cơ chế import, nhưng việc import một resource cụ thể phụ thuộc provider và resource type. Không phải mọi resource type đều hỗ trợ import hoặc có cùng định dạng identity.
+Terraform Core provides the import mechanism, but importing a specific resource depends on the provider and resource type. Not every resource type supports import or uses the same identity format.
 
-Trước khi import, cần kiểm tra:
+Before importing, check:
 
-- Provider source và version đang được root module sử dụng.
-- Resource type có hỗ trợ import trong phiên bản provider đó không.
-- Định dạng ID hoặc import identity cần truyền.
-- Resource có nhiều thành phần định danh hay không.
-- Import có yêu cầu thuộc tính bổ sung hoặc identity block không.
-- Có giới hạn hoặc lưu ý đặc biệt trong tài liệu provider không.
+- The provider source and version used by the root module.
+- Whether the resource type supports import in that provider version.
+- The required ID or import identity format.
+- Whether the resource has multiple identifier components.
+- Whether import requires additional attributes or an identity block.
+- Whether there are limitations or special notes in the provider documentation.
 
-Tài liệu provider đúng phiên bản là nguồn tham chiếu chính cho import format. Không đoán ID từ tên resource hoặc dùng cú pháp của một resource type khác.
+The provider documentation for the exact version is the primary reference for the import format. Do not guess the ID from the resource name or apply the syntax of another resource type.
 
-### 8.1. Resource ID có thể không đơn giản
+### 8.1. Resource IDs may not be simple
 
-Một số resource dùng một ID đơn như VPC ID hoặc bucket name. Resource khác có thể cần chuỗi composite gồm nhiều thành phần như account, region, parent ID hoặc tên policy.
+Some resources use a single ID such as a VPC ID or bucket name. Other resources may require a composite string made up of multiple components such as account, region, parent ID, or policy name.
 
-Ví dụ định dạng minh họa:
+Illustrative format examples:
 
 ~~~text
 resource A: single-id
@@ -405,112 +405,112 @@ resource B: parent-id/child-id
 resource C: account-id:region:name
 ~~~
 
-Các chuỗi trên chỉ minh họa rằng import identity có thể có cấu trúc khác nhau; chúng không phải định dạng thực tế của provider cụ thể. Luôn dùng định dạng trong tài liệu import của resource type.
+These strings only illustrate that import identities can have different structures; they are not the actual format of a specific provider. Always use the format specified in the import documentation for that resource type.
 
-### 8.2. Phân biệt resource import với data source
+### 8.2. Distinguishing resource import from data sources
 
-Resource đại diện cho đối tượng có vòng đời Terraform quản lý. Data source dùng để đọc dữ liệu về đối tượng hiện có.
+A resource represents an object whose lifecycle Terraform manages. A data source is used to read data about an existing object.
 
-Nếu nhóm không sở hữu vòng đời, hoặc chỉ cần tra cứu ID/metadata, hãy cân nhắc data source thay vì import resource. Import không biến một data source thành resource quản lý và không cần thiết chỉ để truy vấn thông tin.
+If the team does not own the lifecycle, or only needs to look up an ID/metadata, consider a data source instead of importing the resource. Import does not turn a data source into a managed resource and is unnecessary merely for querying information.
 
-### 8.3. Kiểm tra giới hạn của provider
+### 8.3. Checking provider limitations
 
-Có thể provider hỗ trợ import một số resource nhưng không hỗ trợ resource type khác. Một số loại resource có thể import được nhưng thiếu khả năng đọc lại một số thuộc tính hoặc có hành vi diff đặc biệt.
+A provider may support importing some resources while not supporting other resource types. Some resource types may be importable but lack the ability to read back certain attributes or exhibit special diff behavior.
 
-Trước khi mở rộng phạm vi, tạo một thử nghiệm có kiểm soát ở môi trường không quan trọng, review tài liệu và plan. Không thử import trực tiếp resource production khi chưa hiểu identity và hành vi provider.
+Before expanding scope, run a controlled test in a non-critical environment, review the documentation, and inspect the plan. Do not attempt to directly import production resources without understanding the identity and provider behavior.
 
-## 9. Đánh giá cấu hình hiện tại và drift
+## 9. Evaluating current configuration and drift
 
-Trước khi import, ghi nhận trạng thái thực tế và so sánh với cấu hình mong muốn. Resource đang chạy có thể đã được chỉnh sửa thủ công, có default do cloud tự đặt hoặc mang các thuộc tính cũ không còn phù hợp.
+Before importing, record the actual state and compare it with the desired configuration. A running resource may have been manually edited, have cloud-assigned defaults, or carry legacy attributes that are no longer appropriate.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Observed configuration:** thuộc tính đang có trên cloud.
-- **Desired configuration:** thuộc tính nhóm muốn duy trì bằng Terraform.
-- **Provider schema:** các argument và attribute mà resource type hỗ trợ.
-- **Terraform state:** dữ liệu Terraform đang lưu, nếu resource đã được quản lý trước đó.
+- **Observed configuration:** the attributes currently present on the cloud.
+- **Desired configuration:** the attributes the team wants to maintain with Terraform.
+- **Provider schema:** the arguments and attributes supported by the resource type.
+- **Terraform state:** the data Terraform currently stores, if the resource was previously managed.
 
-### 9.1. Tạo baseline hiện trạng
+### 9.1. Creating a current-state baseline
 
-Với từng resource candidate, ghi:
+For each candidate resource, record:
 
-- Thuộc tính quan trọng đang có.
-- Tag/label và owner.
-- Network exposure và quyền truy cập.
-- Encryption, backup và retention.
-- Capacity, scaling và availability.
-- Dependencies và consumer.
-- Những thuộc tính không thể đọc hoặc không được provider quản lý.
+- Key existing attributes.
+- Tags/labels and owner.
+- Network exposure and access permissions.
+- Encryption, backup, and retention.
+- Capacity, scaling, and availability.
+- Dependencies and consumers.
+- Attributes that cannot be read or are not managed by the provider.
 
-Baseline giúp nhóm nhận biết plan sau import đang đề xuất thay đổi gì so với hiện trạng.
+A baseline helps the team identify what changes a post-import plan is proposing compared to the current state.
 
-### 9.2. Không nhầm default với cấu hình chủ động
+### 9.2. Do not confuse defaults with intentional configuration
 
-Provider có thể áp dụng default khi argument bị bỏ qua. Nếu giá trị trên cloud khác default hoặc có ý nghĩa vận hành, cần khai báo rõ trong HCL để tránh diff ngoài dự kiến.
+A provider may apply defaults when an argument is omitted. If the value on the cloud differs from the default or has operational significance, declare it explicitly in HCL to avoid unexpected diffs.
 
-Ngược lại, không cần sao chép mọi thuộc tính computed-only vào cấu hình. Phân biệt argument người dùng có thể quản lý với attribute do provider/cloud trả về.
+Conversely, there is no need to copy every computed-only attribute into the configuration. Distinguish user-configurable arguments from attributes returned by the provider/cloud.
 
-### 9.3. Drift cần được quyết định trước khi import
+### 9.3. Drift must be decided before import
 
-Nếu resource đã drift so với tiêu chuẩn, nhóm cần quyết định:
+If a resource has already drifted from standards, the team must decide whether to:
 
-- Chấp nhận trạng thái hiện tại và ghi vào HCL.
-- Đưa resource về cấu hình chuẩn trước khi import.
-- Import trước rồi tạo plan để reconcile trong một thay đổi riêng.
-- Hoãn import cho tới khi owner xử lý sự cố.
+- Accept the current state and write it into HCL.
+- Bring the resource back to the standard configuration before importing.
+- Import first, then create a plan to reconcile in a separate change.
+- Defer the import until the owner resolves the issue.
 
-Không tự động dùng apply để “sửa hết drift” ngay sau import. Plan có thể chứa replacement hoặc destroy; cần review riêng với owner.
+Do not automatically use apply to “fix all drift” right after import. The plan may contain replacements or destroys; review it separately with the owner.
 
-## 10. Kiểm tra rủi ro và khả năng phục hồi
+## 10. Checking risk and recoverability
 
-Đưa resource vào state làm thay đổi cách nhóm quản lý nó. Trước khi làm, đánh giá tác động nếu import hoặc lần apply đầu tiên có vấn đề.
+Bringing a resource into state changes how the team manages it. Before doing so, evaluate the impact if the import or the first apply runs into trouble.
 
-### 10.1. Đánh giá mức độ quan trọng
+### 10.1. Assessing criticality
 
-Phân loại tài nguyên theo mức ảnh hưởng:
+Classify resources by impact level:
 
-| Mức | Ví dụ | Yêu cầu trước import |
+| Level | Example | Pre-import requirements |
 |---|---|---|
-| Thấp | Tài nguyên thử nghiệm có thể tạo lại | Xác minh owner và ID |
-| Trung bình | Shared service không chứa dữ liệu quan trọng | Dependency map, plan review và backup |
-| Cao | Network, IAM, database production | Owner approval, baseline, recovery plan, cửa sổ thay đổi |
-| Rất cao | Identity/control plane hoặc state backend | Review độc lập, kiểm thử phương án phục hồi và kế hoạch chuyển giao |
+| Low | Experimental resources that can be recreated | Verify owner and ID |
+| Medium | Shared services without critical data | Dependency map, plan review, and backup |
+| High | Production network, IAM, databases | Owner approval, baseline, recovery plan, change window |
+| Very High | Identity/control plane or state backend | Independent review, tested recovery procedure, and handover plan |
 
-Mức độ rủi ro phải theo chính sách tổ chức và tác động thực tế. Một security group nhỏ nhưng mở đường truy cập quản trị có thể có mức rủi ro cao hơn một compute instance lớn trong môi trường thử nghiệm.
+Risk levels must follow organizational policy and actual impact. A small security group opening administrative access may carry higher risk than a large compute instance in a test environment.
 
-### 10.2. Backup và bảo vệ state đích
+### 10.2. Backing up and protecting the target state
 
-Trước khi import vào state đang tồn tại:
+Before importing into an existing state:
 
-- Xác nhận backend và workspace đúng.
-- Kiểm tra state hiện tại và owner.
-- Xác nhận backup/versioning theo chính sách.
-- Biết cách phục hồi và ai có quyền thực hiện.
-- Không lưu bản state hoặc plan vào nơi công khai.
-- Không để hai pipeline cùng thao tác state trong thời gian import.
+- Confirm the correct backend and workspace.
+- Check the current state and owner.
+- Confirm backup/versioning per policy.
+- Know how to recover and who is authorized to perform it.
+- Do not store state or plan copies in public locations.
+- Do not allow two pipelines to operate on the state simultaneously during the import.
 
-State có thể chứa dữ liệu nhạy cảm. Bảo vệ state, plan artifact và log trong suốt quá trình.
+State may contain sensitive data. Protect state, plan artifacts, and logs throughout the process.
 
-### 10.3. Xác định điều kiện dừng
+### 10.3. Defining stop conditions
 
-Dừng đợt import nếu:
+Stop the import batch if:
 
-- Không xác định được resource ID.
-- Ownership đang tranh chấp.
-- Resource có trong state khác.
-- Provider import identity chưa rõ.
-- Dependency quan trọng chưa được xác định.
-- Backend/workspace không khớp.
-- Plan sau import có destroy hoặc replacement chưa được giải thích.
-- Không có người phê duyệt thay đổi có rủi ro cao.
+- The resource ID cannot be determined.
+- Ownership is disputed.
+- The resource exists in another state.
+- The provider import identity is unclear.
+- Critical dependencies have not been identified.
+- The backend/workspace does not match.
+- The post-import plan contains an unexplained destroy or replacement.
+- High-risk changes lack approval.
 
-Điều kiện dừng cần được thống nhất trước để người thực hiện không phải tự quyết định trong lúc đang thao tác production.
+Stop conditions should be agreed upon in advance so operators do not have to improvise during production operations.
 
-## 11. Thiết kế địa chỉ Terraform trước khi import
+## 11. Designing Terraform addresses before import
 
-Địa chỉ resource là tên Terraform dùng để quản lý đối tượng trong cấu hình và state. Cần chọn địa chỉ ổn định trước khi import vì đổi tên sau này sẽ cần migration state hoặc block moved.
+A resource address is the name Terraform uses to manage an object in configuration and state. Choose stable addresses before importing because renaming them later requires state migration or `moved` blocks.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 resource "aws_vpc" "shared" {
@@ -522,22 +522,22 @@ resource "aws_vpc" "shared" {
 }
 ~~~
 
-Địa chỉ là **aws_vpc.shared**. Khi import, phải trỏ chính xác vào địa chỉ này.
+The address is **aws_vpc.shared**. When importing, you must point directly to this address.
 
-### 11.1. Chọn tên theo vai trò và phạm vi
+### 11.1. Choosing names by role and scope
 
-Tên nên giúp người đọc hiểu mục đích:
+Names should help readers understand the purpose:
 
-- **main** cho resource chính khi module chỉ quản lý một đối tượng cùng loại.
-- **private** hoặc **public** cho nhóm subnet theo chức năng.
-- **application** cho resource phục vụ workload cụ thể.
-- **shared** cho tài nguyên dùng chung thuộc owner rõ ràng.
+- **main** for the primary resource when a module manages only one object of that type.
+- **private** or **public** for subnet groups by function.
+- **application** for resources serving a specific workload.
+- **shared** for shared resources with a clear owner.
 
-Tránh đặt tên chỉ theo ID cloud hoặc tên người tạo. ID có thể được dùng làm input/identity; địa chỉ Terraform nên phản ánh vai trò trong cấu hình.
+Avoid naming solely after cloud IDs or the creator's name. IDs can be used as inputs/identities; Terraform addresses should reflect their role in the configuration.
 
-### 11.2. Chọn count hay for_each
+### 11.2. Choosing count or for_each
 
-Nếu resource có khóa logic ổn định, **for_each** thường giúp địa chỉ dễ nhận diện hơn:
+If resources have stable logical keys, **for_each** usually makes addresses easier to identify:
 
 ~~~hcl
 resource "aws_subnet" "private" {
@@ -549,20 +549,20 @@ resource "aws_subnet" "private" {
 }
 ~~~
 
-Địa chỉ có dạng:
+Addresses take the form:
 
 ~~~text
 aws_subnet.private["app-a"]
 aws_subnet.private["app-b"]
 ~~~
 
-Với resource đã tồn tại, chọn key có ý nghĩa và ổn định. Không dùng chỉ số list thay đổi theo thứ tự nếu có thể dùng key logic rõ ràng.
+For existing resources, choose meaningful and stable keys. Do not use list indices that shift with ordering when a clear logical key can be used.
 
-### 11.3. Tính trước địa chỉ import
+### 11.3. Pre-calculating import addresses
 
-Nếu resource nằm trong module hoặc dùng for_each, địa chỉ import cần bao gồm đầy đủ module path và key.
+If a resource is inside a module or uses `for_each`, the import address must include the full module path and key.
 
-Ví dụ:
+Examples:
 
 ~~~text
 module.network.aws_vpc.main
@@ -570,13 +570,13 @@ module.network.aws_subnet.private["app-a"]
 module.application.aws_instance.web["blue"]
 ~~~
 
-Khi truyền địa chỉ có dấu ngoặc và dấu nháy qua shell, cần quoting đúng theo shell đang sử dụng. Xác nhận Terraform nhận đúng một địa chỉ trước khi chạy lệnh import.
+When passing addresses containing brackets and quotes through a shell, quote them properly for the shell in use. Verify that Terraform receives a single valid address before running the import command.
 
-## 12. Chuẩn bị HCL trước khi import
+## 12. Preparing HCL before import
 
-Trước khi ghi state, tạo resource block tương ứng với resource type và địa chỉ dự kiến. Cấu hình cần mô tả những thuộc tính mà nhóm muốn Terraform duy trì.
+Before writing state, create a resource block matching the expected resource type and address. The configuration should describe the attributes the team wants Terraform to maintain.
 
-Ví dụ một VPC hiện có:
+Example of an existing VPC:
 
 ~~~hcl
 resource "aws_vpc" "existing" {
@@ -591,54 +591,54 @@ resource "aws_vpc" "existing" {
 }
 ~~~
 
-Các giá trị trong ví dụ cần được thay bằng giá trị xác minh từ resource thực tế và chính sách nhóm. Không sao chép ví dụ vào production mà chưa đối chiếu.
+The values in the example must be replaced with values verified from the actual resource and team policy. Do not copy examples into production without verification.
 
-### 12.1. Khai báo đủ thuộc tính có ý nghĩa
+### 12.1. Declaring sufficient meaningful attributes
 
-Một cấu hình import nên:
+An import configuration should:
 
-- Mô tả các argument quan trọng và có thể quản lý.
-- Dùng input variable cho giá trị theo môi trường.
-- Khai báo tag/label theo chính sách.
-- Giữ nguyên thuộc tính cần thiết để tránh diff không mong muốn.
-- Không cố khai báo attribute chỉ đọc hoặc computed-only.
-- Dùng output/input để thể hiện dependency.
+- Describe important, manageable arguments.
+- Use input variables for environment-specific values.
+- Declare tags/labels according to policy.
+- Preserve required attributes to avoid unwanted diffs.
+- Avoid attempting to declare read-only or computed-only attributes.
+- Use outputs/inputs to express dependencies.
 
-Không nhất thiết phải khai báo mọi thuộc tính provider trả về. Mục tiêu là cấu hình rõ ràng, có thể duy trì và phản ánh trạng thái mong muốn.
+You do not necessarily need to declare every attribute returned by the provider. The goal is a clear, maintainable configuration reflecting the desired state.
 
-### 12.2. Không đưa secret vào HCL hoặc inventory
+### 12.2. Do not put secrets into HCL or inventory
 
-Nếu resource có password, token hoặc secret, dùng secret manager hoặc cơ chế cấp biến được bảo vệ. Tránh ghi giá trị nhạy cảm vào Markdown, ticket, shell history hoặc plan review không kiểm soát.
+If a resource has passwords, tokens, or secrets, use a secret manager or protected variable delivery mechanism. Avoid writing sensitive values into Markdown, tickets, shell history, or uncontrolled plan reviews.
 
-Đánh dấu variable/output sensitive giúp hạn chế hiển thị trong một số đầu ra, nhưng state và plan vẫn cần được bảo vệ.
+Marking variables/outputs as `sensitive` limits display in certain outputs, but state and plans still need to be protected.
 
-## 13. Chọn phương thức import
+## 13. Choosing an import method
 
-Terraform hỗ trợ hai cách phổ biến: lệnh CLI truyền thống và import block khai báo trong HCL.
+Terraform supports two common approaches: the traditional CLI command and declarative `import` blocks in HCL.
 
-### 13.1. Lệnh terraform import
+### 13.1. The terraform import command
 
-Cú pháp tổng quát:
+General syntax:
 
 ~~~bash
 terraform import ADDRESS ID
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~bash
 terraform import aws_vpc.existing vpc-0a12bc34de56f7890
 ~~~
 
-Lệnh này nhập một đối tượng vào địa chỉ resource đã chỉ định trong state của root module hiện tại. Định dạng ID phụ thuộc resource type và provider.
+This command imports an object into the specified resource address in the current root module's state. The ID format depends on the resource type and provider.
 
-Với phương thức CLI truyền thống, resource block tương ứng cần tồn tại trong cấu hình để Terraform biết địa chỉ đích. Lệnh import cập nhật state; nó không tự viết đầy đủ cấu hình HCL cho resource.
+With the traditional CLI approach, the corresponding resource block must exist in the configuration so Terraform knows the target address. The `import` command updates state; it does not automatically write a complete HCL configuration for the resource.
 
-Sau import, chạy plan để xem cấu hình hiện tại có khớp với trạng thái provider đọc được không.
+After importing, run plan to check whether the current configuration matches the state read by the provider.
 
-### 13.2. Import block trong HCL
+### 13.2. Import block in HCL
 
-Import block được hỗ trợ từ Terraform 1.5.0 trở lên. Ví dụ:
+Import blocks are supported from Terraform 1.5.0 onward. Example:
 
 ~~~hcl
 resource "aws_vpc" "existing" {
@@ -657,139 +657,139 @@ import {
 }
 ~~~
 
-Import block khai báo địa chỉ đích và identity của tài nguyên. Khi chạy plan, Terraform hiển thị hành động import cùng các thay đổi cấu hình có thể xảy ra. Khi apply kế hoạch đã được review, Terraform ghi resource vào state.
+The import block declares the target address and resource identity. When running plan, Terraform displays the import action along with any configuration changes that might occur. When applying the reviewed plan, Terraform records the resource into state.
 
-Ưu điểm của import block là thao tác được lưu trong repository, có thể review qua pull request và áp dụng theo quy trình plan/apply thông thường. Sau khi import hoàn tất, nhóm có thể bỏ import block nếu không còn cần thiết, nhưng phải giữ resource configuration.
+The advantage of import blocks is that the operation is stored in the repository, can be reviewed via pull requests, and is applied through the standard plan/apply workflow. After import is complete, the team may remove the import block if it is no longer needed, while keeping the resource configuration.
 
-### 13.3. So sánh hai cách
+### 13.3. Comparing the two approaches
 
-| Tiêu chí | terraform import | import block |
+| Criterion | terraform import | import block |
 |---|---|---|
-| Cách khai báo | Lệnh CLI | HCL trong repository |
-| Review trước | Thường cần quy trình riêng quanh thao tác CLI | Có thể review trong plan và pull request |
-| Hỗ trợ nhiều resource | Chạy từng lệnh | Có thể khai báo nhiều import block |
-| Ghi state | Trực tiếp trong thao tác import | Khi apply kế hoạch chứa import |
-| Cấu hình HCL | Cần chuẩn bị resource block | Cần resource block hoặc có thể kết hợp generate config |
-| Phù hợp | Import đơn lẻ, workflow cũ hoặc thao tác có kiểm soát | Import có review, tái lập và tích hợp CI/CD |
+| Declaration method | CLI command | HCL in repository |
+| Prior review | Usually requires a separate process around the CLI operation | Can be reviewed in plan and pull request |
+| Multiple resources support | Run one command at a time | Multiple import blocks can be declared |
+| State write | Directly during the import operation | When applying the plan containing the import |
+| HCL configuration | Resource block must be prepared | Requires resource block or can be combined with config generation |
+| Best suited for | Single imports, legacy workflows, or controlled manual operations | Reviewed, repeatable imports integrated with CI/CD |
 
-Cả hai cách đều cần ID chính xác, địa chỉ hợp lệ, provider support và quyền truy cập. Import block không loại bỏ yêu cầu review plan.
+Both approaches require an exact ID, valid address, provider support, and access permissions. Import blocks do not eliminate the requirement to review the plan.
 
-### 13.4. Sinh cấu hình với generate-config-out
+### 13.4. Generating configuration with generate-config-out
 
-Trong một số trường hợp, Terraform có thể hỗ trợ tạo cấu hình khởi đầu cho resource được khai báo trong import block bằng tùy chọn **-generate-config-out** của lệnh plan:
+In some cases, Terraform can assist in generating an initial configuration for resources declared in import blocks using the **-generate-config-out** option of the plan command:
 
 ~~~bash
 terraform plan -generate-config-out=generated.tf
 ~~~
 
-Cách dùng cụ thể phụ thuộc phiên bản Terraform và cấu hình import. Đây là công cụ hỗ trợ tạo bản nháp HCL, không phải bằng chứng rằng cấu hình đã hoàn chỉnh hoặc phù hợp với chuẩn nội bộ.
+Exact usage depends on the Terraform version and import configuration. This is a helper tool for creating an HCL draft, not proof that the configuration is complete or complies with internal standards.
 
-Sau khi sinh, cần review:
+After generation, review:
 
-- Argument được tạo và giá trị default.
-- Thuộc tính provider không thể quản lý.
-- Tên và cấu trúc resource.
-- Tag/label và naming convention.
-- Input/output cần đưa thành biến.
-- Dependency và module boundary.
-- Các thuộc tính nhạy cảm.
+- Generated arguments and default values.
+- Provider attributes that cannot be managed.
+- Resource names and structure.
+- Tags/labels and naming conventions.
+- Inputs/outputs that should become variables.
+- Dependencies and module boundaries.
+- Sensitive attributes.
 
-Không apply chỉ vì Terraform đã sinh được cấu hình. Chỉnh sửa, review và plan lại cho tới khi diff có chủ đích.
+Do not apply solely because Terraform was able to generate a configuration. Edit, review, and re-plan until the diff is intentional.
 
-## 14. Quy trình tiếp nhận một đợt tài nguyên
+## 14. Process for onboarding a batch of resources
 
-Một đợt import nên được chia thành nhóm nhỏ theo domain hoặc dependency. Không nhập toàn bộ account trong một lần.
+An import effort should be broken into small groups by domain or dependency. Do not import an entire account in one go.
 
-### Bước 1 — Chốt phạm vi
+### Step 1 — Lock down scope
 
-Ghi rõ account/project, region, môi trường, resource type, hệ thống và owner tham gia. Đánh dấu ngoài phạm vi ngay trong inventory.
+Specify the account/project, region, environment, resource types, system, and participating owners. Mark out-of-scope items directly in the inventory.
 
-### Bước 2 — Xác minh ownership
+### Step 2 — Verify ownership
 
-Xác nhận nhóm nào chịu trách nhiệm, resource đã được IaC khác quản lý chưa và có cần chuyển giao hay không.
+Confirm which team is responsible, whether the resource is already managed by another IaC tool, and whether a handover is needed.
 
-### Bước 3 — Phân loại
+### Step 3 — Classify
 
-Gán mỗi resource vào nhóm manage, reference, exclude hoặc investigate. Chỉ các resource đã sẵn sàng mới đi tiếp.
+Assign each resource to manage, reference, exclude, or investigate. Only ready resources proceed.
 
-### Bước 4 — Lập dependency map
+### Step 4 — Build the dependency map
 
-Xác định quan hệ parent/child, resource dùng chung, thứ tự và state boundary. Kiểm tra không có hai root module cùng nhận một resource.
+Identify parent/child relationships, shared resources, ordering, and state boundaries. Verify that no two root modules claim the same resource.
 
-### Bước 5 — Xác minh provider import support
+### Step 5 — Verify provider import support
 
-Kiểm tra provider source/version, resource type, import identity và giới hạn của provider.
+Check provider source/version, resource type, import identity, and provider limitations.
 
-### Bước 6 — Chọn địa chỉ và viết HCL
+### Step 6 — Choose addresses and write HCL
 
-Thiết kế địa chỉ ổn định, input/output, tag và dependency. Chuẩn bị resource block hoặc import block.
+Design stable addresses, inputs/outputs, tags, and dependencies. Prepare resource blocks or import blocks.
 
-### Bước 7 — Review kế hoạch import
+### Step 7 — Review the import plan
 
-Review danh sách resource, identity, state đích, rủi ro và plan. Đảm bảo không có create/destroy/replacement ngoài dự kiến.
+Review the resource list, identities, target state, risks, and plan. Ensure there are no unexpected creates, destroys, or replacements.
 
-### Bước 8 — Import theo nhóm nhỏ
+### Step 8 — Import in small groups
 
-Bắt đầu từ một nhóm có rủi ro thấp hoặc một domain nền tảng đã được xác nhận. Sau mỗi nhóm, kiểm tra state và plan trước khi mở rộng.
+Start with a low-risk group or a verified foundational domain. After each group, inspect state and plan before expanding.
 
-### Bước 9 — Reconcile cấu hình
+### Step 9 — Reconcile configuration
 
-Điều chỉnh HCL để phản ánh trạng thái mong muốn. Nếu cần thay đổi hạ tầng, tạo thay đổi riêng có review thay vì trộn với thao tác tiếp nhận.
+Adjust HCL to reflect the desired state. If infrastructure changes are needed, create a separate reviewed change rather than mixing them into the onboarding operation.
 
-### Bước 10 — Bàn giao ownership
+### Step 10 — Hand over ownership
 
-Cập nhật README, runbook, owner, state location, pipeline và lịch sử tiếp nhận. Owner mới xác nhận có thể vận hành resource.
+Update READMEs, runbooks, owners, state locations, pipelines, and onboarding history. The new owner confirms readiness to operate the resources.
 
-## 15. Đọc plan sau import
+## 15. Reading the plan after import
 
-Sau khi import, plan là bước kiểm tra quan trọng để xác nhận cấu hình và state phù hợp với hạ tầng thực tế.
+After import, the plan is a critical check to confirm the configuration and state align with actual infrastructure.
 
-Chạy:
+Run:
 
 ~~~bash
 terraform plan
 ~~~
 
-Đọc từng resource và phân loại thay đổi:
+Read each resource and classify changes:
 
-| Ký hiệu thường gặp | Ý nghĩa | Câu hỏi review |
+| Common indicator | Meaning | Review question |
 |---|---|---|
-| No changes | Cấu hình khớp trạng thái Terraform quan sát được | Có đủ thuộc tính quan trọng và đúng owner không? |
-| Create | Terraform muốn tạo resource | Có phải resource đã bị bỏ sót hoặc import sai địa chỉ? |
-| Update in-place | Terraform muốn sửa thuộc tính | Thay đổi có được chủ động chấp nhận không? |
-| Destroy | Terraform muốn xóa resource | Vì sao resource không còn trong cấu hình? |
-| Replace | Terraform muốn thay resource | Có nguy cơ downtime hoặc mất dữ liệu không? |
-| Unknown | Giá trị chỉ biết sau apply | Có ảnh hưởng quyết định review không? |
+| No changes | Configuration matches the state Terraform observes | Are all critical attributes and the right owner present? |
+| Create | Terraform wants to create a resource | Was the resource missed or imported to the wrong address? |
+| Update in-place | Terraform wants to modify attributes | Is the change intentionally accepted? |
+| Destroy | Terraform wants to delete a resource | Why is the resource no longer in the configuration? |
+| Replace | Terraform wants to replace a resource | Is there a risk of downtime or data loss? |
+| Unknown | Value is only known after apply | Does it affect the review decision? |
 
-### 15.1. Plan có create sau import
+### 15.1. Plan shows create after import
 
-Nếu plan đề xuất create một resource đã tồn tại, có thể:
+If the plan proposes creating an already existing resource, possible causes include:
 
-- Resource chưa được import.
-- Import ID sai hoặc thuộc account/region khác.
-- Địa chỉ HCL không trùng địa chỉ trong state.
-- Resource type hoặc provider mapping không đúng.
-- State được đọc từ backend/workspace khác.
+- The resource has not been imported.
+- The import ID is wrong or belongs to another account/region.
+- The HCL address does not match the address in state.
+- The resource type or provider mapping is incorrect.
+- State is being read from a different backend/workspace.
 
-Dừng lại và kiểm tra địa chỉ, ID, backend và workspace. Không apply để “thử xem” vì Terraform có thể tạo thêm một đối tượng trùng lặp.
+Stop and inspect the address, ID, backend, and workspace. Do not apply to “try it out” because Terraform may create a duplicate object.
 
-### 15.2. Plan có update in-place
+### 15.2. Plan shows update in-place
 
-Một số thuộc tính thực tế khác cấu hình hoặc provider có default khác. Xác định thay đổi nào là chủ đích, thay đổi nào do thiếu argument hoặc dữ liệu inventory chưa đúng.
+Some actual attributes differ from the configuration or the provider has different defaults. Determine which changes are intentional and which stem from missing arguments or inaccurate inventory data.
 
-Nếu muốn giữ trạng thái hiện tại, cập nhật HCL bằng giá trị đã xác minh. Nếu muốn chuẩn hóa, tạo thay đổi riêng và đánh giá tác động.
+If you want to keep the current state, update HCL with the verified values. If you want to standardize, create a separate change and assess its impact.
 
-### 15.3. Plan có replacement hoặc destroy
+### 15.3. Plan shows replacement or destroy
 
-Replacement/destroy là tín hiệu cần dừng để review. Kiểm tra thuộc tính nào buộc thay thế, resource có dữ liệu hoặc dependency quan trọng không và liệu provider có thay đổi behavior giữa phiên bản hay không.
+Replacement/destroy is a signal to stop and review. Check which attribute forces replacement, whether the resource holds critical data or dependencies, and whether provider behavior changed between versions.
 
-Không apply chỉ để làm plan sạch. Mục tiêu là quản lý đúng hạ tầng với thay đổi được phê duyệt, không phải loại bỏ mọi diff bằng mọi giá.
+Do not apply just to make the plan clean. The goal is to properly manage infrastructure with approved changes, not to eliminate every diff at all costs.
 
-## 16. Quản lý thay đổi địa chỉ sau import
+## 16. Managing address changes after import
 
-Sau khi resource đã nằm trong state, đổi tên resource hoặc di chuyển module có thể làm Terraform nghĩ đó là địa chỉ cũ bị xóa và địa chỉ mới được tạo.
+Once a resource is in state, renaming the resource or moving it across modules can make Terraform think the old address was deleted and a new address was created.
 
-Có thể dùng **moved block** để mô tả chuyển địa chỉ trong cấu hình:
+You can use a **moved block** to describe address transitions in the configuration:
 
 ~~~hcl
 moved {
@@ -798,52 +798,52 @@ moved {
 }
 ~~~
 
-Terraform dùng thông tin này để chuyển địa chỉ state trong quá trình plan/apply mà không tạo lại resource, nếu thao tác di chuyển hợp lệ. Cần review plan để xác nhận Terraform nhận diện là move thay vì destroy/create.
+Terraform uses this information to transition the state address during plan/apply without recreating the resource, provided the move is valid. Review the plan to confirm Terraform recognizes it as a move rather than a destroy/create.
 
-Nếu refactor module hoặc for_each, lập danh sách địa chỉ cũ và mới, kiểm tra key ổn định và ghi lại migration. Không sửa trực tiếp JSON state bằng tay như cách đổi tên resource thông thường.
+If refactoring modules or `for_each`, list old and new addresses, verify stable keys, and record the migration. Do not manually edit state JSON as a routine way to rename resources.
 
-## 17. Những trường hợp nên hoãn import
+## 17. When to defer import
 
-Không nên tiếp tục import khi:
+Do not proceed with import when:
 
-- Resource đang trong incident hoặc thay đổi production khẩn cấp.
-- Owner chưa đồng ý nhận trách nhiệm.
-- Có pipeline khác đang quản lý cùng resource.
-- State/backend chưa được bảo vệ hoặc chưa xác định.
-- Provider import format chưa được xác minh.
-- Resource có dependency chưa hiểu.
-- Plan có replacement/destroy ngoài dự kiến.
-- Không có backup hoặc quy trình phục hồi phù hợp.
-- Resource sắp decommission hoặc được thay thế.
-- Dữ liệu inventory đã cũ hoặc không xác định được ID.
+- The resource is in an active incident or emergency production change.
+- The owner has not agreed to take responsibility.
+- Another pipeline is managing the same resource.
+- The state/backend is not yet protected or defined.
+- The provider import format has not been verified.
+- Resource dependencies are not yet understood.
+- The plan contains unexpected replacements or destroys.
+- There is no suitable backup or recovery procedure.
+- The resource is about to be decommissioned or replaced.
+- Inventory data is stale or the ID cannot be determined.
 
-Hoãn import là một quyết định quản lý phạm vi hợp lệ. Ghi rõ điều kiện còn thiếu, owner chịu trách nhiệm và thời điểm xem xét lại.
+Deferring import is a valid scope-management decision. Record the missing conditions, responsible owner, and review date.
 
-## 18. Checklist trước khi import
+## 18. Pre-import checklist
 
-Dùng checklist này cho từng nhóm resource:
+Use this checklist for each resource group:
 
-- [ ] Account/project, region và môi trường đã xác minh.
-- [ ] Resource ID được kiểm tra từ nguồn đáng tin cậy.
-- [ ] Owner kỹ thuật và nhóm chịu trách nhiệm đã xác nhận.
-- [ ] Resource chưa được quản lý bởi state khác hoặc đã có kế hoạch chuyển giao.
-- [ ] Quyết định manage/reference/exclude/investigate được ghi nhận.
-- [ ] Dependency và consumer đã được lập bản đồ.
-- [ ] Root module, backend, workspace và state location đã xác định.
-- [ ] Provider source/version và import support đã kiểm tra.
-- [ ] Import identity/ID format được xác nhận theo tài liệu provider.
-- [ ] Địa chỉ Terraform ổn định và không trùng.
-- [ ] Resource configuration mô tả thuộc tính quan trọng.
-- [ ] Baseline hiện trạng và drift đã được đánh giá.
-- [ ] Backup/state recovery và quyền truy cập đã được xác nhận.
-- [ ] Plan không có create/destroy/replacement ngoài dự kiến.
-- [ ] Owner/reviewer/approver và điều kiện dừng đã thống nhất.
-- [ ] Runbook và handoff được cập nhật sau khi tiếp nhận.
+- [ ] Account/project, region, and environment are verified.
+- [ ] Resource ID is verified from a reliable source.
+- [ ] Technical owner and responsible team are confirmed.
+- [ ] Resource is not managed by another state, or a handover plan is in place.
+- [ ] Decision (manage/reference/exclude/investigate) is recorded.
+- [ ] Dependencies and consumers are mapped.
+- [ ] Root module, backend, workspace, and state location are identified.
+- [ ] Provider source/version and import support are checked.
+- [ ] Import identity/ID format is confirmed per provider documentation.
+- [ ] Terraform address is stable and non-overlapping.
+- [ ] Resource configuration describes critical attributes.
+- [ ] Current-state baseline and drift are evaluated.
+- [ ] Backup/state recovery and access permissions are confirmed.
+- [ ] Plan contains no unexpected creates/destroys/replacements.
+- [ ] Owner/reviewer/approver and stop conditions are agreed upon.
+- [ ] Runbook and handoff are updated after onboarding.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-Trước khi đưa tài nguyên hiện có vào Terraform, hãy kiểm kê đúng account, region và môi trường; xác minh ID, owner, trạng thái và dependency. Phân loại từng resource thành nhóm Terraform quản lý, data source chỉ tham chiếu, loại khỏi phạm vi hoặc cần điều tra thêm. Không import một resource nếu ownership chưa rõ hoặc một state khác đang quản lý nó.
+Before bringing existing resources into Terraform, inventory the right account, region, and environment; verify IDs, owners, status, and dependencies. Classify each resource as Terraform-managed, data-source reference only, excluded from scope, or needing further investigation. Do not import a resource if ownership is unclear or another state is managing it.
 
-Chọn root module và state theo vòng đời, quyền truy cập và blast radius. Kiểm tra provider có hỗ trợ import, xác minh identity format, thiết kế địa chỉ ổn định và viết HCL phản ánh trạng thái mong muốn. Import bằng CLI hoặc import block đều cần review; import block có thể đưa thao tác vào quy trình plan/apply có thể kiểm soát.
+Choose root modules and states based on lifecycle, access permissions, and blast radius. Check provider import support, verify the identity format, design stable addresses, and write HCL reflecting the desired state. Both CLI import and import blocks require review; import blocks can bring the operation into a controllable plan/apply workflow.
 
-Sau import, đọc plan để phát hiện create, update, replacement hoặc destroy. Điều chỉnh cấu hình và xử lý drift theo quyết định có phê duyệt. Chỉ khi state, cấu hình, ownership và quy trình vận hành đều rõ ràng, tài nguyên mới thực sự được tiếp nhận an toàn vào Terraform.
+After importing, read the plan to detect creates, updates, replacements, or destroys. Adjust the configuration and handle drift per approved decisions. Only when state, configuration, ownership, and operational procedures are all clear is a resource truly and safely onboarded into Terraform.

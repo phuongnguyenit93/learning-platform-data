@@ -1,42 +1,42 @@
-# Các họ kho dữ liệu: khóa–giá trị, tài liệu, cột rộng và đồ thị
+# Data Store Families: Key–Value, Document, Wide-Column, and Graph
 
-## 1. Vì sao cần phân biệt các họ NoSQL?
+## 1. Why Distinguish NoSQL Families?
 
-**NoSQL** là tên gọi chung cho nhiều mô hình lưu trữ và truy vấn dữ liệu. Chúng không chia sẻ một cấu trúc dữ liệu, ngôn ngữ truy vấn hay mức bảo đảm nhất quán duy nhất. Điểm chung thường gặp là cho phép ứng dụng tổ chức dữ liệu theo nhu cầu truy cập, thay vì luôn biểu diễn mọi quan hệ bằng bảng và phép JOIN như trong cơ sở dữ liệu quan hệ.
+**NoSQL** is an umbrella term for multiple data storage and query models. They do not share a single data structure, query language, or consistency guarantee. A common trait is allowing applications to organize data around access needs, rather than always representing every relationship with tables and `JOIN` operations as in relational databases.
 
-Khi phát triển ứng dụng Java, câu hỏi nên đặt ra trước tiên là: **ứng dụng đọc, ghi và liên kết dữ liệu theo cách nào?** Bốn họ thường gặp là:
+When developing a Java application, the first question to ask is: **how does the application read, write, and relate data?** Four common families are:
 
-| Họ kho dữ liệu | Đơn vị tổ chức chính | Truy cập phù hợp | Ví dụ thường dùng |
+| Data Store Family | Primary Unit of Organization | Suitable Access Patterns | Common Example |
 | --- | --- | --- | --- |
-| **Khóa–giá trị (key–value)** | Khóa ánh xạ đến một giá trị hoặc cấu trúc dữ liệu | Đọc/ghi nhanh khi đã biết khóa; TTL; bộ đếm; trạng thái ngắn hạn | Redis |
-| **Tài liệu (document)** | Tài liệu JSON/BSON có các trường và cấu trúc lồng nhau | Tìm kiếm theo thuộc tính, lọc, cập nhật, tổng hợp dữ liệu trong một thực thể | MongoDB |
-| **Cột rộng (wide-column)** | Bảng có phân vùng và các cột được sắp xếp theo khóa gom cụm | Truy vấn số lượng lớn bản ghi theo khóa phân vùng và thứ tự đã thiết kế | Apache Cassandra |
-| **Đồ thị (graph)** | Nút, cạnh/quan hệ và thuộc tính | Đi theo liên kết nhiều bước, tìm đường, mối quan hệ và mẫu kết nối | Neo4j |
+| **Key–value** | Keys mapped to a value or data structure | Fast reads/writes when key is known; TTL; counters; short-lived state | Redis |
+| **Document** | JSON/BSON documents with fields and nested structures | Search by attributes, filtering, updating, aggregating data within an entity | MongoDB |
+| **Wide-column** | Partitioned tables with columns sorted by clustering keys | Querying large numbers of records by partition key and pre-designed order | Apache Cassandra |
+| **Graph** | Nodes, edges/relationships, and properties | Multi-hop link traversal, path finding, relationships, and connection patterns | Neo4j |
 
-Đây là cách phân loại **mô hình dữ liệu chủ đạo**, không phải ranh giới tuyệt đối: Redis còn có hash, set, sorted set; MongoDB có truy vấn đồ thị ở mức nhất định; một sản phẩm có thể hỗ trợ nhiều kiểu truy cập. Ngược lại, hai hệ cùng thuộc một họ vẫn có thể khác xa về giao dịch, độ bền và khả năng phân tán.
+This is a classification of **dominant data models**, not an absolute boundary: Redis also has hashes, sets, and sorted sets; MongoDB has graph lookup capabilities to a degree; a single product may support multiple access styles. Conversely, two systems in the same family can differ significantly in transactions, durability, and distribution capabilities.
 
-Xuyên suốt bài, xét một nền tảng thương mại điện tử cần lưu phiên đăng nhập, danh mục sản phẩm, lịch sử sự kiện truy cập và quan hệ giữa người dùng với sản phẩm.
+Throughout this lesson, consider an e-commerce platform that needs to store login sessions, a product catalog, browsing event history, and relationships between users and products.
 
-## 2. Khóa–giá trị: lấy dữ liệu qua một khóa đã biết
+## 2. Key–Value: Fetching Data via a Known Key
 
-### 2.1. Mô hình và thao tác
+### 2.1. Model and Operations
 
-Một bản ghi được nhìn như ánh xạ:
+A record is viewed as a mapping:
 
 ```text
 "session:s_42"  ->  "{userId: 'u7', role: 'buyer'}"
 "counter:sku:P9" ->  318
 ```
 
-Ứng dụng thường gọi các thao tác như `GET`, `SET`, `DEL`, `INCR` hoặc gắn thời gian sống (**TTL**). Ưu điểm là đường truy cập rõ ràng: có khóa thì lấy được dữ liệu mà không phải diễn đạt truy vấn lọc phức tạp.
+Applications typically call operations such as `GET`, `SET`, `DEL`, `INCR`, or attach a time-to-live (**TTL**). The advantage is a clear access path: once you have the key, you can retrieve the data without expressing complex filter queries.
 
-Với **Redis**, giá trị không chỉ là chuỗi: Redis hỗ trợ hash, list, set, sorted set và một số kiểu dữ liệu khác. Do đó, việc chọn kiểu dữ liệu Redis cũng ảnh hưởng đến tính nguyên tử của thao tác và chi phí truy cập.
+With **Redis**, values are not limited to strings: Redis supports hashes, lists, sets, sorted sets, and several other data types. Consequently, choosing the Redis data type also affects operation atomicity and access cost.
 
-**Tình huống phù hợp:** lưu session ngắn hạn có TTL, cache thông tin sản phẩm theo mã, giới hạn tốc độ yêu cầu theo khóa hoặc duy trì bộ đếm. **Tình huống không thuận lợi:** hỏi “tìm tất cả đơn hàng có tổng tiền trên 2 triệu và thuộc ba tỉnh” khi chỉ có các khóa rời rạc và không xây thêm chỉ mục/phương án truy vấn.
+**Suitable cases:** storing short-lived sessions with TTL, caching product details by code, rate limiting by key, or maintaining counters. **Unfavorable cases:** asking “find all orders with total over 2 million across three provinces” when you only have scattered keys and have not built additional indexes or query structures.
 
-### 2.2. Ví dụ truy cập từ Java với Redis
+### 2.2. Java Access Example with Redis
 
-Ví dụ dùng thư viện **Lettuce** (Redis client cho Java), với `sessionId` và `jsonSession` đã được tạo trước đó:
+Example using **Lettuce** (a Redis client for Java), with `sessionId` and `jsonSession` created beforehand:
 
 ```java
 RedisClient client = RedisClient.create("redis://localhost:6379");
@@ -44,34 +44,34 @@ try (StatefulRedisConnection<String, String> connection = client.connect()) {
     RedisCommands<String, String> redis = connection.sync();
 
     String key = "session:" + sessionId;
-    redis.setex(key, 1_800, jsonSession); // TTL: 30 phút
+    redis.setex(key, 1_800, jsonSession); // TTL: 30 minutes
 
     String cached = redis.get(key);
     if (cached == null) {
-        // Phiên đã hết hạn hoặc không tồn tại.
+        // Session expired or does not exist.
     }
 } finally {
     client.shutdown();
 }
 ```
 
-Đây là ví dụ API, giả định đã import các lớp Lettuce và có Redis chạy cục bộ. Trong triển khai thực tế, cần cấu hình xác thực/TLS, timeout, kết nối dùng lại và định dạng dữ liệu rõ ràng.
+This is an API example, assuming Lettuce classes are imported and Redis is running locally. In production deployments, configure authentication/TLS, timeouts, connection reuse, and clear data formats.
 
-**Điểm thiết kế quan trọng:**
+**Key design points:**
 
-- Đặt tên khóa theo namespace, ví dụ `session:{id}`, `product:{sku}`, để tránh va chạm và dễ quản trị.
-- Chọn TTL dựa trên nghiệp vụ. Dữ liệu hết hạn không nên là nguồn sự thật duy nhất của giao dịch quan trọng.
-- Dùng lệnh nguyên tử hoặc cơ chế phù hợp nếu nhiều luồng cập nhật cùng khóa; không tự triển khai `GET` rồi `SET` cho thao tác tăng đếm.
-- Xác định chiến lược cache miss, xóa cache và dữ liệu cũ (*stale data*).
-- Redis có các cơ chế lưu bền như RDB/AOF, nhưng khả năng khôi phục dữ liệu phụ thuộc vào cấu hình và tình huống lỗi; không mặc định rằng mọi lần ghi đều đã được lưu an toàn xuống đĩa.
+- Namespace key names, e.g. `session:{id}`, `product:{sku}`, to avoid collisions and ease administration.
+- Choose TTL based on business rules. Expiring data should not be the sole source of truth for critical transactions.
+- Use atomic commands or appropriate mechanisms if multiple threads update the same key; do not implement `GET` then `SET` manually for incrementing counters.
+- Define strategies for cache misses, cache deletion, and *stale data*.
+- Redis has persistence mechanisms like RDB/AOF, but data recovery capabilities depend on configuration and failure scenarios; do not assume every write has been safely flushed to disk.
 
-## 3. Tài liệu: gom dữ liệu đi cùng nhau thành một thực thể
+## 3. Document: Grouping Co-Accessed Data into One Entity
 
-### 3.1. Mô hình tài liệu
+### 3.1. Document Model
 
-Kho tài liệu lưu bản ghi dưới dạng đối tượng gồm các trường, mảng và đối tượng lồng nhau. Trong **MongoDB**, định dạng lưu trữ là BSON; Java có thể thao tác thông qua các lớp của MongoDB Java Driver.
+Document stores save records as objects consisting of fields, arrays, and nested objects. In **MongoDB**, the storage format is BSON; Java can interact with it through MongoDB Java Driver classes.
 
-Ví dụ sản phẩm có thuộc tính biến thiên theo loại:
+Example product with attributes varying by category:
 
 ```json
 {
@@ -87,16 +87,16 @@ Ví dụ sản phẩm có thuộc tính biến thiên theo loại:
 }
 ```
 
-Tài liệu cho phép truy vấn theo `category`, `price`, `attributes.color` và kết hợp điều kiện. Các tài liệu trong cùng một collection có thể khác nhau về các trường, nhưng ứng dụng **vẫn phải có quy ước schema**, xác thực dữ liệu và chiến lược nâng phiên bản.
+Documents allow querying by `category`, `price`, `attributes.color`, and combining conditions. Documents in the same collection can differ in fields, yet the application **must still maintain schema conventions**, data validation, and a versioning strategy.
 
-**Nhúng (*embed*) hay tham chiếu (*reference*)?**
+**Embed or reference?**
 
-- **Nhúng** các phần tử nhỏ thường được đọc/cập nhật cùng thực thể, ví dụ thông số sản phẩm hoặc một danh sách thuộc tính có kích thước giới hạn. Nhúng có thể giảm số lần truy vấn và giúp cập nhật nhiều trường trong cùng một tài liệu một cách nguyên tử.
-- **Tham chiếu** những thực thể có vòng đời riêng, được dùng chung, hoặc tập con có thể tăng không giới hạn, ví dụ khách hàng và toàn bộ lịch sử đơn hàng của họ. Nhúng mảng tăng mãi có thể khiến tài liệu phình to và làm cập nhật tốn kém.
+- **Embed** small elements commonly read/updated with the entity, such as product specs or a bounded list of attributes. Embedding can reduce query counts and allow atomic updates across multiple fields in the same document.
+- **Reference** entities with independent lifecycles, shared across records, or subsets that can grow unboundedly, such as a customer and their entire order history. Embedding an endlessly growing array bloats documents and makes updates costly.
 
-### 3.2. Ví dụ Java với MongoDB
+### 3.2. Java Example with MongoDB
 
-Ví dụ dùng **MongoDB Java Sync Driver** và biến `mongoUri` được cấu hình bên ngoài ứng dụng:
+Example using **MongoDB Java Sync Driver** and an externally configured `mongoUri` variable:
 
 ```java
 try (MongoClient client = MongoClients.create(mongoUri)) {
@@ -115,24 +115,24 @@ try (MongoClient client = MongoClients.create(mongoUri)) {
 }
 ```
 
-Vì truy vấn thường lọc theo `sku`, có thể tạo **unique index** cho trường này; nếu thường lọc theo `category` và sắp xếp theo `price`, hãy đánh giá chỉ mục ghép theo đúng hình dạng truy vấn. Chỉ mục giúp đọc nhanh hơn nhưng tăng chi phí ghi, dung lượng và công bảo trì. Nên kiểm tra kế hoạch truy vấn bằng `explain` trên dữ liệu đại diện.
+Since queries commonly filter by `sku`, a **unique index** can be created on this field; if you frequently filter by `category` and sort by `price`, evaluate a compound index matching the exact query shape. Indexes speed up reads but increase write cost, storage size, and maintenance overhead. Verify query plans using `explain` on representative data.
 
-**Ranh giới giao dịch:** MongoDB bảo đảm tính nguyên tử cho thay đổi **trong một tài liệu**. MongoDB cũng hỗ trợ giao dịch nhiều tài liệu khi môi trường triển khai đáp ứng điều kiện, nhưng giao dịch rộng làm tăng chi phí và cần xử lý lỗi/đọc lại hợp lý. Đây là lý do thiết kế tài liệu theo các thay đổi thường phải xảy ra cùng nhau.
+**Transaction boundaries:** MongoDB guarantees atomicity for changes **within a single document**. MongoDB also supports multi-document transactions when the deployment environment meets requirements, but wide transactions increase cost and require proper error handling and retry logic. This is why documents are designed around changes that typically occur together.
 
-**Phù hợp** khi dữ liệu có cấu trúc phân cấp, tương đối tự chứa, cần lọc theo nhiều thuộc tính. **Cần cân nhắc** khi quan hệ chéo giữa nhiều thực thể hoặc các phép JOIN phức tạp là trọng tâm của hệ thống.
+**Suitable** when data is hierarchical, relatively self-contained, and needs filtering across multiple attributes. **Requires careful evaluation** when cross-entity relationships or complex JOINs are central to the system.
 
-## 4. Cột rộng: thiết kế bảng từ truy vấn và khóa phân vùng
+## 4. Wide-Column: Designing Tables from Queries and Partition Keys
 
-### 4.1. Không nhầm với cơ sở dữ liệu phân tích dạng cột
+### 4.1. Do Not Confuse with Columnar Analytical Databases
 
-Họ **wide-column** như **Apache Cassandra** thường được dùng cho dữ liệu ghi nhiều, có thể phân tán trên nhiều nút. Cassandra biểu diễn dữ liệu dưới dạng bảng với khóa chính gồm:
+The **wide-column** family such as **Apache Cassandra** is commonly used for write-heavy workloads distributed across many nodes. Cassandra represents data as tables with a primary key consisting of:
 
-- **Partition key (khóa phân vùng):** quyết định các hàng thuộc cùng phân vùng và vị trí dữ liệu được phân phối.
-- **Clustering columns (cột gom cụm):** xác định thứ tự các hàng **bên trong** một phân vùng.
+- **Partition key:** determines which rows belong to the same partition and where data is distributed.
+- **Clustering columns:** determine the sort order of rows **inside** a partition.
 
-Tên gọi “cột rộng” **không đồng nghĩa** với cơ sở dữ liệu phân tích lưu theo cột như ClickHouse hoặc định dạng Parquet. Cassandra chú trọng đường truy cập theo khóa phân vùng và các hàng có thứ tự trong phân vùng.
+The name “wide-column” is **not synonymous** with columnar analytical databases like ClickHouse or formats like Parquet. Cassandra focuses on partition-key access paths and ordered rows within a partition.
 
-Giả sử cần hiển thị 100 sự kiện gần nhất của từng thiết bị theo từng ngày. Thiết kế một bảng theo chính câu hỏi đó:
+Suppose we need to display the 100 most recent events for each device on each day. Design a table directly around that question:
 
 ```sql
 CREATE TABLE events_by_device_day (
@@ -153,7 +153,7 @@ CREATE TABLE events_by_device_day (
 );
 ```
 
-Khi biết `tenant_id`, `device_id` và `event_day`, hệ thống đọc được một phân vùng và lấy các sự kiện mới nhất theo thứ tự đã thiết kế:
+When `tenant_id`, `device_id`, and `event_day` are known, the system reads a single partition and fetches the latest events in the pre-designed order:
 
 ```sql
 SELECT event_time, event_type
@@ -164,11 +164,11 @@ WHERE tenant_id = 't1'
 LIMIT 100;
 ```
 
-Không nên coi bảng này như bảng SQL tổng quát để tùy ý lọc theo `event_type` trên toàn cụm. Muốn phục vụ một mẫu truy vấn khác, có thể phải thêm bảng phục vụ truy vấn đó và chấp nhận dữ liệu được nhân bản có kiểm soát.
+Do not treat this table like a general SQL table to filter arbitrarily by `event_type` across the entire cluster. To serve a different query pattern, you may need an additional query-specific table and accept controlled data duplication.
 
-### 4.2. Ví dụ Java với Cassandra
+### 4.2. Java Example with Cassandra
 
-Ví dụ dùng **DataStax/Apache Cassandra Java Driver 4.x**; phiên làm việc nhận cấu hình kết nối và keyspace từ môi trường:
+Example using **DataStax/Apache Cassandra Java Driver 4.x**; the session receives connection and keyspace configuration from the environment:
 
 ```java
 try (CqlSession session = CqlSession.builder().build()) {
@@ -191,25 +191,25 @@ try (CqlSession session = CqlSession.builder().build()) {
 }
 ```
 
-**Các lưu ý kiến trúc:**
+**Architectural notes:**
 
-- Chọn partition key đủ phân tán để tránh **hot partition**, đồng thời giới hạn kích thước phân vùng (ví dụ chia theo ngày).
-- Dữ liệu thường được **phi chuẩn hóa** thành các bảng phục vụ từng truy vấn. Ứng dụng phải chịu trách nhiệm về quy trình ghi và cập nhật nhiều bản sao logic.
-- Cassandra có **tunable consistency**: mức đọc/ghi như `ONE` hoặc `QUORUM` là lựa chọn theo yêu cầu và cấu hình; không có một mức nhất quán mặc định đúng cho mọi tình huống.
-- Ghi thông thường mang tính *upsert*; thao tác có điều kiện như `IF NOT EXISTS` dùng cơ chế riêng và có chi phí khác. TTL và xóa dữ liệu có thể tạo **tombstone**, ảnh hưởng đến truy vấn và nén dữ liệu.
-- Thứ tự toàn cục giữa mọi phân vùng, giao dịch nhiều thực thể và lọc tự do là những yêu cầu cần đánh giá kỹ trước khi chọn Cassandra.
+- Choose a partition key that distributes well to avoid **hot partitions**, while bounding partition size (e.g., splitting by day).
+- Data is commonly **denormalized** into tables serving individual queries. The application is responsible for writing and updating multiple logical copies.
+- Cassandra offers **tunable consistency**: read/write levels like `ONE` or `QUORUM` are chosen based on requirements and configuration; there is no single default consistency level that fits all situations.
+- Normal writes act as *upserts*; conditional operations like `IF NOT EXISTS` use a separate mechanism with different costs. TTLs and deletes can create **tombstones**, impacting queries and compaction.
+- Global ordering across all partitions, multi-entity transactions, and ad-hoc filtering are requirements that must be carefully evaluated before choosing Cassandra.
 
-## 5. Đồ thị: biểu diễn quan hệ thành đối tượng truy vấn
+## 5. Graph: Representing Relationships as First-Class Query Targets
 
-### 5.1. Nút, quan hệ và hành trình truy vấn
+### 5.1. Nodes, Relationships, and Query Traversal
 
-Trong cơ sở dữ liệu **đồ thị thuộc tính** (*property graph*), dữ liệu gồm:
+In a **property graph** database, data consists of:
 
-- **Node:** thực thể, ví dụ `User`, `Product`.
-- **Relationship:** liên kết có hướng và loại, ví dụ `FOLLOWS`, `VIEWED`.
-- **Property:** thuộc tính gắn với nút hoặc quan hệ, ví dụ `userId`, `viewedAt`.
+- **Node:** an entity, e.g., `User`, `Product`.
+- **Relationship:** a directed and typed link, e.g., `FOLLOWS`, `VIEWED`.
+- **Property:** attributes attached to nodes or relationships, e.g., `userId`, `viewedAt`.
 
-Một đồ thị nhỏ có thể biểu diễn như sau:
+A small graph can be represented as follows:
 
 ```mermaid
 graph LR
@@ -219,7 +219,7 @@ graph LR
     C -->|VIEWED| P
 ```
 
-Bài toán “người dùng nào được bạn của tôi theo dõi nhưng tôi chưa theo dõi?” sẽ phù hợp với thao tác đi theo các cạnh. Ví dụ truy vấn **Cypher** trong Neo4j:
+The question “which users are followed by my friends whom I do not yet follow?” fits traversing along edges. Example **Cypher** query in Neo4j:
 
 ```cypher
 MATCH (me:User {id: $userId})-[:FOLLOWS]->(friend:User)
@@ -232,16 +232,16 @@ ORDER BY mutualFriends DESC
 LIMIT 10;
 ```
 
-Truy vấn này thể hiện đường đi hai bước và tính số bạn chung. Để truy vấn xuất phát hiệu quả, nên có ràng buộc duy nhất hoặc chỉ mục phù hợp trên `User.id`, chẳng hạn:
+This query expresses a two-hop path and counts mutual friends. For efficient query starting points, there should be a uniqueness constraint or appropriate index on `User.id`, for instance:
 
 ```cypher
 CREATE CONSTRAINT user_id_unique IF NOT EXISTS
 FOR (u:User) REQUIRE u.id IS UNIQUE;
 ```
 
-### 5.2. Ví dụ Java với Neo4j
+### 5.2. Java Example with Neo4j
 
-Ví dụ dùng **Neo4j Java Driver**, truyền tham số vào truy vấn để tránh nối chuỗi trực tiếp:
+Example using **Neo4j Java Driver**, passing parameters into the query to avoid direct string concatenation:
 
 ```java
 try (Driver driver = GraphDatabase.driver(
@@ -260,34 +260,34 @@ try (Driver driver = GraphDatabase.driver(
 }
 ```
 
-Neo4j hỗ trợ giao dịch ACID trong phạm vi hệ thống của nó. Tuy vậy, nhiều quan hệ trên một nút có thể làm truy vấn trở nên đắt, và việc mở rộng đồ thị phân tán phức tạp hơn nhiều loại truy cập theo khóa. Cần đo số cạnh phải duyệt, độ sâu và độ chọn lọc của các nút bắt đầu.
+Neo4j supports ACID transactions within its system scope. However, many relationships on a single node can make queries expensive, and scaling distributed graphs is more complex than many key-based access patterns. You should measure the number of edges traversed, traversal depth, and selectivity of starting nodes.
 
-**Phù hợp** cho mạng xã hội, phát hiện gian lận theo mạng liên kết, phân quyền theo quan hệ, tri thức liên kết, đường đi và đề xuất dựa trên kết nối. **Không nhất thiết phù hợp** nếu toàn bộ nghiệp vụ chỉ là đọc một bản ghi độc lập theo mã.
+**Suitable** for social networks, link-based fraud detection, relationship-based authorization, knowledge graphs, pathfinding, and connection-based recommendations. **Not necessarily suitable** if the entire workload is simply reading independent records by ID.
 
-## 6. So sánh theo yêu cầu thật của ứng dụng
+## 6. Comparing Against Real Application Requirements
 
-| Câu hỏi của ứng dụng | Họ nên xem xét đầu tiên | Lý do | Điều cần thử nghiệm |
+| Application Question | Family to Consider First | Reason | Things to Test |
 | --- | --- | --- | --- |
-| “Lấy session theo token; tự hết hạn sau 30 phút?” | Khóa–giá trị | Biết khóa, cần TTL và truy cập nhanh | Mất cache, chính sách hết hạn, dung lượng |
-| “Tìm sản phẩm theo danh mục, giá, thuộc tính tùy biến?” | Tài liệu | Lọc theo trường, dữ liệu phân cấp | Chỉ mục, kích thước tài liệu, cập nhật |
-| “Lấy 100 sự kiện gần nhất của thiết bị trong ngày?” | Cột rộng | Phân vùng theo thiết bị/ngày, thứ tự theo thời gian | Hot partition, phân bố ghi, mức nhất quán |
-| “Tìm gợi ý bạn bè qua hai hoặc ba bước quan hệ?” | Đồ thị | Duyệt liên kết là trọng tâm | Độ sâu duyệt, nút có bậc lớn, chỉ mục điểm bắt đầu |
+| “Get session by token; auto-expire after 30 minutes?” | Key–value | Known key, needs TTL and fast access | Cache loss, eviction/expiration policy, memory capacity |
+| “Find products by category, price, and custom attributes?” | Document | Attribute filtering, hierarchical data | Indexes, document size, updates |
+| “Get the 100 latest events for a device on a given day?” | Wide-column | Partitioned by device/day, ordered by time | Hot partitions, write distribution, consistency level |
+| “Find friend suggestions across two or three hops?” | Graph | Link traversal is central | Traversal depth, high-degree nodes, starting-node index |
 
-Bảng trên là **gợi ý theo mẫu truy cập**, không phải quy tắc bắt buộc. Một RDBMS có thể đáp ứng tốt một số tình huống; một hệ NoSQL cũng có thể đảm nhiệm nhiều mẫu truy vấn. Quyết định cuối cùng cần dựa trên truy vấn thực tế, tải, yêu cầu độ trễ, tính nhất quán, chi phí và năng lực vận hành.
+The table above provides **access-pattern suggestions**, not mandatory rules. An RDBMS may handle some scenarios well; a single NoSQL system may also cover multiple query patterns. The final decision must rely on actual queries, load, latency requirements, consistency, cost, and operational capability.
 
-### Đặt câu hỏi đúng khi lựa chọn
+### Asking the Right Questions When Choosing
 
-1. **Đọc/ghi theo gì?** Khóa đơn, thuộc tính, phân vùng theo thời gian hay nhiều bước quan hệ?
-2. **Đơn vị cập nhật nhất quán là gì?** Một khóa, một tài liệu, một phân vùng hay nhiều thực thể liên quan?
-3. **Quy mô tăng ở chiều nào?** Số khóa, kích thước tài liệu, số hàng trong phân vùng hay số cạnh trên một nút?
-4. **Mất dữ liệu hoặc đọc dữ liệu cũ gây hậu quả gì?** Từ đó chọn cơ chế ghi bền, sao chép, mức nhất quán và phương án khôi phục.
-5. **Ứng dụng Java và đội vận hành có đáp ứng được không?** Đánh giá driver, mô hình kết nối, quan sát hiệu năng, backup, migration và chi phí.
+1. **Read/write by what?** Single key, attributes, time-based partition, or multi-hop relationships?
+2. **What is the consistent update unit?** One key, one document, one partition, or multiple related entities?
+3. **In which dimension does scale grow?** Number of keys, document size, rows per partition, or edges per node?
+4. **What are the consequences of data loss or stale reads?** Use that to choose durability, replication, consistency level, and recovery plan.
+5. **Can the Java application and ops team support it?** Evaluate driver, connection model, performance observability, backups, migrations, and cost.
 
-Không suy ra bảo đảm giao dịch chỉ từ nhãn “NoSQL”. Redis có thao tác lệnh nguyên tử nhưng độ bền và giao dịch không giống MongoDB; MongoDB có tính nguyên tử theo tài liệu và có giao dịch nhiều tài liệu; Cassandra cho phép chọn mức nhất quán theo thao tác với giới hạn riêng; Neo4j hỗ trợ giao dịch ACID. **Cần đọc cam kết cụ thể của sản phẩm, phiên bản, topology và cấu hình đang sử dụng.**
+Do not deduce transaction guarantees solely from the “NoSQL” label. Redis has atomic command operations, yet its durability and transactions differ from MongoDB; MongoDB has document-level atomicity and multi-document transactions; Cassandra allows per-operation consistency levels with specific limits; Neo4j supports ACID transactions. **Always verify the concrete guarantees of the product, version, topology, and configuration in use.**
 
-## 7. Ghép các họ trong một hệ thống Java
+## 7. Combining Families in One Java System
 
-Một ứng dụng không nhất thiết phải chọn duy nhất một kiểu lưu trữ. Ví dụ:
+An application does not have to choose only one storage type. For example:
 
 ```mermaid
 flowchart LR
@@ -297,40 +297,40 @@ flowchart LR
     App --> Neo4j["Neo4j\nuser-product graph"]
 ```
 
-Cách này chỉ có lợi khi mỗi kho giải quyết được một mẫu truy cập rõ ràng. Đổi lại, ứng dụng phải quản lý nhiều driver, vận hành nhiều cụm và giải quyết dữ liệu trùng lặp.
+This approach only pays off when each store solves a distinct access pattern. In return, the application must manage multiple drivers, operate multiple clusters, and handle duplicated data.
 
-**Các nguyên tắc triển khai từ Java:**
+**Java implementation principles:**
 
-- **Đặt ranh giới repository/service theo nghiệp vụ.** Ví dụ `SessionStore`, `ProductCatalogRepository`, `ActivityEventRepository` và `RecommendationGraphRepository`; tránh cho controller phụ thuộc trực tiếp vào API riêng của từng driver.
-- **Dùng kết nối có vòng đời hợp lý.** Tái sử dụng client, driver hoặc session theo khuyến nghị của thư viện; đặt timeout, giới hạn số yêu cầu đang chờ và đóng tài nguyên khi ứng dụng dừng.
-- **Đảm bảo ghi có thể thử lại an toàn.** Mất kết nối sau khi gửi lệnh không có nghĩa là lệnh chưa được thực hiện. Dùng ID nghiệp vụ, điều kiện ghi hoặc thao tác idempotent; chỉ retry khi biết thao tác và loại lỗi cho phép.
-- **Truy vấn có tham số và có giới hạn.** Tránh dựng truy vấn từ chuỗi đầu vào; giới hạn trang kết quả, độ sâu đồ thị và số bản ghi trả về.
-- **Xử lý dữ liệu qua nhiều kho theo cơ chế rõ ràng.** Nếu sản phẩm được lưu trong MongoDB còn quan hệ gợi ý được cập nhật ở Neo4j, hai lần ghi không tự động tạo thành một giao dịch chung. Có thể dùng sự kiện, outbox, consumer idempotent và đối soát để chấp nhận nhất quán cuối cùng khi nghiệp vụ cho phép.
-- **Đo hiệu năng theo mẫu truy cập.** Theo dõi p95/p99 latency, số timeout, retry, hit rate của cache, kích thước partition, mức sử dụng chỉ mục và số cạnh duyệt. Kiểm thử bằng phân bố dữ liệu gần với thực tế, không chỉ vài bản ghi mẫu.
-- **Quản lý schema và migration.** Kể cả kho tài liệu “schema linh hoạt”, Java vẫn cần validate dữ liệu, phiên bản payload và xử lý bản ghi cũ.
+- **Define repository/service boundaries by business domain.** For example, `SessionStore`, `ProductCatalogRepository`, `ActivityEventRepository`, and `RecommendationGraphRepository`; avoid letting controllers depend directly on individual driver APIs.
+- **Manage connections with proper lifecycles.** Reuse clients, drivers, or sessions per library recommendations; set timeouts, bound pending requests, and close resources on application shutdown.
+- **Ensure writes can be retried safely.** Losing a connection after sending a command does not mean the command was not executed. Use business IDs, conditional writes, or idempotent operations; retry only when the operation and error type permit.
+- **Parameterize and bound queries.** Avoid building queries by concatenating input strings; bound result pages, graph depth, and returned record counts.
+- **Handle cross-store data with explicit mechanisms.** If products are stored in MongoDB while recommendation edges are updated in Neo4j, two writes do not automatically form a single transaction. Use events, outbox, idempotent consumers, and reconciliation to accept eventual consistency where the business allows.
+- **Measure performance by access pattern.** Track p95/p99 latency, timeout counts, retries, cache hit rate, partition sizes, index usage, and traversed edge counts. Test with data distributions close to production, not just a few sample records.
+- **Manage schemas and migrations.** Even for “schema-flexible” document stores, Java still needs data validation, payload versioning, and handling for legacy records.
 
-Ví dụ quy trình khi khách mở trang sản phẩm: API đọc cache trong Redis; nếu trượt cache, đọc MongoDB rồi cập nhật Redis với TTL; ghi sự kiện xem sản phẩm sang luồng sự kiện cho Cassandra và Neo4j. Việc hiển thị thông tin sản phẩm không nên phụ thuộc vào việc mọi hệ thống phân tích/gợi ý đã nhận sự kiện tức thì.
+Example flow when a customer opens a product page: the API reads the cache in Redis; on a cache miss, it reads MongoDB and updates Redis with a TTL; it emits a product-view event to the event stream for Cassandra and Neo4j. Displaying product details should not depend on every analytics/recommendation system receiving the event instantaneously.
 
-## 8. Bài tập vận dụng
+## 8. Applied Exercise
 
-Một dịch vụ giao hàng có ba API:
+A delivery service has three APIs:
 
-1. `GET /devices/{id}/events?day=...`: trả tối đa 50 sự kiện mới nhất.
-2. `GET /packages/{id}`: trả trạng thái kiện hàng, người nhận và danh sách mốc vận chuyển có giới hạn.
-3. `GET /users/{id}/network`: trả các đầu mối liên hệ nằm trong hai bước kết nối.
+1. `GET /devices/{id}/events?day=...`: returns up to 50 latest events.
+2. `GET /packages/{id}`: returns package status, recipient, and a bounded list of shipping milestones.
+3. `GET /users/{id}/network`: returns contacts within two connection hops.
 
-Hãy phác thảo cách tổ chức dữ liệu trước khi chọn sản phẩm:
+Sketch the data organization before choosing products:
 
-- **API 1:** bảng wide-column phân vùng theo thiết bị/ngày và sắp xếp theo thời gian; cân nhắc nếu một thiết bị tạo quá nhiều sự kiện trong một ngày thì chia phân vùng nhỏ hơn.
-- **API 2:** tài liệu chứa trạng thái và thông tin cơ bản của kiện hàng; nhúng các mốc có giới hạn hoặc tham chiếu sang dữ liệu sự kiện nếu lịch sử phát triển không giới hạn.
-- **API 3:** đồ thị `User -[:KNOWS]-> User`, truy vấn theo đường đi hai bước và chỉ mục trên mã người dùng.
+- **API 1:** a wide-column table partitioned by device/day and sorted by time; consider splitting into smaller partitions if a single device emits too many events in one day.
+- **API 2:** a document holding status and basic package info; embed bounded milestones or reference an event store if history grows unboundedly.
+- **API 3:** a graph `User -[:KNOWS]-> User`, querying along a two-hop path with an index on user ID.
 
-Nếu thêm yêu cầu “tra trạng thái đăng nhập theo session token với TTL”, kho khóa–giá trị trở thành ứng viên tự nhiên. Với mỗi lựa chọn, hãy ghi rõ **truy vấn chính, khóa/chỉ mục, đơn vị cập nhật, yêu cầu nhất quán và tình huống lỗi**. Chính năm yếu tố đó quyết định mô hình có phục vụ được ứng dụng hay không.
+If you add a requirement to “look up login status by session token with TTL”, a key–value store becomes a natural candidate. For each choice, write down the **primary query, key/index, update unit, consistency requirement, and failure scenario**. Those five factors determine whether the model can serve the application.
 
-## 9. Ghi nhớ
+## 9. Takeaways
 
-- **Key–value:** nghĩ theo “đã biết khóa thì đọc/ghi gì”, đặc biệt hữu ích cho cache, session, TTL và bộ đếm.
-- **Document:** nghĩ theo “những trường nào thuộc cùng một thực thể, được đọc và cập nhật cùng nhau”.
-- **Wide-column:** nghĩ theo “truy vấn bắt đầu từ partition key nào và cần sắp xếp các hàng ra sao”.
-- **Graph:** nghĩ theo “cần đi qua những quan hệ nào và bao nhiêu bước”.
-- **Trong Java:** driver chỉ là công cụ; thiết kế khóa, truy vấn, chỉ mục, nhất quán, giới hạn tải và xử lý lỗi mới quyết định giải pháp hoạt động bền vững.
+- **Key–value:** think in terms of “given a known key, what do we read/write?”, especially useful for caches, sessions, TTL, and counters.
+- **Document:** think in terms of “which fields belong to the same entity and are read and updated together”.
+- **Wide-column:** think in terms of “which partition key the query starts from and how rows should be sorted”.
+- **Graph:** think in terms of “which relationships need to be traversed and across how many hops”.
+- **In Java:** the driver is only a tool; designing keys, queries, indexes, consistency, load limits, and error handling is what determines whether the solution operates sustainably.

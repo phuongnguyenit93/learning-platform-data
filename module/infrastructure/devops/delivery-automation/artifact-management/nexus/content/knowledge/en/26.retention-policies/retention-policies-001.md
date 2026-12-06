@@ -1,242 +1,242 @@
-# Phân loại dữ liệu cần giữ lâu và dữ liệu có thể dọn
+# Classifying Data to Retain Long-Term vs. Data Safe to Clean Up
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Nexus Repository lưu nhiều loại dữ liệu với giá trị và vòng đời rất khác nhau. Một release production đang được triển khai, một snapshot build mỗi ngày, cache dependency từ upstream, image Docker cũ, SBOM phục vụ kiểm toán và file upload dở dang không nên có cùng thời hạn lưu giữ. Nếu giữ tất cả vô hạn, Blob Store và database tăng liên tục, backup/restore chậm, chi phí tăng và component dễ bị lãng quên tiếp tục được consumer sử dụng. Nếu dọn quá sớm, đội phát triển có thể mất khả năng tái dựng bản phát hành, điều tra sự cố hoặc đáp ứng yêu cầu kiểm toán.
+Nexus Repository stores many types of data with very different values and lifecycles. A deployed production release, a daily snapshot build, an upstream dependency cache, an old Docker image, an SBOM for auditing, and an incomplete upload file should not have the same retention period. If everything is kept indefinitely, the Blob Store and database grow continuously, backup/restore slows down, costs increase, and forgotten components continue to be used by consumers. If cleaned up too early, development teams may lose the ability to rebuild releases, investigate incidents, or meet audit requirements.
 
-Retention policy phải phân loại theo **mục đích, mức độ quan trọng, mức sử dụng, khả năng tái tạo và nghĩa vụ pháp lý**. Nexus Cleanup Policies giúp xác định component nào đủ điều kiện bị dọn; task cleanup thực hiện soft-delete và task compact blob store mới thu hồi dung lượng vật lý. Chính sách cần được thiết kế cùng repository lifecycle, backup, quyền truy cập, release process và yêu cầu audit.
+A retention policy must classify data by **purpose, criticality, usage level, reproducibility, and legal obligations**. Nexus Cleanup Policies identify which components qualify for cleanup; the cleanup task performs a soft delete, and the compact blob store task is what reclaims physical storage. Policies must be designed alongside the repository lifecycle, backups, access permissions, release processes, and audit requirements.
 
-Bài thuộc chương **Chính sách lưu giữ** trong module vận hành Sonatype Nexus Repository để quản lý và phân phối artifact qua build/release. Sau bài học, bạn có thể:
+This lesson belongs to the **Retention Policies** chapter in the Sonatype Nexus Repository operations module for managing and distributing artifacts across build/release pipelines. After this lesson, you will be able to:
 
-- Phân loại dữ liệu cần giữ lâu, dữ liệu ngắn hạn và cache có thể tái tạo.
-- Phân biệt component, asset, blob, metadata và task cleanup trong Nexus.
-- Chọn Component Age, Component Usage, Release Type, Asset Name Matcher và Retain Select Versions đúng mục tiêu.
-- Hiểu các điều kiện cleanup được kết hợp và các giới hạn theo format/edition/version.
-- Tạo và gắn Cleanup Policy cho hosted/proxy repository.
-- Preview kết quả, đánh giá false positive và triển khai theo giai đoạn.
-- Phân biệt soft-delete với compact blob store và dung lượng hiển thị.
-- Thiết kế Docker cleanup nhiều bước để tránh xóa nhầm image/layer còn dùng.
-- Lập retention matrix theo lifecycle, audit, SBOM/provenance và legal hold.
-- Bảo vệ release, rollback candidate và component đang được consumer sử dụng.
-- Theo dõi task, dung lượng Blob Store, database, log và xử lý sự cố.
-- Xây quy trình backup, restore, exception và review retention định kỳ.
+- Classify long-term retention data, short-term data, and reproducible caches.
+- Distinguish between component, asset, blob, metadata, and cleanup tasks in Nexus.
+- Choose Component Age, Component Usage, Release Type, Asset Name Matcher, and Retain Select Versions appropriately for your goals.
+- Understand how cleanup conditions are combined and the limitations by format/edition/version.
+- Create and assign a Cleanup Policy to hosted/proxy repositories.
+- Preview results, evaluate false positives, and roll out in phases.
+- Distinguish soft delete from compact blob store and displayed storage capacity.
+- Design multi-step Docker cleanup to avoid accidentally deleting images/layers still in use.
+- Build a retention matrix by lifecycle, audit, SBOM/provenance, and legal hold.
+- Protect releases, rollback candidates, and components actively used by consumers.
+- Monitor tasks, Blob Store capacity, database, logs, and troubleshoot issues.
+- Establish backup, restore, exception, and periodic retention review processes.
 
-> **Phạm vi:** Sonatype Nexus Repository 3.x, Cleanup Policies và maintenance tasks. UI, tiêu chí theo format, endpoint/API, task schedule và entitlement thay đổi theo edition/version. Các thời hạn trong bài là ví dụ để thiết kế policy, không phải thời hạn bắt buộc cho mọi tổ chức. Kiểm tra đúng Cleanup Criteria của Nexus instance trước khi gắn policy production. Không coi Cleanup Policy là thay thế backup, legal hold hoặc quy trình quản lý vulnerability.
+> **Scope:** Sonatype Nexus Repository 3.x, Cleanup Policies, and maintenance tasks. UI, criteria by format, endpoints/APIs, task schedules, and entitlements vary by edition/version. Retention periods in this lesson are examples for policy design, not mandatory durations for every organization. Verify the exact Cleanup Criteria of your Nexus instance before attaching a policy in production. Do not treat a Cleanup Policy as a replacement for backups, legal holds, or vulnerability management processes.
 
-## 1. Retention là quyết định vòng đời, không chỉ là xóa file cũ
+## 1. Retention Is a Lifecycle Decision, Not Just Deleting Old Files
 
-Retention policy trả lời ba câu hỏi:
+A retention policy answers three questions:
 
-1. **Cần giữ gì?** Artifact release, build candidate, proxy cache, test evidence, SBOM, signature, provenance, installer, metadata hoặc file upload dở.
-2. **Giữ bao lâu và theo điều kiện nào?** Theo version, tuổi, lần tải cuối, loại release, số version gần nhất, quy định audit hoặc trạng thái đang deploy.
-3. **Khi hết hạn thì làm gì?** Soft-delete, quarantine, archive, xin phê duyệt, compact blob hoặc giữ vĩnh viễn.
+1. **What needs to be kept?** Release artifacts, build candidates, proxy caches, test evidence, SBOMs, signatures, provenance, installers, metadata, or incomplete upload files.
+2. **How long and under what conditions?** By version, age, last download, release type, number of most recent versions, audit regulations, or active deployment status.
+3. **What happens upon expiration?** Soft delete, quarantine, archive, request approval, compact blobs, or retain permanently.
 
-Không thể dùng một ngưỡng ngày cho mọi repository. Release production có thể cần giữ nhiều năm; build PR có thể chỉ cần vài ngày; proxy cache không còn được dùng có thể dọn sau một khoảng không hoạt động; SBOM và provenance cần theo vòng đời release để điều tra khi có vulnerability mới.
+A single day threshold cannot be used for every repository. Production releases may need to be kept for years; PR builds may only need a few days; unused proxy caches can be cleaned up after a period of inactivity; SBOMs and provenance need to follow the release lifecycle for investigating newly discovered vulnerabilities.
 
-### 1.1. Hậu quả của giữ vô hạn
+### 1.1. Consequences of Retaining Indefinitely
 
-- Blob Store tăng nhanh và có thể hết dung lượng.
-- Component database và index lớn hơn, làm search/browse/maintenance tốn tài nguyên.
-- Backup kéo dài, tăng storage và chi phí truyền dữ liệu.
-- Developer có thể cài nhầm version cũ hoặc component có lỗ hổng đã biết.
-- Dữ liệu không còn owner nhưng vẫn tồn tại, khó phân loại và audit.
+- The Blob Store grows rapidly and may run out of space.
+- The component database and indexes become larger, consuming more resources for search/browse/maintenance.
+- Backups take longer, increasing storage and data transfer costs.
+- Developers may accidentally install old versions or components with known vulnerabilities.
+- Unowned data persists, making classification and auditing difficult.
 
-Sonatype khuyến nghị đặt cleanup policy cho repository đang nhận component; cân bằng tốc độ ingest và tốc độ dọn, dọn development nhanh hơn production, và dùng usage/last-download để loại proxy component không còn được sử dụng. (https://help.sonatype.com/en/administration-best-practices.html)
+Sonatype recommends setting cleanup policies for repositories receiving components; balancing ingest rate and cleanup rate, cleaning development faster than production, and using usage/last-download to remove unused proxy components. (https://help.sonatype.com/en/administration-best-practices.html)
 
-### 1.2. Hậu quả của dọn quá sớm
+### 1.2. Consequences of Cleaning Up Too Early
 
-- Rollback về release trước không còn artifact.
-- CI không thể tái dựng build vì dependency cache đã mất.
-- Không thể tái kiểm tra package được triển khai nhiều tháng trước.
-- Mất SBOM/provenance/signature cần điều tra CVE hoặc incident.
-- Bằng chứng phục vụ hợp đồng, pháp lý hoặc audit không còn.
-- Một team khác vẫn đang tham chiếu artifact tưởng như không dùng.
+- Rollback to a previous release fails because artifacts are missing.
+- CI cannot reproduce a build because the dependency cache was lost.
+- Inability to re-inspect a package deployed months ago.
+- Loss of SBOM/provenance/signatures needed for CVE or incident investigations.
+- Contractual, legal, or audit evidence is no longer available.
+- Another team is still referencing an artifact thought to be unused.
 
-Retention cần có owner và consumer inventory. Download ít không đồng nghĩa không quan trọng: một installer disaster-recovery có thể không được tải trong nhiều tháng nhưng phải luôn sẵn sàng.
+Retention requires an owner and a consumer inventory. Low downloads do not mean low importance: a disaster-recovery installer may not be downloaded for months but must always remain available.
 
-## 2. Hiểu dữ liệu Nexus trước khi đặt policy
+## 2. Understanding Nexus Data Before Setting Policies
 
-Các khái niệm storage liên quan:
+Relevant storage concepts:
 
-| Khái niệm | Ý nghĩa | Liên quan retention |
+| Concept | Meaning | Relevance to Retention |
 |---|---|---|
-| **Repository** | Endpoint hosted, proxy hoặc group | Nơi policy được gắn và consumer truy cập |
-| **Component** | Đơn vị package logic, thường có name/version | Cleanup Policy thường đánh dấu component |
-| **Asset** | File cụ thể của component, ví dụ JAR/POM/checksum | Có thể có nhiều asset trong một component |
-| **Blob** | Nội dung nhị phân lưu trong Blob Store | Tiếp tục chiếm storage sau soft-delete |
-| **Component metadata** | Thông tin tọa độ/version/asset và repository | Được quản lý bởi database/metadata store |
-| **Tag** | Nhãn gắn với component hoặc build | Hữu ích cho lifecycle; phải hiểu tag cleanup semantics |
-| **Cleanup Policy** | Quy tắc chọn component đủ điều kiện xóa | Không tự chạy nếu chưa gắn và task chưa thực thi |
-| **Cleanup Task** | Công việc chạy policy hoặc dọn blob | Chuyển trạng thái component/blob và reclaim storage |
+| **Repository** | Hosted, proxy, or group endpoint | Where policies are assigned and consumers access artifacts |
+| **Component** | Logical package unit, usually with name/version | Cleanup Policies typically mark components |
+| **Asset** | Specific file of a component, e.g., JAR/POM/checksum | A single component can have multiple assets |
+| **Blob** | Binary content stored in a Blob Store | Continues occupying storage after soft delete |
+| **Component metadata** | Coordinate/version/asset and repository information | Managed by the database/metadata store |
+| **Tag** | Label attached to a component or build | Useful for lifecycle; must understand tag cleanup semantics |
+| **Cleanup Policy** | Rule selecting components eligible for deletion | Does not run automatically unless assigned and executed by a task |
+| **Cleanup Task** | Job executing policies or cleaning up blobs | Transitions component/blob state and reclaims storage |
 
-Một component Maven có thể gồm POM, JAR, checksum và signature. Một Docker image có manifest và nhiều layer; layer có thể được dùng chung giữa nhiều tag/image. Một Raw repository có thể lưu file tĩnh mà không có package metadata như Maven. Vì vậy cùng một rule có thể có hiệu quả khác nhau theo format.
+A Maven component may consist of a POM, JAR, checksums, and signatures. A Docker image has a manifest and multiple layers; layers can be shared across multiple tags/images. A Raw repository may store static files without package metadata like Maven. Therefore, the same rule can behave differently depending on the format.
 
-### 2.1. Soft-delete và hard-delete
+### 2.1. Soft Delete and Hard Delete
 
-Cleanup Policy của Nexus thường đánh dấu component để xóa (**soft-delete**). Component không còn hiển thị như trước trong UI, nhưng dữ liệu blob vẫn có thể chiếm dung lượng. Task **Admin - Compact blob store** xử lý các blob đã soft-delete để xóa vật lý và thu hồi dung lượng, theo khả năng của Blob Store/deployment. (https://help.sonatype.com/en/cleanup-policies.html; https://help.sonatype.com/en/tasks.html)
+Nexus Cleanup Policies typically mark components for deletion (**soft delete**). Components no longer appear as before in the UI, but blob data may still occupy storage. The **Admin - Compact blob store** task processes soft-deleted blobs to physically delete them and reclaim space, depending on the Blob Store/deployment capabilities. (https://help.sonatype.com/en/cleanup-policies.html; https://help.sonatype.com/en/tasks.html)
 
 ~~~mermaid
 flowchart LR
-    Active["Component active"] --> Policy["Cleanup Policy matches"]
+    Active["Active component"] --> Policy["Cleanup Policy matches"]
     Policy --> Soft["Soft-deleted metadata/blob"]
     Soft --> Recover["Recovery window / validation"]
     Recover --> Compact["Admin - Compact blob store"]
     Compact --> Removed["Blob physically removed"]
 ~~~
 
-Do đó:
+Therefore:
 
-- Component count giảm không có nghĩa disk usage giảm ngay.
-- Chạy cleanup task không bảo đảm ngay lập tức có free space ở filesystem/object store.
-- Cần theo dõi cả cleanup task, unused-asset cleanup và compact task.
-- Sau khi compact hoàn tất, khả năng khôi phục component bằng thao tác metadata thông thường có thể không còn; phải dựa backup/restore hoặc upstream rebuild.
+- A decrease in component count does not mean disk usage drops immediately.
+- Running a cleanup task does not guarantee immediate free space on the filesystem/object store.
+- You must monitor the cleanup task, unused-asset cleanup, and compact task.
+- Once compaction completes, recovering a component via standard metadata operations may no longer be possible; you must rely on backup/restore or upstream rebuilds.
 
-### 2.2. Cleanup Policy không phải lịch chạy
+### 2.2. A Cleanup Policy Is Not a Schedule
 
-Policy định nghĩa **cái gì** được chọn. Repository cần được gắn policy. Task xác định **khi nào** thực thi. Compact task quyết định **khi nào** blob vật lý được thu hồi. Cấu hình policy mà không gắn vào repository hoặc không có task phù hợp sẽ không đạt mục tiêu retention.
+A policy defines **what** gets selected. The repository must have the policy assigned. A task determines **when** it executes. The compact task determines **when** physical blobs are reclaimed. Configuring a policy without assigning it to a repository or having the appropriate task will not achieve your retention goals.
 
-## 3. Phân loại dữ liệu cần giữ lâu và có thể dọn
+## 3. Classifying Data to Retain Long-Term vs. Safe to Clean Up
 
-Một retention matrix khởi đầu:
+An initial retention matrix:
 
-| Nhóm dữ liệu | Ví dụ | Retention gợi ý | Cách xử lý |
+| Data Group | Examples | Suggested Retention | Handling |
 |---|---|---|---|
-| Production release | Maven release, npm package, installer, Docker image được deploy | Theo vòng đời hỗ trợ/audit; có thể nhiều năm | Giữ immutable; loại khỏi cleanup tự động rộng |
-| Release rollback window | Phiên bản production gần nhất | Giữ đủ số release/period theo SLA | Giữ cho đến khi hết rollback window |
-| UAT candidate | Bản đang kiểm thử và release candidate | Đến khi quyết định promote/reject cộng thời hạn audit | Giữ khi test active; drop candidate đã reject |
-| Development snapshot | Maven SNAPSHOT, nightly package | Ngắn, theo cadence build | Dọn version cũ/không dùng |
-| Pull-request build | Artifact của branch/PR | Vài ngày hoặc sau merge/close | Cleanup nhanh |
-| Proxy cache | Dependency upstream được cache | Dựa lần dùng cuối và khả năng fetch lại | Dọn cache không được sử dụng |
-| Docker temporary upload | Upload không hoàn tất | Ngắn theo task riêng | Dọn incomplete upload |
-| Docker tag/image cũ | Tag không còn tham chiếu | Theo lifecycle tag | Dọn tag, manifest/layer mồ côi theo thứ tự |
-| SBOM/provenance/signature | Evidence của mỗi release | Theo cùng hoặc lâu hơn release | Lưu bất biến, kiểm soát quyền xóa |
-| Test report/build logs | Evidence CI | Theo audit/security retention | Lưu ở hệ thống log/evidence phù hợp, tham chiếu từ release |
-| Raw docs/current assets | Runbook, site tĩnh hiện hành | Theo vòng đời tài liệu | Giữ bản được duyệt và snapshot cần truy vết |
-| File upload thử nghiệm | Test binary, scratch file | Rất ngắn | Dọn theo owner/namespace riêng |
+| Production release | Maven release, npm package, installer, deployed Docker image | Per support/audit lifecycle; potentially multiple years | Keep immutable; exclude from broad automated cleanup |
+| Release rollback window | Most recent production versions | Retain enough releases/period per SLA | Keep until rollback window expires |
+| UAT candidate | Version under test and release candidates | Until promote/reject decision plus audit period | Keep during active testing; drop rejected candidates |
+| Development snapshot | Maven SNAPSHOT, nightly package | Short, per build cadence | Clean up old/unused versions |
+| Pull-request build | Branch/PR artifacts | A few days or after merge/close | Fast cleanup |
+| Proxy cache | Cached upstream dependencies | Based on last use and ability to re-fetch | Clean up unused caches |
+| Docker temporary upload | Incomplete uploads | Short via dedicated task | Clean up incomplete uploads |
+| Old Docker tag/image | Unreferenced tags | Per tag lifecycle | Clean up tags, then orphan manifests/layers in order |
+| SBOM/provenance/signature | Evidence for each release | Same as or longer than the release | Store immutably, restrict delete permissions |
+| Test report/build logs | CI evidence | Per audit/security retention | Store in appropriate log/evidence system, linked from release |
+| Raw docs/current assets | Runbooks, current static sites | Per documentation lifecycle | Keep approved versions and traceable snapshots |
+| Experimental upload files | Test binaries, scratch files | Very short | Clean up by dedicated owner/namespace |
 
-Các thời hạn cụ thể phải được quyết định với product owner, security, compliance, support và platform team. Trước khi bật cleanup, lập danh sách artifact có thể tái tạo, artifact không thể tái tạo và artifact phải giữ vì nghĩa vụ pháp lý.
+Specific retention periods must be decided with the product owner, security, compliance, support, and platform teams. Before enabling cleanup, list reproducible artifacts, non-reproducible artifacts, and artifacts required to be kept for legal obligations.
 
-### 3.1. Giữ lâu không đồng nghĩa để trong repository online
+### 3.1. Long-Term Retention Does Not Mean Online Repository Placement
 
-Một bản release cũ có thể được chuyển sang archive repository hoặc archive storage với quyền read hạn chế. Nếu cần giữ dài hạn nhưng không cần xuất hiện trong group production, tách nó khỏi endpoint consumer chính. Khi archive, vẫn giữ manifest/digest, signature/provenance và metadata đủ để xác định artifact.
+An old release can be moved to an archive repository or archive storage with restricted read access. If long-term retention is needed without appearing in the production group, separate it from the primary consumer endpoint. When archiving, preserve the manifest/digest, signature/provenance, and sufficient metadata to identify the artifact.
 
-### 3.2. Phân biệt retention và backup
+### 3.2. Distinguishing Retention and Backup
 
-- **Retention** quy định dữ liệu nào còn được cung cấp trong hoạt động bình thường.
-- **Backup** tạo bản phục hồi khi có lỗi, thao tác xóa nhầm hoặc sự cố hệ thống.
-- **Archive** lưu dữ liệu lâu dài với mục đích truy xuất/audit, thường ít thay đổi.
-- **Legal hold** ngăn xóa dữ liệu liên quan vụ việc/nghĩa vụ cụ thể.
+- **Retention** governs which data remains available during normal operations.
+- **Backup** creates recovery copies in case of errors, accidental deletion, or system failures.
+- **Archive** stores data long-term for retrieval/auditing, typically with infrequent changes.
+- **Legal hold** prevents deletion of data related to specific cases/obligations.
 
-Không thay backup bằng cách giữ nhiều version trong repository; backup không thay retention policy và retention không thay backup.
+Do not replace backups by keeping many versions in the repository; backups do not replace retention policies, and retention does not replace backups.
 
-## 4. Xác định ngưỡng theo dữ liệu sử dụng
+## 4. Determining Thresholds Based on Usage Data
 
-### 4.1. Dựa trên build cadence
+### 4.1. Based on Build Cadence
 
-Nếu team build mỗi ngày, giữ PR artifact vài ngày có thể đủ để debug. Nếu team phát hành mỗi quý, cleanup theo 30 ngày có thể xóa dependency/component vẫn cần cho build lặp lại. Chọn window dài hơn khoảng thời gian thông thường giữa các lần sử dụng, cộng buffer cho kỳ nghỉ, release freeze và incident investigation.
+If a team builds daily, keeping PR artifacts for a few days may be enough for debugging. If a team releases quarterly, a 30-day cleanup could delete dependencies/components still needed for repeatable builds. Choose a window longer than the typical interval between uses, plus a buffer for holidays, release freezes, and incident investigations.
 
-Ví dụ:
+Examples:
 
-| Cadence sử dụng | Window cần cân nhắc |
+| Usage Cadence | Window to Consider |
 |---|---|
-| PR build liên tục | Theo vòng đời PR/merge cộng thời gian debug |
-| Nightly | Giữ đủ số nightly gần nhất và khoảng điều tra |
-| Weekly build | Dài hơn một vài chu kỳ build |
-| Quarterly release | Dài hơn một chu kỳ phát hành |
-| Disaster-recovery installer | Theo policy DR, không dựa last download đơn thuần |
+| Continuous PR builds | Per PR/merge lifecycle plus debug time |
+| Nightly | Keep enough recent nightlies plus investigation window |
+| Weekly build | Longer than several build cycles |
+| Quarterly release | Longer than one release cycle |
+| Disaster-recovery installer | Per DR policy, not solely based on last download |
 
-Sonatype gợi ý dùng last-download window dài hơn cadence build và dọn proxy components không được tải trong một khoảng như 30 ngày trong ví dụ best practice. Đây là điểm khởi đầu để thử nghiệm, không phải cấu hình mặc định bắt buộc. (https://help.sonatype.com/en/administration-best-practices.html)
+Sonatype suggests using a last-download window longer than the build cadence and cleaning up proxy components not downloaded for a period such as 30 days in best-practice examples. This is a starting point for testing, not a mandatory default configuration. (https://help.sonatype.com/en/administration-best-practices.html)
 
-### 4.2. Dựa trên khả năng tái tạo
+### 4.2. Based on Reproducibility
 
-Hỏi owner:
+Ask the owner:
 
-- Source commit và build toolchain còn tồn tại không?
-- Dependency upstream có thể biến mất hoặc thay nội dung không?
-- License/registry terms có cho phép tải lại không?
-- Signing key/trust metadata còn có thể xác minh không?
-- Có thể tái dựng artifact bit-for-bit không?
-- Artifact đã được triển khai ở môi trường nào?
-- Có ticket, audit, incident hoặc support obligation yêu cầu giữ không?
+- Do the source commit and build toolchain still exist?
+- Can upstream dependencies disappear or change content?
+- Do license/registry terms allow re-downloading?
+- Are signing keys/trust metadata still verifiable?
+- Can the artifact be rebuilt bit-for-bit?
+- Which environments has the artifact been deployed to?
+- Is there a ticket, audit, incident, or support obligation requiring retention?
 
-Artifact dễ tái tạo không tự động được phép xóa; cần kiểm tra dependency, owner và policy trước.
+An easily reproducible artifact is not automatically safe to delete; verify dependencies, owners, and policies first.
 
-### 4.3. Dựa trên lần tải cuối
+### 4.3. Based on Last Download
 
-Component không được download trong thời gian dài có thể là cache không cần thiết. Tuy nhiên last-download chỉ là proxy cho mức sử dụng. Một file recovery hoặc production image ít tải nhưng rất quan trọng. Kết hợp usage data với release registry, deployment inventory, owner và legal hold.
+Components not downloaded for a long time may be unnecessary cache. However, last download is only a proxy for usage. A recovery file or production image may be rarely downloaded yet critical. Combine usage data with release registries, deployment inventories, owners, and legal holds.
 
-## 5. Các tiêu chí Cleanup Policy của Nexus
+## 5. Nexus Cleanup Policy Criteria
 
-Nexus Cleanup Policies có các tiêu chí theo format. Không phải mọi format đều hỗ trợ mọi tiêu chí; kiểm tra bảng Cleanup Criteria trên tài liệu và UI của instance. (https://help.sonatype.com/en/cleanup-policies.html)
+Nexus Cleanup Policies have format-specific criteria. Not every format supports every criterion; check the Cleanup Criteria table in the documentation and your instance UI. (https://help.sonatype.com/en/cleanup-policies.html)
 
 ### 5.1. Component Age (Days)
 
-Chọn component theo tuổi:
+Selects components by age:
 
-- Với **hosted repository**, age dựa trên thời điểm component được upload hoặc update.
-- Với **proxy repository**, age dựa trên lần component được download lần đầu vào proxy cache.
+- For a **hosted repository**, age is based on when the component was uploaded or updated.
+- For a **proxy repository**, age is based on when the component was first downloaded into the proxy cache.
 
-Ví dụ: policy chọn component cũ hơn 180 ngày. Chỉ nên áp dụng khi tuổi là tín hiệu hợp lý cho việc hết giá trị; không dùng một mình cho production release.
+Example: a policy selects components older than 180 days. Only apply this when age is a reasonable signal of obsolescence; do not use it alone for production releases.
 
 ### 5.2. Component Usage (Days)
 
-Chọn component theo thời gian kể từ lần download cuối. Nếu component chưa bao giờ được download, Nexus dùng thời điểm component được publish/update làm mốc theo tài liệu.
+Selects components by the time since the last download. If a component has never been downloaded, Nexus uses the publish/update timestamp as the baseline according to the documentation.
 
-Đây là tiêu chí hữu ích cho proxy cache và repository chứa nhiều artifact ít dùng. Cần đặt khoảng dài hơn cadence build/consumer và loại trừ component phải giữ dù ít tải.
+This is a useful criterion for proxy caches and repositories with many rarely used artifacts. Set the interval longer than the build/consumer cadence and exclude components that must be kept despite low downloads.
 
 ### 5.3. Release Type
 
-Một số format phân biệt Releases với Pre-Releases/Snapshots. Cách nhận diện phụ thuộc format; ví dụ Maven dùng hậu tố SNAPSHOT, npm dựa semver prerelease, Yum dựa metadata release trong RPM. Không suy release type bằng cách so chuỗi tên tùy tiện nếu Nexus đã có parser theo format.
+Some formats distinguish Releases from Pre-Releases/Snapshots. Detection depends on the format; for example, Maven uses the SNAPSHOT suffix, npm relies on semver prerelease, and Yum relies on release metadata inside the RPM. Do not infer release type with arbitrary string matching when Nexus already has a format-specific parser.
 
-Có thể gắn policy riêng cho prerelease/snapshot và release; thông thường cleanup prerelease nhanh hơn, còn release được bảo vệ theo support lifecycle.
+Separate policies can be assigned for prereleases/snapshots and releases; typically prereleases are cleaned up faster, while releases are protected per the support lifecycle.
 
 ### 5.4. Asset Name Matcher
 
-Một số format hỗ trợ lọc component theo tên asset. Dùng khi cần dọn file có pattern xác định, nhưng regex sai có thể match quá rộng. Trước khi chạy:
+Some formats support filtering components by asset name. Use this when cleaning up files matching a specific pattern, though an incorrect regex can match too broadly. Before running:
 
-1. Lập danh sách asset path sẽ match.
-2. Thử regex trên dữ liệu sample.
-3. Dùng preview trên repository staging.
-4. Kiểm tra cả file phụ như checksum, POM, signature và metadata.
-5. Chỉ gắn policy khi owner đồng ý tập kết quả.
+1. List the asset paths intended to match.
+2. Test the regex on sample data.
+3. Use preview on a staging repository.
+4. Check auxiliary files such as checksums, POMs, signatures, and metadata.
+5. Only assign the policy once the owner approves the result set.
 
 ### 5.5. Retain Select Versions / Number of Versions
 
-Một số phiên bản/edition hỗ trợ giữ lại N version mới nhất theo component. Khả năng này bị ràng buộc bởi edition, PostgreSQL, format và version. Tài liệu hiện hành ghi tính năng Retain Select Versions yêu cầu Nexus Repository Pro và PostgreSQL; các format hỗ trợ và quy tắc sort version khác nhau.
+Some versions/editions support retaining the N most recent versions per component. This capability is constrained by edition, PostgreSQL, format, and version. Current documentation notes that Retain Select Versions requires Nexus Repository Pro and PostgreSQL; supported formats and version sorting rules vary.
 
-Từ Nexus 3.95, Number of Versions xuất hiện trong Nexus One UI cho các trường hợp được hỗ trợ; cần kiểm tra UI/API của chính instance trước khi dùng. Release notes Nexus Repository Cloud ngày 4-9-2026 thông báo tạm disable tùy chọn này cho một số format do lỗi có thể đánh dấu version mới để xóa trong khi giữ version cũ. Thông tin Cloud không tự động áp dụng cho mọi bản Self-Hosted; kiểm tra release notes/entitlement cụ thể và không bật feature này cho production nếu chưa xác minh. (https://help.sonatype.com/en/cleanup-policies.html; https://help.sonatype.com/en/2026-nexus-repository-cloud-release-notes.html)
+As of Nexus 3.95, Number of Versions appears in the Nexus One UI for supported cases; check your specific instance's UI/API before using it. The Nexus Repository Cloud release notes dated September 4, 2026 announced a temporary disablement of this option for several formats due to a bug that could mark newer versions for deletion while keeping older ones. Cloud notices do not automatically apply to all Self-Hosted releases; check specific release notes/entitlements and do not enable this feature in production without verification. (https://help.sonatype.com/en/cleanup-policies.html; https://help.sonatype.com/en/2026-nexus-repository-cloud-release-notes.html)
 
-### 5.6. Các criteria được kết hợp thế nào?
+### 5.6. How Are Criteria Combined?
 
-Sonatype mô tả các criteria của một Cleanup Policy được kết hợp để chỉ xóa component đáp ứng **mọi điều kiện được cấu hình**. Có thể gắn nhiều policy vào một repository; nhiều policy có thể overlap và cùng chọn một component. Vì vậy cần phân biệt:
+Sonatype documents that criteria within a single Cleanup Policy are combined to delete only components matching **all configured conditions**. Multiple policies can be assigned to a single repository; multiple policies can overlap and select the same component. Therefore, distinguish:
 
-- Nhiều criteria trong **một policy**: thường là điều kiện AND.
-- Nhiều policy gắn vào **một repository**: mỗi policy có thể độc lập chọn component; tập kết quả tổng hợp có thể rộng hơn.
-- Chính sách giữ N versions và matcher có thể tương tác; kiểm tra preview trên phiên bản đang dùng.
+- Multiple criteria in **one policy**: typically an AND condition.
+- Multiple policies assigned to **one repository**: each policy can independently select components; the combined result set can be broader.
+- Retain N versions policies and matchers can interact; inspect the preview on your exact version.
 
-Đừng nghĩ thêm một criteria luôn làm policy “mạnh hơn” theo nghĩa xóa nhiều hơn. Với điều kiện AND, thêm một tiêu chí thường làm tập component thỏa điều kiện hẹp hơn.
+Do not assume adding another criterion always makes a policy "stronger" in the sense of deleting more. With AND logic, adding a criterion generally narrows the set of matching components.
 
-## 6. Tạo Cleanup Policy an toàn
+## 6. Creating a Cleanup Policy Safely
 
-### 6.1. Quy trình trong UI
+### 6.1. UI Workflow
 
-Trong Nexus One UI:
+In Nexus One UI:
 
-1. Mở **Settings → Cleanup Policies**.
-2. Chọn **Create Cleanup Policy**.
-3. Đặt tên unique, mô tả và format phù hợp.
-4. Nếu UI/version hỗ trợ, chọn repository đích và release type.
-5. Chọn ít nhất một cleanup criterion.
-6. Cấu hình số ngày/số version/asset matcher theo policy đã duyệt.
-7. Dùng Preview Cleanup Policy Results trên repository thử nghiệm.
-8. Kiểm tra danh sách component bị chọn.
-9. Save policy sau khi owner review.
+1. Open **Settings → Cleanup Policies**.
+2. Select **Create Cleanup Policy**.
+3. Enter a unique name, description, and appropriate format.
+4. If supported by the UI/version, select target repositories and release type.
+5. Select at least one cleanup criterion.
+6. Configure the number of days/versions/asset matcher per the approved policy.
+7. Use Preview Cleanup Policy Results on a test repository.
+8. Inspect the list of selected components.
+9. Save the policy after owner review.
 
-Trong Classic UI, Cleanup Policies thường nằm ở Settings → Repository → Cleanup Policies. Tên menu có thể đổi theo version. Sonatype nêu chỉ admin privilege phù hợp mới tạo/sửa policy; người có repository edit privilege có thể gắn policy vào repository. (https://help.sonatype.com/en/cleanup-policies.html)
+In Classic UI, Cleanup Policies are typically located under Settings → Repository → Cleanup Policies. Menu names may vary by version. Sonatype states that only users with appropriate admin privileges can create/edit policies; users with repository edit privileges can assign policies to repositories. (https://help.sonatype.com/en/cleanup-policies.html)
 
-### 6.2. Đặt tên và mô tả policy
+### 6.2. Policy Naming and Description
 
-Tên phải cho biết scope và mục tiêu:
+Names should indicate scope and intent:
 
 ~~~text
 maven-prerelease-14d
@@ -246,52 +246,52 @@ raw-pr-preview-7d
 release-archive-exempt
 ~~~
 
-Mô tả nên nêu owner, repository/format, criteria, window, lý do và ticket/policy source. Tránh tên chung như cleanup-old hoặc delete-everything.
+The description should state the owner, repository/format, criteria, window, rationale, and ticket/policy source. Avoid generic names like cleanup-old or delete-everything.
 
-### 6.3. Preview trước production
+### 6.3. Previewing Before Production
 
-Preview cho biết component nào policy sẽ đánh dấu tại thời điểm preview. Preview là snapshot, không phải audit đảm bảo; dữ liệu có thể đổi khi component mới được upload/download trước thời điểm task thực chạy. Sonatype nêu preview có timeout giới hạn (một phút trong tài liệu hiện hành) để hạn chế ảnh hưởng hiệu năng. Với repository lớn, tạo preview có thể mất thời gian. (https://help.sonatype.com/en/cleanup-policies.html)
+Preview shows which components a policy will mark at the time of the preview. Preview is a snapshot, not a guaranteed audit; data can change if new components are uploaded/downloaded before the task actually runs. Sonatype notes that preview has a timeout limit (one minute in current documentation) to limit performance impact. For large repositories, generating a preview may take time. (https://help.sonatype.com/en/cleanup-policies.html)
 
-Trước khi apply:
+Before applying:
 
-- Xuất CSV/report nếu UI hỗ trợ.
-- Kiểm tra component/version/namespace/path.
-- Tìm artifact trong deployment inventory.
-- So sánh với release list và retention matrix.
-- Tìm SBOM/provenance/signature cùng version.
-- Kiểm tra legal hold/incident hold.
-- Có owner thứ hai review nếu repository production.
+- Export CSV/report if supported by the UI.
+- Inspect components/versions/namespaces/paths.
+- Search for the artifacts in the deployment inventory.
+- Compare against the release list and retention matrix.
+- Look for SBOM/provenance/signatures sharing the same version.
+- Check legal holds/incident holds.
+- Have a second owner review for production repositories.
 
-Không chạy preview một lần rồi nhiều ngày sau mới áp dụng mà không kiểm tra lại.
+Do not run a preview once and then apply it days later without re-checking.
 
-## 7. Gắn policy vào repository và lên lịch task
+## 7. Assigning Policies to Repositories and Scheduling Tasks
 
-### 7.1. Assign policy
+### 7.1. Assigning Policies
 
-Cleanup Policy cần được gắn vào repository:
+A Cleanup Policy must be assigned to a repository:
 
-1. Mở Settings → Repositories.
-2. Chọn hosted hoặc proxy repository.
-3. Vào phần Cleanup.
-4. Chọn policy có format tương thích.
-5. Chuyển policy sang Applied.
-6. Save và xác minh repository settings.
+1. Open Settings → Repositories.
+2. Select a hosted or proxy repository.
+3. Go to the Cleanup section.
+4. Select a policy with a compatible format.
+5. Move the policy to Applied.
+6. Save and verify the repository settings.
 
-Sonatype hỗ trợ gắn Cleanup Policy vào cả hosted và proxy repository. Group repository là endpoint tổng hợp; cần áp policy trên các member hosted/proxy chứa component. Không giả định gắn policy cho group sẽ dọn tất cả member. (https://help.sonatype.com/en/cleanup-policies.html)
+Sonatype supports assigning Cleanup Policies to both hosted and proxy repositories. A group repository is an aggregation endpoint; policies must be applied to the hosted/proxy members holding the components. Do not assume assigning a policy to a group will clean up all members. (https://help.sonatype.com/en/cleanup-policies.html)
 
-### 7.2. Task repository cleanup
+### 7.2. Repository Cleanup Task
 
-Task **Admin - Cleanup repositories using their associated policies** thực thi cleanup policy đã gắn trên repository. Task được Nexus quản lý/tạo tự động theo tài liệu; schedule mặc định và khả năng reschedule có thể thay đổi theo version/edition. Kiểm tra task list của instance và thời gian server thực tế trước khi thiết lập lịch vận hành. (https://help.sonatype.com/en/tasks.html)
+The **Admin - Cleanup repositories using their associated policies** task executes the cleanup policies assigned to repositories. According to documentation, the task is automatically managed/created by Nexus; default schedules and rescheduling capabilities vary by version/edition. Check your instance's task list and actual server time before setting an operational schedule. (https://help.sonatype.com/en/tasks.html)
 
-### 7.3. Cleanup unused asset blobs
+### 7.3. Cleanup Unused Asset Blobs
 
-Task **Admin - Cleanup unused asset blobs** dọn asset blob không còn cần sau khi component bị xóa hoặc metadata thay đổi. Task này khác repository cleanup; nó cần chạy đúng định dạng và có delay để tránh xóa blob mới được tạo trong quá trình upload kéo dài. Kiểm tra task/task log theo format. (https://help.sonatype.com/en/tasks.html)
+The **Admin - Cleanup unused asset blobs** task cleans up asset blobs that are no longer needed after components are deleted or metadata changes. This task is separate from repository cleanup; it runs per format and has a delay to avoid deleting newly created blobs during long-running uploads. Check the task/task logs per format. (https://help.sonatype.com/en/tasks.html)
 
-### 7.4. Compact blob store
+### 7.4. Compact Blob Store
 
-Task **Admin - Compact blob store** mới là bước thu hồi dung lượng vật lý cho các blob đã soft-delete. Có task cho mỗi Blob Store cần reclaim. Schedule ở giờ thấp tải, tránh chạy nhiều tác vụ nặng đồng thời; theo dõi thời gian chạy, log và dung lượng trước/sau.
+The **Admin - Compact blob store** task is what reclaims physical space for soft-deleted blobs. There is a task for each Blob Store needing reclamation. Schedule during off-peak hours, avoid running multiple heavy tasks concurrently, and monitor runtime, logs, and before/after capacity.
 
-Từ Nexus 3.80.0, compact task có thuộc tính **Blobs Older Than** để giữ soft-deleted blob trong một khoảng ngày trước khi hard-delete; giá trị mặc định được tài liệu mô tả là 0 ngày. Dùng retention delay nếu quy trình recovery cần một cửa sổ phục hồi, nhưng phải cân nhắc storage capacity. (https://help.sonatype.com/en/cleanup-policies.html)
+Since Nexus 3.80.0, the compact task includes a **Blobs Older Than** property to retain soft-deleted blobs for a number of days before hard deletion; the default is documented as 0 days. Use a retention delay if recovery procedures require a recovery window, while accounting for storage capacity. (https://help.sonatype.com/en/cleanup-policies.html)
 
 ~~~mermaid
 flowchart TD
@@ -303,203 +303,203 @@ flowchart TD
     Soft --> Review["Validate deletion logs / recovery window"]
 ~~~
 
-## 8. Retention theo format
+## 8. Retention by Format
 
-Mỗi format có component model khác nhau. Thiết kế policy theo format và test trên sample:
+Each format has a different component model. Design policies per format and test on samples:
 
-| Format | Dữ liệu thường cần phân loại | Lưu ý cleanup |
+| Format | Data Typically Requiring Classification | Cleanup Notes |
 |---|---|---|
-| Maven | Release, SNAPSHOT, metadata, POM/JAR | Snapshot/prerelease có thể dọn nhanh; giữ release cần rollback |
-| npm | Release version, prerelease, tarball | Lockfile/integrity và semver ảnh hưởng consumer |
-| PyPI | Wheel, sdist, version theo PEP 440 | Không giả định package version lexical sort |
-| NuGet | Package ID/version | Xem retention theo package lifecycle |
-| Docker | Tag, manifest, layer, incomplete upload | Cần chuỗi task Docker riêng và kiểm tra digest pull |
-| Raw | ZIP, installer, docs, SBOM, logs | Cần manifest/path/owner; tiêu chí phụ thuộc hỗ trợ format |
-| Helm | Chart version | Giữ chart đang được deploy/rollback |
-| Apt/Yum | Package version và repository metadata | Metadata/signature và client cache cần nhất quán |
+| Maven | Release, SNAPSHOT, metadata, POM/JAR | Snapshots/prereleases can be cleaned quickly; keep releases needed for rollback |
+| npm | Release version, prerelease, tarball | Lockfile/integrity and semver affect consumers |
+| PyPI | Wheel, sdist, PEP 440 versions | Do not assume lexical sorting of package versions |
+| NuGet | Package ID/version | Review retention per package lifecycle |
+| Docker | Tag, manifest, layer, incomplete upload | Requires dedicated Docker task sequence and digest pull checks |
+| Raw | ZIP, installer, docs, SBOM, logs | Needs manifest/path/owner; criteria depend on format support |
+| Helm | Chart version | Keep charts actively deployed or needed for rollback |
+| Apt/Yum | Package version and repository metadata | Metadata/signatures and client caches must remain consistent |
 
-Không ép một Cleanup Policy All Formats lên mọi repository nếu format có criteria riêng hoặc dữ liệu có retention khác nhau. Kiểm tra khả năng của từng criteria trong UI/API.
+Do not force a single All Formats Cleanup Policy onto every repository when formats have distinct criteria or data has different retention needs. Verify each criterion's capabilities in the UI/API.
 
 ### 8.1. Maven
 
-Một Maven repository có thể lưu release và SNAPSHOT. Prerelease/SNAPSHOT thường được dọn nhanh hơn; release đang deploy hoặc cần reproducibility phải có retention rõ. Không xóa metadata quan trọng bằng script trực tiếp; dùng cleanup được hỗ trợ và test Maven client sau cleanup.
+A Maven repository can store releases and SNAPSHOTs. Prereleases/SNAPSHOTs are typically cleaned up faster; deployed releases or those needed for reproducibility must have clear retention. Do not delete critical metadata using direct scripts; use supported cleanup and test a Maven client afterward.
 
-### 8.2. npm, PyPI và NuGet
+### 8.2. npm, PyPI, and NuGet
 
-SemVer/PEP 440/NuGet version có quy tắc so sánh riêng. Khi giữ N version, phải hiểu cách Nexus normalize/sort version của format và version đang chạy. Không dùng sort chuỗi đơn giản để tự xác định “version mới nhất” rồi xóa phần còn lại.
+SemVer/PEP 440/NuGet versions have distinct comparison rules. When retaining N versions, understand how Nexus normalizes/sorts versions for that format and which versions are running. Do not use simple string sorting to determine "latest versions" and delete the rest.
 
 ### 8.3. Raw
 
-Raw repository thường lưu file tĩnh theo path; owner tự đặt version, directory và manifest. Dùng staging/preview repository, build ID và path rõ. Không dọn README/runbook/SBOM/provenance chỉ vì file ít tải; kiểm tra quan hệ tới release trước.
+Raw repositories typically store static files by path; owners define versions, directories, and manifests themselves. Use staging/preview repositories, build IDs, and clear paths. Do not clean up READMEs/runbooks/SBOMs/provenance merely because files are rarely downloaded; check relationships to releases first.
 
-### 8.4. Docker cần chiến lược riêng
+### 8.4. Docker Requires a Dedicated Strategy
 
-Docker cleanup có nhiều bước:
+Docker cleanup involves multiple steps:
 
-1. **Docker - Delete incomplete uploads:** soft-delete upload tạm chưa hoàn tất.
-2. **Admin - Cleanup repositories using their associated policies:** soft-delete component/tag cũ theo Cleanup Policy.
-3. **Docker - Delete unused manifests and images:** soft-delete manifest/layer mồ côi không còn được tag tham chiếu.
-4. **Admin - Compact blob store:** reclaim file blob đã soft-delete cho Blob Store phù hợp.
+1. **Docker - Delete incomplete uploads:** soft-deletes incomplete temporary uploads.
+2. **Admin - Cleanup repositories using their associated policies:** soft-deletes old components/tags per the Cleanup Policy.
+3. **Docker - Delete unused manifests and images:** soft-deletes orphaned manifests/layers no longer referenced by tags.
+4. **Admin - Compact blob store:** reclaims soft-deleted blob files for the corresponding Blob Store.
 
-Sonatype cảnh báo request pull theo digest không tham chiếu tag có thể bị task unused-manifest/image cleanup dọn. Nếu deployment manifest pin digest mà image không còn tag, policy có thể xóa image cần thiết. Vì vậy cần đảm bảo tag/reference hoặc inventory đủ để giữ image đang dùng; không chạy task Docker orphan cleanup thiếu kiểm soát. (https://help.sonatype.com/en/cleanup-policies.html)
+Sonatype warns that pull requests by digest do not reference a tag and may be cleaned up by the unused-manifest/image cleanup task. If deployment manifests pin digests while images no longer have tags, the policy could delete required images. Ensure sufficient tags/references or inventory exist to keep active images; do not run Docker orphan cleanup tasks without controls. (https://help.sonatype.com/en/cleanup-policies.html)
 
-## 9. Lập retention matrix theo môi trường
+## 9. Building a Retention Matrix by Environment
 
-Một mẫu policy matrix:
+Sample policy matrix:
 
-| Repository | Loại dữ liệu | Criteria gợi ý | Thời hạn ví dụ | Owner |
+| Repository | Data Type | Suggested Criteria | Example Retention | Owner |
 |---|---|---|---|---|
-| maven-pr | PR snapshot | Age/usage | 7–14 ngày | Dev team |
-| maven-snapshot | SNAPSHOT | Release Type + Age | 30–60 ngày | Build platform |
-| maven-proxy | Cache upstream | Usage | 45–90 ngày | Platform |
-| npm-proxy | Cache npm | Usage | Theo cadence ứng dụng | Web platform |
-| docker-dev | Tag dev cũ | Age/usage + Docker tasks | 14–30 ngày | Container platform |
-| raw-incoming | Candidate/reports tạm | Age + owner namespace | 14–30 ngày | Release engineering |
-| maven-prod | Release production | Protected/exception | Theo support/audit | Product owner |
-| raw-evidence | SBOM/provenance/signatures | Protected/archived | Theo audit | Security/compliance |
+| maven-pr | PR snapshot | Age/usage | 7–14 days | Dev team |
+| maven-snapshot | SNAPSHOT | Release Type + Age | 30–60 days | Build platform |
+| maven-proxy | Upstream cache | Usage | 45–90 days | Platform |
+| npm-proxy | npm cache | Usage | Per application cadence | Web platform |
+| docker-dev | Old dev tags | Age/usage + Docker tasks | 14–30 days | Container platform |
+| raw-incoming | Temporary candidates/reports | Age + owner namespace | 14–30 days | Release engineering |
+| maven-prod | Production release | Protected/exception | Per support/audit | Product owner |
+| raw-evidence | SBOM/provenance/signatures | Protected/archived | Per audit | Security/compliance |
 
-Các thời hạn trong bảng chỉ là điểm khởi đầu. Không apply hàng protected/exception theo Cleanup Policy xóa tự động nếu chưa có cơ chế exclude/approval được kiểm chứng.
+The durations in the table are starting points only. Do not apply an automated deletion Cleanup Policy to protected/exception rows without verified exclusion/approval mechanisms.
 
-### 9.1. Development nhanh, production chặt
+### 9.1. Fast for Development, Strict for Production
 
-- PR/dev: dọn nhanh khi merge/close hoặc hết window debug.
-- UAT: giữ trong thời gian test, sign-off và incident investigation.
-- Production: giữ theo rollback window, support lifecycle và audit.
-- Proxy: giữ theo usage và khả năng fetch lại upstream; đối với upstream bị giới hạn hoặc có license, cần policy riêng.
-- Evidence: giữ theo release lifecycle và yêu cầu security/compliance.
+- PR/dev: clean up quickly upon merge/close or after the debug window expires.
+- UAT: retain during testing, sign-off, and incident investigation.
+- Production: retain per rollback window, support lifecycle, and audit.
+- Proxy: retain per usage and upstream re-fetch capability; for rate-limited or licensed upstreams, use a dedicated policy.
+- Evidence: retain per release lifecycle and security/compliance requirements.
 
-### 9.2. Retention có ngoại lệ
+### 9.2. Exception-Based Retention
 
-Một component có thể phải được giữ bất chấp age/usage do:
+A component may need to be retained regardless of age/usage because it:
 
-- Đang được production deploy.
-- Là bản rollback được phê duyệt.
-- Liên quan incident/security investigation.
-- Bị legal hold hoặc audit request.
-- Upstream đã xóa/không còn phân phối.
-- Không thể tái tạo do source/toolchain/license biến mất.
+- Is actively deployed in production.
+- Is an approved rollback version.
+- Is tied to an incident/security investigation.
+- Is under a legal hold or audit request.
+- Was removed or is no longer distributed upstream.
+- Cannot be rebuilt because source/toolchain/license is gone.
 
-Cần có danh sách exception có owner và expiry; không để ngoại lệ vĩnh viễn không được review.
+Maintain an exception list with owners and expiration dates; do not leave permanent exceptions unreviewed.
 
-## 10. Tránh xóa nhầm và quản lý release bất biến
+## 10. Avoiding Accidental Deletion and Managing Immutable Releases
 
-### 10.1. Cleanup và redeploy policy là hai việc khác nhau
+### 10.1. Cleanup and Redeploy Policies Are Two Different Things
 
-Deployment Policy của hosted repository kiểm soát upload/redeploy; Cleanup Policy kiểm soát việc chọn component cũ để dọn. Một release có Disable redeploy vẫn có thể bị cleanup nếu policy chọn nó; ngược lại, cleanup không ngăn producer overwrite path nếu redeploy được cho phép.
+A hosted repository's Deployment Policy controls uploads/redeploys; a Cleanup Policy controls selecting old components for cleanup. A release with Disable redeploy can still be cleaned up if a policy selects it; conversely, cleanup does not prevent producers from overwriting paths if redeploy is allowed.
 
-Release repository cần:
+A release repository needs:
 
-- Disable redeploy hoặc cơ chế immutability được kiểm chứng.
-- Quyền publish chỉ cho release pipeline.
-- Quyền delete tách khỏi publisher.
-- Retention/exception bảo vệ production artifact.
-- Manifest/digest và evidence.
-- Audit cho promotion, delete và cleanup.
+- Disable redeploy or a verified immutability mechanism.
+- Publish permissions restricted to release pipelines.
+- Delete permissions separated from publishers.
+- Retention/exceptions protecting production artifacts.
+- Manifests/digests and evidence.
+- Auditing for promotions, deletions, and cleanups.
 
-### 10.2. Kiểm tra dependency và consumer trước khi xóa
+### 10.2. Checking Dependencies and Consumers Before Deleting
 
-Trước khi dọn:
+Before cleaning up:
 
-1. Tìm deployment inventory có tham chiếu version/digest.
-2. Tìm build pipeline/lockfile còn resolve coordinate.
-3. Kiểm tra version có được pin trong manifest/release record.
-4. Kiểm tra tag Docker và reference theo digest.
-5. Hỏi owner của repository/namespace.
-6. Kiểm tra incident/legal hold.
-7. Chỉ sau đó mới cho phép policy/exception.
+1. Search deployment inventories referencing the version/digest.
+2. Search build pipelines/lockfiles still resolving the coordinate.
+3. Check whether the version is pinned in manifests/release records.
+4. Check Docker tags and digest references.
+5. Consult the repository/namespace owner.
+6. Check incident/legal holds.
+7. Only then allow the policy/exception.
 
-Nexus last-download không đại diện đầy đủ cho dependency graph của toàn tổ chức; một deployed system có thể không pull image lại mỗi ngày.
+Nexus last-download does not fully represent the organization's entire dependency graph; a deployed system might not re-pull an image every day.
 
-## 11. Backup, restore và legal hold
+## 11. Backup, Restore, and Legal Hold
 
-### 11.1. Backup trước cleanup quan trọng
+### 11.1. Backing Up Before Major Cleanups
 
-Trước policy mới ở production, có backup phù hợp của database và Blob Store theo topology/phiên bản. Backup phải nhất quán giữa metadata và blob; file blob đơn lẻ không có metadata tương ứng có thể khó phục hồi thành component hợp lệ.
+Before introducing new policies in production, ensure appropriate backups of the database and Blob Store matching your topology/version. Backups must be consistent between metadata and blobs; individual blob files without corresponding metadata can be difficult to restore into valid components.
 
-### 11.2. Thử restore
+### 11.2. Testing Restores
 
-Runbook cần có:
+A runbook should include:
 
 - RPO/RTO.
-- Scope repository/Blob Store/database.
-- Encryption, owner và quyền đọc backup.
-- Restore vào môi trường cách ly.
-- Kiểm tra repository/component browse.
-- Download sample artifact và so SHA-256.
-- Kiểm tra signature/provenance.
-- Ghi nhận component/asset không phục hồi.
+- Repository/Blob Store/database scope.
+- Encryption, owner, and backup read permissions.
+- Restoring into an isolated environment.
+- Verifying repository/component browsing.
+- Downloading sample artifacts and comparing SHA-256.
+- Verifying signatures/provenance.
+- Recording unrecovered components/assets.
 
-Không giả định soft-deleted component được khôi phục vô thời hạn. Sau compact/hard-delete, cần backup hoặc nguồn rebuild/upstream.
+Do not assume soft-deleted components are recoverable indefinitely. After compaction/hard delete, you need backups or rebuild/upstream sources.
 
-### 11.3. Legal hold và audit
+### 11.3. Legal Hold and Audit
 
-Nếu artifact liên quan tranh chấp, incident hoặc nghĩa vụ compliance, tạo hold ở quy trình quản trị ngoài cleanup automation hoặc cơ chế exclude đã test. Ghi rõ scope, owner, reason, start/end date và approver. Trước khi gỡ hold, xác nhận bằng ticket. Không đặt tên tag đơn thuần rồi giả định Cleanup Policy tự hiểu đó là legal hold.
+If an artifact is tied to a dispute, incident, or compliance obligation, establish a hold in governance processes outside cleanup automation or via a tested exclusion mechanism. Record scope, owner, reason, start/end date, and approver. Confirm via ticket before lifting a hold. Do not simply assign a tag name and assume Cleanup Policy automatically recognizes it as a legal hold.
 
-### 11.4. Replication và cleanup
+### 11.4. Replication and Cleanup
 
-Sonatype nêu Cleanup Policies không replicate deletion tới repository replica từ Content Replication; policy chạy trên instance local, remote repository cần cleanup policy riêng. Vì vậy retention architecture phải cấu hình và monitor trên từng instance/region, không giả định xóa ở primary tự động đồng bộ sang remote. (https://help.sonatype.com/en/cleanup-policies.html)
+Sonatype notes that Cleanup Policies do not replicate deletions to replica repositories via Content Replication; policies run on the local instance, and remote repositories need their own cleanup policies. Therefore, the retention architecture must configure and monitor each instance/region independently rather than assuming primary deletions automatically sync to remotes. (https://help.sonatype.com/en/cleanup-policies.html)
 
-## 12. Theo dõi dung lượng và hiệu quả retention
+## 12. Monitoring Capacity and Retention Effectiveness
 
-Theo dõi ít nhất:
+Monitor at a minimum:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Blob Store bytes used/free | Dung lượng vật lý/khả năng tiếp nhận mới |
-| Components/assets count | Metadata và số đối tượng được quản lý |
-| Soft-deleted component count | Kết quả cleanup chưa nhất thiết reclaim storage |
-| Compact task duration/result | Hoàn thành hard-delete/reclaim |
-| Cleanup task result/failures | Policy/task có chạy thành công |
-| Growth rate | Tốc độ ingest so với tốc độ cleanup |
-| Repository top consumers | Repo/team đang tăng nhanh |
-| Backup size/duration | Ảnh hưởng tới recovery window |
-| Component download/usage pattern | Xác định cache còn cần hay không |
+| Blob Store bytes used/free | Physical capacity / ability to ingest new data |
+| Components/assets count | Metadata and number of managed objects |
+| Soft-deleted component count | Cleanup results that have not necessarily reclaimed storage |
+| Compact task duration/result | Completion of hard delete/reclamation |
+| Cleanup task result/failures | Whether policies/tasks ran successfully |
+| Growth rate | Ingest rate vs. cleanup rate |
+| Repository top consumers | Repos/teams growing rapidly |
+| Backup size/duration | Impact on the recovery window |
+| Component download/usage pattern | Determines whether caches are still needed |
 
-Một cleanup policy thành công có thể làm component count giảm nhưng Blob Store bytes chưa giảm do compact chưa chạy hoặc object store có lifecycle riêng. Đọc đúng metric trước khi điều chỉnh rule.
+A successful cleanup policy may reduce component count while Blob Store bytes have not yet decreased because compaction has not run or the object store has its own lifecycle. Interpret the right metrics before adjusting rules.
 
-### 12.1. Tính tốc độ tăng dung lượng
+### 12.1. Calculating Storage Growth Rate
 
-Ví dụ:
+Example:
 
-- Blob Store đầu tháng: 2.0 TB.
-- Blob Store cuối tháng: 2.4 TB.
-- Tăng ròng: 0.4 TB/tháng.
-- Dung lượng trống: 1.2 TB.
+- Blob Store at start of month: 2.0 TB.
+- Blob Store at end of month: 2.4 TB.
+- Net growth: 0.4 TB/month.
+- Free space: 1.2 TB.
 
-Tăng trưởng trung bình không dự báo chính xác peak release; cần buffer cho build spikes, Docker layers, backup, task compact và khả năng scale storage. Dùng trend theo repository để tìm nguồn tăng thay vì chỉ mở rộng disk.
+Average growth does not accurately predict release peaks; include buffers for build spikes, Docker layers, backups, compaction tasks, and storage scaling capacity. Use per-repository trends to identify growth sources instead of merely expanding disks.
 
-### 12.2. Kiểm tra task log
+### 12.2. Inspecting Task Logs
 
-Sau cleanup:
+After cleanup:
 
-1. Xác nhận task bắt đầu và kết thúc.
-2. Kiểm tra số component được chọn/xóa.
-3. Kiểm tra unused asset cleanup.
-4. Kiểm tra compact task từng Blob Store.
-5. So sánh component count và blob bytes.
-6. Kiểm tra audit/task log và lỗi database/storage.
-7. Đảm bảo consumer smoke test vẫn pass.
+1. Confirm the task started and finished.
+2. Check the number of components selected/deleted.
+3. Check unused asset cleanup.
+4. Check the compact task for each Blob Store.
+5. Compare component counts and blob bytes.
+6. Inspect audit/task logs and database/storage errors.
+7. Ensure consumer smoke tests still pass.
 
-## 13. REST API và tự động hóa retention
+## 13. REST API and Retention Automation
 
-Nexus có API quản lý repository, components, tasks và cleanup policies tùy phiên bản. Đường dẫn, request body và privilege cần lấy từ Swagger/API tab của instance.
+Nexus provides APIs to manage repositories, components, tasks, and cleanup policies depending on the version. Obtain paths, request bodies, and required privileges from your instance's Swagger/API tab.
 
-Một automation có thể:
+Automation can:
 
-1. Đọc repository và cleanup policies hiện tại.
-2. So desired retention configuration với actual state.
-3. Kiểm tra repository format có hỗ trợ criteria cần thiết.
-4. Tạo/cập nhật policy theo schema phiên bản.
-5. Gắn policy vào đúng hosted/proxy repository.
-6. Preview kết quả/đọc report.
-7. Yêu cầu approval nếu số component hoặc namespace bị chọn vượt ngưỡng.
-8. Chạy hoặc schedule task theo maintenance window.
-9. Đọc task status/log và ghi audit evidence.
-10. Theo dõi compact task riêng.
+1. Read current repositories and cleanup policies.
+2. Compare desired retention configuration against actual state.
+3. Verify the repository format supports the required criteria.
+4. Create/update policies matching the version's schema.
+5. Assign policies to the right hosted/proxy repositories.
+6. Preview results/read reports.
+7. Require approval if selected components or namespaces exceed thresholds.
+8. Run or schedule tasks within maintenance windows.
+9. Read task status/logs and record audit evidence.
+10. Monitor compact tasks separately.
 
-Không viết script SQL để xóa component metadata/blob hoặc chỉnh trực tiếp blob directory. Dùng REST API/UI/task được hỗ trợ. DELETE component API là thao tác phá hủy; phải xác định đúng component ID, repository, release hold và approval trước khi thực hiện.
+Do not write SQL scripts to delete component metadata/blobs or directly modify blob directories. Use supported REST APIs/UI/tasks. The DELETE component API is destructive; verify the exact component ID, repository, release holds, and approvals before executing.
 
-### 13.1. Ví dụ plan output
+### 13.1. Example Plan Output
 
 ~~~text
 Repository: maven-pr
@@ -516,104 +516,104 @@ Owner: developer-platform
 Ticket: RET-2026-041
 ~~~
 
-Đây là minh họa, không phải response schema của Nexus. Automation nên lưu preview snapshot và timestamp; preview có thể khác kết quả thực thi vì component usage/upload thay đổi giữa hai thời điểm.
+This is an illustration, not a Nexus response schema. Automation should save the preview snapshot and timestamp; preview may differ from execution results because component usage/uploads change between the two points in time.
 
-## 14. Sự cố thường gặp và cách xử lý
+## 14. Common Issues and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Policy tạo xong nhưng không có component bị xóa | Chưa gắn vào repository, criteria không match hoặc task chưa chạy | Kiểm applied policy, format và task |
-| Preview chọn quá nhiều release | Criteria quá rộng hoặc release type/matcher sai | Dừng; export preview, kiểm sample và sửa policy |
-| Component biến mất nhưng disk không giảm | Chỉ soft-delete, compact chưa chạy | Kiểm unused asset và compact task |
-| Disk vẫn cao sau compact | Blob được tham chiếu, task fail, object-store lifecycle hoặc metric delay | Đọc task log, blob store metrics và topology |
-| Release đang dùng bị chọn | Last-download không phản ánh deployment hoặc policy scope sai | Dừng task; loại khỏi policy, bảo vệ release |
-| Docker image không pull được sau cleanup | Tag/manifest/layer đã bị dọn; deployment chỉ pin digest | Phục hồi từ backup/re-push, sửa retention Docker |
-| Docker disk không giảm | Orphan manifest/layer task chưa chạy hoặc layer dùng chung | Chạy task theo đúng trình tự, kiểm tag/reference |
-| Cleanup replica khác nhau | Policy chỉ chạy local; deletion không replicate | Thiết lập policy riêng từng instance |
-| Preview khác số lượng thực tế | Snapshot thay đổi trước thời điểm chạy | Lưu timestamp, preview lại gần thời gian apply |
-| Asset upload mới bị dọn | Unused asset task chạy khi upload còn diễn ra | Kiểm delay minute/hour và task overlap |
-| Task chạy quá lâu | Repository lớn, preview/query nặng, task chồng nhau | Chạy off-peak, phân vùng repo/policy, xem DB/storage |
-| Retain N giữ sai version | Format/version sorter/edition/version issue | Tắt rule, kiểm release note và phục hồi nếu cần |
+| Policy created but no components deleted | Not assigned to repository, criteria do not match, or task has not run | Check applied policies, format, and task |
+| Preview selects too many releases | Criteria too broad or incorrect release type/matcher | Stop; export preview, inspect samples, and fix policy |
+| Components disappeared but disk usage did not drop | Soft delete only, compact has not run | Check unused asset and compact tasks |
+| Disk still high after compact | Blobs still referenced, task failed, object-store lifecycle, or metric delay | Read task logs, blob store metrics, and topology |
+| Active release selected | Last-download does not reflect deployments or wrong policy scope | Stop task; exclude from policy, protect release |
+| Docker image fails to pull after cleanup | Tag/manifest/layer cleaned up; deployment pinned digest only | Restore from backup/re-push, fix Docker retention |
+| Docker disk usage did not drop | Orphan manifest/layer task has not run or layers are shared | Run tasks in proper sequence, check tags/references |
+| Cleanup differs across replicas | Policy runs locally only; deletions do not replicate | Configure separate policies on each instance |
+| Preview differs from actual count | Snapshot changed before execution time | Save timestamp, re-preview close to apply time |
+| Newly uploaded assets deleted | Unused asset task ran while upload was in progress | Check delay minute/hour and task overlap |
+| Task runs too long | Large repository, heavy preview/query, overlapping tasks | Run off-peak, partition repos/policies, check DB/storage |
+| Retain N kept wrong versions | Format/version sorter/edition/version issue | Disable rule, check release notes, and restore if needed |
 
-### 14.1. Component count giảm nhưng Blob Store không giảm
+### 14.1. Component Count Drops but Blob Store Does Not Shrink
 
-Đây thường không phải lỗi ngay lập tức. Kiểm tra component soft-delete, unused asset cleanup, compact task, object storage lifecycle và blob references. Không lặp chạy cleanup policy liên tục với kỳ vọng free disk nếu compact chưa hoàn tất.
+This is usually not an immediate error. Check component soft delete, unused asset cleanup, compact tasks, object storage lifecycles, and blob references. Do not repeatedly run the cleanup policy expecting free disk space if compaction has not completed.
 
-### 14.2. Release không được phép xóa
+### 14.2. Protected Release Deleted or Targeted
 
-Dừng hoặc disable task nếu vẫn đang có nguy cơ ảnh hưởng artifact quan trọng. Giữ task log, preview report và policy config. Xác định component ID/path, repository, version, consumer và backup. Sửa scope/criteria, restore nếu cần, chạy lại preview trước khi resume.
+Stop or disable the task if critical artifacts are still at risk. Preserve task logs, preview reports, and policy configs. Identify component ID/path, repository, version, consumers, and backups. Fix scope/criteria, restore if necessary, and re-run preview before resuming.
 
-### 14.3. Retain Select Versions có hành vi bất ngờ
+### 14.3. Retain Select Versions Behaves Unexpectedly
 
-Tính năng này phụ thuộc version/edition/database/format. Khi nâng cấp Nexus, đọc release notes về cleanup criteria. Với môi trường Cloud, Sonatype đã thông báo ngày 4-9-2026 tạm disable Number of Versions cho một số format do nguy cơ chọn nhầm version mới hơn để xóa. Với Self-Hosted, kiểm tra release notes tương ứng; không áp suy luận Cloud trực tiếp. Nếu chưa xác minh, dùng age/usage/release criteria đã test hoặc retention thủ công có approval.
+This feature depends on version/edition/database/format. When upgrading Nexus, read the release notes regarding cleanup criteria. For Cloud environments, Sonatype announced on September 4, 2026 a temporary disablement of Number of Versions for several formats due to the risk of mistakenly selecting newer versions for deletion. For Self-Hosted, check the corresponding release notes; do not directly extrapolate Cloud notices. If unverified, use tested age/usage/release criteria or manual retention with approval.
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercises
 
-### Bài 1 — Phân loại dữ liệu
+### Exercise 1 — Data Classification
 
-Một Nexus có maven-pr, maven-snapshot, maven-prod, npm-proxy, docker-dev và raw-evidence. Lập retention matrix gồm owner, consumer, criticality, cadence, khả năng tái tạo, legal hold và expiry. Giải thích vì sao maven-prod và raw-evidence không dùng policy 30 ngày.
+A Nexus instance has maven-pr, maven-snapshot, maven-prod, npm-proxy, docker-dev, and raw-evidence. Create a retention matrix including owner, consumer, criticality, cadence, reproducibility, legal hold, and expiry. Explain why maven-prod and raw-evidence do not use a 30-day policy.
 
-### Bài 2 — Cleanup policy cho PR build
+### Exercise 2 — Cleanup Policy for PR Builds
 
-Tạo policy cho prerelease/SNAPSHOT trong maven-pr:
+Create a policy for prerelease/SNAPSHOT in maven-pr:
 
-1. Chọn Component Age hoặc Component Usage.
-2. Chỉ định window ngắn theo PR lifecycle.
+1. Select Component Age or Component Usage.
+2. Specify a short window matching the PR lifecycle.
 3. Preview.
-4. Xác nhận không match production release.
-5. Gắn policy và chạy ở staging.
-6. Theo dõi component count và blob bytes.
+4. Confirm no production releases match.
+5. Assign the policy and run in staging.
+6. Monitor component count and blob bytes.
 
-### Bài 3 — Proxy cache không dùng
+### Exercise 3 — Unused Proxy Cache
 
-Với maven-central-proxy, chọn Component Usage. Xác định ngưỡng dài hơn cadence build và test một package không tải trong window. Xác minh upstream còn khả dụng trước khi quyết định cache retention.
+For maven-central-proxy, select Component Usage. Define a threshold longer than the build cadence and test a package not downloaded within the window. Verify upstream is still available before deciding cache retention.
 
-### Bài 4 — Docker cleanup
+### Exercise 4 — Docker Cleanup
 
-Tạo image với nhiều tag và layer dùng chung. Xóa tag test theo policy, chạy lần lượt incomplete upload, repository cleanup, unused manifests/images và compact trên staging. Kiểm tra image vẫn được deploy theo tag/digest có giữ hay không; chú ý manifest pull bằng digest.
+Create an image with multiple tags and shared layers. Delete test tags via policy, sequentially run incomplete upload, repository cleanup, unused manifests/images, and compact on staging. Verify whether images deployed by tag/digest are retained; pay attention to manifests pulled by digest.
 
-### Bài 5 — Soft-delete và compact
+### Exercise 5 — Soft Delete and Compaction
 
-Quan sát Blob Store trước cleanup, sau repository cleanup và sau compact. Ghi component count, soft-delete count, blob bytes và task duration. Giải thích vì sao disk không nhất thiết giảm ngay sau bước đầu.
+Observe the Blob Store before cleanup, after repository cleanup, and after compaction. Record component count, soft-delete count, blob bytes, and task duration. Explain why disk usage does not necessarily drop immediately after the first step.
 
-### Bài 6 — Legal hold và rollback
+### Exercise 6 — Legal Hold and Rollback
 
-Đánh dấu release có incident investigation vào retention hold theo quy trình tổ chức. Thử preview một policy rộng và chứng minh release bị loại khỏi tập xóa. Thực hành restore một artifact từ backup vào môi trường cách ly, tải lại và so SHA-256.
+Place a release undergoing incident investigation on retention hold per organizational process. Preview a broad policy and demonstrate that the release is excluded from the deletion set. Practice restoring an artifact from backup into an isolated environment, re-downloading it, and comparing SHA-256.
 
-### Bài 7 — Version retention feature
+### Exercise 7 — Version Retention Feature
 
-Xác định Nexus version, edition, database và format. Kiểm tra Number of Versions có hỗ trợ không; đọc release notes trước khi bật. Test các version prerelease/stable trên staging và xác nhận không đánh dấu version mới sai.
+Identify the Nexus version, edition, database, and format. Check whether Number of Versions is supported; read release notes before enabling. Test prerelease/stable versions on staging and verify newer versions are not mistakenly marked.
 
-## 16. Checklist nghiệm thu
+## 16. Acceptance Checklist
 
-- [ ] Đã phân loại production release, rollback, candidate, snapshot, proxy cache, Docker, evidence và temporary upload.
-- [ ] Mỗi repository có owner, consumer, purpose và retention class.
-- [ ] Có retention matrix được product/security/compliance phê duyệt.
-- [ ] Không dùng last-download làm tín hiệu duy nhất cho artifact production/DR.
-- [ ] Cleanup Criteria đã được xác minh theo format/version.
-- [ ] Đã hiểu Component Age khác nhau giữa hosted và proxy.
-- [ ] Component Usage xử lý component chưa từng tải theo tài liệu.
-- [ ] Release Type, Asset Name Matcher và Retain Select Versions được test riêng.
-- [ ] Hiểu criteria trong một policy được kết hợp; nhiều policy có thể overlap.
-- [ ] Policy đã gắn vào đúng hosted/proxy repository; không chỉ group endpoint.
-- [ ] Preview gần thời gian apply, có report và owner review.
-- [ ] Không có release đang deploy/rollback/legal hold bị chọn nhầm.
-- [ ] Repository cleanup task và unused asset cleanup task được theo dõi.
-- [ ] Compact blob store được schedule cho từng Blob Store cần reclaim.
-- [ ] Có recovery window nếu cấu hình Blobs Older Than hỗ trợ và cần thiết.
-- [ ] Docker task được cấu hình đủ bước; kiểm tra tag/digest/layer references.
-- [ ] Cleanup/replication được quản lý trên từng instance cần thiết.
-- [ ] Backup database/blob store trước thay đổi retention quan trọng và có restore test.
-- [ ] Task log, audit log, component count và physical storage được theo dõi.
-- [ ] Có owner/expiry cho exception và legal hold.
-- [ ] Không dùng SQL/blob-directory manipulation để xóa dữ liệu trực tiếp.
-- [ ] Có negative test chứng minh release quan trọng được giữ lại.
+- [ ] Classified production releases, rollbacks, candidates, snapshots, proxy caches, Docker, evidence, and temporary uploads.
+- [ ] Each repository has an owner, consumer, purpose, and retention class.
+- [ ] Retention matrix approved by product/security/compliance.
+- [ ] Last-download is not used as the sole signal for production/DR artifacts.
+- [ ] Cleanup Criteria verified by format/version.
+- [ ] Component Age differences between hosted and proxy are understood.
+- [ ] Component Usage handling of never-downloaded components is verified per documentation.
+- [ ] Release Type, Asset Name Matcher, and Retain Select Versions tested separately.
+- [ ] Understood that criteria within a policy are combined; multiple policies can overlap.
+- [ ] Policy assigned to the proper hosted/proxy repositories; not solely group endpoints.
+- [ ] Preview run close to apply time, with report and owner review.
+- [ ] No actively deployed/rollback/legal-hold releases mistakenly selected.
+- [ ] Repository cleanup task and unused asset cleanup task are monitored.
+- [ ] Compact blob store scheduled for each Blob Store needing reclamation.
+- [ ] Recovery window configured via Blobs Older Than if supported and needed.
+- [ ] Docker tasks configured with all steps; tag/digest/layer references verified.
+- [ ] Cleanup/replication managed on each required instance.
+- [ ] Database/blob store backed up before major retention changes, with restore tests.
+- [ ] Task logs, audit logs, component count, and physical storage monitored.
+- [ ] Owners/expirations defined for exceptions and legal holds.
+- [ ] No SQL/blob-directory manipulation used to delete data directly.
+- [ ] Negative tests performed proving critical releases are retained.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-1. [Sonatype — Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html): criteria, assign policy, preview, soft-delete, compact blob store, Docker cleanup và giới hạn theo format.
-2. [Sonatype — Tasks](https://help.sonatype.com/en/tasks.html): repository cleanup, unused asset blobs, compact blob store và các task bảo trì.
-3. [Sonatype — Administration Best Practices](https://help.sonatype.com/en/administration-best-practices.html): retention theo component age/last download, cleanup development và proxy repositories.
-4. [Sonatype — Staging Concepts](https://help.sonatype.com/en/staging-concepts.html): lifecycle, tagging và cleanup theo build stages.
-5. [Sonatype — 2026 Nexus Repository Cloud Release Notes](https://help.sonatype.com/en/2026-nexus-repository-cloud-release-notes.html): thay đổi Number of Versions trong Cloud ngày 4-9-2026; cần phân biệt với Self-Hosted.
-6. [Sonatype — How to Restore Nexus Repository Usage](https://www.sonatype.com/hubfs/1-2025_Website-Assets/resource_files/Guide-How-to-Restore-Nexus-Repository-Usage.pdf): xử lý storage pressure, backup và cleanup policy.
+1. [Sonatype — Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html): criteria, assign policy, preview, soft-delete, compact blob store, Docker cleanup, and format limitations.
+2. [Sonatype — Tasks](https://help.sonatype.com/en/tasks.html): repository cleanup, unused asset blobs, compact blob store, and maintenance tasks.
+3. [Sonatype — Administration Best Practices](https://help.sonatype.com/en/administration-best-practices.html): retention by component age/last download, development and proxy repository cleanup.
+4. [Sonatype — Staging Concepts](https://help.sonatype.com/en/staging-concepts.html): lifecycle, tagging, and cleanup across build stages.
+5. [Sonatype — 2026 Nexus Repository Cloud Release Notes](https://help.sonatype.com/en/2026-nexus-repository-cloud-release-notes.html): Number of Versions changes in Cloud on September 4, 2026; must distinguish from Self-Hosted.
+6. [Sonatype — How to Restore Nexus Repository Usage](https://www.sonatype.com/hubfs/1-2025_Website-Assets/resource_files/Guide-How-to-Restore-Nexus-Repository-Usage.pdf): handling storage pressure, backups, and cleanup policies.

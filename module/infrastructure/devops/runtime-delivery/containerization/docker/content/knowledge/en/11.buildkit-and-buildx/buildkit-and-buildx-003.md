@@ -1,74 +1,74 @@
-# Kiểm tra builder, driver và khả năng hỗ trợ nền tảng
+# Inspecting Builders, Drivers, and Platform Support
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Trong chương **BuildKit và Buildx** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`, việc gọi `docker build` chỉ là bước đầu. Khi làm việc với Docker Engine, image, container, Dockerfile, Compose và CI/CD, người vận hành còn phải biết **bản build được thực thi ở builder nào**, **BuildKit đang chạy qua driver nào** và **builder thực sự có khả năng tạo image cho nền tảng cần triển khai hay không**.
+In the **BuildKit and Buildx** chapter of the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module, invoking `docker build` is only the first step. When working with Docker Engine, images, containers, Dockerfiles, Compose, and CI/CD, operators must also know **which builder executes the build**, **which driver BuildKit is running through**, and **whether the builder is actually capable of producing images for the target deployment platforms**.
 
-Những câu hỏi này quyết định cách thiết lập cache, cấu hình tài nguyên cho bước build, xuất image vào Docker Engine hay registry, tối ưu thời gian build và bảo vệ chuỗi cung ứng. Chúng cũng là điểm khởi đầu khi xử lý lỗi như `exec format error`, thiếu image sau build, không tìm được nền tảng `linux/arm64` hoặc BuildKit daemon không khởi động.
+These questions determine how caches are configured, how build resources are allocated, whether images are exported to Docker Engine or a registry, how build times are optimized, and how the supply chain is protected. They are also the starting point when troubleshooting errors like `exec format error`, missing images after a build, unavailable `linux/arm64` platform, or a BuildKit daemon failing to start.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **BuildKit**, **Buildx**, **builder instance**, **builder node**, **driver** và **Docker context**.
-2. Dùng `docker buildx version`, `docker buildx ls` và `docker buildx inspect --bootstrap` để đọc builder đang được chọn, driver, endpoint, trạng thái, phiên bản BuildKit và danh sách `Platforms`.
-3. So sánh `docker`, `docker-container`, `kubernetes`, `remote` và `cloud` drivers; chọn driver theo nhu cầu build, cache, image output và điều kiện hạ tầng.
-4. Kiểm tra sự khác nhau giữa **nền tảng được quảng bá** và **nền tảng build thực tế thành công** qua một Dockerfile kiểm chứng.
-5. Hiểu ba hướng build nhiều kiến trúc: thực thi native trên node tương ứng, QEMU emulation và cross-compilation.
-6. Xử lý khác biệt giữa `--load`, `--push`, kết quả chỉ ở BuildKit cache, cũng như image store kiểu classic và containerd.
-7. Lập checklist kiểm tra builder trước khi phát hành image đa nền tảng, với ranh giới bảo mật và khả năng tái lập rõ ràng.
+1. Distinguish **BuildKit**, **Buildx**, **builder instance**, **builder node**, **driver**, and **Docker context**.
+2. Use `docker buildx version`, `docker buildx ls`, and `docker buildx inspect --bootstrap` to read the selected builder, driver, endpoint, status, BuildKit version, and `Platforms` list.
+3. Compare `docker`, `docker-container`, `kubernetes`, `remote`, and `cloud` drivers; choose a driver based on build requirements, caching, image output, and infrastructure conditions.
+4. Test the difference between **advertised platforms** and **platforms that actually build successfully** using a verification Dockerfile.
+5. Understand the three approaches to multi-architecture builds: native execution on matching nodes, QEMU emulation, and cross-compilation.
+6. Handle differences between `--load`, `--push`, results remaining only in BuildKit cache, as well as classic vs. containerd image stores.
+7. Build a builder inspection checklist before releasing multi-platform images, with clear security and reproducibility boundaries.
 
-> **Phân biệt quan trọng:** `docker buildx ls`/`inspect` cho biết builder *công bố* khả năng hỗ trợ nền tảng nào. Một build thành công còn phụ thuộc image cơ sở, các lệnh `RUN`, compiler, QEMU/native worker, registry, exporter và môi trường đích. Đừng xem danh sách `Platforms` là cam kết rằng mọi Dockerfile đều biên dịch được cho các nền tảng đó.
+> **Important distinction:** `docker buildx ls`/`inspect` shows which platforms a builder *advertises* support for. A successful build still depends on the base image, `RUN` instructions, compilers, QEMU/native workers, registry, exporter, and target environment. Do not treat the `Platforms` list as a guarantee that every Dockerfile compiles for those platforms.
 
-## 1. Hiểu đúng các thành phần trong Docker Build
+## 1. Understanding the Components in Docker Build
 
-**BuildKit** là engine thực thi quá trình build: phân tích định nghĩa build (chẳng hạn Dockerfile thông qua frontend), lập graph công việc, dùng cache, chạy các bước build và xuất artifact. **Buildx** là phần mở rộng Docker CLI giúp quản lý và sử dụng các BuildKit builders, bao gồm nhiều builder độc lập hoặc ở xa.
+**BuildKit** is the engine that executes the build process: parsing the build definition (such as a Dockerfile via a frontend), constructing the work graph, reusing caches, running build steps, and exporting artifacts. **Buildx** is the Docker CLI extension for managing and using BuildKit builders, including isolated or remote builders.
 
 ```mermaid
 flowchart TB
     DEV["Developer / CI"] --> CLI["Docker CLI + Buildx"]
-    CLI --> CHOICE["Builder instance được chọn<br/>hoặc --builder tên-cụ-thể"]
+    CLI --> CHOICE["Selected builder instance<br/>or --builder specific-name"]
     CHOICE --> DRV["Buildx driver"]
     DRV --> N1["Node A: BuildKit daemon/worker"]
-    DRV --> N2["Node B: BuildKit daemon/worker<br/>nếu có"]
-    N1 --> P1["Platforms do node hỗ trợ"]
-    N2 --> P2["Platforms do node hỗ trợ"]
+    DRV --> N2["Node B: BuildKit daemon/worker<br/>if present"]
+    N1 --> P1["Platforms supported by node"]
+    N2 --> P2["Platforms supported by node"]
     N1 --> OUT["Image / registry / OCI artifact / cache"]
     N2 --> OUT
 ```
 
-Một **builder instance** là cấu hình Buildx dùng để thực hiện build. Builder có thể gồm **một hoặc nhiều node**, mỗi node có endpoint, trạng thái, phiên bản BuildKit, các worker và danh sách nền tảng. Buildx chọn builder, còn driver quyết định cách khởi chạy hoặc kết nối tới BuildKit backend.
+A **builder instance** is the Buildx configuration used to execute builds. A builder may contain **one or more nodes**, each having an endpoint, status, BuildKit version, workers, and platform list. Buildx selects the builder, while the driver determines how to launch or connect to the BuildKit backend.
 
-| Khái niệm | Chức năng | Ví dụ |
+| Concept | Function | Example |
 | --- | --- | --- |
-| Dockerfile | Mô tả cách tạo artifact | `FROM`, `RUN`, `COPY`, `ARG` |
-| BuildKit | Engine xử lý build, cache, exporter | `buildkitd`, worker/snapshotter |
-| Buildx | CLI quản lý builders và yêu cầu build | `docker buildx ls` |
-| Builder instance | Cấu hình build được đặt tên | `default`, `bx03-lab` |
-| Node | Một backend trong builder | `bx03-lab0`, `bx03-lab1` |
-| Driver | Cách Buildx tạo/kết nối backend | `docker`, `docker-container` |
-| Endpoint | Docker context/daemon/địa chỉ của node | `default`, endpoint SSH hoặc Kubernetes |
-| Platform | Kết hợp OS/architecture/variant | `linux/amd64`, `linux/arm64` |
-| Exporter/output | Nơi kết quả build được đưa tới | Docker image store, registry, OCI tar |
+| Dockerfile | Describes how to produce artifacts | `FROM`, `RUN`, `COPY`, `ARG` |
+| BuildKit | Engine handling build execution, cache, exporter | `buildkitd`, worker/snapshotter |
+| Buildx | CLI for managing builders and build requests | `docker buildx ls` |
+| Builder instance | Named build configuration | `default`, `bx03-lab` |
+| Node | A backend inside a builder | `bx03-lab0`, `bx03-lab1` |
+| Driver | How Buildx creates/connects to the backend | `docker`, `docker-container` |
+| Endpoint | Docker context/daemon/address of the node | `default`, SSH or Kubernetes endpoint |
+| Platform | Combination of OS/architecture/variant | `linux/amd64`, `linux/arm64` |
+| Exporter/output | Where build results are delivered | Docker image store, registry, OCI tar |
 
-Chỉ thị `FROM` trong Dockerfile chọn image cơ sở phù hợp platform và khả năng xây dựng ứng dụng. Nhưng platform thành công cuối cùng còn phụ thuộc lệnh `RUN` có thể chạy trên kiến trúc nào, thư viện native nào được cài, và artifact đã thực sự được build cho đúng CPU/OS hay chưa.
+The `FROM` instruction in a Dockerfile selects a base image suitable for the platform and application build needs. However, the final supported platform still depends on which architectures the `RUN` instructions can execute, which native libraries are installed, and whether the artifact was actually compiled for the right CPU/OS.
 
-### 1.1. Builder không phải container ứng dụng
+### 1.1. A Builder Is Not an Application Container
 
-Với driver `docker-container`, một container BuildKit chuyên dụng chạy việc build. Nó **không phải** container dịch vụ mà bạn triển khai bằng Compose. Xóa hoặc restart container ứng dụng không xóa builder; ngược lại, dọn builder cache có thể làm build chậm hơn nhưng không tự sửa image đã phát hành.
+With the `docker-container` driver, a dedicated BuildKit container runs the build. It is **not** a service container that you deploy via Compose. Removing or restarting an application container does not remove the builder; conversely, clearing builder cache may slow down future builds without fixing an already-released image.
 
-Không nên nhầm:
+Do not confuse:
 
 ```bash
-docker ps               # Container ứng dụng và container buildkit nếu đang chạy
-docker buildx ls         # Builder instances và nodes
-docker image ls          # Images hiện có trong Docker Engine image store
-docker volume ls         # Volumes, gồm cả state/cache của builder nếu dùng
+docker ps               # Application containers and buildkit container if running
+docker buildx ls         # Builder instances and nodes
+docker image ls          # Images currently in Docker Engine image store
+docker volume ls         # Volumes, including builder state/cache if used
 ```
 
-`docker image ls` **không** phải bằng chứng đầy đủ cho mọi kết quả build, vì một build bằng `docker-container` có thể chỉ nằm trong BuildKit cache hoặc đã được push lên registry mà chưa load vào Docker Engine.
+`docker image ls` is **not** complete proof of every build result, because a build with `docker-container` might reside only in BuildKit cache or have been pushed to a registry without being loaded into Docker Engine.
 
-## 2. Preflight: kiểm tra CLI, Engine và builder hiện tại
+## 2. Preflight: Checking the Current CLI, Engine, and Builder
 
-Chạy các lệnh đọc trạng thái sau trong môi trường có Docker CLI:
+Run these read-only status commands in an environment with Docker CLI:
 
 ```bash
 docker --version
@@ -80,17 +80,17 @@ docker info --format '{{.Name}} / {{.OSType}} / {{.Architecture}}'
 docker buildx ls
 ```
 
-Đọc kết quả theo thứ tự:
+Read the output in order:
 
-1. `docker version` phải trả về thông tin **Client và Server** nếu muốn làm việc với daemon đang hoạt động. Khi chỉ thấy Client và có lỗi kết nối Server, phải xử lý Docker socket/context trước.
-2. `docker buildx version` xác nhận plugin Buildx có sẵn. Phiên bản Buildx **không phải** phiên bản BuildKit backend; hai thành phần được phát hành khác nhau.
-3. `docker context show` xác định context CLI, nhưng biến môi trường như `DOCKER_HOST`, `DOCKER_CONTEXT` hoặc cấu hình Buildx có thể thay đổi backend thực tế đang được dùng; kiểm tra cả builder/endpoint.
-4. `docker info` cho thấy daemon cụ thể mà CLI đang gọi. Với Docker Desktop, đó thường là daemon trong Linux VM, không nhất thiết là kernel/cpu environment của terminal trên host.
-5. `docker buildx ls` cho thấy những builder đã cấu hình, node, driver, endpoint và danh sách nền tảng.
+1. `docker version` must return both **Client and Server** details if you want to work with a running daemon. If only Client appears with a Server connection error, resolve the Docker socket/context first.
+2. `docker buildx version` confirms the Buildx plugin is available. The Buildx version is **not** the BuildKit backend version; the two components are released separately.
+3. `docker context show` identifies the CLI context, though environment variables like `DOCKER_HOST`, `DOCKER_CONTEXT`, or Buildx configuration can alter the actual backend in use; inspect both builder and endpoint.
+4. `docker info` shows the specific daemon the CLI is calling. On Docker Desktop, that is usually a daemon inside a Linux VM, not necessarily the kernel/CPU environment of the host terminal.
+5. `docker buildx ls` shows configured builders, nodes, drivers, endpoints, and platform lists.
 
-Các giá trị ở bảng kiểm tra **không được phép đoán** từ hệ điều hành laptop. Ví dụ người dùng gõ CLI trên Windows có thể đang build Linux image bằng daemon của Docker Desktop; một builder remote có thể chạy trên máy ARM dù laptop là x86-64.
+Values in this inspection table **must not be guessed** from the laptop's OS. For example, a user running the CLI on Windows may be building Linux images on Docker Desktop's daemon; a remote builder may run on an ARM machine even though the laptop is x86-64.
 
-### 2.1. Kết quả ví dụ của `docker buildx ls`
+### 2.1. Example Output of `docker buildx ls`
 
 ```text
 NAME/NODE      DRIVER/ENDPOINT     STATUS    BUILDKIT   PLATFORMS
@@ -100,68 +100,68 @@ bx03-lab       docker-container
   bx03-lab0    default             stopped              linux/amd64, linux/arm64
 ```
 
-*Đây là ví dụ mô phỏng định dạng, không phải kết quả đo của máy người học.* Phiên bản BuildKit và danh sách platforms chỉ có tính minh họa. Trên máy thật chúng thay đổi theo Engine, node, kernel, QEMU và Docker Desktop.
+*This is a simulated formatting example, not measured output from a learner's machine.* The BuildKit version and platform list are illustrative only. On real machines they vary by Engine, node, kernel, QEMU, and Docker Desktop.
 
-| Cột | Diễn giải |
+| Column | Interpretation |
 | --- | --- |
-| `NAME/NODE` | Dòng builder và các dòng node thuộc builder |
-| Dấu `*` | Builder **đang được chọn** cho các lệnh Buildx mặc định |
-| `DRIVER/ENDPOINT` | Loại driver và endpoint nơi BuildKit hoạt động |
-| `STATUS` | Trạng thái node như `running`, `stopped` hoặc lỗi theo môi trường |
-| `BUILDKIT` | Phiên bản BuildKit được node báo cáo khi truy vấn được |
-| `PLATFORMS` | Các platform được node công bố, không nhất thiết là tất cả Dockerfile sẽ build thành công |
+| `NAME/NODE` | Builder row and child node rows belonging to that builder |
+| Asterisk `*` | Builder **currently selected** for default Buildx commands |
+| `DRIVER/ENDPOINT` | Driver type and endpoint where BuildKit operates |
+| `STATUS` | Node state such as `running`, `stopped`, or environment-specific error |
+| `BUILDKIT` | BuildKit version reported by the node when reachable |
+| `PLATFORMS` | Platforms advertised by the node, not necessarily guaranteed for every Dockerfile |
 
-Với một số phiên bản Buildx, cột tên/định dạng và khả năng hiển thị trạng thái có thể khác. Đọc `docker buildx ls` và `docker buildx inspect` của chính môi trường đang dùng thay vì dựa vào output mẫu.
+On certain Buildx versions, column names/formatting and status visibility may differ. Read `docker buildx ls` and `docker buildx inspect` from your actual environment instead of relying on sample output.
 
-### 2.2. Selected builder và Docker context có giống nhau không?
+### 2.2. Are Selected Builder and Docker Context the Same Thing?
 
-**Không.** Docker context xác định endpoint của Docker Engine; builder là cấu hình Buildx, có thể gắn với context hiện tại, nhiều context, remote BuildKit hoặc Kubernetes. Builder `default` dùng driver `docker` và gắn theo Docker context; chuyển context có thể đổi backend của builder `default`.
+**No.** A Docker context determines the Docker Engine endpoint; a builder is a Buildx configuration that may connect to the current context, multiple contexts, a remote BuildKit instance, or Kubernetes. The `default` builder uses the `docker` driver and follows the Docker context; switching contexts can change the `default` builder's backend.
 
 ```bash
 docker context show
 docker buildx ls
 
-# Chọn builder cho lệnh buildx một lần, không đổi mặc định:
+# Select a builder for a single buildx command without changing the default:
 docker buildx build --builder bx03-lab .
 
-# Chọn builder mặc định cho các lệnh buildx về sau:
+# Select the default builder for subsequent buildx commands:
 docker buildx use bx03-lab
 ```
 
-Hai lệnh cuối chỉ là ví dụ sau khi builder `bx03-lab` **đã tồn tại** và có Dockerfile/build context hợp lệ. `docker buildx use` thay đổi builder được chọn, nên không gọi trong môi trường dùng chung chỉ để xem thông tin. Trong CI, ưu tiên truyền `--builder` rõ ràng hoặc quản lý `BUILDX_BUILDER` theo từng job.
+The last two commands are examples only when the `bx03-lab` builder **already exists** and a valid Dockerfile/build context is present. `docker buildx use` mutates the selected builder, so do not invoke it in a shared environment just to inspect state. In CI, prefer passing `--builder` explicitly or managing `BUILDX_BUILDER` per job.
 
-### 2.3. Một khác biệt quan trọng giữa `docker build` và `docker buildx build`
+### 2.3. An Important Difference Between `docker build` and `docker buildx build`
 
-Theo hành vi Buildx được tài liệu Docker mô tả:
+According to Buildx behavior documented by Docker:
 
-- `docker build` mặc định dùng **default builder của Docker Engine** để giữ tương thích, ngay cả khi Buildx đã chọn một builder riêng.
-- `docker buildx build` tôn trọng **selected builder** nếu bạn không truyền tùy chọn override.
-- Muốn `docker build` dùng custom builder, chỉ định `--builder bx03-lab` hoặc biến `BUILDX_BUILDER=bx03-lab` trong môi trường chạy.
+- `docker build` defaults to the **Docker Engine default builder** to maintain compatibility, even when Buildx has selected a custom builder.
+- `docker buildx build` respects the **selected builder** unless overridden by a flag.
+- To make `docker build` use a custom builder, specify `--builder bx03-lab` or set `BUILDX_BUILDER=bx03-lab` in the execution environment.
 
 ```bash
-# Khi cần custom builder, cách rõ ràng nhất:
+# When a custom builder is needed, the clearest form:
 docker buildx build --builder bx03-lab -t local/example:lab .
 
-# Một cách tương đương về lựa chọn builder với docker build:
+# An equivalent builder selection with docker build:
 docker build --builder bx03-lab -t local/example:lab .
 ```
 
-Không dùng hai dòng trên nếu chưa tạo builder và không có Dockerfile; đây là cú pháp minh họa. Vì driver có thể không tự load image vào local store, thêm `--load`/`--push` phù hợp khi cần sử dụng output.
+Do not run those two lines if the builder has not been created yet and there is no Dockerfile; this is syntax illustration only. Because the driver may not auto-load images into the local store, add `--load` or `--push` as appropriate when you need the output.
 
-## 3. `docker buildx inspect`: kiểm tra một builder cụ thể
+## 3. `docker buildx inspect`: Inspecting a Specific Builder
 
 ```bash
-# Builder đang được chọn:
+# Currently selected builder:
 docker buildx inspect
 
-# Builder theo tên:
+# Builder by name:
 docker buildx inspect bx03-lab
 
-# Đảm bảo builder đã khởi động trước khi đọc:
+# Ensure the builder is started before reading:
 docker buildx inspect bx03-lab --bootstrap
 ```
 
-`docker buildx inspect` có thể hiển thị các trường:
+`docker buildx inspect` can display fields such as:
 
 ```text
 Name:       bx03-lab
@@ -174,186 +174,186 @@ BuildKit:   v0.2x.x
 Platforms:  linux/amd64, linux/arm64, linux/386
 ```
 
-*Đầu ra giả lập.* Với BuildKit mới có thể có nhiều thông tin hơn, chẳng hạn driver options, snapshotter, labels, flags và garbage-collection policies. Với builder nhiều node, xem **từng node** vì platform/endpoint không nhất thiết giống nhau.
+*Simulated output.* Newer BuildKit versions may show more details, such as driver options, snapshotter, labels, flags, and garbage-collection policies. With multi-node builders, inspect **each node** because platforms and endpoints are not necessarily identical.
 
-### 3.1. `--bootstrap` có thực sự chỉ đọc không?
+### 3.1. Is `--bootstrap` Truly Read-Only?
 
-**Không.** `--bootstrap` yêu cầu builder được khởi động trước khi inspect. Nếu dùng `docker-container`, thao tác này có thể **pull image `moby/buildkit`, tạo và chạy container BuildKit, tạo state volume/cache**, và chờ đến khi backend phản hồi. Vì vậy:
+**No.** `--bootstrap` asks for the builder to be started before inspecting. When using `docker-container`, this can **pull the `moby/buildkit` image, create and start a BuildKit container, create state/cache volumes**, and wait until the backend responds. Therefore:
 
-- `docker buildx ls`/`inspect` thông thường phù hợp để kiểm kê trước.
-- Chỉ dùng `--bootstrap` khi có quyền khởi chạy builder và chấp nhận tác động tới daemon/network/storage.
-- Bootstrapping cũng có thể được thực hiện tự động khi bắt đầu build; không phải bước bắt buộc trước mọi lệnh build.
-- Nếu builder remote/Kubernetes, thao tác bootstrap và lỗi kết nối tùy cách driver quản lý backend.
+- Standard `docker buildx ls`/`inspect` is suitable for initial inventory.
+- Only use `--bootstrap` when you have permission to start the builder and accept the impact on the daemon/network/storage.
+- Bootstrapping can also occur automatically when a build starts; it is not mandatory before every build command.
+- For remote/Kubernetes builders, bootstrap behavior and connection errors depend on how the driver manages the backend.
 
-Một builder hiện `stopped` không nhất thiết đã hỏng; có thể chưa được bootstrap. Một builder hiện `running` cũng chưa chứng minh từng lệnh `RUN` hoặc từng platform sẽ build thành công.
+A builder showing `stopped` is not necessarily broken; it may simply not be bootstrapped yet. A builder showing `running` likewise does not prove every `RUN` command or every platform will build successfully.
 
-### 3.2. Đọc thêm thông số chi tiết
+### 3.2. Reading Additional Details
 
-| Thông tin `inspect` | Dùng để làm gì? |
+| `inspect` field | What is it used for? |
 | --- | --- |
-| `Name` | Xác định đúng builder instance |
-| `Driver` | Biết backend là Docker daemon, container, Kubernetes hay remote |
-| `Endpoint` | Xác định Docker context, node hoặc vị trí remote |
-| `Status` | Phân biệt chưa chạy, đang chạy và có lỗi |
-| `BuildKit` | Kiểm tra backend version, tính tương thích tính năng |
-| `Platforms` | Khảo sát OS/architecture/variant mà node báo hỗ trợ |
-| `Driver Options` | Kiểm tra network, version image BuildKit, memory/CPU giới hạn builder |
-| `GC Policy` | Hiểu cache có thể bị xóa theo ngưỡng/duration |
-| `Labels` và worker info | Đối chiếu executor/snapshotter trên những nền tảng hỗ trợ |
+| `Name` | Identify the exact builder instance |
+| `Driver` | Know whether the backend is Docker daemon, container, Kubernetes, or remote |
+| `Endpoint` | Identify the Docker context, node, or remote location |
+| `Status` | Distinguish inactive, running, and error states |
+| `BuildKit` | Check backend version and feature compatibility |
+| `Platforms` | Examine OS/architecture/variant values reported by the node |
+| `Driver Options` | Check network, BuildKit image version, and builder memory/CPU limits |
+| `GC Policy` | Understand when cache can be evicted by size/duration thresholds |
+| `Labels` and worker info | Verify executor/snapshotter on supported platforms |
 
-Không đặt niềm tin tuyệt đối vào danh sách platforms được **cấu hình thủ công**. Docker có thể đánh dấu dấu `*` cạnh platform trong `inspect` để chỉ platform do người dùng khai báo lúc tạo builder, không phải tự phát hiện. Cần xác minh BuildKit thực thi được nội dung Dockerfile thực tế.
+Do not place blind trust in **manually configured** platform lists. Docker may mark an asterisk `*` next to a platform in `inspect` to indicate a user-declared platform from builder creation rather than auto-detected support. Verify that BuildKit can execute your actual Dockerfile contents.
 
-## 4. Chọn driver: `docker`, `docker-container`, `kubernetes`, `remote`, `cloud`
+## 4. Choosing a Driver: `docker`, `docker-container`, `kubernetes`, `remote`, `cloud`
 
-Buildx driver quyết định **BuildKit backend nằm ở đâu và được quản lý ra sao**. Không có driver tốt nhất cho mọi môi trường: lựa chọn chịu ảnh hưởng của quyền hạn, khả năng mở rộng, platforms, cache, cách xuất artifact, chi phí và yêu cầu bảo mật.
+The Buildx driver determines **where the BuildKit backend lives and how it is managed**. There is no single best driver for every environment: the choice is shaped by permissions, scalability, platforms, caching, artifact export needs, cost, and security requirements.
 
-| Driver | BuildKit backend | Ưu điểm | Điểm cần lưu ý |
+| Driver | BuildKit backend | Advantages | Things to note |
 | --- | --- | --- | --- |
-| `docker` | Thành phần BuildKit tích hợp với Docker Engine | Đơn giản, có sẵn cùng daemon, tự load image vào Docker image store | Không tự chọn phiên bản BuildKit độc lập; hạn chế cấu hình, cache exporter/output phụ thuộc Engine/image store |
-| `docker-container` | `buildkitd` chạy trong Docker container riêng | Linh hoạt phiên bản, cấu hình, cache export, multi-platform; phù hợp máy dev/CI | Cần tài nguyên cho container BuildKit; kết quả **không tự xuất hiện** trong `docker image ls` theo mặc định |
-| `kubernetes` | BuildKit pods trong Kubernetes cluster | Dùng tài nguyên và lịch trình phân phối của cluster | Cần quyền truy cập cluster, cấu hình pod, network và bảo vệ secrets |
-| `remote` | BuildKit daemon do tổ chức tự vận hành ở xa | Dùng hạ tầng build chuyên biệt, phân tách máy dev/runner | Cần tự quản daemon, TLS/auth, endpoint, network và cập nhật backend |
-| `cloud` | Docker Build Cloud builder được quản lý | Builder dùng chung, cache và các tài nguyên build đa nền tảng được cung cấp dưới dạng dịch vụ | Phụ thuộc quyền truy cập dịch vụ/tài khoản, mạng, chi phí và chính sách dữ liệu |
+| `docker` | BuildKit integrated with Docker Engine | Simple, available with the daemon, auto-loads images into the Docker image store | Cannot independently select BuildKit version; limited config; cache exporter/output depend on Engine/image store |
+| `docker-container` | `buildkitd` running in a separate Docker container | Flexible version, configuration, cache export, multi-platform; suited for dev/CI | Requires resources for the BuildKit container; results **do not automatically appear** in `docker image ls` by default |
+| `kubernetes` | BuildKit pods in a Kubernetes cluster | Uses cluster resources and distributed scheduling | Requires cluster permissions, pod config, networking, and secret protection |
+| `remote` | Organization-operated remote BuildKit daemon | Uses dedicated build infrastructure, isolating dev/runner machines | Must self-manage daemon, TLS/auth, endpoint, networking, and backend updates |
+| `cloud` | Managed Docker Build Cloud builder | Shared builders, caches, and multi-platform build resources delivered as a service | Depends on service/account access, network, cost, and data policies |
 
-Trên phiên bản CLI/Buildx khác nhau, danh sách driver và tính năng khả dụng có thể thay đổi. `cloud` yêu cầu dịch vụ và quyền truy cập tương ứng. Việc có driver trong CLI không bảo đảm bạn có đủ tài nguyên để khởi chạy nó.
+Across CLI/Buildx versions, the available drivers and features may vary. `cloud` requires the corresponding service and access permissions. Having a driver listed in the CLI does not guarantee you have sufficient resources or privileges to launch it.
 
-### 4.1. Driver `docker`: mặc định, gần Docker Engine
+### 4.1. Driver `docker`: Default, Close to Docker Engine
 
-Builder `default` do Engine cung cấp sử dụng `docker` driver. Với cách này:
+The `default` builder provided by Engine uses the `docker` driver. With this setup:
 
 ```bash
 docker buildx ls
 docker buildx inspect default
 ```
 
-Một image được build qua driver này thường **tự xuất hiện ở Docker image store** sau khi build thành công. Tuy nhiên, phạm vi cache exporters, multi-platform manifests và attestations còn phụ thuộc phiên bản Docker Engine và image store. Không tạo thêm builder mới bằng lệnh `docker buildx create --driver docker`: builder loại này do Engine/context quản lý tự động.
+An image built with this driver usually **appears automatically in the Docker image store** after a successful build. However, the scope of cache exporters, multi-platform manifests, and attestations depends on the Docker Engine version and image store. Do not create additional builders via `docker buildx create --driver docker`: this builder type is automatically managed by Engine/context.
 
-### 4.2. Driver `docker-container`: BuildKit tách khỏi daemon
+### 4.2. Driver `docker-container`: BuildKit Isolated from the Daemon
 
-Với driver này, Buildx quản lý một hoặc nhiều container BuildKit:
+With this driver, Buildx manages one or more BuildKit containers:
 
 ```bash
-# Chỉ minh họa: lệnh tạo builder sẽ được thực hành ở mục 6.
+# Illustration only: builder creation will be practiced in section 6.
 docker buildx create --name bx03-lab --driver docker-container
 docker buildx inspect bx03-lab --bootstrap
 ```
 
-Khi builder có mặt, các build có thể nhắm đích bằng `--builder bx03-lab`. Nếu **không chọn output**, kết quả chỉ được ghi trong BuildKit cache, không tự xuất hiện trong `docker image ls` của Docker Engine. Để dùng image local, thêm `--load`; để phát hành lên registry, dùng `--push`.
+Once the builder exists, builds can target it with `--builder bx03-lab`. If **no output is selected**, the result is written only to the BuildKit cache and will not automatically appear in Docker Engine's `docker image ls`. To use the image locally, add `--load`; to release to a registry, use `--push`.
 
-Trên các phiên bản Buildx đủ mới, driver option `default-load=true` có thể cấu hình tự load kết quả mặc định của custom builder cho trường hợp phù hợp. Dù vậy, một `--output` khác có thể thay đổi nơi nhận kết quả; nên khai báo output rõ ràng trong pipeline thay vì phụ thuộc mặc định.
+On sufficiently recent Buildx versions, the `default-load=true` driver option can configure a custom builder to auto-load results by default where supported. Even so, another `--output` flag can override where results go; specify outputs explicitly in pipelines instead of relying on defaults.
 
 ```bash
-# Tùy chọn driver áp dụng khi TẠO builder; ví dụ có thể thay chính sách load.
+# Driver options apply when CREATING the builder; example changes load policy.
 docker buildx create --name bx03-autoload \
   --driver docker-container --driver-opt default-load=true
 ```
 
-Ví dụ chỉ dành cho môi trường có Buildx hỗ trợ `default-load` và tên builder chưa được dùng. Không chạy trên máy dùng chung chỉ để thử nếu không cần. Khi đổi driver, việc khởi tạo, xóa hoặc đổi builder có thể tác động build cache và các job đang chạy.
+This example is only for environments where Buildx supports `default-load` and the builder name is unused. Do not run it on a shared machine unnecessarily. When changing drivers, initializing, deleting, or switching builders can affect build caches and running jobs.
 
-### 4.3. `kubernetes`, `remote` và `cloud` trong vận hành thực tế
+### 4.3. `kubernetes`, `remote`, and `cloud` in Real Operations
 
-Các driver này hữu ích khi một workstation không nên tự chịu toàn bộ tải build. Ví dụ một builder nhiều node native ARM và AMD có thể tận dụng CPU đúng kiến trúc thay vì chạy QEMU cho mọi bước. Tuy vậy, việc gửi build context tới hạ tầng khác cũng tạo ranh giới bảo mật:
+These drivers are useful when a single workstation should not bear the entire build load. For instance, a multi-node builder with native ARM and AMD nodes can leverage matching CPUs instead of running QEMU for every step. However, sending build contexts to external infrastructure introduces security boundaries:
 
-- Ai có quyền gửi source, Dockerfile, build secrets và artifacts tới builder?
-- Backend có thể truy cập registry nội bộ, Git repository và mạng sản xuất không?
-- Cache được chia sẻ với job/nhóm nào? Có nguy cơ một build đọc dữ liệu của build khác không?
-- Kết nối tới remote BuildKit có xác thực và mã hóa TLS đúng cách không?
-- Builder có được cập nhật và ghi log/audit theo chính sách hay không?
+- Who is permitted to send source code, Dockerfiles, build secrets, and artifacts to the builder?
+- Can the backend reach internal registries, Git repositories, and production networks?
+- Which jobs/teams share the cache? Is there a risk of one build reading another build's data?
+- Is the connection to remote BuildKit properly authenticated and TLS-encrypted?
+- Is the builder updated and audited/logged according to policy?
 
-Không gửi private key dưới dạng `ARG` hoặc `ENV` trong Dockerfile. Khi cần secret lúc build, dùng BuildKit secret mounts với phạm vi và thời hạn phù hợp; không coi việc chạy trong container là một ranh giới bảo mật đủ để xử lý mã build không tin cậy.
+Do not pass real private keys as `ARG` or `ENV` in a Dockerfile. When build-time secrets are needed, use BuildKit secret mounts with appropriate scope and lifetime; do not treat running inside a container as a sufficient security boundary for untrusted build code.
 
-## 5. Hiểu `Platforms`: OS, kiến trúc và variant
+## 5. Understanding `Platforms`: OS, Architecture, and Variant
 
-Một platform Docker/OCI thông thường có dạng:
+A standard Docker/OCI platform takes the form:
 
 ```text
 os/architecture[/variant]
 ```
 
-Ví dụ:
+Examples:
 
-| Platform | Ý nghĩa |
+| Platform | Meaning |
 | --- | --- |
-| `linux/amd64` | Linux trên x86-64 |
-| `linux/arm64` | Linux trên ARM 64-bit |
-| `linux/arm/v7` | Linux trên ARM 32-bit, variant v7 |
-| `linux/386` | Linux trên x86 32-bit |
-| `windows/amd64` | Windows containers trên x86-64, với yêu cầu runtime Windows phù hợp |
+| `linux/amd64` | Linux on x86-64 |
+| `linux/arm64` | Linux on 64-bit ARM |
+| `linux/arm/v7` | Linux on 32-bit ARM, v7 variant |
+| `linux/386` | Linux on 32-bit x86 |
+| `windows/amd64` | Windows containers on x86-64, requiring a compatible Windows runtime |
 
-**Nền tảng build khác nền tảng host:** Máy dev có thể chạy `linux/amd64`, nhưng builder remote có node ARM. Khi chạy image multi-platform ở runtime, Docker thường chọn manifest phù hợp host/OS và kiến trúc. Không phải Linux image tự chạy native trên Windows kernel hoặc Windows container tự chạy trên Linux kernel.
+**Build platform vs. host platform:** A dev machine may run `linux/amd64`, while a remote builder has an ARM node. When running a multi-platform image at runtime, Docker usually selects the manifest matching the host OS and architecture. Linux images do not magically run natively on a Windows kernel, nor do Windows containers run natively on a Linux kernel.
 
-### 5.1. `Platforms` trong builder không phải là danh sách image đã được build
+### 5.1. `Platforms` in a Builder Is Not a List of Already-Built Images
 
 ```bash
 docker buildx ls
 docker buildx inspect --bootstrap bx03-lab
 ```
 
-Một builder có thể báo `linux/amd64, linux/arm64, linux/386, ...` dựa trên CPU host, emulators hoặc cấu hình node. Điều này chỉ nói rằng builder **có khả năng tiềm năng** xây dựng cho những nền tảng đó:
+A builder may report `linux/amd64, linux/arm64, linux/386, ...` based on host CPU, emulators, or node configuration. This only states that the builder **potentially has the capability** to build for those platforms:
 
-- Image `FROM` phải có manifest thích hợp hoặc một stage riêng phục vụ cross-compilation.
-- Lệnh `RUN` cần thực thi được binary của kiến trúc mục tiêu nếu stage chạy trên target platform.
-- Trình biên dịch và dependency phải có target tương ứng; việc Dockerfile chạy xong chưa chắc binary bên trong đúng kiến trúc.
-- Exporter/registry/image store phải lưu được cấu trúc artifact mà lệnh yêu cầu.
-- Build và test runtime phải được xác minh thực tế, nhất là ứng dụng có native libraries hoặc image từ bên thứ ba.
+- The `FROM` image must have an appropriate manifest, or a dedicated stage must perform cross-compilation.
+- `RUN` commands must be able to execute binaries of the target architecture if that stage executes on the target platform.
+- Compilers and dependencies must support the corresponding target; a Dockerfile finishing without error does not guarantee internal binaries match the target architecture.
+- The exporter/registry/image store must be able to store the artifact structure requested by the command.
+- Both build and runtime behavior must be verified in practice, especially for applications with native libraries or third-party images.
 
-Khi xem `docker buildx inspect`, một dấu `*` ở **sau một platform** có thể đánh dấu platform được khai báo thủ công khi tạo node. Nó **khác** dấu `*` đặt sau **tên builder** trong `docker buildx ls`, vốn đánh dấu selected builder.
+When reading `docker buildx inspect`, an asterisk `*` **after a platform** may denote a platform manually declared at node creation. It is **different** from the asterisk `*` after a **builder name** in `docker buildx ls`, which marks the selected builder.
 
-### 5.2. Multi-platform image là gì?
+### 5.2. What Is a Multi-Platform Image?
 
-Một image đơn nền tảng thường có manifest trỏ đến cấu hình và các layers của một OS/architecture. Một **multi-platform image** có image index/manifest list trỏ đến nhiều manifests, mỗi manifest dành cho một platform. Khi push lên registry hỗ trợ chuẩn, người dùng có thể kéo cùng một tag và runtime chọn variant tương ứng.
+A single-platform image normally has one manifest pointing to the config and layers for one OS/architecture. A **multi-platform image** has an image index / manifest list pointing to multiple manifests, one per platform. When pushed to a standards-compliant registry, users can pull the same tag and the runtime chooses the matching variant.
 
 ```mermaid
 flowchart TB
     TAG["registry.example/app:1.0"] --> IDX["OCI image index / manifest list"]
     IDX --> AMD["linux/amd64 manifest"]
     IDX --> ARM["linux/arm64 manifest"]
-    AMD --> L1["Layers + config AMD64"]
-    ARM --> L2["Layers + config ARM64"]
+    AMD --> L1["AMD64 layers + config"]
+    ARM --> L2["ARM64 layers + config"]
 ```
 
-Chọn platform cụ thể khi build:
+Selecting specific platforms during build:
 
 ```bash
-# Build đơn nền tảng:
+# Single-platform build:
 docker buildx build --platform linux/amd64 -t local/demo:amd64 .
 
-# Build nhiều nền tảng, cần exporter thích hợp:
+# Multi-platform build, requires an appropriate exporter:
 docker buildx build --platform linux/amd64,linux/arm64 \
   -t registry.example.invalid/team/demo:1.0 --push .
 ```
 
-`registry.example.invalid` là **placeholder không thể push thực tế**. Lệnh multi-platform chỉ là cú pháp minh họa; muốn chạy phải có registry thật, quyền push, builder thực thi được các platform và Dockerfile phù hợp. Dùng `--push` cho phép phát hành index/manifest list lên registry, nhưng đòi kiểm soát tag, quyền registry và chính sách artifact.
+`registry.example.invalid` is a **placeholder that cannot actually be pushed to**. The multi-platform command is syntax illustration only; running it requires a real registry, push permissions, a builder capable of executing the platforms, and a compatible Dockerfile. `--push` publishes an index/manifest list to the registry, requiring control over tags, registry permissions, and artifact policies.
 
-### 5.3. Ba cách thực hiện build nhiều kiến trúc
+### 5.3. Three Ways to Execute Multi-Architecture Builds
 
-1. **QEMU user-mode emulation:** builder thực thi một số binary của kiến trúc khác qua emulator. Dễ bắt đầu nếu đã cấu hình sẵn, nhưng các công việc biên dịch, nén/giải nén có thể chậm đáng kể so với native.
-2. **Nhiều native nodes:** một builder có node `linux/amd64` và node `linux/arm64`, mỗi node chạy native phần việc tương ứng. Tốn công quản lý endpoint/worker và cache nhưng thường phù hợp với CI quy mô lớn.
-3. **Cross-compilation:** dùng compiler trên nền tảng build để tạo binary cho kiến trúc đích; BuildKit cung cấp các build args tự động như `BUILDPLATFORM`, `TARGETPLATFORM`, `TARGETOS`, `TARGETARCH`. Đây là lựa chọn mạnh khi toolchain hỗ trợ cross-compilation rõ ràng.
+1. **QEMU user-mode emulation:** the builder runs binaries of another architecture via an emulator. Easy to start if preconfigured, but compilation and compression/decompression tasks can be significantly slower than native.
+2. **Multiple native nodes:** a builder has both `linux/amd64` and `linux/arm64` nodes, each natively executing its corresponding portion. Requires managing endpoints/workers and caches, but typically suits large-scale CI.
+3. **Cross-compilation:** uses a compiler on the build platform to emit binaries for the target architecture; BuildKit provides automatic build args like `BUILDPLATFORM`, `TARGETPLATFORM`, `TARGETOS`, and `TARGETARCH`. Strong option when toolchains have clean cross-compilation support.
 
-Với cross-compilation, Dockerfile nhiều stage có thể cố định stage build chạy trên `BUILDPLATFORM`, đồng thời cấu hình compiler xuất binary cho `TARGETOS`/`TARGETARCH`. **Không** chỉ đổi nhãn `--platform` rồi copy binary `amd64` vào image `arm64`; manifest đúng không cứu được một binary sai kiến trúc.
+With cross-compilation, a multi-stage Dockerfile can pin the build stage to `BUILDPLATFORM` while configuring the compiler to emit binaries for `TARGETOS`/`TARGETARCH`. **Never** just pass `--platform` and copy an `amd64` binary into an `arm64` image; a valid manifest cannot rescue a binary compiled for the wrong architecture.
 
-### 5.4. QEMU và `binfmt_misc`: kiểm tra trước, không tự sửa host
+### 5.4. QEMU and `binfmt_misc`: Inspect First, Do Not Modify the Host Blindly
 
-Trên Docker Desktop, Linux VM thường đã có hỗ trợ emulation phổ biến. Trên Docker Engine Linux độc lập, BuildKit chính thức có thể kèm QEMU user-mode executables, nhưng khả năng hoạt động thực tế phụ thuộc image BuildKit, kernel và cấu hình `binfmt_misc`.
+On Docker Desktop, the Linux VM usually comes with common emulation support preconfigured. On standalone Linux Docker Engine, official BuildKit images may include QEMU user-mode executables, though actual functionality depends on the BuildKit image, kernel, and `binfmt_misc` configuration.
 
-Với Linux host có quyền phù hợp, có thể **đọc** đăng ký hiện có:
+On a Linux host with appropriate permissions, you can **read** existing registrations:
 
 ```bash
 ls /proc/sys/fs/binfmt_misc/
 cat /proc/sys/fs/binfmt_misc/status
 
-# Nếu có entry QEMU, kiểm tra cờ F trong phần Flags.
+# If a QEMU entry exists, check the F flag under Flags.
 cat /proc/sys/fs/binfmt_misc/qemu-aarch64
 ```
 
-Tên file và sự tồn tại của entry phụ thuộc host; đừng kỳ vọng `qemu-aarch64` luôn có. Với Docker Desktop, đường dẫn nói trên phải được kiểm tra **trong Linux VM của Docker**, không phải giả định tồn tại trên Windows/macOS host.
+Entry names and presence depend on the host; do not expect `qemu-aarch64` to always exist. With Docker Desktop, those paths must be checked **inside Docker's Linux VM**, not assumed to exist on the Windows/macOS host.
 
-Tài liệu Docker có hướng dẫn đăng ký QEMU bằng container **`--privileged`** trong những trường hợp cần thiết, nhưng đây là thao tác thay đổi cấu hình emulation cấp host. Không chạy lệnh privileged đăng ký toàn bộ kiến trúc mặc định trên máy dùng chung/CI/production. Hãy ưu tiên xác định môi trường hiện đã hỗ trợ, quản trị thay đổi và chọn builder native hoặc cross-compile khi thích hợp.
+Docker documentation shows registering QEMU via a **`--privileged`** container when necessary, but this modifies host-level emulation configuration. Do not run privileged commands to register all architectures by default on shared/CI/production machines. Prefer verifying what the environment already supports, governing changes formally, and choosing native builders or cross-compilation when appropriate.
 
-### 5.5. Build platform, target platform và `FROM --platform`
+### 5.5. Build Platform, Target Platform, and `FROM --platform`
 
-Các automatic build args có thể giúp tạo build theo kiến trúc đúng:
+Automatic build args help build for the right architecture:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -369,31 +369,31 @@ COPY --from=builder /out/app /usr/local/bin/app
 ENTRYPOINT ["/usr/local/bin/app"]
 ```
 
-Đây là ví dụ kiến trúc, **chỉ build được khi context có dự án Go hợp lệ** (module, `./cmd/app`, source tương ứng) và target compiler/dependency phù hợp. `--platform=$BUILDPLATFORM` đặt stage Go chạy native trên builder; stage cuối không cố định platform, nên lấy base image theo target mà Buildx đang build. Lưu ý cgo hoặc native dependencies cần cấu hình toolchain riêng; chỉ đặt `GOOS`/`GOARCH` không bảo đảm mọi dự án Go cross-compile được.
+This is an architectural example that **builds only when the context contains a valid Go project** (module, `./cmd/app`, matching source) and compatible target compiler/dependencies. `--platform=$BUILDPLATFORM` runs the Go stage natively on the builder; the final stage does not pin the platform, so it pulls the base image matching the target Buildx is building. Note that cgo or native dependencies require dedicated toolchain setup; setting `GOOS`/`GOARCH` alone does not guarantee every Go project cross-compiles.
 
-Không ghim `FROM --platform=linux/amd64` cho **final runtime stage** của image muốn phát hành cả amd64 và arm64, trừ khi có chủ đích rất cụ thể: việc ghim sai có thể khiến output không phản ánh target mong muốn.
+Do not pin `FROM --platform=linux/amd64` on the **final runtime stage** of an image intended for both amd64 and arm64 unless there is a very specific reason: pinning it incorrectly prevents output from reflecting the intended target.
 
-## 6. Quản lý vòng đời builder và cache đúng phạm vi
+## 6. Managing Builder Lifecycle and Cache Within Proper Scope
 
-Khi cần BuildKit backend riêng để thử nghiệm hoặc xây dựng nhiều nền tảng, có thể tạo builder qua `docker-container` driver:
+When an isolated BuildKit backend is needed for experiments or multi-platform builds, create a builder with the `docker-container` driver:
 
 ```bash
-# Trước tiên kiểm tra tên có được sử dụng bởi builder khác chưa:
+# First check if the name is already used by another builder:
 docker buildx ls
 
-# Chỉ tạo mới nếu tên bx03-lab chưa tồn tại trên môi trường thử nghiệm.
+# Only create if bx03-lab does not already exist in the test environment.
 docker buildx create --name bx03-lab --driver docker-container
 
-# Khởi chạy BuildKit backend, có thể pull image và tạo BuildKit container.
+# Start the BuildKit backend; may pull image and create BuildKit container.
 docker buildx inspect bx03-lab --bootstrap
 docker buildx ls
 ```
 
-Do **không** dùng `--use`, builder mới không tự trở thành selected builder. Khi thực hiện các build trong bài này, truyền `--builder bx03-lab` để nhắm chính xác backend, tránh làm ảnh hưởng các job khác trên máy.
+Because `--use` is **not** passed, the new builder does not automatically become the selected builder. When running builds in this lesson, pass `--builder bx03-lab` to target the backend explicitly without affecting other jobs on the machine.
 
-### 6.1. Những tài nguyên nào được tạo?
+### 6.1. What Resources Are Created?
 
-Driver `docker-container` thường sử dụng một container BuildKit và một Docker volume cho cache/state. Tên của chúng thường có tiền tố liên quan tới builder/node, nhưng **không nên hard-code tên resource** để dọn:
+The `docker-container` driver typically creates a BuildKit container and a Docker volume for cache/state. Their names usually include prefixes tied to the builder/node, though **you should not hard-code resource names** for cleanup:
 
 ```bash
 docker buildx inspect bx03-lab --bootstrap
@@ -401,63 +401,63 @@ docker ps -a --filter name=buildx_buildkit
 docker volume ls --filter name=buildx_buildkit
 ```
 
-`docker buildx inspect` hiển thị node/endpoint và driver; `docker ps`/`volume ls` là dữ liệu hỗ trợ trên daemon phù hợp. Với builder Kubernetes hoặc remote, không nhất thiết có container BuildKit tại Docker daemon cục bộ.
+`docker buildx inspect` displays nodes/endpoints and driver; `docker ps`/`volume ls` provide supporting visibility on the matching daemon. For Kubernetes or remote builders, a BuildKit container will not necessarily exist on the local Docker daemon.
 
-### 6.2. Xem dung lượng cache đúng builder
+### 6.2. Checking Cache Usage for the Right Builder
 
 ```bash
 docker buildx du --builder bx03-lab
 ```
 
-Lệnh này hiển thị thông tin dung lượng cache theo builder mà không xóa dữ liệu. Cache giúp các lần build sau nhanh hơn; xóa cache có thể tốn thêm network và thời gian biên dịch. Không dùng `docker buildx prune` như một bước “sửa lỗi chung” trên shared CI host nếu chưa nắm ảnh hưởng tới job khác và giới hạn dung lượng.
+This command displays cache disk usage per builder without deleting data. Caching speeds up subsequent builds; deleting cache can incur extra network and compilation overhead. Do not treat `docker buildx prune` as a generic "fix-all step" on a shared CI host without understanding the impact on other jobs and storage quotas.
 
-### 6.3. Dừng và xóa builder demo
+### 6.3. Stopping and Removing the Demo Builder
 
 ```bash
-# Chỉ dừng BuildKit backend của builder do bạn tạo:
+# Stop only the BuildKit backend of the builder you created:
 docker buildx stop bx03-lab
 
-# Khi chắc chắn không còn job nào dùng và không cần cache demo:
+# When certain no jobs use it and the demo cache is no longer needed:
 docker buildx rm bx03-lab
 
 docker buildx ls
 ```
 
-`docker buildx rm` xóa builder configuration và thường xóa cache/state cục bộ của builder theo driver. Với `docker-container`, có thể dùng tùy chọn `--keep-state` trong tình huống muốn giữ state để tạo lại builder sau đó, nhưng điều này khiến volume/cache vẫn chiếm dung lượng. Với remote builder, `buildx rm` chủ yếu gỡ cấu hình kết nối ở máy hiện tại, không mặc nhiên xóa remote daemon hoặc toàn bộ cache ở server.
+`docker buildx rm` removes the builder configuration and typically deletes local builder cache/state depending on the driver. With `docker-container`, `--keep-state` can preserve state if you plan to recreate the builder later, though volumes/caches will still occupy disk space. For remote builders, `buildx rm` mainly removes the local connection config and does not automatically delete the remote daemon or all server-side caches.
 
-**Không** gọi `docker buildx rm default`; default builder được Docker Engine quản lý. Không xóa builder do đội khác sở hữu chỉ vì nó đang `stopped`.
+**Never** run `docker buildx rm default`; the default builder is managed by Docker Engine. Do not remove builders owned by another team simply because their status is `stopped`.
 
-## 7. Kiểm tra output: `--load`, `--push` và build cache
+## 7. Checking Outputs: `--load`, `--push`, and Build Cache
 
-Một lỗi thường gặp: `docker buildx build ...` báo thành công, nhưng `docker image ls` không thấy image hoặc `docker run image:tag` báo không tìm thấy. Đây có thể chỉ là **chọn exporter chưa đúng**.
+A common mistake: `docker buildx build ...` reports success, yet `docker image ls` shows no image or `docker run image:tag` reports image not found. This can simply be **selecting the wrong exporter**.
 
-| Trường hợp | Nơi kết quả build đi tới | Cách kiểm tra |
+| Case | Where the build result goes | How to verify |
 | --- | --- | --- |
-| `docker` driver, build thông thường | Tự load vào Docker Engine image store | `docker image ls`, `docker image inspect` |
-| `docker-container` không có output | Thường chỉ nằm trong BuildKit cache | Thông báo exporter trong output build, `docker buildx du` |
-| `--load` | Import image vào Docker Engine image store | `docker image ls`, `docker run` |
-| `--push` | Push image/manifest tới registry | `docker buildx imagetools inspect` trên reference registry |
-| `--output type=oci,dest=...` | Xuất OCI image layout/archive theo exporter | Kiểm tra file/manifest bằng công cụ OCI phù hợp |
-| Custom builder `default-load=true` | Có thể tự load kết quả mặc định ở các phiên bản hỗ trợ | Vẫn kiểm tra output và điều kiện platform/image store |
+| `docker` driver, normal build | Auto-loaded into Docker Engine image store | `docker image ls`, `docker image inspect` |
+| `docker-container` with no output | Usually remains in BuildKit cache only | Exporter message in build output, `docker buildx du` |
+| `--load` | Imports image into Docker Engine image store | `docker image ls`, `docker run` |
+| `--push` | Pushes image/manifest to registry | `docker buildx imagetools inspect` on registry reference |
+| `--output type=oci,dest=...` | Exports OCI image layout/archive via exporter | Inspect file/manifest with an OCI-compatible tool |
+| Custom builder `default-load=true` | May auto-load results by default on supported versions | Still verify output and platform/image store conditions |
 
-Ví dụ với một Dockerfile đã chuẩn bị trong thư mục hiện tại:
+Example with a prepared Dockerfile in the current directory:
 
 ```bash
-# Output single-platform được load vào Docker Engine cục bộ.
+# Single-platform output loaded into local Docker Engine.
 docker buildx build --builder bx03-lab \
   --load -t local/bx03-demo:1.0 .
 
-# Sau build thành công:
+# After successful build:
 docker image inspect local/bx03-demo:1.0
 ```
 
-Không nên suy diễn `--load` luôn có thể import **mọi multi-platform index**. Docker image store kiểu **classic** không thể lưu multi-platform image index như containerd image store. Docker Desktop và các Docker Engine mới với containerd image store có thể hỗ trợ multi-platform image; các Engine nâng cấp từ bản cũ có thể vẫn dùng classic store. Driver, exporter và image store đều phải phù hợp.
+Do not assume `--load` can always import **any multi-platform index**. The **classic** Docker image store cannot store multi-platform image indexes the way the containerd image store can. Docker Desktop and newer Docker Engines using the containerd image store can support multi-platform images; Engines upgraded from older releases may still use the classic store. Driver, exporter, and image store must all be compatible.
 
-Trong tài liệu hiện hành, Docker Desktop và Docker Engine **29.0+** thường dùng containerd image store mặc định khi cài mới, nhưng một máy đã upgrade có thể giữ kiểu store cũ. **Đừng quyết định từ số phiên bản đơn độc**; cần kiểm tra cấu hình Engine thực tế và thử export/load phù hợp.
+In current documentation, Docker Desktop and Docker Engine **29.0+** typically default to the containerd image store on fresh installs, though upgraded machines may retain the legacy store. **Do not decide based on version numbers alone**; check actual Engine configuration and test the appropriate export/load workflow.
 
-### 7.1. Multi-platform output thường nên push lên registry
+### 7.1. Multi-Platform Output Should Usually Be Pushed to a Registry
 
-Lệnh minh họa dưới đây chỉ chạy sau khi đã chuẩn bị registry và có quyền push:
+The illustrative command below only works once a registry and push permissions are set up:
 
 ```bash
 docker buildx build \
@@ -467,31 +467,31 @@ docker buildx build \
   --push .
 ```
 
-Thay `registry.example.invalid/myteam/demo:1.0` bằng reference thật trước khi chạy. Khi có image đã được push:
+Replace `registry.example.invalid/myteam/demo:1.0` with a real reference before running. Once an image has been pushed:
 
 ```bash
 docker buildx imagetools inspect <registry>/<repository>:<tag>
 ```
 
-`imagetools inspect` đọc manifest/index **ở registry**, không thay thế kiểm tra image local qua `docker image inspect`. Cùng một tag có thể bị ghi đè, nên CI/release cần lưu digest để truy xuất artifact chính xác và áp dụng chính sách ký/provenance nếu cần.
+`imagetools inspect` reads the manifest/index **from the registry**, and does not replace checking a local image via `docker image inspect`. Since the same tag can be overwritten, CI/release pipelines should record the digest for exact artifact retrieval and apply signing/provenance policies where needed.
 
-### 7.2. Chọn output là một quyết định trong thiết kế CI
+### 7.2. Choosing Output Is a CI Design Decision
 
-| Mục tiêu | Output nên cân nhắc |
+| Goal | Output to consider |
 | --- | --- |
-| Dev muốn chạy thử ngay bằng `docker run` | `--load` và target platform phù hợp daemon |
-| CI cần phát hành một tag cho AMD64 và ARM64 | `--push` tới registry hỗ trợ OCI index |
-| Muốn trao đổi artifact qua file | OCI exporter hoặc tar exporter với kiểm tra format |
-| Chỉ cần làm nóng cache | Có thể build không export image, nhưng phải khai báo rõ mục tiêu |
-| Cần provenance/SBOM đi cùng image | Registry export và cấu hình attestations đúng, kiểm tra image store |
+| Developer wants to test locally right away with `docker run` | `--load` and target platform matching the daemon |
+| CI needs to release one tag for both AMD64 and ARM64 | `--push` to an OCI-index-capable registry |
+| Want to exchange artifacts as files | OCI exporter or tar exporter with format verification |
+| Only need to warm the cache | Build without exporting an image, while stating that intent clearly |
+| Need provenance/SBOM alongside the image | Registry export and proper attestation configuration, verify image store support |
 
-Nhớ phân biệt **image xuất ra** với **cache dùng để tăng tốc**. `--cache-to`/`--cache-from` và build cache của driver là cơ chế riêng; một tag image ở registry không tự chứng minh cache chính xác được chia sẻ cho tất cả CI runners.
+Remember to distinguish the **exported image** from **cache used for acceleration**. `--cache-to`/`--cache-from` and driver build cache are separate mechanisms; an image tag in a registry does not prove that proper build cache is shared across all CI runners.
 
-## 8. Thực hành: kiểm tra builder và xác nhận image được tạo đúng platform
+## 8. Hands-On Practice: Inspecting a Builder and Verifying Correct Platform Image Output
 
-**Môi trường:** Docker Engine chạy Linux containers, Docker Buildx đã cài, có quyền tạo builder, có thể pull `alpine:3.22`. Các lệnh minh họa cho Linux shell Bash. Không thực hiện trên Docker daemon production hoặc builder CI dùng chung. Bài dùng các tên `bx03-lab` và `local/bx03-platform:1.0`; kiểm tra không trùng với tài nguyên hiện có.
+**Environment:** Docker Engine running Linux containers, Docker Buildx installed, permission to create builders, ability to pull `alpine:3.22`. Commands are shown for Linux Bash shell. Do not run on a production Docker daemon or shared CI builder. The lab uses names `bx03-lab` and `local/bx03-platform:1.0`; verify they do not conflict with existing resources.
 
-### Bước 1 — Ghi nhận hiện trạng
+### Step 1 — Record Current State
 
 ```bash
 docker version
@@ -501,11 +501,11 @@ docker buildx ls
 docker buildx inspect
 ```
 
-Hãy ghi lại selected builder, driver, node, endpoint và BuildKit version. Trường `Platforms` nếu xuất hiện được xem như khả năng công bố ban đầu, không phải kết quả benchmark.
+Record the selected builder, driver, node, endpoint, and BuildKit version. The `Platforms` field, if shown, represents initial advertised capability, not a benchmark result.
 
-### Bước 2 — Tạo builder riêng rồi bootstrap
+### Step 2 — Create a Dedicated Builder and Bootstrap It
 
-Chỉ khi builder `bx03-lab` chưa tồn tại:
+Only if builder `bx03-lab` does not already exist:
 
 ```bash
 docker buildx create --name bx03-lab --driver docker-container
@@ -513,11 +513,11 @@ docker buildx inspect bx03-lab --bootstrap
 docker buildx ls
 ```
 
-Quan sát `Driver: docker-container`, `Status: running` và danh sách `Platforms` của node. Nếu bootstrap lỗi do thiếu registry/network/quyền, xem phần xử lý lỗi bên dưới; không chạy lệnh thay đổi cài đặt kernel/host ngay.
+Observe `Driver: docker-container`, `Status: running`, and the node's `Platforms` list. If bootstrap fails due to missing registry/network/permissions, consult the troubleshooting section below; do not immediately run commands that alter kernel/host settings.
 
-### Bước 3 — Tạo Dockerfile để quan sát hai platform arguments
+### Step 3 — Create a Dockerfile to Observe Both Platform Arguments
 
-Tạo một thư mục mới `bx03-demo/`, bên trong có file **`Dockerfile`**:
+Create a new directory `bx03-demo/`, containing **`Dockerfile`**:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -529,9 +529,9 @@ RUN printf 'build=%s\ntarget=%s\n' "$BUILDPLATFORM" "$TARGETPLATFORM" \
 CMD ["cat", "/platform-info.txt"]
 ```
 
-`BUILDPLATFORM` và `TARGETPLATFORM` là build args tự động của BuildKit; chúng được **khai báo lại trong stage** để dùng trong lệnh `RUN`. Không cần cài compiler hay thư viện riêng, nên bài này tập trung vào khám phá builder và luồng output.
+`BUILDPLATFORM` and `TARGETPLATFORM` are automatic BuildKit build args; they are **re-declared in the stage** to be used in `RUN`. No custom compilers or libraries are needed, keeping this lab focused on inspecting builders and output flow.
 
-Trong thư mục cha của `bx03-demo/`:
+From the parent directory of `bx03-demo/`:
 
 ```bash
 docker buildx build \
@@ -542,9 +542,9 @@ docker buildx build \
   ./bx03-demo
 ```
 
-`--load` là chủ đích của bài: image phải có mặt ở Docker Engine image store để có thể kiểm tra và chạy thử. Lệnh không truyền `--platform` nên chọn platform mặc định phù hợp builder/daemon; nếu môi trường có cấu hình đặc biệt, phải đọc output và inspect thực tế.
+`--load` is intentional here: the image must appear in the Docker Engine image store so we can inspect and run it. No `--platform` is passed, so it defaults to the builder/daemon's native platform; if the environment has special settings, read the output and inspect the result directly.
 
-### Bước 4 — Kiểm chứng không chỉ dựa vào exit code build
+### Step 4 — Verify Beyond the Build Exit Code
 
 ```bash
 docker image ls local/bx03-platform
@@ -553,9 +553,9 @@ docker image inspect local/bx03-platform:1.0 \
 docker run --rm local/bx03-platform:1.0
 ```
 
-Kết quả container dự kiến gồm hai dòng `build=...` và `target=...`; chúng có thể là `linux/amd64` hoặc `linux/arm64` tùy môi trường. Việc image **chạy thành công** ở platform được chọn là bằng chứng mạnh hơn chỉ xem `Platforms` trong inspect, nhưng vẫn không chứng minh ứng dụng nghiệp vụ bất kỳ sẽ chạy đúng.
+Expected container output includes two lines `build=...` and `target=...`; they may be `linux/amd64` or `linux/arm64` depending on the environment. Successfully **running** the image on the selected platform is stronger evidence than just reading `Platforms` in inspect, though it still does not prove an arbitrary business application will work correctly.
 
-### Bước 5 — Kiểm tra backend và cache
+### Step 5 — Check Backend and Cache
 
 ```bash
 docker buildx inspect bx03-lab
@@ -563,11 +563,11 @@ docker buildx du --builder bx03-lab
 docker buildx ls
 ```
 
-Ghi lại `Driver`, `Status`, `BuildKit`, `Platforms` và dung lượng cache. So sánh `docker image ls` với `docker buildx du`: cache và image store không phải cùng một danh sách artifact.
+Record `Driver`, `Status`, `BuildKit`, `Platforms`, and cache disk usage. Compare `docker image ls` with `docker buildx du`: cache and image store are not the same list of artifacts.
 
-### Bước 6 (nâng cao, tùy chọn) — Thử hai nền tảng
+### Step 6 (Advanced, Optional) — Try Two Platforms
 
-Chỉ khi `inspect --bootstrap` cho thấy builder có khả năng phù hợp và bạn đã xác minh được QEMU/native workers, có thể thử xuất **OCI archive** cục bộ, không cần push registry:
+Only when `inspect --bootstrap` shows suitable builder capability and you have verified QEMU/native workers, you can try exporting a local **OCI archive** without pushing to a registry:
 
 ```bash
 docker buildx build \
@@ -578,67 +578,67 @@ docker buildx build \
   ./bx03-demo
 ```
 
-Lệnh này sẽ tạo file OCI tar có thể lớn và cần đủ dung lượng. Với Dockerfile có `RUN` như bài thực hành, non-native platform phải có emulation hoặc node native phù hợp. Nếu builder chỉ có một platform hoặc QEMU không hoạt động, lỗi `exec format error`/`no match for platform` có thể là kết quả chẩn đoán hợp lệ; không bắt buộc sửa host để hoàn thành bài.
+This command creates an OCI tar file that can be large and requires sufficient disk space. With a Dockerfile containing `RUN` as in this lab, the non-native platform requires emulation or a suitable native node. If the builder supports only one platform or QEMU is inactive, an `exec format error` or `no match for platform` error is a valid diagnostic outcome; modifying the host is not required to complete this lab.
 
-Nếu đã có registry thử nghiệm thật, có thể chọn `--push` thay cho OCI archive và xác minh manifest qua `docker buildx imagetools inspect`. Không chạy cả hai cách xuất artifact bừa bãi nếu không cần.
+If you have a real test registry, you can use `--push` instead of an OCI archive and verify the manifest via `docker buildx imagetools inspect`. Do not run both export methods unnecessarily.
 
-### Bước 7 — Dọn đúng tài nguyên thử nghiệm
+### Step 7 — Clean Up Only Test Resources
 
 ```bash
-# Chỉ xóa image đã tạo cho bài thực hành khi không còn cần.
+# Only remove the image created for this lab when no longer needed.
 docker image rm local/bx03-platform:1.0
 
-# Chỉ xóa builder do bạn vừa tạo và không còn job sử dụng.
+# Only remove the builder you created when no jobs are using it.
 docker buildx rm bx03-lab
 docker buildx ls
 ```
 
-Xóa builder demo có thể loại cache/state thuộc builder đó, nên thực hiện **sau** khi ghi kết quả và chắc chắn không có người khác đang dùng. Nếu bước nâng cao đã xuất `bx03-multi.oci.tar`, quản lý hoặc xóa riêng file artifact demo khi không còn cần. Không dùng `docker system prune` để dọn bài; lệnh này ảnh hưởng nhiều image, container, networks và cache trên toàn daemon.
+Removing the demo builder may remove its cache/state, so perform this **after** recording results and verifying nobody else is using it. If the optional step produced `bx03-multi.oci.tar`, manage or delete that demo artifact file separately when no longer needed. Do not use `docker system prune` for lab cleanup; that command affects many images, containers, networks, and caches across the entire daemon.
 
-## 9. Xử lý sự cố khi builder hoặc platform không đáp ứng
+## 9. Troubleshooting When a Builder or Platform Fails
 
-Hầu hết lỗi Buildx cần xác định **vị trí phát sinh** trước: Docker CLI, Docker Engine/context, builder node, image `FROM`, bước `RUN`, platform emulator, exporter hay registry. Sửa nhầm lớp có thể làm thay đổi host mà không giải quyết được lỗi.
+Most Buildx errors require identifying **which layer failed** first: Docker CLI, Docker Engine/context, builder node, `FROM` image, `RUN` step, platform emulator, exporter, or registry. Fixing the wrong layer can mutate the host without resolving the error.
 
-| Hiện tượng / thông báo | Khả năng nguyên nhân | Bước kiểm tra ưu tiên |
+| Symptom / message | Possible causes | Priority checks |
 | --- | --- | --- |
-| `docker: 'buildx' is not a docker command` | Thiếu plugin Buildx hoặc CLI không tìm thấy plugin | `docker --version`, `docker buildx version`, cài đúng plugin theo hệ điều hành |
-| Không có phần Server từ `docker version` | Docker daemon chưa chạy, sai socket, thiếu quyền hoặc context sai | `docker context show`, `docker version`, service/socket permissions |
-| Builder mong muốn không xuất hiện | Chưa tạo, sai tên, context/profile khác hoặc builder bị xóa | `docker buildx ls`, kiểm tra `BUILDX_BUILDER` |
-| `builder ... is not running` | Backend `docker-container` chưa bootstrap hoặc đã dừng | `docker buildx inspect <name> --bootstrap`, kiểm tra container BuildKit |
-| Bootstrap lỗi khi pull `moby/buildkit` | Network, registry/proxy, DNS, CA/trust hoặc disk | Kiểm tra daemon logs, DNS, proxy, disk, credential |
-| Build dùng driver `docker` dù đã `buildx use` custom | Lệnh `docker build` theo mặc định sử dụng default builder | Chạy `docker buildx build --builder <name>` |
-| Build báo thành công nhưng image local không thấy | Custom driver không auto-load output | Kiểm tra `--load`, `--push`, `--output`, `docker image ls` |
-| `multiple platforms feature is currently not supported ...` | Builder/driver hoặc image store/exporter không hỗ trợ yêu cầu | `buildx ls`, `inspect`, driver và containerd image store |
-| `no match for platform in manifest` | Base image không có variant yêu cầu | Kiểm tra manifest của image ở registry, đổi base image |
-| `exec format error` trong bước `RUN` | Binary chạy sai kiến trúc, thiếu emulator/native node | Kiểm tra `FROM --platform`, QEMU/binfmt, toolchain |
-| Build thành công nhưng binary runtime `exec format error` | Binary copy sang image cuối bị biên dịch sai target | Kiểm tra output `file`/build args/kiến trúc image, test runtime |
-| `linux/arm64` có trong inspect nhưng build vẫn lỗi | Nền tảng được công bố không chứng minh đầy đủ toolchain/emulation | Build tối thiểu cho arm64, xem `--progress=plain` |
-| `unauthorized` hoặc `denied` khi `--push` | Sai registry, chưa login, thiếu quyền repository | `docker login` theo chính sách, kiểm tra URL và ACL |
-| Multi-arch image không load local được | Classic image store không giữ index, exporter không phù hợp | Dùng `--push`, OCI archive hoặc containerd image store |
-| Builder chậm/đầy disk | Cache quá lớn, GC policy, CPU/memory/network hạn chế | `docker buildx du --builder <name>`, host metrics và driver opts |
-| Build lúc thành công lúc lỗi trên remote | Node không đồng nhất, network hoặc registry/rate limit | Kiểm tra từng node/endpoint, log BuildKit và timestamp |
+| `docker: 'buildx' is not a docker command` | Missing Buildx plugin or CLI cannot find plugin | `docker --version`, `docker buildx version`, install plugin per OS |
+| No Server section in `docker version` | Docker daemon not running, wrong socket, missing permissions, or wrong context | `docker context show`, `docker version`, service/socket permissions |
+| Expected builder does not appear | Not created, wrong name, different context/profile, or builder removed | `docker buildx ls`, check `BUILDX_BUILDER` |
+| `builder ... is not running` | `docker-container` backend not bootstrapped or stopped | `docker buildx inspect <name> --bootstrap`, check BuildKit container |
+| Bootstrap fails pulling `moby/buildkit` | Network, registry/proxy, DNS, CA/trust, or disk | Check daemon logs, DNS, proxy, disk, credentials |
+| Build uses `docker` driver despite `buildx use` custom | `docker build` defaults to the default builder | Run `docker buildx build --builder <name>` |
+| Build succeeds but local image is missing | Custom driver does not auto-load output | Check `--load`, `--push`, `--output`, `docker image ls` |
+| `multiple platforms feature is currently not supported ...` | Builder/driver or image store/exporter does not support request | `buildx ls`, `inspect`, driver, and containerd image store |
+| `no match for platform in manifest` | Base image lacks requested variant | Inspect base image manifest at registry, change base image |
+| `exec format error` during `RUN` | Binary runs on wrong architecture, missing emulator/native node | Check `FROM --platform`, QEMU/binfmt, toolchain |
+| Build succeeds yet runtime binary hits `exec format error` | Binary copied to final stage was compiled for wrong target | Check `file` output / build args / image arch, test runtime |
+| `linux/arm64` listed in inspect yet build fails | Advertised platform does not prove complete toolchain/emulation | Minimal arm64 build, inspect `--progress=plain` |
+| `unauthorized` or `denied` on `--push` | Wrong registry, not logged in, lacking repository permissions | `docker login` per policy, verify URL and ACLs |
+| Multi-arch image cannot `--load` locally | Classic image store does not hold index, unsuitable exporter | Use `--push`, OCI archive, or containerd image store |
+| Builder slow / disk full | Oversized cache, GC policy, constrained CPU/memory/network | `docker buildx du --builder <name>`, host metrics, driver opts |
+| Build succeeds intermittently on remote | Heterogeneous nodes, network, or registry/rate limits | Check each node/endpoint, BuildKit logs, and timestamps |
 
-### 9.1. Quy trình điều tra từng lớp
+### 9.1. Layered Investigation Flow
 
 ```mermaid
 flowchart TD
-    A["Buildx thất bại hoặc output sai"] --> B["docker version + context + buildx version"]
-    B --> C{"Docker Engine/CLI<br/>hoạt động?"}
-    C -- "Không" --> D["Sửa daemon, quyền, context, plugin"]
-    C -- "Có" --> E["docker buildx ls + inspect"]
-    E --> F{"Builder/node<br/>đang chạy?"}
-    F -- "Không" --> G["Bootstrap có kiểm soát,<br/>kiểm tra logs/network"]
-    F -- "Có" --> H{"Platform và image<br/>FROM phù hợp?"}
-    H -- "Không" --> I["Chọn native/QEMU/cross-compile,<br/>xem manifest base image"]
-    H -- "Có" --> J["Build --progress=plain<br/>với --load / --push"]
-    J --> K{"Build thành công,<br/>artifact xác minh được?"}
-    K -- "Không" --> L["Kiểm tra exporter, registry,<br/>image store và artifact"]
-    K -- "Có" --> M["Kiểm thử runtime, scan,<br/>ghi digest và kết luận"]
+    A["Buildx fails or output is wrong"] --> B["docker version + context + buildx version"]
+    B --> C{"Is Docker Engine/CLI<br/>working?"}
+    C -- "No" --> D["Fix daemon, permissions, context, plugin"]
+    C -- "Yes" --> E["docker buildx ls + inspect"]
+    E --> F{"Is builder/node<br/>running?"}
+    F -- "No" --> G["Controlled bootstrap,<br/>check logs/network"]
+    F -- "Yes" --> H{"Are platform and FROM<br/>image suitable?"}
+    H -- "No" --> I["Choose native/QEMU/cross-compile,<br/>check base image manifest"]
+    H -- "Yes" --> J["Build --progress=plain<br/>with --load / --push"]
+    J --> K{"Build succeeds and<br/>artifact verified?"}
+    K -- "No" --> L["Check exporter, registry,<br/>image store, and artifact"]
+    K -- "Yes" --> M["Runtime test, scan,<br/>record digest, conclude"]
 ```
 
-Trong sự cố ảnh hưởng production, tránh dùng các lệnh dọn mạnh (`docker system prune -a`, xóa volumes, gỡ builder shared) để “thử cho sạch” trước khi ghi nhận bằng chứng và phạm vi tài nguyên.
+In production incidents, avoid aggressive cleanup commands (`docker system prune -a`, deleting volumes, removing shared builders) to "try a clean state" before capturing evidence and resource scope.
 
-### 9.2. Lệnh quan sát ít gây tác động
+### 9.2. Low-Impact Inspection Commands
 
 ```bash
 docker context show
@@ -650,68 +650,68 @@ docker buildx du --builder <builder-name>
 docker system df
 ```
 
-Chỉ sử dụng `<builder-name>` như placeholder trong tài liệu; khi thực hành thay bằng builder có thật. `docker buildx inspect --bootstrap` **không thuộc nhóm chỉ đọc hoàn toàn**, vì có thể khởi động backend BuildKit.
+Use `<builder-name>` solely as a placeholder in documentation; substitute an actual builder when practicing. `docker buildx inspect --bootstrap` **is not purely read-only**, as it may start the BuildKit backend.
 
-### 9.3. Xem log của container BuildKit khi dùng `docker-container`
+### 9.3. Viewing BuildKit Container Logs with `docker-container`
 
-Trước tiên xác định node và backend thực tế từ `docker buildx inspect` rồi tìm container BuildKit tương ứng. Với builder demo có một node:
+First identify the actual node and backend from `docker buildx inspect`, then locate the corresponding BuildKit container. For a single-node demo builder:
 
 ```bash
 docker ps -a --filter name=buildx_buildkit_bx03-lab
 
-# Chỉ khi đúng tên container đã được xác nhận:
+# Only once the exact container name is confirmed:
 docker logs --tail 200 buildx_buildkit_bx03-lab0
 ```
 
-Tên container minh họa tuân theo quy ước phổ biến của Buildx; có thể khác ở phiên bản/driver khác. Với remote/Kubernetes, log thuộc phía BuildKit service hoặc pod, không phải Docker daemon cục bộ.
+The illustrative container name follows Buildx's common naming convention; it may differ across versions/drivers. For remote/Kubernetes builders, logs live on the BuildKit service or pod rather than the local Docker daemon.
 
-Nếu lỗi là **cạn RAM hoặc CPU** của builder, cần kiểm tra resource limits của BuildKit container hoặc pod, disk và tỷ lệ build song song. Đừng nhầm giới hạn của builder backend với resource constraints dành cho **container ứng dụng** ở runtime.
+If the failure is **builder out-of-RAM or CPU throttling**, check resource limits on the BuildKit container or pod, disk space, and build concurrency. Do not confuse builder backend limits with runtime resource constraints for **application containers**.
 
-## 10. Checklist kiểm tra builder trước khi phát hành nhiều nền tảng
+## 10. Builder Checklist Before Multi-Platform Release
 
-Đối với CI/CD, kết quả mong muốn thường là một **OCI image index** có các architecture đúng, được push lên registry và có thể triển khai cho cả x86-64/ARM64. Trước khi phát hành, kiểm tra:
+For CI/CD, the desired output is usually an **OCI image index** with the proper architectures, pushed to a registry and deployable to both x86-64 and ARM64. Before releasing, verify:
 
-| Nhóm | Cần xác minh | Bằng chứng nên lưu |
+| Area | What to verify | Evidence to keep |
 | --- | --- | --- |
-| CLI và Engine | Phiên bản Docker/Buildx, Docker context và daemon đích | `docker version`, `buildx version`, context |
-| Builder | Tên, driver, endpoint, node, BuildKit version | `docker buildx ls`, `inspect --bootstrap` khi được phép |
-| Platforms | Target list, native/QEMU/cross-compile, base image variants | `inspect`, manifest base, kết quả build thử |
-| Resource | CPU/RAM/disk/network của builder backend | Host metrics, log, GC/cache config |
-| Source | Commit, Dockerfile, lockfiles, `.dockerignore` | Commit SHA, review và test |
-| Supply chain | Base digest, SBOM, provenance, secret handling | Artifact metadata, scan, chính sách chữ ký |
-| Cache | Scope, backend, độ tin cậy, giới hạn dung lượng | Cache exporter/config, `buildx du` |
-| Output | `--push`/`--load`, registry, image store | Digest image và manifest/index |
-| Runtime | Test trên đúng architecture/OS và môi trường đại diện | Test logs, status, health/latency |
-| Rollback | Tag/digest cũ, config/DB migration liên quan | Release manifest và phương án rollback |
+| CLI and Engine | Docker/Buildx versions, Docker context, and target daemon | `docker version`, `buildx version`, context |
+| Builder | Name, driver, endpoint, nodes, BuildKit version | `docker buildx ls`, `inspect --bootstrap` when permitted |
+| Platforms | Target list, native/QEMU/cross-compile, base image variants | `inspect`, base manifest, test build results |
+| Resources | CPU/RAM/disk/network of builder backend | Host metrics, logs, GC/cache config |
+| Source | Commit, Dockerfile, lockfiles, `.dockerignore` | Commit SHA, review, and tests |
+| Supply chain | Base digest, SBOM, provenance, secret handling | Artifact metadata, scan, signing policy |
+| Cache | Scope, backend, trustworthiness, size limits | Cache exporter/config, `buildx du` |
+| Output | `--push`/`--load`, registry, image store | Image digest and manifest/index |
+| Runtime | Tested on matching architecture/OS and representative environment | Test logs, status, health/latency |
+| Rollback | Previous tag/digest, related config/DB migrations | Release manifest and rollback plan |
 
-### 10.1. Bảo mật ranh giới builder
+### 10.1. Securing Builder Boundaries
 
-Build là quá trình có thể thực thi lệnh `RUN`, tải dependency và truy cập nguồn code. Một Dockerfile không đáng tin có thể cố tình gửi dữ liệu ra ngoài hoặc lấy secret được cấp quá rộng. Vì vậy:
+Building executes `RUN` commands, pulls dependencies, and accesses source code. An untrusted Dockerfile can deliberately exfiltrate data or harvest overly broad secrets. Therefore:
 
-- Dùng builder được phân quyền, tách môi trường code không tin cậy khỏi mạng/secret production.
-- Pin và cập nhật base images, BuildKit backend, Dockerfile frontend và các tools quan trọng theo quy trình.
-- Cấp secret qua BuildKit secret mount hoặc SSH mount với quyền hạn hẹp, không đưa token thẳng vào `ARG`, `ENV`, log hoặc file Dockerfile.
-- Cân nhắc build provenance/SBOM và registry digest; kiểm chứng artifact sau khi push.
-- Quản lý remote builder endpoint, TLS, identity, network egress, cache isolation và retention.
-- Không cấp `--privileged` cho builder hay container đăng ký emulation chỉ vì platform được công bố nhưng bài build cụ thể đang lỗi.
+- Use properly authorized builders and isolate untrusted code environments from production networks/secrets.
+- Pin and update base images, BuildKit backends, Dockerfile frontends, and critical tools under controlled procedures.
+- Pass secrets via BuildKit secret mounts or SSH mounts with narrow permissions; never place tokens directly in `ARG`, `ENV`, logs, or Dockerfiles.
+- Consider build provenance/SBOMs and registry digests; verify artifacts after pushing.
+- Manage remote builder endpoints, TLS, identity, network egress, cache isolation, and retention.
+- Do not grant `--privileged` to builders or emulation registration containers merely because a platform is listed yet a specific build fails.
 
-**Một điểm quan trọng về attestations:** BuildKit có thể tạo metadata như provenance/SBOM khi được yêu cầu, nhưng **nơi lưu image** phải có khả năng lưu các manifests liên quan. Việc push image lên registry phù hợp thường giữ các attestations; nếu load local qua image store kiểu classic, khả năng giữ metadata này có thể khác. Cần kiểm tra thực tế thay vì cho rằng lệnh build thành công đồng nghĩa SBOM đã được lưu cùng image.
+**Important note on attestations:** BuildKit can generate metadata like provenance/SBOMs when requested, but the **storage destination** must be able to retain the associated manifests. Pushing images to a compliant registry usually preserves attestations; loading locally into a classic image store may behave differently. Verify empirically rather than assuming a successful build means SBOMs were stored with the image.
 
-### 10.2. Độ tin cậy và hiệu năng đa kiến trúc
+### 10.2. Multi-Architecture Reliability and Performance
 
-Không có đảm bảo QEMU luôn nhanh hoặc tương thích với mọi binary. Những workloads build có compiler native, JNI, OpenSSL assembly, Python wheel với extension C, hoặc các công cụ phụ thuộc CPU instructions cần test riêng. Nếu throughput CI thấp:
+There is no guarantee that QEMU is always fast or compatible with every binary. Build workloads involving native compilers, JNI, OpenSSL assembly, Python wheels with C extensions, or CPU-instruction-sensitive tools require dedicated testing. If CI throughput is low:
 
-1. Đo thời gian các bước build và cache hit/miss qua `--progress=plain` hoặc build records được hệ thống hỗ trợ.
-2. Xác định stage nào đang chạy dưới QEMU và có thể chuyển sang cross-compilation.
-3. Xem xét native worker cho kiến trúc chịu tải cao.
-4. Tránh rebuild dependency không thay đổi, quản lý `.dockerignore`, cache mounts và cache exporter.
-5. Bảo vệ tính đúng của artifact trước khi tối ưu tốc độ; một binary sai target có thể được build rất nhanh nhưng không sử dụng được.
+1. Measure step durations and cache hit/miss ratios via `--progress=plain` or system-supported build records.
+2. Identify which stages run under QEMU and can be converted to cross-compilation.
+3. Consider native workers for high-load architectures.
+4. Avoid rebuilding unchanged dependencies; manage `.dockerignore`, cache mounts, and cache exporters.
+5. Protect artifact correctness before optimizing speed; a wrong-target binary can compile very quickly yet be unusable.
 
-## 11. Bài tập tổng hợp và tự đánh giá
+## 11. Comprehensive Exercises and Self-Assessment
 
-### Bài tập A — Đọc `docker buildx ls`
+### Exercise A — Reading `docker buildx ls`
 
-Giả sử thấy:
+Suppose you observe:
 
 ```text
 NAME/NODE          DRIVER/ENDPOINT    STATUS   BUILDKIT    PLATFORMS
@@ -721,31 +721,31 @@ build-arm *        docker-container
   build-arm0       node-arm           running  v0.xx.x     linux/arm64, linux/amd64
 ```
 
-Trả lời:
+Answer:
 
-1. Builder đang được **Buildx chọn mặc định** là gì?
-2. Builder nào dùng BuildKit tích hợp Docker Engine?
-3. `build-arm0` là builder hay node?
-4. Nếu chạy `docker build .` không chỉ định builder, lệnh mặc định chọn backend nào?
-5. Những kết quả nào **chưa đủ** để khẳng định image `linux/amd64` chạy đúng trên ARM host?
+1. Which builder is **selected by Buildx by default**?
+2. Which builder uses BuildKit integrated with Docker Engine?
+3. Is `build-arm0` a builder or a node?
+4. If you run `docker build .` without specifying a builder, which backend does it use by default?
+5. Which findings are **insufficient** to prove a `linux/amd64` image runs properly on an ARM host?
 
-Gợi ý: dấu `*` sau `build-arm` biểu thị selected builder; dòng `build-arm0` là node; `docker build` mặc định dùng builder của Docker Engine trừ khi override. Danh sách platforms không thay thế test build/runtime thực tế.
+Hint: the asterisk `*` next to `build-arm` marks the selected builder; `build-arm0` is a node; `docker build` defaults to the Docker Engine builder unless overridden. The platform list does not replace actual build/runtime testing.
 
-### Bài tập B — Chọn driver
+### Exercise B — Choosing a Driver
 
-Đề xuất driver theo các trường hợp:
+Recommend a driver for each scenario:
 
-- Máy cá nhân chỉ cần build và chạy image Linux native ngay trên cùng Docker Engine.
-- CI cần tùy chỉnh BuildKit version, xuất registry cache và phát hành multi-platform image.
-- Tổ chức đã có Kubernetes cluster và muốn cấp phát build workers theo hạ tầng đó.
-- Tổ chức có BuildKit daemon riêng ở mạng nội bộ và muốn client kết nối tới nó.
-- Doanh nghiệp muốn dùng dịch vụ build được quản lý và chia sẻ cache giữa runners.
+- A personal machine that only needs to build and run native Linux images directly on the same Docker Engine.
+- CI that needs a custom BuildKit version, registry cache export, and multi-platform image publishing.
+- An organization that already operates a Kubernetes cluster and wants to provision build workers on that infrastructure.
+- An organization with an internal BuildKit daemon on its private network that clients should connect to.
+- An enterprise wanting a managed build service with shared caches across runners.
 
-Đánh giá quyết định trên **chức năng, quyền và chi phí**, không chỉ tốc độ. Ví dụ `docker-container` là lựa chọn thường gặp cho CI riêng, nhưng yêu cầu đúng output (`--push`/`--load`) và quản lý cache/backend.
+Evaluate the decision on **capabilities, permissions, and cost**, not speed alone. For instance, `docker-container` is a common choice for dedicated CI, yet requires proper output (`--push`/`--load`) and cache/backend management.
 
-### Bài tập C — Chẩn đoán image “không xuất hiện”
+### Exercise C — Diagnosing a "Missing" Image
 
-Một job chạy:
+A job runs:
 
 ```bash
 docker buildx build --builder bx03-lab \
@@ -753,44 +753,44 @@ docker buildx build --builder bx03-lab \
 docker image ls local/myapp
 ```
 
-Lệnh build thành công nhưng không thấy tag trong local images. Hãy giải thích vì sao kết quả có thể chỉ nằm trong cache của `docker-container` driver và sửa lệnh theo hai mục tiêu: `--load` để test local hoặc `--push` để phát hành lên registry thực.
+The build succeeds, yet the tag does not appear in local images. Explain why the result may reside solely in the `docker-container` driver cache and fix the command for two goals: `--load` for local testing or `--push` for publishing to a real registry.
 
-### Bài tập D — Kiểm tra build đa nền tảng
+### Exercise D — Checking Multi-Platform Builds
 
-Một builder có `Platforms: linux/amd64, linux/arm64`. Khi build cho arm64, bước `RUN` lỗi `exec format error`.
+A builder lists `Platforms: linux/amd64, linux/arm64`. When building for arm64, a `RUN` step fails with `exec format error`.
 
-Hãy giải thích ít nhất ba nguyên nhân có thể có: QEMU/binfmt không hoạt động, image `FROM`/binary có sai platform, hoặc Dockerfile/cross compiler đã xuất binary cho kiến trúc khác. Đề xuất đường kiểm tra từ `inspect --bootstrap`, manifests image cơ sở, `--progress=plain`, tới thử native node hoặc sửa toolchain. Không kết luận rằng chỉ cần thêm `--platform` là đủ.
+Explain at least three possible causes: QEMU/binfmt is not working, the `FROM` image/binary has the wrong platform, or the Dockerfile/cross-compiler emitted a binary for another architecture. Propose an investigation path from `inspect --bootstrap`, base image manifests, and `--progress=plain`, to trying a native node or fixing the toolchain. Do not conclude that merely adding `--platform` is enough.
 
-### Bảng tiêu chí hoàn thành
+### Completion Criteria Table
 
-| Tiêu chí | Bằng chứng đạt |
+| Criterion | Evidence of completion |
 | --- | --- |
-| Hiểu các lớp build | Phân biệt Buildx CLI, BuildKit backend, builder, node và driver |
-| Chọn đúng backend | Đọc đúng builder được chọn và endpoint thực tế |
-| Kiểm tra trạng thái | Biết khi nào `inspect --bootstrap` có tác dụng phụ |
-| Chọn driver | Giải thích được trade-off `docker` vs `docker-container` và các driver khác |
-| Đọc platforms | Phân biệt platform được công bố với khả năng build/runtime thật |
-| Nhận biết QEMU | Không tự thay đổi host bằng privileged binfmt khi chưa được phép |
-| Xuất artifact | Biết vì sao custom builder cần `--load` hoặc `--push` |
-| Phát hành | Kiểm tra manifest, digest, provenance và runtime platform |
-| Dọn dẹp | Chỉ xóa builder/cache của lab, không đụng tài nguyên chia sẻ |
+| Understand build layers | Distinguish Buildx CLI, BuildKit backend, builder, node, and driver |
+| Pick the right backend | Correctly identify the selected builder and actual endpoint |
+| Check status safely | Know when `inspect --bootstrap` has side effects |
+| Select driver | Explain trade-offs of `docker` vs. `docker-container` and other drivers |
+| Read platforms | Distinguish advertised platforms from real build/runtime capability |
+| Recognize QEMU limits | Do not modify the host via privileged binfmt without authorization |
+| Export artifacts | Know why custom builders require `--load` or `--push` |
+| Release checks | Verify manifest, digest, provenance, and runtime platform |
+| Cleanup | Remove only lab builders/caches without touching shared resources |
 
-## 12. Kết luận
+## 12. Conclusion
 
-`docker buildx ls` trả lời builder nào được chọn, dùng driver gì và node nào đang hoạt động. `docker buildx inspect --bootstrap` giúp kiểm tra sâu backend và các nền tảng mà node công bố, nhưng có thể khởi động BuildKit. Để khẳng định một nền tảng thực sự được hỗ trợ, cần **build và kiểm thử artifact thực tế** với đúng image cơ sở, compiler, emulator/native worker và cách xuất phù hợp.
+`docker buildx ls` answers which builder is selected, which driver it uses, and which nodes are active. `docker buildx inspect --bootstrap` provides deeper backend inspection and lists node-advertised platforms, though it can start BuildKit. To confirm a platform is genuinely supported, you must **build and test the actual artifact** with the right base image, compiler, emulator/native worker, and export mechanism.
 
-Trong môi trường phát triển nhỏ, `docker` driver thường đáp ứng đủ nhu cầu build native và load image. Khi cần cache linh hoạt, CI tách biệt, multi-platform hoặc backend tùy chỉnh, có thể chọn `docker-container`, `kubernetes`, `remote` hay `cloud` tùy yêu cầu. Việc chọn builder là quyết định **về hạ tầng build và chuỗi cung ứng**, không chỉ là chọn một tùy chọn CLI.
+In small development environments, the `docker` driver often suffices for native builds and local image loading. When flexible caching, isolated CI, multi-platform builds, or custom backends are required, `docker-container`, `kubernetes`, `remote`, or `cloud` can be chosen as appropriate. Choosing a builder is a decision about **build infrastructure and supply chain**, not just a CLI flag.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs — Builders](https://docs.docker.com/build/builders/): BuildKit builder, selected builder, context và khác biệt giữa `docker build`/`docker buildx build`.
-- [Docker Docs — Manage builders](https://docs.docker.com/build/builders/manage/): create, list, inspect, bootstrap, disk usage và remove.
-- [Docker Docs — Build drivers](https://docs.docker.com/build/builders/drivers/): `docker`, `docker-container`, `cloud`, `kubernetes` và `remote`, khác biệt về cache/output.
-- [Docker Docs — Docker driver](https://docs.docker.com/build/builders/drivers/docker/) và [Docker container driver](https://docs.docker.com/build/builders/drivers/docker-container/): cấu hình backend và local image loading.
-- [Docker Docs — Multi-platform builds](https://docs.docker.com/build/building/multi-platform/): image index, QEMU, native nodes, cross-compilation và image store.
+- [Docker Docs — Builders](https://docs.docker.com/build/builders/): BuildKit builders, selected builder, context, and differences between `docker build`/`docker buildx build`.
+- [Docker Docs — Manage builders](https://docs.docker.com/build/builders/manage/): create, list, inspect, bootstrap, disk usage, and remove.
+- [Docker Docs — Build drivers](https://docs.docker.com/build/builders/drivers/): `docker`, `docker-container`, `cloud`, `kubernetes`, and `remote`, differences in cache/output.
+- [Docker Docs — Docker driver](https://docs.docker.com/build/builders/drivers/docker/) and [Docker container driver](https://docs.docker.com/build/builders/drivers/docker-container/): backend config and local image loading.
+- [Docker Docs — Multi-platform builds](https://docs.docker.com/build/building/multi-platform/): image index, QEMU, native nodes, cross-compilation, and image stores.
 - [Docker Docs — `docker buildx ls`](https://docs.docker.com/reference/cli/docker/buildx/ls/): builder/node/driver/platform listing.
-- [Docker Docs — `docker buildx inspect`](https://docs.docker.com/reference/cli/docker/buildx/inspect/): các field và `--bootstrap`.
-- [Docker Docs — `docker buildx create`](https://docs.docker.com/reference/cli/docker/buildx/create/): driver và node creation.
-- [Docker Docs — `docker buildx build`](https://docs.docker.com/reference/cli/docker/buildx/build/): `--platform`, exporter, progress, cache và build args.
-- [Docker Docs — `docker buildx imagetools inspect`](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/): xác minh manifests ở registry.
-- [Docker Docs — Build attestations](https://docs.docker.com/build/metadata/attestations/): metadata provenance/SBOM và hỗ trợ của image store.
+- [Docker Docs — `docker buildx inspect`](https://docs.docker.com/reference/cli/docker/buildx/inspect/): fields and `--bootstrap`.
+- [Docker Docs — `docker buildx create`](https://docs.docker.com/reference/cli/docker/buildx/create/): driver and node creation.
+- [Docker Docs — `docker buildx build`](https://docs.docker.com/reference/cli/docker/buildx/build/): `--platform`, exporter, progress, cache, and build args.
+- [Docker Docs — `docker buildx imagetools inspect`](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/): verifying manifests in a registry.
+- [Docker Docs — Build attestations](https://docs.docker.com/build/metadata/attestations/): provenance/SBOM metadata and image store support.

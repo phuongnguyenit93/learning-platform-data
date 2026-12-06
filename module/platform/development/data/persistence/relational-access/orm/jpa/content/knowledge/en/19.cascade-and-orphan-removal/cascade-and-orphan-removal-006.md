@@ -1,25 +1,25 @@
-# Đánh giá phạm vi và rủi ro của `CascadeType.ALL` trong JPA
+# Evaluating the Scope and Risks of `CascadeType.ALL` in JPA
 
-## 1. Vấn đề: một annotation có thể tác động tới cả đồ thị entity
+## 1. The problem: one annotation can affect an entire entity graph
 
-Trong Jakarta Persistence (JPA), một entity thường có quan hệ với các entity khác. Ví dụ:
+In Jakarta Persistence (JPA), an entity often has relationships with other entities. For example:
 
 ```text
 Customer
    |
-   | đặt
+   | places
    v
 PurchaseOrder
    |
-   | có nhiều
+   | has many
    v
 OrderLine --------> CatalogProduct
-          tham chiếu
+          references
 ```
 
-Một `PurchaseOrder` *sở hữu vòng đời* các `OrderLine` của nó: khi xóa đơn thật sự, các dòng hàng thường không còn ý nghĩa độc lập. Nhưng `CatalogProduct` là dữ liệu danh mục có thể được nhiều đơn hàng sử dụng; xóa đơn **không được xóa sản phẩm**. `Customer` cũng thường tồn tại độc lập với một đơn hàng cụ thể.
+A `PurchaseOrder` *owns the lifecycle* of its `OrderLine` items: when an order is genuinely deleted, its lines usually have no independent meaning. However, `CatalogProduct` is catalog data that may be used by many orders; deleting an order **must not delete the product**. `Customer` also normally exists independently of any specific order.
 
-JPA hỗ trợ **cascade** để truyền thao tác persistence từ một entity sang các entity được tham chiếu qua quan hệ. Cấu hình:
+JPA supports **cascade** to propagate persistence operations from one entity to referenced entities across a relationship. Configuring:
 
 ```java
 @OneToMany(
@@ -29,72 +29,72 @@ JPA hỗ trợ **cascade** để truyền thao tác persistence từ một entit
 private List<OrderLine> lines;
 ```
 
-có nghĩa những thao tác JPA được định nghĩa trong `CascadeType.ALL` có thể được lan truyền từ `PurchaseOrder` tới các `OrderLine` liên quan.
+means the JPA operations defined in `CascadeType.ALL` can propagate from `PurchaseOrder` to related `OrderLine` instances.
 
-Điều này hữu ích khi hai entity thuộc cùng một vòng đời nghiệp vụ. Nhưng đặt `cascade = CascadeType.ALL` tùy tiện lên các quan hệ khác có thể dẫn đến:
+This is useful when two entities share the same business lifecycle. Yet placing `cascade = CascadeType.ALL` arbitrarily on other relationships can lead to:
 
-- Xóa ngoài ý muốn các entity **được chia sẻ**.
-- Sao chép state cũ từ entity detached vào managed instance.
-- Làm mất chỉnh sửa chưa lưu khi refresh cả graph.
-- Detach những entity mà code phía sau vẫn kỳ vọng được dirty checking.
-- Persist nhầm một entity đã có hoặc đang detached.
-- Phát rất nhiều câu SQL và kéo dài transaction.
-- Gặp lỗi ràng buộc foreign key, unique hoặc optimistic locking ở thời điểm flush/commit.
+- Unintended deletion of **shared** entities.
+- Copying stale state from detached entities into managed instances.
+- Losing unsaved edits when refreshing the whole graph.
+- Detaching entities that downstream code still expects to be dirty-checked.
+- Mistakenly persisting an already existing or detached entity.
+- Emitting many SQL statements and prolonging transactions.
+- Hitting foreign key, unique, or optimistic locking errors at flush/commit time.
 
-**Nguyên tắc trung tâm:** chọn cascade theo **hướng và vòng đời sở hữu thực sự của quan hệ**, không theo số lượng entity có tham chiếu nhau.
+**Core principle:** choose cascade based on **direction and genuine lifecycle ownership of the relationship**, not on how many entities reference each other.
 
-Bài học này tập trung đánh giá đầy đủ phạm vi `CascadeType.ALL`, rủi ro của từng thao tác, sự khác biệt với `orphanRemoval` và cách quyết định dùng `ALL` hay chỉ một vài cascade cụ thể.
+This lesson focuses on thoroughly evaluating the scope of `CascadeType.ALL`, the risks of each operation, differences from `orphanRemoval`, and how to decide between `ALL` and specific cascades.
 
-## 2. Cascade là gì và không phải là gì?
+## 2. What cascade is and what it is not
 
-### 2.1. Một thao tác được khởi phát trên một entity
+### 2.1. An operation initiated on one entity
 
-Giả sử:
+Suppose:
 
 ```java
 em.persist(order);
 ```
 
-Đây là thao tác `persist` khởi phát từ `order`. Nếu quan hệ `order.lines` có `cascade = PERSIST`, provider còn thực hiện thao tác persist trên các `OrderLine` được liên kết và đủ điều kiện theo quy tắc JPA.
+This is a `persist` operation initiated from `order`. If the `order.lines` relationship has `cascade = PERSIST`, the provider also executes persist on linked `OrderLine` instances eligible under JPA rules.
 
-Tương tự:
+Similarly:
 
 ```java
 em.remove(order);
 ```
 
-Nếu `order.lines` có `cascade = REMOVE`, thao tác remove được lan tới các dòng hàng liên quan.
+If `order.lines` has `cascade = REMOVE`, the remove operation propagates to the related order lines.
 
-Cascade đi theo **đường liên kết mà annotation cấu hình**, không tự tìm tất cả những bảng SQL có foreign key đến entity.
+Cascade follows **the relationship paths configured by annotations**, rather than automatically finding every SQL table with a foreign key to the entity.
 
-### 2.2. Cascade không đồng nghĩa quan hệ sở hữu khóa ngoại
+### 2.2. Cascade is not synonymous with foreign-key ownership
 
-Phân biệt:
+Distinguish:
 
-- **Owning side của quan hệ JPA:** bên quyết định cách ánh xạ foreign key/join table, ví dụ `OrderLine.order` có `@ManyToOne @JoinColumn`.
-- **Hướng cascade:** bên được cấu hình truyền thao tác, ví dụ `PurchaseOrder.lines` có `cascade = ALL`.
-- **Aggregate ownership của domain:** entity nào có trách nhiệm quản lý vòng đời và invariant của entity khác.
+- **Owning side of a JPA relationship:** the side deciding how the foreign key/join table is mapped, e.g., `OrderLine.order` having `@ManyToOne @JoinColumn`.
+- **Cascade direction:** the side configured to propagate operations, e.g., `PurchaseOrder.lines` having `cascade = ALL`.
+- **Domain aggregate ownership:** which entity is responsible for managing the lifecycle and invariants of another entity.
 
-Ba khái niệm có liên quan nhưng không đồng nhất.
+The three concepts are related but not identical.
 
-Trong quan hệ hai chiều:
+In a bidirectional relationship:
 
 ```java
-// Trong PurchaseOrder: phía inverse.
+// In PurchaseOrder: inverse side.
 @OneToMany(mappedBy = "order", cascade = CascadeType.ALL)
 private List<OrderLine> lines;
 
-// Trong OrderLine: phía owning giữ FK.
+// In OrderLine: owning side holding FK.
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
 @JoinColumn(name = "order_id", nullable = false)
 private PurchaseOrder order;
 ```
 
-`PurchaseOrder.lines` là phía **inverse** về metadata FK nhưng vẫn có thể là nơi thích hợp để khai báo cascade từ **aggregate root** tới các dòng phụ thuộc.
+`PurchaseOrder.lines` is the **inverse** side regarding FK metadata, yet it can still be the right place to declare cascade from the **aggregate root** to dependent lines.
 
-### 2.3. Cascade không tự đặt fetch mode
+### 2.3. Cascade does not set fetch mode
 
-`CascadeType.ALL` **không có nghĩa tự chuyển tất cả quan hệ sang EAGER**. `fetch` quyết định chiến lược tải dữ liệu, còn `cascade` quyết định truyền các thao tác persistence được hỗ trợ.
+`CascadeType.ALL` **does not mean switching all relationships to EAGER**. `fetch` determines the data-loading strategy, while `cascade` determines propagation of supported persistence operations.
 
 ```java
 @OneToMany(
@@ -105,17 +105,17 @@ private PurchaseOrder order;
 private List<OrderLine> lines;
 ```
 
-Cấu hình này hoàn toàn có thể hợp lệ: collection được yêu cầu tải lazy, trong khi các thao tác persist/merge/remove/refresh/detach được cascade theo metadata.
+This configuration is completely valid: the collection is requested to load lazily, while persist/merge/remove/refresh/detach operations cascade per metadata.
 
-### 2.4. Cascade cũng không tự là `orphanRemoval`
+### 2.4. Cascade is not `orphanRemoval` either
 
-`CascadeType.REMOVE` truyền `remove` khi **xóa entity nguồn**. Còn `orphanRemoval = true` xử lý trường hợp **entity đích bị tách khỏi quan hệ** được cấu hình.
+`CascadeType.REMOVE` propagates `remove` when **deleting the source entity**. `orphanRemoval = true` handles the case where **the target entity is removed from the configured relationship**.
 
-Hai hành vi liên quan nhưng có điều kiện kích hoạt khác nhau. Phần 13 sẽ phân biệt chi tiết.
+The two behaviors are related but have different triggers. Section 13 distinguishes them in detail.
 
-## 3. `CascadeType.ALL` thực sự bao gồm những thao tác nào?
+## 3. Which operations does `CascadeType.ALL` actually include?
 
-`CascadeType` chuẩn của Jakarta Persistence gồm các giá trị:
+Standard Jakarta Persistence `CascadeType` contains these values:
 
 - `PERSIST`
 - `MERGE`
@@ -124,13 +124,13 @@ Hai hành vi liên quan nhưng có điều kiện kích hoạt khác nhau. Phầ
 - `DETACH`
 - `ALL`
 
-`CascadeType.ALL` về ý nghĩa bao gồm **năm thao tác đầu**:
+`CascadeType.ALL` semantically includes the **first five operations**:
 
 ```java
 cascade = CascadeType.ALL
 ```
 
-tương đương về tập thao tác cascade với:
+is equivalent in cascade operation set to:
 
 ```java
 cascade = {
@@ -142,24 +142,24 @@ cascade = {
 }
 ```
 
-Bảng ý nghĩa:
+Meaning table:
 
-| Cascade | Khi thao tác bắt đầu từ entity nguồn | Rủi ro cần đánh giá |
+| Cascade | When operation starts from source entity | Risks to evaluate |
 |---|---|---|
-| `PERSIST` | Truyền thao tác persist tới entity đích phù hợp. | Cố persist entity tham chiếu đã tồn tại/detached; lưu object ngoài ý muốn. |
-| `MERGE` | Truyền merge state tới entity đích. | Sao chép state detached đã cũ; ghi đè thuộc tính; xung đột version. |
-| `REMOVE` | Truyền remove tới entity đích. | Xóa dữ liệu dùng chung; xóa hàng loạt; lỗi foreign key. |
-| `REFRESH` | Truyền refresh xuống entity đích. | Làm mất thay đổi local chưa được đồng bộ. |
-| `DETACH` | Truyền detach tới entity đích. | Những sửa đổi sau detach không còn được dirty checking tự động ghi. |
-| `ALL` | Bao gồm toàn bộ năm cơ chế trên. | Chấp nhận tất cả lợi ích **và** tất cả rủi ro của năm thao tác. |
+| `PERSIST` | Propagates persist to eligible target entities. | Attempting to persist an already existing/detached referenced entity; saving objects unintentionally. |
+| `MERGE` | Propagates state merge to target entities. | Copying stale detached state; overwriting attributes; version conflicts. |
+| `REMOVE` | Propagates remove to target entities. | Deleting shared data; mass deletions; foreign key errors. |
+| `REFRESH` | Propagates refresh down to target entities. | Losing unsynchronized local edits. |
+| `DETACH` | Propagates detach to target entities. | Post-detach edits stop being saved automatically by dirty checking. |
+| `ALL` | Includes all five mechanisms above. | Accepts all benefits **and** all risks of all five operations. |
 
-Đặc biệt, `ALL` **không có nghĩa “tự động làm mọi thứ liên quan tới object graph”**: nó không bao gồm một cơ chế tùy ý như tự gọi `find`, tự load mọi LAZY relationship khi đọc, hay tự gửi event sau commit. Nó chỉ là tập cascade operation được định nghĩa.
+In particular, `ALL` **does not mean "automatically do everything related to the object graph"**: it does not include arbitrary behaviors like auto-calling `find`, auto-loading every LAZY relationship on read, or emitting events after commit. It is strictly the defined set of cascade operations.
 
-### 3.1. Vì sao mặc định không cascade?
+### 3.1. Why is there no cascade by default?
 
-Đối với các relationship mapping thông thường, nếu không khai báo `cascade`, mặc định không cascade các thao tác trên. Điều này giúp hành vi độc lập là lựa chọn an toàn trước khi developer cố ý truyền thao tác.
+For ordinary relationship mappings, if `cascade` is omitted, none of the operations above cascade by default. This makes independent behavior the safe default before a developer intentionally propagates operations.
 
-Ví dụ:
+Example:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -167,47 +167,47 @@ Ví dụ:
 private Customer customer;
 ```
 
-Không có cascade ở đây là một thiết kế hợp lý: xóa một order không làm thay đổi vòng đời `Customer`.
+Having no cascade here is a sound design: deleting an order does not alter `Customer`'s lifecycle.
 
-## 4. Hiểu hướng lan truyền qua đồ thị entity
+## 4. Understanding propagation direction across an entity graph
 
-Cascade **có hướng**. Từ entity nguồn, provider đi theo những relationship được khai báo cascade tương ứng.
+Cascade is **directional**. From the source entity, the provider follows relationships declared with the corresponding cascade.
 
-Giả sử:
+Suppose:
 
 ```text
                        cascade ALL
           PurchaseOrder -------------> OrderLine
                  |
-                 | không cascade
+                 | no cascade
                  v
                Customer
 
           OrderLine -----------------> CatalogProduct
-                    không cascade
+                    no cascade
 ```
 
-Khi gọi:
+When calling:
 
 ```java
 em.remove(order);
 ```
 
-với giả định `order` đang managed, thao tác remove đi từ order tới các `OrderLine` qua cạnh có `REMOVE`. Nó **không** tự đi tới `Customer` hoặc `CatalogProduct` qua các cạnh không bật cascade.
+assuming `order` is managed, the remove operation goes from order to `OrderLine` instances across the edge with `REMOVE`. It **does not** automatically travel to `Customer` or `CatalogProduct` across edges without cascade.
 
-### 4.1. Cascade có thể lan nhiều tầng
+### 4.1. Cascade can propagate across multiple levels
 
-Một chuỗi khác:
+Another chain:
 
 ```text
 Project --ALL--> Task --ALL--> Comment
 ```
 
-Nếu `em.remove(project)`, thao tác có thể lan tới task, rồi từ task tới comment. Vì vậy, review rủi ro phải xem **đồ thị cascade có thể tới đâu**, không chỉ nhìn một annotation trên field đầu tiên.
+If `em.remove(project)` is called, the operation can propagate to tasks, and from tasks to comments. Therefore, risk review must examine **how far the cascade graph can reach**, not just one annotation on the first field.
 
-### 4.2. Hướng ngược không tự xảy ra
+### 4.2. The reverse direction does not happen automatically
 
-Có cascade ở:
+Having cascade on:
 
 ```java
 // Project.tasks
@@ -215,45 +215,45 @@ Có cascade ở:
 private List<Task> tasks;
 ```
 
-không mặc nhiên cho phép xóa `Task` làm xóa `Project`. Hướng ngược chỉ xảy ra nếu quan hệ từ `Task` tới `Project` cũng cấu hình cascade liên quan.
+does not imply deleting a `Task` deletes `Project`. The reverse direction only occurs if the relationship from `Task` to `Project` also configures the relevant cascade.
 
-**Nguy cơ lớn:** đặt `CascadeType.ALL` ở cả hai hướng cho “đồng bộ” thường khiến graph khó dự đoán, nhất là khi có entity dùng chung. Không cần đặt cascade đối xứng chỉ vì relationship là bidirectional.
+**Major hazard:** placing `CascadeType.ALL` in both directions for "symmetry" often makes the graph unpredictable, especially when shared entities exist. Never add symmetric cascade merely because a relationship is bidirectional.
 
-## 5. Tư duy aggregate ownership trước khi chọn `ALL`
+## 5. Aggregate ownership thinking before choosing `ALL`
 
-Một cách đánh giá hiệu quả là coi entity chính như **aggregate root** — nơi quản lý vòng đời của các đối tượng phụ thuộc.
+An effective way to evaluate is treating the primary entity as an **aggregate root**—responsible for managing the lifecycle of dependent objects.
 
-Ví dụ đơn hàng:
+Order example:
 
 ```text
 PurchaseOrder  [aggregate root]
     |
-    +--> OrderLine #1  [phụ thuộc order]
+    +--> OrderLine #1  [dependent on order]
     |
-    +--> OrderLine #2  [phụ thuộc order]
+    +--> OrderLine #2  [dependent on order]
 
-PurchaseOrder --> Customer        [entity độc lập]
-OrderLine     --> CatalogProduct  [entity chia sẻ]
+PurchaseOrder --> Customer        [independent entity]
+OrderLine     --> CatalogProduct  [shared entity]
 ```
 
-Dù cả `Customer` và `CatalogProduct` đều có foreign key/reference trong object graph, chúng **không thuộc sở hữu vòng đời** của một `PurchaseOrder`.
+Although both `Customer` and `CatalogProduct` have foreign keys/references in the object graph, they **do not belong to the lifecycle ownership** of a `PurchaseOrder`.
 
-Các câu hỏi then chốt:
+Key questions:
 
-1. Nếu xóa entity nguồn, entity đích có cần bị xóa theo không?
-2. Entity đích có thể tồn tại hợp lệ khi entity nguồn không còn không?
-3. Có entity khác đang tham chiếu entity đích không?
-4. Entity đích có ID, lịch sử, quyền hoặc thao tác quản trị độc lập không?
-5. Có chấp nhận merge/refresh/detach đồng thời toàn bộ entity đích với entity nguồn không?
-6. Khi tạo entity nguồn, những entity đích có thực sự đều là **new** không?
+1. If the source entity is deleted, must the target entity also be deleted?
+2. Can the target entity validly exist when the source entity is gone?
+3. Are other entities referencing the target entity?
+4. Does the target entity have an independent ID, history, permissions, or administrative actions?
+5. Is it acceptable to merge/refresh/detach all target entities together with the source entity?
+6. When creating the source entity, are the target entities truly all **new**?
 
-Nếu câu trả lời chỉ ủng hộ **persist cùng nhau** nhưng không ủng hộ **remove cùng nhau**, không nên chọn `ALL` chỉ vì thuận tiện khi gọi `em.persist(parent)`.
+If the answers only support **persisting together** and not **removing together**, do not choose `ALL` merely for convenience when calling `em.persist(parent)`.
 
-## 6. Một ví dụ tương đối an toàn: `PurchaseOrder` và `OrderLine`
+## 6. A relatively safe example: `PurchaseOrder` and `OrderLine`
 
-### 6.1. Entity dùng chung: `CatalogProduct`
+### 6.1. Shared entity: `CatalogProduct`
 
-`CatalogProduct` có identity và vòng đời độc lập với đơn hàng. Một sản phẩm có thể được tham chiếu bởi nhiều đơn.
+`CatalogProduct` has an independent identity and lifecycle from orders. One product can be referenced by many orders.
 
 ```java
 package com.example.shop;
@@ -288,10 +288,10 @@ public class CatalogProduct {
 
     public CatalogProduct(String sku, String productName) {
         if (sku == null || sku.isBlank()) {
-            throw new IllegalArgumentException("SKU không hợp lệ");
+            throw new IllegalArgumentException("Invalid SKU");
         }
         if (productName == null || productName.isBlank()) {
-            throw new IllegalArgumentException("Tên sản phẩm không hợp lệ");
+            throw new IllegalArgumentException("Invalid product name");
         }
         this.sku = sku.trim();
         this.productName = productName.trim();
@@ -307,9 +307,9 @@ public class CatalogProduct {
 }
 ```
 
-`CatalogProduct` được tạo và quản lý qua quy trình riêng. Khi tạo order line, ta **tham chiếu** sản phẩm đã tồn tại, không có ý định persist/merge/remove sản phẩm theo vòng đời order line.
+`CatalogProduct` is created and managed via a separate workflow. When creating an order line, we **reference** an existing product, with no intention to persist/merge/remove the product alongside the order line lifecycle.
 
-### 6.2. Entity phụ thuộc: `OrderLine`
+### 6.2. Dependent entity: `OrderLine`
 
 ```java
 package com.example.shop;
@@ -340,7 +340,7 @@ public class OrderLine {
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "product_id", nullable = false)
-    private CatalogProduct product; // KHÔNG cascade.
+    private CatalogProduct product; // NO cascade.
 
     @Column(name = "quantity", nullable = false)
     private Integer quantity;
@@ -367,14 +367,14 @@ public class OrderLine {
 
         Objects.requireNonNull(unitPrice, "unitPrice");
         if (unitPrice.signum() < 0) {
-            throw new IllegalArgumentException("Đơn giá không được âm");
+            throw new IllegalArgumentException("Unit price cannot be negative");
         }
         this.unitPrice = unitPrice;
     }
 
     void changeQuantity(int newQuantity) {
         if (newQuantity <= 0) {
-            throw new IllegalArgumentException("Số lượng phải dương");
+            throw new IllegalArgumentException("Quantity must be positive");
         }
         this.quantity = newQuantity;
     }
@@ -399,7 +399,7 @@ public class OrderLine {
 }
 ```
 
-Điểm mấu chốt:
+Key point:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -407,9 +407,9 @@ public class OrderLine {
 private CatalogProduct product;
 ```
 
-**Không có `cascade = ALL` ở quan hệ tới sản phẩm**. Việc một dòng đơn tham chiếu `CatalogProduct` là điều kiện của dữ liệu; không có nghĩa dòng đơn sở hữu quyền tạo, ghi đè hoặc xóa sản phẩm.
+**There is no `cascade = ALL` on the relationship to the product**. Having an order line reference `CatalogProduct` is a data requirement; it does not mean the order line owns authority to create, overwrite, or delete products.
 
-Cũng **không cascade REMOVE từ line lên order**. Nếu xóa một dòng riêng lẻ, điều đó không được xóa toàn bộ đơn.
+Nor should we **cascade REMOVE from line up to order**. Deleting a single line must not delete the whole order.
 
 ### 6.3. Aggregate root: `PurchaseOrder`
 
@@ -471,7 +471,7 @@ public class PurchaseOrder {
     public PurchaseOrder(String orderNumber) {
         if (orderNumber == null || orderNumber.isBlank()) {
             throw new IllegalArgumentException(
-                "Mã đơn hàng không hợp lệ"
+                "Invalid order number"
             );
         }
 
@@ -508,12 +508,12 @@ public class PurchaseOrder {
 
         if (!lines.remove(line)) {
             throw new IllegalArgumentException(
-                "Dòng hàng không thuộc đơn"
+                "Line does not belong to order"
             );
         }
 
-        // Cập nhật owning side của quan hệ trong object graph.
-        // Với orphanRemoval, dòng bị tách sẽ được xử lý xóa.
+        // Update owning side of the relationship in the object graph.
+        // With orphanRemoval, the detached line will be processed for deletion.
         line.detachFromOrder();
     }
 
@@ -528,7 +528,7 @@ public class PurchaseOrder {
 
         if (lines.isEmpty()) {
             throw new IllegalStateException(
-                "Không thể đặt đơn không có dòng hàng"
+                "Cannot place an order with no lines"
             );
         }
 
@@ -538,14 +538,14 @@ public class PurchaseOrder {
     private void requireDraft() {
         if (status != Status.DRAFT) {
             throw new IllegalStateException(
-                "Chỉ được sửa đơn ở trạng thái DRAFT"
+                "Only orders in DRAFT status can be modified"
             );
         }
     }
 }
 ```
 
-Cấu hình quan trọng:
+Important configuration:
 
 ```java
 @OneToMany(
@@ -557,29 +557,29 @@ Cấu hình quan trọng:
 private List<OrderLine> lines;
 ```
 
-**Vì sao `ALL` có thể phù hợp ở đây?**
+**Why can `ALL` make sense here?**
 
-- `OrderLine` được tạo từ `PurchaseOrder.addLine()`.
-- Mỗi dòng chỉ thuộc một đơn và không có vòng đời độc lập theo quy tắc của ví dụ.
-- Xóa hẳn đơn thường đi kèm xóa dòng.
-- Khi merge trạng thái aggregate từ một nguồn đáng tin cậy, cần xử lý các dòng phụ thuộc cùng aggregate — tuy nhiên vẫn phải đánh giá rủi ro merge detached graph.
-- Domain method quản lý hai phía quan hệ và kiểm soát trạng thái cho phép sửa.
+- `OrderLine` is created via `PurchaseOrder.addLine()`.
+- Each line belongs to only one order and has no independent lifecycle under the example's rules.
+- Deleting the entire order normally includes deleting lines.
+- When merging aggregate state from a trusted source, dependent lines must be processed along with the aggregate—yet detached graph merge risks still must be evaluated.
+- Domain methods manage both sides of the relationship and guard editable states.
 
-**Vì sao vẫn cần thận trọng?**
+**Why is caution still needed?**
 
-`CascadeType.ALL` làm việc theo JPA semantics, không kiểm tra trạng thái `DRAFT`/`PLACED` khi `em.remove(order)`. Nếu hệ thống phải giữ order để đối soát, service không nên gọi remove chỉ vì khách hàng bấm “Hủy đơn”.
+`CascadeType.ALL` follows JPA semantics and does not check `DRAFT`/`PLACED` status during `em.remove(order)`. If the system must retain placed orders for reconciliation, the service must not call remove simply because a customer clicks "Cancel order."
 
-Cơ chế cascade **không thay thế business invariant** hoặc cơ chế phân quyền.
+The cascade mechanism **does not replace business invariants** or authorization checks.
 
-### 6.4. Lưu ý về `List`
+### 6.4. Note on `List`
 
-Trong ví dụ, collection `lines` dùng `List` nhưng không có `@OrderColumn`. Điều đó **không bảo đảm thứ tự dòng sau khi tải lại**. Nếu cần thứ tự ổn định, hãy thiết kế `lineNumber`, `@OrderColumn` hoặc thứ tự truy vấn có chủ đích.
+In the example, the `lines` collection uses `List` without `@OrderColumn`. That **does not guarantee line ordering after reload**. If stable ordering is needed, design a `lineNumber`, `@OrderColumn`, or explicit query ordering.
 
-Với một `OrderLine` mới chưa có ID, không nên viết `equals()/hashCode()` chỉ dựa vào `id == null` rồi coi mọi object mới giống nhau. Ví dụ này dùng object identity mặc định và chỉ nhận đối tượng line hiện có trong collection khi remove; application service phải tải aggregate để có đúng object thuộc collection.
+For a new `OrderLine` without an ID yet, do not write `equals()/hashCode()` relying solely on `id == null` and treating all new objects as equal. This example uses default object identity and only accepts an existing line object present in the collection when removing; the application service must load the aggregate to get the exact object in the collection.
 
-## 7. Schema tương ứng: cascade JPA không thay cấu trúc FK
+## 7. Corresponding schema: JPA cascade does not alter FK structure
 
-DDL minh họa:
+Illustrative DDL:
 
 ```sql
 CREATE TABLE catalog_products (
@@ -613,19 +613,19 @@ CREATE TABLE order_lines (
 );
 ```
 
-Trong schema này:
+In this schema:
 
-- `order_lines.order_id` tham chiếu order.
-- `order_lines.product_id` tham chiếu product.
-- `CatalogProduct` **không thuộc vòng đời** của `OrderLine`.
-- `CascadeType.ALL` là metadata JPA trên quan hệ Java; không có cột SQL tên `cascade_all`.
-- Các câu `DELETE` do JPA thực hiện khi cascade REMOVE phải tôn trọng ràng buộc FK.
+- `order_lines.order_id` references order.
+- `order_lines.product_id` references product.
+- `CatalogProduct` **does not belong to the lifecycle** of `OrderLine`.
+- `CascadeType.ALL` is JPA metadata on a Java relationship; there is no SQL column named `cascade_all`.
+- `DELETE` statements executed by JPA during cascade REMOVE must respect FK constraints.
 
-DDL trên cố tình **không dùng `ON DELETE CASCADE`** để thấy rõ sự khác nhau với cascade do JPA điều phối.
+The DDL above intentionally **omits `ON DELETE CASCADE`** to highlight the difference from JPA-coordinated cascades.
 
-### 7.1. Hình dung một lần xóa đơn
+### 7.1. Visualizing an order deletion
 
-Giả sử:
+Suppose:
 
 ```text
 purchase_orders:
@@ -636,11 +636,11 @@ order_lines:
   id=2, order_id=200, product_id=20
 
 catalog_products:
-  id=10 ("Sách Java")
-  id=20 ("Bút")
+  id=10 ("Java Book")
+  id=20 ("Pen")
 ```
 
-Gọi `em.remove(order200)` từ managed order, với `cascade = ALL` trên `lines`:
+Calling `em.remove(order200)` on a managed order, with `cascade = ALL` on `lines`:
 
 ```text
 PurchaseOrder#200
@@ -651,15 +651,15 @@ PurchaseOrder#200
       |
       +-- remove PurchaseOrder#200
 
-CatalogProduct#10: vẫn tồn tại
-CatalogProduct#20: vẫn tồn tại
+CatalogProduct#10: still exists
+CatalogProduct#20: still exists
 ```
 
-Provider quyết định thứ tự SQL phù hợp metadata và FK. Không nên viết test cứng rằng tất cả provider luôn phát đúng ba câu DELETE và theo đúng thứ tự nhật ký; điều cần xác nhận là **kết quả dữ liệu**.
+The provider chooses an SQL order compatible with metadata and FKs. Do not write brittle tests asserting that all providers always emit exactly three DELETE statements in the exact logged order; what must be verified is the **resulting data**.
 
-## 8. Persist graph: lợi ích và giới hạn của `PERSIST`
+## 8. Persisting a graph: benefits and limits of `PERSIST`
 
-### 8.1. Tạo order và các dòng trong cùng transaction
+### 8.1. Creating order and lines in the same transaction
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -675,7 +675,7 @@ try {
 
     if (book == null || pen == null) {
         throw new IllegalArgumentException(
-            "Sản phẩm không tồn tại"
+            "Product does not exist"
         );
     }
 
@@ -692,7 +692,7 @@ try {
         new BigDecimal("15000.00")
     );
 
-    em.persist(order); // PERSIST lan từ order tới các line.
+    em.persist(order); // PERSIST propagates from order to lines.
     tx.commit();
 } catch (RuntimeException ex) {
     if (tx.isActive()) {
@@ -704,35 +704,35 @@ try {
 }
 ```
 
-Trong ví dụ dùng resource-local transaction, import `jakarta.persistence.*` và `java.math.BigDecimal` theo môi trường thực tế.
+This example uses resource-local transactions; import `jakarta.persistence.*` and `java.math.BigDecimal` per your environment.
 
-Ta **không gọi `em.persist(book)` hoặc `em.persist(pen)`**, vì chúng đã là các entity danh mục tồn tại trước đó, đã được tìm trong context hiện tại. Ta cũng không gọi `em.persist(line)` riêng vì `PurchaseOrder.lines` có cascade PERSIST.
+We **do not call `em.persist(book)` or `em.persist(pen)`**, because they are pre-existing catalog entities already retrieved in the current context. Nor do we call `em.persist(line)` separately because `PurchaseOrder.lines` has cascade PERSIST.
 
-### 8.2. Cascade PERSIST không có nghĩa “save mọi thứ”
+### 8.2. Cascade PERSIST does not mean "save everything"
 
-Một lỗi nguy hiểm:
+A dangerous mistake:
 
 ```java
 @ManyToOne(cascade = CascadeType.ALL)
 private CatalogProduct product;
 ```
 
-Nếu một `OrderLine` mới liên kết tới object `CatalogProduct` đã tồn tại nhưng detached, cascade PERSIST có thể khiến provider cố persist entity đã có identity, dẫn đến lỗi liên quan tới detached entity hoặc duplicate key.
+If a new `OrderLine` links to an already existing yet detached `CatalogProduct` object, cascade PERSIST can cause the provider to attempt persisting an entity that already has an identity, leading to detached-entity or duplicate-key errors.
 
-Quan trọng hơn, đây là sai lầm mô hình: việc tạo đơn hàng **không có nghĩa yêu cầu tạo/sở hữu vòng đời sản phẩm**.
+More importantly, it is a modeling mistake: creating an order **does not mean requesting creation/lifecycle ownership of products**.
 
-Với reference đến entity đã tồn tại, service thường dùng:
+For references to existing entities, services usually use:
 
 ```java
 CatalogProduct product =
         em.getReference(CatalogProduct.class, productId);
 ```
 
-hoặc `em.find(...)` khi cần xác nhận sự tồn tại và đọc dữ liệu. `getReference` có thể trả proxy/reference chưa query ngay; nếu ID không tồn tại, lỗi có thể xuất hiện khi truy cập hoặc khi database kiểm tra FK.
+or `em.find(...)` when existence must be confirmed and data read. `getReference` can return a proxy/reference without immediately querying; if the ID does not exist, an error may surface on access or when the database checks FKs.
 
-### 8.3. Chỉ cần persist cùng nhau chưa chắc cần `ALL`
+### 8.3. Just needing to persist together does not necessarily require `ALL`
 
-Nếu đơn và dòng phải được tạo cùng lúc nhưng sau đó có vòng đời độc lập, có thể chỉ cần:
+If an order and lines must be created together yet later have independent lifecycles, you may only need:
 
 ```java
 @OneToMany(
@@ -742,13 +742,13 @@ Nếu đơn và dòng phải được tạo cùng lúc nhưng sau đó có vòng
 private List<OrderLine> lines;
 ```
 
-Không có `REMOVE` trong mapping này. Khi delete order, application phải quản lý các dòng/FK theo quy tắc riêng; đó là hệ quả có chủ đích nếu không muốn tự động xóa child.
+There is no `REMOVE` in this mapping. When deleting an order, the application must handle lines/FKs per separate rules; that is an intentional consequence when you do not want children auto-deleted.
 
-## 9. MERGE: rủi ro lớn khi làm việc với detached graph
+## 9. MERGE: major risks when working with detached graphs
 
-### 9.1. `merge` không làm object gốc thành managed
+### 9.1. `merge` does not make the original object managed
 
-Khi entity đã detached:
+When an entity is detached:
 
 ```java
 PurchaseOrder detachedOrder = ...;
@@ -756,39 +756,39 @@ PurchaseOrder detachedOrder = ...;
 PurchaseOrder managedOrder = em.merge(detachedOrder);
 ```
 
-`em.merge(...)` trả về **managed instance** phù hợp với ngữ cảnh hiện tại. Object `detachedOrder` truyền vào **không tự trở thành managed**.
+`em.merge(...)` returns a **managed instance** valid in the current context. The passed-in `detachedOrder` object **does not itself become managed**.
 
-Nếu quan hệ `detachedOrder.lines` có `CascadeType.MERGE` hoặc `ALL`, provider sẽ xử lý merge của các entity liên quan theo semantics JPA.
+If `detachedOrder.lines` has `CascadeType.MERGE` or `ALL`, the provider handles merging related entities per JPA semantics.
 
-### 9.2. Nguy cơ sao chép state cũ
+### 9.2. Risk of copying stale state
 
-Giả sử:
+Suppose:
 
 ```text
-09:00   UI tải Order#200
+09:00   UI loads Order#200
         lines:
           - Line#1 quantity=2
           - Line#2 quantity=3
 
-09:05   User B sửa Line#2 quantity=5 và commit
+09:05   User B edits Line#2 quantity=5 and commits
 
-09:10   User A gửi lại toàn bộ detached Order graph
-        còn Line#2 quantity=3
+09:10   User A submits the whole detached Order graph
+        still having Line#2 quantity=3
 ```
 
-Nếu service đơn giản:
+If the service simply does:
 
 ```java
 em.merge(detachedOrder);
 ```
 
-thì state cũ từ graph có thể được sao chép vào managed graph và gây cập nhật ngoài ý muốn nếu không có cơ chế concurrency control thích hợp.
+then stale state from the graph can be copied into the managed graph and cause unintended updates without proper concurrency control.
 
-`@Version` trên entity cập nhật có thể phát hiện một số trường hợp xung đột. Nhưng **không nên giả định version ở root luôn tăng khi mọi child được thay đổi độc lập** trong mọi provider/mapping.
+`@Version` on updated entities can detect certain conflicts. Yet **you should not assume the root's version always increments when any child is modified independently** across all providers/mappings.
 
-### 9.3. Detached graph không đầy đủ
+### 9.3. Incomplete detached graphs
 
-Một API có thể chỉ gửi:
+An API might only send:
 
 ```json
 {
@@ -800,13 +800,13 @@ Một API có thể chỉ gửi:
 }
 ```
 
-Trong khi database đang có Line#1 và Line#2. Nếu code biến payload thành một detached entity có collection chỉ chứa Line#1 rồi gọi merge, cách diễn giải sự vắng mặt của Line#2 có thể gây hậu quả không mong muốn, đặc biệt khi mapping có `orphanRemoval = true` và state collection được xem là một thay đổi.
+Meanwhile the database has Line#1 and Line#2. If code turns the payload into a detached entity whose collection only contains Line#1 and calls merge, how the absence of Line#2 is interpreted can cause unintended consequences, especially when the mapping has `orphanRemoval = true` and the collection state is treated as a change.
 
-Không nên coi một JSON DTO **thiếu field** tương đương một entity graph đầy đủ có thể merge an toàn.
+Do not treat a JSON DTO **missing fields** as equivalent to a complete entity graph safe to merge.
 
-### 9.4. Cách dùng command DTO rõ ràng hơn
+### 9.4. Using a clearer command DTO
 
-Một use case sửa số lượng dòng hàng nên nhận:
+An order-line quantity-editing use case should accept:
 
 ```java
 public record ChangeLineQuantityCommand(
@@ -817,7 +817,7 @@ public record ChangeLineQuantityCommand(
 ) {}
 ```
 
-Trong service:
+In the service:
 
 ```java
 @Transactional
@@ -831,7 +831,7 @@ public void changeQuantity(ChangeLineQuantityCommand command) {
             command.expectedVersion()
     )) {
         throw new ConcurrentModificationException(
-            "Đơn đã thay đổi"
+            "Order has changed"
         );
     }
 
@@ -842,27 +842,27 @@ public void changeQuantity(ChangeLineQuantityCommand command) {
 }
 ```
 
-Đây là phác thảo tầng application: giả sử `repository.findByIdWithLines` trả managed entity và `PurchaseOrder.changeLineQuantity` đã được bổ sung với guard trạng thái hợp lệ. Ví dụ dùng Spring `@Transactional` hoặc transaction boundary tương đương, `Objects` và `ConcurrentModificationException` từ Java.
+This is an application-layer sketch: assume `repository.findByIdWithLines` returns a managed entity and `PurchaseOrder.changeLineQuantity` has been added with valid state guards. Example uses Spring `@Transactional` or equivalent transaction boundaries, plus Java's `Objects` and `ConcurrentModificationException`.
 
-**Lợi ích:** service tải aggregate hiện tại rồi áp dụng **hành động có chủ đích**, thay vì merge toàn bộ entity graph từ client.
+**Benefit:** the service loads the current aggregate and applies an **intentional action**, instead of merging an entire entity graph from the client.
 
-Nếu nghiệp vụ cần bảo vệ cả aggregate trước sửa child, cân nhắc chiến lược lock/version ở root như phần 17.
+If business rules need to protect the whole aggregate against concurrent child edits, consider a root locking/versioning strategy as in Section 17.
 
-## 10. REMOVE: thao tác có nguy cơ cao nhất khi lạm dụng `ALL`
+## 10. REMOVE: the highest-risk operation when overusing `ALL`
 
-### 10.1. Từ một thao tác xóa có thể trở thành nhiều thao tác xóa
+### 10.1. One remove call can become many deletions
 
 ```java
 em.remove(order);
 ```
 
-Nếu `PurchaseOrder.lines` có `CascadeType.REMOVE`, provider phải xử lý remove cho các line liên quan.
+If `PurchaseOrder.lines` has `CascadeType.REMOVE`, the provider must process remove for related lines.
 
-Điều này tốt khi line là dữ liệu phụ thuộc hoàn toàn vào order. Nhưng nếu cascade đi sang một entity dùng chung, hiệu ứng có thể nguy hiểm.
+This is good when lines are data completely dependent on the order. Yet if cascade reaches a shared entity, the effect can be dangerous.
 
-### 10.2. Anti-pattern: child cascade REMOVE lên parent
+### 10.2. Anti-pattern: child cascading REMOVE up to parent
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -876,40 +876,40 @@ public class OrderLine {
 }
 ```
 
-Khi:
+When:
 
 ```java
 em.remove(orderLine);
 ```
 
-cascade REMOVE theo chiều `OrderLine → CatalogProduct` có thể cố **xóa sản phẩm danh mục** được tham chiếu. Các đơn hàng khác cũng dùng product này.
+cascade REMOVE in the `OrderLine → CatalogProduct` direction can try to **delete the referenced catalog product**. Other orders use this product too.
 
-Các kết quả có thể là:
+Possible outcomes:
 
-- Database từ chối xóa vì foreign key từ những dòng khác còn tham chiếu product.
-- Nếu schema và graph cho phép, dữ liệu product bị xóa ngoài ý định.
-- Một chuỗi cascade khác mở rộng việc xóa sang những entity liên quan.
-- Transaction thất bại ở flush/commit thay vì đúng lúc code gọi `remove`.
+- The database rejects the deletion because foreign keys from other lines still reference the product.
+- If the schema and graph allow it, product data is unintentionally deleted.
+- Another cascade chain expands deletion to further related entities.
+- The transaction fails at flush/commit rather than immediately at the `remove` call.
 
-Không nên cho rằng “có FK nên database luôn cứu được”. Các ràng buộc có thể khác, có thể có `ON DELETE CASCADE` hoặc các quan hệ chưa đủ constraint. Đúng nhất là **không cấu hình cascade REMOVE tới entity không thuộc vòng đời nguồn**.
+Do not assume "there is an FK, so the database will always save us." Constraints can differ, `ON DELETE CASCADE` might exist, or relationships might lack constraints. The right practice is **never configuring cascade REMOVE toward an entity that does not belong to the source's lifecycle**.
 
-### 10.3. Tại sao `@ManyToOne` hầu như không thích hợp với `ALL`?
+### 10.3. Why is `@ManyToOne` almost never suitable for `ALL`?
 
-`@ManyToOne` thường biểu diễn nhiều entity con cùng tham chiếu **một đối tượng chung**, như:
+`@ManyToOne` typically represents many child entities referencing **one shared object**, such as:
 
-- Nhiều đơn hàng thuộc một customer.
-- Nhiều order line tham chiếu cùng product.
-- Nhiều nhân viên thuộc một department.
-- Nhiều hóa đơn cùng một currency.
-- Nhiều bài viết do một author tạo.
+- Many orders belonging to one customer.
+- Many order lines referencing the same product.
+- Many employees belonging to one department.
+- Many invoices sharing one currency.
+- Many posts authored by one author.
 
-Nếu xóa một “bên nhiều” mà xóa luôn “bên một”, graph sẽ bị đảo ngược quan hệ sở hữu nghiệp vụ.
+If deleting one "many side" also deletes the "one side," the graph inverts business ownership.
 
-Quy tắc thực tế: `@ManyToOne` thường **không cascade**, trừ khi có một trường hợp đặc biệt được chứng minh về vòng đời và semantics của tất cả các thao tác được chọn. Với `CascadeType.REMOVE` trên những quan hệ không phải one-to-one/one-to-many, còn có **vấn đề tính di động theo đặc tả JPA**; không nên áp dụng.
+Practical rule: `@ManyToOne` usually **has no cascade**, unless a special case is proven regarding lifecycle and the semantics of every chosen operation. Furthermore, `CascadeType.REMOVE` on relationships other than one-to-one/one-to-many raises **portability issues under the JPA specification**; avoid applying it.
 
-## 11. `@ManyToMany(cascade = ALL)` và nguy cơ xóa đối tượng dùng chung
+## 11. `@ManyToMany(cascade = ALL)` and the risk of deleting shared objects
 
-Một ví dụ quen thuộc là `User` và `Role`:
+A familiar example is `User` and `Role`:
 
 ```text
 User A ----+--> Role ADMIN
@@ -919,7 +919,7 @@ User B ----+--> Role ADMIN
 User C --------> Role VIEWER
 ```
 
-Mỗi role có thể được chia sẻ bởi nhiều users. Quan hệ SQL dùng bảng liên kết:
+Each role can be shared by many users. SQL uses a join table:
 
 ```text
 users                 user_roles                 roles
@@ -929,7 +929,7 @@ id | username         user_id | role_id           id | name
 3  | carol            3       | 20
 ```
 
-Sai về vòng đời:
+Lifecycle error:
 
 ```java
 @ManyToMany(cascade = CascadeType.ALL)
@@ -941,9 +941,9 @@ Sai về vòng đời:
 private Set<Role> roles = new HashSet<>();
 ```
 
-Nếu gọi `em.remove(userA)`, cascade REMOVE có thể cố xóa `Role ADMIN` — role mà `User B` vẫn sử dụng. Điều này hoàn toàn khác với yêu cầu hợp lý là **chỉ xóa dòng liên kết** giữa `User A` và `Role ADMIN`.
+If `em.remove(userA)` is called, cascade REMOVE can attempt to delete `Role ADMIN`—a role `User B` still uses. This is completely different from the reasonable requirement of **deleting only the link row** between `User A` and `Role ADMIN`.
 
-### 11.1. Mapping thường phù hợp hơn
+### 11.1. Usually better mapping
 
 ```java
 @ManyToMany
@@ -955,48 +955,48 @@ Nếu gọi `em.remove(userA)`, cascade REMOVE có thể cố xóa `Role ADMIN` 
 private Set<Role> roles = new HashSet<>();
 ```
 
-Không cascade REMOVE tới `Role`.
+No cascade REMOVE to `Role`.
 
-Khi gỡ role khỏi user:
+When removing a role from a user:
 
 ```java
 user.getRoles().remove(role);
 ```
 
-provider có thể đồng bộ **join table** theo owning side và mapping hiện tại. `Role` vẫn tồn tại.
+the provider can synchronize the **join table** per owning side and current mapping. `Role` continues to exist.
 
-Khi xóa user, các hàng join table liên quan phải được xử lý để thỏa ràng buộc SQL; điều đó **không có nghĩa phải xóa entity Role**.
+When deleting a user, related join table rows must be handled to satisfy SQL constraints; that **does not mean deleting the Role entity**.
 
-### 11.2. Lưu ý về đặc tả
+### 11.2. Specification note
 
-`CascadeType.REMOVE` được thiết kế phù hợp cho những quan hệ một-một và một-nhiều có vòng đời phụ thuộc. Việc áp dụng cascade REMOVE lên các loại association khác, bao gồm `@ManyToMany`, **không được xem là lựa chọn portable theo hướng dẫn của JPA**.
+`CascadeType.REMOVE` is designed for one-to-one and one-to-many relationships with dependent lifecycles. Applying cascade REMOVE to other association types, including `@ManyToMany`, **is not considered a portable choice under JPA guidelines**.
 
-Vì `ALL` bao gồm `REMOVE`, đặt `ALL` trên `@ManyToMany` đặc biệt cần tránh.
+Because `ALL` includes `REMOVE`, placing `ALL` on `@ManyToMany` must especially be avoided.
 
-### 11.3. Many-to-many có giá trị quan hệ riêng
+### 11.3. Many-to-many with relationship attributes
 
-Nếu bảng liên kết còn có trạng thái, thời gian gán role, người cấp quyền hoặc lịch sử, có thể thiết kế một **association entity** riêng:
+If the join table also carries status, assignment time, grantor, or history, you can design a separate **association entity**:
 
 ```text
 User --OneToMany--> UserRoleAssignment --ManyToOne--> Role
 ```
 
-Khi đó có thể cascade từ `User` đến `UserRoleAssignment` nếu assignment thuộc vòng đời User, nhưng **không cascade REMOVE từ assignment đến Role**.
+Then you can cascade from `User` to `UserRoleAssignment` if assignments belong to User's lifecycle, while **not cascading REMOVE from assignment to Role**.
 
-## 12. `@OneToOne`: khi nào `ALL` hợp lý, khi nào nguy hiểm?
+## 12. `@OneToOne`: when is `ALL` reasonable, when is it dangerous?
 
-Một-một không tự đồng nghĩa vòng đời phụ thuộc.
+One-to-one does not automatically mean dependent lifecycle.
 
-### 12.1. Phù hợp: profile là thành phần của account
+### 12.1. Appropriate: profile is a component of account
 
-Giả sử:
+Suppose:
 
-- Mỗi `Account` có một `AccountPreferences`.
-- Preferences không được dùng chung.
-- Khi account bị xóa vĩnh viễn, preferences cũng bị xóa.
-- Mã ứng dụng tạo và quản lý preferences thông qua account.
+- Each `Account` has one `AccountPreferences`.
+- Preferences are not shared.
+- When the account is permanently deleted, preferences are also deleted.
+- Application code creates and manages preferences through the account.
 
-Có thể cân nhắc:
+You can consider:
 
 ```java
 @OneToOne(
@@ -1007,7 +1007,7 @@ Có thể cân nhắc:
 private AccountPreferences preferences;
 ```
 
-Phía owning chứa FK:
+The owning side holding the FK:
 
 ```java
 @OneToOne(optional = false)
@@ -1019,23 +1019,23 @@ Phía owning chứa FK:
 private Account account;
 ```
 
-Mapping phải cùng phản ánh một relationship, và helper cần cập nhật cả hai phía. `ALL` hợp lý **chỉ khi cả năm thao tác cascade** đều được chấp nhận.
+Both sides of the mapping must reflect the same relationship, and helpers should update both sides. `ALL` makes sense **only when all five cascade operations** are acceptable.
 
-### 12.2. Không phù hợp: các entity có identity/vòng đời riêng
+### 12.2. Inappropriate: entities with separate identities/lifecycles
 
-Ví dụ `Person` và `Passport` có thể liên hệ một-một trong một mô hình đơn giản, nhưng passport thường có vòng đời pháp lý, lịch sử và quy tắc thu hồi/đổi riêng.
+For example, `Person` and `Passport` may have a one-to-one link in a simple model, yet a passport usually has its own legal lifecycle, history, and revocation/replacement rules.
 
-Xóa một `Person` trong database không nhất thiết cho phép tự xóa mọi dữ liệu hộ chiếu. Lúc này cascade REMOVE hoặc `ALL` có thể vi phạm yêu cầu lưu trữ và đối soát.
+Deleting a `Person` in the database does not necessarily allow auto-deleting all passport data. In that case, cascade REMOVE or `ALL` can violate retention and reconciliation rules.
 
-Tương tự, `User` và `PaymentAccount`, `Employee` và `PayrollRecord`, `Patient` và `MedicalRecord` có thể liên kết một-một nhưng không nên tự động suy ra quyền xóa dữ liệu đi kèm.
+Similarly, `User` and `PaymentAccount`, `Employee` and `PayrollRecord`, or `Patient` and `MedicalRecord` may be linked one-to-one without implying automatic deletion authority over the accompanying data.
 
-**Cardinality 1–1 chỉ nói về số lượng tham chiếu; aggregate ownership mới trả lời được về cascade.**
+**1–1 cardinality only describes reference count; aggregate ownership answers cascade questions.**
 
-## 13. `orphanRemoval` không phải một phần của `CascadeType.ALL`
+## 13. `orphanRemoval` is not part of `CascadeType.ALL`
 
-### 13.1. Hai kích hoạt khác nhau
+### 13.1. Two different triggers
 
-Với:
+With:
 
 ```java
 @OneToMany(
@@ -1046,66 +1046,66 @@ Với:
 private List<OrderLine> lines;
 ```
 
-Có hai tình huống:
+There are two scenarios:
 
-**A. Xóa toàn bộ parent**
+**A. Deleting the entire parent**
 
 ```java
 em.remove(order);
 ```
 
-Cascade REMOVE từ `ALL` truyền remove từ order tới các line liên quan.
+Cascade REMOVE from `ALL` propagates remove from order to related lines.
 
-**B. Bỏ một child khỏi collection**
+**B. Removing one child from the collection**
 
 ```java
 order.removeLine(line);
 ```
 
-`orphanRemoval = true` khiến một line đã persistent bị tách khỏi quan hệ owner được xử lý xóa khi đồng bộ theo quy tắc JPA.
+`orphanRemoval = true` causes a persistent line detached from the owner relationship to be processed for deletion when synchronized per JPA rules.
 
-Bảng phân biệt:
+Distinction table:
 
-| Hành động | `cascade = REMOVE`, không orphanRemoval | `orphanRemoval = true` |
+| Action | `cascade = REMOVE`, no orphanRemoval | `orphanRemoval = true` |
 |---|---|---|
-| Gọi `em.remove(parent)` | Truyền remove tới child liên quan. | Cũng có semantics xóa dependent khi parent bị remove theo quy tắc orphan removal; không bắt buộc khai báo `REMOVE` riêng chỉ cho trường hợp này. |
-| Gỡ child khỏi `parent.children` | **Không tự xóa child chỉ vì có REMOVE**. | Child đã persistent bị tách khỏi association có thể được đánh dấu xóa. |
-| Đổi một thuộc tính khác của parent | Không tự xóa child. | Không tự xóa nếu child vẫn thuộc association. |
-| Gọi `em.remove(child)` riêng | Xóa child theo lời gọi trực tiếp, nếu managed. | Không cần orphanRemoval để thao tác trực tiếp này xảy ra. |
+| Call `em.remove(parent)` | Propagates remove to related children. | Also has semantics to remove dependents when parent is removed per orphan removal rules; declaring `REMOVE` separately is not mandatory for this case alone. |
+| Remove child from `parent.children` | **Does not auto-delete child solely from REMOVE**. | A persistent child detached from the association can be marked for deletion. |
+| Edit another attribute on parent | Does not delete child. | Does not delete while child remains in association. |
+| Call `em.remove(child)` directly | Deletes child per direct call, if managed. | Does not need orphanRemoval for this direct operation to happen. |
 
-### 13.2. `orphanRemoval` chỉ áp dụng cho quan hệ thích hợp
+### 13.2. `orphanRemoval` only applies to appropriate relationships
 
-Theo mô hình JPA chuẩn, `orphanRemoval` là thuộc tính của `@OneToOne` và `@OneToMany`; **không có `orphanRemoval` trên `@ManyToMany`** hoặc `@ManyToOne`.
+In standard JPA, `orphanRemoval` is an attribute of `@OneToOne` and `@OneToMany`; **there is no `orphanRemoval` on `@ManyToMany`** or `@ManyToOne`.
 
-Nếu phần tử có thể được chia sẻ hoặc chuyển owner một cách thường xuyên, orphan removal dễ không phù hợp. Mục đích của nó là **xóa entity phụ thuộc khi bị tách khỏi quan hệ sở hữu**.
+If an element can be shared or frequently switch owners, orphan removal is usually unsuitable. Its purpose is **deleting a dependent entity when detached from its owning relationship**.
 
-### 13.3. Tránh “reparent” một orphan được quản lý như một entity độc lập
+### 13.3. Avoid "reparenting" a managed orphan as an independent entity
 
-Một đoạn code dễ gây nhầm:
+Confusing code:
 
 ```java
 orderA.removeLine(line);
 orderB.addExistingLine(line);
 ```
 
-Khi đã dùng `orphanRemoval = true`, việc gỡ line có thể khiến nó được xem là orphan cần xóa. JPA không dành orphan removal cho trường hợp “tháo khỏi A để tái sử dụng nguyên entity ở B” như thao tác di chuyển thông thường.
+When `orphanRemoval = true` is set, removing the line can mark it as an orphan needing deletion. JPA does not intend orphan removal for "detaching from A to reuse the exact same entity in B" as a normal move operation.
 
-Nếu nghiệp vụ cần chuyển dòng qua đơn khác, thường nên thiết kế rõ: tạo line mới trong B, điều chỉnh order cũ, lưu lịch sử và constraint; hoặc thay đổi mô hình để line có vòng đời độc lập nếu việc chuyển là thao tác chính.
+If business rules need to move a line to another order, it is usually better to design it explicitly: create a new line in B, adjust the old order, preserve history and constraints; or change the model so lines have an independent lifecycle if moving is a primary operation.
 
-### 13.4. Orphan mới, detached, hoặc đã removed
+### 13.4. New, detached, or already removed orphans
 
-Quy tắc orphan removal tập trung vào **entity đích đã persistent và bị tách khỏi relationship**. Không nên dựa vào orphan removal để thực hiện remove cho những object target mới/transient, detached hoặc đã removed trong mọi tình huống.
+Orphan removal rules focus on **persistent target entities detached from the relationship**. Do not rely on orphan removal to delete new/transient, detached, or already removed target objects in all situations.
 
-Ví dụ, tạo một `OrderLine` mới rồi bỏ nó khỏi collection trước khi persist order không phải một thao tác “DELETE row đã tồn tại”; nó có thể đơn giản là object chưa từng được lưu.
+For instance, creating a new `OrderLine` and removing it from the collection before persisting the order is not a "DELETE existing row" operation; it may simply be an object that was never saved.
 
-### 13.5. Tại sao `ALL` và `orphanRemoval` thường đi cùng nhau?
+### 13.5. Why do `ALL` and `orphanRemoval` often appear together?
 
-Trong một aggregate phụ thuộc vòng đời:
+In a lifecycle-dependent aggregate:
 
-- `ALL` cho phép persist, merge, remove, refresh, detach các child cùng parent.
-- `orphanRemoval = true` cho phép xóa child khi nó bị gỡ khỏi collection.
+- `ALL` allows persisting, merging, removing, refreshing, and detaching children with the parent.
+- `orphanRemoval = true` allows deleting a child when removed from the collection.
 
-Nhưng **đây không phải cặp annotation bắt buộc**. Nếu chỉ muốn tạo child cùng parent và xóa orphan, có thể cân nhắc:
+However, **this is not a mandatory annotation pair**. If you only want to create children with the parent and delete orphans, consider:
 
 ```java
 @OneToMany(
@@ -1116,11 +1116,11 @@ Nhưng **đây không phải cặp annotation bắt buộc**. Nếu chỉ muốn
 private List<OrderLine> lines;
 ```
 
-Cần xác nhận semantics vòng đời và các thao tác merge/refresh/detach mà hệ thống cần; không tự chọn `ALL` chỉ vì copy được từ ví dụ.
+Confirm the lifecycle semantics and the merge/refresh/detach operations the system needs; do not pick `ALL` merely by copying from examples.
 
-## 14. Không đánh đồng cascade JPA với `ON DELETE CASCADE` của database
+## 14. Do not equate JPA cascade with database `ON DELETE CASCADE`
 
-Hai cơ chế ở những tầng khác nhau:
+The two mechanisms operate at different layers:
 
 ```text
 Java / JPA
@@ -1128,42 +1128,42 @@ Java / JPA
        |
        +-- cascade=REMOVE
        |       |
-       |       +-- provider quản lý remove của OrderLine
+       |       +-- provider manages OrderLine removal
        |
        v
-  SQL DELETE ... trong transaction
+  SQL DELETE ... in transaction
 
 Database
    FOREIGN KEY order_id REFERENCES purchase_orders(id)
        ON DELETE CASCADE
        |
-       +-- database tự xóa hàng child khi xóa parent row
+       +-- database auto-deletes child rows when parent row deleted
 ```
 
-So sánh:
+Comparison:
 
-| Tiêu chí | JPA `CascadeType.REMOVE` | SQL `ON DELETE CASCADE` |
+| Criterion | JPA `CascadeType.REMOVE` | SQL `ON DELETE CASCADE` |
 |---|---|---|
-| Ai điều phối? | JPA provider dựa trên association metadata. | Database dựa trên foreign key constraint. |
-| Kích hoạt bởi | Một thao tác remove được truyền qua graph JPA. | Một SQL DELETE ở bảng được tham chiếu. |
-| Có thể tác động tới entity lifecycle callbacks? | Provider xử lý lifecycle cho entity bị remove theo semantics JPA. | SQL DB không chạy JPA callbacks cho các row tự xóa. |
-| Áp dụng khi gọi bulk JPQL DELETE/native DELETE? | Bulk operations không dùng entity-by-entity cascade theo cách `em.remove`. | FK với `ON DELETE CASCADE` vẫn áp dụng khi SQL DELETE thực thi. |
-| Có làm managed entity khác tự cập nhật? | Do provider/context quản lý theo thao tác. | Không tự cập nhật mọi managed object đã tải trong JPA context. |
-| Có thay thế cho business authorization? | Không. | Không. |
+| Who coordinates? | JPA provider based on association metadata. | Database based on foreign key constraint. |
+| Triggered by | A remove operation propagated across the JPA graph. | A SQL DELETE on the referenced table. |
+| Affects entity lifecycle callbacks? | Provider runs lifecycle for removed entities per JPA semantics. | SQL DB does not run JPA callbacks for auto-deleted rows. |
+| Applies on bulk JPQL DELETE/native DELETE? | Bulk operations do not use entity-by-entity cascade like `em.remove`. | FK with `ON DELETE CASCADE` still applies when SQL DELETE executes. |
+| Updates other managed entities automatically? | Managed by provider/context per operation. | Does not automatically update managed objects loaded in JPA context. |
+| Replaces business authorization? | No. | No. |
 
-Một số provider có extension cho phép phối hợp JPA mapping với DB-level delete, nhưng đó không phải đồng nghĩa mọi `CascadeType.ALL` tạo `ON DELETE CASCADE` trong SQL.
+Some providers offer extensions coordinating JPA mapping with DB-level deletes, yet that does not mean every `CascadeType.ALL` creates `ON DELETE CASCADE` in SQL.
 
-### 14.1. Không khai báo cả hai mà không hiểu hậu quả
+### 14.1. Do not declare both without understanding the consequences
 
-Nếu database có `ON DELETE CASCADE` và provider cũng đang cố remove từng child, việc phối hợp phải được hiểu theo implementation. Có thể có SQL/row-count behavior, callback hoặc cache invalidation khác với kỳ vọng.
+If the database has `ON DELETE CASCADE` and the provider is also trying to remove each child, coordination must be understood per implementation. SQL/row-count behavior, callbacks, or cache invalidation may differ from expectations.
 
-Cần chọn kiến trúc nhất quán, đặc biệt khi muốn audit hoặc lifecycle callbacks cho từng child.
+Choose a consistent architecture, especially when per-child auditing or lifecycle callbacks are required.
 
-## 15. Nguy cơ từ `REFRESH`: mất pending changes trong toàn graph
+## 15. Risk from `REFRESH`: losing pending changes across the graph
 
-`CascadeType.REFRESH` thường ít được chú ý vì ví dụ cascade hay chỉ nói tới persist/remove. Nhưng nó cũng nằm trong `ALL`.
+`CascadeType.REFRESH` often gets little attention because cascade examples mostly discuss persist/remove. Yet it is also inside `ALL`.
 
-Giả sử:
+Suppose:
 
 ```java
 PurchaseOrder order =
@@ -1172,19 +1172,19 @@ PurchaseOrder order =
 OrderLine line = order.getLines().get(0);
 line.changeQuantity(7);
 
-// Chưa flush/commit.
+// Not yet flushed/committed.
 em.refresh(order);
 ```
 
-Nếu quan hệ `order.lines` có cascade REFRESH, provider có thể refresh những `OrderLine` được liên kết cùng order. State `quantity = 7` chưa được đồng bộ có thể bị **ghi đè bởi state đọc lại từ database**.
+If `order.lines` has cascade REFRESH, the provider can refresh linked `OrderLine` instances alongside order. The unsynchronized `quantity = 7` state can be **overwritten by state re-read from the database**.
 
-Điều này có thể gây lỗi khó chẩn đoán trong wizard nhiều bước khi service gọi `refresh(order)` với ý định “lấy lại tổng quan order”, nhưng vô tình làm mất dữ liệu đang sửa ở các child.
+This can cause hard-to-diagnose bugs in multi-step wizards when a service calls `refresh(order)` intending to "fetch the order overview," accidentally wiping edits in progress on children.
 
-### 15.1. Chọn cascade REFRESH khi nào?
+### 15.1. When to choose cascade REFRESH?
 
-Chỉ nên cho phép khi hành vi mong muốn là: **làm mới parent đồng thời làm mới các child có vòng đời phụ thuộc, chấp nhận bỏ state local chưa lưu**.
+Allow it only when the desired behavior is: **refresh parent while simultaneously refreshing lifecycle-dependent children, accepting loss of unsaved local state**.
 
-Nếu refresh child không phải một yêu cầu nghiệp vụ, cân nhắc tránh `ALL` và chọn cascade cụ thể:
+If refreshing children is not a business requirement, consider avoiding `ALL` and choosing specific cascades:
 
 ```java
 @OneToMany(
@@ -1198,15 +1198,15 @@ Nếu refresh child không phải một yêu cầu nghiệp vụ, cân nhắc tr
 private List<OrderLine> lines;
 ```
 
-### 15.2. Refresh không phải công cụ ngăn lost update
+### 15.2. Refresh is not a lost-update prevention tool
 
-`refresh` làm mới state theo semantics transaction hiện tại, nhưng không thay thế `@Version` và xử lý conflict. Một transaction khác vẫn có thể cập nhật sau khi refresh và trước khi commit.
+`refresh` reloads state per current transaction semantics, yet does not replace `@Version` and conflict handling. Another transaction can still update between refresh and commit.
 
-## 16. Nguy cơ từ `DETACH`: thay đổi không còn được theo dõi
+## 16. Risk from `DETACH`: changes stop being tracked
 
-`CascadeType.DETACH` cũng nằm trong `ALL`.
+`CascadeType.DETACH` is also inside `ALL`.
 
-Ví dụ:
+Example:
 
 ```java
 PurchaseOrder order =
@@ -1216,41 +1216,41 @@ OrderLine line = order.getLines().get(0);
 
 em.detach(order);
 
-// Khi cascade DETACH đi theo quan hệ,
-// line cũng có thể bị detach theo.
+// When cascade DETACH follows the relationship,
+// line can also become detached.
 line.changeQuantity(9);
 
-// Không nên giả định thay đổi này tự được lưu.
+// Do not assume this change is saved automatically.
 ```
 
-Một managed entity được dirty checking trong persistence context thích hợp. Sau detach, việc sửa object Java **không tự được đồng bộ** tới database.
+A managed entity is dirty-checked inside an appropriate persistence context. After detaching, modifying Java objects **does not automatically synchronize** to the database.
 
-### 16.1. Phân biệt `detach` với `clear`
+### 16.1. Distinguishing `detach` from `clear`
 
-- `em.detach(order)` yêu cầu detach một entity, và có thể cascade theo các cạnh có `DETACH`.
-- `em.clear()` detach **tất cả managed entities** trong context; hành vi này không cần từng cạnh có `CascadeType.DETACH`.
+- `em.detach(order)` requests detaching one entity, and can cascade across edges with `DETACH`.
+- `em.clear()` detaches **all managed entities** in the context; this behavior does not require `CascadeType.DETACH` on every edge.
 
-Không nên viết:
+Do not write:
 
 ```java
 em.detach(order);
 line.changeQuantity(9);
-tx.commit(); // Mong line vẫn managed và tự update.
+tx.commit(); // Expecting line is still managed and auto-updates.
 ```
 
-nếu mapping đã cascade DETACH tới line.
+if the mapping cascades DETACH to line.
 
-### 16.2. DETACH không bảo đảm dữ liệu không còn tồn tại trong memory
+### 16.2. DETACH does not guarantee data disappears from memory
 
-Detach chỉ ngừng quản lý persistence; object Java vẫn có thể được giữ bởi biến, collection hoặc HTTP session. Nó không phải xóa dữ liệu và không bảo đảm object đã được reload khi được sử dụng lại.
+Detaching only stops persistence management; Java objects can still be held by variables, collections, or HTTP sessions. It is not data deletion and does not guarantee objects are reloaded when reused.
 
-## 17. `@Version` và transaction giúp giảm rủi ro nhưng không cứu mọi cascade sai
+## 17. `@Version` and transactions reduce risk but do not rescue every bad cascade
 
-### 17.1. Optimistic locking cho entity bị cập nhật
+### 17.1. Optimistic locking for updated entities
 
-`@Version` trên `PurchaseOrder` hoặc `CatalogProduct` giúp provider phát hiện một số trường hợp state stale khi update/delete trong transaction.
+`@Version` on `PurchaseOrder` or `CatalogProduct` helps the provider detect certain stale-state cases on update/delete inside a transaction.
 
-Ví dụ:
+Example:
 
 ```java
 @Version
@@ -1258,15 +1258,15 @@ Ví dụ:
 private Long version;
 ```
 
-Nếu một transaction khác đã cập nhật entity và version thay đổi, provider có thể báo `OptimisticLockException` ở flush/commit. Nhưng version **không biến việc xóa nhầm một entity hoàn toàn hợp lệ thành thao tác an toàn**.
+If another transaction updated the entity and the version changed, the provider can throw `OptimisticLockException` at flush/commit. Yet version **does not make accidentally deleting a completely valid entity safe**.
 
-Nếu code đặt `cascade = ALL` từ `OrderLine` sang `CatalogProduct` và xóa product đang không có xung đột version, `@Version` không thể biết business không muốn xóa sản phẩm. Quy tắc vòng đời vẫn phải đúng.
+If code puts `cascade = ALL` from `OrderLine` to `CatalogProduct` and deletes a product with no version conflict, `@Version` cannot know the business did not want to delete the product. Lifecycle rules still must be right.
 
-### 17.2. Root version và sửa child
+### 17.2. Root version and child edits
 
-Khi chỉ sửa `OrderLine`, đừng mặc định mọi provider/mapping đều tăng version của `PurchaseOrder`. Nếu invariant của aggregate phụ thuộc vào việc “đặt đơn” không được xảy ra đồng thời với “thêm dòng”, service có thể cần một chiến lược khóa root rõ ràng.
+When editing only `OrderLine`, do not assume all providers/mappings increment `PurchaseOrder`'s version. If an aggregate invariant relies on "placing an order" not running concurrently with "adding a line," the service may need an explicit root locking strategy.
 
-Ví dụ:
+Example:
 
 ```java
 PurchaseOrder order = em.find(
@@ -1279,41 +1279,41 @@ em.lock(
     LockModeType.OPTIMISTIC_FORCE_INCREMENT
 );
 
-// Tiếp theo mới thực hiện hành động thay đổi child
-// thuộc cùng một use case.
+// Then perform the child modification
+// belonging to the same use case.
 ```
 
-Hoặc đánh giá `PESSIMISTIC_WRITE` với transaction ngắn nếu cạnh tranh cao. Các import và transaction phải phù hợp JPA. `OPTIMISTIC_FORCE_INCREMENT` không nên dùng tràn lan; nó là lựa chọn concurrency cho một phạm vi invariant cụ thể.
+Or evaluate `PESSIMISTIC_WRITE` with short transactions under high contention. Imports and transactions must conform to JPA. `OPTIMISTIC_FORCE_INCREMENT` should not be overused; it is a concurrency choice for a specific invariant boundary.
 
-### 17.3. Lỗi cascade có thể xuất hiện muộn
+### 17.3. Cascade errors can surface late
 
-Một thao tác:
+An operation:
 
 ```java
 em.remove(order);
 ```
 
-có thể chỉ tạo thay đổi trong persistence context; SQL thực thi tại `flush()` hoặc `commit()`. Khi đó provider mới phát hiện:
+may only record a change in the persistence context; SQL executes at `flush()` or `commit()`. Only then does the provider detect:
 
-- FK tới child khác chưa được xử lý.
-- Unique/check constraint.
-- Optimistic lock conflict.
-- Lock timeout hoặc deadlock.
-- Dữ liệu đã đổi từ transaction khác.
+- Unhandled FKs to other children.
+- Unique/check constraints.
+- Optimistic lock conflicts.
+- Lock timeouts or deadlocks.
+- Data changed by another transaction.
 
-Do đó service cần kiểm soát **toàn bộ transaction boundary**, không chỉ catch exception ngay tại `em.remove`.
+Therefore, services must govern the **entire transaction boundary**, not just catch exceptions right at `em.remove`.
 
-## 18. Cascade không thay thế transaction nguyên tử
+## 18. Cascade does not replace atomic transactions
 
-Giả sử:
+Suppose:
 
 ```java
-em.persist(order); // cascade persist các line.
+em.persist(order); // cascade persists lines.
 ```
 
-Nếu các entity được ghi trong một transaction database phù hợp, commit hoặc rollback bảo vệ tính nguyên tử của những thao tác ghi trong phạm vi transaction đó. Cascade chỉ xác định **những entity nào nhận operation**.
+If entities are written inside an appropriate database transaction, commit or rollback protects atomicity of writes within that transaction. Cascade only specifies **which entities receive the operation**.
 
-Một cấu trúc resource-local:
+A resource-local structure:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -1336,24 +1336,24 @@ try {
 }
 ```
 
-**`flush()` không phải `commit()`.** Kể cả provider đã thực thi INSERT/DELETE cho các child ở flush, rollback vẫn có thể hủy transaction theo semantics của database.
+**`flush()` is not `commit()`.** Even if the provider already executed INSERT/DELETE for children at flush, rollback can still cancel the transaction per database semantics.
 
-### 18.1. Rollback không tự sửa lại object Java
+### 18.1. Rollback does not fix Java objects automatically
 
-Nếu entity Java đã bị thay đổi rồi transaction rollback:
+If a Java entity was mutated and then the transaction rolls back:
 
 ```text
-Database: rollback về state đã commit trước đó
-Java object: có thể còn state đã sửa hoặc đã được đánh dấu removed
+Database: rolls back to previously committed state
+Java object: may still hold modified state or be marked removed
 ```
 
-Không nên tái sử dụng bừa bãi graph từ transaction thất bại. Đóng EntityManager của unit of work lỗi và nạp lại bằng context mới là chiến lược rõ ràng.
+Do not arbitrarily reuse a graph from a failed transaction. Closing the failed unit of work's EntityManager and reloading in a new context is the clear strategy.
 
-## 19. Cẩn thận với bulk JPQL và native SQL
+## 19. Be careful with bulk JPQL and native SQL
 
-JPA cascade entity-by-entity được áp dụng khi thực hiện các thao tác persistence trên managed entities theo semantics JPA.
+JPA entity-by-entity cascade applies when executing persistence operations on managed entities per JPA semantics.
 
-Nhưng:
+However:
 
 ```java
 em.createQuery(
@@ -1363,18 +1363,18 @@ em.createQuery(
 .executeUpdate();
 ```
 
-là **JPQL bulk DELETE**. Bulk operations không xử lý entity lifecycle cascade giống `em.remove(order)` trên từng managed entity.
+is a **JPQL bulk DELETE**. Bulk operations do not run entity lifecycle cascades like `em.remove(order)` on individual managed entities.
 
-Hậu quả:
+Consequences:
 
-- `CascadeType.REMOVE` không tự chạy như vòng lặp gọi `em.remove` cho từng root.
-- Child rows có FK tới order có thể chặn DELETE nếu database không có quy tắc cascade SQL phù hợp.
-- Nếu database có `ON DELETE CASCADE`, child có thể bị xóa bởi DB, nhưng các JPA entity callbacks và managed state không tự được đồng bộ như xóa entity thông thường.
-- Managed entities đã load trong persistence context có thể trở thành stale.
+- `CascadeType.REMOVE` does not run as a loop calling `em.remove` for each root.
+- Child rows with FKs to order can block the DELETE if the database lacks an appropriate SQL cascade rule.
+- If the database has `ON DELETE CASCADE`, children can be deleted by the DB, yet JPA entity callbacks and managed state are not synchronized like normal entity deletion.
+- Managed entities already loaded in the persistence context can become stale.
 
-Nếu xóa hàng loạt bằng JPQL/native SQL, phải **thiết kế riêng** constraint, thứ tự delete, archive/audit, cache invalidation và transaction. Không được cho rằng thêm `CascadeType.ALL` ở entity mapping là đủ.
+When bulk-deleting via JPQL/native SQL, **explicitly design** constraints, deletion order, archive/audit, cache invalidation, and transactions. Do not assume adding `CascadeType.ALL` on the entity mapping is enough.
 
-### 19.1. Bulk UPDATE cũng có thể bỏ qua invariant
+### 19.1. Bulk UPDATE can also bypass invariants
 
 ```java
 em.createQuery(
@@ -1384,82 +1384,82 @@ em.createQuery(
 .executeUpdate();
 ```
 
-không tự gọi `PurchaseOrder.cancel()` để kiểm tra domain rule, và cũng không tự thực thi entity-by-entity lifecycle callbacks theo cách update managed entity.
+does not invoke `PurchaseOrder.cancel()` to check domain rules, nor does it run entity-by-entity lifecycle callbacks like updating managed entities.
 
-Nếu domain yêu cầu kiểm tra trạng thái đơn trước khi hủy, bulk UPDATE cần một chiến lược riêng, thay vì lấy cascade làm lớp bảo vệ.
+If the domain requires checking order status before cancelling, bulk UPDATE needs a dedicated strategy instead of treating cascade as protection.
 
-## 20. Đánh giá số lượng SQL và phạm vi xóa
+## 20. Evaluating SQL count and deletion scope
 
-Một quan hệ:
+A relationship:
 
 ```java
 @OneToMany(mappedBy = "project", cascade = CascadeType.ALL)
 private List<Task> tasks;
 ```
 
-có thể có 50.000 task. Một thao tác `em.remove(project)` có thể kích hoạt xử lý rất nhiều entity/row tùy provider và mapping.
+might have 50,000 tasks. One `em.remove(project)` call can trigger processing a massive number of entities/rows depending on provider and mapping.
 
-Nguy cơ:
+Risks:
 
-- Tải và quản lý nhiều đối tượng trong persistence context.
-- Nhiều câu `DELETE`/`UPDATE` hoặc batch SQL.
-- Transaction dài, tăng thời gian giữ lock.
-- Lock contention và timeout.
-- Memory pressure khi graph quá lớn.
-- Không đáp ứng deadline của một HTTP request.
-- Tác động tới second-level cache và lifecycle callbacks nếu được dùng.
+- Loading and managing many objects in the persistence context.
+- Many `DELETE`/`UPDATE` statements or SQL batches.
+- Long transactions, increasing lock hold times.
+- Lock contention and timeouts.
+- Memory pressure when graphs are huge.
+- Missing HTTP request deadlines.
+- Overhead on second-level caches and lifecycle callbacks if used.
 
-Đừng chọn `ALL` chỉ vì ví dụ 3 dòng chạy nhanh. Cần phân biệt aggregate nhỏ có vòng đời phụ thuộc với cây dữ liệu lớn cần xóa/archive theo job chuyên biệt.
+Do not pick `ALL` just because a 3-line example runs fast. Distinguish small aggregates with dependent lifecycles from large data trees that need dedicated deletion/archival jobs.
 
-### 20.1. Khi nào nên cân nhắc xử lý xóa theo lô?
+### 20.1. When should batch deletion be considered?
 
-Nếu việc xóa một parent đồng nghĩa phải xóa rất nhiều child, có thể cần:
+If deleting a parent means deleting huge numbers of children, you may need:
 
-- Quy trình xác nhận quyền và phạm vi dữ liệu trước khi xóa.
-- Archive/soft delete nếu dữ liệu phải được giữ.
-- Transaction chia lô có kiểm soát khi nghiệp vụ cho phép.
-- Bulk SQL/JDBC hoặc DB cascade được thiết kế riêng, hiểu rõ khác biệt lifecycle/cache.
-- Cơ chế job async ở hệ thống ứng dụng thực tế thay vì giữ HTTP request lâu.
-- Monitoring, audit và phương án khôi phục.
+- Permission and data-scope confirmation workflows prior to deletion.
+- Archiving/soft deletion if data must be retained.
+- Controlled chunked transactions when business rules allow.
+- Purpose-built bulk SQL/JDBC or DB cascades, with clear understanding of lifecycle/cache differences.
+- Async job mechanisms in real application systems rather than holding an HTTP request open.
+- Monitoring, auditing, and recovery plans.
 
-Các phương án này phải được lựa chọn **theo invariant và transaction boundaries**; không được đổi một thao tác atomic thành nhiều batch commit nếu nghiệp vụ không cho phép trạng thái trung gian.
+These options must be selected **according to invariants and transaction boundaries**; never split an atomic operation into multiple batch commits if business rules forbid intermediate states.
 
-## 21. Cascade và soft delete / audit
+## 21. Cascade and soft delete / auditing
 
-Một đơn hàng có thể ở trạng thái:
+An order can pass through states:
 
 ```text
 DRAFT -> PLACED -> PAID -> CANCELLED/REFUNDED
 ```
 
-Những trạng thái đó là **business lifecycle**, khác `EntityManager.remove()`.
+These states are the **business lifecycle**, distinct from `EntityManager.remove()`.
 
-Nếu hệ thống phải giữ đơn để đối soát, một service nên gọi domain method:
+If the system must retain orders for reconciliation, a service should call a domain method:
 
 ```java
 order.cancel(reason);
 ```
 
-rồi commit state mới, **không gọi `em.remove(order)`**.
+and commit the new state, **without calling `em.remove(order)`**.
 
-`CascadeType.REMOVE` không tự hiểu “xóa mềm” hay “hủy” theo nghiệp vụ. Nó truyền thao tác remove theo JPA semantics. Một provider có thể hỗ trợ extension để biến remove thành SQL UPDATE theo soft-delete mapping, nhưng đó là hành vi **phụ thuộc provider và cấu hình**, không phải ý nghĩa mặc định của `CascadeType.ALL`.
+`CascadeType.REMOVE` does not understand business "soft delete" or "cancel." It propagates remove per JPA semantics. A provider may offer extensions turning remove into a SQL UPDATE via soft-delete mappings, yet that is **provider- and configuration-dependent**, not the default meaning of `CascadeType.ALL`.
 
-### 21.1. Audit record không nên bị cascade remove theo aggregate gốc
+### 21.1. Audit records must not be cascade-removed with the root aggregate
 
-Nếu `OrderAuditLog` hoặc `PaymentRecord` cần lưu lâu hơn `PurchaseOrder`, cấu hình:
+If `OrderAuditLog` or `PaymentRecord` must outlive `PurchaseOrder`, configuring:
 
 ```java
 @OneToMany(cascade = CascadeType.ALL)
 private List<OrderAuditLog> auditLogs;
 ```
 
-có thể gây mất dữ liệu lịch sử khi xóa order. Khi có retention policy hoặc yêu cầu pháp lý, **độ phụ thuộc trong navigation** không chứng minh ownership lifecycle.
+can cause loss of historical data when deleting an order. Where retention policies or legal rules exist, **navigational convenience** does not prove lifecycle ownership.
 
-Một bảng audit có thể chỉ giữ business identifier hoặc FK với chính sách giữ/xóa rõ ràng. Không mặc định cascade REMOVE từ entity nghiệp vụ tới tất cả log.
+An audit table might store only a business identifier or an FK with explicit retention/deletion policies. Do not default to cascading REMOVE from business entities to all logs.
 
-## 22. `@ElementCollection` không cần `CascadeType.ALL`
+## 22. `@ElementCollection` does not need `CascadeType.ALL`
 
-Một `@ElementCollection` lưu tập các giá trị basic hoặc embeddable thuộc owner:
+An `@ElementCollection` stores a set of basic or embeddable values owned by the owner:
 
 ```java
 @ElementCollection
@@ -1471,15 +1471,15 @@ Một `@ElementCollection` lưu tập các giá trị basic hoặc embeddable th
 private Set<String> tags = new HashSet<>();
 ```
 
-Các phần tử `String` không phải entity có `@Id` và không dùng `CascadeType` như relationship tới `@Entity`. JPA đồng bộ element collection như một phần state của owner.
+`String` elements are not entities with `@Id` and do not use `CascadeType` like relationships to `@Entity`. JPA synchronizes element collections as part of the owner's state.
 
-Đừng thay `@ElementCollection` bằng `@OneToMany(cascade = ALL)` chỉ để “tự lưu mọi phần tử” nếu phần tử thực sự chỉ là giá trị không có entity identity.
+Do not replace `@ElementCollection` with `@OneToMany(cascade = ALL)` just to "auto-save every element" if elements are genuinely values without entity identity.
 
-Ngược lại, nếu một phần tử cần identity/vòng đời độc lập và được nhiều owner tham chiếu, nó có thể phải là entity và cascade cần được đánh giá theo ownership.
+Conversely, if an element needs an independent identity/lifecycle and is referenced by multiple owners, it should likely be an entity with cascade evaluated per ownership.
 
-## 23. Có thể chọn cascade khác nhau cho từng quan hệ
+## 23. Different cascades can be chosen for each relationship
 
-Một aggregate có thể có nhiều kiểu liên kết:
+An aggregate can have several link types:
 
 ```text
 PurchaseOrder
@@ -1493,10 +1493,10 @@ PurchaseOrder
    +--> PaymentTransaction : independently reconciled
 ```
 
-Ánh xạ gợi ý:
+Suggested mapping:
 
 ```java
-// Order -> line: phụ thuộc vòng đời.
+// Order -> line: lifecycle dependent.
 @OneToMany(
     mappedBy = "order",
     cascade = CascadeType.ALL,
@@ -1504,7 +1504,7 @@ PurchaseOrder
 )
 private List<OrderLine> lines;
 
-// Order -> customer: tồn tại độc lập.
+// Order -> customer: exists independently.
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
 @JoinColumn(name = "customer_id", nullable = false)
 private Customer customer;
@@ -1513,48 +1513,48 @@ private Customer customer;
 @Embedded
 private DeliveryAddress deliveryAddress;
 
-// Order -> transactions: cần giữ lịch sử và đối soát.
+// Order -> transactions: must preserve history and reconciliation.
 @OneToMany(mappedBy = "order")
 private List<PaymentTransaction> transactions;
 ```
 
-Đây là sơ đồ ý tưởng, không phải toàn bộ code của một entity hoàn chỉnh; các kiểu `Customer`, `DeliveryAddress`, `PaymentTransaction` cần mapping tương ứng.
+This is a conceptual sketch, not a complete entity file; types `Customer`, `DeliveryAddress`, and `PaymentTransaction` require corresponding mappings.
 
-Nhận xét:
+Observations:
 
-- Có thể `ALL` cho `lines`.
-- Không cascade tới `customer`.
-- `deliveryAddress` là embeddable, không cần cascade entity operations.
-- `transactions` có thể phải được xử lý bởi service thanh toán riêng; không tự cascade REMOVE.
+- `ALL` can fit `lines`.
+- No cascade to `customer`.
+- `deliveryAddress` is embeddable, needing no entity-operation cascade.
+- `transactions` may need to be handled by a separate payment service; do not auto-cascade REMOVE.
 
-### 23.1. Cascade là quyết định theo **từng cạnh** của graph
+### 23.1. Cascade is a **per-edge** decision on the graph
 
-Đừng hỏi “entity PurchaseOrder có cần CascadeType.ALL không?”. Hãy hỏi:
+Do not ask "Does the PurchaseOrder entity need CascadeType.ALL?". Ask:
 
-> Trên **quan hệ PurchaseOrder.lines**, có nên truyền PERSIST, MERGE, REMOVE, REFRESH và DETACH theo hướng PurchaseOrder → OrderLine không?
+> On **the PurchaseOrder.lines relationship**, should PERSIST, MERGE, REMOVE, REFRESH, and DETACH propagate in the PurchaseOrder → OrderLine direction?
 
-Sau đó đặt **cùng câu hỏi độc lập cho mỗi quan hệ khác**.
+Then ask **the exact same question independently for every other relationship**.
 
-Cách đánh giá từng cạnh giúp tránh kéo cascade sang entity dùng chung chỉ vì cùng xuất hiện trong object graph.
+Evaluating edge by edge prevents dragging cascades onto shared entities merely because they appear in the same object graph.
 
-## 24. Ma trận quyết định dùng `ALL` hay cascade chọn lọc
+## 24. Decision matrix for using `ALL` vs. selective cascade
 
-| Quan hệ | Ownership thường gặp | Cascade gợi ý cần xem xét | Vì sao |
+| Relationship | Typical ownership | Suggested cascade to evaluate | Why |
 |---|---|---|---|
-| Order → OrderLine | Child thuộc vòng đời order. | `ALL` hoặc tập chọn lọc; `orphanRemoval=true` nếu xóa dòng khi tách. | Tạo/xóa child cùng aggregate thường hợp lý. |
-| OrderLine → Order | Order độc lập, một order có nhiều line. | Thường **không cascade**. | Xóa một line không được xóa order. |
-| OrderLine → Product | Product thuộc catalog, dùng chung. | Thường **không cascade**. | Không được xóa/merge product theo line. |
-| Order → Customer | Customer tồn tại độc lập. | Thường **không cascade**. | Xóa order không được xóa customer. |
-| User → Roles (`ManyToMany`) | Roles dùng chung. | Thường **không REMOVE/ALL**. | Xóa user chỉ cần xử lý link, không xóa role. |
-| Account → Preferences (`OneToOne`) | Preferences phụ thuộc account. | Có thể `ALL` + orphanRemoval. | Nếu mọi thao tác đều nên đi theo account. |
-| Person → Passport | Cả hai có identity/lifecycle riêng. | Thường chọn lọc hoặc không cascade. | Phải xét quy tắc lưu giữ/pháp lý. |
-| Post → AuditLog | Audit có retention độc lập. | Thường **không REMOVE/ALL**. | Không tự xóa lịch sử cùng post. |
-| Project → Task | Có thể phụ thuộc hoặc độc lập. | Phụ thuộc yêu cầu thực tế. | Task có thể được chuyển project, có workflow riêng. |
-| Folder → File | File có thể dùng chung hoặc sở hữu riêng. | Phụ thuộc model; tránh `ALL` nếu shared. | Xóa folder không nhất thiết được xóa file dùng chung. |
+| Order → OrderLine | Child belongs to order lifecycle. | `ALL` or selective set; `orphanRemoval=true` if deleting line on detach. | Creating/deleting children with the aggregate usually makes sense. |
+| OrderLine → Order | Order independent; one order has many lines. | Usually **no cascade**. | Deleting one line must not delete the order. |
+| OrderLine → Product | Product belongs to catalog, shared. | Usually **no cascade**. | Must not delete/merge product via line. |
+| Order → Customer | Customer exists independently. | Usually **no cascade**. | Deleting order must not delete customer. |
+| User → Roles (`ManyToMany`) | Roles are shared. | Usually **no REMOVE/ALL**. | Deleting user only handles link rows, not roles. |
+| Account → Preferences (`OneToOne`) | Preferences depend on account. | Possibly `ALL` + orphanRemoval. | If all operations should follow account. |
+| Person → Passport | Both have separate identity/lifecycle. | Usually selective or no cascade. | Must consider retention/legal rules. |
+| Post → AuditLog | Audit has independent retention. | Usually **no REMOVE/ALL**. | Do not auto-delete history with post. |
+| Project → Task | May be dependent or independent. | Depends on real requirements. | Tasks may move across projects or have separate workflows. |
+| Folder → File | Files may be shared or privately owned. | Depends on model; avoid `ALL` if shared. | Deleting a folder must not necessarily delete shared files. |
 
-Bảng là **hướng phân tích**, không phải công thức bắt buộc. Quan hệ có cùng annotation có thể mang ownership khác nhau trong hai hệ thống.
+This table is an **analytical guide**, not a mandatory formula. Relationships with identical annotations can have different ownership in two systems.
 
-### 24.1. Nếu chỉ cần tạo và cập nhật cùng nhau
+### 24.1. When only creating and updating together are needed
 
 ```java
 @OneToMany(
@@ -1567,9 +1567,9 @@ Bảng là **hướng phân tích**, không phải công thức bắt buộc. Qu
 private List<OrderLine> lines;
 ```
 
-Không có cascade REMOVE, REFRESH, DETACH. Đây có thể hợp lý khi child không được tự động xóa theo parent nhưng cần persist/merge cùng nhau. Tuy nhiên, nếu child thực sự phụ thuộc và FK không-null, service vẫn phải xác định **cách xóa parent hợp lệ**.
+No REMOVE, REFRESH, or DETACH cascades. This can fit when children must not be auto-deleted with the parent yet need to persist/merge together. However, if children are truly dependent with a non-null FK, the service still must define **how to validly delete the parent**.
 
-### 24.2. Nếu chỉ cần tạo child mới
+### 24.2. When only creating new children is needed
 
 ```java
 @OneToMany(
@@ -1579,11 +1579,11 @@ Không có cascade REMOVE, REFRESH, DETACH. Đây có thể hợp lý khi child 
 private List<OrderLine> lines;
 ```
 
-Cấu hình này hẹp hơn nhiều so với `ALL`. Nó không ngầm cho phép merge/refresh/detach/remove child khi thao tác trên parent.
+This configuration is much narrower than `ALL`. It does not implicitly allow merging/refreshing/detaching/removing children when operating on the parent.
 
-### 24.3. Khi nào nên chọn không cascade?
+### 24.3. When should no cascade be chosen?
 
-Với reference độc lập:
+For independent references:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -1591,26 +1591,26 @@ Với reference độc lập:
 private CatalogProduct product;
 ```
 
-Không có cascade là lựa chọn đúng trong nhiều mô hình: sản phẩm được tạo, cập nhật và xóa qua service danh mục, không qua vòng đời order.
+No cascade is the right choice in many models: products are created, updated, and deleted via the catalog service, not through the order lifecycle.
 
-## 25. Không dùng cascade để giải quyết quan hệ hai chiều không nhất quán
+## 25. Do not use cascade to fix inconsistent bidirectional relationships
 
-Đặt `cascade = ALL` **không làm JPA tự sửa mọi object graph thiếu liên kết owning side**.
+Setting `cascade = ALL` **does not make JPA automatically fix object graphs missing owning-side links**.
 
-Ví dụ sai:
+Wrong example:
 
 ```java
 PurchaseOrder order = new PurchaseOrder("PO-001");
 OrderLine line = ...;
 
-// Chỉ thêm vào order.lines,
-// nhưng line.order vẫn null.
+// Only adding to order.lines,
+// while line.order stays null.
 order.getLines().add(line);
 ```
 
-Khi `OrderLine.order` là owning side có FK NOT NULL, việc không gán owner có thể khiến INSERT lỗi hoặc giá trị FK sai. Cascade PERSIST chỉ truyền operation; nó **không thay business helper thiết lập quan hệ đúng**.
+When `OrderLine.order` is the owning side with a `NOT NULL` FK, failing to set the owner can cause INSERT failures or wrong FK values. Cascade PERSIST only propagates the operation; it **does not replace business helpers that establish relationships properly**.
 
-Mẫu helper:
+Helper pattern:
 
 ```java
 public void addLine(
@@ -1631,27 +1631,27 @@ public void addLine(
 }
 ```
 
-Tạo child với `order = this` rồi thêm vào collection giúp hai phía nhất quán.
+Creating the child with `order = this` and adding to the collection keeps both sides consistent.
 
-Tương tự, với orphanRemoval, cần gỡ child khỏi collection và xử lý owning side phù hợp để object graph đúng nghĩa “không còn thuộc parent”.
+Similarly, with orphanRemoval, remove the child from the collection and update the owning side appropriately so the object graph accurately expresses "no longer belongs to parent."
 
-## 26. Những trường hợp dễ tạo vòng cascade nguy hiểm
+## 26. Cases prone to dangerous cascade cycles
 
-### 26.1. Cascade cả hai hướng trong một quan hệ hai chiều
+### 26.1. Cascading in both directions on a bidirectional relationship
 
 ```java
-// Trong Parent:
+// In Parent:
 @OneToMany(mappedBy = "parent", cascade = CascadeType.ALL)
 private List<Child> children;
 
-// Trong Child: nguy hiểm.
+// In Child: dangerous.
 @ManyToOne(cascade = CascadeType.ALL)
 private Parent parent;
 ```
 
-Đặt `ALL` từ Child lên Parent là không cần thiết để đồng bộ FK và có thể dẫn đến thao tác remove từ child đi tới parent. Provider phải xử lý graph traversal theo semantics của nó, nhưng **business effect vẫn sai** nếu xóa child có thể xóa parent và các sibling child.
+Placing `ALL` from Child up to Parent is unnecessary to sync FKs and can cause remove operations from a child to reach the parent. The provider must handle graph traversal per its semantics, yet **the business effect is still wrong** if deleting one child deletes the parent and sibling children.
 
-### 26.2. Cascade từ nhiều entity tới một entity dùng chung
+### 26.2. Cascading from many entities to one shared entity
 
 ```text
 OrderLine A --ALL--> Product X
@@ -1659,26 +1659,26 @@ OrderLine B --ALL--> Product X
 OrderLine C --ALL--> Product X
 ```
 
-Một entity dùng chung có thể bị thao tác remove hoặc refresh/merge từ nhiều nguồn không liên quan. Việc xóa một owner nhỏ có thể tác động tới dữ liệu của owner khác.
+A shared entity can suffer remove or refresh/merge operations from multiple unrelated sources. Deleting one small owner can impact another owner's data.
 
-### 26.3. Cascade qua nhiều cấp child-dependent
+### 26.3. Cascading across multiple child-dependent levels
 
 ```text
 Customer --ALL--> Order --ALL--> Line
 ```
 
-Ngay cả nếu Order → Line là hợp lý, Customer → Order có thể **không hợp lý** vì xóa customer sẽ xóa đơn và toàn bộ lịch sử. Xét từng cấp, không suy luận “đã là 1–N thì ALL”.
+Even if Order → Line is valid, Customer → Order may be **invalid** because deleting a customer would delete orders and all history. Evaluate each level; never deduce "since it is 1–N, use ALL."
 
-## 27. Migration: review rủi ro khi thêm `ALL` vào hệ thống đang chạy
+## 27. Migration: reviewing risk when adding `ALL` to a running system
 
-Giả sử code hiện tại:
+Suppose current code has:
 
 ```java
 @OneToMany(mappedBy = "customer")
 private List<PurchaseOrder> orders;
 ```
 
-Một developer thêm:
+A developer adds:
 
 ```java
 @OneToMany(
@@ -1688,49 +1688,49 @@ Một developer thêm:
 private List<PurchaseOrder> orders;
 ```
 
-Chỉ một thay đổi annotation nhưng có thể làm nhiều use case cũ đổi semantics:
+A single annotation change can alter semantics for many existing use cases:
 
-- `em.remove(customer)` giờ có thể lan tới toàn bộ order.
-- `em.merge(customerDetachedGraph)` có thể merge các orders và child graphs.
-- `em.refresh(customer)` có thể refresh cả orders.
-- `em.detach(customer)` có thể detach orders.
-- `em.persist(customer)` có thể cố persist các orders nằm trong graph khi không phải tất cả đều new.
+- `em.remove(customer)` can now propagate to all orders.
+- `em.merge(customerDetachedGraph)` can merge orders and child graphs.
+- `em.refresh(customer)` can refresh orders too.
+- `em.detach(customer)` can detach orders.
+- `em.persist(customer)` can attempt persisting orders in the graph when not all are new.
 
-Đây là **thay đổi hành vi runtime có rủi ro cao**, kể cả schema SQL không đổi.
+This is a **high-risk runtime behavior change**, even when the SQL schema does not change.
 
-### 27.1. Đánh giá trước khi thay annotation
+### 27.1. Review before changing the annotation
 
-Các câu hỏi cần rà soát:
+Questions to check:
 
-1. Entity đích có tồn tại độc lập không?
-2. Có nhiều parent đang cùng tham chiếu child không?
-3. Use case nào đang gọi `remove`, `merge`, `refresh`, `detach` trên source?
-4. Source có được load và truyền dưới dạng detached graph từ UI/cache/session không?
-5. Có callback, audit, soft delete hoặc retention policy liên quan không?
-6. Database có các FK khác trỏ tới entity đích không?
-7. Graph lớn tới đâu, khi cascade DELETE có thể tác động bao nhiêu hàng?
-8. Có optimistic locking/version ở đúng ranh giới invariant không?
-9. Có job bulk SQL hoặc ứng dụng khác đang ghi cùng bảng không?
-10. Có cần backup, migration, rollout và khả năng hoàn tác cấu hình không?
+1. Does the target entity exist independently?
+2. Do multiple parents reference the child?
+3. Which use cases call `remove`, `merge`, `refresh`, `detach` on the source?
+4. Is the source loaded and passed around as a detached graph from UI/cache/session?
+5. Are callbacks, auditing, soft delete, or retention policies involved?
+6. Does the database have other FKs pointing to the target entity?
+7. How large is the graph, and how many rows could a cascade DELETE touch?
+8. Is optimistic locking/versioning present at the right invariant boundary?
+9. Are bulk SQL jobs or other applications writing to the same tables?
+10. Are backup, migration, rollout, and config rollback plans needed?
 
-### 27.2. Đừng chỉ xem SQL schema
+### 27.2. Do not look only at the SQL schema
 
-Một ràng buộc FK trong database không cho biết toàn bộ semantics của cascade JPA. Sự thay đổi `cascade=ALL` có thể làm provider phát thêm nhiều lệnh `DELETE` hoặc merge state từ graph mà trước đây không được đụng tới.
+A database FK constraint does not reveal the full semantics of JPA cascades. Changing to `cascade=ALL` can cause the provider to emit extra `DELETE`s or merge graph state that was previously untouched.
 
-Cần kiểm tra các code path sử dụng EntityManager, repository remove/delete, detached merge, refresh, detach và transaction boundary. Việc đó là nhiệm vụ review code thực tế của dự án; bài học chỉ mô tả tiêu chí đánh giá.
+You must inspect code paths using EntityManager, repository remove/delete, detached merges, refreshes, detaches, and transaction boundaries. That is a real project code review task; this lesson provides the evaluation criteria.
 
-## 28. Kiểm thử rủi ro cascade bằng integration test
+## 28. Testing cascade risks with integration tests
 
-Do cascade quyết định dữ liệu được ghi/xóa thực sự, **integration test có database** quan trọng hơn chỉ kiểm tra annotation tồn tại.
+Because cascade governs what data is actually written or deleted, **integration tests with a database** matter more than checking that an annotation exists.
 
-Giả định môi trường thử nghiệm có:
+Assume the test environment has:
 
-- `PurchaseOrder`, `OrderLine`, `CatalogProduct` như phần 6.
-- `EntityManagerFactory emf` tạo từ persistence unit thử nghiệm.
+- `PurchaseOrder`, `OrderLine`, `CatalogProduct` as in Section 6.
+- `EntityManagerFactory emf` created from a test persistence unit.
 - JUnit 5.
-- Database cô lập và được khởi tạo theo fixture phù hợp.
+- An isolated database initialized with suitable fixtures.
 
-### 28.1. Persist order đồng thời lưu các line
+### 28.1. Persisting order saves lines together
 
 ```java
 @Test
@@ -1776,9 +1776,9 @@ void persistOrderCascadesToLines() {
 }
 ```
 
-Kiểm tra yêu cầu nghiệp vụ **cùng persist child**. Không cần assert provider phát bao nhiêu câu INSERT.
+Verify the business requirement of **persisting children together**. No need to assert how many INSERT statements the provider emitted.
 
-### 28.2. Xóa order không được xóa product
+### 28.2. Deleting order must not delete product
 
 ```java
 @Test
@@ -1813,9 +1813,9 @@ void removingOrderDoesNotRemoveSharedProduct() {
 }
 ```
 
-Test này quan trọng vì nếu một người vô tình thêm `cascade = ALL` vào `OrderLine.product`, use case xóa đơn có thể phá lifecycle sản phẩm. Dữ liệu fixture phải bảo đảm order đang test có line tham chiếu `existingProductId`.
+This test is critical because if someone accidentally adds `cascade = ALL` to `OrderLine.product`, order deletion can break the product lifecycle. Fixture data must ensure the tested order has a line referencing `existingProductId`.
 
-### 28.3. Orphan removal chỉ xóa dòng bị tách
+### 28.3. Orphan removal deletes only the detached line
 
 ```java
 @Test
@@ -1859,245 +1859,245 @@ void removingOneLineKeepsOrderAndOtherLines() {
 }
 ```
 
-Fixture phải có ít nhất hai dòng trong `existingDraftOrderId`. Test kiểm tra **orphanRemoval** không xóa nhầm parent hoặc sibling.
+The fixture must have at least two lines in `existingDraftOrderId`. The test verifies **orphanRemoval** does not accidentally delete the parent or sibling.
 
-### 28.4. Test rủi ro `REFRESH`
+### 28.4. Testing `REFRESH` risk
 
-Một test có thể:
+A test can:
 
-1. Mở transaction, load order và line.
-2. Sửa quantity trong managed line nhưng chưa flush.
-3. Gọi `em.refresh(order)` khi quan hệ cấu hình `CascadeType.REFRESH`.
-4. Xác nhận state local được thay thế bởi state database theo semantics provider.
-5. Rollback/cleanup transaction thử nghiệm.
+1. Open a transaction, load order and line.
+2. Edit quantity on the managed line without flushing.
+3. Call `em.refresh(order)` when the relationship configures `CascadeType.REFRESH`.
+4. Verify local state was replaced by database state per provider semantics.
+5. Roll back/clean up the test transaction.
 
-Test này cho thấy cascade REFRESH **không luôn là thao tác đọc vô hại**.
+This test shows cascade REFRESH **is not always a harmless read operation**.
 
-### 28.5. Test rủi ro `DETACH`
+### 28.5. Testing `DETACH` risk
 
-Một test có thể:
+A test can:
 
-1. Load order và line trong persistence context.
-2. Gọi `em.detach(order)`.
-3. Kiểm tra `em.contains(order) == false`; với cascade DETACH, kiểm tra trạng thái line phù hợp.
-4. Sửa line sau detach.
-5. Commit một transaction mà không merge lại và đọc lại trong context mới.
-6. Xác nhận sửa đổi trên detached instance **không tự được persist**.
+1. Load order and line in a persistence context.
+2. Call `em.detach(order)`.
+3. Verify `em.contains(order) == false`; with cascade DETACH, verify line state accordingly.
+4. Edit line after detach.
+5. Commit a transaction without re-merging and re-read in a new context.
+6. Verify edits on the detached instance **were not automatically persisted**.
 
-### 28.6. Test xung đột phiên bản
+### 28.6. Testing version conflicts
 
-Hai transaction độc lập cùng sửa entity cần có cơ chế @Version/lock; test cần xác nhận không ghi đè âm thầm khi version stale. Nếu business invariant bao phủ cả child collection, cần test xung đột trên root/child theo chiến lược locking thực tế.
+Two independent transactions editing an entity require `@Version`/locking; tests should verify stale versions do not silently overwrite. If business invariants cover the whole child collection, test conflicts on root/children per the actual locking strategy.
 
-Các ví dụ test dùng JUnit `@Test` và assertions, cần import tương ứng cùng `jakarta.persistence.*`, `java.math.BigDecimal`. Không nên copy nguyên các biến fixture như `existingOrderId` vào production mà không khởi tạo chúng.
+Test examples use JUnit `@Test` and assertions, requiring corresponding imports plus `jakarta.persistence.*` and `java.math.BigDecimal`. Do not copy raw fixture variables like `existingOrderId` into production without initializing them.
 
-## 29. Những lỗi thường gặp khi dùng `CascadeType.ALL`
+## 29. Common errors when using `CascadeType.ALL`
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Remedy |
 |---|---|---|
-| Xóa order làm product bị xóa hoặc cố bị xóa | Có `ALL/REMOVE` từ line đến product. | Bỏ cascade lên entity shared. |
-| Xóa một child làm parent và sibling bị ảnh hưởng | Cascade REMOVE từ child về parent. | Chỉ cascade theo hướng ownership thật sự. |
-| Xóa user gây lỗi FK trên roles | `ManyToMany(cascade=ALL)` cố xóa shared Role. | Không REMOVE/ALL role; chỉ quản lý join table. |
-| Persist aggregate báo “detached entity passed to persist” | PERSIST cascade tới entity đã tồn tại/detached. | Chỉ cascade tới new owned child; reference entity tồn tại phải được liên kết hợp lệ. |
-| Merge detached graph làm mất dữ liệu | Cascade MERGE sao chép stale state hoặc collection không đầy đủ. | DTO/command, load managed aggregate, kiểm tra version và apply thay đổi rõ ràng. |
-| Refresh parent làm mất sửa đổi child | `ALL` bao gồm REFRESH. | Chỉ refresh có chủ đích hoặc bỏ REFRESH khỏi tập cascade. |
-| Sau detach parent, sửa child không được lưu | `ALL` bao gồm DETACH. | Dùng lifecycle đúng; không giả định child vẫn managed. |
-| Bỏ một line khỏi collection nhưng DB vẫn còn line | Chỉ có cascade REMOVE, không orphanRemoval hoặc chưa cập nhật owning side đúng. | Dùng `orphanRemoval=true` nếu child phải bị xóa khi tách, cập nhật cả hai phía. |
-| Bỏ khỏi collection nhưng entity dùng chung bị xóa | Orphan removal dùng cho entity không có ownership độc quyền. | Không dùng orphan removal với child cần chia sẻ/chuyển owner. |
-| Delete parent bị vi phạm FK | Có entity khác còn tham chiếu target; cascade graph hoặc DB constraint chưa phù hợp. | Xác định phạm vi xóa và FK; không tự mở rộng `ALL`. |
-| Có `cascade=ALL` nhưng bulk DELETE không xóa child | Bulk JPQL/native delete không chạy entity-by-entity cascade. | Thiết kế bulk SQL/DB constraints riêng. |
-| Đã xóa DB row bằng SQL ngoài JPA nhưng entity trong context còn sống | Cache/context không tự invalidated bởi SQL ngoài. | Quản lý `clear`/evict và transaction phù hợp. |
-| Cascade DELETE chạy quá lâu | Graph rất lớn hoặc provider phải xử lý nhiều child. | Đánh giá batch, archive, DB cascade chuyên biệt hoặc workflow xóa khác. |
-| Entity callbacks/audit không chạy như mong đợi | Dùng DB ON DELETE CASCADE hoặc bulk SQL thay JPA remove. | Chọn cơ chế xóa phù hợp yêu cầu audit/callback. |
-| Thêm ALL khiến xóa customer xóa toàn bộ orders | Cascade theo quan hệ 1–N nhưng domain không sở hữu lifecycle. | Không cascade REMOVE trên lịch sử order. |
-| Đặt ALL ở hai phía của cùng quan hệ | Nhầm cascade đối xứng với đồng bộ FK. | Giữ hướng cascade từ aggregate root đến dependent. |
-| EntityManager merge trả state lạ nhưng object đầu vào vẫn không managed | Hiểu nhầm semantics merge. | Dùng returned managed instance; tránh merge client graph. |
-| Thêm dòng hàng từ UI nhưng bị mất sau reload | Chỉ sửa inverse collection, quên field FK owning side. | Helper cập nhật cả hai phía quan hệ. |
-| Rollback nhưng object Java vẫn hiển thị state đã sửa | Rollback DB không tự khôi phục toàn bộ object trong memory. | Dùng context mới khi cần tiếp tục. |
-| `@Version` vẫn không ngăn xóa nhầm | Version kiểm soát concurrency, không kiểm soát quyền sở hữu nghiệp vụ. | Sửa cascade graph và authorization/domain invariant. |
-| Dùng `CascadeType.ALL` để sửa lỗi lazy loading | Nhầm cascade với fetch. | Thiết kế query, fetch join/entity graph và transaction hợp lý. |
+| Deleting order deletes or tries to delete product | `ALL/REMOVE` from line to product. | Remove cascade toward shared entity. |
+| Deleting one child affects parent and siblings | Cascade REMOVE from child to parent. | Cascade only in the direction of genuine ownership. |
+| Deleting user causes FK error on roles | `ManyToMany(cascade=ALL)` tries to delete shared Role. | Do not REMOVE/ALL roles; manage join table only. |
+| Persisting aggregate throws "detached entity passed to persist" | PERSIST cascades to an already existing/detached entity. | Cascade only to new owned children; existing referenced entities must be validly linked. |
+| Merging detached graph loses data | Cascade MERGE copies stale state or incomplete collection. | Use DTO/command, load managed aggregate, check version, apply explicit changes. |
+| Refreshing parent loses child edits | `ALL` includes REFRESH. | Refresh intentionally or remove REFRESH from cascade set. |
+| After detaching parent, child edits are not saved | `ALL` includes DETACH. | Follow proper lifecycle; do not assume child stayed managed. |
+| Removing a line from collection leaves row in DB | Only cascade REMOVE, no orphanRemoval or owning side not updated properly. | Use `orphanRemoval=true` if child must delete on detach; update both sides. |
+| Removing from collection deletes shared entity | Orphan removal used on entity without exclusive ownership. | Do not use orphan removal for shareable/transferable children. |
+| Deleting parent hits FK violation | Another entity still references target; cascade graph or DB constraints mismatch. | Determine deletion scope and FKs; do not blindly expand `ALL`. |
+| `cascade=ALL` present, yet bulk DELETE leaves children | Bulk JPQL/native delete skips entity-by-entity cascade. | Design bulk SQL/DB constraints explicitly. |
+| DB row deleted via non-JPA SQL, yet entity in context lives on | Cache/context not invalidated by external SQL. | Manage `clear`/evict and transactions properly. |
+| Cascade DELETE runs too slow | Huge graph or provider processing many children. | Evaluate batching, archiving, dedicated DB cascade, or another deletion workflow. |
+| Entity callbacks/audits do not run as expected | Using DB ON DELETE CASCADE or bulk SQL instead of JPA remove. | Pick a deletion mechanism matching audit/callback requirements. |
+| Adding ALL causes deleting customer to delete all orders | Cascading across 1–N relationship lacking lifecycle ownership. | Do not cascade REMOVE across order history. |
+| Placing ALL on both sides of the same relationship | Confusing symmetric cascade with FK sync. | Keep cascade direction from aggregate root to dependents. |
+| EntityManager merge returns unexpected state while input remains unmanaged | Misunderstanding merge semantics. | Use returned managed instance; avoid merging client graphs. |
+| Order line added from UI disappears after reload | Only modified inverse collection, forgot owning-side FK field. | Helper updates both sides of the relationship. |
+| Rollback leaves Java object showing edited state | DB rollback does not automatically revert all in-memory objects. | Use a fresh context when continuing. |
+| `@Version` still fails to prevent accidental deletion | Version guards concurrency, not business ownership. | Fix cascade graph and authorization/domain invariants. |
+| Using `CascadeType.ALL` to fix lazy loading errors | Confusing cascade with fetching. | Design queries, fetch joins/entity graphs, and transactions properly. |
 
-## 30. Một quy trình ra quyết định theo từng operation
+## 30. An operation-by-operation decision process
 
-Thay vì chọn `ALL` hoặc không theo cảm tính, xét từng thao tác trong cả năm.
+Instead of picking `ALL` or none by intuition, evaluate each of the five operations.
 
 ### 30.1. PERSIST
 
-Hỏi: **Entity đích có thường được tạo mới cùng entity nguồn không?**
+Ask: **Is the target entity typically created new together with the source entity?**
 
-- Có, child mới thuộc aggregate → cân nhắc `PERSIST`.
-- Không, entity đích đã tồn tại như Customer/Product → thường không cascade.
+- Yes, new child belonging to aggregate → consider `PERSIST`.
+- No, target entity already exists like Customer/Product → usually no cascade.
 
 ### 30.2. MERGE
 
-Hỏi: **Có thực sự muốn sao chép state của entity đích khi merge source detached không?**
+Ask: **Do we genuinely want to copy the target entity's state when merging a detached source?**
 
-- Có, graph đầy đủ và đáng tin cậy, có version/guard → có thể cân nhắc `MERGE`.
-- Không, chỉ nhận command/DTO hoặc entity đích độc lập → thường không cascade.
+- Yes, complete and trusted graph with versions/guards → can consider `MERGE`.
+- No, receiving commands/DTOs or independent target entity → usually no cascade.
 
 ### 30.3. REMOVE
 
-Hỏi: **Xóa source có được phép xóa hẳn target không?**
+Ask: **Should deleting the source be allowed to permanently delete the target?**
 
-- Có, target chỉ sống cùng source và không có retention riêng → cân nhắc `REMOVE`.
-- Không, target được chia sẻ hoặc có lịch sử riêng → **không cascade REMOVE**.
+- Yes, target only lives with source and has no separate retention → consider `REMOVE`.
+- No, target is shared or has separate history → **do not cascade REMOVE**.
 
 ### 30.4. REFRESH
 
-Hỏi: **Làm mới source có nên bỏ mọi chỉnh sửa local chưa lưu trên target không?**
+Ask: **Should refreshing the source discard all unsaved local edits on the target?**
 
-- Có, việc refresh toàn graph là chủ đích → cân nhắc `REFRESH`.
-- Không hoặc chưa rõ → không cần vội thêm REFRESH.
+- Yes, refreshing the whole graph is intentional → consider `REFRESH`.
+- No or unclear → no need to rush adding REFRESH.
 
 ### 30.5. DETACH
 
-Hỏi: **Detach source có nên làm target ngừng được theo dõi không?**
+Ask: **Should detaching the source stop tracking the target?**
 
-- Có, lifecycle quản lý hai object gắn chặt và context cần detach cả graph → cân nhắc `DETACH`.
-- Không, code vẫn cần cập nhật target managed → tránh cascade DETACH không cần thiết.
+- Yes, lifecycles of both objects are tightly bound and context needs to detach the entire graph → consider `DETACH`.
+- No, code still needs to update the target as managed → avoid unnecessary DETACH cascade.
 
-**Chỉ khi cả năm câu hỏi đều được trả lời rõ ràng theo hướng chấp nhận** thì `CascadeType.ALL` mới thực sự phản ánh chủ ý.
+**Only when all five questions are clearly answered in the affirmative** does `CascadeType.ALL` genuinely reflect intent.
 
-## 31. Các tình huống luyện phân tích
+## 31. Analysis practice scenarios
 
-### Tình huống A: khách hàng và đơn hàng
+### Scenario A: customer and orders
 
-Một khách hàng có 200 đơn đã thanh toán. Thiết kế:
+A customer has 200 paid orders. Design:
 
 ```java
 @OneToMany(mappedBy = "customer", cascade = CascadeType.ALL)
 private List<PurchaseOrder> orders;
 ```
 
-**Rủi ro:** nếu xóa customer để xử lý yêu cầu đóng tài khoản, `REMOVE` có thể lan tới 200 đơn và toàn bộ dữ liệu chi tiết. Hệ thống cần giữ hóa đơn/đối soát có thể vi phạm retention.
+**Risk:** if deleting the customer to process an account closure request, `REMOVE` can propagate to all 200 orders and their detail data. Systems needing to retain invoices/reconciliation may violate retention rules.
 
-**Hướng thiết kế:** đánh giá quy trình ẩn danh hóa, soft-delete, bảo quản đơn lịch sử và tách lifecycle. Không tự cascade REMOVE chỉ vì quan hệ là một-nhiều.
+**Design direction:** evaluate anonymization, soft-deletion, preserving historical orders, and separating lifecycles. Do not auto-cascade REMOVE merely because the relationship is one-to-many.
 
-### Tình huống B: bài viết và thẻ
+### Scenario B: posts and tags
 
-Một `Post` có nhiều `Tag`, các tag được nhiều bài viết dùng. `Post.tags` là `@ManyToMany`.
+A `Post` has many `Tag`s, and tags are used across many posts. `Post.tags` is `@ManyToMany`.
 
-**Rủi ro:** `CascadeType.ALL` có thể khiến xóa post cố xóa cả tag được chia sẻ.
+**Risk:** `CascadeType.ALL` can cause deleting a post to attempt deleting shared tags.
 
-**Hướng thiết kế:** không cascade REMOVE lên Tag. Chỉ xử lý liên kết post-tag và để Tag có vòng đời quản lý riêng.
+**Design direction:** do not cascade REMOVE onto Tag. Only manage post-tag links and let Tag have its own managed lifecycle.
 
-### Tình huống C: đơn hàng và dòng hàng
+### Scenario C: order and order lines
 
-Dòng hàng không có ý nghĩa nếu không có đơn, không được chia sẻ, và service quản lý sửa dòng qua aggregate root.
+Order lines have no meaning without an order, are not shared, and services manage line edits through the aggregate root.
 
-**Kết luận:** `ALL + orphanRemoval` có thể phù hợp nếu chấp nhận cả MERGE/REFRESH/DETACH lan xuống line. Nếu thực tế chỉ cần PERSIST + REMOVE, chọn tập hẹp hơn.
+**Conclusion:** `ALL + orphanRemoval` can fit if propagating MERGE/REFRESH/DETACH down to lines is also acceptable. If only PERSIST + REMOVE are actually needed, pick the narrower set.
 
-### Tình huống D: tài khoản và thiết lập giao diện
+### Scenario D: account and UI preferences
 
-Preferences chỉ tồn tại với một account; không được chia sẻ; xóa account đồng nghĩa xóa preferences.
+Preferences only exist with one account; are unshared; deleting the account means deleting preferences.
 
-**Kết luận:** `@OneToOne(cascade = ALL, orphanRemoval = true)` là một ứng viên hợp lý. Vẫn cần xem chính sách xóa account và liệu refresh/detach/merge toàn graph có thật sự mong muốn.
+**Conclusion:** `@OneToOne(cascade = ALL, orphanRemoval = true)` is a reasonable candidate. Still verify account deletion policies and whether refreshing/detaching/merging the whole graph is truly desired.
 
-### Tình huống E: nhân viên và phòng ban
+### Scenario E: employee and department
 
-Một nhân viên thuộc một phòng ban, nhiều nhân viên cùng phòng.
+An employee belongs to a department, with many employees in the same department.
 
-**Kết luận:** `@ManyToOne Department` thường không cascade. Xóa nhân viên không được xóa phòng ban. Khi cần chuyển phòng, sửa FK/quan hệ theo transaction và invariant riêng.
+**Conclusion:** `@ManyToOne Department` usually has no cascade. Deleting an employee must not delete the department. When transferring departments, edit the FK/relationship in a separate transaction with its own invariants.
 
-### Tình huống F: thư mục và file
+### Scenario F: folder and files
 
-Mỗi file có thể thuộc nhiều collection hoặc được chia sẻ bởi nhiều user. Xóa thư mục chỉ nên xóa liên kết hoặc trạng thái tham chiếu.
+Each file can belong to multiple collections or be shared by multiple users. Deleting a folder should only remove the link or reference status.
 
-**Kết luận:** không giả định file là dependent entity chỉ vì được chứa trong collection; `ALL` có thể dẫn đến xóa dữ liệu mà user khác đang sử dụng.
+**Conclusion:** do not assume a file is a dependent entity merely because it is held in a collection; `ALL` can lead to deleting data other users rely on.
 
-### Tình huống G: order có payment history
+### Scenario G: order with payment history
 
-`Order` có nhiều `PaymentTransaction` đã được ghi nhận và đối soát. Khi order bị hủy, dữ liệu thanh toán vẫn phải lưu.
+`Order` has multiple `PaymentTransaction`s recorded and reconciled. When an order is cancelled, payment data must still be retained.
 
-**Kết luận:** không cascade REMOVE tùy tiện từ order sang payment history; dùng trạng thái nghiệp vụ, retention và quy trình hoàn tiền riêng.
+**Conclusion:** do not arbitrarily cascade REMOVE from order to payment history; use business statuses, retention, and separate refund workflows.
 
-## 32. Câu hỏi tự kiểm tra
+## 32. Self-check questions
 
-**1. `CascadeType.ALL` bao gồm những gì?**
+**1. What does `CascadeType.ALL` include?**
 
-Gồm `PERSIST`, `MERGE`, `REMOVE`, `REFRESH` và `DETACH`. Không phải chỉ persist và remove.
+It includes `PERSIST`, `MERGE`, `REMOVE`, `REFRESH`, and `DETACH`. Not just persist and remove.
 
-**2. Có bắt buộc bật cascade trên cả hai chiều của quan hệ bidirectional không?**
+**2. Is it mandatory to enable cascade on both sides of a bidirectional relationship?**
 
-Không. Cascade có hướng và độc lập với việc đồng bộ owning/inverse side. Thường lan từ aggregate root tới dependent, không phải cả hai chiều.
+No. Cascade is directional and independent of syncing owning/inverse sides. Usually it flows from aggregate root to dependents, not both ways.
 
-**3. Một `@ManyToOne` từ OrderLine tới Product có nên dùng `ALL` không?**
+**3. Should a `@ManyToOne` from OrderLine to Product use `ALL`?**
 
-Thường không, vì Product độc lập và có thể được nhiều OrderLine dùng chung. `ALL` bao gồm REMOVE/MERGE/REFRESH/DETACH không phù hợp vòng đời.
+Usually no, because Product is independent and can be shared by many OrderLines. `ALL` includes REMOVE/MERGE/REFRESH/DETACH which do not fit its lifecycle.
 
-**4. Vì sao `@ManyToMany(cascade = ALL)` nguy hiểm?**
+**4. Why is `@ManyToMany(cascade = ALL)` dangerous?**
 
-Các entity đích thường dùng chung. Cascade REMOVE có thể cố xóa entity chung thay vì chỉ xóa hàng trong join table, đồng thời không phải lựa chọn portable cho REMOVE theo JPA.
+Target entities are usually shared. Cascade REMOVE can try to delete shared entities instead of only join-table rows, and REMOVE here is also not portable per JPA.
 
-**5. `CascadeType.REMOVE` có tự xóa child khi xóa nó khỏi collection không?**
+**5. Does `CascadeType.REMOVE` auto-delete a child when removing it from a collection?**
 
-Không chỉ vì remove khỏi collection. Trường hợp đó là mục tiêu của `orphanRemoval = true` khi child thuộc vòng đời parent.
+Not merely from removing from the collection. That case is the goal of `orphanRemoval = true` when the child belongs to the parent's lifecycle.
 
-**6. `orphanRemoval = true` có nằm trong `CascadeType.ALL` không?**
+**6. Is `orphanRemoval = true` included in `CascadeType.ALL`?**
 
-Không. Đây là một thuộc tính riêng của `@OneToOne`/`@OneToMany`.
+No. It is a separate attribute on `@OneToOne`/`@OneToMany`.
 
-**7. Vì sao `CascadeType.MERGE` cần được đánh giá cẩn thận?**
+**7. Why must `CascadeType.MERGE` be evaluated carefully?**
 
-Nó có thể sao chép state của detached graph đã cũ vào managed graph, gây ghi đè dữ liệu nếu không có version và application command semantics phù hợp.
+It can copy stale detached graph state into a managed graph, overwriting data if proper versioning and application command semantics are lacking.
 
-**8. `CascadeType.REFRESH` có thể làm mất dữ liệu không?**
+**8. Can `CascadeType.REFRESH` cause data loss?**
 
-Có thể làm mất pending local changes của các child được refresh khi nó lan từ parent qua cascade.
+It can discard pending local changes on refreshed children when propagating from the parent via cascade.
 
-**9. `CascadeType.DETACH` làm gì?**
+**9. What does `CascadeType.DETACH` do?**
 
-Khi detach parent, nó có thể detach các target theo cạnh được cấu hình, khiến thay đổi tiếp theo trên chúng không tự được JPA theo dõi.
+When detaching the parent, it can detach targets along the configured edge, stopping subsequent edits on them from being automatically tracked by JPA.
 
-**10. Cascade JPA có tương đương SQL `ON DELETE CASCADE` không?**
+**10. Is JPA cascade equivalent to SQL `ON DELETE CASCADE`?**
 
-Không. JPA cascade truyền entity operations trong persistence context; SQL ON DELETE CASCADE là ràng buộc database khi xóa row.
+No. JPA cascade propagates entity operations in the persistence context; SQL ON DELETE CASCADE is a database constraint triggered on row deletion.
 
-**11. Bulk JPQL DELETE có gọi cascade REMOVE như `em.remove(entity)` không?**
+**11. Does bulk JPQL DELETE invoke cascade REMOVE like `em.remove(entity)`?**
 
-Không theo cơ chế entity-by-entity thông thường. Cần thiết kế FK/DB cascade hoặc xử lý bulk phù hợp.
+Not via standard entity-by-entity mechanics. You must design FKs/DB cascades or appropriate bulk handling.
 
-**12. Có `@Version` thì lỡ cascade REMOVE tới Product có an toàn chưa?**
+**12. With `@Version`, is accidentally cascading REMOVE to Product now safe?**
 
-Chưa. `@Version` bảo vệ concurrency, không thể hiểu policy “đơn hàng không được xóa sản phẩm dùng chung”.
+No. `@Version` guards concurrency; it cannot understand the policy "orders must not delete shared products."
 
-**13. Vì sao xóa Order có thể cần xóa Line nhưng không xóa Customer?**
+**13. Why might deleting an Order delete Lines yet not Customer?**
 
-Line là dependent theo aggregate; Customer là entity độc lập được nhiều order tham chiếu và có vòng đời riêng.
+Lines are aggregate-dependent; Customer is an independent entity referenced by many orders with its own lifecycle.
 
-**14. `fetch = LAZY` có làm CascadeType.ALL chỉ hoạt động khi collection đã được đọc trước không?**
+**14. Does `fetch = LAZY` mean `CascadeType.ALL` only works if the collection was read beforehand?**
 
-Không nên hiểu cascade qua fetch kiểu đó. Cascade operations được xác định theo mapping/persistence semantics; provider có thể phải truy cập dữ liệu liên quan để thực thi operation. LAZY và cascade giải quyết hai vấn đề khác nhau.
+Do not view cascade through fetch like that. Cascade operations are defined by mapping/persistence semantics; the provider may have to access related data to carry out the operation. LAZY and cascade solve two different concerns.
 
-**15. Nếu một aggregate chỉ cần tạo child mới cùng parent, nên chọn gì?**
+**15. If an aggregate only needs creating new children together with the parent, what should be chosen?**
 
-Cân nhắc `CascadeType.PERSIST` thay vì `ALL`, nếu không muốn tự động merge/remove/refresh/detach child.
+Consider `CascadeType.PERSIST` instead of `ALL`, if you do not want to auto-merge/remove/refresh/detach children.
 
-**16. Sau khi `em.remove(order)` gọi thành công thì database chắc chắn đã xóa chưa?**
+**16. After `em.remove(order)` succeeds, is it definitely deleted in the database?**
 
-Chưa. SQL có thể được thực thi ở flush/commit, và transaction vẫn có thể rollback. Chỉ coi kết quả bền vững sau commit thành công.
+Not yet. SQL may run at flush/commit, and the transaction can still roll back. Treat the result as durable only after commit succeeds.
 
-**17. Muốn bỏ một child persistent và xóa nó khỏi DB khi tách khỏi parent, tính năng gì phù hợp?**
+**17. To remove a persistent child and delete it from the DB when detaching from parent, which feature fits?**
 
-`orphanRemoval = true` trên `@OneToMany` hoặc `@OneToOne` nếu child có ownership/lifecycle phụ thuộc như thiết kế.
+`orphanRemoval = true` on `@OneToMany` or `@OneToOne` if the child has dependent ownership/lifecycle by design.
 
-**18. Vì sao không nên nhận một detached graph thiếu các field từ REST rồi `merge` toàn bộ?**
+**18. Why shouldn't you receive a detached graph missing fields from REST and `merge` the whole thing?**
 
-Vì graph không đầy đủ hoặc stale có thể làm thay đổi/xóa dữ liệu ngoài ý muốn. Nên nhận command DTO, load managed aggregate và áp dụng thay đổi có chủ đích.
+Because an incomplete or stale graph can modify/delete data unintentionally. Accept a command DTO, load the managed aggregate, and apply intentional changes.
 
-## 33. Tổng kết: `ALL` phải được chứng minh bằng vòng đời, không phải sự tiện tay
+## 33. Summary: `ALL` must be justified by lifecycle, not convenience
 
-`CascadeType.ALL` là công cụ mạnh để quản lý **đồ thị entity có vòng đời gắn chặt**. Khi đúng phạm vi, nó giúp tạo aggregate trong một transaction, xóa dependent entities và duy trì object graph theo thao tác JPA.
+`CascadeType.ALL` is a powerful tool for managing **tightly bound entity lifecycle graphs**. Within the right scope, it helps create aggregates in a single transaction, delete dependent entities, and keep the object graph aligned with JPA operations.
 
-Nhưng vì `ALL` bao gồm **PERSIST, MERGE, REMOVE, REFRESH và DETACH**, một annotation ngắn có thể vô tình:
+Yet because `ALL` includes **PERSIST, MERGE, REMOVE, REFRESH, and DETACH**, one short annotation can accidentally:
 
-- Xóa entity dùng chung.
-- Persist/merge những object không thuộc quyền quản lý của source.
-- Ghi đè detached state cũ.
-- Xóa pending changes khi refresh.
-- Ngừng dirty checking khi detach.
-- Phát sinh tác động nhiều tầng trên graph lớn.
+- Delete shared entities.
+- Persist/merge objects outside the source's authority.
+- Overwrite with stale detached state.
+- Wipe pending changes on refresh.
+- Stop dirty checking on detach.
+- Trigger multi-level side effects across huge graphs.
 
-Mẫu phù hợp khi child thuộc vòng đời parent:
+Pattern suitable when children belong to parent's lifecycle:
 
 ```java
 // Aggregate root:
@@ -2109,16 +2109,16 @@ Mẫu phù hợp khi child thuộc vòng đời parent:
 private List<OrderLine> lines;
 ```
 
-Mẫu phù hợp cho entity dùng chung:
+Pattern suitable for shared entities:
 
 ```java
-// Reference không sở hữu lifecycle:
+// Reference without lifecycle ownership:
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
 @JoinColumn(name = "product_id", nullable = false)
 private CatalogProduct product;
 ```
 
-Mẫu chọn lọc khi chỉ cần vài thao tác:
+Selective pattern when only a few operations are needed:
 
 ```java
 @OneToMany(
@@ -2131,15 +2131,15 @@ Mẫu chọn lọc khi chỉ cần vài thao tác:
 private List<OrderLine> lines;
 ```
 
-Một câu hỏi nên được đặt trước mọi `cascade = CascadeType.ALL`:
+One question should precede every `cascade = CascadeType.ALL`:
 
-> **Nếu ai đó gọi `remove`, `merge`, `refresh` hoặc `detach` trên entity nguồn, có chắc muốn operation đó lan tới toàn bộ target theo quan hệ này không?**
+> **If someone calls `remove`, `merge`, `refresh`, or `detach` on the source entity, are we certain that operation should propagate to every target across this relationship?**
 
-Nếu chưa chắc, **chọn cascade hẹp hơn theo từng operation** và xác định rõ ràng transaction, orphan removal, ownership và database constraints. Đó là cách khai thác lợi ích của JPA cascade mà không biến quan hệ Java thành nguồn rủi ro dữ liệu.
+If uncertain, **choose narrower cascades operation by operation** and explicitly define transactions, orphan removal, ownership, and database constraints. That is how to gain the benefits of JPA cascades without turning Java relationships into a source of data risk.
 
-### Tài liệu tham khảo
+### References
 
-- [Jakarta Persistence — đặc tả chính thức](https://jakarta.ee/specifications/persistence/)
+- [Jakarta Persistence — official specification](https://jakarta.ee/specifications/persistence/)
 - [Jakarta Persistence API — `CascadeType`](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/cascadetype)
 - [Jakarta Persistence API — `@OneToMany`](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/onetomany)
 - [Jakarta Persistence API — `@ManyToOne`](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/manytoone)

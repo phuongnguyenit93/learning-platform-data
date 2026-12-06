@@ -1,57 +1,57 @@
-# Bàn giao nhật ký, sức khỏe và thông tin phiên bản sau triển khai
+# Post-Deployment Handoff of Logs, Health, and Version Information
 
-## 1. Bàn giao sau triển khai: vì sao “đã chạy lệnh deploy” là chưa đủ?
+## 1. Post-deployment handoff: why "the deploy command ran" is not enough
 
-Một lệnh `docker compose up -d` có thể trả exit code 0 khi container được tạo, trong khi ứng dụng vẫn khởi động lỗi, chưa kết nối được database, trả HTTP 500 hoặc đang chạy **image khác với release đã được phê duyệt**. Ngay cả khi `docker ps` cho thấy container `Up`, đội trực vận hành vẫn cần biết **đã triển khai phiên bản nào, kiểm tra sức khỏe ra sao, log và dashboard ở đâu, điều kiện nào phải rollback, ai chịu trách nhiệm nếu có sự cố**.
+A `docker compose up -d` command can return exit code 0 once containers are created, even while the application fails during startup, cannot reach the database, returns HTTP 500, or runs **a different image than the approved release**. Even when `docker ps` shows containers as `Up`, the on-call operations team still needs to know **which version was deployed, how health was verified, where logs and dashboards live, what triggers a rollback, and who owns an incident**.
 
-Bước **bàn giao sau triển khai** (*post-deployment handoff*) là chuyển từ người/công cụ thực hiện thay đổi sang người hoặc hệ thống chịu trách nhiệm duy trì dịch vụ. Đó không chỉ là một thông báo “deploy done”, mà là một bộ **bằng chứng có thể truy vết** và **quyết định chấp nhận trạng thái mới**.
+The **post-deployment handoff** step transitions responsibility from the person or automation executing the change to the person or system responsible for operating the service. It is not merely a "deploy done" message, but a **traceable evidence package** and an **acceptance decision for the new state**.
 
-Ví dụ: Nhóm phát triển triển khai API `orders` bằng Docker Compose trên một Linux host. CI báo đã build/push image `registry.example.com/team/orders:2.4.0`. Tuy nhiên, tag có thể bị thay đổi; một container vẫn chạy image cũ, healthcheck chỉ kiểm tra process còn sống và log HTTP 503 đang tăng. Nếu báo cáo chỉ ghi “Đã deploy 2.4.0”, đội on-call không có đủ dữ liệu để xác định tính đúng đắn hoặc khôi phục khi cần.
+Example: A development team deploys the `orders` API via Docker Compose on a Linux host. CI reports building and pushing `registry.example.com/team/orders:2.4.0`. However, tags are mutable; one container is still running an older image, the healthcheck only tests whether the process is alive, and HTTP 503 logs are climbing. If the report only says "Deployed 2.4.0," the on-call engineer lacks enough data to validate correctness or recover safely.
 
-**Câu hỏi tối thiểu sau mỗi deployment:**
+**Minimum questions after every deployment:**
 
-1. **Thay đổi gì?** Source commit, release ID, image repository/digest, Compose/Swarm spec, configs/migrations đã áp dụng.
-2. **Thực sự chạy gì?** Container/service/task IDs, node hoặc host, số replicas, image identity của **instances hiện tại**, thời điểm rollout.
-3. **Ứng dụng có khỏe không?** Container state, healthcheck, readiness, dependency checks, request-level smoke test và xu hướng SLI/SLO.
-4. **Quan sát ở đâu?** Logs, metrics, traces, dashboard, alert rule, correlation IDs, retention và quyền truy cập khi có sự cố.
-5. **Có rủi ro gì còn mở?** Warnings, failed tasks, schema migration, degraded dependency, giới hạn tài nguyên, exceptions.
-6. **Ai chịu trách nhiệm?** Người thực hiện, người phê duyệt, primary/secondary on-call, điều kiện escalation.
-7. **Lùi lại thế nào?** Digest release trước, cấu hình trước, khả năng re-pull/recreate, backup/migration compatibility và trigger rollback.
+1. **What changed?** Source commit, release ID, image repository/digest, Compose/Swarm spec, and applied configs/migrations.
+2. **What is actually running?** Container/service/task IDs, node or host, replica count, image identity of **current instances**, and rollout timestamps.
+3. **Is the application healthy?** Container state, healthcheck, readiness, dependency checks, request-level smoke tests, and SLI/SLO trends.
+4. **Where do we observe it?** Logs, metrics, traces, dashboards, alert rules, correlation IDs, retention, and incident access permissions.
+5. **What open risks remain?** Warnings, failed tasks, schema migrations, degraded dependencies, resource limits, and exceptions.
+6. **Who owns it?** Executor, approver, primary/secondary on-call, and escalation criteria.
+7. **How do we revert?** Previous release digest, previous configuration, re-pull/recreate feasibility, backup/migration compatibility, and rollback triggers.
 
-### 1.1. Kết quả học tập
+### 1.1. Learning outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt trạng thái **deployed**, **running**, **healthy**, **ready** và **đáp ứng yêu cầu người dùng**.
-- Thiết kế một gói bàn giao có thông tin nguồn mã, image digest, config revision, container/node identity, thời gian và quyết định release.
-- Thu thập logs qua `docker logs`, `docker compose logs` hoặc nguồn tập trung, bảo toàn timestamp và không làm lộ secrets.
-- Kiểm chứng Docker `HEALTHCHECK`, health status, container exit/restart, readiness/smoke tests, dependency connectivity và golden signals.
-- Phân biệt **image tag**, **image config ID**, **registry manifest/index digest** và các labels OCI như `org.opencontainers.image.revision`.
-- Quan sát version **đã chạy thật** trên container cụ thể, thay vì chỉ tin vào CI push hoặc YAML mong muốn.
-- Viết mẫu handoff có người phụ trách, mốc xác nhận, links chứng cứ, ngưỡng theo dõi, rollback và recovery constraints.
-- Thực hiện lab Docker Compose với Nginx tối giản, healthcheck, log và nhãn version; xác minh đầu/cuối mà không chạm workload production.
-- Xử lý trường hợp deploy thành công về kỹ thuật nhưng healthcheck FAIL, lỗi 5xx tăng, log bị mất hoặc một replica đang chạy image cũ.
-- Lập runbook và checklist release acceptance liên kết CI/CD, Docker Engine, monitoring và incident response.
+- Distinguish **deployed**, **running**, **healthy**, **ready**, and **serving user requirements**.
+- Design a handoff package capturing source commit, image digest, config revision, container/node identity, timestamps, and release decision.
+- Collect logs via `docker logs`, `docker compose logs`, or centralized logging while preserving timestamps and avoiding secret leaks.
+- Verify Docker `HEALTHCHECK`, health status, container exits/restarts, readiness/smoke tests, dependency connectivity, and golden signals.
+- Distinguish **image tag**, **image config ID**, **registry manifest/index digest**, and OCI labels such as `org.opencontainers.image.revision`.
+- Inspect the **actually running** version on specific containers rather than trusting CI push logs or desired YAML alone.
+- Author a handoff template containing owners, verification timestamps, evidence links, watch thresholds, and rollback/recovery constraints.
+- Run a minimal Nginx Docker Compose lab with healthchecks, logging, and version labels, verifying end-to-end without touching production workloads.
+- Handle scenarios where deployment technically succeeds yet healthchecks FAIL, 5xx spikes, logs go missing, or one replica remains on an older image.
+- Build a runbook and release acceptance checklist tying CI/CD, Docker Engine, monitoring, and incident response together.
 
-Bài thuộc chương **Triển khai và phục hồi** trong module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Nó nối các phần Docker Engine, container lifecycle, Dockerfile/BuildKit, Compose, networking, volumes, bảo mật chuỗi cung ứng và chẩn đoán vào yêu cầu thực tế: **người tiếp nhận ca trực có thể chứng minh điều gì đang chạy và chủ động khôi phục khi hệ thống suy giảm**.
+This lesson belongs to the **Deployment and Recovery** chapter in the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module. It connects Docker Engine, container lifecycle, Dockerfile/BuildKit, Compose, networking, volumes, supply-chain security, and diagnostics to a practical requirement: **an on-call engineer taking over a shift can prove what is running and recover proactively when degradation occurs**.
 
-> **Phạm vi:** Ví dụ dành cho Docker Engine Linux containers, Docker Compose v2 và một số lệnh Swarm khi cần. Các tham số, giá trị SLI và đầu ra ví dụ là **minh họa**, không phải kết quả chạy lệnh thật. Chỉ thực hành trên daemon/host được phép; không chạy deploy, restart, prune hoặc rollback trên production chỉ để học. Không đưa credentials, dữ liệu cá nhân hay log nhạy cảm vào biên bản bàn giao.
+> **Scope:** Examples target Docker Engine Linux containers, Docker Compose v2, and selected Swarm commands where relevant. Parameters, SLI values, and sample outputs are **illustrative**, not real command results. Practice only on authorized daemons/hosts; never deploy, restart, prune, or roll back in production just to study. Never put credentials, PII, or sensitive logs into handoff records.
 
-### 1.2. Bàn giao là một “hợp đồng thông tin” giữa những vai trò
+### 1.2. Handoff is an "information contract" across roles
 
-| Vai trò | Cung cấp | Xác nhận |
+| Role | Provides | Confirms |
 | --- | --- | --- |
-| CI/CD hoặc release operator | Build/release digest, commit, change IDs, deployment command, outcome | Không bỏ qua failed jobs/steps |
-| Application owner | Semantics health/readiness, migration impact, smoke tests và ngưỡng SLO | Chức năng nghiệp vụ hoạt động |
-| Infrastructure/SRE | Host/node, networking/storage, CPU/RAM/disk, monitoring links, alert status | Năng lực vận hành và phục hồi |
-| Security/release approver (nếu áp dụng) | Image provenance, vulnerability exceptions, secret/config changes | Release đáp ứng security gate |
-| On-call người tiếp nhận | Ca trực, kênh escalation, runbook, rollback triggers | Có đủ bằng chứng và quyền để phản ứng |
+| CI/CD or release operator | Build/release digest, commit, change IDs, deploy command, outcome | No failed jobs/steps skipped |
+| Application owner | Health/readiness semantics, migration impact, smoke tests, and SLO thresholds | Business functions work properly |
+| Infrastructure/SRE | Host/node, networking/storage, CPU/RAM/disk, monitoring links, alert status | Operational and recovery readiness |
+| Security/release approver (if applicable) | Image provenance, vulnerability exceptions, secret/config changes | Release satisfies security gates |
+| Receiving on-call | Shift coverage, escalation path, runbook, rollback triggers | Sufficient evidence and access to respond |
 
-Nếu một role không được chỉ định rõ, phần tương ứng phải ghi **NEEDS_REVIEW**, không tự gán “đã kiểm chứng”. Một handoff tốt là **đối tượng có thể review lại**, không phụ thuộc việc người đã deploy còn online.
+If a role is unassigned, mark that section **NEEDS_REVIEW** rather than assuming "verified." A good handoff is **independently reviewable**, not dependent on the deployer staying online.
 
-## 2. Bốn lớp bằng chứng và luồng chấp nhận release
+## 2. Four evidence layers and the release acceptance flow
 
-### 2.1. Từ build tới bàn giao
+### 2.1. From build to handoff
 
 ```mermaid
 flowchart TD
@@ -68,74 +68,74 @@ flowchart TD
     Handoff --> Monitor["On-call monitoring\nalerts and escalation"]
 ```
 
-Một quy trình đầy đủ không phải chỉ đi theo một nhánh happy path. Nó phải định nghĩa rõ khi **không đủ thông tin** hoặc khi một test **không thể quan sát**:
+A complete workflow does not model only a happy path. It explicitly defines what happens when **evidence is insufficient** or a check **cannot be observed**:
 
-- **PASS:** Có bằng chứng khách quan đạt điều kiện cụ thể.
-- **FAIL:** Bằng chứng cho thấy một điều kiện không đạt.
-- **PENDING:** Đang chờ khởi động, warmup, migration hoặc cửa sổ theo dõi; chưa được tuyên bố thành công.
-- **NOT_OBSERVABLE:** Tool/permission/logging driver không cung cấp thông tin; cần nguồn thay thế, không tự chấm PASS.
-- **WAIVED/EXCEPTION:** Chỉ dùng khi có owner, nguyên nhân, controls bù trừ, thời hạn và phê duyệt theo policy.
+- **PASS:** Objective evidence confirms the specific condition is met.
+- **FAIL:** Evidence shows a condition is not met.
+- **PENDING:** Waiting on startup, warmup, migration, or observation window; cannot yet be declared successful.
+- **NOT_OBSERVABLE:** Tooling, permissions, or logging driver do not expose the signal; use an alternative source and never mark PASS by assumption.
+- **WAIVED/EXCEPTION:** Permitted only with an owner, rationale, compensating controls, expiration, and policy approval.
 
-### 2.2. Bốn lớp phải nhất quán
+### 2.2. Four layers must align
 
-| Lớp | Ví dụ câu hỏi | Bằng chứng thường dùng |
+| Layer | Example question | Common evidence |
 | --- | --- | --- |
-| **Release intent** | CI muốn triển khai artifact nào và cấu hình nào? | Git commit, release ID, registry digest, approved Compose/stack spec |
-| **Runtime reality** | Engine đang chạy đúng artifact trên đúng hosts chưa? | `docker inspect`, `docker compose ps`, `docker service ps`, node/container IDs |
-| **Behavioral health** | Service đã sẵn sàng phục vụ đúng nghiệp vụ chưa? | Healthcheck, HTTP smoke, DB connectivity, error rate, p95/p99 latency |
-| **Operational continuity** | Khi lỗi phát sinh, có quan sát, cảnh báo và phục hồi được không? | Logs/metrics/traces links, on-call/owner, alert rules, rollback/test record |
+| **Release intent** | Which artifact and config did CI intend to deploy? | Git commit, release ID, registry digest, approved Compose/stack spec |
+| **Runtime reality** | Is the Engine running the exact artifact on the right hosts? | `docker inspect`, `docker compose ps`, `docker service ps`, node/container IDs |
+| **Behavioral health** | Is the service ready to serve valid business traffic? | Healthcheck, HTTP smoke, DB connectivity, error rate, p95/p99 latency |
+| **Operational continuity** | When errors arise, can we observe, alert, and recover? | Logs/metrics/traces links, on-call/owner, alert rules, rollback/test record |
 
-Một release có thể PASS ở lớp 1 nhưng FAIL ở lớp 2 vì worker chưa pull được image mới; PASS ở lớp 2 nhưng FAIL lớp 3 vì ứng dụng không tương thích schema; PASS lớp 3 trong vài phút nhưng lớp 4 FAIL vì logs/alerts không được chuyển vào monitoring.
+A release can PASS layer 1 yet FAIL layer 2 because a worker failed to pull the new image; PASS layer 2 yet FAIL layer 3 due to schema incompatibility; or PASS layer 3 briefly while failing layer 4 because logs/alerts never reached monitoring.
 
-### 2.3. Không chọn một dòng output làm kết luận chung
+### 2.3. Do not treat a single command output as the whole conclusion
 
-Một số kết luận sai thường gặp:
+Common misconceptions:
 
-- `docker compose up -d` exit code 0 → **không** chứng minh mọi HTTP request 2xx.
-- `docker ps STATUS Up` → **không** chứng minh healthcheck đã pass.
-- `docker inspect .State.Health.Status=healthy` → **không** chứng minh truy vấn nghiệp vụ hoặc dependency chain đã khỏe.
-- `docker service ls REPLICAS 4/4` → **không** chứng minh p95 latency không tăng.
-- `docker compose config` khớp tag release → **không** chứng minh container hiện tại đang chạy digest đó.
-- Một image tag `:stable` → **không** là định danh bất biến khi tag có thể được chuyển.
-- Logs trống → **không** chứng minh không có lỗi: có thể app không ghi stdout, logging driver/collector bị mất hoặc filter time sai.
+- `docker compose up -d` exit code 0 -> **does not** prove every HTTP request returns 2xx.
+- `docker ps STATUS Up` -> **does not** prove the healthcheck passed.
+- `docker inspect .State.Health.Status=healthy` -> **does not** prove business queries or the dependency chain are healthy.
+- `docker service ls REPLICAS 4/4` -> **does not** prove p95 latency did not spike.
+- `docker compose config` matching the release tag -> **does not** prove running containers use that digest.
+- An image tag `:stable` -> **is not** an immutable identifier if the tag can be moved.
+- Empty logs -> **do not** prove zero errors: the app might not log to stdout, the driver/collector may be dropping data, or time filters may be wrong.
 
-**Định nghĩa chấp nhận phải gắn với mục tiêu dịch vụ**, và bằng chứng phải đo được đúng tầng đó.
+**Acceptance definitions must tie to service objectives**, and evidence must measure the corresponding layer.
 
-### 2.4. Cửa sổ quan sát trước và sau deploy
+### 2.4. Pre- and post-deploy observation windows
 
-Một release handoff có thể chia:
+A release handoff can be structured in phases:
 
-1. **T-15 phút (baseline):** Error rate, latency, saturation, container restarts, disk/memory, log ingestion và dependency status.
-2. **T0 (start):** Ghi run ID, actor, artifact digest và config revision được phê duyệt.
-3. **T1 (rollout complete theo orchestrator):** Containers/tasks mong đợi đã tạo, đang running, image IDs/digests đúng.
-4. **T2 (app acceptance):** Health/readiness/smoke tests PASS, các SLI trở về vùng chấp nhận.
-5. **T3 (watch window):** Theo dõi ít nhất trong khoảng đủ để phát hiện failure mode của app, tùy chính sách tải/traffic.
-6. **T4 (handoff):** Gắn kết quả, dashboard/log queries, người nhận ca và rollback criteria.
+1. **T-15 minutes (baseline):** Error rate, latency, saturation, container restarts, disk/memory, log ingestion, and dependency status.
+2. **T0 (start):** Record run ID, actor, approved artifact digest, and config revision.
+3. **T1 (orchestrator rollout complete):** Expected containers/tasks created, running, with matching image IDs/digests.
+4. **T2 (app acceptance):** Health/readiness/smoke tests PASS, SLIs back in acceptable ranges.
+5. **T3 (watch window):** Observe long enough to catch application failure modes given traffic/load patterns.
+6. **T4 (handoff):** Attach outcomes, dashboard/log queries, receiving on-call engineer, and rollback criteria.
 
-Các thời điểm là ví dụ trình tự, **không có quy tắc chung rằng 15 phút baseline hay 10 phút watch window là đủ**. Với ứng dụng low traffic hoặc có batch jobs theo giờ, phải có kiểm tra bổ sung phù hợp.
+These timestamps illustrate sequence only; **there is no universal rule that a 15-minute baseline or 10-minute watch window is always sufficient**. Low-traffic services or hourly batch jobs need tailored verification.
 
-## 3. Thông tin phiên bản: từ Git commit đến container thật
+## 3. Version information: from Git commit to actual container
 
-### 3.1. Những định danh rất dễ bị nhầm
+### 3.1. Identifiers that are easily confused
 
-| Định danh | Ví dụ | Ý nghĩa | Có bất biến không? |
+| Identifier | Example | Meaning | Immutable? |
 | --- | --- | --- | --- |
-| Source revision | Git commit SHA `5a3f...` | Snapshot source code được build | Commit hash định danh source object, nhưng repo trust vẫn cần |
-| Build/run ID | `ci-2026-11-30-1842` | Lần chạy pipeline | ID không tự nói bytes image |
-| Semantic version | `2.4.0` | Phiên bản phát hành do team quy định | Tên version không tự bảo đảm image bytes |
-| Image tag | `team/api:2.4.0` | Reference trong registry | Có thể mutable nếu registry không enforce immutability |
-| **Registry digest** | `sha256:<manifest-hash>` | Content-addressed registry manifest hoặc multi-platform index | Digest định danh bytes của manifest/index đó |
-| Image config ID | `docker inspect .Image` hoặc `docker image inspect .Id` | ID của image config content được Engine dùng | Không tự bằng registry manifest/index digest |
-| Container ID | `7a13...` | Instance đang thực thi trên một Engine | Thay khi recreate |
-| Swarm task ID | `task123...` | Đơn vị thực thi theo desired state | Thay khi task được thay thế |
-| Config revision | `config-commit` hoặc SHA spec | Phiên bản cấu hình runtime | Chỉ có ý nghĩa nếu lưu dấu vết immutable |
-| Schema/migration version | `20261130_03` | Trạng thái DB/application data | **Không** tự quay lại khi rollback image |
+| Source revision | Git commit SHA `5a3f...` | Snapshot of built source code | Commit hash identifies the source object, though repo trust is still required |
+| Build/run ID | `ci-2026-11-30-1842` | Pipeline execution | ID alone does not prove image bytes |
+| Semantic version | `2.4.0` | Team-assigned release label | Version name alone does not guarantee image bytes |
+| Image tag | `team/api:2.4.0` | Reference in a registry | Mutable unless registry enforces tag immutability |
+| **Registry digest** | `sha256:<manifest-hash>` | Content-addressed registry manifest or multi-platform index | Digest uniquely identifies the bytes of that manifest/index |
+| Image config ID | `docker inspect .Image` or `docker image inspect .Id` | ID of the image config JSON used by Engine | Not automatically equal to the registry manifest/index digest |
+| Container ID | `7a13...` | Running instance on an Engine | Changes on recreate |
+| Swarm task ID | `task123...` | Execution unit per desired state | Changes when task is replaced |
+| Config revision | `config-commit` or spec SHA | Runtime configuration version | Meaningful only when stored immutably |
+| Schema/migration version | `20261130_03` | DB/application data state | **Does not** automatically revert on image rollback |
 
-**Cần phân biệt hai dấu sha256:** `docker image inspect .Id` thường đại diện image config ID; registry reference `image@sha256:...` đại diện manifest hoặc index. Chúng có thể khác nhau mà **không phải lỗi**.
+**Distinguish two `sha256` hashes:** `docker image inspect .Id` typically reflects the image config ID; registry reference `image@sha256:...` reflects the manifest or index. Differing values are **not a bug**.
 
-### 3.2. Gắn metadata ở build-time bằng OCI image labels
+### 3.2. Embedding build-time metadata via OCI image labels
 
-Ví dụ Dockerfile **minh họa**:
+**Illustrative** Dockerfile example:
 
 ```dockerfile
 FROM nginx:alpine
@@ -151,43 +151,43 @@ LABEL org.opencontainers.image.version="$APP_VERSION" \
 COPY index.html /usr/share/nginx/html/index.html
 ```
 
-Các giá trị `APP_VERSION`/`GIT_REVISION` là metadata **không nhạy cảm**, phù hợp với `ARG` và `LABEL`. Không đưa API token, CI secret hoặc DB password vào labels — người có quyền inspect image có thể đọc chúng.
+`APP_VERSION`/`GIT_REVISION` are **non-sensitive** metadata fit for `ARG` and `LABEL`. Never place API tokens, CI secrets, or DB passwords into labels—anyone permitted to inspect the image can read them.
 
-Bản production nên pin base image theo digest hoặc policy quản lý cập nhật base, ghi Git commit thật và xây trên trusted runner. Một Dockerfile có labels do tác giả tự ghi **không tự chứng minh provenance**; cần CI attestation/signature theo yêu cầu bảo mật.
+Production images should pin base images by digest or managed base-update policy, record genuine Git commits, and build on trusted runners. Self-declared Dockerfile labels **do not prove provenance on their own**; CI attestation/signatures are required per security policy.
 
-### 3.3. Quan sát container nào đang chạy image nào?
+### 3.3. Inspecting which image a container is actually running
 
-Trên **đúng Docker daemon** và với container ID thật:
+On the **target Docker daemon** with a real container ID:
 
 ```bash
 docker context show
 
 docker inspect --format \
   'container={{.Id}} name={{.Name}} config_image={{.Config.Image}} image_config_id={{.Image}}' \
-  TEN_CONTAINER_ID
+  CONTAINER_ID_HERE
 
 docker inspect --format \
   'image_version={{index .Config.Labels "org.opencontainers.image.version"}} image_revision={{index .Config.Labels "org.opencontainers.image.revision"}}' \
-  TEN_CONTAINER_ID
+  CONTAINER_ID_HERE
 
 docker image inspect --format \
   'id={{.Id}} repo_digests={{json .RepoDigests}}' \
-  TEN_IMAGE
+  IMAGE_NAME_HERE
 ```
 
-Ghi nhớ:
+Keep in mind:
 
-- `.Config.Image` trên container phản ánh image reference lúc tạo container; nếu đó là tag, tag có thể đã trỏ digest khác về sau.
-- `.Image` trên container là image config ID được dùng để tạo instance; nó không tự bằng registry digest.
-- Labels có thể có trong container config nếu image chứa chúng, nhưng container labels cũng có thể được override lúc tạo; phải kiểm chứng nguồn và trust.
-- `.RepoDigests` chỉ có giá trị khi Engine có thông tin reference theo registry digest; image build local chưa push/pull có thể có danh sách rỗng.
-- Với multi-platform release, cần lưu digest của index và digest manifest theo platform nếu phục vụ truy vết chi tiết.
+- `.Config.Image` on a container reflects the image reference used at creation time; if that was a tag, the tag may later point to another digest.
+- `.Image` on a container is the image config ID used to instantiate it; it does not automatically equal the registry digest.
+- Labels appear in container config if the image includes them, though container labels can also be overridden at creation time; verify source and trust.
+- `.RepoDigests` is populated only when Engine holds registry-digest references; locally built, unpushed/unpulled images may show an empty list.
+- For multi-platform releases, record both index digest and platform manifest digest when granular traceability is required.
 
-**Nguồn sự thật nên là một chuỗi:** reviewed source revision → CI build ID → pushed registry digest → approved deployment spec → actual container image ID/digest + application version endpoint/log. Không dừng ở tên tag.
+**The source of truth should form a continuous chain:** reviewed source revision -> CI build ID -> pushed registry digest -> approved deployment spec -> actual container image ID/digest + application version endpoint/log. Do not stop at tag names.
 
-### 3.4. Version endpoint và startup log cần thống nhất với image
+### 3.4. Version endpoint and startup logs should match the image
 
-Đối với ứng dụng API, có thể cung cấp một endpoint nội bộ/authenticated như `/internal/version` với:
+APIs can expose an internal/authenticated endpoint such as `/internal/version`:
 
 ```json
 {
@@ -198,13 +198,13 @@ Ghi nhớ:
 }
 ```
 
-Đây là **JSON minh họa**, không phải API bắt buộc. Đừng lộ cấu hình nhạy cảm, host credentials, private source path hoặc secret ID/value trong version endpoint. Nếu endpoint public, đánh giá mức thông tin cho phép công khai; đôi khi chỉ cần version/build metadata không nhạy cảm.
+This is **illustrative JSON**, not a mandatory API format. Never leak sensitive configuration, host credentials, private source paths, or secret IDs/values in a version endpoint. If an endpoint is public, restrict metadata to safe non-sensitive version/build info.
 
-Có thể emit **một structured log khi startup** chứa `service`, `release`, `revision`, `instance_id` và `config_revision`. Khi nhiều replicas chạy song song trong canary/rolling deploy, version identity trong request/trace giúp xác định tỷ lệ lỗi thuộc phiên bản nào.
+Emit **one structured startup log** containing `service`, `release`, `revision`, `instance_id`, and `config_revision`. When multiple replicas run concurrently during canary/rolling deploys, version identity on requests/traces helps attribute error rates to the right version.
 
-### 3.5. Version drift qua replicas
+### 3.5. Version drift across replicas
 
-Một service chạy bốn replicas:
+A service running four replicas:
 
 ```text
 api.1 image digest D2, version 2.4.0  healthy
@@ -213,61 +213,61 @@ api.3 image digest D1, version 2.3.9  healthy
 api.4 image digest D2, version 2.4.0  starting
 ```
 
-**Không được** tuyên bố “đã rollout thành công 2.4.0” chỉ vì Compose YAML hoặc Swarm service spec đã yêu cầu D2. Cần có chính sách xử lý canary/mixed versions và thời điểm cutover. Trong một rolling update, tạm thời mixed versions có thể là **được thiết kế**, không phải lỗi; cuối rollout cần đạt **tỷ lệ desired instances tại revision đã phê duyệt**, trừ khi deployment deliberately canary.
+**Never** declare "2.4.0 rolled out successfully" merely because Compose YAML or the Swarm service spec specifies D2. Define policies for canary/mixed versions and cutover timing. During a rolling update, brief mixed versions may be **intentional**, not an error; by completion, **all desired instances must run the approved revision**, unless intentionally kept as a canary.
 
-Lưu mapping instance ID → revision/digest, biết thời điểm lấy snapshot và phân tích logs/metrics theo version. Nếu app không hỗ trợ backward compatibility trong khoảng mixed rollout, kiểm soát update order/migration theo chính sách.
+Record the mapping instance ID -> revision/digest, note snapshot timestamps, and slice logs/metrics by version. If the app does not tolerate mixed-version backward compatibility, control update ordering and migrations accordingly.
 
-## 4. Preflight: chuẩn bị gói bàn giao ngay từ trước khi deploy
+## 4. Preflight: preparing the handoff package before deploying
 
-### 4.1. Thông tin tối thiểu cần chốt
+### 4.1. Minimum information to lock down
 
-Trước khi thay đổi runtime, ghi:
+Before mutating runtime state, record:
 
-- **Mục tiêu:** service/stack/project name, environment, region/host/cluster, owner, change ID và maintenance window.
-- **Image:** repository, release tag, *approved digest*, platform, source revision, CI run, SBOM/provenance/signature nếu có policy.
-- **Runtime spec:** Compose file/stack spec revision, env/config *references* (không phải secret values), resources/mount/network/ports.
-- **Dependencies:** DB schema state, feature flags, migration plan, external services, storage backup/restore.
-- **Baseline:** Metrics hiện tại, alerts, known issues, logs/traces query, uptime/error budget.
-- **Acceptance:** Số replicas, expected health/readiness, smoke test cases, ngưỡng SLI theo SLO đã duyệt.
-- **Recovery:** Previous *known-good* digest/config, migration rollback compatibility, backup checkpoint, trigger quyết định và người có quyền rollback.
-- **Trách nhiệm:** Release operator, reviewer, on-call contact, escalation và các giới hạn có thể chấp nhận.
+- **Target:** service/stack/project name, environment, region/host/cluster, owner, change ID, and maintenance window.
+- **Image:** repository, release tag, *approved digest*, platform, source revision, CI run, and SBOM/provenance/signature per policy.
+- **Runtime spec:** Compose file/stack spec revision, env/config *references* (not secret values), resources/mounts/networks/ports.
+- **Dependencies:** DB schema state, feature flags, migration plan, external services, and storage backup/restore status.
+- **Baseline:** Current metrics, alerts, known issues, log/trace queries, and uptime/error budget.
+- **Acceptance:** Replica count, expected health/readiness, smoke test cases, and approved SLI/SLO thresholds.
+- **Recovery:** Previous *known-good* digest/config, migration rollback compatibility, backup checkpoint, rollback triggers, and authorized decision owner.
+- **Accountability:** Release operator, reviewer, on-call contact, escalation path, and acceptable limits.
 
-Nếu thiếu previous-known-good digest hoặc khả năng lấy image cũ, ghi rõ **ROLLBACK_RISK**, không tuyên bố “revert tag là xong”.
+If a previous known-good digest or pull path is missing, mark **ROLLBACK_RISK** explicitly rather than claiming "just revert the tag."
 
-### 4.2. Baseline phải có cùng phạm vi đo
+### 4.2. Baselines must measure the same scope
 
-Một bảng baseline mẫu, **không phải số liệu production**:
+Sample baseline table (**not production values**):
 
-| Tín hiệu | Trước deploy | Điều kiện chấp nhận sau deploy |
+| Signal | Pre-deploy | Post-deploy acceptance criteria |
 | --- | ---: | --- |
-| Running/desired replicas | 3/3 | 3/3 đúng revision mới |
-| Readiness success | 99.9% | Không dưới ngưỡng được service owner duyệt |
-| 5xx error rate | 0.2% | Không vượt release/SLO threshold |
-| p95 latency | 110 ms | Không tăng vượt mức dự kiến/sai budget |
-| Container restarts | 0 trong 30 phút | Không có restart loop mới |
-| Log ingestion | 100% instances gửi logs | Đúng số instances và có correlation |
-| DB connection failures | 0 | Không tăng bất thường |
-| Disk/inodes headroom | Đủ vận hành | Không chạm ngưỡng nguy hiểm |
+| Running/desired replicas | 3/3 | 3/3 on new revision |
+| Readiness success | 99.9% | At or above service-owner approved threshold |
+| 5xx error rate | 0.2% | Within release/SLO threshold |
+| p95 latency | 110 ms | No increase beyond expected/budgeted margin |
+| Container restarts | 0 in 30 minutes | No new restart loops |
+| Log ingestion | 100% instances shipping logs | Exact instance count with correlation |
+| DB connection failures | 0 | No abnormal increase |
+| Disk/inode headroom | Healthy operating margin | Safe from warning thresholds |
 
-Các giá trị 99.9%, 0.2% hay 110 ms chỉ minh họa. Hệ thống có traffic thấp, batch workloads hoặc canary 1% cần phép đo và watch window riêng. **Không đặt một threshold có tính chuẩn toàn ngành từ bảng ví dụ**.
+Values like 99.9%, 0.2%, or 110 ms are purely illustrative. Low-traffic systems, batch workloads, or 1% canaries require tailored measurements and watch windows. **Never copy example table values as universal thresholds.**
 
-### 4.3. Xác nhận Docker context và project trước bất kỳ lệnh nào
+### 4.3. Verify Docker context and project before running anything
 
 ```bash
 docker context show
 docker version
 
-# Nếu dùng Docker Compose v2:
+# If using Docker Compose v2:
 docker compose config --services
 docker compose config --images
 
-# Chỉ quan sát trạng thái hiện tại.
+# Read-only current state inspection:
 docker compose ps --all
 ```
 
-`docker compose config` có thể nội suy environment/secrets và lộ dữ liệu khi chia sẻ. Chỉ lưu nội dung **được redact**, không upload nguyên env vào handoff. Với Compose deploy dùng nhiều `-f` hoặc `--project-name`, phải ghi đúng tổ hợp flags; chạy trong thư mục khác có thể tạo **một project khác** thay vì cập nhật ứng dụng hiện hữu.
+`docker compose config` can interpolate environment variables/secrets and expose sensitive data if shared verbatim. Store only **redacted** config output; never paste raw env dumps into handoff notes. When Compose deploys use multiple `-f` flags or `--project-name`, record the exact flag combination; running from another directory can spin up **a separate project** instead of updating the existing app.
 
-### 4.4. Ghi trạng thái trước deploy để so được sau deploy
+### 4.4. Capture pre-deploy state for post-deploy comparison
 
 ```bash
 date -u '+%Y-%m-%dT%H:%M:%SZ'
@@ -276,43 +276,43 @@ docker compose images
 docker compose logs --since 15m --timestamps --tail 100
 ```
 
-Đây là các lệnh quan sát, nhưng `logs` có thể chứa thông tin nhạy cảm. Khi dùng Docker Desktop hoặc PowerShell, cú pháp `date -u` có thể không có; dùng timestamp UTC từ môi trường tương ứng.
+These commands are read-only, though `logs` can contain sensitive data. In Docker Desktop or PowerShell environments, `date -u` syntax may differ; capture a UTC timestamp using that shell's equivalent.
 
-Một snapshot chỉ có giá trị khi gắn **đúng daemon, project, service, thời điểm và release**. Không so số liệu của staging trước deploy với production sau deploy rồi kết luận regression.
+A snapshot is valid only when tied to the **exact daemon, project, service, timestamp, and release**. Never compare pre-deploy staging metrics against post-deploy production metrics to claim a regression.
 
-## 5. Thu thập nhật ký sau deploy: đúng nguồn, đúng mốc thời gian, đúng quyền
+## 5. Collecting post-deploy logs: right source, timestamps, and permissions
 
-### 5.1. Tại sao logs là phần bắt buộc trong handoff?
+### 5.1. Why are logs mandatory in handoff?
 
-Logs giúp trả lời: service khởi động lúc nào, có lỗi kết nối dependency không, request nào thất bại, task/container nào ghi lỗi, release nào tạo sự kiện và có thể liên kết với trace/request ID không.
+Logs help answer: when did the service start, were there dependency connection errors, which requests failed, which task/container logged errors, which release emitted the event, and can it link to a trace/request ID?
 
-Nhưng logs chỉ là **một dạng quan sát**, không thay SLI/SLO metrics. Một ứng dụng có thể trả 503 mà không emit error log, hoặc log nhiều warnings nhưng nghiệp vụ vẫn bình thường. Bàn giao cần đưa **truy vấn và nơi truy cập logs**, không nhất thiết gửi một tệp log hàng GB.
+Still, logs are **one observability signal**, not a substitute for SLI/SLO metrics. An app might serve HTTP 503s without logging errors, or log noisy warnings while functioning normally. Handoff needs **queries and log access links**, not multi-gigabyte log attachments.
 
-### 5.2. Docker logging driver và vị trí logs
+### 5.2. Docker logging drivers and log locations
 
-Ứng dụng container nên ghi thông điệp vận hành qua **stdout/stderr** theo hợp đồng logging được thiết kế. Docker Engine thu thập và chuyển tiếp qua logging driver; có thể là `local`, `json-file`, `journald`, `syslog` hoặc driver/collector khác.
+Containerized apps should emit operational logs to **stdout/stderr** per logging contract. Docker Engine captures and forwards streams via a logging driver such as `local`, `json-file`, `journald`, `syslog`, or an external collector driver.
 
-Các lệnh đọc cấu hình (cần đúng Engine và container ID):
+Inspection commands (targeting verified Engine and container ID):
 
 ```bash
 docker info --format '{{.LoggingDriver}}'
 
 docker inspect --format \
   '{{json .HostConfig.LogConfig}}' \
-  TEN_CONTAINER_ID
+  CONTAINER_ID_HERE
 ```
 
-Giá trị từ `docker info` là default logging driver của Engine; container có thể override. Truy cập `docker logs`/`docker compose logs` phụ thuộc driver và cấu hình hỗ trợ đọc lại logs; với external driver, logs có thể chỉ có ở hệ thống tập trung hoặc sử dụng cache local nếu Docker version/config hỗ trợ.
+The `docker info` value shows the Engine default driver; individual containers can override it. Whether `docker logs`/`docker compose logs` works depends on the driver and local-read support; with external drivers, logs may reside only in the centralized store unless Docker's local cache/dual-logging is supported and enabled.
 
-Không coi “`docker logs` trống” là chứng minh service không ghi lỗi; kiểm tra container identity, stdout/stderr behavior, driver/collector và retention.
+Do not conclude "empty `docker logs` means zero errors"; verify container identity, stdout/stderr behavior, driver/collector health, and retention.
 
-### 5.3. Lệnh logs cho container và Compose service
+### 5.3. Log commands for containers and Compose services
 
 ```bash
-# Container cụ thể trên đúng Engine:
-docker logs --timestamps --since 30m --tail 200 TEN_CONTAINER_ID
+# Specific container on verified Engine:
+docker logs --timestamps --since 30m --tail 200 CONTAINER_ID_HERE
 
-# Tất cả containers của một Compose service trong project đã chọn:
+# All containers of a Compose service in the selected project:
 docker compose logs \
   --timestamps \
   --since 30m \
@@ -320,23 +320,23 @@ docker compose logs \
   --no-color \
   api
 
-# Theo dõi liên tục trong một ca trực (dừng bằng Ctrl+C):
+# Follow live during shift handoff (stop with Ctrl+C):
 docker compose logs --follow --timestamps --tail 50 api
 ```
 
-Giải thích:
+Explanation:
 
-- `--timestamps` giúp đối chiếu logs với mốc rollout và metrics (thường định dạng RFC3339/RFC3339Nano theo Engine).
-- `--since 30m` chọn cửa sổ tương đối; khi sự cố có mốc tuyệt đối, dùng timestamp được tool hỗ trợ để truy vết nhất quán.
-- `--tail 200` giới hạn lượng log hiển thị, giảm noise và rủi ro rò PII khi chia sẻ.
-- `docker compose logs api` chỉ có ý nghĩa với đúng Compose project/service; nó **không tự bao phủ** mọi tasks trên Swarm hay mọi vùng của cluster.
-- `--follow` là lệnh giữ kết nối terminal; không đưa vào job CI nếu không có cơ chế timeout/quản lý.
+- `--timestamps` aligns logs with rollout markers and metrics (typically RFC3339/RFC3339Nano per Engine).
+- `--since 30m` selects a relative window; during incidents with fixed times, use explicit timestamps supported by the tooling for deterministic queries.
+- `--tail 200` bounds output volume, reducing noise and PII leakage risk when sharing.
+- `docker compose logs api` scopes strictly to that Compose project/service; it **does not automatically span** Swarm tasks or multi-host cluster regions.
+- `--follow` holds an open terminal stream; do not place it in CI jobs without timeout/termination controls.
 
-Nếu `api` là placeholder chưa tồn tại, thay đúng service thực. **Không in nguyên logs production lên kênh công khai**; dùng link truy vấn logging platform có kiểm soát quyền.
+If `api` is a placeholder, replace it with the real service name. **Never paste raw production logs into public channels**; share access-controlled logging query links instead.
 
-### 5.4. Log có cấu trúc và correlation ID
+### 5.4. Structured logs and correlation IDs
 
-Một sự kiện log **giả định**:
+**Hypothetical** structured log event:
 
 ```json
 {
@@ -354,64 +354,64 @@ Một sự kiện log **giả định**:
 }
 ```
 
-Một schema hữu ích có `timestamp`, severity, service, version/revision, instance/node identity, environment, request/trace correlation và mã lỗi **không lộ dữ liệu người dùng**.
+A useful schema includes `timestamp`, severity, service, version/revision, instance/node identity, environment, request/trace correlation, and error codes **without exposing user data**.
 
-Tránh log password, Authorization/Cookie headers, access tokens, private keys, toàn bộ connection strings, query parameters chứa PII hoặc nội dung request nhạy cảm. Nếu cần forensic/debug ở production, phải có cơ chế redaction/access control và thời hạn lưu rõ.
+Avoid logging passwords, Authorization/Cookie headers, access tokens, private keys, full connection strings, PII query parameters, or sensitive request payloads. Where production debugging requires deeper logs, apply strict redaction, access controls, and bounded retention.
 
-### 5.5. Timestamp và đồng bộ đồng hồ
+### 5.5. Timestamps and clock synchronization
 
-Handoff thường so trước/sau rollout theo UTC. Cần chú ý:
+Handoff timelines typically compare pre/post rollout in UTC. Watch out for:
 
-- Log timestamps của Docker/collector và event time do application emit có thể khác do clock skew/processing delay.
-- Không lấy timestamp máy client đang nhìn dashboard làm thời gian ứng dụng xử lý request.
-- Ghi timezone và time range; nhất quán UTC cho truy vấn liên môi trường.
-- Khi có nhiều replicas và queued logs, ingestion time có thể muộn hơn event time.
-- Khi logs bị mất gói hoặc collector chậm, có thể thấy gap không tương ứng với downtime ứng dụng.
+- Docker/collector log timestamps differing from app-emitted event timestamps due to clock skew or processing lag.
+- Never using the engineer's browser/client clock as the server execution timestamp.
+- Recording explicit timezones and time ranges; standardize on UTC across environments.
+- Collector ingestion lag across multiple replicas making ingestion time appear later than event time.
+- Dropped log batches or collector stalls looking like gaps unrelated to app downtime.
 
-Nếu một log xuất hiện “trước khi deploy” dù do image mới phát ra, cần kiểm tra clock, correlation với container start/image identity và ingestion delay trước khi kết luận deployment timeline sai.
+If a log emitted by the new image appears "before the deploy timestamp," verify host clocks, container start/image correlation, and ingestion lag before concluding the rollout timeline is wrong.
 
-### 5.6. Phân biệt ứng dụng im lặng và pipeline log bị mất
+### 5.6. Distinguishing a quiet app from a broken log pipeline
 
-| Triệu chứng | Khả năng giải thích | Kiểm chứng |
+| Symptom | Possible explanation | Verification |
 | --- | --- | --- |
-| `docker logs` trống | App không stdout/stderr; logging driver không đọc được; container ID sai | Driver, log config, app logging contract, aggregator |
-| Có startup log nhưng không có request log | Access log tắt hoặc traffic không tới instance | HTTP smoke, routing, log level |
-| Chỉ một replica có logs | Collector/pod/node labels, task ID filter sai | Lọc từng instance và runtime inventory |
-| Logs thiếu phút đầu sau deploy | Collector lag, startup buffer, clock skew | So event time/ingestion time và health timeline |
-| Logs quá lớn gây disk pressure | Log level/rotation sai, app loop | Log driver settings, retention và disk telemetry |
-| 5xx tăng nhưng không có ERROR log | App chưa log failure path hoặc proxy trả lỗi | App+proxy logs, metrics/traces và synthetic test |
-| Có ERROR log nhưng SLI bình thường | Non-fatal path, retry thành công hoặc background task | Phân loại severity/impact, không bỏ qua bừa |
+| `docker logs` is empty | App does not log to stdout/stderr; non-readable driver; wrong container ID | Driver, LogConfig, app logging contract, aggregator |
+| Startup logs exist but zero request logs | Access logging disabled or traffic not reaching instance | HTTP smoke test, routing, log level |
+| Only one replica shows logs | Stale collector/pod/node labels or task ID filter | Filter per instance against runtime inventory |
+| Missing first minutes after deploy | Collector lag, startup buffering, clock skew | Compare event time vs ingestion time and health timeline |
+| Log growth causing disk pressure | Misconfigured log level/rotation or tight error loop | Driver settings, retention, disk telemetry |
+| 5xx rising without ERROR logs | Unlogged error path or upstream proxy generating errors | App + proxy logs, metrics/traces, synthetic checks |
+| ERROR logs present while SLIs stay normal | Non-fatal path, successful retries, or background task | Assess severity/impact; do not ignore blindly |
 
-### 5.7. Retention, bảo vệ và vị trí link bàn giao
+### 5.7. Retention, protection, and linking logs in handoff
 
-Một handoff nên ghi:
+A handoff should record:
 
-- Log platform/index/stream và **query đã lọc theo service, environment, release/digest, time range**.
-- Các fields dùng correlation `request_id`/`trace_id`.
-- Retention và ai có quyền truy cập; logs là dữ liệu có thể nhạy cảm.
-- Log ingestion health/coverage: có log từ **tất cả instances cần quan sát** không?
-- Mốc deploy và known error signatures cần watch.
-- Cách lấy logs khi container đã exit hoặc bị recreate, gồm collector và thời hạn lưu.
+- Log platform/index/stream plus **pre-filtered queries by service, environment, release/digest, and time range**.
+- Correlation fields (`request_id`/`trace_id`).
+- Retention period and access permissions; logs may carry sensitive context.
+- Log ingestion coverage: are logs arriving from **every active instance**?
+- Deploy marker timestamp and known error signatures to monitor.
+- How to retrieve logs if a container exited or got recreated, including collector retention.
 
-Không tự truncate/xóa logs để “cho sạch” sau deploy. Với incident cần logs làm bằng chứng; log rotation là chính sách vận hành **có sẵn**, không phải một lệnh xóa tùy tiện khi lỗi.
+Never truncate or delete logs to "tidy up" after deploying. Incidents depend on historical logs; log rotation is a **pre-configured operational policy**, not an ad-hoc cleanup command during failures.
 
-## 6. Sức khỏe sau deploy: container Up, healthy và ready khác nhau
+## 6. Post-deploy health: container Up, healthy, and ready are distinct
 
-### 6.1. Năm mức kiểm chứng cần tách biệt
+### 6.1. Five verification levels to separate
 
-| Mức | Câu hỏi | Ví dụ bằng chứng | Điều chưa được chứng minh |
+| Level | Question | Example evidence | What remains unproven |
 | --- | --- | --- | --- |
-| **Created** | Container/task đã được tạo? | `docker ps -a`, task object | Process đã chạy hoặc phục vụ được |
-| **Running** | PID 1/process còn chạy? | `State.Running=true`, `docker ps` | Process không bị deadlock, endpoint đáp ứng |
-| **Healthy** | Docker `HEALTHCHECK` có PASS? | `.State.Health.Status=healthy` | Mọi dependency, endpoint/SLI nghiệp vụ đều tốt |
-| **Ready** | Instance có thể nhận request cần phục vụ? | Readiness endpoint qua đường mạng thực | Toàn bộ giao dịch end-to-end đạt SLO |
-| **Serving correctly** | Hệ thống hoàn thành giao dịch người dùng với chất lượng chấp nhận? | Synthetic transaction, 5xx, p95 latency, trace | Sự cố tương lai sẽ không xảy ra |
+| **Created** | Was the container/task created? | `docker ps -a`, task object | Process running or able to serve |
+| **Running** | Is PID 1/process still running? | `State.Running=true`, `docker ps` | Process isn't deadlocked or failing requests |
+| **Healthy** | Did Docker `HEALTHCHECK` pass? | `.State.Health.Status=healthy` | All dependencies, endpoints, and business SLIs work |
+| **Ready** | Can the instance accept live requests? | Readiness endpoint over real network path | End-to-end user transactions meet SLO |
+| **Serving correctly** | Do user flows succeed with acceptable quality? | Synthetic transactions, 5xx, p95 latency, traces | Future failures will not occur |
 
-Docker Engine có native **health status** khi image/container khai báo `HEALTHCHECK`; “readiness” theo nghĩa orchestrator và ứng dụng **không phải một trường riêng phổ quát trong Docker standalone**. Một endpoint `/readyz` được tự xây dựng chỉ mang ý nghĩa theo contract đã định nghĩa. Đừng gọi mọi probe `/health` là readiness nếu nó chỉ trả mã 200 khi web server process còn sống.
+Docker Engine provides native **health status** when an image/container declares `HEALTHCHECK`; orchestrator-style "readiness" is **not a universal standalone Docker Engine field**. A custom `/readyz` endpoint means only what its implemented contract checks. Never label a `/health` probe as readiness if it simply returns 200 whenever the web process is alive.
 
-### 6.2. Image `HEALTHCHECK` định nghĩa điều gì?
+### 6.2. What does an image `HEALTHCHECK` define?
 
-Ví dụ Dockerfile:
+Dockerfile example:
 
 ```dockerfile
 FROM nginx:alpine
@@ -421,104 +421,104 @@ HEALTHCHECK --interval=10s --timeout=3s \
   CMD wget -q -O /dev/null http://127.0.0.1:80/ || exit 1
 ```
 
-- Probe chạy **bên trong filesystem/network namespace của container**, gọi HTTP trên `127.0.0.1:80` của container đó.
-- Exit code 0 thường báo probe success; non-zero báo failure.
-- `--interval` kiểm soát nhịp thăm dò; `--timeout` giới hạn thời gian một probe; `--retries` là số lần thất bại liên tiếp dùng để chuyển unhealthy theo engine semantics.
-- `--start-period` là thời gian grace cho startup failures; **không** tự bảo đảm app đủ ấm/đã migrate DB.
-- Probe dùng `wget`; image thực phải có binary/flags tương thích. Với `nginx:alpine` thông thường có BusyBox wget, nhưng phải kiểm chứng trên image digest/platform được dùng.
-- Nếu ứng dụng trả HTTP 200 tại `/` dù không kết nối được DB, probe này vẫn có thể PASS khi chức năng chính FAIL.
+- The probe runs **inside the container's filesystem/network namespace**, hitting `127.0.0.1:80` locally inside that container.
+- Exit code 0 signals probe success; non-zero signals failure.
+- `--interval` sets probe cadence; `--timeout` caps single-probe duration; `--retries` sets consecutive failures before transitioning to `unhealthy` under engine semantics.
+- `--start-period` gives startup grace for early failures; **it does not** guarantee warmup or DB migrations finished.
+- This probe relies on `wget`; the actual image must ship a compatible binary and flags. Standard `nginx:alpine` includes BusyBox `wget`, which still must be verified on the exact digest/platform used.
+- If the app returns HTTP 200 on `/` even without DB connectivity, this probe can pass while core functionality fails.
 
-Với healthcheck phức tạp, giữ nó **nhẹ, có giới hạn thời gian, không gây side effect** và không chứa credentials trong args/logs. Không tạo probe gọi thao tác ghi database trong mỗi vài giây.
+Keep healthchecks **lightweight, time-bounded, side-effect free**, and free of credentials in args or logs. Never run database writes every few seconds as a health probe.
 
-### 6.3. Quan sát healthcheck hiện tại
+### 6.3. Inspecting current health status
 
 ```bash
 docker ps --format \
   'id={{.ID}} name={{.Names}} status={{.Status}}'
 
-# Trên container có Healthcheck:
+# On a container with Healthcheck configured:
 docker inspect --format \
   'status={{.State.Status}} running={{.State.Running}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}not-configured{{end}}' \
-  TEN_CONTAINER_ID
+  CONTAINER_ID_HERE
 
-# Chỉ xem metadata healthcheck đã cấu hình:
+# View configured healthcheck metadata only:
 docker inspect --format '{{json .Config.Healthcheck}}' \
-  TEN_CONTAINER_ID
+  CONTAINER_ID_HERE
 ```
 
-Giải thích:
+Interpretation:
 
-- `running=true` nhưng `health=starting` nghĩa là chưa có đủ bằng chứng healthy.
-- `health=unhealthy` nghĩa là probe đang fail theo semantics của Docker, không tự chỉ ra nguyên nhân.
-- `health=not-configured` nghĩa là image/container không có Docker healthcheck; **không đồng nghĩa healthy**.
-- `docker inspect` có thể cung cấp `.State.Health.Log` và output probe gần đây; dữ liệu có thể chứa thông tin nhạy cảm nếu script probe không an toàn. Không copy nguyên ra ticket công khai.
-- Container có `State.ExitCode!=0` sau khi exit thường cần xem startup command, logs và dependency/permission errors.
+- `running=true` with `health=starting` means healthy status is not yet established.
+- `health=unhealthy` means probes are failing per Docker semantics, without diagnosing root cause by itself.
+- `health=not-configured` means no Docker healthcheck is defined; **this does not equal healthy**.
+- `docker inspect` can show `.State.Health.Log` with recent probe outputs; sensitive data may appear there if the probe script is careless. Never copy raw output blindly into public tickets.
+- Containers showing `State.ExitCode!=0` after exiting usually warrant checking startup commands, logs, and dependency/permission errors.
 
-### 6.4. Standalone Docker không tự thay container unhealthy trong mọi trường hợp
+### 6.4. Standalone Docker does not always auto-replace unhealthy containers
 
-Một nhầm lẫn nguy hiểm: “đã khai báo `HEALTHCHECK` nên nếu app unhealthy Docker sẽ tự restart”.
+A dangerous misconception: "We added `HEALTHCHECK`, so if the app turns unhealthy Docker will automatically restart it."
 
-Trong Docker Engine standalone, health status là **tín hiệu quan sát**; restart policies như `unless-stopped` chủ yếu xét **container process exit**. Một container vẫn `Running` nhưng `unhealthy` **không nhất thiết tự được restart**. Compose `depends_on: condition: service_healthy` (nếu implementation hỗ trợ) có thể ảnh hưởng **startup ordering**, không biến Compose thành hệ thống tự chữa lành mọi readiness failure sau deploy.
+In standalone Docker Engine, health status is an **observational signal**; restart policies like `unless-stopped` primarily evaluate **container process exits**. A container that remains `Running` while `unhealthy` **will not necessarily be restarted automatically**. Compose `depends_on: condition: service_healthy` (where implemented) governs **startup ordering**, without turning Compose into a self-healing runtime for post-deploy readiness drops.
 
-Trong Swarm, orchestrator xử lý task lifecycle, health failures/restart policies theo semantics version/service config; nhưng vẫn phải xác minh task replacement, application readiness và tác động traffic thật. Handoff phải ghi rõ **cơ chế nào thực sự hành động khi unhealthy**: alert on-call, auto-remediation được kiểm soát hay orchestration policy.
+In Swarm, the orchestrator manages task lifecycles and health failure/restart policies per service config and version semantics; still verify actual task replacement, app readiness, and live traffic impact. Handoffs must state explicitly **which mechanism acts on unhealthy status**: on-call alerting, controlled auto-remediation, or orchestration policy.
 
-### 6.5. Liveness, readiness và startup checks có mục tiêu khác nhau
+### 6.5. Liveness, readiness, and startup checks have distinct goals
 
-- **Liveness:** Process có còn khả năng tiến triển không? Nếu fail, orchestration có thể cần restart *khi có chính sách phù hợp*.
-- **Readiness:** Instance có đủ điều kiện nhận request lúc này không, ví dụ DB pool, migration, config loaded?
-- **Startup:** Quá trình khởi động lâu có đang tiến triển không, tránh coi “chưa sẵn sàng” là thất bại lập tức.
-- **Synthetic transaction:** Từ bên ngoài, một request/giao dịch đại diện đi qua routing/auth/service/dependencies có hoàn thành không?
+- **Liveness:** Can the process still make progress? If failing, orchestration may restart it *when an appropriate policy exists*.
+- **Readiness:** Is the instance ready to serve traffic right now (DB pools, migrations, config loaded)?
+- **Startup:** Is a slow initialization still progressing, preventing premature liveness kills?
+- **Synthetic transaction:** From outside, does a representative request/transaction succeed across routing, auth, service, and dependencies?
 
-Đây là các **khái niệm thiết kế**, không tự ánh xạ 1–1 vào các flag Docker Compose. Nếu app chỉ có một endpoint health, cần viết contract nó kiểm tra những dependencies nào và không kiểm tra những gì.
+These are **design concepts** that do not map 1-to-1 to Docker Compose flags. If an app exposes only one health endpoint, document explicitly which dependencies it validates and which it skips.
 
-### 6.6. Smoke test qua đường truy cập thực
+### 6.6. Smoke testing across the real entry path
 
-Giả sử dịch vụ HTTP publish trên loopback host `127.0.0.1:18081`:
+Suppose an HTTP service publishes on host loopback `127.0.0.1:18081`:
 
 ```bash
-# Trên Docker host hoặc đúng môi trường có đường truy cập tương ứng:
+# On the Docker host or an environment with the proper network path:
 curl --fail --silent --show-error \
   --max-time 5 \
   http://127.0.0.1:18081/
 ```
 
-HTTP probe này kiểm tra host port được publish và HTTP response; khác với Dockerfile healthcheck gọi loopback **bên trong container**. Nếu dùng remote Docker context, `127.0.0.1` trên laptop **không phải** loopback của daemon host. Cần chạy test ở một điểm truy cập hợp lệ, ví dụ một runner bên ngoài theo network/security policy.
+This HTTP probe checks the host-published port and HTTP response—different from a Dockerfile healthcheck calling container-internal loopback. When using a remote Docker context, `127.0.0.1` on your laptop is **not** the daemon host's loopback. Execute smoke tests from a valid network vantage point per security policy.
 
-Với API thật, smoke test cần thể hiện hành vi nghiệp vụ có ý nghĩa mà không phá dữ liệu: kiểm tra response schema, auth path phù hợp, một read-only transaction và một phép ghi test vào môi trường test nếu policy cho phép. **Không tạo đơn hàng/charge thanh toán thật** chỉ để xác nhận release.
+For real APIs, smoke tests should exercise meaningful business behavior without corrupting state: check response schema, auth path, a read-only transaction, and if policy allows, an isolated test write. **Never place real orders or charge payment cards** purely to verify a release.
 
-### 6.7. Chẩn đoán probe bất thường
+### 6.7. Diagnosing probe anomalies
 
-| Health hiện tại | Có thể xảy ra | Cách xử lý |
+| Current health | Likely causes | Next steps |
 | --- | --- | --- |
-| `starting` lâu | App startup chậm, dependency wait, start-period không phù hợp | Xem startup logs/metrics và tiêu chuẩn readiness, không chỉ tăng timeout vô hạn |
-| `unhealthy` ngay sau init | Probe path sai, thiếu binary `curl/wget` hoặc process lỗi | `.Config.Healthcheck`, probe output/exit code, app logs |
-| `healthy` nhưng proxy trả 502 | Container local healthy nhưng ingress/DNS/port/firewall sai | External smoke, proxy logs/metrics, published port |
-| `healthy` nhưng DB fail | Probe quá nông, app handler lỗi | Dependency-aware readiness, request metrics/traces |
-| Restart count tăng | Process exit/crash/OOM/daemon restart | `docker inspect .RestartCount`, exit code, OOMKilled, memory metrics |
-| `not-configured` | Không có Docker healthcheck | Bổ sung health contract/test ngoài Docker, báo NOT_OBSERVABLE |
-| Health trở lại healthy nhưng 5xx còn tăng | Probe và traffic path khác, canary mixed versions | So request route, release identity, SLO metrics |
-| Một replica unhealthy | Host-specific mount/secret/network/resource hoặc rollout drift | Quan sát instance-level health/logs và node identity |
+| Prolonged `starting` | Slow startup/migration, wrong start-period/probe, resource squeeze | Check startup logs/metrics and readiness criteria rather than raising timeouts indefinitely |
+| `unhealthy` right after init | Wrong probe path, missing `curl/wget` binary, or crashed process | Inspect `.Config.Healthcheck`, probe output/exit code, app logs |
+| `healthy` while proxy returns 502 | Local container passes while ingress/DNS/port/firewall fails | External smoke test, proxy logs/metrics, published port config |
+| `healthy` while DB fails | Overly shallow probe, failing request handlers | Dependency-aware readiness, request metrics/traces |
+| Rising `RestartCount` | Process crash, OOM, or daemon restart | Inspect `.RestartCount`, exit code, `OOMKilled`, memory metrics |
+| `not-configured` | No Docker healthcheck declared | Add external health contract/checks; report `NOT_OBSERVABLE` |
+| Back to `healthy` while 5xx stays high | Probe path differs from traffic path, or canary mixed versions | Compare request route, release identity, SLO metrics |
+| Single replica unhealthy | Host-specific mount/secret/network/resource issue or rollout drift | Inspect instance-level health/logs and node identity |
 
-## 7. Metrics, traces và golden signals trong cửa sổ sau triển khai
+## 7. Metrics, traces, and golden signals in the post-deploy window
 
-### 7.1. Vì sao logs và healthcheck chưa đủ?
+### 7.1. Why logs and healthchecks alone are insufficient
 
-Giả sử ba containers đều healthy nhưng API latency p95 tăng từ 120 ms lên 2.5 s. Healthcheck mất 4 ms vì gọi `/health` không qua DB, nên vẫn PASS. Một release acceptance dựa chỉ vào healthcheck sẽ bỏ qua regression nghiêm trọng.
+Suppose three containers are all `healthy`, yet API p95 latency climbs from 120 ms to 2.5 s. The healthcheck takes 4 ms calling `/health` without hitting the DB, so it continues passing. Release acceptance based solely on healthchecks misses a severe regression.
 
-Cần tối thiểu các nhóm tín hiệu:
+Track at minimum these signal groups:
 
-- **Traffic:** Requests/s, consumers/messages processed, batch throughput.
-- **Errors:** 5xx/4xx theo ngữ nghĩa, timeouts, error budgets, queue failures.
-- **Latency:** p50/p95/p99 theo endpoint hoặc critical flow; tránh đánh giá từ average duy nhất.
-- **Saturation:** CPU throttling, memory pressure, OOM events, disk/inodes, connection pool, queue depth.
-- **Dependency health:** Database latency/errors, outbound HTTP, DNS, message broker, object storage.
+- **Traffic:** Requests/s, messages consumed, batch throughput.
+- **Errors:** Semantic 5xx/4xx rates, timeouts, error budgets, queue failures.
+- **Latency:** p50/p95/p99 per endpoint or critical flow; avoid relying on averages alone.
+- **Saturation:** CPU throttling, memory pressure, OOM events, disk/inodes, connection pools, queue depth.
+- **Dependency health:** Database latency/errors, outbound HTTP, DNS, message brokers, object storage.
 - **Deployment signals:** Container restarts, desired/running replicas, image revisions, rollout status, migration events.
 
-Không thể suy SLO của cả ứng dụng chỉ từ `docker stats` vì công cụ này đo tài nguyên runtime chứ không hiểu HTTP transactions. Ngược lại, một p95 đẹp khi gần như không có traffic có thể đánh lừa; ghi mẫu đo và request count.
+You cannot infer full application SLOs from `docker stats` alone, as it measures container resources without understanding HTTP transactions. Conversely, a clean p95 under negligible traffic can mislead; record sample sizes and request counts.
 
-### 7.2. Metrics đối chiếu theo release identity
+### 7.2. Correlating metrics by release identity
 
-Một ví dụ dashboard:
+Example dashboard layout:
 
 ```text
 Dashboard: Orders API / production
@@ -534,13 +534,13 @@ Panels:
   queue depth, DB errors, log ingestion, deployment events
 ```
 
-**Đây là cấu trúc gợi ý**, không phải labels/metric names được Docker tự sinh ra. Instrumentation phải phát release labels một cách nhất quán; quá nhiều nhãn high-cardinality như mỗi request ID trong metrics có thể gây nổ cardinality/cost. Request/trace IDs thường thích hợp hơn ở logs/traces.
+**This is a conceptual layout**, not labels or metric names emitted automatically by Docker. Instrumentation must attach release labels consistently; avoid putting unbounded high-cardinality labels like per-request IDs into metrics, which explodes cardinality and cost. Request/trace IDs belong in logs and traces.
 
-Đối với rolling update, cần so SLI của **cả traffic tổng** và của **từng version đang chạy**; nếu only average across versions, lỗi ở một canary ít traffic có thể bị che.
+During rolling updates, compare SLIs for **aggregate traffic** and **per running version**; averaging across versions hides errors on a low-traffic canary.
 
-### 7.3. Traces giúp phân biệt lỗi app và dependency
+### 7.3. Traces separate application faults from dependency faults
 
-Một trace hoặc request correlation có thể thể hiện:
+A trace or request correlation might look like:
 
 ```text
 request_id=req-9f2e
@@ -552,76 +552,76 @@ GET /orders/summary
 result: HTTP 503
 ```
 
-Các thời gian và IDs là minh họa. Handoff nên nêu cách mở trace theo request/trace ID, mức sampling và retention, ai được xem dữ liệu. Không cần sao chép payload chứa thông tin khách hàng vào handoff.
+Timings and IDs above are illustrative. Handoff notes should explain how to look up traces by request/trace ID, sampling rates, retention, and access permissions. Never copy raw payloads containing customer data into handoff notes.
 
-### 7.4. Cách nhận diện lỗi chỉ xuất hiện sau rollout
+### 7.4. Isolating regressions introduced after rollout
 
-Một phép so đối tượng rõ ràng:
+A disciplined comparison flow:
 
-1. Trước deploy, xác định baseline trong cùng khung giờ/tải hoặc thời điểm đối chứng phù hợp.
-2. Khi deploy bắt đầu, tạo event marker trên dashboard/trace platform (nếu có).
-3. Chia traffic theo `release_version`/`instance` để tìm lỗi tương quan với digest mới.
-4. Kiểm tra dependencies: DB, message broker, upstream API, feature flags, schema state.
-5. Đối chiếu logs bằng timestamp + correlation ID + container/task identity.
-6. Nếu regression vượt ngưỡng được duyệt, áp dụng release gate/rollback đã thiết kế.
+1. Establish pre-deploy baseline across matching traffic hours/load or reference intervals.
+2. Emit a deploy event marker on dashboards/tracing tools when rollout begins.
+3. Slice traffic by `release_version`/`instance` to correlate errors with the new digest.
+4. Check dependencies: DB, message brokers, upstream APIs, feature flags, schema state.
+5. Correlate logs using timestamps, correlation IDs, and container/task identity.
+6. If regressions cross approved thresholds, execute the pre-agreed release gate or rollback.
 
-Đừng kết luận “do image mới” chỉ vì hai sự kiện xảy ra gần nhau. Nhưng cũng đừng chờ đủ chứng cứ root cause nếu **ngưỡng an toàn buộc rollback** đã bị vi phạm và rollback được đánh giá có thể thực hiện an toàn.
+Never conclude "caused by the new image" from mere temporal proximity. Equally, never wait for exhaustive root-cause proof once **mandatory safety rollback thresholds** are breached and rollback is assessed safe.
 
-### 7.5. Cửa sổ chấp nhận phải có traffic và chức năng đại diện
+### 7.5. Acceptance windows must cover representative traffic and flows
 
-Tùy kiểu ứng dụng:
+By workload type:
 
-| Kiểu workload | Chức năng đại diện | Dấu hiệu cần theo dõi |
+| Workload type | Representative function | Signals to monitor |
 | --- | --- | --- |
-| HTTP API | Auth + read-only business transaction | 5xx, p95/p99, dependency response, routing |
-| Background worker | Một message/job test được phép | Queue lag, retries, dead-letter, duplicate side effects |
-| Batch job theo giờ | Một dry run hoặc scheduled test phù hợp | Completion, data quality, runtime, exit code |
-| Web server | Static/dynamic endpoint qua external ingress | Response status/body, TLS, 404/502, latency |
-| Database service | Connection và query read-only kiểm chứng schema | Replication lag, WAL, disk, availability |
-| Stateful app | Upload/download synthetic artifact test trong sandbox | Persistence, volume mount, data integrity |
+| HTTP API | Auth + read-only business transaction | 5xx, p95/p99, dependency responses, routing |
+| Background worker | Authorized test message/job | Queue lag, retries, dead-letter, duplicate side effects |
+| Hourly batch job | Dry run or scheduled verification job | Completion, data quality, runtime, exit code |
+| Web server | Static/dynamic endpoint via external ingress | Status/body, TLS, 404/502, latency |
+| Database service | Connection and read-only schema check | Replication lag, WAL, disk, availability |
+| Stateful app | Synthetic upload/download test in sandbox | Persistence, volume mount, data integrity |
 
-Nếu không có traffic, “không có lỗi 5xx” chỉ có thể nghĩa **không có request**. Với low-traffic services, cần synthetic test có ý nghĩa hoặc kéo dài watch window đến khi có workload thật.
+Without traffic, "zero 5xx errors" may simply mean **zero requests**. For low-traffic services, run meaningful synthetic checks or extend the watch window until live workload arrives.
 
-### 7.6. Ở Docker Compose và Swarm, observability nằm ở các lớp khác nhau
+### 7.6. Observability spans multiple layers across Compose and Swarm
 
-- Compose: `docker compose ps`/`logs` quan sát project trên Docker daemon hiện tại; app metrics thường do collector riêng.
-- Swarm: `docker service ls/ps/inspect` cho manager desired/task state, còn container-level logs/metrics nằm ở từng worker/collector và chịu ảnh hưởng driver.
-- Host-level: OS disk/inode/memory/network và Docker daemon health có thể suy giảm dù application process còn chạy.
-- External ingress: Load balancer/reverse proxy metrics cho traffic thực; healthy container không đồng nghĩa ingress gửi request đến nó.
+- Compose: `docker compose ps`/`logs` inspect the project on the local daemon; app metrics usually rely on separate collectors.
+- Swarm: `docker service ls/ps/inspect` report manager desired/task state, while container logs/metrics sit per worker/collector depending on drivers.
+- Host level: OS disk/inodes/memory/network and Docker daemon health can degrade while app processes stay up.
+- External ingress: Load balancer/reverse proxy metrics show true edge traffic; a healthy container does not prove ingress routes requests to it.
 
-Handoff nên cung cấp links đến **đúng dashboard scope** (cluster/project/service/env), không chỉ hướng dẫn người trực tự mở `docker ps` bất kỳ và đoán.
+Handoffs should link directly to **the properly scoped dashboards** (cluster/project/service/env), rather than telling on-call to run arbitrary `docker ps` commands and guess.
 
-## 8. Các điều kiện chấp nhận: đặt release gate rõ ràng
+## 8. Acceptance criteria: setting clear release gates
 
-### 8.1. Một bảng quyết định thực dụng
+### 8.1. A pragmatic decision matrix
 
-| Gate | Điều kiện mong muốn | Bằng chứng | Nếu không đạt |
+| Gate | Expected condition | Evidence | If unmet |
 | --- | --- | --- | --- |
-| Artifact identity | Đúng digest, source revision và release | Registry/CI metadata + container inspect | Không tuyên bố rollout hoàn tất; điều tra drift |
-| Runtime inventory | Đúng service/project, replicas và nodes | Compose/Swarm ps, container/task IDs | Triage scheduling/startup/restarts |
-| Health | Healthcheck PASS hoặc health contract có kiểm chứng | Inspect health status và probe output phù hợp | PENDING/FAIL tùy startup policy |
-| Readiness | Endpoint/contract đúng dependency | Smoke test từ đúng network entrypoint | Không chuyển traffic hoặc rollback theo policy |
-| Traffic & errors | Trong error budget/threshold | Dashboard SLI với số mẫu và thời gian | Rollback/containment khi vượt ngưỡng |
-| Latency | Không có regression ngoài budget | p95/p99 theo critical endpoint | Phân tích trace, giảm traffic hoặc rollback |
-| Logs/traces | Query được, đủ instances, không rò secrets | Log/trace platform + sample đã redact | Không bàn giao như hoàn tất nếu logging là điều kiện bắt buộc |
-| Storage/data | Schema/data integrity và backup status hợp lệ | DB checks, migration record, backup/restore evidence | Ngăn rollback mù hoặc thay đổi dữ liệu |
-| Security | Không có release blocker | Scan/attestation/exception approval | Hold/rollback/exception theo policy |
-| Recovery | Known-good artifact + runbook khả dụng | Digest cũ, config, recovery dry run | Gắn explicit ROLLBACK_RISK/hold |
+| Artifact identity | Exact digest, source revision, and release | Registry/CI metadata + container inspect | Do not declare rollout complete; investigate drift |
+| Runtime inventory | Correct service/project, replicas, and nodes | Compose/Swarm `ps`, container/task IDs | Triage scheduling/startup/restarts |
+| Health | Healthcheck PASS or verified health contract | Inspect health status and probe output | PENDING/FAIL per startup policy |
+| Readiness | Endpoint/contract satisfies dependencies | Smoke test via real network entrypoint | Hold traffic or roll back per policy |
+| Traffic & errors | Within error budget/threshold | SLI dashboard with sample size and window | Rollback/containment if breached |
+| Latency | No out-of-budget regression | p95/p99 on critical endpoints | Trace analysis, shed traffic, or roll back |
+| Logs/traces | Queryable, full instance coverage, zero secrets | Log/trace links + redacted samples | Do not accept complete if logging is mandatory |
+| Storage/data | Valid schema/data integrity and backup state | DB checks, migration record, backup/restore evidence | Prevent blind rollback or data mutation |
+| Security | No unresolved release blockers | Scan/attestation/exception approval | Hold/rollback/exception per policy |
+| Recovery | Known-good artifact + usable runbook | Prior digest, config, recovery dry run | Mark explicit `ROLLBACK_RISK`/hold |
 
-Hệ thống có yêu cầu an toàn cao có thể cần thêm compliance gates. Release acceptance phải **được chủ sở hữu phê duyệt trước deploy**; không giảm ngưỡng tùy tiện sau khi regression xuất hiện để “giữ trạng thái xanh”.
+High-assurance environments may add compliance gates. Release acceptance criteria must be **approved by owners prior to deployment**; never relax thresholds post-hoc after a regression appears just to "keep the board green."
 
-### 8.2. Trạng thái kết luận: ACCEPTED, WATCHING, FAILED, ROLLED_BACK
+### 8.2. Decision states: ACCEPTED, WATCHING, FAILED, ROLLED_BACK
 
-- **ACCEPTED:** Đã đạt các gate bắt buộc, có mốc evidence và on-call nhận trách nhiệm.
-- **WATCHING:** Các check tức thời đạt nhưng còn cửa sổ quan sát hoặc long-running jobs chưa hoàn thành. Có người chịu trách nhiệm, mốc kết thúc và rollback trigger rõ.
-- **FAILED/HOLD:** Có gate bắt buộc FAIL hoặc thiếu bằng chứng không được waiver; không tuyên bố triển khai thành công.
-- **ROLLED_BACK:** Đã thực hiện recovery/revert theo kế hoạch; **phải xác minh lại artifact/dữ liệu/health** sau rollback, không tự coi rollback command success là khôi phục hoàn tất.
+- **ACCEPTED:** Required gates passed with evidence recorded and on-call ownership transferred.
+- **WATCHING:** Immediate checks passed, awaiting full observation window or long-running jobs. Owner, end time, and rollback triggers are explicit.
+- **FAILED/HOLD:** A mandatory gate failed or lacks approved waiver evidence; deployment must not be declared successful.
+- **ROLLED_BACK:** Planned recovery/revert executed; **re-verify actual artifacts, data, and health** afterward rather than equating rollback command exit 0 with full recovery.
 
-Nếu rollback bị chặn bởi database schema incompatibility, phải **escalate với kế hoạch phục hồi dữ liệu** thay vì tự động rollback app về phiên bản không tương thích.
+If rollback is blocked by database schema incompatibility, **escalate with a data recovery plan** instead of blindly rolling the app back to an incompatible version.
 
-### 8.3. Các ngưỡng chỉ là ví dụ, phải được đặt theo SLO
+### 8.3. Thresholds are illustrative and must reflect SLOs
 
-Ví dụ *giả định* cho một HTTP API:
+*Hypothetical* HTTP API criteria:
 
 ```text
 acceptance:
@@ -637,45 +637,45 @@ acceptance:
   owner: <RELEASE_OWNER>
 ```
 
-Các con số không phải tiêu chuẩn áp dụng cho mọi hệ thống. Cần xét request count, baseline ổn định, canary coverage, release window và độ nghiêm trọng. Một lỗi bảo mật/tiền tệ nghiêm trọng có thể đòi containment tức thì mà không đợi 5 phút. Trong thực tế, một stop/rollback condition có thể là threshold trong monitoring automation nhưng phải được cấu hình phê duyệt và kiểm thử trước.
+These numbers are not universal benchmarks. Account for request volume, baseline stability, canary coverage, release window, and severity. Critical security or financial defects may require immediate containment without waiting 5 minutes. Automated stop/rollback thresholds in monitoring must be pre-approved and tested beforehand.
 
-### 8.4. Bàn giao phải có “ai quyết định” và “ai thực hiện”
+### 8.4. Handoff must state "who decides" and "who executes"
 
-Một mô hình ngắn:
+A concise responsibility model:
 
-- Release operator theo dõi đến khi các gate ban đầu PASS.
-- On-call chỉ nhận ACCEPTED/WATCHING khi có links logs/dashboards và release digest.
-- Service owner quyết định nghiệp vụ khi có data compatibility issue, schema migration hoặc partial rollout.
-- Incident commander/quy trình sự cố điều phối khi ảnh hưởng người dùng.
-- Người có quyền deployment thực thi rollback; có thể khác người phê duyệt.
-- Mọi quyết định và timestamp được ghi audit, không thay bằng “đã nhắn trong chat”.
+- Release operator monitors rollout until initial gates PASS.
+- On-call accepts `ACCEPTED`/`WATCHING` only with dashboard/log links and release digests.
+- Service owner makes business decisions on data compatibility, schema migrations, or partial rollouts.
+- Incident commander/process coordinates during user-facing impact.
+- Authorized deployment operator executes rollback (who may differ from the approver).
+- All decisions and timestamps enter the audit record, never just ephemeral chat messages.
 
-Nếu team nhỏ, một người có thể đảm nhiệm nhiều vai trò, nhưng **trách nhiệm và đường escalation vẫn cần ghi**.
+In small teams, one person may wear several hats, yet **responsibilities and escalation paths must still be documented**.
 
-## 9. Lab Compose: thu nhật ký, health status và version từ một release
+## 9. Compose lab: collecting logs, health status, and version from a release
 
-Mục tiêu lab là tạo một HTTP container đơn giản, ghi version vào image labels và trang web, khai báo healthcheck, xem logs và xác minh actual container image. **Bài lab không sử dụng registry credentials, private data, cloud deployments hoặc Swarm production.**
+This lab builds a simple HTTP container, embeds version metadata in image labels and the webpage, defines a healthcheck, inspects logs, and verifies the actual container image. **No registry credentials, private data, cloud deployments, or production Swarm clusters are used.**
 
-### 9.1. Điều kiện và ranh giới an toàn
+### 9.1. Prerequisites and safety boundaries
 
-- Chỉ chạy trên Docker Engine/Compose v2 **lab được cấp quyền**, không dùng host đang phục vụ ứng dụng thật.
-- Dùng thư mục mới `handoff-lab`, Compose project name `handofflab`. Nếu thư mục/project, image tag hoặc port đã được dùng, hãy chọn tên/port riêng rồi thay nhất quán, **không xóa/ghi đè tài nguyên đang có**.
-- Có khả năng pull `nginx:alpine` từ registry tin cậy và có đủ disk/CPU/memory; base image tag chỉ dùng cho lab. Production cần base image pin digest và scan.
-- Dùng host port `127.0.0.1:18081` nếu chưa có process khác bind; nếu port đã bận thì chọn port được phép.
-- Không dùng Docker socket bind, privileged mode, host network, service credentials hoặc lệnh prune.
-- Ví dụ sử dụng shell POSIX cho các câu lệnh quan sát; PowerShell/công cụ khác cần điều chỉnh cú pháp.
+- Run only on an **authorized lab Docker Engine/Compose v2 host**, never on a host serving live workloads.
+- Use a fresh directory `handoff-lab` and Compose project name `handofflab`. If directory/project, tag, or port already exist, choose distinct names/ports consistently—**never overwrite or delete existing resources**.
+- Ensure `nginx:alpine` can be pulled from a trusted registry with sufficient disk/CPU/memory; bare tags are for lab use only. Production requires pinned digests and scanning.
+- Bind host loopback `127.0.0.1:18081` if free; otherwise pick an authorized free port.
+- No Docker socket mounts, privileged mode, host networking, service credentials, or prune commands.
+- Commands below use POSIX shell syntax; adjust quoting/commands in PowerShell or other shells.
 
-### 9.2. Cấu trúc ba tệp do người học tạo trong thư mục lab
+### 9.2. Three files created by the learner inside the lab directory
 
 ```text
 handoff-lab/
 ├── Dockerfile
 ├── compose.yaml
 ├── index.html
-└── .dockerignore     # tùy chọn, được khuyến nghị
+└── .dockerignore     # optional, recommended
 ```
 
-Nội dung `index.html` — chỉ có dữ liệu công khai:
+Contents of `index.html` — public placeholder data only:
 
 ```html
 <!doctype html>
@@ -688,7 +688,7 @@ Nội dung `index.html` — chỉ có dữ liệu công khai:
 </html>
 ```
 
-Để tạo container, đây là Dockerfile trong cùng thư mục:
+Dockerfile in the same directory:
 
 ```dockerfile
 FROM nginx:alpine
@@ -707,7 +707,7 @@ HEALTHCHECK --interval=10s --timeout=3s \
   CMD wget -q -O /dev/null http://127.0.0.1:80/ || exit 1
 ```
 
-Một file `.dockerignore` phù hợp:
+A suitable `.dockerignore`:
 
 ```dockerignore
 .git
@@ -718,9 +718,9 @@ Một file `.dockerignore` phù hợp:
 **/secrets/**
 ```
 
-Không dùng `COPY . .` để kéo mọi files. `index.html` được COPY rõ; secret files không phải build input của ví dụ. `HEALTHCHECK` chỉ xác minh HTTP root path nội bộ hoạt động, **không kiểm tra database hay nghiệp vụ**.
+Avoid `COPY . .` copying unnecessary context files. `index.html` is copied explicitly; secret files are excluded from the build context. `HEALTHCHECK` validates only the container-internal root HTTP path, **not a database or business logic**.
 
-### 9.3. Compose định nghĩa release và published port của lab
+### 9.3. Compose defining release build and lab published port
 
 ```yaml
 services:
@@ -737,41 +737,41 @@ services:
     restart: "no"
 ```
 
-Giải thích:
+Explanation:
 
-- `build.context: .` lấy nội dung đúng thư mục lab; `image` là một **tag local mutable**, không tự có registry digest.
-- `APP_VERSION`/`GIT_REVISION` đi vào labels, là dữ liệu public, không phải token.
-- Loopback publish ở host nhằm giảm khả năng truy cập từ mạng ngoài; vẫn cần tuân thủ firewall/host security. Một Docker Engine remote có loopback **ở daemon host**, không phải laptop.
-- `restart: "no"` đơn giản hóa lab; nếu web process exit, Compose không tự lặp restart. Đây không phải khuyến nghị cho production.
-- Không tạo named volumes hoặc external DB, nên dọn lab không ảnh hưởng dữ liệu stateful nếu giữ đúng phạm vi.
+- `build.context: .` builds from the lab directory; `image` is a **local mutable tag** with no registry digest.
+- `APP_VERSION`/`GIT_REVISION` populate labels using public strings, not tokens.
+- Loopback publishing limits external exposure, though host firewall/security rules still apply. Note that a remote Docker Engine's loopback is **on the daemon host**, not your laptop.
+- `restart: "no"` simplifies the lab so Compose won't loop on exit. This is not a production recommendation.
+- No named volumes or external DBs are created, keeping cleanup isolated if scoped properly.
 
-### 9.4. Xác minh context/project rồi triển khai
+### 9.4. Verify context/project, then deploy
 
-Từ **đúng thư mục `handoff-lab`**:
+From inside the **`handoff-lab` directory**:
 
 ```bash
 docker context show
 docker compose version
 
-# Kiểm tra cấu hình đã resolve và service name.
+# Inspect resolved config and service name.
 docker compose -p handofflab config --services
 docker compose -p handofflab config --images
 
-# Chỉ sau khi đã xác nhận đây là daemon/project lab mới:
+# Only after confirming this is the isolated lab daemon and a new project:
 docker compose -p handofflab up -d --build
 ```
 
-`up -d --build` tạo/build image và chạy service, **có thay đổi runtime state**, không phải lệnh quan sát. Nếu project `handofflab` đã tồn tại với dữ liệu/workloads khác, **không chạy**. Hãy dùng tên khác và kiểm tra đầu ra config trước.
+`up -d --build` builds the image and starts the service—it **modifies runtime state**, not a read-only inspection. If project `handofflab` already exists with other workloads/data, **stop and do not run**. Pick a distinct project name and inspect `config` first.
 
-### 9.5. Chờ và kiểm tra container/health
+### 9.5. Wait and inspect container/health
 
 ```bash
 docker compose -p handofflab ps --all
 
-# Lấy container ID duy nhất của service web thuộc project lab:
+# Capture the single container ID for service web in the lab project:
 CID=$(docker compose -p handofflab ps -q web)
 
-# Kiểm tra có lấy được ID trước khi inspect:
+# Confirm ID is non-empty before inspecting:
 printf 'container_id=%s\n' "$CID"
 
 docker inspect --format \
@@ -779,17 +779,17 @@ docker inspect --format \
   "$CID"
 ```
 
-Kỳ vọng theo thời điểm đo:
+Expected states over time:
 
-- Ngay sau `up` có thể thấy `health=starting`.
-- Sau khi web server sẵn sàng và vài lần probe, `health=healthy`.
-- Nếu `unhealthy`, cần đọc logs/healthcheck output, không coi Docker Compose `up -d` exit code 0 là acceptance.
-- `CID` là **runtime instance ID**; nó có thể thay khi recreate.
-- Nếu Compose service được scale hoặc dự án có nhiều containers cùng service, `ps -q` có thể trả nhiều dòng; lab cố ý chỉ có một replica. Không tái sử dụng snippet này nguyên văn cho multi-replica production.
+- Immediately after `up`, `health=starting` may appear.
+- Once the web server is up and probes succeed, `health=healthy`.
+- If `unhealthy`, inspect logs and healthcheck outputs rather than equating `up -d` exit 0 with acceptance.
+- `CID` is a **runtime instance ID**; it changes upon recreate.
+- If a Compose service scales or matches multiple containers, `ps -q` returns multiple lines; this lab intentionally runs one replica. Do not reuse this single-ID snippet verbatim in multi-replica production.
 
-**Không dùng vòng lặp vô hạn** để chờ health. Nếu chưa healthy trong thời gian chấp nhận, lấy log/state và báo PENDING/FAIL thay vì tự chấp nhận.
+**Never poll forever in an infinite loop** for health. If not healthy within the acceptable window, capture logs/state and report `PENDING`/`FAIL`.
 
-### 9.6. Đọc version và revision thực sự của container
+### 9.6. Read the actual container version and revision
 
 ```bash
 docker inspect --format \
@@ -805,28 +805,28 @@ docker image inspect --format \
   local/handoff-lab:0.1.0
 ```
 
-Kỳ vọng `version=0.1.0`, `revision=local-lab` theo Dockerfile/Compose. `RepoDigests` có thể rỗng vì đây là **image build local chưa push**; **không tự điền giả một registry digest** cho lab. Container image config ID là evidence về bytes đã được tạo trên daemon, còn production cần registry digest/provenance được CI ghi nhận.
+Expect `version=0.1.0`, `revision=local-lab` per Dockerfile/Compose. `RepoDigests` may be empty because this is a **locally built, unpushed image**; **never fabricate a fake registry digest** for the lab. The container image config ID proves the bytes instantiated on the daemon, whereas production relies on CI-recorded registry digests and provenance.
 
-Nếu tag `local/handoff-lab:0.1.0` bị ghi đè bằng image khác sau khi container tạo, `docker image inspect` theo tag có thể xem image **mới**, trong khi `CID` vẫn tham chiếu image config ID cũ. Bởi vậy **luôn inspect container instance**, không chỉ tag.
+If tag `local/handoff-lab:0.1.0` is overwritten later with another build, `docker image inspect` by tag reflects the **new** image while `CID` still points to the old image config ID. Therefore **always inspect the running container instance**, not just the tag.
 
-### 9.7. Thu logs và kiểm thử HTTP từ host phù hợp
+### 9.7. Collect logs and run HTTP smoke test from the right host
 
 ```bash
 docker compose -p handofflab logs \
   --timestamps --since 10m --tail 100 web
 
-# Chỉ trên chính daemon host của lab hoặc môi trường có thể truy cập host port:
+# Run on the lab daemon host itself or an environment reaching its host port:
 curl --fail --silent --show-error --max-time 5 \
   http://127.0.0.1:18081/
 
-# Đọc lại log sau request để tìm Nginx access entry.
+# Read logs again after the request to see the Nginx access entry.
 docker compose -p handofflab logs \
   --timestamps --since 5m --tail 100 web
 ```
 
-Kỳ vọng body chứa `Handoff demo` và `Release: 0.1.0`. Với Nginx official image thông thường, access/error logs được định tuyến đến stdout/stderr; phải kiểm tra output thực tế trên image đã chọn. Nếu lệnh `curl` chạy từ laptop trong khi Docker context trỏ remote server, `localhost` của laptop không phải daemon host; **đừng kết luận app fail** trước khi xác định network location.
+Expect the response body to include `Handoff demo` and `Release: 0.1.0`. Official Nginx images typically route access/error logs to stdout/stderr; verify actual behavior on the chosen image. If `curl` runs on a laptop pointing at a remote Docker context, the laptop's `localhost` is not the daemon host; **confirm network location before declaring an app failure**.
 
-Từ kết quả lab, một handoff ghi:
+Based on lab output, a handoff record might look like:
 
 ```text
 environment: disposable lab
@@ -844,45 +844,45 @@ logs: docker compose -p handofflab logs --timestamps --since 10m web
 owner: <LAB_OPERATOR>
 ```
 
-Không tự điền “healthy” nếu lúc kiểm tra health còn starting/unhealthy. Mẫu là **cách ghi bằng chứng**, không phải báo cáo đã đo.
+Never fill in `healthy` if the container was `starting` or `unhealthy` when inspected. This template shows **how to record evidence**, not pre-measured claims.
 
-### 9.8. Positive và negative acceptance tests
+### 9.8. Positive and negative acceptance checks
 
-Lab có hai phép thử tích cực:
+The lab exercises two positive checks:
 
-1. Health probe trong container PASS và status `healthy`.
-2. HTTP từ host/điểm truy cập dự kiến trả về nội dung `Release: 0.1.0`.
+1. In-container health probe PASSES and reports `healthy`.
+2. HTTP via the expected host entry point returns `Release: 0.1.0`.
 
-Một phép kiểm tra về **khả năng phát hiện sai version** có thể làm bằng cách so expected version trong handoff với actual label, **không cần cố tạo lỗi production**. Ví dụ nếu người vận hành nhập kỳ vọng `0.2.0` nhưng actual vẫn `0.1.0`, gate **artifact identity FAIL** dù HTTP 200/healthy.
+You can test **version-mismatch detection** by comparing expected version in handoff criteria against actual container labels, **without inducing production faults**. For example, if the release operator expects `0.2.0` while actual reports `0.1.0`, the **artifact identity gate FAILS** despite HTTP 200 and healthy status.
 
-Đừng sửa nginx config tùy tiện hoặc ngắt mạng daemon production chỉ để thử healthcheck FAIL. Để test probe failure trong lab mở rộng, chọn một thư mục khác/container disposable và có rollback rõ.
+Never alter nginx configs recklessly or cut production daemon networking just to watch healthchecks fail. To experiment with failing probes, use a separate disposable container/directory with clean teardown.
 
-### 9.9. Dọn lab theo phạm vi, không xóa rộng
+### 9.9. Scoped lab cleanup without broad deletion
 
-Chỉ sau khi xác nhận đang ở **đúng thư mục/project lab**:
+Only after confirming you are inside the **target lab directory/project**:
 
 ```bash
 docker compose -p handofflab ps --all
 
-# Xóa containers/network chỉ thuộc project lab.
-# Không dùng -v (xóa volumes), không dùng --rmi all hay prune.
+# Removes containers and network belonging strictly to the lab project.
+# Avoid -v (removes volumes), --rmi all, or system prune.
 docker compose -p handofflab down
 ```
 
-`down` mặc định không xóa mọi local images và named volumes; lab này không khai báo volume. Nếu người học muốn giữ image để luyện kiểm tra version, không cần xóa nó. Không chạy `docker system prune -a --volumes` vì phạm vi vượt xa lab.
+`down` by default does not wipe unrelated local images or named volumes; this lab declares no volumes. If you want to keep the built image for practicing inspect checks, leave it intact. Never run `docker system prune -a --volumes`, whose blast radius reaches far beyond this lab.
 
-**Bài học chính từ lab:** Handoff phải có **lệnh deploy, identity container đã chạy, version/revision labels, healthcheck result, HTTP smoke, log query, timestamp và owner**, không chỉ dòng “`up -d` completed”.
+**Key lab takeaway:** Handoff requires **deploy command, running container identity, version/revision labels, healthcheck outcome, HTTP smoke test, log query, timestamps, and owner**—never just "`up -d` completed."
 
-## 10. Mẫu biên bản bàn giao sau deploy có thể điền và review
+## 10. Fillable, reviewable post-deploy handoff template
 
-Một handoff nên đủ ngắn để người trực dùng ngay, nhưng không thiếu những trường quyết định. Không chứa plaintext secrets, dump logs/raw env hoặc thông tin cá nhân không cần thiết.
+A handoff should be concise enough for immediate operational use while retaining every decision-critical field. Exclude plaintext secrets, raw env/log dumps, and unnecessary PII.
 
-### 10.1. Mẫu Markdown
+### 10.1. Markdown template
 
 ```markdown
 # Post-deploy handoff — <SERVICE> / <ENVIRONMENT>
 
-## Định danh & thay đổi
+## Identity & changes
 - Change/ticket: <CHANGE_ID>
 - Release owner / approver: <OWNER> / <APPROVER>
 - On-call receiving / backup: <ONCALL> / <SECONDARY>
@@ -896,7 +896,7 @@ Một handoff nên đủ ngắn để người trực dùng ngay, nhưng không 
 - Runtime spec/config revision: <CONFIG_REVISION>
 - Database migration/feature flag revisions: <MIGRATION_OR_NA>
 
-## Trạng thái runtime và ứng dụng
+## Runtime & application status
 - Desired/running replicas: <X/Y>
 - Containers/tasks: <INSTANCE_IDS_AND_NODES>
 - Observed version labels/app version endpoint: <VALUES>
@@ -905,14 +905,14 @@ Một handoff nên đủ ngắn để người trực dùng ngay, nhưng không 
 - 5xx / p95 / queue/backlog: <BEFORE_AFTER_AND_TIME_WINDOW>
 - Dependencies/storage/backup state: <SUMMARY>
 
-## Quan sát
+## Observability
 - Logs link/query + time window: <LOGS_LINK>
 - Metrics dashboard + release filter: <METRICS_LINK>
 - Trace query/correlation method: <TRACES_LINK>
 - Monitoring/alert coverage: <ALERTS_STATUS>
 - Known warnings/open issues: <ITEMS_OR_NONE>
 
-## Quyết định và phục hồi
+## Decision & recovery
 - Status: <ACCEPTED|WATCHING|FAILED|ROLLED_BACK>
 - Watch window end (UTC): <END_TIME>
 - Rollback triggers & decision owner: <TRIGGERS/OWNER>
@@ -923,13 +923,13 @@ Một handoff nên đủ ngắn để người trực dùng ngay, nhưng không 
 - Evidence/approvals references: <LINKS>
 ```
 
-Mẫu dùng placeholders cố ý; khi hoàn thành cần thay bằng giá trị đã đo, hoặc `NOT_APPLICABLE` có lý do. Không ghi `PASS` chỉ vì không có dashboard. Những link logs/traces phải được cấp quyền thích hợp, không phải URL công khai chứa access token.
+Placeholders are intentional; replace them with measured values or justified `NOT_APPLICABLE` entries. Never write `PASS` simply because no dashboard exists. Log/trace links must point to access-controlled systems, never public URLs embedding access tokens.
 
-### 10.2. Ví dụ rút gọn cho một release giả định
+### 10.2. Abbreviated example for a hypothetical release
 
 ```text
 Service/environment: orders / staging
-Release request: CHG-1012 (minh họa)
+Release request: CHG-1012 (illustrative)
 Source: commit 5a3f... / CI run-1842
 Approved image: registry.example.com/team/orders@sha256:<DIGEST>
 Actual running: 3/3 instances, 3/3 correct image revision
@@ -946,28 +946,28 @@ Data change: no migration
 Handoff from/to: release-operator -> oncall-primary
 ```
 
-Đây là ví dụ giả định; các số 0.2%, 0.3%, 110 ms, 116 ms không phải dữ liệu thật hoặc tiêu chuẩn khuyến nghị. Khi `Status=WATCHING`, người nhận vẫn phải có trách nhiệm quan sát và mốc kết thúc cụ thể.
+This is a hypothetical example; 0.2%, 0.3%, 110 ms, and 116 ms are neither real metrics nor recommended targets. Under `Status=WATCHING`, the receiving engineer has active monitoring responsibility until the explicit watch end time.
 
-### 10.3. Bộ bằng chứng nên là links hoặc IDs, không phải tệp log khổng lồ
+### 10.3. Evidence packages should be links or IDs, not giant log files
 
-| Evidence | Ghi trong handoff | Lý do |
+| Evidence | Recorded in handoff | Purpose |
 | --- | --- | --- |
-| CI run | Run ID/URL, commit, test summary | Truy nguồn build |
-| Registry artifact | Repository, manifest/index digest, signature/provenance refs | Tái triển khai đúng bytes |
-| Runtime state | Container/task IDs, node, image config ID, timestamps | So desired state với reality |
-| Logs | Query link theo release/time/instance | Chẩn đoán sau shift handover |
-| Health | Health status, probe contract và timestamp | Biết check nào đã PASS |
-| Functional test | Request/Test ID, assertion, timing | Chứng minh nghiệp vụ |
-| Metrics | Dashboard/SLO snapshot/baseline link | So regression |
-| Config/data | Config revision, secret version *reference*, migration/backup state | Giải thích thay đổi runtime/data |
-| Rollback | Previous digest, runbook, owner/approver, tests | Khôi phục có thể thực hiện |
-| Open issues | Risk/exception ID, assignee, follow-up date | Tránh mất thông tin qua ca trực |
+| CI run | Run ID/URL, commit, test summary | Trace build provenance |
+| Registry artifact | Repository, manifest/index digest, signature/provenance refs | Redeploy exact bytes |
+| Runtime state | Container/task IDs, node, image config ID, timestamps | Compare desired state vs reality |
+| Logs | Query link scoped by release/time/instance | Diagnose post-shift handover |
+| Health | Health status, probe contract, and timestamps | Know exactly what passed |
+| Functional test | Request/Test ID, assertion, timing | Prove business behavior |
+| Metrics | Dashboard/SLO snapshot/baseline link | Detect regressions |
+| Config/data | Config revision, secret version *reference*, migration/backup state | Explain runtime/data changes |
+| Rollback | Previous digest, runbook, owner/approver, tests | Verify recovery feasibility |
+| Open issues | Risk/exception ID, assignee, follow-up date | Prevent context loss across shifts |
 
-**Không đưa plaintext secret**, session tokens hoặc sensitive customer payload vào evidence. Với chính sách lưu giữ hạn chế, link đến nguồn tập trung có quyền và retention còn hiệu lực được ưu tiên hơn đính kèm logs không kiểm soát.
+**Never include plaintext secrets**, session tokens, or sensitive customer payloads in evidence. Where attachment retention is restricted, link to permissioned centralized telemetry with active retention rather than pasting uncontrolled logs.
 
-### 10.4. Ghi chính xác mức độ quan sát
+### 10.4. Accurately document observability coverage
 
-Nếu một service thiếu Docker healthcheck nhưng có external readiness probe:
+If a service omits a Docker healthcheck in favor of an external readiness probe:
 
 ```text
 docker_healthcheck: NOT_CONFIGURED
@@ -975,107 +975,107 @@ external_readiness: PASS (3/3; endpoint /readyz)
 observability_note: Docker inspect health status unavailable by design
 ```
 
-Không bịa `docker_healthcheck: healthy`. Nếu Swarm logs không đọc được do logging driver external, ghi query của collector và xác nhận coverage. Ghi giới hạn đo giúp on-call **không tin nhầm một khoảng trống trong bằng chứng thành trạng thái tốt**.
+Never fabricate `docker_healthcheck: healthy`. If Swarm logs are unreadable locally due to an external logging driver, record the collector query and confirm coverage. Recording observability boundaries prevents on-call from **mistaking an evidence gap for healthy status**.
 
-### 10.5. Bàn giao khi nhiều service thay đổi đồng thời
+### 10.5. Handoff when multiple services change simultaneously
 
-Với Compose/Swarm stack gồm `frontend`, `api`, `worker` và `db`, cần một **release umbrella record** cho change và từng **service record** cho image/version, replicas, health và logs. Một dashboard tổng cho toàn stack có thể che việc worker đang trễ queue trong khi API vẫn healthy.
+In a Compose/Swarm stack with `frontend`, `api`, `worker`, and `db`, maintain one **umbrella release record** for the change plus individual **service records** for image/version, replicas, health, and logs. A single stack-level summary can mask a stalled queue worker while the API stays healthy.
 
-Nếu database migration diễn ra giữa các service, ghi thứ tự thay đổi và dependency/compatibility matrix. Không bàn giao “stack healthy” nếu chỉ kiểm tra một HTTP service trong stack.
+When database migrations span service updates, document execution order and the dependency/compatibility matrix. Never mark a whole stack healthy after checking only one HTTP service.
 
-## 11. Rollback và phục hồi: bàn giao cả cách quay lại trạng thái tốt
+## 11. Rollback and recovery: handing over the path back to safety
 
-### 11.1. Rollback là hành động nhiều chiều
+### 11.1. Rollback is multi-dimensional
 
-Một thay đổi deployment có thể bao gồm:
+A deployment change can touch:
 
-- **Application image:** Từ digest D1 sang D2.
-- **Runtime spec:** Env/config references, resource limits, network, mounts, healthcheck.
+- **Application image:** From digest D1 to D2.
+- **Runtime spec:** Env/config references, resource limits, networking, mounts, healthcheck.
 - **Secrets:** Credential version, TLS certificate, runtime secret reference.
-- **Database:** Schema migration, backfill, dữ liệu phát sinh sau deploy.
-- **Feature flags:** Tính năng bật theo user segment, rollout percentage.
-- **External dependencies:** Cache format, message schema, event contracts, third-party configuration.
+- **Database:** Schema migrations, backfills, data written post-deploy.
+- **Feature flags:** User-segment toggles, rollout percentages.
+- **External dependencies:** Cache formats, message schemas, event contracts, third-party configs.
 
-Thay image về D1 **không** có nghĩa database schema/data, secrets hoặc external side effects tự quay lại. Vì vậy, trước khi handoff phải ghi **rollback scope**: chỉ revert image? Revert config? Có cần database forward-fix/restore hoặc feature flag disable? Có ảnh hưởng đến giao dịch đã hoàn tất?
+Reverting the image to D1 **does not** automatically revert DB schema/data, secrets, or external side effects. Every handoff must clarify **rollback scope**: revert image only? Revert config? Require forward-fix/restore or disabling feature flags? What happens to completed transactions?
 
-### 11.2. Điều kiện trước khi hứa “rollback trong một lệnh”
+### 11.2. Prerequisites before promising "one-command rollback"
 
-| Điều kiện | Câu hỏi phải trả lời |
+| Condition | Questions to answer |
 | --- | --- |
-| Artifact | Registry còn giữ digest D1? All nodes có thể pull? Chữ ký/provenance đã xác minh? |
-| Spec | Có bản cấu hình Compose/Swarm trước release được lưu immutable không? |
-| Secrets | Credentials/certificate cũ còn hợp lệ hoặc có thể rotate an toàn không? |
-| Data | Migration backward-compatible? Có write mới không thể undo? Backup nào phục hồi được? |
-| Traffic | Có cách drain/route traffic khi rollback? Port/connection state có phù hợp? |
-| Observability | Có logs/metrics và smoke test để xác minh **sau rollback** không? |
-| Responsibility | Ai phê duyệt, ai thực hiện, ai nhận sự cố và khi nào escalate? |
+| Artifact | Does the registry still hold digest D1? Can all nodes pull it? Are signatures/provenance valid? |
+| Spec | Is the pre-release Compose/Swarm configuration stored immutably? |
+| Secrets | Are old credentials/certificates still valid or safely rotatable? |
+| Data | Is the migration backward-compatible? Are there irreversible writes? Which backup restores cleanly? |
+| Traffic | Can traffic drain/route cleanly during rollback? Do ports/connection states align? |
+| Observability | Are logs/metrics and smoke tests ready to verify **post-rollback** state? |
+| Responsibility | Who approves, who executes, who handles incidents, and when to escalate? |
 
-Nếu một điều kiện quan trọng chưa đạt, handoff ghi rõ **ROLLBACK_RISK** cùng phương án ứng phó, không ghi mặc định “rollback bằng previous tag”.
+If any key condition fails, record **ROLLBACK_RISK** alongside mitigation options—never default to "roll back using the previous tag."
 
-### 11.3. Docker Compose: revert spec và tạo lại đúng artifact
+### 11.3. Docker Compose: reverting spec and recreating the right artifact
 
-Trong deployment dùng Compose, khôi phục thường liên quan việc:
+Compose recovery typically involves:
 
-1. Xác định release trước đã được chấp nhận: image digest D1 và config revision C1.
-2. Đảm bảo code/config file nguồn của deployment định nghĩa **đúng D1/C1**, secrets/mounts cần thiết vẫn sẵn sàng.
-3. Kiểm tra `docker compose config` và tác động recreate/down/up.
-4. Trên môi trường được phê duyệt, pull image theo digest nếu cần, cập nhật/recreate service với chính Compose project.
-5. Kiểm tra container image identity, health/readiness/smoke/logs như một **release mới**.
-6. Đánh giá dữ liệu/schema, ghi incident và version rollback đã được xác minh.
+1. Identifying the prior accepted release: image digest D1 and config revision C1.
+2. Ensuring deployment source files explicitly declare **D1/C1**, with required secrets/mounts intact.
+3. Checking `docker compose config` and recreate/down/up impact.
+4. On the approved host, pulling the image by digest if needed and recreating the service within the same Compose project.
+5. Re-verifying container image identity, health/readiness/smoke/logs just like a **new release**.
+6. Assessing data/schema integrity and logging the verified rollback version.
 
-Cú pháp **minh họa**, KHÔNG chạy trên production khi chưa có change approval:
+**Illustrative** syntax—DO NOT run on production without change approval:
 
 ```bash
-# Giả định Compose file đã được đưa về approved image digest D1
-# và config C1, đúng project/daemon; D1 phải là digest thật.
+# Assumes Compose file has been reverted to approved image digest D1
+# and config C1 on the right project/daemon; D1 must be a real digest.
 docker compose config --images
 docker compose pull api
 
-# Chỉ sau đánh giá tác động và phê duyệt:
+# Only after impact assessment and approval:
 docker compose up -d --no-build api
 
-# Kiểm chứng lại:
+# Re-verify:
 docker compose ps --all
 docker compose logs --timestamps --since 15m --tail 100 api
 ```
 
-`docker compose up -d --no-build` áp dụng config hiện tại, có thể recreate khi image/config thay đổi; **nó không tự “quay về phiên bản trước”** nếu Compose file vẫn trỏ D2. Không dùng `docker compose down -v` như bước rollback mặc định: có nguy cơ xóa named volumes và dữ liệu. Và không chạy `docker compose restart` rồi mong ứng dụng lấy image digest cũ vì restart container không thay image bytes.
+`docker compose up -d --no-build` applies the current Compose spec, recreating containers if image/config changed; **it does not "revert" anything** if the Compose file still points to D2. Never use `docker compose down -v` as a default rollback step: it risks wiping named volumes and persistent data. And never run `docker compose restart` expecting the app to load an older image digest, because container restarts keep existing image bytes.
 
-### 11.4. Swarm: service rollback không đồng nghĩa rollback dữ liệu
+### 11.4. Swarm: service rollback does not roll back data
 
-Trên manager được ủy quyền:
+On an authorized manager:
 
 ```bash
-# Lệnh có thay đổi cluster state; chỉ sử dụng trong runbook được duyệt.
-docker service rollback TEN_SERVICE
+# Mutates cluster state; use only under an approved runbook.
+docker service rollback SERVICE_NAME_HERE
 
-# Chỉ đọc trạng thái sau thao tác:
-docker service inspect --pretty TEN_SERVICE
-docker service ps --no-trunc TEN_SERVICE
+# Read-only post-action inspection:
+docker service inspect --pretty SERVICE_NAME_HERE
+docker service ps --no-trunc SERVICE_NAME_HERE
 ```
 
-Swarm có thể sử dụng service update/rollback configs để thay task specification. Cần kiểm tra image digest của tasks mới, trạng thái update/rollback, health và logs; tính sẵn sàng phụ thuộc nodes/registry/constraints/resources. Lệnh rollback không tự reverse DB migration hay phục hồi local volume từ node khác.
+Swarm uses service update/rollback specs to revert task definitions. Verify replacement tasks' image digests, update/rollback state, health, and logs; availability still depends on nodes, registry access, constraints, and resources. Service rollback does not revert DB migrations or bring local volumes back from other nodes.
 
-Ở Swarm nhiều nodes, một task cũ có thể vẫn xuất hiện trong `docker service ps` history. Không nhầm mọi dòng lịch sử với replicas Running của phiên bản hiện tại.
+In multi-node Swarm, terminated historical tasks remain visible in `docker service ps`. Do not mistake historical rows for current Running replicas.
 
-### 11.5. Roll-forward đôi khi an toàn hơn rollback
+### 11.5. Rolling forward can be safer than rolling back
 
-Nếu database đã dùng schema mới và image D1 không còn tương thích, rollback application binary có thể **gây hỏng dữ liệu hoặc outage lớn hơn**. Có thể cần:
+If a database already migrated to a new schema incompatible with D1, reverting the app binary can **cause data corruption or a larger outage**. Options may include:
 
-- Tắt một feature flag cụ thể.
-- Roll-forward patch trên D2 để khắc phục lỗi.
-- Chuyển traffic khỏi phiên bản lỗi nếu kiến trúc canary cho phép.
-- Khôi phục backup trong quy trình riêng với đánh giá **RPO/RTO và dữ liệu phát sinh sau checkpoint**.
-- Pause ingest/queue theo chính sách để giảm mất dữ liệu trước khi sửa.
+- Turning off a feature flag.
+- Shipping a forward-fix patch on top of D2.
+- Shifting traffic away from the broken version if canary routing supports it.
+- Restoring backups in a separate workflow after assessing **RPO/RTO and post-checkpoint writes**.
+- Pausing ingest/queues per policy to limit loss while fixing.
 
-Đây là quyết định của service/data owner và incident commander, không phải “Docker là immutable nên rollback luôn an toàn”.
+This is a decision for service/data owners and incident command—never assume "Docker images are immutable so rollback is always safe."
 
-### 11.6. Sau rollback vẫn phải bàn giao lại
+### 11.6. Re-handoff is still required after rollback
 
-Một báo cáo sau recovery cần:
+A post-recovery report needs:
 
 ```text
-incident: INC-2026-001 (minh họa)
+incident: INC-2026-001 (illustrative)
 reason: p95 latency exceeded approved release gate
 previous desired release: D2
 rollback action: deploy known-good D1 + approved config C1
@@ -1088,69 +1088,69 @@ operator and approver: recorded
 open actions: root cause, pipeline fix, follow-up monitoring
 ```
 
-**Không** ghi `Status=ROLLED_BACK; healthy` nếu chưa kiểm tra actual running instances và nghiệp vụ. Việc rollback command exit 0 chỉ là một phần evidence.
+**Never** write `Status=ROLLED_BACK; healthy` without verifying actual running instances and business functionality. Exit code 0 on a rollback command is only one piece of evidence.
 
-## 12. Cửa sổ theo dõi và bàn giao ca trực sau khi release
+## 12. Watch windows and shift handoff after release
 
-### 12.1. Ai giữ trách nhiệm giữa deploy và ổn định?
+### 12.1. Who holds responsibility between deploy and steady state?
 
-Một chiến lược vận hành:
+An operational model:
 
-1. **Release operator** theo dõi rollout và initial acceptance ngay sau triển khai.
-2. **Application owner** xác nhận chức năng, dependency compatibility và schema.
-3. **On-call** nhận release khi có gói evidence và escalation/rollback runbook.
-4. Trong trạng thái WATCHING, **nêu đích danh người trực** và thời hạn phải review lại.
-5. Khi alert vượt trigger, on-call mở incident theo policy, gọi owner/release operator và áp dụng containment/rollback an toàn.
-6. Khi hết watch window, kiểm tra metrics/logs và cập nhật status ACCEPTED hoặc FAILED, không để ticket “watching” vĩnh viễn.
+1. **Release operator** monitors rollout and initial acceptance immediately after deployment.
+2. **Application owner** confirms functionality, dependency compatibility, and schema state.
+3. **On-call** accepts the release only with the evidence package and escalation/rollback runbook.
+4. During `WATCHING`, **name the on-duty owner** and the exact review deadline.
+5. If alerts cross triggers, on-call opens an incident per policy, pages the owner/release operator, and executes safe containment/rollback.
+6. At the end of the watch window, re-check metrics/logs and close status to `ACCEPTED` or `FAILED`—never leave tickets stuck in "watching" indefinitely.
 
-Không có một khoảng watch window chung cho mọi dịch vụ. Batch job chạy mỗi 24 giờ phải có quan sát cycle hoặc synthetic test phù hợp; không thể suy “đã qua 10 phút không lỗi” là job ngày mai chắc chắn sẽ chạy.
+No single watch window fits all services. A daily batch job requires observing its execution cycle or an appropriate synthetic run; "10 quiet minutes" proves nothing about tomorrow's cron run.
 
-### 12.2. Checklist của người nhận ca trong hai phút đầu
+### 12.2. Receiving engineer's first-two-minute checklist
 
-Người nhận có thể kiểm nhanh:
+The incoming shift can rapidly verify:
 
-- Service, environment, Docker context/cluster và release ID là gì?
-- Approved registry digest và **actual running image IDs/digests** là gì?
-- Đã đủ replicas chưa? Có task/container nào restart/rejected/unhealthy không?
-- Health contract có kiểm tra dependency quan trọng hay chỉ kiểm tra process?
-- Smoke test từ network entrypoint thực đã PASS chưa?
-- Dashboard/logs/traces được link đúng environment/release/time window chưa?
-- Alert coverage đang hoạt động hay có silence/maintenance window chưa hết?
-- Có migration/feature flag/known issues cần quan sát không?
-- Rollback trigger, previous digest và người có quyền rollback đã được xác định chưa?
-- Giờ hết watch window và escalation contact là gì?
+- What are the service, environment, Docker context/cluster, and release ID?
+- What are the approved registry digest and **actual running image IDs/digests**?
+- Are all replicas present, with no restarting/rejected/unhealthy tasks?
+- Does the health contract check critical dependencies or just process liveness?
+- Did smoke tests pass via the real network entrypoint?
+- Are dashboards/logs/traces linked to the right environment, release, and time window?
+- Are alerts active rather than stuck in expired silences/maintenance windows?
+- Are there active migrations, feature flags, or known issues to watch?
+- Are rollback triggers, previous digest, and rollback approvers/executors defined?
+- When does the watch window end, and who is the escalation contact?
 
-Nếu một câu trả lời quan trọng trống, người nhận phải **gắn nhu cầu bổ sung** thay vì xác nhận bằng “seen”.
+If a key field is blank, flag the gap for completion rather than blindly acknowledging with "seen."
 
-### 12.3. Alert và notification phải có hành động tiếp theo
+### 12.3. Alerts and notifications must be actionable
 
-Một cảnh báo hữu ích nên mang:
+A useful alert provides:
 
-- Môi trường/service và severity rõ.
-- Threshold/time window dựa SLO, số liệu baseline và thời gian phát sinh.
-- Release change event và image revision labels nếu có.
-- Dashboard/logs/traces links để triage.
-- Runbook hoặc hướng dẫn first-response, người nhận on-call.
-- Tác động người dùng hoặc dependency.
-- Thời gian yêu cầu acknowledgement/escalation theo chính sách.
+- Clear environment/service and severity.
+- SLO-based threshold/window, baseline context, and start time.
+- Release change event and image revision labels if present.
+- Links to dashboards, logs, and traces for triage.
+- Runbook or first-response steps and on-call target.
+- User or dependency impact.
+- Required acknowledgement/escalation SLA per policy.
 
-Ví dụ alert chỉ ghi “Container unhealthy” không đủ nếu có nhiều projects/hosts và không nêu instance/container ID. Nhưng alert chứa toàn bộ database URL/password cũng **không được phép**.
+An alert reading only "Container unhealthy" is inadequate across many projects/hosts without instance/container IDs. Conversely, putting raw database URLs or passwords into alert payloads is **forbidden**.
 
-### 12.4. Xử lý log gap và dashboard delay
+### 12.4. Handling log gaps and dashboard lag
 
-Sau deploy, một hệ thống telemetry có thể có độ trễ. Handoff nên phân biệt:
+Telemetry pipelines may lag briefly post-deploy. Handoffs should distinguish:
 
-- **App not emitting:** Không có request hoặc logger cấu hình sai.
-- **Collector not ingesting:** Agent/driver/mạng lỗi, logs tồn tại ở node nhưng không lên platform.
-- **Query mismatch:** Filter dùng old container IDs, old version, timezone hoặc project sai.
-- **Retention expired:** Data đã vượt thời hạn lưu hoặc rotation bị cấu hình không phù hợp.
-- **Permissions denied:** On-call không có quyền xem index/dashboard cần thiết.
+- **App not emitting:** No traffic or logger misconfigured.
+- **Collector not ingesting:** Agent/driver/network fault keeping logs stranded on nodes.
+- **Query mismatch:** Filters using old container IDs, old versions, wrong timezone, or wrong project.
+- **Retention expired:** Data aged out or misconfigured rotation.
+- **Permissions denied:** On-call lacks read permissions on the index/dashboard.
 
-Một log pipeline chậm 5 phút không tự là app outage, nhưng **là rủi ro khả năng điều tra**. Nếu log coverage là release gate bắt buộc, ghi WATCHING/FAIL hoặc exception có phê duyệt; không tự biến khoảng trống thành PASS.
+A 5-minute log pipeline delay is not an app outage itself, yet **it compromises incident investigation**. Where log coverage is a mandatory gate, mark `WATCHING`/`FAIL` or seek an approved exception rather than reporting `PASS`.
 
-### 12.5. Deployment marker và annotation
+### 12.5. Deployment markers and annotations
 
-Nếu monitoring platform hỗ trợ annotations/deployment markers, đánh dấu:
+Where supported by the monitoring platform, attach release markers:
 
 ```text
 event: deploy
@@ -1163,83 +1163,83 @@ config_revision: c81b...
 deployment_id: deploy-1842
 ```
 
-Marker hỗ trợ đối chiếu regression nhưng **không chứng minh root cause**. Cần xác minh correlation với request logs/traces, instance versions và dependencies.
+Markers help correlate regressions visually, yet **do not prove causality**. Validate correlation using request logs, traces, instance versions, and dependencies.
 
-### 12.6. Bàn giao qua team/timezone khác nhau
+### 12.6. Handoff across teams and time zones
 
-Khi bàn giao giữa đội làm release và đội trực ở múi giờ khác:
+When handing off across remote teams or time zones:
 
-- Dùng **UTC timestamps và links cố định/time ranges** thay “lúc nãy”, “sáng nay”.
-- Ghi ngày/tháng/năm đầy đủ ở change IDs và watch end.
-- Không chỉ gửi screenshot không có labels/axes/timezone.
-- Ghi rõ release status hiện tại, ai sẽ kiểm tra tiếp vào giờ nào.
-- Dùng incident/change management workflow có audit thay vì chỉ DM cá nhân.
-- Đảm bảo on-call có quyền truy cập dashboard/registry/runbook và người thay thế khi owner vắng.
-- Nếu hệ thống yêu cầu phê duyệt để rollback, ghi kênh và quy trình xin phê duyệt trước.
+- Use **UTC timestamps and fixed permalink ranges** instead of "earlier" or "this morning."
+- Include full dates in change IDs and watch-end timestamps.
+- Never share unlabeled screenshots missing axes or timezones.
+- Document current release status and who checks next at what exact UTC time.
+- Use audited change/incident workflows rather than private DMs.
+- Verify on-call has read permissions on dashboards/registries/runbooks and designated backups if owners are offline.
+- If rollbacks need formal approval, document the approval channel and procedure up front.
 
-### 12.7. Bàn giao không có nghĩa kết thúc trách nhiệm release
+### 12.7. Handoff does not absolve release responsibility
 
-Sau khi on-call nhận, release operator vẫn có thể phải phối hợp nếu:
+Even after on-call takes the shift, the release operator may still need to engage when:
 
-- Có regression tương quan với code/config vừa thay.
-- Một migration cần fix forward hoặc restore data.
-- Image đã bị gỡ khỏi registry hoặc signing/provenance gặp vấn đề.
-- Feature flags/canary routing cần thay đổi.
-- Alert rules mới thiếu coverage hoặc logs không truy vết được.
-- Root cause analysis/action items còn mở.
+- A regression correlates with newly shipped code or config.
+- A migration needs forward-fixing or data recovery.
+- An image disappears from the registry or signing/provenance breaks.
+- Feature flags or canary weights require tuning.
+- New alert rules miss signals or logs fail to correlate.
+- Root-cause analysis or follow-up action items remain open.
 
-Ranh giới trách nhiệm nên được mô tả trong playbook, tránh tình huống cả hai nhóm đều nghĩ bên kia đã tiếp quản.
+Playbooks should spell out ownership boundaries so neither team wrongly assumes the other already handled it.
 
-## 13. Runbook xử lý lỗi khi bàn giao sau triển khai
+## 13. Troubleshooting runbook during post-deploy handoff
 
-### 13.1. Phân loại nhanh: lỗi thuộc lớp nào?
+### 13.1. Rapid triage: which layer failed?
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hành động đầu tiên |
+| Symptom | Likely cause | First action |
 | --- | --- | --- |
-| `docker compose up -d` báo success, app HTTP 503 | Process chạy nhưng app chưa ready/dependency fail | Health contract, app/proxy logs, external smoke, DB connectivity |
-| `docker compose ps` có container `Up` nhưng health `unhealthy` | Probe path/command fail hoặc app lỗi | `docker inspect .State.Health`, health logs và stdout/stderr |
-| `health=starting` kéo dài | Startup/migration chậm, start-period/probe sai, container resources | Startup timeline, health outputs, CPU/memory, dependency |
-| `health=not-configured` | Image/container không khai báo Healthcheck | Ghi NOT_CONFIGURED; external readiness/smoke test, không gán healthy |
-| Container liên tục exit/restart | Crash, OOMKilled, permission, missing config | `.State.ExitCode`, `.State.OOMKilled`, `.RestartCount` và logs |
-| App healthy nhưng public endpoint 502 | Published ports/ingress/DNS/edge proxy khác internal probe | External routing/network, LB logs, TLS và upstream health |
-| App healthy nhưng 5xx/p95 cao | Probe quá nông, dependency regression hoặc bad code path | SLI dashboard, trace và smoke nghiệp vụ |
-| Một instance chạy release cũ | Partial rollout/canary, image pull/recreate thất bại | Image IDs/revisions theo instance, deployment state |
-| `docker image inspect RepoDigests` rỗng | Image mới build local, chưa registry pull/push hoặc metadata thiếu | CI registry release digest, không bịa digest |
-| Config YAML có tag mới, container dùng image ID cũ | Container chưa recreate, tag mutable hoặc context/project khác | Container `.Image`, `.Config.Image`, Compose project/deploy history |
-| `docker logs` trống | Driver không đọc lại được, app log file nội bộ, wrong container | LogConfig, collector logs, app logger, instance scope |
-| Logs có nhưng thiếu timestamp/correlation | Logger/collector format sai hoặc query không parse | RFC3339 event time, structured fields, trace/request IDs |
-| Logs chỉ có một trong bốn replicas | Filter container ID cũ, collector node chưa ingest | Mapping instances/nodes và log coverage |
-| Dashboard “all green” nhưng không có traffic | Không có requests hoặc instrumentation missing | Request count, synthetic transaction và SLO sample size |
-| Alert không kêu dù 5xx tăng | Rule silence, label filter sai, monitor outage | Alert rule status, routing, deploy marker, escalation |
-| Swarm `service ls 4/4` nhưng users lỗi | Running tasks không đồng nghĩa ready/business healthy | `service ps`, service logs, external SLI |
-| Swarm task errors bị cắt ngắn | Output `service ps` truncated | `docker service ps --no-trunc` và worker logs |
-| App không tìm thấy file sau rollout | Runtime bind/volume che image file, config path changed | `docker inspect .Mounts`, spec revision, ownership |
-| Rollback image PASS nhưng DB đọc lỗi | Schema/state đã tiến lên và backward-incompatible | Data/migration owner, backup/forward-fix plan |
-| Log platform có dữ liệu nhưng on-call không truy cập được | Permissions/retention/link scope sai | Thử link bằng identity người nhận, update access policy |
-| Metrics mất sau deploy | Instrumentation không export, collector label/version filter sai | Metric pipeline, scrape endpoints, instance labels |
-| Restore artifact không pull được | Registry digest retention/auth/network/platform thiếu | Release registry ledger và registry/node pull test |
-| Build tag `:stable` trỏ D2 nhưng container đang D1 | Mutable tag, container không recreate hoặc cache | Container image config ID và registry manifest digest |
-| Container bị OOM nhưng health đôi khi healthy | Restart loop và health giữa các lần restart | OOMKilled/restarts over time, memory limits/cgroup metrics |
-| Handoff ACCEPTED nhưng watch window chưa hết | Quy trình chấp nhận sai, không ai phụ trách follow-up | Ghi WATCHING + owner + mốc kiểm lại |
-| Deploy lúc 09:00 nhưng log ghi 02:00 | UTC/local mismatch hoặc clock skew | Timestamps/timezone/ingestion delay |
+| `docker compose up -d` succeeds, app returns HTTP 503 | Process running, app not ready/dependency failing | Check health contract, app/proxy logs, external smoke, DB connectivity |
+| `docker compose ps` shows `Up` yet health `unhealthy` | Probe path/command failing or app broken | Inspect `.State.Health`, health logs, and stdout/stderr |
+| Stuck in `health=starting` | Slow startup/migration, bad start-period/probe, resource constraints | Review startup timeline, health outputs, CPU/memory, dependencies |
+| `health=not-configured` | Image/container defines no Healthcheck | Mark `NOT_CONFIGURED`; rely on external readiness/smoke, never report healthy |
+| Repeated container exits/restarts | Crash, `OOMKilled`, permission error, missing config | Inspect `.State.ExitCode`, `.State.OOMKilled`, `.RestartCount`, and logs |
+| App healthy while public endpoint returns 502 | Published ports/ingress/DNS/edge proxy mismatch internal probe | Check external routing/network, LB logs, TLS, and upstream health |
+| App healthy yet 5xx/p95 high | Overly shallow probe, dependency regression, or buggy code | Check SLI dashboard, traces, and business smoke tests |
+| One instance runs old release | Partial rollout/canary, failed image pull/recreate | Inspect per-instance image IDs/revisions and deployment state |
+| `docker image inspect RepoDigests` empty | Locally built image without push/pull or missing metadata | Check CI registry release digest; never invent a digest |
+| Compose YAML shows new tag, container runs old image ID | Container not recreated, mutable tag, or wrong context/project | Check container `.Image`, `.Config.Image`, Compose project/history |
+| `docker logs` empty | Non-readable driver, app logs to internal file, wrong container | Check `LogConfig`, collector logs, app logger, instance scope |
+| Logs lack timestamps or correlation | Misconfigured logger/collector format or unparsed query | Verify RFC3339 event time, structured fields, trace/request IDs |
+| Logs from only one of four replicas | Stale container ID filter or collector node failing ingestion | Verify instance-to-node mapping and log coverage |
+| Dashboard "all green" with zero traffic | Zero incoming requests or broken instrumentation | Verify request counts, synthetic tests, and SLO sample size |
+| Alerts silent despite rising 5xx | Silenced rule, wrong label filter, monitoring outage | Inspect alert rule status, routing, deploy markers, escalation |
+| Swarm `service ls 4/4` while users hit errors | Running tasks do not guarantee readiness/business health | Inspect `service ps`, service logs, external SLIs |
+| Swarm task errors cut off | Truncated `service ps` output | Run `docker service ps --no-trunc` and inspect worker logs |
+| App missing files post-rollout | Runtime bind/volume shadows image files or changed config path | Inspect `docker inspect .Mounts`, spec revision, ownership |
+| Image rollback passes, DB queries fail | Schema/state moved forward incompatibly | Engage data/migration owner for backup/forward-fix plan |
+| Logs exist in platform, on-call denied access | Missing permissions/retention/link scope | Validate link under recipient identity; update read access |
+| Metrics vanish post-deploy | Broken instrumentation export or stale collector version filter | Inspect metric pipeline, scrape endpoints, instance labels |
+| Cannot pull rollback artifact | Registry digest purged or auth/network/platform missing | Check release registry ledger and node pull test |
+| Tag `:stable` points to D2 while container runs D1 | Mutable tag, un-recreated container, or cache | Compare container image config ID and registry manifest digest |
+| OOM-killed container intermittently shows healthy | Restart loop with transient health between crashes | Track `OOMKilled`/restarts over time and memory limits/cgroups |
+| Handoff `ACCEPTED` before watch window ended | Premature sign-off with no follow-up owner | Reset to `WATCHING` + owner + follow-up timestamp |
+| Deployed at 09:00 while logs show 02:00 | UTC vs local timezone mismatch or clock skew | Align timestamps, timezones, and ingestion delay |
 
-### 13.2. Sáu bước phản ứng khi một gate không đạt
+### 13.2. Six response steps when a gate fails
 
-**Bước 1 — Giữ đúng phạm vi.** Xác định Docker context/daemon, Compose project hoặc Swarm cluster, environment, service, release ID và timestamp. Tránh “sửa nhầm staging/prod” chỉ vì shell đang ở thư mục khác.
+**Step 1 — Hold scope tightly.** Confirm Docker context/daemon, Compose project or Swarm cluster, environment, service, release ID, and timestamps. Avoid "fixing staging/prod by mistake" from a shell in the wrong directory.
 
-**Bước 2 — Chụp trạng thái trước thay đổi.** Lấy service/container/task IDs, image config IDs/revision labels, health, restart/exits và logs/metrics trong release window. Không xóa/recreate ngay vì có thể làm mất logs hoặc runtime evidence.
+**Step 2 — Snapshot before mutating.** Capture service/container/task IDs, image config IDs/revision labels, health, restarts/exits, and release-window logs/metrics. Avoid immediate deletion/recreation that wipes logs or runtime evidence.
 
-**Bước 3 — Xác định tầng lỗi.** Registry artifact chưa deploy? Containers không Running? Health probe FAIL? External traffic FAIL? SLI regression? Log collector FAIL? Data/volume/migration mismatch? Mỗi tầng có cách xử lý khác nhau.
+**Step 3 — Pinpoint the failed layer.** Missing registry artifact? Containers not Running? Health probe failing? External ingress failing? SLI regression? Log collector failing? Data/volume/migration mismatch? Each layer requires a tailored fix.
 
-**Bước 4 — Đánh giá tác động và time budget.** Nếu lỗi nghiêm trọng vượt release abort gate, dùng quy trình incident/containment đã phê duyệt. Không chờ forensic đầy đủ khi đang gây tác động người dùng, nhưng cũng không rollback DB không tương thích một cách mù quáng.
+**Step 4 — Weigh impact and time budget.** If severe errors breach release abort gates, trigger approved incident containment. Do not wait for exhaustive forensics during active user harm, yet never roll back blindly across an incompatible database schema.
 
-**Bước 5 — Áp thay đổi tối thiểu có kế hoạch.** Ví dụ sửa ingress routing, restore secret reference, tạo đúng image digest, điều chỉnh rollout/health path, rollback image/config hoặc roll-forward patch theo owner decision. Không dùng `docker system prune`, `down -v`, bỏ healthcheck hoặc tăng privileges như lời giải “tạm” nếu không đánh giá rủi ro.
+**Step 5 — Apply the smallest planned change.** Fix ingress routing, restore secret reference, roll out exact image digest, adjust rollout/health paths, revert image/config, or ship a forward-fix per owner call. Avoid `docker system prune`, `down -v`, dropping healthchecks, or adding `privileged` as shortcuts without risk sign-off.
 
-**Bước 6 — Xác minh lại và cập nhật handoff.** Sau remediation, đo actual image identity, health/readiness/smoke/SLI/log coverage, data integrity, watch window và owner. Cập nhật trạng thái ACCEPTED/WATCHING/FAILED/ROLLED_BACK cùng chứng cứ.
+**Step 6 — Re-verify and update handoff.** Post-remediation, re-measure actual image identity, health/readiness/smoke/SLIs/log coverage, data integrity, watch window, and owner. Update status to `ACCEPTED`/`WATCHING`/`FAILED`/`ROLLED_BACK` with evidence.
 
-### 13.3. Bộ lệnh quan sát ngắn dành cho Compose
+### 13.3. Concise Compose inspection commands
 
-Ví dụ trên project/service được phép:
+On an authorized project/service:
 
 ```bash
 docker context show
@@ -1247,361 +1247,361 @@ docker compose ps --all
 docker compose images
 docker compose logs --timestamps --since 15m --tail 100 api
 
-# Kiểm tra container thực (thay ID thật):
+# Inspect actual container (substitute real container ID):
 docker inspect --format \
   'id={{.Id}} status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} restarts={{.RestartCount}}' \
-  TEN_CONTAINER_ID
+  CONTAINER_ID_HERE
 
 docker inspect --format \
   'image={{.Config.Image}} config_id={{.Image}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}not-configured{{end}}' \
-  TEN_CONTAINER_ID
+  CONTAINER_ID_HERE
 ```
 
-Nếu `api` là placeholder không tồn tại, phải chọn service đúng từ `docker compose config --services`. Những lệnh này chủ yếu đọc trạng thái, nhưng `docker compose logs` có thể xuất dữ liệu nhạy cảm. Không chạy `docker compose down`/`up` trong triage nếu chưa có quyền thay đổi.
+If `api` does not exist, verify exact names with `docker compose config --services`. These commands are read-oriented, though `docker compose logs` can surface sensitive fields. Never run `docker compose down`/`up` during triage without change authorization.
 
-### 13.4. Bộ lệnh quan sát ngắn dành cho Swarm
+### 13.4. Concise Swarm inspection commands
 
-Trên manager có quyền:
+On an authorized manager:
 
 ```bash
 docker node ls
 docker service ls
-docker service inspect --pretty TEN_SERVICE
-docker service ps --no-trunc TEN_SERVICE
+docker service inspect --pretty SERVICE_NAME_HERE
+docker service ps --no-trunc SERVICE_NAME_HERE
 
-# Logs nếu logging driver/support tương thích:
-docker service logs --timestamps --since 15m --tail 100 TEN_SERVICE
+# Logs if supported by logging driver/setup:
+docker service logs --timestamps --since 15m --tail 100 SERVICE_NAME_HERE
 ```
 
-- `docker service ls` cho desired/running replicas (tùy mode/CLI).
-- `docker service ps` cho tasks hiện tại và task history, node placement, errors.
-- `docker service logs` phụ thuộc logging driver/collector; không phải tất cả deployment dùng được.
-- `docker ps` trên manager chỉ thấy containers thuộc daemon đó, **không hiển thị tất cả worker containers**.
-- Nếu mất Raft quorum, việc điều phối/rollback có thể bị giới hạn; cần cluster recovery runbook, không chỉ service update.
+- `docker service ls` displays desired/running counts (per mode/CLI).
+- `docker service ps` reveals active and historical tasks, node placement, and errors.
+- `docker service logs` depends on the logging driver/collector and is unavailable in some deployments.
+- `docker ps` on a manager lists only containers on that manager daemon, **not all worker containers**.
+- Losing Raft quorum restricts orchestration/rollback; use cluster recovery runbooks rather than service commands alone.
 
-### 13.5. Không “sửa” mất bằng chứng bằng cách xóa nguồn
+### 13.5. Never "fix" problems by destroying evidence
 
-Các thao tác không được coi là first response mặc định:
+Avoid these as default first responses:
 
-- `docker rm -f` trên container nghi lỗi trước khi lưu logs/inspect.
-- `docker compose down -v` hoặc `docker volume prune` khi không rõ data ownership.
-- `docker system prune -a` để “xóa cache trước khi kiểm tra image”.
-- `docker logs` vào ticket public chưa redaction.
-- `docker exec cat /run/secrets/*` để “xác minh secret được cấp”.
-- `docker inspect .Config.Env` rồi paste nguyên output có thể chứa passwords.
-- `docker login -p TOKEN` trong shell history để thử lại registry auth.
-- Thêm `privileged: true`, mount Docker socket hoặc bỏ LSM/healthchecks để application “chạy xanh”.
-- Tắt alert rules/đổi SLO sau deploy chỉ vì dashboard báo đỏ.
-- Dùng `docker compose restart` để thử nạp image mới mà không hiểu recreate semantics.
-- Đo sức khỏe bằng một HTTP request qua localhost của **sai Docker host**.
+- `docker rm -f` on failing containers before saving logs/inspect details.
+- `docker compose down -v` or `docker volume prune` when data ownership is unclear.
+- `docker system prune -a` to "clear cache before checking images."
+- Pasting unredacted `docker logs` into public tickets.
+- Running `docker exec cat /run/secrets/*` to "verify secrets loaded."
+- Copying raw `docker inspect .Config.Env` containing passwords.
+- Running `docker login -p TOKEN` into shell history to retry registry auth.
+- Enabling `privileged: true`, mounting the Docker socket, or stripping LSM/healthchecks just to turn indicators green.
+- Silencing alerts or loosening SLOs post-deploy because dashboards turned red.
+- Running `docker compose restart` to pick up new images without recreate semantics.
+- Testing health by curling localhost on the **wrong Docker host**.
 
-Mục tiêu của triage là giữ khả năng điều tra, sửa theo nguồn lỗi thật và bảo vệ dữ liệu — không biến mất log hoặc làm dashboard xanh giả.
+Triage exists to preserve diagnostic evidence, fix root causes safely, and protect data—not erase logs or fabricate green dashboards.
 
-## 14. Mười lăm tình huống cần phân tích khi bàn giao
+## 14. Fifteen post-deploy handoff analysis scenarios
 
-### 14.1. Tình huống A — Deploy exit 0 nhưng health vẫn starting
+### 14.1. Scenario A — Deploy exits 0 while health stays starting
 
-Sau `docker compose up -d`, người vận hành gửi “đã thành công” ngay. Service xử lý schema migration trong hai phút, health status mới `starting` và các requests trả 503.
+Right after `docker compose up -d`, the operator posts "deploy succeeded." Meanwhile the service spends two minutes on schema migrations, health remains `starting`, and requests return 503.
 
-**Yêu cầu:** Phân biệt CREATED/RUNNING/HEALTHY/READY. Chọn thời điểm PENDING/WATCHING và acceptance criteria sau migration. Người nhận ca cần những thông tin nào thay cho câu “đã chạy lệnh”?
+**Prompt:** Distinguish CREATED/RUNNING/HEALTHY/READY. Choose `PENDING`/`WATCHING` timing and post-migration acceptance criteria. What details does the incoming shift need instead of "command succeeded"?
 
-### 14.2. Tình huống B — Container healthy nhưng người dùng không truy cập được
+### 14.2. Scenario B — Container healthy while users cannot connect
 
-Dockerfile healthcheck gọi `127.0.0.1:8080/health` trong container. External traffic đi qua TLS reverse proxy và DNS public; proxy trả 502 do upstream port sai.
+Dockerfile healthcheck hits `127.0.0.1:8080/health` inside the container. External users arrive via a TLS reverse proxy and public DNS; the proxy returns 502 due to a wrong upstream port.
 
-**Yêu cầu:** Vì sao healthcheck PASS không chứng minh ingress? Thiết kế smoke test từ external vantage point, xem proxy/ingress logs, service publish port và timestamps; xác định ai chịu trách nhiệm sửa.
+**Prompt:** Explain why passing healthcheck does not prove ingress. Design an external-vantage smoke test checking proxy/ingress logs, published ports, and timestamps; clarify ownership of the fix.
 
-### 14.3. Tình huống C — Tag 2.4.0 nhưng container cũ vẫn chạy
+### 14.3. Scenario C — Tag 2.4.0 deployed yet old container keeps running
 
-CI push `api:2.4.0` hôm nay, Compose spec cũng ghi `api:2.4.0`. Image tag tại registry đã thay digest, nhưng container đang chạy có image config ID cũ từ tuần trước.
+CI pushed `api:2.4.0` today and Compose YAML already lists `api:2.4.0`. The tag's digest changed in the registry, yet the live container runs last week's image config ID.
 
-**Yêu cầu:** So `.Config.Image`, `.Image`, registry digest và release ledger. Vì sao restart không tự bảo đảm nạp image mới? Cần recreate theo approved spec/digest và kiểm tra version trên instance ra sao?
+**Prompt:** Compare `.Config.Image`, `.Image`, registry digest, and release ledger. Explain why restarts do not automatically pull new image bytes, how to recreate per approved spec/digest, and how to verify instance versions.
 
-### 14.4. Tình huống D — Một replica không có logs sau deploy
+### 14.4. Scenario D — One replica misses logs post-deploy
 
-Service có bốn containers; tập trung logs chỉ thấy ba `container_id`. Container thứ tư vẫn trả traffic thành công.
+A service runs four containers; centralized logging shows only three `container_id` values. The fourth container serves live traffic normally.
 
-**Yêu cầu:** Đánh giá collector/driver/permissions/filter, log retention và required coverage. Có thể gán "logs PASS" cho release không? Nếu có waiver, ai phê duyệt, khi nào phải bổ sung?
+**Prompt:** Investigate collector/driver/permissions/filters, retention, and coverage requirements. Can the release pass the logging gate? If waived, who approves it and when must it be resolved?
 
-### 14.5. Tình huống E — Healthcheck healthy nhưng queue worker chết nghiệp vụ
+### 14.5. Scenario E — Healthcheck healthy while queue worker stalls logically
 
-Một background worker nhận task từ broker, process vẫn sống và Docker healthcheck chỉ chạy `true`. Queue lag tăng nhanh, dead-letter tăng, nhưng container `healthy`.
+A background worker stays alive with a Docker healthcheck running `true`. Queue lag and dead-letter counts climb rapidly while the container reports `healthy`.
 
-**Yêu cầu:** Thay health contract bằng kiểm tra hữu ích nào? Chọn job/synthetic event test, queue metrics, error logs, release version và rollback/forward-fix trigger. Vì sao `docker stats` không thay được business health?
+**Prompt:** Specify a meaningful health contract, synthetic/test job checks, queue metrics, error logs, release version tracking, and rollback/forward-fix triggers. Explain why `docker stats` cannot substitute for business health.
 
-### 14.6. Tình huống F — Rollback image không khôi phục dữ liệu
+### 14.6. Scenario F — Image rollback fails to restore data compatibility
 
-Deploy D2 thực hiện migration làm thay schema. D2 lỗi; operator rollback image về D1 nhưng D1 không đọc schema mới.
+Deploying D2 ran a schema-breaking migration. D2 fails; the operator rolls the image back to D1, which fails reading the new schema.
 
-**Yêu cầu:** Phân loại ROLLBACK_RISK, migration compatibility, backups/RPO/RTO và khả năng roll-forward. Vì sao không chạy restore backup khi chưa xem dữ liệu mới phát sinh?
+**Prompt:** Classify `ROLLBACK_RISK`, migration compatibility, backups/RPO/RTO, and roll-forward feasibility. Why shouldn't backups be restored before evaluating post-deploy writes?
 
-### 14.7. Tình huống G — Logs sai timezone
+### 14.7. Scenario G — Mismatched log timezones
 
-Release đánh dấu 13:15 UTC nhưng application log local timezone hiển thị 20:15, collector ingest 13:18 UTC. Một kỹ sư gắn nhầm lỗi thuộc release trước.
+Release timestamp was 13:15 UTC, local app logs display 20:15, and collector ingestion records 13:18 UTC. An engineer misattributes errors to the previous release.
 
-**Yêu cầu:** Chuẩn hóa event time/ingestion time và conversion UTC+7, map theo container ID/revision. Vì sao một timestamp không có timezone có thể khiến root-cause analysis sai?
+**Prompt:** Normalize event time, ingestion time, and UTC+7 offsets correlated by container ID/revision. How can timezone-less timestamps derail root-cause analysis?
 
-### 14.8. Tình huống H — Service 3/3 nhưng HTTP 500 tăng
+### 14.8. Scenario H — Service 3/3 while HTTP 500s spike
 
-Swarm service hiển thị `3/3`; cả ba tasks Running. Một phiên bản mới gọi private dependency qua credentials sai, tạo HTTP 500 trong 10% requests.
+Swarm reports `3/3` Running tasks. The new version calls a private dependency with stale credentials, failing 10% of requests with HTTP 500.
 
-**Yêu cầu:** Cần metrics/correlation/traces nào để quy lỗi theo version? Số replicas và healthcheck có đủ chấp nhận không? Định nghĩa rollback/containment trigger có xét error budget.
+**Prompt:** Which metrics, correlation fields, and traces isolate errors by version? Are replica counts and healthchecks sufficient for acceptance? Define an error-budget-aware rollback/containment trigger.
 
-### 14.9. Tình huống I — Logs và dashboard không mở được với tài khoản on-call
+### 14.9. Scenario I — On-call lacks access to logs and dashboards
 
-Release operator xem dashboard bằng tài khoản admin, nhưng người trực đêm không có quyền đọc logs index và trace service.
+The release operator viewed dashboards with admin privileges, while the night on-call lacks permissions on the log index and trace service.
 
-**Yêu cầu:** Handoff có đạt điều kiện operational continuity không? Kiểm tra link/permissions bằng identity người nhận, tạo role quyền đọc tối thiểu, không chia sẻ admin credentials để vượt lỗi.
+**Prompt:** Does the handoff satisfy operational continuity? Verify links under the recipient's identity, provision least-privilege read roles, and avoid sharing admin credentials as a workaround.
 
-### 14.10. Tình huống J — Docker image build local không có RepoDigests
+### 14.10. Scenario J — Local image lacks RepoDigests
 
-Trong lab `docker image inspect local/app:dev` trả `RepoDigests: []`. Một báo cáo tự điền `registry_digest=sha256:image_id` từ `.Id` cho “đủ trường”.
+In a lab, `docker image inspect local/app:dev` outputs `RepoDigests: []`. An engineer fills `registry_digest=sha256:image_id` from `.Id` just to complete the form.
 
-**Yêu cầu:** Giải thích image config ID vs registry manifest digest. Handoff nên ghi gì khi chưa push/pull từ registry? Khi release thật, thu digest ở bước nào?
+**Prompt:** Explain image config ID vs registry manifest digest. What should the handoff record prior to registry push/pull? When in a real release is the digest captured?
 
-### 14.11. Tình huống K — Synthetic test PASS nhưng không đủ traffic
+### 14.11. Scenario K — Synthetic test passes amidst zero real traffic
 
-Một dịch vụ xử lý đơn hàng thật có synthetic GET `/health` 200 trong 5 phút, nhưng chưa có người dùng nào đi qua flow thanh toán sau deploy.
+An order service passes synthetic GET `/health` 200 checks for 5 minutes, while zero real users have exercised checkout since deploy.
 
-**Yêu cầu:** Chọn trạng thái WATCHING và kế hoạch đo request count, real/business transactions hoặc test sandbox có ý nghĩa. Tránh thao tác ghi dữ liệu tài chính thật bằng synthetic test không được phép.
+**Prompt:** Use `WATCHING` status and plan monitoring of request volume, live/business transactions, or safe sandbox checks—never run unauthorized real financial writes as synthetic probes.
 
-### 14.12. Tình huống L — Rollback được nhưng version endpoint vẫn nói D2
+### 14.12. Scenario L — Rollback succeeded yet version endpoint still reports D2
 
-Sau một rollback được duyệt, Docker container mới chạy image config ID thuộc D1. Nhưng version endpoint `/internal/version` vẫn trả `2.4.0` vì app lấy version từ một environment variable còn giá trị D2.
+After an approved rollback, the new Docker container runs image config ID D1, yet `/internal/version` still returns `2.4.0` because an environment variable kept D2's value.
 
-**Yêu cầu:** Phân tích version metadata drift giữa image labels, config, endpoint và release ledger; làm sao đảm bảo response version được lấy từ build artifact đáng tin và được cập nhật thống nhất? Có thể kết luận rollback success chỉ từ image ID không?
+**Prompt:** Analyze metadata drift across image labels, config, endpoints, and release ledger; how do we bind reported app version reliably to the built artifact? Does image ID alone prove rollback success?
 
-### 14.13. Tình huống M — Cảnh báo disk tăng khi đang watch release
+### 14.13. Scenario M — Disk alert fires during post-deploy watch
 
-Sau deploy, disk usage của Docker host tăng 20GB, trong khi logs ngày càng nhiều và container writable layer nhỏ; app vẫn healthy.
+Post-deploy disk utilization climbs by 20GB on the Docker host due to surging logs while container writable layers stay small and the app stays healthy.
 
-**Yêu cầu:** Khi nào cần `docker system df`, logging driver/rotation, host filesystem và inode metrics? Vì sao không chạy `docker system prune --volumes` trong lúc on-call vừa nhận ca? Có thể đánh dấu ACCEPTED nếu disk headroom đã vượt ngưỡng nguy hiểm không?
+**Prompt:** Explain when to check `docker system df`, logging driver/rotation, host filesystems, and inodes. Why avoid `docker system prune --volumes` right after handoff? Can the release stay `ACCEPTED` if disk headroom breaches critical thresholds?
 
-### 14.14. Tình huống N — Swarm task rescheduled sang worker khác
+### 14.14. Scenario N — Swarm task reschedules to another worker
 
-Service stateful có local volume trên worker-1. Sau node Drain, Swarm tạo task mới ở worker-2, health probe HTTP trả 200 nhưng dữ liệu người dùng không xuất hiện.
+A stateful service stores data in a local volume on worker-1. After draining worker-1, Swarm starts the replacement on worker-2; HTTP probes return 200 yet user data disappears.
 
-**Yêu cầu:** Phân biệt task/instance version health với data integrity, locality và replication. Handoff phải có storage/data verification và node placement, không chỉ “service healthy”.
+**Prompt:** Separate task/version health from data integrity, locality, and replication. Require storage/data checks and node placement verification in handoff beyond "service healthy."
 
-### 14.15. Tình huống O — Release job đã xong nhưng on-call chưa nhận
+### 14.15. Scenario O — Release job finishes before on-call accepts
 
-CI pipeline kết thúc đúng giờ, logs/health PASS. Handoff ticket còn trống primary on-call, watch window end và rollback decision owner.
+The CI pipeline finishes on schedule with passing logs/health, yet the handoff ticket leaves primary on-call, watch window end, and rollback decision owner blank.
 
-**Yêu cầu:** Vì sao vận hành chưa được bàn giao hoàn tất? Ai phải giữ ownership trong WATCHING, làm sao escalation khi owner vắng, và loại evidence nào cần gắn vào change record?
+**Prompt:** Why is operational handoff incomplete? Who owns `WATCHING`, how does escalation work if an owner is unreachable, and what evidence must bind to the change record?
 
-## 15. Bài tập, câu hỏi và checklist hoàn thành bàn giao
+## 15. Exercises, questions, and handoff completion checklists
 
-### 15.1. Bài tập 1 — Thiết kế handoff tối thiểu
+### 15.1. Exercise 1 — Design a minimal handoff
 
-Cho một dịch vụ HTTP có hai replicas trên Compose, sử dụng release digest D2 và database schema đã migrate. Hãy tạo một biên bản tối thiểu bao gồm:
+Given a two-replica HTTP service on Compose deploying digest D2 with a DB schema migration, draft a minimal handoff covering:
 
-- Tên service/environment, change ID, release owner và người nhận ca.
-- Source revision/CI run, registry digest D2, runtime config revision và migration ID.
-- Hai container IDs, actual image IDs, health statuses và logs query theo instances.
-- External smoke test, error rate/p95 trước/sau và watch window.
-- Previous known-good digest D1, schema compatibility, rollback owner/decision criteria.
-- Kết luận ACCEPTED/WATCHING/FAILED kèm bằng chứng và timestamp.
+- Service/environment, change ID, release owner, and receiving engineer.
+- Source revision/CI run, registry digest D2, runtime config revision, and migration ID.
+- Both container IDs, actual image IDs, health statuses, and per-instance log queries.
+- External smoke test, before/after error rate and p95, and watch window.
+- Previous known-good digest D1, schema compatibility, rollback owner, and triggers.
+- Status (`ACCEPTED`/`WATCHING`/`FAILED`) with evidence and timestamps.
 
-Chấm PASS chỉ khi version thực tế, sức khỏe, dữ liệu và đường quan sát khớp với release intent.
+Mark PASS only when actual version, health, data, and observability align with release intent.
 
-### 15.2. Bài tập 2 — Phát hiện version drift
+### 15.2. Exercise 2 — Detect version drift
 
-Một deployment mang spec `image: app:2.4.0`; container A đã dùng image config ID X, container B dùng ID Y. Registry có approved digest D2.
+A deployment spec specifies `image: app:2.4.0`; container A uses image config ID X while container B uses ID Y. Registry holds approved digest D2.
 
-**Yêu cầu:** Xác định cần đọc các lệnh/nguồn nào để chứng minh X/Y có phải image config ID thuộc D2 trên platform tương ứng. Vì sao không chỉ so chuỗi `:2.4.0` hoặc đồng nhất X/Y trực tiếp với manifest digest? Chọn cách ghi evidence khi rollout vẫn mixed.
+**Prompt:** Identify which commands/sources prove whether X or Y corresponds to D2 for the target platform. Why can't you rely solely on `:2.4.0` strings or equate X/Y directly with the manifest digest? Document evidence cleanly during a mixed rollout.
 
-### 15.3. Bài tập 3 — Đọc health status có điều kiện
+### 15.3. Exercise 3 — Interpret health status conditionally
 
-Một container có `State.Running=true`, `State.Health.Status=unhealthy`, RestartCount=0. App trả HTTP 200 ở root nhưng transaction yêu cầu DB thường xuyên timeout.
+A container shows `State.Running=true`, `State.Health.Status=unhealthy`, `RestartCount=0`. Root `/` returns HTTP 200 while DB-backed transactions routinely time out.
 
-**Yêu cầu:** Xác định health contract hiện tại có kiểm tra gì, vì sao RestartCount=0 không mâu thuẫn unhealthy và nên test dependency/transaction thế nào. Đưa quyết định release theo gate, không tự bỏ `HEALTHCHECK` để làm dashboard xanh.
+**Prompt:** Determine what the current health contract checks, why `RestartCount=0` is consistent with `unhealthy`, and how to probe dependencies/transactions safely. Enforce release gates rather than stripping `HEALTHCHECK` to fake green status.
 
-### 15.4. Bài tập 4 — Viết query logs có thể bàn giao
+### 15.4. Exercise 4 — Write handoff-ready log queries
 
-Giả sử logs có các fields `service`, `environment`, `release`, `container_id`, `request_id`, `timestamp`, `level` và `error_code`. Hãy đề xuất query logic cho:
+Suppose logs carry `service`, `environment`, `release`, `container_id`, `request_id`, `timestamp`, `level`, and `error_code`. Formulate query logic for:
 
-- Tất cả error logs thuộc release D2 trong 30 phút sau deploy.
-- Các requests thất bại liên quan trace/request ID `req-9f2e`.
-- Log coverage theo từng container hiện đang Running.
-- Các events về DB timeout so với baseline D1.
+- All error logs from release D2 in the 30 minutes post-deploy.
+- Failed requests matching trace/request ID `req-9f2e`.
+- Log coverage across each currently Running container.
+- DB timeout events compared against baseline D1.
 
-Tránh đưa token/PII vào query URL và báo cáo.
+Keep tokens and PII out of query URLs and reports.
 
-### 15.5. Bài tập 5 — Quyết định rollback
+### 15.5. Exercise 5 — Rollback decision
 
-Một release đã vượt ngưỡng 5xx và được xem là FAILED. Previous image digest D1 còn trong registry, nhưng migration D2 không backward-compatible và đã có dữ liệu mới.
+A release breaches 5xx gates and is marked `FAILED`. Previous digest D1 remains in the registry, yet D2's migration is non-backward-compatible and new data exists.
 
-**Yêu cầu:** Viết decision tree chọn containment, feature flag, roll-forward patch hoặc restore theo owner policy. Nêu RPO/RTO, backup integrity, new writes, downtime và yêu cầu phê duyệt; vì sao rollback chỉ image có thể nguy hiểm?
+**Prompt:** Build a decision tree weighing containment, feature flags, roll-forward patches, or restores per owner policy. Account for RPO/RTO, backup integrity, new writes, downtime, approvals, and why image-only rollback risks failure.
 
-### 15.6. Bài tập 6 — So health nội bộ và đường người dùng
+### 15.6. Exercise 6 — Compare internal health against user paths
 
-Healthcheck trong container gọi `127.0.0.1:80/` PASS, nhưng probe từ load balancer tới endpoint TLS bị 502.
+Container healthcheck to `127.0.0.1:80/` PASSES while load-balancer probes to the TLS endpoint return 502.
 
-**Yêu cầu:** Tìm điểm khác nhau giữa internal loopback, Docker published port, firewall/LB configuration và external traffic. Chỉ ra logs/proxy metrics cần link trong handoff.
+**Prompt:** Map differences across container loopback, Docker published ports, firewall/LB setup, and external traffic. Specify proxy logs/metrics to attach to the handoff.
 
-### 15.7. Bài tập 7 — Bàn giao mixed-release canary
+### 15.7. Exercise 7 — Canary mixed-release handoff
 
-Một canary 10% chạy D2, 90% chạy D1; D2 có 1% 5xx, D1 có 0.1%. Tổng 5xx còn dưới release global threshold.
+A 10% canary runs D2 alongside 90% D1; D2 sees 1% 5xx while D1 sees 0.1%. Aggregate 5xx remains below the global threshold.
 
-**Yêu cầu:** Vì sao phải theo dõi metrics **theo version**, traffic-weighted sample size và user segment? Đề xuất guardrail riêng cho canary trước khi mở rộng traffic, không dùng chỉ số toàn cluster che lỗi.
+**Prompt:** Explain why metrics must be sliced **by version**, traffic-weighted sample size, and user segment. Propose canary guardrails prior to ramping traffic rather than masking flaws in cluster averages.
 
-### 15.8. Bài tập 8 — Thiết kế operational acceptance không phụ thuộc người deploy
+### 15.8. Exercise 8 — Independent operational acceptance
 
-Một ca trực đêm chỉ có on-call mới, không có SSH quyền root. Họ cần xác minh deploy và rollback theo approval.
+A night shift has a newly onboarded on-call engineer without root SSH access, needing to verify a deploy and execute an approved rollback if needed.
 
-**Yêu cầu:** Thiết kế read-only dashboard/logs/CI release ledger và một cơ chế delegated deploy/rollback đã duyệt, không chia sẻ Docker socket root/admin PAT. Xác định dữ liệu nào cần xuất sẵn trong biên bản để người trực không phụ thuộc vào kỹ sư deploy ban đầu.
+**Prompt:** Design read-only dashboards/logs/CI release ledgers plus an authorized delegated deploy/rollback workflow without handing over root Docker sockets or admin PATs. Identify what evidence must be pre-attached so on-call does not depend on the original deployer.
 
-### 15.9. Câu hỏi tự kiểm tra
+### 15.9. Self-check questions
 
-1. Vì sao `docker compose up -d` trả mã 0 chưa đủ để kết luận release được chấp nhận?
-2. Bàn giao sau deploy khác thông báo “đã triển khai” ở những loại bằng chứng nào?
-3. Ai cần được ghi nhận trong handoff ngoài release operator?
-4. Phân biệt Created, Running, Healthy, Ready và Serving correctly.
-5. Docker Healthcheck có kiểm tra được một giao dịch nghiệp vụ end-to-end mặc định không?
-6. `health=starting` có đồng nghĩa health đã PASS không?
-7. Container không khai báo `HEALTHCHECK` thì nên ghi healthy hay NOT_CONFIGURED?
-8. Trong Docker standalone, `unhealthy` có tự khiến container restart trong mọi trường hợp không?
-9. Vì sao `restart: unless-stopped` không thay readiness và rollback policy?
-10. Internal loopback probe và external ingress smoke test khác nhau ở chỗ nào?
-11. Docker Compose `depends_on: condition: service_healthy` giải quyết trường hợp gì, không giải quyết trường hợp gì?
-12. Những fields nào trong `docker inspect .State` có ích khi chẩn đoán crash/restart/OOM?
-13. `docker logs --timestamps` giúp điều tra timeline như thế nào?
-14. Vì sao timestamp của application và ingestion time của collector có thể không giống nhau?
-15. `docker info .LoggingDriver` khác `container.HostConfig.LogConfig` ở phạm vi nào?
-16. Khi `docker logs` trống, cần kiểm tra những nguyên nhân nào trước khi kết luận không có lỗi?
-17. Vì sao một URL dashboard/log query không nên chứa credentials/token?
-18. Structured log nên có những fields nào để liên kết request với release/instance?
-19. Những nội dung nào tuyệt đối không nên đưa vào logs và biên bản bàn giao?
-20. Image tag khác registry manifest/index digest như thế nào?
-21. `docker inspect .Image` và registry `image@sha256:...` có luôn bằng nhau không?
-22. Vì sao `docker image inspect .RepoDigests` có thể rỗng khi build image local?
-23. Làm thế nào xác minh actual version của từng instance khi rollout có nhiều replicas?
-24. Version endpoint và OCI image labels có thể bị drift theo những cách nào?
-25. Vì sao một service `3/3` không đồng nghĩa chức năng nghiệp vụ healthy?
-26. Khi cả ba replicas Running nhưng p95 tăng gấp ba, cần quan sát gì?
-27. Golden signals gồm những nhóm gì và chúng bổ sung logs thế nào?
-28. Khi release có quá ít requests, 5xx=0 có tự chứng minh success không?
-29. Vì sao cần phân tách SLI theo canary version thay vì chỉ xem trung bình toàn cluster?
-30. Những mục nào phải có trong baseline trước khi deploy?
-31. Trạng thái WATCHING khác ACCEPTED ở trách nhiệm và mốc thời gian nào?
-32. Khi một gate bắt buộc NOT_OBSERVABLE, có thể tự gán PASS không?
-33. Nếu một database migration không backward-compatible, rollback image cũ có những nguy cơ gì?
-34. `docker compose restart` có tự thay image bytes sau khi source tag đổi không?
-35. `docker service rollback` có tự restore database volume không?
-36. Những metadata nào cần lưu để một release có thể được tái triển khai/rollback theo đúng digest?
-37. Vì sao không nên dùng `docker compose down -v` trong runbook rollback mặc định?
-38. Logs/metrics/traces nên được bàn giao dưới dạng nguồn truy cập nào, có giới hạn quyền ra sao?
-39. Khi on-call không có quyền xem logs, ai chịu trách nhiệm khắc phục trước khi handoff hoàn tất?
-40. Sau rollback command thành công, cần kiểm chứng lại những mục gì?
-41. Tại sao healthcheck nội bộ PASS nhưng proxy có thể trả 502?
-42. Vì sao disk/inodes, CPU throttling và OOM vẫn cần theo dõi sau release?
-43. Trong Swarm, `docker ps` trên manager có hiển thị tất cả container của các worker không?
-44. Vì sao release evidence phải có Docker context/Compose project/Swarm cluster?
-45. Người nhận ca cần làm gì khi handoff không có previous known-good digest?
-46. Sự khác biệt giữa release intent và runtime reality ảnh hưởng rollback như thế nào?
-47. Vì sao một link log query chỉ lọc `service` mà không lọc `release`/`environment` có thể gây sai kết luận?
-48. Trong incident, vì sao không được xóa container cũ trước khi thu thập logs/metadata?
-49. Khi nào nên dùng feature flag/roll-forward thay vì rollback image?
-50. Cần điều kiện gì để khẳng định release đã được **bàn giao có thể vận hành**, không chỉ deploy kỹ thuật?
+1. Why is `docker compose up -d` returning exit code 0 insufficient to accept a release?
+2. How does a post-deployment handoff differ from a "deployed" notification in terms of evidence?
+3. Who besides the release operator must be named in a handoff?
+4. Distinguish Created, Running, Healthy, Ready, and Serving correctly.
+5. Does a Docker Healthcheck validate an end-to-end business transaction by default?
+6. Does `health=starting` mean health already passed?
+7. Should a container without `HEALTHCHECK` be marked `healthy` or `NOT_CONFIGURED`?
+8. In standalone Docker, does `unhealthy` automatically restart a container in all cases?
+9. Why does `restart: unless-stopped` not replace readiness and rollback policies?
+10. How do internal loopback probes differ from external ingress smoke tests?
+11. What does Compose `depends_on: condition: service_healthy` handle, and what does it leave unsolved?
+12. Which `docker inspect .State` fields aid diagnosing crashes, restarts, and OOMs?
+13. How does `docker logs --timestamps` aid timeline correlation?
+14. Why can application timestamps differ from collector ingestion timestamps?
+15. How does `docker info .LoggingDriver` differ in scope from `container.HostConfig.LogConfig`?
+16. When `docker logs` is empty, what causes must be ruled out before assuming zero errors?
+17. Why should dashboard/log URLs never embed credentials or tokens?
+18. Which fields should structured logs include to link requests to releases and instances?
+19. What data must never appear in logs or handoff documents?
+20. How does an image tag differ from a registry manifest/index digest?
+21. Do `docker inspect .Image` and `image@sha256:...` always match?
+22. Why can `docker image inspect .RepoDigests` be empty for locally built images?
+23. How do you verify the actual running version on each replica in multi-instance rollouts?
+24. How can version endpoints and OCI image labels drift out of sync?
+25. Why does a `3/3` service not guarantee healthy business functionality?
+26. When three replicas are Running yet p95 triples, what signals must be checked?
+27. What are the golden signals, and how do they complement logs?
+28. When traffic is near zero post-deploy, does `5xx=0` prove success?
+29. Why slice SLIs per canary version rather than checking cluster averages alone?
+30. Which items belong in a pre-deploy baseline?
+31. How does `WATCHING` differ from `ACCEPTED` in ownership and time bounds?
+32. When a required gate is `NOT_OBSERVABLE`, may you mark it `PASS`?
+33. What risks arise when rolling back an application image across an incompatible DB migration?
+34. Does `docker compose restart` load new image bytes if the source tag updated?
+35. Does `docker service rollback` automatically restore database volumes?
+36. Which metadata must be saved to redeploy or roll back deterministically by digest?
+37. Why avoid `docker compose down -v` in default rollback runbooks?
+38. How should logs/metrics/traces be linked in handoff, and with what access controls?
+39. If on-call cannot view logs, who owns resolving access before handoff completes?
+40. After a rollback command finishes, what must be re-verified?
+41. Why can internal healthchecks pass while a reverse proxy returns 502?
+42. Why monitor disk/inodes, CPU throttling, and OOMs after release?
+43. In Swarm, does `docker ps` on a manager show all worker containers?
+44. Why must release evidence identify Docker context, Compose project, or Swarm cluster?
+45. What must the receiving engineer do when a handoff lacks a previous known-good digest?
+46. How does divergence between release intent and runtime reality impact rollback?
+47. Why can a log link filtering only by `service` without `release`/`environment` mislead diagnosis?
+48. During an incident, why preserve failing containers until logs/metadata are captured?
+49. When is a feature flag or roll-forward preferable to an image rollback?
+50. What criteria determine that a release is **operationally handed over**, not just technically deployed?
 
-### 15.10. Checklist trước khi thực hiện triển khai
+### 15.10. Pre-deployment checklist
 
-**Định danh và quyền truy cập**
+**Identity and access**
 
-- [ ] Xác nhận service/environment, Docker context/daemon, project/stack/cluster và owner.
-- [ ] Có change/release ticket, người phê duyệt, deployment window và on-call.
-- [ ] Source commit, CI run, tests/scans, approved image **registry digest** đã được lưu.
-- [ ] Runtime spec/Compose files, config revision và secret references được xác định, không ghi plaintext secrets.
-- [ ] Image có version/revision metadata hoặc API version endpoint phù hợp với policy.
-- [ ] Các node/worker có thể pull đúng artifact digest theo auth/network policy.
+- [ ] Verified service/environment, Docker context/daemon, project/stack/cluster, and owner.
+- [ ] Recorded change/release ticket, approver, deployment window, and on-call.
+- [ ] Saved source commit, CI run, tests/scans, and approved image **registry digest**.
+- [ ] Locked runtime spec/Compose files, config revision, and secret references without plaintext secrets.
+- [ ] Confirmed image carries compliant version/revision metadata or version endpoint.
+- [ ] Confirmed nodes/workers can pull the exact digest under auth/network rules.
 
-**Dữ liệu, sức khỏe và kế hoạch rollback**
+**Data, health, and rollback plan**
 
-- [ ] Có baseline logs/5xx/p95/traffic, error budget, restarts và dependency state.
-- [ ] Có mô tả rõ `HEALTHCHECK`, readiness/smoke tests và expected replicas.
-- [ ] Đã kiểm tra backup/restore, schema migration compatibility, data state và RPO/RTO nếu liên quan.
-- [ ] Previous known-good digest/config được giữ và có thể re-pull/redeploy.
-- [ ] Rollback triggers, người quyết định và runbook được phê duyệt.
-- [ ] Hệ thống có monitoring/logging collector/alerts hoạt động trước khi thay đổi.
-- [ ] Có chính sách watch window theo workload, không đặt thời gian quá ngắn theo thói quen.
+- [ ] Captured baseline logs/5xx/p95/traffic, error budget, restarts, and dependency states.
+- [ ] Documented `HEALTHCHECK`, readiness/smoke tests, and expected replicas.
+- [ ] Verified backup/restore status, schema migration compatibility, data state, and RPO/RTO where relevant.
+- [ ] Retained and confirmed pullability/redeployability of previous known-good digest/config.
+- [ ] Approved rollback triggers, decision owner, and runbook.
+- [ ] Verified monitoring, log collectors, and alerts are operational prior to changes.
+- [ ] Set a workload-appropriate watch window rather than an arbitrary short habit.
 
-### 15.11. Checklist ngay sau khi deploy
+### 15.11. Immediate post-deployment checklist
 
 **Runtime**
 
-- [ ] Ghi UTC deploy start/end, CI deployment run ID và change ID.
-- [ ] Đúng Docker context/Compose project/Swarm cluster; không quan sát nhầm môi trường.
-- [ ] Đủ desired/running replicas; không có task rejected/pending hoặc bất thường chưa giải thích.
-- [ ] Container/task IDs, node IDs/hostnames và image config IDs được ghi.
-- [ ] Actual version/revision của **từng instance** khớp approved release hoặc canary policy.
-- [ ] Không có restart loop/exit/OOM mới; CPU/memory/disk/inodes trong vùng an toàn.
+- [ ] Recorded UTC deploy start/end, CI run ID, and change ID.
+- [ ] Verified target Docker context/Compose project/Swarm cluster to avoid inspecting the wrong environment.
+- [ ] Confirmed desired/running replica counts with no unexplained pending or rejected tasks.
+- [ ] Recorded container/task IDs, node IDs/hostnames, and image config IDs.
+- [ ] Verified **every instance's** actual version/revision matches the approved release or canary plan.
+- [ ] Confirmed zero new restart loops/exits/OOMs; CPU/memory/disk/inodes remain healthy.
 
-**Sức khỏe và chức năng**
+**Health and functionality**
 
-- [ ] Healthcheck được đánh giá đúng contract; nếu không có thì ghi NOT_CONFIGURED.
-- [ ] Startup/readiness PASS theo mục tiêu nghiệp vụ và dependencies.
-- [ ] Smoke tests thực thi qua đúng network entrypoint, đúng environment.
-- [ ] Error rate và p95/p99 không regression vượt ngưỡng đã duyệt.
-- [ ] Với worker/batch, có job/queue/synthetic tests và không tăng dead-letter bất thường.
-- [ ] Với data, migration/integrity/persistence đã được owner xác minh.
-- [ ] Với canary/mixed-release, đã so metrics theo từng version và traffic share.
+- [ ] Evaluated healthchecks per contract; marked `NOT_CONFIGURED` if absent.
+- [ ] Confirmed startup/readiness PASS for business goals and dependencies.
+- [ ] Executed smoke tests through the real network entrypoint in the target environment.
+- [ ] Confirmed error rates and p95/p99 did not regress past approved limits.
+- [ ] For workers/batches, validated job/queue/synthetic tests with no abnormal dead-letter spikes.
+- [ ] For data services, confirmed owner sign-off on migration/integrity/persistence.
+- [ ] For canary/mixed releases, compared per-version metrics and traffic weights.
 
-**Nhật ký và tín hiệu vận hành**
+**Logs and operational telemetry**
 
-- [ ] Logs có UTC timestamps/correlation và đủ instance coverage.
-- [ ] Log driver/collector được xác minh; không chỉ dựa logs trống.
-- [ ] Dashboard/trace/log query links trỏ đúng release/environment/time range.
-- [ ] Release marker/annotation và alerts routing/retention/permissions đã được kiểm tra.
-- [ ] Không đưa tokens/PII vào log screenshots, reports hoặc metadata.
-- [ ] Known warnings/alerts có owner, severity, next action và hạn xử lý.
+- [ ] Verified logs include UTC timestamps/correlation across all active instances.
+- [ ] Verified logging driver/collector behavior rather than trusting empty output.
+- [ ] Confirmed dashboard/trace/log links filter cleanly by release, environment, and time window.
+- [ ] Verified release markers/annotations plus alert routing, retention, and access permissions.
+- [ ] Scrubbed tokens and PII from screenshots, reports, and metadata.
+- [ ] Assigned owners, severities, next steps, and due dates to known warnings/alerts.
 
-### 15.12. Checklist bàn giao cho on-call
+### 15.12. On-call shift-handoff checklist
 
-- [ ] Handoff record có change ID, owner/approver và người nhận ca/backup cụ thể.
-- [ ] Source commit, build ID, release digest, config/migration revision và timestamp đầy đủ.
-- [ ] Mọi actual container/task versions và health statuses có bằng chứng, không suy từ tag.
-- [ ] Có links logs/metrics/traces và người nhận có quyền mở được.
-- [ ] Có mốc watch window end và ai phải review lại status.
-- [ ] Release status là ACCEPTED/WATCHING/FAILED/ROLLED_BACK với lý do.
-- [ ] Rollback/forward-fix triggers và decision/implementation owners rõ ràng.
-- [ ] Previous digest/config, data compatibility và recovery/backup policy được nêu cụ thể.
-- [ ] Có kênh incident/escalation và các cảnh báo cần chú ý.
-- [ ] Hạn chế còn mở được ghi thành issue/action item có người chịu trách nhiệm.
-- [ ] Tránh dùng lời hứa chung “nếu lỗi sẽ rollback” khi chưa có artifact/data plan.
-- [ ] Người nhận xác nhận đã đủ thông tin vận hành, không chỉ xác nhận đã đọc tin nhắn.
+- [ ] Handoff records change ID, owner/approver, and named primary/backup on-call.
+- [ ] Source commit, build ID, release digest, config/migration revisions, and timestamps are complete.
+- [ ] Actual container/task versions and health states rest on inspected evidence, not tags.
+- [ ] Log/metric/trace links work under the recipient's permissions.
+- [ ] Watch window end time and follow-up review owner are explicit.
+- [ ] Release status (`ACCEPTED`/`WATCHING`/`FAILED`/`ROLLED_BACK`) states clear rationale.
+- [ ] Rollback/forward-fix triggers, decision owners, and execution owners are named.
+- [ ] Previous digest/config, data compatibility, and backup/recovery rules are explicit.
+- [ ] Incident/escalation channels and relevant alerts are linked.
+- [ ] Remaining limitations are tracked as owned issues/action items.
+- [ ] Replaced vague promises ("we'll roll back if broken") with concrete artifact/data plans.
+- [ ] Recipient confirmed operational sufficiency, not just message receipt.
 
-### 15.13. Checklist sau rollback/khôi phục
+### 15.13. Post-rollback/recovery checklist
 
-- [ ] Có incident/change reference, lý do kích hoạt và phê duyệt hành động.
-- [ ] Đã ghi rõ rollback image, config, feature flag hay dữ liệu — không gộp chung.
-- [ ] Actual running containers/tasks đã khớp release **được chọn để khôi phục**.
-- [ ] Registry digest/OCI revision labels và application version endpoint nhất quán.
-- [ ] Health/readiness/smoke tests PASS lại trên đúng điểm truy cập.
-- [ ] Error rate/latency/queue/dependency metrics trở về mức chấp nhận.
-- [ ] Database/schema/data integrity và backup/replication đã được kiểm chứng.
-- [ ] Logs/traces của cả phiên bản lỗi và phiên bản phục hồi còn truy vấn được.
-- [ ] Alert watch window tiếp tục với owner rõ; không kết thúc incident ngay khi lệnh rollback exit 0.
-- [ ] Có root cause follow-up, lessons learned, test/prevention action và review trước release tiếp theo.
+- [ ] Recorded incident/change reference, trigger reason, and approval.
+- [ ] Explicitly scoped image, config, feature flag, or data recovery without conflating them.
+- [ ] Confirmed live running containers/tasks match the **selected recovery release**.
+- [ ] Verified consistency across registry digest, OCI revision labels, and app version endpoints.
+- [ ] Re-passed health/readiness/smoke tests at the real entry point.
+- [ ] Confirmed error rates, latency, queues, and dependencies returned within bounds.
+- [ ] Verified database/schema/data integrity plus backup/replication state.
+- [ ] Kept logs/traces queryable for both the faulty and recovered versions.
+- [ ] Maintained an active post-recovery watch window with an explicit owner rather than closing upon rollback exit 0.
+- [ ] Scheduled root-cause follow-up, lessons learned, preventive tests, and review before the next release.
 
-### 15.14. Bảng quyết định nhanh cho người trực
+### 15.14. Quick decision reference for on-call
 
-| Câu hỏi tại thời điểm nhận ca | Nguồn bắt đầu | Phân tích tiếp |
+| Question at shift pickup | Starting source | Follow-up analysis |
 | --- | --- | --- |
-| Đây có đúng host/project đang deploy? | `docker context show`, `docker compose ps` | Project/cluster identity, release run |
-| Container đang chạy phiên bản nào? | `docker inspect .Image`, labels | Registry digest/source commit mapping |
-| Image đã được push đúng release chưa? | CI run + registry digest/attestation | Tag immutability, manifest/index |
-| Process đã chạy chưa? | `docker ps`, `.State.Running` | Exit code/restart count/OOM |
-| Docker healthcheck PASS chưa? | `docker inspect .State.Health` | Probe contract, health log |
-| Người dùng có truy cập được không? | External smoke test + ingress metrics | Proxy/LB/network và business SLI |
-| Có regression sau deploy không? | 5xx/p95/traffic + release marker | Trace/logs theo revision |
-| Logs có đủ và có thể truy vấn không? | Compose/container logs + collector | Log driver, retention, permissions |
-| Service có quá ít traffic để đánh giá không? | Request count + synthetic tests | WATCHING/longer window |
-| Có thể rollback image không? | Previous digest/config + registry | Migration/data compatibility, backup |
-| Lệnh rollback chạy thành công, đã phục hồi chưa? | Actual revision + smoke/SLI | Data health, watch period |
-| Có cần escalate không? | Gate status + error budget + incident runbook | Owner/on-call/approver |
-| On-call tiếp tục theo dõi gì? | Handoff ticket + alerts + dashboards | Watch end và next review |
+| Is this the right host/project for the deploy? | `docker context show`, `docker compose ps` | Project/cluster identity, release run |
+| Which version is running in the container? | `docker inspect .Image`, labels | Registry digest/source commit mapping |
+| Was the exact release image pushed? | CI run + registry digest/attestation | Tag immutability, manifest/index |
+| Is the process running? | `docker ps`, `.State.Running` | Exit code/restart count/OOM |
+| Did Docker healthcheck pass? | `docker inspect .State.Health` | Probe contract, health log |
+| Can users reach the app? | External smoke test + ingress metrics | Proxy/LB/network and business SLIs |
+| Is there a post-deploy regression? | 5xx/p95/traffic + release marker | Revision-scoped traces/logs |
+| Are logs complete and queryable? | Compose/container logs + collector | Driver, retention, permissions |
+| Is traffic too low to judge? | Request volume + synthetic tests | `WATCHING`/extended window |
+| Can the image roll back cleanly? | Previous digest/config + registry | Migration/data compatibility, backups |
+| Rollback ran—are we fully recovered? | Actual revision + smoke/SLIs | Data health, watch window |
+| Should this escalate? | Gate status + error budget + runbook | Owner/on-call/approver |
+| What must on-call keep watching? | Handoff ticket + alerts + dashboards | Watch end and next review |
 
-### 15.15. Một ví dụ báo cáo kết luận gọn nhưng có thể kiểm chứng
+### 15.15. Compact yet verifiable completion report example
 
 ```text
 CHANGE: CHG-1012 / orders / staging
@@ -1617,14 +1617,14 @@ STATUS: WATCHING (not yet ACCEPTED)
 OPEN: confirm end-of-window SLI and update ticket
 ```
 
-Đây là **báo cáo minh họa**, không phải dữ liệu thật. Nếu một field không được đo, ghi `NOT_OBSERVABLE`/`PENDING` kèm lý do; không dùng số đo dự kiến làm kết quả thực.
+This is an **illustrative report**, not real measurements. For unmeasured fields, write `NOT_OBSERVABLE`/`PENDING` with reasons rather than substituting target expectations.
 
-### 15.16. Tóm tắt để ghi nhớ
+### 15.16. Key points to remember
 
-- **Đúng bản phát hành:** Không chỉ tin tag; nối source revision → CI run → registry digest → actual container image → app version.
-- **Đúng sức khỏe:** Không chỉ tin `Up` hoặc `healthy`; kiểm tra readiness, synthetic/functional flow, metrics và dependencies.
-- **Đúng nhật ký:** Biết logs nằm ở driver/collector nào, có timestamp/correlation/instance/release, retention và quyền truy cập.
-- **Đúng khả năng phục hồi:** Có previous-known-good artifact, config/data compatibility, rollback triggers và người có quyền quyết định.
-- **Đúng trách nhiệm:** Handoff cần owner, người nhận ca, cửa sổ theo dõi, trạng thái và bằng chứng; không chỉ “deploy done”.
+- **Right release:** Never trust tags alone; trace source revision -> CI run -> registry digest -> actual container image -> app version.
+- **Right health:** Never stop at `Up` or `healthy`; validate readiness, synthetic/functional flows, metrics, and dependencies.
+- **Right logs:** Know the driver/collector path, ensure UTC timestamps, correlation, instance/release labels, retention, and access rights.
+- **Right recoverability:** Have a previous known-good artifact, config/data compatibility plan, rollback triggers, and authorized decision owners.
+- **Right accountability:** Handoff requires owners, shift recipients, watch windows, status, and evidence—never just "deploy done."
 
-**Ghi nhớ:** Sau triển khai Docker, một hệ thống chỉ thực sự được **bàn giao vận hành** khi người nhận có thể trả lời bằng bằng chứng: **phiên bản nào đang chạy trên instance nào, ứng dụng có phục vụ đúng hay không, log/metrics/traces ở đâu, và khi sai thì ai quyết định cách phục hồi nào an toàn**. Hãy lưu version theo digest và revision, quan sát health **lẫn** hành vi nghiệp vụ, gắn UTC timeline/correlation cho logs, rồi chuyển trách nhiệm kèm watch window và rollback plan. **Thành công của lệnh triển khai không thay thế thành công của ứng dụng và khả năng phục hồi.**
+**Remember:** After a Docker deployment, a system is only truly **handed over for operations** when the receiving engineer can prove with evidence **which version runs on which instance, whether the application serves business requests properly, where logs/metrics/traces live, and who authorizes which safe recovery if things go wrong**. Track versions by digest and revision, observe health **alongside** business behavior, attach UTC timelines and correlation IDs to logs, and transfer ownership with an explicit watch window and rollback plan. **A deployment command succeeding does not substitute for application success and recoverability.**

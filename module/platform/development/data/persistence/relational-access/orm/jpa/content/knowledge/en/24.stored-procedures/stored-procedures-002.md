@@ -1,11 +1,11 @@
-# Khai báo và tạo truy vấn thủ tục
+# Declaring and Creating Stored Procedure Queries
 
-> **Chủ đề:** Data Persistence Relational Access ORM JPA  
-> **Nhóm kiến thức:** Thủ tục lưu trữ
+> **Topic:** Data Persistence Relational Access ORM JPA  
+> **Knowledge Group:** Stored Procedures
 
-Trong ứng dụng Java sử dụng JPA, phần lớn thao tác truy vấn và cập nhật dữ liệu có thể được diễn đạt bằng JPQL, Criteria API hoặc các phương thức repository. Tuy nhiên, hệ thống doanh nghiệp đôi khi đã có **stored procedure (thủ tục lưu trữ)** ở cơ sở dữ liệu: quy trình điều chỉnh tồn kho, chốt sổ, tính phí, tổng hợp báo cáo hoặc tích hợp một hệ thống legacy. Khi đó, JPA cung cấp **StoredProcedureQuery** để gọi thủ tục, đăng ký tham số, thực thi và đọc kết quả.
+In a Java application using JPA, most data querying and updating operations can be expressed with JPQL, the Criteria API, or repository methods. However, enterprise systems sometimes already have **stored procedures** in the database: inventory adjustment flows, period closing, fee calculation, report aggregation, or legacy system integration. In those cases, JPA provides **StoredProcedureQuery** to invoke the procedure, register parameters, execute it, and read the results.
 
-Ví dụ một thủ tục có tên **adjust_product_stock** nhận ID sản phẩm và số lượng thay đổi:
+For example, a procedure named **adjust_product_stock** that takes a product ID and a quantity delta:
 
 ~~~java
 StoredProcedureQuery query =
@@ -22,7 +22,7 @@ query.setParameter(2, -3);
 query.execute();
 ~~~
 
-Cùng một thủ tục còn có thể được khai báo trước bằng **@NamedStoredProcedureQuery** rồi tạo truy vấn theo **tên logic**:
+The same procedure can also be declared beforehand with **@NamedStoredProcedureQuery** and then created as a query by **logical name**:
 
 ~~~java
 StoredProcedureQuery query =
@@ -35,21 +35,21 @@ query.setParameter("p_delta", -3);
 query.execute();
 ~~~
 
-Hai ví dụ có cùng ý tưởng nhưng **khác nơi định nghĩa metadata**: ví dụ đầu tạo trực tiếp và đăng ký tham số trong code; ví dụ sau dựa vào metadata khai báo bằng annotation. Bài học giải thích cả hai con đường, những kiểu tham số **IN, OUT, INOUT, REF_CURSOR**, cách lấy nhiều loại kết quả, ánh xạ entity/DTO, transaction, xử lý lỗi, sự khác biệt giữa database và cách kiểm thử.
+Both examples share the same idea but **differ in where the metadata is defined**: the first creates the query directly and registers parameters in code; the second relies on metadata declared via annotations. This lesson explains both approaches, parameter modes **IN, OUT, INOUT, REF_CURSOR**, retrieving multiple result types, entity/DTO mapping, transactions, error handling, differences across databases, and how to test them.
 
-Điều quan trọng nhất: **JPA chuẩn hóa API gọi thủ tục, không làm cho ngôn ngữ hoặc hành vi thủ tục của PostgreSQL, SQL Server, Oracle và các hệ quản trị khác trở nên giống hệt nhau.** Phần SQL bên dưới ghi rõ hệ quản trị được sử dụng để tránh nhầm cú pháp.
+Most importantly: **JPA standardizes the procedure-calling API; it does not make the procedural language or behavior of PostgreSQL, SQL Server, Oracle, and other DBMSs identical.** The SQL sections below explicitly state which DBMS is used to avoid syntax confusion.
 
-## 1. Stored procedure là gì và khi nào nên dùng?
+## 1. What is a stored procedure and when should it be used?
 
-**Stored procedure** là đơn vị chương trình được định nghĩa và lưu phía cơ sở dữ liệu, có thể được gọi bằng tên, nhận tham số, thực hiện SQL và tùy DB có thể trả tham số OUT, result set, mã trạng thái hoặc nhiều kết quả.
+A **stored procedure** is a program unit defined and stored on the database side that can be called by name, accept parameters, execute SQL, and—depending on the DB—return OUT parameters, result sets, status codes, or multiple results.
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ~~~text
 HTTP request / scheduled job
           |
           v
-Service Java (@Transactional)
+Java Service (@Transactional)
           |
           v
 EntityManager
@@ -71,63 +71,63 @@ Database procedure
     | set OUT parameters
           |
           v
-Transaction commit / rollback do ứng dụng kiểm soát
+Transaction commit / rollback controlled by the application
 ~~~
 
-Những use case có thể phù hợp:
+Appropriate use cases include:
 
-- Một nghiệp vụ cần thực hiện nhiều câu SQL có quan hệ chặt chẽ và DB đã cung cấp thủ tục ổn định.
-- Hệ thống đang tích hợp một database legacy có interface procedure được các ứng dụng khác cùng dùng.
-- Tác vụ tổng hợp hoặc biến đổi dữ liệu lớn tận dụng các khả năng SQL riêng của DBMS.
-- Quy trình được quản lý, cấp quyền và triển khai tại database với contract rõ.
-- Đội ngũ DBA đã tối ưu và kiểm soát triển khai của procedure.
+- A business operation needs to execute several tightly coupled SQL statements and the DB already provides a stable procedure.
+- The system integrates with a legacy database whose procedure interface is shared with other applications.
+- Large data aggregation or transformation tasks leverage DBMS-specific SQL capabilities.
+- Processes are governed, authorized, and deployed in the database with an explicit contract.
+- DBAs have tuned and maintain the procedure implementation.
 
-Không phải mọi cập nhật đều cần procedure. Nếu thao tác đơn giản chỉ sửa thuộc tính một entity, **find + dirty checking** có thể rõ ràng hơn. Nếu chỉ cập nhật nhiều hàng theo điều kiện, **bulk JPQL** hoặc native SQL có thể đủ. Stored procedure không tự nhanh hơn mọi JPQL, và việc lạm dụng có thể làm tăng phụ thuộc database.
+Not every update needs a procedure. If an operation simply edits an entity's attributes, **find + dirty checking** may be clearer. If it only updates multiple rows matching a condition, **bulk JPQL** or native SQL may suffice. Stored procedures are not automatically faster than every JPQL query, and overusing them can increase database coupling.
 
-### 1.1. Procedure, function, query và transaction là bốn khái niệm khác nhau
+### 1.1. Procedure, function, query, and transaction are four distinct concepts
 
-| Khái niệm | Đặc điểm |
+| Concept | Characteristics |
 |---|---|
-| JPQL SELECT | Truy vấn theo entity model và thuộc tính Java |
-| Criteria API | Xây truy vấn Java có cấu trúc |
-| Native SQL | SQL theo bảng/cột/cú pháp database |
-| Stored procedure | Chương trình ở DB gọi theo tên và tham số |
-| Database function | Hàm DB có thể trả một giá trị/bảng, cú pháp gọi phụ thuộc DB |
-| Transaction | Ranh giới commit/rollback nhiều thao tác, có thể bao gồm CALL |
+| JPQL SELECT | Query over the entity model and Java attributes |
+| Criteria API | Build structured Java queries |
+| Native SQL | SQL against database tables/columns/syntax |
+| Stored procedure | DB program invoked by name and parameters |
+| Database function | DB function that can return a value/table; call syntax depends on DB |
+| Transaction | Commit/rollback boundary for multiple operations, which may include CALL |
 
-Ví dụ PostgreSQL phân biệt **CALL procedure** và **SELECT function**. Việc database có một routine tên **calculate_total** chưa cho biết chắc nên gọi bằng StoredProcedureQuery: cần biết routine ấy là **procedure hay function**, trả dữ liệu theo cách nào, và driver/provider hỗ trợ mô hình đó ra sao.
+For example, PostgreSQL distinguishes between **CALL procedure** and **SELECT function**. Knowing that a database has a routine named **calculate_total** is not enough to be sure it should be called with `StoredProcedureQuery`: you must know whether that routine is a **procedure or a function**, how it returns data, and how the driver/provider supports that model.
 
-### 1.2. Vì sao không dùng createNativeQuery cho mọi CALL?
+### 1.2. Why not use createNativeQuery for every CALL?
 
-Một số hệ thống có thể thực thi lệnh CALL qua native SQL. Tuy nhiên **StoredProcedureQuery** được thiết kế riêng để:
-- Đăng ký chế độ tham số IN/OUT/INOUT/REF_CURSOR;
-- Bind các tham số theo vị trí hoặc tên khi được hỗ trợ;
-- Nhận output parameters;
-- Đọc result sets, update counts và nhiều kết quả theo API của JPA;
-- Gắn metadata gọi thủ tục với **@NamedStoredProcedureQuery**.
+Some systems can execute a `CALL` statement via native SQL. However, **StoredProcedureQuery** is specifically designed to:
+- Register parameter modes IN/OUT/INOUT/REF_CURSOR;
+- Bind parameters positionally or by name when supported;
+- Retrieve output parameters;
+- Read result sets, update counts, and multiple results using the JPA API;
+- Associate procedure-call metadata with **@NamedStoredProcedureQuery**.
 
-Khi thủ tục chỉ có IN và không trả kết quả, native SQL có thể trông đơn giản, nhưng khi có OUT/result sets thì API dành riêng thường giúp contract rõ hơn.
+When a procedure has only IN parameters and returns no results, native SQL can look simple, but when OUT parameters or result sets are involved, the dedicated API usually makes the contract much clearer.
 
-### 1.3. Điều kiện tiên quyết
+### 1.3. Prerequisites
 
-Để gọi thành công:
-1. Database đã có thủ tục đúng tên và schema.
-2. Application account có quyền **EXECUTE** hoặc quyền tương đương.
-3. JDBC driver và JPA provider hỗ trợ kiểu routine/tham số bạn dùng.
-4. Kiểu Java bind tương thích kiểu SQL của tham số.
-5. Transaction phù hợp với thủ tục có tác động ghi.
-6. Cách xử lý output/result set được xác định trước.
-7. Schema migration triển khai thủ tục trước khi code gọi.
+To make a successful call:
+1. The database already has the procedure with the exact name and schema.
+2. The application account has **EXECUTE** privilege or equivalent.
+3. The JDBC driver and JPA provider support the routine/parameter types you use.
+4. Bound Java types are compatible with the parameter SQL types.
+5. An appropriate transaction is active for procedures with write effects.
+6. Handling for outputs/result sets is determined in advance.
+7. Schema migrations deploy the procedure before the calling code runs.
 
-Chỉ khai báo annotation trong Java **không tạo ra stored procedure tại database**. Bạn phải triển khai SQL procedure bằng Flyway, Liquibase, script quản trị hoặc một cơ chế triển khai DB được kiểm soát.
+Simply declaring annotations in Java **does not create a stored procedure in the database**. You must deploy the SQL procedure via Flyway, Liquibase, admin scripts, or a controlled DB deployment mechanism.
 
-## 2. Mô hình dữ liệu ví dụ: điều chỉnh tồn kho
+## 2. Example data model: stock adjustment
 
-Bài học dùng một quy trình: sản phẩm có số lượng tồn kho và lịch sử điều chỉnh. Một stored procedure thay đổi số lượng và ghi audit trong **cùng transaction**.
+This lesson uses one workflow: products have stock quantities and adjustment history. A stored procedure modifies the stock quantity and writes an audit record in the **same transaction**.
 
-### 2.1. SQL cho PostgreSQL
+### 2.1. SQL for PostgreSQL
 
-SQL sau dành cho **PostgreSQL**, minh họa DDL tối giản:
+The following SQL is for **PostgreSQL**, illustrating minimal DDL:
 
 ~~~sql
 CREATE TABLE products (
@@ -150,9 +150,9 @@ INSERT INTO products (sku, name, stock_quantity)
 VALUES ('KB-001', 'Mechanical Keyboard', 20);
 ~~~
 
-**stock_quantity** không được âm. Ràng buộc CHECK ở database bảo vệ dữ liệu kể cả khi ghi bằng SQL trực tiếp hoặc từ ứng dụng khác.
+**stock_quantity** cannot be negative. The database CHECK constraint protects data even when written via direct SQL or another application.
 
-### 2.2. Entity Product
+### 2.2. The Product entity
 
 ~~~java
 package com.example.inventory;
@@ -199,13 +199,13 @@ public class Product {
 
     public Product(String sku, String name, Integer stockQuantity) {
         if (sku == null || sku.isBlank()) {
-            throw new IllegalArgumentException("SKU không hợp lệ");
+            throw new IllegalArgumentException("Invalid SKU");
         }
         if (name == null || name.isBlank()) {
-            throw new IllegalArgumentException("Tên không hợp lệ");
+            throw new IllegalArgumentException("Invalid name");
         }
         if (stockQuantity == null || stockQuantity < 0) {
-            throw new IllegalArgumentException("Tồn kho không hợp lệ");
+            throw new IllegalArgumentException("Invalid stock quantity");
         }
         this.sku = sku;
         this.name = name;
@@ -220,9 +220,9 @@ public class Product {
 }
 ~~~
 
-Class có **@NamedStoredProcedureQuery** để dùng trong phần 5. Annotation mô tả thủ tục và tham số; bản thân entity **không phải thủ tục** và không chứa logic SQL của thủ tục.
+The class includes **@NamedStoredProcedureQuery** for use in section 5. The annotation describes the procedure and parameters; the entity itself **is not a procedure** and does not contain the procedure's SQL logic.
 
-### 2.3. Stored procedure thực hiện cập nhật và ghi lịch sử
+### 2.3. Stored procedure performing update and audit logging
 
 PostgreSQL PL/pgSQL:
 
@@ -259,27 +259,27 @@ END;
 $$;
 ~~~
 
-Trong ví dụ này:
-- **p_product_id** và **p_delta** là hai tham số IN.
-- UPDATE chỉ thành công khi sản phẩm tồn tại và tồn kho không trở thành số âm.
-- Sau UPDATE, procedure ghi một dòng lịch sử.
-- Nếu điều kiện không thỏa, procedure ném exception; caller phải xử lý transaction.
-- Cột **version** được tăng bởi SQL nhằm thể hiện rằng **thay đổi dữ liệu bằng thủ tục nằm ngoài dirty checking thông thường của JPA**.
+In this example:
+- **p_product_id** and **p_delta** are two IN parameters.
+- The UPDATE only succeeds when the product exists and stock does not become negative.
+- After the UPDATE, the procedure inserts an audit row.
+- If conditions are not met, the procedure raises an exception; the caller must handle the transaction.
+- The **version** column is incremented by SQL to demonstrate that **data modifications made by a procedure sit outside JPA's normal dirty checking**.
 
-Đoạn SQL không gọi COMMIT hoặc ROLLBACK bên trong procedure. Một JPA service có transaction bao quanh sẽ kiểm soát ranh giới commit/rollback.
+The SQL does not invoke COMMIT or ROLLBACK inside the procedure. A JPA service with an enclosing transaction controls commit/rollback boundaries.
 
-### 2.4. Vì sao cần xét @Version khi procedure cập nhật entity?
+### 2.4. Why consider @Version when a procedure updates an entity?
 
-JPA dùng @Version để phát hiện xung đột khi update managed entity. Khi stored procedure cập nhật trực tiếp bảng:
-- Provider **không tự biết** từng thay đổi do procedure gây ra.
-- Managed Product đã được load trước đó có thể giữ **stockQuantity/version cũ** trong RAM.
-- Nếu procedure không cập nhật version, một số thay đổi ngoài ORM có thể không được optimistic locking phát hiện như mong muốn.
+JPA uses `@Version` to detect conflicts when updating a managed entity. When a stored procedure updates a table directly:
+- The provider **does not automatically know** about every change made by the procedure.
+- A previously loaded managed `Product` may hold **stale stockQuantity/version in RAM**.
+- If the procedure does not update `version`, some external writes outside the ORM may not be detected by optimistic locking as expected.
 
-Ở SQL ví dụ, procedure tăng version bằng tay. Điều này cần được áp dụng nhất quán với tất cả đường ghi ngoài ORM. Nếu version do provider/DB có quy ước phức tạp, phải thiết kế procedure tương thích; không cứ thêm **version + 1** vào mọi schema mà chưa xét kiểu/version strategy.
+In the SQL example, the procedure increments `version` manually. This must be applied consistently across all write paths outside the ORM. If the version used by the provider/DB follows a more complex convention, design the procedure to be compatible; do not blindly add **version + 1** to every schema without checking the version type/strategy.
 
-## 3. API trung tâm: StoredProcedureQuery
+## 3. Core API: StoredProcedureQuery
 
-Interface **jakarta.persistence.StoredProcedureQuery** là cách JPA biểu diễn một lời gọi stored procedure. Luồng điển hình:
+The **jakarta.persistence.StoredProcedureQuery** interface is how JPA represents a stored procedure call. Typical flow:
 
 ~~~text
 EntityManager
@@ -289,37 +289,37 @@ EntityManager
     |       +-- registerStoredProcedureParameter(...)
     |       +-- setParameter(...)
     |       +-- execute()
-    |       +-- getOutputParameterValue(...) nếu có OUT
-    |       +-- getResultList()/getUpdateCount() nếu có kết quả
+    |       +-- getOutputParameterValue(...) if OUT exists
+    |       +-- getResultList()/getUpdateCount() if results exist
     |
     +-- createNamedStoredProcedureQuery("LogicalName")
             |
-            +-- dùng metadata từ @NamedStoredProcedureQuery
+            +-- uses metadata from @NamedStoredProcedureQuery
             +-- setParameter(...)
             +-- execute()
 ~~~
 
-### 3.1. Tạo query trực tiếp
+### 3.1. Creating a query directly
 
 ~~~java
 StoredProcedureQuery query =
     em.createStoredProcedureQuery("adjust_product_stock");
 ~~~
 
-Chuỗi truyền vào là tên procedure mà provider/driver sẽ dùng để gọi trong database. Nếu routine được đặt trong schema riêng, có thể cần tên đủ schema như **inventory.adjust_product_stock**, tùy cấu hình schema resolution.
+The string passed in is the procedure name the provider/driver will use to call it in the database. If the routine resides in a separate schema, a schema-qualified name such as **inventory.adjust_product_stock** may be required depending on schema resolution configuration.
 
-### 3.2. Tạo query từ khai báo có tên
+### 3.2. Creating a query from a named declaration
 
 ~~~java
 StoredProcedureQuery query =
     em.createNamedStoredProcedureQuery("Product.adjustStock");
 ~~~
 
-Chuỗi **Product.adjustStock** là tên logic trong metadata JPA, **không phải** tên procedure ở database. Metadata phải được provider nhận diện lúc khởi tạo persistence unit.
+The string **Product.adjustStock** is a logical name in JPA metadata, **not** the procedure name in the database. The metadata must be recognized by the provider when initializing the persistence unit.
 
-### 3.3. Đăng ký tham số
+### 3.3. Registering parameters
 
-Với query trực tiếp, khi procedure cần tham số, ta đăng ký:
+With a direct query, when the procedure takes parameters, we register them:
 
 ~~~java
 query.registerStoredProcedureParameter(
@@ -329,46 +329,46 @@ query.registerStoredProcedureParameter(
     2, Integer.class, ParameterMode.IN);
 ~~~
 
-Mỗi đăng ký mô tả:
-- **Vị trí** hoặc **tên** tham số;
-- **Kiểu Java**;
-- **Chế độ tham số**.
+Each registration describes:
+- The parameter **position** or **name**;
+- The **Java type**;
+- The **parameter mode**.
 
-Vị trí thường bắt đầu từ **1** theo API positional registration của stored procedure.
+Positions typically start from **1** according to the stored procedure positional registration API.
 
-### 3.4. Bind giá trị
+### 3.4. Binding values
 
 ~~~java
 query.setParameter(1, productId);
 query.setParameter(2, quantityDelta);
 ~~~
 
-Với tham số IN và INOUT, cần cung cấp giá trị khi thủ tục yêu cầu. Đừng bind tham số OUT như tham số IN thông thường chỉ để “có giá trị”.
+For IN and INOUT parameters, values must be provided when required by the procedure. Do not bind an OUT parameter like a regular IN parameter just to "give it a value."
 
-### 3.5. Thực thi
+### 3.5. Execution
 
 ~~~java
 boolean firstResultIsResultSet = query.execute();
 ~~~
 
-Giá trị boolean là tín hiệu về **loại kết quả đầu tiên** theo API:
-- **true**: kết quả đầu tiên là result set;
-- **false**: kết quả đầu tiên không phải result set (có thể là update count hoặc không có kết quả).
+The boolean value signals the **type of the first result** per the API:
+- **true**: the first result is a result set;
+- **false**: the first result is not a result set (it may be an update count or there may be no result).
 
-**false không đồng nghĩa lời gọi thất bại**. Một thủ tục chỉ UPDATE và ghi audit có thể execute thành công nhưng không trả result set.
+**false does not mean the call failed**. A procedure that only performs an UPDATE and writes an audit record can execute successfully without returning a result set.
 
-### 3.6. StoredProcedureQuery không phải TypedQuery<Product> mặc định
+### 3.6. StoredProcedureQuery is not a TypedQuery<Product> by default
 
-Một lời gọi chỉ cập nhật dữ liệu không cần một Product result. Nếu procedure trả result set, ta cần khai báo cách ánh xạ:
-- Entity class;
-- SQL result set mapping;
-- Hoặc xử lý dạng scalar/Object[]/các result shape mà provider cung cấp.
+A call that only updates data does not need a `Product` result. If the procedure returns a result set, we must declare how to map it:
+- An entity class;
+- A SQL result set mapping;
+- Or handling scalar/`Object[]`/other result shapes supplied by the provider.
 
-Không ép mọi StoredProcedureQuery thành Product list chỉ vì tên procedure chứa Product.
+Do not force every `StoredProcedureQuery` into a `Product` list just because the procedure name contains `Product`.
 
-## 4. Tạo trực tiếp với tham số theo vị trí
+## 4. Direct creation with positional parameters
 
-Ví dụ service Java cho PostgreSQL procedure ở phần 2:
+Java service example for the PostgreSQL procedure in section 2:
 
 ~~~java
 package com.example.inventory;
@@ -401,9 +401,9 @@ public class InventoryProcedureDao {
 }
 ~~~
 
-Cách này thường dễ dùng khi procedure chỉ có vài tham số và bạn không muốn tạo metadata named query. Tuy nhiên nếu procedure được gọi ở nhiều nơi, việc đăng ký lặp lại có thể gây sai lệch khi signature thay đổi.
+This approach is convenient when a procedure has only a few parameters and you do not want to create named query metadata. However, if the procedure is called in multiple places, repeating parameter registration can cause drift when the signature changes.
 
-### 4.1. Vị trí phải khớp signature
+### 4.1. Positions must match the signature
 
 Procedure:
 
@@ -414,22 +414,22 @@ adjust_product_stock(
 )
 ~~~
 
-thì:
-- Vị trí 1 → product ID;
-- Vị trí 2 → delta.
+then:
+- Position 1 → product ID;
+- Position 2 → delta.
 
-Nếu vô tình đảo:
+If accidentally swapped:
 
 ~~~java
 query.setParameter(1, (long) delta);
 query.setParameter(2, productId);
 ~~~
 
-có thể lỗi type hoặc gọi sai giá trị; nếu DB chấp nhận ép kiểu, bug càng khó phát hiện. Dùng named registration có thể làm call site dễ đọc hơn, nhưng **khả năng bind theo tên phụ thuộc provider, driver và database**.
+this may cause a type error or pass swapped values; if the DB accepts an implicit cast, the bug becomes even harder to spot. Using named registration can make call sites more readable, but **name-binding capability depends on the provider, driver, and database**.
 
-### 4.2. Đăng ký theo tên
+### 4.2. Registering by name
 
-Khi provider hỗ trợ named stored procedure parameters:
+When the provider supports named stored procedure parameters:
 
 ~~~java
 StoredProcedureQuery query =
@@ -446,43 +446,43 @@ query.setParameter("p_delta", -3);
 query.execute();
 ~~~
 
-Tên ở đây phải phù hợp interface procedure và cách provider/driver hỗ trợ tên SQL routine parameters. **Không mặc định mọi JDBC driver hỗ trợ parameter names**, nhất là với các dialect có quy tắc khác về chữ hoa/thường hoặc metadata.
+The names here must match the procedure interface and how the provider/driver resolves SQL routine parameter names. **Do not assume every JDBC driver supports parameter names**, especially across dialects with different casing or metadata rules.
 
-### 4.3. Không trộn hai cách bind tùy tiện
+### 4.3. Do not mix the two binding styles arbitrarily
 
-Một query đã đăng ký parameters theo vị trí thì nên bind theo vị trí; một query đăng ký theo tên thì bind theo tên. Việc trộn positional/named registration có thể gây lỗi và làm code khó bảo trì. Chọn một chiến lược cho mỗi procedure call, trừ khi provider có tài liệu rõ ràng hỗ trợ một trường hợp đặc biệt.
+A query that registers parameters positionally should bind positionally; a query registered by name should bind by name. Mixing positional and named registration can cause errors and hurt maintainability. Pick one strategy per procedure call unless the provider explicitly documents support for a special case.
 
-### 4.4. Không nối trực tiếp dữ liệu vào tên procedure
+### 4.4. Do not concatenate external input into the procedure name
 
-Sai về mô hình bảo mật:
+Insecure pattern:
 
 ~~~java
 String procedure = request.getProcedureName();
 em.createStoredProcedureQuery(procedure);
 ~~~
 
-**Tên procedure là một phần cấu trúc lời gọi, không phải dữ liệu bind bằng setParameter.** Không cho client chọn arbitrary procedure name. Dùng whitelist tên procedure do server kiểm soát và kiểm tra quyền thực hiện nghiệp vụ.
+**The procedure name is part of the call structure, not data bound via setParameter.** Never let clients pick an arbitrary procedure name. Use a server-controlled whitelist of procedure names and verify business authorization.
 
-### 4.5. Kiểu Java phải tương thích kiểu SQL
+### 4.5. Java types must be compatible with SQL types
 
-| Tham số SQL minh họa | Java thường dùng | Ghi chú |
+| Illustrative SQL parameter | Common Java type | Notes |
 |---|---|---|
-| BIGINT | Long.class | Không tự chọn Integer cho ID lớn |
-| INTEGER | Integer.class | Số nguyên phù hợp |
-| VARCHAR | String.class | Length/encoding theo DB |
-| NUMERIC/DECIMAL | BigDecimal.class | Tiền tệ/giá trị decimal |
-| BOOLEAN | Boolean.class | Khả năng DB/JDBC hỗ trợ |
-| DATE | LocalDate.class hoặc kiểu phù hợp | Phụ thuộc provider/phiên bản |
-| TIMESTAMP | LocalDateTime/Instant hoặc kiểu phù hợp | Timezone/precision quan trọng |
-| CURSOR | void.class/REF_CURSOR theo API/provider | Rất phụ thuộc DB |
+| BIGINT | Long.class | Do not pick Integer for large IDs |
+| INTEGER | Integer.class | Matching integer size |
+| VARCHAR | String.class | Length/encoding per DB |
+| NUMERIC/DECIMAL | BigDecimal.class | Monetary/decimal values |
+| BOOLEAN | Boolean.class | Depending on DB/JDBC support |
+| DATE | LocalDate.class or compatible type | Depends on provider/version |
+| TIMESTAMP | LocalDateTime/Instant or compatible type | Timezone/precision matter |
+| CURSOR | void.class/REF_CURSOR per API/provider | Highly DB-dependent |
 
-Không dựa vào auto-conversion kiểu số một cách mù quáng: nếu procedure nhận DECIMAL nhưng code đăng ký Double, có thể mất precision hoặc bị driver từ chối.
+Do not blindly rely on numeric auto-conversion: if the procedure expects DECIMAL and code registers `Double`, precision can be lost or the driver may reject it.
 
-## 5. Khai báo @NamedStoredProcedureQuery
+## 5. Declaring @NamedStoredProcedureQuery
 
-Khi thủ tục được dùng thường xuyên và signature tương đối ổn định, **@NamedStoredProcedureQuery** cho phép mô tả tên logic, tên database procedure và danh sách tham số tại metadata JPA.
+When a procedure is used frequently and its signature is relatively stable, **@NamedStoredProcedureQuery** allows describing its logical name, database procedure name, and parameter list in JPA metadata.
 
-Ví dụ trên Product đã khai báo:
+Example already declared on `Product`:
 
 ~~~java
 @NamedStoredProcedureQuery(
@@ -503,20 +503,20 @@ Ví dụ trên Product đã khai báo:
 )
 ~~~
 
-### 5.1. Phân biệt name và procedureName
+### 5.1. Distinguishing name and procedureName
 
-| Thuộc tính annotation | Ý nghĩa |
+| Annotation attribute | Meaning |
 |---|---|
-| name = "Product.adjustStock" | Tên logic tra cứu trong JPA persistence unit |
-| procedureName = "adjust_product_stock" | Tên procedure thật ở database |
-| parameters | Metadata parameter modes, names và Java types |
-| resultClasses | Các lớp dùng để ánh xạ result sets phù hợp |
-| resultSetMappings | Tên các @SqlResultSetMapping cho result sets phù hợp |
-| hints | Provider/JPA query hints khi được hỗ trợ |
+| name = "Product.adjustStock" | Logical lookup name in the JPA persistence unit |
+| procedureName = "adjust_product_stock" | Actual procedure name in the database |
+| parameters | Metadata for parameter modes, names, and Java types |
+| resultClasses | Classes used to map matching result sets |
+| resultSetMappings | Names of `@SqlResultSetMapping` definitions for matching result sets |
+| hints | Provider/JPA query hints when supported |
 
-**Tên logic không tự phải trùng tên database routine**. Prefix theo entity/module giúp giảm khả năng trùng tên giữa nhiều stored procedure queries.
+**The logical name does not have to match the database routine name.** Prefixing by entity/module helps reduce name collisions across multiple stored procedure queries.
 
-### 5.2. Gọi named procedure
+### 5.2. Calling a named procedure
 
 ~~~java
 public void adjustStock(
@@ -535,17 +535,17 @@ public void adjustStock(
 }
 ~~~
 
-Nhờ metadata ở annotation, caller **không phải đăng ký lại** các tham số đã được định nghĩa. Việc đăng ký lại không cần thiết có thể gây xung đột với provider.
+Thanks to the annotation metadata, the caller **does not have to re-register** already defined parameters. Unnecessary re-registration can conflict with the provider.
 
-### 5.3. Annotation nên đặt ở đâu?
+### 5.3. Where should the annotation be placed?
 
-Named stored procedure query là **metadata của persistence unit**, thường được đặt trên một entity class (hoặc vị trí metadata JPA phù hợp). Không nhất thiết thủ tục phải luôn trả chính entity được annotation. Ví dụ metadata đặt trên Product có thể mô tả một routine báo cáo trả DTO/scalar nếu mapping tương ứng được khai báo.
+A named stored procedure query is **persistence-unit metadata**, typically placed on an entity class (or an appropriate JPA metadata location). The procedure does not always have to return the annotated entity itself. For example, metadata placed on `Product` can describe a reporting routine returning a DTO/scalar if the corresponding mapping is declared.
 
-Đừng nhầm “procedure của Product” trong tên logic với việc JPA tạo một method SQL trong Product class.
+Do not confuse "Product's procedure" in the logical name with JPA generating an SQL method inside the `Product` class.
 
-### 5.4. Khai báo nhiều named procedures
+### 5.4. Declaring multiple named procedures
 
-Khi cần nhiều thủ tục trên cùng entity:
+When multiple procedures are needed on the same entity:
 
 ~~~java
 @NamedStoredProcedureQueries({
@@ -579,31 +579,31 @@ Khi cần nhiều thủ tục trên cùng entity:
 })
 ~~~
 
-Đoạn trên minh họa cấu trúc metadata; **archive_old_products** phải tồn tại thật nếu muốn gọi. Với Java/JPA hiện đại, annotation repeatable có thể cho phép viết nhiều @NamedStoredProcedureQuery trực tiếp, tùy API/phiên bản.
+The snippet above illustrates metadata structure; **archive_old_products** must actually exist if called. In modern Java/JPA, repeatable annotations may allow writing multiple `@NamedStoredProcedureQuery` annotations directly, depending on API/version.
 
-### 5.5. Đổi signature procedure cần đồng bộ
+### 5.5. Procedure signature changes must stay synchronized
 
-Nếu database thêm tham số bắt buộc:
-- Cập nhật migration SQL procedure;
-- Cập nhật @StoredProcedureParameter;
-- Cập nhật những caller setParameter;
-- Cập nhật integration tests;
-- Xem tương thích ngược với ứng dụng đang triển khai phiên bản cũ.
+If the database adds a required parameter:
+- Update the SQL procedure migration;
+- Update `@StoredProcedureParameter`;
+- Update callers calling `setParameter`;
+- Update integration tests;
+- Check backward compatibility with older deployed application versions.
 
-Trong môi trường có rolling deployment, đổi procedure contract có thể gây downtime nếu phiên bản Java cũ và mới cùng chạy. Có thể cần procedure mới có tên versioned hoặc cơ chế backward-compatible.
+In rolling-deployment environments, changing a procedure contract can cause downtime while old and new Java versions run side by side. You may need a new versioned procedure name or a backward-compatible wrapper.
 
-## 6. Các kiểu ParameterMode
+## 6. ParameterMode types
 
-JPA định nghĩa những chế độ chính trong **jakarta.persistence.ParameterMode**:
+JPA defines the main modes in **jakarta.persistence.ParameterMode**:
 
-| Chế độ | Ý nghĩa | Ứng dụng cung cấp input? | Có đọc output? |
+| Mode | Meaning | Application provides input? | Read output? |
 |---|---|---|---|
-| IN | Tham số đầu vào | Có | Không |
-| OUT | Tham số đầu ra | Không theo ý nghĩa thông thường | Có |
-| INOUT | Vừa vào vừa ra | Có | Có |
-| REF_CURSOR | Cursor trả tập kết quả | Theo contract DB | Đọc result set/cursor theo provider |
+| IN | Input parameter | Yes | No |
+| OUT | Output parameter | Not in the usual sense | Yes |
+| INOUT | Input and output | Yes | Yes |
+| REF_CURSOR | Cursor returning a result set | Per DB contract | Read result set/cursor per provider |
 
-Không nhầm OUT với việc result set trả nhiều rows. **Một OUT parameter** có thể chỉ là số, chuỗi hay trạng thái; **một result set** là bảng kết quả nhiều dòng/cột.
+Do not confuse OUT with a result set returning multiple rows. **An OUT parameter** might just be a number, string, or status; **a result set** is a table of multiple rows/columns.
 
 ### 6.1. IN
 
@@ -614,7 +614,7 @@ query.registerStoredProcedureParameter(
 query.setParameter(1, productId);
 ~~~
 
-Một parameter IN chỉ cung cấp dữ liệu cho procedure; nó không có output mới sau execute theo contract.
+An `IN` parameter only supplies data to the procedure; it produces no new output after `execute` per the contract.
 
 ### 6.2. OUT
 
@@ -623,13 +623,13 @@ query.registerStoredProcedureParameter(
     2, Long.class, ParameterMode.OUT);
 ~~~
 
-Sau execute, có thể dùng:
+After `execute`, you can use:
 
 ~~~java
 Object value = query.getOutputParameterValue(2);
 ~~~
 
-Kết quả phải được ép kiểu hoặc yêu cầu kiểu phù hợp với registration và provider. Ví dụ chi tiết ở phần 7.
+The result must be cast or checked for a type matching the registration and provider. Detailed example in section 7.
 
 ### 6.3. INOUT
 
@@ -645,11 +645,11 @@ Integer updatedValue =
     (Integer) query.getOutputParameterValue(2);
 ~~~
 
-INOUT nhận giá trị ban đầu từ Java và có thể trả giá trị mới sau khi procedure hoàn thành. Không có nghĩa Java Integer object sẽ được thay đổi tại chỗ: Integer immutable, giá trị mới phải được **đọc lại từ output**.
+`INOUT` accepts an initial value from Java and can return a new value after the procedure finishes. This does not mean the Java `Integer` object is mutated in place: `Integer` is immutable, so the new value must be **read back from the output**.
 
 ### 6.4. REF_CURSOR
 
-REF_CURSOR dành cho routine có kết quả kiểu cursor theo database/JDBC contract. Không phải mọi DB đều dùng REF_CURSOR giống nhau; một procedure trả SELECT result set trực tiếp có thể không cần REF_CURSOR.
+`REF_CURSOR` is for routines with a cursor-type result per the database/JDBC contract. Not every DB uses `REF_CURSOR` the same way; a procedure returning a direct `SELECT` result set may not need `REF_CURSOR`.
 
 ~~~java
 StoredProcedureQuery query =
@@ -659,23 +659,23 @@ query.registerStoredProcedureParameter(
     1, void.class, ParameterMode.REF_CURSOR);
 ~~~
 
-Đây chỉ là **hình dạng API minh họa**. Việc đăng ký vị trí nào, kiểu Java nào, execute, lấy cursor bằng getResultList hay getOutputParameterValue, cũng như requirement transaction có thể khác giữa Oracle/PostgreSQL và provider. Không copy đoạn đăng ký cursor này vào production mà chưa đối chiếu routine signature, JDBC driver và tài liệu provider.
+This is only an **illustrative API shape**. Which position, which Java type to register, how to execute, whether to fetch the cursor with `getResultList` or `getOutputParameterValue`, and transaction requirements can differ between Oracle/PostgreSQL and providers. Do not copy this cursor registration into production without checking the routine signature, JDBC driver, and provider documentation.
 
-### 6.5. NULL ở tham số IN
+### 6.5. NULL in IN parameters
 
-Tham số nullable không phải lúc nào cũng được truyền đồng nhất. Một số database procedure có default parameters; JPA/provider có thể có quy tắc riêng về **không bind tham số** so với **bind explicit NULL**.
+Nullable parameters are not always passed uniformly. Some database procedures have default parameters; JPA/providers may have specific rules for **leaving a parameter unbound** versus **binding explicit NULL**.
 
-Hai hành vi có thể khác:
-1. Bỏ tham số để DB dùng default.
-2. Gửi tham số NULL thực sự.
+Two behaviors can differ:
+1. Omitting the parameter so the DB uses the default.
+2. Actually sending a NULL parameter.
 
-Với procedure có default argument và caller tùy chọn, cần định nghĩa contract rõ và thử trên DB/provider; đừng mặc định **setParameter(name, null)** luôn tương đương “không gửi tham số”.
+For procedures with default arguments and optional callers, define a clear contract and test on the target DB/provider; do not assume **setParameter(name, null)** is always equivalent to "not sending the parameter."
 
-## 7. Ví dụ OUT parameter với SQL Server
+## 7. OUT parameter example with SQL Server
 
-Để tránh nhầm cú pháp giữa các database, phần này dùng **Microsoft SQL Server**, không dùng SQL PostgreSQL ở phần 2.
+To avoid confusing syntax across databases, this section uses **Microsoft SQL Server**, not the PostgreSQL SQL from section 2.
 
-Giả sử cần đếm Product có tồn kho ít nhất một ngưỡng. SQL Server procedure:
+Suppose we need to count Products with stock at or above a threshold. SQL Server procedure:
 
 ~~~sql
 CREATE OR ALTER PROCEDURE dbo.count_products_above_stock
@@ -691,9 +691,9 @@ BEGIN
 END;
 ~~~
 
-SQL Server **@product_count BIGINT OUTPUT** là tham số OUT; nó **không phải result set** vì giá trị được gán cho output variable.
+SQL Server's **@product_count BIGINT OUTPUT** is an OUT parameter; it **is not a result set** because the value is assigned to an output variable.
 
-### 7.1. Đăng ký và gọi
+### 7.1. Registration and invocation
 
 ~~~java
 StoredProcedureQuery query =
@@ -714,47 +714,47 @@ Long count =
     (Long) query.getOutputParameterValue(2);
 ~~~
 
-Ví dụ giả định driver/provider hỗ trợ procedure OUT theo vị trí và trả Long tương ứng BIGINT. Đừng ép count thành Integer chỉ vì dataset hiện có ít Product.
+The example assumes the driver/provider supports positional procedure OUT parameters and returns `Long` matching `BIGINT`. Do not cast `count` to `Integer` just because the current dataset has few Products.
 
-### 7.2. Đọc OUT sau execute
+### 7.2. Reading OUT after execute
 
-Không gọi:
+Do not call:
 
 ~~~java
 query.getOutputParameterValue(2);
 ~~~
 
-trước khi thực thi procedure rồi mong dữ liệu đã có. Cần execute hoặc một thao tác lấy kết quả khiến provider thực thi call trước.
+before executing the procedure and expect the data to be there. You must execute or perform a result-fetching operation that triggers the provider to execute the call first.
 
-Nếu procedure đồng thời trả nhiều result sets/update counts, các yêu cầu đọc OUT có thể cần **tiêu thụ các kết quả trước** theo provider/JPA semantics. Để portable hơn, quy trình thường là:
-1. Thực thi;
-2. Tiêu thụ các result sets/update counts cần thiết;
-3. Đọc OUT;
-4. Kết thúc transaction/context theo yêu cầu.
+If the procedure also returns multiple result sets/update counts, requirements for reading OUT may require **consuming the results first** per provider/JPA semantics. To be more portable, the usual sequence is:
+1. Execute;
+2. Consume any necessary result sets/update counts;
+3. Read OUT;
+4. Finish the transaction/context as required.
 
-### 7.3. OUT NULL khác OUT = 0
+### 7.3. OUT NULL differs from OUT = 0
 
-Nếu routine thống kê có thể trả NULL, kết quả Java là null. Không tự unbox:
+If a statistical routine can return NULL, the Java result is `null`. Do not auto-unbox:
 
 ~~~java
 long count = (Long) query.getOutputParameterValue(2);
 ~~~
 
-nếu output có thể null; unboxing sẽ ném NullPointerException. Với COUNT_BIG trong ví dụ, procedure đã gán số đếm và thường trả 0 khi không có Product, nhưng các procedure nghiệp vụ khác có thể chủ động trả NULL để biểu diễn trạng thái không xác định.
+if the output can be null; unboxing will throw `NullPointerException`. With `COUNT_BIG` in the example, the procedure assigns a count and normally returns 0 when no Products match, but other business procedures can intentionally return NULL to represent an indeterminate state.
 
-### 7.4. OUT nhiều tham số
+### 7.4. Multiple OUT parameters
 
-Một procedure có thể trả:
+A procedure can return:
 - numberOfRows;
 - totalAmount;
 - statusCode;
 - statusMessage.
 
-Mỗi output cần đăng ký đúng type/mode và đọc theo index/name được hỗ trợ. Tuy nhiên đừng biến output statusCode thành cơ chế thay thế transaction rollback nếu procedure đã làm các thay đổi không nhất quán. Phải xác định trường hợp nào báo lỗi bằng OUT và trường hợp nào thực sự ném SQL exception.
+Each output must be registered with the right type/mode and read by supported index/name. However, do not turn an output `statusCode` into a replacement for transaction rollback if the procedure has already made inconsistent changes. You must determine which cases report errors via OUT and which actually raise an SQL exception.
 
-## 8. INOUT parameter: giá trị vào và giá trị mới
+## 8. INOUT parameter: input value and new value
 
-Ví dụ logic một procedure điều chỉnh hệ số:
+Logic example of a factor-adjusting procedure:
 
 ~~~text
 Procedure apply_bonus(
@@ -763,10 +763,10 @@ Procedure apply_bonus(
 )
 
 Input bonus_points = 100
-Database áp logic và trả bonus_points = 125
+Database applies logic and returns bonus_points = 125
 ~~~
 
-Client Java:
+Java client:
 
 ~~~java
 StoredProcedureQuery query =
@@ -787,25 +787,25 @@ Integer finalPoints =
     (Integer) query.getOutputParameterValue(2);
 ~~~
 
-Đây là minh họa **signature giả định**, không phải DDL triển khai cụ thể cho PostgreSQL/SQL Server. Khi dùng thật, bạn phải khai báo routine ở DB tương ứng và chọn cú pháp tham số INOUT của DB đó.
+This illustrates a **hypothetical signature**, not concrete DDL for PostgreSQL/SQL Server. When using it for real, you must declare the routine in the target DB and choose that DB's INOUT parameter syntax.
 
-### 8.1. Tránh nhầm INOUT với state của object Java
+### 8.1. Avoid confusing INOUT with Java object state
 
-Gọi setParameter(2, initial) không làm biến **initial** trong Java trở thành tham chiếu mutable tới DB. Output là một giá trị mới phải nhận qua getOutputParameterValue.
+Calling `setParameter(2, initial)` does not make the Java variable **initial** a mutable reference into the DB. Output is a new value that must be retrieved via `getOutputParameterValue`.
 
-### 8.2. Khi nào INOUT hợp lý?
+### 8.2. When does INOUT make sense?
 
-Phù hợp khi database routine contract đã có biến vào-ra như:
-- Balance trước/sau;
-- Sequence/counter theo domain;
-- State tính lại dựa trên input;
-- Dữ liệu tích lũy.
+Suitable when a database routine contract already has an input-output variable such as:
+- Before/after balance;
+- Domain sequence/counter;
+- State recalculated from input;
+- Accumulated data.
 
-Nếu chỉ cần đọc một tập kết quả nhiều row, output scalar không phải giải pháp thay result set. Dùng đúng kiểu return theo contract.
+If you simply need to read a multi-row result set, scalar outputs are not a substitute for a result set. Use the return type matching the contract.
 
-## 9. Trả result set và ánh xạ entity
+## 9. Returning a result set and mapping entities
 
-Một procedure có thể thực thi SELECT và trả rows. Với SQL Server, ví dụ procedure sau trả toàn bộ cột cần để ánh xạ Product entity:
+A procedure can execute a SELECT and return rows. In SQL Server, the following example procedure returns all columns needed to map the `Product` entity:
 
 ~~~sql
 CREATE OR ALTER PROCEDURE dbo.list_products_by_stock
@@ -826,9 +826,9 @@ BEGIN
 END;
 ~~~
 
-**Lưu ý:** đoạn này dành cho schema SQL Server có các cột tương đương, không phải DDL PostgreSQL bắt buộc. Product entity minh họa ở phần 2 có các field đó.
+**Note:** this snippet targets a SQL Server schema with matching columns, not mandatory PostgreSQL DDL. The `Product` entity shown in section 2 has those fields.
 
-### 9.1. Tạo query với result class
+### 9.1. Creating a query with a result class
 
 ~~~java
 StoredProcedureQuery query =
@@ -847,26 +847,26 @@ List<Product> products =
     query.getResultList();
 ~~~
 
-Trong một số provider, **getResultList()** sẽ thực thi stored procedure nếu chưa execute; để điều khiển nhiều kết quả rõ ràng, có thể gọi execute và xử lý result set đầu tiên theo API.
+In some providers, **getResultList()** will execute the stored procedure if it has not executed yet; to control multiple results explicitly, you can call `execute` and process the first result set per the API.
 
-Result class Product yêu cầu result set có các cột cần cho mapping entity, bao gồm ID và những state được provider cần. Một SELECT chỉ trả **sku, name** không đủ để map thành Product entity đầy đủ.
+Result class `Product` requires the result set to have the columns needed for entity mapping, including ID and state required by the provider. A SELECT returning only **sku, name** is not enough to map into a full `Product` entity.
 
-### 9.2. Entity nhận từ result set có thể managed
+### 9.2. Entities returned from a result set can be managed
 
-Khi provider ánh xạ result set thành Product entities theo JPA, chúng có thể trở thành managed trong persistence context và dùng identity map. Điều này khác **DTO projection** chỉ tạo Java objects thường.
+When the provider maps a result set into `Product` entities per JPA, they can become managed in the persistence context and use the identity map. This differs from a **DTO projection**, which only creates plain Java objects.
 
-Tuy nhiên không vì procedure có kết quả Product mà kết luận:
-- Mọi association đã được eager-fetch;
-- Object luôn managed sau khi EntityManager đã đóng;
-- Stored procedure chỉ đọc, không có side effects.
+However, do not conclude just because a procedure returns `Product` that:
+- Every association has been eager-fetched;
+- Objects remain managed after the `EntityManager` closes;
+- The stored procedure is read-only with no side effects.
 
-Cần xét transaction, mapping và vòng đời context.
+Consider the transaction, mapping, and context lifecycle.
 
-### 9.3. Đừng dùng SELECT * với entity result mapping một cách tùy tiện
+### 9.3. Do not use SELECT * arbitrarily with entity result mapping
 
-Provider có thể cần các alias/column names tương thích entity mapping. Nếu procedure trả cột tên khác, thiếu khóa chính, join ra nhiều cột cùng tên hoặc type khác, ánh xạ có thể lỗi.
+The provider may require aliases/column names compatible with the entity mapping. If the procedure returns different column names, omits the primary key, joins multiple columns with the same name, or has differing types, mapping can fail.
 
-Chọn cột tường minh và aliases phù hợp là cách làm dễ bảo trì hơn:
+Selecting columns explicitly with appropriate aliases is more maintainable:
 
 ~~~sql
 SELECT
@@ -879,22 +879,22 @@ FROM dbo.products p
 ...
 ~~~
 
-Khi entity thêm thuộc tính persistent mới, procedure result set dùng để map Product cũng có thể cần thay đổi. Đây là một lý do read-only report nên dùng DTO mapping nếu không cần managed entity.
+When an entity adds a new persistent property, the procedure result set used to map `Product` may also need updating. This is one reason read-only reports should use DTO mapping if managed entities are not needed.
 
-### 9.4. Không nên sửa entity từ result set nếu procedure đang kiểm soát cùng dữ liệu theo cách riêng
+### 9.4. Do not modify entities from a result set if the procedure controls the same data independently
 
-Nếu procedure vừa update Product vừa trả Product rows, còn EntityManager đã có Product managed từ trước, identity map và state in-memory có thể dẫn đến dữ liệu chưa được refresh như caller mong đợi. Cần xác định rõ:
-- Procedure chỉ đọc hay có ghi?
-- Có Product instance đang managed trước CALL không?
-- Có cần flush trước CALL và refresh/clear sau CALL không?
+If a procedure both updates `Product` and returns `Product` rows while the `EntityManager` already holds a managed `Product` from earlier, the identity map and in-memory state can result in data not being refreshed as the caller expects. Clarify:
+- Is the procedure read-only or does it write?
+- Is there an already-managed `Product` instance before CALL?
+- Do you need to flush before CALL and refresh/clear after CALL?
 
-Phần transaction và stale state phía sau sẽ xử lý cụ thể.
+The transaction and stale-state sections below cover this specifically.
 
-## 10. Ánh xạ result set thành DTO bằng @SqlResultSetMapping
+## 10. Mapping a result set to a DTO with @SqlResultSetMapping
 
-Trong một report, procedure có thể trả chỉ vài cột. Thay vì cố map thành Product entity, ta có thể khai báo **@SqlResultSetMapping** với **@ConstructorResult**.
+In a report, a procedure may return only a few columns. Instead of forcing a mapping to the `Product` entity, we can declare **@SqlResultSetMapping** with **@ConstructorResult**.
 
-Ví dụ DTO class:
+Example DTO class:
 
 ~~~java
 package com.example.inventory.dto;
@@ -919,7 +919,7 @@ public class ProductStockRow {
 }
 ~~~
 
-Định nghĩa mapping trên một entity metadata class:
+Define the mapping on an entity metadata class:
 
 ~~~java
 @SqlResultSetMapping(
@@ -938,9 +938,9 @@ public class ProductStockRow {
 )
 ~~~
 
-Các ColumnResult tương ứng tên/alias mà SQL procedure SELECT trả về. Constructor có **đúng ba tham số theo thứ tự** String, String, Integer.
+The `ColumnResult` entries correspond to the names/aliases returned by the SQL procedure's SELECT. The constructor has **exactly three parameters in order**: `String`, `String`, `Integer`.
 
-### 10.1. SQL Server procedure trả cột cho DTO
+### 10.1. SQL Server procedure returning columns for the DTO
 
 ~~~sql
 CREATE OR ALTER PROCEDURE dbo.list_product_stock_rows
@@ -959,7 +959,7 @@ BEGIN
 END;
 ~~~
 
-### 10.2. Tạo query sử dụng mapping name
+### 10.2. Creating a query using the mapping name
 
 ~~~java
 StoredProcedureQuery query =
@@ -977,13 +977,13 @@ query.setParameter(1, 5);
 List<ProductStockRow> rows = query.getResultList();
 ~~~
 
-Lưu ý overload:
-- **createStoredProcedureQuery(String procedureName, Class<?>... resultClasses)** nhận các class kết quả;
-- **createStoredProcedureQuery(String procedureName, String... resultSetMappings)** nhận **tên mapping**, không phải tên DTO class.
+Note the overloads:
+- **createStoredProcedureQuery(String procedureName, Class<?>... resultClasses)** takes result classes;
+- **createStoredProcedureQuery(String procedureName, String... resultSetMappings)** takes **mapping names**, not DTO class names.
 
-Mapping phải được provider nhận diện trong persistence unit. Không dùng một tên tự nghĩ rồi mong provider tự tìm thấy DTO.
+The mapping must be recognized by the provider within the persistence unit. Do not invent a name and expect the provider to discover the DTO automatically.
 
-### 10.3. Khai báo named procedure với resultSetMappings
+### 10.3. Declaring a named procedure with resultSetMappings
 
 ~~~java
 @NamedStoredProcedureQuery(
@@ -1002,7 +1002,7 @@ Mapping phải được provider nhận diện trong persistence unit. Không d�
 )
 ~~~
 
-Gọi:
+Invocation:
 
 ~~~java
 StoredProcedureQuery query =
@@ -1016,64 +1016,64 @@ List<ProductStockRow> rows =
     query.getResultList();
 ~~~
 
-Như với các ví dụ trước, khả năng bind **named SQL Server parameters** phụ thuộc provider/driver; nếu không hỗ trợ, dùng registration positional trong trực tiếp call hoặc cấu hình theo provider.
+As in earlier examples, the ability to bind **named SQL Server parameters** depends on the provider/driver; if unsupported, use positional registration in a direct call or configure per provider.
 
-### 10.4. DTO khác entity mapping
+### 10.4. DTOs differ from entity mapping
 
-**ProductStockRow** là đối tượng dữ liệu, không có persistence identity/dirty checking. Thay stockQuantity trong DTO (nếu mutable) **không cập nhật bảng products**.
+**ProductStockRow** is a data object without persistence identity or dirty checking. Changing `stockQuantity` in the DTO (if mutable) **does not update the products table**.
 
-DTO mapping phù hợp cho:
-- Báo cáo;
-- API read model;
-- Procedure trả vài trường không đủ ánh xạ entity;
-- Dashboard;
-- Tích hợp với schema legacy.
+DTO mapping fits:
+- Reports;
+- API read models;
+- Procedures returning a few fields insufficient for entity mapping;
+- Dashboards;
+- Integrating with legacy schemas.
 
-### 10.5. ConstructorResult và phiên bản Java
+### 10.5. ConstructorResult and Java versions
 
-Một Java record cũng có canonical constructor, và nhiều provider hiện đại có thể hỗ trợ constructor projection cho record. Nhưng khi ưu tiên khả năng tương thích rộng, một **public class với public constructor** như ví dụ là lựa chọn dễ hiểu. Bất kể class hay record, types của result columns và constructor phải khớp.
+A Java `record` also has a canonical constructor, and many modern providers support constructor projection to records. However, when broad compatibility is prioritized, a **public class with a public constructor** as shown is an easy-to-understand choice. Regardless of class or record, the types of result columns and constructor parameters must match.
 
 ### 10.6. Multiple result mappings
 
-Một stored procedure có thể trả nhiều result sets. JPA cho phép khai báo nhiều resultClasses/resultSetMappings theo khả năng API, nhưng **thứ tự result sets và cách provider áp mapping cần tuân theo contract cụ thể**. Nếu procedure trả shape thay đổi theo điều kiện, việc map có thể trở nên rất khó bảo trì; đôi khi nên tách thành hai thủ tục với các result set shapes ổn định.
+A stored procedure can return multiple result sets. JPA allows declaring multiple `resultClasses`/`resultSetMappings` according to API capabilities, but **the order of result sets and how the provider applies mappings must follow a specific contract**. If a procedure returns shapes that change conditionally, mapping can become very hard to maintain; sometimes it is better to split it into two procedures with stable result set shapes.
 
-## 11. Một procedure có nhiều result sets và update counts
+## 11. A procedure with multiple result sets and update counts
 
-Không phải thủ tục nào cũng chỉ có một SELECT. Một routine có thể:
-1. UPDATE bảng;
-2. INSERT bản ghi audit;
-3. SELECT danh sách bị ảnh hưởng;
-4. SELECT tổng hợp trạng thái.
+Not every procedure has just one SELECT. A routine might:
+1. UPDATE a table;
+2. INSERT an audit record;
+3. SELECT the affected list;
+4. SELECT a status summary.
 
-Tùy DB/driver, caller có thể nhận:
-- Một hoặc nhiều result sets;
+Depending on DB/driver, the caller can receive:
+- One or more result sets;
 - Update counts;
 - Output parameters;
-- Hoặc kết hợp các loại.
+- Or a combination of types.
 
-### 11.1. execute() trả boolean để nhận diện kết quả đầu tiên
+### 11.1. execute() returns a boolean to identify the first result
 
 ~~~java
 boolean isResultSet = query.execute();
 ~~~
 
-Nếu true, kết quả đầu tiên được trình bày như một result set và có thể đọc:
+If `true`, the first result is presented as a result set and can be read:
 
 ~~~java
 List<?> firstRows = query.getResultList();
 ~~~
 
-Nếu false, có thể xem update count:
+If `false`, you can inspect the update count:
 
 ~~~java
 int updated = query.getUpdateCount();
 ~~~
 
-**getUpdateCount()** có thể trả -1 khi kết quả hiện tại không phải update count hoặc không còn update count theo API. Một số JDBC drivers có cơ chế ẩn update counts (ví dụ SQL Server SET NOCOUNT ON), nên không được dùng một update count chung như số bản ghi nghiệp vụ chắc chắn đã được cập nhật nếu procedure không cam kết điều ấy.
+**getUpdateCount()** can return `-1` when the current result is not an update count or there are no more update counts per the API. Some JDBC drivers have mechanisms that suppress update counts (e.g., SQL Server `SET NOCOUNT ON`), so do not treat a generic update count as the guaranteed business count of updated records if the procedure does not promise that.
 
-### 11.2. hasMoreResults() chuyển sang kết quả tiếp theo
+### 11.2. hasMoreResults() advances to the next result
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ~~~text
 execute()
@@ -1091,9 +1091,9 @@ execute()
                                 +-- no more results
 ~~~
 
-Trong thực tế, **hasMoreResults() trả true nếu kết quả tiếp theo là result set**, không đơn giản có nghĩa "còn bất kỳ loại kết quả nào". Vì vậy khi false, cần kiểm tra getUpdateCount() để phân biệt một update count tiếp theo với hết kết quả.
+In practice, **hasMoreResults() returns true if the next result is a result set**, not simply meaning "any kind of result remains." So when it is `false`, check `getUpdateCount()` to distinguish a subsequent update count from the end of results.
 
-### 11.3. Mẫu vòng lặp xử lý các kết quả
+### 11.3. Loop pattern for processing results
 
 ~~~java
 boolean resultSet = query.execute();
@@ -1116,38 +1116,38 @@ while (true) {
 }
 ~~~
 
-Đây là một khung minh họa. **handleRows** và **handleUpdateCount** là các phương thức của ứng dụng cần định nghĩa, không phải API JPA. Với một số driver/provider, stored procedure và result set lifecycle cần xử lý riêng; nên kiểm thử theo DB mục tiêu, nhất là nếu OUT/ref cursor cùng xuất hiện.
+This is an illustrative skeleton. **handleRows** and **handleUpdateCount** are application methods that need to be defined, not JPA APIs. With some drivers/providers, stored procedure and result set lifecycles require special handling; test against the target DB, especially when OUT/ref cursors also appear.
 
-### 11.4. Không dùng getSingleResult tùy tiện
+### 11.4. Do not use getSingleResult arbitrarily
 
-Nếu procedure có thể trả nhiều hàng hoặc không có hàng:
-- **getResultList()** phù hợp cho danh sách;
-- **getSingleResult()** chỉ phù hợp khi thực sự kỳ vọng đúng một hàng.
+If a procedure can return multiple rows or zero rows:
+- **getResultList()** is suitable for lists;
+- **getSingleResult()** is only appropriate when exactly one row is genuinely expected.
 
-Không mặc định “procedure trả output scalar” sẽ khiến getSingleResult trả scalar ấy. **OUT parameter phải được đọc bằng getOutputParameterValue**, không phải đọc result set trừ khi procedure thực sự SELECT ra giá trị đó.
+Do not assume "the procedure returns a scalar output" will make `getSingleResult` return that scalar. **An OUT parameter must be read with `getOutputParameterValue`**, not from a result set unless the procedure actually SELECTs that value.
 
-### 11.5. Hạn chế phụ thuộc nhiều loại kết quả
+### 11.5. Minimize reliance on multiple result types
 
-Routine trả nhiều result sets/update counts/OUT có thể khó dùng portable hơn procedure:
-- Một loại OUT scalar;
-- Hoặc một result set có schema cố định;
-- Hoặc không có result và chỉ thực hiện side effect.
+Routines returning multiple result sets/update counts/OUT parameters can be harder to use portably than procedures with:
+- A single scalar OUT;
+- Or one result set with a fixed schema;
+- Or no results and only side effects.
 
-Khi có quyền thiết kế interface mới, hãy ưu tiên contract đơn giản, versioned và có tài liệu rõ. Nếu tích hợp legacy nhiều results, xây adapter riêng tại DAO/repository layer và integration test đầy đủ.
+When you have control over designing a new interface, prefer simple, versioned, and well-documented contracts. If integrating legacy multi-result procedures, build a dedicated adapter in the DAO/repository layer with thorough integration tests.
 
-## 12. REF_CURSOR và sự khác biệt giữa các database
+## 12. REF_CURSOR and differences across databases
 
-Một số database hỗ trợ thủ tục hoặc function trả cursor. Cursor có thể được biểu diễn bằng parameter mode **REF_CURSOR** trong JPA, nhưng support cụ thể không đồng nhất.
+Some databases support procedures or functions returning cursors. Cursors can be represented using the **REF_CURSOR** parameter mode in JPA, though specific support is not uniform.
 
-### 12.1. Không đánh đồng cursor với SELECT result set
+### 12.1. Do not equate a cursor with a SELECT result set
 
-- Với SQL Server, procedure có thể trả một result set trực tiếp qua SELECT.
-- Với Oracle, stored procedure có thể trả một SYS_REFCURSOR qua OUT parameter.
-- Với PostgreSQL, procedure/function/cursor có quy tắc riêng, và JDBC driver có thể yêu cầu transaction hoặc những điều kiện đặc biệt khi fetch.
+- In SQL Server, a procedure can return a result set directly via SELECT.
+- In Oracle, a stored procedure can return a `SYS_REFCURSOR` via an OUT parameter.
+- In PostgreSQL, procedures/functions/cursors have their own rules, and the JDBC driver may require a transaction or specific conditions when fetching.
 
-Không dùng REF_CURSOR chỉ vì procedure trả nhiều hàng: hãy xác định **interface database routine**.
+Do not use `REF_CURSOR` just because a procedure returns multiple rows: identify the **database routine interface**.
 
-### 12.2. Hình dạng JPA cơ bản
+### 12.2. Basic JPA shape
 
 ~~~java
 StoredProcedureQuery query =
@@ -1157,39 +1157,39 @@ query.registerStoredProcedureParameter(
     1, void.class, ParameterMode.REF_CURSOR
 );
 
-// Tiếp tục theo contract provider:
-// execute, getResultList hoặc getOutputParameterValue.
+// Continue per provider contract:
+// execute, getResultList, or getOutputParameterValue.
 ~~~
 
-Ví dụ là **mẫu API**, không phải lời gọi có thể chạy trên mọi DB. Một Oracle routine có cursor OUT parameter, một PostgreSQL function returning refcursor và một SQL Server SELECT result set cần các cách gọi khác nhau.
+This example is an **API pattern**, not a call that runs on every DB. An Oracle routine with a cursor OUT parameter, a PostgreSQL function returning `refcursor`, and a SQL Server SELECT result set require different calling approaches.
 
-### 12.3. Kiểm tra transaction và việc đóng cursor
+### 12.3. Check transactions and cursor closing
 
-Cursor có thể yêu cầu transaction còn mở để fetch dữ liệu. Nếu trả iterator/cursor ra ngoài transaction Spring rồi mới duyệt, có thể gặp lỗi tài nguyên đã đóng hoặc lazy retrieval không còn hợp lệ.
+A cursor may require the transaction to remain open to fetch data. If you return an iterator/cursor outside a Spring transaction and iterate later, you can hit closed-resource errors or invalid lazy retrieval.
 
-Tổ chức service:
-- Mở transaction/EntityManager phù hợp;
-- Thực thi procedure;
-- Đọc toàn bộ những row cần dùng hoặc stream theo lifecycle provider có kiểm soát;
-- Đóng tài nguyên đúng cách;
-- Trả DTO đã hoàn thành thay vì expose cursor thô ra controller.
+Service organization:
+- Open an appropriate transaction/`EntityManager`;
+- Execute the procedure;
+- Read all needed rows or stream under a controlled provider lifecycle;
+- Close resources properly;
+- Return completed DTOs rather than exposing raw cursors to controllers.
 
-### 12.4. Vì sao REF_CURSOR kém portable?
+### 12.4. Why is REF_CURSOR less portable?
 
-Các DB khác nhau về:
-- Cách khai báo cursor parameter;
-- Vị trí parameter và kiểu return;
-- Cú pháp SQL procedure vs function;
-- Yêu cầu transaction;
+DBs differ in:
+- How cursor parameters are declared;
+- Parameter positions and return types;
+- SQL procedure vs function syntax;
+- Transaction requirements;
 - JDBC metadata;
-- Cách provider chuyển cursor thành List/ResultSet;
-- Fetch size và lifetime.
+- How providers convert cursors into List/ResultSet;
+- Fetch size and lifetime.
 
-Với một ứng dụng muốn hỗ trợ nhiều RDBMS, cần một abstraction riêng cho report và các implementation phù hợp với từng DB, thay vì kỳ vọng một registration REF_CURSOR chạy y hệt mọi nơi.
+For an application aiming to support multiple RDBMSs, build a dedicated reporting abstraction with DB-specific implementations rather than expecting a single `REF_CURSOR` registration to behave identically everywhere.
 
-## 13. Transaction: stored procedure là một phần của đơn vị công việc
+## 13. Transactions: a stored procedure is part of a unit of work
 
-Một procedure UPDATE thường phải được gọi trong transaction phù hợp. Ví dụ Spring:
+An UPDATE procedure must normally be invoked inside an appropriate transaction. Spring example:
 
 ~~~java
 @Service
@@ -1201,7 +1201,7 @@ public class InventoryService {
     public void adjustStock(long productId, int delta) {
         if (delta == 0) {
             throw new IllegalArgumentException(
-                "delta không được bằng 0");
+                "delta must not be 0");
         }
 
         StoredProcedureQuery query =
@@ -1215,14 +1215,14 @@ public class InventoryService {
 }
 ~~~
 
-Cần import:
+Required imports:
 - **org.springframework.stereotype.Service**;
 - **org.springframework.transaction.annotation.Transactional**;
-- **jakarta.persistence.PersistenceContext** và EntityManager.
+- **jakarta.persistence.PersistenceContext** and `EntityManager`.
 
-Với transaction được Spring quản lý, method không tự gọi **em.getTransaction().begin()** hoặc commit nếu EntityManager gắn với transaction hiện tại. Spring xử lý boundary khi advice thực sự được áp dụng.
+With Spring-managed transactions, the method does not call **em.getTransaction().begin()** or commit when the `EntityManager` is bound to the current transaction. Spring handles the boundary when advice is actually applied.
 
-### 13.1. Procedure thành công chưa có nghĩa transaction commit
+### 13.1. Procedure success does not mean transaction commit
 
 ~~~text
 @Transactional service
@@ -1231,59 +1231,59 @@ Với transaction được Spring quản lý, method không tự gọi **em.getT
     |        UPDATE products
     |        INSERT stock_adjustments
     |
-    |-- Java xử lý thêm nghiệp vụ
+    |-- Java runs additional business logic
     |
-    +-- commit thành công → dữ liệu được xác nhận
-         hoặc
-        rollback → các thay đổi trong transaction bị hủy
+    +-- commit succeeds → data is persisted
+         or
+        rollback → changes in the transaction are discarded
 ~~~
 
-Nếu CALL chạy SQL thành công nhưng sau đó một validation khác làm transaction rollback, database không giữ các thay đổi chưa commit của transaction ấy.
+If CALL runs SQL successfully but a subsequent validation causes the transaction to roll back, the database does not retain uncommitted changes from that transaction.
 
-### 13.2. Không tự COMMIT trong procedure khi muốn JPA quản lý transaction
+### 13.2. Do not self-COMMIT inside a procedure when JPA manages the transaction
 
-Một số hệ quản trị cho phép transaction control bên trong một số loại procedure trong điều kiện cụ thể, nhưng việc này **không tương thích tùy ý với mọi JDBC/JPA transaction**. Với PostgreSQL chẳng hạn, transaction control bên trong procedure chịu những ràng buộc khi CALL nằm trong transaction block.
+Some DBMSs allow transaction control inside certain procedure types under specific conditions, but this **is not arbitrarily compatible with every JDBC/JPA transaction**. In PostgreSQL, for instance, transaction control inside a procedure is restricted when `CALL` runs inside a transaction block.
 
-Nếu ứng dụng mong muốn một @Transactional service atomic, procedure nên tôn trọng transaction hiện tại và không tự kết thúc nó. Điều kiện này phải được thỏa thuận giữa người viết DB procedure và service Java.
+If the application expects an atomic `@Transactional` service, the procedure should respect the current transaction and not terminate it itself. This condition must be agreed upon between the DB procedure author and the Java service.
 
-### 13.3. Lỗi procedure và rollback
+### 13.3. Procedure errors and rollback
 
-Ví dụ procedure điều chỉnh tồn kho ném exception nếu stock không đủ. Java thường nhận lỗi đã được JDBC/provider bọc lại, có thể là:
+For example, the stock-adjustment procedure raises an exception if stock is insufficient. Java typically receives an error wrapped by JDBC/the provider, which may be:
 - **PersistenceException**;
-- **RollbackException** tại commit;
-- Spring **DataAccessException** hoặc wrapper khác;
-- SQL exception vendor-specific được bọc bên trong.
+- **RollbackException** at commit;
+- Spring **DataAccessException** or another wrapper;
+- Vendor-specific SQL exception wrapped inside.
 
-Không bắt mọi lỗi rồi tiếp tục dùng transaction đã thất bại. Sau SQL error, transaction có thể bị đánh dấu rollback-only hoặc ở trạng thái không thể tiếp tục theo DB. Xử lý ở service boundary, rollback và trả lỗi nghiệp vụ thích hợp.
+Do not catch every error and keep using the failed transaction. After an SQL error, the transaction may be marked rollback-only or be in a state where the DB cannot continue. Handle it at the service boundary, roll back, and return an appropriate business error.
 
-### 13.4. Ràng buộc database vẫn rất quan trọng
+### 13.4. Database constraints remain vital
 
-Ngay cả khi service validate delta, database vẫn cần:
-- CHECK stock_quantity >= 0;
-- FK của stock_adjustments.product_id;
-- UNIQUE cho SKU;
-- Quyền EXECUTE procedure;
-- Transaction và locking thích hợp.
+Even if the service validates `delta`, the database still needs:
+- `CHECK stock_quantity >= 0`;
+- FK on `stock_adjustments.product_id`;
+- `UNIQUE` on SKU;
+- `EXECUTE` privilege on the procedure;
+- Appropriate transactions and locking.
 
-Các constraint bảo vệ khi nhiều app cùng gọi procedure hoặc có native SQL trực tiếp. Không dựa duy nhất vào Java validation để giữ toàn vẹn dữ liệu.
+Constraints protect data when multiple apps call the procedure or direct native SQL runs. Do not rely solely on Java validation to preserve data integrity.
 
 ### 13.5. @Transactional self-invocation
 
-Trong mô hình Spring proxy thông dụng, method @Transactional có thể không được advice nếu được gọi từ một method khác trên **chính cùng instance**. Vì vậy:
+In the standard Spring proxy model, a `@Transactional` method may not be advised when called from another method on the **same instance**. Therefore:
 
 ~~~java
 public void runJob() {
-    adjustStock(42L, -3); // Có thể là self-invocation.
+    adjustStock(42L, -3); // May be self-invocation.
 }
 ~~~
 
-không phải bằng chứng transaction annotation của adjustStock đã được áp dụng. Đảm bảo lời gọi đi qua Spring proxy, dùng bean riêng hoặc TransactionTemplate khi phù hợp.
+is not proof that `adjustStock`'s transaction annotation was applied. Ensure the call goes through a Spring proxy, use a separate bean, or use `TransactionTemplate` when appropriate.
 
-## 14. Đồng bộ persistence context khi procedure thay đổi dữ liệu
+## 14. Synchronizing the persistence context when a procedure modifies data
 
-Một điểm rất quan trọng của stored procedure: SQL bên trong procedure có thể **bỏ qua cơ chế dirty checking** của JPA đối với các managed entities đã tồn tại.
+A crucial point about stored procedures: SQL inside a procedure can **bypass JPA's dirty checking** for existing managed entities.
 
-### 14.1. Object managed có thể stale
+### 14.1. Managed objects can become stale
 
 ~~~java
 Product product = em.find(Product.class, productId);
@@ -1297,35 +1297,35 @@ query.setParameter("p_product_id", productId);
 query.setParameter("p_delta", -3);
 query.execute();
 
-// Procedure có thể đã ghi stock_quantity = 17 vào DB.
-// product.getStockQuantity() không tự chắc chắn thành 17.
+// Procedure may have written stock_quantity = 17 to the DB.
+// product.getStockQuantity() is not guaranteed to become 17 automatically.
 ~~~
 
-JPA không tự đọc lại mọi entity bị procedure tác động. Nếu vẫn dùng Product managed đã load trước CALL, object trong RAM có thể giữ 20 và version cũ.
+JPA does not automatically re-read every entity affected by a procedure. If you keep using the managed `Product` loaded before CALL, the object in RAM may still hold 20 and the old version.
 
-### 14.2. Flush trước procedure nếu có pending changes liên quan
+### 14.2. Flush before a procedure if there are relevant pending changes
 
-Giả sử code đã sửa Product managed nhưng chưa flush, sau đó procedure cũng UPDATE chính Product:
+Suppose code modified a managed `Product` without flushing yet, and then a procedure also UPDATEs that `Product`:
 
 ~~~java
 Product managed = em.find(Product.class, id);
-// managed đã được sửa qua domain method nào đó.
+// managed has been modified via some domain method.
 
-em.flush(); // Ghi các pending changes của context trước CALL.
+em.flush(); // Write pending context changes before CALL.
 
 callProcedure(id, -3);
 ~~~
 
-**em.flush() tác động cả persistence context**, không chỉ Product hiện tại. Nó giúp DB nhìn thấy những thay đổi pending trong cùng transaction trước khi procedure chạy, nhưng cũng có thể phát SQL/constraint của entities khác.
+**em.flush() affects the entire persistence context**, not just the current `Product`. It makes pending changes in the same transaction visible to the DB before the procedure runs, though it can also trigger SQL/constraints for other entities.
 
-Nếu không flush, một lần flush muộn của JPA có thể ghi trạng thái cũ đè lên thay đổi của procedure, hoặc gây optimistic lock conflict. Tùy provider/flush mode, một query có thể gây auto-flush, nhưng không nên dựa vào thứ tự tự động khi correctness phụ thuộc thứ tự rõ.
+Without flushing, a late JPA flush could overwrite the procedure's changes with old state or cause an optimistic lock conflict. Depending on provider/flush mode, a query may trigger an auto-flush, but do not rely on automatic ordering when correctness depends on explicit order.
 
-### 14.3. Refresh sau procedure nếu cần cùng managed instance
+### 14.3. Refresh after a procedure if the same managed instance is needed
 
 ~~~java
 Product product = em.find(Product.class, id);
 
-// Chỉ minh họa thứ tự API trong transaction phù hợp.
+// Illustrates API order within an appropriate transaction.
 em.flush();
 callProcedure(id, -3);
 
@@ -1335,9 +1335,9 @@ Integer updated = product.getStockQuantity();
 Long updatedVersion = product.getVersion();
 ~~~
 
-**em.refresh(product)** yêu cầu nạp lại state từ DB vào managed instance, phù hợp khi cần tiếp tục sử dụng đúng reference Product trong context hiện tại. Trước refresh phải cân nhắc pending modifications: refresh có thể thay thế state chưa flush của entity. Vì vậy sắp xếp thứ tự quan trọng.
+**em.refresh(product)** asks to reload state from the DB into the managed instance, suitable when you need to continue using that exact `Product` reference in the current context. Before refreshing, account for pending modifications: refresh can replace unflushed entity state. Ordering therefore matters.
 
-### 14.4. Clear rồi find nếu muốn context mới
+### 14.4. Clear then find if a fresh context is desired
 
 ~~~java
 em.flush();
@@ -1348,41 +1348,41 @@ em.clear();
 Product reloaded = em.find(Product.class, id);
 ~~~
 
-Sau clear:
-- Mọi entity managed trong context đều detached;
-- Reference Product cũ không còn được dirty checking;
-- find nạp managed instance cho context sau clear.
+After `clear`:
+- All managed entities in the context are detached;
+- Old `Product` references are no longer dirty-checked;
+- `find` loads a managed instance for the post-clear context.
 
-Đừng đặt clear trong helper dùng chung mà không hiểu tác động tới những entities khác đang managed trong cùng transaction.
+Do not put `clear` inside a shared helper without understanding its impact on other managed entities in the same transaction.
 
-### 14.5. Procedure cập nhật nhiều bảng
+### 14.5. Procedures updating multiple tables
 
-Một routine chốt sổ có thể thay đổi Order, OrderLine, Account và LedgerEntry. Không thể chỉ refresh một Product rồi coi toàn context đã nhất quán. Chọn:
-- Refresh có chủ đích các managed entities cần dùng;
-- Clear context trước khi đọc lại;
-- Hoặc tổ chức procedure call ở một boundary riêng với data flow DTO/IDs rõ ràng.
+A period-closing routine can alter `Order`, `OrderLine`, `Account`, and `LedgerEntry`. You cannot just refresh one `Product` and assume the entire context is consistent. Choose to:
+- Deliberately refresh the managed entities you need;
+- Clear the context before re-reading;
+- Or isolate the procedure call at a separate boundary with clear DTO/ID data flow.
 
-Không sử dụng đối tượng Java cũ sau CALL như nguồn sự thật tuyệt đối về dữ liệu vừa thay đổi.
+Do not treat old Java objects after CALL as the absolute source of truth for newly changed data.
 
-### 14.6. Optimistic locking khi ghi trực tiếp từ procedure
+### 14.6. Optimistic locking with direct procedure writes
 
-Trong ví dụ SQL, procedure tăng **version** thủ công. Nếu JPA còn Product managed với version trước CALL và sau đó cố UPDATE, optimistic locking có thể phát hiện version mismatch.
+In the SQL example, the procedure increments **version** manually. If JPA holds a managed `Product` with the pre-CALL version and later tries to UPDATE it, optimistic locking can detect the version mismatch.
 
-Nhưng nếu procedure khác không cập nhật version, application có thể mất cơ chế phát hiện xung đột expected. Cần xác định contract rõ cho các đường ghi:
-- ORM update;
+However, if another procedure does not update `version`, the application can lose expected conflict detection. Define an explicit contract across all write paths:
+- ORM updates;
 - Bulk JPQL;
 - Native SQL;
-- Stored procedure;
-- Trigger;
-- Các ứng dụng khác dùng cùng DB.
+- Stored procedures;
+- Triggers;
+- Other applications sharing the same DB.
 
-Không có một annotation Java nào tự làm cho mọi external SQL update tuân theo version policy.
+No Java annotation automatically makes every external SQL update follow the version policy.
 
 ## 15. Spring Data JPA @Procedure
 
-Spring Data JPA có annotation **@Procedure** để gọi stored procedure thông qua repository method. Đây là tính năng Spring Data, không phải phương thức của EntityManager JPA chuẩn.
+Spring Data JPA provides the **@Procedure** annotation to call stored procedures through repository methods. This is a Spring Data feature, not a standard JPA `EntityManager` method.
 
-Ví dụ:
+Example:
 
 ~~~java
 public interface ProductRepository
@@ -1396,12 +1396,12 @@ public interface ProductRepository
 }
 ~~~
 
-Các import minh họa:
+Illustrative imports:
 - **org.springframework.data.jpa.repository.JpaRepository**;
 - **org.springframework.data.jpa.repository.query.Procedure**;
 - **org.springframework.data.repository.query.Param**.
 
-### 15.1. Gọi repository trong service transaction
+### 15.1. Calling the repository inside a service transaction
 
 ~~~java
 @Service
@@ -1419,31 +1419,31 @@ public class InventoryService {
 }
 ~~~
 
-Lời gọi procedure vẫn chạy trong transaction phù hợp. Cần xử lý stale managed entities nếu service trước đó đã load Product rồi tiếp tục dùng sau CALL.
+The procedure call still runs inside an appropriate transaction. Handle stale managed entities if the service loaded `Product` earlier and keeps using it after CALL.
 
-### 15.2. procedureName và name của @Procedure
+### 15.2. procedureName vs name in @Procedure
 
-Trong Spring Data JPA, các cách khai báo có ý nghĩa khác nhau:
+In Spring Data JPA, the declaration styles have different meanings:
 
 ~~~java
 @Procedure(procedureName = "adjust_product_stock")
 ~~~
 
-thường chỉ **tên procedure database**, còn:
+typically specifies the **database procedure name**, whereas:
 
 ~~~java
 @Procedure(name = "Product.adjustStock")
 ~~~
 
-thường tham chiếu **tên logical NamedStoredProcedureQuery** đã khai báo trong metadata JPA.
+typically references the **logical NamedStoredProcedureQuery name** declared in JPA metadata.
 
-Cần kiểm tra phiên bản Spring Data JPA đang dùng và tên attribute annotation tương ứng, không đánh đồng cả hai với tên method Java.
+Check the Spring Data JPA version you are using and its corresponding annotation attribute names; do not equate either with the Java method name.
 
-### 15.3. OUT parameter qua repository
+### 15.3. OUT parameters via repository
 
-Với procedure có một OUT parameter, Spring Data JPA có thể ánh xạ nó thành return value của repository method theo configuration phù hợp. Với nhiều OUT parameters, một số mẫu hỗ trợ trả Map theo named stored procedure metadata; chi tiết phụ thuộc API/version.
+For a procedure with a single OUT parameter, Spring Data JPA can map it to the repository method's return value under appropriate configuration. With multiple OUT parameters, some patterns support returning a `Map` based on named stored procedure metadata; details depend on API/version.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~java
 @Procedure(procedureName = "count_products_above_stock")
@@ -1452,74 +1452,74 @@ Long countProductsAboveStock(
 );
 ~~~
 
-Ví dụ này **chỉ minh họa contract một OUT**; để chạy được, database signature và Spring Data mapping của OUT phải được khai báo phù hợp. Không suy từ signature Java rằng một procedure không có OUT nhưng SELECT result set sẽ tự trả Long.
+This example **only illustrates a single-OUT contract**; to run, the database signature and Spring Data OUT mapping must be configured properly. Do not infer from the Java signature that a procedure with no OUT that selects a result set will automatically return `Long`.
 
-### 15.4. Khi nào dùng repository, khi nào dùng EntityManager?
+### 15.4. When to use a repository vs EntityManager?
 
-| Trường hợp | Lựa chọn thường hợp lý |
+| Case | Usually sensible choice |
 |---|---|
-| Procedure đơn giản, vài tham số, 1 OUT | Spring Data @Procedure có thể ngắn gọn |
-| Cần dùng JPA chuẩn không phụ thuộc Spring | EntityManager StoredProcedureQuery |
-| Cần resultSets và mappings phức tạp | EntityManager/custom repository |
-| Cần nhiều kết quả/update counts | Adapter StoredProcedureQuery chuyên biệt |
-| Tích hợp legacy nhiều database dialect | Interface + implementation theo DB |
-| Cần query/hợp đồng kiểm thử rõ | Dedicated DAO/service thay vì controller gọi thẳng |
+| Simple procedure, few parameters, 1 OUT | Spring Data `@Procedure` can be concise |
+| Need standard JPA without Spring dependency | `EntityManager` `StoredProcedureQuery` |
+| Need complex resultSets and mappings | `EntityManager`/custom repository |
+| Need multiple results/update counts | Dedicated `StoredProcedureQuery` adapter |
+| Legacy integration across multiple dialects | Interface + per-DB implementations |
+| Need clear contract and testability | Dedicated DAO/service rather than direct controller calls |
 
-**@Procedure không làm những khác biệt của database biến mất.** SQL Server/Oracle/PostgreSQL vẫn có quy tắc riêng về procedure outputs và cursor.
+**@Procedure does not make database differences disappear.** SQL Server, Oracle, and PostgreSQL still have their own rules for procedure outputs and cursors.
 
-## 16. Database portability và procedure/function
+## 16. Database portability and procedures/functions
 
-Các mẫu SQL ở những phần trên dùng hai DB để minh họa rằng **không thể dùng chung một DDL procedure cho mọi hệ quản trị**.
+The SQL examples above use two DBs to illustrate that **you cannot share a single procedure DDL across all DBMSs**.
 
 ### 16.1. PostgreSQL
 
-- Hỗ trợ **CREATE PROCEDURE** và **CALL**.
-- **CREATE FUNCTION** có mô hình return khác; function thường được gọi qua SELECT hoặc cơ chế JDBC/provider tương ứng.
-- REF_CURSOR và transaction có quy tắc riêng.
-- Thủ tục có transaction-control statements chịu ràng buộc về cách CALL và transaction context.
-- Tên schema, identifier casing và OUT/INOUT semantics có thể khác các DB khác.
+- Supports **CREATE PROCEDURE** and **CALL**.
+- **CREATE FUNCTION** has a different return model; functions are typically called via `SELECT` or the corresponding JDBC/provider mechanism.
+- `REF_CURSOR` and transactions have specific rules.
+- Procedures containing transaction-control statements have restrictions on how `CALL` is invoked inside a transaction block.
+- Schema names, identifier casing, and OUT/INOUT semantics can differ from other DBs.
 
 ### 16.2. SQL Server
 
-- Thường dùng **CREATE OR ALTER PROCEDURE**, các tham số **@name**;
-- OUT tham số được khai báo với **OUTPUT**;
-- SELECT trong procedure có thể trả result set;
-- **SET NOCOUNT ON** ảnh hưởng cách update count messages được trình bày;
-- JDBC driver có quy tắc riêng về stored procedure call và output retrieval.
+- Typically uses **CREATE OR ALTER PROCEDURE** and **@name** parameters;
+- OUT parameters are declared with **OUTPUT**;
+- `SELECT` inside a procedure can return a result set;
+- **SET NOCOUNT ON** affects how update count messages are presented;
+- The JDBC driver has specific rules for stored procedure calls and output retrieval.
 
 ### 16.3. Oracle
 
-- Thường có stored procedures trong schema/packages;
-- Có tham số IN, OUT, IN OUT;
-- Có thể sử dụng SYS_REFCURSOR;
-- Tên package.procedure và cách gọi có thể cần driver/provider configuration riêng;
-- NUMBER/DATE/TIMESTAMP và JDBC Java types cần xác định rõ.
+- Often organizes stored procedures in schemas/packages;
+- Has `IN`, `OUT`, `IN OUT` parameters;
+- Can use `SYS_REFCURSOR`;
+- `package.procedure` names and invocation syntax may need dedicated driver/provider configuration;
+- `NUMBER`/`DATE`/`TIMESTAMP` and JDBC Java types must be clearly defined.
 
-### 16.4. MySQL/MariaDB và các hệ khác
+### 16.4. MySQL/MariaDB and others
 
-- Có syntax **CREATE PROCEDURE** và **CALL** riêng;
-- Hỗ trợ OUT/INOUT tùy sản phẩm và phiên bản;
-- Một số đặc điểm cursor/returned result sets khác PostgreSQL/Oracle;
-- Driver có thể yêu cầu quyền metadata hoặc cấu hình đặc biệt để nhận diện tham số.
+- Has its own **CREATE PROCEDURE** and **CALL** syntax;
+- Supports OUT/INOUT depending on product and version;
+- Certain cursor/returned result set characteristics differ from PostgreSQL/Oracle;
+- The driver may require metadata privileges or special configuration to resolve parameters.
 
-Bảng định hướng:
+Guidance table:
 
-| Khía cạnh | Có thể dùng API JPA chung? | Vẫn cần kiểm tra DB/provider? |
+| Aspect | Can use common JPA API? | Still need to verify DB/provider? |
 |---|---|---|
-| createStoredProcedureQuery | Có | Tên, khả năng routine |
-| IN parameter registration | Có | Type và position/name |
-| OUT/INOUT | Có | JDBC support, retrieval |
-| REF_CURSOR | Có trong API | Rất cần |
-| @NamedStoredProcedureQuery | Có | Procedure thực tồn tại |
-| Result mapping entity | Có | Columns/types/alias |
-| SQL procedure DDL | Không portable | Bắt buộc |
-| Internal transaction control | Không portable | Bắt buộc |
-| Error codes/SQLState | Không đồng nhất | Bắt buộc |
-| Multiple result sets | API có hỗ trợ | Cần kiểm thử |
+| `createStoredProcedureQuery` | Yes | Name, routine capability |
+| IN parameter registration | Yes | Type and position/name |
+| OUT/INOUT | Yes | JDBC support, retrieval |
+| `REF_CURSOR` | Yes in API | Strongly needed |
+| `@NamedStoredProcedureQuery` | Yes | Actual procedure existence |
+| Entity result mapping | Yes | Columns/types/aliases |
+| SQL procedure DDL | Not portable | Mandatory |
+| Internal transaction control | Not portable | Mandatory |
+| Error codes/SQLState | Not uniform | Mandatory |
+| Multiple result sets | Supported in API | Needs testing |
 
-### 16.5. Stored procedure khác database function
+### 16.5. Stored procedures differ from database functions
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 CREATE OR REPLACE FUNCTION multiply_two(
@@ -1533,13 +1533,13 @@ AS $$
 $$;
 ~~~
 
-Gọi bằng SQL:
+Called in SQL:
 
 ~~~sql
 SELECT multiply_two(3, 4);
 ~~~
 
-Đây là **function trả scalar**, không phải procedure được tạo bằng CREATE PROCEDURE. Nếu dùng Java, có thể xét native query:
+This is a **scalar-returning function**, not a procedure created with `CREATE PROCEDURE`. In Java, you can consider a native query:
 
 ~~~java
 Number result = (Number) em.createNativeQuery(
@@ -1550,15 +1550,15 @@ Number result = (Number) em.createNativeQuery(
 .getSingleResult();
 ~~~
 
-Cách gọi function thông qua StoredProcedureQuery hoặc JDBC CallableStatement có thể có các extension/provider-specific patterns, nên không xem một function PostgreSQL là procedure tương đương để gọi bằng CALL.
+Calling functions via `StoredProcedureQuery` or JDBC `CallableStatement` can involve extension/provider-specific patterns, so do not treat a PostgreSQL function as an equivalent procedure to call with `CALL`.
 
-## 17. Migration, versioning và kiểm soát contract
+## 17. Migrations, versioning, and contract control
 
-Vì procedure sống ở database, một dự án cần quản lý nó như source code được version.
+Because procedures live in the database, a project must manage them like versioned source code.
 
-### 17.1. Dùng migration
+### 17.1. Using migrations
 
-Ví dụ layout:
+Example layout:
 
 ~~~text
 src/main/resources/db/migration/
@@ -1567,11 +1567,11 @@ src/main/resources/db/migration/
     V3__create_adjust_product_stock_procedure.sql
 ~~~
 
-Tên file minh họa convention của Flyway. Nếu dùng Liquibase, tổ chức changesets phù hợp. Không trông chờ **hibernate.hbm2ddl.auto=update** tự cài đặt hoặc cập nhật PL/pgSQL/Transact-SQL cho procedure.
+The filenames illustrate Flyway conventions. If using Liquibase, structure changesets accordingly. Do not expect **hibernate.hbm2ddl.auto=update** to automatically install or update PL/pgSQL or Transact-SQL procedures.
 
-### 17.2. Kiểm soát tên schema
+### 17.2. Controlling schema names
 
-Nếu procedure nằm trong schema inventory:
+If the procedure resides in the `inventory` schema:
 
 ~~~java
 em.createStoredProcedureQuery(
@@ -1579,55 +1579,55 @@ em.createStoredProcedureQuery(
 );
 ~~~
 
-Tên đầy đủ giúp tránh việc session default schema thay đổi làm gọi nhầm object cùng tên trong schema khác. Nhưng cách quote/case-sensitive identifiers và schema name cần khớp dialect.
+A fully qualified name prevents session default-schema changes from accidentally calling a same-named object in another schema. However, quoting, case-sensitive identifiers, and schema names must match the dialect.
 
-### 17.3. Quyền EXECUTE tối thiểu
+### 17.3. Least-privilege EXECUTE permissions
 
-Database account của ứng dụng có thể được cấp quyền EXECUTE procedure thay vì quyền trực tiếp sửa mọi bảng, tùy security model. Song **procedure có thể chạy dưới quyền owner/definer** ở một số DB, nên phải rà soát quyền thực sự và tránh dynamic SQL injection trong code phía database.
+The application's database account can be granted `EXECUTE` on the procedure instead of direct write privileges on every table, depending on the security model. Still, **procedures may run with owner/definer privileges** in some DBs, so audit actual privileges and avoid dynamic SQL injection in database-side code.
 
-JPA parameter binding giúp an toàn giá trị input ở client, **không bảo đảm stored procedure body không chứa dynamic SQL không an toàn**.
+JPA parameter binding keeps input values safe on the client side, **it does not guarantee the stored procedure body contains no unsafe dynamic SQL**.
 
-### 17.4. Thay đổi contract trong rolling deployment
+### 17.4. Changing contracts during rolling deployments
 
-Giả sử app phiên bản A gọi procedure hai tham số; app phiên bản B cần ba tham số. Nếu migration thay procedure mà không tương thích ngược, A có thể lỗi khi vẫn đang chạy.
+Suppose app version A calls a two-parameter procedure; app version B needs three parameters. If a migration alters the procedure incompatibly, A may break while still running.
 
-Các chiến lược:
-- Tạo procedure mới **adjust_product_stock_v2**;
-- Giữ old wrapper trong giai đoạn chuyển đổi;
-- Thêm default parameter nếu DB cho phép và đã kiểm thử;
-- Triển khai migration theo thứ tự tương thích;
-- Kiểm thử cả old/new app với DB rollout plan.
+Strategies:
+- Create a new procedure **adjust_product_stock_v2**;
+- Keep an old wrapper during the transition phase;
+- Add a default parameter if the DB supports it and it has been tested;
+- Deploy migrations in a compatible order;
+- Test both old and new app versions against the DB rollout plan.
 
-### 17.5. Không dùng procedure name làm dữ liệu từ request
+### 17.5. Never accept procedure names from request data
 
-Nên có các service methods mang tên nghiệp vụ như **adjustStock**, **closePeriod**, **buildReport**. Không tạo một endpoint cho người dùng tùy ý chọn tên procedure và JSON parameters để gọi vào DB; điều này làm mất boundary về quyền và input validation.
+Expose business-named service methods such as **adjustStock**, **closePeriod**, **buildReport**. Never build an endpoint where users arbitrarily choose a procedure name and JSON parameters to invoke on the DB; this breaks authorization and input validation boundaries.
 
-## 18. Xử lý lỗi và resilience
+## 18. Error handling and resilience
 
-Stored procedure có thể thất bại vì nhiều nguyên nhân:
-- Tham số sai kiểu hoặc thiếu;
-- Procedure không tồn tại hoặc sai schema;
-- Thiếu quyền EXECUTE;
-- Dữ liệu vi phạm FK, UNIQUE, CHECK;
-- Deadlock hoặc lock timeout;
+Stored procedures can fail for many reasons:
+- Wrong parameter types or missing parameters;
+- Missing procedure or wrong schema;
+- Missing `EXECUTE` privilege;
+- Data violating FK, UNIQUE, CHECK constraints;
+- Deadlock or lock timeout;
 - Optimistic locking/version conflict;
-- Lỗi nghiệp vụ được procedure chủ động raise;
-- Driver/provider không hỗ trợ OUT/cursor;
-- Procedure tự thực thi logic lâu gây timeout.
+- Business error explicitly raised by the procedure;
+- Driver/provider lacking support for OUT/cursor;
+- Procedure executing long logic causing a timeout.
 
-### 18.1. Không swallow exception rồi báo thành công
+### 18.1. Do not swallow exceptions and report success
 
-Sai:
+Wrong:
 
 ~~~java
 try {
     query.execute();
 } catch (RuntimeException ignored) {
-    // Trả HTTP 200?
+    // Return HTTP 200?
 }
 ~~~
 
-Bỏ qua lỗi có thể che transaction đã rollback-only hoặc dữ liệu không được ghi. Với ghi dữ liệu, nên để transaction rollback và dịch lỗi ở boundary phù hợp:
+Ignoring errors can mask a rollback-only transaction or uncommitted data. For writes, let the transaction roll back and translate the error at an appropriate boundary:
 
 ~~~java
 @Transactional
@@ -1635,18 +1635,18 @@ public void adjustStock(long productId, int delta) {
     try {
         callAdjustStock(productId, delta);
     } catch (PersistenceException ex) {
-        // Có thể log mã lỗi/trace ID không nhạy cảm,
-        // sau đó ném tiếp để transaction bị rollback.
+        // May log non-sensitive error code/trace ID,
+        // then rethrow so the transaction rolls back.
         throw ex;
     }
 }
 ~~~
 
-Khi biết chính xác database error code biểu thị “không đủ tồn kho”, có thể dịch thành lỗi nghiệp vụ rõ ràng. Không dựa vào chuỗi error message tùy DB/language như một interface lâu dài nếu có thể dùng SQLSTATE/vendor code hoặc OUT status contract.
+When you know the exact database error code representing "insufficient stock," translate it into a clear business error. Do not rely on DB/language-dependent error message strings as a long-term interface if you can use SQLSTATE/vendor codes or an OUT status contract.
 
-### 18.2. Timeout
+### 18.2. Timeouts
 
-Một stored procedure có thể chạy hàng phút. JPA query hints và JDBC statement timeout có hỗ trợ tùy provider/driver:
+A stored procedure can run for minutes. JPA query hints and JDBC statement timeouts are supported depending on the provider/driver:
 
 ~~~java
 query.setHint(
@@ -1655,30 +1655,30 @@ query.setHint(
 );
 ~~~
 
-Giá trị timeout của JPA hint thường tính bằng millisecond. Tuy vậy, database/driver/provider có thể xử lý timeout khác nhau; kiểm tra hành vi thật, rollback và cleanup. Không mặc định một timeout sẽ hủy triệt để mọi công việc server-side ngay lập tức.
+The JPA hint timeout value is normally in milliseconds. However, databases/drivers/providers may handle timeouts differently; verify real behavior, rollback, and cleanup. Do not assume a timeout immediately cancels all server-side work cleanly.
 
-### 18.3. Idempotency và retry
+### 18.3. Idempotency and retries
 
-Nếu procedure thực hiện điều chỉnh tồn kho **delta -3**, gọi lại hai lần sẽ trừ 6. Khi gặp timeout sau CALL nhưng trước response, client có thể không biết transaction đã commit hay chưa.
+If a procedure applies a stock adjustment of **delta -3**, calling it twice subtracts 6. When a timeout occurs after CALL but before the response returns, the client may not know whether the transaction committed.
 
-Để retry an toàn cần thiết kế nghiệp vụ:
-- Request ID hoặc idempotency key;
-- Unique constraint trên key trong DB;
-- Procedure kiểm tra key và chỉ áp adjustment một lần;
-- Lưu kết quả xử lý để trả lại khi request trùng;
-- Transaction đảm bảo cùng lúc kiểm tra/ghi lịch sử/cập nhật stock.
+To retry safely, design at the business level:
+- Request ID or idempotency key;
+- Unique constraint on that key in the DB;
+- Procedure checks the key and applies the adjustment only once;
+- Store the outcome so duplicate requests return the original result;
+- Transaction ensures checking/writing history/updating stock happen together.
 
-Không tự retry mọi procedure chỉ vì lỗi là timeout hoặc deadlock, nhất là với thao tác có side effects không idempotent.
+Do not automatically retry every procedure just because the error is a timeout or deadlock, especially for operations with non-idempotent side effects.
 
-### 18.4. Giao dịch dài và lock contention
+### 18.4. Long transactions and lock contention
 
-Một procedure update nhiều hàng có thể giữ locks đến commit. Đừng gọi nó trong một transaction còn chờ HTTP request tới hệ thống khác hoặc xử lý CPU không liên quan. Với batch jobs, xem xét chunking và checkpoint, nhưng nếu nghiệp vụ cần atomicity toàn phần thì không được chia transaction tùy tiện.
+A procedure updating many rows can hold locks until commit. Do not call it inside a transaction that also waits on HTTP requests to other systems or unrelated CPU work. For batch jobs, consider chunking and checkpoints, though if the business requires full atomicity, you must not split the transaction arbitrarily.
 
-## 19. Hiệu năng: procedure không tự thay thế thiết kế truy vấn
+## 19. Performance: procedures do not replace query design
 
-### 19.1. Một CALL cho mỗi entity có thể tạo N round trips
+### 19.1. One CALL per entity can create N round trips
 
-Ví dụ:
+Example:
 
 ~~~java
 for (Long productId : ids) {
@@ -1686,11 +1686,11 @@ for (Long productId : ids) {
 }
 ~~~
 
-Một procedure call có thể nhanh hơn nhiều statement client-side cho **một product**, nhưng nếu gọi N lần cho N rows, vẫn có N round trips và overhead. Với batch rất lớn, cân nhắc procedure nhận tập IDs qua staging table/TVP/array tùy DB, hoặc xử lý set-based SQL trong một routine.
+One procedure call can be faster than multiple client-side statements for **one product**, but calling it N times for N rows still incurs N round trips and overhead. For very large batches, consider a procedure accepting a set of IDs via a staging table/TVP/array depending on the DB, or set-based SQL in one routine.
 
-### 19.2. DB set-based SQL thường đáng ưu tiên
+### 19.2. DB set-based SQL is usually preferable
 
-Thay vì lặp 10.000 UPDATE trong procedure, SQL có thể cập nhật nhiều rows theo điều kiện với một statement, nếu business rules cho phép. Dùng EXPLAIN/plan/statistics để quan sát:
+Instead of looping 10,000 UPDATEs inside a procedure, SQL can update multiple rows matching conditions in one statement if business rules allow. Use EXPLAIN/plans/statistics to inspect:
 - Index scans;
 - Lock waits;
 - Rows affected;
@@ -1699,49 +1699,49 @@ Thay vì lặp 10.000 UPDATE trong procedure, SQL có thể cập nhật nhiều
 - Network round trips;
 - Procedure plan cache/parameter sensitivity.
 
-**Stored procedure không phải bảo đảm tự động nhanh hơn JPQL hoặc JDBC batch**; kết quả phải đo trong workload thật.
+**Stored procedures are not automatically faster than JPQL or JDBC batching**; results must be measured under real workloads.
 
-### 19.3. Tránh trả quá nhiều result rows
+### 19.3. Avoid returning excessive result rows
 
-Một procedure SELECT trả một triệu Product entities có thể làm persistence context và heap tăng mạnh. Khi cần export lớn, cân nhắc paging/cursor/stream đúng lifecycle, DTO mapping, hoặc workflow DB riêng. Không đọc tất cả vào List nếu mục tiêu chỉ là streaming response.
+A SELECT procedure returning a million `Product` entities can bloat the persistence context and heap. For large exports, consider paging/cursors/streaming with proper lifecycle, DTO mapping, or a separate DB workflow. Do not read everything into a `List` if the goal is merely streaming a response.
 
-### 19.4. Procedure trả entity có thể gây N+1
+### 19.4. Procedures returning entities can still cause N+1
 
-Nếu result set được map Product và code đọc **p.getCategory()** trên mỗi Product mà association LAZY, có thể phát N+1. Điều này không tự biến mất chỉ vì source là stored procedure. Nếu report cần categoryName, procedure có thể trả DTO có cột categoryName phù hợp.
+If a result set maps to `Product` and code reads **p.getCategory()** on each `Product` with a LAZY association, N+1 queries can fire. That does not disappear just because the source is a stored procedure. If the report needs `categoryName`, the procedure can return a DTO containing the `categoryName` column.
 
-### 19.5. Monitoring và tracing
+### 19.5. Monitoring and tracing
 
-Khi vận hành, nên theo dõi:
-- Tên procedure (không log secrets);
-- Thời gian gọi;
-- Transaction ID/correlation ID nếu có;
-- Số rows/result count phù hợp;
+In operations, monitor:
+- Procedure name (do not log secrets);
+- Call duration;
+- Transaction ID/correlation ID if available;
+- Relevant row/result counts;
 - Error code/SQLSTATE;
-- DB load và lock waits;
+- DB load and lock waits;
 - Retry count;
-- Thống kê call thành công/không thành công.
+- Successful/failed call metrics.
 
-Không log toàn bộ tham số nếu chúng có dữ liệu cá nhân, token hoặc thông tin tài chính nhạy cảm.
+Do not log all parameters if they contain personal data, tokens, or sensitive financial details.
 
-## 20. Kiểm thử tích hợp thủ tục
+## 20. Integration testing procedures
 
-**Unit test** mock EntityManager có thể xác minh code gọi register/setParameter, nhưng **không chứng minh procedure thực sự tồn tại hoặc trả kết quả đúng**. Kiểm thử tích hợp phải chạy với database thật hoặc môi trường có khả năng tương thích đủ cao.
+**Unit tests** mocking `EntityManager` can verify code calls `register`/`setParameter`, but **do not prove the procedure actually exists or returns the right results**. Integration tests must run against a real database or a sufficiently compatible environment.
 
-### 20.1. Chuẩn bị test database
+### 20.1. Preparing the test database
 
-Ví dụ PostgreSQL:
-1. Chạy migration tạo products/stock_adjustments.
-2. Chạy migration tạo procedure adjust_product_stock.
-3. Thêm Product có stockQuantity=20.
-4. Gọi qua EntityManager trong transaction.
-5. Kiểm tra products và stock_adjustments.
-6. Rollback/cleanup cho mỗi test theo isolation phù hợp.
+PostgreSQL example:
+1. Run migrations creating `products`/`stock_adjustments`.
+2. Run migration creating the `adjust_product_stock` procedure.
+3. Insert a `Product` with `stockQuantity=20`.
+4. Invoke via `EntityManager` inside a transaction.
+5. Verify `products` and `stock_adjustments`.
+6. Roll back/clean up per test under appropriate isolation.
 
-Nếu production dùng SQL Server cho OUT/results, test những phần đó trên SQL Server tương ứng; không dùng H2 thay thế rồi coi là đã xác minh cú pháp SQL Server.
+If production uses SQL Server for OUT/results, test those parts on SQL Server; do not substitute H2 and assume SQL Server syntax has been verified.
 
-### 20.2. Test thành công với IN parameters
+### 20.2. Testing success with IN parameters
 
-Ví dụ pseudocode JUnit với resource-local EntityManager:
+JUnit pseudocode example with a resource-local `EntityManager`:
 
 ~~~java
 @Test
@@ -1801,30 +1801,30 @@ void adjustmentUpdatesStockAndAudit() {
 }
 ~~~
 
-Ví dụ giả định có entity **StockAdjustment** mapping bảng stock_adjustments và helper **findTestProductId** cùng fixture sạch. Nếu chưa có entity StockAdjustment, dùng native SQL count phù hợp hoặc định nghĩa class đó trong project. Đây là test structure minh họa, không phải một class độc lập có thể compile khi thiếu helpers/imports.
+The example assumes a `StockAdjustment` entity mapping `stock_adjustments`, a helper `findTestProductId`, and clean fixtures. If no `StockAdjustment` entity exists yet, use an appropriate native SQL count or define that class in the project. This is an illustrative test structure, not a standalone compilable class without helpers/imports.
 
-### 20.3. Test lỗi không đủ tồn kho
+### 20.3. Testing insufficient stock errors
 
-Nếu tồn kho hiện là 2, gọi delta=-3 phải bị procedure từ chối:
-- Transaction không được commit thành công;
-- Product stock vẫn 2 sau rollback;
-- Không có stock_adjustments mới từ call thất bại.
+If current stock is 2, calling `delta=-3` must be rejected by the procedure:
+- The transaction must not commit successfully;
+- `Product` stock remains 2 after rollback;
+- No new `stock_adjustments` row exists from the failed call.
 
-Dùng transaction mới để verify DB state. Không assert message lỗi cụ thể nếu message có thể thay đổi theo database/localization; ưu tiên error classification có chủ đích.
+Use a new transaction to verify DB state. Do not assert exact error message text if messages can vary by database/localization; prefer intentional error classification.
 
-### 20.4. Test rollback sau CALL
+### 20.4. Testing rollback after CALL
 
-Quy trình:
+Steps:
 1. Begin transaction.
-2. Gọi adjust_product_stock với delta hợp lệ.
-3. Xác minh bên trong transaction nếu cần.
-4. Rollback.
-5. Mở EntityManager mới.
-6. Verify Product stock và lịch sử không giữ thay đổi chưa commit.
+2. Call `adjust_product_stock` with a valid delta.
+3. Verify inside the transaction if needed.
+4. Roll back.
+5. Open a new `EntityManager`.
+6. Verify `Product` stock and history retain no uncommitted changes.
 
-Test này phân biệt **execute thành công** với **transaction commit thành công**.
+This test distinguishes **successful execution** from **successful transaction commit**.
 
-### 20.5. Test stale managed Product
+### 20.5. Testing stale managed Product
 
 ~~~java
 Product before = em.find(Product.class, id);
@@ -1832,7 +1832,7 @@ Integer oldStock = before.getStockQuantity();
 
 callAdjustStock(em, id, -1);
 
-// Không giả định before đã tự đổi ngay trong Java.
+// Do not assume before automatically updated in Java.
 em.refresh(before);
 
 assertEquals(
@@ -1841,110 +1841,110 @@ assertEquals(
 );
 ~~~
 
-Ví dụ minh họa need for refresh. Khi test trên DB có @Version, kiểm tra version tăng phù hợp với procedure contract.
+Example illustrating the need for refresh. When testing on a DB with `@Version`, verify that `version` increments per the procedure contract.
 
-### 20.6. Test OUT parameter
+### 20.6. Testing OUT parameters
 
-Với SQL Server test container/database:
-- Cài procedure count_products_above_stock;
-- Đăng ký IN/OUT;
+With a SQL Server test container/database:
+- Install procedure `count_products_above_stock`;
+- Register IN/OUT;
 - Execute;
-- Lấy output Long;
-- So sánh số lượng DB theo dataset cố định;
-- Test ngưỡng không khớp trả 0.
+- Retrieve `Long` output;
+- Compare against DB count for a fixed dataset;
+- Test a non-matching threshold returns 0.
 
-### 20.7. Test result set mapping
+### 20.7. Testing result set mapping
 
-Cài procedure list_product_stock_rows:
-- SELECT aliases sku, name, stock_quantity;
-- Khai báo ProductStockRowMapping;
-- Gọi procedure với minimum_stock;
-- Assert DTO fields và loại Java;
+Install procedure `list_product_stock_rows`:
+- SELECT aliases `sku`, `name`, `stock_quantity`;
+- Declare `ProductStockRowMapping`;
+- Call procedure with `minimum_stock`;
+- Assert DTO fields and Java types;
 - Test zero rows;
-- Test thay đổi alias trong procedure được phát hiện bằng test thay vì fail ở production.
+- Test that changing an alias in the procedure is caught by tests rather than failing in production.
 
-### 20.8. Test database-specific behavior
+### 20.8. Testing database-specific behavior
 
-Nếu hệ thống dùng:
-- Named parameter;
+If the system uses:
+- Named parameters;
 - OUT/INOUT;
-- REF_CURSOR;
+- `REF_CURSOR`;
 - Multiple result sets;
 - Default NULL arguments;
 - Schema-qualified routines;
-- Statement timeout;
-- Procedure trong transaction đang rollback;
+- Statement timeouts;
+- Procedures inside rolling-back transactions;
 
-thì mỗi khả năng phải được kiểm thử với **chính driver/provider/DB version mục tiêu**. Không mô phỏng qua unit test rồi suy ra tất cả hoạt động portable.
+then each capability must be tested with the **exact target driver/provider/DB version**. Do not simulate via unit tests and extrapolate portable behavior.
 
-## 21. Lỗi thường gặp và cách xử lý
+## 21. Common errors and troubleshooting
 
-| Biểu hiện | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Procedure not found | Sai procedureName/schema hoặc chưa migration | Kiểm tra DB catalog/schema và migration |
-| Named procedure not found | Sai logical name của annotation | Dùng createNamedStoredProcedureQuery với đúng name |
-| Gọi tên logic như tên DB | Nhầm name và procedureName | Phân biệt hai namespace |
-| Sai vị trí parameter | Signature và register index không khớp | Đối chiếu DDL, thống nhất vị trí |
-| Sai kiểu parameter | BIGINT/DECIMAL/JDBC type không tương thích | Chọn Long/BigDecimal/kiểu đúng |
-| Driver không bind named parameter | Provider/DB không hỗ trợ tên | Thử positional registration theo contract |
-| OUT luôn null | Chưa execute, sai mode/index, chưa consume results | Kiểm tra lifecycle và signature |
-| getResultList không có dữ liệu | Routine chỉ có OUT hoặc UPDATE | Dùng getOutputParameterValue/getUpdateCount |
-| execute trả false | First result không phải result set | Không coi false là lỗi |
-| getSingleResult ném exception | Procedure trả 0 hoặc nhiều rows | Dùng getResultList hoặc sửa contract |
-| Map Product báo thiếu column | Result set không đủ mapped entity fields | SELECT đủ columns hoặc dùng DTO |
-| DTO constructor mismatch | Sai order/type @ColumnResult | Đồng bộ SQL aliases và constructor |
-| REF_CURSOR không hoạt động | Driver/provider/DB routine khác contract | Theo docs dialect và integration test |
-| Function bị gọi như procedure | CREATE FUNCTION khác CREATE PROCEDURE | Chọn native SELECT hoặc API phù hợp |
-| Query báo permission denied | Thiếu EXECUTE | Cấp quyền tối thiểu đúng schema |
-| SQL update xong Product vẫn cũ | Entity managed stale | flush trước, refresh/clear sau |
-| Optimistic lock conflict | Procedure tăng version, managed instance cũ | Refresh hoặc transaction flow mới |
-| Không phát hiện concurrent update | Procedure không tôn trọng version | Thiết kế external-write version policy |
-| CALL chạy nhưng transaction rollback | execute không phải commit | Xử lý tại transaction boundary |
-| Bắt exception rồi tiếp tục | Transaction đã rollback-only | Rollback và dùng transaction mới |
-| Timeout lặp khiến trừ tồn kho nhiều lần | Retry không idempotent | Request ID/idempotency key |
-| Procedure SQL chạy trên DB khác lỗi | DDL/call syntax khác hệ quản trị | Dùng migrations/implementations theo DB |
-| Result set nhiều lần đọc sai | Multiple results/update counts | Xử lý execute/hasMoreResults/getUpdateCount |
-| Test chạy H2 nhưng production lỗi | Dialect/driver khác | Integration test DB cùng loại |
-| Procedure thay đổi không đồng bộ app | Signature migration không tương thích | Versioning và rollout plan |
-| Lộ quyền gọi procedure bất kỳ | Client chọn tên procedure | Chỉ expose business methods whitelist |
-| Performance không cải thiện | N calls/N round trips, locks, query plan | Tối ưu set-based SQL và đo thực tế |
+| Procedure not found | Wrong `procedureName`/schema or missing migration | Check DB catalog/schema and migrations |
+| Named procedure not found | Wrong annotation logical name | Call `createNamedStoredProcedureQuery` with the exact `name` |
+| Calling logical name as DB name | Confusing `name` and `procedureName` | Keep the two namespaces distinct |
+| Wrong parameter position | Signature and registration index mismatch | Cross-check DDL, align positions |
+| Wrong parameter type | Incompatible `BIGINT`/`DECIMAL`/JDBC type | Pick `Long`/`BigDecimal`/matching type |
+| Driver does not bind named parameter | Provider/DB does not support names | Try positional registration per contract |
+| OUT always null | Not executed, wrong mode/index, results not consumed | Check lifecycle and signature |
+| `getResultList` has no data | Routine only has OUT or UPDATE | Use `getOutputParameterValue`/`getUpdateCount` |
+| `execute` returns false | First result is not a result set | Do not treat `false` as an error |
+| `getSingleResult` throws exception | Procedure returned 0 or multiple rows | Use `getResultList` or fix contract |
+| Mapping `Product` reports missing column | Result set lacks all mapped entity fields | SELECT all required columns or use DTO |
+| DTO constructor mismatch | Wrong `@ColumnResult` order/type | Align SQL aliases and constructor |
+| `REF_CURSOR` does not work | Driver/provider/DB routine contract differs | Follow dialect docs and integration tests |
+| Function called like a procedure | `CREATE FUNCTION` differs from `CREATE PROCEDURE` | Choose native SELECT or matching API |
+| Query reports permission denied | Missing `EXECUTE` | Grant least privilege on the right schema |
+| After SQL update, `Product` stays old | Managed entity is stale | Flush before, refresh/clear after |
+| Optimistic lock conflict | Procedure incremented version, managed instance is old | Refresh or use a new transaction flow |
+| Concurrent updates undetected | Procedure ignores `version` | Design external-write version policy |
+| CALL runs but transaction rolls back | `execute` is not `commit` | Handle at the transaction boundary |
+| Catch exception and continue | Transaction is already rollback-only | Roll back and use a new transaction |
+| Repeated timeouts deduct stock multiple times | Non-idempotent retry | Request ID/idempotency key |
+| Procedure SQL fails on another DB | DDL/call syntax differs by DBMS | Use per-DB migrations/implementations |
+| Reading multiple result sets fails | Multiple results/update counts | Handle `execute`/`hasMoreResults`/`getUpdateCount` |
+| Tests pass on H2 but fail in prod | Dialect/driver differs | Integration test on matching DB type |
+| Procedure changes out of sync with app | Incompatible signature migration | Versioning and rollout plan |
+| Arbitrary procedure call exposed | Client chooses procedure name | Expose only whitelisted business methods |
+| Performance does not improve | N calls/N round trips, locks, query plan | Optimize set-based SQL and measure |
 
-## 22. Bài tập thực hành
+## 22. Practice exercises
 
-Các bài tập tập trung vào **khai báo và tạo StoredProcedureQuery**, cách đăng ký tham số, ánh xạ output và transaction. Nếu đề dùng SQL Server, không chạy nguyên SQL đó trên PostgreSQL.
+The exercises focus on **declaring and creating `StoredProcedureQuery`**, registering parameters, mapping outputs, and transactions. If an exercise specifies SQL Server, do not run that SQL verbatim on PostgreSQL.
 
-### Bài 1. Tạo procedure query trực tiếp
+### Exercise 1. Direct procedure query creation
 
-Với PostgreSQL procedure:
+Given the PostgreSQL procedure:
 
 ~~~sql
 adjust_product_stock(IN p_product_id BIGINT, IN p_delta INTEGER)
 ~~~
 
-Viết method Java:
-- createStoredProcedureQuery;
-- register hai IN parameters theo vị trí;
-- setParameter với productId=42, delta=-3;
-- execute.
+Write a Java method to:
+- `createStoredProcedureQuery`;
+- register two IN parameters positionally;
+- `setParameter` with `productId=42`, `delta=-3`;
+- `execute`.
 
-Giải thích vì sao **execute() == false** vẫn có thể là thành công.
+Explain why **execute() == false** can still indicate success.
 
-### Bài 2. Đăng ký theo tên
+### Exercise 2. Named registration
 
-Viết lại bài 1 bằng registration theo tên **p_product_id** và **p_delta**. Khi chuyển driver/database, cần kiểm tra điều kiện hỗ trợ nào?
+Rewrite Exercise 1 using named registration for **p_product_id** and **p_delta**. When switching drivers/databases, what support conditions must be verified?
 
-### Bài 3. Đặt annotation named query
+### Exercise 3. Named query annotation
 
-Khai báo @NamedStoredProcedureQuery có:
-- name = Product.adjustStock;
-- procedureName = adjust_product_stock;
-- hai StoredProcedureParameter IN.
+Declare `@NamedStoredProcedureQuery` with:
+- `name = Product.adjustStock`;
+- `procedureName = adjust_product_stock`;
+- two IN `StoredProcedureParameter`s.
 
-Sau đó dùng EntityManager.createNamedStoredProcedureQuery. Tại sao không tạo bằng **createStoredProcedureQuery("Product.adjustStock")**?
+Then use `EntityManager.createNamedStoredProcedureQuery`. Why should you not create it with **createStoredProcedureQuery("Product.adjustStock")**?
 
-### Bài 4. Đặt tên sai
+### Exercise 4. Wrong naming
 
-Một developer viết:
+A developer writes:
 
 ~~~java
 em.createNamedStoredProcedureQuery(
@@ -1952,9 +1952,9 @@ em.createNamedStoredProcedureQuery(
 );
 ~~~
 
-trong khi annotation có **name="Product.adjustStock"**. Hãy phân tích lỗi và sửa call. Nếu không có annotation nào, dùng API nào để gọi procedure theo DB name?
+while the annotation has **name="Product.adjustStock"**. Analyze the error and fix the call. If there is no annotation, which API should be used to call the procedure by DB name?
 
-### Bài 5. Chế độ OUT
+### Exercise 5. OUT mode
 
 SQL Server procedure:
 
@@ -1965,23 +1965,23 @@ dbo.count_products_above_stock(
 )
 ~~~
 
-Viết Java register IN ở vị trí 1, OUT ở vị trí 2, execute rồi lấy Long output. Không dùng getSingleResult để đọc một OUT parameter.
+Write Java code to register IN at position 1, OUT at position 2, execute, and retrieve the `Long` output. Do not use `getSingleResult` to read an OUT parameter.
 
-### Bài 6. INOUT
+### Exercise 6. INOUT
 
-Một procedure nhận tham số INOUT là bonus_points. Viết Java đăng ký ParameterMode.INOUT, setParameter giá trị ban đầu, execute và đọc giá trị cuối. Giải thích tại sao biến Integer ban đầu không tự được thay đổi.
+A procedure accepts an INOUT parameter `bonus_points`. Write Java code to register `ParameterMode.INOUT`, `setParameter` with an initial value, execute, and read the final value. Explain why the original `Integer` variable is not mutated automatically.
 
-### Bài 7. REF_CURSOR
+### Exercise 7. REF_CURSOR
 
-Hãy mô tả:
-- REF_CURSOR khác SELECT result set trực tiếp như thế nào?
-- Vì sao không thể dùng cùng một ví dụ PostgreSQL cursor cho SQL Server mà không sửa?
-- Transaction/cursor lifetime ảnh hưởng thế nào tới service?
-- Những tài liệu provider/driver nào cần kiểm tra?
+Describe:
+- How `REF_CURSOR` differs from a direct `SELECT` result set.
+- Why a PostgreSQL cursor example cannot be used unchanged on SQL Server.
+- How transaction/cursor lifetime affects the service.
+- Which provider/driver documentation needs checking.
 
-### Bài 8. Result class Product
+### Exercise 8. Product result class
 
-Một procedure chỉ SELECT sku và name. Một developer gọi:
+A procedure only SELECTs `sku` and `name`. A developer calls:
 
 ~~~java
 em.createStoredProcedureQuery(
@@ -1990,23 +1990,23 @@ em.createStoredProcedureQuery(
 );
 ~~~
 
-Vì sao mapping thành Product có thể thất bại? Viết hai phương án: trả đủ mapped columns, hoặc dùng DTO resultSetMapping.
+Why might mapping to `Product` fail? Write two alternatives: returning all mapped columns, or using a DTO `resultSetMapping`.
 
-### Bài 9. @SqlResultSetMapping DTO
+### Exercise 9. @SqlResultSetMapping DTO
 
-Tạo ProductStockRow(String sku, String name, Integer stockQuantity) và @SqlResultSetMapping bằng ConstructorResult/ColumnResult. Viết createStoredProcedureQuery nhận mapping name.
+Create `ProductStockRow(String sku, String name, Integer stockQuantity)` and `@SqlResultSetMapping` using `ConstructorResult`/`ColumnResult`. Write `createStoredProcedureQuery` taking the mapping name.
 
-### Bài 10. Lỗi constructor order
+### Exercise 10. Constructor order error
 
-Procedure trả cột sku, stock_quantity, name. Mapping lại ghi cột sku, name, stock_quantity trong constructor có thứ tự khác. Hãy giải thích khi nào mismatch có thể gây lỗi runtime hoặc dữ liệu sai kiểu.
+A procedure returns columns `sku`, `stock_quantity`, `name`. The mapping lists `sku`, `name`, `stock_quantity` into a constructor with a different order. Explain when this mismatch causes a runtime error versus silently misassigned data types.
 
-### Bài 11. Multiple results
+### Exercise 11. Multiple results
 
-Một procedure thực hiện UPDATE rồi SELECT các rows. Hãy giải thích ý nghĩa boolean của execute, getUpdateCount, getResultList và hasMoreResults. Vì sao hasMoreResults=false chưa chắc có nghĩa không có update count tiếp theo?
+A procedure runs an UPDATE then SELECTs rows. Explain the meanings of the `execute` boolean, `getUpdateCount`, `getResultList`, and `hasMoreResults`. Why does `hasMoreResults=false` not necessarily mean there is no subsequent update count?
 
-### Bài 12. Cập nhật bên ngoài persistence context
+### Exercise 12. Updates outside the persistence context
 
-Trong một transaction:
+Inside a transaction:
 
 ~~~java
 Product p = em.find(Product.class, id);
@@ -2014,62 +2014,62 @@ callAdjustStock(em, id, -2);
 System.out.println(p.getStockQuantity());
 ~~~
 
-Tại sao giá trị in ra có thể cũ? Viết lại bằng refresh hoặc clear + find và giải thích khác biệt phạm vi ảnh hưởng.
+Why might the printed value be stale? Rewrite using `refresh` or `clear + find` and explain the difference in scope of impact.
 
-### Bài 13. Flush trước CALL
+### Exercise 13. Flush before CALL
 
-Service đã sửa nhiều managed entities nhưng chưa flush, sau đó procedure tính tổng hoặc update dựa trên dữ liệu ấy. Tại sao explicit flush trước CALL có thể quan trọng? Flush tác động riêng entity vừa sửa hay toàn persistence context?
+A service modifies several managed entities without flushing, and then a procedure computes a sum or updates based on that data. Why can an explicit flush before CALL matter? Does flush affect only the modified entity or the entire persistence context?
 
-### Bài 14. Optimistic locking
+### Exercise 14. Optimistic locking
 
-Product có @Version. Procedure update stockQuantity trực tiếp nhưng không thay version. Hãy phân tích nguy cơ lost update và đề xuất contract cập nhật version để tương thích với đường ghi JPA.
+`Product` has `@Version`. A procedure updates `stockQuantity` directly without changing `version`. Analyze the risk of lost updates and propose a version-updating contract compatible with JPA's write path.
 
-### Bài 15. Giao dịch atomic
+### Exercise 15. Atomic transactions
 
-Procedure điều chỉnh stock và thêm stock_adjustments trong cùng transaction. Sau CALL, service ném RuntimeException làm rollback. Kỳ vọng hai bảng có thay đổi nào được commit không? Tại sao execute thành công chưa đủ để xác nhận lưu dữ liệu?
+A procedure adjusts stock and inserts into `stock_adjustments` in the same transaction. After CALL, the service throws a `RuntimeException` triggering rollback. Should either table retain committed changes? Why is successful `execute` insufficient to confirm data persistence?
 
-### Bài 16. Retry idempotency
+### Exercise 16. Retry idempotency
 
-Client gửi yêu cầu delta=-3, gặp timeout rồi gửi lại. Nếu procedure được gọi hai lần, điều gì có thể xảy ra? Thiết kế idempotency key và UNIQUE constraint cho request ID để tránh điều chỉnh trùng.
+A client sends a `delta=-3` request, hits a timeout, and resends. If the procedure runs twice, what can happen? Design an idempotency key and a `UNIQUE` constraint on request ID to prevent duplicate adjustments.
 
-### Bài 17. @Procedure trong Spring Data JPA
+### Exercise 17. @Procedure in Spring Data JPA
 
-Khai báo repository method dùng @Procedure(procedureName="adjust_product_stock") và một phiên bản dùng @Procedure(name="Product.adjustStock"). Phân biệt trường hợp dùng DB name với logical JPA name.
+Declare a repository method using `@Procedure(procedureName="adjust_product_stock")` and a version using `@Procedure(name="Product.adjustStock")`. Distinguish between using the DB name and the logical JPA name.
 
-### Bài 18. Procedure và function
+### Exercise 18. Procedure and function
 
-Một PostgreSQL routine được định nghĩa bằng **CREATE FUNCTION calculate_discount** và trả numeric. Có nên mặc định gọi bằng CALL như stored procedure không? Viết native SQL SELECT function qua EntityManager.
+A PostgreSQL routine is defined with **CREATE FUNCTION calculate_discount** and returns numeric. Should you assume it is called with `CALL` like a stored procedure? Write a native SQL SELECT call for the function via `EntityManager`.
 
-### Bài 19. Test OUT parameter
+### Exercise 19. Testing OUT parameters
 
-Dùng SQL Server test database, tạo procedure đếm Product và kiểm tra output Long bằng giá trị mong đợi. Vì sao không thể chỉ mock query.getOutputParameterValue rồi kết luận DB signature đúng?
+Using a SQL Server test database, create a procedure counting `Product`s and verify the `Long` output equals the expected value. Why is mocking `query.getOutputParameterValue` alone insufficient to prove the DB signature is correct?
 
-### Bài 20. Mapping result set
+### Exercise 20. Result set mapping tests
 
-Lập integration test cho procedure trả ProductStockRow. Test danh sách rỗng, một row, nhiều rows, NULL nếu schema cho phép, aliases đúng và constructor mapping đúng.
+Write an integration test for a procedure returning `ProductStockRow`. Test empty list, single row, multiple rows, NULL if schema allows, exact aliases, and exact constructor mapping.
 
-### Bài 21. Phân biệt nhiều kiểu kết quả
+### Exercise 21. Distinguishing multiple result types
 
-Một procedure trả:
-1. UPDATE count;
-2. ResultSet danh sách Product;
-3. OUT status_code.
+A procedure returns:
+1. An UPDATE count;
+2. A ResultSet of `Product`s;
+3. An OUT `status_code`.
 
-Hãy thiết kế adapter DAO xử lý cả ba, xác định thứ tự đọc results và OUT theo provider, không expose StoredProcedureQuery trực tiếp lên controller.
+Design a DAO adapter handling all three, specifying the order of reading results and OUT per provider without exposing `StoredProcedureQuery` directly to controllers.
 
-### Bài 22. Quyền EXECUTE
+### Exercise 22. EXECUTE privileges
 
-Ứng dụng có database account chỉ được EXECUTE procedure, không có quyền UPDATE table trực tiếp. Hãy nêu lợi ích/hạn chế và rủi ro nếu procedure body dùng dynamic SQL từ input không escape đúng.
+An application has a DB account granted only `EXECUTE` on procedures, with no direct `UPDATE` rights on tables. State the benefits/limitations and the risk if the procedure body constructs dynamic SQL from unescaped input.
 
-### Bài 23. Migration tương thích ngược
+### Exercise 23. Backward-compatible migration
 
-Phiên bản A của app gọi procedure hai tham số; phiên bản B cần tham số thứ ba. Hãy thiết kế rollout không làm phiên bản A đang chạy lỗi khi DB migration được triển khai trước.
+Version A of the app calls a two-parameter procedure; version B needs a third parameter. Design a rollout so running instances of version A do not break when the DB migration deploys first.
 
-### Bài 24. Tối ưu batch
+### Exercise 24. Batch optimization
 
-Một job gọi stored procedure 20.000 lần để cộng một số vào từng Product. Đề xuất giải pháp set-based hoặc staging table tùy database, và cách đo round trips, SQL execution time, lock contention.
+A job calls a stored procedure 20,000 times to add a value to each `Product`. Propose a set-based or staging-table solution depending on the database, and explain how to measure round trips, SQL execution time, and lock contention.
 
-### Bài 25. Chẩn đoán một lỗi thực tế
+### Exercise 25. Diagnosing a real-world bug
 
 Log:
 
@@ -2080,95 +2080,95 @@ service returned 500 "Procedure failed"
 DB row was successfully updated in transaction
 ~~~
 
-Giải thích tại sao code có thể hiểu sai boolean của execute. Trình bày cách phân biệt result type và exception thực sự, đồng thời nói rõ commit vẫn có thể rollback sau đó.
+Explain why the code might have misinterpreted the boolean from `execute`. Show how to distinguish result type from an actual exception, and note that the commit could still have rolled back later.
 
-### Bài 26. Xây quy trình kiểm thử an toàn
+### Exercise 26. Building a safe test suite
 
-Viết kế hoạch integration test gồm:
-- Migration procedure;
-- Product fixture;
+Write an integration test plan covering:
+- Procedure migration;
+- Product fixtures;
 - IN/OUT/result mapping;
-- Vi phạm tồn kho;
+- Stock constraint violation;
 - Rollback;
 - Stale managed entity;
-- Version tăng;
+- Version increment;
 - Transaction timeout;
-- Quyền EXECUTE;
+- `EXECUTE` privileges;
 - Retry idempotency;
-- Driver/provider target.
+- Target driver/provider.
 
-Giải thích vì sao database in-memory không cùng dialect chưa đủ cho các phần REF_CURSOR và SQL Server OUT.
+Explain why an in-memory database of a different dialect is insufficient for `REF_CURSOR` and SQL Server OUT cases.
 
-## 23. Bảng tra cứu nhanh
+## 23. Quick reference table
 
-| Nhu cầu | JPA API / cấu hình |
+| Need | JPA API / configuration |
 |---|---|
-| Tạo procedure call trực tiếp | em.createStoredProcedureQuery("db_procedure") |
-| Tạo từ metadata logical name | em.createNamedStoredProcedureQuery("Product.adjustStock") |
-| Khai báo tên logic và DB procedure | @NamedStoredProcedureQuery(name, procedureName, ...) |
-| Khai báo tham số | @StoredProcedureParameter(mode, name, type) |
-| Đăng ký IN theo vị trí | registerStoredProcedureParameter(1, Long.class, IN) |
-| Đăng ký OUT theo vị trí | registerStoredProcedureParameter(2, Long.class, OUT) |
-| Bind IN/INOUT | setParameter(index/name, value) |
-| Thực thi | execute() |
-| Đọc OUT | getOutputParameterValue(index/name) |
-| Đọc result set | getResultList() |
-| Đọc một result row | getSingleResult() khi contract đảm bảo |
-| Đọc update count | getUpdateCount() |
-| Sang kết quả tiếp theo | hasMoreResults() |
-| Ánh xạ entity result | createStoredProcedureQuery(name, Product.class) |
-| Ánh xạ DTO result | @SqlResultSetMapping + @ConstructorResult |
-| Dùng tên mapping | createStoredProcedureQuery(name, "MappingName") |
-| Named query result mapping | @NamedStoredProcedureQuery(resultSetMappings=...) |
-| Cursor parameter | ParameterMode.REF_CURSOR (theo DB/provider) |
-| Spring Data repository method | @Procedure(procedureName=...) hoặc @Procedure(name=...) |
-| Đồng bộ state trước CALL | em.flush() nếu pending changes cần thấy ở DB |
-| Đọc state mới sau CALL | em.refresh(managed) hoặc em.clear()+find |
-| Commit/rollback | Transaction service/JPA boundary |
-| Triển khai procedure SQL | Migration Flyway/Liquibase/script DB |
+| Create direct procedure call | `em.createStoredProcedureQuery("db_procedure")` |
+| Create from logical metadata name | `em.createNamedStoredProcedureQuery("Product.adjustStock")` |
+| Declare logical and DB procedure names | `@NamedStoredProcedureQuery(name, procedureName, ...)` |
+| Declare parameter | `@StoredProcedureParameter(mode, name, type)` |
+| Register positional IN | `registerStoredProcedureParameter(1, Long.class, IN)` |
+| Register positional OUT | `registerStoredProcedureParameter(2, Long.class, OUT)` |
+| Bind IN/INOUT | `setParameter(index/name, value)` |
+| Execute | `execute()` |
+| Read OUT | `getOutputParameterValue(index/name)` |
+| Read result set | `getResultList()` |
+| Read single result row | `getSingleResult()` when contract guarantees it |
+| Read update count | `getUpdateCount()` |
+| Advance to next result | `hasMoreResults()` |
+| Map entity result | `createStoredProcedureQuery(name, Product.class)` |
+| Map DTO result | `@SqlResultSetMapping + @ConstructorResult` |
+| Use mapping name | `createStoredProcedureQuery(name, "MappingName")` |
+| Named query result mapping | `@NamedStoredProcedureQuery(resultSetMappings=...)` |
+| Cursor parameter | `ParameterMode.REF_CURSOR` (per DB/provider) |
+| Spring Data repository method | `@Procedure(procedureName=...)` or `@Procedure(name=...)` |
+| Sync state before CALL | `em.flush()` if DB must see pending changes |
+| Read new state after CALL | `em.refresh(managed)` or `em.clear()+find` |
+| Commit/rollback | Service/JPA transaction boundary |
+| Deploy procedure SQL | Flyway/Liquibase migrations / DB scripts |
 
-## 24. Checklist khi đưa StoredProcedureQuery vào dự án
+## 24. Checklist before introducing StoredProcedureQuery to a project
 
-1. **Routine là procedure hay function?** Chọn CALL/SELECT/API đúng loại.
-2. **Procedure đã tồn tại trong database chưa?** Có migration, quyền EXECUTE?
-3. **Tên schema/procedure có đúng không?** Có cần schema-qualified name?
-4. **Có dùng tên logical của JPA hay tên DB?** Phân biệt createNamedStoredProcedureQuery và createStoredProcedureQuery.
-5. **Signature được tài liệu hóa chưa?** Thứ tự/tên/kiểu/mode tham số.
-6. **Có chọn registration theo tên hay vị trí nhất quán chưa?** Driver có hỗ trợ named binding không?
-7. **IN có được setParameter đầy đủ không?** Có tham số nullable/default cần quy định rõ?
-8. **OUT/INOUT được đăng ký đúng kiểu không?** Đọc sau execute/tiêu thụ results phù hợp?
-9. **REF_CURSOR có đúng với routine và provider không?** Transaction/cursor lifecycle đã kiểm thử?
-10. **Result set cần map entity hay DTO?** Entity mapping cần đủ columns/identity.
-11. **@SqlResultSetMapping có đúng aliases/types/constructor order không?**
-12. **Procedure có nhiều result sets/update counts không?** Có adapter xử lý đúng không?
-13. **Có hiểu execute() trả boolean gì không?** false không phải lỗi.
-14. **Transaction boundary có rõ không?** Procedure không tự COMMIT trái với nghiệp vụ.
-15. **Có flush trước CALL khi cần không?** Pending changes trong persistence context có thể ảnh hưởng kết quả.
-16. **Sau CALL, entity managed có stale không?** Refresh/clear/readback được bố trí hợp lý.
-17. **@Version có được bảo toàn với external SQL update không?**
-18. **Có đảm bảo atomicity của các bảng procedure cập nhật không?** Constraint và transaction?
-19. **Exception có làm rollback đúng không?** Không nuốt lỗi rồi tiếp tục transaction hỏng.
-20. **Timeout/retry có thể gọi hai lần không?** Có idempotency key nếu cần?
-21. **Đã hạn chế người gọi chọn procedure name chưa?** Chỉ expose business operations được cho phép.
-22. **Đã kiểm tra quyền database tối thiểu và dynamic SQL trong procedure chưa?**
-23. **Có kế hoạch migration/rollback versioned contract không?** Tránh phá app đang chạy.
-24. **Đã đo hiệu năng với số lượng calls/rows thực không?** CALL không tự tối ưu.
-25. **Có integration tests trên DB/driver/provider tương ứng production không?**
-26. **Có giám sát và correlation IDs không?** Không ghi lộ dữ liệu nhạy cảm.
+1. **Is the routine a procedure or a function?** Choose the matching CALL/SELECT/API.
+2. **Does the procedure already exist in the database?** Are migrations and `EXECUTE` privileges in place?
+3. **Are the schema/procedure names correct?** Is a schema-qualified name needed?
+4. **Are you using the JPA logical name or DB name?** Distinguish `createNamedStoredProcedureQuery` from `createStoredProcedureQuery`.
+5. **Is the signature documented?** Parameter order/names/types/modes.
+6. **Have you chosen named or positional registration consistently?** Does the driver support named binding?
+7. **Are all IN parameters passed via `setParameter`?** Are nullable/default parameters clearly specified?
+8. **Are OUT/INOUT registered with the right types?** Read after `execute` and appropriate result consumption?
+9. **Does `REF_CURSOR` match the routine and provider?** Have transaction/cursor lifecycles been tested?
+10. **Should the result set map to an entity or DTO?** Entity mapping needs complete columns/identity.
+11. **Does `@SqlResultSetMapping` match aliases/types/constructor order?**
+12. **Does the procedure return multiple result sets/update counts?** Is there an adapter handling them properly?
+13. **Do you understand what `execute()`'s boolean means?** `false` is not an error.
+14. **Are transaction boundaries clear?** The procedure should not self-COMMIT against business rules.
+15. **Should you flush before CALL?** Pending changes in the persistence context can affect results.
+16. **After CALL, could managed entities be stale?** Are refresh/clear/readback arranged properly?
+17. **Is `@Version` preserved across external SQL updates?**
+18. **Is atomicity guaranteed across tables the procedure updates?** Constraints and transactions?
+19. **Do exceptions roll back cleanly?** Never swallow errors and continue a broken transaction.
+20. **Can timeouts/retries cause double execution?** Is an idempotency key needed?
+21. **Are callers restricted from picking arbitrary procedure names?** Expose only permitted business operations.
+22. **Have least-privilege DB rights and dynamic SQL inside the procedure been audited?**
+23. **Is there a versioned contract migration/rollback plan?** Avoid breaking running apps.
+24. **Has performance been measured with real call/row volumes?** `CALL` does not optimize itself.
+25. **Are there integration tests on the production-equivalent DB/driver/provider?**
+26. **Are monitoring and correlation IDs in place?** Without logging sensitive data.
 
-## 25. Tóm tắt
+## 25. Summary
 
-**Khai báo và tạo truy vấn thủ tục trong JPA** có hai con đường chính:
+**Declaring and creating stored procedure queries in JPA** follows two main paths:
 
 ~~~text
-1. Tạo trực tiếp:
+1. Direct creation:
    em.createStoredProcedureQuery("db_procedure")
      → registerStoredProcedureParameter(...)
      → setParameter(...)
      → execute()
-     → đọc output/result nếu có
+     → read output/results if any
 
-2. Khai báo metadata:
+2. Metadata declaration:
    @NamedStoredProcedureQuery(
        name = "LogicalName",
        procedureName = "db_procedure",
@@ -2178,10 +2178,9 @@ Giải thích vì sao database in-memory không cùng dialect chưa đủ cho c�
    em.createNamedStoredProcedureQuery("LogicalName")
      → setParameter(...)
      → execute()
-     → đọc output/result nếu có
+     → read output/results if any
 ~~~
 
-Nhớ phân biệt **IN / OUT / INOUT / REF_CURSOR**, **OUT parameter với result set**, **tên logic JPA với tên procedure ở database** và **execute thành công với transaction commit thành công**. Với procedure trả dữ liệu, chọn result mapping phù hợp: **entity class** khi cần JPA-managed entity và đủ mapped columns, hoặc **DTO qua @SqlResultSetMapping** khi chỉ cần read model.
+Remember to distinguish **IN / OUT / INOUT / REF_CURSOR**, **OUT parameters vs result sets**, **logical JPA names vs database procedure names**, and **successful `execute` vs successful transaction `commit`**. For procedures returning data, pick the right result mapping: **entity class** when you need JPA-managed entities and have all mapped columns, or **DTO via `@SqlResultSetMapping`** when you only need a read model.
 
-Cuối cùng, stored procedure thường tác động trực tiếp tới database, nên **managed entity có thể stale sau CALL**. Hãy sắp xếp **flush trước, refresh hoặc clear sau** khi cần, bảo toàn transaction và optimistic locking, triển khai procedure qua migration, và kiểm thử đúng trên database/provider mục tiêu. Những nguyên tắc này giúp biến stored procedure từ một lời gọi SQL khó kiểm soát thành **một interface nghiệp vụ rõ ràng, có thể kiểm thử và vận hành tin cậy**.
-
+Finally, stored procedures act directly on the database, so **managed entities can become stale after CALL**. Plan **flush before, refresh or clear after** when needed, preserve transactions and optimistic locking, deploy procedures via migrations, and test thoroughly on the target database/provider. These principles turn stored procedures from hard-to-control SQL calls into **a clear, testable, and reliably operated business interface**.

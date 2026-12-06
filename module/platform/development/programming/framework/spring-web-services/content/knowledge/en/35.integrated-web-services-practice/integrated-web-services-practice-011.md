@@ -1,14 +1,14 @@
-# Triển khai sau reverse proxy và chẩn đoán một lỗi kết nối hoặc hợp đồng
+# Deploying Behind a Reverse Proxy and Diagnosing a Connection or Contract Error
 
-Trong dự án SOAP doanh nghiệp, việc endpoint trả đúng XML khi chạy trực tiếp trên máy lập trình mới là bước đầu. Sau khi đưa ứng dụng Spring Web Services (Spring-WS) ra sau Nginx, API Gateway hoặc load balancer, client phải đi qua DNS, TLS, reverse proxy, servlet, ánh xạ operation, JAXB và các interceptor. Chỉ một thay đổi ở đường dẫn, scheme, header hoặc namespace cũng có thể khiến client không gọi được dịch vụ, dù mã nghiệp vụ không đổi.
+In enterprise SOAP projects, getting an endpoint to return valid XML directly on a developer's laptop is only the first step. Once a Spring Web Services (Spring-WS) application sits behind Nginx, an API Gateway, or a load balancer, clients traverse DNS, TLS, reverse proxies, servlets, operation routing, JAXB, and interceptors. A single mismatch in path, scheme, headers, or namespace can prevent clients from calling the service even though business code has not changed.
 
-Bài thực hành này thuộc chương **Thực hành tổng hợp** của module **SPRING_WEB_SERVICES**: phát triển SOAP theo hướng *contract-first* bằng XSD/WSDL, JAXB, endpoint và SOAP client; đồng thời vận dụng SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích. Ta triển khai một dịch vụ tra cứu trạng thái đơn hàng qua reverse proxy, kiểm tra WSDL từ bên ngoài, rồi **tái hiện và chẩn đoán một lỗi hợp đồng do sai namespace của SOAP Body**. Phần cuối cung cấp quy trình phân biệt lỗi kết nối với lỗi hợp đồng trong môi trường thật.
+This lab belongs to the **Integrated Practice** chapter of the **SPRING_WEB_SERVICES** module: developing *contract-first* SOAP services with XSD/WSDL, JAXB, endpoints, and SOAP clients, while applying SOAP Faults, interceptors, XML security, WS-Security, certificates, and compatibility testing. We deploy an order status lookup service behind a reverse proxy, inspect the WSDL externally, and then **reproduce and diagnose a contract error caused by a wrong SOAP Body namespace**. The final sections provide a systematic workflow for separating connection failures from contract errors in real environments.
 
-> Các tên miền `soap.example.test`, `orders.xsd`, số hiệu đơn hàng và chứng chỉ trong bài là dữ liệu minh họa. Chỉ áp dụng lệnh, endpoint và chứng chỉ của môi trường đã được phép kiểm thử. Ví dụ ứng dụng dùng thế hệ Spring Boot/Spring-WS dựa trên Jakarta; khi làm trên dự án khác, đối chiếu dependency và API theo phiên bản thực tế.
+> Domain names like `soap.example.test`, `orders.xsd`, order numbers, and certificates in this lesson are illustrative data. Only execute commands, target endpoints, and use certificates belonging to authorized test environments. Examples use Jakarta-based Spring Boot/Spring-WS; when working on another project, verify dependencies and APIs against your actual version.
 
-## 1. Đề bài, kiến trúc và tiêu chí hoàn thành
+## 1. Problem Statement, Architecture, and Acceptance Criteria
 
-**Bối cảnh:** Hệ thống nội bộ cung cấp operation `GetOrderStatus`. Client doanh nghiệp gửi SOAP 1.1 đến `https://soap.example.test/ws/`. Nginx nhận HTTPS và chuyển HTTP đến ứng dụng Spring-WS trên `127.0.0.1:8080`. WSDL phải công bố địa chỉ public HTTPS để client sinh mã từ WSDL có thể kết nối lại chính xác.
+**Context:** An internal system exposes the `GetOrderStatus` operation. Enterprise clients send SOAP 1.1 requests to `https://soap.example.test/ws/`. Nginx terminates HTTPS and forwards HTTP to the Spring-WS application on `127.0.0.1:8080`. The WSDL must advertise the public HTTPS address so clients generated from the WSDL connect back accurately.
 
 ```mermaid
 flowchart LR
@@ -17,48 +17,48 @@ flowchart LR
     S --> F["SOAP message factory<br/>+ interceptor"]
     F --> E["GetOrderStatus endpoint"]
     E --> X["JAXB + XSD contract"]
-    P -. "GET /ws/orders.wsdl" .-> W["WSDL công khai"]
+    P -. "GET /ws/orders.wsdl" .-> W["Public WSDL"]
 ```
 
-**Đường đi quan trọng:** client dùng DNS và TLS đến reverse proxy; proxy định tuyến request đến servlet; message factory đọc SOAP Envelope; interceptor kiểm tra những ràng buộc được cấu hình; Spring-WS tìm endpoint theo QName của phần tử gốc trong SOAP Body; JAXB ánh xạ payload sang Java object; endpoint xử lý và trả response. WSDL/XSD quyết định cấu trúc payload đúng.
+**Critical path:** the client uses DNS and TLS to reach the reverse proxy; the proxy routes the request to the servlet; the message factory parses the SOAP Envelope; interceptors enforce configured checks; Spring-WS locates the endpoint by the QName of the SOAP Body's root element; JAXB binds the payload to Java objects; and the endpoint processes and returns the response. WSDL/XSD governs valid payload structure.
 
-**Tiêu chí chấp nhận:**
+**Acceptance criteria:**
 
-| Mã | Điều kiện đạt | Bằng chứng cần thu thập |
+| ID | Acceptance Condition | Evidence to Collect |
 |---|---|---|
-| AC-01 | Truy cập WSDL qua tên miền public và chứng chỉ hợp lệ | GET HTTPS trả WSDL; `soap:address` chỉ đến `https://soap.example.test/ws/` |
-| AC-02 | SOAP 1.1 request đúng hợp đồng đi qua reverse proxy | HTTP response chứa SOAP Body với `GetOrderStatusResponse`; namespace đúng |
-| AC-03 | Không làm thay đổi contract khi đưa vào proxy | XSD, operation, QName, WSDL binding và SOAPAction/action khớp baseline |
-| AC-04 | Tái hiện được request sai namespace và xác định nguyên nhân | Request sai thất bại, log xác định QName được gửi, đối chiếu WSDL/XSD |
-| AC-05 | Sửa request theo hợp đồng làm lỗi biến mất | Gọi lại thành công qua cùng URL, cùng proxy, cùng cấu hình runtime |
-| AC-06 | Có phương án kiểm tra TLS, transport và SOAP Fault an toàn | Nhật ký/trace đã ẩn bí mật, kiểm thử âm và các giới hạn cấu hình |
+| AC-01 | Access WSDL via public domain and valid certificate | HTTPS GET returns WSDL; `soap:address` points to `https://soap.example.test/ws/` |
+| AC-02 | Contract-valid SOAP 1.1 request passes through reverse proxy | HTTP response contains SOAP Body with `GetOrderStatusResponse` and valid namespace |
+| AC-03 | Contract remains unchanged behind the proxy | XSD, operation, QName, WSDL binding, and SOAPAction/action match baseline |
+| AC-04 | Wrong-namespace request reproduced and root cause identified | Bad request fails; logs identify sent QName; reconciled against WSDL/XSD |
+| AC-05 | Fixing the request per contract resolves the error | Re-test succeeds over the exact same URL, proxy, and runtime config |
+| AC-06 | TLS, transport, and SOAP Fault test plan verified safely | Redacted logs/traces, negative tests, and documented configuration limits |
 
-## 2. Chuẩn bị môi trường và phân tách trách nhiệm
+## 2. Environment Setup and Separation of Responsibilities
 
-Mẫu triển khai yêu cầu một ứng dụng Java/Spring Boot có Spring-WS và JAXB, một Nginx làm reverse proxy, và một client có thể dùng `curl` hoặc `WebServiceTemplate`. Các thành phần nên được kiểm soát phiên bản đồng bộ:
+This deployment pattern requires a Java/Spring Boot application with Spring-WS and JAXB, Nginx acting as a reverse proxy, and a client using `curl` or `WebServiceTemplate`. Keep component versions aligned:
 
-- Spring Boot/Spring Framework/Spring-WS cùng một hệ phiên bản hỗ trợ; dùng starter Web Services của nền tảng đang chọn.
-- JAXB API và runtime tương thích (các mã Java minh họa dùng `jakarta.xml.bind.annotation`).
-- Hỗ trợ tạo WSDL 1.1 động bằng `DefaultWsdl11Definition` và dependency WSDL4J nếu bộ dependency của ứng dụng yêu cầu.
-- Nginx có chứng chỉ TLS và khóa riêng; nếu đang học trên mạng nội bộ, dùng CA thử nghiệm đáng tin cậy với client.
-- Cổng HTTP 8080 chỉ mở trên loopback/private network; chỉ reverse proxy được phép truy cập.
-- Tên miền `soap.example.test` trỏ tới IP của proxy trong môi trường lab. Cấu hình host/DNS, đường đi mạng và truststore phù hợp trước khi kiểm thử.
+- Spring Boot, Spring Framework, and Spring-WS from a single compatible release train using the platform's Web Services starter.
+- Compatible JAXB API and runtime (the Java snippets use `jakarta.xml.bind.annotation`).
+- Dynamic WSDL 1.1 support via `DefaultWsdl11Definition`, plus the WSDL4J dependency if required by your dependency set.
+- Nginx configured with a TLS certificate and private key; on an isolated lab network, use a test CA trusted by the client.
+- HTTP port 8080 bound exclusively to loopback/private network; only the reverse proxy is allowed to reach it.
+- Domain `soap.example.test` pointed to the proxy's IP in the lab environment. Configure hosts/DNS, network routing, and truststores properly before testing.
 
-**Phân biệt đúng vai trò:**
+**Role separation:**
 
-| Thành phần | Trách nhiệm | Kiểm tra thực tế |
+| Component | Responsibility | Live Verification |
 |---|---|---|
-| Nginx | TLS, hostname, proxy path, header, timeout, body size | Access/error log và request HTTP tới upstream |
-| Spring servlet | Nhận request `/ws/*` và xuất WSDL | Mapping servlet, `orders.wsdl` |
-| Spring-WS | Đọc Envelope, chọn operation, áp dụng interceptor/Fault resolver | QName trong SOAP Body, SOAP Fault, endpoint mapping |
-| JAXB/XSD | Ánh xạ Java/XML theo hợp đồng | XML payload hợp lệ với schema |
-| Client | URL, SOAP version, SOAPAction, chứng chỉ, timeout | Raw request/response và client exception |
+| Nginx | TLS, hostname, proxy path, headers, timeouts, body size | Access/error logs and HTTP requests to upstream |
+| Spring servlet | Receives `/ws/*` requests and serves WSDL | Servlet mapping, `orders.wsdl` |
+| Spring-WS | Parses Envelope, selects operation, applies interceptors/Fault resolvers | SOAP Body QName, SOAP Fault, endpoint mapping |
+| JAXB/XSD | Java/XML binding per contract | XML payload valid against schema |
+| Client | URL, SOAP version, SOAPAction, certificates, timeouts | Raw request/response and client exceptions |
 
-Trong một ứng dụng thực tế, vị trí TLS termination có thể là load balancer phía trước Nginx, không trực tiếp tại Nginx như lab. Khi đó phải điều chỉnh đường đi và thiết lập forwarded headers theo **proxy đáng tin cậy gần ứng dụng nhất**; không sao chép máy móc giá trị header của ví dụ.
+In production topologies, TLS termination may happen at a load balancer in front of Nginx rather than directly at Nginx as in this lab. Adjust paths and forwarded-header trust settings according to the **trusted proxy closest to the application**; never copy example header values blindly.
 
-## 3. Định nghĩa hợp đồng XSD trước khi viết endpoint
+## 3. Defining the XSD Contract Before Writing the Endpoint
 
-Tạo nội dung minh họa ở `src/main/resources/orders.xsd` trong ứng dụng lab:
+Create the illustrative schema at `src/main/resources/orders.xsd` in the lab application:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -86,17 +86,17 @@ Tạo nội dung minh họa ở `src/main/resources/orders.xsd` trong ứng dụ
 </xs:schema>
 ```
 
-Hợp đồng quy định rõ ba điểm không được tùy tiện đổi: QName của request là `{urn:example:orders:v1}GetOrderStatusRequest`; QName của response là `{urn:example:orders:v1}GetOrderStatusResponse`; các phần tử con `orderId` và `status` thuộc cùng namespace theo `elementFormDefault="qualified"`.
+The contract locks three invariants that must not change arbitrarily: the request QName is `{urn:example:orders:v1}GetOrderStatusRequest`; the response QName is `{urn:example:orders:v1}GetOrderStatusResponse`; and child elements `orderId` and `status` belong to the same namespace due to `elementFormDefault="qualified"`.
 
-Tên prefix XML như `ord` hay `m` chỉ là bí danh. Khi đối chiếu endpoint mapping và validate schema, cần so **namespace URI + local name (QName)**, không so prefix dưới dạng chuỗi.
+XML prefixes like `ord` or `m` are only aliases. When checking endpoint mappings and schema validation, compare **namespace URI + local name (QName)** rather than string prefixes.
 
-Với dự án contract-first thực tế, lớp Java thường được sinh từ XSD bằng công cụ JAXB tương thích với phiên bản Java/Jakarta của dự án. Để người học nhìn rõ mối liên hệ giữa QName và class, phần tiếp theo biểu diễn các lớp tương ứng bằng mã viết tay. Không nên duy trì song song mã sinh tự động và mã thủ công trùng tên trong ứng dụng sản xuất.
+In real contract-first projects, Java classes are typically generated from the XSD using JAXB tooling matching the project's Java/Jakarta version. To make the mapping between QNames and classes crystal clear for learners, the next section shows hand-written classes. Never maintain duplicate generated and hand-written classes with the same names in production applications.
 
-## 4. Khai báo servlet, WSDL và endpoint Spring-WS
+## 4. Declaring the Servlet, WSDL, and Spring-WS Endpoint
 
-### 4.1. Cấu hình WSDL động
+### 4.1. Dynamic WSDL Configuration
 
-Ví dụ với Spring Boot và Spring-WS dựa trên Jakarta. Trong thư mục mã nguồn `src/main/java/example/soap/`, tạo lớp cấu hình sau:
+Example using Jakarta-based Spring Boot and Spring-WS. Under `src/main/java/example/soap/`, create the configuration class:
 
 ```java
 package example.soap;
@@ -142,13 +142,13 @@ public class WsConfig {
 }
 ```
 
-Tên bean `orders` làm WSDL được cung cấp tại `/ws/orders.wsdl` khi servlet mapping và ứng dụng hoạt động như ví dụ. `DefaultWsdl11Definition` suy operation từ các phần tử XSD kết thúc bằng `Request`/`Response`. Trong hệ thống thật, kiểm tra WSDL xuất ra để bảo đảm tên operation, SOAP binding và action đúng theo hợp đồng đã phê duyệt. Nếu doanh nghiệp dùng WSDL cố định, ưu tiên công bố chính WSDL đó và không tự tạo binding khác khi triển khai.
+The `orders` bean name exposes the WSDL at `/ws/orders.wsdl` when the servlet mapping and application are configured as shown. `DefaultWsdl11Definition` derives operations from XSD elements ending in `Request`/`Response`. In production systems, inspect the emitted WSDL to ensure operation names, SOAP bindings, and actions match the approved contract. If your organization mandates a static WSDL, prefer publishing that exact WSDL rather than generating a different binding at runtime.
 
-Lời gọi `setTransformWsdlLocations(true)` cho phép Spring-WS điều chỉnh địa chỉ location trong WSDL theo request nhìn thấy từ servlet. Tuy vậy, **để location có scheme/host HTTPS public**, ứng dụng vẫn phải nhận và xử lý đúng forwarded headers từ reverse proxy tin cậy.
+`setTransformWsdlLocations(true)` allows Spring-WS to rewrite the WSDL's location address based on the request seen by the servlet. However, **for that location to advertise the public HTTPS scheme and host**, the application still must receive and honor proper forwarded headers from a trusted reverse proxy.
 
-### 4.2. Lớp JAXB cho request và response
+### 4.2. JAXB Classes for Request and Response
 
-Đặt mỗi public class vào file Java cùng tên. Với request:
+Place each public class in its matching Java file. For the request:
 
 ```java
 package example.soap.contract;
@@ -179,7 +179,7 @@ public class GetOrderStatusRequest {
 }
 ```
 
-Với response:
+For the response:
 
 ```java
 package example.soap.contract;
@@ -211,9 +211,9 @@ public class GetOrderStatusResponse {
 }
 ```
 
-Các annotation xác định QName khớp với XSD. Với production, nên có bước schema validation độc lập để bắt lỗi thiếu trường bắt buộc, kiểu dữ liệu không hợp lệ và thay đổi ngầm của payload. Annotation JAXB không thay thế hoàn toàn việc validate toàn bộ XSD.
+These annotations lock the QNames to match the XSD. In production, add an independent schema validation step to catch missing required fields, invalid types, and subtle payload drift. JAXB annotations do not fully replace XSD validation.
 
-### 4.3. Endpoint trả trạng thái mẫu
+### 4.3. Sample Status Endpoint
 
 ```java
 package example.soap;
@@ -241,9 +241,9 @@ public class OrdersEndpoint {
 }
 ```
 
-Trong ví dụ này, `PROCESSING` là trạng thái cố định để kiểm thử đường vận chuyển. Khi tích hợp thật, endpoint sẽ gọi application service và xử lý lỗi nghiệp vụ; không nên truy cập cơ sở dữ liệu hoặc chèn logic xác thực trực tiếp vào lớp transport chỉ để khắc phục một lỗi reverse proxy.
+In this example, `PROCESSING` is a fixed status used to test the transport path. In real integrations, the endpoint invokes an application service and handles business errors; never add database queries or authentication shortcuts directly in the transport layer just to work around a reverse proxy issue.
 
-Lớp khởi động ở cùng base package để Spring quét được cấu hình và endpoint:
+Place the entry-point class in the base package so Spring scans both configuration and endpoint:
 
 ```java
 package example.soap;
@@ -259,9 +259,9 @@ public class SoapApplication {
 }
 ```
 
-### 4.4. Cấu hình Spring Boot khi chạy sau proxy
+### 4.4. Spring Boot Configuration Behind a Proxy
 
-Nội dung minh họa của `src/main/resources/application.yml`:
+Illustrative `src/main/resources/application.yml`:
 
 ```yaml
 server:
@@ -274,13 +274,13 @@ logging:
     org.springframework.ws: INFO
 ```
 
-Cấu hình `server.forward-headers-strategy: framework` là lựa chọn trong các phiên bản Spring Boot hỗ trợ thuộc tính này: nó cho phép framework diễn giải thông tin chuyển tiếp theo cơ chế được cung cấp. Với ứng dụng không dùng Spring Boot hoặc phiên bản khác, cần đối chiếu cách đăng ký `ForwardedHeaderFilter` hay cơ chế native tương ứng. Đừng đăng ký nhiều cơ chế xử lý cùng header một cách vô tình.
+`server.forward-headers-strategy: framework` is the option in Spring Boot versions supporting this property: it lets the framework interpret forwarding headers through its built-in mechanism. In non-Boot applications or different versions, verify how `ForwardedHeaderFilter` or native server forwarding is registered. Never inadvertently register two mechanisms processing the same headers.
 
-Quan trọng hơn thuộc tính cấu hình là **ranh giới tin cậy**: ứng dụng chỉ nên nhận request trực tiếp từ proxy mà tổ chức kiểm soát; proxy phải ghi đè hoặc loại bỏ các forwarded headers do client Internet tự khai. Nếu ứng dụng tin header giả mạo, WSDL URL, redirect hoặc dấu vết audit có thể bị sửa theo hostname do kẻ gọi tự gửi.
+Even more important than the property is the **trust boundary**: the application must accept requests only from organization-controlled proxies, and the proxy must overwrite or strip forwarded headers supplied by external Internet clients. If an application trusts spoofed headers, WSDL URLs, redirects, or audit trails can be manipulated via caller-supplied hostnames.
 
-## 5. Triển khai Nginx: giữ nguyên đường dẫn và bảo toàn HTTPS công khai
+## 5. Configuring Nginx: Preserving Paths and Public HTTPS
 
-Ví dụ Nginx làm TLS termination ở máy có chứng chỉ cho `soap.example.test`. Đường dẫn public và upstream đều dùng prefix `/ws` để tránh nhập nhằng khi chuyển đổi đường dẫn:
+Example Nginx configuration terminating TLS with a certificate for `soap.example.test`. Both public and upstream paths use the `/ws` prefix to avoid path-rewriting ambiguity:
 
 ```nginx
 server {
@@ -303,7 +303,7 @@ server {
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Request-ID $request_id;
 
-        # Bỏ giá trị Forwarded từ nguồn chưa được tin cậy.
+        # Strip Forwarded headers from untrusted sources.
         proxy_set_header Forwarded "";
 
         proxy_connect_timeout 5s;
@@ -313,31 +313,31 @@ server {
 }
 ```
 
-Những điều cần hiểu trước khi áp dụng:
+Things to understand before applying this:
 
-1. **Không có dấu `/` sau địa chỉ trong `proxy_pass http://127.0.0.1:8080`**: với cách cấu hình này, URI request được chuyển tiếp mà không bị Nginx thay thế phần path theo `location`. Vì vậy `GET /ws/orders.wsdl` tới upstream vẫn là `/ws/orders.wsdl`. Nếu thêm slash hoặc thay prefix, phải phân tích lại quy tắc URI của Nginx.
-2. `Host`, `X-Forwarded-Host`, `X-Forwarded-Proto` và `X-Forwarded-Port` giúp ứng dụng dựng địa chỉ public chính xác. Ví dụ dùng `$scheme` vì Nginx ở đây trực tiếp nhận HTTPS; cấu hình sẽ khác nếu TLS đã được kết thúc ở load balancer phía trước.
-3. Proxy nên đặt giới hạn upload/timeout theo loại payload thật. Với MTOM/attachment lớn, kiểm tra kích thước, buffering và thời gian truyền thay vì tăng giới hạn không có cơ sở.
-4. `X-Forwarded-For` trong lab ghi IP của kết nối trực tiếp đến Nginx. Nếu có nhiều lớp proxy đáng tin cậy, cấu hình truy vết IP theo topology thực tế; không chấp nhận chuỗi IP do client tự khai làm nguồn xác thực.
-5. `/ws` ở đây là prefix riêng của dịch vụ. Trong gateway nhiều ứng dụng, nên thiết kế location khớp chính xác và quy tắc access control để không vô tình proxy các URL ngoài phạm vi.
-6. Nginx phải thực sự truy cập được `127.0.0.1:8080` trên cùng máy hoặc network namespace. Khi chạy Nginx/ứng dụng trong hai container, `127.0.0.1` của container Nginx **không** phải container Java; dùng tên service và mạng nội bộ thích hợp.
+1. **No trailing `/` in `proxy_pass http://127.0.0.1:8080`**: with this syntax, Nginx forwards the original request URI without replacing the matched `location` prefix. Thus `GET /ws/orders.wsdl` arrives upstream as `/ws/orders.wsdl`. Adding a trailing slash or altering prefixes requires re-evaluating Nginx's URI rewrite rules.
+2. `Host`, `X-Forwarded-Host`, `X-Forwarded-Proto`, and `X-Forwarded-Port` help the application reconstruct the public address. The example uses `$scheme` because Nginx terminates HTTPS directly; configuration differs when TLS terminates at an upstream load balancer.
+3. The proxy should enforce upload size and timeout limits matched to real payloads. For large MTOM attachments, evaluate size, buffering, and transfer duration rather than raising limits blindly.
+4. `X-Forwarded-For` here records the direct client IP seen by Nginx. With multiple trusted proxy hops, configure IP propagation per your topology; never trust caller-supplied IP lists as authoritative.
+5. `/ws` is a service-specific prefix here. In multi-application gateways, write tight location matches and access control rules so out-of-scope URLs are never accidentally proxied.
+6. Nginx must actually be able to reach `127.0.0.1:8080` on the same host or network namespace. When running Nginx and the Java app in separate containers, `127.0.0.1` inside the Nginx container is **not** the Java container; use the service name and internal network instead.
 
-Sau khi chỉnh cấu hình, dùng quy trình kiểm tra và reload cấu hình Nginx theo môi trường triển khai, chẳng hạn `nginx -t` trước khi reload. Không cần khởi động lại toàn bộ nền tảng nếu hệ thống có cơ chế cập nhật cấu hình an toàn.
+After editing configuration, validate and reload Nginx using your environment's workflow, such as running `nginx -t` before reloading. Avoid full platform restarts when safe configuration reloads are available.
 
-## 6. Kiểm tra bằng chứng từ ngoài vào trong
+## 6. Verifying from the Outside In
 
-### 6.1. Kiểm tra WSDL từ public URL
+### 6.1. Checking the WSDL from the Public URL
 
-Đầu tiên gọi trực tiếp từ máy client đi qua đúng DNS, TLS và reverse proxy:
+First call directly from a client machine traversing real DNS, TLS, and the reverse proxy:
 
 ```bash
 curl -i --connect-timeout 5 --max-time 20 \
   https://soap.example.test/ws/orders.wsdl
 ```
 
-Nếu certificate được cấp bởi CA lab riêng, thêm `--cacert /path/to/trusted-lab-ca.pem` trên máy client; không cần tắt xác minh TLS. Kết quả cần xem gồm HTTP status, Content-Type, XML WSDL và địa chỉ trong `soap:address location="..."`.
+If the certificate comes from a private lab CA, pass `--cacert /path/to/trusted-lab-ca.pem` on the client; never disable TLS verification. Inspect the HTTP status, `Content-Type`, WSDL XML, and `soap:address location="..."`.
 
-Một đoạn WSDL **được kỳ vọng** (chỉ lược trích) có dạng:
+An **expected** WSDL fragment (excerpt) looks like:
 
 ```xml
 <wsdl:service name="OrdersPortService">
@@ -347,13 +347,13 @@ Một đoạn WSDL **được kỳ vọng** (chỉ lược trích) có dạng:
 </wsdl:service>
 ```
 
-Tên service/port/binding thực tế do WSDL definition và framework quyết định; không dùng chuỗi minh họa này làm điều kiện kiểm thử cứng. Điều kiện cốt lõi là địa chỉ SOAP public trỏ về **scheme HTTPS, host và path mà client có thể truy cập**. Nếu xuất hiện `http://127.0.0.1:8080/ws/` hoặc hostname nội bộ, hãy kiểm tra forwarded headers, cấu hình xử lý header ở Spring Boot và `setTransformWsdlLocations(true)`.
+Actual service, port, and binding names depend on the WSDL definition and framework; do not hardcode this illustrative snippet as a brittle string assertion. The essential requirement is that the public SOAP address points to an **HTTPS scheme, host, and path reachable by clients**. If `http://127.0.0.1:8080/ws/` or an internal hostname appears, inspect forwarded headers, Spring Boot header-forwarding settings, and `setTransformWsdlLocations(true)`.
 
-Cũng cần xác minh WSDL import/XSD được công bố theo URL mà client truy cập được. Một WSDL mở được nhưng import schema trỏ tới địa chỉ riêng của mạng nội bộ vẫn có thể làm quá trình sinh client thất bại.
+Also verify that WSDL schema imports/XSDs are served at client-reachable URLs. A WSDL that loads while pointing `schemaLocation` at an internal-only address will still break client code generation.
 
-### 6.2. Gửi request SOAP 1.1 hợp đồng đúng
+### 6.2. Sending a Contract-Valid SOAP 1.1 Request
 
-Lưu nội dung sau vào file cục bộ `request-ok.xml` của môi trường lab:
+Save the following locally as `request-ok.xml` in the lab environment:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -369,7 +369,7 @@ Lưu nội dung sau vào file cục bộ `request-ok.xml` của môi trường l
 </soapenv:Envelope>
 ```
 
-Gọi endpoint public qua reverse proxy:
+Invoke the public endpoint through the reverse proxy:
 
 ```bash
 curl -i --connect-timeout 5 --max-time 20 \
@@ -380,9 +380,9 @@ curl -i --connect-timeout 5 --max-time 20 \
   https://soap.example.test/ws/
 ```
 
-`SOAPAction: ""` dùng cho ví dụ tối giản này. Trên hệ thống thật, phải lấy action từ **WSDL binding và thỏa thuận với đối tác**, không mặc định mọi operation đều chấp nhận action rỗng. Với SOAP 1.2, Envelope và Content-Type khác (thường `application/soap+xml`); không chuyển version bằng cách sửa header đơn lẻ.
+`SOAPAction: ""` is used for this minimal example. In production integrations, take the action from the **WSDL binding and partner agreement** rather than assuming every operation accepts an empty action. In SOAP 1.2, the Envelope and `Content-Type` differ (typically `application/soap+xml`); never switch versions by tweaking a single header in isolation.
 
-Response thành công được kỳ vọng chứa SOAP Body tương ứng, ví dụ:
+A successful response contains the matching SOAP Body, for example:
 
 ```xml
 <soapenv:Envelope
@@ -397,41 +397,41 @@ Response thành công được kỳ vọng chứa SOAP Body tương ứng, ví d
 </soapenv:Envelope>
 ```
 
-Đây là mẫu về mặt ngữ nghĩa; prefix, thứ tự namespace declaration và cách format XML có thể khác. Kiểm tra HTTP status, QName và nội dung XML theo XSD. Nếu endpoint có WS-Security bắt buộc, request test phải có header chữ ký/token phù hợp; một request XML thuần sẽ bị từ chối theo thiết kế.
+This is semantically illustrative; prefixes, namespace declaration order, and XML formatting may vary. Verify HTTP status, QNames, and XML contents against the XSD. If the endpoint enforces WS-Security, test requests must carry the required signature/token headers; a plain XML request will intentionally be rejected.
 
-### 6.3. Kiểm tra trực tiếp upstream để định vị proxy
+### 6.3. Probing Upstream Directly to Isolate the Proxy
 
-Khi cần cô lập lỗi và có quyền truy cập máy chạy ứng dụng, thử từ chính host/container trong phạm vi nội bộ:
+When isolating an issue with authorized access to the application host/container, probe internally from the host itself:
 
 ```bash
 curl -i --connect-timeout 3 --max-time 10 \
   http://127.0.0.1:8080/ws/orders.wsdl
 ```
 
-So sánh cùng tài nguyên qua hai đường:
+Compare the same resource across both paths:
 
-| Kết quả public | Kết quả upstream | Gợi ý điều tra |
+| Public Result | Upstream Result | Investigation Lead |
 |---|---|---|
-| Không kết nối/TLS thất bại | Upstream OK | DNS, firewall, certificate, TLS listener của proxy |
-| HTTP 502/504 | Upstream OK khi gọi từ đúng máy proxy | Upstream address/port, network namespace, proxy timeout, ACL |
-| HTTP 404 | Upstream 200 | Proxy URI rewrite, servlet prefix, route/gateway |
-| HTTP 200 nhưng WSDL có URL nội bộ | Upstream có URL nội bộ | Forwarded headers và transform WSDL location |
-| Cùng một lỗi SOAP | Cùng lỗi SOAP | Hợp đồng, JAXB, endpoint, interceptor hoặc nghiệp vụ |
-| Public thành công nhưng client cụ thể thất bại | Upstream thành công | Request, SOAPAction, auth/cert, SOAP version hoặc policy phía client |
+| Connection/TLS failure | Upstream OK | DNS, firewall, certificate, proxy TLS listener |
+| HTTP 502/504 | Upstream OK from proxy host | Upstream address/port, container network, proxy timeout, ACL |
+| HTTP 404 | Upstream 200 | Proxy URI rewrite, servlet prefix, gateway routing |
+| HTTP 200 yet WSDL shows internal URL | Upstream shows internal URL | Forwarded headers and WSDL location transformation |
+| Identical SOAP error | Identical SOAP error | Contract, JAXB, endpoint, interceptor, or business logic |
+| Public succeeds yet specific client fails | Upstream succeeds | Client request, SOAPAction, auth/certs, SOAP version, or policy |
 
-Gọi upstream HTTP từ nội bộ chỉ giúp phân vùng lỗi. **Không** chuyển client doanh nghiệp sang URL HTTP nội bộ để né TLS hoặc chính sách bảo mật.
+Probing internal HTTP upstream is solely for fault isolation. **Never** switch enterprise clients to an internal HTTP URL to bypass TLS or security policies.
 
-## 7. Ca lỗi thực hành: WSDL mở được nhưng không tìm thấy operation
+## 7. Hands-On Failure Case: WSDL Loads Yet Operation Is Not Found
 
-Đây là **lỗi hợp đồng** được chọn để chẩn đoán xuyên suốt bài. Triệu chứng giả định sau triển khai:
+This is the **contract error** diagnosed throughout this lab. Assumed post-deployment symptoms:
 
-- `GET https://soap.example.test/ws/orders.wsdl` thành công, WSDL công bố HTTPS public.
-- Request `request-ok.xml` ở mục 6 đi qua proxy và trả response bình thường.
-- Một SOAP client cũ gửi request khác và bị lỗi. Tùy phiên bản Spring-WS, endpoint mapping và exception resolver, client có thể thấy HTTP lỗi, SOAP Fault hoặc lỗi từ phía thư viện client; **không coi một mã HTTP cố định là đặc trưng duy nhất**.
+- `GET https://soap.example.test/ws/orders.wsdl` succeeds, publishing the public HTTPS address.
+- `request-ok.xml` from section 6 traverses the proxy and returns a normal response.
+- An older SOAP client sends a different request and fails. Depending on Spring-WS version, endpoint mapping, and exception resolvers, the client may observe an HTTP error, a SOAP Fault, or a client-library error; **do not treat a single fixed HTTP status code as the sole signature**.
 
-### 7.1. Tái hiện bằng request sai namespace
+### 7.1. Reproducing with a Wrong-Namespace Request
 
-Tạo `request-bad.xml`. Toàn bộ body giữ nguyên trừ namespace URI đổi từ `v1` sang `v2`:
+Create `request-bad.xml`. Keep the entire body identical except change the namespace URI from `v1` to `v2`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -446,7 +446,7 @@ Tạo `request-bad.xml`. Toàn bộ body giữ nguyên trừ namespace URI đổ
 </soapenv:Envelope>
 ```
 
-Dùng **cùng endpoint, cùng TLS, cùng proxy**, thay duy nhất payload:
+Use **the exact same endpoint, TLS, and proxy**, changing only the payload:
 
 ```bash
 curl -i --connect-timeout 5 --max-time 20 \
@@ -457,25 +457,25 @@ curl -i --connect-timeout 5 --max-time 20 \
   https://soap.example.test/ws/
 ```
 
-Đối chiếu hai QName:
+Compare the two QNames:
 
-| Nguồn | QName của phần tử đầu tiên trong SOAP Body |
+| Source | QName of First Element in SOAP Body |
 |---|---|
-| Hợp đồng XSD và `@PayloadRoot` | `{urn:example:orders:v1}GetOrderStatusRequest` |
-| Request lỗi | `{urn:example:orders:v2}GetOrderStatusRequest` |
+| XSD contract and `@PayloadRoot` | `{urn:example:orders:v1}GetOrderStatusRequest` |
+| Failing request | `{urn:example:orders:v2}GetOrderStatusRequest` |
 
-Hai QName này **khác nhau** dù local name cùng là `GetOrderStatusRequest`. Spring-WS ánh xạ `@PayloadRoot` theo namespace + localPart; endpoint đã khai báo `v1` không khớp request `v2`.
+These two QNames are **distinct** even though both share local name `GetOrderStatusRequest`. Spring-WS matches `@PayloadRoot` by namespace plus localPart; an endpoint registered for `v1` does not match a `v2` request.
 
-### 7.2. Thu thập bằng chứng và khoanh vùng
+### 7.2. Gathering Evidence and Isolating the Cause
 
-1. **Ghi lại tuyến truy cập:** public WSDL trả thành công; request đúng qua public cũng thành công. Điều này cho thấy DNS, TLS, proxy và servlet **có thể** chuyển request hợp lệ qua đường đang kiểm tra. Nó không loại trừ mọi lỗi transport trong mọi điều kiện tải.
-2. **So sánh request thực tế:** ghi mã HTTP, Content-Type và SOAP Envelope/Body đã khử dữ liệu nhạy cảm. Đọc QName của phần tử đầu trong Body. Không chỉ nhìn vào tên Java method hoặc SOAPAction.
-3. **Đối chiếu XSD/WSDL:** mở hợp đồng đã công bố; xác nhận `targetNamespace` là `urn:example:orders:v1` và WSDL binding đúng với version của request.
-4. **Đối chiếu endpoint:** `@PayloadRoot(namespace=..., localPart=...)` có đúng `v1` hay không, lớp endpoint có được Spring quét vào application context không, và có interceptor nào chặn request trước mapping hay không.
-5. **Quan sát log có kiểm soát:** nếu cần, tăng logging cho phần định tuyến Spring-WS trong môi trường test. Log có thể cho thấy không có endpoint mapping tương ứng QName; nội dung chính xác tùy phiên bản. Không bật ghi toàn bộ SOAP Body hoặc password/token/chữ ký trên production.
-6. **Thử một thay đổi duy nhất:** thay namespace về `v1`, giữ nguyên public URL, SOAP version, header và certificate để xác định quan hệ nguyên nhân-kết quả.
+1. **Document the working path:** the public WSDL succeeds, and the valid request through the public URL succeeds. This demonstrates DNS, TLS, the proxy, and the servlet **can** deliver valid requests along this path (though it does not rule out transport failures under all load conditions).
+2. **Compare the actual request:** record HTTP status, `Content-Type`, and a redacted SOAP Envelope/Body. Read the QName of the Body's first element rather than looking only at Java method names or `SOAPAction`.
+3. **Check XSD/WSDL:** open the published contract; verify `targetNamespace` is `urn:example:orders:v1` and the WSDL binding matches the request's SOAP version.
+4. **Check the endpoint:** verify `@PayloadRoot(namespace=..., localPart=...)` uses `v1`, the endpoint class is scanned into the Spring application context, and no interceptor blocked the request before mapping.
+5. **Inspect logs safely:** if needed, increase Spring-WS routing log verbosity in a test environment. Logs typically show no endpoint mapping found for the QName (exact wording varies by version). Never enable full SOAP Body or credential/token/signature logging in production.
+6. **Change one variable:** switch the namespace back to `v1` while keeping the public URL, SOAP version, headers, and certificates unchanged to confirm cause and effect.
 
-Ví dụ một ghi chú điều tra **mang tính minh họa**, không phải log thật:
+Example of an **illustrative** investigation note (not a real log):
 
 ```text
 Request ID: lab-orders-002
@@ -487,68 +487,68 @@ Diagnosis: no matching @PayloadRoot mapping for observed QName
 Action: restore client's QName to contract v1, regenerate client if needed
 ```
 
-### 7.3. Sửa đúng nguyên nhân, không phá hợp đồng
+### 7.3. Fixing the Root Cause Without Breaking the Contract
 
-Đổi namespace trong payload/client JAXB về `urn:example:orders:v1`. Nếu request sai bắt nguồn từ mã Java sinh tự động theo WSDL cũ hoặc nhầm môi trường, cập nhật **nguồn WSDL/XSD của client** rồi sinh lại class; rà soát namespace annotation và package binding. Không đổi `@PayloadRoot` sang `v2` chỉ để “hợp thức hóa” một client sai nếu hợp đồng chính thức vẫn là `v1`.
+Change the namespace in the JAXB payload/client back to `urn:example:orders:v1`. If the wrong request came from Java code generated against an outdated WSDL or wrong environment, update the **client's WSDL/XSD source** and regenerate classes; check namespace annotations and package bindings. Never flip `@PayloadRoot` to `v2` merely to accommodate a misconfigured client when the official contract remains `v1`.
 
-Nếu nghiệp vụ thật sự yêu cầu chuyển sang phiên bản contract `v2`, đó là thay đổi giao diện công khai: cần thiết kế versioning, xác nhận đối tác, WSDL/XSD mới và kiểm thử cả hai nhóm client theo chính sách chuyển đổi. Reverse proxy có thể định tuyến theo URL version nhưng không tự làm hai XML QName tương thích.
+If business requirements genuinely call for migrating to contract `v2`, treat it as a public interface change: design versioning, notify partners, publish a new WSDL/XSD, and test both client groups per your transition policy. A reverse proxy can route by URL version, but cannot make two incompatible XML QNames match.
 
-### 7.4. Xác minh sửa lỗi
+### 7.4. Verifying the Fix
 
-Chạy lại cả hai test qua **public HTTPS URL**:
+Re-run both tests over the **public HTTPS URL**:
 
-- Request hợp lệ `v1` trả SOAP response đúng và không có lỗi endpoint mapping.
-- Request `v2` vẫn bị từ chối đúng theo hợp đồng trong môi trường test (negative test), chứng minh rằng hệ thống không âm thầm chấp nhận một payload ngoài contract.
-- WSDL public tiếp tục trỏ đúng host/path; các endpoint khác và policy WS-Security không bị ảnh hưởng.
-- Ghi kết quả cùng request ID, môi trường, phiên bản ứng dụng, phiên bản contract, thời điểm và người phê duyệt nếu quy trình triển khai yêu cầu.
+- The valid `v1` request returns the expected SOAP response with no endpoint-mapping errors.
+- The `v2` request remains properly rejected per the contract in the test environment (negative test), confirming the system does not silently accept out-of-contract payloads.
+- The public WSDL continues advertising the right host/path; other endpoints and WS-Security policies remain unaffected.
+- Record results alongside the request ID, environment, application build, contract version, timestamp, and sign-off if required by deployment procedures.
 
-**Kết luận của ca lỗi:** request đã vượt qua proxy nhưng không khớp QName mà Spring-WS dùng để chọn operation. Đây là lỗi **hợp đồng SOAP**, không phải lý do để sửa địa chỉ upstream hoặc bỏ qua TLS.
+**Incident conclusion:** the request traversed the proxy cleanly yet failed to match the QName Spring-WS uses for operation routing. This is a **SOAP contract error**, not a reason to alter upstream routing or disable TLS.
 
-## 8. Sơ đồ chẩn đoán nhanh: lỗi kết nối hay lỗi hợp đồng?
+## 8. Quick Diagnostic Flowchart: Connection Error or Contract Error?
 
 ```mermaid
 flowchart TD
-    A["Client SOAP báo lỗi"] --> B{"GET WSDL public<br/>qua HTTPS được không?"}
-    B -- "Không" --> C["Kiểm tra DNS, TLS,<br/>proxy routing, upstream"]
-    B -- "Có" --> D{"Request đúng contract<br/>qua public URL thành công?"}
-    D -- "Có" --> E["So request lỗi với mẫu đúng:<br/>QName, SOAP version, action, auth"]
-    D -- "Không" --> F{"Request đến được<br/>Spring-WS không?"}
-    F -- "Không" --> G["Kiểm proxy access/error logs,<br/>path, ACL, body/timeout"]
-    F -- "Có" --> H["Kiểm SOAP Envelope,<br/>interceptor, JAXB, endpoint mapping"]
-    E --> I["Sửa nguyên nhân và chạy<br/>positive + negative tests"]
+    A["SOAP client reports failure"] --> B{"Can GET public WSDL<br/>over HTTPS?"}
+    B -- "No" --> C["Check DNS, TLS,<br/>proxy routing, upstream"]
+    B -- "Yes" --> D{"Does contract-valid request<br/>succeed over public URL?"}
+    D -- "Yes" --> E["Diff failing request vs. valid sample:<br/>QName, SOAP version, action, auth"]
+    D -- "No" --> F{"Does request reach<br/>Spring-WS?"}
+    F -- "No" --> G["Check proxy access/error logs,<br/>path, ACL, body/timeouts"]
+    F -- "Yes" --> H["Check SOAP Envelope,<br/>interceptors, JAXB, endpoint mapping"]
+    E --> I["Fix root cause and run<br/>positive + negative tests"]
     H --> I
     G --> I
     C --> I
 ```
 
-Các dấu hiệu hay gặp khi kiểm tra:
+Common diagnostic clues:
 
-| Quan sát | Cần kiểm tra trước | Không nên vội kết luận |
+| Observation | Check First | Avoid Jumping To |
 |---|---|---|
-| `curl: (6) Could not resolve host` | DNS/hosts và tên miền public | Không phải SOAP Fault |
-| TLS certificate verify failed | Chain CA, hostname/SNI, thời hạn, truststore | Không sửa bằng tắt kiểm tra TLS |
-| HTTP 502 | Upstream IP/port, container network, backend process, proxy log | Chưa đủ chứng cứ lỗi XSD |
-| HTTP 504 | Timeout hoặc upstream không phản hồi kịp; queue/network | Không phải mọi 504 đều do backend chết |
-| HTTP 404 tại WSDL public | Nginx location, URI rewrite, servlet mapping | Không suy ra XSD sai |
-| WSDL 200 nhưng `soap:address` là HTTP/nội bộ | Forwarded headers và `transformWsdlLocations` | Không cần đổi SOAP namespace |
-| HTTP 415 | SOAP Content-Type/1.1-vs-1.2, gateway media filter | Có thể bị chặn trước endpoint |
-| Không tìm thấy `@PayloadRoot` | QName request, endpoint scanning, namespace contract | Không sửa proxy nếu payload đến ứng dụng |
-| HTTP 500 có SOAP Fault | Fault code/reason/detail, exception resolver, nghiệp vụ | Không đồng nhất với lỗi kết nối |
-| HTTP 401/403 | Gateway auth, HTTP auth, WS-Security policy | Cần xác định lớp từ chối |
-| HTTP 413 | Body size của proxy/servlet | Payload có thể hoàn toàn hợp lệ theo XSD |
+| `curl: (6) Could not resolve host` | DNS/hosts and public domain name | Not a SOAP Fault |
+| TLS certificate verify failed | CA chain, hostname/SNI, expiration, truststore | Never "fix" by disabling TLS verification |
+| HTTP 502 | Upstream IP/port, container network, backend process, proxy logs | Insufficient evidence of an XSD error |
+| HTTP 504 | Timeouts or slow upstream; queuing/network | Not every 504 means the backend crashed |
+| HTTP 404 on public WSDL | Nginx location, URI rewrite, servlet mapping | Do not infer an invalid XSD |
+| WSDL 200 yet `soap:address` shows HTTP/internal host | Forwarded headers and `transformWsdlLocations` | Do not change the SOAP namespace |
+| HTTP 415 | SOAP `Content-Type`/1.1-vs-1.2, gateway media filter | May be blocked before reaching the endpoint |
+| No `@PayloadRoot` found | Request QName, endpoint scanning, contract namespace | Do not tweak proxy if payloads reach the app |
+| HTTP 500 with SOAP Fault | Fault code/reason/detail, exception resolver, business logic | Not identical to a connection failure |
+| HTTP 401/403 | Gateway auth, HTTP auth, WS-Security policy | Identify which layer rejected the call |
+| HTTP 413 | Proxy/servlet body size cap | Payload may still be 100% XSD-valid |
 
-Khi cần kiểm tra mạng, tách các lớp theo thứ tự **DNS → TCP → TLS → HTTP reverse proxy → servlet → SOAP Envelope → WS-Security → JAXB/XSD → endpoint**. Cách khoanh vùng này cho phép chọn công cụ phù hợp: DNS/certificate/network probe, Nginx log, ứng dụng trace hay schema validation.
+When troubleshooting across the network, walk the layers in order: **DNS → TCP → TLS → HTTP reverse proxy → servlet → SOAP Envelope → WS-Security → JAXB/XSD → endpoint**. Isolating layer by layer lets you pick the right tool: DNS/certificate/network probes, Nginx logs, application traces, or schema validation.
 
-## 9. Kiểm tra SOAP client Spring-WS từ phía tích hợp
+## 9. Verifying a Spring-WS SOAP Client from the Integration Side
 
-Ngoài `curl`, nhiều hệ thống gọi SOAP qua `WebServiceTemplate` với JAXB:
+Beyond `curl`, many systems call SOAP via `WebServiceTemplate` with JAXB:
 
 ```java
 import org.springframework.oxm.jaxb.Jaxb2Marshaller;
 import org.springframework.ws.client.core.WebServiceTemplate;
 import org.springframework.ws.soap.saaj.SaajSoapMessageFactory;
 
-// Ví dụ phác thảo cho các class JAXB ở mục 4:
+// Sketch using the JAXB classes from section 4:
 Jaxb2Marshaller marshaller = new Jaxb2Marshaller();
 marshaller.setClassesToBeBound(
         example.soap.contract.GetOrderStatusRequest.class,
@@ -569,85 +569,85 @@ Object result = template.marshalSendAndReceive(
         "https://soap.example.test/ws/", request);
 ```
 
-Đây là phần minh họa cơ chế kết nối JAXB → SOAP factory → client; muốn chạy thực tế phải cấu hình sender, TLS truststore/mTLS, timeout, SOAPAction và interceptors phù hợp. Thông thường cần cấu hình `SoapActionCallback` khi binding yêu cầu action khác rỗng; không suy diễn rằng ví dụ `curl` đủ cho mọi đối tác.
+This illustrates the JAXB → SOAP factory → client pipeline; production calls must configure a sender, TLS truststore/mTLS, timeouts, `SOAPAction`, and appropriate interceptors. Normally you pass a `SoapActionCallback` when bindings require a non-empty action; never assume the `curl` example covers every partner requirement.
 
-Để tránh nhầm nguyên nhân, hãy so sánh **raw XML mà `WebServiceTemplate` gửi** với request `curl` đã thành công, đặc biệt namespace trong SOAP Body và SOAP version. Có thể dùng mock của Spring-WS để kiểm cấu trúc request phía client, rồi dùng integration test qua proxy để xác nhận mạng thật; mock không kiểm chứng TLS, timeout hoặc Nginx routing.
+To avoid misdiagnosing failures, compare the **raw XML emitted by `WebServiceTemplate`** against the working `curl` request, checking the SOAP Body namespace and SOAP version in particular. Use Spring-WS mocks to verify client-side XML structure, then run integration tests through the proxy to validate real networking; mocks do not test TLS, timeouts, or Nginx routing.
 
-## 10. TLS, chứng chỉ, WS-Security và XML security khi triển khai thật
+## 10. TLS, Certificates, WS-Security, and XML Security in Production
 
-Bài lab tập trung vào request/contract, nhưng một tích hợp doanh nghiệp không hoàn tất chỉ bằng HTTP 200:
+This lab focuses on requests and contracts, yet an enterprise integration is not production-ready on HTTP 200 alone:
 
-- **HTTPS và mTLS:** phân biệt server certificate (client xác minh máy chủ) với client certificate (proxy/server xác minh client khi mTLS). Nếu TLS được kết thúc tại Nginx, quyết định rõ việc chuyển tiếp danh tính xác thực sang ứng dụng; không coi một header client tự gửi là bằng chứng mTLS.
-- **Truststore:** client Java có thể dùng truststore khác với `curl` trên hệ điều hành. `curl` thành công chưa chứng minh JVM tin certificate chain của server; kiểm tra riêng Java truststore và SNI/hostname verification.
-- **WS-Security:** chữ ký, timestamp, UsernameToken, mã hóa và policy chạy trong SOAP Header. Gateway chỉ chuyển tiếp HTTPS không tự kiểm chữ ký SOAP. Với `Wss4jSecurityInterceptor` hoặc cơ chế tương đương, thử cả request hợp lệ và request bị sửa chữ ký/hết hạn.
-- **SOAP Fault:** cấu hình exception resolver để trả SOAP Fault đúng chuẩn cho lỗi nghiệp vụ/chính sách. Không trả stack trace, khóa, dữ liệu nhạy cảm trong `detail` cho bên gọi. Lỗi kết nối 502/504 từ proxy thường không có SOAP Envelope và phải được client phân biệt.
-- **An toàn XML:** parser và interceptor phải áp dụng chính sách tránh xử lý external entities/DTD không tin cậy, giới hạn kích thước message, độ sâu XML và tài nguyên giải mã. Đừng mở vô hạn body size để làm MTOM chạy được.
-- **Quan sát:** gắn request ID xuyên proxy và application bằng cơ chế tin cậy; chỉ log metadata cần thiết như thời gian, operation, status và fault category. Ẩn token, password, nội dung chứng từ/đơn hàng và dữ liệu cá nhân.
+- **HTTPS and mTLS:** distinguish server certificates (client verifies server) from client certificates (proxy/server verifies client in mTLS). If TLS terminates at Nginx, explicitly design how verified identity forwards to the app; never treat a caller-supplied header as proof of mTLS.
+- **Truststores:** Java clients often use a different truststore than OS `curl`. A passing `curl` call does not guarantee the JVM trusts the server's certificate chain; verify the Java truststore and SNI/hostname checks separately.
+- **WS-Security:** signatures, timestamps, UsernameTokens, encryption, and policies operate inside the SOAP Header. A gateway forwarding HTTPS does not automatically verify SOAP signatures. With `Wss4jSecurityInterceptor` or equivalents, test both valid requests and tampered/expired ones.
+- **SOAP Faults:** configure exception resolvers to return compliant SOAP Faults for business/policy errors. Never expose stack traces, keys, or sensitive data inside `detail`. Gateway 502/504 errors from the proxy usually lack a SOAP Envelope and must be distinguished by the client.
+- **XML safety:** parsers and interceptors must enforce policies blocking untrusted external entities/DTDs, and cap message size, XML depth, and decoding resources. Never set unbounded body sizes just to make MTOM pass.
+- **Observability:** propagate request IDs across proxy and application through a trusted mechanism; log only essential metadata such as duration, operation, status, and fault category. Mask tokens, passwords, document/order payloads, and personal data.
 
-Nếu phải xác định lỗi chỉ xảy ra với mTLS, hãy kiểm tra từng chặng: client↔proxy, proxy↔upstream, và chứng cứ xác thực mà ứng dụng nhận được. Có thể triển khai HTTPS ở cả hai chặng nếu chính sách nội bộ yêu cầu; trường hợp đó cần hai tập chứng chỉ và trust riêng.
+When diagnosing failures that occur only under mTLS, check each hop separately: client ↔ proxy, proxy ↔ upstream, and the authentication attributes received by the application. Internal policies may require HTTPS on both hops; that topology requires separate certificate and trust configurations on each segment.
 
-## 11. Kiểm thử tương thích và khả năng vận hành trước khi nghiệm thu
+## 11. Compatibility and Operational Testing Before Sign-Off
 
-Mở rộng bài lab thành bộ thử nghiệm hồi quy có cấu trúc:
+Expand this lab into a structured regression suite:
 
-| Case | Đầu vào hoặc thao tác | Kết quả mong đợi |
+| Case | Input or Action | Expected Outcome |
 |---|---|---|
-| WSDL-public | GET `/ws/orders.wsdl` qua HTTPS | WSDL đọc được, external `soap:address` chính xác |
-| SOAP-valid | `GetOrderStatusRequest` namespace v1 | Response đúng `GetOrderStatusResponse` và schema |
-| SOAP-invalid-ns | Giữ request nhưng đổi namespace v2 | Request bị từ chối/không ánh xạ; không có side effect |
-| SOAP-invalid-version | Gửi SOAP 1.2 vào endpoint chỉ hỗ trợ 1.1 | Bị từ chối phù hợp, có log phân loại rõ |
-| SOAP-fault | Gửi operation có lỗi nghiệp vụ được định nghĩa | SOAP Fault hợp lệ, không lộ chi tiết nội bộ |
-| TLS-invalid | Certificate không tin cậy hoặc sai hostname | Client từ chối handshake; không bỏ qua verification |
-| Auth-invalid | Thiếu token/chữ ký hoặc client cert (nếu dùng) | Bị từ chối đúng policy |
-| Proxy-bad-route | Sai external path trong môi trường test | Phân biệt được 404 tại proxy và tại servlet |
-| Proxy-backend-down | Dừng upstream trong môi trường test | Proxy báo lỗi theo cấu hình; cảnh báo hoạt động |
-| Timeout | Mô phỏng upstream chậm | Timeout có giới hạn; client xử lý rõ ràng |
-| MTOM/large XML | File/XML đạt ngưỡng thực tế (nếu dùng) | Không lỗi size/buffering, checksum và tài nguyên đạt |
-| Concurrency | Nhiều request hợp lệ đồng thời | Không rò rỉ connection/thread, đạt ngưỡng hiệu năng |
+| WSDL-public | GET `/ws/orders.wsdl` over HTTPS | WSDL readable; external `soap:address` accurate |
+| SOAP-valid | `GetOrderStatusRequest` with v1 namespace | Response matches `GetOrderStatusResponse` and schema |
+| SOAP-invalid-ns | Same request switched to v2 namespace | Rejected/unmapped; zero side effects |
+| SOAP-invalid-version | Send SOAP 1.2 to a SOAP 1.1-only endpoint | Rejected cleanly with categorized logs |
+| SOAP-fault | Trigger a defined business fault | Valid SOAP Fault; no internal details leaked |
+| TLS-invalid | Untrusted certificate or hostname mismatch | Client aborts handshake; verification not bypassed |
+| Auth-invalid | Missing token/signature or client cert (if used) | Rejected per policy |
+| Proxy-bad-route | Wrong external path in test environment | Distinguishes proxy 404 from servlet 404 |
+| Proxy-backend-down | Stop upstream in test environment | Proxy reports configured error; alerts fire |
+| Timeout | Simulate slow upstream | Bounded timeout triggers; client handles cleanly |
+| MTOM/large XML | Realistic threshold file/XML (if used) | No size/buffering errors; checksum and resources within bounds |
+| Concurrency | Multiple concurrent valid requests | No connection/thread leaks; throughput targets met |
 
-Với SOAP contract-first, chạy XML schema validation của cả request và response, kiểm tra QName bằng parser XML thay vì so khớp byte, và lưu WSDL/XSD phiên bản kiểm thử. Nếu proxy có cơ chế rewrite URL hoặc auth, hãy chạy ít nhất một bài kiểm thử từ ngoài mạng ứng dụng trên đường đi giống production.
+For contract-first SOAP, run XML schema validation on both requests and responses, check QNames with an XML parser rather than byte matching, and archive tested WSDL/XSD versions. If the proxy applies URL rewrites or auth, run at least one test from outside the application network over a production-like path.
 
-Khi vận hành, đo tách biệt lỗi **proxy**, **TLS**, **SOAP Fault nghiệp vụ**, **validation** và **endpoint mapping**. Nếu gộp mọi HTTP 500 thành “backend lỗi”, nhóm vận hành sẽ bỏ lỡ trường hợp hệ thống đã cố ý trả SOAP Fault theo hợp đồng.
+In operations, track **proxy**, **TLS**, **business SOAP Fault**, **validation**, and **endpoint mapping** errors separately. Grouping every HTTP 500 under "backend crashed" hides intentional contract-defined SOAP Faults.
 
-## 12. Biên bản chẩn đoán mẫu
+## 12. Sample Incident Diagnosis Report
 
-Sau khi thực hiện bài, có thể ghi biên bản ngắn dưới dạng sau (dữ liệu minh họa):
+After completing the lab, record a concise report like the following (illustrative data):
 
-| Thuộc tính | Giá trị |
+| Field | Value |
 |---|---|
-| Dịch vụ | `SPRING_WEB_SERVICES` / `GetOrderStatus` |
+| Service | `SPRING_WEB_SERVICES` / `GetOrderStatus` |
 | Public URL | `https://soap.example.test/ws/` |
 | Contract | `orders.xsd` — namespace `urn:example:orders:v1` |
-| Phạm vi lỗi | Một SOAP client gửi namespace `v2` |
-| Kết quả WSDL | Truy cập public thành công, location HTTPS |
-| Kết quả request đúng | Thành công qua cùng proxy |
-| Kết quả request lỗi | Không ánh xạ tới endpoint `@PayloadRoot` v1 |
-| Nguyên nhân | QName SOAP Body sai contract, không phải DNS/TLS/proxy |
-| Biện pháp | Sửa/sinh lại client từ XSD/WSDL v1 đã phê duyệt |
-| Kiểm thử xác nhận | Positive v1 PASS, negative v2 bị từ chối, WSDL-public PASS |
-| Bài học | Luôn so sánh raw SOAP XML với QName trong hợp đồng trước khi đổi hạ tầng |
+| Failure scope | One SOAP client sending namespace `v2` |
+| WSDL check | Public access succeeded, HTTPS location |
+| Valid request check | Succeeded through the same proxy |
+| Failing request check | Did not map to `@PayloadRoot` v1 endpoint |
+| Root cause | SOAP Body QName violated contract, not DNS/TLS/proxy |
+| Remediation | Fix/regenerate client from approved v1 XSD/WSDL |
+| Verification tests | Positive v1 PASS, negative v2 rejected, WSDL-public PASS |
+| Lesson learned | Always compare raw SOAP XML against contract QNames before changing infrastructure |
 
-Biên bản thật cần bổ sung version, commit/deployment ID, request ID đã ẩn dữ liệu nhạy cảm, thời điểm và liên kết tới artifact kiểm thử. Không đưa mật khẩu, private key hoặc toàn bộ SOAP payload nhạy cảm vào báo cáo.
+Real incident reports should add software versions, commit/deployment IDs, redacted request IDs, timestamps, and links to test artifacts. Never include passwords, private keys, or sensitive raw SOAP payloads in reports.
 
-## 13. Bài tự luyện
+## 13. Self-Practice Exercises
 
-1. **Sai scheme trong WSDL:** Giả lập trường hợp `soap:address` xuất ra `http://127.0.0.1:8080/ws/` dù client truy cập qua HTTPS. Xác định ba vị trí cần kiểm tra trước khi sửa mã endpoint.
-2. **Sai đường dẫn khi rewrite:** Đổi cấu hình `proxy_pass` trong môi trường test để upstream nhận nhầm `/` thay vì `/ws/`. Quan sát khác biệt của `GET WSDL` và `POST SOAP`; sửa theo quy tắc URI thật của Nginx.
-3. **Sai QName:** Giữ nguyên local name `GetOrderStatusRequest` và đổi namespace URI của request. Xác định tại sao thay prefix `ord` thành `x` không gây cùng loại lỗi nếu URI không đổi.
-4. **Sự cố chứng chỉ:** Cho một client Java dùng truststore thiếu CA thử nghiệm. So sánh lỗi handshake với lỗi `@PayloadRoot`; giải thích vì sao request chưa tới Spring endpoint.
-5. **Fault và transport:** Tạo một lỗi nghiệp vụ có SOAP Fault rồi dừng upstream để tạo lỗi gateway trong môi trường test. Thiết kế cách client xử lý hai trường hợp khác nhau.
+1. **Wrong scheme in WSDL:** Simulate `soap:address` outputting `http://127.0.0.1:8080/ws/` even though clients connect over HTTPS. Identify three places to check before touching endpoint code.
+2. **Wrong path during rewrite:** Modify `proxy_pass` in a test environment so upstream mistakenly receives `/` instead of `/ws/`. Observe the difference between `GET WSDL` and `POST SOAP`, then fix it per Nginx URI rules.
+3. **Wrong QName:** Keep local name `GetOrderStatusRequest` and change the request namespace URI. Explain why renaming prefix `ord` to `x` does not cause the same failure when the URI stays unchanged.
+4. **Certificate failure:** Point a Java client at a truststore missing the test CA. Compare the handshake failure against an `@PayloadRoot` error and explain why the request never reaches the Spring endpoint.
+5. **Fault vs. transport:** Trigger a business error returning a SOAP Fault, then stop upstream to trigger a gateway error in a test environment. Design how the client should handle those two distinct cases.
 
-**Gợi ý câu trả lời trọng tâm:** WSDL location liên quan đến proxy headers, cách Spring nhìn request và WSDL transform; lỗi QName phải xác định từ namespace URI và local name; lỗi TLS xảy ra trước khi Spring-WS phân tích SOAP Body.
+**Key answer pointers:** WSDL location ties to proxy headers, how Spring sees the request, and WSDL location transformation; QName errors come from namespace URI and local name; TLS errors occur before Spring-WS ever parses the SOAP Body.
 
-## 14. Checklist bàn giao
+## 14. Handoff Checklist
 
-- [ ] WSDL/XSD chính thức được cố định, có version và endpoint URL công khai đúng.
-- [ ] Spring-WS servlet, factory, JAXB và endpoint xử lý request theo QName của XSD.
-- [ ] Reverse proxy giữ hoặc rewrite URI có chủ đích, xử lý forwarded headers theo ranh giới tin cậy.
-- [ ] Client gọi được HTTPS với xác minh chứng chỉ bình thường; mTLS/WS-Security được thử nếu hợp đồng yêu cầu.
-- [ ] Có bằng chứng request đúng thành công và request sai namespace bị từ chối qua cùng đường mạng.
-- [ ] Đã phân loại được DNS/TLS/HTTP proxy errors và SOAP Fault/endpoint mapping errors.
-- [ ] Timeout, body size, logging, request ID và bảo vệ XML phù hợp với đặc điểm tích hợp.
-- [ ] Có kết quả regression/contract test, tiêu chí giám sát và phương án quay lui cấu hình proxy/deployment.
+- [ ] Official WSDL/XSD is frozen, versioned, and advertises the right public endpoint URL.
+- [ ] Spring-WS servlet, factory, JAXB, and endpoint handle requests by XSD QName.
+- [ ] Reverse proxy preserves or intentionally rewrites URIs and enforces forwarded-header trust boundaries.
+- [ ] Clients invoke HTTPS with normal certificate verification; mTLS/WS-Security tested if required by contract.
+- [ ] Evidence exists showing valid requests succeed and wrong-namespace requests are rejected over the same network path.
+- [ ] DNS/TLS/HTTP proxy errors are distinguished from SOAP Fault/endpoint mapping errors.
+- [ ] Timeouts, body size limits, logging, request IDs, and XML protections match integration requirements.
+- [ ] Regression/contract test results, monitoring criteria, and proxy/deployment rollback plan are documented.
 
-Hoàn thành bài thực hành nghĩa là có thể **triển khai SOAP contract-first sau reverse proxy, kiểm chứng bằng request thực từ phía client, nhận diện đúng lớp phát sinh sự cố và sửa nguyên nhân dựa trên bằng chứng**. Đây là nền tảng để duy trì tương thích XSD/WSDL, JAXB, SOAP Fault, WS-Security và chứng chỉ khi tích hợp Spring Web Services trong hệ thống doanh nghiệp.
+Completing this lab means you can **deploy contract-first SOAP services behind a reverse proxy, verify with live client requests, pinpoint which layer caused a failure, and fix root causes based on evidence**. This is the foundation for preserving XSD/WSDL, JAXB, SOAP Fault, WS-Security, and certificate compatibility when integrating Spring Web Services in enterprise systems.

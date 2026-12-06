@@ -1,33 +1,33 @@
-# Giới hạn mạng, lưu trữ và cgroups cần kiểm tra khi chạy rootless
+# Network, Storage, and Cgroup Limitations to Verify When Running Rootless
 
-Trong chương **Bảo mật runtime và giảm quyền của container**, bài học này tập trung vào những giới hạn cần hiểu khi chạy container theo chế độ rootless. Rootless giúp giảm quyền của runtime và workload trên host, nhưng cũng làm thay đổi cách tạo mạng, ánh xạ quyền sở hữu file, quản lý volume và áp dụng giới hạn tài nguyên. Người vận hành cần xác định runtime đang dùng, user namespace, network backend, storage driver và cgroup delegation trước khi kết luận một cấu hình có hoạt động như rootful hay không.
+In the **Container Runtime Security and Privilege Reduction** chapter, this lesson focuses on the limitations you need to understand when running containers in rootless mode. Rootless reduces runtime and workload privileges on the host, but it also changes how networks are created, file ownership is mapped, volumes are managed, and resource limits are enforced. Operators must verify the runtime in use, user namespaces, network backend, storage driver, and cgroup delegation before assuming a configuration behaves the same as in rootful mode.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; phân biệt container với máy ảo; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Rootless là một cách giảm đặc quyền ở lớp runtime; hiểu rõ các giới hạn mạng, lưu trữ và cgroups giúp triển khai workload an toàn mà vẫn kiểm soát được khả năng kết nối, dữ liệu và tài nguyên.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups; distinguish containers from virtual machines; and practice building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle. Rootless is a way to reduce privileges at the runtime layer; understanding network, storage, and cgroup limitations helps deploy workloads safely while maintaining control over connectivity, data, and resources.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích rootless container và vai trò của user namespace.
-- Phân biệt quyền root bên trong container với quyền root trên host.
-- Nhận diện các network backend phổ biến của Docker rootless và Podman rootless.
-- Kiểm tra port publishing, DNS, kết nối ra ngoài và giới hạn của user-space networking.
-- Giải thích cách rootless storage tách biệt với storage của runtime rootful.
-- Kiểm tra graph root, volume, bind mount, UID/GID mapping và quyền truy cập file.
-- Hiểu vai trò của subordinate UID/GID, fuse-overlayfs và SELinux label.
-- Giải thích vì sao cgroups v2 và delegation thường cần thiết cho resource limits rootless.
-- Kiểm tra controller được cấp, giới hạn ở cgroup cha và giới hạn thực tế của container.
-- Chẩn đoán lỗi mạng, storage và resource control theo từng lớp.
-- Xây dựng checklist trước khi đưa workload rootless vào vận hành.
+- Explain rootless containers and the role of user namespaces.
+- Distinguish root privileges inside a container from root privileges on the host.
+- Identify common network backends for rootless Docker and rootless Podman.
+- Verify port publishing, DNS, outbound connectivity, and the limitations of user-space networking.
+- Explain how rootless storage is separated from rootful runtime storage.
+- Inspect graph root, volumes, bind mounts, UID/GID mappings, and file access permissions.
+- Understand the role of subordinate UIDs/GIDs, `fuse-overlayfs`, and SELinux labels.
+- Explain why cgroups v2 and delegation are typically required for rootless resource limits.
+- Verify granted controllers, parent cgroup limits, and actual container limits.
+- Diagnose network, storage, and resource control issues layer by layer.
+- Build a checklist before putting rootless workloads into operation.
 
-## 1. Rootless thay đổi ranh giới quyền như thế nào?
+## 1. How Does Rootless Change Privilege Boundaries?
 
-Ở chế độ rootful truyền thống, daemon hoặc runtime thường có quyền quản trị trên host. Một lỗi hoặc lỗ hổng trong daemon có thể tạo đường đi tới quyền root của host. Với rootless, người dùng không đặc quyền khởi chạy runtime và quản lý container trong phạm vi quyền của tài khoản đó.
+In traditional rootful mode, the daemon or runtime typically has administrative privileges on the host. A bug or vulnerability in the daemon can create a path to host root privileges. With rootless, an unprivileged user launches the runtime and manages containers within the scope of that account's privileges.
 
-Rootless thường kết hợp user namespace để ánh xạ danh tính bên trong container sang UID/GID không đặc quyền trên host. Vì vậy, tiến trình có UID 0 bên trong container không đồng nghĩa với UID 0 trên host.
+Rootless typically combines with user namespaces to map identities inside the container to unprivileged UIDs/GIDs on the host. Thus, a process with UID 0 inside the container does not equate to UID 0 on the host.
 
 ~~~text
-Host Linux
+Linux Host
     |
     +-- User account: alice (UID 1000)
           |
@@ -35,70 +35,70 @@ Host Linux
                 |
                 +-- User namespace
                       |
-                      +-- UID 0 trong container
+                      +-- UID 0 in container
                       |       |
-                      |       +-- được ánh xạ sang UID không đặc quyền trên host
+                      |       +-- mapped to an unprivileged UID on the host
                       |
-                      +-- UID/GID bổ sung
+                      +-- Additional UIDs/GIDs
                               |
-                              +-- dùng subordinate ID range nếu được cấu hình
+                              +-- uses subordinate ID range if configured
 ~~~
 
-Rootless làm giảm tác động của nhiều thao tác quản trị container vì runtime không có quyền tùy ý trên toàn host. Tuy nhiên, tiến trình vẫn có thể truy cập những file, socket, process và tài nguyên mà tài khoản host sở hữu hoặc được cấp quyền. Nếu runtime hoặc ứng dụng bị xâm nhập, dữ liệu trong home directory, credential của user và các dịch vụ mà user truy cập vẫn có nguy cơ.
+Rootless reduces the impact of many container administrative operations because the runtime lacks arbitrary host-wide privileges. However, processes can still access files, sockets, processes, and resources owned by or granted to the host account. If the runtime or application is compromised, data in the home directory, user credentials, and services accessible to that user remain at risk.
 
-Rootless không thay thế các lớp bảo vệ khác. Vẫn cần giới hạn capability, dùng image đáng tin cậy, bảo vệ secret, cập nhật kernel/runtime, giới hạn network egress và theo dõi workload.
+Rootless does not replace other protection layers. You still need to restrict capabilities, use trusted images, protect secrets, patch the kernel/runtime, limit network egress, and monitor workloads.
 
-## 2. User namespace và subordinate UID/GID
+## 2. User Namespaces and Subordinate UID/GID
 
-User namespace cho phép một tiến trình nhìn thấy bộ UID/GID riêng. UID 0 trong namespace có thể được ánh xạ tới một UID không đặc quyền bên ngoài. Để ánh xạ nhiều UID/GID, runtime thường dùng dải subordinate ID được khai báo cho tài khoản.
+A user namespace allows a process to see a separate set of UIDs/GIDs. UID 0 inside the namespace can map to an unprivileged UID outside. To map multiple UIDs/GIDs, runtimes typically use subordinate ID ranges declared for the account.
 
-Trên nhiều Linux distribution, thông tin này nằm trong:
+On many Linux distributions, this information is located in:
 
 ~~~bash
 cat /etc/subuid
 cat /etc/subgid
 ~~~
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 alice:100000:65536
 ~~~
 
-Dòng trên biểu diễn một dải subordinate ID dành cho user alice. Giá trị và phạm vi thực tế do hệ thống cấp; không sao chép ví dụ này vào host mà không kiểm tra xung đột và chính sách quản trị.
+The line above represents a subordinate ID range for user `alice`. Actual values and ranges are allocated by the system; do not copy this example onto a host without checking conflicts and administrative policies.
 
-Có thể xem mapping của tiến trình hiện tại:
+You can view the current process's mapping:
 
 ~~~bash
 cat /proc/self/uid_map
 cat /proc/self/gid_map
 ~~~
 
-Với Podman, có thể xem namespace mapping mà Podman tạo:
+With Podman, you can inspect the namespace mapping created by Podman:
 
 ~~~bash
 podman unshare cat /proc/self/uid_map
 podman unshare cat /proc/self/gid_map
 ~~~
 
-Mapping này giải thích vì sao file có owner UID 1000 trên host có thể xuất hiện với UID khác trong container, hoặc vì sao container root không thể tự ý ghi vào file do root host sở hữu.
+This mapping explains why a file owned by UID 1000 on the host may appear with a different UID inside the container, or why container root cannot arbitrarily write to files owned by host root.
 
-Nếu thiếu newuidmap/newgidmap hoặc subordinate ID chưa được cấp đúng, runtime có thể không tạo được user namespace đầy đủ, hoặc một số thao tác ownership và image layer bị hạn chế. Không tự ý thay đổi /etc/subuid và /etc/subgid nếu không có quyền quản trị; yêu cầu người quản trị cấp dải không chồng lấn khi cần.
+If `newuidmap`/`newgidmap` are missing or subordinate IDs are not properly allocated, the runtime may fail to create a full user namespace, or certain ownership and image layer operations may be restricted. Do not manually edit `/etc/subuid` and `/etc/subgid` without administrative rights; ask an administrator to allocate non-overlapping ranges when needed.
 
-## 3. Rootless networking: không giả định có Linux bridge như rootful
+## 3. Rootless Networking: Do Not Assume a Linux Bridge Like Rootful
 
-Trong chế độ rootful trên Linux, runtime thường có thể tạo veth pair, Linux bridge, địa chỉ IP và rule firewall trực tiếp trên host. Rootless runtime không có quyền quản trị mạng host tương đương, nên thường dựa vào một lớp user-space networking hoặc helper được cấp quyền giới hạn.
+In rootful mode on Linux, the runtime can typically create veth pairs, Linux bridges, IP addresses, and firewall rules directly on the host. A rootless runtime lacks equivalent host network administration privileges, so it usually relies on a user-space networking layer or a helper granted limited privileges.
 
-Các backend thường gặp:
+Common backends:
 
-- Docker rootless thường dùng RootlessKit với backend như slirp4netns; khả năng và backend có thể thay đổi theo phiên bản, cấu hình và nền tảng.
-- Podman rootless có thể dùng pasta hoặc slirp4netns thông qua network backend của Podman, thường là Netavark trên các phiên bản hiện đại.
-- Một số cấu hình có thể cung cấp cách kết nối khác, vì vậy cần xem thông tin runtime thay vì suy luận từ tên container hoặc IP.
+- Rootless Docker typically uses RootlessKit with backends like `slirp4netns`; capabilities and backends can vary by version, configuration, and platform.
+- Rootless Podman can use `pasta` or `slirp4netns` via Podman's network backend, commonly Netavark on modern versions.
+- Some setups may provide different connectivity methods, so check runtime info instead of inferring from container names or IPs.
 
 ~~~mermaid
 flowchart TB
     subgraph HOST["Linux host"]
-      U["Tài khoản user không đặc quyền"]
+      U["Unprivileged user account"]
       R["Rootless runtime"]
       H["Network helper / user-space networking"]
       P["Port forwarding"]
@@ -107,28 +107,28 @@ flowchart TB
       P <--> LAN
     end
     subgraph CT["Container network namespace"]
-      ETH["Interface và IP của container"]
-      APP["Ứng dụng"]
+      ETH["Container interface and IP"]
+      APP["Application"]
       APP --> ETH
     end
     H <--> ETH
 ~~~
 
-Với user-space networking, đường đi packet có thể không giống bridge rootful. Container có thể truy cập outbound qua helper nhưng không có một veth peer hoặc bridge port tương ứng để quan sát như cách thường làm với Docker rootful.
+With user-space networking, the packet path may not resemble a rootful bridge. A container can make outbound connections through the helper, yet lack a corresponding veth peer or bridge port to observe as you normally would with rootful Docker.
 
-Do đó, không nên mặc định:
+Therefore, you should not assume:
 
-- Mỗi container rootless có IP có thể được máy LAN truy cập trực tiếp.
-- Có interface docker0 hoặc br-... trên host.
-- Có thể gắn interface vật lý hoặc tạo bridge host theo cách rootful.
-- Mọi giao thức, multicast, broadcast hoặc hành vi Layer 2 đều được hỗ trợ giống nhau.
-- Hiệu năng và độ trễ giống đường đi kernel bridge.
+- Each rootless container has an IP directly reachable by machines on the LAN.
+- Interfaces like `docker0` or `br-...` exist on the host.
+- Physical interfaces can be attached or host bridges created the rootful way.
+- All protocols, multicast, broadcast, or Layer 2 behaviors are supported identically.
+- Throughput and latency match a kernel bridge path.
 
-Hãy xác định backend đang chạy và kiểm thử đúng giao thức của ứng dụng.
+Identify the active backend and test your application's actual protocols.
 
-## 4. Kiểm tra backend mạng và trạng thái runtime
+## 4. Checking the Network Backend and Runtime State
 
-Với Docker, xem thông tin daemon:
+With Docker, view daemon info:
 
 ~~~bash
 docker info
@@ -137,9 +137,9 @@ docker info --format '{{json .SecurityOptions}}'
 docker info --format 'CgroupDriver={{.CgroupDriver}} CgroupVersion={{.CgroupVersion}} Root={{.DockerRootDir}}'
 ~~~
 
-Trong SecurityOptions, Docker thường hiển thị dấu hiệu rootless khi daemon chạy theo chế độ này. Docker context giúp xác nhận CLI đang điều khiển daemon nào; nếu daemon từ xa, network và storage thuộc host daemon.
+In `SecurityOptions`, Docker typically displays a `rootless` indicator when the daemon runs in this mode. `docker context` confirms which daemon the CLI is controlling; if it is a remote daemon, networking and storage belong to the daemon's host.
 
-Với Podman:
+With Podman:
 
 ~~~bash
 podman info --debug
@@ -147,27 +147,27 @@ podman info --format '{{.Host.Security.Rootless}}'
 podman info --format '{{.Host.NetworkBackend}}'
 ~~~
 
-Tên trường và khả năng format có thể thay đổi theo phiên bản Podman. Nếu template không có trường được hỏi, dùng podman info --debug và đọc các phần host, network, store và cgroup. Tránh suy luận backend chỉ từ một giá trị không được phiên bản hiện tại hỗ trợ.
+Field names and format availability may vary by Podman version. If a template lacks a queried field, use `podman info --debug` and read the host, network, store, and cgroup sections. Avoid inferring the backend from a single value unsupported by the current version.
 
-Kiểm tra network mà runtime quản lý:
+Check networks managed by the runtime:
 
 ~~~bash
 docker network ls
 docker network inspect bridge
 ~~~
 
-Với Podman:
+With Podman:
 
 ~~~bash
 podman network ls
 podman network inspect podman
 ~~~
 
-Kết quả inspect giúp nhận diện network driver, subnet, gateway và endpoint theo khả năng của backend. Rootless backend có thể biểu diễn hoặc triển khai kết nối khác rootful; kết quả không nhất thiết liệt kê đầy đủ mọi chi tiết của helper user-space.
+Inspect results help identify the network driver, subnet, gateway, and endpoints as supported by the backend. A rootless backend may represent or implement connectivity differently from rootful; output does not necessarily list every detail of the user-space helper.
 
-## 5. Port publishing và giới hạn cổng đặc quyền
+## 5. Port Publishing and Privileged Port Limitations
 
-Trong rootless networking, cổng mà ứng dụng lắng nghe bên trong container thường được chuyển tiếp qua helper hoặc port driver tới một cổng trên host. Ví dụ:
+In rootless networking, the port an application listens on inside the container is typically forwarded via a helper or port driver to a port on the host. Example:
 
 ~~~bash
 docker run -d \
@@ -176,7 +176,7 @@ docker run -d \
   nginx:alpine
 ~~~
 
-Với Podman:
+With Podman:
 
 ~~~bash
 podman run -d \
@@ -185,154 +185,154 @@ podman run -d \
   docker.io/library/nginx:alpine
 ~~~
 
-Kiểm tra mapping:
+Check the mapping:
 
 ~~~bash
 docker port web-rootless
 ~~~
 
-Hoặc:
+Or:
 
 ~~~bash
 podman port web-rootless
 ~~~
 
-Cổng host được publish là điểm client truy cập. IP nội bộ của container rootless có thể không routable trực tiếp từ LAN. Nếu cần client ngoài host truy cập, hãy kiểm tra địa chỉ bind, firewall host, port forwarding helper và network policy.
+The published host port is the client access point. A rootless container's internal IP may not be directly routable from the LAN. If external clients need access, verify the bind address, host firewall, port forwarding helper, and network policy.
 
-### Vì sao cổng dưới 1024 có thể thất bại?
+### Why Can Ports Below 1024 Fail?
 
-Trên Linux, bind vào port dưới 1024 thường yêu cầu quyền đặc biệt hoặc capability phù hợp. Tài khoản rootless không có quyền host root nên publish cổng 80 hoặc 443 có thể thất bại tùy helper và cấu hình hệ thống.
+On Linux, binding to a port below 1024 normally requires special privileges or an appropriate capability. A rootless account lacks host root privileges, so publishing port 80 or 443 may fail depending on the helper and system configuration.
 
-Một hướng đơn giản là publish cổng không đặc quyền như 8080 hoặc 8443 rồi để reverse proxy hoặc load balancer có quyền phù hợp tiếp nhận cổng công khai. Một số hệ thống cho phép thay đổi ngưỡng unprivileged port bằng sysctl, nhưng đây là thay đổi cấp host và có thể ảnh hưởng mọi user. Không tự ý thay đổi sysctl trên host dùng chung chỉ để một container rootless bind được port thấp.
+A simple approach is publishing an unprivileged port like 8080 or 8443 and letting a reverse proxy or load balancer with suitable privileges accept traffic on the public port. Some systems allow changing the unprivileged port threshold via `sysctl`, but this is a host-level change affecting all users. Do not arbitrarily alter `sysctl` on a shared host just so a single rootless container can bind a low port.
 
-### Bind vào loopback hay mọi interface?
+### Bind to Loopback or All Interfaces?
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run -d -p 127.0.0.1:8080:80 nginx:alpine
 ~~~
 
-Cấu hình này yêu cầu publish trên loopback host trong môi trường hỗ trợ. Nó phù hợp khi reverse proxy cùng host truy cập dịch vụ. Publish trên mọi interface có thể làm dịch vụ xuất hiện trên LAN hoặc mạng ngoài tùy firewall.
+This configuration requests publishing on host loopback in supported environments. It is suitable when a reverse proxy on the same host accesses the service. Publishing on all interfaces can expose the service on the LAN or external networks depending on the firewall.
 
-Luôn xác minh địa chỉ bind thực tế bằng docker port/podman port và kiểm tra socket trên host:
+Always verify the actual bind address using `docker port`/`podman port` and inspect sockets on the host:
 
 ~~~bash
 ss -lntup
 ~~~
 
-Không suy ra phạm vi truy cập chỉ từ việc container ở chế độ rootless.
+Do not infer access scope simply from the container running in rootless mode.
 
-## 6. Kiểm tra DNS và kết nối trong rootless network
+## 6. Testing DNS and Connectivity in Rootless Networks
 
-DNS nội bộ và alias phụ thuộc runtime, network backend và phiên bản. User-defined network của Docker có thể cung cấp embedded DNS cho container trên cùng network; Podman cũng có thể cung cấp DNS plugin khi cấu hình phù hợp. Tuy nhiên, rootless helper có thể có giới hạn hoặc cách phân giải khác.
+Internal DNS and aliases depend on the runtime, network backend, and version. Docker's user-defined networks can provide embedded DNS for containers on the same network; Podman can also provide a DNS plugin when configured appropriately. However, rootless helpers may have limitations or different resolution behavior.
 
-Kiểm tra resolver bên trong container:
+Check the resolver inside a container:
 
 ~~~bash
 docker exec web-rootless cat /etc/resolv.conf
 ~~~
 
-Với Podman:
+With Podman:
 
 ~~~bash
 podman exec web-rootless cat /etc/resolv.conf
 ~~~
 
-Nếu có công cụ phù hợp, thử phân giải tên:
+If appropriate tools are installed, test name resolution:
 
 ~~~bash
 getent hosts service-name
 nslookup service-name
 ~~~
 
-Kiểm tra outbound tới một endpoint đã biết bằng đúng giao thức ứng dụng sử dụng:
+Test outbound connectivity to a known endpoint using the exact protocol the application uses:
 
 ~~~bash
 curl -v --connect-timeout 5 https://example.com/
 ~~~
 
-Một số image tối giản không cài curl, dig hoặc getent. Có thể dùng image chẩn đoán tạm thời được phê duyệt và gắn vào network cần kiểm tra.
+Some minimal images do not have `curl`, `dig`, or `getent` installed. You can use an approved temporary diagnostic image attached to the network being tested.
 
-Cần tách các lớp lỗi:
+Separate failure layers:
 
-- Không phân giải hostname: kiểm tra resolver, alias, network membership và DNS backend.
-- DNS thành công nhưng TCP timeout: kiểm tra route, port forwarding, firewall và đích.
-- Connection refused: kiểm tra listener và port đích.
-- TCP thành công nhưng HTTP lỗi: kiểm tra ứng dụng, proxy, TLS và path.
-- Chỉ UDP hoặc multicast thất bại: kiểm tra giới hạn của backend user-space và yêu cầu giao thức.
+- Hostname does not resolve: check resolver, aliases, network membership, and DNS backend.
+- DNS succeeds but TCP times out: check routes, port forwarding, firewall, and destination.
+- Connection refused: check the listener and target port.
+- TCP succeeds but HTTP fails: check the application, proxy, TLS, and path.
+- Only UDP or multicast fails: check user-space backend limitations and protocol requirements.
 
-Không dùng ping làm phép thử duy nhất. ICMP có thể bị giới hạn trong khi TCP/HTTP vẫn hoạt động.
+Do not use `ping` as the sole test. ICMP may be restricted while TCP/HTTP still works.
 
-## 7. Giới hạn của rootless network so với bridge rootful
+## 7. Limitations of Rootless Networking vs. Rootful Bridge
 
-| Khả năng | Rootful bridge phổ biến | Rootless user-space networking |
+| Capability | Typical Rootful Bridge | Rootless User-Space Networking |
 |---|---|---|
-| Tạo veth và bridge trên host | Runtime có quyền phù hợp để tạo | Thường không tạo bridge host theo cách rootful |
-| IP container truy cập trực tiếp từ LAN | Có thể cấu hình qua routing/bridge | Thường không mặc định routable từ LAN |
-| Outbound | Kernel routing/NAT | Thường qua helper user-space |
-| Inbound | Port publishing qua firewall/NAT hoặc proxy | Thường qua port forwarding helper |
-| Layer 2 broadcast/multicast | Hỗ trợ theo bridge/network policy | Có thể hạn chế hoặc khác backend |
-| Hiệu năng | Đường kernel thường ít overhead hơn | Có thể thêm overhead do helper/user-space |
-| Quan sát packet | ip, bridge, veth, nftables | Cần thêm log/runtime/helper và kiểm tra socket host |
+| Creating veth and bridge on host | Runtime has appropriate privileges to create them | Typically does not create host bridges the rootful way |
+| Container IP directly reachable from LAN | Can be configured via routing/bridge | Typically not routable from LAN by default |
+| Outbound | Kernel routing/NAT | Typically via user-space helper |
+| Inbound | Port publishing via firewall/NAT or proxy | Typically via port forwarding helper |
+| Layer 2 broadcast/multicast | Supported per bridge/network policy | May be restricted or vary by backend |
+| Performance | Kernel path typically has lower overhead | May add overhead due to helper/user-space |
+| Packet inspection | `ip`, `bridge`, `veth`, `nftables` | Requires additional runtime/helper logs and host socket checks |
 
-Bảng là xu hướng khái quát, không phải hợp đồng cho mọi runtime. Backend như pasta có thể có hành vi và hiệu năng khác slirp4netns. Phiên bản, kernel và cấu hình đều ảnh hưởng kết quả.
+This table reflects general tendencies, not a contract for every runtime. Backends like `pasta` may differ in behavior and performance from `slirp4netns`. Versions, kernels, and configurations all affect outcomes.
 
-Nếu ứng dụng cần giao thức Layer 2 đặc thù, multicast phức tạp, địa chỉ container routable trực tiếp hoặc throughput rất cao, cần đánh giá khả năng của rootless backend trước khi chọn kiến trúc.
+If an application requires specialized Layer 2 protocols, complex multicast, directly routable container addresses, or very high throughput, evaluate the capabilities of the rootless backend before selecting the architecture.
 
-## 8. Rootless storage: dữ liệu được lưu trong phạm vi user
+## 8. Rootless Storage: Data Is Stored Within User Scope
 
-Rootless runtime thường lưu image, layer và volume trong vùng dữ liệu thuộc user thay vì storage rootful của host. Điều này tạo sự tách biệt giữa container do user quản lý và container do daemon rootful quản lý.
+Rootless runtimes typically store images, layers, and volumes in a user-owned data area instead of the host's rootful storage. This creates separation between containers managed by the user and containers managed by a rootful daemon.
 
-Với Docker rootless, Docker Root Dir thường nằm trong thư mục dữ liệu của user, tùy cấu hình. Có thể kiểm tra:
+With rootless Docker, the Docker Root Dir usually resides inside the user's data directory, depending on configuration. You can check:
 
 ~~~bash
 docker info --format '{{.DockerRootDir}}'
 ~~~
 
-Với Podman, xem store:
+With Podman, check the store:
 
 ~~~bash
 podman info --format '{{.Store.GraphRoot}}'
 podman info --format '{{.Store.RunRoot}}'
 ~~~
 
-Trường có thể thay đổi theo phiên bản; podman info --debug cung cấp thông tin đầy đủ hơn. Volume inspect cho biết mountpoint theo runtime:
+Fields may vary by version; `podman info --debug` provides fuller details. Volume inspect reveals the runtime mountpoint:
 
 ~~~bash
 podman volume ls
 podman volume inspect app-data
 ~~~
 
-Với Docker:
+With Docker:
 
 ~~~bash
 docker volume ls
 docker volume inspect app-data
 ~~~
 
-Rootless và rootful thường có storage riêng. Một image hoặc volume được tạo bởi runtime rootless không tự động xuất hiện trong storage của daemon rootful, và ngược lại. Khi đổi chế độ, cần xác định daemon/context và store đang được sử dụng.
+Rootless and rootful typically have separate storage. An image or volume created by a rootless runtime does not automatically appear in a rootful daemon's storage, and vice versa. When switching modes, identify which daemon/context and store are active.
 
-Không chỉnh sửa trực tiếp file bên trong graph root hoặc thư mục overlay nội bộ. Dùng lệnh volume, image, export/import hoặc backup theo cơ chế runtime để tránh làm hỏng metadata.
+Do not directly edit files inside the graph root or internal overlay directories. Use runtime volume, image, export/import, or backup commands to avoid corrupting metadata.
 
-## 9. Storage driver và fuse-overlayfs
+## 9. Storage Drivers and fuse-overlayfs
 
-OverlayFS là storage driver phổ biến để ghép các layer image và writable layer. Rootless overlay phụ thuộc kernel, quyền user namespace và hỗ trợ filesystem. Trên một số hệ thống, runtime dùng fuse-overlayfs làm lớp tương thích user-space; cấu hình khác có thể hỗ trợ native rootless OverlayFS.
+OverlayFS is a common storage driver for combining image layers and writable layers. Rootless overlay depends on the kernel, user namespace support, and filesystem support. On some systems, the runtime uses `fuse-overlayfs` as a user-space compatibility layer; other setups may support native rootless OverlayFS.
 
-Các trường hợp cần kiểm tra:
+Cases to check:
 
-- Kernel có hỗ trợ OverlayFS trong user namespace không?
-- Runtime có tìm thấy fuse-overlayfs nếu cần không?
-- Filesystem chứa graph root có hỗ trợ các tính năng cần thiết không?
-- Có giới hạn inode hoặc dung lượng trên home directory không?
-- Rootless storage đang dùng overlay, fuse-overlayfs hay vfs?
-- Image layer có được lưu trong store riêng của user không?
+- Does the kernel support OverlayFS inside user namespaces?
+- Can the runtime find `fuse-overlayfs` if needed?
+- Does the filesystem hosting the graph root support the required features?
+- Are there inode or disk space limits on the home directory?
+- Is rootless storage using `overlay`, `fuse-overlayfs`, or `vfs`?
+- Are image layers stored in the user's dedicated store?
 
-Podman có thể hiển thị driver và graph root trong podman info --debug. Docker info hiển thị Storage Driver và Docker Root Dir.
+Podman can show the driver and graph root in `podman info --debug`. `docker info` shows `Storage Driver` and `Docker Root Dir`.
 
-Nếu dùng VFS fallback, storage có thể tốn dung lượng và thao tác layer chậm hơn do không dùng cơ chế copy-on-write tương đương overlay. Đây không nhất thiết là lỗi chức năng, nhưng ảnh hưởng hiệu năng và dung lượng.
+If `vfs` fallback is used, storage can consume much more disk space and layer operations can be slower because it lacks an overlay-equivalent copy-on-write mechanism. This is not necessarily a functional failure, but it impacts performance and capacity.
 
-Rootless storage trong home directory cũng có thể bị quota của user hoặc filesystem giới hạn. Kiểm tra dung lượng và inode:
+Rootless storage inside a home directory can also be constrained by user or filesystem quotas. Check disk space and inodes:
 
 ~~~bash
 df -h
@@ -340,13 +340,13 @@ df -i
 du -sh "$HOME/.local/share/containers" 2>/dev/null
 ~~~
 
-Đường dẫn cụ thể phụ thuộc graph root. Dùng giá trị runtime báo ra thay vì mặc định mọi hệ thống lưu tại cùng một vị trí.
+The exact path depends on the graph root. Use the value reported by the runtime rather than assuming every system stores data in the same location.
 
-## 10. Bind mount và quyền sở hữu file trong user namespace
+## 10. Bind Mounts and File Ownership in User Namespaces
 
-Bind mount vẫn trỏ đến file hoặc thư mục trên host. Rootless không tự động cấp quyền đọc/ghi cho container nếu user host không có quyền trên source path.
+Bind mounts still point to files or directories on the host. Rootless does not automatically grant read/write access to a container if the host user lacks permissions on the source path.
 
-Ví dụ mount thư mục dự án:
+Example mounting a project directory:
 
 ~~~bash
 podman run --rm \
@@ -356,34 +356,34 @@ podman run --rm \
   sh -c 'id && ls -ld /app/data'
 ~~~
 
-Tùy chọn keep-id của Podman ánh xạ UID/GID của user gọi Podman để tiến trình trong container có thể dùng danh tính tương ứng. Cú pháp và hành vi cụ thể phụ thuộc phiên bản và cấu hình user namespace.
+Podman's `keep-id` option maps the UID/GID of the user invoking Podman so the process inside the container can use the corresponding identity. Exact syntax and behavior depend on version and user namespace configuration.
 
-Hậu tố Z và z liên quan đến SELinux relabel trên nền tảng hỗ trợ:
+The `Z` and `z` suffixes relate to SELinux relabeling on supported platforms:
 
-- Z thường dùng nhãn riêng cho một container.
-- z dùng nhãn chia sẻ cho nhiều container cùng truy cập.
-- Không dùng relabel trên một thư mục hệ thống rộng hoặc dữ liệu dùng chung không được phép thay đổi label.
-- Chỉ áp dụng khi SELinux bật và policy yêu cầu.
+- `Z` typically applies a private label for a single container.
+- `z` applies a shared label for multiple containers accessing the same data.
+- Do not use relabeling on broad system directories or shared data whose labels must not be changed.
+- Apply only when SELinux is enabled and policy requires it.
 
-Kiểm tra owner/mode bằng số trên host và trong container:
+Check numeric owner/mode on the host and inside the container:
 
 ~~~bash
 ls -ln ./data
 podman exec app ls -ln /app/data
 ~~~
 
-Nếu container báo permission denied, kiểm tra UID/GID mapping, parent directory, ACL, SELinux label và mount options. Không giải quyết mặc định bằng chmod 777 hoặc chown đệ quy toàn bộ thư mục home.
+If the container reports permission denied, check UID/GID mapping, parent directories, ACLs, SELinux labels, and mount options. Do not resolve this by default with `chmod 777` or recursively `chown`ing the entire home directory.
 
-## 11. Quản lý volume trong rootless
+## 11. Volume Management in Rootless Mode
 
-Named volume rootless được tạo và quản lý trong store của runtime rootless. Ví dụ Podman:
+Rootless named volumes are created and managed within the rootless runtime's store. Podman example:
 
 ~~~bash
 podman volume create app-data
 podman volume inspect app-data
 ~~~
 
-Gắn volume vào container:
+Attaching the volume to a container:
 
 ~~~bash
 podman run -d \
@@ -393,7 +393,7 @@ podman run -d \
   sh -c 'sleep 3600'
 ~~~
 
-Với Docker rootless:
+With rootless Docker:
 
 ~~~bash
 docker volume create app-data
@@ -401,17 +401,17 @@ docker volume inspect app-data
 docker run -d --name app -v app-data:/var/lib/app alpine:3.20 sleep 3600
 ~~~
 
-Volume thuộc runtime/user context đang chạy lệnh. Nếu mở terminal bằng user khác hoặc chuyển sang Docker rootful, volume có thể không được tìm thấy vì đang ở store khác.
+Volumes belong to the runtime/user context executing the command. If you open a terminal as a different user or switch to rootful Docker, the volume may not be found because it resides in a different store.
 
-Rootless volume không có nghĩa dữ liệu được mã hóa tự động. Người có quyền truy cập host user, backup hoặc home directory có thể đọc dữ liệu tùy quyền filesystem. Secret và dữ liệu nhạy cảm vẫn cần encryption at rest, quyền truy cập, backup và retention phù hợp.
+A rootless volume does not mean data is automatically encrypted. Anyone with access to the host user, backups, or home directory may read the data depending on filesystem permissions. Secrets and sensitive data still need encryption at rest, access control, backups, and proper retention.
 
-## 12. Cgroups và giới hạn tài nguyên trong rootless
+## 12. Cgroups and Resource Limits in Rootless Mode
 
-Cgroups kiểm soát CPU, memory, PIDs và một số tài nguyên khác. Rootless runtime không có quyền tùy ý sửa hierarchy cgroup của host. Để áp dụng giới hạn, runtime thường cần một subtree được systemd hoặc host quản trị delegate cho user/service.
+Cgroups control CPU, memory, PIDs, and several other resources. A rootless runtime lacks permission to arbitrarily modify the host's cgroup hierarchy. To enforce limits, the runtime typically requires a subtree delegated to the user/service by systemd or host administration.
 
-Cgroups v2 cùng systemd delegation là cấu hình thường được khuyến nghị cho resource control rootless. Trên cgroups v1 hoặc khi controller không được delegate, một số giới hạn có thể không hỗ trợ, bị từ chối hoặc không được áp dụng như mong đợi.
+Cgroups v2 with systemd delegation is the generally recommended configuration for rootless resource control. On cgroups v1 or when controllers are not delegated, some limits may be unsupported, rejected, or fail to take effect as expected.
 
-Mô hình:
+Model:
 
 ~~~text
 Host cgroup hierarchy
@@ -432,74 +432,74 @@ Host cgroup hierarchy
                                   +-- container B cgroup
 ~~~
 
-User chỉ có thể quản lý controller và phạm vi đã được cấp. Giới hạn cgroup cha vẫn có hiệu lực; child cgroup không thể tự nâng giới hạn vượt mức cha.
+The user can manage only the controllers and scope granted. Parent cgroup limits remain in effect; a child cgroup cannot raise its own limits above its parent's.
 
-## 13. Cgroups v2 và delegation cần kiểm tra gì?
+## 13. Cgroups v2 and Delegation: What to Check?
 
-Cgroups v2 dùng một hierarchy thống nhất. Các controller có thể được bật và phân phối xuống subtree theo chính sách của hệ thống. Runtime rootless cần quyền delegation để quản lý cgroup con.
+Cgroups v2 uses a unified hierarchy. Controllers can be enabled and distributed down subtrees according to system policy. A rootless runtime needs delegation rights to manage child cgroups.
 
-Kiểm tra loại cgroup trên host:
+Check the cgroup type on the host:
 
 ~~~bash
 stat -fc %T /sys/fs/cgroup
 ~~~
 
-Kết quả cgroup2fs thường cho biết cgroups v2. Kiểm tra controller có sẵn ở root hierarchy:
+`cgroup2fs` typically indicates cgroups v2. Check available controllers at the root hierarchy:
 
 ~~~bash
 cat /sys/fs/cgroup/cgroup.controllers
 cat /sys/fs/cgroup/cgroup.subtree_control
 ~~~
 
-Hai file này chỉ phản ánh cấp hierarchy đang đọc. Để đánh giá quyền của user, cần xác định cgroup của user service và kiểm tra controller tại subtree được delegate, không chỉ nhìn root của host.
+These two files only reflect the hierarchy level being read. To evaluate a user's permissions, identify the user service's cgroup and inspect controllers in the delegated subtree, not just at the host root.
 
-Với systemd user manager, có thể xem control group:
+With the systemd user manager, you can view the control group:
 
 ~~~bash
 systemctl --user show --property=ControlGroup --value
 systemctl --user show --property=Delegate --value
 ~~~
 
-Nếu runtime chạy trong user service riêng, kiểm tra unit tương ứng và chính sách Delegate. Tên service khác nhau theo Docker, Podman và cách cài đặt. Không tự ý sửa unit systemd cấp host khi chưa xác định đúng service.
+If the runtime runs in a dedicated user service, check that unit and its `Delegate` setting. Service names differ across Docker, Podman, and installation methods. Do not edit host-level systemd units without first identifying the correct service.
 
-Các file controller thường cần quan sát trong cgroup v2:
+Controller files commonly observed in cgroup v2:
 
-| File | Ý nghĩa |
+| File | Meaning |
 |---|---|
-| cpu.max | Giới hạn quota/period của CPU |
-| memory.max | Hard limit bộ nhớ |
-| memory.high | Ngưỡng điều tiết/reclaim bộ nhớ |
-| memory.current | Bộ nhớ đang được tính |
-| pids.max | Giới hạn số task/process |
-| cgroup.controllers | Controller có thể dùng ở subtree |
-| cgroup.subtree_control | Controller được bật cho child cgroup |
+| `cpu.max` | CPU quota/period limit |
+| `memory.max` | Memory hard limit |
+| `memory.high` | Memory throttling/reclaim threshold |
+| `memory.current` | Currently accounted memory |
+| `pids.max` | Task/process count limit |
+| `cgroup.controllers` | Controllers available in the subtree |
+| `cgroup.subtree_control` | Controllers enabled for child cgroups |
 
-Không phải file nào cũng xuất hiện ở mọi subtree. Thiếu controller hoặc thiếu quyền ghi có thể làm runtime không thể áp dụng giới hạn tương ứng.
+Not every file appears in every subtree. Missing controllers or lack of write permissions can prevent the runtime from enforcing the corresponding limits.
 
-## 14. Kiểm tra cgroup mode và khả năng resource control của runtime
+## 14. Checking Cgroup Mode and Runtime Resource Control Capability
 
-Với Docker:
+With Docker:
 
 ~~~bash
 docker info --format 'CgroupDriver={{.CgroupDriver}} CgroupVersion={{.CgroupVersion}}'
 docker info
 ~~~
 
-Kiểm tra daemon có rootless và có cgroup driver phù hợp không. Tùy phiên bản, Docker rootless cần cgroups v2 và systemd để quản lý các giới hạn tài nguyên cgroup. Nếu không có điều kiện phù hợp, Docker có thể cảnh báo rằng resource limits không được hỗ trợ hoặc không áp dụng.
+Check whether the daemon is rootless and has a suitable cgroup driver. Depending on version, rootless Docker requires cgroups v2 and systemd to manage cgroup resource limits. Without suitable prerequisites, Docker may warn that resource limits are unsupported or not applied.
 
-Với Podman:
+With Podman:
 
 ~~~bash
 podman info --debug
 ~~~
 
-Đọc các trường host liên quan đến cgroup version, cgroup manager, rootless và OCI runtime. Trên rootless Podman, cgroups v2 với systemd thường là cấu hình hỗ trợ tốt hơn cho resource control. Hành vi chính xác phụ thuộc Podman, systemd, kernel và cấu hình user session.
+Read the host fields related to cgroup version, cgroup manager, rootless, and OCI runtime. On rootless Podman, cgroups v2 with systemd is typically better supported for resource control. Exact behavior depends on Podman, systemd, the kernel, and user session configuration.
 
-Không kết luận resource limit đã có hiệu lực chỉ vì lệnh run chấp nhận tham số. Hãy xác minh cấu hình container và cgroup files thực tế.
+Do not conclude a resource limit is active merely because the `run` command accepts the flag. Verify the container configuration and actual cgroup files.
 
-## 15. Thử áp dụng giới hạn CPU, memory và PIDs
+## 15. Testing CPU, Memory, and PID Limits
 
-Ví dụ với Docker rootless:
+Example with rootless Docker:
 
 ~~~bash
 docker run -d \
@@ -511,7 +511,7 @@ docker run -d \
   sleep 3600
 ~~~
 
-Với Podman rootless:
+With rootless Podman:
 
 ~~~bash
 podman run -d \
@@ -523,25 +523,25 @@ podman run -d \
   sleep 3600
 ~~~
 
-Kiểm tra cấu hình được runtime ghi nhận:
+Check the configuration recorded by the runtime:
 
 ~~~bash
 docker inspect --format '{{.HostConfig.Memory}} {{.HostConfig.NanoCpus}} {{.HostConfig.PidsLimit}}' limits-test
 ~~~
 
-Với Podman:
+With Podman:
 
 ~~~bash
 podman inspect limits-test
 ~~~
 
-Sau đó kiểm tra cgroup thực tế của container và quan sát khi tạo tải. Nếu runtime báo không hỗ trợ, controller không được delegate hoặc file limit không thay đổi như mong muốn, không coi tham số đó là rào chắn đang hoạt động.
+Then inspect the container's actual cgroup and observe behavior under load. If the runtime reports unsupported, controllers are not delegated, or limit files do not change as expected, do not treat those parameters as active guardrails.
 
-Giới hạn ở cgroup cha có thể thấp hơn giới hạn khai báo của container. Ngân sách thực tế bị chi phối bởi mọi ancestor trong hierarchy và bởi tài nguyên còn lại của host.
+Limits in parent cgroups may be lower than the limit declared on the container. The effective budget is governed by every ancestor in the hierarchy and remaining host resources.
 
-## 16. Cấu hình resource limit trong Compose khi runtime rootless
+## 16. Configuring Resource Limits in Compose Under Rootless Runtimes
 
-Compose file có thể mô tả giới hạn ở cấp service:
+A Compose file can specify limits at the service level:
 
 ~~~yaml
 services:
@@ -552,7 +552,7 @@ services:
     pids_limit: 128
 ~~~
 
-Hoặc dùng deploy resources tùy phiên bản Compose và môi trường:
+Or use `deploy.resources` depending on Compose version and environment:
 
 ~~~yaml
 services:
@@ -565,72 +565,72 @@ services:
           cpus: "1.5"
 ~~~
 
-Cấu hình Compose chỉ là ý định triển khai. Rootless runtime vẫn cần controller và delegation phù hợp để áp dụng. Sau khi up, kiểm tra container inspect, cgroup path, memory.max, cpu.max và pids.max nếu có thể.
+A Compose configuration only expresses deployment intent. The rootless runtime still needs appropriate controllers and delegation to enforce it. After `up`, inspect container settings, cgroup path, `memory.max`, `cpu.max`, and `pids.max` if possible.
 
-Không dùng Compose file để che giấu việc runtime không hỗ trợ cgroup delegation. Nếu host không cung cấp controller, cần điều chỉnh systemd delegation hoặc chính sách host theo quy trình quản trị, hoặc chọn môi trường/runtime phù hợp.
+Do not use a Compose file to mask the fact that a runtime lacks cgroup delegation support. If the host does not provide controllers, adjust systemd delegation or host policy through administrative procedures, or choose a suitable environment/runtime.
 
-## 17. Quyền và giới hạn khi truy cập cgroup từ container
+## 17. Permissions and Limits When Accessing Cgroups from a Container
 
-Rootless container không được mặc định quyền quản trị cgroup của host. Mount cgroup filesystem bên trong container có thể bị giới hạn hoặc read-only. Việc container nhìn thấy một số file cgroup không có nghĩa tiến trình trong đó có quyền thay đổi chúng.
+Rootless containers are not granted administrative privileges over host cgroups by default. Mounting the cgroup filesystem inside a container may be restricted or read-only. Seeing certain cgroup files does not mean processes inside the container have permission to modify them.
 
-Không mount toàn bộ /sys/fs/cgroup ở chế độ writable chỉ để công cụ trong container có thể thay đổi giới hạn. Việc đó có thể phá vỡ ranh giới quản lý tài nguyên và gây ảnh hưởng workload khác.
+Do not mount all of `/sys/fs/cgroup` in writable mode just so tools inside a container can alter limits. Doing so can break resource management boundaries and impact other workloads.
 
-Để điều tra, ưu tiên:
+To investigate, prefer:
 
-- Dùng lệnh inspect/info của runtime.
-- Xác định PID và cgroup path trên host.
-- Đọc controller files trong subtree được phép.
-- Xem systemd delegation và giới hạn của ancestor.
-- Dùng metrics exporter có quyền đọc phù hợp thay vì cấp quyền ghi rộng.
+- Using runtime `inspect`/`info` commands.
+- Identifying the PID and cgroup path on the host.
+- Reading controller files within the permitted subtree.
+- Checking systemd delegation and ancestor limits.
+- Using a metrics exporter with appropriate read permissions instead of granting broad write access.
 
-## 18. Rootless không đồng nghĩa mọi tài nguyên đều có thể quản lý
+## 18. Rootless Does Not Mean Every Resource Can Be Managed
 
-Một số tài nguyên cần quyền host hoặc capability đặc biệt. Rootless có thể bị hạn chế khi:
+Some resources require host privileges or special capabilities. Rootless can be restricted when:
 
-- Gắn block device hoặc mount filesystem đặc biệt.
-- Thay đổi network interface của host.
-- Tạo bridge hoặc rule firewall cấp host.
-- Bind cổng đặc quyền.
-- Điều chỉnh kernel parameter.
-- Truy cập device node không được cấp quyền.
-- Quản lý cgroup ngoài subtree được delegate.
-- Thực hiện thao tác ownership vượt user namespace mapping.
+- Attaching block devices or mounting special filesystems.
+- Modifying host network interfaces.
+- Creating host-level bridges or firewall rules.
+- Binding privileged ports.
+- Tuning kernel parameters.
+- Accessing unpermitted device nodes.
+- Managing cgroups outside the delegated subtree.
+- Performing ownership operations beyond the user namespace mapping.
 
-Khi ứng dụng yêu cầu một khả năng như vậy, hãy xác định xem có thể thay bằng dịch vụ host, helper được quản trị, proxy, storage API hoặc cấu hình hạ tầng có giới hạn hay không. Không cấp toàn bộ quyền root chỉ vì một lệnh container thất bại.
+When an application requires such a capability, determine whether it can be replaced with a host service, managed helper, proxy, storage API, or constrained infrastructure configuration. Do not grant full root privileges just because a container command fails.
 
-## 19. Quy trình chẩn đoán rootless theo từng lớp
+## 19. Layer-by-Layer Rootless Diagnostic Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Xác nhận user và runtime rootless"] --> B["Kiểm tra user namespace và ID mapping"]
-    B --> C["Kiểm tra network backend và port forwarding"]
-    C --> D["Kiểm tra storage graphroot, volume và bind permissions"]
-    D --> E["Kiểm tra cgroup v2 và delegation"]
-    E --> F["Thử giới hạn tài nguyên nhỏ"]
-    F --> G{"Limit có hiệu lực?"}
-    G -->|Có| H["Đo tải và kiểm tra headroom"]
-    G -->|Không| I["Xác định controller/permission/ancestor limit"]
-    I --> J["Điều chỉnh host policy hoặc runtime config"]
+    A["Confirm rootless user and runtime"] --> B["Check user namespace and ID mapping"]
+    B --> C["Check network backend and port forwarding"]
+    C --> D["Check storage graphroot, volumes, and bind permissions"]
+    D --> E["Check cgroup v2 and delegation"]
+    E --> F["Test a small resource limit"]
+    F --> G{"Is limit effective?"}
+    G -->|Yes| H["Load test and check headroom"]
+    G -->|No| I["Identify missing controller/permission/ancestor limit"]
+    I --> J["Adjust host policy or runtime config"]
     J --> F
 ~~~
 
-Một quy trình điều tra nên bắt đầu từ danh tính runtime:
+An investigation workflow should begin with runtime identity:
 
-1. Xác nhận đang dùng Docker rootless hay Podman rootless.
-2. Xác nhận user và daemon/context đúng.
-3. Kiểm tra user namespace mapping.
-4. Xác định network backend và thử DNS, outbound, inbound port.
-5. Xác định graph root, volume mountpoint và bind mount ownership.
-6. Xác định cgroup version, manager và subtree delegation.
-7. Thử một giới hạn nhỏ và đọc lại giá trị cgroup.
-8. Kiểm tra ancestor limit và log nếu cấu hình không áp dụng.
-9. Chỉ thay đổi thành phần gây lỗi, rồi lặp lại phép thử.
+1. Confirm whether rootless Docker or rootless Podman is used.
+2. Confirm the correct user and daemon/context.
+3. Inspect user namespace mapping.
+4. Identify the network backend and test DNS, outbound, and inbound ports.
+5. Identify graph root, volume mountpoints, and bind mount ownership.
+6. Identify cgroup version, manager, and subtree delegation.
+7. Test a small limit and read back the cgroup values.
+8. Check ancestor limits and logs if the configuration is not applied.
+9. Change only the failing component, then repeat the test.
 
-## 20. Các tình huống lỗi thường gặp
+## 20. Common Failure Scenarios
 
-### Container rootless không publish được port
+### Rootless Container Cannot Publish a Port
 
-Kiểm tra port mapping, helper và socket host:
+Check port mapping, helper, and host sockets:
 
 ~~~bash
 docker port web-rootless
@@ -638,120 +638,119 @@ ss -lntup
 docker logs web-rootless
 ~~~
 
-Với Podman:
+With Podman:
 
 ~~~bash
 podman port web-rootless
 podman inspect web-rootless
 ~~~
 
-Kiểm tra cổng host đã bị tiến trình khác chiếm hay chưa, địa chỉ bind có tồn tại không và cổng có thuộc dải đặc quyền không. Thử một port cao chưa sử dụng để tách lỗi privilege khỏi lỗi ứng dụng.
+Check if the host port is already occupied by another process, whether the bind address exists, and whether the port falls in the privileged range. Try an unused high port to separate privilege errors from application errors.
 
-### Container outbound được nhưng inbound không tới
+### Container Has Outbound Access, but Inbound Fails
 
-Kiểm tra port forwarding helper, host firewall, địa chỉ bind, routing từ client và chính sách mạng upstream. Đừng giả định IP nội bộ container rootless có thể được LAN route trực tiếp.
+Check the port forwarding helper, host firewall, bind address, routing from the client, and upstream network policies. Do not assume the rootless container's internal IP is directly routable from the LAN.
 
-### DNS hoạt động với IP nhưng không với tên
+### DNS Works with IP, Fails with Name
 
-Kiểm tra embedded DNS, network alias, resolver file và backend. Xác nhận hai container cùng network theo mô hình runtime hỗ trợ.
+Check embedded DNS, network aliases, resolver files, and backend. Confirm both containers are on the same network as supported by the runtime model.
 
-### Bind mount báo permission denied
+### Bind Mount Reports Permission Denied
 
-Kiểm tra UID/GID map, owner/mode, ACL, parent directory và SELinux label. Với Podman, cân nhắc userns keep-id hoặc mapping phù hợp. Không mở quyền toàn bộ source path bằng chmod 777.
+Check `uid_map`/`gid_map`, owner/mode, ACLs, parent directories, and SELinux labels. With Podman, consider `userns=keep-id` or an appropriate mapping. Do not open up the entire source path with `chmod 777`.
 
-### Volume không xuất hiện khi đổi sang rootful
+### Volume Disappears When Switching to Rootful
 
-Rootless và rootful dùng store khác nhau. Kiểm tra Docker context, user đang chạy lệnh, graph root và volume inspect trong đúng runtime. Không tự copy thư mục nội bộ của storage driver để chuyển volume.
+Rootless and rootful use separate stores. Check Docker context, the user running commands, graph root, and `volume inspect` in the correct runtime. Do not manually copy internal storage driver directories to move volumes.
 
-### Image pull hoặc unpack lỗi trong rootless
+### Image Pull or Unpack Errors in Rootless Mode
 
-Kiểm tra dung lượng/inode, subordinate UID/GID, storage driver, fuse-overlayfs, filesystem backing và quyền graph root. Đọc podman info --debug hoặc docker info để xác định driver thực tế.
+Check disk space/inodes, subordinate UIDs/GIDs, storage driver, `fuse-overlayfs`, backing filesystem, and graph root permissions. Read `podman info --debug` or `docker info` to identify the actual driver.
 
-### Docker/Podman chấp nhận --memory nhưng limit không có hiệu lực
+### Docker/Podman Accepts --memory, but Limit Has No Effect
 
-Kiểm tra cgroups v2, systemd cgroup manager, controller delegation và ancestor cgroup limit. Đọc memory.max/memory.high của đúng container cgroup. Không chỉ dựa vào tham số trong lệnh hoặc cấu hình Compose.
+Check cgroups v2, systemd cgroup manager, controller delegation, and ancestor cgroup limits. Read `memory.max`/`memory.high` of the exact container cgroup. Do not rely solely on command flags or Compose configuration.
 
-### CPU limit không thay đổi hành vi
+### CPU Limit Does Not Change Behavior
 
-Kiểm tra controller cpu có được bật trong subtree, cpu.max có giá trị phù hợp và workload có thực sự CPU-bound không. Giới hạn quota không nhất thiết làm CPU usage giảm nếu workload chưa chạm quota.
+Check whether the `cpu` controller is enabled in the subtree, whether `cpu.max` has the intended value, and whether the workload is actually CPU-bound. Quota limits do not reduce CPU usage if the workload has not hit the quota.
 
-### PIDs limit không được áp dụng
+### PIDs Limit Is Not Enforced
 
-Kiểm tra pids controller và pids.max trong cgroup của container. Nếu controller không được delegate, runtime có thể không áp dụng được giới hạn.
+Check the `pids` controller and `pids.max` in the container's cgroup. If the controller is not delegated, the runtime may be unable to enforce the limit.
 
-## 21. Checklist trước khi triển khai rootless
+## 21. Pre-Deployment Checklist for Rootless Workloads
 
-- [ ] Xác nhận runtime rootless và user host sở hữu runtime.
-- [ ] Kiểm tra UID/GID mapping và subordinate ID range.
-- [ ] Xác định network backend đang dùng.
-- [ ] Kiểm tra outbound, DNS và giao thức thực tế của ứng dụng.
-- [ ] Xác minh port publishing, địa chỉ bind và firewall host.
-- [ ] Không giả định IP container có thể routable trực tiếp từ LAN.
-- [ ] Xác định storage graph root và volume store đúng user.
-- [ ] Kiểm tra storage driver, filesystem, dung lượng và inode.
-- [ ] Xác minh quyền bind mount, UID/GID, ACL và SELinux label.
-- [ ] Dùng named volume cho dữ liệu cần tồn tại qua vòng đời container.
-- [ ] Xác nhận cgroups v2 và cgroup manager/delegation nếu cần resource limits.
-- [ ] Kiểm tra memory, CPU và PIDs controller ở subtree thực tế.
-- [ ] Đọc lại giới hạn cgroup sau khi tạo container.
-- [ ] Xác định giới hạn cgroup cha và ngân sách user.slice.
-- [ ] Kiểm thử OOM, port forwarding và restart trong môi trường lab.
-- [ ] Ghi nhận khác biệt giữa rootless và rootful để tránh giả định sai khi vận hành.
+- [ ] Confirm rootless runtime and the host user owning the runtime.
+- [ ] Check UID/GID mappings and subordinate ID ranges.
+- [ ] Identify the active network backend.
+- [ ] Test outbound, DNS, and actual application protocols.
+- [ ] Verify port publishing, bind addresses, and host firewall.
+- [ ] Do not assume container IPs are directly routable from the LAN.
+- [ ] Identify storage graph root and volume store for the correct user.
+- [ ] Check storage driver, filesystem, disk space, and inodes.
+- [ ] Verify bind mount permissions, UIDs/GIDs, ACLs, and SELinux labels.
+- [ ] Use named volumes for data that must persist across container lifecycles.
+- [ ] Confirm cgroups v2 and cgroup manager/delegation if resource limits are needed.
+- [ ] Verify memory, CPU, and PID controllers in the actual subtree.
+- [ ] Read back cgroup limits after creating the container.
+- [ ] Identify parent cgroup limits and `user.slice` budgets.
+- [ ] Test OOM, port forwarding, and restarts in a lab environment.
+- [ ] Document differences between rootless and rootful to avoid wrong operational assumptions.
 
-## Những nhầm lẫn thường gặp
+## Common Misconceptions
 
-### Root trong container rootless là root trên host
+### Root in a Rootless Container Is Root on the Host
 
-UID 0 trong container được ánh xạ qua user namespace sang danh tính không đặc quyền trên host. Quyền thực tế phụ thuộc mapping và quyền của user host.
+UID 0 inside the container is mapped through a user namespace to an unprivileged identity on the host. Actual privileges depend on the mapping and the host user's permissions.
 
-### Rootless luôn tạo docker0 hoặc Linux bridge
+### Rootless Always Creates docker0 or a Linux Bridge
 
-Rootless thường dùng user-space network helper. Không nhất thiết có veth/bridge host như rootful bridge networking.
+Rootless typically uses a user-space network helper. There is not necessarily a host veth/bridge like in rootful bridge networking.
 
-### Có IP container nghĩa là LAN truy cập trực tiếp được
+### Having a Container IP Means the LAN Can Reach It Directly
 
-IP nội bộ rootless thường không được route trực tiếp từ LAN. Inbound thường cần port forwarding hoặc một kiến trúc mạng phù hợp.
+Internal rootless IPs are usually not directly routable from the LAN. Inbound access normally requires port forwarding or an appropriate network architecture.
 
-### Rootless không cần quan tâm port thấp
+### Rootless Does Not Need to Worry About Low Ports
 
-Port dưới 1024 thường cần quyền đặc biệt trên host. Helper và cấu hình hệ thống quyết định khả năng publish.
+Ports below 1024 typically require special privileges on the host. Helpers and system configuration determine publishing capability.
 
-### Volume rootless giống volume rootful
+### Rootless Volumes Are the Same as Rootful Volumes
 
-Hai chế độ thường có graph root và volume store riêng. Đổi user hoặc đổi daemon có thể khiến volume không xuất hiện.
+The two modes usually have separate graph roots and volume stores. Changing users or switching daemons can make volumes appear missing.
 
-### Container rootless có thể đọc mọi file host vì nó có root bên trong
+### A Rootless Container Can Read Any Host File Because It Has Internal Root
 
-Quyền đọc/ghi bị giới hạn bởi UID/GID mapping và quyền filesystem của user host. Root trong namespace không vượt qua được mọi permission trên host.
+Read/write permissions are constrained by UID/GID mappings and the host user's filesystem permissions. Root inside a namespace cannot bypass host permissions.
 
-### Cgroups v2 luôn tự động áp dụng mọi limit
+### Cgroups v2 Always Automatically Enforces All Limits
 
-Runtime cần controller được bật và subtree được delegate. Cần đọc lại cgroup files để xác minh.
+The runtime requires controllers to be enabled and the subtree delegated. You must read back cgroup files to verify.
 
-### Khai báo limit trong Compose chứng minh limit đã có hiệu lực
+### Declaring Limits in Compose Proves Limits Are Active
 
-Compose mô tả cấu hình mong muốn. Kernel chỉ áp dụng được khi runtime có quyền và controller tương ứng.
+Compose describes desired configuration. The kernel can only enforce it when the runtime has the required permissions and controllers.
 
-### Rootless loại bỏ mọi rủi ro container escape
+### Rootless Eliminates All Container Escape Risks
 
-Rootless giảm đặc quyền của runtime nhưng vẫn chia sẻ kernel. Lỗ hổng kernel, runtime, ứng dụng và dữ liệu user vẫn là rủi ro cần quản lý.
+Rootless reduces runtime privileges, but still shares the kernel. Kernel, runtime, application, and user data vulnerabilities remain risks that must be managed.
 
-## Tự kiểm tra
+## Self-Check
 
-1. Rootless container dùng user namespace để ánh xạ UID/GID như thế nào?
-2. Vì sao UID 0 trong container không tương đương root trên host?
-3. Docker rootless và Podman rootless có thể dùng network backend nào?
-4. Vì sao không nên giả định rootless container có veth và bridge host?
-5. Port publishing và port thấp dưới 1024 có những giới hạn nào?
-6. Làm thế nào kiểm tra DNS và outbound connectivity trong rootless network?
-7. Vì sao rootless và rootful có storage graph root khác nhau?
-8. Subordinate UID/GID ảnh hưởng bind mount và ownership ra sao?
-9. fuse-overlayfs được dùng trong trường hợp nào?
-10. SELinux :Z và :z có ý nghĩa gì khi bind mount với Podman?
-11. Vì sao rootless resource control thường cần cgroups v2 và systemd delegation?
-12. Làm thế nào xác minh memory.max, cpu.max và pids.max thực sự có hiệu lực?
-13. Nếu runtime nhận --memory nhưng cgroup không có hard limit, cần kiểm tra những thành phần nào?
-14. Hãy xây dựng checklist triển khai một API rootless cần publish HTTP, lưu upload trong volume và giới hạn memory/CPU/PIDs.
+1. How do rootless containers use user namespaces to map UIDs/GIDs?
+2. Why is UID 0 inside a container not equivalent to root on the host?
+3. Which network backends can rootless Docker and rootless Podman use?
+4. Why should you not assume a rootless container has a host veth and bridge?
+5. What limitations apply to port publishing and low ports below 1024?
+6. How do you test DNS and outbound connectivity in a rootless network?
+7. Why do rootless and rootful have different storage graph roots?
+8. How do subordinate UIDs/GIDs affect bind mounts and ownership?
+9. When is `fuse-overlayfs` used?
+10. What do SELinux `:Z` and `:z` mean when bind mounting with Podman?
+11. Why does rootless resource control usually require cgroups v2 and systemd delegation?
+12. How do you verify `memory.max`, `cpu.max`, and `pids.max` are actually enforced?
+13. If the runtime accepts `--memory` yet the cgroup has no hard limit, which components need inspection?
+14. Build a checklist for deploying a rootless API that publishes HTTP, stores uploads in a volume, and limits memory/CPU/PIDs.
 
-Khi xác định đúng network backend, storage mapping và cgroup delegation, người học có thể vận hành rootless container với quyền thấp hơn mà vẫn hiểu rõ giới hạn thực tế của kết nối, dữ liệu và tài nguyên.
-
+By properly identifying the network backend, storage mapping, and cgroup delegation, learners can operate rootless containers with lower privileges while clearly understanding the real limits of connectivity, data, and resources.

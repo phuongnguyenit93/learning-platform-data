@@ -1,8 +1,8 @@
-# Vai trò của collect trong gom kết quả
+# The Role of collect in Gathering Results
 
-## 1. Collect đứng ở đâu trong một pipeline xử lý dữ liệu?
+## 1. Where Does Collect Stand in a Data Processing Pipeline?
 
-Trong module **DATA_PROCESSING**, một pipeline có thể đọc bản ghi từ Java Collections, tệp, truy vấn hoặc nguồn sự kiện, rồi chuẩn hóa, lọc, biến đổi, khử trùng, sắp xếp, join, gom nhóm và tổng hợp. Với Java 17 Stream API, nhiều thao tác trước đó là **intermediate operations** (như `filter`, `map`, `flatMap`, `sorted`), còn `collect` là một **terminal operation**: nó kích hoạt việc tiêu thụ Stream và gom những phần tử đi qua pipeline thành một kết quả phù hợp.
+In the **DATA_PROCESSING** module, a pipeline may read records from Java Collections, files, queries, or event sources, and then normalize, filter, transform, deduplicate, sort, join, group, and aggregate them. With the Java 17 Stream API, many preceding operations are **intermediate operations** (such as `filter`, `map`, `flatMap`, `sorted`), whereas `collect` is a **terminal operation**: it triggers consumption of the Stream and gathers the elements flowing through the pipeline into an appropriate result.
 
 ~~~text
 Source: List<Payment>
@@ -17,33 +17,33 @@ map(normalize)          intermediate, lazy
 filter(accepted)        intermediate, lazy
       |
       v
-collect(collector)      terminal: tiêu thụ nguồn và tích lũy
+collect(collector)      terminal: consumes the source and accumulates
       |
       +--> List<Payment>
       +--> Set<EventId>
       +--> Map<CustomerId, List<Payment>>
       +--> Map<GroupKey, Summary>
-      +--> String hoặc một đối tượng tổng hợp khác
+      +--> String or another aggregated object
 ~~~
 
-**Ý chính:** `collect` không có nghĩa duy nhất là “đổi Stream thành List”. Nó là **cơ chế gom dữ liệu theo một hợp đồng thu thập**: tạo vùng tích lũy, đưa các phần tử vào vùng đó, kết hợp những phần tích lũy khi cần và có thể hoàn thiện kết quả trước khi trả về.
+**Key idea:** `collect` does not solely mean "converting a Stream into a List." It is a **mechanism for gathering data according to a collection contract**: creating an accumulation container, feeding elements into that container, combining accumulated partials when needed, and optionally finalizing the result before returning it.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích `collect` là terminal operation và ảnh hưởng đến cách Stream được thực thi.
-2. Phân biệt phép **gom vào cấu trúc dữ liệu** và phép **tổng hợp theo nghiệp vụ**.
-3. Phân biệt `collect`, `reduce`, `forEach`, `toList`, `count` và `toArray`.
-4. Hiểu hai overload của `Stream.collect` và bốn thành phần `supplier`, `accumulator`, `combiner`, `finisher` trong `Collector`.
-5. Chọn `Collectors.toList`, `toSet`, `toCollection`, `toMap`, `groupingBy`, `partitioningBy`, `mapping`, `filtering` và các downstream collectors.
-6. Đặt đúng chính sách đối với duplicate keys, null values, ordering, mutability và BigDecimal.
-7. Viết Java 17 để tính sum/count theo khóa, dedup có phát hiện conflict và đối soát kết quả.
-8. Giải thích đặc tính `CONCURRENT`, `UNORDERED`, `IDENTITY_FINISH` và rủi ro custom Collector trên parallel streams.
-9. Đánh giá giới hạn heap, cardinality, spill/state, checkpoint, replay trong batch/streaming/phân tán.
-10. Thiết kế kiểm thử để phát hiện double count, lost records, non-associative merge hoặc collector làm phát sinh side effects.
+1. Explain `collect` as a terminal operation and how it affects Stream execution.
+2. Distinguish between **gathering into a data structure** and **business aggregation**.
+3. Differentiate `collect`, `reduce`, `forEach`, `toList`, `count`, and `toArray`.
+4. Understand the two overloads of `Stream.collect` and the four components `supplier`, `accumulator`, `combiner`, and `finisher` in `Collector`.
+5. Choose among `Collectors.toList`, `toSet`, `toCollection`, `toMap`, `groupingBy`, `partitioningBy`, `mapping`, `filtering`, and downstream collectors.
+6. Set appropriate policies for duplicate keys, null values, ordering, mutability, and `BigDecimal`.
+7. Write Java 17 code to compute sum/count by key, deduplicate with conflict detection, and reconcile results.
+8. Explain the `CONCURRENT`, `UNORDERED`, and `IDENTITY_FINISH` characteristics and the risks of custom Collectors on parallel streams.
+9. Evaluate heap limits, cardinality, spill/state, checkpoints, and replay in batch/streaming/distributed processing.
+10. Design tests to detect double counting, lost records, non-associative merges, or collectors that cause side effects.
 
-### 1.2. Ví dụ kinh điển: từ các số sang danh sách và tổng
+### 1.2. Classic Example: From Numbers to a List and a Sum
 
 ~~~java
 import java.util.List;
@@ -62,22 +62,22 @@ System.out.println(evens); // [2, 4]
 System.out.println(total); // 10
 ~~~
 
-Cùng nguồn có thể thu được **List** hoặc một **số tổng hợp** tùy collector. `collect` trả kết quả và kết thúc Stream; sau terminal operation, không được dùng lại chính Stream đó để collect lần nữa.
+From the same source, you can obtain a **List** or an **aggregated number** depending on the collector. `collect` returns the result and terminates the Stream; after a terminal operation, the same Stream must not be reused to collect again.
 
-### 1.3. Câu hỏi đúng trước khi chọn Collector
+### 1.3. The Right Questions Before Choosing a Collector
 
-- Cần giữ **mọi occurrence** hay chỉ các phần tử **duy nhất**?
-- Cần **tra cứu theo khóa** hay giữ **nhiều bản ghi cùng khóa**?
-- Cần trả về **rows đầy đủ** hay chỉ **count/sum/average/min/max**?
-- Kết quả phải có **thứ tự xác định** hay không?
-- Với duplicate keys, phải **throw**, lấy bản cũ/mới hay gộp theo quy tắc?
-- Có thể chạy parallel không, và phép merge có **kết hợp** và **không phụ thuộc thứ tự** không?
-- Input có giới hạn không? Kết quả có thể lớn tới mức nào trong heap?
-- Nếu worker crash/replay, việc collect lại hoặc publish lại kết quả có dẫn tới side effects trùng không?
+- Do you need to keep **every occurrence** or only **unique** elements?
+- Do you need **lookup by key** or to keep **multiple records per key**?
+- Do you need to return **full rows** or only **count/sum/average/min/max**?
+- Must the result have a **deterministic order** or not?
+- For duplicate keys, must it **throw**, keep the old/new entry, or merge according to a rule?
+- Can it run in parallel, and is the merge operation **associative** and **order-independent**?
+- Is the input bounded? How large can the result grow in the heap?
+- If a worker crashes/replays, could re-collecting or re-publishing the result lead to duplicate side effects?
 
-## 2. Vì sao collect là terminal operation?
+## 2. Why Is collect a Terminal Operation?
 
-Một Stream pipeline thường có hai pha về mặt khái niệm: **xây mô tả** và **tiêu thụ**.
+A Stream pipeline conceptually has two phases: **building the description** and **consuming**.
 
 ~~~java
 import java.util.List;
@@ -87,29 +87,29 @@ Stream<String> pipeline = List.of("  A ", "B", "  ").stream()
     .map(String::trim)
     .filter(s -> !s.isEmpty());
 
-// Tới đây chưa nhất thiết có phần tử nào đã đi qua map/filter.
+// Up to this point, no element has necessarily passed through map/filter yet.
 
 List<String> result = pipeline.toList();
-// Terminal operation kích hoạt việc duyệt nguồn.
+// The terminal operation triggers source traversal.
 
 System.out.println(result); // [A, B]
 ~~~
 
-Trong ví dụ trên, `toList()` cũng là terminal operation. Nếu thay bằng `collect(Collectors.toList())` thì vẫn kích hoạt pipeline, nhưng hợp đồng kết quả và mutability không hoàn toàn giống nhau.
+In the example above, `toList()` is also a terminal operation. Replacing it with `collect(Collectors.toList())` still triggers the pipeline, though the result contract and mutability are not entirely identical.
 
-### 2.1. Một Stream không là Collection
+### 2.1. A Stream Is Not a Collection
 
-`Collection` chứa hoặc đại diện một tập phần tử có thể duyệt lại theo contract; `Stream` mô tả một chuỗi phép tính trên nguồn, **thường chỉ được tiêu thụ một lần**. Khi gọi terminal operation, Stream coi như đã consumed, dù nguồn `List` ban đầu còn nguyên.
+A `Collection` holds or represents a set of elements that can be traversed repeatedly per contract; a `Stream` describes a sequence of computations over a source, **typically consumed only once**. Once a terminal operation is called, the Stream is considered consumed, even though the original `List` source remains intact.
 
 ~~~java
 var stream = List.of(1, 2, 3).stream();
 long count = stream.count(); // 3
-// Không được gọi stream.collect(...) tiếp trên cùng Stream.
+// Do not call stream.collect(...) again on the same Stream.
 ~~~
 
-Để tính hai kết quả độc lập, mở **hai Streams mới từ nguồn có thể duyệt lại**, hoặc dùng collector phức hợp (như `teeing`) để gom nhiều thước đo trong một pass.
+To compute two independent results, open **two new Streams from a re-traversable source**, or use a composite collector (such as `teeing`) to gather multiple metrics in a single pass.
 
-### 2.2. Collect không tự sửa nguồn
+### 2.2. Collect Does Not Automatically Mutate the Source
 
 ~~~java
 var source = new java.util.ArrayList<>(
@@ -122,57 +122,57 @@ System.out.println(source.size()); // 3
 System.out.println(unique.size()); // 2
 ~~~
 
-`collect` không tự xóa duplicate khỏi `source`. Nó tạo một kết quả mới, trừ khi collector custom có side effects hoặc trả lại/ghi vào một container được chia sẻ (điều thường cần tránh).
+`collect` does not automatically remove duplicates from `source`. It creates a new result, unless a custom collector has side effects or returns/writes into a shared container (which should generally be avoided).
 
-### 2.3. Một số collectors giữ dữ liệu, một số chỉ giữ state
+### 2.3. Some Collectors Retain Data, While Others Retain Only State
 
-`toList` và `groupingBy(key)` thường giữ **từng phần tử** hoặc references. `counting`, `summingLong` và custom summary collectors có thể chỉ giữ **trạng thái tóm tắt**.
+`toList` and `groupingBy(key)` typically retain **individual elements** or references. `counting`, `summingLong`, and custom summary collectors can retain only **summary state**.
 
-Đây là khác biệt quan trọng trong data processing: gom toàn bộ rows vào RAM có thể đúng trên 50 records và thất bại trên 50 triệu records. `collect` không tự bảo đảm kết quả bounded.
+This is a critical distinction in data processing: gathering all rows into RAM might succeed on 50 records and fail on 50 million records. `collect` does not automatically guarantee a bounded result.
 
-## 3. Ba khái niệm không nên nhập làm một: Stream, collect, Collector
+## 3. Three Concepts That Should Not Be Conflated: Stream, collect, Collector
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| `Stream<T>` | Biểu diễn chuỗi phần tử và pipeline thao tác | `payments.stream().filter(...)` |
-| `Stream.collect(...)` | Terminal operation tiêu thụ Stream để gom kết quả | `collect(Collectors.toMap(...))` |
-| `Collector<T,A,R>` | Hợp đồng cách tạo/tích lũy/kết hợp/hoàn thiện kết quả | `Collector.of(...)` |
-| `Collectors` | Lớp utility có nhiều collector sẵn | `groupingBy`, `toList`, `joining` |
-| Accumulation state `A` | Container trung gian dùng trong quá trình gom | `ArrayList<T>`, counter, map, summary |
-| Result `R` | Kết quả caller nhận | `List<T>`, `Map<K,V>`, `Summary` |
+| `Stream<T>` | Represents a sequence of elements and an operation pipeline | `payments.stream().filter(...)` |
+| `Stream.collect(...)` | Terminal operation that consumes the Stream to gather a result | `collect(Collectors.toMap(...))` |
+| `Collector<T,A,R>` | Contract for creating/accumulating/combining/finishing results | `Collector.of(...)` |
+| `Collectors` | Utility class providing many built-in collectors | `groupingBy`, `toList`, `joining` |
+| Accumulation state `A` | Intermediate container used during collection | `ArrayList<T>`, counter, map, summary |
+| Result `R` | Final result received by the caller | `List<T>`, `Map<K,V>`, `Summary` |
 
-Một Collector có generic type:
+A Collector has the generic type:
 
 ~~~java
 Collector<T, A, R>
 ~~~
 
-Trong đó:
+Where:
 
-- `T`: kiểu phần tử đầu vào.
-- `A`: kiểu container trung gian, thường là **mutable** và implementation detail.
-- `R`: kiểu kết quả cuối, có thể khác `A` sau bước finisher.
+- `T`: the type of input elements.
+- `A`: the intermediate container type, usually **mutable** and an implementation detail.
+- `R`: the final result type, which may differ from `A` after the finisher step.
 
-Ví dụ collector từ `Payment` vào `Map<GroupKey, MutableStats>` nhưng cuối cùng trả `Map<GroupKey, ImmutableSummary>` sẽ có `A` và `R` khác nhau, giúp caller không giữ quyền sửa state tích lũy nội bộ.
+For example, a collector from `Payment` into `Map<GroupKey, MutableStats>` that ultimately returns `Map<GroupKey, ImmutableSummary>` has different `A` and `R`, preventing callers from retaining permission to mutate the internal accumulation state.
 
-### 3.1. Collect không tương đương “callback cuối pipeline”
+### 3.1. Collect Is Not Equivalent to an "End-of-Pipeline Callback"
 
-Một collector có thể được engine gọi `accumulator` và `combiner` nhiều lần theo chiến lược chia dữ liệu, đặc biệt với parallel streams. Do đó không được dựa vào thứ tự số lần callback hoặc coi accumulator như nơi hợp lệ để gửi email/charge/payment API.
+An engine may invoke a collector's `accumulator` and `combiner` multiple times depending on its data-splitting strategy, especially with parallel streams. Therefore, you must not rely on callback order or invocation counts, nor treat the accumulator as a valid place to send emails or charge payment APIs.
 
-### 3.2. Collector không phải một database hoặc transaction
+### 3.2. A Collector Is Not a Database or a Transaction
 
-Một `HashMap` được Collector tạo trong RAM không tự bền vững sau crash, không có checkpoint nguồn và không commit sink. Dù `collect` hoàn thành trong JVM, external effects và độ bền của output vẫn là **giao thức khác**.
+A `HashMap` created by a Collector in RAM does not automatically persist across crashes, maintain a source checkpoint, or commit to a sink. Even when `collect` finishes inside the JVM, external effects and output durability belong to a **different protocol**.
 
-## 4. Hai overload của Stream.collect trong Java 17
+## 4. The Two Overloads of Stream.collect in Java 17
 
-### 4.1. Overload nhận Collector
+### 4.1. Overload Accepting a Collector
 
 ~~~java
 <R, A> R collect(
     java.util.stream.Collector<? super T, A, R> collector)
 ~~~
 
-Đây là **chữ ký giải thích kiểu**, không phải method riêng cần khai báo. Call phổ biến:
+This is a **type-explanatory signature**, not a separate method you need to declare. A common call:
 
 ~~~java
 var byCustomer = payments.stream().collect(
@@ -180,9 +180,9 @@ var byCustomer = payments.stream().collect(
         Payment::customerId));
 ~~~
 
-`payments` và `Payment` là model giả định. Dùng các collector sẵn thường đơn giản và ít rủi ro hơn tự cài đặt.
+`payments` and `Payment` are assumed application models. Using built-in collectors is usually simpler and less risky than writing custom implementations.
 
-### 4.2. Overload ba tham số
+### 4.2. Three-Argument Overload
 
 ~~~java
 <R> R collect(
@@ -191,7 +191,7 @@ var byCustomer = payments.stream().collect(
     java.util.function.BiConsumer<R, R> combiner)
 ~~~
 
-Ví dụ tạo `ArrayList`:
+Example creating an `ArrayList`:
 
 ~~~java
 import java.util.ArrayList;
@@ -206,11 +206,11 @@ List<Integer> values = List.of(1, 2, 3).stream()
 System.out.println(values); // [1, 2, 3]
 ~~~
 
-Overload này trả chính container `R`, không có bước finisher riêng. Nếu cần chuyển mutable accumulator sang immutable result, dùng `Collector.of(supplier,accumulator,combiner,finisher)` hoặc `collectingAndThen`.
+This overload returns the container `R` directly, with no separate finisher step. If you need to convert a mutable accumulator into an immutable result, use `Collector.of(supplier,accumulator,combiner,finisher)` or `collectingAndThen`.
 
-### 4.3. Combiner cần có nghĩa khi Stream được tách
+### 4.3. The Combiner Must Be Meaningful When the Stream Is Split
 
-Ở sequential stream, engine thường có thể tích lũy trong một container. Nhưng code không nên dựa vào việc combiner **chắc chắn không được gọi** trong mọi hoàn cảnh. Với parallel execution, các kết quả cục bộ phải được gộp đúng:
+In a sequential stream, the engine can often accumulate into a single container. However, code should not rely on the combiner **never being called** under all circumstances. Under parallel execution, partial results must be merged properly:
 
 ~~~text
 source: [1, 2, 3, 4]
@@ -221,22 +221,22 @@ partial B: [3, 4]
 combiner: A.addAll(B) -> [1, 2, 3, 4]
 ~~~
 
-Nếu combiner chỉ `return left` hoặc chỉ lấy summary của partition cuối, parallel collect sẽ **mất dữ liệu** dù sequential test có vẻ đúng.
+If the combiner simply does `return left` or keeps only the summary of the last partition, parallel collect will **lose data** even if sequential tests appear to pass.
 
-## 5. Bốn bộ phận của một Collector
+## 5. The Four Parts of a Collector
 
-Một `Collector<T,A,R>` mô tả:
+A `Collector<T,A,R>` describes:
 
-| Thành phần | Kiểu ý niệm | Nhiệm vụ | Hậu quả khi sai |
+| Component | Conceptual Type | Responsibility | Consequence When Wrong |
 | --- | --- | --- | --- |
-| **Supplier** | `() -> A` | Tạo container *mới*, độc lập | Shared state làm lẫn dữ liệu/race |
-| **Accumulator** | `(A,T) -> void` | Thêm một phần tử vào state | Bỏ row, double count hoặc side effect |
-| **Combiner** | `(A,A) -> A` | Gộp hai partial containers | Sai khi parallel hoặc khi chia nguồn |
-| **Finisher** | `A -> R` | Tạo kết quả sau tích lũy | Trả mutable internals, chia sai, mất metadata |
+| **Supplier** | `() -> A` | Create a *new*, independent container | Shared state mixes data/causes races |
+| **Accumulator** | `(A,T) -> void` | Add one element into the state | Dropped rows, double counting, or side effects |
+| **Combiner** | `(A,A) -> A` | Merge two partial containers | Wrong results in parallel or split sources |
+| **Finisher** | `A -> R` | Produce final result after accumulation | Leaked mutable internals, wrong division, lost metadata |
 
-Ngoài ra có `characteristics()` để mô tả một số thuộc tính hỗ trợ tối ưu khi engine sử dụng collector.
+In addition, there is `characteristics()` to describe properties that assist the engine in optimizing collector execution.
 
-### 5.1. Mô hình trực quan
+### 5.1. Visual Model
 
 ~~~mermaid
 flowchart TD
@@ -251,12 +251,12 @@ flowchart TD
   H --> I["Result R"]
 ~~~
 
-Sơ đồ minh họa khi có partials; không phải thứ tự thực thi cố định của mọi engine/collector. Sequential Stream có thể không cần tách; concurrent collector có thể có chiến lược tích lũy khác.
+The diagram illustrates the case with partials; it does not represent a fixed execution order for every engine/collector. A sequential Stream may not split; a concurrent collector may use a different accumulation strategy.
 
-### 5.2. Supplier không được trả một singleton mutable chung
+### 5.2. Supplier Must Not Return a Shared Mutable Singleton
 
 ~~~java
-// SAI nếu mọi lời gọi đều dùng chung List:
+// WRONG if every call shares the same List:
 List<Integer> shared = new java.util.ArrayList<>();
 var wrong = java.util.stream.Collector.of(
     () -> shared,
@@ -264,78 +264,78 @@ var wrong = java.util.stream.Collector.of(
     (a, b) -> { a.addAll(b); return a; });
 ~~~
 
-Đoạn mã có ý nghĩa cảnh báo, không nên sử dụng. Supplier phải tạo container độc lập cho mỗi lần cần. Dùng `ArrayList::new` thay vì `() -> shared`. Với parallel collect, shared mutable singleton gây race và đôi khi chính nó được merge với nó, tạo dữ liệu trùng hoặc vòng lặp nguy hiểm.
+This snippet is a warning example and must not be used. The supplier must create an independent container whenever needed. Use `ArrayList::new` instead of `() -> shared`. With parallel collect, a shared mutable singleton causes races and may even be merged with itself, producing duplicate data or dangerous loops.
 
-### 5.3. Accumulator xử lý một phần tử đúng một lần *trong traversal*
+### 5.3. Accumulator Processes an Element Once *Within a Traversal*
 
-Một `accumulator` có thể thêm một phần tử, cập nhật sum/count hoặc xây map theo key. Nó không quyết định business dedup toàn hệ khi source đã phát event nhiều lần; `accumulator` sẽ thấy **mọi occurrence** do stream cung cấp trừ khi pipeline lọc trước hoặc collector có dedup policy rõ.
+An `accumulator` may add an element, update a sum/count, or build a map by key. It does not determine system-wide business deduplication when the source emits an event multiple times; the `accumulator` sees **every occurrence** provided by the stream unless an upstream pipeline filters it or the collector has an explicit dedup policy.
 
-### 5.4. Combiner phải giữ tất cả dữ liệu có nghĩa
+### 5.4. Combiner Must Preserve All Meaningful Data
 
-Với `sum`, combiner cộng hai tổng. Với `Map<Key,Summary>`, combiner phải gộp summary theo key; nó không được chỉ `putAll` nếu keys ở hai partials trùng, bởi `putAll` ghi đè summary một bên.
+For `sum`, the combiner adds the two totals. For `Map<Key,Summary>`, the combiner must merge summaries by key; it must not merely call `putAll` when keys overlap across two partials, because `putAll` overwrites one side's summary.
 
-### 5.5. Finisher có thể bất biến hóa kết quả
+### 5.5. Finisher Can Make the Result Immutable
 
-Một collector có thể tích lũy trong mutable list, sau đó gọi `List.copyOf` để trả unmodifiable list. Finisher cũng có thể chuyển `(sum,count)` thành một `Average` hoặc đối tượng audit có metadata. Lưu ý `List.copyOf` là snapshot của references, không tự deep-copy mutable elements.
+A collector can accumulate into a mutable list and then call `List.copyOf` to return an unmodifiable list. A finisher can also turn `(sum,count)` into an `Average` or an audit object with metadata. Note that `List.copyOf` is a snapshot of references and does not automatically deep-copy mutable elements.
 
-## 6. Những hợp đồng toán học cần để collect đúng
+## 6. Mathematical Contracts Required for Correct Collection
 
-Collector cần thỏa mãn các yêu cầu về **identity** và **associativity** theo hợp đồng Java, để sequential/parallel traversal không làm đổi kết quả có ý nghĩa.
+A Collector must satisfy **identity** and **associativity** requirements per the Java contract so that sequential and parallel traversals do not alter the meaningful result.
 
 ### 6.1. Identity
 
-Khi có empty accumulator và kết hợp nó với accumulator có dữ liệu, kết quả phải tương đương accumulator dữ liệu:
+When taking an empty accumulator and combining it with a populated accumulator, the result must be equivalent to the populated accumulator:
 
 \[
 combine(a, empty) \equiv a.
 \]
 
-Dấu `\equiv` ở đây diễn đạt sự tương đương có thể quan sát sau khi hoàn thiện, không bắt buộc cùng object identity.
+The `\equiv` sign here denotes observable equivalence after finishing, not necessarily identical object identity.
 
 ### 6.2. Associativity
 
-Chia cùng một input thành các phần rồi gộp theo những cây khác nhau phải cho kết quả tương đương:
+Splitting the same input into parts and merging them according to different trees must yield equivalent results:
 
 \[
 combine(combine(a,b),c)
 \equiv combine(a,combine(b,c)).
 \]
 
-Tổng số nguyên `long` (nếu không overflow) có tính kết hợp theo toán học. Phép trừ hoặc phép chia không có tính kết hợp nói chung, vì vậy không nên dùng làm phép merge các partials nếu mong parallel kết quả như sequential.
+Integer `long` addition (without overflow) is mathematically associative. Subtraction or division is not associative in general, so neither should be used to merge partials if parallel results are expected to match sequential ones.
 
-### 6.3. Khi thứ tự quan trọng
+### 6.3. When Order Matters
 
-Nếu collector không mang `UNORDERED` và nguồn có encounter order, kết quả cần phù hợp hợp đồng ordering của Collector. Với một danh sách tích lũy bằng add/addAll đúng cách, thứ tự phần tử phải được giữ theo encounter order trong kết quả của ordered collection theo Stream semantics.
+If a collector does not carry `UNORDERED` and the source has an encounter order, the result must conform to the Collector's ordering contract. For a list accumulated properly with `add`/`addAll`, element order must follow encounter order in an ordered collection per Stream semantics.
 
-Nếu collector đánh dấu `UNORDERED` sai nhưng business lại cần “bản ghi đầu tiên”, kết quả có thể phụ thuộc scheduling. Một số phép như set membership hoặc sum/count theo key là độc lập thứ tự; “first seen” và “latest by arrival” thì không.
+If a collector mistakenly declares `UNORDERED` while business logic requires the "first record," the result may depend on scheduling. Operations like set membership or sum/count by key are order-independent; "first seen" and "latest by arrival" are not.
 
-### 6.4. Floating point không có tính kết hợp tuyệt đối
+### 6.4. Floating Point Is Not Strictly Associative
 
 ~~~text
 (1e16 + -1e16) + 1.0 = 1.0
-1e16 + (-1e16 + 1.0) = 0.0 (trong double điển hình)
+1e16 + (-1e16 + 1.0) = 0.0 (in typical double arithmetic)
 ~~~
 
-Đối với số thực dấu phẩy động, các cây merge khác nhau có thể cho sai khác do làm tròn. Trong xử lý tài chính, nên dùng `BigDecimal` với quy tắc scale/rounding rõ hoặc dùng số nguyên đơn vị nhỏ nhất khi miền giá trị cho phép. Đừng nhầm kết quả parallel không trùng bit với lỗi concurrency duy nhất; đôi khi đó là đặc tính arithmetic.
+For floating-point numbers, different merge trees can produce differences due to rounding. In financial processing, use `BigDecimal` with explicit scale/rounding rules or integer minor units when the value range permits. Do not mistake non-bit-identical parallel results solely for a concurrency bug; sometimes it is an arithmetic property.
 
-## 7. So sánh collect với reduce, forEach, toList và count
+## 7. Comparing collect with reduce, forEach, toList, and count
 
-| Phép | Kết quả | Khi dùng | Điểm khác collect |
+| Operation | Result | When to Use | Difference from collect |
 | --- | --- | --- | --- |
-| `collect(Collector)` | R theo Collector | Gom List/Map, grouping, summary | Mutable reduction/finisher tùy Collector |
-| `collect(supplier,accumulator,combiner)` | Container R | Gom bằng mutable container | Không có finisher riêng |
-| `reduce(identity,accumulator)` | Một giá trị T | Gộp bất biến/associative | Không nên mutate shared state |
-| `reduce(identity,accumulator,combiner)` | U | Kết hợp/map cùng phép reduction | Hợp đồng kết hợp nghiêm ngặt |
-| `forEach(consumer)` | void | Tạo tác dụng phụ được quản lý, logging | Không tự tạo output tổng hợp hoặc transaction |
-| `toList()` | List unmodifiable | Thu đủ phần tử thành List | Không cần gọi Collectors, Java 16+ |
-| `count()` | long | Đếm occurrences | Specialized terminal operation |
-| `toArray()` | Array | Cần array | Materialize và không có collector policy |
-| `findFirst()` | Optional | Chỉ cần phần tử đầu tiên hợp lệ | Short-circuit, không gom toàn bộ |
+| `collect(Collector)` | R per Collector | Gathering List/Map, grouping, summary | Mutable reduction/finisher per Collector |
+| `collect(supplier,accumulator,combiner)` | Container R | Gathering with a mutable container | No separate finisher |
+| `reduce(identity,accumulator)` | Single value T | Immutable/associative folding | Should not mutate shared state |
+| `reduce(identity,accumulator,combiner)` | U | Combining/mapping with reduction | Strict associative contract |
+| `forEach(consumer)` | void | Managed side effects, logging | Does not create aggregated output or transaction |
+| `toList()` | Unmodifiable List | Collecting all elements into a List | No need to invoke Collectors, Java 16+ |
+| `count()` | long | Counting occurrences | Specialized terminal operation |
+| `toArray()` | Array | When an array is required | Materializes without collector policy |
+| `findFirst()` | Optional | Need only the first valid element | Short-circuits, does not gather everything |
 
-### 7.1. Vì sao không nên mutate accumulator trong reduce?
+### 7.1. Why Should You Not Mutate an Accumulator Inside reduce?
 
 ~~~java
-// ĐỪNG sử dụng mutable List trong reduce theo kiểu này.
+// DO NOT use a mutable List in reduce like this.
 List<Integer> wrong = values.parallelStream()
     .reduce(
         new java.util.ArrayList<Integer>(),
@@ -346,9 +346,9 @@ List<Integer> wrong = values.parallelStream()
         });
 ~~~
 
-Đây là **anti-pattern**, nhất là với parallel streams: identity object mutable bị chia sẻ, side effects phá quy tắc reduction và có thể gây race/double count. Để gom `List`, dùng `collect(ArrayList::new, List::add, List::addAll)` hoặc `Collectors.toList()`.
+This is an **anti-pattern**, especially with parallel streams: the mutable identity object is shared, and side effects violate reduction rules and can cause races/double counts. To gather a `List`, use `collect(ArrayList::new, List::add, List::addAll)` or `Collectors.toList()`.
 
-### 7.2. Khi nào reduce phù hợp?
+### 7.2. When Is reduce Appropriate?
 
 ~~~java
 int sum = List.of(1, 2, 3, 4).stream()
@@ -356,26 +356,26 @@ int sum = List.of(1, 2, 3, 4).stream()
 // 10
 ~~~
 
-Với tiền, có thể dùng `map(Payment::amount).reduce(BigDecimal.ZERO,BigDecimal::add)` nếu chỉ cần một tổng. Với nhiều trường, grouping hoặc mutable state, Collector thường rõ hơn.
+For money, you can use `map(Payment::amount).reduce(BigDecimal.ZERO,BigDecimal::add)` if you only need a single total. For multiple fields, grouping, or mutable state, a Collector is usually clearer.
 
-### 7.3. forEach không thay thế collect cho kết quả ổn định
+### 7.3. forEach Does Not Replace collect for Stable Results
 
 ~~~java
-// SAI thiết kế khi dùng parallel stream:
+// BROKEN design when using a parallel stream:
 var output = new java.util.ArrayList<Integer>();
 values.parallelStream().forEach(output::add);
 ~~~
 
-`ArrayList` không thread-safe; ngay cả với synchronized list, thứ tự callbacks có thể không phải encounter order. Dùng `collect` với đúng collector; không gửi email/charge từ `forEach` mà suy rằng Stream cung cấp exactly-once effects.
+`ArrayList` is not thread-safe; even with a synchronized list, callback order may not match encounter order. Use `collect` with the right collector; do not send emails or charge cards inside `forEach` assuming the Stream provides exactly-once effects.
 
-### 7.4. Collectors.toList khác Stream.toList
+### 7.4. Collectors.toList Differs from Stream.toList
 
-- `Stream.toList()` (Java 16+) trả **unmodifiable List**; không bảo đảm kiểu concrete.
-- `Collectors.toList()` **không cam kết** cụ thể kiểu/mutability/serializability/thread safety của List trả về. Trong implementation phổ biến có thể là mutable, nhưng không nên dựa vào đó như contract.
-- Muốn loại list được chỉ định, dùng `Collectors.toCollection(ArrayList::new)`.
-- Muốn unmodifiable list, dùng `Collectors.toUnmodifiableList()` hoặc `Stream.toList()`; chú ý chính sách null khác nhau giữa hai API.
+- `Stream.toList()` (Java 16+) returns an **unmodifiable List**; concrete type is not guaranteed.
+- `Collectors.toList()` **makes no guarantees** on the concrete type, mutability, serializability, or thread safety of the returned List. In common implementations it may be mutable, but you should not rely on that as a contract.
+- If you want a specific list type, use `Collectors.toCollection(ArrayList::new)`.
+- If you want an unmodifiable list, use `Collectors.toUnmodifiableList()` or `Stream.toList()`; pay attention to the different null policies between the two APIs.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<String> mutable = List.of("a", "bb").stream()
@@ -388,11 +388,11 @@ List<String> immutable = List.of("a", "bb").stream()
 // immutable.add("ccc") -> UnsupportedOperationException.
 ~~~
 
-`Collectors.toUnmodifiableList()` không chấp nhận null elements, còn `Stream.toList()` có thể chứa null elements theo hợp đồng; đừng coi hai cách hoàn toàn thay thế nhau trong pipeline có null.
+`Collectors.toUnmodifiableList()` rejects null elements, whereas `Stream.toList()` may contain null elements per contract; do not treat the two as completely interchangeable in pipelines that may contain nulls.
 
-## 8. Gom thành List, Set, Collection cụ thể và chuỗi
+## 8. Collecting into a List, Set, Specific Collection, and String
 
-### 8.1. toList: giữ mọi occurrence
+### 8.1. toList: Preserving Every Occurrence
 
 ~~~java
 var input = java.util.List.of("e1", "e2", "e2", "e3");
@@ -403,9 +403,9 @@ var all = input.stream().collect(
 System.out.println(all); // [e1, e2, e2, e3]
 ~~~
 
-Dùng List khi cần giữ toàn bộ các occurrence, giữ một thứ tự encounter của stream có thứ tự hoặc muốn xử lý thêm các bản ghi bằng index. `toList` không khử trùng. Nếu muốn List mutable có chủ đích, dùng `toCollection(ArrayList::new)`.
+Use a List when you need to retain all occurrences, preserve the encounter order of an ordered stream, or process records further by index. `toList` does not deduplicate. If you deliberately want a mutable List, use `toCollection(ArrayList::new)`.
 
-### 8.2. toSet: uniqueness không đi kèm thứ tự kết quả
+### 8.2. toSet: Uniqueness Without Result Ordering
 
 ~~~java
 var unique = java.util.List.of("e2", "e1", "e2")
@@ -415,7 +415,7 @@ var unique = java.util.List.of("e2", "e1", "e2")
 System.out.println(unique.size()); // 2
 ~~~
 
-`Collectors.toSet()` không cam kết implementation cụ thể, thứ tự duyệt, mutability hoặc thread safety của Set kết quả. Khi cần thứ tự ID gặp đầu tiên trên một nguồn có encounter order:
+`Collectors.toSet()` makes no guarantees on concrete implementation, iteration order, mutability, or thread safety of the resulting Set. When you need first-seen ID order on a source with encounter order:
 
 ~~~java
 java.util.LinkedHashSet<String> firstSeen =
@@ -426,7 +426,7 @@ java.util.LinkedHashSet<String> firstSeen =
 System.out.println(firstSeen); // [B, A, C]
 ~~~
 
-Nếu cần Set được sắp theo comparator:
+If you need a Set sorted by a comparator:
 
 ~~~java
 java.util.TreeSet<String> sorted =
@@ -435,18 +435,18 @@ java.util.TreeSet<String> sorted =
             java.util.TreeSet::new));
 ~~~
 
-Cần thận trọng: trong `TreeSet`, comparator trả 0 làm hai phần tử được xem là cùng phần tử. Nếu comparator chỉ so event time, hai events khác ID cùng timestamp có thể bị mất.
+Be careful: in `TreeSet`, a comparator returning 0 causes two elements to be treated as equal. If the comparator only compares event time, two events with different IDs sharing the same timestamp can be lost.
 
-### 8.3. toUnmodifiableList và toUnmodifiableSet
+### 8.3. toUnmodifiableList and toUnmodifiableSet
 
 ~~~java
 var immutableIds = java.util.List.of("e1", "e2").stream()
     .collect(java.util.stream.Collectors.toUnmodifiableList());
 ~~~
 
-Không thể gọi `immutableIds.add(...)`. Với `Collectors.toUnmodifiableList`, null input bị từ chối; `toUnmodifiableSet` cũng không chấp nhận null. Set unmodifiable không biến objects lồng bên trong thành deep immutable.
+You cannot call `immutableIds.add(...)`. With `Collectors.toUnmodifiableList`, null inputs are rejected; `toUnmodifiableSet` also rejects nulls. An unmodifiable Set does not make nested objects deeply immutable.
 
-### 8.4. joining: đầu ra String không phải List
+### 8.4. joining: String Output Rather Than a List
 
 ~~~java
 var result = java.util.List.of("A", "B", "C")
@@ -456,11 +456,11 @@ var result = java.util.List.of("A", "B", "C")
 System.out.println(result); // [A, B, C]
 ~~~
 
-`joining` tiêu thụ `CharSequence`; nếu nguồn là object domain, dùng `map` để định dạng trước. Với millions of rows, một chuỗi report khổng lồ có thể tốn nhiều heap và không thích hợp làm output cho pipeline lớn; dùng streaming writer với quy trình commit/staging.
+`joining` consumes `CharSequence`; if the source consists of domain objects, use `map` to format them first. With millions of rows, a huge report string can consume excessive heap and is unsuitable as output for large pipelines; use a streaming writer with a commit/staging workflow instead.
 
-### 8.5. toCollection cho nhu cầu đặc biệt
+### 8.5. toCollection for Special Needs
 
-Ví dụ gom thành deque để xử lý FIFO trong **một JVM**:
+For example, collecting into a deque for FIFO processing within **a single JVM**:
 
 ~~~java
 java.util.ArrayDeque<String> queue =
@@ -469,13 +469,13 @@ java.util.ArrayDeque<String> queue =
             java.util.ArrayDeque::new));
 ~~~
 
-Một `ArrayDeque` không tự thread-safe hoặc bounded. Không dùng queue nội bộ như thay thế durable source checkpoint.
+An `ArrayDeque` is neither thread-safe nor bounded by default. Do not use an in-memory queue as a replacement for a durable source checkpoint.
 
-## 9. toMap: ánh xạ khóa và quy tắc khi trùng
+## 9. toMap: Key Mapping and Collision Rules
 
-`Collectors.toMap` rất hữu ích cho dựng index, latest-by-key và tổng hợp riêng theo khóa, nhưng **duplicate key là quyết định nghiệp vụ** chứ không chỉ lỗi cú pháp.
+`Collectors.toMap` is very useful for building indexes, latest-by-key lookups, and per-key aggregations, but **duplicate keys are a business decision**, not merely a syntax issue.
 
-### 9.1. Map với unique keys
+### 9.1. Map with Unique Keys
 
 ~~~java
 record Dimension(String code, String name) {}
@@ -491,9 +491,9 @@ java.util.Map<String, String> byCode =
             Dimension::name));
 ~~~
 
-Nếu nguồn có hai Dimension với cùng code, overload hai arguments thường **ném `IllegalStateException`** thay vì tự lấy bản ghi đầu/cuối.
+If the source contains two `Dimension` entries with the same code, the two-argument overload typically **throws `IllegalStateException`** instead of silently picking the first or last record.
 
-### 9.2. Merge function phải nêu rõ business policy
+### 9.2. The Merge Function Must State the Business Policy Clearly
 
 ~~~java
 record Update(String orderId, long revision, String status) {}
@@ -514,20 +514,20 @@ var latest = updates.stream().collect(
 System.out.println(latest.get("O1").status()); // SHIPPED
 ~~~
 
-Đây là ví dụ minh họa revision. Nếu **cùng revision nhưng payload khác**, merge trên thiếu conflict guard; production cần quyết định quarantine/reject hoặc dùng source sequence có thẩm quyền. Nếu cần kết quả độc lập encounter order, tie-breaking phải rõ và có tính kết hợp.
+This example illustrates revision selection. If two records share the **same revision but have different payloads**, the merge above lacks a conflict guard; production code needs to quarantine/reject or use an authoritative source sequence. If the result must be independent of encounter order, tie-breaking must be explicit and associative.
 
-### 9.3. Không dùng “giữ cuối” với stream unordered hoặc parallel để định nghĩa newest
+### 9.3. Do Not Use "Keep Last" on Unordered or Parallel Streams to Define Newest
 
 ~~~java
-// Không chứng minh 'mới nhất' về nghiệp vụ:
+// Does NOT prove 'newest' in business terms:
 (left, right) -> right
 ~~~
 
-Kết quả này nói “giữ vế right theo cây merge”, không nhất thiết là revision mới nhất hoặc record có event time lớn nhất. Nếu kết quả quan trọng, chọn theo `revision`, `sourcePosition` hoặc cặp trường có total ordering và conflict policy phù hợp.
+This simply says "keep the right-hand side in the merge tree," not necessarily the highest revision or the record with the latest event time. When the result matters, select by `revision`, `sourcePosition`, or a pair of fields with a total ordering and an appropriate conflict policy.
 
-### 9.4. Chọn loại Map khi thứ tự quan trọng
+### 9.4. Choosing the Map Type When Order Matters
 
-Overload `toMap(keyMapper,valueMapper,mergeFunction,mapFactory)` cho phép quy định implementation:
+The overload `toMap(keyMapper,valueMapper,mergeFunction,mapFactory)` allows specifying the implementation:
 
 ~~~java
 var byCodeInOrder = dimensions.stream().collect(
@@ -538,15 +538,15 @@ var byCodeInOrder = dimensions.stream().collect(
         java.util.LinkedHashMap::new));
 ~~~
 
-`LinkedHashMap` giữ insertion order trong quá trình tích lũy; nếu nguồn là ordered và collector không khai báo unordered, có thể dùng khi cần order dựa trên encounter. Tuy nhiên nếu kết quả tổng thể đến từ nhiều workers độc lập, nó **không suy ra global order**. Nếu cần sorted output, dùng `TreeMap` với Comparator hợp lệ hoặc sort rõ ở cuối.
+`LinkedHashMap` preserves insertion order during accumulation; if the source is ordered and the collector is not declared unordered, it can be used when encounter-based ordering is required. However, if the overall result comes from multiple independent workers, it **does not imply a global order**. If sorted output is needed, use `TreeMap` with a valid Comparator or sort explicitly at the end.
 
-### 9.5. Null và duplicate khác nhau
+### 9.5. Nulls and Duplicates Are Different
 
-Một số `toMap` collectors từ chối null values, và `toUnmodifiableMap` từ chối null key/value; không dựa vào khả năng `HashMap` cho phép null để suy `Collectors.toMap` sẽ chấp nhận null mọi tình huống. Cần validate/normalize null trước khi gom.
+Some `toMap` collectors reject null values, and `toUnmodifiableMap` rejects null keys/values; do not rely on `HashMap` allowing nulls to assume `Collectors.toMap` will accept nulls in every scenario. Validate/normalize nulls before collecting.
 
-Nếu key e1 lặp với **cùng payload**, có thể là retry. Nếu key e1 lặp với **amount/account khác**, cần ghi nhận conflict, không âm thầm bỏ theo `(oldValue,newValue) -> oldValue`.
+If key `e1` repeats with the **same payload**, it may be a retry. If key `e1` repeats with a **different amount/account**, record a conflict rather than silently dropping via `(oldValue,newValue) -> oldValue`.
 
-### 9.6. BigDecimal và merge theo khóa
+### 9.6. BigDecimal and Key-Based Merging
 
 ~~~java
 import java.math.BigDecimal;
@@ -569,11 +569,11 @@ Map<String, BigDecimal> sumByCurrency =
 System.out.println(sumByCurrency); // USD=15.00, EUR=3.00
 ~~~
 
-Hàm merge `BigDecimal::add` gộp số tiền của **cùng currency**. Không gộp USD và EUR vào một giá trị tiền trừ khi có snapshot tỷ giá và quy tắc nghiệp vụ rõ.
+The merge function `BigDecimal::add` combines amounts of the **same currency**. Do not merge USD and EUR into a single monetary value without an exchange-rate snapshot and explicit business rules.
 
-## 10. groupingBy: từ Map<Key,List<T>> tới Map<Key,Summary>
+## 10. groupingBy: From Map<Key,List<T>> to Map<Key,Summary>
 
-`groupingBy(classifier)` gom mọi phần tử thành các lists theo key:
+`groupingBy(classifier)` groups all elements into lists by key:
 
 ~~~java
 var groups = payments.stream().collect(
@@ -581,9 +581,9 @@ var groups = payments.stream().collect(
         Payment::customerId));
 ~~~
 
-`Payment` và `payments` là kiểu/biến ứng dụng giả định. Kết quả là `Map<CustomerId,List<Payment>>`; nếu một customer có 200.000 payments, list của nhóm đó có 200.000 references. Chọn cách này **chỉ khi thật sự cần raw records**.
+`Payment` and `payments` are assumed application types/variables. The result is `Map<CustomerId,List<Payment>>`; if a customer has 200,000 payments, that group's list holds 200,000 references. Choose this approach **only when you genuinely need the raw records**.
 
-### 10.1. Downstream counting thay vì giữ toàn bộ rows
+### 10.1. Downstream counting Instead of Retaining Full Rows
 
 ~~~java
 var counts = payments.stream().collect(
@@ -592,9 +592,9 @@ var counts = payments.stream().collect(
         java.util.stream.Collectors.counting()));
 ~~~
 
-Kết quả `Map<String,Long>` có một counter trên mỗi group. Với input N và K groups, số rows không bị giữ trong các `List` bởi downstream collector (không tính riêng source hoặc state khác).
+The resulting `Map<String,Long>` holds one counter per group. With N inputs and K groups, the rows are not retained inside `List`s by the downstream collector (excluding the source or other state).
 
-### 10.2. Hai cấp group
+### 10.2. Two-Level Grouping
 
 ~~~java
 var byCustomerAndCurrency = payments.stream().collect(
@@ -604,9 +604,9 @@ var byCustomerAndCurrency = payments.stream().collect(
             Payment::currency)));
 ~~~
 
-Kết quả `Map<String,Map<String,List<Payment>>>`. Cấu trúc này hữu ích nếu cần raw rows theo hai chiều, nhưng overhead lớn khi có rất nhiều khách hàng và currency. Nếu chỉ cần sum/count, dùng composite `record GroupKey(String customer,String currency)` cùng một summary map sẽ gọn và dễ phiên bản hóa hơn.
+The result is `Map<String,Map<String,List<Payment>>>`. This structure is useful if raw rows are needed along two dimensions, but its overhead is high when there are many customers and currencies. If you only need sum/count, using a composite `record GroupKey(String customer,String currency)` with a single summary map is cleaner and easier to version.
 
-### 10.3. Grouping bằng composite key
+### 10.3. Grouping with a Composite Key
 
 ~~~java
 record GroupKey(String customerId, String currency) {}
@@ -617,21 +617,21 @@ var byGroup = payments.stream().collect(
         java.util.stream.Collectors.counting()));
 ~~~
 
-Dùng immutable record có `equals`/`hashCode` đúng theo components. Không nối chuỗi kiểu `customerId + currency` vì hai cặp khác nhau có thể trùng sau khi nối; không biến null customer IDs thành một group khổng lồ nếu business policy yêu cầu quarantine.
+Use an immutable record whose `equals`/`hashCode` matches its components. Do not concatenate strings like `customerId + currency` because two distinct pairs could collide after concatenation; do not turn null customer IDs into one giant group if business policy requires quarantine.
 
-### 10.4. groupingBy và iteration order
+### 10.4. groupingBy and Iteration Order
 
-`Collectors.groupingBy` không cam kết loại Map hay iteration order, trừ khi cung cấp `mapFactory` thích hợp. `groupingBy(classifier, TreeMap::new, downstream)` có thể tạo sorted keys khi keys so sánh được; chi phí cũng khác `HashMap`.
+`Collectors.groupingBy` does not guarantee a Map type or iteration order unless an appropriate `mapFactory` is provided. `groupingBy(classifier, TreeMap::new, downstream)` can produce sorted keys when keys are comparable; its cost also differs from `HashMap`.
 
-Không suy rằng groupingBy giữ thứ tự toàn cục của records qua nhiều Kafka partitions hoặc worker nodes.
+Do not infer that `groupingBy` preserves global record order across multiple Kafka partitions or worker nodes.
 
-### 10.5. groupingBy không tự khử duplicate từ nguồn
+### 10.5. groupingBy Does Not Automatically Deduplicate Source Events
 
-Nếu `payment e2` xuất hiện hai lần do retry, `groupingBy(..., counting())` **đếm hai occurrences**. Khi business cần unique events, phải dedup bằng đúng event identity và conflict policy trước bước group, hoặc có downstream collector tính distinct với phạm vi memory/retention rõ.
+If `payment e2` appears twice due to a retry, `groupingBy(..., counting())` **counts two occurrences**. When business logic requires unique events, you must deduplicate using proper event identity and conflict policy before grouping, or use a downstream collector that computes distinctness with explicit memory/retention bounds.
 
-## 11. partitioningBy: hai nhánh boolean, không phải distributed partitioning
+## 11. partitioningBy: Two Boolean Branches, Not Distributed Partitioning
 
-`Collectors.partitioningBy(predicate)` chia các phần tử thành hai nhóm **true/false**:
+`Collectors.partitioningBy(predicate)` splits elements into two **true/false** groups:
 
 ~~~java
 var flags = java.util.List.of(2, 5, 8, 11).stream()
@@ -642,7 +642,7 @@ System.out.println(flags.get(true));  // [2, 8]
 System.out.println(flags.get(false)); // [5, 11]
 ~~~
 
-Kết quả là một `Map<Boolean,List<T>>` có hai keys boolean; `partitioningBy` có overload nhận downstream Collector:
+The result is a `Map<Boolean,List<T>>` with two boolean keys; `partitioningBy` also has an overload accepting a downstream Collector:
 
 ~~~java
 var counts = java.util.List.of(2, 5, 8, 11).stream()
@@ -654,28 +654,28 @@ System.out.println(counts.get(true));  // 2
 System.out.println(counts.get(false)); // 2
 ~~~
 
-### 11.1. Khi nào nên dùng?
+### 11.1. When Should You Use It?
 
-- Tách valid/invalid với **một predicate** đã được định nghĩa.
-- Tách cần kiểm tra/đã chấp nhận.
-- Đếm số bản ghi thành công/thất bại sau validation.
-- Tách positive/negative cases cho báo cáo QA.
+- Separating valid/invalid records with **a single defined predicate**.
+- Separating needs-review/accepted records.
+- Counting succeeded/failed records after validation.
+- Separating positive/negative cases for QA reporting.
 
-Nếu cần ba hay nhiều nhánh `VALID/REJECTED/REVIEW`, nên dùng `groupingBy` với một enum classifier, thay vì lồng nhiều partition boolean khó giải thích.
+If you need three or more branches such as `VALID/REJECTED/REVIEW`, use `groupingBy` with an enum classifier rather than nesting hard-to-explain boolean partitions.
 
-### 11.2. Không nhầm với partitioning của hệ phân tán
+### 11.2. Do Not Confuse with Distributed System Partitioning
 
-`partitioningBy` trong Stream API không chọn hash partition, Kafka partition hay worker placement. Nó chỉ tạo map có keys true/false trong JVM. Trong hệ phân tán, chọn partition theo key/range/round-robin và quản lý shuffle/state/checkpoint là bài toán riêng.
+`partitioningBy` in the Stream API does not choose hash partitions, Kafka partitions, or worker placement. It only builds a map with true/false keys inside the JVM. In distributed systems, partitioning by key/range/round-robin and managing shuffle/state/checkpoints are separate concerns.
 
-### 11.3. Nếu dữ liệu lỗi vẫn phải được lưu, không xóa tự động
+### 11.3. If Invalid Data Must Still Be Retained, Do Not Discard It Automatically
 
-`partitioningBy(valid)` giúp phân loại nhưng không tự định nghĩa error handling. Nếu collector tạo `Map<Boolean,List<Record>>` rồi chỉ sử dụng `true`, có thể vô ý bỏ mất thông tin cần quarantine/audit; quyết định retention, redaction và side output theo business policy.
+`partitioningBy(valid)` helps classify, but does not define error handling on its own. If a collector creates `Map<Boolean,List<Record>>` and only `true` is used, information needed for quarantine/audit may be accidentally discarded; decide retention, redaction, and side outputs according to business policy.
 
-## 12. Mapping, filtering, flatMapping và collectingAndThen
+## 12. Mapping, filtering, flatMapping, and collectingAndThen
 
-Các downstream collectors giúp biểu diễn phép tổng hợp phức tạp trong **một lệnh collect**.
+Downstream collectors allow expressing complex aggregations in a **single collect call**.
 
-### 12.1. mapping: biến đổi bên trong mỗi nhóm
+### 12.1. mapping: Transforming Inside Each Group
 
 ~~~java
 var customersByCurrency = payments.stream().collect(
@@ -686,9 +686,9 @@ var customersByCurrency = payments.stream().collect(
             java.util.stream.Collectors.toSet())));
 ~~~
 
-Kết quả `Map<String,Set<String>>`. Nó khác `Map<String,List<Payment>>` vì chỉ giữ danh tính khách hàng distinct theo currency, không giữ toàn bộ row.
+The result is `Map<String,Set<String>>`. It differs from `Map<String,List<Payment>>` because it keeps only distinct customer identities per currency rather than full rows.
 
-### 12.2. filtering downstream khác filter upstream
+### 12.2. Downstream filtering Differs from Upstream filter
 
 ~~~java
 var paidByCustomer = payments.stream().collect(
@@ -699,9 +699,9 @@ var paidByCustomer = payments.stream().collect(
             java.util.stream.Collectors.counting())));
 ~~~
 
-`Payment.status()` được giả định có trong model của ví dụ này. Downstream `filtering` có ý nghĩa: **mỗi group đã xuất hiện từ input vẫn có entry**, kể cả group không có item vượt predicate và có count=0. Ngược lại, gọi `stream.filter(paid)` trước `groupingBy` có thể làm các groups không có item paid **biến mất hẳn**. Tùy report yêu cầu hiển thị 0 hay chỉ có nhóm phát sinh.
+`Payment.status()` is assumed to exist in this example's model. Downstream `filtering` means: **every group seen in the input still gets an entry**, even a group with no items passing the predicate (yielding count=0). Conversely, calling `stream.filter(paid)` before `groupingBy` causes groups with no paid items to **disappear completely**. Choose based on whether the report must show 0 or only active groups.
 
-### 12.3. flatMapping downstream
+### 12.3. Downstream flatMapping
 
 ~~~java
 record Order(String customerId, java.util.List<String> tags) {}
@@ -718,9 +718,9 @@ var tagsByCustomer = java.util.List.of(
             java.util.stream.Collectors.toSet())));
 ~~~
 
-Kết quả `A -> {vip,online,repeat}` và `B -> {new}`; Set không cam kết thứ tự. `flatMapping` chỉ nên map streams có vòng đời đúng, đặc biệt nếu tạo substream I/O-backed. Nó không xóa yêu cầu đóng nguồn outer Stream.
+The result is `A -> {vip,online,repeat}` and `B -> {new}`; `Set` does not guarantee order. `flatMapping` should only map streams with proper lifecycles, especially if creating I/O-backed substreams. It does not remove the requirement to close the outer Stream's resources.
 
-### 12.4. collectingAndThen: hoàn thiện cấu trúc bất biến
+### 12.4. collectingAndThen: Finalizing Immutable Structures
 
 ~~~java
 var immutableByCustomer = payments.stream().collect(
@@ -731,15 +731,15 @@ var immutableByCustomer = payments.stream().collect(
             java.util.List::copyOf)));
 ~~~
 
-Mỗi `List<Payment>` bên trong Map trở thành unmodifiable list (shallow immutability). Map bên ngoài vẫn có thể mutable; nếu cần immutable outer map, thêm bước finishing phù hợp, chú ý null/duplicate và khả năng snapshot.
+Each `List<Payment>` inside the Map becomes an unmodifiable list (shallow immutability). The outer Map may still be mutable; if an immutable outer map is needed, add an appropriate finishing step, paying attention to nulls/duplicates and snapshot semantics.
 
-### 12.5. collectingAndThen để trả domain result
+### 12.5. collectingAndThen to Return a Domain Result
 
-Một accumulator có `sum` và `count` có thể được finish thành `AverageReport`, thay vì để người dùng trực tiếp nhìn vào mutable stats. Điều này hữu ích khi cần đóng state, kiểm tra count=0 và gắn metadata về sample size.
+An accumulator holding `sum` and `count` can be finished into an `AverageReport`, rather than exposing mutable stats directly to callers. This is useful for closing state, checking `count=0`, and attaching sample-size metadata.
 
-## 13. counting, summing, averaging, summarizing và teeing
+## 13. counting, summing, averaging, summarizing, and teeing
 
-### 13.1. counting và summing
+### 13.1. counting and summing
 
 ~~~java
 long count = payments.stream().collect(
@@ -750,9 +750,9 @@ long units = orders.stream().collect(
         Order::units));
 ~~~
 
-Hai đoạn này giả định `payments`, `orders` và `Order.units()` thuộc ứng dụng. `summingLong` không tự phát hiện overflow theo kiểu nghiệp vụ; số liệu quá lớn cần kiểm tra miền giá trị hoặc dùng accumulator với `Math.addExact`.
+These two snippets assume `payments`, `orders`, and `Order.units()` belong to the application. `summingLong` does not automatically detect overflow in a business-safe way; very large numbers require domain range checks or an accumulator using `Math.addExact`.
 
-### 13.2. averagingDouble không đồng nghĩa phép tính tiền chính xác
+### 13.2. averagingDouble Does Not Mean Exact Monetary Arithmetic
 
 ~~~java
 double average = java.util.List.of(2.0, 3.0, 4.0)
@@ -762,7 +762,7 @@ double average = java.util.List.of(2.0, 3.0, 4.0)
 // 3.0
 ~~~
 
-Độ chính xác dấu phẩy động phụ thuộc thứ tự và cách tích lũy; với tiền tệ nên giữ `BigDecimal sum` và `count`, chia bằng `MathContext` hoặc scale/rounding rõ ràng.
+Floating-point precision depends on order and accumulation strategy; for currency, retain `BigDecimal sum` and `count`, and divide with an explicit `MathContext` or scale/rounding rule.
 
 ### 13.3. summarizingInt/Long/Double
 
@@ -777,11 +777,11 @@ System.out.println(stats.getMin());   // 3
 System.out.println(stats.getMax());   // 11
 ~~~
 
-Các `*SummaryStatistics` rất phù hợp cho độ đo số học trong miền dữ liệu cho phép, nhưng không có semantics về currency, grouping theo eventID hoặc dedup business; cần chọn model phù hợp.
+The `*SummaryStatistics` classes are great for numeric metrics within valid ranges, but have no semantics for currency, grouping by eventID, or business deduplication; choose an appropriate model.
 
-### 13.4. teeing: tính hai kết quả trong một lần collect
+### 13.4. teeing: Computing Two Results in One collect Pass
 
-Java 12+ hỗ trợ `Collectors.teeing(downstream1,downstream2,merger)`:
+Java 12+ supports `Collectors.teeing(downstream1,downstream2,merger)`:
 
 ~~~java
 record MinMax(int min, int max) {}
@@ -798,49 +798,49 @@ var range = java.util.List.of(3, 7, 9, 11).stream()
 System.out.println(range); // MinMax[min=3, max=11]
 ~~~
 
-Nếu input rỗng, `orElseThrow` ném exception; đây là **chính sách rõ ràng**. Nếu domain cho phép tập rỗng, hãy trả Optional hoặc một type chứa trạng thái EMPTY.
+If the input is empty, `orElseThrow` throws an exception; this is an **explicit policy**. If the domain allows empty sets, return an `Optional` or a type carrying an `EMPTY` state.
 
-### 13.5. Không lấy trung bình của trung bình khi gộp partitions
+### 13.5. Do Not Average Averages When Merging Partitions
 
-Giả sử partition A có 1 record với amount=100, partition B có 9 records amount=10:
+Suppose partition A has 1 record with `amount=100`, and partition B has 9 records with `amount=10`:
 
 ~~~text
 Avg(A) = 100
 Avg(B) = 10
-(Avg(A)+Avg(B))/2 = 55    (SAI)
+(Avg(A)+Avg(B))/2 = 55    (WRONG)
 
 Combined sum = 100 + 9*10 = 190
 Combined count = 1 + 9 = 10
-Avg(global) = 190 / 10 = 19  (ĐÚNG)
+Avg(global) = 190 / 10 = 19  (RIGHT)
 ~~~
 
-Cần gộp `(sum,count)` rồi chia; `Map<Key,AverageOnly>` không đủ để merge đúng khi kích thước partitions khác nhau.
+You must merge `(sum,count)` and divide afterward; `Map<Key,AverageOnly>` is insufficient to merge properly when partition sizes differ.
 
-## 14. Java 17 hoàn chỉnh: từ nguồn nhiều occurrence tới kết quả nhóm chính xác
+## 14. Complete Java 17 Example: From Multi-Occurrence Source to Accurate Grouped Results
 
-Ví dụ dưới đây dùng sáu occurrences có một lần phát lại trùng của `e2`. Mục tiêu:
+The example below uses six occurrences including one exact replay of `e2`. Objectives:
 
-1. Giữ nguyên các occurrence để kiểm tra input.
-2. Loại replay **cùng nội dung** bằng `Collectors.toMap` có merge policy.
-3. **Báo conflict** nếu cùng eventId nhưng payload khác.
-4. Nhóm các event duy nhất theo `(customerId,currency)`.
-5. Thu `(count,sum)` mà **không tạo `List<Payment>` cho mỗi nhóm**.
-6. Đối soát tổng USD/EUR riêng biệt và khẳng định các bất biến.
+1. Retain occurrences to inspect the input.
+2. Eliminate replays with **identical content** using `Collectors.toMap` with a merge policy.
+3. **Report a conflict** if the same `eventId` has a different payload.
+4. Group unique events by `(customerId,currency)`.
+5. Gather `(count,sum)` **without creating a `List<Payment>` per group**.
+6. Reconcile USD/EUR totals separately and assert invariants.
 
-### 14.1. Dữ liệu đầu vào
+### 14.1. Input Data
 
-| Occurrence | eventId | customerId | currency | amount | Ghi chú |
+| Occurrence | eventId | customerId | currency | amount | Notes |
 | --- | --- | --- | --- | ---: | --- |
-| 1 | e1 | A | USD | 10.00 | Hợp lệ |
-| 2 | e2 | B | USD | 5.00 | Hợp lệ |
-| 3 | e3 | A | USD | 7.50 | Hợp lệ |
-| 4 | e2 | B | USD | 5.00 | Replay chính xác |
-| 5 | e4 | A | EUR | 3.00 | Hợp lệ |
-| 6 | e5 | C | USD | 2.50 | Hợp lệ |
+| 1 | e1 | A | USD | 10.00 | Valid |
+| 2 | e2 | B | USD | 5.00 | Valid |
+| 3 | e3 | A | USD | 7.50 | Valid |
+| 4 | e2 | B | USD | 5.00 | Exact replay |
+| 5 | e4 | A | EUR | 3.00 | Valid |
+| 6 | e5 | C | USD | 2.50 | Valid |
 
-Sau dedup: **5 logical events**, **4 nhóm**, tổng USD = **25.00**, EUR = **3.00**.
+After dedup: **5 logical events**, **4 groups**, USD total = **25.00**, EUR = **3.00**.
 
-### 14.2. Mã nguồn độc lập
+### 14.2. Standalone Source Code
 
 ~~~java
 import java.math.BigDecimal;
@@ -908,7 +908,7 @@ public class CollectorsPipelineExample {
             summaryCollector() {
 
         return Collector.of(
-            Stats::new,        // supplier: một Stats mới.
+            Stats::new,        // supplier: a new Stats instance.
             Stats::add,        // accumulator.
             Stats::merge,      // combiner.
             Stats::finish      // finisher.
@@ -1014,7 +1014,7 @@ public class CollectorsPipelineExample {
         System.out.println(eur); // 3.00
         System.out.println(customersByCurrency);
         // USD -> [A, B, C], EUR -> [A]
-        // Thứ tự in của Map bên ngoài không được cam kết.
+        // Iteration order of the outer Map is not guaranteed.
 
         if (uniqueCount != 5
                 || groupedCount != uniqueCount
@@ -1030,24 +1030,24 @@ public class CollectorsPipelineExample {
 }
 ~~~
 
-### 14.3. Giải thích sự phối hợp các collector
+### 14.3. How the Collectors Work Together
 
-- `toMap` dựng `Map<eventId,Payment>` từ các occurrences. Merge function so **toàn bộ Payment**, giữ một bản sao chính xác và từ chối payload conflict.
-- `LinkedHashMap::new` xác định kiểu Map kết quả phục vụ duyệt theo insertion order của những eventIDs lần đầu xuất hiện trong nguồn có encounter order.
-- `groupingBy` gom theo `GroupKey` với đúng hai thành phần customer/currency.
-- `summaryCollector` chỉ giữ `Stats(count,sum)` cho mỗi nhóm, không giữ raw rows trong `Map<Key,List<Payment>>`.
-- `Stats::merge` cộng hai partial stats khi engine kết hợp kết quả, nên cả sequential/parallel grouping đều có đường gộp theo nhóm.
-- `Stats::finish` trả một `record Summary`, ngăn caller sửa ngầm `Stats` đã tích lũy.
-- `mapping` + `toCollection(LinkedHashSet::new)` trả tập customer IDs duy nhất cho từng currency.
-- `reduce` ở `sumCurrency` chỉ cộng các tổng của cùng currency, sau khi nhóm đã được tạo.
+- `toMap` builds `Map<eventId,Payment>` from the occurrences. The merge function compares the **entire Payment**, keeping one exact copy and rejecting payload conflicts.
+- `LinkedHashMap::new` specifies the result Map type to iterate in insertion order of first-seen `eventId`s on an ordered source.
+- `groupingBy` groups by `GroupKey` with exactly two components: customer and currency.
+- `summaryCollector` retains only `Stats(count,sum)` per group, avoiding raw rows in a `Map<Key,List<Payment>>`.
+- `Stats::merge` adds two partial stats when the engine combines results, giving both sequential and parallel grouping a per-group merge path.
+- `Stats::finish` returns a `record Summary`, preventing callers from silently mutating accumulated `Stats`.
+- `mapping` + `toCollection(LinkedHashSet::new)` returns the set of distinct customer IDs per currency.
+- `reduce` in `sumCurrency` sums totals of the same currency only, after groups have been formed.
 
-### 14.4. Phạm vi bảo đảm
+### 14.4. Scope of Guarantees
 
-Đây là mô hình **trong một JVM, trên một danh sách nhỏ và hữu hạn**. Nó không tự bảo đảm dedup bền vững qua restart, unique event IDs giữa nhiều source systems, source checkpoint, exactly-once DB effect, watermark, TTL hoặc xử lý hàng triệu distinct groups. Trong production, nên namespace event key theo `(sourceSystem,eventId)`, validate canonical payload, lưu dedup/idempotency state theo replay horizon và chọn output commit protocol.
+This is a model **within one JVM over a small, finite list**. It does not automatically guarantee durable dedup across restarts, unique event IDs across multiple source systems, source checkpoints, exactly-once DB effects, watermarks, TTL, or handling millions of distinct groups. In production, namespace event keys by `(sourceSystem,eventId)`, validate canonical payloads, store dedup/idempotency state over the replay horizon, and choose an output commit protocol.
 
-### 14.5. Một số kết quả cần đối chiếu
+### 14.5. Reconciliation Numbers
 
-Sau dedup:
+After dedup:
 
 | GroupKey | count | sum |
 | --- | ---: | ---: |
@@ -1056,19 +1056,19 @@ Sau dedup:
 | A / EUR | 1 | 3.00 |
 | C / USD | 1 | 2.50 |
 
-Tổng counts = `2+1+1+1=5`. Tổng USD = `17.50+5.00+2.50=25.00`. EUR không được cộng vào USD. Cùng event e2 chỉ xuất hiện **một lần** trong dữ liệu logical sau dedup.
+Total counts = `2+1+1+1=5`. Total USD = `17.50+5.00+2.50=25.00`. EUR is not added into USD. Event `e2` appears **only once** in the logical post-dedup dataset.
 
-### 14.6. Nếu nguồn không còn ordered?
+### 14.6. What If the Source Is No Longer Ordered?
 
-Trong ví dụ `LinkedHashMap` được chọn để có insertion order cục bộ, nhưng khi source là parallel/unordered/distributed, thứ tự xuất hiện lần đầu có thể không còn ngữ nghĩa nghiệp vụ toàn cục. Đối với report cần thứ tự, phải sort theo key/time có tie-breaker rõ tại publication layer.
+In the example, `LinkedHashMap` was chosen for local insertion order, but when the source is parallel, unordered, or distributed, first-appearance order may lose global business meaning. For reports requiring deterministic ordering, sort by key/time with an explicit tie-breaker at the publication layer.
 
-## 15. Custom Collector: từ bộ tích lũy đến kết quả bất biến
+## 15. Custom Collector: From Accumulator to Immutable Result
 
-Một custom Collector có ích khi nghiệp vụ cần nhiều thống kê trong **một lần duyệt** nhưng không có collector sẵn diễn đạt gọn hoặc cần kiểm soát overflow/rounding.
+A custom Collector is helpful when business logic needs multiple statistics in a **single pass** that built-in collectors cannot express concisely, or when overflow/rounding control is required.
 
-### 15.1. Phân biệt accumulation type và result type
+### 15.1. Separating Accumulation Type and Result Type
 
-Trong ví dụ mục 14:
+In Section 14's example:
 
 ~~~text
 T = Payment
@@ -1076,9 +1076,9 @@ A = Stats {long count; BigDecimal sum;}
 R = Summary(count, sum)
 ~~~
 
-`Stats` là private implementation detail, được tạo bằng `supplier` và mutate trong quá trình `accumulator`. Caller chỉ nhìn thấy `Summary` sau `finisher`. Việc tách loại này tránh để downstream vô ý sửa collector state sau khi collect.
+`Stats` is a private implementation detail, created by `supplier` and mutated during `accumulator`. Callers see only `Summary` after `finisher`. This type separation prevents downstream code from accidentally mutating collector state after collection.
 
-### 15.2. Vì sao Stats::merge trả về this?
+### 15.2. Why Does Stats::merge Return `this`?
 
 ~~~java
 Stats merge(Stats other) {
@@ -1088,16 +1088,16 @@ Stats merge(Stats other) {
 }
 ~~~
 
-Một combiner cho `Collector.of` có kiểu `BinaryOperator<Stats>`: nhận hai containers và trả container đại diện cho kết quả gộp. Nó **có thể mutate left** và trả left theo contract, miễn các partials được coi là độc lập và không dùng lại trái quy tắc. Với parallel collect, từng container được tạo bởi supplier độc lập trong chiến lược giảm mutable bình thường.
+A combiner for `Collector.of` has type `BinaryOperator<Stats>`: it accepts two containers and returns a container representing the merged result. It **may mutate left** and return left per contract, provided partials are independent and not improperly reused. Under parallel collect, each container is created by an independent supplier in normal mutable reduction.
 
-### 15.3. Khi không nên tự viết custom Collector
+### 15.3. When Not to Write a Custom Collector
 
-Nếu yêu cầu là `toList`, `toSet`, `groupingBy(...,counting())` hoặc `mapping(...,toSet())`, dùng API sẵn dễ kiểm toán hơn. Custom Collector cần chứng minh identity/associativity, xử lý rỗng, concurrency và overflow; một collector “có vẻ chạy” trên List 5 phần tử chưa chắc đúng với parallel stream.
+If the requirement is `toList`, `toSet`, `groupingBy(...,counting())`, or `mapping(...,toSet())`, built-in APIs are easier to audit. A custom Collector must prove identity/associativity, empty handling, concurrency, and overflow behavior; a collector that "seems to work" on a 5-element List is not necessarily correct on parallel streams.
 
-### 15.4. Không làm side effects trong accumulator
+### 15.4. Do Not Perform Side Effects Inside the Accumulator
 
 ~~~java
-// SAI về semantics nếu source có replay hoặc parallel:
+// SEMANTICALLY WRONG if the source has replays or runs in parallel:
 Collector<Payment, ?, ?> unsafe = Collector.of(
     java.util.ArrayList::new,
     (list, p) -> {
@@ -1110,63 +1110,63 @@ Collector<Payment, ?, ?> unsafe = Collector.of(
     });
 ~~~
 
-Đây là đoạn anti-pattern, trong đó `paymentGateway` là dependency giả định và types được lược giản. Không phụ thuộc các callbacks của collector được gọi “đúng một lần về business” để tạo side effect; external commit cần stage riêng có idempotency và recovery.
+This is an anti-pattern snippet where `paymentGateway` is an assumed dependency and types are simplified. Do not rely on collector callbacks being invoked "exactly once in business terms" to trigger side effects; external commits belong in a separate stage with idempotency and recovery.
 
-### 15.5. Không dùng một object chung trong supplier
+### 15.5. Do Not Reuse a Shared Object in the Supplier
 
-Nếu supplier trả cùng một `Stats` mutable singleton cho tất cả partials, parallel workers có thể cùng cập nhật object ấy, gây data races và lỗi cộng trùng khi combiner merge nó với chính nó. Supplier nên trả `new Stats()` mỗi lần.
+If the supplier returns the same mutable `Stats` singleton for all partials, parallel workers can concurrently update that object, causing data races and double counting when the combiner merges it with itself. The supplier must return `new Stats()` each time.
 
-### 15.6. Thử collector với nhiều cách chia nguồn
+### 15.6. Testing a Collector Across Different Source Splits
 
-Một test collector đáng tin nên đối chiếu:
+A reliable collector test suite should compare:
 
-1. Kết quả sequential trên dữ liệu nguyên.
-2. Kết quả parallel trên cùng input có thứ tự.
-3. Kết quả tự chia input thành phần A/B rồi gộp partials.
-4. Đổi thứ tự partial-combination tree khi phép toán được kỳ vọng không phụ thuộc thứ tự.
-5. Đầu vào rỗng, singleton, duplicate keys, các số rất lớn và payload conflict.
+1. Sequential execution on the full dataset.
+2. Parallel execution on the same ordered input.
+3. Manually splitting the input into parts A/B and merging partials.
+4. Varying the partial-combination tree when the operation is expected to be order-independent.
+5. Empty inputs, singletons, duplicate keys, very large numbers, and payload conflicts.
 
-Với BigDecimal cộng tiền chính xác cùng currency và scale policy ổn định, kết quả sum phải nhất quán; với double phép cộng không có tính kết hợp tuyệt đối, test dùng error tolerances/bounds thay vì đòi luôn cùng bit.
+With exact `BigDecimal` monetary addition under the same currency and a stable scale policy, sums must match; with `double`, addition is not strictly associative, so tests should use error tolerances/bounds rather than expecting bit-identical results.
 
-## 16. Collector.Characteristics: lời hứa cho bộ thu thập
+## 16. Collector.Characteristics: Promises to the Execution Engine
 
-Một Collector có thể khai báo các characteristics sau:
+A Collector may declare the following characteristics:
 
-| Characteristic | Nghĩa | Khi nào phù hợp? |
+| Characteristic | Meaning | When Appropriate |
 | --- | --- | --- |
-| `CONCURRENT` | Accumulator có thể được gọi đồng thời trên **cùng result container** theo contract | Container và update operation thread-safe |
-| `UNORDERED` | Kết quả không phụ thuộc encounter order | Sum/count/set membership khi business order không quan trọng |
-| `IDENTITY_FINISH` | Finisher là đồng nhất; A có thể dùng trực tiếp như R theo contract | Collector tích lũy xong trả container chính nó |
+| `CONCURRENT` | Accumulator may be called concurrently on **the same result container** per contract | Container and update operations are thread-safe |
+| `UNORDERED` | Result does not depend on encounter order | Sum/count/set membership when business order does not matter |
+| `IDENTITY_FINISH` | Finisher is the identity function; A can be used directly as R per contract | Collector accumulates and returns the container itself |
 
-### 16.1. CONCURRENT không chỉ vì dùng parallelStream
+### 16.1. CONCURRENT Is Not Required Just Because You Use parallelStream
 
-Custom Collector có `ArrayList` hoặc `Stats` mutable thường **không** được đánh dấu `CONCURRENT` vì updates trên cùng container không thread-safe. Java có thể dùng nhiều containers độc lập rồi combine, không cần một shared container cho mọi threads.
+A custom Collector backed by `ArrayList` or mutable `Stats` must **not** be marked `CONCURRENT` because updates to the same container are not thread-safe. Java can use multiple independent containers and combine them later without sharing a single container across threads.
 
-Một `ConcurrentHashMap` có atomic-per-key operations không tự làm **mọi cập nhật nhiều keys** thành transaction. Không đánh dấu `CONCURRENT` cho collector nếu accumulator gọi external API hoặc cần atomic update nhiều map entries.
+A `ConcurrentHashMap` with atomic per-key operations does not automatically make **multi-key updates** a transaction. Do not mark a collector `CONCURRENT` if the accumulator calls external APIs or needs atomic updates across multiple map entries.
 
-### 16.2. UNORDERED là tuyên bố business order không quan trọng
+### 16.2. UNORDERED Declares That Business Order Does Not Matter
 
-Set membership và sum/count theo key có thể bất biến theo encounter order; nhưng “giữ bản ghi đầu tiên” không phải phép không quan trọng thứ tự. Nếu đánh dấu UNORDERED sai, engine có thể tối ưu theo cách làm kết quả thay đổi. Tránh dùng arrival order làm latest-by-key khi source parallel.
+Set membership and sum/count by key can be invariant under encounter order; however, "keep the first record" is not order-insensitive. If `UNORDERED` is declared erroneously, the engine may optimize in ways that alter the result. Avoid using arrival order as latest-by-key when the source is parallel.
 
-### 16.3. IDENTITY_FINISH phải thật sự identity
+### 16.3. IDENTITY_FINISH Must Truly Be Identity
 
-Nếu `A=Stats` nhưng `R=Summary`, finisher tạo một record mới, **không được** đánh dấu `IDENTITY_FINISH`. Nếu `finisher` chỉ trả container và A/R tương thích theo contract, có thể sử dụng characteristic này. `Collector.of(supplier,accumulator,combiner)` overload không có finisher riêng thường khai báo IDENTITY_FINISH.
+If `A=Stats` and `R=Summary`, the finisher creates a new record and **must not** declare `IDENTITY_FINISH`. If `finisher` merely returns the container and A/R are compatible per contract, this characteristic may be used. The three-argument `Collector.of(supplier,accumulator,combiner)` overload without a separate finisher typically declares `IDENTITY_FINISH`.
 
-### 16.4. Collector.of thường không tự thread-safe
+### 16.4. Collector.of Is Not Automatically Thread-Safe
 
-Một lambda `(stats, p) -> stats.add(p)` dùng mutable state không phải synchronous chỉ vì đặt trong `Collector.of`. Đừng tự thêm `CONCURRENT` để “tăng tốc” khi chưa chứng minh thread-safety và tính đúng.
+A lambda `(stats, p) -> stats.add(p)` operating on mutable state is not synchronized merely by being passed to `Collector.of`. Never add `CONCURRENT` to "speed things up" without proving thread safety and correctness.
 
-### 16.5. Parallel stream không phải distributed data processing
+### 16.5. Parallel Streams Are Not Distributed Data Processing
 
-`parallelStream` chạy trong cùng JVM (thường trên một ForkJoinPool), không tự tạo Kafka partitions, distributed checkpoint, per-key state migration hoặc exactly-once sink commit. Các characteristics giúp framework chọn cách tích lũy trong JVM, **không** thay thế giao thức phân tán.
+`parallelStream` runs within a single JVM (typically on a `ForkJoinPool`) and does not provide Kafka partitions, distributed checkpoints, per-key state migration, or exactly-once sink commits. Characteristics help the framework choose how to accumulate inside the JVM; they do **not** replace distributed protocols.
 
-## 17. Parallel Collectors và quan hệ giữa thứ tự, state, concurrency
+## 17. Parallel Collectors and the Relationship Between Order, State, and Concurrency
 
-### 17.1. Parallel không mặc nhiên nhanh hơn
+### 17.1. Parallel Is Not Automatically Faster
 
-Với input nhỏ, object allocation và merge overhead có thể làm `parallelStream` chậm hơn. Với high-cardinality grouping, mỗi worker partial map có K keys, combiner phải merge nhiều maps và có thể gây memory spike.
+For small inputs, object allocation and merge overhead can make `parallelStream` slower. With high-cardinality grouping, each worker partial map has K keys, and the combiner must merge multiple maps, which can cause memory spikes.
 
-Với I/O-bound data, mở nhiều database connections không giới hạn có thể làm cạn pool hoặc tăng tail latency. Đo throughput, latency, CPU/GC, allocation rate, number of groups và size từng partial trước khi chọn parallel.
+For I/O-bound data, opening unbounded database connections can exhaust pools or increase tail latency. Measure throughput, latency, CPU/GC, allocation rate, number of groups, and partial sizes before choosing parallel execution.
 
 ### 17.2. groupingByConcurrent
 
@@ -1177,11 +1177,11 @@ var concurrent = payments.parallelStream().collect(
         java.util.stream.Collectors.counting()));
 ~~~
 
-Kết quả có kiểu `ConcurrentMap<String,Long>`. `groupingByConcurrent` là collector concurrent và unordered; nó không cam kết thứ tự encounter của values. Trong ví dụ này, downstream counting trả kết quả một counter per key, thích hợp khi không quan trọng order.
+The result has type `ConcurrentMap<String,Long>`. `groupingByConcurrent` is a concurrent and unordered collector; it does not guarantee value encounter order. In this example, downstream `counting` yields one counter per key, suitable when order does not matter.
 
-**Lưu ý:** Không suy rằng downstream collector bất kỳ cũng thread-safe chỉ vì outer collector là concurrent; implementation có thể dùng cơ chế đồng bộ cần thiết để bảo vệ downstream. Việc tự viết collector concurrent mới yêu cầu contract đúng ở mỗi update.
+**Note:** Do not assume an arbitrary downstream collector is thread-safe merely because the outer collector is concurrent; the implementation may use synchronization where needed to protect downstream operations. Writing a custom concurrent collector requires verifying contract correctness for every update.
 
-### 17.3. toConcurrentMap và null key/value
+### 17.3. toConcurrentMap and Null Keys/Values
 
 ~~~java
 var byId = payments.parallelStream().collect(
@@ -1197,66 +1197,66 @@ var byId = payments.parallelStream().collect(
         }));
 ~~~
 
-`ConcurrentHashMap` không chấp nhận null key/value; validator phải kiểm tra trước. Vì Map result không hứa encounter order, merge với các duplicate exact phù hợp nhưng **merge chọn “bản đầu tiên theo nguồn”** không phải policy an toàn khi concurrent.
+`ConcurrentHashMap` rejects null keys/values; a validator must check beforehand. Because the Map result does not guarantee encounter order, merging exact duplicates is fine, whereas **a merge selecting the "first by source"** is not a safe policy under concurrency.
 
-### 17.4. Map.merge và thread safety không cùng nghĩa global snapshot
+### 17.4. Map.merge and Thread Safety Do Not Mean a Global Snapshot
 
-`ConcurrentMap.merge` bảo vệ cập nhật một key theo contract, nhưng việc đọc `map.values()` trong khi updates đang chạy không là một atomic snapshot của toàn bộ accounts/keys. Với report cần nhất quán đa khóa, nên quiesce/snapshot hoặc dùng transaction/state store hỗ trợ phiên bản.
+`ConcurrentMap.merge` protects single-key updates per contract, but reading `map.values()` while updates are running is not an atomic snapshot across all accounts/keys. For reports requiring multi-key consistency, quiesce/snapshot or use a versioned transaction/state store.
 
-### 17.5. Combiner performance và skew
+### 17.5. Combiner Performance and Skew
 
-Nếu một customer chiếm 60% input, các partial maps vẫn có một key nóng và combiner/merge cho key đó. `parallelStream` có thể tăng throughput nếu phép tính có thể chia/merge, nhưng không tự giải quyết hot-key của worker phân tán hay fanout join nhiều-nhiều.
+If one customer accounts for 60% of the input, partial maps will still share that hot key and its combiner/merge work. `parallelStream` can improve throughput when work can be split and merged, but it does not solve hot-key bottlenecks in distributed workers or many-to-many join fanouts.
 
-### 17.6. Kỹ thuật chọn API theo order
+### 17.6. Choosing APIs by Ordering Needs
 
-- Cần giữ mọi rows theo encounter order: `toList` trên ordered Stream, có thể xét sequential.
-- Cần distinct set, không cần order: `toSet`.
-- Cần Map sorted by business key: `toMap(..., TreeMap::new)` với comparator hợp lệ, hoặc sort output.
-- Cần group count/sum không order: `groupingBy` hoặc `groupingByConcurrent` theo benchmark.
-- Cần “latest by revision”: merge theo revision/sequence và tie-breaker hợp lệ; không dùng scheduling order.
+- Need to keep all rows in encounter order: `toList` on an ordered Stream; consider sequential execution.
+- Need a distinct set without order: `toSet`.
+- Need a Map sorted by business key: `toMap(..., TreeMap::new)` with a valid comparator, or sort the output.
+- Need unordered group count/sum: `groupingBy` or `groupingByConcurrent` guided by benchmarks.
+- Need "latest by revision": merge by revision/sequence and a valid tie-breaker; never use scheduling order.
 
-## 18. Memory, cardinality và vòng đời của kết quả collect
+## 18. Memory, Cardinality, and Lifecycle of Collect Results
 
-Collector có thể giữ toàn bộ phần tử hoặc chỉ summary; nó không có cơ chế bounded state mặc định.
+A Collector may retain all elements or only summaries; it has no built-in bounded-state mechanism by default.
 
-### 18.1. Memory theo N và K
+### 18.1. Memory in Terms of N and K
 
-Gọi `N` là số occurrences đầu vào, `K` là số group keys phân biệt, `Lmax` là group lớn nhất:
+Let `N` be the number of input occurrences, `K` the number of distinct group keys, and `Lmax` the largest group:
 
-| Collector | Bộ nhớ tích lũy khái niệm | Rủi ro |
+| Collector | Conceptual Accumulated Memory | Risk |
 | --- | --- | --- |
-| `toList()` | O(N) references + row objects nếu source giữ | OOM với dữ liệu lớn |
-| `toSet()` | O(U) unique values | U gần N thì Set rất lớn |
-| `toMap(eventId,record)` | O(U) keys/records | Dedup state không giới hạn |
-| `groupingBy(key)` | O(N+K) + lists overhead | Một group khổng lồ và fanout |
-| `groupingBy(key,counting())` | O(K) summaries | K quá lớn/high-cardinality |
+| `toList()` | O(N) references + row objects if retained | OOM on large datasets |
+| `toSet()` | O(U) unique values | When U approaches N, Set becomes huge |
+| `toMap(eventId,record)` | O(U) keys/records | Unbounded dedup state |
+| `groupingBy(key)` | O(N+K) + lists overhead | Giant groups and fanout |
+| `groupingBy(key,counting())` | O(K) summaries | Excessive K / high cardinality |
 | `groupingBy(key,summaryCollector())` | O(K) summaries | State TTL/replay/heap budget |
-| `joining` | O(total output text) | Chuỗi khổng lồ, Unicode/escape |
-| `summarizingLong` | O(1) | Overflow/missing group semantics |
+| `joining` | O(total output text) | Huge strings, Unicode/escaping |
+| `summarizingLong` | O(1) | Overflow/missing-group semantics |
 
-Big-O mô tả số phần tử/state, không tính đầy đủ object headers, hash capacity, GC, bytes mỗi key và các copies do parallel merge tạo. Một `Map` với một triệu keys rất dài có thể vượt memory budget dù chỉ giữ count/sum.
+Big-O counts elements/state without fully accounting for object headers, hash table capacity, GC, per-key byte size, and copies created during parallel merges. A `Map` with one million very long keys can exceed a memory budget even when storing only count/sum.
 
-### 18.2. Materialize có chủ đích
+### 18.2. Deliberate Materialization
 
-Khi cần xuất toàn bộ records ra file, việc gọi `toList()` rồi ghi có thể lãng phí RAM. Có thể dùng source iterator/stream I/O-backed, xử lý từng record/batch, ghi **attempt-scoped staging output** và publish manifest sau validation/commit. Điều này không phủ nhận giá trị collect cho in-memory batch; nó xác định **giới hạn sử dụng**.
+When exporting all records to a file, calling `toList()` and then writing wastes RAM. You can use an I/O-backed source iterator/stream, process per record/batch, write **attempt-scoped staging output**, and publish a manifest after validation/commit. This does not negate the value of `collect` for in-memory batches; it defines its **operating boundary**.
 
-### 18.3. Group keys phải được canonical hóa
+### 18.3. Group Keys Must Be Canonicalized
 
-Hai khóa `" A "` và `"A"` có thể cần gộp hoặc phân biệt theo domain. Nếu dùng `GroupKey(customerId,currency)` mà không normalize, cùng khách hàng có thể xuất hiện nhiều groups. Nếu dùng null customer ID cho một nhóm duy nhất, có thể gây hot key hoặc sai policy. Xác định Unicode/case/null/tenant namespace trước collector.
+Keys like `" A "` and `"A"` may need to be merged or distinguished depending on the domain. Using `GroupKey(customerId,currency)` without normalization can split the same customer across multiple groups. Turning null customer IDs into a single group can create a hot key or violate policy. Define Unicode/case/null/tenant namespacing before the collector.
 
-### 18.4. Collector không hỗ trợ incremental unbounded result tự động
+### 18.4. Collectors Do Not Automatically Support Unbounded Incremental Results
 
-Một streaming source không có EOF có thể không bao giờ kết thúc terminal `collect`. Thay vì cố gom Stream vô hạn vào một Map mãi mãi, dùng **bounded windows**, keyed state store có TTL, checkpoint, backpressure và snapshot/incremental sink.
+A streaming source with no EOF may never finish a terminal `collect`. Instead of trying to collect an unbounded Stream into a Map forever, use **bounded windows**, a keyed state store with TTL, checkpoints, backpressure, and a snapshot/incremental sink.
 
-### 18.5. Clear Map chưa đồng nghĩa đã xử lý xong
+### 18.5. Clearing a Map Does Not Mean Processing Is Complete
 
-Một task có thể `collector.clear()` để tiết kiệm RAM, nhưng nếu output chưa durable commit, xóa state có thể làm mất kết quả khi crash. Cần phân biệt **flush**, **sink commit**, **checkpoint** và **state cleanup**. Khi worker bị hủy, không xóa output đã publish hoặc checkpoint state còn cần restore.
+A task might call `collector.clear()` to save RAM, but if the output has not been durably committed, clearing state can lose results on crash. Distinguish **flush**, **sink commit**, **checkpoint**, and **state cleanup**. When a worker is cancelled, do not delete published outputs or checkpoint state needed for recovery.
 
-## 19. Batch, streaming và xử lý tăng dần: giới hạn của collect
+## 19. Batch, Streaming, and Incremental Processing: Limits of collect
 
-`collect` phù hợp để gom **tập hữu hạn** hoặc micro-batch đã giới hạn. Khi nguồn vô hạn, kết quả cần tồn tại qua các attempts hoặc CDC thay đổi bản ghi cũ, phải bổ sung state/progress/commit protocol bên ngoài Stream API.
+`collect` is well-suited for gathering **finite datasets** or bounded micro-batches. When the source is unbounded, results must survive across attempts, or CDC modifies past records, you must add state, progress tracking, and commit protocols outside the Stream API.
 
-### 19.1. Batch hữu hạn trên Collections
+### 19.1. Finite Batch on Collections
 
 ~~~text
 List<Payment> snapshot
@@ -1266,9 +1266,9 @@ List<Payment> snapshot
   -> publish report version
 ~~~
 
-Ưu điểm: dễ đọc và kiểm thử. Nhược điểm: toàn bộ nguồn đã ở RAM; K nhóm có thể rất lớn, và collect xong không tự là durable output commit.
+Pros: easy to read and test. Cons: the entire source is already in RAM; K groups can be very large, and completing `collect` does not equal durable output commit.
 
-### 19.2. Mỗi micro-batch chỉ tạo partial result
+### 19.2. Each Micro-Batch Produces Only a Partial Result
 
 ~~~text
 batch-1 -> Map<GroupKey,Summary> partial-1
@@ -1276,37 +1276,37 @@ batch-2 -> Map<GroupKey,Summary> partial-2
 batch-3 -> Map<GroupKey,Summary> partial-3
 ~~~
 
-Muốn global summary phải **merge theo GroupKey** chứ không `Map.putAll` ghi đè. Nếu partial-1 bị publish hai lần do retry, merge hai lần gây double count. Cần logical partial ID, retry/dedup và snapshot version, không chỉ combiner thuần.
+Obtaining a global summary requires **merging by GroupKey** rather than overwriting with `Map.putAll`. If `partial-1` is published twice due to a retry, merging it twice causes double counting. You need logical partial IDs, retry/dedup handling, and snapshot versioning—not just a pure combiner.
 
 ### 19.3. CDC INSERT/UPDATE/DELETE
 
-- **INSERT:** thêm contribution.
-- **UPDATE:** rút `before` khỏi group/window cũ, thêm `after` vào group/window mới.
-- **DELETE:** rút contribution đã tồn tại.
-- **Replay:** cùng change ID/version không được áp dụng hai lần.
-- **Out-of-order:** chọn theo source revision/log position có thẩm quyền.
+- **INSERT:** add contribution.
+- **UPDATE:** retract `before` from the old group/window, add `after` to the new group/window.
+- **DELETE:** retract the existing contribution.
+- **Replay:** the same change ID/version must not be applied twice.
+- **Out-of-order:** resolve by authoritative source revision/log position.
 
-`groupingBy` gom occurrences đã thấy, không tự biết retract delta cho CDC hoặc tạo correction khi bản ghi đổi group.
+`groupingBy` collects observed occurrences; it does not automatically retract deltas for CDC or emit corrections when a record switches groups.
 
-### 19.4. Cửa sổ event time và bản sửa đến muộn
+### 19.4. Event-Time Windows and Late Updates
 
 ~~~text
 Window [10:00,10:05), A/USD
  v1 = {count=1, sum=10.00}
 
-Late e2 amount=5.00, eventTime thuộc window
+Late e2 amount=5.00, eventTime falls inside the window
  v2 = {count=2, sum=15.00}
 ~~~
 
-Nếu output mang snapshot semantics, consumer **thay v1 bằng v2**, không cộng 10+15. Nếu output mang delta semantics, cần correctionId/retraction. `collect` không tự có watermark, allowed lateness, TTL hoặc revision/manifest.
+If the output has snapshot semantics, consumers **replace v1 with v2** rather than adding 10+15. If the output has delta semantics, a correctionId/retraction is required. `collect` has no built-in watermarks, allowed lateness, TTL, or revision/manifest handling.
 
-### 19.5. Dedup state và replay
+### 19.5. Dedup State and Replay
 
-Một `Set<EventId>`/`Map<EventId,Payload>` có thể lớn dần mãi và mất khi JVM crash. External DB effect có thể đã commit trước checkpoint, nên khi replay sẽ cần **durable idempotency ledger** hoặc checkpointed state với retention đủ dài. Chỉ dùng Set trong RAM không chứng minh exactly-once.
+An in-memory `Set<EventId>`/`Map<EventId,Payload>` can grow unboundedly and vanish when the JVM crashes. External DB effects may commit before a checkpoint, so replay requires a **durable idempotency ledger** or checkpointed state with sufficient retention. A RAM Set alone never proves exactly-once semantics.
 
-### 19.6. Đóng I/O-backed Stream sau collect
+### 19.6. Closing I/O-Backed Streams After collect
 
-`Files.lines`, `Files.walk` và custom Iterator có file/socket/JDBC resource cần close. `collect` **không tự đóng Stream**.
+`Files.lines`, `Files.walk`, and custom Iterators holding file/socket/JDBC resources require closing. `collect` **does not automatically close the Stream**.
 
 ~~~java
 try (java.util.stream.Stream<String> lines =
@@ -1320,19 +1320,19 @@ try (java.util.stream.Stream<String> lines =
 }
 ~~~
 
-`path` và `consumeCounts` thuộc ứng dụng; try-with-resources đóng Stream kể cả khi collect ném exception. Nếu Stream được tạo từ resource-owning iterator, cần `onClose` nối upstream.
+`path` and `consumeCounts` belong to the application; try-with-resources closes the Stream even if `collect` throws an exception. If a Stream is backed by a resource-owning iterator, attach an `onClose` handler to close upstream resources.
 
-### 19.7. Bounded buffers và backpressure
+### 19.7. Bounded Buffers and Backpressure
 
-Nếu nguồn nhận 8.000 events/s, sink xử lý 3.000/s, queue sẽ tăng nếu không có điều tiết. `collect` không tự tạo demand/backpressure. Dùng bounded micro-batches, source pause, inflight limits và checkpoint theo **contiguous safe commit frontier**, không phải số rows đã đưa vào RAM.
+If a source produces 8,000 events/s while the sink processes 3,000/s, queues will grow without throttling. `collect` does not provide demand/backpressure. Use bounded micro-batches, source pausing, inflight limits, and checkpoint along the **contiguous safe commit frontier** rather than counting rows buffered in RAM.
 
-### 19.8. Kết quả gom không tự bền vững
+### 19.8. Collected Results Are Not Automatically Durable
 
-Nếu collect tạo Map đúng nhưng worker chết trước output commit, Map mất. Nếu report đã publish nhưng source offset chưa commit, replay có thể ghi lại report; cần idempotent versioned publication, không chỉ collect thành công.
+If `collect` builds a valid Map but the worker dies before output commit, the Map is lost. If the report is published before the source offset commits, replay may rewrite the report; use idempotent versioned publication rather than relying solely on `collect` succeeding.
 
-## 20. Thu thập kết quả trong hệ phân tán
+## 20. Collecting Results in Distributed Systems
 
-### 20.1. Partial collector của một JVM chưa phải toàn cụm
+### 20.1. One JVM's Partial Collector Is Not Cluster-Wide
 
 ~~~text
 Worker A: Map<GroupKey,Summary> partial-A
@@ -1349,25 +1349,25 @@ final Map<GroupKey,Summary>
 durable sink commit / report publication
 ~~~
 
-Java `Collector.combiner` là contract gộp partials **trong một Java Stream**. Nhiều JVM đòi network exchange, key ownership, fault recovery, checkpoint/fencing và output idempotency.
+Java's `Collector.combiner` is a contract for merging partials **within a single Java Stream**. Multiple JVMs require network exchange, key ownership, fault recovery, checkpoint/fencing, and output idempotency.
 
-### 20.2. Những phép merge không tương đương
+### 20.2. Merge Operations That Are Not Equivalent
 
-| Phép | Merge đúng | Lỗi phổ biến |
+| Operation | Proper Merge | Common Pitfall |
 | --- | --- | --- |
-| Sum/count | Cộng cùng group và kiểm soát overflow | Double count partial retry |
-| Min/max | Comparator có total order | Thiếu tie-breaker |
-| Average | Gộp (sum,count), chia sau | Average-of-averages |
-| Latest-by-key | Source revision/sequence | Arrival order của workers |
-| Distinct count chính xác | Hợp ID sets/dedup exact | Cộng local distinct counts |
-| Median/percentile | Data đầy đủ hoặc sketch có bounds | Median của medians |
-| Top-K | Candidate merge có chứng minh pruning | Bỏ mất global winner |
+| Sum/count | Add within the same group with overflow checks | Double-counting retried partials |
+| Min/max | Comparator with total order | Missing tie-breaker |
+| Average | Merge `(sum,count)`, divide afterward | Average-of-averages |
+| Latest-by-key | Source revision/sequence | Worker arrival order |
+| Exact distinct count | Union ID sets / exact dedup | Summing local distinct counts |
+| Median/percentile | Full data or bounded-error sketches | Median of medians |
+| Top-K | Candidate merge with proven pruning | Dropping the global winner |
 
-### 20.3. Co-partition theo khóa nghiệp vụ
+### 20.3. Co-Partitioning by Business Key
 
-Muốn sum per customer/currency, contributions cùng `GroupKey` phải được merge đúng. Hash collision chỉ khiến hai keys khác nhau vào cùng worker, không khiến chúng bằng nhau trong Map. Đổi số partitions có thể chuyển owner của key; state handoff/restore phải đi kèm serializer/plan version.
+To sum per customer/currency, contributions sharing the same `GroupKey` must be merged accurately. A hash collision only routes two distinct keys to the same worker; it does not make them equal in the Map. Changing the partition count can shift key ownership; state handoff/restore must carry serializer/plan versions.
 
-### 20.4. Một partial bị replay gây sai dù combiner đúng
+### 20.4. A Replayed Partial Corrupts Results Even When the Combiner Is Correct
 
 ~~~text
 partial A = {A/USD count=2, sum=17.50}
@@ -1379,129 +1379,129 @@ replay partial A and naive add:
 wrong total = {count=5,sum=37.50}
 ~~~
 
-`Map.merge` không nhận ra cùng logical partial đã được áp dụng. Cần deterministic partial identity, checkpoint/sink commit protocol, owner fencing và dedup bền vững.
+`Map.merge` does not know that the same logical partial was already applied. You need deterministic partial identity, a checkpoint/sink commit protocol, owner fencing, and durable deduplication.
 
-### 20.5. Local sort không tạo global sorted report
+### 20.5. Local Sorting Does Not Yield a Globally Sorted Report
 
-`TreeMap` ở mỗi worker chỉ sorted **cục bộ**. Nối outputs theo thời điểm xong không tạo global order; cần range partition/merge sort có comparator và tie-breaker rõ.
+A `TreeMap` on each worker is sorted **locally**. Concatenating outputs in completion order does not yield global order; you need range partitioning or merge sort with an explicit comparator and tie-breaker.
 
-### 20.6. Exactly-once state không bao phủ external side effects
+### 20.6. Exactly-Once State Does Not Cover External Side Effects
 
-Checkpoint operator state nhất quán không tự khiến email/payment API đúng một lần. Effect commit trước checkpoint rồi replay có thể lặp; checkpoint trước effect có thể làm mất effect. Cần transaction/idempotency/outbox phù hợp với sink.
+Consistent operator-state checkpoints do not automatically make emails or payment APIs execute once. Effects committed before a checkpoint can repeat on replay; checkpointing before an effect can lose it. Use transactions, idempotency, or an outbox matched to the sink.
 
-### 20.7. Schema/partition plan evolution
+### 20.7. Schema and Partition Plan Evolution
 
-Nếu đổi `GroupKey`, normalization hoặc partition plan giữa deployments, checkpoint cũ có thể không còn tra đúng. Version hóa schema, serializer và key routing; migrate/reconcile có kiểm soát trước khi áp dụng.
+If `GroupKey`, normalization, or the partition plan changes between deployments, old checkpoints may no longer match lookups. Version schemas, serializers, and key routing; migrate and reconcile carefully before rollout.
 
-### 20.8. Khi nào không nên dùng collect để tạo global result?
+### 20.8. When Should You Not Use collect for Global Results?
 
-Khi nguồn vô hạn, N/K vượt RAM, join/shuffle phức tạp, có corrections từ CDC, hoặc output cần durable distributed transactions, hãy dùng state store/stream engine/database/external aggregation tương ứng. `Collectors` vẫn rất hữu ích để thực hiện **local bounded partial aggregation** trong các hệ thống đó.
+When the source is unbounded, N/K exceeds RAM, joins/shuffles are complex, CDC corrections occur, or output requires durable distributed transactions, use an appropriate state store, stream engine, database, or external aggregator. `Collectors` remains very useful for **local bounded partial aggregation** inside those systems.
 
-## 21. Ma trận kiểm thử collect, Collector và kết quả gom
+## 21. Test Matrix for collect, Collector, and Collected Results
 
-Ma trận sau tách **đúng phép tính**, **đúng collector contract**, **đúng thứ tự và đồng thời**, **giới hạn tài nguyên** và **phục hồi sau lỗi**. Một test chạy được trên List 10 phần tử không chứng minh custom collector an toàn với parallel/replay hoặc sink ngoài hệ.
+The matrix below separates **arithmetic correctness**, **collector contract compliance**, **ordering and concurrency**, **resource limits**, and **fault recovery**. A test passing on a 10-element List does not prove a custom collector is safe under parallelism, replay, or external sinks.
 
-| Test | Tình huống | Kết quả kỳ vọng |
+| Test | Scenario | Expected Result |
 | --- | --- | --- |
-| T01 | Khai báo `filter/map` chưa có terminal | Pipeline không bị tiêu thụ chỉ do khai báo |
-| T02 | `collect` được gọi | Tiêu thụ Stream và trả kết quả |
-| T03 | Gọi terminal op lần hai trên cùng Stream | Từ chối reuse |
-| T04 | `collect(toList)` với duplicate occurrences | Giữ mọi occurrences |
-| T05 | `toSet` với duplicate | Distinct theo equality, không dựa vào iteration order |
-| T06 | `toCollection(LinkedHashSet::new)` | Encounter order được bảo toàn trên nguồn ordered |
-| T07 | `toCollection(TreeSet::new)` | Sorted distinct theo comparator |
-| T08 | Comparator TreeSet chỉ theo eventTime | Phát hiện hai events khác ID bị coi trùng |
-| T09 | `Stream.toList` rồi `add` | UnsupportedOperationException |
-| T10 | `Collectors.toList` | Không mặc định cụ thể kiểu/mutability |
-| T11 | `toCollection(ArrayList::new)` | Mutable ArrayList đúng contract |
-| T12 | `Collectors.toUnmodifiableList` gặp null | Null bị từ chối |
-| T13 | `Stream.toList` chứa null | Có thể giữ null theo contract |
-| T14 | `Collectors.joining` có prefix/delimiter/suffix | Chuỗi kết quả đúng |
-| T15 | `toCollection(ArrayDeque::new)` | Container cụ thể được tạo |
-| T16 | `toMap` unique keys | Mỗi key đúng một value |
-| T17 | `toMap` duplicate key không merge | IllegalStateException |
-| T18 | `toMap` duplicate key có sum merge | Giá trị được cộng đúng |
-| T19 | Same eventId, same payload | Dedup policy giữ một logical event |
-| T20 | Same eventId, amount khác | Conflict, không bỏ âm thầm |
-| T21 | Hai source systems dùng cùng ID | Scoped identity không loại nhầm |
-| T22 | Merge right-only để chọn latest | Test phát hiện phụ thuộc encounter order |
-| T23 | Revisions 2,1,3 đến sai thứ tự | Chọn revision 3 |
-| T24 | Cùng revision nhưng nội dung khác | Policy conflict/tie-breaker rõ |
-| T25 | `LinkedHashMap::new` trong toMap | Iteration theo insertion order |
-| T26 | Null classifier key trong groupingBy | Reject/quarantine theo contract |
-| T27 | Mutable key thay `hashCode` sau insert | Test phát hiện lookup sai |
-| T28 | Composite record GroupKey | Không nhầm customer/currency |
-| T29 | `groupingBy(key)` | Values chứa mọi occurrences |
-| T30 | `groupingBy(key,counting())` | Mỗi key có counter |
-| T31 | Nested groupingBy | Hai cấp groups đúng |
-| T32 | groupingBy custom summaryCollector | Không giữ raw lists không cần thiết |
-| T33 | `partitioningBy` với mọi item true | Key false vẫn có kết quả rỗng/zero downstream |
-| T34 | `partitioningBy(predicate,counting())` | Đếm true và false đúng |
-| T35 | Ba trạng thái business | Dùng enum classifier thay vì boolean sai nghĩa |
-| T36 | downstream `mapping` customer IDs | Set theo currency đúng |
-| T37 | downstream `filtering` với group không có paid | Giữ group với count 0 |
-| T38 | upstream `filter` trước groupingBy | Group không có item matched không xuất hiện |
-| T39 | downstream `flatMapping` tags | Tags per customer đúng |
-| T40 | `collectingAndThen(toList,List::copyOf)` | List unmodifiable |
-| T41 | Outer Map sau downstream immutable list | Không tự coi Map cũng immutable |
-| T42 | `counting` trên 6 occurrences | Count=6 trước dedup |
-| T43 | `counting` trên 5 unique events | Count=5 sau dedup |
-| T44 | `summingInt` với số dương | Sum đúng miền giá trị |
-| T45 | `Math.addExact` gặp overflow | Có lỗi, không wrap âm thầm |
-| T46 | `summarizingInt` trên 3,7,9,11 | Count=4, sum=30, min=3, max=11 |
+| T01 | Declare `filter/map` without terminal op | Pipeline is not consumed by declaration alone |
+| T02 | Call `collect` | Stream is consumed and result returned |
+| T03 | Second terminal op on the same Stream | Reuse rejected |
+| T04 | `collect(toList)` with duplicate occurrences | All occurrences preserved |
+| T05 | `toSet` with duplicates | Distinct by equality, no reliance on iteration order |
+| T06 | `toCollection(LinkedHashSet::new)` | Encounter order preserved on ordered source |
+| T07 | `toCollection(TreeSet::new)` | Sorted distinct per comparator |
+| T08 | TreeSet comparator using eventTime only | Detects two distinct-ID events being collapsed |
+| T09 | `Stream.toList` followed by `add` | `UnsupportedOperationException` |
+| T10 | `Collectors.toList` | No assumption of specific concrete type/mutability |
+| T11 | `toCollection(ArrayList::new)` | Mutable ArrayList per contract |
+| T12 | `Collectors.toUnmodifiableList` with null | Null rejected |
+| T13 | `Stream.toList` containing null | May contain null per contract |
+| T14 | `Collectors.joining` with prefix/delimiter/suffix | Exact formatted string |
+| T15 | `toCollection(ArrayDeque::new)` | Specific container created |
+| T16 | `toMap` unique keys | Exactly one value per key |
+| T17 | `toMap` duplicate key without merge | `IllegalStateException` |
+| T18 | `toMap` duplicate key with sum merge | Values summed accurately |
+| T19 | Same eventId, same payload | Dedup policy retains one logical event |
+| T20 | Same eventId, different amount | Conflict raised, not silently dropped |
+| T21 | Two source systems using same ID | Scoped identity avoids false collision |
+| T22 | Right-only merge for latest | Test catches encounter-order dependency |
+| T23 | Revisions 2,1,3 arrive out of order | Revision 3 selected |
+| T24 | Same revision with differing content | Explicit conflict/tie-breaker policy |
+| T25 | `LinkedHashMap::new` in toMap | Iteration follows insertion order |
+| T26 | Null classifier key in groupingBy | Rejected/quarantined per contract |
+| T27 | Mutable key changing `hashCode` after insert | Test catches broken lookup |
+| T28 | Composite record GroupKey | No customer/currency confusion |
+| T29 | `groupingBy(key)` | Values contain all occurrences |
+| T30 | `groupingBy(key,counting())` | Each key holds its counter |
+| T31 | Nested groupingBy | Two grouping levels accurate |
+| T32 | groupingBy custom summaryCollector | Avoids unnecessary raw lists |
+| T33 | `partitioningBy` with all items true | False key still has empty/zero downstream result |
+| T34 | `partitioningBy(predicate,counting())` | True and false counts accurate |
+| T35 | Three business states | Enum classifier used instead of misleading boolean |
+| T36 | Downstream `mapping` customer IDs | Accurate set per currency |
+| T37 | Downstream `filtering` with zero paid items | Group retained with count 0 |
+| T38 | Upstream `filter` before groupingBy | Group with no matching items absent |
+| T39 | Downstream `flatMapping` tags | Accurate tags per customer |
+| T40 | `collectingAndThen(toList,List::copyOf)` | Unmodifiable list |
+| T41 | Outer Map around immutable downstream list | Outer Map not assumed immutable automatically |
+| T42 | `counting` on 6 occurrences | Count=6 before dedup |
+| T43 | `counting` on 5 unique events | Count=5 after dedup |
+| T44 | `summingInt` with positive numbers | Sum accurate within range |
+| T45 | `Math.addExact` on overflow | Throws error instead of silent wrap |
+| T46 | `summarizingInt` on 3,7,9,11 | Count=4, sum=30, min=3, max=11 |
 | T47 | `teeing` min/max | MinMax(3,11) |
-| T48 | `teeing` input rỗng với orElseThrow | Exception theo policy |
-| T49 | Hai partial có average 100 và 10 khác kích thước | Global average=19, không phải 55 |
-| T50 | BigDecimal sum theo currency | Không có lỗi nhị phân của double |
-| T51 | Example nguồn 6 occurrences có e2 replay | Unique events=5 |
+| T48 | `teeing` empty input with `orElseThrow` | Exception per policy |
+| T49 | Two partials with averages 100 and 10 of different sizes | Global average=19, not 55 |
+| T50 | BigDecimal sum per currency | No binary `double` error |
+| T51 | Example source 6 occurrences with e2 replay | Unique events=5 |
 | T52 | GroupKey(A,USD) | Count=2, sum=17.50 |
 | T53 | Example GroupKey count | 4 groups |
 | T54 | Example USD | 25.00 |
 | T55 | Example EUR | 3.00 |
-| T56 | Sum counts của groups | 5 |
-| T57 | Supplier trả một mutable singleton | Test phát hiện shared-state race |
-| T58 | Supplier tạo Stats riêng | Partials độc lập |
-| T59 | Accumulator nhận một record hợp lệ | Count/sum tăng đúng |
-| T60 | Combiner map chỉ `putAll` khi cùng key | Test phát hiện mất partial |
-| T61 | Combiner Stats gộp hai partials | Count/sum chính xác |
-| T62 | Finisher trả immutable Summary | Không rò mutable accumulator |
-| T63 | Identity law với empty Stats | Kết quả tương đương |
-| T64 | Associativity ở nhiều cây combiner | Kết quả tương đương |
-| T65 | Dùng trừ làm combiner | Test phát hiện non-associativity |
-| T66 | Collector khai báo CONCURRENT sai | Phát hiện race/contract violation |
-| T67 | UNORDERED nhưng business cần first-seen | Phát hiện sai order semantics |
-| T68 | IDENTITY_FINISH sai khi A khác R | Phát hiện type/semantic conflict |
-| T69 | Sequential và parallel cùng sample | Cùng summary nghiệp vụ |
-| T70 | `groupingByConcurrent` | Per-key counts đúng, không dựa order |
-| T71 | `toConcurrentMap` gặp null | Null bị từ chối |
-| T72 | `parallelStream.forEach` mutate shared ArrayList | Test phát hiện thread-safety bug |
-| T73 | ConcurrentHashMap cập nhật nhiều keys | Không hứa atomic multi-key transaction |
-| T74 | Group cardinality K gần N | State/heap budget cảnh báo |
-| T75 | Một hot key chiếm đa số input | Đo skew và merge contention |
-| T76 | `toList` trên nguồn rất lớn | Phát hiện materialization risk |
-| T77 | `collect` trên `Files.lines` | TWR đóng file kể cả khi collect fail |
-| T78 | Cùng Stream dùng count rồi collect | Từ chối reuse |
-| T79 | Polling timeout ở nguồn vô hạn | Không coi là EOF để finalize toàn job |
-| T80 | Late event sửa window cũ | Snapshot revision v2 thay v1 đúng |
-| T81 | CDC UPDATE replay | Không double apply delta |
-| T82 | UPDATE đổi key từ A sang B | Retract old, apply new |
-| T83 | DELETE sau aggregate | Retract contribution |
-| T84 | Source checkpoint trước external effect rồi crash | Test phát hiện lost effect risk |
-| T85 | Sink commit trước checkpoint rồi crash | Replay idempotent |
-| T86 | Một partial xuất hai lần | Stable partial ID ngăn double merge |
-| T87 | Cộng distinct counts cục bộ có ID giao nhau | Test phát hiện overcount |
-| T88 | Map TreeMap sorted local nối từ nhiều workers | Không suy ra global sorted |
-| T89 | Dedup TTL ngắn hơn replay horizon | Test phát hiện duplicate risk |
-| T90 | Same grand total nhưng event IDs sai | Reconcile identity phát hiện |
-| T91 | Gộp USD/EUR vào một GroupKey thiếu currency | Test phát hiện mix currency |
-| T92 | Snapshot nguồn thay giữa retries | Check source version/checksum mismatch |
-| T93 | Partial commit xong nhưng task báo failure | Cleanup không xóa output referenced |
-| T94 | Worker rebalance giữa collect và publish | Fencing/checkpoint giữ consistency |
-| T95 | Report có đúng count nhưng sai payload fingerprint | Audit phát hiện conflict |
+| T56 | Sum of group counts | 5 |
+| T57 | Supplier returning a mutable singleton | Test catches shared-state race |
+| T58 | Supplier creating fresh Stats | Independent partials |
+| T59 | Accumulator receives one valid record | Count/sum increment accurately |
+| T60 | Map combiner using only `putAll` on shared keys | Test catches lost partial |
+| T61 | Stats combiner merges two partials | Accurate count/sum |
+| T62 | Finisher returns immutable Summary | No mutable accumulator leaked |
+| T63 | Identity law with empty Stats | Equivalent result |
+| T64 | Associativity across multiple combiner trees | Equivalent result |
+| T65 | Using subtraction as combiner | Test catches non-associativity |
+| T66 | Collector wrongly declaring CONCURRENT | Race/contract violation caught |
+| T67 | UNORDERED when business needs first-seen | Order-semantics error caught |
+| T68 | Wrong IDENTITY_FINISH when A differs from R | Type/semantic conflict caught |
+| T69 | Sequential and parallel on same sample | Identical business summary |
+| T70 | `groupingByConcurrent` | Accurate per-key counts, no order reliance |
+| T71 | `toConcurrentMap` with null | Null rejected |
+| T72 | `parallelStream.forEach` mutating shared ArrayList | Test catches thread-safety bug |
+| T73 | ConcurrentHashMap multi-key updates | No atomic multi-key transaction promised |
+| T74 | Group cardinality K near N | State/heap budget warning |
+| T75 | One hot key dominating input | Skew and merge contention measured |
+| T76 | `toList` on very large source | Materialization risk detected |
+| T77 | `collect` on `Files.lines` | TWR closes file even when collect fails |
+| T78 | Calling `count` then `collect` on same Stream | Reuse rejected |
+| T79 | Polling timeout on unbounded source | Not treated as EOF to finalize entire job |
+| T80 | Late event updating old window | Snapshot revision v2 replaces v1 cleanly |
+| T81 | CDC UPDATE replay | Delta not applied twice |
+| T82 | UPDATE changing key from A to B | Retract old, apply new |
+| T83 | DELETE after aggregate | Contribution retracted |
+| T84 | Source checkpoint before external effect then crash | Lost-effect risk detected |
+| T85 | Sink commit before checkpoint then crash | Idempotent replay |
+| T86 | Partial emitted twice | Stable partial ID prevents double merge |
+| T87 | Summing local distinct counts with overlapping IDs | Overcount detected |
+| T88 | Concatenating locally sorted TreeMaps from workers | Global sorted order not assumed |
+| T89 | Dedup TTL shorter than replay horizon | Duplicate risk detected |
+| T90 | Matching grand total with wrong event IDs | Identity reconciliation detects mismatch |
+| T91 | Merging USD/EUR into one GroupKey lacking currency | Currency mixing caught |
+| T92 | Source snapshot changes between retries | Source version/checksum mismatch caught |
+| T93 | Partial committed but task reports failure | Cleanup does not delete referenced output |
+| T94 | Worker rebalance between collect and publish | Fencing/checkpoint maintains consistency |
+| T95 | Report has right count but wrong payload fingerprint | Audit detects conflict |
 
-### 21.1. Bất biến dùng trong ví dụ
+### 21.1. Invariants Used in the Example
 
-Với 6 source occurrences, trong đó đúng một occurrence của e2 là duplicate:
+With 6 source occurrences, where exactly one occurrence of `e2` is a duplicate:
 
 \[
 N_{\mathrm{occurrences}}
@@ -1513,7 +1513,7 @@ N_{\mathrm{duplicateOccurrences}}
 5+1=6.
 \]
 
-Với giả định mỗi logical event hợp lệ được gán vào **đúng một GroupKey** (không có join fanout, flatMap hoặc hopping windows):
+Assuming each valid logical event is assigned to **exactly one GroupKey** (no join fanout, `flatMap`, or hopping windows):
 
 \[
 N_{\mathrm{uniqueLogical}}
@@ -1523,41 +1523,41 @@ N_{\mathrm{uniqueLogical}}
 2+1+1+1=5.
 \]
 
-Theo currency:
+By currency:
 
 \[
 sum_{\mathrm{USD}}=25.00,\qquad
 sum_{\mathrm{EUR}}=3.00.
 \]
 
-Không lấy tổng USD + EUR khi chưa có tỷ giá và chính sách quy đổi. Đối soát theo event identity, customer/currency/amount và source snapshot, không chỉ grand total — một event thiếu và một event lặp cùng số tiền có thể khiến tổng vẫn khớp.
+Do not add USD + EUR without an exchange rate and conversion policy. Reconcile by event identity, customer/currency/amount, and source snapshot, not by grand total alone—one missing event and one duplicate event of the same amount can leave the grand total unchanged.
 
-### 21.2. Kiểm thử custom Collector theo nhiều cách phân chia
+### 21.2. Testing a Custom Collector Across Different Partitionings
 
-Để kiểm tra contract mà không dựa vào một execution schedule:
+To verify the contract without relying on a single execution schedule:
 
-1. Thu kết quả sequential từ input toàn bộ.
-2. Thu kết quả parallel trên cùng input và so bất biến.
-3. Chia input thành 2, 3, 5 partitions; collect partials rồi merge theo các cây khác nhau.
-4. Kiểm tra empty/singleton, null, duplicates và conflicting payload.
-5. Với floating point, quy định tolerance/rounding; với BigDecimal đảm bảo scale/precision policy.
-6. Kiểm tra collector characteristics không tuyên bố sai thread safety/ordering/finisher.
-7. Đo heap/GC và combiner overhead ở N,K thực tế.
-8. Fault-inject crash/replay sau external publication và kiểm tra idempotency.
+1. Collect sequentially over the entire input.
+2. Collect in parallel over the same input and assert invariants.
+3. Split the input into 2, 3, and 5 partitions; collect partials and merge them using different trees.
+4. Test empty/singleton inputs, nulls, duplicates, and conflicting payloads.
+5. For floating-point numbers, specify tolerance/rounding; for `BigDecimal`, enforce scale/precision policies.
+6. Verify that collector characteristics do not falsely claim thread safety, ordering, or identity finish.
+7. Measure heap/GC and combiner overhead at realistic N and K.
+8. Fault-inject crashes/replays after external publication and verify idempotency.
 
-### 21.3. Đánh giá đủ ba trục
+### 21.3. Evaluating All Three Axes
 
-| Trục | Câu hỏi kiểm tra |
+| Axis | Verification Question |
 | --- | --- |
-| Tính đúng phép toán | Groups, sum/count, duplicate, order, null và merge có đúng không? |
-| Tài nguyên và hiệu năng | Map/List có bounded không, có cạn RAM, queue, FD hoặc DB pool không? |
-| Phục hồi và kết quả cuối | Checkpoint/replay, partial IDs, output versions, sink commit có nhất quán không? |
+| Computation correctness | Are groups, sum/count, duplicates, ordering, nulls, and merges right? |
+| Resources and performance | Are Map/List bounded, avoiding RAM, queue, FD, or DB pool exhaustion? |
+| Recovery and final result | Are checkpoint/replay, partial IDs, output versions, and sink commits consistent? |
 
-Một collector cho sum đúng trên mọi unit tests vẫn có thể sai về **đúng một lần business effect** nếu output được publish hai lần sau retry. Ngược lại, một output idempotent vẫn có thể sai nếu combiner loại mất partials.
+A collector whose sums are right in every unit test can still fail **exactly-once business effects** if output is published twice after a retry. Conversely, an idempotent output can still be wrong if the combiner drops partials.
 
-## 22. Bài tập áp dụng và checklist trước khi triển khai
+## 22. Applied Exercise and Pre-Deployment Checklist
 
-Một hệ thống thương mại của module DATA_PROCESSING có:
+A commercial system in the `DATA_PROCESSING` module has:
 
 ~~~text
 Kafka payments + CSV backfill + Orders CDC
@@ -1565,72 +1565,72 @@ Kafka payments + CSV backfill + Orders CDC
   -> dedup logical events
   -> join dimension Orders
   -> collect group summaries
-  -> publish snapshot report và DB ledger
+  -> publish snapshot report and DB ledger
   -> checkpoint source/state
 ~~~
 
-Giả định:
+Assumptions:
 
-- CSV có 10 triệu rows, Kafka nhận 8.000 events/s và có replay sau crash.
-- Dữ liệu có duplicate ID chính xác và duplicate ID nhưng amount khác.
-- Một customer tạo 60% sự kiện; số khách hàng phân biệt có thể rất lớn.
-- CDC UPDATE có thể chuyển order giữa hai khách hàng hoặc business dates.
-- Báo cáo chia theo `customerId/currency/windowStart`, cần late corrections.
-- Job có thể chạy 4→8 workers, có partial retries và rebalance.
-- Sink DB có rate limits; kết quả không được mất hay nhân đôi business effects.
+- CSV has 10 million rows; Kafka receives 8,000 events/s with crash replays.
+- Data contains both exact duplicate IDs and duplicate IDs with differing amounts.
+- One customer generates 60% of events; the number of distinct customers can be very large.
+- CDC UPDATE can move an order between two customers or business dates.
+- Reports are grouped by `customerId/currency/windowStart`, requiring late corrections.
+- The job can scale from 4 to 8 workers, with partial retries and rebalances.
+- The sink DB has rate limits; results must neither lose nor duplicate business effects.
 
-### 22.1. Bài tập thiết kế
+### 22.1. Design Exercise
 
-1. Chọn ở mỗi bước nên dùng `toList`, `toMap`, `groupingBy` hay custom Collector, và giải thích vì sao.
-2. Định nghĩa `Payment`, `GroupKey`, `Summary` bằng Java records và quy tắc canonical key.
-3. Dùng `toMap` với scoped event identity để nhận exact duplicates và báo conflict.
-4. Viết collector count/sum trả immutable Summary; chứng minh identity/associativity.
-5. Dùng downstream `mapping` lấy distinct customers per currency.
-6. So sánh `groupingBy` raw lists với `groupingBy` downstream counting/summary về RAM.
-7. Dùng `collectingAndThen` trả result unmodifiable khi business yêu cầu.
-8. Phân biệt `filter` upstream và `filtering` downstream nếu muốn giữ group count=0.
-9. Dùng `teeing` tính hai chỉ số trong một pass, quy định input rỗng.
-10. Thử parallelStream; đo kết quả, memory và overhead combiner.
-11. Xác định chỗ dùng `groupingByConcurrent` và chỗ phải giữ encounter order.
-12. Với source file lớn, chuyển sang bounded micro-batches và đóng I/O Stream bằng TWR.
-13. Thiết kế merge partials theo stable ID để không cộng lại sau retry.
-14. Với CDC UPDATE/DELETE, mô tả retract old/add new và report revisions.
-15. Khi worker đổi owner sau rebalance, nêu state/checkpoint/fencing.
-16. Đối soát IDs, counts, amounts và currencies sau crash/partial replay.
+1. Choose whether each step should use `toList`, `toMap`, `groupingBy`, or a custom Collector, and explain why.
+2. Define `Payment`, `GroupKey`, and `Summary` as Java records along with canonical key rules.
+3. Use `toMap` with scoped event identity to accept exact duplicates and flag conflicts.
+4. Write a count/sum collector returning an immutable `Summary`; prove identity and associativity.
+5. Use downstream `mapping` to obtain distinct customers per currency.
+6. Compare `groupingBy` raw lists versus `groupingBy` downstream counting/summary in terms of RAM.
+7. Use `collectingAndThen` to return an unmodifiable result when required by business logic.
+8. Contrast upstream `filter` and downstream `filtering` when retaining groups with `count=0`.
+9. Use `teeing` to compute two metrics in one pass, defining empty-input behavior.
+10. Test `parallelStream`; measure results, memory, and combiner overhead.
+11. Identify where to use `groupingByConcurrent` versus where encounter order must be preserved.
+12. For large source files, switch to bounded micro-batches and close I/O Streams with try-with-resources.
+13. Design partial merges by stable ID so retries do not double-add.
+14. For CDC UPDATE/DELETE, describe retract-old/add-new and report revisions.
+15. When a worker changes ownership after a rebalance, specify state, checkpoint, and fencing.
+16. Reconcile IDs, counts, amounts, and currencies after a crash/partial replay.
 
-### 22.2. Checklist triển khai
+### 22.2. Implementation Checklist
 
-- [ ] Đã xác định `collect` là terminal operation, Stream chỉ tiêu thụ một lần.
-- [ ] Chọn output thật sự cần: List/Set/Map/String/summary, không mặc định List.
-- [ ] Đã quyết định giữ occurrences hay dedup logical events theo ID.
-- [ ] ToMap duplicate key có chính sách throw/merge/latest/conflict đúng nghiệp vụ.
-- [ ] Grouping key gồm đủ customer, currency, time-window và scope cần thiết.
-- [ ] Không dùng mutable object có hash/equality thay đổi làm GroupKey.
-- [ ] Đã phân biệt order của Map/Set với encounter order và global order.
-- [ ] Không dựa vào mutability/concrete type không được Collectors.toList cam kết.
-- [ ] Không nhầm Stream.toList với Collectors.toList/toUnmodifiableList.
-- [ ] Null/invalid input có policy reject/quarantine rõ ràng.
-- [ ] Khi chỉ cần count/sum, không gom toàn bộ rows vào List per key.
-- [ ] Average merge từ sum/count, không lấy average of averages.
-- [ ] Tiền tệ dùng BigDecimal hoặc đơn vị nguyên phù hợp, không trộn currency.
-- [ ] Custom Collector có supplier tạo container độc lập.
-- [ ] Accumulator và combiner giữ đủ đóng góp, không phụ thuộc vào side effects.
-- [ ] Finisher không rò mutable internal state khi output cần immutable.
-- [ ] Identity/associativity được kiểm thử với nhiều partition trees.
-- [ ] Không khai báo CONCURRENT/UNORDERED/IDENTITY_FINISH sai contract.
-- [ ] Không dùng reduce với mutable identity hay parallel forEach với shared ArrayList.
-- [ ] Tính heap/cardinality K/N và max group size trước khi materialize.
-- [ ] Nguồn lớn xử lý bounded batch/partial state, không giữ tất cả trong RAM.
-- [ ] I/O-backed Stream được đóng bằng try-with-resources.
-- [ ] Streaming vô hạn có window/state TTL/backpressure, không chờ collect toàn nguồn.
-- [ ] CDC UPDATE/DELETE có before/after, retract và correction strategy.
-- [ ] Các partial results có identity, không double merge sau retry.
-- [ ] Distributed group-by có repartition/merge và plan version.
-- [ ] Source checkpoint và external sink commit được thiết kế riêng.
-- [ ] Replay sau crash có idempotent publication/effect ledger.
-- [ ] Có metric keys/cardinality, hot key, heap/GC, source lag và collector failures.
-- [ ] Test duplicate/conflict, null, order, parallel, empty input, overflow và replay.
-- [ ] Đã đối soát identity, counts/sums, currency và snapshot/version, không chỉ grand total.
-- [ ] Chưa gọi “exactly-once” nếu chưa xác định rõ scope source/state/sink.
+- [ ] Identified `collect` as a terminal operation; Stream is consumed only once.
+- [ ] Chosen the exact output needed (List/Set/Map/String/summary), not defaulting to List.
+- [ ] Decided whether to retain occurrences or dedup logical events by ID.
+- [ ] Configured `toMap` duplicate-key policy (throw/merge/latest/conflict) per business rules.
+- [ ] Included customer, currency, time-window, and required scope in grouping keys.
+- [ ] Avoided mutable objects whose hash/equality changes as GroupKeys.
+- [ ] Distinguished Map/Set iteration order from encounter order and global order.
+- [ ] Avoided relying on unpromised mutability/concrete types from `Collectors.toList`.
+- [ ] Avoided confusing `Stream.toList` with `Collectors.toList`/`toUnmodifiableList`.
+- [ ] Defined explicit reject/quarantine policies for null/invalid inputs.
+- [ ] Avoided collecting full rows into a per-key List when only count/sum is needed.
+- [ ] Merged averages from `(sum,count)` rather than averaging averages.
+- [ ] Used `BigDecimal` or appropriate integer minor units for money without mixing currencies.
+- [ ] Built custom Collector suppliers that return independent containers.
+- [ ] Kept accumulators and combiners complete and free of external side effects.
+- [ ] Prevented finishers from leaking mutable internal state when immutable output is required.
+- [ ] Tested identity/associativity across multiple partition trees.
+- [ ] Avoided misdeclaring `CONCURRENT`/`UNORDERED`/`IDENTITY_FINISH` against contract.
+- [ ] Avoided `reduce` with mutable identity or parallel `forEach` into a shared `ArrayList`.
+- [ ] Estimated heap/cardinality K/N and max group size before materializing.
+- [ ] Handled large sources with bounded batches/partial state rather than keeping everything in RAM.
+- [ ] Closed I/O-backed Streams via try-with-resources.
+- [ ] Handled unbounded streaming with windows, state TTL, and backpressure instead of waiting to collect the entire source.
+- [ ] Handled CDC UPDATE/DELETE with before/after images, retractions, and correction strategies.
+- [ ] Assigned stable identities to partial results to prevent double merging on retry.
+- [ ] Supported distributed group-by with repartition/merge and plan versions.
+- [ ] Designed source checkpoints and external sink commits separately.
+- [ ] Ensured crash recovery replay uses idempotent publication/effect ledgers.
+- [ ] Instrumented keys/cardinality, hot keys, heap/GC, source lag, and collector failures.
+- [ ] Tested duplicates/conflicts, nulls, ordering, parallelism, empty inputs, overflow, and replay.
+- [ ] Reconciled identities, counts/sums, currencies, and snapshot/versions rather than only grand totals.
+- [ ] Avoided claiming "exactly-once" without clearly defining source/state/sink guarantees.
 
-**Kết luận:** `collect` là **terminal operation để gom dữ liệu theo một hợp đồng**; nó có thể tạo `List`, `Set`, `Map`, chuỗi hoặc một summary domain, chứ không chỉ chuyển Stream thành danh sách. `Collector` diễn tả bốn bước **supplier → accumulator → combiner → finisher**, giúp tổ chức các phép grouping, counting, summing, dedup và kết hợp partials — đặc biệt quan trọng khi Stream chạy parallel. Trong DATA_PROCESSING, chọn collector đúng cần đi kèm **khóa nhóm đúng nghiệp vụ, chính sách duplicate/conflict, đại số merge hợp lệ, giới hạn bộ nhớ, xử lý batch/streaming/distributed và đối soát sau replay**. Hoàn tất `collect` trong JVM **không đồng nghĩa** dữ liệu đã được commit hay mọi external side effects được thực hiện đúng một lần; những bảo đảm đó cần checkpoint, idempotency và output transaction protocol riêng.
+**Conclusion:** `collect` is a **terminal operation for gathering data according to a contract**; it can produce a `List`, `Set`, `Map`, string, or domain summary rather than merely turning a Stream into a list. `Collector` expresses four steps—**supplier → accumulator → combiner → finisher**—to organize grouping, counting, summing, deduplication, and merging partials, which is especially crucial when a Stream runs in parallel. In `DATA_PROCESSING`, choosing the right collector must go hand in hand with **business-accurate group keys, duplicate/conflict policies, valid merge algebra, memory bounds, batch/streaming/distributed handling, and post-replay reconciliation**. Completing `collect` inside the JVM **does not mean** data has been committed or external side effects executed once; those guarantees require dedicated checkpointing, idempotency, and output transaction protocols.

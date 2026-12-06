@@ -1,67 +1,67 @@
-# Lập kế hoạch triển khai khi nhiều phiên bản ứng dụng cùng hoạt động
+# Planning Deployments When Multiple Application Versions Coexist
 
-## 1. Bài toán nâng cấp không dừng đồng loạt
+## 1. The Zero-Downtime Upgrade Problem
 
-Trong hệ thống sử dụng **Spring Vault**, quá trình nâng cấp thường không đưa toàn bộ các instance Java sang phiên bản mới cùng một thời điểm. Khi triển khai **rolling update**, **canary** hoặc **blue/green**, trong một khoảng thời gian sẽ có cả ứng dụng **v1** và **v2** đang truy cập **cùng HashiCorp Vault**.
+In systems built with **Spring Vault**, upgrades rarely move every Java instance to the new version at the exact same instant. During **rolling updates**, **canary**, or **blue/green** deployments, both **v1** and **v2** of the application access **the same HashiCorp Vault** simultaneously for a period of time.
 
-Cả hai có thể dùng **VaultTemplate/VaultOperations** để đọc KV secrets, xin dynamic credentials, gọi Transit encryption, nhận chứng thư PKI và quản lý token/lease. Nếu cùng lúc thay đổi đường dẫn secret, cấu trúc JSON, policy ACL hoặc khóa Transit mà không chuẩn bị tương thích, bản cũ có thể hỏng ngay cả khi bản mới vẫn chạy tốt.
+Both versions may use **VaultTemplate/VaultOperations** to read KV secrets, request dynamic credentials, call Transit encryption, obtain PKI certificates, and manage tokens/leases. Changing secret paths, JSON structures, ACL policies, or Transit keys simultaneously without compatibility preparation can break the older version even while the new version runs smoothly.
 
-Ví dụ:
+Example:
 
-- **orders-api v1** đọc trường **db_url** trong KV v2 tại **kv-app/orders/service**.
-- **orders-api v2** chuyển sang trường **jdbc_url**, đồng thời dùng phiên bản Spring Vault mới hơn.
-- Kubernetes đang chạy 70% v1 và 30% v2, còn một số v1 có thể được khởi động lại do autoscaling.
-- Nếu người vận hành xóa **db_url** trước khi toàn bộ v1 biến mất, các instance v1 đang chạy hoặc được khởi động lại sẽ không thể đọc cấu hình.
+- **orders-api v1** reads field **db_url** from KV v2 at **kv-app/orders/service**.
+- **orders-api v2** switches to field **jdbc_url**, while also adopting a newer Spring Vault version.
+- Kubernetes runs 70% v1 and 30% v2, and additional v1 instances may still spin up via autoscaling.
+- If an operator deletes **db_url** before all v1 instances vanish, running or newly autoscaled v1 instances will fail to load configuration.
 
-Bài này hướng dẫn lập kế hoạch triển khai **khi nhiều phiên bản cùng tồn tại**, bao gồm:
+This lesson explains how to plan deployments **while multiple versions coexist**, covering:
 
-1. Xác định **hợp đồng chia sẻ** giữa ứng dụng và Vault.
-2. Thiết kế thay đổi **tương thích ngược** trong giai đoạn triển khai hỗn hợp.
-3. Tạo **ma trận tương thích** cho runtime, Spring Vault, Vault server, auth, KV, Transit, PKI và policy.
-4. Thực hiện **expand → migrate → contract**, rollout theo canary và rollback có thể kiểm chứng.
-5. Viết Java hỗ trợ đọc cả schema cũ và mới, không lộ secret.
-6. Kiểm thử tích hợp và giám sát lỗi riêng cho từng version trước khi dọn hợp đồng cũ.
+1. Identifying the **shared contract** between the application and Vault.
+2. Designing **backward-compatible** changes during the mixed-version window.
+3. Building a **compatibility matrix** for runtime, Spring Vault, Vault server, auth, KV, Transit, PKI, and policies.
+4. Executing **expand → migrate → contract**, canary rollouts, and verifiable rollbacks.
+5. Writing Java code capable of reading both old and new schemas without leaking secrets.
+6. Running integration tests and per-version error monitoring before cleaning up legacy contracts.
 
-**Nguyên tắc bao trùm:** trạng thái **“v2 chạy thành công” không chứng minh “v1 đã an toàn”**. Trong toàn bộ cửa sổ mixed-version, mọi thao tác thay đổi ở Vault phải tiếp tục phục vụ **toàn bộ các version còn có thể chạy hoặc rollback**.
+**Overarching principle:** **“v2 runs cleanly” does not prove “v1 is safe.”** Throughout the mixed-version window, any change in Vault must continue serving **every version that may still run or be rolled back to**.
 
-## 2. Những lớp tương thích phải quản lý
+## 2. Compatibility Layers That Must Be Managed
 
-Có nhiều “phiên bản” khác nhau, không được dùng một con số chung để suy luận chúng tương thích.
+Many distinct “versions” exist; never use a single version number to assume they are compatible.
 
-| Lớp | Ví dụ | Rủi ro khi nâng cấp |
+| Layer | Example | Upgrade Risk |
 | --- | --- | --- |
-| **Ứng dụng** | orders-api v1 và v2 | Tên trường, fallback, validation và cache khác nhau |
-| **Spring Vault Core** | Dependency của mỗi image Java | Method signature, serialization, exception/HTTP adapter hoặc yêu cầu framework khác |
-| **Spring Boot / Spring Cloud Vault** | BOM, auto-configuration, auth properties | Lệch release train, cách khởi tạo bean/session khác |
-| **Java runtime / TLS** | JDK, truststore và HTTP client | Trust chain, hostname verification, cipher suites và kết nối |
-| **Vault server** | Vault cluster đang vận hành | Endpoint, auth plugin, policy behavior, giới hạn hoặc tính năng phụ thuộc server version |
-| **Secrets engine + mount** | KV v1/v2, Transit, PKI | API path, dữ liệu phiên bản, khả năng mã hóa/giải mã |
-| **Vault policy / identity** | Kubernetes role, AppRole, JWT, ACL | 403 khi path mới chưa được cấp quyền; role cũ bị thu hồi |
-| **Secret contract** | db_url, jdbc_url, credential, expires_at | Bản cũ không đọc được schema mới |
-| **Token/lease/certificate lifecycle** | TTL, renewal, notAfter | Workload cũ vẫn giữ token, lease hoặc chứng thư chưa hết hạn |
+| **Application** | orders-api v1 and v2 | Different field names, fallbacks, validation, and caches |
+| **Spring Vault Core** | Dependency inside each Java image | Method signatures, serialization, exception/HTTP adapters, or framework requirements |
+| **Spring Boot / Spring Cloud Vault** | BOM, auto-configuration, auth properties | Release-train mismatch, different bean/session initialization |
+| **Java runtime / TLS** | JDK, truststores, and HTTP clients | Trust chains, hostname verification, cipher suites, connectivity |
+| **Vault server** | Active Vault cluster | Endpoints, auth plugins, policy behavior, limits, or server-version features |
+| **Secrets engine + mount** | KV v1/v2, Transit, PKI | API paths, versioned data, encryption/decryption capabilities |
+| **Vault policy / identity** | Kubernetes roles, AppRole, JWT, ACLs | 403 when new paths lack permission; old roles revoked prematurely |
+| **Secret contract** | db_url, jdbc_url, credentials, expires_at | Old versions cannot parse new schemas |
+| **Token/lease/certificate lifecycle** | TTL, renewal, notAfter | Older workloads still hold unexpired tokens, leases, or certificates |
 
-**Version của ứng dụng khác version của secret KV v2.** Ví dụ **orders-api v2** có thể đọc **version 7** của bản ghi KV; số **7** là lần cập nhật dữ liệu ở Vault, không phải schema version hay version của ứng dụng.
+**Application version differs from KV v2 secret version.** For example, **orders-api v2** may read **version 7** of a KV record; **7** is the data revision inside Vault, not the schema version or application version.
 
-Tương tự, tiền tố **vault:v3:** trong ciphertext Transit nói tới **phiên bản khóa Transit**, không chỉ ra ứng dụng v3 hoặc Spring Vault v3.
+Similarly, the **vault:v3:** prefix on Transit ciphertext identifies the **Transit key version**, not application v3 or Spring Vault v3.
 
-### Ma trận kiểm chứng tối thiểu
+### Minimum Verification Matrix
 
-Trước khi rollout, lập một ma trận từ dữ liệu thật của từng môi trường:
+Before rolling out, compile a matrix from real environment data:
 
-| Thành phần | v1 đang chạy | v2 chuẩn bị triển khai | Điều cần xác minh |
+| Component | Running v1 | Candidate v2 | What to Verify |
 | --- | --- | --- | --- |
-| Java / Spring Boot | Ghi version hiện tại | Ghi version đích | BOM, JDK và migration notes |
-| spring-vault-core | Ghi resolved dependency | Ghi resolved dependency | API đang gọi, auth/session, client HTTP |
-| Vault server | Cùng cluster | Cùng cluster | Endpoint mà cả hai client sử dụng |
-| KV mount | kv-app, KV v2 | kv-app, KV v2 | Path và schema đọc/ghi |
-| Auth role | orders-api-v1 | orders-api-v2 hoặc role phù hợp | Token TTL, policy, namespace và service account |
-| Transit key | orders | orders | Khả năng decrypt ciphertext cũ sau rotate |
-| PKI role/trust | server role, CA chain cũ | Role/CA chain dự kiến | Chứng thư cũ và mới đều được client tin cậy |
-| Tính năng mới | Chưa biết trường mới | Có thể dùng trường mới | Có feature flag và khả năng rollback |
+| Java / Spring Boot | Record current version | Record target version | BOM, JDK, and migration notes |
+| spring-vault-core | Record resolved dependency | Record resolved dependency | Called APIs, auth/session, HTTP client |
+| Vault server | Same cluster | Same cluster | Endpoints used by both clients |
+| KV mount | kv-app, KV v2 | kv-app, KV v2 | Paths and read/write schemas |
+| Auth role | orders-api-v1 | orders-api-v2 or appropriate role | Token TTL, policies, namespace, service account |
+| Transit key | orders | orders | Decryption of older ciphertexts after rotation |
+| PKI role/trust | server role, old CA chain | Target role/CA chain | Both old and new certs trusted by clients |
+| New features | Unaware of new fields | Uses new fields | Feature flags and rollback capability |
 
-Không hardcode một bảng **Spring Boot X chỉ dùng Spring Vault Y** khi chưa đối chiếu tài liệu tương thích chính thức của phiên bản cụ thể. Với Spring Cloud Vault, dùng BOM/release train được hỗ trợ; với Spring Vault Core, kiểm tra dependencies thực đã resolve và yêu cầu Java/Spring Framework trong tài liệu release tương ứng.
+Never hardcode a rule like **“Spring Boot X only uses Spring Vault Y”** without checking the official compatibility docs for those exact releases. For Spring Cloud Vault, use a supported BOM/release train; for Spring Vault Core, verify resolved dependencies and Java/Spring Framework requirements in the target release notes.
 
-## 3. Hình dung cửa sổ triển khai hỗn hợp
+## 3. Visualizing the Mixed-Version Deployment Window
 
 ~~~mermaid
 sequenceDiagram
@@ -70,32 +70,32 @@ sequenceDiagram
     participant Old as orders-api v1
     participant New as orders-api v2
 
-    Ops->>KV: Expand: giữ db_url, thêm jdbc_url
+    Ops->>KV: Expand: keep db_url, add jdbc_url
     Old->>KV: GET orders/service
     KV-->>Old: db_url + jdbc_url
-    Old->>Old: Chỉ dùng db_url
+    Old->>Old: Uses db_url only
     New->>KV: GET orders/service
     KV-->>New: db_url + jdbc_url
-    New->>New: Ưu tiên jdbc_url, fallback db_url
-    Note over Old,New: Canary/rolling: cả hai chạy song song
-    Ops->>Ops: Kiểm tra traffic, jobs, autoscaling, rollback
-    Ops->>KV: Contract: bỏ db_url sau khi hết cửa sổ rollback
+    New->>New: Prefers jdbc_url, falls back to db_url
+    Note over Old,New: Canary/rolling: both run side by side
+    Ops->>Ops: Verify traffic, jobs, autoscaling, rollback
+    Ops->>KV: Contract: remove db_url after rollback window closes
     New->>KV: GET orders/service
-    KV-->>New: Chỉ còn jdbc_url
+    KV-->>New: Only jdbc_url remains
 ~~~
 
-Điều quan trọng nhất không phải thứ tự Kubernetes tạo pod, mà là **thứ tự thay đổi hợp đồng**:
+What matters most is not the order Kubernetes creates Pods, but the **order of contract changes**:
 
-1. **Expand** ở Vault trước: thêm dữ liệu/path/quyền mà v2 cần, giữ nguyên dữ liệu v1 đang dùng.
-2. **Rollout v2** đã có fallback và hỗ trợ cả hai trạng thái.
-3. **Migrate** trạng thái, lưu lượng, job và dữ liệu theo kế hoạch.
-4. **Contract**: chỉ xóa đường dẫn/trường/quyền cũ khi chứng minh không còn client cũ và không cần rollback về v1.
+1. **Expand** in Vault first: add data/paths/permissions needed by v2 while preserving everything v1 relies on.
+2. **Roll out v2** equipped with fallbacks supporting both states.
+3. **Migrate** state, traffic, jobs, and data per plan.
+4. **Contract**: remove old paths, fields, or permissions only after proving no v1 clients remain and rollback to v1 is no longer needed.
 
-Nếu người vận hành thực hiện bước 4 trước bước 2 hoặc trong lúc v1 còn chạy, nâng cấp không còn tương thích ngược.
+If an operator runs step 4 before step 2 or while v1 still runs, the upgrade ceases to be backward compatible.
 
-## 4. Ví dụ hợp đồng KV v2: thêm trường trước, xóa sau
+## 4. KV v2 Contract Example: Add Fields First, Remove Later
 
-Giả sử một bản ghi KV v2 ở mount **kv-app**, logical path **orders/service**, có schema ban đầu:
+Suppose a KV v2 record under mount **kv-app** at logical path **orders/service** starts with schema:
 
 ~~~json
 {
@@ -103,11 +103,11 @@ Giả sử một bản ghi KV v2 ở mount **kv-app**, logical path **orders/ser
 }
 ~~~
 
-**v1** chỉ biết trường **db_url**. **v2** muốn dùng tên mới **jdbc_url**.
+**v1** only recognizes **db_url**. **v2** wants to use the new name **jdbc_url**.
 
-### 4.1 Bước Expand — giữ cả hai trường
+### 4.1 Expand Step — Keep Both Fields
 
-Dữ liệu trong giai đoạn hỗn hợp:
+Payload during the mixed phase:
 
 ~~~json
 {
@@ -116,37 +116,37 @@ Dữ liệu trong giai đoạn hỗn hợp:
 }
 ~~~
 
-Hai tên phải trỏ tới **cùng ý nghĩa nghiệp vụ** trong lúc chuyển tiếp. Trong trường hợp chỉ đổi tên, giá trị cần đồng nhất; nếu đồng thời chuyển sang một database khác, đó là một thay đổi hành vi riêng cần kế hoạch tương thích DB và dữ liệu, không thể coi là rename đơn giản.
+Both names must carry the **same business meaning** during transition. For a pure rename, keep values identical; if switching to a different database at the same time, treat that as a separate behavioral change needing DB and data compatibility planning, not a simple rename.
 
-Trong Vault lab, người vận hành có thể thêm trường mới bằng KV v2 patch:
+In a Vault lab, operators can add the new field using KV v2 patch:
 
 ~~~bash
-# Dùng dữ liệu minh họa, không đưa password/token thật vào shell history.
+# Use illustrative data only; never put real passwords/tokens into shell history.
 vault kv patch -mount=kv-app orders/service \
   jdbc_url="jdbc:postgresql://db.example.internal/orders"
 
-# Kiểm tra key name mà không in giá trị bí mật thực.
+# Verify key names without printing actual secret values.
 vault kv get -mount=kv-app -format=json orders/service \
   | jq '.data.data | keys'
 ~~~
 
-Lưu ý **vault kv patch** giữ các trường khác trong bản ghi theo semantics KV v2, trong khi **vault kv put** thường ghi **một bản dữ liệu mới từ body được gửi**, có thể bỏ mất trường không được đưa vào. Nếu nhiều writer đồng thời thay đổi bản ghi, cần phối hợp **CAS (compare-and-set)** hoặc chiến lược ghi có kiểm soát để tránh mất cập nhật.
+Note that **vault kv patch** preserves existing fields under KV v2 semantics, whereas **vault kv put** writes **a brand-new record from the submitted body**, potentially dropping omitted fields. If multiple writers update the record concurrently, coordinate with **CAS (compare-and-set)** or controlled write rules to prevent lost updates.
 
-Đường dẫn HTTP đọc là **GET /v1/kv-app/data/orders/service**; không nhầm với **GET /v1/kv-app/orders/service** của KV v1. Nếu dùng Spring Vault API KV v2, truyền logical path **orders/service** tương đối với mount **kv-app**, không tự thêm **data/** vào logical path lần nữa.
+The HTTP read path is **GET /v1/kv-app/data/orders/service**; do not confuse it with KV v1's **GET /v1/kv-app/orders/service**. When using Spring Vault's KV v2 API, pass the logical path **orders/service** relative to mount **kv-app** without prepending **data/** again.
 
-### 4.2 Bước Migrate — v2 đọc được hai trạng thái
+### 4.2 Migrate Step — v2 Reads Both States
 
-Trong giai đoạn rollback, v2 cần đọc được:
+During the rollback window, v2 must handle:
 
-- Bản ghi **v1 schema** chỉ có **db_url**.
-- Bản ghi **expand schema** có cả **db_url** lẫn **jdbc_url**.
-- Bản ghi **contract schema** chỉ có **jdbc_url** (sau khi được phép dọn).
+- **v1 schema** records containing only **db_url**.
+- **expand schema** records containing both **db_url** and **jdbc_url**.
+- **contract schema** records containing only **jdbc_url** (once cleanup is authorized).
 
-v1 chỉ cần đọc được hai trạng thái đầu; v1 **không cần** đọc được contract schema vì contract chỉ được thực hiện khi v1 không còn thuộc tập version được hỗ trợ/rollback.
+v1 only needs to read the first two states; v1 **does not need** to read the contract schema because contraction runs only after v1 is retired and outside the rollback window.
 
-### 4.3 Bước Contract — bỏ trường cũ
+### 4.3 Contract Step — Drop the Old Field
 
-Chỉ sau khi không còn v1:
+Only once zero v1 instances remain:
 
 ~~~json
 {
@@ -154,13 +154,13 @@ Chỉ sau khi không còn v1:
 }
 ~~~
 
-**Không làm việc này trong canary.** Dọn trường có thể yêu cầu ghi lại bản ghi KV (và CAS nếu nhiều writer). Đây là một release quản trị secret riêng, có preview/diff, audit và rollback plan; không nên làm như side effect khi v2 khởi động.
+**Never do this during canary.** Removing a field can require rewriting the KV record (with CAS if multiple writers exist). Treat it as a separate secret-management release with preview/diff, audit, and rollback plans—never as a side effect of v2 startup.
 
-**KV v2 version history không phải backup vô hạn.** Số version được giữ bị giới hạn bởi cấu hình **max_versions** và version có thể bị soft-delete hoặc destroy. Không dựa vào khả năng đọc lại bản ghi cũ nếu dữ liệu đã bị destroy hoặc quá giới hạn lưu giữ.
+**KV v2 version history is not an infinite backup.** Retained versions are bounded by **max_versions** and can be soft-deleted or destroyed. Never rely on reading back older revisions if data was destroyed or evicted past retention limits.
 
-## 5. Java: một reader tương thích hai schema
+## 5. Java: A Single Reader Compatible with Both Schemas
 
-Sử dụng **VaultOperations.opsForKeyValue("kv-app", KeyValueBackend.KV_2)** để tránh nhầm KV v1/v2. Phần ví dụ không chứa credentials thật; giá trị URL được xem là cấu hình nội bộ, không nên in ra log production.
+Use **VaultOperations.opsForKeyValue("kv-app", KeyValueBackend.KV_2)** to avoid KV v1/v2 confusion. The snippet contains no real credentials; URL values are treated as internal configuration and should not be printed to production logs.
 
 ~~~java
 import java.util.Map;
@@ -185,7 +185,7 @@ public final class OrdersSettingsReader {
         VaultResponse response = kv.get("orders/service");
 
         if (response == null || response.getData() == null) {
-            throw new IllegalStateException("Thiếu cấu hình orders/service");
+            throw new IllegalStateException("Missing orders/service config");
         }
 
         return resolveJdbcUrl(response.getData());
@@ -196,15 +196,15 @@ public final class OrdersSettingsReader {
         String modern = optionalString(data, "jdbc_url");
 
         if (legacy != null && modern != null && !legacy.equals(modern)) {
-            // Không ghi giá trị URL hoặc nội dung secret vào exception.
+            // Never include URL values or secret contents in exceptions.
             throw new IllegalStateException(
-                    "Hai trường cấu hình DB không đồng nhất");
+                    "Conflicting DB configuration fields");
         }
 
         String result = modern != null ? modern : legacy;
         if (result == null) {
             throw new IllegalStateException(
-                    "Không có trường db_url hoặc jdbc_url hợp lệ");
+                    "Neither db_url nor jdbc_url is valid");
         }
         return result;
     }
@@ -217,47 +217,47 @@ public final class OrdersSettingsReader {
         }
         if (!(value instanceof String text) || text.isBlank()) {
             throw new IllegalArgumentException(
-                    "Trường " + key + " phải là chuỗi không rỗng");
+                    "Field " + key + " must be a non-blank string");
         }
         return text;
     }
 }
 ~~~
 
-**Điểm thiết kế:**
+**Design points:**
 
-- **v2** ưu tiên trường mới nhưng vẫn hỗ trợ trường cũ khi rollback dữ liệu.
-- Nếu cả hai trường tồn tại nhưng khác nhau, reader **fail fast** thay vì âm thầm chọn một endpoint database khác.
-- **v1** tiếp tục đọc **db_url** trong suốt cửa sổ mixed-version; không cần nâng cấp tất cả instance tức thì.
-- Reader không tạo quyền truy cập Vault mới; workload phải có **read** trên đúng path.
-- Nếu secret không tồn tại, reader dừng theo quy tắc nghiệp vụ; không dùng URL mặc định không an toàn.
-- Với các giá trị thực sự nhạy cảm như password hoặc token, không log Map, VaultResponse hoặc chuỗi đã giải mã.
+- **v2** prefers the new field while still supporting the old field if data rolls back.
+- If both fields exist with conflicting values, the reader **fails fast** instead of silently picking a different database endpoint.
+- **v1** keeps reading **db_url** throughout the mixed-version window without requiring instant upgrades across all instances.
+- The reader introduces no new Vault privileges; the workload must hold **read** on that path.
+- If the secret is absent, the reader fails per business rules rather than falling back to an unsafe default URL.
+- For truly sensitive values such as passwords or tokens, never log the Map, `VaultResponse`, or decrypted strings.
 
-**Không áp dụng tự động mẫu “hai trường giống nhau” cho mọi loại bí mật.** Với khóa mã hóa, password, token và chứng thư, ý nghĩa của “hai phiên bản hợp lệ” thường là **hai credential cùng còn hạn trong một giai đoạn chuyển tiếp**, chứ không phải sao chép cùng một giá trị sang hai tên.
+**Do not apply the “two identical fields” pattern blindly to every secret type.** For encryption keys, passwords, tokens, and certificates, “two valid versions” usually means **two valid credentials coexisting during transition**, not duplicating the same secret value under two field names.
 
-## 6. Nếu hai phiên bản đều ghi KV thì sao?
+## 6. What If Both Versions Write to KV?
 
-Đọc tương thích dễ hơn **ghi tương thích**. Nếu **v1 writer** dùng **put** với payload chỉ có **db_url**, nó có thể ghi đè toàn bộ bản ghi và làm mất **jdbc_url** mà provisioning vừa thêm. Nếu **v2 writer** dùng put chỉ với **jdbc_url**, nó có thể xóa **db_url** và phá v1.
+Backward-compatible reads are easier than **compatible writes**. If a **v1 writer** calls **put** with a payload containing only **db_url**, it can overwrite the entire record and wipe out **jdbc_url** added by provisioning. If a **v2 writer** calls put with only **jdbc_url**, it can erase **db_url** and break v1.
 
-Các phương án:
+Options:
 
-| Phương án | Khi thích hợp | Yêu cầu |
+| Approach | When Appropriate | Requirements |
 | --- | --- | --- |
-| **Single writer** | Ít thay đổi, muốn giảm rủi ro | Chỉ một job/service chịu trách nhiệm ghi; cả v1 và v2 chỉ đọc |
-| **KV v2 patch** | Cập nhật vài field trên một bản ghi | Hiểu semantics, capability và kiểm chứng version |
-| **CAS/versioned operations** | Có nhiều writer hoặc cạnh tranh cập nhật | Dùng **VaultVersionedKeyValueOperations** và kiểm soát version |
-| **Tách path theo schema** | Cần thay đổi không thể giữ chung dữ liệu | v2 có path mới; phải dual-read/dual-write hoặc chuyển có điều phối |
-| **Cửa sổ đóng băng ghi** | Migration ngắn, writer không đa dạng | Thỏa thuận downtime ghi và kiểm tra sau migration |
+| **Single writer** | Few changes; minimize risk | Only one job/service writes; both v1 and v2 are read-only |
+| **KV v2 patch** | Updating specific fields on a record | Understand semantics, capabilities, and version checks |
+| **CAS/versioned operations** | Multiple writers or concurrent updates | Use **VaultVersionedKeyValueOperations** and enforce versions |
+| **Split paths by schema** | Incompatible changes that cannot share one record | v2 uses a new path; requires dual-read/dual-write or coordinated cutover |
+| **Write-freeze window** | Short migrations with limited writers | Agreed write downtime and post-migration verification |
 
-Spring Vault có **VaultVersionedKeyValueOperations**, hỗ trợ thao tác KV v2 gắn version/CAS. **VaultKeyValueOperations** tiện cho đọc/ghi cơ bản, nhưng các cập nhật cần CAS nên dùng API versioned và thử nghiệm rõ với phiên bản thư viện đang triển khai.
+Spring Vault provides **VaultVersionedKeyValueOperations** for version-aware KV v2 CAS operations. **VaultKeyValueOperations** suits basic reads/writes, whereas updates needing CAS should use the versioned API and be tested on your deployed library version.
 
-**Không coi việc giữ lịch sử KV v2 là giải pháp tự động cho race condition.** Hai writer có thể lần lượt tạo các version “hợp lệ” nhưng làm biến mất field mà phiên bản kia cần. Phải kiểm tra tính toàn vẹn của **schema hiện hành** sau từng thay đổi.
+**Never treat KV v2 history as an automatic cure for race conditions.** Two writers can sequentially produce “valid” revisions while overwriting fields the other version needs. Validate the integrity of the **active schema** after each mutation.
 
-## 7. Phân quyền và danh tính trong cửa sổ mixed-version
+## 7. Permissions and Identities During the Mixed-Version Window
 
-Hai bản ứng dụng có thể được triển khai dưới các Kubernetes ServiceAccount/roles khác nhau hoặc chia sẻ cùng một role được kiểm soát. Dù chọn phương án nào, ACL phải phục vụ **toàn bộ endpoints còn cần** trong cửa sổ.
+Two app versions may run under separate Kubernetes ServiceAccounts/roles or share one controlled role. Either way, ACLs must cover **all endpoints still required** during the window.
 
-Ví dụ nếu v1 và v2 cùng đọc một KV v2 path:
+For example, if v1 and v2 share one KV v2 path:
 
 ~~~hcl
 path "kv-app/data/orders/service" {
@@ -265,208 +265,208 @@ path "kv-app/data/orders/service" {
 }
 ~~~
 
-Nếu v2 chuyển sang **kv-app/data/orders/service-v2**, trong lúc hỗn hợp phải giữ đường cũ cho v1 và cấp quyền đường mới cho v2 (không nhất thiết cấp cả hai quyền cho cùng một role nếu identities khác nhau).
+If v2 moves to **kv-app/data/orders/service-v2**, keep the old path authorized for v1 while granting the new path for v2 during overlap (both permissions need not sit on the same role if identities are separate).
 
-**Ưu tiên tách policy theo ứng dụng và version** khi chức năng khác nhau:
+**Prefer splitting policies by application and version** when capabilities differ:
 
-| Identity | Phạm vi đọc | Quyền bổ sung |
+| Identity | Read Scope | Additional Permissions |
 | --- | --- | --- |
-| orders-api-v1 | Path cũ | Chỉ endpoint nghiệp vụ cần cho v1 |
-| orders-api-v2 | Path cũ (fallback), path mới khi cần | Chỉ endpoint nghiệp vụ cần cho v2 |
-| vault-provisioner | Path cấu hình cần ghi và policy được giao | Quyền mutation trong job riêng |
+| orders-api-v1 | Legacy path | Only business endpoints needed by v1 |
+| orders-api-v2 | Legacy path (fallback), new path as needed | Only business endpoints needed by v2 |
+| vault-provisioner | Target config paths and assigned policies | Mutation rights confined to dedicated job |
 
-Không cấp **sys/** hoặc root token cho v2 để “cho chắc”. Một **403 chỉ xảy ra ở v2** thường do policy chưa bao phủ path mới, role binding sai, namespace khác hoặc client library gọi endpoint khác; hãy điều tra nguyên nhân chính xác thay vì tăng quyền vô hạn.
+Never grant **sys/** or root tokens to v2 “just to be safe”. A **403 occurring only on v2** usually points to an ungranted new path, wrong role binding, different namespace, or changed client endpoint; diagnose the exact cause instead of over-granting permissions.
 
-Các bước kiểm tra:
+Verification commands:
 
 ~~~bash
-# Thực hiện với token thực sự của mỗi workload, trong môi trường test.
+# Run with each workload's real token in a test environment.
 vault token capabilities kv-app/data/orders/service
 vault token capabilities kv-app/data/orders/service-v2
 vault token lookup
 ~~~
 
-Không in/commit token hay copy response **vault token lookup** chứa metadata nhạy cảm vào báo cáo công khai. Với auth Kubernetes/JWT/AppRole, kiểm tra từng role mapping, token TTL và gắn policy; thay đổi auth role/policy phải xảy ra **trước** khi triển khai client phụ thuộc nó.
+Never print/commit tokens or paste sensitive **vault token lookup** metadata into public reports. With Kubernetes/JWT/AppRole auth, verify role mappings, token TTLs, and attached policies; auth role/policy updates must land **before** deploying clients that depend on them.
 
-### Cửa sổ token và lease
+### Token and Lease Windows
 
-Một instance v1 có thể có token hợp lệ hoặc dynamic lease được cấp từ trước. Tháo pod khỏi load balancer **chưa chứng minh** tất cả công việc v1 đã hoàn thành: background jobs, queue consumers, cron và long-running connections vẫn có thể sử dụng credential cũ.
+A v1 instance may hold previously issued valid tokens or dynamic leases. Removing a Pod from a load balancer **does not prove** all v1 work has finished: background jobs, queue consumers, cron tasks, and long-lived connections may still rely on older credentials.
 
-Quy trình phải xét:
+Procedures must account for:
 
-- Drain request và dừng background consumer theo cách có kiểm soát.
-- Thời gian sống tối đa của token/lease, khả năng renew và revocation.
-- SessionManager/ClientAuthentication của từng version trong Spring Vault.
-- Khả năng autoscaling hoặc rollback khởi động lại **image v1** sau khi tưởng rằng nó đã biến mất.
-- Thu hồi quyền/credential cũ **sau** khi các phụ thuộc đã được xóa khỏi cửa sổ hỗ trợ.
+- Draining requests and stopping background consumers cleanly.
+- Maximum token/lease lifetimes, renewals, and revocations.
+- Each Spring Vault version's `SessionManager`/`ClientAuthentication` behavior.
+- Autoscaling or rollbacks spinning up **v1 images** again after they appeared gone.
+- Revoking old permissions/credentials **only after** all dependent consumers leave the support window.
 
-**Thu hồi token v1 sớm có thể phá hoạt động của v1; để token cũ tồn tại quá lâu có thể làm tăng rủi ro.** Hai vấn đề phải được cân đối theo kế hoạch drain và chính sách bảo mật.
+**Revoking v1 tokens too early can break running v1 workloads; leaving old tokens alive too long increases exposure.** Balance both against your drain plan and security policy.
 
-## 8. Transit: xoay khóa nhưng vẫn decrypt ciphertext cũ
+## 8. Transit: Rotating Keys While Still Decrypting Older Ciphertext
 
-Transit thường được sử dụng để mã hóa giá trị trước khi lưu DB. Ciphertext có tiền tố như **vault:v1:**, **vault:v2:** thể hiện key version dùng để mã hóa, không phải version của ứng dụng.
+Transit commonly encrypts values before persisting them to a database. Ciphertexts prefixed with **vault:v1:** or **vault:v2:** encode the encryption key version, not the application version.
 
-Khi xoay khóa Transit **orders**:
+When rotating the Transit key **orders**:
 
 ~~~bash
-# Chỉ vận hành trên Vault lab hoặc theo quy trình được phê duyệt.
+# Operate only in a Vault lab or under approved procedures.
 vault write -f transit/keys/orders/rotate
 ~~~
 
-Vault tạo key version mới; những lời gọi encrypt sau này sử dụng key version mới theo cấu hình. Vault vẫn có thể decrypt ciphertext được tạo bằng version cũ khi key ring và **min_decryption_version** còn cho phép. Vì vậy, **rotate key không đồng nghĩa với việc phá ciphertext cũ ngay lập tức**.
+Vault creates a new key version; subsequent encrypt calls use the latest configured version. Vault can still decrypt ciphertexts produced by older versions as long as the key ring and **min_decryption_version** permit them. Therefore, **rotating a key does not immediately break older ciphertexts**.
 
-Hệ quả cho rollout:
+Rollout implications:
 
-- **v1** và **v2** có thể vẫn cùng encrypt/decrypt bằng tên key **orders**, miễn là API, policy, context và cấu hình key tương thích.
-- Trước khi tăng **min_decryption_version**, phải biết database/queue/backups còn ciphertext tạo từ version cũ hay không.
-- Nếu ciphertext cũ vẫn được đọc, không được khóa khả năng decrypt version cũ chỉ vì mọi pod đã dùng thư viện mới.
-- Có thể dùng **transit/rewrap/orders** để đưa ciphertext cũ sang key version mới mà không trả plaintext cho caller; ứng dụng phải quản lý cập nhật bản ghi/idempotency.
-- Các key có **derived context**, convergent encryption hoặc key type khác nhau cần test đầy đủ; không đổi tham số mật mã tùy ý giữa hai bản.
+- **v1** and **v2** can both encrypt/decrypt using key name **orders**, provided APIs, policies, contexts, and key settings remain compatible.
+- Before raising **min_decryption_version**, verify whether databases, queues, or backups still hold ciphertexts from older key versions.
+- While older ciphertexts are still read, never block decryption of older versions just because every Pod runs the newer library.
+- Use **transit/rewrap/orders** to re-encrypt older ciphertexts under the latest key version without exposing plaintext to callers; the app must handle record updates and idempotency.
+- Keys using **derived context**, convergent encryption, or distinct key types need full testing; never arbitrarily alter cryptographic parameters between versions.
 
-Ví dụ ma trận:
+Example matrix:
 
-| Dữ liệu | v1 cần đọc | v2 cần đọc | Hành động trước khi tăng min_decryption_version |
+| Data | v1 Must Read | v2 Must Read | Action Before Raising `min_decryption_version` |
 | --- | --- | --- | --- |
-| ciphertext key v1 trong DB | Có thể còn | Có | Rewrap/migrate và kiểm chứng |
-| ciphertext key v2 mới | Tùy client | Có | Test v1 decrypt nếu v1 còn chạy |
-| ciphertext trong queue chưa xử lý | Có thể còn | Có thể còn | Drain queue hoặc giữ key version |
-| Backups/archives | Có thể cần khi restore | Có thể cần | Thử restore có thể decrypt, giữ chính sách key retention |
+| v1-key ciphertext in DB | Possibly still | Yes | Rewrap/migrate and verify |
+| New v2-key ciphertext | Client-dependent | Yes | Test v1 decrypt if v1 still runs |
+| Unprocessed ciphertext in queues | Possibly still | Possibly still | Drain queues or retain key version |
+| Backups/archives | May be needed on restore | May be needed | Test restore decryption; align with key retention policy |
 
-**Đừng nâng min_decryption_version rồi chỉ kiểm tra dữ liệu mới.** Một version bị chặn decrypt có thể làm dữ liệu lịch sử hoặc snapshot rollback trở nên không sử dụng được.
+**Never raise `min_decryption_version` and test only newly encrypted data.** Blocking an old key version can render historical data or rollback snapshots unreadable.
 
-## 9. PKI/TLS: giai đoạn chuyển CA phải có trust overlap
+## 9. PKI/TLS: CA Transitions Require Trust Overlap
 
-Ứng dụng Java có thể sử dụng Spring Vault để xin chứng thư PKI và cũng dùng TLS để kết nối Vault server. Khi thay CA hoặc issuer, nhiều phiên bản ứng dụng có thể giữ **truststore khác nhau**.
+Java apps can use Spring Vault to issue PKI certificates and also use TLS to talk to the Vault server. When replacing a CA or issuer, coexisting application versions may hold **different truststores**.
 
-Kế hoạch chuyển CA thường gồm:
+A CA rotation plan typically includes:
 
-1. Phát hành **CA chain mới** và chuẩn bị trust bundle phù hợp.
-2. Cập nhật **truststore của mọi client cần kết nối**, sao cho trong giai đoạn chuyển tiếp tin cậy cả CA cũ và mới theo chính sách tổ chức.
-3. Chỉ sau khi các client cũ đã có khả năng trust chain mới, bắt đầu đổi chứng thư server/issuer.
-4. Kiểm thử **DNS SAN, IP SAN, hostname verification**, notBefore/notAfter, mTLS và cipher suites.
-5. Để CA cũ hết giai đoạn sử dụng rồi thu hồi loại bỏ có kiểm soát, không xóa sớm trong cửa sổ rollback.
+1. Issuing the **new CA chain** and preparing the updated trust bundle.
+2. Updating **every client truststore** so that during transition both old and new CAs are trusted per organizational policy.
+3. Rotating server/issuer certificates only after existing clients trust the new chain.
+4. Testing **DNS SANs, IP SANs, hostname verification**, `notBefore`/`notAfter`, mTLS, and cipher suites.
+5. Letting the old CA age out before removing it in a controlled step—never deleting it prematurely during the rollback window.
 
 ~~~mermaid
 flowchart LR
-    Old["v1: trust CA cũ"] --> Overlap["Cập nhật trust: CA cũ + CA mới"]
-    New["v2: trust CA cũ + CA mới"] --> Overlap
-    Overlap --> Switch["Đổi certificate/issuer"]
-    Switch --> Verify["Cả v1 và v2 bắt tay TLS thành công"]
-    Verify --> Remove["Loại CA cũ sau khi hết khả năng rollback"]
+    Old["v1: trusts old CA"] --> Overlap["Update trust: old CA + new CA"]
+    New["v2: trusts old CA + new CA"] --> Overlap
+    Overlap --> Switch["Swap certificate/issuer"]
+    Switch --> Verify["Both v1 and v2 complete TLS handshakes"]
+    Verify --> Remove["Remove old CA after rollback window ends"]
 ~~~
 
-Không hạ cấp **HTTPS → HTTP**, không dùng trust-all hoặc tắt hostname verification để vượt qua lỗi khi nâng cấp. Việc không thể bắt tay TLS cần được xử lý trước khi thao tác ACL, vì request có thể chưa đến Vault.
+Never downgrade **HTTPS → HTTP**, enable trust-all, or disable hostname verification to work around upgrade errors. TLS handshake failures must be resolved before checking ACLs, since requests may not even reach Vault.
 
-### Chứng thư do PKI cấp cho workload
+### PKI Certificates Issued to Workloads
 
-Khi thay role PKI hoặc TTL cấp chứng thư, xét **notAfter của certificate đã cấp**, lease/token liên quan và cách TLS listener reload. Token của Vault hết hạn không làm chứng thư X.509 tự hết hạn đúng lúc đó, và deploy version mới không tự thay chứng thư đã load trong runtime.
+When modifying PKI roles or certificate TTLs, check **issued certificate `notAfter`**, related leases/tokens, and how TLS listeners reload certificates. An expired Vault token does not immediately expire an X.509 certificate, and deploying a new app version does not automatically refresh certificates already loaded in memory.
 
-Nếu service mesh/sidecar, Java app hoặc proxy khác nhau quản lý certificate, test cả hai đường cài đặt trong rollout, không chỉ API issue trả thành công.
+If a service mesh/sidecar, Java app, and proxy manage certificates differently, test all active installation paths during rollout rather than checking only that the issue API returned success.
 
-## 10. Thư viện và cấu hình Spring Vault: đừng trộn các release tùy tiện
+## 10. Spring Vault Libraries and Configuration: Never Mix Releases Arbitrarily
 
-Nâng cấp thư viện Java khác với sửa schema secret. Một image v1 có thể dùng Spring Vault cũ, trong khi v2 dùng dependency mới và vẫn gọi cùng Vault cluster.
+Upgrading Java libraries differs from changing secret schemas. A v1 image may run an older Spring Vault while v2 runs newer dependencies against the same Vault cluster.
 
-Những điểm cần kiểm tra trong từng artifact:
+Items to verify per artifact:
 
-| Hạng mục | Câu hỏi cần trả lời |
+| Category | Question to Answer |
 | --- | --- |
-| **Dependency management** | Spring Boot BOM, Spring Cloud release train, Spring Vault Core có cùng tập version được hỗ trợ không? |
-| **Java/JDK** | Runtime target có đáp ứng yêu cầu library mới và truststore/cipher suites không? |
-| **API** | Phương thức **VaultOperations**, **VaultKeyValueOperations**, Transit/PKI/Token APIs đang dùng có đổi signature/semantics không? |
-| **KV backend** | Code gọi đúng KV v1 hay KV v2? API có tự phát hiện backend hay đã chỉ định **KeyValueBackend.KV_2**? |
-| **Authentication** | Kubernetes/JWT/AppRole có đổi cấu hình role, login mount hoặc JWT audience không? |
-| **Session lifecycle** | Client quản lý token renew/re-login/revoke thế nào? |
-| **HTTP stack** | TLS trust, timeout, proxy, exception mapping và retry có thay đổi khi nâng library không? |
-| **Serialization** | Null vs missing field, type conversion của JSON, Unicode, date/TTL có thay đổi không? |
-| **Spring Cloud Vault** | ConfigData import, property sources, bootstrap và auto-config có còn hợp đồng mong đợi không? |
+| **Dependency management** | Do Spring Boot BOM, Spring Cloud release train, and Spring Vault Core belong to a supported set? |
+| **Java/JDK** | Does the target runtime meet new library requirements, truststores, and cipher suites? |
+| **APIs** | Did any **VaultOperations**, **VaultKeyValueOperations**, Transit/PKI/Token method signatures or semantics change? |
+| **KV backend** | Does code target KV v1 or KV v2 accurately—auto-detected or explicit **KeyValueBackend.KV_2**? |
+| **Authentication** | Did Kubernetes/JWT/AppRole change role config, login mount, or JWT audience? |
+| **Session lifecycle** | How does the client handle token renewal, re-login, and revocation? |
+| **HTTP stack** | Did TLS trust, timeouts, proxies, exception mapping, or retries shift on library upgrade? |
+| **Serialization** | Did null vs. missing fields, JSON type conversion, Unicode, or date/TTL handling change? |
+| **Spring Cloud Vault** | Do ConfigData imports, property sources, bootstrap, and auto-config preserve the expected contract? |
 
-Ví dụ khác biệt API cần tránh:
+API pitfall to avoid:
 
 ~~~java
-// Khi đã biết mount là KV v2:
+// When the mount is known to be KV v2:
 VaultKeyValueOperations kv = vaultOperations.opsForKeyValue(
         "kv-app",
         VaultKeyValueOperationsSupport.KeyValueBackend.KV_2);
 
 VaultResponse response = kv.get("orders/service");
 
-// Khi cần đọc version cụ thể hoặc dùng CAS:
+// When reading a specific version or using CAS:
 VaultVersionedKeyValueOperations versioned =
         vaultOperations.opsForVersionedKeyValue("kv-app");
 ~~~
 
-**Không copy đoạn ví dụ của một release Spring Vault khác vào cả hai image mà chưa đối chiếu Javadoc tương ứng.** Một số phương thức và overload xuất hiện theo release; chọn dependency qua BOM và chạy compile/test cho từng version image.
+**Never copy an example from another Spring Vault release into both images without checking matching Javadocs.** Certain methods and overloads appear only in specific releases; manage dependencies via BOMs and compile/test each image version separately.
 
-Khi nâng Spring Cloud Vault, xem cả cơ chế nạp config ở startup; nếu một bản chỉ đọc secret khi khởi động, còn bản khác có refresh theo lifecycle khác, thời điểm nhìn thấy schema mới sẽ khác nhau. Không mặc định một thay đổi KV lập tức đi vào mọi JVM.
+When upgrading Spring Cloud Vault, also inspect startup config loading; if one version reads secrets only at boot while another refreshes on a lifecycle schedule, the two versions will observe schema changes at different times. Never assume a KV edit propagates instantaneously to every JVM.
 
-## 11. Rollout theo giai đoạn và điều kiện dừng
+## 11. Phased Rollout and Stop Conditions
 
-Đây là đề xuất vận hành cho nâng **orders-api v1 → v2**, trong đó thay field KV **db_url → jdbc_url**. Mỗi giai đoạn chỉ chuyển tiếp nếu điều kiện kiểm chứng đạt.
+Here is an operational plan for upgrading **orders-api v1 → v2** while renaming KV field **db_url → jdbc_url**. Advance phases only when verification gates pass.
 
-### Giai đoạn 0 — Inventory và chuẩn bị
+### Phase 0 — Inventory and Preparation
 
-- Chốt danh sách image version, số replica, cronjobs, consumers, long-lived tasks và cơ chế rollback.
-- Ghi nhận Java/Spring Vault/Vault server/plugin versions đang dùng.
-- Liệt kê path KV, policy, auth role, Transit keys, PKI issuers và TTL/token/lease liên quan.
-- Kiểm tra có những phiên bản **v1 vẫn có thể được autoscale/restart** không.
-- Chụp trạng thái cấu hình theo cơ chế backup an toàn; không xuất secret plaintext vào artifact báo cáo hoặc Git.
-- Lập tiêu chí **go/no-go** và danh sách người có quyền rollback.
+- Finalize the list of running image versions, replica counts, cronjobs, consumers, long-lived tasks, and rollback paths.
+- Record active Java, Spring Vault, Vault server, and plugin versions.
+- List relevant KV paths, policies, auth roles, Transit keys, PKI issuers, and token/lease TTLs.
+- Check whether **v1 instances can still autoscale or restart**.
+- Snapshot configs via secure backups; never export plaintext secrets into reports or Git.
+- Define **go/no-go** criteria and authorized rollback owners.
 
-### Giai đoạn 1 — Expand hợp đồng
+### Phase 1 — Expand the Contract
 
-- Thêm **jdbc_url** vào secret, giữ **db_url**; xác minh hai trường cùng ý nghĩa.
-- Tạo policy/auth binding cho v2 trước, không xóa policy cũ.
-- Nếu cần CA mới, cập nhật truststore trước khi đổi issuer/server certificate.
-- Nếu cần Transit key rotation, xác minh cả old/new ciphertext có thể decrypt.
-- Dùng Vault lab/staging để chạy cả v1 và v2 với dữ liệu tương thích.
+- Add **jdbc_url** to the secret while keeping **db_url**; verify both have equivalent values.
+- Create v2 policies/auth bindings first without deleting v1 policies.
+- If rotating CAs, update truststores before swapping issuer/server certificates.
+- If rotating Transit keys, verify both old and new ciphertexts decrypt.
+- Run both v1 and v2 against compatible data in a Vault lab/staging environment.
 
-### Giai đoạn 2 — Canary v2
+### Phase 2 — Canary v2
 
-- Triển khai **1–5%** traffic hoặc một số replica v2 phù hợp với mức rủi ro.
-- Cho v1 và v2 đọc cùng secret trong thời gian đủ để đi qua startup, cache refresh, token renewal và các đường nghiệp vụ chính.
-- Chạy smoke tests: KV read, Transit encrypt/decrypt, PKI/TLS, token/lease renew nếu thuộc luồng ứng dụng.
-- Đặt guardrail: tỷ lệ **403**, lỗi thiếu field, TLS handshake, latency p95/p99, startup failures, 5xx và token reauth.
-- Nếu lỗi vượt ngưỡng, dừng rollout và điều tra trước khi tăng traffic.
+- Route **1–5%** of traffic or an appropriate number of v2 replicas for your risk profile.
+- Let v1 and v2 read the shared secret long enough to exercise startup, cache refresh, token renewal, and core business flows.
+- Run smoke tests: KV read, Transit encrypt/decrypt, PKI/TLS, and token/lease renewal if applicable.
+- Watch guardrails: **403** rates, missing-field errors, TLS handshakes, p95/p99 latency, startup failures, 5xx rates, and token re-auth.
+- If errors exceed thresholds, halt rollout and investigate before shifting more traffic.
 
-Các tỷ lệ **1–5%** là ví dụ quy trình, không phải tiêu chuẩn bắt buộc; chọn theo lưu lượng và yêu cầu an toàn của hệ thống.
+The **1–5%** figure is a procedural example, not a universal rule; tailor percentages to your traffic and safety requirements.
 
-### Giai đoạn 3 — Rolling rollout và drain
+### Phase 3 — Rolling Rollout and Drain
 
-- Tăng tỷ lệ v2 từng bước có thời gian quan sát.
-- Bảo đảm v1 và v2 đều hoạt động trên hợp đồng **expand**.
-- Đối chiếu cả request web, background jobs, queue messages, timers và migration tasks.
-- Dừng v1 có kiểm soát, chặn cơ chế autoscale/rollback tự tạo thêm instance v1 ngoài kế hoạch.
-- Giữ dữ liệu/quyền cũ qua một **rollback window** đủ cho hoạt động thực tế và vòng đời token/lease/chứng thư.
+- Ramp v2 gradually with observation windows between steps.
+- Ensure both v1 and v2 stay healthy on the **expanded** contract.
+- Check web requests, background jobs, queue consumers, timers, and migration tasks alike.
+- Drain and shut down v1 cleanly, preventing autoscale or automated rollbacks from unexpectedly spawning more v1 instances.
+- Retain legacy data/permissions throughout a **rollback window** covering operational needs and token/lease/certificate lifetimes.
 
-### Giai đoạn 4 — Contract có điều kiện
+### Phase 4 — Conditional Contract
 
-Chỉ sau khi chứng minh v1 không còn chạy và rollback về v1 không còn thuộc kế hoạch:
+Only after proving zero v1 instances remain and rollback to v1 is off the table:
 
-- Xóa **db_url** qua một thay đổi cấu hình riêng có phê duyệt.
-- Thu hẹp policy/path cũ không còn sử dụng.
-- Tắt auth role cũ khi không còn client/lease/token hợp lệ cần đến nó và kế hoạch thu hồi đã được chấp thuận.
-- Điều chỉnh Transit **min_decryption_version** chỉ khi ciphertext và backups đã được đánh giá.
-- Loại CA cũ chỉ khi không còn client/certificate phụ thuộc.
-- Giữ khả năng phục hồi theo thủ tục mới thay vì giả định có thể quay lại v1.
+- Remove **db_url** via a separate approved configuration change.
+- Narrow legacy policies and unused paths.
+- Disable legacy auth roles once no valid clients, leases, or tokens need them and revocation is approved.
+- Adjust Transit **min_decryption_version** only after evaluating stored ciphertexts and backups.
+- Remove legacy CAs only after zero clients or certificates still rely on them.
+- Keep forward-recovery runbooks ready rather than assuming you can still revert to v1.
 
-**Contract là thay đổi có thể phá rollback.** Việc hoàn thành rolling update không tự động cho phép dọn tất cả thành phần cũ.
+**Contraction can break rollback.** Finishing a rolling update does not automatically make it safe to delete every legacy artifact.
 
-## 12. Ma trận thử nghiệm cho hai phiên bản cùng hoạt động
+## 12. Test Matrix for Coexisting Versions
 
-Một test suite cho v2 chạy độc lập là **chưa đủ**. Cần dựng **cặp version × schema** trong Vault test.
+Testing v2 in isolation is **insufficient**. Build a **version × schema** matrix in a test Vault.
 
-### 12.1 Test hợp đồng KV
+### 12.1 KV Contract Matrix
 
-| Ứng dụng | Secret chỉ có db_url | Secret có cả hai field | Secret chỉ có jdbc_url |
+| Application | Secret Has Only `db_url` | Secret Has Both Fields | Secret Has Only `jdbc_url` |
 | --- | --- | --- | --- |
-| **v1** | Pass | Pass | **Fail — dự kiến** |
-| **v2 compatible reader** | Pass qua fallback | Pass; xác minh đồng nhất | Pass |
-| **v2 strict sau contract** | Có thể Fail | Pass | Pass |
+| **v1** | Pass | Pass | **Fail — expected** |
+| **v2 compatible reader** | Pass via fallback | Pass; verifies equality | Pass |
+| **v2 strict post-contract** | May fail | Pass | Pass |
 
-**Trong mixed-version window chỉ được dùng hai cột đầu**, trừ khi v1 đã được sửa để hỗ trợ schema mới.
+**During the mixed-version window, only the first two columns are permissible**, unless v1 was patched to understand the new schema.
 
-Test đơn vị cho mapper ở mục 5:
+Unit tests for the mapper from Section 5:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -517,9 +517,9 @@ class OrdersSettingsCompatibilityTest {
 }
 ~~~
 
-### 12.2 Integration test với Vault test
+### 12.2 Integration Test Against a Test Vault
 
-Vault test cần mount **kv-app** kiểu KV v2, bản ghi **orders/service** có cả hai field và workload được cấp **read**. Test chỉ đọc, không sửa bí mật dùng chung:
+The test Vault needs a KV v2 mount **kv-app**, record **orders/service** with both fields populated, and a workload holding **read**. The test only reads without mutating shared secrets:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -549,104 +549,104 @@ class MixedVersionKvContractIT {
         assertThat(response.getData()).containsKeys(
                 "db_url", "jdbc_url");
 
-        // Không in URL/config/credential ra assertion message.
+        // Never print URL/config/credential values into assertion messages.
         assertThat(OrdersSettingsReader.resolveJdbcUrl(response.getData()))
                 .isNotBlank();
     }
 }
 ~~~
 
-Với CI, chạy **image v1** và **image v2** tách biệt trên cùng một môi trường Vault test được cô lập; xác minh v1 vẫn đọc được schema expand, trong khi v2 đọc được cả schema legacy và expand. Unit test của một class v2 không chứng minh bytecode v1 vẫn tương thích với secret hiện hành.
+In CI, run **image v1** and **image v2** separately against the same isolated test Vault; verify v1 still reads the expanded schema while v2 reads both legacy and expanded schemas. A v2 class's unit tests never prove v1 bytecode remains compatible with active secrets.
 
-### 12.3 Các tình huống bổ sung cần test
+### 12.3 Additional Scenarios to Test
 
-| Kịch bản | Đầu ra mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| v1 và v2 đồng thời đọc một KV path | Không lỗi schema, cả hai dùng cùng cấu hình hợp lệ |
-| Nhiều writer cùng cập nhật | CAS/patch chặn lost update hoặc có cơ chế điều phối |
-| v2 cần path mới | Policy/auth role cấp đủ, v1 path cũ vẫn hoạt động |
-| v1 decrypt ciphertext mới sau Transit rotate | Pass nếu key/context/policy hỗ trợ |
-| v2 đọc ciphertext cũ trong DB | Pass trước khi đổi min_decryption_version |
-| v1 nhận certificate mới | TLS handshake thành công sau trust overlap |
-| Token v1 renew trong lúc v2 canary | Không 403 do policy/role bị xóa sớm |
-| Workload có cache config | Khi refresh/restart vẫn đọc schema tương thích |
-| Queue có message v1 | v2 đọc/ghi hoặc xử lý theo schema message thích hợp |
-| Rollback v2 → v1 | Secret/policy/CA/key vẫn phục vụ v1 |
-| Một instance dùng thư viện Spring Vault mới | Thực thi endpoint và exception mapping đúng |
-| Một phần v2 fail | Traffic quay về v1 mà không cần phá contract đã expand |
+| v1 and v2 concurrently read one KV path | No schema failures; both resolve the same valid config |
+| Concurrent updates from multiple writers | CAS/patch prevents lost updates or coordination handles conflicts |
+| v2 needs a new path | Policy/auth role covers it while v1's legacy path still works |
+| v1 decrypts new ciphertext after Transit rotate | Passes if key, context, and policies align |
+| v2 reads older DB ciphertexts | Passes prior to raising `min_decryption_version` |
+| v1 receives new certificate | TLS handshake succeeds via trust overlap |
+| v1 token renews during v2 canary | Zero 403s from prematurely deleted roles/policies |
+| Workload caches config | Reload/restart continues reading compatible schema |
+| Queue holds v1 messages | v2 reads/writes or handles messages per schema contract |
+| Rollback v2 → v1 | Secrets, policies, CAs, and keys still serve v1 |
+| One version runs newer Spring Vault | Endpoints and exception mapping behave as expected |
+| Partial v2 failure | Traffic reverts to v1 without breaking the expanded contract |
 
-**Không dùng production Vault để test phá dữ liệu** như destroy KV version, trim Transit key hoặc thu hồi CA. Dùng Vault lab hoặc bản sao cấu hình được phép, với fake secrets.
+**Never use production Vault for destructive tests** such as destroying KV versions, trimming Transit keys, or revoking CAs. Use a Vault lab or authorized replica with synthetic secrets.
 
-## 13. Quan sát theo version và điều kiện rollback
+## 13. Per-Version Observability and Rollback Triggers
 
-Khi hai version cùng chạy, chỉ xem error rate tổng có thể che giấu vấn đề: 5% v2 fail hoàn toàn nhưng 95% v1 vẫn tốt khiến tỷ lệ lỗi chung trông có vẻ chấp nhận được.
+When two versions run together, aggregate error rates hide failures: 5% v2 completely failing alongside 95% healthy v1 makes overall error rates look deceptively acceptable.
 
-Các metric nên phân chia theo **app_version, operation, outcome** và **environment** với tập giá trị có kiểm soát:
+Break metrics down by **app_version, operation, outcome**, and **environment** using bounded label values:
 
-| Metric gợi ý | Cần phát hiện |
+| Suggested Metric | What It Detects |
 | --- | --- |
-| **vault_operation_errors_total{app_version,reason}** | 403, 404, TLS, timeout, 5xx theo version |
-| **vault_secret_contract_failure_total{app_version}** | Thiếu field, sai type, hai field không đồng nhất |
-| **vault_kv_read_duration_seconds{app_version}** | p95/p99 latency KV v1 vs v2 |
-| **vault_auth_login_failures_total{app_version}** | Role/JWT/token login bất thường |
-| **vault_token_renew_failures_total{app_version}** | Token/SessionManager thay đổi hành vi |
-| **vault_transit_decrypt_errors_total{app_version}** | Ciphertext cũ mới, key/context mismatch |
-| **vault_tls_handshake_failures_total{app_version}** | Truststore, SAN, CA rotation |
-| **app_ready_replicas{app_version}** | Instance phiên bản nào chưa sẵn sàng |
-| **queue_consumer_lag{app_version}** | Background consumers cũ/mới bị nghẽn |
-| **rollback_readiness_check** | Hợp đồng cũ còn phục vụ rollback được không |
+| **vault_operation_errors_total{app_version,reason}** | 403, 404, TLS, timeouts, and 5xx per version |
+| **vault_secret_contract_failure_total{app_version}** | Missing fields, wrong types, conflicting fields |
+| **vault_kv_read_duration_seconds{app_version}** | p95/p99 latency differences between v1 and v2 |
+| **vault_auth_login_failures_total{app_version}** | Abnormal role/JWT/token login failures |
+| **vault_token_renew_failures_total{app_version}** | Behavioral shifts in token/`SessionManager` |
+| **vault_transit_decrypt_errors_total{app_version}** | Old/new ciphertext or key/context mismatches |
+| **vault_tls_handshake_failures_total{app_version}** | Truststore, SAN, or CA rotation failures |
+| **app_ready_replicas{app_version}** | Which version's instances are not ready |
+| **queue_consumer_lag{app_version}** | Stalled old or new background consumers |
+| **rollback_readiness_check** | Whether legacy contracts still support rollback |
 
-Tên metric chỉ là đề xuất cho Micrometer/Prometheus; không phải metric mặc định do Spring Vault tự phát sinh.
+Metric names are suggestions for Micrometer/Prometheus, not metrics emitted automatically by Spring Vault.
 
-**Không gắn** token, full secret path nhạy cảm, plaintext KV, database URL, ciphertext hoặc tenant ID không kiểm soát vào metric labels/logs.
+**Never attach** tokens, sensitive full secret paths, KV plaintext, database URLs, ciphertexts, or unbounded tenant IDs to metric labels or logs.
 
-### Go/no-go và rollback
+### Go/No-Go and Rollback Gates
 
-Một kế hoạch release nên có ngưỡng đã được nhóm vận hành thống nhất, ví dụ:
+A release plan should define operator-agreed thresholds, for example:
 
-- Nếu lỗi **schema_contract** ở v2 lớn hơn 0 với một đường bắt buộc, **dừng tăng canary**.
-- Nếu 403/TLS/token renewal tăng chỉ ở v2, **chặn rollout** và điều tra identity/compatibility.
-- Nếu p95/p99 tăng vượt SLO hoặc v2 không xử lý được queue message v1, **rollback v2** khi contract cũ vẫn còn.
-- Nếu đã contract và loại **db_url**, rollback về v1 có thể **không còn an toàn**. Phải phục hồi hợp đồng KV trước hoặc chọn hướng khắc phục khác theo runbook.
+- If **schema_contract** errors in v2 exceed 0 on a required path, **halt canary expansion**.
+- If 403/TLS/token renewal errors spike only in v2, **block rollout** and investigate identity/compatibility.
+- If p95/p99 breaches SLO or v2 fails on v1 queue messages, **roll back v2** while the legacy contract remains intact.
+- Once contracted and **db_url** is removed, rolling back to v1 may **no longer be safe**. Restore the KV contract first or follow forward-recovery runbooks.
 
-Những tiêu chí này cần cụ thể theo từng môi trường; không lấy số lượng request nhỏ ở canary làm bằng chứng an toàn cho mọi trường hợp.
+Tune thresholds per environment; never treat low canary request counts as proof of safety across all traffic patterns.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hậu quả | Biện pháp |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Xóa field KV cũ ngay khi v2 deploy | v1 lỗi khi đọc/khởi động lại | Expand trước, contract sau |
-| Chỉ test v2 trên schema mới | Không biết v1 còn chạy được không | Test v1 × schema expand |
-| Đổi KV v1 sang KV v2 mà không sửa path | 404/403 vì endpoint và ACL khác | Kế hoạch migration engine/path và policy riêng |
-| Nhiều writer dùng KV v2 put không CAS | Mất field giữa hai lần cập nhật | Single writer, patch/CAS, concurrency test |
-| Tháo quyền auth/policy v1 quá sớm | v1 hoặc job cũ bị 403 | Drain, kiểm tra token/lease/rollback window |
-| Xoay Transit rồi chặn decrypt key cũ ngay | Không giải mã được ciphertext lịch sử | Rewrap/migrate trước, test restore |
-| Đổi CA không có trust overlap | TLS fail ở các pod cũ | Cập nhật truststore trước khi đổi cert |
-| Nghĩ Spring Boot/Spring Vault có version giống nhau | Dependency conflict hoặc API không khớp | Kiểm tra BOM, release notes, resolved graph |
-| Chỉ so sánh error rate chung | Lỗi canary bị che bởi traffic v1 | Metric theo app_version |
-| Contract trong cùng release với canary | Rollback phá bí mật/đường dẫn cũ | Tách release dọn dữ liệu |
-| Dùng root token để kiểm thử | Không phát hiện ACL sai | Token workload thật với policy tối thiểu |
-| Log VaultResponse để debug | Lộ secret/credential | Log operation/status/correlation ID đã làm sạch |
-| Coi pod v1 = 0 là đã hết v1 | Cron/queue/autoscale/rollback có thể khởi tạo v1 | Kiểm soát toàn bộ nguồn chạy v1 |
+| Deleting old KV fields as soon as v2 deploys | v1 fails on reads or restarts | Expand first, contract later |
+| Testing v2 only against the new schema | Unknown whether v1 still works | Test v1 × expanded schema |
+| Upgrading KV v1 to KV v2 without updating paths | 404/403 due to different endpoints and ACLs | Separate engine/path and policy migration plan |
+| Multiple writers using KV v2 `put` without CAS | Fields wiped out between concurrent writes | Single writer, patch/CAS, concurrency tests |
+| Revoking v1 auth/policies too early | v1 instances or old jobs hit 403 | Drain, check tokens/leases and rollback window |
+| Rotating Transit and immediately blocking old keys | Historical ciphertexts become undecryptable | Rewrap/migrate first; test backup restores |
+| Changing CAs without trust overlap | Older Pods fail TLS handshakes | Update truststores before swapping certificates |
+| Assuming Spring Boot and Spring Vault share versions | Dependency conflicts or API mismatches | Check BOM, release notes, and resolved dependency graph |
+| Comparing only aggregate error rates | Canary failures masked by v1 traffic | Tag metrics by `app_version` |
+| Contracting in the same release as canary | Rollback breaks old secrets or paths | Separate data-cleanup releases |
+| Testing with a root token | Masks broken ACLs | Use real workload tokens with least-privilege policies |
+| Logging `VaultResponse` while debugging | Leaks secrets and credentials | Log sanitized operation/status/correlation IDs |
+| Assuming v1 Pod count = 0 means v1 is gone | Cron, queues, autoscaling, or rollback may respawn v1 | Audit every possible v1 execution source |
 
-## 15. Checklist chốt kế hoạch triển khai
+## 15. Final Deployment Planning Checklist
 
-1. **Inventory:** biết chính xác version nào còn chạy/có thể rollback, kể cả jobs và consumers.
-2. **Compatibility matrix:** đối chiếu Spring Boot/Cloud/Vault dependencies, Java, Vault server, plugins và API đang gọi.
-3. **Secret contract:** định nghĩa field/path cũ-mới và thời gian cùng tồn tại; thử tất cả tổ hợp cần hỗ trợ.
-4. **ACL/auth:** cấp quyền endpoint mới trước rollout; chỉ xóa quyền cũ sau drain/rollback window.
-5. **KV writes:** kiểm soát put/patch, CAS và nhiều writer để không mất field.
-6. **Transit:** giữ khả năng decrypt ciphertext cũ; trì hoãn thay đổi min_decryption_version cho đến khi dữ liệu được migrate.
-7. **PKI/TLS:** chuẩn bị trust overlap, kiểm tra SAN, notAfter, reissue và TLS listener reload.
-8. **Token/lease:** đánh giá TTL, renew/revoke và tác vụ nền lâu dài; không thu hồi sớm quyền cần cho v1.
-9. **Canary/rolling:** tăng phiên bản theo giai đoạn, có tiêu chí dừng và rollback đã kiểm thử.
-10. **Observability:** đo lỗi/latency/auth/TLS theo **app_version**; không log secret.
-11. **Contract:** dọn path/field/role/CA/key cũ trong release riêng, sau khi xác nhận v1 không còn được dùng.
-12. **Recovery:** biết khôi phục cả artifact lẫn hợp đồng Vault khi rollback, không chỉ redeploy image cũ.
+1. **Inventory:** know every version still running or eligible for rollback, including jobs and consumers.
+2. **Compatibility matrix:** align Spring Boot/Cloud/Vault dependencies, Java, Vault server, plugins, and active APIs.
+3. **Secret contract:** define old/new fields and paths plus overlap duration; test every supported combination.
+4. **ACL/auth:** grant new endpoint permissions before rollout; revoke old permissions only after drain and rollback windows close.
+5. **KV writes:** control `put`/`patch`, CAS, and multiple writers so fields are never dropped.
+6. **Transit:** preserve decryption for older ciphertexts; delay raising `min_decryption_version` until data is migrated.
+7. **PKI/TLS:** establish trust overlap; verify SANs, `notAfter`, re-issuance, and TLS listener reloads.
+8. **Tokens/leases:** account for TTLs, renewals/revocations, and long-running background tasks without prematurely revoking v1 permissions.
+9. **Canary/rolling:** ramp versions in stages with clear stop gates and tested rollbacks.
+10. **Observability:** track errors, latency, auth, and TLS per **`app_version`**; never log secrets.
+11. **Contract:** remove old paths, fields, roles, CAs, and keys in a separate release once zero v1 usage is confirmed.
+12. **Recovery:** know how to restore both artifacts and Vault contracts on rollback, not just redeploying an old image.
 
-**Kết luận:** nâng cấp **SPRING_VAULT** khi nhiều phiên bản ứng dụng cùng hoạt động là bài toán **tương thích hợp đồng và vòng đời bí mật**, không chỉ là thay dependency hoặc rolling restart. Trong giai đoạn mixed-version, thiết kế **expand → migrate → contract**, kiểm thử kết hợp v1/v2, giữ ranh giới ACL và mật mã, rồi dọn trạng thái cũ chỉ khi cửa sổ rollback đã thực sự kết thúc.
+**Conclusion:** upgrading **SPRING_VAULT** while multiple application versions coexist is a **contract-compatibility and secret-lifecycle problem**, not just bumping dependencies or running a rolling restart. During the mixed-version phase, follow **expand → migrate → contract**, test both v1 and v2 combinations, preserve ACL and cryptographic boundaries, and clean up legacy state only once the rollback window has truly closed.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Vault — VaultOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultOperations.html).
 - [Spring Vault — VaultKeyValueOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultKeyValueOperations.html).
@@ -654,7 +654,7 @@ Những tiêu chí này cần cụ thể theo từng môi trường; không lấ
 - [Spring Vault — Authentication](https://docs.spring.io/spring-vault/reference/vault/authentication.html).
 - [Spring Cloud Release Train Reference](https://docs.spring.io/spring-cloud-release/reference/index.html).
 - [Spring Boot — Upgrading](https://docs.spring.io/spring-boot/upgrading.html).
-- [HashiCorp Vault — KV v1/v2 version comparison](https://developer.hashicorp.com/vault/docs/secrets/kv).
+- [HashiCorp Vault — KV v1/v2 Version Comparison](https://developer.hashicorp.com/vault/docs/secrets/kv).
 - [HashiCorp Vault — KV v2 HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2).
 - [HashiCorp Vault — Transit Secrets Engine](https://developer.hashicorp.com/vault/docs/secrets/transit).
 - [HashiCorp Vault — Transit HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/transit).

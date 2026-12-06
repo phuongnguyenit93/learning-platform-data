@@ -1,48 +1,48 @@
-# Phân biệt một component Maven với các asset đi kèm
+# Distinguishing a Maven Component from Its Associated Assets
 
-## 1. Vì sao cần phân biệt component và asset?
+## 1. Why Distinguish Between Component and Asset?
 
-Khi vận hành Sonatype Nexus Repository cho các dự án Java và pipeline CI/CD, người quản trị thường gặp hai màn hình hoặc API với các con số khác nhau: **số component** và **số asset**. Một phiên bản thư viện có thể chỉ được tính là một component nhưng được lưu dưới nhiều file `.pom`, `.jar`, `-sources.jar`, `-javadoc.jar`, checksum và chữ ký. Nếu nhầm hai khái niệm, bạn có thể:
+When operating Sonatype Nexus Repository for Java projects and CI/CD pipelines, administrators often encounter two screens or APIs showing different numbers: **component count** and **asset count**. A single library version may count as just one component while being stored across multiple `.pom`, `.jar`, `-sources.jar`, `-javadoc.jar`, checksum, and signature files. Confusing the two concepts can lead to mistakes:
 
-- Tưởng rằng repository chứa nhiều phiên bản thư viện hơn thực tế vì đếm số file.
-- Kết luận thiếu package khi thấy POM nhưng không thấy file JAR, hoặc ngược lại.
-- Xóa nhầm cả một phiên bản khi chỉ định xóa component thay vì kiểm tra asset.
-- Nhầm lỗi checksum, metadata hoặc classifier với lỗi không tìm thấy dependency.
-- Ước lượng sai dung lượng và phạm vi backup/retention khi quản trị hosted, proxy, group.
+- Assuming the repository holds more library versions than it actually does because you counted files.
+- Concluding a package is missing when you see a POM without a JAR file, or vice versa.
+- Accidentally deleting an entire version by issuing a component delete instead of inspecting assets.
+- Confusing checksum, metadata, or classifier errors with a missing dependency.
+- Miscalculating storage capacity and backup/retention scope when administering hosted, proxy, and group repositories.
 
-Đây là kiến thức nền tảng của chương **Kho Maven** trong module vận hành Nexus Repository. Bài học giải thích cách nhận diện component, tìm asset gắn với component và sử dụng thông tin đó khi xuất bản artifact từ Maven hoặc tải qua Nexus.
+This is foundational knowledge for the **Maven Repositories** chapter in the Nexus Repository operations module. This lesson explains how to identify a component, locate assets belonging to that component, and use this knowledge when publishing artifacts from Maven or downloading through Nexus.
 
-**Mục tiêu sau bài học:**
+**Objectives after this lesson:**
 
-1. Mô tả quan hệ **một component Maven → nhiều asset liên quan**.
-2. Giải thích tọa độ **GAV** và vai trò của `extension`, `classifier`, `packaging`.
-3. Phân loại chính xác POM, JAR, sources, Javadoc, checksum, chữ ký và `maven-metadata.xml`.
-4. Đọc cấu trúc đường dẫn Maven2 và các giá trị trong Nexus UI/REST API.
-5. Giải thích tác động của hosted/proxy/group và SNAPSHOT đến số lượng file thực tế.
-6. Chẩn đoán các tình huống thiếu asset, sai classifier, lỗi metadata và hành vi xóa/cập nhật.
+1. Describe the **one Maven component → many related assets** relationship.
+2. Explain **GAV** coordinates and the roles of `extension`, `classifier`, and `packaging`.
+3. Accurately classify POM, JAR, sources, Javadoc, checksums, signatures, and `maven-metadata.xml`.
+4. Read Maven2 path structures and values in the Nexus UI/REST API.
+5. Explain how hosted/proxy/group repositories and SNAPSHOTs affect actual file counts.
+6. Diagnose missing assets, wrong classifiers, metadata errors, and delete/update behaviors.
 
-> **Quy tắc ghi nhớ:** Trong Nexus, **component** là thực thể logic nhận diện một phiên bản package Maven theo GAV; **asset** là một file cụ thể của phiên bản đó hoặc một file khác được lưu trong repository. Một component có thể chứa nhiều asset. Không phải mọi file Maven metadata đều là một component riêng.
+> **Rule of thumb:** In Nexus, a **component** is the logical entity identifying a Maven package version by GAV; an **asset** is a specific file of that version or another file stored in the repository. One component can contain multiple assets. Not every Maven metadata file is a separate component.
 
-## 2. Tên gọi dễ nhầm: artifact của Maven và component/asset của Nexus
+## 2. Easily Confused Terms: Maven Artifact vs. Nexus Component/Asset
 
-Trong hệ sinh thái Maven, từ **artifact** có thể được dùng cho một file phát hành cụ thể (ví dụ `sdk-1.4.0.jar`), hoặc nói rộng hơn về dependency có tọa độ để Maven tìm và tải. Trong Nexus Repository, hai lớp khái niệm được phân biệt:
+In the Maven ecosystem, the term **artifact** can refer to a specific published file (e.g., `sdk-1.4.0.jar`), or more broadly to a dependency with coordinates that Maven resolves and downloads. In Nexus Repository, two conceptual layers are distinguished:
 
-| Khái niệm | Nghĩa ở cấp quản lý | Định danh minh họa |
+| Concept | Management-level meaning | Illustrative identifier |
 |---|---|---|
-| **Maven component (Nexus)** | Một đơn vị package ở **một version**; tập hợp các file liên quan | `com.acme.payments:payment-sdk:1.4.0` |
-| **Maven asset (Nexus)** | Một file đơn lẻ có đường dẫn trong repository | `payment-sdk-1.4.0.jar` |
-| **Maven coordinate (GAV)** | Tọa độ logic của component | `groupId` + `artifactId` + `version` |
-| **Artifact variant** | File cùng GAV nhưng khác extension/classifier | `payment-sdk-1.4.0-sources.jar` |
-| **Maven repository metadata** | Dữ liệu phục vụ Maven tìm version/snapshot | `maven-metadata.xml` |
-| **Nexus repository** | Kho chứa và phân phối các component/asset | `maven-releases`, `maven-central-proxy` |
+| **Maven component (Nexus)** | A package unit at **one version**; a collection of related files | `com.acme.payments:payment-sdk:1.4.0` |
+| **Maven asset (Nexus)** | A single file with a path in the repository | `payment-sdk-1.4.0.jar` |
+| **Maven coordinate (GAV)** | Logical coordinates of the component | `groupId` + `artifactId` + `version` |
+| **Artifact variant** | A file with the same GAV but a different extension/classifier | `payment-sdk-1.4.0-sources.jar` |
+| **Maven repository metadata** | Data helping Maven discover versions/snapshots | `maven-metadata.xml` |
+| **Nexus repository** | Repository storing and distributing components/assets | `maven-releases`, `maven-central-proxy` |
 
-Sonatype xác định một **Maven component** bằng bộ **Group ID, Artifact ID, Version (GAV)**. Các file cùng GAV như POM, JAR và source JAR nằm trong cùng nhóm logic component trong Nexus. Số asset thực tế có thể nhiều hoặc ít tùy packaging và nội dung đã publish hoặc đã được proxy cache.
+Sonatype identifies a **Maven component** by its **Group ID, Artifact ID, Version (GAV)**. Files sharing the same GAV—such as the POM, JAR, and source JAR—belong to the same logical component group in Nexus. The actual asset count may be higher or lower depending on packaging and what was published or cached by a proxy.
 
-**Lưu ý:** Khái niệm component trong giao diện và REST API **được xác định trong từng repository**. Nếu cùng GAV xuất hiện ở hai hosted hoặc một hosted và proxy, đừng mặc định chúng là đúng một bản lưu vật lý hay có cùng bytes; cần đối chiếu repository, đường dẫn và checksum.
+**Note:** Component identity in the UI and REST API **is scoped per repository**. If the same GAV appears in two hosted repositories or in both a hosted and a proxy repository, do not assume they share the same physical stored copy or identical bytes; verify the repository, path, and checksum.
 
-## 3. GAV là danh tính của một Maven component
+## 3. GAV Is the Identity of a Maven Component
 
-Xét một thư viện Java giả định:
+Consider a hypothetical Java library:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0">
@@ -54,7 +54,7 @@ Xét một thư viện Java giả định:
 </project>
 ~~~
 
-Danh tính logic trong Maven:
+Logical identity in Maven:
 
 ~~~text
 groupId    = com.acme.payments
@@ -64,7 +64,7 @@ version    = 1.4.0
 GAV       = com.acme.payments:payment-sdk:1.4.0
 ~~~
 
-Nexus hiển thị component theo các trường tương ứng:
+Nexus displays the component with the corresponding fields:
 
 ~~~text
 format     = maven2
@@ -74,25 +74,25 @@ version    = 1.4.0
 repository = maven-releases
 ~~~
 
-Dòng `repository` giúp xác định **bản lưu trong kho nào**. Cùng một GAV có thể hiện diện trong các repository khác nhau; không nên coi GAV đơn độc là khóa duy nhất của cả hệ thống Nexus.
+The `repository` line identifies **which repository holds this copy**. The same GAV can exist across different repositories; never treat GAV alone as a globally unique key across the entire Nexus instance.
 
-### 3.1. Những thuộc tính dễ bị nhầm với danh tính component
+### 3.1. Attributes easily confused with component identity
 
-| Thuộc tính | Ví dụ | Tác dụng | Tự tạo component khác GAV không? |
+| Attribute | Example | Purpose | Creates a different GAV component? |
 |---|---|---|---|
-| `groupId` | `com.acme.payments` | Namespace của package, ánh xạ thành thư mục | **Có**, nếu đổi groupId |
-| `artifactId` | `payment-sdk` | Tên của package | **Có**, nếu đổi artifactId |
-| `version` | `1.4.0` | Phiên bản logic | **Có**, nếu đổi version |
-| `packaging` | `jar`, `pom`, `war` | Quy định loại output và hành vi build/publish | Thường **không**, khi GAV vẫn giữ nguyên |
-| `extension` | `jar`, `pom`, `war` | Đuôi file asset được tải/đẩy | **Không**: là biến thể file |
-| `classifier` | `sources`, `javadoc`, `tests` | Phân biệt biến thể của cùng version | **Không**: là biến thể file |
-| Checksum/digest | SHA-1, SHA-256, MD5... | Xác minh nội dung của một file | **Không** |
-| Signature | File `.asc` | Chữ ký tách rời của một asset | **Không** |
-| Repository name | `maven-releases` | Kho hosted/proxy nơi asset tồn tại | Không đổi GAV; **đổi bản lưu/nguồn** |
+| `groupId` | `com.acme.payments` | Package namespace, mapped to directories | **Yes**, if groupId changes |
+| `artifactId` | `payment-sdk` | Package name | **Yes**, if artifactId changes |
+| `version` | `1.4.0` | Logical version | **Yes**, if version changes |
+| `packaging` | `jar`, `pom`, `war` | Determines output type and build/publish behavior | Usually **no**, when GAV stays the same |
+| `extension` | `jar`, `pom`, `war` | File extension of the downloaded/uploaded asset | **No**: it is a file variant |
+| `classifier` | `sources`, `javadoc`, `tests` | Distinguishes variants within the same version | **No**: it is a file variant |
+| Checksum/digest | SHA-1, SHA-256, MD5... | Verifies the content of a file | **No** |
+| Signature | `.asc` file | Detached signature of an asset | **No** |
+| Repository name | `maven-releases` | Hosted/proxy repository where the asset resides | Does not change GAV; **changes stored copy/source** |
 
-`packaging`, `type`, `extension` không phải luôn là một phép ánh xạ 1-1. Ví dụ một dự án có `packaging=pom` thường chỉ publish POM, còn một số loại package tạo file `.war`, `.ear` hoặc đính kèm nhiều file. Maven resolver sử dụng `type`/`classifier` của dependency để chọn asset theo handler phù hợp; không thể suy rằng mọi GAV đều phải có `.jar`.
+`packaging`, `type`, and `extension` are not always a 1-to-1 mapping. For example, a project with `packaging=pom` usually publishes only a POM, while other packaging types produce `.war`, `.ear`, or attach multiple files. The Maven resolver uses the dependency's `type`/`classifier` to pick the asset via the appropriate handler; do not assume every GAV must have a `.jar`.
 
-### 3.2. Sơ đồ một component và nhiều asset
+### 3.2. Diagram of one component and multiple assets
 
 ~~~mermaid
 flowchart TD
@@ -101,23 +101,23 @@ flowchart TD
   C --> J["payment-sdk-1.4.0.jar"]
   C --> S["payment-sdk-1.4.0-sources.jar"]
   C --> D["payment-sdk-1.4.0-javadoc.jar"]
-  C -. "các file đi kèm, nếu được publish" .-> K[".sha1 / .md5 / .asc / checksum khác"]
+  C -. "accompanying files, if published" .-> K[".sha1 / .md5 / .asc / other checksums"]
 ~~~
 
-**Một component không mặc nhiên có đủ tất cả file trong sơ đồ.** Một thư viện chỉ có POM, hoặc POM và JAR, vẫn có thể hợp lệ; source/Javadoc JAR là các artifact đính kèm tùy cách build. Sự có mặt của checksum/signature cũng tùy công cụ, quy trình publish và chính sách kho.
+**A component does not automatically have every file shown in the diagram.** A library with only a POM, or a POM and JAR, can still be valid; source/Javadoc JARs are optional attached artifacts depending on the build configuration. The presence of checksum/signature files also depends on the tooling, publishing workflow, and repository policies.
 
-## 4. Đọc đường dẫn asset theo Maven2 layout
+## 4. Reading Asset Paths in the Maven2 Layout
 
-Maven2 repository layout ánh xạ tọa độ logic thành URL. Với version release, cấu trúc cơ bản:
+The Maven2 repository layout maps logical coordinates to URLs. For a release version, the basic structure is:
 
 ~~~text
-<repository-root>/<groupId dạng đường dẫn>/<artifactId>/<version>/
+<repository-root>/<groupId as path>/<artifactId>/<version>/
     <artifactId>-<version>[-classifier].<extension>
 ~~~
 
-Quy tắc: dấu chấm trong `groupId` được chuyển thành dấu `/`.
+Rule: dots in `groupId` are converted into `/` characters.
 
-Ví dụ GAV `com.acme.payments:payment-sdk:1.4.0`:
+Example for GAV `com.acme.payments:payment-sdk:1.4.0`:
 
 ~~~text
 https://nexus.example.org/repository/maven-releases/
@@ -128,37 +128,37 @@ https://nexus.example.org/repository/maven-releases/
     payment-sdk-1.4.0-javadoc.jar
 ~~~
 
-Cách đọc từng đường dẫn:
+How to read each path:
 
-| URL/path đuôi | GAV liên quan | Extension | Classifier |
+| URL/path suffix | Related GAV | Extension | Classifier |
 |---|---|---|---|
-| `payment-sdk-1.4.0.pom` | `com.acme.payments:payment-sdk:1.4.0` | `pom` | Không có |
-| `payment-sdk-1.4.0.jar` | Cùng GAV | `jar` | Không có |
-| `payment-sdk-1.4.0-sources.jar` | Cùng GAV | `jar` | `sources` |
-| `payment-sdk-1.4.0-javadoc.jar` | Cùng GAV | `jar` | `javadoc` |
-| `payment-sdk-1.4.0-tests.jar` | Cùng GAV, nếu build tạo test JAR | `jar` | `tests` |
-| `payment-sdk-1.4.0.pom.sha1` | Checksum của POM, nếu tồn tại | File checksum riêng | Không phải một artifact variant để thêm vào dependency |
-| `payment-sdk-1.4.0.jar.asc` | Chữ ký của JAR, nếu tồn tại | File chữ ký | Không phải classifier `asc` |
+| `payment-sdk-1.4.0.pom` | `com.acme.payments:payment-sdk:1.4.0` | `pom` | None |
+| `payment-sdk-1.4.0.jar` | Same GAV | `jar` | None |
+| `payment-sdk-1.4.0-sources.jar` | Same GAV | `jar` | `sources` |
+| `payment-sdk-1.4.0-javadoc.jar` | Same GAV | `jar` | `javadoc` |
+| `payment-sdk-1.4.0-tests.jar` | Same GAV, if build produces a test JAR | `jar` | `tests` |
+| `payment-sdk-1.4.0.pom.sha1` | POM checksum, if present | Separate checksum file | Not an artifact variant to add as a dependency |
+| `payment-sdk-1.4.0.jar.asc` | JAR signature, if present | Signature file | Not a classifier `asc` |
 
-**Phân biệt hai loại thuộc tính:**
+**Distinguish two types of properties:**
 
-- Một **asset** có thể mang trường `checksum` trong metadata REST API của Nexus, ví dụ `checksum.sha1`, dù không có một file `.sha1` được hiển thị tương ứng ở nơi bạn đang xem.
-- Một **file checksum** `payment-sdk-1.4.0.jar.sha1` là tài nguyên có đường dẫn riêng nếu được lưu/cung cấp, không phải bản thân hash trong JSON. Không nên đếm số version bằng cách đếm các file checksum.
+- An **asset** can carry a `checksum` field in Nexus REST API metadata, such as `checksum.sha1`, even if no corresponding `.sha1` file is displayed where you are looking.
+- A **checksum file** `payment-sdk-1.4.0.jar.sha1` is a resource with its own path if stored/served, not the hash field itself in JSON. Do not count versions by counting checksum files.
 
-Đường dẫn trên có tính minh họa; chỉ triển khai endpoint HTTP/TLS và quyền đúng theo hệ thống đang vận hành. Ở Nexus, server lưu nội dung asset trong **blob store** và metadata trong hệ quản lý phù hợp; đường dẫn Maven là **đường truy cập logic**, không đồng nghĩa phải tồn tại một file cùng cấu trúc dưới filesystem blob store.
+The paths above are illustrative; always configure HTTP/TLS endpoints and permissions according to the environment you operate. In Nexus, the server stores asset contents in a **blob store** and metadata in the appropriate datastore; the Maven path is a **logical access path**, which does not mean a file with that directory structure exists on the blob store filesystem.
 
-## 5. Vai trò của từng file thường gặp
+## 5. Role of Each Common File
 
-### 5.1. POM: mô tả dependency và cách Maven sử dụng component
+### 5.1. POM: describes dependencies and how Maven uses the component
 
-File `.pom` là POM được publish cho component. Nó có thể chứa:
+The `.pom` file is the published POM for the component. It can contain:
 
-- GAV, tên, mô tả, license, thông tin dự án.
-- Danh sách dependencies và quản lý version.
-- Parent, module hoặc các khai báo khác phục vụ mô hình Maven.
-- `packaging` để xác định output chính.
+- GAV, name, description, license, and project metadata.
+- Dependency list and dependency management versions.
+- Parent, modules, or other declarations used by the Maven model.
+- `packaging` to specify the primary output.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0">
@@ -177,27 +177,27 @@ Ví dụ rút gọn:
 </project>
 ~~~
 
-Khi một ứng dụng khai báo dependency `payment-sdk:1.4.0`, Maven thường cần **POM** để xây dựng dependency graph, đồng thời tải **JAR** để dùng bytecode. POM không chứa toàn bộ bytecode của JAR.
+When an application declares a dependency on `payment-sdk:1.4.0`, Maven typically needs the **POM** to construct the dependency graph, while downloading the **JAR** for the bytecode. The POM does not contain the JAR's bytecode.
 
-Không phải mọi component Maven đều có main JAR. Ví dụ parent POM và BOM sử dụng `packaging=pom`. Nếu một BOM chỉ có `billing-bom-1.0.0.pom`, việc không thấy `billing-bom-1.0.0.jar` là **bình thường**.
+Not every Maven component has a main JAR. For example, parent POMs and BOMs use `packaging=pom`. If a BOM only has `billing-bom-1.0.0.pom`, not seeing `billing-bom-1.0.0.jar` is **normal**.
 
-### 5.2. JAR chính: mã bytecode hoặc tài nguyên được đóng gói
+### 5.2. Main JAR: packaged bytecode or resources
 
-`payment-sdk-1.4.0.jar` là asset binary chính của một component có packaging jar. Một phiên bản có thể phát hành file JAR mà **không** có source/Javadoc attachment; Maven vẫn có thể sử dụng JAR nếu metadata/dependencies hợp lệ.
+`payment-sdk-1.4.0.jar` is the primary binary asset of a component with `jar` packaging. A version can publish a JAR file **without** source/Javadoc attachments; Maven can still consume the JAR as long as metadata/dependencies are valid.
 
-Không dùng kích thước JAR để suy dung lượng của cả component. POM, source JAR, Javadoc, checksum và các asset khác cũng tiêu thụ tài nguyên lưu trữ hoặc cache.
+Do not use the JAR size to estimate the storage footprint of the entire component. POM, source JAR, Javadoc, checksums, and other assets also consume storage or cache resources.
 
-### 5.3. Sources JAR và Javadoc JAR: cùng GAV, khác classifier
+### 5.3. Sources JAR and Javadoc JAR: same GAV, different classifier
 
-Các bản đính kèm thường được tạo bởi plugin build tương ứng:
+Attachments are typically produced by their corresponding build plugins:
 
 ~~~text
-payment-sdk-1.4.0.jar          # artifact chính
-payment-sdk-1.4.0-sources.jar  # Java source để IDE xem và điều hướng
-payment-sdk-1.4.0-javadoc.jar  # tài liệu API
+payment-sdk-1.4.0.jar          # main artifact
+payment-sdk-1.4.0-sources.jar  # Java sources for IDE inspection and navigation
+payment-sdk-1.4.0-javadoc.jar  # API documentation
 ~~~
 
-Trong Maven dependency coordinate, classifier có thể được yêu cầu trực tiếp. Ví dụ mô tả source JAR:
+In Maven dependency coordinates, a classifier can be requested directly. Example describing the source JAR:
 
 ~~~xml
 <dependency>
@@ -209,11 +209,11 @@ Trong Maven dependency coordinate, classifier có thể được yêu cầu tr�
 </dependency>
 ~~~
 
-Đây là một **asset variant** của cùng GAV, không phải một component version khác. Thông thường IDE/Maven plugin quản lý tải sources/Javadoc tự động; không cần khai báo source JAR như dependency ứng dụng trong project production.
+This is an **asset variant** of the same GAV, not a different component version. Normally IDEs/Maven plugins handle downloading sources/Javadoc automatically; you do not need to declare a source JAR as an application dependency in a production project.
 
-### 5.4. Checksum và chữ ký: xác thực nội dung từng file
+### 5.4. Checksums and signatures: verifying per-file content
 
-Các file `.sha1`, `.md5` hoặc checksum khác có thể đi kèm artifact/metadata, tùy repository và client. Hash trong Nexus REST API thường gắn với **mỗi asset**, ví dụ:
+`.sha1`, `.md5`, or other checksum files may accompany artifacts/metadata depending on the repository and client. Hashes in the Nexus REST API are typically attached **per asset**, for example:
 
 ~~~json
 {
@@ -225,40 +225,40 @@ Các file `.sha1`, `.md5` hoặc checksum khác có thể đi kèm artifact/meta
 }
 ~~~
 
-Các chuỗi hex trên **chỉ là giá trị minh họa**, không phải checksum thật. Checksum dùng để phát hiện byte thay đổi/hỏng, nhưng **MD5 và SHA-1 không đủ là bằng chứng an ninh chống giả mạo** trước đối thủ chủ động. Đối với provenance và integrity có yêu cầu bảo mật, cần bổ sung hash hiện đại như SHA-256, chữ ký xác thực, quy trình publish đáng tin cậy và policy kiểm soát nguồn.
+The hex strings above are **illustrative values only**, not real checksums. Checksums detect altered/corrupted bytes, but **MD5 and SHA-1 are not sufficient security proof against tampering** by an active adversary. For provenance and integrity with security requirements, supplement with modern hashes like SHA-256, cryptographic signatures, trusted publishing workflows, and source control policies.
 
-Chữ ký `.asc` (nếu có) là file phụ liên quan đến artifact, được kiểm tra theo khóa và chính sách của người phát hành. Nexus Repository lưu/phân phối artifact; việc phát hiện lỗ hổng và tuân thủ license ở cấp ứng dụng còn liên quan đến các khả năng như Sonatype Lifecycle, không tự phát sinh từ một checksum hợp lệ.
+An `.asc` signature (if present) is an auxiliary file associated with an artifact, verified against the publisher's keys and policies. Nexus Repository stores/distributes artifacts; application-level vulnerability detection and license compliance also involve capabilities such as Sonatype Lifecycle and do not automatically follow from a valid checksum.
 
-### 5.5. Maven metadata không phải một component version bổ sung
+### 5.5. Maven metadata is not an extra component version
 
-`maven-metadata.xml` giúp Maven khám phá versions, thông tin release và bản SNAPSHOT timestamped:
+`maven-metadata.xml` helps Maven discover versions, release info, and timestamped SNAPSHOT builds:
 
 ~~~text
 com/acme/payments/payment-sdk/
     maven-metadata.xml
-    maven-metadata.xml.sha1         # nếu được cung cấp
+    maven-metadata.xml.sha1         # if provided
     1.4.0/
         payment-sdk-1.4.0.pom
         payment-sdk-1.4.0.jar
 
 com/acme/payments/payment-sdk/1.5.0-SNAPSHOT/
-    maven-metadata.xml             # metadata snapshot trong thư mục version
+    maven-metadata.xml             # snapshot metadata inside the version directory
     ...
 ~~~
 
-Metadata này **khác file `payment-sdk-1.4.0.pom`** và không tạo một GAV version mới. Theo mô hình Maven, repository metadata là những file mà Maven xử lý khi resolve/discover. Trong Nexus, các file metadata có thể được lưu/cung cấp dưới dạng asset và được quản lý theo quy tắc riêng của format; không mặc định mọi `maven-metadata.xml` đều được liệt kê như asset thành viên của một component GAV cụ thể.
+This metadata is **different from `payment-sdk-1.4.0.pom`** and does not create a new GAV version. Under the Maven model, repository metadata consists of files Maven processes during resolution/discovery. In Nexus, metadata files may be stored/served as assets and managed according to format-specific rules; do not assume every `maven-metadata.xml` is listed as a member asset of a specific GAV component.
 
-**Hệ quả:** Nếu REST API liệt kê nhiều asset hơn tổng asset gắn trên từng component trả về, có thể liên quan metadata ở cấp repository hoặc pagination. Không suy rằng dữ liệu bị sai nếu chỉ dựa vào phép cộng thô.
+**Consequence:** If the REST API lists more assets than the sum of assets attached to each returned component, that may be due to repository-level metadata or pagination. Do not assume data is corrupted based solely on raw addition.
 
-## 6. SNAPSHOT: cùng base version nhưng đường dẫn file thay đổi
+## 6. SNAPSHOT: Same Base Version, Changing File Paths
 
-Với release `1.4.0`, tên thư mục và tên file thường trùng version. Với SNAPSHOT, Maven tách:
+For release `1.4.0`, the directory name and filename usually match the version. For SNAPSHOTs, Maven separates:
 
-- **base version:** ví dụ `1.5.0-SNAPSHOT`, thường là thư mục.
-- **timestamped effective version:** ví dụ `1.5.0-20261130.030405-2`, được ghi trong tên file khi publish SNAPSHOT độc nhất.
-- **metadata:** `maven-metadata.xml` cho biết build timestamp/version tương ứng để Maven resolve.
+- **base version:** e.g., `1.5.0-SNAPSHOT`, usually the directory name.
+- **timestamped effective version:** e.g., `1.5.0-20261130.030405-2`, recorded in filenames when publishing unique SNAPSHOTs.
+- **metadata:** `maven-metadata.xml`, indicating the corresponding build timestamp/version for Maven to resolve.
 
-Ví dụ:
+Example:
 
 ~~~text
 com/acme/payments/payment-sdk/1.5.0-SNAPSHOT/
@@ -270,11 +270,11 @@ com/acme/payments/payment-sdk/1.5.0-SNAPSHOT/
     payment-sdk-1.5.0-20261130.033015-3.jar
 ~~~
 
-Đây là minh họa về **nhiều lần publish**; file thực tế tùy chính sách unique SNAPSHOT, plugin và retention. Không cố suy số component từ cách đếm tên file snapshot theo timestamp: Nexus có cách xác định component và quản lý snapshots theo metadata/phiên bản riêng. Khi điều tra, cần đọc GAV mà Nexus báo, metadata, đường dẫn asset và thời điểm publish.
+This illustrates **multiple publishes**; actual files depend on unique SNAPSHOT settings, plugins, and retention policies. Do not try to infer component counts by counting timestamped snapshot filenames: Nexus has its own rules for identifying components and managing snapshots via metadata/versions. When investigating, inspect the GAV reported by Nexus, the metadata, asset paths, and publish timestamps.
 
-**Lỗi thường gặp:** Người dùng yêu cầu `1.5.0-SNAPSHOT` nhưng mở trực tiếp URL `payment-sdk-1.5.0-SNAPSHOT.jar` và nhận 404, vì repository đã lưu dạng timestamped. Maven resolver dựa vào metadata để tìm tên file phù hợp; cần đọc cả `maven-metadata.xml` thay vì ghép URL theo cảm tính.
+**Common mistake:** A user requests `1.5.0-SNAPSHOT`, opens the URL `payment-sdk-1.5.0-SNAPSHOT.jar` directly, and gets a 404 because the repository stores timestamped files. The Maven resolver relies on metadata to find the right filename; read `maven-metadata.xml` rather than guessing URLs.
 
-## 7. Quan hệ component/asset tại hosted, proxy và group
+## 7. Component/Asset Relationships in Hosted, Proxy, and Group Repositories
 
 ~~~mermaid
 flowchart TB
@@ -284,61 +284,61 @@ flowchart TB
   BC --> AJ["JAR asset"]
   BC --> AS["Sources / Javadoc assets"]
   UP["Maven Central"] --> P["Proxy: maven-central-proxy"]
-  P --> PC["Component sau khi được cache"]
-  PC --> PA["Những asset đã fetch/cache"]
+  P --> PC["Cached component"]
+  PC --> PA["Fetched/cached assets"]
   H --> G["Group: maven-public"]
   P --> G
   G --> DEV["Developer / Maven resolve"]
 ~~~
 
-### 7.1. Hosted: publish có thể tạo nhiều asset cho một component
+### 7.1. Hosted: publishing can create multiple assets for one component
 
-Với Maven deploy cho project `jar`, pipeline thường upload POM và main JAR, rồi các artifact đính kèm nếu build tạo ra. Tùy plugin, thao tác có thể gồm nhiều HTTP requests, checksum và metadata. Khi một request thất bại giữa chừng, cần kiểm tra **từng asset**, không chỉ dựa vào log “deploy started”.
+In a Maven deploy for a `jar` project, the pipeline typically uploads the POM and main JAR, followed by any attached artifacts produced by the build. Depending on plugins, the operation may involve multiple HTTP requests, checksums, and metadata updates. When a request fails mid-way, inspect **each individual asset** rather than relying solely on a "deploy started" log line.
 
-Nếu không có `sources` JAR, lý do có thể đơn giản là Maven Source Plugin chưa được cấu hình để tạo/attach asset; không cần tạo component khác.
+If the `sources` JAR is missing, the reason may simply be that the Maven Source Plugin was not configured to generate/attach the asset; there is no need to create another component.
 
-### 7.2. Proxy: cache chỉ những gì được yêu cầu và đủ điều kiện
+### 7.2. Proxy: caches only what is requested and eligible
 
-Một Maven proxy trỏ upstream có thể:
+A Maven proxy pointing upstream may behave as follows:
 
-1. Lần đầu client yêu cầu POM → Nexus tải và cache POM.
-2. Lần sau client yêu cầu JAR → Nexus tải và cache JAR.
-3. IDE sau đó yêu cầu sources → Nexus mới tải sources nếu upstream có.
+1. First, a client requests the POM → Nexus downloads and caches the POM.
+2. Next, a client requests the JAR → Nexus downloads and caches the JAR.
+3. Later, an IDE requests sources → only then does Nexus download sources if available upstream.
 
-Do vậy, trong một thời điểm nhất định, component đã có trên proxy nhưng **danh sách asset được cache chưa đầy đủ** so với mọi file upstream. Không đòi proxy phải tải toàn bộ javadoc/source/checksum của một version chỉ vì client đã resolve POM.
+Therefore, at any given point in time, a component can exist in the proxy while its **cached asset list is incomplete** compared to all files upstream. Do not expect a proxy to fetch every javadoc/source/checksum for a version just because a client resolved the POM.
 
-Một số file metadata có lịch refresh/cache khác với file artifact. Lỗi proxy upstream, negative cache và permission có thể làm POM tải được nhưng JAR vẫn lỗi hoặc ngược lại.
+Some metadata files have different refresh/cache schedules from artifact files. Upstream proxy failures, negative caching, and permissions can cause the POM to succeed while the JAR fails, or vice versa.
 
-### 7.3. Group: endpoint hợp nhất để đọc, không tạo version mới
+### 7.3. Group: unified read endpoint, does not create a new version
 
-Group `maven-public` có thể đặt hosted trước proxy. Khi client gửi một GET vào group, Nexus dùng các member để tìm asset. Điều này **không biến một GAV thành hai component chỉ vì có group**. Khi cần xác định dữ liệu thực sự lưu ở đâu, kiểm tra hosted/proxy member và đường dẫn nguồn.
+A Group `maven-public` may place hosted before proxy. When a client sends a GET to the group, Nexus queries its members to locate the asset. This **does not turn one GAV into two components just because a group exists**. When you need to determine where data actually resides, inspect the hosted/proxy members and source paths.
 
-Nếu cùng GAV tồn tại ở hosted và proxy với nội dung khác nhau, group order và quy tắc metadata có thể ảnh hưởng kết quả resolve. Vì vậy nên tránh **trùng GAV với nội dung khác** giữa những kho được group phục vụ.
+If the same GAV exists in both hosted and proxy with different contents, group order and metadata rules can affect resolution results. Therefore, avoid **duplicate GAVs with differing contents** across repositories served by a group.
 
-| Tình huống | Hành vi nên hiểu | Bước kiểm tra |
+| Situation | Expected behavior | Verification step |
 |---|---|---|
-| Hosted có POM + JAR | Một GAV với các asset đã publish | UI/REST ở hosted |
-| Proxy chỉ cache POM | Component/asset có thể xuất hiện chưa đầy đủ | URL proxy; kiểm tra request JAR trực tiếp |
-| Group GET được JAR | Client nhận bytes từ một member | Member nào phục vụ, checksum của JAR |
-| Group có nhiều member chứa cùng GAV | Có nguy cơ xung đột nguồn | Group order, policy namespace, checksum |
-| Hosted mới publish sources JAR | Thêm asset variant vào version đã có nếu deployment policy cho phép | Quan sát assets trong component và quyền publish |
+| Hosted has POM + JAR | One GAV with its published assets | UI/REST on the hosted repo |
+| Proxy only cached the POM | Component/assets may appear incomplete | Proxy URL; test requesting the JAR directly |
+| Group GET returns the JAR | Client receives bytes from one member | Which member served it, and the JAR checksum |
+| Group has multiple members with the same GAV | Risk of source conflict | Group order, namespace policy, checksum |
+| Hosted later publishes a sources JAR | Adds an asset variant to the existing version if deployment policy allows | Inspect assets in the component and publish permissions |
 
-## 8. Xem component và assets trong Nexus UI
+## 8. Viewing Components and Assets in the Nexus UI
 
-Tùy Nexus One UI hay Classic UI, nhãn menu có thể khác đôi chút. Quy trình thao tác chung:
+Depending on whether you use the Nexus One UI or Classic UI, menu labels may vary slightly. General workflow:
 
-1. Mở **Browse** và chọn repository Maven cụ thể như `maven-releases`, `maven-central-proxy`; có thể xem group để biết đường đọc nhưng điều tra dữ liệu lưu nên ưu tiên member.
-2. Tìm namespace `com.acme.payments`, artifact `payment-sdk`, version `1.4.0`.
-3. Chọn component hoặc version để xem **Group, Name, Version** và danh sách **assets**.
-4. Nhấp từng asset để đối chiếu tên file, đường dẫn, extension, classifier, kích thước, checksum và download URL (những trường hiển thị phụ thuộc UI/permission/phiên bản).
-5. So sánh cách Maven yêu cầu file với asset có thực: `.pom`, `.jar`, `-sources.jar`, metadata snapshot.
-6. Khi xem qua group có kết quả khó hiểu, truy tiếp member hosted hoặc proxy để xác định nguồn/nguồn cache.
+1. Open **Browse** and select a specific Maven repository such as `maven-releases` or `maven-central-proxy`; you can view a group to inspect the read path, but prioritize members when investigating stored data.
+2. Locate namespace `com.acme.payments`, artifact `payment-sdk`, version `1.4.0`.
+3. Select the component or version to inspect **Group, Name, Version** and the **assets** list.
+4. Click each asset to verify filename, path, extension, classifier, size, checksum, and download URL (displayed fields depend on UI/permissions/version).
+5. Compare what Maven requests with the actual assets: `.pom`, `.jar`, `-sources.jar`, snapshot metadata.
+6. When a group view shows confusing results, trace into the hosted or proxy members to determine the source or cached origin.
 
-UI Search có thể tìm theo tọa độ component hoặc file asset. Đừng so sánh số lượng trong UI nếu filter/pagination khác nhau hoặc các repository được chọn không giống nhau.
+UI Search can query by component coordinates or asset files. Do not compare counts in the UI if filters/pagination differ or if different repositories are selected.
 
-### 8.1. Câu hỏi tự kiểm tra trong giao diện
+### 8.1. Self-check question in the UI
 
-Giả sử UI báo:
+Suppose the UI reports:
 
 ~~~text
 Repository: maven-releases
@@ -350,33 +350,33 @@ Assets:
   payment-sdk-1.4.0-javadoc.jar
 ~~~
 
-Kết luận đúng:
+Correct conclusions:
 
-- Số component đang xét: **1**.
-- Số asset thuộc component trong danh sách này: **4**.
-- File `sources` và `javadoc` không làm version thành `1.4.0-sources` hay `1.4.0-javadoc`.
-- Chưa có thông tin để khẳng định asset checksum hay repository metadata có được lưu ở đâu, có file chữ ký hay không; cần xem API/UI hoặc đường dẫn thực.
+- Number of components under inspection: **1**.
+- Number of assets belonging to the component in this list: **4**.
+- The `sources` and `javadoc` files do not turn the version into `1.4.0-sources` or `1.4.0-javadoc`.
+- There is not yet enough information to state whether checksum assets or repository metadata are stored or whether signature files exist; check the API/UI or actual paths.
 
-## 9. Tra cứu bằng REST API: hai cấp danh sách
+## 9. Querying via REST API: Two Listing Levels
 
-Nexus Repository có endpoint REST khác nhau cho component và asset. Đường dẫn minh họa dưới đây dùng địa chỉ quản trị nội bộ; thay base URL/repo bằng cấu hình thật và dùng credential có quyền **đọc** thích hợp.
+Nexus Repository provides separate REST endpoints for components and assets. The illustrative paths below use an internal administrative address; replace the base URL/repo with your real configuration and use credentials with appropriate **read** permissions.
 
-### 9.1. Liệt kê component trong một repository
+### 9.1. Listing components in a repository
 
 ~~~http
 GET /service/rest/v1/components?repository=maven-releases
 ~~~
 
-Ví dụ dùng `curl`:
+Example using `curl`:
 
 ~~~bash
-# Sẽ được hỏi mật khẩu nếu chỉ nhập username.
-# Không đưa token hay password vào lệnh trong log CI.
+# Prompts for password if only username is provided.
+# Do not put tokens or passwords directly in CI command logs.
 curl --fail-with-body --user "$NEXUS_USER" \
   'https://nexus.example.org/service/rest/v1/components?repository=maven-releases'
 ~~~
 
-Response minh họa **rút gọn**, chỉ giữ các trường quan trọng:
+**Abbreviated** illustrative response, retaining key fields:
 
 ~~~json
 {
@@ -416,17 +416,17 @@ Response minh họa **rút gọn**, chỉ giữ các trường quan trọng:
 }
 ~~~
 
-ID là opaque identifier do Nexus cấp, **không nên tự tạo bằng cách ghép GAV**; các giá trị `opaque-...` trong ví dụ không phải ID API hợp lệ để gọi thật. Trường `assets` cho thấy quan hệ component → asset. Với classifier, metadata Maven2 của asset có thể có thêm `classifier`. Một asset còn có thể chứa `downloadUrl`, `contentType`, `checksum` và thuộc tính khác tùy endpoint/bản triển khai.
+IDs are opaque identifiers issued by Nexus and **should not be constructed by concatenating GAV**; the `opaque-...` values in the example are not valid API IDs for live requests. The `assets` field shows the component → asset relationship. When a classifier is present, the asset's `maven2` metadata may also include `classifier`. An asset can also include `downloadUrl`, `contentType`, `checksum`, and other fields depending on the endpoint/deployment.
 
-**Pagination:** endpoint trả `items` và `continuationToken`. Khi token khác `null`, cần gọi trang sau với token đó mới có danh sách đầy đủ. **Không dùng số item của trang đầu làm tổng component**. Tương tự, không mặc định thứ tự trả về là theo tên hoặc version.
+**Pagination:** the endpoint returns `items` and `continuationToken`. When the token is not `null`, fetch subsequent pages with that token to obtain the full list. **Do not use the item count on the first page as the total component count**. Likewise, do not assume results are sorted by name or version.
 
-Có thể dùng endpoint chi tiết:
+You can use the detail endpoint:
 
 ~~~http
 GET /service/rest/v1/components/{id}
 ~~~
 
-### 9.2. Liệt kê assets độc lập
+### 9.2. Listing assets independently
 
 ~~~http
 GET /service/rest/v1/assets?repository=maven-releases
@@ -437,7 +437,7 @@ curl --fail-with-body --user "$NEXUS_USER" \
   'https://nexus.example.org/service/rest/v1/assets?repository=maven-releases'
 ~~~
 
-Response rút gọn:
+Abbreviated response:
 
 ~~~json
 {
@@ -463,37 +463,37 @@ Response rút gọn:
 }
 ~~~
 
-`/assets` thường hữu ích khi cần tìm một file theo path hoặc kiểm tra checksum/download URL. `/components` hữu ích khi cần đánh giá một version và **các file liên quan**. Endpoint chi tiết cho asset:
+`/assets` is especially useful when locating a file by path or checking checksums/download URLs. `/components` is useful when evaluating a version and **its related files**. Detail endpoint for an asset:
 
 ~~~http
 GET /service/rest/v1/assets/{id}
 ~~~
 
-Hai endpoint đều có phân trang. Đối với repository lớn, có thể dùng API **Search components/assets** để lọc, thay vì tải mọi trang từ mọi repository. Tên tham số tìm kiếm và khả năng truy cập phụ thuộc phiên bản; đối chiếu Swagger/API Reference ngay trên Nexus đang vận hành.
+Both endpoints are paginated. For large repositories, use the **Search components/assets** API to filter rather than paging through every repository. Exact search parameter names and accessibility depend on the Nexus version; check the Swagger/API Reference directly on your running Nexus instance.
 
-### 9.3. Đối chiếu API với yêu cầu tải file
+### 9.3. Cross-checking API results against a file download request
 
-Một client request thực tế:
+An actual client request:
 
 ~~~http
 GET /repository/maven-releases/com/acme/payments/payment-sdk/1.4.0/payment-sdk-1.4.0-sources.jar
 ~~~
 
-Để xử lý, kiểm tra:
+To troubleshoot, check:
 
-1. `repository` trong kết quả API có đúng hosted/proxy member được yêu cầu?
-2. `assets[].path` có khớp file `-sources.jar`?
-3. `maven2.classifier` có phải `sources`, `extension` có phải `jar` (nếu trường xuất hiện)?
-4. Asset có `downloadUrl` đúng và tài khoản client được quyền đọc không?
-5. Client đang đi **group** hay repository member trực tiếp, có bị cache tại client không?
+1. Does `repository` in the API result match the requested hosted/proxy member?
+2. Does `assets[].path` match the `-sources.jar` file?
+3. Is `maven2.classifier` equal to `sources` and `extension` equal to `jar` (if those fields are present)?
+4. Does the asset have a valid `downloadUrl`, and does the client account have read permission?
+5. Is the client going through a **group** or directly hitting the member repository, and is anything cached on the client?
 
-Không dùng tài khoản admin cho một job chỉ cần liệt kê/đọc. Tránh đưa mật khẩu/token vào command line trong log, ảnh chụp hay tài liệu.
+Do not use an admin account for a job that only needs to list or read. Avoid exposing passwords/tokens on the command line in logs, screenshots, or documentation.
 
-## 10. Liên hệ với Maven build và publish
+## 10. Connection to Maven Builds and Publishing
 
-### 10.1. Một lệnh Maven deploy có thể tạo nhiều asset
+### 10.1. One Maven deploy command can create multiple assets
 
-Với project `packaging=jar` và `distributionManagement` trỏ hosted:
+For a project with `packaging=jar` and `distributionManagement` pointing to hosted:
 
 ~~~xml
 <distributionManagement>
@@ -514,15 +514,15 @@ Maven build/publish:
 mvn -B clean deploy
 ~~~
 
-`deploy` đưa artifact, POM và attachment (nếu có) lên remote hosted theo Maven Deploy Plugin và build lifecycle. `mvn install` chỉ đưa artifact vào **local Maven repository** theo lifecycle, không publish lên Nexus hosted. Nếu CI chạy `install` thành công nhưng chưa chạy `deploy`, Nexus có thể chưa có asset mới nào.
+`deploy` uploads the artifact, POM, and attachments (if any) to the remote hosted repository via the Maven Deploy Plugin and build lifecycle. `mvn install` only installs the artifact into the **local Maven repository** in the lifecycle and does not publish to Nexus hosted. If CI runs `install` successfully without running `deploy`, Nexus will not have any new assets.
 
-Trên môi trường production, dùng service account và cơ chế secret của CI; ID `nexus-releases` trong `distributionManagement` phải khớp cấu hình `<server>` trong Maven settings để lấy credential deploy.
+In production environments, use a service account and CI secret management; the `nexus-releases` ID in `distributionManagement` must match a `<server>` entry in Maven settings to supply deploy credentials.
 
-### 10.2. Làm sao có sources và Javadoc?
+### 10.2. How are sources and Javadoc produced?
 
-Maven JAR Plugin tạo JAR chính trong workflow thông thường. Để publish source/Javadoc JAR, dùng plugin phù hợp, chẳng hạn `maven-source-plugin` và `maven-javadoc-plugin` ở pha/lifecycle phù hợp. Các plugin đính kèm asset với classifier tương ứng.
+The Maven JAR Plugin creates the main JAR in a standard workflow. To publish source/Javadoc JARs, configure the appropriate plugins, such as `maven-source-plugin` and `maven-javadoc-plugin`, bound to the appropriate lifecycle phase. These plugins attach assets with their corresponding classifiers.
 
-Ví dụ phần cấu hình đính kèm sources:
+Example snippet to attach sources:
 
 ~~~xml
 <build>
@@ -544,13 +544,13 @@ Ví dụ phần cấu hình đính kèm sources:
 </build>
 ~~~
 
-Đây là **ví dụ** cần kiểm tra tính tương thích plugin/JDK và build hiện tại. Nếu dự án đang dùng release plugin hoặc quy trình kiểm soát nguồn riêng, cần đặt đúng lifecycle để artifacts xuất hiện trước bước deploy.
+This is an **example** whose plugin/JDK compatibility with your current build must be verified. If the project uses a release plugin or custom source-control workflow, place the execution in the right lifecycle phase so artifacts are attached before `deploy`.
 
-**Với release bất biến:** khi đã publish `1.4.0` mà thiếu sources JAR, chính sách hosted có thể từ chối việc thêm/ghi bổ sung cho cùng version theo cách triển khai. Hãy kiểm tra deployment policy và chuẩn phát hành; đừng mở quyền ghi đè release lâu dài chỉ để sửa một lần. Có thể cần phát hành phiên bản mới hoặc kế hoạch khắc phục được phê duyệt.
+**For immutable releases:** once `1.4.0` is published without a sources JAR, hosted policies may reject adding/overwriting files for the same version depending on deployment settings. Check the deployment policy and release standards; do not permanently enable release overwrites just for a one-off fix. You may need to cut a new version or follow an approved remediation plan.
 
-### 10.3. Maven tải assets bằng dependency coordinate nào?
+### 10.3. Which dependency coordinates does Maven use to download assets?
 
-Ví dụ dependency bình thường:
+Normal dependency example:
 
 ~~~xml
 <dependency>
@@ -560,79 +560,79 @@ Ví dụ dependency bình thường:
 </dependency>
 ~~~
 
-Maven thường tìm POM để đọc metadata dependency và lấy JAR khi cần. Để kiểm tra asset riêng qua Maven Dependency Plugin (đã có cấu hình mirror phù hợp):
+Maven typically fetches the POM to read dependency metadata and downloads the JAR when needed. To inspect individual assets via the Maven Dependency Plugin (with an appropriate mirror configured):
 
 ~~~bash
-# Lấy artifact chính; tham số artifact có thể gồm packaging/classifier
+# Fetch the main artifact; the artifact parameter can include packaging/classifier
 mvn -B dependency:get -Dartifact=com.acme.payments:payment-sdk:1.4.0
 
-# Chỉ thử nếu sources.jar đã được publish
+# Only try this if sources.jar has been published
 mvn -B dependency:get -Dartifact=com.acme.payments:payment-sdk:1.4.0:jar:sources
 ~~~
 
-Nếu sources không tồn tại, lệnh thứ hai có thể lỗi dù component và JAR chính vẫn hợp lệ. Một 404 ở classifier `sources` **không chứng minh** phiên bản thư viện bị mất.
+If sources do not exist, the second command may fail even though the component and main JAR are completely valid. A `404` on the `sources` classifier **does not prove** the library version is missing.
 
-## 11. Quản lý vòng đời: xóa component khác xóa asset
+## 11. Lifecycle Management: Deleting a Component vs. Deleting an Asset
 
-Nexus REST API có thao tác trên từng component hoặc từng asset. Trước khi làm cleanup, cần biết đối tượng ảnh hưởng:
+The Nexus REST API provides operations on individual components or individual assets. Before running cleanup, know what each operation affects:
 
-| Đối tượng thao tác | Phạm vi logic | Rủi ro nếu hiểu sai |
+| Target | Logical scope | Risk if misunderstood |
 |---|---|---|
-| **Component** | Một GAV/version và các asset liên quan trong repository | Xóa cả JAR/POM/sources của version đang được CD sử dụng |
-| **Asset** | Một file/đường dẫn cụ thể | Để component thiếu file bắt buộc hoặc gây metadata không nhất quán |
-| **Maven metadata** | Thông tin giúp tìm version/SNAPSHOT | Resolver không tìm được snapshot/latest dù file binary còn |
-| **Cleanup policy** | Loại dữ liệu theo tiêu chí cấu hình | Xóa release cần rollback hoặc giữ lại file không còn hữu ích |
-| **Blob store** | Nơi lưu bytes và dữ liệu phụ trợ | Xóa thủ công có thể phá dữ liệu và index của nhiều repository |
+| **Component** | One GAV/version and its associated assets in a repository | Deletes the JAR/POM/sources of a version actively used by CD |
+| **Asset** | A specific file/path | Leaves a component missing a required file or causes inconsistent metadata |
+| **Maven metadata** | Info helping locate versions/SNAPSHOTs | Resolver cannot find snapshots/latest even though binary files remain |
+| **Cleanup policy** | Removes data based on configured criteria | Deletes releases needed for rollback or keeps unused files |
+| **Blob store** | Stores bytes and auxiliary data | Manual deletion can corrupt data and indexes across multiple repositories |
 
-Không sửa trực tiếp database/blob store hoặc xóa file bằng filesystem để “điều chỉnh số asset”. Sử dụng cơ chế quản trị và cleanup được Sonatype hỗ trợ; kiểm chứng ảnh hưởng tới repository và consumer. Các tác vụ dọn dẹp có thể cần thêm bước thu hồi dung lượng ở blob store theo phiên bản/cấu hình.
+Do not directly edit the database/blob store or delete files on the filesystem to "adjust asset counts." Use Sonatype-supported administration and cleanup mechanisms; verify impacts on repositories and consumers. Cleanup tasks may require an additional blob store compaction step to reclaim disk space depending on Nexus version/configuration.
 
-**Lưu ý vận hành:** Asset source hoặc Javadoc có thể ít được sử dụng khi deploy nhưng vẫn quan trọng với IDE, điều tra sự cố và audit. Cleanup và retention nên theo chính sách có chủ đích, không chỉ nhìn số lần tải.
+**Operational note:** Source or Javadoc assets may see fewer downloads during deployment, yet remain critical for IDEs, incident investigation, and audits. Cleanup and retention should follow deliberate policies, not just download counts.
 
-### 11.1. Không biến component count thành phép đo dung lượng
+### 11.1. Do not treat component count as a storage metric
 
-Một component `A` gồm POM 2 KB và JAR 20 KB; component `B` gồm POM 12 KB và WAR 700 MB. Cả hai cùng được tính một component logic nhưng dung lượng rất khác. Để lập kế hoạch lưu trữ, cần đo kích thước asset/blob, version, checksum và dữ liệu bị cache, thay vì chỉ đếm component.
+Component `A` has a 2 KB POM and a 20 KB JAR; component `B` has a 12 KB POM and a 700 MB WAR. Both count as one logical component, yet their storage sizes differ dramatically. For capacity planning, measure asset/blob sizes, versions, checksums, and cached data rather than only counting components.
 
-Đối với proxy, asset có thể được cache theo nhu cầu và có metadata refresh/negative cache; số lượng file cũng biến động theo thói quen sử dụng của client. Đối với hosted, publish thêm attached assets có thể tăng dung lượng mà không thêm GAV version mới.
+For proxies, assets are cached on demand and subject to metadata refresh/negative caching; file counts fluctuate with client usage patterns. For hosted repositories, publishing additional attached assets increases storage consumption without adding new GAV versions.
 
-## 12. Khắc phục sự cố theo component và asset
+## 12. Troubleshooting by Component and Asset
 
-| Hiện tượng | Cách hiểu đúng | Kiểm tra |
+| Symptom | Correct interpretation | What to check |
 |---|---|---|
-| Nexus hiển thị component nhưng Maven báo không tìm thấy JAR | Component có thể chỉ có POM hoặc JAR chưa được publish/cache | `assets[]` và `downloadUrl` cho `.jar`; `packaging` |
-| Maven build được nhưng IDE không tải sources | Thiếu classifier `sources`, không phải thiếu component | Tìm `-sources.jar` và cấu hình Source Plugin |
-| Có `.jar` nhưng dependency tree sai | POM sai/missing hoặc Maven dùng metadata khác | So sánh POM thực tế và dependency graph |
-| GET `maven-metadata.xml` 404 | File metadata/negative cache/upstream, không nhất thiết thiếu mọi version | URL metadata, proxy TTL, upstream và request log |
-| SNAPSHOT path dự đoán bị 404 | Remote file dùng timestamped snapshot | Đọc `maven-metadata.xml` và đường file thật |
-| Hai repo có cùng GAV nhưng checksum khác | Nguồn/lần publish khác nhau, nguy cơ không tái lập | Repo member, group order, nội dung và provenance |
-| Nexus API chỉ thấy POM trên proxy | Proxy chưa cache JAR hoặc client chưa yêu cầu | Yêu cầu JAR bằng client, đọc request/upstream log |
-| `/components` và `/assets` đếm khác nhau | Một component nhiều asset; có metadata/pagination riêng | Duyệt đủ trang và phân loại asset |
-| Maven deploy POM thành công nhưng JAR lỗi | Upload nhiều HTTP request, thất bại một phần | Log Maven Deploy Plugin, quyền, deployment policy, path |
-| Delete component làm sources/JAR biến mất | Thao tác cấp component ảnh hưởng nhiều asset | Kiểm tra phạm vi thao tác và bản sao lưu |
-| JAR tải được nhưng checksum không khớp | Byte khác, cache hoặc nội dung bị thay đổi/hỏng | So checksum asset, kiểm tra upstream và nguồn phát hành; không tắt validation tùy tiện |
+| Nexus shows the component, yet Maven reports JAR not found | Component may only have a POM, or JAR was not published/cached | `assets[]` and `downloadUrl` for `.jar`; `packaging` |
+| Maven builds fine, but IDE fails to download sources | Missing `sources` classifier, not missing component | Look for `-sources.jar` and Source Plugin config |
+| `.jar` exists, yet dependency tree is wrong | Wrong/missing POM or Maven is using different metadata | Compare actual POM and dependency graph |
+| GET `maven-metadata.xml` returns 404 | Metadata file/negative cache/upstream issue, not necessarily all versions missing | Metadata URL, proxy TTL, upstream, and request logs |
+| Guessed SNAPSHOT path returns 404 | Remote file uses timestamped snapshot | Read `maven-metadata.xml` and actual file path |
+| Two repos share the same GAV with different checksums | Different sources/publishes, risk of non-reproducibility | Member repo, group order, content, and provenance |
+| Nexus API only shows POM on proxy | Proxy hasn't cached JAR or client hasn't requested it | Request JAR with a client; inspect request/upstream logs |
+| `/components` and `/assets` counts differ | One component has multiple assets; separate metadata/pagination | Page through all results and classify assets |
+| Maven deploy succeeds for POM, fails on JAR | Multiple HTTP uploads, partial failure | Maven Deploy Plugin logs, permissions, deployment policy, path |
+| Deleting a component makes sources/JAR disappear | Component-level operation affects all attached assets | Check operation scope and backups |
+| JAR downloads, yet checksum does not match | Different bytes, stale cache, or altered/corrupted content | Compare asset checksum, check upstream and publisher; don't blindly disable validation |
 
-### 12.1. Ví dụ điều tra thực tế
+### 12.1. Practical investigation examples
 
-**Tình huống A — Maven báo `Could not find artifact ...:jar:1.4.0`**
+**Scenario A — Maven reports `Could not find artifact ...:jar:1.4.0`**
 
-1. Xác định đúng `repository/group` được client dùng. Kiểm tra Maven settings và mirror; tránh kết luận từ URL giả định.
-2. Tra API `/components` tìm GAV `com.acme.payments:payment-sdk:1.4.0` trong repository member tương ứng.
-3. Xem `assets[]`: có `.pom` và `.jar` không? Nếu chỉ có POM, kiểm tra `packaging` và log publish.
-4. Nếu cả hai có, thử GET trực tiếp JAR bằng identity của consumer; xem mã 401/403/404/5xx.
-5. Đối chiếu cache local `~/.m2/repository`, proxy upstream và Maven log để xác định lỗi ở đâu.
+1. Identify the exact `repository/group` the client uses. Check Maven settings and mirrors; do not assume from a guessed URL.
+2. Query `/components` for GAV `com.acme.payments:payment-sdk:1.4.0` in the corresponding member repository.
+3. Inspect `assets[]`: are both `.pom` and `.jar` present? If only the POM exists, check `packaging` and publish logs.
+4. If both exist, test a direct GET on the JAR using the consumer's identity; inspect 401/403/404/5xx codes.
+5. Cross-check local cache `~/.m2/repository`, upstream proxy, and Maven logs to pinpoint where the failure occurs.
 
-**Tình huống B — Một component có sáu asset, liệu có sáu version?**
+**Scenario B — One component has six assets; are there six versions?**
 
-Không. GAV là danh tính version. Cần đọc tên file để thấy POM, main JAR, sources, javadoc, checksum hoặc attachment khác. Đếm version bằng cách nhóm theo GAV **trong phạm vi repository**, không đếm số file.
+No. GAV is the version identity. Read the filenames to identify the POM, main JAR, sources, javadoc, checksums, or other attachments. Count versions by grouping on GAV **within the scope of a repository**, not by counting files.
 
-**Tình huống C — POM và JAR ở hosted có checksum khác với proxy**
+**Scenario C — POM and JAR in hosted have different checksums from the proxy**
 
-Nếu cùng GAV nhưng binary khác, cần xem lại nguồn và chính sách bảo vệ namespace, group order, immutable release. Không tự chọn file theo “file mới hơn” mà không có chuẩn provenance. Tốt nhất đặt quy định tránh trùng GAV công cộng và nội bộ, đồng thời kiểm soát đường publish.
+If the same GAV has different binaries, review the source and policies protecting namespaces, group order, and immutable releases. Do not pick a file based on "whichever is newer" without provenance standards. Best practice is establishing rules against overlapping public and internal GAVs while controlling publishing paths.
 
-## 13. Bài thực hành: kiểm kê một Maven component
+## 13. Hands-On Lab: Inventorying a Maven Component
 
-### 13.1. Môi trường và dữ liệu mẫu
+### 13.1. Environment and sample data
 
-Giả sử có một Nexus Repository 3 môi trường lab, các repo:
+Suppose a lab Nexus Repository 3 instance has these repositories:
 
 ~~~text
 maven-releases      (hosted)
@@ -640,7 +640,7 @@ maven-central-proxy (proxy)
 maven-public        (group)
 ~~~
 
-Một component trong `maven-releases`:
+One component in `maven-releases`:
 
 ~~~text
 com.acme.payments:payment-sdk:1.4.0
@@ -651,70 +651,70 @@ payment-sdk-1.4.0-sources.jar
 payment-sdk-1.4.0-javadoc.jar
 ~~~
 
-**Nhiệm vụ 1 — Phân loại:**
+**Task 1 — Classification:**
 
-| File | Component mới? | Asset? | Nhận xét |
+| File | New component? | Asset? | Notes |
 |---|---|---|---|
-| `payment-sdk-1.4.0.pom` | Không | Có | POM mô tả cùng GAV |
-| `payment-sdk-1.4.0.jar` | Không | Có | Main artifact |
-| `payment-sdk-1.4.0-sources.jar` | Không | Có | Classifier `sources` |
-| `payment-sdk-1.4.0-javadoc.jar` | Không | Có | Classifier `javadoc` |
-| `maven-metadata.xml` | Không | Có thể được lưu/cung cấp dưới dạng asset metadata | Không phải version GAV mới |
-| `payment-sdk-1.4.0.jar.sha1` | Không | Có thể có file checksum riêng | Không thay thế `checksum` của JAR trong REST response |
+| `payment-sdk-1.4.0.pom` | No | Yes | POM describing the same GAV |
+| `payment-sdk-1.4.0.jar` | No | Yes | Main artifact |
+| `payment-sdk-1.4.0-sources.jar` | No | Yes | Classifier `sources` |
+| `payment-sdk-1.4.0-javadoc.jar` | No | Yes | Classifier `javadoc` |
+| `maven-metadata.xml` | No | May be stored/served as a metadata asset | Not a new GAV version |
+| `payment-sdk-1.4.0.jar.sha1` | No | May exist as a separate checksum file | Does not replace the JAR's `checksum` in the REST response |
 
-**Nhiệm vụ 2 — Xác minh bằng UI/REST:**
+**Task 2 — Verification via UI/REST:**
 
-1. Duyệt `maven-releases` qua **Browse/Search**, xác nhận `Group`, `Name`, `Version`.
-2. Lấy JSON component từ API list hoặc API get-by-id, ghi lại số asset của GAV.
-3. Đọc riêng `/assets` cho cùng repository; lọc theo path. Chú ý pagination và metadata.
-4. Thử download POM/JAR bằng account chỉ đọc; khi cần, kiểm tra source JAR.
-5. Đối chiếu `maven-public` để hiểu đường tải qua group, xác định member phục vụ thực tế.
+1. Browse `maven-releases` via **Browse/Search**, confirming `Group`, `Name`, and `Version`.
+2. Retrieve the component JSON from the list or get-by-id API, and record the GAV's asset count.
+3. Read `/assets` separately for the same repository; filter by path. Watch for pagination and metadata.
+4. Test downloading the POM/JAR using a read-only account; check the source JAR if needed.
+5. Check `maven-public` to understand the group download path and identify which member actually serves the file.
 
-**Nhiệm vụ 3 — Một lỗi có chủ đích trong lab:**
+**Task 3 — An intentional lab failure:**
 
-Tạo một Maven project `packaging=pom` với GAV khác, publish đúng hosted lab. Quan sát rằng component **có thể hợp lệ mà không có JAR**. Sau đó thử tải JAR theo coordinate ấy để thấy lỗi “không tìm thấy file” **không đồng nghĩa** “component không tồn tại”.
+Create a Maven project with `packaging=pom` under a different GAV and publish it to the lab hosted repo. Observe that a component **can be valid without a JAR**. Next, try downloading the JAR for those coordinates to confirm that a "file not found" error **does not mean** "the component does not exist."
 
-### 13.2. Phiếu ghi kết quả
+### 13.2. Result worksheet
 
-| Trường | Giá trị người học cần điền |
+| Field | Value for learner to record |
 |---|---|
-| Repository thực tế | ... |
+| Actual repository | ... |
 | GAV | ... |
-| Component ID do Nexus cấp | ... |
-| Số asset trong component | ... |
-| Danh sách `path`/classifier/extension | ... |
-| Có POM? Có main JAR? | ... |
-| Có sources/Javadoc? | ... |
-| Các file checksum/chữ ký nếu có | ... |
-| Metadata/version snapshot nếu có | ... |
-| Đã duyệt hết pagination? | ... |
-| Client đã tải được asset nào? | ... |
-| Chứng cứ log/API/screenshot | ... |
+| Nexus-assigned Component ID | ... |
+| Asset count in component | ... |
+| List of `path`/classifier/extension | ... |
+| Has POM? Has main JAR? | ... |
+| Has sources/Javadoc? | ... |
+| Checksum/signature files if any | ... |
+| Snapshot metadata/versions if any | ... |
+| Fully traversed pagination? | ... |
+| Which assets did the client download? | ... |
+| Log/API/screenshot evidence | ... |
 
-**PASS** nếu người học xác định đúng **một component theo GAV và các asset liên quan**, giải thích được trường hợp POM-only, không nhầm metadata với artifact, và chứng minh được đường tải JAR/source từ đúng hosted/proxy/group.
+**PASS** if the learner accurately identifies **one component by GAV and its associated assets**, explains the POM-only case, does not confuse metadata with artifacts, and demonstrates JAR/source download paths from the right hosted/proxy/group repository.
 
-## 14. Ghi nhớ nhanh
+## 14. Quick Takeaways
 
-1. **Component Maven trong Nexus = một GAV (trong phạm vi repository).** GroupId + ArtifactId + Version là danh tính logic.
-2. **Asset = một file có path/download URL.** Cùng GAV có thể có POM, JAR, sources, Javadoc, checksum hoặc chữ ký.
-3. **Classifier và extension chọn file trong cùng component**, không sinh version mới.
-4. **BOM/parent POM có thể không có main JAR**, đó là hành vi bình thường.
-5. **`maven-metadata.xml` khác POM của version**: giúp Maven khám phá release và SNAPSHOT.
-6. **Proxy có thể cache không đầy đủ assets** vì client chỉ tải file cần dùng.
-7. **Group là đường đọc hợp nhất**, không phải nơi bạn nên publish hoặc nơi mặc định nhân đôi bytes.
-8. **Xóa component khác xóa asset** và có thể ảnh hưởng nghiêm trọng tới pipeline/deployment.
-9. **Đếm component để hiểu số package/version; đếm/đo asset và blob để hiểu dữ liệu và dung lượng.**
+1. **Maven component in Nexus = one GAV (per repository).** GroupId + ArtifactId + Version form the logical identity.
+2. **Asset = one file with a path/download URL.** The same GAV can have POM, JAR, sources, Javadoc, checksums, or signatures.
+3. **Classifier and extension select files within the same component**, without creating a new version.
+4. **BOMs/parent POMs may have no main JAR**; that is normal behavior.
+5. **`maven-metadata.xml` differs from a version's POM**: it helps Maven discover releases and SNAPSHOTs.
+6. **Proxies can cache an incomplete set of assets** because clients only request files they need.
+7. **A Group is a unified read path**, not a publish target and not a place that duplicates bytes by default.
+8. **Deleting a component differs from deleting an asset** and can severely impact pipelines/deployments.
+9. **Count components to understand package/version counts; count/measure assets and blobs to understand data and storage usage.**
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Sonatype: Repository Manager Concepts](https://help.sonatype.com/en/repository-manager-concepts.html) — định nghĩa component, asset, kho hosted/proxy/group.
-- [Sonatype: How Components are Defined within Nexus Repository](https://help.sonatype.com/en/nexus-repository-component-definitions.html) — Maven component dựa trên GAV và nhiều file cùng component.
-- [Sonatype: Maven Repositories](https://help.sonatype.com/en/maven-repositories.html) — nguyên tắc repository Maven và cách Browse/Search.
-- [Sonatype: Components API](https://help.sonatype.com/en/components-api.html) — liệt kê/đọc component, cấu trúc `assets` và phân trang.
-- [Sonatype: Assets API](https://help.sonatype.com/en/assets-api.html) — liệt kê/đọc asset, `path`, checksum, download URL.
-- [Sonatype: API Reference](https://help.sonatype.com/en/api-reference.html) — tham khảo REST API theo Nexus version đang chạy.
-- [Apache Maven: Repository Layout](https://maven.apache.org/repository/layout.html) — chuyển tọa độ thành đường dẫn, classifier, extension và SNAPSHOT.
-- [Apache Maven: Repository Metadata](https://maven.apache.org/repositories/metadata.html) — ý nghĩa `maven-metadata.xml` và metadata các cấp.
-- [Apache Maven: Artifacts](https://maven.apache.org/repositories/artifacts.html) — GAV, classifier, extension và baseVersion.
+- [Sonatype: Repository Manager Concepts](https://help.sonatype.com/en/repository-manager-concepts.html) — definitions of component, asset, and hosted/proxy/group repositories.
+- [Sonatype: How Components are Defined within Nexus Repository](https://help.sonatype.com/en/nexus-repository-component-definitions.html) — Maven components based on GAV and multiple files per component.
+- [Sonatype: Maven Repositories](https://help.sonatype.com/en/maven-repositories.html) — Maven repository principles and Browse/Search usage.
+- [Sonatype: Components API](https://help.sonatype.com/en/components-api.html) — listing/reading components, `assets` structure, and pagination.
+- [Sonatype: Assets API](https://help.sonatype.com/en/assets-api.html) — listing/reading assets, `path`, checksum, and download URLs.
+- [Sonatype: API Reference](https://help.sonatype.com/en/api-reference.html) — REST API reference by running Nexus version.
+- [Apache Maven: Repository Layout](https://maven.apache.org/repository/layout.html) — mapping coordinates to paths, classifiers, extensions, and SNAPSHOTs.
+- [Apache Maven: Repository Metadata](https://maven.apache.org/repositories/metadata.html) — meaning of `maven-metadata.xml` and metadata levels.
+- [Apache Maven: Artifacts](https://maven.apache.org/repositories/artifacts.html) — GAV, classifier, extension, and baseVersion.
 
-*Toàn bộ tên tổ chức, GAV, đường dẫn, response JSON và checksum trong ví dụ mang tính minh họa; khi áp dụng, kiểm tra đúng phiên bản Nexus, repository format, quyền đọc/ghi, cấu hình Maven/CI và chính sách retention thực tế.*
+*All organization names, GAVs, paths, JSON responses, and checksums in the examples are illustrative; when applying in practice, verify your exact Nexus version, repository format, read/write permissions, Maven/CI configuration, and retention policies.*

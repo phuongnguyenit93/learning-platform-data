@@ -1,96 +1,96 @@
-# Phân biệt khóa do ứng dụng cấp và khóa do cơ sở dữ liệu sinh
+# Distinguishing Application-Assigned Keys from Database-Generated Keys
 
-Trong chương **Khóa sinh** của MYBATIS, việc đầu tiên cần xác định là: ai chịu trách nhiệm tạo giá trị định danh cho bản ghi? Câu trả lời ảnh hưởng đến câu lệnh `INSERT`, đối tượng Java, cách lấy khóa sau khi ghi, giao dịch và xử lý yêu cầu gửi lại.
+In the **Key Generation** chapter of MYBATIS, the first thing to determine is: who is responsible for creating the identifier value for a record? The answer affects the `INSERT` statement, Java objects, how the key is retrieved after writing, transactions, and retried requests.
 
-MyBatis giúp ứng dụng Java chủ động viết SQL, đồng thời ánh xạ tham số và kết quả về đối tượng. MyBatis không tự quyết định chính sách định danh thay cho ứng dụng hoặc cơ sở dữ liệu. Cùng một mapper, chỉ cần thay cách thiết kế khóa và câu SQL là luồng tạo bản ghi đã có thể khác hẳn.
+MyBatis enables Java applications to write SQL explicitly while mapping parameters and results back to objects. MyBatis does not automatically decide the identification policy on behalf of the application or the database. With the same mapper, merely changing the key design and SQL statement can completely alter the record creation flow.
 
-Bài học này sử dụng một nghiệp vụ tạo đơn hàng để làm rõ hai cách tiếp cận. Các ví dụ SQL chính dùng MySQL với bảng InnoDB; phần Java sử dụng MyBatis và JDBC. Không ghép nguyên cú pháp `AUTO_INCREMENT` vào PostgreSQL hoặc các hệ quản trị khác: cơ chế identity, sequence và khả năng trả khóa phải được cấu hình theo cơ sở dữ liệu cùng JDBC driver đang dùng.
+This lesson uses an order creation business flow to clarify the two approaches. The primary SQL examples use MySQL with InnoDB tables; the Java code uses MyBatis and JDBC. Do not copy `AUTO_INCREMENT` syntax verbatim into PostgreSQL or other database management systems: identity mechanisms, sequences, and key-return capabilities must be configured according to the database and JDBC driver in use.
 
-## 1. Hai trách nhiệm khác nhau: sinh khóa và bảo vệ tính duy nhất
+## 1. Two Distinct Responsibilities: Key Generation and Uniqueness Enforcement
 
-Một khóa chính thường cần thỏa mãn các yêu cầu sau:
+A primary key typically needs to satisfy the following requirements:
 
-- Có giá trị khi bản ghi được lưu.
-- Xác định duy nhất một bản ghi trong bảng.
-- Ổn định trong vòng đời của bản ghi.
-- Có kiểu và miền giá trị phù hợp ở cả Java, JDBC và cơ sở dữ liệu.
+- Have a value when the record is persisted.
+- Uniquely identify a single record in the table.
+- Remain stable throughout the record's lifecycle.
+- Have a compatible type and value range across Java, JDBC, and the database.
 
-**Sinh khóa** là chọn ra một giá trị. **Bảo vệ tính duy nhất** là ngăn hai bản ghi dùng cùng giá trị. Đây là hai trách nhiệm riêng. Dù Java sinh UUID, bảng vẫn cần `PRIMARY KEY` hoặc ràng buộc `UNIQUE` thích hợp. Dù cơ sở dữ liệu cấp số tăng dần, ứng dụng vẫn cần hiểu phạm vi duy nhất của số đó.
+**Key generation** is choosing a value. **Uniqueness enforcement** is preventing two records from using the same value. These are two separate responsibilities. Even if Java generates a UUID, the table still needs an appropriate `PRIMARY KEY` or `UNIQUE` constraint. Even if the database issues sequential numbers, the application still needs to understand the uniqueness scope of those numbers.
 
-Ví dụ, đơn hàng có thể mang đồng thời:
+For example, an order may simultaneously carry:
 
 ```text
-id            = 18427                 // khóa kỹ thuật
-order_number  = "VN-2026-004281"       // mã nghiệp vụ
-request_id    = "checkout-5f4..."      // định danh yêu cầu tạo đơn
+id            = 18427                 // technical key
+order_number  = "VN-2026-004281"       // business code
+request_id    = "checkout-5f4..."      // order creation request identifier
 ```
 
-Ba giá trị có mục đích khác nhau. Một mã đơn hàng cần thể hiện quy tắc nghiệp vụ không nhất thiết phải là khóa chính. Một khóa chính duy nhất cũng không tự ngăn hai bản ghi khác khóa nhưng cùng đại diện cho một lần thanh toán.
+The three values serve different purposes. An order code that needs to express business rules does not necessarily have to be the primary key. Nor does a unique primary key automatically prevent two records with different keys from representing the same checkout attempt.
 
-## 2. Khóa do ứng dụng cấp là gì?
+## 2. What Is an Application-Assigned Key?
 
-Với **khóa do ứng dụng cấp**, ứng dụng tạo hoặc tiếp nhận giá trị khóa trước khi gửi câu lệnh ghi bản ghi. Giá trị này xuất hiện trong đối tượng Java và được MyBatis truyền vào SQL như các tham số khác.
+With an **application-assigned key**, the application creates or receives the key value before sending the insert statement. This value appears in the Java object and is passed into SQL by MyBatis just like any other parameter.
 
-Ví dụ:
+For example:
 
 ```java
 String orderId = java.util.UUID.randomUUID().toString();
 ```
 
-Luồng cơ bản:
+Basic flow:
 
 ```text
-Ứng dụng tạo ID
-    → gán ID vào đối tượng Java
-    → MyBatis đưa ID vào tham số INSERT
-    → cơ sở dữ liệu kiểm tra ràng buộc và lưu bản ghi
+Application generates ID
+    → assigns ID to the Java object
+    → MyBatis passes ID into the INSERT parameter
+    → database validates constraints and stores the record
 ```
 
-Các cách cấp khóa ở phía ứng dụng có thể gồm UUID, một bộ sinh số phân tán, hoặc một mã đã được hệ thống nguồn xác định. Mỗi cách có giả định riêng. Bộ sinh số phân tán thường cần quản lý worker ID, thời gian hoặc trạng thái; UUID ngẫu nhiên có xác suất trùng cực thấp khi được sinh đúng cách nhưng vẫn cần ràng buộc ở bảng.
+Application-side key assignment methods may include UUIDs, a distributed number generator, or an identifier already determined by a source system. Each method has its own assumptions. Distributed number generators often require managing worker IDs, timestamps, or state; random UUIDs have an extremely low probability of collision when generated properly, yet still require table-level constraints.
 
-Biết ID trước khi lưu có ích khi ứng dụng phải liên kết nhiều đối tượng mới trong bộ nhớ, chuẩn bị dữ liệu trao đổi giữa dịch vụ hoặc giữ một định danh ổn định cho cùng một yêu cầu gửi lại. Tuy nhiên, **đã có ID không có nghĩa bản ghi đã tồn tại**. `INSERT` vẫn có thể thất bại hoặc giao dịch có thể bị rollback.
+Knowing the ID before saving is useful when the application must link multiple new objects in memory, prepare data exchanged between services, or maintain a stable identifier for retried requests. However, **having an ID does not mean the record exists yet**. The `INSERT` can still fail, or the transaction can be rolled back.
 
-## 3. Khóa do cơ sở dữ liệu sinh là gì?
+## 3. What Is a Database-Generated Key?
 
-Với **khóa do cơ sở dữ liệu sinh**, cơ sở dữ liệu chịu trách nhiệm cấp giá trị, chẳng hạn bằng:
+With a **database-generated key**, the database is responsible for issuing the value, such as through:
 
-- Cột identity hoặc `AUTO_INCREMENT`.
-- Sequence.
-- Giá trị mặc định của cột hoặc trigger thực hiện sinh khóa.
+- An identity or `AUTO_INCREMENT` column.
+- A sequence.
+- A column default value or a trigger that generates the key.
 
-Trong trường hợp MySQL `AUTO_INCREMENT`, câu lệnh `INSERT` thường không liệt kê cột khóa. Cơ sở dữ liệu tạo giá trị khi xử lý câu lệnh. Sau đó JDBC và MyBatis có thể đưa giá trị được trả về vào đối tượng Java.
+In the case of MySQL `AUTO_INCREMENT`, the `INSERT` statement typically omits the key column. The database generates the value while processing the statement. Afterward, JDBC and MyBatis can populate the returned value back into the Java object.
 
 ```text
-Đối tượng Java chưa có ID
-    → MyBatis gửi INSERT không truyền cột ID
-    → cơ sở dữ liệu cấp ID
-    → JDBC lấy khóa được sinh
-    → MyBatis gán ID về đối tượng Java
+Java object does not have an ID yet
+    → MyBatis sends INSERT without passing the ID column
+    → database assigns the ID
+    → JDBC retrieves the generated key
+    → MyBatis sets the ID back onto the Java object
 ```
 
-Không nên suy ra rằng mọi khóa do cơ sở dữ liệu sinh đều chỉ có thể biết sau `INSERT`. Với một sequence, ứng dụng có thể lấy giá trị từ cơ sở dữ liệu trước rồi dùng giá trị đó khi ghi bản ghi. Khi ấy, **nguồn cấp khóa vẫn là cơ sở dữ liệu**, dù Java đã biết khóa trước câu `INSERT`. Đây là một lý do MyBatis có cả cơ chế lấy khóa trước và sau khi ghi.
+Do not infer that every database-generated key can only be known after the `INSERT`. With a sequence, the application can fetch a value from the database beforehand and then use that value when inserting the record. In that case, **the key issuer is still the database**, even though Java already knows the key before the `INSERT` statement. This is one reason MyBatis supports retrieving keys both before and after writing.
 
-Tương tự, UUID được tạo trong Java là khóa do ứng dụng cấp; UUID được tạo bằng biểu thức hoặc giá trị mặc định trong SQL là khóa do cơ sở dữ liệu sinh. **Kiểu dữ liệu không quyết định bên sinh khóa.**
+Similarly, a UUID generated in Java is an application-assigned key; a UUID generated by an expression or default value in SQL is a database-generated key. **The data type does not determine which side generates the key.**
 
-## 4. Bảng đối chiếu để chọn đúng chiến lược
+## 4. Comparison Table for Choosing the Right Strategy
 
-| Khía cạnh | Ứng dụng cấp khóa | Cơ sở dữ liệu sinh khóa |
+| Aspect | Application-Assigned Key | Database-Generated Key |
 |---|---|---|
-| Nguồn tạo giá trị | Mã Java, bộ sinh ID hoặc hệ thống nguồn | Identity, sequence, default hoặc trigger của cơ sở dữ liệu |
-| ID trong đối tượng trước khi ghi | Thường đã có | Thường chưa có với identity; có thể có nếu lấy sequence trước |
-| SQL `INSERT` | Truyền cột khóa với `#{id}` | Thường bỏ cột khóa hoặc dùng cơ chế sinh khóa của hệ quản trị |
-| Công việc của MyBatis | Ánh xạ ID vào tham số | Có thể phải lấy khóa và gán lại đúng thuộc tính |
-| Dữ liệu nhiều nơi ghi | Cần chiến lược cấp ID phù hợp phạm vi các nơi ghi | Cần hiểu phạm vi cấp khóa của từng cơ sở dữ liệu và cách hợp nhất dữ liệu |
-| Tạo quan hệ cha–con | Có thể biết khóa cha trước khi ghi | Với identity, thường phải ghi cha và nhận khóa rồi mới ghi con |
-| Retry cùng một yêu cầu | Có thể giữ nguyên ID; vẫn cần quy tắc xử lý yêu cầu lặp | Thường cần một định danh yêu cầu riêng để tránh tạo bản ghi mới ngoài ý muốn |
-| Khi rollback | ID đã cấp có thể vẫn còn trong đối tượng | ID đã trả về có thể vẫn còn trong đối tượng; dãy số có thể có khoảng trống |
-| Bảo vệ tính duy nhất | Cần ràng buộc trong cơ sở dữ liệu | Cần ràng buộc trong cơ sở dữ liệu |
+| Value creation source | Java code, ID generator, or source system | Database identity, sequence, default, or trigger |
+| ID in object before writing | Usually already present | Usually absent with identity; may be present if fetched from a sequence beforehand |
+| SQL `INSERT` | Passes key column with `#{id}` | Usually omits key column or uses the DBMS key-generation mechanism |
+| MyBatis's job | Maps ID into parameters | May need to retrieve the key and set it back onto the right property |
+| Multi-writer data | Needs an ID allocation strategy matching the scope of all writers | Needs an understanding of each database's key scope and how data is merged |
+| Creating parent–child relationships | Can know parent key before writing | With identity, usually must insert parent and obtain its key before inserting children |
+| Retrying the same request | Can keep the same ID; still needs duplicate-request handling rules | Usually needs a separate request identifier to avoid unintended duplicate records |
+| On rollback | The assigned ID may remain in the object | The returned ID may remain in the object; the number sequence may have gaps |
+| Uniqueness enforcement | Requires database constraints | Requires database constraints |
 
-Không nên chọn chiến lược chỉ vì thấy ID là số hay chuỗi. Cần xét thời điểm phải biết ID, phạm vi hệ thống, khả năng hỗ trợ của driver, cách tạo quan hệ và yêu cầu vận hành.
+Do not choose a strategy merely because an ID looks numeric or string-based. Consider when the ID must be known, system scope, driver support, how relationships are created, and operational requirements.
 
-## 5. Ví dụ A: MySQL sinh khóa và MyBatis gán lại vào Java
+## 5. Example A: MySQL Generates the Key and MyBatis Sets It Back in Java
 
-### 5.1. Thiết kế bảng
+### 5.1. Table Design
 
 ```sql
 CREATE TABLE orders_db (
@@ -101,11 +101,11 @@ CREATE TABLE orders_db (
 ) ENGINE = InnoDB;
 ```
 
-Cột `id` có cơ chế `AUTO_INCREMENT`. Câu SQL ở mapper sẽ bỏ cột này để MySQL cấp giá trị.
+The `id` column uses the `AUTO_INCREMENT` mechanism. The SQL in the mapper will omit this column so MySQL assigns the value.
 
-Ví dụ dùng `BIGINT` có dấu và `Long` ở Java. Nếu đổi sang `BIGINT UNSIGNED`, miền giá trị có thể vượt quá `Long`; cần đánh giá lại ánh xạ thay vì giữ nguyên kiểu Java một cách máy móc.
+The example uses signed `BIGINT` and `Long` in Java. If changed to `BIGINT UNSIGNED`, the value range may exceed `Long`; re-evaluate the mapping instead of mechanically keeping the same Java type.
 
-### 5.2. Đối tượng Java có khóa nullable
+### 5.2. Java Object with a Nullable Key
 
 ```java
 package example.orders;
@@ -143,9 +143,9 @@ public class DbOrder {
 }
 ```
 
-Dùng `Long` để biểu diễn trạng thái “chưa có khóa” bằng `null`. Nếu dùng `long`, giá trị mặc định `0` dễ bị nhầm với một khóa đã được cấp. Đối tượng ở ví dụ cũng có setter để MyBatis ghi khóa nhận được vào thuộc tính `id`.
+Use `Long` to represent the "no key yet" state with `null`. If `long` is used, the default value `0` can easily be mistaken for an issued key. The object in the example also has a setter so MyBatis can write the received key into the `id` property.
 
-### 5.3. Mapper khai báo cơ chế lấy khóa
+### 5.3. Mapper Declaring Key Retrieval
 
 Interface:
 
@@ -157,7 +157,7 @@ public interface DbOrderMapper {
 }
 ```
 
-XML mapper tương ứng:
+Corresponding XML mapper:
 
 ```xml
 <mapper namespace="example.orders.DbOrderMapper">
@@ -172,63 +172,63 @@ XML mapper tương ứng:
 </mapper>
 ```
 
-Ý nghĩa của từng phần:
+Meaning of each part:
 
-- `useGeneratedKeys="true"` yêu cầu sử dụng khả năng lấy khóa được sinh của JDBC cho câu lệnh này.
-- `keyProperty="id"` chỉ thuộc tính Java sẽ nhận giá trị.
-- `keyColumn="id"` chỉ tên cột khóa ở phía cơ sở dữ liệu. Việc có cần khai báo tên cột hay không phụ thuộc tình huống và driver; ví dụ khai báo rõ vì tên cột đã xác định.
-- SQL không truyền `id`, nên cơ chế `AUTO_INCREMENT` của bảng chịu trách nhiệm cấp khóa.
+- `useGeneratedKeys="true"` requests using JDBC's generated-key retrieval capability for this statement.
+- `keyProperty="id"` specifies the Java property that will receive the value.
+- `keyColumn="id"` specifies the key column name on the database side. Whether declaring the column name is required depends on the situation and driver; the example states it explicitly because the column name is known.
+- The SQL does not pass `id`, so the table's `AUTO_INCREMENT` mechanism is responsible for issuing the key.
 
-`keyProperty` là tên thuộc tính Java, không phải vị trí để điền tên cột SQL tùy ý. Nếu thuộc tính Java tên `orderId` còn cột tên `order_id`, cần cấu hình tương ứng là `keyProperty="orderId"` và `keyColumn="order_id"`.
+`keyProperty` is the Java property name, not a place to enter an arbitrary SQL column name. If the Java property is named `orderId` while the column is named `order_id`, configure `keyProperty="orderId"` and `keyColumn="order_id"` accordingly.
 
-Trong ví dụ, mapper nhận đúng một đối tượng và không đặt tên bằng `@Param`, nên đường dẫn thuộc tính là `id`. Nếu đổi chữ ký thành `insert(@Param("order") DbOrder order)`, cần dùng đường dẫn phù hợp như `keyProperty="order.id"` và các tham số SQL `#{order.customerCode}`, `#{order.total}`.
+In the example, the mapper accepts a single object without `@Param`, so the property path is `id`. If you change the signature to `insert(@Param("order") DbOrder order)`, use the corresponding path such as `keyProperty="order.id"` and SQL parameters `#{order.customerCode}`, `#{order.total}`.
 
-### 5.4. Ghi đơn và đọc ID
+### 5.4. Inserting an Order and Reading the ID
 
-Đoạn mã sau nằm trong một phương thức dịch vụ đã có `SqlSessionFactory sqlSessionFactory` được cấu hình, với mapper XML đã đăng ký:
+The following code resides in a service method that already has a configured `SqlSessionFactory sqlSessionFactory`, with the XML mapper registered:
 
 ```java
 DbOrder order = new DbOrder();
 order.setCustomerCode("CUS-001");
 order.setTotal(new java.math.BigDecimal("250000.00"));
 
-// order.getId() đang là null.
+// order.getId() is currently null.
 try (org.apache.ibatis.session.SqlSession session =
          sqlSessionFactory.openSession()) {
     DbOrderMapper mapper = session.getMapper(DbOrderMapper.class);
     int affectedRows = mapper.insert(order);
 
     if (affectedRows != 1 || order.getId() == null) {
-        throw new IllegalStateException("Không tạo được đơn hàng và nhận khóa");
+        throw new IllegalStateException("Failed to create order and retrieve key");
     }
 
     session.commit();
-    System.out.println("ID đã lưu: " + order.getId());
+    System.out.println("Saved ID: " + order.getId());
 }
 ```
 
-`SqlSession` được mở với chế độ thông thường không tự commit. Đoạn mã chỉ commit khi đã nhận kết quả hợp lệ. Nếu có lỗi trước commit và session được đóng, giao dịch chưa commit được rollback trong luồng MyBatis này.
+`SqlSession` is opened in standard non-autocommit mode. The code commits only after receiving a valid result. If an error occurs before commit and the session is closed, the uncommitted transaction is rolled back in this MyBatis flow.
 
-Có hai kết quả độc lập cần phân biệt:
+There are two independent results to distinguish:
 
 ```text
-affectedRows          → số hàng bị tác động bởi INSERT
-order.getId()         → khóa MyBatis gán vào đối tượng
+affectedRows          → number of rows affected by INSERT
+order.getId()         → key assigned by MyBatis onto the object
 ```
 
-Không được viết:
+Do not write:
 
 ```java
-long newOrderId = mapper.insert(order); // Sai ý nghĩa: đây là số hàng bị tác động.
+long newOrderId = mapper.insert(order); // Wrong meaning: this is the affected row count.
 ```
 
-Giá trị trả về `1` từ mapper không có nghĩa khóa mới là `1`. Khóa có thể là `18427`, còn số hàng được thêm vẫn là `1`.
+A return value of `1` from the mapper does not mean the new key is `1`. The key could be `18427`, while the number of inserted rows is still `1`.
 
-Cũng cần phân biệt nhận khóa với hoàn tất giao dịch. `order.getId()` có thể đã khác `null` trước `session.commit()`. Nếu commit lỗi hoặc sau đó giao dịch bị rollback, đối tượng vẫn có thể giữ ID dù bản ghi không được lưu thành công.
+You must also distinguish receiving the key from completing the transaction. `order.getId()` may already be non-`null` before `session.commit()`. If the commit fails or the transaction is later rolled back, the object may still hold the ID even though the record was not successfully persisted.
 
-## 6. Ví dụ B: Java cấp UUID và MyBatis truyền khóa vào SQL
+## 6. Example B: Java Assigns a UUID and MyBatis Passes the Key to SQL
 
-### 6.1. Bảng nhận khóa từ ứng dụng
+### 6.1. Table Accepting Keys from the Application
 
 ```sql
 CREATE TABLE orders_app (
@@ -239,11 +239,11 @@ CREATE TABLE orders_app (
 ) ENGINE = InnoDB;
 ```
 
-Bảng này không có cơ chế tự cấp khóa. Nếu bỏ `id` khỏi câu `INSERT`, cơ sở dữ liệu không có giá trị hợp lệ để lưu vào cột khóa bắt buộc.
+This table has no automatic key-issuing mechanism. If `id` is omitted from the `INSERT` statement, the database has no valid value to store in the required key column.
 
-Ví dụ dùng biểu diễn UUID dạng chuỗi 36 ký tự để dễ quan sát và ánh xạ qua JDBC. Trong hệ thống thực tế, có thể chọn biểu diễn khác như nhị phân hoặc kiểu UUID của hệ quản trị. Khi dùng kiểu Java `UUID` trực tiếp, cần xác định hỗ trợ của JDBC và cách chuyển đổi, có thể cần `TypeHandler`; đó là một quyết định ánh xạ khác với quyết định bên sinh khóa.
+The example uses a 36-character string representation of a UUID for easy inspection and mapping over JDBC. In production systems, another representation such as binary or a DBMS-native UUID type may be chosen. When using the Java `UUID` type directly, determine JDBC support and conversion handling, which may require a `TypeHandler`; that is a mapping decision separate from which side generates the key.
 
-### 6.2. Đối tượng và mapper
+### 6.2. Object and Mapper
 
 ```java
 package example.orders;
@@ -298,9 +298,9 @@ public interface AppOrderMapper {
 </mapper>
 ```
 
-Ở đây `id` được truyền qua `#{id}` như một tham số. Không cần `useGeneratedKeys` để lấy lại một giá trị ứng dụng đã biết.
+Here `id` is passed via `#{id}` as a parameter. `useGeneratedKeys` is not needed to retrieve a value the application already knows.
 
-### 6.3. Gán khóa trước khi gọi mapper
+### 6.3. Assigning the Key Before Calling the Mapper
 
 ```java
 AppOrder order = new AppOrder();
@@ -316,143 +316,143 @@ try (org.apache.ibatis.session.SqlSession session =
     int affectedRows = mapper.insert(order);
 
     if (affectedRows != 1) {
-        throw new IllegalStateException("Không tạo được đơn hàng");
+        throw new IllegalStateException("Failed to create order");
     }
 
     session.commit();
-    System.out.println("ID đã lưu: " + assignedId);
+    System.out.println("Saved ID: " + assignedId);
 }
 ```
 
-Ứng dụng biết `assignedId` ngay từ trước câu SQL. MyBatis chỉ truyền giá trị vào `INSERT`; cơ sở dữ liệu lưu nó nếu các ràng buộc đều hợp lệ.
+The application knows `assignedId` even before the SQL statement. MyBatis simply passes the value into the `INSERT`; the database stores it if all constraints pass.
 
-Không đặt `UUID.randomUUID()` trong getter `getId()`. Getter phải trả về giá trị đã lưu trong đối tượng. Nếu mỗi lần gọi getter lại sinh UUID mới, cùng một đơn hàng có thể được tham chiếu bằng nhiều ID khác nhau trong quá trình ánh xạ và ghi dữ liệu.
+Do not place `UUID.randomUUID()` inside the `getId()` getter. A getter must return the value stored in the object. If every getter call generates a new UUID, the same order could be referenced by multiple different IDs during mapping and persistence.
 
-Một điểm tương tự cần tránh là sinh lại khóa trong mọi lần retry. Nếu một lần tạo đơn đã được gán ID, hãy xác định vòng đời ID theo thao tác nghiệp vụ; việc gửi lại cùng một thao tác thường cần giữ được định danh ổn định của thao tác đó.
+A similar pitfall to avoid is regenerating the key on every retry. Once an order creation attempt has been assigned an ID, define the ID lifecycle around the business operation; retrying the same operation typically requires preserving a stable identifier for that operation.
 
-## 7. Thời điểm có khóa tác động thế nào đến quan hệ cha–con?
+## 7. How Does Key Availability Timing Affect Parent–Child Relationships?
 
-Giả sử một đơn hàng có nhiều dòng chi tiết:
+Suppose an order has multiple line items:
 
 ```text
 orders.id  ←  order_items.order_id
 ```
 
-### Khi cơ sở dữ liệu dùng identity cho đơn hàng
+### When the Database Uses Identity for the Order
 
-Ứng dụng thường thực hiện trong một giao dịch:
+The application typically performs the following within a single transaction:
 
-1. Tạo đối tượng đơn hàng với `id = null`.
-2. Gọi mapper thêm đơn hàng.
-3. Nhận `order.id` do cơ sở dữ liệu sinh.
-4. Gán `order.id` vào `orderId` của từng dòng chi tiết.
-5. Thêm các dòng chi tiết.
-6. Commit giao dịch.
+1. Create the order object with `id = null`.
+2. Call the mapper to insert the order.
+3. Receive `order.id` generated by the database.
+4. Assign `order.id` to `orderId` on each line item.
+5. Insert the line items.
+6. Commit the transaction.
 
-Nếu bước thêm chi tiết thất bại, cần rollback cả phần ghi đơn và chi tiết. Khóa đơn đã được cấp có thể vẫn nằm trong đối tượng Java. Không sử dụng trạng thái đó làm bằng chứng rằng đơn đã được lưu.
+If inserting the line items fails, both the order insert and the line items must be rolled back. The issued order key may still remain in the Java object. Do not use that state as proof that the order was saved.
 
-### Khi ứng dụng cấp khóa cho đơn hàng
+### When the Application Assigns the Order Key
 
-Ứng dụng có thể gán khóa đơn và điền khóa ngoại của các dòng chi tiết ngay khi xây dựng dữ liệu trong bộ nhớ. Tuy nhiên, biết ID sớm **không loại bỏ ràng buộc khóa ngoại**. Với cơ sở dữ liệu kiểm tra khóa ngoại ngay khi thực thi từng câu lệnh, vẫn phải ghi bản ghi cha trước bản ghi con.
+The application can assign the order key and populate the foreign key on line items as soon as it constructs the data in memory. However, knowing the ID early **does not eliminate foreign key constraints**. With databases that check foreign keys immediately upon executing each statement, the parent record must still be inserted before the child records.
 
-Việc cấp ID trước giúp chuẩn bị quan hệ, chứ không thay thế giao dịch. Nếu đơn và chi tiết phải cùng thành công hoặc cùng thất bại, vẫn cần một ranh giới giao dịch phù hợp.
+Assigning the ID upfront helps prepare relationships, not replace transactions. If the order and its line items must succeed or fail together, an appropriate transaction boundary is still required.
 
-Trong chế độ batch, thời điểm MyBatis thực sự gửi lệnh và nhận khóa có thể thay đổi vì các lệnh được gom lại. Không áp dụng máy móc giả định “gọi `insert` xong là có khóa ngay” của executor thông thường cho mọi luồng batch; phải xét thời điểm flush, driver và cơ chế lấy khóa khi triển khai batch.
+In batch mode, the timing of when MyBatis actually sends statements and retrieves keys can change because statements are queued. Do not mechanically apply the standard executor's "calling `insert` immediately gives you the key" assumption to every batch flow; you must account for flush timing, the driver, and the key-retrieval mechanism when implementing batching.
 
-## 8. Khóa, rollback và yêu cầu gửi lại
+## 8. Keys, Rollbacks, and Retried Requests
 
-### 8.1. Khóa có khoảng trống là bình thường
+### 8.1. Gaps in Keys Are Normal
 
-Một bảng có thể chứa các ID `100`, `101`, `104` mà không có `102`, `103`. Giao dịch thất bại, cơ chế cấp dải số hoặc các thao tác khác có thể để lại khoảng trống.
+A table might contain IDs `100`, `101`, `104` without `102`, `103`. Failed transactions, sequence caching/range allocation, or other operations can leave gaps.
 
-Không dùng tính liên tục của khóa để đếm bản ghi, suy ra số lượng đơn hợp lệ hay phát hiện chắc chắn một thao tác xóa. Cũng không dùng khóa tăng dần để khẳng định thứ tự commit của các giao dịch: một giao dịch nhận khóa trước có thể commit sau giao dịch khác.
+Do not use key contiguity to count records, deduce the number of valid orders, or definitively detect a deletion. Likewise, do not use increasing keys to assert the commit order of transactions: a transaction that obtains a key earlier may commit after another transaction.
 
-Nếu nghiệp vụ yêu cầu một dãy số chứng từ theo quy tắc riêng, đó là bài toán cấp số nghiệp vụ cần thiết kế riêng với ràng buộc tương ứng. Không mặc định rằng khóa chính `AUTO_INCREMENT` đáp ứng mọi quy tắc đó.
+If the business domain requires a document numbering sequence following custom rules, that is a business numbering problem requiring its own design and constraints. Do not assume an `AUTO_INCREMENT` primary key satisfies all such rules.
 
-### 8.2. ID duy nhất chưa đủ để chống tạo đơn lặp
+### 8.2. A Unique ID Alone Is Not Enough to Prevent Duplicate Orders
 
-Một tình huống dễ gặp:
-
-```text
-Client gửi yêu cầu tạo đơn.
-Server ghi dữ liệu và commit.
-Phản hồi về client bị mất.
-Client gửi lại yêu cầu.
-```
-
-Nếu mỗi lần xử lý lại sinh một ID mới, bảng có thể nhận hai đơn hàng khác khóa cho cùng một ý định mua hàng. Điều này có thể xảy ra với cả ID do cơ sở dữ liệu sinh lẫn UUID do Java sinh.
-
-Để hỗ trợ idempotency, ứng dụng thường dùng một định danh yêu cầu ổn định và ràng buộc duy nhất phù hợp. Khóa chính có thể đồng thời làm định danh yêu cầu trong một thiết kế cụ thể, nhưng đây phải là quy ước có chủ đích; không phải thuộc tính tự nhiên của UUID.
-
-Khi gặp lỗi trùng khóa, không nên tự động coi yêu cầu là đã thành công. Cần kiểm tra bản ghi đã có có thực sự ứng với cùng yêu cầu, cùng chủ thể và cùng dữ liệu hợp lệ hay không. Nếu giao dịch đang ở trạng thái lỗi, việc tra cứu hoặc thử lại phải được thực hiện với ranh giới giao dịch phù hợp.
-
-## 9. Những lựa chọn cần đánh giá trước khi chốt thiết kế
-
-### 9.1. Một cơ sở dữ liệu hay nhiều nơi cấp dữ liệu?
-
-Một hệ thống CRUD ghi tập trung vào một cơ sở dữ liệu thường dễ vận hành với khóa identity dạng số. Khi nhiều hệ thống ghi độc lập rồi hợp nhất dữ liệu, giá trị `id = 42` ở hai nơi có thể chỉ hai bản ghi khác nhau. Khi đó cần thiết kế lại phạm vi định danh, chẳng hạn một bộ sinh ID chung, định danh phân tán hoặc một cấu trúc khóa có thêm phạm vi nguồn.
-
-UUID do ứng dụng cấp có thể giúp giảm nhu cầu phối hợp trực tiếp lúc tạo ID. Tuy vậy, cần giữ đúng thuật toán, biểu diễn và ràng buộc dữ liệu. Nếu dùng bộ sinh số phụ thuộc worker ID, ứng dụng phải có cách tránh hai tiến trình dùng cấu hình xung đột.
-
-### 9.2. Kích thước khóa và cách tổ chức chỉ mục
-
-Trong các ví dụ, `BIGINT` và `CHAR(36)` có kích thước và cách so sánh khác nhau. Sự khác biệt đến từ biểu diễn khóa, không chỉ từ bên cấp khóa. Ứng dụng cũng có thể cấp khóa số; cơ sở dữ liệu cũng có thể sinh UUID.
-
-Với những hệ quản trị tổ chức dữ liệu theo chỉ mục khóa chính, khóa ngẫu nhiên có thể tạo đặc điểm ghi khác khóa tăng dần, và khóa rộng có thể làm chỉ mục phụ lớn hơn. Tác động cụ thể phụ thuộc hệ quản trị, schema, tải ghi và mẫu truy vấn. Cần đo trên dữ liệu gần với thực tế thay vì kết luận rằng UUID luôn chậm hoặc số tăng dần luôn tốt hơn.
-
-### 9.3. Không đánh đồng ID khó đoán với phân quyền
-
-ID tăng dần dễ dự đoán hơn một UUID ngẫu nhiên. Điều đó không cho phép bỏ kiểm tra quyền truy cập với UUID. Mọi thao tác đọc, sửa hoặc xóa đơn vẫn phải kiểm tra người dùng có quyền với bản ghi tương ứng.
-
-Nếu API cần một định danh công khai khác khóa nội bộ, có thể thiết kế thêm cột định danh đó. Không cần buộc mọi mục đích của hệ thống cùng dùng một giá trị chỉ vì nó đang là khóa chính.
-
-### 9.4. Kiểu Java và ánh xạ cần ổn định
-
-Cần thống nhất các cặp kiểu và đường đi của dữ liệu:
+A common scenario:
 
 ```text
-Giá trị sinh ra
-    → thuộc tính Java
-    → tham số JDBC
-    → cột cơ sở dữ liệu
-    → kết quả truy vấn ánh xạ về Java
+Client sends an order creation request.
+Server writes the data and commits.
+The response to the client is lost.
+Client retries the request.
 ```
 
-Nếu insert dùng chuỗi UUID nhưng truy vấn lại kỳ vọng dạng nhị phân, hoặc `resultMap` ánh xạ nhầm cột `id` vào thuộc tính khác, việc chọn nguồn sinh khóa đúng vẫn chưa bảo đảm ứng dụng hoạt động nhất quán.
+If each processing attempt generates a new ID, the table may receive two orders with different keys for the same purchase intent. This can happen with both database-generated IDs and Java-generated UUIDs.
 
-## 10. Các lỗi thường gặp khi dùng MyBatis
+To support idempotency, applications typically use a stable request identifier and an appropriate unique constraint. A primary key can double as the request identifier in a specific design, but this must be an intentional convention; it is not an inherent property of UUIDs.
 
-| Hiện tượng hoặc cách làm | Nguyên nhân cần xem xét | Hướng xử lý |
+When encountering a duplicate-key error, do not automatically treat the request as successful. You must check whether the existing record genuinely corresponds to the same request, the same actor, and valid matching data. If the current transaction is in an error state, lookups or retries must be executed under an appropriate transaction boundary.
+
+## 9. Design Choices to Evaluate Before Finalizing
+
+### 9.1. Single Database or Multiple Data Writers?
+
+A CRUD system writing centrally to a single database is usually easy to operate with numeric identity keys. When multiple systems write independently and later merge data, `id = 42` in two places can refer to two different records. In that case, you need to redesign the identifier scope, such as using a shared ID generator, distributed identifiers, or a key structure that includes the source scope.
+
+Application-assigned UUIDs can reduce the need for direct coordination at ID creation time. Even so, you must maintain the proper algorithm, representation, and data constraints. If using a generator that depends on worker IDs, the application must prevent two processes from using conflicting configurations.
+
+### 9.2. Key Size and Index Organization
+
+In the examples, `BIGINT` and `CHAR(36)` differ in size and comparison behavior. The difference stems from the key representation, not solely from which side assigns the key. Applications can also assign numeric keys; databases can also generate UUIDs.
+
+In DBMSs that organize table data by primary-key index, random keys can exhibit different write characteristics than sequential keys, and wider keys can enlarge secondary indexes. The exact impact depends on the DBMS, schema, write load, and query patterns. Measure on realistic data instead of concluding that UUIDs are always slow or sequential numbers are always better.
+
+### 9.3. Do Not Equate Hard-to-Guess IDs with Authorization
+
+Sequential IDs are easier to predict than random UUIDs. That does not allow skipping access-control checks for UUIDs. Every operation that reads, updates, or deletes an order must still verify that the user is authorized for the corresponding record.
+
+If an API needs a public identifier distinct from the internal key, you can design an additional identifier column. There is no need to force every purpose in the system onto one value merely because it is the primary key.
+
+### 9.4. Java Types and Mappings Must Be Consistent
+
+You must align the type pairs and data path end to end:
+
+```text
+Generated value
+    → Java property
+    → JDBC parameter
+    → database column
+    → query result mapped back to Java
+```
+
+If an insert uses a UUID string while a query expects a binary form, or if a `resultMap` maps the `id` column to the wrong property, choosing the right key-generation source still will not guarantee consistent application behavior.
+
+## 10. Common Pitfalls When Using MyBatis
+
+| Symptom or Practice | Cause to Investigate | Resolution |
 |---|---|---|
-| `INSERT` thành công nhưng `order.id` vẫn `null` | Chưa cấu hình lấy khóa, sai `keyProperty`, đối tượng không nhận được giá trị, hoặc driver/câu lệnh không hỗ trợ cách lấy khóa đang dùng | Kiểm tra cấu hình mapper, đường dẫn thuộc tính và cơ chế trả khóa của driver |
-| Bật `useGeneratedKeys` nhưng cột khóa không được sinh | Bảng hoặc câu SQL chưa có cơ chế sinh khóa | Cấu hình nguồn sinh khóa ở cơ sở dữ liệu hoặc chủ động truyền ID |
-| Gán kết quả `mapper.insert(order)` làm khóa | Nhầm số hàng bị tác động với giá trị khóa | Lấy khóa từ thuộc tính đã cấu hình sau khi gọi mapper |
-| Java cấp UUID nhưng SQL không truyền `id` | Thiết kế đối tượng và câu `INSERT` không thống nhất | Liệt kê cột khóa và truyền `#{id}` |
-| SQL truyền `#{id}` nhưng đối tượng chưa có ID | Nhánh cấp khóa ở ứng dụng chưa chạy hoặc dữ liệu bị mất trước khi gọi mapper | Xác định rõ bên cấp khóa và kiểm tra đầu vào tại ranh giới dịch vụ |
-| Tự dùng `SELECT MAX(id) + 1` | Hai giao dịch có thể đọc cùng giá trị lớn nhất | Dùng cơ chế cấp khóa có thiết kế an toàn khi đồng thời |
-| Sau rollback thấy đối tượng vẫn có ID | Đối tượng Java không được tự động khôi phục theo dữ liệu giao dịch | Quản lý trạng thái đối tượng và không coi có ID là đã commit |
-| Tạo hai đơn khi client gửi lại | Mỗi lần xử lý lại sinh ID mới, thiếu quy tắc idempotency | Giữ định danh yêu cầu ổn định và áp dụng ràng buộc nghiệp vụ |
+| `INSERT` succeeds but `order.id` remains `null` | Key retrieval not configured, wrong `keyProperty`, object cannot receive the value, or driver/statement does not support the chosen retrieval method | Check mapper configuration, property path, and driver key-return mechanism |
+| `useGeneratedKeys` enabled but no key is generated | Table or SQL statement lacks a key-generation mechanism | Configure a key-generation source in the database or explicitly pass the ID |
+| Assigning `mapper.insert(order)` result as the key | Confusing affected row count with the key value | Read the key from the configured property after calling the mapper |
+| Java assigns a UUID but SQL omits `id` | Object design and `INSERT` statement are inconsistent | List the key column and pass `#{id}` |
+| SQL passes `#{id}` but object has no ID yet | Application key-assignment branch did not run or data was lost before calling the mapper | Clearly define the key issuer and validate input at the service boundary |
+| Manually using `SELECT MAX(id) + 1` | Two transactions can read the same maximum value | Use a key-issuing mechanism designed to be concurrency-safe |
+| Object still has an ID after rollback | Java objects are not automatically rolled back with transaction data | Manage object state carefully and do not treat having an ID as committed |
+| Creating two orders on client retry | Each attempt generates a new ID without idempotency rules | Keep a stable request identifier and enforce business constraints |
 
-Không thay cơ chế lấy khóa bằng truy vấn `MAX(id)` sau khi insert. Trong hệ thống nhiều giao dịch, giá trị lớn nhất có thể thuộc về một bản ghi khác. Cơ chế trả khóa phải liên kết với đúng câu lệnh hoặc cơ chế cấp khóa đã chọn.
+Do not replace key retrieval with a `MAX(id)` query after inserting. In a system with concurrent transactions, the maximum value may belong to another record. The key-return mechanism must be tied to the specific statement or key-generation mechanism chosen.
 
-MyBatis cũng không sử dụng `resultMap` của một truy vấn thông thường để tự động điền khóa sau mọi `INSERT`. Với ví dụ identity ở trên, đường gán khóa được quyết định bởi `useGeneratedKeys` và `keyProperty`. `resultMap` có vai trò khi ánh xạ dữ liệu truy vấn hoặc một luồng SQL trả dữ liệu được cấu hình tương ứng.
+MyBatis also does not use a regular query's `resultMap` to automatically populate keys after every `INSERT`. In the identity example above, the key assignment path is governed by `useGeneratedKeys` and `keyProperty`. `resultMap` applies when mapping query results or a correspondingly configured SQL flow that returns data.
 
-## 11. Tình huống lựa chọn và bài tập tự thực hành
+## 11. Decision Scenarios and Self-Practice Exercises
 
-### Tình huống 1: Ứng dụng quản trị đơn hàng ghi tập trung
+### Scenario 1: Centralized Order Management Application
 
-Ứng dụng chỉ cần ID sau khi lưu, mọi bản ghi nằm trong một cơ sở dữ liệu và không có yêu cầu cấp ID khi ngoại tuyến. Khóa số do cơ sở dữ liệu sinh là một lựa chọn tự nhiên để bắt đầu. Mapper cần lấy khóa đúng cách nếu dịch vụ phải trả ID hoặc thêm dữ liệu con.
+The application only needs the ID after saving, all records live in one database, and there is no requirement to issue IDs offline. A database-generated numeric key is a natural starting choice. The mapper must retrieve the key properly if the service needs to return the ID or insert child records.
 
-Hãy thực hành tạo một đơn bằng ví dụ `orders_db`, quan sát `order.id` trước mapper, sau mapper và sau commit. Sau đó thay commit bằng rollback trong một lượt thực hành riêng và kiểm tra dữ liệu qua một session mới. Mục tiêu là phân biệt trạng thái đối tượng với trạng thái đã lưu của giao dịch.
+Practice creating an order using the `orders_db` example, observing `order.id` before the mapper call, after the mapper call, and after commit. Then replace commit with rollback in a separate run and inspect the data through a new session. The goal is to distinguish object state from committed transaction state.
 
-### Tình huống 2: Cần gắn định danh cho đơn trước khi gửi đến nơi lưu
+### Scenario 2: Attaching an Identifier Before Sending to Storage
 
-Một dịch vụ phải gắn định danh ổn định vào dữ liệu ngay từ lúc tiếp nhận. Khóa do ứng dụng cấp có thể phù hợp. Cần xác định một lần tạo nghiệp vụ sẽ giữ ID trong bao lâu, ai được phép cấp ID và cách xử lý khi cùng ID được gửi lại.
+A service must attach a stable identifier to data as soon as it is received. An application-assigned key may be appropriate. Determine how long a business creation attempt retains the ID, who is allowed to issue IDs, and how to handle when the same ID is sent again.
 
-Hãy thực hành với `orders_app`: tạo UUID một lần, insert và commit, rồi thử dùng lại cùng UUID cho một bản ghi khác. Quan sát ràng buộc khóa chính ngăn bản ghi thứ hai. Sau đó xem xét vì sao lỗi trùng khóa chưa đủ để kết luận hai yêu cầu là cùng một thao tác hợp lệ.
+Practice with `orders_app`: generate a UUID once, insert and commit, then attempt to reuse the same UUID for another record. Observe the primary key constraint blocking the second record. Then examine why a duplicate-key error alone is not enough to conclude that two requests represent the same valid operation.
 
-### Tình huống 3: ID được lấy trước INSERT bằng sequence
+### Scenario 3: ID Retrieved Before INSERT Using a Sequence
 
-Ứng dụng gọi cơ sở dữ liệu để lấy một số từ sequence, gán vào đối tượng rồi thực hiện `INSERT`. Dù ID có mặt trước khi ghi, đây vẫn là khóa do cơ sở dữ liệu cấp. Điểm cần xác định là nguồn tạo giá trị, không chỉ thứ tự gọi hàm trong Java.
+The application calls the database to fetch a number from a sequence, assigns it to the object, and then executes `INSERT`. Even though the ID is present before writing, it is still a database-issued key. What matters is the source of value generation, not merely the Java call order.
 
-Trước khi viết mapper cho một bảng mới, hãy trả lời được bốn câu hỏi: bên nào sinh khóa, thời điểm nào ứng dụng phải biết khóa, MyBatis truyền hoặc nhận khóa bằng cấu hình nào, và trạng thái giao dịch nào mới chứng minh bản ghi đã được lưu. Những câu trả lời này làm rõ hợp đồng giữa SQL và đối tượng Java cho toàn bộ luồng tạo dữ liệu.
+Before writing a mapper for a new table, answer four questions: which side generates the key, when must the application know the key, what configuration does MyBatis use to pass or receive the key, and what transaction state proves the record was persisted. These answers clarify the contract between SQL and Java objects across the entire data creation flow.

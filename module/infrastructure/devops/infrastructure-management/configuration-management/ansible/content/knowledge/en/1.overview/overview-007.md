@@ -1,47 +1,47 @@
-# Phân biệt Ansible với shell script, Terraform và công cụ điều phối container
+# Distinguishing Ansible from Shell Scripts, Terraform, and Container Orchestrators
 
-## 1. Vì sao cần phân biệt các công cụ?
+## 1. Why Distinguish Between Tools?
 
-Khi triển khai một ứng dụng lên hàng chục hoặc hàng trăm máy, nhóm vận hành thường phải giải quyết nhiều việc khác nhau: tạo máy chủ và mạng, cài gói phần mềm, ghi tệp cấu hình, khởi động dịch vụ, triển khai phiên bản ứng dụng và giữ cho các bản sao ứng dụng luôn hoạt động. Những việc này liên quan với nhau nhưng không cùng một bài toán.
+When deploying an application across dozens or hundreds of machines, operations teams typically have to solve several different tasks: provisioning servers and networks, installing software packages, writing configuration files, starting services, deploying application versions, and keeping application replicas running. These tasks are related, yet they address different problems.
 
-**Ansible** tập trung vào tự động hóa cấu hình và tác vụ vận hành hạ tầng. Với *inventory*, *playbook*, các *module* và biến có thể kết hợp với Jinja2, Ansible giúp quản lý nhiều máy theo một quy trình có thể lặp lại. Các *roles* và *collections* giúp tái sử dụng nội dung; Ansible Vault giúp mã hóa dữ liệu nhạy cảm khi lưu trữ. Ansible cũng hỗ trợ kiểm tra một phần thay đổi dự kiến trước khi chạy thật.
+**Ansible** focuses on configuration automation and infrastructure operational tasks. With *inventory*, *playbooks*, *modules*, and variables combinable with Jinja2, Ansible helps manage many machines via a repeatable workflow. *Roles* and *collections* enable content reuse; Ansible Vault helps encrypt sensitive data at rest. Ansible also supports previewing part of the intended changes before a real run.
 
-Để quyết định khi nào dùng Ansible, cần so sánh nó với ba nhóm công cụ thường gặp:
+To decide when to use Ansible, compare it with three common tool categories:
 
-- **Shell script**: thực thi một chuỗi lệnh do người viết điều khiển.
-- **Terraform**: khai báo và quản lý vòng đời tài nguyên hạ tầng thông qua các provider và state.
-- **Công cụ điều phối container**, điển hình là Kubernetes: triển khai, lên lịch và liên tục điều hòa trạng thái workload container trong cụm.
+- **Shell script**: executes a sequence of commands controlled by the author.
+- **Terraform**: declares and manages the lifecycle of infrastructure resources through providers and state.
+- **Container orchestration tools**, typically Kubernetes: schedules, deploys, and continuously reconciles container workload state inside a cluster.
 
-Mục tiêu của bài này là nhận diện đúng phạm vi từng công cụ, hiểu sự khác nhau giữa việc *chạy tác vụ một lần* và *duy trì trạng thái mong muốn*, đồng thời biết cách kết hợp chúng trong một hệ thống thực tế.
+The goal of this lesson is to identify the right scope for each tool, understand the difference between *running a one-off task* and *maintaining desired state*, and know how to combine them in a real system.
 
-## 2. Bốn công cụ giải quyết bốn lớp công việc
+## 2. Four Tools Solving Four Layers of Work
 
-Giả sử cần vận hành dịch vụ web có ba bản sao, chạy trên các máy ảo trong một môi trường cloud:
+Suppose you need to operate a web service with three replicas running on virtual machines in a cloud environment:
 
-1. **Tạo hạ tầng**: cấp máy ảo, subnet, security group, load balancer. Terraform thường phù hợp với lớp này.
-2. **Cấu hình máy**: cài gói, tạo tài khoản dịch vụ, đặt cấu hình hệ điều hành, cấu hình phần mềm và xử lý tác vụ bảo trì. Đây là thế mạnh của Ansible.
-3. **Thực thi thao tác nhỏ**: kiểm tra log, gọi lệnh quản trị hoặc chạy một script ngắn có phạm vi rõ ràng. Shell script thường là lựa chọn nhanh.
-4. **Vận hành container**: phân phối bản sao ứng dụng lên các node, theo dõi Pod, khởi tạo lại bản sao bị lỗi và triển khai phiên bản mới. Kubernetes thường đảm nhiệm.
+1. **Provisioning infrastructure**: creating virtual machines, subnets, security groups, load balancers. Terraform typically fits this layer.
+2. **Configuring machines**: installing packages, creating service accounts, setting OS configuration, configuring software, and handling maintenance tasks. This is Ansible's strength.
+3. **Executing small operations**: checking logs, running an administrative command, or executing a short, well-scoped script. A shell script is often the fastest choice.
+4. **Operating containers**: distributing application replicas across nodes, monitoring Pods, recreating failed replicas, and rolling out new versions. Kubernetes typically handles this.
 
-Đây là ranh giới theo **trách nhiệm chủ đạo**, không phải giới hạn kỹ thuật cứng. Ansible có module gọi API cloud, Terraform có provider quản lý một số tài nguyên Kubernetes, còn Ansible có thể triển khai đối tượng Kubernetes. Việc một công cụ *có thể* làm một tác vụ không đồng nghĩa nó luôn là công cụ *phù hợp nhất* để sở hữu vòng đời tác vụ đó.
+These boundaries reflect **primary responsibility**, not rigid technical limits. Ansible has modules that call cloud APIs, Terraform has providers that manage certain Kubernetes resources, and Ansible can deploy Kubernetes objects. Just because a tool *can* perform a task does not mean it is always the *best* tool to own that task's lifecycle.
 
-| Tiêu chí | Shell script | Ansible | Terraform | Kubernetes (ví dụ về điều phối container) |
+| Criterion | Shell script | Ansible | Terraform | Kubernetes (example of container orchestration) |
 |---|---|---|---|---|
-| Bài toán chủ đạo | Tự động chạy lệnh và thao tác hệ thống | Cấu hình máy, ứng dụng, tác vụ vận hành nhiều đích | Khởi tạo, thay đổi và hủy tài nguyên hạ tầng | Triển khai và duy trì workload container trong cụm |
-| Đầu vào thường gặp | Tệp `.sh`, biến môi trường, tham số | Inventory, playbook YAML, roles, biến, modules | Cấu hình HCL, provider, state | Manifest YAML, API server, các controller |
-| Cách mô tả công việc | Thường là các bước tuần tự | Tác vụ dùng module và trạng thái mong muốn; cũng hỗ trợ chạy lệnh | Khai báo tài nguyên và thuộc tính mong muốn | Khai báo trạng thái workload mong muốn |
-| Theo dõi trạng thái | Do người viết script tự triển khai nếu cần | Kiểm tra trạng thái đích khi thực thi; thông thường không dùng state tập trung kiểu Terraform | Lưu state ánh xạ cấu hình với tài nguyên thực tế | Lưu trạng thái đối tượng trong control plane; controller liên tục đối chiếu |
-| Khi nào phát hiện sai lệch? | Khi script thực hiện bước kiểm tra tương ứng | Khi chạy lại playbook hoặc khi được hệ thống khác kích hoạt | Khi chạy plan/apply và làm mới trạng thái theo khả năng của provider | Liên tục qua vòng lặp điều hòa của các controller |
-| Phương thức tương tác thường gặp | Shell trên máy thực thi | SSH/WinRM, API hoặc kết nối tùy plugin | API của cloud/dịch vụ thông qua provider | Kubernetes API và các thành phần control plane |
-| Ví dụ | Lọc log và tạo báo cáo | Bảo đảm Nginx được cài, cấu hình và bật trên 200 máy | Tạo 200 VM và cấu hình mạng cho chúng | Duy trì ba Pod của một Deployment |
+| Primary problem | Automating command execution and system operations | Configuring machines, apps, multi-target operational tasks | Provisioning, modifying, and destroying infrastructure resources | Deploying and maintaining container workloads in a cluster |
+| Typical inputs | `.sh` files, environment variables, arguments | Inventory, YAML playbooks, roles, variables, modules | HCL configs, providers, state | YAML manifests, API server, controllers |
+| How work is described | Usually sequential steps | Tasks using modules and desired state; also supports running commands | Declaring resources and desired attributes | Declaring desired workload state |
+| State tracking | Implemented manually by script author if needed | Checks target state at execution; normally does not use a centralized Terraform-style state | Stores state mapping configuration to real resources | Stores object state in control plane; controllers continuously reconcile |
+| When is drift detected? | When the script runs a corresponding check step | When re-running a playbook or triggered by another system | When running plan/apply and refreshing state per provider capabilities | Continuously via controllers' reconciliation loops |
+| Common interaction method | Shell on the executing machine | SSH/WinRM, API, or plugin-specific connections | Cloud/service APIs via providers | Kubernetes API and control plane components |
+| Example | Filtering logs and generating a report | Ensuring Nginx is installed, configured, and enabled on 200 machines | Creating 200 VMs and configuring their networking | Maintaining three Pods of a Deployment |
 
-**Điểm phân biệt quan trọng:** *khai báo trạng thái mong muốn* và *duy trì trạng thái đó liên tục* không phải cùng một tính chất. Ansible có thể mô tả trạng thái mong muốn của một package nhưng thường cần được chạy lại để phát hiện sai lệch. Terraform so sánh cấu hình và trạng thái khi chạy plan/apply. Kubernetes có các controller chủ động điều hòa trạng thái workload trong lúc cụm hoạt động.
+**Key distinction:** *declaring desired state* and *continuously maintaining that state* are not the same property. Ansible can describe the desired state of a package, yet typically must be re-run to detect drift. Terraform compares configuration and state during plan/apply. Kubernetes has controllers that actively reconcile workload state while the cluster runs.
 
-## 3. Ansible và shell script: từ chuỗi lệnh đến quản lý cấu hình có cấu trúc
+## 3. Ansible and Shell Scripts: From Command Sequences to Structured Configuration Management
 
-### 3.1. Shell script mạnh ở đâu?
+### 3.1. Where Do Shell Scripts Shine?
 
-Một script Bash có thể cài Nginx trên máy Ubuntu hoặc Debian:
+A Bash script can install Nginx on an Ubuntu or Debian machine:
 
 ~~~bash
 #!/usr/bin/env bash
@@ -52,13 +52,13 @@ sudo apt-get install -y nginx
 sudo systemctl enable --now nginx
 ~~~
 
-Script này dễ đọc, dễ chạy và hữu ích với một máy hoặc một tác vụ ngắn. Một số lệnh bên trong, chẳng hạn `apt-get install`, đã có khả năng tránh cài lại gói không cần thiết. Vì thế **không đúng** khi nói mọi shell script đều thiếu tính lặp lại an toàn (*idempotence*).
+This script is easy to read, easy to run, and useful for a single machine or a short task. Some commands inside it, such as `apt-get install`, already avoid reinstalling packages unnecessarily. Therefore, it is **incorrect** to say every shell script lacks safe repeatability (*idempotence*).
 
-Tuy nhiên, nếu cần chạy trên 200 máy với các hệ điều hành, biến cấu hình và quyền truy cập khác nhau, người viết script thường phải tự xử lý vòng lặp qua máy, kết nối, lỗi từng host, điều kiện trước/sau, phân nhóm máy và báo cáo kết quả. Các thao tác như nối thêm một dòng bằng `>>` còn có thể tạo dữ liệu trùng khi chạy lại nếu không có kiểm tra.
+However, when needing to run across 200 machines with varying operating systems, configuration variables, and access permissions, the script author must usually handle host loops, connections, per-host failures, pre/post conditions, host grouping, and result reporting manually. Operations such as appending a line with `>>` can also create duplicate entries on re-runs without explicit checks.
 
-### 3.2. Ansible biểu diễn cùng mục tiêu như thế nào?
+### 3.2. How Does Ansible Express the Same Goal?
 
-Tạo inventory (ví dụ: `inventory.ini`):
+Create an inventory (e.g., `inventory.ini`):
 
 ~~~ini
 [web]
@@ -66,55 +66,55 @@ web-01.example.internal
 web-02.example.internal
 ~~~
 
-Playbook (ví dụ: `site.yml`):
+Playbook (e.g., `site.yml`):
 
 ~~~yaml
 ---
-- name: Bảo đảm máy web có Nginx
+- name: Ensure web hosts have Nginx
   hosts: web
   become: true
   tasks:
-    - name: Cài đặt Nginx
+    - name: Install Nginx
       ansible.builtin.apt:
         name: nginx
         state: present
         update_cache: true
         cache_valid_time: 3600
 
-    - name: Bật dịch vụ và bảo đảm Nginx đang chạy
+    - name: Enable service and ensure Nginx is running
       ansible.builtin.service:
         name: nginx
         enabled: true
         state: started
 ~~~
 
-Lệnh chạy:
+Command to run:
 
 ~~~bash
 ansible-playbook -i inventory.ini site.yml
 ~~~
 
-Ví dụ giả định máy đích dùng Ubuntu/Debian, Ansible kết nối được đến máy và tài khoản điều khiển có quyền nâng lên `root` thông qua `become`. Trong thực tế cần cấu hình thông tin SSH/WinRM, xác thực và các phụ thuộc phù hợp với hệ điều hành đích.
+The example assumes target machines run Ubuntu/Debian, Ansible can connect to them, and the control account can escalate to `root` via `become`. In practice, SSH/WinRM details, authentication, and target OS dependencies must be configured.
 
-Ở đây, `state: present` yêu cầu gói tồn tại; `state: started` yêu cầu dịch vụ đang chạy; `enabled: true` yêu cầu bật cùng hệ thống khi khởi động. Khi chạy lại, module sẽ kiểm tra trạng thái hiện tại và thông thường chỉ báo `changed` nếu thực sự cần tác động. Ansible báo kết quả theo từng host và tác vụ, giúp tìm nơi cấu hình thất bại.
+Here, `state: present` requires the package to exist; `state: started` requires the service to be running; `enabled: true` requires starting at boot. On re-runs, modules check current state and normally report `changed` only when action is actually needed. Ansible reports results per host and per task, making it easy to locate where configuration failed.
 
-Điều đó đem lại ba lợi ích thực tế:
+This yields three practical benefits:
 
-- **Quản lý theo nhóm đích**: inventory xác định host, nhóm host và các biến tương ứng.
-- **Tái sử dụng và tổ chức**: playbook chia thành tasks, handlers, roles; collections đóng gói module và plugin.
-- **Cấu hình có điều kiện**: biến và template Jinja2 cho phép một định nghĩa phục vụ nhiều môi trường mà vẫn kiểm soát được khác biệt.
+- **Target group management**: inventory defines hosts, host groups, and corresponding variables.
+- **Reuse and organization**: playbooks separate into tasks, handlers, and roles; collections package modules and plugins.
+- **Conditional configuration**: variables and Jinja2 templates let a single definition serve multiple environments while controlling differences.
 
-Ansible không tự động làm mọi tác vụ trở nên idempotent. Nếu dùng `ansible.builtin.shell` hoặc `ansible.builtin.command` để chạy lệnh có tác dụng phụ, người viết vẫn phải kiểm soát điều kiện chạy, ví dụ bằng `creates`, `removes`, `changed_when` hoặc chuyển sang module chuyên dụng. Ngay cả module hỗ trợ check mode cũng có giới hạn; không thể giả định mọi tác vụ mô phỏng chính xác thay đổi trong mọi trường hợp.
+Ansible does not automatically make every task idempotent. If you use `ansible.builtin.shell` or `ansible.builtin.command` to run commands with side effects, the author must still control run conditions—for instance with `creates`, `removes`, `changed_when`, or switching to a dedicated module. Even modules supporting check mode have limits; you cannot assume every task simulates changes accurately in all cases.
 
-### 3.3. Chọn công cụ nào?
+### 3.3. Which Tool to Choose?
 
-Dùng shell script khi thao tác nhỏ, có phạm vi hẹp, cần tận dụng trực tiếp công cụ dòng lệnh hoặc một script đã được kiểm chứng. Dùng Ansible khi cần cấu hình nhất quán nhiều host, quản lý quyền truy cập, phân nhóm môi trường, tái sử dụng logic, biết đích nào đã thay đổi và có quy trình chạy lặp lại.
+Use a shell script for small, narrowly scoped tasks where direct CLI tools or an already-verified script fit best. Use Ansible when you need consistent configuration across many hosts, access management, environment grouping, reusable logic, visibility into which targets changed, and a repeatable run workflow.
 
-Trong Ansible vẫn có thể gọi script nếu cần. Khi làm như vậy, script là **một bước trong quy trình quản lý cấu hình**, và chính bước đó vẫn phải được thiết kế để chạy lại an toàn.
+Within Ansible, you can still invoke scripts when needed. When doing so, the script is **one step in the configuration management workflow**, and that step itself must still be designed to be safe to re-run.
 
-## 4. Ansible và Terraform: cấu hình máy hay quản lý vòng đời hạ tầng?
+## 4. Ansible and Terraform: Machine Configuration or Infrastructure Lifecycle Management?
 
-Terraform là công cụ Infrastructure as Code thường được dùng để khai báo tài nguyên như VM, VPC, mạng, load balancer, tài khoản dịch vụ và các tài nguyên quản lý qua API. Ví dụ rút gọn:
+Terraform is an Infrastructure as Code tool commonly used to declare resources such as VMs, VPCs, networks, load balancers, service accounts, and API-managed resources. Abbreviated example:
 
 ~~~hcl
 resource "aws_instance" "web" {
@@ -127,29 +127,29 @@ resource "aws_instance" "web" {
 }
 ~~~
 
-Đây chỉ là một đoạn minh họa; cấu hình chạy thực tế còn cần provider, region, biến `ami_id`, quyền truy cập và các thiết lập mạng phù hợp. Terraform dùng provider để làm việc với API, tạo kế hoạch thay đổi qua `terraform plan` và áp dụng bằng `terraform apply`. Nó duy trì **state** để ánh xạ resource khai báo với tài nguyên đang được quản lý. State cần được lưu trữ và bảo vệ cẩn thận vì có thể chứa dữ liệu nhạy cảm.
+This is only an illustrative snippet; a working configuration still requires providers, region, the `ami_id` variable, credentials, and appropriate networking settings. Terraform uses providers to interact with APIs, creates a change plan via `terraform plan`, and applies it with `terraform apply`. It maintains **state** to map declared resources to managed real resources. State must be stored and protected carefully because it can contain sensitive data.
 
-Ansible không cần một Terraform-style state file trung tâm cho các module cấu hình thông thường. Khi chạy, nó kiểm tra trạng thái tại máy hoặc dịch vụ đích và thực hiện phần việc cần thiết. Từ đó:
+Ansible does not require a central Terraform-style state file for standard configuration modules. At runtime, it inspects state on the target machine or service and performs the needed work. Consequently:
 
-| Yêu cầu | Lựa chọn thường phù hợp | Lý do |
+| Requirement | Typically suitable choice | Reason |
 |---|---|---|
-| Tạo VM, subnet, security group mới | Terraform | Quản lý vòng đời và các quan hệ giữa tài nguyên qua API |
-| Cài Nginx, cấu hình SSH, tạo tài khoản trên VM đã có | Ansible | Quản lý trạng thái của hệ điều hành và dịch vụ bên trong máy |
-| Thay đổi số lượng VM theo cấu hình hạ tầng | Terraform | Lập kế hoạch tạo/xóa/thay thế tài nguyên dựa trên cấu hình và state |
-| Cập nhật tệp cấu hình và khởi động lại một dịch vụ trên nhiều host | Ansible | Tác vụ cấu hình theo host, có thể dùng handler để chỉ khởi động lại khi cần |
-| Một thao tác chẩn đoán đơn lẻ | Shell | Chi phí chuẩn bị thấp, dễ quan sát lệnh được chạy |
+| Creating new VMs, subnets, security groups | Terraform | Manages resource lifecycles and dependencies via APIs |
+| Installing Nginx, configuring SSH, creating accounts on existing VMs | Ansible | Manages OS and service state inside the machine |
+| Changing VM count according to infrastructure config | Terraform | Plans resource creation/deletion/replacement based on config and state |
+| Updating config files and restarting a service across many hosts | Ansible | Per-host configuration tasks, using handlers to restart only when needed |
+| A single diagnostic operation | Shell | Low setup overhead, easy to observe the exact command run |
 
-**Ví dụ kết hợp:** Terraform tạo máy, mạng và địa chỉ truy cập; đầu ra của Terraform hoặc inventory động giúp Ansible xác định các máy mới; Ansible cài package, đặt template cấu hình và khởi động ứng dụng. Hai công cụ cùng xuất hiện trong một pipeline nhưng có **chủ sở hữu tài nguyên** rõ ràng để tránh cấu hình bị hai công cụ sửa qua lại.
+**Combined example:** Terraform creates machines, networks, and access addresses; Terraform outputs or dynamic inventory help Ansible discover the new machines; Ansible installs packages, deploys configuration templates, and starts the application. Both tools appear in the same pipeline but have clear **resource ownership** to avoid having two tools overwrite each other's settings.
 
-Không nên hiểu “Terraform chỉ tạo VM” hay “Ansible không tạo được tài nguyên cloud” theo nghĩa tuyệt đối. Ansible có các collection/module cho dịch vụ cloud; Terraform có provider quản lý nhiều loại đối tượng ngoài VM, kể cả Kubernetes. Quyết định phụ thuộc vào tài nguyên cần quản lý, cách theo dõi vòng đời, khả năng kiểm tra trước thay đổi và cơ chế bàn giao vận hành.
+Do not interpret "Terraform only creates VMs" or "Ansible cannot create cloud resources" strictly. Ansible has collections/modules for cloud services; Terraform has providers managing many objects beyond VMs, including Kubernetes. The choice depends on the resources to manage, lifecycle tracking needs, pre-change review capabilities, and operational handoff patterns.
 
-**Lưu ý về drift:** Terraform có thể phát hiện khác biệt giữa cấu hình, state và tài nguyên thực trong quá trình plan/refresh tùy provider; nó không mặc định giám sát rồi tự sửa liên tục. Ansible cũng không tự sửa máy vừa bị chỉnh tay nếu chưa có lượt chạy playbook kế tiếp.
+**Note on drift:** Terraform can detect differences between configuration, state, and actual resources during plan/refresh depending on the provider; it does not monitor and self-heal continuously by default. Nor does Ansible automatically fix a machine edited manually until the next playbook run.
 
-## 5. Ansible và công cụ điều phối container: máy chủ và workload
+## 5. Ansible and Container Orchestrators: Hosts vs. Workloads
 
-Một **container runtime** như Docker Engine chạy container trên một máy. Docker Compose mô tả và vận hành nhiều container, mạng và volume cho một ứng dụng, thường trong phạm vi một máy. **Kubernetes** là hệ thống điều phối cụm: người vận hành khai báo workload qua API, scheduler chọn node phù hợp, còn controller theo dõi và điều hòa số bản sao cùng trạng thái đã khai báo.
+A **container runtime** such as Docker Engine runs containers on a machine. Docker Compose describes and runs multiple containers, networks, and volumes for an application, typically on a single host. **Kubernetes** is a cluster orchestrator: operators declare workloads via the API, the scheduler chooses suitable nodes, and controllers monitor and reconcile the declared replica count and state.
 
-Ví dụ Deployment Kubernetes:
+Example Kubernetes Deployment:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -173,72 +173,72 @@ spec:
             - containerPort: 80
 ~~~
 
-Manifest yêu cầu ba bản sao Pod chạy container từ một image đã khai báo. Nếu một Pod bị mất, controller của Kubernetes sẽ cố gắng tạo Pod thay thế để tiến gần trạng thái mong muốn. Việc đạt đủ ba bản sao còn phụ thuộc vào tài nguyên node, quyền truy cập image và sức khỏe cụm. Trong môi trường production, nên ghim image bằng phiên bản bất biến hoặc digest phù hợp để kiểm soát chính xác bản phát hành.
+The manifest requests three Pod replicas running containers from a declared image. If a Pod is lost, Kubernetes' controller attempts to create a replacement Pod to converge toward the desired state. Achieving all three replicas still depends on node resources, image access permissions, and cluster health. In production, pin images with immutable versions or digests to control releases precisely.
 
-Điểm này khác với playbook Ansible: nếu playbook vừa bảo đảm Nginx chạy trên một VM rồi dịch vụ bị dừng, Ansible thường **không tự phát hiện và khởi động lại** cho đến khi có lượt chạy tiếp theo hoặc một hệ thống giám sát/điều phối khác kích hoạt tác vụ. Ngược lại, Kubernetes không thay thế các bước cấu hình mọi máy vật lý hay VM bên dưới; nhóm vận hành vẫn cần phương tiện quản lý node, hệ điều hành, bản vá và hệ thống ngoài cụm.
+This differs from an Ansible playbook: if a playbook ensured Nginx was running on a VM and the service later stops, Ansible normally **does not automatically detect and restart it** until the next run or another monitoring/orchestration system triggers the task. Conversely, Kubernetes does not replace configuring every underlying physical machine or VM; operations teams still need tools to manage nodes, OS configuration, patches, and systems outside the cluster.
 
-| Tình huống | Ansible | Kubernetes |
+| Situation | Ansible | Kubernetes |
 |---|---|---|
-| Cài công cụ hệ thống trên VM | Rất phù hợp khi host thuộc phạm vi quản lý | Không phải nhiệm vụ chính của Deployment |
-| Phân phối ba bản sao ứng dụng container lên nhiều node | Có thể thao tác qua module/API, nhưng không cung cấp sẵn vòng lặp điều hòa của cụm | Tính năng cốt lõi |
-| Khôi phục bản sao workload sau khi Pod bị hỏng | Chỉ khi có playbook hoặc cơ chế khác được kích hoạt | Controller chủ động xử lý theo trạng thái mong muốn |
-| Cấu hình tài khoản, SSH, package trên máy không chạy Kubernetes | Phù hợp | Ngoài phạm vi chủ đạo |
-| Cập nhật một Deployment | Có thể gọi Kubernetes API bằng collection phù hợp | Nhận thay đổi và điều hòa rollout theo manifest |
+| Installing system tools on VMs | Very well suited when hosts are in management scope | Not the primary job of a Deployment |
+| Distributing three container app replicas across multiple nodes | Can interact via modules/APIs, but does not natively provide a cluster reconciliation loop | Core feature |
+| Recovering a workload replica after a Pod fails | Only when a playbook or other mechanism is triggered | Controller actively handles according to desired state |
+| Configuring accounts, SSH, packages on non-Kubernetes machines | Well suited | Outside primary scope |
+| Updating a Deployment | Can invoke Kubernetes API via an appropriate collection | Accepts changes and reconciles rollout per manifest |
 
-**Không đánh đồng container với điều phối container.** Dockerfile mô tả cách xây image; Docker Engine chạy container; Compose tổ chức ứng dụng nhiều container ở phạm vi nhất định; Kubernetes quản lý workload trên cụm. Chúng phục vụ các lớp trách nhiệm khác nhau.
+**Do not equate containers with container orchestration.** A Dockerfile describes how to build an image; Docker Engine runs containers; Compose organizes multi-container apps within a specific scope; Kubernetes manages workloads across a cluster. They serve different layers of responsibility.
 
-## 6. Phối hợp các công cụ trong một quy trình triển khai
+## 6. Coordinating Tools in a Deployment Workflow
 
-Một quy trình thực tế có thể chia như sau:
+A practical workflow might be divided as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Khai báo mạng, VM và tài nguyên cloud<br/>Terraform"] --> B["Cấu hình OS, tài khoản, package<br/>Ansible"]
-    B --> C["Chuẩn bị node hoặc nền tảng chạy ứng dụng"]
-    D["Build, kiểm thử và phát hành image<br/>CI/CD + container tooling"] --> E["Cập nhật khai báo workload"]
+    A["Declare networks, VMs, and cloud resources<br/>Terraform"] --> B["Configure OS, accounts, packages<br/>Ansible"]
+    B --> C["Prepare nodes or application runtime platform"]
+    D["Build, test, and publish images<br/>CI/CD + container tooling"] --> E["Update workload declarations"]
     C --> E
-    E --> F["Kubernetes điều hòa các Pod<br/>và triển khai phiên bản mới"]
-    G["Shell script nhỏ: kiểm tra, xử lý dữ liệu,<br/>tác vụ phụ trợ"] -.-> B
+    E --> F["Kubernetes reconciles Pods<br/>and rolls out new version"]
+    G["Small shell scripts: checks, data processing,<br/>auxiliary tasks"] -.-> B
     G -.-> D
 ~~~
 
-Đây là một kiến trúc **tham khảo**, không phải chuỗi bắt buộc. Ví dụ, nếu ứng dụng chạy trực tiếp trên VM, Ansible có thể triển khai cấu hình và dịch vụ mà không cần Kubernetes. Nếu cloud cung cấp Kubernetes managed service, Terraform có thể quản lý tài nguyên cụm, còn Ansible chỉ cần tham gia các phần máy chủ hoặc công việc vận hành khác.
+This is a **reference** architecture, not a mandatory sequence. For example, if an application runs directly on VMs, Ansible can deploy configurations and services without Kubernetes. If the cloud provides a managed Kubernetes service, Terraform can manage cluster resources while Ansible only participates in host-side or other operational tasks.
 
-Để tránh các công cụ tranh nhau quản lý một thuộc tính, hãy xác định **nguồn cấu hình chính** và **công cụ chịu trách nhiệm** cho từng nhóm tài nguyên. Chẳng hạn: Terraform quản lý VM; Ansible quản lý package và file trên VM; Kubernetes quản lý số bản sao ứng dụng và rollout. Nếu một thuộc tính được sửa đồng thời từ nhiều nơi, lần chạy sau có thể đảo ngược thay đổi trước đó.
+To prevent tools from competing over the same attribute, define the **canonical configuration source** and **responsible tool** for each resource group. For instance: Terraform manages VMs; Ansible manages packages and files on VMs; Kubernetes manages application replica counts and rollouts. If an attribute is modified from multiple places simultaneously, a later run may revert an earlier change.
 
-## 7. Kiểm tra thay đổi và vận hành an toàn
+## 7. Validating Changes and Safe Operations
 
-Một khác biệt thiết thực là cách xem trước tác động:
+A practical difference lies in how impact is previewed:
 
-| Công cụ | Lệnh/khả năng tham khảo | Cần hiểu đúng |
+| Tool | Reference command/capability | What to understand accurately |
 |---|---|---|
-| Shell/Bash | `bash -n script.sh` | Kiểm tra cú pháp; **không** mô phỏng tác dụng phụ của script |
-| Ansible | `ansible-playbook -i inventory.ini site.yml --syntax-check` | Kiểm tra cú pháp playbook, không xác nhận cấu hình thực sẽ thành công |
-| Ansible | `ansible-playbook -i inventory.ini site.yml --check --diff --limit staging` | Ước lượng thay đổi trên nhóm staging; mức độ hỗ trợ check/diff phụ thuộc module và tác vụ |
-| Terraform | `terraform plan` | Hiển thị kế hoạch đối với tài nguyên mà cấu hình/state/provider quản lý; cần xem kỹ các thao tác replace/destroy |
-| Kubernetes | `kubectl diff -f deployment.yaml` và `kubectl apply --dry-run=server -f deployment.yaml` | So sánh/kiểm tra tài nguyên qua API; không bảo đảm mọi tình huống vận hành sẽ thành công |
+| Shell/Bash | `bash -n script.sh` | Checks syntax; does **not** simulate script side effects |
+| Ansible | `ansible-playbook -i inventory.ini site.yml --syntax-check` | Checks playbook syntax, does not verify real config will succeed |
+| Ansible | `ansible-playbook -i inventory.ini site.yml --check --diff --limit staging` | Estimates changes on the staging group; check/diff support depends on modules and tasks |
+| Terraform | `terraform plan` | Shows planned actions for resources managed by config/state/providers; carefully review replace/destroy operations |
+| Kubernetes | `kubectl diff -f deployment.yaml` and `kubectl apply --dry-run=server -f deployment.yaml` | Compares/validates resources via API; does not guarantee all runtime scenarios will succeed |
 
-Khi quản lý bí mật, Ansible Vault giúp mã hóa dữ liệu trong file hoặc biến được lưu trữ, nhưng **không tự ngăn** secret xuất hiện trong log của tác vụ. Cần phân quyền phù hợp, tránh đưa secret vào đầu ra và cân nhắc `no_log: true` cho những tác vụ nhạy cảm. Tương tự, Terraform state và thông tin xác thực Kubernetes phải được bảo vệ, kiểm soát truy cập và xử lý theo chính sách của hệ thống.
+When managing secrets, Ansible Vault encrypts data in stored files or variables, but **does not automatically prevent** secrets from appearing in task logs. Enforce appropriate permissions, avoid printing secrets in output, and consider `no_log: true` for sensitive tasks. Similarly, Terraform state and Kubernetes credentials must be protected, access-controlled, and handled per system policies.
 
-Với thay đổi diện rộng, nên chạy thử trên nhóm staging hoặc một tập host nhỏ, kiểm tra kết quả, rồi mở rộng phạm vi. Riêng Ansible có thể dùng `--limit` để giới hạn máy đích, chia inventory theo môi trường và dùng handlers để chỉ khởi động lại dịch vụ khi thay đổi cấu hình thực sự xảy ra.
+For broad changes, test against a staging group or a small subset of hosts, verify results, then expand scope. With Ansible specifically, use `--limit` to restrict targets, separate inventories per environment, and use handlers so services restart only when configuration changes actually occur.
 
-## 8. Cách lựa chọn qua tình huống
+## 8. Choosing by Scenario
 
-**Tình huống A:** Mỗi sáng cần tổng hợp dung lượng đĩa từ log của một máy. Một script ngắn, có lịch chạy và cơ chế báo lỗi rõ ràng thường đủ. Nếu phải thu thập từ hàng trăm máy với inventory và xác thực thống nhất, Ansible có thể làm lớp điều phối tác vụ.
+**Scenario A:** Every morning you need to summarize disk usage from logs on one machine. A short script with a schedule and clear error reporting is usually enough. If you must collect across hundreds of machines with unified inventory and authentication, Ansible can serve as the task orchestration layer.
 
-**Tình huống B:** Doanh nghiệp có 150 VM cần cùng chính sách cấu hình SSH, bản vá package và dịch vụ giám sát. Ansible phù hợp vì có thể nhóm host, quản lý template/biến, tổ chức roles và chạy lại để sửa sai lệch.
+**Scenario B:** An enterprise has 150 VMs needing consistent SSH policy configuration, package patches, and a monitoring service. Ansible fits well because it can group hosts, manage templates/variables, organize roles, and re-run to fix drift.
 
-**Tình huống C:** Cần tạo ba subnet, load balancer và 20 VM cloud theo môi trường. Terraform phù hợp vì có kế hoạch thay đổi, state và vòng đời tài nguyên rõ ràng. Sau khi tạo xong, có thể bàn giao danh sách host cho Ansible cấu hình.
+**Scenario C:** You need to create three subnets, a load balancer, and 20 cloud VMs per environment. Terraform fits because it provides change plans, state, and clear resource lifecycles. Once created, the host list can be handed off to Ansible for configuration.
 
-**Tình huống D:** Ứng dụng container phải duy trì sáu bản sao, thay Pod lỗi và rollout phiên bản mới trên một cụm nhiều node. Kubernetes phù hợp cho trạng thái workload; Ansible vẫn có thể quản lý những thành phần máy chủ ngoài cơ chế điều hòa của Kubernetes.
+**Scenario D:** A containerized application must maintain six replicas, replace failed Pods, and roll out new versions across a multi-node cluster. Kubernetes fits for workload state; Ansible can still manage host components outside Kubernetes' reconciliation loop.
 
-**Tình huống E:** Cần cập nhật Nginx trên VM rồi chạy một lệnh kiểm tra sức khỏe HTTP. Ansible có thể quản lý cấu hình và chạy bước kiểm tra; shell command có thể được gọi trong playbook khi module chuyên dụng chưa đáp ứng nhu cầu. Cần xác định điều kiện thành công và trạng thái thay đổi chính xác, đặc biệt nếu lệnh không idempotent.
+**Scenario E:** You need to update Nginx on VMs and then run an HTTP health check command. Ansible can manage the configuration and run the check step; a shell command can be called in the playbook when no dedicated module meets the requirement. Define explicit success conditions and accurate change status, especially if the command is not idempotent.
 
-### Tự kiểm tra
+### Self-Check
 
-1. Vì sao chạy lại một playbook có `state: present` thường an toàn hơn việc cứ nối thêm nội dung vào file bằng `>>`? Trong trường hợp nào cả hai cách vẫn có thể an toàn?
-2. Terraform đã tạo VM thành công nhưng Nginx trên VM bị dừng. Vì sao `terraform plan` không nhất thiết khởi động lại Nginx?
-3. Khi một Pod bị xóa, controller Kubernetes và playbook Ansible khác nhau thế nào về thời điểm phản ứng?
-4. Nếu muốn tạo VM bằng Terraform và cài Nginx bằng Ansible, bạn sẽ lấy danh sách host từ đâu và phân định trách nhiệm quản lý các thuộc tính như thế nào?
+1. Why is re-running a playbook with `state: present` generally safer than appending lines to a file with `>>`? Under what circumstances can both approaches still be safe?
+2. Terraform created a VM successfully, yet Nginx on the VM stopped. Why won't `terraform plan` necessarily restart Nginx?
+3. When a Pod is deleted, how do a Kubernetes controller and an Ansible playbook differ in reaction timing?
+4. If you want to create VMs with Terraform and install Nginx with Ansible, where will you get the host list and how will you divide ownership of managed attributes?
 
-**Gợi ý đối chiếu:** (1) Module kiểm tra trạng thái trước khi thay đổi; shell cũng có thể an toàn nếu tự kiểm tra điều kiện. (2) Terraform thường quản lý tài nguyên VM qua API, không sở hữu trạng thái process Nginx bên trong VM. (3) Kubernetes liên tục điều hòa workload; Ansible thường phản ứng khi playbook được chạy. (4) Có thể dùng output của Terraform hoặc inventory động; Terraform sở hữu tài nguyên VM, Ansible sở hữu cấu hình hệ điều hành và dịch vụ trên VM.
+**Reference answers:** (1) Modules inspect state before making changes; a shell command can also be safe if it explicitly checks conditions first. (2) Terraform typically manages VM resources via APIs and does not own the Nginx process state inside the VM. (3) Kubernetes continuously reconciles workloads; Ansible generally reacts when a playbook is run. (4) You can use Terraform outputs or dynamic inventory; Terraform owns the VM resources, while Ansible owns OS configuration and services inside the VM.

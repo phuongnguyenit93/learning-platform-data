@@ -1,12 +1,12 @@
-# Xây dựng hàng đợi xử lý đơn hàng với producer và nhiều consumer
+# Building an Order Processing Queue with a Producer and Multiple Consumers
 
-> **Chương:** Bài tập tổng hợp  
-> **Phạm vi:** Pipeline xử lý đơn hàng bằng queue, một producer và nhiều competing consumers; persistent message, transaction, rollback, redelivery và Dead Letter Queue (DLQ) trên ActiveMQ Artemis. Phần cuối chỉ ra cách chuyển mô hình sang ActiveMQ Classic.  
-> **Kết quả:** Một lần chạy tạo queue riêng, gửi order events theo batch, phân phối cho nhiều worker, retry một đơn lỗi tạm thời và chuyển poison message vào DLQ sau số lần giao giới hạn.
+> **Chapter:** Hands-on Exercises  
+> **Scope:** Order processing pipeline using a queue, one producer, and multiple competing consumers; persistent messages, transactions, rollback, redelivery, and Dead Letter Queue (DLQ) on ActiveMQ Artemis. The final section shows how to migrate the model to ActiveMQ Classic.  
+> **Outcome:** A single run creates a dedicated queue, sends order events in batches, distributes them across multiple workers, retries a transiently failing order, and moves a poison message to the DLQ after a limited number of delivery attempts.
 
-## 1. Bài toán và kiến trúc
+## 1. Problem Statement and Architecture
 
-API nhận đơn cần xác nhận nhanh rằng lệnh đã được đưa vào hàng đợi; worker xử lý đơn ở nền và có thể tăng số consumer khi lưu lượng tăng.
+The order-intake API needs to quickly acknowledge that a command has been queued; background workers process orders and can scale out by adding more consumers when traffic increases.
 
 ```mermaid
 flowchart LR
@@ -17,54 +17,54 @@ flowchart LR
     C1 --> S["Order processing"]
     C2 --> S
     C3 --> S
-    Q -. "quá số lần giao" .-> DLQ[("DLQ")]
+    Q -. "max deliveries exceeded" .-> DLQ[("DLQ")]
 ```
 
-**Một queue có nhiều competing consumers** nghĩa là broker phân phối mỗi message cho một consumer trong nhóm đăng ký queue đó. Các consumer cùng làm việc trên một backlog; một message không được broadcast cho tất cả worker như topic.
+**A queue with multiple competing consumers** means the broker distributes each message to one consumer in the group subscribed to that queue. The consumers share work from a single backlog; a message is not broadcast to every worker like a topic.
 
-Bài tập thực hiện:
+This exercise implements:
 
-- Producer tạo order ID, event ID, số tiền và payload.
-- Producer gửi persistent message vào queue `orders.<runId>`, commit theo batch.
-- Bốn consumer độc lập cùng subscribe queue; mỗi consumer có `JMSContext`/session riêng.
-- Worker xử lý đơn hợp lệ rồi commit transaction để ACK.
-- Một order lỗi tạm thời ở lần giao đầu; sau rollback sẽ được giao lại và xử lý thành công.
-- Một order poison luôn lỗi; sau ba lần giao Artemis chuyển nó sang `DLQ`.
-- Mỗi run có `runId` riêng; DLQ dùng selector để chỉ đọc poison message của run hiện tại.
+- A producer that generates an order ID, event ID, amount, and payload.
+- A producer that sends persistent messages to queue `orders.<runId>`, committing in batches.
+- Four independent consumers subscribed to the same queue; each consumer has its own `JMSContext`/session.
+- Workers that process valid orders and commit the transaction to ACK.
+- One order that fails transiently on the first delivery; after rollback, it is redelivered and processed successfully.
+- One poison order that always fails; after three delivery attempts, Artemis moves it to `DLQ`.
+- Each run has its own `runId`; the DLQ uses a selector to read only the poison message from the current run.
 
-Bài lab mô phỏng xử lý nghiệp vụ bằng Java. Phần mở rộng production hướng dẫn đưa DB transaction và inbox vào đúng vị trí; JMS commit không tự bao trùm database.
+The lab simulates business processing in Java. The production extension section explains where to place the DB transaction and inbox; a JMS commit does not automatically cover the database.
 
-## 2. Điều kiện và công cụ
+## 2. Prerequisites and Tools
 
-- Java 17, Maven 3.9 trở lên.
-- Apache ActiveMQ Artemis 2.50.x chạy local.
-- Artemis Jakarta JMS client cùng phiên bản broker.
-- Terminal và quyền chỉnh sửa broker instance.
-- Không cần database cho bước lab đầu tiên; xử lý order được mô phỏng bằng hàm Java.
+- Java 17, Maven 3.9 or later.
+- Apache ActiveMQ Artemis 2.50.x running locally.
+- Artemis Jakarta JMS client matching the broker version.
+- A terminal and permission to edit the broker instance.
+- No database is required for the first lab step; order processing is simulated with a Java method.
 
-Bài chính dùng namespace `jakarta.jms`. ActiveMQ Classic 5.x thường dùng `javax.jms`; không trộn hai namespace trong cùng source set. Khi chạy Classic, dùng client artifact và API namespace đúng phiên bản broker.
+The main exercise uses the `jakarta.jms` namespace. ActiveMQ Classic 5.x typically uses `javax.jms`; do not mix the two namespaces in the same source set. When running Classic, use the client artifact and API namespace matching the broker version.
 
-## 3. Khởi tạo broker Artemis cho lab
+## 3. Initializing an Artemis Broker for the Lab
 
-Từ thư mục cài đặt Artemis, tạo một broker instance riêng:
+From the Artemis installation directory, create a dedicated broker instance:
 
 ```bash
 ./bin/artemis create ./order-broker --user labadmin --password 'replace-with-a-local-lab-password' --require-login
 ```
 
-Trên Windows PowerShell, dùng script `artemis.cmd` trong thư mục cài đặt:
+On Windows PowerShell, use the `artemis.cmd` script in the installation directory:
 
 ```powershell
 & "$env:ARTEMIS_HOME\bin\artemis.cmd" create ".\order-broker" --user labadmin --password "replace-with-a-local-lab-password" --require-login
 ```
 
-Mật khẩu chỉ dùng cho broker local của bài tập; không commit vào source control. Broker tạo user/role khi khởi tạo. Dùng credentials tương ứng trong biến môi trường của ứng dụng.
+The password is only for the local lab broker; do not commit it to source control. The broker creates the user/role during initialization. Pass the corresponding credentials through the application's environment variables.
 
-Mở file `order-broker/etc/broker.xml`. Trong phần `<core>`, bổ sung cấu hình địa chỉ và queue DLQ; merge các phần tử vào section tương ứng nếu chúng đã tồn tại, không tạo hai phần tử `<addresses>` hoặc `<address-settings>` cùng cấp.
+Open `order-broker/etc/broker.xml`. Inside `<core>`, add the address and DLQ queue configuration; merge elements into the corresponding sections if they already exist, and do not create two sibling `<addresses>` or `<address-settings>` elements.
 
 ```xml
 <addresses>
-    <!-- Queue work được tạo động theo orders.<runId>. -->
+    <!-- Work queues are dynamically created as orders.<runId>. -->
     <address name="DLQ">
         <anycast>
             <queue name="DLQ" durable="true"/>
@@ -88,32 +88,32 @@ Mở file `order-broker/etc/broker.xml`. Trong phần `<core>`, bổ sung cấu 
 </address-settings>
 ```
 
-Ý nghĩa:
+Explanation:
 
-- `orders.#` match các address có prefix `orders.`; mỗi lần chạy dùng queue riêng như `orders.run-001`.
-- `ANYCAST` tạo semantics queue work distribution: một message được giao cho một consumer trong nhóm.
-- `auto-create-addresses` và `auto-create-queues` cho phép broker tạo queue lab khi JMS client sử dụng destination lần đầu. Production nên provision destination theo quy trình triển khai và tắt auto-create nếu cần kiểm soát chặt.
-- `redelivery-delay=1000` trì hoãn lần giao lại đầu tiên một giây; multiplier 2 tăng delay cho lần tiếp theo, với trần 5 giây.
-- `max-delivery-attempts=3` giới hạn số lần broker thử giao trước khi dead-letter theo semantics Artemis.
-- `dead-letter-address=DLQ` chuyển poison message đến address DLQ; queue durable `DLQ` nhận các message đó.
+- `orders.#` matches addresses with prefix `orders.`; each run uses its own queue such as `orders.run-001`.
+- `ANYCAST` provides queue work-distribution semantics: each message is delivered to one consumer in the group.
+- `auto-create-addresses` and `auto-create-queues` allow the broker to create the lab queue when the JMS client uses the destination for the first time. Production should provision destinations through a deployment workflow and disable auto-create if strict control is required.
+- `redelivery-delay=1000` delays the first redelivery by one second; a multiplier of 2 increases the delay for subsequent attempts, capped at 5 seconds.
+- `max-delivery-attempts=3` limits the number of delivery attempts by the broker before dead-lettering according to Artemis semantics.
+- `dead-letter-address=DLQ` routes poison messages to the DLQ address; the durable queue `DLQ` receives those messages.
 
-Khởi động broker:
+Start the broker:
 
 ```bash
 ./order-broker/bin/artemis run
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\order-broker\bin\artemis.cmd run
 ```
 
-Ứng dụng dùng **Artemis Core protocol** qua acceptor mặc định TCP `61616`. Kiểm tra `broker.xml` của instance có acceptor Core đang lắng nghe cổng này; không dùng OpenWire URI của ActiveMQ Classic để kết nối Artemis Core client.
+The application uses the **Artemis Core protocol** via the default TCP acceptor on port `61616`. Verify that the instance's `broker.xml` has a Core acceptor listening on this port; do not use an ActiveMQ Classic OpenWire URI to connect an Artemis Core client.
 
-## 4. Tạo Maven project
+## 4. Creating the Maven Project
 
-Cấu trúc:
+Structure:
 
 ```text
 order-queue-lab/
@@ -172,11 +172,11 @@ File `pom.xml`:
 </project>
 ```
 
-Nếu môi trường đang dùng Artemis patch release khác, khóa `artemis.version` theo phiên bản client tương thích với broker và dùng cùng dependency trong mọi lần chạy.
+If the environment uses a different Artemis patch release, pin `artemis.version` to a client version compatible with the broker and use the same dependency across all runs.
 
-## 5. Mã Java: producer và nhiều competing consumers
+## 5. Java Code: Producer and Multiple Competing Consumers
 
-Tạo file `src/main/java/lab/OrderQueueLab.java`:
+Create `src/main/java/lab/OrderQueueLab.java`:
 
 ```java
 package lab;
@@ -505,7 +505,7 @@ public final class OrderQueueLab {
                         processOrder(
                                 (TextMessage) message, orderId, eventId);
 
-                        // ACK các message trong transacted session.
+                        // ACK messages in the transacted session.
                         context.commit();
 
                         processedByWorker
@@ -560,7 +560,7 @@ public final class OrderQueueLab {
                 "Payload orderId does not match property");
         require(amountMinor > 0, "Order amount must be positive");
 
-        // Mô phỏng validate, reserve inventory và ghi nhận order.
+        // Simulate validation, inventory reservation, and order recording.
         Thread.sleep(25);
 
         System.out.printf("PROCESSED order=%s amountMinor=%d eventId=%s%n",
@@ -603,27 +603,27 @@ public final class OrderQueueLab {
 }
 ```
 
-### 5.1. Vì sao mỗi consumer có context riêng?
+### 5.1. Why Does Each Consumer Have Its Own Context?
 
-JMS `Session`/`JMSContext` không phải đối tượng chia sẻ tùy ý giữa nhiều thread. Mỗi worker tạo một transacted `JMSContext` và `JMSConsumer` riêng. Broker dispatch cho các worker độc lập mà không buộc ứng dụng đồng bộ nhiều thread trên cùng session.
+A JMS `Session`/`JMSContext` is not an object to be shared arbitrarily across multiple threads. Each worker creates its own transacted `JMSContext` and `JMSConsumer`. The broker dispatches to independent workers without forcing the application to synchronize multiple threads on the same session.
 
-Factory được chia sẻ để tạo context; connection/session consumer là tài nguyên riêng theo worker. Một message được một consumer nhận và xử lý trong lần delivery đó. Broker không cam kết chia đều chính xác số message cho từng worker.
+The factory is shared to create contexts; the consumer connection/session is a private resource per worker. Each message is received and processed by a single consumer on that delivery. The broker does not guarantee an exact even split of messages across workers.
 
-### 5.2. Vì sao producer commit theo batch?
+### 5.2. Why Does the Producer Commit in Batches?
 
-Producer gửi persistent messages trong transacted context. `send()` chưa phải ranh giới commit; `context.commit()` hoàn tất batch hiện tại.
+The producer sends persistent messages within a transacted context. `send()` is not the commit boundary; `context.commit()` completes the current batch.
 
-Batch size 10 giúp giảm số commit round trips. Đổi batch size sẽ thay đổi throughput, độ trễ chờ commit và lượng message có thể rollback cùng lúc. Khi commit thất bại do mất kết nối, outcome có thể không xác định; production cần giữ event ID ổn định để reconcile/retry an toàn.
+A batch size of 10 reduces the number of commit round trips. Changing the batch size affects throughput, commit wait latency, and the number of messages that can roll back together. When a commit fails due to a lost connection, the outcome can be indeterminate; production code must keep a stable event ID to safely reconcile/retry.
 
-### 5.3. Vì sao consumer commit sau xử lý?
+### 5.3. Why Does the Consumer Commit After Processing?
 
-Consumer dùng transacted context. Khi xử lý thành công, `context.commit()` xác nhận receive và ACK trong transaction. Khi xử lý lỗi, `context.rollback()` hủy ACK để broker có thể redeliver theo policy.
+The consumer uses a transacted context. When processing succeeds, `context.commit()` confirms receipt and ACKs within the transaction. When processing fails, `context.rollback()` cancels the ACK so the broker can redeliver according to policy.
 
-Nếu process DB xong nhưng JMS commit bị lỗi, message có thể được giao lại. Bài lab mô phỏng processing trong memory nên không chứng minh tính bền vững của business side effect. Production phải dùng transactional inbox/idempotency key khi ghi DB hoặc gọi hệ thống ngoài.
+If DB processing completes but the JMS commit fails, the message may be redelivered. The lab simulates processing in memory and therefore does not prove the durability of business side effects. Production must use a transactional inbox/idempotency key when writing to a DB or calling external systems.
 
-## 6. Chạy bài tập
+## 6. Running the Exercise
 
-Đặt biến môi trường trỏ tới broker:
+Set environment variables pointing to the broker:
 
 ```powershell
 $env:BROKER_URL = "tcp://localhost:61616"
@@ -633,7 +633,7 @@ $env:ARTEMIS_PASSWORD = "replace-with-a-local-lab-password"
 mvn -q compile exec:java -Dexec.args="run-001 4 20"
 ```
 
-Trên Bash:
+On Bash:
 
 ```bash
 export BROKER_URL="tcp://localhost:61616"
@@ -643,16 +643,16 @@ export ARTEMIS_PASSWORD="replace-with-a-local-lab-password"
 mvn -q compile exec:java -Dexec.args="run-001 4 20"
 ```
 
-Đối số:
-- `run-001`: ID lần chạy; chỉ dùng chữ, số, dấu gạch ngang và gạch dưới.
-- `4`: số consumer worker.
-- `20`: số order được gửi.
+Arguments:
+- `run-001`: run ID; use only letters, digits, hyphens, and underscores.
+- `4`: number of consumer workers.
+- `20`: number of orders published.
 
-Ứng dụng tạo queue `orders.run-001`. Lần chạy tiếp theo dùng `run-002` để tạo queue mới. DLQ dùng selector `runId`, nên kết quả được tách khỏi message DLQ cũ.
+The application creates queue `orders.run-001`. For the next run, use `run-002` to create a new queue. The DLQ uses the `runId` selector, so results are isolated from older DLQ messages.
 
-## 7. Kết quả mong đợi và cách đọc
+## 7. Expected Results and How to Read Them
 
-Output có thể thay đổi thứ tự vì bốn consumer chạy song song. Một kết quả điển hình:
+The output order may vary because the four consumers run concurrently. A typical output:
 
 ```text
 PRODUCER_COMMIT throughOrder=ORD-0010
@@ -677,61 +677,61 @@ consumer-1 completed=...
 consumer-2 completed=...
 ```
 
-Các dòng log được xen kẽ tùy scheduler, prefetch và tốc độ xử lý:
+Log lines are interleaved depending on the scheduler, prefetch, and processing speed:
 
-- `ORD-0001` rollback lần đầu, nhận lại với delivery count lớn hơn và cuối cùng commit thành công.
-- `ORD-0010` lỗi ở mọi lần xử lý, rollback ba lần rồi chuyển DLQ theo cấu hình broker.
-- 19 order hợp lệ được commit; một poison order nằm trong DLQ.
-- Mỗi consumer có thể xử lý số lượng khác nhau. Đây không phải lỗi nếu tổng business completion đúng.
+- `ORD-0001` rolls back on the first attempt, is redelivered with a higher delivery count, and finally commits successfully.
+- `ORD-0010` fails on every processing attempt, rolls back three times, and then moves to the DLQ according to the broker configuration.
+- 19 valid orders are committed; one poison order ends up in the DLQ.
+- Each consumer may process a different count. This is not an error as long as the total business completion count is correct.
 
-**Không kỳ vọng thứ tự xử lý toàn cục.** Với nhiều consumer, message sau có thể hoàn tất trước message trước. Nếu nghiệp vụ cần thứ tự theo `orderId` hoặc aggregate key, hãy phân vùng queue/consumer theo key hoặc dùng message grouping có kiểm soát; không dựa vào thứ tự console log.
+**Do not expect global processing order.** With multiple consumers, a later message may finish before an earlier one. If the business logic requires ordering by `orderId` or aggregate key, partition the queue/consumer by key or use controlled message grouping; do not rely on console log order.
 
-## 8. Kiểm chứng trên Artemis Console/JMX
+## 8. Verifying in the Artemis Console/JMX
 
-Trong management console hoặc management API, kiểm tra:
+In the management console or management API, check:
 
-| Đối tượng | Điều cần xác nhận |
+| Target | What to Verify |
 | --- | --- |
-| `orders.run-001` | Address/queue được tạo đúng, routing type ANYCAST |
-| Consumer connections | Có bốn consumer registrations trong thời gian chạy |
-| Message count | Queue giảm về 0 sau khi các message hoàn tất hoặc poison được chuyển đi |
-| Delivering count | Message đang được giao nhưng chưa commit; có thể khác 0 khi worker đang xử lý |
-| DLQ | Có poison message của `run-001` với `orderId=ORD-0010` |
-| Redelivery | Log có delivery count tăng và `JMSRedelivered=true` sau rollback |
-| Persistent store | Message persistent được lưu theo broker journal; không nhầm memory-only send với durability |
+| `orders.run-001` | Address/queue created properly, routing type ANYCAST |
+| Consumer connections | Four consumer registrations present during the run |
+| Message count | Queue drops to 0 after messages complete or poison message moves |
+| Delivering count | Messages currently delivered but not yet committed; may be non-zero while workers are processing |
+| DLQ | Contains the poison message of `run-001` with `orderId=ORD-0010` |
+| Redelivery | Logs show increasing delivery count and `JMSRedelivered=true` after rollback |
+| Persistent store | Persistent messages are stored in the broker journal; do not confuse memory-only sends with durability |
 
-Queue depth có thể tạm thời bằng 0 trong khi message đang delivering/prefetched. Đối chiếu message count, delivering count và consumer log; không chỉ nhìn một con số.
+Queue depth can temporarily be 0 while messages are delivering/prefetched. Cross-check message count, delivering count, and consumer logs; do not look at only a single number.
 
-## 9. Thử nghiệm mở rộng
+## 9. Extended Experiments
 
-### 9.1. Tăng số consumer
+### 9.1. Increasing the Consumer Count
 
-Chạy các lượt riêng với 2, 4, 8 consumer; giữ số order, payload và broker config giống nhau. Ghi thời gian xử lý toàn bộ order, số order mỗi worker, queue depth, delivering count, CPU broker/consumer và tỷ lệ rollback/redelivery.
+Run separate iterations with 2, 4, and 8 consumers; keep order count, payload, and broker configuration the same. Record total processing time for all orders, orders per worker, queue depth, delivering count, broker/consumer CPU, and rollback/redelivery rate.
 
-Throughput không nhất thiết tăng tuyến tính. Consumer có thể tranh chấp CPU, disk, DB connection pool hoặc downstream API quota. Với workload nhỏ, overhead tạo thêm connection/thread có thể lớn hơn lợi ích song song.
+Throughput does not necessarily scale linearly. Consumers can contend on CPU, disk, DB connection pools, or downstream API quotas. For small workloads, the overhead of creating extra connections/threads may outweigh the parallelism benefit.
 
-### 9.2. Thay batch producer
+### 9.2. Changing the Producer Batch Size
 
-Thử batch size 1, 10, 50 và 100. Quan sát số lần producer commit, send/commit latency, queue backlog và lượng message có thể rollback khi transaction lỗi.
+Try batch sizes of 1, 10, 50, and 100. Observe the number of producer commits, send/commit latency, queue backlog, and the number of messages rolled back when a transaction fails.
 
-Batch lớn giảm commit overhead nhưng tăng lượng message trong một transaction và thời gian message đầu batch chờ commit. Không chọn batch chỉ theo producer throughput.
+Larger batches reduce commit overhead but increase the number of messages inside a single transaction and the time the first message in a batch waits for commit. Do not choose a batch size based solely on producer throughput.
 
-### 9.3. Tăng thời gian xử lý consumer
+### 9.3. Increasing Consumer Processing Time
 
-Thay `Thread.sleep(25)` bằng 100 ms hoặc 500 ms. Producer có thể gửi nhanh hơn consumer hoàn tất, khiến backlog tăng. Đo ingress và ACK/dequeue rate; nếu backlog tăng liên tục thì cần scale worker hoặc áp dụng admission control ở producer.
+Replace `Thread.sleep(25)` with 100 ms or 500 ms. The producer may send faster than consumers complete, causing the backlog to grow. Measure ingress and ACK/dequeue rates; if the backlog grows continuously, scale workers or apply admission control on the producer.
 
-### 9.4. Kiểm tra redelivery và DLQ
+### 9.4. Testing Redelivery and DLQ
 
-- Để `ORD-0001` lỗi một lần rồi thành công: kiểm tra rollback, delay và lần delivery tiếp theo.
-- Để `ORD-0010` lỗi liên tục: kiểm tra `JMSXDeliveryCount`, `JMSRedelivered` và DLQ.
-- Thay `max-delivery-attempts` trong lab, khởi động lại broker và xác nhận hành vi.
-- Dùng queue/DLQ lab riêng; không thử poison message trên queue production.
+- Let `ORD-0001` fail once and then succeed: verify rollback, delay, and the next delivery attempt.
+- Let `ORD-0010` fail continuously: verify `JMSXDeliveryCount`, `JMSRedelivered`, and the DLQ.
+- Change `max-delivery-attempts` in the lab, restart the broker, and confirm the behavior.
+- Use a separate lab queue/DLQ; do not test poison messages on a production queue.
 
-## 10. Chuyển mô hình sang ActiveMQ Classic
+## 10. Migrating the Model to ActiveMQ Classic
 
-Mô hình producer + competing consumers vẫn giống nhau: nhiều consumer đăng ký cùng queue và broker dispatch mỗi message cho một worker. Khác biệt chính nằm ở client API namespace, transport và cấu hình redelivery/DLQ.
+The producer + competing consumers model remains the same: multiple consumers subscribe to the same queue and the broker dispatches each message to one worker. The main differences are the client API namespace, transport, and redelivery/DLQ configuration.
 
-Với ActiveMQ Classic, destination `orders.<runId>` có thể được match bằng destination policy:
+With ActiveMQ Classic, the `orders.<runId>` destination can be matched using a destination policy:
 
 ```xml
 <destinationPolicy>
@@ -750,9 +750,9 @@ Với ActiveMQ Classic, destination `orders.<runId>` có thể được match b�
 </destinationPolicy>
 ```
 
-Với individual dead-letter strategy, message từ `orders.run-001` được chuyển tới queue DLQ tương ứng theo prefix, ví dụ `DLQ.orders.run-001`. Cần quan sát đúng destination DLQ mà policy tạo ra.
+With the individual dead-letter strategy, messages from `orders.run-001` are moved to the corresponding prefixed DLQ queue, such as `DLQ.orders.run-001`. Observe the exact DLQ destination created by the policy.
 
-Ví dụ cấu hình client Classic:
+Example Classic client configuration:
 
 ```java
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -770,20 +770,20 @@ policy.setMaximumRedeliveryDelay(5000);
 policy.setMaximumRedeliveries(3);
 ```
 
-Classic redelivery policy thường được đặt trên client connection factory; broker dùng poison ACK/DLQ strategy để cách ly message vượt số lần giao lại. Kiểm thử số lần delivery thực tế trên đúng Classic version và client namespace đang dùng.
+Classic redelivery policy is typically configured on the client connection factory; the broker uses a poison ACK/DLQ strategy to isolate messages exceeding the redelivery limit. Test the actual delivery count on the exact Classic version and client namespace in use.
 
-Với Classic 5.x, source dùng `javax.jms` và artifact `org.apache.activemq:activemq-client` cùng phiên bản tương thích broker. Khi dùng Classic release có Jakarta API, chọn artifact/namespace theo release đó. Không copy import `jakarta.jms` của Artemis vào project Classic 5.x.
+With Classic 5.x, the source uses `javax.jms` and artifact `org.apache.activemq:activemq-client` matching a broker-compatible version. When using a Classic release with the Jakarta API, choose the artifact/namespace for that release. Do not copy Artemis `jakarta.jms` imports into a Classic 5.x project.
 
-## 11. Nâng lab thành xử lý đơn hàng an toàn với database
+## 11. Upgrading the Lab to Database-Safe Order Processing
 
-Bài lab chỉ mô phỏng `processOrder()` bằng sleep và log. Nếu thay bằng DB update, có một cửa sổ lỗi:
+The lab only simulates `processOrder()` with sleep and logging. If replaced with a DB update, a failure window appears:
 
-1. Consumer ghi order vào DB và commit.
-2. Process chết trước khi JMS transaction commit.
-3. Broker redeliver message.
-4. Consumer chạy lại và có thể ghi order lần thứ hai.
+1. The consumer writes the order to the DB and commits.
+2. The process crashes before the JMS transaction commits.
+3. The broker redelivers the message.
+4. The consumer runs again and may write the order a second time.
 
-Giải pháp là transactional inbox:
+The solution is a transactional inbox:
 
 ```sql
 CREATE TABLE processed_order_event (
@@ -794,72 +794,72 @@ CREATE TABLE processed_order_event (
 );
 ```
 
-Trong cùng một DB transaction:
+Within a single DB transaction:
 - Insert `(consumer_name, event_id)`.
-- Nếu insert mới, thực hiện thay đổi order trong cùng transaction.
-- Nếu unique key đã tồn tại, bỏ qua side effect vì event đã được xử lý.
-- Commit DB.
-- Sau đó commit JMS transaction để ACK.
+- If it is a new insert, apply the order changes in the same transaction.
+- If the unique key already exists, skip the side effect because the event has already been processed.
+- Commit the DB.
+- Then commit the JMS transaction to ACK.
 
-Nếu JMS commit lỗi sau DB commit, lần redelivery tiếp theo gặp unique key và không cập nhật order lần hai. Side effect gọi HTTP/payment phải có idempotency key riêng; JDBC inbox không tự rollback một HTTP request.
+If the JMS commit fails after the DB commit, the next redelivery hits the unique key and does not update the order a second time. HTTP/payment side effects must have their own idempotency keys; a JDBC inbox does not automatically roll back an HTTP request.
 
-Producer thực tế cũng nên ghi order và outbox event trong cùng DB transaction. Outbox publisher có thể gửi lại event nếu broker đã nhận nhưng publisher chết trước khi đánh dấu row published; consumer inbox xử lý lần gửi lặp đó an toàn.
+A real producer should also write the order and the outbox event in the same DB transaction. An outbox publisher may resend an event if the broker received it but the publisher crashed before marking the row published; the consumer inbox handles that duplicate send safely.
 
-## 12. Quy tắc thiết kế khi đưa nhiều consumer vào production
+## 12. Design Rules for Running Multiple Consumers in Production
 
-- **Một consumer context/session cho mỗi worker thread.** Không chia sẻ JMS session giữa threads.
-- **Giữ handler idempotent.** Reconnect, rollback, consumer crash hoặc ACK mất có thể tạo redelivery.
-- **Đặt transaction boundary rõ.** Producer commit theo batch; consumer commit sau business work; DB cần inbox hoặc XA khi thực sự cần phối hợp resource.
-- **Giới hạn retry.** Dùng backoff, maximum delivery attempts và DLQ. Không retry vô hạn một poison message.
-- **Giám sát backlog và in-flight.** Queue depth thấp không có nghĩa không còn message đang delivering.
-- **Không mặc định chia đều.** Prefetch, dispatch, tốc độ xử lý và thời điểm consumer đăng ký ảnh hưởng phân phối.
-- **Không mặc định FIFO toàn cục.** Nhiều worker hoàn tất không theo thứ tự nhận; dùng partition/group theo business key khi cần thứ tự trong phạm vi key.
-- **Quản lý DLQ như một queue nghiệp vụ.** Có owner, alert, retention, audit, phân loại nguyên nhân và quy trình replay.
-- **Dùng persistent delivery cho order events.** Persistent delivery bảo vệ message theo durability configuration của broker; không thay backup/HA và không bao gồm DB side effect.
-- **Đặt giới hạn resource.** Producer flow control, address memory/page limits và disk headroom phải đủ để backlog không lấp đầy broker.
+- **One consumer context/session per worker thread.** Do not share a JMS session across threads.
+- **Keep handlers idempotent.** Reconnects, rollbacks, consumer crashes, or lost ACKs can cause redeliveries.
+- **Define clear transaction boundaries.** Producers commit in batches; consumers commit after business work; DB work needs an inbox or XA when resource coordination is genuinely required.
+- **Bound retries.** Use backoff, maximum delivery attempts, and a DLQ. Do not retry a poison message infinitely.
+- **Monitor backlog and in-flight counts.** Low queue depth does not mean no messages are currently delivering.
+- **Do not assume even distribution.** Prefetch, dispatch, processing speed, and consumer subscription timing affect distribution.
+- **Do not assume global FIFO.** Multiple workers do not finish in receive order; use key-based partitioning/grouping when ordering within a key scope is required.
+- **Manage the DLQ like an operational queue.** Have an owner, alerts, retention, auditing, root-cause classification, and a replay procedure.
+- **Use persistent delivery for order events.** Persistent delivery protects messages according to the broker's durability configuration; it does not replace backups/HA and does not cover DB side effects.
+- **Set resource limits.** Producer flow control, address memory/page limits, and disk headroom must be sufficient so backlogs do not fill the broker.
 
-## 13. Ma trận nghiệm thu
+## 13. Acceptance Matrix
 
-| ID | Thử nghiệm | Tiêu chí PASS |
+| ID | Test | PASS Criteria |
 | --- | --- | --- |
-| H1 | Một producer gửi 20 order persistent | Producer commit đủ 20 message |
-| H2 | Hai hoặc nhiều consumer cùng queue | Nhiều worker nhận và xử lý message; mỗi delivery thuộc một worker |
-| H3 | Consumer xử lý thành công | Chỉ giảm successful latch sau JMS commit |
-| H4 | Một lỗi tạm thời lần đầu | Rollback, redelivery count tăng, lần sau commit thành công |
-| H5 | Một poison order | Sau giới hạn delivery, message xuất hiện trong DLQ |
-| H6 | Run ID mới | Queue name và DLQ selector tách biệt giữa các lần chạy |
-| H7 | Tăng consumer count | Không mất message; throughput và phân phối được đo thay vì giả định |
-| H8 | Consumer dừng khi đang xử lý | Message chưa commit được giao lại khi consumer/broker phục hồi |
-| H9 | DB update rồi JMS ACK lỗi | Inbox ngăn side effect DB lặp |
-| H10 | Broker restart | Persistent messages còn pending được khôi phục theo store/config |
-| H11 | Queue cuối run | Phân biệt pending, delivering, completed và dead-lettered |
-| H12 | Classic variant | Client namespace, redelivery policy và individual DLQ được xác nhận theo phiên bản |
+| H1 | One producer sends 20 persistent orders | Producer commits all 20 messages |
+| H2 | Two or more consumers on the same queue | Multiple workers receive and process messages; each delivery belongs to one worker |
+| H3 | Consumer processes successfully | Successful latch decrements only after JMS commit |
+| H4 | One transient failure on first attempt | Rollback, redelivery count increases, subsequent attempt commits successfully |
+| H5 | One poison order | After delivery limit, message appears in DLQ |
+| H6 | New Run ID | Queue name and DLQ selector isolate runs from one another |
+| H7 | Increase consumer count | No message loss; throughput and distribution are measured rather than assumed |
+| H8 | Consumer stops while processing | Uncommitted messages are redelivered when consumer/broker recovers |
+| H9 | DB updates then JMS ACK fails | Inbox prevents duplicate DB side effects |
+| H10 | Broker restart | Pending persistent messages are recovered per store/config |
+| H11 | Queue at end of run | Distinguish pending, delivering, completed, and dead-lettered |
+| H12 | Classic variant | Client namespace, redelivery policy, and individual DLQ verified for the version |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Queue có nhiều competing consumers khác topic có nhiều subscribers ở điểm nào?
-2. Vì sao mỗi worker cần `JMSContext`/session riêng?
-3. `send()` khác producer transaction `commit()` như thế nào?
-4. Consumer rollback tạo ra hành vi gì ở broker?
-5. `JMSRedelivered` và `JMSXDeliveryCount` giúp chẩn đoán điều gì?
-6. Vì sao một poison message cần giới hạn delivery attempts và DLQ?
-7. Vì sao không thể kỳ vọng số message chia đều cho bốn consumer?
-8. Vì sao nhiều consumer không bảo đảm thứ tự xử lý toàn cục?
-9. Nếu DB commit thành công nhưng JMS ACK chưa commit, điều gì xảy ra?
-10. Transactional inbox ngăn side effect DB lặp bằng cách nào?
-11. Artemis `dead-letter-address` liên kết queue chính với DLQ ra sao?
-12. Khi chuyển sang Classic 5.x, vì sao phải đổi namespace `jakarta.jms` sang `javax.jms`?
+1. How does a queue with multiple competing consumers differ from a topic with multiple subscribers?
+2. Why does each worker need its own `JMSContext`/session?
+3. How does `send()` differ from producer transaction `commit()`?
+4. What behavior does a consumer rollback trigger on the broker?
+5. What do `JMSRedelivered` and `JMSXDeliveryCount` help diagnose?
+6. Why does a poison message need delivery attempt limits and a DLQ?
+7. Why can't you expect messages to be split evenly among four consumers?
+8. Why do multiple consumers not guarantee global processing order?
+9. If the DB commit succeeds but the JMS ACK has not committed, what happens?
+10. How does a transactional inbox prevent duplicate DB side effects?
+11. How does Artemis `dead-letter-address` link the main queue to the DLQ?
+12. When migrating to Classic 5.x, why must the namespace change from `jakarta.jms` to `javax.jms`?
 
-**Gợi ý:** (1) queue chia work cho một consumer mỗi delivery, topic fan-out theo subscription; (2) session/context không thread-safe; (3) send thuộc transaction, commit xác nhận batch; (4) delivery chưa ACK được redeliver; (5) nhận diện lần giao lại; (6) tránh retry vô hạn; (7) prefetch/timing/processing time khác nhau; (8) các worker chạy song song; (9) redelivery có thể xảy ra; (10) unique event key và DB transaction; (11) message vượt delivery attempts được route tới dead-letter address; (12) khác API namespace/client generation.
+**Hints:** (1) a queue dispatches work to one consumer per delivery, while a topic fans out per subscription; (2) sessions/contexts are not thread-safe; (3) send belongs to the transaction, while commit confirms the batch; (4) an un-ACKed delivery is redelivered; (5) identifying redelivery attempts; (6) preventing infinite retries; (7) prefetch, timing, and processing time vary; (8) workers run concurrently; (9) redelivery may occur; (10) unique event key and DB transaction; (11) messages exceeding delivery attempts are routed to the dead-letter address; (12) different API namespace/client generation.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [Apache ActiveMQ Artemis — Getting Started](https://artemis.apache.org/components/artemis/documentation/latest/using-server.html): tạo broker instance, chạy server và kết nối client.
-- [Apache ActiveMQ Artemis — JMS](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html): JMS queues, producers, consumers và Jakarta client.
-- [Apache ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): address, ANYCAST, MULTICAST và queue routing.
-- [Apache ActiveMQ Artemis — Message Redelivery and Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html): delivery attempts, delayed redelivery và dead-letter address.
-- [Apache ActiveMQ Classic — Message Redelivery and DLQ Handling](https://activemq.apache.org/components/classic/documentation/message-redelivery-and-dlq-handling): rollback, redelivery policy và DLQ.
-- [Apache ActiveMQ Classic — Per Destination Policies](https://activemq.apache.org/components/classic/documentation/per-destination-policies): queue-specific policy, flow control và dead-letter strategy.
-- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/): transaction, acknowledgment, message properties và consumer semantics.
+- [Apache ActiveMQ Artemis — Getting Started](https://artemis.apache.org/components/artemis/documentation/latest/using-server.html): creating a broker instance, running the server, and connecting clients.
+- [Apache ActiveMQ Artemis — JMS](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html): JMS queues, producers, consumers, and the Jakarta client.
+- [Apache ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): addresses, ANYCAST, MULTICAST, and queue routing.
+- [Apache ActiveMQ Artemis — Message Redelivery and Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html): delivery attempts, delayed redelivery, and dead-letter addresses.
+- [Apache ActiveMQ Classic — Message Redelivery and DLQ Handling](https://activemq.apache.org/components/classic/documentation/message-redelivery-and-dlq-handling): rollback, redelivery policy, and DLQ.
+- [Apache ActiveMQ Classic — Per Destination Policies](https://activemq.apache.org/components/classic/documentation/per-destination-policies): queue-specific policies, flow control, and dead-letter strategies.
+- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/): transactions, acknowledgments, message properties, and consumer semantics.
 
-> **Kết quả mong đợi:** Producer commit 20 persistent order events; nhiều consumer cùng queue chia nhau xử lý; order lỗi tạm thời được redeliver và hoàn tất; poison order được chuyển vào DLQ sau giới hạn delivery. Bài tập cho thấy cách queue scale worker, cách transaction kiểm soát ACK và vì sao hệ thống đơn hàng production vẫn cần idempotency/inbox/outbox cho side effect nghiệp vụ.
+> **Expected Outcome:** The producer commits 20 persistent order events; multiple consumers on the same queue share the processing; the transiently failing order is redelivered and completed; the poison order is moved to the DLQ after the delivery limit. The exercise demonstrates how queues scale workers, how transactions control ACKs, and why production order systems still need idempotency/inbox/outbox for business side effects.

@@ -1,65 +1,65 @@
-# Kiểm tra URL WSDL, XSD import và địa chỉ dịch vụ sau triển khai
+# Verifying WSDL URLs, XSD Imports, and Service Addresses After Deployment
 
-## 1. Vì sao endpoint chạy được chưa chứng minh WSDL đã publish đúng?
+## 1. Why a Working Endpoint Does Not Prove the WSDL Is Published Correctly
 
-Trong module **SPRING_WEB_SERVICES**, dịch vụ SOAP được xây dựng theo hướng contract-first: XSD định nghĩa cấu trúc dữ liệu, WSDL mô tả operations/messages/bindings/service ports, JAXB ánh xạ XML–Java và Spring-WS triển khai endpoint/client. Khi triển khai lên application server, container, reverse proxy hoặc ingress, URL public mà consumer cần dùng có thể khác URL nội bộ mà ứng dụng đang lắng nghe.
+In the **SPRING_WEB_SERVICES** module, SOAP services are built contract-first: XSD defines data structures, WSDL describes operations/messages/bindings/service ports, JAXB maps XML–Java, and Spring-WS implements the endpoint/client. When deploying to an application server, container, reverse proxy, or ingress, the public URL that consumers need to use may differ from the internal URL the application listens on.
 
-Một endpoint có thể trả SOAP response khi gọi trực tiếp trong cluster nhưng WSDL public vẫn chứa địa chỉ localhost, HTTP thay vì HTTPS, thiếu context path, sai host hoặc port. WSDL root có thể tải thành công nhưng một XSD được import bằng relative path lại trả 404. Một schema import có thể resolve trong môi trường dev nhưng thất bại sau khi deploy vì base URL, proxy rewrite hoặc resource packaging khác nhau.
+An endpoint might return SOAP responses when called directly inside the cluster while the public WSDL still contains a localhost address, HTTP instead of HTTPS, a missing context path, or the wrong host or port. The root WSDL might download successfully while an XSD imported via a relative path returns 404. A schema import might resolve in the dev environment but fail after deployment because the base URL, proxy rewrite, or resource packaging differs.
 
-Bài học tập trung vào ba kiểm tra gắn với nhau:
+This lesson focuses on three interconnected checks:
 
-1. **WSDL publication URL:** consumer truy cập được WSDL qua địa chỉ công bố chính thức.
-2. **XSD import/include closure:** toàn bộ schema dependencies được resolve và có nội dung đúng.
-3. **Service endpoint address:** soap:address/wsa:Address trong contract trỏ tới địa chỉ thực sự có thể gọi sau triển khai.
+1. **WSDL publication URL:** consumers can access the WSDL via its official published address.
+2. **XSD import/include closure:** all schema dependencies resolve and contain valid content.
+3. **Service endpoint address:** `soap:address`/`wsa:Address` in the contract points to an address that is actually callable after deployment.
 
-Không dừng ở HTTP 200 của WSDL. Cần tải toàn bộ dependency graph, xác thực contract, đọc endpoint address và thực hiện một SOAP smoke test qua đúng đường mạng public.
+Do not stop at an HTTP 200 on the WSDL. Download the entire dependency graph, validate the contract, read the endpoint address, and execute a SOAP smoke test over the actual public network path.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt WSDL retrieval URL với SOAP service endpoint URL.
-2. Phân tích WSDL service/port/binding và soap:address.
-3. Phát hiện localhost, private host, sai scheme, port, context path và proxy prefix.
-4. Resolve đầy đủ WSDL import, XSD import/include/redefine và relative locations.
-5. Hiểu base URI và quy tắc resolve relative URL.
-6. Cấu hình Spring-WS WSDL publication và xác minh URL sau deployment.
-7. Kiểm tra ảnh hưởng của reverse proxy, ingress và forwarded headers.
-8. Dùng XML catalog/offline artifacts khi build hoặc test không có network.
-9. Xây deployment smoke tests cho WSDL, XSD và SOAP operations.
-10. Chẩn đoán lỗi DNS, TLS, routing, content type, schema và environment drift.
+1. Distinguish the WSDL retrieval URL from the SOAP service endpoint URL.
+2. Analyze WSDL service/port/binding and `soap:address`.
+3. Detect localhost, private hosts, wrong scheme, port, context path, and proxy prefix.
+4. Fully resolve WSDL imports, XSD import/include/redefine, and relative locations.
+5. Understand base URI and relative URL resolution rules.
+6. Configure Spring-WS WSDL publication and verify URLs after deployment.
+7. Check the impact of reverse proxies, ingress, and forwarded headers.
+8. Use an XML catalog/offline artifacts when building or testing without network access.
+9. Build deployment smoke tests for WSDL, XSD, and SOAP operations.
+10. Diagnose DNS, TLS, routing, content type, schema, and environment drift errors.
 
-## 2. Phân biệt ba loại URL
+## 2. Distinguishing Three Types of URLs
 
-Một deployment có thể liên quan ít nhất ba địa chỉ khác nhau:
+A deployment may involve at least three different addresses:
 
-| URL | Vai trò | Ví dụ minh họa |
+| URL | Role | Illustrative Example |
 |---|---|---|
-| WSDL retrieval URL | Tải contract XML | https://api.example.test/soap/orders.wsdl |
-| XSD dependency URL | Tải schema được import/include | https://api.example.test/soap/schemas/orders.xsd |
-| SOAP endpoint URL | Gửi SOAP POST | https://api.example.test/soap/orders |
+| WSDL retrieval URL | Download the contract XML | https://api.example.test/soap/orders.wsdl |
+| XSD dependency URL | Download imported/included schemas | https://api.example.test/soap/schemas/orders.xsd |
+| SOAP endpoint URL | Send SOAP POST | https://api.example.test/soap/orders |
 
-Các URL có thể cùng host/path prefix nhưng không nhất thiết giống nhau. WSDL URL thường là địa chỉ GET để consumer lấy contract; SOAP endpoint là địa chỉ POST được khai báo trong service port/binding.
+These URLs may share a host/path prefix, but they are not necessarily identical. The WSDL URL is typically a GET address for consumers to fetch the contract; the SOAP endpoint is the POST address declared in the service port/binding.
 
-### 2.1. WSDL URL không nhất thiết là endpoint URL
+### 2.1. The WSDL URL Is Not Necessarily the Endpoint URL
 
-Một consumer có thể tải WSDL từ:
+A consumer might download the WSDL from:
 
 ~~~text
 https://gateway.example.test/contracts/orders?wsdl
 ~~~
 
-nhưng gửi SOAP tới:
+but send SOAP requests to:
 
 ~~~text
 https://gateway.example.test/services/orders
 ~~~
 
-Đây là mô hình hợp lệ nếu WSDL soap:address trỏ tới SOAP endpoint. Không cấu hình client gọi POST vào URL WSDL chỉ vì cả hai thuộc cùng service.
+This is a valid pattern if the WSDL `soap:address` points to the SOAP endpoint. Do not configure the client to POST to the WSDL URL just because both belong to the same service.
 
-### 2.2. Endpoint URL trong WSDL
+### 2.2. Endpoint URL in the WSDL
 
-WSDL 1.1 có thể khai báo địa chỉ HTTP trong phần service port:
+WSDL 1.1 can declare the HTTP address in the service port section:
 
 ~~~xml
 <wsdl:service name="OrdersService">
@@ -70,11 +70,11 @@ WSDL 1.1 có thể khai báo địa chỉ HTTP trong phần service port:
 </wsdl:service>
 ~~~
 
-Với SOAP 1.2, binding có thể dùng soap12:address. Consumer generated từ WSDL thường lấy địa chỉ này làm default endpoint, dù nhiều client cho phép override bằng configuration.
+For SOAP 1.2, the binding can use `soap12:address`. Consumers generated from the WSDL typically use this address as the default endpoint, although many clients allow overriding it via configuration.
 
-### 2.3. URL public và URL nội bộ
+### 2.3. Public URL and Internal URL
 
-Ví dụ deployment qua reverse proxy:
+Example deployment behind a reverse proxy:
 
 ~~~text
 Consumer
@@ -84,20 +84,20 @@ Consumer
   -> Spring-WS MessageDispatcherServlet
 ~~~
 
-WSDL public cần đưa ra URL consumer có thể truy cập, trong khi upstream address là chi tiết nội bộ. Không để contract public vô tình lộ service DNS nội bộ hoặc hostname của container.
+The public WSDL must expose a URL reachable by the consumer, whereas the upstream address is an internal detail. Do not let the public contract accidentally leak internal service DNS or container hostnames.
 
-## 3. Đọc WSDL để xác định service address
+## 3. Reading the WSDL to Identify the Service Address
 
-WSDL 1.1 thường có các thành phần:
+WSDL 1.1 typically has the following components:
 
-- types: schema definitions hoặc import XSD.
-- message: dữ liệu input/output/fault.
-- portType: abstract operations.
-- binding: SOAP version, style/use, SOAPAction và wire protocol.
-- service: một hoặc nhiều ports.
-- port: binding cụ thể và endpoint address.
+- `types`: schema definitions or XSD imports.
+- `message`: input/output/fault data.
+- `portType`: abstract operations.
+- `binding`: SOAP version, style/use, `SOAPAction`, and wire protocol.
+- `service`: one or more ports.
+- `port`: concrete binding and endpoint address.
 
-### 3.1. Một WSDL giản lược
+### 3.1. A Simplified WSDL
 
 ~~~xml
 <definitions
@@ -115,28 +115,28 @@ WSDL 1.1 thường có các thành phần:
 </definitions>
 ~~~
 
-Đây chỉ là fragment minh họa; một WSDL có thể có nhiều services/ports/bindings. Consumer phải chọn đúng port tương ứng SOAP version và policy được hỗ trợ.
+This is only an illustrative fragment; a WSDL can have multiple services/ports/bindings. The consumer must select the right port matching the supported SOAP version and policy.
 
-### 3.2. Nhiều ports
+### 3.2. Multiple Ports
 
-Một service có thể publish SOAP 1.1 và SOAP 1.2 ports, hoặc nhiều endpoint addresses cho các bindings khác nhau. Smoke test không nên chỉ tìm phần tử đầu tiên mang local name address. Hãy chọn đúng QName:
+A service may publish both SOAP 1.1 and SOAP 1.2 ports, or multiple endpoint addresses for different bindings. A smoke test should not merely search for the first element with local name `address`. Select the exact QName:
 
-- {http://schemas.xmlsoap.org/wsdl/soap/}address cho SOAP 1.1.
-- {http://schemas.xmlsoap.org/wsdl/soap12/}address cho SOAP 1.2.
+- `{http://schemas.xmlsoap.org/wsdl/soap/}address` for SOAP 1.1.
+- `{http://schemas.xmlsoap.org/wsdl/soap12/}address` for SOAP 1.2.
 
-### 3.3. soap:address và WSDL retrieval location khác nhau
+### 3.3. soap:address and WSDL Retrieval Location Differ
 
-WSDL retrieval URL là URL tải tài liệu. soap:address location là endpoint nhận SOAP message. WSDL có thể được host ở contract registry/CDN nhưng endpoint nằm trên gateway khác.
+The WSDL retrieval URL is the URL for downloading the document. The `soap:address` location is the endpoint that receives SOAP messages. The WSDL may be hosted in a contract registry/CDN while the endpoint sits on a different gateway.
 
-### 3.4. Address phải phù hợp binding
+### 3.4. Address Must Match the Binding
 
-Một port dùng SOAP 1.2 binding nhưng consumer gọi endpoint chỉ cấu hình SOAP 1.1 sẽ không tương thích chỉ vì URL giống nhau. Kiểm cả binding QName, address, SOAP version và HTTP Content-Type.
+If a port uses a SOAP 1.2 binding, a consumer calling the endpoint configured only for SOAP 1.1 will not be compatible merely because the URL is the same. Verify the binding QName, address, SOAP version, and HTTP `Content-Type`.
 
-## 4. Spring-WS publish WSDL như thế nào?
+## 4. How Spring-WS Publishes WSDL
 
-Spring-WS thường publish WSDL thông qua servlet mapping và endpoint definitions. Trong cấu hình contract-first, ứng dụng có thể dùng DefaultWsdl11Definition và XsdSchema để expose WSDL từ XSD resources.
+Spring-WS typically publishes WSDL via servlet mapping and endpoint definitions. In a contract-first setup, the application can use `DefaultWsdl11Definition` and `XsdSchema` to expose the WSDL from XSD resources.
 
-Ví dụ Java configuration giản lược:
+Simplified Java configuration example:
 
 ~~~java
 @Bean(name = "orders")
@@ -160,37 +160,37 @@ public XsdSchema ordersSchema() {
 }
 ~~~
 
-Với servlet mapping phù hợp, resource có thể được publish tại URL WSDL theo convention của Spring-WS, ví dụ servlet path cộng tên bean và hậu tố WSDL. Convention phụ thuộc version/configuration; xác minh bằng HTTP request ở môi trường đã deploy, không suy từ tên bean.
+With an appropriate servlet mapping, the resource can be published at a WSDL URL following Spring-WS conventions, such as the servlet path plus the bean name and WSDL suffix. Conventions depend on version/configuration; verify with an HTTP request in the deployed environment rather than inferring from the bean name.
 
-### 4.1. locationUri là gì?
+### 4.1. What Is locationUri?
 
-locationUri thường là URI path dùng để sinh soap:address trong generated/published WSDL. Nó không nhất thiết là URL đầy đủ có scheme/host. Trong deployment sau proxy, path phải khớp public routing và cách Spring-WS xây dựng service address.
+`locationUri` is typically the URI path used to generate `soap:address` in the generated/published WSDL. It does not necessarily have to be a full URL with scheme/host. In a deployment behind a proxy, the path must match public routing and how Spring-WS constructs the service address.
 
-### 4.2. DefaultWsdl11Definition và XSD schema
+### 4.2. DefaultWsdl11Definition and XSD Schema
 
-Generated WSDL có thể phụ thuộc cách Spring-WS suy operation/message từ schema element names và naming conventions. Khi đổi schema/bean settings, kiểm WSDL thực tế đã publish thay vì chỉ review cấu hình Java.
+The generated WSDL may depend on how Spring-WS infers operations/messages from schema element names and naming conventions. When changing schema/bean settings, inspect the actual published WSDL instead of only reviewing the Java configuration.
 
-### 4.3. Static WSDL và generated WSDL
+### 4.3. Static WSDL and Generated WSDL
 
-Có thể publish static WSDL file hoặc generated WSDL. Static artifact kiểm soát contract identity tốt nhưng cần update address/imports cho từng môi trường hoặc dùng policy/catalog/placeholder strategy. Generated WSDL linh hoạt hơn nhưng có thể phụ thuộc request context và proxy headers. Chọn cách quản lý rõ ràng, version hóa contract.
+You can publish a static WSDL file or a generated WSDL. Static artifacts provide strong control over contract identity, though addresses/imports must be updated per environment or managed with a policy/catalog/placeholder strategy. Generated WSDLs are more flexible, though they can depend on the request context and proxy headers. Choose a clear management approach and version the contract.
 
-## 5. Context path, servlet mapping và application base path
+## 5. Context Path, Servlet Mapping, and Application Base Path
 
-Endpoint nội bộ có thể nằm tại:
+An internal endpoint might live at:
 
 ~~~text
 http://orders-service:8080/soap/orders
 ~~~
 
-nhưng public path là:
+while the public path is:
 
 ~~~text
 https://partner.example.com/platform/integration/soap/orders
 ~~~
 
-Các yếu tố ảnh hưởng gồm:
+Contributing factors include:
 
-- Servlet mapping của MessageDispatcherServlet.
+- Servlet mapping of `MessageDispatcherServlet`.
 - Application context path.
 - Reverse proxy path prefix/rewrite.
 - Ingress route.
@@ -198,55 +198,55 @@ Các yếu tố ảnh hưởng gồm:
 - Container port mapping.
 - Deployment environment profile.
 
-### 5.1. Servlet mapping
+### 5.1. Servlet Mapping
 
-Nếu MessageDispatcherServlet map theo /soap/* thì endpoint URL sẽ khác khi app có context path /orders-app. Kiểm full path sau deploy, không chỉ servlet mapping riêng.
+If `MessageDispatcherServlet` is mapped to `/soap/*`, the endpoint URL will differ when the app has context path `/orders-app`. Check the full path after deployment, not just the servlet mapping in isolation.
 
-### 5.2. Proxy path rewrite
+### 5.2. Proxy Path Rewrite
 
-Proxy có thể nhận /integration/soap và forward /soap. Nếu WSDL phát sinh address dựa nội bộ hoặc forwarded path không được xử lý đúng, consumer sẽ thấy URL thiếu /integration hoặc chứa path nội bộ.
+A proxy might receive `/integration/soap` and forward `/soap`. If the WSDL generates an address based on internal info or the forwarded path is not handled properly, consumers will see a URL missing `/integration` or containing an internal path.
 
-### 5.3. Trailing slash
+### 5.3. Trailing Slash
 
-URL kết thúc bằng slash và không có slash có thể được routing khác nhau tùy proxy/server. Relative imports cũng có thể resolve khác khi base URI là directory hay file URL. Chuẩn hóa convention và test đúng path production.
+URLs ending with a slash versus without a slash may be routed differently depending on the proxy/server. Relative imports can also resolve differently when the base URI is a directory versus a file URL. Standardize the convention and test the exact production path.
 
-## 6. Reverse proxy, ingress và forwarded headers
+## 6. Reverse Proxy, Ingress, and Forwarded Headers
 
-Khi ứng dụng chạy sau TLS-terminating reverse proxy, app có thể chỉ thấy HTTP nội bộ trong khi caller dùng HTTPS public. Nếu WSDL được tạo từ request context, sai forwarded headers có thể sinh soap:address sai scheme/host/port.
+When an application runs behind a TLS-terminating reverse proxy, the app may see only internal HTTP while callers use public HTTPS. If the WSDL is generated from the request context, incorrect forwarded headers can produce a `soap:address` with the wrong scheme/host/port.
 
-Các forwarded metadata thường gặp:
+Common forwarded metadata:
 
-- Forwarded: RFC 7239 standardized header.
-- X-Forwarded-Proto: scheme bên ngoài.
-- X-Forwarded-Host: host bên ngoài.
-- X-Forwarded-Port: port bên ngoài.
-- X-Forwarded-Prefix: prefix do một số proxy convention sử dụng.
+- `Forwarded`: RFC 7239 standardized header.
+- `X-Forwarded-Proto`: external scheme.
+- `X-Forwarded-Host`: external host.
+- `X-Forwarded-Port`: external port.
+- `X-Forwarded-Prefix`: prefix used by some proxy conventions.
 
-Các header này chỉ đáng tin khi được proxy tin cậy xóa/ghi lại. Không cho client gửi tùy ý X-Forwarded-Host để quyết định URL công bố; nếu app tin header không kiểm soát, có thể tạo host injection hoặc link poisoning.
+These headers are trustworthy only when stripped/overwritten by a trusted proxy. Never let a client send an arbitrary `X-Forwarded-Host` to dictate the published URL; if the app trusts unvalidated headers, it can enable host injection or link poisoning.
 
-### 6.1. Kiểm tra proxy chain
+### 6.1. Checking the Proxy Chain
 
-Xác minh:
+Verify:
 
-1. Proxy strip các forwarded headers do client gửi vào.
-2. Proxy tự gắn giá trị dựa request đã nhận.
-3. App chỉ trust proxy hop/addresses đã cấu hình.
-4. Host/scheme/port/prefix được giữ đúng qua chain.
-5. WSDL public không trả private host, internal port hoặc HTTP downgrade.
+1. The proxy strips client-supplied forwarded headers.
+2. The proxy sets values based on the received request.
+3. The app only trusts configured proxy hops/addresses.
+4. Host/scheme/port/prefix are preserved accurately through the chain.
+5. The public WSDL does not return a private host, internal port, or HTTP downgrade.
 
-### 6.2. Không sửa URL bằng string replace tùy tiện
+### 6.2. Do Not Fix URLs with Arbitrary String Replacement
 
-Thay hostname hoặc scheme trong WSDL sau khi generate có thể phá XML escaping, port selection, SOAP 1.2 address hoặc imported links. Nếu cần rewrite, dùng cấu hình/framework-aware strategy hoặc explicit public base URL.
+Replacing hostnames or schemes in the WSDL after generation can break XML escaping, port selection, SOAP 1.2 addresses, or imported links. If rewriting is needed, use a configuration/framework-aware strategy or an explicit public base URL.
 
-### 6.3. Kiểm host injection
+### 6.3. Testing Host Injection
 
-Gửi request với Host/X-Forwarded-Host giả từ môi trường test. WSDL không được publish address theo host tùy ý nếu request không qua trusted proxy. Không thực hiện test này trên production public service nếu chưa có test plan được duyệt.
+Send a request with a spoofed `Host`/`X-Forwarded-Host` from a test environment. The WSDL must not publish an address using an arbitrary host if the request did not pass through a trusted proxy. Do not run this test against a public production service without an approved test plan.
 
-## 7. WSDL import và XSD import/include: dependency closure
+## 7. WSDL Import and XSD Import/Include: Dependency Closure
 
-WSDL/XSD không nhất thiết là một file duy nhất. WSDL có thể import WSDL khác; WSDL types có thể import XSD; XSD có thể import, include hoặc redefine schemas khác.
+A WSDL/XSD does not have to be a single file. A WSDL can import another WSDL; WSDL `types` can import XSDs; an XSD can import, include, or redefine other schemas.
 
-Ví dụ WSDL:
+WSDL example:
 
 ~~~xml
 <wsdl:definitions
@@ -267,78 +267,78 @@ Ví dụ WSDL:
 </wsdl:definitions>
 ~~~
 
-### 7.1. import và include
+### 7.1. import and include
 
-- xs:import dùng để tham chiếu schema có target namespace khác (hoặc schema không namespace theo rules).
-- xs:include kết hợp schema cùng target namespace hoặc schema chameleon theo XSD rules.
-- xs:redefine có semantics nâng cao và có thể ảnh hưởng định nghĩa type/group.
-- wsdl:import tham chiếu WSDL definitions khác, thường với namespace tương ứng.
+- `xs:import` is used to reference a schema with a different target namespace (or a no-namespace schema per rules).
+- `xs:include` merges a schema with the same target namespace or a chameleon schema per XSD rules.
+- `xs:redefine` has advanced semantics and can affect type/group definitions.
+- `wsdl:import` references other WSDL definitions, typically with a matching namespace.
 
-Không thay import bằng include chỉ vì URL tải được; quan hệ namespace/schema composition phải hợp lệ.
+Do not replace `import` with `include` just because a URL downloads; the namespace/schema composition relationship must be valid.
 
 ### 7.2. Relative schemaLocation
 
-Nếu WSDL được tải từ:
+If the WSDL is downloaded from:
 
 ~~~text
 https://api.example.test/contracts/orders.wsdl
 ~~~
 
-và schemaLocation là:
+and `schemaLocation` is:
 
 ~~~text
 schemas/orders.xsd
 ~~~
 
-thì URL tương đối được resolve dựa vào base URI của tài liệu chứa reference, thông thường thành:
+then the relative URL is resolved against the base URI of the document containing the reference, typically resolving to:
 
 ~~~text
 https://api.example.test/contracts/schemas/orders.xsd
 ~~~
 
-Nếu WSDL được tải qua URL khác hoặc proxy rewrite path, resolved URL có thể thay đổi.
+If the WSDL is fetched via another URL or a proxy rewrites the path, the resolved URL can change.
 
-### 7.3. Query string và redirects
+### 7.3. Query Strings and Redirects
 
-Khi WSDL URL có query string như ?wsdl hoặc redirect sang canonical URL, base URI dùng để resolve relative imports cần được xác minh theo URI thực tế sau redirect/parser behavior. Đừng tự giả định relative links sẽ resolve dựa trên SOAP endpoint URL.
+When a WSDL URL has a query string like `?wsdl` or redirects to a canonical URL, the base URI used to resolve relative imports must be verified according to the actual URI after redirects/parser behavior. Do not assume relative links will resolve against the SOAP endpoint URL.
 
-### 7.4. Nested imports
+### 7.4. Nested Imports
 
-orders.xsd có thể import common.xsd; common.xsd có thể import money.xsd. Phải tải/resolve đệ quy tới toàn bộ dependency closure, không chỉ một cấp.
+`orders.xsd` can import `common.xsd`; `common.xsd` can import `money.xsd`. You must recursively fetch/resolve the entire dependency closure, not just one level.
 
-## 8. Quy tắc resolve URI và lỗi thường gặp
+## 8. URI Resolution Rules and Common Pitfalls
 
-Một vài dạng location:
+Several location forms:
 
-| schemaLocation | Base URI | Kết quả tổng quát |
+| schemaLocation | Base URI | General Result |
 |---|---|---|
-| schemas/orders.xsd | https://host/contracts/orders.wsdl | /contracts/schemas/orders.xsd |
-| ../shared/common.xsd | https://host/contracts/orders.wsdl | /shared/common.xsd |
-| /schemas/common.xsd | https://host/contracts/orders.wsdl | /schemas/common.xsd |
-| https://schema.example.test/common.xsd | Bất kỳ | Absolute URL giữ nguyên |
-| file:/.../common.xsd | Local file base | Local resource, cần policy cho phép |
+| `schemas/orders.xsd` | `https://host/contracts/orders.wsdl` | `/contracts/schemas/orders.xsd` |
+| `../shared/common.xsd` | `https://host/contracts/orders.wsdl` | `/shared/common.xsd` |
+| `/schemas/common.xsd` | `https://host/contracts/orders.wsdl` | `/schemas/common.xsd` |
+| `https://schema.example.test/common.xsd` | Any | Absolute URL kept as-is |
+| `file:/.../common.xsd` | Local file base | Local resource, requires policy permission |
 
-Đây là minh họa URI resolution; xử lý chính xác theo RFC 3986/XML parser/catalog và final document base URI.
+These illustrate URI resolution; exact handling follows RFC 3986/XML parser/catalog and the final document base URI.
 
-### 8.1. Sai chữ hoa/thường
+### 8.1. Case Sensitivity
 
-Path URL trên nhiều web servers phân biệt case. orders.xsd khác Orders.xsd. Test chạy trên Linux/container vì Windows development filesystem có thể không phát hiện khác biệt này.
+URL paths on many web servers are case-sensitive. `orders.xsd` differs from `Orders.xsd`. Run tests on Linux/containers because a Windows development filesystem may miss this difference.
 
-### 8.2. File không được package
+### 8.2. File Not Packaged
 
-XSD có thể tồn tại trong source tree nhưng bị bỏ khỏi JAR/WAR hoặc sai classpath. Build local pass không chứng minh deployed artifact có resource. Kiểm tra artifact và request public sau deployment.
+An XSD may exist in the source tree but be omitted from the JAR/WAR or placed on the wrong classpath. A passing local build does not prove the deployed artifact contains the resource. Inspect the artifact and make public requests after deployment.
 
-### 8.3. Import URL nội bộ
+### 8.3. Internal Import URLs
 
-WSDL có thể lộ http://orders-service:8080/internal/common.xsd. Consumer bên ngoài không resolve DNS private được. Thay bằng relative public resource hoặc contract hosting/catalog có version.
+The WSDL might expose `http://orders-service:8080/internal/common.xsd`. External consumers cannot resolve private DNS. Replace with relative public resources or versioned contract hosting/catalog.
 
-### 8.4. Namespace không khớp import
+### 8.4. Import Namespace Mismatch
 
-XSD imported namespace và namespace khai báo trong xs:import phải tương ứng schema thực tế. Tải HTTP 200 không chứng minh schema composition hợp lệ.
+The imported XSD's namespace and the namespace declared in `xs:import` must match the actual schema. An HTTP 200 download does not prove valid schema composition.
 
-## 9. Static contract artifacts và XML Catalog
+## 9. Static Contract Artifacts and XML Catalog
 
-Một cách ổn định là quản lý WSDL/XSD như artifacts version hóa, sau đó serve chúng theo cấu trúc có thể dự đoán.
+A stable approach is to manage WSDL/XSD as versioned artifacts and serve them in a predictable layout.
 
 ~~~text
 contracts/
@@ -355,9 +355,9 @@ contracts/
 
 ### 9.1. XML Catalog
 
-XML Catalog cho phép map public/system identifiers hoặc URIs sang local files. Điều này hữu ích khi codegen/test cần reproducible builds, không phụ thuộc schema URL bên ngoài.
+An XML Catalog maps public/system identifiers or URIs to local files. This is useful when codegen/tests need reproducible builds without depending on external schema URLs.
 
-Ví dụ catalog đơn giản:
+Simple catalog example:
 
 ~~~xml
 <catalog xmlns="urn:oasis:names:tc:entity:xmlns:xml:catalog">
@@ -367,125 +367,125 @@ Ví dụ catalog đơn giản:
 </catalog>
 ~~~
 
-Cấu hình catalog resolver phụ thuộc JAXB/XJC/XML parser/toolchain. Catalog phải được pin cùng contract release và test rằng không silently resolve sang schema cũ.
+Catalog resolver configuration depends on JAXB/XJC/XML parser/toolchain. The catalog must be pinned alongside the contract release and tested to ensure it does not silently resolve to an outdated schema.
 
-### 9.2. Offline build
+### 9.2. Offline Builds
 
-CI có thể validate/codegen từ local immutable artifacts để tránh network flakiness. Tuy nhiên bước deployment smoke test vẫn cần kiểm public URL đã publish và dependency links thực tế.
+CI can validate/codegen from immutable local artifacts to avoid network flakiness. However, the deployment smoke test step still needs to verify the published public URLs and live dependency links.
 
-### 9.3. Không dùng catalog che lỗi deployment
+### 9.3. Do Not Use a Catalog to Mask Deployment Errors
 
-Catalog local khiến test build pass dù public XSD URL trả 404. Giữ hai lớp kiểm tra riêng: offline contract validation và online publication smoke test.
+A local catalog makes build tests pass even when the public XSD URL returns 404. Keep two separate verification layers: offline contract validation and online publication smoke tests.
 
-## 10. Spring-WS endpoint publication test
+## 10. Spring-WS Endpoint Publication Test
 
-Một bài kiểm thử publication cần kiểm tra URL trong servlet/application context thực tế. Các bước có thể gồm:
+A publication test must verify the URL in a real servlet/application context. Steps can include:
 
-1. Start application với profile/container tương ứng.
-2. Gọi GET vào WSDL publication URL.
-3. Kiểm status, content type và XML parse.
-4. Kiểm WSDL service/port/binding/soap:address.
-5. Tải toàn bộ WSDL/XSD dependency closure.
-6. Kiểm schema compile/validate.
-7. POST một SOAP request synthetic tới endpoint trong WSDL.
-8. Kiểm response/Fault đúng contract.
-9. Ghi contract version/checksum và deployment identity.
+1. Start the application with the matching profile/container.
+2. Perform an HTTP GET on the WSDL publication URL.
+3. Check status, content type, and XML parsing.
+4. Inspect WSDL service/port/binding/`soap:address`.
+5. Download the entire WSDL/XSD dependency closure.
+6. Compile/validate the schemas.
+7. POST a synthetic SOAP request to the endpoint from the WSDL.
+8. Verify response/Fault matches the contract.
+9. Record contract version/checksum and deployment identity.
 
-### 10.1. Không chỉ assert HTTP 200
+### 10.1. Do Not Only Assert HTTP 200
 
-Một proxy có thể trả HTML login page hoặc generic SPA fallback với status 200. Kiểm Content-Type, XML root QName, WSDL definitions namespace và document validity.
+A proxy can return an HTML login page or a generic SPA fallback with status 200. Check `Content-Type`, XML root QName, WSDL `definitions` namespace, and document validity.
 
-### 10.2. WSDL publication URL convention
+### 10.2. WSDL Publication URL Convention
 
-Spring-WS có conventions expose WSDL resources thông qua servlet mapping và bean name. Thay đổi context path hoặc servlet mapping có thể đổi URL. Đừng hard-code convention mà chưa verify trên version Spring-WS đang dùng.
+Spring-WS has conventions for exposing WSDL resources via servlet mapping and bean name. Changing the context path or servlet mapping can alter the URL. Do not hardcode a convention without verifying it on the Spring-WS version in use.
 
-### 10.3. Test từng port/binding
+### 10.3. Test Every Port/Binding
 
-Nếu WSDL có nhiều ports, assert address và SOAP version cho từng binding được hỗ trợ. Không bỏ qua một port chỉ vì test port đầu thành công.
+If the WSDL has multiple ports, assert the address and SOAP version for each supported binding. Do not skip a port just because testing the first port passed.
 
-## 11. Download và validate dependency closure
+## 11. Downloading and Validating the Dependency Closure
 
-Một validator nên thực hiện:
+A validator should perform:
 
-- Fetch root WSDL và giữ final URL sau redirects.
-- Parse XML namespace-aware, disable unsafe external entities.
-- Tìm wsdl:import, xs:import, xs:include, xs:redefine.
-- Resolve location theo base URI của document chứa reference.
-- Fetch dependency với allowlist/safe scheme policy.
-- Theo dõi visited URIs để tránh loop.
-- Kiểm status/content type/size và XML root QName.
-- Kiểm targetNamespace với import/include declaration.
-- Tiếp tục đệ quy.
-- Compile schema graph bằng XML Schema processor.
-- Báo lỗi kèm source URI và referenced location.
+- Fetch the root WSDL and keep the final URL after redirects.
+- Parse XML in namespace-aware mode, disabling unsafe external entities.
+- Locate `wsdl:import`, `xs:import`, `xs:include`, `xs:redefine`.
+- Resolve locations relative to the base URI of the document containing the reference.
+- Fetch dependencies under an allowlist/safe scheme policy.
+- Track visited URIs to prevent loops.
+- Verify status/content type/size and XML root QName.
+- Verify `targetNamespace` against import/include declarations.
+- Continue recursively.
+- Compile the schema graph using an XML Schema processor.
+- Report errors with both the source URI and referenced location.
 
-### 11.1. Cycle và duplicate imports
+### 11.1. Cycles and Duplicate Imports
 
-Schema graph có thể có shared dependencies hoặc cycle hợp lệ theo dependency semantics/tool handling. Dùng visited set theo canonicalized URI để tránh tải vô hạn; không đơn giản đánh dấu duplicate là error nếu XML Schema processor cho phép.
+A schema graph can have shared dependencies or valid cycles depending on dependency semantics/tool handling. Use a visited set keyed by canonicalized URI to avoid infinite downloads; do not simply flag duplicates as errors if the XML Schema processor permits them.
 
-### 11.2. Redirect policy
+### 11.2. Redirect Policy
 
-Giới hạn redirect count và chỉ theo schemes/hosts được chấp thuận. Tránh để WSDL URL dẫn tới localhost, link-local metadata endpoint hoặc internal network resources trong validator. Contract URLs là input không tin cậy trong CI.
+Limit redirect count and follow only approved schemes/hosts. Avoid letting a WSDL URL lead the validator to localhost, link-local metadata endpoints, or internal network resources. Contract URLs are untrusted input in CI.
 
-### 11.3. Content validation
+### 11.3. Content Validation
 
-Status 200 chưa đủ. Kiểm media/content thực tế là XML expected, parse đúng root definitions/schema, size hợp lý và namespace đúng. Cẩn thận proxy trả login HTML/maintenance page.
+Status 200 is not enough. Verify the actual media/content is the expected XML, parses with the right root `definitions`/`schema`, has a reasonable size, and has the right namespace. Watch out for proxies returning login HTML/maintenance pages.
 
-## 12. Service address và nhiều deployment environments
+## 12. Service Addresses and Multiple Deployment Environments
 
-Một contract có thể được dùng ở dev, test, staging, production. Address phải được quản lý theo environment, nhưng contract schema/namespace/version thường phải giữ consistency nếu đó là cùng contract release.
+A contract may be used in dev, test, staging, and production. Addresses must be managed per environment, whereas contract schema/namespace/version typically must remain consistent if it is the same contract release.
 
-| Environment | WSDL public URL | SOAP address dự kiến |
+| Environment | Public WSDL URL | Expected SOAP Address |
 |---|---|---|
 | Dev | https://dev.example.test/contracts/orders.wsdl | https://dev.example.test/soap/orders |
 | Test | https://test.example.test/contracts/orders.wsdl | https://test.example.test/soap/orders |
 | Staging | https://staging.example.test/contracts/orders.wsdl | https://staging.example.test/soap/orders |
 | Production | https://api.example.com/contracts/orders.wsdl | https://api.example.com/soap/orders |
 
-Đây là dữ liệu minh họa. Không đưa production address vào artifacts test nếu consumer test cần endpoint độc lập.
+These are illustrative data. Do not embed production addresses into test artifacts if consumer tests require an independent endpoint.
 
-### 12.1. Tránh environment drift
+### 12.1. Avoiding Environment Drift
 
-Không để staging WSDL chứa production endpoint hoặc production WSDL trỏ test schema host. Có policy cho domain allowlist theo environment và test exact address.
+Do not allow a staging WSDL to contain a production endpoint or a production WSDL to point to a test schema host. Enforce a domain allowlist policy per environment and test the exact address.
 
-### 12.2. Base URL config
+### 12.2. Base URL Configuration
 
-Nếu application generate address động, cấu hình public base URL theo deployment values thay vì suy từ Host header không tin cậy. Validate scheme/host/path trước khi publish WSDL.
+If the application generates addresses dynamically, configure the public base URL from deployment values rather than inferring it from an untrusted `Host` header. Validate scheme/host/path before publishing the WSDL.
 
-### 12.3. Immutable contract, configurable address
+### 12.3. Immutable Contract, Configurable Address
 
-Một số tổ chức quản lý WSDL/XSD immutable, còn endpoint address được override qua client config/service registry. Cách này giảm khác biệt artifacts giữa environments, nhưng consumer cần biết không lấy address trong WSDL làm giá trị duy nhất. Document rõ endpoint discovery contract.
+Some organizations manage WSDL/XSD as immutable artifacts, while the endpoint address is overridden via client config/service registry. This reduces artifact differences across environments, though consumers must know not to treat the address in the WSDL as the sole source of truth. Clearly document the endpoint discovery contract.
 
-## 13. TLS, DNS và network path
+## 13. TLS, DNS, and Network Path
 
-Sau khi URL trong WSDL đúng về cú pháp, vẫn phải xác minh đường mạng.
+Once the URLs in the WSDL are syntactically correct, you must still verify the network path.
 
 ### 13.1. DNS
 
-Kiểm hostname public resolve về expected gateway/load balancer trong từng environment. Trong cluster, internal DNS có thể resolve khác public DNS. Không hard-code IP thay host nếu TLS certificate/virtual hosting phụ thuộc hostname.
+Verify that the public hostname resolves to the expected gateway/load balancer in each environment. Inside a cluster, internal DNS may resolve differently from public DNS. Do not hardcode an IP instead of a hostname if TLS certificates/virtual hosting rely on the hostname.
 
-### 13.2. TLS certificate
+### 13.2. TLS Certificate
 
-Kiểm:
+Verify:
 
-- Certificate SAN khớp public hostname.
-- Chain có trust anchor phù hợp.
-- Certificate còn hiệu lực.
-- TLS protocol/cipher policy đáp ứng client stack.
-- Reverse proxy terminates TLS và upstream scheme xử lý đúng.
-- SNI/hostname verification không bị disable.
+- Certificate SAN matches the public hostname.
+- The chain has an appropriate trust anchor.
+- The certificate is within its validity period.
+- TLS protocol/cipher policy satisfies the client stack.
+- Reverse proxy terminates TLS and upstream scheme is handled properly.
+- SNI/hostname verification is not disabled.
 
 ### 13.3. mTLS
 
-Nếu endpoint yêu cầu client certificate, GET WSDL có thể public trong khi SOAP POST yêu cầu mTLS, hoặc cả hai đều được bảo vệ. Kiểm policy thực tế cho từng URL/resource; không suy WSDL public đồng nghĩa service operation public.
+If the endpoint requires a client certificate, GET WSDL may be public while SOAP POST requires mTLS, or both may be protected. Check the actual policy per URL/resource; do not assume a public WSDL means the service operation is public.
 
-### 13.4. Connectivity và firewall
+### 13.4. Connectivity and Firewall
 
-Phân biệt DNS failure, TCP connection refused, timeout, TLS handshake failure, HTTP 404/401/403/502 và SOAP Fault. Mỗi tầng có hướng debug khác nhau.
+Distinguish DNS failure, TCP connection refused, timeout, TLS handshake failure, HTTP 404/401/403/502, and SOAP Faults. Each layer has a different debugging path.
 
-## 14. Reverse proxy path và forwarded headers trong smoke tests
+## 14. Reverse Proxy Path and Forwarded Headers in Smoke Tests
 
-Một test sau triển khai nên gọi qua URL consumer thực dùng, không chỉ gọi service từ pod/container.
+A post-deployment test should call through the URL consumers actually use, rather than only calling the service from inside a pod/container.
 
 ~~~text
 Public client
@@ -497,61 +497,61 @@ Public client
   -> Spring-WS endpoint
 ~~~
 
-Kiểm WSDL ở public path, mọi imported schema qua public path và soap:address trỏ public SOAP endpoint. Sau đó gửi SOAP POST qua chính address đó.
+Verify the WSDL at the public path, every imported schema via the public path, and that `soap:address` points to the public SOAP endpoint. Then send a SOAP POST to that exact address.
 
-### 14.1. Kiểm X-Forwarded behavior
+### 14.1. Checking X-Forwarded Behavior
 
-Dùng request test bình thường qua trusted proxy và kiểm address. Với security test riêng, gửi spoofed forwarding headers từ client side để xác nhận edge proxy overwrite/strip. Không làm thay đổi public route hoặc trust settings chỉ để cho WSDL test pass.
+Use a normal test request through the trusted proxy and check the address. In a separate security test, send spoofed forwarding headers from the client side to verify the edge proxy overwrites/strips them. Do not weaken public routes or trust settings just to make a WSDL test pass.
 
-### 14.2. Redirect
+### 14.2. Redirects
 
-Nếu WSDL URL redirect, client generated có thể không follow redirect giống browser. Nên công bố canonical stable URL; kiểm behavior của HTTP clients/tooling được hỗ trợ.
+If the WSDL URL redirects, generated clients may not follow redirects the way a browser does. Publish a canonical stable URL; test the behavior of supported HTTP clients/tooling.
 
-### 14.3. Compression và charset
+### 14.3. Compression and Charset
 
-Kiểm gzip/deflate, XML encoding declaration, response charset và proxy transformations. Không để middleware thay bytes/encoding làm XML parser thất bại.
+Verify gzip/deflate, XML encoding declarations, response charsets, and proxy transformations. Do not allow middleware to alter bytes/encoding in a way that breaks the XML parser.
 
-## 15. SOAP smoke test từ WSDL service address
+## 15. SOAP Smoke Test Using the WSDL Service Address
 
-Sau khi tải WSDL và resolve schemas, test thực hiện một operation có tính an toàn hoặc dedicated health operation.
+After downloading the WSDL and resolving schemas, the test executes a safe operation or dedicated health operation.
 
-### 15.1. Chọn operation
+### 15.1. Choosing an Operation
 
-Ưu tiên read-only operation với synthetic/non-sensitive ID hoặc health operation được thiết kế riêng. Không gửi SubmitOrder/ChargePayment/CancelOrder thật chỉ để kiểm endpoint. Nếu cần test write, dùng isolated tenant và cleanup/idempotency fixture theo test environment policy.
+Prefer a read-only operation with a synthetic/non-sensitive ID or a dedicated health operation. Do not send real `SubmitOrder`/`ChargePayment`/`CancelOrder` requests just to probe the endpoint. If a write test is necessary, use an isolated tenant and cleanup/idempotency fixtures per test environment policy.
 
-### 15.2. Lấy address từ port đúng
+### 15.2. Extracting the Address from the Right Port
 
-Test đọc WSDL, tìm service/port và binding QName mong muốn, lấy soap:address/soap12:address, sau đó gửi request tương ứng. Không hard-code URL rồi nói đã kiểm address trong WSDL.
+The test parses the WSDL, finds the desired service/port and binding QName, extracts `soap:address`/`soap12:address`, and sends the corresponding request. Do not hardcode the URL and claim to have tested the address in the WSDL.
 
-### 15.3. Kiểm response
+### 15.3. Checking the Response
 
-Assert SOAP version, operation response QName, schema validity, expected business code và correlation ID. Đảm bảo request đi qua public route, không bypass bằng internal service hostname.
+Assert SOAP version, operation response QName, schema validity, expected business code, and correlation ID. Ensure the request travels over the public route rather than bypassing via an internal service hostname.
 
 ### 15.4. Security
 
-Dùng test credentials/certificates riêng. Nếu WS-Security enabled, ký đúng parts, Timestamp và Action theo policy. Không disable TLS hostname verification hoặc trust-all certificate trong smoke tests.
+Use dedicated test credentials/certificates. If WS-Security is enabled, sign the proper parts, Timestamp, and Action per policy. Do not disable TLS hostname verification or trust-all certificates in smoke tests.
 
-## 16. Automated URL and contract verification
+## 16. Automated URL and Contract Verification
 
-Một kiểm tra deployment có thể chia thành các assertions:
+A deployment check can be broken down into assertions:
 
 | Check | Assertion |
 |---|---|
-| WSDL GET | Public URL status 200 và XML WSDL hợp lệ |
-| Root document | Root QName là wsdl:definitions |
-| Binding | Có SOAP 1.1/1.2 binding đúng dự kiến |
-| Service port | Port name/binding đúng |
-| Address scheme | HTTPS nếu policy yêu cầu |
-| Address host | Host nằm trong allowlist environment |
-| Address path | Prefix/context path đúng |
-| XSD imports | Mọi dependencies resolve |
-| Schema compile | XML Schema processor compile thành công |
-| No internal leakage | Không chứa localhost/private hostname/internal port |
-| SOAP POST | Operation trả response hợp lệ qua public address |
-| TLS | Certificate/hostname/chain hợp lệ |
-| Security | Authentication/WS-Security policy được enforce |
+| WSDL GET | Public URL returns status 200 and valid WSDL XML |
+| Root document | Root QName is `wsdl:definitions` |
+| Binding | Expected SOAP 1.1/1.2 binding is present |
+| Service port | Port name/binding is correct |
+| Address scheme | HTTPS if required by policy |
+| Address host | Host is in the environment allowlist |
+| Address path | Prefix/context path is correct |
+| XSD imports | All dependencies resolve |
+| Schema compile | XML Schema processor compiles successfully |
+| No internal leakage | No localhost/private hostname/internal port |
+| SOAP POST | Operation returns a valid response via the public address |
+| TLS | Certificate/hostname/chain are valid |
+| Security | Authentication/WS-Security policy is enforced |
 
-### 16.1. Pseudocode URL checker
+### 16.1. URL Checker Pseudocode
 
 ~~~text
 fetch root WSDL
@@ -574,19 +574,19 @@ send a safe SOAP request to selected public service address
 assert response QName and contract behavior
 ~~~
 
-Đây là thuật toán khái niệm; implementation cần secure XML parser, URI allowlist, redirect limits, size/time limits và cycle detection.
+This is a conceptual algorithm; the implementation requires a secure XML parser, URI allowlist, redirect limits, size/time limits, and cycle detection.
 
-### 16.2. No internal address leakage
+### 16.2. No Internal Address Leakage
 
-Tìm các host patterns không được công bố: localhost, 127.0.0.1, 0.0.0.0, service DNS names, private IP ranges, container ports hoặc internal domains. Không chỉ grep text nếu XML encode/URI escaping; parse URI fields từ WSDL.
+Detect disallowed host patterns: `localhost`, `127.0.0.1`, `0.0.0.0`, internal service DNS names, private IP ranges, container ports, or internal domains. Do not rely solely on plain text grep if XML encoding/URI escaping is present; parse URI fields from the WSDL.
 
-### 16.3. Environment allowlist
+### 16.3. Environment Allowlist
 
-Maintain allowed scheme/host/path prefixes per environment. Test không chỉ kiểm host khác expected mà còn port, path, context root và binding.
+Maintain allowed scheme/host/path prefixes per environment. Tests should check not only whether the host matches expectations, but also port, path, context root, and binding.
 
-## 17. Ví dụ integration test cho WSDL publication
+## 17. Example Integration Test for WSDL Publication
 
-Một test HTTP-level có thể dùng Spring Boot test với random port và HTTP client:
+An HTTP-level test can use a Spring Boot test with a random port and HTTP client:
 
 ~~~java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -616,19 +616,19 @@ class WsdlPublicationIntegrationTest {
 }
 ~~~
 
-Đây là skeleton minh họa. Trong test chạy sau reverse proxy, hãy gọi public test URL và assert XML root QName/namespace, không chỉ dùng contains("definitions"). Random-port localhost test chỉ xác nhận local application publication path, chưa chứng minh public proxy address đúng.
+This is an illustrative skeleton. In tests running behind a reverse proxy, call the public test URL and assert the XML root QName/namespace rather than just `contains("definitions")`. A random-port localhost test only verifies the local application publication path, and does not prove the public proxy address is right.
 
-### 17.1. Kiểm address trong XML
+### 17.1. Checking the Address in XML
 
-Parse WSDL bằng namespace-aware DOM/XPath và assert SOAP port address. Không dùng regex tìm một substring bất kỳ vì WSDL có thể có nhiều ports hoặc schema chứa URL khác.
+Parse the WSDL using namespace-aware DOM/XPath and assert the SOAP port address. Do not use a regex to search for an arbitrary substring because the WSDL may have multiple ports or schemas containing other URLs.
 
-### 17.2. Kiểm content type và XML
+### 17.2. Checking Content Type and XML
 
-Assert media type/XML parse và root QName. Proxy có thể trả HTML 200; body string contains "definitions" không đủ.
+Assert the media type/XML parsing and root QName. A proxy can return HTTP 200 HTML; `body.contains("definitions")` is insufficient.
 
-## 18. Test XSD imports đệ quy
+## 18. Testing XSD Imports Recursively
 
-Một integration test hoặc deployment checker cần theo dõi nguồn gốc từng resource:
+An integration test or deployment checker needs to trace the origin of each resource:
 
 | Requested from | Reference | Resolved URL | Expected |
 |---|---|---|---|
@@ -637,45 +637,45 @@ Một integration test hoặc deployment checker cần theo dõi nguồn gốc t
 | common.xsd | money.xsd | /contracts/schemas/money.xsd | 200 + correct schema |
 | orders.wsdl | common.wsdl | /contracts/common.wsdl | 200 + wsdl:definitions |
 
-Bảng minh họa dependency graph.
+Table illustrating the dependency graph.
 
-### 18.1. Kiểm resolution base URI
+### 18.1. Checking Resolution Base URI
 
-Mỗi import phải resolve theo URI của document đang chứa nó, không theo root WSDL một cách cứng nhắc. Nested schema import lấy base từ nested schema URL.
+Each import must resolve relative to the URI of the document containing it, not rigidly relative to the root WSDL. A nested schema import takes its base from the nested schema URL.
 
-### 18.2. Kiểm namespace
+### 18.2. Checking Namespaces
 
-Assert imported XSD targetNamespace khớp namespace của xs:import; included schema phù hợp include rules. HTTP 200 với XML schema khác namespace vẫn là lỗi contract.
+Assert that the imported XSD's `targetNamespace` matches the namespace of `xs:import`; included schemas satisfy include rules. HTTP 200 returning an XML schema with a different namespace is still a contract error.
 
-### 18.3. Kiểm duplicate/loop
+### 18.3. Checking Duplicates/Loops
 
-Dùng canonical URL/visited set để tránh fetch lặp. Report dependency graph có shared node, missing node và resolution failure để người vận hành biết chính xác resource nào không khả dụng.
+Use a canonical URL/visited set to avoid repeated fetches. Report the dependency graph with shared nodes, missing nodes, and resolution failures so operators know exactly which resource is unavailable.
 
-## 19. Contract address và schema security
+## 19. Contract Address and Schema Security
 
-WSDL/XSD là tài liệu XML có thể chứa external references. Validator chạy trong CI/deployment phải giới hạn outbound fetch.
+WSDL/XSD are XML documents that can contain external references. A validator running in CI/deployment must restrict outbound fetches.
 
-### 19.1. SSRF risk
+### 19.1. SSRF Risk
 
-Nếu checker tải mọi schemaLocation từ input bất kỳ, kẻ tấn công có thể khiến nó truy cập localhost, internal services hoặc metadata endpoints. Chỉ allow schemes/hosts/path đã phê duyệt và chặn private/link-local destinations theo network policy.
+If the checker fetches every `schemaLocation` from arbitrary input, an attacker could make it access localhost, internal services, or metadata endpoints. Only allow approved schemes/hosts/paths and block private/link-local destinations via network policy.
 
-### 19.2. XML parser hardening
+### 19.2. XML Parser Hardening
 
-Disable external general/parameter entities và external DTD loading theo parser API; giới hạn entity expansion, document size và nesting. Không dùng parser mặc định chưa kiểm chứng với WSDL/XSD không tin cậy.
+Disable external general/parameter entities and external DTD loading via the parser API; limit entity expansion, document size, and nesting. Do not use an unhardened default parser on untrusted WSDL/XSD.
 
-### 19.3. Redirect and DNS rebinding
+### 19.3. Redirects and DNS Rebinding
 
-Validate cả URL trước và sau redirect; không cho redirect sang host ngoài allowlist. Với môi trường nhạy cảm, kiểm resolved destination/address theo policy để ngăn SSRF qua DNS rebinding.
+Validate URLs both before and after redirects; disallow redirects to hosts outside the allowlist. In sensitive environments, check the resolved destination/address against policy to prevent SSRF via DNS rebinding.
 
-### 19.4. Offline catalog
+### 19.4. Offline Catalog
 
-Khi đã có immutable contract artifacts, dùng catalog/local resolver cho compile test. Deployment checker vẫn phải kiểm public import links để xác nhận publication.
+When immutable contract artifacts exist, use a catalog/local resolver for compile tests. The deployment checker must still test public import links to verify publication.
 
-## 20. Deployment environments và configuration precedence
+## 20. Deployment Environments and Configuration Precedence
 
-URL công bố có thể đến từ config application, environment variables, deployment chart, servlet context, gateway route hoặc request headers. Phải biết nguồn nào là authority.
+Published URLs can come from application config, environment variables, deployment charts, servlet context, gateway routes, or request headers. You must know which source is authoritative.
 
-Một configuration có thể khai:
+A configuration might declare:
 
 ~~~yaml
 soap:
@@ -684,151 +684,150 @@ soap:
   wsdl-path: /contracts/orders.wsdl
 ~~~
 
-Đây là cấu trúc minh họa, không phải Spring-WS property mặc định. Ứng dụng cần binding/validation riêng.
+This is an illustrative structure, not default Spring-WS properties. The application requires its own binding/validation.
 
-### 20.1. Fail fast khi cấu hình sai
+### 20.1. Fail Fast on Misconfiguration
 
-Validate public base URL ở startup/deployment:
-- Scheme thuộc allowlist (https ở production theo policy).
-- Host không phải localhost/private service hostname.
-- Path prefix đúng environment.
-- Không có userinfo/credentials trong URL.
-- WSDL/endpoint paths tuyệt đối hoặc ghép path có quy tắc rõ.
+Validate the public base URL at startup/deployment:
+- Scheme is in the allowlist (`https` in production per policy).
+- Host is not localhost/a private service hostname.
+- Path prefix matches the environment.
+- No userinfo/credentials in the URL.
+- WSDL/endpoint paths are absolute or joined with clear rules.
 
-### 20.2. Config không đồng nghĩa deployed behavior
+### 20.2. Config Does Not Equal Deployed Behavior
 
-Config value đúng nhưng proxy rewrite sai thì public WSDL vẫn sai. Ngược lại config nội bộ là HTTP nhưng public gateway HTTPS có thể hợp lệ nếu address generation biết trusted external scheme. Kiểm qua đường public.
+A config value can be right while a proxy rewrite is wrong, leaving the public WSDL broken. Conversely, internal config using HTTP while the public gateway uses HTTPS can be valid if address generation knows the trusted external scheme. Always verify via the public path.
 
-### 20.3. Không hard-code production URL trong generated WSDL fixture test
+### 20.3. Do Not Hardcode Production URLs in Generated WSDL Fixture Tests
 
-Dùng expected URL riêng theo environment hoặc kiểm invariant host/path. Tránh cùng một test chỉ pass trên máy dev.
+Use environment-specific expected URLs or check host/path invariants. Avoid tests that only pass on a developer workstation.
 
-## 21. Troubleshooting theo symptom
+## 21. Troubleshooting by Symptom
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm |
+| Symptom | Common Cause | How to Check |
 |---|---|---|
-| WSDL 404 | Servlet mapping/context path sai | GET đúng public path |
-| WSDL 200 nhưng HTML | Gateway login/fallback page | Content-Type và root QName |
-| soap:address là localhost | Proxy/external base URL sai | Parse port address |
-| Address dùng HTTP | TLS termination/forwarded scheme không được nhận | Trusted proxy config |
+| WSDL 404 | Wrong servlet mapping/context path | GET the exact public path |
+| WSDL 200 but HTML | Gateway login/fallback page | Content-Type and root QName |
+| `soap:address` is localhost | Wrong proxy/external base URL | Parse the port address |
+| Address uses HTTP | TLS termination/forwarded scheme unrecognized | Trusted proxy config |
 | Missing context prefix | Ingress rewrite/forwarded prefix | Compare public path |
-| XSD import 404 | Relative path/base URI sai hoặc resource thiếu | Resolve nested URL |
-| XSD import 200 nhưng compile fail | Namespace/type/dependency mismatch | Schema processor |
-| Browser mở WSDL nhưng codegen fail | Redirect/auth/relative imports/parser behavior | Dùng client/toolchain thật |
-| Internal host leaked | WSDL generated từ upstream request | Public base URL strategy |
-| SOAP POST 404 | soap:address path không route | Gọi endpoint từ WSDL |
-| SOAP POST 415 | SOAP version/content type mismatch | Binding và message factory |
-| TLS handshake fail | SAN/chain/protocol/mTLS | TLS diagnostics |
-| Public WSDL OK, internal SOAP OK, public SOAP fail | Gateway auth/routing/header stripping | End-to-end public test |
+| XSD import 404 | Wrong relative path/base URI or missing resource | Resolve nested URL |
+| XSD import 200 but compile fails | Namespace/type/dependency mismatch | Schema processor |
+| Browser opens WSDL but codegen fails | Redirect/auth/relative imports/parser behavior | Use real client/toolchain |
+| Internal host leaked | WSDL generated from upstream request | Public base URL strategy |
+| SOAP POST 404 | `soap:address` path does not route | Call endpoint from WSDL |
+| SOAP POST 415 | SOAP version/content type mismatch | Binding and message factory |
+| TLS handshake fails | SAN/chain/protocol/mTLS | TLS diagnostics |
+| Public WSDL OK, internal SOAP OK, public SOAP fails | Gateway auth/routing/header stripping | End-to-end public test |
 
-## 22. Runbook chẩn đoán theo tầng
+## 22. Layered Diagnostic Runbook
 
-Khi deployment smoke test thất bại, đi theo thứ tự:
+When a deployment smoke test fails, proceed in order:
 
-1. Resolve DNS của WSDL host.
-2. Mở TCP/TLS tới host:port.
-3. Verify certificate chain, SAN và TLS protocol.
-4. GET WSDL bằng client tương đương consumer.
-5. Kiểm redirects, status, content type và root QName.
-6. Parse services/ports/bindings/soap:address.
-7. Resolve từng import/include theo base URI và redirects.
-8. Compile toàn bộ schema closure.
-9. Kiểm URL address theo environment allowlist.
-10. POST safe SOAP request tới address trích từ WSDL.
-11. Kiểm HTTP status/content type/SOAP Fault.
-12. Kiểm security policy và response QName.
-13. So với contract version/checksum đã release.
+1. Resolve DNS of the WSDL host.
+2. Open TCP/TLS to `host:port`.
+3. Verify certificate chain, SAN, and TLS protocol.
+4. GET the WSDL using a consumer-equivalent client.
+5. Inspect redirects, status, content type, and root QName.
+6. Parse services/ports/bindings/`soap:address`.
+7. Resolve each import/include according to base URI and redirects.
+8. Compile the entire schema closure.
+9. Check address URLs against the environment allowlist.
+10. POST a safe SOAP request to the address extracted from the WSDL.
+11. Inspect HTTP status/content type/SOAP Fault.
+12. Verify security policy and response QName.
+13. Compare against the released contract version/checksum.
 
-Tách DNS/TLS/HTTP/XML/WSDL/XSD/SOAP/security/application errors thay vì chỉ ghi "integration failed".
+Separate DNS/TLS/HTTP/XML/WSDL/XSD/SOAP/security/application errors instead of merely logging "integration failed".
 
-## 23. Checklist triển khai
+## 23. Deployment Checklist
 
-- WSDL retrieval URL public đúng và trả XML WSDL.
-- WSDL root QName/namespace hợp lệ.
-- Service/port/binding đúng SOAP version.
-- soap:address/soap12:address dùng HTTPS và public hostname theo policy.
-- Address path chứa đúng context path/proxy prefix.
-- Không lộ localhost, private IP, internal DNS hay container port.
-- Mọi wsdl:import và XSD import/include/redefine resolve được.
-- Relative location resolve theo đúng document base URI.
-- Nested dependencies được tải đệ quy và compile.
-- Content-Type/root QName/schema namespaces đúng, không chỉ HTTP 200.
-- Catalog/offline builds không che lỗi public publication.
-- Trusted forwarded headers được proxy overwrite/strip đúng.
-- WSDL không bị host injection qua untrusted Host/X-Forwarded headers.
-- DNS/TLS/SAN/chain/mTLS được kiểm theo policy.
-- SOAP smoke test gọi address trích từ WSDL qua public route.
-- SOAP version, Action, security policy và response QName đúng.
-- Endpoint test dùng safe/read-only operation hoặc isolated data.
-- URL/schema checker có allowlist, redirect/size/time limits và SSRF protection.
-- Deployment logs có contract version, deployment ID và failed dependency URI.
-- Có rollback/mitigation nếu contract publication hoặc address sai.
+- Public WSDL retrieval URL is right and returns WSDL XML.
+- WSDL root QName/namespace is valid.
+- Service/port/binding matches the SOAP version.
+- `soap:address`/`soap12:address` uses HTTPS and the public hostname per policy.
+- Address path includes the right context path/proxy prefix.
+- No localhost, private IP, internal DNS, or container port leakage.
+- Every `wsdl:import` and XSD import/include/redefine resolves.
+- Relative locations resolve according to the proper document base URI.
+- Nested dependencies are fetched recursively and compile.
+- `Content-Type`/root QName/schema namespaces are valid, not just HTTP 200.
+- Catalog/offline builds do not mask public publication errors.
+- Trusted forwarded headers are properly overwritten/stripped by the proxy.
+- WSDL is protected against host injection via untrusted `Host`/`X-Forwarded` headers.
+- DNS/TLS/SAN/chain/mTLS are verified per policy.
+- SOAP smoke test calls the address extracted from the WSDL via the public route.
+- SOAP version, Action, security policy, and response QName are valid.
+- Endpoint tests use a safe/read-only operation or isolated data.
+- URL/schema checker has an allowlist, redirect/size/time limits, and SSRF protection.
+- Deployment logs include contract version, deployment ID, and failed dependency URI.
+- Rollback/mitigation exists if contract publication or address is wrong.
 
-## 24. Bài thực hành: xác minh Orders SOAP sau deployment
+## 24. Hands-On Exercise: Verifying Orders SOAP After Deployment
 
-Bối cảnh: Spring-WS publish Orders WSDL dưới path /contracts/orders.wsdl; gateway public có prefix /integration; SOAP endpoint nằm dưới /soap/orders. WSDL import orders.xsd, schema này import common.xsd. Production dùng HTTPS, mTLS cho SOAP POST và không cho consumer truy cập private service DNS.
+Context: Spring-WS publishes the Orders WSDL under `/contracts/orders.wsdl`; the public gateway has prefix `/integration`; the SOAP endpoint sits under `/soap/orders`. The WSDL imports `orders.xsd`, which imports `common.xsd`. Production uses HTTPS, mTLS for SOAP POST, and blocks consumers from accessing private service DNS.
 
-### Nhiệm vụ
+### Tasks
 
-1. Xác định WSDL retrieval URL public.
-2. Xác định SOAP 1.1 và/hoặc SOAP 1.2 ports.
-3. Parse soap:address từ đúng port/binding.
-4. Xác minh address scheme, host, port và prefix /integration.
-5. Tạo test fixture cho WSDL có address localhost và bảo đảm checker reject.
-6. Tạo fixture có internal service hostname và private IP, checker reject.
-7. Tải orders.xsd theo relative import từ WSDL.
-8. Resolve common.xsd theo base URI của orders.xsd.
-9. Test một dependency nested bị 404.
-10. Test HTTP 200 trả HTML thay schema.
-11. Test import namespace mismatch.
-12. Compile schema dependency closure.
-13. Kiểm proxy strip/overwrite X-Forwarded headers.
-14. Test untrusted forwarded host không thay address public.
-15. Kiểm DNS/TLS certificate SAN/chain ở staging.
-16. GET WSDL và toàn bộ imports qua public gateway.
-17. Lấy SOAP endpoint từ WSDL, gửi read-only GetOrder synthetic request.
-18. Xác minh mTLS/WS-Security theo policy.
-19. Ghi contract release checksum và deployment ID.
-20. Thêm smoke checks vào release pipeline và xác định rollback criteria.
+1. Identify the public WSDL retrieval URL.
+2. Identify the SOAP 1.1 and/or SOAP 1.2 ports.
+3. Parse `soap:address` from the matching port/binding.
+4. Verify address scheme, host, port, and `/integration` prefix.
+5. Create a test fixture for a WSDL with a `localhost` address and verify the checker rejects it.
+6. Create fixtures with an internal service hostname and private IP, and verify the checker rejects them.
+7. Fetch `orders.xsd` via its relative import from the WSDL.
+8. Resolve `common.xsd` against the base URI of `orders.xsd`.
+9. Test a nested dependency returning 404.
+10. Test HTTP 200 returning HTML instead of a schema.
+11. Test an import namespace mismatch.
+12. Compile the schema dependency closure.
+13. Verify the proxy strips/overwrites `X-Forwarded` headers.
+14. Test that an untrusted forwarded host does not change the public address.
+15. Verify DNS/TLS certificate SAN/chain in staging.
+16. GET the WSDL and all imports through the public gateway.
+17. Extract the SOAP endpoint from the WSDL and send a synthetic read-only `GetOrder` request.
+18. Verify mTLS/WS-Security per policy.
+19. Record the contract release checksum and deployment ID.
+20. Add smoke checks to the release pipeline and define rollback criteria.
 
-**Tiêu chí đạt:** Consumer bên ngoài tải được contract; mọi schema dependency resolve/compile; service address là public URL đúng environment; một SOAP request an toàn đi qua public route và nhận response đúng contract.
+**Passing Criteria:** External consumers can download the contract; all schema dependencies resolve/compile; the service address is the right public URL for the environment; a safe SOAP request traverses the public route and receives a contract-compliant response.
 
-### 24.1. Tình huống tự kiểm
+### 24.1. Self-Check Scenarios
 
-**A:** WSDL GET trả 200 nhưng soap:address là http://orders-service:8080/soap/orders. Tại sao chưa thể gọi deployment thành công? Những config/proxy facts nào cần xác minh?
+**A:** GET WSDL returns 200, but `soap:address` is `http://orders-service:8080/soap/orders`. Why can't the deployment be called successfully yet? Which config/proxy facts must be verified?
 
-**B:** Root WSDL tải được, nhưng orders.xsd import common.xsd bằng relative URI. Vì sao phải resolve từ URL của orders.xsd thay vì root WSDL?
+**B:** The root WSDL downloads, but `orders.xsd` imports `common.xsd` via a relative URI. Why must it be resolved from the URL of `orders.xsd` rather than the root WSDL?
 
-**C:** WSDL GET qua browser hoạt động nhưng JAXB code generator lỗi khi tải import. Những khác biệt nào về redirect, authentication, relative URI, content type và parser cần kiểm?
+**C:** GET WSDL works in a browser, but the JAXB code generator fails when downloading imports. What differences in redirects, authentication, relative URIs, content type, and parsers should be checked?
 
-**D:** Local service endpoint trả SOAP 200 nhưng public gateway trả 404. Hãy lần theo DNS/TLS/ingress prefix/servlet mapping và xác định smoke test nào phát hiện lỗi.
+**D:** The local service endpoint returns SOAP 200, but the public gateway returns 404. Trace DNS/TLS/ingress prefix/servlet mapping and identify which smoke test catches the fault.
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-- **WSDL retrieval URL khác SOAP endpoint URL.** Consumer GET contract nhưng POST tới address trong port.
-- **WSDL có thể chứa nhiều services/ports/bindings.** Chọn đúng SOAP version và address.
-- **soap:address phải là địa chỉ consumer truy cập được**, không phải container hostname/localhost.
-- **Reverse proxy và TLS termination** có thể làm sai scheme, host, port hoặc context prefix nếu external URL generation không đúng.
-- **WSDL/XSD dependency closure phải được resolve đệ quy.** HTTP 200 từng file chưa chứng minh schema graph compile được.
-- **Relative imports resolve dựa base URI của document chứa reference.**
-- **XML Catalog/offline builds hỗ trợ reproducibility nhưng không thay public publication smoke tests.**
-- **WSDL/URL checker cần bảo vệ SSRF, redirects, XML parser và resource limits.**
-- **Kiểm bằng SOAP POST tới address trích từ WSDL qua public route** mới chứng minh đường consumer thực sự hoạt động.
-- **Tách DNS/TLS/HTTP/XML/WSDL/XSD/SOAP/security diagnostics** để tìm đúng tầng lỗi.
+- **The WSDL retrieval URL differs from the SOAP endpoint URL.** Consumers GET the contract but POST to the address in the port.
+- **A WSDL can contain multiple services/ports/bindings.** Choose the right SOAP version and address.
+- **`soap:address` must be an address reachable by consumers**, not a container hostname/localhost.
+- **Reverse proxies and TLS termination** can corrupt scheme, host, port, or context prefix if external URL generation is misconfigured.
+- **The WSDL/XSD dependency closure must be resolved recursively.** HTTP 200 on individual files does not prove the schema graph compiles.
+- **Relative imports resolve against the base URI of the document containing the reference.**
+- **XML Catalog/offline builds aid reproducibility but do not replace public publication smoke tests.**
+- **WSDL/URL checkers must protect against SSRF, redirects, XML parser attacks, and resource exhaustion.**
+- **Testing with a SOAP POST to the address extracted from the WSDL over the public route** is what proves the real consumer path works.
+- **Separate DNS/TLS/HTTP/XML/WSDL/XSD/SOAP/security diagnostics** to pinpoint the failing layer.
 
-**Câu hỏi tự kiểm tra:** Sau deployment, WSDL public tải được nhưng khai báo SOAP address là hostname nội bộ và XSD import thứ hai bị 404. Hãy giải thích khác biệt WSDL URL và SOAP endpoint, resolve chuỗi relative imports, phân tích tác động reverse proxy/forwarded headers, đề xuất dependency-closure checker an toàn và mô tả smoke test cuối cùng phải gọi endpoint nào, bằng binding/security profile nào.
+**Self-Check Question:** After deployment, the public WSDL downloads, but declares an internal hostname as the SOAP address and the second XSD import returns 404. Explain the difference between the WSDL URL and the SOAP endpoint, resolve the chain of relative imports, analyze the impact of reverse proxy/forwarded headers, propose a safe dependency-closure checker, and describe which endpoint, binding, and security profile the final smoke test must use.
 
-## 26. Tài liệu tham khảo để đối chiếu
+## 26. Reference Materials
 
-- Spring Web Services Reference: WSDL publication, DefaultWsdl11Definition, MessageDispatcherServlet và endpoint configuration.
-- WSDL 1.1 specification: definitions, types, import, service, port, binding và SOAP address.
-- W3C XML Schema: import/include/redefine, targetNamespace và schema composition.
-- RFC 3986: URI reference resolution và base URI.
-- RFC 7239 và HTTP forwarding header guidance: proxy metadata và trust boundaries.
-- OASIS XML Catalogs: URI resolution và offline schema mapping.
-- W3C SOAP 1.1/1.2 specifications: bindings, envelope và fault handling.
-- Spring Boot/Spring Framework deployment documentation: context path, servlet mapping, forwarded headers và proxy configuration.
-- Organization gateway/ingress standards: public hostnames, TLS, mTLS, route prefixes và partner access.
+- Spring Web Services Reference: WSDL publication, `DefaultWsdl11Definition`, `MessageDispatcherServlet`, and endpoint configuration.
+- WSDL 1.1 specification: definitions, types, import, service, port, binding, and SOAP address.
+- W3C XML Schema: import/include/redefine, `targetNamespace`, and schema composition.
+- RFC 3986: URI reference resolution and base URI.
+- RFC 7239 and HTTP forwarding header guidance: proxy metadata and trust boundaries.
+- OASIS XML Catalogs: URI resolution and offline schema mapping.
+- W3C SOAP 1.1/1.2 specifications: bindings, envelope, and fault handling.
+- Spring Boot/Spring Framework deployment documentation: context path, servlet mapping, forwarded headers, and proxy configuration.
+- Organization gateway/ingress standards: public hostnames, TLS, mTLS, route prefixes, and partner access.
 
-Default WSDL publication behavior, forwarded-header support và property names có thể khác theo Spring-WS/Spring Boot/container versions. Pin dependencies và xác minh URL/dependency closure trên deployment stack thật; không suy public behavior chỉ từ embedded localhost test.
-
+Default WSDL publication behavior, forwarded-header support, and property names may vary across Spring-WS/Spring Boot/container versions. Pin dependencies and verify URLs/dependency closure on the real deployment stack; do not infer public behavior solely from embedded localhost tests.

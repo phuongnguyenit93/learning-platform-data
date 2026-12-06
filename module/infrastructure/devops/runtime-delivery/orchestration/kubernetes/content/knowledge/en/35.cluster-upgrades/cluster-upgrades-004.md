@@ -1,39 +1,39 @@
-# Kiểm tra feature gate, thay đổi mặc định và tương thích webhook
+# Checking Feature Gates, Default Changes, and Webhook Compatibility
 
-## 1. Vì sao một bản nâng cấp “thành công” vẫn có thể làm hỏng workload?
+## 1. Why Can a "Successful" Upgrade Still Break Workloads?
 
-Nâng cấp Kubernetes không chỉ đổi phiên bản **kube-apiserver**, **kube-controller-manager**, **kube-scheduler**, **kubelet** và các thành phần liên quan. Hành vi quan sát được có thể thay đổi vì **feature gate** chuyển giai đoạn, **giá trị mặc định** được điều chỉnh, API cũ bị ngừng phục vụ, hoặc **admission webhook** không còn tương thích với request mà API server mới gửi đến.
+Upgrading Kubernetes does more than change the version of **kube-apiserver**, **kube-controller-manager**, **kube-scheduler**, **kubelet**, and related components. Observable behavior can change because **feature gates** advance stages, **default values** shift, old APIs stop being served, or **admission webhooks** become incompatible with requests sent by the new API server.
 
-Ví dụ: cluster đã nâng cấp control plane và node đều trở lại `Ready`, nhưng các lệnh tạo Deployment bắt đầu trả `InternalError: failed calling webhook`. Root cause có thể là webhook dùng phiên bản `AdmissionReview` không được hỗ trợ, chứng chỉ TLS không khớp Service DNS, endpoint webhook chưa Ready, hoặc webhook xử lý sai một phiên bản tài nguyên vừa được chuyển đổi. Trong tình huống đó, trạng thái `Ready` của node và thành công của lệnh nâng cấp chưa chứng minh ứng dụng còn triển khai được.
+For example: a cluster finishes upgrading its control plane and all nodes return to `Ready`, yet commands creating Deployments start returning `InternalError: failed calling webhook`. The root cause may be a webhook using an unsupported `AdmissionReview` version, a TLS certificate mismatching the Service DNS name, unready webhook endpoints, or the webhook mishandling a newly converted resource version. In that situation, node `Ready` status and a successful upgrade command do not prove applications can still be deployed.
 
-Bài học này tập trung vào **đánh giá tương thích trước và sau nâng cấp**, đặt trong quy trình vận hành Kubernetes theo nguyên tắc trạng thái mong muốn. Sau bài, người học có thể:
+This lesson focuses on **pre- and post-upgrade compatibility evaluation**, framed within Kubernetes operations under desired-state principles. After this lesson, learners will be able to:
 
-- Phân biệt giai đoạn Alpha/Beta/GA, **mặc định bật/tắt**, và việc feature gate còn cho phép cấu hình hay đã bị loại bỏ.
-- Lập bảng so sánh **hành vi mặc định thực tế** của phiên bản nguồn và phiên bản đích, thay vì chỉ nhìn manifest không đổi.
-- Kiểm tra admission webhook từ đăng ký API, điều kiện match, giao thức AdmissionReview, TLS/Service/CA đến timeout, fail-open/fail-closed và độ sẵn sàng.
-- Chạy kiểm thử `--dry-run=server`, canary và kiểm thử ghi tài nguyên có kiểm soát; biết tìm nguyên nhân khi lỗi chỉ xuất hiện sau nâng cấp.
-- Chuẩn bị khả năng phục hồi phù hợp vì **hạ phiên bản cluster không phải lúc nào cũng được hỗ trợ**.
+- Distinguish Alpha/Beta/GA stages, **default on/off** state, and whether a feature gate remains configurable or has been removed.
+- Build a comparison table of **actual default behavior** between source and target versions, rather than assuming unchanged manifests behave identically.
+- Inspect admission webhooks end-to-end: API registration, match conditions, AdmissionReview protocol, TLS/Service/CA, timeouts, fail-open/fail-closed, and availability.
+- Run `--dry-run=server`, canary tests, and controlled resource-write checks; diagnose failures that surface only after upgrading.
+- Prepare appropriate recovery plans, because **downgrading a cluster is not always supported**.
 
-**Phạm vi:** ví dụ chủ yếu là cluster tự quản lý trên Linux/kubeadm và các đối tượng admissionregistration. Với managed Kubernetes, một số cờ và cấu hình control plane không được khách hàng chỉnh trực tiếp; dùng thông tin phiên bản, chính sách và công cụ do nhà cung cấp hỗ trợ.
+**Scope:** examples mainly cover self-managed Linux/kubeadm clusters and admissionregistration objects. For managed Kubernetes, certain control-plane flags and configs cannot be edited directly by customers; use the version information, policies, and tools supported by your provider.
 
-## 2. Ba nguồn thay đổi cần kiểm tra độc lập
+## 2. Three Independent Sources of Change to Check
 
-| Nhóm thay đổi | Điều có thể diễn ra | Nguy cơ |
+| Change Category | What Can Happen | Risk |
 | --- | --- | --- |
-| **Feature gate** | Chuyển Alpha → Beta → GA, đổi mặc định, ngừng cho phép tắt/bật hoặc loại bỏ gate. | Component triển khai behavior mới dù manifest workload không đổi; hai thành phần không có cùng mức hỗ trợ. |
-| **Thay đổi mặc định** | Default của field trong API, admission/plugin, kubelet, scheduler, network/storage hoặc controller đổi. | Tài nguyên khai báo thiếu field sẽ mang hành vi mới khi tạo/cập nhật; cấu hình runtime khác với suy đoán từ YAML nguồn. |
-| **Tương thích API và webhook** | API version không còn served, schema/validation thay đổi, webhook không bắt đúng resource/version hoặc không xử lý AdmissionReview đúng. | `apply` thất bại, request bị từ chối hoặc webhook làm tắc luồng ghi API. |
+| **Feature gates** | Transition Alpha → Beta → GA, flip defaults, lock on/off, or remove the gate. | Components adopt new behavior even with unchanged workload manifests; two components may lack matching support. |
+| **Default changes** | Defaults for API fields, admission/plugins, kubelet, scheduler, network/storage, or controllers change. | Resources omitting a field get new behavior when created/updated; runtime config differs from assumptions based on source YAML. |
+| **API and webhook compatibility** | API versions stop being served, schema/validation changes, webhooks fail to match resources/versions or mishandle AdmissionReview. | `apply` fails, requests are rejected, or webhooks stall API write paths. |
 
-Các thay đổi có quan hệ với nhau. Một feature đi vào GA có thể kéo theo default mới; một webhook dùng `matchPolicy: Equivalent` có thể nhận đối tượng ở phiên bản tương đương đã được API server chuyển đổi; webhook dùng `failurePolicy: Fail` có thể làm nhiều request thất bại khi Service của webhook chưa sẵn sàng sau nâng cấp.
+These changes interact. A feature reaching GA can bring new defaults; a webhook using `matchPolicy: Equivalent` may receive an object converted by the API server into an equivalent version; a webhook using `failurePolicy: Fail` can cause widespread request failures if the webhook Service is unready after an upgrade.
 
-**Không mặc định rằng mọi feature gate ở giai đoạn Beta đều bật, mọi gate GA đều còn cấu hình được, hoặc một giá trị mặc định sẽ giữ nguyên qua các bản phát hành.** Cần kiểm tra tài liệu feature-gate, release notes, API deprecation guide và cấu hình cho **đúng phiên bản nguồn/đích**.
+**Never assume every Beta feature gate is enabled, every GA gate remains configurable, or a default value stays constant across releases.** Check the feature-gate docs, release notes, API deprecation guide, and configurations for the **exact source and target versions**.
 
-## 3. Lập hồ sơ phiên bản và trạng thái hiện tại
+## 3. Profiling Current Versions and State
 
-Trước khi thay đổi, ghi nhận phiên bản control plane, kubelet và các thành phần có ảnh hưởng đến workload.
+Before making changes, record the versions of the control plane, kubelets, and components affecting workloads.
 
 ~~~bash
-# Từ máy có kubectl và quyền đọc thích hợp
+# From a machine with kubectl and appropriate read permissions
 kubectl version
 kubectl get nodes -o wide
 kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name}{"  "}{.status.nodeInfo.kubeletVersion}{"  "}{.status.nodeInfo.containerRuntimeVersion}{"\n"}{end}'
@@ -42,138 +42,138 @@ kubectl api-versions
 kubectl api-resources -o wide
 ~~~
 
-`kubectl version` cho biết phiên bản client/server nếu server truy cập được. `kubectl get nodes` cho biết phiên bản kubelet theo từng node. `kubectl api-versions` và `kubectl api-resources` hiển thị **API đang được phục vụ**, không phải danh sách mọi feature gate đang bật.
+`kubectl version` shows client/server versions if the server is reachable. `kubectl get nodes` reports the kubelet version per node. `kubectl api-versions` and `kubectl api-resources` show **currently served APIs**, not a list of all enabled feature gates.
 
-Trong cluster kubeadm, sau khi có quyền vào từng control-plane node, có thể **đọc** cách component được khởi chạy:
+In a kubeadm cluster, with authorized access to each control-plane node, you can **read** how components are launched:
 
 ~~~bash
-# Ví dụ trên control-plane node có static Pod
+# Example on a control-plane node running static Pods
 sudo grep -n -- '--feature-gates' /etc/kubernetes/manifests/kube-apiserver.yaml
 sudo grep -n -- '--feature-gates' /etc/kubernetes/manifests/kube-controller-manager.yaml
 sudo grep -n -- '--feature-gates' /etc/kubernetes/manifests/kube-scheduler.yaml
 
-# Ví dụ trên worker node dùng systemd kubelet
+# Example on a worker node running systemd kubelet
 sudo systemctl cat kubelet
 sudo grep -n -A 15 'featureGates:' /var/lib/kubelet/config.yaml
 ~~~
 
-Nếu `grep` không có kết quả, **không có nghĩa gate đang tắt**: component có thể dùng **mặc định của phiên bản**, file cấu hình khác, tham số từ systemd hoặc cấu hình do nhà cung cấp quản lý. Cờ `--feature-gates` không có ở mọi thành phần/phiên bản. Đừng thêm hoặc sửa tùy tiện `--feature-gates` trong static Pod: kubelet có thể khởi động lại thành phần control plane ngay khi manifest đổi.
+If `grep` returns nothing, **that does not mean gates are off**: a component may use **version defaults**, a different config file, systemd arguments, or provider-managed configuration. The `--feature-gates` flag does not exist identically across all components/versions. Do not arbitrarily add or edit `--feature-gates` in static Pods: kubelet will immediately restart the control-plane component when the manifest changes.
 
-Để lập báo cáo nhất quán, lưu một bảng giống mẫu sau (các tên gate bên dưới là chỗ trống để điền từ tài liệu phiên bản đích, **không phải tên gate thực**):
+For consistent reporting, keep a table like the template below (the gate names below are placeholders to fill in from target-version documentation, **not real gate names**):
 
-| Thành phần | Feature/behavior cần kiểm tra | Nguồn hiện tại | Trạng thái bản đích | Hành động |
+| Component | Feature/Behavior to Check | Current Source | Target Version Status | Action |
 | --- | --- | --- | --- | --- |
-| API server | `<TEN_GATE_API>` | Config thực tế + mặc định theo version | Mặc định, giai đoạn và gate còn khả dụng? | Kiểm thử request/API liên quan. |
-| Controller manager | `<TEN_GATE_CONTROLLER>` | Flag/config + release notes | Controller reconciliation có đổi? | Canary trên tài nguyên đại diện. |
-| Scheduler | `<TEN_GATE_SCHEDULER>` | Scheduler profile và config | Filter/score/default behavior có đổi? | Kiểm tra Pod placement. |
-| Kubelet | `<TEN_GATE_KUBELET>` | KubeletConfiguration từng node | Tương thích với API server mới? | Kiểm thử một node trong đợt canary. |
-| Add-on/controller ngoài | Feature do CNI/CSI/ingress/operator dùng | Phiên bản add-on, manifest, CRD | Có hỗ trợ Kubernetes đích? | Xếp lịch nâng cấp add-on đúng thứ tự. |
+| API server | `<API_GATE_NAME>` | Actual config + version defaults | Default, stage, and whether gate remains configurable? | Test related requests/APIs. |
+| Controller manager | `<CONTROLLER_GATE_NAME>` | Flags/config + release notes | Does controller reconciliation change? | Canary on representative resources. |
+| Scheduler | `<SCHEDULER_GATE_NAME>` | Scheduler profile and config | Does filter/score/default behavior change? | Check Pod placement. |
+| Kubelet | `<KUBELET_GATE_NAME>` | Per-node KubeletConfiguration | Compatible with new API server? | Test one node in canary wave. |
+| External add-on/controller | Feature used by CNI/CSI/ingress/operator | Add-on version, manifests, CRDs | Supports target Kubernetes? | Schedule add-on upgrade in right order. |
 
-## 4. Hiểu vòng đời feature gate và rủi ro lệch phiên bản
+## 4. Understanding Feature Gate Lifecycle and Version Skew Risks
 
-Feature gate thường cho phép bật/tắt một tính năng trong giai đoạn phát triển. Trạng thái **Alpha**, **Beta** và **Stable/GA** phản ánh mức trưởng thành của tính năng; trạng thái default/on/off và thời điểm xóa gate vẫn cần xem trên **feature-gate reference** của đúng bản phát hành.
+Feature gates generally let you toggle a feature during development. **Alpha**, **Beta**, and **Stable/GA** indicate maturity; default on/off status and gate removal timing still require checking the **feature-gate reference** for the exact release.
 
-- **Alpha:** thường chưa bật mặc định; API/hành vi có thể thay đổi và không thích hợp làm nền tảng sản xuất khi chưa đánh giá.
-- **Beta:** độ ổn định cao hơn, nhưng hành vi/default vẫn có thể thay đổi; không kết luận gate nào cũng bật.
-- **GA/Stable:** chức năng đã ổn định theo chính sách phát hành, nhưng bản thân **tùy chọn gate** có thể bị cố định hoặc loại bỏ ở các bản sau.
-- **Gate bị loại bỏ:** đặt lại cờ cũ có thể khiến process **không khởi động** vì không nhận diện tên gate; phải bỏ cấu hình lỗi thời theo hướng dẫn của bản đích.
+- **Alpha:** usually off by default; APIs/behavior may change and are unsuitable for production without explicit evaluation.
+- **Beta:** higher stability, yet behavior/defaults can still change; do not assume every Beta gate is enabled.
+- **GA/Stable:** functionality is stable under release policy, yet the **gate option itself** may be locked or removed in later releases.
+- **Removed gate:** keeping an obsolete flag can prevent the process from **starting** due to an unrecognized gate name; remove outdated flags per target-version guidance.
 
-Trạng thái feature gate cần được xét **theo component**. Một tính năng có thể liên quan API server, kubelet và controller: bật ở một nơi nhưng không có hỗ trợ tương ứng ở nơi khác có thể tạo trạng thái không nhất quán hoặc không hiệu lực như mong đợi.
+Feature gate status must be evaluated **per component**. A feature may span the API server, kubelet, and controller: enabling it in one place without matching support elsewhere can create inconsistent state or fail to take effect as expected.
 
-**Ví dụ tư duy:** một cụm đang dùng tính năng scheduling có hỗ trợ trong API server và scheduler. Nâng scheduler lên bản có default mới, nhưng giữ config cũ không tương thích, có thể làm placement của Pod thay đổi. Việc phải làm là so tài liệu version skew, config schema và thử Pod đại diện, chứ không chỉ kiểm tra `kubectl get nodes`.
+**Thought example:** a cluster uses a scheduling feature supported by the API server and scheduler. Upgrading the scheduler to a release with a new default while keeping an incompatible old config can alter Pod placement. You must inspect version skew docs, config schemas, and test representative Pods, rather than relying only on `kubectl get nodes`.
 
-### 4.1. Kiểm tra tương thích version skew trước khi dựng kế hoạch
+### 4.1. Checking Version Skew Compatibility Before Planning
 
-Các thành phần Kubernetes không bắt buộc chạy cùng phiên bản trong suốt quá trình nâng cấp, nhưng **chỉ một số khoảng lệch phiên bản được hỗ trợ**. Từ tài liệu chính thức của phiên bản đích, cần kiểm tra:
+Kubernetes components do not have to run the exact same version during an upgrade, yet **only specific version differences are supported**. From the target version's official docs, verify:
 
-1. Đường nâng cấp minor-version hợp lệ và trình tự nâng control plane/kubelet/kubectl.
-2. Mức lệch phiên bản cho kube-apiserver, kube-controller-manager, kube-scheduler, kubelet và kube-proxy.
-3. Điều kiện khi sau một load balancer có nhiều API server ở **các phiên bản khác nhau** trong thời gian rolling upgrade.
-4. Tương thích của CNI, CSI, CoreDNS, ingress controller, operator, CRD, admission webhook và những thành phần do người dùng cài.
+1. Valid minor-version upgrade paths and upgrade order for control plane/kubelet/kubectl.
+2. Permitted skew for kube-apiserver, kube-controller-manager, kube-scheduler, kubelet, and kube-proxy.
+3. Constraints when multiple API servers behind a load balancer run **different versions** during a rolling upgrade.
+4. Compatibility of CNI, CSI, CoreDNS, ingress controllers, operators, CRDs, admission webhooks, and user-installed components.
 
-**Không suy ra phiên bản hỗ trợ từ dấu “+1 minor” chung chung**: chính sách version skew có chi tiết theo thành phần và topology HA. Cũng không nâng từng thành phần ngược thứ tự chỉ vì container image phiên bản mới tồn tại.
+**Do not extrapolate support from a generic "+1 minor" rule of thumb**: version skew policy has per-component details and HA topology rules. Nor should you upgrade components out of order simply because newer container images exist.
 
-## 5. Thay đổi mặc định: xem hành vi sau admission, không chỉ YAML nguồn
+## 5. Default Changes: Inspect Post-Admission Behavior, Not Just Source YAML
 
-Một manifest được lưu trong Git có thể bỏ trống nhiều field và dựa vào server-side defaulting, mutating admission hoặc default của controller/node. Khi nâng cấp, những field bỏ trống có thể nhận giá trị hoặc được xử lý khác, nhất là **đối tượng tạo mới hoặc được cập nhật**.
+A manifest stored in Git may omit many fields and rely on server-side defaulting, mutating admission, or controller/node defaults. Upon upgrade, omitted fields may receive different values or handling, especially for **newly created or updated objects**.
 
-Ví dụ về các nhóm cần rà soát:
+Examples of areas to audit:
 
-| Nhóm | Câu hỏi cần kiểm tra | Bằng chứng |
+| Area | Questions to Check | Evidence |
 | --- | --- | --- |
-| API object defaulting | Field không khai báo nay mặc định thành gì? Có bị validate chặt hơn? | Release notes, API schema, dry-run server và manifest sau khi tạo. |
-| Scheduler | Profile/plugin scoring, topology spread, taint/toleration, resource requests có thay đổi cách áp dụng? | Scheduler config thực tế; Pod placement ở canary. |
-| Kubelet/runtime | KubeletConfiguration, eviction thresholds, cgroup driver, resource management có thay đổi default? | Config từ node mẫu và log kubelet/runtime. |
-| Admission / Pod security | Admission controller và policy nào đang bật? Rule hoặc policy được nâng cấp có chặn workload cũ không? | Admission configs, audit events, dry-run; kiểm tra resource cụ thể. |
-| Networking / storage | CNI, CSI, StorageClass và plugin liên quan có default mới? | Version tương thích của add-on, tạo Pod/PVC thử nghiệm. |
-| API deprecation | GVK đang được sử dụng còn served không? | API discovery, audit/metric deprecated APIs, manifest/Helm/Operator templates. |
+| API object defaulting | What do omitted fields default to now? Has validation tightened? | Release notes, API schema, server dry-run, and post-create manifest. |
+| Scheduler | Have scoring profiles/plugins, topology spread, taint/toleration, or resource requests changed behavior? | Actual scheduler config; Pod placement in canary. |
+| Kubelet/runtime | Have KubeletConfiguration, eviction thresholds, cgroup driver, or resource management defaults changed? | Config from sample node and kubelet/runtime logs. |
+| Admission / Pod security | Which admission controllers and policies are enabled? Do upgraded rules/policies block legacy workloads? | Admission configs, audit events, dry-run; check specific resources. |
+| Networking / storage | Do CNI, CSI, StorageClass, and related plugins have new defaults? | Compatible add-on version, test Pod/PVC creation. |
+| API deprecation | Are active GVKs still served? | API discovery, deprecated API audit/metrics, manifest/Helm/Operator templates. |
 
-Chú ý sự khác nhau giữa **field không có trong manifest gửi đến API**, **field đã được default khi lưu trong etcd**, và **giá trị runtime cuối cùng mà controller/node sử dụng**. Kiểm tra cả `kubectl get -o yaml` sau khi tạo đối tượng thử nghiệm và hành vi thực tế của controller.
+Notice the distinction between **fields absent from the manifest sent to the API**, **fields defaulted when persisted in etcd**, and the **final runtime values used by controllers/nodes**. Inspect both `kubectl get -o yaml` after creating a test object and the actual behavior of controllers.
 
-### 5.1. Kiểm tra API version và hành vi ghi tài nguyên
+### 5.1. Checking API Versions and Resource Write Behavior
 
 ~~~bash
-# API resources thực sự được serve
+# API resources actually served
 kubectl api-versions
 kubectl api-resources --api-group=apps -o wide
 kubectl explain deployment.spec.strategy
 
-# Kiểm tra manifests có vượt được API validation/admission không
+# Check whether manifests pass API validation/admission
 kubectl -n upgrade-check apply --dry-run=server -f manifests/smoke-deployment.yaml
 
-# Kiểm tra một đối tượng đã được lưu sau tạo/cập nhật thực tế
+# Inspect a persisted object after actual creation/update
 kubectl -n upgrade-check get deployment smoke-deployment -o yaml
 ~~~
 
-Hai lệnh trong namespace `upgrade-check` chỉ có ý nghĩa nếu **namespace và manifest thử nghiệm đã tồn tại**. `--dry-run=server` không lưu tài nguyên, nhưng request đi qua các bước xác thực, authorization, defaulting, admission tương ứng; webhook phải xử lý dry-run đúng cách. Lệnh `get` cuối chỉ dùng sau khi đối tượng thử nghiệm được tạo thực sự trong môi trường được phép.
+The two commands in namespace `upgrade-check` only apply if the **test namespace and manifest already exist**. `--dry-run=server` does not persist the resource, yet the request passes through authentication, authorization, defaulting, and admission; webhooks must handle dry-run properly. The final `get` command is used only after the test object has actually been created in an authorized environment.
 
-Một số cluster phát ra metric như **`apiserver_requested_deprecated_apis`** để phát hiện API cũ đã được gọi. Kiểm tra khả năng có metric, quyền truy cập và retention của hệ quan sát hiện tại; **không coi việc metric vắng mặt là bằng chứng không còn client dùng API cũ**. Kết hợp audit log, API discovery và quét template sinh manifest từ Helm/Kustomize/Operator.
+Some clusters emit metrics such as **`apiserver_requested_deprecated_apis`** to detect calls to old APIs. Verify metric availability, access permissions, and observability retention; **never treat an absent metric as proof that no client calls old APIs**. Combine audit logs, API discovery, and template scanning across Helm/Kustomize/Operators.
 
-### 5.2. Đặt mặc định có ý thức vào cấu hình
+### 5.2. Making Important Defaults Explicit in Configuration
 
-Khi behavior quan trọng với SLO, nên cân nhắc **khai báo tường minh** các field mà API hỗ trợ: ví dụ `Deployment.spec.strategy`, `readinessProbe`, `resources.requests`, `terminationGracePeriodSeconds`, `PodDisruptionBudget`, `StorageClass` hoặc các selector. Việc tường minh giúp review thay đổi dễ hơn nhưng **không chống được mọi thay đổi hành vi thực thi**; vẫn phải thử trên Kubernetes và add-on phiên bản đích.
+When behavior matters to SLOs, consider **explicitly declaring** supported API fields: for example `Deployment.spec.strategy`, `readinessProbe`, `resources.requests`, `terminationGracePeriodSeconds`, `PodDisruptionBudget`, `StorageClass`, or selectors. Being explicit eases change review, yet **does not prevent all runtime behavior changes**; you still must test on the target Kubernetes and add-on versions.
 
-## 6. Admission webhook là điểm nhạy cảm khi nâng cấp
+## 6. Admission Webhooks Are a Sensitive Point During Upgrades
 
-Admission webhooks là HTTP(S) endpoint được API server gọi để quyết định hoặc biến đổi request tương ứng. Hai loại chính:
+Admission webhooks are HTTP(S) endpoints called by the API server to validate or mutate matching requests. The two main kinds:
 
-- **MutatingAdmissionWebhook** có thể chỉnh sửa đối tượng được gửi, thường trước các bước validation tiếp theo.
-- **ValidatingAdmissionWebhook** có thể cho phép hoặc từ chối dựa trên policy, không sửa object theo nghĩa của mutating webhook.
+- **MutatingAdmissionWebhook** can modify the submitted object, typically before subsequent validation steps.
+- **ValidatingAdmissionWebhook** can allow or deny based on policy without mutating the object in the mutating-webhook sense.
 
-Admission xảy ra đối với các thao tác thích hợp như `CREATE`, `UPDATE`, `DELETE`, `CONNECT` khi matching rules phù hợp; **không phải `GET`/`LIST`/`WATCH` đều đi qua webhook admission**. Vì vậy `kubectl get` thành công không chứng minh `kubectl apply` sẽ thành công.
+Admission runs for matching operations such as `CREATE`, `UPDATE`, `DELETE`, and `CONNECT` when rules match; **`GET`/`LIST`/`WATCH` do not go through admission webhooks**. Hence `kubectl get` succeeding does not prove `kubectl apply` will succeed.
 
-Một webhook có thể lỗi theo các nhóm sau:
+A webhook can fail in the following categories:
 
-| Lớp | Lỗi thường gặp | Triệu chứng |
+| Category | Common Failure | Symptom |
 | --- | --- | --- |
-| **API đăng ký webhook** | Dùng phiên bản tài nguyên admissionregistration đã bị ngừng serve; thiếu field bắt buộc. | `kubectl apply` của WebhookConfiguration thất bại, validation lỗi. |
-| **AdmissionReview** | Server không hỗ trợ phiên bản mà API server chọn; response sai `uid` hoặc cấu trúc. | Webhook call lỗi hoặc API server từ chối response. |
-| **Matching / conversion** | Rule không match resource, subresource, operation hoặc version; webhook giả định một GVK duy nhất. | Policy không áp dụng hoặc handler lỗi khi request có GVK khác. |
-| **TLS / Service** | CA không đúng, SAN không khớp, service không có ready endpoint, sai port/path. | `x509`, connection refused, no endpoints, timeout. |
-| **Availability / latency** | Webhook crash, quá tải, dependency treo, request timeout. | Create/update chậm hoặc thất bại theo `failurePolicy`. |
-| **Logic nghiệp vụ** | Handler không xử lý nil/optional field, default mới, unknown field, dry-run, PATCH-like update hoặc delete. | Từ chối nhầm workload, webhook 5xx, policy thay đổi ngoài ý muốn. |
+| **Webhook registration API** | Using an admissionregistration resource version no longer served; missing required fields. | `kubectl apply` of WebhookConfiguration fails, validation errors. |
+| **AdmissionReview** | Server does not support the version chosen by API server; response has wrong `uid` or structure. | Webhook call fails or API server rejects response. |
+| **Matching / conversion** | Rules miss resource, subresource, operation, or version; webhook assumes a single GVK. | Policy is skipped or handler errors when request carries another GVK. |
+| **TLS / Service** | Incorrect CA, mismatched SAN, service lacks ready endpoints, wrong port/path. | `x509`, connection refused, no endpoints, timeout. |
+| **Availability / latency** | Webhook crashes, is overloaded, dependency hangs, request times out. | Create/update slows down or fails according to `failurePolicy`. |
+| **Business logic** | Handler mishandles nil/optional fields, new defaults, unknown fields, dry-run, PATCH-like updates, or deletes. | Legitimate workloads wrongly rejected, webhook 5xx, unintended policy behavior. |
 
-### 6.1. Các trường quan trọng của WebhookConfiguration
+### 6.1. Key WebhookConfiguration Fields
 
-| Trường | Ý nghĩa | Kiểm tra khi nâng cấp |
+| Field | Meaning | Pre-Upgrade Check |
 | --- | --- | --- |
-| `apiVersion` của WebhookConfiguration | API được dùng để đăng ký đối tượng. | Bản đích còn serve phiên bản này không? Dùng bản stable được hỗ trợ. |
-| `admissionReviewVersions` | Các version `AdmissionReview` mà webhook server hiểu. | Có ít nhất một phiên bản chung với API server bản đích và handler hỗ trợ đúng version thực tế. |
-| `rules` | Operations, groups, versions, resources, scope. | Có bắt đúng GVR/subresource, kể cả version trong thời gian chuyển đổi không? |
-| `matchPolicy` | `Exact` hay `Equivalent` khi match version tương đương. | Kiểm thử object sau conversion; không mặc định mọi version của CRD đều tương đương có thể chuyển đổi. |
-| `namespaceSelector` / `objectSelector` | Lọc phạm vi webhook. | Có vô tình chặn system namespace hoặc bỏ sót object không có label? |
-| `clientConfig.service` / `url` | Nơi API server gọi webhook. | Mạng từ API server tới webhook, DNS, Service port/path và TLS. |
-| `clientConfig.caBundle` | CA để xác minh server TLS khi sử dụng. | CA còn hạn/đúng chuỗi trust, certificate SAN tương thích tên endpoint. |
-| `timeoutSeconds` | Thời gian chờ webhook cho mỗi call. | Đặt ngắn, dựa vào số đo latency, tránh làm chậm toàn bộ admission. |
-| `failurePolicy` | `Fail` chặn request khi call lỗi/timeout; `Ignore` bỏ qua lỗi gọi webhook. | Chọn theo rủi ro bảo mật và yêu cầu khả dụng; thử mất endpoint. |
-| `sideEffects` | Khai báo tác động ngoài của webhook, quyết định khả năng tham gia dry-run. | Thiết kế không gây side effect hoặc tuân thủ `NoneOnDryRun`. |
-| `reinvocationPolicy` (mutating) | Có thể cho phép gọi lại webhook mutating khi các webhook khác sửa object. | Handler phải idempotent, thử thứ tự/reinvocation. |
+| WebhookConfiguration `apiVersion` | API used to register the object. | Does the target still serve this version? Use the supported stable version. |
+| `admissionReviewVersions` | `AdmissionReview` versions understood by the webhook server. | Is there at least one version shared with target API server and actually supported by the handler? |
+| `rules` | Operations, groups, versions, resources, scope. | Does it match the right GVR/subresource, including versions during transition? |
+| `matchPolicy` | `Exact` vs `Equivalent` when matching equivalent versions. | Test converted objects; do not assume all CRD versions are trivially equivalent/convertible. |
+| `namespaceSelector` / `objectSelector` | Filter webhook scope. | Could it accidentally block system namespaces or miss unlabeled objects? |
+| `clientConfig.service` / `url` | Where the API server calls the webhook. | Network path from API server to webhook, DNS, Service port/path, and TLS. |
+| `clientConfig.caBundle` | CA used to verify server TLS when applicable. | CA unexpired/valid trust chain, cert SAN matches endpoint name. |
+| `timeoutSeconds` | Wait timeout per webhook call. | Keep short based on measured latency to avoid slowing down all admission. |
+| `failurePolicy` | `Fail` blocks request on call error/timeout; `Ignore` skips webhook call error. | Choose per security risk and availability requirement; test missing endpoint. |
+| `sideEffects` | Declares external side effects, governing dry-run participation. | Design side-effect-free or adhere to `NoneOnDryRun`. |
+| `reinvocationPolicy` (mutating) | Allows re-invoking mutating webhook when other webhooks modify the object. | Handler must be idempotent; test ordering/reinvocation. |
 
-Với `failurePolicy: Ignore`, API server **có thể bỏ qua lỗi gọi webhook**, nhưng không bỏ qua một **quyết định từ chối hợp lệ** mà webhook đã trả về. Với `failurePolicy: Fail`, một webhook quan trọng bị hỏng có thể ngăn mọi request matching trong thời gian lỗi. Đây là lựa chọn đánh đổi cần được ghi nhận theo policy của tổ chức, **không tự động đổi tất cả sang `Ignore` để nâng cấp cho nhanh**.
+With `failurePolicy: Ignore`, the API server **can bypass a webhook call failure**, yet does not bypass an **explicit denial** returned by the webhook. With `failurePolicy: Fail`, a broken critical webhook can block all matching requests for the duration of the outage. This is an explicit trade-off to document under organizational policy; **never blindly flip everything to `Ignore` just to speed up an upgrade**.
 
-### 6.2. Manifest minh họa đăng ký validating webhook
+### 6.2. Illustrative Validating Webhook Registration Manifest
 
-Ví dụ sau là **mẫu để đọc và thảo luận**, không thể áp dụng ngay nếu chưa có Service, TLS certificate, CA bundle và chương trình xử lý `AdmissionReview` tương ứng:
+The example below is a **sample for reading and discussion**, and cannot be applied directly without the corresponding Service, TLS certificate, CA bundle, and `AdmissionReview` handler:
 
 ~~~yaml
 apiVersion: admissionregistration.k8s.io/v1
@@ -205,9 +205,9 @@ webhooks:
       caBundle: "REPLACE_WITH_BASE64_ENCODED_CA_CERT"
 ~~~
 
-Cấu hình trên cố ý chỉ áp dụng cho Deployment trong namespace gắn label `policy.example.internal/enforce=true`. Mục tiêu là giới hạn vùng ảnh hưởng để thử nghiệm; cần xác định ai được phép sửa namespace labels vì đây là đầu vào của điều kiện áp chính sách.
+The config above intentionally targets only Deployments in namespaces labeled `policy.example.internal/enforce=true`. The goal is to bound blast radius for testing; verify who is authorized to edit namespace labels, since labels control policy enforcement.
 
-Webhook server phải trả response `AdmissionReview` đúng version, với `response.uid` **trùng `request.uid` của call đang xử lý**. Ví dụ hình thức response cho một request đã được cho phép:
+The webhook server must return an `AdmissionReview` response of the matching version, with `response.uid` **equal to the incoming call's `request.uid`**. Illustrative response shape for an allowed request:
 
 ~~~json
 {
@@ -220,21 +220,21 @@ Webhook server phải trả response `AdmissionReview` đúng version, với `re
 }
 ~~~
 
-Đây chỉ là cấu trúc minh họa; server thật phải đọc request, kiểm tra policy, xử lý lỗi và bảo đảm `Content-Type`, HTTP status, TLS và response chính xác. Với mutating webhook còn phải kiểm tra định dạng JSONPatch, `patchType`, idempotency và các trường liên quan theo API version.
+This illustrates structure only; a real server must parse the request, evaluate policy, handle errors, and ensure proper `Content-Type`, HTTP status, TLS, and response formatting. Mutating webhooks must also verify JSONPatch format, `patchType`, idempotency, and API-version-specific fields.
 
-### 6.3. Những tình huống rất dễ bỏ sót
+### 6.3. Easily Overlooked Scenarios
 
-1. **Version chuyển đổi:** webhook đăng ký `matchPolicy: Equivalent` có thể được gọi khi client dùng một API version tương đương; đối tượng gửi đến webhook có thể được API server chuyển về version khớp rules. Code webhook không được giả định field layout hoặc GVK từ request gốc là bất biến. Quan sát `request.kind`, `request.resource`, `request.requestKind` và `request.requestResource` khi có.
-2. **CRD conversion webhook:** đây là cơ chế **chuyển đổi phiên bản CRD**, khác **admission webhook**; nhưng cũng phụ thuộc HTTPS Service, CA và version contract. Nếu CRD có nhiều served/storage versions, cần kiểm tra conversion và storage migration theo hướng dẫn riêng.
-3. **Dry-run:** API server chỉ hỗ trợ dry-run cho webhook được khai báo side effects phù hợp; `sideEffects: None` hoặc `NoneOnDryRun` có ý nghĩa cụ thể. Không khai `None` nếu code vẫn ghi vào hệ ngoài khi kiểm tra request.
-4. **Request bị xóa:** `DELETE` có thể có oldObject trong AdmissionReview; webhook không nên giả định luôn có object mới.
-5. **Service và TLS sau rolling update:** API server mới có thể gọi webhook khi Service chưa có endpoint Ready hoặc cert vừa đổi SAN; kiểm tra đường từ **API server tới webhook**, không chỉ từ Pod ứng dụng tới Service.
-6. **Webhook gọi ngược API server:** dependency sai có thể tạo vòng chờ: admission của resource để tạo Pod webhook lại phải đi qua chính webhook đang chưa sẵn sàng. Thiết kế phạm vi matching/namespace và bootstrap path để tránh tự chặn đường hồi phục.
-7. **Tài nguyên hệ thống:** policy rộng bắt `CREATE/UPDATE` Pod, EndpointSlice hoặc các resource nền có thể làm mất khả năng khôi phục nếu webhook không sẵn sàng. Cần giới hạn scope một cách có chủ đích và thử trên môi trường giả lập lỗi.
+1. **Converted versions:** a webhook registered with `matchPolicy: Equivalent` may be called when a client uses an equivalent API version; the object sent to the webhook may be converted by the API server to match the rule's version. Webhook code must not assume the original request's field layout or GVK is immutable. Inspect `request.kind`, `request.resource`, `request.requestKind`, and `request.requestResource` where present.
+2. **CRD conversion webhooks:** this is the **CRD version conversion** mechanism, distinct from **admission webhooks**; yet it likewise depends on an HTTPS Service, CA, and version contract. If a CRD has multiple served/storage versions, check conversion and storage migration per separate guidance.
+3. **Dry-run:** the API server only supports dry-run for webhooks declaring compatible side effects; `sideEffects: None` or `NoneOnDryRun` carry specific semantics. Do not declare `None` if code still writes to external systems during request checks.
+4. **Delete requests:** `DELETE` may supply `oldObject` in AdmissionReview; webhooks should not assume a new object is always present.
+5. **Service and TLS after rolling updates:** a new API server may call a webhook while its Service lacks Ready endpoints or right as cert SANs change; test the path from **API server to webhook**, not just from application Pods to the Service.
+6. **Webhook calling back into the API server:** improper dependencies can create a deadlock: admitting resources needed to spin up the webhook Pod itself goes through the unavailable webhook. Design matching scope/namespace exclusions and bootstrap paths to avoid blocking self-recovery.
+7. **System resources:** broad policies matching `CREATE/UPDATE` on Pods, EndpointSlices, or core resources can break cluster recovery if the webhook goes down. Scope rules intentionally and test failure modes in a non-production environment.
 
-## 7. Kiểm tra tương thích webhook trước nâng cấp
+## 7. Checking Webhook Compatibility Before Upgrading
 
-### 7.1. Kiểm kê WebhookConfigurations
+### 7.1. Inventorying WebhookConfigurations
 
 ~~~bash
 kubectl get validatingwebhookconfigurations
@@ -242,28 +242,28 @@ kubectl get mutatingwebhookconfigurations
 kubectl get validatingwebhookconfigurations -o yaml
 kubectl get mutatingwebhookconfigurations -o yaml
 
-# Kiểm tra một cấu hình cụ thể
+# Inspect a specific configuration
 kubectl describe validatingwebhookconfiguration workload-policy.example.internal
 
-# Kiểm tra API registration được phục vụ
+# Inspect served registration APIs
 kubectl api-resources --api-group=admissionregistration.k8s.io -o wide
 ~~~
 
-Khi trích xuất cấu hình để kiểm tra hoặc trao đổi, rà soát thông tin nhạy cảm và dữ liệu môi trường nội bộ. `caBundle` là certificate CA công khai, nhưng Service name, internal URL, DNS và logic policy vẫn có thể là dữ liệu vận hành cần kiểm soát.
+When extracting configurations for review or sharing, scrub sensitive data and internal environment details. `caBundle` holds public CA certificates, yet Service names, internal URLs, DNS names, and policy logic may still be controlled operational data.
 
-Với mỗi webhook, lập bản ghi:
+For each webhook, document:
 
-- **Owner/runbook:** ai duy trì service, ảnh hưởng khi service xuống, liên hệ khi nâng cấp?
-- **Contract:** GVK, operations, API versions, AdmissionReview versions, conversion và dry-run được hỗ trợ?
-- **Đường mạng/TLS:** Service/URL, endpoint, port, path, SAN, CA bundle và hạn cert.
-- **SLO:** replicas, readiness, resource requests, PDB, latency p95/p99, timeout và failurePolicy.
-- **Giới hạn ảnh hưởng:** namespaceSelector/objectSelector/rules/matchPolicy, các đối tượng cluster/system bị chọn.
-- **Bản phát hành:** phiên bản webhook/operator có tuyên bố tương thích với Kubernetes đích không?
+- **Owner/runbook:** who maintains the service, impact when unavailable, contact during upgrades?
+- **Contract:** supported GVKs, operations, API versions, AdmissionReview versions, conversion, and dry-run?
+- **Network/TLS:** Service/URL, endpoints, port, path, SAN, CA bundle, and cert expiration.
+- **SLO:** replicas, readiness, resource requests, PDB, p95/p99 latency, timeout, and failurePolicy.
+- **Blast radius:** namespaceSelector/objectSelector/rules/matchPolicy, cluster/system objects matched.
+- **Release:** does the webhook/operator version declare compatibility with the target Kubernetes release?
 
-### 7.2. Kiểm tra sức khỏe Service và endpoint
+### 7.2. Checking Service and Endpoint Health
 
 ~~~bash
-# Thay namespace, service, deployment theo webhook thực
+# Substitute namespace, service, deployment for the actual webhook
 kubectl -n policy-system get deployment workload-policy
 kubectl -n policy-system get service workload-policy
 kubectl -n policy-system get endpointslices -l kubernetes.io/service-name=workload-policy
@@ -272,62 +272,62 @@ kubectl -n policy-system logs deployment/workload-policy --since=20m
 kubectl -n policy-system describe deployment workload-policy
 ~~~
 
-Các lệnh chỉ có tác dụng nếu mô hình webhook triển khai như ví dụ. `EndpointSlice` chỉ có endpoint khi selector và trạng thái Pod/port phù hợp; webhook có thể chạy ngoài cluster thông qua `clientConfig.url`. `kubectl logs` cho biết hành vi server, nhưng cần thêm audit/metric từ API server để đo số request admission thực tế và tỷ lệ thất bại.
+These commands apply only if the webhook is deployed like the example. `EndpointSlice` has endpoints only when selectors and Pod/port readiness match; a webhook can also run outside the cluster via `clientConfig.url`. `kubectl logs` shows server behavior, yet you also need API server audit/metrics to measure actual admission request volume and failure rates.
 
-### 7.3. Kiểm thử dry-run và request thật
+### 7.3. Dry-Run and Real Request Testing
 
-Dùng namespace thực hành có nhãn khớp chính sách, manifest an toàn và quyền đã được cấp:
+Use a practice namespace with labels matching the policy, safe manifests, and authorized permissions:
 
 ~~~bash
-# Tạo namespace thử nghiệm trong môi trường được phép
+# Create a test namespace in an authorized environment
 kubectl create namespace upgrade-check
 kubectl label namespace upgrade-check policy.example.internal/enforce=true
 
-# Thử request mà không ghi Deployment vào etcd
+# Test the request without persisting the Deployment to etcd
 kubectl -n upgrade-check apply --dry-run=server -f manifests/smoke-deployment.yaml
 
-# Quan sát kết quả, webhook logs và audit/metrics phù hợp
+# Observe results, webhook logs, and relevant audit/metrics
 kubectl -n policy-system logs deployment/workload-policy --since=5m
 ~~~
 
-Manifest `smoke-deployment.yaml` phải tồn tại trước khi chạy; các lệnh tạo namespace và gắn label **có thay đổi cluster**, chỉ dùng tại cluster thực hành/namespace được phép. Webhook cần trả đúng outcome như chính sách thiết kế. `--dry-run=server` **không chứng minh webhook chịu được tải, không chứng minh đủ endpoint khi upgrade hoặc kiểm chứng được mọi side effect**.
+`manifests/smoke-deployment.yaml` must exist beforehand; creating namespaces and labeling **mutates the cluster**, so run only in permitted lab clusters/namespaces. The webhook must return the outcome defined by policy. `--dry-run=server` **does not prove the webhook handles load, keeps enough endpoints during an upgrade, or verifies all side effects**.
 
-Thử ít nhất các trường hợp:
+Test at least these cases:
 
-| Ca kiểm thử | Kết quả kỳ vọng |
+| Test Case | Expected Outcome |
 | --- | --- |
-| Request hợp lệ `CREATE` trong namespace match | Được phép, không lỗi TLS/parse; webhook được gọi đúng. |
-| Request vi phạm policy | Bị từ chối với reason cụ thể và ổn định. |
-| `UPDATE` một Deployment đã tồn tại | Logic xử lý newObject/oldObject đúng; không từ chối do field mới được default. |
-| Namespace không match selector | Không bị webhook áp policy ngoài ý muốn. |
-| `--dry-run=server` | Không gây side effect không hợp lệ; request được xử lý theo khai báo. |
-| Một API version hoặc schema được bản đích hỗ trợ | Webhook xử lý conversion/version nhất quán, không bỏ sót rule. |
-| Service webhook bị down hoặc timeout trong môi trường thử | `Fail` hay `Ignore` tạo hành vi đúng với thiết kế và được cảnh báo. |
-| Load tăng, rolling update webhook | Admission latency và tỷ lệ lỗi vẫn trong mục tiêu. |
+| Valid `CREATE` request in matching namespace | Allowed, no TLS/parse errors; webhook invoked properly. |
+| Policy-violating request | Denied with a clear, stable reason. |
+| `UPDATE` on an existing Deployment | Handler processes newObject/oldObject correctly; does not reject newly defaulted fields. |
+| Namespace not matching selector | Policy not applied unintentionally by webhook. |
+| `--dry-run=server` | No invalid side effects; request handled as declared. |
+| Target-supported API version or schema | Webhook handles conversion/version consistently without skipping rules. |
+| Webhook Service down or timed out in test env | `Fail` or `Ignore` produces designed behavior and triggers alerts. |
+| Increased load, webhook rolling update | Admission latency and error rate remain within targets. |
 
-## 8. Kế hoạch canary nâng cấp và điều kiện dừng
+## 8. Canary Upgrade Plan and Stop Conditions
 
-Một nâng cấp an toàn nên có **baseline**, phạm vi canary và tiêu chí dừng trước khi thay đổi control plane production.
+A safe upgrade should have a **baseline**, canary scope, and stop criteria before changing a production control plane.
 
-### Giai đoạn A — Kiểm tra trước nâng cấp
+### Phase A — Pre-Upgrade Verification
 
-1. Chốt phiên bản nguồn/đích, hỗ trợ version skew, release notes, API removals, feature gate lifecycle và compatibility matrix của add-on.
-2. Chụp cấu hình gate/default và WebhookConfiguration hiện tại; xác định workload nhạy cảm với admission, networking, scheduling hoặc storage.
-3. Kiểm tra backup/restore etcd theo quy trình cluster, kế hoạch phục hồi control plane và cách quay lại cấu hình webhook/operator trước đó.
-4. Kiểm thử ở môi trường có workload/CRD/webhook tương đương production; lưu bằng chứng `dry-run`, create/update/delete có kiểm soát và tình huống Service webhook unavailable.
-5. Chuẩn bị dashboard: API request error/latency, audit webhook denial, admission duration/rejection, etcd, scheduling, Pod Pending/Ready và SLO ứng dụng.
+1. Lock source/target versions, version skew support, release notes, API removals, feature gate lifecycles, and add-on compatibility matrices.
+2. Snapshot current gate/default settings and WebhookConfigurations; identify workloads sensitive to admission, networking, scheduling, or storage.
+3. Verify etcd backup/restore per cluster runbook, control plane recovery plan, and how to revert webhook/operator configurations.
+4. Test in an environment with production-like workloads/CRDs/webhooks; store evidence of `dry-run`, controlled create/update/delete, and webhook Service unavailability tests.
+5. Prepare dashboards: API request error/latency, webhook denial audits, admission duration/rejections, etcd, scheduling, Pending/Ready Pods, and app SLOs.
 
-### Giai đoạn B — Nâng cấp theo kế hoạch được hỗ trợ
+### Phase B — Supported Upgrade Execution
 
-- Nâng control plane theo **quy trình chính thức của distribution/kubeadm/provider**, giữ quorum etcd và đường API HA.
-- Phối hợp add-on và webhook controller theo version compatibility do nhà cung cấp cung cấp; với những thành phần cần cập nhật trước, chuẩn bị trước khi đổi API server.
-- Canary một nhóm node/workload theo version skew hợp lệ; dùng `cordon/drain` và PodDisruptionBudget, capacity khi có thể.
-- Theo dõi canary qua thời gian đủ để phát hiện request bình thường và request hiếm như deploy, scale, rotate cert, create/delete CRD.
-- Chỉ mở rộng nâng cấp khi lỗi, latency và hành vi admission nằm trong ngưỡng chấp nhận.
+- Upgrade the control plane using the **official distribution/kubeadm/provider workflow**, preserving etcd quorum and HA API paths.
+- Coordinate add-ons and webhook controllers per vendor compatibility matrices; for components requiring pre-upgrade updates, complete them before changing the API server.
+- Canary one node/workload group within valid version skew; use `cordon/drain` respecting PodDisruptionBudgets and capacity where applicable.
+- Observe the canary long enough to cover both routine traffic and rare operations like deploys, scaling, cert rotation, and CRD create/delete.
+- Expand the upgrade only when errors, latency, and admission behavior remain within acceptable thresholds.
 
-**Không lấy trạng thái `kubectl get nodes` tất cả `Ready` làm tiêu chí duy nhất để kết thúc.** Hãy kiểm tra **thao tác ghi API được phép**, webhook và reconciliation thật của workload.
+**Never treat all nodes showing `Ready` in `kubectl get nodes` as the sole completion criterion.** Verify **permitted API writes**, webhooks, and real workload reconciliation.
 
-### Giai đoạn C — Kiểm chứng sau nâng cấp
+### Phase C — Post-Upgrade Verification
 
 ~~~bash
 kubectl version
@@ -340,77 +340,77 @@ kubectl get pods -A --field-selector=status.phase=Pending
 kubectl get events -A --sort-by=.lastTimestamp
 ~~~
 
-Bên cạnh đó phải chạy lại bộ thử **server dry-run và create/update/delete** trong phạm vi có quyền; quan sát ít nhất một Deployment rollout có readiness, một workload dùng CNI/CSI/CRD quan trọng, hệ thống admission và lỗi API. Kết quả cần đối chiếu trực tiếp với baseline đã chụp.
+Additionally, re-run **server dry-run and create/update/delete** checks within authorized scope; observe at least one Deployment rollout reaching readiness, one workload exercising critical CNI/CSI/CRDs, admission health, and API errors. Compare results directly against the captured baseline.
 
-### Tiêu chí dừng/ứng phó gợi ý
+### Suggested Stop / Response Criteria
 
-| Tín hiệu | Ý nghĩa | Phản ứng |
+| Signal | Meaning | Response |
 | --- | --- | --- |
-| API `readyz` thất bại hoặc lỗi `5xx` gia tăng | Control plane chưa ổn định; có thể liên quan etcd/TLS/thành phần API. | Dừng mở rộng, khoanh vùng component/endpoint và khôi phục theo runbook. |
-| `failed calling webhook` tăng sau upgrade | Webhook Service, TLS, timeout hoặc AdmissionReview mismatch. | Kiểm tra WebhookConfiguration, endpoint, log webhook, TLS và version handler. |
-| Nhiều request `Forbidden` hoặc bị policy deny bất thường | RBAC/admission/default behavior có thay đổi. | Đối chiếu danh tính, matching rule, policy và API object thực tế. |
-| Pod canary Pending/NotReady | Scheduling, runtime, CNI/CSI hoặc admission tạo Pod có vấn đề. | `describe pod`, event, kubelet/CNI/CSI logs, so với baseline. |
-| API lỗi khi webhook tạm xuống | Failure policy và high availability không phù hợp mục tiêu. | Dừng nâng cấp; khôi phục webhook, điều chỉnh policy có phê duyệt. |
+| API `readyz` fails or `5xx` errors spike | Control plane unstable; possibly etcd/TLS/API component issue. | Halt expansion, isolate component/endpoint, and recover per runbook. |
+| `failed calling webhook` increases after upgrade | Webhook Service, TLS, timeout, or AdmissionReview mismatch. | Inspect WebhookConfiguration, endpoints, webhook logs, TLS, and version handlers. |
+| Unusual spike in `Forbidden` or policy denials | RBAC/admission/default behavior changed. | Cross-check identity, matching rules, policies, and actual API objects. |
+| Canary Pods Pending/NotReady | Scheduling, runtime, CNI/CSI, or Pod-creation admission issue. | `describe pod`, events, kubelet/CNI/CSI logs, compare with baseline. |
+| API fails when webhook temporarily drops | Failure policy and high availability do not meet targets. | Halt upgrade; restore webhook, adjust policy only with approval. |
 
-## 9. Xử lý sự cố webhook sau nâng cấp
+## 9. Post-Upgrade Webhook Troubleshooting
 
-**Tình huống:** sau khi nâng API server, `kubectl get deployments` hoạt động nhưng `kubectl apply -f deployment.yaml` trả lỗi:
+**Scenario:** after upgrading the API server, `kubectl get deployments` works, yet `kubectl apply -f deployment.yaml` returns:
 
 ~~~text
 Error from server (InternalError): failed calling webhook ...
 ~~~
 
-Không nên coi lỗi này là “Deployment hỏng” hoặc vội đổi `failurePolicy: Ignore`. Quy trình kiểm tra:
+Do not assume "the Deployment is broken" or hastily flip `failurePolicy: Ignore`. Troubleshooting steps:
 
-1. **Ghi nhận full error đã lược bỏ dữ liệu nhạy cảm** và operation, namespace, resource, thời điểm. Chú ý các từ `x509`, `connection refused`, `context deadline exceeded`, `no endpoints available`, `invalid AdmissionReview`.
-2. **Xác định WebhookConfiguration match request**: `rules`, `matchPolicy`, selector, `admissionReviewVersions`, `failurePolicy`, `timeoutSeconds`, `clientConfig`.
-3. **Kiểm tra Service và endpoint**: webhook Pod Ready? Service port/path đúng? CA bundle và server cert SAN phù hợp? API server có route đến Service không?
-4. **Đọc webhook logs và audit**: request có tới handler? Có parse được version, GVK và object? Có crash, hết timeout, 5xx hoặc chính sách từ chối rõ ràng?
-5. **Tái hiện bằng server dry-run** trên resource không nhạy cảm; thử CREATE và UPDATE nếu phù hợp. Ghi kết quả so với bản trước nâng cấp.
-6. **Khôi phục có kiểm soát**: sửa cấu hình chứng chỉ/Service/handler hoặc triển khai bản webhook tương thích. Nếu cần giảm ảnh hưởng tạm thời, thay selector/failurePolicy chỉ sau khi đánh giá mục tiêu bảo mật và được phép thay policy.
+1. **Capture the full sanitized error** along with operation, namespace, resource, and timestamp. Watch for keywords like `x509`, `connection refused`, `context deadline exceeded`, `no endpoints available`, or `invalid AdmissionReview`.
+2. **Identify the matching WebhookConfiguration**: `rules`, `matchPolicy`, selectors, `admissionReviewVersions`, `failurePolicy`, `timeoutSeconds`, `clientConfig`.
+3. **Inspect Service and endpoints**: are webhook Pods Ready? Are Service port/path right? Do CA bundle and server cert SANs match? Can the API server route to the Service?
+4. **Read webhook logs and audit**: did the request reach the handler? Could it parse version, GVK, and object? Were there crashes, timeouts, 5xx responses, or explicit policy denials?
+5. **Reproduce with server dry-run** on a non-sensitive resource; test CREATE and UPDATE if appropriate. Compare with pre-upgrade behavior.
+6. **Controlled recovery**: fix certificate/Service/handler config or deploy a compatible webhook release. If temporary blast-radius reduction is needed, alter selectors/failurePolicy only after security review and approval.
 
-Các lưu ý:
+Notes:
 
-- Thay `failurePolicy: Ignore` có thể **cho lọt request không được policy kiểm tra**, dẫn đến vi phạm kiểm soát bảo mật. Đây là quyết định vận hành có rủi ro rõ ràng.
-- Nếu webhook không còn đáp ứng vì lỗi nâng cấp, **rollback phiên bản webhook/operator hoặc khôi phục cấu hình tương thích** có thể thực tế hơn hạ phiên bản API server.
-- Việc **downgrade Kubernetes** thường không được bảo đảm hoặc có giới hạn nghiêm ngặt; không lập kế hoạch “rollback toàn cluster” nếu chưa có quy trình hỗ trợ được kiểm chứng.
-- Nếu webhook chặn cả resource cần thiết để sửa chính webhook, cần dùng quy trình break-glass đã chuẩn bị, có audit và giới hạn thay đổi.
-- Kiểm tra lại deployment workload và resource đã thất bại khi request được mở lại; Kubernetes không tự đảm bảo mọi lần apply bị từ chối đã được thử lại.
+- Switching to `failurePolicy: Ignore` can **let unvetted requests slip past policy checks**, creating a clear security control gap. This is an explicit operational risk decision.
+- If a webhook fails due to an upgrade issue, **rolling back the webhook/operator version or restoring compatible config** is often more practical than downgrading the API server.
+- **Downgrading Kubernetes** is frequently unsupported or strictly constrained; never plan on a "full cluster rollback" without a verified, supported procedure.
+- If a webhook blocks even the resources required to fix the webhook itself, follow a prepared, audited, tightly scoped break-glass procedure.
+- Re-check workload deployments and resources that failed while requests were blocked; Kubernetes does not automatically retry rejected `apply` calls.
 
-## 10. Bài thực hành: thay đổi tương thích trước một nâng cấp minor
+## 10. Hands-On Exercise: Compatibility Changes Before a Minor Upgrade
 
-**Bối cảnh giả định:** cluster đang có một validating webhook cho `apps/v1 Deployments` ở namespace gắn nhãn `policy.example.internal/enforce=true`. Webhook chạy 2 replicas, cấu hình `failurePolicy: Fail`, timeout 3 giây. Nhóm sắp nâng cấp control plane và một operator phụ thuộc admission webhook.
+**Hypothetical context:** a cluster runs a validating webhook for `apps/v1 Deployments` in namespaces labeled `policy.example.internal/enforce=true`. The webhook runs 2 replicas with `failurePolicy: Fail` and a 3-second timeout. The team plans to upgrade the control plane and an operator that depends on the admission webhook.
 
-Người học nhận ba quan sát:
+Learners receive three observations:
 
-- Nhóm vận hành phát hiện một **feature gate** đang đặt bằng cờ thủ công, nhưng tài liệu của phiên bản đích cho biết tùy chọn đó sẽ không còn cấu hình được.
-- Một số manifest trong Git bỏ trống field mà bản đích đổi **default**.
-- Webhook dùng HTTPS Service, nhưng handler chỉ test `CREATE` và giả định tất cả AdmissionReview đều có object mới; không có test cho `UPDATE`, `DELETE` hay dry-run.
+- Operations discovers a **feature gate** set manually via flag, yet target-version docs state that option will no longer be configurable.
+- Several Git manifests omit a field whose **default** changes in the target version.
+- The webhook uses an HTTPS Service, yet its handler was only tested on `CREATE` and assumes every AdmissionReview has a new object; there are no tests for `UPDATE`, `DELETE`, or dry-run.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Điền bảng **component / gate / trạng thái bản nguồn / mặc định bản đích / tương thích / hành động** từ tài liệu release của phiên bản cụ thể đã được chỉ định.
-2. Dùng API discovery để tìm phiên bản được phục vụ, xác định trường đang thiếu trong manifest mẫu và viết ca thử server dry-run trước/sau nâng cấp.
-3. Kiểm tra WebhookConfiguration: rules đang match operations nào; `admissionReviewVersions`, `sideEffects`, timeout/failurePolicy và TLS Service đã hợp lệ chưa.
-4. Thêm kịch bản thử webhook unavailable, handler nhận `UPDATE`, response `uid` hợp lệ, TLS certificate gần hết hạn và request không match selector.
-5. Đề xuất **điều kiện dừng** có thể đo (chẳng hạn request tạo Deployment thất bại ngoài ngưỡng, API admission latency tăng, webhook endpoint không Ready); viết runbook khôi phục webhook có kiểm soát.
+1. Fill in a table of **component / gate / source state / target default / compatibility / action** from the release docs of the assigned Kubernetes versions.
+2. Use API discovery to list served versions, locate missing fields in sample manifests, and write pre-/post-upgrade server dry-run test cases.
+3. Audit the WebhookConfiguration: which operations do rules match; are `admissionReviewVersions`, `sideEffects`, timeout/failurePolicy, and TLS Service valid?
+4. Add test cases for webhook unavailable, handler receiving `UPDATE`, valid response `uid`, near-expiring TLS certificate, and non-matching namespace selector.
+5. Propose measurable **stop conditions** (e.g., Deployment creation failure rate above threshold, API admission latency spike, webhook endpoints unready); write a controlled webhook recovery runbook.
 
-**Kết quả đạt yêu cầu:** giải thích được vì sao gate cũ cần bỏ khỏi cấu hình, trường default cần thể hiện tường minh hoặc được thử tương thích, và webhook phải đáp ứng đúng contract của API server đích. Người học phải nêu bằng chứng thực nghiệm, không chỉ khẳng định “version mới đã tương thích”.
+**Pass criteria:** explain why the obsolete gate must be removed from config, why changed defaults must be explicit or compatibility-tested, and why the webhook must honor the target API server contract. Learners must provide empirical test evidence rather than claiming "the new version is compatible."
 
-## 11. Bảng kiểm trước khi đánh dấu nâng cấp hoàn tất
+## 11. Final Pre-Completion Verification Checklist
 
-| Câu hỏi | Bằng chứng tối thiểu |
+| Question | Minimum Evidence |
 | --- | --- |
-| Đã chọn đường nâng cấp và version skew hợp lệ? | Tài liệu hỗ trợ đúng version, kế hoạch từng component và add-on. |
-| Đã rà feature gate theo từng component? | Bảng nguồn/đích: giai đoạn, default, gate còn cấu hình được, dependencies. |
-| Đã rà thay đổi mặc định quan trọng? | Manifest/Config đối chiếu, dry-run và behavior test trên bản đích. |
-| Có API version bị remove/deprecate đang được dùng? | API discovery, audit/metric, quét template và client/operator đang gọi. |
-| Webhook registration còn hợp lệ? | WebhookConfiguration được API server đích chấp nhận; rules/versions phù hợp. |
-| AdmissionReview handler tương thích? | Test v1 request/response, uid, conversion, update/delete, dry-run, mutation nếu có. |
-| TLS và mạng API server → webhook ổn định? | CA/SAN/endpoint đúng, Service Ready, latency/timeout có đo đạc. |
-| Failure policy và timeout đã kiểm thử? | Trường hợp webhook down có kết quả phù hợp chính sách bảo mật và yêu cầu khả dụng. |
-| Có HA, capacity và PDB cho webhook? | Replicas phân tán hợp lý, resources, rollout có readiness và đủ chỗ. |
-| Có kế hoạch ứng phó khi admission lỗi? | Runbook xác định owner, log/audit, điểm dừng và phương án khôi phục. |
-| Đã kiểm thử workload thực tế sau nâng cấp? | Canary create/update/delete, rollout, networking/storage/CRD, SLO đối chiếu baseline. |
+| Valid upgrade path and version skew selected? | Version-specific support docs, per-component and add-on plans. |
+| Feature gates audited per component? | Source/target table: stage, default, gate configurability, dependencies. |
+| Significant default changes audited? | Manifest/Config comparisons, dry-run, and behavior tests on target version. |
+| Any removed/deprecated API versions still in use? | API discovery, audit/metrics, template scans, and active clients/operators. |
+| Webhook registrations still valid? | WebhookConfiguration accepted by target API server; matching rules/versions. |
+| AdmissionReview handlers compatible? | Tests for v1 request/response, uid, conversion, update/delete, dry-run, mutations if any. |
+| TLS and API server → webhook network stable? | Valid CA/SAN/endpoints, Service Ready, measured latency/timeouts. |
+| Failure policy and timeouts tested? | Webhook-down test matches security policy and availability requirements. |
+| HA, capacity, and PDBs in place for webhook? | Distributed replicas, resources, readiness-gated rollouts, sufficient headroom. |
+| Response plan ready if admission fails? | Runbook with owner, logs/audit, stop triggers, and recovery path. |
+| Real workloads tested after upgrade? | Canary create/update/delete, rollouts, networking/storage/CRDs, SLOs vs. baseline. |
 
-**Ghi nhớ:** nâng cấp Kubernetes là kiểm tra **hợp đồng hành vi** giữa nhiều phiên bản thành phần. Đọc feature gate theo từng component và đúng bản phát hành, kiểm chứng thay đổi mặc định trên object/runtime thật, rồi thử webhook trên cả **đường thành công lẫn đường lỗi**. Một cluster chỉ được coi là ổn định khi API thực hiện được thao tác mong muốn, admission hoạt động đúng chính sách và workload tiếp tục đạt mục tiêu khả dụng sau thay đổi.
+**Key takeaway:** upgrading Kubernetes means verifying a **behavioral contract** across multiple component versions. Read feature gates per component for the exact release, verify default changes on real objects and runtimes, and test webhooks on both **happy paths and failure paths**. A cluster is stable only when the API performs desired writes, admission enforces policy accurately, and workloads continue meeting availability goals after the change.

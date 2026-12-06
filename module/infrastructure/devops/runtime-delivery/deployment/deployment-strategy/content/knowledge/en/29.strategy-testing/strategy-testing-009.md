@@ -1,22 +1,22 @@
-# Xác minh yêu cầu trùng lặp không tạo tác dụng phụ không mong muốn
+# Verifying Duplicate Requests Do Not Cause Unintended Side Effects
 
-> **Phạm vi bài học:** Kiểm thử chiến lược triển khai trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**. Bài học hướng dẫn xác minh một thao tác nghiệp vụ không bị thực hiện lặp khi request được gửi lại, client/gateway retry, worker nhận lại message hoặc nhiều phiên bản ứng dụng cùng xử lý trong Rolling Update, Blue-Green và Canary. Trọng tâm là idempotency, deduplication, concurrency, timeout không rõ kết quả, external side effect, quan sát và diễn tập lỗi.
+> **Lesson Scope:** Deployment Strategy Testing in module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**. This lesson guides verifying that a business operation does not execute multiple times when requests are re-sent, clients/gateways retry, workers redeliver messages, or multiple application versions process traffic concurrently during Rolling Update, Blue-Green, and Canary rollouts. Core focus: idempotency, deduplication, concurrency, ambiguous timeouts, external side effects, observability, and fault drills.
 
-## 1. Vì sao phải kiểm thử request trùng lặp?
+## 1. Why Must Duplicate Requests Be Tested?
 
-Trong một hệ thống phân tán, cùng một yêu cầu có thể đến ứng dụng nhiều lần dù người dùng chỉ bấm một lần. Nguyên nhân thường gặp:
+In distributed systems, the same request can reach an application multiple times even when a user clicks once. Common causes include:
 
-- Client timeout nhưng server đã xử lý xong; client gửi lại vì không nhận được response.
-- Load Balancer, API Gateway, SDK hoặc service mesh retry request.
-- Người dùng bấm nút nhiều lần hoặc mở hai tab cùng thực hiện một thao tác.
-- Worker nhận lại message do ACK bị mất hoặc visibility timeout hết hạn.
-- Pipeline retry một bước sau khi kết nối tới hệ thống đích bị ngắt.
-- Trong rollout, request được retry và lần thử sau đi vào một phiên bản ứng dụng khác.
-- Traffic replay, webhook redelivery hoặc event consumer phục hồi sau sự cố.
+- Client timeout after the server already finished processing; the client retries because it received no response.
+- Load Balancer, API Gateway, SDK, or service mesh retrying requests.
+- Users double-clicking buttons or opening two tabs performing the same action.
+- Workers receiving redelivered messages due to lost ACKs or expired visibility timeouts.
+- Pipelines retrying a step after losing connection to a target system.
+- During rollouts, retried requests hitting a different application version.
+- Traffic replays, webhook redeliveries, or event consumers recovering post-incident.
 
-Nếu mỗi lần nhận request đều tạo một side effect mới, hệ thống có thể tạo hai đơn hàng, capture payment hai lần, gửi nhiều email, trừ kho nhiều lần hoặc cấp hai tài nguyên cho cùng một yêu cầu.
+If each request arrival triggers a fresh side effect, the system may create duplicate orders, double-capture payments, send multiple emails, deduct inventory repeatedly, or provision duplicate resources for one intent.
 
-Ví dụ thanh toán:
+Payment example:
 
 ~~~text
 Client                  Checkout API             Payment provider
@@ -42,54 +42,54 @@ Client                  Checkout API             Payment provider
   |                 Only one capture                      |
 ~~~
 
-Mục tiêu không phải ngăn mọi request trùng lặp xuất hiện. Mục tiêu là bảo đảm việc nhận hoặc xử lý lặp lại không tạo thêm tác dụng phụ ngoài ý muốn và caller nhận được kết quả nhất quán.
+The goal is not stopping duplicate requests from ever occurring. The goal is guaranteeing repeated receipts or retries produce zero unintended extra side effects while returning consistent outcomes to callers.
 
-## 2. Phân biệt request trùng lặp, retry và thao tác nghiệp vụ trùng
+## 2. Distinguishing Duplicate Requests, Retries, and Duplicate Business Actions
 
-Các khái niệm liên quan nhưng không giống nhau:
+Related but distinct concepts:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Duplicate request | Cùng một yêu cầu được gửi nhiều lần | Hai POST có cùng idempotency key |
-| Retry | Gửi lại sau lỗi hoặc timeout | SDK gửi lại sau HTTP 503 |
-| Redelivery | Message được broker giao lại | Consumer chưa ACK trước visibility timeout |
-| Replay | Chủ động phát lại request/event đã lưu | Replay webhook sau incident |
-| Duplicate business action | Hai request khác nhau nhưng cùng ý định nghiệp vụ | Hai tab cùng tạo một đơn hàng |
-| Duplicate side effect | Một tác động bị thực hiện nhiều lần | Hai lần capture cùng payment intent |
+| Duplicate request | Same request submitted multiple times | Two POSTs sharing an idempotency key |
+| Retry | Resending after failure or timeout | SDK retrying after HTTP 503 |
+| Redelivery | Broker delivering a message again | Consumer fails to ACK before visibility timeout |
+| Replay | Intentionally re-sending stored requests/events | Replaying webhooks post-incident |
+| Duplicate business action | Two distinct requests sharing one business intent | Two tabs creating the same order |
+| Duplicate side effect | An effect executed more than once | Two captures on the same payment intent |
 
-Hai request có payload giống hệt chưa chắc là cùng một ý định. Người dùng có thể hợp lệ mua hai sản phẩm giống nhau trong hai đơn khác nhau. Ngược lại, hai request có payload khác nhau vẫn có thể là cùng một business operation nếu chúng cùng tham chiếu một checkout/payment intent.
+Two requests with identical payloads do not always share one intent—a user can legitimately purchase the same item twice in separate orders. Conversely, two different payloads might still represent the same business operation if they reference the same checkout/payment intent.
 
-Do đó, hệ thống cần một định danh thao tác nghiệp vụ ổn định, thay vì chỉ so sánh payload hoặc thời điểm request.
+Therefore, systems need stable business operation identifiers rather than comparing raw payloads or timestamps alone.
 
-## 3. Idempotency là gì?
+## 3. What Is Idempotency?
 
-Một thao tác idempotent có thể được thực hiện nhiều lần với cùng một định danh/đầu vào mà trạng thái cuối cùng tương đương với việc thực hiện một lần.
+An idempotent operation can run multiple times with the same identifier/inputs while leaving final state equivalent to running once.
 
-Ví dụ:
+Examples:
 
-- Đặt trạng thái subscription thành ACTIVE là thao tác có thể idempotent nếu cùng target state.
-- Đặt cấu hình replica count bằng 4 là thao tác desired-state có thể lặp.
-- Tạo payment mới thường không idempotent nếu mỗi lần gọi đều tạo một charge.
-- Cộng thêm 100 vào balance không idempotent nếu lặp hai lần.
-- Ghi nhận một event theo event ID có thể idempotent nếu consumer deduplicate.
+- Setting a subscription status to `ACTIVE` can be idempotent for the same target state.
+- Setting replica count to 4 is a repeatable desired-state operation.
+- Creating a new payment is typically non-idempotent if each call creates a charge.
+- Adding 100 to a balance is non-idempotent if applied twice.
+- Recording an event keyed by event ID can be idempotent if consumers deduplicate.
 
-HTTP method có semantics hữu ích nhưng không thay thế idempotency nghiệp vụ:
+HTTP method semantics help but do not replace business-level idempotency:
 
-| Method | Semantics thông dụng | Lưu ý |
+| Method | Standard Semantics | Caveat |
 | --- | --- | --- |
-| GET | Safe và idempotent | Không được tạo business side effect |
-| PUT | Idempotent theo semantics HTTP | Lặp lại cùng trạng thái đích không tạo thêm tác động |
-| DELETE | Idempotent theo semantics HTTP | Lần sau có thể trả response khác nhưng trạng thái đích vẫn tương đương |
-| POST | Không mặc định idempotent | Cần contract hoặc idempotency key cho thao tác tạo/charge |
-| PATCH | Không mặc định idempotent | Phụ thuộc nội dung patch và cách áp dụng |
+| `GET` | Safe and idempotent | Must never trigger business side effects |
+| `PUT` | Idempotent per HTTP semantics | Repeating the same target state adds no extra effect |
+| `DELETE` | Idempotent per HTTP semantics | Subsequent calls may return different status codes while final state remains equivalent |
+| `POST` | Not inherently idempotent | Requires explicit contract or idempotency key for creates/charges |
+| `PATCH` | Not inherently idempotent | Depends on patch content and application logic |
 
-Một endpoint POST có thể được thiết kế idempotent ở cấp ứng dụng. Một endpoint PUT vẫn có thể gây side effect ngoài ý muốn nếu mỗi lần gọi đều gửi email hoặc phát event mới mà không deduplicate.
+A `POST` endpoint can be made idempotent at the application layer. A `PUT` endpoint can still cause unwanted side effects if every call fires a fresh email or event without deduplication.
 
-## 4. Idempotency key và business operation ID
+## 4. Idempotency Keys and Business Operation IDs
 
-Idempotency key là định danh do client hoặc hệ thống gọi tạo ra cho một thao tác logic. Mọi lần retry của cùng thao tác phải dùng lại cùng key.
+An idempotency key is an identifier generated by the client or caller for a single logical operation. Every retry of that operation must reuse the exact same key.
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /v1/payments
@@ -103,45 +103,45 @@ Content-Type: application/json
 }
 ~~~
 
-Server lưu key cùng scope, payload fingerprint, trạng thái xử lý và kết quả. Khi request cùng key đến lần nữa, server trả kết quả đã lưu hoặc trạng thái đang xử lý thay vì thực hiện side effect lần nữa.
+The server persists the key alongside scope, payload fingerprint, processing state, and outcome. When the same key arrives again, the server replays the stored outcome or reports in-progress status instead of re-executing side effects.
 
-### 4.1. Key phải đại diện cho một ý định nghiệp vụ
+### 4.1. Keys Must Represent One Business Intent
 
-Key cần được tạo trước lần gửi đầu tiên và giữ nguyên qua retry. Không tạo UUID mới cho mỗi attempt. Nếu mỗi lần retry dùng key mới, server sẽ xem đó là các thao tác khác nhau.
+Generate the key before the first attempt and reuse it across retries. Never generate a fresh UUID per attempt—if every retry carries a new key, the server treats them as separate operations.
 
-Với payment, key có thể gắn với payment intent hoặc order payment operation. Với tạo đơn, key có thể gắn với checkout submission. Với webhook, event ID từ sender thường là định danh deduplication phù hợp.
+For payments, tie keys to a payment intent or order payment operation. For order creation, tie keys to a checkout submission. For webhooks, the sender's event ID usually serves as the deduplication identifier.
 
-### 4.2. Phạm vi key
+### 4.2. Key Scoping
 
-Không nên chỉ dùng key toàn cục mà thiếu scope. Một record thường cần kết hợp:
+Avoid bare global keys without scope. A record usually combines:
 
-- Tenant/account hoặc principal.
+- Tenant/account or principal.
 - Operation/endpoint.
 - Idempotency key.
-- API/business operation version nếu semantics thay đổi có chủ đích.
+- API/business operation version when semantics intentionally change.
 
-Ví dụ cùng key string có thể được hai tenant dùng độc lập. Scope giúp tránh xung đột và rò rỉ kết quả giữa người dùng.
+Two tenants might independently pick identical key strings. Scoping prevents collisions and cross-tenant outcome leaks.
 
-### 4.3. Không dùng request ID hoặc trace ID thay idempotency key
+### 4.3. Never Substitute Request IDs or Trace IDs for Idempotency Keys
 
-Request ID thường nhận diện một lần truyền tải; mỗi retry có thể có request ID mới. Trace ID cũng phục vụ observability và có thể được tạo lại theo từng attempt. Idempotency key nhận diện một business operation qua nhiều attempt.
+Request IDs identify individual transport attempts; each retry often generates a new request ID. Trace IDs serve observability and may regenerate per attempt. Idempotency keys identify a single business operation across attempts.
 
-Có thể liên kết request ID, trace ID và idempotency key trong log, nhưng không nhầm vai trò của chúng.
+Link request IDs, trace IDs, and idempotency keys in logs, but never conflate their roles.
 
-## 5. Quy trình xử lý idempotency phía server
+## 5. Server-Side Idempotency Handling Flow
 
-Một triển khai điển hình có các bước:
+A typical implementation follows these steps:
 
-1. Xác thực caller và xác định tenant/principal.
-2. Parse, validate request.
-3. Tính payload fingerprint theo canonical representation.
-4. Atomically claim idempotency key trong scope.
-5. Nếu key đã COMPLETED và payload khớp, trả kết quả đã lưu.
-6. Nếu key đang IN_PROGRESS, chờ có giới hạn hoặc trả trạng thái đang xử lý.
-7. Nếu key tồn tại với payload khác, từ chối theo contract.
-8. Nếu key mới, thực hiện business operation và side effect theo transaction/workflow.
-9. Lưu kết quả cuối cùng gắn với key.
-10. Trả response có thể được replay cho các lần retry.
+1. Authenticate caller and resolve tenant/principal.
+2. Parse and validate the request.
+3. Compute a canonical payload fingerprint.
+4. Atomically claim the idempotency key within scope.
+5. If key is `COMPLETED` and fingerprint matches, return the stored response.
+6. If key is `IN_PROGRESS`, wait briefly or return in-progress status.
+7. If key exists with a different payload, reject per contract.
+8. If key is new, execute the business operation and side effects via transaction/workflow.
+9. Persist final result against the key.
+10. Return a response replayable on future retries.
 
 ~~~text
 Request + Idempotency-Key
@@ -175,63 +175,63 @@ Request + Idempotency-Key
   Return response
 ~~~
 
-### 5.1. Claim phải atomic
+### 5.1. Claims Must Be Atomic
 
-Hai request đồng thời có thể cùng kiểm tra “key chưa tồn tại” rồi cả hai cùng thực hiện side effect nếu thao tác kiểm tra và ghi không nguyên tử.
+Two concurrent requests could both check "key does not exist" and both execute side effects if checking and writing are non-atomic.
 
-Dùng unique constraint/transaction/atomic insert hoặc cơ chế lock phù hợp. Chỉ một request được quyền chuyển key mới sang IN_PROGRESS. Request còn lại phải quan sát trạng thái đã được claim.
+Use unique constraints, transactions, atomic inserts, or locks so only one request claims a new key as `IN_PROGRESS`. Concurrent contenders must observe the claimed state.
 
-### 5.2. Lưu kết quả có thể replay
+### 5.2. Persisting Replayable Results
 
-Kết quả cần lưu đủ để trả response nhất quán: status, business resource ID, response body hoặc reference có thể tái dựng an toàn, cùng metadata cần thiết. Không lưu dữ liệu nhạy cảm dư thừa nếu không cần.
+Store enough data to return consistent responses: status code, business resource ID, response body or safe reconstructible reference, and needed metadata. Avoid storing excess sensitive data unnecessarily.
 
-Nếu lần đầu tạo order thành công nhưng response mất, retry phải nhận cùng order ID thay vì tạo order mới.
+If the initial order creation succeeds yet the response drops, retries must return the exact same order ID rather than creating a new order.
 
-### 5.3. Payload fingerprint
+### 5.3. Payload Fingerprints
 
-Cùng key nhưng payload khác cần được xử lý rõ ràng. Ví dụ key K-123 lần đầu dùng amount 125000, lần sau dùng amount 150000. Server không nên âm thầm trả kết quả cũ hoặc thực hiện charge mới.
+Same key with a different payload must be handled explicitly. For example, key `K-123` first arrives with amount 125000 and later with 150000. The server must neither silently return the old result nor execute a second charge.
 
-Thông thường trả conflict/error theo API contract, ghi audit và không thực hiện side effect. Canonicalization phải ổn định: thứ tự field JSON, default, đơn vị và kiểu dữ liệu không nên làm cùng request bị hiểu thành hai fingerprint khác nhau.
+Typically return a conflict error per API contract, write an audit log, and skip side effects. Canonicalization must be stable: JSON key ordering, defaults, units, and types must not cause identical requests to produce differing fingerprints.
 
-## 6. Trạng thái IN_PROGRESS, COMPLETED và UNKNOWN
+## 6. IN_PROGRESS, COMPLETED, and UNKNOWN States
 
-Không phải mọi request đều kết thúc ngay. Cần mô hình trạng thái rõ:
+Not every request resolves instantaneously. Maintain an explicit state model:
 
-| Trạng thái | Ý nghĩa | Hành vi khi nhận duplicate |
+| State | Meaning | Behavior on Duplicate Receipt |
 | --- | --- | --- |
-| NEW | Chưa có operation record | Claim và xử lý |
-| IN_PROGRESS | Một attempt đang sở hữu operation | Chờ có giới hạn hoặc trả trạng thái |
-| COMPLETED | Side effect và kết quả đã được ghi nhận | Replay kết quả |
-| FAILED_FINAL | Lỗi vĩnh viễn đã được xác định | Trả kết quả lỗi đã lưu theo contract |
-| RETRYABLE | Có thể thử lại an toàn | Retry theo cùng operation/key sau reconcile |
-| UNKNOWN | Không biết hệ thống ngoài đã thực hiện hay chưa | Reconcile trước khi gọi lại |
-| EXPIRED | Hết thời gian lưu dedupe record | Chỉ xử lý lại theo policy và business identity |
+| `NEW` | No operation record exists | Claim and process |
+| `IN_PROGRESS` | One attempt owns the operation | Bounded wait or return in-progress status |
+| `COMPLETED` | Side effect and result recorded | Replay stored outcome |
+| `FAILED_FINAL` | Permanent failure determined | Replay stored failure per contract |
+| `RETRYABLE` | Safe to retry | Retry under same operation/key after reconciling |
+| `UNKNOWN` | Uncertain whether external system executed | Reconcile before re-invoking |
+| `EXPIRED` | Deduplication record retention elapsed | Handle only per policy and business identity |
 
-### 6.1. Không giải phóng key ngay khi timeout
+### 6.1. Never Release Keys Immediately on Timeout
 
-Nếu server timeout khi gọi payment provider, không được xóa key và cho request retry thực hiện charge mới. Provider có thể đã capture thành công nhưng response bị mất.
+If the server times out calling a payment provider, never delete the key and let retries execute a fresh charge. The provider may have captured the payment while the response dropped.
 
-Giữ trạng thái UNKNOWN, query provider bằng operation/provider reference hoặc retry với cùng idempotency key nếu provider hỗ trợ.
+Hold state as `UNKNOWN`, query the provider using an operation/provider reference, or retry with the exact same provider idempotency key if supported.
 
-### 6.2. Lease và worker crash
+### 6.2. Leases and Worker Crashes
 
-Nếu worker giữ key IN_PROGRESS rồi crash, record có thể bị kẹt. Dùng lease/heartbeat hoặc recovery policy:
+If a worker crashes holding a key in `IN_PROGRESS`, the record can stall indefinitely. Use leases/heartbeats and recovery policies:
 
-- Có owner/attempt ID.
-- Có thời điểm bắt đầu và lease expiry.
-- Chỉ owner hợp lệ được finalize.
-- Recovery worker kiểm tra side effect trước khi reclaim.
-- Không xem lease hết hạn là bằng chứng side effect chưa xảy ra.
+- Track owner/attempt ID.
+- Record start timestamp and lease expiry.
+- Allow only valid owners to finalize.
+- Require recovery workers to inspect side effects before reclaiming.
+- Never treat an expired lease as proof that no side effect occurred.
 
-### 6.3. Kết quả lỗi cũng cần semantics
+### 6.3. Failure Outcomes Need Semantics Too
 
-Nếu request đầu thất bại do validation, có thể lưu lỗi cuối cùng và replay. Nếu thất bại do dependency transient trước khi có side effect, có thể cho retry theo policy. Phân biệt permanent failure, retryable failure và unknown outcome.
+If the initial attempt fails validation, store and replay the permanent failure. If it fails due to a transient dependency outage prior to any side effect, allow retries per policy. Separate permanent failures, retryable failures, and unknown outcomes.
 
-## 7. Chống race condition khi hai request đến cùng lúc
+## 7. Preventing Race Conditions Under Concurrent Requests
 
-Kiểm thử tuần tự chưa đủ. Lỗi duplicate thường xuất hiện khi hai request cùng đọc trạng thái key gần như đồng thời.
+Sequential tests alone are insufficient. Duplicate bugs frequently appear when two requests read key state almost simultaneously.
 
-Ví dụ triển khai sai:
+Broken implementation example:
 
 ~~~text
 Request A: SELECT key -> not found
@@ -242,9 +242,9 @@ Request A: INSERT key
 Request B: INSERT key fails (too late)
 ~~~
 
-Unique constraint có thể chặn record trùng nhưng không tự thu hồi payment đã tạo bởi request B.
+Unique constraints block the duplicate key insert but cannot un-capture the second payment created by Request B.
 
-Thiết kế an toàn cần claim key trước side effect:
+Safe design claims the key before triggering side effects:
 
 ~~~text
 Request A: atomic INSERT key -> IN_PROGRESS (success)
@@ -255,200 +255,200 @@ Request A: commit result -> COMPLETED
 Request B: replay same result
 ~~~
 
-### 7.1. Test concurrency
+### 7.1. Testing Concurrency
 
-- Gửi nhiều request cùng key đồng thời.
-- Dùng barrier để tăng khả năng race.
-- Gửi cùng payload và cùng tenant.
-- Kiểm tra chỉ một business resource được tạo.
-- Kiểm tra side effect count đúng một.
-- Kiểm tra các response có cùng resource/result semantics.
-- Lặp lại với process restart hoặc database failover.
+- Dispatch multiple concurrent requests sharing one key.
+- Use synchronization barriers to maximize race windows.
+- Send identical payloads and tenants.
+- Verify only one business resource is created.
+- Verify side-effect count equals exactly one.
+- Verify all responses return identical resource/result semantics.
+- Repeat across process restarts or database failovers.
 
-### 7.2. Atomicity giữa record và business write
+### 7.2. Atomicity Between Idempotency Records and Business Writes
 
-Nếu idempotency record và business state nằm cùng database, có thể dùng transaction phù hợp để commit đồng thời. Nếu side effect ở hệ thống ngoài, cần workflow/outbox/provider idempotency; không thể giả định một database transaction bao trùm payment gateway, email và message broker.
+When idempotency records and business state share one database, wrap both in the same transaction. When side effects cross into external systems, use workflows, transactional outboxes, and provider idempotency—a single database transaction cannot span payment gateways, email providers, and message brokers.
 
-## 8. External side effect: payment, email, webhook và provisioning
+## 8. External Side Effects: Payments, Emails, Webhooks, and Provisioning
 
-Một thao tác có thể tạo nhiều side effect khác nhau:
+One action can produce multiple distinct side effects:
 
-- Insert order vào database.
-- Capture payment ở provider.
-- Publish OrderCreated event.
-- Gửi email xác nhận.
-- Reserve inventory.
-- Gọi partner webhook.
-- Tạo cloud resource.
+- Inserting an order row in a database.
+- Capturing payment at a provider.
+- Publishing an `OrderCreated` event.
+- Sending a confirmation email.
+- Reserving inventory.
+- Invoking partner webhooks.
+- Provisioning cloud resources.
 
-Deduplicate request ở API layer chưa chắc deduplicate được từng side effect. Cần định danh và idempotency ở mỗi boundary.
+Deduplicating requests at the API boundary does not automatically deduplicate every downstream side effect. Enforce identity and idempotency at every boundary.
 
-| Side effect | Cách bảo vệ |
+| Side Effect | Protection Mechanism |
 | --- | --- |
-| Database row | Unique business key/transaction |
-| Payment capture | Provider idempotency key và reconciliation |
+| Database row | Unique business keys/transactions |
+| Payment capture | Provider idempotency keys and reconciliation |
 | Event publish | Transactional outbox + event ID |
-| Event consume | Inbox/dedup store theo event ID |
-| Email/notification | Notification operation ID và provider support nếu có |
-| Inventory reservation | Reservation ID và state transition có điều kiện |
-| Webhook | Delivery ID, receiver deduplication và retry contract |
-| Cloud resource | Stable resource name/operation ID và desired-state reconcile |
+| Event consume | Inbox/dedup store keyed by event ID |
+| Email/notification | Notification operation ID and provider support where available |
+| Inventory reservation | Reservation ID and conditional state transitions |
+| Webhook | Delivery ID, receiver deduplication, and retry contract |
+| Cloud resource | Stable resource names/operation IDs and desired-state reconciliation |
 
-### 8.1. Transactional outbox
+### 8.1. Transactional Outbox
 
-Nếu order commit thành công nhưng publish event thất bại, retry có thể publish event hai lần nếu không có outbox identity. Transactional outbox ghi business update và event record trong cùng transaction; publisher có thể gửi lại nhưng event ID giữ nguyên để consumer deduplicate.
+If an order commits yet event publishing fails, retrying can double-publish unless outbox identity exists. Transactional outbox writes the business mutation and event record in one transaction; publishers may retry delivery, but the preserved event ID lets consumers deduplicate.
 
-### 8.2. Inbox/dedup ở consumer
+### 8.2. Consumer Inbox/Deduplication
 
-Consumer ghi nhận event ID đã xử lý. Việc claim event ID và cập nhật business state nên nằm trong cùng transaction khi cùng database. Nếu ACK bị mất, redelivery sẽ thấy event đã hoàn tất và không lặp side effect.
+Consumers persist processed event IDs. Claiming the event ID and updating business state should share one database transaction whenever possible. If an ACK drops, redelivery sees the completed inbox record and skips re-applying side effects.
 
-### 8.3. Không hứa exactly-once một cách chung chung
+### 8.3. Avoid Blanket "Exactly-Once" Claims
 
-Trong hệ thống phân tán, message có thể được giao at-least-once và response có thể mất. Thay vì tuyên bố toàn hệ thống exactly-once, thiết kế mỗi boundary có idempotency, deduplication, transactional state và reconciliation. Có thể đạt một side effect hiệu dụng một lần trong phạm vi được định nghĩa, nhưng phải nêu rõ boundary và failure assumptions.
+In distributed systems, messages can arrive at-least-once and responses can drop. Rather than claiming system-wide exactly-once delivery, engineer idempotency, deduplication, transactional state, and reconciliation at each boundary. Effectively once-applied side effects are achievable within explicit boundaries and failure assumptions.
 
-## 9. Duplicate request trong Rolling Update, Blue-Green và Canary
+## 9. Duplicate Requests During Rolling Update, Blue-Green, and Canary
 
-Triển khai nhiều phiên bản làm tăng khả năng một business operation đi qua nhiều instance/version.
+Multi-version rollouts increase the likelihood of one business operation spanning different instances or versions.
 
 ### 9.1. Rolling Update
 
-Request đầu có thể đến Pod v1, retry sau đó đến Pod v2. Nếu mỗi version có dedup store riêng hoặc cách tạo key khác nhau, request retry có thể tạo side effect lần hai.
+An initial attempt may hit Pod v1 while a retry lands on Pod v2. If versions maintain separate dedup stores or key formats, retries can duplicate side effects.
 
-Cần:
+Requirements:
 
-- Dùng chung idempotency store hoặc store có consistency phù hợp.
-- Giữ key scope/format ổn định giữa v1 và v2.
-- Tương thích schema của idempotency record.
-- Kiểm tra v1 và v2 hiểu trạng thái IN_PROGRESS/COMPLETED giống nhau.
-- Không retire record cũ trong khi retry window còn hiệu lực.
+- Share one idempotency store with appropriate consistency.
+- Keep key scopes/formats stable across v1 and v2.
+- Maintain idempotency record schema compatibility.
+- Ensure v1 and v2 interpret `IN_PROGRESS`/`COMPLETED` identically.
+- Never retire old records while retry windows remain open.
 
 ### 9.2. Blue-Green
 
-Blue và Green có thể cùng nhận traffic trong giai đoạn cutover/drain. Nếu retry chuyển từ Green về Blue, hai pool phải nhận diện cùng business operation. Không dùng version làm một phần key nếu điều đó khiến cùng thao tác thành hai key khác nhau.
+Blue and Green may both serve traffic during cutover/draining. If retries fall back from Green to Blue, both pools must recognize the exact same business operation. Never include version numbers inside idempotency keys if doing so creates distinct keys per pool.
 
-Nếu hai môi trường dùng database/dedup store riêng, cần cơ chế đồng bộ hoặc routing affinity đã được chứng minh. Không giả định chuyển traffic sẽ mang theo idempotency state.
+If both environments run separate databases/dedup stores, prove replication or routing fencing works. Never assume traffic shifting transfers in-memory idempotency state.
 
 ### 9.3. Canary
 
-Một request đầu đến candidate, retry có thể đến stable hoặc ngược lại. Candidate không được tự tạo namespace dedupe tách biệt làm mất khả năng nhận diện operation đã xử lý bởi stable.
+An initial request may reach candidate while a retry lands on stable—or vice versa. Candidate must never isolate a separate dedup namespace that blinds it to operations already processed by stable.
 
-Phân đoạn metric theo version để tìm lỗi, nhưng giữ idempotency identity ở cấp business operation xuyên version.
+Segment metrics by version to spot regressions, while keeping idempotency identities unified at the business operation level across versions.
 
-### 9.4. Rollback và mixed-version
+### 9.4. Rollback and Mixed-Version Operation
 
-Rollback code không xóa idempotency records hoặc event đã tạo. Version cũ phải đọc được record do version mới ghi. Nếu schema record thay đổi, dùng expand–migrate–contract và kiểm thử compatibility trước rollout.
+Code rollbacks do not delete idempotency records or emitted events. Older versions must parse records written by newer versions. When record schemas evolve, apply expand–migrate–contract and verify compatibility prior to rollout.
 
-## 10. Idempotency key, retention và TTL
+## 10. Idempotency Keys, Retention, and TTL
 
-Deduplication chỉ hiệu quả trong thời gian record còn được giữ. TTL phải dài hơn cửa sổ retry/replay thực tế.
+Deduplication works only while records remain stored. TTLs must exceed real retry/replay windows.
 
-Xét:
+Consider:
 
-- Client retry policy.
-- API Gateway/SDK retry window.
-- Queue retention và redelivery delay.
-- Webhook sender retry schedule.
-- Job retry và manual replay window.
-- Thời gian incident phát hiện và khôi phục.
-- Độ trễ batch/consumer.
-- Quy định nghiệp vụ/audit.
+- Client retry policies.
+- API Gateway/SDK retry windows.
+- Queue retention and redelivery delays.
+- Webhook sender retry schedules.
+- Job retries and manual replay windows.
+- Incident detection and recovery timelines.
+- Batch/consumer delays.
+- Business/audit policies.
 
-Nếu payment key hết hạn sau 24 giờ nhưng webhook có thể redeliver sau 72 giờ, duplicate charge có thể xảy ra nếu provider không còn nhận ra key cũ.
+If a payment key expires after 24 hours while webhooks redeliver up to 72 hours later, duplicate charges can occur once the store forgets the old key.
 
-### 10.1. TTL không nên ngắn hơn retry window
+### 10.1. TTL Must Never Be Shorter Than Retry Windows
 
-Đặt retention theo loại operation. Payment/order có thể cần lâu hơn cache invalidation hoặc thao tác không tạo side effect. Với business identity vĩnh viễn, unique constraint trên business resource có thể bổ sung bảo vệ sau khi idempotency cache hết TTL.
+Set retention per operation class. Payments/orders require longer retention than cache invalidations or side-effect-free calls. For permanent business identities, unique constraints on business resources provide secondary protection after idempotency records expire.
 
-### 10.2. Dọn record an toàn
+### 10.2. Safe Record Cleanup
 
-Cleanup job cần:
+Cleanup jobs must:
 
-- Chỉ xóa record hết hạn theo policy.
-- Không xóa IN_PROGRESS hoặc UNKNOWN chưa reconcile.
-- Giữ audit reference cần thiết.
-- Tránh xóa record đang được retry.
-- Có batch size và rate limit.
-- Có metric số record bị xóa và lỗi cleanup.
+- Delete only expired records per policy.
+- Never delete `IN_PROGRESS` or unreconciled `UNKNOWN` records.
+- Preserve required audit references.
+- Avoid deleting records currently undergoing retries.
+- Enforce batch sizes and rate limits.
+- Emit metrics on deleted counts and cleanup failures.
 
-### 10.3. Key reuse
+### 10.3. Key Reuse
 
-Nếu caller tái sử dụng key cho một business operation mới, server có thể trả kết quả cũ. Contract phải yêu cầu key mới cho intent mới và scope key rõ ràng. Với thao tác tạo order/payment, business ID/intent ID có thể là ràng buộc bổ sung.
+If a caller reuses an old key for a brand-new business intent, the server may replay the stale outcome. Contracts must mandate fresh keys per intent alongside strict key scoping. Order/payment creation can add business ID/intent ID constraints as extra guards.
 
-## 11. Kiểm thử timeout sau commit và kết quả UNKNOWN
+## 11. Testing Post-Commit Timeouts and UNKNOWN Outcomes
 
-Đây là tình huống cần có trong test suite vì nó mô phỏng lỗi phổ biến nhất:
+This scenario belongs in every test suite because it models the most common failure:
 
 ~~~text
-1. Server nhận request K-123
-2. Server claim idempotency key
-3. Server commit order/payment operation
-4. Response bị mất trước khi client nhận
-5. Client timeout
-6. Client retry K-123
-7. Server trả kết quả đã commit
-8. Side effect count vẫn bằng 1
+1. Server receives request K-123
+2. Server claims idempotency key
+3. Server commits order/payment operation
+4. Response is lost before reaching client
+5. Client times out
+6. Client retries K-123
+7. Server returns committed outcome
+8. Side effect count stays 1
 ~~~
 
-Cần test nhiều điểm cắt:
+Test multiple failure cut-points:
 
-- Timeout trước khi claim key.
-- Crash sau claim nhưng trước business transaction.
-- Crash trong transaction trước commit.
-- Crash ngay sau commit nhưng trước response.
-- External provider thành công nhưng response mất.
-- Server ghi COMPLETED thất bại sau khi provider đã thành công.
-- Client nhận response nhưng mất ACK ở tầng gọi phía trên.
+- Timeout before claiming the key.
+- Crash after claiming key, before business transaction.
+- Crash inside transaction prior to commit.
+- Crash immediately post-commit before sending response.
+- External provider succeeds while response drops.
+- Server fails marking `COMPLETED` after provider succeeded.
+- Client receives response while upper-tier caller loses ACK.
 
-Mỗi điểm cắt cần có recovery rule. Không được biến UNKNOWN thành FAILED chỉ để dễ retry.
+Define explicit recovery rules for every cut-point. Never downgrade `UNKNOWN` to `FAILED` merely to simplify retries.
 
 ### 11.1. Reconciliation
 
-Khi kết quả không rõ:
+When outcomes are ambiguous:
 
-1. Giữ operation ID và idempotency key.
-2. Query business database.
-3. Query provider hoặc external system bằng reference.
-4. Kiểm tra outbox/inbox và event log.
-5. Đối chiếu trạng thái cuối.
-6. Chỉ retry nếu chứng minh chưa thực hiện hoặc downstream đảm bảo idempotency.
-7. Ghi reconciliation result và actor.
+1. Preserve the operation ID and idempotency key.
+2. Query the business database.
+3. Query providers or external systems using references.
+4. Inspect outbox/inbox tables and event logs.
+5. Reconcile final state.
+6. Retry only when proven unexecuted or guaranteed idempotent downstream.
+7. Log reconciliation outcome and actor.
 
-## 12. Kiểm thử duplicate ở nhiều lớp
+## 12. Testing Duplicates Across Multiple Layers
 
-Một bài test đầy đủ cần xác định duplicate xuất hiện ở đâu:
+Comprehensive tests locate where duplicates arise:
 
-| Lớp | Tình huống | Điều cần xác minh |
+| Layer | Scenario | What to Verify |
 | --- | --- | --- |
-| UI/client | Double click, retry sau timeout | Client giữ nguyên operation key |
-| SDK | Retry 429/5xx/timeout | Không tạo key mới cho cùng operation |
-| API Gateway/LB | Retry upstream hoặc failover | Backend dedup được |
-| Application | Hai handler cùng nhận request | Atomic claim |
-| Database | Concurrent insert/update | Unique constraint/transaction |
+| UI/client | Double-clicks, retries post-timeout | Client retains identical operation key |
+| SDK | Retrying 429/5xx/timeouts | Never mints a new key for the same operation |
+| API Gateway/LB | Upstream retries or failovers | Backend deduplicates properly |
+| Application | Two handlers accept same request | Atomic claim |
+| Database | Concurrent inserts/updates | Unique constraints/transactions |
 | Queue | Message redelivery | Consumer inbox/dedup |
-| External provider | Timeout sau khi provider xử lý | Provider idempotency/reconcile |
-| Deployment | Request retry qua version khác | Shared contract/store |
-| Region failover | Retry sang region khác | Dedupe consistency/fencing |
-| Manual replay | Operator replay event/request | Giữ event/operation ID gốc |
+| External provider | Timeout post-provider execution | Provider idempotency/reconciliation |
+| Deployment | Retries spanning versions | Shared contract/store |
+| Region failover | Retries across regions | Dedupe consistency/fencing |
+| Manual replay | Operators replaying events/requests | Original event/operation ID preserved |
 
-Không chỉ test bằng cách gửi hai request nối tiếp vào một Pod. Phải kiểm tra các đường đi có thể xảy ra trong production.
+Never test merely by firing two sequential requests at a single Pod. Exercise production-realistic paths.
 
-## 13. Thiết kế test oracle: làm sao biết side effect chỉ xảy ra một lần?
+## 13. Designing Test Oracles: How to Prove Side Effects Occurred Only Once
 
-HTTP response 200 không chứng minh không có duplicate. Cần quan sát trạng thái và side effect ở nơi tạo ra chúng.
+An HTTP 200 response does not prove zero duplicates occurred. Inspect actual state and side effects wherever they persist.
 
-Một test oracle có thể xác minh:
+Test oracles should verify:
 
-- Số business resource được tạo theo operation ID.
-- Số payment capture/authorization tại provider sandbox.
-- Số event ID được publish.
-- Số lần consumer áp dụng business transition.
-- Số notification được tạo/gửi.
-- Số inventory reservation.
-- Số cloud resource tương ứng.
-- Response replay có cùng resource ID và outcome.
-- Audit log có đủ attempt nhưng chỉ một successful effect.
+- Business resources created per operation ID.
+- Payment captures/authorizations in provider sandboxes.
+- Emitted event ID counts.
+- Consumer state transitions applied.
+- Notifications generated/sent.
+- Inventory reservations created.
+- Provisioned cloud resources.
+- Replayed responses returning identical resource IDs and outcomes.
+- Audit logs recording multiple attempts but one successful effect.
 
-Ví dụ expected result:
+Example expected result:
 
 ~~~json
 {
@@ -463,32 +463,32 @@ Ví dụ expected result:
 }
 ~~~
 
-Attempt count có thể lớn hơn một; business effect count phải đúng theo contract. Nếu notification được thiết kế at-least-once, test phải kiểm tra dedupe ở notification provider/consumer thay vì chỉ đếm lần gọi API nội bộ.
+Attempt counts may exceed one; business effect counts must match contract. Where notifications are at-least-once, verify deduplication at the notification provider/consumer rather than counting internal API calls alone.
 
-## 14. Observability cho duplicate và idempotency
+## 14. Observability for Duplicates and Idempotency
 
-Metric và log cần giúp phân biệt retry bình thường, duplicate được deduplicate thành công và lỗi duplicate side effect.
+Metrics and logs must distinguish normal retries, successfully deduplicated duplicates, and genuine duplicate side-effect bugs.
 
-Metric gợi ý:
+Suggested metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| idempotency_requests_total | Tổng request có idempotency contract |
-| idempotency_replays_total | Số lần trả lại kết quả đã lưu |
-| idempotency_in_progress_total | Request gặp operation đang xử lý |
-| idempotency_payload_conflicts_total | Cùng key nhưng payload khác |
-| idempotency_claim_conflicts_total | Request thua atomic claim |
-| idempotency_unknown_outcomes_total | Operation chưa xác định kết quả |
-| duplicate_business_effects_total | Side effect trùng được phát hiện |
-| webhook_redeliveries_total | Webhook redelivery |
-| message_redeliveries_total | Message redelivery |
-| reconciliation_required_total | Operation cần đối soát |
+| `idempotency_requests_total` | Requests governed by idempotency contracts |
+| `idempotency_replays_total` | Stored results replayed |
+| `idempotency_in_progress_total` | Requests hitting in-flight operations |
+| `idempotency_payload_conflicts_total` | Same key with differing payloads |
+| `idempotency_claim_conflicts_total` | Requests losing atomic claim race |
+| `idempotency_unknown_outcomes_total` | Operations in unknown state |
+| `duplicate_business_effects_total` | Detected duplicate side effects |
+| `webhook_redeliveries_total` | Webhook redeliveries |
+| `message_redeliveries_total` | Queue message redeliveries |
+| `reconciliation_required_total` | Operations requiring reconciliation |
 
-Structured log nên ghi:
+Structured logs should include:
 
 - operation ID;
-- idempotency key đã được hash/tokenize theo policy;
-- tenant scope không nhạy cảm;
+- hashed/tokenized idempotency key per policy;
+- non-sensitive tenant scope;
 - request attempt number;
 - service version/revision;
 - result state;
@@ -496,230 +496,230 @@ Structured log nên ghi:
 - replay/dedup decision;
 - trace/correlation ID.
 
-Không log raw secret, payment credential hoặc PII không cần thiết. Không dùng idempotency key tùy ý làm metric label nếu cardinality cao. Dùng logs/traces cho định danh chi tiết, metric dùng label có giới hạn.
+Never log raw secrets, payment credentials, or unnecessary PII. Avoid arbitrary idempotency keys as high-cardinality metric labels; store detailed keys in logs/traces and keep metric labels bounded.
 
-### 14.1. Alert theo side effect, không chỉ theo duplicate count
+### 14.1. Alert on Side Effects, Not Just Duplicate Counts
 
-Duplicate được deduplicate thành công có thể là hoạt động bình thường. Alert khi:
+Successfully deduplicated retries are normal traffic. Alert when:
 
-- Duplicate business effect > 0.
-- Payload conflict tăng đột biến.
-- UNKNOWN tồn đọng quá lâu.
-- IN_PROGRESS vượt lease bất thường.
-- Provider idempotency conflict/error tăng.
-- Event consumer xử lý cùng event ID nhiều lần mà không deduplicate.
-- Side effect count không khớp business operation count.
+- Duplicate business effects > 0.
+- Payload conflicts spike sharply.
+- `UNKNOWN` states linger unresolved.
+- `IN_PROGRESS` durations exceed leases abnormally.
+- Provider idempotency conflicts/errors climb.
+- Event consumers apply the same event ID repeatedly without deduplicating.
+- Side-effect counts diverge from business operation counts.
 
-## 15. Bộ test bắt buộc trước release
+## 15. Mandatory Pre-Release Test Suite
 
-| Test case | Input | Kết quả mong đợi |
+| Test Case | Input | Expected Outcome |
 | --- | --- | --- |
-| Sequential duplicate | Cùng key, cùng payload, gửi hai lần | Một side effect, response replay |
-| Concurrent duplicate | N request cùng key đồng thời | Một owner, một side effect |
-| Same key, different payload | Cùng key nhưng amount/order khác | Conflict, không thêm side effect |
-| Different keys | Hai business intent khác nhau | Hai operation độc lập |
-| Timeout after commit | Server commit rồi mất response | Retry cùng key trả kết quả cũ |
-| Crash after claim | Process chết khi IN_PROGRESS | Recovery không tạo side effect thứ hai |
-| Provider timeout | Provider có thể đã xử lý | UNKNOWN và reconcile |
-| Message redelivery | Cùng event ID giao nhiều lần | Consumer áp dụng một lần |
-| Cross-version retry | Attempt đầu v1, retry v2 | Một business operation |
-| Cross-region retry | Attempt ở region A, retry region B | Dedup theo consistency contract |
-| TTL boundary | Retry trước/sau expiry | Hành vi đúng retention policy |
-| Tenant isolation | Hai tenant dùng cùng key string | Không đọc/ghi chéo kết quả |
-| Key reuse | Key cũ dùng cho intent mới | Bị từ chối hoặc theo contract rõ |
-| Replay after rollback | Replay event sau khi đổi version | Không lặp side effect |
-| Partial multi-effect | Order commit, notification lỗi | Resume notification, không tạo order mới |
+| Sequential duplicate | Same key, same payload, sent twice | One side effect, replayed response |
+| Concurrent duplicate | N concurrent requests sharing key | One owner, one side effect |
+| Same key, different payload | Same key with differing amount/order | Conflict error, zero new side effects |
+| Different keys | Two distinct business intents | Two independent operations |
+| Timeout after commit | Server commits then loses response | Retry with same key returns original result |
+| Crash after claim | Process dies while `IN_PROGRESS` | Recovery creates zero second side effects |
+| Provider timeout | Provider may have processed | `UNKNOWN` state and reconciliation |
+| Message redelivery | Same event ID delivered repeatedly | Consumer applies once |
+| Cross-version retry | Attempt 1 on v1, retry on v2 | Single business operation |
+| Cross-region retry | Attempt in region A, retry in region B | Dedupe per consistency contract |
+| TTL boundary | Retries before/after expiry | Correct retention policy behavior |
+| Tenant isolation | Two tenants send identical key strings | Zero cross-reading/writing of results |
+| Key reuse | Old key reused for new intent | Rejected or handled per explicit contract |
+| Replay after rollback | Event replayed post-version switch | Zero repeated side effects |
+| Partial multi-effect | Order commits, notification fails | Resumes notification without creating new order |
 
-## 16. Tích hợp kiểm thử với deployment strategy
+## 16. Integrating Tests with Deployment Strategies
 
 ### 16.1. Rolling Update
 
-- Chạy duplicate test khi v1 và v2 cùng tồn tại.
-- Gửi attempt đầu đến v1 và retry đến v2.
-- Kiểm tra shared idempotency store và schema compatibility.
-- Kiểm tra Pod drain không làm mất operation đang IN_PROGRESS.
-- Chỉ tăng rollout khi duplicate side effect bằng 0.
+- Run duplicate tests while v1 and v2 coexist.
+- Send initial attempt to v1 and retry to v2.
+- Verify shared idempotency stores and schema compatibility.
+- Verify Pod draining never loses `IN_PROGRESS` operations.
+- Advance rollout only with zero duplicate side effects.
 
 ### 16.2. Blue-Green
 
-- Gửi request đầu vào Green, retry vào Blue sau khi route rollback.
-- Kiểm tra Blue đọc được operation record do Green tạo.
-- Nếu dedupe store riêng, chứng minh replication/fencing hoạt động.
-- Kiểm tra event/queue consumer không bị hai pool cùng xử lý ngoài policy.
-- Giữ Blue trong rollback window đủ dài để retry/replay hợp lệ.
+- Send initial request to Green, retry to Blue after route rollback.
+- Verify Blue reads operation records created by Green.
+- If dedup stores are separate, prove replication/fencing works.
+- Ensure queue/event consumers do not run concurrently across pools violating policy.
+- Keep Blue alive long enough to cover valid retry/replay windows.
 
 ### 16.3. Canary
 
-- Gửi cùng operation qua stable và candidate.
-- Cố ý tạo retry khiến attempt chuyển version.
-- So sánh duplicate rate, side effect count và business success.
-- Không promote chỉ dựa trên HTTP 2xx.
-- Abort nếu phát hiện duplicate charge/order/reservation.
+- Route identical operations across stable and candidate.
+- Intentionally trigger retries shifting attempts across versions.
+- Compare duplicate rates, side-effect counts, and business success.
+- Never promote based solely on HTTP 2xx responses.
+- Abort immediately on duplicate charges/orders/reservations.
 
 ### 16.4. Recreate
 
-- Dừng và khởi động lại service trong lúc có operation IN_PROGRESS.
-- Kiểm tra operation record còn bền vững.
-- Kiểm tra worker lease và recovery.
-- Retry request sau restart bằng cùng key.
-- Xác minh không tạo side effect mới.
+- Stop and restart the service while operations sit `IN_PROGRESS`.
+- Verify operation records persist durably.
+- Verify worker leases and recovery.
+- Retry requests post-restart with the same key.
+- Confirm zero new side effects occur.
 
-## 17. Runbook khi phát hiện duplicate side effect
+## 17. Runbook When Duplicate Side Effects Are Detected
 
-1. Dừng hoặc hạn chế đường tạo side effect nếu lỗi còn tiếp diễn.
-2. Xác định operation ID, idempotency key, tenant và release version.
-3. Tìm các request attempt, trace và downstream reference.
-4. Kiểm tra database, outbox/inbox, queue và provider state.
-5. Xác định side effect nào đã xảy ra thật.
-6. Không retry bằng key mới.
-7. Reconcile với hệ thống ngoài.
-8. Thực hiện compensation theo nghiệp vụ nếu cần.
-9. Sửa idempotency/transaction/race condition.
-10. Chạy lại duplicate, concurrency và timeout tests.
-11. Triển khai fix theo Canary/Blue-Green với guardrail.
-12. Theo dõi duplicate side effect và đóng incident khi reconciliation hoàn tất.
+1. Halt or restrict the side-effect-creating path if faults persist.
+2. Identify operation IDs, idempotency keys, tenants, and release versions.
+3. Gather request attempts, traces, and downstream references.
+4. Inspect databases, outbox/inbox tables, queues, and provider state.
+5. Determine which side effects actually executed.
+6. Never retry using a new key.
+7. Reconcile against external systems.
+8. Issue business compensation if required.
+9. Fix idempotency, transaction, or race-condition defects.
+10. Re-run duplicate, concurrency, and timeout test suites.
+11. Deploy fixes via Canary/Blue-Green with guardrails.
+12. Monitor duplicate side effects and close the incident only once reconciliation finishes.
 
-### 17.1. Đặt mục tiêu phục hồi
+### 17.1. Setting Recovery Objectives
 
-- **RTO:** đo thời gian từ lúc phát hiện duplicate side effect đến khi dừng được nguồn phát sinh, xác định trạng thái các operation đang UNKNOWN, đối soát với hệ thống ngoài và xác minh request mới đã an toàn. RTO không chỉ là thời gian rollback image hoặc chuyển traffic.
-- **RPO:** xác định mức mất dữ liệu nghiệp vụ có thể chấp nhận. Với payment/order/event đã commit, ưu tiên bảo toàn operation ID, provider reference và audit trail; không xóa record chỉ để làm số liệu duplicate trở về 0.
-- Ghi số operation cần reconciliation, thời gian xử lý, side effect đã xác nhận và compensation đã thực hiện. Chỉ đóng incident khi dữ liệu và external state đã được đối chiếu.
+- **RTO:** measures elapsed time from detecting duplicate side effects until stopping the fault source, resolving `UNKNOWN` operations, reconciling external systems, and confirming new requests are safe. RTO is not merely image rollback or traffic-shift duration.
+- **RPO:** defines acceptable business data loss. For committed payments/orders/events, preserve operation IDs, provider references, and audit trails; never delete records just to make duplicate metrics read zero.
+- Record counts of operations reconciled, resolution durations, confirmed side effects, and issued compensations. Close incidents only once data and external state reconcile completely.
 
-Compensation không xóa lịch sử hành động cũ. Refund là một giao dịch mới bù cho capture; cancellation là một trạng thái nghiệp vụ mới. Ghi audit và idempotency cho cả thao tác compensation.
+Compensation never erases prior action history. A refund is a new transaction offsetting a capture; a cancellation is a new business state. Audit and enforce idempotency on compensation actions too.
 
-## 18. Bài thực hành: kiểm chứng checkout không tạo đơn hoặc charge trùng
+## 18. Lab Exercise: Proving Checkout Never Double-Orders or Double-Charges
 
-### Mục tiêu
+### Objectives
 
-- Xây dựng endpoint tạo payment/order có idempotency key.
-- Kiểm thử request lặp tuần tự và đồng thời.
-- Mô phỏng timeout sau commit.
-- Kiểm thử message redelivery và consumer deduplication.
-- Chuyển attempt qua hai version trong rollout.
-- Đối soát side effect ở database và payment sandbox.
+- Build an order/payment creation endpoint accepting idempotency keys.
+- Test sequential and concurrent duplicate requests.
+- Simulate post-commit timeouts.
+- Test message redelivery and consumer deduplication.
+- Route retry attempts across two versions mid-rollout.
+- Reconcile side effects in the database and payment sandbox.
 
-### Điều kiện lab
+### Lab Conditions
 
-- Checkout API chạy trong namespace sandbox.
-- Database có bảng business operation và idempotency record.
-- Payment provider sandbox hoặc mock có idempotency support.
-- Queue/event broker thử nghiệm.
-- Stable v1 và candidate v2.
-- Load/test tool có thể gửi request song song.
-- Dashboard/log theo operation ID và service version.
-- Không dùng payment credential hoặc dữ liệu khách hàng production.
+- Checkout API running in a sandbox namespace.
+- Database holding business operations and idempotency records.
+- Payment provider sandbox or mock supporting idempotency.
+- Test queue/event broker.
+- Stable v1 and candidate v2.
+- Load/test tool capable of parallel requests.
+- Dashboards/logs filtered by operation ID and service version.
+- Zero production payment credentials or customer data.
 
-### Thực hành A — Sequential duplicate
+### Lab A — Sequential Duplicates
 
-1. Tạo một payment intent test.
-2. Gửi POST với key K-100 và payload cố định.
-3. Lưu response/resource ID.
-4. Gửi lại cùng key và payload.
-5. Xác minh server trả cùng payment/order result.
-6. Đếm provider capture và business record; cả hai phải đúng một theo contract.
+1. Create a test payment intent.
+2. Send `POST` with key `K-100` and a fixed payload.
+3. Save the response/resource ID.
+4. Re-send the identical key and payload.
+5. Verify the server returns the identical payment/order outcome.
+6. Count provider captures and business records; both must equal exactly one per contract.
 
-### Thực hành B — Concurrent race
+### Lab B — Concurrent Race
 
-1. Dùng barrier để gửi 20 request đồng thời với cùng key.
-2. Giữ nguyên payload và tenant.
-3. Kiểm tra atomic claim chỉ cấp một owner.
-4. Kiểm tra các request còn lại nhận IN_PROGRESS hoặc replay result.
-5. Xác minh chỉ có một order/payment side effect.
-6. Lặp lại khi database connection bị reset và khi process restart.
+1. Use a barrier to fire 20 concurrent requests sharing the same key.
+2. Keep payload and tenant identical.
+3. Confirm atomic claim grants ownership to exactly one request.
+4. Confirm remaining requests receive `IN_PROGRESS` or replayed results.
+5. Confirm only one order/payment side effect occurred.
+6. Repeat while resetting database connections and restarting processes.
 
-### Thực hành C — Timeout sau commit
+### Lab C — Post-Commit Timeout
 
-1. Cho server commit order/payment trong sandbox.
-2. Chặn response hoặc ngắt kết nối trước khi client nhận.
-3. Client timeout và retry bằng cùng key.
-4. Kiểm tra operation record là COMPLETED hoặc được reconcile thành COMPLETED.
-5. Xác minh response retry tham chiếu cùng resource ID.
-6. Xác minh provider capture không tăng.
+1. Have the server commit an order/payment in sandbox.
+2. Block the response or drop the connection before client receipt.
+3. Have the client time out and retry using the identical key.
+4. Confirm the operation record is `COMPLETED` or reconciled to `COMPLETED`.
+5. Confirm retry responses reference the identical resource ID.
+6. Confirm provider capture count did not increment.
 
-### Thực hành D — Cross-version retry
+### Lab D — Cross-Version Retry
 
-1. Deploy stable v1 và candidate v2 cùng chạy.
-2. Gửi request đầu vào v1.
-3. Làm mất response để kích hoạt retry.
-4. Route retry sang v2.
-5. Xác minh hai version dùng chung key scope và dedupe contract.
-6. Kiểm tra v2 đọc được record do v1 tạo và ngược lại.
-7. Thực hiện rollback routing rồi replay cùng request.
-8. Xác minh side effect count vẫn bằng một.
+1. Run stable v1 and candidate v2 concurrently.
+2. Send initial request to v1.
+3. Drop the response to trigger a retry.
+4. Route the retry to v2.
+5. Confirm both versions share key scoping and dedup contracts.
+6. Verify v2 reads records created by v1 and vice versa.
+7. Execute route rollback and replay the identical request.
+8. Verify side-effect count stays at one.
 
-### Thực hành E — Queue redelivery
+### Lab E — Queue Redelivery
 
-1. Publish event OrderCreated với event ID cố định.
-2. Consumer xử lý side effect và commit inbox record.
-3. Giả lập ACK bị mất.
-4. Broker redeliver cùng event.
-5. Consumer nhận diện event đã xử lý.
-6. Xác minh inventory/notification không bị áp dụng lần hai.
-7. Thử consumer v1/v2 xử lý cùng event schema trong rollout.
+1. Publish an `OrderCreated` event with a fixed event ID.
+2. Let the consumer execute side effects and commit its inbox record.
+3. Simulate a lost ACK.
+4. Broker redelivers the same event.
+5. Consumer recognizes the processed event.
+6. Verify inventory/notifications are not applied twice.
+7. Test consumer v1/v2 handling the same event schema mid-rollout.
 
-### Thực hành F — Payload conflict và TTL
+### Lab F — Payload Conflict and TTL
 
-1. Gửi key K-200 với amount 100000.
-2. Gửi lại K-200 với amount 120000.
-3. Xác minh API trả conflict theo contract và không charge thêm.
-4. Gửi operation mới với key K-201; xác minh đây là intent độc lập.
-5. Thử retry trước/sau TTL.
-6. Xác minh cleanup không xóa UNKNOWN hoặc IN_PROGRESS chưa reconcile.
+1. Send key `K-200` with amount 100000.
+2. Re-send `K-200` with amount 120000.
+3. Confirm API returns conflict per contract with zero extra charges.
+4. Send a new operation with key `K-201`; confirm it executes as an independent intent.
+5. Test retries before and after TTL expiry.
+6. Verify cleanup never deletes unreconciled `UNKNOWN` or `IN_PROGRESS` records.
 
-### Nhật ký lab
+### Lab Log
 
-| Kịch bản | Attempts | Business effect mong đợi | Version path | Kết quả |
+| Scenario | Attempts | Expected Business Effects | Version Path | Outcome |
 | --- | ---: | ---: | --- | --- |
 | Sequential duplicate | 2 | 1 | v1 → v1 | Replay |
-| Concurrent duplicate | 20 | 1 | v1 | Một owner |
+| Concurrent duplicate | 20 | 1 | v1 | Single owner |
 | Timeout after commit | 2 | 1 | v1 → v1 | Same resource ID |
 | Cross-version retry | 2+ | 1 | v1 → v2 | Shared dedupe |
 | Queue redelivery | 2 | 1 | worker v1/v2 | Inbox dedupe |
-| Same key, new payload | 2 | 1 hoặc 0 lần mới | v2 | Conflict |
-| New key, new intent | 1 | 1 intent mới | v2 | Independent operation |
+| Same key, new payload | 2 | 1 or 0 new | v2 | Conflict |
+| New key, new intent | 1 | 1 new intent | v2 | Independent operation |
 
-Ghi operation ID, key reference, attempt count, release version, database row, provider reference, event ID và timestamp. Không lưu credential hoặc raw payment data trong log.
+Log operation IDs, key references, attempt counts, release versions, database rows, provider references, event IDs, and timestamps. Never store credentials or raw payment data in logs.
 
-## 19. Sai lầm thường gặp
+## 19. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Tạo idempotency key mới cho mỗi retry | Server coi mỗi attempt là thao tác mới | Tạo key một lần cho business intent |
-| Dùng trace ID làm idempotency key | Retry có trace mới và bypass dedupe | Tách correlation ID và operation key |
-| Chỉ kiểm tra request tuần tự | Bỏ sót race condition | Test đồng thời với barrier |
-| Check-then-insert không atomic | Hai request cùng thực hiện side effect | Atomic claim, unique constraint và transaction |
-| Chỉ deduplicate ở API | Worker/provider vẫn tạo side effect trùng | Idempotency tại từng boundary |
-| Xóa key khi timeout | Retry tạo charge/order lần hai | Giữ UNKNOWN và reconcile |
-| TTL ngắn hơn retry/replay window | Duplicate xuất hiện sau khi record hết hạn | Retention theo retry policy |
-| Mỗi version có dedupe store riêng | Retry qua version bypass idempotency | Shared store hoặc consistency contract |
-| Gắn version vào idempotency key | Cùng operation thành key khác khi rollout | Key ổn định xuyên version |
-| Cùng key nhưng payload khác vẫn xử lý | Một intent có hai semantics | Fingerprint và conflict |
-| ACK message trước khi commit business state | Mất message khi consumer crash | Commit state/inbox rồi ACK |
-| Publish event không có outbox identity | Retry publish event trùng | Transactional outbox và event ID |
-| Coi HTTP 200 là không có duplicate | Side effect phía sau có thể đã lặp | Test oracle tại database/provider/consumer |
-| Không đối soát external provider | Không biết charge đã xảy ra chưa | Provider reference và reconciliation |
-| Compensation không idempotent | Refund/cancel cũng bị lặp | Operation ID riêng cho compensation |
+| Minting a new idempotency key per retry | Server treats each attempt as new work | Generate key once per business intent |
+| Using trace IDs as idempotency keys | Retries mint new traces and bypass dedupe | Separate correlation IDs from operation keys |
+| Testing only sequential requests | Misses race conditions | Test concurrently with barriers |
+| Non-atomic check-then-insert | Two requests both run side effects | Atomic claims, unique constraints, and transactions |
+| Deduplicating only at API layer | Workers/providers still double-execute | Enforce idempotency at every boundary |
+| Deleting keys on timeout | Retries create duplicate charges/orders | Hold `UNKNOWN` and reconcile |
+| TTL shorter than retry/replay windows | Duplicates occur after record expiry | Match retention to retry policies |
+| Separate dedup stores per version | Cross-version retries bypass idempotency | Share store or consistency contracts |
+| Embedding version in idempotency key | Same operation hashes differently during rollout | Keep keys version-stable |
+| Processing same key with differing payload | One intent executes two semantics | Fingerprint and reject conflicts |
+| ACKing messages before committing state | Messages lost on consumer crash | Commit state/inbox before ACK |
+| Publishing events without outbox IDs | Retries publish duplicate events | Transactional outbox and event IDs |
+| Assuming HTTP 200 proves no duplicates | Downstream side effects may have repeated | Place test oracles at DB/provider/consumer |
+| Skipping external provider reconciliation | Unknown whether charge ran | Store provider references and reconcile |
+| Non-idempotent compensation | Refunds/cancellations duplicate too | Assign dedicated operation IDs to compensations |
 
-## 20. Tự kiểm tra kiến thức
+## 20. Self-Check Questions
 
-1. Vì sao duplicate request có thể xuất hiện dù người dùng chỉ gửi một lần?
-2. Phân biệt request ID, trace ID và idempotency key.
-3. Vì sao POST không tự có semantics idempotent?
-4. Một idempotency key cần scope theo những thông tin nào?
-5. Vì sao thao tác claim key phải atomic trước side effect?
-6. Khi cùng key đến với payload khác, hệ thống nên xử lý thế nào?
-7. Vì sao timeout sau commit phải được xem là UNKNOWN thay vì FAILED?
-8. Làm thế nào để xử lý worker crash khi operation đang IN_PROGRESS?
-9. Vì sao API deduplication chưa đủ cho payment, email và event?
-10. Transactional outbox và inbox giải quyết phần nào của duplicate?
-11. Vì sao không nên dùng version làm một phần idempotency key?
-12. TTL của dedupe record phải liên hệ với retry/replay window ra sao?
-13. Làm sao kiểm chứng chỉ có một side effect khi có 20 request đồng thời?
-14. Những tình huống nào cần được kiểm thử khi rollout nhiều phiên bản?
-15. Vì sao không nên tuyên bố exactly-once cho toàn hệ thống phân tán?
+1. Why can duplicate requests occur even when a user submits only once?
+2. Distinguish request ID, trace ID, and idempotency key.
+3. Why is `POST` not inherently idempotent?
+4. What dimensions should an idempotency key be scoped by?
+5. Why must key claims be atomic prior to side effects?
+6. When the same key arrives with a different payload, how should the system respond?
+7. Why must post-commit timeouts be treated as `UNKNOWN` rather than `FAILED`?
+8. How do you handle worker crashes while an operation is `IN_PROGRESS`?
+9. Why is API-layer deduplication insufficient for payments, emails, and events?
+10. Which parts of duplication do transactional outboxes and consumer inboxes solve?
+11. Why should version numbers be excluded from idempotency keys?
+12. How must dedup record TTL relate to retry/replay windows?
+13. How do you verify only one side effect happened under 20 concurrent requests?
+14. Which scenarios must be tested during multi-version rollouts?
+15. Why should you avoid claiming system-wide "exactly-once" guarantees in distributed systems?
 
-**Gợi ý đối chiếu:** (1) timeout, retry, redelivery, double click hoặc failover; (2) request/trace nhận diện lần truyền tải, idempotency key nhận diện business operation; (3) POST thường tạo resource hoặc side effect mới mỗi lần; (4) tenant/principal, operation scope và key; (5) ngăn hai owner cùng thực hiện trước khi side effect xảy ra; (6) trả conflict và không tạo side effect mới; (7) hệ thống ngoài có thể đã commit dù response mất; (8) lease/heartbeat và reconcile trước khi reclaim; (9) mỗi external boundary có thể retry độc lập; (10) outbox bảo đảm event gắn với transaction, inbox deduplicate consumer; (11) retry qua version khác phải nhận diện cùng operation; (12) dài hơn mọi cửa sổ retry, redelivery và manual replay được hỗ trợ; (13) đếm business resource và provider side effect, không chỉ response; (14) retry v1→v2, rollback, queue redelivery, shared store và schema compatibility; (15) delivery/reply có thể lặp, cần idempotency và reconciliation theo từng boundary.
+**Answer guide:** (1) timeouts, retries, redeliveries, double-clicks, or failovers; (2) request/trace identify transport attempts, idempotency keys identify business operations; (3) `POST` typically creates new resources or side effects on each call; (4) tenant/principal, operation scope, and key; (5) prevents two concurrent owners executing before side effects occur; (6) return conflict and execute zero new side effects; (7) external systems may have committed even though the response dropped; (8) leases/heartbeats and reconciliation before reclaiming; (9) every external boundary can retry independently; (10) outbox binds events to transactions, inbox deduplicates consumers; (11) cross-version retries must recognize the identical operation; (12) longer than every supported retry, redelivery, and manual replay window; (13) count business resources and provider side effects, not just responses; (14) v1→v2 retries, rollbacks, queue redeliveries, shared stores, and schema compatibility; (15) deliveries/replies can repeat, requiring idempotency and reconciliation at each boundary.
 
 ---
 
-**Nguyên tắc vận hành:** request trùng lặp là điều bình thường trong hệ thống có retry và message redelivery. Bảo vệ side effect bằng một business operation ID ổn định, atomic idempotency claim, kết quả có thể replay và deduplication tại từng external boundary. Kiểm thử cả request đồng thời, timeout sau commit, redelivery và retry đi qua nhiều version; chỉ tuyên bố an toàn khi business side effect count đã được xác minh ở nơi thực sự tạo ra tác động.
+**Operational principle:** duplicate requests are normal in systems with retries and message redeliveries. Protect side effects using stable business operation IDs, atomic idempotency claims, replayable outcomes, and deduplication at every external boundary. Test concurrent requests, post-commit timeouts, redeliveries, and cross-version retries; declare safety only after business side-effect counts are verified where effects truly happen.

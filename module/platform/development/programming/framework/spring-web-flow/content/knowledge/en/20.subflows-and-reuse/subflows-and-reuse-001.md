@@ -1,104 +1,104 @@
-# Chia một hành trình lớn thành các flow có hợp đồng riêng
+# Splitting a Large Journey into Flows with Explicit Contracts
 
-Một hành trình web gồm nhiều bước thường bắt đầu đơn giản: hiển thị form, nhận dữ liệu, kiểm tra rồi chuyển màn hình. Khi hệ thống lớn hơn, một hành trình đăng ký có thể phải thu thập hồ sơ, xác minh email, chọn gói dịch vụ và xác nhận thanh toán. Nếu tất cả bước được đặt trong một flow với hàng chục state và transition, các nhánh quay lại, hủy, lỗi và thử lại sẽ khó kiểm soát.
+A multi-step web journey often starts simple: render a form, receive data, validate it, and move to the next screen. As the system grows, a registration journey might need to collect profile details, verify an email address, select a service plan, and confirm payment. If all steps are placed in a single flow with dozens of states and transitions, back, cancel, error, and retry branches quickly become hard to control.
 
-**Spring Web Flow (SWF)** cho phép tổ chức hành trình thành một **flow cha** điều phối nghiệp vụ chính và các **subflow** đảm nhiệm những quy trình con có trách nhiệm rõ ràng. Mỗi subflow công bố *dữ liệu đầu vào*, *những kết quả kết thúc* và *dữ liệu trả về*. Phần cha chỉ cần biết hợp đồng đó, không cần biết các màn hình hay cách lưu trạng thái bên trong phần con.
+**Spring Web Flow (SWF)** lets you organize a journey into a **parent flow** that orchestrates the main business process and **subflows** that handle sub-processes with clear responsibilities. Each subflow publishes its *input data*, *ending outcomes*, and *returned output data*. The parent only needs to know that contract, without knowing the screens or internal state storage inside the child.
 
-Bài học này hướng dẫn cách xác định ranh giới subflow, thiết kế hợp đồng input/output và kết nối các flow bằng `<subflow-state>`, kèm ví dụ Spring Web Flow XML, các tình huống lỗi và cách kiểm thử.
+This lesson guides you through identifying subflow boundaries, designing input/output contracts, and connecting flows using `<subflow-state>`, along with Spring Web Flow XML examples, error scenarios, and testing strategies.
 
-## 1. Khi nào một flow lớn trở nên khó bảo trì?
+## 1. When Does a Large Flow Become Hard to Maintain?
 
-Giả sử ứng dụng có hành trình đăng ký tài khoản:
+Suppose an application has an account registration journey:
 
-1. Nhận mã mời và tạo bản nháp đăng ký.
-2. Nhập thông tin tài khoản.
-3. Xác minh số điện thoại hoặc email.
-4. Kiểm tra thông tin và chọn xác nhận.
-5. Tạo tài khoản chính thức rồi hiển thị kết quả.
+1. Receive an invitation code and create a registration draft.
+2. Enter account information.
+3. Verify a phone number or email address.
+4. Review the details and confirm.
+5. Create the official account and display the result.
 
-Nếu dồn tất cả vào một flow, sơ đồ trạng thái sẽ phình to khi bước xác minh bổ sung nhiều nhánh: gửi mã, hết hạn, nhập sai mã, gửi lại, hủy. Ngay cả khi hành trình cha chỉ quan tâm **đã xác minh thành công hay chưa**, nó vẫn phải trực tiếp duy trì các transition nhỏ của bước con.
+If everything is crammed into one flow, the state diagram balloons as the verification step adds more branches: sending a code, expiration, entering an invalid code, resending, and cancelling. Even though the parent journey only cares **whether verification succeeded or not**, it still has to directly maintain all the fine-grained transitions of the child step.
 
-Tình trạng này dẫn đến một số vấn đề:
+This situation leads to several problems:
 
-| Vấn đề | Biểu hiện | Hướng xử lý bằng subflow |
+| Problem | Symptom | Subflow Solution |
 | --- | --- | --- |
-| Flow chính quá nhiều state | Khó tìm bước chịu trách nhiệm khi phát sinh lỗi | Đóng gói nhóm state thành một quy trình con |
-| Cùng một quy trình lặp lại | Đăng ký, đổi email, khôi phục tài khoản đều có bước xác minh | Tạo một subflow xác minh dùng được ở nhiều nơi |
-| Logic nội bộ bị rò rỉ | Flow cha biết tên mọi state xác minh | Cha chỉ biết `verified` và `cancelled` |
-| Phụ thuộc vào dữ liệu ngầm | State con đọc/sửa trực tiếp nhiều biến ngoài phạm vi | Truyền input có tên và xuất output rõ ràng |
-| Test khó cô lập | Muốn thử đường đi đăng ký phải dựng toàn bộ luồng xác minh | Kiểm thử riêng hợp đồng con và transition cha |
+| Main flow has too many states | Hard to locate the responsible step when an error occurs | Encapsulate a group of states into a sub-process |
+| Same process repeated | Registration, email change, and account recovery all have a verification step | Create one reusable verification subflow |
+| Internal logic leaks | Parent flow knows the names of every verification state | Parent only knows `verified` and `cancelled` |
+| Implicit data dependencies | Child states directly read/modify many out-of-scope variables | Pass named inputs and emit explicit outputs |
+| Tests hard to isolate | Testing the registration path requires setting up the entire verification flow | Test the child contract and parent transitions separately |
 
-Mục tiêu của việc tách flow là tạo một **ranh giới nghiệp vụ có ý nghĩa**, chứ không phải tách mỗi view-state thành một subflow.
+The goal of splitting flows is to establish a **meaningful business boundary**, not to turn every view-state into a subflow.
 
-## 2. Vai trò của flow cha, subflow và hợp đồng dữ liệu
+## 2. Roles of Parent Flow, Subflow, and Data Contracts
 
-Flow cha sở hữu **mục tiêu cuối cùng** và quyết định cần thực hiện các quy trình con theo thứ tự nào. Subflow sở hữu **các state, form, transition và xử lý lỗi nội bộ** của một công việc con.
+The parent flow owns the **overall goal** and decides the order in which sub-processes execute. A subflow owns the **internal states, forms, transitions, and error handling** of a single sub-task.
 
-Ví dụ, flow `registration` cần kết quả xác minh liên hệ để hoàn tất đăng ký. Nó gọi flow `contact-verification` và chỉ cần biết:
+For example, the `registration` flow needs a contact verification result to finish registering. It calls the `contact-verification` flow and only needs to know:
 
 ```text
-Tên flow con: contact-verification
+Subflow name: contact-verification
 
 INPUT
-  draftId: long, bắt buộc
+  draftId: long, required
 
 OUTCOME
   verified
     OUTPUT verifiedContactId: long
   cancelled
-    không có output bắt buộc
+    no required output
 
-NGỮ NGHĨA
-  verified  = service đã xác minh một phương thức liên hệ hợp lệ
-  cancelled = người dùng từ bỏ bước xác minh
+SEMANTICS
+  verified  = service verified a valid contact method
+  cancelled = user abandoned the verification step
 ```
 
-Hai thành phần thường bị nhầm:
+Two parts are commonly confused:
 
-- **Outcome** là tên `end-state` mà subflow kết thúc, ví dụ `verified`. Flow cha dùng outcome để chọn transition.
-- **Output** là tập thuộc tính được xuất ở `end-state` đó, ví dụ `verifiedContactId`. Flow cha lấy output trong event tương ứng.
+- **Outcome** is the `end-state` name at which the subflow terminates, such as `verified`. The parent flow uses the outcome to choose a transition.
+- **Output** is the set of attributes exported by that `end-state`, such as `verifiedContactId`. The parent flow reads the output from the corresponding event.
 
-Hợp đồng có thể được hình dung bằng sơ đồ:
+The contract can be visualized with a diagram:
 
 ```mermaid
 flowchart LR
-    C["Khởi chạy registration<br/>invitationCode"] --> P["Flow cha: registration"]
+    C["Launch registration<br/>invitationCode"] --> P["Parent flow: registration"]
     P -->|"input: draftId"| S["Subflow: contact-verification"]
     S -->|"verified + verifiedContactId"| P
     S -->|"cancelled"| P
-    P -->|"registered + accountId"| F["Bên gọi flow cha"]
+    P -->|"registered + accountId"| F["Parent flow caller"]
     P -->|"cancelled"| F
 ```
 
-Đường đi thành công và đường đi hủy là **hai hợp đồng kết quả khác nhau**. Không thể giả định `verifiedContactId` luôn có mặt khi subflow kết thúc.
+The success path and the cancellation path are **two distinct outcome contracts**. You cannot assume `verifiedContactId` is always present when the subflow ends.
 
-## 3. Chọn ranh giới subflow dựa trên trách nhiệm
+## 3. Choosing Subflow Boundaries Based on Responsibility
 
-Một đoạn hành trình phù hợp để tách thành subflow khi nó có đủ các đặc điểm sau:
+A segment of a journey is a good candidate for extraction into a subflow when it has the following characteristics:
 
-1. **Mục tiêu riêng:** Có thể mô tả bằng một động từ và đối tượng rõ ràng, chẳng hạn “xác minh liên hệ”, “chọn địa chỉ giao hàng”, “chấp nhận điều khoản”.
-2. **Điểm vào được xác định:** Biết trước dữ liệu cần thiết để bắt đầu, chẳng hạn `draftId` hoặc `orderId`.
-3. **Điểm ra hữu hạn:** Có một số outcome rõ ràng, chẳng hạn `verified`, `cancelled`, `expired`.
-4. **Trạng thái nội bộ độc lập:** Những form, attempt counter hay màn hình phụ không cần xuất cho flow cha.
-5. **Có khả năng phát triển hoặc tái sử dụng riêng:** Logic có thể thay đổi trong khi hợp đồng giao tiếp giữ ổn định.
+1. **Distinct goal:** Can be described with a clear verb and object, such as "verify contact", "select shipping address", or "accept terms".
+2. **Well-defined entry point:** Known required data to start, such as `draftId` or `orderId`.
+3. **Finite exit points:** A small set of clear outcomes, such as `verified`, `cancelled`, or `expired`.
+4. **Independent internal state:** Forms, attempt counters, or auxiliary screens that do not need to be exposed to the parent flow.
+5. **Ability to evolve or be reused independently:** Internal logic can change while the communication contract stays stable.
 
-Ngược lại, chỉ nên giữ trong flow cha nếu bước đó là thao tác điều hướng đơn giản, chỉ có một view và không tạo ra ranh giới nghiệp vụ riêng. Tách quá nhỏ làm xuất hiện nhiều input/output không cần thiết và khiến việc theo dõi hành trình khó hơn.
+Conversely, keep a step in the parent flow if it is just a simple navigation step with a single view and does not form its own business boundary. Splitting too finely creates unnecessary inputs/outputs and makes the journey harder to follow.
 
-### 3.1. So sánh các lựa chọn tổ chức
+### 3.1. Comparing Organization Options
 
-| Lựa chọn | Khi phù hợp | Đặc điểm |
+| Option | When Appropriate | Characteristics |
 | --- | --- | --- |
-| Thêm một `view-state` | Chỉ cần màn hình mới trong cùng quy trình | Cùng flow scope, điều hướng trực tiếp |
-| Thêm `action-state` hoặc `decision-state` | Gọi service hoặc rẽ nhánh dựa trên điều kiện | Không nhất thiết tạo giao diện mới |
-| Tạo `subflow-state` | Có quy trình con nhiều bước, outcome và dữ liệu trả về riêng | Cha chờ subflow kết thúc, nhận event/output |
-| Tạo flow top-level độc lập | Người dùng bắt đầu một hành trình khác qua URL hoặc chức năng riêng | Có vòng đời khởi chạy/kết thúc độc lập |
-| Đưa logic vào Spring service | Quy tắc nghiệp vụ, kiểm tra quyền, truy cập database | Dùng chung được ngoài web flow, không sở hữu màn hình |
+| Add a `view-state` | Only a new screen is needed within the same process | Same flow scope, direct navigation |
+| Add an `action-state` or `decision-state` | Calling a service or branching on a condition | Does not necessarily create a new UI view |
+| Create a `subflow-state` | Multi-step sub-process with its own outcomes and returned data | Parent waits for subflow to end, receives event/output |
+| Create an independent top-level flow | User starts another journey via a separate URL or feature | Independent start/end lifecycle |
+| Put logic in a Spring service | Business rules, permission checks, database access | Reusable outside web flow, owns no screens |
 
-Một subflow có thể gọi service bên dưới; service không nên phụ thuộc vào tên state của Web Flow. Nhờ vậy việc xác minh mã có thể được dùng thêm ở API hoặc tác vụ nền nếu cần.
+A subflow can call underlying services; services should not depend on Web Flow state names. That way, code verification can also be reused by an API or background job if needed.
 
-## 4. Khai báo input ở ranh giới flow
+## 4. Declaring Inputs at the Flow Boundary
 
-Mỗi flow có thể khai báo `<input>` ở cấp gốc. Đây là danh sách dữ liệu mà bên gọi được phép và/hoặc bắt buộc phải cung cấp khi khởi chạy.
+Each flow can declare `<input>` elements at the root level. This is the list of data that callers are allowed and/or required to provide when starting the flow.
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -113,26 +113,26 @@ Mỗi flow có thể khai báo `<input>` ở cấp gốc. Đây là danh sách d
                   result="flowScope.contactForm" />
     </on-start>
 
-    <!-- Các state nội bộ nằm ở đây. -->
+    <!-- Internal states go here. -->
 </flow>
 ```
 
-Ý nghĩa những thuộc tính quan trọng:
+Meaning of the key attributes:
 
-| Thuộc tính | Cách dùng | Hệ quả |
+| Attribute | Usage | Effect |
 | --- | --- | --- |
-| `name` | `name="draftId"` | Tên input công khai; phải khớp tên được truyền từ bên gọi |
-| `type` | `type="long"` | Yêu cầu giá trị có kiểu thích hợp hoặc có thể được chuyển đổi sang kiểu đó |
-| `required` | `required="true"` | Input phải hiện diện và đáp ứng ràng buộc bắt buộc |
-| `value` | `value="flowScope.draftId"` | Khi khai báo trong flow, cho biết biểu thức **đích nhận** input |
+| `name` | `name="draftId"` | Public input name; must match the name passed by the caller |
+| `type` | `type="long"` | Requires a value of the appropriate type or convertible to that type |
+| `required` | `required="true"` | Input must be present and satisfy the required constraint |
+| `value` | `value="flowScope.draftId"` | When declared inside the flow, specifies the **target** expression receiving the input |
 
-Nếu không chỉ định biểu thức đích, input theo tên được lưu trong `flowScope` của flow được khởi chạy. Chẳng hạn, `draftId` có thể được đọc bởi biểu thức `draftId` hoặc `flowScope.draftId`.
+If no target expression is specified, the named input is stored in `flowScope` of the started flow. For example, `draftId` can be read via `draftId` or `flowScope.draftId`.
 
-**Phân biệt:** `required="true"` và `type="long"` kiểm tra tính hiện diện/kiểu dữ liệu, không xác minh được ID này thuộc về người đăng nhập. Service phải kiểm tra quyền sở hữu, trạng thái bản nháp và quyền thực hiện thao tác trước khi gửi mã xác minh.
+**Distinction:** `required="true"` and `type="long"` check presence and data type; they do not verify that this ID belongs to the logged-in user. The service must verify ownership, draft status, and authorization before sending a verification code.
 
-## 5. Gọi flow con bằng `<subflow-state>`
+## 5. Calling a Child Flow with `<subflow-state>`
 
-Flow cha sử dụng `<subflow-state>` để tạm giao quyền điều hướng cho flow con:
+The parent flow uses `<subflow-state>` to temporarily hand navigation control to the child flow:
 
 ```xml
 <subflow-state id="verifyContact" subflow="contact-verification">
@@ -148,29 +148,29 @@ Flow cha sử dụng `<subflow-state>` để tạm giao quyền điều hướng
 </subflow-state>
 ```
 
-Đọc đoạn XML theo thứ tự:
+Reading the XML step by step:
 
-1. Khi flow cha chuyển tới state `verifyContact`, Spring Web Flow tìm và khởi chạy định nghĩa flow có ID `contact-verification`.
-2. `<input name="draftId" value="flowScope.draft.id" />` tính biểu thức ở **flow cha** và chuyển giá trị sang flow con dưới tên `draftId`.
-3. Flow cha tạm ngừng tại subflow-state trong khi flow con thực hiện các state nội bộ.
-4. Khi flow con đi đến một `end-state`, ID của end-state trở thành event trả về cho flow cha.
-5. Nếu event là `verified`, flow cha lấy output `verifiedContactId` qua `currentEvent.attributes.verifiedContactId`, rồi quay lại `review`.
-6. Nếu event là `cancelled`, flow cha quay về `editProfile`, không yêu cầu output xác minh.
+1. When the parent flow transitions to state `verifyContact`, Spring Web Flow locates and launches the flow definition with ID `contact-verification`.
+2. `<input name="draftId" value="flowScope.draft.id" />` evaluates the expression in the **parent flow** and passes the value to the child flow under the name `draftId`.
+3. The parent flow pauses at the subflow-state while the child flow executes its internal states.
+4. When the child flow reaches an `end-state`, the ID of that end-state becomes the event returned to the parent flow.
+5. If the event is `verified`, the parent reads the `verifiedContactId` output via `currentEvent.attributes.verifiedContactId`, then proceeds to `review`.
+6. If the event is `cancelled`, the parent returns to `editProfile`, without requiring any verification output.
 
-**Điểm dễ nhầm:** `value` trong `<input>` *của subflow-state* là biểu thức **nguồn gửi đi** từ cha; còn `value` trong `<input>` *của flow con* là biểu thức **đích nhận**. Hai nơi có cùng tên thẻ nhưng vai trò khác nhau.
+**Common confusion:** `value` inside `<input>` *of a subflow-state* is the **outbound source** expression from the parent; whereas `value` inside `<input>` *of the child flow* is the **inbound target** expression. Both places share the same tag name but play opposite roles.
 
-### 5.1. Tên state khác với tên flow
+### 5.1. State Name vs. Flow Name
 
-Trong `<subflow-state id="verifyContact" subflow="contact-verification">`:
+In `<subflow-state id="verifyContact" subflow="contact-verification">`:
 
-- `id="verifyContact"` là tên state nội bộ của **flow cha**. Các transition bên trong flow cha có thể chuyển tới ID này.
-- `subflow="contact-verification"` là ID định nghĩa **flow con** đã được `FlowDefinitionRegistry` nhận diện.
+- `id="verifyContact"` is the internal state name of the **parent flow**. Transitions within the parent flow can target this ID.
+- `subflow="contact-verification"` is the **child flow** definition ID registered in `FlowDefinitionRegistry`.
 
-Không bắt buộc hai tên phải giống nhau. Trên thực tế, nên đặt tên state thể hiện **vai trò trong hành trình cha**, còn tên flow con thể hiện **chức năng có thể tái sử dụng**.
+The two names do not have to match. In practice, name the state to reflect its **role in the parent journey**, and name the child flow to reflect its **reusable capability**.
 
-## 6. Xuất kết quả khi subflow kết thúc
+## 6. Exporting Results When a Subflow Ends
 
-Flow con định nghĩa từng nhánh kết thúc thông qua `<end-state>`. Thêm `<output>` nếu nhánh đó cần trả dữ liệu:
+The child flow defines each exit branch via `<end-state>`. Add `<output>` if that branch needs to return data:
 
 ```xml
 <end-state id="verified">
@@ -181,7 +181,7 @@ Flow con định nghĩa từng nhánh kết thúc thông qua `<end-state>`. Thê
 <end-state id="cancelled" />
 ```
 
-Ở nhánh `verified`, flow cha nhận event tương đương:
+On the `verified` branch, the parent flow receives an event equivalent to:
 
 ```text
 event.id = "verified"
@@ -190,23 +190,23 @@ event.attributes = {
 }
 ```
 
-Đó chỉ là mô hình giá trị để diễn giải. Ở transition của flow cha, dùng biểu thức EL `currentEvent.attributes.verifiedContactId` thay cho cố truy cập trực tiếp `flowScope.verificationResult` của flow con.
+This is a conceptual value model for illustration. In the parent flow's transition, use the EL expression `currentEvent.attributes.verifiedContactId` instead of trying to access the child's `flowScope.verificationResult` directly.
 
-Nếu `verifiedContactId` thực sự được tạo ra khi service xác minh thành công, việc công bố output ở end-state tạo thành một hợp đồng dễ kiểm tra. Nếu trạng thái xác minh có thể chưa hoàn tất, flow không được chuyển đến `verified`.
+If `verifiedContactId` is actually produced when the service succeeds, declaring the output on the end-state forms an easily testable contract. If verification might not yet be complete, the flow must not transition to `verified`.
 
-Các quy tắc thiết kế output hữu ích:
+Useful output design guidelines:
 
-- Chỉ xuất dữ liệu mà bên gọi cần cho quyết định kế tiếp, thường là ID hoặc DTO kết quả nhỏ.
-- Không xuất mật khẩu, mã OTP, secret, token nội bộ hoặc toàn bộ object của form chỉ để tiện truy cập.
-- Tên output nên thể hiện ý nghĩa nghiệp vụ; tránh tên phụ thuộc vào class hoặc field nội bộ.
-- Xác định output nào xuất hiện ở từng outcome; đừng dùng một danh sách output “có thể có” không rõ nghĩa.
-- Giữ kiểu dữ liệu và ý nghĩa ổn định khi nhiều flow cha sử dụng cùng một subflow.
+- Export only the data the caller needs for its next decision, usually an ID or a small result DTO.
+- Do not export passwords, OTP codes, secrets, internal tokens, or entire form objects just for convenience.
+- Output names should express business meaning; avoid names coupled to internal classes or fields.
+- Specify which outputs appear on each outcome; avoid an ambiguous list of "optional/maybe" outputs.
+- Keep data types and semantics stable when multiple parent flows reuse the same subflow.
 
-## 7. Ví dụ đầy đủ: registration gọi contact-verification
+## 7. Complete Example: registration Calling contact-verification
 
-Ta sẽ xây dựng hai flow dạng XML. Đây là ví dụ minh họa Spring Web Flow; ứng dụng cần cung cấp các bean `registrationService`, `verificationService`, đối tượng form và view tương ứng.
+Let's build both flows in XML. This is an illustrative Spring Web Flow example; the application needs to provide the corresponding `registrationService`, `verificationService` beans, form objects, and views.
 
-### 7.1. Flow cha `registration-flow.xml`
+### 7.1. Parent Flow `registration-flow.xml`
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -214,7 +214,7 @@ Ta sẽ xây dựng hai flow dạng XML. Đây là ví dụ minh họa Spring We
       xsi:schemaLocation="http://www.springframework.org/schema/webflow
                           http://www.springframework.org/schema/webflow/spring-webflow.xsd">
 
-    <!-- Đầu vào của hành trình đăng ký. -->
+    <!-- Input for the registration journey. -->
     <input name="invitationCode" required="true" />
 
     <on-start>
@@ -236,7 +236,7 @@ Ta sẽ xây dựng hai flow dạng XML. Đây là ví dụ minh họa Spring We
         <transition on="success" to="verifyContact" />
     </action-state>
 
-    <!-- Giao toàn bộ thao tác xác minh cho flow con. -->
+    <!-- Delegate the entire verification operation to the child flow. -->
     <subflow-state id="verifyContact" subflow="contact-verification">
         <input name="draftId" value="draft.id" />
 
@@ -261,7 +261,7 @@ Ta sẽ xây dựng hai flow dạng XML. Đây là ví dụ minh họa Spring We
         <transition on="success" to="registered" />
     </action-state>
 
-    <!-- Kết quả của hành trình cha dành cho MVC/bên gọi. -->
+    <!-- Parent journey outcome for MVC/caller. -->
     <end-state id="registered">
         <output name="accountId" value="flowScope.accountId" />
     </end-state>
@@ -270,11 +270,11 @@ Ta sẽ xây dựng hai flow dạng XML. Đây là ví dụ minh họa Spring We
 </flow>
 ```
 
-Điểm quan trọng của ví dụ là `registration` không chứa state gửi OTP, nhập OTP hoặc xử lý OTP sai. Mọi bước đó thuộc `contact-verification`. Khi nghiệp vụ xác minh thay đổi, cha vẫn có thể giữ nguyên transition `on="verified"` và tên output `verifiedContactId`.
+The key point of this example is that `registration` contains no states for sending OTPs, entering OTPs, or handling invalid OTPs. All of those steps belong to `contact-verification`. When verification business rules change, the parent can still keep its `on="verified"` transition and the `verifiedContactId` output name unchanged.
 
-Ví dụ giả định các lệnh gọi service hoàn tất thành công sẽ tạo ra event `success` thông thường. Một ứng dụng triển khai đầy đủ cần thêm cách xử lý exception, validation và trạng thái lỗi nghiệp vụ, đặc biệt ở `saveProfile` và `activateAccount`.
+The example assumes successful service calls produce the standard `success` event. A full implementation needs exception handling, validation, and business error states, especially in `saveProfile` and `activateAccount`.
 
-### 7.2. Flow con `contact-verification-flow.xml`
+### 7.2. Child Flow `contact-verification-flow.xml`
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -282,7 +282,7 @@ Ví dụ giả định các lệnh gọi service hoàn tất thành công sẽ t
       xsi:schemaLocation="http://www.springframework.org/schema/webflow
                           http://www.springframework.org/schema/webflow/spring-webflow.xsd">
 
-    <!-- Hợp đồng do flow con công bố. -->
+    <!-- Contract published by the child flow. -->
     <input name="draftId" type="long" required="true" />
 
     <on-start>
@@ -335,69 +335,69 @@ Ví dụ giả định các lệnh gọi service hoàn tất thành công sẽ t
 </flow>
 ```
 
-Flow con tự quyết định khi nào gửi mã, tạo form nhập mã và kiểm tra kết quả. Service `checkCode` trong ví dụ trả một kết quả có thuộc tính `valid` và `contactId`. Nếu sai mã, `decision-state` quay lại `enterCode` để thử tiếp; nếu đúng mã, chuyển đến `verified`. Trong môi trường thực, service phải quản lý số lần thử, thời gian hết hạn, giới hạn gửi lại và chính sách chống lạm dụng.
+The child flow decides on its own when to send a code, create the code entry form, and verify the result. In this example, `checkCode` returns a result with `valid` and `contactId` properties. If the code is wrong, `decision-state` returns to `enterCode` to retry; if valid, it transitions to `verified`. In a production environment, the service must manage attempt limits, expiration times, resend throttling, and anti-abuse policies.
 
-### 7.3. Diễn tiến dữ liệu qua hai ranh giới
+### 7.3. Data Progression Across the Two Boundaries
 
-| Mốc | Nguồn | Đích | Ý nghĩa |
+| Milestone | Source | Target | Meaning |
 | --- | --- | --- | --- |
-| Bắt đầu đăng ký | Request/input map | `registration.invitationCode` | Quyền mở hành trình từ mã mời |
-| Vào subflow | `registration.draft.id` | `contact-verification.draftId` | Chỉ truyền ID bản nháp cần xác minh |
-| Xác minh thành công | `contact-verification.verificationResult.contactId` | Event `verified`, output `verifiedContactId` | Công bố kết quả xác minh |
-| Nhận kết quả | `currentEvent.attributes.verifiedContactId` | `registrationService.attachContact` | Gắn liên hệ đã xác minh với bản nháp |
-| Kết thúc đăng ký | `registration.accountId` | Output `accountId` của `registered` | Bên gọi nhận ID tài khoản |
-| Hủy subflow | End-state `cancelled` | Transition `cancelled` của cha | Trở lại nhập hồ sơ, không đọc `verifiedContactId` |
+| Start registration | Request/input map | `registration.invitationCode` | Authorization to open the journey from an invitation code |
+| Enter subflow | `registration.draft.id` | `contact-verification.draftId` | Pass only the ID of the draft to be verified |
+| Verification succeeds | `contact-verification.verificationResult.contactId` | Event `verified`, output `verifiedContactId` | Publish the verification result |
+| Receive result | `currentEvent.attributes.verifiedContactId` | `registrationService.attachContact` | Attach the verified contact to the draft |
+| Finish registration | `registration.accountId` | Output `accountId` of `registered` | Caller receives the account ID |
+| Cancel subflow | End-state `cancelled` | Parent's `cancelled` transition | Return to profile editing, do not read `verifiedContactId` |
 
-Ở đây ta có **hai tầng hợp đồng**: `registration` có đầu vào và đầu ra riêng với bên gọi, còn `contact-verification` có hợp đồng riêng với `registration`. Một flow có thể vừa là subflow trong hành trình lớn, vừa được tái sử dụng bởi flow khác với cùng giao diện.
+Here we have **two layers of contracts**: `registration` has its own inputs and outputs with its caller, while `contact-verification` has its own contract with `registration`. A flow can act as a subflow in a larger journey and also be reused by another flow through the same interface.
 
-## 8. Scope và vòng đời khi đi vào subflow
+## 8. Scopes and Lifecycle When Entering a Subflow
 
-Web Flow quản lý nhiều scope để lưu trạng thái. Việc tách subflow làm cho phạm vi sở hữu dữ liệu rõ hơn:
+Web Flow manages multiple scopes to store state. Extracting subflows makes data ownership boundaries clearer:
 
-| Vùng dữ liệu | Vòng đời/khả năng nhìn thấy | Ví dụ |
+| Data Scope | Lifecycle / Visibility | Examples |
 | --- | --- | --- |
-| `requestParameters` và `requestScope` | Request HTTP hiện tại | Nút người dùng vừa bấm, query parameter |
-| `viewScope` | Dữ liệu gắn với view-state hiện hành | Thông tin chỉ phục vụ một màn hình |
-| `flowScope` của cha | Thuộc flow cha, không phải biến công khai của flow con | `draft`, `profileForm`, `accountId` |
-| `flowScope` của con | Thuộc flow con, được tạo khi subflow bắt đầu | `contactForm`, `challengeId`, `verificationResult` |
-| `conversationScope` | Có thể chia sẻ trong toàn conversation bao gồm các flow liên quan | Ngữ cảnh thật sự dùng chung xuyên các flow |
-| `flashScope` | Dữ liệu ngắn hạn phục vụ hiển thị/tương tác kế tiếp | Thông báo sau chuyển state |
+| `requestParameters` and `requestScope` | Current HTTP request | Button just clicked, query parameter |
+| `viewScope` | Data bound to the current view-state | Information serving only one screen |
+| Parent's `flowScope` | Belongs to parent flow, not public variables of child flow | `draft`, `profileForm`, `accountId` |
+| Child's `flowScope` | Belongs to child flow, created when subflow starts | `contactForm`, `challengeId`, `verificationResult` |
+| `conversationScope` | Shared across the entire conversation including related flows | Context genuinely shared across flows |
+| `flashScope` | Short-lived data for the next render/interaction | Notification after a state transition |
 
-**Không dùng việc chia sẻ `conversationScope` làm thay thế mặc định cho hợp đồng input/output.** Khi mọi thành phần đọc cùng một map toàn cục, khó biết ai tạo, sửa hoặc bắt buộc phải cung cấp từng giá trị. Chỉ dữ liệu thực sự thuộc toàn conversation mới nên nằm ở đây.
+**Do not use shared `conversationScope` as a default substitute for input/output contracts.** When every component reads from the same global map, it becomes hard to know who creates, modifies, or is required to provide each value. Only data truly belonging to the entire conversation should live there.
 
-Ví dụ, flow cha có `flowScope.draft` và flow con có `flowScope.contactForm`. Cha không nên tham chiếu trực tiếp `contactForm`; con không nên phụ thuộc vào các field trong `draft` mà cha chưa công bố. Thay vào đó, cha truyền `draftId` và nhận `verifiedContactId`.
+For instance, the parent flow has `flowScope.draft` and the child flow has `flowScope.contactForm`. The parent should not reference `contactForm` directly; the child should not rely on fields inside `draft` that the parent has not published. Instead, the parent passes `draftId` and receives `verifiedContactId`.
 
-Ngoài phạm vi truy cập, chú ý vòng đời dữ liệu: đối tượng trong flow scope có thể được lưu/khôi phục giữa nhiều request. Tránh lưu kết nối database, stream, EntityManager hoặc đối tượng không phù hợp với cơ chế snapshot/serialization. Nếu một hành trình phải phục hồi qua việc hết session, nên lưu trạng thái nghiệp vụ bền vững tại service/database thay vì chỉ dựa vào bộ nhớ flow.
+Beyond access scope, pay attention to data lifecycle: objects in flow scope may be saved and restored across multiple requests. Avoid storing database connections, streams, EntityManagers, or objects unsuitable for snapshot/serialization mechanisms. If a journey must recover across session expiration, persist business state in a service/database rather than relying solely on in-memory flow state.
 
-## 9. Phân biệt hủy subflow với hủy cả hành trình
+## 9. Distinguishing Subflow Cancellation from Journey Cancellation
 
-Một outcome có cùng tên `cancelled` nhưng ý nghĩa phụ thuộc vào cấp flow:
+An outcome with the same name `cancelled` has different meanings depending on the flow level:
 
 ```text
-Người dùng hủy ở màn hình nhập mã:
+User cancels on the code entry screen:
   contact-verification -> end-state cancelled
-  registration -> transition về editProfile
-  Toàn bộ registration vẫn đang chạy.
+  registration -> transitions back to editProfile
+  The overall registration journey is still running.
 
-Người dùng hủy ở màn hình nhập hồ sơ:
+User cancels on the profile entry screen:
   registration -> end-state cancelled
-  Toàn bộ hành trình registration kết thúc.
+  The entire registration journey ends.
 ```
 
-Flow con không thể tự suy ra rằng “hủy xác minh” đồng nghĩa “hủy đăng ký”. **Flow cha sở hữu chính sách sau khi subflow kết thúc.** Một cha khác, ví dụ `change-email`, có thể nhận cùng `cancelled` nhưng điều hướng về trang cài đặt tài khoản thay vì form hồ sơ.
+The child flow cannot infer on its own that "cancel verification" means "cancel registration". **The parent flow owns the policy after the subflow finishes.** Another parent, such as `change-email`, can receive the same `cancelled` outcome and navigate back to the account settings page instead of a profile form.
 
-Đây là một lợi ích của reuse: subflow chỉ đảm bảo kết quả nghiệp vụ của chính nó. Quyết định tiếp theo do bên gọi quản lý.
+This is one of the benefits of reuse: the subflow only guarantees its own business result. The next decision is managed by the caller.
 
-## 10. Làm thế nào để tái sử dụng subflow cho nhiều hành trình?
+## 10. How to Reuse a Subflow Across Multiple Journeys
 
-Giả sử flow `contact-verification` cần được dùng từ cả `registration` và `change-email`. Có hai cách phổ biến:
+Suppose the `contact-verification` flow needs to be used from both `registration` and `change-email`. There are two common approaches:
 
-**Cách 1 — Giữ hợp đồng theo khái niệm chung.** Subflow nhận `subjectId` và `verificationPurpose`, nhưng chỉ nên áp dụng nếu service thực sự xử lý các chủ thể thống nhất và có chính sách rõ ràng. Không dùng input chung chung `payload: Object` để che đi các kiểu dữ liệu khác biệt.
+**Approach 1 — Keep the contract phrased in general terms.** The subflow accepts `subjectId` and `verificationPurpose`, though this should only be used if the service genuinely handles subjects uniformly with clear policies. Do not use a generic `payload: Object` input to hide incompatible data types.
 
-**Cách 2 — Dùng một hợp đồng lõi và adapter tại từng bên gọi.** Ví dụ subflow nhận `verificationRequestId` do service tạo trước. Flow đăng ký và flow đổi email đều tạo request phù hợp, rồi truyền ID. Subflow không cần biết ID thuộc đăng ký hay đổi email:
+**Approach 2 — Use a core contract and adapters at each caller.** For example, the subflow accepts a `verificationRequestId` pre-created by the service. Both the registration flow and the email-change flow create an appropriate request, then pass the ID. The subflow does not need to know whether the ID belongs to registration or email change:
 
 ```xml
-<!-- Bên gọi A: registration. -->
+<!-- Caller A: registration. -->
 <subflow-state id="verifyContact" subflow="contact-verification">
     <input name="verificationRequestId"
            value="flowScope.registrationVerificationRequestId" />
@@ -410,7 +410,7 @@ Giả sử flow `contact-verification` cần được dùng từ cả `registrat
 ```
 
 ```xml
-<!-- Bên gọi B: change-email, dùng cùng subflow với input chuẩn hóa. -->
+<!-- Caller B: change-email, using the same subflow with a standardized input. -->
 <subflow-state id="verifyNewEmail" subflow="contact-verification">
     <input name="verificationRequestId"
            value="flowScope.emailChangeVerificationRequestId" />
@@ -422,51 +422,51 @@ Giả sử flow `contact-verification` cần được dùng từ cả `registrat
 </subflow-state>
 ```
 
-Hai đoạn trên minh họa **một thiết kế hợp đồng thay thế** cho ví dụ `draftId` ở phần 7: nếu chọn `verificationRequestId`, định nghĩa flow con cũng phải đổi input tương ứng. Không được ghép hai đoạn gọi này với nguyên flow con nhận `draftId` mà không cập nhật hợp đồng.
+The two snippets above illustrate **an alternative contract design** to the `draftId` example in Section 7: if you choose `verificationRequestId`, the child flow definition must also update its input accordingly. You must not mix these two caller snippets with the original child flow expecting `draftId` without updating the contract.
 
-Lợi ích là subflow không hiểu hoặc phụ thuộc vào loại hành trình cha. Tuy nhiên, service phải chịu trách nhiệm kiểm tra quyền của verification request và ngữ nghĩa của `verifiedContactId` trước khi công bố kết quả.
+The benefit is that the subflow neither knows nor depends on the parent journey type. However, the service must be responsible for verifying authorization on the verification request and the semantics of `verifiedContactId` before publishing the result.
 
-### 10.1. Tránh tạo subflow “vạn năng”
+### 10.1. Avoid Creating a "Do-Everything" Subflow
 
-Không nên gom nhiều quy trình không liên quan chỉ vì chúng cùng có màn hình nhập dữ liệu. Một subflow với hàng chục cờ `mode` như `isRegistration`, `isPayment`, `isPasswordReset` thường trở thành một flow lớn khác, khó kiểm thử hơn trước khi tách.
+Do not bundle unrelated processes together simply because they happen to have input screens. A subflow with dozens of `mode` flags like `isRegistration`, `isPayment`, and `isPasswordReset` usually turns into another large flow that is even harder to test than before splitting.
 
-Hãy ưu tiên ranh giới bền vững như `verify-contact` hoặc `choose-shipping-address`. Nếu hai hành trình chỉ chia sẻ một ít logic, đưa phần chung vào service thay vì ép hai flow phải dùng chung subflow.
+Prefer stable boundaries like `verify-contact` or `choose-shipping-address`. If two journeys only share a small piece of logic, extract the shared part into a service rather than forcing both flows to share a subflow.
 
-## 11. Quản lý lỗi, timeout và giao dịch
+## 11. Managing Errors, Timeouts, and Transactions
 
-Ranh giới flow là ranh giới **điều hướng và dữ liệu**, không tự động tạo một ranh giới transaction database:
+A flow boundary is a **navigation and data** boundary; it does not automatically create a database transaction boundary:
 
-| Tình huống | Hướng xử lý |
+| Scenario | Handling Approach |
 | --- | --- |
-| Thiếu input hoặc sai kiểu | Từ chối khởi chạy; hiển thị lỗi phù hợp ở tầng xử lý request/exception |
-| Input đúng kiểu nhưng không được phép | Service xác thực quyền và trạng thái của tài nguyên; từ chối truy cập |
-| Form subflow không hợp lệ | Ở lại view-state, hiển thị lỗi bind/validation |
-| Mã xác minh sai | Dùng decision-state hoặc event nghiệp vụ riêng để thử lại có giới hạn |
-| Mã hết hạn | Định nghĩa outcome `expired` hoặc luồng gửi mã mới rõ ràng nếu bên gọi cần biết |
-| Người dùng hủy trong subflow | Trả outcome `cancelled`; cha quyết định tiếp tục hay kết thúc toàn bộ |
-| Service lỗi, mạng chập chờn | Xác định chính sách retry, trạng thái phục hồi và hiển thị thông báo |
-| Session/flow execution hết hiệu lực | Tạo đường quay lại hoặc phục hồi từ dữ liệu đã lưu bền vững |
-| Người dùng gửi xác nhận hai lần | Service cần chống tạo kết quả trùng; thiết kế idempotency khi phù hợp |
+| Missing input or wrong type | Reject launch; display an appropriate error at the request/exception handling layer |
+| Valid input type but unauthorized | Service validates permission and resource state; deny access |
+| Invalid subflow form | Stay in the view-state, show binding/validation errors |
+| Wrong verification code | Use a decision-state or dedicated business event for limited retries |
+| Code expired | Define an explicit `expired` outcome or a resend-code flow if the caller needs to know |
+| User cancels inside subflow | Return `cancelled` outcome; parent decides whether to continue or terminate everything |
+| Service error, flaky network | Define retry policy, recovery state, and user-facing message |
+| Session/flow execution expired | Provide a return path or recover from persisted data |
+| User submits confirmation twice | Service must guard against duplicate results; design for idempotency where appropriate |
 
-Ví dụ, `registrationService.activate(draft.id)` nên đảm bảo tính nguyên tử và chống tạo tài khoản trùng cho cùng bản nháp. Tách thành `subflow-state` không tự cung cấp transaction, lock hay idempotency.
+For example, `registrationService.activate(draft.id)` should guarantee atomicity and prevent creating duplicate accounts for the same draft. Extracting a `subflow-state` does not by itself provide transactions, locking, or idempotency.
 
-Khi cần xử lý lỗi xác minh ở cấp cha, có thể công bố một outcome `expired` riêng ở con:
+When verification errors need to be handled at the parent level, you can publish a dedicated `expired` outcome from the child:
 
 ```xml
-<!-- Định nghĩa trong flow con. -->
+<!-- Defined in the child flow. -->
 <end-state id="expired" />
 ```
 
 ```xml
-<!-- Transition bổ sung trong subflow-state của cha. -->
+<!-- Additional transition in the parent's subflow-state. -->
 <transition on="expired" to="verificationExpired" />
 ```
 
-Sau đó cha hiển thị hướng dẫn hoặc tạo verification request mới. Nếu bổ sung outcome ở con, phải kiểm tra tất cả nơi gọi hiện tại có cần xử lý outcome mới hay không.
+The parent can then display instructions or create a new verification request. If you add an outcome to a child flow, you must check whether all existing callers need to handle the new outcome.
 
-## 12. Tổ chức file và cấu hình nhận diện flow
+## 12. File Organization and Flow Discovery Configuration
 
-Một cách tổ chức định nghĩa theo mục đích có thể là:
+One way to organize definitions by purpose might look like this:
 
 ```text
 src/main/webapp/WEB-INF/flows/
@@ -480,24 +480,24 @@ src/main/webapp/WEB-INF/flows/
     └── enterCode.jsp
 ```
 
-Đây chỉ là ví dụ bố trí thư mục; tên/thư mục view phụ thuộc `FlowViewResolver` và cấu hình view của ứng dụng. Điều quan trọng là registry phải tìm được flow có ID được dùng trong `subflow="contact-verification"`.
+This is only an example directory layout; view names and folders depend on `FlowViewResolver` and the application's view configuration. What matters is that the registry can locate the flow with the ID used in `subflow="contact-verification"`.
 
-Trong ứng dụng tích hợp Spring MVC, `FlowHandlerMapping` và `FlowHandlerAdapter` hỗ trợ khởi chạy và tiếp tục flow từ HTTP request. Flow top-level thường được mở theo URL; subflow được khởi chạy từ một `subflow-state` của cha trong cùng quá trình thực thi. Một flow XML nằm trên đĩa chưa đủ để gọi được nếu `FlowDefinitionRegistry` chưa đăng ký đúng ID.
+In a Spring MVC integrated application, `FlowHandlerMapping` and `FlowHandlerAdapter` support launching and resuming flows from HTTP requests. Top-level flows are typically opened via URL; subflows are launched from a parent's `subflow-state` within the same execution. Having a flow XML file on disk is not enough for it to be callable if `FlowDefinitionRegistry` has not registered the right ID.
 
-Nên giữ tên flow ổn định khi nó đã được gọi từ nhiều nơi, đồng thời tách logic nghiệp vụ sang Spring service để XML chỉ tập trung vào điều hướng, binding, event và mapping dữ liệu.
+Keep a flow's name stable once it is called from multiple places, and move business logic into Spring services so the XML focuses solely on navigation, binding, events, and data mapping.
 
-## 13. Kiểm thử độc lập hợp đồng và điều phối
+## 13. Independent Testing of Contracts and Orchestration
 
-Tách subflow cho phép kiểm thử **ba cấp**:
+Extracting a subflow enables testing at **three levels**:
 
-1. **Flow con:** kiểm tra yêu cầu input, các state nội bộ, nhánh hủy/kiểm tra sai và giá trị output của end-state thành công.
-2. **Flow cha:** giả lập subflow trả `verified` hoặc `cancelled` để xác nhận transition và service action của cha.
-3. **Tích hợp:** chạy luồng thực từ request/flow execution qua nhiều bước, xác minh dữ liệu nhận từ cha, trả lại cha và hành vi với session/validation.
+1. **Child flow:** verify input requirements, internal states, cancel/invalid-code branches, and the output values of the success end-state.
+2. **Parent flow:** mock the subflow to return `verified` or `cancelled` to verify the parent's transitions and service actions.
+3. **Integration:** run the real flow across multiple steps from request/flow execution, verifying data passed from parent, returned to parent, and behavior with session/validation.
 
-Spring Web Flow cung cấp công cụ kiểm thử như `AbstractXmlFlowExecutionTests` và `MockExternalContext`. Một khung kiểm thử có thể bắt đầu như sau:
+Spring Web Flow provides testing utilities such as `AbstractXmlFlowExecutionTests` and `MockExternalContext`. A test skeleton might start like this:
 
 ```java
-// Bên trong class test kế thừa AbstractXmlFlowExecutionTests.
+// Inside a test class extending AbstractXmlFlowExecutionTests.
 MutableAttributeMap input = new LocalAttributeMap();
 input.put("invitationCode", "INVITE-123");
 
@@ -506,91 +506,91 @@ startFlow(input, context);
 assertCurrentStateEquals("editProfile");
 ```
 
-Đây là đoạn khung minh họa: test thực tế cần tải XML tương ứng và mock các service. Với flow con, dùng input map có `draftId`. Với flow cha, dùng cơ chế mock subflow của bộ kiểm thử Web Flow khi cần cô lập hành vi con, rồi kiểm tra event/output nhận được.
+This is an illustrative skeleton: real tests must load the corresponding XML and mock the services. For the child flow, use an input map containing `draftId`. For the parent flow, use Web Flow's subflow mocking mechanism when you need to isolate child behavior, then assert the received events and outputs.
 
-Bảng kiểm thử đề xuất:
+Recommended test matrix:
 
-| Test | Dữ liệu/hành động | Kết quả kỳ vọng |
+| Test | Data / Action | Expected Result |
 | --- | --- | --- |
-| Thiếu input con | Không cung cấp `draftId` | Flow con không khởi chạy thành công |
-| Input sai kiểu | `draftId="abc"` | Chuyển đổi kiểu thất bại |
-| Bắt đầu con | `draftId=100L` | Service chuẩn bị form cho đúng draft |
-| Xác minh sai | `checkCode` trả `valid=false` | Quay lại `enterCode`, chưa có output thành công |
-| Xác minh đúng | `checkCode` trả `valid=true` với `contactId=712L` | End-state `verified`, output `verifiedContactId=712L` |
-| Hủy flow con | Event `cancel` | End-state `cancelled`, không có `verifiedContactId` |
-| Flow cha gọi con | Cha có `draft.id=100L` | Input của subflow là `draftId=100L` |
-| Cha nhận kết quả | Subflow trả `verified` + `verifiedContactId=712L` | Gọi `attachContact(100L, 712L)`, tới `review` |
-| Cha nhận hủy | Subflow trả `cancelled` | Quay `editProfile`, không gọi `attachContact` |
-| Cha đăng ký xong | Service trả `accountId=500L` | End-state `registered`, output `accountId=500L` |
+| Missing child input | Omit `draftId` | Child flow fails to start |
+| Wrong input type | `draftId="abc"` | Type conversion fails |
+| Start child | `draftId=100L` | Service prepares the form for the right draft |
+| Wrong verification | `checkCode` returns `valid=false` | Returns to `enterCode`, no success output yet |
+| Valid verification | `checkCode` returns `valid=true` with `contactId=712L` | End-state `verified`, output `verifiedContactId=712L` |
+| Cancel child flow | `cancel` event | End-state `cancelled`, no `verifiedContactId` |
+| Parent calls child | Parent has `draft.id=100L` | Subflow input is `draftId=100L` |
+| Parent receives result | Subflow returns `verified` + `verifiedContactId=712L` | Calls `attachContact(100L, 712L)`, goes to `review` |
+| Parent receives cancel | Subflow returns `cancelled` | Returns to `editProfile`, does not call `attachContact` |
+| Parent finishes registration | Service returns `accountId=500L` | End-state `registered`, output `accountId=500L` |
 
-**Đừng chỉ kiểm tra tên end-state.** Một bug phổ biến là subflow đến `verified` nhưng quên xuất `verifiedContactId`, khiến flow cha nhận event đúng mà dữ liệu rỗng.
+**Do not check only the end-state name.** A common bug is a subflow reaching `verified` while forgetting to export `verifiedContactId`, leaving the parent with the right event but null data.
 
-## 14. Các lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-### 14.1. Đọc xuyên scope của nhau
+### 14.1. Reading Across Each Other's Scopes
 
-**Dấu hiệu:** flow con đòi `flowScope.draft` của cha, hoặc cha phụ thuộc vào `flowScope.contactForm` của con.
+**Symptom:** the child flow demands the parent's `flowScope.draft`, or the parent depends on the child's `flowScope.contactForm`.
 
-**Cách sửa:** khai báo input/output mang đúng ý nghĩa nghiệp vụ. Dùng `conversationScope` chỉ khi đó là ngữ cảnh dùng chung có chủ đích.
+**Fix:** declare inputs/outputs with clear business meaning. Use `conversationScope` only when it is an intentional shared context.
 
-### 14.2. Nhầm outcome với output
+### 14.2. Confusing Outcome with Output
 
-**Dấu hiệu:** khai báo `<end-state id="verified">` rồi cho rằng cha tự có `verifiedContactId`, hoặc đặt `<output name="verified">` thay cho outcome.
+**Symptom:** declaring `<end-state id="verified">` and assuming the parent automatically gets `verifiedContactId`, or adding `<output name="verified">` instead of an outcome.
 
-**Cách sửa:** outcome là ID end-state; output là thẻ `<output>` bên trong end-state; cha xử lý event bằng `on="verified"` và đọc dữ liệu qua `currentEvent.attributes`.
+**Fix:** outcome is the end-state ID; output is an `<output>` tag inside the end-state; the parent handles the event with `on="verified"` and reads data via `currentEvent.attributes`.
 
-### 14.3. Đặt tên input không khớp
+### 14.3. Mismatched Input Names
 
-**Dấu hiệu:** cha truyền `<input name="draftId".../>` nhưng con khai báo `<input name="registrationId".../>`.
+**Symptom:** the parent passes `<input name="draftId".../>` while the child declares `<input name="registrationId".../>`.
 
-**Cách sửa:** coi danh sách input của con là hợp đồng công khai. Với rename, cập nhật toàn bộ caller và test trước khi triển khai.
+**Fix:** treat the child's input list as a public contract. When renaming, update all callers and tests before deploying.
 
-### 14.4. Sử dụng output ở nhánh hủy
+### 14.4. Using Output on the Cancellation Branch
 
-**Dấu hiệu:** transition `cancelled` vẫn truy cập `currentEvent.attributes.verifiedContactId`, dẫn đến giá trị không tồn tại.
+**Symptom:** the `cancelled` transition still accesses `currentEvent.attributes.verifiedContactId`, resulting in a missing value.
 
-**Cách sửa:** xác định output theo outcome; chỉ đọc output ở nhánh bảo đảm cung cấp nó.
+**Fix:** define outputs per outcome; only read an output on branches guaranteed to provide it.
 
-### 14.5. Subflow trực tiếp điều hướng tới màn hình của cha
+### 14.5. Subflow Directly Navigating to a Parent Screen
 
-**Dấu hiệu:** con biết URL hoặc state `review` của từng flow cha và cố điều khiển thay.
+**Symptom:** the child knows the URL or `review` state of each parent flow and tries to control navigation itself.
 
-**Cách sửa:** con phát outcome; cha tự chọn state kế tiếp. Đây là điều kiện giúp tái sử dụng subflow.
+**Fix:** the child emits an outcome; the parent chooses the next state. This is the prerequisite for subflow reuse.
 
-### 14.6. Đưa toàn bộ dữ liệu vào map chung
+### 14.6. Dumping All Data into a Shared Map
 
-**Dấu hiệu:** mọi flow đều biết `conversationScope.registration` gồm hàng chục field và tùy ý sửa.
+**Symptom:** every flow knows `conversationScope.registration` with dozens of fields and mutates it freely.
 
-**Cách sửa:** giảm dữ liệu truyền qua ranh giới, chọn ID/DTO cần thiết và để service quản lý dữ liệu bền vững.
+**Fix:** minimize data passed across boundaries, choose only the necessary IDs/DTOs, and let services manage persistent data.
 
-### 14.7. Xem subflow là một transaction
+### 14.7. Treating a Subflow as a Transaction
 
-**Dấu hiệu:** cho rằng kết thúc ở `verified` đảm bảo các thao tác database trước đó đã commit nguyên tử với thao tác của cha.
+**Symptom:** assuming that ending at `verified` guarantees prior database operations committed atomically with the parent's operations.
 
-**Cách sửa:** thiết kế transaction tại service và kiểm soát retry/idempotency riêng.
+**Fix:** design transactions in the service layer and handle retries/idempotency separately.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercise
 
-Hãy thiết kế một flow `checkout` có các bước rà soát giỏ hàng, chọn địa chỉ giao hàng, chọn phương thức thanh toán và xác nhận đặt hàng.
+Design a `checkout` flow with steps to review the cart, select a shipping address, choose a payment method, and confirm the order.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tách `select-shipping-address` thành subflow nhận `cartId` và trả outcome `selected` với output `addressId`; outcome `cancelled` không có output.
-2. Flow `checkout` truyền `cartId` và chỉ cập nhật giỏ hàng khi nhận `selected`.
-3. Chọn một ranh giới khác có thể tái sử dụng, ví dụ `apply-coupon`, rồi giải thích vì sao nên/không nên là subflow.
-4. Thiết kế ít nhất ba nhánh lỗi: giỏ hàng không thuộc người dùng, địa chỉ đã bị xóa, phiên làm việc hết hạn.
-5. Viết bảng test cho input thiếu, chọn thành công, hủy và thử lại sau lỗi.
+1. Extract `select-shipping-address` into a subflow that accepts `cartId` and returns outcome `selected` with output `addressId`; outcome `cancelled` has no output.
+2. The `checkout` flow passes `cartId` and only updates the cart when it receives `selected`.
+3. Choose another reusable boundary, such as `apply-coupon`, and explain why it should or should not be a subflow.
+4. Design at least three error branches: cart does not belong to the user, address was deleted, session expired.
+5. Write a test matrix for missing input, successful selection, cancellation, and retry after an error.
 
-Gợi ý kiểm tra lời giải: flow cha có biết các state nội bộ của `select-shipping-address` không? Subflow có tự chuyển tới trang “đặt hàng thành công” của cha không? ID địa chỉ có đi qua output được khai báo không? Có kiểm tra quyền sử dụng địa chỉ trước khi liên kết với giỏ hàng không?
+Self-check prompts: does the parent flow know the internal states of `select-shipping-address`? Does the subflow redirect itself to the parent's "order placed" page? Does the address ID travel through a declared output? Is permission to use the address checked before linking it to the cart?
 
-## 16. Ghi nhớ khi thiết kế flow lớn
+## 16. Takeaways for Designing Large Flows
 
-- Chỉ tách subflow ở **ranh giới công việc có ý nghĩa** và có hợp đồng đầu vào/đầu ra rõ ràng.
-- `<subflow-state id="..." subflow="...">` là nơi cha gọi con; `<input>` tại đây chuyển giá trị từ cha sang tên input của con.
-- `<input>` ở flow con xác định dữ liệu con cần để khởi chạy; `<output>` tại từng `<end-state>` xác định dữ liệu con công bố khi kết thúc.
-- Tên `end-state` trở thành event để cha chọn transition; output của con được cha đọc qua `currentEvent.attributes.<tenOutput>` ở transition đó.
-- Cha quyết định điều hướng sau `verified`, `cancelled` hoặc `expired`; con chỉ chịu trách nhiệm công việc của mình.
-- Giữ flow scope của cha/con độc lập về mặt hợp đồng; dùng service để kiểm tra quyền, quản lý transaction, lưu bền vững và hỗ trợ phục hồi.
-- Kiểm thử cả **outcome lẫn output**, nhất là nhánh hủy và các nơi tái sử dụng subflow.
+- Only extract a subflow at a **meaningful work boundary** with a clear input/output contract.
+- `<subflow-state id="..." subflow="...">` is where the parent calls the child; `<input>` here maps a value from the parent to the child's input name.
+- `<input>` in the child flow defines the data the child needs to start; `<output>` on each `<end-state>` defines the data the child publishes when ending.
+- The `end-state` name becomes the event for the parent's transition; the child's output is read by the parent via `currentEvent.attributes.<outputName>` on that transition.
+- The parent decides navigation after `verified`, `cancelled`, or `expired`; the child is only responsible for its own task.
+- Keep parent and child flow scopes contractually independent; use services for authorization checks, transaction management, persistence, and recovery support.
+- Test both **outcomes and outputs**, especially cancellation branches and every place a subflow is reused.
 
-**Tài liệu tra cứu:** Spring Web Flow Reference Guide (các mục về flow definition, subflows, input/output mapping, scopes và testing flows) và API `org.springframework.webflow.test.execution.AbstractXmlFlowExecutionTests`.
+**Reference:** Spring Web Flow Reference Guide (sections on flow definition, subflows, input/output mapping, scopes, and testing flows) and the `org.springframework.webflow.test.execution.AbstractXmlFlowExecutionTests` API.

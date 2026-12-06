@@ -1,18 +1,18 @@
-# Xác định khi nào cần tách child module và khi nào giữ cấu hình trực tiếp
+# Deciding When to Extract a Child Module and When to Keep Direct Configuration
 
-## Root module và child module giải quyết hai nhu cầu khác nhau
+## Root Modules and Child Modules Serve Different Needs
 
-Terraform module là một tập hợp các tệp `.tf` trong cùng một thư mục. Thư mục mà người vận hành chạy `terraform plan` hoặc `terraform apply` là **root module**. Khi root module gọi một module khác bằng khối `module`, module được gọi là **child module**.
+A Terraform module is a collection of `.tf` files in the same directory. The directory where an operator runs `terraform plan` or `terraform apply` is the **root module**. When the root module calls another module using a `module` block, the called module is a **child module**.
 
-Mọi cấu hình Terraform đều thuộc về một module. Vì vậy, viết resource trực tiếp trong root module không phải là cách làm tạm thời hay kém chuẩn; đó là cách tự nhiên để mô tả hạ tầng của một root configuration. Tách child module là quyết định tổ chức một phần cấu hình thành một đơn vị có giao diện đầu vào và đầu ra riêng, có thể được gọi lại hoặc quản lý như một thành phần logic.
+Every Terraform configuration belongs to a module. Therefore, writing resources directly in the root module is neither a workaround nor bad practice; it is the natural way to describe the infrastructure of a root configuration. Extracting a child module is a decision to organize part of a configuration into a unit with its own input and output interface that can be reused or managed as a logical component.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, chọn đúng ranh giới module giúp cấu hình dễ đọc, dễ tái sử dụng và dễ thay đổi. Tuy nhiên, mỗi child module cũng tạo thêm một giao diện cần thiết kế, kiểm thử và duy trì. Cần cân nhắc tính gắn kết, mức độ lặp lại, vòng đời, độ phức tạp và nhu cầu tái sử dụng trước khi tách.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, choosing the right module boundaries makes configurations easier to read, reuse, and change. However, every child module also introduces an interface that must be designed, tested, and maintained. You need to weigh cohesion, repetition, lifecycle, complexity, and reuse needs before extracting one.
 
-## Giữ cấu hình trực tiếp trong root module khi nào?
+## When Should You Keep Configuration Directly in the Root Module?
 
-Giữ resource trong root module thường phù hợp khi hạ tầng nhỏ, các thành phần đơn giản và chỉ phục vụ một cấu hình cụ thể. Root module trực tiếp giúp người đọc nhìn thấy toàn bộ resource và quan hệ phụ thuộc trong cùng một phạm vi mà không phải lần theo nhiều lớp module.
+Keeping resources in the root module is usually appropriate when the infrastructure is small, the components are simple, and they serve only a single specific configuration. A direct root module lets readers see all resources and dependency relationships in the same scope without tracing across multiple module layers.
 
-Ví dụ một môi trường thử nghiệm chỉ cần một VPC và một subnet:
+For example, a sandbox environment that only needs one VPC and one subnet:
 
 ```hcl
 terraform {
@@ -55,65 +55,65 @@ output "vpc_id" {
 }
 ```
 
-Ở ví dụ này, hai resource có quan hệ trực tiếp và cấu hình chỉ phục vụ một sandbox. Đưa chúng vào child module có thể khiến người đọc phải mở thêm thư mục, khai báo biến, truyền provider và công bố output mà chưa mang lại lợi ích đáng kể.
+In this example, the two resources have a direct relationship and the configuration serves only one sandbox. Moving them into a child module would force readers to open another directory, declare variables, pass providers, and expose outputs without delivering meaningful benefits.
 
-Root module trực tiếp thường là lựa chọn hợp lý khi:
+A direct root module is usually the right choice when:
 
-- Hạ tầng có ít resource và quan hệ giữa chúng dễ hiểu.
-- Các resource chỉ phục vụ một ứng dụng hoặc một môi trường cụ thể.
-- Chưa có mẫu cấu hình lặp lại cần chuẩn hóa.
-- Các thành phần thay đổi cùng nhau và không có ranh giới vòng đời hoặc quyền sở hữu riêng.
-- Việc tạo một module API sẽ đòi hỏi nhiều biến và output hơn chính phần cấu hình cần đóng gói.
+- The infrastructure has few resources and the relationships between them are easy to understand.
+- The resources serve only one specific application or environment.
+- There is not yet a repeated configuration pattern that needs standardization.
+- The components change together and do not have separate lifecycle or ownership boundaries.
+- Creating a module API would require more variables and outputs than the configuration itself being encapsulated.
 
-Không cần đặt mục tiêu mọi root module phải thật ngắn. Một root module có vài chục resource vẫn có thể dễ bảo trì nếu các resource tạo thành một cấu hình thống nhất, tên gọi rõ ràng và các tệp được sắp xếp hợp lý.
+You do not need to aim for every root module to be extremely short. A root module with a few dozen resources can still be easy to maintain if the resources form a unified configuration, naming is clear, and files are organized logically.
 
-## Khi nào nên tách child module?
+## When Should You Extract a Child Module?
 
-Child module phù hợp khi một nhóm resource tạo thành một năng lực hạ tầng có ý nghĩa, có đầu vào và đầu ra rõ ràng, hoặc cần được dùng lại ở nhiều nơi. Một module tốt giúp người gọi mô tả điều họ cần, trong khi chi tiết triển khai được giữ bên trong module.
+A child module is appropriate when a group of resources forms a meaningful infrastructure capability, has clear inputs and outputs, or needs to be reused in multiple places. A good module lets callers describe what they need while keeping implementation details inside the module.
 
-Các dấu hiệu thường ủng hộ việc tách module:
+Signs that usually favor extracting a module include:
 
-### Có một nhóm resource gắn kết về chức năng
+### A Functionally Cohesive Group of Resources
 
-Ví dụ, một network có thể gồm VPC, subnet, route table, route, gateway và association. Các resource này cùng phục vụ một mục tiêu và thường cần được cấu hình, kiểm thử, thay đổi như một thành phần.
+For example, a network may consist of a VPC, subnets, route tables, routes, gateways, and associations. These resources work together toward a single goal and typically need to be configured, tested, and changed as a single component.
 
-### Một mẫu cấu hình được dùng ở nhiều nơi
+### A Configuration Pattern Used in Multiple Places
 
-Nếu nhiều môi trường hoặc ứng dụng cần cùng một cách tạo network, security baseline, logging hoặc IAM role, module giúp chuẩn hóa hành vi và giảm việc sao chép HCL. Người gọi chỉ truyền các khác biệt cần thiết như CIDR, tên hoặc danh sách subnet.
+If multiple environments or applications need the same approach to creating a network, security baseline, logging, or IAM roles, a module helps standardize behavior and reduce HCL duplication. Callers only pass the required differences such as CIDR blocks, names, or subnet lists.
 
-### Có giao diện đầu vào và đầu ra ổn định
+### A Stable Input and Output Interface
 
-Module có thể nhận các giá trị qua input variables và công bố kết quả qua outputs. Ví dụ, network module nhận CIDR và cấu hình subnet rồi trả về VPC ID, subnet IDs. Module gọi không cần biết cách từng resource được khai báo bên trong.
+A module can accept values through input variables and expose results through outputs. For example, a network module accepts a CIDR block and subnet definitions and returns a VPC ID and subnet IDs. The calling module does not need to know how each resource is declared internally.
 
-### Có ranh giới trách nhiệm hoặc vòng đời dễ nhận biết
+### Identifiable Responsibility or Lifecycle Boundaries
 
-Một nhóm có thể sở hữu network nền, nhóm khác triển khai workload. Module giúp phân định trách nhiệm trong mã nguồn và review thay đổi. Tuy nhiên, child module vẫn thuộc cùng root configuration và state; nó không tự tạo ranh giới bảo mật, quyền truy cập hoặc vòng đời apply độc lập.
+One team may own the foundational network while another team deploys workloads. Modules help clarify responsibility in the source code and during change reviews. However, a child module still belongs to the same root configuration and state; it does not on its own create a security boundary, access boundary, or independent apply lifecycle.
 
-### Cần đóng gói quy tắc và mặc định dùng chung
+### A Need to Encapsulate Shared Rules and Defaults
 
-Module có thể áp dụng các quy ước như tag bắt buộc, mã hóa mặc định, logging, cấu hình backup hoặc chính sách mạng. Điều này giúp người gọi không phải lặp lại từng chi tiết và giảm nguy cơ mỗi môi trường cấu hình khác nhau.
+A module can enforce conventions such as required tags, default encryption, logging, backup configuration, or network policies. This prevents callers from repeating every detail and reduces the risk of environments diverging in configuration.
 
-## Quyết định theo tính gắn kết, lặp lại và chi phí giao diện
+## Deciding Based on Cohesion, Repetition, and Interface Cost
 
-Không nên tách module chỉ vì một tệp `main.tf` dài. Hãy xem xét các yếu tố cùng lúc:
+Do not extract a module merely because a `main.tf` file is long. Evaluate these factors together:
 
-| Tiêu chí | Nên giữ trong root module | Nên cân nhắc child module |
+| Criterion | Keep in the root module | Consider a child module |
 |---|---|---|
-| Quy mô | Ít resource, dễ đọc trực tiếp | Nhiều resource tạo thành một năng lực rõ ràng |
-| Tính lặp lại | Cấu hình chỉ xuất hiện một lần và ít khả năng dùng lại | Cùng một mẫu được triển khai ở nhiều môi trường hoặc hệ thống |
-| Tính gắn kết | Resource thay đổi độc lập hoặc không có giao diện chung | Resource phụ thuộc và thay đổi cùng nhau để cung cấp một chức năng |
-| Vòng đời | Cùng triển khai và hủy với toàn bộ root configuration | Có thể xác định một nhóm thành phần logic, dù vẫn cùng state nếu là child module |
-| Giao diện | Truyền biến và output sẽ làm cấu hình phức tạp hơn | Có thể mô tả module bằng số lượng input/output nhỏ, rõ nghĩa |
-| Quyền sở hữu | Một nhóm quản lý toàn bộ cấu hình | Có lợi ích rõ khi phân chia trách nhiệm phát triển và review |
-| Khả năng kiểm thử | Kiểm tra trực tiếp trong root module là đủ | Cần kiểm thử module độc lập với nhiều bộ input hoặc môi trường |
+| Scale | Few resources, easy to read directly | Many resources forming a clear capability |
+| Repetition | Configuration appears once and is unlikely to be reused | Same pattern is deployed across multiple environments or systems |
+| Cohesion | Resources change independently or lack a shared interface | Resources depend on and change together to provide a function |
+| Lifecycle | Deployed and destroyed together with the entire root configuration | A logical group of components can be defined, even though it shares state as a child module |
+| Interface | Passing variables and outputs would make configuration more complex | Module can be described with a small, well-defined set of inputs/outputs |
+| Ownership | One team manages the entire configuration | Clear benefit in separating development and review responsibilities |
+| Testability | Direct checks in the root module are sufficient | Module needs independent testing across multiple input sets or environments |
 
-Một module không bắt buộc phải được gọi từ nhiều nơi mới có giá trị. Một thành phần duy nhất nhưng có ranh giới chức năng rõ và giao diện ổn định vẫn có thể đáng tách. Ngược lại, việc lặp lại vài dòng HCL không tự động có nghĩa cần tạo module; nếu phần lặp quá nhỏ hoặc các trường hợp khác nhau quá nhiều, module có thể trở nên khó hiểu hơn mã trực tiếp.
+A module does not have to be called from multiple places to be valuable. A single component with clear functional boundaries and a stable interface can still be worth extracting. Conversely, repeating a few lines of HCL does not automatically mean you need a module; if the repeated snippet is too small or the cases vary too widely, a module can become harder to understand than direct code.
 
-## Ví dụ chuyển nhóm network thành child module
+## Example: Turning a Network Group into a Child Module
 
-Giả sử một root module đang tạo VPC và nhiều subnet. Khi cấu hình được dùng cho nhiều môi trường, có thể đóng gói network thành child module.
+Suppose a root module is creating a VPC and multiple subnets. When that configuration is used across multiple environments, you can encapsulate the network into a child module.
 
-### Cấu trúc thư mục
+### Directory Structure
 
 ```text
 terraform/
@@ -127,25 +127,25 @@ terraform/
         └── outputs.tf
 ```
 
-Các tệp `.tf` trong cùng thư mục thuộc cùng một module. `modules/network` là một module riêng vì nó là thư mục khác và được gọi từ root module.
+The `.tf` files in the same directory belong to the same module. `modules/network` is a separate module because it is in a different directory and is called from the root module.
 
-### Khai báo giao diện của child module
+### Declaring the Child Module Interface
 
-Trong `modules/network/variables.tf`:
+In `modules/network/variables.tf`:
 
 ```hcl
 variable "name" {
-  description = "Tên logic của mạng."
+  description = "Logical name of the network."
   type        = string
 }
 
 variable "vpc_cidr" {
-  description = "CIDR block của VPC."
+  description = "CIDR block of the VPC."
   type        = string
 }
 
 variable "private_subnets" {
-  description = "Map subnet riêng theo tên logic."
+  description = "Map of private subnets keyed by logical name."
   type = map(object({
     cidr_block        = string
     availability_zone = string
@@ -154,7 +154,7 @@ variable "private_subnets" {
 }
 ```
 
-Trong `modules/network/main.tf`:
+In `modules/network/main.tf`:
 
 ```hcl
 terraform {
@@ -187,27 +187,27 @@ resource "aws_subnet" "private" {
 }
 ```
 
-Trong `modules/network/outputs.tf`:
+In `modules/network/outputs.tf`:
 
 ```hcl
 output "vpc_id" {
-  description = "ID của VPC được tạo."
+  description = "ID of the created VPC."
   value       = aws_vpc.this.id
 }
 
 output "private_subnet_ids" {
-  description = "Map ID subnet riêng theo tên logic."
+  description = "Map of private subnet IDs keyed by logical name."
   value = {
     for name, subnet in aws_subnet.private : name => subnet.id
   }
 }
 ```
 
-Child module công bố một giao diện nhỏ: tên mạng, CIDR và map subnet là đầu vào; VPC ID và map subnet IDs là đầu ra. Người gọi không cần biết resource `aws_vpc` có tên cục bộ `this` hay subnet được tạo bằng `for_each`.
+The child module exposes a small interface: network name, CIDR, and subnet map as inputs; VPC ID and map of subnet IDs as outputs. Callers do not need to know that the `aws_vpc` resource has the local name `this` or that subnets are created with `for_each`.
 
-### Gọi child module từ root module
+### Calling the Child Module from the Root Module
 
-Trong `main.tf` của root module:
+In the root module's `main.tf`:
 
 ```hcl
 provider "aws" {
@@ -237,7 +237,7 @@ output "production_vpc_id" {
 }
 ```
 
-Root module sở hữu provider configuration và truyền cấu hình AWS xuống child module theo cơ chế kế thừa mặc định. Nếu muốn ánh xạ tường minh, có thể thêm:
+The root module owns the provider configuration and passes the AWS configuration down to the child module through default inheritance. If you want an explicit mapping, you can add:
 
 ```hcl
 module "production_network" {
@@ -252,11 +252,11 @@ module "production_network" {
 }
 ```
 
-Ví dụ ánh xạ provider ở trên chỉ minh họa phần `providers`; trong cấu hình hoàn chỉnh, giữ các đối số input của module như ví dụ trước. Credential được cung cấp cho provider ở root module qua profile, environment, role hoặc workload identity; không nhúng access key vào child module.
+The provider mapping example above only illustrates the `providers` block; in a complete configuration, keep the module input arguments as shown in the previous example. Credentials are supplied to the provider in the root module via profile, environment, role, or workload identity; never embed access keys in a child module.
 
-## Module có tạo state riêng không?
+## Does a Module Create Its Own State?
 
-Child module không tạo backend hoặc state riêng. Resource bên trong child module vẫn được lưu trong state của root module đang gọi nó. Địa chỉ resource sẽ có thêm module path, ví dụ:
+A child module does not create a separate backend or state. Resources inside a child module are still stored in the state of the root module that calls it. Resource addresses include the module path, for example:
 
 ```text
 module.production_network.aws_vpc.this
@@ -264,81 +264,81 @@ module.production_network.aws_subnet.private["app"]
 module.production_network.aws_subnet.private["data"]
 ```
 
-Điều này có một số hệ quả:
+This has several consequences:
 
-- `terraform plan` ở root module vẫn xem xét resource trong child module cùng các resource khác thuộc root configuration.
-- `terraform apply` ở root module triển khai các thay đổi theo cùng dependency graph.
-- State locking và backend thuộc root configuration, không được child module tạo riêng.
-- Xóa module call hoặc bỏ một khóa `for_each` ở module có thể làm Terraform đề xuất xóa các resource bên trong module đó.
-- Thay đổi địa chỉ khi chuyển resource từ root vào child module cần được xử lý để tránh Terraform hiểu nhầm là xóa resource cũ và tạo resource mới.
+- `terraform plan` in the root module still evaluates resources inside the child module alongside other resources in the root configuration.
+- `terraform apply` in the root module deploys changes using the same dependency graph.
+- State locking and the backend belong to the root configuration; they are not created separately by a child module.
+- Removing a module call or removing a `for_each` key on a module can cause Terraform to propose destroying the resources inside that module.
+- Address changes when moving resources from the root into a child module must be handled so Terraform does not misinterpret the move as destroying the old resource and creating a new one.
 
-Nếu cần state, quyền truy cập, lịch apply hoặc vòng đời độc lập, đó có thể là dấu hiệu nên dùng một root configuration riêng thay vì chỉ child module. Ranh giới state phải được thiết kế có chủ đích và cần xác định cách truyền output giữa các cấu hình.
+If you need separate state, access permissions, apply schedules, or independent lifecycles, that may be a sign you should use a separate root configuration rather than just a child module. State boundaries must be designed intentionally, and you need to define how outputs are passed between configurations.
 
-## Tách module không đồng nghĩa với chia nhỏ từng resource
+## Extracting Modules Does Not Mean Splitting Every Resource
 
-Module nên đại diện cho một đơn vị chức năng có ý nghĩa, không phải lớp bọc cho mỗi resource. Ví dụ, một module `network` có thể quản lý VPC, subnet, route và gateway vì các thành phần phối hợp để cung cấp mạng. Tạo riêng module `vpc`, module `subnet`, module `route` chỉ để mỗi module có một resource thường làm tăng số lượng interface và liên kết cần duy trì.
+A module should represent a meaningful functional unit, not a wrapper around every single resource. For example, a `network` module can manage a VPC, subnets, routes, and gateways because those components work together to provide networking. Creating separate `vpc`, `subnet`, and `route` modules just so each module contains one resource usually increases the number of interfaces and links you have to maintain.
 
-Một module quá nhỏ có thể dẫn đến:
+An overly small module can lead to:
 
-- Root module phải truyền nhiều ID và thuộc tính giữa các module.
-- Người đọc phải lần qua nhiều thư mục để hiểu một luồng triển khai đơn giản.
-- Thay đổi một chức năng cần sửa đồng thời nhiều module và cập nhật version hoặc source reference.
-- Module API bị phình to vì phải chuyển tiếp các biến không mang ý nghĩa độc lập.
+- The root module having to pass many IDs and attributes between modules.
+- Readers having to navigate many directories to understand a simple deployment flow.
+- Changing one feature requiring simultaneous edits across multiple modules and updates to versions or source references.
+- A bloated module API caused by forwarding variables that carry no independent meaning.
 
-Một module quá lớn cũng có rủi ro: giao diện có quá nhiều tùy chọn, nhiều chức năng không liên quan và người gọi khó hiểu tác động của một biến. Hãy tìm ranh giới nơi các resource có tính gắn kết cao và đầu vào/đầu ra có thể mô tả ngắn gọn.
+An overly large module also carries risks: an interface with too many options, unrelated capabilities, and callers struggling to understand the impact of a variable. Look for boundaries where resources have high cohesion and inputs/outputs can be described concisely.
 
-## Dấu hiệu đang over-abstract
+## Signs of Over-Abstraction
 
-Không nên tách module nếu kết quả là một lớp gián tiếp không giúp người dùng hiểu hoặc tái sử dụng cấu hình. Một số dấu hiệu:
+You should not extract a module if the result is an indirection layer that does not help users understand or reuse the configuration. Some warning signs:
 
-- Module chỉ chứa một resource đơn giản và không có lý do tái sử dụng hay đóng gói quy tắc.
-- Hầu hết input variables chỉ chuyển tiếp sang module con khác mà không thêm ý nghĩa.
-- Module có nhiều cờ boolean để thay đổi hoàn toàn cấu trúc resource thay vì có một mục tiêu rõ ràng.
-- Người gọi cần biết quá nhiều chi tiết nội bộ mới truyền được đúng đầu vào.
-- Các module phụ thuộc vòng hoặc cần truyền output qua nhiều tầng không cần thiết.
-- Việc thay đổi nhỏ trong một resource buộc phải phát hành lại nhiều module wrapper.
+- The module contains only one simple resource with no reuse benefit or shared rule encapsulation.
+- Most input variables simply pass through to another child module without adding meaning.
+- The module has many boolean flags that completely alter resource structure instead of serving a clear purpose.
+- Callers need to know too many internal details to pass the right inputs.
+- Modules have circular dependencies or require passing outputs through unnecessary layers.
+- A small change in one resource forces re-releasing multiple wrapper modules.
 
-Một số trường hợp module một resource vẫn hợp lý, ví dụ resource có cấu hình phức tạp, tiêu chuẩn bảo mật bắt buộc, hoặc được sử dụng lặp lại ở nhiều hệ thống. Quyết định dựa trên giá trị của giao diện và quy tắc được đóng gói, không dựa trên số lượng resource.
+In some cases, a single-resource module still makes sense—for example, a resource with complex configuration, mandatory security standards, or repeated use across many systems. Base the decision on the value of the interface and encapsulated rules, not on resource count.
 
-## Thiết kế giao diện module để dễ dùng
+## Designing a Module Interface for Usability
 
-Khi quyết định tách child module, hãy xem module như một API cấu hình:
+When you decide to extract a child module, treat the module as a configuration API:
 
-### Chỉ công bố đầu vào cần thiết
+### Expose Only Necessary Inputs
 
-Input variable nên thể hiện nhu cầu của người gọi, không buộc người gọi điều khiển mọi chi tiết triển khai. Ví dụ `vpc_cidr` và `private_subnets` mô tả mạng cần tạo; người gọi không cần truyền tên mọi resource nội bộ nếu tên đó không phải một phần hợp đồng.
+Input variables should express what callers need rather than forcing callers to control every implementation detail. For example, `vpc_cidr` and `private_subnets` describe the network to create; callers do not need to pass names for every internal resource if those names are not part of the contract.
 
-### Chọn kiểu dữ liệu rõ ràng
+### Choose Clear Data Types
 
-Dùng `map(object(...))` hoặc `list(object(...))` khi cần mô tả collection có cấu trúc. Thêm `description`, `type`, `validation` và `default` khi phù hợp. Không đặt default cho một giá trị bắt buộc nếu việc thiếu giá trị cần được phát hiện sớm.
+Use `map(object(...))` or `list(object(...))` when describing structured collections. Add `description`, `type`, `validation`, and `default` where appropriate. Do not set a default for a required value if missing values should be caught early.
 
-### Công bố output có ý nghĩa
+### Expose Meaningful Outputs
 
-Output nên cung cấp ID, endpoint hoặc cấu trúc mà module gọi thực sự cần. Không công bố toàn bộ thuộc tính resource chỉ vì có sẵn; điều đó làm người gọi phụ thuộc vào chi tiết provider và khó thay đổi implementation.
+Outputs should provide the IDs, endpoints, or structures that the calling module actually needs. Do not expose every resource attribute just because it is available; doing so couples callers to provider details and makes implementation changes harder.
 
-### Giữ trách nhiệm provider ở đúng nơi
+### Keep Provider Responsibility in the Right Place
 
-Root module thường cấu hình provider và credential. Child module khai báo provider source/version requirement trong `required_providers`, sử dụng provider được truyền hoặc kế thừa, và tránh chứa thông tin xác thực. Nếu child module cần provider alias, khai báo `configuration_aliases` và ánh xạ từ module gọi.
+The root module usually configures providers and credentials. A child module declares provider source/version requirements in `required_providers`, uses passed or inherited providers, and avoids containing authentication credentials. If a child module needs provider aliases, declare `configuration_aliases` and map them from the calling module.
 
-### Giữ source và phiên bản có thể kiểm soát
+### Keep Sources and Versions Controllable
 
-Module cục bộ có thể dùng source path như `./modules/network`. Module từ registry hoặc Git cần chọn version hoặc revision phù hợp để thay đổi upstream không làm pipeline nhận mã mới ngoài dự kiến. Với module dùng chung giữa nhiều dự án, nên có quy trình review thay đổi giao diện và tương thích ngược.
+Local modules can use source paths such as `./modules/network`. Modules from a registry or Git should select an appropriate version or revision so upstream changes do not unexpectedly feed new code into pipelines. For modules shared across multiple projects, establish a review process for interface changes and backward compatibility.
 
-## Di chuyển resource hiện có vào child module
+## Moving Existing Resources into a Child Module
 
-Nếu resource đã được tạo và lưu trong state root module, sau đó bạn chuyển khối HCL vào child module, địa chỉ của resource thay đổi. Ví dụ:
+If resources have already been created and stored in the root module state, and you later move the HCL blocks into a child module, the resource addresses change. For example:
 
 ```text
 aws_vpc.main
 ```
 
-trở thành:
+becomes:
 
 ```text
 module.network.aws_vpc.this
 ```
 
-Nếu không chỉ dẫn Terraform về việc đổi địa chỉ, plan có thể đề xuất destroy địa chỉ cũ và create địa chỉ mới. Với phiên bản Terraform hỗ trợ `moved` block, có thể khai báo việc di chuyển:
+If you do not instruct Terraform about the address change, the plan may propose destroying the old address and creating the new address. With Terraform versions that support `moved` blocks, you can declare the move:
 
 ```hcl
 moved {
@@ -347,52 +347,52 @@ moved {
 }
 ```
 
-Sau đó chạy plan và xác nhận Terraform nhận diện đây là thao tác chuyển địa chỉ trong state, không phải tạo VPC mới. Với migration phức tạp hoặc các phiên bản/cấu trúc không phù hợp với `moved` block, có thể dùng `terraform state mv` theo quy trình có backup và review. Không chạy migration state chỉ dựa trên việc đổi vị trí tệp; hãy kiểm tra địa chỉ cũ và mới trong plan.
+Then run plan and verify that Terraform recognizes this as a state address move rather than creating a new VPC. For complex migrations or versions/structures unsuitable for `moved` blocks, you can use `terraform state mv` following a process with backups and review. Do not rely solely on moving files for state migration; verify old and new addresses in the plan.
 
-## Kiểm tra module trước khi tái sử dụng
+## Checking a Module Before Reuse
 
-Trước khi đưa một child module vào nhiều môi trường, cần kiểm tra:
+Before introducing a child module across multiple environments, check:
 
-1. Input variables có kiểu và mô tả rõ ràng không?
-2. Output có đủ để module gọi tích hợp mà không lộ chi tiết không cần thiết không?
-3. Provider requirements và provider aliases có được khai báo đúng không?
-4. Có giá trị mặc định nào tạo tài nguyên nguy hiểm hoặc không phù hợp production không?
-5. Resource có tên, tag, mã hóa, logging và chính sách bảo mật theo chuẩn cần thiết không?
-6. `for_each`, `count` và khóa instance có ổn định không?
-7. Module có phụ thuộc ngầm hoặc `depends_on` quá rộng không?
-8. Khi input thay đổi hoặc module bị bỏ khỏi root, plan có hành động destroy/replace nào cần cảnh báo không?
+1. Do input variables have clear types and descriptions?
+2. Are outputs sufficient for calling modules to integrate without exposing unnecessary details?
+3. Are provider requirements and provider aliases declared properly?
+4. Do any default values create dangerous resources or configurations unsuitable for production?
+5. Do resources follow required standards for naming, tags, encryption, logging, and security policies?
+6. Are `for_each`, `count`, and instance keys stable?
+7. Does the module have implicit dependencies or overly broad `depends_on`?
+8. When inputs change or the module is removed from root, does the plan contain destroy/replace actions that need warnings?
 
-Trong quy trình phát triển, có thể chạy `terraform fmt`, `terraform validate` và plan với các bộ input đại diện. Khi module được dùng lại từ registry hoặc Git, cần kiểm soát version và review thay đổi trước khi nâng cấp. Những kiểm tra này giúp giao diện module đáng tin cậy hơn khi được nhiều root configuration sử dụng.
+During development, you can run `terraform fmt`, `terraform validate`, and plan with representative input sets. When reusing modules from a registry or Git, pin versions and review changes before upgrading. These checks make module interfaces more reliable when used by multiple root configurations.
 
-## Quy trình ra quyết định
+## Decision-Making Process
 
-Khi gặp một nhóm resource mới, có thể đi theo các bước:
+When encountering a new group of resources, you can follow these steps:
 
-1. **Mô tả chức năng:** nhóm resource này cung cấp năng lực gì cho hệ thống?
-2. **Kiểm tra tính gắn kết:** các resource có cùng thay đổi, phụ thuộc và được vận hành như một đơn vị không?
-3. **Kiểm tra khả năng dùng lại:** mẫu này có xuất hiện ở nhiều môi trường hoặc dự án không, hoặc có quy tắc chuẩn cần đóng gói không?
-4. **Xác định người dùng:** ai sẽ gọi module và họ cần truyền thông tin nào để sử dụng nó?
-5. **Ước lượng giao diện:** có thể tạo một tập input/output nhỏ, rõ nghĩa không?
-6. **Xác định vòng đời:** thành phần có cần state, quyền hoặc lịch triển khai riêng không? Nếu có, child module có thể chưa phải ranh giới phù hợp.
-7. **So sánh chi phí:** lợi ích tái sử dụng, nhất quán và dễ review có lớn hơn chi phí interface, versioning và điều hướng không?
-8. **Kiểm tra plan:** nếu di chuyển resource hiện có, xác nhận địa chỉ state và hành động create/destroy/replace trước khi apply.
+1. **Describe the function:** What capability does this group of resources provide to the system?
+2. **Check cohesion:** Do the resources change together, depend on one another, and operate as a single unit?
+3. **Check reusability:** Does this pattern appear in multiple environments or projects, or are there standard rules to encapsulate?
+4. **Identify users:** Who will call the module and what information do they need to pass to use it?
+5. **Estimate the interface:** Can you create a small, meaningful set of inputs/outputs?
+6. **Determine the lifecycle:** Does the component need its own state, permissions, or deployment schedule? If so, a child module may not be the right boundary.
+7. **Compare costs:** Do the benefits of reuse, consistency, and easier review outweigh the costs of interface design, versioning, and navigation?
+8. **Verify the plan:** If moving existing resources, confirm state addresses and create/destroy/replace actions before applying.
 
-Một quy tắc thực tế là bắt đầu với cấu hình trực tiếp khi cấu trúc còn đơn giản. Khi một nhóm resource hình thành năng lực rõ ràng, có nhiều nơi sử dụng hoặc cần giao diện ổn định, hãy tách thành child module. Sau khi tách, đánh giá module từ góc nhìn người gọi: họ có hiểu module làm gì và cần cung cấp gì mà không phải biết chi tiết nội bộ không?
+A practical rule is to start with direct configuration while the structure is still simple. When a group of resources forms a clear capability, has multiple consumers, or needs a stable interface, extract it into a child module. After extracting, evaluate the module from the caller's perspective: can they understand what the module does and what they need to provide without knowing internal details?
 
-## Những nhầm lẫn thường gặp
+## Common Misconceptions
 
-**Tách file là đã tạo module.** Các tệp `.tf` trong cùng thư mục vẫn thuộc cùng một module. Muốn có child module, cần thư mục riêng và khối `module` gọi thư mục đó.
+**Splitting files creates a module.** `.tf` files in the same directory still belong to the same module. To create a child module, you need a separate directory and a `module` block calling that directory.
 
-**Child module có state riêng.** Child module dùng chung backend và state của root module. Muốn state/lifecycle độc lập, cần thiết kế root configuration riêng.
+**A child module has its own state.** A child module shares the root module's backend and state. To get independent state/lifecycle, you need to design a separate root configuration.
 
-**Mọi resource lặp đều phải nằm trong module.** Có thể dùng `for_each` hoặc `count` trực tiếp trong root module. Chỉ tách module khi có lợi ích về chức năng, giao diện hoặc tái sử dụng.
+**Every repeated resource must be inside a module.** You can use `for_each` or `count` directly in the root module. Only extract a module when there is a benefit in functionality, interface, or reuse.
 
-**Module phải có nhiều resource mới hữu ích.** Một resource phức tạp hoặc có quy tắc dùng chung vẫn có thể đáng đóng gói. Giá trị nằm ở giao diện và trách nhiệm được mô tả rõ.
+**A module must have multiple resources to be useful.** A single complex resource or one carrying shared rules can still be worth encapsulating. The value lies in a clearly described interface and responsibility.
 
-**Tạo module giúp tách quyền truy cập.** Child module không phải ranh giới bảo mật. Provider configuration, credential, backend và state vẫn do root configuration quản lý theo thiết kế.
+**Creating a module separates access permissions.** A child module is not a security boundary. Provider configuration, credentials, backend, and state remain managed by the root configuration by design.
 
-**Di chuyển resource vào module không ảnh hưởng state.** Địa chỉ resource thay đổi khi thêm module path hoặc đổi tên nội bộ. Dùng `moved` block hoặc quy trình state migration phù hợp và review plan để tránh thay thế ngoài ý muốn.
+**Moving resources into a module does not affect state.** Resource addresses change when adding a module path or renaming internal resources. Use `moved` blocks or an appropriate state migration process and review the plan to prevent unintended replacements.
 
-## Kết luận
+## Conclusion
 
-Giữ cấu hình trực tiếp trong root module khi hạ tầng còn nhỏ, chỉ phục vụ một phạm vi và các resource dễ hiểu cùng nhau. Tách child module khi một nhóm resource tạo thành năng lực gắn kết, có thể tái sử dụng, cần chuẩn hóa quy tắc hoặc có giao diện đầu vào/đầu ra ổn định. Đánh giá cả chi phí interface, versioning và độ phức tạp; tránh module wrapper quá nhỏ hoặc quá nhiều tầng. Child module vẫn dùng chung state, backend và quy trình plan/apply của root module. Khi chuyển resource hiện có vào module, xử lý thay đổi địa chỉ bằng `moved` block hoặc state migration có kiểm soát, rồi review plan trước khi apply.
+Keep configurations directly in the root module when the infrastructure is small, serves a single scope, and its resources are easy to understand together. Extract a child module when a group of resources forms a cohesive capability, can be reused, needs standardized rules, or has a stable input/output interface. Weigh interface, versioning, and complexity costs as well; avoid wrapper modules that are too small or overly nested. Child modules still share the root module's state, backend, and plan/apply workflow. When moving existing resources into a module, handle address changes with `moved` blocks or controlled state migration, then review the plan before applying.

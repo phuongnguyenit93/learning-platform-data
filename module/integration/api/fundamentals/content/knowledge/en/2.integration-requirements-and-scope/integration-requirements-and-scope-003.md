@@ -1,110 +1,110 @@
-# Xác định ranh giới nghiệp vụ và hệ thống sở hữu dữ liệu
+# Defining Business Boundaries and Authoritative Data Systems
 
-## 1. Vì sao phải xác định ranh giới trước khi thiết kế API?
+## 1. Why Define Boundaries Before Designing an API?
 
-Một doanh nghiệp bán hàng sử dụng nhiều hệ thống: CRM lưu thông tin khách hàng, OMS quản lý đơn hàng, WMS quản lý kho, hệ thống thanh toán ghi nhận giao dịch và ứng dụng di động phục vụ người mua. Khi ứng dụng cần hiển thị đơn hàng cùng trạng thái thanh toán, tồn kho và địa chỉ giao hàng, câu hỏi đầu tiên thường là “Cần gọi endpoint nào?”. Tuy nhiên, nếu chưa trả lời được **dữ liệu nào thuộc trách nhiệm của hệ thống nào** và **ai có quyền thay đổi nó**, API dễ trở thành tập hợp các lệnh ghi chéo, các bản sao mâu thuẫn và các quy tắc nghiệp vụ phân tán.
+An e-commerce company operates multiple systems: CRM stores customer info, OMS manages orders, WMS manages warehouse operations, a payment system records transactions, and a mobile app serves buyers. When the app needs to display an order along with payment status, inventory, and delivery address, the first question is often "Which endpoint should we call?" However, without answering **which data belongs to which system** and **who has the authority to change it**, APIs quickly turn into a tangle of cross-writes, conflicting copies, and scattered business rules.
 
-Ví dụ: OMS được thiết kế để quản lý vòng đời đơn hàng, nhưng một API ở CRM lại cho phép cập nhật trực tiếp `orders.status`. Khi CRM tự đổi đơn thành `SHIPPED` mà WMS chưa xác nhận xuất kho, các hệ thống cùng hiển thị trạng thái khác nhau; không ai biết đâu là kết quả đáng tin để xử lý khiếu nại.
+For example: OMS is designed to manage the order lifecycle, yet a CRM API allows updating `orders.status` directly. When CRM flips an order to `SHIPPED` before WMS has confirmed outbound dispatch, systems display conflicting statuses; nobody knows which value is trustworthy for resolving customer claims.
 
-Vì vậy, trước khi định nghĩa đường dẫn HTTP, cấu trúc JSON hoặc mã lỗi, nhóm tích hợp cần xác định:
+Therefore, before defining HTTP paths, JSON structures, or error codes, the integration team must establish:
 
-1. **Ranh giới nghiệp vụ:** mỗi miền chịu trách nhiệm cho quy tắc và quyết định nào?
-2. **Hệ thống có thẩm quyền:** hệ thống nào xác lập giá trị chính thức của từng loại dữ liệu ở từng giai đoạn?
-3. **Quyền đọc và quyền ghi:** ai được yêu cầu hành động, ai kiểm tra quy tắc, ai thực hiện thay đổi?
-4. **Hợp đồng tích hợp:** API trao đổi những dữ kiện và hành động gì; cách xử lý lỗi, độ trễ, đồng bộ và tương thích ra sao?
+1. **Business boundaries:** which rules and decisions is each domain responsible for?
+2. **Authoritative systems:** which system establishes the official value of each piece of data at each stage?
+3. **Read and write permissions:** who may request an action, who validates rules, and who executes changes?
+4. **Integration contracts:** what facts and actions does the API exchange; how are errors, latency, synchronization, and compatibility handled?
 
-Bài học nằm trong mạch **xác định nhu cầu tích hợp và phạm vi hợp đồng** của `INTEGRATION_API_FUNDAMENTALS`: xây nền tảng xem API như hợp đồng giao tiếp giữa các hệ thống, cân nhắc cả bảo mật, độ tin cậy, hiệu năng và nhu cầu sử dụng thực tế. Sau bài này, người học có thể xây bản đồ ranh giới nghiệp vụ, lập ma trận quyền sở hữu dữ liệu, phân biệt bản ghi nguồn với bản sao phục vụ đọc, và chuyển các quyết định đó thành hợp đồng API rõ trách nhiệm.
+This lesson sits in the **defining integration requirements and contract scope** track of `INTEGRATION_API_FUNDAMENTALS`: building a foundation that treats APIs as communication contracts between systems while weighing security, reliability, performance, and real usage needs. After this lesson, learners can construct business boundary maps, build data-ownership matrices, distinguish source records from read replicas, and translate those decisions into API contracts with clear accountability.
 
-## 2. Phân biệt ranh giới nghiệp vụ, ranh giới kỹ thuật và hệ thống sở hữu
+## 2. Distinguishing Business Boundaries, Technical Boundaries, and Owning Systems
 
-### 2.1. Ranh giới nghiệp vụ nói về trách nhiệm và quy tắc
+### 2.1. Business Boundaries Are About Responsibilities and Rules
 
-Một **ranh giới nghiệp vụ** xác định tập khái niệm, quy tắc và quyết định mà một đơn vị nghiệp vụ chịu trách nhiệm. Trong Domain-Driven Design, khái niệm *bounded context* giúp phân định một mô hình và ngôn ngữ có ý nghĩa nhất quán bên trong phạm vi nhất định. Không bắt buộc mỗi bounded context tương ứng một microservice, một database hoặc một team.
+A **business boundary** defines the set of concepts, rules, and decisions a business unit is accountable for. In Domain-Driven Design, a *bounded context* delineates a model and language that maintain consistent meaning within a specific scope. Not every bounded context must correspond to one microservice, one database, or one team.
 
-Ví dụ, từ “trạng thái” có các ý nghĩa khác nhau:
+For example, the word "status" carries different meanings across contexts:
 
-- **Đơn hàng (Order Management):** `CREATED`, `CONFIRMED`, `CANCELLED` là vòng đời thương mại của đơn.
-- **Thanh toán (Payments):** `AUTHORIZED`, `CAPTURED`, `REFUNDED` mô tả giao dịch tiền.
-- **Hoàn tất đơn (Fulfillment):** `PICKED`, `PACKED`, `HANDED_OVER` mô tả việc xử lý hàng.
-- **Giao vận (Delivery):** `IN_TRANSIT`, `DELIVERED`, `FAILED_DELIVERY` mô tả việc vận chuyển.
+- **Order Management:** `CREATED`, `CONFIRMED`, `CANCELLED` represent the commercial lifecycle of an order.
+- **Payments:** `AUTHORIZED`, `CAPTURED`, `REFUNDED` describe financial transactions.
+- **Fulfillment:** `PICKED`, `PACKED`, `HANDED_OVER` describe goods preparation.
+- **Delivery:** `IN_TRANSIT`, `DELIVERED`, `FAILED_DELIVERY` describe physical transport.
 
-Việc mọi hệ thống đều có trường `status` không đồng nghĩa chúng chia sẻ một máy trạng thái. Nếu gộp tất cả vào một `orders.status` rồi cho nhiều hệ thống sửa, hợp đồng sẽ mất ý nghĩa. Thiết kế tốt giữ các trạng thái theo ngữ cảnh, sau đó xác định cách tổng hợp chúng thành thông tin hiển thị cho người dùng.
+Having a `status` field in every system does not mean they share one state machine. Merging everything into a single `orders.status` editable by multiple systems strips the contract of meaning. Good design keeps statuses scoped by context and then defines how to aggregate them into user-facing views.
 
-### 2.2. Ranh giới kỹ thuật không tự quyết định quyền sở hữu dữ liệu
+### 2.2. Technical Boundaries Do Not Automatically Determine Data Ownership
 
-Một service có thể triển khai nhiều chức năng của cùng miền; một miền có thể được hiện thực qua nhiều service; một database có thể chứa nhiều schema của những miền khác nhau. **Quyền sở hữu nghiệp vụ không được suy ra chỉ từ vị trí lưu trữ, tên bảng hoặc đường dẫn URL.**
+One service may implement multiple functions of the same domain; one domain may span multiple services; one database may hold schemas from different domains. **Business ownership cannot be inferred solely from storage location, table names, or URL paths.**
 
-Ví dụ: kho dữ liệu phân tích (data warehouse) chứa bản sao của đơn hàng từ OMS. Warehouse lưu trữ dữ liệu vật lý nhưng không vì thế có quyền sửa trạng thái đơn hàng trong OMS. Ngược lại, một hệ thống hiện hành có thể đang giữ dữ liệu lịch sử của nhiều miền; cần làm rõ thẩm quyền theo từng đối tượng và trường dữ liệu trước khi tách hệ thống.
+For instance, an analytics data warehouse holds copies of orders from OMS. Storing the data physically does not grant the warehouse authority to modify order statuses in OMS. Conversely, a legacy system may currently house historical data for several domains; authority must be clarified per object and field before splitting systems.
 
-### 2.3. Bốn khái niệm dễ bị nhầm
+### 2.3. Four Commonly Confused Concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Business owner** | Vai trò/nhóm quyết định chính sách và quy tắc của dữ liệu | Bộ phận tài chính sở hữu quy tắc ghi nhận thanh toán. |
-| **System of record** | Hệ thống ghi nhận hồ sơ chính thức theo phạm vi đã thỏa thuận | Ledger thanh toán lưu bản ghi giao dịch tài chính chính thức. |
-| **Authoritative source** | Nguồn được các bên công nhận là nơi quyết định giá trị đúng của một dữ kiện | OMS quyết định trạng thái hủy đơn; WMS quyết định số lượng tồn thực tế. |
-| **Read model/replica/cache** | Bản sao để truy vấn, tìm kiếm, báo cáo hoặc tăng tốc đọc | Search index có tên và giá sản phẩm được đồng bộ từ danh mục. |
+| **Business owner** | Role/team deciding data policies and rules | Finance owns rules for recording payments. |
+| **System of record** | System maintaining the official record within an agreed scope | Payment ledger stores official financial transaction records. |
+| **Authoritative source** | Source recognized by all parties as deciding the true value of a fact | OMS decides order cancellation status; WMS decides actual physical stock. |
+| **Read model/replica/cache** | Copy used for querying, search, reporting, or speeding up reads | Search index holds product names and prices synced from Catalog. |
 
-Trong nhiều trường hợp, system of record và nguồn có thẩm quyền là một hệ thống, nhưng không phải mọi quyết định đều đơn giản như vậy. Một đơn hàng có thể giữ *snapshot* địa chỉ giao nhận lúc đặt đơn, trong khi CRM là nguồn có thẩm quyền cho **địa chỉ liên hệ hiện tại**. Hai giá trị khác nhau không mặc nhiên là lỗi đồng bộ: chúng mô tả hai sự thật nghiệp vụ khác nhau. Phải xác định dữ kiện, thời điểm hiệu lực và mục đích sử dụng trước khi gắn nhãn “nguồn sự thật”.
+In many cases, the system of record and authoritative source are the same system, though not every decision is that simple. An order may preserve a *snapshot* of the shipping address at order placement, while CRM is the authoritative source for the **current contact address**. Two differing values are not automatically a sync bug: they describe two distinct business facts. You must define the fact, effective timestamp, and usage purpose before labeling something the "source of truth."
 
-## 3. Tìm ranh giới từ hành vi nghiệp vụ, không bắt đầu từ bảng dữ liệu
+## 3. Discovering Boundaries from Business Behavior, Not Database Tables
 
-Để khám phá ranh giới, chọn một luồng nghiệp vụ cụ thể và hỏi **ai thực sự chịu trách nhiệm quyết định** trong từng bước. Ví dụ luồng mua hàng:
+To uncover boundaries, pick a concrete business flow and ask **who actually holds decision-making authority** at each step. Take a purchasing flow:
 
 ```mermaid
 flowchart LR
-    A[Người mua đặt hàng] --> B[OMS tiếp nhận đơn]
-    B --> C[Inventory xác nhận khả dụng]
-    B --> D[Payments xử lý thanh toán]
-    C --> E[Fulfillment chuẩn bị hàng]
+    A[Buyer places order] --> B[OMS accepts order]
+    B --> C[Inventory confirms availability]
+    B --> D[Payments processes payment]
+    C --> E[Fulfillment prepares goods]
     D --> B
-    E --> F[Delivery giao hàng]
+    E --> F[Delivery ships order]
     F --> B
 ```
 
-Sơ đồ biểu diễn các tương tác ở mức nghiệp vụ, chưa xác định giao thức. Mũi tên từ Payments về OMS có thể là API response hoặc event tùy yêu cầu; điều quan trọng là **Payments quyết định kết quả giao dịch tiền, OMS dùng kết quả đó để quyết định bước tiếp theo của đơn hàng**.
+The diagram shows interactions at a business level without prescribing protocols. The arrow from Payments back to OMS could be an API response or an event depending on requirements; what matters is that **Payments decides the financial transaction outcome, and OMS uses that outcome to decide the next step of the order**.
 
-Khi khảo sát, thực hiện lần lượt:
+During discovery, work through these steps:
 
-1. **Liệt kê năng lực nghiệp vụ:** quản lý khách hàng, nhận đơn, tính giá, giữ tồn kho, thu tiền, giao hàng, hoàn tiền.
-2. **Xác định sự kiện và quyết định:** “đơn được xác nhận” dựa vào điều kiện nào; ai cho phép hủy; ai xác nhận đã giao?
-3. **Phân biệt dữ kiện gốc và dữ kiện tổng hợp:** trạng thái thanh toán do Payments xác lập, còn “đủ điều kiện giao hàng” có thể do OMS tổng hợp theo chính sách riêng.
-4. **Nhận diện bất biến nghiệp vụ (*invariant*):** không thu tiền hai lần cho cùng một lệnh; không giao quá số lượng đã cấp phát; đơn đã hủy không tiếp tục đi qua luồng xử lý bình thường.
-5. **Gán nơi thực thi bất biến:** hệ thống chịu trách nhiệm phải kiểm soát thay đổi, kể cả khi yêu cầu xuất phát từ bên ngoài.
-6. **Đối chiếu tổ chức và hệ thống hiện hữu:** ghi lại nơi dữ liệu đang được lưu, bộ phận phụ trách và các luồng trao đổi đang chạy; xác định các chỗ trách nhiệm chồng chéo để cần quyết định rõ hơn.
+1. **List business capabilities:** customer management, order intake, pricing, inventory holds, payment capture, delivery, refunds.
+2. **Identify events and decisions:** what conditions make an "order confirmed"; who authorizes cancellations; who confirms delivery?
+3. **Separate primary facts from derived/aggregated facts:** payment status is established by Payments, whereas "ready to ship" may be synthesized by OMS under its own policies.
+4. **Identify business *invariants*:** never charge twice for the same command; never ship more than allocated; canceled orders do not continue through normal fulfillment.
+5. **Assign invariant enforcement:** the responsible system must validate changes even when requests originate externally.
+6. **Cross-reference existing orgs and systems:** document where data currently lives, owning departments, and active integration flows; flag overlapping responsibilities for explicit resolution.
 
-Một dấu hiệu đáng chú ý là hai hệ thống cùng tuyên bố “quản lý khách hàng”. Không vội chọn một bên làm nguồn cho *mọi trường*. Thay vào đó, tách thành thông tin định danh, địa chỉ liên hệ, mức độ thành viên, hạn mức tín dụng, sự đồng ý nhận quảng cáo. Mỗi nhóm dữ liệu có thể thuộc thẩm quyền khác nhau.
+A notable warning sign is two systems both claiming to "manage customers." Do not hastily pick one side as the source for *every field*. Instead, split into identity details, contact addresses, loyalty tiers, credit limits, and marketing consent. Each data group may belong to a different authority.
 
-## 4. Lập ma trận sở hữu dữ liệu và quyền ra quyết định
+## 4. Building a Data Ownership and Decision Matrix
 
-Một ma trận cụ thể giúp chuyển thảo luận mơ hồ thành hợp đồng có thể kiểm tra. Dưới đây là ví dụ giả định cho hệ sinh thái bán hàng; cần hiệu chỉnh theo tổ chức thật.
+A concrete matrix turns vague discussions into testable contracts. Below is a hypothetical example for a retail ecosystem; adapt it to your actual organization.
 
-| Dữ liệu hoặc quyết định | Nguồn có thẩm quyền | Được phép yêu cầu thay đổi | Ai áp dụng quy tắc và ghi kết quả | Bên tiêu thụ/bản sao |
+| Data or Decision | Authoritative Source | Permitted to Request Changes | Who Enforces Rules and Writes Outcomes | Consumers / Copies |
 |---|---|---|---|---|
-| Hồ sơ liên hệ hiện tại | CRM | Khách hàng, nhân viên hỗ trợ được ủy quyền | CRM | OMS, marketing, ứng dụng |
-| Danh mục và giá niêm yết | Catalog/Pricing | Nhóm sản phẩm/định giá | Catalog/Pricing | Web, POS, search index |
-| Đơn hàng và quyền hủy đơn | OMS | Người mua, CS, hệ thống xử lý được ủy quyền | OMS | CRM, ứng dụng, báo cáo |
-| Tồn khả dụng hoặc kết quả giữ hàng | Inventory | OMS yêu cầu giữ/giải phóng theo chính sách | Inventory | OMS, storefront |
-| Kết quả thu tiền, hoàn tiền | Payments | OMS yêu cầu thu; bộ phận liên quan yêu cầu hoàn | Payments | OMS, kế toán, ứng dụng |
-| Hành trình giao hàng | Delivery | Hãng vận chuyển hoặc nhân viên giao nhận được ủy quyền | Delivery | OMS, CS, ứng dụng |
-| Tình trạng giao hàng tổng hợp của đơn | OMS, theo quy tắc tổng hợp được công bố | Dữ kiện từ Delivery và các hệ thống liên quan | OMS | Giao diện và báo cáo |
+| Current contact profile | CRM | Customers, authorized support staff | CRM | OMS, marketing, apps |
+| Catalog and list prices | Catalog/Pricing | Product/pricing team | Catalog/Pricing | Web, POS, search index |
+| Order and cancellation eligibility | OMS | Buyers, CS, authorized processing systems | OMS | CRM, apps, reporting |
+| Available stock or hold result | Inventory | OMS requests holds/releases per policy | Inventory | OMS, storefront |
+| Charge and refund outcomes | Payments | OMS requests charge; authorized teams request refund | Payments | OMS, accounting, apps |
+| Delivery tracking | Delivery | Carriers or authorized couriers | Delivery | OMS, CS, apps |
+| Aggregated order delivery status | OMS, per published aggregation rules | Facts from Delivery and related systems | OMS | UIs and reporting |
 
-**Tách người có quyền ra lệnh và hệ thống được quyền ghi** là bước thiết yếu. Ứng dụng người mua có thể gửi `POST /orders` để *yêu cầu* tạo đơn nhưng không được tự chèn hàng vào database OMS. Tương tự, OMS có thể yêu cầu Payments hoàn tiền, nhưng Payments phải kiểm tra chính sách tiền và quyết định kết quả chính thức. Một yêu cầu được xác thực không đồng nghĩa tự động được chấp nhận về mặt nghiệp vụ.
+**Separating who may issue a command from who may write** is essential. A buyer app can send `POST /orders` to *request* order creation, but it cannot insert rows directly into the OMS database. Likewise, OMS can request a refund from Payments, but Payments must check financial policies and determine the official outcome. An authenticated request does not automatically mean business acceptance.
 
-Ma trận cần mô tả thêm khi có trường hợp đặc biệt:
+The matrix should also note special cases:
 
-- **Thời điểm hiệu lực:** giá hiện tại khác giá đã chốt ở dòng đơn; địa chỉ CRM khác snapshot giao hàng của đơn.
-- **Chủ sở hữu phụ thuộc vòng đời:** trước khi thanh toán, một trường có thể sửa bởi người mua; sau khi xác nhận, chỉ luồng nghiệp vụ kiểm soát mới được thay đổi.
-- **Nguồn ngoài doanh nghiệp:** dữ liệu địa chỉ từ nhà vận chuyển hoặc tỷ giá từ nhà cung cấp có thể là dữ kiện tham khảo, không nhất thiết là giá trị cuối cùng doanh nghiệp dùng để hạch toán.
-- **Dữ liệu dẫn xuất:** `order.totalAmount` do OMS tính từ dòng đơn, chiết khấu và thuế; không nên cho client sửa trực tiếp như dữ liệu nhập tự do.
+- **Effective timing:** current price differs from the locked price on an order line; CRM address differs from an order's delivery snapshot.
+- **Lifecycle-dependent ownership:** before payment, a field may be edited by the buyer; after confirmation, only controlled business workflows may alter it.
+- **External sources:** carrier-supplied addresses or third-party exchange rates may serve as reference facts, not necessarily the final values the company uses for accounting.
+- **Derived data:** `order.totalAmount` is computed by OMS from line items, discounts, and taxes; clients should not modify it directly as free-form input.
 
-## 5. Chuyển quyền sở hữu thành hợp đồng API
+## 5. Translating Ownership into API Contracts
 
-Khi đã rõ trách nhiệm, định nghĩa API theo **hành động được phép tại đúng ranh giới**. Hợp đồng chỉ cấp cho client năng lực yêu cầu, còn hệ thống sở hữu vẫn giữ quyền kiểm tra và quyết định thay đổi.
+Once responsibilities are clear, define APIs around **permitted actions at the right boundary**. The contract only grants the client the ability to request, while the owning system retains rule validation and change authority.
 
-### 5.1. Truy vấn từ bên ngoài ranh giới: đọc dữ liệu được công bố
+### 5.1. Querying Across Boundaries: Reading Published Views
 
-Một ứng dụng chăm sóc khách hàng cần biết trạng thái đơn và thông tin thanh toán:
+A customer care app needs order status and payment details:
 
 ```http
 GET /v1/orders/o_204 HTTP/1.1
@@ -130,11 +130,11 @@ Cache-Control: private, no-store
 }
 ```
 
-Đây là một **read model tổng hợp** do OMS công bố. Trường `paymentSummary.status` là bản phản ánh dữ kiện từ Payments, không mặc nhiên chứng minh OMS sở hữu trạng thái giao dịch gốc. `lastSyncedAt` báo độ trễ của bản sao; nếu nghiệp vụ đòi hỏi xác nhận thanh toán tức thời, client cần hợp đồng phù hợp hơn với Payments hoặc endpoint OMS có cam kết đọc đã kiểm chứng. Không nên giả định một response HTTP tổng hợp là phép đọc nhất quán tức thời trên tất cả hệ thống.
+This is a **composite read model** published by OMS. `paymentSummary.status` reflects facts from Payments; it does not imply OMS owns the underlying payment transaction state. `lastSyncedAt` indicates the copy's lag; if the business requires real-time payment confirmation, the client needs an appropriate contract with Payments or an OMS endpoint with verified read guarantees. Never assume an aggregated HTTP response is an immediately consistent read across all systems.
 
-### 5.2. Thay đổi phải đi qua hệ thống chịu trách nhiệm
+### 5.2. Mutations Must Go Through the Accountable System
 
-Ví dụ, người mua muốn hủy đơn:
+For example, a buyer wants to cancel an order:
 
 ```http
 POST /v1/orders/o_204/cancellation-requests HTTP/1.1
@@ -148,7 +148,7 @@ Idempotency-Key: cancel-o_204-req_108
 }
 ```
 
-OMS kiểm tra trạng thái đơn, quyền hủy, thời hạn cho phép và những bước đã thực hiện ở Inventory, Fulfillment hoặc Payments. Ví dụ có thể trả `202 Accepted` cùng ID yêu cầu để khách theo dõi nếu xử lý bất đồng bộ:
+OMS checks order status, cancellation rights, cutoff windows, and steps already executed in Inventory, Fulfillment, or Payments. For instance, it may return `202 Accepted` with a request ID for the customer to track if processed asynchronously:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -161,60 +161,60 @@ Location: /v1/orders/o_204/cancellation-requests/cr_108
 }
 ```
 
-`202 Accepted` chỉ có nghĩa yêu cầu được tiếp nhận để xử lý, **không bảo đảm đơn đã hủy thành công**. API phải công bố nơi kiểm tra trạng thái, các kết quả có thể xảy ra, cách chống lặp qua `Idempotency-Key` và cách thông báo khi nghiệp vụ từ chối. Không để CRM hoặc ứng dụng tự ghi `orderStatus = CANCELLED` vào bất kỳ kho dữ liệu OMS nào.
+`202 Accepted` means only that the request was accepted for processing; **it does not guarantee the order was successfully canceled**. The API must publish where to check status, possible outcomes, deduplication via `Idempotency-Key`, and how business rejections are communicated. Never let CRM or apps write `orderStatus = CANCELLED` directly into any OMS data store.
 
-### 5.3. Quy định rõ phần thuộc phạm vi và ngoài phạm vi
+### 5.3. Explicitly Defining In-Scope and Out-of-Scope Boundaries
 
-Hợp đồng `Orders API` có thể công bố: đọc đơn, tạo yêu cầu tạo/hủy đơn, xem yêu cầu hủy và phát sự kiện thay đổi đơn. Hợp đồng đó **không trực tiếp cung cấp chức năng thu tiền, sửa số dư ví, điều chỉnh tồn kho vật lý hoặc đổi địa chỉ liên hệ toàn cục của khách**. Những yêu cầu này chuyển đến các miền chịu trách nhiệm bằng các hợp đồng riêng, dù giao diện cuối cùng thể hiện trong cùng một quy trình trải nghiệm.
+The `Orders API` contract may expose: reading orders, creating order/cancellation requests, viewing cancellation requests, and emitting order-change events. That same contract **does not directly handle charging cards, adjusting wallet balances, altering physical stock, or updating global customer contact addresses**. Those actions route to their accountable domains via dedicated contracts, even if the end-user UI presents them inside a single flow.
 
-Phần ngoài phạm vi cần được ghi cụ thể, vì thiếu nó thường dẫn đến việc các bên tự suy luận trách nhiệm từ URL hoặc từ tên microservice.
+Out-of-scope boundaries must be documented explicitly because omitting them invites teams to infer responsibilities from URLs or microservice names.
 
-## 6. Sở hữu dữ liệu không đồng nghĩa cấm sao chép dữ liệu
+## 6. Owning Data Does Not Mean Forbidding Data Copies
 
-Hệ thống tìm kiếm cần bản sao của sản phẩm để trả kết quả nhanh; báo cáo tài chính cần dữ liệu đơn hàng để đối soát; màn hình chăm sóc khách hàng cần tổng hợp đơn, giao hàng và hoàn tiền. Sao chép dữ liệu là một nhu cầu tích hợp hợp lệ, miễn là phân biệt được **ai được quyền quyết định bản ghi chính thức** và **ai chỉ giữ dữ liệu để đọc**.
+Search engines need product copies for fast queries; financial reporting needs order data for reconciliation; customer care dashboards need combined order, shipping, and refund views. Copying data is a legitimate integration need, provided you distinguish **who decides the official record** from **who holds data strictly for reading**.
 
-Một luồng đồng bộ điển hình:
+A typical synchronization flow:
 
 ```mermaid
 flowchart LR
-    P[Catalog/Pricing<br/>Nguồn có thẩm quyền] -->|ProductUpdated event| E[Message broker]
-    E -->|Consumer đồng bộ| S[Search index<br/>Bản sao chỉ đọc]
-    S -->|Search API| W[Ứng dụng mua hàng]
-    W -->|Tạo đơn theo giá được kiểm tra lại| O[OMS]
-    O -->|Xác nhận chính sách giá| P
+    P[Catalog/Pricing<br/>Authoritative Source] -->|ProductUpdated event| E[Message broker]
+    E -->|Sync consumer| S[Search index<br/>Read-only copy]
+    S -->|Search API| W[Shopping app]
+    W -->|Create order with re-verified price| O[OMS]
+    O -->|Verify pricing rules| P
 ```
 
-Search index có thể đọc nhanh, nhưng có độ trễ sau sự kiện cập nhật. Khi người mua chốt đơn, OMS phải kiểm tra điều kiện giá/tồn với nơi có thẩm quyền theo hợp đồng nghiệp vụ; không lấy giá hiển thị trong search index làm kết quả thanh toán bất biến.
+The search index reads quickly, yet it lags behind update events. When the buyer places an order, OMS must verify pricing/stock conditions against the authoritative source per business rules; never treat the price displayed in the search index as an immutable payment amount.
 
-### 6.1. Những thuộc tính cần công bố khi đồng bộ
+### 6.1. Properties to Publish When Synchronizing
 
-| Câu hỏi | Ví dụ điều khoản trong hợp đồng |
+| Question | Example Contract Clause |
 |---|---|
-| Dữ liệu nguồn nào? | Catalog/Pricing sở hữu `productId`, `listPrice`, `currency`. |
-| Đẩy hay kéo dữ liệu? | Consumer nhận sự kiện `ProductPriceChanged`, hoặc gọi `GET /v1/products/{id}`. |
-| Bản sao có được ghi ngược không? | Search index chỉ đọc, không gửi thao tác chỉnh giá. |
-| Dữ liệu mới chậm tối đa bao lâu? | Mục tiêu cập nhật trong 30 giây với 99% sự kiện trong điều kiện bình thường (chỉ là ví dụ cần đo và thỏa thuận). |
-| Làm gì khi sự kiện đến trễ hoặc lặp? | Consumer xử lý idempotent theo `eventId` và phiên bản của thực thể. |
-| Làm gì khi mất sự kiện? | Có cơ chế phát lại từ log hoặc chạy đối soát định kỳ dựa vào nguồn có thẩm quyền. |
-| Quyền truy cập bản sao? | Bản sao chỉ chứa trường được phép; truy vấn vẫn được phân quyền. |
+| Which source data? | Catalog/Pricing owns `productId`, `listPrice`, `currency`. |
+| Push or pull? | Consumer subscribes to `ProductPriceChanged` events, or calls `GET /v1/products/{id}`. |
+| Can the copy write back? | Search index is read-only; it does not send price edits. |
+| Maximum acceptable data lag? | Target update within 30 seconds for 99% of events under normal conditions (example only—must be measured and agreed). |
+| What if events arrive late or duplicated? | Consumer handles idempotently by `eventId` and entity version. |
+| What if events are lost? | Log replay mechanism or periodic reconciliation against the authoritative source. |
+| Access rights on the copy? | Copy holds only permitted fields; queries remain access-controlled. |
 
-**Đồng bộ một chiều** thường dễ kiểm soát hơn đồng bộ ghi hai chiều, đặc biệt với dữ liệu có quy tắc mạnh. Nếu nhiều hệ thống đều cần sửa, phải định nghĩa mô hình phân quyền theo trường, chủ sở hữu của từng thao tác và chính sách giải quyết xung đột. Đừng mặc định dùng chiến lược “bản ghi cập nhật cuối thắng” (*last-write-wins*) cho tiền, tồn kho hay quyền truy cập: nó có thể làm mất một quyết định nghiệp vụ hợp lệ.
+**One-way synchronization** is usually easier to govern than two-way writes, especially for rule-heavy data. If multiple systems genuinely need to edit, define field-level permissions, operation owners, and conflict-resolution policies. Never default to *last-write-wins* for money, inventory, or access permissions: it can silently discard valid business decisions.
 
-### 6.2. Command, query và event mang ý nghĩa khác nhau
+### 6.2. Commands, Queries, and Events Carry Different Meanings
 
-| Hình thức | Ý nghĩa | Ví dụ | Điều cần làm rõ |
+| Form | Meaning | Example | Must Clarify |
 |---|---|---|---|
-| **Query** | Hỏi trạng thái hoặc biểu diễn hiện tại | `GET /v1/orders/o_204` | Quyền xem, độ mới, filter, cache, schema, lỗi. |
-| **Command** | Yêu cầu hệ thống sở hữu thực hiện hành động | `POST /v1/payments` | Ai được yêu cầu, bất biến, idempotency, kết quả. |
-| **Event** | Thông báo một sự kiện đã xảy ra ở nguồn phát | `PaymentCaptured` | Nguồn phát đáng tin, version, thứ tự, replay, xử lý trùng. |
+| **Query** | Ask for current state or representation | `GET /v1/orders/o_204` | Read permissions, freshness, filters, caching, schema, errors. |
+| **Command** | Request the owning system to execute an action | `POST /v1/payments` | Who may invoke, invariants, idempotency, outcomes. |
+| **Event** | Announce a fact that already occurred at the emitter | `PaymentCaptured` | Trusted emitter, version, ordering, replay, deduplication. |
 
-Event không nên bị hiểu là lời ra lệnh cho các bên sửa dữ liệu gốc tùy ý. Một event `PaymentCaptured` do Payments phát có thể khiến OMS cập nhật trạng thái đơn *theo chính sách của OMS*; bản thân sự kiện không chuyển quyền sở hữu giao dịch tiền sang OMS. Tương tự, sự kiện `OrderCreated` không có nghĩa Inventory phải trừ tồn ngay lập tức khi còn bước giữ hàng hoặc kiểm tra điều kiện.
+An event must not be treated as a command for recipients to mutate primary data arbitrarily. A `PaymentCaptured` event emitted by Payments may cause OMS to update order status *under OMS's own policies*; the event itself does not transfer ownership of financial transactions to OMS. Similarly, an `OrderCreated` event does not mean Inventory must deduct stock immediately if reservation or validation steps remain.
 
-## 7. Ranh giới giao dịch và tính nhất quán xuyên hệ thống
+## 7. Transaction Boundaries and Cross-System Consistency
 
-Một yêu cầu mua hàng thường đi qua nhiều miền: OMS tiếp nhận đơn, Inventory giữ hàng, Payments thu tiền, Fulfillment giao hàng. Mỗi miền có giao dịch và quy tắc riêng. Không nên thiết kế một API để ghi trực tiếp vào database của tất cả miền rồi giả định mọi thay đổi cùng thành công hoặc cùng rollback, đặc biệt trong kiến trúc phân tán.
+A purchase request often traverses multiple domains: OMS accepts the order, Inventory holds stock, Payments captures funds, Fulfillment ships goods. Each domain has its own transactions and rules. Never design an API to write directly to every domain's database assuming all changes succeed or roll back together, especially in distributed architectures.
 
-Ví dụ luồng xử lý:
+Example workflow:
 
 ```mermaid
 sequenceDiagram
@@ -224,41 +224,41 @@ sequenceDiagram
     participant P as Payments
     C->>O: POST /orders
     O-->>C: 202 Accepted + orderId
-    O->>I: Yêu cầu giữ hàng
-    alt Giữ hàng thành công
+    O->>I: Request stock reservation
+    alt Reservation succeeds
         I-->>O: ReservationConfirmed
-        O->>P: Yêu cầu thanh toán
-        alt Thanh toán thành công
+        O->>P: Request payment
+        alt Payment succeeds
             P-->>O: PaymentCaptured
-            Note over O: Xác nhận đơn theo quy tắc OMS
-        else Thanh toán thất bại
+            Note over O: Confirm order per OMS rules
+        else Payment fails
             P-->>O: PaymentFailed
-            O->>I: Yêu cầu giải phóng giữ hàng
+            O->>I: Request reservation release
         end
-    else Không đủ hàng
+    else Insufficient stock
         I-->>O: ReservationRejected
-        Note over O: Từ chối/đóng đơn theo chính sách
+        Note over O: Reject/close order per policy
     end
 ```
 
-Đây là một **quy trình nhiều bước có điều phối và hành động bù** (*compensation*), không phải một giao dịch ACID chung giữa các hệ thống. Hoàn tác nghiệp vụ không luôn là phép đảo ngược tuyệt đối: thanh toán đã thu có thể cần hoàn tiền với bản ghi kế toán mới; không thể xóa lịch sử giao dịch rồi xem như chưa từng xảy ra.
+This is a **multi-step coordinated process with compensating actions** (*compensation*), not a shared ACID transaction across systems. Business undoing is not always an exact rollback: a captured payment may require a refund creating a new accounting entry; you cannot erase transaction history and pretend it never happened.
 
-Những câu hỏi cần thống nhất trong hợp đồng:
+Questions to settle in the contract:
 
-- **Tính nguyên tử ở đâu?** Bên nào bảo đảm giao dịch cục bộ và quy tắc bất biến của miền mình?
-- **Kết quả đồng bộ hay bất đồng bộ?** `201 Created`, `202 Accepted`, trạng thái `PENDING`, `CONFIRMED`, `FAILED` có ý nghĩa gì?
-- **Khi timeout thì sao?** Khách không biết server đã xử lý xong hay chưa; cần khóa idempotency hoặc truy vấn trạng thái trước khi phát lệnh ghi lại.
-- **Trùng lặp và sai thứ tự?** Consumer có khóa loại bỏ event trùng và quy tắc áp dụng phiên bản nào?
-- **Thất bại từng phần?** Ai chịu trách nhiệm retry, dead-letter, cảnh báo, đối soát và hành động bù?
-- **Dữ liệu đọc sau khi ghi:** Có yêu cầu *read-your-writes* hay chấp nhận độ trễ eventual consistency?
+- **Where is atomicity?** Which party guarantees local transactions and domain invariants?
+- **Synchronous or asynchronous outcomes?** What do `201 Created`, `202 Accepted`, `PENDING`, `CONFIRMED`, and `FAILED` mean?
+- **What on timeout?** The caller does not know whether the server finished; idempotency keys or status queries are needed before reissuing writes.
+- **Duplicates and out-of-order delivery?** Which deduplication keys and version-application rules does the consumer enforce?
+- **Partial failures?** Who handles retries, dead-letter queues, alerts, reconciliation, and compensation?
+- **Reading after writing:** Is *read-your-writes* required, or is eventual consistency lag acceptable?
 
-Độ tin cậy còn phụ thuộc vào khả năng vận hành: correlation ID để lần theo giao dịch, metric đo độ trễ event, bảng trạng thái đồng bộ, nhật ký audit và cơ chế đối soát. Những hạng mục này nên xuất hiện trong yêu cầu tích hợp khi liên quan đến tính đúng đắn nghiệp vụ.
+Reliability also depends on operability: correlation IDs to trace transactions, event-lag metrics, sync status tables, audit logs, and reconciliation mechanisms. These items belong in integration requirements whenever business correctness depends on them.
 
-## 8. Ranh giới bảo mật và trách nhiệm dữ liệu
+## 8. Security Boundaries and Data Accountability
 
-Quyền sở hữu dữ liệu phải đi cùng giới hạn truy cập. Một hệ thống có thể cần biết đơn hàng đã thanh toán, nhưng không có lý do nhận thông tin thẻ hoặc toàn bộ lịch sử giao dịch. Nguyên tắc **quyền tối thiểu** (*least privilege*) cần áp dụng ở cả đối tượng và trường dữ liệu.
+Data ownership must accompany access limits. A system may need to know an order is paid without needing card numbers or full transaction logs. The principle of **least privilege** applies at both the object and field levels.
 
-Ví dụ, hợp đồng OMS → CS có thể trả:
+For example, the OMS → CS contract might return:
 
 ```json
 {
@@ -268,58 +268,58 @@ Ví dụ, hợp đồng OMS → CS có thể trả:
 }
 ```
 
-Trong khi đó, số thẻ, token thanh toán nhạy cảm và dữ liệu chống gian lận thuộc các phạm vi chuyên biệt của Payments và không xuất hiện chỉ vì CS cần xem trạng thái. Nếu API gateway tổng hợp dữ liệu, gateway vẫn phải thực thi chính sách truy cập đã thống nhất; nó không trở thành nguồn có thẩm quyền chỉ vì đứng ở phía trước các API.
+Meanwhile, card numbers, sensitive payment tokens, and fraud-prevention signals belong to specialized scopes in Payments and do not appear just because CS views status. If an API gateway aggregates data, the gateway must still enforce agreed access policies; standing in front of APIs does not make it the authoritative source.
 
-Đặc biệt chú ý:
+Pay special attention to:
 
-1. **Xác thực và phân quyền theo đối tượng:** token hợp lệ không đủ; người gọi phải có quyền với `orderId` hoặc `customerId` cụ thể.
-2. **Giới hạn công bố trường:** API chỉ trả dữ liệu cần thiết, có chính sách ẩn/làm mờ thông tin định danh cá nhân theo mục đích sử dụng.
-3. **Bảo vệ khi truyền và lưu:** HTTPS, kiểm soát secret, chính sách mã hóa và hạn chế ghi dữ liệu nhạy cảm vào log.
-4. **Lưu giữ và xóa dữ liệu:** hệ thống có thẩm quyền quyết định chính sách xóa hoặc ẩn; replica, cache và data warehouse phải có cơ chế tuân theo nghĩa vụ lưu giữ/xóa thích hợp.
-5. **Kiểm toán thay đổi:** biết ai phát lệnh, ai chấp thuận, hành động nào đã diễn ra và dữ kiện nghiệp vụ nào làm căn cứ.
+1. **Object-level authentication and authorization:** a valid token is insufficient; the caller must be authorized for the specific `orderId` or `customerId`.
+2. **Field exposure limits:** APIs return only necessary fields, masking or redacting personal identifiers per usage purpose.
+3. **Protection in transit and at rest:** HTTPS, secret management, encryption policies, and keeping sensitive data out of logs.
+4. **Retention and deletion:** the authoritative system determines deletion or anonymization policies; replicas, caches, and data warehouses must honor retention/deletion obligations appropriately.
+5. **Change auditing:** knowing who issued a command, who approved it, what action occurred, and which business facts justified it.
 
-Sở hữu dữ liệu là cả **quyền quyết định và trách nhiệm về chất lượng, an toàn, vòng đời dữ liệu**. Việc một team được giao quản lý database chưa đủ để họ tự định nghĩa chính sách truy cập cho toàn doanh nghiệp.
+Data ownership entails both **decision authority and accountability for data quality, security, and lifecycle**. Simply assigning a team to administer a database does not authorize them to define enterprise-wide access policies.
 
-## 9. Anti-pattern thường gặp và cách xử lý
+## 9. Common Anti-Patterns and Fixes
 
-| Dấu hiệu | Tác hại | Hướng thiết kế |
+| Symptom | Harm | Design Direction |
 |---|---|---|
-| Nhiều service cùng `UPDATE orders` trên một database | Quy tắc bị phân tán, khó kiểm toán, gây xung đột trạng thái | Chỉ hệ thống sở hữu ghi; các bên khác dùng command API hoặc event. |
-| CRM sửa giá sản phẩm để khớp màn hình của mình | Giá niêm yết lệch giữa các kênh | Chuyển yêu cầu chỉnh giá đến Pricing; CRM chỉ giữ bản sao được đồng bộ. |
-| API tổng hợp lấy dữ liệu từ nhiều nguồn nhưng không công bố độ mới | Người dùng nhầm dữ liệu trễ thành dữ liệu tức thời | Ghi rõ `lastSyncedAt`, độ trễ kỳ vọng và đường xử lý khi cần dữ liệu hiện hành. |
-| Bản sao đồng bộ hai chiều, xung đột giải bằng timestamp | Có thể mất cập nhật hoặc đảo sai thứ tự quyết định | Chọn hệ thống có thẩm quyền theo loại thao tác/trường; định nghĩa xử lý xung đột có chủ đích. |
-| Event nhận được bị coi là lệnh cập nhật trực tiếp mọi bảng | Trạng thái phụ thuộc thứ tự đến, không kiểm tra bất biến | Consumer áp dụng event theo mô hình và quy tắc của miền mình, xử lý trùng và sai thứ tự. |
-| API trả toàn bộ object từ database nguồn | Lộ dữ liệu nhạy cảm, phụ thuộc schema nội bộ | Thiết kế DTO/hợp đồng công khai theo nhu cầu thực tế, versioning và quyền xem. |
-| Mỗi hệ thống tự duy trì một bản định nghĩa “khách hàng hiện tại” | Báo cáo và hỗ trợ khách hàng không nhất quán | Xác định quyền sở hữu theo dữ kiện cụ thể, ví dụ địa chỉ hiện tại và địa chỉ snapshot đơn hàng. |
-| Xử lý lỗi phân tán bằng retry liên tục không giới hạn | Tạo trùng lặp, gây quá tải và làm lỗi lan rộng | Idempotency, giới hạn retry/backoff, trạng thái xử lý và đối soát. |
+| Multiple services `UPDATE orders` on one database | Rules scatter, auditing breaks, state conflicts arise | Only the owning system writes; others use command APIs or events. |
+| CRM edits product prices to match its UI | List prices diverge across channels | Route price edit requests to Pricing; CRM keeps a synced copy. |
+| Aggregated API pulls from multiple sources without disclosing freshness | Users mistake stale data for real-time facts | Expose `lastSyncedAt`, expected lag, and a path when fresh data is mandatory. |
+| Two-way synced replicas resolving conflicts by timestamp | Updates can be lost or decision order inverted | Pick authoritative system per operation/field; define intentional conflict handling. |
+| Incoming events treated as direct table-update commands | State depends on arrival order without invariant checks | Consumers apply events per their own domain model/rules, handling duplicates and reordering. |
+| API returns entire source database objects | Sensitive data leaks, coupling to internal schemas | Design public DTOs/contracts around real needs, versioning, and read permissions. |
+| Every system maintains its own "current customer" definition | Inconsistent reporting and customer support | Assign ownership by concrete fact, e.g., current address vs. order snapshot address. |
+| Handling distributed errors with unbounded retries | Causes duplicates, overload, and cascading failures | Idempotency, bounded retry/backoff, processing states, and reconciliation. |
 
-Một lưu ý thực tế: không cần áp dụng microservices để sửa các vấn đề này. Một ứng dụng dạng monolith vẫn có thể tách mô-đun và quyền ghi rõ ràng. Ngược lại, việc chia nhỏ thành nhiều service mà không phân định nghiệp vụ có thể khiến sở hữu dữ liệu kém rõ hơn.
+A practical note: you do not need microservices to fix these issues. A monolith can still separate modules and write permissions cleanly. Conversely, splitting into many services without clear business boundaries can make data ownership even murkier.
 
-## 10. Từ khảo sát đến tài liệu phạm vi tích hợp có thể phê duyệt
+## 10. From Discovery to an Approvable Integration Scope Document
 
-Kết quả của bước xác định ranh giới nên là **tài liệu quyết định rõ ràng**, đủ để backend, client, security, QA và vận hành cùng xây dựng và đánh giá API. Mỗi luồng tích hợp tối thiểu nên có:
+Boundary discovery should produce **clear decision documentation** sufficient for backend, client, security, QA, and operations teams to build and evaluate the API together. Each integration flow should include at minimum:
 
-| Hạng mục | Cần mô tả | Ví dụ |
+| Item | What to Describe | Example |
 |---|---|---|
-| Mục tiêu nghiệp vụ | Tại sao cần trao đổi dữ liệu | CS xem trạng thái đơn để hỗ trợ khách. |
-| Nguồn và đích | Hệ thống nào là nguồn có thẩm quyền, hệ thống nào tiêu thụ | OMS → CS; Payments → OMS. |
-| Phạm vi dữ liệu | Trường, định danh, ý nghĩa và thời điểm hiệu lực | `paymentStatus` là bản phản ánh; `lastSyncedAt` là thời điểm đồng bộ. |
-| Trách nhiệm thay đổi | Ai có quyền ra lệnh, ai thực thi bất biến | OMS gửi yêu cầu refund, Payments quyết định kết quả hoàn tiền. |
-| Hợp đồng giao tiếp | API/event, schema, status và ý nghĩa lỗi | `GET /orders/{id}`, `PaymentCaptured` v1. |
-| Bảo mật | Authn/authz, dữ liệu nhạy cảm, logging, retention | Chỉ vai trò CS được phép xem đơn được phân công. |
-| Tính nhất quán | Nhu cầu độ mới, ordering, idempotency, retry | Dashboard chấp nhận trễ 30 giây; chốt thanh toán cần kiểm tra lại. |
-| Hiệu năng | Tần suất, latency, phân trang, cache, rate limit | 95% GET dưới 300 ms ở mức tải mục tiêu đã thỏa thuận. |
-| Chất lượng vận hành | Metric, trace, cảnh báo và đối soát | Alert khi backlog đồng bộ quá ngưỡng; quy trình xử lý lệch dữ liệu. |
-| Phiên bản và tương thích | Phạm vi thay đổi được phép, thông báo deprecation | Thêm trường tùy chọn; không đổi nghĩa trường đang sử dụng. |
-| Ngoài phạm vi | Những hành động dữ liệu mà API không chịu trách nhiệm | CS API không cho ghi giao dịch thanh toán. |
+| Business goal | Why data must be exchanged | CS views order status to assist customers. |
+| Source and target | Authoritative system vs. consumer system | OMS → CS; Payments → OMS. |
+| Data scope | Fields, identifiers, semantics, effective timing | `paymentStatus` is a reflection; `lastSyncedAt` is sync time. |
+| Mutation accountability | Who can command, who enforces invariants | OMS sends refund request; Payments decides refund outcome. |
+| Communication contract | API/event, schema, status, error semantics | `GET /orders/{id}`, `PaymentCaptured` v1. |
+| Security | Authn/authz, sensitive data, logging, retention | Only CS roles may view assigned orders. |
+| Consistency | Freshness needs, ordering, idempotency, retries | Dashboard tolerates 30s lag; payment capture re-verifies. |
+| Performance | Frequency, latency, pagination, caching, rate limits | 95% of GETs under 300 ms at agreed target load. |
+| Operational quality | Metrics, traces, alerts, reconciliation | Alert when sync backlog exceeds threshold; mismatch resolution workflow. |
+| Versioning and compatibility | Permitted change scope, deprecation notice | Add optional fields; never alter meaning of active fields. |
+| Out of scope | Data actions the API is not responsible for | CS API does not record payment transactions. |
 
-Các con số như “trễ 30 giây” hoặc “p95 dưới 300 ms” chỉ là **ví dụ về chỉ tiêu cần thỏa thuận và kiểm chứng**, không phải bảo đảm phổ quát của HTTP hay của kiến trúc API. Cần chọn mức đáp ứng theo rủi ro nghiệp vụ, năng lực hệ thống và chi phí triển khai.
+Figures like "30s lag" or "p95 under 300 ms" are **examples of targets to agree upon and verify**, not universal guarantees of HTTP or API architecture. Choose service levels based on business risk, system capacity, and implementation cost.
 
-### Mẫu rút gọn của một hợp đồng tích hợp
+### Condensed Integration Contract Template
 
 ```yaml
 integration: customer-service-order-view
-purpose: Cho phép CS tra cứu đơn hàng được phân quyền
+purpose: Allow CS to look up authorized orders
 sourceOfAuthority:
   orderLifecycle: OMS
   paymentTransaction: Payments
@@ -342,32 +342,32 @@ outOfScope:
   - Modify physical stock directly
 ```
 
-Đây là **mẫu tài liệu thiết kế minh họa**, không phải schema YAML chuẩn của một công cụ API cụ thể. Khi triển khai, nhóm có thể chuyển phần giao tiếp HTTP thành OpenAPI và phần event thành AsyncAPI hoặc một định dạng hợp đồng tương đương, đồng thời lưu các quyết định sở hữu nghiệp vụ trong tài liệu kiến trúc.
+This is an **illustrative design template**, not a standard YAML schema of a specific API tool. During implementation, teams can express HTTP interactions in OpenAPI and events in AsyncAPI or an equivalent contract format, while keeping business ownership decisions in architecture docs.
 
-## 11. Bài tập: hai hệ thống cùng muốn sửa địa chỉ khách hàng
+## 11. Exercise: Two Systems Both Want to Edit Customer Address
 
-Doanh nghiệp có CRM và OMS. CRM lưu `customer.currentAddress`; OMS lưu `order.deliveryAddress` cho từng đơn. Ứng dụng hỗ trợ khách hàng yêu cầu endpoint `PATCH /customers/{id}/address` và muốn tất cả đơn đã đặt tự động đổi theo địa chỉ mới.
+A company has CRM and OMS. CRM stores `customer.currentAddress`; OMS stores `order.deliveryAddress` per order. A customer support app requests `PATCH /customers/{id}/address` and wants all already-placed orders to update automatically to the new address.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Hai trường `currentAddress` và `deliveryAddress` có cùng ý nghĩa không? Hệ thống nào có thẩm quyền cho mỗi trường?
-2. Có nên để CRM tự cập nhật bảng đơn hàng OMS không? Nếu không, khách muốn đổi địa chỉ của đơn đang giao thì làm thế nào?
-3. Điều gì phải được công bố trong hợp đồng nếu OMS chấp nhận đổi địa chỉ trước một mốc xử lý, nhưng từ chối sau khi hãng vận chuyển đã nhận hàng?
-4. Nếu OMS giữ một bản sao `currentAddress` để gợi ý nhập liệu, làm sao tránh nhầm bản sao đó với địa chỉ giao hàng đã chốt?
+1. Do `currentAddress` and `deliveryAddress` share the same meaning? Which system is authoritative for each?
+2. Should CRM directly update OMS order tables? If not, how should a customer change the delivery address of an in-flight order?
+3. What must be published in the contract if OMS allows address changes before a processing milestone, but rejects them after the carrier picks up the package?
+4. If OMS keeps a copy of `currentAddress` for form autofill, how do you prevent confusing that copy with the confirmed delivery address?
 
-**Gợi ý giải quyết:**
+**Suggested solutions:**
 
-- CRM có thẩm quyền với **địa chỉ liên hệ hiện tại**; OMS có thẩm quyền với **địa chỉ giao hàng gắn với đơn cụ thể** tại thời điểm xử lý. Hai trường có thể khác nhau có chủ đích.
-- `PATCH /customers/{id}/address` tác động đến CRM và chỉ cập nhật hồ sơ liên hệ. Đổi địa chỉ giao hàng của **một đơn** phải được yêu cầu qua hành động/endpoint của OMS, chẳng hạn `POST /v1/orders/{orderId}/delivery-address-change-requests`.
-- OMS kiểm tra quyền truy cập, trạng thái xử lý, khả năng đổi địa chỉ của đơn vị vận chuyển và chính sách thu phí. Nếu xử lý cần phối hợp bất đồng bộ, trả trạng thái yêu cầu (`PENDING`, `APPROVED`, `REJECTED`) với cơ chế theo dõi; không hứa rằng nhận `202` nghĩa là đổi thành công.
-- Bản sao địa chỉ CRM cần trường phân biệt (`suggestedCurrentAddress`, `lastSyncedAt`) và không tự ghi đè `order.deliveryAddress`. Event cập nhật CRM có thể làm mới gợi ý nhập liệu, nhưng không sửa snapshot giao hàng đã chốt nếu không có yêu cầu hợp lệ qua OMS.
+- CRM is authoritative for the **current contact address**; OMS is authoritative for the **delivery address attached to a specific order** at fulfillment time. The two fields can intentionally differ.
+- `PATCH /customers/{id}/address` targets CRM and updates only the contact profile. Changing the delivery address of **an order** must go through an OMS action/endpoint, such as `POST /v1/orders/{orderId}/delivery-address-change-requests`.
+- OMS checks access rights, processing state, carrier address-change support, and fee policies. If asynchronous coordination is needed, return request states (`PENDING`, `APPROVED`, `REJECTED`) with tracking; never promise `202` means the change succeeded.
+- OMS's copy of the CRM address needs distinct fields (`suggestedCurrentAddress`, `lastSyncedAt`) and must never automatically overwrite `order.deliveryAddress`. CRM update events can refresh autofill suggestions without modifying locked delivery snapshots unless a valid request goes through OMS.
 
-Qua tình huống này, ta thấy **“khác dữ liệu” không nhất thiết là “lỗi dữ liệu”**: giá trị có thể thuộc hai ngữ nghĩa và hai thời điểm hiệu lực khác nhau. Bài toán tích hợp là thống nhất các ngữ nghĩa đó và giao tiếp qua đúng ranh giới.
+From this scenario, we see **"different data" is not always a "data bug"**: values can belong to different semantics and effective timestamps. Integration is about aligning those semantics and communicating across the proper boundaries.
 
-## 12. Những điều cần nhớ
+## 12. Key Takeaways
 
-**Ranh giới nghiệp vụ xác định ai chịu trách nhiệm cho quy tắc và quyết định; hệ thống có thẩm quyền xác định nơi công nhận giá trị chính thức của từng dữ kiện.** Nơi lưu dữ liệu, nơi hiển thị dữ liệu và nơi được quyền thay đổi dữ liệu có thể là ba hệ thống khác nhau. Việc bản sao tồn tại ở nhiều nơi không làm mất quyền sở hữu nếu hợp đồng nêu rõ nguồn, hướng đồng bộ, độ mới và quyền ghi.
+**Business boundaries determine who is accountable for rules and decisions; authoritative systems determine where the official value of each fact is recognized.** Where data is stored, where it is displayed, and where it may be altered can be three separate systems. Having copies in multiple places does not erase ownership if the contract specifies source, sync direction, freshness, and write permissions.
 
-Thiết kế API xuất phát từ ranh giới đã thống nhất: **query đọc thông tin được công bố; command yêu cầu hệ thống sở hữu quyết định một hành động; event thông báo sự kiện đã xảy ra**. Khi giao dịch đi qua nhiều hệ thống, phải xác định rõ tính nhất quán, xử lý thất bại từng phần và cơ chế đối soát. Cuối cùng, tài liệu phạm vi tích hợp cần thể hiện cả bảo mật, hiệu năng, lỗi, phiên bản và giới hạn trách nhiệm để các hệ thống có thể phát triển độc lập mà vẫn tương thích.
+API design flows from agreed boundaries: **queries read published information; commands ask the owning system to decide an action; events announce facts that have occurred**. When transactions span multiple systems, clearly define consistency, partial failure handling, and reconciliation. Finally, the integration scope document should cover security, performance, errors, versioning, and scope boundaries so systems can evolve independently while remaining compatible.
 
-**Tham khảo để học tiếp:** Eric Evans, *Domain-Driven Design* (bounded contexts và mô hình miền); Martin Fowler, *Bounded Context* và *CQRS*; [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) (ngữ nghĩa request-response và phương thức); [OpenAPI Specification](https://spec.openapis.org/oas/latest.html) (mô tả hợp đồng HTTP); [AsyncAPI Specification](https://www.asyncapi.com/docs/reference/specification/latest) (mô tả giao tiếp bất đồng bộ).
+**Further reading:** Eric Evans, *Domain-Driven Design* (bounded contexts and domain modeling); Martin Fowler, *Bounded Context* and *CQRS*; [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) (request–response and method semantics); [OpenAPI Specification](https://spec.openapis.org/oas/latest.html) (HTTP contract specification); [AsyncAPI Specification](https://www.asyncapi.com/docs/reference/specification/latest) (asynchronous messaging specification).

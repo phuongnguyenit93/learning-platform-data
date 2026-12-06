@@ -1,162 +1,162 @@
-# Cảnh báo theo triệu chứng, nguyên nhân và mức độ ảnh hưởng
+# Alerting by Symptom, Cause, and Impact Severity
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một hệ thống Kafka có thể phát ra hàng nghìn metric, nhưng đội vận hành chỉ cần nhận cảnh báo khi có dấu hiệu đáng tin cậy cho thấy dịch vụ hoặc dữ liệu đang bị ảnh hưởng, hay sắp vượt ngưỡng an toàn cần can thiệp. Cảnh báo tốt bắt đầu từ triệu chứng mà người dùng hoặc pipeline cảm nhận được, xác định phạm vi và mức độ ảnh hưởng, sau đó cung cấp tín hiệu để tìm nguyên nhân và một hành động tiếp theo rõ ràng.
+A Kafka system can emit thousands of metrics, yet operations teams only need alerts when reliable signals show that a service or data flow is impacted, or is about to cross a safety threshold requiring intervention. Good alerting starts from symptoms experienced by users or pipelines, identifies the scope and severity of impact, and provides signals to find the root cause along with a clear next action.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt triệu chứng, nguyên nhân, tín hiệu cảnh báo sớm và sự cố thực tế.
-- Thiết kế alert dựa trên SLI/SLO, error budget và mức độ ảnh hưởng.
-- Chọn ngưỡng cảnh báo theo baseline, thời gian kéo dài và tốc độ suy giảm.
-- Xây dựng bộ alert cho Kafka broker, replication, producer, consumer, Connect và Streams.
-- Viết Prometheus alert rules có nhãn, mô tả, runbook và `for` phù hợp.
-- Dùng Alertmanager để group, route, silence và inhibit cảnh báo.
-- Phân biệt cảnh báo cần paging ngay với cảnh báo cần ticket hoặc theo dõi.
-- Viết runbook để người trực xác định tác động, kiểm tra nguyên nhân và khôi phục dịch vụ.
-- Kiểm thử alert, giảm false positive, đo chất lượng cảnh báo và cải tiến sau incident.
+- Distinguish symptoms, causes, leading indicators, and actual incidents.
+- Design alerts based on SLIs/SLOs, error budgets, and impact severity.
+- Choose alert thresholds using baselines, sustained duration, and degradation rate.
+- Build an alert suite for Kafka brokers, replication, producers, consumers, Connect, and Streams.
+- Write Prometheus alert rules with appropriate labels, descriptions, runbooks, and `for` durations.
+- Use Alertmanager to group, route, silence, and inhibit alerts.
+- Distinguish alerts requiring immediate paging from alerts suited for tickets or observation.
+- Write runbooks enabling on-call responders to assess impact, inspect causes, and restore service.
+- Test alerts, reduce false positives, measure alert quality, and improve post-incident.
 
-## 1. Vì sao cần cảnh báo theo triệu chứng?
+## 1. Why Alert on Symptoms?
 
-Kafka có nhiều thành phần liên quan: producer gửi record, broker lưu log và replicate, consumer đọc record, consumer group phân phối partition, Kafka Connect tích hợp hệ thống ngoài và Kafka Streams xử lý dữ liệu. Một lỗi ở một thành phần có thể tạo ra nhiều metric bất thường ở các thành phần khác.
+Kafka spans many interconnected components: producers send records, brokers store logs and replicate, consumers read records, consumer groups assign partitions, Kafka Connect integrates external systems, and Kafka Streams processes data. A fault in one component can trigger abnormal metrics across many others.
 
-Ví dụ, consumer xử lý chậm có thể làm lag tăng, request fetch giảm, số record in-flight tăng, heap của consumer tăng và downstream database bị quá tải. Nếu tạo một page cho từng metric, người trực nhận hàng chục cảnh báo cho cùng một sự cố. Nếu chỉ nhìn metric nguyên nhân giả định, có thể bỏ lỡ triệu chứng thật: đơn hàng chưa được xử lý đúng hạn.
+For instance, slow consumer processing can raise lag, reduce fetch requests, increase in-flight records, grow consumer heap usage, and overload a downstream database. Paging on every single metric floods on-call engineers with dozens of alerts for one incident. Looking only at assumed cause metrics can miss the real symptom: orders are not being processed on time.
 
-Thiết kế alert theo triệu chứng giúp trả lời trước ba câu hỏi:
+Symptom-driven alert design answers three questions upfront:
 
-1. Dịch vụ hoặc dữ liệu nào đang bị ảnh hưởng?
-2. Ảnh hưởng nghiêm trọng đến mức nào và có cần can thiệp ngay không?
-3. Người trực cần kiểm tra tín hiệu nào để xác định nguyên nhân và hành động?
+1. Which service or data flow is being impacted?
+2. How severe is the impact and is immediate intervention required?
+3. Which signals should on-call inspect to identify the cause and take action?
 
-### 1.1. Triệu chứng, nguyên nhân và tín hiệu cảnh báo sớm
+### 1.1. Symptoms, Causes, and Leading Indicators
 
-| Loại tín hiệu | Câu hỏi | Ví dụ Kafka | Cách sử dụng |
+| Signal Type | Question | Kafka Examples | How to Use |
 |---|---|---|---|
-| Triệu chứng (symptom) | Điều gì đang hỏng với dịch vụ? | Event quan trọng chưa được xử lý trong SLA; publish thất bại; consumer lag tăng đến mức dữ liệu trễ | Ưu tiên làm alert chính và paging theo impact |
-| Nguyên nhân (cause) | Điều gì có thể gây ra triệu chứng? | Broker disk gần đầy, replica fetch chậm, consumer handler lỗi, GC pause dài | Bổ sung context và alert chẩn đoán; page khi có hành động khẩn cấp rõ ràng |
-| Tín hiệu cảnh báo sớm (leading indicator) | Điều gì cho thấy rủi ro sẽ xảy ra? | Disk tăng nhanh, request handler idle giảm, ISR shrink liên tục, producer buffer wait tăng | Cảnh báo sớm cho đội sở hữu khi có thời gian xử lý trước impact |
-| Bằng chứng sau sự cố | Điều gì xác nhận sự cố đã xảy ra? | Task FAILED, broker target DOWN, record age vượt SLA, offline replica | Dùng để xác nhận, định phạm vi và điều tra |
+| Symptom | What is broken for the service? | Critical events missed processing SLA; publishes failing; consumer lag high enough to delay data | Prioritize as primary alerts and page based on impact |
+| Cause | What might be causing the symptom? | Broker disk nearly full, slow replica fetches, failing consumer handler, long GC pauses | Provide context and diagnostic alerts; page only when clear urgent action exists |
+| Leading indicator | What shows risk is approaching? | Rapid disk growth, falling request handler idle, continuous ISR shrinks, rising producer buffer wait | Warn owning teams early while time remains to act before impact |
+| Post-incident evidence | What confirms an incident occurred? | Task `FAILED`, broker target `DOWN`, record age breaching SLA, offline replicas | Use for confirmation, scoping, and investigation |
 
-Một metric có thể là triệu chứng trong hệ thống này nhưng chỉ là nguyên nhân trong hệ thống khác. Ví dụ consumer lag là triệu chứng với dịch vụ cần xử lý event trong 30 giây, nhưng có thể là tín hiệu chẩn đoán khi đánh giá sức khỏe broker.
+One metric can be a symptom in one system yet merely a cause in another. For example, consumer lag is a symptom for a service needing 30-second event processing, yet a diagnostic signal when evaluating broker health.
 
-### 1.2. Alert không phải là dashboard
+### 1.2. An Alert Is Not a Dashboard
 
-Dashboard phục vụ khám phá và theo dõi xu hướng. Alert phải chỉ ra điều kiện cần hành động. Một panel hiển thị CPU 70% không nhất thiết cần page; một alert CPU chỉ có ý nghĩa khi CPU bão hòa kéo dài và có request latency hoặc throughput bị ảnh hưởng, hoặc khi còn rất ít headroom trước một workload đã biết.
+Dashboards support exploration and trend monitoring. Alerts must indicate a condition requiring action. A panel showing 70% CPU does not necessarily warrant a page; a CPU alert is meaningful only when sustained CPU saturation degrades request latency or throughput, or when very little headroom remains ahead of a known workload.
 
-Một alert tốt có:
+A good alert has:
 
-- Điều kiện có thể kiểm tra bằng dữ liệu.
-- Đối tượng và phạm vi rõ ràng: cluster, broker, topic, consumer group hoặc connector.
-- Mức độ nghiêm trọng dựa trên impact.
-- Thời gian xác nhận phù hợp để tránh spike ngắn.
-- Mô tả cho biết điều gì đang xảy ra, từ khi nào và ở đâu.
-- Link dashboard và runbook có bước kiểm tra/hành động cụ thể.
-- Owner hoặc route nhận cảnh báo.
+- A data-verifiable condition.
+- Clear target and scope: cluster, broker, topic, consumer group, or connector.
+- Severity grounded in impact.
+- Appropriate confirmation window (`for`) to filter brief spikes.
+- Description stating what is happening, since when, and where.
+- Links to dashboards and runbooks with concrete verification/action steps.
+- An owner or routing target.
 
-Nếu người nhận không biết phải làm gì sau khi đọc alert, alert đó chưa hoàn chỉnh.
+If the recipient does not know what to do after reading an alert, that alert is incomplete.
 
-## 2. Mô hình thiết kế: SLI, SLO và error budget
+## 2. Design Model: SLI, SLO, and Error Budget
 
-SLI (Service Level Indicator) là phép đo chất lượng dịch vụ mà người dùng quan tâm. SLO (Service Level Objective) là mục tiêu cho SLI trong một cửa sổ thời gian. Error budget là phần sai lệch được phép trước khi dịch vụ vi phạm SLO.
+An SLI (Service Level Indicator) measures an aspect of service quality users care about. An SLO (Service Level Objective) sets a target for that SLI over a time window. An error budget is the allowed deviation before the service breaches its SLO.
 
-Đối với event streaming, không nên chỉ đo broker có sống hay không. Một cluster có thể trả lời TCP bình thường nhưng pipeline vẫn không đáp ứng SLA do consumer xử lý trễ hoặc event bị lỗi nghiệp vụ.
+For event streaming, do not measure only whether brokers are alive. A cluster can answer TCP health checks normally while the pipeline still fails SLAs due to delayed consumers or business-logic failures.
 
-### 2.1. Các SLI thường dùng cho Kafka pipeline
+### 2.1. Common SLIs for Kafka Pipelines
 
-| SLI | Cách đo gợi ý | Điều người dùng cảm nhận |
+| SLI | Suggested Measurement | What Users Perceive |
 |---|---|---|
-| Publish success ratio | Số record publish thành công / tổng số record publish được yêu cầu | Producer có gửi event thành công không? |
-| Publish latency | p95/p99 thời gian từ lúc ứng dụng gửi đến lúc broker xác nhận | Event có được nhận kịp thời không? |
-| Processing freshness | Tuổi event tại thời điểm xử lý hoặc thời gian từ publish đến xử lý | Dữ liệu có mới đủ để dùng không? |
-| Processing success ratio | Số event xử lý thành công / tổng event đủ điều kiện xử lý | Pipeline có hoàn thành công việc không? |
-| Consumer backlog | Số record chưa xử lý và/hoặc tuổi record cũ nhất | Có backlog và backlog có ảnh hưởng SLA không? |
-| Data correctness | Tỷ lệ event hợp lệ, không mất, không nhân đôi ngoài semantics cho phép | Kết quả nghiệp vụ có đúng không? |
-| Connector delivery | Tỷ lệ record source/sink được chuyển thành công | Dữ liệu có đến hệ thống ngoài không? |
+| Publish success ratio | Successful publishes / total requested publishes | Can producers send events successfully? |
+| Publish latency | p95/p99 time from application send to broker acknowledgment | Are events accepted promptly? |
+| Processing freshness | Event age at processing time or time from publish to processing | Is data fresh enough to use? |
+| Processing success ratio | Successfully processed events / total eligible events | Is the pipeline completing its work? |
+| Consumer backlog | Unprocessed record count and/or oldest record age | Is there a backlog threatening SLAs? |
+| Data correctness | Ratio of valid events neither lost nor duplicated beyond allowed semantics | Are business outcomes accurate? |
+| Connector delivery | Ratio of source/sink records delivered successfully | Does data reach external systems? |
 
-Không phải mọi SLI đều lấy được từ broker JMX. Publish success và processing success thường cần metric từ ứng dụng; processing freshness cần event timestamp hoặc timestamp khi xử lý; data correctness có thể cần reconciliation hoặc business metric.
+Not all SLIs come from broker JMX. Publish success and processing success usually require application-level metrics; processing freshness needs event timestamps or processing timestamps; data correctness may need reconciliation or business metrics.
 
-### 2.2. Chọn SLO có thể kiểm chứng
+### 2.2. Choosing Verifiable SLOs
 
-Ví dụ minh họa cho một pipeline đơn hàng:
+Illustrative example for an orders pipeline:
 
-- 99,9% event `OrderCreated` được publish thành công trong mỗi cửa sổ 30 ngày.
-- 99% event được consumer xử lý trong vòng 60 giây kể từ thời điểm publish.
-- Tỷ lệ lỗi xử lý vĩnh viễn nhỏ hơn 0,1% trên số event đủ điều kiện.
-- Không có event bị mất trong luồng dữ liệu quan trọng; đối soát theo business ID.
+- 99.9% of `OrderCreated` events are published successfully in every 30-day window.
+- 99% of events are processed by consumers within 60 seconds of publish time.
+- Permanent processing failure rate is below 0.1% of eligible events.
+- Zero event loss on critical data flows, verified by business ID reconciliation.
 
-Các con số phải xuất phát từ hợp đồng với consumer/downstream và năng lực hệ thống. Không sao chép các giá trị ví dụ thành SLA chung cho mọi topic.
+Numbers must derive from consumer/downstream contracts and measured system capacity. Never copy example numbers as blanket SLAs for every topic.
 
-### 2.3. Error budget và burn rate
+### 2.3. Error Budgets and Burn Rate
 
-Với SLO availability 99,9%, error budget ratio là 0,1% (0,001). Nếu trong một cửa sổ đo, tỷ lệ lỗi là 0,0144 (1,44%), burn rate bằng:
+With a 99.9% availability SLO, the error budget ratio is 0.1% (0.001). If during a measurement window the error ratio is 0.0144 (1.44%), the burn rate is:
 
 \[
 \text{burn rate}=\frac{\text{observed error ratio}}{\text{allowed error ratio}}
 \]
 
-Ví dụ burn rate 14,4 nghĩa là dịch vụ đang tiêu thụ error budget nhanh gấp 14,4 lần tốc độ cho phép. Nếu duy trì tốc độ đó, ngân sách lỗi sẽ cạn rất nhanh.
+For instance, a burn rate of 14.4 means the service consumes its error budget 14.4 times faster than allowed. At that pace, the error budget will be exhausted rapidly.
 
-Multi-window alert kết hợp cửa sổ ngắn và dài để phát hiện cả spike ảnh hưởng mạnh lẫn suy giảm kéo dài. Ví dụ một policy có thể dùng:
+Multi-window alerts combine short and long windows to catch both severe spikes and sustained degradation. Example policy:
 
-| Mức | Cửa sổ dài | Cửa sổ ngắn | Burn rate ví dụ | Mục đích |
+| Level | Long Window | Short Window | Example Burn Rate | Purpose |
 |---|---|---|---:|---|
-| Page nhanh | 1 giờ | 5 phút | 14,4 | Phát hiện lỗi nghiêm trọng đang xảy ra |
-| Page kéo dài | 6 giờ | 30 phút | 6 | Phát hiện suy giảm liên tục nhưng ít đột biến |
-| Ticket/điều tra | 3 ngày | 6 giờ | 1 | Theo dõi tiêu thụ budget dài hạn |
+| Fast page | 1 hour | 5 minutes | 14.4 | Detect severe ongoing failures |
+| Sustained page | 6 hours | 30 minutes | 6 | Detect continuous degradation with smaller spikes |
+| Ticket/investigate | 3 days | 6 hours | 1 | Track longer-term budget consumption |
 
-Chỉ page khi điều kiện multi-window phù hợp cùng thỏa mãn, để tránh báo động do một cửa sổ ngắn nhiễu. Chọn cửa sổ theo SLO period, tần suất event và thời gian phản ứng của đội vận hành.
+Page only when the paired multi-window conditions both trigger, avoiding noise from one brief short window. Choose windows based on SLO period, event frequency, and team response time.
 
-### 2.4. Đo freshness tốt hơn chỉ nhìn offset lag
+### 2.4. Measuring Freshness Beats Offset Lag Alone
 
-Offset lag là chênh lệch giữa vị trí log và vị trí consumer đã xử lý/commit theo cách exporter định nghĩa. Nó không trực tiếp cho biết event đã chờ bao nhiêu giây.
+Offset lag is the difference between log end and the consumer's processed/committed position as defined by the exporter. It does not directly tell you how many seconds an event has waited.
 
-Ví dụ:
+For example:
 
-- Topic A nhận 100.000 record/giây; lag 10.000 record có thể chỉ tương đương 100 ms.
-- Topic B nhận 1 record/phút; lag 10 record có thể tương đương 10 phút.
+- Topic A receives 100,000 records/second; a lag of 10,000 records equals roughly 100 ms.
+- Topic B receives 1 record/minute; a lag of 10 records equals 10 minutes.
 
-Với pipeline có SLA theo thời gian, hãy đo tuổi của record cũ nhất hoặc thời gian publish-to-process. Kết hợp lag, input rate, processing rate và event age để đánh giá backlog.
+For time-sensitive pipelines, measure the age of the oldest unprocessed record or publish-to-process latency. Combine lag, input rate, processing rate, and event age to assess backlogs.
 
-## 3. Phân loại impact và severity
+## 3. Classifying Impact and Severity
 
-Severity phản ánh mức độ ảnh hưởng và thời gian cần phản ứng, không chỉ phản ánh metric lớn hay nhỏ. Một broker có CPU cao chưa chắc nghiêm trọng nếu không có tác động; một topic quan trọng bị chậm 2 phút có thể là critical dù broker vẫn khỏe.
+Severity reflects business impact and urgency of response, not merely metric magnitude. High broker CPU may be benign if there is zero impact; a 2-minute delay on a critical topic can be critical even with healthy brokers.
 
-### 3.1. Mức độ cảnh báo mẫu
+### 3.1. Sample Alert Severity Tiers
 
-| Mức | Ý nghĩa | Kênh xử lý | Ví dụ |
+| Tier | Meaning | Handling Channel | Examples |
 |---|---|---|---|
-| SEV1 / Critical | Dịch vụ trọng yếu ngừng hoặc dữ liệu quan trọng mất/trễ nghiêm trọng; cần phản ứng ngay | Page on-call, incident channel, incident commander | Mất quorum KRaft, nhiều broker không sẵn sàng, publish/consume critical path thất bại trên diện rộng |
-| SEV2 / High | Một phần chức năng hoặc nhóm khách hàng bị ảnh hưởng rõ; cần xử lý khẩn trong ca trực | Page owner/on-call, theo dõi liên tục | Under-min-ISR kéo dài ở topic trọng yếu, consumer freshness vượt SLA, sink connector quan trọng FAILED |
-| SEV3 / Warning | Rủi ro hoặc suy giảm có phạm vi hạn chế; có thể xử lý trong giờ làm việc | Ticket/chat cảnh báo có owner | ISR shrink tăng ngắn hạn, một task retry nhiều nhưng backlog vẫn ổn định |
-| SEV4 / Info | Thông tin vận hành hoặc xu hướng cần theo dõi | Dashboard/log, ticket định kỳ nếu cần | Broker restart theo lịch, rebalance trong maintenance, thay đổi baseline |
+| SEV1 / Critical | Critical service down or vital data lost/severely delayed; immediate response required | Page on-call, incident channel, incident commander | Loss of KRaft quorum, multiple brokers unavailable, widespread critical-path publish/consume failures |
+| SEV2 / High | Partial functionality or customer subset clearly impacted; urgent handling within shift | Page owner/on-call, continuous tracking | Sustained under-min-ISR on critical topics, consumer freshness breaching SLA, critical sink connector `FAILED` |
+| SEV3 / Warning | Limited-scope risk or degradation; handle during business hours | Ticket/alert chat with owner | Short-lived ISR shrink spike, task retrying heavily with stable backlog |
+| SEV4 / Info | Operational information or trend to watch | Dashboard/log, periodic ticket if needed | Scheduled broker restart, maintenance rebalance, baseline shift |
 
-Tên severity có thể là `critical`, `warning`, `info` trong Prometheus. Ánh xạ sang quy trình SEV1-SEV4 của tổ chức; không để hai hệ thống dùng cùng một từ nhưng khác nghĩa.
+Severity names in Prometheus can be `critical`, `warning`, `info`. Map them consistently to your organization's SEV1–SEV4 workflow; avoid using identical terms with different meanings across tools.
 
-### 3.2. Bốn yếu tố xác định severity
+### 3.2. Four Factors Determining Severity
 
-1. **Scope:** một partition, một topic, một consumer group, một broker hay toàn cluster?
-2. **Criticality:** workload có phải luồng thanh toán, đơn hàng, kiểm soát rủi ro hay chỉ telemetry phụ?
-3. **Duration/trend:** ảnh hưởng đã kéo dài bao lâu, có tăng nhanh không?
-4. **Recoverability:** có failover, retry, replay hoặc xử lý thủ công an toàn không?
+1. **Scope:** one partition, one topic, one consumer group, one broker, or the whole cluster?
+2. **Criticality:** is the workload payments, orders, and risk controls, or secondary telemetry?
+3. **Duration/trend:** how long has impact lasted, and is it accelerating?
+4. **Recoverability:** can failover, retries, replays, or safe manual intervention recover it?
 
-Ví dụ, một replica offline trong topic có RF=3 có thể là warning nếu leader và min ISR vẫn khỏe. Nếu topic có RF=1 hoặc replica offline làm mất khả năng đọc/ghi, mức độ ảnh hưởng khác hẳn.
+For example, an offline replica on an RF=3 topic may be a warning while leader and min ISR remain healthy. On an RF=1 topic or when an offline replica breaks read/write availability, severity is far higher.
 
-### 3.3. Page, ticket hay dashboard?
+### 3.3. Page, Ticket, or Dashboard?
 
-| Loại thông báo | Khi nào dùng | Yêu cầu |
+| Notification Type | When to Use | Requirements |
 |---|---|---|
-| Page | Impact đang xảy ra hoặc sắp xảy ra trong thời gian ngắn; cần người phản ứng ngay | Owner trực, runbook, severity, deduplication |
-| Ticket | Cần xử lý nhưng không yêu cầu đánh thức on-call | Owner, deadline, context và điều kiện đóng |
-| Chat notification | Cập nhật hoặc cảnh báo có thể chờ; không thay thế paging cho SEV cao | Kênh đúng team, không spam |
-| Dashboard only | Metric để quan sát xu hướng, chưa có hành động ngay | Panel và baseline rõ ràng |
+| Page | Impact is occurring or imminent shortly; requires immediate human response | On-call owner, runbook, severity, deduplication |
+| Ticket | Needs attention without waking on-call | Owner, deadline, context, and closing criteria |
+| Chat notification | Updates or non-urgent alerts; never replaces paging for high SEV | Right team channel, no spam |
+| Dashboard only | Trend observation metrics with no immediate action | Clear panel and baseline |
 
-Không page chỉ vì một ngưỡng CPU, heap hoặc lag bị vượt nếu không có impact hoặc một rủi ro sắp xảy ra đã được chứng minh và có hành động rõ ràng.
+Do not page merely because CPU, heap, or lag crossed a number without proven impact or imminent actionable risk.
 
-## 4. Nguyên tắc viết alert rule
+## 4. Principles for Writing Alert Rules
 
-### 4.1. Alert phải mô tả điều kiện có thể hành động
+### 4.1. Alerts Must State an Actionable Condition
 
-Tên alert nên nêu symptom và đối tượng, ví dụ:
+Alert names should state the symptom and subject, for example:
 
 - `KafkaCriticalTopicFreshnessSLOViolation`
 - `KafkaUnderMinIsrPartitions`
@@ -164,59 +164,59 @@ Tên alert nên nêu symptom và đối tượng, ví dụ:
 - `KafkaConnectCriticalSinkTaskFailed`
 - `KafkaStreamsProcessingLatencyHigh`
 
-Tránh tên mơ hồ như `KafkaBad`, `HighMetric` hoặc `SomethingWrong`.
+Avoid vague names like `KafkaBad`, `HighMetric`, or `SomethingWrong`.
 
-### 4.2. Chọn ngưỡng theo baseline và SLA
+### 4.2. Base Thresholds on Baselines and SLAs
 
-Không có một ngưỡng đúng cho mọi cluster. Trước khi đặt threshold:
+No single threshold suits every cluster. Before setting thresholds:
 
-1. Thu thập baseline trong giờ cao điểm và thấp điểm.
-2. Xác định ngưỡng mà tại đó SLI bắt đầu xấu đi.
-3. Xem độ biến động bình thường và lịch bảo trì.
-4. Chọn thời gian `for` tương ứng với thời gian phục hồi tự nhiên.
-5. Kiểm tra threshold với dữ liệu lịch sử hoặc staging.
-6. Ghi lại lý do chọn ngưỡng và người sở hữu.
+1. Collect baselines during peak and off-peak hours.
+2. Identify the threshold where SLIs begin degrading.
+3. Account for normal variance and maintenance schedules.
+4. Set `for` duration matching natural recovery windows.
+5. Validate thresholds against historical data or staging.
+6. Document the rationale and owner for each threshold.
 
-Ví dụ `UnderReplicatedPartitions > 0 for 5m` là ngưỡng khởi đầu thường dùng, nhưng cluster có nhiều partition và thường xuyên rolling maintenance có thể cần policy khác. Với critical topic, có thể cảnh báo sớm hơn khi ISR xuống dưới min ISR.
+For example, `UnderReplicatedPartitions > 0 for 5m` is a common starting threshold, though clusters with many partitions and frequent rolling maintenance may require different policies. On critical topics, alert earlier when ISR drops below min ISR.
 
-### 4.3. Dùng `for` để loại spike ngắn
+### 4.3. Use `for` to Filter Brief Spikes
 
-`for` yêu cầu expression duy trì true trong một khoảng thời gian trước khi alert chuyển sang firing. Nó giúp tránh page do spike vài giây hoặc một lần scrape bất thường.
+`for` requires an expression to remain true for a duration before the alert transitions to firing. It prevents paging on multi-second spikes or single anomalous scrapes.
 
-Không đặt `for` quá dài nếu sự cố cần phản ứng ngay. Ví dụ broker target down có thể cần 1-2 phút xác nhận; event freshness đã vượt SLA 10 phút có thể cần cảnh báo ngay khi điều kiện được xác nhận.
+Do not set `for` too long when incidents demand prompt action. A down broker target might use 1–2 minutes confirmation; event freshness already breaching a 10-minute SLA may need immediate alerting once confirmed.
 
-### 4.4. Hysteresis và recovery
+### 4.4. Hysteresis and Recovery
 
-Một metric dao động quanh threshold có thể khiến alert liên tục firing/resolved. Có thể:
+A metric oscillating around a threshold causes alert flapping (firing/resolved repeatedly). You can:
 
-- Dùng threshold khác nhau cho cảnh báo và recovery ở hệ thống hỗ trợ hysteresis.
-- Dùng `for` và cửa sổ trung bình phù hợp.
-- Dùng `keep_firing_for` nếu Prometheus version hỗ trợ và semantics phù hợp.
-- Tránh biểu thức quá nhạy với một sample.
+- Use separate trigger and recovery thresholds where hysteresis is supported.
+- Use `for` and appropriate averaging windows.
+- Use `keep_firing_for` if supported by your Prometheus version and semantics fit.
+- Avoid expressions sensitive to single samples.
 
-Không làm chậm cảnh báo critical chỉ để giảm noise. Hãy xử lý nguyên nhân dao động hoặc chọn tín hiệu ổn định hơn.
+Do not delay critical alerts just to reduce noise. Fix the cause of oscillation or choose a steadier signal.
 
-### 4.5. Label ổn định, annotation hữu ích
+### 4.5. Stable Labels, Useful Annotations
 
-Labels dùng để định danh alert và route. Nên có `service`, `cluster`, `severity`, `team`, `alertname` và `instance`/`broker_id` khi phù hợp. Không đưa giá trị biến động cao như exception message, record key, user ID hoặc request ID vào label.
+Labels identify and route alerts. Include `service`, `cluster`, `severity`, `team`, `alertname`, and `instance`/`broker_id` when appropriate. Never place high-cardinality values like exception messages, record keys, user IDs, or request IDs in labels.
 
-Annotations nên có:
+Annotations should include:
 
-- `summary`: một câu mô tả symptom.
-- `description`: metric hiện tại, threshold, scope và thời gian.
-- `runbook_url`: đường dẫn hướng dẫn xử lý.
-- `dashboard_url`: dashboard liên quan.
-- `impact`: tác động dự kiến hoặc SLO bị đe dọa.
+- `summary`: one-sentence symptom description.
+- `description`: current metric value, threshold, scope, and timing.
+- `runbook_url`: link to the remediation guide.
+- `dashboard_url`: linked dashboard.
+- `impact`: expected impact or threatened SLO.
 
-Không nhúng toàn bộ log hoặc stack trace vào annotation. Link đến nguồn dữ liệu gốc để tránh payload cảnh báo quá lớn.
+Never embed full logs or stack traces in annotations. Link to original data sources to keep alert payloads compact.
 
-## 5. Alert cho Kafka broker và cluster
+## 5. Alerts for Kafka Brokers and Clusters
 
-Broker alert nên phản ánh availability, khả năng nhận/gửi request, tài nguyên và sức khỏe replication. Một broker mất metrics endpoint không nhất thiết đồng nghĩa broker đã down; cần đối chiếu Kafka protocol health, process health và exporter health.
+Broker alerts should cover availability, request handling, host resources, and replication health. A broker losing its metrics endpoint does not necessarily mean the broker itself is down; cross-check Kafka protocol health, process health, and exporter health.
 
-### 5.1. Broker không scrape được metrics
+### 5.1. Unable to Scrape Broker Metrics
 
-Triệu chứng: Prometheus không scrape được JMX Exporter endpoint. Nguyên nhân có thể là broker dừng, exporter không khởi động, network/firewall hoặc sai service discovery.
+Symptom: Prometheus cannot scrape the JMX Exporter endpoint. Causes can include a stopped broker, failed exporter startup, network/firewall issues, or misconfigured service discovery.
 
 ```yaml
 groups:
@@ -230,18 +230,18 @@ groups:
           service: kafka
           team: platform
         annotations:
-          summary: "Không scrape được metrics endpoint của Kafka broker"
-          description: "Prometheus không scrape được {{ $labels.instance }} trong ít nhất 2 phút. Xác minh process, exporter, port và network."
+          summary: "Unable to scrape Kafka broker metrics endpoint"
+          description: "Prometheus failed to scrape {{ $labels.instance }} for at least 2 minutes. Verify process, exporter, port, and network."
           runbook_url: "https://runbooks.example.invalid/kafka/exporter-down"
 ```
 
-Đây là alert về telemetry path. Nếu scrape thất bại, metric JMX khác cũng có thể biến mất; không tự kết luận broker đã ngừng phục vụ. Kết hợp synthetic Kafka client hoặc broker health probe để xác nhận availability.
+This alerts on the telemetry path. If scraping fails, other JMX metrics vanish too; do not automatically conclude the broker stopped serving traffic. Combine with synthetic Kafka clients or broker health probes to verify availability.
 
-`up == 0` chỉ phát hiện target đã được Prometheus discovery nhưng scrape thất bại. Nếu broker biến mất hoàn toàn khỏi service discovery, series `up` có thể biến mất thay vì có giá trị 0. Muốn phát hiện trường hợp đó, so sánh target hiện có với inventory mong đợi hoặc dùng metric expected broker count/cluster membership.
+`up == 0` detects only targets discovered by Prometheus that fail scrapes. If a broker disappears completely from service discovery, its `up` series disappears rather than reporting 0. To detect vanished brokers, compare active target counts against expected inventory or use an expected broker count/cluster membership metric.
 
-### 5.2. Under-replicated partition
+### 5.2. Under-Replicated Partitions
 
-Triệu chứng: một số partition chưa có đủ replica đồng bộ. Điều này làm giảm redundancy và có thể báo trước nguy cơ mất availability nếu thêm replica/broker lỗi.
+Symptom: partitions lack sufficient synchronized replicas. This reduces redundancy and foreshadows availability loss if additional replicas/brokers fail.
 
 ```yaml
       - alert: KafkaUnderReplicatedPartitions
@@ -252,16 +252,16 @@ Triệu chứng: một số partition chưa có đủ replica đồng bộ. Đi�
           service: kafka
           team: platform
         annotations:
-          summary: "Kafka có partition chưa đủ replica đồng bộ"
-          description: "Broker {{ $labels.instance }} báo {{ $value }} under-replicated partition. Kiểm tra ISR, replica fetcher, disk và network."
+          summary: "Kafka has partitions with insufficient synchronized replicas"
+          description: "Broker {{ $labels.instance }} reports {{ $value }} under-replicated partitions. Check ISR, replica fetchers, disk, and network."
           runbook_url: "https://runbooks.example.invalid/kafka/under-replicated"
 ```
 
-Metric custom phải khớp JMX Exporter rules. Nếu metric được xuất ở mọi broker và phản ánh partition count local, tránh `sum` có thể đếm trùng; dùng `max` hoặc query theo broker/cluster đúng semantics.
+Custom metric names must match JMX Exporter rules. If metrics are emitted per broker reporting local counts, avoid `sum` which can double-count; use `max` or per-broker/cluster queries aligned with semantics.
 
-### 5.3. Partition dưới min ISR
+### 5.3. Partitions Below Min ISR
 
-Triệu chứng: số replica trong ISR thấp hơn `min.insync.replicas`. Producer dùng `acks=all` có thể không ghi được record khi ISR không đáp ứng điều kiện.
+Symptom: ISR count falls below `min.insync.replicas`. Producers using `acks=all` cannot write records while ISR fails the threshold.
 
 ```yaml
       - alert: KafkaUnderMinIsrPartitions
@@ -272,16 +272,16 @@ Triệu chứng: số replica trong ISR thấp hơn `min.insync.replicas`. Produ
           service: kafka
           team: platform
         annotations:
-          summary: "Partition Kafka đã xuống dưới min ISR"
-          description: "Broker {{ $labels.instance }} báo {{ $value }} partition dưới min ISR. Kiểm tra write availability và replica health."
+          summary: "Kafka partitions fell below min ISR"
+          description: "Broker {{ $labels.instance }} reports {{ $value }} partitions below min ISR. Check write availability and replica health."
           runbook_url: "https://runbooks.example.invalid/kafka/under-min-isr"
 ```
 
-Tên `kafka_server_replica_manager_underminisrpartitioncount` là ví dụ dựa trên custom JMX Exporter rule. Xác nhận tên thực tế trong `/metrics` trước khi đưa vào production. Đây là điều kiện thường nghiêm trọng hơn under-replicated thông thường.
+The name `kafka_server_replica_manager_underminisrpartitioncount` is an example based on a custom JMX Exporter rule. Confirm the exact name in `/metrics` before deploying to production. This condition is generally more urgent than ordinary under-replication.
 
-### 5.4. Broker request latency tăng
+### 5.4. Rising Broker Request Latency
 
-Triệu chứng: Produce/Fetch request latency tăng, làm producer send latency và consumer fetch latency tăng theo. Nguyên nhân có thể là disk I/O, network, request queue, GC hoặc broker saturation.
+Symptom: Produce/Fetch request latency climbs, driving up producer send latency and consumer fetch latency. Causes include disk I/O, network, request queues, GC, or broker saturation.
 
 ```yaml
       - alert: KafkaProduceRequestP99High
@@ -292,26 +292,26 @@ Triệu chứng: Produce/Fetch request latency tăng, làm producer send latency
           service: kafka
           team: platform
         annotations:
-          summary: "Produce request p99 latency tăng cao"
-          description: "P99 Produce trên {{ $labels.instance }} đang là {{ $value }} ms. Đối chiếu request queue, disk, network và GC."
+          summary: "Produce request p99 latency is elevated"
+          description: "Produce p99 on {{ $labels.instance }} is {{ $value }} ms. Check request queues, disk, network, and GC."
           runbook_url: "https://runbooks.example.invalid/kafka/request-latency"
 ```
 
-Ngưỡng 500 ms chỉ là ví dụ. Nếu metric p99 là percentile được tính riêng trên từng broker, không gộp bằng average để suy ra percentile toàn cluster.
+The 500 ms threshold is an example. If p99 is calculated per broker, do not average broker p99 values to compute a cluster-wide percentile.
 
-### 5.5. Request handler hoặc network processor gần bão hòa
+### 5.5. Request Handlers or Network Processors Near Saturation
 
-Idle ratio thấp kéo dài là tín hiệu saturation. Chỉ page khi có thêm request queue/latency hoặc throughput bị ảnh hưởng, trừ khi baseline chứng minh mức idle thấp tự nó đã là rủi ro cần can thiệp.
+Sustained low idle ratios indicate saturation. Page only when request queues/latency or throughput are also impacted, unless baselines prove low idleness alone represents imminent risk.
 
 ```promql
 kafka_server_request_handler_avg_idle_ratio < 0.1
 ```
 
-Kết hợp `kafka_network_processor_avg_idle_ratio`, request queue time và CPU. Nếu handler idle thấp nhưng request latency bình thường, có thể workload đang sử dụng tài nguyên hiệu quả mà chưa gây impact.
+Pair with `kafka_network_processor_avg_idle_ratio`, request queue time, and CPU. If handler idle is low while request latency remains healthy, the workload may simply be utilizing resources efficiently without impact.
 
-### 5.6. Disk gần đầy
+### 5.6. Disk Nearly Full
 
-Disk usage thường lấy từ node exporter hoặc agent của nền tảng, không chỉ từ Kafka JMX. Cần cảnh báo theo thời gian dự kiến đầy, không chỉ theo phần trăm hiện tại.
+Disk usage usually comes from node exporter or platform agents rather than Kafka JMX alone. Alert on projected time-to-fill, not solely current percentage.
 
 ```promql
 100 *
@@ -320,42 +320,42 @@ Disk usage thường lấy từ node exporter hoặc agent của nền tảng, k
   / node_filesystem_size_bytes{mountpoint="/var/lib/kafka"} > 85
 ```
 
-Một alert sớm có thể dùng tốc độ tăng dung lượng để ước lượng thời gian đến khi đầy. Bảo đảm query lọc đúng filesystem Kafka data, loại filesystem ảo và xử lý mount label nhất quán.
+An early alert can use disk growth rate to estimate time until full. Ensure queries filter to actual Kafka data filesystems, exclude virtual filesystems, and normalize mount labels.
 
-### 5.7. JVM heap và GC pressure
+### 5.7. JVM Heap and GC Pressure
 
-Heap cao liên tục, GC time tăng và request latency tăng cùng lúc là tín hiệu mạnh hơn một metric heap đơn lẻ.
+Persistently high heap usage, rising GC time, and climbing request latency occurring together form a stronger signal than heap usage alone.
 
 ```promql
 100 * jvm_memory_heap_used_bytes / jvm_memory_heap_max_bytes > 85
 ```
 
-Đặt `for` 10 phút làm ví dụ. Ngưỡng phải căn cứ heap sizing, collector, workload và memory limit. Đối chiếu GC logs, process RSS, direct/native memory và page cache trước khi tăng heap.
+Use a 10-minute `for` duration as an example. Base thresholds on heap sizing, GC collector, workload, and container limits. Check GC logs, process RSS, direct/native memory, and page cache before increasing heap.
 
-### 5.8. KRaft quorum và controller health
+### 5.8. KRaft Quorum and Controller Health
 
-Với Kafka chạy KRaft, controller quorum là thành phần điều khiển metadata. Mất quorum hoặc controller leader election kéo dài có thể ảnh hưởng thay đổi metadata, partition leadership và khả năng vận hành cluster.
+In KRaft mode, the controller quorum governs metadata. Losing quorum or prolonged controller leader elections can disrupt metadata updates, partition leadership, and cluster operations.
 
-Các metric JMX/raft thay đổi theo Kafka version và role. Hãy dùng metric quorum/controller được công bố trong version đang chạy và kết hợp công cụ quản trị quorum như `kafka-metadata-quorum.sh` để xác minh leader, voter và lag. Không copy rule của ZooKeeper mode sang KRaft.
+JMX/Raft metrics vary by Kafka version and node role. Use the quorum/controller metrics exposed by your version alongside `kafka-metadata-quorum.sh` to verify leader, voters, and lag. Never copy ZooKeeper-mode rules to KRaft.
 
-Alert nên phát hiện:
+Alerts should detect:
 
-- Không có leader quorum trong thời gian vượt ngưỡng.
-- Voter lag tăng hoặc không theo kịp high watermark.
-- Leader election xảy ra liên tục.
-- Controller process mất khả năng phục vụ.
+- Missing quorum leader beyond threshold duration.
+- Rising voter lag or failure to keep up with the high watermark.
+- Repeated leader elections.
+- Unresponsive controller processes.
 
-Đây là nhóm alert cần xác minh bằng cả JMX, CLI và log controller; một metric đơn lẻ không đủ kết luận quorum đã mất.
+Confirm alerts in this group using JMX, CLI, and controller logs; one metric alone is insufficient to conclude quorum loss.
 
-## 6. Alert cho producer
+## 6. Alerts for Producers
 
-Producer có thể gặp lỗi ngay cả khi broker khỏe: serialization fail, authorization fail, metadata lỗi, timeout, buffer exhaustion hoặc downstream network không ổn định.
+Producers can fail even when brokers are healthy: serialization errors, authorization errors, stale metadata, timeouts, buffer exhaustion, or unstable downstream networks.
 
-### 6.1. Publish error ratio
+### 6.1. Publish Error Ratio
 
-Ưu tiên metric ở application layer: số lần gửi thành công/thất bại theo topic hoặc luồng nghiệp vụ. Broker `FailedProduceRequestsPerSec` chỉ là góc nhìn request broker, không phản ánh đầy đủ lỗi serialization trước khi request đến broker.
+Prefer application-layer metrics: successful vs. failed sends per topic or business flow. Broker `FailedProduceRequestsPerSec` shows only broker request failures and misses serialization failures before requests ever leave the client.
 
-Ví dụ biểu thức khi ứng dụng xuất counter:
+Example expression when the application emits counters:
 
 ```promql
 sum by (service, topic) (rate(app_kafka_producer_send_errors_total[5m]))
@@ -369,50 +369,50 @@ clamp_min(
 )
 ```
 
-Chỉ alert theo error ratio khi có đủ request volume. Với traffic thấp, một lỗi đơn lẻ có thể làm ratio tăng 100%; hãy kết hợp số lỗi tuyệt đối, SLO và criticality của event.
+Alert on error ratio only with sufficient request volume. At low traffic, a single error can spike the ratio to 100%; combine with absolute error counts, SLO, and event criticality.
 
-### 6.2. Producer retry và request latency
+### 6.2. Producer Retries and Request Latency
 
-Retry tăng có thể là dấu hiệu broker/network đang chậm hoặc lỗi transient. Retry không đồng nghĩa publish thất bại; producer có thể retry rồi thành công. Alert nên kết hợp:
+Rising retries can signal slow brokers/networks or transient errors. Retries do not automatically mean publish failure; producers can retry and succeed. Alerts should combine:
 
-- Retry rate tăng liên tục.
-- Send latency p95/p99 vượt SLO.
-- Error ratio hoặc timeout tăng.
-- Bufferpool wait ratio/time tăng.
+- Continuously rising retry rate.
+- Send latency p95/p99 breaching SLO.
+- Rising error ratio or timeouts.
+- Rising bufferpool wait ratio/time.
 
-Nếu chỉ retry tăng nhưng publish success và latency vẫn trong SLO, có thể gửi warning/ticket thay vì page.
+If only retries increase while publish success and latency remain within SLO, issue a warning/ticket instead of paging.
 
-### 6.3. Producer buffer exhaustion
+### 6.3. Producer Buffer Exhaustion
 
-Producer chờ buffer lâu có thể làm callback/send latency tăng và cuối cùng timeout khi buffer không được giải phóng. Theo dõi `bufferpool-wait-time`, `buffer-available-bytes`, `bufferpool-wait-ratio` tùy client version. Cần phân biệt producer app bị chậm do serialization với producer bị broker/network backpressure.
+Producers waiting long on buffers experience rising callback/send latency and eventual timeouts if buffers fail to free up. Monitor `bufferpool-wait-time`, `buffer-available-bytes`, and `bufferpool-wait-ratio` depending on client version. Distinguish a producer slowed by heavy serialization from one experiencing broker/network backpressure.
 
-### 6.4. Schema/serialization errors
+### 6.4. Schema/Serialization Errors
 
-Nếu producer không serialize được record do schema incompatibility hoặc dữ liệu sai, broker có thể không nhận bất kỳ request lỗi nào. Đây là alert application-level. Nhóm lỗi này thường cần route về owner của schema/data contract, không tự động page broker team.
+If a producer fails to serialize records due to schema incompatibility or bad data, brokers may observe zero failed requests. This is an application-level alert. Route these failures to schema/data contract owners rather than paging the broker team.
 
-## 7. Alert cho consumer và consumer group
+## 7. Alerts for Consumers and Consumer Groups
 
-Consumer alert cần kết hợp backlog, event age, processing rate, error rate và rebalance. Lag tăng trong vài phút có thể là bình thường nếu có burst và consumer đang bắt kịp.
+Consumer alerts must combine backlog, event age, processing rate, error rate, and rebalances. A few minutes of rising lag can be normal during traffic bursts if consumers are catching up.
 
-### 7.1. Consumer lag tăng
+### 7.1. Rising Consumer Lag
 
 ```promql
 max by (cluster, group, topic) (kafka_consumergroup_lag) > 10000
 ```
 
-Metric name tùy exporter; ví dụ này không phải JMX metric chuẩn có sẵn trong mọi Kafka client. Cần chọn nguồn lag đáng tin cậy và ghi rõ metric phản ánh committed offset hay position nào.
+Metric names depend on the exporter; this example is not a standard built-in JMX metric on every Kafka client. Select a reliable lag source and document whether it measures committed offsets or another position.
 
-Để tránh alert sai:
+To avoid false alerts:
 
-- Chỉ cảnh báo group/topic thuộc workload cần theo dõi.
-- Xác nhận group có active consumer và subscription hợp lệ.
-- Kết hợp lag với input rate và processing rate.
-- Dùng event age để đo SLA theo thời gian.
-- Dùng `for` để bỏ qua backlog burst có thể tự phục hồi.
+- Alert only on groups/topics belonging to monitored workloads.
+- Verify the group has active consumers and valid subscriptions.
+- Pair lag with input rate and processing rate.
+- Use event age to measure time-based SLAs.
+- Use `for` to ignore self-recovering burst backlogs.
 
-### 7.2. Event age vượt SLA
+### 7.2. Event Age Exceeding SLA
 
-Ứng dụng có thể export gauge `app_kafka_oldest_unprocessed_event_age_seconds` hoặc histogram publish-to-process latency. Ví dụ:
+Applications can emit a gauge `app_kafka_oldest_unprocessed_event_age_seconds` or a publish-to-process latency histogram. Example:
 
 ```yaml
       - alert: KafkaCriticalConsumerFreshnessSLOViolation
@@ -423,108 +423,108 @@ Metric name tùy exporter; ví dụ này không phải JMX metric chuẩn có s�
           service: kafka-consumer
           team: orders
         annotations:
-          summary: "Event quan trọng đang bị xử lý trễ"
-          description: "Tuổi event chưa xử lý của {{ $labels.consumer_group }} trên {{ $labels.topic }} đã vượt 60 giây. Kiểm tra lag, processing rate và lỗi handler."
+          summary: "Critical events are being processed late"
+          description: "Unprocessed event age for {{ $labels.consumer_group }} on {{ $labels.topic }} exceeded 60 seconds. Check lag, processing rate, and handler errors."
           runbook_url: "https://runbooks.example.invalid/kafka/consumer-freshness"
 ```
 
-Đặt timestamp theo một clock source đã đồng bộ. Nếu metric chỉ đo tuổi của event cuối cùng đã xử lý, nó không tương đương tuổi của record cũ nhất đang chờ; định nghĩa metric phải rõ ràng.
+Anchor timestamps to synchronized clocks. A metric measuring only the age of the last processed event is not equivalent to the oldest pending record's age; define metrics unambiguously.
 
-### 7.3. Processing error và retry loop
+### 7.3. Processing Errors and Retry Loops
 
-Theo dõi số record lỗi, số retry, số record gửi DLT/DLQ và tỷ lệ xử lý thành công. Alert theo topic/group và loại lỗi đã phân loại. Một handler lỗi với payload vĩnh viễn có thể làm một partition bị kẹt nếu retry không giới hạn.
+Track failed records, retry counts, DLT/DLQ counts, and processing success ratios. Alert per topic/group and normalized error category. A handler repeatedly failing on a permanently invalid payload can stall a partition under unbounded retries.
 
-Không alert chỉ theo tổng exception count nếu exception là lỗi nghiệp vụ dự kiến hoặc được xử lý. Dùng error classification và metric outcome như `success`, `retryable`, `permanent_failure`.
+Do not alert on total exception counts if exceptions represent expected, handled business rejections. Use error classification and outcome labels like `success`, `retryable`, and `permanent_failure`.
 
-### 7.4. Rebalance tăng bất thường
+### 7.4. Abnormal Rebalance Increases
 
-Rebalance liên tục có thể gây gián đoạn consume và làm lag tăng. Nguyên nhân có thể là member restart, heartbeat/session timeout, max poll interval, network instability hoặc deployment.
+Continuous rebalances disrupt consumption and drive up lag. Causes include member restarts, heartbeat/session timeouts, `max.poll.interval.ms` breaches, network instability, or deployments.
 
-Kết hợp rebalance rate với:
+Pair rebalance rate with:
 
-- Số member active và partition assignment.
+- Active member count and partition assignments.
 - Consumer process restart count.
-- Time between poll/max poll interval.
-- Processing time và GC pause.
+- Time between polls / max poll interval.
+- Processing duration and GC pauses.
 - Lag/event age.
 
-Một rebalance trong rolling deployment không nhất thiết là incident. Alert khi tần suất vượt baseline và gây freshness/throughput impact.
+A rebalance during a rolling deployment is not automatically an incident. Alert when frequency exceeds baseline and impacts freshness/throughput.
 
-### 7.5. Consumer không còn xử lý record
+### 7.5. Consumer Stopped Processing Records
 
-Nếu input rate lớn hơn 0 nhưng processing success rate bằng 0 trong một khoảng thời gian, đây là triệu chứng mạnh. Phải xử lý trường hợp không có traffic: `rate()` có thể bằng 0 bình thường. Dùng metric heartbeat/last successful process timestamp và expected traffic window.
+If input rate > 0 while processing success rate = 0 for a sustained period, that is a strong symptom. Handle zero-traffic periods properly: `rate()` can legitimately be 0. Use heartbeat/last-successful-process timestamps and expected traffic windows.
 
-## 8. Alert cho Kafka Connect
+## 8. Alerts for Kafka Connect
 
-Connect có worker, connector và task. Worker có thể vẫn sống nhưng một task FAILED khiến một phần dữ liệu không được source/sink.
+Connect comprises workers, connectors, and tasks. A worker can stay alive while a task enters `FAILED`, halting source/sink delivery for part of the data.
 
-### 8.1. Task FAILED
+### 8.1. Task `FAILED`
 
-Triệu chứng: connector/task ở trạng thái FAILED. REST API của Connect cung cấp trạng thái chi tiết; JMX metrics có thể bổ sung error rate, record rate và task count. Metric cụ thể tùy runtime/plugin/version.
+Symptom: connector/task enters `FAILED` state. Connect's REST API reports detailed statuses; JMX metrics can supplement error rates, record rates, and task counts. Exact metrics depend on runtime/plugin/version.
 
-Alert task failed nên gắn `connector`, `task`, `worker` và owner connector. Không gắn stack trace hoặc exception message vào labels.
+Task failure alerts should carry `connector`, `task`, `worker`, and connector owner. Never put stack traces or exception messages into labels.
 
-### 8.2. Source connector không poll hoặc sink connector không ghi
+### 8.2. Source Connector Not Polling or Sink Connector Not Writing
 
-Source connector: poll rate bằng 0 trong khi source system có dữ liệu và lịch chạy yêu cầu poll. Sink connector: records consumed tăng nhưng records sent/committed không tăng, hoặc task error tăng.
+Source connector: poll rate is 0 while the source system holds data and polling schedule expects activity. Sink connector: records consumed rise while records sent/committed stall, or task errors rise.
 
-Một connector không có dữ liệu nguồn không phải sự cố. Cần metric expected input hoặc source heartbeat để phân biệt idle hợp lệ với task bị treo.
+A source connector with genuinely empty source data is not an incident. Use expected input metrics or source heartbeats to distinguish valid idle periods from hung tasks.
 
-### 8.3. Dead Letter Queue tăng
+### 8.3. Rising Dead-Letter Queue Volume
 
-DLQ rate tăng có thể chỉ ra schema mismatch, invalid payload hoặc downstream rejection. Mức độ dựa trên tỷ lệ, số lượng tuyệt đối và criticality của dữ liệu. Một DLQ spike trên luồng thanh toán cần xử lý khác với telemetry không quan trọng.
+Rising DLQ rates indicate schema mismatches, invalid payloads, or downstream rejections. Severity depends on ratio, absolute volume, and data criticality. A DLQ spike on payments requires different handling than non-critical telemetry.
 
-### 8.4. Worker imbalance và restart loop
+### 8.4. Worker Imbalance and Restart Loops
 
-Theo dõi worker count, connector/task placement, task restart và rebalance. Một task liên tục restart có thể tạo throughput thấp dù trạng thái hiện tại báo RUNNING. Alert nên phát hiện restart rate và thời gian ở trạng thái không hoạt động.
+Track worker count, connector/task placement, task restarts, and rebalances. A task caught in a restart loop can deliver near-zero throughput while periodically showing `RUNNING`. Alerts should catch restart rates and cumulative non-active time.
 
-## 9. Alert cho Kafka Streams
+## 9. Alerts for Kafka Streams
 
-Kafka Streams cần theo dõi cả processing và state restoration. Application process còn sống không đảm bảo mọi task đang xử lý đúng.
+Kafka Streams requires monitoring both processing and state restoration. A live application process does not guarantee every task is processing normally.
 
-### 9.1. Thread/task không ở trạng thái RUNNING
+### 9.1. Threads/Tasks Not in `RUNNING` State
 
-Theo dõi trạng thái application thread, task assignment và task migration. Cảnh báo khi thread chết hoặc task không được assign kéo dài ngoài cửa sổ rebalance bình thường.
+Monitor application thread states, task assignments, and task migrations. Alert when threads die or tasks remain unassigned beyond normal rebalance windows.
 
-### 9.2. Processing latency và throughput
+### 9.2. Processing Latency and Throughput
 
-Alert khi process latency p95/p99 vượt SLO hoặc input rate liên tục lớn hơn output rate, làm event age tăng. Không chỉ dựa trên throughput thấp vì input có thể đang idle.
+Alert when process latency p95/p99 breaches SLO or input rate persistently exceeds output rate, driving up event age. Never rely solely on low throughput since inputs may simply be idle.
 
-### 9.3. State restore chậm
+### 9.3. Slow State Restoration
 
-Khi instance restart hoặc task migrate, state store có thể cần restore từ changelog. Restore lâu kéo dài thời gian task chưa phục vụ traffic. Theo dõi restore rate, restore latency, standby lag và thời gian task ở trạng thái RESTORING.
+When instances restart or tasks migrate, state stores may need to restore from changelogs. Slow restoration delays when tasks resume serving traffic. Monitor restore rate, restore latency, standby lag, and duration tasks remain in `RESTORING`.
 
-### 9.4. Punctuation/stream-time và late records
+### 9.4. Punctuation / Stream-Time and Late Records
 
-Với topology event-time, watermark/stream-time chậm hoặc late record tăng có thể ảnh hưởng kết quả windowed aggregation. Cần metric nghiệp vụ để đo event lateness và số record bị drop/side-output theo policy. Không coi mọi late event là lỗi; phải so sánh với grace period và hợp đồng dữ liệu.
+For event-time topologies, stalled watermarks/stream-time or rising late records can skew windowed aggregations. Emit business metrics tracking event lateness and records dropped/side-output per policy. Do not treat all late events as errors; compare against grace periods and data contracts.
 
-## 10. Correlation: nối alert với nhau để tránh nhiều page cho một incident
+## 10. Correlation: Linking Alerts to Avoid Multiple Pages per Incident
 
-Một sự cố broker disk đầy có thể đồng thời gây:
+A single full broker disk can simultaneously cause:
 
-- Disk usage high.
-- Produce request latency high.
+- High disk usage.
+- High Produce request latency.
 - Under-replicated partitions.
-- Consumer lag tăng.
-- Processing freshness vi phạm.
+- Rising consumer lag.
+- Breached processing freshness.
 
-Đây có thể là một incident gốc với nhiều triệu chứng. Alertmanager grouping/inhibition và quy trình incident cần giúp người trực nhìn thấy tác động và một tập tín hiệu chẩn đoán thay vì nhiều page độc lập.
+This is one root incident manifesting across multiple symptoms. Alertmanager grouping/inhibition and incident workflows should present responders with the impact and diagnostic context rather than flooding them with independent pages.
 
-### 10.1. Parent symptom và diagnostic alert
+### 10.1. Parent Symptoms and Diagnostic Alerts
 
-| Parent alert | Diagnostic alert có thể liên quan |
+| Parent Alert | Potentially Related Diagnostic Alerts |
 |---|---|
-| Consumer freshness SLO violation | Consumer lag, rebalance, processing error, broker fetch latency |
-| Publish success SLO violation | Produce request failure, broker unavailable, producer buffer wait, auth/schema error |
+| Consumer freshness SLO violation | Consumer lag, rebalances, processing errors, broker fetch latency |
+| Publish success SLO violation | Produce request failures, broker unavailable, producer buffer wait, auth/schema errors |
 | Replication safety degraded | Under-replicated, under-min-ISR, disk/network saturation, broker down |
-| Connect delivery stopped | Task FAILED, source poll stalled, sink retry/error, REST API unavailable |
-| Streams processing stalled | Thread/task not running, state restore slow, RocksDB/GC pressure |
+| Connect delivery stopped | Task `FAILED`, source poll stalled, sink retries/errors, REST API unavailable |
+| Streams processing stalled | Thread/task not running, slow state restore, RocksDB/GC pressure |
 
-Parent alert thường là page theo impact. Diagnostic alert có thể được group trong cùng notification hoặc chỉ gửi cho team sở hữu hạ tầng.
+Parent alerts typically page based on impact. Diagnostic alerts can be grouped into the same notification or routed solely to the infrastructure team.
 
-### 10.2. Alertmanager grouping
+### 10.2. Alertmanager Grouping
 
-Ví dụ cấu hình tối giản:
+Minimal example configuration:
 
 ```yaml
 route:
@@ -550,13 +550,13 @@ receivers:
   - name: orders-oncall
 ```
 
-Tên receiver là placeholder; cấu hình thực cần tích hợp contact point, webhook hoặc paging service. Thứ tự route, `continue` và matcher phải được kiểm tra theo Alertmanager version.
+Receiver names are placeholders; real configurations integrate contact points, webhooks, or paging services. Verify route ordering, `continue`, and matchers against your Alertmanager version.
 
-Các đoạn `- alert:` tiếp theo trong bài là rule entry bổ sung dưới cùng `groups[].rules[]`; khi triển khai, ghép chúng vào file rule hoàn chỉnh thay vì đặt trực tiếp ở root YAML.
+Subsequent `- alert:` snippets in this lesson are additional rule entries under `groups[].rules[]`; when deploying, merge them into a complete rules file rather than placing them at the YAML root.
 
 ### 10.3. Inhibition
 
-Inhibition ngăn alert mức thấp gửi thêm notification khi alert mức cao hơn cùng scope đã firing. Ví dụ broker down có thể inhibit một số alert phụ về request latency của chính broker đó.
+Inhibition suppresses lower-severity notifications when a higher-severity alert in the same scope is already firing. For example, a broker-down alert can inhibit secondary request latency alerts for that exact broker.
 
 ```yaml
 inhibit_rules:
@@ -569,341 +569,341 @@ inhibit_rules:
     equal: [cluster, instance]
 ```
 
-Inhibit phải có `equal` labels đủ chặt để chỉ suppress alert cùng đối tượng. Nếu scope quá rộng, một broker down có thể che mất cảnh báo của broker khác.
+Inhibition rules must specify tight `equal` labels to suppress alerts only for the same subject. Overly broad scopes risk hiding alerts from another healthy broker.
 
-### 10.4. Silence không phải là cách sửa alert
+### 10.4. Silences Are Not a Fix for Bad Alerts
 
-Silence phù hợp với maintenance có thời hạn, incident đang xử lý hoặc một alert đã xác định là không cần thông báo trong một khoảng cụ thể. Mọi silence cần có owner, lý do và expiry. Không tạo silence vô thời hạn để che false positive; hãy sửa rule hoặc metric.
+Silences fit time-bounded maintenance, active incidents, or alerts intentionally muted for a finite window. Every silence needs an owner, reason, and expiration. Never create indefinite silences to hide false positives; fix the rule or underlying metric instead.
 
-## 11. Runbook cho alert Kafka
+## 11. Runbooks for Kafka Alerts
 
-Runbook biến alert thành hành động lặp lại được. Mỗi runbook nên có:
+Runbooks turn alerts into repeatable procedures. Each runbook should specify:
 
-1. Ý nghĩa alert và điều kiện firing.
-2. Tác động có thể xảy ra với producer, consumer và dữ liệu.
-3. Dashboard/metric/log/CLI cần mở.
-4. Các bước xác định phạm vi.
-5. Các nguyên nhân thường gặp và cách phân biệt.
-6. Hành động giảm thiểu an toàn.
-7. Điều kiện xác nhận recovery.
-8. Khi nào cần escalate và team nào sở hữu.
-9. Hành động bị hạn chế hoặc cần phê duyệt.
+1. Alert meaning and firing condition.
+2. Potential impact on producers, consumers, and data.
+3. Dashboards, metrics, logs, and CLI commands to open.
+4. Steps to determine scope.
+5. Common causes and how to distinguish them.
+6. Safe mitigation actions.
+7. Recovery verification criteria.
+8. When to escalate and which team owns escalation.
+9. Restricted actions or actions requiring approval.
 
-### 11.1. Runbook: Under-replicated partitions
+### 11.1. Runbook: Under-Replicated Partitions
 
-**Mục tiêu:** khôi phục redundancy và xác định vì sao replica không theo kịp.
+**Goal:** restore redundancy and determine why replicas fell behind.
 
-**Bước 1 — Xác định phạm vi**
+**Step 1 — Scope the impact**
 
-- Xem số under-replicated theo broker và cluster.
-- Xác định topic/partition bị ảnh hưởng bằng công cụ quản trị Kafka.
-- Kiểm tra leader, replica assignment, ISR và min ISR.
-- Xác định có trùng maintenance hoặc rolling restart không.
+- Check under-replicated counts by broker and cluster.
+- Identify affected topics/partitions using Kafka admin tools.
+- Check leaders, replica assignments, ISR, and min ISR.
+- Check whether planned maintenance or rolling restarts are underway.
 
-**Bước 2 — Kiểm tra nguyên nhân**
+**Step 2 — Check causes**
 
-- Broker replica có đang chạy và kết nối được không?
-- Disk có đầy, latency cao hoặc I/O lỗi không?
-- Network giữa broker có packet loss/throughput saturation không?
-- Replica fetcher có bị nghẽn hoặc throttled không?
-- GC pause/CPU có làm broker không kịp fetch không?
-- Có partition skew hoặc broker quá tải không?
+- Are replica brokers running and reachable?
+- Are disks full, high-latency, or experiencing I/O errors?
+- Is inter-broker networking suffering packet loss or bandwidth saturation?
+- Are replica fetchers congested or throttled?
+- Are GC pauses or CPU starving fetch progress?
+- Is there partition skew or an overloaded broker?
 
-**Bước 3 — Giảm thiểu**
+**Step 3 — Mitigate**
 
-- Khôi phục broker hoặc disk/network đã lỗi theo runbook hạ tầng.
-- Giảm workload không thiết yếu nếu broker bị saturation.
-- Xác nhận replica có thể bắt kịp và ISR tăng trở lại.
-- Không tùy tiện giảm replication factor hoặc min ISR để làm alert biến mất.
+- Recover failed brokers or disks/networks per infrastructure runbooks.
+- Shed non-essential load if brokers are saturated.
+- Confirm replicas can catch up and ISR expands.
+- Never lower replication factor or min ISR arbitrarily just to clear the alert.
 
-**Bước 4 — Xác nhận recovery**
+**Step 4 — Verify recovery**
 
-- Under-replicated và under-min-ISR trở về 0.
-- ISR ổn định trong một khoảng quan sát.
-- Produce success/latency và consumer freshness trở lại SLO.
-- Không có offline replica mới phát sinh.
+- Under-replicated and under-min-ISR return to 0.
+- ISR remains steady over an observation window.
+- Produce success/latency and consumer freshness return to SLO.
+- No new offline replicas appear.
 
-### 11.2. Runbook: Consumer freshness/lag
+### 11.2. Runbook: Consumer Freshness / Lag
 
-**Mục tiêu:** khôi phục thời gian xử lý event và bảo đảm backlog không tiếp tục tăng.
+**Goal:** restore event processing times and ensure backlogs stop growing.
 
-**Bước 1 — Xác định phạm vi**
+**Step 1 — Scope the impact**
 
-- Xác định group/topic/partition và criticality.
-- Xem oldest event age, lag, input rate và processing rate.
-- Xem số member, assignment và rebalance gần nhất.
-- Kiểm tra consumer có active hay đang ở trạng thái không nhận partition.
+- Identify affected group, topic, partitions, and criticality.
+- Check oldest event age, lag, input rate, and processing rate.
+- Check member count, assignments, and recent rebalances.
+- Verify whether consumers are active or sitting without partition assignments.
 
-**Bước 2 — Tìm điểm nghẽn**
+**Step 2 — Locate bottlenecks**
 
-- Handler có exception/retry loop hoặc DLT tăng không?
-- Downstream database/API có latency hoặc rate limit không?
-- Consumer CPU/GC/heap/thread có bão hòa không?
-- Có partition hot key hoặc phân phối key không đều không?
-- Broker Fetch latency hoặc network có xấu không?
-- Có deploy/rebalance/config change gần thời điểm bắt đầu không?
+- Are handlers hitting exceptions, retry loops, or rising DLT volume?
+- Are downstream databases/APIs showing high latency or rate limits?
+- Are consumer CPU, GC, heap, or threads saturated?
+- Are hot keys or uneven partition key distributions present?
+- Are broker fetch latency or network degraded?
+- Were there recent deployments, rebalances, or config changes near onset?
 
-**Bước 3 — Giảm thiểu**
+**Step 3 — Mitigate**
 
-- Khôi phục downstream dependency hoặc điều chỉnh rate limit theo owner.
-- Khắc phục lỗi handler và poison message theo policy.
-- Tăng consumer instance chỉ khi partition parallelism, downstream capacity và ordering cho phép.
-- Tăng partition chỉ sau khi đánh giá key ordering, storage, broker capacity và migration impact.
-- Không reset offset về latest để làm lag về 0 nếu chưa có quyết định nghiệp vụ về việc bỏ qua dữ liệu.
+- Recover downstream dependencies or adjust rate limits with their owners.
+- Fix handler bugs and poison messages per policy.
+- Scale consumer instances only if partition parallelism, downstream capacity, and ordering permit.
+- Increase partition counts only after evaluating key ordering, storage, broker capacity, and migration impact.
+- Never reset offsets to `latest` just to zero out lag without an approved business decision to skip data.
 
-**Bước 4 — Xác nhận recovery**
+**Step 4 — Verify recovery**
 
-- Processing rate lớn hơn input rate đủ lâu để backlog giảm.
-- Oldest event age trở lại trong SLA.
-- Error/retry/DLQ rate về baseline.
-- Consumer group ổn định, không rebalance liên tục.
-- Đối soát business event nếu có nguy cơ duplicate/missing.
+- Processing rate stays above input rate long enough for backlog to shrink.
+- Oldest event age returns within SLA.
+- Error/retry/DLQ rates return to baseline.
+- Consumer group stays stable without continuous rebalances.
+- Reconcile business events if duplicates or missing records are possible.
 
-### 11.3. Runbook: Producer publish failures
+### 11.3. Runbook: Producer Publish Failures
 
-- Xác định service/topic và tỷ lệ lỗi thực tế.
-- Phân loại lỗi serialization, authorization, timeout, broker unavailable, quota hoặc schema.
-- So sánh producer send latency/retry/buffer wait với broker Produce request latency.
-- Kiểm tra metadata, DNS, TLS/SASL và ACL.
-- Xác minh callback/error handling của producer; không coi timeout là chắc chắn record chưa được ghi.
-- Khôi phục publish theo idempotency key và kiểm tra duplicate nếu cần replay.
-- Xác nhận publish success ratio và end-to-end freshness trở lại SLO.
+- Identify affected service/topic and actual error rate.
+- Classify errors: serialization, authorization, timeout, broker unavailable, quota, or schema.
+- Compare producer send latency/retries/buffer wait against broker Produce request latency.
+- Check metadata, DNS, TLS/SASL, and ACLs.
+- Verify producer callback/error handling; never assume a timeout guarantees the record was not written.
+- Resume publishing with idempotency keys and check for duplicates if replaying.
+- Verify publish success ratio and end-to-end freshness return to SLO.
 
-### 11.4. Runbook: Connect task FAILED
+### 11.4. Runbook: Connect Task `FAILED`
 
-- Gọi Connect REST API để lấy trạng thái connector/task và worker.
-- Xem task trace/log, connector plugin version và config change gần nhất.
-- Xác minh source/sink credential, schema, network và downstream quota.
-- Xem retry/DLQ và record error theo policy.
-- Restart task chỉ sau khi xác định nguyên nhân hoặc theo procedure được phê duyệt.
-- Xác nhận task RUNNING, throughput hồi phục và sink/source offset tiến triển.
+- Call the Connect REST API for connector/task status and hosting worker.
+- Inspect task trace/logs, connector plugin version, and recent config changes.
+- Verify source/sink credentials, schemas, network, and downstream quotas.
+- Check retries/DLQ and record errors per policy.
+- Restart the task only after identifying the cause or following approved procedures.
+- Confirm task is `RUNNING`, throughput recovers, and sink/source offsets advance.
 
-## 12. Quy trình xử lý incident
+## 12. Incident Handling Workflow
 
-### 12.1. Triage ban đầu
+### 12.1. Initial Triage
 
-Khi nhận page:
+Upon receiving a page:
 
-1. Xác nhận alert đang firing và thời điểm bắt đầu.
-2. Xác định service, cluster, topic/group/connector và owner.
-3. Xác định impact: publish, consume, freshness, data correctness hay availability.
-4. Xác định scope: một partition/broker hay toàn pipeline.
-5. Kiểm tra các parent alert và diagnostic alert cùng thời điểm.
-6. Mở runbook và dashboard liên quan.
-7. Ghi timeline, quyết định và người thực hiện hành động.
+1. Confirm the alert is firing and note when it started.
+2. Identify the service, cluster, topic/group/connector, and owner.
+3. Assess impact: publish, consume, freshness, data correctness, or availability.
+4. Assess scope: one partition/broker or the entire pipeline.
+5. Check concurrent parent and diagnostic alerts.
+6. Open linked runbooks and dashboards.
+7. Log timeline, decisions, and who executes actions.
 
-### 12.2. Mitigation trước, root cause sau
+### 12.2. Mitigate First, Root Cause Second
 
-Trong incident đang ảnh hưởng người dùng, ưu tiên khôi phục SLI bằng hành động an toàn đã có runbook. Không thực hiện thao tác thay đổi dữ liệu hoặc cấu hình có tác động rộng chỉ để xóa alert.
+During user-impacting incidents, prioritize restoring SLIs via safe, runbook-documented actions. Avoid wide-impact data or config mutations solely to silence alerts.
 
-Ví dụ:
+Examples:
 
-- Nếu sink database chậm, phối hợp owner database và kiểm soát input rate; không tùy tiện bỏ offset.
-- Nếu một broker disk lỗi, chuyển sang runbook broker/disk và xác nhận replication; không giảm RF để cluster trông khỏe.
-- Nếu poison message làm kẹt partition, dùng DLT/retry policy đã thiết kế và giữ lại dữ liệu cần điều tra.
+- If a sink database is slow, coordinate with database owners and throttle ingress; never skip offsets arbitrarily.
+- If a broker disk fails, follow broker/disk runbooks and verify replication; never shrink RF to make the cluster look green.
+- If poison messages stall a partition, apply designed DLT/retry policies while preserving data for inspection.
 
-### 12.3. Xác nhận recovery
+### 12.3. Verify Recovery
 
-Alert resolved không tự động chứng minh dịch vụ đã phục hồi. Kiểm tra SLI, event age, backlog, error rate, replication và kết quả nghiệp vụ. Với sự cố dữ liệu, cần reconciliation hoặc replay có kiểm soát.
+An alert resolving does not automatically prove the service recovered. Verify SLIs, event age, backlogs, error rates, replication, and business outcomes. For data incidents, perform controlled reconciliation or replay.
 
-### 12.4. Post-incident review
+### 12.4. Post-Incident Review
 
-Sau incident, ghi lại:
+After the incident, document:
 
-- Timeline và phạm vi ảnh hưởng.
-- SLI/SLO bị vi phạm và error budget đã tiêu thụ.
-- Trigger ban đầu và nguyên nhân đã xác minh.
-- Alert nào phát hiện đúng/sai hoặc đến quá muộn.
-- Hành động giảm thiểu có hiệu quả không.
-- Khoảng trống monitoring/runbook/ownership.
-- Việc cần làm, owner và deadline.
+- Timeline and impact scope.
+- Breached SLIs/SLOs and error budget consumed.
+- Initial trigger and verified root cause.
+- Which alerts caught the issue accurately, fired falsely, or fired too late.
+- Whether mitigation steps worked effectively.
+- Gaps in monitoring, runbooks, or ownership.
+- Action items, owners, and deadlines.
 
-Review tập trung cải thiện hệ thống và quy trình, không quy lỗi cho cá nhân trực.
+Reviews focus on improving systems and processes, not blaming on-call responders.
 
-## 13. Giảm false positive và alert fatigue
+## 13. Reducing False Positives and Alert Fatigue
 
-### 13.1. Các nguyên nhân false positive
+### 13.1. Causes of False Positives
 
-- Threshold đặt theo cảm tính, không theo baseline.
-- Alert không có `for` nên firing theo spike ngắn.
-- Metric counter reset khi process restart nhưng rule không xử lý đúng.
-- Query tổng hợp sai label hoặc đếm trùng broker/partition.
-- Không loại maintenance window hoặc deployment đã biết.
-- Consumer group không có traffic nhưng rule coi lag/throughput bằng 0 là lỗi.
-- Dùng offset lag thay cho event age dù workload có traffic rất khác nhau.
-- Một alert firing trên từng partition/client làm hàng trăm notification.
+- Arbitrary thresholds rather than baseline-backed values.
+- Alerts lacking `for` firing on brief spikes.
+- Counter resets on process restarts mishandled by rules.
+- Queries aggregating wrong labels or double-counting brokers/partitions.
+- Failing to exclude known maintenance windows or deployments.
+- Idle consumer groups flagged as broken when lag/throughput is 0.
+- Using offset lag instead of event age across workloads with vastly different throughput.
+- Individual alerts firing per partition/client generating hundreds of notifications.
 
-### 13.2. Giảm noise mà không che sự cố
+### 13.2. Reducing Noise Without Hiding Incidents
 
-- Dùng symptom metric gắn với SLO.
-- Chọn `for` và cửa sổ rate phù hợp.
-- Group theo cluster/service/alertname.
-- Inhibit alert phụ khi parent incident đã firing.
-- Dùng allowlist cho topic/group critical.
-- Gắn maintenance silence có expiry.
-- Tách warning/ticket khỏi critical page.
-- Kiểm tra query với lịch sử thực tế.
+- Alert on symptom metrics tied to SLOs.
+- Tune `for` durations and rate windows appropriately.
+- Group by cluster/service/alertname.
+- Inhibit secondary alerts when a parent incident is firing.
+- Use allowlists for critical topics/groups.
+- Apply time-bounded maintenance silences.
+- Separate warning/ticket alerts from critical pages.
+- Validate queries against historical data.
 
-### 13.3. Đo chất lượng alert
+### 13.3. Measuring Alert Quality
 
-Theo dõi các chỉ số vận hành alert:
+Track alert operational metrics:
 
-| Chỉ số | Ý nghĩa |
+| Indicator | Meaning |
 |---|---|
-| Actionable alert ratio | Tỷ lệ alert dẫn đến một hành động hữu ích |
-| False positive rate | Tỷ lệ alert firing nhưng không có điều kiện cần xử lý |
-| Duplicate notification rate | Số notification trùng cùng một incident |
-| MTTD | Thời gian trung bình phát hiện sự cố |
-| MTTA | Thời gian trung bình xác nhận/nhận xử lý |
-| MTTR | Thời gian trung bình khôi phục dịch vụ |
-| Alert-to-incident ratio | Tỷ lệ alert thực sự trở thành incident |
-| Toil per week | Thời gian đội vận hành tiêu tốn cho cảnh báo lặp lại |
+| Actionable alert ratio | Fraction of alerts leading to a useful action |
+| False positive rate | Fraction of alerts firing with no actionable condition |
+| Duplicate notification rate | Redundant notifications for the same incident |
+| MTTD | Mean Time to Detect |
+| MTTA | Mean Time to Acknowledge |
+| MTTR | Mean Time to Recover |
+| Alert-to-incident ratio | Fraction of alerts escalating to real incidents |
+| Toil per week | Engineering time spent handling recurring alerts |
 
-Mục tiêu không phải giảm số alert bằng mọi giá. Mục tiêu là giảm alert không hành động được trong khi vẫn phát hiện sớm sự cố có impact.
+The goal is not minimizing alert counts at all costs. The goal is minimizing non-actionable alerts while catching impactful incidents early.
 
-## 14. Kiểm thử alert trước production
+## 14. Testing Alerts Before Production
 
-### 14.1. Kiểm thử Prometheus rules
+### 14.1. Testing Prometheus Rules
 
-Kiểm tra cú pháp và rule evaluation bằng `promtool`:
+Validate syntax and rule evaluation with `promtool`:
 
 ```bash
 promtool check rules kafka-alerts.yml
 promtool test rules kafka-alerts-test.yml
 ```
 
-Rule test cần fixture sample cho điều kiện bình thường, vượt ngưỡng, reset counter, thiếu series và label khác nhau. Kiểm tra cả thời điểm alert chuyển pending/firing/resolved.
+Rule tests need sample fixtures for normal traffic, threshold breaches, counter resets, missing series, and varied labels. Verify transitions across pending, firing, and resolved states.
 
-### 14.2. Kiểm tra Alertmanager config
+### 14.2. Testing Alertmanager Configuration
 
 ```bash
 amtool check-config alertmanager.yml
 ```
 
-Kiểm tra route/matcher, receiver, grouping, inhibit và template. Dùng môi trường test hoặc receiver giả để xác minh notification đến đúng team.
+Verify routes/matchers, receivers, grouping, inhibition, and templates. Use a test environment or mock receiver to confirm notifications reach the intended team.
 
-### 14.3. Scenario test trên staging
+### 14.3. Staging Scenario Tests
 
-| Scenario | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Dừng một exporter endpoint | Telemetry alert firing; không kết luận nhầm toàn broker service down nếu probe khác vẫn khỏe |
-| Tạo replica lag có kiểm soát | Under-replicated alert firing sau `for` |
-| Mô phỏng consumer chậm | Lag/event age tăng; alert theo criticality và SLO |
-| Gây lỗi handler có thể retry | Retry/error metric tăng; DLQ policy đúng |
-| Dừng một Connect task | Task failed alert route đến connector owner |
-| Tăng Streams processing latency | Processing latency/freshness alert firing |
-| Khởi động lại broker trong maintenance | Alert được group/silence đúng phạm vi, không tạo noise ngoài dự kiến |
-| Khôi phục tất cả thành phần | Alert resolved và SLI trở lại baseline |
+| Stop one exporter endpoint | Telemetry alert fires; do not misclassify whole broker as down if other probes stay healthy |
+| Induce controlled replica lag | Under-replicated alert fires after `for` |
+| Simulate slow consumer | Lag/event age rises; alert fires per criticality and SLO |
+| Inject retryable handler errors | Retry/error metrics climb; DLQ policy behaves properly |
+| Stop a Connect task | Task-failed alert routes to connector owner |
+| Increase Streams processing latency | Processing latency/freshness alert fires |
+| Restart a broker in maintenance | Alerts group/silence properly without unexpected noise |
+| Recover all components | Alerts resolve and SLIs return to baseline |
 
-Chỉ tạo fault injection trên staging hoặc môi trường thử nghiệm được phê duyệt. Không gây mất broker, disk hoặc partition trên production chỉ để thử alert.
+Run fault injection only in staging or approved test environments. Never drop brokers, disks, or partitions in production just to test alerts.
 
-### 14.4. Kiểm tra end-to-end notification
+### 14.4. Verifying End-to-End Notification Delivery
 
-Không dừng ở việc Prometheus hiển thị alert firing. Phải xác minh:
+Do not stop once Prometheus shows an alert firing. Verify:
 
-- Alertmanager nhận alert.
-- Route chọn đúng receiver.
-- Grouping/inhibition hoạt động như mong đợi.
-- Notification có summary, scope, severity và runbook.
-- On-call có thể mở dashboard/runbook.
-- Recovery notification được gửi hoặc đóng ticket đúng cách.
+- Alertmanager receives the alert.
+- Routing selects the right receiver.
+- Grouping/inhibition behave as expected.
+- Notifications contain summary, scope, severity, and runbook.
+- On-call responders can open linked dashboards/runbooks.
+- Recovery notifications are sent or tickets close properly.
 
-## 15. Quy ước quản lý alert trong đội
+## 15. Team Alert Governance Conventions
 
 ### 15.1. Ownership
 
-Mỗi alert cần có team sở hữu. Kafka platform team thường sở hữu broker/quorum/replication; application team sở hữu producer/consumer SLI và business processing; integration team sở hữu Connect connector; data platform team có thể sở hữu schema/data contract.
+Every alert needs an owning team. Typically, the Kafka platform team owns brokers/quorum/replication; application teams own producer/consumer SLIs and business processing; the integration team owns Connect connectors; the data platform team may own schemas/data contracts.
 
-Khi alert đi qua nhiều team, chỉ định một primary owner để điều phối và các dependency owner để hỗ trợ.
+When an alert spans teams, designate one primary owner to coordinate and dependency owners to support.
 
-### 15.2. Version control
+### 15.2. Version Control
 
-Đặt Prometheus rules, Alertmanager routes và runbook trong Git. Mỗi thay đổi nên có:
+Store Prometheus rules, Alertmanager routes, and runbooks in Git. Each change should include:
 
-- Lý do thay đổi và SLI/impact liên quan.
-- Query/threshold mới và baseline chứng minh.
-- Owner, severity và route.
-- Test fixture hoặc kết quả kiểm thử.
-- Dashboard/runbook link.
-- Kế hoạch rollback.
+- Rationale and affected SLIs/impact.
+- New query/threshold and supporting baseline.
+- Owner, severity, and route.
+- Test fixtures or test results.
+- Dashboard/runbook links.
+- Rollback plan.
 
-### 15.3. Review định kỳ
+### 15.3. Periodic Reviews
 
-Sau mỗi incident và theo chu kỳ (ví dụ hàng tháng/quý):
+After each incident and periodically (e.g., monthly/quarterly):
 
-- Xem alert không firing trong thời gian dài nhưng có còn cần không.
-- Xem alert có firing nhiều lần mà không có hành động.
-- Kiểm tra runbook có còn đúng phiên bản Kafka/Prometheus.
-- Kiểm tra owner và receiver có còn hoạt động.
-- Đánh giá SLO/threshold khi workload thay đổi.
-- Xóa hoặc gộp alert trùng sau khi xác nhận không làm mất coverage.
+- Review alerts that never fired over long spans to confirm they are still needed.
+- Review alerts that fired repeatedly with no action taken.
+- Verify runbooks still match current Kafka/Prometheus versions.
+- Verify owners and receivers remain active.
+- Re-evaluate SLOs/thresholds as workloads evolve.
+- Remove or merge redundant alerts once confirmed no coverage is lost.
 
-## 16. Anti-pattern thường gặp
+## 16. Common Anti-Patterns
 
-| Anti-pattern | Hậu quả | Cách làm phù hợp |
+| Anti-Pattern | Consequence | Better Approach |
 |---|---|---|
-| Page cho mọi metric vượt threshold | Alert fatigue, bỏ lỡ incident quan trọng | Page theo symptom/SLO, metric nguyên nhân là context |
-| Chỉ cảnh báo broker UP/DOWN | Không thấy pipeline trễ hoặc event lỗi khi broker vẫn sống | Thêm publish, processing freshness và correctness SLI |
-| Coi consumer lag là tuổi event | Threshold sai với workload có throughput khác nhau | Đo oldest event age/publish-to-process latency |
-| Page khi CPU/heap tăng đơn lẻ | Nhiều false positive | Kết hợp saturation với latency/throughput/GC impact |
-| Đặt `for` quá ngắn | Spike ngắn gây page | Chọn thời gian theo SLO và recovery behavior |
-| Đặt `for` quá dài | Phát hiện sự cố muộn | Multi-window alert và severity theo impact |
-| Dùng `sum` metric under-replicated ở mọi broker | Có thể đếm trùng partition | Hiểu metric scope và aggregate đúng |
-| Label chứa exception, record key hoặc request ID | Cardinality bùng nổ và lộ dữ liệu | Giữ label có tập giá trị hữu hạn |
-| Alert không có owner/runbook | Người trực không biết ai xử lý hoặc làm gì | Bắt buộc owner, runbook và dashboard link |
-| Silence vô thời hạn | Che giấu sự cố tái diễn | Silence có lý do, owner và expiry |
-| Reset consumer offset để xóa lag | Có thể bỏ qua dữ liệu nghiệp vụ | Khắc phục bottleneck, replay theo quy trình được phê duyệt |
-| Restart task/broker liên tục để clear alert | Tạo thêm rebalance, duplicate hoặc outage | Tìm nguyên nhân, mitigation có kiểm soát và xác nhận recovery |
-| Chỉ kiểm thử Prometheus expression | Notification có thể không đến đúng người | Test cả Alertmanager route và end-to-end delivery |
-| Đóng incident khi alert resolved | Dữ liệu vẫn có thể chưa được xử lý hoặc sai lệch | Xác nhận SLI, backlog và business reconciliation |
+| Page on every metric crossing a threshold | Alert fatigue, missed critical incidents | Page on symptoms/SLOs; keep cause metrics as context |
+| Alert only on broker UP/DOWN | Blind to pipeline delays or event errors while brokers stay up | Add publish, processing freshness, and correctness SLIs |
+| Treat consumer lag as event age | Wrong thresholds across different throughput workloads | Measure oldest event age / publish-to-process latency |
+| Page on CPU/heap spikes alone | High false-positive rate | Correlate saturation with latency/throughput/GC impact |
+| Set `for` too short | Brief spikes trigger pages | Match duration to SLOs and natural recovery |
+| Set `for` too long | Delayed incident detection | Use multi-window alerts and impact-based severity |
+| `sum` under-replicated metrics across all brokers | Can double-count partitions | Understand metric scope and aggregate properly |
+| Labels with exceptions, record keys, or request IDs | Cardinality explosion and data leaks | Restrict labels to bounded sets |
+| Alerts without owner/runbook | Responders don't know who owns or how to act | Require owner, runbook, and dashboard links |
+| Indefinite silences | Masks recurring outages | Require reason, owner, and expiry on silences |
+| Reset consumer offsets to clear lag | Can silently skip business data | Fix bottlenecks; replay via approved workflow |
+| Repeatedly restart tasks/brokers to clear alerts | Triggers extra rebalances, duplicates, or outages | Find root cause, mitigate safely, and verify recovery |
+| Test only Prometheus expressions | Notifications may miss intended recipients | Test Alertmanager routing and end-to-end delivery |
+| Close incidents as soon as alert resolves | Data may still remain unprocessed or inconsistent | Verify SLIs, backlog drain, and business reconciliation |
 
-## 17. Checklist production
+## 17. Production Checklist
 
-- Alert chính gắn với SLI/SLO hoặc một rủi ro có hành động rõ ràng.
-- Mỗi alert phân biệt symptom, cause và leading indicator.
-- Severity phản ánh impact, scope, duration và recoverability.
-- Ngưỡng dựa trên baseline/SLA, có tài liệu giải thích.
-- `for`/multi-window phù hợp với thời gian phản ứng.
-- Metric và PromQL đúng semantics counter/gauge, đơn vị và label.
-- Consumer freshness không chỉ dựa trên offset lag.
-- Alert broker/replication/quorum không nhầm telemetry outage với service outage.
-- Producer/consumer/Connect/Streams có alert theo application impact.
-- Labels ổn định, cardinality có kiểm soát.
-- Annotation có summary, description, runbook và dashboard.
-- Mỗi alert có owner/team và route.
-- Alertmanager group/inhibit đúng scope, không suppress sự cố khác broker.
-- Silence có owner, lý do và expiry.
-- Runbook có bước triage, mitigation, recovery và escalation.
-- Prometheus rules đã được `promtool` kiểm tra.
-- Alertmanager config đã được `amtool` kiểm tra.
-- Scenario test đã xác minh pending/firing/resolved và notification.
-- Có quy trình review false positive và alert fatigue.
-- Incident đóng sau khi SLI và business data được xác nhận phục hồi.
+- Primary alerts tie to SLIs/SLOs or clearly actionable risks.
+- Every alert distinguishes symptom, cause, and leading indicator.
+- Severity reflects impact, scope, duration, and recoverability.
+- Thresholds are grounded in baselines/SLAs and documented.
+- `for`/multi-window timing fits response requirements.
+- Metrics and PromQL respect counter/gauge semantics, units, and labels.
+- Consumer freshness does not rely solely on offset lag.
+- Broker/replication/quorum alerts distinguish telemetry outages from service outages.
+- Producer/consumer/Connect/Streams have application-impact alerts.
+- Labels are stable with bounded cardinality.
+- Annotations include summary, description, runbook, and dashboard.
+- Every alert has an owner/team and route.
+- Alertmanager grouping/inhibition scopes tightly without hiding peer broker issues.
+- Silences carry owner, reason, and expiry.
+- Runbooks cover triage, mitigation, recovery, and escalation.
+- Prometheus rules pass `promtool` validation.
+- Alertmanager configs pass `amtool` validation.
+- Scenario tests verify pending/firing/resolved states and notification delivery.
+- Process exists for reviewing false positives and alert fatigue.
+- Incidents close only after SLIs and business data are verified healthy.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Triệu chứng khác nguyên nhân và tín hiệu cảnh báo sớm như thế nào?
-2. Vì sao broker UP không chứng minh event pipeline đáp ứng SLA?
-3. SLI, SLO và error budget liên quan thế nào đến alert?
-4. Burn rate bằng observed error ratio chia cho đại lượng nào?
-5. Vì sao consumer lag không đồng nghĩa event age?
-6. Bốn yếu tố nào nên dùng để xác định severity?
-7. Khi nào nên page, tạo ticket hoặc chỉ hiển thị dashboard?
-8. `for` giúp giảm noise ra sao và có thể gây phát hiện muộn khi nào?
-9. Vì sao alert cần owner, runbook và dashboard link?
-10. Under-replicated và under-min-ISR khác nhau về impact thế nào?
-11. Vì sao cần phân biệt exporter DOWN với broker DOWN?
-12. Producer retry tăng có luôn đồng nghĩa publish thất bại không?
-13. Làm sao phát hiện consumer backlog đang ảnh hưởng freshness SLO?
-14. Vì sao Connect worker RUNNING không đảm bảo mọi task hoạt động?
-15. Alertmanager grouping và inhibition khác nhau thế nào?
-16. Khi nào dùng silence và vì sao silence cần expiry?
-17. Những bước nào cần có trong runbook under-replicated partition?
-18. Vì sao alert resolved chưa đủ để đóng incident dữ liệu?
-19. `promtool test rules` và `amtool check-config` kiểm tra phần nào?
-20. Làm thế nào đo chất lượng alert và giảm alert fatigue?
+1. How do symptoms, causes, and leading indicators differ?
+2. Why does broker `UP` not prove an event pipeline meets its SLA?
+3. How do SLIs, SLOs, and error budgets relate to alerting?
+4. Burn rate equals observed error ratio divided by what quantity?
+5. Why is consumer lag not synonymous with event age?
+6. Which four factors should determine alert severity?
+7. When should you page, file a ticket, or only display on a dashboard?
+8. How does `for` reduce noise, and when can it delay detection?
+9. Why does an alert need an owner, runbook, and dashboard link?
+10. How do under-replicated and under-min-ISR differ in impact?
+11. Why distinguish exporter `DOWN` from broker `DOWN`?
+12. Do rising producer retries always mean publish failures?
+13. How do you detect when consumer backlog threatens freshness SLOs?
+14. Why does Connect worker `RUNNING` not guarantee every task is working?
+15. How do Alertmanager grouping and inhibition differ?
+16. When are silences appropriate and why must they expire?
+17. What steps belong in an under-replicated partition runbook?
+18. Why is an alert resolving insufficient to close a data incident?
+19. What do `promtool test rules` and `amtool check-config` validate?
+20. How do you measure alert quality and reduce alert fatigue?
 
-## 19. Tài liệu tham khảo
+## 19. References
 
 - Prometheus — [Alerting rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/)
 - Prometheus — [Recording rules](https://prometheus.io/docs/prometheus/latest/configuration/recording_rules/)
@@ -915,6 +915,6 @@ Sau mỗi incident và theo chu kỳ (ví dụ hàng tháng/quý):
 - Apache Kafka — [Monitoring](https://kafka.apache.org/documentation/#monitoring)
 - Apache Kafka — [Operations and basic Kafka tools](https://kafka.apache.org/documentation/#operations)
 
-## Kết luận
+## Conclusion
 
-Cảnh báo hiệu quả bắt đầu từ impact mà producer, consumer hoặc người dùng cảm nhận được; metric nguyên nhân giúp người trực khoanh vùng và khôi phục. Hãy định nghĩa SLI/SLO cho publish, processing freshness, success và correctness; chọn severity theo scope, criticality, duration và khả năng phục hồi. Prometheus rules cần có threshold dựa trên baseline, `for`, labels ổn định, annotation và runbook. Alertmanager grouping/inhibition giúp gom các triệu chứng của cùng incident, còn silence chỉ dùng có thời hạn. Kiểm thử cả rule lẫn đường gửi notification, đo false positive/actionability và xác nhận SLI cùng dữ liệu nghiệp vụ phục hồi trước khi đóng incident.
+Effective alerting begins from the impact felt by producers, consumers, or end users; cause metrics help responders localize and recover. Define SLIs/SLOs for publishing, processing freshness, success, and correctness; assign severity by scope, criticality, duration, and recoverability. Prometheus rules need baseline-backed thresholds, `for` windows, stable labels, annotations, and runbooks. Alertmanager grouping/inhibition consolidates symptoms of a shared incident, while silences remain strictly time-bounded. Test both rules and notification paths, track false positives/actionability, and verify both SLIs and business data recovery before closing incidents.

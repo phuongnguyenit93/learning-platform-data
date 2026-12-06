@@ -1,66 +1,66 @@
-# Vai trò của `RowSet` và `RowSetProvider` trong JDBC
+# Role of `RowSet` and `RowSetProvider` in JDBC
 
-Trong chương **RowSet ngoại tuyến**, câu hỏi thực tế là: *Làm thế nào đọc dữ liệu từ cơ sở dữ liệu bằng JDBC, đóng kết nối sớm, nhưng vẫn duyệt và xử lý kết quả ở tầng ứng dụng?* `ResultSet` thông thường gắn với `Statement` và `Connection` đang mở. Nếu giữ kết nối trong lúc giao diện hiển thị, người dùng chỉnh sửa biểu mẫu hoặc hệ thống tạo báo cáo kéo dài, số kết nối đang mượn từ pool có thể tăng không cần thiết.
+In the **Offline Row Sets** chapter, the practical question is: *How can we read data from a database using JDBC, close the connection early, and still traverse and process the results in the application layer?* A standard `ResultSet` is tied to an open `Statement` and `Connection`. If the connection stays held while the UI renders, a user edits a form, or the system generates a long-running report, the number of connections borrowed from the pool can grow unnecessarily.
 
-JDBC có họ API **`RowSet`**, trong đó `CachedRowSet` hỗ trợ **ngắt kết nối** (*disconnected*): sao chép các hàng truy vấn vào một đối tượng có thể di chuyển con trỏ, đọc và chỉnh sửa dữ liệu trong bộ nhớ sau khi `ResultSet`, `Statement` và `Connection` gốc được đóng. Để tạo đối tượng RowSet mà không phụ thuộc trực tiếp vào lớp triển khai riêng của JDK hoặc nhà cung cấp, Java cung cấp **`RowSetProvider`** và **`RowSetFactory`**.
+JDBC provides the **`RowSet`** API family, in which `CachedRowSet` supports **disconnected** operation: copying query rows into an object that can move a cursor, read, and edit data in memory after the original `ResultSet`, `Statement`, and `Connection` are closed. To create RowSet instances without depending directly on JDK-internal or vendor-specific implementation classes, Java provides **`RowSetProvider`** and **`RowSetFactory`**.
 
-Bài học giới thiệu vai trò, quan hệ giữa các giao diện, các biến thể RowSet, cách tạo bằng factory, ví dụ `DataSource` + `PreparedStatement` + `CachedRowSet.populate(...)`, cũng như những giới hạn về bộ nhớ, dữ liệu cũ, đồng bộ thay đổi, transaction và tính khả chuyển của driver.
+This lesson introduces the roles, relationships between interfaces, RowSet variants, creation via factory, an example using `DataSource` + `PreparedStatement` + `CachedRowSet.populate(...)`, as well as limitations around memory, stale data, change synchronization, transactions, and driver portability.
 
-## 1. `RowSet` là gì, khác `ResultSet` thế nào?
+## 1. What Is `RowSet`, and How Does It Differ from `ResultSet`?
 
-`javax.sql.RowSet` là giao diện **mở rộng `java.sql.ResultSet`** và mô hình thành phần JavaBeans. Ngoài việc truy cập các hàng/cột như `ResultSet`, một RowSet có thể cấu hình những thuộc tính như câu SQL, tham số, URL hoặc tên nguồn dữ liệu; nó còn hỗ trợ đăng ký `RowSetListener` để quan sát sự kiện.
+`javax.sql.RowSet` is an interface that **extends `java.sql.ResultSet`** and the JavaBeans component model. Beyond accessing rows and columns like `ResultSet`, a RowSet can configure properties such as the SQL statement, parameters, URL, or data source name; it also supports registering `RowSetListener` instances to observe events.
 
-Tuy nhiên, **không phải mọi RowSet đều hoạt động ngoại tuyến**. `RowSet` là khái niệm bao trùm, còn việc duy trì kết nối hay lưu dữ liệu tách rời phụ thuộc vào triển khai:
+However, **not every RowSet operates offline**. `RowSet` is an umbrella concept, while whether it maintains a connection or stores detached data depends on the implementation:
 
-| Đặc điểm | `ResultSet` thông thường | `JdbcRowSet` | `CachedRowSet` |
+| Characteristic | Standard `ResultSet` | `JdbcRowSet` | `CachedRowSet` |
 | --- | --- | --- | --- |
-| Cách tạo | `Statement.executeQuery()` | Qua `RowSetFactory.createJdbcRowSet()` | Qua `RowSetFactory.createCachedRowSet()` |
-| Kết nối với DB | Thường gắn với statement/connection | **Connected**: giữ khả năng truy cập DB khi hoạt động | **Disconnected** sau khi được nạp dữ liệu |
-| Tự cấu hình và thực thi truy vấn | Thông qua `Statement` | Có `setCommand(...)`, `execute()` | Có thể `populate(ResultSet)` hoặc `execute()` khi đã cấu hình |
-| Duyệt dữ liệu sau khi đóng kết nối nguồn | Không thể dựa vào một `ResultSet` đã đóng | Không phù hợp với mục tiêu ngắt kết nối | Có, với dữ liệu đã nạp trong bộ nhớ |
-| Chỉnh sửa cục bộ không lập tức cập nhật DB | Không phải mục đích chính | Làm việc qua kết nối DB | Có, nhưng cần đồng bộ riêng nếu muốn ghi về DB |
+| Creation | `Statement.executeQuery()` | Via `RowSetFactory.createJdbcRowSet()` | Via `RowSetFactory.createCachedRowSet()` |
+| DB connection | Usually attached to statement/connection | **Connected**: keeps DB access capability while active | **Disconnected** after data is loaded |
+| Self-configure and execute query | Through `Statement` | Has `setCommand(...)`, `execute()` | Can `populate(ResultSet)` or `execute()` once configured |
+| Traverse data after closing source connection | Cannot rely on a closed `ResultSet` | Not suitable for disconnection goals | Yes, over the data loaded in memory |
+| Local edits do not immediately update DB | Not its primary purpose | Operates over DB connection | Yes, but requires separate synchronization to write back to DB |
 
-Một số driver hỗ trợ `ResultSet` cuộn hai chiều hoặc cập nhật trực tiếp, nhưng điều đó **không biến `ResultSet` thành bản sao ngoại tuyến**. Khi đóng `Connection`, `ResultSet` phụ thuộc vào nó không còn là nơi an toàn để truy cập dữ liệu.
+Some drivers support bi-directional scrollable or directly updatable `ResultSet` instances, but that **does not turn `ResultSet` into an offline copy**. When `Connection` closes, a `ResultSet` depending on it is no longer a safe place to access data.
 
-### Luồng xử lý cơ bản
+### Basic Processing Flow
 
 ```text
-                  JDBC với kết nối đang mở
+                  JDBC with an open connection
  DataSource -> Connection -> PreparedStatement -> ResultSet
                                                    |
                                                    | populate(...)
                                                    v
                                               CachedRowSet
                                                    |
-                    đóng ResultSet / Statement / Connection
+                    close ResultSet / Statement / Connection
                                                    |
                                                    v
-                                duyệt hoặc chỉnh sửa dữ liệu offline
+                                traverse or edit data offline
                                                    |
-                                 đồng bộ về DB chỉ khi được yêu cầu
+                                 sync back to DB only when requested
 ```
 
-`CachedRowSet` là **ảnh chụp dữ liệu** tại thời điểm nạp, không phải một cơ chế tự động nhận cập nhật mới từ DB. Đọc lại snapshot sau vài phút sẽ không thấy một bản ghi vừa được người khác thêm, trừ khi ứng dụng nạp lại dữ liệu theo một phương thức phù hợp.
+`CachedRowSet` is a **data snapshot** at load time, not a mechanism that automatically receives new updates from the DB. Re-reading the snapshot minutes later will not show a record just inserted by someone else unless the application reloads the data through an appropriate method.
 
-## 2. Các loại RowSet chuẩn thường gặp
+## 2. Common Standard RowSet Types
 
-Các giao diện quan trọng nằm trong gói `javax.sql.rowset`; giao diện gốc `RowSet` nằm trong `javax.sql`.
+Key interfaces reside in the `javax.sql.rowset` package; the root `RowSet` interface is in `javax.sql`.
 
-| Loại | Vai trò chính | Khi nào cân nhắc |
+| Type | Primary Role | When to Consider |
 | --- | --- | --- |
-| `JdbcRowSet` | Bao bọc cách làm việc `ResultSet` **có kết nối**, thêm giao diện JavaBeans và sự kiện RowSet | Ứng dụng cần API RowSet nhưng vẫn thao tác trực tiếp qua kết nối |
-| `CachedRowSet` | Giữ các hàng và metadata trong bộ nhớ, cho phép sử dụng **sau khi ngắt kết nối** | Biểu mẫu, dữ liệu tra cứu hoặc tập kết quả vừa phải cần dùng ngoài phạm vi connection |
-| `WebRowSet` | Mở rộng khả năng của CachedRowSet để đọc/ghi dữ liệu và metadata dưới dạng XML chuẩn RowSet | Trao đổi một snapshot qua XML hoặc tích hợp hệ thống kế thừa |
-| `FilteredRowSet` | Cung cấp khả năng lọc những hàng thấy được thông qua `Predicate` | Cần view có điều kiện trên tập RowSet mà không nhất thiết truy vấn lại DB |
-| `JoinRowSet` | Hỗ trợ kết hợp dữ liệu từ một số RowSet dựa vào cột khớp (*match column*) | Xử lý tập kết quả nhỏ từ nhiều nguồn theo quy tắc join được hỗ trợ |
+| `JdbcRowSet` | Wraps **connected** `ResultSet` usage, adding JavaBeans interface and RowSet events | Applications needing the RowSet API while operating directly over a connection |
+| `CachedRowSet` | Holds rows and metadata in memory, allowing use **after disconnecting** | Forms, lookup data, or moderate result sets needed outside the connection scope |
+| `WebRowSet` | Extends CachedRowSet to read/write data and metadata in standard RowSet XML format | Exchanging a snapshot via XML or integrating legacy systems |
+| `FilteredRowSet` | Provides filtering of visible rows via a `Predicate` | Need a conditional view over a RowSet without necessarily re-querying the DB |
+| `JoinRowSet` | Supports combining data from multiple RowSets based on *match columns* | Handling small result sets from multiple sources under supported join rules |
 
-Các loại `FilteredRowSet`, `JoinRowSet` và `WebRowSet` **không thay thế** SQL query engine. Lọc hoặc join ở phía Java có thể dùng nhiều bộ nhớ hơn và không tận dụng chỉ mục/cơ chế tối ưu của DB. Nếu chỉ cần các hàng thỏa điều kiện hoặc join dữ liệu lớn, thông thường nên làm ngay trong SQL bằng `WHERE`/`JOIN`.
+`FilteredRowSet`, `JoinRowSet`, and `WebRowSet` **do not replace** the SQL query engine. Filtering or joining on the Java side can use more memory and cannot leverage DB indexes/optimizers. If you simply need rows matching a condition or joining large datasets, it is usually best to do it in SQL with `WHERE`/`JOIN`.
 
-`JdbcRowSet` cũng không phải biến thể ngoại tuyến. Đừng chọn nó chỉ vì có chữ `RowSet` khi mục tiêu là đóng kết nối càng sớm càng tốt.
+`JdbcRowSet` is also not an offline variant. Do not pick it merely because of the word `RowSet` when the goal is to close the connection as early as possible.
 
-## 3. `RowSetProvider` và `RowSetFactory` có vai trò gì?
+## 3. What Are the Roles of `RowSetProvider` and `RowSetFactory`?
 
-**`RowSetProvider`** là điểm vào chuẩn để tìm và tạo một `RowSetFactory`. **`RowSetFactory`** là giao diện factory có các phương thức tạo từng loại RowSet. Nhờ đó code chỉ phụ thuộc vào API công khai, thay vì tự `new` lớp triển khai nội bộ.
+**`RowSetProvider`** is the standard entry point to locate and create a `RowSetFactory`. **`RowSetFactory`** is the factory interface providing methods to create each RowSet type. As a result, code depends only on public APIs instead of instantiating internal implementation classes with `new`.
 
 ```java
 import javax.sql.rowset.CachedRowSet;
@@ -79,7 +79,7 @@ FilteredRowSet filtered = factory.createFilteredRowSet();
 JoinRowSet joined = factory.createJoinRowSet();
 WebRowSet web = factory.createWebRowSet();
 
-// Đóng các đối tượng sau khi không còn sử dụng.
+// Close objects when no longer needed.
 cached.close();
 connected.close();
 filtered.close();
@@ -87,9 +87,9 @@ joined.close();
 web.close();
 ```
 
-Đây là ví dụ nhận diện API; trong ứng dụng thật, hãy **chỉ tạo loại cần dùng** và ưu tiên `try-with-resources`. Các phương thức factory có thể ném `SQLException` khi không tạo được triển khai tương ứng.
+This is an API-recognition example; in real applications, **create only the type needed** and prefer `try-with-resources`. Factory methods may throw `SQLException` when the corresponding implementation cannot be created.
 
-Ví dụ tốt hơn khi cần một CachedRowSet:
+A better example when a CachedRowSet is needed:
 
 ```java
 import javax.sql.rowset.CachedRowSet;
@@ -97,17 +97,17 @@ import javax.sql.rowset.RowSetProvider;
 
 try (CachedRowSet rows = RowSetProvider.newFactory()
         .createCachedRowSet()) {
-    // Nạp hoặc cấu hình rows, sau đó sử dụng.
+    // Populate or configure rows, then use.
 }
 ```
 
-`RowSetProvider.newFactory()` có cơ chế lựa chọn triển khai từ cấu hình nhà cung cấp dịch vụ hoặc phương án mặc định của môi trường Java. Java còn có overload `newFactory(String factoryClassName, ClassLoader cl)` để chỉ rõ lớp factory khi cần kiểm soát triển khai. Trình tự phát hiện nhà cung cấp và phạm vi hỗ trợ nên được kiểm chứng theo phiên bản JDK sử dụng.
+`RowSetProvider.newFactory()` uses a mechanism to select an implementation from service-provider configuration or the Java environment's default. Java also provides the overload `newFactory(String factoryClassName, ClassLoader cl)` to specify a factory class explicitly when controlling the implementation. Provider discovery order and support scope should be verified against the JDK version in use.
 
-**Không phụ thuộc trực tiếp vào một class nội bộ**, chẳng hạn lớp thuộc `com.sun.rowset`. Các lớp này không phải điểm trừu tượng API mà ứng dụng nên dựa vào; tính sẵn có và cơ chế truy cập có thể thay đổi theo runtime hoặc cách đóng gói module.
+**Do not depend directly on an internal class**, such as classes under `com.sun.rowset`. These classes are not API abstractions applications should rely on; availability and access rules may change across runtimes or module packaging.
 
-### Khi ứng dụng dùng Java Platform Module System
+### When Using the Java Platform Module System
 
-Trong ứng dụng có `module-info.java`, cần khai báo module tương ứng với API RowSet:
+In applications with `module-info.java`, you must declare the modules corresponding to the RowSet API:
 
 ```java
 module example.jdbc.rowset {
@@ -116,11 +116,11 @@ module example.jdbc.rowset {
 }
 ```
 
-Tên module `java.sql.rowset` khác tên package `javax.sql.rowset`. Dự án chạy trên classpath thông thường có thể không cần tự khai báo `module-info.java`.
+The module name `java.sql.rowset` differs from the package name `javax.sql.rowset`. Projects running on the standard classpath may not need to declare `module-info.java`.
 
-## 4. Nạp `CachedRowSet` từ `ResultSet` rồi đóng kết nối
+## 4. Populating `CachedRowSet` from `ResultSet` and Closing the Connection
 
-Ví dụ có bảng sách:
+Consider a books table:
 
 ```sql
 CREATE TABLE book (
@@ -130,7 +130,7 @@ CREATE TABLE book (
 );
 ```
 
-Ứng dụng cần lấy danh sách sách xuất bản từ một năm nhất định rồi trả kết quả cho lớp tạo giao diện mà **không giữ connection**.
+The application needs to retrieve books published from a certain year onward and return the results to the UI-rendering layer **without holding a connection**.
 
 ```java
 import java.sql.Connection;
@@ -167,7 +167,7 @@ public final class BookRepository {
                     snapshot.populate(rs);
                 }
             }
-            return snapshot; // Đã đóng connection; snapshot vẫn mở.
+            return snapshot; // Connection is closed; snapshot stays open.
         } catch (SQLException | RuntimeException failure) {
             try {
                 snapshot.close();
@@ -180,9 +180,9 @@ public final class BookRepository {
 }
 ```
 
-Trong mẫu này, `CachedRowSet` **được chuyển quyền sở hữu cho bên gọi** khi thành công; nếu nạp lỗi, repository đóng snapshot và giữ lỗi đóng ở dạng *suppressed exception*. Không đặt chính `snapshot` trong `try-with-resources` ở phương thức trả về nó, vì như vậy đối tượng sẽ đóng trước khi caller nhận. Dù truy vấn đọc dữ liệu từ JDBC, `snapshot` giữ các hàng trong bộ nhớ và sử dụng được sau khi kết nối đã trả về pool.
+In this pattern, ownership of the `CachedRowSet` **is transferred to the caller** on success; if loading fails, the repository closes the snapshot and attaches any close failure as a *suppressed exception*. Do not place `snapshot` itself in a `try-with-resources` inside the method returning it, because doing so closes the object before the caller receives it. Even though the query reads data from JDBC, `snapshot` keeps the rows in memory and remains usable after the connection is returned to the pool.
 
-### Caller sử dụng kết quả hoàn toàn ngoại tuyến
+### Caller Using Results Completely Offline
 
 ```java
 BookRepository repository = new BookRepository(dataSource);
@@ -199,11 +199,11 @@ try (CachedRowSet books = repository.findSince(2020)) {
 }
 ```
 
-Ở đây `Connection`, `PreparedStatement` và `ResultSet` đã được đóng **trước khi** caller bắt đầu duyệt dữ liệu. Caller đóng `CachedRowSet` khi xong. Nếu truy vấn trả nhiều hàng, `CachedRowSet` có thể giữ lượng lớn dữ liệu trên heap: ưu tiên `WHERE`, giới hạn kết quả hoặc phân trang ở SQL thay vì nạp toàn bộ bảng.
+Here `Connection`, `PreparedStatement`, and `ResultSet` were closed **before** the caller began iterating through the data. The caller closes `CachedRowSet` when finished. If the query returns many rows, `CachedRowSet` can hold a large amount of data on the heap: prefer `WHERE`, result limits, or pagination in SQL instead of loading an entire table.
 
-## 5. Vì sao không nên dùng `JdbcRowSet` khi cần offline?
+## 5. Why Not Use `JdbcRowSet` When Offline Behavior Is Needed?
 
-`JdbcRowSet` phù hợp hơn với mô hình **kết nối còn hoạt động**, dù nó có giao diện RowSet và hỗ trợ JavaBeans. Một ví dụ:
+`JdbcRowSet` fits a **live connection** model better, even though it implements the RowSet interface and supports JavaBeans. An example:
 
 ```java
 import java.sql.SQLException;
@@ -229,22 +229,22 @@ public static void printOneBook(
 }
 ```
 
-Thông tin kết nối và mật khẩu trong ví dụ là **tham số do tầng cấu hình an toàn cung cấp**, không được hard-code trong mã nguồn hoặc ghi vào log. `JdbcRowSet` cần cấu hình nguồn kết nối phù hợp với driver; việc quản lý `DataSource` tập trung và connection pool có thể thuận tiện hơn trong kiến trúc web thông thường.
+Credentials and passwords in the example are **parameters supplied by a secure configuration layer**, never hard-coded in source code or written to logs. `JdbcRowSet` requires a connection source configuration compatible with the driver; centralized `DataSource` management and connection pooling are often more convenient in typical web architectures.
 
-Sau `rows.execute()`, RowSet có khả năng sử dụng connection tới DB để duyệt và cập nhật; nó không được xem như một snapshot ngoại tuyến. Phương thức `close()` cần được gọi để giải phóng tài nguyên. Nếu ứng dụng chỉ muốn đọc một tập dữ liệu nhỏ rồi đóng kết nối, `PreparedStatement` + `CachedRowSet.populate(...)` như phần trước thường rõ ràng hơn.
+After `rows.execute()`, the RowSet can use the DB connection for traversal and updates; it must not be treated as an offline snapshot. `close()` must be called to release resources. If the application merely wants to read a small dataset and close the connection, `PreparedStatement` + `CachedRowSet.populate(...)` as shown in the previous section is usually clearer.
 
-## 6. Thuộc tính, sự kiện và đặc tính JavaBeans của `RowSet`
+## 6. Properties, Events, and JavaBeans Characteristics of `RowSet`
 
-`RowSet` được thiết kế không chỉ như tập hàng mà còn như một thành phần JavaBeans: có thuộc tính cấu hình và có cơ chế sự kiện cho lớp khác theo dõi.
+`RowSet` is designed not only as a row collection but also as a JavaBeans component: it has configurable properties and an event mechanism for other classes to observe.
 
-Một số phương thức liên quan:
+Some related methods:
 
-- `setCommand(sql)`, `setInt(index, value)`, `execute()`: hỗ trợ cấu hình và chạy SQL trong những loại RowSet triển khai cơ chế đó.
-- `setUrl(...)`, `setDataSourceName(...)`, `setUsername(...)` và `setPassword(...)`: dùng khi RowSet cần tự tạo kết nối; không có nghĩa kết nối đã mở ngay sau lệnh setter.
-- `addRowSetListener(...)` và `removeRowSetListener(...)`: quản lý listener.
-- `getMetaData()`: trả metadata cho các cột trong tập kết quả, giống cách `ResultSetMetaData` cung cấp thông tin kiểu và nhãn cột.
+- `setCommand(sql)`, `setInt(index, value)`, `execute()`: support configuring and executing SQL in RowSet types implementing that mechanism.
+- `setUrl(...)`, `setDataSourceName(...)`, `setUsername(...)`, and `setPassword(...)`: used when the RowSet needs to open connections itself; calling setters does not mean a connection is opened immediately.
+- `addRowSetListener(...)` and `removeRowSetListener(...)`: manage listeners.
+- `getMetaData()`: returns metadata for the result-set columns, similar to how `ResultSetMetaData` provides column types and labels.
 
-Một `RowSetListener` có ba callback:
+A `RowSetListener` has three callbacks:
 
 ```java
 import javax.sql.RowSetEvent;
@@ -253,76 +253,76 @@ import javax.sql.RowSetListener;
 RowSetListener listener = new RowSetListener() {
     @Override
     public void cursorMoved(RowSetEvent event) {
-        System.out.println("Con trỏ RowSet thay đổi");
+        System.out.println("RowSet cursor changed");
     }
 
     @Override
     public void rowChanged(RowSetEvent event) {
-        System.out.println("Một hàng được thay đổi");
+        System.out.println("A row was changed");
     }
 
     @Override
     public void rowSetChanged(RowSetEvent event) {
-        System.out.println("Nội dung RowSet thay đổi");
+        System.out.println("RowSet contents changed");
     }
 };
 
 cached.addRowSetListener(listener);
-// Sau khi không cần:
+// When no longer needed:
 cached.removeRowSetListener(listener);
 ```
 
-Đoạn mã giả định `cached` là `CachedRowSet` đang mở. Listener nhận sự kiện dựa trên thay đổi RowSet; đây không phải cơ chế subscribe để nhận **thay đổi trực tiếp từ DB do các transaction khác ghi**. Không dùng listener thay cho polling, CDC hoặc cơ chế thông báo của DB.
+This snippet assumes `cached` is an open `CachedRowSet`. Listeners receive events driven by RowSet operations; this is not a subscription mechanism to receive **live DB changes written by other transactions**. Do not use listeners in place of polling, CDC, or database notification mechanisms.
 
-`RowSet` và các triển khai như `CachedRowSet` có trạng thái con trỏ và dữ liệu có thể thay đổi. Không nên chia sẻ cùng một đối tượng giữa các request/thread mà không có chiến lược đồng bộ hóa. Thường đơn giản hơn nếu tạo một snapshot riêng cho mỗi đơn vị công việc.
+`RowSet` and implementations such as `CachedRowSet` have mutable cursor state and mutable data. The same instance should not be shared across requests/threads without a synchronization strategy. It is usually simpler to create a separate snapshot per unit of work.
 
-## 7. Chỉnh sửa ngoại tuyến và đồng bộ về cơ sở dữ liệu
+## 7. Offline Editing and Synchronizing Back to the Database
 
-Một `CachedRowSet` có thể được dùng để **chỉnh sửa dữ liệu cục bộ** qua các phương thức gần giống `ResultSet` có thể cập nhật:
+A `CachedRowSet` can be used to **edit data locally** through methods closely resembling an updatable `ResultSet`:
 
 ```java
-// cached đã được nạp từ bảng book và con trỏ có thể di chuyển.
+// cached is populated from table book and the cursor can move.
 cached.beforeFirst();
 if (cached.next()) {
-    cached.updateString("title", "Tên sách đã sửa");
-    cached.updateRow(); // Chỉnh sửa trong bản sao CachedRowSet.
+    cached.updateString("title", "Updated book title");
+    cached.updateRow(); // Edits inside the CachedRowSet copy.
 }
 ```
 
-**`updateRow()` trên CachedRowSet không đồng nghĩa DB đã được cập nhật.** Dữ liệu chỉnh sửa được giữ trong đối tượng ngoại tuyến; để ghi lại DB, implementation phải có cơ chế đồng bộ thích hợp. Với `CachedRowSet` chuẩn, `acceptChanges()` hoặc `acceptChanges(Connection)` là những phương thức có thể cố gắng đồng bộ thay đổi thông qua một `SyncProvider`.
+**`updateRow()` on CachedRowSet does not mean the DB has been updated.** Edits remain in the offline object; to write back to the DB, the implementation must have an appropriate synchronization mechanism. For standard `CachedRowSet`, `acceptChanges()` or `acceptChanges(Connection)` are the methods that attempt to synchronize changes through a `SyncProvider`.
 
-Một số thông tin thường cần cho quá trình này:
+Information typically required for this process:
 
-| Thông tin | Tác dụng |
+| Information | Purpose |
 | --- | --- |
-| `setTableName("book")` | Cho biết bảng mục tiêu khi implementation cần sinh câu lệnh đồng bộ |
-| `setKeyColumns(new int[]{1})` | Xác định cột khóa để tìm đúng hàng; vị trí cột theo RowSet |
-| Các giá trị gốc và dữ liệu đã sửa | Phát hiện thay đổi/xung đột theo chiến lược của synchronization provider |
-| `Connection` hoặc cấu hình nguồn dữ liệu | Cho phép writer truy cập DB khi đồng bộ |
-| `SyncProvider` | Xác định cách đồng bộ, mức khóa, cách nhận biết xung đột do implementation cung cấp |
+| `setTableName("book")` | Identifies the target table when the implementation needs to generate sync statements |
+| `setKeyColumns(new int[]{1})` | Identifies key columns to locate the right row; 1-based column positions in the RowSet |
+| Original values and modified data | Detects changes/conflicts according to the synchronization provider's strategy |
+| `Connection` or data source configuration | Allows the writer to access the DB during synchronization |
+| `SyncProvider` | Determines sync behavior, locking level, and conflict detection provided by the implementation |
 
-Ví dụ mang tính khái niệm:
+Conceptual example:
 
 ```java
 cached.setTableName("book");
 cached.setKeyColumns(new int[] {1});
 
-// Sau khi đã sửa dữ liệu trong cached, đồng bộ nếu có SyncProvider phù hợp.
-// Đoạn này cần được đặt trong quy trình kiểm soát transaction của ứng dụng.
+// After editing data in cached, sync if a suitable SyncProvider is available.
+// This should be placed within the application's transaction control flow.
 cached.acceptChanges(connection);
 ```
 
-Không nên gọi đoạn này như một giải pháp “ghi offline là tự an toàn”. `acceptChanges(...)` có thể phát sinh `javax.sql.rowset.spi.SyncProviderException` khi xảy ra xung đột; một số triển khai có `SyncResolver` để xác định hàng/cột xung đột. Cách phát hiện, giải quyết xung đột, quản lý transaction và SQL được sinh ra **phụ thuộc implementation và DB**. Trước khi dùng production, hãy kiểm thử update, insert, delete, khóa chính, trigger và các trường hợp dữ liệu đã bị người khác sửa.
+Do not call this as an "offline writes are automatically safe" solution. `acceptChanges(...)` can throw `javax.sql.rowset.spi.SyncProviderException` when conflicts occur; some implementations provide `SyncResolver` to inspect conflicting rows/columns. How conflicts are detected and resolved, how transactions are managed, and what SQL is generated **depend on the implementation and DB**. Before production use, test updates, inserts, deletes, primary keys, triggers, and cases where data has been modified by someone else.
 
-Đặc biệt, một snapshot cách đây vài phút có thể chứa **giá trị cũ**. Nếu một transaction khác đã cập nhật cùng hàng trong lúc người dùng đang sửa ngoại tuyến, việc đẩy thay đổi lên DB cần quy tắc phát hiện xung đột (như optimistic locking với `version` hoặc so sánh giá trị gốc), không được âm thầm ghi đè thay đổi của người khác.
+In particular, a snapshot from a few minutes ago may contain **stale values**. If another transaction updated the same row while the user was editing offline, pushing changes to the DB requires conflict-detection rules (such as optimistic locking with `version` or comparing original values), never silently overwriting someone else's changes.
 
-Với luồng nghiệp vụ CRUD quan trọng, cách khác thường minh bạch hơn là: đưa snapshot hoặc DTO tới tầng giao diện, khi lưu thì chạy câu `UPDATE ... WHERE id = ? AND version = ?` bằng `PreparedStatement` trong transaction đã được thiết kế, rồi kiểm tra update count. Không bắt buộc phải dùng `acceptChanges()` chỉ vì đang sử dụng `CachedRowSet`.
+For critical CRUD business flows, a more transparent alternative is often: pass a snapshot or DTO to the UI layer, and on save execute `UPDATE ... WHERE id = ? AND version = ?` with `PreparedStatement` inside a designed transaction, then check the update count. You are not forced to use `acceptChanges()` just because you used `CachedRowSet`.
 
-## 8. `WebRowSet`, `FilteredRowSet` và `JoinRowSet` dùng khi nào?
+## 8. When to Use `WebRowSet`, `FilteredRowSet`, and `JoinRowSet`?
 
-### `WebRowSet`: biểu diễn snapshot dưới dạng XML
+### `WebRowSet`: Representing a Snapshot as XML
 
-`WebRowSet` có thể ghi dữ liệu/metadata vào XML và đọc ngược trở lại, hữu ích với tích hợp hệ thống kế thừa:
+`WebRowSet` can write data/metadata to XML and read it back, useful for legacy system integration:
 
 ```java
 import java.io.StringWriter;
@@ -330,7 +330,7 @@ import javax.sql.rowset.WebRowSet;
 import javax.sql.rowset.RowSetProvider;
 
 try (WebRowSet web = RowSetProvider.newFactory().createWebRowSet()) {
-    // Trước đó cần nạp dữ liệu hợp lệ vào web, chẳng hạn populate(ResultSet).
+    // Valid data must be populated beforehand, e.g., populate(ResultSet).
     try (StringWriter xml = new StringWriter()) {
         web.writeXml(xml);
         System.out.println(xml.toString());
@@ -338,78 +338,78 @@ try (WebRowSet web = RowSetProvider.newFactory().createWebRowSet()) {
 }
 ```
 
-Đây là minh họa API, không phải chương trình tạo XML có nội dung nếu chưa nạp RowSet. **Đừng serialize và công khai một RowSet chưa được lọc dữ liệu**: XML có thể chứa dữ liệu hàng, metadata và những thuộc tính kết nối không nên để lộ. Với dữ liệu XML không tin cậy, cần áp dụng chính sách phân tích XML an toàn và kiểm tra giới hạn kích thước.
+This is an API illustration, not a program that produces meaningful XML without populating the RowSet first. **Do not serialize and expose an unfiltered RowSet**: the XML may contain row data, metadata, and connection properties that must not be exposed. For untrusted XML input, apply secure XML parsing policies and size limits.
 
-### `FilteredRowSet`: lọc tập kết quả tại phía Java
+### `FilteredRowSet`: Filtering a Result Set on the Java Side
 
-`FilteredRowSet` cho phép gắn một `javax.sql.rowset.Predicate` thông qua `setFilter(...)` để chỉ hiển thị các hàng phù hợp với điều kiện. Thao tác này có ích khi đã có dữ liệu trong bộ nhớ và muốn thay đổi cách nhìn, nhưng không thay thế điều kiện `WHERE` trong DB cho tập dữ liệu lớn hoặc dữ liệu nhạy cảm.
+`FilteredRowSet` lets you attach a `javax.sql.rowset.Predicate` via `setFilter(...)` to expose only rows matching the condition. This is useful when data is already in memory and you want to vary the view, but it does not replace a DB `WHERE` clause for large or sensitive datasets.
 
-### `JoinRowSet`: kết hợp những RowSet
+### `JoinRowSet`: Combining RowSets
 
-`JoinRowSet` cho phép thêm RowSet đã khai báo cột đối sánh (*match columns*) và truy vấn kết quả được join theo khả năng implementation. Nó không phải một SQL engine đầy đủ: loại join được hỗ trợ, thứ tự và chi phí bộ nhớ có thể khác nhau. Nếu cần join nhiều bảng lớn, vẫn nên dùng SQL `JOIN` và `PreparedStatement`.
+`JoinRowSet` lets you add RowSets that have declared *match columns* and query the joined result according to implementation capabilities. It is not a full SQL engine: supported join types, ordering, and memory cost may vary. If you need to join multiple large tables, still use SQL `JOIN` and `PreparedStatement`.
 
-## 9. Hiệu năng, bộ nhớ, tính nhất quán và bảo mật
+## 9. Performance, Memory, Consistency, and Security
 
-`CachedRowSet` giải phóng kết nối sớm, nhưng đánh đổi bằng việc **tạo một bản sao dữ liệu trên heap Java**. Bảng dưới giúp chọn đúng công cụ:
+`CachedRowSet` releases the connection early, trading that for **creating a data copy on the Java heap**. The table below helps choose the right tool:
 
-| Nhu cầu | Lựa chọn thường phù hợp | Cảnh báo |
+| Need | Usually Suitable Option | Caveat |
 | --- | --- | --- |
-| Duyệt tập kết quả rất lớn một lần | `ResultSet` theo chiến lược fetch/streaming đã kiểm chứng | Kết nối cần được duy trì đến khi đọc xong |
-| Nạp vài chục/vài trăm hàng để xử lý sau khi đóng DB | `CachedRowSet` hoặc DTO/list dữ liệu | Định lượng bộ nhớ và kích thước từng cột |
-| Truy vấn nhanh, một lần, trong một phương thức repository | `PreparedStatement` + `ResultSet` | Không cần thêm một lớp RowSet nếu không có lợi ích cụ thể |
-| Cần JavaBeans và sự kiện con trỏ/hàng | `RowSet`/`RowSetListener` | Sự kiện không phải cập nhật trực tiếp từ DB |
-| Muốn sửa ngoại tuyến rồi lưu lại | `CachedRowSet` + quy trình đồng bộ có phát hiện xung đột | Không được bỏ qua transaction và vấn đề lost update |
-| Truyền snapshot ở định dạng XML | `WebRowSet` | Dữ liệu, thuộc tính kết nối và kích thước XML cần được kiểm soát |
+| Iterate over a very large result set once | `ResultSet` with a verified fetch/streaming strategy | Connection must remain open until reading finishes |
+| Load tens/hundreds of rows for processing after closing DB | `CachedRowSet` or DTO/list | Quantify memory and individual column sizes |
+| Quick, single-use query inside a repository method | `PreparedStatement` + `ResultSet` | No need to add a RowSet layer without concrete benefit |
+| Need JavaBeans and cursor/row events | `RowSet`/`RowSetListener` | Events are not live updates from the DB |
+| Edit offline then save back | `CachedRowSet` + conflict-aware sync flow | Do not ignore transactions and lost-update risks |
+| Transfer snapshot in XML format | `WebRowSet` | Data, connection properties, and XML size must be controlled |
 
-Những điều nên kiểm tra trước khi dùng trong production:
+Checklist before production use:
 
-1. **Giới hạn kết quả:** dùng `WHERE`, phân trang và giới hạn dòng; không `populate` toàn bộ bảng dữ liệu lớn.
-2. **Kích thước hàng:** các cột `BLOB`/`CLOB` có thể làm snapshot lớn bất thường. Tránh chọn nội dung lớn khi chỉ cần metadata hoặc vài trường hiển thị.
-3. **Snapshot cũ:** xác định thời hạn sử dụng dữ liệu, cách reload và chính sách xử lý khi DB đã thay đổi.
-4. **Phân quyền:** RowSet chứa bản sao dữ liệu; đóng kết nối **không xóa dữ liệu nhạy cảm khỏi bộ nhớ**. Không truyền toàn bộ snapshot ra khỏi ranh giới tin cậy.
-5. **Tài nguyên:** đóng RowSet sau khi dùng, dù không giữ kết nối DB; tránh giữ snapshot không giới hạn trong session HTTP.
-6. **Driver và implementation:** kiểm tra hỗ trợ `populate`, kiểu SQL, cột đặc thù, scrollability, synchronization provider và khả năng xử lý lỗi trên đúng JDK/driver.
-7. **Transaction:** snapshot không tự có isolation kéo dài ngoài thời điểm truy vấn. Muốn các thao tác ghi tiếp theo nhất quán, cần transaction và kiểm tra phiên bản khi ghi.
+1. **Limit results:** use `WHERE`, pagination, and row limits; do not `populate` an entire large table.
+2. **Row size:** `BLOB`/`CLOB` columns can make a snapshot unexpectedly huge. Avoid selecting large payloads when only metadata or display fields are needed.
+3. **Stale snapshots:** define data expiration, reload behavior, and policy when the DB has changed.
+4. **Authorization:** RowSet holds a copy of the data; closing the connection **does not remove sensitive data from memory**. Do not pass full snapshots across trust boundaries.
+5. **Resources:** close RowSets after use even though they hold no DB connection; avoid keeping unbounded snapshots in HTTP sessions.
+6. **Driver and implementation:** verify support for `populate`, SQL types, special columns, scrollability, synchronization provider, and error handling on the exact JDK/driver.
+7. **Transactions:** a snapshot does not retain isolation beyond query execution time. For subsequent writes to remain consistent, use transactions and version checks on write.
 
-Nếu nghiệp vụ chỉ cần một danh sách bất biến gồm `id` và `title`, chuyển `ResultSet` thành `List<BookDto>` trong repository cũng là giải pháp hợp lệ, thường dễ kiểm soát kiểu dữ liệu và giảm phụ thuộc vào API RowSet ở tầng trên.
+If the business logic only needs an immutable list of `id` and `title`, converting `ResultSet` to `List<BookDto>` inside the repository is also a valid solution, often making type control easier and reducing RowSet API coupling in upper layers.
 
-## 10. Những lỗi thường gặp
+## 10. Common Mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách khắc phục |
+| Mistake | Why It Is Dangerous | Fix |
 | --- | --- | --- |
-| Cho rằng mọi `RowSet` đều ngoại tuyến | `JdbcRowSet` vẫn gắn với kết nối | Chọn `CachedRowSet` cho snapshot disconnected |
-| Trả `ResultSet` ra khỏi phương thức rồi đóng `Connection` | ResultSet không còn sử dụng an toàn | Sao chép sang CachedRowSet/DTO trước khi đóng |
-| Trả `CachedRowSet` từ `try-with-resources` quản lý chính đối tượng ấy | Snapshot bị đóng trước khi caller nhận | Chuyển quyền đóng sang caller; đóng ở nhánh lỗi |
-| Dùng `new com.sun.rowset...` | Phụ thuộc class nội bộ/implementation | Dùng `RowSetProvider.newFactory()` |
-| Dùng `populate` cho hàng triệu bản ghi | Tốn heap, GC, tăng độ trễ | Lọc/paginate hoặc xử lý streaming ResultSet |
-| Hiểu `updateRow()` như `UPDATE` SQL đã commit | DB chưa nhận thay đổi offline | Đồng bộ có kiểm soát hoặc gọi PreparedStatement UPDATE |
-| Gọi `acceptChanges()` rồi bỏ qua xung đột | Có thể mất cập nhật hoặc trạng thái không rõ | Xử lý `SyncProviderException` và transaction |
-| Coi RowSetListener là CDC của DB | Không nhận update từ transaction bên ngoài | Dùng cơ chế đồng bộ/thông báo DB khác |
-| Serialize toàn bộ WebRowSet vào log hoặc API công khai | Rò rỉ hàng dữ liệu và metadata | Phân loại dữ liệu; chỉ xuất thông tin được phép |
-| Chia sẻ một CachedRowSet giữa nhiều request | Con trỏ/dữ liệu có thể bị thay đổi đồng thời | Tạo snapshot riêng hoặc quản lý truy cập chặt chẽ |
+| Assuming every `RowSet` is offline | `JdbcRowSet` remains bound to a connection | Choose `CachedRowSet` for disconnected snapshots |
+| Returning `ResultSet` from a method and closing `Connection` | ResultSet is no longer safe to use | Copy to CachedRowSet/DTO before closing |
+| Returning a `CachedRowSet` managed by `try-with-resources` in that method | Snapshot is closed before caller receives it | Transfer close responsibility to caller; close on error branch |
+| Using `new com.sun.rowset...` | Depends on internal/implementation class | Use `RowSetProvider.newFactory()` |
+| Using `populate` for millions of records | Consumes heap, triggers GC, increases latency | Filter/paginate or process streaming ResultSet |
+| Treating `updateRow()` as a committed SQL `UPDATE` | DB has not received offline changes | Synchronize explicitly or run PreparedStatement UPDATE |
+| Calling `acceptChanges()` and ignoring conflicts | Can lose updates or leave unclear state | Handle `SyncProviderException` and transactions |
+| Treating RowSetListener as DB CDC | Does not receive updates from external transactions | Use another DB sync/notification mechanism |
+| Serializing an entire WebRowSet into logs or public APIs | Leaks row data and metadata | Classify data; export only authorized info |
+| Sharing one CachedRowSet across multiple requests | Cursor/data can be mutated concurrently | Create separate snapshots or strictly synchronize access |
 
-## 11. Thực hành: tạo snapshot ngoại tuyến bằng factory
+## 11. Practice: Creating an Offline Snapshot via Factory
 
-Để luyện tập các API trong bài:
+To practice the APIs covered in this lesson:
 
-1. **Chuẩn bị bảng:** tạo `book(id, title, published_year)` và thêm một số dòng kiểm thử.
-2. **Tạo factory:** gọi `RowSetProvider.newFactory()` rồi `createCachedRowSet()`. Không dùng trực tiếp implementation nội bộ.
-3. **Truy vấn tham số:** tạo `PreparedStatement` cho `WHERE published_year >= ?` và bind giá trị bằng `setInt(...)`.
-4. **Nạp snapshot:** gọi `snapshot.populate(rs)` khi `ResultSet` còn mở, sau đó đóng `ResultSet`/`PreparedStatement`/`Connection`.
-5. **Duyệt offline:** `beforeFirst()`, `next()`, `getLong("id")`, `getString("title")`. Xác nhận không cần mượn thêm connection để duyệt.
-6. **Đối chiếu kiểu kết nối:** tạo `JdbcRowSet`, cấu hình và chạy một truy vấn tương đương trên DB thử nghiệm; quan sát sự khác biệt về vòng đời.
-7. **Thử dữ liệu cũ:** nạp snapshot, rồi dùng kết nối khác sửa `title`. Kiểm tra snapshot cũ không tự thay đổi; nạp lại nếu muốn thấy dữ liệu mới.
-8. **Thử sửa offline:** dùng `updateString(...)` + `updateRow()` trên CachedRowSet. Kiểm tra DB chưa đổi, sau đó thiết kế một câu `UPDATE` với `version` hoặc cơ chế đồng bộ phù hợp.
-9. **Đo bộ nhớ:** tăng số lượng hàng và kích thước cột để thấy giới hạn của snapshot in-memory; so sánh với việc chuyển sang DTO hoặc đọc trực tiếp qua ResultSet.
+1. **Prepare the table:** create `book(id, title, published_year)` and insert a few test rows.
+2. **Create factory:** call `RowSetProvider.newFactory()` then `createCachedRowSet()`. Do not use internal implementations directly.
+3. **Parameterized query:** create a `PreparedStatement` for `WHERE published_year >= ?` and bind the value with `setInt(...)`.
+4. **Populate snapshot:** call `snapshot.populate(rs)` while `ResultSet` is open, then close `ResultSet`/`PreparedStatement`/`Connection`.
+5. **Traverse offline:** `beforeFirst()`, `next()`, `getLong("id")`, `getString("title")`. Verify no additional connection needs to be borrowed to iterate.
+6. **Compare with connected type:** create a `JdbcRowSet`, configure and run an equivalent query against a test DB; observe lifecycle differences.
+7. **Test stale data:** populate the snapshot, then use another connection to update `title`. Verify the old snapshot does not change automatically; reload if you want new data.
+8. **Test offline editing:** use `updateString(...)` + `updateRow()` on CachedRowSet. Verify the DB has not changed, then design an `UPDATE` statement with `version` or an appropriate sync mechanism.
+9. **Measure memory:** increase row count and column size to observe limits of an in-memory snapshot; compare against mapping to DTOs or reading directly via ResultSet.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-- Vì sao `CachedRowSet` có thể dùng sau khi đóng `Connection` mà `ResultSet` thường không?
-- `RowSetProvider` và `RowSetFactory` có vai trò khác nhau như thế nào?
-- `JdbcRowSet` có phải “offline RowSet” chỉ vì nó nằm trong cùng gói API không?
-- Vì sao trả một `CachedRowSet` đã bị đóng ở cuối `try-with-resources` là lỗi vòng đời?
-- `updateRow()` trên CachedRowSet đã lưu thay đổi xuống DB chưa?
-- Khi nào nên dùng `CachedRowSet`, khi nào `List<DTO>` hoặc `ResultSet` streaming phù hợp hơn?
-- Làm sao xử lý trường hợp dữ liệu ở DB đã đổi trước khi người dùng đồng bộ bản sửa offline?
+- Why can `CachedRowSet` be used after closing `Connection`, while `ResultSet` normally cannot?
+- How do the roles of `RowSetProvider` and `RowSetFactory` differ?
+- Is `JdbcRowSet` an "offline RowSet" just because it resides in the same API package?
+- Why is returning a `CachedRowSet` that was closed at the end of `try-with-resources` a lifecycle bug?
+- Does `updateRow()` on CachedRowSet already save changes to the DB?
+- When should `CachedRowSet` be used, and when is `List<DTO>` or streaming `ResultSet` more appropriate?
+- How should you handle the case where DB data changed before a user synchronizes offline edits?
 
-**Ghi nhớ:** `RowSet` là họ giao diện JDBC mở rộng khả năng `ResultSet`; **`CachedRowSet`** mới là lựa chọn tiêu biểu cho dữ liệu **ngoại tuyến**, còn `JdbcRowSet` vẫn cần kết nối. **`RowSetProvider`** tìm `RowSetFactory` để ứng dụng tạo các biến thể RowSet mà không phụ thuộc vào class nội bộ. Hãy nạp snapshot trong khi JDBC resources còn mở, giao quyền đóng RowSet rõ ràng, giới hạn dữ liệu trong bộ nhớ và thiết kế cơ chế phát hiện xung đột nếu muốn ghi các thay đổi offline về DB.
+**Remember:** `RowSet` is a JDBC interface family extending `ResultSet`; **`CachedRowSet`** is the typical choice for **offline** data, whereas `JdbcRowSet` still requires a connection. **`RowSetProvider`** locates `RowSetFactory` so applications can create RowSet variants without depending on internal classes. Populate the snapshot while JDBC resources remain open, assign RowSet closing ownership clearly, limit in-memory data, and design conflict detection if offline edits are to be written back to the DB.

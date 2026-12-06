@@ -1,34 +1,34 @@
-# Phân biệt lệnh `docker compose` với `docker-compose` trong tài liệu cũ
+# Distinguishing `docker compose` from `docker-compose` in Legacy Documentation
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Khi đọc bài hướng dẫn Docker Compose viết từ nhiều năm trước, bạn thường thấy `docker-compose up -d`, trong khi tài liệu Docker hiện nay dùng `docker compose up -d`. Cả hai đều nhằm vận hành ứng dụng nhiều container theo một tệp Compose, nhưng **cách gọi lệnh phản ánh cách cài đặt và thế hệ công cụ khác nhau**. Sự khác biệt này ảnh hưởng đến việc cài đặt, script CI/CD, cách đặt tên container và một số tùy chọn tương thích.
+When reading Docker Compose guides written years ago, you often see `docker-compose up -d`, whereas current Docker documentation uses `docker compose up -d`. Both aim to run a multi-container application from a Compose file, yet **the way the command is invoked reflects different installation methods and tool generations**. This difference affects installation, CI/CD scripts, container naming, and certain compatibility flags.
 
-Sau bài này, bạn có thể nhận diện lệnh trong tài liệu cũ, kiểm tra Compose được cài trên máy, chuyển các lệnh thông dụng sang cú pháp hiện đại và xử lý những tình huống phát sinh khi chuyển đổi.
+After this lesson, you will be able to recognize commands in legacy documentation, check which Compose is installed on a machine, translate common commands to modern syntax, and handle issues that arise during migration.
 
-## 1. Hai cách gọi thực chất khác nhau thế nào?
+## 1. How Do the Two Invocations Actually Differ?
 
-| Tiêu chí | `docker compose` (có dấu cách) | `docker-compose` (có dấu gạch nối) |
+| Criterion | `docker compose` (with a space) | `docker-compose` (with a hyphen) |
 | --- | --- | --- |
-| Cách chạy | Lệnh con của `docker` CLI, thường thông qua Compose CLI plugin | Tên một chương trình thực thi riêng hoặc lệnh tương thích/alias |
-| Gắn với lịch sử | Cú pháp tiêu chuẩn từ Compose V2 (Go); Compose V5 vẫn dùng cú pháp này | Cú pháp gốc của Compose V1 (Python), phổ biến trong tài liệu cũ |
-| Cài đặt phổ biến | Có sẵn cùng Docker Desktop; trên Linux có thể cài `docker-compose-plugin` | Bản V1 cũ, bản standalone mới hoặc alias tùy môi trường |
-| Cách kiểm tra | `docker compose version` | `docker-compose version` hoặc `docker-compose --version` |
-| Nên dùng cho tài liệu, script mới | **Có** | Chỉ dùng khi môi trường dự án yêu cầu tương thích |
+| How it runs | Subcommand of the `docker` CLI, typically via the Compose CLI plugin | Separate executable program or compatibility command/alias |
+| Historical link | Standard syntax since Compose V2 (Go); Compose V5 continues using this syntax | Original syntax of Compose V1 (Python), common in older docs |
+| Common installation | Bundled with Docker Desktop; on Linux via `docker-compose-plugin` | Legacy V1, newer standalone binary, or an alias depending on environment |
+| How to check | `docker compose version` | `docker-compose version` or `docker-compose --version` |
+| Recommended for new docs and scripts | **Yes** | Use only when a project environment requires compatibility |
 
-**Điểm cần nhớ:** sự xuất hiện của chuỗi `docker-compose` **không đủ để kết luận đang chạy V1**. Docker vẫn cung cấp cách cài standalone để tương thích, và một số môi trường có alias chuyển lệnh gạch nối sang Compose hiện đại. Hãy kiểm tra **phiên bản thực sự đang chạy** trước khi chẩn đoán sự cố.
+**Key takeaway:** seeing the string `docker-compose` is **not enough to conclude V1 is running**. Docker still provides a standalone installation for compatibility, and some environments configure an alias redirecting the hyphenated command to modern Compose. Always check the **actual running version** before diagnosing issues.
 
-Lịch sử ngắn:
+Brief history:
 
-- **Compose V1:** viết bằng Python, gọi `docker-compose`. Docker đã ngừng duy trì V1.
-- **Compose V2:** viết bằng Go, tích hợp với Docker CLI qua `docker compose`; sử dụng Compose Specification.
-- **Compose V5:** xuất hiện năm 2025, tiếp tục dùng `docker compose`, có hành vi CLI tương đương V2; bổ sung SDK Go chính thức. Vì vậy tài liệu nói “dùng cú pháp V2” vẫn đúng về mặt lệnh dù máy trả về phiên bản V5.
+- **Compose V1:** written in Python, invoked as `docker-compose`. Docker has ended maintenance for V1.
+- **Compose V2:** written in Go, integrated into the Docker CLI as `docker compose`; uses the Compose Specification.
+- **Compose V5:** released in 2025, continues using `docker compose` with CLI behavior equivalent to V2, adding an official Go SDK. Therefore, docs stating “use V2 syntax” remain accurate at the command level even if the machine reports V5.
 
-Không nhầm **phiên bản công cụ Compose** (V1, V2, V5) với **giá trị `version: "3.8"` trong YAML**: giá trị `version` là dấu vết của các định dạng Compose file cũ, không phải phiên bản CLI đang chạy.
+Do not confuse **the Compose tool version** (V1, V2, V5) with **the `version: "3.8"` value in YAML**: the `version` key is a relic of older Compose file formats, not the running CLI version.
 
-## 2. Kiểm tra môi trường trước khi làm theo hướng dẫn
+## 2. Checking the Environment Before Following a Guide
 
-Thực hiện trong terminal đã cài Docker CLI:
+Run in a terminal with Docker CLI installed:
 
 ~~~bash
 docker --version
@@ -36,18 +36,18 @@ docker compose version
 docker-compose version
 ~~~
 
-Diễn giải kết quả:
+Interpreting the results:
 
-| Quan sát | Kết luận phù hợp | Hành động |
+| Observation | Appropriate conclusion | Action |
 | --- | --- | --- |
-| `docker compose version` in `Docker Compose version v2.x` hoặc `v5.x` | Đã có Compose hiện đại | Dùng `docker compose ...` |
-| `docker-compose version` báo `1.29.2` hoặc `docker-compose version 1.x` | Đang có Compose V1 cũ | Lập kế hoạch chuyển sang Compose hiện đại |
-| Cả hai lệnh đều chạy, bản `docker-compose` cũng in phiên bản mới | Có thể có standalone hoặc alias tương thích | Ưu tiên chuẩn hóa script sang `docker compose` |
-| `docker compose` báo “is not a docker command” | Docker CLI hiện tại chưa tìm thấy Compose plugin | Cài hoặc sửa vị trí Compose plugin |
-| `docker-compose` báo “command not found”/“not recognized” nhưng `docker compose` chạy | Không có chương trình riêng tên `docker-compose` | Thay cách gọi trong tài liệu/script cũ |
-| `docker compose` chạy nhưng `up` báo không kết nối được Docker daemon | CLI/Compose đã có; Docker Engine chưa chạy hoặc context không truy cập được | Kiểm tra Docker Engine và Docker context |
+| `docker compose version` prints `Docker Compose version v2.x` or `v5.x` | Modern Compose is available | Use `docker compose ...` |
+| `docker-compose version` reports `1.29.2` or `docker-compose version 1.x` | Legacy Compose V1 is present | Plan migration to modern Compose |
+| Both run, and `docker-compose` also prints a newer version | Standalone binary or compatibility alias may exist | Prefer standardizing scripts to `docker compose` |
+| `docker compose` reports “is not a docker command” | Current Docker CLI cannot find the Compose plugin | Install or fix the Compose plugin location |
+| `docker-compose` reports “command not found”/“not recognized” while `docker compose` works | No separate `docker-compose` executable exists | Update the invocation in legacy docs/scripts |
+| `docker compose` works, but `up` reports no connection to Docker daemon | CLI/Compose is installed; Docker Engine is stopped or context is unreachable | Check Docker Engine and Docker context |
 
-Ví dụ kết quả minh họa (phiên bản cụ thể tùy máy):
+Illustrative example output (exact versions depend on machine):
 
 ~~~text
 $ docker compose version
@@ -57,12 +57,12 @@ $ docker-compose version
 docker-compose version 1.29.2, build ...
 ~~~
 
-Đây là **hai chương trình có thể đồng thời tồn tại**. `docker --version` chỉ hiển thị phiên bản Docker CLI, không chứng minh Compose đã được cài.
+These are **two programs that can coexist**. `docker --version` only shows the Docker CLI version and does not prove Compose is installed.
 
-### Cài Compose theo môi trường
+### Installing Compose by environment
 
-- **Windows/macOS với Docker Desktop:** Docker Desktop thường đã tích hợp Compose; thử `docker compose version` trước.
-- **Linux đã có Docker Engine và Docker CLI:** cài Compose plugin từ kho Docker chính thức. Trên Ubuntu/Debian đã cấu hình kho Docker, thông thường dùng:
+- **Windows/macOS with Docker Desktop:** Docker Desktop usually includes Compose already; try `docker compose version` first.
+- **Linux with Docker Engine and Docker CLI:** install the Compose plugin from the official Docker repository. On Ubuntu/Debian with the Docker repository configured, typically run:
 
 ~~~bash
 sudo apt-get update
@@ -70,55 +70,55 @@ sudo apt-get install docker-compose-plugin
 docker compose version
 ~~~
 
-Lệnh cài gói phụ thuộc bản phân phối và kho gói đã cấu hình. Đối với Fedora/RHEL và các hệ dùng RPM, tham khảo hướng dẫn plugin tương ứng. Bản standalone dùng dấu gạch nối vẫn tồn tại cho nhu cầu tương thích, nhưng không phải lựa chọn mặc định được Docker khuyến nghị.
+Package installation commands depend on the distribution and configured repositories. For Fedora/RHEL and RPM-based systems, refer to the corresponding plugin guide. The hyphenated standalone build still exists for compatibility needs, but it is not Docker's recommended default.
 
-> **Lưu ý:** `docker plugin install` là cơ chế cài *Docker Engine plugin*, **không phải** lệnh cài Compose CLI plugin. Tránh dùng nhầm khi thấy chữ “plugin”.
+> **Note:** `docker plugin install` is the mechanism for installing *Docker Engine plugins*, **not** the command to install the Compose CLI plugin. Avoid confusing the two when seeing the word “plugin”.
 
-## 3. Dịch các lệnh thường gặp trong tài liệu cũ
+## 3. Translating Common Commands in Legacy Documentation
 
-Giả sử thư mục dự án chứa `docker-compose.yml` hoặc `compose.yaml`:
+Assume the project directory contains `docker-compose.yml` or `compose.yaml`:
 
-| Trong tài liệu cũ | Cú pháp hiện đại | Công dụng |
+| In legacy documentation | Modern syntax | Purpose |
 | --- | --- | --- |
-| `docker-compose up -d` | `docker compose up -d` | Tạo/khởi động các service dưới nền |
-| `docker-compose up --build` | `docker compose up --build` | Build image khi cần và khởi động |
-| `docker-compose down` | `docker compose down` | Dừng và gỡ container/network của project |
-| `docker-compose ps` | `docker compose ps` | Xem container của project |
-| `docker-compose logs -f web` | `docker compose logs -f web` | Theo dõi log của service `web` |
-| `docker-compose exec web sh` | `docker compose exec web sh` | Mở shell trong container service đang chạy |
-| `docker-compose run --rm web sh` | `docker compose run --rm web sh` | Tạo container chạy tác vụ một lần |
-| `docker-compose build` | `docker compose build` | Build image cho các service |
-| `docker-compose pull` | `docker compose pull` | Tải image |
-| `docker-compose config` | `docker compose config` | Ghép, nội suy và kiểm tra cấu hình |
-| `docker-compose -f docker-compose.yml up` | `docker compose -f docker-compose.yml up` | Chỉ định rõ tệp Compose |
-| `docker-compose -p demo up -d` | `docker compose -p demo up -d` | Đặt tên project ổn định |
+| `docker-compose up -d` | `docker compose up -d` | Create/start services in the background |
+| `docker-compose up --build` | `docker compose up --build` | Build images as needed and start |
+| `docker-compose down` | `docker compose down` | Stop and remove project containers/networks |
+| `docker-compose ps` | `docker compose ps` | List project containers |
+| `docker-compose logs -f web` | `docker compose logs -f web` | Follow logs of the `web` service |
+| `docker-compose exec web sh` | `docker compose exec web sh` | Open a shell in a running service container |
+| `docker-compose run --rm web sh` | `docker compose run --rm web sh` | Create a container for a one-off task |
+| `docker-compose build` | `docker compose build` | Build images for services |
+| `docker-compose pull` | `docker compose pull` | Pull images |
+| `docker-compose config` | `docker compose config` | Merge, interpolate, and validate config |
+| `docker-compose -f docker-compose.yml up` | `docker compose -f docker-compose.yml up` | Explicitly specify the Compose file |
+| `docker-compose -p demo up -d` | `docker compose -p demo up -d` | Set a stable project name |
 
-Đối với phần lớn lệnh thông dụng, thay `docker-compose` thành `docker compose` là điểm bắt đầu hợp lý. Tuy nhiên, **không nên tự động thay chuỗi trên toàn bộ kho mã mà không kiểm tra**: một số tùy chọn V1 đã đổi hoặc không còn được hỗ trợ.
+For most common commands, replacing `docker-compose` with `docker compose` is a solid starting point. However, **do not blindly run a global search-and-replace across an entire repository without testing**: some V1 flags have changed or are no longer supported.
 
-Ví dụ, lệnh V1:
+For example, the V1 command:
 
 ~~~bash
 docker-compose scale web=3
 ~~~
 
-thường được viết theo cú pháp hiện đại:
+is normally written in modern syntax as:
 
 ~~~bash
 docker compose up -d --scale web=3
 ~~~
 
-Lưu ý việc scale có thể xung đột với cổng host cố định hoặc `container_name` trong YAML; đó là vấn đề cấu hình service, không phải chỉ do thay dấu gạch nối.
+Note that scaling can conflict with fixed host ports or `container_name` in YAML; that is a service configuration issue, not merely caused by removing the hyphen.
 
-## 4. Đọc tệp YAML cũ với Compose mới
+## 4. Reading Legacy YAML Files with Modern Compose
 
-Hai điều độc lập thường xuất hiện cùng nhau trong một hướng dẫn đời cũ:
+Two independent things often appear together in an older tutorial:
 
-1. **Tên chương trình:** `docker-compose` (gạch nối).
-2. **Tên/tập tin cấu hình:** `docker-compose.yml`, đôi khi mở đầu bằng `version: "3"` hoặc `version: "3.8"`.
+1. **Program name:** `docker-compose` (hyphenated).
+2. **Configuration filename/content:** `docker-compose.yml`, sometimes starting with `version: "3"` or `version: "3.8"`.
 
-Compose hiện đại ưu tiên tệp `compose.yaml` (hoặc `compose.yml`), nhưng **vẫn nhận `docker-compose.yml` và `docker-compose.yaml`** để tương thích. Bạn không cần đổi tên tệp chỉ để dùng `docker compose`.
+Modern Compose prefers `compose.yaml` (or `compose.yml`), yet **still accepts `docker-compose.yml` and `docker-compose.yaml`** for compatibility. You do not need to rename the file just to use `docker compose`.
 
-Ví dụ từ tài liệu cũ:
+Example from legacy documentation:
 
 ~~~yaml
 version: "3.8"
@@ -129,7 +129,7 @@ services:
       - "8080:80"
 ~~~
 
-Với Compose hiện đại, phần lớn cấu hình trên có thể viết như sau:
+With modern Compose, most of the configuration above can be written as:
 
 ~~~yaml
 services:
@@ -139,24 +139,24 @@ services:
       - "8080:80"
 ~~~
 
-Compose hiện đại dựa trên **Compose Specification**; khóa `version` cấp cao nhất mang tính lịch sử, không quyết định bộ tính năng mà CLI chọn và có thể phát cảnh báo “obsolete”. Có thể bỏ khóa đó khi chuẩn hóa YAML, nhưng cần kiểm tra cấu hình thực tế và các thuộc tính không còn tương thích. Những file định dạng *Compose file v1* rất cũ (không có khóa `services:`) cần được chuyển cấu trúc, không thể chỉ đổi tên lệnh.
+Modern Compose is based on the **Compose Specification**; the top-level `version` key is historical, does not determine which feature set the CLI enables, and may emit an “obsolete” warning. You can remove that key when standardizing YAML, while still verifying the actual config and any incompatible properties. Very old *Compose file v1* formats (without a `services:` key) must be restructured rather than merely renaming the command.
 
-Kiểm tra một file cũ mà không cần đổi tên:
+Validate a legacy file without renaming it:
 
 ~~~bash
 docker compose -f docker-compose.yml config
 docker compose -f docker-compose.yml config --quiet
 ~~~
 
-Lệnh thứ nhất in cấu hình sau khi merge/nội suy; lệnh thứ hai chỉ kiểm tra tính hợp lệ và trả mã thoát. Với nhiều file, giữ đúng thứ tự `-f` vì file sau có thể ghi đè giá trị file trước:
+The first prints the merged/interpolated configuration; the second only checks validity and returns an exit code. With multiple files, preserve the `-f` order because later files can override values from earlier ones:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.override.yaml config
 ~~~
 
-## 5. Ví dụ thực hành: cùng một stack, hai cách gọi
+## 5. Hands-On Example: Same Stack, Two Invocations
 
-Tạo tệp `compose.yaml` sau trong một thư mục thử nghiệm. Stack có Nginx, Redis, một volume lưu dữ liệu Redis và healthcheck cho Redis:
+Create the following `compose.yaml` file in a test directory. The stack includes Nginx, Redis, a volume for Redis data, and a healthcheck for Redis:
 
 ~~~yaml
 name: compose-command-demo
@@ -182,48 +182,48 @@ volumes:
   redis_data:
 ~~~
 
-Compose tự tạo network mặc định cho project; các service trên mạng đó có thể phân giải nhau bằng tên service như `web`, `cache`. Ví dụ này dùng hai service độc lập để quan sát cách Compose vận hành; Nginx chưa được cấu hình để kết nối Redis.
+Compose automatically creates a default network for the project; services on that network can resolve each other by service name such as `web` and `cache`. This example uses two independent services to observe Compose behavior; Nginx is not configured to connect to Redis here.
 
-Các lệnh dùng với Compose hiện đại:
+Commands used with modern Compose:
 
 ~~~bash
-# Xem cấu hình trước khi tạo tài nguyên
+# Preview the configuration before creating resources
 docker compose config
 
-# Khởi động stack
+# Start the stack
 docker compose up -d
 
-# Xem trạng thái và healthcheck
+# View status and healthcheck
 docker compose ps
 
-# Kiểm tra Redis từ trong container cache
+# Check Redis from inside the cache container
 docker compose exec cache redis-cli ping
 
-# Xem log một service
+# View logs for a service
 docker compose logs --tail=30 cache
 
-# Dừng và gỡ container, network của project
+# Stop and remove project containers and network
 docker compose down
 ~~~
 
-Nếu Redis hoạt động, `redis-cli ping` trả `PONG`; truy cập `http://localhost:8080` sau khi stack lên sẽ thấy trang mặc định của Nginx (nếu cổng 8080 đang trống). Volume tên `redis_data` **không bị xóa** bởi `docker compose down` thông thường.
+If Redis is working, `redis-cli ping` returns `PONG`; visiting `http://localhost:8080` after the stack starts displays the default Nginx page (assuming port 8080 is free). The volume named `redis_data` is **not removed** by a normal `docker compose down`.
 
-Một tài liệu cũ có thể ghi cùng chuỗi công việc bằng `docker-compose config`, `docker-compose up -d`, `docker-compose ps` và `docker-compose down`. Ý nghĩa vận hành cơ bản tương đồng; sự tương thích cụ thể phụ thuộc phiên bản executable thực tế.
+A legacy guide might describe the same workflow using `docker-compose config`, `docker-compose up -d`, `docker-compose ps`, and `docker-compose down`. The core operational semantics are similar; exact compatibility depends on the actual executable version.
 
-**Cẩn trọng với dữ liệu:** `docker compose down --volumes` (hoặc `down -v`) xóa cả named volumes do project quản lý; không dùng tùy chọn đó chỉ để “dọn” một môi trường có dữ liệu cần giữ.
+**Be careful with data:** `docker compose down --volumes` (or `down -v`) also deletes named volumes managed by the project; never use that flag merely to “clean up” an environment containing data you need to keep.
 
-## 6. Những khác biệt cần kiểm tra khi nâng cấp từ Compose V1
+## 6. Differences to Check When Upgrading from Compose V1
 
-### 6.1. Tên container tự sinh: dấu gạch dưới thành dấu gạch ngang
+### 6.1. Auto-generated container names: underscores become hyphens
 
-Giả sử project là `shop` và service là `web`:
+Suppose the project is `shop` and the service is `web`:
 
 ~~~text
 Compose V1:       shop_web_1
 Compose V2/V5:    shop-web-1
 ~~~
 
-Nếu một script CI đang gọi thẳng `docker logs shop_web_1`, việc chuyển sang Compose mới có thể làm script không tìm thấy container. Ưu tiên dùng API theo **service và project**:
+If a CI script directly runs `docker logs shop_web_1`, switching to modern Compose may cause the script to fail to find the container. Prefer targeting via **service and project** APIs:
 
 ~~~bash
 docker compose -p shop logs web
@@ -231,60 +231,60 @@ docker compose -p shop exec web sh
 docker compose -p shop ps
 ~~~
 
-Trong trường hợp cần duy trì tên cũ tạm thời, Compose hiện đại có `--compatibility`:
+When you temporarily need to preserve the old naming format, modern Compose provides `--compatibility`:
 
 ~~~bash
 docker compose --compatibility -p shop up -d
 ~~~
 
-Tùy chọn này giúp giữ cách phân tách tên container bằng dấu gạch dưới, **không bảo đảm mọi khác biệt giữa V1 và phiên bản mới đều biến mất**. Đặt kế hoạch sửa script về tên service thay vì phụ thuộc tên container cụ thể.
+This option helps retain underscore-separated container names, **but does not guarantee that every difference between V1 and newer versions disappears**. Plan to update scripts to use service names rather than relying on concrete container names.
 
-### 6.2. Lần khởi động đầu tiên sau chuyển đổi có thể tạo lại container
+### 6.2. The first startup after switching may recreate containers
 
-Khi thay công cụ chạy một project cũ đang hoạt động, Compose mới có thể tạo lại container để cập nhật tên và trạng thái nội bộ, kể cả khi dùng `--compatibility`. Vì vậy:
+When changing the tool managing an existing running project, modern Compose may recreate containers to update their names and internal state, even when `--compatibility` is used. Therefore:
 
-- Kiểm tra kế hoạch chuyển đổi trên môi trường thử nghiệm trước khi áp dụng cho stack có dữ liệu/người dùng.
-- Xác nhận `name:`, `-p` hoặc `COMPOSE_PROJECT_NAME` để thao tác đúng project.
-- Xác nhận các volume gắn đúng nơi và chuẩn bị backup dữ liệu cần thiết.
-- Kiểm tra `docker compose config`, các biến môi trường, cổng host và healthcheck.
-- Tránh chạy xen kẽ V1/V2/V5 để quản lý cùng một project trong quá trình di chuyển.
+- Test the migration plan in a staging/test environment before applying it to stacks with live data/users.
+- Verify `name:`, `-p`, or `COMPOSE_PROJECT_NAME` so you target the right project.
+- Verify volumes are attached to the right places and prepare backups of critical data.
+- Check `docker compose config`, environment variables, host ports, and healthchecks.
+- Avoid interleaving V1 and V2/V5 to manage the same project during migration.
 
-### 6.3. Tùy chọn, biến môi trường và nội suy
+### 6.3. Flags, environment variables, and interpolation
 
-Một số lệnh/flag cũ như `docker-compose scale` và `docker-compose rm --all` không còn được chuyển nguyên xi sang CLI mới. Một số biến môi trường V1 (ví dụ `COMPOSE_HTTP_TIMEOUT`) cũng không còn tác dụng với Compose hiện đại. Ngoài ra, cách nội suy chuỗi có `$`, dấu nháy và biến trong `.env` có thể thay đổi ở các trường hợp biên.
+Some legacy commands/flags such as `docker-compose scale` and `docker-compose rm --all` do not map verbatim to the new CLI. Certain V1 environment variables (for example `COMPOSE_HTTP_TIMEOUT`) also no longer take effect in modern Compose. Additionally, string interpolation involving `$`, quotes, and `.env` variables can differ in edge cases.
 
-Khi nâng cấp, dùng `docker compose config` để kiểm tra giá trị cuối cùng trước khi `up`. Đặc biệt chú ý credential, host/port, đường dẫn bind mount và giá trị có ký tự `$`. Không đưa secrets thật vào kết quả chia sẻ công khai.
+During an upgrade, use `docker compose config` to inspect the final resolved values before running `up`. Pay special attention to credentials, host/port values, bind mount paths, and values containing `$`. Do not expose real secrets in publicly shared outputs.
 
-## 7. Khắc phục lỗi khi làm theo hướng dẫn cũ
+## 7. Troubleshooting When Following Legacy Guides
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `docker-compose: command not found` | Chưa có binary/alias `docker-compose` | Thử `docker compose version`; nếu hoạt động, đổi cú pháp script |
-| `docker: 'compose' is not a docker command` | Thiếu Compose CLI plugin hoặc Docker CLI không nhận diện plugin | Cài plugin theo tài liệu Docker và kiểm tra lại version |
-| `Cannot connect to the Docker daemon` | Docker Engine chưa chạy hoặc đang chọn context sai | Khởi động Engine/Desktop; kiểm tra `docker context ls`, `docker info` |
-| Cấu hình báo `version` đã obsolete | YAML chứa khóa phiên bản file lịch sử | Bỏ khóa `version` khi chuẩn hóa, sau đó chạy `docker compose config` |
-| Script tìm `shop_web_1` nhưng Compose tạo `shop-web-1` | Quy tắc đặt tên container đổi từ V1 sang mới | Dùng lệnh theo service hoặc sửa script; `--compatibility` chỉ là giải pháp tạm |
-| `no configuration file provided` | Chạy sai thư mục hoặc file không có tên Compose nhận diện | Dùng `-f path/to/docker-compose.yml` hoặc vào đúng thư mục |
-| Port 8080 bị chiếm khi chạy ví dụ | Process/container khác dùng host port | Đổi vế trái của mapping `8080:80` thành cổng trống, rồi chạy lại |
-| `docker compose config` báo thiếu biến | Shell hoặc `.env` chưa cấp biến cần nội suy | Tạo/cung cấp các biến môi trường đúng theo cấu hình, kiểm tra lại |
+| `docker-compose: command not found` | No `docker-compose` binary/alias present | Try `docker compose version`; if it works, update the script syntax |
+| `docker: 'compose' is not a docker command` | Missing Compose CLI plugin or Docker CLI does not recognize it | Install the plugin per Docker docs and re-check the version |
+| `Cannot connect to the Docker daemon` | Docker Engine is not running or wrong context selected | Start Engine/Desktop; check `docker context ls` and `docker info` |
+| Config warns that `version` is obsolete | YAML contains the historical file format version key | Remove the `version` key when standardizing, then run `docker compose config` |
+| Script looks for `shop_web_1` but Compose creates `shop-web-1` | Container naming convention changed from V1 to modern Compose | Use service-based commands or update the script; `--compatibility` is only temporary |
+| `no configuration file provided` | Running in the wrong directory or file name is not recognized by Compose | Use `-f path/to/docker-compose.yml` or change to the right directory |
+| Port 8080 is occupied when running the example | Another process/container is using the host port | Change the left side of the `8080:80` mapping to a free port and retry |
+| `docker compose config` reports missing variables | Shell or `.env` does not provide required interpolation variables | Create/provide the environment variables expected by the config and re-check |
 
-## 8. Quy trình chuyển một bài hướng dẫn cũ sang máy hiện đại
+## 8. Process for Migrating a Legacy Tutorial to a Modern Machine
 
-1. **Xác nhận khả năng chạy:** `docker compose version` phải thành công; kiểm tra Docker Engine bằng `docker info` nếu định khởi chạy container.
-2. **Giữ nguyên nội dung ứng dụng lúc đầu:** nếu file đang tên `docker-compose.yml`, có thể dùng trực tiếp `docker compose -f docker-compose.yml ...`.
-3. **Đổi các lệnh Compose thông dụng:** `docker-compose up/down/ps/logs/exec/config` thành `docker compose ...`; rà soát riêng các flag cũ.
-4. **Xác thực file và biến:** chạy `docker compose -f docker-compose.yml config`, soát các giá trị đã nội suy và cảnh báo.
-5. **Kiểm tra tác động runtime:** project name, tên container, tên volume, port mapping, dữ liệu, service dependencies/healthchecks.
-6. **Thử với môi trường phát triển/kiểm thử:** dùng `up -d`, `ps`, `logs`; cập nhật script CI và tài liệu mới theo cùng một cách gọi.
-7. **Chỉ sau khi xác nhận ổn định mới áp dụng cho môi trường dùng chung**, nhất là nơi có volume lưu trạng thái.
+1. **Confirm executability:** `docker compose version` must succeed; check Docker Engine with `docker info` if you plan to launch containers.
+2. **Keep application content unchanged initially:** if the file is named `docker-compose.yml`, you can run `docker compose -f docker-compose.yml ...` directly.
+3. **Update common Compose commands:** convert `docker-compose up/down/ps/logs/exec/config` to `docker compose ...`; review legacy flags individually.
+4. **Validate file and variables:** run `docker compose -f docker-compose.yml config`, reviewing interpolated values and warnings.
+5. **Check runtime impact:** project name, container names, volume names, port mappings, data, and service dependencies/healthchecks.
+6. **Test in development/testing:** use `up -d`, `ps`, `logs`; update CI scripts and new documentation to use the same invocation.
+7. **Apply to shared environments only after stability is confirmed**, especially where stateful volumes exist.
 
-**Quy tắc thực hành:** trong tài liệu và automation mới, viết `docker compose`; khi gặp `docker-compose` trong hướng dẫn cũ, xem đó là tín hiệu cần kiểm tra phiên bản, sau đó chuyển cú pháp và xác minh các khác biệt thay vì coi mọi lệnh là tương đương tuyệt đối.
+**Practical rule:** in new documentation and automation, write `docker compose`; when encountering `docker-compose` in legacy guides, treat it as a signal to check the version, then convert the syntax and verify differences rather than assuming every command is strictly identical.
 
-## Tài liệu tham khảo
+## References
 
-- Docker Docs — [FAQ: sự khác nhau giữa `docker compose` và `docker-compose`](https://docs.docker.com/compose/support-and-feedback/faq/).
-- Docker Docs — [Lịch sử Compose: V1, V2, V5 và phiên bản định dạng file](https://docs.docker.com/compose/intro/history/).
-- Docker Docs — [Các phương thức cài Compose](https://docs.docker.com/compose/install/) và [cài Compose plugin trên Linux](https://docs.docker.com/compose/install/linux/).
-- Docker Docs — [Standalone (legacy) và cú pháp `docker-compose`](https://docs.docker.com/compose/install/standalone/).
-- Docker Docs — [Lệnh `docker compose` và các tùy chọn](https://docs.docker.com/reference/cli/docker/compose/), [cách Compose tìm tệp cấu hình](https://docs.docker.com/compose/intro/compose-application-model/).
-- Docker Blog — [Compose V2: thay đổi tên container và hướng chuyển từ V1](https://www.docker.com/blog/announcing-compose-v2-general-availability/).
+- Docker Docs — [FAQ: difference between `docker compose` and `docker-compose`](https://docs.docker.com/compose/support-and-feedback/faq/).
+- Docker Docs — [History of Compose: V1, V2, V5, and file format versions](https://docs.docker.com/compose/intro/history/).
+- Docker Docs — [Compose installation methods](https://docs.docker.com/compose/install/) and [installing the Compose plugin on Linux](https://docs.docker.com/compose/install/linux/).
+- Docker Docs — [Standalone (legacy) and `docker-compose` syntax](https://docs.docker.com/compose/install/standalone/).
+- Docker Docs — [`docker compose` command and options](https://docs.docker.com/reference/cli/docker/compose/), [how Compose finds configuration files](https://docs.docker.com/compose/intro/compose-application-model/).
+- Docker Blog — [Compose V2: container naming changes and migration from V1](https://www.docker.com/blog/announcing-compose-v2-general-availability/).

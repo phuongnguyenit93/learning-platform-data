@@ -1,95 +1,95 @@
-# ImagePullSecret để xác thực với registry riêng
+# ImagePullSecrets for Authenticating with Private Registries
 
-## 1. Vì sao một Pod không tải được image dù manifest hợp lệ?
+## 1. Why Does a Pod Fail to Pull an Image Even with a Valid Manifest?
 
-Một đội vận hành triển khai Deployment dùng image `registry.example.invalid/team/api:1.0.0`. Kubernetes API server chấp nhận manifest, Deployment/ReplicaSet tạo Pod, nhưng Pod mãi ở trạng thái `Pending` và `kubectl get pods` hiển thị `ErrImagePull` hoặc `ImagePullBackOff`. Nguyên nhân có thể không nằm ở application code hay readiness probe: **node đang chạy Pod chưa tải được container image từ registry**.
+An operations team deploys a Deployment using image `registry.example.invalid/team/api:1.0.0`. The Kubernetes API server accepts the manifest, the Deployment/ReplicaSet creates the Pod, yet the Pod stays `Pending` and `kubectl get pods` shows `ErrImagePull` or `ImagePullBackOff`. The root cause may not lie in application code or readiness probes: **the node running the Pod cannot pull the container image from the registry**.
 
-Nếu registry yêu cầu xác thực, kubelet/container runtime cần một phương thức được cấp quyền để lấy image. **ImagePullSecret** là cách phổ biến để cung cấp thông tin xác thực registry cho quá trình image pull qua một Kubernetes Secret.
+If the registry requires authentication, kubelet and the container runtime need an authorized credential to fetch the image. An **ImagePullSecret** is the standard way to supply registry credentials for image pulls via a Kubernetes Secret.
 
-Bài thuộc chương **Secret** của module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**, tập trung triển khai, cập nhật, giám sát và khắc phục sự cố workload Kubernetes theo trạng thái mong muốn. Kiến thức gắn trực tiếp với Pod, Deployment, ReplicaSet, ServiceAccount, RBAC, scheduling và kết nối mạng từ node tới registry.
+This lesson belongs to the **Secret** chapter of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module, focusing on deploying, updating, monitoring, and troubleshooting Kubernetes workloads by desired state. The concepts connect directly to Pods, Deployments, ReplicaSets, ServiceAccounts, RBAC, scheduling, and network connectivity from nodes to registries.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả luồng kubelet → container runtime → private registry và vai trò của `imagePullSecrets`.
-2. Giải thích Secret kiểu `kubernetes.io/dockerconfigjson`, khóa `.dockerconfigjson` và cấu trúc Docker `auths`.
-3. Tạo ImagePullSecret từ thông tin đăng nhập thử nghiệm, file Docker config hoặc pipeline quản lý bí mật mà **không đưa credential thật vào repository/log**.
-4. Gắn Secret trực tiếp trên Pod template hoặc thông qua ServiceAccount trong cùng namespace; hiểu thời điểm kế thừa.
-5. Đọc Events để phân biệt lỗi secret thiếu, token hết hạn, sai image/tag, registry DNS/TLS và giới hạn kết nối.
-6. Thiết kế xoay vòng credential, quyền RBAC tối thiểu, kiểm soát cache image và kiểm chứng rollout an toàn.
-7. Thực hành tạo Secret bằng dữ liệu **giả**, kiểm tra Pod manifest bằng dry-run và, nếu có registry lab hợp lệ, chạy một Pod dùng image riêng.
+1. Describe the kubelet → container runtime → private registry flow and the role of `imagePullSecrets`.
+2. Explain `kubernetes.io/dockerconfigjson` Secrets, the `.dockerconfigjson` key, and the Docker `auths` JSON structure.
+3. Create an ImagePullSecret from test credentials, a Docker config file, or a secret-management pipeline **without putting real credentials in repositories or logs**.
+4. Attach the Secret directly on a Pod template or via a ServiceAccount in the same namespace, and understand inheritance timing.
+5. Read Events to distinguish missing Secrets, expired tokens, wrong image/tag, registry DNS/TLS issues, and connectivity limits.
+6. Design credential rotation, least-privilege RBAC, image caching controls, and safe rollout verification.
+7. Practice creating a Secret with **dummy** data, validating a Pod manifest with dry-run, and—if a valid lab registry is available—running a Pod using a private image.
 
-**Quy tắc an toàn:** Tất cả tên registry thuộc miền `example.invalid` trong bài đều **không phải endpoint có thể sử dụng**. Không sao chép credential thật vào ví dụ, lịch sử shell, Git, ticket hoặc câu trả lời khi gỡ lỗi. Các lệnh dùng secret giả chỉ minh họa cấu trúc; chúng **không thể** xác thực với registry thật.
+**Safety rule:** All registry names under `example.invalid` in this lesson are **non-usable placeholder endpoints**. Never copy real credentials into examples, shell history, Git, tickets, or debugging replies. Commands using dummy secrets only illustrate structure; they **cannot** authenticate against a real registry.
 
-## 2. Image pull diễn ra ở đâu trong Kubernetes?
+## 2. Where Does Image Pulling Happen in Kubernetes?
 
-Khi Deployment yêu cầu một Pod mới, các thành phần tham gia có trách nhiệm khác nhau:
+When a Deployment requests a new Pod, each participating component has a distinct responsibility:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người triển khai
+    participant U as Deployer
     participant API as API server
     participant S as Scheduler
-    participant K as Kubelet trên node
+    participant K as Kubelet on node
     participant R as Container runtime
     participant Reg as Private registry
-    U->>API: Apply Deployment và tham chiếu imagePullSecrets
-    API->>S: Pod chưa được gán node
-    S->>API: Chọn node
-    API-->>K: Pod spec, tham chiếu Secret
-    K->>API: Lấy dữ liệu Secret được tham chiếu
-    K->>R: Kéo image với credential hợp lệ
-    R->>Reg: Request image manifest/layers qua TLS
-    Reg-->>R: Cho phép hoặc từ chối
-    R-->>K: Image sẵn sàng hoặc pull error
-    K->>K: Tạo container nếu image pull thành công
-    K->>API: Cập nhật Pod status và Events
+    U->>API: Apply Deployment referencing imagePullSecrets
+    API->>S: Unscheduled Pod
+    S->>API: Bind Pod to node
+    API-->>K: Pod spec and Secret reference
+    K->>API: Fetch referenced Secret data
+    K->>R: Pull image with valid credentials
+    R->>Reg: Request image manifest/layers over TLS
+    Reg-->>R: Allow or deny
+    R-->>K: Image ready or pull error
+    K->>K: Create container if pull succeeds
+    K->>API: Update Pod status and Events
 ```
 
-Ở luồng này:
+In this flow:
 
-- **API server** lưu Pod và Secret nhưng không phải thành phần thực thi chương trình trong image.
-- **Scheduler** chọn node theo tài nguyên và ràng buộc placement; nó không xác thực registry thay cho kubelet.
-- **Kubelet và container runtime trên node** thực hiện image pull. Vì vậy một lỗi CA hoặc DNS của node có thể khiến pull thất bại ngay cả khi laptop của bạn `docker pull` thành công.
-- **Registry** kiểm tra credential, repository/tag/digest và quyền pull tương ứng.
-- Khi image đã có và container chạy, các probe kiểm tra sức khỏe ứng dụng mới có ý nghĩa. Readiness/liveness probe không giải quyết lỗi xác thực ở bước image pull.
+- **API server** stores the Pod and Secret, but does not execute the program inside the image.
+- **Scheduler** selects a node based on resources and placement constraints; it does not authenticate to registries on kubelet's behalf.
+- **Kubelet and the container runtime on the node** perform the image pull. Consequently, a node CA or DNS issue can cause pulls to fail even when `docker pull` succeeds on your laptop.
+- **Registry** verifies credentials, repository/tag/digest, and corresponding pull permissions.
+- Only once the image is pulled and the container runs do application health probes matter. Readiness/liveness probes cannot fix authentication failures at the image-pull step.
 
-### 2.1. Không nhầm Secret trong Pod với quyền truy cập registry
+### 2.1. Do Not Confuse In-Pod Secrets with Registry Access Permissions
 
-Có ít nhất bốn loại thông tin/khả năng khác nhau:
+There are at least four distinct mechanisms/capabilities:
 
-| Cơ chế | Dùng để làm gì? | Không tự làm gì? |
+| Mechanism | What Is It Used For? | What Does It Not Do Automatically? |
 | --- | --- | --- |
-| `spec.imagePullSecrets` | Cung cấp tham chiếu Secret cho kubelet khi kéo image | Không tự inject token registry vào environment của app |
-| `env.valueFrom.secretKeyRef` | Cung cấp một key của Secret thành biến môi trường trong container | Không giúp kubelet xác thực registry trước khi container chạy |
-| Secret volume/CSI secret provider | Trình bày dữ liệu cần dùng cho ứng dụng hoặc tác vụ được cấp phép | Không tự thay thế `imagePullSecrets` |
-| `serviceAccountName` và RBAC | Xác định Kubernetes identity/quyền API của workload và các thiết lập ServiceAccount | Không mặc định tạo quyền pull trên private registry |
+| `spec.imagePullSecrets` | Supplies Secret references to kubelet when pulling images | Does not inject registry tokens into the app's environment |
+| `env.valueFrom.secretKeyRef` | Injects a Secret key as an environment variable inside a container | Does not help kubelet authenticate to registries before the container starts |
+| Secret volume / CSI secret provider | Presents data needed by the application or authorized tasks | Does not replace `imagePullSecrets` |
+| `serviceAccountName` and RBAC | Defines the workload's Kubernetes API identity/rights and ServiceAccount settings | Does not grant private registry pull permissions by default |
 
-Cùng một Kubernetes Secret có thể bị dùng sai mục đích nếu gắn trực tiếp vào app. Với credential chỉ cần cho **image pull**, nên để nó làm ImagePullSecret, không mount credential vào container nếu ứng dụng không cần đọc.
+The same Kubernetes Secret can be misused if attached directly to the app. For credentials intended solely for **image pulling**, keep them as ImagePullSecrets and do not mount them into containers unless the application actually needs to read them.
 
-### 2.2. Namespace là một ràng buộc quan trọng
+### 2.2. Namespace Is a Critical Constraint
 
-Pod ở namespace `registry-lab` phải tham chiếu ImagePullSecret **cùng namespace**. Secret trùng tên ở namespace `default` không được tự tìm kiếm hoặc dùng thay. Đây là một nguyên nhân rất phổ biến của `FailedToRetrieveImagePullSecret`.
+A Pod in namespace `registry-lab` must reference an ImagePullSecret **in the same namespace**. A identically named Secret in `default` is not automatically searched or substituted. This is a very common cause of `FailedToRetrieveImagePullSecret`.
 
-Khi điều tra, luôn xác định đồng thời:
+When investigating, always gather together:
 
 ```text
 cluster/context
 namespace
-Pod hoặc Pod template
-tên image (registry host:port / repository / tag hoặc digest)
+Pod or Pod template
+image name (registry host:port / repository / tag or digest)
 spec.imagePullSecrets
-Secret type và tên
-ServiceAccount đang sử dụng
-node được scheduler gán
+Secret type and name
+ServiceAccount in use
+node assigned by the scheduler
 ```
 
-Cụm thông tin trên là “bản đồ truy vết” trước khi kết luận lỗi là do mật khẩu.
+This set of facts forms your "trace map" before blaming a bad password.
 
-## 3. Secret kiểu Docker registry và cấu trúc `.dockerconfigjson`
+## 3. Docker Registry Secrets and the `.dockerconfigjson` Structure
 
-Kubernetes hỗ trợ Secret kiểu **`kubernetes.io/dockerconfigjson`** để mang thông tin xác thực theo định dạng Docker config JSON. Một số cluster vẫn hỗ trợ kiểu cũ `kubernetes.io/dockercfg`, nhưng với workflow mới nên ưu tiên `dockerconfigjson` trừ khi có lý do tương thích.
+Kubernetes supports Secrets of type **`kubernetes.io/dockerconfigjson`** to carry credentials in Docker config JSON format. Some clusters still accept the legacy `kubernetes.io/dockercfg` type, but new workflows should prefer `dockerconfigjson` unless compatibility requires otherwise.
 
-Ví dụ **cấu trúc minh họa, chứa toàn bộ credential giả**:
+Illustrative example **containing exclusively dummy credentials**:
 
 ```yaml
 apiVersion: v1
@@ -111,24 +111,24 @@ stringData:
     }
 ```
 
-`auth` ở ví dụ là biểu diễn base64 của chuỗi dạng `username:password`. **Base64 không phải mã hóa bảo mật**: có thể khôi phục giá trị ban đầu; đây chỉ là một cách mã hóa dữ liệu để truyền/lưu trong JSON.
+In the example, `auth` is the base64 representation of `username:password`. **Base64 is not cryptographic encryption**: the original value is trivially recoverable; it is merely an encoding format for transmitting/storing data in JSON.
 
-**Không áp dụng manifest minh họa này vào production.** Nó minh họa khóa bắt buộc và cấu trúc JSON, không phải quy trình phát hành credential. Trong production, thông tin thật nên được quản lý qua secret manager hoặc luồng cấp phát credential được kiểm soát và audit.
+**Do not apply this illustrative manifest to production.** It illustrates the required key and JSON schema, not a credential issuance workflow. In production, real credentials must be managed via a secret manager or controlled, audited provisioning pipeline.
 
-### 3.1. Phân biệt `stringData` và `data`
+### 3.1. Distinguishing `stringData` and `data`
 
-| Trường | Cách khai báo | Kubernetes xử lý |
+| Field | How It Is Declared | How Kubernetes Processes It |
 | --- | --- | --- |
-| `stringData` | Giá trị **chuỗi plaintext** trong YAML | API server chuyển thành dữ liệu Secret tương ứng khi lưu; là trường write-only trong API |
-| `data` | Giá trị là chuỗi **base64** | API server giải mã và lưu dưới dạng bytes của Secret |
-| `.dockerconfigjson` | Key bắt buộc cho Secret kiểu `kubernetes.io/dockerconfigjson` | Nội dung phải là JSON có thể parse; API validation **không xác minh** credential pull có hợp lệ |
-| `type` | Phải là `kubernetes.io/dockerconfigjson` trong cơ chế này | Secret kiểu `Opaque` không tương đương image pull credential định dạng Docker |
+| `stringData` | **Plaintext string** value in YAML | API server converts it into Secret byte data when storing; write-only in the API |
+| `data` | **Base64** string value | API server decodes and stores it as Secret bytes |
+| `.dockerconfigjson` | Required key for `kubernetes.io/dockerconfigjson` Secrets | Content must be parseable JSON; API validation **does not verify** whether pull credentials are valid |
+| `type` | Must be `kubernetes.io/dockerconfigjson` for this mechanism | An `Opaque` Secret is not equivalent to Docker-format image pull credentials |
 
-Đừng nhầm hai tầng base64: bản thân Docker config JSON có thể chứa một trường `auth` base64; nếu đưa JSON qua `Secret.data[".dockerconfigjson"]`, toàn bộ JSON lại được encode base64 để biểu diễn theo Kubernetes API. Cả hai tầng **không** tạo ra cơ chế mã hóa bí mật.
+Do not confuse the two base64 layers: Docker config JSON itself may hold a base64 `auth` field; when the JSON is stored under `Secret.data[".dockerconfigjson"]`, the entire JSON is base64-encoded again for the Kubernetes API representation. Neither layer **provides secret encryption**.
 
-### 3.2. Auths, registry endpoint và repository
+### 3.2. `auths`, Registry Endpoints, and Repositories
 
-Registry reference thường có dạng:
+Registry references commonly take forms like:
 
 ```text
 registry.example.invalid/team/web:1.0.0
@@ -136,26 +136,26 @@ registry.example.invalid:5000/team/web:1.0.0
 registry.example.invalid/team/web@sha256:<digest>
 ```
 
-Kubelet/container runtime cần chọn thông tin xác thực phù hợp với registry đang được yêu cầu. Hãy đối chiếu **host, port và đường dẫn** theo cấu hình thực tế: `registry.example.invalid` và `registry.example.invalid:5000` không được tự coi là một endpoint. Một số cấu hình hỗ trợ quy tắc match theo path hoặc pattern registry đặc thù; không tự thêm wildcard khi chưa hiểu ngữ nghĩa và phạm vi quyền.
+Kubelet and the container runtime must match the requested registry to the right credential entry. Compare **host, port, and path** against your actual configuration: `registry.example.invalid` and `registry.example.invalid:5000` are not automatically treated as the same endpoint. Some setups support path-based or registry-specific matching rules; never add wildcards without understanding their semantics and permission scope.
 
-Đường dẫn namespace/repository trong registry **khác** với Kubernetes namespace. Một tài khoản registry chỉ được pull `team/web` không mặc nhiên pull được `other-team/db`, dù Kubernetes Secret được tạo trong cùng namespace.
+A registry repository/namespace path **differs** from a Kubernetes namespace. A registry account allowed to pull `team/web` cannot automatically pull `other-team/db`, even if the Kubernetes Secret sits in the same namespace.
 
-### 3.3. Không import mù quáng Docker config trên máy cá nhân
+### 3.3. Never Blindly Import Personal Docker Configs
 
-File `~/.docker/config.json` có thể chứa:
+`~/.docker/config.json` may contain:
 
-- `auths`: credential cho từng registry hoặc thông tin liên quan.
-- `credsStore` / `credHelpers`: cấu hình Docker CLI lấy credential qua helper cục bộ.
+- `auths`: per-registry credentials or related metadata.
+- `credsStore` / `credHelpers`: Docker CLI settings that delegate credential retrieval to a local helper.
 
-Một Kubernetes Secret được sinh chỉ từ file có `credsStore` mà **không có auth usable** có thể là JSON hợp lệ nhưng **không đủ thông tin để node xác thực registry**. Kubernetes kubelet không mặc định chạy credential helper Docker trên laptop của người phát triển.
+A Kubernetes Secret built solely from a file containing `credsStore` with **no usable inline auth** may be valid JSON yet **lack enough information for nodes to authenticate to the registry**. Kubernetes kubelet does not run local developer Docker credential helpers by default.
 
-**Không tải thẳng toàn bộ `~/.docker/config.json` lên cluster** nếu nó chứa credential cho nhiều registry không liên quan. Tạo nguồn credential **giới hạn đúng registry/repository và môi trường**, dùng token ngắn hạn hoặc robot account chỉ có quyền pull.
+**Never upload your entire `~/.docker/config.json` to a cluster** if it holds credentials for multiple unrelated registries. Create credentials **scoped strictly to the needed registry/repository and environment**, using short-lived tokens or read-only robot accounts.
 
-## 4. Cách tạo ImagePullSecret: demo, file an toàn và nguồn tự động
+## 4. Creating an ImagePullSecret: Demo, Secure Files, and Automation
 
-### 4.1. Cách A — `kubectl create secret docker-registry` (demo với giá trị giả)
+### 4.1. Method A — `kubectl create secret docker-registry` (Demo with Dummy Values)
 
-Để học cú pháp, sử dụng placeholder **không có tác dụng đăng nhập**:
+To learn the syntax, use placeholders **with no login capability**:
 
 ```bash
 kubectl --context=kind-lab-k8s -n registry-lab create secret docker-registry pull-demo \
@@ -164,13 +164,13 @@ kubectl --context=kind-lab-k8s -n registry-lab create secret docker-registry pul
   --docker-password=not-a-real-token
 ```
 
-Cách này giúp làm quen với `type: kubernetes.io/dockerconfigjson` và key `.dockerconfigjson`. Secret tạo ra có dữ liệu giả, **không thể dùng pull image thật**.
+This introduces `type: kubernetes.io/dockerconfigjson` and the `.dockerconfigjson` key. The resulting Secret contains dummy data and **cannot pull real images**.
 
-Với **credential thực**, tránh truyền token/password trực tiếp qua `--docker-password` trên command line vì chúng có thể bị ghi vào shell history, log CI, danh sách process hoặc hệ thống ghi nhận command. Không dùng các ví dụ truyền mật khẩu thật qua chat hoặc tài liệu.
+For **real credentials**, avoid passing tokens/passwords via `--docker-password` on the command line because they can be recorded in shell history, CI logs, process listings, or command telemetry. Never pass real passwords through examples in chat or documentation.
 
-### 4.2. Cách B — Tạo từ Docker config JSON được cấp phát an toàn
+### 4.2. Method B — Creating from a Securely Provisioned Docker Config JSON
 
-Giả sử một pipeline/secret manager cung cấp **file Docker config JSON riêng**, chỉ có auth cần thiết, tại đường dẫn được kiểm soát `/secure/registry/pull-config.json`. File này phải là JSON Docker config có `auths` thích hợp, không chỉ là file token rời.
+Suppose a pipeline or secret manager provisions a **dedicated Docker config JSON file** holding only the needed auth at a protected path `/secure/registry/pull-config.json`. This file must be valid Docker config JSON with appropriate `auths`, not a raw standalone token file.
 
 ```bash
 kubectl --context=kind-lab-k8s -n registry-lab create secret generic pull-credential \
@@ -178,46 +178,46 @@ kubectl --context=kind-lab-k8s -n registry-lab create secret generic pull-creden
   --from-file=.dockerconfigjson=/secure/registry/pull-config.json
 ```
 
-Ưu điểm: credential không phải xuất hiện trực tiếp trong tham số `--docker-password`. Nhưng **file nguồn và hệ thống tạo file vẫn chứa bí mật**: không commit, không để ở thư mục dùng chung, giới hạn quyền đọc và dọn dẹp theo quy trình.
+Advantage: the credential stays out of `--docker-password` command arguments. However, **the source file and generating system still contain secrets**: never commit the file, never put it in shared directories, restrict read permissions, and clean it up per policy.
 
-Có thể dùng cách tương ứng với `kubectl create secret docker-registry ... --from-file=...` khi CLI và nguồn file phù hợp; trọng tâm là tạo Secret **đúng type** với key `.dockerconfigjson` và cấu trúc JSON được kubelet sử dụng.
+You can use an equivalent `kubectl create secret docker-registry ... --from-file=...` form where CLI/file inputs match; the key goal is creating a Secret of the **right type** with key `.dockerconfigjson` and JSON readable by kubelet.
 
-### 4.3. Cách C — Quản lý từ secret manager/External Secrets/CSI hoặc pipeline
+### 4.3. Method C — Managed via Secret Manager / External Secrets / CSI / Pipeline
 
-Trong production, mô hình phổ biến là:
+In production, a common pattern is:
 
 ```mermaid
 flowchart LR
-    IAM["Registry: robot account / token chỉ có pull"] --> M["Secret manager được kiểm soát"]
-    M --> Sync["Controller/pipeline đồng bộ an toàn"]
-    Sync --> KS["Kubernetes Secret cùng namespace"]
-    KS --> K["Kubelet dùng khi cần image pull"]
+    IAM["Registry: pull-only robot account / token"] --> M["Controlled secret manager"]
+    M --> Sync["Secure sync controller/pipeline"]
+    Sync --> KS["Kubernetes Secret in same namespace"]
+    KS --> K["Kubelet uses on image pull"]
     K --> REG["Private registry"]
     Deploy["Deployment Pod template"] --> KS
 ```
 
-Các thành phần cần thiết:
+Required components:
 
-1. Registry credential được cấp đúng quyền **read/pull** và có hạn sử dụng/rotation theo policy.
-2. Cơ chế đồng bộ credential vào cluster có scope namespace đúng và quyền Kubernetes tối thiểu.
-3. Secret có `type: kubernetes.io/dockerconfigjson`, key `.dockerconfigjson` hợp lệ.
-4. Deployment/ServiceAccount tham chiếu **đúng tên Secret**.
-5. Quy trình rotation, thu hồi, audit và xử lý thời gian chuyển giao credential.
-6. Kiểm tra workload thật có thể pull bằng credential mới trước khi xóa credential cũ.
+1. Registry credentials issued strictly with **read/pull** permissions and governed by expiry/rotation policies.
+2. Credential sync mechanism scoped to the right namespace with least-privilege Kubernetes RBAC.
+3. Secret configured with `type: kubernetes.io/dockerconfigjson` and a valid `.dockerconfigjson` key.
+4. Deployment/ServiceAccount referencing the **exact Secret name**.
+5. Rotation, revocation, auditing, and overlap transition procedures.
+6. Verification that real workloads pull with the new credential before deleting the old credential.
 
-Các sản phẩm secret manager khác nhau có CRD/field và cơ chế đồng bộ riêng. Bài này không giả định có sẵn External Secrets Operator hoặc bất kỳ plugin nào trong cluster.
+Different secret managers use their own CRDs/fields and sync behaviors. This lesson does not assume External Secrets Operator or any specific plugin is preinstalled.
 
-### 4.4. Phân biệt cách tạo với nơi tiêu thụ
+### 4.4. Distinguishing Creation from Consumption
 
-`kubectl create secret ...` chỉ tạo Secret tại API server. **Không có Pod nào tự được gán Secret đó chỉ vì tên là `pull-credential`**. Cần gắn bằng `spec.imagePullSecrets` hoặc ServiceAccount được chọn.
+`kubectl create secret ...` only creates the Secret in the API server. **No Pod automatically receives that Secret simply because it is named `pull-credential`.** It must be attached via `spec.imagePullSecrets` or the chosen ServiceAccount.
 
-Tương tự, lệnh `kubectl create secret docker-registry` có thể thành công dù registry host sai, token hết hạn hoặc image không tồn tại. Việc xác thực thật chỉ được kiểm chứng khi kubelet kéo **một image riêng mà registry yêu cầu quyền**.
+Likewise, `kubectl create secret docker-registry` can succeed even if the registry host is wrong, the token is expired, or the image does not exist. Real authentication is only proven when kubelet pulls **a genuinely private image requiring registry authorization**.
 
-## 5. Gắn ImagePullSecret trực tiếp vào Pod hoặc Deployment
+## 5. Attaching ImagePullSecrets Directly to Pods or Deployments
 
-### 5.1. Tham chiếu ở cấp Pod
+### 5.1. Pod-Level Reference
 
-Một Pod dùng private image và Secret `pull-credential`:
+A Pod using a private image and Secret `pull-credential`:
 
 ```yaml
 apiVersion: v1
@@ -238,20 +238,20 @@ spec:
         - "echo image-pull-success; sleep 300"
 ```
 
-**Đây là manifest khung để học, không phải workload chạy được khi chưa thay registry, image và credential.** Miền `example.invalid` sẽ không phân giải đến một registry thật. Khi chạy với registry lab thực, bảo đảm repository chứa image tương thích với `/bin/sh`, ví dụ một bản mirror được ủy quyền của BusyBox.
+**This is a skeleton manifest for learning, not a runnable workload until you substitute a real registry, image, and credentials.** The `example.invalid` domain will not resolve to a real registry. When testing with a real lab registry, ensure the repository holds an image compatible with `/bin/sh`, such as an authorized mirror of BusyBox.
 
-Các điều kiện bắt buộc:
+Prerequisites:
 
-- Pod và Secret ở cùng namespace `registry-lab`.
-- `imagePullSecrets[].name` đúng tên Secret.
-- Secret có thông tin phù hợp với registry đang pull.
-- Node truy cập được DNS, network và TLS của registry.
-- Credential được cấp quyền pull **đúng repository/tag/digest**.
-- Image tồn tại và tương thích hệ điều hành/kiến trúc node, chính sách admission và runtime.
+- Pod and Secret reside in the same namespace `registry-lab`.
+- `imagePullSecrets[].name` matches the Secret name.
+- The Secret holds credentials matching the registry being pulled.
+- Nodes can reach the registry's DNS, network, and TLS endpoint.
+- The credential has pull permission for the **specific repository/tag/digest**.
+- The image exists and matches node OS/architecture, admission policies, and container runtime.
 
-### 5.2. Khi dùng Deployment, đặt ở Pod template
+### 5.2. For Deployments, Place It in the Pod Template
 
-Trong Deployment, trường không nằm ở `Deployment.metadata` hay `Deployment.spec` trực tiếp, mà ở **`Deployment.spec.template.spec.imagePullSecrets`**:
+In a Deployment, the field does not go directly under `Deployment.metadata` or `Deployment.spec`, but under **`Deployment.spec.template.spec.imagePullSecrets`**:
 
 ```yaml
 apiVersion: apps/v1
@@ -283,14 +283,14 @@ spec:
               memory: "64Mi"
 ```
 
-Ở đây:
+Here:
 
-- Deployment controller/ReplicaSet tạo hai Pod theo template.
-- Kubelet mỗi node sử dụng Secret được tham chiếu khi cần kéo image.
-- Nếu pull thất bại, Pod có thể chưa bao giờ khởi chạy container, nên `kubectl logs` chưa có log ứng dụng.
-- Thay `imagePullSecrets` trong **Pod template** là thay đổi `spec.template`, có thể kích hoạt rolling update. Chỉ thay Secret data không tự làm Deployment tạo Pod mới.
+- The Deployment controller/ReplicaSet creates two Pods from the template.
+- Kubelet on each node uses the referenced Secret when pulling images.
+- If pulling fails, the Pod may never start a container, so `kubectl logs` has no application logs yet.
+- Editing `imagePullSecrets` in the **Pod template** alters `spec.template`, triggering a rolling update. Changing Secret data alone does not make the Deployment create new Pods.
 
-### 5.3. Một Pod dùng nhiều Secret khi cần
+### 5.3. One Pod Using Multiple Secrets When Needed
 
 ```yaml
 spec:
@@ -299,15 +299,15 @@ spec:
     - name: registry-shared
 ```
 
-Mỗi Secret có thể chứa thông tin đăng nhập cho một hoặc nhiều registry. Đây không phải chính sách tự cấp quyền rộng: credential trong từng Secret vẫn quyết định repository nào được pull. Tránh cấu hình thừa nhiều credential trong một namespace vì tăng phạm vi rủi ro khi quyền tạo Pod hoặc đọc Secret bị lạm dụng.
+Each Secret can contain credentials for one or more registries. This is not a wildcard permission booster: credentials inside each Secret still govern which repositories can be pulled. Avoid placing too many credentials in one namespace, as that widens exposure if Pod creation or Secret read rights are abused.
 
-**Không dùng tên Secret ở namespace khác:** API chỉ cho tham chiếu tên, không cho cú pháp `other-namespace/pull-credential` ở trường này.
+**Never specify a Secret name from another namespace:** the API accepts only a Secret name here, not `other-namespace/pull-credential`.
 
-## 6. Gắn qua ServiceAccount: phù hợp nhiều workload trong cùng namespace
+## 6. Attaching via ServiceAccount: Suitable for Multiple Workloads in One Namespace
 
-Nếu nhiều Pod cùng sử dụng một registry, có thể khai báo `imagePullSecrets` trên **ServiceAccount** riêng. Khi một Pod mới sử dụng ServiceAccount này và chưa khai báo danh sách image pull secrets của riêng nó, cơ chế ServiceAccount admission có thể đưa danh sách từ ServiceAccount vào Pod khi tạo.
+If several Pods pull from the same registry, `imagePullSecrets` can be set on a dedicated **ServiceAccount**. When a new Pod uses that ServiceAccount and does not define its own image pull secrets list, ServiceAccount admission can populate the ServiceAccount's list onto the Pod at creation time.
 
-### 6.1. ServiceAccount chuyên dụng
+### 6.1. Dedicated ServiceAccount
 
 ```yaml
 apiVersion: v1
@@ -319,7 +319,7 @@ imagePullSecrets:
   - name: pull-credential
 ```
 
-Pod mới chọn ServiceAccount:
+New Pod selecting the ServiceAccount:
 
 ```yaml
 apiVersion: v1
@@ -338,18 +338,18 @@ spec:
         - "echo registry-auth-test; sleep 300"
 ```
 
-`automountServiceAccountToken: false` là lựa chọn phù hợp khi Pod **không cần truy cập Kubernetes API**. Việc không mount token ServiceAccount vào container **khác** với việc kubelet sử dụng ImagePullSecret để kéo image. Đừng bỏ `automountServiceAccountToken: false` chỉ vì muốn kéo image riêng.
+`automountServiceAccountToken: false` is recommended when the Pod **does not need Kubernetes API access**. Disabling ServiceAccount token mounts into containers **is separate** from kubelet using the ServiceAccount's ImagePullSecret to pull images. Do not remove `automountServiceAccountToken: false` just to pull private images.
 
-### 6.2. Những điều kế thừa cần biết
+### 6.2. Inheritance Behaviors to Know
 
-1. ServiceAccount phải tồn tại **trong cùng namespace** với Pod.
-2. Pod phải tham chiếu đúng `serviceAccountName` (hoặc dùng ServiceAccount mặc định theo chính sách namespace).
-3. Danh sách `imagePullSecrets` được áp dụng khi **Pod được tạo**; sửa ServiceAccount sau đó không tự chỉnh mọi Pod đã tồn tại.
-4. Nếu Pod khai báo `spec.imagePullSecrets` riêng, **không mặc định Kubernetes sẽ cộng dồn** toàn bộ Secret của ServiceAccount. Kiểm tra **Pod object thực tế** sau admission để biết danh sách kubelet sẽ dùng.
-5. Khi triển khai với Deployment, muốn mọi replica mới kế thừa ServiceAccount, đặt `serviceAccountName` trong `spec.template.spec`.
-6. Không tự sửa ServiceAccount `default` ở namespace production cho tiện: hành động đó có thể mở rộng quyền sử dụng registry credential cho tất cả Pod mới dùng mặc định.
+1. The ServiceAccount must exist **in the same namespace** as the Pod.
+2. The Pod must reference the right `serviceAccountName` (or use the namespace's default ServiceAccount per policy).
+3. The `imagePullSecrets` list is applied when the **Pod is created**; modifying the ServiceAccount later does not automatically update already-existing Pods.
+4. If a Pod declares its own `spec.imagePullSecrets`, **do not assume Kubernetes automatically merges** all ServiceAccount Secrets into it. Inspect the **actual admitted Pod object** to see the final list kubelet will use.
+5. In Deployments, to have all new replicas inherit the ServiceAccount, set `serviceAccountName` inside `spec.template.spec`.
+6. Never casually attach Secrets to the `default` ServiceAccount in production namespaces for convenience: that grants registry credentials to every new Pod defaulting to it.
 
-Để quan sát Pod sau khi được tạo:
+To inspect a Pod after creation:
 
 ```bash
 kubectl --context=kind-lab-k8s -n registry-lab \
@@ -357,58 +357,58 @@ kubectl --context=kind-lab-k8s -n registry-lab \
   -o jsonpath='{.spec.serviceAccountName}{"\n"}{.spec.imagePullSecrets[*].name}{"\n"}'
 ```
 
-Đây là kiểm tra tham chiếu **không xuất nội dung Secret**.
+This checks references **without printing Secret contents**.
 
-### 6.3. Không nhầm RBAC với quyền registry
+### 6.3. Do Not Confuse RBAC with Registry Permissions
 
-Một ServiceAccount **không cần được cấp `get secrets` qua RBAC** chỉ để imagePullSecrets có hiệu lực theo cơ chế bình thường. Kubelet lấy Secret được tham chiếu thông qua quyền của thành phần node/API thích hợp; Pod không phải tự gọi API server để đọc Secret.
+A ServiceAccount **does not need RBAC `get secrets`** just for `imagePullSecrets` to work normally. Kubelet fetches the referenced Secret through node/API authorization; the Pod does not call the API server to read the Secret itself.
 
-Ngược lại, một người có quyền tạo Pod trong namespace có thể có khả năng yêu cầu pull image bằng Secret tồn tại trong namespace theo policy cluster. Vì vậy, ranh giới bảo mật không chỉ là “ai có quyền `get secrets`”; cần kiểm soát quyền tạo Pod/Deployment, ServiceAccount được dùng, admission policy và phạm vi credential registry.
+Conversely, anyone with Pod creation rights in a namespace may be able to request image pulls using Secrets present in that namespace depending on cluster policies. Therefore, the security boundary is not merely "who has `get secrets`"; you must also control Pod/Deployment creation rights, allowed ServiceAccounts, admission policies, and registry credential scopes.
 
-## 7. `imagePullPolicy` và cache: vì sao một Pod chạy được chưa chứng minh auth đúng?
+## 7. `imagePullPolicy` and Caching: Why a Running Pod Does Not Prove Valid Auth
 
-Kubelet/container runtime có thể có image đã được lưu trên node. Kết quả phụ thuộc `imagePullPolicy` và khả năng xác thực registry ở thời điểm cần pull.
+Kubelet and the container runtime may already cache images on a node. Outcomes depend on `imagePullPolicy` and whether registry authentication is exercised when a pull is required.
 
-| Chính sách | Hành vi tổng quát | Nguy cơ hiểu sai |
+| Policy | General Behavior | Risk of Misinterpretation |
 | --- | --- | --- |
-| `Always` | Mỗi khi khởi chạy container, kubelet cố xác định image theo registry; nếu layer/digest đã cached có thể tái sử dụng dữ liệu | Không nhất thiết tải lại tất cả layer, nhưng thường cần tương tác với registry |
-| `IfNotPresent` | Nếu image đã có cục bộ, có thể sử dụng mà không tải lại | Pod chạy trên node A không chứng minh credential còn hợp lệ trên node B chưa có image |
-| `Never` | Chỉ dùng image có sẵn trên node | Không dùng để kiểm chứng ImagePullSecret trên registry |
+| `Always` | Whenever starting a container, kubelet queries the registry to resolve the image; cached layers/digests may be reused | May not re-download every layer, yet typically interacts with the registry |
+| `IfNotPresent` | If the image is already cached locally, uses it without pulling | A Pod running on node A does not prove credentials still work on node B where the image isn't cached |
+| `Never` | Uses only images already present on the node | Cannot be used to verify an ImagePullSecret against a registry |
 
-Nếu không chỉ định `imagePullPolicy` khi object được tạo, Kubernetes có các quy tắc mặc định liên quan image tag (chẳng hạn `:latest` hoặc thiếu tag thường mặc định `Always`; tag khác thường `IfNotPresent`). Giá trị mặc định được đặt khi tạo Pod/Pod template theo quy tắc API và **không nên giả định tự đổi** chỉ vì bạn sửa tag về sau.
+When `imagePullPolicy` is omitted at object creation, Kubernetes applies tag-based defaults (e.g., `:latest` or omitted tag typically defaults to `Always`; other tags typically default to `IfNotPresent`). Defaults are applied when creating the Pod/Pod template per API rules and **should not be assumed to change automatically** if you later edit the tag.
 
-**Trong lab xác minh private registry**, dùng `imagePullPolicy: Always` để yêu cầu kubelet kiểm tra image registry theo cơ chế runtime, nhưng vẫn phải ghi nhớ rằng cache và credential provider của node có thể ảnh hưởng kết quả. Bằng chứng mạnh hơn là một image **thực sự private**, không có quyền anonymous pull, cùng Pod Events và registry audit logs khi có.
+**In private registry verification labs**, use `imagePullPolicy: Always` to ensure kubelet checks the registry per runtime mechanics, while remembering that node caches and credential providers can still influence outcomes. Stronger proof requires an **authentically private** image lacking anonymous pull access, verified alongside Pod Events and registry audit logs when available.
 
-### 7.1. Tag và digest
+### 7.1. Tags and Digests
 
-Ví dụ:
+Examples:
 
 ```text
 registry.example.invalid/team/web:1.0.0
 registry.example.invalid/team/web@sha256:<digest>
 ```
 
-Tag có thể bị cập nhật/trỏ sang nội dung khác nếu registry cho phép. Digest xác định nội dung image cụ thể; pin bằng digest giúp triển khai có thể tái lập và điều tra supply chain rõ hơn. Tuy nhiên **digest không bỏ qua quyền xác thực**: node vẫn có thể cần credential để lấy manifest/layers của private image.
+Tags can be overwritten to point to different image contents if the registry allows it. Digests pinpoint exact image contents; pinning by digest improves reproducibility and supply-chain traceability. However, **digests do not bypass authentication**: nodes still need valid credentials to fetch manifests/layers of a private image.
 
-Đừng đổi tag/ngữ nghĩa image trong lúc chỉ muốn kiểm thử credential, vì sẽ tạo thêm một biến độc lập làm khó xác định nguyên nhân thất bại.
+Avoid changing image tags or semantics while purely testing credentials, as introducing another variable makes failures harder to isolate.
 
-### 7.2. Các cách khác để node có credential
+### 7.2. Alternative Ways Nodes Obtain Credentials
 
-ImagePullSecret là một cơ chế, không phải lựa chọn duy nhất. Trong cluster do nền tảng quản lý, node/container runtime có thể sử dụng:
+ImagePullSecrets are one mechanism, not the only option. In platform-managed clusters, nodes and container runtimes may use:
 
-- Kubelet credential provider plugin lấy token động từ hệ thống được cấu hình.
-- Identity của node hoặc cơ chế registry integration do managed Kubernetes/cloud cung cấp.
-- Node-level registry auth được quản lý bởi đội nền tảng.
+- Kubelet credential provider plugins fetching dynamic tokens from configured systems.
+- Node identities or managed Kubernetes/cloud registry integrations.
+- Node-level registry authentication managed by the platform team.
 
-Khi đã có phương thức xác thực ở cấp node, Pod có thể kéo private image mà không khai báo ImagePullSecret. Trước khi tạo thêm Secret phân tán, kiểm tra thiết kế của cluster. Tuy nhiên, **không** coi Kubernetes ServiceAccount RBAC thông thường là quyền registry trực tiếp nếu chưa có cơ chế tích hợp rõ ràng.
+When node-level auth is configured, Pods can pull private images without declaring ImagePullSecrets. Before scattering extra Secrets, check your cluster's design. However, **never** treat standard Kubernetes ServiceAccount RBAC as direct registry access without an explicit integration mechanism.
 
-## 8. Lab A: tạo và kiểm tra Secret bằng credential giả
+## 8. Lab A: Creating and Inspecting a Secret Using Dummy Credentials
 
-Phần này có thể thực hiện trên cluster lab **không có private registry thật**. Mục tiêu là thực hành **Secret type, namespace, reference và dry-run**, không phải thử auth thành công.
+This section can be run on a lab cluster **without a real private registry**. Its goal is practicing **Secret type, namespace, references, and dry-run**, not achieving a live login.
 
-### 8.1. Điều kiện và xác nhận cluster
+### 8.1. Prerequisites and Cluster Verification
 
-Bạn cần quyền tạo Namespace, Secret, ServiceAccount; nếu chỉ chạy dry-run một Pod manifest, cần quyền thích hợp theo môi trường. Ví dụ giả định context `kind-lab-k8s`: **thay bằng context lab đã được xác nhận**. Không dùng các lệnh dưới đây trên production.
+You need permissions to create Namespaces, Secrets, and ServiceAccounts; running dry-runs on a Pod manifest also requires appropriate cluster permissions. Examples assume context `kind-lab-k8s`: **replace it with your verified lab context**. Never run these commands against production.
 
 ```bash
 kubectl config get-contexts
@@ -417,11 +417,11 @@ kubectl --context=kind-lab-k8s cluster-info
 kubectl --context=kind-lab-k8s create namespace registry-lab
 ```
 
-Nếu namespace `registry-lab` đã tồn tại, kiểm tra chủ sở hữu và tài nguyên trước khi sử dụng. Không ghi đè một namespace có dữ liệu người khác chỉ vì trùng tên.
+If `registry-lab` already exists, verify ownership and existing resources before using it. Never overwrite someone else's namespace just due to a name collision.
 
-### 8.2. Tạo Secret giả có định dạng hợp lệ
+### 8.2. Create a Validly Formatted Dummy Secret
 
-Chỉ dùng **giá trị fake công khai** dưới đây:
+Use only the **public fake values** below:
 
 ```bash
 kubectl --context=kind-lab-k8s -n registry-lab create secret docker-registry pull-demo \
@@ -430,9 +430,9 @@ kubectl --context=kind-lab-k8s -n registry-lab create secret docker-registry pul
   --docker-password=not-a-real-token
 ```
 
-Lệnh tạo một Kubernetes Secret đúng kiểu dữ liệu dành cho registry. Nó không thử đăng nhập registry. Nếu báo `AlreadyExists`, dừng và xác minh object đã có; không ghi đè một Secret cùng tên do người khác quản lý.
+This creates a Kubernetes Secret of the exact registry data type. It does not contact the registry. If `AlreadyExists` appears, stop and inspect the existing object; do not overwrite a Secret managed by someone else.
 
-Kiểm tra metadata/type **không in dữ liệu mật**:
+Check metadata/type **without printing secret data**:
 
 ```bash
 kubectl --context=kind-lab-k8s -n registry-lab \
@@ -441,13 +441,13 @@ kubectl --context=kind-lab-k8s -n registry-lab \
 kubectl --context=kind-lab-k8s -n registry-lab get secrets
 ```
 
-Kỳ vọng type là `kubernetes.io/dockerconfigjson`. `kubectl get secrets` thường cho thấy tên, type, số data keys và tuổi Secret, **không hiển thị giá trị trực tiếp**.
+Expected type is `kubernetes.io/dockerconfigjson`. `kubectl get secrets` shows name, type, number of data keys, and age **without displaying values directly**.
 
-**Không thực hành bằng cách xuất** `kubectl get secret pull-demo -o yaml` rồi dán vào ticket; trường `data` vẫn chứa credential được encode có thể giải mã được. Ngay cả khi ở lab, hãy tập thói quen quan sát tối thiểu.
+**Do not practice by running** `kubectl get secret pull-demo -o yaml` and pasting it into tickets; `data` still holds decodable encoded credentials. Even in a lab, build minimal-exposure inspection habits.
 
-### 8.3. Tham chiếu trực tiếp vào Pod nhưng chỉ chạy dry-run
+### 8.3. Reference Directly in a Pod, Running Dry-Run Only
 
-Lưu file `private-image-pod.yaml`:
+Save `private-image-pod.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -477,18 +477,18 @@ spec:
           memory: "64Mi"
 ```
 
-Kiểm tra mà **không tạo Pod**:
+Validate **without creating the Pod**:
 
 ```bash
 kubectl --context=kind-lab-k8s apply --dry-run=client -f private-image-pod.yaml
 kubectl --context=kind-lab-k8s apply --dry-run=server -f private-image-pod.yaml
 ```
 
-Server-side dry-run có thể xác minh API/schema/admission, **nhưng không kéo image và không thử token registry**. Bài lab A **dừng ở dry-run** để tránh chủ động tạo Pod lỗi DNS với hostname `example.invalid`.
+Server-side dry-run verifies API/schema/admission checks, **but does not pull images or test registry tokens**. Lab A **stops at dry-run** to avoid deliberately creating Pods that fail DNS lookup on `example.invalid`.
 
-### 8.4. Tạo ServiceAccount và xem cấu hình kế thừa
+### 8.4. Create a ServiceAccount and Inspect Inheritance Config
 
-Lưu file `registry-puller-sa.yaml`:
+Save `registry-puller-sa.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -500,7 +500,7 @@ imagePullSecrets:
   - name: pull-demo
 ```
 
-Chỉ trên cluster lab:
+On the lab cluster only:
 
 ```bash
 kubectl --context=kind-lab-k8s apply --dry-run=server -f registry-puller-sa.yaml
@@ -509,7 +509,7 @@ kubectl --context=kind-lab-k8s -n registry-lab \
   get serviceaccount registry-puller -o yaml
 ```
 
-Trong Pod template sử dụng ServiceAccount, cấu hình:
+In a Pod template using that ServiceAccount, configure:
 
 ```yaml
 spec:
@@ -520,9 +520,9 @@ spec:
       image: registry.example.invalid/lab/busybox:1.36
 ```
 
-Đoạn này là **trích đoạn Pod spec**, không phải Pod manifest hoàn chỉnh. Khi tạo một Pod thực tế dựa trên nó, kiểm tra `spec.imagePullSecrets` của Pod để biết danh sách đã được điền theo ServiceAccount chưa. Không áp dụng Pod sử dụng hostname giả trong lab A.
+This is a **Pod spec excerpt**, not a complete Pod manifest. When creating an actual Pod from it, inspect the Pod's `spec.imagePullSecrets` to confirm the list was populated from the ServiceAccount. Do not apply Pods pointing to the dummy hostname in Lab A.
 
-### 8.5. Kiểm tra quyền trước thao tác
+### 8.5. Check Permissions Before Acting
 
 ```bash
 kubectl --context=kind-lab-k8s -n registry-lab auth can-i get secrets
@@ -531,23 +531,23 @@ kubectl --context=kind-lab-k8s -n registry-lab auth can-i create pods
 kubectl --context=kind-lab-k8s -n registry-lab auth can-i patch deployments
 ```
 
-Các câu hỏi trả về `yes/no` về RBAC/authorization của **người đang thực hiện lệnh**, không phải quyền kéo image của token registry. Nếu `no`, cần người có quyền thực hiện thao tác tương ứng; không tự cấp `cluster-admin` để vượt chính sách.
+These return `yes/no` regarding RBAC/authorization for the **caller running the commands**, not the registry pull rights of the registry token. If `no`, ask an authorized owner to perform the action; never grant yourself `cluster-admin` to bypass policy.
 
-## 9. Lab B (tùy chọn): kiểm chứng pull trên private registry thật trong lab
+## 9. Lab B (Optional): Verifying Pulls Against a Real Lab Private Registry
 
-Chỉ làm phần này khi bạn có **registry thử nghiệm hợp lệ**, image đã đẩy lên, token/robot account được cấp quyền read/pull và cluster node được phép kết nối tới registry. Không cần có registry để hoàn thành lab A.
+Do this section only when you have a **valid test registry**, an image pushed to it, a read/pull-scoped token/robot account, and cluster nodes able to reach the registry. A real registry is not required to complete Lab A.
 
-### 9.1. Chuẩn bị bảo mật bên ngoài repository
+### 9.1. Security Preparation Outside the Repository
 
-Đội nền tảng/secret manager cấp tệp Docker config JSON **chỉ cho registry lab**. Không chia sẻ nội dung credential với người đọc bài, không in file vào console hoặc lưu vào repository.
+Have the platform team or secret manager provide a Docker config JSON file **solely for the lab registry**. Do not share credential contents with others, print the file to the console, or commit it to a repository.
 
-Ví dụ đường dẫn file bảo mật được pipeline cung cấp:
+Example path of a protected file provided by a pipeline:
 
 ```text
 /secure/registry/pull-config.json
 ```
 
-Thay bằng đường dẫn thực tế trong môi trường có quyền, sau đó tạo Secret. Nếu đã tạo `pull-demo` với credential giả, **tạo tên mới** để tránh nhập nhằng:
+Replace with the actual authorized path in your environment, then create the Secret. If you already created `pull-demo` with dummy credentials, **choose a new name** to avoid confusion:
 
 ```bash
 kubectl --context=kind-lab-k8s -n registry-lab create secret generic pull-credential \
@@ -555,18 +555,18 @@ kubectl --context=kind-lab-k8s -n registry-lab create secret generic pull-creden
   --from-file=.dockerconfigjson=/secure/registry/pull-config.json
 ```
 
-Không dùng command `cat` hoặc `kubectl get secret -o yaml` để “xác minh” token. Kiểm tra type và tên như lab A; nếu file nguồn là Docker config chỉ có `credsStore` mà không có auth usable, sửa **nguồn credential** thay vì nghĩ tạo Secret thành công đã chứng minh registry auth.
+Never run `cat` or `kubectl get secret -o yaml` to "verify" the token. Verify type and name as in Lab A; if the source file only contains `credsStore` without usable auth, fix the **credential source** rather than assuming Secret creation proves registry auth.
 
-### 9.2. Sửa Pod manifest để dùng image và Secret thật của lab
+### 9.2. Update the Pod Manifest for the Real Lab Image and Secret
 
-Trong file `private-image-pod.yaml`:
+In `private-image-pod.yaml`:
 
-- Đổi `imagePullSecrets[].name` thành `pull-credential`.
-- Đổi `image` sang repository/tag hoặc digest có thật trên registry lab mà node được phép truy cập.
-- Đảm bảo image chứa `/bin/sh` và chương trình `sleep` nếu giữ `command` minh họa; nếu image khác, thay bằng lệnh giữ container chạy thích hợp.
-- Đảm bảo node tin cậy chứng chỉ TLS của registry và có đường mạng đến endpoint.
+- Change `imagePullSecrets[].name` to `pull-credential`.
+- Change `image` to a real repository/tag or digest on the lab registry reachable by nodes.
+- Ensure the image contains `/bin/sh` and `sleep` if keeping the sample `command`; otherwise adjust the keepalive command appropriately.
+- Ensure nodes trust the registry's TLS certificate and have network connectivity to the endpoint.
 
-Nếu registry thật được cấu hình rồi, có thể áp dụng:
+Once the real registry is ready, apply:
 
 ```bash
 kubectl --context=kind-lab-k8s apply --dry-run=server -f private-image-pod.yaml
@@ -577,7 +577,7 @@ kubectl --context=kind-lab-k8s -n registry-lab \
   describe pod private-image-test
 ```
 
-Khi image pull thành công và container có thể chạy/được đánh giá Ready:
+When the image pull succeeds and the container becomes Ready:
 
 ```bash
 kubectl --context=kind-lab-k8s -n registry-lab \
@@ -586,11 +586,11 @@ kubectl --context=kind-lab-k8s -n registry-lab \
   logs pod/private-image-test -c worker --tail=20
 ```
 
-Dấu hiệu mong đợi: Pod Events có các bước pull/pulled/created/started tùy điều kiện image cache và runtime; container log có dòng `private-image-pulled`. Đây mới là bằng chứng thực hành về một lần image pull, nhưng vẫn cần phân tích image cache và audit của registry nếu muốn **chứng minh** lần thử thực sự dùng credential mới.
+Expected indicators: Pod Events show pull/pulled/created/started steps depending on caching and runtime; container logs include `private-image-pulled`. This provides practical evidence of an image pull, though you must still account for image caching and check registry audit logs if you need **proof** that the new credential was actively used.
 
-### 9.3. Quan sát khi pull thất bại
+### 9.3. Observing Pull Failures
 
-Nếu Pod `ErrImagePull` hoặc `ImagePullBackOff`:
+If the Pod hits `ErrImagePull` or `ImagePullBackOff`:
 
 ```bash
 kubectl --context=kind-lab-k8s -n registry-lab \
@@ -601,15 +601,15 @@ kubectl --context=kind-lab-k8s -n registry-lab \
   get secret pull-credential -o jsonpath='{.type}{"\n"}'
 ```
 
-`get pod -o yaml` cho thấy **tên** Secret và trạng thái container, không tự chứa giá trị của Secret. Dù vậy, review output trước khi chia sẻ vì có thể có metadata nhạy cảm của tổ chức.
+`get pod -o yaml` shows the Secret **name** and container status without containing Secret values. Still, review output before sharing in case internal metadata is sensitive.
 
-**Đừng phụ thuộc vào `kubectl logs` khi image chưa pull xong:** container chưa được tạo nên thường không có log ứng dụng. Events và thông báo trạng thái pull là điểm bắt đầu đúng.
+**Do not rely on `kubectl logs` before the image pulls:** the container has not been created yet, so there are typically no application logs. Events and pull status messages are the right starting point.
 
-Nếu không sửa manifest theo đúng điều kiện ở 9.2, hostname `registry.example.invalid` sẽ khiến thử nghiệm live thất bại là **điều dự kiến**; đó không phải bằng chứng token Kubernetes sai.
+If you run live apply without updating `registry.example.invalid` per Section 9.2, failure is **expected**; it is not evidence of a Kubernetes Secret bug.
 
-### 9.4. Dọn dẹp tài nguyên thử nghiệm
+### 9.4. Clean Up Test Resources
 
-Trước khi dọn, xác minh đúng context, namespace và những object thực sự được tạo trong lab:
+Before deleting, verify the exact context, namespace, and objects created during the lab:
 
 ```bash
 kubectl config current-context
@@ -617,40 +617,40 @@ kubectl --context=kind-lab-k8s -n registry-lab \
   get pods,serviceaccounts,secrets
 ```
 
-Chỉ khi namespace `registry-lab` **được tạo riêng cho bài học**, không có workload/credential của người khác và không cần giữ dữ liệu thử nghiệm, mới xóa toàn namespace:
+Only if `registry-lab` **was created exclusively for this lesson**, contains no other teams' workloads/credentials, and holds nothing to retain, delete the entire namespace:
 
 ```bash
 kubectl --context=kind-lab-k8s delete namespace registry-lab
 ```
 
-Xóa namespace sẽ xóa **mọi resource namespaced** trong đó, không chỉ Secret giả hay Pod thử nghiệm. Nếu namespace được dùng chung, hãy xác minh quyền sở hữu rồi chỉ xóa những Pod, ServiceAccount và Secret demo đã được phép dọn; không xóa Secret sản xuất hoặc tài khoản registry ở hệ thống ngoài. Xóa Kubernetes Secret **không tự thu hồi** token registry đã được cấp; muốn thu hồi credential thật phải thực hiện tại registry/secret manager theo quy trình riêng.
+Deleting a namespace removes **all namespaced resources** inside it, not only dummy Secrets or test Pods. If sharing a namespace, verify ownership and delete only your authorized demo Pods, ServiceAccounts, and Secrets; never delete production Secrets or external registry accounts. Deleting a Kubernetes Secret **does not revoke** issued registry tokens; real credentials must be revoked at the registry or secret manager.
 
-## 10. Xử lý lỗi ImagePullSecret và registry theo nguyên nhân
+## 10. Troubleshooting ImagePullSecrets and Registry Failures by Root Cause
 
-Bảng sau nên được dùng cùng `kubectl describe pod` và Events thực tế, không phán đoán từ một chuỗi `ImagePullBackOff` duy nhất.
+Use the table below alongside `kubectl describe pod` and real Events rather than guessing from a bare `ImagePullBackOff` status.
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xác minh và xử lý |
+| Symptom | Possible Cause | Verification and Action |
 | --- | --- | --- |
-| `FailedToRetrieveImagePullSecret` | Pod tham chiếu Secret không tồn tại, sai namespace hoặc lỗi đọc Secret | Kiểm tra `spec.imagePullSecrets`, Pod namespace, Secret name/type, Events |
-| `ErrImagePull` / `ImagePullBackOff` | Lỗi tổng quát; kubelet retry với backoff | Đọc **message gốc trong Events** thay vì xem đây là nguyên nhân |
-| Registry trả `401 Unauthorized` | Credential thiếu, hết hạn, sai hoặc server không nhận được auth phù hợp | Kiểm tra registry host/path, credential rotation, identity của robot account; xem audit registry |
-| Registry trả `403 Forbidden` | Đã xác thực nhưng không có quyền pull repository/tag hoặc policy từ chối | Kiểm tra ACL/token scope và repository; không mở quyền push/admin để khắc phục |
-| `manifest unknown` / `not found` | Sai tên repository/tag/digest hoặc image chưa được push | So sánh image reference với registry catalog được phép truy cập |
-| `x509: certificate signed by unknown authority` | Node/container runtime không tin CA của registry | Cấu hình CA tin cậy **ở node/runtime** theo quy trình; không tắt TLS verification |
-| `no such host` | DNS node không phân giải được registry | Kiểm tra node DNS, proxy, host/port, firewall, private DNS |
-| Timeout / connection refused | Node không truy cập được registry, proxy/network/port lỗi | Kiểm tra egress của **node**, route, firewall, registry health và endpoint |
-| `429 Too Many Requests` | Registry rate limit/quota | Kiểm tra quota, token scope, pacing/cache và policy registry |
-| Pull được trên laptop nhưng node không pull được | Laptop có credential helper/CA/network khác node | So sánh config node/runtime, registry URL, auth source và connectivity |
-| Pod cũ chạy nhưng Pod mới `ImagePullBackOff` | Image cache cũ, credential bị thu hồi, khác node hoặc tag mới | Kiểm tra `imagePullPolicy`, Pod node, image digest và thời điểm rotation |
-| Secret đúng type nhưng vẫn 401 | JSON `auths` thiếu credential usable hoặc sai registry | Kiểm tra luồng tạo Docker config bằng kênh an toàn; không in auth/token |
-| Pod dùng SA mà `imagePullSecrets` trống | SA sai namespace/tên hoặc Pod đã tạo trước khi SA thay đổi | Đọc ServiceAccount và Pod spec, tạo lại Pod theo controller khi cần |
-| Workload đã sửa `imagePullSecrets` nhưng vẫn lỗi | Deployment chưa tạo Pod mới hoặc image/policy khác dự kiến | Đọc Pod template, rollout status, Pod thực tế và Events |
-| `CreateContainerConfigError` | Lỗi cấu hình container/Secret/ConfigMap khác, không nhất thiết image pull | Đọc Events và các reference thay vì đổ lỗi registry |
-| Pull thành công, Pod `CrashLoopBackOff` | Image đã có nhưng tiến trình bên trong container lỗi | Chuyển sang logs/lastState/probes, không sửa ImagePullSecret vô căn cứ |
+| `FailedToRetrieveImagePullSecret` | Pod references a nonexistent Secret, wrong namespace, or Secret read failure | Check `spec.imagePullSecrets`, Pod namespace, Secret name/type, Events |
+| `ErrImagePull` / `ImagePullBackOff` | Generic pull failure; kubelet retrying with backoff | Read the **underlying Event message** rather than treating this as root cause |
+| Registry returns `401 Unauthorized` | Missing, expired, or wrong credentials, or server did not receive proper auth | Check registry host/path, rotation status, robot identity; check registry audit logs |
+| Registry returns `403 Forbidden` | Authenticated, yet lacks pull permission on repository/tag or denied by policy | Check ACL/token scope and repository; never grant push/admin rights as a workaround |
+| `manifest unknown` / `not found` | Wrong repository/tag/digest or image not yet pushed | Compare image reference against authorized registry catalog |
+| `x509: certificate signed by unknown authority` | Node/container runtime does not trust the registry's CA | Install trusted CA **on nodes/runtime** via platform process; never disable TLS verification |
+| `no such host` | Node DNS cannot resolve registry hostname | Check node DNS, proxy, host/port, firewall, private DNS |
+| Timeout / connection refused | Node cannot reach registry; proxy/network/port failure | Check **node** egress, routing, firewall, registry health, and endpoint |
+| `429 Too Many Requests` | Registry rate limit/quota hit | Check quotas, token scope, pull pacing/caching, and registry policies |
+| Pull works on laptop, fails on node | Laptop has different credential helper, CA, or network than nodes | Compare node/runtime config, registry URL, auth source, and connectivity |
+| Old Pods run while new Pods hit `ImagePullBackOff` | Old image cache, revoked credentials, different node, or new tag | Check `imagePullPolicy`, Pod node, image digest, and rotation timing |
+| Secret has right type yet still 401 | JSON `auths` lacks usable credentials or targets wrong registry | Inspect Docker config generation via secure channel without printing auth/tokens |
+| Pod uses SA yet `imagePullSecrets` is empty | SA in wrong namespace/name or Pod created before SA was edited | Inspect ServiceAccount and Pod spec; recreate Pod via controller if needed |
+| Workload `imagePullSecrets` edited yet still fails | Deployment has not created new Pods or image/policy differs from expected | Check Pod template, rollout status, actual Pods, and Events |
+| `CreateContainerConfigError` | Other container/Secret/ConfigMap config error, not necessarily image pull | Read Events and references instead of blaming the registry |
+| Pull succeeds, Pod `CrashLoopBackOff` | Image pulled, yet process inside container crashes | Pivot to logs/`lastState`/probes; do not tweak ImagePullSecret needlessly |
 
-### 10.1. Quy trình điều tra an toàn, không lộ credential
+### 10.1. Safe Investigation Workflow Without Exposing Credentials
 
-Xác nhận context rồi dùng namespace/tên Pod thực tế:
+Verify context first, then substitute your actual namespace and Pod name:
 
 ```bash
 kubectl config current-context
@@ -663,162 +663,162 @@ kubectl --context=kind-lab-k8s -n registry-lab get serviceaccounts
 kubectl --context=kind-lab-k8s -n registry-lab get secrets
 ```
 
-Quy trình từng bước:
+Step-by-step workflow:
 
-1. **Đúng cluster và namespace?** Không suy tên Secret là duy nhất toàn cluster.
-2. **Đúng Pod/image?** Đối chiếu registry host/port, repository, tag/digest với registry catalog.
-3. **Pod đang sử dụng Secret nào?** Đọc `spec.imagePullSecrets` và ServiceAccount đã admission.
-4. **Secret có tồn tại và đúng type không?** Xem metadata/type mà không xuất `data`.
-5. **Node có kết nối registry và tin CA không?** Nhớ rằng image pull diễn ra trước app container.
-6. **Registry chấp nhận token và scope không?** Dựa trên registry logs/audit, không gửi token cho người hỗ trợ.
-7. **Có cache/registry credential provider khác không?** Kiểm tra `imagePullPolicy` và cách node thực sự xác thực.
-8. **Sau khi sửa, Pod mới có dùng cấu hình mới không?** Kiểm tra rollout/Pod template, Events và điều kiện Ready.
+1. **Right cluster and namespace?** Never assume Secret names are cluster-unique.
+2. **Right Pod/image?** Match registry host/port, repository, and tag/digest against the registry catalog.
+3. **Which Secret is the Pod using?** Inspect admitted `spec.imagePullSecrets` and ServiceAccount.
+4. **Does the Secret exist with the right type?** Check metadata/type without printing `data`.
+5. **Can the node reach the registry and trust its CA?** Remember image pulling runs before the app container.
+6. **Does the registry accept the token and scope?** Rely on registry logs/audits; never send tokens to support staff.
+7. **Is caching or another node credential provider active?** Check `imagePullPolicy` and how the node authenticates.
+8. **After fixing, do new Pods use the new config?** Verify rollout/Pod template, Events, and Ready condition.
 
-### 10.2. Đừng khắc phục 401 bằng cách mở quyền quá rộng
+### 10.2. Never Fix a 401/403 by Over-Permitting Accounts
 
-Nếu robot account chỉ được pull `team/web`, lỗi 403 khi pull `team/db` có thể do repository không được phép. Biện pháp đúng là xác nhận image reference, mục đích sử dụng và cấp **scope read/pull chính xác** nếu được duyệt. Không chuyển robot account sang admin, không đưa token của người quản trị registry vào ImagePullSecret.
+If a robot account is only allowed to pull `team/web`, a `403` pulling `team/db` means that repository is unauthorized. The right fix is verifying the image reference, intended usage, and granting the **exact read/pull scope** if approved. Never promote a robot account to admin or put a registry admin token into an ImagePullSecret.
 
-Tương tự, `kubectl auth can-i get secrets` không trả lời credential registry đúng hay sai. RBAC Kubernetes và registry ACL là **hai lớp phân quyền khác nhau**.
+Similarly, `kubectl auth can-i get secrets` does not tell you whether registry credentials are valid. Kubernetes RBAC and registry ACLs are **two distinct authorization layers**.
 
-## 11. Rotation và vận hành vòng đời ImagePullSecret
+## 11. Rotating and Operating the ImagePullSecret Lifecycle
 
-### 11.1. Credential có vòng đời độc lập với container đang chạy
+### 11.1. Credentials Have a Lifecycle Independent of Running Containers
 
-Khi token registry hết hạn:
+When a registry token expires:
 
-- Container đã **chạy từ trước** có thể tiếp tục hoạt động; nó không cần pull lại image chỉ vì token hết hạn.
-- Pod mới được tạo hoặc container mới cần image trên node chưa cached có thể thất bại.
-- Secret được cập nhật không có nghĩa kubelet sẽ khởi động lại Pod đang chạy; Kubernetes không tự rollout Deployment chỉ vì Secret data đổi.
-- Với Secret mới, lần image pull kế tiếp có thể dùng credential mới theo thời điểm controller/kubelet nhận thông tin, kết nối registry và image policy.
+- **Already running** containers keep operating; they do not re-pull images simply because a token expired.
+- Newly created Pods or containers needing uncached images on a node can fail.
+- Updating a Secret does not make kubelet restart running Pods; Kubernetes does not roll out Deployments just because Secret data changes.
+- With a new Secret, subsequent image pulls can use the new credential depending on when controllers/kubelet pick it up, registry connectivity, and image policy.
 
-Chính vì vậy, sự cố credential thường lộ ra ở **đợt scale-up, rollout, node replacement hoặc khôi phục sau lỗi node**, chứ không nhất thiết ngay thời điểm token bị thu hồi.
+Because of this, credential breakages often surface during **scale-ups, rollouts, node replacements, or node failure recoveries**, rather than right when the token was revoked.
 
-### 11.2. Quy trình rotation có thể kiểm chứng
+### 11.2. Verifiable Rotation Workflow
 
-Một quy trình production nên ưu tiên **tạo Secret phiên bản mới và chuyển reference** qua nguồn triển khai chính thức:
+A production workflow should favor **creating a new versioned Secret and switching references** via the official deployment source:
 
-1. Tạo token registry mới có quyền **pull** và thời hạn hợp lý, nhưng chưa thu hồi token cũ.
-2. Đồng bộ nó thành Secret mới, ví dụ `pull-credential-v2`, ở đúng namespaces; không commit credential.
-3. Kiểm tra type/metadata và thử pull từ một Pod thử nghiệm ở môi trường được phép, có chú ý cache image.
-4. Cập nhật `Deployment.spec.template.spec.imagePullSecrets` hoặc ServiceAccount được dùng, theo quy trình GitOps/CI.
-5. Triển khai có giám sát: Pod mới `Ready`, Events không báo pull error, registry audit cho biết token mới được chấp nhận khi có thể kiểm tra.
-6. Chỉ thu hồi token cũ sau khi xác nhận không còn workload/namespaces/nodes phụ thuộc vào nó và có kế hoạch rollback.
-7. Xóa Secret cũ theo chính sách quản lý credential, cập nhật inventory, ghi ngày hiệu lực và audit.
+1. Issue a new registry token with **pull-only** scope and a reasonable lifetime, while keeping the old token active.
+2. Sync it into a new Secret, e.g., `pull-credential-v2`, in the target namespaces without committing credentials.
+3. Check type/metadata and test pulling from an authorized test Pod while accounting for image caching.
+4. Update `Deployment.spec.template.spec.imagePullSecrets` or the ServiceAccount via GitOps/CI.
+5. Roll out under observation: confirm new Pods become `Ready`, Events show no pull errors, and registry audit logs show the new token was accepted where observable.
+6. Revoke the old token only after confirming no workloads/namespaces/nodes still depend on it and having a rollback plan.
+7. Delete the old Secret per credential lifecycle policy, update inventory, and record effective dates and audits.
 
-Nếu đang dùng một External Secrets controller quản lý Secret, chỉnh nguồn từ secret manager/CR chính thức; **không patch trực tiếp dữ liệu do controller quản lý** để tránh bị reconcile ghi đè.
+If an External Secrets controller manages the Secret, update the source secret manager or authoritative CR; **never patch controller-managed Secret data directly**, as reconciliation will overwrite it.
 
-### 11.3. Có thể cập nhật Secret tại chỗ không?
+### 11.3. Can Secrets Be Updated in Place?
 
-Có thể nếu Secret không đánh dấu immutable và người vận hành có quyền, nhưng đổi cùng tên làm khó chứng minh Pod nào đã dùng phiên bản credential nào trong một cửa sổ chuyển tiếp. Dùng Secret mới/Pod template mới giúp kiểm soát và audit tốt hơn.
+Yes, if the Secret is not marked `immutable` and the operator has permission, yet reusing the same name makes it hard to prove which Pods used which credential version during a transition window. Using a new Secret and Pod template revision improves control and auditability.
 
-Nếu phải cập nhật tại chỗ, kiểm tra cơ chế cache, thời gian truyền cập nhật, kế hoạch đợi các Pod cần pull, và thử một Pod mới trong namespace lab. Không dựa vào việc `kubectl apply` thành công để kết luận token mới đã được registry chấp nhận.
+If forced to update in place, check caching, propagation timing, plans for Pods needing pulls, and test with a fresh Pod in a lab namespace. Never treat `kubectl apply` returning success as proof that the registry accepted the new token.
 
-### 11.4. ImagePullSecret immutable
+### 11.4. Immutable ImagePullSecrets
 
-Kubernetes Secret có thể khai báo `immutable: true`. Khi đó không thể sửa `data` tại chỗ; để rotation phải tạo **Secret mới** và cập nhật reference. Cách này phù hợp với chính sách versioned secrets và giảm thao tác sửa nhầm, nhưng cần kiểm soát số lượng bản cũ và không xóa trước khi mọi consumer đã chuyển.
+Kubernetes Secrets can declare `immutable: true`. Then `data` cannot be edited in place; rotating requires creating a **new Secret** and updating references. This pairs well with versioned-secrets policies and prevents accidental edits, while requiring cleanup of stale versions only after every consumer has migrated.
 
-## 12. Bảo mật ImagePullSecret theo nhiều lớp
+## 12. Defense in Depth for ImagePullSecrets
 
-### 12.1. Nguyên tắc đặc quyền tối thiểu
+### 12.1. Least-Privilege Principles
 
-| Lớp | Điều cần giới hạn | Tại sao? |
+| Layer | What to Restrict | Why? |
 | --- | --- | --- |
-| **Registry** | Token chỉ có pull repository cụ thể; không có push/delete/admin | Nếu token lộ, giảm tác động lên artifact và chuỗi cung ứng |
-| **Kubernetes RBAC** | Hạn chế create/update/get/list/watch Secret; kiểm soát tạo Pod/Deployment | Secret có thể chứa credential có thể giải mã |
-| **Namespace** | Mỗi môi trường/đội có Secret và quyền riêng | Tránh reuse token production ở dev |
-| **ServiceAccount** | Gắn pull Secret vào SA chuyên dụng, không mở rộng SA default tùy tiện | Tránh mọi Pod vô tình dùng token chung |
-| **Storage/etcd** | Mã hóa Secret at rest và bảo vệ backup/etcd, TLS trong đường truyền | Base64 trong Secret không phải mã hóa dữ liệu |
-| **Pipeline/secret manager** | Kiểm soát nơi lưu token và log, cấp phát/rotation/audit | Tránh lộ trong Git, terminal, CI artifact |
-| **Node/runtime** | Trust store TLS chính xác, node identity, network egress | Image pull xảy ra ở node, trước app |
-| **Image supply chain** | Pin digest, scan/sign/verify images theo policy | Token hợp lệ không có nghĩa image an toàn |
+| **Registry** | Token scoped strictly to pull specific repositories; no push/delete/admin | Limits blast radius on artifacts and supply chain if leaked |
+| **Kubernetes RBAC** | Restrict Secret create/update/get/list/watch; restrict Pod/Deployment creation | Secrets hold decodable credentials |
+| **Namespace** | Separate Secrets and permissions per environment/team | Prevents reusing production tokens in dev |
+| **ServiceAccount** | Bind pull Secrets to dedicated SAs rather than modifying `default` casually | Prevents unrelated Pods from inheriting shared tokens |
+| **Storage/etcd** | Encrypt Secrets at rest, protect etcd/backups, enforce TLS in transit | Base64 in Secrets is not data encryption |
+| **Pipeline/secret manager** | Control token storage/logs; govern issuance, rotation, and auditing | Prevents leaks in Git, terminals, and CI artifacts |
+| **Node/runtime** | Accurate TLS trust store, node identity, network egress | Image pulling happens at the node level before the app starts |
+| **Image supply chain** | Pin digests; scan/sign/verify images per policy | Valid auth does not guarantee a safe image |
 
-**Đặc biệt:** Một user được phép `list secrets` trong namespace có thể đọc dữ liệu các Secret trả về qua API, nên `list/watch` cần được đánh giá kỹ, không chỉ `get`. Khóa dữ liệu ở mức credential không chỉ là chuyện tránh in base64 ra màn hình.
+**Specifically:** a user permitted to `list secrets` in a namespace can read the data of all Secrets returned by the API, so `list/watch` must be scrutinized carefully alongside `get`. Protecting credentials goes far beyond avoiding printing base64 on screen.
 
-### 12.2. TLS của registry không được “sửa” bằng cách tắt xác thực
+### 12.2. Never "Fix" Registry TLS by Disabling Verification
 
-Khi node báo lỗi `x509`, vấn đề thường là trust chain hoặc endpoint certificate sai. Vì kubelet/runtime kéo image, thêm CA file **vào container ứng dụng** không giúp pull thành công: container còn chưa được tạo.
+When nodes report `x509` errors, the cause is usually a missing trust chain or wrong endpoint certificate. Because kubelet/runtime pulls the image, adding a CA file **inside the application container** cannot fix pulling: the container hasn't even been created yet.
 
-Cách xử lý là quản lý CA/registry trust **trên các node hoặc runtime** bằng cơ chế do nền tảng hỗ trợ, đồng nhất các node và kiểm tra certificate SAN, expiry, DNS. Tránh cấu hình “insecure registry” hoặc bỏ qua TLS verification để chữa nhanh, trừ trường hợp chính sách lab riêng có kiểm soát và hiểu rõ rủi ro.
+Fix this by managing registry CAs **on nodes or the container runtime** through platform-supported mechanisms, consistently across all nodes, and verifying certificate SANs, expiry, and DNS. Avoid "insecure registry" flags or skipping TLS verification as a quick fix, except in tightly controlled labs with explicit risk acceptance.
 
-NetworkPolicy thông thường áp dụng cho Pod traffic; đường kết nối từ container runtime trên node tới registry có thể không tuân theo cùng đường đi. Khi pull timeout, cần kiểm tra **node egress, private DNS, firewall, NAT/proxy và registry health**, thay vì chỉ đọc NetworkPolicy của Pod.
+Standard NetworkPolicies apply to Pod traffic; connections from the node's container runtime to the registry may follow a different path. When pulls time out, inspect **node egress, private DNS, firewalls, NAT/proxies, and registry health**, rather than looking only at Pod NetworkPolicies.
 
-### 12.3. Không trộn quyền pull image và bí mật runtime
+### 12.3. Never Mix Image Pull Rights with Runtime Secrets
 
-ImagePullSecret nên được dùng đúng mục đích kéo image. Nếu ứng dụng cần database credential hoặc API key để chạy, đó là một dependency riêng: Secret/runtime secret provider, quyền và cơ chế rotation riêng. Không dùng token registry làm identity của ứng dụng hoặc đưa `.dockerconfigjson` vào environment cho app.
+ImagePullSecrets exist strictly for pulling images. If an application needs database credentials or API keys to run, treat them as a separate dependency with its own Secret/runtime secret provider, permissions, and rotation workflow. Never reuse registry tokens as application identities or pass `.dockerconfigjson` into application environment variables.
 
-### 12.4. Kiểm soát việc lộ credential khi gỡ lỗi
+### 12.4. Preventing Credential Leaks While Debugging
 
-Không chia sẻ:
+Never share:
 
 ```bash
-# KHÔNG dùng các lệnh dưới để chụp màn hình/dán ticket:
+# DO NOT run these commands for screenshots or ticket pastes:
 kubectl get secret pull-credential -o yaml
 kubectl get secret pull-credential -o jsonpath='{.data}'
 ```
 
-Đây là **ví dụ lệnh không nên thực hiện để chia sẻ output**, không phải bước thực hành. Giá trị `data` trong output là base64 có thể giải mã.
+These are **examples of commands not to share output from**, not practice steps. `data` fields in their output contain decodable base64.
 
-Thay vào đó, cung cấp:
+Instead, share:
 
 ```text
-Context/namespace được phép chia sẻ
-Pod name/UID và node
-Tên Secret (nếu chính sách cho phép), Secret type
-Image registry/repository/tag sau khi loại bỏ thông tin nội bộ nhạy cảm
-Reason/message của Events đã rà soát
-Thời điểm token rotation và kết quả thử pull không lộ token
+Permitted context/namespace
+Pod name/UID and node
+Secret name (if policy permits) and Secret type
+Image registry/repository/tag after redacting sensitive internal info
+Reviewed Event reasons/messages
+Token rotation timestamp and non-disclosing pull test results
 ```
 
-Nếu nghi ngờ credential đã lộ, không chỉ xóa file local: cần **thu hồi token/robot account hoặc rotate credential** ở registry và kiểm tra audit theo quy trình phản ứng sự cố.
+If a credential may have leaked, never merely delete a local file: **revoke the token/robot account or rotate the credential** at the registry and check audit logs per incident response procedures.
 
-## 13. Câu hỏi tình huống và thực hành bổ sung
+## 13. Scenarios and Additional Practice Exercises
 
-### Bài 1 — Phân biệt namespace và registry scope
+### Exercise 1 — Separating Namespace and Registry Scope
 
-Deployment ở namespace `payments` dùng image `registry.example.invalid/payments/api:2.0`, nhưng ImagePullSecret cùng tên chỉ tồn tại trong namespace `default`. Pod sẽ tham chiếu Secret nào? Cách khắc phục phù hợp là gì nếu nhóm payments chỉ được pull repository của mình?
+A Deployment in namespace `payments` uses image `registry.example.invalid/payments/api:2.0`, yet the matching ImagePullSecret exists only in `default`. Which Secret will the Pod reference? What is the right fix if the payments team should only pull from its own repository?
 
-### Bài 2 — Secret hợp lệ nhưng Pod vẫn `401`
+### Exercise 2 — Valid Secret Yet Pod Still Gets `401`
 
-`kubectl create secret docker-registry` trả thành công. Pod vẫn báo `401 Unauthorized`. Hãy liệt kê ít nhất sáu giả thuyết: host/port sai, token hết hạn, Docker config chỉ chứa credential helper, image tag/repository sai, thiếu quyền pull, node không có đường kết nối hoặc cache làm hiểu sai kết quả.
+`kubectl create secret docker-registry` succeeds, yet the Pod reports `401 Unauthorized`. List at least six hypotheses: wrong host/port, expired token, Docker config containing only a credential helper, wrong image tag/repository, missing pull permissions, unreachable node connectivity, or caching misleading earlier checks.
 
-**Phân biệt:** `401` gắn với auth, còn DNS/TLS có lỗi riêng; đừng gom mọi lỗi image pull thành lỗi credential.
+**Distinguish:** `401` relates to authentication, whereas DNS/TLS produce distinct errors; never lump every pull failure into a credential error.
 
-### Bài 3 — Pod đang chạy với token đã bị thu hồi
+### Exercise 3 — Pods Running with a Revoked Token
 
-Một Deployment có ba Pod Ready. Token robot account bị thu hồi; các Pod vẫn hoạt động. Sau khi node bị drain, Pod mới không pull được image. Hãy giải thích tại sao điều này không mâu thuẫn và viết quy trình rotation/verification để giảm downtime.
+A Deployment has three Ready Pods. Its robot account token is revoked; the existing Pods keep running. Later, a node is drained and the new Pod fails to pull the image. Explain why this is not contradictory and write a rotation/verification runbook to minimize downtime.
 
-### Bài 4 — ServiceAccount và imagePullSecrets
+### Exercise 4 — ServiceAccount and `imagePullSecrets`
 
-Một Pod mới chọn `serviceAccountName: registry-puller` nhưng trong Pod template có `imagePullSecrets` khác. Có thể giả định hai danh sách tự động gộp không? Muốn kiểm tra giá trị mà kubelet thực sự sử dụng, bạn đọc trường nào trên Pod đã được tạo?
+A new Pod selects `serviceAccountName: registry-puller`, while its Pod template also sets a different `imagePullSecrets` list. Can you assume Kubernetes automatically merges both lists? Which field on the created Pod should you inspect to see what kubelet actually uses?
 
-### Bài 5 — Quyền Kubernetes khác quyền registry
+### Exercise 5 — Kubernetes Rights vs. Registry Rights
 
-Một ServiceAccount có quyền `get pods` nhưng không có quyền `get secrets`. Pod của SA đó có thể kéo image bằng ImagePullSecret được gắn hợp lệ không? Nếu có, kubelet dùng quyền nào để lấy Secret? Vì sao user có quyền tạo Pod trong namespace vẫn cần được kiểm soát dù không có quyền trực tiếp đọc Secret?
+A ServiceAccount has `get pods` permission but lacks `get secrets`. Can a Pod using that SA pull an image with a validly attached ImagePullSecret? If so, what authority does kubelet use to fetch the Secret? Why must Pod creation rights in a namespace still be controlled even when users lack direct Secret read permissions?
 
-### Bài 6 — Cache đánh lừa kết quả
+### Exercise 6 — Caching Masking Broken Auth
 
-Một Pod dùng `imagePullPolicy: IfNotPresent` chạy trên node A nhưng thất bại trên node B. Nêu cách kiểm tra cache, image tag/digest, registry token, node CA/network và cách thiết kế phép thử xác minh credential mới.
+A Pod with `imagePullPolicy: IfNotPresent` runs on node A yet fails on node B. Outline how to inspect caches, image tags/digests, registry tokens, and node CA/networking, and how to design a test that genuinely verifies a new credential.
 
-### Bài 7 — Quyết định giữa Pod field và ServiceAccount
+### Exercise 7 — Choosing Between Pod Field and ServiceAccount
 
-Bạn vận hành 20 Deployment cùng registry. So sánh việc khai báo `imagePullSecrets` trực tiếp ở từng Pod template với dùng ServiceAccount chuyên biệt. Đề xuất ranh giới namespace, quy trình rotation và cách cập nhật Pod mới mà không mở rộng quyền cho ứng dụng không liên quan.
+You operate 20 Deployments sharing the same registry. Compare setting `imagePullSecrets` on every Pod template versus using a dedicated ServiceAccount. Propose namespace boundaries, a rotation workflow, and how to update new Pods without granting credentials to unrelated apps.
 
-### Bài 8 — Runbook `ImagePullBackOff`
+### Exercise 8 — `ImagePullBackOff` Runbook
 
-Viết runbook cho ca trực: từ xác minh context → Pod Events → Secret type/reference → registry authorization → node TLS/network → image policy/cache → sửa source of truth → kiểm tra rollout/Ready. Những output nào **không được** chia sẻ vì có thể chứa credential?
+Write an on-call runbook: from verifying context → Pod Events → Secret type/references → registry authorization → node TLS/network → image policy/caching → fixing the source of truth → verifying rollout/Ready. Which outputs **must never** be shared because they may expose credentials?
 
-## 14. Ghi nhớ trọng tâm
+## 14. Key Takeaways
 
-- **ImagePullSecret giải quyết xác thực ở thời điểm kubelet/container runtime kéo image**, trước khi app container khởi động.
-- Secret registry nên dùng **`type: kubernetes.io/dockerconfigjson`** với key **`.dockerconfigjson`**; base64 chỉ là biểu diễn dữ liệu, không phải mã hóa bí mật.
-- **Pod và Secret phải ở cùng namespace**; tham chiếu qua `spec.imagePullSecrets` hoặc ServiceAccount được áp dụng khi Pod mới tạo.
-- **Quyền RBAC của ServiceAccount khác registry ACL**. Pod không cần quyền `get secrets` chỉ để kubelet pull image, nhưng quyền tạo Pod và quyền đọc Secret vẫn cần được kiểm soát.
-- **ImagePullSecret tạo thành công không chứng minh credential hợp lệ**. Cần một lần pull image private thật trên node phù hợp, kiểm tra Events, TLS, mạng và cache.
-- **`ErrImagePull`/`ImagePullBackOff` là biểu hiện**, không phải nguyên nhân duy nhất; phân biệt 401, 403, manifest missing, DNS, CA, rate limit.
-- **Rotate có kiểm chứng**: cấp token mới có pull-only scope, đồng bộ Secret mới, cập nhật reference, quan sát Pod Ready và registry audit, rồi mới thu hồi token cũ.
-- **Không sửa nhanh bằng cách lộ token, cấp quyền admin hoặc tắt TLS**. Giữ một source of truth cho credential và Pod template, tuân thủ nguyên tắc vận hành an toàn.
+- **ImagePullSecrets handle authentication when kubelet/container runtime pulls images**, before the application container starts.
+- Registry Secrets should use **`type: kubernetes.io/dockerconfigjson`** with key **`.dockerconfigjson`**; base64 is data representation, not cryptographic encryption.
+- **Pods and Secrets must share the same namespace**; references via `spec.imagePullSecrets` or ServiceAccounts apply when new Pods are created.
+- **ServiceAccount RBAC differs from registry ACLs**. Pods do not need `get secrets` permission just for kubelet to pull images, yet Pod creation and Secret read rights still require control.
+- **Successful Secret creation does not prove credentials work**. Verify with a real private image pull on an appropriate node, inspecting Events, TLS, networking, and caching.
+- **`ErrImagePull`/`ImagePullBackOff` are symptoms**, not single root causes; distinguish 401, 403, missing manifests, DNS, CAs, and rate limits.
+- **Rotate with verification**: issue a new pull-only token, sync a new Secret, update references, verify Pods Ready and registry audit logs, and only then revoke the old token.
+- **Never apply quick hacks that leak tokens, grant admin rights, or disable TLS**. Keep a single source of truth for credentials and Pod templates, adhering to safe operations.
 
-### Tài liệu tham khảo
+### References
 
 - [Kubernetes — Pull an Image from a Private Registry](https://kubernetes.io/docs/tasks/configure-pod-container/pull-image-private-registry/)
 - [Kubernetes — Secrets](https://kubernetes.io/docs/concepts/configuration/secret/)

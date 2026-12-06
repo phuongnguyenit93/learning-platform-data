@@ -1,77 +1,77 @@
-# Nơi Docker lưu dữ liệu và ranh giới với đường dẫn trong container
+# Where Docker Stores Data and the Boundary with Container Paths
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Trong chương **Vận hành Docker Engine** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`, một ứng dụng đã được đóng gói thành Docker image có thể chạy trong container, dùng network, mount volume và được điều phối bằng Docker Compose. Nhưng khi vận hành, chúng ta còn phải trả lời những câu hỏi rất thực tế:
+In the **Docker Engine Operations** chapter of the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module, an application packaged into a Docker image can run inside a container, use networks, mount volumes, and be orchestrated with Docker Compose. However, in day-to-day operations, we still have to answer very practical questions:
 
-- Image tải về, lớp ghi của container, logs, named volumes và build cache thực sự nằm ở đâu trên **Docker daemon host**?
-- Vì sao `docker exec` nhìn thấy `/app/data` mà trên host không nhất thiết có thư mục `/app/data`?
-- Khi khai báo `./data:/app/data`, `./data` được giải quyết ở máy nào, còn `/app/data` là đường dẫn thuộc namespace nào?
-- `docker info` báo `Docker Root Dir: /var/lib/docker` có nghĩa **mọi bytes** của Docker đều nằm tại đó không?
-- Vì sao xóa rồi tạo lại container có thể làm mất file ở writable layer nhưng named volume vẫn giữ dữ liệu?
-- Làm sao xác định storage backend, vị trí volume, nguyên nhân đầy đĩa hoặc dữ liệu “biến mất” **mà không tự sửa/xóa các thư mục nội bộ của Docker**?
+- Where do pulled images, container writable layers, logs, named volumes, and build cache actually reside on the **Docker daemon host**?
+- Why does `docker exec` see `/app/data` when `/app/data` does not necessarily exist on the host?
+- When declaring `./data:/app/data`, on which machine is `./data` resolved, and which namespace does `/app/data` belong to?
+- Does `docker info` reporting `Docker Root Dir: /var/lib/docker` mean **every byte** of Docker data lives there?
+- Why does removing and recreating a container lose files in the writable layer while a named volume preserves data?
+- How do you identify the storage backend, volume location, cause of a full disk, or "missing" data **without manually editing or deleting Docker's internal directories**?
 
-Tài liệu này tập trung vào **ranh giới giữa đường dẫn host, Docker Engine và góc nhìn filesystem của container**, đồng thời bổ sung các khác biệt thực tế giữa Linux rootful/rootless, Docker Desktop, remote Docker daemon và Docker Engine dùng containerd image store.
+This document focuses on the **boundary between host paths, the Docker Engine, and the container's filesystem view**, while also covering practical differences across Linux rootful/rootless, Docker Desktop, remote Docker daemons, and Docker Engine using the containerd image store.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **Docker client**, **Docker daemon host**, **data-root**, **containerd root**, **container filesystem path** và **mount source/target**.
-2. Dùng `docker context show`, `docker info`, `docker system df -v`, `docker inspect` và `docker volume inspect` để quan sát nơi Docker quản lý dữ liệu.
-3. Giải thích image layers, container writable layer, copy-on-write, storage driver hoặc containerd snapshotter và filesystem hợp nhất.
-4. Biết trên Linux rootful thường gặp `/var/lib/docker`; rootless và Docker Desktop dùng mô hình lưu trữ khác; Windows containers có vị trí mặc định riêng.
-5. Hiểu khác biệt Docker Engine 29 trở đi: **containerd image store** trên một cài đặt mới có thể lưu image contents/snapshots dưới `/var/lib/containerd` thay vì toàn bộ trong Docker `data-root`.
-6. Phân biệt named volume, anonymous volume, bind mount và tmpfs; đọc được `.Mounts` của container và volume `Mountpoint`.
-7. Chứng minh trên môi trường lab rằng file trong writable layer, named volume và bind mount có **vòng đời khác nhau**.
-8. Nhận biết bind mount che dữ liệu sẵn trong image và phân biệt `source` trên host với `target` trong container.
-9. Điều tra disk pressure do image layers, stopped containers, volumes, BuildKit caches, container logs hoặc containerd data **không dùng `rm -rf` với thư mục Docker nội bộ**.
-10. Đánh giá phương án di chuyển `data-root`, backup/restore, giới hạn quyền, logging rotation và bảo vệ dữ liệu có trạng thái.
+1. Distinguish **Docker client**, **Docker daemon host**, **data-root**, **containerd root**, **container filesystem path**, and **mount source/target**.
+2. Use `docker context show`, `docker info`, `docker system df -v`, `docker inspect`, and `docker volume inspect` to observe where Docker manages data.
+3. Explain image layers, container writable layers, copy-on-write, storage drivers or containerd snapshotters, and the merged filesystem view.
+4. Know that Linux rootful commonly uses `/var/lib/docker`, rootless and Docker Desktop use different storage models, and Windows containers have their own default locations.
+5. Understand the change from Docker Engine 29 onward: the **containerd image store** on fresh installations can store image contents/snapshots under `/var/lib/containerd` instead of everything inside Docker's `data-root`.
+6. Distinguish named volumes, anonymous volumes, bind mounts, and tmpfs; read a container's `.Mounts` and a volume's `Mountpoint`.
+7. Demonstrate in a lab environment that files in a writable layer, a named volume, and a bind mount have **different lifecycles**.
+8. Recognize when a bind mount obscures pre-existing image data and distinguish the `source` on the host from the `target` inside the container.
+9. Investigate disk pressure caused by image layers, stopped containers, volumes, BuildKit caches, container logs, or containerd data **without using `rm -rf` on internal Docker directories**.
+10. Evaluate plans for migrating `data-root`, backup/restore, permission boundaries, log rotation, and protecting stateful data.
 
-> **Nguyên tắc đầu tiên:** Container path như `/app/data` là **đường dẫn trong filesystem mà container nhìn thấy**. Nó không phải địa chỉ tuyệt đối trên host. Cần xác định **cái gì được mount vào đó**, **daemon nào thực hiện mount**, và **dữ liệu thuộc vòng đời nào** trước khi kết luận nơi lưu hoặc có thể xóa.
+> **First principle:** A container path like `/app/data` is a **path inside the filesystem view seen by the container**. It is not an absolute host address. You must determine **what is mounted there**, **which daemon performs the mount**, and **which lifecycle the data belongs to** before concluding where it lives or whether it can be deleted.
 
-## 1. Ba góc nhìn đường dẫn: client, daemon host và container
+## 1. Three Path Perspectives: Client, Daemon Host, and Container
 
-Một Docker CLI có thể chạy trên laptop, còn Docker daemon (`dockerd`) chạy trên một Linux server khác. Container chạy trên daemon host, không nhất thiết trên client host. Vì thế “đường dẫn hiện tại” không có cùng nghĩa tại ba nơi.
+The Docker CLI may run on a laptop while the Docker daemon (`dockerd`) runs on a separate Linux server. Containers run on the daemon host, not necessarily on the client host. Therefore, "current path" does not mean the same thing in all three places.
 
 ```mermaid
 flowchart LR
-    CLIENT["Docker CLI / Compose<br/>laptop hoặc CI runner"] -->|"Docker Engine API<br/>context / SSH / TLS / socket"| DAEMON["Docker daemon host<br/>Docker data-root / containerd root"]
+    CLIENT["Docker CLI / Compose<br/>laptop or CI runner"] -->|"Docker Engine API<br/>context / SSH / TLS / socket"| DAEMON["Docker daemon host<br/>Docker data-root / containerd root"]
     DAEMON --> STORE["Image contents + snapshots<br/>volume metadata + logs"]
     DAEMON --> RUN["Container filesystem view"]
-    HOST["Path trên daemon host<br/>/srv/app-data"] -->|"bind mount: source"| RUN
-    VOL["Docker named volume<br/>mountpoint do driver quản lý"] -->|"volume mount"| RUN
-    RUN --> TARGET["Target path trong container<br/>/app/data"]
+    HOST["Path on daemon host<br/>/srv/app-data"] -->|"bind mount: source"| RUN
+    VOL["Docker named volume<br/>driver-managed mountpoint"] -->|"volume mount"| RUN
+    RUN --> TARGET["Target path in container<br/>/app/data"]
 ```
 
-### 1.1. Một đường dẫn nhưng có thể thuộc bốn không gian khác nhau
+### 1.1. One Path Concept, Four Distinct Spaces
 
-| Ký hiệu | Ví dụ | Ai sử dụng? | Điều quan trọng |
+| Term | Example | Who uses it? | Key detail |
 | --- | --- | --- | --- |
-| **Client working directory** | `~/project` khi gọi Compose trên laptop | Shell/Compose CLI | Có thể được dùng để giải quyết relative path khi tạo Compose model |
-| **Docker daemon data-root** | `/var/lib/docker` trên Linux rootful mặc định | Docker daemon | Nơi quản lý volumes, metadata và một phần image/container data tùy backend |
-| **Daemon host bind source** | `/srv/app-data` | Docker daemon host | File/directory thật được gắn vào container |
-| **Container destination** | `/app/data` | Process trong container | Target trong mount namespace; không nói gì về absolute host path |
-| **Volume Mountpoint** | `/var/lib/docker/volumes/demo_data/_data` trong một setup local | Docker volume driver/daemon | Metadata chỉ ra storage được quản lý; không phải path để ứng dụng tự thao tác trực tiếp |
+| **Client working directory** | `~/project` when invoking Compose on a laptop | Shell/Compose CLI | May be used to resolve relative paths when building the Compose model |
+| **Docker daemon data-root** | `/var/lib/docker` on default rootful Linux | Docker daemon | Where volumes, metadata, and part of image/container data are managed depending on backend |
+| **Daemon host bind source** | `/srv/app-data` | Docker daemon host | Actual file/directory attached into the container |
+| **Container destination** | `/app/data` | Process inside container | Target in the mount namespace; says nothing about an absolute host path |
+| **Volume Mountpoint** | `/var/lib/docker/volumes/demo_data/_data` in a local setup | Docker volume driver/daemon | Metadata pointing to managed storage; not a path for apps to access directly |
 
-Giả sử:
+Suppose:
 
 ```bash
-# Cú pháp minh họa trên một Linux daemon có source đã được chuẩn bị.
+# Illustrative syntax on a Linux daemon where the source has been prepared.
 docker run --mount \
   type=bind,source=/srv/app-data,target=/app/data \
   example/app:1.0
 ```
 
-Ở đây `source=/srv/app-data` là **đường dẫn daemon host**, `target=/app/data` là **đường dẫn container**. Image `example/app:1.0` chỉ là placeholder, không cần chạy nguyên văn. Nếu Docker CLI điều khiển daemon từ xa, Docker **không tự chuyển file** từ `/srv/app-data` trên laptop sang server.
+Here `source=/srv/app-data` is the **daemon host path**, and `target=/app/data` is the **container path**. Image `example/app:1.0` is just a placeholder and need not be run verbatim. If the Docker CLI controls a remote daemon, Docker **does not automatically copy files** from `/srv/app-data` on the laptop to the server.
 
-### 1.2. `localhost`, `pwd` và `/` không luôn thuộc cùng host
+### 1.2. `localhost`, `pwd`, and `/` Do Not Always Belong to the Same Host
 
-Trong Linux container, `/` là filesystem root **nhìn từ mount namespace của process**. Nó không mặc nhiên tương đương `/` của host. Tương tự, `127.0.0.1` trong container là loopback network namespace của container (trừ khi dùng network mode khác).
+In a Linux container, `/` is the filesystem root **as seen from the process's mount namespace**. It does not automatically equal `/` on the host. Likewise, `127.0.0.1` inside the container is the container's loopback network namespace (unless a different network mode is used).
 
-Một lệnh `pwd` chạy **trong container** hiển thị container path; `pwd` chạy **trên host** hiển thị host working directory. Cả hai cùng hiển thị `/app` vẫn **không chứng minh** chúng là một directory vật lý. Phải đối chiếu `docker inspect .Mounts` hoặc mount metadata.
+Running `pwd` **inside the container** shows the container path; running `pwd` **on the host** shows the host working directory. Even if both print `/app`, that **does not prove** they are the same physical directory. You must inspect `docker inspect .Mounts` or mount metadata.
 
-### 1.3. `DockerRootDir` thuộc daemon hiện đang được chọn
+### 1.3. `DockerRootDir` Belongs to the Currently Selected Daemon
 
 ```bash
 docker context show
@@ -79,31 +79,31 @@ docker version
 docker info --format '{{.DockerRootDir}}'
 ```
 
-Những lệnh trên có mục đích quan sát; **không** thay đổi container. Nhưng nếu context trỏ tới daemon remote, Docker Root Dir được trả về là của **daemon remote**. Trường này **không nhất thiết** là một directory trên máy chạy CLI.
+These commands are for observation; they **do not** modify containers. However, if the context points to a remote daemon, the returned Docker Root Dir belongs to the **remote daemon**. That field is **not necessarily** a directory on the machine running the CLI.
 
-`DockerRootDir` giúp xác định cấu hình root Docker daemon; ở các backend mới, một phần image data nằm dưới **containerd root riêng**. Không suy ra “`DockerRootDir=/mnt/docker` ⇒ mọi bytes của image đều ở `/mnt/docker`”.
+`DockerRootDir` identifies the Docker daemon's root configuration; on newer backends, part of image data resides under a **separate containerd root**. Do not infer "`DockerRootDir=/mnt/docker` ⇒ every image byte is in `/mnt/docker`."
 
-## 2. Docker Engine mặc định lưu dữ liệu ở đâu?
+## 2. Where Does Docker Engine Store Data by Default?
 
-Docker Engine có nhiều mô hình cài đặt. **Không có một đường dẫn tuyệt đối duy nhất áp dụng cho mọi OS, mọi version và mọi daemon context.**
+Docker Engine has multiple installation models. **There is no single absolute path that applies to every OS, every version, and every daemon context.**
 
-### 2.1. Bảng định vị theo môi trường
+### 2.1. Location Table by Environment
 
-| Môi trường | Ví dụ nơi lưu mặc định | Cần kiểm tra thêm |
+| Environment | Typical default storage location | Additional checks needed |
 | --- | --- | --- |
-| Linux, Docker daemon **rootful** | `/var/lib/docker` | `data-root`, Docker Engine version, classic storage driver vs containerd image store |
-| Linux, Docker daemon **rootless** | `~/.local/share/docker` | `$XDG_DATA_HOME`, user identity, rootless context, daemon config |
-| Windows Server với Windows containers | `C:\\ProgramData\\docker` | Windows daemon config, storage driver `windowsfilter`, Windows path semantics |
-| Docker Desktop macOS | Linux engine storage trong **VM disk image** | Docker Desktop Settings → Resources → Advanced → Disk image location |
-| Docker Desktop Windows/WSL2, Hyper-V hoặc VMM khác | Linux engine storage trong disk image/VM của backend đang chọn | Backend/VMM, disk image location, file sharing, WSL distribution |
-| Docker Desktop Linux | Docker Desktop VM riêng thay vì mặc nhiên dùng `/var/lib/docker` của host Linux | `desktop-linux` context, Docker Desktop disk image |
-| Remote Docker context qua SSH/TCP | Theo OS/config của **remote daemon host** | Không lấy location của local client làm source |
+| Linux, **rootful** Docker daemon | `/var/lib/docker` | `data-root`, Docker Engine version, classic storage driver vs. containerd image store |
+| Linux, **rootless** Docker daemon | `~/.local/share/docker` | `$XDG_DATA_HOME`, user identity, rootless context, daemon config |
+| Windows Server with Windows containers | `C:\\ProgramData\\docker` | Windows daemon config, `windowsfilter` storage driver, Windows path semantics |
+| Docker Desktop macOS | Linux engine storage inside a **VM disk image** | Docker Desktop Settings → Resources → Advanced → Disk image location |
+| Docker Desktop Windows/WSL2, Hyper-V, or other VMM | Linux engine storage inside the selected backend's disk image/VM | Backend/VMM, disk image location, file sharing, WSL distribution |
+| Docker Desktop Linux | Dedicated Docker Desktop VM rather than host Linux `/var/lib/docker` by default | `desktop-linux` context, Docker Desktop disk image |
+| Remote Docker context via SSH/TCP | Depends on OS/config of the **remote daemon host** | Do not treat local client locations as the source |
 
-Giá trị là **mặc định hoặc ví dụ thường gặp**, không phải lời khẳng định một installation cụ thể luôn có đường dẫn đó. Với Docker Desktop, đường dẫn bên trong VM không nhất thiết xuất hiện thành thư mục host có thể duyệt. Nên quản trị Docker Desktop disk image bằng **giao diện/công cụ được hỗ trợ**, không di chuyển trực tiếp file image khi Desktop đang chạy.
+These values are **defaults or common examples**, not a guarantee that a specific installation always uses that path. With Docker Desktop, paths inside the VM do not necessarily appear as browsable host folders. Manage the Docker Desktop disk image using **supported UI/tools**; do not move image files directly while Desktop is running.
 
-### 2.2. Docker `data-root`: Docker daemon quản lý gì?
+### 2.2. Docker `data-root`: What Does the Docker Daemon Manage?
 
-Trên Linux rootful, Docker daemon thường dùng `/var/lib/docker` làm **daemon data directory**. Cấu hình tùy biến qua `data-root` trong Docker daemon configuration:
+On rootful Linux, the Docker daemon commonly uses `/var/lib/docker` as the **daemon data directory**. It can be customized via `data-root` in the Docker daemon configuration:
 
 ```json
 {
@@ -111,43 +111,43 @@ Trên Linux rootful, Docker daemon thường dùng `/var/lib/docker` làm **daem
 }
 ```
 
-**Đây là đoạn cấu hình minh họa, không phải lệnh cần áp dụng trong bài lab.** Thay đổi `data-root` trên daemon có dữ liệu thật cần quy trình backup/migration, quyền filesystem, dừng daemon và kiểm tra compatibility. **Không tự chỉnh `daemon.json` production chỉ để thấy dữ liệu đổi chỗ.**
+**This is an illustrative config snippet, not a command to apply in the lab.** Changing `data-root` on a daemon holding real data requires a backup/migration workflow, filesystem permissions, stopping the daemon, and compatibility checks. **Never edit production `daemon.json` just to see data move.**
 
-`data-root` không phải biến môi trường app, không phải `WORKDIR` của Dockerfile và không phải top-level `volumes:` trong Compose. Nó là một **tùy chọn daemon**, thường ảnh hưởng nhiều projects trên cùng Engine.
+`data-root` is not an app environment variable, not a Dockerfile `WORKDIR`, and not top-level `volumes:` in Compose. It is a **daemon option** that generally affects multiple projects on the same Engine.
 
-### 2.3. Docker Engine 29+: containerd image store tạo một vùng lưu riêng
+### 2.3. Docker Engine 29+: The containerd Image Store Creates a Separate Storage Area
 
-Từ Docker Engine **29.0**, các **cài đặt mới** mặc định dùng **containerd image store**. Theo Docker Docs, tại môi trường Linux rootful tiêu chuẩn:
+Starting with Docker Engine **29.0**, **fresh installations** use the **containerd image store** by default. According to Docker Docs, in a standard rootful Linux environment:
 
-- Docker daemon metadata/volumes/configuration tiếp tục có khu vực lưu dưới `/var/lib/docker` trừ khi đổi `data-root`.
-- Image contents và container snapshots được containerd quản lý, mặc định dưới **`/var/lib/containerd`** với cấu hình containerd tương ứng.
-- Một host **nâng cấp từ Docker Engine cũ** có thể vẫn dùng legacy `overlay2` graph driver; không thể suy backend chỉ từ số phiên bản Engine.
-- Việc dùng `userns-remap` có giới hạn tương thích với containerd image store theo tài liệu hiện hành.
+- Docker daemon metadata/volumes/configuration continue to use areas under `/var/lib/docker` unless `data-root` is changed.
+- Image contents and container snapshots are managed by containerd, defaulting to **`/var/lib/containerd`** with the corresponding containerd configuration.
+- A host **upgraded from an older Docker Engine** may still use the legacy `overlay2` graph driver; you cannot infer the backend solely from the Engine version number.
+- Using `userns-remap` has compatibility limitations with the containerd image store per current documentation.
 
 ```mermaid
 flowchart TB
-    ENGINE["Docker Engine trên Linux"]
-    ENGINE --> ROOT["Docker data-root<br/>/var/lib/docker mặc định"]
+    ENGINE["Docker Engine on Linux"]
+    ENGINE --> ROOT["Docker data-root<br/>/var/lib/docker by default"]
     ENGINE --> MODE{"Image storage backend?"}
-    MODE -- "Classic overlay2" --> CLASSIC["Image layers + writable layers<br/>thường trong Docker data-root"]
-    MODE -- "containerd image store" --> CTRD["Image contents + snapshots<br/>containerd root, ví dụ /var/lib/containerd"]
+    MODE -- "Classic overlay2" --> CLASSIC["Image layers + writable layers<br/>usually in Docker data-root"]
+    MODE -- "containerd image store" --> CTRD["Image contents + snapshots<br/>containerd root, e.g. /var/lib/containerd"]
     ROOT --> VOL["Volumes + daemon-managed metadata"]
-    ROOT --> LOG["Container metadata và logs<br/>tùy log driver"]
+    ROOT --> LOG["Container metadata and logs<br/>depending on log driver"]
 ```
 
-**Hệ quả vận hành:** `data-root: "/mnt/docker-data"` **không tự di chuyển** image data đã lưu trong containerd root. Nếu root partition của host còn chứa `/var/lib/containerd`, ổ đĩa đó vẫn có thể đầy dù `/mnt/docker-data` còn trống. Cần xác minh Docker backend và kế hoạch cấu hình **containerd storage root** riêng.
+**Operational consequence:** `data-root: "/mnt/docker-data"` **does not automatically move** image data stored in the containerd root. If the host's root partition still contains `/var/lib/containerd`, that disk can still fill up even when `/mnt/docker-data` has free space. You must verify the Docker backend and plan any **containerd storage root** configuration separately.
 
-Một ví dụ cấu hình containerd từ Docker Docs (chỉ để hiểu khái niệm):
+An example containerd configuration from Docker Docs (for conceptual understanding only):
 
 ```toml
-# /etc/containerd/config.toml — minh họa, KHÔNG tự áp dụng.
+# /etc/containerd/config.toml — illustrative, DO NOT apply yourself.
 version = 2
 root = "/mnt/containerd-data"
 ```
 
-Không sao chép cấu hình này vào runtime đang chạy nếu chưa có hướng dẫn cho **chính xác Docker/containerd version, mode quản lý containerd, downtime và rollback**. Nhiều môi trường dùng containerd do package/systemd hoặc Docker quản lý, nên cấu hình/điểm tích hợp có thể khác.
+Do not copy this config into a running runtime without guidance for the **exact Docker/containerd version, containerd management mode, downtime, and rollback**. Many environments use containerd managed by packages/systemd or Docker, so configurations and integration points may differ.
 
-### 2.4. Kiểm tra backend thực tế thay vì đoán theo thư mục
+### 2.4. Check the Actual Backend Instead of Guessing from Directories
 
 ```bash
 docker version
@@ -157,41 +157,41 @@ docker info --format 'DriverStatus={{json .DriverStatus}}'
 docker info --format 'LoggingDriver={{.LoggingDriver}}'
 ```
 
-Trên containerd image store, `DriverStatus` có thể cho thấy giá trị dạng `driver-type io.containerd.snapshotter.v1`; với classic storage driver, output có cấu trúc khác. Hãy quan sát **Docker info thực tế** và tham chiếu tài liệu storage backend tương ứng; không dựa vào việc tìm thư mục `overlay2` để xác nhận daemon đang sử dụng nó.
+With the containerd image store, `DriverStatus` may show a value like `driver-type io.containerd.snapshotter.v1`; with a classic storage driver, the output has a different structure. Observe the **actual `docker info`** and consult the matching storage backend documentation; do not rely on finding an `overlay2` directory to confirm the daemon is using it.
 
-### 2.5. Rootless Docker: Docker data-root theo danh tính user
+### 2.5. Rootless Docker: Docker `data-root` Follows User Identity
 
-Rootless Docker vận hành daemon và containers dưới quyền một user không phải root trên host. Theo tài liệu rootless, data directory thường ở `~/.local/share/docker`, daemon configuration thường trong `~/.config/docker`, socket thường ở `$XDG_RUNTIME_DIR/docker.sock`. Đây là **ba loại path khác nhau**.
+Rootless Docker runs the daemon and containers under a non-root user on the host. Per rootless documentation, the data directory is typically `~/.local/share/docker`, daemon configuration is typically in `~/.config/docker`, and the socket is typically at `$XDG_RUNTIME_DIR/docker.sock`. These are **three distinct path types**.
 
 ```text
-~/.local/share/docker              data directory của rootless daemon (mặc định)
-~/.config/docker/daemon.json       daemon config thường dùng cho rootless
-$XDG_RUNTIME_DIR/docker.sock       Unix API socket endpoint (không phải data dir)
-~/.docker/                         Docker CLIENT config/contexts/credentials (không phải daemon data dir)
+~/.local/share/docker              rootless daemon data directory (default)
+~/.config/docker/daemon.json       common daemon config for rootless
+$XDG_RUNTIME_DIR/docker.sock       Unix API socket endpoint (not the data dir)
+~/.docker/                         Docker CLIENT config/contexts/credentials (not the daemon data dir)
 ```
 
-Các đường dẫn có thể chịu ảnh hưởng cấu hình XDG, `data-root` và context. **Không** thấy socket `/var/run/docker.sock` là bằng chứng Docker không tồn tại; có thể CLI đang dùng rootless socket hoặc remote context.
+Paths may be affected by XDG settings, `data-root`, and contexts. **Not** seeing `/var/run/docker.sock` does not prove Docker does not exist; the CLI may be using a rootless socket or a remote context.
 
-## 3. Những loại dữ liệu Docker quản lý: không phải tất cả có cùng lifecycle
+## 3. Types of Data Managed by Docker: Not All Share the Same Lifecycle
 
-Để trả lời “Docker chiếm bao nhiêu đĩa?”, cần phân loại đối tượng trước. Image layers, container writable layers, logs, named volumes và build cache có mức chia sẻ, cách tính dung lượng và chính sách xóa khác nhau.
+To answer "How much disk does Docker use?", classify the objects first. Image layers, container writable layers, logs, named volumes, and build cache have different sharing models, accounting rules, and deletion policies.
 
-| Loại dữ liệu | Ai tạo và sử dụng? | Nơi lưu/nguồn tùy backend | Điều gì xảy ra khi xóa container? |
+| Data type | Who creates and uses it? | Storage location/source per backend | What happens when the container is removed? |
 | --- | --- | --- | --- |
-| Image manifests/config/content layers | Registry pull, build, Docker Engine | Classic Docker graphdriver hoặc containerd image store | Image độc lập có thể vẫn còn để container khác dùng |
-| Container snapshots/writable layer | Container process thay đổi filesystem ngoài mounts | Classic storage driver hoặc containerd snapshotter | **Bị loại cùng container** |
-| Container metadata | Docker daemon: state, mount config, networking, restart policies | Daemon data directory | Metadata của container bị xóa cùng container |
-| Container stdout/stderr logs | Logging driver, collector | Docker-managed log files, journald, remote logging hoặc driver/plugin khác | Phụ thuộc driver/retention; không coi file log là business data cần giữ tự động |
-| Named volumes | Container/service được cấp volume | Volume driver quản lý storage, local volume thường trên daemon host | **Thường còn**, cho đến khi volume được xóa theo chính sách |
-| Anonymous volumes | Image `VOLUME`, `docker run -v /path`, Compose mounts không đặt source | Volume driver quản lý, tên do Docker sinh | Có thể còn nhưng **dễ bị bỏ quên/khó tái gắn** hoặc bị xóa theo options phù hợp |
-| Bind mounts | Operator chỉ định host file/directory | **Ngoài hoặc trong** data-root tùy host path thực | Dữ liệu ở host source thường vẫn còn, lifecycle riêng |
-| tmpfs mounts | Runtime tạo filesystem tạm | RAM của host/VM và cơ chế memory/swap theo môi trường | Không persist khi container dừng |
-| Build cache | BuildKit/buildx giữ stages, layers, cache metadata | Backend/builder driver và builder instance | Không nhất thiết mất khi xóa container ứng dụng |
-| Registry data | Container registry server hoặc remote provider | Storage của registry, không phải máy client pull image | Không liên quan trực tiếp đến container local |
+| Image manifests/config/content layers | Registry pull, build, Docker Engine | Classic Docker graphdriver or containerd image store | Independent image can remain for other containers to use |
+| Container snapshots/writable layer | Container process modifying filesystem outside mounts | Classic storage driver or containerd snapshotter | **Discarded along with the container** |
+| Container metadata | Docker daemon: state, mount config, networking, restart policies | Daemon data directory | Container metadata is removed with the container |
+| Container stdout/stderr logs | Logging driver, collector | Docker-managed log files, journald, remote logging, or other driver/plugin | Depends on driver/retention; do not treat log files as automatically retained business data |
+| Named volumes | Container/service attached to a volume | Volume-driver-managed storage; local volumes usually on daemon host | **Usually retained** until the volume is explicitly removed per policy |
+| Anonymous volumes | Image `VOLUME`, `docker run -v /path`, Compose mounts without a source | Volume-driver-managed, Docker-generated name | May remain, but **easily orphaned/hard to reattach** or removed per matching flags |
+| Bind mounts | Operator specifies host file/directory | **Outside or inside** `data-root` depending on actual host path | Data at the host source usually persists with its own lifecycle |
+| tmpfs mounts | Runtime creates temporary filesystem | Host/VM RAM and memory/swap mechanics per environment | Does not persist when container stops |
+| Build cache | BuildKit/buildx storing stages, layers, cache metadata | Backend/builder driver and builder instance | Not necessarily lost when removing an app container |
+| Registry data | Container registry server or remote provider | Registry storage, not the client pulling the image | Not directly tied to local containers |
 
-### 3.1. Image không phải thư mục ứng dụng đã giải nén có tên cố định
+### 3.1. An Image Is Not an Unpacked Application Folder with a Fixed Name
 
-Một Docker image có metadata về root filesystem, layers, entrypoint, environment và các thông tin khác. Nhiều images chia sẻ read-only layers; layer có thể được nén trong content store và được unpack vào snapshot/graph driver data cho container sử dụng.
+A Docker image has metadata covering its root filesystem, layers, entrypoint, environment, and more. Multiple images share read-only layers; layers may be compressed in the content store and unpacked into snapshot/graph-driver data for containers to use.
 
 ```mermaid
 flowchart TB
@@ -205,19 +205,19 @@ flowchart TB
     APP2 --> C2
 ```
 
-Do cơ chế layer sharing và metadata, không nên lấy tổng cột `SIZE` của `docker images` làm số bytes **duy nhất** trên đĩa bằng cách cộng thẳng. Có thể có shared layers, unpacked snapshots, content blobs, cache, log files và metadata khác.
+Because of layer sharing and metadata, you should not sum the `SIZE` column of `docker images` directly as **unique** bytes on disk. There may be shared layers, unpacked snapshots, content blobs, caches, log files, and other metadata.
 
-### 3.2. `docker image inspect` khác `docker container inspect`
+### 3.2. `docker image inspect` Differs from `docker container inspect`
 
 ```bash
-# Chỉ quan sát. Thay bằng image/container của bạn.
+# Observation only. Replace with your image/container.
 docker image inspect IMAGE_NAME_OR_ID
 docker container inspect CONTAINER_NAME_OR_ID
 ```
 
-Image inspect cho biết metadata của artifact; container inspect cung cấp runtime-specific data như mounts, network, state và (tùy storage backend) graph driver metadata. Cả hai không có nghĩa Docker hỗ trợ bạn tự sửa trực tiếp file content trong data-root.
+Image inspect reports artifact metadata; container inspect provides runtime-specific data such as mounts, networking, state, and (depending on storage backend) graph driver metadata. Neither implies Docker supports manually editing files inside `data-root`.
 
-Để xem một phần metadata hữu ích mà tránh dump mọi environment variables:
+To view useful metadata fields while avoiding dumping all environment variables:
 
 ```bash
 docker image inspect IMAGE_NAME_OR_ID \
@@ -227,23 +227,23 @@ docker container inspect CONTAINER_NAME_OR_ID \
   --format 'Image={{.Image}} State={{.State.Status}}'
 ```
 
-`IMAGE_NAME_OR_ID` và `CONTAINER_NAME_OR_ID` là placeholders; không nhập nguyên văn khi chưa có tên thật. `docker inspect` toàn bộ có thể lộ environment values, mount paths hoặc secrets: rà kỹ trước khi chia sẻ.
+`IMAGE_NAME_OR_ID` and `CONTAINER_NAME_OR_ID` are placeholders; do not enter them verbatim without real names. Full `docker inspect` output can expose environment values, mount paths, or secrets: review carefully before sharing.
 
-### 3.3. BuildKit cache không thuộc vòng đời một container app
+### 3.3. BuildKit Cache Does Not Belong to an App Container's Lifecycle
 
-Docker build có thể dùng BuildKit để lưu intermediate content, cache metadata, exported caches và builder state. `docker buildx` hỗ trợ nhiều builder drivers, ví dụ builder dùng Docker Engine hoặc builder chạy dưới dạng container riêng. Vì thế:
+Docker builds can use BuildKit to store intermediate content, cache metadata, exported caches, and builder state. `docker buildx` supports multiple builder drivers, such as the Docker Engine driver or a builder running in its own container. Thus:
 
-- `docker rm my-app` không nhất thiết xóa build cache từng dùng để tạo image.
-- `docker image prune` không phải công cụ quản lý **mọi** BuildKit cache.
-- `docker builder du`/`docker buildx du` hoặc các lệnh builder tương ứng (tùy CLI/builder) giúp xem cache usage; cache cleanup phải theo owner và chính sách CI.
-- Cache có thể được chia sẻ giữa builds và giúp giảm thời gian build; xóa bừa cache có thể làm pipeline chậm hoặc mất artifacts chưa export.
-- Cache độc lập không có nghĩa có thể tin mọi content: build secrets phải dùng cơ chế BuildKit thích hợp, không đưa mật khẩu vào layers.
+- `docker rm my-app` does not necessarily remove build cache used to build the image.
+- `docker image prune` is not the tool for managing **all** BuildKit cache.
+- `docker builder du`/`docker buildx du` or corresponding builder commands (depending on CLI/builder) show cache usage; cache cleanup must follow owner and CI policies.
+- Cache can be shared across builds and speeds up builds; clearing it indiscriminately can slow pipelines or discard unexported artifacts.
+- Having an independent cache does not mean all contents can be trusted blindly: build secrets must use appropriate BuildKit mechanisms rather than baking passwords into layers.
 
-Trong điều tra disk usage, phải nhận diện cả **Docker daemon** và **builder instance** đang dùng, tránh chỉ nhìn `docker system df` rồi kết luận đã đo đủ disk consumption.
+During a disk usage investigation, identify both the **Docker daemon** and the **active builder instance**, avoiding looking solely at `docker system df` and assuming all disk consumption has been measured.
 
-### 3.4. Docker container logs có thể chiếm đĩa ngoài writable layer
+### 3.4. Docker Container Logs Can Consume Disk Outside the Writable Layer
 
-Ứng dụng thường ghi stdout/stderr; Docker logging driver tiếp nhận và lưu/chuyển log. Với `json-file`, log file được daemon quản lý, không nhất thiết tính vào container writable layer. Mặc định `json-file` có thể **không tự rotate logs** nếu chưa cấu hình, dẫn đến disk pressure trên host.
+Applications typically write to stdout/stderr; the Docker logging driver captures and stores/forwards logs. With `json-file`, log files are managed by the daemon and are not necessarily counted inside the container's writable layer. By default, `json-file` may **not rotate logs automatically** if unconfigured, leading to host disk pressure.
 
 ```bash
 docker info --format 'DaemonDefaultLogDriver={{.LoggingDriver}}'
@@ -252,9 +252,9 @@ docker container inspect CONTAINER_NAME_OR_ID \
 docker logs --tail 30 CONTAINER_NAME_OR_ID
 ```
 
-Một logging driver như `local` có định dạng quản lý/rotation riêng; remote drivers có lifecycle/retention tại hệ thống đích. **Không đọc/chỉnh/sửa/truncate trực tiếp file logs trong Docker internal directories** khi daemon đang quản lý chúng. Điều chỉnh logging policy và rotation qua API/config được hỗ trợ, kết hợp central logging nếu cần.
+A logging driver like `local` has its own storage/rotation format; remote drivers follow lifecycle/retention on the destination system. **Do not read, edit, or truncate log files inside Docker's internal directories directly** while the daemon manages them. Adjust logging policy and rotation via supported API/configuration, combined with centralized logging if needed.
 
-Ví dụ chính sách `json-file` **mang tính minh họa**, không áp dụng mặc định:
+An **illustrative** `json-file` policy example, not applied by default:
 
 ```json
 {
@@ -266,58 +266,58 @@ Ví dụ chính sách `json-file` **mang tính minh họa**, không áp dụng m
 }
 ```
 
-Các giá trị trong `log-opts` phải là **chuỗi** theo quy tắc Docker daemon config. Thay đổi default driver/opts thường chỉ có hiệu lực đối với **containers mới được tạo** sau khi cập nhật daemon; các containers hiện tại có thể cần recreate đúng quy trình để nhận cấu hình mới.
+Values in `log-opts` must be **strings** per Docker daemon config rules. Changing default driver/opts usually takes effect only for **newly created containers** after updating the daemon; existing containers may need controlled recreation to pick up the new settings.
 
-## 4. Đường dẫn container được dựng từ nhiều lớp filesystem
+## 4. Container Paths Are Composed from Multiple Filesystem Layers
 
-Khi chạy:
+When running:
 
 ```bash
 docker exec CONTAINER_NAME_OR_ID ls -la /app/data
 ```
 
-Bạn thấy directory `/app/data` trong **container filesystem view**. Nhưng bytes có thể đến từ:
+You see the `/app/data` directory in the **container filesystem view**. However, the bytes may come from:
 
-1. Một file trong **image read-only layers**.
-2. Một file được tạo/sửa trong **container writable layer**.
-3. Một **named/anonymous volume** được mount vào `/app/data`.
-4. Một **bind mount** lấy từ daemon host path hoặc đường file share của Docker Desktop.
-5. Một **tmpfs** mount.
-6. Một loại filesystem/mount ảo khác như `/proc`, `/sys`, `/dev` do runtime/kernel cung cấp.
+1. A file in the **image read-only layers**.
+2. A file created/modified in the **container writable layer**.
+3. A **named/anonymous volume** mounted at `/app/data`.
+4. A **bind mount** taken from a daemon host path or a Docker Desktop file share path.
+5. A **tmpfs** mount.
+6. Another virtual filesystem/mount such as `/proc`, `/sys`, `/dev` provided by the runtime/kernel.
 
-Nếu một mount gắn vào `/app/data`, nội dung image/writable filesystem trước đó ở vị trí ấy có thể bị **che khuất**. Không thể chỉ nhìn tên path để biết lớp nào đang cung cấp dữ liệu.
+If a mount is attached at `/app/data`, previous image/writable filesystem contents at that path can be **obscured**. You cannot tell by path name alone which layer provides the data.
 
-### 4.1. Tư duy layered filesystem
+### 4.1. Layered Filesystem Mental Model
 
-Với classic `overlay2`, mô hình đơn giản:
+With classic `overlay2`, a simplified model is:
 
 ```text
-Container thấy /
+Container sees /
      |
      +-- mounted path /data ------------> named volume / bind / tmpfs
      |
      +-- merged filesystem view
              |
-             +-- upperdir: thay đổi riêng của container
-             +-- lowerdir: nhiều image read-only layers
-             +-- workdir: vùng hỗ trợ OverlayFS
+             +-- upperdir: container-specific changes
+             +-- lowerdir: multiple read-only image layers
+             +-- workdir: OverlayFS helper directory
 ```
 
-Một lần ghi sửa file vốn ở lowerdir có thể kích hoạt **copy-up** sang upperdir trước khi sửa. Khi container bị xóa, upperdir riêng bị loại bỏ, nhưng shared image layers vẫn có thể được containers khác sử dụng.
+Writing to modify a file that originated in `lowerdir` can trigger a **copy-up** to `upperdir` before the write. When the container is removed, its `upperdir` is discarded while shared image layers can still be used by other containers.
 
-Với **containerd image store**, snapshotters quản lý content/snapshots thay vì chỉ dùng classic graph driver; nguyên lý nhìn thấy một root filesystem được hợp nhất vẫn hữu ích, nhưng **tên và layout directory vật lý không nhất thiết trùng `/var/lib/docker/overlay2/...`**.
+With the **containerd image store**, snapshotters manage content/snapshots instead of just the classic graph driver; the concept of viewing a unified root filesystem remains useful, but **physical directory names and layouts do not necessarily match `/var/lib/docker/overlay2/...`**.
 
-### 4.2. `docker container diff` hiển thị thay đổi nào?
+### 4.2. What Changes Does `docker container diff` Show?
 
-Docker cung cấp `docker container diff` để xem một số thay đổi trong filesystem của container so với image tại những paths mà Docker theo dõi:
+Docker provides `docker container diff` to view certain changes in a container's filesystem relative to its image at paths tracked by Docker:
 
 ```bash
 docker container diff CONTAINER_NAME_OR_ID
 ```
 
-Các ký hiệu có thể gồm `A` (added), `C` (changed), `D` (deleted). Nhưng không coi `diff` là backup tool hoặc phương pháp kiểm toán đầy đủ data trong volumes/bind mounts/tmpfs. **Mounted data có lifecycle riêng**, không nên suy luận từ `diff` rằng một volume trống hay không bị sửa.
+Symbols can include `A` (added), `C` (changed), `D` (deleted). However, do not treat `diff` as a backup tool or a complete audit method for data in volumes/bind mounts/tmpfs. **Mounted data has its own lifecycle**; do not infer from `diff` that a volume is empty or unmodified.
 
-### 4.3. `docker ps --size` không đo tổng dữ liệu của ứng dụng
+### 4.3. `docker ps --size` Does Not Measure Total Application Data
 
 ```bash
 docker ps -a --size
@@ -325,42 +325,42 @@ docker system df
 docker system df -v
 ```
 
-`docker ps --size` mô tả dung lượng writable layer/container filesystem (và một vài thông tin virtual size theo backend), **không** cộng đầy đủ mọi bytes ở named volumes, bind mounts, logging backends, BuildKit builders và containerd artifacts trong mọi setup.
+`docker ps --size` describes the writable layer/container filesystem size (and certain virtual size information depending on backend); it does **not** fully sum all bytes in named volumes, bind mounts, logging backends, BuildKit builders, and containerd artifacts in every setup.
 
-`docker system df` thống kê theo categories mà Docker Engine quản lý, có các cột `TOTAL`, `ACTIVE`, `SIZE`, `RECLAIMABLE` tùy CLI. Nó **không phải kết quả `df -h` của host** và không mặc nhiên bao gồm storage bên ngoài daemon hay dữ liệu remote logs.
+`docker system df` aggregates categories managed by Docker Engine, with columns like `TOTAL`, `ACTIVE`, `SIZE`, `RECLAIMABLE` depending on CLI version. It is **not the host's `df -h` output** and does not automatically include storage outside the daemon or remote log data.
 
-### 4.4. `docker inspect .GraphDriver.Data` có thể phụ thuộc backend
+### 4.4. `docker inspect .GraphDriver.Data` Can Depend on the Backend
 
-Trên classic `overlay2`, `docker inspect` đôi khi hiển thị `GraphDriver.Data.LowerDir`, `UpperDir`, `MergedDir`, `WorkDir`. Các giá trị này là **chi tiết implementation**, không phải stable API cho ứng dụng đọc/ghi dữ liệu.
+On classic `overlay2`, `docker inspect` sometimes displays `GraphDriver.Data.LowerDir`, `UpperDir`, `MergedDir`, `WorkDir`. These values are **implementation details**, not a stable API for applications to read/write data.
 
 ```bash
 docker container inspect CONTAINER_NAME_OR_ID \
   --format '{{json .GraphDriver}}'
 ```
 
-Không nên hard-code `MergedDir` hoặc `UpperDir` trong backup scripts. Trên containerd snapshotter/backend khác, field có thể thiếu hoặc có cấu trúc khác. Lấy data thông qua **đường dẫn container được mount hoặc volume APIs/backup tools**, không sửa trực tiếp snapshot internals.
+Do not hard-code `MergedDir` or `UpperDir` in backup scripts. On containerd snapshotters or other backends, these fields may be missing or structured differently. Access data via **mounted container paths or volume APIs/backup tools**, rather than modifying snapshot internals directly.
 
-### 4.5. Linux kernel mounts và những file trông giống nằm trong image
+### 4.5. Linux Kernel Mounts and Files That Look Like They Are in the Image
 
-Các đường dẫn như `/proc`, `/sys`, `/dev` thường là virtual filesystems/runtime mounts. Các files `/etc/hosts`, `/etc/hostname`, `/etc/resolv.conf` có thể được Docker quản lý và mount vào container tùy môi trường. Vì vậy:
+Paths like `/proc`, `/sys`, `/dev` are usually virtual filesystems/runtime mounts. Files like `/etc/hosts`, `/etc/hostname`, `/etc/resolv.conf` may be managed and mounted into the container by Docker depending on environment. Therefore:
 
-- File xuất hiện ở path quen thuộc không chứng minh nó được `COPY` vào image.
-- Sửa file do runtime quản lý có thể mất sau recreate hoặc ghi đè khi network config đổi.
-- Không nên dùng image layer hoặc `docker commit` để lưu business data/runtime secrets.
-- Kiểm tra mount tables/runtime config trước khi dựa vào một path làm storage bền vững.
+- A file appearing at a familiar path does not prove it was `COPY`ed into the image.
+- Editing runtime-managed files may be lost on recreation or overwritten when network config changes.
+- Do not use image layers or `docker commit` to store business data/runtime secrets.
+- Check mount tables/runtime config before relying on a path as durable storage.
 
-Trong một image distroless không có shell, không thể giả định `docker exec ... mount` hoặc `ls` luôn chạy được; `docker inspect` từ host có thể phù hợp hơn và tránh cài tool debug vào production container.
+In a distroless image without a shell, you cannot assume `docker exec ... mount` or `ls` will run; `docker inspect` from the host may be more appropriate and avoids installing debug tools into production containers.
 
-## 5. Named volume: đường dẫn dữ liệu do Docker volume driver quản lý
+## 5. Named Volumes: Data Paths Managed by a Docker Volume Driver
 
-Một **Docker volume** là một tài nguyên storage được Docker quản lý theo một tên/ID và driver. Khi container được gắn volume, ứng dụng đọc/ghi **destination path trong container**, còn driver xử lý nơi lưu và lifecycle ngoài writable layer.
+A **Docker volume** is a storage resource managed by Docker via a name/ID and driver. When a container mounts a volume, the application reads/writes the **destination path inside the container**, while the driver handles storage location and lifecycle outside the writable layer.
 
-### 5.1. Cấu hình volume bằng Docker CLI
+### 5.1. Configuring a Volume via Docker CLI
 
-Ví dụ **minh họa**:
+**Illustrative** example:
 
 ```bash
-# Trên daemon lab, không dùng tên của dự án khác.
+# On a lab daemon; do not use names belonging to other projects.
 docker volume create example_data
 
 docker run --rm \
@@ -368,15 +368,15 @@ docker run --rm \
   busybox:1.36 sh -c 'ls -la /data'
 ```
 
-`example_data` là **volume name**. `/data` là container target. Với `local` driver trên Linux rootful mặc định, volume có thể có mountpoint giống:
+`example_data` is the **volume name**. `/data` is the container target. With the `local` driver on default rootful Linux, the volume may have a mountpoint like:
 
 ```text
 /var/lib/docker/volumes/example_data/_data
 ```
 
-**Đây chỉ là dạng path thường gặp.** Driver không nhất thiết là `local`, daemon có thể đổi `data-root`, Docker Desktop giữ dữ liệu trong VM, và storage plugins có thể dùng remote/network backends. Ứng dụng không nên tự ghép chuỗi `/var/lib/docker/volumes/<name>/_data`.
+**This is only a common path pattern.** The driver is not necessarily `local`, the daemon may use a custom `data-root`, Docker Desktop keeps data inside a VM, and storage plugins may use remote/network backends. Applications should never construct `/var/lib/docker/volumes/<name>/_data` strings themselves.
 
-### 5.2. `docker volume inspect` cho biết `Mountpoint`, không phải container path
+### 5.2. `docker volume inspect` Shows `Mountpoint`, Not the Container Path
 
 ```bash
 docker volume ls
@@ -385,16 +385,16 @@ docker volume inspect example_data --format '{{.Mountpoint}}'
 docker volume inspect example_data --format 'Name={{.Name}} Driver={{.Driver}} Scope={{.Scope}}'
 ```
 
-`Mountpoint` được trả về bởi **daemon/volume driver**. Nó có thể là path trên daemon Linux hoặc một mountpoint do plugin/VM quản lý, **không nhất thiết truy cập được** trên client laptop hay Windows/macOS host.
+`Mountpoint` is returned by the **daemon/volume driver**. It may be a path on the Linux daemon or a mountpoint managed by a plugin/VM, **not necessarily accessible** from a client laptop or Windows/macOS host.
 
-Để tìm đúng destination trong một container, dùng `docker container inspect .Mounts`, không tự suy từ `Mountpoint`:
+To find the exact destination inside a container, use `docker container inspect .Mounts` rather than guessing from `Mountpoint`:
 
 ```bash
 docker container inspect CONTAINER_NAME_OR_ID \
   --format '{{json .Mounts}}'
 ```
 
-Một mount volume có thể cho metadata dạng minh họa:
+A volume mount may yield illustrative metadata like:
 
 ```json
 [
@@ -411,21 +411,21 @@ Một mount volume có thể cho metadata dạng minh họa:
 ]
 ```
 
-**Đây không phải output bảo đảm đúng trên mọi hệ thống.** `Mode`, `Source`, `Driver`, `Propagation` có thể khác; ý chính là `Destination=/data` thuộc container namespace, `Source`/`Name` mô tả storage ở bên ngoài container writable layer. Không cần ghi/chmod vào `Source` bằng host commands.
+**This output is not guaranteed identical on every system.** `Mode`, `Source`, `Driver`, and `Propagation` can differ; the key takeaway is that `Destination=/data` belongs to the container namespace, while `Source`/`Name` describes storage outside the container's writable layer. You should not write or `chmod` `Source` using host commands unnecessarily.
 
-### 5.3. Named volume sống ngoài vòng đời một container
+### 5.3. Named Volumes Live Beyond a Single Container's Lifecycle
 
-Một container có thể bị xóa, image được nâng version, container ID đổi, nhưng named volume **vẫn tồn tại nếu không bị xóa**. Container mới gắn đúng volume có thể thấy dữ liệu cũ. Nếu mount đúng **một volume khác**, ứng dụng nhìn thấy dữ liệu khác; Docker không tự copy state giữa hai volumes.
+A container can be removed, its image upgraded, and its container ID changed, yet the named volume **persists if not deleted**. A new container attaching the same volume can see the old data. If it mounts **a different volume**, the application sees different data; Docker does not automatically copy state between two volumes.
 
-Phân biệt:
+Distinguish:
 
 ```text
 Container A -- /data --> named volume A
-Container B -- /data --> named volume A   (cùng dữ liệu khi được phép)
-Container C -- /data --> named volume B   (dữ liệu khác)
+Container B -- /data --> named volume A   (same data when permitted)
+Container C -- /data --> named volume B   (different data)
 ```
 
-Trong Compose:
+In Compose:
 
 ```yaml
 name: reporting_dev
@@ -441,83 +441,83 @@ volumes:
   data: {}
 ```
 
-Volume key `data` thường được Compose đặt tên Docker resource theo project, ví dụ `reporting_dev_data`. Nếu operator đổi tên project sang `reporting_ci`, volume được tạo/tra cứu theo project mới, trừ khi có `name:` hoặc `external` cụ thể. **Tên project thay đổi không tự di chuyển dữ liệu**.
+The volume key `data` is normally prefixed by Compose with the project name, e.g., `reporting_dev_data`. If the operator renames the project to `reporting_ci`, a volume is created/looked up under the new project unless an explicit `name:` or `external` is configured. **Changing the project name does not automatically migrate data.**
 
-### 5.4. Named volume khác anonymous volume
+### 5.4. Named Volumes Differ from Anonymous Volumes
 
 ```bash
-# -v /data chỉ yêu cầu một volume mount có target /data,
-# không cung cấp tên nguồn rõ ràng.
+# -v /data only requests a volume mount at target /data,
+# without providing an explicit source name.
 docker run --rm -v /data busybox:1.36 sh -c 'ls -la /data'
 ```
 
-Docker có thể tạo **anonymous volume** với tên/ID tự sinh cho target đó. Với những thao tác như `docker run --rm`, anonymous volumes gắn với container có thể bị xóa theo vòng đời/tùy chọn, còn named volume được giữ nếu không có lệnh xóa riêng. Các thao tác Compose recreate/down cũng có flags và behavior riêng đối với anonymous volumes.
+Docker can create an **anonymous volume** with an auto-generated name/ID for that target. With operations like `docker run --rm`, anonymous volumes attached to the container can be removed depending on lifecycle/flags, whereas named volumes are kept unless explicitly deleted. Compose recreate/down operations also have distinct flags and behavior for anonymous volumes.
 
-**Không dùng anonymous volume như cơ chế backup dữ liệu production** chỉ vì đôi khi volume cũ vẫn còn sau khi container mất. Hãy đặt tên rõ, khai báo owner/lifecycle, backup và quan sát bằng Docker APIs.
+**Do not use anonymous volumes as a production backup mechanism** just because old volumes sometimes linger after containers vanish. Give volumes clear names, declare owners/lifecycles, back them up, and inspect them via Docker APIs.
 
-### 5.5. Volume và bind mount đều có thể che dữ liệu image
+### 5.5. Both Volumes and Bind Mounts Can Obscure Image Data
 
-Khi mount một volume rỗng vào thư mục trong container đã có file từ image, Docker có thể **populate nội dung image vào volume lần đầu** trong các điều kiện được hỗ trợ (trừ khi chọn cơ chế `volume-nocopy`). Bind mount thường **che nội dung image** bằng source host ngay lập tức mà không có cơ chế population tương tự.
+When mounting an empty volume onto a container directory that already contains files from the image, Docker can **populate image contents into the volume on first mount** under supported conditions (unless `volume-nocopy` is used). Bind mounts typically **obscure image contents** with the host source immediately without any similar population mechanism.
 
-Vì vậy:
+Therefore:
 
-- Named volume mới mount vào `/app/default-data` đôi khi xuất hiện file “mặc định” từ image.
-- Bind mount một thư mục host rỗng vào cùng path có thể khiến file mặc định **không còn nhìn thấy** trong container.
-- Lần chạy sau với named volume đã có dữ liệu **không có nghĩa Docker luôn ghi đè dữ liệu đó** bằng bản image mới.
+- A new named volume mounted at `/app/default-data` may initially show "default" files from the image.
+- Bind-mounting an empty host directory onto the same path can make default files **disappear** from inside the container.
+- Subsequent runs with an already-populated named volume **do not mean Docker always overwrites that data** with a new image's defaults.
 
-Đây là nguyên nhân phổ biến của hiện tượng “file biến mất sau khi mount volume” hoặc “image mới đã thay defaults nhưng volume vẫn chứa dữ liệu cũ”.
+This is a common cause of "files disappeared after mounting a volume" or "the new image updated defaults, yet the volume still has old data."
 
-### 5.6. Local volume không đồng nghĩa đã được sao lưu
+### 5.6. A Local Volume Is Not Automatically Backed Up
 
-Docker named volume `local` thường gắn với **một Docker daemon host/VM**. Nó không tự:
+A `local` Docker named volume is usually tied to **one Docker daemon host/VM**. It does not automatically:
 
-- Replicate sang host thứ hai.
-- Có transaction-consistent snapshots cho PostgreSQL/MySQL.
-- Được encrypt at rest bằng KMS.
-- Có chính sách retention/point-in-time restore.
-- Sống sót sau xóa nhầm volume, disk failure hoặc mất VM disk image.
+- Replicate to a second host.
+- Provide transaction-consistent snapshots for PostgreSQL/MySQL.
+- Encrypt at rest with KMS.
+- Provide retention/point-in-time restore policies.
+- Survive accidental volume deletion, disk failure, or loss of the VM disk image.
 
-Nếu là database hoặc data có giá trị, cần sử dụng backup tool phù hợp với ứng dụng/volume driver và **thử restore**, thay vì chỉ xác nhận `docker volume inspect` trả về thành công.
+For databases or valuable data, use backup tools suited to the application/volume driver and **test restores**, rather than merely confirming `docker volume inspect` succeeds.
 
-## 6. Bind mount: `source` thuộc host, `target` thuộc container
+## 6. Bind Mounts: `source` Belongs to the Host, `target` Belongs to the Container
 
-Với **bind mount**, Docker ánh xạ một file/directory cụ thể của **Docker daemon host** vào một path của container. Đường dẫn host source được người vận hành chọn; Docker không tự chuyển source thành `<data-root>/volumes/...` như named volume.
+With a **bind mount**, Docker maps a specific file/directory on the **Docker daemon host** into a container path. The host source path is chosen by the operator; Docker does not relocate the source into `<data-root>/volumes/...` as it does with named volumes.
 
-### 6.1. Hai cách viết
+### 6.1. Two Syntaxes
 
 ```bash
-# Dạng tường minh được khuyến nghị khi cần kiểm soát source:
+# Explicit form recommended when strict source control is needed:
 docker run --mount \
   type=bind,source=/srv/myapp/config,target=/etc/myapp,readonly \
   example/app:1.0
 
-# Dạng ngắn: host-source:container-target[:options]
+# Short form: host-source:container-target[:options]
 docker run \
   -v /srv/myapp/config:/etc/myapp:ro \
   example/app:1.0
 ```
 
-Các lệnh mang tính **minh họa**, không chạy nếu host path chưa tồn tại hay image chỉ là placeholder. Tùy chọn `readonly`/`:ro` giới hạn quyền ghi **qua mount** trong container, không chứng minh source đã mã hóa, backup hay hạn chế Docker daemon API nếu source là socket.
+These commands are **illustrative**; do not run them if the host path does not exist or the image is a placeholder. The `readonly`/`:ro` option restricts write access **through the mount** inside the container; it does not prove the source is encrypted, backed up, or that the Docker daemon API is restricted if the source is a socket.
 
-### 6.2. Đường dẫn tuyệt đối trên host khác đường dẫn trong container
+### 6.2. Absolute Host Paths Differ from Container Paths
 
-Giả sử host có:
+Suppose the host has:
 
 ```text
-Host daemon:
+Daemon host:
 /srv/app/logs/event.log
 
 Container:
 /var/log/myapp/event.log
 ```
 
-Khi bind source `/srv/app/logs` vào target `/var/log/myapp`, một process trong container đọc `/var/log/myapp/event.log` nhưng host operator xem `/srv/app/logs/event.log`. **Hai đường dẫn khác nhau có thể trỏ đến cùng data**, vì mount namespace ánh xạ chúng.
+When bind-mounting source `/srv/app/logs` to target `/var/log/myapp`, a process inside the container reads `/var/log/myapp/event.log` while the host operator views `/srv/app/logs/event.log`. **Two different paths can point to the same data**, because the mount namespace maps them.
 
-Ngược lại, nếu không có mount tương ứng, file trong container `/var/log/myapp/event.log` có thể nằm ở container writable layer. **Đừng tìm một file bằng cách grep cùng tên đường dẫn trên host rồi suy rằng Docker đã mất dữ liệu.**
+Conversely, if there is no matching mount, `/var/log/myapp/event.log` in the container may reside in the container's writable layer. **Do not search for a file by grepping the exact container path on the host and then assume Docker lost the data.**
 
-### 6.3. Relative bind path và Docker Compose
+### 6.3. Relative Bind Paths and Docker Compose
 
-Compose hỗ trợ short syntax như:
+Compose supports short syntax such as:
 
 ```yaml
 services:
@@ -527,97 +527,97 @@ services:
       - ./site:/usr/share/nginx/html:ro
 ```
 
-Ở Compose local, `./site` là host source được giải quyết theo **quy tắc Compose project directory và thứ tự các file `-f`**. Trong nhiều-file merge thông thường, relative paths dùng base directory của file Compose đầu tiên, trừ các cơ chế/tùy chọn đổi base được hỗ trợ.
+In local Compose, `./site` is a host source resolved according to **Compose project directory rules and the order of `-f` files**. In typical multi-file merges, relative paths use the base directory of the first Compose file, unless supported base-override mechanisms/flags are used.
 
-Lệnh cần kiểm tra model trước khi thay đổi:
+Command to inspect the model before making changes:
 
 ```bash
 docker compose -p myproject -f compose.yaml config
 ```
 
-`config` có thể hiển thị host source path đã được normalize; đó **không phải bằng chứng** host directory có file đúng, permissions hợp lệ hoặc daemon remote có thể sử dụng source.
+`config` can show the normalized host source path; that **is not proof** that the host directory contains the right files, has valid permissions, or is usable by a remote daemon.
 
-### 6.4. Remote daemon: đường dẫn source nằm phía daemon
+### 6.4. Remote Daemon: The Source Path Lives on the Daemon Side
 
 ```text
-Laptop chạy Docker CLI:
+Laptop running Docker CLI:
     ~/myproject
     /home/me/data
 
 Remote Linux Docker daemon:
     /srv/app/data
 
-Container trên remote daemon:
+Container on remote daemon:
     /data
 ```
 
-Nếu Docker CLI trên laptop yêu cầu bind mount `source=/srv/app/data,target=/data`, đường dẫn source thuộc **remote Linux daemon host**. Docker không tự đồng bộ `/home/me/data` từ laptop tới server.
+If the Docker CLI on a laptop requests bind mount `source=/srv/app/data,target=/data`, the source path belongs to the **remote Linux daemon host**. Docker does not automatically sync `/home/me/data` from the laptop to the server.
 
-Docker Desktop là **ngoại lệ có tích hợp file sharing** để cho container Linux VM mount các host paths được chia sẻ. Cơ chế này không chứng minh một remote Docker Engine thông thường hỗ trợ truyền source từ client qua mạng.
+Docker Desktop is an **exception with built-in file sharing** allowing the Linux VM's containers to mount shared host paths. That mechanism does not prove a standard remote Docker Engine supports transferring bind sources from the client over the network.
 
-### 6.5. Bind mount có thể ghi trực tiếp vào host
+### 6.5. Bind Mounts Can Write Directly to the Host
 
-Nếu bind mount được cấp write access, container process có thể tạo/xóa/chỉnh file trong host source theo quyền filesystem. Điều này có nghĩa:
+If a bind mount is granted write access, the container process can create/delete/modify files in the host source subject to filesystem permissions. This means:
 
-- Bảo vệ mount source bằng `readonly` khi chỉ cần đọc.
-- Không mount host filesystem root `/`, Docker socket, home directory chứa secrets hoặc cấu hình daemon vào ứng dụng không tin cậy.
-- Không chạy process root hoặc `--privileged` chỉ để vượt quyền UID/GID của host file.
-- Nếu dùng SELinux, AppArmor, user namespace/rootless, cần hiểu mount labeling và ownership tương ứng.
-- Bind mount data không có cơ chế tự versioning hay backup; sự thay đổi có thể xuất hiện ngay trên host.
+- Protect mount sources with `readonly` when only read access is needed.
+- Never mount the host root filesystem `/`, the Docker socket, home directories containing secrets, or daemon configuration into untrusted applications.
+- Never run processes as root or `--privileged` just to bypass host file UID/GID permissions.
+- When using SELinux, AppArmor, user namespaces/rootless mode, understand the corresponding mount labeling and ownership rules.
+- Bind mount data has no built-in versioning or backup; changes appear immediately on the host.
 
-Một bind mount không nằm dưới Docker `data-root` **vẫn** là dữ liệu mà một container có thể thao tác. Vì vậy nếu chỉ backup `/var/lib/docker` bạn có thể **bỏ sót hoàn toàn** bind-mounted database và source files đặt ở `/srv`.
+A bind mount outside Docker's `data-root` is **still** data a container can modify. Therefore, backing up only `/var/lib/docker` can **completely miss** bind-mounted databases and source files placed in `/srv`.
 
-## 7. tmpfs và filesystem ảo: không phải mọi đường dẫn đều lưu trên đĩa
+## 7. tmpfs and Virtual Filesystems: Not Every Path Is Stored on Disk
 
-Docker có thể cấp **tmpfs mounts** cho container Linux để đặt dữ liệu tạm trong bộ nhớ của host/VM. Dữ liệu trên tmpfs **không persist** sau khi container dừng, dù path trông giống một directory bình thường.
+Docker can provide **tmpfs mounts** to Linux containers to place temporary data in host/VM memory. Data on tmpfs **does not persist** after the container stops, even though the path looks like a normal directory.
 
 ```bash
-# Chỉ ví dụ trên daemon LAB; không chứa dữ liệu thật.
+# Example only on a LAB daemon; contains no real data.
 docker run --rm \
   --tmpfs /scratch \
   busybox:1.36 sh -c \
   'printf "temporary\n" > /scratch/example.txt; cat /scratch/example.txt'
 ```
 
-Đường dẫn `/scratch` trong container là target của tmpfs, **không phải** `/scratch` trên host và cũng không phải `/var/lib/docker/scratch`. Trên Linux, memory/swap/accounting và tmpfs constraints tùy kernel, cgroups/daemon settings; **không dùng tmpfs làm storage bền vững cho database**.
+The `/scratch` path inside the container is a tmpfs target, **not** `/scratch` on the host and not `/var/lib/docker/scratch`. On Linux, memory/swap/accounting and tmpfs constraints depend on kernel, cgroup/daemon settings; **do not use tmpfs as durable storage for a database**.
 
-### 7.1. So sánh nơi dữ liệu đến từ
+### 7.1. Comparing Where Data Comes From
 
-| Path container | Nguồn dữ liệu có thể | Có tồn tại sau container remove? |
+| Container path | Possible data source | Survives container removal? |
 | --- | --- | --- |
-| `/app/bin/server` | Image read-only layers | Image vẫn có file, nhưng không phải trạng thái writable của container |
-| `/app/runtime/cache.txt` | Writable layer (nếu không mount) | **Không**, khi xóa chính container |
-| `/data/orders.db` | Named volume vào `/data` | **Thường có**, nếu volume không bị xóa |
-| `/config/app.yaml` | Host bind mount vào `/config` | File host tồn tại độc lập, nếu không bị xóa/sửa |
-| `/scratch/temp.bin` | tmpfs vào `/scratch` | **Không**, khi mount không còn |
-| `/proc/self/status` | procfs ảo | Không phải dữ liệu ứng dụng được lưu như file trên disk |
-| `/run/secrets/token` | Tùy backend: Compose file source, Swarm tmpfs, secret agent | Phụ thuộc backend, không suy từ tên path |
+| `/app/bin/server` | Image read-only layers | The image still has the file, not container writable state |
+| `/app/runtime/cache.txt` | Writable layer (if unmounted) | **No**, lost when that container is removed |
+| `/data/orders.db` | Named volume mounted at `/data` | **Usually yes**, if the volume is not deleted |
+| `/config/app.yaml` | Host bind mount at `/config` | Host file persists independently if not deleted/modified |
+| `/scratch/temp.bin` | tmpfs mounted at `/scratch` | **No**, lost when the mount disappears |
+| `/proc/self/status` | Virtual procfs | Not application data stored as a file on disk |
+| `/run/secrets/token` | Backend-dependent: Compose file source, Swarm tmpfs, secret agent | Depends on backend; do not infer from path name |
 
-### 7.2. Một path tên “secrets” không chứng minh lưu trong RAM
+### 7.2. A Path Named "secrets" Does Not Prove In-Memory Storage
 
-Một Docker Compose secret được cấp từ **file host** thường đi qua read-only bind mount (trong Compose local Linux), có thể xuất hiện tại `/run/secrets/token`. Nhưng source host file vẫn có thể nằm trên disk. Trong Docker Swarm Linux, secret objects có cơ chế quản lý và in-memory task mount khác.
+A Docker Compose secret supplied from a **host file** often goes through a read-only bind mount (in local Linux Compose) and can appear at `/run/secrets/token`. Yet the host source file may still sit on disk. In Docker Swarm on Linux, secret objects use a different management mechanism and in-memory task mount.
 
-Do đó **container path `/run/secrets/...` không tự bảo đảm encryption at rest hay in-memory backing**. Phải biết ai cấp mount và source/storage backend.
+Hence **the container path `/run/secrets/...` does not by itself guarantee encryption at rest or in-memory backing**. You must know who provides the mount and the source/storage backend.
 
-### 7.3. Read-only root filesystem cũng không thay đổi volume lifecycle
+### 7.3. A Read-Only Root Filesystem Does Not Alter Volume Lifecycles
 
-Một container chạy `--read-only` có root filesystem read-only, nhưng vẫn có thể được cấp writable volume/tmpfs theo cấu hình:
+A container running with `--read-only` has a read-only root filesystem, yet can still be given writable volumes/tmpfs per configuration:
 
 ```bash
-# Pattern runtime minh họa cho app hỗ trợ rootfs read-only.
+# Illustrative runtime pattern for an app supporting a read-only rootfs.
 docker run --read-only \
   --mount type=volume,source=app_state,target=/var/lib/app \
   --tmpfs /tmp \
   example/app:1.0
 ```
 
-`app_state` cần tồn tại hoặc được Docker tạo trong môi trường phù hợp; image placeholder không chạy nguyên văn. Ở đây rootfs read-only **không có nghĩa** `/var/lib/app` hoặc `/tmp` cũng read-only: những mount có permissions riêng. Vì vậy phải xem từng mount và quyền `RW`, không chỉ một flag container.
+`app_state` must exist or be created by Docker in an appropriate environment; the placeholder image cannot be run verbatim. Here a read-only rootfs **does not mean** `/var/lib/app` or `/tmp` are also read-only: mounts have their own permissions. Inspect each mount and its `RW` flag rather than relying on a single container flag.
 
-## 8. Các công cụ quan sát storage đáng tin cậy của Docker
+## 8. Reliable Docker Storage Observation Tools
 
-Thay vì tự tìm và chỉnh file dưới `/var/lib/docker`, bắt đầu bằng **Docker Engine API/CLI**. Những lệnh sau không xóa data, nhưng vẫn có thể tiết lộ host paths, labels, image IDs và metadata nhạy cảm.
+Instead of digging through and editing files under `/var/lib/docker`, start with the **Docker Engine API/CLI**. The following commands do not delete data, though they may reveal host paths, labels, image IDs, and sensitive metadata.
 
-### 8.1. Xác định đúng Docker daemon
+### 8.1. Identify the Right Docker Daemon
 
 ```bash
 docker context show
@@ -629,25 +629,25 @@ docker info --format \
   'DriverStatus={{json .DriverStatus}}'
 ```
 
-Docker CLI có thể chạy qua context SSH/remote; kết quả data-root thuộc daemon được chọn. Không dùng lệnh Docker quản lý dữ liệu nếu chưa kiểm tra context/host vì dễ thao tác nhầm production.
+The Docker CLI can run via SSH/remote contexts; `data-root` results belong to the selected daemon. Do not run data-management Docker commands without checking context/host first, as it is easy to hit production by mistake.
 
-### 8.2. Phân tích dung lượng theo đối tượng
+### 8.2. Analyze Space Usage by Object
 
 ```bash
 docker system df
 docker system df -v
 
-# Chỉ quan sát danh sách objects:
+# Read-only object listings:
 docker image ls
 docker ps -a --size
 docker volume ls
 ```
 
-`docker system df -v` thường giúp nhận biết images shared/unique size, containers writable size và local volumes theo khả năng backend. Tuy nhiên không coi `RECLAIMABLE` là **được phép xóa ngay**: stopped container, image hay volume có thể là thành phần rollback/backup quan trọng.
+`docker system df -v` often helps identify shared/unique image sizes, container writable sizes, and local volumes per backend capabilities. However, never treat `RECLAIMABLE` as **safe to delete immediately**: stopped containers, images, or volumes may be critical rollback/backup assets.
 
-Khi Docker Desktop báo disk image lớn, `docker system df` có thể khác dung lượng nhìn từ host filesystem do VM, sparse disk image, internal space và garbage collection. Cần đối chiếu **Desktop Settings** với metrics bên trong backend, không tự xóa disk image file để “tiết kiệm đĩa”.
+When Docker Desktop reports a large disk image, `docker system df` can differ from the size seen on the host filesystem due to VM, sparse disk image, internal space, and garbage collection mechanics. Cross-check **Desktop Settings** with metrics inside the backend, and never delete the disk image file directly to "save disk."
 
-### 8.3. Xem một container gắn những storage nào
+### 8.3. Check Which Storage Is Attached to a Container
 
 ```bash
 docker container inspect CONTAINER_NAME_OR_ID \
@@ -663,11 +663,11 @@ docker container inspect CONTAINER_NAME_OR_ID \
   --format '{{json .GraphDriver}}'
 ```
 
-`Mounts` thường là nguồn phù hợp nhất cho **effective mounts**, gồm `Type`, `Source`, `Destination`, `RW`, `Name`, `Driver` tùy loại. Các trường `.HostConfig.*` có thể giúp điều tra cách container được cấu hình nhưng **không phải lúc nào cũng phản ánh toàn bộ mounts** nếu chỉ nhìn một field.
+`Mounts` is usually the best source for **effective mounts**, showing `Type`, `Source`, `Destination`, `RW`, `Name`, and `Driver` per type. `.HostConfig.*` fields can help investigate how the container was configured, but **do not always reflect all mounts** when looking at a single field.
 
-**Điểm quan trọng:** `.Mounts[].Destination` là container path. `.Mounts[].Source` mô tả host/driver source theo backend. Đừng nhầm field `Source` với file path của laptop khi dùng remote context.
+**Key point:** `.Mounts[].Destination` is the container path. `.Mounts[].Source` describes the host/driver source per backend. Do not confuse `Source` with a local laptop file path when using a remote context.
 
-### 8.4. Quan sát named volume qua API
+### 8.4. Observe Named Volumes via the API
 
 ```bash
 docker volume ls
@@ -676,18 +676,18 @@ docker volume inspect VOLUME_NAME \
   --format 'Name={{.Name}} Driver={{.Driver}} Mountpoint={{.Mountpoint}}'
 ```
 
-Với Compose, tên volume thực có thể gồm project prefix hoặc bị override bằng top-level `volumes.<key>.name`. Ví dụ container mount `/var/lib/postgresql/data` nhưng volume name là `shop_prod_dbdata` và volume Mountpoint là một path do Docker quản lý. **Ba chuỗi này không cùng là một đường dẫn.**
+With Compose, the actual volume name may include a project prefix or be overridden by top-level `volumes.<key>.name`. For example, a container mounts `/var/lib/postgresql/data`, yet the volume name is `shop_prod_dbdata` and the volume `Mountpoint` is a Docker-managed path. **These three strings are not the same path.**
 
-### 8.5. Quan sát file nào thay đổi trong container writable layer
+### 8.5. Observe Files Changed in the Container Writable Layer
 
 ```bash
 docker container diff CONTAINER_NAME_OR_ID
 docker ps -a --size
 ```
 
-Không coi `container diff` là cách thấy mọi changes trong volume/bind mount. Một file `/data/report.json` bên trong container có thể thuộc bind mount; `diff` không phải công cụ xác nhận có backup file đó.
+Do not treat `container diff` as a way to see all changes inside volumes/bind mounts. A `/data/report.json` file inside a container might belong to a bind mount; `diff` is not a tool to verify backups of that file.
 
-### 8.6. Kiểm tra logging backend
+### 8.6. Check the Logging Backend
 
 ```bash
 docker info --format '{{.LoggingDriver}}'
@@ -696,49 +696,49 @@ docker container inspect CONTAINER_NAME_OR_ID \
 docker logs --tail 100 CONTAINER_NAME_OR_ID
 ```
 
-Không truy cập trực tiếp Docker daemon-managed log files để truncate hoặc chỉnh sửa. `docker logs` có thể chứa user data/secrets; tránh đăng nội dung đầy đủ vào public tickets. Khi disk pressure, chọn logging options, aggregation, retention đúng chính sách.
+Do not access Docker daemon-managed log files directly to truncate or edit them. `docker logs` may contain user data/secrets; avoid pasting full contents into public tickets. Under disk pressure, configure logging options, aggregation, and retention per policy.
 
-### 8.7. Docker Desktop: dùng Settings và công cụ được hỗ trợ
+### 8.7. Docker Desktop: Use Supported Settings and Tools
 
-Trên Docker Desktop macOS/Windows/Linux, storage của Linux containers thường nằm trong **disk image của VM/backend**, không phải một bản sao nguyên dạng của `/var/lib/docker` trên native host. Trong Settings → Resources → Advanced có thể xem **Disk image location** và resource limits (giao diện/khả năng thay đổi theo OS/version).
+On Docker Desktop for macOS/Windows/Linux, Linux container storage generally resides in a **VM/backend disk image**, not an exact replica of `/var/lib/docker` on a native host. Under Settings → Resources → Advanced, you can view **Disk image location** and resource limits (UI/options vary by OS/version).
 
-Với Docker Desktop, **đừng di chuyển VM disk image bằng Finder/Explorer khi Desktop đang chạy**. Một số phiên bản/VMM có image riêng và thay backend làm images/containers/volumes của backend cũ không xuất hiện trong backend mới dù dữ liệu có thể vẫn còn trên disk cũ. Dùng workflow chính thức để move/backup/restore và luôn xác minh Docker context đang dùng.
+With Docker Desktop, **never move the VM disk image using Finder/Explorer while Desktop is running**. Different versions/VMMs have their own images, and switching backends can hide images/containers/volumes from the old backend even though the data may still sit in the old disk file. Use official workflows to move/backup/restore and always verify the active Docker context.
 
-### 8.8. Phân biệt Docker-managed paths và OS disk usage
+### 8.8. Distinguish Docker-Managed Paths from OS Disk Usage
 
-Các nguồn cần đo khác nhau:
+Different sources require different measurements:
 
 ```text
 Docker Engine API:
     docker system df -v
 
 Operating system host:
-    filesystem free space/quota, mount points, disk health
+    filesystem free space/quotas, mount points, disk health
 
 Containerd backend:
-    content/snapshotter root, nếu được bật/cấu hình riêng
+    content/snapshotter root, if enabled/configured separately
 
 Docker Desktop:
-    VM disk image logical size vs actual host disk usage
+    VM disk image logical size vs. actual host disk usage
 
 External volumes / bind paths:
-    storage driver, NFS/cloud disk hoặc host directory khác
+    storage driver, NFS/cloud disk, or other host directories
 ```
 
-Không có một lệnh Docker duy nhất đo đầy đủ tất cả những nơi trên trong mọi topology. Khi dung lượng bị đầy, trước hết xác định **filesystem nào thực sự đã cạn** rồi mới xem object nào tiêu thụ nó.
+No single Docker command measures all of these across every topology. When space runs out, first identify **which filesystem is actually full** before checking which object is consuming it.
 
-## 9. Bài thực hành A — Xác định backend và đường dẫn Docker mà không sửa dữ liệu
+## 9. Practice Lab A — Identify the Docker Backend and Paths Without Modifying Data
 
-Mục tiêu là **đọc metadata** của daemon hiện tại, không can thiệp vào Docker internal files hay làm thay đổi workloads.
+The goal is to **read metadata** from the current daemon without touching Docker internal files or altering workloads.
 
-### 9.1. Điều kiện an toàn
+### 9.1. Safety Conditions
 
-- Chỉ chạy trên Docker Engine/daemon bạn **được phép quan sát**. Trước khi sử dụng Docker CLI, xác định context có phải production/remote không.
-- Câu lệnh áp dụng Docker CLI hiện đại; format của output phụ thuộc Docker Engine version và backend.
-- Không cần `sudo` hoặc quyền root trên host nếu current Docker client đã được phép kết nối daemon. Nếu không có quyền, liên hệ operator; không tự đổi ACL socket.
-- Không chạy `prune`, `rm`, `mv`, `chown`, `chmod` hay `systemctl restart docker`.
+- Run only against a Docker Engine/daemon you are **authorized to observe**. Before using the Docker CLI, verify whether the context is production/remote.
+- Commands apply to modern Docker CLI; output formatting depends on Docker Engine version and backend.
+- No `sudo` or host root is needed if the current Docker client is already permitted to connect to the daemon. If you lack access, contact an operator; do not alter socket ACLs yourself.
+- Do not run `prune`, `rm`, `mv`, `chown`, `chmod`, or `systemctl restart docker`.
 
-### 9.2. Thu thập sự thật về daemon
+### 9.2. Gather Facts About the Daemon
 
 ```bash
 docker context show
@@ -749,21 +749,21 @@ docker info --format 'DriverStatus={{json .DriverStatus}}'
 docker info --format 'LogDriver={{.LoggingDriver}}'
 ```
 
-Hãy ghi vào bảng:
+Record in a table:
 
-| Thông số | Giá trị từ môi trường thực |
+| Parameter | Value from actual environment |
 | --- | --- |
-| Docker context | Điền từ `docker context show` |
-| Engine version | Điền từ `docker version` |
-| DockerRootDir | Điền từ `docker info` |
-| Storage backend | Điền từ Driver/DriverStatus |
-| Rootful hay rootless? | Xác minh từ daemon security options và chính sách runtime |
-| Default logging driver | Điền từ `docker info` |
-| Có containerd image store? | Chỉ kết luận khi metadata/backend xác nhận |
+| Docker context | Fill from `docker context show` |
+| Engine version | Fill from `docker version` |
+| DockerRootDir | Fill from `docker info` |
+| Storage backend | Fill from Driver/DriverStatus |
+| Rootful or rootless? | Verify from daemon security options and runtime policy |
+| Default logging driver | Fill from `docker info` |
+| Containerd image store active? | Conclude only when metadata/backend confirms it |
 
-Nếu `DockerRootDir` khác `/var/lib/docker`, phân biệt đây là **config đã tùy biến**, rootless Docker, Windows backend hoặc Docker Desktop context. Không “sửa” dữ liệu về `/var/lib/docker` để đồng nhất bài học.
+If `DockerRootDir` differs from `/var/lib/docker`, distinguish whether it is a **custom config**, rootless Docker, Windows backend, or Docker Desktop context. Do not "fix" data back to `/var/lib/docker` just to match the lesson.
 
-### 9.3. So sánh storage consumption
+### 9.3. Compare Storage Consumption
 
 ```bash
 docker system df
@@ -772,63 +772,63 @@ docker ps -a --size
 docker volume ls
 ```
 
-Hãy quan sát ít nhất một ví dụ `Images`, `Containers`, `Local Volumes` nếu có. Trả lời: điều gì thuộc writable layer? Dữ liệu logs và external bind mounts có được tính đầy đủ không? Nếu `docker system df -v` không báo một category bạn mong đợi, **đó không chứng minh category ấy không tiêu tốn disk**.
+Observe at least one example of `Images`, `Containers`, and `Local Volumes` if present. Answer: what belongs to the writable layer? Are logs and external bind mounts fully counted? If `docker system df -v` does not report a category you expected, **that does not prove the category consumes zero disk**.
 
-### 9.4. Trình bày kết luận cho lab A
+### 9.4. Present Findings for Lab A
 
-Một báo cáo đạt yêu cầu không cần chép host-sensitive paths và full container metadata:
+An acceptable report does not need host-sensitive paths or full container metadata:
 
 ```text
 Context type: local / desktop / remote
 Engine backend: classic storage driver / containerd image store / unknown
-DockerRootDir: <đường dẫn đã được redacted nếu cần>
-containerd storage root: <có xác minh bằng cấu hình backend hay chưa>
-Volume location: do volume driver quản lý, không suy từ container path
-Logging driver: <quan sát thực tế>
-Kết luận: DockerRootDir và container filesystem target không cùng namespace.
+DockerRootDir: <path redacted if needed>
+containerd storage root: <whether verified via backend configuration>
+Volume location: managed by volume driver, not inferred from container path
+Logging driver: <actual observation>
+Conclusion: DockerRootDir and container filesystem target are not in the same namespace.
 ```
 
-**Không** dùng `sudo ls -R /var/lib/docker` như điều kiện bắt buộc của bài, vì nó có thể tiết lộ metadata/credentials và không phản ánh containerd backend mới hoặc Docker Desktop VM.
+**Do not** treat `sudo ls -R /var/lib/docker` as a required step, as it can expose metadata/credentials and does not reflect the new containerd backend or Docker Desktop VMs.
 
-## 10. Bài thực hành B — Ba loại dữ liệu, ba vòng đời: layer, volume, bind, tmpfs
+## 10. Practice Lab B — Four Storage Types, Distinct Lifecycles: Layer, Volume, Bind, tmpfs
 
-Lab này chạy một container BusyBox **trên daemon thử nghiệm riêng** để quan sát bốn target paths trong container:
+This lab runs a BusyBox container **on a dedicated test daemon** to observe four target paths inside the container:
 
-| Path container | Loại storage | Kỳ vọng qua `stop/start` cùng container | Kỳ vọng sau xóa container |
+| Container path | Storage type | Expected across `stop/start` of same container | Expected after removing container |
 | --- | --- | --- | --- |
-| `/layer-only.txt` | Container writable layer | Còn | Mất khỏi container mới |
-| `/persistent/volume.txt` | Named volume | Còn | Còn nếu dùng lại đúng named volume |
-| `/host/share.txt` | Host bind mount | Còn | Còn trên host source nếu chưa bị xóa |
-| `/scratch/temp.txt` | tmpfs | Mất sau stop/restart | Mất |
+| `/layer-only.txt` | Container writable layer | Retained | Lost from new container |
+| `/persistent/volume.txt` | Named volume | Retained | Retained if reusing the same named volume |
+| `/host/share.txt` | Host bind mount | Retained | Retained on host source if not deleted |
+| `/scratch/temp.txt` | tmpfs | Lost after stop/restart | Lost |
 
-### 10.1. Preflight và chuẩn bị thư mục chỉ cho lab
+### 10.1. Preflight and Preparing a Lab-Only Directory
 
-**Chỉ thực hiện nếu** Docker context là daemon lab, không phải production/shared host có dữ liệu của người khác. Dùng Bash trên Linux/WSL với Docker Engine Linux containers; nếu host/shell khác, cần điều chỉnh path syntax.
+**Execute only if** the Docker context is a lab daemon, not a production/shared host with other people's data. Use Bash on Linux/WSL with Linux-container Docker Engine; on other hosts/shells, adjust path syntax accordingly.
 
 ```bash
 docker context show
 docker version
 
-# Tên cố định của lab: CHỈ chạy nếu chưa tồn tại.
+# Fixed lab names: run ONLY if they do not already exist.
 docker ps -a --filter 'name=^/engine03_lab$'
 docker volume ls --filter 'name=^engine03_lab_data$'
 ```
 
-Nếu một container/volume cùng tên đã có, **dừng và chọn tên khác**, không xóa tài nguyên của người khác. Cũng kiểm tra working directory bạn định sử dụng là thư mục riêng của lab.
+If a container/volume with the same name already exists, **stop and choose another name**; do not delete someone else's resources. Also verify your working directory is a dedicated lab directory.
 
-Từ một thư mục mới do bạn sở hữu:
+From a new directory you own:
 
 ```bash
 mkdir -p engine03-lab/host-share
 cd engine03-lab
 ```
 
-Hãy xác nhận `pwd` trỏ đúng **thư mục lab vừa tạo**. Khi dùng Docker Desktop, thư mục này phải nằm trên filesystem được chia sẻ vào Linux VM; khi dùng remote daemon, `$(pwd)` trên client không phải host source remote hợp lệ trong mọi trường hợp.
+Confirm `pwd` points to the **newly created lab directory**. With Docker Desktop, this directory must be on a filesystem shared into the Linux VM; with a remote daemon, client-side `$(pwd)` is not always a valid remote host source.
 
-### 10.2. Tạo named volume và chạy container
+### 10.2. Create a Named Volume and Run the Container
 
 ```bash
-# Chỉ trên daemon lab đã kiểm tra tên chưa được dùng:
+# Only on a lab daemon where names were verified unused:
 docker volume create engine03_lab_data
 
 docker run -d --name engine03_lab \
@@ -838,9 +838,9 @@ docker run -d --name engine03_lab \
   busybox:1.36 sh -c 'sleep 3600'
 ```
 
-`--tmpfs /scratch` dành cho Linux containers. Không publish network ports, không mount host root, không gắn Docker socket và không dùng `--privileged`. Container BusyBox chỉ sleep để bạn có thể thực hiện `docker exec` trong thời gian lab.
+`--tmpfs /scratch` is for Linux containers. It publishes no network ports, does not mount host root, does not attach the Docker socket, and does not use `--privileged`. The BusyBox container simply sleeps so you can run `docker exec` during the lab.
 
-### 10.3. Tạo file trong từng loại storage
+### 10.3. Create Files in Each Storage Type
 
 ```bash
 docker exec engine03_lab sh -c '
@@ -851,9 +851,9 @@ docker exec engine03_lab sh -c '
 '
 ```
 
-Các file chỉ chứa **chuỗi demo vô hại**. Việc ghi `/host/share.txt` qua container sẽ tạo file `./host-share/share.txt` trên host source của lab.
+The files contain only **harmless demo strings**. Writing `/host/share.txt` inside the container creates `./host-share/share.txt` on the lab's host source.
 
-Kiểm tra bằng công cụ được hỗ trợ:
+Verify using supported tools:
 
 ```bash
 docker exec engine03_lab sh -c '
@@ -863,7 +863,7 @@ docker exec engine03_lab sh -c '
   cat /scratch/temp.txt
 '
 
-# Trên host trong engine03-lab:
+# On the host inside engine03-lab:
 cat ./host-share/share.txt
 
 docker container inspect engine03_lab --format '{{json .Mounts}}'
@@ -871,9 +871,9 @@ docker volume inspect engine03_lab_data --format '{{.Mountpoint}}'
 docker container diff engine03_lab
 ```
 
-`docker container diff` có thể thấy `/layer-only.txt` được thêm vào container writable layer; nó **không phải bằng chứng đầy đủ** về nội dung named volume, bind hoặc tmpfs. Với mount inspect, `Destination` có thể lần lượt là `/persistent`, `/host`, `/scratch`. Path `Mountpoint` thuộc daemon/volume driver, không phải path `/persistent` bên trong container.
+`docker container diff` can show `/layer-only.txt` added to the container writable layer; it is **not complete evidence** of named volume, bind, or tmpfs contents. In mount inspect, `Destination` values are `/persistent`, `/host`, and `/scratch`. The `Mountpoint` path belongs to the daemon/volume driver, not the `/persistent` path inside the container.
 
-### 10.4. Dừng và khởi động lại **cùng container**
+### 10.4. Stop and Restart the **Same Container**
 
 ```bash
 docker stop engine03_lab
@@ -891,24 +891,24 @@ docker exec engine03_lab sh -c '
 '
 ```
 
-Kết quả thường gặp: **writable layer, named volume, bind giữ file**; **tmpfs mất file** sau khi stop/start. Điều này làm rõ: dừng process không giống xóa container, và tmpfs được thiết kế không persist.
+Typical result: **writable layer, named volume, and bind retain files**; **tmpfs loses its file** after stop/start. This clarifies that stopping a process is not the same as removing a container, and tmpfs is designed not to persist.
 
-### 10.5. Xóa riêng container lab; dùng container mới để đọc lại dữ liệu còn tồn tại
+### 10.5. Remove Only the Lab Container; Use a New Container to Read Retained Data
 
-Trước khi xóa:
+Before removing:
 
 ```bash
 docker inspect engine03_lab --format 'Name={{.Name}} Image={{.Config.Image}}'
 docker container inspect engine03_lab --format '{{json .Mounts}}'
 ```
 
-Chỉ nếu tên, image và mounts đúng như lab:
+Only if name, image, and mounts match the lab:
 
 ```bash
 docker stop engine03_lab
 docker rm engine03_lab
 
-# Tạo container MỚI nhưng dùng lại cùng named volume và bind directory lab:
+# Create a NEW container reusing the same named volume and lab bind directory:
 docker run --rm \
   --mount type=volume,source=engine03_lab_data,target=/persistent \
   --mount "type=bind,source=$(pwd)/host-share,target=/host" \
@@ -921,38 +921,38 @@ docker run --rm \
   '
 ```
 
-`docker rm` loại container và writable layer riêng; **named volume và bind source không bị xóa** bởi lệnh đó. `docker run --rm` ở bước sau không tự xóa **named volume** được chỉ định theo tên.
+`docker rm` removes the container and its own writable layer; the **named volume and bind source are not removed** by that command. `docker run --rm` in the second step does not automatically remove a **named volume** referenced by name.
 
-Nếu không còn file nào như mong đợi, điều tra lại Docker context, volume name, working directory, bind source và mount metadata trước khi chạy cleanup; không dùng `docker system prune` để “khắc phục”.
+If any expected file is missing, re-check Docker context, volume name, working directory, bind source, and mount metadata before running cleanup; do not use `docker system prune` to "fix" it.
 
-### 10.6. Cleanup có chủ đích
+### 10.6. Intentional Cleanup
 
-Các tài nguyên có thể còn sau lab: named volume `engine03_lab_data`, thư mục `engine03-lab/host-share`, BusyBox image local. **Giữ lại để tự kiểm tra cũng được**. Nếu thật sự muốn xóa đúng dữ liệu lab, xác minh bằng:
+Resources that may remain after the lab: named volume `engine03_lab_data`, directory `engine03-lab/host-share`, local BusyBox image. **Keeping them for self-inspection is fine.** If you truly want to remove only the lab data, verify with:
 
 ```bash
 docker volume inspect engine03_lab_data
 docker ps -a --filter 'name=^/engine03_lab$'
 ```
 
-Lệnh xóa được giữ **dưới dạng comment** để tránh bị copy/run nhầm:
+Removal commands are kept **as comments** to prevent accidental copy/execution:
 
 ```bash
-# Chỉ chạy khi đã xác nhận volume chỉ chứa dữ liệu lab và có backup nếu cần:
+# Run only after confirming the volume holds only lab data and backups exist if needed:
 # docker volume rm engine03_lab_data
 #
-# Chỉ xóa ./host-share/share.txt và thư mục engine03-lab
-# sau khi xác nhận tuyệt đối đây là thư mục do bạn vừa tạo.
+# Delete ./host-share/share.txt and the engine03-lab directory
+# only after confirming 100% it is the directory you just created.
 ```
 
-Không dùng `docker volume prune`, `docker system prune -a --volumes` hoặc xóa trực tiếp data-root để dọn bài trên shared daemon.
+Do not use `docker volume prune`, `docker system prune -a --volumes`, or delete directly under `data-root` to clean up on a shared daemon.
 
-## 11. Bài thực hành C — Mount che mất file trong image mà không xóa file image
+## 11. Practice Lab C — Mounts Obscure Image Files Without Deleting Them from the Image
 
-Một path trong container có thể hiện nội dung khác sau khi mount không phải vì file image bị xóa, mà do mount **che khuất** nội dung được dựng từ image layers. Đây là lỗi phổ biến khi container được thêm bind mount hoặc named volume vào path ứng dụng.
+A container path can show different contents after a mount not because the image file was deleted, but because the mount **obscures** the contents built from image layers. This is a common issue when adding a bind mount or named volume at an application path.
 
-### 11.1. Tạo image demo có dữ liệu mặc định
+### 11.1. Create a Demo Image with Default Data
 
-Trên **daemon lab**, trong một thư mục test mới `engine03-obscure/` chưa tồn tại hoặc do bạn tạo, chuẩn bị Dockerfile:
+On a **lab daemon**, in a new test directory `engine03-obscure/` that does not already exist or that you created, prepare a Dockerfile:
 
 ```dockerfile
 FROM busybox:1.36
@@ -961,16 +961,16 @@ RUN mkdir -p /opt/demo \
 CMD ["sh"]
 ```
 
-Build từ thư mục đó:
+Build from that directory:
 
 ```bash
 docker context show
 docker build -t engine03-obscure:lab .
 ```
 
-Không tạo file secrets trong build context và không build image trên Docker daemon production chỉ để học. Image này chỉ thêm một file dummy dưới `/opt/demo`.
+Do not put secret files into the build context, and do not build images on a production Docker daemon just for learning. This image only adds a dummy file under `/opt/demo`.
 
-### 11.2. Không mount: thấy file từ image
+### 11.2. Without a Mount: File from the Image Is Visible
 
 ```bash
 docker run --rm engine03-obscure:lab sh -c '
@@ -979,18 +979,18 @@ docker run --rm engine03-obscure:lab sh -c '
 '
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 from-image-layer
 ```
 
-Container này không có mount `/opt/demo`, nên file có từ layer image theo ví dụ.
+This container has no mount at `/opt/demo`, so the file comes from the image layer per the example.
 
-### 11.3. Bind một thư mục host rỗng đè vào target
+### 11.3. Bind an Empty Host Directory Over the Target
 
 ```bash
-# Trong thư mục lab engine03-obscure/
+# Inside the engine03-obscure/ lab directory
 mkdir -p ./empty-dir
 
 docker run --rm \
@@ -1004,16 +1004,16 @@ docker run --rm \
   '
 ```
 
-`/opt/demo` bây giờ được bind tới **thư mục host rỗng** `./empty-dir`; file `/opt/demo/origin.txt` từ image không còn nhìn thấy tại target path. **Không có thao tác `rm` nào trong container xóa file khỏi image**. Nếu chạy lại **không có mount**, file image vẫn hiện.
+`/opt/demo` is now bound to the **empty host directory** `./empty-dir`; `/opt/demo/origin.txt` from the image is no longer visible at the target path. **No `rm` operation inside the container deleted the file from the image.** Running again **without the mount** shows the image file is still there.
 
-### 11.4. Khác biệt khi dùng named volume mới
+### 11.4. Difference When Using a New Named Volume
 
-Named volume mới khi mount vào path trong image có file có thể được Docker **populate từ nội dung image vào volume** theo các điều kiện được hỗ trợ. Đừng diễn giải hành vi đó thành “Docker luôn ghi đè dữ liệu volume bằng image mỗi lần up”.
+A newly created named volume mounted onto an image path containing files can be **populated from the image contents into the volume** by Docker under supported conditions. Do not interpret this behavior as "Docker always overwrites volume data with the image on every `up`."
 
-Để quan sát trong một daemon **test**:
+To observe on a **test** daemon:
 
 ```bash
-# Chỉ nếu tên volume chưa thuộc dự án nào khác:
+# Only if the volume name does not belong to another project:
 docker volume create engine03_obscure_data
 
 docker run --rm \
@@ -1024,49 +1024,49 @@ docker run --rm \
   '
 ```
 
-Kết quả thường gặp là `from-image-layer` đã được copy vào **volume lúc ban đầu**. Sau đó volume giữ lifecycle độc lập; nếu build image mới có file khác, volume cũ không tự reset thành nội dung image mới. Khi muốn tránh population, Docker `--mount` hỗ trợ cơ chế như `volume-nocopy` trong trường hợp phù hợp.
+The typical result is `from-image-layer`, copied into the **volume initially**. Afterward, the volume follows an independent lifecycle; if a newer image is built with different files, the old volume does not automatically reset to the new image's contents. When you want to prevent population, Docker `--mount` supports mechanisms such as `volume-nocopy` where appropriate.
 
-### 11.5. Kết luận của lab C
+### 11.5. Conclusions from Lab C
 
-| Thử nghiệm | File `origin.txt` đến từ đâu? |
+| Test | Where does `origin.txt` come from? |
 | --- | --- |
-| Không mount | Image layer |
-| Bind host empty directory vào `/opt/demo` | File image bị mount che, không nhìn thấy |
-| Named volume mới vào `/opt/demo` | Có thể được copy từ image vào volume lúc đầu |
-| Named volume đã có dữ liệu | Nội dung volume có ưu tiên tại mount target |
-| Recreate container bỏ mount | File image có thể lại nhìn thấy |
+| No mount | Image layer |
+| Bind empty host directory at `/opt/demo` | Image file is obscured by the mount, not visible |
+| New named volume at `/opt/demo` | May be copied from image into volume initially |
+| Existing named volume with data | Volume contents take precedence at the mount target |
+| Recreate container without mount | Image file becomes visible again |
 
-**Đừng xóa volume hoặc file host production chỉ vì file image bị che.** Việc sửa đúng là kiểm tra mount mapping và mục đích storage, sau đó recreate container với cấu hình đúng.
+**Do not delete production volumes or host files just because an image file is obscured.** The right fix is inspecting mount mappings and storage intent, then recreating the container with the proper configuration.
 
-Sau lab, nếu muốn dọn image/volume demo, chỉ xóa đúng tài nguyên **đã xác nhận mình tạo và không còn cần**; các lệnh destructive được để dạng comment:
+After the lab, if you wish to remove the demo image/volume, remove only the exact resources **you confirmed you created and no longer need**; destructive commands are commented out:
 
 ```bash
 # docker volume rm engine03_obscure_data
 # docker image rm engine03-obscure:lab
 ```
 
-## 12. Khi thay Docker `data-root`: đây là bài toán migration của daemon
+## 12. Changing Docker `data-root`: This Is a Daemon Migration Problem
 
-Đổi vị trí lưu của Docker Engine không giống thay một biến `DATA_DIR` trong container. `data-root` thuộc **daemon** và có thể liên quan đến tất cả projects/containers/volumes và một phần image storage trên host. Thay đổi sai có thể khiến Docker khởi động như một daemon mới với kho rỗng, làm các services dừng hoạt động hoặc tạo nhầm volumes.
+Changing Docker Engine's storage location is not like changing a `DATA_DIR` variable inside a container. `data-root` belongs to the **daemon** and can affect all projects, containers, volumes, and part of image storage on the host. A mistake can make Docker start up like a fresh daemon with an empty store, stopping services or creating unintended empty volumes.
 
-### 12.1. Tình huống
+### 12.1. Scenario
 
-Host Linux có partition `/` chỉ còn ít dung lượng. Operator muốn chuyển Docker-managed data sang disk riêng `/mnt/docker-data`.
+A Linux host's `/` partition is running low on space. The operator wants to move Docker-managed data to a dedicated disk at `/mnt/docker-data`.
 
-**Câu hỏi phải trả lời trước:**
+**Questions to answer first:**
 
-1. Docker daemon là rootful hay rootless? Docker context và host thực sự nào?
-2. `docker info` cho biết `DockerRootDir` hiện tại là gì?
-3. Đang dùng **classic overlay2** hay **containerd image store/snapshotter**?
-4. Docker Engine 29 fresh install có phần image data trong `/var/lib/containerd` không?
-5. Các named volumes nào chứa database/critical state? Có backup/restore thử nghiệm chưa?
-6. Có bind mounts **ngoài DockerRootDir** ở `/srv`, `/mnt`, NFS, host directories không?
-7. Filesystem mới có đủ capacity, inode, permissions, SELinux labels, overlay/snapshotter support và I/O durability không?
-8. Có maintenance window, rollback và phương án kiểm tra sau migration không?
+1. Is the Docker daemon rootful or rootless? Which exact Docker context and host?
+2. What does `docker info` report as the current `DockerRootDir`?
+3. Is it using **classic `overlay2`** or the **containerd image store/snapshotter**?
+4. Does a fresh Docker Engine 29 install have image data under `/var/lib/containerd`?
+5. Which named volumes hold databases/critical state? Have backups/restores been tested?
+6. Are there bind mounts **outside `DockerRootDir`** in `/srv`, `/mnt`, NFS, or host directories?
+7. Does the new filesystem have adequate capacity, inodes, permissions, SELinux labels, overlay/snapshotter support, and I/O durability?
+8. Are there a maintenance window, rollback plan, and post-migration verification plan?
 
-### 12.2. Vì sao sửa `daemon.json` thôi không đủ?
+### 12.2. Why Editing `daemon.json` Alone Is Not Enough
 
-Nếu đổi config thành:
+If you change the config to:
 
 ```json
 {
@@ -1074,131 +1074,131 @@ Nếu đổi config thành:
 }
 ```
 
-trong khi data cũ vẫn ở `/var/lib/docker`, Docker daemon sau restart có thể **không thấy những containers/volumes của data-root cũ** và tạo cấu trúc mới ở destination. Dữ liệu cũ không nhất thiết bị xóa, nhưng hiện trạng nhìn từ Docker CLI có thể như “mất toàn bộ containers”.
+while old data remains in `/var/lib/docker`, after a restart the Docker daemon may **not see the containers/volumes from the old `data-root`** and will initialize a fresh directory structure at the destination. Old data is not necessarily deleted, yet from the Docker CLI it can look as if "all containers disappeared."
 
-Với containerd image store, ảnh/snapshots trong **containerd root** còn cần migration/configuration riêng; thay Docker `data-root` **không tự thay** containerd `root`. Một kế hoạch di chuyển thiếu một nửa backend có thể vẫn để root partition đầy.
+With the containerd image store, images/snapshots in the **containerd root** also require separate migration/configuration; changing Docker `data-root` **does not change** containerd `root`. A migration plan that moves only half the backend can leave the root partition full.
 
-### 12.3. Runbook khái niệm — không chạy trực tiếp trên production
+### 12.3. Conceptual Runbook — Do Not Run Directly in Production
 
-Đây là **trình tự kỹ thuật**, không phải script chạy nguyên văn; lệnh/số bước cụ thể phụ thuộc OS, systemd units, containerd integration, backend và storage driver:
+This is a **technical sequence**, not a verbatim script; exact commands and steps depend on OS, systemd units, containerd integration, backend, and storage driver:
 
-1. **Inventory**: xác định Docker context, Engine version, storage backend, current data-root, containerd root và tất cả source mounts bên ngoài.
-2. **Capacity/quota**: tính dung lượng đang dùng và tăng trưởng; kiểm tra inode, filesystem type, rootless permissions/SELinux và mounts.
-3. **Backup**: sao lưu dữ liệu ứng dụng/database bằng cơ chế nhất quán, snapshot/backup đúng platform và thử restore trên môi trường khác.
-4. **Freeze operations**: thống nhất maintenance window, ngừng deployment jobs, tạm dừng writes, dừng workloads theo thứ tự phụ thuộc và bảo đảm dữ liệu được flush.
-5. **Stop daemon/backend đúng thứ tự**: xác định Docker/containerd services và những mounts cần detach; không copy đang có writes mà không có snapshot-consistency.
-6. **Copy/migrate dữ liệu theo quy trình chính thức**: giữ ownership, xattrs, hardlinks, symlinks, ACL, SELinux contexts; storage backend có thể yêu cầu thao tác riêng, không tùy tiện copy snapshot directories.
-7. **Cập nhật cấu hình daemon và containerd** theo đúng backend đã xác minh; kiểm tra các flags CLI/systemd tránh khai báo `data-root` trùng/mâu thuẫn.
-8. **Start có kiểm soát**: xác nhận daemon hoạt động, DockerRootDir/DriverStatus, containers/networks/volumes hiện lại đúng IDs/names/mountpoints.
-9. **Functional validation**: thử app/DB connections, đọc/ghi test, healthchecks, logs, backup jobs, scheduled tasks, CI builds.
-10. **Rollback plan**: chỉ quyết định chuyển hẳn khi đã xác nhận dữ liệu; giữ bản sao cũ cho đến khi chính sách cho phép dọn.
+1. **Inventory**: Confirm Docker context, Engine version, storage backend, current `data-root`, containerd root, and all external source mounts.
+2. **Capacity/quota**: Measure used space and growth; check inodes, filesystem type, rootless permissions/SELinux, and mounts.
+3. **Backup**: Back up app/database data using consistent mechanisms, platform-appropriate snapshots/backups, and test restoring in another environment.
+4. **Freeze operations**: Agree on a maintenance window, stop deployment jobs, pause writes, stop workloads in dependency order, and ensure data is flushed.
+5. **Stop daemon/backend in the right order**: Identify Docker/containerd services and mounts to detach; never copy while active writes lack snapshot consistency.
+6. **Copy/migrate data via an official procedure**: Preserve ownership, xattrs, hardlinks, symlinks, ACLs, and SELinux contexts; storage backends may require specific steps—do not copy snapshot directories casually.
+7. **Update daemon and containerd configs** per the verified backend; check CLI/systemd flags to avoid duplicate/conflicting `data-root` declarations.
+8. **Controlled start**: Verify daemon health, `DockerRootDir`/`DriverStatus`, and that containers/networks/volumes reappear with the right IDs/names/mountpoints.
+9. **Functional validation**: Test app/DB connections, read/write checks, healthchecks, logs, backup jobs, scheduled tasks, and CI builds.
+10. **Rollback plan**: Commit to the switch only after data verification; retain the old copy until policy allows cleanup.
 
-**Không có một lệnh `mv /var/lib/docker ...` chung an toàn cho mọi version/backend.** Không đưa `rsync`/`cp`/`mv` vào lệnh thực hành khi chưa xác minh storage driver và trạng thái daemon. Copy “thô” trong lúc database đang chạy có thể làm dữ liệu phục hồi sai.
+**There is no single `mv /var/lib/docker ...` command that is universally safe across all versions/backends.** Do not put `rsync`/`cp`/`mv` into practice without verifying the storage driver and daemon state. A "raw" copy while a database is running can produce corrupted recovery data.
 
-### 12.4. Hai daemons không được chia sẻ một data-root
+### 12.4. Two Daemons Must Never Share a `data-root`
 
-Docker Docs cảnh báo **mỗi daemon cần một data directory riêng**. Hai daemons cùng dùng một directory trên NFS/shared filesystem không phải cách tạo HA, có thể gây lỗi không xác định hoặc hỏng metadata. Dùng đúng cơ chế networking/storage driver/cluster management nếu yêu cầu nhiều hosts, không trỏ cùng `data-root` cho hai daemon.
+Docker Docs warn that **each daemon needs its own dedicated data directory**. Pointing two daemons at the same directory over NFS/shared filesystem is not a valid HA setup and can cause undefined errors or metadata corruption. Use proper networking/storage drivers/cluster orchestration when multiple hosts are needed; never point two daemons to the same `data-root`.
 
-### 12.5. Chuyển storage backend có thể làm images/containers “ẩn”
+### 12.5. Switching Storage Backends Can "Hide" Images/Containers
 
-Docker Docs cho biết khi chuyển giữa legacy graphdriver và containerd image store, một số images/containers của backend trước có thể **tạm không hiển thị trong backend mới** dù dữ liệu trên disk chưa bị xóa. Đây là vấn đề khác với đổi `data-root` nhưng có triệu chứng giống “Docker mất dữ liệu”.
+Docker Docs note that switching between the legacy graphdriver and the containerd image store can make images/containers from the previous backend **temporarily invisible under the new backend** even though the data on disk has not been deleted. This is distinct from changing `data-root` yet produces a similar "Docker lost my data" symptom.
 
-Vì vậy hãy ghi rõ:
-
-```text
-Trước thay đổi: Docker version + DriverStatus + DockerRootDir
-Sau thay đổi:   Docker version + DriverStatus + DockerRootDir
-```
-
-Đừng xoá các directories được cho là “cũ không sử dụng” trước khi hiểu backend switch, backup và migration path. Một số data vẫn cần để rollback.
-
-## 13. Backup và khôi phục: cần biết dữ liệu thuộc lớp nào
-
-**Sao lưu Docker** không đồng nghĩa nén toàn bộ `/var/lib/docker`. Có nhiều loại dữ liệu với cách khôi phục khác nhau, và Docker Desktop/containerd có thể lưu data ở nơi khác.
-
-### 13.1. Bản đồ trách nhiệm backup
-
-| Đối tượng | Cách tiếp cận thường phù hợp | Những gì dễ bị bỏ sót |
-| --- | --- | --- |
-| Image đã build và publish | Registry có quyền truy cập và retention; lưu digest/provenance, có thể `docker image save` cho bản offline theo quy trình | Build secret không được đưa vào image; cache/build context khác artifact |
-| Application config | GitOps/source control, backup có mã hóa cho configuration nhạy cảm | Local env/secrets không được commit và cần provision riêng |
-| Database trên named volume | DB-native logical/physical backup, WAL/PITR, restore test | Volume tồn tại không có nghĩa là backup nhất quán |
-| Bind-mounted host data | Host/filesystem backup với quyền ACL và application-consistency | Source nằm ngoài Docker data-root |
-| Container writable layer | Thường được xem là **ephemeral**, tránh giữ business state ở đó | Những file quan trọng bị app ghi nhầm vào layer |
-| Docker/Compose metadata | Infrastructure-as-code, manifests, container/image/volume inventory | Runtime secrets, cài đặt daemon và context của môi trường |
-| Docker Desktop VM/disk image | Workflow backup chính thức khi Desktop đã dừng, hoặc export dữ liệu từng workload | Sparse disk image, backend-specific data và VM state |
-| External volume/plugin | Backup theo storage backend/cloud provider | Docker local `docker volume inspect` không chứa toàn bộ dữ liệu |
-| Logs | Centralized logging/retention theo chính sách | Local log file không nên tự chỉnh để “backup” |
-
-### 13.2. `docker save`, `docker export`, `docker cp` không thay thế backup volume
+Therefore, record explicitly:
 
 ```text
-docker image save    → serialize image layers/metadata để lưu và nạp lại image
-docker export        → export container filesystem view theo semantics của CLI
-docker cp            → copy files giữa container và client filesystem
-docker volume inspect→ xem metadata của volume, KHÔNG sao lưu bytes
+Before change: Docker version + DriverStatus + DockerRootDir
+After change:  Docker version + DriverStatus + DockerRootDir
 ```
 
-Đặc biệt `docker export` **không export nội dung mounted volumes** như một bản backup data volume đầy đủ; nội dung image/underlying directory có thể được export thay vì contents mount. `docker commit` cũng **không bao gồm dữ liệu trong mounted volumes**, và không phù hợp làm database backup.
+Do not delete directories assumed to be "old and unused" before understanding backend switches, backups, and migration paths. Some data may still be needed for rollback.
 
-`docker cp` hữu ích cho việc sao chép file được phép từ container, nhưng **không tự bảo đảm snapshot/transaction consistency** nếu ứng dụng/database đang thay đổi dữ liệu. Các công cụ này không tự cung cấp database point-in-time restore.
+## 13. Backup and Recovery: Know Which Layer the Data Belongs To
 
-### 13.3. Database data volume: backup phải application-aware
+**"Backing up Docker" does not mean compressing all of `/var/lib/docker`.** There are different data types with different recovery methods, and Docker Desktop/containerd may store data elsewhere.
 
-Với PostgreSQL:
+### 13.1. Backup Responsibility Map
 
-- `pg_dump`/`pg_restore` phù hợp logical backup trong phạm vi database/objects hỗ trợ.
-- `pg_basebackup` và WAL archiving/PITR hỗ trợ những yêu cầu physical backup/point-in-time recovery phù hợp.
-- Storage snapshots cần phối hợp với database và quy trình recovery để bảo đảm crash/transaction consistency.
-
-Đối với MySQL, Redis, Elasticsearch hoặc hệ thống khác, **không áp dụng máy móc PostgreSQL backup commands**; dùng công cụ và consistency contract tương ứng. Mục đích của volume là **đưa state ra ngoài writable layer**, còn backup/restore là vòng đời độc lập.
-
-### 13.4. Một bài kiểm chứng backup cần trả lời gì?
-
-1. Đã xác minh dữ liệu thực sự nằm ở **volume/bind source nào**, trên daemon/VM nào?
-2. Backup được tạo ở **thời điểm nào**, có nhất quán với transaction/app requirements không?
-3. Backup nằm **khác fault domain** với host chứa Docker data-root không?
-4. Có mã hóa at rest/in transit và IAM phù hợp cho file backup không?
-5. Có thể restore vào **môi trường cô lập** với image/DB version tương thích không?
-6. Đã kiểm tra dữ liệu restore và quyền app, không chỉ xem file backup có dung lượng không?
-7. RPO/RTO có được đo bằng restore rehearsal không?
-8. Khi đổi `data-root`/containerd backend, backup có bao phủ cả volumes và data sources ngoài Docker root không?
-
-Một đội chỉ lưu `compose.yaml` có thể tái tạo containers nhưng **không tự có business data**. Một đội chỉ lưu VM disk image có thể khôi phục được storage nhưng không có source code/registry credentials/secret manager keys để vận hành. Cần **hệ thống backup theo tầng**.
-
-### 13.5. Restore sang host mới không phải gắn lại đường dẫn cũ là xong
-
-Khi chuyển Docker workload sang daemon mới:
-
-- Image cần tồn tại trong registry hoặc được import đúng platform.
-- Compose project name và named volume identity cần được xác định nhất quán.
-- Bind mounts cần **source paths thực sự tồn tại trên daemon mới**.
-- Dữ liệu volume cần restore vào đúng storage backend/mountpoint qua phương pháp được hỗ trợ.
-- UID/GID, file permissions, SELinux, encryption keys và secrets phải tương thích.
-- Database image major version/PGDATA path phải đúng với data format.
-- Network, published ports, TLS, DNS, firewall và dependency endpoints cần được cập nhật.
-
-**Không** coi cùng tên `/var/lib/docker/volumes/mydb/_data` trên hai hosts là đã đồng bộ dữ liệu; chúng có thể là **hai volumes độc lập**.
-
-## 14. Quản lý dung lượng: đĩa nào đầy và vì sao?
-
-Một sự cố `no space left on device` có thể xảy ra dù `docker system df` báo dung lượng không lớn, do data-root khác containerd root, host bind paths, logs, filesystem quotas, inodes hoặc Docker Desktop VM disk limit.
-
-### 14.1. Phân biệt những kiểu cạn tài nguyên
-
-| Triệu chứng | Nguyên nhân cần kiểm tra | Công cụ/nguồn bằng chứng |
+| Object | Typically appropriate approach | What is easily missed |
 | --- | --- | --- |
-| Docker pull/build fail do đầy `/` | containerd image store vẫn dùng root partition | Docker version/DriverStatus, containerd root config, OS disk |
-| Container ghi `/tmp` thất bại | Writable layer/quota/tmpfs size/inodes | `.Mounts`, resource limits, host/VM filesystem |
-| PostgreSQL báo disk full | Named volume hoặc bind source filesystem đầy | Mount mapping, host storage metrics, DB logs |
-| `docker system df` nhiều images | Images/build cache/stopped containers | `docker system df -v`, builder usage |
-| Daemon logs tăng không ngừng | `json-file` không rotate hoặc app log quá nhiều | LoggingDriver, LogConfig, central logging |
-| Docker Desktop báo disk image lớn | VM disk image/limit, backend-specific image storage | Docker Desktop Settings → Resources → Advanced |
-| Không tạo được file dù `df -h` còn trống | Hết inode, quota/user permissions/readonly mount | OS inode/quota, container mounts, error details |
-| Volume `Mountpoint` không truy cập được từ laptop | Volume nằm trên remote daemon hoặc VM | `docker context`, volume driver/host |
-| Sau cleanup image không giảm host disk usage | Shared layers, VM sparse image, BuildKit cache hoặc file được giữ bởi process | Docker/host metrics và backend-aware tools |
+| Built and published images | Registry with access control and retention; store digests/provenance, optionally `docker image save` for offline copies per workflow | Build secrets should not be in images; cache/build context differ from the artifact |
+| Application config | GitOps/source control, encrypted backups for sensitive configs | Local env/secrets not committed and requiring separate provisioning |
+| Database on named volume | DB-native logical/physical backups, WAL/PITR, restore tests | Volume existing does not mean a consistent backup |
+| Bind-mounted host data | Host/filesystem backups with ACL permissions and application consistency | Source sits outside Docker `data-root` |
+| Container writable layer | Generally treated as **ephemeral**; avoid storing business state here | Important files accidentally written into the layer by apps |
+| Docker/Compose metadata | Infrastructure-as-code, manifests, container/image/volume inventories | Runtime secrets, daemon settings, and environment context |
+| Docker Desktop VM/disk image | Official backup workflow while Desktop is stopped, or per-workload data export | Sparse disk images, backend-specific data, and VM state |
+| External volume/plugin | Backups per storage backend/cloud provider | Local `docker volume inspect` does not hold all data |
+| Logs | Centralized logging/retention per policy | Local log files should not be manually edited to "back up" |
 
-### 14.2. Đọc các chỉ số trước khi xóa
+### 13.2. `docker save`, `docker export`, and `docker cp` Do Not Replace Volume Backups
+
+```text
+docker image save     → serialize image layers/metadata to save and reload images
+docker export         → export container filesystem view per CLI semantics
+docker cp             → copy files between container and client filesystem
+docker volume inspect → view volume metadata; DOES NOT back up bytes
+```
+
+In particular, `docker export` **does not export the contents of mounted volumes** as a complete data volume backup; underlying directory/image contents may be exported instead of mount contents. `docker commit` also **excludes data inside mounted volumes** and is unsuitable as a database backup.
+
+`docker cp` is useful for copying permitted files from a container, but **does not automatically guarantee snapshot/transaction consistency** if an application/database is actively mutating data. None of these tools provide database point-in-time recovery.
+
+### 13.3. Database Data Volumes: Backups Must Be Application-Aware
+
+For PostgreSQL:
+
+- `pg_dump`/`pg_restore` suit logical backups within supported databases/objects.
+- `pg_basebackup` and WAL archiving/PITR support physical backup/point-in-time recovery requirements.
+- Storage snapshots must coordinate with the database and recovery workflow to ensure crash/transaction consistency.
+
+For MySQL, Redis, Elasticsearch, or other systems, **do not apply PostgreSQL backup commands mechanically**; use their respective tools and consistency contracts. A volume's purpose is **moving state out of the writable layer**, while backup/restore has its own independent lifecycle.
+
+### 13.4. What Must a Backup Verification Test Answer?
+
+1. Have you verified **which volume/bind source** and **which daemon/VM** actually holds the data?
+2. At **what point in time** was the backup taken, and is it consistent with transaction/app requirements?
+3. Is the backup stored in a **different fault domain** from the host holding Docker `data-root`?
+4. Are encryption at rest/in transit and proper IAM applied to backup files?
+5. Can it be restored into an **isolated environment** with a compatible image/DB version?
+6. Have you verified the restored data and app permissions, rather than merely checking that the backup file is non-empty?
+7. Are RPO/RTO measured via restore rehearsals?
+8. When changing `data-root`/containerd backend, do backups cover both volumes and data sources outside Docker root?
+
+A team that saves only `compose.yaml` can recreate containers yet **will not automatically have business data**. A team that saves only a VM disk image may recover storage yet lack source code, registry credentials, or secret manager keys needed to operate. You need a **layered backup strategy**.
+
+### 13.5. Restoring to a New Host Requires More Than Reattaching the Old Path
+
+When moving a Docker workload to a new daemon:
+
+- Images must exist in the registry or be imported for the right platform.
+- Compose project name and named volume identities must be aligned consistently.
+- Bind mounts need **source paths that actually exist on the new daemon**.
+- Volume data must be restored into the right storage backend/mountpoint via a supported method.
+- UID/GID, file permissions, SELinux, encryption keys, and secrets must be compatible.
+- Database image major version/`PGDATA` path must match the data format.
+- Networks, published ports, TLS, DNS, firewalls, and dependency endpoints must be updated.
+
+**Do not** assume that having `/var/lib/docker/volumes/mydb/_data` on two hosts means the data is synchronized; they can be **two completely independent volumes**.
+
+## 14. Capacity Management: Which Disk Is Full and Why?
+
+A `no space left on device` incident can occur even when `docker system df` reports modest usage—due to `data-root` vs. containerd root differences, host bind paths, logs, filesystem quotas, inodes, or Docker Desktop VM disk limits.
+
+### 14.1. Distinguishing Types of Resource Exhaustion
+
+| Symptom | Cause to check | Tool/evidence source |
+| --- | --- | --- |
+| Docker pull/build fails because `/` is full | containerd image store still uses root partition | Docker version/`DriverStatus`, containerd root config, OS disk |
+| Container fails writing `/tmp` | Writable layer/quota/tmpfs size/inodes | `.Mounts`, resource limits, host/VM filesystem |
+| PostgreSQL reports disk full | Named volume or bind source filesystem is full | Mount mapping, host storage metrics, DB logs |
+| `docker system df` shows large images | Images/build cache/stopped containers | `docker system df -v`, builder usage |
+| Daemon logs grow endlessly | Unrotated `json-file` or excessive app logging | `LoggingDriver`, `LogConfig`, centralized logging |
+| Docker Desktop reports large disk image | VM disk image/limit, backend-specific image storage | Docker Desktop Settings → Resources → Advanced |
+| Cannot create files despite free `df -h` | Inodes exhausted, quota/user permissions/read-only mount | OS inodes/quotas, container mounts, error details |
+| Volume `Mountpoint` inaccessible from laptop | Volume resides on remote daemon or VM | `docker context`, volume driver/host |
+| Host disk usage does not drop after image cleanup | Shared layers, VM sparse image, BuildKit cache, or open file descriptors | Docker/host metrics and backend-aware tools |
+
+### 14.2. Read Metrics Before Deleting
 
 ```bash
 docker context show
@@ -1211,228 +1211,228 @@ docker ps -a --size
 docker volume ls
 ```
 
-Nếu bạn quản lý một Linux Docker daemon native, cần xem thêm **filesystem free space và inodes của host** bằng OS tools do operator cung cấp. Nhưng với remote context hoặc Desktop, các OS commands chạy trên laptop **không phản ánh** đĩa chứa daemon data.
+If managing a native Linux Docker daemon, also check **host filesystem free space and inodes** using operator-approved OS tools. However, with remote contexts or Desktop, OS commands run on your laptop **do not reflect** the disk holding daemon data.
 
-### 14.3. `RECLAIMABLE` không có nghĩa có thể xóa ngay
+### 14.3. `RECLAIMABLE` Does Not Mean Safe to Delete Immediately
 
-Một image không gắn với container hiện tại có thể là artifact cần cho rollback. Một volume không có container hiện đang chạy vẫn có thể chứa database backup, migration data hoặc state của một service đã dừng theo lịch. Build cache có thể là shared CI accelerator được nhiều teams sử dụng.
+An image unattached to current containers may be an artifact needed for rollback. A volume with no running container may still hold database backups, migration data, or state for a scheduled stopped service. Build cache may be a shared CI accelerator used across teams.
 
-**Trước cleanup, phân loại:**
+**Before cleanup, classify:**
 
-1. Ai sở hữu resource? Có labels/project/release records không?
-2. Có chứa business data/secret/rollback artifact không?
-3. Resource thực sự không còn reference hay chỉ workload đang dừng?
-4. Có backup và restore rehearsal chưa?
-5. Mức free space dự kiến thu hồi và ảnh hưởng pipeline sau cleanup?
-6. Cleanup cần change approval/maintenance window không?
+1. Who owns the resource? Are there labels/project/release records?
+2. Does it hold business data/secrets/rollback artifacts?
+3. Is the resource truly unreferenced, or is the workload merely stopped?
+4. Do verified backups and restore rehearsals exist?
+5. How much free space is expected to be reclaimed, and what is the pipeline impact afterward?
+6. Does cleanup require change approval/a maintenance window?
 
-Các lệnh như `docker system prune`, `docker image prune`, `docker volume prune`, `docker builder prune` **có tác dụng xóa dữ liệu/tài nguyên** theo option và backend. Không đưa chúng vào script chữa disk full mặc định mà không kiểm kê scope. `--volumes`, `-a` và các options khác có thể thay đổi phạm vi xóa; phải đọc help/docs tương ứng trước khi chạy.
+Commands like `docker system prune`, `docker image prune`, `docker volume prune`, and `docker builder prune` **delete data/resources** depending on options and backend. Never put them into a default "fix disk full" script without inventorying scope. `--volumes`, `-a`, and other flags change deletion scope; read the matching help/docs before running.
 
-### 14.4. Đừng tự xóa file dưới `/var/lib/docker` hoặc `/var/lib/containerd`
+### 14.4. Never Manually Delete Files Under `/var/lib/docker` or `/var/lib/containerd`
 
-Một hành động sai thường gặp:
-
-```text
-Thấy /var/lib/docker/overlay2 hoặc /var/lib/containerd rất lớn
-  → tự vào thư mục bằng root
-  → xóa vài directories "có vẻ cũ"
-  → Docker metadata/refs, image layers hoặc snapshots bị hỏng
-```
-
-**Tuyệt đối không dùng cách này để dọn dung lượng.** Những directories này do Docker Engine/containerd/storage driver quản lý; reference counts, snapshot relationships, metadata và open file handles không được thể hiện đầy đủ qua tên path. Dùng Docker CLI/storage APIs theo chính sách và backup phù hợp.
-
-### 14.5. Biện pháp phòng tránh disk pressure
-
-- Chọn dung lượng/partition phù hợp cho Docker `data-root` **và** containerd root nếu backend dùng vùng riêng.
-- Cấu hình log rotation/retention phù hợp và thu thập centralized logs.
-- Đặt quotas/resource limits trên volumes/filesystems khi backend hỗ trợ, với alerting trước khi cạn.
-- Giữ build cache policy phù hợp CI, prune có điều kiện sau khi kiểm kê references.
-- Theo dõi image growth, shared layers, container writable layer và số lượng stopped containers.
-- Tách database/stateful volumes khỏi root partition nhỏ, có backup và I/O monitoring.
-- Xây lifecycle policies cho dev/CI/ephemeral resources; gắn labels/ownership trước khi dọn.
-- Với Docker Desktop, theo dõi disk image location, disk limit và VMM backend đang sử dụng.
-- Cảnh báo cả **disk bytes, inode usage, filesystem read-only state, storage latency** và error rates ứng dụng.
-
-## 15. Bảo mật và quyền truy cập khi làm việc với Docker storage
-
-Biết data-root ở đâu là cần thiết để quan sát/backup, nhưng **không có nghĩa mọi ứng dụng hay người dùng cần được truy cập trực tiếp directory đó**. Docker Engine quản lý dữ liệu của nhiều containers và projects dưới cùng daemon, có thể gồm secrets, databases, logs và network metadata.
-
-### 15.1. Docker API và host storage có quyền rất cao
-
-Trên **rootful Docker Engine**, người có toàn quyền Docker API (qua Docker socket/remote credentials) có thể thực hiện các thao tác quản lý host mounts và workloads mà một container bình thường không được phép. Vì vậy:
-
-- Không mount `/var/run/docker.sock` vào ứng dụng Internet-facing chỉ để đọc container status.
-- Không chạy container `--privileged` hoặc mount `/var/lib/docker` vào app container để “xem dữ liệu Docker”.
-- Không cấp quyền đọc/ghi toàn bộ daemon data directory cho process non-root đang xử lý input không tin cậy.
-- Không dùng `chmod -R 777 /var/lib/docker` hoặc `/var/lib/containerd` để vượt lỗi permissions.
-- Không copy toàn bộ container metadata/log files ra nơi không được kiểm soát vì có thể lộ credentials, mount paths, tokens hoặc thông tin nội bộ.
-
-Khi cần quan sát storage, ưu tiên **Docker CLI/API được cấp quyền cụ thể**, exporter hoặc service vận hành đáng tin, thay vì đẩy raw host filesystem vào container business.
-
-### 15.2. Container path không phải ranh giới phân quyền đủ mạnh
-
-Một ứng dụng trong container có thể nhìn path `/data`. Nếu `/data` là bind mount read-write tới `/srv/prod-db`, nó có thể tác động trực tiếp host source theo quyền filesystem. Nếu `/data` là named volume được nhiều services gắn chung, nhiều processes có thể sửa cùng data.
-
-Đánh giá theo:
+A common mistake:
 
 ```text
-Ai chạy process trong container?   UID/GID, capabilities, user namespaces
-Container có mount gì?             type, source, target, RW, propagation
-Storage owner/driver là ai?        local, remote, external, rootless, Desktop
-Data nhạy cảm tới mức nào?         credentials, database, logs, keys
-Ranh giới truy cập là gì?          filesystem permissions, SELinux/AppArmor, IAM
-Backup và audit thế nào?           version, access logs, encrypted backups
+See /var/lib/docker/overlay2 or /var/lib/containerd is huge
+  → enter directory as root
+  → delete a few "old-looking" directories
+  → Docker metadata/refs, image layers, or snapshots break
 ```
 
-`read_only: true` của container rootfs **không tự làm named volume/bind mount chỉ đọc**. Ngược lại, `readonly` trên một mount có thể làm ứng dụng không ghi được dù image layer có quyền ghi theo mode truyền thống.
+**Never use this approach to free space.** These directories are managed by Docker Engine/containerd/storage drivers; reference counts, snapshot relationships, metadata, and open file handles are not visible from directory names. Use Docker CLI/storage APIs per policy with proper backups.
 
-### 15.3. Mount source `:ro` không đồng nghĩa an toàn với Docker socket
+### 14.5. Measures to Prevent Disk Pressure
 
-Đối với data file, `:ro` giảm rủi ro ghi qua bind mount. Nhưng nếu bind source là **Docker Engine Unix socket**, quyền kết nối socket có thể cho process gọi API thay đổi trạng thái của daemon; **mount read-only không biến API thành chỉ đọc**.
+- Allocate appropriate disk capacity/partitions for both Docker `data-root` **and** containerd root if the backend uses a separate area.
+- Configure log rotation/retention properly and collect centralized logs.
+- Apply quotas/resource limits on volumes/filesystems where supported, with alerts before exhaustion.
+- Maintain a CI-appropriate build cache policy and prune conditionally after inventorying references.
+- Track image growth, shared layers, container writable layers, and stopped container counts.
+- Separate database/stateful volumes from small root partitions, with backups and I/O monitoring.
+- Establish lifecycle policies for dev/CI/ephemeral resources; apply labels/ownership before cleanup.
+- On Docker Desktop, monitor disk image location, disk limits, and the active VMM backend.
+- Alert on **disk bytes, inode usage, read-only filesystem states, storage latency**, and application error rates.
 
-Không đánh giá một mount chỉ dựa vào field `RW=false`; phải kiểm tra **đối tượng source là file thông thường, directory, socket hay resource đặc quyền**.
+## 15. Security and Access Control When Working with Docker Storage
 
-### 15.4. UID/GID, rootless và user namespace
+Knowing where `data-root` lives is essential for observation and backup, yet **it does not mean every application or user needs direct access to that directory**. Docker Engine manages data for many containers and projects under the same daemon, potentially including secrets, databases, logs, and network metadata.
 
-Files trên bind mount chịu Unix owner/group/permissions của host theo user namespace mapping. UID 1000 trong container **không phải lúc nào** là UID 1000 thực trên host nếu có userns remap/rootless mapping. Named volumes cũng cần ownership theo runtime image/user.
+### 15.1. The Docker API and Host Storage Carry High Privileges
 
-Khi gặp `Permission denied`:
+On a **rootful Docker Engine**, anyone with full Docker API access (via the Docker socket or remote credentials) can perform host mount and workload operations unavailable to an ordinary container. Therefore:
 
-1. Xác minh đúng daemon/host source, mount type và `RW`.
-2. Xác minh runtime UID/GID của ứng dụng và owner/mode của data source.
-3. Kiểm tra SELinux/AppArmor, rootless/userns và filesystem ACL.
-4. Chọn chown/ACL/labeling phù hợp **trên đúng tài nguyên có owner rõ ràng**, theo change process.
-5. Không chown toàn bộ Docker internal directory hoặc tắt SELinux để chữa một mount.
+- Never mount `/var/run/docker.sock` into an Internet-facing app just to read container status.
+- Never run `--privileged` containers or mount `/var/lib/docker` into an app container to "inspect Docker data."
+- Never grant read/write access to the entire daemon data directory to a non-root process handling untrusted input.
+- Never use `chmod -R 777 /var/lib/docker` or `/var/lib/containerd` to bypass permission errors.
+- Never copy raw container metadata/log files to uncontrolled locations, as they may expose credentials, mount paths, tokens, or internal details.
 
-### 15.5. Không đưa secret vào image layers hoặc container logs
+When storage visibility is needed, prefer **authorized Docker CLI/API access**, exporters, or trusted operational services rather than exposing raw host filesystems to business containers.
 
-Một bí mật được `COPY` vào image có thể nằm trong layer/history/cache được push lên registry. Xóa file ở layer sau **không bảo đảm** secret biến mất khỏi image history. Một app log secret ra stdout/stderr có thể khiến Docker logging driver lưu plaintext trong host-managed logs.
+### 15.2. Container Paths Are Not a Strong Enough Authorization Boundary
 
-Ưu tiên BuildKit secret mounts khi build, secret manager hoặc runtime secret delivery theo policy, image scanning, log redaction và rotation. **Docker Root Dir là một vùng storage đặc quyền**; backup nó có thể mang theo thông tin nhạy cảm cần mã hóa và phân quyền.
+An app inside a container sees `/data`. If `/data` is a read-write bind mount to `/srv/prod-db`, it can modify the host source directly per filesystem permissions. If `/data` is a named volume shared across services, multiple processes can mutate the same data.
 
-## 16. Chẩn đoán đường dẫn và storage mà không phá hủy dữ liệu
+Evaluate by:
 
-Khi xuất hiện một lỗi path/storage, cần kiểm tra theo **đúng tầng**: client/context → daemon/backend → mount mapping → app permissions/lifecycle.
+```text
+Who runs the process in the container?  UID/GID, capabilities, user namespaces
+What mounts does the container have?     type, source, target, RW, propagation
+Who is the storage owner/driver?         local, remote, external, rootless, Desktop
+How sensitive is the data?               credentials, database, logs, keys
+What are the access boundaries?          filesystem permissions, SELinux/AppArmor, IAM
+How are backups and audits handled?      versioning, access logs, encrypted backups
+```
 
-### 16.1. Bảng triệu chứng thường gặp
+Container rootfs `read_only: true` **does not automatically make named volumes or bind mounts read-only**. Conversely, `readonly` on a mount can block application writes even if the underlying image layer had traditional write permissions.
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra không phá dữ liệu |
+### 15.3. `:ro` on a Mount Source Does Not Make the Docker Socket Safe
+
+For data files, `:ro` reduces write risks through a bind mount. However, if the bind source is the **Docker Engine Unix socket**, permission to connect to the socket allows a process to make API calls altering daemon state; **a read-only mount does not make the API read-only**.
+
+Never evaluate a mount solely from `RW=false`; check **whether the source is a regular file, directory, socket, or privileged resource**.
+
+### 15.4. UID/GID, Rootless, and User Namespaces
+
+Files on bind mounts obey host Unix owner/group/permissions per user namespace mapping. UID 1000 inside a container is **not always** UID 1000 on the host when userns remap or rootless mapping is active. Named volumes also require ownership matching the runtime image/user.
+
+When encountering `Permission denied`:
+
+1. Confirm the exact daemon/host source, mount type, and `RW`.
+2. Confirm the application's runtime UID/GID and the data source's owner/mode.
+3. Check SELinux/AppArmor, rootless/userns, and filesystem ACLs.
+4. Apply appropriate `chown`/ACL/labeling **only on the specific resource with a clear owner**, following change control.
+5. Never `chown` all of Docker's internal directories or disable SELinux just to fix one mount.
+
+### 15.5. Never Put Secrets into Image Layers or Container Logs
+
+A secret `COPY`ed into an image can remain in pushed layers/history/caches in the registry. Deleting the file in a later layer **does not guarantee** the secret disappears from image history. An app logging secrets to stdout/stderr can cause the logging driver to persist plaintext inside host-managed logs.
+
+Prefer BuildKit secret mounts at build time, secret managers, or policy-compliant runtime secret delivery, along with image scanning, log redaction, and rotation. **Docker Root Dir is a privileged storage area**; backups of it may contain sensitive data requiring encryption and access control.
+
+## 16. Diagnosing Paths and Storage Without Destroying Data
+
+When a path or storage issue appears, check at the **right layer**: client/context → daemon/backend → mount mapping → app permissions/lifecycle.
+
+### 16.1. Common Symptoms Table
+
+| Symptom | Possible cause | Non-destructive check |
 | --- | --- | --- |
-| Không thấy `/var/lib/docker` trên laptop | CLI đang dùng Desktop VM hoặc remote daemon; rootless data-root khác | `docker context show`, `docker info .DockerRootDir` |
-| `DockerRootDir` là `/mnt/docker` nhưng `/` vẫn đầy | containerd image store còn lưu image ở `/var/lib/containerd`, hoặc logs/OS data khác | `DriverStatus`, host disk usage, containerd config |
-| Thấy thư mục `/var/lib/docker/overlay2` nhưng không thấy images tương ứng | Backend đã chuyển, orphaned data hoặc driver khác | Docker Engine version, DriverStatus và records trước/sau switch |
-| Image “biến mất” sau nâng Docker Engine | Chuyển classic graphdriver ↔ containerd image store | Kiểm tra backend configuration, không xóa dữ liệu cũ |
-| `docker ps --size` nhỏ nhưng Docker host gần đầy | Named volumes, logs, caches, image content, bind source hoặc containerd root | `docker system df -v`, logging driver, host FS |
-| `docker system df` báo reclaimable nhưng volume là DB quan trọng | Data còn phục vụ rollback/backup dù không được container tham chiếu | `volume inspect`, owner/labels, restore plan |
-| File xuất hiện trong container nhưng không tìm thấy cùng path trên host | Container path thuộc image/writable layer hoặc mount target khác | `docker inspect .Mounts`, backend/volume inspection |
-| File app “mất” sau thêm bind mount | Mount che file có sẵn trong image | So sánh container chạy có/không mount bằng image lab |
-| `/app/data` trống sau redeploy Compose | Project name đổi; volume name khác; target/source sai | `compose config`, `volume ls/inspect`, `.Mounts` |
-| `docker volume inspect` trả Mountpoint không tồn tại trên macOS | Volume nằm trong Docker Desktop Linux VM | Docker Desktop Settings/backend/context |
-| `--mount type=bind` báo source not exist | Host path sai hoặc source nằm trên client của remote daemon | Daemon host path, context, Docker Desktop sharing |
-| `-v source:target` tạo directory ngoài ý muốn | Short bind syntax có behavior tạo missing directory | Kiểm tra host path; dùng `--mount`/long syntax để fail rõ |
-| `not a directory` / bind file thất bại | Source là directory nhưng target là file, hoặc ngược lại | `Source`/`Destination`, file type, actual path |
-| `permission denied` ghi vào mount | Read-only mount, UID/GID, SELinux/userns, ACL | `.Mounts.RW`, runtime user, host source ownership |
-| `no space left on device` trong PostgreSQL volume | Backend filesystem/quota chứa data dir đầy | DB logs, volume source driver, host storage metrics |
-| File `/scratch` biến mất sau restart | Tmpfs không persist | `.Mounts` và tmpfs type |
-| `/run/secrets` tồn tại nhưng file vẫn plaintext trên host | Compose file secret là bind source host | Secret backend và filesystem encryption |
-| `docker logs` lớn nhưng `docker ps --size` nhỏ | Logs không nằm trong writable layer mà do driver quản lý | Logging driver/LogConfig, retention |
-| Container không start sau đổi data-root | Chưa migrate đầy đủ, quyền/SELinux, containerd root hoặc config conflict | System/daemon logs, backend config, rollback plan |
-| Windows Docker Desktop backend mới không thấy volumes cũ | VMM/WSL/Hyper-V image riêng | Docker Desktop VMM settings, backup/restore |
-| Không thấy named volume sau `down` | Lệnh có `-v`, volume external khác, project khác hoặc prune | Volumes inventory/backup records, không thực hiện cleanup thêm |
-| Dữ liệu trong writable layer không còn sau recreate | Writable layer gắn với container đã bị xóa | `docker container diff`, image/volume design |
+| `/var/lib/docker` not found on laptop | CLI targets Desktop VM or remote daemon; rootless `data-root` differs | `docker context show`, `docker info .DockerRootDir` |
+| `DockerRootDir` is `/mnt/docker`, yet `/` is still full | containerd image store still uses `/var/lib/containerd`, or logs/other OS data | `DriverStatus`, host disk usage, containerd config |
+| `/var/lib/docker/overlay2` folder visible, yet images missing | Backend switched, orphaned data, or different driver | Docker Engine version, `DriverStatus`, before/after switch records |
+| Images "disappeared" after Docker Engine upgrade | Classic graphdriver ↔ containerd image store switch | Check backend configuration; do not delete old data |
+| `docker ps --size` is small, yet Docker host is nearly full | Named volumes, logs, caches, image content, bind sources, or containerd root | `docker system df -v`, logging driver, host FS |
+| `docker system df` reports reclaimable, yet volume is a critical DB | Data still needed for rollback/backup despite no container referencing it | `volume inspect`, owner/labels, restore plan |
+| File visible in container, not found at same path on host | Container path is in image/writable layer or another mount target | `docker inspect .Mounts`, backend/volume inspection |
+| App file "disappeared" after adding bind mount | Mount obscured pre-existing image file | Compare container run with/without mount using a lab image |
+| `/app/data` empty after Compose redeploy | Project name changed; different volume name; wrong target/source | `compose config`, `volume ls/inspect`, `.Mounts` |
+| `docker volume inspect` returns Mountpoint missing on macOS | Volume resides inside Docker Desktop Linux VM | Docker Desktop Settings/backend/context |
+| `--mount type=bind` reports source does not exist | Wrong host path or source sits on client of a remote daemon | Daemon host path, context, Docker Desktop sharing |
+| `-v source:target` unexpectedly creates a directory | Short bind syntax auto-creates missing host paths | Inspect host path; use `--mount`/long syntax to fail clearly |
+| `not a directory` / file bind fails | Source is a directory while target is a file, or vice versa | `Source`/`Destination`, file types, actual paths |
+| `permission denied` writing to mount | Read-only mount, UID/GID, SELinux/userns, ACL | `.Mounts.RW`, runtime user, host source ownership |
+| `no space left on device` in PostgreSQL volume | Underlying backend filesystem/quota holding data dir is full | DB logs, volume source driver, host storage metrics |
+| `/scratch` file disappears after restart | `tmpfs` is non-persistent | `.Mounts` and tmpfs type |
+| `/run/secrets` exists, yet file is plaintext on host | Compose file secret uses a host bind source | Secret backend and filesystem encryption |
+| `docker logs` large, yet `docker ps --size` small | Logs reside outside writable layer under logging driver management | Logging driver/`LogConfig`, retention |
+| Container fails to start after changing `data-root` | Incomplete migration, permissions/SELinux, containerd root, or config conflict | System/daemon logs, backend config, rollback plan |
+| New Windows Docker Desktop backend lacks old volumes | Separate VMM/WSL/Hyper-V disk images | Docker Desktop VMM settings, backup/restore |
+| Named volume missing after `down` | Command used `-v`, external volume, different project, or `prune` | Volume inventory/backup records; perform no further cleanup |
+| Data in writable layer gone after recreate | Writable layer is tied to the removed container | `docker container diff`, image/volume design |
 
-### 16.2. Sơ đồ chẩn đoán
+### 16.2. Diagnostic Flowchart
 
 ```mermaid
 flowchart TD
-    A["Không tìm thấy data / disk full / path lỗi"] --> B["Docker context: daemon nào?"]
+    A["Data missing / disk full / path error"] --> B["Docker context: which daemon?"]
     B --> C["Docker info: DockerRootDir + DriverStatus"]
-    C --> D{"Dữ liệu đang tìm<br/>nằm trong mount không?"}
-    D -- "Có" --> E["inspect .Mounts: Type,<br/>Source, Destination, RW"]
+    C --> D{"Is target data<br/>inside a mount?"}
+    D -- "Yes" --> E["inspect .Mounts: Type,<br/>Source, Destination, RW"]
     E --> F{"Volume / bind / tmpfs?"}
     F -- "Volume" --> V["volume inspect, driver,<br/>name, owner, backup"]
-    F -- "Bind" --> H["Kiểm tra source trên daemon host,<br/>quyền và file sharing"]
-    F -- "tmpfs" --> T["Dữ liệu tạm, không persist"]
-    D -- "Không" --> G["Image/snapshot/writable layer<br/>hoặc virtual filesystem"]
+    F -- "Bind" --> H["Check source on daemon host,<br/>permissions and file sharing"]
+    F -- "tmpfs" --> T["Temporary data, non-persistent"]
+    D -- "No" --> G["Image/snapshot/writable layer<br/>or virtual filesystem"]
     G --> I["container diff, ps --size,<br/>image/backend metadata"]
-    V --> J["So sánh owner + lifecycle<br/>trước mọi thao tác sửa"]
+    V --> J["Check owner + lifecycle<br/>before any modification"]
     H --> J
     T --> J
     I --> J
-    J --> K["Backup/rollback nếu cần,<br/>sửa bằng API/config hỗ trợ"]
+    J --> K["Backup/rollback if needed,<br/>fix via supported API/config"]
 ```
 
-### 16.3. Quy trình ít rủi ro nhất
+### 16.3. Lowest-Risk Workflow
 
 ```bash
-# 1) Đúng daemon?
+# 1) Right daemon?
 docker context show
 docker version
 docker info --format \
   'Root={{.DockerRootDir}} DriverStatus={{json .DriverStatus}}'
 
-# 2) Dung lượng và objects nào?
+# 2) Usage and objects?
 docker system df -v
 docker ps -a --size
 docker volume ls
 
-# 3) Đúng container có path cần tìm?
+# 3) Right container holding the target path?
 docker container inspect CONTAINER_NAME_OR_ID \
   --format '{{json .Mounts}}'
 docker container diff CONTAINER_NAME_OR_ID
 
-# 4) Nếu Mount Type=volume, kiểm tra resource được chỉ ra trong .Mounts.
+# 4) If Mount Type=volume, inspect the resource named in .Mounts.
 docker volume inspect VOLUME_NAME
 ```
 
-Đây là lệnh minh họa **chỉ đọc** với placeholders. Nếu cần kiểm tra bên trong một container đang chạy, `docker exec` có thể dùng khi image có công cụ; tuy nhiên một lệnh exec do bạn chọn vẫn có thể thay đổi dữ liệu nếu chứa thao tác ghi, vì vậy chỉ dùng các phép đọc được phê duyệt.
+These are **read-only** illustrative commands with placeholders. If you need to inspect inside a running container, `docker exec` can be used when the image includes tools; however, an exec command can still modify data if it performs writes, so run only approved read commands.
 
-### 16.4. Bốn câu hỏi cần trả lời trước khi kết luận “Docker mất dữ liệu”
+### 16.4. Four Questions to Answer Before Concluding "Docker Lost Data"
 
-1. Docker daemon/context hiện tại **có phải daemon đã chứa dữ liệu trước đó** không?
-2. Container/service có còn sử dụng **đúng named volume/bind source** và đúng `Destination` không?
-3. Dữ liệu trước đó nằm trong **writable layer bị xóa**, tmpfs, hay storage bền vững?
-4. Có thay đổi **backend classic/containerd, Docker Desktop VMM, project name, `data-root` hoặc version image/PGDATA path** không?
+1. Is the current Docker daemon/context **the same daemon that previously held the data**?
+2. Does the container/service still use the **exact same named volume/bind source** and `Destination`?
+3. Was the previous data in a **deleted writable layer**, `tmpfs`, or durable storage?
+4. Was there a change in **classic/containerd backend, Docker Desktop VMM, project name, `data-root`, or image version/`PGDATA` path**?
 
-Nếu bốn câu hỏi chưa có câu trả lời, đừng restore đè hoặc chạy `prune`. Một container “khởi tạo sạch” không chứng minh dữ liệu cũ đã bị mất khỏi disk; nó có thể đang nhìn vào **một vùng storage khác**.
+If these four questions remain unanswered, do not overwrite with a restore or run `prune`. A "freshly initialized" container does not prove old data was erased from disk; it may simply be looking at **a different storage area**.
 
-## 17. Tình huống vận hành: cùng là “file path”, nhưng nguyên nhân khác nhau
+## 17. Operational Scenarios: Same "File Path," Different Root Causes
 
-### 17.1. Tình huống A — Đã đổi Docker `data-root` nhưng phân vùng `/` vẫn đầy
+### 17.1. Scenario A — Docker `data-root` Changed, Yet `/` Partition Keeps Filling Up
 
-**Bối cảnh:** Một máy Linux có Docker Engine 29 cài mới, operator đặt Docker daemon `data-root` tại `/mnt/docker-data`. Sau một tuần, các build/pull mới vẫn khiến filesystem `/` báo hết dung lượng.
+**Context:** A Linux machine with a fresh Docker Engine 29 installation has the Docker daemon `data-root` set to `/mnt/docker-data`. A week later, new builds/pulls still fill the `/` filesystem.
 
-**Không nên kết luận:** “Docker không dùng cấu hình `data-root`”, hoặc xóa `/var/lib/containerd` trực tiếp.
+**Do not conclude:** "Docker ignored `data-root`," or delete `/var/lib/containerd` directly.
 
-**Cần kiểm chứng:**
+**Verify:**
 
-1. Docker context/daemon đúng host chưa?
-2. `docker info .DockerRootDir` có thực sự là `/mnt/docker-data` không?
-3. `DriverStatus` có cho biết containerd snapshotter không?
-4. Cấu hình containerd storage root hiện hành là gì? Có còn ở `/var/lib/containerd` trên root filesystem không?
-5. OS disk/inode/BuildKit/logging usage có khớp triệu chứng không?
+1. Are Docker context/daemon pointing to the right host?
+2. Is `docker info .DockerRootDir` actually `/mnt/docker-data`?
+3. Does `DriverStatus` indicate the containerd snapshotter?
+4. What is the current containerd storage root configuration? Is it still at `/var/lib/containerd` on the root filesystem?
+5. Does OS disk/inode/BuildKit/logging usage match the symptom?
 
-**Kết luận có điều kiện:** Docker `data-root` và containerd root là hai cấu hình liên quan nhưng **không đồng nhất** khi dùng containerd image store. Cần migration/containerd config theo runbook riêng, không chữa bằng `rm -rf`.
+**Conditional conclusion:** Docker `data-root` and containerd root are related settings but **not identical** when using the containerd image store. Migration/containerd configuration requires its own runbook, never `rm -rf`.
 
-### 17.2. Tình huống B — Compose redeploy làm database “trắng dữ liệu”
+### 17.2. Scenario B — Compose Redeploy Leaves Database "Empty"
 
-**Bối cảnh:**
+**Context:**
 
 ```text
-Lần triển khai trước:
+Previous deployment:
     project = shop_prod
     volume  = shop_prod_dbdata
     target  = /var/lib/postgresql/data
 
-Lần triển khai mới:
+New deployment:
     project = shop_production
     volume  = shop_production_dbdata
     target  = /var/lib/postgresql/data
 ```
 
-Container destination `/var/lib/postgresql/data` **không hề đổi**, nhưng `Source` của mount là **volume khác** do project name thay đổi. PostgreSQL có thể khởi tạo database mới trong volume trống.
+The container destination `/var/lib/postgresql/data` **did not change at all**, yet the mount `Source` is a **different volume** because the project name changed. PostgreSQL may initialize a brand-new database inside the empty volume.
 
-**Điều tra an toàn:**
+**Safe investigation:**
 
 ```bash
 docker compose ls --all
@@ -1440,73 +1440,73 @@ docker volume ls --filter label=com.docker.compose.project=shop_prod
 docker volume ls --filter label=com.docker.compose.project=shop_production
 ```
 
-Sau đó inspect volume/mount và xác minh database identity bằng công cụ DB đáng tin. **Không tự xoá một trong hai volumes**, không restore đè trước khi hiểu nguồn dữ liệu gốc. Tên container path không cho biết volume identity.
+Then inspect the volumes/mounts and verify database identity using trusted DB tools. **Do not delete either volume**, and do not overwrite with a restore before confirming the original data source. Container path names do not reveal volume identity.
 
-### 17.3. Tình huống C — Developer tìm `/var/lib/docker/volumes` trên macOS
+### 17.3. Scenario C — Developer Looks for `/var/lib/docker/volumes` on macOS
 
-**Bối cảnh:** Developer dùng Docker Desktop trên Mac, chạy `docker volume inspect` thấy `Mountpoint` là đường dẫn Linux nhưng Finder không tìm thấy.
+**Context:** A developer using Docker Desktop on Mac runs `docker volume inspect`, sees a Linux `Mountpoint` path, and cannot find it in Finder.
 
-**Nguyên nhân hợp lý:** Docker Linux Engine chạy trong VM, Docker-managed storage được lưu trong **VM disk image**. `Mountpoint` có ý nghĩa đối với daemon/VM, **không phải Finder directory trên macOS**.
+**Plausible cause:** The Docker Linux Engine runs inside a VM, and Docker-managed storage resides inside a **VM disk image**. `Mountpoint` is meaningful to the daemon/VM, **not a Finder directory on macOS**.
 
-**Cách đúng:** Dùng `docker volume inspect`, container mount, `docker cp` hoặc backup tool phù hợp; xem Docker Desktop Settings để xác định disk image location/limit. Không tạo thư mục cùng tên trên Mac rồi coi như Docker tự chuyển dữ liệu sang đó; cũng không move/xóa VM disk image tùy tiện.
+**Right approach:** Use `docker volume inspect`, container mounts, `docker cp`, or appropriate backup tools; check Docker Desktop Settings for disk image location/limits. Do not create a matching folder on Mac expecting Docker to move data there; do not move/delete the VM disk image casually.
 
-### 17.4. Tình huống D — Bind mount thư mục rỗng làm file image biến mất
+### 17.4. Scenario D — Binding an Empty Directory Makes Image Files Disappear
 
-**Bối cảnh:** Image có `/etc/myapp/default.yaml`, container chạy không mount hoạt động. Sau khi thêm `- ./config:/etc/myapp:ro`, app báo không tìm thấy file.
+**Context:** An image contains `/etc/myapp/default.yaml`, and the container runs fine without mounts. After adding `- ./config:/etc/myapp:ro`, the app reports the file is missing.
 
-**Nguyên nhân hợp lý:** Host `./config` đang rỗng hoặc sai đường dẫn, được mount che toàn bộ directory `/etc/myapp` của image. File image vẫn có trong layers nhưng không nhìn thấy ở mount target.
+**Plausible cause:** Host `./config` is empty or points to the wrong path, obscuring the image's entire `/etc/myapp` directory. The image file still exists in the layers, just hidden at the mount target.
 
-**Cách đúng:** Kiểm tra effective Compose config/path và nội dung host source, sau đó đặt mount ở đúng subpath hoặc cung cấp file cần thiết. Tránh kết luận app image build sai hoặc xóa image layers để “đỡ che”.
+**Right approach:** Check effective Compose config/path and host source contents, then mount at the right subpath or provide the needed files. Avoid assuming the app image was built wrong or trying to edit image layers.
 
-### 17.5. Tình huống E — API tạo file `/data/report.csv`, xóa container thì file mất
+### 17.5. Scenario E — API Writes `/data/report.csv`, Removing Container Loses File
 
-**Bối cảnh:** Một API ghi báo cáo dưới `/data/report.csv` nhưng Compose file **không có mount** tại `/data`. CI deploy phiên bản mới, recreate container và không còn tìm thấy báo cáo.
+**Context:** An API writes reports to `/data/report.csv`, yet the Compose file **has no mount** at `/data`. CI deploys a new version, recreates the container, and the reports are gone.
 
-**Nguyên nhân:** Dữ liệu nằm trong **container writable layer**, bị loại khi container bị xóa. Không phải Docker “bỏ qua data-root”; đó là thiết kế lifecycle của writable layer.
+**Cause:** The data lived in the **container writable layer** and was discarded when the container was removed. Docker did not "ignore `data-root`"; that is the designed lifecycle of the writable layer.
 
-**Hướng sửa:** Chuyển state có giá trị sang named volume, bind path được quản lý hoặc object storage. Backup/migration dữ liệu cũ cần thực hiện trước khi xóa container còn giữ state. Với file đã mất cùng container và không có backup, không có lệnh Docker API chung đảm bảo khôi phục.
+**Fix:** Move valuable state to a named volume, managed bind path, or object storage. Back up/migrate existing data before removing the container holding that state. Once a file is lost with a container and no backup exists, no general Docker API command can restore it.
 
-### 17.6. Tình huống F — Disk usage tăng nhưng `docker images` không lớn
+### 17.6. Scenario F — Disk Usage Grows While `docker images` Looks Small
 
-**Bối cảnh:** Dùng `docker ps --size` thấy writable layer vài MB, `docker image ls` không có image khổng lồ, nhưng filesystem chứa Docker data gần đầy.
+**Context:** `docker ps --size` shows a few MB in writable layers and `docker image ls` shows no giant images, yet the filesystem hosting Docker data is nearly full.
 
-**Những khu vực cần kiểm tra thêm:**
+**Additional areas to check:**
 
-- Named/anonymous volumes, nhất là database và files upload.
-- Container stdout/stderr logs theo logging driver.
-- BuildKit/buildx caches và builder instances.
-- Containerd content/snapshot root ở backend mới.
-- Host bind paths nằm trên chính filesystem đó.
-- Deleted files vẫn còn open bởi process, filesystem snapshots, inodes và OS data không thuộc Docker Engine.
+- Named/anonymous volumes, especially databases and user uploads.
+- Container stdout/stderr logs per the logging driver.
+- BuildKit/buildx caches and builder instances.
+- Containerd content/snapshot root on newer backends.
+- Host bind paths residing on the same filesystem.
+- Deleted files still held open by processes, filesystem snapshots, inodes, and non-Docker OS data.
 
-**Cách đúng:** Dùng `docker system df -v` kết hợp logging/config/host storage metrics, phân loại owner trước khi dọn. Không dựa riêng vào image size hoặc container writable size.
+**Right approach:** Combine `docker system df -v` with logging/config/host storage metrics and classify owners before cleaning up. Do not rely solely on image size or container writable size.
 
-### 17.7. Tình huống G — Rootless Docker “mất containers” sau khi đổi user/context
+### 17.7. Scenario G — Rootless Docker "Loses Containers" After Changing User/Context
 
-**Bối cảnh:** Operator đăng nhập user khác hoặc chuyển Docker context từ rootless sang rootful, thấy danh sách containers/volumes trống.
+**Context:** An operator logs in as another user or switches the Docker context from rootless to rootful and sees an empty list of containers/volumes.
 
-**Nguyên nhân có thể:** Hai daemons sử dụng **data directories/socket endpoints khác nhau**, quản lý hai bộ Docker objects độc lập. `~/.local/share/docker` của user A không phải `/var/lib/docker` của rootful daemon hoặc data-root của user B.
+**Likely cause:** The two daemons use **different data directories/socket endpoints**, managing two independent sets of Docker objects. User A's `~/.local/share/docker` is not the rootful daemon's `/var/lib/docker` or user B's `data-root`.
 
-**Điều tra:** Xác định user, context, DockerRootDir, rootless SecurityOptions và endpoint trước/sau. Không copy/chown directories rootless giữa users bằng quyền root mà chưa có runbook migration được hỗ trợ.
+**Investigation:** Check user, context, `DockerRootDir`, rootless `SecurityOptions`, and before/after endpoints. Do not copy/`chown` rootless directories between users as root without a supported migration runbook.
 
-### 17.8. Những điểm chung rút ra
+### 17.8. Common Takeaways
 
-| Dạng lỗi | Biến số thường bị bỏ quên |
+| Failure pattern | Frequently overlooked variable |
 | --- | --- |
-| “Data biến mất” | Container lifecycle, volume name, project name, backend/context |
-| “Docker ở sai thư mục” | Rootful/rootless/Desktop/remote, data-root vs containerd root |
-| “File trong image biến mất” | Bind/volume mount obscuring |
-| “Host đầy đĩa” | Logs, caches, volumes, containerd root, bind paths/inodes |
-| “Permission denied” | Source owner/ACL, runtime UID/GID, read-only, SELinux/userns |
-| “Backup không restore được” | Không nhất quán, backend/major version/keys/host mismatch |
+| "Data disappeared" | Container lifecycle, volume name, project name, backend/context |
+| "Docker is in the wrong folder" | Rootful/rootless/Desktop/remote, `data-root` vs. containerd root |
+| "Image file disappeared" | Bind/volume mount obscuring |
+| "Host disk full" | Logs, caches, volumes, containerd root, bind paths/inodes |
+| "Permission denied" | Source owner/ACL, runtime UID/GID, read-only, SELinux/userns |
+| "Backup won't restore" | Inconsistency, backend/major version/keys/host mismatch |
 
-Thói quen quan trọng nhất: **quan sát data owner và mount mapping trước khi thay đổi**. Một path duy nhất không đủ để xác định nguyên nhân.
+The most important habit: **inspect data ownership and mount mappings before changing anything**. A single path is never enough to diagnose the root cause.
 
-## 18. Bài tập vận dụng và tự kiểm tra
+## 18. Exercises and Self-Check
 
-### Bài tập A — Đọc chính xác ba đường dẫn
+### Exercise A — Reading All Three Paths Accurately
 
-Giả sử container có `.Mounts`:
+Suppose a container has `.Mounts`:
 
 ```json
 [
@@ -1526,39 +1526,39 @@ Giả sử container có `.Mounts`:
 ]
 ```
 
-Đây là **metadata minh họa** cho local Linux volume driver, không phải output mặc định ở mọi backend. Trả lời:
+This is **illustrative metadata** for a local Linux volume driver, not guaranteed output on every backend. Answer:
 
-1. `/srv/team-a/config` nằm ở host nào khi Docker context là remote?
-2. `/etc/service` và `/var/lib/postgresql/data` thuộc góc nhìn filesystem nào?
-3. `RW=false` nói gì, và **không** nói gì về encryption/backup?
-4. Tại sao ứng dụng không nên tự mở `/var/lib/docker/volumes/team_a_dbdata/_data`?
-5. Nếu volume driver là remote hoặc Docker Desktop, `Source` có còn truy cập được nguyên dạng trên laptop không?
+1. Which host does `/srv/team-a/config` reside on when the Docker context is remote?
+2. Which filesystem view do `/etc/service` and `/var/lib/postgresql/data` belong to?
+3. What does `RW=false` state, and what does it **not** state about encryption/backups?
+4. Why should the application not open `/var/lib/docker/volumes/team_a_dbdata/_data` directly?
+5. If the volume driver is remote or Docker Desktop, is `Source` still directly accessible on your laptop?
 
-**Gợi ý:** Bắt đầu từ **daemon identity**, sau đó đọc `Type`, `Source`, `Destination`, `RW`.
+**Hint:** Start with **daemon identity**, then read `Type`, `Source`, `Destination`, `RW`.
 
-### Bài tập B — Phân biệt `data-root` và containerd root
+### Exercise B — Distinguishing `data-root` and Containerd Root
 
-Một Linux Docker Engine 29 cài mới báo:
+A freshly installed Linux Docker Engine 29 reports:
 
 ```text
 DockerRootDir=/mnt/docker-data
 DriverStatus=[[driver-type io.containerd.snapshotter.v1]]
 ```
 
-Host có hai filesystem:
+The host has two filesystems:
 
 ```text
-/mnt/docker-data  còn nhiều dung lượng
-/                sắp đầy
+/mnt/docker-data  plenty of free space
+/                 nearly full
 ```
 
-Hãy giải thích vì sao Docker vẫn có thể gây đầy `/` khi pull/build image và các thông số nào cần kiểm tra. Đề xuất một kế hoạch **không phá dữ liệu** để điều chỉnh containerd root theo tài liệu và maintenance window.
+Explain why Docker can still fill `/` when pulling/building images and which parameters to inspect. Propose a **non-destructive plan** to adjust the containerd root per documentation and maintenance window.
 
-**Gợi ý:** `data-root` không tự di chuyển image/snapshot data của containerd image store.
+**Hint:** `data-root` does not automatically relocate image/snapshot data of the containerd image store.
 
-### Bài tập C — Dự đoán lifecycle của bốn file
+### Exercise C — Predicting the Lifecycle of Four Files
 
-Container lab chứa:
+A lab container contains:
 
 ```text
 /layer/a.txt    writable layer
@@ -1567,53 +1567,53 @@ Container lab chứa:
 /tmpfs/d.txt    tmpfs
 ```
 
-Hãy lập ma trận:
+Build a matrix for:
 
-1. `docker restart` cùng container.
-2. `docker stop` rồi `docker start` cùng container.
-3. `docker rm` rồi tạo **container mới** với cùng image nhưng không gắn volume.
-4. `docker rm` rồi tạo container mới **gắn lại đúng volume và bind source**.
-5. Xóa named volume sau khi chắc chắn không được dùng.
+1. `docker restart` on the same container.
+2. `docker stop` then `docker start` on the same container.
+3. `docker rm` then creating a **new container** with the same image and no volume attached.
+4. `docker rm` then creating a new container **reattaching the same volume and bind source**.
+5. Deleting the named volume after confirming it is no longer used.
 
-**Gợi ý:** Writable layer gắn container, volume gắn storage resource, bind gắn host source, tmpfs chỉ tạm thời.
+**Hint:** Writable layer is tied to the container, volume to the storage resource, bind to the host source, and tmpfs is temporary only.
 
-### Bài tập D — File image bị che khuất
+### Exercise D — Image File Obscured
 
-Image chứa `/app/config/default.json`. Operator bind mount host `./config` rỗng vào `/app/config` rồi khởi động app; file không còn nhìn thấy.
+An image contains `/app/config/default.json`. An operator bind-mounts an empty host `./config` onto `/app/config` and starts the app; the file is no longer visible.
 
-Giải thích:
+Explain:
 
-- File image đã bị xóa khỏi layer chưa?
-- File mới cần xuất hiện ở đâu nếu giữ nguyên bind mount?
-- Nếu bỏ bind mount và recreate container, điều gì thay đổi?
-- Named volume mới mount vào cùng target có behavior populate gì, và giới hạn nào?
+- Was the image file deleted from the layer?
+- Where must new files appear if keeping the bind mount?
+- If removing the bind mount and recreating the container, what changes?
+- What population behavior does a new named volume mounted at the same target have, and what are its limits?
 
-### Bài tập E — Nhầm client host với daemon host
+### Exercise E — Confusing Client Host with Daemon Host
 
-Một developer ở laptop có `/Users/dev/app-data`, Docker context trỏ tới Linux server. Developer chạy một command yêu cầu source bind `/Users/dev/app-data`, target `/data`.
+A developer has `/Users/dev/app-data` on a laptop, with a Docker context pointing to a Linux server. The developer runs a command requesting bind source `/Users/dev/app-data`, target `/data`.
 
-Tại sao Docker remote daemon có thể báo source không tồn tại? `docker compose config` thành công có đủ chứng minh source mount hợp lệ trên remote host không? Nêu giải pháp phù hợp như provision source trên daemon, chuyển dữ liệu có kiểm soát, dùng registry/object storage hoặc một cơ chế shared storage được quản lý.
+Why may the remote Docker daemon report that the source does not exist? Does `docker compose config` succeeding prove the mount source is valid on the remote host? Suggest appropriate solutions such as provisioning the source on the daemon, controlled data transfer, registry/object storage, or a managed shared storage mechanism.
 
-### Bài tập F — Tại sao `docker ps --size` không khớp `df -h`?
+### Exercise F — Why `docker ps --size` Does Not Match `df -h`
 
-Một container có writable size 2 MiB, nhưng Docker host đã dùng 200 GiB:
+A container has a writable size of 2 MiB, yet the Docker host uses 200 GiB:
 
-- 150 GiB database ở named volume.
+- 150 GiB database in a named volume.
 - 20 GiB stdout/stderr logs.
 - 20 GiB build cache.
-- 10 GiB image/snapshot data hoặc metadata khác.
+- 10 GiB image/snapshot data or other metadata.
 
-Hãy giải thích từng category nằm ngoài số 2 MiB như thế nào. Những lệnh Docker/OS nào giúp quan sát, và tại sao không dùng `rm -rf /var/lib/docker/...`?
+Explain how each category sits outside that 2 MiB number. Which Docker/OS commands help observe each, and why should you never run `rm -rf /var/lib/docker/...`?
 
-### Bài tập G — Docker Desktop và VM disk image
+### Exercise G — Docker Desktop and VM Disk Image
 
-Một người dùng macOS chạy `docker volume inspect cachedata` thấy `Mountpoint=/var/lib/docker/volumes/cachedata/_data` nhưng Finder không có path đó.
+A macOS user runs `docker volume inspect cachedata` and sees `Mountpoint=/var/lib/docker/volumes/cachedata/_data`, yet Finder does not have that path.
 
-Hãy giải thích lớp VM và disk image, đường dữ liệu được container nhìn thấy, nơi cần xem Disk image location và vì sao không di chuyển disk image khi Docker Desktop đang chạy. Phân biệt host directory dùng làm **bind mount** với directory của **named volume** trong Linux VM.
+Explain the VM layer and disk image, how data is viewed by the container, where to inspect Disk image location, and why you must not move the disk image while Docker Desktop is running. Distinguish a host directory used as a **bind mount** from a **named volume** directory inside the Linux VM.
 
-### Bài tập H — Rootless, Docker client config và daemon data
+### Exercise H — Rootless, Docker Client Config, and Daemon Data
 
-Phân biệt:
+Distinguish:
 
 ```text
 ~/.docker
@@ -1622,43 +1622,43 @@ Phân biệt:
 $XDG_RUNTIME_DIR/docker.sock
 ```
 
-Cái nào thuộc Docker CLI config/contexts? Cái nào thường là rootless daemon config, data directory, socket? Vì sao chuyển từ rootless context sang rootful context có thể làm danh sách containers thay đổi?
+Which belongs to Docker CLI config/contexts? Which are typically rootless daemon config, data directory, and socket? Why can switching from a rootless context to a rootful context change the container list?
 
-### Bài tập I — `docker export` có lưu database volume không?
+### Exercise I — Does `docker export` Save a Database Volume?
 
-Một nhóm dùng:
+A team runs:
 
 ```bash
-# Minh họa câu lệnh, không cần thực hiện:
+# Command illustration; no need to run:
 docker export db-container > db-container.tar
 ```
 
-và tin rằng đã có backup database vì data directory được gắn named volume. Hãy giải thích vì sao giả định này sai. Đề xuất PostgreSQL-aware backup, kiểm chứng restore và khác biệt giữa image export và data volume backup.
+and believes they have a database backup because the data directory uses a named volume. Explain why this assumption is wrong. Propose PostgreSQL-aware backups, restore verification, and the difference between image export and data volume backup.
 
-### Bài tập J — Di chuyển `data-root` production
+### Exercise J — Migrating Production `data-root`
 
-Bạn được giao chuyển storage của Docker daemon sang disk mới. Hãy liệt kê ít nhất 10 bước preflight/migration/verification quan trọng; đặc biệt đề cập `containerd image store`, volumes, bind mounts, UID/GID/SELinux, backup, downtime, open writes và rollback.
+You are tasked with moving Docker daemon storage to a new disk. List at least 10 critical preflight/migration/verification steps; specifically mention `containerd image store`, volumes, bind mounts, UID/GID/SELinux, backups, downtime, open writes, and rollback.
 
-Vì sao không thể “đổi một dòng trong `daemon.json` rồi tự tin xóa thư mục `/var/lib/docker` cũ”?
+Why can you not "change one line in `daemon.json` and confidently delete the old `/var/lib/docker` folder"?
 
-### Bài tập K — Xử lý permission denied ở bind mount
+### Exercise K — Fixing Permission Denied on a Bind Mount
 
-Container chạy non-root UID 10001. File host source thuộc UID 0, mode `0600`; bind target `/config/key.pem` read-only. App báo không đọc được.
+A container runs as non-root UID 10001. The host source file belongs to UID 0, mode `0600`; bind target `/config/key.pem` is read-only. The app reports it cannot read the file.
 
-Hãy giải thích các yếu tố owner/mode, UID/GID mapping, SELinux/AppArmor, rootless Docker. Đề xuất chiến lược secret provisioning/permissions phù hợp mà **không** chạy `--privileged`, `chmod 777`, hoặc cấp raw Docker socket.
+Explain the factors of owner/mode, UID/GID mapping, SELinux/AppArmor, and rootless Docker. Propose an appropriate secret provisioning/permissions strategy **without** running `--privileged`, `chmod 777`, or granting raw Docker socket access.
 
-### Bài tập L — Thay log driver và kiểm soát disk growth
+### Exercise L — Changing Log Drivers and Controlling Disk Growth
 
-Daemon dùng `json-file` và chưa cấu hình rotation. Một service log nhiều GB/ngày. Hãy:
+The daemon uses `json-file` with no rotation configured. One service logs multiple GB per day. Perform the following:
 
-1. Đọc logging driver của daemon và container.
-2. Đề xuất `max-size`/`max-file` hợp lý theo retention/SLO và central logging.
-3. Giải thích vì sao thay default log driver không tự thay cấu hình mọi containers đang tồn tại.
-4. Nêu cách validation và lý do không chỉnh/truncate daemon-owned JSON log file thủ công.
+1. Read the daemon and container logging drivers.
+2. Propose reasonable `max-size`/`max-file` values per retention/SLO and centralized logging.
+3. Explain why changing the default log driver does not automatically reconfigure all existing containers.
+4. State how to validate and why you must not manually edit/truncate daemon-owned JSON log files.
 
-### Bài tập M — Kiểm tra an toàn dữ liệu khi đổi project name
+### Exercise M — Checking Data Safety When Renaming a Project
 
-Compose có:
+Compose has:
 
 ```yaml
 name: orders_dev
@@ -1671,159 +1671,159 @@ volumes:
   data: {}
 ```
 
-Sau đó đổi top-level `name:` thành `orders_test`. Dự đoán volume name cũ/mới trong cấu hình mặc định, giải thích vì sao database có thể trống dù destination vẫn giống nhau. Nêu các lệnh **chỉ đọc** để tìm lại volume cũ; không xóa, prune hoặc restore đè khi chưa xác minh.
+Later, top-level `name:` is changed to `orders_test`. Predict the old/new volume names under default settings and explain why the database may appear empty even though the destination stayed the same. List **read-only** commands to locate the old volume; do not delete, prune, or overwrite with a restore before verifying.
 
-### Bài tập N — Phân loại nhận định đúng/sai
+### Exercise N — True/False Classification
 
-| Nhận định | Đánh giá |
+| Statement | Assessment |
 | --- | --- |
-| “`DockerRootDir` luôn là một thư mục trên máy chạy Docker CLI.” | **Sai** với remote/Desktop contexts |
-| “`/app/data` trong container bắt buộc là `/app/data` trên host.” | **Sai** |
-| “`docker volume inspect` trả `Mountpoint` từ volume driver/daemon.” | **Đúng** |
-| “Named volume mặc định persist sau container remove nếu không bị xóa riêng.” | **Đúng**, trong phạm vi storage backend phù hợp |
-| “Writables layer tồn tại vĩnh viễn sau khi xóa container.” | **Sai** |
-| “Trên Engine 29 fresh install, containerd image store có thể dùng root riêng.” | **Đúng** |
-| “Đổi `data-root` cũng tự đổi containerd root.” | **Sai** với containerd image store |
-| “`docker ps --size` đo cả database volume và mọi logs.” | **Sai** |
-| “Mount bind trỏ tới source ở Docker daemon host.” | **Đúng**; Docker Desktop có lớp file sharing hỗ trợ |
-| “`tmpfs` dành cho dữ liệu database cần sống sau restart.” | **Sai** |
-| “`docker export` luôn bao gồm data volumes được mount.” | **Sai** |
-| “Một file tồn tại trong image có thể bị mount che ở container.” | **Đúng** |
-| “Có volume nghĩa là đã backup.” | **Sai** |
-| “`docker system prune` là cách an toàn nhất để chữa mọi lỗi storage.” | **Sai** |
+| "`DockerRootDir` is always a directory on the machine running the Docker CLI." | **False** for remote/Desktop contexts |
+| "`/app/data` inside a container must be `/app/data` on the host." | **False** |
+| "`docker volume inspect` returns `Mountpoint` from the volume driver/daemon." | **True** |
+| "Named volumes persist by default after container removal unless explicitly deleted." | **True**, within the appropriate storage backend |
+| "A writable layer persists permanently after removing the container." | **False** |
+| "On a fresh Engine 29 install, the containerd image store may use a separate root." | **True** |
+| "Changing `data-root` also automatically moves the containerd root." | **False** with the containerd image store |
+| "`docker ps --size` measures both database volumes and all logs." | **False** |
+| "Bind mounts point to a source on the Docker daemon host." | **True**; Docker Desktop has a supporting file-sharing layer |
+| "`tmpfs` is intended for database data that must survive restarts." | **False** |
+| "`docker export` always includes mounted data volumes." | **False** |
+| "A file existing in an image can be obscured by a mount in the container." | **True** |
+| "Having a volume means having a backup." | **False** |
+| "`docker system prune` is the safest way to fix every storage error." | **False** |
 
-### Tiêu chí hoàn thành bài
+### Lesson Completion Criteria
 
-| Năng lực | Bằng chứng đạt |
+| Competency | Evidence of mastery |
 | --- | --- |
-| Nhận diện daemon | Biết `docker context show` và `DockerRootDir` thuộc daemon hiện tại |
-| Phân biệt backend | Phân tích classic overlay2 và containerd image store từ Engine metadata |
-| Hiểu filesystem | Giải thích image layers, writable layer, mount namespace, virtual filesystems |
-| Hiểu mount mapping | Đọc `Type`/`Source`/`Destination`/`RW` trong `docker inspect` |
-| Hiểu volume | Tìm volume `Name`/`Mountpoint` qua Docker API mà không sửa trực tiếp |
-| Hiểu bind | Phân biệt source daemon host với container target và client machine |
-| Hiểu tmpfs | Giải thích dữ liệu mất khi container stop/restart |
-| Thực hành | Kiểm chứng 4 lifecycle bằng lab không có dữ liệu thật |
-| Ranh giới bảo mật | Không cấp raw daemon storage/socket cho app không tin cậy |
-| Vận hành dung lượng | Biết `docker system df -v` và các vùng chưa được đo đầy đủ |
-| Backup | Không nhầm volume/`docker export` với backup nhất quán |
-| Migration | Biết data-root/containerd root/permissions và rollback |
-| Điều tra | Xác định đúng tầng lỗi trước khi xóa/sửa data |
+| Daemon identification | Knows `docker context show` and `DockerRootDir` belong to the active daemon |
+| Backend distinction | Analyzes classic `overlay2` and containerd image store from Engine metadata |
+| Filesystem understanding | Explains image layers, writable layers, mount namespaces, virtual filesystems |
+| Mount mapping understanding | Reads `Type`/`Source`/`Destination`/`RW` in `docker inspect` |
+| Volume understanding | Finds volume `Name`/`Mountpoint` via Docker API without editing directly |
+| Bind understanding | Distinguishes daemon host source from container target and client machine |
+| tmpfs understanding | Explains data loss on container stop/restart |
+| Practice | Demonstrates the 4 lifecycles in a lab without real data |
+| Security boundary | Never grants raw daemon storage/socket to untrusted apps |
+| Capacity operations | Understands `docker system df -v` and areas not fully measured |
+| Backup | Does not confuse volumes/`docker export` with consistent backups |
+| Migration | Understands `data-root`/containerd root/permissions and rollback |
+| Investigation | Identifies the right failing layer before deleting/editing data |
 
-## 19. Checklist vận hành Docker storage trước khi thay đổi hạ tầng
+## 19. Operational Checklist for Docker Storage Before Infrastructure Changes
 
-Một checklist chỉ có giá trị khi mỗi kết luận có **bằng chứng và đúng daemon/context**.
+A checklist has value only when each conclusion is backed by **evidence and the right daemon/context**.
 
-| Kiểm tra | Câu hỏi | Bằng chứng/nguồn |
+| Check | Question | Evidence/source |
 | --- | --- | --- |
-| Docker context | Có đang điều khiển đúng Docker daemon và host không? | `docker context show`, `docker version` |
-| Installation mode | Rootful, rootless, Desktop VM hay remote? | Daemon info/config và host owner |
-| Docker `data-root` | DockerRootDir đang là path nào? Có tùy biến không? | `docker info --format '{{.DockerRootDir}}'` |
-| Image store backend | Classic graphdriver hay containerd snapshotter? | Docker version, `.Driver`, `.DriverStatus` |
-| Containerd root | Image contents/snapshots thực sự ở đâu khi dùng backend mới? | Containerd config, storage backend evidence |
-| Root filesystem capacity | Filesystem nào còn bao nhiêu bytes/inodes? | OS/VM disk usage, quotas và alerts |
-| Image layers | Có image/cache nào shared/unused không? | `docker system df -v`, builder inventory |
-| Container writable layer | Có business data bị ghi vào layer không? | `docker container diff`, app config, `ps --size` |
-| Logs | Logging driver/retention/rotation có hợp lý? | `docker info .LoggingDriver`, container `LogConfig` |
-| Named volumes | Volume owner, name, driver, scope, mountpoint đã rõ? | `docker volume inspect`, labels |
-| Anonymous volumes | Có volume không rõ owner/lifecycle cần review? | Volume inventory và references |
-| Bind mounts | Source thuộc daemon host nào, đúng path/owner/ACL? | Container `.Mounts`, Compose config, host config |
-| tmpfs | App có nhầm dữ liệu tạm thành dữ liệu cần persist? | Runtime mounts, app storage policy |
-| Image mount obscuring | Mount có che file image cần thiết? | `.Mounts` và lab verification |
-| Project identity | `-p`/`name:`/`external` có thay volume name không? | `docker compose config`, labels/resources |
-| Secrets | Có secrets trong images, logs, daemon storage hay backup? | Supply-chain/secret scanning và review |
-| Database consistency | Backup có application-consistent và restore test? | DB backup logs + restore rehearsal |
-| Storage migration | Có phương án riêng cho DockerRootDir/containerd root? | Change plan, host/backend version |
-| Security | Ai có quyền Docker API, host paths và data-root? | Unix ACL/IAM, daemon access review |
-| Rollback | Có thể khôi phục ứng dụng và data đúng RPO/RTO không? | Backup và runbook đã thử |
+| Docker context | Are you controlling the right Docker daemon and host? | `docker context show`, `docker version` |
+| Installation mode | Rootful, rootless, Desktop VM, or remote? | Daemon info/config and host owner |
+| Docker `data-root` | Which path is `DockerRootDir`? Is it customized? | `docker info --format '{{.DockerRootDir}}'` |
+| Image store backend | Classic graphdriver or containerd snapshotter? | Docker version, `.Driver`, `.DriverStatus` |
+| Containerd root | Where do image contents/snapshots actually live under the new backend? | Containerd config, storage backend evidence |
+| Root filesystem capacity | How many bytes/inodes remain on each filesystem? | OS/VM disk usage, quotas, and alerts |
+| Image layers | Are there shared/unused images/caches? | `docker system df -v`, builder inventory |
+| Container writable layer | Is business data being written into the layer? | `docker container diff`, app config, `ps --size` |
+| Logs | Are logging driver/retention/rotation reasonable? | `docker info .LoggingDriver`, container `LogConfig` |
+| Named volumes | Are volume owner, name, driver, scope, and mountpoint clear? | `docker volume inspect`, labels |
+| Anonymous volumes | Are there volumes with unclear owner/lifecycle needing review? | Volume inventory and references |
+| Bind mounts | Which daemon host owns the source; are path/owner/ACL right? | Container `.Mounts`, Compose config, host config |
+| tmpfs | Could the app mistake temporary storage for persistent storage? | Runtime mounts, app storage policy |
+| Image mount obscuring | Does a mount obscure necessary image files? | `.Mounts` and lab verification |
+| Project identity | Do `-p`/`name:`/`external` alter volume names? | `docker compose config`, labels/resources |
+| Secrets | Are secrets present in images, logs, daemon storage, or backups? | Supply-chain/secret scanning and review |
+| Database consistency | Are backups application-consistent and restore-tested? | DB backup logs + restore rehearsal |
+| Storage migration | Is there a separate plan for `DockerRootDir`/containerd root? | Change plan, host/backend version |
+| Security | Who can access the Docker API, host paths, and `data-root`? | Unix ACL/IAM, daemon access review |
+| Rollback | Can applications and data be restored within RPO/RTO? | Backups and tested runbooks |
 
-### 19.1. Preflight cho một thao tác “dọn đĩa”
+### 19.1. Preflight for a "Disk Cleanup" Operation
 
-**Không** bắt đầu bằng prune. Hãy ghi nhận:
+**Never** start with `prune`. Record:
 
 ```text
-Host/daemon/context được duyệt: __________________________
-Docker Root Dir / backend: ______________________________
-containerd root (nếu dùng): ______________________________
-FS đang đầy / quota / inode: _____________________________
-Image/cache/container/volume/log category gây tăng: ______
+Approved host/daemon/context: ____________________________
+Docker Root Dir / backend: _______________________________
+containerd root (if used): _______________________________
+Full FS / quota / inode status: __________________________
+Image/cache/container/volume/log category causing growth: _
 Resource owner / business dependency: ____________________
 Backup/restore tested: ___________________________________
 Change window + rollback owner: __________________________
-Lệnh Docker API dự kiến và scope xóa: ____________________
-Sau thay đổi, phép kiểm chứng ứng dụng + dữ liệu: __________
+Planned Docker API command and deletion scope: ___________
+Post-change application + data verification check: _______
 ```
 
-Chỉ khi xác minh resource được phép xóa và dữ liệu không còn cần thiết (hoặc có backup/recovery phù hợp) mới xem xét lệnh cleanup theo policy.
+Only after confirming a resource is authorized for deletion and its data is no longer needed (or has proper backup/recovery) should you consider a policy-compliant cleanup command.
 
-### 19.2. Preflight cho đổi storage path hoặc di chuyển Docker host
+### 19.2. Preflight for Changing Storage Paths or Migrating a Docker Host
 
-Tách ba thứ:
+Separate three things:
 
-1. **Cấu hình daemon/runtime:** `data-root`, containerd root, logging, storage driver/snapshotter, rootless/permissions.
-2. **Dữ liệu của ứng dụng:** volumes, bind-mounted files, external storage, databases, secrets/backup.
-3. **Mô hình triển khai:** Compose files, project name, images, networks, ports, environment, healthchecks, registry access.
+1. **Daemon/runtime configuration:** `data-root`, containerd root, logging, storage driver/snapshotter, rootless/permissions.
+2. **Application data:** volumes, bind-mounted files, external storage, databases, secrets/backups.
+3. **Deployment model:** Compose files, project name, images, networks, ports, environment, healthchecks, registry access.
 
-Di chuyển một thứ **không tự di chuyển hai thứ còn lại**. Một host mới có đúng image nhưng thiếu DB volume vẫn chưa có state. Một volume đã restore nhưng đường kết nối/secrets chưa đúng cũng không làm ứng dụng hoạt động. Đổi storage backend mà không migrate image references đúng có thể làm CLI thấy empty image list dù bytes cũ vẫn trên disk.
+Moving one **does not automatically move the other two**. A new host with the right image yet missing DB volumes still lacks state. A restored volume without matching connectivity/secrets will still fail to run the app. Changing the storage backend without migrating image references properly can show an empty image list in the CLI even though old bytes remain on disk.
 
-### 19.3. Quy trình xác nhận sau migration
+### 19.3. Post-Migration Verification Flow
 
 ```text
-Context/host đúng
+Right context/host
     ↓
-Docker Engine + containerd backend khỏe
+Docker Engine + containerd backend healthy
     ↓
-DockerRootDir / containerd root như kế hoạch
+DockerRootDir / containerd root match plan
     ↓
-Images/container inventory hợp lý
+Images/container inventory reasonable
     ↓
-Volume/bind mounts đúng Source, Destination, RW
+Volume/bind mounts have right Source, Destination, RW
     ↓
-Ứng dụng start và healthchecks đạt
+Applications start and healthchecks pass
     ↓
-App đọc/ghi đúng dữ liệu bằng credential/role mong đợi
+App reads/writes right data using expected credentials/roles
     ↓
-Backup, logs, monitoring và rollback còn hoạt động
+Backups, logs, monitoring, and rollback remain functional
 ```
 
-Nếu bất kỳ bước nào không đạt, **giữ bản sao/nguồn data cũ** và điều tra theo kế hoạch trước khi chuyển tiếp hoặc dọn storage.
+If any step fails, **keep the old copy/data source** and investigate per plan before proceeding or deleting storage.
 
-## 20. Kết luận
+## 20. Conclusion
 
-Docker không cung cấp một phép ánh xạ đơn giản kiểu “mọi file `/data` trong container nằm ở `/var/lib/docker/data` trên host”. Một container nhìn thấy root filesystem được tạo từ image layers và writable layer, **cộng các mounts** như volumes, bind mounts và tmpfs. Đường dẫn container là **destination của mount namespace**; muốn biết dữ liệu thực sự thuộc nguồn nào cần xem mount type, source, daemon host và storage backend.
+Docker does not provide a simplistic mapping like "every `/data` file in a container lives at `/var/lib/docker/data` on the host." A container sees a root filesystem assembled from image layers and a writable layer, **plus mounts** such as volumes, bind mounts, and tmpfs. A container path is a **destination in a mount namespace**; knowing where data actually comes from requires inspecting mount type, source, daemon host, and storage backend.
 
-Trên Linux rootful, Docker daemon thường có `data-root=/var/lib/docker`, nhưng **Docker Engine 29.0+ cài mới dùng containerd image store** có thể lưu image contents và snapshots ở **containerd root riêng** như `/var/lib/containerd`. Linux rootless, Docker Desktop và Windows có đường dẫn/mô hình khác. Do đó đừng sử dụng kiến thức về một path mặc định để đoán vị trí dữ liệu ở mọi host và version; luôn bắt đầu bằng `docker context show`, `docker info` và storage backend metadata.
+On rootful Linux, the Docker daemon commonly uses `data-root=/var/lib/docker`, but **fresh installations of Docker Engine 29.0+ using the containerd image store** can store image contents and snapshots in a **separate containerd root** such as `/var/lib/containerd`. Linux rootless, Docker Desktop, and Windows have different paths/models. Therefore, never use knowledge of one default path to guess data locations across all hosts and versions; always begin with `docker context show`, `docker info`, and storage backend metadata.
 
-**Named volumes** tách dữ liệu khỏi container writable layer, **bind mounts** đưa host paths vào container, **tmpfs** giữ dữ liệu tạm, còn **image/writable layers** phục vụ packaging và vòng đời container. Persistent volume **không tự là backup**, read-only mount **không tự là encryption**, và size của writable layer **không phải tổng dung lượng Docker**. Logs, BuildKit caches, containerd snapshots và Docker Desktop VM disk image đều cần được xét đúng phạm vi.
+**Named volumes** separate data from container writable layers, **bind mounts** bring host paths into containers, **tmpfs** holds temporary data, and **image/writable layers** serve packaging and container lifecycles. A persistent volume **is not automatically a backup**, a read-only mount **is not automatically encryption**, and writable layer size **is not total Docker disk usage**. Logs, BuildKit caches, containerd snapshots, and Docker Desktop VM disk images all require evaluation within their proper scopes.
 
-Quy trình vận hành an toàn là **xác định đúng daemon → phân loại data → kiểm tra mounts/ownership/backend → đo dung lượng → backup/restore có kiểm chứng → thay đổi có kế hoạch → xác minh lại**. Không tự xóa hoặc chép sửa directories nội bộ của Docker/containerd chỉ vì chúng trông như những thư mục bình thường trên host.
+The safe operational workflow is **identify the right daemon → classify data → inspect mounts/ownership/backend → measure usage → verified backup/restore → planned change → re-verify**. Never manually delete or modify internal Docker/containerd directories just because they look like ordinary directories on the host.
 
-## Tài liệu tham khảo
+## References
 
-Các tài liệu chính thức dưới đây là nguồn để đối chiếu đặc tính theo **Engine version, storage backend và OS/VMM** cụ thể. Khi Docker cập nhật storage implementation, luôn kiểm tra tài liệu của phiên bản daemon thực tế trước khi thao tác.
+The official resources below serve as references for behavior by specific **Engine version, storage backend, and OS/VMM**. As Docker updates storage implementations, always check the documentation matching your actual daemon version before acting.
 
-- [Docker Docs — Docker daemon configuration overview](https://docs.docker.com/engine/daemon/): default data directory cho Linux/Windows, `data-root` và lưu ý containerd image store.
-- [Docker Docs — containerd image store with Docker Engine](https://docs.docker.com/engine/storage/containerd/): Docker Engine 29+, snapshotters, separate containerd storage root và backend switching.
-- [Docker Docs — Docker Engine 29 release notes](https://docs.docker.com/engine/release-notes/29/): containerd image store mặc định trên fresh installs từ 29.0, thay đổi và compatibility.
-- [Docker Docs — Storage overview](https://docs.docker.com/engine/storage/): image/container layers, volumes, bind mounts, tmpfs và lựa chọn persistence.
-- [Docker Docs — Storage drivers](https://docs.docker.com/engine/storage/drivers/): copy-on-write, image layers và classic drivers.
-- [Docker Docs — Select a storage driver](https://docs.docker.com/engine/storage/drivers/select-storage-driver/): backend snapshotters vs classic storage drivers theo host.
-- [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/): named/anonymous volumes, mount data, backup/restore và lifecycle.
-- [Docker Docs — Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): host source vs container target, remote daemon, mount obscuring và permissions.
-- [Docker Docs — tmpfs mounts](https://docs.docker.com/engine/storage/tmpfs/): temporary in-memory mounts và lifecycle.
-- [Docker Docs — Rootless mode](https://docs.docker.com/engine/security/rootless/), [Rootless mode tips](https://docs.docker.com/engine/security/rootless/tips/): rootless data directory, socket và daemon configuration.
-- [Docker Docs — Docker Desktop Settings](https://docs.docker.com/desktop/settings-and-maintenance/settings/): VM resources, file sharing và disk image location.
-- [Docker Docs — Docker Desktop for Linux FAQs](https://docs.docker.com/desktop/troubleshoot-and-support/faqs/linuxfaqs/): `desktop-linux` context và VM disk image semantics.
-- [Docker Docs — Docker Desktop for Mac FAQs](https://docs.docker.com/desktop/troubleshoot-and-support/faqs/macfaqs/): storage trong Linux VM disk image và cách đổi location an toàn.
-- [Docker Docs — Docker Desktop backup and restore](https://docs.docker.com/desktop/settings-and-maintenance/backup-and-restore/): backup/restore dữ liệu VM/disk image.
-- [Docker Docs — Docker system df](https://docs.docker.com/reference/cli/docker/system/df/): thống kê Docker disk usage và `--verbose`.
+- [Docker Docs — Docker daemon configuration overview](https://docs.docker.com/engine/daemon/): default data directories for Linux/Windows, `data-root`, and containerd image store notes.
+- [Docker Docs — containerd image store with Docker Engine](https://docs.docker.com/engine/storage/containerd/): Docker Engine 29+, snapshotters, separate containerd storage root, and backend switching visibility.
+- [Docker Docs — Docker Engine 29 release notes](https://docs.docker.com/engine/release-notes/29/): default containerd image store on fresh installs from 29.0, changes, and compatibility.
+- [Docker Docs — Storage overview](https://docs.docker.com/engine/storage/): image/container layers, volumes, bind mounts, tmpfs, and persistence choices.
+- [Docker Docs — Storage drivers](https://docs.docker.com/engine/storage/drivers/): copy-on-write, image layers, and classic drivers.
+- [Docker Docs — Select a storage driver](https://docs.docker.com/engine/storage/drivers/select-storage-driver/): backend snapshotters vs. classic storage drivers per host.
+- [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/): creating, inspecting, volume copy-up, lifecycle, and volume drivers.
+- [Docker Docs — Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): host source vs. container target, remote daemon, mount obscuring, and permissions.
+- [Docker Docs — tmpfs mounts](https://docs.docker.com/engine/storage/tmpfs/): temporary in-memory mounts and lifecycle.
+- [Docker Docs — Rootless mode](https://docs.docker.com/engine/security/rootless/), [Rootless mode tips](https://docs.docker.com/engine/security/rootless/tips/): rootless data directory, socket, and daemon configuration.
+- [Docker Docs — Docker Desktop Settings](https://docs.docker.com/desktop/settings-and-maintenance/settings/): VM resources, file sharing, and disk image location.
+- [Docker Docs — Docker Desktop for Linux FAQs](https://docs.docker.com/desktop/troubleshoot-and-support/faqs/linuxfaqs/): `desktop-linux` context and VM disk image semantics.
+- [Docker Docs — Docker Desktop for Mac FAQs](https://docs.docker.com/desktop/troubleshoot-and-support/faqs/macfaqs/): storage inside the Linux VM disk image and changing location safely.
+- [Docker Docs — Docker Desktop backup and restore](https://docs.docker.com/desktop/settings-and-maintenance/backup-and-restore/): backing up/restoring VM/disk image data.
+- [Docker Docs — Docker system df](https://docs.docker.com/reference/cli/docker/system/df/): Docker disk usage statistics and `--verbose`.
 - [Docker Docs — Docker volume inspect](https://docs.docker.com/reference/cli/docker/volume/inspect/): `Driver`, `Name`, `Mountpoint`, `Scope`.
-- [Docker Docs — Docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): cấu hình container, mounts, graph driver metadata và state.
-- [Docker Docs — Docker container diff](https://docs.docker.com/reference/cli/docker/container/diff/): các thay đổi trong container filesystem.
-- [Docker Docs — Docker container export](https://docs.docker.com/reference/cli/docker/container/export/): export container filesystem và giới hạn về mounted volumes.
-- [Docker Docs — Docker image save](https://docs.docker.com/reference/cli/docker/image/save/): export image layers/metadata, không thay volume backup.
-- [Docker Docs — Docker Compose volumes reference](https://docs.docker.com/reference/compose-file/volumes/): project-scoped volume names, external volumes và driver options.
-- [Docker Docs — Docker Compose config](https://docs.docker.com/reference/cli/docker/compose/config/): mô hình Compose sau merge/interpolation và đường dẫn host.
+- [Docker Docs — Docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): container configuration, mounts, graph driver metadata, and state.
+- [Docker Docs — Docker container diff](https://docs.docker.com/reference/cli/docker/container/diff/): changes in the container filesystem.
+- [Docker Docs — Docker container export](https://docs.docker.com/reference/cli/docker/container/export/): exporting a container filesystem and limits regarding mounted volumes.
+- [Docker Docs — Docker image save](https://docs.docker.com/reference/cli/docker/image/save/): exporting image layers/metadata; does not replace volume backups.
+- [Docker Docs — Docker Compose volumes reference](https://docs.docker.com/reference/compose-file/volumes/): project-scoped volume names, external volumes, and driver options.
+- [Docker Docs — Docker Compose config](https://docs.docker.com/reference/cli/docker/compose/config/): Compose model after merge/interpolation and host paths.
 - [Docker Docs — Configure logging drivers](https://docs.docker.com/engine/logging/configure/): daemon/container logging drivers, default `json-file`, rotation.
-- [Docker Docs — Local file logging driver](https://docs.docker.com/engine/logging/drivers/local/): quản lý file logs, rotation và cảnh báo không sửa file trực tiếp.
-- [Docker Docs — Build cache management](https://docs.docker.com/build/cache/): cơ chế BuildKit cache và dọn theo builder/lifecycle.
+- [Docker Docs — Local file logging driver](https://docs.docker.com/engine/logging/drivers/local/): log file management, rotation, and warnings against manual file edits.
+- [Docker Docs — Build cache management](https://docs.docker.com/build/cache/): BuildKit cache mechanics and cleaning by builder/lifecycle.

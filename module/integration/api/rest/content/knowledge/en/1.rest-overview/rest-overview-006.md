@@ -1,95 +1,95 @@
-# Khi nào nên dùng REST và khi nào nên chọn cách tích hợp khác
+# When to Use REST and When to Choose Another Integration Approach
 
-REST là một lựa chọn tốt cho nhiều API, nhưng không phải mọi cuộc trao đổi dữ liệu đều nên được thiết kế thành các endpoint REST. Một màn hình cần tổng hợp dữ liệu từ nhiều miền, một luồng video, một phép tính nội bộ cần độ trễ thấp và một quy trình thanh toán kéo dài có những yêu cầu khác nhau.
+REST is a solid choice for many APIs, yet not every data exchange should be designed as REST endpoints. A screen aggregating data from multiple domains, a video stream, a low-latency internal computation, and a long-running payment workflow all have different requirements.
 
-Trong phạm vi **INTEGRATION_API_REST**, bài học này giúp bạn chọn REST có căn cứ, nhận ra giới hạn của nó và phối hợp với các cách tích hợp khác. Trọng tâm là quyết định kiến trúc ở mức tổng quan; các ví dụ dùng tài nguyên đơn hàng để nối quyết định đó với URI, phương thức HTTP, mã trạng thái và hợp đồng dữ liệu.
+Within the scope of **INTEGRATION_API_REST**, this lesson helps you choose REST with sound reasoning, recognize its limits, and combine it with other integration styles. The focus is on high-level architectural decisions; examples use an order resource to connect those decisions to URIs, HTTP methods, status codes, and data contracts.
 
-## 1. Kết quả cần đạt
+## 1. Learning outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện tình huống phù hợp với API dựa trên tài nguyên và ngữ nghĩa HTTP.
-- So sánh REST với RPC/gRPC, GraphQL, thông điệp, sự kiện, webhook, SSE, WebSocket và trao đổi theo lô.
-- Phân biệt yêu cầu cần câu trả lời ngay với công việc có thể hoàn tất sau.
-- Giải thích vì sao cache, idempotency, xác thực, phân quyền và khả năng vận hành ảnh hưởng đến lựa chọn tích hợp.
-- Đề xuất một phương án kết hợp nhiều cách tích hợp trong cùng hệ thống.
+- Identify situations suited to APIs built on resources and HTTP semantics.
+- Compare REST with RPC/gRPC, GraphQL, messaging, events, webhooks, SSE, WebSockets, and batch exchanges.
+- Distinguish requests needing an immediate answer from work that can finish later.
+- Explain why caching, idempotency, authentication, authorization, and operability affect integration choices.
+- Propose an approach combining multiple integration styles within the same system.
 
-## 2. Hiểu đúng các lựa chọn trước khi so sánh
+## 2. Understand the options clearly before comparing
 
-### 2.1. REST là phong cách kiến trúc, không phải tên khác của HTTP + JSON
+### 2.1. REST is an architectural style, not another name for HTTP + JSON
 
-REST tổ chức tương tác quanh **tài nguyên** và các **biểu diễn** của tài nguyên. Trong một API HTTP hướng tài nguyên, ví dụ:
+REST organizes interactions around **resources** and their **representations**. In a resource-oriented HTTP API, for example:
 
 ```http
 GET /orders/ord-1042 HTTP/1.1
 Accept: application/json
 ```
 
-Máy khách yêu cầu biểu diễn của tài nguyên đơn hàng; máy chủ trả trạng thái, header và dữ liệu tương ứng. URI định danh tài nguyên, phương thức biểu đạt loại thao tác, còn mã trạng thái cho biết kết quả xử lý theo ngữ nghĩa HTTP.
+The client requests a representation of the order resource; the server returns the corresponding status, headers, and data. The URI identifies the resource, the method expresses the type of operation, and the status code communicates the processing outcome per HTTP semantics.
 
-REST còn gắn với các ràng buộc như phân tách client–server, tương tác stateless, khả năng khai báo cache, giao diện thống nhất và hệ thống phân lớp. Giao diện thống nhất bao gồm cả việc sử dụng liên kết và điều khiển trong biểu diễn để dẫn dắt tương tác. Vì vậy, chỉ có endpoint, JSON và các phương thức CRUD chưa đủ để khẳng định đã đáp ứng đầy đủ REST.
+REST is also tied to constraints such as client–server separation, stateless interaction, cacheability declarations, uniform interface, and layered systems. Uniform interface includes using links and controls inside representations to guide interaction. Therefore, having endpoints, JSON, and CRUD methods alone is insufficient to claim full REST compliance.
 
-Trong thực tế, nhiều API được gọi là REST API chỉ áp dụng một phần các ràng buộc trên. Khi chọn giải pháp, hãy mô tả chính xác những đặc tính mình cần: tài nguyên ổn định, ngữ nghĩa HTTP rõ, khả năng cache, liên kết, tính stateless hay hợp đồng dễ sử dụng. Tên gọi không thay thế cho các đặc tính đó.
+In practice, many APIs called REST APIs apply only part of these constraints. When choosing a solution, describe the exact properties you need: stable resources, clear HTTP semantics, cacheability, linking, statelessness, or an approachable contract. A label does not substitute for those properties.
 
-**Stateless không có nghĩa là máy chủ không được lưu dữ liệu.** Máy chủ vẫn lưu đơn hàng, tài khoản và trạng thái nghiệp vụ. Điều cần tránh là buộc một request phải dựa vào ngữ cảnh hội thoại chỉ tồn tại trong bộ nhớ của một instance từ request trước. Mỗi request phải mang đủ thông tin cần thiết để được xử lý, bao gồm thông tin xác thực thích hợp.
+**Stateless does not mean the server cannot store data.** The server still persists orders, accounts, and business state. What must be avoided is forcing a request to rely on conversational context existing only in one instance's memory from a prior request. Each request must carry enough information to be processed, including appropriate credentials.
 
-### 2.2. Các lựa chọn nằm trên những trục khác nhau
+### 2.2. Options sit along different axes
 
-| Trục quyết định | Câu hỏi | Ví dụ |
+| Decision axis | Question | Examples |
 |---|---|---|
-| Mô hình tương tác | Hai bên giao tiếp theo cách nào? | Request–response, thông điệp bất đồng bộ, publish–subscribe, luồng liên tục, xử lý theo lô |
-| Cách mô tả thao tác và dữ liệu | Máy khách nhìn thấy tài nguyên, hàm hay đồ thị? | REST, RPC, GraphQL |
-| Cơ chế truyền và phân phối | Dữ liệu đi đến bên nhận bằng cách nào? | HTTP, SSE, WebSocket, broker thông điệp, tệp được chuyển theo lịch |
-| Hợp đồng | Hai bên thống nhất cấu trúc và hành vi ra sao? | OpenAPI, schema GraphQL, Protocol Buffers, schema sự kiện, WSDL |
+| Interaction model | How do the two sides communicate? | Request–response, asynchronous messaging, publish–subscribe, continuous streaming, batch processing |
+| How operations and data are modeled | Does the client see resources, functions, or a graph? | REST, RPC, GraphQL |
+| Transport and delivery mechanism | How does data reach the recipient? | HTTP, SSE, WebSocket, message broker, scheduled file transfer |
+| Contract | How do both sides agree on structure and behavior? | OpenAPI, GraphQL schema, Protocol Buffers, event schema, WSDL |
 
-Các nhóm này có thể kết hợp. GraphQL có thể hoạt động trên HTTP; webhook thường gửi HTTP request; SSE dùng HTTP để mở luồng sự kiện từ server tới client. Việc dùng HTTP không tự biến chúng thành REST.
+These categories can be combined. GraphQL can run over HTTP; webhooks typically send HTTP requests; SSE uses HTTP to open a server-to-client event stream. Using HTTP does not automatically turn them into REST.
 
-Tương tự, **bất đồng bộ không đồng nghĩa với phải dùng broker**. Một API HTTP có thể nhận công việc, trả tài nguyên theo dõi và cho client truy vấn kết quả sau. Broker chỉ là một lựa chọn cho việc phân phối và xử lý phía sau.
+Similarly, **asynchronous does not mean a broker is mandatory**. An HTTP API can accept work, return a tracking resource, and let the client query the result later. A broker is just one option for backend distribution and processing.
 
-## 3. Khi nào REST thường là lựa chọn phù hợp?
+## 3. When is REST usually a suitable choice?
 
-### 3.1. Miền nghiệp vụ có tài nguyên rõ và vòng đời dễ diễn đạt
+### 3.1. Domains with clear resources and expressible lifecycles
 
-REST phù hợp khi các bên cần làm việc với những khái niệm có danh tính ổn định: khách hàng, đơn hàng, hóa đơn, sản phẩm, tài liệu hoặc yêu cầu xuất báo cáo.
+REST fits well when parties work with concepts that have stable identities: customers, orders, invoices, products, documents, or report export requests.
 
-Một thiết kế minh họa:
+An illustrative design:
 
-| Nhu cầu | Tương tác HTTP có thể dùng | Ý nghĩa |
+| Need | Possible HTTP interaction | Meaning |
 |---|---|---|
-| Xem một đơn hàng | `GET /orders/{orderId}` | Đọc biểu diễn hiện tại |
-| Tìm đơn hàng | `GET /orders?status=PAID&limit=20` | Đọc một tập tài nguyên có điều kiện và giới hạn |
-| Tạo đơn hàng | `POST /orders` | Yêu cầu tạo tài nguyên mới trong collection |
-| Thay thế địa chỉ giao hàng | `PUT /orders/{orderId}/shipping-address` | Đặt biểu diễn mới cho tài nguyên địa chỉ, nếu vòng đời cho phép |
-| Đề nghị hủy đơn hàng | `POST /orders/{orderId}/cancellations` | Tạo yêu cầu hủy với quy tắc và trạng thái riêng |
+| View an order | `GET /orders/{orderId}` | Read current representation |
+| Search orders | `GET /orders?status=PAID&limit=20` | Read a filtered and bounded resource collection |
+| Create an order | `POST /orders` | Request creating a new resource in the collection |
+| Replace shipping address | `PUT /orders/{orderId}/shipping-address` | Set a new representation for the address resource, if lifecycle permits |
+| Request order cancellation | `POST /orders/{orderId}/cancellations` | Create a cancellation request with its own rules and status |
 
-Ví dụ cuối cho thấy REST không giới hạn ở CRUD đơn giản. Một hành động nghiệp vụ có thể được mô hình hóa thành tài nguyên yêu cầu, với điều kiện mô hình đó phản ánh đúng ý nghĩa nghiệp vụ. Không nên tạo tài nguyên giả chỉ để mọi URI trông giống danh từ.
+The last example shows REST is not limited to simple CRUD. A business action can be modeled as a request resource, provided that model reflects true business meaning. Do not invent artificial resources solely to make every URI look like a noun.
 
-### 3.2. Máy khách cần kết quả trong một lượt trao đổi
+### 3.2. Clients need a result within one round trip
 
-REST thuận tiện khi client gửi yêu cầu và cần phản hồi đủ nhanh để tiếp tục: hiển thị chi tiết sản phẩm, kiểm tra quyền truy cập, lưu thông tin liên hệ hoặc tạo đơn hàng trong cơ sở dữ liệu.
+REST is convenient when the client sends a request and needs a fast-enough response to proceed: displaying product details, checking access rights, saving contact info, or creating an order in the database.
 
-Cần xác định **ranh giới hoàn tất**. `201 Created` cho việc tạo đơn hàng không có nghĩa là toàn bộ quy trình giao hàng, thanh toán và gửi email đã hoàn thành. Nó chỉ xác nhận kết quả thuộc hợp đồng của thao tác tạo đó.
+You must define the **completion boundary**. `201 Created` for creating an order does not mean the entire shipping, payment, and email workflow is complete. It only confirms the outcome belonging to that creation operation's contract.
 
-Nếu yêu cầu phải chờ một chuỗi dịch vụ dài, REST vẫn có thể là giao diện nhận việc, nhưng không nên giữ kết nối chỉ để đợi tất cả công đoạn kết thúc. Cách biểu diễn công việc chạy nền được trình bày ở phần sau.
+If a request must wait on a long chain of services, REST can still serve as the intake interface, yet you should not hold the connection open solely to wait for every stage to finish. Representing background jobs is covered later.
 
-### 3.3. API có nhiều loại máy khách và cần khả năng tương tác rộng
+### 3.3. APIs with diverse clients needing broad interoperability
 
-Một HTTP API với hợp đồng rõ thường dễ tiếp cận từ trình duyệt, ứng dụng di động, hệ thống đối tác, công cụ dòng lệnh và nhiều ngôn ngữ lập trình. Header, mã trạng thái, công cụ kiểm thử và hạ tầng HTTP giúp giảm chi phí tích hợp.
+An HTTP API with a clear contract is easy to consume from browsers, mobile apps, partner systems, CLI tools, and many programming languages. HTTP headers, status codes, testing tools, and infrastructure help lower integration cost.
 
-Điều này đặc biệt hữu ích cho API công khai hoặc API đối tác khi bạn không kiểm soát toàn bộ công nghệ của bên gọi. Tuy nhiên, **REST không tự tạo ra tính tương thích**. API vẫn cần:
+This is especially valuable for public or partner APIs when you do not control the caller's technology stack. However, **REST does not create compatibility on its own**. An API still requires:
 
-- Schema request và response rõ, bao gồm kiểu dữ liệu, field bắt buộc và ý nghĩa của giá trị.
-- Quy ước phân trang, bộ lọc, thứ tự sắp xếp và định dạng lỗi.
-- Quy tắc thay đổi hợp đồng và thời gian hỗ trợ phiên bản.
-- Cơ chế xác thực, phạm vi quyền, giới hạn tần suất và tài liệu sử dụng.
+- Clear request and response schemas, including data types, required fields, and value meanings.
+- Conventions for pagination, filtering, sorting, and error formats.
+- Contract evolution rules and version support windows.
+- Authentication mechanisms, authorization scopes, rate limits, and usage documentation.
 
-OpenAPI giúp mô tả hợp đồng của một HTTP API và hỗ trợ công cụ, nhưng không tự chứng minh API tuân thủ đầy đủ REST hoặc xử lý đúng nghiệp vụ.
+OpenAPI helps describe an HTTP API contract and supports tooling, but does not prove full REST compliance or correct business handling.
 
-### 3.4. Dữ liệu đọc nhiều và có thể hưởng lợi từ cache HTTP
+### 3.4. Read-heavy data benefiting from HTTP caching
 
-Danh mục sản phẩm công khai, thông tin cấu hình ít thay đổi hoặc nội dung tĩnh có thể hưởng lợi từ cache ở client, proxy hoặc CDN khi response được khai báo phù hợp.
+Public product catalogs, rarely changing configuration data, or static content can benefit from caching in clients, proxies, or CDNs when responses declare appropriate directives.
 
-Ví dụ một response dành riêng cho người dùng:
+Example of a user-specific response:
 
 ```http
 HTTP/1.1 200 OK
@@ -100,218 +100,218 @@ ETag: "order-1042-v7"
 {"id":"ord-1042","status":"CONFIRMED"}
 ```
 
-Client có thể gửi `If-None-Match` khi cần kiểm tra lại; server có thể trả `304 Not Modified` nếu điều kiện phù hợp. Khả năng này làm REST trên HTTP hấp dẫn khi nhiều lần đọc cùng một biểu diễn.
+The client can send `If-None-Match` when revalidating; the server can return `304 Not Modified` if conditions match. This capability makes REST over HTTP attractive when the same representation is read repeatedly.
 
-Tuy nhiên:
+However:
 
-- Không phải response REST nào cũng được cache hoặc nên cache.
-- `private` cho phép cache riêng và ngăn cache dùng chung lưu response; nó không có nghĩa là cấm mọi lưu trữ. Dữ liệu cần cấm lưu phải có chính sách thích hợp, chẳng hạn `no-store`.
-- Response chứa dữ liệu cá nhân hoặc phụ thuộc quyền truy cập cần quy tắc cache chặt chẽ. Không áp dụng chính sách cache công khai chỉ để tăng tốc.
-- Một hệ thống nhạy với độ mới dữ liệu cần cân nhắc thời gian sống, tái xác thực và các đường cập nhật.
+- Not every REST response is cacheable or should be cached.
+- `private` permits private caches and forbids shared caches from storing the response; it does not prohibit all storage. Data requiring no storage needs an appropriate policy such as `no-store`.
+- Responses containing personal data or depending on access rights need strict cache rules. Never apply public caching policies merely for speed.
+- Systems sensitive to data freshness must weigh lifetimes, revalidation, and update paths.
 
-### 3.5. Hệ sinh thái vận hành đã thuận lợi cho HTTP
+### 3.5. Operational ecosystems already tailored to HTTP
 
-REST thường hợp lý khi đội ngũ đã có gateway, cơ chế xác thực, theo dõi request, kiểm thử hợp đồng và quy trình quản lý HTTP API. Với Java/Spring hoặc công nghệ tương đương, đây thường là con đường triển khai dễ hiểu đối với cả đội phát triển lẫn đội tích hợp.
+REST is often sensible when the team already has gateways, authentication, request tracing, contract testing, and HTTP API governance in place. With Java/Spring or equivalent technology, this is frequently an approachable implementation path for both developers and integrators.
 
-Dù vậy, thư viện thuận tiện chỉ là một yếu tố. Hãy tính cả việc quản lý timeout, retry, phân trang, lỗi, quyền theo tài nguyên và tương thích hợp đồng. Một controller trả JSON chưa giải quyết những yêu cầu đó.
+Even so, convenient libraries are only one factor. Account for timeouts, retries, pagination, errors, resource-level permissions, and contract compatibility. A controller returning JSON does not solve those requirements.
 
-## 4. Khi nào nên cân nhắc cách tích hợp khác?
+## 4. When should you consider another integration approach?
 
-### 4.1. RPC/gRPC: hợp đồng thao tác rõ, kết nối nội bộ được kiểm soát
+### 4.1. RPC/gRPC: explicit operation contracts, controlled internal connections
 
-RPC nhìn hệ thống qua các thao tác có đầu vào và đầu ra, chẳng hạn `CalculateShippingCost` hoặc `EvaluateFraudRisk`. gRPC là một nền tảng RPC với hợp đồng dịch vụ, khả năng sinh mã và các kiểu tương tác một lần hoặc streaming.
+RPC views a system via operations with inputs and outputs, such as `CalculateShippingCost` or `EvaluateFraudRisk`. gRPC is an RPC platform offering service contracts, code generation, and unary or streaming interaction styles.
 
-Nên cân nhắc khi:
+Consider it when:
 
-- Hai đầu giao tiếp nằm trong môi trường bạn kiểm soát được và có thể dùng công cụ sinh mã.
-- Miền nghiệp vụ tự nhiên giống lời gọi thao tác hơn là quản lý một tập tài nguyên.
-- Có nhiều trao đổi nội bộ, cần schema chặt và muốn đánh giá lợi ích của biểu diễn nhị phân.
-- Cần client streaming, server streaming hoặc trao đổi hai chiều theo hợp đồng dịch vụ.
+- Both endpoints reside in an environment you control and can leverage code-generation tooling.
+- The domain naturally resembles operation calls more than managing a set of resources.
+- There is heavy internal traffic, strict schemas are desired, and you want to evaluate binary representation benefits.
+- Client streaming, server streaming, or bidirectional streaming per service contract is required.
 
-Chi phí cần chấp nhận gồm quản lý mã sinh, tương thích schema, hạ tầng proxy/gateway và công cụ quan sát phù hợp. Với trình duyệt, cần kiểm tra đường truy cập như gRPC-Web hoặc gateway thay vì giả định gọi được giống một HTTP API thông thường.
+Accepted costs include managing generated code, schema compatibility, proxy/gateway infrastructure, and compatible observability tools. For browsers, evaluate access paths like gRPC-Web or gateways instead of assuming it can be called like a regular HTTP API.
 
-**Không kết luận gRPC luôn nhanh hơn REST.** Kích thước payload, số lượt gọi, chi phí nghiệp vụ, kết nối, nén và điều kiện mạng đều ảnh hưởng. Nếu hiệu năng là lý do chính, hãy đo với tải và payload đại diện.
+**Do not conclude gRPC is always faster than REST.** Payload size, call count, business processing cost, connections, compression, and network conditions all matter. If performance is the primary driver, benchmark with representative load and payloads.
 
-REST vẫn có thể biểu diễn phép tính bằng tài nguyên yêu cầu tính toán. Điểm quyết định là cách nào tạo hợp đồng tự nhiên và chi phí vận hành hợp lý hơn, không phải một quy tắc cấm động từ tuyệt đối.
+REST can still express calculations via computation-request resources. The deciding factor is which yields a more natural contract and reasonable operational cost, not an absolute ban on verbs.
 
-### 4.2. GraphQL: nhiều giao diện cần các hình dạng dữ liệu khác nhau
+### 4.2. GraphQL: multiple UIs needing different data shapes
 
-Giả sử trang chi tiết đơn hàng cần tên khách hàng, trạng thái đơn, năm dòng hàng đầu và thông tin giao hàng. Ứng dụng di động chỉ cần mã đơn và trạng thái. Một API có biểu diễn cố định có thể trả thừa dữ liệu hoặc buộc client gọi nhiều lần.
+Suppose an order detail page needs customer name, order status, the first five line items, and shipping details. A mobile app needs only the order ID and status. An API with fixed representations may return excess data or force multiple client calls.
 
-GraphQL đáng cân nhắc khi nhiều client cần lựa chọn các field và quan hệ khác nhau trên một schema dùng chung. Client có thể diễn đạt nhu cầu dữ liệu trong một query thay vì tự ghép nhiều response.
+GraphQL is worth considering when multiple clients need to select different fields and relationships over a shared schema. Clients can express data needs in one query rather than stitching multiple responses themselves.
 
-Những điểm phải thiết kế thêm:
+Additional elements that must be designed:
 
-- Giới hạn độ sâu, độ phức tạp, số lượng kết quả và thời gian thực thi truy vấn.
-- Tránh vấn đề N+1 và kiểm soát số lượt truy cập cơ sở dữ liệu/dịch vụ phía sau.
-- Kiểm tra quyền ở mức đối tượng và field theo nhu cầu nghiệp vụ.
-- Thiết kế phân trang, tiến hóa schema và khả năng quan sát theo thao tác.
-- Xây dựng chiến lược cache phù hợp; không mặc định có cùng cách cache theo URI như các GET đơn giản.
+- Limits on query depth, complexity, result counts, and execution time.
+- Preventing N+1 problems and controlling backend database/service calls.
+- Object- and field-level authorization per business needs.
+- Pagination design, schema evolution, and operation-level observability.
+- An appropriate caching strategy; do not assume the same URI-based caching as simple GETs.
 
-Một query GraphQL không bảo đảm backend chỉ thực hiện một lần gọi, cũng không tự loại bỏ độ trễ. Trước khi chuyển đổi, hãy xem một tài nguyên tổng hợp hoặc lớp backend dành cho từng loại giao diện có giải quyết được vấn đề với ít chi phí hơn không.
+A single GraphQL query does not guarantee the backend executes only one call, nor does it eliminate latency. Before adopting it, check whether a composite resource or a backend-for-frontend layer solves the problem with lower cost.
 
-### 4.3. Hàng đợi và sự kiện: công việc dài, nhiều bên quan tâm, chịu lỗi độc lập
+### 4.3. Queues and events: long-running work, multiple consumers, independent fault isolation
 
-Khi tạo đơn hàng cần gửi email, cập nhật kho tìm kiếm và ghi nhận điểm thưởng, việc gọi đồng bộ tất cả dịch vụ làm request phụ thuộc vào nhiều hệ thống. Chỉ một dịch vụ chậm cũng có thể làm toàn bộ đường xử lý chậm hoặc thất bại.
+When placing an order must send email, update a search index, and award loyalty points, calling all services synchronously couples the request to multiple systems. Just one slow service can delay or fail the entire processing path.
 
-Tích hợp qua thông điệp phù hợp khi công việc có thể hoàn tất sau, cần hấp thụ tải đột biến hoặc cần tách vòng đời xử lý của các dịch vụ.
+Messaging-based integration fits when work can complete later, traffic spikes need smoothing, or service lifecycles should be decoupled.
 
-Phân biệt hai ý nghĩa:
+Distinguish two meanings:
 
-| Loại | Ví dụ | Kỳ vọng |
+| Type | Example | Expectation |
 |---|---|---|
-| Lệnh | `ReserveInventory` | Yêu cầu một bên chịu trách nhiệm thực hiện công việc |
-| Sự kiện | `OrderConfirmed` | Thông báo một sự thật đã xảy ra để các bên quan tâm phản ứng |
+| Command | `ReserveInventory` | Asks a responsible party to perform work |
+| Event | `OrderConfirmed` | Announces a fact that occurred so interested parties can react |
 
-Một lệnh có thể bị từ chối. Một sự kiện mô tả việc đã xảy ra; bên nhận có thể xử lý sự kiện đó thất bại, nhưng thất bại này không tự xóa sự thật đã công bố.
+A command can be rejected. An event describes something that already happened; a recipient might fail while handling it, yet that failure does not undo the published fact.
 
-Khi chọn bất đồng bộ, phải trả lời thêm:
+When choosing asynchronous processing, also answer:
 
-- Bên gửi biết thông điệp đã được lưu hoặc được tiếp nhận bằng cách nào?
-- Nếu gửi trùng hoặc nhận trùng, tác dụng nghiệp vụ được bảo vệ ra sao?
-- Thứ tự được bảo đảm trong phạm vi nào: từng đơn hàng, từng partition hay toàn bộ luồng?
-- Dữ liệu hiển thị có thể chậm cập nhật bao lâu?
-- Thông điệp lỗi sẽ được retry, cách ly, cảnh báo và phát lại như thế nào?
-- Schema sự kiện thay đổi mà vẫn hỗ trợ consumer cũ ra sao?
+- How does the sender know the message was persisted or accepted?
+- If delivered or received twice, how are business effects protected?
+- Within what scope is ordering guaranteed: per order, per partition, or globally?
+- How stale can displayed data become?
+- How will failed messages be retried, isolated, alerted on, and replayed?
+- How do event schemas evolve while still supporting older consumers?
 
-Trong các thiết kế có khả năng phân phối lặp, consumer cần xử lý idempotent. Việc ghi cơ sở dữ liệu và phát sự kiện cũng phải tránh khoảng trống như “đã lưu đơn nhưng chưa gửi sự kiện”; transactional outbox là một mẫu có thể cân nhắc cho vấn đề này.
+In designs subject to duplicate delivery, consumers must process idempotently. Writing to the database and publishing events must also avoid gaps like "order saved but event never sent"; a transactional outbox is one pattern worth considering here.
 
-Một broker không tự bảo đảm toàn bộ nghiệp vụ được thực hiện đúng một lần. Không nên suy từ tên của cơ chế phân phối sang bảo đảm đầu cuối của thanh toán, gửi email hoặc trừ tồn kho.
+A broker alone does not guarantee the entire business flow executes exactly once. Do not infer end-to-end guarantees for payments, emailing, or inventory deduction from the name of a delivery mechanism.
 
-### 4.4. Webhook: thông báo ra ngoài khi có thay đổi
+### 4.4. Webhook: outbound notifications when changes occur
 
-Webhook phù hợp khi đối tác cần được báo có sự kiện nhưng không muốn liên tục hỏi trạng thái. Ví dụ, hệ thống thanh toán gửi HTTP request tới endpoint do cửa hàng đăng ký khi giao dịch đổi trạng thái.
+Webhooks fit when partners need notification of events without constantly polling status. For instance, a payment gateway sends an HTTP request to an endpoint registered by the store when a transaction changes state.
 
-Thiết kế webhook cần có:
+Webhook design requires:
 
-- Cách xác minh nguồn gửi, chẳng hạn chữ ký trên nội dung và quy tắc chống phát lại phù hợp.
-- Danh tính sự kiện để xử lý trùng và liên kết với tài nguyên nghiệp vụ.
-- Timeout, chính sách retry và thời gian lưu để gửi lại khi phía nhận gặp lỗi.
-- Quy tắc phản hồi: ACK là đã nhận bền vững hay đã xử lý xong nghiệp vụ?
-- Cách truy vấn trạng thái hiện tại hoặc đối soát khi bỏ lỡ thông báo.
+- Sender verification, such as payload signatures and suitable replay protection.
+- Event identities for deduplication and correlation with business resources.
+- Timeouts, retry policies, and retention windows for redelivery when the receiver errors.
+- Acknowledgment rules: does an ACK mean durably received or business processing completed?
+- A way to query current state or reconcile when notifications are missed.
 
-Không giả định webhook đến đúng thứ tự hoặc chỉ đến một lần nếu hợp đồng không quy định và triển khai không bảo đảm điều đó. Một webhook nên giúp bên nhận biết cần cập nhật; REST có thể cung cấp tài nguyên để bên nhận đọc lại trạng thái chính xác theo quyền được cấp.
+Never assume webhooks arrive in order or exactly once unless the contract specifies and the implementation guarantees it. A webhook should notify the receiver that an update occurred; REST can provide resources for the receiver to read back the authoritative state under granted permissions.
 
-### 4.5. SSE và WebSocket: cập nhật liên tục
+### 4.5. SSE and WebSockets: continuous updates
 
-Một màn hình theo dõi tiến độ cần nhận thay đổi thường xuyên. Polling bằng `GET` vẫn là lựa chọn đơn giản nếu độ trễ vài giây hoặc vài chục giây chấp nhận được và tải phù hợp. Khi yêu cầu thay đổi, có thể cân nhắc:
+A progress-monitoring screen needs frequent updates. Polling with `GET` remains a simple option if delays of a few or tens of seconds are acceptable and load is manageable. When requirements change, consider:
 
-| Nhu cầu | Lựa chọn cần cân nhắc | Điểm chú ý |
+| Need | Option to consider | Key considerations |
 |---|---|---|
-| Chủ yếu server gửi cập nhật tới client | SSE | Luồng sự kiện qua HTTP, cần xử lý kết nối lại và giới hạn kết nối |
-| Hai bên cần gửi dữ liệu liên tục | WebSocket | Kết nối hai chiều, cần giao thức ứng dụng, quản lý kết nối và áp lực tải |
-| Có thể chấp nhận cập nhật theo chu kỳ | Polling REST | Dễ vận hành, cần chu kỳ hợp lý và điều kiện cache/tái xác thực khi thích hợp |
+| Primarily server pushing updates to client | SSE | Event stream over HTTP; must handle reconnection and connection limits |
+| Both sides need continuous data exchange | WebSocket | Bidirectional connection; requires application protocol, connection management, and backpressure |
+| Periodic updates are acceptable | REST polling | Easy to operate; needs sensible intervals and caching/revalidation conditions where appropriate |
 
-SSE và WebSocket không thay thế tự động các tài nguyên quản lý đơn hàng hoặc người dùng. Chúng thường bổ sung đường truyền cập nhật. Khi client kết nối lại, hệ thống vẫn cần cách đồng bộ trạng thái và xác định sự kiện nào đã bỏ lỡ.
+SSE and WebSockets do not automatically replace resources managing orders or users. They typically supplement an update channel. When a client reconnects, the system still needs a way to sync state and identify missed events.
 
-SSE có cơ chế định danh sự kiện và hỗ trợ kết nối lại ở client phù hợp, nhưng server vẫn phải lưu và triển khai khả năng phát lại nếu cần khôi phục sự kiện. WebSocket cũng không tự cung cấp lưu trữ bền vững, phát lại hay phân phối đúng một lần.
+SSE has event ID mechanisms and suitable client reconnection support, yet the server must still store and implement replay if event recovery is needed. WebSockets also do not inherently provide durable persistence, replay, or exactly-once delivery.
 
-### 4.6. SOAP hoặc hợp đồng tích hợp có sẵn: ưu tiên khả năng tương tác thực tế
+### 4.6. SOAP or existing integration contracts: prioritize practical interoperability
 
-Nếu đối tác chỉ hỗ trợ một dịch vụ SOAP với WSDL và các yêu cầu bảo mật tương ứng, lựa chọn giao thức phải bắt đầu từ hợp đồng đó. Việc REST phổ biến trong một đội không làm hợp đồng của đối tác biến mất.
+If a partner only supports a SOAP service with WSDL and corresponding security requirements, protocol selection must start from that contract. REST's popularity inside one team does not make a partner's contract disappear.
 
-SOAP là một giao thức thông điệp, không phải phong cách tài nguyên tương đương trực tiếp với REST. Một số hệ sinh thái dùng các đặc tả WS-* cho nhu cầu bổ sung; không phải mọi dịch vụ SOAP đều triển khai toàn bộ các đặc tả này.
+SOAP is a messaging protocol, not a resource style directly equivalent to REST. Some ecosystems use WS-* specifications for additional needs; not every SOAP service implements all of those specs.
 
-Có thể dùng adapter để cách ly chi tiết SOAP ở biên tích hợp, rồi cung cấp giao diện phù hợp hơn cho phần còn lại của hệ thống. Adapter vẫn cần xử lý ánh xạ lỗi, timeout, retry và khả năng tương thích; nó không xóa các ràng buộc của phía đối tác.
+An adapter can isolate SOAP details at the integration boundary and provide a cleaner interface to the rest of the system. The adapter must still handle error mapping, timeouts, retries, and compatibility; it does not erase the partner's constraints.
 
-### 4.7. Trao đổi theo lô hoặc tệp: dữ liệu lớn, không cần tức thời
+### 4.7. Batch or file exchange: large volumes, non-real-time
 
-Đồng bộ hàng triệu bản ghi mỗi đêm, chuyển báo cáo đối soát hoặc nhập dữ liệu ban đầu không nhất thiết nên thực hiện bằng một request REST cho mỗi bản ghi.
+Syncing millions of records nightly, transferring reconciliation reports, or importing initial datasets should not necessarily happen via one REST request per record.
 
-Một luồng xuất/nhập theo lô có thể phù hợp hơn khi chấp nhận độ trễ theo lịch và cần kiểm soát kích thước, checksum, schema tệp, mã đợt xử lý và khả năng chạy lại. Đổi lại, phải quản lý các bản ghi lỗi, phiên bản định dạng, quyền truy cập tệp và đối soát kết quả.
+A batch export/import flow can fit better when scheduled latency is acceptable and control over size, checksums, file schemas, batch IDs, and rerunnability is needed. In return, you must manage failed records, format versions, file access permissions, and result reconciliation.
 
-REST có thể quản lý công việc theo lô: tạo đợt xuất, xem trạng thái, lấy vị trí tải kết quả. Dữ liệu thực tế có thể được truyền qua một cơ chế khác phù hợp với dung lượng và hạ tầng.
+REST can manage batch jobs: creating an export batch, checking status, and obtaining the result download location. Actual data can transfer via another mechanism suited to volume and infrastructure.
 
-## 5. Bảng định hướng lựa chọn
+## 5. Decision guide table
 
-Bảng dưới đây là điểm bắt đầu cho thảo luận. Một yêu cầu riêng lẻ không đủ để quyết định toàn bộ kiến trúc.
+The table below is a starting point for discussion. A single requirement alone does not determine the whole architecture.
 
-| Tình huống nổi bật | Lựa chọn nên đánh giá trước | Điều cần kiểm chứng |
+| Prominent scenario | Option to evaluate first | What to verify |
 |---|---|---|
-| API đối tác quản lý khách hàng, đơn hàng, sản phẩm | REST trên HTTP | Hợp đồng, quyền theo tài nguyên, phiên bản và giới hạn tải |
-| Đọc cùng một biểu diễn nhiều lần | REST kết hợp cache HTTP | Độ mới dữ liệu, chính sách cache và bảo vệ dữ liệu cá nhân |
-| Nhiều giao diện cần dữ liệu với hình dạng rất khác nhau | GraphQL hoặc lớp tổng hợp trên REST | Độ phức tạp query, số lần truy cập backend và phân quyền |
-| Lời gọi nội bộ có schema chặt, cần streaming | gRPC | Hạ tầng hỗ trợ, tương thích và kết quả đo thực tế |
-| Công việc dài hoặc cần tiếp tục khi một bên tạm ngừng | Hàng đợi/thông điệp, có thể kết hợp REST | Lưu bền vững, retry, trùng lặp và trạng thái công việc |
-| Nhiều dịch vụ cùng phản ứng trước một thay đổi | Publish–subscribe với sự kiện | Schema, phạm vi thứ tự và tính nhất quán cuối cùng |
-| Đối tác cần nhận thông báo thay đổi | Webhook và API truy vấn/đối soát | Chữ ký, retry, trùng lặp và mất thông báo |
-| Màn hình nhận cập nhật một chiều liên tục | SSE | Đồng bộ lại, timeout trung gian và số kết nối |
-| Trao đổi tương tác hai chiều liên tục | WebSocket | Giao thức ứng dụng, áp lực tải và quản lý kết nối |
-| Đối tác yêu cầu SOAP/WSDL | SOAP qua adapter nếu cần | Hợp đồng thực tế và các yêu cầu bảo mật liên quan |
-| Đồng bộ lượng dữ liệu lớn theo lịch | Batch/tệp hoặc cơ chế truyền khối lượng lớn | Khả năng tiếp tục, đối soát và xử lý lỗi từng phần |
+| Partner API managing customers, orders, products | REST over HTTP | Contracts, resource permissions, versioning, and rate limits |
+| Reading the same representation repeatedly | REST with HTTP caching | Data freshness, cache policies, and personal data protection |
+| Multiple UIs needing starkly different data shapes | GraphQL or an aggregation layer over REST | Query complexity, backend call count, and authorization |
+| Internal calls with strict schemas needing streaming | gRPC | Infrastructure support, compatibility, and actual benchmarks |
+| Long-running work or continuing when one party pauses | Queues/messaging, optionally paired with REST | Durability, retries, duplicates, and job state |
+| Multiple services reacting independently to a change | Publish–subscribe with events | Schemas, ordering scope, and eventual consistency |
+| Partners needing change notifications | Webhooks plus query/reconciliation APIs | Signatures, retries, duplicates, and missed messages |
+| Screens receiving continuous one-way updates | SSE | Resyncing, intermediate timeouts, and connection counts |
+| Continuous two-way interactive exchange | WebSocket | Application protocol, load pressure, and connection management |
+| Partner mandates SOAP/WSDL | SOAP via adapter if needed | Actual contract and associated security requirements |
+| Scheduled synchronization of large data volumes | Batch/files or bulk transfer mechanisms | Resumability, reconciliation, and partial error handling |
 
-## 6. Quy trình ra quyết định từ yêu cầu cụ thể
+## 6. Decision-making process from concrete requirements
 
-### Bước 1: Xác định kết quả nghiệp vụ và thời hạn
+### Step 1: Define the business outcome and deadline
 
-Thay vì hỏi ngay “dùng REST hay gRPC?”, hãy viết một câu có thể kiểm chứng:
+Instead of asking immediately "REST or gRPC?", write a testable statement:
 
-> Khi người dùng gửi đơn hàng, hệ thống phải xác nhận đã tạo đơn trong ngân sách độ trễ đã thỏa thuận; email được gửi sau và có thể retry độc lập.
+> When a user submits an order, the system must confirm order creation within the agreed latency budget; email is sent afterward and can retry independently.
 
-Câu này tách việc cần trả lời ngay khỏi việc được phép hoàn tất sau. Nếu nghiệp vụ yêu cầu thanh toán được xác nhận trước khi chấp nhận đơn, ranh giới xử lý sẽ khác; không được chọn bất đồng bộ chỉ để bỏ qua yêu cầu đó.
+This statement separates what must be answered immediately from what is allowed to finish later. If the business requires payment confirmation before accepting an order, the processing boundary changes; do not choose asynchronous processing just to bypass that requirement.
 
-### Bước 2: Xác định bên gọi, bên nhận và môi trường
+### Step 2: Identify callers, recipients, and environment
 
-Hỏi ai kiểm soát client, những ngôn ngữ nào được dùng, có trình duyệt không, proxy/gateway cho phép gì và đối tác đã có hợp đồng nào. Một lựa chọn tốt trong nội bộ chưa chắc phù hợp với API công khai.
+Ask who controls clients, which languages are used, whether browsers are involved, what proxies/gateways allow, and what contracts partners already have. A great internal choice may not suit a public API.
 
-### Bước 3: Xem hình dạng dữ liệu và hướng trao đổi
+### Step 3: Inspect data shape and communication direction
 
-Một tài nguyên được đọc theo URI, một phép tính, một truy vấn đồ thị và một luồng sự kiện có cách diễn đạt khác nhau. Đồng thời xác định bên nào khởi đầu, dữ liệu đi một hay hai chiều và có cần một hay nhiều bên nhận.
+A resource read by URI, a calculation, a graph query, and an event stream have different expressions. Also identify who initiates, whether data flows one-way or two-way, and whether one or many recipients are needed.
 
-### Bước 4: Xác định điều gì xảy ra khi chậm, lỗi hoặc mất kết nối
+### Step 4: Define what happens on slowness, errors, or dropped connections
 
-Với request đồng bộ, timeout tạo ra một tình huống quan trọng: **client không biết kết quả không có nghĩa là server chưa thực hiện thao tác**. Với thông điệp bất đồng bộ, không có ACK cũng không đủ để suy ra thông điệp chắc chắn chưa được nhận.
+With synchronous requests, timeouts create a crucial case: **the client not knowing the outcome does not mean the server did not execute the operation**. With asynchronous messages, lacking an ACK also does not prove the message was never received.
 
-Thiết kế phải nêu rõ cách retry, phát hiện trùng, truy vấn kết quả và khôi phục. Đừng chờ đến lúc chọn xong giao thức mới bổ sung các câu trả lời này.
+Design must clearly specify retries, deduplication, outcome queries, and recovery. Do not wait until after picking a protocol to fill in these answers.
 
-### Bước 5: Kiểm tra yêu cầu phi chức năng và năng lực vận hành
+### Step 5: Check non-functional requirements and operational capacity
 
-So sánh dựa trên payload, lưu lượng, độ trễ, khả năng tăng tải, chi phí hạ tầng, bảo mật, quan sát và kinh nghiệm đội ngũ. Đo mẫu với cùng công việc nghiệp vụ khi cần so sánh hiệu năng.
+Compare based on payloads, traffic, latency, scalability, infrastructure cost, security, observability, and team experience. Benchmark with identical business work when comparing performance.
 
-Cần nhìn toàn bộ đường đi. Thay REST bằng gRPC không sửa được truy vấn cơ sở dữ liệu thiếu chỉ mục; thay nhiều endpoint bằng một query GraphQL cũng không bảo đảm số lần gọi backend giảm.
+Look at the entire path. Replacing REST with gRPC will not fix a database query missing an index; replacing multiple endpoints with one GraphQL query does not guarantee fewer backend calls.
 
-### Bước 6: Ghi lại lý do chọn và điều kiện xem xét lại
+### Step 6: Record the rationale and revisit conditions
 
-Một quyết định ngắn nên có:
+A short decision record should include:
 
-- Yêu cầu và giả định chính.
-- Các phương án đã so sánh.
-- Lựa chọn, lợi ích và chi phí chấp nhận.
-- Dữ liệu cần đo hoặc ngưỡng khiến đội ngũ đánh giá lại.
+- Core requirements and assumptions.
+- Alternatives compared.
+- Chosen option, benefits, and accepted costs.
+- Metrics or thresholds that would trigger re-evaluation.
 
-Ví dụ: chọn REST cho API đối tác vì tài nguyên rõ, nhiều công nghệ client và hạ tầng HTTP sẵn có; gửi email qua hàng đợi vì được phép hoàn tất sau. Chỉ đánh giá gRPC cho một luồng nội bộ khi phép đo cho thấy chi phí trao đổi đóng góp đáng kể vào độ trễ.
+For example: choose REST for partner APIs due to clear resources, diverse client stacks, and existing HTTP infrastructure; send emails via a queue because later completion is allowed. Evaluate gRPC for an internal flow only when measurements show serialization/transport overhead contributes significantly to latency.
 
-## 7. Ví dụ xuyên suốt: hệ thống đặt hàng kết hợp nhiều cách tích hợp
+## 7. End-to-end example: an ordering system combining multiple styles
 
-### 7.1. Tách đường tương tác theo trách nhiệm
+### 7.1. Separating interaction paths by responsibility
 
 ```text
-Web/Mobile/Đối tác
+Web/Mobile/Partner
         |
-        | HTTP API hướng tài nguyên
+        | Resource-oriented HTTP API
         v
-Dịch vụ đơn hàng ---> Cơ sở dữ liệu đơn hàng + bản ghi outbox
+Order service ---> Order database + outbox records
         |                               |
-        | Đọc đơn/trạng thái            | Tiến trình chuyển tiếp
+        | Read order/status             | Relay process
         |                               v
-        |                         Broker sự kiện
+        |                         Event broker
         |                            |       |
         |                            v       v
-        |                       Gửi email  Cập nhật dữ liệu đọc
+        |                       Send email  Update read model
         |
-        +--> REST để truy vấn trạng thái hiện tại
-        +--> SSE để đẩy thay đổi tới màn hình, nếu cần
+        +--> REST to query current state
+        +--> SSE to push changes to UI, if needed
 
-Đối tác bên ngoài <--- Webhook có xác minh và retry
+External partner <--- Verified webhook with retries
 ```
 
-Sơ đồ biểu đạt trách nhiệm và dòng dữ liệu, không yêu cầu mọi hệ thống phải có đủ thành phần. Outbox giúp phối hợp việc lưu dữ liệu và ghi nhận ý định phát sự kiện trong cùng giao dịch cục bộ; tiến trình chuyển tiếp và consumer vẫn cần xử lý lỗi và trùng lặp.
+The diagram expresses responsibilities and data flow; it does not mandate every system have all components. Outbox coordinates saving data and recording intent to emit events within the same local transaction; the relay and consumers must still handle errors and duplicates.
 
-REST cung cấp bề mặt ổn định cho client. Sự kiện giúp các tác vụ phía sau phản ứng độc lập. SSE phục vụ trải nghiệm cập nhật. Webhook phục vụ đối tác. Không có một giao thức nào phải gánh tất cả nhu cầu.
+REST provides a stable surface for clients. Events allow downstream tasks to react independently. SSE serves live UI updates. Webhooks serve partners. No single protocol has to carry every need.
 
-### 7.2. Tạo đơn và phân biệt kết quả với phản ứng phía sau
+### 7.2. Creating an order and separating outcome from downstream reactions
 
-Ví dụ request minh họa một **hợp đồng idempotency do API quy định**:
+Request example illustrating an **API-defined idempotency contract**:
 
 ```http
 POST /orders HTTP/1.1
@@ -343,15 +343,15 @@ Content-Type: application/json
 }
 ```
 
-Ở đây, `201` xác nhận đơn hàng đã được tạo theo hợp đồng. Trạng thái cho biết thanh toán còn đang chờ. Email hoặc bản sao dữ liệu tìm kiếm không nhất thiết đã cập nhật xong.
+Here, `201` confirms the order was created per contract. The status shows payment is still pending. Email or search replicas are not necessarily updated yet.
 
-`Idempotency-Key` không tự hoạt động chỉ vì được gửi trong header. API phải quy định và triển khai phạm vi khóa, thời hạn lưu, liên hệ giữa khóa với chủ thể gọi và payload, cách xử lý hai request đồng thời, cùng kết quả trả lại khi retry. Những tác dụng phụ ở các dịch vụ phía sau cũng cần cơ chế tránh lặp phù hợp.
+`Idempotency-Key` does not work merely by being sent in a header. The API must define and implement key scope, retention window, binding between key, caller, and payload, concurrent-request handling, and replay results. Downstream side effects also need appropriate deduplication mechanisms.
 
-Với giao diện HTTP, `GET` phải giữ ngữ nghĩa an toàn; `PUT` và `DELETE` có ngữ nghĩa idempotent nhưng các lần gọi có thể trả mã trạng thái khác nhau. `POST` không mặc nhiên idempotent. Dù phương thức là gì, retry tự động còn phụ thuộc vào hợp đồng và loại lỗi thực tế.
+In an HTTP interface, `GET` must preserve safe semantics; `PUT` and `DELETE` have idempotent semantics though repeated calls may return different status codes. `POST` is not inherently idempotent. Regardless of method, automatic retries also depend on the contract and the actual error type.
 
-### 7.3. Dùng REST cho công việc chạy nền
+### 7.3. Using REST for background jobs
 
-Xuất một báo cáo lớn có thể vượt quá thời gian hợp lý của một request. API có thể nhận yêu cầu và trả tài nguyên theo dõi:
+Exporting a large report may exceed a reasonable single-request duration. The API can accept the request and return a tracking resource:
 
 ```http
 POST /order-exports HTTP/1.1
@@ -372,9 +372,9 @@ Content-Type: application/json
 }
 ```
 
-`202 Accepted` cho biết yêu cầu đã được chấp nhận để xử lý, chưa khẳng định công việc hoàn tất thành công. Hợp đồng cần chỉ rõ cách theo dõi và nhận kết quả; ví dụ này dùng `Location` và `statusUrl` theo quy ước của API.
+`202 Accepted` indicates the request was accepted for processing, not confirming successful completion yet. The contract must specify how to track and retrieve results; this example uses `Location` and `statusUrl` by API convention.
 
-Sau đó:
+Afterward:
 
 ```http
 GET /order-exports/exp-73 HTTP/1.1
@@ -394,88 +394,88 @@ Content-Type: application/json
 }
 ```
 
-Nếu xuất thất bại, việc đọc tài nguyên công việc vẫn có thể trả `200 OK` cùng `status: FAILED` và dữ liệu lỗi phù hợp, bởi request đọc đã thành công. Hợp đồng phải phân biệt lỗi của lần gọi HTTP với kết quả của công việc chạy nền.
+If export fails, reading the job resource can still return `200 OK` with `status: FAILED` and appropriate error details, because the read request itself succeeded. The contract must distinguish failures of the HTTP call from outcomes of the background job.
 
-Tài nguyên công việc cần quy định quyền đọc, trạng thái kết thúc, thời gian lưu, thời hạn tải kết quả và cách báo tiến độ. Worker phía sau có thể dùng hàng đợi, nhưng phía client không cần biết chi tiết đó để sử dụng API.
+Job resources must specify read permissions, terminal states, retention time, result download expiration, and progress reporting. Backend workers can use queues, while clients do not need to know those details to use the API.
 
-## 8. Những yêu cầu không biến mất khi đổi cách tích hợp
+## 8. Requirements that do not disappear when changing integration styles
 
-### 8.1. Xác thực và phân quyền
+### 8.1. Authentication and authorization
 
-Xác thực trả lời “ai đang gọi?”, còn phân quyền trả lời “người đó có được thực hiện thao tác này với dữ liệu này không?”. Một người có token hợp lệ chưa chắc được đọc mọi `orderId`.
+Authentication answers "who is calling?", while authorization answers "is that person allowed to perform this action on this data?" Someone with a valid token is not necessarily allowed to read every `orderId`.
 
-REST cần kiểm tra quyền theo tài nguyên và thao tác. GraphQL có thể cần quyền theo field và đối tượng. RPC cần quyền theo phương thức và dữ liệu đầu vào. Sự kiện và thông điệp cần kiểm soát quyền phát/nhận, phạm vi dữ liệu và danh tính kết nối. Giao thức được chọn không thay thế thiết kế bảo mật.
+REST requires permission checks by resource and operation. GraphQL may require field- and object-level permissions. RPC requires permissions by method and input data. Events and messaging require controlling publish/subscribe rights, data scope, and connection identity. The chosen protocol does not replace security design.
 
-### 8.2. Hợp đồng lỗi và retry
+### 8.2. Error and retry contracts
 
-Client cần biết lỗi nào có thể sửa bằng cách thay request, lỗi nào cần xác thực lại và lỗi nào có thể retry theo chính sách. Với HTTP, lựa chọn mã trạng thái phải đi cùng nội dung lỗi ổn định; với RPC hoặc sự kiện, cần quy ước tương đương theo cơ chế đang dùng.
+Clients need to know which errors are fixable by changing the request, which require re-authentication, and which can be retried under a policy. With HTTP, status codes must pair with stable error bodies; with RPC or events, equivalent conventions for the mechanism in use are needed.
 
-Không ánh xạ mọi lỗi thành `200`, cũng không retry mọi lỗi server một cách vô hạn. Retry có giới hạn, backoff và phân tán thời điểm thử lại giúp kiểm soát tải, nhưng thao tác có tác dụng phụ vẫn phải có bảo vệ idempotency và cách đối soát khi kết quả không rõ.
+Do not map every error to `200`, and do not retry every server error infinitely. Bounded retries with backoff and jitter help control load, yet operations with side effects still require idempotency protection and reconciliation when outcomes are unknown.
 
-### 8.3. Quan sát và kiểm thử
+### 8.3. Observability and testing
 
-Dù chọn cách nào, hệ thống vẫn cần liên kết các bước của cùng một nghiệp vụ, đo độ trễ, đếm lỗi và phát hiện dữ liệu chưa được xử lý.
+Regardless of the chosen approach, the system still needs to correlate steps of the same business flow, measure latency, count errors, and detect unprocessed data.
 
-Với Java/Spring hoặc nền tảng tương đương, việc kiểm thử nên bám vào hợp đồng: trạng thái HTTP, header, schema, phân trang, quyền truy cập và hành vi khi retry. Nếu có sự kiện hoặc webhook, cần kiểm chứng xử lý trùng, xử lý chậm và khả năng khôi phục sau lỗi. Không chỉ kiểm tra hàm xử lý trả đúng dữ liệu trong trường hợp thuận lợi.
+With Java/Spring or equivalent platforms, testing should follow the contract: HTTP status, headers, schemas, pagination, access permissions, and retry behavior. If events or webhooks exist, verify duplicate handling, delayed processing, and error recovery. Do not test only that a handler returns the right data on the happy path.
 
-## 9. Những lập luận dễ dẫn đến quyết định sai
+## 9. Arguments that easily lead to poor decisions
 
-| Lập luận | Vấn đề | Cách đánh giá tốt hơn |
+| Argument | Issue | Better evaluation |
 |---|---|---|
-| “Có JSON qua HTTP là REST.” | Bỏ qua mô hình tài nguyên và các ràng buộc kiến trúc | Nêu rõ đặc tính API áp dụng và hợp đồng tương tác |
-| “Dùng REST thì mọi việc phải CRUD.” | Làm méo các quy trình nghiệp vụ | Đánh giá tài nguyên yêu cầu, tài nguyên kết quả hoặc giao diện thao tác phù hợp |
-| “Thêm broker là hết phụ thuộc.” | Bỏ qua phụ thuộc schema, ngữ nghĩa và dữ liệu | Thiết kế tương thích, retry, thứ tự, quan sát và quyền sở hữu sự kiện |
-| “GraphQL giải quyết hiệu năng vì chỉ có một request.” | Không phản ánh số truy cập và chi phí phía sau | Đo toàn bộ đường xử lý và giới hạn truy vấn |
-| “gRPC luôn nhanh hơn.” | Bỏ qua workload và hạ tầng cụ thể | Đo cùng payload, nghiệp vụ và điều kiện tải |
-| “WebSocket thay thế mọi API.” | Tăng nghĩa vụ quản lý kết nối và giao thức ứng dụng | Dùng khi thực sự cần luồng hai chiều; giữ các tài nguyên thích hợp |
-| “Stateless nghĩa là không lưu trạng thái đơn hàng.” | Nhầm trạng thái phiên với trạng thái tài nguyên | Lưu nghiệp vụ bền vững và để request có đủ ngữ cảnh xử lý |
-| “Client timeout thì tạo lại chắc chắn an toàn.” | Có thể tạo tác dụng phụ lặp | Dùng idempotency, truy vấn kết quả và đối soát |
-| “REST an toàn hơn các cách khác.” | Đồng nhất giao thức với kiểm soát bảo mật | Đánh giá xác thực, phân quyền, mã hóa và bề mặt tấn công thực tế |
+| "JSON over HTTP is REST." | Ignores resource modeling and architectural constraints | State exact API properties and interaction contracts |
+| "Using REST means everything must be CRUD." | Distorts business workflows | Evaluate request resources, result resources, or suitable operation interfaces |
+| "Adding a broker removes all coupling." | Ignores schema, semantic, and data coupling | Design compatibility, retries, ordering, observability, and event ownership |
+| "GraphQL solves performance because there is only one request." | Does not reflect backend accesses and costs | Measure the full execution path and constrain queries |
+| "gRPC is always faster." | Ignores workload and specific infrastructure | Benchmark identical payloads, business logic, and load conditions |
+| "WebSockets replace every API." | Increases connection-management and application-protocol obligations | Use when true two-way streaming is needed; keep appropriate resources |
+| "Stateless means not storing order state." | Confuses session state with resource state | Persist business state durably and let requests carry enough processing context |
+| "If the client times out, recreating is definitely safe." | Can cause duplicate side effects | Use idempotency, outcome queries, and reconciliation |
+| "REST is inherently more secure than alternatives." | Equates protocol with security controls | Evaluate authentication, authorization, encryption, and actual attack surface |
 
-## 10. Bài tập tự đánh giá
+## 10. Self-assessment exercises
 
-Với mỗi tình huống, hãy chọn phương án ban đầu và nêu một điều kiện có thể làm bạn thay đổi quyết định.
+For each scenario, choose an initial approach and state one condition that would make you change your decision.
 
-### Tình huống A: API danh mục cho đối tác
+### Scenario A: Partner catalog API
 
-Đối tác dùng nhiều ngôn ngữ, chủ yếu đọc sản phẩm và thỉnh thoảng cập nhật thông tin được cấp quyền. Dữ liệu công khai có thể chậm vài phút; một số giá lại phụ thuộc từng đối tác.
+Partners use multiple languages, mostly read products, and occasionally update authorized details. Public data may lag by a few minutes; some prices vary per partner.
 
-**Gợi ý phân tích:** REST là ứng viên tốt nhờ tài nguyên rõ và khả năng tương tác rộng. Tách chính sách cache cho dữ liệu công khai và giá riêng; thiết kế phân trang, quyền cập nhật và hợp đồng lỗi. Không cache dùng chung dữ liệu riêng chỉ vì cùng là sản phẩm.
+**Analysis hint:** REST is a strong candidate due to clear resources and broad interoperability. Separate cache policies for public data versus partner-specific prices; design pagination, update permissions, and error contracts. Do not share-cache private data merely because it belongs to products.
 
-### Tình huống B: Sau khi đơn được xác nhận, năm hệ thống cùng xử lý
+### Scenario B: After an order is confirmed, five systems react
 
-Gửi email, cộng điểm và cập nhật báo cáo được phép chậm; việc xác nhận đơn cần phản hồi nhanh.
+Sending emails, adding loyalty points, and updating reports can lag; order confirmation needs a fast response.
 
-**Gợi ý phân tích:** Dùng REST cho thao tác liên quan trực tiếp đến client và sự kiện cho các phản ứng phía sau. Xác định rõ thời điểm đơn đã được xác nhận, độ trễ được phép, cách phát sự kiện đáng tin cậy và cách consumer xử lý trùng. Nếu một công đoạn bắt buộc phải thành công trước khi xác nhận, phải đưa điều kiện đó vào ranh giới nghiệp vụ.
+**Analysis hint:** Use REST for client-facing operations and events for downstream reactions. Clearly define when an order is confirmed, permissible lag, reliable event publication, and consumer duplicate handling. If one stage must succeed before confirmation, bring that condition inside the business boundary.
 
-### Tình huống C: Màn hình điều hành nhận trạng thái máy liên tục
+### Scenario C: Operations dashboard receives continuous machine status
 
-Server đẩy trạng thái; người dùng chỉ thỉnh thoảng gửi một lệnh cấu hình.
+The server pushes statuses; users only occasionally send a configuration command.
 
-**Gợi ý phân tích:** Có thể dùng SSE cho cập nhật và HTTP API cho cấu hình. Nếu cần luồng tương tác liên tục theo cả hai chiều, đánh giá WebSocket. Trong cả hai trường hợp cần cách lấy trạng thái đầy đủ sau khi kết nối lại.
+**Analysis hint:** SSE can handle updates and an HTTP API can handle configuration. If continuous two-way interactive streams are needed, evaluate WebSockets. In either case, provide a way to fetch full state after reconnecting.
 
-### Tình huống D: Nhiều giao diện cần tổng hợp dữ liệu khác nhau
+### Scenario D: Multiple UIs need different data aggregations
 
-Một trang web, một ứng dụng di động và một màn hình nội bộ dùng các tập field khác nhau từ nhiều miền dữ liệu.
+A web page, mobile app, and internal dashboard use different field sets from multiple data domains.
 
-**Gợi ý phân tích:** So sánh GraphQL với các endpoint tổng hợp hoặc backend riêng theo nhu cầu giao diện. Dựa vào số lượt gọi, khả năng tái sử dụng, quy tắc quyền và chi phí vận hành. Chỉ đếm số request từ client là chưa đủ để chọn.
+**Analysis hint:** Compare GraphQL against composite endpoints or interface-specific backends. Base the choice on call count, reusability, permission rules, and operational cost. Counting client requests alone is not enough to choose.
 
-### Tình huống E: Dịch vụ nội bộ liên tục gửi nhiều kết quả trung gian
+### Scenario E: Internal service continuously sends intermediate results
 
-Hai bên được cùng tổ chức quản lý, cần hợp đồng kiểu dữ liệu chặt và gửi kết quả dần trong một tác vụ.
+Both sides are managed by the same organization, need strict typed contracts, and stream progressive results within one job.
 
-**Gợi ý phân tích:** gRPC streaming là ứng viên đáng đánh giá. Kiểm tra hỗ trợ của thư viện và hạ tầng, giới hạn luồng, khả năng hủy, timeout, tương thích schema và khôi phục khi kết nối đứt. Đối chiếu với cách chia công việc thành tài nguyên nếu cần lưu và truy vấn kết quả lâu dài.
+**Analysis hint:** gRPC streaming is worth evaluating. Check library and infrastructure support, stream limits, cancellation, timeouts, schema compatibility, and recovery on connection drop. Compare with splitting work into resources if long-term storage and querying of results are needed.
 
-## 11. Checklist trước khi chốt phương án
+## 11. Checklist before finalizing an approach
 
-- [ ] Đã xác định tài nguyên hoặc thao tác nghiệp vụ và ranh giới hoàn tất.
-- [ ] Đã tách kết quả cần ngay khỏi công việc được phép xử lý sau.
-- [ ] Đã xác định loại client, hướng trao đổi và số bên nhận.
-- [ ] Đã so sánh ít nhất một lựa chọn phù hợp khác khi REST có dấu hiệu bất lợi.
-- [ ] Đã mô tả quyền truy cập, hợp đồng dữ liệu và cách thay đổi hợp đồng.
-- [ ] Đã quy định timeout, retry, xử lý trùng và cách xác định kết quả khi mất phản hồi.
-- [ ] Đã tính đến cache, phân trang hoặc dữ liệu khối lượng lớn khi có liên quan.
-- [ ] Đã tính chi phí vận hành, quan sát và kiểm thử cho cả đường lỗi.
-- [ ] Đã ghi rõ giả định và bằng chứng cần thu thập nếu hiệu năng quyết định lựa chọn.
+- [ ] Identified the resources or business operations and completion boundaries.
+- [ ] Separated immediate outcomes from work allowed to process later.
+- [ ] Identified client types, communication direction, and recipient count.
+- [ ] Compared at least one suitable alternative where REST shows drawbacks.
+- [ ] Described access permissions, data contracts, and contract evolution.
+- [ ] Specified timeouts, retries, deduplication, and how to determine outcomes on lost responses.
+- [ ] Accounted for caching, pagination, or bulk data where relevant.
+- [ ] Accounted for operational, observability, and testing costs including failure paths.
+- [ ] Documented assumptions and evidence to collect if performance drives the choice.
 
-REST thường là lựa chọn vững cho một giao diện HTTP hướng tài nguyên, có hợp đồng rõ và cần phục vụ nhiều loại client. Khi yêu cầu chuyển sang thao tác nội bộ, truy vấn linh hoạt, công việc dài, phân phối sự kiện, cập nhật liên tục hoặc dữ liệu theo lô, hãy chọn và kết hợp cơ chế tương ứng dựa trên ngữ nghĩa, độ trễ, bảo đảm xử lý và chi phí vận hành của bài toán.
+REST is usually a solid choice for a resource-oriented HTTP interface with a clear contract serving diverse clients. When requirements shift toward internal operations, flexible queries, long-running jobs, event distribution, continuous updates, or batch data, select and combine corresponding mechanisms based on semantics, latency, processing guarantees, and operational cost.

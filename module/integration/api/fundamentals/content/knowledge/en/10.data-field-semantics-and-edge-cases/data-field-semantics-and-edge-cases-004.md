@@ -1,8 +1,8 @@
-# Biểu diễn ngày, thời điểm, thời lượng và múi giờ
+# Representing Dates, Instants, Durations, and Time Zones
 
-## 1. Vì sao ngày giờ dễ làm hỏng hợp đồng API?
+## 1. Why Do Dates and Times Easily Break API Contracts?
 
-Một API tích hợp có thể nhận một request rất đơn giản:
+An integration API may receive a very simple-looking request:
 
 ~~~json
 {
@@ -12,46 +12,46 @@ Một API tích hợp có thể nhận một request rất đơn giản:
 }
 ~~~
 
-Nhìn qua, dữ liệu có vẻ rõ ràng. Nhưng hệ thống nhận vẫn phải hỏi: ngày giao là **ngày lịch ở đâu**; 09:00 là **giờ tại kho, nơi giao hay UTC**; `expiresIn` đo bằng **giây hay mili giây**; và nếu địa điểm chuyển sang một múi giờ có đổi giờ mùa hè (DST), thời điểm thực tế nào sẽ được chọn?
+At first glance, the data looks clear. Yet the receiving system still has to ask: **where is the calendar date** for delivery; is `09:00` **warehouse time, destination time, or UTC**; is `expiresIn` measured in **seconds or milliseconds**; and if the location transitions through Daylight Saving Time (DST), which actual instant will be chosen?
 
-Những nhầm lẫn này có thể khiến đơn giao lệch ngày, token hết hạn sai, hệ thống đặt lịch trùng cuộc hẹn hoặc quá hạn thanh toán. Khác với lỗi cú pháp JSON dễ phát hiện, lỗi ngữ nghĩa thời gian đôi khi chỉ xuất hiện khi qua nửa đêm, qua năm mới hoặc chuyển múi giờ.
+Such ambiguities can shift deliveries by a day, expire tokens incorrectly, double-book appointments, or miss payment deadlines. Unlike JSON syntax errors that fail immediately, temporal semantic bugs sometimes surface only at midnight, across New Year's Eve, or during timezone transitions.
 
-Trong chương **“Ngữ nghĩa của trường dữ liệu và các trường hợp biên”** của **INTEGRATION_API_FUNDAMENTALS**, mục tiêu không chỉ là chọn một định dạng ngày giờ trông đẹp. Vì API là **hợp đồng giao tiếp giữa các hệ thống**, cần quy định đầy đủ kiểu giá trị, múi giờ, đơn vị, độ chính xác, cách so sánh, trường hợp biên, lỗi và khả năng tương thích. Các ví dụ trong bài là giả định phục vụ học tập, không áp đặt lên một hệ thống thực tế.
+In the **“Data Field Semantics and Edge Cases”** chapter of **INTEGRATION_API_FUNDAMENTALS**, the goal is not merely to pick a nice-looking date-time format. Because an API is a **communication contract between systems**, it must specify value types, timezones, units, precision, comparison semantics, edge cases, errors, and compatibility. Examples in this lesson are hypothetical for learning purposes and are not imposed on any specific real-world system.
 
-Sau bài học, bạn có thể phân biệt ngày lịch, giờ địa phương, thời điểm tuyệt đối, offset, múi giờ có quy tắc lịch sử và thời lượng; thiết kế schema rõ ràng; và đánh giá các tình huống dễ lỗi khi tích hợp.
+After this lesson, you will be able to distinguish calendar dates, local times, instants, offsets, rule-based time zones, and durations; design clear schemas; and evaluate error-prone integration scenarios.
 
-## 2. Bảy khái niệm cần phân biệt trước khi chọn field
+## 2. Seven Concepts to Distinguish Before Choosing a Field
 
-| Khái niệm | Nó trả lời câu hỏi gì? | Ví dụ | Cẩn trọng |
+| Concept | What Question Does It Answer? | Example | Watch Out For |
 | --- | --- | --- | --- |
-| **Ngày lịch (calendar date)** | “Ngày nào trên lịch?” | `2026-11-28` | Không tự nói đến một thời điểm UTC |
-| **Giờ trong ngày (local time)** | “Mấy giờ trên đồng hồ?” | `09:30:00` | Chưa có ngày và múi giờ |
-| **Ngày–giờ địa phương (local date-time)** | “Ngày nào, mấy giờ theo đồng hồ địa phương?” | `2026-11-28T09:30:00` | Không xác định duy nhất một instant nếu thiếu zone/offset |
-| **Thời điểm tuyệt đối (instant)** | “Sự kiện xảy ra ở điểm nào trên trục thời gian?” | `2026-11-28T02:30:00Z` | Cần offset hoặc quy tắc giải sang UTC |
-| **Độ lệch UTC (UTC offset)** | “Đồng hồ địa phương lệch UTC bao nhiêu?” | `+07:00`, `-05:00` | Offset không chứa quy tắc đổi theo mùa |
-| **Múi giờ có quy tắc (time zone)** | “Địa điểm/vùng dùng quy tắc đồng hồ nào?” | `Asia/Ho_Chi_Minh`, `America/New_York` | Offset có thể thay đổi theo thời điểm |
-| **Khoảng thời gian (duration)** | “Hai instant cách nhau bao lâu?” | `PT45M`, `2700` giây | Khác với “thêm một tháng lịch” |
+| **Calendar date** | “Which day on the calendar?” | `2026-11-28` | Does not by itself denote a UTC instant |
+| **Local time (time of day)** | “What time is on the clock?” | `09:30:00` | Lacks a date and timezone |
+| **Local date-time** | “Which date and clock time locally?” | `2026-11-28T09:30:00` | Does not uniquely identify an instant without zone/offset |
+| **Instant** | “At what point on the timeline did it occur?” | `2026-11-28T02:30:00Z` | Needs offset or resolution rules to UTC |
+| **UTC offset** | “How far is the local clock from UTC?” | `+07:00`, `-05:00` | An offset contains no seasonal transition rules |
+| **Time zone (with rules)** | “Which region's clock rules apply?” | `Asia/Ho_Chi_Minh`, `America/New_York` | Offset may change depending on the instant |
+| **Duration** | “How much time separates two instants?” | `PT45M`, `2700` seconds | Different from “add one calendar month” |
 
-**Ngày–giờ địa phương** là tổ hợp của ngày và giờ, nhưng vẫn phải được mô hình hóa riêng với instant.
+**Local date-time** combines a date and time, yet still must be modeled separately from an instant.
 
-### 2.1. Cùng biểu diễn, khác ý nghĩa nghiệp vụ
+### 2.1. Same Representation, Different Business Meaning
 
-Các trường sau đều có vẻ là “ngày giờ”, nhưng **không cùng kiểu ngữ nghĩa**:
+The following fields all look like “date-time”, yet **do not share the same semantic type**:
 
-- `birthDate`: ngày sinh theo lịch, ví dụ `1998-02-15`. Không nên lưu thành `1998-02-15T00:00:00Z` rồi hiển thị theo mọi múi giờ; ở một số nơi sẽ thành ngày trước đó.
-- `createdAt`: một **instant** để audit và sắp xếp giao dịch.
-- `storeOpensAt`: giờ mở cửa **theo đồng hồ tại địa điểm**, thường cần zone và quy tắc lặp theo ngày.
-- `deliveryWindowStart`: instant bắt đầu cửa sổ giao hàng, hoặc local date-time kèm zone nếu hợp đồng muốn giữ giờ theo địa phương.
-- `retryAfterSeconds`: **khoảng thời gian chờ**, không phải timestamp.
-- `billingPeriod`: **khoảng kỳ kế toán theo lịch**, có ngày bắt đầu và kết thúc.
+- `birthDate`: calendar birth date, e.g., `1998-02-15`. Do not store it as `1998-02-15T00:00:00Z` and display it in every timezone; in some places it becomes the previous day.
+- `createdAt`: an **instant** for auditing and ordering transactions.
+- `storeOpensAt`: opening hour **by the clock at the location**, typically requiring a zone and daily recurrence rules.
+- `deliveryWindowStart`: instant when a delivery window opens, or local date-time with zone if the contract preserves local clock time.
+- `retryAfterSeconds`: **wait duration**, not a timestamp.
+- `billingPeriod`: **calendar accounting period**, with start and end dates.
 
-Không nên sử dụng một kiểu `string` tên `dateTime` cho mọi trường mà không mô tả sự khác biệt.
+Do not use a single `string` type named `dateTime` for every field without documenting the differences.
 
-## 3. Biểu diễn ngày và instant bằng chuỗi tiêu chuẩn
+## 3. Representing Dates and Instants with Standard Strings
 
-### 3.1. Ngày lịch: YYYY-MM-DD
+### 3.1. Calendar Date: YYYY-MM-DD
 
-Ngày `2026-11-28` theo mẫu mở rộng ISO 8601 thường được dùng cho giá trị **date-only**:
+The date `2026-11-28` in ISO 8601 extended format is commonly used for **date-only** values:
 
 ~~~json
 {
@@ -60,13 +60,13 @@ Ngày `2026-11-28` theo mẫu mở rộng ISO 8601 thường được dùng cho 
 }
 ~~~
 
-Hãy công bố rõ rằng các trường trên là **ngày theo lịch Gregorian** và nêu **múi giờ nghiệp vụ hoặc địa điểm được dùng để quyết định ngày** nếu quy tắc có liên quan. Một ngày lịch **không tự mang offset**. Việc gán `T00:00:00Z` để “cho đủ timestamp” có thể làm sai ý nghĩa ban đầu.
+Publish clearly that these fields are **Gregorian calendar dates** and state the **business timezone or location used to determine the date** if rules depend on it. A calendar date **carries no inherent offset**. Appending `T00:00:00Z` to “make it a full timestamp” can corrupt the original meaning.
 
-Ngày lịch phải được **kiểm tra tính hợp lệ**: `2026-02-29` không tồn tại, vì 2026 không phải năm nhuận. Regex chỉ kiểm tra hình dạng bốn chữ số–hai chữ số–hai chữ số chưa đủ xác nhận giá trị lịch.
+Calendar dates must be **validated for existence**: `2026-02-29` does not exist because 2026 is not a leap year. A regex checking four digits–two digits–two digits is insufficient to confirm a valid calendar date.
 
-### 3.2. Instant: RFC 3339 / ISO 8601 có offset
+### 3.2. Instant: RFC 3339 / ISO 8601 with Offset
 
-Với thời điểm tạo đơn, API JSON nên dùng chuỗi ngày giờ có **offset rõ ràng**, thường theo dạng RFC 3339:
+For order creation instants, JSON APIs should use date-time strings with an **explicit offset**, typically RFC 3339 format:
 
 ~~~json
 {
@@ -75,24 +75,24 @@ Với thời điểm tạo đơn, API JSON nên dùng chuỗi ngày giờ có **
 }
 ~~~
 
-Hai chuỗi trên chỉ **cùng một instant**:
+Both strings refer to the **exact same instant**:
 
 ~~~text
-2026-11-27 09:30 tại UTC+07:00
+2026-11-27 09:30 at UTC+07:00
                   |
-                  | trừ 7 giờ
+                  | subtract 7 hours
                   v
-2026-11-27 02:30 tại UTC
+2026-11-27 02:30 at UTC
 ~~~
 
-- `T` ngăn cách ngày và giờ.
-- `+07:00` là offset so với UTC ở thời điểm được biểu diễn.
-- `Z` biểu thị UTC với độ lệch bằng không.
-- Phần giây và phần thập phân giây có thể thể hiện độ chính xác phù hợp, ví dụ `2026-11-27T02:30:00.125Z`.
+- `T` separates date and time.
+- `+07:00` is the offset from UTC at the represented instant.
+- `Z` denotes UTC with zero offset.
+- Seconds and fractional seconds can express appropriate precision, e.g., `2026-11-27T02:30:00.125Z`.
 
-Một trường công bố là **instant** không nên nhận chuỗi thiếu offset như `2026-11-27T09:30:00`, vì client khác có thể tự coi đó là UTC, giờ local máy chủ hoặc giờ local người dùng.
+A field published as an **instant** should not accept offsetless strings like `2026-11-27T09:30:00`, because different clients might assume it is UTC, server local time, or user local time.
 
-### 3.3. Chuỗi đồng dạng không bảo đảm cùng kiểu
+### 3.3. Identical-Looking Strings Do Not Guarantee the Same Type
 
 ~~~json
 {
@@ -101,19 +101,19 @@ Một trường công bố là **instant** không nên nhận chuỗi thiếu of
 }
 ~~~
 
-`localMeetingTime` là **ngày–giờ địa phương chưa gắn zone**, có thể cần bổ sung `timeZone` để chuyển sang instant. `eventInstant` đã định nghĩa điểm thời gian bằng UTC.
+`localMeetingTime` is a **local date-time without a zone**, which may require a `timeZone` field to resolve to an instant. `eventInstant` already defines a point in time in UTC.
 
-Cả hai đều là JSON string. **Tên trường, schema và lời mô tả trong hợp đồng** quyết định client phải xử lý kiểu nào. Không suy ngữ nghĩa chỉ từ việc parser trả về một đối tượng ngày giờ.
+Both are JSON strings. **The field name, schema, and contract description** tell the client which type to process. Do not infer semantics merely because a parser returns a date-time object.
 
-### 3.4. Chuẩn hóa về UTC không phải xóa ngữ cảnh địa phương
+### 3.4. Normalizing to UTC Does Not Mean Erasing Local Context
 
-Với sự kiện đã xảy ra, lưu instant theo UTC thường hữu ích cho log, audit, sắp xếp và so sánh giữa hệ thống. Tuy nhiên, nếu nghiệp vụ cần hiển thị “09:30 sáng tại cửa hàng”, hãy giữ thêm zone hoặc thông tin hiển thị gốc khi cần. Chỉ lưu instant UTC đôi khi không đủ để giải thích **vì sao người dùng chọn giờ đó**, đặc biệt với lịch đặt hẹn trong tương lai.
+For past events, storing instants in UTC is usually helpful for logs, audits, sorting, and cross-system comparison. However, if the business needs to display “09:30 AM at the store”, retain the zone or original display context when needed. Storing only a UTC instant is sometimes insufficient to explain **why the user chose that hour**, especially for future scheduled appointments.
 
-## 4. UTC offset và time zone có quy tắc lịch sử là hai thứ khác nhau
+## 4. UTC Offsets and Rule-Based Time Zones Are Two Different Things
 
-Một offset như `+07:00` chỉ nói rằng đồng hồ địa phương chênh UTC bảy giờ tại **một thời điểm được biểu diễn**. Nó không nói vùng đó có luật giờ mùa hè, sự thay đổi lịch sử hoặc quy tắc mới trong tương lai hay không.
+An offset such as `+07:00` only states that the local clock differs from UTC by seven hours at **one represented instant**. It does not tell whether that region observes DST, had historical changes, or will adopt new rules in the future.
 
-Một định danh IANA time zone, ví dụ:
+An IANA time zone identifier, for example:
 
 ~~~json
 {
@@ -121,11 +121,11 @@ Một định danh IANA time zone, ví dụ:
 }
 ~~~
 
-cho biết **vùng quy tắc đồng hồ**. Dữ liệu time zone do hệ điều hành/thư viện cung cấp thường đến từ **IANA Time Zone Database (tzdb)**. Nó cho phép xác định offset theo một thời điểm cụ thể và các quy tắc lịch sử được dữ liệu múi giờ hỗ trợ.
+specifies a **clock-rule region**. Time zone data provided by operating systems and libraries usually comes from the **IANA Time Zone Database (tzdb)**. It enables determining the offset at a specific instant and historical rules supported by the timezone data.
 
-### 4.1. Khi nào một offset là đủ?
+### 4.1. When Is an Offset Enough?
 
-Nếu ta chỉ cần chỉ ra **instant đã xảy ra**:
+If we only need to specify an **instant that already occurred**:
 
 ~~~json
 {
@@ -133,11 +133,11 @@ Nếu ta chỉ cần chỉ ra **instant đã xảy ra**:
 }
 ~~~
 
-offset là đủ để quy đổi thành UTC. Nếu mục tiêu là **lịch lặp theo vùng địa lý** như “mỗi thứ Hai lúc 09:00 ở New York”, một offset cố định **không đủ**, vì offset của vùng có thể đổi theo mùa và theo quy định địa phương.
+an offset suffices to convert to UTC. If the goal is a **recurring schedule in a geographic region** such as “every Monday at 09:00 in New York”, a fixed offset **is not enough**, because the region's offset can change seasonally and by local regulation.
 
-### 4.2. Khi nào phải lưu time zone?
+### 4.2. When Must a Time Zone Be Stored?
 
-Ví dụ đối tác muốn lấy hàng lúc **09:00 theo giờ địa phương của cửa hàng**, bất kể ngày nào:
+For example, a partner wants pickup at **09:00 store local time**, regardless of the day:
 
 ~~~json
 {
@@ -147,27 +147,27 @@ Ví dụ đối tác muốn lấy hàng lúc **09:00 theo giờ địa phương 
 }
 ~~~
 
-Quy tắc này cần một time zone, không nên thay bằng `utcOffset: "-05:00"` áp dụng vĩnh viễn. Tại những ngày áp dụng daylight saving time, `America/New_York` có thể dùng offset `-04:00` thay vì `-05:00`.
+This rule requires a time zone and must not be replaced with a permanent `utcOffset: "-05:00"`. On days observing daylight saving time, `America/New_York` uses `-04:00` instead of `-05:00`.
 
-Một field `timeZone` nên công bố dùng **IANA zone ID**, không tự trộn với nhãn viết tắt như `EST`, `CST` hay `IST`, vốn có thể mơ hồ hoặc bị hiểu khác nhau tùy ngôn ngữ/thư viện.
+A `timeZone` field should specify using **IANA zone IDs**, not mixing in abbreviations like `EST`, `CST`, or `IST`, which can be ambiguous or interpreted differently across languages and libraries.
 
-### 4.3. Múi giờ là dữ liệu có thể tiến hóa
+### 4.3. Time Zones Are Evolving Data
 
-Quy định giờ địa phương có thể thay đổi, và bản tzdb của các máy có thể khác nhau. Nếu một lịch hẹn tương lai phải giữ đúng **giờ đồng hồ** ở địa điểm, việc chuyển thành instant có thể cần tính toán lại khi quy tắc địa phương thay đổi. Hợp đồng nên chỉ rõ bên nào chịu trách nhiệm xử lý những thay đổi này, thay vì giả định `+07:00` hay `-05:00` là danh tính vùng bất biến.
+Local clock regulations can change, and tzdb versions on different machines can differ. If a future appointment must preserve the **wall-clock hour** at a location, converting it to an instant may need recalculation when local rules change. The contract should clarify which party is responsible for handling such changes rather than assuming `+07:00` or `-05:00` is an immutable regional identity.
 
-## 5. Ngày lịch và giờ địa phương: các trường hợp dễ sai khi hiển thị
+## 5. Calendar Dates and Local Times: Display Pitfalls
 
-### 5.1. Ngày sinh, ngày hóa đơn và hạn cuối theo ngày
+### 5.1. Birth Dates, Invoice Dates, and Date-Based Deadlines
 
-Một `dueDate` như `2026-12-01` có thể có ý nghĩa:
+A `dueDate` like `2026-12-01` could mean:
 
-- Hạn đến **hết ngày 01/12** theo giờ trụ sở ở Việt Nam.
-- Hạn đến **đầu ngày 01/12** theo UTC.
-- Hạn đến cuối ngày ở **múi giờ của khách hàng**.
+- Due by **end of day Dec 01** in Vietnam headquarters time.
+- Due by **start of day Dec 01** in UTC.
+- Due by end of day in the **customer's time zone**.
 
-Các kết quả khác nhau đáng kể. Nếu quy tắc tính hạn có ảnh hưởng tài chính, phải ghi **ngày bao gồm hay không**, vùng áp dụng và cách xử lý ngày nghỉ.
+The outcomes differ significantly. If deadline rules carry financial impact, specify **whether the date is inclusive**, the applicable region, and holiday handling.
 
-Ví dụ hợp đồng rõ hơn:
+Clearer contract example:
 
 ~~~json
 {
@@ -177,17 +177,17 @@ Ví dụ hợp đồng rõ hơn:
 }
 ~~~
 
-Nếu hệ thống cần một instant thực tế để từ chối giao dịch muộn, có thể tính một **mốc kết thúc độc quyền** ở đầu ngày kế tiếp theo time zone nghiệp vụ, thay vì dựng chuỗi `23:59:59.999` và vô tình bỏ sót dữ liệu có độ chính xác cao hơn.
+If the system needs an actual instant to reject late transactions, it can compute an **exclusive end boundary** at the start of the next day in the business time zone, rather than constructing `23:59:59.999` and accidentally dropping higher-precision timestamps.
 
-### 5.2. Local time không mang ngày hoặc zone
+### 5.2. Local Time Without Date or Zone
 
-`"09:00:00"` có thể phù hợp với “cửa hàng mở lúc 09:00 mỗi ngày”. Nhưng dùng nó cho “chuyến bay rời lúc 09:00” là thiếu dữ liệu nếu chưa có ngày, zone và quy tắc xử lý thay đổi giờ.
+`"09:00:00"` may work for “store opens at 09:00 daily”. Yet using it for “flight departs at 09:00” is incomplete without date, zone, and clock-change handling rules.
 
-Khi có quy tắc lặp, có thể cần thêm lịch áp dụng, ngày hiệu lực, ngày nghỉ và time zone. Một chuỗi giờ đơn lẻ không diễn tả đầy đủ lịch làm việc.
+When recurrence rules exist, you may also need effective dates, holidays, and a time zone. A standalone time string does not fully describe a schedule.
 
-## 6. Timestamp số: Unix epoch, giây, mili giây và độ chính xác
+## 6. Numeric Timestamps: Unix Epoch, Seconds, Milliseconds, and Precision
 
-Một số API dùng **Unix timestamp** để biểu diễn instant theo số đơn vị thời gian từ Unix epoch (1970-01-01T00:00:00Z). Dù tiện cho tính toán, cách này có nhiều bẫy hợp đồng.
+Some APIs use **Unix timestamps** to represent instants as units of time since the Unix epoch (`1970-01-01T00:00:00Z`). Though convenient for arithmetic, this carries several contract traps.
 
 ~~~json
 {
@@ -196,63 +196,63 @@ Một số API dùng **Unix timestamp** để biểu diễn instant theo số đ
 }
 ~~~
 
-Hai số trên minh họa **cùng một instant** khi được dùng với đúng đơn vị. Lưu ý rằng việc đổi từ giây sang mili giây không thay đổi ý nghĩa instant, nhưng **giá trị số lớn hơn 1000 lần**. Client không được đoán đơn vị qua “số chữ số”; hãy quy định rõ bằng tên trường và schema.
+The two numbers above illustrate the **same instant** when interpreted with their respective units. Note that switching from seconds to milliseconds does not change the instant's meaning, yet **the numeric value is 1,000 times larger**. Clients must not guess the unit from “digit count”; specify it via field names and schemas.
 
-### 6.1. Chọn chuỗi hay số?
+### 6.1. String or Number?
 
-| Phương án | Điểm mạnh | Rủi ro/cần quy định |
+| Option | Strengths | Risks / What Must Be Defined |
 | --- | --- | --- |
-| Chuỗi RFC 3339 có offset | Dễ đọc, tự mô tả zone/offset trong giá trị, được nhiều hệ thống hỗ trợ | Cần parser nghiêm, thống nhất độ chính xác và format |
-| Epoch seconds | Phù hợp giao thức yêu cầu số giây; dễ so sánh instant | Dễ nhầm milliseconds, phần lẻ giây |
-| Epoch milliseconds | Tiện cho một số runtime | Dễ nhầm seconds, vấn đề precision ở các mức lớn |
-| Epoch microseconds/nanoseconds | Độ chính xác cao | Dễ vượt phạm vi integer chính xác của nền tảng, cần kiểu đặc biệt |
+| RFC 3339 string with offset | Human-readable, self-describing zone/offset in value, widely supported | Needs strict parser, agreed precision and format |
+| Epoch seconds | Fits protocols requiring seconds; easy instant comparison | Easily confused with milliseconds, fractional seconds |
+| Epoch milliseconds | Convenient for some runtimes | Easily confused with seconds, precision issues at larger scales |
+| Epoch microseconds/nanoseconds | High precision | Easily exceeds exact integer range of platforms; needs special types |
 
-JSON định nghĩa `number` nhưng không tự bảo đảm mọi môi trường giữ chính xác tất cả số nguyên 64-bit. Trong JavaScript, kiểu `Number` chỉ biểu diễn chính xác số nguyên trong giới hạn `Number.MAX_SAFE_INTEGER` (2^53 - 1). Với epoch microseconds/nanoseconds hoặc ID lớn, có thể cần chuỗi số thập phân hoặc kiểu thư viện hỗ trợ số nguyên lớn theo hợp đồng.
+JSON defines `number` without guaranteeing every environment preserves all 64-bit integers accurately. In JavaScript, `Number` accurately represents integers only up to `Number.MAX_SAFE_INTEGER` (`2^53 - 1`). For epoch microseconds/nanoseconds or large IDs, decimal strings or big-integer library types may be required by contract.
 
-**Độ chính xác** khác với **độ đúng của đồng hồ**: timestamp có chín chữ số thập phân không có nghĩa đồng hồ thực sự được đồng bộ đến nano giây. Hợp đồng cần nêu độ phân giải, độ chính xác và hành vi làm tròn khi cần.
+**Precision** differs from **clock accuracy**: a timestamp with nine fractional digits does not mean the clock is actually synchronized to the nanosecond. The contract should state resolution, accuracy, and rounding behavior where relevant.
 
-### 6.2. Không lưu timestamp như số thực thiếu hợp đồng
+### 6.2. Do Not Store Timestamps as Unspecified Floats
 
-Một giá trị `1795746600.125` có thể được hiểu là epoch seconds có phần lẻ; nhưng nếu hệ thống khác coi là milliseconds hoặc làm tròn, sẽ lỗi. Nên nêu trực tiếp `epochSeconds` hoặc dùng RFC 3339 và kiểm thử các giá trị trước/sau epoch, dấu âm, giây lẻ và số quá lớn.
+A value `1795746600.125` might mean epoch seconds with fractional seconds; if another system interprets it as milliseconds or rounds it, bugs occur. Explicitly name `epochSeconds` or use RFC 3339, and test pre-/post-epoch values, negatives, fractional seconds, and very large numbers.
 
-### 6.3. Không giả định đồng hồ của hai hệ thống tuyệt đối đồng bộ
+### 6.3. Do Not Assume Two Systems Have Perfectly Synchronized Clocks
 
-Client và server có thể lệch vài giây hoặc nhiều hơn nếu cấu hình đồng hồ sai. Các sự kiện phân tán không nên được sắp xếp hay loại bỏ **chỉ theo timestamp từ client không đáng tin**, nhất là khi cần xử lý idempotency, thanh toán hoặc audit. Nên có thời điểm server nhận/ghi, event ID, sequence hoặc version khi nghiệp vụ cần thứ tự đáng tin cậy.
+Clients and servers can drift by several seconds or more if misconfigured. Distributed events should not be ordered or deduplicated **solely by untrusted client timestamps**, especially for idempotency, payments, or auditing. Include server-received/recorded timestamps, event IDs, sequences, or versions when business logic needs reliable ordering.
 
-## 7. Duration, period và lịch: “một ngày” chưa chắc là 24 giờ
+## 7. Durations, Periods, and Calendars: “One Day” Is Not Always 24 Hours
 
-**Duration** đo thời gian đã trôi qua giữa các instant. Một số nghiệp vụ lại cần **calendar period**: thêm một ngày lịch, một tháng lịch hoặc một năm lịch theo múi giờ/quy tắc lịch.
+A **duration** measures elapsed time between instants. Other business logic needs a **calendar period**: adding one calendar day, one calendar month, or one calendar year according to timezone/calendar rules.
 
-### 7.1. Các biểu diễn thường gặp
+### 7.1. Common Representations
 
-| Biểu diễn | Ý nghĩa dự kiến | Chú ý |
+| Representation | Intended Meaning | Notes |
 | --- | --- | --- |
-| `3600` với tên `timeoutSeconds` | Thời lượng 3600 giây | Đơn vị bắt buộc phải được công bố |
-| `PT45M` | ISO 8601 duration: 45 phút | Phù hợp thời lượng cố định |
-| `PT24H` | 24 giờ thực | Không luôn trùng với “ngày lịch kế tiếp” ở vùng có DST |
-| `P1D` | Một ngày theo cách diễn giải calendar duration/period của API | Phải nêu cộng trên lịch hay quy đổi ra thời lượng cố định |
-| `P1M` | Một tháng lịch | Số ngày biến đổi theo tháng và năm |
-| `P1Y` | Một năm lịch | Cần quy tắc với ngày 29/02 |
+| `3600` named `timeoutSeconds` | Duration of 3,600 seconds | Unit must be published explicitly |
+| `PT45M` | ISO 8601 duration: 45 minutes | Suitable for fixed elapsed durations |
+| `PT24H` | 24 exact hours | Not always equal to “next calendar day” in DST regions |
+| `P1D` | One day per API's calendar duration/period rules | Must state whether calendar addition or fixed duration conversion applies |
+| `P1M` | One calendar month | Number of days varies by month and year |
+| `P1Y` | One calendar year | Needs rules for Feb 29 |
 
-ISO 8601 có cú pháp `P` cho khoảng thời gian, `T` tách phần giờ-phút-giây; chữ `M` **trước `T` là tháng**, còn **sau `T` là phút**. Một API không nên chấp nhận tùy ý “1m” nếu không thống nhất `m` nghĩa là minute hay month.
+ISO 8601 uses `P` for period and `T` to separate the time part; `M` **before `T` means months**, while **after `T` it means minutes**. An API should not loosely accept “1m” without agreeing whether `m` means minute or month.
 
-### 7.2. P1D và PT24H có thể khác nhau
+### 7.2. P1D and PT24H Can Differ
 
-Ở một vùng có đổi DST, khi đồng hồ chuyển thẳng từ 02:00 lên 03:00, **một ngày lịch** có thể chỉ tương ứng với **23 giờ thực** giữa hai mốc cùng giờ địa phương. Khi đồng hồ quay lại, có ngày tương ứng với **25 giờ thực**.
+In a region observing DST, when the clock jumps from 02:00 directly to 03:00, **one calendar day** between two equal wall-clock times corresponds to only **23 actual hours**. When clocks fall back, a calendar day corresponds to **25 actual hours**.
 
-Do đó:
+Consequently:
 
-- “Token hết hạn sau đúng 24 giờ” nên dùng **duration theo giây** hoặc instant hết hạn.
-- “Lịch gặp mỗi ngày lúc 09:00 địa phương” nên dùng **ngày/giờ lịch + time zone**, không cộng 86.400 giây mãi mãi.
-- “Hóa đơn kỳ kế tiếp một tháng” cần quy tắc **cộng tháng lịch**, không thay bằng 30 ngày cố định.
+- “Token expires after exactly 24 hours” should use **elapsed duration in seconds** or an expiration instant.
+- “Daily recurring meeting at 09:00 local time” should use **calendar date/time + time zone**, not repeatedly adding 86,400 seconds.
+- “Next monthly billing cycle” needs **calendar month addition** rules, not substituting a fixed 30 days.
 
-### 7.3. Các mốc tháng không có ngày tương ứng
+### 7.3. Months Without a Matching Day
 
-Nếu một khoản thuê bắt đầu ngày 31/01 và lặp hàng tháng, tháng 02 có thể không có ngày 31. Hợp đồng phải chọn rõ chính sách: **chuyển sang ngày cuối tháng**, **bỏ kỳ**, **dời sang tháng tiếp theo**, hay **báo lỗi**. Không để mặc định khác nhau của từng thư viện quyết định nghĩa vụ tài chính.
+If a subscription starts on Jan 31 and bills monthly, February does not have a 31st day. The contract must pick a clear policy: **clamp to last day of month**, **skip period**, **roll into next month**, or **return error**. Never let differing library defaults determine financial obligations.
 
-### 7.4. Khoảng thời gian và interval
+### 7.4. Time Ranges and Intervals
 
-Một khoảng hiệu lực có thể biểu diễn bằng hai instant:
+A validity window can be represented by two instants:
 
 ~~~json
 {
@@ -261,15 +261,15 @@ Một khoảng hiệu lực có thể biểu diễn bằng hai instant:
 }
 ~~~
 
-Khuyến nghị quy ước **nửa mở** `[validFrom, validUntil)`: bao gồm đầu, không bao gồm cuối, để hai khoảng kề nhau không chồng lấn. Phải công bố quy ước và xử lý trường hợp hai mốc bằng nhau, đầu sau cuối hoặc thiếu một đầu mốc.
+A **half-open** convention `[validFrom, validUntil)` is recommended: inclusive start, exclusive end, so adjacent intervals do not overlap. Publish the convention and handle equal endpoints, start after end, or an open-ended boundary.
 
-## 8. DST: giờ không tồn tại và giờ xảy ra hai lần
+## 8. DST: Nonexistent Times and Ambiguous Times
 
-DST (*Daylight Saving Time*) là một trường hợp dễ gây lỗi với **local date-time + time zone**. Một số vùng điều chỉnh đồng hồ theo mùa, khiến có những giờ đồng hồ không tồn tại hoặc lặp lại.
+DST (*Daylight Saving Time*) is a common error source for **local date-time + time zone**. Some regions adjust clocks seasonally, causing certain wall-clock hours not to exist or to occur twice.
 
-### 8.1. Thời điểm địa phương không tồn tại (gap)
+### 8.1. Nonexistent Local Time (Gap)
 
-Tại `America/New_York`, vào ngày chuyển sang DST mùa xuân năm 2026, đồng hồ nhảy từ khoảng 02:00 lên 03:00. Vì vậy local time:
+In `America/New_York`, on the spring DST transition day in 2026, clocks skip from around 02:00 to 03:00. Therefore the local time:
 
 ~~~json
 {
@@ -278,24 +278,24 @@ Tại `America/New_York`, vào ngày chuyển sang DST mùa xuân năm 2026, đ�
 }
 ~~~
 
-là **giờ địa phương không tồn tại** theo quy tắc múi giờ áp dụng ngày đó. Không nên âm thầm tự coi đây là `03:30` hoặc “giữ nguyên 02:30” nếu hợp đồng chưa quyết định chính sách.
+is a **nonexistent local time** under that day's timezone rules. Do not silently treat it as `03:30` or “keep 02:30” unless the contract defines that policy.
 
-Các lựa chọn cần công bố có thể là: từ chối đầu vào, dịch đến instant hợp lệ kế tiếp, hoặc áp dụng một chính sách nghiệp vụ riêng có cảnh báo.
+Published choices include: reject the input, shift to the next valid instant, or apply a documented business policy with a warning.
 
-### 8.2. Thời điểm địa phương mơ hồ (overlap)
+### 8.2. Ambiguous Local Time (Overlap)
 
-Khi đồng hồ quay lại vào mùa thu, một số giờ xảy ra **hai lần**. Ví dụ `2026-11-01T01:30:00` ở `America/New_York` có thể tương ứng với hai offset:
+When clocks turn back in autumn, certain hours occur **twice**. For example, `2026-11-01T01:30:00` in `America/New_York` can map to two offsets:
 
 ~~~text
 2026-11-01T01:30:00-04:00 = 2026-11-01T05:30:00Z
 2026-11-01T01:30:00-05:00 = 2026-11-01T06:30:00Z
 ~~~
 
-Nếu client chỉ gửi local date-time và zone, server chưa thể biết chắc người dùng chọn lần thứ nhất hay thứ hai. Hợp đồng cần một cách phân biệt: gửi offset kèm zone, chọn `earlier`/`later` theo chính sách, hoặc yêu cầu người dùng xác nhận.
+If the client sends only local date-time and zone, the server cannot know whether the user chose the first or second occurrence. The contract needs a disambiguation mechanism: send offset alongside zone, choose `earlier`/`later` per policy, or require user confirmation.
 
-### 8.3. Mô hình đặt lịch rõ hơn
+### 8.3. Clearer Scheduling Model
 
-Một request cho cuộc hẹn tại New York có thể là:
+A request for an appointment in New York might look like:
 
 ~~~json
 {
@@ -306,15 +306,15 @@ Một request cho cuộc hẹn tại New York có thể là:
 }
 ~~~
 
-Nếu API chấp nhận offset và zone cùng lúc, **phải kiểm tra chúng nhất quán** theo dữ liệu múi giờ ở ngày đó. Một số lịch cần lưu cả **instant đã chốt** và **ý định giờ địa phương**, vì hai giá trị phục vụ những mục tiêu khác nhau.
+If the API accepts both offset and zone, it **must verify they are consistent** with timezone data for that date. Some schedules need to store both the **resolved instant** and the **intended local wall-clock time**, as the two serve different purposes.
 
-Time zone của Việt Nam `Asia/Ho_Chi_Minh` hiện không dùng DST, nhưng API phục vụ đối tác toàn cầu không được suy rộng quy tắc một địa phương ra mọi nơi. Dữ liệu lịch sử và thay đổi chính sách tương lai vẫn cần thư viện thời gian đúng chuẩn.
+Vietnam's `Asia/Ho_Chi_Minh` timezone does not currently observe DST, yet APIs serving global partners must not generalize one region's rules to everywhere. Historical data and future policy changes still require compliant time libraries.
 
-## 9. Thiết kế trường thời gian trong JSON và OpenAPI
+## 9. Designing Time Fields in JSON and OpenAPI
 
-### 9.1. Phân loại theo ý nghĩa, không theo tên chung
+### 9.1. Classify by Semantics, Not Generic Names
 
-Giả sử hệ thống điều phối giao hàng công bố dữ liệu:
+Suppose a delivery dispatch system publishes:
 
 ~~~json
 {
@@ -329,23 +329,23 @@ Giả sử hệ thống điều phối giao hàng công bố dữ liệu:
 }
 ~~~
 
-Ý nghĩa:
+Meanings:
 
-| Field | Loại | Điều quan trọng |
+| Field | Kind | Key Consideration |
 | --- | --- | --- |
-| `createdAt` | Instant RFC 3339 | Do server cấp, dùng audit |
-| `deliveryDate` | Calendar date | Ngày giao theo lịch vùng nghiệp vụ |
-| `slotLocalTime` | Local time | Giờ hiển thị tại địa điểm nhận/giao |
-| `timeZone` | IANA zone ID | Quy tắc múi giờ áp dụng |
-| `scheduledAt` | Instant đã chốt | Được server tính từ ngày, giờ, zone và chính sách |
-| `processingTimeoutSeconds` | Duration bằng giây | Thời gian tương đối, không có offset |
-| `reservationExpiresAt` | Instant hết hạn | Mốc tuyệt đối để kiểm tra hiệu lực |
+| `createdAt` | RFC 3339 instant | Server-assigned, used for audit |
+| `deliveryDate` | Calendar date | Delivery date in business region calendar |
+| `slotLocalTime` | Local time | Display time at pickup/delivery location |
+| `timeZone` | IANA zone ID | Applicable timezone rules |
+| `scheduledAt` | Settled instant | Computed by server from date, time, zone, and policy |
+| `processingTimeoutSeconds` | Duration in seconds | Relative elapsed time, no offset |
+| `reservationExpiresAt` | Expiration instant | Absolute boundary for validity checks |
 
-`scheduledAt` và `deliveryDate` phục vụ hai nhu cầu khác nhau; nếu server thay đổi cách tính, cần xem xét tính nhất quán với lịch giao mà người dùng đã chọn.
+`scheduledAt` and `deliveryDate` serve distinct needs; if the server changes how one is computed, verify consistency with the delivery slot the user selected.
 
-### 9.2. OpenAPI 3.1 mô tả date và date-time
+### 9.2. OpenAPI 3.1 Describing `date` and `date-time`
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ~~~yaml
 openapi: 3.1.0
@@ -355,7 +355,7 @@ info:
 paths:
   /v1/deliveries:
     post:
-      summary: Tạo yêu cầu giao hàng
+      summary: Create a delivery request
       requestBody:
         required: true
         content:
@@ -367,11 +367,11 @@ paths:
                 deliveryDate:
                   type: string
                   format: date
-                  description: Ngày giao theo lịch của timeZone
+                  description: Calendar delivery date in timeZone
                   example: "2026-11-28"
                 slotLocalTime:
                   type: string
-                  description: Giờ địa phương, dạng HH:mm:ss
+                  description: Local time in HH:mm:ss format
                   example: "09:00:00"
                 timeZone:
                   type: string
@@ -380,27 +380,27 @@ paths:
                 requestedAt:
                   type: string
                   format: date-time
-                  description: Instant theo RFC 3339 có offset rõ
+                  description: RFC 3339 instant with explicit offset
                   example: "2026-11-27T02:30:00Z"
                 timeoutSeconds:
                   type: integer
                   minimum: 1
                   maximum: 300
-                  description: Thời lượng chờ theo giây
+                  description: Wait duration in seconds
       responses:
         "201":
-          description: Tạo yêu cầu thành công
+          description: Request created successfully
         "422":
-          description: Thời gian không hợp lệ theo quy tắc nghiệp vụ
+          description: Time invalid under business rules
 ~~~
 
-Trong OpenAPI/JSON Schema, `format: date` và `format: date-time` giúp mô tả cấu trúc theo chuẩn; **không nên mặc định mọi validator đều thực thi format** chỉ vì có khai báo. Cần kiểm tra hành vi công cụ triển khai và bổ sung validation thật cho ngày hợp lệ, zone tồn tại, DST, độ dài chuỗi, thời hạn quá khứ và mọi quy tắc nghiệp vụ.
+In OpenAPI/JSON Schema, `format: date` and `format: date-time` describe structure per standards; **do not assume every validator enforces `format`** merely because it is declared. Verify tool behavior and add actual validation for valid calendar dates, existing zones, DST, string lengths, past deadlines, and business rules.
 
-Lưu ý: `format: date-time` thường tương ứng với RFC 3339 có offset; một **local date-time không có offset** cần schema/diễn giải riêng, không được tự trộn với field instant.
+Note: `format: date-time` normally corresponds to RFC 3339 with offset; an **offsetless local date-time** needs a separate schema/interpretation and must not be mixed into an instant field.
 
-### 9.3. Duration string hoặc seconds?
+### 9.3. Duration String or Seconds?
 
-Hai thiết kế đều có thể hợp lệ:
+Both designs can be valid:
 
 ~~~json
 {
@@ -414,11 +414,11 @@ Hai thiết kế đều có thể hợp lệ:
 }
 ~~~
 
-Nếu chọn chuỗi duration ISO 8601, phải công bố **tập biểu diễn được hỗ trợ** (có cho tháng/năm không, có phần lẻ giây không, có số âm không). Nếu chọn số, tên field phải chứa đơn vị và có giới hạn giá trị rõ ràng. Tránh hỗ trợ nhiều biến thể không cần thiết khiến parser và client dễ không thống nhất.
+If choosing ISO 8601 duration strings, publish the **supported subset** (are months/years allowed, fractional seconds, negative values?). If choosing a number, include the unit in the field name and set explicit bounds. Avoid supporting unnecessary variants that lead parsers and clients to diverge.
 
-## 10. Ngày giờ trong HTTP headers khác trường JSON
+## 10. Dates and Times in HTTP Headers Differ from JSON Fields
 
-Một số metadata HTTP có quy tắc ngày giờ riêng. Ví dụ:
+Certain HTTP metadata headers have their own date-time rules. Example:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -429,81 +429,81 @@ ETag: "catalog-v42"
 Cache-Control: public, max-age=300
 ~~~
 
-Các header như `Date`, `Last-Modified` và `Expires` dùng **HTTP-date**, với cách phát sinh phổ biến theo **IMF-fixdate** trong RFC 9110, không phải giá trị RFC 3339 giống JSON field `createdAt`.
+Headers like `Date`, `Last-Modified`, and `Expires` use **HTTP-date**, commonly generated in **IMF-fixdate** format per RFC 9110, not RFC 3339 values like a JSON `createdAt` field.
 
-### 10.1. Retry-After có hai dạng
+### 10.1. `Retry-After` Has Two Forms
 
-Theo HTTP semantics, `Retry-After` có thể là **số giây trì hoãn** hoặc một **HTTP-date**:
+Under HTTP semantics, `Retry-After` can be a **delay in seconds** or an **HTTP-date**:
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
 Retry-After: 30
 ~~~
 
-hoặc:
+or:
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
 Retry-After: Fri, 27 Nov 2026 09:01:00 GMT
 ~~~
 
-Client phải phân biệt hai dạng theo đặc tả; **`30` ở header này là giây**, không phải mili giây hoặc epoch timestamp. Đối với lỗi 429/503 và hệ thống nhiều bên, có thể cần giới hạn retry, exponential backoff và jitter phù hợp để tránh gây quá tải.
+Clients must distinguish both forms per the specification; **`30` in this header means seconds**, not milliseconds or an epoch timestamp. For 429/503 responses and multi-party systems, apply retry limits, exponential backoff, and jitter to prevent overload.
 
-### 10.2. If-Modified-Since và cache
+### 10.2. `If-Modified-Since` and Caching
 
-Một conditional GET có thể dùng `If-Modified-Since` với **HTTP-date**, không phải timestamp JSON:
+A conditional GET can use `If-Modified-Since` with an **HTTP-date**, not a JSON timestamp:
 
 ~~~http
 GET /v1/catalog HTTP/1.1
 If-Modified-Since: Thu, 26 Nov 2026 18:00:00 GMT
 ~~~
 
-Server có thể trả `304 Not Modified` khi điều kiện phù hợp. Với cache, `ETag`/`If-None-Match` thường là lựa chọn mạnh hơn so với độ phân giải thời gian theo giây của `Last-Modified`. Không nhầm **HTTP Date header**, **ngày lịch nghiệp vụ** và **instant RFC 3339 trong JSON** chỉ vì cùng chứa ngày và giờ.
+The server may return `304 Not Modified` when the condition holds. For caching, `ETag`/`If-None-Match` is usually stronger than the one-second resolution of `Last-Modified`. Never confuse **HTTP Date headers**, **business calendar dates**, and **RFC 3339 JSON instants** merely because all contain dates and times.
 
-## 11. Trường hợp biên: ranh giới ngày, tháng, năm và độ chính xác
+## 11. Edge Cases: Date, Month, Year Boundaries, and Precision
 
-### 11.1. Chuyển ngày ở múi giờ khác nhau
+### 11.1. Day Rollover Across Different Time Zones
 
-Instant `2026-11-27T23:30:00Z` tại `Asia/Ho_Chi_Minh` tương ứng **06:30 ngày 28/11/2026**. Nếu nhóm sản phẩm dùng ngày UTC để thống kê “đơn bán hôm nay” trong khi cửa hàng dùng ngày địa phương, báo cáo có thể lệch một ngày.
+The instant `2026-11-27T23:30:00Z` in `Asia/Ho_Chi_Minh` corresponds to **06:30 on 2026-11-28**. If a product team uses the UTC date to count “today's orders” while stores operate on local dates, reports can be off by a day.
 
-Hợp đồng cần định nghĩa “ngày bán hàng” dựa vào **zone nghiệp vụ**, không dùng `date(instantUTC)` theo thói quen.
+The contract must define “business day” based on the **business zone**, rather than calling `date(instantUTC)` out of habit.
 
-### 11.2. Năm nhuận và ngày cuối tháng
+### 11.2. Leap Years and End-of-Month Dates
 
-Các bộ kiểm thử nên có `2024-02-29` hợp lệ, `2026-02-29` không hợp lệ; `2026-04-31` không hợp lệ. Quy tắc thêm tháng đối với ngày 29/30/31 phải được xác định, nhất là với thanh toán định kỳ.
+Test suites should check that `2024-02-29` is valid, `2026-02-29` is invalid, and `2026-04-31` is invalid. Month-addition rules for days 29/30/31 must be specified, especially for recurring billing.
 
-### 11.3. Mốc bằng nhau và quy ước khoảng nửa mở
+### 11.3. Equal Endpoints and Half-Open Intervals
 
-Nếu API lọc lịch sử `from` đến `to`, cần nói rõ:
+If an API filters history from `from` to `to`, specify:
 
-- Bao gồm cả hai đầu `[from, to]`?
-- Chỉ bao gồm đầu `[from, to)`?
-- Có cho `from == to` không?
-- Độ chính xác là giây, mili giây hay micro giây?
+- Both endpoints inclusive `[from, to]`?
+- Start inclusive only `[from, to)`?
+- Is `from == to` allowed?
+- Is precision seconds, milliseconds, or microseconds?
 
-Khoảng **nửa mở** `[start, end)` thường thuận tiện để ghép các phân đoạn thời gian liền kề mà không bị đếm trùng sự kiện đúng tại biên.
+A **half-open** interval `[start, end)` is usually convenient for joining adjacent time windows without double-counting boundary events.
 
-### 11.4. Giây nhuận và parser nghiêm ngặt
+### 11.4. Leap Seconds and Strict Parsers
 
-Một số định dạng dựa trên RFC 3339 có quy tắc liên quan **leap seconds**. Nhiều thư viện không hỗ trợ giây `60`; server không nên tùy tiện nhận rồi chuẩn hóa âm thầm. Hợp đồng phải quyết định cách xử lý input như `23:59:60` và phân biệt nó với lỗi cú pháp/giá trị sai. Không dựa vào một parser tùy ý để quyết định nghiệp vụ.
+Some RFC 3339-based formats include rules for **leap seconds**. Many libraries do not support second `60`; the server should not arbitrarily accept and silently normalize it. The contract should decide how inputs like `23:59:60` are handled and distinguish them from syntax/invalid-value errors. Do not leave business behavior to an arbitrary parser.
 
-### 11.5. Độ chính xác khác nhau
+### 11.5. Differing Precisions
 
-Một hệ thống lưu `2026-11-27T02:30:00.123456Z`, hệ thống khác chỉ lưu tới mili giây hoặc giây. Nếu cắt bớt phần thập phân, có thể làm sai thứ tự sự kiện gần nhau, thay đổi giá trị so sánh hoặc chữ ký. Cần nêu **độ chính xác mà API nhận/trả/lưu**, quy tắc làm tròn hay cắt và định dạng nhất quán.
+One system stores `2026-11-27T02:30:00.123456Z`, while another stores only down to milliseconds or seconds. Truncating fractional seconds can alter the order of close events, change comparison outcomes, or break signatures. State the **precision the API accepts/returns/stores**, rounding or truncation rules, and consistent formatting.
 
-### 11.6. Thời điểm rất xa hoặc trước Unix epoch
+### 11.6. Distant Dates or Pre-Unix-Epoch Dates
 
-Một số môi trường dùng integer 32-bit cho Unix seconds và có giới hạn quanh năm 2038; các runtime khác có phạm vi thời gian rộng hơn. Không mặc định mọi client hỗ trợ cùng phạm vi năm. Cần kiểm thử lịch sử, tương lai xa và dữ liệu trước 1970 nếu miền có nhu cầu.
+Some environments use 32-bit integers for Unix seconds and hit limits around the year 2038; other runtimes support wider year ranges. Do not assume all clients support the same year span. Test historical dates, far-future dates, and pre-1970 data if the domain requires them.
 
-## 12. Bảo mật, TTL, token và đồng hồ phân tán
+## 12. Security, TTL, Tokens, and Distributed Clocks
 
-Ngày giờ có thể quyết định **quyền truy cập và tác dụng phụ nghiệp vụ**, nên phải xác thực cẩn thận.
+Dates and times can determine **access rights and business side effects**, so validate them carefully.
 
-### 12.1. Hạn token không phải ngày theo lịch
+### 12.1. Token Expiration Is Not a Calendar Date
 
-Các claim thời gian trong JWT như `exp`, `nbf` và `iat` dùng kiểu **NumericDate**, thường là số giây từ Unix epoch theo định nghĩa JWT. **Không tự coi đó là milliseconds** chỉ vì một thư viện frontend thường dùng milliseconds.
+Time claims in JWTs such as `exp`, `nbf`, and `iat` use **NumericDate**, which is seconds since the Unix epoch per the JWT specification. **Do not treat them as milliseconds** merely because a frontend library typically uses milliseconds.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -513,29 +513,29 @@ Ví dụ:
 }
 ~~~
 
-Số này minh họa token có khoảng hiệu lực một giờ, **không phải JWT hoàn chỉnh hay mẫu để tin cậy**. Server phải kiểm tra chữ ký, issuer, audience, quyền và chính sách hết hạn phù hợp. Có thể áp dụng một khoảng dung sai clock skew nhỏ theo chính sách, nhưng không bỏ qua `exp` vì máy client gửi một timestamp khác.
+These numbers illustrate a one-hour token lifetime, **not a complete JWT or a pattern to trust blindly**. The server must verify signature, issuer, audience, scopes, and expiration policy. A small clock-skew tolerance may be applied per policy, but never ignore `exp` because a client sent another timestamp.
 
-### 12.2. Dùng đồng hồ phù hợp với loại câu hỏi
+### 12.2. Use the Right Clock for Each Question
 
-- **Instant/UTC clock:** hữu ích để ghi nhận khi sự kiện xảy ra và so sánh với thời điểm hết hạn.
-- **Monotonic clock:** phù hợp để đo **khoảng thời gian đã trôi qua** trên một tiến trình (timeout, latency), vì không bị nhảy lùi/tiến bởi việc điều chỉnh đồng hồ hệ thống như wall clock. Không dùng monotonic value làm timestamp để trao đổi giữa hai máy.
-- **Local calendar clock:** phù hợp để tính giờ mở cửa, ngày kinh doanh, lịch lặp theo zone.
+- **Instant/UTC clock:** useful for recording when an event occurred and comparing against expiration times.
+- **Monotonic clock:** suited for measuring **elapsed duration** within a single process (timeouts, latency), as it cannot jump backward/forward from system clock adjustments like a wall clock. Never exchange monotonic values as timestamps across machines.
+- **Local calendar clock:** suited for store opening hours, business days, and zone-based recurring schedules.
 
-Nếu đo thời lượng một request bằng cách lấy `Date.now()` cuối trừ đầu, điều chỉnh đồng hồ hệ thống có thể khiến kết quả bất thường. Khi runtime hỗ trợ monotonic clock, ưu tiên nó cho đo elapsed time.
+If measuring request duration by subtracting `Date.now()` at start and end, system clock adjustments can produce anomalous results. When the runtime provides a monotonic clock, prefer it for elapsed time.
 
-### 12.3. Không tin thời gian client để quyết định quyền hoặc thứ tự
+### 12.3. Do Not Trust Client Time for Authorization or Ordering
 
-Một client có thể gửi `submittedAt`, nhưng server không nên dựa duy nhất vào giá trị này để quyết định “còn trong hạn thanh toán” hay “được giảm giá”. Dùng **thời gian server đáng tin**, transaction/version hoặc nguồn thời gian nghiệp vụ đã thống nhất. Audit có thể lưu cả `clientReportedAt` và `serverReceivedAt` nếu cần đối soát, với ý nghĩa riêng cho từng trường.
+A client can send `submittedAt`, yet the server should not rely solely on this value to decide “still within payment window” or “eligible for discount”. Use **trusted server time**, transactions/versions, or an agreed business time source. Audits can store both `clientReportedAt` and `serverReceivedAt` for reconciliation, each with its own defined meaning.
 
-### 12.4. Retry, idempotency và cửa sổ thời gian
+### 12.4. Retries, Idempotency, and Time Windows
 
-Nếu khóa chống trùng có TTL 24 giờ, phải công bố **24 giờ thực** hay đến **ngày lịch tiếp theo**. Nếu client gửi lại đúng một thao tác sau timeout mà cửa sổ TTL đã hết, API có thể xử lý trùng. Vì vậy thời gian lưu idempotency key, phạm vi định danh và cách tra cứu kết quả là một phần của hợp đồng độ tin cậy.
+If an idempotency key has a 24-hour TTL, publish whether that means **24 exact hours** or until the **next calendar day**. If a client retries the exact same operation after a timeout once the TTL window has expired, the API may process it as a duplicate. Thus, retention duration of idempotency keys, identifier scope, and result lookup rules are part of the reliability contract.
 
-## 13. Kiểm tra dữ liệu và thiết kế lỗi cho trường thời gian
+## 13. Data Validation and Error Design for Temporal Fields
 
-Một request không hợp lệ cần lỗi rõ ràng, thay vì âm thầm đổi giờ hay áp dụng timezone của máy chủ.
+An invalid request needs a clear error instead of silently shifting times or applying the server's timezone.
 
-Ví dụ client gửi:
+Example client request:
 
 ~~~http
 POST /v1/appointments HTTP/1.1
@@ -548,7 +548,7 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu API không cho phép giờ nằm trong DST gap, phản hồi minh họa:
+If the API disallows times falling inside a DST gap, an illustrative response is:
 
 ~~~http
 HTTP/1.1 422 Unprocessable Content
@@ -556,72 +556,72 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/nonexistent-local-time",
-  "title": "Giờ địa phương không hợp lệ",
+  "title": "Invalid local time",
   "status": 422,
-  "detail": "Giờ 02:30 không tồn tại tại múi giờ đã chọn vào ngày này.",
+  "detail": "Time 02:30 does not exist in the selected time zone on this date.",
   "code": "NONEXISTENT_LOCAL_TIME",
   "field": "localDateTime"
 }
 ~~~
 
-`code` và `field` là **trường mở rộng do API minh họa định nghĩa**; RFC 9457 không bảo đảm mọi server dùng cùng danh mục mã lỗi.
+`code` and `field` are **extension fields defined by the illustrative API**; RFC 9457 does not guarantee every server uses the same error code catalog.
 
-Các trường hợp lỗi cần phân biệt:
+Error cases to distinguish:
 
-| Trường hợp | Hướng xử lý |
+| Case | Handling |
 | --- | --- |
-| `2026-02-29` không tồn tại | Lỗi validation ngày lịch |
-| Instant thiếu offset khi hợp đồng yêu cầu | Lỗi format/schema |
-| Zone ID không được hỗ trợ | Lỗi validation zone |
-| Local time nằm trong DST gap | Từ chối hoặc áp dụng chính sách chuyển đổi đã công bố |
-| Local time rơi vào DST overlap | Yêu cầu phân biệt offset hoặc theo chính sách sẵn có |
-| `durationSeconds` âm hoặc quá lớn | Lỗi giới hạn/ngữ nghĩa |
-| `validUntil` trước `validFrom` | Lỗi quan hệ hai trường |
-| Epoch seconds bị hiểu thành milliseconds | Lỗi contract/serialization; cần ngăn bằng kiểu và tên rõ |
-| Thời hạn quá khứ | Có thể lỗi nghiệp vụ, tùy tác vụ |
-| Hệ thống timezone lookup không sẵn sàng | Xử lý lỗi hệ thống, không tự gán UTC để “chạy tiếp” |
+| `2026-02-29` does not exist | Calendar date validation error |
+| Instant missing offset when required by contract | Format/schema error |
+| Unsupported zone ID | Zone validation error |
+| Local time falls in DST gap | Reject or apply published shifting policy |
+| Local time falls in DST overlap | Require offset disambiguation or apply published policy |
+| `durationSeconds` negative or too large | Bounds/semantics error |
+| `validUntil` before `validFrom` | Cross-field relationship error |
+| Epoch seconds interpreted as milliseconds | Contract/serialization bug; prevent with explicit types and names |
+| Deadline in the past | Possibly business error, depending on operation |
+| Timezone lookup system unavailable | Handle as system error; do not fall back to UTC to “keep going” |
 
-Tùy hợp đồng, dữ liệu sai cú pháp có thể dùng `400 Bad Request`, dữ liệu đúng cú pháp nhưng không đáp ứng ngữ nghĩa có thể dùng `422 Unprocessable Content`; xung đột trạng thái có thể dùng `409 Conflict`. API cần chọn và tài liệu hóa cách phân biệt, không dựa vào chuỗi thông báo có thể thay đổi.
+Depending on the contract, syntactic errors can use `400 Bad Request`, syntactically valid but semantically invalid inputs can use `422 Unprocessable Content`, and state conflicts can use `409 Conflict`. The API must choose and document these distinctions rather than relying on mutable message strings.
 
-## 14. Khả năng tương thích và lưu trữ qua nhiều hệ thống
+## 14. Compatibility and Storage Across Multiple Systems
 
-### 14.1. Các thay đổi dễ phá vỡ client
+### 14.1. Changes That Easily Break Clients
 
-| Thay đổi | Rủi ro |
+| Change | Risk |
 | --- | --- |
-| `createdAt` từ epoch seconds sang milliseconds | Sai instant theo hệ số 1000 |
-| Date-only thành timestamp UTC nửa đêm | Người dùng ở zone khác có thể nhìn sai ngày |
-| Timestamp thiếu offset chuyển thành có offset | Parser cũ hoặc logic giả định giờ local có thể thay đổi |
-| Chuyển field từ seconds sang chuỗi duration ISO 8601 | Client cũ không parse được |
-| Đổi độ chính xác từ giây sang microseconds | Parser hoặc database có thể cắt/đổi thứ tự |
-| Đổi zone tính “ngày kinh doanh” | Báo cáo và deadline thay đổi |
-| Thêm quy tắc xử lý DST gap/overlap | Lịch hẹn có thể chuyển instant |
-| Đổi inclusive end thành exclusive end | Lọc dữ liệu có thể thiếu/trùng bản ghi |
+| `createdAt` from epoch seconds to milliseconds | Instant shifts by a factor of 1000 |
+| Date-only to midnight UTC timestamp | Users in other zones may see the wrong date |
+| Offsetless timestamp changed to include offset | Legacy parsers or local-time assumptions break |
+| Changing field from seconds to ISO 8601 duration string | Old clients fail to parse |
+| Changing precision from seconds to microseconds | Parsers or databases may truncate or alter ordering |
+| Changing zone used for “business day” | Reports and deadlines shift |
+| Adding DST gap/overlap handling rules | Scheduled appointments may shift instants |
+| Changing inclusive end to exclusive end | Filtered queries miss or duplicate boundary records |
 
-Khi cần đổi biểu diễn, hãy xem đây là **thay đổi hợp đồng**: công bố field mới, giữ field cũ trong thời gian chuyển tiếp nếu cần, đối chiếu dữ liệu thực, kiểm thử client cũ và đặt lịch migration. **Không chỉ đổi tên trường** mà vẫn giữ giá trị cùng ý nghĩa cũ nếu bản chất temporal type đã thay đổi.
+When changing a representation, treat it as a **contract change**: publish a new field, keep the old field during a transition period if needed, reconcile real data, test old clients, and schedule migration. **Do not merely rename a field** while keeping values under an old meaning if the underlying temporal type has changed.
 
-### 14.2. Database và ứng dụng có thể hiểu timestamp khác nhau
+### 14.2. Databases and Applications May Interpret Timestamps Differently
 
-Các hệ quản trị dữ liệu dùng tên kiểu như `timestamp`, `datetime`, `timestamp with time zone` hoặc `timestamp without time zone`, nhưng **ngữ nghĩa cụ thể tùy DBMS**. Chẳng hạn, kiểu lưu instant và kiểu lưu local date-time có thể khác nhau; một số DB lưu một instant chuẩn hóa chứ không giữ nguyên tên IANA zone ban đầu.
+Database management systems use type names like `timestamp`, `datetime`, `timestamp with time zone`, or `timestamp without time zone`, yet **exact semantics vary by DBMS**. For instance, instant-storing types and local-date-time types differ; some DBs store a normalized instant without keeping the original IANA zone name.
 
-Không nên giả định “cột có chữ timezone” nghĩa là giữ cả `America/New_York` lẫn ý định giờ địa phương. Cần xác minh driver, ORM, kiểu cột, quy tắc đọc/ghi và chuyển zone trong chính stack đang triển khai. Với lịch hẹn quan trọng, có thể cần lưu **instant + timeZone + local time gốc**, tùy miền.
+Do not assume “a column with `timezone` in its name” preserves both `America/New_York` and the local-hour intent. Verify the driver, ORM, column type, read/write behavior, and zone conversions in your actual stack. For critical appointments, you may need to store **instant + timeZone + original local time**, depending on the domain.
 
-### 14.3. Serialization nên nhất quán
+### 14.3. Serialization Should Be Consistent
 
-Quy định các lựa chọn như:
+Specify choices such as:
 
-- Instant trong JSON trả theo UTC `Z` hay giữ offset của nguồn?
-- Có cho phần thập phân giây? Tối đa bao nhiêu chữ số?
-- Có chấp nhận chữ thường `t`/`z` trong input dù output chuẩn hóa dạng `T`/`Z`?
-- Có bắt buộc giây trong local time không?
-- Cách so sánh hai timestamp có offset khác nhau?
-- Khi input parse xong, hệ thống trả lại đúng chuỗi gốc hay serialize chuẩn hóa?
+- Are JSON instants returned in UTC `Z` or preserving the source offset?
+- Are fractional seconds allowed? At most how many digits?
+- Are lowercase `t`/`z` accepted in input even if output normalizes to `T`/`Z`?
+- Are seconds mandatory in local times?
+- How are two timestamps with different offsets compared?
+- After parsing input, does the system echo the original string or serialize in canonical form?
 
-Hợp đồng nên nêu **dạng chuẩn khi phát sinh output**, đồng thời quyết định rõ mức chấp nhận input để tránh các parser khác nhau diễn giải khác nhau.
+The contract should state the **canonical output format** while defining input acceptance rules to prevent different parsers from diverging.
 
-## 15. Tình huống xuyên suốt: đặt lịch giao hàng cho nhiều quốc gia
+## 15. End-to-End Scenario: Scheduling Delivery Across Multiple Countries
 
-Hệ thống A bán hàng tại Việt Nam và Mỹ; hệ thống B phụ trách giao hàng. A gửi yêu cầu “giao lúc 09:00 theo giờ địa phương ngày mai”. Nếu B chỉ nhận:
+System A sells in Vietnam and the US; system B handles delivery. A sends a request “deliver at 09:00 local time tomorrow”. If B only receives:
 
 ~~~json
 {
@@ -629,9 +629,9 @@ Hệ thống A bán hàng tại Việt Nam và Mỹ; hệ thống B phụ trách
 }
 ~~~
 
-thì chưa đủ để xác định instant. Server B không nên tự diễn giải giá trị theo múi giờ của trung tâm dữ liệu.
+that is insufficient to determine an instant. Server B must not interpret the value in its data center's time zone.
 
-### 15.1. Hợp đồng đề xuất
+### 15.1. Proposed Contract
 
 ~~~json
 {
@@ -643,16 +643,16 @@ thì chưa đủ để xác định instant. Server B không nên tự diễn gi
 }
 ~~~
 
-B xử lý:
+B processes:
 
-1. Kiểm tra ngày có thực, giờ hợp lệ, zone có hỗ trợ.
-2. Xác thực quyền tạo lịch cho đơn và địa điểm.
-3. Kiểm tra DST gap/overlap; áp dụng chính sách được công bố.
-4. Tính instant từ ngày + giờ + zone và chính sách.
-5. Kiểm tra slot còn trống, xung đột nghiệp vụ, giới hạn đặt trước.
-6. Trả instant đã chốt và giữ ngữ cảnh local-time nếu cần hiển thị/đối soát.
+1. Validate that the date exists, the time is valid, and the zone is supported.
+2. Authorize schedule creation for the order and location.
+3. Check DST gaps/overlaps; apply the published policy.
+4. Compute the instant from date + time + zone + policy.
+5. Check slot availability, business conflicts, and lead-time limits.
+6. Return the settled instant while preserving local-time context if needed for display/reconciliation.
 
-Response minh họa:
+Illustrative response:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -669,109 +669,109 @@ Location: /v1/deliveries/dlv-801
 }
 ~~~
 
-**Lưu ý:** các thời điểm được xác định bằng quy tắc zone áp dụng cho ngày đó. Khi A chuyển sang cửa hàng ở một vùng có DST, cần kiểm tra trường hợp giờ không tồn tại hoặc lặp lại.
+**Note:** instants are resolved using the zone rules applicable on that date. When A expands to stores in DST regions, test both nonexistent and repeated hours.
 
-### 15.2. Tại sao không chỉ gửi offset?
+### 15.2. Why Not Send Only an Offset?
 
-Nếu lịch lặp “giao hàng mỗi thứ Hai lúc 09:00 theo giờ New York”, offset của tuần này không thể làm quy tắc cho mọi tuần. Cần zone cùng quy tắc lặp, và có thể thêm ngày bắt đầu, ngày kết thúc, ngày nghỉ và chính sách khi thay đổi giờ.
+If a recurring schedule says “deliver every Monday at 09:00 New York time”, this week's offset cannot serve as the rule for every week. You need the zone along with the recurrence rule, and optionally start date, end date, holidays, and clock-change policy.
 
-### 15.3. Tại sao không chỉ gửi instant UTC?
+### 15.3. Why Not Send Only a UTC Instant?
 
-Nếu chỉ định một **chuyến giao duy nhất đã được chốt**, `scheduledAt` UTC có thể đủ để thực thi. Nhưng nếu nghiệp vụ yêu cầu giữ nguyên “09:00 theo giờ cửa hàng” khi lịch được dời sang tuần sau, cần thêm **ý định lịch địa phương**. Tùy use case, có thể lưu cả hai và nêu rõ field nào là nguồn sự thật.
+If specifying a **single settled delivery**, a UTC `scheduledAt` may suffice for execution. Yet if business logic requires preserving “09:00 store time” when a schedule shifts to next week, you also need the **local schedule intent**. Depending on the use case, store both and declare which field is the source of truth.
 
-### 15.4. Tiêu chí nghiệm thu
+### 15.4. Acceptance Criteria
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected Result |
 | --- | --- |
-| Chuỗi `2026-11-28` cho deliveryDate | Được parse thành date-only, không tự đổi ngày vì UTC |
-| `2026-11-27T09:30:00+07:00` | Tương đương instant `2026-11-27T02:30:00Z` |
-| `2026-02-29` | Bị từ chối vì ngày không tồn tại |
-| Local time New York tại DST gap | Bị từ chối hoặc theo chính sách được mô tả, không âm thầm suy đoán |
-| Local time New York tại DST overlap | Chọn đúng instant theo offset/chính sách |
-| Thời lượng `1800` giây | Được hiểu là 30 phút thực, không phải 1800 milliseconds |
-| Khoảng nửa mở `[start,end)` | Sự kiện đúng bằng `end` không thuộc khoảng trước |
-| Giao dịch qua nửa đêm UTC | Ngày kinh doanh vẫn dùng zone đã công bố |
-| Client clock sai | Không vượt qua kiểm tra quyền/hết hạn chỉ bằng thời gian client |
-| Chuỗi timestamp độ chính xác cao | Được làm tròn/cắt theo quy tắc đã công bố |
+| String `2026-11-28` for `deliveryDate` | Parsed as date-only, does not shift date due to UTC |
+| `2026-11-27T09:30:00+07:00` | Equivalent to instant `2026-11-27T02:30:00Z` |
+| `2026-02-29` | Rejected because date does not exist |
+| New York local time in DST gap | Rejected or handled per documented policy, never silently guessed |
+| New York local time in DST overlap | Selects exact instant per offset/policy |
+| Duration `1800` seconds | Interpreted as 30 actual minutes, not 1800 milliseconds |
+| Half-open interval `[start,end)` | Event exactly at `end` does not belong to the preceding interval |
+| Transaction crossing UTC midnight | Business day uses published zone |
+| Incorrect client clock | Does not bypass auth/expiration checks using client time alone |
+| High-precision timestamp string | Rounded/truncated per published rules |
 
-## 16. Ngộ nhận thường gặp
+## 16. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “Date-only là nửa đêm UTC.” | Date-only là ngày lịch, không tự có instant |
-| “Time zone và UTC offset giống nhau.” | Offset chỉ là độ lệch ở một thời điểm; zone chứa quy tắc thời gian |
-| “Có `Z` nghĩa là giờ của người dùng.” | `Z` là UTC, phải đổi sang zone hiển thị phù hợp |
-| “Local date-time luôn đổi được thành đúng một instant.” | DST có thể tạo gap hoặc overlap |
-| “Mỗi ngày luôn dài đúng 24 giờ.” | Ngày lịch ở một số zone có thể dài 23/25 giờ do DST |
-| “Một tháng bằng 30 ngày.” | Calendar month có số ngày biến đổi |
-| “Unix timestamp không cần ghi đơn vị.” | Seconds/milliseconds/microseconds dễ bị nhầm |
-| “JSON number biểu diễn chính xác mọi 64-bit integer.” | Nhiều runtime dùng số thực double có giới hạn integer an toàn |
-| “String date hợp regex là ngày hợp lệ.” | Cần kiểm tra ngày lịch, leap year và giá trị range |
-| “JWT exp dùng milliseconds của JavaScript.” | NumericDate dùng đơn vị giây theo JWT |
-| “Nếu DB lưu timestamp thì giữ cả IANA zone.” | Tùy kiểu dữ liệu và DBMS, không nên tự suy ra |
-| “Nhiều chữ số sau dấu chấm nghĩa là đồng hồ chính xác hơn.” | Độ phân giải serialization khác độ đúng của đồng hồ |
-| “Dùng thời gian client để quyết định hạn là đủ.” | Cần nguồn thời gian tin cậy và quy tắc server |
-| “Đổi epoch seconds sang ISO string chỉ là đổi hình thức.” | Có thể phá schema, client và ngữ nghĩa nếu chuyển sai |
-| “`Retry-After: 30` là một timestamp.” | Đây là delta-seconds, tức thời gian chờ 30 giây |
+| “Date-only is midnight UTC.” | Date-only is a calendar date, with no inherent instant |
+| “Time zone and UTC offset are the same.” | An offset is just a difference at one instant; a zone holds time rules |
+| “Having `Z` means the user's time.” | `Z` is UTC; convert to the appropriate display zone |
+| “A local date-time always converts to one exact instant.” | DST can create gaps or overlaps |
+| “Every day is always 24 hours long.” | Calendar days in some zones can be 23 or 25 hours due to DST |
+| “One month equals 30 days.” | Calendar months vary in length |
+| “Unix timestamps don't need units specified.” | Seconds/milliseconds/microseconds are easily confused |
+| “JSON number represents all 64-bit integers accurately.” | Many runtimes use `double` floats with safe-integer limits |
+| “A date string matching regex is a valid date.” | Must validate calendar existence, leap years, and range |
+| “JWT `exp` uses JavaScript milliseconds.” | `NumericDate` uses seconds per JWT spec |
+| “If a DB stores `timestamp`, it keeps the IANA zone.” | Depends on data type and DBMS; never assume |
+| “More fractional digits mean a more accurate clock.” | Serialization resolution differs from clock accuracy |
+| “Client time is enough to enforce deadlines.” | Need trusted time sources and server rules |
+| “Changing epoch seconds to ISO string is just cosmetic.” | Can break schemas, clients, and semantics if misconverted |
+| “`Retry-After: 30` is a timestamp.” | It is delta-seconds, i.e., wait 30 seconds |
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**Câu 1.** `2026-11-27T09:30:00+07:00` tương đương instant nào ở UTC?
+**Question 1.** What UTC instant does `2026-11-27T09:30:00+07:00` correspond to?
 
-**Trả lời:** `2026-11-27T02:30:00Z`. Offset +07:00 nghĩa là đồng hồ địa phương nhanh hơn UTC bảy giờ.
+**Answer:** `2026-11-27T02:30:00Z`. Offset `+07:00` means the local clock is seven hours ahead of UTC.
 
-**Câu 2.** Ngày sinh `1998-02-15` nên lưu dưới dạng ngày lịch hay instant UTC nửa đêm?
+**Question 2.** Should birth date `1998-02-15` be stored as a calendar date or a midnight UTC instant?
 
-**Trả lời:** Ngày lịch. Chuyển thành UTC nửa đêm dễ làm lệch ngày khi hiển thị ở zone khác.
+**Answer:** Calendar date. Converting to midnight UTC easily shifts the date when displayed in other zones.
 
-**Câu 3.** Lịch “09:00 mỗi thứ Hai tại New York” có thể lưu một offset `-05:00` cho cả năm?
+**Question 3.** Can a recurring schedule “09:00 every Monday in New York” store a single `-05:00` offset year-round?
 
-**Trả lời:** Không nên. Cần zone `America/New_York` và quy tắc lặp, vì offset thay đổi theo DST.
+**Answer:** No. Store the `America/New_York` zone and recurrence rule, because the offset changes with DST.
 
-**Câu 4.** `P1M` và `PT1M` cùng là một phút?
+**Question 4.** Do `P1M` and `PT1M` both mean one minute?
 
-**Trả lời:** Không. `P1M` là một tháng trong phần ngày lịch, còn `PT1M` là một phút.
+**Answer:** No. `P1M` is one month in the calendar-date section, whereas `PT1M` is one minute.
 
-**Câu 5.** Khi cửa hàng cần TTL chính xác 24 giờ, nên cộng một ngày lịch hay 86.400 giây?
+**Question 5.** When a store needs an exact 24-hour TTL, should it add one calendar day or 86,400 seconds?
 
-**Trả lời:** Nên dùng elapsed duration 86.400 giây (hoặc instant hạn được tính từ duration) nếu hợp đồng thực sự yêu cầu đúng 24 giờ.
+**Answer:** Use an elapsed duration of 86,400 seconds (or an expiration instant derived from it) if the contract truly requires 24 exact hours.
 
-**Câu 6.** Local time `2026-11-01T01:30` trong `America/New_York` có thể có hai instant. API nên làm gì?
+**Question 6.** Local time `2026-11-01T01:30` in `America/New_York` maps to two instants. What should the API do?
 
-**Trả lời:** Yêu cầu offset hoặc áp dụng chính sách phân biệt giờ lặp đã công bố, không tự chọn tùy tiện.
+**Answer:** Require an offset or apply a published disambiguation policy for repeated hours rather than picking arbitrarily.
 
-**Câu 7.** Đối tác gửi `createdAt: 1795746600000`, còn API đang mong seconds. Có nên đoán từ độ dài số?
+**Question 7.** A partner sends `createdAt: 1795746600000`, while the API expects seconds. Should it guess based on digit count?
 
-**Trả lời:** Không. Phải dùng tên/kiểu/đơn vị trong hợp đồng và validation. Đơn vị milliseconds có thể tạo sai lệch nghiêm trọng nếu được hiểu là seconds.
+**Answer:** No. Use field names, types, and units from the contract and validation. Milliseconds interpreted as seconds cause severe shifts.
 
-**Câu 8.** API trả `Retry-After: Fri, 27 Nov 2026 09:01:00 GMT` và JSON `expiresAt: "2026-11-27T09:01:00Z"`. Hai trường dùng cùng định dạng?
+**Question 8.** An API returns `Retry-After: Fri, 27 Nov 2026 09:01:00 GMT` and JSON `expiresAt: "2026-11-27T09:01:00Z"`. Do the two fields use the same format?
 
-**Trả lời:** Không. Header dùng **HTTP-date**, còn JSON dùng chuỗi RFC 3339. Chúng có thể chỉ cùng instant nhưng cú pháp khác nhau.
+**Answer:** No. The header uses **HTTP-date**, while JSON uses an RFC 3339 string. They may represent the same instant, yet their syntax differs.
 
-## 18. Checklist thiết kế dữ liệu thời gian
+## 18. Temporal Data Design Checklist
 
-- [ ] Mỗi field được phân loại rõ: **date-only, local time, local date-time, instant, duration hay period**.
-- [ ] Timestamps biểu thị instant có **offset rõ ràng** hoặc dùng UTC `Z`.
-- [ ] Date-only không bị tự đổi thành UTC midnight.
-- [ ] Với lịch theo giờ địa phương, có **IANA time zone ID** và chính sách DST.
-- [ ] Đã xác định cách xử lý **giờ không tồn tại, giờ lặp lại** và thời gian lịch thay đổi.
-- [ ] Với epoch số, **đơn vị và độ chính xác** nằm trong tên/schema/hợp đồng.
-- [ ] Tránh vượt giới hạn integer chính xác của các runtime liên quan.
-- [ ] Duration và calendar period được phân biệt, nhất là **P1D/PT24H** và **P1M/PT1M**.
-- [ ] Hạn cuối, cửa sổ hiệu lực và khoảng lọc có quy ước **inclusive/exclusive** rõ.
-- [ ] Ngày cuối tháng, ngày nhuận và ranh giới năm được kiểm thử.
-- [ ] Parse nghiêm các giá trị không hợp lệ, không lấy timezone mặc định của máy chủ khi thiếu input.
-- [ ] OpenAPI/schema mô tả format phù hợp; server vẫn **thực thi validation thực tế**.
-- [ ] Phân biệt **HTTP-date headers** với JSON RFC 3339; hiểu `Retry-After` hai dạng.
-- [ ] TTL, token expiry, idempotency window và clock skew có chính sách nhất quán.
-- [ ] Dùng monotonic clock cho elapsed time trong tiến trình khi thích hợp.
-- [ ] Lưu giữ ý định giờ địa phương khi nghiệp vụ cần, không chỉ instant UTC.
-- [ ] Các thay đổi định dạng, độ chính xác, offset hay chính sách zone được kiểm thử như **thay đổi tương thích hợp đồng**.
+- [ ] Each field is clearly classified: **date-only, local time, local date-time, instant, duration, or period**.
+- [ ] Timestamps denoting instants carry an **explicit offset** or use UTC `Z`.
+- [ ] Date-only fields are never silently converted to UTC midnight.
+- [ ] Local-time schedules include an **IANA time zone ID** and DST policy.
+- [ ] Handling for **nonexistent hours, repeated hours**, and calendar-rule changes is defined.
+- [ ] For numeric epochs, **unit and precision** appear in names, schemas, and contracts.
+- [ ] Values do not exceed exact integer limits of involved runtimes.
+- [ ] Durations and calendar periods are distinguished, especially **P1D/PT24H** and **P1M/PT1M**.
+- [ ] Deadlines, validity windows, and filter ranges have clear **inclusive/exclusive** conventions.
+- [ ] End-of-month dates, leap days, and year boundaries are tested.
+- [ ] Invalid inputs are parsed strictly; server default timezone is never substituted for missing input.
+- [ ] OpenAPI/schemas document appropriate formats; the server **enforces actual validation**.
+- [ ] **HTTP-date headers** are distinguished from JSON RFC 3339; both `Retry-After` forms are handled.
+- [ ] TTL, token expiration, idempotency windows, and clock skew follow consistent policies.
+- [ ] Monotonic clocks are used for in-process elapsed time where appropriate.
+- [ ] Local clock intent is preserved when business needs require it, not solely UTC instants.
+- [ ] Changes to format, precision, offset, or zone policies are tested as **contract compatibility changes**.
 
-## 19. Kết luận
+## 19. Conclusion
 
-**“Ngày”, “giờ”, “thời điểm” và “thời lượng” không thể thay thế nhau.** Date-only trả lời câu hỏi ngày lịch; local time và time zone mô tả giờ theo đồng hồ địa phương; instant xác định điểm trên trục thời gian; duration đo thời gian đã trôi qua; calendar period diễn tả sự thay đổi theo lịch.
+**“Date”, “time”, “instant”, and “duration” are not interchangeable.** Date-only answers the calendar date question; local time and time zone describe local wall-clock time; an instant pinpoints a moment on the timeline; a duration measures elapsed time; a calendar period expresses calendar-based progression.
 
-Một API tích hợp đáng tin phải ghi rõ **định dạng, offset/zone, đơn vị, độ chính xác, ranh giới khoảng, quy tắc DST và cách xử lý lỗi**. Với sự kiện đã xảy ra, instant UTC thường tiện cho audit và trao đổi. Với lịch hẹn tương lai hoặc hoạt động lặp, giữ **IANA zone và ý định giờ địa phương** khi cần. Với timeout/TTL, dùng **thời lượng thực** và cơ chế đồng hồ thích hợp. Khi những nghĩa này được thể hiện trong schema và ví dụ, các hệ thống có thể phối hợp đúng dù khác ngôn ngữ lập trình, nơi triển khai và quy tắc thời gian.
+A reliable integration API must document **format, offset/zone, unit, precision, interval boundaries, DST rules, and error handling**. For past events, UTC instants are usually convenient for auditing and exchange. For future appointments or recurring activities, retain the **IANA zone and local-time intent** where needed. For timeouts/TTLs, use **actual elapsed duration** and appropriate clock mechanisms. When these semantics are reflected in schemas and examples, systems can interoperate accurately across differing programming languages, deployment regions, and time rules.
 
-**Tài liệu tham khảo định hướng:** RFC 3339 (*Date and Time on the Internet: Timestamps*); ISO 8601 (biểu diễn ngày giờ và thời lượng); RFC 9110 (*HTTP Semantics*, HTTP-date và Retry-After); RFC 7519 (*JSON Web Token*, NumericDate); OpenAPI Specification 3.1/JSON Schema; IANA Time Zone Database. Các trường, URI, lỗi và chính sách minh họa trong bài cần được xác nhận lại với hợp đồng API thực tế.
+**Reference standards:** RFC 3339 (*Date and Time on the Internet: Timestamps*); ISO 8601 (date, time, and duration representations); RFC 9110 (*HTTP Semantics*, HTTP-date and Retry-After); RFC 7519 (*JSON Web Token*, NumericDate); OpenAPI Specification 3.1/JSON Schema; IANA Time Zone Database. Illustrative fields, URIs, errors, and policies in this lesson must be verified against actual API contracts.

@@ -1,80 +1,80 @@
-# Khởi tạo, seal và unseal Vault trong bài thực hành quản trị riêng
+# Initializing, Sealing, and Unsealing Vault in a Dedicated Administrative Lab
 
-> **Chương:** API hệ thống  
-> **Chủ đề:** Khởi tạo, seal, unseal trong bài thực hành quản trị riêng  
-> **Bối cảnh:** Module **SPRING_VAULT** hướng dẫn ứng dụng Java dùng `VaultTemplate`, xác thực theo workload, chính sách phân quyền, KV secrets, token/lease, Transit và PKI. Bài này chuyển sang **vai trò người vận hành HashiCorp Vault**: nắm trạng thái máy chủ và các API hệ thống `/sys/init`, `/sys/seal-status`, `/sys/unseal`, `/sys/seal`. Đây là quy trình riêng của quản trị viên; ứng dụng Spring Vault bình thường chỉ tiêu thụ dịch vụ khi Vault sẵn sàng.
+> **Chapter:** System API  
+> **Topic:** Initializing, sealing, and unsealing in a dedicated administrative lab  
+> **Context:** The **SPRING_VAULT** module teaches Java applications to use `VaultTemplate`, workload authentication, authorization policies, KV secrets, tokens/leases, Transit, and PKI. This lesson shifts to the **HashiCorp Vault operator role**: understanding server states and the system APIs `/sys/init`, `/sys/seal-status`, `/sys/unseal`, and `/sys/seal`. These are strictly administrator workflows; normal Spring Vault applications only consume services once Vault is ready.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **chưa khởi tạo**, **đã khởi tạo nhưng sealed**, **đang unseal** và **unsealed**.
-2. Giải thích vì sao Vault cần *initialization* một lần cho storage backend và cần *unseal* sau mỗi lần khởi động với Shamir seal.
-3. Thực hành `vault operator init`, `vault operator unseal`, `vault operator seal` và quan sát chính xác state qua CLI/HTTP API.
-4. Hiểu threshold/share của Shamir, sự khác biệt giữa **unseal key shares**, **recovery key shares** và **initial root token**.
-5. Xác định quyền `sudo` trên `sys/seal`, giới hạn API quản trị khỏi token của Java workload và tránh đưa vật liệu khóa vào log.
-6. Thiết kế kịch bản lab độc lập, kiểm thử lỗi, giám sát và đánh giá tác động của thao tác seal tới các dịch vụ dùng Spring Vault.
+1. Distinguish **uninitialized**, **initialized but sealed**, **unsealing**, and **unsealed** states.
+2. Explain why Vault requires one-time *initialization* per storage backend and *unsealing* after each restart with Shamir seal.
+3. Practice `vault operator init`, `vault operator unseal`, and `vault operator seal`, and accurately observe state via the CLI/HTTP API.
+4. Understand Shamir threshold/shares and the differences among **unseal key shares**, **recovery key shares**, and the **initial root token**.
+5. Identify `sudo` requirements on `sys/seal`, isolate admin APIs from Java workload tokens, and keep key material out of logs.
+6. Design an isolated lab scenario, test failure cases, monitor state, and assess the impact of sealing on Spring Vault services.
 
-## 2. Vì sao Vault có trạng thái sealed?
+## 2. Why Does Vault Have a Sealed State?
 
-Vault mã hóa dữ liệu trong storage bằng keyring. Keyring được bảo vệ bởi hệ thống khóa nhiều lớp; khi máy chủ mới khởi động, Vault chưa có đủ thông tin để mở khóa dữ liệu, nên ở trạng thái **sealed**. Ở trạng thái này các thao tác secret thông thường, xác thực ứng dụng và phần lớn API nghiệp vụ chưa hoạt động.
+Vault encrypts data in storage using a keyring. The keyring is protected by layered keys; when a server starts fresh, Vault lacks sufficient key material to unlock its data, so it starts in the **sealed** state. In this state, regular secret operations, application authentication, and most business APIs do not function.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Uninitialized: Storage mới
-    Uninitialized --> Sealed: Init đúng một lần
-    Sealed --> Unsealing: Cung cấp share hợp lệ (Shamir)
-    Unsealing --> Unsealing: Chưa đạt threshold
-    Unsealing --> Unsealed: Đạt threshold, giải mã thành công
-    Unsealed --> Sealed: Seal / restart / lỗi storage nghiêm trọng
-    Unsealed --> Unsealed: Phục vụ KV, Transit, PKI, Database API
-    Unsealing --> Sealed: Reset tiến trình nhập share
+    [*] --> Uninitialized: Fresh storage
+    Uninitialized --> Sealed: Init once only
+    Sealed --> Unsealing: Supply valid share (Shamir)
+    Unsealing --> Unsealing: Threshold not yet met
+    Unsealing --> Unsealed: Threshold met, decryption succeeded
+    Unsealed --> Sealed: Seal / restart / severe storage error
+    Unsealed --> Unsealed: Serve KV, Transit, PKI, Database APIs
+    Unsealing --> Sealed: Reset share entry progress
 ```
 
-Trong cấu hình **auto-unseal**, có bước Vault gọi KMS/HSM hoặc cơ chế seal tin cậy để mở khóa tự động khi start; không cần thu thập các share Shamir mỗi lần máy chủ khởi động. *Initialization* và *unseal* là hai việc khác nhau:
+In an **auto-unseal** configuration, Vault contacts a KMS/HSM or trusted seal mechanism to unlock automatically on startup; collecting Shamir shares on every server start is unnecessary. *Initialization* and *unsealing* are two distinct operations:
 
-- **Initialization:** chuẩn bị storage backend của **cluster Vault mới**, tạo khóa bảo vệ dữ liệu và thông tin khởi tạo; thực hiện **một lần** cho cùng storage/cluster.
-- **Unseal:** làm cho **node đã initialized** có thể giải mã dữ liệu và phục vụ yêu cầu. Shamir seal yêu cầu một số key shares; auto-unseal dùng cơ chế seal bên ngoài.
-- **Seal:** chủ động đưa node trở về sealed, loại bỏ vật liệu khóa dùng để mở dữ liệu khỏi bộ nhớ; gây gián đoạn tới workload phụ thuộc node.
-- **Restart:** không xóa dữ liệu đã lưu trên storage bền vững, nhưng node dùng Shamir phải unseal lại; auto-unseal sẽ thử mở khóa bằng hệ thống KMS/HSM.
+- **Initialization:** prepares the storage backend for a **new Vault cluster**, generating data-protection keys and bootstrap material; performed **once** per storage/cluster.
+- **Unseal:** enables an **already initialized node** to decrypt data and serve requests. Shamir seal requires a threshold of key shares; auto-unseal uses an external seal mechanism.
+- **Seal:** actively returns a node to the sealed state, discarding key material from memory; disrupts workloads depending on that node.
+- **Restart:** does not erase data persisted on durable storage, though Shamir-sealed nodes must be unsealed again; auto-unseal attempts to unlock via KMS/HSM.
 
-Một Vault server chạy được process và mở cổng TCP **không đồng nghĩa** Vault đã unsealed hoặc sẵn sàng phục vụ ứng dụng.
+A running Vault process listening on its TCP port **does not mean** Vault is unsealed or ready to serve applications.
 
-## 3. Phân biệt các trạng thái và mã phản hồi
+## 3. Distinguishing States and Response Codes
 
-| Trạng thái | `initialized` | `sealed` | Ý nghĩa với workload |
+| State | `initialized` | `sealed` | Meaning for Workloads |
 | --- | :---: | :---: | --- |
-| Mới tạo storage | `false` | Thường `true` | Chưa thể bật KV/Auth/Transit; phải init |
-| Đã init, chưa unseal | `true` | `true` | Chưa truy cập được secret và login thông thường |
-| Đang nhập share, chưa đủ | `true` | `true` | `progress` tăng nhưng vẫn chưa phục vụ secret |
-| Đã unseal thành công | `true` | `false` | Có thể phục vụ request, còn phụ thuộc HA/health/policy |
-| Auto-unseal đang lỗi | `true` | `true` | Cần xử lý KMS/HSM hoặc cấu hình seal, không re-init |
+| Newly created storage | `false` | Usually `true` | Cannot enable KV/Auth/Transit yet; must initialize |
+| Initialized, not yet unsealed | `true` | `true` | Cannot access secrets or perform normal logins |
+| Entering shares, threshold unmet | `true` | `true` | `progress` increases, yet still cannot serve secrets |
+| Successfully unsealed | `true` | `false` | Can serve requests, subject to HA/health/policy |
+| Auto-unseal failing | `true` | `true` | Must resolve KMS/HSM or seal config; never re-initialize |
 
-Các endpoint chính:
+Key endpoints:
 
-| HTTP API (mặc định tiền tố `/v1/`) | HTTP method | Mục đích | Cần token Vault? |
+| HTTP API (default `/v1/` prefix) | HTTP method | Purpose | Vault Token Required? |
 | --- | --- | --- | --- |
-| `sys/init` | `GET` | Kiểm tra đã khởi tạo chưa | Không |
-| `sys/init` | `POST` | Khởi tạo storage Vault mới | Không; chỉ khi chưa init và trên root namespace |
-| `sys/seal-status` | `GET` | Xem seal type, progress, threshold, trạng thái | Không |
-| `sys/unseal` | `POST` | Nộp **một** share Shamir hoặc reset unseal progress | Không dùng ACL token; yêu cầu key share hợp lệ |
-| `sys/seal` | `POST` | Đưa Vault đang mở về sealed | Token root hoặc token có quyền `sudo` trên path |
-| `sys/health` | `GET` | Health/HA/standby trạng thái, HTTP status theo role | Thông thường không |
+| `sys/init` | `GET` | Check whether initialized | No |
+| `sys/init` | `POST` | Initialize fresh Vault storage | No; only when uninitialized and on root namespace |
+| `sys/seal-status` | `GET` | Inspect seal type, progress, threshold, state | No |
+| `sys/unseal` | `POST` | Submit **one** Shamir share or reset unseal progress | No ACL token used; requires valid key share |
+| `sys/seal` | `POST` | Seal an unsealed Vault | Root token or token with `sudo` capability on path |
+| `sys/health` | `GET` | Health/HA/standby status, HTTP code by role | Usually no |
 
-Các API init/unseal/seal thuộc phạm vi **root namespace** trong Vault Enterprise. Ở HA cluster dùng shared storage, **chỉ init một node cho storage backend chung**. Không init mỗi replica/pod riêng vì sẽ xung đột hoặc thất bại khi storage đã initialized.
+Init/unseal/seal APIs operate in the **root namespace** in Vault Enterprise. In an HA cluster using shared storage, **initialize only one node for the shared storage backend**. Do not initialize each replica/pod separately, as doing so will conflict or fail once storage is already initialized.
 
-### 3.1. Đọc seal status bằng CLI và HTTP
+### 3.1. Reading Seal Status via CLI and HTTP
 
 ```bash
-# VAULT_ADDR phải trỏ đúng Vault instance được phép kiểm tra.
+# VAULT_ADDR must point to the authorized Vault instance to inspect.
 vault status
 
-# Endpoint không yêu cầu token:
+# Unauthenticated endpoints:
 curl --silent --show-error http://127.0.0.1:8200/v1/sys/init
 curl --silent --show-error http://127.0.0.1:8200/v1/sys/seal-status
 ```
 
-Ví dụ JSON của `sys/seal-status` sau init nhưng chưa unseal đủ share:
+Example `sys/seal-status` JSON after initialization before meeting the unseal threshold:
 
 ```json
 {
@@ -88,33 +88,33 @@ Ví dụ JSON của `sys/seal-status` sau init nhưng chưa unseal đủ share:
 }
 ```
 
-Ý nghĩa: `n=3` là tổng số share, `t=2` là ngưỡng cần, `progress=1` nghĩa là đã nhập được một share cho lần unseal hiện tại; cần thêm share **khác** để hoàn tất. Sau khi unseal thành công, `sealed=false`, `progress` trở về `0`.
+Meaning: `n=3` is total shares, `t=2` is the required threshold, `progress=1` means one share has been entered in the current unseal attempt; a **different** share is needed to finish. Once unsealing succeeds, `sealed=false` and `progress` resets to `0`.
 
-`vault status` có thể trả exit code khác `0` khi Vault sealed; đây là tín hiệu trạng thái cần phân loại chứ không đồng nghĩa CLI bị lỗi kết nối.
+`vault status` can return a non-`0` exit code when Vault is sealed; this is a status signal to classify rather than a CLI connectivity error.
 
-## 4. Vật liệu khóa và quyền: ba thứ không thể dùng thay nhau
+## 4. Key Material and Privileges: Three Things That Are Not Interchangeable
 
-| Thành phần | Có từ đâu? | Sử dụng đúng | Không được hiểu là |
+| Component | Source | Proper Use | Must Not Be Mistaken For |
 | --- | --- | --- | --- |
-| **Unseal key shares** (Shamir) | `vault operator init` khi dùng Shamir seal | Người giữ khóa nhập đủ `threshold` để unseal, hỗ trợ các thao tác quorum tương ứng | Vault token để truy cập KV hoặc đăng nhập |
-| **Recovery key shares** (auto-unseal) | Init khi dùng auto-unseal | Quorum để cho phép một số thao tác khôi phục/rekey/generate-root | Phương án tự giải mã dữ liệu khi KMS/HSM hỏng |
-| **Initial root token** | Init tạo ra khi cluster mới | Bootstrap cấu hình ACL, auth method, chính sách; sau đó thu hồi/giảm sử dụng | Unseal key, recovery key hoặc mật khẩu mặc định của Java app |
+| **Unseal key shares** (Shamir) | `vault operator init` with Shamir seal | Key holders enter `threshold` shares to unseal and authorize quorum ops | Vault token for accessing KV or logging in |
+| **Recovery key shares** (auto-unseal) | Init with auto-unseal | Quorum to authorize certain recovery/rekey/generate-root ops | Way to decrypt data on your own if KMS/HSM fails |
+| **Initial root token** | Created on fresh cluster init | Bootstrap ACLs, auth methods, policies; then revoke/minimize use | Unseal key, recovery key, or default Java app credential |
 
-**Shamir Secret Sharing** chia bí mật thành nhiều phần. Ví dụ 3 shares, threshold 2: cần **hai share khác nhau** để unseal; nhập lặp một share không tạo thêm quyền. Thiết kế production phải phân phối shares cho các cá nhân/kênh cất giữ độc lập, tránh một người giữ toàn bộ.
+**Shamir Secret Sharing** splits a secret into multiple shares. With 3 shares and threshold 2, **two distinct shares** are needed to unseal; entering the same share twice makes no progress. Production designs distribute shares across independent custodians/storage, avoiding a single person holding all shares.
 
-Auto-unseal ủy thác khả năng giải mã khóa cho KMS/HSM; các recovery keys chỉ là **cơ chế xác thực quorum**. Nếu khóa KMS/HSM bị mất vĩnh viễn, recovery shares không tự thay thế được seal mechanism để đọc dữ liệu. Cần bảo vệ khóa và quyền truy cập seal backend như một phụ thuộc sống còn.
+Auto-unseal delegates key decryption to KMS/HSM; recovery keys act strictly as a **quorum authorization mechanism**. If the KMS/HSM key is permanently lost, recovery shares alone cannot replace the seal mechanism to decrypt data. Protect the seal backend keys and access permissions as a critical dependency.
 
-Cẩn thận với từ “root”: **root key trong kiến trúc mã hóa**, **initial root token** dùng ACL và **root namespace** của Vault là các khái niệm khác nhau.
+Watch out for the word "root": the **root key in the encryption architecture**, the **initial root token** used for ACLs, and Vault's **root namespace** are three distinct concepts.
 
-## 5. Thiết lập lab quản trị độc lập
+## 5. Setting Up an Isolated Admin Lab
 
-Bài này phải chạy trên **Vault instance mới dành riêng cho lab**, không dùng cluster production hay môi trường đang được các Java workload khác sử dụng. Khi gọi `seal`, mọi client phụ thuộc node bị seal có thể gặp lỗi. Dùng dữ liệu giả, backend cục bộ và kết nối loopback.
+This exercise must run against a **fresh Vault instance dedicated to the lab**, never a production cluster or an environment used by other Java workloads. Calling `seal` breaks every client relying on the sealed node. Use synthetic data, a local backend, and loopback connectivity.
 
-### 5.1. Vì sao không dùng `vault server -dev` để học init?
+### 5.1. Why Not Use `vault server -dev` to Learn Init?
 
-Vault `-dev` được thiết kế cho phát triển: server thường được tự init và tự unseal sẵn, có root token cho thử nghiệm, storage không bền vững. Vì vậy không phù hợp để thực hành **`init → unseal → seal → unseal`** giống vận hành thật.
+Vault `-dev` is built for development: the server auto-initializes and auto-unseals with a pre-created root token and non-persistent storage. Hence, it is unsuitable for practicing **`init → unseal → seal → unseal`** as in real operations.
 
-Một lab Shamir đơn node có thể dùng **Integrated Storage (Raft)**. Ví dụ nội dung cấu hình `vault-lab.hcl` (đây là mẫu để người học tự chuẩn bị ở máy lab):
+A single-node Shamir lab can use **Integrated Storage (Raft)**. Sample `vault-lab.hcl` config (for learners to set up on their own lab machine):
 
 ```hcl
 ui = true
@@ -127,69 +127,69 @@ storage "raft" {
 
 listener "tcp" {
   address = "127.0.0.1:8200"
-  tls_disable = true  # CHỈ cho local lab qua loopback
+  tls_disable = true  # ONLY for a local lab over loopback
 }
 
 api_addr = "http://127.0.0.1:8200"
 cluster_addr = "http://127.0.0.1:8201"
 ```
 
-Ví dụ trên dùng HTTP không mã hóa **chỉ tại `127.0.0.1` trong lab cô lập**. Production phải dùng listener HTTPS, xác thực chứng chỉ TLS và bảo vệ đường tới Vault. Không copy giá trị `tls_disable=true` sang môi trường chia sẻ.
+This example uses unencrypted HTTP **strictly on `127.0.0.1` in an isolated lab**. Production must use HTTPS listeners, TLS certificate verification, and protected network paths to Vault. Never copy `tls_disable=true` into shared environments.
 
-Khởi động trên terminal riêng:
+Start in a dedicated terminal:
 
 ```bash
 vault server -config=vault-lab.hcl
 ```
 
-Trên terminal khác (ví dụ POSIX shell):
+In another terminal (e.g., POSIX shell):
 
 ```bash
 export VAULT_ADDR="http://127.0.0.1:8200"
 vault status
 ```
 
-Với Windows PowerShell, lệnh đặt biến môi trường tương đương là `$env:VAULT_ADDR = "http://127.0.0.1:8200"`. Ở lab mới, trạng thái kỳ vọng ban đầu là `Initialized: false`, `Sealed: true`.
+In Windows PowerShell, the equivalent environment variable assignment is `$env:VAULT_ADDR = "http://127.0.0.1:8200"`. In a fresh lab, expected initial status is `Initialized: false`, `Sealed: true`.
 
-**Điều kiện trước khi init:** xác minh đúng instance, đúng storage mới và chưa có workload phụ thuộc. Nếu `initialized=true`, dừng bước init và **không xóa thư mục storage để ép chạy lại**. Làm vậy có thể phá hủy toàn bộ secret/khóa đã lưu.
+**Precondition before init:** verify you are targeting the exact right instance, fresh storage, and no dependent workloads exist. If `initialized=true`, stop initialization and **never delete the storage directory to force a rerun**. Doing so can destroy all stored secrets and keys.
 
-## 6. Khởi tạo Vault một lần
+## 6. Initializing Vault Once
 
-### 6.1. CLI: chọn tổng shares và threshold
+### 6.1. CLI: Choosing Total Shares and Threshold
 
-Trong lab cô lập, chạy:
+In the isolated lab, run:
 
 ```bash
 vault operator init -key-shares=3 -key-threshold=2
 ```
 
-Vault tạo key shares và **initial root token**. Không chép giá trị đó vào tài liệu, log, ticket, shell history hoặc repository. Người học cần ghi giữ qua kênh bảo mật được kiểm soát, theo đúng quyền sở hữu từng share.
+Vault generates key shares and the **initial root token**. Never copy those values into documentation, logs, tickets, shell history, or repositories. Store them through controlled secure channels aligned with each share's custody.
 
-Giá trị minh họa sau **không phải khóa thật**:
+The illustrative placeholders below are **not real keys**:
 
 ```text
-Unseal Key 1: <share-1-duoc-bao-ve>
-Unseal Key 2: <share-2-duoc-bao-ve>
-Unseal Key 3: <share-3-duoc-bao-ve>
-Initial Root Token: <root-token-chuyen-giao-an-toan>
+Unseal Key 1: <protected-share-1>
+Unseal Key 2: <protected-share-2>
+Unseal Key 3: <protected-share-3>
+Initial Root Token: <securely-handed-off-root-token>
 ```
 
-Với hệ thống thật, cần quy trình custody, threshold theo chính sách, xác minh PGP public keys và dùng tùy chọn bảo vệ output như `-pgp-keys`, `-root-token-pgp-key`. Tránh gửi tất cả shares cho một người hoặc ghi cả shares và root token trong cùng file không bảo vệ.
+For real systems, enforce custody workflows, policy-defined thresholds, verified PGP public keys, and output-protection flags like `-pgp-keys` and `-root-token-pgp-key`. Avoid giving all shares to one person or storing shares and the root token together in one unprotected file.
 
-### 6.2. HTTP API: GET và POST `/sys/init`
+### 6.2. HTTP API: GET and POST `/sys/init`
 
 ```http
 GET /v1/sys/init HTTP/1.1
 Host: 127.0.0.1:8200
 ```
 
-Trước khi init, response ví dụ:
+Before initialization, example response:
 
 ```json
 {"initialized": false}
 ```
 
-Tương ứng với lệnh CLI, payload API init Shamir:
+Matching the CLI command, Shamir init API payload:
 
 ```http
 POST /v1/sys/init HTTP/1.1
@@ -202,41 +202,41 @@ Content-Type: application/json
 }
 ```
 
-**Chọn một cách thực hiện (CLI *hoặc* API)**. Nếu đã init bằng CLI thì không gọi POST init lần nữa. API yêu cầu `secret_threshold <= secret_shares` và chỉ hoạt động với storage chưa initialized. Kết quả API trả key shares (ví dụ `keys`, `keys_base64`) cùng `root_token` hoặc thông tin tương đương được mã hóa nếu dùng PGP; phải coi **toàn bộ response init là tối mật**.
+**Choose one method (CLI *or* API).** If you already initialized via CLI, do not call POST init again. The API requires `secret_threshold <= secret_shares` and works only on uninitialized storage. The response returns key shares (e.g., `keys`, `keys_base64`) plus `root_token` (or PGP-encrypted equivalents when PGP is used); treat **the entire init response as top secret**.
 
-Lỗi thường gặp khi POST init lần hai là “Vault is already initialized”. Đây không phải lỗi cần xóa storage để sửa. Hãy quay lại bước đọc status và tiếp tục unseal.
+A common error on a second POST init is "Vault is already initialized". This is never an error to fix by wiping storage. Return to checking status and proceed to unseal.
 
-## 7. Unseal theo ngưỡng Shamir
+## 7. Unsealing by Shamir Threshold
 
-Sau init Shamir, Vault vẫn `sealed=true`. Hai người giữ **hai share khác nhau** thực hiện unseal theo thứ tự bất kỳ. Nên dùng CLI tương tác để share **không xuất hiện trong command history**:
+After Shamir init, Vault remains `sealed=true`. Holders of **two different shares** unseal in any order. Prefer the interactive CLI so shares **do not appear in command history**:
 
 ```bash
 vault operator unseal
-# CLI hỏi: Unseal Key (will be hidden): [người giữ share nhập kín]
+# CLI prompts: Unseal Key (will be hidden): [key holder enters privately]
 
 vault status
-# Kỳ vọng: Sealed: true, Unseal Progress: 1/2
+# Expected: Sealed: true, Unseal Progress: 1/2
 
 vault operator unseal
-# Người giữ share khác nhập share thứ hai.
+# Second key holder enters the second share.
 
 vault status
-# Kỳ vọng: Initialized: true, Sealed: false
+# Expected: Initialized: true, Sealed: false
 ```
 
-Nếu threshold là 2/3, **không** nhập share thứ ba sau khi đã unseal thành công. `progress` không phải tổng số share từng tồn tại; đó là tiến độ của lần unseal hiện tại.
+If threshold is 2/3, **do not** enter the third share after unsealing already succeeded. `progress` is not the total shares in existence; it tracks the current unseal attempt.
 
-HTTP API tương đương cho **mỗi** share (dùng client quản trị không lưu payload bí mật trong shell history):
+Equivalent HTTP API for **each** share (using an admin client that keeps secret payloads out of shell history):
 
 ```http
 POST /v1/sys/unseal HTTP/1.1
 Host: 127.0.0.1:8200
 Content-Type: application/json
 
-{"key": "<mot-unseal-share-hop-le>"}
+{"key": "<one-valid-unseal-share>"}
 ```
 
-Response khi chưa đủ ngưỡng có thể gồm:
+Response while threshold is not yet reached may include:
 
 ```json
 {
@@ -247,7 +247,7 @@ Response khi chưa đủ ngưỡng có thể gồm:
 }
 ```
 
-Sau khi đủ ngưỡng sẽ có `"sealed": false` và `progress=0`. Để **bỏ các share đã nhập trong tiến trình hiện tại** mà không làm lại initialization:
+Once threshold is met, `"sealed": false` and `progress=0` are returned. To **clear shares entered so far in the current attempt** without re-initializing:
 
 ```http
 POST /v1/sys/unseal HTTP/1.1
@@ -257,43 +257,43 @@ Content-Type: application/json
 {"reset": true}
 ```
 
-CLI tương đương: `vault operator unseal -reset`. Reset unseal progress **không xóa dữ liệu, không thu hồi token và không đổi keys**. Không dùng tham số `migrate=true` trừ khi đang thực hiện quy trình migrate seal được hướng dẫn và đã đánh giá đầy đủ.
+CLI equivalent: `vault operator unseal -reset`. Resetting unseal progress **does not delete data, revoke tokens, or rotate keys**. Never pass `migrate=true` unless executing a documented, thoroughly evaluated seal migration workflow.
 
-### 7.1. Cụm nhiều node
+### 7.1. Multi-Node Clusters
 
-Với Shamir seal, các node dùng shared storage của cùng cluster được **init một lần**, nhưng mỗi node ở trạng thái sealed cần được **unseal riêng** theo ngưỡng. Vault không tự chia sẻ tiến độ unseal giữa các node. Trong HA cluster, việc standby/active còn phụ thuộc Raft quorum, leader election và cấu hình network/TLS; `sealed=false` một node chưa đủ để kết luận cả cluster sẵn sàng.
+With Shamir seal, nodes sharing the same cluster storage are **initialized once**, yet each sealed node must be **unsealed individually** to threshold. Vault does not automatically share unseal progress across nodes. In an HA cluster, standby/active status also depends on Raft quorum, leader election, and network/TLS setup; `sealed=false` on one node does not prove the whole cluster is ready.
 
-## 8. Seal có chủ đích trong lab quản trị
+## 8. Intentional Sealing in the Admin Lab
 
-`seal` là thao tác đặc quyền làm Vault ngừng phục vụ hầu hết yêu cầu, buộc phải unseal lại. Trước khi thực hiện, bảo đảm đây là **lab riêng** và có đủ unseal shares; không dùng lệnh này làm một health check định kỳ.
+`seal` is a privileged operation that stops Vault from serving most requests, requiring a subsequent unseal. Before executing, ensure this is a **dedicated lab** with sufficient unseal shares on hand; never use this command as a periodic health check.
 
 ```bash
-# Dùng phiên xác thực của admin LAB có quyền seal:
+# Use an authenticated LAB admin session authorized to seal:
 vault operator seal
 
-# Chỉ kiểm tra trạng thái, không cần quyền seal:
+# Status check only, does not require seal permission:
 vault status
 ```
 
-Kết quả kỳ vọng `Sealed: true`; các lời gọi KV, Transit, PKI hoặc database credentials từ workload không còn phục vụ được khi truy cập node sealed.
+Expected result `Sealed: true`; calls for KV, Transit, PKI, or database credentials from workloads fail against the sealed node.
 
-API tương ứng:
+Corresponding API:
 
 ```http
 POST /v1/sys/seal HTTP/1.1
 Host: 127.0.0.1:8200
-X-Vault-Token: <token-quan-tri-duoc-cap-quyen>
+X-Vault-Token: <authorized-admin-token>
 ```
 
-`POST sys/seal` yêu cầu **root token** hoặc token có capability **`sudo`** trên path, thường cùng capability `update` cho HTTP POST. Trường hợp HA, endpoint chỉ cho seal node active; quy trình với standby cần theo tài liệu vận hành cụ thể. `seal` khác `step-down`: step-down chuyển vai trò active trong HA, không có nghĩa chủ động seal node.
+`POST sys/seal` requires a **root token** or a token with **`sudo`** capability on the path, typically alongside `update` for HTTP POST. In HA, the endpoint seals only the active node; standby procedures follow specific operational docs. `seal` differs from `step-down`: step-down transfers HA active leadership without sealing the node.
 
-Sau seal, thực hiện lại hai lần `vault operator unseal` bằng hai share hợp lệ để đưa node Shamir lab về `Sealed: false`. **Không init lần thứ hai**.
+After sealing, run `vault operator unseal` twice with two valid shares to bring the Shamir lab node back to `Sealed: false`. **Do not initialize a second time.**
 
-## 9. ACL và ranh giới quyền admin/workload
+## 9. ACLs and the Admin/Workload Privilege Boundary
 
-Các thao tác ban đầu khi Vault chưa init/sealed có cơ chế kiểm soát khác với ACL thông thường: unseal dùng **quorum shares**, không dùng token workload. Khi Vault đã mở, `sys/seal` là endpoint đặc quyền.
+Early operations when Vault is uninitialized/sealed use different controls from standard ACLs: unsealing uses **quorum shares**, not workload tokens. Once Vault is unsealed, `sys/seal` is a privileged endpoint.
 
-Ví dụ policy **chỉ cho phép seal** trên một Vault đã unsealed, dành cho operator được quản lý chặt chẽ:
+Example policy granting **seal-only permission** on an unsealed Vault for strictly managed operators:
 
 ```hcl
 path "sys/seal" {
@@ -301,26 +301,26 @@ path "sys/seal" {
 }
 ```
 
-Đội vận hành có thể cài policy bằng một danh tính quản trị có quyền thay đổi policy:
+Operations can install the policy using an admin identity authorized to manage policies:
 
 ```bash
 vault policy write lab-seal-operator lab-seal-operator.hcl
 ```
 
-`sudo` là quyền đặc biệt; không đưa policy này vào danh tính Kubernetes Auth/AppRole của ứng dụng Java chỉ dùng KV/Transit/PKI. Khi kết thúc bootstrap, chỉ để lại những admin identities thực sự cần; initial root token nên được thu hồi an toàn sau khi đã tạo đủ policy/auth và có phương án break-glass được kiểm thử.
+`sudo` is a special capability; never attach this policy to a Java application's Kubernetes Auth or AppRole identity that only uses KV/Transit/PKI. After bootstrapping finishes, retain only necessary admin identities; safely revoke the initial root token once policies/auth are in place and a break-glass procedure is tested.
 
-| Vai trò | Đọc trạng thái `sys/seal-status` | `sys/init` | Nhập Shamir share `sys/unseal` | Seal `sys/seal` | Đọc KV/Transit/PKI |
+| Role | Read `sys/seal-status` | `sys/init` | Enter Shamir share `sys/unseal` | Seal `sys/seal` | Read KV/Transit/PKI |
 | --- | --- | --- | --- | --- | --- |
-| Workload Java | Có thể, không cần token | **Không thực hiện** | **Không thực hiện** | Không | Theo policy |
-| Admin bootstrap | Có | Chỉ storage mới | Nếu là người giữ share | Nếu có quyền root/sudo | Theo nhiệm vụ |
-| Key custodian | Có | Không tự init | Giữ và nhập một share của mình | Không mặc định | Không mặc định |
-| Operator có `lab-seal-operator` | Có | Không mặc định | Không chỉ vì có policy seal | Có | Không mặc định |
+| Java workload | Possible, no token needed | **Do not perform** | **Do not perform** | No | Per policy |
+| Bootstrap admin | Yes | Fresh storage only | If holding a share | If root/sudo authorized | Per assignment |
+| Key custodian | Yes | Does not init unilaterally | Holds and enters own share | Not by default | Not by default |
+| Operator with `lab-seal-operator` | Yes | Not by default | Not merely by having seal policy | Yes | Not by default |
 
-Đây là **phân vai và quy trình đề xuất**. `sys/init` và `sys/unseal` không phải endpoint được bảo vệ bằng policy thông thường trước khi Vault sẵn sàng; cần bổ sung giới hạn network, mTLS nơi áp dụng, ACL phía hạ tầng, giữ shares phân tán và audit vận hành. Không nhầm “không cần Vault token” với “có thể phơi API ra Internet”.
+This is a **recommended role split and workflow**. `sys/init` and `sys/unseal` are not protected by standard ACL policies before Vault is ready; add network restrictions, mTLS where applicable, infrastructure ACLs, distributed share custody, and operational auditing. Never equate "requires no Vault token" with "safe to expose to the Internet".
 
-## 10. Auto-unseal: trường hợp khác với lab Shamir
+## 10. Auto-Unseal: How It Differs from the Shamir Lab
 
-Với auto-unseal, Vault có cấu hình seal dùng **KMS/HSM** hoặc dịch vụ giải mã được tin cậy. Khi start, Vault tự liên lạc seal backend để mở dữ liệu. Kết quả init thường là **recovery shares** phục vụ các thao tác quorum; ứng dụng không bao giờ lấy các shares này.
+With auto-unseal, Vault's seal configuration points to a **KMS/HSM** or trusted decryption service. On startup, Vault contacts the seal backend automatically to unlock data. Initialization typically outputs **recovery shares** for quorum operations; applications never obtain these shares.
 
 ```mermaid
 sequenceDiagram
@@ -329,38 +329,38 @@ sequenceDiagram
     participant Ops as Operator
     Node->>Node: Start (initialized=true, sealed=true)
     Node->>Seal: Request decrypt sealed key
-    alt KMS/HSM sẵn sàng, policy đúng
-        Seal-->>Node: Giải mã thành công
+    alt KMS/HSM available, policy valid
+        Seal-->>Node: Decryption succeeded
         Node->>Node: sealed=false
-    else KMS/HSM unavailable / key bị xóa
-        Seal-->>Node: Lỗi hoặc không thể giải mã
-        Node->>Ops: Tiếp tục sealed, báo lỗi
+    else KMS/HSM unavailable / key deleted
+        Seal-->>Node: Error or unable to decrypt
+        Node->>Ops: Remains sealed, reports error
     end
 ```
 
-Những lưu ý quan trọng:
+Key notes:
 
-- **Recovery keys không thay thế unseal mechanism.** Khi key của KMS/HSM bị xóa vĩnh viễn hoặc không truy cập lại được, recovery shares không thể đơn độc giải mã dữ liệu Vault.
-- Khi operator **chủ động seal** một Vault auto-unseal, việc tự mở lại có quy tắc riêng: Vault có thể vẫn sealed cho tới khi restart hoặc thực hiện quy trình unseal/API phù hợp cấu hình. Không kết luận rằng nhấn seal sẽ lập tức tự unseal sau vài giây.
-- Không chuyển bài lab Shamir thành auto-unseal bằng cách thêm cấu hình KMS tùy tiện. Migration seal có quy trình với các tham số `-migrate`, quorum và xác minh riêng.
-- Cần giám sát tính sẵn sàng, chính sách IAM, khóa KMS, quyền encrypt/decrypt, audit và khả năng khôi phục seal backend trước khi thử migration/rotation.
+- **Recovery keys do not replace the unseal mechanism.** If the KMS/HSM key is permanently deleted or inaccessible, recovery shares alone cannot decrypt Vault data.
+- When an operator **actively seals** an auto-unsealed Vault, re-opening follows specific rules: Vault may remain sealed until a restart or an appropriate unseal/API action per configuration. Do not assume calling seal immediately auto-unseals seconds later.
+- Never convert a Shamir lab to auto-unseal by casually adding a KMS block. Seal migration requires a dedicated workflow with `-migrate` flags, quorum, and verification.
+- Monitor availability, IAM policies, KMS keys, encrypt/decrypt permissions, audit logs, and seal-backend recovery before attempting migration or rotation.
 
-Trong production nhiều node, auto-unseal giúp giảm thao tác cung cấp shares khi restart, nhưng khiến Vault phụ thuộc chặt chẽ vào seal service. Đó là trade-off vận hành, không phải cơ chế bỏ qua bảo mật.
+In multi-node production, auto-unseal removes manual share entry on restarts while making Vault tightly dependent on the seal service. That is an operational trade-off, not a security bypass.
 
-## 11. Liên hệ với Spring Vault và workload Java
+## 11. Connection to Spring Vault and Java Workloads
 
-Các ứng dụng Spring Vault dùng `VaultTemplate` để lấy KV secrets, Transit encryption, PKI certificates hoặc database credentials. Chúng **không được** chạy `operator init/seal/unseal` trong `@PostConstruct`, startup hook, readiness probe, scheduled task hoặc controller HTTP.
+Spring Vault applications use `VaultTemplate` to fetch KV secrets, Transit encryption, PKI certificates, or database credentials. They **must never** run `operator init/seal/unseal` inside `@PostConstruct`, startup hooks, readiness probes, scheduled tasks, or HTTP controllers.
 
-Khi Vault sealed:
+When Vault is sealed:
 
-- Các request `VaultTemplate` yêu cầu auth/secret sẽ lỗi, thường ở tầng HTTP 503 hoặc lỗi kết nối/đăng nhập do node không phục vụ.
-- Token và lease đang tồn tại không làm Vault tự unseal. Không thể đọc KV hay cấp dynamic secret trong lúc node sealed.
-- Nếu có HA và routing, ứng dụng có thể vẫn được phục vụ qua node khỏe khác; vì vậy phải phân biệt tình trạng **node** với khả dụng **toàn cluster**.
-- Sau khi unseal, ứng dụng có thể cần làm mới kết nối, token/session hoặc retry có giới hạn; không lưu plaintext nhạy cảm làm phương án dự phòng.
+- `VaultTemplate` requests requiring auth or secrets fail, typically with HTTP 503 or connection/login errors because the node is not serving.
+- Existing tokens and leases do not unseal Vault. KV reads and dynamic secret issuance cannot succeed while the node is sealed.
+- With HA and routing, applications might still be served by another healthy node; distinguish **single-node** state from **cluster-wide** availability.
+- After unsealing, applications may need to refresh connections, tokens/sessions, or perform bounded retries; never store sensitive plaintext fallbacks.
 
-### 11.1. Chỉ đọc trạng thái bằng Java
+### 11.1. Read-Only Status Inspection in Java
 
-Vì `sys/seal-status` là endpoint **không yêu cầu token**, có thể kiểm tra nó qua HTTP client độc lập. Ví dụ Spring dùng `RestTemplate`, Jackson `JsonNode` và URI HTTPS được cấu hình:
+Because `sys/seal-status` is an **unauthenticated** endpoint, an independent HTTP client can inspect it. Spring example using `RestTemplate`, Jackson `JsonNode`, and a configured HTTPS URI:
 
 ```java
 import java.net.URI;
@@ -401,7 +401,7 @@ public final class VaultSealStatusProbe {
 }
 ```
 
-Ví dụ sử dụng với URI `https://vault.example.internal` và `RestTemplate` tin cậy CA của Vault:
+Usage example with `https://vault.example.internal` and a `RestTemplate` trusting Vault's CA:
 
 ```java
 VaultSealStatusProbe probe = new VaultSealStatusProbe(
@@ -414,105 +414,105 @@ boolean canAttemptVaultWork =
         status.initialized() && !status.sealed();
 ```
 
-`canAttemptVaultWork` chỉ là điều kiện sơ bộ. Nó **không** thay thế health check HA, connectivity/auth, kiểm tra TLS, chính sách ACL hoặc thử operation thực tế. Khi status request thất bại, đưa ra `UNKNOWN/NOT_READY` ở hệ thống giám sát; không mặc định là `sealed=false`. Trong nhiều hệ thống, endpoint `sys/health` cùng kết quả node/HA phù hợp là nguồn readiness tốt hơn.
+`canAttemptVaultWork` is only a preliminary check. It does **not** substitute for HA health checks, connectivity/auth, TLS verification, ACL policies, or real operation checks. When the status request fails, report `UNKNOWN/NOT_READY` to monitoring; never default to `sealed=false`. In many architectures, `sys/health` with node/HA flags is a better readiness source.
 
-**Vì sao không dùng `VaultTemplate` để quản lý seal?** `VaultTemplate` được cấu hình cho xác thực và các nghiệp vụ Vault của ứng dụng. Một instance đang sealed có thể không cung cấp luồng đăng nhập bình thường; gắn quyền operator vào `VaultTemplate` của workload vừa không đúng mục đích vừa mở rộng rủi ro.
+**Why not use `VaultTemplate` to manage sealing?** `VaultTemplate` is configured for application authentication and business Vault calls. A sealed instance may not support normal login flows; giving operator permissions to a workload's `VaultTemplate` both violates separation of purpose and widens risk.
 
-### 11.2. Đọc health status phải hiểu HTTP code
+### 11.2. Reading Health Status Requires Understanding HTTP Codes
 
-Mặc định API `GET /v1/sys/health` có thể phân biệt:
+By default, `GET /v1/sys/health` distinguishes:
 
-| Trường hợp | HTTP code mặc định thường gặp |
+| Case | Typical Default HTTP Code |
 | --- | --- |
 | Active, initialized, unsealed | `200` |
 | Standby node | `429` |
 | DR secondary | `472` |
 | Performance standby | `473` |
-| Chưa initialized | `501` |
+| Uninitialized | `501` |
 | Sealed | `503` |
 
-Vault cho phép điều chỉnh một số status codes và tham số như `standbyok`, `perfstandbyok`; reverse proxy cũng có thể ảnh hưởng cách ứng dụng thấy kết quả. Vì vậy không kết luận mọi mã khác `200` đều đồng nghĩa cluster hỏng. Cấu hình probe theo mục đích node liveness, node readiness hay service-wide availability.
+Vault allows customizing status codes and parameters like `standbyok` and `perfstandbyok`; reverse proxies can also alter what clients observe. Therefore, do not assume every non-`200` code means the cluster is broken. Configure probes specifically for node liveness, node readiness, or service-wide availability.
 
-## 12. Kiểm thử bài lab: quan sát trước và sau seal
+## 12. Lab Verification: Observing Before and After Seal
 
-**Tình huống:** một môi trường Vault Shamir đơn node mới, các thao tác chỉ phục vụ học API hệ thống. Người học đóng vai operator; một ứng dụng giả đóng vai Java workload.
+**Scenario:** a fresh single-node Shamir Vault environment where operations serve purely to learn the System API. The learner acts as operator; a test app acts as the Java workload.
 
-| Bước | Thao tác | Trạng thái/kết quả mong đợi |
+| Step | Action | Expected State/Result |
 | --- | --- | --- |
-| 1 | Start Vault với storage mới, `vault status` | `initialized=false`, `sealed=true` |
+| 1 | Start Vault with fresh storage, `vault status` | `initialized=false`, `sealed=true` |
 | 2 | `GET /v1/sys/init` | `{"initialized":false}` |
-| 3 | `vault operator init -key-shares=3 -key-threshold=2` | Tạo ba share và initial root token; lưu an toàn |
+| 3 | `vault operator init -key-shares=3 -key-threshold=2` | Generates three shares and initial root token; store securely |
 | 4 | `GET /v1/sys/seal-status` | `initialized=true`, `sealed=true`, `t=2`, `n=3`, `progress=0` |
-| 5 | Một custodian nhập share 1 bằng `vault operator unseal` | `progress=1`, vẫn sealed |
-| 6 | Custodian thứ hai nhập share khác | `sealed=false`, `progress=0` |
-| 7 | Dùng admin lab bật KV test và workload đọc một giá trị giả | Thành công khi policy cấp quyền |
-| 8 | Operator được quyền gọi `vault operator seal` | `sealed=true`; workload đọc KV lỗi |
-| 9 | Lặp lại 2 share qua CLI tương tác | Node unsealed, workload có thể hoạt động lại |
-| 10 | Gọi `POST /v1/sys/init` lần nữa | Bị từ chối vì đã initialized |
-| 11 | Gọi seal bằng workload token thông thường | Bị từ chối do thiếu root/sudo |
-| 12 | Xác minh `sys/seal-status`, audit/metrics và cleanup lab | Trạng thái đúng, không có share/token lộ ra log |
+| 5 | First custodian enters share 1 via `vault operator unseal` | `progress=1`, still sealed |
+| 6 | Second custodian enters a different share | `sealed=false`, `progress=0` |
+| 7 | Lab admin enables test KV and workload reads a dummy value | Succeeds when policy allows |
+| 8 | Authorized operator runs `vault operator seal` | `sealed=true`; workload KV reads fail |
+| 9 | Re-enter 2 shares via interactive CLI | Node unseals; workload resumes operating |
+| 10 | Call `POST /v1/sys/init` a second time | Rejected because already initialized |
+| 11 | Attempt seal using regular workload token | Rejected due to lacking root/sudo |
+| 12 | Verify `sys/seal-status`, audit/metrics, and lab cleanup | Accurate state, zero shares/tokens leaked in logs |
 
-**Có thể thêm một KV secret giả cho bước 7:**
+**You can add a dummy KV secret for Step 7:**
 
 ```bash
-# Chỉ làm khi Vault đã unsealed; admin lab đã tạo auth/policy phù hợp.
+# Perform only once Vault is unsealed; lab admin configured auth/policy.
 vault secrets enable -path=kv -version=2 kv
 vault kv put kv/lab marker=healthy
 vault kv get kv/lab
 ```
 
-Hai lần `vault kv get` trước và sau một lần seal/unseal trên **cùng storage bền vững** chứng minh dữ liệu vẫn còn khi unseal; seal không tương đương xóa dữ liệu. Tuy nhiên client workload chỉ được đọc `kv/data/lab` nếu policy cho phép, không dùng initial root token làm token chạy ứng dụng.
+Running `vault kv get` before and after a seal/unseal cycle on the **same durable storage** proves data persists across unsealing; sealing is not data deletion. However, workload clients may read `kv/data/lab` only if policy allows; never use the initial root token as the application runtime token.
 
-### 12.1. Tiêu chí hoàn thành
+### 12.1. Completion Criteria
 
-- **Đúng tính một lần:** đã init đúng storage/cluster, không tái init sau restart/seal.
-- **Đúng threshold:** một share chưa đủ, hai share khác nhau unseal thành công trong lab 2/3.
-- **Đúng quyền:** workload token không có khả năng seal, operator chỉ có quyền đã cấp; shares được giữ riêng.
-- **Đúng dữ liệu:** secret giả còn nguyên sau seal/unseal với storage bền vững.
-- **Đúng xử lý lỗi:** khi sealed, client gặp lỗi có thể quan sát và phục hồi sau unseal mà không rơi sang plaintext fallback.
-- **Đúng vệ sinh bảo mật:** không đưa token/shares vào Git, log, screenshot, chat hoặc test report; chỉ lưu các bằng chứng trạng thái đã che dữ liệu.
+- **One-time correctness:** initialized the right storage/cluster once; no re-init after restart/seal.
+- **Threshold correctness:** one share is insufficient; two distinct shares unseal in a 2/3 lab.
+- **Privilege correctness:** workload tokens cannot seal; operators hold only granted rights; shares are stored separately.
+- **Data correctness:** dummy secret remains intact after seal/unseal on durable storage.
+- **Error-handling correctness:** while sealed, clients see observable errors and recover after unseal without falling back to plaintext.
+- **Security hygiene:** zero tokens/shares in Git, logs, screenshots, chat, or test reports; retain only redacted state evidence.
 
-## 13. Lỗi thường gặp và điều tra
+## 13. Common Errors and Investigation
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý an toàn |
+| Symptom | Likely Cause | Safe Resolution |
 | --- | --- | --- |
-| `Vault is already initialized` | Storage đã được init | Chỉ đọc status, tiếp tục unseal hoặc cấu hình; **không xóa storage** |
-| `vault operator init` lỗi | Chỉ nhầm instance, storage/quorum chưa sẵn sàng, hoặc config sai | Kiểm tra Vault address, storage backend và server logs; không chạy lại mù |
-| Unseal progress không tăng | Share không hợp lệ, trùng hoặc nhập sai định dạng | Xác minh đúng bộ key shares của instance và từng custodian |
-| Unseal progress bị reset | Operator gọi reset, node restart hoặc seal lại | Kiểm tra audit/process, nhập lại các share hợp lệ |
-| `sealed=true` sau restart Shamir | Mặc định phải unseal lại | Thực hiện quy trình quorum share cho node tương ứng |
-| `sealed=true` với auto-unseal | Không thể truy cập/giải mã qua KMS/HSM, IAM hoặc khóa bị thay đổi | Kiểm tra seal backend, quyền, network; không dùng recovery shares như unseal keys |
-| `sys/seal` trả 403 | Token không có root/sudo | Kiểm tra operator identity và policy, tránh dùng workload token |
-| KV/Transit trả 503 | Vault sealed hoặc đang gián đoạn | Kiểm tra status/health, retry giới hạn; không lưu plaintext |
-| Node `sealed=false` nhưng app vẫn lỗi | HA/standby, login, ACL, TLS hoặc network | Đánh giá `sys/health`, auth và path riêng; không kết luận Vault hoạt động chỉ từ một cờ |
-| Mất đủ số key shares Shamir | Không đạt threshold unseal | Kích hoạt quy trình khôi phục đã chuẩn bị, không tái init lên dữ liệu cũ |
-| Auto-unseal mất KMS key vĩnh viễn | Seal backend không thể mở root key | Đây có thể là sự cố không thể phục hồi; bảo vệ vòng đời KMS/HSM bằng quy trình riêng |
+| `Vault is already initialized` | Storage already initialized | Read status only, proceed with unseal or configuration; **never wipe storage** |
+| `vault operator init` fails | Wrong instance targeted, storage/quorum unready, or misconfiguration | Check Vault address, storage backend, and server logs; avoid blind retries |
+| Unseal progress does not advance | Invalid share, duplicate share, or malformed input | Verify the instance's exact share set and each custodian |
+| Unseal progress resets | Operator called reset, node restarted, or re-sealed | Check audit/process logs; re-enter valid shares |
+| `sealed=true` after Shamir restart | Must be unsealed again by design | Execute share quorum procedure for the node |
+| `sealed=true` with auto-unseal | Cannot reach/decrypt via KMS/HSM, IAM changed, or key altered | Inspect seal backend, permissions, network; never treat recovery shares as unseal keys |
+| `sys/seal` returns 403 | Token lacks root/sudo | Verify operator identity and policy; avoid using workload tokens |
+| KV/Transit returns 503 | Vault sealed or experiencing outage | Check status/health, bounded retries; never cache plaintext fallbacks |
+| Node `sealed=false` yet app still fails | HA/standby, login, ACL, TLS, or network issue | Evaluate `sys/health`, auth, and exact path; never assume Vault works from one flag |
+| Lost too many Shamir key shares | Cannot reach unseal threshold | Trigger pre-planned recovery workflow; never re-init over existing data |
+| Auto-unseal KMS key permanently lost | Seal backend cannot decrypt root key | Potentially unrecoverable incident; protect KMS/HSM key lifecycle separately |
 
-## 14. Giám sát và bảo vệ thao tác quản trị
+## 14. Monitoring and Protecting Administrative Actions
 
-- Theo dõi trạng thái `initialized`, `sealed`, `progress`, `type`, health/HA role và thời gian hồi phục sau restart.
-- Cảnh báo khi node sealed ngoài lịch bảo trì; phân biệt `seal` chủ động, restart và KMS/HSM outage.
-- Giới hạn network path đến API quản trị và hệ thống lưu khóa; dùng HTTPS/mTLS hoặc kênh quản trị chuyên dụng khi phù hợp.
-- Kiểm soát truy cập `sys/seal` bằng nhóm operator nhỏ, quy trình thay đổi có phê duyệt; `sudo` không được cấp cho workload Java.
-- Quản lý root token như credential quyền tối cao; giảm phụ thuộc sau bootstrap và bảo vệ quy trình generate-root/rekey.
-- Quản lý custodian/key shares theo chính sách tổ chức, cất độc lập, có phương án bàn giao và kiểm tra quy trình khôi phục.
-- Audit hoạt động quản trị và lưu giữ sự kiện đúng quy định, không đưa shares, root token hoặc response init vào log/trace.
-- Ở Spring Vault, theo dõi tỉ lệ 403/503, độ trễ, token renewal, secret lease, và ứng xử của ứng dụng khi Vault không sẵn sàng.
+- Track `initialized`, `sealed`, `progress`, `type`, health/HA role, and post-restart recovery time.
+- Alert when a node seals outside maintenance windows; distinguish intentional `seal`, restarts, and KMS/HSM outages.
+- Restrict network paths to admin APIs and key storage systems; use HTTPS/mTLS or dedicated management channels where appropriate.
+- Control `sys/seal` access to a small operator group with approved change workflows; never grant `sudo` to Java workloads.
+- Treat root tokens as highest-privilege credentials; minimize reliance after bootstrap and protect `generate-root`/`rekey` procedures.
+- Manage custodians/key shares under organizational policy with independent storage, handover procedures, and tested recovery drills.
+- Audit administrative operations and retain events per policy without logging shares, root tokens, or init responses.
+- In Spring Vault, track 403/503 rates, latency, token renewals, secret leases, and application behavior when Vault is unavailable.
 
-## 15. Câu hỏi tự ôn tập
+## 15. Self-Review Questions
 
-1. Vì sao Vault chạy process thành công nhưng ứng dụng Java vẫn không thể đọc KV secret?
-2. Trong Shamir 3/2, một operator có một share có thể tự unseal không? Tại sao?
-3. Khởi tạo Vault lại có giúp khôi phục khi node bị seal không? Việc này có nguy cơ gì?
-4. Root token có thể dùng thay cho unseal key hoặc recovery key không?
-5. Vì sao token của Java workload không nên có `sudo` trên `sys/seal`?
-6. Auto-unseal có giúp khôi phục được Vault nếu KMS key bị xóa vĩnh viễn không?
-7. Trong HA, `sealed=false` ở một node có bảo đảm mọi workload đều truy cập được không?
-8. Vì sao một health probe cần hiểu các HTTP code `429`, `501`, `503` thay vì chỉ kiểm tra `200`?
-9. Nếu một unseal share nhập sai, việc reset progress có làm mất ciphertext trong storage không?
-10. Thiết kế kiểm thử nào chứng minh seal không xóa KV secret nhưng khiến việc truy cập tạm thời thất bại?
+1. Why can a Vault process start successfully yet a Java application still fail to read a KV secret?
+2. In a 3/2 Shamir setup, can one operator with one share unseal Vault alone? Why?
+3. Does re-initializing Vault recover a sealed node? What is the risk?
+4. Can a root token substitute for an unseal key or recovery key?
+5. Why should a Java workload token never have `sudo` on `sys/seal`?
+6. Can auto-unseal recover Vault if the underlying KMS key is permanently deleted?
+7. In HA, does `sealed=false` on one node guarantee all workloads can access Vault?
+8. Why must a health probe understand `429`, `501`, and `503` instead of only checking `200`?
+9. If an incorrect unseal share is entered, does resetting progress erase ciphertext in storage?
+10. What test demonstrates that sealing does not delete KV secrets while temporarily blocking access?
 
-## 16. Tài liệu tham khảo chính thức
+## 16. Official References
 
 - [HashiCorp Vault — Seal/Unseal concepts](https://developer.hashicorp.com/vault/docs/concepts/seal)
 - [HashiCorp Vault — `/sys/init` HTTP API](https://developer.hashicorp.com/vault/api-docs/system/init)
@@ -524,4 +524,3 @@ Hai lần `vault kv get` trước và sau một lần seal/unseal trên **cùng 
 - [HashiCorp Vault — Operator unseal command](https://developer.hashicorp.com/vault/docs/commands/operator/unseal)
 - [HashiCorp Vault — Operator seal command](https://developer.hashicorp.com/vault/docs/commands/operator/seal)
 - [Spring Vault — Reference Documentation](https://docs.spring.io/spring-vault/reference/)
-

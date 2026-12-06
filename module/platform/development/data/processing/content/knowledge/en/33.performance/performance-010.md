@@ -1,31 +1,31 @@
-# Đánh giá chi phí làm nóng, tuần tự hóa và truyền dữ liệu
+# Evaluating Warm-Up, Serialization, and Data Transfer Costs
 
-## 1. Vì sao pipeline nhanh trên dữ liệu nhỏ nhưng chậm khi chạy thật?
+## 1. Why is a pipeline fast on small data yet slow in production?
 
-Trong module **DATA_PROCESSING**, một pipeline có thể đọc dữ liệu, chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections hoặc Stream API. Sau đó, dữ liệu có thể được ghi ra file, database, message broker hoặc chuyển sang một tiến trình khác để tiếp tục xử lý. Bên cạnh thời gian thực thi các phép toán, hệ thống còn phải trả những chi phí dễ bị bỏ sót:
+In the **DATA_PROCESSING** module, a pipeline may read data, normalize, filter, transform, group, join, and aggregate using Java Collections or the Stream API. Afterward, data may be written to files, databases, message brokers, or handed off to another process for further stages. Beyond the execution time of compute operations, systems pay costs that are easily overlooked:
 
-- **Làm nóng (warm-up):** khởi tạo JVM, nạp class, biên dịch JIT, thiết lập kết nối, nạp schema, tạo cache hoặc khởi tạo tài nguyên xử lý.
-- **Tuần tự hóa (serialization) và giải tuần tự hóa (deserialization):** chuyển object thành bytes hoặc định dạng lưu trữ rồi khôi phục lại dữ liệu.
-- **Truyền dữ liệu (data transfer):** vận chuyển bytes giữa bộ nhớ, ổ đĩa, tiến trình, máy chủ hoặc các partition; bao gồm thời gian chờ, giao thức, hàng đợi và giới hạn băng thông.
+- **Warm-up:** starting the JVM, loading classes, JIT compilation, establishing connections, loading schemas, populating caches, or initializing processing resources.
+- **Serialization and deserialization:** converting objects into bytes or storage formats and reconstructing data back again.
+- **Data transfer:** moving bytes across memory, disk, processes, servers, or partitions—including wait times, protocols, queues, and bandwidth limits.
 
-Ba nhóm chi phí này đặc biệt quan trọng khi so sánh **batch, streaming và xử lý phân tán**. Batch ngắn có thể chịu chi phí khởi tạo lớn; streaming cần giữ độ trễ thấp khi gửi nhiều thông điệp nhỏ; còn xử lý phân tán phải chuyển dữ liệu giữa các node, đặc biệt ở các bước shuffle, join và group by.
+These three cost groups matter especially when comparing **batch, streaming, and distributed processing**. Short batches can suffer heavy startup overhead; streaming must maintain low latency across many small messages; distributed processing must ship bytes across nodes, especially during shuffle, join, and group-by steps.
 
-Mục tiêu của bài học là biết **đo, tách và diễn giải** các khoản chi phí trước khi tối ưu. Người học cần xác định bottleneck dựa trên số liệu, kiểm chứng sự đánh đổi giữa CPU, bộ nhớ, throughput và latency, đồng thời bảo đảm kết quả nghiệp vụ không thay đổi.
+This lesson aims to teach how to **measure, isolate, and interpret** these cost components before optimizing. Learners should pinpoint bottlenecks from data, weigh tradeoffs among CPU, memory, throughput, and latency, and ensure business outputs remain unchanged.
 
-## 2. Mô hình thời gian: đừng chỉ đo mỗi hàm xử lý
+## 2. Timing model: do not measure only the processing function
 
-Một luồng xử lý có thể được quan sát như sau:
+A processing flow can be viewed as follows:
 
 ~~~mermaid
 flowchart LR
-    A["Khởi tạo<br/>JVM, class, JIT, kết nối"] --> B["Đọc / decode"]
-    B --> C["Chuẩn hóa, lọc,<br/>join, tổng hợp"]
-    C --> D["Encode / nén"]
-    D --> E["Truyền / ghi / chờ"]
-    E --> F["Nhận / decode<br/>ở phía đích"]
+    A["Startup<br/>JVM, classes, JIT, connections"] --> B["Read / decode"]
+    B --> C["Normalize, filter,<br/>join, aggregate"]
+    C --> D["Encode / compress"]
+    D --> E["Transfer / write / wait"]
+    E --> F["Receive / decode<br/>at destination"]
 ~~~
 
-Với **một yêu cầu tuần tự, không chồng lấp công việc**, có thể mô tả gần đúng:
+For **a single sequential request with non-overlapping work**, we can roughly describe:
 
 \[
 T_{\mathrm{end-to-end}}
@@ -34,114 +34,114 @@ T_{\mathrm{end-to-end}}
 +T_{\mathrm{destination}}.
 \]
 
-Ở đây:
+Here:
 
-- `T_startup` bao gồm khởi tạo một lần hoặc khởi tạo lại khi tiến trình hay kết nối thay đổi.
-- `T_encode` và `T_decode` tiêu thụ CPU và thường tạo thêm object, buffer.
-- `T_transfer` có thể gồm thời gian ghi/đọc, mạng, giao thức, đợi hàng, retry và backpressure; cần xác định rõ điểm bắt đầu/kết thúc khi đo.
-- `T_destination` có thể là ghi bền vững, xử lý tại consumer, flush hoặc commit tùy hợp đồng.
+- `T_startup` covers one-time setup or re-initialization when processes or connections reset.
+- `T_encode` and `T_decode` burn CPU and often allocate extra objects and buffers.
+- `T_transfer` may include disk/network reads and writes, protocol work, queue waits, retries, and backpressure; define exact start/end boundaries when measuring.
+- `T_destination` may mean durable persistence, consumer processing, flush, or commit per contract.
 
-**Đây là mô hình chia giai đoạn để phân tích, không phải công thức cộng máy móc cho mọi pipeline.** Nếu các stage chạy bất đồng bộ, sử dụng buffering hoặc nhiều node, chúng có thể chồng lấp thời gian. Khi đó, latency của một bản ghi, thời gian hoàn thành cả batch và throughput ổn định là ba đại lượng khác nhau. Ở trạng thái ổn định, năng lực của stage chậm nhất hoặc tài nguyên dùng chung thường giới hạn throughput; backpressure, partition skew và overhead phối hợp vẫn có thể làm throughput thấp hơn giới hạn lý thuyết.
+**This is a conceptual breakdown model for analysis, not a blind additive formula for all pipelines.** When stages run asynchronously, use buffering, or span multiple nodes, durations overlap. In that case, single-record latency, total batch completion time, and steady-state throughput are three distinct quantities. In steady state, the capacity of the slowest stage or shared resource typically caps throughput; backpressure, partition skew, and coordination overhead can still push throughput below theoretical limits.
 
-### Các chỉ số nên thu thập
+### Metrics to collect
 
-| Chỉ số | Ý nghĩa | Ghi chú khi đo |
+| Metric | Meaning | Measurement notes |
 |---|---|---|
-| Cold-start / time-to-first-result | Từ lúc bắt đầu chạy mới đến khi có kết quả hợp lệ đầu tiên | Phân biệt khởi động tiến trình, mở kết nối và nạp dữ liệu |
-| Warm latency p50/p95/p99 | Phân bố độ trễ khi hệ thống đã ổn định | Dùng histogram hoặc mẫu đủ lớn, không chỉ lấy trung bình |
-| Throughput | Records/s, bytes/s hoặc batches/s | Nêu rõ đầu vào, đầu ra và khoảng đo |
-| Encode/decode time | Thời gian CPU/wall clock theo chiều chuyển đổi | Đo cả hai chiều; theo dõi allocation và GC |
-| Payload size | Byte đã encode; byte đã nén và byte thực sự truyền | Đừng đồng nhất số bản ghi với dung lượng |
-| Network / I/O time | Đợi kết nối, gửi, nhận, flush, ack, commit | Ghi lại ranh giới đo và các bước bất đồng bộ |
-| CPU, heap, allocation, GC | Chi phí tài nguyên và áp lực bộ nhớ | Chú ý peak heap khi có buffer và batch lớn |
-| Queue depth, retry, backpressure | Triệu chứng đầu ra không theo kịp đầu vào | Đo cả số lỗi, số lần gửi lại và độ trễ hàng đợi |
+| Cold-start / time-to-first-result | Time from fresh launch until the first valid result appears | Separate process startup, connection opening, and data loading |
+| Warm latency p50/p95/p99 | Latency distribution once the system stabilizes | Use histograms or large enough samples, never averages alone |
+| Throughput | Records/s, bytes/s, or batches/s | Specify input, output, and measurement interval |
+| Encode/decode time | CPU/wall-clock time per conversion direction | Measure both directions; watch allocation and GC |
+| Payload size | Encoded bytes; compressed bytes and actual bytes transferred | Do not equate record count with byte volume |
+| Network / I/O time | Connection wait, send, receive, flush, ack, commit | Record exact boundaries and asynchronous steps |
+| CPU, heap, allocation, GC | Resource cost and memory pressure | Watch peak heap with buffers and large batches |
+| Queue depth, retries, backpressure | Symptoms of downstream falling behind upstream | Track errors, retry attempts, and queue wait |
 
-Kết quả chỉ có ý nghĩa khi mỗi con số gắn với **workload, cấu hình và điểm đo** cụ thể.
+Numbers are meaningful only when tied to a specific **workload, configuration, and measurement boundary**.
 
-## 3. Chi phí làm nóng: phân biệt cold run và warm run
+## 3. Warm-up costs: separating cold runs from warm runs
 
-### 3.1. Điều gì xảy ra trong lần chạy đầu?
+### 3.1. What happens during the first run?
 
-Ở Java, thời gian ban đầu có thể đến từ:
+In Java, initial startup time can stem from:
 
-1. Khởi động tiến trình JVM, nạp class và kiểm tra/khởi tạo các class được sử dụng.
-2. JIT biên dịch và tối ưu các đoạn code đủ nóng; hiệu năng có thể thay đổi khi quá trình chạy tiếp diễn.
-3. Khởi tạo serializer, nạp schema, reflection metadata, class mapper hoặc code được sinh.
-4. Tạo thread pool, khởi tạo Stream pipeline, buffer, cache, state store và các cấu trúc dữ liệu.
-5. Phân giải DNS, TLS handshake, tạo connection pool và thiết lập session với database hoặc broker.
-6. Nạp dữ liệu vào page cache hoặc cache ứng dụng, khiến lần đọc tiếp theo khác lần đầu.
+1. JVM process launch, class loading, and verifying/initializing used classes.
+2. JIT compiling and optimizing hot code paths; performance can shift as execution progresses.
+3. Initializing serializers, loading schemas, reflection metadata, mappers, or generated bytecode.
+4. Creating thread pools, initializing Stream pipelines, buffers, caches, state stores, and data structures.
+5. DNS resolution, TLS handshakes, connection-pool initialization, and database/broker session setup.
+6. Priming OS page caches or application caches, making subsequent reads behave differently from the first.
 
-Không nên mặc định mọi chênh lệch lần đầu/lần sau đều do JIT. Trong hệ thống xử lý dữ liệu, cache, kết nối mạng, disk I/O, GC và lazy initialization cũng có thể là nguyên nhân.
+Never assume every cold-vs-warm gap is caused by JIT. In data-processing systems, caches, network connections, disk I/O, GC, and lazy initialization can all contribute.
 
-### 3.2. Hai câu hỏi hiệu năng khác nhau
+### 3.2. Two distinct performance questions
 
-**Cold-path:** nếu một batch chạy theo lịch và tạo tiến trình mới mỗi lần, người dùng phải trả chi phí khởi động mỗi lần. Khi đó thời gian từ lúc khởi chạy đến kết quả cuối là số đo chính.
+**Cold-path:** if a scheduled batch spawns a fresh process each run, users pay startup cost every time. Time from launch to final output is the primary metric.
 
-**Steady-state:** nếu streaming job sống hàng ngày và xử lý liên tục, thông lượng và latency sau warm-up quan trọng hơn. Tuy vậy, khi scale out, deploy hoặc khôi phục sau lỗi, cold-path có thể quay lại.
+**Steady-state:** if a streaming job runs for days processing continuously, post-warm-up throughput and latency matter more. Even then, scaling out, deploying, or recovering from crashes reintroduces cold-path effects.
 
-Một ví dụ minh họa: batch xử lý trong 200 ms nhưng cần 900 ms để khởi tạo tiến trình và tài nguyên. Với batch rất ngắn, tối ưu 20% thời gian xử lý chỉ tiết kiệm 40 ms; tái sử dụng kết nối hoặc tiến trình có thể đem lại tác động lớn hơn. Các số này là **giả định minh họa**, không phải đặc tính chung của Java.
+An illustrative example: a batch computes in 200 ms yet takes 900 ms to boot the process and resources. For short batches, cutting compute time by 20% saves just 40 ms; reusing connections or long-lived processes yields far bigger gains. These numbers are **illustrative hypotheses**, not universal Java properties.
 
-### 3.3. Cách tổ chức phép đo warm-up
+### 3.3. How to structure warm-up measurements
 
-- Chạy **cold run** trong các tiến trình mới độc lập; ghi time-to-first-result và tổng thời gian. Cần nêu rõ có làm sạch OS page cache hoặc cache dịch vụ hay không.
-- Với warm run, chạy cùng khối lượng đủ nhiều lần để quan sát latency/throughput ổn định; không chọn số vòng warm-up tùy ý rồi mặc định đã ổn định.
-- Tách việc khởi tạo serializer/schema, mở kết nối và xử lý dữ liệu thành các span/metric riêng khi có thể.
-- Nếu warm-up làm thay đổi state, sink hoặc dữ liệu tích lũy, hãy reset/khởi tạo lại state đúng cách trước phần đo. Không dùng kết quả warm-up làm dữ liệu kiểm thử chính.
-- Đo nhiều fork/process độc lập khi kết luận về hiệu năng JVM; giữ cùng JDK, GC, heap, CPU limit và cấu hình worker.
+- Run **cold runs** in fresh isolated processes; record time-to-first-result and total time. State explicitly whether OS page caches or service caches were cleared.
+- For warm runs, run equivalent volume enough times to observe stable latency/throughput; never pick an arbitrary warm-up count and assume stability.
+- Instrument serializer/schema setup, connection establishment, and data processing as separate spans/metrics where feasible.
+- If warm-up mutates state, sinks, or accumulated data, reset/reinitialize state properly before measurement. Never include warm-up runs in primary test data.
+- Measure across multiple independent forks/processes for JVM conclusions; hold JDK, GC, heap, CPU limits, and worker configs constant.
 
-Đối với benchmark **một phương thức Java**, dùng JMH với warm-up, measurement iterations, forks và cơ chế chống tối ưu sai. Đối với **latency toàn pipeline**, dùng workload chạy thực từ nguồn đến đích, ghi cả thời điểm bắt đầu lẫn thời điểm kết quả được xác nhận tại nơi ghi.
+For benchmarking **a single Java method**, use JMH with warm-up, measurement iterations, forks, and dead-code guards. For **full-pipeline latency**, run realistic end-to-end workloads recording both ingress start and destination acknowledgment times.
 
-## 4. Chi phí tuần tự hóa: từ object sang bytes và ngược lại
+## 4. Serialization costs: objects to bytes and back
 
-Tuần tự hóa không chỉ là chọn JSON hay binary. Tổng chi phí bao gồm:
+Serialization is more than picking JSON vs. binary. Total cost encompasses:
 
 ~~~text
-Đọc object / ánh xạ schema
-    → encode dữ liệu
-    → cấp phát và sao chép buffer
-    → (nén, checksum, mã hóa nếu dùng)
-    → gửi / ghi bytes
-    → giải nén
-    → decode / cấp phát object mới
-    → tiếp tục xử lý
+Read object / map schema
+    → encode data
+    → allocate and copy buffers
+    → (compress, checksum, encrypt if enabled)
+    → send / write bytes
+    → decompress
+    → decode / allocate new objects
+    → continue processing
 ~~~
 
-Trong pipeline nhiều bước, dữ liệu có thể bị encode/decode **nhiều lần** khi đi qua file trung gian, message broker, network shuffle hoặc API. Cộng dồn chi phí ở mọi ranh giới đó thay vì chỉ đo một lần ở đầu.
+In multi-step pipelines, data may be encoded/decoded **multiple times** across intermediate files, message brokers, network shuffles, or APIs. Sum costs across every boundary rather than measuring just once at the start.
 
-### 4.1. Những yếu tố cần khảo sát
+### 4.1. Factors to examine
 
-| Yếu tố | Ảnh hưởng có thể có | Cách đánh giá |
+| Factor | Potential impact | How to evaluate |
 |---|---|---|
-| Định dạng JSON | Dễ đọc và tích hợp; có thể tốn byte, parse chuỗi và allocation | Đo encode/decode và kích thước byte UTF-8 |
-| Avro / Protobuf | Có schema, thường gọn hơn trên dữ liệu phù hợp | Đo hiệu quả trên schema và dữ liệu **thực tế** |
-| Parquet / định dạng cột | Thuận lợi cho batch phân tích theo cột và nén | So sánh toàn bộ thời gian đọc/ghi, row group và thao tác cần thiết |
-| Kiểu dữ liệu và schema | String dài, nested data, null, trường tùy chọn, đổi schema | Dùng dữ liệu phân bố gần production |
-| Buffer và object allocation | Sao chép bytes, object tạm, GC, peak heap | Đo allocated bytes/op, GC time, heap peak |
-| Nén | Giảm byte cần truyền/ghi nhưng tốn CPU hai chiều | Đo đồng thời CPU, size và end-to-end latency |
-| Batch size | Giảm overhead per-record nhưng tăng bộ nhớ và thời gian chờ gom batch | So sánh nhiều kích cỡ và độ trễ đuôi |
+| JSON format | Human-readable and interoperable; can cost bytes, string parsing, and allocations | Measure encode/decode times and UTF-8 byte sizes |
+| Avro / Protobuf | Schema-backed, often more compact on fitting data | Measure on your **actual** schemas and payloads |
+| Parquet / columnar formats | Great for analytical batch column projection and compression | Compare total read/write time, row groups, and access patterns |
+| Data types and schema | Long strings, nested structures, nulls, optional fields, schema changes | Test with production-like field distributions |
+| Buffers and object allocations | Byte copies, temporary objects, GC, peak heap | Measure allocated bytes/op, GC time, peak heap |
+| Compression | Cuts network/disk bytes yet costs CPU both ways | Measure CPU, size, and end-to-end latency together |
+| Batch size | Cuts per-record overhead yet raises memory and assembly wait | Sweep multiple sizes and observe tail latency |
 
-**Không giả định binary luôn nhanh hơn JSON hoặc nén luôn tốt.** Kết quả phụ thuộc schema, thư viện codec, tỷ lệ nén, payload size, CPU, thiết bị và băng thông. Cũng không nên sử dụng `ObjectOutputStream` của Java như mặc định cho giao tiếp giữa các dịch vụ: định dạng phụ thuộc cơ chế serialization của Java và thường khó kiểm soát schema, tính tương thích cũng như tính an toàn của luồng dữ liệu từ bên ngoài.
+**Never assume binary always beats JSON or compression always helps.** Results depend on schemas, codec libraries, compressibility, payload size, CPU, hardware, and bandwidth. Likewise, do not default to Java `ObjectOutputStream` for inter-service messaging: its format couples to Java serialization internals and complicates schema evolution, compatibility, and untrusted-input security.
 
-### 4.2. Đo cả tính đúng đắn
+### 4.2. Verify correctness too
 
-Sau khi encode rồi decode, cần kiểm tra round-trip theo hợp đồng:
+After encode then decode, verify round-trip fidelity per contract:
 
-- Giá trị, thứ tự bản ghi nếu có cam kết, null, timezone, precision và scale của số thập phân.
-- Khả năng đọc schema cũ/mới nếu hệ thống có yêu cầu schema evolution.
-- Dữ liệu rỗng, bản ghi rất lớn, ký tự Unicode, dữ liệu hỏng hoặc thiếu byte.
-- Không mất bản ghi khi chia batch/chunk; không tự ý đổi khóa join hay cách xác định record trùng.
+- Field values, record order if guaranteed, nulls, timezones, decimal precision and scale.
+- Reading old/new schemas if schema evolution is required.
+- Empty payloads, very large records, Unicode characters, corrupted payloads, or truncated bytes.
+- No dropped records across batch/chunk boundaries; no unintended changes to join keys or deduplication identity.
 
-Một codec giảm 30% thời gian nhưng làm tròn sai tiền hoặc đổi khóa dữ liệu là không đạt yêu cầu tối ưu hóa.
+A codec that runs 30% faster yet rounds money wrongly or mutates join keys fails optimization requirements.
 
-## 5. Chi phí truyền dữ liệu: nhiều hơn băng thông
+## 5. Data transfer costs: more than bandwidth
 
-Với một lượng dữ liệu đã encode, có thể ước lượng **giới hạn dưới đơn giản** của thời gian truyền:
+For a given encoded payload, a **simple lower bound** on transmission time is:
 
 \[
 T_{\mathrm{payload}} \approx \frac{\mathrm{bytes\ sent}}{\mathrm{effective\ bandwidth}}.
 \]
 
-Khi có request/response, các yếu tố bổ sung gồm:
+With request/response protocols, additional factors apply:
 
 \[
 T_{\mathrm{transfer}}
@@ -149,37 +149,37 @@ T_{\mathrm{transfer}}
 + T_{\mathrm{payload}} + T_{\mathrm{queue}} + T_{\mathrm{retry}}.
 \]
 
-Đây là mô hình trực giác. Trên mạng thật, có pipelining, nhiều luồng song song, giao thức điều tiết, congestion, TCP/TLS overhead, giới hạn server và overlap giữa encode và network. Các số đo phải lấy từ kết quả thực tại ranh giới mong muốn: **gửi xong bytes, được server xác nhận, dữ liệu bền vững**, hoặc **consumer đã xử lý**, vì các mốc này không tương đương.
+This is an intuitive model. Real networks involve pipelining, concurrent streams, flow control, congestion, TCP/TLS overhead, server limits, and overlap between encoding and transport. Measurements must capture the actual target milestone: **bytes sent, server acked, durably persisted**, or **consumer processed**, because those milestones are not equivalent.
 
-### 5.1. Ví dụ ước lượng nhanh
+### 5.1. Quick estimation example
 
-Giả sử một batch gồm **200.000 bản ghi**:
+Suppose a batch holds **200,000 records**:
 
-| Cách encode | Byte trung bình/bản ghi | Tổng payload | Thời gian truyền lý tưởng tại 80 MB/s |
+| Encoding option | Average bytes/record | Total payload | Ideal transfer time at 80 MB/s |
 |---|---:|---:|---:|
-| Phương án A | 180 B | 36 MB | 450 ms |
-| Phương án B | 80 B | 16 MB | 200 ms |
+| Option A | 180 B | 36 MB | 450 ms |
+| Option B | 80 B | 16 MB | 200 ms |
 
-Giả định MB là 1.000.000 byte, băng thông **hữu dụng** là 80 MB/s, dữ liệu được gửi liên tục, bỏ qua RTT, queuing và các overhead khác. Tiết kiệm truyền tải lý tưởng là khoảng **250 ms/batch**.
+Assuming 1 MB = 1,000,000 bytes, **effective** bandwidth is 80 MB/s, data streams continuously, and ignoring RTT, queuing, and other overheads, ideal transfer savings are roughly **250 ms/batch**.
 
-Nhưng nếu phương án B tăng tổng thời gian encode/decode lên 300 ms và hai công đoạn này không chồng lấp với truyền tải, tổng latency sẽ **tăng** khoảng 50 ms. Nếu encode/decode và network được pipeline song song, phải đo lại end-to-end thay vì cộng các đại lượng độc lập.
+However, if Option B adds 300 ms to total encode/decode time and encoding does not overlap with network transfer, total latency **rises** by about 50 ms. If encode/decode and network run pipelined in parallel, measure end-to-end instead of adding isolated times.
 
-Đây là lý do cần đo đủ **CPU + bytes + latency**, thay vì kết luận định dạng có payload nhỏ hơn luôn nhanh hơn.
+That is why you must measure **CPU + bytes + latency** together rather than assuming smaller payloads always win end-to-end.
 
-### 5.2. Hệ quả với batch, streaming và phân tán
+### 5.2. Implications for batch, streaming, and distributed pipelines
 
-- **Batch:** gửi theo batch có thể giảm số lần gọi API và round trip nhưng tăng peak memory, thời gian tích lũy dữ liệu và chi phí retry khi batch lỗi.
-- **Streaming:** gửi từng record giảm thời gian chờ gom nhóm nhưng tăng header, request overhead và áp lực lên broker/network. Batching nhỏ có giới hạn thời gian thường là một phương án cân bằng.
-- **Distributed processing:** group by và join có thể kích hoạt shuffle giữa worker. Số byte **sau** lọc, kích thước trạng thái, key skew và số lần truyền qua mạng quan trọng không kém CPU xử lý.
-- **Backpressure:** nếu sink tiếp nhận chậm, hàng đợi tăng có thể khiến latency tăng mạnh dù encode nhanh và băng thông chưa chạm giới hạn.
+- **Batch:** larger batches cut API calls and round-trips yet raise peak memory, assembly wait, and retry blast radius on failure.
+- **Streaming:** sending per record avoids assembly delay yet inflates header, request overhead, and broker/network pressure. Time-bounded micro-batching often balances both.
+- **Distributed processing:** `groupBy` and `join` trigger inter-worker shuffles. **Post-filter** byte counts, state size, key skew, and network hops matter just as much as compute CPU.
+- **Backpressure:** slow sinks build up queues that spike latency even when encoding is fast and network bandwidth is idle.
 
-Trong một phép join, giảm lượng dữ liệu cần shuffle bằng lọc/chiếu cột sớm hoặc đưa dữ liệu tham chiếu nhỏ đến gần nơi xử lý có thể hiệu quả hơn chỉ đổi codec. Tuy nhiên, cần bảo đảm tính tương đương của phép biến đổi và cân nhắc dữ liệu tham chiếu có thực sự đủ nhỏ để broadcast hay không.
+In joins, shrinking shuffled volume via early filters/projections or keeping small reference tables local to workers often outperforms swapping codecs alone. Still, ensure transformations stay semantically equivalent and verify whether reference data truly fits broadcast memory budgets.
 
-## 6. Thực hành Java 17: đo encode, decode và aggregate riêng biệt
+## 6. Java 17 practice: measuring encode, decode, and aggregation separately
 
-Ví dụ sau dùng **codec nhị phân minh họa** dựa trên `DataOutputStream`/`DataInputStream`, không phụ thuộc thư viện ngoài. Nó đo thời gian encode object thành bytes, decode lại và gom nhóm bằng Java Collections. Phép thử **không truyền bytes qua mạng**, nên tuyệt đối không diễn giải thời gian này là network latency.
+The example below uses an **illustrative binary codec** built on `DataOutputStream`/`DataInputStream` with zero external dependencies. It measures object-to-bytes encoding, decoding back, and aggregation with Java Collections. Because **no bytes cross a real network**, never interpret these timings as network latency.
 
-Ví dụ được đặt trong tệp `PerformanceCostsDemo.java` và chạy với Java 17:
+Put the example in `PerformanceCostsDemo.java` and run on Java 17:
 
 ~~~java
 import java.io.ByteArrayInputStream;
@@ -202,7 +202,7 @@ public class PerformanceCostsDemo {
     record Trial(long encodeNs, long decodeNs, long aggregateNs,
                  int payloadBytes, long checksum) {}
 
-    // Cho kết quả tính toán được sử dụng bên ngoài method đo.
+    // Exposes computed result outside the timed methods.
     private static volatile long observedChecksum;
 
     static byte[] encode(List<Event> events) throws IOException {
@@ -287,8 +287,8 @@ public class PerformanceCostsDemo {
                         "customer-" + (i % 100), (i % 7) + 1L))
                 .toList();
 
-        // Các vòng này chỉ giúp quan sát chênh lệch warm/cold;
-        // muốn benchmark Java nghiêm túc cần dùng JMH và nhiều fork.
+        // These loops only illustrate warm vs. cold observation;
+        // serious Java microbenchmarking requires JMH and multiple forks.
         for (int i = 0; i < 20; i++) {
             observedChecksum = measure(fixture).checksum();
         }
@@ -314,19 +314,19 @@ public class PerformanceCostsDemo {
 }
 ~~~
 
-### Cách hiểu và giới hạn ví dụ
+### Understanding and limits of the example
 
-1. `encodeNs` là wall-clock time để tạo byte array; gồm cấp phát/sao chép buffer và các chi phí phát sinh trong method.
-2. `decodeNs` gồm đọc bytes, cấp phát danh sách, object và chuỗi.
-3. `aggregateNs` đo vòng lặp dùng `HashMap.merge`; phần tính checksum diễn ra sau mốc `t3`.
-4. `payloadBytes` là số byte của codec minh họa, **chưa** tính framing, nén, TLS, protocol header hay chi phí truyền mạng.
-5. Các vòng warm-up và phép lấy median giúp quan sát, nhưng không thay thế một benchmark được kiểm soát bằng JMH. JVM, GC, JIT, OS scheduling và kích thước dữ liệu sẽ làm số đo dao động.
+1. `encodeNs` is wall-clock time to build the byte array, including buffer allocations/copies and internal calls.
+2. `decodeNs` covers reading bytes and allocating the list, objects, and strings.
+3. `aggregateNs` times the loop using `HashMap.merge`; checksum computation happens after `t3`.
+4. `payloadBytes` is the illustrative codec's byte size, **excluding** framing, compression, TLS, protocol headers, or network transfer.
+5. Warm-up loops and medians help illustrate measurement hygiene, yet do not replace controlled JMH benchmarks. JVM, GC, JIT, OS scheduling, and data size all add variance.
 
-Trong một kiểm thử hiệu năng thực, bổ sung assert về giá trị tổng hợp và so sánh round-trip với dữ liệu kỳ vọng. Codec minh họa đã kiểm tra số bản ghi, độ dài trường và phần bytes thừa; ở production còn phải kiểm soát **tổng kích thước**, checksum/integrity, tương thích schema, giới hạn cấp phát và tính hợp lệ của UTF-8 theo hợp đồng.
+In real performance tests, assert aggregated values and round-trip equality against expected outputs. The demo codec checks record count, field lengths, and trailing bytes; production codecs must also enforce **total size caps**, checksums/integrity, schema compatibility, allocation bounds, and UTF-8 validity per contract.
 
-### Đo truyền dữ liệu thật bằng cách nào?
+### How to measure real data transfer?
 
-Giữ logic encode/decode và workload tương đương, rồi gửi payload tới **sink được cô lập** qua protocol thật (HTTP, JDBC, broker hoặc object storage test). Đặt thời điểm đo tại những ranh giới được định nghĩa:
+Keep encode/decode logic and workloads equivalent, then send payloads to an **isolated sink** over the real protocol (HTTP, JDBC, test broker, or object storage). Place timers at defined boundaries:
 
 ~~~text
 client: encode_start
@@ -335,98 +335,98 @@ client: send_start
 client: response_ack_received
 server: receive_complete
 server: persist_or_commit_complete
-consumer: processing_complete  (nếu có)
+consumer: processing_complete  (if applicable)
 ~~~
 
-Nếu sử dụng callback/`CompletableFuture`, đo tới lúc future hoàn thành tương ứng với **loại xác nhận đang cần**, không chỉ tới lúc gọi hàm gửi. Đồng hồ `System.nanoTime()` thích hợp tính khoảng thời gian **trong cùng tiến trình**; không trực tiếp trừ timestamp `nanoTime` giữa hai máy. Muốn ghép trace qua nhiều node, dùng tracing/span với clock đồng bộ và diễn giải cẩn thận sai lệch thời gian.
+When using callbacks/`CompletableFuture`, measure until the future completes at the **required acknowledgment level**, not merely when `send` returns. `System.nanoTime()` measures durations **within one process**; never subtract `nanoTime` values across two hosts. To correlate spans across nodes, use distributed tracing with synchronized clocks and careful skew interpretation.
 
-Đo cả kích thước wire thực (request/response hoặc số byte đã gửi/nhận), số round trip, số retry và độ dài queue. Dùng throughput hiệu dụng tại application level vì băng thông danh nghĩa của card mạng không phản ánh mọi overhead.
+Measure actual wire bytes (requests/responses or bytes sent/received), round-trips, retries, and queue lengths. Use effective application-level throughput because nominal NIC bandwidth misses protocol and system overheads.
 
-## 7. Thiết kế thí nghiệm có thể so sánh công bằng
+## 7. Designing fair comparative experiments
 
-### Bước 1: Đặt câu hỏi và tiêu chí
+### Step 1: State the question and criteria
 
-Ví dụ: *“Đổi format từ JSON sang binary có giảm p95 end-to-end latency cho batch 100.000 records, trong khi checksum, schema và kết quả tổng hợp giữ nguyên không?”*
+Example: *"Does switching format from JSON to binary lower p95 end-to-end latency for a 100,000-record batch while keeping checksums, schema, and aggregated totals identical?"*
 
-Xác định trước workload, SLA/SLO, ngưỡng CPU/heap, độ đúng dữ liệu và tiêu chí ra quyết định. Không chọn metric sau khi đã nhìn thấy kết quả.
+Pre-define workload, SLA/SLO, CPU/heap caps, correctness rules, and decision criteria. Never pick success metrics after seeing test results.
 
-### Bước 2: Ghi rõ điều kiện thử nghiệm
+### Step 2: Document experimental conditions
 
-Ghi JDK/GC/heap, số core và giới hạn container, schema, phiên bản codec, phân bố độ dài field, payload size, batch size, concurrency, số partition, tốc độ đầu vào, kết nối, compression, cấu hình sink và network environment. Lặp lại với **cùng dữ liệu logic và cùng mức tải**; nếu fixture dùng dữ liệu ngẫu nhiên, hãy cố định seed.
+Record JDK/GC/heap, cores and container limits, schemas, codec versions, field length distributions, payload sizes, batch sizes, concurrency, partition counts, input rates, connections, compression, sink settings, and network topology. Repeat with **identical logical data and load**; if fixtures use randomness, pin the seed.
 
-### Bước 3: Tách cold/warm và lấy baseline
+### Step 3: Separate cold/warm and capture baseline
 
-Đo đường cold bằng nhiều lần khởi chạy mới. Với đường warm, để hệ thống đạt trạng thái ổn định rồi lấy phân bố metric trong cùng khoảng tải. Tránh để test khác chia sẻ CPU/network/sink làm méo kết quả.
+Measure cold paths across multiple fresh launches. For warm paths, wait for steady state and capture metric distributions over matching windows. Ensure no unrelated jobs share CPU/network/sink and distort results.
 
-### Bước 4: Chỉ thay đổi một nhóm biến mỗi lần
+### Step 4: Vary one group of variables at a time
 
-| Phép thử | Biến thay đổi | Metric cần đọc | Cảnh báo diễn giải |
+| Experiment | Variable changed | Metrics to inspect | Interpretation caveat |
 |---|---|---|---|
-| Cold vs warm | Mới khởi tạo / đã ổn định | Time-to-first-result, throughput | Cache và connection pool có thể ảnh hưởng |
-| JSON vs binary | Codec / schema tương đương | CPU, allocated bytes, size, p95 | So sánh tính đúng đắn và evolution |
-| Nén bật/tắt | Codec nén và mức nén | Bytes, CPU hai phía, latency | CPU có thể vượt lợi ích tiết kiệm mạng |
-| Batch 1/100/1000 records | Kích cỡ batch, giới hạn đợi | Req/s, p95/p99, heap peak | Batching lớn tăng latency đợi |
-| Local vs remote | Vị trí nguồn/đích | RTT, network bytes, queue | Máy đích và cấu hình phải tương đương |
-| Một vs nhiều worker | Parallelism/partition | Throughput, skew, shuffle bytes | Tranh chấp tài nguyên có thể làm chậm |
-| Dataset nhỏ/lớn | Số records, độ dài field | Per-record cost, GC, heap | CPU cache/GC có thể gây phi tuyến |
-| Có lỗi/retry | Tỷ lệ lỗi và chính sách retry | Attempt, bytes thực gửi, p99 | Retry thêm tải và có thể ghi lặp |
+| Cold vs. warm | Freshly launched / stabilized | Time-to-first-result, throughput | Caches and connection pools also play a role |
+| JSON vs. binary | Codec / equivalent schema | CPU, allocated bytes, size, p95 | Compare correctness and schema evolution too |
+| Compression on/off | Compression codec and level | Bytes, two-sided CPU, latency | CPU cost may outweigh network savings |
+| Batch 1/100/1000 records | Batch size, flush timeout | Req/s, p95/p99, peak heap | Large batches increase assembly wait latency |
+| Local vs. remote | Source/destination placement | RTT, network bytes, queues | Destination hardware/config must match |
+| Single vs. multiple workers | Parallelism/partitions | Throughput, skew, shuffle bytes | Resource contention can slow things down |
+| Small vs. large dataset | Record count, field lengths | Per-record cost, GC, heap | CPU cache/GC can cause non-linear behavior |
+| With errors/retries | Error rate and retry policy | Attempts, actual bytes sent, p99 | Retries add load and risk duplicate writes |
 
-### Bước 5: Đối chiếu với số liệu end-to-end
+### Step 5: Reconcile against end-to-end numbers
 
-Khi tối ưu một stage, đừng dừng ở benchmark stage đó. Chạy lại toàn luồng với workload và correctness checks không đổi; so sánh throughput, tail latency, CPU, memory, kích thước dữ liệu và số retry. Tối ưu một stage có thể chuyển bottleneck sang nơi khác.
+When optimizing one stage, never stop at a stage-only benchmark. Re-run the entire pipeline with identical workloads and correctness checks; compare throughput, tail latency, CPU, memory, payload sizes, and retries. Speeding up one stage can shift the bottleneck elsewhere.
 
-## 8. Nhận diện bottleneck từ kết quả đo
+## 8. Identifying bottlenecks from measurements
 
-| Triệu chứng | Giả thuyết cần kiểm tra | Hướng thử nghiệm |
+| Symptom | Hypothesis to test | Experiment direction |
 |---|---|---|
-| First result chậm, chạy dài ổn định | Khởi tạo class/JIT, connection hoặc cache | Tách startup spans, thử tái sử dụng tiến trình/kết nối |
-| CPU cao khi encode/decode, network rảnh | Codec, reflection, cấp phát object | So sánh codec, profiler allocation, giảm chuyển đổi lặp |
-| Payload lớn, CPU còn dư, network gần giới hạn | Truyền bytes tốn thời gian | Giảm field không dùng, batch, nén, thay representation |
-| Tail latency tăng cùng queue depth | Sink chậm hoặc backpressure | Đo sức chứa sink, điều tiết nguồn, thử batch/concurrency phù hợp |
-| Chỉ vài partition chậm | Skew ở key, join/grouping hoặc phân phối dữ liệu | Đo phân bố records/bytes/key, thiết kế lại partitioning |
-| GC time cao, heap peak tăng | Buffer lớn và object tạm | Profile allocations, thay đổi batch size, buffer lifecycle |
-| Throughput tăng nhưng p99 xấu | Batching/queueing hoặc contention | Kiểm tra SLA tail latency, giới hạn queue, concurrency |
+| Slow first result, steady long runs | Class/JIT init, connections, or caches | Split startup spans; try reusing processes/connections |
+| High CPU in encode/decode, idle network | Codec, reflection, object allocation | Compare codecs, profile allocations, cut repeated conversions |
+| Large payloads, spare CPU, saturated network | Sending bytes dominates time | Drop unused fields, batch, compress, change representation |
+| Tail latency climbs alongside queue depth | Slow sink or backpressure | Measure sink capacity, throttle source, tune batch/concurrency |
+| Only a few partitions lag | Key skew in join/grouping or data layout | Measure per-partition records/bytes/keys; redesign partitioning |
+| High GC time, rising peak heap | Large buffers and temporary objects | Profile allocations, adjust batch sizes and buffer lifetimes |
+| Throughput rises while p99 worsens | Batching/queuing or contention | Check tail-latency SLAs, cap queues and concurrency |
 
-Ví dụ: Nếu JSON chỉ chiếm 8% thời gian xử lý và network chiếm phần lớn latency, việc làm encoder nhanh gấp đôi có thể không tạo cải thiện end-to-end lớn. Đây là cách áp dụng tư duy **Amdahl's law**: phần việc không được tối ưu vẫn giới hạn mức cải thiện tổng thể. Với pipeline chồng lấp hoặc nhiều tài nguyên, dùng số liệu tải thực để kiểm chứng thay cho áp dụng công thức máy móc.
+Example: if JSON accounts for 8% of processing time while network transfer dominates latency, making the encoder twice as fast may barely move end-to-end latency. This applies **Amdahl's Law** thinking: the unoptimized portion caps total improvement. In overlapping or multi-resource pipelines, validate with real load measurements rather than applying formulas blindly.
 
-## 9. Các sai lầm khi đo hiệu năng
+## 9. Common performance measurement mistakes
 
-**Đo một lần rồi kết luận.** Kết quả duy nhất chịu ảnh hưởng bởi JIT, GC, scheduling và cache. Cần nhiều mẫu, độ phân tán và fork thích hợp.
+**Measuring once and concluding.** Single runs are skewed by JIT, GC, scheduling, and caches. Collect multiple samples, dispersion stats, and proper forks.
 
-**Không tách cold với warm.** Dùng kết quả warm để cam kết SLA cho job khởi chạy theo lịch có thể bỏ qua phần lớn latency thực; ngược lại, lấy cold result áp cho streaming chạy lâu dễ đánh giá sai.
+**Failing to separate cold from warm.** Using warm numbers to promise SLAs for scheduled short batches ignores startup latency; conversely, applying cold numbers to long-running streams misjudges steady state.
 
-**Đo payload trong bộ nhớ rồi gọi đó là thời gian truyền mạng.** `byte[].clone()` hoặc `ByteArrayOutputStream` chỉ đo thao tác copy/encode trong process. Truyền thật cần sink thật trong môi trường cô lập cùng protocol và ranh giới xác nhận rõ ràng.
+**Measuring in-memory payload creation and calling it network transfer.** `byte[].clone()` or `ByteArrayOutputStream` only times in-process copying/encoding. Real transfer requires an isolated sink over the actual protocol with defined ack boundaries.
 
-**Đọc clock trước khi gọi async method rồi dừng lúc method trả về.** Đây thường chỉ là thời gian submit. Cần đo lúc callback, future hoặc acknowledgement hoàn tất theo điều kiện mong muốn.
+**Stopping the clock when an async call returns.** That usually measures only submission time. Measure until the callback, future, or acknowledgment completes at the required level.
 
-**Thử trên dữ liệu quá “đẹp”.** Chuỗi ngắn, một khóa duy nhất và dữ liệu dễ nén có thể làm sai dự báo khi đưa vào production. Cần histogram kích thước records, phân bố keys, độ sâu schema và tỷ lệ null thực tế.
+**Benchmarking on overly "clean" data.** Short strings, single keys, and easily compressed payloads mislead production forecasts. Match real histograms of record size, key distribution, schema depth, and null ratios.
 
-**Tối ưu bytes nhưng bỏ qua CPU hoặc GC.** Nén mạnh có thể giảm network nhưng tăng chi phí encode/decode, peak memory hoặc p99. Đánh giá theo mục tiêu hệ thống.
+**Shrinking bytes while ignoring CPU or GC.** Heavy compression cuts network traffic yet can spike encode/decode CPU, peak memory, or p99 latency. Evaluate against whole-system targets.
 
-**Chạy benchmark với output không được sử dụng.** JIT có thể bỏ phần tính toán vô dụng. Dùng JMH/`Blackhole` cho microbenchmark và kiểm tra kết quả nghiệp vụ ở toàn luồng.
+**Running benchmarks whose output goes unused.** JIT can delete dead computations. Use JMH/`Blackhole` for microbenchmarks and verify business outputs across the full pipeline.
 
-**Thay đổi nhiều yếu tố cùng lúc.** Đổi codec, tăng worker và đổi batch size khiến không biết yếu tố nào tạo cải thiện. Giữ baseline, chạy thí nghiệm có kiểm soát và lưu cấu hình.
+**Changing multiple factors at once.** Swapping codecs, adding workers, and changing batch sizes together hides which change helped. Keep a baseline, run controlled experiments, and record configurations.
 
-## 10. Bài tập vận dụng
+## 10. Practice exercise
 
-Một pipeline đọc 500.000 sự kiện, chuẩn hóa mã khách hàng, lọc sự kiện không hợp lệ, gom nhóm bằng Java Streams và gửi bản tổng hợp đến một dịch vụ khác.
+A pipeline reads 500,000 events, normalizes customer codes, drops invalid events, groups using Java Streams, and sends aggregated reports to another service.
 
-1. Thiết kế ba nhóm phép đo: **cold start**, **encode/decode**, **truyền đến khi nhận ack**. Nêu ranh giới bắt đầu/kết thúc của từng phép đo.
-2. Chuẩn bị hai fixture có số records bằng nhau nhưng phân bố độ dài chuỗi và số keys khác nhau. Giải thích vì sao throughput và payload size có thể khác.
-3. So sánh JSON và một codec binary trên cùng schema; ghi thời gian encode/decode, payload bytes, p95 end-to-end, CPU và GC.
-4. Thử ba cỡ batch và hai mức concurrency; vẽ đồ thị throughput và p95/p99 latency để tìm điểm đánh đổi.
-5. Thêm trường hợp sink phản hồi chậm hoặc trả lỗi; kiểm tra retry, queue depth và tính đúng của kết quả sau retry.
-6. Viết kết luận bằng số liệu: bottleneck hiện tại, thay đổi được đề xuất, lợi ích đo được và giới hạn của thí nghiệm.
+1. Design three measurement groups: **cold start**, **encode/decode**, and **transfer to ack**. State start/end boundaries for each.
+2. Prepare two fixtures with identical record counts yet different string-length distributions and key counts. Explain why throughput and payload size may diverge.
+3. Compare JSON vs. a binary codec on the same schema; record encode/decode durations, payload bytes, end-to-end p95, CPU, and GC.
+4. Test three batch sizes and two concurrency levels; plot throughput vs. p95/p99 latency to locate tradeoffs.
+5. Inject slow sink responses or errors; inspect retries, queue depth, and post-retry result correctness.
+6. Write a data-backed conclusion: current bottleneck, proposed change, measured benefit, and experiment limitations.
 
-## 11. Checklist trước khi chốt kết luận
+## 11. Checklist before finalizing conclusions
 
-- [ ] Định nghĩa rõ cold-start, warm-up, steady-state và thời gian end-to-end.
-- [ ] Có số đo encode, decode, bytes thực truyền và thời gian xác nhận từ sink.
-- [ ] Có latency p50/p95/p99, throughput và các metric CPU/heap/GC/queue liên quan.
-- [ ] Fixture phản ánh kích thước bản ghi, schema, phân bố key và tải thực tế.
-- [ ] Đã chạy nhiều mẫu, giữ điều kiện thử nghiệm ổn định và phân biệt các fork/process.
-- [ ] Cơ chế timestamp đúng cho synchronous, asynchronous và multi-node.
-- [ ] Không đánh đổi tính đúng của chuẩn hóa, lọc, tổng hợp, join và xuất dữ liệu.
-- [ ] Quyết định tối ưu dựa trên cải thiện **end-to-end** và SLO, không chỉ tốc độ của một hàm.
+- [ ] Cold-start, warm-up, steady-state, and end-to-end durations are clearly defined.
+- [ ] Encode, decode, actual transferred bytes, and sink acknowledgment times are measured.
+- [ ] p50/p95/p99 latencies, throughput, and relevant CPU/heap/GC/queue metrics are captured.
+- [ ] Fixtures mirror realistic record sizes, schemas, key distributions, and load.
+- [ ] Multiple samples ran under stable conditions, distinguishing separate forks/processes.
+- [ ] Timestamping fits synchronous, asynchronous, and multi-node boundaries.
+- [ ] Normalization, filtering, aggregation, joining, and output correctness remain intact.
+- [ ] Optimization decisions rest on **end-to-end** gains and SLOs, not single-function speed alone.
 
-Đánh giá chi phí làm nóng, tuần tự hóa và truyền dữ liệu giúp giải thích vì sao một phép biến đổi Java có vẻ rất nhanh nhưng pipeline hoàn chỉnh vẫn chậm. Đo theo từng ranh giới, phân biệt cold/warm, ghi nhận byte và tài nguyên thực dùng, sau đó kiểm chứng toàn luồng sẽ giúp lựa chọn đúng giữa cải thiện codec, giảm dữ liệu trung gian, điều chỉnh batch, quản lý kết nối hoặc thay đổi chiến lược phân tán.
+Evaluating warm-up, serialization, and data transfer costs explains why a seemingly fast Java transformation still produces a slow full pipeline. Measuring at each boundary, separating cold from warm, tracking real bytes and resource usage, and verifying end-to-end behavior enables sound choices among codec tuning, cutting intermediate passes, batching, connection pooling, or distributed strategy changes.

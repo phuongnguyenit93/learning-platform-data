@@ -1,107 +1,107 @@
-# AcknowledgeMode NONE, AUTO, MANUAL và ý nghĩa của từng chế độ
+# AcknowledgeMode NONE, AUTO, MANUAL, and What Each Mode Means
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **consumer acknowledgement** là gì và vì sao broker cần biết một delivery đã được xử lý.
-2. Phân biệt ba giá trị `AcknowledgeMode.NONE`, `AUTO` và `MANUAL` của **Spring AMQP listener container**, đặc biệt tránh nhầm `AUTO` của Spring với `autoAck=true` của RabbitMQ Java Client.
-3. Dùng `application.yml` và `@RabbitListener(ackMode = "...")` để chọn chế độ ACK cho từng consumer.
-4. Xử lý thành công, exception, requeue và dead-letter đúng cách bằng `basicAck`, `basicNack`, `basicReject` hoặc container tự xử lý.
-5. Thiết kế consumer an toàn với prefetch, retry, idempotency và quan sát trạng thái `messages_unacknowledged`.
+1. Explain what **consumer acknowledgement** is and why the broker needs to know when a delivery has been processed.
+2. Distinguish `AcknowledgeMode.NONE`, `AUTO`, and `MANUAL` in a **Spring AMQP listener container**, especially avoiding confusing Spring's `AUTO` with RabbitMQ Java Client's `autoAck=true`.
+3. Use `application.yml` and `@RabbitListener(ackMode = "...")` to select an ACK mode per consumer.
+4. Properly handle success, exceptions, requeue, and dead-lettering via `basicAck`, `basicNack`, `basicReject`, or container-managed handling.
+5. Design safe consumers with prefetch, retries, idempotency, and monitoring of `messages_unacknowledged`.
 
-Trong chương **Gửi nhận với Spring AMQP** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`, chúng ta xây dựng luồng nhắn tin bất đồng bộ với RabbitMQ: producer gửi message qua exchange, routing key và binding; queue giữ message cho consumer Java/Spring. Sau khi queue đã giao message, một câu hỏi quan trọng xuất hiện: **khi nào RabbitMQ được phép coi message đó đã được xử lý?**
+In the **Messaging with Spring AMQP** chapter of the `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` module, we build asynchronous messaging with RabbitMQ: producers send messages through exchanges, routing keys, and bindings; queues hold messages for Java/Spring consumers. Once a queue delivers a message, an important question arises: **when is RabbitMQ allowed to consider that message processed?**
 
-`AcknowledgeMode` là lựa chọn ở **phía consumer Spring AMQP** để trả lời câu hỏi ấy. Nó không thay thế publisher confirms, topology, retry hay dead-letter queue.
+`AcknowledgeMode` is the **Spring AMQP consumer-side setting** answering that question. It does not replace publisher confirms, topology, retries, or dead-letter queues.
 
-## 1. ACK và vòng đời một message
+## 1. ACK and the Lifecycle of a Message
 
-Với một queue AMQP 0-9-1 thông thường, broker giao delivery đến consumer. Nếu consumer dùng **manual acknowledgement ở mức giao thức**, message tạm thời thuộc nhóm `unacknowledged`. RabbitMQ chờ một trong các tín hiệu:
+In a standard AMQP 0-9-1 queue, the broker pushes deliveries to a consumer. When the consumer uses **protocol-level manual acknowledgement**, the message temporarily enters the `unacknowledged` state. RabbitMQ waits for one of these signals:
 
-- `basic.ack`: consumer xác nhận đã xử lý; delivery được kết thúc và message có thể được loại khỏi queue.
-- `basic.reject` hoặc `basic.nack` với `requeue=false`: từ chối, không đưa lại vào cùng queue; nếu có cấu hình dead-letter exchange (DLX), broker có thể chuyển message đến đó.
-- `basic.reject` hoặc `basic.nack` với `requeue=true`: yêu cầu đưa lại vào queue để có thể được giao tiếp.
-- Connection/channel bị đóng **trước khi ACK**: các delivery đang unacknowledged thông thường được broker đưa lại vào queue, nếu queue và message vẫn còn.
+- `basic.ack`: the consumer confirms processing completed; the delivery finishes and the message can be removed from the queue.
+- `basic.reject` or `basic.nack` with `requeue=false`: rejects without returning the message to the same queue; if a dead-letter exchange (DLX) is configured, the broker can route the message there.
+- `basic.reject` or `basic.nack` with `requeue=true`: asks to put the message back into the queue for redelivery.
+- Channel/connection closed **before ACK**: unacknowledged deliveries are normally returned to the queue by the broker, provided the queue and messages still exist.
 
 ~~~mermaid
 flowchart LR
     P["Publisher"] --> E{"Exchange"}
     E --> Q[("Queue<br/>ready")]
     Q -->|delivery| U["Consumer<br/>unacknowledged"]
-    U -->|basic.ack| OK["Xử lý hoàn tất"]
+    U -->|basic.ack| OK["Processing complete"]
     U -->|basic.nack/reject<br/>requeue=true| Q
-    U -->|basic.nack/reject<br/>requeue=false| DLX{"Dead-letter exchange<br/>nếu cấu hình"}
+    U -->|basic.nack/reject<br/>requeue=false| DLX{"Dead-letter exchange<br/>if configured"}
     DLX --> DQ[("DLQ")]
-    U -->|mất channel/connection| Q
+    U -->|channel/connection lost| Q
 ~~~
 
-**Ngoại lệ quan trọng:** nếu consumer đăng ký ở chế độ `autoAck=true` của AMQP, RabbitMQ **coi delivery đã được xác nhận khi gửi cho consumer**, không đợi callback chạy xong. Lúc đó không còn trạng thái unacknowledged để sau lỗi có thể đưa trở lại.
+**Important exception:** if a consumer registers with AMQP's `autoAck=true`, RabbitMQ **considers the delivery acknowledged the moment it is sent to the consumer**, without waiting for the callback to finish. There is no unacknowledged window to re-queue from if processing fails.
 
-Trong Spring AMQP, ba chế độ áp dụng cho `SimpleMessageListenerContainer` hoặc `DirectMessageListenerContainer`. `RabbitTemplate` dùng để publish **không có `AcknowledgeMode`**; publisher confirms là cơ chế khác.
+In Spring AMQP, the three modes apply to `SimpleMessageListenerContainer` or `DirectMessageListenerContainer`. `RabbitTemplate` for publishing **does not have an `AcknowledgeMode`**; publisher confirms are a separate mechanism.
 
-## 2. Bảng so sánh NONE, AUTO, MANUAL
+## 2. Comparing NONE, AUTO, and MANUAL
 
-| Tiêu chí | `NONE` | `AUTO` | `MANUAL` |
+| Criterion | `NONE` | `AUTO` | `MANUAL` |
 | --- | --- | --- | --- |
-| Ai chịu trách nhiệm ACK? | Broker tự coi message đã ACK khi giao | Spring listener container | Code listener |
+| Who is responsible for ACK? | Broker treats message as ACKed on delivery | Spring listener container | Listener code |
 | AMQP consumer `autoAck` | `true` | `false` | `false` |
-| Có gửi `basic.ack` sau xử lý thành công? | Không | Container gửi, có thể theo lô tùy cấu hình | Listener phải gọi |
-| Khi listener ném exception | Message đã được broker coi là xử lý; không tự đưa lại bằng consumer NACK | Container áp dụng chính sách exception/requeue/DLX | Listener thường phải chủ động xử lý ACK/NACK; một số lỗi trước listener vẫn do framework xử lý |
-| Ảnh hưởng của `prefetch` | Không dùng cửa sổ unacked thông thường | Giới hạn unacked | Giới hạn unacked |
-| Độ phức tạp ứng dụng | Thấp nhất | Thấp, phù hợp đa số trường hợp | Cao nhất, kiểm soát rõ từng delivery |
-| Trường hợp phù hợp | Dữ liệu có thể bỏ lỡ, telemetry không quan trọng | Work queue/sự kiện nghiệp vụ xử lý đồng bộ, dùng error handler của Spring | Quy trình cần quyết định ACK sau một mốc nghiệp vụ, hoặc tích hợp xử lý bất đồng bộ đặc biệt |
+| Sends `basic.ack` after success? | No | Container sends it, potentially batched depending on config | Listener must call it |
+| When listener throws an exception | Broker already considers message handled; not requeued via consumer NACK | Container applies exception/requeue/DLX policy | Listener must actively ACK/NACK; certain pre-listener errors remain framework-handled |
+| Effect of `prefetch` | Standard unacked window does not apply | Caps unacked deliveries | Caps unacked deliveries |
+| Application complexity | Lowest | Low, fits most scenarios | Highest, explicit control over every delivery |
+| Best suited for | Expendable data, non-critical telemetry | Work queues/business events handled synchronously using Spring error handlers | Workflows needing ACK after a business commit, or special async processing |
 
-### Bẫy tên gọi: `AUTO` của Spring không phải auto-ack của RabbitMQ
+### Naming Trap: Spring's `AUTO` Is Not RabbitMQ's Auto-Ack
 
-Đây là nhầm lẫn phổ biến nhất:
+This is the single most common source of confusion:
 
 ~~~text
 Spring AcknowledgeMode.NONE   → AMQP basic.consume(autoAck=true)
 Spring AcknowledgeMode.AUTO   → AMQP basic.consume(autoAck=false)
-                                 container gọi ACK sau khi listener thành công
+                                 container calls ACK after listener succeeds
 Spring AcknowledgeMode.MANUAL → AMQP basic.consume(autoAck=false)
-                                 ứng dụng tự gọi ACK/NACK
+                                 application calls ACK/NACK explicitly
 ~~~
 
-`AUTO` là **container-managed acknowledgement**: “tự động” nghĩa là **Spring tự gửi ACK** sau khi xử lý xong. `NONE` mới tương ứng với “automatic acknowledgements” theo thuật ngữ RabbitMQ. Chế độ mặc định của các Spring listener container thông dụng là **`AUTO`**.
+`AUTO` means **container-managed acknowledgement**: "auto" means **Spring sends the ACK automatically** once processing finishes. `NONE` is what corresponds to "automatic acknowledgements" in RabbitMQ terminology. The default mode for standard Spring listener containers is **`AUTO`**.
 
-## 3. Chế độ NONE: broker không chờ xử lý thành công
+## 3. NONE Mode: Broker Does Not Wait for Processing Success
 
-Khi `AcknowledgeMode.NONE` được chọn, listener container đăng ký consumer với `autoAck=true`. RabbitMQ xem message đã được xác nhận ngay lúc delivery được gửi trên mạng; ứng dụng không phải và không được gọi `basicAck` cho delivery đó.
+When `AcknowledgeMode.NONE` is chosen, the listener container registers the consumer with `autoAck=true`. RabbitMQ considers the message acknowledged as soon as the delivery is placed on the wire; the application must not and cannot call `basicAck` for that delivery.
 
 ~~~mermaid
 sequenceDiagram
     participant Q as RabbitMQ queue
     participant L as Spring @RabbitListener (NONE)
     Q->>L: basic.deliver (autoAck=true)
-    Note over Q: Không còn chờ consumer ACK
-    L->>L: Xử lý dữ liệu
-    alt xử lý thành công
-        L-->>L: Kết quả nghiệp vụ
-    else exception hoặc process chết
-        L-->>L: Có thể mất message; không tự redeliver vì lỗi xử lý
+    Note over Q: No longer waiting for consumer ACK
+    L->>L: Process data
+    alt processing succeeds
+        L-->>L: Business outcome
+    else exception or process dies
+        L-->>L: Message may be lost; no automatic redelivery on processing failure
     end
 ~~~
 
-Ưu điểm là giao thức đơn giản, không có unacked window cần quản lý. Nhưng nếu JVM crash sau khi broker gửi delivery mà trước khi ứng dụng ghi database, message có thể **mất** dưới góc nhìn nghiệp vụ.
+The advantage is protocol simplicity with no unacked window to track. However, if the JVM crashes after the broker sends the delivery but before the application writes to the database, the message can be **lost** from a business standpoint.
 
-**Không nên chọn `NONE`** cho thanh toán, đơn hàng hoặc tác vụ bắt buộc xử lý. Nó có thể phù hợp với một số thông báo/metrics mà bỏ lỡ dữ liệu riêng lẻ được chấp nhận. Trong chế độ này, `basicQos/prefetch` không có ý nghĩa điều tiết cửa sổ **chưa ACK** như hai chế độ còn lại; cần quản lý tốc độ tiếp nhận và bộ nhớ bằng các cơ chế khác.
+**Do not choose `NONE`** for payments, orders, or mandatory tasks. It can fit certain notifications/metrics where losing individual items is acceptable. In this mode, `basicQos/prefetch` does not throttle an **unacked** window like the other two modes; manage ingestion rate and memory through other controls.
 
-Ngoài ra, `NONE` không tương thích với `channelTransacted=true`. Broker không thể dùng ACK trong một AMQP transaction khi consumer được khai báo auto-ack.
+Additionally, `NONE` is incompatible with `channelTransacted=true`. The broker cannot use ACKs inside an AMQP transaction when the consumer is declared auto-ack.
 
-## 4. Chế độ AUTO: Spring container ACK khi listener thành công
+## 4. AUTO Mode: Spring Container ACKs When Listener Succeeds
 
-Trong `AcknowledgeMode.AUTO`, broker chờ ACK nhưng **code nghiệp vụ không phải gọi `Channel.basicAck`**:
+In `AcknowledgeMode.AUTO`, the broker waits for an ACK, yet **business code does not have to call `Channel.basicAck`**:
 
 ~~~java
 @RabbitListener(queues = "orders.projection.q")
 public void onOrderCreated(String orderId) {
     updateProjection(orderId);
-    // Trả về bình thường: listener container tự ACK.
+    // Returns normally: listener container ACKs automatically.
 }
 ~~~
 
-Container chỉ xác nhận message khi coi xử lý đã thành công; nếu listener ném exception, container dùng `defaultRequeueRejected`, loại exception và `ErrorHandler` để quyết định reject/requeue. Đây là default phù hợp cho nhiều ứng dụng xử lý một message bằng method đồng bộ.
+The container acknowledges the message only when processing is considered successful; if the listener throws an exception, the container uses `defaultRequeueRejected`, the exception type, and `ErrorHandler` to decide reject/requeue. This is a good default for applications processing one message per synchronous method call.
 
 ~~~mermaid
 sequenceDiagram
@@ -110,28 +110,28 @@ sequenceDiagram
     participant B as Business Service
     Q->>C: Delivery (autoAck=false)
     C->>B: @RabbitListener(...)
-    alt business thành công
-        B-->>C: Return bình thường
+    alt business succeeds
+        B-->>C: Normal return
         C->>Q: basic.ack
-    else business lỗi
+    else business fails
         B--xC: Exception
-        C->>Q: basic.reject/nack (requeue theo policy)
+        C->>Q: basic.reject/nack (requeue per policy)
     end
 ~~~
 
-### 4.1. Exception ảnh hưởng tới ACK thế nào?
+### 4.1. How Do Exceptions Affect ACKs?
 
-| Tình huống | Kết quả thường gặp trong AUTO |
+| Situation | Typical Outcome in AUTO |
 | --- | --- |
-| Listener trả về bình thường | Container ACK sau khi hoàn tất (hoặc gộp ACK theo thiết lập batching). |
-| Listener ném exception, `defaultRequeueRejected=true` | Message thông thường được reject và **requeue**. |
-| Listener ném exception, `defaultRequeueRejected=false` | Message bị reject **không requeue**; nếu queue có DLX thì có thể vào DLQ. |
-| Listener ném `AmqpRejectAndDontRequeueException` | Yêu cầu không requeue, bất kể giá trị mặc định. |
-| Listener ném `ImmediateRequeueAmqpException` | Yêu cầu requeue bất kể chính sách mặc định. |
-| Exception nghiêm trọng khi convert/bind tham số trước khi vào listener | `ConditionalRejectingErrorHandler` mặc định có thể coi là fatal và reject không requeue để tránh vòng lặp vô hạn. |
-| Listener tự bắt exception rồi chỉ log và return | Container thấy lời gọi thành công và **ACK**, dù nghiệp vụ thực tế chưa hoàn tất. |
+| Listener returns normally | Container ACKs upon completion (or groups ACKs per batching config). |
+| Listener throws exception, `defaultRequeueRejected=true` | Message is normally rejected and **requeued**. |
+| Listener throws exception, `defaultRequeueRejected=false` | Message is rejected **without requeue**; if queue has a DLX, it can enter the DLQ. |
+| Listener throws `AmqpRejectAndDontRequeueException` | Forces no requeue, regardless of default setting. |
+| Listener throws `ImmediateRequeueAmqpException` | Forces requeue, regardless of default policy. |
+| Severe conversion/argument-binding exception before entering listener | Default `ConditionalRejectingErrorHandler` can treat it as fatal and reject without requeue to prevent infinite loops. |
+| Listener catches exception, only logs it, and returns | Container sees a successful return and **ACKs**, even though business work failed. |
 
-**Hậu quả:** không viết như sau cho nghiệp vụ bắt buộc xử lý:
+**Consequence:** never write code like this for work that must succeed:
 
 ~~~java
 @RabbitListener(queues = "orders.projection.q")
@@ -140,22 +140,22 @@ void wrong(String body) {
         saveToDatabase(body);
     } catch (Exception ex) {
         log.error("DB error", ex);
-        // SAI: nuốt exception rồi return → container coi là thành công, ACK.
+        // WRONG: swallowing exception and returning -> container treats as success and ACKs.
     }
 }
 ~~~
 
-Hãy cho exception đi tới container hoặc chủ động biểu diễn trạng thái thất bại theo quy trình xử lý. Khi cần retry, dùng retry interceptor có giới hạn, backoff và cơ chế DLQ/parking sau khi hết lượt; không để message lỗi quay về queue vô hạn với `defaultRequeueRejected=true`.
+Let exceptions propagate to the container or explicitly represent failure in your workflow. When retries are needed, use a bounded retry interceptor with backoff and a DLQ/parking setup once retries run out; never let failing messages cycle back into the queue endlessly with `defaultRequeueRejected=true`.
 
-### 4.2. AUTO và công việc bất đồng bộ
+### 4.2. AUTO and Asynchronous Work
 
-Nếu listener khởi tạo `CompletableFuture`/worker thread rồi **trả về ngay**, Spring có thể ACK trước khi công việc thực sự hoàn tất nếu listener được triển khai như một method đồng bộ thông thường. Điều đó không phù hợp khi việc ghi DB hoặc gọi dịch vụ khác là điều kiện thành công.
+If a listener launches a `CompletableFuture`/worker thread and **returns immediately**, Spring can ACK before the actual work completes if the listener is implemented as a regular synchronous method. That breaks guarantees when DB writes or downstream calls define success.
 
-Spring AMQP hỗ trợ các kiểu trả về bất đồng bộ được framework nhận diện và có cơ chế ACK khi task hoàn tất (tùy version); cấu hình container cần phù hợp, hoặc dùng `MANUAL` và ACK đúng khi tác vụ kết thúc. Không tự tạo `Thread` rồi kết luận AUTO sẽ đợi thread đó.
+Spring AMQP supports recognized async return types that defer ACKs until task completion (version-dependent); ensure container settings match, or use `MANUAL` and ACK only when the task finishes. Never spawn a raw `Thread` and assume AUTO will wait for it.
 
-## 5. Chế độ MANUAL: listener quyết định ACK/NACK
+## 5. MANUAL Mode: Listener Decides ACK/NACK
 
-`AcknowledgeMode.MANUAL` làm cho container **không tự ACK sau khi method trả về**. Listener phải có thông tin về `Channel` và `deliveryTag` để xác nhận delivery đã xử lý:
+`AcknowledgeMode.MANUAL` instructs the container **not to auto-ACK after the method returns**. The listener receives `Channel` and the `deliveryTag` to settle the delivery explicitly:
 
 ~~~java
 import com.rabbitmq.client.Channel;
@@ -171,62 +171,62 @@ public void onPayment(
         @Header(AmqpHeaders.DELIVERY_TAG) long tag) throws IOException {
 
     processPayment(payload);
-    channel.basicAck(tag, false); // chỉ ACK sau khi xử lý thành công
+    channel.basicAck(tag, false); // ACK only after successful processing
 }
 ~~~
 
-`deliveryTag` là định danh **theo channel**. `false` là tham số `multiple`: chỉ ACK delivery có tag đó. Dùng `multiple=true` sẽ xác nhận cả các delivery **đang chờ ACK** có tag nhỏ hơn hoặc bằng tag này trên cùng channel; không nên dùng khi các xử lý chạy chồng lấn, vì có thể ACK nhầm message chưa hoàn thành.
+`deliveryTag` is a **per-channel** identifier. `false` is the `multiple` flag: ACK only the delivery with this exact tag. Passing `multiple=true` acknowledges all **pending unacked** deliveries with tags less than or equal to this tag on the same channel; avoid it when deliveries execute concurrently, as it can prematurely ACK incomplete messages.
 
-### 5.1. Ba lệnh thiết yếu
+### 5.1. Three Essential Commands
 
 ~~~java
-// Hoàn tất một delivery:
+// Complete a single delivery:
 channel.basicAck(tag, false);
 
-// Từ chối, KHÔNG đưa lại vào cùng queue.
-// Nếu queue có DLX phù hợp, broker dead-letter message.
+// Reject, DO NOT return to the same queue.
+// If queue has a matching DLX, broker dead-letters the message.
 channel.basicReject(tag, false);
 
-// Từ chối và yêu cầu đưa lại vào queue để giao lại.
+// Reject and ask to return to the queue for redelivery.
 channel.basicNack(tag, false, true);
 
-// NACK không requeue: thường dùng cho lỗi không thể xử lý.
+// NACK without requeue: typically used for unprocessable errors.
 channel.basicNack(tag, false, false);
 ~~~
 
-| Lệnh | Tham số quyết định | Ý nghĩa |
+| Command | Key Argument | Meaning |
 | --- | --- | --- |
-| `basicAck(tag, false)` | `multiple=false` | Xử lý xong delivery này. |
-| `basicReject(tag, true)` | `requeue=true` | Từ chối một delivery và đưa lại vào queue. |
-| `basicReject(tag, false)` | `requeue=false` | Từ chối một delivery, có thể chuyển DLX. |
-| `basicNack(tag, false, true)` | `multiple=false`, `requeue=true` | Từ chối và cho phép giao lại một delivery. |
-| `basicNack(tag, false, false)` | `multiple=false`, `requeue=false` | Từ chối không đưa lại vào queue. |
-| `basicNack(tag, true, false)` | `multiple=true` | Từ chối **nhiều delivery** đang chờ trên cùng channel đến tag. |
+| `basicAck(tag, false)` | `multiple=false` | Finished processing this delivery. |
+| `basicReject(tag, true)` | `requeue=true` | Reject one delivery and put it back on the queue. |
+| `basicReject(tag, false)` | `requeue=false` | Reject one delivery; may route to DLX. |
+| `basicNack(tag, false, true)` | `multiple=false`, `requeue=true` | Reject and allow redelivery of one delivery. |
+| `basicNack(tag, false, false)` | `multiple=false`, `requeue=false` | Reject without returning to queue. |
+| `basicNack(tag, true, false)` | `multiple=true` | Reject **multiple** pending deliveries on the same channel up to this tag. |
 
-**Quan trọng:** `basicAck` không phải transaction commit của DB. Nếu database commit thành công nhưng mạng mất trước khi broker nhận ACK, message có thể được giao lại trên connection mới. Thiết kế idempotency theo `eventId` hoặc khóa nghiệp vụ là cần thiết trong cả AUTO và MANUAL.
+**Important:** `basicAck` is not a DB transaction commit. If the database commits and the network fails before the broker receives the ACK, the message can be redelivered over a new connection. Idempotency by `eventId` or business key is needed in both AUTO and MANUAL.
 
-### 5.2. Nếu quên ACK trong MANUAL?
+### 5.2. What If You Forget to ACK in MANUAL?
 
-Trong điều kiện listener được gọi thành công nhưng **không gửi ACK/NACK**, RabbitMQ giữ delivery ở trạng thái `unacknowledged`. Khi tổng số unacked chạm giới hạn `prefetch` của consumer, broker tạm ngừng đẩy thêm message cho consumer đó. Nếu channel/connection đóng, các message chưa xác nhận thường được requeue và có thể giao lại.
+When the listener runs successfully but **sends neither ACK nor NACK**, RabbitMQ keeps the delivery in `unacknowledged`. Once total unacked hits the consumer's `prefetch` limit, the broker stops pushing new messages to that consumer. When the channel/connection closes, unacked messages are normally requeued and may be redelivered.
 
-Tuy nhiên, **không thể khẳng định mọi exception trong MANUAL đều luôn giữ unacked**. Các lỗi xảy ra **trước khi method được gọi** (ví dụ message conversion lỗi nghiêm trọng) có thể được Spring `ConditionalRejectingErrorHandler` reject không requeue ngay cả trong MANUAL. Điều này được kiểm soát một phần bởi cấu hình `rejectManual` của error handler. Cần quan sát lỗi thực tế thay vì mặc định MANUAL vô hiệu hóa mọi error handling của Spring.
+However, **do not assume every exception in MANUAL always leaves messages unacked**. Errors occurring **before the method is invoked** (such as severe message conversion failures) can still be rejected without requeue by Spring's `ConditionalRejectingErrorHandler` even in MANUAL mode. This is partly governed by the error handler's `rejectManual` setting. Observe actual error behavior rather than assuming MANUAL disables all Spring error handling.
 
-### 5.3. Không ACK một tag hai lần
+### 5.3. Never ACK the Same Tag Twice
 
-ACK/NACK cho delivery tag không tồn tại hoặc đã được xác nhận thường khiến broker đóng channel với lỗi `PRECONDITION_FAILED - unknown delivery tag`. Lỗi dễ xuất hiện khi:
+ACKing/NACKing a non-existent or already-settled delivery tag usually causes the broker to close the channel with `PRECONDITION_FAILED - unknown delivery tag`. Common causes include:
 
-- Listener đã gọi `basicAck` rồi `finally` lại gọi `basicNack` cho chính tag đó.
-- Hai thread cùng ACK một delivery.
-- Code giữ tag của channel cũ rồi ACK trên channel mới sau reconnect.
-- Gọi `multiple=true` mà không chắc delivery nào đã hoàn tất.
+- Calling `basicAck` and then calling `basicNack` for the same tag in a `finally` block.
+- Two threads ACKing the same delivery.
+- Holding a tag from an old channel and ACKing on a new channel after reconnect.
+- Calling `multiple=true` without certainty that all prior deliveries completed.
 
-Không chia sẻ `Channel` giữa các thread để gửi frame tùy ý. Với xử lý async, dùng cơ chế listener/async return được Spring hỗ trợ hoặc đồng bộ hóa thao tác trên đúng channel và quản lý vòng đời delivery kỹ lưỡng.
+Do not share `Channel` across threads to emit frames arbitrarily. For async processing, use Spring-supported async listener return types or carefully synchronize on the right channel and manage delivery lifecycles tightly.
 
-## 6. Ví dụ Spring Boot: ba chế độ ACK trên ba queue riêng
+## 6. Spring Boot Example: Three ACK Modes on Three Separate Queues
 
-Để so sánh ba mode trong cùng ứng dụng, ta tạo **ba queue độc lập**. Dùng ba queue tránh việc nhiều consumer ở các chế độ khác nhau cạnh tranh cùng một queue và gây khó quan sát.
+To compare all three modes in one app, we create **three independent queues**. Separate queues prevent consumers with different modes from competing on the same queue and obscuring behavior.
 
-Ví dụ dùng **Spring Boot 3.x / Spring AMQP 3.x**, Java 17+, RabbitMQ AMQP 0-9-1 tại `localhost:5672`. Cần có dependency:
+The example uses **Spring Boot 3.x / Spring AMQP 3.x**, Java 17+, and RabbitMQ AMQP 0-9-1 at `localhost:5672`. Dependency needed:
 
 ~~~xml
 <dependency>
@@ -235,7 +235,7 @@ Ví dụ dùng **Spring Boot 3.x / Spring AMQP 3.x**, Java 17+, RabbitMQ AMQP 0-
 </dependency>
 ~~~
 
-### 6.1. Cấu hình application.yml
+### 6.1. `application.yml` Configuration
 
 ~~~yaml
 spring:
@@ -254,13 +254,13 @@ spring:
         default-requeue-rejected: false
 ~~~
 
-Ứng dụng dùng `AUTO` làm mặc định, nhưng từng `@RabbitListener` ở phần sau **ghi đè** bằng `ackMode="NONE"` hoặc `ackMode="MANUAL"`. Thiết lập `default-requeue-rejected=false` giúp bài lab không tạo vòng lặp requeue bất tận: lỗi trong AUTO được reject và đi đến DLQ nếu topology cấu hình đúng.
+The app sets `AUTO` as default, while individual `@RabbitListener`s below **override** it with `ackMode="NONE"` or `ackMode="MANUAL"`. Setting `default-requeue-rejected=false` keeps the lab free of infinite requeue loops: failures in AUTO are rejected and go to the DLQ if topology is configured correctly.
 
-Trong production, sử dụng tài khoản riêng và secrets; `guest/guest` thường chỉ được phép đăng nhập từ loopback và chỉ nên dùng cho lab.
+In production, use dedicated accounts and secrets; `guest/guest` is typically restricted to loopback and should only be used for labs.
 
-### 6.2. Khai báo topology
+### 6.2. Declaring Topology
 
-Tạo `AckTopology.java` trong package `com.example.acklab`:
+Create `AckTopology.java` in package `com.example.acklab`:
 
 ~~~java
 package com.example.acklab;
@@ -314,11 +314,11 @@ public class AckTopology {
 }
 ~~~
 
-Các queue ở đây là durable classic queue theo mặc định vhost phổ biến. Có thể dùng quorum queue trong ứng dụng thật khi cần replication/delivery-limit; đổi queue type trên một queue **đã tồn tại** phải được xử lý bằng migration phù hợp. Lưu ý DLX arguments khai báo trực tiếp trên queue thuận tiện cho lab, nhưng production có thể quản lý bằng **RabbitMQ policies** để dễ thay đổi mà không redeclare queue với arguments xung đột.
+These queues are durable classic queues per standard vhost defaults. Quorum queues can be used in real apps needing replication/delivery-limit; changing the type of an **existing** queue requires proper migration. Note that declaring DLX arguments directly on queues is handy for labs, whereas production often manages them via **RabbitMQ policies** so they can change without redeclaring queues with conflicting arguments.
 
-### 6.3. Listener minh họa cả ba mode
+### 6.3. Listeners Demonstrating All Three Modes
 
-Tạo `AckConsumers.java`:
+Create `AckConsumers.java`:
 
 ~~~java
 package com.example.acklab;
@@ -333,29 +333,29 @@ import org.springframework.stereotype.Component;
 @Component
 public class AckConsumers {
 
-    // NONE tương ứng broker autoAck=true.
+    // NONE corresponds to broker autoAck=true.
     @RabbitListener(queues = AckTopology.NONE_QUEUE, ackMode = "NONE")
     public void consumeNone(String body) {
         System.out.println("[NONE] Received: " + body);
         if (body.endsWith(":fail")) {
             throw new IllegalStateException("NONE demo failure");
         }
-        // Không gọi basicAck; broker đã coi delivery là acknowledged.
+        // Do not call basicAck; broker already treated delivery as acknowledged.
     }
 
-    // AUTO: Spring container quyết định ACK/NACK.
+    // AUTO: Spring container decides ACK/NACK.
     @RabbitListener(queues = AckTopology.AUTO_QUEUE, ackMode = "AUTO")
     public void consumeAuto(String body) {
         System.out.println("[AUTO] Received: " + body);
         if (body.endsWith(":fail")) {
-            // default-requeue-rejected=false -> reject không requeue,
-            // RabbitMQ đưa vào ack.lab.auto.dlq nếu DLX hoạt động.
+            // default-requeue-rejected=false -> reject without requeue,
+            // RabbitMQ routes to ack.lab.auto.dlq if DLX works.
             throw new IllegalArgumentException("AUTO demo failure");
         }
-        // Trả về thành công -> container ACK.
+        // Returns cleanly -> container ACKs.
     }
 
-    // MANUAL: ứng dụng phân loại outcome và tự quyết định.
+    // MANUAL: application classifies outcome and decides explicitly.
     @RabbitListener(queues = AckTopology.MANUAL_QUEUE, ackMode = "MANUAL")
     public void consumeManual(
             String body,
@@ -366,31 +366,31 @@ public class AckConsumers {
         System.out.println("[MANUAL] Received: " + body);
 
         if (body.endsWith(":reject")) {
-            // Lỗi không thể xử lý: không requeue, chuyển DLQ nếu có.
+            // Unprocessable error: no requeue, send to DLQ if configured.
             channel.basicReject(deliveryTag, false);
             return;
         }
 
-        // Trong lab, không gửi trường hợp :retry để tránh lặp liên tục.
+        // In this lab, avoid sending :retry to prevent rapid looping.
         if (body.endsWith(":retry")) {
-            // Minh họa yêu cầu giao lại: phải kiểm soát số lượt
-            // retry ở production bằng cơ chế retry/delay/parking.
+            // Illustrates requesting redelivery: production must bound
+            // retries via retry/delay/parking mechanisms.
             channel.basicNack(deliveryTag, false, true);
             return;
         }
 
-        // Thay bằng nghiệp vụ thật: validate, ghi DB, gọi service...
+        // Replace with real business logic: validate, write DB, call service...
         System.out.println("[MANUAL] Processed: " + body);
         channel.basicAck(deliveryTag, false);
     }
 }
 ~~~
 
-Ví dụ MANUAL không bắt `IOException` từ `basicAck` rồi gửi tiếp `basicNack` cho cùng delivery: sau lỗi gửi ACK, trạng thái frame/connection có thể không rõ, và NACK lại trên tag cũ có thể gây lỗi channel. Logic thực tế phải quyết định ACK/NACK dựa trên **kết quả nghiệp vụ**, trước khi phát frame xác nhận.
+The MANUAL example avoids catching `IOException` from `basicAck` and then calling `basicNack` on the same delivery: after an ACK send failure, frame/connection state is uncertain, and NACKing the old tag can fail the channel. Real logic must decide ACK/NACK from the **business outcome** before emitting the settlement frame.
 
-### 6.4. Application và publisher gửi dữ liệu mẫu
+### 6.4. Application and Sample Message Publisher
 
-Tạo `AckDemoApplication.java`:
+Create `AckDemoApplication.java`:
 
 ~~~java
 package com.example.acklab;
@@ -426,26 +426,26 @@ public class AckDemoApplication {
 }
 ~~~
 
-Mỗi lần khởi động app, `CommandLineRunner` **gửi thêm sáu message mới**. Nếu lặp lại bài lab, nên dùng vhost test hoặc dọn dữ liệu lab có chủ đích trước khi so sánh số lượng message. Publisher ở ví dụ tối giản, chưa bật publisher confirms/mandatory returns: khi triển khai thật, cần bổ sung để biết broker đã tiếp nhận publish và routing có đúng hay không.
+Each time the app starts, `CommandLineRunner` **publishes six new messages**. When repeating the lab, use a test vhost or deliberately purge lab data before comparing counts. The sample publisher is minimal and omits publisher confirms/mandatory returns; add them in real systems to verify broker receipt and routing.
 
-### 6.5. Kết quả mong đợi
+### 6.5. Expected Outcomes
 
-Khi chạy ứng dụng trong vhost lab sạch:
+Running the application in a clean lab vhost:
 
-| Message | ACK mode | Kết quả thường thấy |
+| Message | ACK Mode | Typical Result |
 | --- | --- | --- |
-| `none:ok` | NONE | Handler chạy; broker không chờ ACK. |
-| `none:fail` | NONE | Handler ném exception; broker đã coi message được ACK, không vào DLQ chỉ vì lỗi này. |
-| `auto:ok` | AUTO | Handler trả về bình thường; container ACK. |
-| `auto:fail` | AUTO | Handler ném exception; với cấu hình requeue=false, container reject và message vào `ack.lab.auto.dlq`. |
-| `manual:ok` | MANUAL | Listener gọi `basicAck(tag, false)`. |
-| `manual:reject` | MANUAL | Listener gọi `basicReject(tag, false)`; message vào `ack.lab.manual.dlq`. |
+| `none:ok` | NONE | Handler runs; broker does not wait for ACK. |
+| `none:fail` | NONE | Handler throws; broker already considered message ACKed, so it does not enter DLQ from this error. |
+| `auto:ok` | AUTO | Handler returns normally; container ACKs. |
+| `auto:fail` | AUTO | Handler throws; with requeue=false, container rejects and message enters `ack.lab.auto.dlq`. |
+| `manual:ok` | MANUAL | Listener calls `basicAck(tag, false)`. |
+| `manual:reject` | MANUAL | Listener calls `basicReject(tag, false)`; message enters `ack.lab.manual.dlq`. |
 
-Tùy thời điểm khởi động, thứ tự xử lý và log có thể khác. Kết quả message ready/unacked có thể thay đổi nhanh; nên kiểm tra thêm số lượng trong DLQ và tắt publisher/consumer khi cần quan sát trạng thái tĩnh.
+Depending on startup timing, execution order and log lines may vary. Ready/unacked counts can change quickly; also inspect DLQ depths and stop publishers/consumers when verifying static state.
 
-## 7. Prefetch, concurrency và ACK batching
+## 7. Prefetch, Concurrency, and ACK Batching
 
-Với AUTO và MANUAL, broker cấp một “cửa sổ” delivery chưa xác nhận. Ví dụ:
+With AUTO and MANUAL, the broker grants an unacknowledged delivery "window." Example:
 
 ~~~text
 prefetch = 3
@@ -453,148 +453,148 @@ prefetch = 3
 Broker -> Consumer: message A (unacked=1)
 Broker -> Consumer: message B (unacked=2)
 Broker -> Consumer: message C (unacked=3)
-Broker: tạm dừng delivery mới đến consumer này
+Broker: pauses new deliveries to this consumer
 
 Consumer -> Broker: basicAck(A)
-Broker -> Consumer: message D (một slot được giải phóng)
+Broker -> Consumer: message D (one slot freed)
 ~~~
 
-Nếu chọn `MANUAL` mà quên ACK, số `messages_unacknowledged` có thể tăng tới prefetch rồi throughput của consumer giảm về 0. Với `AUTO`, container ACK theo sự kiện xử lý hoàn tất và có thể **gộp nhiều ACK** theo `batchSize` hoặc `messagesPerAck` (tùy loại listener container); không nhất thiết gửi một frame ngay sau từng method return.
+If using `MANUAL` and forgetting to ACK, `messages_unacknowledged` can climb to `prefetch` and consumer throughput drops to 0. With `AUTO`, the container ACKs upon processing completion and may **group multiple ACKs** via `batchSize` or `messagesPerAck` (depending on container type), rather than sending a frame immediately after every method return.
 
-| Tham số | Ảnh hưởng |
+| Parameter | Effect |
 | --- | --- |
-| `spring.rabbitmq.listener.simple.prefetch` | Số delivery chưa ACK cho mỗi consumer; điều chỉnh theo kích cỡ payload/tốc độ xử lý. |
-| `spring.rabbitmq.listener.simple.concurrency` | Số consumer chạy song song; có thể tăng throughput nhưng ảnh hưởng thứ tự xử lý. |
-| `batchSize` (Simple container) | Có thể gộp ACK/transaction theo số message hoặc kết hợp các chế độ batching. |
-| `messagesPerAck` (Direct container) | Có thể ACK nhiều message sau khi đủ số lượng hoặc hết `ackTimeout`. |
-| `basicAck(tag, true)` | ACK nhiều delivery trên **cùng channel** theo tag; chỉ an toàn khi tất cả delivery trong dải đã xử lý. |
+| `spring.rabbitmq.listener.simple.prefetch` | Unacked deliveries per consumer; tune for payload size and processing speed. |
+| `spring.rabbitmq.listener.simple.concurrency` | Parallel consumers; can raise throughput while affecting processing order. |
+| `batchSize` (Simple container) | Can batch ACKs/transactions by message count or combine with batching modes. |
+| `messagesPerAck` (Direct container) | Can ACK multiple messages after reaching count or hitting `ackTimeout`. |
+| `basicAck(tag, true)` | ACKs multiple deliveries on the **same channel** up to tag; safe only if all prior deliveries in range finished. |
 
-**Không áp dụng prefetch như một hệ thống retry.** Prefetch giới hạn số delivery đang chờ xác nhận, không quyết định số lần xử lý lại. Bài toán retry cần backoff, giới hạn attempts, DLX/quorum delivery limit và idempotency.
+**Do not treat prefetch as a retry system.** Prefetch bounds unacked in-flight deliveries, not reprocessing attempts. Retries require backoff, attempt caps, DLX/quorum delivery limits, and idempotency.
 
-Khi yêu cầu thứ tự rất chặt, cần cân nhắc `concurrency=1`, prefetch thấp và khả năng redelivery làm thay đổi thứ tự quan sát. Với nhiều consumer, thứ tự hoàn tất xử lý không nhất thiết giống thứ tự publish.
+When strict ordering is critical, consider `concurrency=1`, low prefetch, and how redeliveries affect observed order. With multiple consumers, completion order need not match publish order.
 
-## 8. Chọn mode theo loại nghiệp vụ
+## 8. Choosing a Mode by Business Use Case
 
-### Trường hợp A: sự kiện đơn hàng cần cập nhật database
+### Case A: Order Events Updating a Database
 
-Chọn `AUTO` nếu method listener xử lý đồng bộ, báo lỗi rõ ràng khi giao dịch thất bại, có retry giới hạn/DLQ và idempotency. Lợi ích là không cần giữ tham chiếu `Channel` trong business code. Đảm bảo transaction của DB hoàn tất **trước khi listener return**; nếu async background thread tiếp tục xử lý sau return, AUTO có thể ACK quá sớm.
+Choose `AUTO` when the listener executes synchronously, throws clearly on failure, and has bounded retries/DLQ and idempotency. You avoid passing `Channel` into business code. Ensure DB transactions commit **before the listener returns**; if an async background thread continues after return, AUTO can ACK prematurely.
 
-### Trường hợp B: xử lý có nhiều kết quả và cần chủ động ACK
+### Case B: Processing with Multiple Outcomes Needing Explicit ACK
 
-Chọn `MANUAL` nếu phải phân biệt rõ trạng thái:
+Choose `MANUAL` when you must distinguish outcomes explicitly:
 
-- Xử lý thành công → `basicAck(tag, false)`.
-- Payload không hợp lệ, không thể sửa bằng retry → `basicReject(tag, false)`.
-- Sự cố tạm thời → đưa vào **retry có backoff**, không `requeue=true` vô hạn ngay lập tức.
+- Success → `basicAck(tag, false)`.
+- Invalid payload unfixable by retry → `basicReject(tag, false)`.
+- Transient outage → route into **bounded retry with backoff**, not immediate infinite `requeue=true`.
 
-Với MANUAL, thiết kế nhánh xử lý sao cho **mỗi delivery có đúng một quyết định xác nhận cuối cùng**. Tránh để exception bị nuốt hoặc một path thiếu ACK.
+With MANUAL, structure control paths so **every delivery ends with exactly one final settlement**. Never swallow exceptions or leave a branch without an ACK/NACK.
 
-### Trường hợp C: telemetry cho phép bỏ lỡ
+### Case C: Expendable Telemetry
 
-`NONE` có thể giảm chi phí quản lý ACK khi việc mất một thông báo không quan trọng. Nhưng nếu telemetry vẫn phải được tổng hợp đầy đủ để kiểm toán/SLA, NONE không phù hợp. Không dùng nó chỉ với mục đích tăng tốc khi chưa đo được chi phí và rủi ro.
+`NONE` reduces ACK overhead when losing occasional messages is acceptable. Yet if telemetry must still be complete for auditing or SLA reporting, NONE is unsuitable. Do not pick it solely for speed without measuring cost and risk.
 
-## 9. Lỗi, redelivery và idempotency
+## 9. Errors, Redelivery, and Idempotency
 
-### 9.1. Requeue vô hạn
+### 9.1. Infinite Requeue Loops
 
-Nếu `AUTO` dùng `defaultRequeueRejected=true` (mặc định của container) và listener luôn ném exception, message có thể được giao lại liên tục. Tương tự, `MANUAL` gọi `basicNack(tag, false, true)` ngay mỗi lần gặp lỗi sẽ tạo hot loop, tăng CPU, log và load broker.
+If `AUTO` uses `defaultRequeueRejected=true` (the container default) and the listener always throws, a message can redeliver non-stop. Similarly, `MANUAL` calling `basicNack(tag, false, true)` on every error creates a tight loop spiking CPU, logs, and broker load.
 
-Thiết kế an toàn hơn:
+Safer design:
 
-1. Phân biệt lỗi **tạm thời** (dependency timeout, DB bị khóa) với lỗi **vĩnh viễn** (schema sai, validation fail).
-2. Retry có giới hạn với exponential backoff và jitter, hoặc delay queue/policy thích hợp.
-3. Khi hết lượt, chuyển DLQ/parking kèm metadata đủ để điều tra.
-4. Nếu message được đưa trở lại, bảo đảm consumer xử lý **idempotent**, ví dụ kiểm tra `eventId` trong bảng xử lý có unique constraint.
+1. Separate **transient** errors (dependency timeouts, DB locks) from **permanent** errors (invalid schema, validation failure).
+2. Use bounded retries with exponential backoff and jitter, or proper delay queues/policies.
+3. On exhaustion, route to a DLQ/parking queue with metadata for investigation.
+4. Ensure consumers are **idempotent** on redelivery, e.g., recording `eventId` in a processed table with a unique constraint.
 
-### 9.2. Mất kết nối sau khi ghi database
+### 9.2. Connection Loss After Writing to the Database
 
 ~~~mermaid
 sequenceDiagram
     participant Broker as RabbitMQ
-    participant L as Spring Consumer (AUTO hoặc MANUAL)
+    participant L as Spring Consumer (AUTO or MANUAL)
     participant DB as Database
     Broker->>L: OrderPaid(eventId=evt-88)
-    L->>DB: Commit thanh toán thành công
+    L->>DB: Commit payment successfully
     DB-->>L: COMMIT OK
-    Note over L,Broker: Mất TCP trước khi ACK tới broker
-    Broker->>Broker: Requeue delivery chưa ACK
+    Note over L,Broker: TCP drops before ACK reaches broker
+    Broker->>Broker: Requeue unacked delivery
     Broker->>L: Redelivery eventId=evt-88
-    L->>DB: Kiểm tra eventId đã xử lý
-    DB-->>L: Đã tồn tại → không ghi trùng
-    L->>Broker: ACK sau khi xác nhận trạng thái
+    L->>DB: Check if eventId already processed
+    DB-->>L: Exists → skip duplicate write
+    L->>Broker: ACK after verifying state
 ~~~
 
-ACK ở RabbitMQ và commit database là **hai hệ thống khác nhau**. Dù ở AUTO hay MANUAL, nếu DB commit thành công nhưng ACK thất lạc, broker có thể giao lại. Idempotency mới là cách đảm bảo tác động nghiệp vụ không bị lặp ngoài ý muốn; ACK mode một mình **không tạo exactly-once end-to-end**.
+RabbitMQ ACK and database commit occur on **two separate systems**. In either AUTO or MANUAL, if the DB commits and the ACK is lost, the broker can redeliver. Idempotency is what prevents unintended duplicate business effects; an ACK mode alone **cannot deliver end-to-end exactly-once**.
 
-### 9.3. Khi nào MANUAL không phải lựa chọn tốt hơn?
+### 9.3. When Is MANUAL Not Better?
 
-MANUAL cho quyền kiểm soát, nhưng đi cùng nhiều trường hợp lỗi: ACK thiếu, ACK trùng, ACK sai channel, NACK loop và leak unacked. Nếu yêu cầu chỉ là “ACK sau khi method đồng bộ thành công”, AUTO đã làm điều đó. Chỉ nâng lên MANUAL khi logic thực sự cần quyền quyết định ở listener.
+MANUAL offers fine-grained control, along with more failure surfaces: missing ACKs, double ACKs, wrong-channel ACKs, NACK loops, and unacked leaks. If your only goal is "ACK after synchronous method completion," AUTO already provides that. Step up to MANUAL only when logic genuinely needs explicit settlement control inside the listener.
 
-### 9.4. Publisher confirm không phải consumer ACK
+### 9.4. Publisher Confirms Are Not Consumer ACKs
 
-Hai tín hiệu thường dùng cùng tên `basic.ack` nhưng khác phạm vi:
+Two signals often share the name `basic.ack` but operate at different scopes:
 
-| Cơ chế | Ai phát tín hiệu? | Ý nghĩa |
+| Mechanism | Who Emits It? | Meaning |
 | --- | --- | --- |
-| Publisher confirms | RabbitMQ → publisher | Broker xác nhận lần publish theo điều kiện của queue đích. |
-| Consumer acknowledgements | Consumer → RabbitMQ | Consumer kết thúc việc xử lý một delivery. |
+| Publisher confirms | RabbitMQ → publisher | Broker confirms the publish per target queue semantics. |
+| Consumer acknowledgements | Consumer → RabbitMQ | Consumer completes handling of a delivery. |
 
-Publisher ACK không đảm bảo consumer đã ghi database. Consumer ACK không thay cho việc publisher kiểm tra confirm/mandatory return. Các khâu reliability phải được thiết kế cùng nhau.
+A publisher ACK does not guarantee the consumer wrote to the database. A consumer ACK does not replace checking publisher confirms/mandatory returns. All reliability stages must work together.
 
-## 10. Quan sát và xử lý sự cố
+## 10. Observability and Troubleshooting
 
-### 10.1. Kiểm tra trên broker
+### 10.1. Checking on the Broker
 
-Trên RabbitMQ Management UI, xem `Ready`, `Unacked`, `Consumers` và message rates của từng queue. Có thể dùng CLI trong vhost lab:
+In the RabbitMQ Management UI, inspect `Ready`, `Unacked`, `Consumers`, and message rates per queue. Or use the CLI in a lab vhost:
 
 ~~~bash
 rabbitmqctl list_queues -p / name messages_ready messages_unacknowledged consumers
 ~~~
 
-Diễn giải một số tình huống:
+Interpreting common observations:
 
-| Quan sát | Nguyên nhân có thể | Cách xử lý |
+| Observation | Possible Cause | Resolution |
 | --- | --- | --- |
-| `messages_unacknowledged` đạt đúng prefetch và không tăng số đã xử lý | MANUAL thiếu ACK/NACK hoặc handler bị chặn lâu | Kiểm tra mọi nhánh return/exception, DB timeout và thread dump. |
-| Queue NONE không có unacked nhưng handler báo lỗi | Broker đã coi message được ACK ngay lúc giao | Xem xét chuyển AUTO hoặc MANUAL nếu dữ liệu phải được xử lý. |
-| AUTO lặp lại cùng một message và CPU tăng | `defaultRequeueRejected=true`, listener cứ ném exception | Giới hạn retry, chuyển DLQ, phân loại lỗi. |
-| Message lỗi không tới DLQ | Chưa có DLX/binding hoặc reject lại requeue=true | Kiểm tra queue arguments, routing key và cờ `requeue`. |
-| MANUAL báo `unknown delivery tag` | ACK/NACK trùng, sai tag/channel, hoặc ACK sau reconnect | Chỉ xác nhận một lần trên đúng channel. |
-| Listener AUTO log “thành công” nhưng DB không có dữ liệu | Exception bị catch rồi return, hoặc async task chạy sau listener return | Buộc transaction hoàn tất trước return và lan truyền lỗi. |
-| Message trùng sau broker reconnect | ACK thất lạc, message chưa xác nhận bị redeliver | Idempotent handler theo `eventId`; không dựa vào `redelivered` như nguồn sự thật tuyệt đối. |
-| Startup lỗi khi NONE + transaction | `NONE` không tương thích với `channelTransacted=true` | Đổi ACK mode hoặc cấu hình transaction theo nhu cầu. |
+| `messages_unacknowledged` hits exact prefetch and processed count stalls | MANUAL missing ACK/NACK or blocked handler | Audit all return/exception paths, DB timeouts, thread dumps. |
+| NONE queue shows zero unacked while handler logs errors | Broker treated message as ACKed on dispatch | Switch to AUTO or MANUAL if data must be processed reliably. |
+| AUTO loops on same message and CPU climbs | `defaultRequeueRejected=true`, listener keeps throwing | Cap retries, route to DLQ, classify errors. |
+| Failing message never reaches DLQ | Missing DLX/binding or rejected with `requeue=true` | Verify queue arguments, routing keys, and `requeue` flag. |
+| MANUAL reports `unknown delivery tag` | Duplicate ACK/NACK, wrong tag/channel, or ACK after reconnect | Settle once on the exact delivery channel. |
+| AUTO listener logs "success" but DB lacks row | Exception caught and swallowed, or async work runs past return | Ensure transactions finish before return and propagate errors. |
+| Duplicate messages after broker reconnect | Lost ACK, unacked deliveries redelivered | Idempotent handler by `eventId`; do not rely on `redelivered` alone. |
+| Startup fails with NONE + transaction | `NONE` is incompatible with `channelTransacted=true` | Change ACK mode or transaction configuration as needed. |
 
-### 10.2. Những chỉ số cần giám sát
+### 10.2. Metrics to Monitor
 
-- `messages_ready`, `messages_unacknowledged`, số consumer, throughput ACK và reject/nack.
-- Tỷ lệ listener exception theo loại lỗi và số lần retry/redelivery.
-- Số message trong DLQ, tuổi message cũ nhất, thời gian xử lý p95/p99.
-- Số connection/channel shutdown, prefetch/concurrency hiện dùng.
-- Business event ID/correlation ID để phân biệt **duplicate delivery** và **duplicate business effect**.
+- `messages_ready`, `messages_unacknowledged`, consumer count, ACK and reject/nack throughput.
+- Listener exception rate by error class and retry/redelivery counts.
+- DLQ message count, oldest message age, p95/p99 processing duration.
+- Connection/channel shutdown counts, current prefetch/concurrency.
+- Business event ID/correlation ID to distinguish **duplicate deliveries** from **duplicate business effects**.
 
-Không ghi body chứa dữ liệu nhạy cảm vào log sản xuất chỉ để theo dõi ACK; ưu tiên event ID, routing key, queue và mã lỗi.
+Never log sensitive message bodies in production merely to trace ACKs; log event IDs, routing keys, queue names, and error codes instead.
 
-## 11. Bài thực hành
+## 11. Hands-On Practice
 
-1. Chạy ứng dụng ba queue ở phần 6 trên RabbitMQ lab và xem console khi xử lý sáu message mẫu.
-2. Kiểm tra `ack.lab.auto.dlq` và `ack.lab.manual.dlq`: mỗi queue dự kiến có một message bị reject tương ứng. `none:fail` không được chuyển vào DLQ chỉ do listener ném exception trong mode NONE.
-3. Đổi `default-requeue-rejected` từ `false` sang `true` **chỉ trong vhost test**, rồi gửi `auto:fail`. Quan sát khả năng message bị giao lại liên tục; sau khi đủ bằng chứng, dừng lab và hoàn nguyên cấu hình.
-4. Tạm bỏ dòng `channel.basicAck(deliveryTag, false)` trong handler MANUAL ở một nhánh test riêng, gửi lần lượt hơn `prefetch=10` message `manual:ok`. Quan sát `messages_unacknowledged` tăng tới giới hạn và consumer không còn nhận thêm; hoàn tác code ngay sau thử nghiệm.
-5. Đổi handler AUTO để bắt và bỏ qua exception, chạy thử trên môi trường test để chứng minh **return bình thường dẫn tới ACK**, dù mô phỏng nghiệp vụ chưa thành công.
-6. Thử `basicNack(tag, false, false)` và `basicReject(tag, false)` với queue có DLX. Đối chiếu số message trong DLQ, tránh tạo vòng requeue vô hạn.
-7. Mô phỏng crash sau DB commit nhưng trước ACK bằng bài test tích hợp, thêm khóa `eventId` để xử lý idempotent. Đánh giá khả năng redelivery và kết quả cuối cùng.
+1. Run the three-queue app from Section 6 against a lab RabbitMQ and inspect console output for the six sample messages.
+2. Check `ack.lab.auto.dlq` and `ack.lab.manual.dlq`: each should contain one rejected message. `none:fail` is not moved to a DLQ solely from the listener throwing in NONE mode.
+3. Flip `default-requeue-rejected` from `false` to `true` **only in a test vhost**, and send `auto:fail`. Observe continuous redelivery; once confirmed, stop the lab and revert the setting.
+4. Temporarily remove `channel.basicAck(deliveryTag, false)` in a dedicated test branch of the MANUAL handler and send more than `prefetch=10` `manual:ok` messages. Watch `messages_unacknowledged` climb to the cap and stop receiving more; revert immediately afterward.
+5. Modify the AUTO handler to catch and swallow exceptions in the test environment to prove **returning normally causes an ACK**, even when simulated business logic fails.
+6. Test `basicNack(tag, false, false)` and `basicReject(tag, false)` on a queue with a DLX. Check DLQ message counts while avoiding infinite requeue loops.
+7. Simulate a crash after DB commit and before ACK via an integration test, adding an `eventId` key for idempotency. Verify redelivery behavior and final state.
 
-**Tiêu chí hoàn thành:** trả lời chính xác `NONE`, `AUTO`, `MANUAL` khác nhau về thời điểm xác nhận; sử dụng đúng `basicAck/basicNack/basicReject`; giải thích được hiệu ứng `defaultRequeueRejected` và các trường hợp duplicate hoặc mất message.
+**Completion criteria:** accurately explain how `NONE`, `AUTO`, and `MANUAL` differ in settlement timing; use `basicAck/basicNack/basicReject` properly; explain `defaultRequeueRejected` effects and duplicate or message-loss scenarios.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-- [Spring AMQP – Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): định nghĩa `AcknowledgeMode.NONE/AUTO/MANUAL`, `prefetch`, `defaultRequeueRejected` và batching.
-- [Spring AMQP – Annotation-driven Listener Endpoints](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/enable.html): dùng `@RabbitListener(ackMode="MANUAL")` và delivery tag.
-- [Spring AMQP – Resilience: Recovering from Errors and Broker Failures](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): requeue, `AmqpRejectAndDontRequeueException`, `ImmediateRequeueAmqpException` và retry.
-- [Spring AMQP – Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html): `ConditionalRejectingErrorHandler`, fatal conversion errors và `rejectManual`.
-- [Spring AMQP – Asynchronous @RabbitListener Return Types](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-returns.html): cách kết hợp xử lý bất đồng bộ và ACK.
-- [Spring Boot – Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): cấu hình `spring.rabbitmq.listener.simple.*`.
-- [RabbitMQ – Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): cơ chế `basic.ack`, `basic.nack`, `basic.reject`, requeue, prefetch và phân biệt publisher/consumer confirms.
-- [RabbitMQ – Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): điều kiện dead-letter và định tuyến sang DLQ.
+- [Spring AMQP – Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `AcknowledgeMode.NONE/AUTO/MANUAL`, `prefetch`, `defaultRequeueRejected`, and batching.
+- [Spring AMQP – Annotation-driven Listener Endpoints](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/enable.html): `@RabbitListener(ackMode="MANUAL")` and delivery tags.
+- [Spring AMQP – Resilience: Recovering from Errors and Broker Failures](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): requeue, `AmqpRejectAndDontRequeueException`, `ImmediateRequeueAmqpException`, and retries.
+- [Spring AMQP – Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html): `ConditionalRejectingErrorHandler`, fatal conversion errors, and `rejectManual`.
+- [Spring AMQP – Asynchronous @RabbitListener Return Types](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-returns.html): combining async execution with ACKs.
+- [Spring Boot – Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): `spring.rabbitmq.listener.simple.*` settings.
+- [RabbitMQ – Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): `basic.ack`, `basic.nack`, `basic.reject`, requeue, prefetch, and publisher vs. consumer confirms.
+- [RabbitMQ – Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): dead-letter conditions and DLQ routing.
 
-> **Ghi nhớ:** Trong Spring AMQP, **NONE = broker auto-ack**, **AUTO = Spring ACK khi listener thành công**, **MANUAL = code listener tự ACK/NACK**. ACK đúng thời điểm giúp giảm mất message, còn retry có kiểm soát, DLQ và idempotency giúp hệ thống xử lý an toàn khi xảy ra lỗi.
+> **Takeaway:** In Spring AMQP, **NONE = broker auto-ack**, **AUTO = Spring ACKs when listener succeeds**, **MANUAL = listener code ACKs/NACKs explicitly**. Timely ACKs reduce message loss, while bounded retries, DLQs, and idempotency keep systems safe when failures occur.

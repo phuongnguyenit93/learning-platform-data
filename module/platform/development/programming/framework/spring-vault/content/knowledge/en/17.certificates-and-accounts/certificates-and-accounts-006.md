@@ -1,60 +1,60 @@
-# Dùng cơ chế tương ứng cho LDAP, Okta và RADIUS trong Spring Vault
+# Using the Appropriate Mechanism for LDAP, Okta, and RADIUS in Spring Vault
 
-## 1. Ba hệ thống danh tính, ba phương thức xác thực Vault
+## 1. Three Identity Systems, Three Vault Authentication Methods
 
-Ứng dụng Java sử dụng **Spring Vault** để truy cập HashiCorp Vault thông qua `VaultTemplate` cần chứng minh danh tính trước khi đọc secret, gọi Transit encryption hay PKI. Khi doanh nghiệp đã quản lý **tài khoản con người** bằng LDAP, Okta hoặc RADIUS, Vault cung cấp các **auth method** tương ứng để xác thực người dùng với hệ thống bên ngoài và phát hành **Vault token** mang quyền hạn phù hợp.
+A Java application using **Spring Vault** to access HashiCorp Vault via `VaultTemplate` must prove its identity before reading secrets, invoking Transit encryption, or using PKI. When an enterprise already manages **human accounts** in LDAP, Okta, or RADIUS, Vault provides corresponding **auth methods** to authenticate users against the external system and issue a **Vault token** carrying appropriate permissions.
 
-Bài này thuộc chương **Chứng thư và tài khoản**. Mục tiêu chính là chọn đúng cơ chế cho nguồn danh tính, cấu hình kết nối, ánh xạ tài khoản hoặc nhóm thành Vault policy, tích hợp với Spring Vault và kiểm tra kết quả cấp quyền. Những cơ chế này dành chủ yếu cho **đăng nhập bằng tài khoản người dùng**; ứng dụng server chạy tự động thường nên sử dụng danh tính workload như Kubernetes auth, JWT/OIDC cho workload được hỗ trợ hoặc AppRole theo mô hình triển khai. Không nên đưa mật khẩu LDAP/Okta/RADIUS của nhân viên vào service chạy nền.
+This lesson belongs to the **Certificates and Accounts** chapter. Its main goal is to select the right mechanism for the identity source, configure connectivity, map accounts or groups to Vault policies, integrate with Spring Vault, and verify authorization outcomes. These mechanisms are primarily intended for **user account logins**; automated server applications should generally use workload identities such as Kubernetes auth, JWT/OIDC for supported workloads, or AppRole depending on the deployment model. Never embed employee LDAP/Okta/RADIUS passwords in background services.
 
-### So sánh nhanh
+### Quick Comparison
 
-| Tiêu chí | LDAP | Okta auth | RADIUS |
+| Criterion | LDAP | Okta auth | RADIUS |
 | --- | --- | --- | --- |
-| Nguồn xác thực | LDAP server hoặc Active Directory | Tổ chức Okta và API xác thực của Okta | RADIUS server hỗ trợ **PAP** |
-| Auth mount mặc định | `auth/ldap/` | `auth/okta/` | `auth/radius/` |
-| Thông tin đăng nhập | Username/password | Username/password; có thể thêm TOTP/Okta Verify theo cấu hình | Username/password được RADIUS kiểm tra |
-| Ánh xạ quyền thông dụng | LDAP group hoặc người dùng → Vault policy | Okta group hoặc người dùng → Vault policy | Tên người dùng đã đăng ký → Vault policy |
-| Cấu hình chính | URL, DN, bộ lọc người dùng/nhóm, TLS, tài khoản bind tùy chọn | Domain/organization, API token, nhóm, MFA | Host, cổng UDP, shared secret, user mapping |
-| Điều cần lưu ý | DN và group filter sai, TLS không tin cậy, nhóm lồng nhau | API token/nhóm, MFA tương tác, chính sách Okta | PAP, kết nối UDP, shared secret và quyền người dùng chưa đăng ký |
+| Authentication source | LDAP server or Active Directory | Okta organization and Okta Authentication API | RADIUS server supporting **PAP** |
+| Default auth mount | `auth/ldap/` | `auth/okta/` | `auth/radius/` |
+| Login credentials | Username/password | Username/password; optionally TOTP/Okta Verify per configuration | Username/password verified by RADIUS |
+| Common permission mapping | LDAP group or user → Vault policy | Okta group or user → Vault policy | Registered username → Vault policy |
+| Key configuration | URL, DN, user/group filters, TLS, optional bind account | Domain/organization, API token, groups, MFA | Host, UDP port, shared secret, user mapping |
+| Things to watch out for | Wrong DN and group filter, untrusted TLS, nested groups | API token/groups, interactive MFA, Okta policies | PAP, UDP connectivity, shared secret, and unregistered user permissions |
 
-**LDAP auth, Okta auth và RADIUS auth không phải các secrets engine.** Chúng xác minh danh tính và phát hành token. Sau khi đăng nhập, Vault tiếp tục áp dụng ACL trên các đường dẫn của secrets engine; quyền `read` của một user không được suy ra chỉ từ việc password hợp lệ.
+**LDAP auth, Okta auth, and RADIUS auth are not secrets engines.** They verify identity and issue tokens. After login, Vault continues enforcing ACLs on secrets engine paths; a user's `read` permission cannot be inferred merely from a valid password.
 
-Luồng chung:
+General flow:
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng / CLI / Java client"] -->|"username + password"| V["Vault auth mount"]
-    V -->|"Xác minh"| I{"LDAP, Okta hoặc RADIUS"}
-    I -->|"Chấp nhận"| P["Ánh xạ user / group sang policy"]
-    I -->|"Từ chối"| X["Không phát hành Vault token"]
-    P --> T["Vault token có TTL và policy"]
-    T -->|"API call từ VaultTemplate"| A{"Vault ACL"}
-    A -->|"Cho phép"| S["KV v2 / Transit / PKI"]
-    A -->|"Từ chối"| D["403 permission denied"]
+    U["User / CLI / Java client"] -->|"username + password"| V["Vault auth mount"]
+    V -->|"Verify"| I{"LDAP, Okta, or RADIUS"}
+    I -->|"Accept"| P["Map user / group to policy"]
+    I -->|"Reject"| X["Do not issue Vault token"]
+    P --> T["Vault token with TTL and policies"]
+    T -->|"API call from VaultTemplate"| A{"Vault ACL"}
+    A -->|"Allow"| S["KV v2 / Transit / PKI"]
+    A -->|"Deny"| D["403 permission denied"]
 ~~~
 
-Một lần đăng nhập thành công chứng minh **xác thực** đã qua, còn việc đọc được secret cụ thể chứng minh **phân quyền** trên secret đó. Hai điều kiện phải được kiểm tra độc lập.
+A successful login proves **authentication** passed, whereas reading a specific secret proves **authorization** on that secret. Both conditions must be verified independently.
 
-## 2. Chuẩn bị lab: policy chung và dữ liệu kiểm thử
+## 2. Lab Preparation: Shared Policies and Test Data
 
-Ví dụ dùng một Vault test qua HTTPS, mount KV v2 tại `secret/`, hai secret giả lập và hai policy:
+The examples use a test Vault over HTTPS, a KV v2 mount at `secret/`, two dummy secrets, and two policies:
 
-| Dữ liệu | Đường dẫn logic CLI | API path dùng trong Vault ACL |
+| Data | Logical CLI Path | API Path Used in Vault ACL |
 | --- | --- | --- |
 | Reporting Dev | `secret/dev/reporting` | `secret/data/dev/reporting` |
 | Reporting Prod | `secret/prod/reporting` | `secret/data/prod/reporting` |
 
-Chuẩn bị bằng Vault admin hoặc một identity chỉ có quyền setup lab; không chạy lệnh quản trị bằng Vault token được cấp cho người dùng thường:
+Set this up with a Vault admin or an identity scoped only for lab setup; never run admin commands with a Vault token issued to regular users:
 
 ~~~bash
-# Chỉ chạy lệnh enable nếu mount secret/ chưa tồn tại.
+# Only run enable if the secret/ mount does not already exist.
 vault secrets enable -path=secret -version=2 kv
 
 vault kv put -mount=secret dev/reporting username=report-dev-sample
 vault kv put -mount=secret prod/reporting username=report-prod-sample
 ~~~
 
-Tạo file `reporting-dev-read.hcl`:
+Create `reporting-dev-read.hcl`:
 
 ~~~hcl
 path "secret/data/dev/reporting" {
@@ -62,7 +62,7 @@ path "secret/data/dev/reporting" {
 }
 ~~~
 
-Và `reporting-prod-read.hcl`:
+And `reporting-prod-read.hcl`:
 
 ~~~hcl
 path "secret/data/prod/reporting" {
@@ -70,24 +70,24 @@ path "secret/data/prod/reporting" {
 }
 ~~~
 
-Nạp chính sách vào Vault:
+Load the policies into Vault:
 
 ~~~bash
 vault policy write reporting-dev-read reporting-dev-read.hcl
 vault policy write reporting-prod-read reporting-prod-read.hcl
 ~~~
 
-Ba phương thức đăng nhập sẽ được cấu hình để tài khoản thử nghiệm có quyền `reporting-dev-read`. Phép kiểm thử quan trọng là: **đọc Dev thành công, đọc Prod bị từ chối**. Lưu ý: Vault CLI `vault kv get -mount=secret dev/reporting` tự xử lý phân đoạn `data/` của KV v2; trong ACL phải ghi rõ `secret/data/dev/reporting`.
+All three login methods will be configured so the test account receives `reporting-dev-read`. The key verification test is: **Dev read succeeds, Prod read is denied**. Note: Vault CLI `vault kv get -mount=secret dev/reporting` handles the KV v2 `data/` segment automatically; in ACLs you must write `secret/data/dev/reporting` explicitly.
 
-Tất cả tên người dùng, host và giá trị secret trong bài chỉ là ví dụ. Khi dùng hệ thống LDAP, Okta hay RADIUS thật, cần một môi trường kiểm thử được cấp phép, tài khoản chuyên dụng và đường truyền phù hợp.
+All usernames, hosts, and secret values in this lesson are illustrative only. When using real LDAP, Okta, or RADIUS systems, you need an authorized test environment, dedicated accounts, and proper network connectivity.
 
-## 3. LDAP auth: dùng directory và nhóm LDAP để cấp Vault policy
+## 3. LDAP Auth: Using Directories and LDAP Groups to Grant Vault Policies
 
-### 3.1. Khi nào chọn LDAP?
+### 3.1. When to Choose LDAP?
 
-Chọn **LDAP auth** nếu tổ chức đã có OpenLDAP hoặc Active Directory và muốn người dùng xác thực bằng tài khoản directory. Vault kết nối LDAP server để kiểm tra thông tin đăng nhập, có thể tìm người dùng và nhóm theo DN/filter, rồi ánh xạ thành policy. LDAP không yêu cầu tạo bản sao password người dùng trong Vault.
+Choose **LDAP auth** if your organization already runs OpenLDAP or Active Directory and wants users to authenticate with directory accounts. Vault connects to the LDAP server to check login credentials, can look up users and groups by DN/filter, and maps them to policies. LDAP does not require duplicating user passwords inside Vault.
 
-Ví dụ directory dùng các entry:
+Example directory entries:
 
 ~~~text
 ou=People,dc=example,dc=org
@@ -97,15 +97,15 @@ ou=Groups,dc=example,dc=org
   cn=vault-reporting-dev,ou=Groups,dc=example,dc=org
 ~~~
 
-Ví dụ nhóm `vault-reporting-dev` chứa `alice`. Để Vault tìm đúng thành viên, cần căn cứ **schema của LDAP server**: nhóm `groupOfNames` thường dùng thuộc tính `member`, trong khi một số cấu hình directory có `memberUid` hoặc `memberOf`. Không sao chép `groupfilter` giữa OpenLDAP và Active Directory nếu cấu trúc nhóm khác nhau.
+Suppose group `vault-reporting-dev` contains `alice`. For Vault to find members accurately, match the **LDAP server's schema**: `groupOfNames` commonly uses the `member` attribute, whereas some directory configurations use `memberUid` or `memberOf`. Do not copy `groupfilter` blindly between OpenLDAP and Active Directory if their group schemas differ.
 
-### 3.2. Cấu hình LDAP qua TLS
+### 3.2. Configuring LDAP over TLS
 
 ~~~bash
-# Chỉ enable khi auth/ldap chưa được mount.
+# Enable only if auth/ldap is not already mounted.
 vault auth enable -path=ldap ldap
 
-# Biến môi trường được nạp an toàn bởi phiên làm việc quản trị.
+# Environment variable loaded securely by the admin session.
 vault write auth/ldap/config \
   url="ldaps://ldap.example.org:636" \
   userdn="ou=People,dc=example,dc=org" \
@@ -119,48 +119,48 @@ vault write auth/ldap/config \
   insecure_tls=false
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `url` dùng LDAPS; `certificate` là CA PEM giúp Vault xác minh chứng thư LDAP server. Nếu server sử dụng LDAP trên cổng 389 với StartTLS, dùng `starttls=true` và cấu hình URL tương ứng. Không tắt kiểm tra TLS để giải quyết lỗi CA trong production.
-- `userdn` và `userattr` điều khiển tìm người dùng; `groupdn`, `groupfilter` và `groupattr` điều khiển việc truy vấn nhóm.
-- `binddn`/`bindpass` dùng tài khoản có quyền **tìm kiếm** người dùng và nhóm; nó không phải tài khoản được Vault cấp policy khi `alice` đăng nhập. Quyền của tài khoản bind nên là quyền đọc directory tối thiểu.
-- `{{.UserDN}}` là biến mẫu được **Vault LDAP auth** thay bằng DN đã tìm được; hai dấu ngoặc nhọn là một phần của filter, không phải cú pháp shell.
+- `url` uses LDAPS; `certificate` is the CA PEM helping Vault verify the LDAP server certificate. If the server uses LDAP on port 389 with StartTLS, use `starttls=true` and configure the URL accordingly. Never disable TLS checks to work around CA errors in production.
+- `userdn` and `userattr` control user lookup; `groupdn`, `groupfilter`, and `groupattr` control group queries.
+- `binddn`/`bindpass` uses an account permitted to **search** users and groups; it is not the account granted policies by Vault when `alice` logs in. The bind account should have minimal read-only directory privileges.
+- `{{.UserDN}}` is a template variable substituted by **Vault LDAP auth** with the resolved DN; the double braces are part of the filter, not shell syntax.
 
-Không đưa `LDAP_BIND_PASSWORD` vào source code hoặc log. Ngay cả khi lấy từ biến môi trường, việc truyền password thành đối số CLI có thể làm lộ thông tin trong danh sách tiến trình hoặc bản ghi shell ở một số hệ thống; cấu hình production nên sử dụng công cụ triển khai secret và cơ chế nhập an toàn do tổ chức quản lý.
+Never put `LDAP_BIND_PASSWORD` in source code or logs. Even when read from an environment variable, passing a password as a CLI argument can expose it in process listings or shell audit logs on some systems; production setups should use secret deployment tools and secure input mechanisms managed by the organization.
 
-### 3.3. Gắn nhóm và người dùng vào policy
+### 3.3. Mapping Groups and Users to Policies
 
 ~~~bash
-# Nhóm LDAP vault-reporting-dev được cấp quyền đọc Reporting Dev.
+# LDAP group vault-reporting-dev is granted read access to Reporting Dev.
 vault write auth/ldap/groups/vault-reporting-dev \
   policies=reporting-dev-read
 
-# Kiểm tra mapping bằng identity quản trị.
+# Inspect mapping using an admin identity.
 vault read auth/ldap/groups/vault-reporting-dev
 ~~~
 
-Nếu có nhu cầu cấp thêm quyền cá nhân trong lab, endpoint `auth/ldap/users/<username>` cho phép ánh xạ policy trực tiếp. Khi vận hành, ưu tiên ánh xạ theo nhóm nếu có thể để thay đổi nhân sự được quản lý tại directory, nhưng cần kiểm tra rằng thành viên nhóm có thực sự được Vault tìm thấy.
+If individual permissions are needed in a lab, the `auth/ldap/users/<username>` endpoint allows mapping policies directly. In operations, prefer group-based mappings where possible so personnel changes are governed in the directory, while verifying that Vault actually resolves group membership.
 
-Người dùng thử đăng nhập bằng CLI:
+A user tests logging in via the CLI:
 
 ~~~bash
 vault login -method=ldap username=alice
-# CLI sẽ yêu cầu nhập mật khẩu mà không hiển thị khi gõ.
+# The CLI prompts for the password without echoing characters.
 ~~~
 
-Sau đăng nhập, Vault trả về token và danh sách policy. Nếu password đúng nhưng nhóm không được ánh xạ, user có thể vẫn đăng nhập thành công nhưng không nhận `reporting-dev-read`. Đây là lý do phải kiểm tra **policy và quyền thực tế**, không chỉ kiểm tra thành công login.
+After login, Vault returns a token and a list of policies. If the password is correct but the group is not mapped, the user can still log in successfully without receiving `reporting-dev-read`. That is why you must verify **actual policies and permissions**, not merely login success.
 
-Thử cả password sai, nhóm không có mapping, lỗi CA và thay đổi membership. Với một thành viên bị thu hồi quyền, cần xem xét **revoke Vault token đã phát hành**: cập nhật LDAP group không tự thay đổi policy trên token còn hiệu lực.
+Test wrong passwords, unmapped groups, CA errors, and membership changes. When a member's access is revoked, consider **revoking already-issued Vault tokens**: updating an LDAP group does not automatically alter policies on still-valid tokens.
 
-## 4. Okta auth: xác thực danh tính tập trung và kiểm tra MFA
+## 4. Okta Auth: Centralized Identity Authentication and MFA Checks
 
-### 4.1. Chọn đúng loại tích hợp với Okta
+### 4.1. Choosing the Right Okta Integration Type
 
-Vault **Okta auth** sử dụng đăng nhập username/password qua Okta Authentication API; tùy cấu hình tổ chức, người dùng có thể cần Okta Verify Push hoặc mã TOTP. Phương thức này khác với **Vault JWT/OIDC auth**: đăng nhập browser bằng redirect và ID token/OIDC nên được thiết kế riêng với auth method `jwt/` nếu đó là yêu cầu. Không đánh đồng “có Okta” với “phải dùng okta auth”; lựa chọn tùy mô hình tương tác và chính sách IdP.
+Vault **Okta auth** uses username/password login via the Okta Authentication API; depending on organizational settings, users may need Okta Verify Push or a TOTP code. This differs from **Vault JWT/OIDC auth**: browser redirect login and ID token/OIDC flows should be designed separately with the `jwt/` auth method if that is the requirement. Do not equate "we use Okta" with "we must use Okta auth"; the choice depends on the interaction model and IdP policy.
 
-Okta auth thích hợp khi tổ chức dùng Okta cho nhân sự, muốn xác thực từ Vault CLI hoặc một ứng dụng có **phiên đăng nhập người dùng tương tác** và ánh xạ Okta group thành Vault policy. Không sử dụng mật khẩu và mã MFA của một cá nhân làm thông tin đăng nhập lâu dài cho daemon.
+Okta auth fits when an organization uses Okta for employees, wants authentication from the Vault CLI or an application with an **interactive user login session**, and maps Okta groups to Vault policies. Never use an individual's password and MFA codes as long-lived credentials for a background daemon.
 
-### 4.2. Cấu hình Okta organization
+### 4.2. Configuring an Okta Organization
 
 ~~~bash
 vault auth enable -path=okta okta
@@ -171,13 +171,13 @@ vault write auth/okta/config \
   api_token="$OKTA_API_TOKEN"
 ~~~
 
-Thay `dev-example` bằng tên organization thực tế. Tên host có thể khác `okta.com` khi tổ chức dùng miền hỗ trợ khác; xác nhận với quản trị Okta trước khi cấu hình.
+Replace `dev-example` with your actual organization name. The host may differ from `okta.com` when an organization uses another supported domain; confirm with your Okta administrator before configuring.
 
-`api_token` để Vault gọi API Okta, trong đó có truy vấn group membership. Khi thiếu API token, không nên kỳ vọng Vault tự lấy được nhóm từ Okta; việc chỉ dựa vào cấu hình nhóm cục bộ khi không có API token là cách vận hành đã bị cảnh báo về hỗ trợ trong tài liệu Vault. Token này cần quyền Okta API tối thiểu và phải được lưu, luân chuyển, thu hồi theo chính sách doanh nghiệp.
+`api_token` allows Vault to call the Okta API, including querying group membership. Without an API token, do not expect Vault to fetch groups from Okta automatically; relying solely on local group mappings without an API token has deprecation/support caveats in Vault documentation. This token needs minimal Okta API privileges and must be stored, rotated, and revoked under enterprise policy.
 
-### 4.3. Ánh xạ Okta group và kiểm thử MFA
+### 4.3. Mapping Okta Groups and Testing MFA
 
-Giả sử user `bob` thuộc nhóm Okta `vault-reporting-dev`. Tại Vault:
+Suppose user `bob` belongs to Okta group `vault-reporting-dev`. In Vault:
 
 ~~~bash
 vault write auth/okta/groups/vault-reporting-dev \
@@ -186,40 +186,40 @@ vault write auth/okta/groups/vault-reporting-dev \
 vault read auth/okta/groups/vault-reporting-dev
 ~~~
 
-Mặc dù tên nhóm trong LDAP và Okta có thể giống nhau, các mapping `auth/ldap/groups/...` và `auth/okta/groups/...` thuộc **hai auth mount độc lập**. Một mapping ở LDAP không tự tạo mapping tương ứng ở Okta.
+Even though group names in LDAP and Okta may be identical, `auth/ldap/groups/...` and `auth/okta/groups/...` belong to **two independent auth mounts**. A mapping in LDAP does not automatically create a corresponding mapping in Okta.
 
-Đăng nhập tương tác:
+Interactive login:
 
 ~~~bash
 vault login -method=okta username=bob
 ~~~
 
-Với phương thức MFA phù hợp, Vault CLI có thể xử lý các bước Okta Verify Push hoặc chấp nhận TOTP:
+With a supported MFA factor, the Vault CLI can handle Okta Verify Push steps or accept TOTP:
 
 ~~~bash
-# Người dùng nhập giá trị TOTP thực tế từ thiết bị của mình.
+# The user enters the actual TOTP value from their device.
 vault login -method=okta username=bob totp=123456 provider=OKTA
 ~~~
 
-Mã `123456` chỉ là placeholder để hiểu hình dạng lệnh, không phải mã dùng được. Truyền OTP trực tiếp trên command line có thể để lại dấu vết trong history hoặc process listing; ưu tiên hình thức đăng nhập tương tác được tổ chức phê duyệt. Nếu có nhiều TOTP provider, `provider` giúp xác định nguồn mã; khả năng MFA cụ thể phụ thuộc chính sách Okta và phiên bản Vault.
+The code `123456` is only a placeholder illustrating command syntax, not a usable code. Passing an OTP directly on the command line can leave traces in shell history or process listings; prefer organization-approved interactive login flows. When multiple TOTP providers exist, `provider` identifies the code source; specific MFA capabilities depend on Okta policies and the Vault version.
 
-**Cảnh báo:** không bật `bypass_okta_mfa` để tránh các ca login tương tác thất bại; điều đó có thể làm giảm bảo vệ hoặc bỏ qua trạng thái tài khoản quan trọng. Nếu cần chính sách MFA ở Vault, đánh giá khả năng MFA riêng của Vault và quy tắc IdP.
+**Warning:** do not enable `bypass_okta_mfa` to avoid interactive login failures; that can weaken security or skip important account-state checks. If Vault-level MFA policies are needed, evaluate Vault's own MFA capabilities and IdP rules.
 
-Kiểm tra cả trường hợp MFA bị từ chối, user không thuộc nhóm mapped và API token Okta thiếu quyền truy vấn nhóm. Vì MFA có thể cần thiết bị thật, tách bài test tương tác khỏi unit test CI, không cố định OTP cá nhân trong mã.
+Test denied MFA, users outside mapped groups, and Okta API tokens lacking group-query permissions. Because MFA may require a physical device, separate interactive tests from CI unit tests and never hardcode personal OTPs in code.
 
-## 5. RADIUS auth: xác thực qua RADIUS server và quản lý user mapping
+## 5. RADIUS Auth: Authenticating via RADIUS Server and Managing User Mappings
 
-### 5.1. Đặc điểm và giới hạn
+### 5.1. Characteristics and Limitations
 
-Vault **RADIUS auth** tương tác với RADIUS server chấp nhận cơ chế **PAP** (Password Authentication Protocol). Vault là bên gửi yêu cầu xác thực tới RADIUS theo host, cổng và **shared secret** đã cấu hình. Khi RADIUS chấp nhận, Vault có thể ánh xạ tên user đã đăng ký sang Vault policy.
+Vault **RADIUS auth** communicates with a RADIUS server accepting the **PAP** (Password Authentication Protocol) mechanism. Vault sends authentication requests to RADIUS using the configured host, port, and **shared secret**. When RADIUS accepts, Vault can map a registered username to Vault policies.
 
-RADIUS thường xuất hiện trong hạ tầng xác thực tập trung hiện có, nhưng cần lưu ý:
+RADIUS often appears in legacy centralized authentication infrastructure, with important caveats:
 
-- RADIUS truyền thống thường dùng **UDP cổng 1812** và shared secret giữa hai bên. Không coi cơ chế này tương đương kênh HTTPS end-to-end; bảo vệ mạng giữa Vault và RADIUS bằng phân vùng mạng, tunnel hoặc cách tương ứng với chính sách tổ chức.
-- Cơ chế **PAP** đòi hỏi server hỗ trợ đúng dạng xác thực; không giả định mọi RADIUS server chỉ hỗ trợ EAP/CHAP đều tương thích.
-- Vault **không tự suy ra Vault policy từ mọi nhóm RADIUS** như cách LDAP/Okta tra cứu group. Thiết kế phổ biến là ánh xạ tên user cụ thể hoặc policy chung cho user chưa đăng ký.
+- Traditional RADIUS typically uses **UDP port 1812** and a shared secret between both sides. Do not treat this as equivalent to an end-to-end HTTPS channel; protect traffic between Vault and RADIUS via network segmentation, tunnels, or controls matching organizational policy.
+- **PAP** requires the server to support that authentication method; do not assume every RADIUS server configured solely for EAP/CHAP is compatible.
+- Vault **does not automatically derive Vault policies from arbitrary RADIUS groups** the way LDAP/Okta query groups. The common pattern is mapping specific usernames or assigning a general policy for unregistered users.
 
-### 5.2. Kết nối RADIUS server
+### 5.2. Connecting a RADIUS Server
 
 ~~~bash
 vault auth enable -path=radius radius
@@ -232,9 +232,9 @@ vault write auth/radius/config \
   token_ttl=15m
 ~~~
 
-`RADIUS_SHARED_SECRET` phải được lấy qua cơ chế cung cấp bí mật an toàn, không commit vào repo hay ghi vào log. Tham số `unregistered_user_policies=""` chủ ý tránh cấp một policy ứng dụng cho tất cả tài khoản mà RADIUS đã xác thực nhưng Vault chưa có user mapping. Không thêm quyền `reporting-dev-read` vào giá trị này nếu chỉ một nhóm người dùng cụ thể được phép đọc secret.
+`RADIUS_SHARED_SECRET` must come from a secure secret delivery mechanism, never committed to repos or printed to logs. Setting `unregistered_user_policies=""` intentionally prevents granting an application policy to every account authenticated by RADIUS that lacks a Vault user mapping. Never add `reporting-dev-read` to this value if only a specific subset of users should read the secret.
 
-Ánh xạ người dùng `carol`:
+Map user `carol`:
 
 ~~~bash
 vault write auth/radius/users/carol \
@@ -243,23 +243,23 @@ vault write auth/radius/users/carol \
 vault read auth/radius/users/carol
 ~~~
 
-Đăng nhập:
+Log in:
 
 ~~~bash
 vault login -method=radius username=carol
 ~~~
 
-Người dùng nhập mật khẩu tương ứng khi Vault CLI yêu cầu. Với user RADIUS xác thực thành công nhưng chưa có mapping trong `auth/radius/users/`, Vault vẫn có thể phát hành token với policy mặc định; nó **không mặc nhiên** nhận policy Dev nếu `unregistered_user_policies` để rỗng. Vì thế, cần kiểm tra quyền truy cập KV để chứng minh từ chối.
+The user enters the corresponding password when prompted by the Vault CLI. For a RADIUS user who authenticates successfully without a mapping in `auth/radius/users/`, Vault may still issue a token with the default policy; it does **not automatically** receive the Dev policy when `unregistered_user_policies` is empty. Therefore, test KV access to verify denial.
 
-Khi test RADIUS, thử password sai, user chưa mapped, lỗi shared secret/UDP và đọc key ngoài policy. Nếu cần quyền theo nhóm phức tạp, hãy xác định cách đồng bộ user mapping hoặc cân nhắc cơ chế xác thực có group mapping phù hợp.
+When testing RADIUS, test wrong passwords, unmapped users, shared secret/UDP failures, and reading keys outside policy. If complex group-based permissions are required, define how user mappings are synchronized or consider an auth mechanism with native group mapping.
 
-## 6. Gọi từ Java bằng Spring Vault
+## 6. Calling from Java with Spring Vault
 
-Spring Vault hỗ trợ nhóm phương thức đăng nhập username/password cho `userpass`, **LDAP**, **Okta** và **RADIUS**. Ở các phiên bản hiện đại, `UsernamePasswordAuthenticationOptions` cho phép chọn **auth mount path** qua `.path(...)`; `UsernamePasswordAuthentication` sử dụng thông tin đó để lấy Vault token. Phần đọc secret sau xác thực vẫn dùng `VaultTemplate`, bất kể người dùng đăng nhập qua nguồn nào.
+Spring Vault supports username/password login methods for `userpass`, **LDAP**, **Okta**, and **RADIUS**. In modern versions, `UsernamePasswordAuthenticationOptions` lets you choose the **auth mount path** via `.path(...)`; `UsernamePasswordAuthentication` uses that information to obtain a Vault token. Reading secrets after authentication still uses `VaultTemplate`, regardless of which identity source authenticated the user.
 
-### 6.1. Cấu hình `ClientAuthentication` theo mount
+### 6.1. Configuring `ClientAuthentication` by Mount
 
-Đây là ví dụ cho một ứng dụng **tương tác có quyền sử dụng tài khoản thử nghiệm**, với cấu hình kết nối Vault qua HTTPS:
+This is an example for an **interactive application authorized to use test accounts**, configured to connect to Vault over HTTPS:
 
 ~~~java
 import java.net.URI;
@@ -311,24 +311,24 @@ public class HumanVaultAuthenticationConfig extends AbstractVaultConfiguration {
 }
 ~~~
 
-Các thuộc tính `@Value` sử dụng cú pháp `${...}` của Spring; đây chỉ là ví dụ wiring. Đọc mật khẩu từ nguồn credential được bảo vệ, không đưa vào Git hoặc log.
+`@Value` properties use Spring's `${...}` syntax; this is wiring illustration only. Load passwords from a protected credential source and never commit them to Git or logs.
 
-Các property ví dụ:
+Example properties:
 
 ~~~properties
 example.vault.uri=https://vault.example.org:8200
 example.vault.auth-mount=ldap
 example.vault.username=alice
-# Mật khẩu được cung cấp bằng nguồn bí mật bảo mật, không commit.
+# Password supplied via a secure secret source, never committed.
 ~~~
 
-Đổi `example.vault.auth-mount` thành `okta` hoặc `radius` để chọn phương thức khác; mỗi mount phải được admin cấu hình trước. **Không mặc định** `userpass`: nếu bỏ `.path("ldap")`, trình đăng nhập có thể gọi sai backend. Với môi trường có mount tùy chỉnh như `corp-ldap/`, cần sửa allowlist và path khớp chính xác với auth mount thật.
+Change `example.vault.auth-mount` to `okta` or `radius` to select another method; each mount must be preconfigured by an admin. **Do not default** to `userpass`: omitting `.path("ldap")` can cause login to hit the wrong backend. In environments with custom mounts like `corp-ldap/`, update the allowlist and path to match the actual auth mount exactly.
 
-**Về MFA Okta:** `UsernamePasswordAuthenticationOptions` cũng có tùy chọn `.totp(...)` trong các phiên bản hỗ trợ. Chỉ dùng nếu mã được lấy từ người dùng trong phiên đăng nhập phù hợp và làm mới mỗi lần; ví dụ cấp password cố định ở trên không bao quát luồng Okta Push/number challenge. Nên thiết kế một ứng dụng đăng nhập tương tác hoặc OIDC cho luồng tương ứng.
+**Regarding Okta MFA:** `UsernamePasswordAuthenticationOptions` also offers `.totp(...)` in supported versions. Use it only if the code is collected from the user during an interactive login session and refreshed each time; the static password wiring above does not cover Okta Push/number-challenge flows. Design an interactive login app or OIDC for those flows.
 
-**Về vòng đời mật khẩu:** ví dụ `@Value` chỉ minh họa cấu hình; môi trường production cần nguồn credential bảo mật, cơ chế xóa khỏi bộ nhớ khi có thể, TLS tin cậy và cách luân chuyển khi password hết hạn. Các phiên bản Spring Vault có thể khác API cấu hình; đối chiếu tài liệu đúng version dự án.
+**Regarding password lifecycle:** the `@Value` example only illustrates configuration; production environments require secure credential sources, clearing from memory where feasible, trusted TLS, and rotation handling when passwords expire. Configuration APIs may vary across Spring Vault versions; consult documentation for your project's exact version.
 
-### 6.2. Đọc KV v2 sau khi đã xác thực
+### 6.2. Reading KV v2 After Authentication
 
 ~~~java
 import java.util.Map;
@@ -364,142 +364,142 @@ public class ReportingSettingsService {
 }
 ~~~
 
-Việc `VaultTemplate` đọc được `dev/reporting` dựa trên policy của Vault token. Nếu đổi đường dẫn thành `prod/reporting` nhưng token chỉ có policy `reporting-dev-read`, request phải bị Vault từ chối. Với KV v2, phương thức `opsForVersionedKeyValue("secret")` nhận **mount path** còn `.get("dev/reporting")` nhận **key path**; không thêm `data/` vào đây.
+Whether `VaultTemplate` can read `dev/reporting` depends on the Vault token's policy. If you switch the path to `prod/reporting` while the token only carries `reporting-dev-read`, Vault must reject the request. For KV v2, `opsForVersionedKeyValue("secret")` takes the **mount path** and `.get("dev/reporting")` takes the **key path**; do not add `data/` here.
 
-Spring Vault cung cấp `SessionManager` để quản lý token xác thực, bao gồm khả năng làm mới hoặc đăng nhập lại khi cấu hình phù hợp. Token từ LDAP/Okta/RADIUS không sống mãi; xử lý `403`, token hết hạn và thay đổi quyền theo chính sách backend và phiên người dùng. Không log password, token hoặc nội dung secret từ exception/HTTP body.
+Spring Vault provides `SessionManager` to manage the authentication token, including renewal or re-authentication when configured appropriately. Tokens from LDAP/Okta/RADIUS do not live forever; handle `403` responses, token expiration, and permission changes according to backend policies and user sessions. Never log passwords, tokens, or secret contents from exceptions or HTTP bodies.
 
-### 6.3. Phân biệt người dùng tương tác và máy chủ chạy nền
+### 6.3. Distinguishing Interactive Users from Background Servers
 
-| Tình huống | Phương án phù hợp |
+| Scenario | Appropriate Approach |
 | --- | --- |
-| Nhân viên dùng Vault CLI và có tài khoản LDAP | LDAP auth + nhóm LDAP ánh xạ policy. |
-| Nhân viên dùng Okta và phải qua MFA | Okta auth tương tác hoặc OIDC auth theo yêu cầu đăng nhập. |
-| Doanh nghiệp có RADIUS/PAP và tài khoản thử nghiệm | RADIUS auth + user mapping riêng. |
-| Java backend chạy không có người dùng đăng nhập | Xác thực theo workload (Kubernetes/JWT/AppRole...) và policy service riêng. |
-| UI có người dùng LDAP/Okta nhưng backend cần secret dịch vụ | Tách danh tính người dùng ứng dụng với danh tính service của backend; tránh tái sử dụng password người dùng làm credential dài hạn. |
+| Employee using Vault CLI with an LDAP account | LDAP auth + LDAP groups mapped to policies. |
+| Employee using Okta and required to pass MFA | Interactive Okta auth or OIDC auth per login requirements. |
+| Enterprise with RADIUS/PAP and test accounts | RADIUS auth + dedicated user mappings. |
+| Java backend running without a logged-in user | Workload authentication (Kubernetes/JWT/AppRole...) and a dedicated service policy. |
+| UI has LDAP/Okta users while backend needs service secrets | Separate application user identity from backend service identity; avoid reusing user passwords as long-lived credentials. |
 
-Trong ứng dụng web nhiều người dùng, một singleton `VaultTemplate` dùng một `SessionManager` chung thường mang **một danh tính Vault**. Không dùng nó như một cách ngầm định để đại diện đồng thời cho mọi tài khoản nhân viên; nếu cần phân quyền Vault theo từng người, phải thiết kế phiên và token riêng theo từng identity, quản lý revoke và không để lộ token giữa request.
+In a multi-user web application, a singleton `VaultTemplate` backed by a shared `SessionManager` normally holds **one Vault identity**. Do not use it implicitly to represent all employee accounts simultaneously; if per-user Vault authorization is needed, design separate per-identity sessions and tokens, manage revocation, and prevent token leakage across requests.
 
-## 7. Kiểm thử đăng nhập và chính sách quyền truy cập
+## 7. Testing Logins and Access Policies
 
-Ba auth method có API login tương tự nhau. Khi mount tại đường dẫn mặc định, người dùng nhập password và Vault trả về token trong `auth.client_token` nếu đăng nhập thành công:
+All three auth methods share similar login APIs. When mounted at their default paths, the user submits a password and Vault returns a token in `auth.client_token` on success:
 
-| Method | Đường dẫn API login |
+| Method | Login API Path |
 | --- | --- |
 | LDAP | `POST /v1/auth/ldap/login/:username` |
 | Okta | `POST /v1/auth/okta/login/:username` |
 | RADIUS | `POST /v1/auth/radius/login/:username` |
 
-Request body cơ bản:
+Basic request body:
 
 ~~~json
 {
-  "password": "MẬT_KHẨU_CHỈ_DÙNG_CHO_TEST"
+  "password": "PASSWORD_FOR_TEST_ONLY"
 }
 ~~~
 
-Nếu Okta cần TOTP, có thể có thêm field `totp` và `provider`. Không gửi password qua HTTP thường, không gửi JSON chứa password vào log/trace và không đưa vào bài kiểm thử tự động chạy trên môi trường không bảo mật.
+If Okta requires TOTP, additional `totp` and `provider` fields may be included. Never send passwords over plain HTTP, never send JSON containing passwords to logs/traces, and never place them into automated tests running in unsecured environments.
 
-### 7.1. Ma trận test tối thiểu
+### 7.1. Minimum Test Matrix
 
-| Ca | Identity | Kết quả đăng nhập | Kết quả KV v2 |
+| Case | Identity | Login Result | KV v2 Result |
 | --- | --- | --- | --- |
-| LDAP-01 | LDAP `alice`, nhóm `vault-reporting-dev` | PASS | Đọc Dev PASS; Prod DENY. |
-| LDAP-02 | LDAP user khác, password sai | DENY | Không nhận Vault token. |
-| LDAP-03 | LDAP user hợp lệ nhưng không có mapping policy | Có thể PASS | Dev DENY. |
-| OKTA-01 | Okta `bob`, nhóm phù hợp, MFA hoàn thành | PASS | Đọc Dev PASS; Prod DENY. |
-| OKTA-02 | Okta `bob`, MFA bị từ chối | DENY | Không nhận Vault token. |
-| OKTA-03 | Okta user không thuộc group mapped | Có thể PASS | Dev DENY. |
-| RADIUS-01 | RADIUS `carol`, có user mapping | PASS | Đọc Dev PASS; Prod DENY. |
-| RADIUS-02 | RADIUS user bị từ chối | DENY | Không nhận Vault token. |
-| RADIUS-03 | RADIUS user hợp lệ, chưa đăng ký | Có thể PASS | Dev DENY khi `unregistered_user_policies` không cấp quyền. |
-| TTL-01 | Token Vault đã hết hạn hoặc bị revoke | Không cần login lại ở bước này | Request bằng token cũ DENY; cần xác thực lại. |
+| LDAP-01 | LDAP `alice`, group `vault-reporting-dev` | PASS | Dev read PASS; Prod DENY. |
+| LDAP-02 | Another LDAP user, wrong password | DENY | No Vault token issued. |
+| LDAP-03 | Valid LDAP user with no mapped policy | May PASS | Dev DENY. |
+| OKTA-01 | Okta `bob`, matching group, MFA completed | PASS | Dev read PASS; Prod DENY. |
+| OKTA-02 | Okta `bob`, MFA denied | DENY | No Vault token issued. |
+| OKTA-03 | Okta user not in mapped group | May PASS | Dev DENY. |
+| RADIUS-01 | RADIUS `carol`, with user mapping | PASS | Dev read PASS; Prod DENY. |
+| RADIUS-02 | RADIUS user rejected | DENY | No Vault token issued. |
+| RADIUS-03 | Valid RADIUS user, unregistered | May PASS | Dev DENY when `unregistered_user_policies` grants no access. |
+| TTL-01 | Vault token expired or revoked | No login at this step | Requests with old token DENY; re-authentication required. |
 
-Để kiểm tra capability thực tế cho một token **đã được cấp đúng user**, dùng:
+To check actual capabilities for a token **already issued to the target user**, run:
 
 ~~~bash
 vault token capabilities secret/data/dev/reporting
 vault token capabilities secret/data/prod/reporting
 ~~~
 
-Với policy `reporting-dev-read`, key Dev phải có `read` và key Prod phải không có `read` (thường hiển thị `deny`). Xác nhận tiếp bằng request thật:
+With policy `reporting-dev-read`, the Dev key must show `read` and the Prod key must lack `read` (usually displaying `deny`). Confirm further with real requests:
 
 ~~~bash
 vault kv get -mount=secret dev/reporting
 vault kv get -mount=secret prod/reporting
 ~~~
 
-Lệnh thứ hai phải trả lỗi phân quyền. Nếu gặp `404` vì key thiếu, `503` vì Vault không sẵn sàng, lỗi DNS hoặc TLS, **không** đánh dấu ca “Prod DENY” là PASS: phải xác định đúng lỗi quyền (thường `403 permission denied`).
+The second command must return an authorization error. If you hit `404` because the key is missing, `503` because Vault is unavailable, or DNS/TLS errors, do **not** mark the "Prod DENY" case as PASS: confirm an actual permission error (typically `403 permission denied`).
 
-Không chạy các phép thử quyền bằng root token: root token bỏ qua ACL thông thường, khiến kết quả không đại diện cho người dùng thực. Bài test đăng nhập và bài test truy cập KV cần giữ hai kết quả riêng biệt.
+Never run permission tests with a root token: a root token bypasses normal ACLs, making results unrepresentative of real users. Keep login test outcomes and KV access test outcomes separate.
 
-## 8. Lỗi hay gặp và cách khoanh vùng
+## 8. Common Errors and Fault Isolation
 
-| Triệu chứng | Nơi điều tra | Gợi ý xử lý |
+| Symptom | Where to Investigate | Troubleshooting Hint |
 | --- | --- | --- |
-| LDAP login lỗi dù password đúng | LDAP connection, TLS/CA, `userdn`, `userattr`, `binddn`/`bindpass` | Kiểm tra mạng, CA, quyền search và DN thực tế. |
-| LDAP login PASS nhưng thiếu policy | `groupdn`, `groupfilter`, `groupattr`, group mapping | Đọc group mapping và kết quả membership; đối chiếu schema directory. |
-| Okta login lỗi sau password | Okta status/MFA, host, organization, xác thực Okta API | Kiểm tra user status, MFA và cấu hình Okta; không tắt MFA để vượt qua lỗi. |
-| Okta login PASS nhưng nhóm không được ánh xạ | Okta API token, group membership, `auth/okta/groups/` | Xác minh quyền token API, tên nhóm, mapping. |
-| RADIUS login timeout | Host/UDP 1812, firewall, shared secret, RADIUS backend | Đọc log phía Vault và RADIUS, kiểm tra đường mạng an toàn. |
-| RADIUS login PASS nhưng Dev bị DENY | User mapping hoặc `unregistered_user_policies` không cấp quyền | Xem `auth/radius/users/:username`, xác minh chính sách mong đợi. |
-| Login PASS nhưng KV trả `403` | Vault ACL và KV v2 API path | Kiểm tra `secret/data/...` và danh sách policy/token. |
-| Đổi nhóm nhưng token cũ vẫn đọc được | Policy được gán khi token phát hành | Thu hồi token cần thiết, giảm TTL, tổ chức lại phiên đăng nhập. |
-| Java login sai backend | Mount path cấu hình sai hoặc thiếu `.path(...)` | Đối chiếu `vault auth list`, sửa tên mount trong `UsernamePasswordAuthenticationOptions`. |
-| Java thỉnh thoảng không đọc được secret | Token TTL/renewal, không có refresh credential, lỗi mạng | Theo dõi token lifecycle, kiểm tra `SessionManager`, không lặp lại login vô hạn khi password sai. |
+| LDAP login fails despite right password | LDAP connection, TLS/CA, `userdn`, `userattr`, `binddn`/`bindpass` | Check network, CA, search permissions, and actual DNs. |
+| LDAP login PASSES but policy is missing | `groupdn`, `groupfilter`, `groupattr`, group mapping | Inspect group mappings and membership results; check directory schema. |
+| Okta login fails after password | Okta status/MFA, host, organization, Okta API auth | Check user status, MFA, and Okta config; do not disable MFA to bypass errors. |
+| Okta login PASSES but groups are not mapped | Okta API token, group membership, `auth/okta/groups/` | Verify API token permissions, group names, and mappings. |
+| RADIUS login times out | Host/UDP 1812, firewall, shared secret, RADIUS backend | Inspect Vault and RADIUS logs; verify secure network path. |
+| RADIUS login PASSES but Dev is DENIED | User mapping or `unregistered_user_policies` grants no access | Check `auth/radius/users/:username`, verify expected policy. |
+| Login PASSES but KV returns `403` | Vault ACL and KV v2 API path | Check `secret/data/...` and token/policy list. |
+| Group changed but old token still reads | Policies are attached when the token is issued | Revoke tokens as needed, shorten TTLs, re-establish user sessions. |
+| Java logs into wrong backend | Misconfigured mount path or missing `.path(...)` | Compare `vault auth list`, fix mount name in `UsernamePasswordAuthenticationOptions`. |
+| Java intermittently fails to read secrets | Token TTL/renewal, no credential refresh, network errors | Track token lifecycle, check `SessionManager`, avoid infinite login retries on wrong password. |
 
-Nếu Vault bật audit device, đối chiếu bản ghi ở `auth/ldap/login`, `auth/okta/login`, `auth/radius/login` và `secret/data/...` để xác định lỗi xảy ra tại **đăng nhập** hay **truy cập secret**. Không xuất mật khẩu, shared secret, API token, OTP hoặc Vault token vào log ứng dụng. Audit log cũng phải được kiểm soát quyền đọc và thời hạn lưu trữ.
+If Vault has an audit device enabled, inspect records at `auth/ldap/login`, `auth/okta/login`, `auth/radius/login`, and `secret/data/...` to determine whether an error occurred at **login** or **secret access**. Never emit passwords, shared secrets, API tokens, OTPs, or Vault tokens into application logs. Audit logs must also have controlled read permissions and retention periods.
 
-Trong hệ thống production, theo dõi lỗi login theo auth mount, tỷ lệ `403` trên secrets engine, token revocation/expiration, độ trễ IdP và sự cố kết nối LDAP/Okta/RADIUS. Thiết lập giới hạn retry và cảnh báo phù hợp để tránh tạo cơn bão đăng nhập khi hệ thống xác thực bên ngoài gián đoạn.
+In production systems, monitor login failures by auth mount, `403` rates on secrets engines, token revocation/expiration, IdP latency, and LDAP/Okta/RADIUS connectivity issues. Configure bounded retries and appropriate alerts to avoid triggering login storms during external identity outages.
 
-## 9. Cách áp dụng chính sách bảo mật và vòng đời tài khoản
+## 9. Applying Security Policies and Account Lifecycles
 
-### Tối thiểu hóa quyền
+### Least Privilege
 
-1. **TLS/transport:** Vault phải được truy cập qua HTTPS với certificate được xác minh; LDAP nên dùng LDAPS/StartTLS; kết nối RADIUS PAP cần được bảo vệ bởi hạ tầng mạng thích hợp.
-2. **Secret quản trị:** LDAP bind password, Okta API token và RADIUS shared secret phải được cấp quyền tối thiểu, bảo vệ khi lưu và luân chuyển định kỳ.
-3. **Vault policy:** Cấp `read` trên key cụ thể; không cấp `root`, `sudo`, `secret/*` hoặc capability sửa/xóa cho người chỉ cần đọc.
-4. **Token lifecycle:** Đặt TTL/max TTL phù hợp; kiểm tra revoke khi nhân viên nghỉ hoặc thay đổi quyền. Vault token có TTL riêng với lease của dynamic secret và hạn dùng chứng thư PKI.
-5. **Phân tách auth method:** Không vì LDAP, Okta, RADIUS cùng cho một policy mà cho phép mọi danh tính cùng quyền. Mỗi mapping phải được quản lý và kiểm tra riêng.
-6. **MFA:** Giữ MFA của IdP theo chính sách; TOTP là yếu tố chỉ dùng một lần, không phải cấu hình cố định của Spring service.
+1. **TLS/transport:** Vault must be accessed over HTTPS with verified certificates; LDAP should use LDAPS/StartTLS; RADIUS PAP traffic must be protected by appropriate network infrastructure.
+2. **Admin secrets:** LDAP bind passwords, Okta API tokens, and RADIUS shared secrets must carry least privilege, be stored securely, and be rotated periodically.
+3. **Vault policies:** Grant `read` on specific keys; never grant `root`, `sudo`, `secret/*`, or modify/delete capabilities to read-only users.
+4. **Token lifecycle:** Set appropriate TTL/max TTL; verify revocation when employees leave or change roles. Vault tokens have lifecycles separate from dynamic secret leases and PKI certificate lifetimes.
+5. **Auth method isolation:** Just because LDAP, Okta, and RADIUS share a policy name does not mean all identities share identical rights. Every mapping must be managed and verified independently.
+6. **MFA:** Preserve IdP MFA per policy; TOTP is a one-time factor, not a static setting in a Spring service.
 
-**Khi phạm vi thay đổi:** đăng nhập bằng chứng thư X.509 dùng Vault **cert auth** với mTLS. Dynamic database credentials cần policy trên database secrets engine và xử lý lease riêng; Transit và PKI cũng yêu cầu ACL trên endpoint tương ứng. Ứng dụng không có người dùng tương tác nên xác thực theo workload.
+**When the scope changes:** logging in with X.509 certificates uses Vault **cert auth** with mTLS. Dynamic database credentials require database secrets engine policies and separate lease handling; Transit and PKI also require ACLs on their respective endpoints. Applications without interactive users should use workload authentication.
 
-## 10. Bài thực hành tổng hợp
+## 10. Comprehensive Hands-On Lab
 
-Trên một Vault test kết nối với cả ba IdP kiểm thử, thực hiện tuần tự:
+On a test Vault connected to all three test IdPs, execute in order:
 
-1. Dùng Vault admin tạo mount KV v2 và hai secret giả; nạp policy `reporting-dev-read` và `reporting-prod-read`.
-2. Cấu hình LDAP và mapping nhóm `vault-reporting-dev` → `reporting-dev-read`. Đăng nhập bằng `alice`; xác nhận Dev đọc được và Prod bị từ chối.
-3. Cấu hình Okta và mapping Okta group tương ứng. Đăng nhập `bob` với MFA bắt buộc; xác nhận đúng policy và quyền KV.
-4. Cấu hình RADIUS shared secret và user mapping của `carol`; thử cả user đã đăng ký và user RADIUS hợp lệ nhưng chưa đăng ký.
-5. Dùng `UsernamePasswordAuthenticationOptions.path(...)` trong môi trường Java test để chọn một mount, lấy token và đọc `dev/reporting` qua `VaultTemplate`.
-6. Đoạn tuyệt quan trọng: thay user/group mapping ở IdP, thử token cũ và token đăng nhập lại, xác minh TTL và cách revoke. Ghi lại kết quả mà không lưu secret hoặc token trong file bài nộp.
+1. As Vault admin, create the KV v2 mount and two dummy secrets; load `reporting-dev-read` and `reporting-prod-read` policies.
+2. Configure LDAP and map group `vault-reporting-dev` → `reporting-dev-read`. Log in as `alice`; verify Dev is readable and Prod is denied.
+3. Configure Okta and the corresponding Okta group mapping. Log in as `bob` with required MFA; verify policies and KV permissions.
+4. Configure the RADIUS shared secret and `carol`'s user mapping; test both a registered user and a valid but unregistered RADIUS user.
+5. Use `UsernamePasswordAuthenticationOptions.path(...)` in a Java test environment to select a mount, obtain a token, and read `dev/reporting` via `VaultTemplate`.
+6. Critical step: change user/group mappings in the IdP, test the old token and a fresh login token, and verify TTL and revocation behavior. Record findings without saving secrets or tokens in submission files.
 
-Mẫu biên bản kiểm thử:
+Sample test report template:
 
-| Trường | Ví dụ giá trị |
+| Field | Example Value |
 | --- | --- |
 | `test_id` | `OKTA-01` |
 | `auth_mount` | `okta` |
-| `identity` | `bob` (không ghi password) |
+| `identity` | `bob` (do not record password) |
 | `login_result` | `PASS` |
 | `expected_policy` | `reporting-dev-read` |
 | `dev_read` | `PASS` |
 | `prod_read` | `DENY_403` |
-| `audit_request_id` | Mã request thích hợp từ môi trường thử nghiệm |
+| `audit_request_id` | Appropriate request ID from the test environment |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. LDAP group và Okta group cùng tên có tự động chia sẻ policy mapping trong Vault hay không? Vì sao?
-2. Nếu user RADIUS xác thực thành công nhưng chưa có user mapping, điều gì quyết định quyền trên `secret/data/dev/reporting`?
-3. Nếu LDAP login trả token nhưng người dùng không đọc được secret, cần kiểm tra những thông tin nào ở LDAP và Vault?
-4. Tại sao không nên gán `unregistered_user_policies=reporting-dev-read` trong một hệ thống có nhiều người dùng RADIUS khác nhau?
-5. Khi thay password hoặc thu hồi thành viên nhóm Okta/LDAP, tại sao Vault token đã cấp có thể chưa mất hiệu lực ngay?
-6. Trong Spring Vault, ý nghĩa của `.path("ldap")` là gì? Điều gì xảy ra khi backend được mount dưới một đường dẫn khác?
-7. Khi nào nên chọn JWT/OIDC hoặc Kubernetes/AppRole thay vì LDAP, Okta auth hay RADIUS cho ứng dụng Java?
+1. Do an LDAP group and an Okta group with the same name automatically share a policy mapping in Vault? Why or why not?
+2. If a RADIUS user authenticates successfully but has no user mapping, what determines permissions on `secret/data/dev/reporting`?
+3. If LDAP login returns a token yet the user cannot read the secret, which details in LDAP and Vault should you inspect?
+4. Why should you not set `unregistered_user_policies=reporting-dev-read` in a system with many different RADIUS users?
+5. When changing a password or removing an Okta/LDAP group membership, why might an already-issued Vault token remain valid for a while?
+6. In Spring Vault, what does `.path("ldap")` mean? What happens if the backend is mounted at a different path?
+7. When should you choose JWT/OIDC or Kubernetes/AppRole over LDAP, Okta auth, or RADIUS for a Java application?
 
-## Tài liệu tham khảo
+## References
 
 - [HashiCorp Vault: LDAP auth method](https://developer.hashicorp.com/vault/docs/auth/ldap)
 - [HashiCorp Vault: Okta auth method](https://developer.hashicorp.com/vault/docs/auth/okta)
@@ -507,4 +507,4 @@ Mẫu biên bản kiểm thử:
 - [HashiCorp Vault: RADIUS auth API](https://developer.hashicorp.com/vault/api-docs/auth/radius)
 - [Spring Vault: Authentication Methods](https://docs.spring.io/spring-vault/reference/vault/authentication.html)
 
-Điều cần ghi nhớ: **LDAP xác thực theo directory và nhóm; Okta xác thực theo tổ chức IdP, nhóm và MFA; RADIUS xác thực qua RADIUS/PAP cùng user mapping. Cả ba chỉ tạo Vault token; quyền sử dụng KV, Transit hoặc PKI do Vault policy quyết định.**
+Key takeaway: **LDAP authenticates against directories and groups; Okta authenticates against an IdP org, groups, and MFA; RADIUS authenticates via RADIUS/PAP with user mappings. All three only produce a Vault token; access to KV, Transit, or PKI is governed by Vault policies.**

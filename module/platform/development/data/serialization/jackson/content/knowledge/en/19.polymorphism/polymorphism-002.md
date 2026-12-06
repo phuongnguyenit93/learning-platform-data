@@ -1,23 +1,23 @@
-# Phân biệt kiểu khai báo Java và kiểu thực tế của đối tượng
+# Distinguishing Java Declared Type from Object Runtime Type
 
-Trong Java, một biến có **kiểu khai báo** (declared type) và object mà biến đang tham chiếu có **kiểu thực tế** (runtime type). Hai kiểu này có thể khác nhau khi sử dụng kế thừa và đa hình.
+In Java, a variable has a **declared type** and the object the variable references has a **runtime type**. These two types can differ when using inheritance and polymorphism.
 
-Ví dụ:
+For example:
 
 ~~~java
 Animal animal = new Dog();
 ~~~
 
-- Kiểu khai báo của biến animal là Animal. Compiler dùng kiểu này để kiểm tra những method và field mà code được phép truy cập.
-- Kiểu thực tế của object là Dog. JVM dùng kiểu thực tế khi thực hiện dynamic method dispatch, và Jackson thường dựa vào kiểu runtime để serialize giá trị theo cơ chế dynamic typing mặc định.
+- The declared type of the `animal` variable is `Animal`. The compiler uses this type to check which methods and fields code is allowed to access.
+- The runtime type of the object is `Dog`. The JVM uses the runtime type when performing dynamic method dispatch, and Jackson typically relies on the runtime type to serialize values under its default dynamic typing mechanism.
 
-Sự khác biệt này rất quan trọng khi dùng Jackson. Serialization có thể nhìn thấy các thuộc tính của lớp con, nhưng khi deserialization từ JSON về một kiểu cha hoặc interface, Jackson cần biết phải tạo lớp con nào. JSON thông thường chỉ chứa tên field và value; nó không tự mang thông tin class Java cần khởi tạo.
+This distinction is critical when working with Jackson. Serialization can see subclass properties, but during deserialization from JSON back to a parent type or interface, Jackson needs to know which subclass to instantiate. Plain JSON only contains field names and values; it does not automatically carry the Java class information to instantiate.
 
-## 1. Kiểu khai báo và kiểu thực tế trong Java
+## 1. Declared Type and Runtime Type in Java
 
-### 1.1. Kiểu khai báo
+### 1.1. Declared Type
 
-Kiểu khai báo là kiểu được ghi khi khai báo biến, tham số, field hoặc kiểu trả về:
+The declared type is the type written when declaring a variable, parameter, field, or return type:
 
 ~~~java
 Animal animal;
@@ -26,29 +26,29 @@ void feed(Animal animal) { }
 Animal findAnimal() { ... }
 ~~~
 
-Kiểu này quyết định:
-- Compiler cho phép truy cập những method và field nào.
-- Method overload nào được chọn tại thời điểm biên dịch.
-- Kiểu dữ liệu mà API công bố cho caller.
-- Kiểm tra kiểu tĩnh và nhiều phép chuyển đổi hợp lệ.
+This type determines:
+- Which methods and fields the compiler allows accessing.
+- Which method overload is selected at compile time.
+- The data type the API exposes to callers.
+- Static type checks and valid conversions.
 
-Nếu Animal chỉ khai báo method makeSound(), code dùng biến animal có thể gọi makeSound(). Nếu Dog có method fetch() nhưng Animal không có method đó, compiler không cho gọi trực tiếp:
+If `Animal` only declares `makeSound()`, code using the `animal` variable can call `makeSound()`. If `Dog` has a `fetch()` method that `Animal` does not declare, the compiler will not allow calling it directly:
 
 ~~~java
 Animal animal = new Dog();
 
-// Hợp lệ nếu makeSound() được khai báo trong Animal.
+// Valid if makeSound() is declared in Animal.
 animal.makeSound();
 
-// Không biên dịch nếu fetch() chỉ có trong Dog.
+// Does not compile if fetch() only exists in Dog.
 // animal.fetch();
 ~~~
 
-Muốn gọi method riêng của Dog, cần có một cách kiểm tra hoặc chuyển kiểu an toàn.
+To call `Dog`-specific methods, a safe type check or cast is required.
 
-### 1.2. Kiểu thực tế của object
+### 1.2. Runtime Type of an Object
 
-Kiểu thực tế là class của instance được tạo trong runtime:
+The runtime type is the class of the instance created at runtime:
 
 ~~~java
 Animal animal = new Dog();
@@ -56,20 +56,20 @@ Animal animal = new Dog();
 System.out.println(animal.getClass().getName());
 ~~~
 
-Kết quả là tên class Dog (kèm package nếu in bằng getName()).
+The output is the `Dog` class name (including its package when printed via `getName()`).
 
-Một biến kiểu cha có thể tham chiếu nhiều kiểu con:
+A parent-type variable can reference multiple subtypes:
 
 ~~~java
 Animal first = new Dog();
 Animal second = new Cat();
 ~~~
 
-Cả hai biến có cùng kiểu khai báo Animal nhưng kiểu thực tế lần lượt là Dog và Cat.
+Both variables share the declared type `Animal`, while their runtime types are `Dog` and `Cat`, respectively.
 
-### 1.3. Dynamic method dispatch
+### 1.3. Dynamic Method Dispatch
 
-Khi gọi một method instance đã được override, JVM chọn implementation theo kiểu thực tế của object:
+When calling an overridden instance method, the JVM selects the implementation based on the object's runtime type:
 
 ~~~java
 abstract class Animal {
@@ -101,13 +101,13 @@ Animal animal = new Dog();
 System.out.println(animal.makeSound());
 ~~~
 
-Kết quả là Woof, vì object thực tế là Dog. Compiler xác nhận method makeSound() có trong Animal; JVM gọi implementation override của Dog.
+The output is `Woof`, because the actual object is a `Dog`. The compiler verifies that `makeSound()` exists in `Animal`; the JVM invokes `Dog`'s overridden implementation.
 
-Đây là đa hình trong Java: code có thể làm việc qua kiểu cha, trong khi hành vi thực tế đến từ lớp con.
+This is polymorphism in Java: code can operate through the parent type while actual behavior comes from the subclass.
 
-### 1.4. Field và static method không có dynamic dispatch như instance method
+### 1.4. Fields and Static Methods Do Not Have Dynamic Dispatch Like Instance Methods
 
-Không nên suy rộng dynamic dispatch cho mọi thành viên class. Field bị che khuất (field hiding) và static method được chọn theo kiểu tham chiếu/kiểu khai báo tại thời điểm biên dịch, không theo kiểu runtime như method instance được override.
+Do not generalize dynamic dispatch to all class members. Hidden fields (field hiding) and static methods are resolved by the reference/declared type at compile time, not by runtime type like overridden instance methods.
 
 ~~~java
 class Parent {
@@ -134,13 +134,13 @@ System.out.println(value.label);
 System.out.println(value.category());
 ~~~
 
-Các biểu thức trên được phân giải theo kiểu Parent và in ra giá trị của Parent. Vì vậy, khi giải thích đa hình, cần nói rõ đang xét instance method được override.
+These expressions resolve against `Parent` and print `Parent`'s values. Therefore, when explaining polymorphism, be clear that you are referring to overridden instance methods.
 
-## 2. Kiểu khai báo và kiểu runtime khi Jackson serialize
+## 2. Declared Type and Runtime Type During Jackson Serialization
 
-Jackson Databind thường dùng runtime type để tìm serializer phù hợp khi serialize một object với dynamic typing mặc định.
+Jackson Databind normally uses the runtime type to find the appropriate serializer when serializing an object under default dynamic typing.
 
-Ví dụ:
+For example:
 
 ~~~java
 abstract class Animal {
@@ -183,7 +183,7 @@ class Dog extends Animal {
 }
 ~~~
 
-Biến được khai báo bằng kiểu cha nhưng giữ object Dog:
+A variable declared with the parent type holding a `Dog` object:
 
 ~~~java
 Animal animal = new Dog("Milo", true);
@@ -194,7 +194,7 @@ String json = mapper.writeValueAsString(animal);
 System.out.println(json);
 ~~~
 
-Với cấu hình serialization động thông thường, JSON có thể chứa cả property kế thừa name và property riêng trained của Dog:
+With standard dynamic serialization configuration, the JSON can contain both the inherited property `name` and `Dog`'s own property `trained`:
 
 ~~~json
 {
@@ -203,11 +203,11 @@ Với cấu hình serialization động thông thường, JSON có thể chứa 
 }
 ~~~
 
-Điều này cho thấy kiểu khai báo Animal không nhất thiết giới hạn output chỉ còn các property của Animal. Jackson có thể nhận ra object thực tế là Dog và dùng serializer của Dog.
+This shows that the declared type `Animal` does not necessarily restrict the output to only `Animal`'s properties. Jackson can recognize the actual object as `Dog` and use `Dog`'s serializer.
 
-### 2.1. Property có kiểu khai báo là lớp cha
+### 2.1. Properties Whose Declared Type Is a Parent Class
 
-Xét một object khác:
+Consider another object:
 
 ~~~java
 public class Zoo {
@@ -223,7 +223,7 @@ public class Zoo {
 }
 ~~~
 
-Gán object Dog:
+Assign a `Dog` object:
 
 ~~~java
 Zoo zoo = new Zoo();
@@ -232,13 +232,13 @@ zoo.setResident(new Dog("Milo", true));
 String json = mapper.writeValueAsString(zoo);
 ~~~
 
-Với dynamic typing thông thường, Jackson có thể serialize resident theo kiểu runtime Dog và ghi các property mà Dog cung cấp.
+Under standard dynamic typing, Jackson can serialize `resident` according to its runtime type `Dog` and write the properties `Dog` exposes.
 
-Điểm này giúp một field có kiểu cha chứa nhiều loại object con. Tuy nhiên, output JSON có thêm property của lớp con không có nghĩa Jackson đã ghi thông tin để xác định lớp con khi đọc lại.
+This allows a field with a parent type to hold multiple kinds of child objects. However, having extra subclass properties in the JSON output does not mean Jackson recorded information to identify the subclass when reading it back.
 
-### 2.2. Serialization không tự động bảo đảm round trip
+### 2.2. Serialization Does Not Automatically Guarantee Round-Trip
 
-Giả sử JSON được ghi ra:
+Suppose the serialized JSON is:
 
 ~~~json
 {
@@ -247,52 +247,52 @@ Giả sử JSON được ghi ra:
 }
 ~~~
 
-Nếu đọc lại với kiểu cha:
+If read back with the parent type:
 
 ~~~java
 Animal restored = mapper.readValue(json, Animal.class);
 ~~~
 
-Jackson không có đủ thông tin để biết phải tạo Dog hay một lớp con khác. Animal là abstract nên không thể khởi tạo trực tiếp. Ngay cả khi Animal là concrete class, Jackson cũng không tự suy luận rằng object ban đầu từng là Dog chỉ từ việc JSON có property trained.
+Jackson lacks enough information to know whether to instantiate `Dog` or another subclass. `Animal` is abstract and cannot be instantiated directly. Even if `Animal` were a concrete class, Jackson would not automatically infer that the original object was a `Dog` solely from the presence of the `trained` property.
 
-Serialization thành công và deserialization về đúng subtype là hai yêu cầu khác nhau.
+Successful serialization and deserialization back into the right subtype are two separate requirements.
 
-Nếu cần round trip qua kiểu cha/interface, JSON phải mang thông tin loại (type information), hoặc ứng dụng phải cung cấp một quy tắc lựa chọn subtype khác.
+If a round-trip through a parent class/interface is needed, the JSON must carry type information, or the application must provide another subtype selection rule.
 
-## 3. Jackson deserialization cần kiểu đích
+## 3. Jackson Deserialization Needs a Target Type
 
-### 3.1. Đọc vào kiểu concrete đã biết
+### 3.1. Reading into a Known Concrete Type
 
-Nếu caller biết chính xác kiểu đích là Dog, không cần discriminator:
+If the caller knows the exact target type is `Dog`, no discriminator is needed:
 
 ~~~java
 Dog dog = mapper.readValue(json, Dog.class);
 ~~~
 
-Jackson tạo Dog và ánh xạ property tương ứng. Đây là trường hợp đơn giản vì kiểu runtime mong muốn đã được cung cấp qua kiểu đích.
+Jackson instantiates `Dog` and maps the corresponding properties. This is the simple case because the desired runtime type is supplied via the target type.
 
-### 3.2. Đọc vào kiểu cha hoặc interface
+### 3.2. Reading into a Parent Class or Interface
 
-Nếu caller chỉ biết kiểu Animal:
+If the caller only knows the `Animal` type:
 
 ~~~java
 Animal animal = mapper.readValue(json, Animal.class);
 ~~~
 
-Jackson cần biết class concrete nào sẽ được tạo. Nếu Animal là abstract class hoặc interface, mapper không thể tự khởi tạo nó chỉ dựa vào kiểu khai báo.
+Jackson needs to know which concrete class to instantiate. If `Animal` is an abstract class or interface, the mapper cannot instantiate it from the declared type alone.
 
-Các cách giải quyết phổ biến:
-- Thêm discriminator vào JSON bằng @JsonTypeInfo.
-- Đăng ký subtype và dùng logical type name.
-- Dùng custom deserializer hoặc abstract type mapping khi có quy tắc riêng.
-- Đọc vào JsonNode rồi tự quyết định class đích dựa trên dữ liệu.
-- Nếu hợp đồng đã xác định một class cụ thể, gọi readValue với class đó.
+Common solutions:
+- Add a discriminator to JSON using `@JsonTypeInfo`.
+- Register subtypes and use logical type names.
+- Use a custom deserializer or abstract type mapping when custom rules apply.
+- Read into a `JsonNode` and decide the target class based on the data.
+- If the contract already specifies a concrete class, call `readValue` with that class.
 
-Không nên giả định Jackson sẽ tự chọn subtype dựa trên tên property riêng của lớp con. Việc suy luận kiểu từ sự hiện diện của một field có thể mơ hồ và dễ hỏng khi schema thay đổi.
+Do not assume Jackson will automatically pick a subtype based on subclass-specific property names. Inferring types from field presence can be ambiguous and fragile as schemas evolve.
 
-## 4. Dùng @JsonTypeInfo để giữ thông tin subtype
+## 4. Using @JsonTypeInfo to Preserve Subtype Information
 
-Cách phổ biến để deserialize đa hình là thêm một property discriminator vào JSON. Jackson dùng giá trị đó để chọn lớp con.
+A common way to deserialize polymorphically is adding a discriminator property to the JSON. Jackson uses that value to select the subclass.
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonSubTypes;
@@ -327,7 +327,7 @@ public abstract class Animal {
 }
 ~~~
 
-Các class con:
+Subclasses:
 
 ~~~java
 public class Dog extends Animal {
@@ -373,14 +373,14 @@ public class Cat extends Animal {
 }
 ~~~
 
-Khi serialize Dog qua biến kiểu Animal:
+When serializing `Dog` through a variable of type `Animal`:
 
 ~~~java
 Animal animal = new Dog("Milo", true);
 String json = mapper.writeValueAsString(animal);
 ~~~
 
-JSON có thể mang discriminator:
+The JSON can carry the discriminator:
 
 ~~~json
 {
@@ -390,7 +390,7 @@ JSON có thể mang discriminator:
 }
 ~~~
 
-Khi đọc:
+When reading:
 
 ~~~java
 Animal restored = mapper.readValue(json, Animal.class);
@@ -398,28 +398,28 @@ Animal restored = mapper.readValue(json, Animal.class);
 System.out.println(restored.getClass().getSimpleName());
 ~~~
 
-Jackson đọc kind = dog, tìm subtype Dog đã đăng ký và tạo object Dog. Caller vẫn nhận kiểu khai báo Animal nhưng object thực tế sau khi đọc là Dog.
+Jackson reads `kind = dog`, finds the registered `Dog` subtype, and instantiates a `Dog` object. The caller still receives the declared type `Animal`, but the actual object after reading is `Dog`.
 
-### 4.1. Id.NAME và tên subtype logic
+### 4.1. Id.NAME and Logical Subtype Names
 
-JsonTypeInfo.Id.NAME dùng một tên logic như dog hoặc cat thay cho tên class đầy đủ.
+`JsonTypeInfo.Id.NAME` uses a logical name such as `dog` or `cat` instead of a full class name.
 
-Có thể khai báo subtype ngay trên @JsonSubTypes hoặc đặt @JsonTypeName trên class con:
+Subtypes can be declared directly in `@JsonSubTypes` or by placing `@JsonTypeName` on the subclass:
 
 ~~~java
 @JsonTypeName("dog")
 public class Dog extends Animal {
-    // Các property của Dog.
+    // Dog's properties.
 }
 ~~~
 
-Tên logical type là một phần của hợp đồng JSON. Nên chọn tên ổn định, dễ hiểu và không gắn với package nội bộ của ứng dụng.
+The logical type name is part of the JSON contract. Choose stable, understandable names that are not coupled to internal application packages.
 
-Nếu class được refactor hoặc chuyển package, JSON vẫn có thể giữ kind = dog miễn là subtype mapping tiếp tục đăng ký tên đó.
+If a class is refactored or moved to another package, JSON can still keep `kind = dog` as long as the subtype mapping continues to register that name.
 
 ### 4.2. include = As.PROPERTY
 
-Với As.PROPERTY, discriminator được biểu diễn như một property trong JSON object:
+With `As.PROPERTY`, the discriminator is represented as a property inside the JSON object:
 
 ~~~json
 {
@@ -429,15 +429,15 @@ Với As.PROPERTY, discriminator được biểu diễn như một property tron
 }
 ~~~
 
-Jackson dùng kind để chọn Cat. Theo cách xử lý mặc định, discriminator phục vụ quá trình chọn subtype và không nhất thiết được gán vào một field Java cùng tên.
+Jackson uses `kind` to select `Cat`. By default, the discriminator serves subtype selection and is not necessarily assigned to a Java field of the same name.
 
-Nếu ứng dụng cần giữ discriminator như một property dữ liệu thông thường, có thể xem xét thuộc tính visible của @JsonTypeInfo. Chỉ bật khi model thực sự cần truy cập giá trị đó; nếu không, để metadata được Jackson quản lý sẽ đơn giản hơn.
+If the application needs to keep the discriminator as a regular data property, consider the `visible` attribute of `@JsonTypeInfo`. Only enable it if the model truly needs to access that value; otherwise, letting Jackson manage the metadata is simpler.
 
-### 4.3. Đặt type metadata ở lớp cha hoặc property
+### 4.3. Placing Type Metadata on the Parent Class or Property
 
-Có thể đặt @JsonTypeInfo trên base class/interface để các subtype của kiểu đó dùng chung chính sách.
+`@JsonTypeInfo` can be placed on a base class/interface so that subtypes of that type share the same policy.
 
-Cũng có thể đặt trên một property cụ thể:
+It can also be placed on a specific property:
 
 ~~~java
 public class EventEnvelope {
@@ -453,15 +453,15 @@ public class EventEnvelope {
     })
     private DomainEvent event;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ~~~
 
-Cách đặt trên property hữu ích khi chỉ một nhánh của object graph cần đa hình. Cần bảo đảm các subtype được đăng ký trong phạm vi metadata đó.
+Placing it on a property is useful when only one branch of an object graph needs polymorphism. Ensure the subtypes are registered within the scope of that metadata.
 
-## 5. Phân biệt kiểu khai báo trong collection và generic
+## 5. Distinguishing Declared Types in Collections and Generics
 
-Một collection có thể được khai báo theo kiểu cha:
+A collection can be declared with a parent type:
 
 ~~~java
 List<Animal> animals = new ArrayList<>();
@@ -469,15 +469,15 @@ animals.add(new Dog("Milo", true));
 animals.add(new Cat("Mimi", 9));
 ~~~
 
-Kiểu khai báo của collection là List<Animal>. Kiểu thực tế của từng phần tử lần lượt là Dog và Cat.
+The declared type of the collection is `List<Animal>`. The runtime types of the individual elements are `Dog` and `Cat`, respectively.
 
-Khi serialize, Jackson có thể dùng runtime type của từng phần tử theo dynamic typing mặc định. Nếu cần deserialize lại thành List<Animal>, mỗi phần tử cần có thông tin subtype hoặc một cơ chế chọn kiểu cụ thể.
+When serializing, Jackson can use the runtime type of each element under default dynamic typing. If deserializing back to `List<Animal>` is needed, each element must carry subtype information or have a specific type selection mechanism.
 
 ~~~java
 String json = mapper.writeValueAsString(animals);
 ~~~
 
-Để đọc generic type, dùng TypeReference:
+To read generic types, use `TypeReference`:
 
 ~~~java
 List<Animal> restored = mapper.readValue(
@@ -486,11 +486,11 @@ List<Animal> restored = mapper.readValue(
 );
 ~~~
 
-TypeReference giữ thông tin kiểu generic List<Animal> để Jackson biết root là collection và kiểu khai báo của phần tử là Animal.
+`TypeReference` retains the generic type information `List<Animal>` so Jackson knows the root is a collection and the element declared type is `Animal`.
 
-Tuy nhiên, TypeReference không tự cho biết mỗi phần tử là Dog hay Cat. Thông tin subtype vẫn phải đến từ @JsonTypeInfo, custom deserializer hoặc quy tắc khác của ứng dụng.
+However, `TypeReference` does not by itself tell Jackson whether each element is a `Dog` or `Cat`. Subtype information must still come from `@JsonTypeInfo`, a custom deserializer, or another application rule.
 
-Ví dụ JSON có discriminator cho từng phần tử:
+Example JSON with a discriminator per element:
 
 ~~~json
 [
@@ -507,13 +507,13 @@ Ví dụ JSON có discriminator cho từng phần tử:
 ]
 ~~~
 
-Jackson có thể đọc thành List<Animal> với phần tử đầu là Dog và phần tử thứ hai là Cat khi subtype mapping đã được khai báo.
+Jackson can read this into `List<Animal>` with the first element as `Dog` and the second as `Cat` when the subtype mapping is declared.
 
-## 6. Kiểu khai báo có thể điều khiển serialization khi dùng static typing
+## 6. Declared Type Can Control Serialization When Using Static Typing
 
-Mặc định, Jackson thường dùng dynamic typing để tìm serializer phù hợp với object runtime. Tuy nhiên, ứng dụng có thể yêu cầu serializer dựa trên kiểu khai báo.
+By default, Jackson usually uses dynamic typing to find the serializer matching the runtime object. However, an application can request serializer selection based on the declared type.
 
-Ví dụ:
+For example:
 
 ~~~java
 public class Zoo {
@@ -530,9 +530,9 @@ public class Zoo {
 }
 ~~~
 
-Với static typing, Jackson giải quyết serializer theo kiểu khai báo Animal của property. Những property chỉ có ở Dog có thể không xuất hiện trong output, tùy serializer và cấu hình cụ thể.
+With static typing, Jackson resolves the serializer according to the property's declared type `Animal`. Properties that only exist on `Dog` may not appear in the output, depending on the specific serializer and configuration.
 
-Một lựa chọn ở cấp mapper là MapperFeature.USE_STATIC_TYPING. Khi bật, Jackson ưu tiên kiểu khai báo trong các trường hợp áp dụng thay vì tự động chọn serializer theo kiểu runtime.
+A mapper-level option is `MapperFeature.USE_STATIC_TYPING`. When enabled, Jackson prefers the declared type in applicable cases rather than automatically choosing the serializer from the runtime type.
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -540,30 +540,30 @@ ObjectMapper mapper = JsonMapper.builder()
         .build();
 ~~~
 
-Static typing có thể hữu ích khi muốn output tuân theo một contract base type ổn định. Nhưng cần kiểm tra ảnh hưởng với interface/abstract type, custom serializer, generic type và type metadata. Không bật global static typing chỉ để giải quyết một property nếu annotation hoặc writer cấu hình theo phạm vi hẹp đã đủ.
+Static typing can be useful when you want output to conform to a stable base type contract. However, check its impact on interfaces/abstract types, custom serializers, generic types, and type metadata. Do not enable global static typing just to address a single property if an annotation or narrowly configured writer is sufficient.
 
-### 6.1. @JsonSerialize(as = ...) và kiểu serialization được chỉ định
+### 6.1. @JsonSerialize(as = ...) and Specified Serialization Types
 
-Annotation JsonSerialize có thuộc tính as để yêu cầu Jackson xem giá trị qua một kiểu cụ thể trong serialization:
+The `JsonSerialize` annotation has an `as` attribute to instruct Jackson to view a value through a specific type during serialization:
 
 ~~~java
 @JsonSerialize(as = Animal.class)
 private Animal resident;
 ~~~
 
-Cách khai báo này có thể giới hạn serializer được chọn theo kiểu chỉ định. Kết quả phụ thuộc kiểu, serializer và cấu hình polymorphic đi kèm; cần kiểm thử JSON thực tế trước khi dùng làm hợp đồng.
+This declaration can constrain the selected serializer to the specified type. The outcome depends on the type, serializer, and accompanying polymorphic configuration; test the actual JSON before relying on it as a contract.
 
-Đừng nhầm:
-- Kiểu khai báo Java là thông tin trong source code.
-- Runtime type là class thực tế của object.
-- Static typing là lựa chọn về cách Jackson chọn serializer.
-- @JsonTypeInfo là metadata giúp Jackson nhận diện subtype trong JSON khi cần deserialize đa hình.
+Do not confuse:
+- Java declared type is information in source code.
+- Runtime type is the actual class of the object.
+- Static typing is a choice about how Jackson selects serializers.
+- `@JsonTypeInfo` is metadata helping Jackson identify subtypes in JSON when polymorphic deserialization is needed.
 
-Bốn khái niệm có liên quan nhưng giải quyết các câu hỏi khác nhau.
+These four concepts are related but solve different questions.
 
-## 7. Chuyển kiểu an toàn để truy cập hành vi riêng của lớp con
+## 7. Safe Type Casting to Access Subclass-Specific Behavior
 
-Trong Java, nếu biến có kiểu cha nhưng cần gọi method riêng của lớp con, có thể dùng instanceof pattern matching:
+In Java, if a variable has a parent type but you need to call a subclass-specific method, you can use `instanceof` pattern matching:
 
 ~~~java
 Animal animal = new Dog("Milo", true);
@@ -574,28 +574,28 @@ if (animal instanceof Dog dog) {
 }
 ~~~
 
-Kiểm tra instanceof xác nhận object runtime có thể được xem là Dog. Pattern variable dog có kiểu Dog bên trong nhánh đúng.
+The `instanceof` check confirms the runtime object can be treated as a `Dog`. The pattern variable `dog` has type `Dog` inside the true branch.
 
-Cách này hữu ích khi code thực sự cần hành vi riêng của subtype. Nếu thường xuyên phải kiểm tra nhiều subtype trong business logic, có thể cân nhắc thiết kế method đa hình trên base class/interface để tránh phụ thuộc vào nhiều phép cast.
+This is useful when code genuinely needs subtype-specific behavior. If business logic frequently checks many subtypes, consider designing polymorphic methods on the base class/interface to avoid relying on numerous casts.
 
-Jackson không tự gọi các method riêng của subtype chỉ vì biến Java có kiểu cha. Jackson dùng metadata, serializer và property được nhận diện để chuyển đổi dữ liệu.
+Jackson does not automatically invoke subtype-specific methods merely because a Java variable has a parent type. Jackson uses metadata, serializers, and recognized properties to convert data.
 
-## 8. Khi nào chỉ cần kiểu concrete, khi nào cần polymorphic metadata?
+## 8. When Is a Concrete Type Enough, and When Is Polymorphic Metadata Needed?
 
-| Tình huống | Kiểu đọc | Có cần discriminator? |
+| Situation | Target Read Type | Discriminator Needed? |
 |---|---|---|
-| JSON luôn là Dog | Dog.class | Không |
-| JSON có thể là Dog hoặc Cat, caller chỉ biết Animal | Animal.class | Có, hoặc custom subtype resolver |
-| JSON là List<Dog> | TypeReference<List<Dog>> | Không cần cho subtype nếu mọi phần tử đều là Dog |
-| JSON là List<Animal> có nhiều subtype | TypeReference<List<Animal>> | Cần thông tin subtype hoặc quy tắc tương đương |
-| Property khai báo là Animal nhưng có thể chứa nhiều lớp con | Kiểu property Animal | Cần metadata nếu muốn deserialize lại đúng subtype |
-| Ứng dụng chỉ cần đọc một số field, chưa cần tạo class con | JsonNode | Có thể tự quyết định sau khi đọc discriminator |
+| JSON is always `Dog` | `Dog.class` | No |
+| JSON can be `Dog` or `Cat`, caller only knows `Animal` | `Animal.class` | Yes, or a custom subtype resolver |
+| JSON is `List<Dog>` | `TypeReference<List<Dog>>` | Not needed for subtype if all elements are `Dog` |
+| JSON is `List<Animal>` with multiple subtypes | `TypeReference<List<Animal>>` | Needs subtype information or equivalent rule |
+| Property declared as `Animal` but may hold multiple subclasses | Property type `Animal` | Needs metadata to deserialize back to the right subtype |
+| Application only needs to read a few fields without creating subclasses | `JsonNode` | Can decide manually after reading discriminator |
 
-Nếu kiểu concrete đã biết, hãy truyền kiểu concrete cho readValue. Nếu hợp đồng cho phép nhiều subtype qua một kiểu cha, hãy công bố cách nhận diện subtype rõ ràng.
+If the concrete type is known, pass the concrete type to `readValue`. If the contract permits multiple subtypes through a parent type, publish the subtype identification mechanism clearly.
 
-## 9. Unknown subtype và chính sách fallback
+## 9. Unknown Subtypes and Fallback Policies
 
-Nếu JSON gửi discriminator không được đăng ký:
+If JSON sends an unregistered discriminator:
 
 ~~~json
 {
@@ -604,9 +604,9 @@ Nếu JSON gửi discriminator không được đăng ký:
 }
 ~~~
 
-Trong khi mapping chỉ đăng ký dog và cat, Jackson thường báo lỗi không nhận diện type id. Đây là lựa chọn giúp phát hiện dữ liệu không thuộc contract đã biết.
+While the mapping only registers `dog` and `cat`, Jackson normally reports an error for the unrecognized type id. This choice helps catch data outside the known contract.
 
-Có thể cấu hình defaultImpl trong @JsonTypeInfo để dùng một class mặc định trong một số trường hợp:
+You can configure `defaultImpl` in `@JsonTypeInfo` to use a default class in certain cases:
 
 ~~~java
 @JsonTypeInfo(
@@ -617,28 +617,28 @@ Có thể cấu hình defaultImpl trong @JsonTypeInfo để dùng một class m�
 )
 ~~~
 
-Fallback chỉ nên dùng nếu UnknownAnimal có semantics rõ ràng và ứng dụng biết cách xử lý. Không nên ánh xạ một subtype không biết thành một subtype có quyền thực hiện hành động quan trọng.
+A fallback should only be used if `UnknownAnimal` has clear semantics and the application knows how to handle it. Never map an unknown subtype to a subtype authorized to perform sensitive actions.
 
-Nếu hệ thống cần tương thích với subtype mới từ server mới, hãy thiết kế chính sách unknown một cách có chủ đích: từ chối, giữ payload dạng tree, hoặc tạo một loại unknown riêng để xử lý an toàn.
+If the system needs forward compatibility with new subtypes from newer servers, design the unknown policy deliberately: reject, keep the payload as a tree, or create a dedicated unknown type for safe handling.
 
-## 10. An toàn khi deserialize polymorphic JSON
+## 10. Security in Polymorphic JSON Deserialization
 
-Type metadata ảnh hưởng đến class mà Jackson tạo. Vì vậy, không nên cho JSON không đáng tin cậy tự chỉ định tùy ý tên class Java cần khởi tạo.
+Type metadata influences which classes Jackson instantiates. Therefore, untrusted JSON must never arbitrarily specify Java class names to instantiate.
 
-Một số nguyên tắc:
-- Ưu tiên JsonTypeInfo.Id.NAME với danh sách subtype được đăng ký rõ ràng.
-- Dùng logical type name ổn định như dog, cat hoặc user-created.
-- Tránh bật default typing không giới hạn cho dữ liệu từ client hoặc nguồn không đáng tin cậy.
-- Không dùng tên class đầy đủ làm contract nếu không có lý do tương thích rõ ràng.
-- Chỉ đăng ký những subtype mà ứng dụng cho phép tạo.
-- Kiểm tra unknown type id và lỗi mapping.
-- Với dữ liệu lưu trữ lâu dài, duy trì mapping tương thích khi refactor class.
+Several principles:
+- Prefer `JsonTypeInfo.Id.NAME` with an explicitly registered list of subtypes.
+- Use stable logical type names such as `dog`, `cat`, or `user-created`.
+- Avoid enabling unrestricted default typing for data from clients or untrusted sources.
+- Do not use fully qualified class names as a contract without a clear compatibility reason.
+- Register only subtypes the application permits creating.
+- Test unknown type ids and mapping failures.
+- For long-lived stored data, maintain compatible mappings when refactoring classes.
 
-Jackson có các cơ chế bảo vệ và giới hạn polymorphic type tùy phiên bản, nhưng ứng dụng vẫn phải quyết định tập kiểu nào được phép deserialize. Type discriminator là dữ liệu đầu vào, không phải bằng chứng rằng class được yêu cầu là an toàn.
+Jackson includes protections and polymorphic type restrictions depending on the version, but the application must still decide which set of types is allowed to deserialize. A type discriminator is input data, not proof that the requested class is safe.
 
-## 11. Ví dụ hoàn chỉnh: serialize và deserialize qua kiểu cha
+## 11. Complete Example: Serializing and Deserializing Through a Parent Type
 
-Ví dụ dùng base type Animal và hai subtype Dog, Cat:
+Example using base type `Animal` and two subtypes `Dog` and `Cat`:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonSubTypes;
@@ -724,14 +724,14 @@ public class PolymorphicJacksonDemo {
     public static void main(String[] args) throws Exception {
         ObjectMapper mapper = new ObjectMapper();
 
-        // Kiểu khai báo là Animal, kiểu runtime là Dog.
+        // Declared type is Animal, runtime type is Dog.
         Animal dog = new Dog("Milo", true);
 
         String dogJson = mapper.writeValueAsString(dog);
         System.out.println(dogJson);
 
-        // Kiểu khai báo khi đọc là Animal;
-        // discriminator cho biết object thực tế cần tạo là Dog.
+        // Declared target type when reading is Animal;
+        // the discriminator indicates the actual object to create is Dog.
         Animal restoredDog = mapper.readValue(dogJson, Animal.class);
 
         System.out.println(restoredDog.getClass().getSimpleName());
@@ -741,7 +741,7 @@ public class PolymorphicJacksonDemo {
             actualDog.fetch();
         }
 
-        // Collection có kiểu khai báo List<Animal> và nhiều runtime subtype.
+        // Collection with declared type List<Animal> and multiple runtime subtypes.
         List<Animal> animals = List.of(
                 new Dog("Milo", true),
                 new Cat("Mimi", 9)
@@ -761,16 +761,16 @@ public class PolymorphicJacksonDemo {
 }
 ~~~
 
-Trong ví dụ:
-1. Biến dog được khai báo là Animal nhưng giữ object Dog.
-2. Jackson serialize object và ghi discriminator kind.
-3. Khi đọc với Animal.class, Jackson dùng kind để chọn Dog.
-4. Caller nhận kiểu khai báo Animal nhưng object runtime là Dog.
-5. TypeReference giữ kiểu collection List<Animal>; discriminator của từng phần tử giúp khôi phục subtype tương ứng.
+In this example:
+1. The `dog` variable is declared as `Animal` but holds a `Dog` object.
+2. Jackson serializes the object and writes the `kind` discriminator.
+3. When reading with `Animal.class`, Jackson uses `kind` to select `Dog`.
+4. The caller receives the declared type `Animal`, while the runtime object is `Dog`.
+5. `TypeReference` preserves the `List<Animal>` collection type; each element's discriminator restores its corresponding subtype.
 
-## 12. Kiểm thử sự khác nhau giữa declared type và runtime type
+## 12. Testing the Difference Between Declared Type and Runtime Type
 
-Nên kiểm thử cả output JSON lẫn kiểu thực tế sau khi đọc.
+Test both the JSON output and the runtime type after reading.
 
 ~~~java
 @Test
@@ -790,7 +790,7 @@ void serializesSubtypeAndRestoresRuntimeType() throws Exception {
 }
 ~~~
 
-Với collection:
+With a collection:
 
 ~~~java
 @Test
@@ -812,21 +812,21 @@ void restoresDifferentSubtypesInAnimalList() throws Exception {
 }
 ~~~
 
-Ngoài trường hợp hợp lệ, nên kiểm thử discriminator không biết, thiếu discriminator và property subtype sai kiểu. Các test này xác nhận hợp đồng đa hình hoạt động như mong muốn khi dữ liệu đầu vào thay đổi.
+Besides valid cases, test unknown discriminators, missing discriminators, and wrong-typed subtype properties. These tests verify that the polymorphic contract behaves as intended when input data varies.
 
-## 13. Những điều cần nhớ
+## 13. Key Takeaways
 
-- Kiểu khai báo được compiler dùng để kiểm tra cách code sử dụng biến.
-- Kiểu thực tế là class của instance trong runtime.
-- Instance method được override dùng dynamic dispatch theo kiểu thực tế.
-- Field và static method không được dispatch như instance method.
-- Jackson thường dùng runtime type khi serialize theo dynamic typing mặc định, nên property của lớp con có thể xuất hiện dù biến được khai báo bằng kiểu cha.
-- Serialization có subtype property không tự bảo đảm deserialization biết subtype nào cần tạo.
-- Khi đọc vào kiểu concrete, truyền Class cụ thể là đủ.
-- Khi đọc vào abstract class/interface hoặc collection của kiểu cha, cần discriminator hoặc cơ chế chọn subtype khác.
-- @JsonTypeInfo và @JsonSubTypes giúp công bố subtype mapping.
-- TypeReference giữ generic type như List<Animal>, nhưng không tự xác định Dog hay Cat cho từng phần tử.
-- Static typing có thể giới hạn serializer theo kiểu khai báo; cần kiểm thử output thực tế.
-- Ưu tiên logical type name và subtype allowlist khi deserialize dữ liệu không đáng tin cậy.
+- The declared type is used by the compiler to check how code uses a variable.
+- The runtime type is the class of the instance at runtime.
+- Overridden instance methods use dynamic dispatch based on runtime type.
+- Fields and static methods are not dispatched like instance methods.
+- Jackson typically uses the runtime type during serialization under default dynamic typing, so subclass properties can appear even when a variable is declared with the parent type.
+- Serialization containing subtype properties does not automatically guarantee deserialization knows which subclass to instantiate.
+- When reading into a concrete type, passing the specific `Class` is sufficient.
+- When reading into an abstract class/interface or a collection of a parent type, a discriminator or another subtype selection mechanism is needed.
+- `@JsonTypeInfo` and `@JsonSubTypes` help publish the subtype mapping.
+- `TypeReference` preserves generic types like `List<Animal>`, but does not determine `Dog` or `Cat` for each element on its own.
+- Static typing can constrain serializer selection to the declared type; test actual output.
+- Prefer logical type names and subtype allowlists when deserializing untrusted data.
 
-Phân biệt kiểu khai báo và kiểu thực tế giúp hiểu vì sao Java có thể làm việc với nhiều subtype qua một interface, vì sao Jackson có thể serialize property riêng của lớp con, và vì sao deserialize ngược lại cần thông tin loại rõ ràng. Kiểu khai báo mô tả contract mà code sử dụng; kiểu runtime mô tả object đang tồn tại. Khi đưa dữ liệu qua JSON, ứng dụng phải quyết định thông tin nào cần được giữ lại để khôi phục đúng subtype.
+Distinguishing between declared type and runtime type explains why Java can operate on multiple subtypes through a single interface, why Jackson can serialize subclass-specific properties, and why deserializing back requires explicit type information. The declared type describes the contract used by code; the runtime type describes the object in memory. When exchanging data through JSON, the application must decide what information must be preserved to restore the right subtype.

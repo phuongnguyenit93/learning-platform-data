@@ -1,176 +1,176 @@
-# Kiểm thử migration cơ sở dữ liệu, auth và permission policy
+# Testing Database Migrations, Auth, and Permission Policies
 
-Một lần nâng cấp Backstage có thể thay đổi đồng thời backend framework, plugin, database schema, authentication provider, sign-in resolver, permission policy và các tích hợp DevOps. Portal khởi động thành công chưa chứng minh upgrade an toàn: migration có thể làm mất dữ liệu hoặc kéo dài lock; người dùng có thể đăng nhập được nhưng bị ánh xạ sai identity; permission policy có thể vô tình cho phép rộng hơn hoặc từ chối các thao tác hợp lệ.
+A Backstage upgrade can simultaneously alter the backend framework, plugins, database schemas, authentication providers, sign-in resolvers, permission policies, and DevOps integrations. A portal that boots cleanly does not prove the upgrade is safe: migrations may lose data or hold prolonged locks; users may log in yet resolve to the wrong identity; permission policies may inadvertently widen access or deny valid actions.
 
-Bài học này thuộc chương **Nâng cấp** của module **DEVOPS_BACKSTAGE**. Module hướng dẫn xây dựng cổng thông tin lập trình viên với Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ; thực hành phát triển plugin, tích hợp công cụ DevOps, quản lý danh tính và triển khai portal an toàn. Bài này trình bày cách kiểm thử ba vùng có tác động lớn nhất khi nâng cấp: database migration, auth flow và permission policy; kết hợp kiểm thử tương thích, rollout gate, phục hồi và bằng chứng nghiệm thu.
+This lesson belongs to the **Upgrades** chapter of the **DEVOPS_BACKSTAGE** module. The module teaches building a developer portal with Software Catalog, ownership metadata, Software Templates, and TechDocs as a self-service experience, practicing plugin development, DevOps tool integration, identity management, and safe portal deployment. This lesson covers testing the three highest-impact areas during an upgrade—database migrations, auth flows, and permission policies—alongside compatibility testing, rollout gates, recovery, and acceptance evidence.
 
-## 1. Mục tiêu và nguyên tắc
+## 1. Objectives and Principles
 
-Sau bài này, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Lập inventory các plugin, database, auth provider, resolver và permission policy trước upgrade.
-2. Kiểm thử migration trên database clone có schema và dữ liệu đại diện.
-3. Đánh giá schema compatibility, data integrity, lock, thời gian migration và khả năng rollback.
-4. Kiểm thử login, callback, token validation, sign-in resolver, session và group mapping sau upgrade.
-5. So sánh quyết định permission trước/sau upgrade theo user, group, action và resource.
-6. Phát hiện regression bảo mật như quyền admin ngoài ý muốn, policy fail-open hoặc endpoint không kiểm tra permission.
-7. Đặt release gate, canary/rolling plan và recovery path phù hợp.
-8. Lưu bằng chứng đủ để quyết định tiếp tục, pause hoặc rollback/forward-fix.
+1. Inventory plugins, databases, auth providers, resolvers, and permission policies prior to upgrading.
+2. Test migrations on a database clone with representative schemas and data.
+3. Evaluate schema compatibility, data integrity, locks, migration duration, and rollback feasibility.
+4. Test login, callbacks, token validation, sign-in resolvers, sessions, and group mappings post-upgrade.
+5. Compare pre- and post-upgrade permission decisions by user, group, action, and resource.
+6. Detect security regressions such as unintended admin rights, fail-open policies, or unauthenticated/unprotected endpoints.
+7. Establish appropriate release gates, canary/rolling plans, and recovery paths.
+8. Preserve sufficient evidence to decide whether to proceed, pause, or roll back/forward-fix.
 
-**Nguyên tắc:** kiểm thử database, auth và permission độc lập trước, sau đó kiểm thử end-to-end khi chúng hoạt động cùng nhau. Một bài test “portal mở được” chỉ xác minh một phần rất nhỏ của upgrade.
+**Principle:** Test database, auth, and permissions independently first, then test them end-to-end working together. A test checking only whether "the portal opens" verifies only a tiny fraction of an upgrade.
 
-Không chạy migration thử trên production, không dùng dữ liệu cá nhân/credential thật trong test report, không tắt token validation hoặc permission policy để làm test pass. Mọi test phá hủy dữ liệu, thử ghi bị từ chối hoặc kiểm tra quyền phải chạy trên clone/staging hoặc fixture cô lập.
+Never run experimental migrations on production, never include real PII or credentials in test reports, and never disable token validation or permission policies to make tests pass. All destructive tests, rejected write tests, or privilege tests must execute on an isolated clone/staging environment or fixtures.
 
-## 2. Xác định phạm vi và baseline trước upgrade
+## 2. Defining Scope and Baseline Before Upgrading
 
-Trước khi thay đổi phiên bản, ghi nhận trạng thái hiện tại. Đây là baseline để so sánh và để biết chính xác điều gì đã đổi.
+Before changing versions, record the current state. This baseline enables accurate comparisons and shows exactly what changed.
 
-### 2.1. Inventory phiên bản và thành phần
+### 2.1. Component and Version Inventory
 
-Ghi:
+Record:
 
-- Backstage release/version và commit/build identifier.
-- Phiên bản các package @backstage/* và plugin bên thứ ba.
-- Backend architecture đang dùng và plugin/module được đăng ký.
-- Node.js/runtime, container base image và package manager version.
-- Database engine/version, database/schema name, extension, collation và migration state.
-- Catalog providers, locations, entity processors và refresh configuration.
-- TechDocs generator/publisher/storage backend.
-- Scaffolder actions và credential SCM/CI.
-- Auth providers, IdP application, resolver và callback URI.
-- Permission framework, policy implementation, policy config và custom rules.
-- Ingress/base URL, TLS, secret references, service account và network policy.
-- Tích hợp Git, CI/CD, Kubernetes API, object storage và internal APIs.
+- Backstage release/version and commit/build identifier.
+- Versions of `@backstage/*` packages and third-party plugins.
+- Current backend architecture and registered plugins/modules.
+- Node.js/runtime, container base image, and package manager versions.
+- Database engine/version, database/schema names, extensions, collations, and migration state.
+- Catalog providers, locations, entity processors, and refresh configurations.
+- TechDocs generator, publisher, and storage backend.
+- Scaffolder actions and SCM/CI credentials.
+- Auth providers, IdP applications, resolvers, and callback URIs.
+- Permission framework, policy implementation, policy config, and custom rules.
+- Ingress/base URLs, TLS, secret references, service accounts, and network policies.
+- Git, CI/CD, Kubernetes API, object storage, and internal API integrations.
 
-Không chỉ ghi package trực tiếp trong package.json; lockfile và dependency tree mới cho biết phiên bản thực tế đã được resolve. Giữ lại image digest và lockfile của release đang chạy.
+Do not record only direct packages in `package.json`; the lockfile and dependency tree reveal the actual resolved versions. Retain the image digest and lockfile of the currently running release.
 
-### 2.2. Baseline chức năng
+### 2.2. Functional Baseline
 
-Chọn một tập thao tác đại diện và ghi kết quả hiện tại:
+Select a representative set of operations and record current results:
 
-| Vùng | Baseline cần ghi |
+| Area | Baseline to Record |
 |---|---|
-| Database/Catalog | Số entity theo kind, processing errors, refresh age, owner/group relationships |
-| Database/plugin | Kích thước bảng quan trọng, migration state, connection pool, query latency |
-| Auth | Login success theo provider, callback error, resolver match/not-found, session behavior |
-| Permission | Allow/deny theo action/resource và nhóm user đại diện |
-| Scaffolder | Tỷ lệ task thành công, step failure, repository/pipeline được tạo |
-| TechDocs | Build/publish/read success, storage latency và document coverage |
-| Runtime | Request rate, error rate, latency p50/p95/p99, restart, CPU/memory |
+| Database/Catalog | Entity counts by kind, processing errors, refresh age, owner/group relationships |
+| Database/plugins | Key table sizes, migration state, connection pools, query latency |
+| Auth | Login success by provider, callback errors, resolver match/not-found, session behavior |
+| Permissions | Allow/deny decisions by action/resource and representative user groups |
+| Scaffolder | Task success rates, step failures, created repositories/pipelines |
+| TechDocs | Build/publish/read success rates, storage latency, and document coverage |
+| Runtime | Request rates, error rates, p50/p95/p99 latency, restarts, CPU/memory |
 
-Các con số baseline phải gắn với thời điểm, môi trường và cách đo. Không dùng một snapshot metric thiếu traffic làm tiêu chuẩn duy nhất cho production peak.
+Baseline figures must be tied to timestamps, environments, and measurement methods. Never use a low-traffic snapshot as the sole benchmark for production peak load.
 
-### 2.3. Xác định phạm vi thay đổi
+### 2.3. Defining the Change Matrix
 
-Lập change matrix:
+Build a change matrix:
 
-| Thành phần | Trước upgrade | Sau upgrade | Rủi ro cần kiểm thử |
+| Component | Before Upgrade | After Upgrade | Risks to Test |
 |---|---|---|---|
-| Backend framework | Phiên bản hiện tại | Phiên bản đích | Plugin registration, API/extension point, startup |
-| Catalog plugin | Phiên bản hiện tại | Phiên bản đích | Schema, entity processing, provider refresh |
-| Auth plugin/provider | Cấu hình hiện tại | Cấu hình mới | Callback, token claims, resolver, session |
-| Permission | Policy hiện tại | Policy mới | Default decision, conditions, ownership |
-| Database | Schema hiện tại | Schema mới | Migration, lock, data compatibility |
-| Custom plugin | API cũ | API mới | Build/runtime compatibility và permissions |
-| External integration | Contract hiện tại | Contract mới | Credential scope, API version, timeout |
+| Backend framework | Current version | Target version | Plugin registration, APIs/extension points, startup |
+| Catalog plugin | Current version | Target version | Schemas, entity processing, provider refreshes |
+| Auth plugin/provider | Current config | New config | Callbacks, token claims, resolvers, sessions |
+| Permissions | Current policy | New policy | Default decisions, conditions, ownership |
+| Database | Current schema | New schema | Migrations, locks, data compatibility |
+| Custom plugins | Old APIs | New APIs | Build/runtime compatibility and permissions |
+| External integrations | Current contract | New contract | Credential scopes, API versions, timeouts |
 
-Mỗi dòng cần owner và test evidence. Nếu một thành phần không thay đổi trực tiếp nhưng phụ thuộc vào API/schema của thành phần thay đổi, vẫn đưa vào regression scope.
+Every row needs an owner and test evidence. If a component does not change directly yet depends on the API or schema of a changed component, include it in regression scope.
 
-## 3. Thiết kế môi trường kiểm thử an toàn
+## 3. Designing a Safe Test Environment
 
-Môi trường test cần giống production ở các đặc điểm ảnh hưởng tới kết quả, nhưng dữ liệu và credential phải được cô lập.
+Test environments must mirror production in aspects that affect outcomes, while isolating data and credentials.
 
-### 3.1. Database clone hoặc snapshot
+### 3.1. Database Clone or Snapshot
 
-Tạo database clone từ backup/snapshot đại diện, sau đó:
+Create a database clone from a representative backup or snapshot, then:
 
-- Mask/anonymize PII, token và thông tin bí mật.
-- Giữ phân bố dữ liệu và các quan hệ cần thiết cho test.
-- Giữ schema, index, constraint, extension, collation và migration history.
-- Giữ quy mô dữ liệu đủ đại diện để đo thời gian migration/lock.
-- Cô lập network và credential; không cho test workload ghi production.
-- Ghi snapshot ID, thời điểm snapshot và thao tác masking.
+- Mask/anonymize PII, tokens, and secrets.
+- Preserve data distributions and relationships required for testing.
+- Preserve schemas, indexes, constraints, extensions, collations, and migration histories.
+- Retain representative data scale to measure migration duration and lock behavior.
+- Isolate networking and credentials; prevent test workloads from writing to production.
+- Record the snapshot ID, snapshot timestamp, and masking operations.
 
-Một database rỗng chỉ kiểm tra được đường migration từ schema mới hoàn toàn. Nó không phát hiện các lỗi phụ thuộc dữ liệu cũ, duplicate, NULL, giá trị enum cũ, index lớn hoặc constraint bị vi phạm.
+An empty database only tests migrating from a brand-new schema. It will not uncover failures caused by legacy data, duplicates, NULLs, deprecated enum values, large indexes, or violated constraints.
 
-### 3.2. Identity provider test tenant/application
+### 3.2. Identity Provider Test Tenant / Application
 
-Ưu tiên IdP test tenant hoặc application riêng với:
+Prefer a dedicated IdP test tenant or application with:
 
-- Client ID và secret riêng.
-- Redirect URI riêng cho staging.
-- User test theo các vai trò và group khác nhau.
-- Claim/profile tương tự production nhưng không chứa dữ liệu nhạy cảm thật.
-- Signing key/certificate và JWKS test.
-- Quy trình reset/revoke test credential.
+- Dedicated Client ID and secret.
+- Dedicated staging redirect URIs.
+- Test users spanning different roles and groups.
+- Claims/profiles matching production shapes without real sensitive data.
+- Test signing keys/certificates and JWKS.
+- Procedures to reset or revoke test credentials.
 
-Không trỏ staging tới production IdP app chỉ để tiết kiệm cấu hình. Nếu buộc phải kiểm tra integration thật, giới hạn tài khoản, scope, thời gian và quyền; không ghi token hoặc secret vào test output.
+Do not point staging at the production IdP app just to save setup effort. If testing against a real integration is unavoidable, restrict accounts, scopes, duration, and privileges; never log tokens or secrets into test outputs.
 
-### 3.3. Permission fixture
+### 3.3. Permission Fixtures
 
-Chuẩn bị các danh tính có chủ đích:
+Prepare deliberate test identities:
 
-- User là owner của component.
-- User thuộc group được phép.
-- User thuộc group khác.
-- User đã xác thực nhưng không có membership.
-- User không tồn tại hoặc bị disable/offboard.
-- Service identity dùng cho automation.
-- Guest/anonymous identity nếu portal có hỗ trợ và đã được phê duyệt.
+- A user who owns a component.
+- A user belonging to an authorized group.
+- A user belonging to a different group.
+- An authenticated user with no group memberships.
+- A non-existent or disabled/offboarded user.
+- A service identity used for automation.
+- A guest/anonymous identity if supported and approved on the portal.
 
-Chuẩn bị các entity fixture với owner, group, namespace và relationship rõ ràng. Test phải phân biệt “không có identity”, “identity không được resolve” và “identity hợp lệ nhưng không có quyền”.
+Prepare entity fixtures with explicit owners, groups, namespaces, and relationships. Tests must distinguish "no identity," "unresolved identity," and "valid identity lacking permission."
 
-### 3.4. Tích hợp ngoài ở chế độ sandbox
+### 3.4. External Integrations in Sandbox Mode
 
-Scaffolder, Git, CI/CD, notification và webhook có thể tạo side effect. Dùng repository/project sandbox, fake provider hoặc tài nguyên có prefix test. Xác định cleanup owner và TTL. Không retry task khi chưa xác minh lần chạy trước đã tạo tài nguyên gì.
+Scaffolder, Git, CI/CD, notifications, and webhooks can produce side effects. Use sandbox repositories/projects, fake providers, or test-prefixed resources. Assign cleanup owners and TTLs. Never retry a task without verifying what resources the previous attempt created.
 
-## 4. Kiểm thử database migration
+## 4. Testing Database Migrations
 
-Database migration có thể thêm/bỏ bảng, đổi kiểu cột, tạo index, thay constraint, backfill dữ liệu hoặc đổi cấu trúc mà plugin phụ thuộc. Cần kiểm tra cả schema lẫn dữ liệu và thời gian vận hành.
+Database migrations can add/drop tables, alter column types, create indexes, change constraints, backfill data, or change structures relied upon by plugins. Test schemas, data, and operational timings.
 
-### 4.1. Các loại migration và rủi ro
+### 4.1. Migration Types and Key Risks
 
-| Loại thay đổi | Ví dụ | Rủi ro chính |
+| Change Type | Examples | Primary Risks |
 |---|---|---|
-| Additive schema | Thêm nullable column hoặc table | Lock, dung lượng, default và index build |
-| Constraint | Thêm NOT NULL/unique/foreign key | Dữ liệu cũ không đạt constraint |
-| Type/semantic change | Đổi kiểu, enum hoặc ý nghĩa field | Code cũ/mới đọc ghi khác nhau |
-| Rename/drop | Đổi tên hoặc xóa column/table | Phiên bản cũ không còn hoạt động |
-| Backfill | Tính giá trị mới cho hàng triệu record | Tải database, lock, timeout và dữ liệu thiếu |
-| Index migration | Tạo/drop index | Lock và ảnh hưởng query planner |
-| Plugin schema change | Plugin thêm bảng hoặc thay quan hệ | Plugin version và migration order |
-| Data cleanup | Xóa record cũ/duplicate | Khó khôi phục, ảnh hưởng ownership/history |
+| Additive schema | Add nullable column or table | Locks, storage, defaults, and index builds |
+| Constraints | Add NOT NULL, unique, or foreign keys | Existing rows violate constraints |
+| Type/semantic change | Change data type, enum, or field meaning | Old and new code read/write differently |
+| Rename/drop | Rename or drop column/table | Older application versions break |
+| Backfill | Compute new values across millions of rows | DB load, locks, timeouts, and missing data |
+| Index migration | Create/drop indexes | Locks and query planner regressions |
+| Plugin schema change | Plugin adds tables or alters relations | Plugin versions and migration ordering |
+| Data cleanup | Delete stale or duplicate records | Hard to recover; impacts ownership/history |
 
-Không coi mọi migration là reversible. Down migration có thể không tồn tại, không khôi phục được dữ liệu đã drop hoặc không đảo được side effect bên ngoài.
+Never assume all migrations are reversible. Down migrations may not exist, cannot recover dropped data, and cannot undo external side effects.
 
-### 4.2. Kiểm tra migration state
+### 4.2. Checking Migration State
 
-Trên clone, ghi migration history trước khi chạy upgrade. Dùng migration runner và công cụ database phù hợp với phiên bản Backstage/plugin đang dùng. Xác định:
+On the clone, record migration history before running the upgrade. Use the migration runner and database tools appropriate for your Backstage/plugin version. Determine:
 
-- Migration nào đã được áp dụng.
-- Migration nào sẽ chạy.
-- Thứ tự migration theo plugin/database.
-- Migration có transactional hay không với database engine.
-- Có thao tác lock hoặc rewrite bảng lớn không.
-- Migration có phụ thuộc extension, quyền DDL hoặc owner không.
-- Startup của nhiều backend replica có thể đồng thời khởi chạy migration không.
+- Which migrations have already been applied.
+- Which migrations will run.
+- Migration ordering across plugins/databases.
+- Whether migrations are transactional in your database engine.
+- Whether any operation locks or rewrites large tables.
+- Whether migrations depend on extensions, DDL privileges, or specific owners.
+- Whether multiple backend replicas starting simultaneously can trigger concurrent migrations.
 
-Backstage và các plugin có thể quản lý migration theo database/plugin riêng. Không tự giả định một lệnh CLI chung áp dụng cho mọi thế hệ backend; xác minh cơ chế migration của đúng phiên bản và plugin trong repository/build hiện tại.
+Backstage and its plugins may manage migrations per database or per plugin. Never assume one universal CLI command applies across every backend generation; verify the migration mechanism of your exact repository and plugin versions.
 
-### 4.3. Chạy migration trên clone
+### 4.3. Running Migrations on the Clone
 
-Quy trình kiểm thử:
+Test workflow:
 
-1. Restore snapshot vào môi trường cô lập.
-2. Xác minh engine/version, extension, schema và migration state khớp baseline.
-3. Chạy migration bằng đúng artifact/config dự kiến phát hành.
-4. Thu thời gian từng migration, lock wait, query latency, CPU, I/O và log.
-5. Xác minh schema sau migration.
-6. Chạy query/constraint checks và so sánh dữ liệu.
-7. Khởi động backend mới và chạy test Catalog/plugin.
-8. Lưu kết quả, log và snapshot identifier.
+1. Restore the snapshot into an isolated environment.
+2. Verify engine/version, extensions, schema, and migration state match the baseline.
+3. Run migrations using the exact release artifact and config planned for deployment.
+4. Capture per-migration duration, lock waits, query latency, CPU, I/O, and logs.
+5. Verify the post-migration schema.
+6. Run query/constraint checks and compare data.
+7. Boot the new backend and run Catalog/plugin tests.
+8. Archive results, logs, and the snapshot identifier.
 
-Ví dụ truy vấn PostgreSQL để kiểm tra phiên bản và schema; điều chỉnh theo quyền truy cập và database thực tế:
+Example PostgreSQL queries to inspect version and schema; adjust for your privileges and actual database:
 
 ~~~sql
 SELECT version();
@@ -187,24 +187,24 @@ WHERE table_schema NOT IN ('pg_catalog', 'information_schema')
 ORDER BY table_schema, table_name, ordinal_position;
 ~~~
 
-Các truy vấn này chỉ đọc metadata. Không dùng output có dữ liệu nhạy cảm làm bằng chứng công khai; chỉ lưu schema metadata cần thiết.
+These queries read metadata only. Never publish outputs containing sensitive data as public evidence; store only necessary schema metadata.
 
-### 4.4. Kiểm tra data integrity sau migration
+### 4.4. Checking Post-Migration Data Integrity
 
-Tối thiểu kiểm tra:
+Verify at minimum:
 
-- Row count của bảng quan trọng, giải thích mọi chênh lệch.
-- Primary key và unique constraint.
-- Foreign key và orphan reference.
-- NULL/default của field mới.
-- Enum/value mapping.
-- Quan hệ User/Group, ownership và entity references.
-- Catalog entity count theo kind và processing status.
-- Plugin record liên kết tới entity còn hợp lệ.
-- Index tồn tại và query quan trọng không suy giảm bất thường.
-- Timestamp/version/sequence không bị reset ngoài dự kiến.
+- Row counts of key tables, explaining any discrepancies.
+- Primary keys and unique constraints.
+- Foreign keys and orphaned references.
+- NULLs and defaults on new fields.
+- Enum and value mappings.
+- User/Group relationships, ownership, and entity references.
+- Catalog entity counts by kind and processing status.
+- Plugin records linked to entities remain valid.
+- Expected indexes exist and key queries show no unexpected regressions.
+- Timestamps, versions, and sequences did not reset unexpectedly.
 
-Ví dụ kiểm tra duplicate key:
+Example duplicate-key check:
 
 ~~~sql
 SELECT entity_id, COUNT(*)
@@ -213,321 +213,321 @@ GROUP BY entity_id
 HAVING COUNT(*) > 1;
 ~~~
 
-Tên bảng chỉ là ví dụ. Catalog schema nội bộ thay đổi theo phiên bản; lấy tên bảng/column từ migration và schema thực tế của plugin, không sao chép query mẫu mù quáng.
+Table names here are illustrative. Internal Catalog schemas vary by version; take table and column names from your plugin's actual migrations and schema rather than copying sample queries blindly.
 
-### 4.5. Kiểm tra dữ liệu biên
+### 4.5. Testing Edge-Case Data
 
-Tạo fixture cho:
+Create fixtures for:
 
-- Field NULL hoặc thiếu.
-- Entity không có owner.
-- Owner/group đã bị xóa hoặc đổi tên.
-- Entity reference ở namespace khác.
-- Unicode, ký tự đặc biệt và tên dài.
-- Record cũ có format/enum đã deprecated.
-- Duplicate từ nguồn ingest khác nhau.
-- Record lớn hoặc quan hệ nhiều cấp.
-- Data vừa được ghi bởi phiên bản trước.
+- NULL or missing fields.
+- Entities without an owner.
+- Deleted or renamed owners/groups.
+- Entity references in non-default namespaces.
+- Unicode, special characters, and long names.
+- Legacy records with deprecated formats or enums.
+- Duplicates originating from different ingestion sources.
+- Large records or deeply nested relationships.
+- Data recently written by the previous version.
 
-Một migration có thể thành công trên record thông thường nhưng thất bại khi gặp giá trị cũ hoặc quan hệ không còn hợp lệ.
+A migration may succeed on clean records yet fail on legacy values or stale relationships.
 
-### 4.6. Kiểm tra lock và hiệu năng
+### 4.6. Testing Locks and Performance
 
-Đo:
+Measure:
 
-- Thời gian migration.
-- Thời gian lock wait và loại lock.
-- Query latency p50/p95/p99 trước/sau.
-- Connection pool usage.
-- CPU, memory, IOPS và replication lag.
-- Error/timeout của API trong lúc migration.
-- Tác động tới các plugin dùng chung database.
+- Migration execution time.
+- Lock wait duration and lock modes.
+- Before/after p50/p95/p99 query latency.
+- Connection pool utilization.
+- CPU, memory, IOPS, and replication lag.
+- API errors/timeouts occurring during migration.
+- Impact on other plugins sharing the database.
 
-Với bảng lớn, đánh giá chiến lược tạo index online/concurrently hoặc backfill theo batch theo khả năng database. Không tự thêm cú pháp migration của một engine sang engine khác. Nếu migration có thể block request, cần maintenance window hoặc kế hoạch chuyển đổi phù hợp.
+For large tables, evaluate online/concurrent index creation or batched backfills according to database capabilities. Never transplant syntax from one database engine to another. If a migration may block live requests, schedule a maintenance window or an appropriate phased transition.
 
-## 5. Schema compatibility và chiến lược expand–migrate–contract
+## 5. Schema Compatibility and the Expand–Migrate–Contract Strategy
 
-Khi cần thay đổi phá tương thích, chia thành nhiều bước để code cũ và mới cùng hoạt động trong cửa sổ chuyển đổi.
+When breaking schema changes are needed, split them into stages so old and new code run safely during the transition window.
 
-Ví dụ đổi owner_email sang owner_ref:
+Example migrating `owner_email` to `owner_ref`:
 
-1. **Expand:** thêm owner_ref, giữ owner_email.
-2. **Compatible release:** code đọc owner_ref nếu có, fallback owner_email.
-3. **Dual-write có kiểm soát:** cập nhật hai field trong cùng transaction nếu phù hợp.
-4. **Backfill:** chuyển dữ liệu cũ theo batch, có checkpoint.
-5. **Verify:** đối chiếu số lượng, uniqueness và relationship.
-6. **Switch reads:** code mới dùng owner_ref làm nguồn chính.
-7. **Observe:** giữ field cũ trong rollback window.
-8. **Contract:** xóa field cũ trong release riêng sau khi mọi consumer không còn phụ thuộc.
+1. **Expand:** add `owner_ref` while keeping `owner_email`.
+2. **Compatible release:** code reads `owner_ref` if present, falling back to `owner_email`.
+3. **Controlled dual-write:** update both fields in the same transaction where appropriate.
+4. **Backfill:** migrate historical data in checkpointed batches.
+5. **Verify:** reconcile counts, uniqueness, and relationships.
+6. **Switch reads:** new code uses `owner_ref` as the primary source.
+7. **Observe:** retain the old field through the rollback window.
+8. **Contract:** drop the old field in a separate release once no consumers depend on it.
 
-Không dual-write qua hai hệ thống độc lập mà không có cơ chế consistency/reconciliation. Nếu một lần ghi thành công ở field mới nhưng thất bại ở field cũ, dữ liệu sẽ lệch.
+Never dual-write across two independent systems without consistency/reconciliation mechanisms. If a write succeeds on the new field and fails on the old field, data diverges.
 
-### 5.1. Kiểm thử mixed-version
+### 5.1. Mixed-Version Testing
 
-Trong rolling deployment, có thể tồn tại Pod cũ và Pod mới cùng truy cập database. Test:
+During rolling deployments, old Pods and new Pods can access the database simultaneously. Test:
 
-| Application | Schema | Kỳ vọng |
+| Application | Schema | Expectation |
 |---|---|---|
-| Cũ | Cũ | Hành vi baseline |
-| Mới | Sau expand | Hoạt động đúng |
-| Cũ | Sau expand | Vẫn hoạt động trong compatibility window |
-| Mới | Sau backfill | Đọc/ghi theo schema mới đúng |
-| Cũ | Sau contract | Không còn được phép chạy nếu còn phụ thuộc field cũ |
+| Old | Old | Baseline behavior |
+| New | Post-expand | Works properly |
+| Old | Post-expand | Continues working throughout compatibility window |
+| New | Post-backfill | Reads/writes new schema properly |
+| Old | Post-contract | No longer permitted to run if still dependent on old field |
 
-Nếu không thể chạy phiên bản cũ với schema mới, không giả định rolling update hoặc rollback image là an toàn. Cần thay đổi rollout order, maintenance window hoặc forward-fix plan.
+If the old version cannot run against the new schema, do not assume rolling updates or image rollbacks are safe. Adjust rollout ordering, use a maintenance window, or prepare a forward-fix plan.
 
-### 5.2. Kiểm tra migration rollback
+### 5.2. Testing Migration Rollback
 
-Trên clone, kiểm tra:
+On the clone, verify:
 
-- Có migration down/reverse thực sự không?
-- Có dữ liệu nào bị drop hoặc transform mất thông tin không?
-- Có thể khôi phục dữ liệu từ snapshot/PITR không?
-- Phiên bản ứng dụng cũ có đọc schema hiện tại không?
-- Có event/side effect đã phát ra ngoài database không?
-- Restore có làm mất giao dịch mới hợp lệ không?
+- Does a true down/reverse migration exist?
+- Was any data dropped or lossily transformed?
+- Can data be restored from a snapshot or PITR?
+- Can the old application version read the current schema?
+- Were events or side effects already emitted outside the database?
+- Would restoring discard valid new transactions?
 
-Nếu migration destructive hoặc không reversible, đánh dấu rollback application-only là không đủ. Chuẩn bị forward-fix hoặc data recovery có kiểm soát.
+If a migration is destructive or irreversible, flag application-only rollback as insufficient. Prepare a controlled forward-fix or data recovery procedure.
 
-## 6. Kiểm thử auth sau upgrade
+## 6. Testing Auth Post-Upgrade
 
-Auth có thể thay đổi khi nâng cấp auth backend, provider plugin, identity API, sign-in resolver, session mechanism hoặc config schema. Một login thành công ở IdP chỉ là một phần của test.
+Auth can break when upgrading the auth backend, provider plugins, identity APIs, sign-in resolvers, session mechanisms, or config schemas. A single successful IdP login is only a fraction of proper testing.
 
-### 6.1. Ma trận provider và flow
+### 6.1. Provider and Flow Matrix
 
-Với mỗi provider đang dùng, kiểm tra:
+For each active provider, test:
 
-| Thành phần | Test |
+| Component | Test |
 |---|---|
-| Provider discovery | Metadata/discovery endpoint truy cập được và issuer đúng |
-| Authorization redirect | Client ID, redirect URI, scope và response type đúng |
-| Callback | Path, host, scheme, state và code handling đúng |
-| Token exchange | Client authentication, PKCE và token endpoint |
+| Provider discovery | Metadata/discovery endpoint reachable and issuer matches |
+| Authorization redirect | Client ID, redirect URI, scopes, and response type accurate |
+| Callback | Path, host, scheme, state, and code handling accurate |
+| Token exchange | Client authentication, PKCE, and token endpoint |
 | Token validation | Issuer, audience, signature, JWKS, expiry, nonce |
-| Profile/claims | Claim username/email/subject/group có và đúng |
-| Sign-in resolver | Ánh xạ tới đúng User entity |
-| Session | Cookie, expiry, refresh và nhiều replica |
-| Logout | Session kết thúc theo thiết kế, không để session cũ tiếp tục dùng |
-| Failure behavior | User không tồn tại/disabled/ambiguous bị xử lý đúng |
+| Profile/claims | Username/email/subject/group claims present and accurate |
+| Sign-in resolver | Maps to the correct User entity |
+| Session | Cookies, expiration, refresh, and multi-replica behavior |
+| Logout | Session terminates as designed; stale sessions cannot be reused |
+| Failure behavior | Missing/disabled/ambiguous users handled safely |
 
-OIDC, OAuth 2.0 và SAML có semantics khác nhau. Test từng flow đang được triển khai; không suy ra một provider pass là mọi provider pass.
+OIDC, OAuth 2.0, and SAML have distinct semantics. Test each deployed flow; never assume one passing provider means all providers pass.
 
-### 6.2. Test redirect URI và callback
+### 6.2. Testing Redirect URIs and Callbacks
 
-Dùng IdP test app để xác minh callback URL thực tế khớp chính xác app registration. Kiểm tra:
+Use the IdP test app to verify the actual callback URL matches app registration exactly. Check:
 
-- Public host/scheme/path.
-- Ingress TLS termination và forwarded headers.
-- Callback route sau nâng cấp.
-- CORS và cookie behavior nếu frontend/backend khác origin.
-- State/nonce/PKCE không bị mất giữa các replica.
-- Authorization code dùng một lần và không bị retry sai.
+- Public host, scheme, and path.
+- Ingress TLS termination and forwarded headers.
+- Post-upgrade callback routes.
+- CORS and cookie behavior if frontend and backend use different origins.
+- State/nonce/PKCE preservation across replicas.
+- Single-use authorization codes without improper retries.
 
-Không thêm wildcard redirect URI hoặc tắt state validation để test pass. Không lưu authorization code hoặc callback URL có giá trị state/code vào test artifact.
+Never add wildcard redirect URIs or disable state validation to force tests to pass. Never save authorization codes or callback URLs containing live `state`/`code` parameters into test artifacts.
 
-### 6.3. Test token validation và key rotation
+### 6.3. Testing Token Validation and Key Rotation
 
-Tạo test case cho:
+Create test cases for:
 
-- Token hợp lệ.
-- Sai issuer.
-- Sai audience.
-- Sai signature/kid.
-- Token hết hạn hoặc chưa tới nbf.
+- Valid tokens.
+- Invalid issuer.
+- Invalid audience.
+- Invalid signature or `kid`.
+- Expired tokens or tokens before `nbf`.
 - Nonce mismatch.
-- JWKS endpoint unavailable hoặc key vừa rotate.
-- Clock skew ngoài ngưỡng được hỗ trợ.
-- Token sai loại (access token thay ID token hoặc opaque token bị xử lý như JWT).
+- Unavailable JWKS endpoint or recently rotated keys.
+- Clock skew beyond supported tolerances.
+- Wrong token type (access token instead of ID token, or opaque token parsed as JWT).
 
-Test phải chứng minh backend từ chối token không hợp lệ. Không chỉ test happy path.
+Tests must prove the backend rejects invalid tokens—not just the happy path.
 
-### 6.4. Test sign-in resolver và User entity
+### 6.4. Testing Sign-In Resolvers and User Entities
 
-Chuẩn bị user fixture và kiểm tra:
+Prepare user fixtures and test:
 
-- User có claim username/subject khớp.
-- User có email verified.
-- User thiếu email.
-- Email đổi hoặc alias.
-- Username khác case/domain.
-- Không có User entity.
-- Có hai User entity cùng thuộc tính match.
-- User bị disable/offboard.
-- Group membership có nhiều nhóm hoặc thiếu group claim.
+- Users with matching username/subject claims.
+- Users with verified email.
+- Users missing email.
+- Changed emails or aliases.
+- Usernames differing in casing or domain.
+- Missing User entities.
+- Two User entities matching the same attribute.
+- Disabled or offboarded users.
+- Multiple group memberships or missing group claims.
 
-Resolver phải chọn đúng entity theo identity source có thẩm quyền. Không dùng display name hoặc email chưa xác minh làm khóa liên kết duy nhất nếu rủi ro account takeover không được kiểm soát.
+Resolvers must select the exact entity from an authoritative identity source. Never use display names or unverified emails as sole linking keys unless account takeover risks are mitigated.
 
-### 6.5. Test session trên nhiều replica
+### 6.5. Testing Sessions Across Multiple Replicas
 
-Nếu backend chạy nhiều replica:
+If the backend runs multiple replicas:
 
-- Tất cả replica có cùng cấu hình provider và key/session compatibility không?
-- State/nonce/PKCE verifier có được giữ qua callback không?
-- Session tạo ở Pod A có được xác minh ở Pod B không?
-- Key rotation có overlap và kế hoạch hết hạn session không?
-- Cookie Secure/HttpOnly/SameSite/Domain/Path phù hợp với portal URL không?
-- Clock các node/container có đồng bộ không?
+- Do all replicas share identical provider configs and key/session compatibility?
+- Are state, nonce, and PKCE verifiers preserved across callbacks?
+- Can a session created on Pod A be verified on Pod B?
+- Does key rotation have overlap and a session expiration plan?
+- Do cookie `Secure`, `HttpOnly`, `SameSite`, `Domain`, and `Path` attributes match the portal URL?
+- Are clocks synchronized across nodes and containers?
 
-Chạy test với callback được route qua load balancer nhiều lần, không chỉ gọi trực tiếp một Pod. Nếu flow yêu cầu state store dùng chung, xác minh store và permission của nó.
+Run tests with callbacks routed repeatedly through the load balancer, not hitting a single Pod directly. If the flow requires a shared state store, verify the store and its permissions.
 
-## 7. Kiểm thử permission policy sau upgrade
+## 7. Testing Permission Policies Post-Upgrade
 
-Permission policy quyết định user/service identity được phép thực hiện action nào trên resource nào. Một thay đổi nhỏ ở policy framework, condition, catalog ownership hoặc identity mapping có thể làm tăng quyền ngoài ý muốn hoặc chặn workflow hợp lệ.
+Permission policies govern which actions a user or service identity can perform on which resources. A minor change in the policy framework, conditions, catalog ownership, or identity mapping can accidentally grant elevated access or block legitimate workflows.
 
-### 7.1. Xác định policy contract
+### 7.1. Defining the Policy Contract
 
-Ghi rõ:
+Explicitly document:
 
-- Các permission/action được định nghĩa.
-- Resource type và resource reference.
-- Policy implementation và default behavior.
-- Group/role/ownership source.
-- Conditional rule và input attributes.
-- Plugin/API nào thực thi permission check.
-- Hành vi khi policy service hoặc identity data unavailable.
+- Defined permissions and actions.
+- Resource types and resource references.
+- Policy implementation and default behavior.
+- Group, role, and ownership sources.
+- Conditional rules and input attributes.
+- Which plugins and APIs enforce permission checks.
+- Behavior when the policy service or identity data is unavailable.
 
-Không giả định mọi API đều tự động được bảo vệ chỉ vì UI ẩn nút. Test trực tiếp API endpoint bằng user không có quyền.
+Never assume an API is protected merely because a UI button is hidden. Test API endpoints directly using an unauthorized user.
 
-### 7.2. Lập permission matrix
+### 7.2. Building a Permission Matrix
 
-Ví dụ minh họa cho portal nội bộ:
+Illustrative example for an internal portal:
 
-| Principal | View Catalog | Create component | Read private TechDocs | Run production template |
+| Principal | View Catalog | Create Component | Read Private TechDocs | Run Production Template |
 |---|---:|---:|---:|---:|
-| Platform admin | Allow | Allow | Allow | Allow theo approval |
-| Component owner | Allow | Deny hoặc theo policy | Allow cho resource thuộc quyền | Deny |
-| Developer | Allow | Allow trong namespace được phép | Theo ownership/group | Deny |
-| Read-only user | Allow | Deny | Theo policy | Deny |
-| Unauthenticated | Deny hoặc public subset | Deny | Deny | Deny |
-| Automation identity | Theo scope | Theo service policy | Theo scope | Chỉ workflow được cấp |
+| Platform admin | Allow | Allow | Allow | Allow with approval |
+| Component owner | Allow | Deny or per policy | Allow for owned resources | Deny |
+| Developer | Allow | Allow in permitted namespaces | By ownership/group | Deny |
+| Read-only user | Allow | Deny | Per policy | Deny |
+| Unauthenticated | Deny or public subset | Deny | Deny | Deny |
+| Automation identity | Per scope | Per service policy | Per scope | Authorized workflows only |
 
-Bảng này chỉ là ví dụ. Permission matrix thực tế phải xuất phát từ business/security requirements của tổ chức và các action thực sự được cài đặt.
+This table is illustrative only. Your actual permission matrix must derive from organizational business/security requirements and installed actions.
 
-### 7.3. Test allow và deny
+### 7.3. Testing Allow and Deny Cases
 
-Mỗi permission cần ít nhất:
+Every permission requires at least:
 
-- Principal được phép với resource đúng.
-- Principal không thuộc group.
-- Principal không phải owner.
-- Principal authenticated nhưng không có role.
-- Unauthenticated/guest nếu có.
-- Resource không tồn tại hoặc metadata thiếu.
-- Group/ownership source không khả dụng.
-- Condition attribute bị thiếu hoặc sai kiểu.
+- Authorized principal targeting an allowed resource.
+- Principal outside the authorized group.
+- Principal who is not the owner.
+- Authenticated principal with no roles.
+- Unauthenticated/guest principal if supported.
+- Non-existent resource or missing metadata.
+- Unavailable group/ownership source.
+- Missing or malformed condition attributes.
 
-Kiểm tra cả positive và negative. Chỉ test user admin là không đủ vì admin có thể vượt qua mọi policy và che lỗi.
+Test both positive and negative cases. Testing only with an admin account is inadequate because admins often bypass policies and mask bugs.
 
-### 7.4. Fail closed hay fail open
+### 7.4. Fail-Closed vs. Fail-Open Behavior
 
-Với hành động nhạy cảm, nếu policy engine hoặc identity data không thể đánh giá, hệ thống cần có hành vi từ chối an toàn theo thiết kế. Kiểm tra rõ:
+For sensitive actions, if the policy engine or identity data cannot be evaluated, the system must deny safely by design. Explicitly test:
 
-- Policy service timeout.
-- Không resolve được group.
-- Catalog ownership chưa tải.
-- Condition evaluator lỗi.
-- Permission endpoint trả lỗi.
-- Policy config không hợp lệ.
+- Policy service timeouts.
+- Unresolvable groups.
+- Unloaded Catalog ownership data.
+- Condition evaluator errors.
+- Permission endpoint failures.
+- Invalid policy configurations.
 
-Không biến lỗi policy thành allow-all để giữ portal hoạt động. Nếu một chức năng phụ thuộc policy không khả dụng, có thể degrade chức năng đó trong khi các chức năng độc lập vẫn chạy.
+Never turn policy errors into allow-all just to keep the portal running. If a policy-dependent feature fails, degrade that feature while keeping independent capabilities available.
 
-### 7.5. Condition và ownership
+### 7.5. Conditions and Ownership
 
-Nếu policy dùng ownership conditions, kiểm tra:
+If policies rely on ownership conditions, verify:
 
-- Entity có owner đúng và owner ref tồn tại.
-- Namespace/case của entity ref nhất quán.
-- Group membership được ingest.
-- Condition được áp dụng trên đúng resource type.
-- Plugin backend thực thi condition, không chỉ frontend.
-- Resource metadata thiếu owner có được xử lý theo default deny hay quy tắc đã định.
+- Entities have accurate owners and owner refs exist.
+- Namespace and casing of entity refs are consistent.
+- Group memberships are ingested.
+- Conditions apply to the right resource types.
+- Backend plugins—not just the frontend—enforce conditions.
+- Resources missing owners follow default-deny or documented rules.
 
-Một migration Catalog làm thay đổi entity ref hoặc group relationship có thể khiến permission policy thay đổi dù policy code không đổi. Do đó phải test database/catalog và permission cùng nhau.
+A Catalog migration that alters entity refs or group relationships can alter permission outcomes even if policy code did not change. Therefore, test database/catalog and permissions together.
 
-### 7.6. So sánh quyết định trước và sau upgrade
+### 7.6. Comparing Pre- and Post-Upgrade Decisions
 
-Tạo một corpus gồm các cặp principal/action/resource và lưu quyết định baseline. Chạy cùng corpus trên release mới, sau đó diff:
+Build a corpus of `(principal, action, resource)` tuples and record baseline decisions. Execute the same corpus on the new release and diff the outcomes:
 
-| Trước | Sau | Cách xử lý |
+| Before | After | Handling |
 |---|---|---|
-| Allow | Allow | Kết quả ổn định; vẫn kiểm tra response và audit |
-| Deny | Deny | Kết quả ổn định |
-| Allow | Deny | Regression chức năng hoặc policy thay đổi có chủ đích; cần review |
-| Deny | Allow | Security-sensitive; cần phê duyệt và bằng chứng yêu cầu |
-| Error | Allow | Có thể là fail-open; cần điều tra ngay |
-| Error | Deny | Có thể là fail-closed; kiểm tra tác động và alert |
+| Allow | Allow | Stable outcome; still verify response and audit logs |
+| Deny | Deny | Stable outcome |
+| Allow | Deny | Functional regression or intentional policy tightening; review required |
+| Deny | Allow | Security-sensitive; requires approval and requirement evidence |
+| Error | Allow | Possible fail-open; investigate immediately |
+| Error | Deny | Possible fail-closed; check impact and alerts |
 
-Mọi chuyển đổi Deny → Allow phải được giải thích bằng requirement, review và test. Không coi “nhiều user dùng được hơn” là bằng chứng policy tốt hơn.
+Every `Deny → Allow` transition must be justified by requirements, code review, and tests. Never treat "more users can access it" as proof of a better policy.
 
-## 8. Test tích hợp giữa migration, auth và permission
+## 8. Integrated Testing Across Migrations, Auth, and Permissions
 
-Ba vùng này liên kết với nhau. Một migration thay đổi User/Group entity có thể làm resolver hoặc permission condition đổi kết quả. Auth upgrade có thể thay identity reference; permission policy vẫn compile nhưng không nhận đúng principal.
+These three surfaces are interconnected. A migration modifying User/Group entities can change resolver or permission condition results. An auth upgrade can alter identity references; permission policies still compile yet fail to match principals.
 
-### 8.1. Ma trận end-to-end
+### 8.1. End-to-End Matrix
 
-| Database/Catalog | Auth | Permission | Kết quả cần kiểm tra |
+| Database/Catalog | Auth | Permissions | Outcome to Verify |
 |---|---|---|---|
-| Migration thành công | Login pass | Policy baseline | User entity và quyền giữ đúng |
-| Migration thành công | Resolver not found | Không đánh giá được | Dừng release; kiểm tra user/group data |
-| Group mapping thay đổi | Login pass | Owner condition | Quyền của owner/group đúng theo mapping mới |
-| Catalog entity thiếu owner | Login pass | Ownership policy | Default behavior an toàn |
-| Database chậm | Login/callback chậm | Permission timeout | Phân biệt dependency saturation với auth regression |
-| Policy config invalid | Login pass | Policy error | Hành vi fail-safe và alert |
-| Backend mixed-version | Login callback qua nhiều replica | Policy đồng nhất | Không có session/state hoặc decision lệch giữa replica |
+| Migration succeeds | Login passes | Baseline policy | User entities and permissions remain intact |
+| Migration succeeds | Resolver not found | Cannot evaluate | Halt release; inspect user/group data |
+| Group mapping changes | Login passes | Owner condition | Owner/group permissions match new mapping |
+| Catalog entity lacks owner | Login passes | Ownership policy | Safe default behavior |
+| Database slow | Login/callback slow | Permission timeout | Distinguish dependency saturation from auth regression |
+| Invalid policy config | Login passes | Policy error | Fail-safe behavior and alerts |
+| Mixed-version backend | Login callback across replicas | Uniform policy | No session/state or decision skew across replicas |
 
-### 8.2. Kịch bản xuyên suốt
+### 8.2. Cross-Cutting Scenario
 
-Một User entity đổi namespace sau migration. User vẫn login qua OIDC nhưng resolver tạo identity reference theo namespace cũ. Catalog owner relationship không còn khớp, dẫn đến component owner bị coi là không có quyền. Test cần kiểm tra cả:
+Suppose a User entity changes namespaces after a migration. Users still log in via OIDC, yet the resolver constructs identity references with the old namespace. Catalog owner relationships no longer match, causing component owners to be treated as unauthorized. Tests must verify:
 
-1. Migration có thay entity ref như dự kiến không?
-2. Resolver có trả đúng User entity ref mới không?
-3. Group membership và ownership relationships có được cập nhật không?
-4. Permission condition có dùng ref mới không?
-5. API trực tiếp có allow/deny đúng không?
-6. Audit log có ghi principal/resource/decision phù hợp không?
+1. Did the migration change entity refs as intended?
+2. Does the resolver return the new User entity ref?
+3. Were group memberships and ownership relationships updated?
+4. Do permission conditions evaluate against the new ref?
+5. Do direct API calls allow/deny accurately?
+6. Do audit logs record the right principal, resource, and decision?
 
-Không chỉ sửa policy để cho user qua; cần xác định dữ liệu identity và ownership có đúng hay không.
+Do not simply patch the policy to let the user through; determine whether identity and ownership data itself is accurate.
 
-## 9. Test suite và automation
+## 9. Test Suites and Automation
 
-Tổ chức test theo nhiều lớp để feedback nhanh nhưng vẫn bao phủ workflow thực tế.
+Structure tests in layers to provide fast feedback while covering real-world workflows.
 
-### 9.1. Unit tests
+### 9.1. Unit Tests
 
-- Migration helper/data transformation thuần nếu có.
-- Resolver logic với claim fixture.
-- Permission policy decision cho action/resource.
-- Condition evaluator và default behavior.
-- Custom plugin compatibility và config validation.
+- Pure migration helpers and data transformations, if any.
+- Resolver logic with claim fixtures.
+- Permission policy decisions for actions/resources.
+- Condition evaluators and default behaviors.
+- Custom plugin compatibility and config validation.
 
-Unit test không thay thế migration trên database engine thật hoặc login end-to-end với IdP.
+Unit tests do not replace running migrations on a real database engine or end-to-end logins against an IdP.
 
-### 9.2. Integration tests
+### 9.2. Integration Tests
 
-- Chạy migration trên DB ephemeral/clone.
-- Khởi động backend mới với plugin thật.
-- Kiểm tra Catalog query, entity refresh và ownership.
-- Kiểm tra auth provider callback/token validation trong test tenant hoặc mocked provider đúng contract.
-- Kiểm tra permission backend với policy implementation thật.
-- Kiểm tra Scaffolder action với SCM sandbox.
-- Kiểm tra TechDocs publisher/storage test bucket.
+- Run migrations on an ephemeral/cloned DB.
+- Boot the new backend with real plugins.
+- Verify Catalog queries, entity refreshes, and ownership.
+- Verify auth provider callbacks and token validation against a test tenant or contract-accurate mock.
+- Verify the permission backend with the real policy implementation.
+- Verify Scaffolder actions against an SCM sandbox.
+- Verify TechDocs publisher/storage against a test bucket.
 
-### 9.3. End-to-end tests
+### 9.3. End-to-End Tests
 
-Các workflow tối thiểu:
+Minimum workflows:
 
-1. Developer login và được resolve đúng user.
-2. Developer xem component và owner/group chính xác.
-3. User được phép tạo component qua template sandbox.
-4. User không có quyền bị từ chối khi gọi trực tiếp API.
-5. Owner đọc được tài liệu được cấp quyền.
-6. User ngoài phạm vi không đọc được tài liệu riêng tư.
-7. Service identity chỉ thực hiện automation đã được cấp.
-8. Logout/expiry khiến session cũ không còn dùng được theo policy.
+1. Developer logs in and resolves to the right user.
+2. Developer views a component with accurate owner/group metadata.
+3. Authorized user creates a component via a sandbox template.
+4. Unauthorized user is denied when calling APIs directly.
+5. Owner can read authorized documentation.
+6. Out-of-scope user cannot read private documentation.
+7. Service identity performs only authorized automation.
+8. Logout and expiration invalidate stale sessions per policy.
 
-### 9.4. Migration test pipeline
+### 9.4. Migration Test Pipeline
 
-Pipeline minh họa:
+Illustrative pipeline:
 
 ~~~text
 Resolve dependency lockfile
@@ -563,9 +563,9 @@ Run plugin end-to-end smoke tests
 Publish evidence and release decision
 ~~~
 
-Không cho pipeline tiếp tục chỉ vì một job trả exit code 0 nếu test report bị thiếu, test bị skip ngoài dự kiến hoặc không có dữ liệu đầu vào đại diện.
+Do not let the pipeline pass merely because a job exited `0` if test reports are missing, tests were unexpectedly skipped, or representative input data was absent.
 
-### 9.5. Ví dụ test permission theo bảng quyết định
+### 9.5. Example Decision-Table Permission Test
 
 Pseudocode:
 
@@ -604,205 +604,205 @@ for (const testCase of cases) {
 }
 ~~~
 
-Đây là pseudocode mô tả contract test. API cụ thể của permission framework thay đổi theo Backstage version và custom policy. Thay evaluatePermission bằng test harness thật của portal; không giả định đoạn code có thể chạy nguyên trạng.
+This pseudocode illustrates a contract test. Exact permission framework APIs vary by Backstage version and custom policy. Replace `evaluatePermission` with your portal's real test harness; do not assume this snippet runs unmodified.
 
-## 10. Rollout gate và chiến lược triển khai
+## 10. Rollout Gates and Deployment Strategies
 
-Không đưa upgrade lên toàn bộ portal chỉ dựa trên build pass. Chia gate theo rủi ro:
+Never push an upgrade across the entire portal solely on a green build. Segment gates by risk:
 
-### Gate A — Artifact và cấu hình
+### Gate A — Artifacts and Configuration
 
-- Lockfile đã review.
-- Plugin package tương thích.
-- Backend/frontend build thành công.
-- Config schema/deprecation đã kiểm tra.
-- Secret references và permissions hợp lệ.
-- Image digest được cố định và lưu lại.
+- Lockfile reviewed.
+- Plugin packages compatible.
+- Backend/frontend builds succeed.
+- Config schemas and deprecations checked.
+- Secret references and permissions valid.
+- Image digest pinned and recorded.
 
 ### Gate B — Database
 
-- Backup/snapshot có thể restore.
-- Migration trên clone thành công.
-- Schema và data integrity pass.
-- Lock/duration nằm trong budget.
-- Compatibility giữa app version và schema đã được xác minh.
-- Recovery path được ghi rõ.
+- Backup/snapshot verified as restorable.
+- Migrations succeed on clone.
+- Schema and data integrity pass.
+- Locks and duration within budget.
+- Compatibility between app versions and schema verified.
+- Recovery path documented.
 
 ### Gate C — Auth
 
-- Provider redirect/callback pass.
-- Token validation pass cả happy và negative cases.
-- Resolver map đúng User entity.
-- Session/multi-replica test pass.
-- Logout và expiry hoạt động theo yêu cầu.
+- Provider redirects and callbacks pass.
+- Token validation passes both happy and negative cases.
+- Resolver maps to accurate User entities.
+- Session and multi-replica tests pass.
+- Logout and expiration work as required.
 
-### Gate D — Permission
+### Gate D — Permissions
 
-- Allow/deny corpus pass.
-- Không có unexpected Deny → Allow.
-- Policy error không fail-open.
-- Direct API test pass.
-- Ownership/group conditions đúng sau migration.
+- Allow/deny corpus passes.
+- Zero unexpected `Deny → Allow` shifts.
+- Policy errors do not fail open.
+- Direct API tests pass.
+- Ownership and group conditions remain accurate post-migration.
 
-### Gate E — End-to-end và vận hành
+### Gate E — End-to-End and Operations
 
-- Catalog, TechDocs, Scaffolder và plugin đại diện hoạt động.
-- External integration sandbox pass.
-- Dashboard/alert và runbook sẵn sàng.
-- On-call owner và rollback/forward-fix decision maker đã xác định.
+- Catalog, TechDocs, Scaffolder, and representative plugins operational.
+- External sandbox integrations pass.
+- Dashboards, alerts, and runbooks ready.
+- On-call owner and rollback/forward-fix decision maker assigned.
 
-### 10.1. Chọn rollout phù hợp
+### 10.1. Choosing the Right Rollout Strategy
 
-| Cách rollout | Khi phù hợp | Điều cần bảo đảm |
+| Strategy | When Appropriate | What Must Be Guaranteed |
 |---|---|---|
-| Recreate/maintenance | Có maintenance window và downtime chấp nhận được | Backup, thời gian migration, thông báo và smoke test |
-| Rolling Update | App/schema tương thích khi mixed-version | Expand migration, readiness, version skew và capacity |
-| Blue-Green | Có thể chạy hai backend pool và kiểm tra candidate riêng | Shared DB compatibility, auth/session keys và cutover |
-| Canary | Có metric theo version và khả năng giới hạn user/cohort | Permission/auth correctness, data writes, rollback compatibility |
+| Recreate/maintenance | Maintenance window available and downtime acceptable | Backups, migration duration, notifications, and smoke tests |
+| Rolling Update | App and schema compatible under mixed versions | Expand migrations, readiness probes, version skew, and capacity |
+| Blue-Green | Two backend pools can run and candidate tested independently | Shared DB compatibility, auth/session keys, and cutover |
+| Canary | Version-tagged metrics and user/cohort scoping available | Auth/permission correctness, data writes, rollback compatibility |
 
-Database migration thường có phạm vi dùng chung và không tự rollback khi traffic quay về backend cũ. Với Blue-Green hoặc Canary, kiểm tra cả hai version cùng truy cập schema trong thời gian overlap. Không giả định route-back làm database trở lại schema cũ.
+Database migrations are typically shared in scope and do not automatically roll back when traffic shifts back to the old backend. With Blue-Green or Canary, test both versions accessing the schema simultaneously during the overlap window. Never assume routing traffic back reverts the database schema.
 
-### 10.2. Promotion criteria
+### 10.2. Promotion Criteria
 
-Định nghĩa trước các ngưỡng:
+Pre-define thresholds:
 
-- Login success và resolver match rate.
-- Callback/token validation failure.
-- Permission deny/error và số quyết định Allow mới.
+- Login success and resolver match rates.
+- Callback and token validation failure rates.
+- Permission denies/errors and newly granted Allow counts.
 - Catalog entity processing errors.
-- Database query latency, pool, lock và replication lag.
-- Scaffolder task success/failure và side effects.
-- TechDocs publish/read success.
-- API error rate và latency theo release.
-- Business workflow hoàn thành.
+- Database query latency, pool usage, locks, and replication lag.
+- Scaffolder task success/failure rates and side effects.
+- TechDocs publish/read success rates.
+- API error rates and latency by release.
+- Business workflow completion rates.
 
-Ngưỡng cụ thể dựa trên baseline/SLO. Bất kỳ dấu hiệu privilege escalation, token validation bypass hoặc data corruption nào cũng là hard stop, không chờ hết observation window.
+Specific thresholds derive from portal baselines and SLOs. Any sign of privilege escalation, token validation bypass, or data corruption triggers an immediate hard stop without waiting out the observation window.
 
-## 11. Recovery: rollback, forward-fix và data restore
+## 11. Recovery: Rollback, Forward-Fix, and Data Restore
 
-Không gộp ba hành động này thành một nút “rollback”.
+Do not collapse these three actions into a single "rollback" button.
 
-### 11.1. Application rollback
+### 11.1. Application Rollback
 
-Dùng khi lỗi gắn với binary/plugin release và phiên bản trước tương thích với schema, config, auth provider và policy hiện tại. Đổi image không tự reverse database migration hoặc thay đổi IdP app.
+Use when failures are tied to the binary/plugin release and the previous version remains compatible with the current schema, config, auth provider, and policies. Changing an image does not reverse database migrations or IdP app changes.
 
-### 11.2. Forward-fix
+### 11.2. Forward-Fix
 
-Dùng khi migration đã tiến tới trạng thái mới, data mới đã được ghi hoặc phiên bản cũ không đọc được schema hiện tại. Một hotfix tương thích có thể an toàn hơn downgrade binary.
+Use when migrations have already advanced state, new data has been written, or the old version cannot read the current schema. A compatible hotfix is often safer than downgrading binaries.
 
-### 11.3. Data restore
+### 11.3. Data Restore
 
-Chỉ dùng khi đã xác định recovery point, RPO/RTO, dữ liệu sẽ mất và cách replay giao dịch hợp lệ. Cần cô lập writer, kiểm tra snapshot consistency, xử lý queue/outbox/side effects và đối soát sau restore.
+Use only after confirming recovery points, RPO/RTO, which data will be lost, and how to replay valid transactions. Isolate writers, verify snapshot consistency, handle queues/outboxes/side effects, and reconcile post-restore.
 
-### 11.4. Auth và permission recovery
+### 11.4. Auth and Permission Recovery
 
-Nếu auth config sai, tạo recovery revision tương thích với provider hiện tại; không khôi phục secret đã revoke hoặc tắt signature validation. Nếu policy sai, khôi phục policy revision đã kiểm thử và xác minh allow/deny corpus. Nếu identity mapping sai do Catalog migration, sửa dữ liệu/ingestion theo nguồn có thẩm quyền trước khi nới permission.
+If auth config is broken, deploy a recovery revision compatible with the current provider; never restore revoked secrets or disable signature validation. If a policy is broken, restore a tested policy revision and verify the allow/deny corpus. If identity mapping broke due to a Catalog migration, fix data/ingestion from the authoritative source before loosening permissions.
 
-## 12. Runbook kiểm thử trước release
+## 12. Pre-Release Testing Runbook
 
-### Giai đoạn 1 — Chuẩn bị
+### Phase 1 — Preparation
 
-1. Ghi baseline version, image digest, lockfile và config revision.
-2. Xác định migration/plugin/auth/policy changes.
-3. Tạo DB clone đã mask.
-4. Chuẩn bị IdP test app và user/group fixture.
-5. Chuẩn bị permission corpus và sandbox tích hợp.
-6. Xác nhận backup restore drill gần nhất và owner.
+1. Record baseline versions, image digest, lockfile, and config revision.
+2. Identify migration, plugin, auth, and policy changes.
+3. Provision a masked DB clone.
+4. Prepare the IdP test app and user/group fixtures.
+5. Prepare the permission corpus and integration sandboxes.
+6. Confirm the latest backup restore drill and owner.
 
-### Giai đoạn 2 — Database
+### Phase 2 — Database
 
-1. Chạy migration trên clone.
-2. Ghi duration, lock, error và migration state.
-3. Kiểm tra schema, index, constraint và data integrity.
-4. Chạy compatibility tests với app version cũ/mới nếu cần.
-5. Restore snapshot thử nếu migration có rủi ro không reversible.
+1. Run migrations on the clone.
+2. Record duration, locks, errors, and migration state.
+3. Verify schemas, indexes, constraints, and data integrity.
+4. Run compatibility tests with old and new app versions if required.
+5. Practice snapshot restoration if migrations carry irreversibility risks.
 
-### Giai đoạn 3 — Auth
+### Phase 3 — Auth
 
-1. Chạy login flow cho từng provider.
-2. Kiểm tra callback, token validation và session.
-3. Test resolver cho user tồn tại, thiếu, duplicate và disabled.
-4. Test group claim và multi-replica behavior.
-5. Kiểm tra negative token cases.
+1. Execute login flows for every provider.
+2. Verify callbacks, token validation, and sessions.
+3. Test the resolver for existing, missing, duplicate, and disabled users.
+4. Test group claims and multi-replica behavior.
+5. Test negative token cases.
 
-### Giai đoạn 4 — Permission
+### Phase 4 — Permissions
 
-1. Chạy allow/deny corpus trên release cũ để lưu baseline.
-2. Chạy lại trên release mới.
-3. Diff mọi quyết định thay đổi.
-4. Review đặc biệt Deny → Allow, error → Allow và policy timeout.
-5. Test trực tiếp API, không chỉ UI.
+1. Run the allow/deny corpus on the old release to save a baseline.
+2. Re-run on the new release.
+3. Diff every changed decision.
+4. Closely review `Deny → Allow`, `Error → Allow`, and policy timeouts.
+5. Test APIs directly, not just through the UI.
 
-### Giai đoạn 5 — End-to-end và quyết định
+### Phase 5 — End-to-End and Decision
 
-1. Chạy Catalog, TechDocs, Scaffolder và integration smoke tests.
-2. Kiểm tra audit, metrics và logs không chứa secret.
-3. Xác minh side effects chỉ tới sandbox.
-4. Review residual risk, capacity và recovery plan.
-5. Đưa ra quyết định Go, Hold hoặc No-Go có owner.
+1. Run Catalog, TechDocs, Scaffolder, and integration smoke tests.
+2. Verify audits, metrics, and logs contain zero secrets.
+3. Confirm side effects target sandboxes only.
+4. Review residual risks, capacity, and recovery plans.
+5. Record an owned `Go`, `Hold`, or `No-Go` decision.
 
-## 13. Kịch bản thực hành
+## 13. Practical Scenarios
 
-### Kịch bản A — Migration thêm field owner mới
+### Scenario A — Migration Adds a New Owner Field
 
-**Bối cảnh:** bản nâng cấp thêm owner_ref để thay thế owner_email. Catalog có hàng trăm nghìn entity, một số entity thiếu email hoặc có email duplicate.
+**Context:** The upgrade adds `owner_ref` to replace `owner_email`. The Catalog holds hundreds of thousands of entities, some missing emails or sharing duplicate emails.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Tạo clone có dữ liệu đại diện.
-2. Chạy expand migration.
-3. Viết kiểm tra backfill, duplicate và orphan owner reference.
-4. Kiểm tra code cũ vẫn chạy sau expand.
-5. Kiểm tra code mới đọc owner_ref.
-6. Đề xuất thời điểm contract/drop field cũ.
+1. Create a clone with representative data.
+2. Execute the expand migration.
+3. Write checks for backfills, duplicates, and orphaned owner references.
+4. Verify old code still runs post-expand.
+5. Verify new code reads `owner_ref`.
+6. Recommend when to contract/drop the old field.
 
-**Kết quả cần có:** migration không làm mất ownership, dữ liệu ngoại lệ được xử lý và rollback window được xác định.
+**Expected outcome:** Migration preserves ownership, edge-case records are handled, and a rollback window is established.
 
-### Kịch bản B — OIDC resolver đổi claim
+### Scenario B — OIDC Resolver Changes Claim
 
-**Bối cảnh:** phiên bản mới chuyển resolver từ email sang immutable subject ID. Một nhóm user chưa được provision User entity mapping.
+**Context:** The new version switches the resolver from email to an immutable subject ID. One group of users has not yet been provisioned with User entity mappings.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Chuẩn bị IdP test tenant và user fixture.
-2. Test token có/thiếu subject claim.
-3. Test resolver với User entity có mapping và không có mapping.
-4. Test duplicate mapping và user disabled.
-5. Xác minh session và user identity sau login.
-6. Xác định hành vi an toàn khi mapping chưa có.
+1. Prepare an IdP test tenant and user fixtures.
+2. Test tokens with and without the subject claim.
+3. Test the resolver with mapped and unmapped User entities.
+4. Test duplicate mappings and disabled users.
+5. Verify sessions and user identities post-login.
+6. Define safe behavior when a mapping is absent.
 
-**Kết quả cần có:** user được map đúng theo nguồn định danh có thẩm quyền; user không đủ điều kiện bị từ chối có kiểm soát.
+**Expected outcome:** Users map accurately per the authoritative identity source; ineligible users are denied in a controlled manner.
 
-### Kịch bản C — Permission policy vô tình mở quyền
+### Scenario C — Permission Policy Accidentally Widens Access
 
-**Bối cảnh:** policy mới dùng group membership sau khi Catalog provider được nâng cấp. Một số user ngoài group Platform bất ngờ được phép chạy production template.
+**Context:** A new policy relies on group membership following a Catalog provider upgrade. Users outside the `Platform` group unexpectedly gain permission to execute production templates.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Tạo permission corpus trước/sau.
-2. Xác định các case Deny → Allow.
-3. Kiểm tra group entity, membership và owner relationship.
-4. Test direct API bằng user ngoài group.
-5. Sửa mapping/policy và chạy lại toàn bộ corpus.
-6. Xác minh policy lỗi không fail-open.
+1. Build before/after permission corpora.
+2. Identify all `Deny → Allow` cases.
+3. Inspect group entities, memberships, and owner relationships.
+4. Test direct API calls as a non-group user.
+5. Fix the mapping/policy and re-run the entire corpus.
+6. Verify policy failures do not fail open.
 
-**Kết quả cần có:** chỉ user/role được duyệt chạy được production template; audit có principal, resource và decision.
+**Expected outcome:** Only authorized users/roles can run production templates; audit logs capture principal, resource, and decision.
 
-### Kịch bản D — Database migration thành công nhưng rollback image lỗi
+### Scenario D — Database Migration Succeeds, but Image Rollback Fails
 
-**Bối cảnh:** migration đã đổi kiểu dữ liệu và ghi value mới. Phiên bản backend cũ không hiểu value mới.
+**Context:** A migration altered data types and wrote new values. The previous backend version cannot parse the new values.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Chứng minh application rollback không tương thích.
-2. Kiểm tra migration có down/reverse thực sự không.
-3. Đề xuất forward-fix/adapter hoặc data recovery.
-4. Xác định RPO/RTO và side effects nếu restore.
-5. Viết gate trước khi route traffic trở lại.
+1. Demonstrate why application rollback is incompatible.
+2. Check whether a true down/reverse migration exists.
+3. Propose a forward-fix/adapter or data recovery.
+4. Determine RPO/RTO and side effects if restoring.
+5. Define gates before routing traffic back.
 
-**Kết quả cần có:** recovery plan không giả định đổi image là đảo được database state.
+**Expected outcome:** The recovery plan never assumes swapping an image reverses database state.
 
-## 14. Mẫu báo cáo upgrade test
+## 14. Upgrade Test Report Template
 
 ~~~text
 Upgrade ID:
@@ -829,56 +829,56 @@ Decision: GO / HOLD / NO-GO
 Approvers / timestamp:
 ~~~
 
-Không lưu raw token, secret, password, SAML assertion hoặc dữ liệu cá nhân vào báo cáo. Dùng test principal ID, entity ref và request correlation ID đã được phê duyệt.
+Never record raw tokens, secrets, passwords, SAML assertions, or personal data in reports. Use approved test principal IDs, entity refs, and request correlation IDs.
 
-## 15. Checklist nghiệm thu
+## 15. Acceptance Checklist
 
-### Database migration
+### Database Migrations
 
-- [ ] Backup/snapshot đã xác định và có bằng chứng restore.
-- [ ] Clone đại diện về engine, schema, migration state và quy mô dữ liệu.
-- [ ] Migration chạy đúng artifact/config release.
-- [ ] Migration order và ownership được kiểm tra.
-- [ ] Schema, index, constraint và data integrity pass.
-- [ ] NULL, duplicate, orphan và legacy values được xử lý.
-- [ ] Lock, duration, pool và query latency nằm trong budget.
-- [ ] Mixed-version compatibility được xác minh.
-- [ ] Down migration/forward-fix/restore path được ghi rõ.
+- [ ] Backup/snapshot identified with restore evidence.
+- [ ] Clone representative in engine, schema, migration state, and data scale.
+- [ ] Migrations run with exact release artifact and config.
+- [ ] Migration order and ownership verified.
+- [ ] Schemas, indexes, constraints, and data integrity pass.
+- [ ] NULL, duplicate, orphan, and legacy values handled.
+- [ ] Locks, duration, pool, and query latency within budget.
+- [ ] Mixed-version compatibility verified.
+- [ ] Down-migration, forward-fix, or restore path documented.
 
 ### Authentication
 
-- [ ] Từng provider có login/callback test.
-- [ ] Redirect URI, state, nonce và PKCE đúng.
-- [ ] Issuer, audience, signature, JWKS và expiry được xác minh.
-- [ ] Resolver ánh xạ đúng User entity.
-- [ ] User thiếu/duplicate/disabled có hành vi an toàn.
-- [ ] Session/cookie và multi-replica test pass.
-- [ ] Logout/expiry được kiểm tra.
-- [ ] Không có token/secret trong logs hoặc artifacts.
+- [ ] Every provider has login and callback tests.
+- [ ] Redirect URI, state, nonce, and PKCE verified.
+- [ ] Issuer, audience, signature, JWKS, and expiry verified.
+- [ ] Resolver maps to accurate User entities.
+- [ ] Missing, duplicate, and disabled users handled safely.
+- [ ] Session/cookie and multi-replica tests pass.
+- [ ] Logout and expiration verified.
+- [ ] Zero tokens or secrets in logs or artifacts.
 
-### Permission policy
+### Permission Policies
 
-- [ ] Permission matrix được review.
-- [ ] Allow và deny test cho user/group/resource đại diện.
-- [ ] Direct API test xác nhận backend enforcement.
-- [ ] Ownership/group conditions đúng sau migration.
-- [ ] Deny → Allow được giải thích và phê duyệt.
-- [ ] Policy timeout/error không fail-open.
-- [ ] Guest/unauthenticated behavior đúng policy.
-- [ ] Audit principal/action/resource/decision có đủ metadata.
+- [ ] Permission matrix reviewed.
+- [ ] Allow and deny tests run across representative users, groups, and resources.
+- [ ] Direct API tests confirm backend enforcement.
+- [ ] Ownership and group conditions accurate post-migration.
+- [ ] Any `Deny → Allow` changes explained and approved.
+- [ ] Policy timeouts/errors do not fail open.
+- [ ] Guest/unauthenticated behavior matches policy.
+- [ ] Audit trails for principal/action/resource/decision contain full metadata.
 
-### End-to-end và release
+### End-to-End and Release
 
-- [ ] Catalog, TechDocs, Scaffolder và plugin đại diện pass.
-- [ ] External integration dùng sandbox hoặc fixture.
-- [ ] Side effects và cleanup được đối soát.
-- [ ] Dashboard/alert và runbook đã sẵn sàng.
-- [ ] Rollout gate và stop condition được xác định.
-- [ ] Có owner cho migration, auth, permission và recovery.
-- [ ] Go/Hold/No-Go có bằng chứng và người phê duyệt.
+- [ ] Catalog, TechDocs, Scaffolder, and representative plugins pass.
+- [ ] External integrations use sandboxes or fixtures.
+- [ ] Side effects and cleanup reconciled.
+- [ ] Dashboards, alerts, and runbooks ready.
+- [ ] Rollout gates and stop conditions defined.
+- [ ] Owners assigned for migrations, auth, permissions, and recovery.
+- [ ] `Go`/`Hold`/`No-Go` backed by evidence and approver sign-off.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-Một Backstage upgrade chỉ an toàn khi database state, identity và authorization cùng tương thích. Migration cần được chạy thử trên clone đại diện và kiểm tra schema, dữ liệu, lock, hiệu năng cùng mixed-version behavior. Auth cần kiểm tra toàn bộ flow từ redirect/callback tới token validation, resolver, session và group mapping. Permission cần so sánh allow/deny trước và sau, đặc biệt mọi thay đổi có thể mở rộng quyền.
+A Backstage upgrade is only safe when database state, identity, and authorization remain compatible together. Migrations must be tested on a representative clone for schema, data, locks, performance, and mixed-version behavior. Auth must be tested end-to-end from redirect/callback through token validation, resolvers, sessions, and group mapping. Permissions must compare before-and-after allow/deny outcomes, especially any shift that widens access.
 
-Hãy giữ các test độc lập để khoanh vùng nhanh, sau đó chạy end-to-end để phát hiện tương tác giữa Catalog ownership, sign-in resolver và permission conditions. Định nghĩa hard gate, recovery path và owner trước rollout. Nếu schema đã tiến về phía trước hoặc credential/policy đã thay đổi, đừng giả định rollback image sẽ khôi phục toàn bộ hệ thống; chọn forward-fix hoặc data recovery có kiểm soát và chỉ tiếp tục khi có bằng chứng nghiệm thu.
+Keep tests isolated for fast root-cause narrowing, then run end-to-end tests to catch interactions across Catalog ownership, sign-in resolvers, and permission conditions. Define hard gates, recovery paths, and owners prior to rollout. If schemas have advanced or credentials/policies changed, never assume an image rollback restores the entire system; choose a controlled forward-fix or data recovery and proceed only with acceptance evidence.

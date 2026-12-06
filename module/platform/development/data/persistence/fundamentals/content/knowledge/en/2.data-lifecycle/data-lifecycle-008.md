@@ -1,46 +1,46 @@
-# Phân biệt ghi mới, ghi đè và bổ sung vào nhật ký
+# Distinguishing Creating New Data, Overwriting, and Appending to a Log
 
-Trong vòng đời dữ liệu, ứng dụng không chỉ cần biết **lưu dữ liệu ở đâu** mà còn phải xác định **đang tạo dữ liệu mới, thay đổi trạng thái hiện tại hay ghi thêm dấu vết của một sự kiện**. Ba hành vi đó thường được gọi là **ghi mới (create/insert)**, **ghi đè (overwrite/replace/update trạng thái)** và **bổ sung vào nhật ký (append to log)**.
+In the data lifecycle, an application must not only know **where to store data**, but also determine **whether it is creating new data, mutating current state, or recording a trace of an event**. Those three behaviors are commonly called **creating new records (create/insert)**, **overwriting (overwrite/replace/updating state)**, and **appending to a log**.
 
-Bài học thuộc chương **Vòng đời dữ liệu** của module `DATA_PERSISTENCE_FUNDAMENTALS`. Phân biệt ba cách ghi là bước đầu để chọn mô hình dữ liệu và lược đồ, thiết kế truy vấn và chỉ mục, kiểm soát giao dịch và đồng thời trong Java, xử lý lỗi kết nối, tiến hóa schema, bảo mật, sao lưu và tối ưu hiệu năng.
+This lesson belongs to the **Data Lifecycle** chapter of the `DATA_PERSISTENCE_FUNDAMENTALS` module. Distinguishing these three write patterns is the starting point for choosing data models and schemas, designing queries and indexes, controlling transactions and concurrency in Java, handling connection failures, evolving schemas, securing data, backing up, and optimizing performance.
 
-## 1. Một tình huống, ba cách ghi
+## 1. One Scenario, Three Write Patterns
 
-Giả sử ứng dụng quản lý điểm tích lũy của khách hàng. Khách hàng có mã `101`, mở tài khoản với **100 điểm**, rồi nhận thêm **20 điểm** sau một giao dịch.
+Suppose an application manages customer loyalty points. Customer `101` opens an account with **100 points**, then earns **20 points** after a transaction.
 
-Ứng dụng có thể thực hiện ba hành động khác nhau:
+The application can perform three distinct actions:
 
-1. **Ghi mới:** tạo bản ghi tài khoản `101` với số dư 100 điểm.
-2. **Ghi đè/cập nhật:** thay trạng thái số dư hiện tại của tài khoản từ 100 thành 120 điểm.
-3. **Bổ sung vào nhật ký:** thêm sự kiện “tài khoản 101 được cộng 20 điểm” vào lịch sử, không sửa lại sự kiện cũ.
+1. **Create new:** insert account record `101` with a balance of 100 points.
+2. **Overwrite/update:** replace the account's current balance state from 100 to 120 points.
+3. **Append to a log:** add an event "account 101 credited 20 points" to history without editing older events.
 
-| Cách ghi | Dữ liệu xuất hiện sau thao tác | Điều ứng dụng chủ yếu cần |
+| Write Pattern | Data Appearing After Operation | What the Application Primarily Needs |
 | --- | --- | --- |
-| Ghi mới | Một bản ghi hoặc tài nguyên chưa tồn tại trước đó | Tạo định danh, kiểm soát trùng lặp, thiết lập trạng thái ban đầu |
-| Ghi đè | Giá trị hiện hành tại một vị trí/định danh được thay bằng giá trị mới | Duy trì trạng thái mới nhất, ngăn ghi đè nhầm thay đổi của người khác |
-| Bổ sung nhật ký | Thêm một mục mới sau các mục đã có; lịch sử trước đó được giữ nguyên về mặt logic | Lưu diễn biến, truy vết hoặc tái dựng trạng thái theo thứ tự sự kiện |
+| Create new | A record or resource that did not exist before | Generate identity, prevent duplicates, establish initial state |
+| Overwrite | The current value at a location/identifier is replaced with a new value | Maintain latest state, prevent accidentally overwriting others' edits |
+| Append to log | Add a new entry after existing entries; prior history remains logically intact | Capture progression, enable auditing, or reconstruct state in event order |
 
-Ba hành động không nhất thiết loại trừ nhau. Trong một giao dịch, ứng dụng có thể **cập nhật bản ghi tài khoản hiện tại và đồng thời chèn một bản ghi lịch sử**. Ngược lại, một hệ thống theo mô hình *event sourcing* có thể giữ nhật ký sự kiện làm nguồn dữ liệu chính rồi tính số dư hiện tại từ các sự kiện đó.
+These three actions are not mutually exclusive. Within one transaction, an application can **update the current account record and simultaneously insert a history entry**. Conversely, an *event-sourced* system can keep the event log as its primary data source and derive the current balance from those events.
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu thay đổi dữ liệu"] --> B{"Mục tiêu là gì?"}
-    B -->|"Đối tượng chưa tồn tại"| C["Ghi mới: INSERT / CREATE_NEW"]
-    B -->|"Đổi trạng thái hiện tại"| D["Ghi đè: UPDATE / REPLACE"]
-    B -->|"Giữ thêm một sự kiện"| E["Append: thêm bản ghi nhật ký"]
-    D --> F["Trạng thái hiện tại"]
+    A["Data change request"] --> B{"What is the goal?"}
+    B -->|"Entity does not exist yet"| C["Create new: INSERT / CREATE_NEW"]
+    B -->|"Change current state"| D["Overwrite: UPDATE / REPLACE"]
+    B -->|"Record another event"| E["Append: add log entry"]
+    D --> F["Current state"]
     C --> F
-    E --> G["Lịch sử có thứ tự"]
-    G -->|"Có thể tính lại"| F
+    E --> G["Ordered history"]
+    G -->|"Can recompute"| F
 ~~~
 
-Sơ đồ mô tả **ý nghĩa logic của thao tác**. Ở tầng vật lý, hệ quản trị cơ sở dữ liệu có thể dùng nhật ký ghi trước, trang dữ liệu, phiên bản bản ghi hoặc cấu trúc lưu trữ khác ngay cả khi ứng dụng gọi một lệnh `UPDATE`.
+The diagram shows the **logical meaning of operations**. At the physical layer, a database management system may use write-ahead logs, data pages, row versions, or other storage structures even when the application invokes an `UPDATE`.
 
-## 2. Ghi mới: tạo một bản ghi hoặc tài nguyên chưa có
+## 2. Creating New: Inserting a Record or Resource That Did Not Exist
 
-**Ghi mới** là thao tác tạo dữ liệu với một định danh mới hoặc tạo một tài nguyên ở vị trí chưa tồn tại. Trong cơ sở dữ liệu quan hệ, cách phổ biến là `INSERT`; với tệp, có thể dùng chế độ tạo tệp mới.
+**Creating new** writes data with a new identifier or creates a resource at an unoccupied location. In relational databases, the common mechanism is `INSERT`; with files, you can use create-new file modes.
 
-Ví dụ bảng tài khoản:
+Example accounts table:
 
 ~~~sql
 CREATE TABLE point_accounts (
@@ -50,40 +50,40 @@ CREATE TABLE point_accounts (
 );
 ~~~
 
-Ghi mới tài khoản:
+Creating a new account:
 
 ~~~sql
 INSERT INTO point_accounts (account_id, points, version)
 VALUES (101, 100, 0);
 ~~~
 
-Nếu bảng chưa có bản ghi `account_id = 101` và ràng buộc đều hợp lệ, lệnh tạo ra một hàng mới. Thực hiện lại cùng lệnh với cùng khóa chính sẽ bị từ chối bởi ràng buộc `PRIMARY KEY`. Đây là cơ chế quan trọng giúp ứng dụng không vô tình tạo hai đối tượng có cùng định danh.
+If the table has no `account_id = 101` and constraints pass, the command creates one new row. Running the same command again with the same primary key is rejected by the `PRIMARY KEY` constraint. This is a vital mechanism preventing applications from accidentally creating two entities with the same identifier.
 
-### Tạo mới khác với “ghi nếu chưa có”
+### Create New Differs from "Write If Absent"
 
-Một sai lầm phổ biến là:
+A common mistake is:
 
-1. Đọc dữ liệu để xem `account_id = 101` đã tồn tại chưa.
-2. Nếu chưa thấy thì chèn bản ghi.
+1. Read data to check whether `account_id = 101` exists.
+2. If not found, insert the record.
 
-Giữa hai bước, một yêu cầu đồng thời khác vẫn có thể chèn cùng khóa. Do đó, kiểm tra ở ứng dụng **không thay thế** khóa duy nhất hoặc cơ chế chèn có điều kiện tại kho dữ liệu.
+Between those two steps, another concurrent request can still insert the same key. Hence, application-level checks **do not replace** unique keys or conditional insert mechanisms at the data store.
 
-Tùy hệ quản trị, ứng dụng có thể sử dụng `INSERT` cùng ràng buộc duy nhất, hoặc cú pháp *upsert* như `INSERT ... ON CONFLICT`. Tuy nhiên, **upsert là quy tắc “chèn nếu chưa có, xử lý xung đột nếu đã có”**, không hoàn toàn đồng nghĩa với “chỉ tạo mới”. Cần quyết định trường hợp trùng khóa phải báo lỗi, giữ nguyên hay cập nhật.
+Depending on the DBMS, applications can use `INSERT` with unique constraints, or *upsert* syntax such as `INSERT ... ON CONFLICT`. However, **upsert means "insert if absent, handle conflict if present,"** which is not strictly the same as "create new only." You must decide whether a duplicate key should raise an error, remain untouched, or update.
 
-### Những câu hỏi quan trọng khi ghi mới
+### Key Questions When Creating New Data
 
-- **Định danh do ai tạo?** Ứng dụng, cơ sở dữ liệu hay dịch vụ cấp ID?
-- **Giá trị ban đầu hợp lệ chưa?** Kiểu dữ liệu, khóa ngoại, `NOT NULL`, `CHECK` và quy tắc nghiệp vụ có được đáp ứng?
-- **Yêu cầu bị gửi lại thì sao?** Lỗi mạng sau khi lệnh thành công có thể khiến client thử lại; cần xử lý khóa duy nhất hoặc idempotency key.
-- **Có thao tác khác phải đi kèm?** Tạo tài khoản cùng hồ sơ khách hàng có thể cần một giao dịch nếu cùng nằm trong một cơ sở dữ liệu.
+- **Who generates the identifier?** The application, the database, or an ID-issuing service?
+- **Are initial values valid?** Are types, foreign keys, `NOT NULL`, `CHECK`, and business rules satisfied?
+- **What if the request is re-sent?** Network errors after command success can trigger client retries; handle via unique keys or idempotency keys.
+- **Must other operations accompany it?** Creating an account alongside a customer profile may require a single transaction if both reside in the same database.
 
-Ghi mới không có nghĩa là mọi dữ liệu đều không thể sửa sau này. Nó chỉ mô tả hành động **tạo một đơn vị dữ liệu mới ở thời điểm thực hiện**.
+Creating new does not mean data can never be edited later. It simply describes the action of **creating a new unit of data at execution time**.
 
-## 3. Ghi đè: thay giá trị hiện tại của dữ liệu đã tồn tại
+## 3. Overwriting: Replacing the Current Value of Existing Data
 
-**Ghi đè (overwrite)** là thao tác thay nội dung đang được lưu ở một vị trí hoặc định danh bằng nội dung mới. Ở góc nhìn nghiệp vụ, mục tiêu là lấy **trạng thái hiện tại** thay vì giữ tất cả trạng thái cũ ngay trong cùng bản ghi.
+**Overwriting** replaces the content currently stored at a location or identifier with new content. From a business standpoint, the goal is holding the **current state** rather than keeping every past state inside the same record.
 
-Ví dụ cộng 20 điểm và lưu số dư mới:
+Example of adding 20 points and storing the new balance:
 
 ~~~sql
 UPDATE point_accounts
@@ -91,29 +91,29 @@ SET points = 120
 WHERE account_id = 101;
 ~~~
 
-Nếu tài khoản tồn tại, giá trị `points` được thay bằng 120. Tuy nhiên, câu lệnh trên **không tự ghi lịch sử thay đổi**, và có thể ghi đè nhầm nếu một giao dịch khác vừa cập nhật tài khoản.
+If the account exists, `points` becomes 120. However, that statement **does not automatically record change history**, and it can accidentally overwrite if another transaction just updated the account.
 
-Trong ngôn ngữ SQL cần phân biệt:
+In SQL, distinguish between:
 
-- **Thay toàn bộ bản ghi ở cấp nghiệp vụ:** giá trị hiện tại được xây dựng lại từ một đối tượng/phiên bản mới.
-- **Cập nhật một số cột:** `UPDATE` chỉ thay những cột được chỉ định; các cột khác vẫn giữ nguyên về mặt logic.
-- **Cập nhật theo biến thiên:** `SET points = points + 20` cập nhật từ giá trị hiện tại trong cơ sở dữ liệu; thường phù hợp hơn việc đọc về Java, tự cộng rồi ghi một số cũ.
-- **Ghi đè tệp:** thay toàn bộ nội dung tệp hiện có; nếu ghi lỗi giữa chừng, tệp có thể bị cắt ngắn hoặc chứa nội dung chưa hoàn chỉnh nếu không có quy trình thay thế an toàn.
+- **Replacing the whole record logically:** current values are reconstructed from a new object/version.
+- **Updating specific columns:** `UPDATE` modifies only specified columns; other columns remain logically unchanged.
+- **Delta updates:** `SET points = points + 20` updates relative to the current database value, generally safer than reading into Java, adding locally, and writing back an absolute number.
+- **Overwriting files:** replaces an existing file's entire contents; if a failure happens mid-write, the file can be truncated or partially written without a safe replacement protocol.
 
-### Ghi đè và nguy cơ lost update
+### Overwrites and Lost-Update Risk
 
-Xét hai yêu cầu cùng đọc 100 điểm:
+Consider two requests both reading 100 points:
 
-| Thời điểm | Yêu cầu A | Yêu cầu B |
+| Step | Request A | Request B |
 | --- | --- | --- |
-| 1 | Đọc 100 điểm | Đọc 100 điểm |
-| 2 | Tính 100 + 20 = 120 | Tính 100 + 30 = 130 |
-| 3 | Ghi `points = 120` | Chưa ghi |
-| 4 | Đã hoàn thành | Ghi `points = 130` |
+| 1 | Read 100 points | Read 100 points |
+| 2 | Compute 100 + 20 = 120 | Compute 100 + 30 = 130 |
+| 3 | Write `points = 120` | Not yet written |
+| 4 | Completed | Write `points = 130` |
 
-Nếu cả hai cùng ghi giá trị đã tính từ dữ liệu cũ mà không kiểm soát đồng thời, kết quả cuối có thể là **130**, trong khi nghiệp vụ mong đợi **150**. Đây là hiện tượng *lost update*.
+If both write values calculated from stale data without concurrency control, the final result may be **130** when the business expects **150**. This is the *lost update* anomaly.
 
-Một cách bảo vệ là **optimistic locking** với cột phiên bản:
+One protection mechanism is **optimistic locking** with a version column:
 
 ~~~sql
 UPDATE point_accounts
@@ -123,42 +123,42 @@ WHERE account_id = 101
   AND version = 0;
 ~~~
 
-Ứng dụng phải kiểm tra số hàng được cập nhật:
+The application must inspect the updated row count:
 
-- **1 hàng:** cập nhật thành công với phiên bản đã kỳ vọng.
-- **0 hàng:** tài khoản không tồn tại hoặc phiên bản đã thay đổi; cần đọc lại, báo xung đột hoặc thử lại theo quy tắc nghiệp vụ, không được coi là thành công.
+- **1 row:** updated successfully at the expected version.
+- **0 rows:** account does not exist or version changed; re-read, report conflict, or retry per business rules—never treat 0 rows as success.
 
-Cách này là một ví dụ; cơ sở dữ liệu còn có khóa hàng và các mức cô lập giao dịch khác nhau. Dù dùng cơ chế nào, mục tiêu vẫn là ngăn trạng thái hiện tại bị một yêu cầu dựa trên dữ liệu cũ ghi đè sai.
+This is one example; databases also offer row locks and various transaction isolation levels. Regardless of mechanism, the goal remains preventing current state from being wrongly overwritten by a request acting on stale data.
 
-### Ghi đè không có nghĩa dữ liệu cũ biến mất hoàn toàn
+### Overwriting Does Not Mean Old Data Completely Vanishes
 
-Sau một lệnh `UPDATE`, người dùng thông thường nhìn thấy giá trị mới theo quy tắc cô lập. Nhưng hệ quản trị có thể vẫn giữ **phiên bản cũ**, **WAL/redo log**, **bản sao lưu** hoặc dữ liệu trên replica trong một thời gian. Vì thế, “ghi đè” trong bài là **thay đổi trạng thái nhìn thấy ở cấp logic**, không phải lời bảo đảm rằng mọi byte của trạng thái cũ đã bị xóa vật lý.
+After an `UPDATE`, normal readers see the new value according to isolation rules. Yet the DBMS may still retain **older row versions**, **WAL/redo logs**, **backups**, or replica data for some time. Hence, "overwriting" in this lesson refers to **mutating visible logical state**, not a guarantee that every byte of the old state has been physically erased.
 
-Tương tự, việc ghi đè giá trị nghiệp vụ không tự giải quyết quyền xóa dữ liệu cá nhân, thời hạn lưu giữ và dọn dẹp bản sao lưu.
+Similarly, overwriting business values does not by itself address personal-data deletion rights, retention deadlines, or backup cleanup.
 
-## 4. Bổ sung vào nhật ký: ghi thêm mà giữ các mục trước
+## 4. Appending to a Log: Adding New Entries While Preserving Prior Ones
 
-**Bổ sung vào nhật ký (append to log)** là thao tác thêm một mục mới vào cuối một chuỗi mục đã được lưu. Về mặt logic, các mục trước không bị thay đổi khi thêm mục mới. Một nhật ký thường chứa **sự kiện đã xảy ra**, **thời điểm**, **định danh nguồn**, **thứ tự** và **thông tin giúp kiểm tra hoặc tái dựng trạng thái**.
+**Appending to a log** adds a new entry to the end of an existing sequence of stored entries. Logically, prior entries are never modified when adding a new entry. A log entry typically captures **the event that occurred**, **timestamp**, **source identifier**, **sequence**, and **data enabling verification or state reconstruction**.
 
-Ví dụ lịch sử tài khoản:
-
-~~~text
-Sự kiện 1: ACCOUNT_OPENED      account=101, initialPoints=100
-Sự kiện 2: POINTS_ADDED        account=101, delta=+20
-Sự kiện 3: POINTS_REDEEMED     account=101, delta=-30
-~~~
-
-Nếu diễn giải các sự kiện này theo đúng thứ tự, số dư được tính là:
+Example account history:
 
 ~~~text
-100 + 20 - 30 = 90 điểm
+Event 1: ACCOUNT_OPENED      account=101, initialPoints=100
+Event 2: POINTS_ADDED        account=101, delta=+20
+Event 3: POINTS_REDEEMED     account=101, delta=-30
 ~~~
 
-Không cần sửa sự kiện 1 thành “số dư 90”. Thay vào đó, ứng dụng bổ sung thêm một sự kiện mới. Đây là ý tưởng căn bản của **append-only event log**.
+If these events are interpreted in the right order, the balance computes as:
 
-### Nhật ký chỉ bổ sung và sự kiện nghiệp vụ
+~~~text
+100 + 20 - 30 = 90 points
+~~~
 
-Một bảng lưu lịch sử có thể được định nghĩa như sau:
+There is no need to edit Event 1 to "balance 90." Instead, the application appends a new event. That is the core idea of an **append-only event log**.
+
+### Append-Only Logs and Business Events
+
+A history table can be defined as follows:
 
 ~~~sql
 CREATE TABLE point_events (
@@ -170,7 +170,7 @@ CREATE TABLE point_events (
 );
 ~~~
 
-Thêm sự kiện:
+Inserting an event:
 
 ~~~sql
 INSERT INTO point_events
@@ -179,31 +179,31 @@ VALUES
     ('earn-101-001', 101, 20, 120);
 ~~~
 
-Mỗi sự kiện được lưu thành **một bản ghi mới** trong `point_events`. Bảng đó dùng `INSERT` để thực hiện **append ở mức nghiệp vụ**; ứng dụng phải có quy ước hạn chế sửa/xóa những sự kiện đã ghi nếu muốn bảo đảm lịch sử bất biến.
+Each event is saved as **a new record** in `point_events`. That table uses `INSERT` to implement **business-level appending**; the application must enforce conventions restricting updates/deletes on recorded events if immutable history is required.
 
-Cần lưu ý: **bảng SQL chỉ có `INSERT` không mặc nhiên bảo đảm thứ tự toàn cục theo thời gian**. Thứ tự truy vấn chỉ xác định khi có `ORDER BY` trên trường thích hợp. Các sự kiện đồng thời còn cần khóa phiên bản, số thứ tự theo tài khoản hoặc cơ chế sắp thứ tự. Mốc `occurred_at` một mình không đủ làm khóa thứ tự đáng tin cậy trong mọi trường hợp.
+Note: **an insert-only SQL table does not automatically guarantee global chronological ordering**. Query order is deterministic only with an `ORDER BY` on a suitable field. Concurrent events also require version locks, per-account sequence numbers, or explicit ordering mechanisms. `occurred_at` alone is not a reliable ordering key in all cases.
 
-### Nhật ký có nhiều mục đích khác nhau
+### Logs Serve Many Different Purposes
 
-Từ “nhật ký” dễ gây nhầm vì ít nhất bốn loại sau có vai trò khác nhau:
+The word "log" can be misleading because at least four distinct kinds exist:
 
-| Loại nhật ký | Ai quản lý, chứa gì? | Dùng để làm gì? |
+| Log Type | Who Manages It, What Does It Contain? | What Is It Used For? |
 | --- | --- | --- |
-| **Nhật ký sự kiện nghiệp vụ (event log)** | Ứng dụng lưu sự kiện như “cộng điểm”, “xác nhận đơn hàng” | Lưu diễn biến nghiệp vụ; có thể dùng để dựng lại trạng thái |
-| **Audit log** | Ứng dụng/hệ thống ghi “ai làm gì, lúc nào, với đối tượng nào” | Truy vết, điều tra thay đổi, đáp ứng yêu cầu kiểm soát |
-| **Write-ahead log (WAL)/redo log** | Hệ quản trị lưu thông tin phục vụ khôi phục và tính bền vững | Hỗ trợ phục hồi sau lỗi và cơ chế giao dịch; không phải API sự kiện nghiệp vụ |
-| **Application/diagnostic log** | Ứng dụng ghi thông báo, cảnh báo, lỗi, thời gian xử lý | Quan sát và chẩn đoán vận hành; thường có chính sách xoay vòng, lưu giữ riêng |
+| **Business event log** | App stores events like "credit points," "confirm order" | Records business progression; can be used to rebuild state |
+| **Audit log** | App/system records "who did what, when, to which object" | Traceability, change investigation, control compliance |
+| **Write-ahead log (WAL)/redo log** | DBMS stores recovery and durability data | Supports crash recovery and transactions; not a business event API |
+| **Application/diagnostic log** | App emits info, warnings, errors, timings | Operational observability and diagnostics; usually has separate rotation and retention |
 
-**Không được suy ra** “đã có WAL thì đã có audit log”, hoặc “ghi dòng `logger.info()` là đã persist được giao dịch nghiệp vụ”. Những loại nhật ký này có cấu trúc, vòng đời, quyền truy cập, mức bảo đảm và khả năng truy vấn khác nhau.
+**Do not conclude** "we have a WAL, so we have an audit log," or "calling `logger.info()` persisted the business transaction." These log types have different structures, lifecycles, access rights, guarantees, and queryability.
 
-## 5. Kết hợp ghi đè trạng thái hiện tại và append lịch sử
+## 5. Combining Overwriting Current State and Appending History
 
-Một thiết kế rất phổ biến là duy trì đồng thời:
+A very common design maintains both simultaneously:
 
-- Bảng `point_accounts` chứa **số dư hiện tại**, thuận tiện đọc nhanh.
-- Bảng `point_events` chứa **lịch sử thay đổi**, thuận tiện đối soát và truy vết.
+- Table `point_accounts` holds the **current balance** for fast reads.
+- Table `point_events` holds **change history** for reconciliation and traceability.
 
-Với yêu cầu cộng 20 điểm cho tài khoản 101 đang có 100 điểm và `version = 0`, có thể dùng một giao dịch:
+For a request adding 20 points to account 101 currently holding 100 points at `version = 0`, you can use a single transaction:
 
 ~~~sql
 BEGIN;
@@ -213,7 +213,7 @@ SET points = points + 20,
     version = version + 1
 WHERE account_id = 101
   AND version = 0;
--- Ứng dụng bắt buộc kiểm tra đúng 1 hàng được cập nhật.
+-- The application must verify exactly 1 row was updated.
 
 INSERT INTO point_events
     (event_id, account_id, delta_points, points_after)
@@ -223,26 +223,26 @@ VALUES
 COMMIT;
 ~~~
 
-**Đây là luồng minh họa, không phải script đủ an toàn để chạy mù quáng.** Sau lệnh `UPDATE`, ứng dụng phải xác minh có đúng một hàng bị ảnh hưởng. Nếu không đúng, phải **`ROLLBACK`** và không thực hiện lệnh thêm sự kiện hoặc `COMMIT`. Nếu chèn nhật ký thất bại (ví dụ trùng `event_id`), cũng phải hủy giao dịch. Trạng thái ban đầu, phiên bản kỳ vọng và `points_after` phải được tính đúng theo cùng nghiệp vụ.
+**This is an illustrative flow, not a script safe to run blindly.** After the `UPDATE`, the application must confirm exactly one row was affected. If not, it must **`ROLLBACK`** without inserting the event or committing. If inserting the event fails (for example, duplicate `event_id`), it must roll back the transaction too. Initial state, expected version, and `points_after` must be computed consistently under the same business logic.
 
-Khi **cả cập nhật và ghi lịch sử trong cùng một giao dịch database**, hệ quản trị hỗ trợ atomicity sẽ xác nhận hoặc hủy chúng cùng nhau. Không nên cập nhật bảng hiện tại thành công rồi ghi log ở một kết nối/giao dịch khác nếu nghiệp vụ yêu cầu tính đồng bộ tuyệt đối: hỏng kết nối ở giữa có thể khiến số dư và lịch sử không khớp.
+When **both updating state and recording history happen in one database transaction**, the DBMS's atomicity confirms or cancels both together. Do not commit the current-state update and then append the log on a separate connection/transaction if strict synchronization is required: a mid-way connection failure can leave balance and history out of sync.
 
-### Giao dịch, retry và idempotency
+### Transactions, Retries, and Idempotency
 
-Có hai điểm dễ bị bỏ sót:
+Two details are easily overlooked:
 
-1. Nếu client mất kết nối ngay lúc `COMMIT`, nó có thể **không biết** giao dịch đã được xác nhận hay chưa. Gửi lại yêu cầu cộng 20 điểm có nguy cơ cộng hai lần.
-2. Nếu nhật ký được thêm nhiều lần cho cùng yêu cầu, dữ liệu lịch sử có thể lặp dù thao tác ghi append mỗi lần đều thành công.
+1. If the client loses connectivity right at `COMMIT`, it may **not know** whether the transaction was confirmed. Re-sending the add-20-points request risks crediting twice.
+2. If logs can be appended multiple times for the same request, history data can duplicate even though each append succeeded individually.
 
-Một **mã yêu cầu/sự kiện duy nhất**, ví dụ `earn-101-001`, cùng **ràng buộc unique** và luồng kiểm tra trạng thái giúp thiết kế thao tác *idempotent* (thực hiện lặp lại không gây thêm tác dụng nghiệp vụ). Chỉ thêm khóa duy nhất vào bảng log chưa giải quyết trọn vẹn lỗi nếu cập nhật số dư và chèn log diễn ra ngoài cùng giao dịch.
+A **unique request/event ID** such as `earn-101-001`, paired with a **unique constraint** and state-checking flow, helps make operations *idempotent* (repeating them causes no extra business effects). Adding a unique key only on the log table does not fully fix the problem if the balance update and log insert occur outside the same transaction.
 
-### Cẩn thận khi nói “ghi đè và append luôn đi cùng nhau”
+### Be Careful Saying "Overwrite and Append Always Go Together"
 
-Đây là **một lựa chọn thiết kế**, không phải quy tắc bắt buộc. Một ứng dụng chỉ cần trạng thái mới nhất có thể lưu mỗi bản ghi hiện tại. Một hệ theo event sourcing có thể dùng **sự kiện là nguồn sự thật** và duy trì snapshot/projection được tái tạo từ log. Mỗi mô hình có chi phí truy vấn, phục hồi và nhất quán khác nhau.
+That is **one design choice**, not a universal requirement. An application needing only the latest state may store only current records. An event-sourced system may use **events as the source of truth** and maintain snapshots/projections rebuilt from the log. Each model carries different query, recovery, and consistency costs.
 
-## 6. Cùng ba cách ghi dưới góc nhìn tệp trong Java
+## 6. The Same Three Write Modes Through Java File APIs
 
-Không chỉ database, Java NIO cũng cung cấp các chế độ tạo mới, thay thế nội dung và nối thêm nội dung. Ví dụ dưới đây minh họa cú pháp, giả định thư mục hiện tại có quyền ghi và các file ở trạng thái như mô tả:
+Not just databases—Java NIO also provides modes for creating new files, replacing content, and appending content. The example below illustrates the syntax, assuming the current directory is writable and files start in the described state:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -254,7 +254,7 @@ class WriteModesDemo {
     public static void main(String[] args) throws Exception {
         Path snapshot = Path.of("account-101.txt");
 
-        // 1. Ghi mới: chỉ tạo nếu file chưa tồn tại.
+        // 1. Create new: succeeds only if the file does not exist yet.
         Files.writeString(
             snapshot,
             "100",
@@ -262,7 +262,7 @@ class WriteModesDemo {
             StandardOpenOption.CREATE_NEW
         );
 
-        // 2. Ghi đè: thay nội dung file đã tồn tại bằng "120".
+        // 2. Overwrite: replace existing file content with "120".
         Files.writeString(
             snapshot,
             "120",
@@ -271,7 +271,7 @@ class WriteModesDemo {
             StandardOpenOption.TRUNCATE_EXISTING
         );
 
-        // 3. Bổ sung nhật ký: thêm một dòng JSONL vào cuối file.
+        // 3. Append to log: append a JSONL line to the end of the file.
         Path journal = Path.of("account-events.jsonl");
         Files.writeString(
             journal,
@@ -284,23 +284,23 @@ class WriteModesDemo {
 }
 ~~~
 
-Ý nghĩa các option:
+Meaning of options:
 
-| Tùy chọn | Hành vi nổi bật |
+| Option | Key Behavior |
 | --- | --- |
-| `CREATE_NEW` | Tạo tệp mới, thất bại nếu tệp đã tồn tại; tránh ghi đè tệp cũ khi khởi tạo |
-| `WRITE` | Mở để ghi |
-| `TRUNCATE_EXISTING` | Cắt ngắn tệp hiện có khi mở để ghi, sau đó ghi nội dung mới |
-| `CREATE` | Tạo tệp nếu chưa có, nếu có thì sử dụng tệp hiện tại |
-| `APPEND` | Đưa dữ liệu được ghi vào cuối tệp theo chế độ mở append |
+| `CREATE_NEW` | Creates a new file, failing if it already exists; avoids overwriting existing files on initialization |
+| `WRITE` | Opens for writing |
+| `TRUNCATE_EXISTING` | Truncates existing file when opening for write, then writes new content |
+| `CREATE` | Creates file if absent; opens existing file if present |
+| `APPEND` | Writes data to the end of the file in append mode |
 
-**Giới hạn quan trọng của ví dụ:** các thao tác NIO độc lập trên hai file **không tạo thành một giao dịch nguyên tử**. Nếu ứng dụng hỏng sau khi ghi snapshot nhưng trước khi append log, hai nguồn có thể lệch nhau. Với nhiều tiến trình ghi đồng thời, không được giả định mỗi lời gọi `writeString` luôn làm một bản ghi JSONL xuất hiện nguyên vẹn, không xen kẽ, theo đúng thứ tự mong muốn. Một lỗi giữa lúc ghi có thể gây dòng nhật ký dở dang.
+**Important limitation of the example:** independent NIO operations on two files **do not form an atomic transaction**. If the application crashes after writing the snapshot but before appending the log, the two sources diverge. With multiple concurrent writer processes, do not assume every `writeString` call guarantees intact, non-interleaved JSONL records in the desired order. A crash mid-write can leave a half-written log line.
 
-Khi xây dựng giải pháp lưu tệp thật, cần xem xét khóa/điều phối người ghi, kiểm tra bản ghi dở, flush/sync theo yêu cầu, ghi vào tệp tạm rồi thay thế bằng thao tác chuyển tên nguyên tử nếu nền tảng hỗ trợ, và quy trình khôi phục. `Files.writeString` hoàn thành cũng không mặc nhiên đồng nghĩa với **fsync** đã hoàn tất trên mọi hệ thống tệp.
+When building real file-based storage, consider writer locking/coordination, partial-record detection, flush/sync guarantees, writing to a temporary file followed by atomic rename where the platform supports it, and recovery procedures. `Files.writeString` returning also does not automatically mean **fsync** completed on every filesystem.
 
-### Nhật ký JSON Lines và khả năng phát lại
+### JSON Lines Logs and Replayability
 
-Định dạng JSONL (mỗi dòng là một đối tượng JSON) thuận tiện cho việc append và đọc tuần tự:
+The JSONL format (one JSON object per line) is convenient for appending and sequential reading:
 
 ~~~json
 {"eventId":"open-101","kind":"ACCOUNT_OPENED","initialPoints":100}
@@ -308,21 +308,21 @@ Khi xây dựng giải pháp lưu tệp thật, cần xem xét khóa/điều ph�
 {"eventId":"spend-101-001","kind":"POINTS_REDEEMED","delta":-30}
 ~~~
 
-Khi phát lại, bộ xử lý phải biết loại sự kiện, kiểm tra tính hợp lệ, loại bỏ trùng lặp và áp dụng theo **thứ tự xác định**. Nếu file hỏng nửa dòng cuối hoặc thiếu một sự kiện, trạng thái tái dựng có thể sai. Do đó, nhật ký để phát lại lâu dài cần thêm quy ước schema, phiên bản, định danh, thứ tự, kiểm tra tính toàn vẹn và phục hồi.
+When replaying, the processor must recognize event types, validate payloads, deduplicate, and apply in a **deterministic order**. If the file is corrupted halfway through the last line or misses an event, reconstructed state can be wrong. Therefore, logs meant for long-term replay also need schema conventions, versioning, identifiers, ordering, integrity checks, and recovery.
 
-## 7. Nhật ký chỉ bổ sung có phải luôn là nguồn dữ liệu chính?
+## 7. Is an Append-Only Log Always the Primary Data Source?
 
-Không. Có ít nhất ba mô hình:
+No. There are at least three models:
 
-### Mô hình A — Chỉ lưu trạng thái hiện tại
+### Model A — Store Current State Only
 
 ~~~text
 account 101 -> points=120
 ~~~
 
-Mỗi lần thay đổi, hệ thống cập nhật bản ghi hiện tại. Cách này đơn giản, đọc nhanh, nhưng thông tin về quá trình thay đổi thường bị mất nếu không có nguồn lịch sử khác.
+On every change, the system updates the current record. This is simple and fast to read, yet history of how changes happened is lost unless stored elsewhere.
 
-### Mô hình B — Trạng thái hiện tại kèm lịch sử
+### Model B — Current State Plus History
 
 ~~~text
 Current state: account 101 -> points=120
@@ -332,9 +332,9 @@ History:
   added 20
 ~~~
 
-Bảng hiện tại được cập nhật, nhật ký được append trong cùng giao dịch. Phù hợp khi chức năng cần đọc số dư nhanh và vẫn cần truy vết.
+The current table is updated and the log is appended in the same transaction. Well suited when features need fast balance reads alongside audit traceability.
 
-### Mô hình C — Event sourcing
+### Model C — Event Sourcing
 
 ~~~text
 Event stream:
@@ -345,84 +345,84 @@ Projection / snapshot:
   points=120
 ~~~
 
-Chuỗi sự kiện là **nguồn dữ liệu chính**; trạng thái hiện tại là kết quả tính từ các sự kiện. Việc tính lại toàn bộ có thể tốn kém, nên ứng dụng thường xây dựng projection và tạo snapshot định kỳ. Khi có thay đổi logic xử lý sự kiện hoặc schema, phải xem xét khả năng phát lại sự kiện cũ một cách tương thích.
+The event stream is the **primary data source**; current state is computed from the events. Replaying everything from scratch can be expensive, so applications commonly build projections and periodic snapshots. When event-handling logic or schemas change, you must ensure old events can still replay compatibly.
 
-### Snapshot khác append log
+### Snapshots vs. Append Logs
 
-**Snapshot** là ảnh chụp trạng thái tại một thời điểm, phục vụ khôi phục hoặc tăng tốc đọc. Snapshot mới thường thay thế hoặc bổ sung phiên bản snapshot trước theo chính sách lưu trữ. **Log** mô tả các thay đổi/sự kiện theo thời gian. Để dựng lại trạng thái, có thể lấy snapshot ở phiên bản `N` rồi phát lại các sự kiện từ `N+1`.
+A **snapshot** captures state at a point in time to accelerate reads or recovery. New snapshots typically replace or supplement older snapshots per retention policy. A **log** describes changes/events over time. To reconstruct state, you can load a snapshot at version `N` and replay events from `N+1`.
 
-Một bản snapshot **không thay thế** khả năng ghi nhận những thay đổi xảy ra sau thời điểm chụp; cũng không nên xem mọi log là đủ để phục hồi nếu thiếu quy tắc thứ tự, retention, backup và kiểm tra toàn vẹn.
+A snapshot **does not replace** recording changes occurring after the snapshot was taken; nor should you assume any log suffices for recovery without ordering rules, retention, backups, and integrity verification.
 
-## 8. So sánh tính đúng đắn, đồng thời và thử lại
+## 8. Comparing Correctness, Concurrency, and Retries
 
-| Tiêu chí | Ghi mới | Ghi đè | Append nhật ký |
+| Criterion | Create New | Overwrite | Append to Log |
 | --- | --- | --- | --- |
-| Điều kiện thành công | Tạo đối tượng mới hợp lệ, không vi phạm khóa/ràng buộc | Đúng đối tượng, đúng phiên bản và giá trị mới hợp lệ | Sự kiện mới hợp lệ, có ID riêng và thứ tự phù hợp |
-| Xung đột thường gặp | Trùng khóa hoặc tạo đồng thời | Lost update, ghi từ trạng thái cũ | Sự kiện trùng, thứ tự sai hoặc ghi dở |
-| Kiểm soát ở database | Primary key, unique, foreign key, transaction | Điều kiện `WHERE`, version, lock, transaction | Unique event ID, transaction, version/sequence |
-| Khi retry | Có thể gặp “đã tồn tại”; cần phân biệt đã xử lý với xung đột thật | `SET x = 10` có thể idempotent về trạng thái, nhưng `x = x + 10` thì không | Append cùng một sự kiện hai lần thường không idempotent nếu thiếu chống trùng |
-| Truy vấn đặc trưng | Tìm bản ghi vừa tạo | Lấy trạng thái mới nhất | Xem lịch sử, truy vết hoặc phát lại |
-| Dữ liệu cũ | Chưa tồn tại tại định danh mới | Không còn là trạng thái hiện tại ở mức logic | Thường được giữ lại theo chính sách nhật ký |
-| Chi phí vận hành | Kiểm soát ID, tăng số bản ghi | Đồng bộ thay đổi, index, tranh chấp khóa | Log tăng liên tục, cần lưu giữ, phân vùng và dọn dẹp |
+| Success condition | Creates valid new entity without key/constraint violation | Correct entity, matching version, valid new value | Valid new event with unique ID and proper ordering |
+| Common conflicts | Duplicate keys or concurrent creation | Lost updates, writes from stale state | Duplicate events, out-of-order writes, partial writes |
+| Database controls | Primary key, unique, foreign key, transactions | `WHERE` conditions, versions, locks, transactions | Unique event ID, transactions, version/sequence |
+| On retry | May hit "already exists"; distinguish already-processed from true conflict | `SET x = 10` can be state-idempotent, while `x = x + 10` is not | Appending the same event twice is typically not idempotent without deduplication |
+| Typical query | Look up newly created record | Fetch latest state | Inspect history, audit trail, or replay |
+| Old data | Did not exist at the new identifier | No longer logical current state | Usually retained per log retention policy |
+| Operational cost | ID management, growing record count | Change propagation, index updates, lock contention | Unbounded log growth requiring retention, partitioning, and cleanup |
 
-**Idempotency phụ thuộc ngữ nghĩa**, không chỉ tên thao tác. Chẳng hạn, ghi đè `points = 120` nhiều lần có thể cho cùng trạng thái cuối, nhưng vẫn có thể tạo nhiều audit event hoặc gây side effect nếu không thiết kế riêng. Ngược lại, `UPDATE points = points + 20` chạy lại là một thay đổi nghiệp vụ mới.
+**Idempotency depends on semantics**, not merely the operation name. For instance, overwriting `points = 120` repeatedly may produce the same final balance, yet can still emit multiple audit events or trigger side effects unless explicitly handled. Conversely, re-running `UPDATE points = points + 20` is a brand-new business mutation.
 
-## 9. Hiệu năng, dung lượng và vòng đời dữ liệu
+## 9. Performance, Storage Size, and Data Lifecycle
 
-Ba cách ghi có tác động khác nhau:
+The three write patterns have different impacts:
 
-**Ghi mới:** thường làm tăng số bản ghi và có thể tăng dung lượng index. Khi dữ liệu phát triển, cần thiết kế khóa, partition hoặc phân trang phù hợp. Việc tạo hàng mới có thể kéo theo ràng buộc khóa ngoại và chi phí index.
+**Create new:** increases record count and can grow index size. As data grows, design suitable keys, partitions, or pagination. Inserting rows can incur foreign-key checks and index maintenance costs.
 
-**Ghi đè:** thuận tiện cho truy vấn “trạng thái mới nhất”; nhưng cập nhật trên dữ liệu nhiều người cùng sửa dễ tranh chấp. Cập nhật các cột có index có thể làm tăng chi phí duy trì index. Ở hệ thống dùng MVCC, phiên bản cũ cần được dọn dẹp theo cơ chế riêng.
+**Overwrite:** convenient for "latest state" queries, yet hot records edited by many users face lock contention. Updating indexed columns increases index maintenance costs. In MVCC engines, old row versions must be cleaned up via engine-specific mechanisms.
 
-**Append nhật ký:** ghi tuần tự có thể thuận lợi cho throughput và audit, nhưng log tăng theo thời gian. Truy vấn “số dư hiện tại” bằng cách phát lại toàn bộ lịch sử có thể chậm; cần cân nhắc projection, snapshot, partition, index và retention. Append-only ở cấp nghiệp vụ không đồng nghĩa không bao giờ cần compact, archive hoặc xử lý xóa dữ liệu theo chính sách.
+**Append to log:** sequential writes can benefit throughput and auditing, yet logs grow continuously over time. Computing "current balance" by replaying full history can become slow; consider projections, snapshots, partitions, indexes, and retention. Business-level append-only does not mean never compacting, archiving, or deleting data per policy.
 
-Các quyết định vòng đời cần được xác định sớm:
+Lifecycle decisions should be made early:
 
-1. **Retention:** giữ trạng thái và nhật ký trong bao lâu, ai được phép xóa/ẩn?
-2. **Schema evolution:** sự kiện cũ còn đọc được khi đổi tên trường hoặc quy tắc nghiệp vụ không?
-3. **Backup/restore:** khôi phục nhất quán giữa bảng hiện tại, log và projection bằng cách nào?
-4. **Quan sát vận hành:** theo dõi số lần ghi, xung đột phiên bản, retry, kích thước log, độ trễ append, sai lệch projection ra sao?
-5. **Bảo mật:** dữ liệu nhạy cảm có bị ghi lặp vào log/audit không, ai có quyền truy cập và cách mã hóa/che giấu là gì?
+1. **Retention:** how long are current states and logs retained, and who may delete/hide them?
+2. **Schema evolution:** can older events still be read after renaming fields or changing business rules?
+3. **Backup/restore:** how are current tables, logs, and projections restored consistently?
+4. **Operational observability:** how are write counts, version conflicts, retries, log growth, append lag, and projection drift monitored?
+5. **Security:** is sensitive data duplicated into logs/audits, who has access, and how is it encrypted or masked?
 
-Chọn cách ghi phụ thuộc vào yêu cầu nghiệp vụ và khả năng vận hành. Đừng sử dụng event log chỉ vì muốn “giữ mọi thứ”: cần xác định chính xác sự kiện nào có giá trị, chi phí lưu giữ và cơ chế bảo đảm đúng dữ liệu.
+Choose write patterns based on business requirements and operational capabilities. Do not adopt an event log just to "keep everything": determine which events carry real value, their retention cost, and how data correctness is guaranteed.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-- **“`INSERT` là append, nên mọi ghi mới đều là ghi nhật ký.”** Không. `INSERT` tạo một hàng; chỉ khi hàng đó nằm trong cấu trúc có ngữ nghĩa giữ lịch sử/sự kiện thì mới là append nhật ký ở cấp nghiệp vụ.
-- **“`UPDATE` luôn xóa dữ liệu cũ vật lý.”** Không. Hệ lưu trữ có thể giữ các phiên bản cũ, transaction log và bản sao lưu.
-- **“Có nhật ký thì giao dịch không còn cần thiết.”** Sai. Cập nhật số dư và ghi sự kiện vào hai nơi riêng mà không có cơ chế nhất quán có thể khiến dữ liệu lệch nhau.
-- **“Append luôn nhanh và không tranh chấp.”** Sai. Nhiều người ghi cùng luồng, duy trì thứ tự và index, đồng bộ đĩa hoặc replication vẫn có chi phí.
-- **“`logger.info()` chính là audit log hoặc event sourcing.”** Không. Diagnostic log phục vụ vận hành, thường không có ràng buộc giao dịch, lược đồ và retention đủ để làm nguồn sự thật nghiệp vụ.
-- **“Có thể retry thao tác cộng điểm như ghi đè cùng giá trị.”** Sai. Phép cộng dồn và append sự kiện đều có thể tạo tác dụng lặp; phải kiểm soát idempotency.
-- **“Mốc thời gian là đủ để sắp thứ tự toàn bộ event.”** Không. Timestamp có thể trùng, độ chính xác giới hạn và sự kiện có thể đến muộn. Cần định nghĩa rõ thứ tự theo tài khoản/stream hoặc thứ tự cam kết nếu nghiệp vụ yêu cầu.
+- **"`INSERT` is an append, so every create-new is logging."** No. `INSERT` creates a row; only when the row lives in a structure with history/event semantics is it business-level log appending.
+- **"`UPDATE` always physically erases old data."** No. Storage engines can retain old row versions, transaction logs, and backups.
+- **"With a log, transactions are no longer needed."** False. Updating balances and recording events in two separate places without consistency coordination can cause data drift.
+- **"Appending is always fast and contention-free."** False. Multiple writers on the same stream, maintaining order and indexes, disk syncs, or replication all carry costs.
+- **"`logger.info()` is an audit log or event sourcing."** No. Diagnostic logs serve operations and usually lack transactional guarantees, schemas, and retention needed for authoritative business truth.
+- **"Adding points can be retried just like overwriting with a fixed value."** False. Cumulative additions and event appends can both duplicate effects; idempotency must be enforced.
+- **"Timestamps alone suffice to order all events."** No. Timestamps can collide, have limited precision, and arrive out of order. Define per-account/stream sequence or commit order explicitly when business rules require it.
 
-## 11. Bài tập và câu hỏi tự kiểm tra
+## 11. Exercises and Self-Assessment Questions
 
-**Câu 1.** Ứng dụng chưa có đơn hàng `order-42` và thực hiện `INSERT` tạo đơn hàng. Đây là cách ghi nào?
+**Question 1.** The application has no order `order-42` yet and runs `INSERT` to create it. Which write pattern is this?
 
-**Trả lời:** **Ghi mới**. Nếu đồng thời tạo một dòng lịch sử “đơn hàng được tạo”, dòng lịch sử đó là một thao tác append riêng.
+**Answer:** **Create new**. If it simultaneously inserts a history row "order created," that history row is a separate append operation.
 
-**Câu 2.** Một API đọc số dư 100, cộng 20 trong Java rồi `UPDATE points = 120`. Trong khi đó yêu cầu khác vừa cộng 30. Rủi ro là gì?
+**Question 2.** An API reads balance 100, adds 20 in Java, and runs `UPDATE points = 120`. Meanwhile, another request added 30. What is the risk?
 
-**Trả lời:** **Lost update**. Cần điều kiện theo phiên bản, cập nhật cộng dồn trong database hoặc cơ chế khóa/giao dịch phù hợp để tránh ghi đè trạng thái mới hơn.
+**Answer:** **Lost update**. You need version conditions, atomic database-side increments, or appropriate locks/transactions to avoid overwriting newer state.
 
-**Câu 3.** Ứng dụng thêm sự kiện `POINTS_ADDED(+20)` vào log. Có thể kết luận số dư hiện tại trong bảng tài khoản đã tăng 20 chưa?
+**Question 3.** The application appends `POINTS_ADDED(+20)` to the log. Can you conclude the current balance in the accounts table increased by 20?
 
-**Trả lời:** Chưa. Nếu log là nguồn sự thật, cần có projection áp dụng sự kiện; nếu log chỉ là lịch sử bên cạnh bảng trạng thái, phải thực hiện cập nhật và append một cách nhất quán theo thiết kế.
+**Answer:** Not yet. If the log is the source of truth, a projection must apply the event; if the log is history alongside a state table, the update and append must be executed consistently per design.
 
-**Câu 4.** File `account-events.jsonl` đã có một dòng và `Files.writeString(..., APPEND)` được gọi lần nữa. Thao tác có tự bảo đảm chống trùng event và ghi nguyên tử khi hai tiến trình cùng append không?
+**Question 4.** File `account-events.jsonl` already has one line, and `Files.writeString(..., APPEND)` is called again. Does the operation automatically guarantee duplicate-event prevention and atomic writes when two processes append concurrently?
 
-**Trả lời:** Không. Chế độ append chỉ mô tả vị trí ghi; ứng dụng vẫn cần chiến lược điều phối, kiểm tra bản ghi dở, xử lý trùng sự kiện và bảo đảm độ bền phù hợp.
+**Answer:** No. Append mode only specifies write position; the application still needs coordination, partial-record checks, deduplication, and suitable durability guarantees.
 
-**Câu 5.** Tại sao một database có WAL vẫn có thể cần bảng `point_events`?
+**Question 5.** Why might a database that already has a WAL still need a `point_events` table?
 
-**Trả lời:** WAL phục vụ cơ chế nội bộ của hệ quản trị và phục hồi giao dịch. Bảng `point_events` thể hiện sự kiện nghiệp vụ có định danh, quyền truy cập, mô hình dữ liệu và thời hạn lưu giữ do ứng dụng chủ động thiết kế.
+**Answer:** The WAL serves the DBMS's internal transaction recovery mechanisms. `point_events` represents application-designed business events with explicit identifiers, access controls, data models, and retention periods.
 
-**Câu 6.** Khách hàng gửi lại yêu cầu cộng 20 điểm sau khi client không nhận được phản hồi. Hãy nêu một thiết kế tối thiểu để tránh cộng lặp.
+**Question 6.** A customer re-sends an add-20-points request after the client received no response. Outline a minimal design to avoid crediting twice.
 
-**Trả lời:** Gắn **request ID duy nhất**, lưu dấu đã xử lý với ràng buộc unique và cập nhật số dư cùng ghi dấu/sự kiện trong **một transaction**. Khi retry, tra lại kết quả của request ID thay vì cộng lại. Cần định nghĩa hành vi khi request ID cũ được gửi với nội dung khác.
+**Answer:** Attach a **unique request ID**, store a processed marker with a unique constraint, and update the balance plus write the marker/event within **one transaction**. On retry, return the stored result for that request ID instead of crediting again. Also define behavior if an existing request ID arrives with a different payload.
 
-**Bài tập thực hành:** Thiết kế chức năng “đổi địa chỉ giao hàng” và “theo dõi lịch sử thay đổi”. Xác định bản ghi tạo mới khi khách hàng lần đầu khai báo địa chỉ, các cột được cập nhật khi sửa địa chỉ, và thông tin cần append vào audit log. Sau đó mô tả ranh giới transaction, quy tắc chống lost update và cách xử lý nếu dịch vụ gửi yêu cầu hai lần. Nếu dùng Java NIO để lưu tệp thay cho database, hãy chỉ ra khả năng mất đồng bộ giữa snapshot và log.
+**Hands-on Exercise:** Design features for "change shipping address" and "view change history." Specify the new record created when a customer first adds an address, which columns are updated when editing the address, and what details must be appended to the audit log. Then describe transaction boundaries, lost-update prevention rules, and how to handle a service sending the same request twice. If using Java NIO files instead of a database, identify how the snapshot and log could fall out of sync.
 
-Nhớ rằng **ghi mới** diễn đạt việc tạo đơn vị dữ liệu, **ghi đè** diễn đạt việc thay trạng thái hiện tại, còn **append nhật ký** diễn đạt việc giữ thêm diễn biến theo thời gian. Khi xây dựng persistence trong Java, hãy quyết định rõ cần **trạng thái**, **lịch sử**, hay **cả hai**, rồi chọn giao dịch, kiểm soát đồng thời và cơ chế phục hồi tương ứng.
+Remember that **creating new** expresses creating a unit of data, **overwriting** expresses replacing current state, and **appending to a log** expresses recording progression over time. When building persistence in Java, decide explicitly whether you need **current state**, **history**, or **both**, then pick matching transactions, concurrency controls, and recovery mechanisms.

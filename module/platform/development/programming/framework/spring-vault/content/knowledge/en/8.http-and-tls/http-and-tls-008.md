@@ -1,12 +1,12 @@
-# Namespace header và phạm vi áp dụng cho yêu cầu
+# Namespace Headers and Request Scoping
 
-## 1. Namespace giúp giải quyết vấn đề gì?
+## 1. What Problem Do Namespaces Solve?
 
-Ứng dụng Java dùng **Spring Vault** có thể truy cập HashiCorp Vault qua `VaultTemplate` để đăng nhập theo workload, đọc KV secrets, dùng Transit encryption, cấp chứng chỉ PKI hoặc quản lý token và lease. Trong hệ thống có nhiều nhóm, dự án hoặc môi trường, cùng một cụm Vault có thể cần những không gian độc lập cho cấu hình và bí mật của từng nhóm.
+A Java application using **Spring Vault** can access HashiCorp Vault via `VaultTemplate` to perform workload login, read KV secrets, use Transit encryption, issue PKI certificates, or manage tokens and leases. In organizations with multiple teams, projects, or environments, a single Vault cluster may need isolated spaces for each group's configuration and secrets.
 
-**Vault namespace** là khả năng phân tách tenant của **Vault Enterprise** và các dịch vụ Vault được quản lý có hỗ trợ namespace (chẳng hạn HCP Vault Dedicated). Mỗi namespace có thể có secrets engines, auth methods, policy, token và identity riêng. Đây là **không gian logic bên trong Vault**, không phải một HTTP host hay một thư mục trên máy chạy Java.
+A **Vault namespace** is a multi-tenant isolation feature of **Vault Enterprise** and managed Vault offerings that support namespaces (such as HCP Vault Dedicated). Each namespace can have its own secrets engines, auth methods, policies, tokens, and identities. It is a **logical space inside Vault**, not an HTTP host or a directory on the machine running Java.
 
-Ví dụ hệ thống có hai namespace:
+Example system with two namespaces:
 
 ```text
 Vault cluster: https://vault.example.internal:8200
@@ -20,123 +20,123 @@ Vault cluster: https://vault.example.internal:8200
             └── secret/             (KV v2 mount)
 ```
 
-Cả hai ứng dụng có thể gọi **cùng host và cùng đường dẫn tương đối** `secret/data/app/config`, nhưng kết quả phụ thuộc **namespace đích của request**. Secret trong `engineering/payments` không tự động trở thành secret của `engineering/catalog`.
+Both applications can call the **same host and the same relative path** `secret/data/app/config`, yet the result depends on the **target namespace of the request**. Secrets inside `engineering/payments` do not automatically become secrets of `engineering/catalog`.
 
-> **Phạm vi tính năng:** Namespace theo nghĩa này không phải tính năng phổ thông của Vault Community. Nếu đang dùng Community edition, đừng thêm `X-Vault-Namespace` rồi kỳ vọng Vault tạo một namespace mới hoặc cô lập tenant; cần kiểm tra edition và cách triển khai trước.
+> **Feature scope:** Namespaces in this sense are not a standard Vault Community feature. If you are running Community Edition, do not add `X-Vault-Namespace` expecting Vault to create a new namespace or isolate tenants; check your edition and deployment model first.
 
-## 2. `X-Vault-Namespace` là gì?
+## 2. What Is `X-Vault-Namespace`?
 
-Vault HTTP API cho phép chỉ định namespace đích bằng HTTP request header:
+The Vault HTTP API allows specifying the target namespace via an HTTP request header:
 
 ```http
 GET /v1/secret/data/app/config HTTP/1.1
 Host: vault.example.internal:8200
 X-Vault-Namespace: engineering/payments
-X-Vault-Token: <token-hợp-lệ>
+X-Vault-Token: <valid-token>
 ```
 
-Đây là ví dụ biểu diễn HTTP để hiểu cấu trúc, **không phải** lời khuyên đưa token thật vào tài liệu. Header `X-Vault-Namespace` chọn **phạm vi định tuyến** của lời gọi; header `X-Vault-Token` cung cấp **credential** để Vault xét quyền.
+This HTTP example illustrates the structure; it is **not** advice to place real tokens in documentation. The `X-Vault-Namespace` header selects the **routing scope** of the call; the `X-Vault-Token` header supplies the **credential** Vault evaluates against policies.
 
-| Thành phần request | Ví dụ | Trả lời câu hỏi nào? |
+| Request Component | Example | Question Answered |
 | --- | --- | --- |
-| Scheme, host, port | `https://vault.example.internal:8200` | Java kết nối đến điểm mạng nào và xác minh TLS với host nào? |
-| Namespace header | `X-Vault-Namespace: engineering/payments` | Lời gọi được diễn giải trong không gian logic nào của Vault? |
-| API path | `/v1/secret/data/app/config` | Muốn thực hiện hành động nào, tại mount/path nào trong namespace đó? |
-| Token header | `X-Vault-Token: ...` | Workload có credential nào để Vault kiểm tra policy? |
+| Scheme, host, port | `https://vault.example.internal:8200` | Which network endpoint does Java connect to, and which host is verified via TLS? |
+| Namespace header | `X-Vault-Namespace: engineering/payments` | Inside which Vault logical space is the call interpreted? |
+| API path | `/v1/secret/data/app/config` | Which action, mount, and path inside that namespace are targeted? |
+| Token header | `X-Vault-Token: ...` | Which credential does the workload present for Vault policy checks? |
 
-**Không** dùng `X-Vault-Namespace` thay cho token hoặc policy. Header chỉ thay đổi **ngữ cảnh xử lý request**, không chứng minh danh tính workload và không tự cấp quyền đọc secret.
+**Never** use `X-Vault-Namespace` in place of a token or policy. The header only changes the **request execution context**; it does not prove workload identity or grant permission to read secrets.
 
-### 2.1. Header có tác dụng trên từng HTTP request
+### 2.1. The Header Applies Per HTTP Request
 
-Mỗi request có header và đường dẫn riêng. Vault **không nhớ namespace của request trước** để ngầm áp dụng cho request kế tiếp chỉ vì hai request dùng cùng TCP/TLS connection.
+Each request carries its own headers and path. Vault **does not remember the namespace of the previous request** and implicitly apply it to the next just because both requests reuse the same TCP/TLS connection.
 
 ```text
-HTTP connection được dùng lại
+Reused HTTP connection
   ├── GET /v1/secret/data/app/config
   │     X-Vault-Namespace: engineering/payments
-  │     └── xử lý tại namespace payments
+  │     └── processed in the payments namespace
   │
   └── GET /v1/secret/data/app/config
         X-Vault-Namespace: engineering/catalog
-        └── xử lý tại namespace catalog
+        └── processed in the catalog namespace
 ```
 
-Nếu HTTP client cấu hình **default namespace**, client sẽ thêm header này vào những request thuộc phạm vi cấu hình; đó là hành vi của **client**, không phải trạng thái “đăng nhập vào namespace” được lưu trên kết nối mạng.
+If an HTTP client configures a **default namespace**, the client attaches this header to requests within that configuration scope; that is **client-side behavior**, not a “logged into a namespace” state stored on the network connection.
 
-## 3. Namespace header kết hợp với API path như thế nào?
+## 3. How Does the Namespace Header Combine with the API Path?
 
-Vault có thể xác định namespace từ **header**, từ **phần đầu của API path**, hoặc kết hợp cả hai theo quy tắc định tuyến namespace.
+Vault can resolve the namespace from the **header**, from the **prefix of the API path**, or by combining both according to namespace routing rules.
 
-Giả sử trong namespace `engineering/payments` có KV v2 mount tên `secret` và key `app/config`. Những cách biểu diễn dưới đây đều hướng đến cùng phạm vi logic khi request được phép:
+Suppose the `engineering/payments` namespace contains a KV v2 mount named `secret` and a key `app/config`. All of these representations target the same logical scope when authorized:
 
-| Namespace header | Path sau `/v1/` | Cách hiểu |
+| Namespace Header | Path After `/v1/` | Interpretation |
 | --- | --- | --- |
-| `engineering/payments/` | `secret/data/app/config` | Header chỉ định đủ namespace; path là tương đối trong đó. |
-| `engineering/` | `payments/secret/data/app/config` | Header định vị namespace cha; path đi tiếp vào namespace con. |
-| Không gửi | `engineering/payments/secret/data/app/config` | Path chứa tiền tố namespace đầy đủ. |
+| `engineering/payments/` | `secret/data/app/config` | Header specifies the full namespace; path is relative inside it. |
+| `engineering/` | `payments/secret/data/app/config` | Header locates the parent namespace; path continues into the child namespace. |
+| Omitted | `engineering/payments/secret/data/app/config` | Path carries the full namespace prefix. |
 
-Trong ứng dụng Spring Vault, **cách dễ đọc và ít nhầm nhất** là đặt namespace đầy đủ bằng header, sau đó dùng path tương đối `secret/data/app/config` hoặc API operations phù hợp. Dùng cả header đầy đủ **và** lặp tiền tố `engineering/payments` trong path có thể làm lời gọi nhắm sai đường dẫn.
+In Spring Vault applications, **the clearest and least error-prone approach** is setting the full namespace via header and then using the relative path `secret/data/app/config` or corresponding operations APIs. Sending both the full header **and** repeating `engineering/payments` in the path can aim the call at the wrong path.
 
 ```text
-Đúng, nhất quán:
+Consistent, correct:
   header: engineering/payments
   path:   secret/data/app/config
 
-Sai ý đồ, dễ bị nhân đôi:
+Unintended, easily duplicated:
   header: engineering/payments
   path:   engineering/payments/secret/data/app/config
 ```
 
-**Phân biệt ba loại “đường dẫn”:**
+**Distinguish three kinds of “paths”:**
 
-- `engineering/payments`: **namespace path**, chọn không gian tenant.
-- `secret`: **secrets engine mount** trong namespace.
-- `data/app/config`: **API path của KV v2** và key tương ứng; với KV v1 không có thành phần `data/` theo cách này.
+- `engineering/payments`: **namespace path**, selecting the tenant space.
+- `secret`: **secrets engine mount** inside the namespace.
+- `data/app/config`: **KV v2 API path** and key; KV v1 does not insert `data/` in this way.
 
-Ngoài ra, `/v1` là **tiền tố phiên bản Vault HTTP API**, không phải namespace. Đừng đặt `/v1` vào giá trị `X-Vault-Namespace`.
+Also, `/v1` is the **Vault HTTP API version prefix**, not a namespace. Never put `/v1` into `X-Vault-Namespace`.
 
-### 3.1. Root namespace và đường dẫn tương đối
+### 3.1. Root Namespace and Relative Paths
 
-Vault có **root namespace** làm không gian gốc. Với endpoint Vault thông thường không dùng listener chroot, request **không chỉ định namespace** được xử lý theo ngữ cảnh định tuyến mặc định từ root. **Không** giả định chuỗi `root` là một namespace con hợp lệ để tự động gửi qua header.
+Vault has a **root namespace** as its top-level space. On standard Vault endpoints without listener chrooting, requests **without a namespace** execute in the default routing context starting from root. **Do not** assume the string `root` is a valid child namespace to pass automatically in the header.
 
-Một số triển khai Enterprise có **chroot namespace trên listener** hoặc mô hình dịch vụ được quản lý có namespace gốc hiển thị cho tenant (ví dụ `admin` trong một số môi trường HCP). Khi đó đường dẫn namespace mà client nhìn thấy có thể được diễn giải từ một root logic khác. Cần xác nhận hợp đồng endpoint/namespace của cụm trước khi sao chép ví dụ dành cho Vault Enterprise self-managed.
+Some Enterprise deployments configure a **chroot namespace on a listener**, or managed services expose a tenant root namespace (such as `admin` in certain HCP environments). In those setups, client-visible namespace paths may be resolved relative to a different logical root. Verify your cluster's endpoint/namespace contract before copying examples written for self-managed Vault Enterprise.
 
-## 4. Namespace ảnh hưởng tới những lời gọi nào?
+## 4. Which Calls Are Affected by Namespaces?
 
-Vì `X-Vault-Namespace` thuộc **từng HTTP request**, cần xét toàn bộ đường gọi mà Spring Vault tạo, không chỉ lệnh đọc KV.
+Because `X-Vault-Namespace` applies **per HTTP request**, review every call path Spring Vault makes, not only KV reads.
 
-| Nhóm lời gọi | Đường dẫn ví dụ, tương đối với namespace | Điểm cần chú ý |
+| Call Group | Example Path (Relative to Namespace) | Points to Watch |
 | --- | --- | --- |
-| Đăng nhập Kubernetes auth | `POST /v1/auth/kubernetes/login` | Auth mount `kubernetes` phải tồn tại trong namespace đích hoặc được định tuyến hợp lệ. |
-| Đăng nhập AppRole | `POST /v1/auth/approle/login` | Role và mount path được xét trong ngữ cảnh namespace tương ứng. |
-| Đọc KV v2 | `GET /v1/secret/data/app/config` | Mount `secret` và key thuộc namespace được chọn. |
-| Transit encrypt | `POST /v1/transit/encrypt/app-key` | Transit mount và key có phạm vi theo namespace. |
-| PKI issue | `POST /v1/pki/issue/app-role` | PKI mount và role phải tồn tại, token phải có capability phù hợp. |
-| Token lookup/renew | `/v1/auth/token/lookup-self`, `/v1/auth/token/renew-self` | Cần giữ nhất quán token, namespace và HTTP client dùng cho session lifecycle. |
-| Quản lý lease | `/v1/sys/leases/renew`, `/v1/sys/leases/revoke` | Lease ID, quyền thao tác và namespace phải tương thích. |
-| Hệ thống/quản trị | Một số `/v1/sys/...` | Có API bị hạn chế theo root/admin namespace hoặc đòi capability riêng; không phải mọi sys API đều dùng được từ mọi namespace. |
+| Kubernetes auth login | `POST /v1/auth/kubernetes/login` | The `kubernetes` auth mount must exist in the target namespace or be validly routed. |
+| AppRole login | `POST /v1/auth/approle/login` | Role and mount path are evaluated in that namespace context. |
+| KV v2 read | `GET /v1/secret/data/app/config` | `secret` mount and key belong to the selected namespace. |
+| Transit encrypt | `POST /v1/transit/encrypt/app-key` | Transit mount and key are scoped to the namespace. |
+| PKI issue | `POST /v1/pki/issue/app-role` | PKI mount and role must exist, and the token must have required capabilities. |
+| Token lookup/renew | `/v1/auth/token/lookup-self`, `/v1/auth/token/renew-self` | Keep token, namespace, and the session-lifecycle HTTP client consistent. |
+| Lease management | `/v1/sys/leases/renew`, `/v1/sys/leases/revoke` | Lease ID, permissions, and namespace must align. |
+| System/admin | Certain `/v1/sys/...` endpoints | Some APIs are restricted to the root/admin namespace or require special capabilities; not every `sys` API works in every namespace. |
 
-### 4.1. Header phải có ngay khi login
+### 4.1. The Header Must Be Present at Login Time
 
-Đây là lỗi tích hợp điển hình:
+This is a classic integration bug:
 
 ```text
-1. Login thiếu namespace:
+1. Login missing namespace:
    POST /v1/auth/kubernetes/login
-   X-Vault-Namespace: [không có]
-   → tìm auth mount ở ngữ cảnh khác
+   X-Vault-Namespace: [absent]
+   → searches for the auth mount in a different context
 
-2. Đọc KV có namespace:
+2. KV read includes namespace:
    GET /v1/secret/data/app/config
    X-Vault-Namespace: engineering/payments
-   → không tự khắc phục được login sai ở bước 1
+   → cannot retroactively fix the wrong login in step 1
 ```
 
-Vì vậy, đừng chỉ thêm namespace header vào `VaultTemplate.read(...)` ở tầng nghiệp vụ rồi bỏ quên **HTTP client dùng để xác thực và quản lý session**. Với Spring Cloud Vault, dùng cấu hình namespace được hỗ trợ để các request thuộc phần tích hợp được gắn header nhất quán.
+Therefore, do not attach the namespace header only to `VaultTemplate.read(...)` in business code while overlooking **the HTTP client used for authentication and session management**. In Spring Cloud Vault, use its supported namespace property so requests managed by that integration include the header consistently.
 
-### 4.2. Policy và token vẫn có phạm vi
+### 4.2. Policies and Tokens Remain Scoped
 
-Trong mỗi namespace, quyền dựa trên **policy gắn với token**. Ví dụ trong namespace `engineering/payments`, một policy cho phép đọc KV v2 có thể có đoạn:
+Inside each namespace, access relies on the **policies attached to the token**. For example, inside `engineering/payments`, a policy permitting a KV v2 read might contain:
 
 ```hcl
 path "secret/data/app/config" {
@@ -144,15 +144,15 @@ path "secret/data/app/config" {
 }
 ```
 
-Đây là **path tương đối trong ngữ cảnh policy/namespace được quản trị đúng**; không mặc định thêm `engineering/payments/` vào mọi policy khi đã tạo policy bên trong namespace đó.
+This is a **relative path within a properly administered policy/namespace context**; do not blindly prefix `engineering/payments/` in every policy already created inside that namespace.
 
-Một token không trở thành token “toàn quyền ở namespace khác” chỉ vì client đổi `X-Vault-Namespace`. Vault có quy tắc về token, quyền của namespace cha/con và các cơ chế truy cập xuyên namespace được cấu hình cụ thể. **Không giả định** mọi token đều có thể dùng qua lại giữa các namespace; cũng không khẳng định namespace tự nó thay thế mọi kiểm tra policy.
+A token does not become an “all-powerful token in another namespace” merely because the client changes `X-Vault-Namespace`. Vault enforces rules around tokens, parent/child namespace permissions, and explicitly configured cross-namespace access mechanisms. **Do not assume** every token works interchangeably across namespaces, nor claim that namespaces alone replace policy checks.
 
-## 5. Thực hành trực tiếp với Vault HTTP API
+## 5. Hands-On Verification with the Vault HTTP API
 
-Giả sử người quản trị đã tạo namespace `engineering/payments`, bật KV v2 ở mount `secret` và cấp một token có **quyền read** đối với `secret/data/app/config` trong phạm vi phù hợp.
+Suppose an administrator has created the `engineering/payments` namespace, enabled KV v2 at mount `secret`, and issued a token with **read permission** for `secret/data/app/config` within the right scope.
 
-Trước tiên, thiết lập endpoint và CA cho môi trường thử nghiệm:
+First, set the endpoint and CA for your test environment:
 
 ```bash
 export VAULT_ADDR="https://vault.example.internal:8200"
@@ -160,9 +160,9 @@ export VAULT_CACERT="/etc/vault/tls/vault-ca.pem"
 export VAULT_NAMESPACE="engineering/payments"
 ```
 
-`VAULT_NAMESPACE` là cách Vault CLI biết namespace mặc định. **Nó không tự cấu hình header cho mọi HTTP client Java**; đối với Spring Cloud Vault phải dùng `spring.cloud.vault.namespace`, hoặc cấu hình namespace tại transport/API client được Spring Vault hỗ trợ.
+`VAULT_NAMESPACE` tells the Vault CLI its default namespace. **It does not configure the header for Java HTTP clients**; for Spring Cloud Vault use `spring.cloud.vault.namespace`, or configure the namespace on the transport/API client supported by Spring Vault.
 
-### 5.1. Gọi bằng curl với namespace header
+### 5.1. Calling with `curl` and the Namespace Header
 
 ```bash
 curl --fail-with-body --silent --show-error \
@@ -172,28 +172,28 @@ curl --fail-with-body --silent --show-error \
   "$VAULT_ADDR/v1/secret/data/app/config"
 ```
 
-Ví dụ yêu cầu biến `VAULT_TOKEN` đã được cấp an toàn từ trước; **không đặt token thật vào shell history, file bài học hoặc mã nguồn**. `curl --fail-with-body` hoạt động trên các phiên bản curl đủ mới; nếu không hỗ trợ, dùng `--include` để quan sát HTTP status thay thế.
+This example expects `VAULT_TOKEN` to have been provisioned securely beforehand; **never place real tokens in shell history, lesson files, or source code**. `curl --fail-with-body` works on sufficiently recent curl versions; if unsupported, use `--include` to inspect the HTTP status instead.
 
-Nếu endpoint trả HTTP `200`, chứng tỏ token và policy có thể truy cập đúng resource trong namespace đã chọn. Nếu `403` hoặc `404`, cần kiểm tra cả namespace, token, mount path và KV version chứ không kết luận ngay là mạng lỗi.
+If the endpoint returns HTTP `200`, the token and policy can reach that resource in the selected namespace. If `403` or `404` is returned, check the namespace, token, mount path, and KV version rather than assuming a network failure.
 
-### 5.2. Đọc bằng Vault CLI
+### 5.2. Reading with the Vault CLI
 
 ```bash
-# VAULT_ADDR, VAULT_CACERT, VAULT_NAMESPACE đã được thiết lập
+# VAULT_ADDR, VAULT_CACERT, and VAULT_NAMESPACE are already set
 vault kv get -mount=secret app/config
 ```
 
-CLI có thể tự đưa namespace vào request từ `VAULT_NAMESPACE`. Muốn kiểm tra rõ ràng bằng tùy chọn, dùng `-namespace` theo cú pháp của phiên bản Vault CLI đang sử dụng. Quan trọng là **CLI và ứng dụng Java là hai HTTP client khác nhau**: CLI thành công chưa chứng minh `VaultTemplate` đã gửi header cùng giá trị.
+The CLI can automatically attach the namespace from `VAULT_NAMESPACE`. To pass it explicitly via a flag, use `-namespace` according to your Vault CLI version's syntax. Crucially, **the CLI and the Java application are two different HTTP clients**: CLI success does not prove `VaultTemplate` sends the same header value.
 
-### 5.3. Thử hai namespace để quan sát hiệu quả
+### 5.3. Testing Two Namespaces to Observe Isolation
 
-Trong môi trường thử nghiệm có đủ quyền, chạy cùng thao tác đọc `secret/data/app/config` dưới `engineering/payments` và `engineering/catalog` với **credentials phù hợp cho từng namespace**. Dù API path giống nhau, giá trị secret và quyền truy cập có thể khác nhau; đó chính là tác dụng của phân tách namespace.
+In an authorized test environment, run the same read of `secret/data/app/config` under `engineering/payments` and `engineering/catalog` using **credentials scoped to each namespace**. Even though the API path looks identical, secret values and permissions can differ—that is the purpose of namespace isolation.
 
-Không dùng một token quyền quản trị toàn cụm làm bằng chứng rằng namespace không cô lập: token quyền rộng có thể vượt ra ngoài ranh giới mà token workload thực tế bị hạn chế.
+Do not use a cluster-wide admin token as proof that namespaces fail to isolate: an overly privileged token can cross boundaries that real workload tokens are restricted from crossing.
 
-## 6. Spring Cloud Vault: một namespace nhất quán cho ứng dụng
+## 6. Spring Cloud Vault: A Consistent Namespace for the Application
 
-Nếu ứng dụng dùng **Spring Cloud Vault** để lấy cấu hình hoặc dùng Vault integration tự động, thuộc tính được hỗ trợ là:
+If the application uses **Spring Cloud Vault** to fetch configuration or for auto-configured Vault integration, the supported property is:
 
 ```yaml
 spring:
@@ -211,35 +211,35 @@ spring:
         backend-version: 2
 ```
 
-Đây là ví dụ **minh họa cách namespace gắn với config integration**; dùng `TOKEN` để dễ thấy tách biệt giữa namespace và xác thực. Trong môi trường vận hành, nên chọn **workload authentication** (Kubernetes/AppRole hoặc phương thức thích hợp) và quản lý token/lease thay vì sử dụng token tĩnh lâu dài. Vai trò, auth mount và policy vẫn phải được tạo đúng namespace.
+This example **illustrates how namespace integrates with config loading**, using `TOKEN` to keep namespace and authentication concerns visibly separate. In production, choose **workload authentication** (Kubernetes/AppRole or another suitable method) and manage tokens/leases instead of long-lived static tokens. Roles, auth mounts, and policies must still be created in the right namespace.
 
-`spring.cloud.vault.namespace` làm Spring Cloud Vault thêm header `X-Vault-Namespace` cho các HTTP request **do hạ tầng tích hợp đó quản lý**, bao gồm giai đoạn tải cấu hình khi phiên bản và cách khởi tạo được hỗ trợ. Không nên giả định property này sẽ thay đổi một `RestTemplate`, `WebClient` hoặc `VaultTemplate` tùy chỉnh dùng HTTP client hoàn toàn độc lập.
+`spring.cloud.vault.namespace` instructs Spring Cloud Vault to add the `X-Vault-Namespace` header to HTTP requests **managed by that integration infrastructure**, including the configuration-loading stage when supported by your version and initialization mode. Do not assume this property alters an unrelated custom `RestTemplate`, `WebClient`, or `VaultTemplate` using an independent HTTP client.
 
-### 6.1. Thời điểm bootstrap quan trọng
+### 6.1. Bootstrap Timing Matters
 
-Khi dùng `spring.config.import: "vault://"`, Spring Cloud Vault có thể phải gọi Vault **trước khi ứng dụng khởi tạo các Spring bean thông thường**. Namespace phục vụ Config Data phải được cấp qua nguồn cấu hình đọc được ở thời điểm đó (ví dụ `application.yml`, biến môi trường hoặc cơ chế bootstrap được phiên bản hỗ trợ).
+When using `spring.config.import: "vault://"`, Spring Cloud Vault may need to call Vault **before the application initializes regular Spring beans**. The namespace for Config Data must come from configuration sources readable at that early phase (such as `application.yml`, environment variables, or a version-supported bootstrap source).
 
-Nếu một nhóm chỉ gắn `X-Vault-Namespace` bằng bean interceptor được tạo **sau startup**, bước Config Data import có thể đã thất bại trước khi bean đó xuất hiện.
+If a team attaches `X-Vault-Namespace` only via a bean interceptor created **after startup**, the Config Data import step may already have failed before that bean exists.
 
-### 6.2. Không nhầm `namespace` với `kv.backend`
+### 6.2. Do Not Confuse `namespace` with `kv.backend`
 
-| Property | Ví dụ | Ý nghĩa |
+| Property | Example | Meaning |
 | --- | --- | --- |
 | `spring.cloud.vault.uri` | `https://vault.example.internal:8200` | HTTP(S) endpoint. |
-| `spring.cloud.vault.namespace` | `engineering/payments` | Namespace đích của request. |
-| `spring.cloud.vault.kv.backend` | `secret` | KV mount nằm **bên trong namespace**. |
-| `spring.cloud.vault.kv.backend-version` | `2` | Cách truy cập KV version 2; không thay đổi namespace. |
-| `spring.config.import` | `vault://` | Cơ chế import Spring Config Data; không phải TLS scheme hay namespace header. |
+| `spring.cloud.vault.namespace` | `engineering/payments` | Target namespace for requests. |
+| `spring.cloud.vault.kv.backend` | `secret` | KV mount located **inside the namespace**. |
+| `spring.cloud.vault.kv.backend-version` | `2` | KV version 2 access mode; does not alter namespace. |
+| `spring.config.import` | `vault://` | Spring Config Data import syntax; not a TLS scheme or namespace header. |
 
-Nếu namespace đã được chọn bằng property, không nhân đôi `engineering/payments` trong `kv.backend`. Với KV v2, Spring Cloud Vault cũng có thể tự tạo đường dẫn `data/` theo cách quản lý KV của nó; hãy kiểm tra đường dẫn cuối cùng thay vì tự thêm tiền tố namespace vào mọi vị trí.
+Once the namespace is set via property, do not duplicate `engineering/payments` inside `kv.backend`. For KV v2, Spring Cloud Vault can also insert `data/` automatically as part of its KV support; verify the final URL path rather than adding namespace prefixes everywhere.
 
-## 7. Spring Vault trực tiếp: cấu hình namespace ở HTTP client
+## 7. Direct Spring Vault: Configuring Namespace on the HTTP Client
 
-Khi ứng dụng **tự tạo `VaultTemplate`**, cần bảo đảm HTTP client gắn namespace cho các request. Cách cấu hình tùy **phiên bản Spring Vault**.
+When an application **instantiates `VaultTemplate` manually**, ensure the HTTP client attaches the namespace to requests. How this is configured depends on your **Spring Vault version**.
 
-### 7.1. Spring Vault 4.1 trở lên: `VaultClient.defaultNamespace`
+### 7.1. Spring Vault 4.1 and Later: `VaultClient.defaultNamespace`
 
-Đây là ví dụ theo API **Spring Vault 4.1.x**. Nó dùng `VaultClient` với namespace mặc định, rồi tạo `VaultTemplate` sử dụng client đó:
+This example uses the **Spring Vault 4.1.x** API. It builds a `VaultClient` with a default namespace, then creates `VaultTemplate` backed by that client:
 
 ```java
 import java.util.Objects;
@@ -261,31 +261,31 @@ VaultClient client = VaultClient.builder()
         .build();
 
 String token = Objects.requireNonNull(
-        System.getenv("VAULT_TOKEN"), "Thiếu VAULT_TOKEN");
+        System.getenv("VAULT_TOKEN"), "Missing VAULT_TOKEN");
 ClientAuthentication authentication = new TokenAuthentication(token);
 
 VaultTemplate vaultTemplate = new VaultTemplate(client, authentication);
 
-// Đường dẫn tương đối trong namespace đã cấu hình:
+// Relative path within the configured namespace:
 var result = vaultTemplate.read("secret/data/app/config");
 ```
 
-**Giới hạn của ví dụ:** token chỉ được lấy từ môi trường để dễ hình dung; phải được cấp đúng namespace và quyền. Với xác thực Kubernetes/AppRole, phần `ClientAuthentication` cần được cấu hình để **login tới đúng namespace**, và những HTTP client khác dùng cho login/renewal cũng phải nhận cấu hình namespace tương ứng.
+**Scope of this example:** the token is read from an environment variable only for clarity; it must be issued for the right namespace and permissions. With Kubernetes/AppRole authentication, `ClientAuthentication` must be configured to **log in against the right namespace**, and any other HTTP clients used for login/renewal must receive matching namespace settings.
 
-Ưu điểm của `defaultNamespace` là không cần tự ghép `engineering/payments` vào từng API path. Đây là giá trị mặc định của client: các request gắn với client sẽ dùng namespace đó trừ khi API cho phép chỉ định khác ở từng request.
+The benefit of `defaultNamespace` is avoiding manual concatenation of `engineering/payments` onto every API path. It is a client default: requests using that client carry that namespace unless a per-request API overrides it.
 
-### 7.2. Đổi namespace cho một request cụ thể
+### 7.2. Overriding the Namespace for a Specific Request
 
-Ở API `VaultClient` mới, có phương thức `.namespace(...)` trên request spec. Ví dụ khi cần thao tác ở một namespace khác bằng credentials **được phép cho namespace đó**:
+In the newer `VaultClient` API, the request spec provides `.namespace(...)`. Example when performing an operation in another namespace using credentials **authorized for that namespace**:
 
 ```java
 import org.springframework.vault.authentication.VaultToken;
 import org.springframework.vault.client.VaultClient;
 
-// 'client' là VaultClient được cấu hình endpoint như ví dụ trên.
-// 'tokenForCatalog' được cung cấp an toàn cho namespace catalog.
+// 'client' is a VaultClient configured with an endpoint as shown above.
+// 'tokenForCatalog' is securely provisioned for the catalog namespace.
 String tokenForCatalog = java.util.Objects.requireNonNull(
-        System.getenv("VAULT_CATALOG_TOKEN"), "Thiếu VAULT_CATALOG_TOKEN");
+        System.getenv("VAULT_CATALOG_TOKEN"), "Missing VAULT_CATALOG_TOKEN");
 var response = client.get()
         .path("secret/data/app/config")
         .namespace("engineering/catalog")
@@ -294,147 +294,147 @@ var response = client.get()
         .requiredBody();
 ```
 
-`.namespace(...)` trên request chọn header cho **request đó**; nó không phải phép thay đổi global để mọi thread dùng client lập tức chuyển namespace. Cũng không dùng một token của payments theo thói quen rồi gắn namespace catalog và kỳ vọng quyền được tự động chuyển.
+`.namespace(...)` on a request sets the header for **that request only**; it is not a global mutation switching namespaces for other threads sharing the client. Likewise, never casually pair a payments token with the catalog namespace expecting permissions to transfer automatically.
 
-Để vận hành dễ kiểm soát, **ưu tiên cấu hình một client/session theo một tenant hoặc một workload**. Nếu bắt buộc phục vụ nhiều namespace trong một process, dùng thiết kế tách client, credentials và lifecycle hoặc thao tác per-request được kiểm soát, không dùng biến global mutable `currentNamespace`.
+For predictable operations, **prefer configuring one client/session per tenant or per workload**. If a single process must serve multiple namespaces, isolate clients, credentials, and lifecycles or use controlled per-request calls rather than a global mutable `currentNamespace` variable.
 
-### 7.3. Với Spring Vault phiên bản cũ hơn
+### 7.3. Older Spring Vault Versions
 
-Một số phiên bản Spring Vault trước 4.1 sử dụng `RestTemplate` hoặc interceptor `VaultClients.createNamespaceInterceptor(...)` để đặt `X-Vault-Namespace`. API này đã được đánh dấu deprecated ở Spring Vault 4.1, nơi `VaultClient.Builder.defaultNamespace` và request `.namespace(...)` là hướng được giới thiệu.
+Some Spring Vault versions prior to 4.1 use `RestTemplate` or the `VaultClients.createNamespaceInterceptor(...)` interceptor to set `X-Vault-Namespace`. That API is deprecated in Spring Vault 4.1, where `VaultClient.Builder.defaultNamespace` and per-request `.namespace(...)` are the recommended approach.
 
-**Không sao chép lẫn constructor và API của nhiều major version.** Khi dự án chỉ dùng Spring Vault core mà không có Spring Cloud Vault, property `spring.cloud.vault.namespace` không tự tạo header cho mọi client tự xây dựng.
+**Do not mix constructors and APIs across different major versions.** When a project uses Spring Vault core without Spring Cloud Vault, `spring.cloud.vault.namespace` does not automatically add headers to manually built clients.
 
-## 8. Namespace trong auth, session và token/lease lifecycle
+## 8. Namespaces in Auth, Sessions, and Token/Lease Lifecycles
 
-Một ứng dụng thường có nhiều lời gọi Vault hơn là một `read`:
+An application normally issues more Vault calls than a single `read`:
 
 ```text
 Startup:
   POST /v1/auth/kubernetes/login  [namespace engineering/payments]
            │
            ▼
-  nhận Vault token có policy phù hợp
+  obtain Vault token with appropriate policies
            │
            ▼
 Runtime:
-  GET  /v1/secret/data/app/config [cùng ngữ cảnh namespace]
-  POST /v1/transit/encrypt/key    [cùng ngữ cảnh namespace]
+  GET  /v1/secret/data/app/config [same namespace context]
+  POST /v1/transit/encrypt/key    [same namespace context]
            │
            ▼
 Lifecycle:
-  POST /v1/auth/token/renew-self [namespace/token phù hợp]
-  POST /v1/sys/leases/renew      [namespace/lease phù hợp]
+  POST /v1/auth/token/renew-self [matching namespace/token]
+  POST /v1/sys/leases/renew      [matching namespace/lease]
 ```
 
-Thiết kế cần trả lời:
+Your design must answer:
 
-1. **Client đăng nhập** có gắn namespace đúng với auth mount trong Vault không?
-2. **Client thực hiện Vault operations** có gửi header đúng mỗi request không?
-3. **Session manager/lease manager** có dùng đúng HTTP client hoặc cấu hình namespace liên quan không?
-4. **Token được cấp** thuộc ngữ cảnh nào, có policy cho mount/path mong muốn không?
-5. Khi workload thay đổi tenant, **credentials và lifecycle** có được tách đúng thay vì vô tình tái sử dụng token của tenant trước không?
+1. Does the **login client** attach the namespace matching the auth mount in Vault?
+2. Does the **operations client** send the right header on every request?
+3. Does the **session manager/lease manager** use the right HTTP client or namespace setting?
+4. Which context does the **issued token** belong to, and does it carry policies for the intended mount/paths?
+5. When switching tenants, are **credentials and lifecycles** properly isolated rather than accidentally reusing the previous tenant's token?
 
-Không dùng header như cơ chế “đổi danh tính” của token đã cấp. Vault xử lý quyền theo danh tính và policy thực sự của token, đồng thời áp dụng các quy tắc quan hệ namespace cha/con khi được cấu hình. Tránh khẳng định mọi token đều chỉ được dùng trong chính xác một namespace hoặc đều có quyền ở namespace con; phải kiểm tra quyền trên cụm cụ thể.
+Never treat the header as a way to “change the identity” of an issued token. Vault evaluates authorization using the token's actual identity and policies, applying configured parent/child namespace relationship rules. Do not claim that every token is restricted to a single namespace or always has access in child namespaces; verify actual permissions on your target cluster.
 
-## 9. Proxy, TLS và ranh giới tin cậy của namespace header
+## 9. Proxies, TLS, and Trust Boundaries for the Namespace Header
 
-Namespace header là metadata **HTTP**, không phải thông số của TLS. Vì thế:
+The namespace header is **HTTP** metadata, not a TLS parameter. Therefore:
 
-- `https://vault.example.internal:8200` vẫn cần **CA, truststore và hostname verification** đúng dù request có `X-Vault-Namespace` hay không.
-- Trong đường hầm HTTPS CONNECT không giải mã, forward proxy thường không xem được HTTP headers nằm bên trong TLS.
-- Nếu ingress/reverse proxy **kết thúc TLS**, nó có thể quan sát, chuyển tiếp, xóa hoặc ghi đè các headers trước khi request tới Vault.
-- Tên namespace **không thay** `Host`, SNI, SAN của certificate hoặc địa chỉ mà Java dùng để kết nối.
+- `https://vault.example.internal:8200` still requires proper **CA, truststore, and hostname verification** regardless of whether requests carry `X-Vault-Namespace`.
+- Inside an uninspected HTTPS CONNECT tunnel, a forward proxy normally cannot inspect HTTP headers inside TLS.
+- If an ingress/reverse proxy **terminates TLS**, it can inspect, forward, strip, or overwrite headers before requests reach Vault.
+- A namespace name **does not replace** `Host`, SNI, certificate SANs, or the network address Java connects to.
 
-Nếu mọi request qua ingress đều bất ngờ rơi về namespace mặc định, hãy xác minh proxy **có chuyển nguyên `X-Vault-Namespace`** đến Vault hay không. Không tự tin vào kết quả test `curl` đi direct nếu ứng dụng thật đi qua gateway.
+If every request through an ingress unexpectedly lands in the default namespace, verify whether the proxy **forwards `X-Vault-Namespace` intact** to Vault. Do not rely on a direct `curl` test if the real application traverses a gateway.
 
-### 9.1. Không nhận namespace tùy ý từ người dùng bên ngoài
+### 9.1. Never Accept Arbitrary Namespace Values from External Callers
 
-Với API đa tenant, việc lấy trực tiếp một chuỗi `namespace` từ URL, header của người dùng hoặc request body rồi gắn vào `X-Vault-Namespace` có thể gây **nhầm lẫn tenant** và rủi ro vượt quyền nếu ứng dụng đang nắm credential quyền rộng.
+In multi-tenant APIs, taking a raw `namespace` string straight from a URL, user header, or request body and placing it into `X-Vault-Namespace` risks **tenant confusion** and privilege escalation if the application holds a broadly scoped credential.
 
-Hướng an toàn:
+A safer approach:
 
-1. Xác thực danh tính tenant của request nghiệp vụ tại ứng dụng.
-2. Ánh xạ danh tính đó tới namespace từ **cấu hình allowlist do hệ thống quản lý**, không từ chuỗi tùy ý.
-3. Dùng token/role có **least privilege** và ràng buộc phù hợp với tenant đó.
-4. Tách client/session giữa tenant khi cần, bảo đảm không rò request headers và cache giữa các lời gọi đồng thời.
-5. Ghi audit metadata theo mã tenant an toàn, không ghi token, secret value hoặc dữ liệu nhạy cảm.
+1. Authenticate the business request's tenant identity inside the application.
+2. Map that identity to a namespace from a **system-managed allowlist**, never from arbitrary user input.
+3. Use tokens/roles with **least privilege** and constraints bound to that tenant.
+4. Separate clients/sessions across tenants where needed, preventing header or cache leaks across concurrent calls.
+5. Record audit metadata using a safe tenant identifier, never logging tokens, secret values, or sensitive payloads.
 
-Namespace tạo ranh giới tổ chức dữ liệu; **policy và thiết kế credential** vẫn quyết định mức cô lập quyền truy cập thực tế.
+Namespaces provide organizational data boundaries; **policies and credential design** still enforce real access isolation.
 
-## 10. Chẩn đoán khi namespace không đúng
+## 10. Diagnosing Namespace Misconfigurations
 
-| Hiện tượng | Nguyên nhân có thể | Kiểm tra đúng lớp |
+| Symptom | Possible Cause | Layer to Check |
 | --- | --- | --- |
-| Login tới `auth/kubernetes/login` trả `404` | Mount không tồn tại trong namespace mà request đang nhắm, hoặc path auth sai. | Xem namespace header trên **request login** và mount path thực tế. |
-| KV trả `404` mặc dù CLI đọc được | CLI và Java dùng namespace khác; key/mount v1-v2 sai; resource không tồn tại. | So sánh `VAULT_NAMESPACE`, `spring.cloud.vault.namespace`, `X-Vault-Namespace`, path cuối cùng. |
-| KV/Transit trả `403` | Token không có capability đúng path, role/policy hoặc namespace không phù hợp. | Kiểm tra auth method, token, policy và quyền trong namespace đích. |
-| Thêm header nhưng ứng dụng vẫn truy cập root | HTTP client tạo request không dùng interceptor/default namespace, hoặc proxy loại header. | Quan sát request outgoing an toàn và cấu hình đúng HTTP client. |
-| Chỉ lỗi khi token renew | Session manager dùng HTTP client khác hoặc token/namespace không tương thích. | Kiểm tra client cho renewal, TTL, token và đường dẫn renew. |
-| Spring Cloud Vault lỗi ngay startup | Config Data import diễn ra trước bean tùy chỉnh; namespace property chưa được cung cấp. | Kiểm tra bootstrap/config sources và namespace của client sớm. |
-| Đúng namespace nhưng gọi `sys/...` bị từ chối | API quản trị có hạn chế root/admin hoặc capability riêng. | Đọc yêu cầu endpoint và quyền admin, không tự chuyển sang root bằng token workload. |
-| HTTP `502/504`, timeout hoặc lỗi TLS | Đường mạng/proxy/truststore. | Chẩn đoán route, TLS, timeout; namespace header không giải quyết lỗi transport. |
+| Login to `auth/kubernetes/login` returns `404` | Mount does not exist in the namespace targeted by the request, or wrong auth path. | Check the namespace header on the **login request** and the actual mount path. |
+| KV returns `404` even though CLI succeeds | CLI and Java target different namespaces; wrong v1/v2 mount/key; resource missing. | Compare `VAULT_NAMESPACE`, `spring.cloud.vault.namespace`, `X-Vault-Namespace`, and final path. |
+| KV/Transit returns `403` | Token lacks capability on path, wrong role/policy, or namespace mismatch. | Check auth method, token, policy, and permissions in the target namespace. |
+| Header added, yet app still hits root | HTTP client lacks interceptor/default namespace, or proxy strips header. | Safely inspect outgoing requests and configure the proper HTTP client. |
+| Fails only during token renewal | Session manager uses another HTTP client or incompatible token/namespace. | Check renewal client, TTL, token, and renewal path. |
+| Spring Cloud Vault fails immediately at startup | Config Data import runs before custom beans; namespace property unavailable early. | Check bootstrap/config sources and early client namespace config. |
+| Right namespace, yet `sys/...` calls are denied | Admin API has root/admin restrictions or special capabilities. | Check endpoint requirements and admin permissions; never escalate workload tokens to root. |
+| HTTP `502/504`, timeout, or TLS error | Network path/proxy/truststore. | Diagnose routing, TLS, and timeouts; a namespace header cannot fix transport failures. |
 
-**Không kết luận mã `404` chỉ có một nguyên nhân.** Vault có thể không thấy mount ở namespace đó, key thực sự không tồn tại hoặc request sai KV version. Một số tình huống còn che giấu thông tin về resource theo chính sách. Cần phối hợp thông tin từ role, namespace, mount path và response/lifecycle.
+**Never assume HTTP `404` has a single cause.** Vault may not see the mount in that namespace, the key may genuinely not exist, or the request may use the wrong KV version. Some policies also mask resource existence. Correlate role, namespace, mount path, and response/lifecycle clues together.
 
-### 10.1. So sánh một request qua curl với ứng dụng
+### 10.1. Comparing a Request via `curl` and the Application
 
-Trong môi trường test được phép, dùng một request **có header** và một request **không có header** để thấy sự khác nhau của namespace:
+In an authorized test environment, send one request **with the header** and one **without the header** to observe the namespace effect:
 
 ```bash
-# Có namespace header:
+# With namespace header:
 curl --include --cacert "$VAULT_CACERT" \
   -H "X-Vault-Namespace: engineering/payments" \
   -H "X-Vault-Token: $VAULT_TOKEN" \
   "$VAULT_ADDR/v1/secret/data/app/config"
 
-# Không chỉ định namespace:
+# Without specifying a namespace:
 curl --include --cacert "$VAULT_CACERT" \
   -H "X-Vault-Token: $VAULT_TOKEN" \
   "$VAULT_ADDR/v1/secret/data/app/config"
 ```
 
-Hai kết quả có thể khác nhau về status hoặc nội dung, tùy token và namespace. **Không hiển thị/log response secret ở nơi không được phép** và chỉ thực hiện trong môi trường test với dữ liệu giả.
+The two results may differ in status or body depending on the token and namespace. **Never display or log secret responses in unauthorized locations**, and only test in a test environment with dummy data.
 
-## 11. Kiểm thử tích hợp Spring Vault theo từng request
+## 11. Per-Request Integration Testing in Spring Vault
 
-Một kiểm thử tốt cần kiểm tra **HTTP header thực sự được gửi**, không chỉ assert giá trị cấu hình Java/YAML.
+Good tests verify the **actual HTTP headers sent**, rather than only asserting Java/YAML configuration values.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Spring Cloud Vault cấu hình namespace đúng | Request bootstrap, login và KV từ thành phần tích hợp có namespace phù hợp. |
-| Spring Vault 4.1 `defaultNamespace` | Các request do `VaultClient` tạo có `X-Vault-Namespace` mặc định. |
-| Gọi `.namespace(...)` trên một request | Header của request đó được đặt đúng; request khác không tự đổi namespace. |
-| Cùng path dưới namespace payments/catalog | Được định tuyến tới hai phạm vi riêng; token/policy kiểm soát kết quả. |
-| Login không có namespace | Test phát hiện sai mount/path thay vì chỉ phát hiện ở KV read về sau. |
-| KV v2 với header và `secret/data/...` | Không lặp tiền tố namespace hay `data/`; request nhắm đúng mount. |
-| Token/lease renewal | HTTP client dùng namespace/token tương ứng, không thất bại do header mất. |
-| Ingress/reverse proxy | Header được chuyển tiếp, không bị loại hoặc chèn sai; TLS vẫn xác minh đúng. |
-| Header do user cung cấp không nằm trong allowlist | Ứng dụng từ chối request hoặc dùng mapping tenant được quản trị an toàn. |
-| Vault Community edition | Không mặc định coi namespace là tính năng được hỗ trợ; test theo edition thực. |
+| Spring Cloud Vault configured with valid namespace | Bootstrap, login, and KV requests from the integration carry the right namespace. |
+| Spring Vault 4.1 `defaultNamespace` | Requests created by `VaultClient` include the default `X-Vault-Namespace`. |
+| Calling `.namespace(...)` on a single request | That request's header is set accurately; other requests do not inherit a namespace switch. |
+| Same path under payments/catalog namespaces | Routed to two separate scopes; token/policies govern access. |
+| Login missing namespace | Test catches wrong mount/path immediately rather than only during later KV reads. |
+| KV v2 with header and `secret/data/...` | Neither namespace prefix nor `data/` is duplicated; request targets the right mount. |
+| Token/lease renewal | HTTP client uses the matching namespace/token without failing from missing headers. |
+| Ingress/reverse proxy | Header is forwarded intact, neither stripped nor mis-injected; TLS still verifies properly. |
+| User-supplied header not in allowlist | Application rejects request or uses a safely managed tenant mapping. |
+| Vault Community Edition | Do not assume namespaces are supported; test against the real edition. |
 
-Có thể dùng mock HTTP server để capture method, path và `X-Vault-Namespace` từ Java client, kết hợp test Vault Enterprise/HCP thật trong môi trường kiểm thử để xác minh **định tuyến namespace và policy**. Mock server chỉ chứng minh client gửi header; nó không thay Vault xử lý namespace.
+You can use a mock HTTP server to capture method, path, and `X-Vault-Namespace` from the Java client, combined with real Vault Enterprise/HCP integration tests to verify **namespace routing and policies**. A mock server only proves the client sends the header; it does not verify Vault's namespace handling.
 
-Khi đo telemetry, nên ghi **loại thao tác** (ví dụ `kv_read`, `kubernetes_login`, `transit_encrypt`) và một namespace label đã chuẩn hóa, giới hạn số lượng giá trị. Không ghi `X-Vault-Token`, Kubernetes JWT, AppRole secret ID, request/response body chứa secrets hoặc tên tenant nhạy cảm không cần thiết.
+When emitting telemetry, record **operation type** (such as `kv_read`, `kubernetes_login`, `transit_encrypt`) and a normalized, low-cardinality namespace label. Never log `X-Vault-Token`, Kubernetes JWTs, AppRole secret IDs, request/response bodies containing secrets, or sensitive tenant names unnecessarily.
 
-## 12. Tình huống tự suy luận
+## 12. Self-Practice Scenarios
 
-**Tình huống A — Đổi `spring.cloud.vault.kv.backend` thành `engineering/payments/secret`:** request có thể nhắm sai mount nếu namespace đã được cấu hình bằng `spring.cloud.vault.namespace`. Hãy giữ `kv.backend: secret` và namespace riêng `engineering/payments`.
+**Scenario A — Changing `spring.cloud.vault.kv.backend` to `engineering/payments/secret`:** requests can target the wrong mount if `spring.cloud.vault.namespace` is already configured. Keep `kv.backend: secret` and a separate namespace `engineering/payments`.
 
-**Tình huống B — CLI đọc được nhưng Spring Vault `404`:** CLI có `VAULT_NAMESPACE=engineering/payments`, ứng dụng Java chỉ khai báo endpoint và token mà không thêm namespace header. Đối chiếu HTTP header ở Java; `VAULT_NAMESPACE` của CLI không tự áp dụng cho Spring Vault.
+**Scenario B — CLI reads successfully, yet Spring Vault gets `404`:** the CLI has `VAULT_NAMESPACE=engineering/payments`, while the Java application only configured the endpoint and token without adding a namespace header. Inspect outgoing HTTP headers in Java; the CLI's `VAULT_NAMESPACE` does not apply automatically to Spring Vault.
 
-**Tình huống C — Đã thêm header cho KV nhưng Kubernetes login thất bại:** auth mount `auth/kubernetes` tồn tại trong namespace payments, còn client login không mang namespace. Cần cấu hình namespace cho **client authentication** chứ không chỉ `VaultTemplate.read`.
+**Scenario C — Added header for KV, yet Kubernetes login fails:** the `auth/kubernetes` mount lives inside the payments namespace, whereas the login client omits the namespace. Configure the namespace on **client authentication**, not only on `VaultTemplate.read`.
 
-**Tình huống D — Dịch vụ multi-tenant nhận namespace tùy ý từ API caller:** workload dùng token quản trị quyền rộng nên việc người gọi đổi namespace trở nên nguy hiểm. Cần ràng buộc tenant qua identity, allowlist và credential tối thiểu; tốt nhất tách client/session cho những miền quyền độc lập.
+**Scenario D — Multi-tenant service accepts arbitrary namespaces from API callers:** if the workload holds a broad admin token, letting callers swap namespaces becomes dangerous. Bind tenants via identity, an allowlist, and least-privilege credentials; ideally isolate clients/sessions across independent security domains.
 
-**Tình huống E — Ingress bảo toàn TLS nhưng mất namespace header:** Java gửi `X-Vault-Namespace` đúng, gateway có rule xóa header không thuộc allowlist. Vault nhìn request ở namespace mặc định hoặc trả lỗi. Cần sửa cấu hình forward header tại gateway và test ở phía Vault, không chữa bằng cách nhân đôi namespace trong API path.
+**Scenario E — Ingress preserves TLS yet drops the namespace header:** Java sends `X-Vault-Namespace` properly, but a gateway rule strips headers outside an allowlist. Vault processes the request in the default namespace or rejects it. Fix header forwarding at the gateway and test against Vault rather than duplicating the namespace in the API path.
 
-### Ghi nhớ
+### Key Takeaway
 
-**`X-Vault-Namespace` chọn namespace cho một HTTP request tới Vault**, còn **`X-Vault-Token` và policy xác định quyền**. Namespace không nằm trong hostname, không phải KV mount, không được giữ ngầm trên TCP connection và không thay thế quá trình login. Với Spring Cloud Vault, dùng `spring.cloud.vault.namespace`; với Spring Vault trực tiếp, đặt namespace trên **Vault HTTP client thực sự sử dụng**. Hãy kiểm tra nhất quán các request login, KV, Transit, PKI, token/lease lifecycle, bảo toàn header qua proxy và thử quyền ở cả namespace cha/con theo chính sách của hệ thống.
+**`X-Vault-Namespace` selects the namespace for a Vault HTTP request**, while **`X-Vault-Token` and policies determine permissions**. Namespaces do not belong in the hostname, are not KV mounts, are not implicitly retained across a TCP connection, and do not replace login. With Spring Cloud Vault, use `spring.cloud.vault.namespace`; with direct Spring Vault, configure the namespace on **the actual Vault HTTP client in use**. Verify consistency across login, KV, Transit, PKI, token/lease lifecycles, header preservation through proxies, and parent/child namespace permissions according to your system's policies.
 
-## Tài liệu chính thức để đối chiếu phiên bản
+## Official Documentation for Version Cross-Checking
 
-- [HashiCorp Vault — Namespaces](https://developer.hashicorp.com/vault/docs/enterprise/namespaces): cách định tuyến namespace bằng header/path và khái niệm tenant.
-- [HashiCorp Vault — Namespace and mount structure](https://developer.hashicorp.com/vault/docs/enterprise/namespaces/namespace-structure): namespace hierarchy, mount path và listener chroot.
-- [Spring Cloud Vault — Reference](https://docs.spring.io/spring-cloud-vault/reference/): thuộc tính `spring.cloud.vault.namespace` và cấu hình Config Data.
-- [Spring Vault — Vault Client Access](https://docs.spring.io/spring-vault/reference/vault/vault-client.html): `VaultClient`, `VaultTemplate` và namespace per-request.
+- [HashiCorp Vault — Namespaces](https://developer.hashicorp.com/vault/docs/enterprise/namespaces): namespace routing via headers/paths and tenant concepts.
+- [HashiCorp Vault — Namespace and mount structure](https://developer.hashicorp.com/vault/docs/enterprise/namespaces/namespace-structure): namespace hierarchy, mount paths, and listener chrooting.
+- [Spring Cloud Vault — Reference](https://docs.spring.io/spring-cloud-vault/reference/): `spring.cloud.vault.namespace` property and Config Data configuration.
+- [Spring Vault — Vault Client Access](https://docs.spring.io/spring-vault/reference/vault/vault-client.html): `VaultClient`, `VaultTemplate`, and per-request namespaces.

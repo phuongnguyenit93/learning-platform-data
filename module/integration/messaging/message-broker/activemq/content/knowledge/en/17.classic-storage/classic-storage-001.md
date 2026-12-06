@@ -1,76 +1,76 @@
-# KahaDB, journal, index và quá trình phục hồi sau khởi động
+# KahaDB, Journal, Index, and Startup Recovery Process
 
-> **Chương:** Lưu trữ Classic  
-> **Sản phẩm:** Apache ActiveMQ **Classic**; không áp dụng nguyên cơ chế/file KahaDB cho Apache ActiveMQ **Artemis**.  
-> **Mục tiêu:** Giải thích bản ghi journal, index KahaDB, checkpoint/cleanup, chuỗi phục hồi khi broker khởi động lại; thực hành kiểm chứng message persistent sống qua restart và phân tích giới hạn khi journal/index lỗi.
+> **Chapter:** Classic Storage  
+> **Product:** Apache ActiveMQ **Classic**; the exact KahaDB mechanism/files do not apply to Apache ActiveMQ **Artemis**.  
+> **Objective:** Explain journal records, the KahaDB index, checkpoint/cleanup, and the recovery sequence on broker restart; practice verifying that persistent messages survive a restart and analyze limitations when the journal/index is corrupted.
 
-## 1. Đặt vấn đề: broker chết sau khi nhận message nhưng trước khi consumer xử lý
+## 1. Problem statement: the broker crashes after receiving a message but before consumer processing
 
-Queue `orders.persisted` nhận message `M1` với delivery mode `PERSISTENT`. Producer nhận phản hồi gửi thành công, rồi broker Classic bị tắt đột ngột trước khi consumer ACK. Khi khởi động lại, broker phải biết:
+Queue `orders.persisted` receives message `M1` with delivery mode `PERSISTENT`. The producer receives a send success response, and then the Classic broker is abruptly shut down before the consumer ACKs. Upon restarting, the broker must know:
 
-- `M1` từng được gửi và đã cam kết lưu vào store chưa?
-- `M1` thuộc destination nào, đã bị ACK/xóa chưa?
-- Có transaction JMS chưa commit hoặc đang prepared không?
-- Message còn nằm ở đoạn nào của journal để broker cấp lại cho consumer?
-- Index nào có thể dùng ngay, phần index nào phải khôi phục từ các bản ghi sau checkpoint?
+- Was `M1` sent and committed to the store?
+- Which destination does `M1` belong to, and has it been ACKed/removed yet?
+- Are there any uncommitted or prepared JMS transactions?
+- In which part of the journal is the message located so the broker can deliver it again to a consumer?
+- Which part of the index can be used immediately, and which part of the index must be recovered from records after the checkpoint?
 
-Đó là công việc của **KahaDB** — persistence adapter dựa trên file, mặc định trong ActiveMQ Classic từ 5.4. KahaDB không phải cơ sở dữ liệu SQL và không phải thành phần storage mặc định của Artemis.
+That is the job of **KahaDB** — the file-based persistence adapter that is the default in ActiveMQ Classic since 5.4. KahaDB is not an SQL database and is not the default storage component of Artemis.
 
 ```mermaid
 flowchart LR
-    P[Producer gửi PERSISTENT] --> B[ActiveMQ Classic Broker]
-    B --> J[(Journal append-only\ncác file log)]
-    J --> I[(Index B-tree / PageFile)]
+    P[Producer sends PERSISTENT] --> B[ActiveMQ Classic Broker]
+    B --> J[(Append-only journal\nlog files)]
+    J --> I[(B-tree / PageFile index)]
     I --> C[Cursor / consumer dispatch]
     C --> W[Consumer]
     W -->|ACK / transaction commit| B
-    B -->|Ghi bản ghi ACK và cập nhật trạng thái| J
+    B -->|Write ACK record and update state| J
 ```
 
-Sơ đồ thể hiện luồng **logic**, không yêu cầu journal phải đợi index được ghi xuống disk trong mỗi lần gửi. Chính việc ghi theo thứ tự và có checkpoint cho phép index cập nhật trễ hơn nhưng vẫn khôi phục được sau crash.
+The diagram shows the **logical** flow and does not require the journal to wait for the index to be written to disk on every send. It is precisely sequential writing combined with checkpointing that allows the index to be updated lazily while remaining recoverable after a crash.
 
-## 2. Mô hình dữ liệu: journal là lịch sử thay đổi, index là cấu trúc tra cứu
+## 2. Data model: the journal is the change history, the index is the lookup structure
 
-KahaDB kết hợp hai cơ chế:
+KahaDB combines two mechanisms:
 
-1. **Journal append-only**: ghi các sự kiện làm thay đổi trạng thái message store, theo thứ tự; tránh cập nhật ngẫu nhiên nhiều vị trí trên đĩa cho mỗi message.
-2. **Index phân trang** (*PageFile*, dùng cấu trúc tra cứu kiểu B-tree): lưu metadata đã xử lý để tìm message theo destination/sequence/location và quản lý trạng thái đang chờ; có thể checkpoint và phục hồi dựa trên journal.
+1. **Append-only journal**: records events that change the state of the message store sequentially, avoiding random writes to multiple disk locations for each message.
+2. **Paged index** (*PageFile*, using a B-tree-like lookup structure): stores processed metadata to locate messages by destination/sequence/location and manage pending state; it can be checkpointed and recovered based on the journal.
 
-### 2.1. Ví dụ chuỗi thay đổi
+### 2.1. Example change sequence
 
 ```text
-Thời điểm   Thao tác nghiệp vụ        Bản ghi logic trong KahaDB
-t1          Producer gửi M1         ADD M1 -> queue orders.persisted
-t2          Producer gửi M2         ADD M2 -> queue orders.persisted
-t3          Consumer xử lý M1       REMOVE/ACK M1
-t4          Broker checkpoint       Ghi trạng thái index và vị trí replay
-t5          Producer gửi M3         ADD M3 -> queue orders.persisted
-t6          Broker crash           Không có clean shutdown
+Time        Business Operation        Logical Record in KahaDB
+t1          Producer sends M1         ADD M1 -> queue orders.persisted
+t2          Producer sends M2         ADD M2 -> queue orders.persisted
+t3          Consumer processes M1     REMOVE/ACK M1
+t4          Broker checkpoint         Write index state and replay position
+t5          Producer sends M3         ADD M3 -> queue orders.persisted
+t6          Broker crash              No clean shutdown
 ```
 
-Sau lần khởi động kế tiếp, broker cần đưa queue về trạng thái tương đương:
+After the next startup, the broker needs to restore the queue to an equivalent state:
 
 ```text
-orders.persisted: M2, M3 còn chờ
-M1 đã ACK => không được tái xuất hiện chỉ vì index chưa kịp flush
+orders.persisted: M2, M3 still pending
+M1 already ACKed => must not reappear merely because the index had not been flushed yet
 ```
 
-Các tên `ADD`/`REMOVE` ở đây chỉ mô tả sự kiện **logic**; trên đĩa chúng được mã hóa thành command/record nhị phân KahaDB cùng metadata phục vụ transaction. Không mở file journal bằng text editor rồi diễn giải các dòng như log văn bản.
+The names `ADD`/`REMOVE` here only describe **logical** events; on disk, they are encoded into binary KahaDB commands/records along with metadata for transactions. Do not open journal files in a text editor and interpret lines as plain text logs.
 
-### 2.2. Journal lưu gì?
+### 2.2. What does the journal store?
 
-Tùy loại destination và thao tác, journal lưu bản ghi liên quan đến:
+Depending on the destination type and operation, the journal stores records related to:
 
-- Message mới cần lưu bền vững, bao gồm payload/metadata cần thiết.
-- Acknowledgment hoặc thao tác loại message khỏi trạng thái còn chờ.
-- Transaction JMS: các cập nhật chưa hoàn tất, commit/rollback và trạng thái cần phục hồi.
-- Metadata cần khôi phục index/durable subscription theo cấu trúc của từng phiên bản.
+- New messages that need to be persisted, including payload/required metadata.
+- Acknowledgments or operations removing a message from pending state.
+- JMS transactions: incomplete updates, commit/rollback, and state needed for recovery.
+- Metadata needed to recover the index/durable subscriptions according to each version's structure.
 
-**Journal không phải một file backup bất biến**: nó được chia thành nhiều log segment và broker có thể thu hồi segment không còn được tham chiếu. Sau khi một message đã ACK, thông tin về message vẫn có thể còn trên file vật lý cho đến đợt cleanup; ngược lại một segment có thể bị giữ vì bản ghi ACK cần thiết cho phục hồi.
+**The journal is not an immutable backup file**: it is split into multiple log segments, and the broker can reclaim segments that are no longer referenced. After a message is ACKed, information about the message may remain in the physical file until a cleanup cycle; conversely, a segment may be retained because it holds an ACK record needed for recovery.
 
-### 2.3. Index lưu gì?
+### 2.3. What does the index store?
 
-Index giúp broker tìm message còn chờ mà không cần quét **toàn bộ journal cho mỗi lần receive**. Có thể hình dung:
+The index helps the broker find pending messages without scanning **the entire journal on every receive**. You can picture it as:
 
 ```text
 Index:
@@ -83,13 +83,13 @@ Journal:
   db-8.log -> ... ADD M3 ...
 ```
 
-`Location` là một tham chiếu tới bản ghi journal, không phải message body chứa nguyên trong B-tree. KahaDB quản lý nhiều cấu trúc metadata, bao gồm thông tin destination/message và transaction/durable subscription; sơ đồ trên chỉ thể hiện nguyên tắc để dễ học.
+`Location` is a reference to a journal record, not the message body stored directly inside the B-tree. KahaDB manages multiple metadata structures, including destination/message information and transaction/durable subscription information; the diagram above only illustrates the principle for ease of learning.
 
-**Phân biệt rất quan trọng:** index là bộ máy tìm kiếm nhanh và checkpoint trạng thái; journal là nguồn lịch sử có thể replay. Nhưng không được kết luận “xóa index luôn an toàn”: journal có thể thiếu segment đã cleanup, metadata subscription có thể cần cấu trúc index, và độ an toàn phụ thuộc trạng thái store/phiên bản.
+**A critical distinction:** the index is the fast lookup engine and state checkpoint; the journal is the replayable history source. However, you must not conclude that "deleting the index is always safe": the journal may be missing segments that were already cleaned up, subscription metadata may depend on index structures, and safety depends on the store state and version.
 
-## 3. Các file thường thấy trong thư mục KahaDB
+## 3. Common files seen in a KahaDB directory
 
-Một ví dụ thư mục của broker Classic:
+An example directory of a Classic broker:
 
 ```text
 data/
@@ -102,190 +102,190 @@ data/
     └── db-3.log
 ```
 
-Đây là **tên điển hình**, không phải danh sách file bắt buộc luôn xuất hiện chính xác như vậy. Số lượng log, tên file phụ, thư mục `indexDirectory` và đường dẫn `dataDirectory` phụ thuộc phiên bản/cấu hình.
+These are **typical names**, not a mandatory list of files that always appear identically. The number of logs, auxiliary file names, `indexDirectory`, and `dataDirectory` paths depend on the version/configuration.
 
-| File/nhóm | Vai trò | Quy tắc xử lý |
+| File/group | Role | Handling rule |
 | --- | --- | --- |
-| `db-*.log` | Journal segment chứa các record thay đổi của store | **Không xóa thủ công** vì có thể còn pending message, ACK hoặc transaction |
-| `db.data` | PageFile/index metadata trên đĩa, phục vụ B-tree/tra cứu | Không xóa khi broker đang chạy; có nguy cơ phục hồi thiếu trạng thái nếu xử lý sai |
-| `db.redo` | Recovery/redo file cho thao tác cập nhật PageFile/index, giúp nhất quán metadata khi crash giữa ghi | Không coi là bản sao toàn bộ journal hay bản backup độc lập |
-| `lock` | Khóa truy cập KahaDB store, ngăn hai broker không được phối hợp cùng ghi vào thư mục | Không xóa để cưỡng ép hai process dùng chung store |
-| File/archive bổ sung | Có thể xuất hiện theo preallocation/archiving hoặc tính năng store | Xác định vai trò qua phiên bản trước khi thao tác |
+| `db-*.log` | Journal segments containing store state-change records | **Do not delete manually** as they may still hold pending messages, ACKs, or transactions |
+| `db.data` | On-disk PageFile/index metadata, serving B-tree/lookups | Do not delete while the broker is running; risk of incomplete state recovery if mishandled |
+| `db.redo` | Recovery/redo file for PageFile/index update operations, maintaining metadata consistency on crash mid-write | Do not treat as a copy of the entire journal or an independent backup |
+| `lock` | Access lock for the KahaDB store, preventing two uncoordinated brokers from writing to the same directory | Do not delete to force two processes to share a store |
+| Additional files/archives | May appear due to preallocation/archiving or store features | Verify their role for the specific version before acting |
 
-Theo tài liệu chính thức, `indexDirectory` (hỗ trợ từ Classic 5.10) có thể đặt `db.data` và `db.redo` tại vị trí **khác** thư mục journal. Vì vậy một bản backup chỉ chụp thư mục journal có thể thiếu index; ngược lại chỉ backup `db.data` thì không đủ để replay các thay đổi mới. Cần chụp **toàn bộ phạm vi store** theo chiến lược nhất quán.
+According to the official documentation, `indexDirectory` (supported since Classic 5.10) can place `db.data` and `db.redo` in a **different** location from the journal directory. Therefore, a backup that only captures the journal directory may miss the index; conversely, backing up only `db.data` is not enough to replay recent changes. You must capture the **entire store scope** using a consistent strategy.
 
-### 3.1. Vì sao index có file `db.redo`?
+### 3.1. Why does the index have a `db.redo` file?
 
-Khi cập nhật nhiều trang index, mất điện/crash đúng giữa quá trình ghi có thể để lại metadata chỉ ghi được một phần. `db.redo` hỗ trợ cơ chế recovery của PageFile: lưu thông tin để kiểm tra/hoàn tất thay đổi index chưa nhất quán.
+When updating multiple index pages, a power loss/crash right in the middle of writing can leave metadata partially written. `db.redo` supports the PageFile recovery mechanism: storing information to verify/complete inconsistent index changes.
 
-Đừng nhầm hai loại replay:
+Do not confuse two types of replay:
 
-- **Redo index/PageFile:** bảo vệ tính nhất quán nội tại của metadata/index khi cập nhật bị gián đoạn.
-- **Replay journal KahaDB:** áp dụng lại các record nghiệp vụ để tái tạo trạng thái store từ điểm đã biết tới cuối phần journal hợp lệ.
+- **Index/PageFile redo:** protects the internal consistency of metadata/index when an update is interrupted.
+- **KahaDB journal replay:** reapplies business records to reconstruct store state from a known point to the end of the valid journal portion.
 
-`db.redo` không thay thế `db-*.log`, và ngược lại. Nếu index bị hỏng, có thể cần xây dựng lại từ journal; đây là thao tác khắc phục sự cố có điều kiện, **không phải quy trình restart thường ngày**.
+`db.redo` does not replace `db-*.log`, and vice versa. If the index is corrupted, it may need to be rebuilt from the journal; this is a conditional troubleshooting operation, **not a routine restart procedure**.
 
-## 4. Đường ghi của một message PERSISTENT
+## 4. Write path of a PERSISTENT message
 
-Đường đi được đơn giản hóa:
+A simplified path:
 
 ```mermaid
 sequenceDiagram
-    participant P as Producer JMS
+    participant P as JMS Producer
     participant B as Classic Broker
     participant J as KahaDB journal
     participant I as KahaDB index
-    participant C as Consumer JMS
+    participant C as JMS Consumer
 
     P->>B: send(M1), PERSISTENT
     B->>J: append ADD M1
-    J-->>B: hoàn tất theo sync policy
-    B-->>P: xác nhận send (theo client/transport/tx)
-    B->>I: cập nhật index / checkpoint theo lịch
+    J-->>B: complete according to sync policy
+    B-->>P: send confirmation (per client/transport/tx)
+    B->>I: update index / checkpoint on schedule
     B->>C: dispatch M1
-    C->>B: ACK hoặc session.commit()
+    C->>B: ACK or session.commit()
     B->>J: append REMOVE/ACK M1
-    B->>I: cập nhật trạng thái còn chờ
+    B->>I: update pending state
 ```
 
-Sơ đồ không mô tả thứ tự vật lý tuyệt đối của mọi thao tác dispatch/index: Classic có những lựa chọn **concurrent store and dispatch**. Giá trị quan trọng đối với tính bền vững là:
+The diagram does not depict the strict physical ordering of every dispatch/index operation: Classic has **concurrent store and dispatch** options. What matters for durability is:
 
-1. Producer dùng `DeliveryMode.PERSISTENT` và broker có `persistent="true"` cùng persistence adapter hoạt động.
-2. Nếu session producer transacted, `send()` chỉ là một phần của transaction; **`session.commit()`** mới xác nhận transaction gửi đã hoàn tất.
-3. Chính sách **disk sync** quyết định mức an toàn của các record đã ghi vào buffer hệ điều hành nhưng chưa được flush tới storage.
-4. Consumer ACK/commit sau xử lý là một **thay đổi trạng thái** cần được lưu; nếu crash khi ACK chưa chắc chắn, message có thể được giao lại.
+1. The producer uses `DeliveryMode.PERSISTENT` and the broker has `persistent="true"` with an active persistence adapter.
+2. If the producer session is transacted, `send()` is only part of the transaction; **`session.commit()`** is what confirms the send transaction has completed.
+3. The **disk sync** policy determines the safety of records written to OS buffers that have not yet been flushed to storage.
+4. Consumer ACK/commit after processing is a **state change** that must be persisted; if a crash occurs before the ACK is durable, the message may be redelivered.
 
-### 4.1. `PERSISTENT` không đồng nghĩa “an toàn trước mọi lỗi”
+### 4.1. `PERSISTENT` does not mean "safe against every failure"
 
-Ba miền lỗi cần tách riêng:
+Three failure domains must be kept separate:
 
-| Sự cố | KahaDB giải quyết điều gì? | Giới hạn |
+| Failure | What does KahaDB handle? | Limitations |
 | --- | --- | --- |
-| Broker process bị kill/crash, disk nguyên vẹn | Khôi phục trạng thái từ index + journal hợp lệ | Chỉ những bản ghi đủ bền vững theo sync policy |
-| Máy chủ mất điện, storage còn nguyên sau khi bật lại | Replay record đã được ghi bền vững | Page cache, controller cache và mức bảo đảm fsync/thiết bị ảnh hưởng dữ liệu ở đuôi |
-| Ổ đĩa hỏng/mất cả server | KahaDB local **không tự tạo bản sao trên node khác** | Cần backup/HA/replication hoặc storage redundancy riêng |
+| Broker process killed/crashed, disk intact | Recovers state from index + valid journal | Only records durable according to the sync policy |
+| Server loses power, storage intact after reboot | Replays records durably written | Page cache, controller cache, and fsync/device guarantees affect tail data |
+| Disk failure/loss of entire server | Local KahaDB **does not automatically replicate to another node** | Requires separate backup/HA/replication or storage redundancy |
 
-`DeliveryMode.NON_PERSISTENT` không có cùng bảo đảm sống qua restart. Nếu một test thấy non-persistent message còn ở RAM sau restart nhẹ hoặc một trường hợp đặc thù, không được suy ra JMS yêu cầu lưu nó.
+`DeliveryMode.NON_PERSISTENT` does not carry the same guarantee of surviving a restart. If a test happens to observe a non-persistent message remaining in RAM after a soft restart or a special case, do not infer that JMS requires storing it.
 
-## 5. Checkpoint: cách index theo kịp journal
+## 5. Checkpoint: how the index catches up with the journal
 
-### 5.1. Vì sao không cập nhật bền vững mọi B-tree page với mỗi message?
+### 5.1. Why not durably update every B-tree page on every message?
 
-Nếu mỗi ADD/ACK phải ghi ngẫu nhiên nhiều page index và `fsync` mọi page, I/O sẽ lớn. KahaDB ưu tiên ghi journal tuần tự rồi duy trì/cập nhật index theo các transaction nội bộ và checkpoint.
+If every ADD/ACK had to perform random writes across multiple index pages and `fsync` every page, I/O overhead would be high. KahaDB favors sequential journal writes and maintains/updates the index via internal transactions and checkpoints.
 
 ```text
 Journal:  t0 ---- t1 ---- t2 ---- t3 ---- t4 ---- t5 ---- t6
                               ^
                     checkpoint / recovery position
-Index:    metadata phản ánh trạng thái đã checkpoint
+Index:    metadata reflects checkpointed state
 Crash:                                               X
-Restart:            tải index + replay từ vị trí cần phục hồi -> t6
+Restart:            load index + replay from recovery position -> t6
 ```
 
-**Checkpoint không phải tên gọi khác của fsync journal.**
+**Checkpoint is not another name for journal fsync.**
 
-- **Journal sync** bảo vệ các record vừa ghi trước mất nguồn/crash.
-- **Checkpoint index** đưa trạng thái index/metadata tới một mốc nhất quán để giảm công việc replay.
-- **Cleanup journal** xác định segment nào không còn tham chiếu và đủ điều kiện thu hồi.
+- **Journal sync** protects newly written records against power loss/crash.
+- **Index checkpoint** brings index/metadata state to a consistent milestone to reduce replay work.
+- **Journal cleanup** determines which segments are no longer referenced and eligible for reclamation.
 
-Các thao tác có lịch và ảnh hưởng khác nhau. Không được suy “checkpointInterval = 5000 ms nghĩa là broker có thể mất tối đa 5 giây message”. Cửa sổ mất dữ liệu phụ thuộc **journal sync strategy**, không phải đơn thuần khoảng checkpoint.
+These operations have different schedules and effects. Do not infer that "`checkpointInterval = 5000` ms means the broker can lose at most 5 seconds of messages." The data loss window depends on the **journal sync strategy**, not simply the checkpoint interval.
 
-### 5.2. Tùy chọn liên quan
+### 5.2. Related options
 
-Ví dụ mặc định được tài liệu KahaDB công bố cho nhiều bản Classic:
+Example defaults documented by KahaDB for many Classic versions:
 
-| Thuộc tính | Ví dụ/mặc định tài liệu | Tác động cần hiểu |
+| Property | Documented example/default | Impact to understand |
 | --- | --- | --- |
-| `checkpointInterval` | `5000` ms | Chu kỳ checkpoint journal/index; giảm replay nhưng thêm I/O |
-| `cleanupInterval` | `30000` ms | Chu kỳ kiểm tra khả năng dọn journal segment |
-| `journalMaxFileLength` | `32mb` | Mức kích thước mục tiêu của mỗi journal log segment |
-| `indexCacheSize` | `10000` pages | Số page index cache; tiêu tốn bộ nhớ |
-| `indexWriteBatchSize` | `1000` | Batch cập nhật index |
-| `indexDirectory` | Không đặt | Mặc định index nằm chung directory với journal |
-| `journalDiskSyncStrategy` | `always` từ Classic 5.14+ | Đánh đổi sync an toàn với throughput |
-| `checksumJournalFiles` | `true` trên các bản hiện đại | Có checksum phục vụ phát hiện record journal hỏng |
+| `checkpointInterval` | `5000` ms | Journal/index checkpoint cycle; reduces replay but adds I/O |
+| `cleanupInterval` | `30000` ms | Cycle for checking journal segment cleanup eligibility |
+| `journalMaxFileLength` | `32mb` | Target size of each journal log segment |
+| `indexCacheSize` | `10000` pages | Number of cached index pages; consumes memory |
+| `indexWriteBatchSize` | `1000` | Index update batch size |
+| `indexDirectory` | Unset | By default, index resides in the same directory as the journal |
+| `journalDiskSyncStrategy` | `always` from Classic 5.14+ | Trade-off between sync safety and throughput |
+| `checksumJournalFiles` | `true` on modern versions | Enables checksums to detect corrupted journal records |
 
-Các giá trị ở đây là **tham chiếu theo tài liệu**, không phải yêu cầu sao chép nguyên cho mọi workload/bản Classic. Chỉ thay sau khi đo tốc độ disk, mức persistent send/ACK, startup recovery, store usage và lỗi thực tế.
+The values here are **reference examples from documentation**, not a mandate to copy verbatim for every workload/Classic version. Only tune after measuring disk speed, persistent send/ACK rates, startup recovery, store usage, and actual errors.
 
-## 6. Khởi động lại: đường phục hồi bình thường và sau crash
+## 6. Restart: normal and post-crash recovery paths
 
-### 6.1. Startup sạch: tải index rồi tiếp tục
+### 6.1. Clean startup: load index and continue
 
-Khi broker được dừng theo quy trình và KahaDB còn nguyên:
+When the broker is stopped properly and KahaDB is intact:
 
-1. Broker khởi động, đọc cấu hình persistence adapter và xác định đường dẫn store.
-2. Tiến hành khóa/kiểm tra quyền sở hữu store; hai broker độc lập không được cùng ghi vào cùng thư mục KahaDB.
-3. Mở journal và PageFile/index, đọc metadata/checkpoint hợp lệ.
-4. Phục hồi phần thay đổi chưa phản ánh đầy đủ trong index nếu cần (có thể rất ít).
-5. Tái lập các queue, message còn pending, transaction state và durable subscription theo khả năng lưu trữ.
-6. Broker sẵn sàng tiếp nhận client; consumer reconnect và nhận message còn đủ điều kiện delivery.
+1. The broker starts, reads the persistence adapter configuration, and resolves the store path.
+2. Acquires the lock/verifies store ownership; two independent brokers must not write to the same KahaDB directory simultaneously.
+3. Opens the journal and PageFile/index, reading valid metadata/checkpoints.
+4. Recovers changes not yet fully reflected in the index if needed (often minimal).
+5. Restores queues, pending messages, transaction state, and durable subscriptions according to stored state.
+6. The broker becomes ready to accept clients; consumers reconnect and receive messages still eligible for delivery.
 
-Restart bình thường **không nhất thiết phải quét tất cả journal từ đầu**. Recovery được rút ngắn nhờ index và vị trí ghi nhận gần nhất.
+A normal restart **does not necessarily scan the entire journal from the beginning**. Recovery is shortened thanks to the index and the most recent recorded position.
 
-### 6.2. Startup sau crash: replay phần còn thiếu
+### 6.2. Startup after a crash: replay missing delta
 
-Giả định trước khi crash:
+Suppose before the crash:
 
 ```text
-Index checkpoint cho biết: M1 đã ACK; M2 còn pending
-Journal sau checkpoint:  ADD M3, ACK M2, ADD M4
+Index checkpoint indicates: M1 already ACKed; M2 still pending
+Journal after checkpoint:   ADD M3, ACK M2, ADD M4
 Broker crash
 ```
 
-Bước phục hồi:
+Recovery steps:
 
 ```mermaid
 flowchart TD
-    A[Bắt đầu mở KahaDB] --> L[Kiểm tra lock và journal]
-    L --> I{Index/PageFile đọc được?}
-    I -->|Có| P[Khôi phục metadata, xác định recovery position]
-    I -->|Không| X[Phát hiện index hỏng\ncơ chế khôi phục theo cấu hình/version]
-    X --> R{Journal còn đủ và hợp lệ?}
-    R -->|Không| E[Dừng/điều tra, không bỏ qua lỗi tùy tiện]
-    R -->|Có| F[Tạo lại index theo cơ chế recovery]
-    P --> J[Replay record journal cần thiết]
+    A[Start opening KahaDB] --> L[Check lock and journal]
+    L --> I{Index/PageFile readable?}
+    I -->|Yes| P[Restore metadata, determine recovery position]
+    I -->|No| X[Detect corrupted index\nrecovery mechanism per config/version]
+    X --> R{Journal complete and valid?}
+    R -->|No| E[Stop/investigate, do not arbitrarily ignore errors]
+    R -->|Yes| F[Rebuild index via recovery mechanism]
+    P --> J[Replay necessary journal records]
     F --> J
-    J --> T[Phục hồi commit/rollback và các trạng thái liên quan]
-    T --> Q[Tái lập message còn pending\nM3, M4; M2 đã ACK]
-    Q --> B[Broker sẵn sàng phục vụ]
+    J --> T[Recover commit/rollback and related states]
+    T --> Q[Restore pending messages\nM3, M4; M2 already ACKed]
+    Q --> B[Broker ready to serve]
 ```
 
-Trên đường recovery bình thường, broker xác định điểm bắt đầu replay từ metadata/index, đọc tuần tự journal records còn cần áp dụng rồi cập nhật lại cấu trúc tra cứu. Khi index bị hỏng, code KahaDB có logic có thể **phát hiện lỗi nạp index và xây dựng lại từ journal**; quá trình này có thể rất lâu và không bảo đảm phục hồi hoàn hảo khi journal thiếu hoặc bị hỏng. Không sửa/xóa index để “ép” một startup như một bước vận hành thông thường.
+On the normal recovery path, the broker determines the replay starting point from metadata/index, sequentially reads the journal records that still need to be applied, and updates the lookup structures. When the index is corrupted, KahaDB code has logic that can **detect index load errors and rebuild from the journal**; this process can take a very long time and does not guarantee complete recovery if the journal is incomplete or corrupted. Do not modify/delete the index to "force" a startup as a routine operational step.
 
-### 6.3. Rebuild index không phải phép màu
+### 6.3. Rebuilding the index is not magic
 
-Một thao tác kiểu “xóa `db.data` để KahaDB tự xây lại” có rủi ro:
+An action like "delete `db.data` so KahaDB rebuilds it automatically" carries risks:
 
-- Journal segment cũ đã được cleanup nên không còn đầy đủ lịch sử từ thời điểm tạo destination/subscription.
-- Một số metadata durable subscription, transaction hoặc vị trí checkpoint có thể không tái tạo theo cách mong muốn ở phiên bản cũ.
-- Journal bị mất/chưa fsync hoặc hỏng; index không thể tạo lại dữ liệu không còn tồn tại.
-- Nếu xóa index khi broker đang chạy, các file không còn nhất quán và có thể gây hỏng store nặng hơn.
-- Backup chỉ chứa một phần file khiến recovery nhìn thấy các thời điểm khác nhau.
+- Old journal segments may have already been cleaned up, so full history since destination/subscription creation no longer exists.
+- Some durable subscription metadata, transactions, or checkpoint positions may not reconstruct as expected in older versions.
+- The journal may be missing/unfsynced or corrupted; the index cannot recreate data that no longer exists.
+- Deleting the index while the broker is running makes files inconsistent and can cause worse store corruption.
+- A backup containing only a subset of files causes recovery to see mixed points in time.
 
-**Runbook an toàn:** ngừng mọi tiến trình dùng store, **chụp bản sao toàn bộ dữ liệu trước**, lưu log/version/configuration, kiểm tra ổ đĩa và journal integrity, rồi thực hiện trên bản clone trong môi trường lab. Chỉ dùng tùy chọn recovery đặc biệt theo tài liệu của **đúng bản Classic** và có phương án rollback. Không tự đề xuất lệnh xóa thủ công như biện pháp đầu tiên.
+**Safe runbook:** stop all processes using the store, **take a full copy of all data first**, preserve logs/version/configuration, check disk and journal integrity, then test on a clone in a lab environment. Only use special recovery options according to the documentation for the **exact Classic version** and with a rollback plan. Do not propose manual deletion commands as a first resort.
 
-## 7. Đâu là giới hạn của `journalDiskSyncStrategy`?
+## 7. What are the limits of `journalDiskSyncStrategy`?
 
-Từ Classic 5.14, KahaDB có `journalDiskSyncStrategy`. Theo tài liệu:
+Since Classic 5.14, KahaDB provides `journalDiskSyncStrategy`. According to the documentation:
 
-| Chiến lược | Cơ chế | Ưu điểm | Rủi ro |
+| Strategy | Mechanism | Pros | Risks |
 | --- | --- | --- | --- |
-| `always` | Yêu cầu disk sync theo mỗi journal write | Bảo vệ mạnh nhất cho persistent record theo storage contract | Nhiều fsync có thể giới hạn throughput |
-| `periodic` | Sync theo khoảng thời gian `journalDiskSyncInterval` nếu có ghi mới, và khi rotate journal | Ít I/O đồng bộ hơn | Có cửa sổ message đã báo gửi nhưng dữ liệu còn chưa kịp sync |
-| `never` | Không chủ động sync journal | Có thể nhanh hơn | Có nguy cơ mất dữ liệu nhiều hơn khi process/host crash |
+| `always` | Requires disk sync on each journal write | Strongest protection for persistent records per storage contract | Frequent fsyncs can limit throughput |
+| `periodic` | Syncs at `journalDiskSyncInterval` when new writes occur, and on journal rotation | Fewer synchronous I/O stalls | Window where messages were acknowledged as sent but data is not yet synced |
+| `never` | Does not actively sync the journal | Can be faster | Higher risk of data loss on process/host crash |
 
-**Đừng tuyên bố RPO=0 chỉ vì `always`**. Tính đúng đắn còn phụ thuộc storage thực hiện flush thực sự, độ bền phần cứng, đường gửi/transaction và các miền lỗi như disk chết hẳn. `periodic` có khoảng rủi ro liên quan interval và hành vi OS/drive; không xem là một con số RPO chính xác áp dụng cho mọi outage.
+**Do not claim RPO=0 just because of `always`.** Correctness also depends on whether storage performs a genuine flush, hardware durability, the send/transaction path, and failure domains such as complete disk death. `periodic` has a risk window tied to the interval and OS/drive behavior; do not treat it as an exact RPO figure applicable to every outage.
 
-Với workflow tài chính, nhiệm vụ cần giữ từng message, đặt `journalDiskSyncStrategy="always"` và đo latency trong điều kiện tải thật thường là điểm xuất phát hợp lý. Với analytics có thể tái tạo, `periodic` chỉ được xem xét nếu chủ sở hữu nghiệp vụ **chấp nhận rủi ro mất message**, có upstream replay/idempotency và SLA rõ ràng.
+For financial workflows where every message must be preserved, setting `journalDiskSyncStrategy="always"` and measuring latency under realistic load is usually a sensible starting point. For regenerable analytics, `periodic` should only be considered if the business owner **accepts the message-loss risk**, with upstream replay/idempotency and a clear SLA.
 
-**Cảnh báo cấu hình cũ:** `enableJournalDiskSyncs` đã deprecated từ Classic 5.14; không trộn nó với `journalDiskSyncStrategy` rồi mặc định giá trị nào thắng. Với nhánh trước 5.14 dùng thuộc tính được hỗ trợ của phiên bản đó.
+**Legacy configuration warning:** `enableJournalDiskSyncs` has been deprecated since Classic 5.14; do not mix it with `journalDiskSyncStrategy` and assume which value wins. For pre-5.14 branches, use the attribute supported by that version.
 
-## 8. Cấu hình Classic `activemq.xml` cho một broker lab
+## 8. Classic `activemq.xml` configuration for a lab broker
 
-Ví dụ fragment để đặt trong `<broker>` của Classic 5.14+:
+Example fragment to place inside `<broker>` for Classic 5.14+:
 
 ```xml
-<!-- Đặt trong <broker xmlns="http://activemq.apache.org/schema/core"> -->
+<!-- Place inside <broker xmlns="http://activemq.apache.org/schema/core"> -->
 <persistenceAdapter>
     <kahaDB
         directory="data/kahadb-recovery-lab"
@@ -297,82 +297,82 @@ Ví dụ fragment để đặt trong `<broker>` của Classic 5.14+:
 </persistenceAdapter>
 ```
 
-Đây **không phải toàn bộ `activemq.xml`**. Broker ngoài thực tế còn có transport connectors, destination policies, security và `systemUsage`. Thư mục ở ví dụ là đường dẫn **tương đối** theo môi trường khởi động; trong production nên đặt path tuyệt đối hoặc variable được cấu hình ổn định, đảm bảo quyền ghi và volume bền vững.
+This is **not the entire `activemq.xml`**. A real-world broker also has transport connectors, destination policies, security, and `systemUsage`. The directory in the example is a **relative** path based on the startup environment; in production, configure an absolute path or a stably configured variable, ensuring write permissions and a durable volume.
 
-Đồng thời broker phải có persistence được bật, ví dụ:
+At the same time, the broker must have persistence enabled, for example:
 
 ```xml
 <broker xmlns="http://activemq.apache.org/schema/core"
         brokerName="kahadb-lab"
         persistent="true"
         ...>
-    <!-- persistenceAdapter phía trên -->
+    <!-- persistenceAdapter above -->
 </broker>
 ```
 
-Dấu `...` là **minh họa cấu trúc**, không phải cú pháp XML hoàn chỉnh để copy chạy trực tiếp. Nếu đang dùng file phân phối Classic, thay đúng block `persistenceAdapter` và giữ nguyên phần còn lại do broker đã cấu hình.
+The `...` is a **structural illustration**, not valid XML to copy and run directly. If using a Classic distribution file, replace the `persistenceAdapter` block properly and keep the rest of the broker configuration intact.
 
-### 8.1. Các thuộc tính không nên bật như một “cách sửa lỗi nhanh”
+### 8.1. Properties that should not be enabled as a "quick fix"
 
-- `ignoreMissingJournalfiles="true"`: có thể cho phép bỏ qua journal bị thiếu, nhưng sẽ mất sự đảm bảo phát hiện dữ liệu hỏng và có nguy cơ mất message; **không** dùng để cho broker chạy bằng mọi giá.
-- `checkForCorruptJournalFiles="true"`: tăng khả năng phát hiện đoạn journal hỏng lúc startup, nhưng **không** cam kết tự sửa mọi hư hỏng.
-- `archiveCorruptedIndex="true"`: giữ lại index hỏng khi phục hồi, hữu ích cho chẩn đoán; không phải chính sách backup.
-- `forceRecoverIndex` (nếu được hỗ trợ trên phiên bản đang dùng): chỉ cân nhắc theo runbook có bản sao dữ liệu và hiểu cơ chế.
-- `enableIndexWriteAsync="true"`: thay đổi đường cập nhật index, cần benchmark và test crash; không mặc định “càng async càng tốt” cho persistent workload.
+- `ignoreMissingJournalfiles="true"`: may allow skipping missing journal files, but loses corruption-detection guarantees and risks losing messages; **do not** use it just to get the broker running at all costs.
+- `checkForCorruptJournalFiles="true"`: improves detection of corrupted journal segments at startup, but **does not** guarantee automatic repair of all corruption.
+- `archiveCorruptedIndex="true"`: retains the corrupted index during recovery, useful for diagnostics; not a backup policy.
+- `forceRecoverIndex` (if supported on your version): only consider under a runbook with a data backup and clear understanding of the mechanism.
+- `enableIndexWriteAsync="true"`: changes the index update path, requires benchmarking and crash testing; do not assume "more async is always better" for persistent workloads.
 
-Một thay đổi cấu hình để broker khởi động được nhưng **bỏ qua dữ liệu thiếu** không nên được báo cáo là “đã phục hồi thành công”.
+A configuration change that lets the broker start by **ignoring missing data** should not be reported as "successfully recovered."
 
-## 9. Journal cleanup: tại sao ACK hết rồi nhưng file log vẫn tăng?
+## 9. Journal cleanup: why do log files keep growing even when everything is ACKed?
 
-KahaDB chia journal thành các segment. Chỉ một segment **không còn tham chiếu cần thiết** mới có thể được thu hồi (theo chu kỳ cleanup). Các nguyên nhân phổ biến giữ log cũ:
+KahaDB divides the journal into segments. Only a segment with **no remaining required references** can be reclaimed (on the cleanup cycle). Common reasons old logs are retained:
 
-1. Trong segment còn một message pending thuộc queue hoặc durable topic subscription.
-2. Segment chứa ACK liên quan tới ADD nằm trong một segment khác vẫn còn dùng; xóa ACK quá sớm có thể khiến replay hồi sinh message đã ACK.
-3. Có transaction chưa hoàn tất/prepared cần bản ghi để recovery.
-4. Segment đang được ghi hoặc còn vị trí chưa an toàn để cleanup.
+1. A segment still contains a pending message belonging to a queue or a durable topic subscription.
+2. A segment contains an ACK linked to an ADD in another segment that is still in use; deleting the ACK too early could cause replay to resurrect an already-ACKed message.
+3. There is an incomplete/prepared transaction whose record is needed for recovery.
+4. The segment is currently being written to or is at a position not yet safe for cleanup.
 
-Ví dụ:
+Example:
 
 ```text
 db-1.log: ADD M1, ADD M2
 db-2.log: ACK M1, ADD M3
 db-3.log: ACK M2, ACK M3
 
-Tại thời điểm M1 đã ACK:
-  db-1.log vẫn có ADD M2
-  db-2.log có ADD M3 và ACK M1
-  => chưa thể xóa chỉ vì "M1 đã hoàn thành"
+At the point M1 is ACKed:
+  db-1.log still has ADD M2
+  db-2.log has ADD M3 and ACK M1
+  => cannot delete just because "M1 is done"
 ```
 
-Ngay cả khi queue depth về 0, journal vẫn có thể còn lớn trong một thời gian vì chu kỳ checkpoint/cleanup, các tham chiếu ACK, durable subscription khác và transaction. Classic có tính năng **ack compaction** (theo phiên bản) giúp gom thông tin ACK để giải phóng segment cũ.
+Even when queue depth drops to 0, the journal may remain large for a while due to checkpoint/cleanup cycles, ACK references, other durable subscriptions, and transactions. Classic provides **ack compaction** (depending on version) to consolidate ACK information and free old segments.
 
-### 9.1. Hai nhầm lẫn phổ biến
+### 9.1. Two common misconceptions
 
-**Nhầm 1: `cleanupInterval=30000` nghĩa là mọi file quá 30 giây đều bị xóa.** Sai. Đây là chu kỳ *kiểm tra đủ điều kiện thu hồi*, không phải retention time cho message hay journal.
+**Misconception 1: `cleanupInterval=30000` means every file older than 30 seconds is deleted.** False. This is the *eligibility check* interval, not a message or journal retention time.
 
-**Nhầm 2: Disk gần đầy, cứ xóa `db-1.log` cũ nhất.** Sai và nguy hiểm: log cũ có thể giữ ADD/ACK/transaction cần phục hồi. Hãy kiểm tra destination đang pending, durable subscriber không còn hoạt động, DLQ, scheduled message và transaction, rồi điều chỉnh dung lượng/retention bằng API và quy trình hợp lệ.
+**Misconception 2: Disk is nearly full, so just delete the oldest `db-1.log`.** False and dangerous: old logs may hold ADDs/ACKs/transactions needed for recovery. Check pending destinations, inactive durable subscribers, DLQs, scheduled messages, and transactions, then adjust capacity/retention via supported APIs and procedures.
 
-### 9.2. Chẩn đoán segment không được reclaim
+### 9.2. Diagnosing segments that are not reclaimed
 
-- Kiểm tra queue depths, durable subscriptions, pending transactions và các destination không còn owner.
-- Theo dõi `storeUsage`, free disk, I/O latency và tốc độ tăng journal.
-- Xem broker log liên quan `org.apache.activemq.store.kahadb.MessageDatabase`, checkpoint/cleanup/recovery warnings; chỉ bật TRACE có giới hạn thời gian trong lab hoặc dưới kế hoạch vận hành vì log có thể rất lớn.
-- Phân biệt **file preallocated** với mức bytes thực sự đã ghi và mức disk thực sự cấp phát; đừng kết luận memory leak chỉ từ kích thước file hiển thị.
-- Xem cấu hình `enableAckCompaction`, `compactAcksAfterNoGC` và chiến lược archive theo phiên bản khi nhiều ACK giữ segment cũ.
+- Inspect queue depths, durable subscriptions, pending transactions, and ownerless destinations.
+- Monitor `storeUsage`, free disk, I/O latency, and journal growth rate.
+- Check broker logs related to `org.apache.activemq.store.kahadb.MessageDatabase` and checkpoint/cleanup/recovery warnings; only enable TRACE with a strict time limit in a lab or under an operational plan because logs can become huge.
+- Distinguish **preallocated files** from actual bytes written and actual allocated disk; do not conclude a memory leak solely from displayed file sizes.
+- Review `enableAckCompaction`, `compactAcksAfterNoGC`, and archiving strategies per version when many ACKs pin old segments.
 
-## 10. Thực hành Java/JMS: persistent message tồn tại qua restart
+## 10. Java/JMS hands-on: persistent messages survive a restart
 
-Mục tiêu: dùng **cùng một broker và cùng KahaDB directory**, chứng minh:
+Objective: using **the same broker and the same KahaDB directory**, demonstrate:
 
-1. Producer gửi **ba message PERSISTENT** bằng một JMS transaction rồi commit.
-2. Dừng và bật lại broker **không xóa store**.
-3. Browser hoặc consumer sau restart nhìn thấy ba message.
-4. Consumer commit ACK ba message, restart lần nữa và xác nhận không còn pending.
-5. Không nhầm lẫn với message cũ nhờ tên queue lab riêng cho mỗi run.
+1. Producer sends **three PERSISTENT messages** in a JMS transaction and commits.
+2. Stop and start the broker **without deleting the store**.
+3. A browser or consumer after restart sees the three messages.
+4. Consumer commits ACKs for the three messages, restarts again, and confirms no pending messages remain.
+5. Avoid confusion with old messages by using a dedicated lab queue name per run.
 
-### 10.1. Dependency Maven Java 17
+### 10.1. Java 17 Maven dependency
 
-Ví dụ dành cho **ActiveMQ Classic 5.18.x** với `javax.jms`:
+Example for **ActiveMQ Classic 5.18.x** with `javax.jms`:
 
 ```xml
 <properties>
@@ -388,9 +388,9 @@ Ví dụ dành cho **ActiveMQ Classic 5.18.x** với `javax.jms`:
 </dependencies>
 ```
 
-Đây là phiên bản API **minh họa**, không phải khuyến nghị giữ nguyên phiên bản cũ trong production. Nếu dùng Classic 6.x, phải chọn đúng `jakarta.jms` và client artifact của nhánh đó. Bài tập lưu trữ không cần Artemis JMS client: **Artemis không dùng KahaDB làm store mặc định**.
+This API version is **illustrative**, not a recommendation to keep an old version in production. If using Classic 6.x, choose `jakarta.jms` and the client artifact for that branch. Storage exercises do not use the Artemis JMS client: **Artemis does not use KahaDB as its default store**.
 
-### 10.2. Một chương trình hỗ trợ nhiều lần chạy
+### 10.2. A single program supporting multiple runs
 
 ```java
 import javax.jms.Connection;
@@ -425,10 +425,10 @@ public final class KahaDbRestartProbe {
         String brokerUrl = args.length == 3
                 ? args[2] : "tcp://localhost:61616";
 
-        // Một queue chuyên biệt cho một lượt test. Ví dụ:
+        // A dedicated queue for a test run. For example:
         // lab.kahadb.restart.run42
         require(queueName.startsWith("lab.kahadb.restart."),
-                "Không được test trên queue nghiệp vụ");
+                "Do not test on a business queue");
 
         ActiveMQConnectionFactory factory =
                 new ActiveMQConnectionFactory(brokerUrl);
@@ -452,8 +452,8 @@ public final class KahaDbRestartProbe {
                         producer.send(message);
                     }
 
-                    // send() trong transacted session chưa đủ:
-                    // chỉ commit xong mới tính 3 message đã được gửi.
+                    // send() in a transacted session is not enough:
+                    // only after commit are the 3 messages considered sent.
                     session.commit();
                     producer.close();
                     System.out.println("SEED COMMITTED 3 messages");
@@ -462,7 +462,7 @@ public final class KahaDbRestartProbe {
 
                 case "browse":
                 case "empty": {
-                    // Browser chỉ xem; không nhận để ACK.
+                    // Browser only inspects; does not consume/ACK.
                     connection.start();
                     QueueBrowser browser = session.createBrowser(queue);
                     Set<String> ids = new HashSet<>();
@@ -509,7 +509,7 @@ public final class KahaDbRestartProbe {
                     }
 
                     require(ids.size() == 3, "Unexpected message count");
-                    session.commit();   // ACK cả ba message đã nhận.
+                    session.commit();   // ACK all three received messages.
                     consumer.close();
                     System.out.println("DRAIN COMMITTED 3 ACKs");
                     break;
@@ -524,49 +524,49 @@ public final class KahaDbRestartProbe {
 }
 ```
 
-**Điểm quan trọng trong code:**
+**Key points in the code:**
 
-- `DeliveryMode.PERSISTENT` trên producer và `session.commit()` sau khi seed là hai điều kiện riêng.
-- Queue phải có tên mới cho mỗi test, ví dụ `lab.kahadb.restart.run42`; việc `createQueue` tạo object không mặc nhiên chứng minh broker đang dùng KahaDB — phải xem cấu hình `persistenceAdapter`.
-- `browse` chỉ quan sát queue sau restart, **không ACK**.
-- `drain` dùng transaction để ACK sau khi nhận và kiểm tra đủ ba message.
-- Vì lab không có producer/consumer khác trên queue này, enumeration có thể dùng để kiểm tra số message quan sát được; trong hệ production, `QueueBrowser` không bảo đảm snapshot đầy đủ.
+- `DeliveryMode.PERSISTENT` on the producer and `session.commit()` after seeding are two separate conditions.
+- The queue must have a fresh name per test, such as `lab.kahadb.restart.run42`; calling `createQueue` does not by itself prove the broker is using KahaDB — inspect the `persistenceAdapter` configuration.
+- `browse` only observes the queue after restart, **without ACKing**.
+- `drain` uses a transaction to ACK after receiving and verifying all three messages.
+- Because the lab has no other producers/consumers on this queue, enumeration can be used to check the observed message count; in production systems, `QueueBrowser` does not guarantee a complete snapshot.
 
-### 10.3. Kịch bản thao tác
+### 10.3. Operational scenario
 
-Chạy một broker Classic lab với cấu hình KahaDB phần 8. Biên dịch chương trình trên bằng dependency phù hợp, rồi chạy `main` với các đối số theo thứ tự:
+Run a lab Classic broker with the KahaDB configuration from section 8. Compile the program above with the appropriate dependency, then run `main` with arguments in order:
 
-| Bước | Mode + queueName | Quan sát |
+| Step | Mode + queueName | Observation |
 | --- | --- | --- |
-| 1. Broker đang chạy | `seed lab.kahadb.restart.run42` | `SEED COMMITTED 3 messages` |
-| 2. **Stop broker sạch** | Dùng cách dừng chuẩn của bản Classic đang chạy | Giữ nguyên thư mục `data/kahadb-recovery-lab` |
-| 3. **Start broker lại** | Cùng file cấu hình, broker name và KahaDB directory | Log có dòng mở persistence adapter, có thể có replay |
-| 4. Khi broker online | `browse lab.kahadb.restart.run42` | `BROWSE PASS: 3` |
-| 5. Xử lý message | `drain lab.kahadb.restart.run42` | `DRAIN COMMITTED 3 ACKs` |
-| 6. Stop/start broker lần hai | Vẫn giữ nguyên store | Không tạo queue test mới |
-| 7. Kiểm tra cuối | `empty lab.kahadb.restart.run42` | `EMPTY PASS: 0` |
+| 1. Broker running | `seed lab.kahadb.restart.run42` | `SEED COMMITTED 3 messages` |
+| 2. **Cleanly stop broker** | Use the standard stop procedure for your Classic version | Keep the `data/kahadb-recovery-lab` directory intact |
+| 3. **Start broker again** | Same config file, broker name, and KahaDB directory | Log shows opening persistence adapter, possibly with replay |
+| 4. When broker is online | `browse lab.kahadb.restart.run42` | `BROWSE PASS: 3` |
+| 5. Process messages | `drain lab.kahadb.restart.run42` | `DRAIN COMMITTED 3 ACKs` |
+| 6. Second stop/start cycle | Still keep the store intact | Do not create a new test queue |
+| 7. Final check | `empty lab.kahadb.restart.run42` | `EMPTY PASS: 0` |
 
-Đặt broker URL làm đối số thứ ba nếu không dùng `localhost:61616`. Với broker bật bảo mật, chỉnh cách tạo connection để nhận username/password từ nguồn an toàn trước khi chạy; không cố thử bằng tài khoản production.
+Pass the broker URL as the third argument if not using `localhost:61616`. For brokers with authentication enabled, modify connection creation to obtain username/password from a secure source before running; do not test with production credentials.
 
-**Đường so sánh:** Sau restart thứ nhất, ba message pending chứng minh persistent record và trạng thái queue đã phục hồi. Sau commit ACK và restart thứ hai, queue rỗng cho thấy ACK state cũng được lưu. **Không cần xóa hoặc sửa bất kỳ file KahaDB nào** để chứng minh điều đó.
+**Comparison path:** After the first restart, three pending messages prove that persistent records and queue state recovered. After committing ACKs and the second restart, an empty queue proves that ACK state was also persisted. **No KahaDB files need to be deleted or edited** to prove this.
 
-### 10.4. Crash test là phép thử riêng
+### 10.4. Crash testing is a separate test
 
-Chỉ trong lab có bản sao/queue riêng:
+Only in a lab with an isolated copy/queue:
 
-1. Seed thêm một run ID mới và xác nhận producer commit thành công.
-2. Chấm dứt **broker process không graceful** (theo công cụ quản trị môi trường thử nghiệm), không phá filesystem.
-3. Start lại broker với **cùng store**.
-4. Quan sát log `Recovering from the journal`/`Recovery replayed ... operations` nếu có.
-5. Browse/consume theo ID; ghi số message còn pending, thời gian broker startup và latency tới khi consumer kết nối lại.
+1. Seed a new run ID and confirm producer commit succeeds.
+2. Terminate the **broker process ungracefully** (using your test environment's admin tooling), without corrupting the filesystem.
+3. Restart the broker with the **same store**.
+4. Observe `Recovering from the journal`/`Recovery replayed ... operations` logs if present.
+5. Browse/consume by ID; record pending count, broker startup duration, and latency until consumers reconnect.
 
-Không áp dụng cách dừng thô cho production, và **không dùng trực tiếp kill hoặc tháo disk** trong một shared environment. Nếu test mất điện/storage, phải mô phỏng trên máy/volume cô lập và có backup.
+Do not apply abrupt termination to production, and **do not directly kill processes or detach disks** in a shared environment. If testing power/storage loss, simulate on an isolated machine/volume with backups.
 
-**Giải thích giới hạn:** Một vài message ở biên có thể đã được producer gửi nhưng chưa nhận được **phản hồi transaction commit** khi broker crash. Sau khi reconnect, producer không thể tự biết chính xác kết quả commit từ network timeout; vì vậy cần event ID và idempotency/reconciliation, không suy “exception = chắc chắn chưa ghi”.
+**Limitation explanation:** A few boundary messages may have been sent by the producer without receiving the **transaction commit response** when the broker crashed. After reconnecting, the producer cannot know the exact commit outcome from a network timeout alone; therefore, event IDs and idempotency/reconciliation are required rather than assuming "exception = definitely not written."
 
-## 11. Đọc log startup để hiểu KahaDB đang phục hồi gì
+## 11. Reading startup logs to understand what KahaDB is recovering
 
-Những chuỗi có thể xuất hiện trên Classic (thời gian/số record thay đổi theo bản):
+Sequences that may appear on Classic (timings/record counts vary by version):
 
 ```text
 Using Persistence Adapter: KahaDBPersistenceAdapter[...]
@@ -577,128 +577,128 @@ Recovery replayed ... operations from the journal in ... seconds
 ... broker started ...
 ```
 
-**Không mặc định tất cả các dòng sẽ xuất hiện ở mọi phiên bản**. Khối lượng replay bằng 0 hoặc rất nhỏ sau clean shutdown là điều bình thường.
+**Do not assume every line will appear in every version.** Zero or very small replay volume after a clean shutdown is normal.
 
-### 11.1. Những tín hiệu cần phân biệt
+### 11.1. Signals to distinguish
 
-| Tín hiệu | Suy luận đúng | Không được suy luận |
+| Signal | Valid inference | Do not infer |
 | --- | --- | --- |
-| `Using Persistence Adapter: KahaDB...` | Broker dùng KahaDB tại path đang hiển thị | Mọi message gửi đều persistent |
-| `Recovering from the journal @...` | Có vị trí cần scan/replay | “Broker đang mất dữ liệu” |
-| `Recovery replayed N operations...` | N bản ghi được replay trong lần này | Queue đang có N message pending |
-| `Index corrupted. Recovering...` | Index load gặp lỗi, đang vào đường recovery đặc biệt | Rebuild chắc chắn giữ 100% mọi metadata |
-| `Missing journal file` / checksum/corruption | Store có vấn đề tính toàn vẹn cần điều tra | Bật ignoreMissing là phương án an toàn |
-| Startup chậm bất thường | Có thể replay dài, disk I/O chậm hoặc index bất thường | Chỉ cần tăng RAM là xong |
+| `Using Persistence Adapter: KahaDB...` | Broker uses KahaDB at the displayed path | Every message sent is persistent |
+| `Recovering from the journal @...` | There is a position requiring scan/replay | "The broker is losing data" |
+| `Recovery replayed N operations...` | N records were replayed this time | The queue currently has N pending messages |
+| `Index corrupted. Recovering...` | Index load failed, entering special recovery path | Rebuild is guaranteed to preserve 100% of metadata |
+| `Missing journal file` / checksum/corruption | Store has an integrity issue needing investigation | Enabling `ignoreMissing` is a safe solution |
+| Abnormally slow startup | Possible long replay, slow disk I/O, or abnormal index | Simply adding RAM will fix it |
 
-Đừng đánh giá thành công chỉ vì TCP port đã mở. Phải xác nhận **queue message count, durable subscriptions, transaction recovery, khả năng consume/ACK và log cảnh báo**.
+Do not judge success solely because the TCP port is open. Confirm **queue message counts, durable subscriptions, transaction recovery, consume/ACK capability, and warning logs**.
 
-### 11.2. Tại sao restart có thể chậm?
+### 11.2. Why can a restart be slow?
 
-- Journal sau checkpoint có nhiều operation cần replay.
-- Index hỏng hoặc metadata thiếu, dẫn tới dựng lại phần lớn/trọn journal còn tồn tại.
-- Disk bão hòa IOPS hoặc throughput; volume network có độ trễ fsync cao.
-- Store nhiều destination và subscription, transaction đang prepared hoặc ACK references phức tạp.
-- File journal lớn, preallocation, chống phân mảnh và checksum checking trên nhiều file.
+- The journal after the checkpoint has many operations to replay.
+- The index is corrupted or metadata is missing, leading to rebuilding from most/all remaining journal files.
+- Disk IOPS or throughput is saturated; network volumes have high fsync latency.
+- Store has many destinations and subscriptions, prepared transactions, or complex ACK references.
+- Large journal files, preallocation, fragmentation, and checksum verification across many files.
 
-Cách đo: ghi tổng thời gian `process start -> persistence recovered -> transport accepting -> consumer ready`, số record replayed, dung lượng log, tốc độ đọc disk và lỗi. Không tuyên bố đã cải thiện recovery nếu mới đo thời gian container khởi động nhưng chưa kiểm chứng message còn đầy đủ.
+How to measure: record total duration `process start -> persistence recovered -> transport accepting -> consumer ready`, number of replayed records, log volume, disk read throughput, and errors. Do not claim recovery improved by measuring only container startup time without verifying all messages are intact.
 
-## 12. Backup, HA và ranh giới phục hồi
+## 12. Backup, HA, and recovery boundaries
 
-### 12.1. Backup KahaDB không phải copy một file tùy ý khi broker đang ghi
+### 12.1. Backing up KahaDB is not copying arbitrary files while the broker writes
 
-Nếu copy `db.data` ở thời điểm A, `db.redo` ở B và journal ở C trong lúc broker đang ghi, các phần có thể không cùng một trạng thái nhất quán.
+If you copy `db.data` at time A, `db.redo` at B, and the journal at C while the broker is writing, the parts may not represent a consistent state.
 
-Tài liệu ActiveMQ khuyến nghị **freeze filesystem** chứa database để lấy snapshot nhất quán (nếu dùng snapshot khi broker còn chạy). Một phương án dễ kiểm soát hơn trong lab là dừng broker sạch, backup **toàn bộ store**, sau đó thử restore lên **broker lab riêng**.
+ActiveMQ documentation recommends **freezing the filesystem** containing the database to take a consistent snapshot (if snapshotting while the broker is running). A more controllable approach in a lab is to stop the broker cleanly, back up the **entire store**, and test restoring onto a **separate lab broker**.
 
-Quy trình vận hành gợi ý:
+Recommended operational procedure:
 
-1. Xác định chính xác thư mục KahaDB, `indexDirectory` (nếu tách), phiên bản broker và cấu hình.
-2. Đảm bảo backup nhất quán: stop broker sạch hoặc dùng snapshot filesystem atomic có hỗ trợ/freeze phù hợp.
-3. Sao lưu **đầy đủ** journal, index, redo và metadata liên quan.
-4. Kiểm tra checksum và lưu dấu phiên bản/configuration, định kỳ **restore test**.
-5. Chỉ khởi động **một broker** trên bản store clone; không cho hai process cùng ghi lên bản thật.
-6. Sau restore, kiểm tra pending, ACK state, durable subscription và một số business IDs, không chỉ file count.
+1. Identify the exact KahaDB directory, `indexDirectory` (if separate), broker version, and configuration.
+2. Ensure a consistent backup: stop the broker cleanly or use an atomic filesystem snapshot with appropriate support/freeze.
+3. Back up **all** journal, index, redo, and related metadata files.
+4. Verify checksums, record version/configuration metadata, and perform periodic **restore tests**.
+5. Start **only one broker** on a cloned store; never let two processes write to the live store simultaneously.
+6. After restore, verify pending messages, ACK state, durable subscriptions, and sample business IDs — not just file counts.
 
-**Không đưa một snapshot KahaDB độc lập làm lời hứa HA tự động.** Backup phục vụ khôi phục về điểm snapshot, chịu RPO/RTO tương ứng; ActiveMQ Classic HA/master-slave/storage topology là một bài toán khác.
+**Do not present a standalone KahaDB snapshot as an automatic HA promise.** Backups restore to a snapshot point with corresponding RPO/RTO; ActiveMQ Classic HA/master-slave/storage topology is a separate problem.
 
-### 12.2. Khi ổ đĩa KahaDB bị lỗi thật
+### 12.2. When a KahaDB disk actually fails
 
-Nếu journal thiếu record hoặc data file bị hỏng, không có cam kết rằng index rebuild sẽ cứu được mọi message. Cần đánh giá:
+If the journal is missing records or data files are corrupted, there is no guarantee an index rebuild will rescue every message. Assess:
 
-- Có bản backup/snapshot nhất quán gần nhất không?
-- Những segment nào thiếu; checksum báo lỗi ở vị trí nào?
-- Có message producer nào được xác nhận thành công nhưng sau đó mất không?
-- Durable subscription và transaction state còn đầy đủ không?
-- Có thể phục hồi từ upstream event log/outbox/replay theo event ID không?
+- Is there a recent consistent backup/snapshot?
+- Which segments are missing; where do checksums report errors?
+- Were any producer messages confirmed as successful that are now missing?
+- Are durable subscriptions and transaction states intact?
+- Can data be recovered from upstream event logs/outbox/replay by event ID?
 
-**Phương án cứu dữ liệu phải bảo toàn bằng chứng**: không xóa journal hoặc chạy nhiều lần với cấu hình bỏ qua lỗi trên bản gốc. Thực hiện các thử nghiệm phục hồi trên clone và ghi rõ lượng dữ liệu xác minh được.
+**Data rescue must preserve evidence**: do not delete journals or repeatedly run with error-ignoring settings on the original store. Run recovery tests on a clone and document the verified data volume.
 
-## 13. Tuning đúng mục tiêu: throughput, disk space hay recovery time?
+## 13. Tuning for the right goal: throughput, disk space, or recovery time?
 
-| Mục tiêu | Chỉ số cần đo | Lựa chọn cần xem xét | Đánh đổi |
+| Goal | Metrics to measure | Options to consider | Trade-offs |
 | --- | --- | --- | --- |
-| Persistent send an toàn | p95/p99 send + commit latency, fsync, message loss khi fault test | `journalDiskSyncStrategy=always` | Disk sync nhiều |
-| Giảm latency journal write | Disk IOPS, batching, log rotation, fsync | `journalMaxFileLength`, preallocation, storage nhanh | Tăng tốc không mặc nhiên tăng an toàn |
-| Giảm thời gian restart | Recovery replayed operations, index status, IO read, startup time | Checkpoint interval và sức khỏe index | Checkpoint quá dày gây thêm write load |
-| Kiểm soát disk đầy | Journal size, storeUsage, queue/DLQ/durable pending | Cleanup, ack compaction, xử lý pending đúng nguyên nhân | Không được xóa log cũ bằng tay |
-| Tăng số destination | Queue count, index memory, GC, startup time | `indexCacheSize`, indexWriteBatchSize, tổ chức destination | Thêm cache ngốn heap |
-| Cô lập hot destination | StoreUsage và journal retention theo nhóm | `mKahaDB` nếu cần, nhiều store theo destination | Cấu hình phức tạp, transaction xuyên journal có chi phí |
+| Safe persistent sends | p95/p99 send + commit latency, fsync, message loss in fault tests | `journalDiskSyncStrategy=always` | More disk syncs |
+| Lower journal write latency | Disk IOPS, batching, log rotation, fsync | `journalMaxFileLength`, preallocation, faster storage | Faster writes do not automatically mean safer writes |
+| Shorter restart time | Recovery replayed operations, index health, read I/O, startup time | Checkpoint interval and index health | Too-frequent checkpoints add write load |
+| Control disk filling | Journal size, storeUsage, queue/DLQ/durable pending | Cleanup, ack compaction, resolve root cause of pending | Never delete old logs manually |
+| Scale destination count | Queue count, index memory, GC, startup time | `indexCacheSize`, `indexWriteBatchSize`, destination organization | More cache consumes heap |
+| Isolate hot destinations | StoreUsage and journal retention per group | `mKahaDB` if needed, multiple stores by destination | Complex config, cross-journal transactions have overhead |
 
-**Không cần chọn mKahaDB ngay** chỉ để hiểu journal/index. Một KahaDB store đã đủ minh họa. mKahaDB có thể chia destination thành nhiều persistence adapter để giảm ảnh hưởng một queue giữ log, nhưng không đổi nguyên lý replay và khiến transaction qua nhiều journal phức tạp hơn.
+**You do not need `mKahaDB` right away** just to understand journal/index. A single KahaDB store is enough to demonstrate the concepts. `mKahaDB` can split destinations across multiple persistence adapters to reduce the impact of one queue pinning logs, but it does not change replay principles and makes multi-journal transactions more complex.
 
-## 14. Những nhận định sai cần sửa
+## 14. Misconceptions to correct
 
-**“KahaDB là Artemis journal.”** Sai. KahaDB là persistence adapter của ActiveMQ **Classic**; Artemis có hệ journal/paging/bindings riêng. Không copy tên file `db.data`/`db.redo` hay `journalDiskSyncStrategy` của Classic sang broker Artemis.
+**"KahaDB is the Artemis journal."** False. KahaDB is the persistence adapter for ActiveMQ **Classic**; Artemis has its own journal/paging/bindings system. Do not copy Classic filenames `db.data`/`db.redo` or `journalDiskSyncStrategy` to an Artemis broker.
 
-**“Checkpoint mỗi 5 giây thì broker có thể mất tối đa 5 giây dữ liệu.”** Sai. Checkpoint giúp đồng bộ index/recovery position; cửa sổ mất record còn phụ thuộc journal sync strategy và tính đúng của storage.
+**"With a 5-second checkpoint, the broker can lose at most 5 seconds of data."** False. Checkpointing synchronizes the index/recovery position; the record loss window depends on the journal sync strategy and storage correctness.
 
-**“Message đã ACK thì journal chứa nó được xóa ngay.”** Sai. Journal segment có thể còn các message, ACK và transaction cần thiết; cleanup theo điều kiện tham chiếu, không theo từng ACK tức thì.
+**"Once a message is ACKed, the journal containing it is deleted immediately."** False. A journal segment may still contain other messages, ACKs, and needed transactions; cleanup operates by reference eligibility, not per immediate ACK.
 
-**“db.redo là bản sao đầy đủ của message body.”** Sai. Nó phục vụ recovery của index/PageFile, không thay thế journal.
+**"`db.redo` is a full copy of message bodies."** False. It serves index/PageFile recovery, not as a replacement for the journal.
 
-**“Có journal thì cứ xóa db.data khi gặp lỗi.”** Sai. Index có thể dựng lại trong điều kiện phù hợp, nhưng journal đã cleanup, durable subscription và dữ liệu hỏng là rủi ro nghiêm trọng. Không thao tác trên store gốc nếu chưa sao lưu và lập runbook.
+**"If you have the journal, just delete `db.data` when an error occurs."** False. While the index can be rebuilt under suitable conditions, cleaned-up journals, durable subscriptions, and corrupted data pose severe risks. Never operate on the original store without backing up and following a runbook.
 
-**“Broker restart thành công nghĩa là không mất message.”** Sai. Cần đối chiếu tập `eventId` đã producer commit, message được khôi phục, dữ liệu đã ACK và những message ở transaction/DLQ.
+**"Successful broker restart means no messages were lost."** False. You must reconcile producer-committed `eventId` sets, recovered messages, ACKed data, and messages in transactions/DLQs.
 
-**“PERSISTENT bảo vệ được mất cả ổ đĩa.”** Sai. Một store local không tự có replication sang node khác.
+**"`PERSISTENT` protects against losing the entire disk."** False. A local store does not automatically replicate to another node.
 
-## 15. Checklist nghiệm thu bài thực hành
+## 15. Hands-on acceptance checklist
 
-- [ ] Broker là **ActiveMQ Classic** và đang dùng `KahaDBPersistenceAdapter` tại đúng path.
-- [ ] Đã ghi nhận phiên bản Classic, cấu hình `persistent=true` và `journalDiskSyncStrategy`.
-- [ ] Producer gửi `DeliveryMode.PERSISTENT`, session transaction đã `commit()` thành công.
-- [ ] Queue lab có tên riêng, không có consumer khác lấy message.
-- [ ] Sau clean restart, `browse` thấy đúng message chưa ACK.
-- [ ] Sau `drain` và commit ACK, restart lần hai không còn message pending.
-- [ ] Không xóa/sửa `db-*.log`, `db.data`, `db.redo` hoặc `lock` trong bài test.
-- [ ] Quan sát log recovery và ghi thời gian startup, không suy message count từ số record replayed.
-- [ ] Đã hiểu checkpoint khác journal fsync và cleanup.
-- [ ] Đã hiểu journal file không được thu hồi nếu còn pending message, ACK reference hay transaction.
-- [ ] Biết cách backup nhất quán và restore thử trên clone.
-- [ ] Chỉ thử crash không graceful trong **môi trường lab**, có dữ liệu có thể tái tạo.
+- [ ] Broker is **ActiveMQ Classic** and uses `KahaDBPersistenceAdapter` at the expected path.
+- [ ] Classic version, `persistent=true`, and `journalDiskSyncStrategy` configuration are recorded.
+- [ ] Producer sends `DeliveryMode.PERSISTENT` and the session transaction `commit()` succeeds.
+- [ ] Lab queue has a dedicated name with no other consumers draining messages.
+- [ ] After a clean restart, `browse` shows the expected un-ACKed messages.
+- [ ] After `drain` and ACK commit, a second restart leaves no pending messages.
+- [ ] Did not delete/modify `db-*.log`, `db.data`, `db.redo`, or `lock` during the test.
+- [ ] Observed recovery logs and recorded startup time, without inferring message count from replayed record count.
+- [ ] Understood how checkpointing differs from journal fsync and cleanup.
+- [ ] Understood journal files are not reclaimed while pending messages, ACK references, or transactions remain.
+- [ ] Know how to perform consistent backups and test restores on a clone.
+- [ ] Only run ungraceful crash tests in a **lab environment** with regenerable data.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. Vì sao ActiveMQ Classic cần cả journal và index, thay vì duyệt journal cho mỗi lần `receive()`?
-2. Vai trò của `db.data` khác `db.redo` và `db-*.log` ở đâu?
-3. Một message đã producer commit và consumer chưa ACK, sau broker restart sạch phải có trạng thái thế nào?
-4. Khi crash sau checkpoint, broker khôi phục trạng thái bằng bước nào thay vì nhất thiết quét toàn bộ journal từ đầu?
-5. `checkpointInterval` có xác định cửa sổ mất dữ liệu giống `journalDiskSyncStrategy` không?
-6. Vì sao journal segment cũ vẫn tồn tại khi queue depth đã giảm về 0?
-7. Khi file `db.data` hỏng, có nên xóa ngay và khởi động broker trên store production không?
-8. Nếu journal mất một đoạn nhưng index vẫn còn, có thể cam kết phục hồi không mất message không?
-9. Mô hình `periodic` sync cần được phê duyệt về điều gì trước khi dùng cho luồng thanh toán?
-10. KahaDB có thay thế backup, replication hoặc HA khi cả máy chủ và disk bị hỏng không?
+1. Why does ActiveMQ Classic need both a journal and an index instead of scanning the journal for every `receive()`?
+2. How does the role of `db.data` differ from `db.redo` and `db-*.log`?
+3. If a message was committed by the producer and not yet ACKed by a consumer, what state must it be in after a clean broker restart?
+4. When crashing after a checkpoint, by what step does the broker recover state instead of necessarily scanning the entire journal from the beginning?
+5. Does `checkpointInterval` determine the data-loss window the way `journalDiskSyncStrategy` does?
+6. Why can old journal segments remain when queue depth has dropped to 0?
+7. When `db.data` is corrupted, should you delete it immediately and start the broker on a production store?
+8. If a portion of the journal is lost while the index remains, can you guarantee zero message loss recovery?
+9. What must be approved before using `periodic` sync for a payment flow?
+10. Does KahaDB replace backups, replication, or HA when both the server and disk fail?
 
-**Gợi ý:** (1) journal ghi tuần tự, index tra cứu nhanh; (2) index/PageFile, redo metadata, journal record; (3) còn pending nếu record bền vững; (4) replay từ recovery position và xử lý transaction; (5) không; (6) còn tham chiếu/ACK/transaction hoặc chu kỳ cleanup; (7) không, backup clone/runbook; (8) không; (9) rủi ro mất message/RPO và upstream replay; (10) không.
+**Hints:** (1) sequential journal writes, fast index lookups; (2) index/PageFile, redo metadata, journal records; (3) still pending if the record is durable; (4) replay from the recovery position and handle transactions; (5) no; (6) remaining references/ACKs/transactions or cleanup cycle; (7) no, back up clone/runbook; (8) no; (9) message loss risk/RPO and upstream replay; (10) no.
 
-## 17. Nguồn tham khảo chính thức
+## 17. Official references
 
-- [ActiveMQ Classic — KahaDB](https://activemq.apache.org/components/classic/documentation/kahadb): cấu hình, journal sync, indexDirectory, checkpointInterval và cleanupInterval.
-- [ActiveMQ Classic — How do I back-up KahaDB](https://activemq.apache.org/components/classic/documentation/how-do-i-back-up-kahadb): snapshot/freeze filesystem và khôi phục index từ trạng thái nhất quán.
-- [ActiveMQ Classic — Why do KahaDB log files remain after cleanup](https://activemq.apache.org/components/classic/documentation/why-do-kahadb-log-files-remain-after-cleanup): tham chiếu pending message, ACK và transaction giữ segment.
-- [ActiveMQ Classic — Persistence](https://activemq.apache.org/components/classic/documentation/persistence): phân biệt thế hệ persistence adapter và đặc tính KahaDB.
-- [ActiveMQ Classic — KahaDBPersistenceAdapter Javadoc](https://activemq.apache.org/components/classic/documentation/maven/apidocs/org/apache/activemq/store/kahadb/KahaDBPersistenceAdapter.html): API cấu hình hiện có và `forceRecoverIndex`.
-- [Apache ActiveMQ — KahaDB MessageDatabase source](https://github.com/apache/activemq/blob/main/activemq-kahadb-store/src/main/java/org/apache/activemq/store/kahadb/MessageDatabase.java): các đường `open()`, `loadPageFile()`, `recover()`, replay journal và phục hồi index để tra cứu chuyên sâu theo phiên bản.
+- [ActiveMQ Classic — KahaDB](https://activemq.apache.org/components/classic/documentation/kahadb): configuration, journal sync, `indexDirectory`, `checkpointInterval`, and `cleanupInterval`.
+- [ActiveMQ Classic — How do I back-up KahaDB](https://activemq.apache.org/components/classic/documentation/how-do-i-back-up-kahadb): filesystem snapshot/freeze and recovering the index from a consistent state.
+- [ActiveMQ Classic — Why do KahaDB log files remain after cleanup](https://activemq.apache.org/components/classic/documentation/why-do-kahadb-log-files-remain-after-cleanup): pending message references, ACKs, and transactions pinning segments.
+- [ActiveMQ Classic — Persistence](https://activemq.apache.org/components/classic/documentation/persistence): distinguishing persistence adapter generations and KahaDB characteristics.
+- [ActiveMQ Classic — KahaDBPersistenceAdapter Javadoc](https://activemq.apache.org/components/classic/documentation/maven/apidocs/org/apache/activemq/store/kahadb/KahaDBPersistenceAdapter.html): available configuration APIs and `forceRecoverIndex`.
+- [Apache ActiveMQ — KahaDB MessageDatabase source](https://github.com/apache/activemq/blob/main/activemq-kahadb-store/src/main/java/org/apache/activemq/store/kahadb/MessageDatabase.java): `open()`, `loadPageFile()`, `recover()`, journal replay, and index recovery paths for deep version-specific lookup.
 
-> **Kết luận:** **Journal** ghi lịch sử thay đổi có thể replay; **index/PageFile** giúp tra cứu và nắm trạng thái message hiệu quả; **checkpoint** rút ngắn replay; **cleanup** chỉ thu hồi journal segment không còn tham chiếu. Khi broker khởi động lại, KahaDB kết hợp index/redo và journal để tái lập những message chưa ACK cùng transaction state. Độ tin cậy thực tế còn phụ thuộc `PERSISTENT`, `commit()`, **disk sync**, sự toàn vẹn của store và chiến lược backup/HA riêng.
+> **Conclusion:** The **journal** records replayable change history; the **index/PageFile** provides fast lookup and holds message state; **checkpointing** shortens replay; **cleanup** only reclaims unreferenced journal segments. When the broker restarts, KahaDB combines the index/redo and journal to restore un-ACKed messages along with transaction state. Actual reliability still depends on `PERSISTENT`, `commit()`, **disk sync**, store integrity, and a separate backup/HA strategy.

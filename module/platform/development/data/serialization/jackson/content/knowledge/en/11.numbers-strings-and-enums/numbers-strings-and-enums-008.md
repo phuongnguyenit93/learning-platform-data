@@ -1,17 +1,17 @@
-# Ánh xạ enum theo tên và theo giá trị nghiệp vụ
+# Mapping Enums by Name and by Business Value
 
-Enum trong Java thường biểu diễn một tập trạng thái hoặc lựa chọn có giới hạn, chẳng hạn trạng thái đơn hàng, phương thức thanh toán hay vai trò người dùng. Khi trao đổi dữ liệu JSON, Jackson cần chuyển một giá trị JSON thành đúng hằng enum và ghi hằng enum thành một giá trị JSON tương ứng.
+Enums in Java typically represent a finite set of states or choices, such as order statuses, payment methods, or user roles. When exchanging JSON data, Jackson must convert a JSON value into the right enum constant and write an enum constant as a corresponding JSON value.
 
-Có hai cách biểu diễn thường gặp:
+There are two common representations:
 
-- **Theo tên enum**: JSON dùng chính tên hằng trong source code, ví dụ "PENDING", "PAID".
-- **Theo giá trị nghiệp vụ**: JSON dùng một mã ổn định theo hợp đồng, ví dụ "WAITING_PAYMENT", "SETTLED", "VOID".
+- **By enum name**: JSON uses the constant name directly from the source code, such as `"PENDING"`, `"PAID"`.
+- **By business value**: JSON uses a stable code defined by the contract, such as `"WAITING_PAYMENT"`, `"SETTLED"`, `"VOID"`.
 
-Ánh xạ theo tên đơn giản và phù hợp khi tên enum Java cũng chính là hợp đồng JSON. Ánh xạ theo mã nghiệp vụ hữu ích khi API cần giữ ổn định dù tên hằng Java thay đổi, hoặc mã trao đổi khác với cách đặt tên trong code.
+Mapping by name is simple and suitable when the Java enum name itself serves as the JSON contract. Mapping by business code is useful when an API must remain stable even if Java constant names change, or when the exchange code differs from code naming conventions.
 
-## 1. Enum là gì và vì sao cần ánh xạ?
+## 1. What is an enum and why does it need mapping?
 
-Enum là kiểu Java định nghĩa một tập hằng số cố định:
+An enum is a Java type defining a fixed set of constants:
 
 ~~~java
 public enum OrderStatus {
@@ -22,7 +22,7 @@ public enum OrderStatus {
 }
 ~~~
 
-Một field có thể sử dụng enum:
+A field can use an enum:
 
 ~~~java
 public class Order {
@@ -50,7 +50,7 @@ public class Order {
 }
 ~~~
 
-JSON tương ứng có thể là:
+Corresponding JSON may be:
 
 ~~~json
 {
@@ -59,15 +59,15 @@ JSON tương ứng có thể là:
 }
 ~~~
 
-Khi serialize, Jackson chuyển hằng enum thành giá trị JSON. Khi deserialize, Jackson tìm hằng enum tương ứng với giá trị nhận được.
+When serializing, Jackson converts an enum constant into a JSON value. When deserializing, Jackson looks up the enum constant matching the received value.
 
-Việc ánh xạ cần một quy tắc rõ ràng. Nếu quy tắc chỉ dựa vào tên hằng Java, đổi tên hằng có thể ảnh hưởng hợp đồng JSON. Nếu dùng mã nghiệp vụ riêng, source code có thể thay đổi tên nội bộ mà vẫn giữ mã trao đổi ổn định.
+Mapping requires a clear rule. If the rule relies solely on the Java constant name, renaming a constant can affect the JSON contract. If a separate business code is used, source code can change internal names while keeping the exchange code stable.
 
-## 2. Ánh xạ enum theo tên mặc định
+## 2. Default enum mapping by name
 
-### 2.1. Serialization theo tên hằng
+### 2.1. Serialization by constant name
 
-Với enum đơn giản:
+With a simple enum:
 
 ~~~java
 public enum OrderStatus {
@@ -77,7 +77,7 @@ public enum OrderStatus {
 }
 ~~~
 
-Jackson Databind 2.x thường serialize enum thành tên hằng:
+Jackson Databind 2.x typically serializes an enum as its constant name:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -86,13 +86,13 @@ String json = mapper.writeValueAsString(OrderStatus.PAID);
 System.out.println(json);
 ~~~
 
-Kết quả:
+Result:
 
 ~~~json
 "PAID"
 ~~~
 
-Nếu enum là property của object:
+If the enum is an object property:
 
 ~~~java
 Order order = new Order();
@@ -102,7 +102,7 @@ order.setStatus(OrderStatus.PAID);
 String json = mapper.writeValueAsString(order);
 ~~~
 
-JSON có dạng:
+The JSON looks like:
 
 ~~~json
 {
@@ -111,11 +111,11 @@ JSON có dạng:
 }
 ~~~
 
-Tên hằng Java trở thành giá trị string trong JSON.
+The Java constant name becomes a string value in JSON.
 
-### 2.2. Deserialization theo tên hằng
+### 2.2. Deserialization by constant name
 
-Jackson có thể đọc lại giá trị string tương ứng:
+Jackson can read the corresponding string value back:
 
 ~~~java
 OrderStatus status = mapper.readValue(
@@ -126,26 +126,26 @@ OrderStatus status = mapper.readValue(
 System.out.println(status);
 ~~~
 
-Kết quả là hằng OrderStatus.PAID.
+The result is the constant `OrderStatus.PAID`.
 
-Mặc định thông thường, việc khớp tên enum phân biệt chữ hoa và chữ thường. Ví dụ "PAID" khớp với PAID, còn "paid" có thể không khớp nếu chưa bật cấu hình cho phép case-insensitive.
+Under typical defaults, enum name matching is case-sensitive. For example, `"PAID"` matches `PAID`, whereas `"paid"` may not match unless case-insensitive configuration is enabled.
 
-### 2.3. Ưu điểm và giới hạn
+### 2.3. Advantages and limitations
 
-Ánh xạ theo tên phù hợp khi:
+Mapping by name is suitable when:
 
-- Tên hằng Java đã được xem là một phần của hợp đồng JSON.
-- Client và server cùng thống nhất cách viết.
-- Tập enum ít thay đổi và không cần mã trao đổi riêng.
-- Tên hằng đủ rõ để các hệ thống khác hiểu.
+- Java constant names are already considered part of the JSON contract.
+- Client and server agree on the naming convention.
+- The enum set rarely changes and does not need separate exchange codes.
+- Constant names are clear enough for other systems to understand.
 
-Giới hạn của cách này là tên hằng source code bị gắn trực tiếp với dữ liệu trao đổi. Ví dụ, đổi PAID thành PAYMENT_COMPLETED sẽ làm JSON mặc định đổi từ "PAID" thành "PAYMENT_COMPLETED". Client cũ có thể không còn đọc được dữ liệu mới.
+The limitation of this approach is that source-code constant names are directly coupled to exchanged data. For example, renaming `PAID` to `PAYMENT_COMPLETED` will change the default JSON from `"PAID"` to `"PAYMENT_COMPLETED"`. Older clients may no longer be able to read the new data.
 
-Nếu API công khai hoặc nhiều hệ thống cùng tiêu thụ JSON, nên cân nhắc một giá trị nghiệp vụ ổn định thay vì phụ thuộc hoàn toàn vào tên hằng.
+If the API is public or multiple systems consume the JSON, consider a stable business value instead of relying completely on constant names.
 
-## 3. Không nên nhầm tên enum với ordinal
+## 3. Do not confuse enum name with ordinal
 
-Mỗi enum constant có ordinal là vị trí khai báo, bắt đầu từ 0:
+Each enum constant has an ordinal, which is its declaration position starting from 0:
 
 ~~~java
 public enum OrderStatus {
@@ -155,7 +155,7 @@ public enum OrderStatus {
 }
 ~~~
 
-Jackson mặc định thường ghi enum theo tên. Tuy nhiên, có thể cấu hình Jackson dùng index bằng SerializationFeature.WRITE_ENUMS_USING_INDEX.
+By default, Jackson usually writes enums by name. However, Jackson can be configured to use the index via `SerializationFeature.WRITE_ENUMS_USING_INDEX`.
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -164,15 +164,15 @@ mapper.enable(SerializationFeature.WRITE_ENUMS_USING_INDEX);
 String json = mapper.writeValueAsString(OrderStatus.PAID);
 ~~~
 
-Giá trị có thể được ghi thành:
+The value may be written as:
 
 ~~~json
 1
 ~~~
 
-Không nên dùng ordinal làm mã nghiệp vụ trong API hoặc dữ liệu lưu trữ lâu dài. Nếu chèn một hằng mới vào giữa enum, ordinal của các hằng phía sau thay đổi. Dữ liệu cũ khi đọc lại có thể bị hiểu thành trạng thái khác.
+Do not use ordinals as business codes in APIs or long-lived stored data. If a new constant is inserted into the middle of an enum, the ordinals of subsequent constants shift. When old data is read back, it may be interpreted as a different state.
 
-Ví dụ, thay đổi:
+For example, changing:
 
 ~~~java
 public enum OrderStatus {
@@ -182,7 +182,7 @@ public enum OrderStatus {
 }
 ~~~
 
-thành:
+to:
 
 ~~~java
 public enum OrderStatus {
@@ -193,13 +193,13 @@ public enum OrderStatus {
 }
 ~~~
 
-PAID chuyển từ ordinal 1 sang ordinal 2. Một JSON lưu số 1 trước đây có thể mang ý nghĩa khác sau khi cập nhật code.
+shifts `PAID` from ordinal 1 to ordinal 2. A JSON document storing the number `1` previously may take on a different meaning after the code update.
 
-Tên hằng hoặc business code ổn định thường an toàn hơn ordinal. Nếu đã có API dùng index, cần xem đó là hợp đồng có phiên bản và quản lý thay đổi cẩn thận.
+Constant names or stable business codes are generally much safer than ordinals. If an existing API already uses indices, treat it as a versioned contract and manage changes carefully.
 
-## 4. Ánh xạ enum theo giá trị nghiệp vụ
+## 4. Mapping enums by business value
 
-Một enum có thể chứa mã trao đổi riêng bên cạnh tên hằng Java:
+An enum can hold its own exchange code alongside the Java constant name:
 
 ~~~java
 public enum PaymentStatus {
@@ -220,19 +220,19 @@ public enum PaymentStatus {
 }
 ~~~
 
-Ở đây:
+Here:
 
-| Tên hằng Java | Giá trị nghiệp vụ |
+| Java constant name | Business value |
 |---|---|
 | PENDING | WAITING_PAYMENT |
 | PAID | SETTLED |
 | CANCELLED | VOID |
 
-Tên hằng mô tả cách code tổ chức trạng thái. Business code là giá trị được thống nhất với hệ thống bên ngoài.
+The constant name describes how code organizes states. The business code is the value agreed upon with external systems.
 
-Có thể ánh xạ code bằng @JsonValue.
+Codes can be mapped using `@JsonValue`.
 
-### 4.1. Dùng @JsonValue để ghi mã nghiệp vụ
+### 4.1. Using @JsonValue to write business codes
 
 ~~~java
 public enum PaymentStatus {
@@ -254,21 +254,21 @@ public enum PaymentStatus {
 }
 ~~~
 
-Khi serialize:
+When serializing:
 
 ~~~java
 String json = mapper.writeValueAsString(PaymentStatus.PAID);
 ~~~
 
-Kết quả:
+Result:
 
 ~~~json
 "SETTLED"
 ~~~
 
-Thay vì ghi tên hằng PAID, Jackson ghi giá trị trả về từ method có @JsonValue.
+Instead of writing the constant name `PAID`, Jackson writes the value returned by the method annotated with `@JsonValue`.
 
-Đối với enum, Jackson 2.x còn có thể dùng giá trị @JsonValue để tìm lại enum khi deserialize, miễn các giá trị đó xác định duy nhất một hằng.
+For enums, Jackson 2.x can also use the `@JsonValue` value to look up the enum during deserialization, provided those values uniquely identify a single constant.
 
 ~~~java
 PaymentStatus status = mapper.readValue(
@@ -277,13 +277,13 @@ PaymentStatus status = mapper.readValue(
 );
 ~~~
 
-Kết quả là PaymentStatus.PAID.
+The result is `PaymentStatus.PAID`.
 
-Lựa chọn này gọn khi một enum có một mã JSON duy nhất và mã đó được dùng cả hai chiều. Không nên để nhiều enum constant trả về cùng một @JsonValue, vì việc tìm ngược từ JSON về enum sẽ trở nên mơ hồ.
+This option is concise when an enum has a single unique JSON code and that code is used in both directions. Do not let multiple enum constants return the same `@JsonValue`, because reverse lookup from JSON to enum becomes ambiguous.
 
-### 4.2. Dùng @JsonCreator để kiểm soát chiều đọc
+### 4.2. Using @JsonCreator to control the reading direction
 
-Khi cần hỗ trợ alias, chuẩn hóa chữ hoa/thường hoặc trả lỗi có chủ đích cho mã không biết, có thể dùng factory method được đánh dấu @JsonCreator.
+When you need to support aliases, normalize casing, or throw an intentional error for unknown codes, you can use a factory method annotated with `@JsonCreator`.
 
 ~~~java
 public enum PaymentStatus {
@@ -321,15 +321,15 @@ public enum PaymentStatus {
 }
 ~~~
 
-Factory method nhận một giá trị JSON scalar, tra cứu và trả về hằng enum tương ứng. Ví dụ trên chấp nhận cả business code hiện hành và tên cũ như alias.
+The factory method receives a JSON scalar value, looks it up, and returns the matching enum constant. The example above accepts both the current business code and the old name as aliases.
 
-Việc dùng @JsonCreator giúp chiều đọc có thể linh hoạt hơn chiều ghi. Serialization vẫn dùng @JsonValue để chỉ phát ra business code chuẩn. Nhờ đó, API có thể tiếp tục đọc alias cũ trong giai đoạn chuyển đổi nhưng luôn ghi một giá trị thống nhất.
+Using `@JsonCreator` allows the reading direction to be more flexible than the writing direction. Serialization still uses `@JsonValue` to emit only the canonical business code. As a result, the API can continue reading old aliases during a transition period while always writing one consistent value.
 
-Khi factory method ném IllegalArgumentException, Jackson thường bọc lỗi trong exception ánh xạ JSON. Ứng dụng có thể chuyển lỗi đó thành response đầu vào không hợp lệ.
+When the factory method throws `IllegalArgumentException`, Jackson typically wraps the error in a JSON mapping exception. The application can translate that error into an invalid-input response.
 
-### 4.3. Dùng @JsonProperty trên enum constant
+### 4.3. Using @JsonProperty on enum constants
 
-Một cách khác là gắn trực tiếp JSON name lên từng enum constant:
+Another approach is attaching the JSON name directly to each enum constant:
 
 ~~~java
 public enum PaymentStatus {
@@ -345,24 +345,24 @@ public enum PaymentStatus {
 }
 ~~~
 
-Với Jackson 2.6 trở lên, @JsonProperty trên enum constant có thể chỉ định giá trị dùng trong JSON. Cách này phù hợp khi mỗi constant có một tên JSON cố định và không cần logic tra cứu phức tạp.
+With Jackson 2.6 and later, `@JsonProperty` on enum constants can specify the value used in JSON. This approach fits when each constant has one fixed JSON name and requires no complex lookup logic.
 
-So sánh các cách:
+Comparing the approaches:
 
-| Cách | Điểm mạnh | Khi nên dùng |
+| Approach | Strength | When to use |
 |---|---|---|
-| Mặc định theo enum name | Đơn giản, không cần annotation | Tên hằng chính là hợp đồng JSON |
-| @JsonProperty trên constant | Khai báo mã cạnh hằng enum | Mỗi hằng có một JSON name cố định |
-| @JsonValue | Ghi giá trị trả về từ method; enum có thể đọc ngược theo giá trị đó | Có field code hoặc cách tính mã |
-| @JsonCreator | Chủ động kiểm soát tra cứu, alias và lỗi | Quy tắc đọc phức tạp hơn quy tắc ghi |
+| Default by enum name | Simple, no annotations required | The constant name itself is the JSON contract |
+| @JsonProperty on constant | Declares the code next to the enum constant | Each constant has one fixed JSON name |
+| @JsonValue | Writes the return value of a method; enum can reverse-lookup by that value | There is a code field or code computation |
+| @JsonCreator | Explicitly controls lookup, aliases, and errors | Reading rules are more complex than writing rules |
 
-Không nên khai báo nhiều cơ chế ánh xạ chồng chéo cho cùng enum nếu không hiểu rõ thứ tự ưu tiên và cách Jackson kết hợp metadata. Chọn một chiến lược chính để code dễ đọc và dễ kiểm thử.
+Do not declare multiple overlapping mapping mechanisms on the same enum unless you clearly understand precedence and how Jackson merges metadata. Choose one primary strategy so code stays readable and easy to test.
 
-## 5. Giá trị hiển thị và mã nghiệp vụ là hai khái niệm khác nhau
+## 5. Display values and business codes are two different concepts
 
-Không nên dùng một chuỗi hiển thị cho cả API và giao diện người dùng nếu chuỗi đó có thể thay đổi theo ngôn ngữ hoặc cách diễn đạt.
+Do not use a single display string for both the API and the user interface if that string may change by language or phrasing.
 
-Ví dụ:
+Example:
 
 ~~~java
 public enum PaymentStatus {
@@ -389,21 +389,21 @@ public enum PaymentStatus {
 }
 ~~~
 
-Ba thành phần có vai trò khác nhau:
+The three components have distinct roles:
 
-- Tên hằng PENDING là định danh trong source code.
-- Mã WAITING_PAYMENT là giá trị trao đổi ổn định với hệ thống khác.
-- Nhãn Đang chờ thanh toán là nội dung hiển thị cho người dùng.
+- The constant name `PENDING` is the identifier in source code.
+- The code `WAITING_PAYMENT` is the stable exchange value with other systems.
+- The label `Đang chờ thanh toán` is user-facing display text.
 
-Nhãn có thể cần dịch sang tiếng Anh hoặc thay đổi câu chữ mà không làm thay đổi API. Mã nghiệp vụ nên ổn định qua các lần đổi tên class hoặc refactor.
+Labels may need translation into English or wording adjustments without altering the API. Business codes should remain stable across class renames or refactors.
 
-Nếu dùng @JsonValue trên getLabel(), JSON có thể thay đổi theo ngôn ngữ hoặc câu chữ giao diện. Vì vậy, hãy chọn getCode() làm giá trị JSON nếu hợp đồng yêu cầu mã ổn định.
+If `@JsonValue` is placed on `getLabel()`, JSON may change depending on language or UI copy. Therefore, choose `getCode()` as the JSON value when the contract requires stable codes.
 
-## 6. Xử lý chữ hoa/thường và alias
+## 6. Handling letter casing and aliases
 
-### 6.1. Chấp nhận enum name không phân biệt hoa thường
+### 6.1. Accepting enum names case-insensitively
 
-Với ánh xạ mặc định theo tên, Jackson 2.x cung cấp MapperFeature.ACCEPT_CASE_INSENSITIVE_ENUMS ở các phiên bản hỗ trợ:
+For default mapping by name, Jackson 2.x provides `MapperFeature.ACCEPT_CASE_INSENSITIVE_ENUMS` in supported versions:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -411,13 +411,13 @@ ObjectMapper mapper = JsonMapper.builder()
         .build();
 ~~~
 
-Khi đó, các giá trị như "PAID" và "paid" có thể cùng ánh xạ vào OrderStatus.PAID.
+Then values like `"PAID"` and `"paid"` can both map to `OrderStatus.PAID`.
 
-Đây là cấu hình cho phép đọc linh hoạt hơn. Nó không thay đổi tên enum mà Jackson ghi ra khi serialization theo name. Hãy xác nhận hành vi trên đúng phiên bản Jackson đang dùng.
+This configuration makes reading more flexible. It does not change the enum name Jackson writes during serialization by name. Verify the behavior on the exact Jackson version you use.
 
-### 6.2. Chấp nhận alias bằng @JsonCreator
+### 6.2. Accepting aliases via @JsonCreator
 
-Nếu API cần đọc cả mã mới và giá trị cũ, factory method có thể ánh xạ nhiều đầu vào về cùng một enum constant:
+If an API needs to read both new codes and legacy values, a factory method can map multiple inputs to the same enum constant:
 
 ~~~java
 @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
@@ -437,17 +437,17 @@ public static PaymentStatus fromCode(String value) {
 }
 ~~~
 
-Dùng Locale.ROOT khi chuẩn hóa chuỗi kỹ thuật để tránh phụ thuộc locale mặc định của máy chạy. Không nên dùng cách chuẩn hóa này nếu mã nghiệp vụ có phân biệt chữ hoa/thường theo hợp đồng.
+Use `Locale.ROOT` when normalizing technical strings to avoid depending on the runtime machine's default locale. Do not use this normalization if business codes are case-sensitive under the contract.
 
-Alias giúp duy trì tương thích khi đổi mã, nhưng cần có kế hoạch loại bỏ giá trị cũ nếu nó chỉ được hỗ trợ tạm thời. Serialization nên phát ra một mã canonical duy nhất.
+Aliases help maintain compatibility during code migrations, but there should be a plan to retire old values if they are only temporarily supported. Serialization should emit a single canonical code.
 
-## 7. Xử lý giá trị enum không biết
+## 7. Handling unknown enum values
 
-Khi client gửi một giá trị không có trong enum, Jackson cần một chính sách rõ ràng.
+When a client sends a value that does not exist in the enum, Jackson needs an explicit policy.
 
-### 7.1. Mặc định: báo lỗi
+### 7.1. Default: raise an error
 
-Với enum theo tên:
+With an enum by name:
 
 ~~~java
 public enum OrderStatus {
@@ -465,11 +465,11 @@ JSON:
 }
 ~~~
 
-Nếu REFUNDED không phải hằng enum và không có cấu hình fallback, Jackson thường ném lỗi ánh xạ enum. Đây là lựa chọn an toàn khi giá trị lạ cần được phát hiện.
+If `REFUNDED` is not an enum constant and no fallback is configured, Jackson typically throws an enum mapping error. This is a safe choice when unrecognized values must be detected.
 
-### 7.2. Ánh xạ giá trị lạ thành null
+### 7.2. Mapping unknown values to null
 
-Jackson có DeserializationFeature.READ_UNKNOWN_ENUM_VALUES_AS_NULL ở các phiên bản hỗ trợ:
+Jackson provides `DeserializationFeature.READ_UNKNOWN_ENUM_VALUES_AS_NULL` in supported versions:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -477,13 +477,13 @@ ObjectMapper mapper = JsonMapper.builder()
         .build();
 ~~~
 
-Khi gặp enum value không biết, Jackson có thể trả về null.
+When encountering an unknown enum value, Jackson can return `null`.
 
-Cách này giúp đọc dữ liệu có giá trị mới mà client hiện tại chưa hiểu, nhưng có thể che giấu lỗi chính tả hoặc dữ liệu không hợp lệ. Với property bắt buộc, null còn có thể khiến lỗi chỉ xuất hiện ở bước validation sau đó.
+This allows reading data containing new values that the current client does not yet understand, though it can mask typos or invalid data. For required properties, `null` may also cause errors to surface only later during validation.
 
-### 7.3. Dùng hằng mặc định với @JsonEnumDefaultValue
+### 7.3. Using a default constant with @JsonEnumDefaultValue
 
-Có thể định nghĩa một hằng đại diện cho giá trị không biết:
+You can define a constant representing unknown values:
 
 ~~~java
 public enum OrderStatus {
@@ -497,7 +497,7 @@ public enum OrderStatus {
 }
 ~~~
 
-Sau đó bật feature:
+Then enable the feature:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -507,17 +507,17 @@ ObjectMapper mapper = JsonMapper.builder()
         .build();
 ~~~
 
-Khi gặp giá trị enum lạ, Jackson có thể ánh xạ thành UNKNOWN.
+When encountering an unrecognized enum value, Jackson can map it to `UNKNOWN`.
 
-Chỉ nên dùng fallback khi nghiệp vụ có cách xử lý UNKNOWN rõ ràng. Không nên coi UNKNOWN là PAID hoặc một trạng thái có quyền thực hiện hành động quan trọng.
+Only use a fallback when business logic has an explicit way to handle `UNKNOWN`. Do not treat `UNKNOWN` as `PAID` or as a state authorized to perform critical actions.
 
-Nếu bật đồng thời nhiều feature xử lý unknown enum, hãy đọc quy tắc ưu tiên của phiên bản Jackson. Chọn một chính sách chủ đích để tránh kết quả khó đoán.
+If multiple unknown-enum handling features are enabled simultaneously, read the precedence rules for your Jackson version. Choose one intentional policy to avoid unpredictable results.
 
-## 8. Tránh dùng toString() làm business code
+## 8. Avoid using toString() as a business code
 
-Jackson có các feature như WRITE_ENUMS_USING_TO_STRING và READ_ENUMS_USING_TO_STRING để dùng toString() trong quá trình ghi/đọc enum. Tuy nhiên, toString() thường được override cho mục đích debug hoặc hiển thị.
+Jackson has features such as `WRITE_ENUMS_USING_TO_STRING` and `READ_ENUMS_USING_TO_STRING` to use `toString()` during enum writing/reading. However, `toString()` is often overridden for debugging or display purposes.
 
-Ví dụ:
+Example:
 
 ~~~java
 public enum OrderStatus {
@@ -531,11 +531,11 @@ public enum OrderStatus {
 }
 ~~~
 
-Nếu bật WRITE_ENUMS_USING_TO_STRING, JSON có thể trở thành "paid" thay vì "PAID". Sau này thay đổi toString() để hiển thị nhãn thân thiện có thể vô tình thay đổi hợp đồng JSON.
+If `WRITE_ENUMS_USING_TO_STRING` is enabled, JSON may become `"paid"` instead of `"PAID"`. Later changing `toString()` to display a friendly label can accidentally alter the JSON contract.
 
-Nếu cần mã nghiệp vụ, nên dùng field code với @JsonValue hoặc @JsonProperty. Nếu cần chuỗi hiển thị, dùng method riêng như getLabel().
+If a business code is needed, use a `code` field with `@JsonValue` or `@JsonProperty`. If a display string is needed, use a separate method such as `getLabel()`.
 
-## 9. Ví dụ hoàn chỉnh với business code
+## 9. Complete example with business codes
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonCreator;
@@ -577,7 +577,7 @@ public enum PaymentStatus {
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 public class Payment {
@@ -620,7 +620,7 @@ System.out.println(restored.getStatus());
 System.out.println(restored.getStatus().getCode());
 ~~~
 
-JSON có dạng:
+The JSON looks like:
 
 ~~~json
 {
@@ -629,13 +629,13 @@ JSON có dạng:
 }
 ~~~
 
-Khi đọc lại, Jackson gọi creator để ánh xạ SETTLED thành PaymentStatus.PAID. Khi ghi, Jackson dùng @JsonValue để phát ra SETTLED.
+When reading back, Jackson invokes the creator to map `SETTLED` to `PaymentStatus.PAID`. When writing, Jackson uses `@JsonValue` to emit `SETTLED`.
 
-## 10. Kiểm thử ánh xạ enum
+## 10. Testing enum mapping
 
-Enum là một phần của hợp đồng JSON, vì vậy nên kiểm thử cả hai chiều.
+Enums are part of the JSON contract, so test both directions.
 
-### 10.1. Kiểm thử serialization
+### 10.1. Testing serialization
 
 ~~~java
 @Test
@@ -646,9 +646,9 @@ void writesBusinessCodeInsteadOfEnumName() throws Exception {
 }
 ~~~
 
-Test xác nhận API phát business code thay vì tên hằng Java.
+The test confirms that the API emits the business code rather than the Java constant name.
 
-### 10.2. Kiểm thử deserialization
+### 10.2. Testing deserialization
 
 ~~~java
 @Test
@@ -662,7 +662,7 @@ void readsBusinessCodeIntoEnum() throws Exception {
 }
 ~~~
 
-### 10.3. Kiểm thử alias nếu có
+### 10.3. Testing aliases if present
 
 ~~~java
 @Test
@@ -676,9 +676,9 @@ void readsLegacyAlias() throws Exception {
 }
 ~~~
 
-Test alias chỉ phù hợp khi factory method chủ động hỗ trợ giá trị cũ.
+Alias tests are only appropriate when the factory method intentionally supports legacy values.
 
-### 10.4. Kiểm thử giá trị không biết
+### 10.4. Testing unknown values
 
 ~~~java
 @Test
@@ -693,33 +693,33 @@ void rejectsUnknownBusinessCode() {
 }
 ~~~
 
-Nếu ứng dụng chọn fallback UNKNOWN hoặc null, hãy viết test theo chính sách đó. Không nên để hành vi của enum phụ thuộc một cách ngẫu nhiên vào default chưa được kiểm thử.
+If the application opts for an `UNKNOWN` or `null` fallback, write tests matching that policy. Do not leave enum behavior accidentally dependent on untested defaults.
 
-## 11. Lựa chọn chiến lược theo loại hợp đồng
+## 11. Choosing a strategy by contract type
 
-| Tình huống | Chiến lược nên cân nhắc |
+| Scenario | Strategy to consider |
 |---|---|
-| Enum nội bộ, tên hằng ổn định và chính là JSON contract | Mặc định theo enum name |
-| API công khai, tên code cần ổn định qua refactor | Business code với @JsonValue |
-| Mỗi enum constant có JSON name tĩnh, không cần logic | @JsonProperty trên constant |
-| Cần alias hoặc chuẩn hóa đầu vào | @JsonCreator factory method |
-| Cần chấp nhận khác biệt chữ hoa/thường | ACCEPT_CASE_INSENSITIVE_ENUMS hoặc chuẩn hóa trong creator |
-| Client cần chịu được enum value mới | UNKNOWN fallback hoặc null theo hợp đồng |
-| Cần biểu diễn nhãn giao diện đa ngôn ngữ | Method label riêng, không dùng làm business code |
-| Cần lưu dữ liệu bền vững | Mã nghiệp vụ ổn định, tránh ordinal |
+| Internal enum, stable constant names that are the JSON contract | Default by enum name |
+| Public API, codes must stay stable across refactors | Business code with @JsonValue |
+| Each enum constant has a static JSON name, no logic needed | @JsonProperty on constant |
+| Aliases or input normalization needed | @JsonCreator factory method |
+| Case differences must be accepted | ACCEPT_CASE_INSENSITIVE_ENUMS or normalization in creator |
+| Clients must tolerate new enum values | UNKNOWN fallback or null per contract |
+| Multilingual UI labels needed | Separate label method, not used as business code |
+| Long-lived persisted data needed | Stable business code, avoid ordinal |
 
-Không có một cách ánh xạ phù hợp cho mọi enum. Hãy chọn theo phạm vi sử dụng và mức độ ổn định cần có của hợp đồng.
+No single mapping approach fits every enum. Choose based on usage scope and the degree of contract stability required.
 
-## 12. Những nguyên tắc nên giữ
+## 12. Principles to uphold
 
-1. Dùng enum name khi tên hằng Java thực sự là tên JSON mà hệ thống muốn công bố.
-2. Dùng business code ổn định khi dữ liệu được trao đổi giữa nhiều hệ thống hoặc lưu trữ lâu dài.
-3. Không dùng ordinal làm mã trạng thái nếu thứ tự khai báo có thể thay đổi.
-4. Không dùng toString() làm hợp đồng JSON nếu method đó phục vụ hiển thị/debug.
-5. Đảm bảo mỗi business code ánh xạ duy nhất về một enum constant.
-6. Nếu hỗ trợ alias, ghi ra một giá trị canonical duy nhất.
-7. Quy định rõ cách xử lý giá trị enum không biết: báo lỗi, null hay UNKNOWN.
-8. Kiểm thử serialization và deserialization cùng các trường hợp alias/unknown.
-9. Khi nâng Jackson, kiểm tra lại annotation và feature đang dùng theo đúng phiên bản.
+1. Use the enum name when the Java constant name is genuinely the JSON name the system intends to publish.
+2. Use a stable business code when data is exchanged across multiple systems or stored long-term.
+3. Do not use ordinals as status codes if declaration order might change.
+4. Do not use `toString()` as a JSON contract if that method serves display/debugging.
+5. Ensure each business code maps uniquely to one enum constant.
+6. If aliases are supported, emit a single canonical value.
+7. Explicitly define how unknown enum values are handled: error, null, or `UNKNOWN`.
+8. Test serialization and deserialization along with alias/unknown cases.
+9. When upgrading Jackson, re-verify the annotations and features in use for the target version.
 
-Ánh xạ enum theo tên phù hợp với mô hình đơn giản, còn ánh xạ theo giá trị nghiệp vụ giúp tách định danh nội bộ khỏi hợp đồng dữ liệu. Jackson hỗ trợ cả hai chiều; ứng dụng cần chọn một quy tắc rõ ràng, ổn định và kiểm thử được để dữ liệu JSON không bị thay đổi ngoài ý muốn khi source code phát triển.
+Mapping enums by name suits simple models, while mapping by business value decouples internal identifiers from the data contract. Jackson supports both directions; the application must pick a clear, stable, and testable rule so JSON data does not change unintentionally as source code evolves.

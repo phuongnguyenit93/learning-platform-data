@@ -1,23 +1,23 @@
-# Cubbyhole và dữ liệu gắn với token trong HashiCorp Vault
+# Cubbyhole and Token-Scoped Data in HashiCorp Vault
 
-> **Chương:** Cubbyhole và wrapping  
-> **Chủ đề:** Cubbyhole và dữ liệu gắn với token  
-> **Ứng dụng:** Spring Vault giúp ứng dụng Java sử dụng Vault qua `VaultTemplate`, xác thực theo workload và policy. Bài này giải thích một vùng dữ liệu đặc biệt của Vault có vòng đời bám theo **token đang dùng để truy cập**.
+> **Chapter:** Cubbyhole and wrapping  
+> **Topic:** Cubbyhole and token-scoped data  
+> **Application:** Spring Vault enables Java applications to interact with Vault via `VaultTemplate`, workload-based authentication, and policies. This lesson explains a special data area in Vault whose lifecycle is tied to the **token used for access**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích Cubbyhole secrets engine là gì, cách Vault cô lập dữ liệu theo **từng token** và hệ quả đối với workload Java.
-2. Phân biệt Cubbyhole với KV v1/KV v2, lease của dynamic secret và response wrapping.
-3. Thao tác tạo, đọc, liệt kê, ghi đè và xóa giá trị ở `cubbyhole/<path>` bằng Vault CLI, HTTP API và `VaultTemplate`.
-4. Dự đoán điều gì xảy ra khi token được renew, hết hạn, bị revoke hoặc bị thay thế.
-5. Thiết kế policy, quy trình xác thực và kiểm thử tích hợp bảo đảm dữ liệu của token A không bị đọc bởi token B.
-6. Nhận ra các tình huống không nên sử dụng Cubbyhole để lưu dữ liệu cần tồn tại độc lập với token.
+1. Explain what the Cubbyhole secrets engine is, how Vault isolates data per **individual token**, and the implications for Java workloads.
+2. Distinguish Cubbyhole from KV v1/KV v2, dynamic secret leases, and response wrapping.
+3. Perform create, read, list, overwrite, and delete operations at `cubbyhole/<path>` using the Vault CLI, HTTP API, and `VaultTemplate`.
+4. Predict what happens when a token is renewed, expires, is revoked, or is replaced.
+5. Design policies, authentication flows, and integration tests that ensure token A's data cannot be read by token B.
+6. Recognize scenarios where Cubbyhole should not be used to store data that needs to persist independently of a token.
 
-## 2. Cubbyhole là gì?
+## 2. What is Cubbyhole?
 
-**Cubbyhole** là secrets engine có sẵn trong HashiCorp Vault để lưu những cặp dữ liệu tùy ý vào vùng lưu trữ của Vault, nhưng đường dẫn được **phân vùng theo service token**. Mỗi token có một không gian Cubbyhole riêng. Hai token khác nhau cùng gọi `cubbyhole/demo` sẽ truy cập **hai vùng dữ liệu khác nhau**.
+**Cubbyhole** is a built-in secrets engine in HashiCorp Vault for storing arbitrary key-value pairs in Vault's storage, where paths are **namespaced per service token**. Each token has its own Cubbyhole space. Two different tokens calling `cubbyhole/demo` will access **two separate data spaces**.
 
 ```mermaid
 flowchart TD
@@ -25,133 +25,133 @@ flowchart TD
     A --> C["Service token B"]
     B --> D["cubbyhole/bootstrap = alpha"]
     C --> E["cubbyhole/bootstrap = beta"]
-    D -. "B không đọc được dữ liệu A" .- E
+    D -. "B cannot read A's data" .- E
 ```
 
-Hình trên là mô hình **logic**: URL API vẫn là `cubbyhole/bootstrap`, Vault tự chọn vùng lưu trữ bằng token xác thực của request. Không tự tạo đường dẫn kiểu `cubbyhole/<token-id>/bootstrap` và không đưa token ID vào path.
+The diagram above represents the **logical** model: the API URL remains `cubbyhole/bootstrap`, and Vault automatically selects the storage area using the request's authentication token. Do not construct paths like `cubbyhole/<token-id>/bootstrap` and do not include the token ID in the path.
 
-Đặc điểm cốt lõi:
+Core characteristics:
 
-- Cubbyhole được **bật sẵn**, mặc định mount tại `cubbyhole/`; không thể disable, move hay enable nhiều lần.
-- Dữ liệu được ghi vào physical storage đã cấu hình của Vault, nhưng được cô lập theo token. Token khác dù biết **cùng tên path** cũng không truy cập được dữ liệu của token đầu.
-- **Không có TTL/lease độc lập cho từng giá trị** Cubbyhole. Vòng đời dữ liệu phụ thuộc vào vòng đời của token sở hữu.
-- Việc ghi lại cùng path **thay thế toàn bộ** dữ liệu cũ ở path ấy; không có cơ chế merge tự động giống cập nhật từng field.
-- Cubbyhole không phải một database dùng chung hay nơi lưu secret ứng dụng dài hạn giữa nhiều instance.
-- Cơ chế **response wrapping** sử dụng Cubbyhole ở bên trong, nhưng việc ghi dữ liệu thủ công vào Cubbyhole không tự tạo ra một wrapping token một lần dùng.
+- Cubbyhole is **enabled by default** and mounted at `cubbyhole/`; it cannot be disabled, moved, or mounted multiple times.
+- Data is written to Vault's configured physical storage, but isolated per token. Another token, even knowing the **exact same path name**, cannot access the first token's data.
+- **There is no independent TTL/lease per Cubbyhole value**. The data lifecycle depends on the lifecycle of the owning token.
+- Writing again to the same path **replaces the entire** previous data at that path; there is no automatic merge mechanism for updating individual fields.
+- Cubbyhole is not a shared database or a place to store long-lived application secrets across multiple instances.
+- **Response wrapping** uses Cubbyhole internally, but manually writing data to Cubbyhole does not automatically create a single-use wrapping token.
 
-Ví dụ: dịch vụ `invoice-worker` lưu một marker tạm trong `cubbyhole/init-state` khi đang xác thực bằng token A. Nếu pod khởi động lại và nhận token B mới, request `read` ở cùng path không thấy marker của token A. Điều này đúng ngay cả khi cả hai token có cùng policy và cùng tên workload.
+For example, an `invoice-worker` service stores a temporary marker in `cubbyhole/init-state` while authenticated with token A. If the pod restarts and receives a new token B, a `read` request at the same path will not see token A's marker. This holds true even when both tokens share the same policy and workload name.
 
-## 3. Tại sao nói dữ liệu gắn với token?
+## 3. Why Is Data Said to Be Tied to a Token?
 
-### 3.1. Danh tính đọc dữ liệu là *token cụ thể*
+### 3.1. The Data-Reading Identity Is a *Specific Token*
 
-Cách suy nghĩ đúng là:
+The accurate mental model is:
 
 ```text
 request = (Vault namespace, token, path, operation)
 cubbyhole storage scope ~ token identity
 ```
 
-Vault xác thực token, kiểm tra capability trên path và dùng token đó để chọn vùng Cubbyhole. Quyền ACL chỉ trả lời **được phép thực hiện thao tác hay không**; nó không cho phép token B đọc Cubbyhole của token A.
+Vault authenticates the token, checks capabilities on the path, and uses that token to select the Cubbyhole area. ACL permissions only answer **whether the operation is allowed**; they do not allow token B to read token A's Cubbyhole.
 
-| Tình huống | Cùng đường dẫn `cubbyhole/boot` | Điều quan sát |
+| Scenario | Same path `cubbyhole/boot` | Observed behavior |
 | --- | --- | --- |
-| Cùng service token A, có quyền `read` | A ghi rồi A đọc | Đọc được dữ liệu A |
-| Token B khác A, có quyền `read` | A đã ghi, B đọc | Không thấy dữ liệu A; B chỉ có vùng của B |
-| Token B ghi cùng path | B ghi giá trị B, A đọc lại | A vẫn thấy giá trị A |
-| Token A có quyền `write` nhưng không có `read` | A ghi rồi A đọc | Lần đọc bị policy từ chối |
-| Token A hết hạn/bị revoke | Dữ liệu từng lưu dưới A | Vùng Cubbyhole của A bị hủy |
-| Token A được renew hợp lệ | Token vẫn là A | Dữ liệu vẫn gắn với A khi token còn hiệu lực |
+| Same service token A, with `read` permission | A writes then A reads | A's data is read |
+| Token B different from A, with `read` permission | A wrote, B reads | A's data is not visible; B only has B's space |
+| Token B writes to the same path | B writes B's value, A reads again | A still sees A's value |
+| Token A has `write` permission but lacks `read` | A writes then A reads | The read is denied by policy |
+| Token A expires/is revoked | Data previously stored under A | A's Cubbyhole space is destroyed |
+| Token A is validly renewed | Token remains A | Data remains tied to A while the token is valid |
 
-**Phân biệt token với người dùng:** cùng một người, cùng role Kubernetes hoặc cùng AppRole có thể đăng nhập nhiều lần và nhận **các token khác nhau**. Mỗi token có vùng Cubbyhole riêng. Việc nhận token mới sau khi token cũ bị revoke không chuyển dữ liệu sang Cubbyhole mới.
+**Distinguish a token from a user:** the same user, the same Kubernetes role, or the same AppRole can log in multiple times and receive **different tokens**. Each token gets its own Cubbyhole space. Obtaining a new token after the old one is revoked does not migrate data into the new Cubbyhole.
 
-**Phân biệt token cha/con:** khi tạo child service token, child có vùng Cubbyhole riêng với parent. Child không thừa hưởng dữ liệu Cubbyhole của parent dù có policy liên quan. Nếu parent bị revoke, các child không phải orphan thường bị revoke theo, và các vùng Cubbyhole tương ứng cũng không còn.
+**Distinguish parent/child tokens:** when creating a child service token, the child has a separate Cubbyhole space from the parent. The child does not inherit the parent's Cubbyhole data even if policies overlap. If the parent is revoked, non-orphan children are typically revoked as well, and their corresponding Cubbyhole spaces are destroyed.
 
-### 3.2. Service token và batch token
+### 3.2. Service Tokens vs. Batch Tokens
 
-Đây là ràng buộc kỹ thuật rất quan trọng khi triển khai workload:
+This is a critical technical constraint when deploying workloads:
 
-| Loại token | Có Cubbyhole riêng? | Ghi chú |
+| Token type | Has its own Cubbyhole? | Notes |
 | --- | --- | --- |
-| **Service token** | **Có** | Token được Vault theo dõi, hỗ trợ renewal/revocation theo chính sách |
-| **Batch token** | **Không** | Token nhẹ, không có accessor và không có Cubbyhole; không dùng cho workflow cần lưu vào Cubbyhole |
-| **Response-wrapping token** | Dùng Cubbyhole nội bộ cho response được wrap | Token một lần dùng, TTL ngắn; xử lý bằng API wrapping |
+| **Service token** | **Yes** | Tracked by Vault; supports renewal/revocation per policy |
+| **Batch token** | **No** | Lightweight token without an accessor or Cubbyhole; cannot be used for workflows that store data in Cubbyhole |
+| **Response-wrapping token** | Uses Cubbyhole internally for the wrapped response | Single-use token with a short TTL; handled via wrapping APIs |
 
-Cần xác định auth method/role thực tế cấp loại token nào. Một policy chứa `cubbyhole/*` không biến batch token thành service token. Nếu workload dùng batch token, hãy chọn cơ chế khác hoặc điều chỉnh thiết kế xác thực phù hợp nhu cầu.
+You must verify which token type an auth method/role actually issues. A policy containing `cubbyhole/*` does not turn a batch token into a service token. If a workload uses batch tokens, choose another mechanism or adjust the authentication design to fit your requirements.
 
-### 3.3. Dữ liệu tồn tại đến khi nào?
+### 3.3. How Long Does Data Persist?
 
-Mốc thời gian ví dụ:
+Example timeline:
 
 ```mermaid
 sequenceDiagram
     participant W as Workload A
     participant V as Vault
-    W->>V: Login -> nhận service token A (TTL 15m)
+    W->>V: Login -> receives service token A (TTL 15m)
     W->>V: Write cubbyhole/boot = marker
     W->>V: Read cubbyhole/boot
     V-->>W: marker
-    W->>V: Renew token A (nếu được phép)
-    Note over V: Cubbyhole A vẫn tồn tại khi token A còn hiệu lực
+    W->>V: Renew token A (if permitted)
+    Note over V: Cubbyhole A persists while token A remains valid
     W->>V: Revoke token A
-    Note over V: Cubbyhole của A bị hủy
+    Note over V: A's Cubbyhole is destroyed
     W->>V: Login -> token B
     W->>V: Read cubbyhole/boot
-    V-->>W: Không có marker của A
+    V-->>W: No marker from A
 ```
 
-- **Token TTL** là giới hạn thời gian của token. Giá trị trong Cubbyhole không có TTL riêng để renew.
-- **Renew token** có thể kéo dài thời gian sống của cùng token theo giới hạn chính sách; vì vậy dữ liệu Cubbyhole vẫn còn khi token còn hiệu lực.
-- **Revoke/expire token** khiến Cubbyhole tương ứng bị hủy; không nên đặt dữ liệu cần khôi phục sau thời điểm đó vào đây.
-- **Đổi token** trong Spring Vault/SessionManager làm đổi vùng Cubbyhole đang được truy cập. Đây là hành vi đúng theo thiết kế, không phải lỗi cache.
+- **Token TTL** is the time limit of the token. Values inside Cubbyhole do not have their own TTL to renew.
+- **Token renewal** can extend the lifetime of the same token within policy limits; therefore, Cubbyhole data remains intact while the token stays valid.
+- **Token revocation/expiration** causes the corresponding Cubbyhole to be destroyed; do not place data here that needs to be recovered afterward.
+- **Switching tokens** in Spring Vault/`SessionManager` switches the Cubbyhole space being accessed. This is by design, not a caching bug.
 
-Trong hệ thống Java chạy lâu dài, cần xác định rõ: token đang được **renew** hay ứng dụng đang **re-authenticate lấy token mới**? Hai trường hợp này có ý nghĩa khác nhau đối với dữ liệu Cubbyhole.
+In long-running Java systems, be clear about whether the token is being **renewed** or the application is **re-authenticating to obtain a new token**. These two cases have completely different consequences for Cubbyhole data.
 
-## 4. So sánh Cubbyhole, KV và response wrapping
+## 4. Comparing Cubbyhole, KV, and Response Wrapping
 
-| Đặc tính | Cubbyhole | KV v1 / KV v2 | Response wrapping |
+| Characteristic | Cubbyhole | KV v1 / KV v2 | Response wrapping |
 | --- | --- | --- | --- |
-| Mục đích | Dữ liệu tạm riêng của **một token** | Lưu secret theo đường dẫn và policy để nhiều workload phù hợp truy cập | Chuyển giao **một response** thông qua wrapping token |
-| Phạm vi | Cô lập theo token | Theo mount/path, policy | Theo wrapping token được tạo cho response |
-| Vòng đời | Theo token chủ sở hữu | Theo bản ghi, policy và cơ chế quản lý của KV; không tự mất chỉ vì token đọc hết hạn | Theo TTL riêng của wrapping token; được unwrap một lần |
-| Quyền chia sẻ giữa token | Không chia sẻ cùng vùng Cubbyhole | Có thể cấp quyền theo path cho nhiều token | Người có wrapping token hợp lệ có thể unwrap |
-| Phiên bản hóa | Không có versioning theo kiểu KV v2 | KV v2 hỗ trợ versioning | Không phải engine versioned storage |
-| Ghi lại cùng key | Thay thế toàn bộ giá trị tại path | Tùy KV version/cách ghi | Không ghi trực tiếp qua cơ chế wrapping |
-| Tình huống phù hợp | Marker/metadata tạm của một phiên xác thực | Cấu hình/secret ứng dụng phải tồn tại qua nhiều lần login | Bootstrap, gửi secret/credential qua khâu trung gian |
+| Purpose | Temporary private data for **one token** | Store secrets by path and policy for multiple authorized workloads | Hand off **one response** via a wrapping token |
+| Scope | Isolated per token | Per mount/path and policy | Per wrapping token created for the response |
+| Lifecycle | Follows the owning token | Follows record, policy, and KV management; not lost just because a reading token expires | Follows the wrapping token's own TTL; unwrapped once |
+| Sharing across tokens | Cubbyhole spaces are not shared | Path permissions can be granted to multiple tokens | Anyone holding a valid wrapping token can unwrap it |
+| Versioning | No KV v2-style versioning | KV v2 supports versioning | Not a versioned storage engine |
+| Overwriting the same key | Replaces the entire value at the path | Depends on KV version/write method | Not written directly via the wrapping mechanism |
+| Suitable use cases | Temporary markers/metadata for an auth session | Application config/secrets that must survive multiple logins | Bootstrapping, passing secrets/credentials through an intermediary |
 
-**Đừng dùng Cubbyhole như KV dùng chung:** nếu service A ghi và service B cần đọc, Cubbyhole không thỏa yêu cầu, ngay cả khi cả hai dùng policy giống nhau. Dùng KV hoặc backend thích hợp có phân quyền và vòng đời rõ ràng.
+**Do not use Cubbyhole as a shared KV:** if service A writes and service B needs to read, Cubbyhole will not work, even if both use the exact same policy. Use KV or an appropriate backend with clear permissions and lifecycle management.
 
-**Đừng coi Cubbyhole là lease:** KV có cấu trúc dữ liệu và metadata riêng; dynamic secrets (database credentials, cloud credentials...) có lease và API renew/revoke theo secrets engine. Cubbyhole value không có `lease_id`, thời gian thuê hay bộ đếm TTL độc lập để theo dõi.
+**Do not treat Cubbyhole as a lease:** KV has its own data structure and metadata; dynamic secrets (database credentials, cloud credentials, etc.) have leases and engine-specific renew/revoke APIs. A Cubbyhole value has no `lease_id`, lease duration, or independent TTL counter to track.
 
-## 5. Các thao tác Cubbyhole bằng Vault CLI và HTTP API
+## 5. Cubbyhole Operations via Vault CLI and HTTP API
 
-Ví dụ thực hành giả định Vault đã hoạt động, đã cấu hình HTTPS hoặc Vault dev server riêng để học, và người dùng có **service token** với quyền tương ứng trên Cubbyhole. Cubbyhole đã có sẵn; **không chạy** `vault secrets enable cubbyhole`.
+The hands-on examples assume Vault is running, configured with HTTPS or a dedicated Vault dev server for learning, and that you have a **service token** with the appropriate Cubbyhole permissions. Cubbyhole is already available; **do not run** `vault secrets enable cubbyhole`.
 
-### 5.1. Ghi, đọc, ghi đè, liệt kê và xóa
+### 5.1. Write, Read, Overwrite, List, and Delete
 
 ```bash
-# Chạy bằng token A, dữ liệu chỉ là chuỗi giả lập:
+# Run with token A; data consists of placeholder strings only:
 vault write cubbyhole/workflow/boot step=started owner=invoice-worker
 
-# Đọc giá trị ở đúng path trong cubbyhole của A:
+# Read the value at the exact path in A's cubbyhole:
 vault read cubbyhole/workflow/boot
 
-# Ghi lại cùng path: toàn bộ object cũ bị thay thế.
+# Write again to the same path: the entire previous object is replaced.
 vault write cubbyhole/workflow/boot step=validated
 
-# Đọc lại: không còn field owner cũ.
+# Read again: the old owner field is gone.
 vault read cubbyhole/workflow/boot
 
-# Liệt kê tên bên trong một folder, nếu ACL cho phép list:
+# List key names inside a folder, if ACL permits list:
 vault list cubbyhole/workflow
 
-# Xóa đúng path trong cubbyhole của A:
+# Delete the exact path in A's cubbyhole:
 vault delete cubbyhole/workflow/boot
 ```
 
-Khi `vault write` lần hai chỉ gửi `step`, field `owner` cũ không còn. Đây là ghi **replace**, không phải patch/merge. `vault list` chỉ trả tên key, không trả nội dung; tên secret có thể vẫn tiết lộ thông tin nếu đặt tùy tiện.
+When the second `vault write` sends only `step`, the old `owner` field disappears. This is a **replace** write, not a patch/merge. `vault list` returns only key names, not contents; key names can still leak information if named carelessly.
 
-HTTP API tương ứng:
+Corresponding HTTP API calls:
 
 ```http
 POST /v1/cubbyhole/workflow/boot
@@ -171,63 +171,63 @@ DELETE /v1/cubbyhole/workflow/boot
 X-Vault-Token: <service-token-A>
 ```
 
-Tại endpoint `GET`, dữ liệu thường nằm trong `data` của response JSON. `LIST /v1/cubbyhole/workflow` dùng capability `list`, hoặc dùng lệnh `vault list`. Nếu muốn thao tác trên Cubbyhole của B, phải xác thực bằng **token B**; không có tham số API hợp lệ để tùy chọn Cubbyhole của A từ token B.
+On the `GET` endpoint, the data usually resides in the `data` field of the JSON response. `LIST /v1/cubbyhole/workflow` uses the `list` capability, or the `vault list` command. To operate on B's Cubbyhole, you must authenticate with **token B**; there is no valid API parameter for selecting A's Cubbyhole from token B.
 
-### 5.2. Thử nghiệm hai token để chứng minh cách ly
+### 5.2. Two-Token Experiment to Prove Isolation
 
-Thực hiện bằng Vault **dev/lab**, không dùng root token trong application thật. Dùng token quản trị lab để cài policy và cấp **hai service token khác nhau**:
+Perform this in a **dev/lab** Vault, and never use a root token in a real application. Use a lab admin token to install a policy and issue **two different service tokens**:
 
 ```hcl
-# File cubby-lab.hcl: quyền cho phép thao tác các path Cubbyhole.
+# File cubby-lab.hcl: permissions to operate on Cubbyhole paths.
 path "cubbyhole/*" {
   capabilities = ["create", "read", "update", "delete", "list"]
 }
 ```
 
 ```bash
-# Lệnh dưới đây do tài khoản quản trị lab chạy:
+# The commands below are run by the lab administrator account:
 vault policy write cubby-lab cubby-lab.hcl
 
 vault token create -type=service -policy=cubby-lab -ttl=15m
 vault token create -type=service -policy=cubby-lab -ttl=15m
 ```
 
-Lưu hai token được trả về thành **token A** và **token B** trong môi trường thực hành được cách ly. Khi thao tác bằng CLI, đảm bảo mỗi terminal thực sự sử dụng token mong muốn, chẳng hạn cấp `VAULT_TOKEN` qua phương thức an toàn của môi trường lab. Đừng chép token thật vào Markdown hoặc commit lên Git.
+Save the two returned tokens as **token A** and **token B** in an isolated practice environment. When working via the CLI, ensure each terminal actually uses the intended token, for example by setting `VAULT_TOKEN` through a secure method in your lab environment. Never paste real tokens into Markdown or commit them to Git.
 
-| Bước | Terminal/token | Lệnh | Kết quả kỳ vọng |
+| Step | Terminal/token | Command | Expected result |
 | --- | --- | --- | --- |
-| 1 | A | `vault write cubbyhole/demo value=from-A` | Thành công |
+| 1 | A | `vault write cubbyhole/demo value=from-A` | Succeeds |
 | 2 | A | `vault read cubbyhole/demo` | `value=from-A` |
-| 3 | B | `vault read cubbyhole/demo` | Không tìm thấy dữ liệu A |
-| 4 | B | `vault write cubbyhole/demo value=from-B` | Thành công trong vùng B |
+| 3 | B | `vault read cubbyhole/demo` | Does not find A's data |
+| 4 | B | `vault write cubbyhole/demo value=from-B` | Succeeds in B's space |
 | 5 | B | `vault read cubbyhole/demo` | `value=from-B` |
-| 6 | A | `vault read cubbyhole/demo` | Vẫn là `value=from-A` |
-| 7 | Quản trị lab | Revoke token A | Token A mất hiệu lực; vùng A bị hủy |
-| 8 | B | `vault read cubbyhole/demo` | Vẫn là `value=from-B` nếu B còn hiệu lực |
+| 6 | A | `vault read cubbyhole/demo` | Still `value=from-A` |
+| 7 | Lab admin | Revoke token A | Token A is invalidated; A's space is destroyed |
+| 8 | B | `vault read cubbyhole/demo` | Still `value=from-B` if B remains valid |
 
-**Phân biệt quan sát:** đọc một path không có dữ liệu và bị policy từ chối là hai trường hợp khác nhau. Thử nghiệm cần kiểm tra token thực tế, capability và mã lỗi để khẳng định đã kiểm thử được phân vùng. Nếu token B chưa ghi, lệnh B đọc path thường không có kết quả; nó **không đọc dữ liệu của A**.
+**Distinguishing observations:** reading a path with no data and being denied by policy are two different outcomes. Testing should verify the actual token, capabilities, and error codes to confirm partitioning was tested properly. If token B has not written yet, B's read returns no result; it **does not read A's data**.
 
-Không cần tự chèn ID token vào path. Có thể kiểm tra thông tin token hiện tại bằng `vault token lookup`, nếu policy cho phép, và dùng `vault token revoke` trong môi trường lab với quyền phù hợp. Đảm bảo hủy token thử nghiệm sau khi hoàn tất.
+Never inject a token ID into the path yourself. You can inspect current token details with `vault token lookup`, if policy permits, and revoke tokens in the lab with `vault token revoke` using appropriate privileges. Make sure to revoke test tokens when finished.
 
-## 6. ACL policy và quyền thực thi
+## 6. ACL Policies and Execution Permissions
 
-Vault dùng policy HCL dựa trên đường dẫn/capability. **Mặc định** policy `default` thường cung cấp một số quyền với Cubbyhole, nhưng nội dung policy có thể bị người vận hành sửa; token cũng có thể được cấp mà không gắn `default`. Vì vậy không giả định tất cả token đều có quyền thao tác.
+Vault uses path- and capability-based HCL policies. **By default**, the `default` policy usually grants some Cubbyhole permissions, though operators can modify its contents; tokens can also be issued without attaching `default`. Therefore, never assume every token has permission to operate on Cubbyhole.
 
 ```bash
-# Đọc policy mặc định bằng danh tính có quyền xem policy:
+# Read the default policy using an identity permitted to view policies:
 vault policy read default
 ```
 
-Policy giới hạn quyền cho một path cụ thể:
+A policy restricting permissions to a specific path:
 
 ```hcl
-# Service chỉ được ghi/đọc marker tại path riêng trong Cubbyhole của nó.
+# Service may only write/read markers at its own path in its Cubbyhole.
 path "cubbyhole/workflow/boot" {
   capabilities = ["create", "read", "update", "delete"]
 }
 ```
 
-Nếu cần liệt kê path trong folder:
+If listing paths inside a folder is required:
 
 ```hcl
 path "cubbyhole/workflow" {
@@ -239,18 +239,18 @@ path "cubbyhole/workflow/*" {
 }
 ```
 
-**Hai lớp kiểm soát tồn tại đồng thời:**
+**Two control layers operate simultaneously:**
 
-1. **Token scope:** chỉ dữ liệu của token hiện tại mới được ánh xạ.
-2. **ACL capability:** chính token đó có được phép `read`, `update`, `delete`, `list` trên path hay không.
+1. **Token scope:** only the current token's data is mapped.
+2. **ACL capabilities:** whether that token is allowed to `read`, `update`, `delete`, or `list` on the path.
 
-Ví dụ một token có `read` nhưng thiếu `create/update` có thể đọc dữ liệu nó đã có quyền, nhưng không được tạo/ghi lại. Token khác được trao quyền rộng hơn trên cùng path **vẫn không thể đọc vùng token đầu**.
+For example, a token with `read` but without `create/update` can read data it has access to, but cannot create or overwrite it. Another token granted broader permissions on the same path **still cannot read the first token's space**.
 
-Nếu policy `default` vốn cấp quyền rộng cho Cubbyhole, việc chỉ **thêm** policy hẹp sẽ không thu hẹp quyền đã có; Vault hợp các capability từ nhiều policy. Muốn bảo đảm hạn chế, cần xem policy hiệu lực và thiết kế role/token tương ứng. Tránh vô tình dùng `root` policy trong kiểm thử phân quyền.
+If the `default` policy already grants broad Cubbyhole permissions, merely **adding** a narrower policy will not shrink existing rights; Vault merges capabilities across attached policies. To enforce restrictions, inspect the effective policies and design the role/token accordingly. Avoid accidentally using the `root` policy during permission testing.
 
-## 7. Tích hợp Java với `VaultTemplate`
+## 7. Java Integration with `VaultTemplate`
 
-Ví dụ dưới đây chỉ dùng `VaultTemplate` do Spring Vault đã cấu hình bằng HTTPS, `ClientAuthentication` và `SessionManager` phù hợp. Path không chứa token; Spring Vault tự gắn token xác thực cho request.
+The example below uses only a `VaultTemplate` configured by Spring Vault with HTTPS, `ClientAuthentication`, and an appropriate `SessionManager`. The path does not include any token; Spring Vault attaches the authentication token to each request automatically.
 
 ```java
 import java.util.Map;
@@ -272,7 +272,7 @@ public class CubbyholeMarkerService {
     }
 
     public void markStarted(String jobId) {
-        // Dùng dữ liệu minh họa, không ghi credential thật vào log.
+        // Use illustrative data; do not log real credentials.
         vaultTemplate.write(PATH, Map.of(
                 "phase", "started",
                 "jobId", jobId
@@ -296,115 +296,114 @@ public class CubbyholeMarkerService {
 }
 ```
 
-**Điều cần kiểm soát trong Java:**
+**What to control in Java:**
 
-- Một `VaultTemplate` dùng chung session/token sẽ đọc cùng một Cubbyhole cho tất cả request đi qua nó trong thời gian token đó còn hiệu lực. Đó là dữ liệu **theo Vault token**, không tự động là dữ liệu theo người dùng HTTP hoặc theo từng thread.
-- Nếu ứng dụng đăng nhập lại và nhận token mới, lời gọi `read(PATH)` không còn thấy dữ liệu đã ghi qua token cũ. Đừng tạo logic nghiệp vụ phụ thuộc vào Cubbyhole tồn tại qua re-authentication.
-- Nếu dùng **nhiều** `VaultTemplate`/session với token khác nhau để kiểm thử, mỗi instance phải dùng danh tính xác thực độc lập. Không dùng một singleton chứa token của nhiều tenant hoặc người dùng cuối.
-- `VaultTemplate.write` trả dữ liệu hoặc ném exception theo phản hồi API. Đoạn mã phải được gọi trong luồng xử lý lỗi phù hợp; nếu Vault không truy cập được, không chuyển dữ liệu nhạy cảm sang logging hoặc file tạm để tự giải quyết.
-- Đối với dữ liệu được truyền giữa các process/workload, dùng engine hoặc cơ chế khác thích hợp; Cubbyhole không tự động chuyển dữ liệu giữa token.
+- A `VaultTemplate` sharing a single session/token will read the same Cubbyhole for all requests passing through it while that token remains valid. This is data **per Vault token**, not automatically per HTTP user or per thread.
+- If the application logs in again and obtains a new token, `read(PATH)` calls will no longer see data written under the old token. Do not build business logic that depends on Cubbyhole surviving re-authentication.
+- If using **multiple** `VaultTemplate`/session instances with different tokens in tests, each instance must use an independent authentication identity. Do not use a singleton holding tokens for multiple tenants or end users.
+- `VaultTemplate.write` returns a response or throws an exception based on the API response. Calls must happen inside an appropriate error-handling flow; if Vault is unreachable, do not fall back to writing sensitive data to logs or temporary files.
+- For data passed between processes/workloads, use an appropriate engine or mechanism; Cubbyhole does not automatically transfer data across tokens.
 
-Spring Vault còn có **`CubbyholeAuthentication`** phục vụ một quy trình *bootstrap* khác: một token tạm có thể truy xuất Vault token đăng nhập thật từ Cubbyhole hoặc response đã được wrap. Đây là một cơ chế xác thực chuyên dụng; không nên nhầm với đoạn `VaultTemplate.read/write` dùng để lưu marker. Khi cấu hình bootstrap, không hardcode initial token vào source và phải xử lý token hết hạn/đã unwrap.
+Spring Vault also provides **`CubbyholeAuthentication`** for a different *bootstrap* workflow: a temporary token retrieves the actual login Vault token from Cubbyhole or from a wrapped response. This is a specialized authentication mechanism; do not confuse it with using `VaultTemplate.read/write` to store markers. When configuring bootstrap, never hardcode the initial token in source code and handle expired/already-unwrapped tokens properly.
 
-### 7.1. Phân biệt renewal với login mới trong ứng dụng
+### 7.1. Distinguishing Renewal from a New Login in Applications
 
 ```text
 Token A -> write cubbyhole/workflow/boot
-       -> renew chính token A      -> read: vẫn trong vùng A
-       -> token A hết hạn/revoked  -> vùng A bị hủy
-       -> login lại nhận token B  -> read: vùng B, không thấy marker A
+       -> renew token A itself     -> read: still in A's space
+       -> token A expires/revoked  -> A's space is destroyed
+       -> re-login receives token B -> read: B's space, A's marker not visible
 ```
 
-Nếu session manager tự động refresh token bằng cách login mới thay vì gia hạn cùng token, việc mất khả năng đọc marker cũ **là đúng ngữ nghĩa Cubbyhole**. Hãy theo dõi cơ chế authentication trong production và coi marker là dữ liệu dùng trong vòng đời **một token**.
+If a session manager refreshes a token by performing a new login instead of renewing the same token, losing access to the old marker **matches Cubbyhole semantics**. Monitor how authentication behaves in production and treat markers as data scoped to **one token's** lifetime.
 
-## 8. Cubbyhole liên hệ thế nào với response wrapping?
+## 8. How Does Cubbyhole Relate to Response Wrapping?
 
-Response wrapping tận dụng Cubbyhole để truyền một Vault response qua trung gian mà trung gian không cần nhìn thấy secret gốc. Khi client yêu cầu wrapping (ví dụ `-wrap-ttl=5m` hoặc header `X-Vault-Wrap-TTL: 5m`), Vault tạo một **wrapping token dùng một lần**, đặt response vào Cubbyhole của token đó và trả metadata của wrapping token.
+Response wrapping leverages Cubbyhole to pass a Vault response through an intermediary without exposing the underlying secret to that intermediary. When a client requests wrapping (for example `-wrap-ttl=5m` or header `X-Vault-Wrap-TTL: 5m`), Vault creates a **single-use wrapping token**, places the response into that token's Cubbyhole, and returns the wrapping token metadata.
 
 ```mermaid
 sequenceDiagram
     participant P as Provisioner
     participant V as Vault
-    participant W as Workload nhận secret
-    P->>V: Tạo credential (wrap TTL 5m)
+    participant W as Secret-receiving workload
+    P->>V: Create credential (wrap TTL 5m)
     V-->>P: wrapping token + metadata
-    P->>W: Chuyển wrapping token qua kênh được kiểm soát
-    W->>V: Lookup wrapping token, xác minh creation_path và TTL
+    P->>W: Deliver wrapping token over a controlled channel
+    W->>V: Lookup wrapping token, verify creation_path and TTL
     W->>V: Unwrap token
-    V-->>W: Response gốc (một lần)
-    Note over V,W: Token dùng để unwrap không còn dùng lại được
+    V-->>W: Original response (once)
+    Note over V,W: The unwrapped token can no longer be reused
 ```
 
-Ví dụ minh họa với dữ liệu lab:
+Illustrative example with lab data:
 
 ```bash
-# Cấp phát bằng credential có quyền đọc path nguồn:
+# Issued using a credential permitted to read the source path:
 vault read -wrap-ttl=5m secret/demo
 
-# Đầu nhận sử dụng token wrapping thực tế trả về, không dùng token ví dụ:
+# The receiver uses the actual returned wrapping token, not an example token:
 vault unwrap <wrapping-token>
 ```
 
-Lệnh mẫu `secret/demo` phụ thuộc đường dẫn KV thật và phiên bản engine: với KV v2, API logic có thể là `secret/data/demo`. Quan trọng ở đây là tham số `-wrap-ttl`, không phải schema KV.
+The sample `secret/demo` command depends on the actual KV path and engine version: for KV v2, the logical API path may be `secret/data/demo`. What matters here is the `-wrap-ttl` parameter, not the KV schema.
 
-**Điểm khác biệt phải nhớ:** `vault write cubbyhole/demo key=value` là lưu dữ liệu trong **cubbyhole của token hiện tại**. Còn `vault read -wrap-ttl=...` là yêu cầu Vault tạo **token mới chỉ để trao response**; bên nhận dùng `sys/wrapping/unwrap` hoặc `vault unwrap` để lấy response. Không nên đọc thẳng `cubbyhole/response` làm workflow wrapping, vì API `unwrap` có thêm kiểm tra và ghi audit phù hợp.
+**Key distinction to remember:** `vault write cubbyhole/demo key=value` stores data in the **current token's cubbyhole**. In contrast, `vault read -wrap-ttl=...` asks Vault to create a **new token solely to hand off the response**; the receiver calls `sys/wrapping/unwrap` or `vault unwrap` to retrieve the response. Do not read `cubbyhole/response` directly as a wrapping workflow, because the `unwrap` API performs additional validation and writes proper audit entries.
 
-Wrapping token cũng là một credential nhạy cảm: bất kỳ bên nào nắm token còn hiệu lực và chưa sử dụng có thể lấy response. Trước khi unwrap, kiểm tra creation path và thời điểm/TTL; nếu đã unwrap hoặc hết hạn bất ngờ thì điều tra sự cố. **TTL của wrapping token** khác với TTL/lease của secret gốc nằm trong response.
+A wrapping token is itself a sensitive credential: any party holding a valid, unused wrapping token can retrieve the response. Before unwrapping, verify the creation path and creation time/TTL; if it has already been unwrapped or expired unexpectedly, investigate the incident. The **wrapping token's TTL** is distinct from the TTL/lease of the underlying secret inside the response.
 
-## 9. Xử lý lỗi, quan sát và thực hành an toàn
+## 9. Error Handling, Observability, and Safe Practices
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xác minh/xử lý |
+| Symptom | Common cause | Verification/remediation |
 | --- | --- | --- |
-| `permission denied` / HTTP 403 | Token không hợp lệ, hết hạn hoặc thiếu ACL | Xem role/auth, token TTL, path và policy hiệu lực |
-| Token B đọc `cubbyhole/demo` không thấy gì | B có vùng dữ liệu riêng; A đã ghi trong vùng A | Kiểm tra sử dụng đúng token; đây có thể là hành vi mong muốn |
-| Ứng dụng chạy lại không thấy marker | Session tạo token mới, hoặc token cũ hết hạn/revoked | Không dùng Cubbyhole làm trạng thái bền vững; kiểm tra authentication strategy |
-| Field cũ biến mất sau `write` | Lệnh ghi mới thay thế toàn bộ object tại path | Gửi đầy đủ dữ liệu cần giữ; không kỳ vọng partial update |
-| `vault list` bị từ chối | Thiếu capability `list` ở path folder | Cấp đúng quyền tối thiểu, tránh wildcard quá rộng |
-| Không truy cập được từ batch token | Batch token không có Cubbyhole | Dùng service token hoặc thiết kế khác |
-| Truy cập Vault bị timeout/5xx | Mạng, TLS, backend hoặc Vault chưa sẵn sàng | Retry có giới hạn cho lỗi tạm thời, giám sát health và metric |
-| Wrapping token không unwrap được | Đã dùng, hết hạn, bị revoke hoặc token sai | Kiểm tra metadata/audit, không retry mù, xem xét khả năng bị truy cập trước |
+| `permission denied` / HTTP 403 | Invalid token, expired token, or missing ACL | Inspect role/auth, token TTL, path, and effective policy |
+| Token B reads `cubbyhole/demo` and sees nothing | B has its own data space; A wrote in A's space | Verify the right token is used; this may be the expected behavior |
+| Application restarts and no longer sees the marker | Session created a new token, or the old token expired/was revoked | Do not use Cubbyhole as persistent state; review authentication strategy |
+| Old fields vanish after `write` | The new write replaced the entire object at the path | Send all fields you want to retain; do not expect partial updates |
+| `vault list` is denied | Missing `list` capability on the folder path | Grant least-privilege permissions; avoid overly broad wildcards |
+| Inaccessible from a batch token | Batch tokens do not have a Cubbyhole | Switch to a service token or use a different design |
+| Vault calls time out / return 5xx | Network, TLS, backend, or Vault unavailability | Use bounded retries for transient errors; monitor health and metrics |
+| Wrapping token cannot be unwrapped | Already used, expired, revoked, or wrong token | Check metadata/audit logs, do not retry blindly, investigate possible prior access |
 
-Cần theo dõi tỉ lệ lỗi Cubbyhole, 403/404, timeout, thời gian xác thực/renew token và số lần login lại. Không gắn giá trị secret, token thô hay payload nhạy cảm vào logs, traces, exception text hoặc metric label. Audit Vault hữu ích cho kiểm tra truy cập nhưng cần cấu hình và lưu giữ an toàn.
+Track Cubbyhole error rates, 403/404 counts, timeouts, token authentication/renewal durations, and re-login frequency. Never include secret values, raw tokens, or sensitive payloads in logs, traces, exception text, or metric labels. Vault audit logs are valuable for verifying access, but must be configured and stored securely.
 
-**Giới hạn bảo mật:** Cubbyhole bảo đảm cách ly theo token trong Vault, nhưng ứng dụng có thể tự làm lộ nội dung sau khi đọc. TLS, policy tối thiểu, kiểm soát quyền OS và bí mật credential vẫn là bắt buộc. Đừng coi việc tên path giống nhau là bằng chứng hai service đang dùng cùng dữ liệu.
+**Security boundary:** Cubbyhole guarantees per-token isolation inside Vault, yet an application can still leak contents after reading them. TLS, least-privilege policies, OS-level permissions, and credential secrecy remain mandatory. Never treat identical path names as evidence that two services share the same data.
 
-## 10. Bài lab tự kiểm chứng
+## 10. Self-Verification Lab
 
-**Bối cảnh:** Hai Java worker xử lý job cùng loại nhưng đăng nhập Vault bằng hai token khác nhau. Mỗi worker cần một marker tạm để kiểm tra giai đoạn bootstrap.
+**Scenario:** Two Java workers process the same job type but log into Vault with two different tokens. Each worker needs a temporary marker to track its bootstrap phase.
 
-1. Trong Vault dev/test, tạo policy Cubbyhole có `create`, `read`, `update`, `delete` đúng path.
-2. Tạo **hai service token** A và B có policy đó, TTL ngắn để có thể quan sát vòng đời.
-3. A ghi `cubbyhole/workflow/boot` với `phase=waiting-A`; B đọc cùng path. Ghi nhận B không thấy marker A.
-4. B ghi `phase=waiting-B`; xác minh A vẫn đọc `waiting-A`, B đọc `waiting-B`.
-5. A ghi lại path chỉ với `phase=ready-A`; kiểm tra dữ liệu cũ bị thay thế toàn bộ.
-6. Renew token A nếu role cho phép; xác minh A vẫn đọc được marker. Dùng quản trị viên lab revoke A; xác minh A không dùng tiếp được.
-7. Đăng nhập lại nhận token C cùng policy; xác minh C không thể đọc lại marker thuộc A.
-8. Dùng `CubbyholeMarkerService` với cấu hình `VaultTemplate` riêng của A/B trong integration test, kiểm tra đúng cùng kết quả và lỗi 403 khi bỏ quyền đọc.
-9. Thử riêng response wrapping với TTL ngắn; xác nhận unwrap thành công một lần và lần thứ hai thất bại.
+1. In dev/test Vault, create a Cubbyhole policy granting `create`, `read`, `update`, and `delete` on the exact path.
+2. Create **two service tokens** A and B with that policy and a short TTL so you can observe their lifecycle.
+3. Have A write `cubbyhole/workflow/boot` with `phase=waiting-A`; have B read the same path. Confirm B does not see A's marker.
+4. Have B write `phase=waiting-B`; verify A still reads `waiting-A` and B reads `waiting-B`.
+5. Have A overwrite the path with only `phase=ready-A`; verify the old data is completely replaced.
+6. Renew token A if the role permits; verify A can still read its marker. Using the lab admin identity, revoke A; verify A can no longer be used.
+7. Log in again to obtain token C with the same policy; verify C cannot read A's previous marker.
+8. Use `CubbyholeMarkerService` with separate `VaultTemplate` configurations for A and B in an integration test, verifying the same results and a 403 error when read permission is removed.
+9. Separately test response wrapping with a short TTL; confirm unwrapping succeeds once and fails on the second attempt.
 
-**Tiêu chí đạt:** token khác nhau không chia sẻ Cubbyhole dù path/policy trùng; ghi mới thay toàn bộ object; token hết hạn/revoke không giữ dữ liệu; code Java phản ánh đúng vòng đời token; log không chứa credential.
+**Acceptance criteria:** different tokens do not share a Cubbyhole even when path and policy match; a new write replaces the entire object; expired/revoked tokens do not retain data; Java code accurately reflects token lifecycle; logs contain no credentials.
 
-Để kiểm thử tự động, dùng Vault dev/test instance hoặc Testcontainers Vault với cấu hình policy/role chuyên dụng. Kiểm thử hành vi theo API, không cần truy cập trực tiếp physical storage. Tách biệt rõ test token A và B; kiểm tra trạng thái token sau renew, revoke và re-authentication; dùng dữ liệu giả lập, thu hồi token thử nghiệm khi kết thúc.
+For automated testing, use a Vault dev/test instance or Testcontainers Vault with dedicated policy/role configuration. Test behavior through the API rather than accessing physical storage directly. Keep test tokens A and B clearly separated; verify token state after renewal, revocation, and re-authentication; use dummy data and revoke test tokens upon completion.
 
-## 11. Các nguyên tắc cần nhớ
+## 11. Key Principles to Remember
 
-- [ ] Cubbyhole luôn được hiểu là **private storage theo service token**, không phải dữ liệu global theo tên path.
-- [ ] Cùng policy không đồng nghĩa cùng Cubbyhole; child token cũng có vùng riêng.
-- [ ] Mỗi giá trị không có TTL hay lease độc lập; token sống thì vùng tồn tại, token hết hạn/revoke thì vùng bị hủy.
-- [ ] Ghi lại cùng path làm mất toàn bộ các field không gửi lại.
-- [ ] Batch token không hỗ trợ Cubbyhole; chọn đúng token type trước khi thiết kế workflow.
-- [ ] Policy quyết định capability, token identity quyết định vùng dữ liệu; cần kiểm tra cả hai.
-- [ ] Dữ liệu cần sống qua logout/restart/re-authentication nên dùng KV hay storage được thiết kế cho sự bền vững.
-- [ ] Response wrapping sử dụng Cubbyhole nội bộ nhưng có API và vòng đời riêng; wrapping token là bí mật cần bảo vệ.
-- [ ] Spring Vault phải quản lý token theo workload an toàn; kiểm thử cụ thể trường hợp renew và cấp token mới.
+- [ ] Cubbyhole should always be understood as **private storage per service token**, not global data keyed by path name.
+- [ ] Same policy does not mean same Cubbyhole; child tokens also have their own space.
+- [ ] Individual values do not have independent TTLs or leases; while the token lives, the space exists, and when the token expires/is revoked, the space is destroyed.
+- [ ] Writing again to the same path drops all fields not resent.
+- [ ] Batch tokens do not support Cubbyhole; choose the right token type before designing a workflow.
+- [ ] Policy governs capabilities while token identity selects the data space; verify both.
+- [ ] Data that must survive logout, restart, or re-authentication should use KV or storage designed for persistence.
+- [ ] Response wrapping uses Cubbyhole internally but has its own API and lifecycle; wrapping tokens are secrets that must be protected.
+- [ ] Spring Vault must manage tokens per workload securely; explicitly test both renewal and new-token issuance cases.
 
-## Tài liệu tham khảo
+## References
 
 1. [HashiCorp Vault — Cubbyhole secrets engine](https://developer.hashicorp.com/vault/docs/secrets/cubbyhole)
 2. [HashiCorp Vault — Cubbyhole HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/cubbyhole)
 3. [HashiCorp Vault — Tokens: service vs batch](https://developer.hashicorp.com/vault/docs/concepts/tokens)
-4. [HashiCorp Vault — Policies và default policy](https://developer.hashicorp.com/vault/docs/concepts/policies)
+4. [HashiCorp Vault — Policies and default policy](https://developer.hashicorp.com/vault/docs/concepts/policies)
 5. [HashiCorp Vault — Response wrapping](https://developer.hashicorp.com/vault/docs/concepts/response-wrapping)
 6. [Spring Vault — Authentication methods, Cubbyhole authentication](https://docs.spring.io/spring-vault/reference/vault/authentication.html)
 7. [Spring Vault — VaultTemplate](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html)
-

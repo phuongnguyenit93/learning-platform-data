@@ -1,8 +1,8 @@
-# Kiểm tra tác động của quyền qua repository group trong Nexus Repository
+# Checking Permission Impact Through Repository Groups in Nexus Repository
 
-## 1. Bài toán: một URL group, nhiều repository và nhiều quyền
+## 1. The Problem: One Group URL, Multiple Repositories, and Multiple Permissions
 
-Một tổ chức dùng **Sonatype Nexus Repository** để quản lý artifact nội bộ và proxy các nguồn bên ngoài. Để developer chỉ cần cấu hình một URL, nhóm vận hành tạo group tên:
+An organization uses **Sonatype Nexus Repository** to manage internal artifacts and proxy external sources. So developers only need to configure a single URL, the operations team creates a group named:
 
 ~~~text
 maven-public
@@ -11,99 +11,99 @@ maven-public
   - maven-central (proxy)
 ~~~
 
-Nhóm muốn developer đọc dependency qua group, publisher chỉ upload vào hosted releases, còn operator quản trị repository. Sau khi gán quyền, kết quả kiểm thử khiến nhóm bất ngờ:
+The team wants developers to read dependencies through the group, publishers to upload only to hosted releases, and operators to administer repositories. After assigning permissions, test results surprise the team:
 
-- User có quyền read trên group tải được artifact từ hosted member qua group URL.
-- Cùng user đó gọi trực tiếp hosted URL lại bị từ chối.
-- Một user được gán role read-only vẫn có thể upload vì role khác cấp wildcard.
-- Một user Browse được repository nhưng không tải được artifact.
-- Đổi thứ tự group member khiến request trả về nội dung khác khi nhiều member có cùng path.
+- A user with `read` permission on the group can download artifacts from a hosted member via the group URL.
+- The same user calling the hosted URL directly is denied.
+- A user assigned a read-only role can still upload because another role grants a wildcard.
+- A user can Browse a repository yet cannot download artifacts.
+- Changing the order of group members causes requests to return different content when multiple members contain the same path.
 
-Đây là những hành vi quan trọng khi kiểm soát quyền qua repository group. **Group gom endpoint và nội dung; quyền trên group và quyền trực tiếp trên member là hai phạm vi request khác nhau.** Đồng thời, Nexus cấp quyền theo mô hình grant/additive: thêm một privilege không tự thu hồi privilege được cấp từ role khác.
+These are critical behaviors when controlling permissions through repository groups. **A group aggregates endpoints and content; permissions on the group and direct permissions on members are two separate request scopes.** At the same time, Nexus grants permissions using a grant/additive model: adding one privilege does not automatically revoke a privilege granted by another role.
 
-Bài thuộc chương **Phân quyền** trong module vận hành Sonatype Nexus Repository để quản lý, phân phối và kiểm soát artifact trong chuỗi build/phát hành. Chủ đề trực tiếp là **kiểm tra tác động của quyền qua repository group**.
+This lesson belongs to the **Authorization** chapter in the Sonatype Nexus Repository operations module for managing, distributing, and controlling artifacts across build/release pipelines. The direct topic is **checking the impact of permissions through repository groups**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích request qua group khác request trực tiếp vào member như thế nào.
-2. Dự đoán quyền hiệu lực khi user có nhiều role và privilege.
-3. Phân biệt browse, read, add, edit và delete.
-4. Kiểm tra tác động của group membership và thứ tự member.
-5. Dùng content selector để giới hạn quyền theo path/namespace khi format hỗ trợ.
-6. Thiết kế role cho consumer, publisher và operator theo least privilege.
-7. Kiểm tra anonymous access và tránh vô tình công khai hosted member.
-8. Tạo ma trận kiểm thử group URL, member URL, search, browse, download và upload.
-9. Điều tra 401/403/404 bằng bằng chứng từ client, Nexus và cấu hình RBAC.
+1. Explain how requests through a group differ from direct requests to a member.
+2. Predict effective permissions when a user has multiple roles and privileges.
+3. Distinguish browse, read, add, edit, and delete.
+4. Inspect the impact of group membership and member order.
+5. Use content selectors to restrict permissions by path/namespace where supported by the format.
+6. Design roles for consumers, publishers, and operators following least privilege.
+7. Check anonymous access and avoid accidentally exposing hosted members.
+8. Build a test matrix covering group URLs, member URLs, search, browse, download, and upload.
+9. Investigate 401/403/404 errors using evidence from clients, Nexus, and RBAC configuration.
 
-> Ví dụ repository, username, role và endpoint trong bài là minh họa. Quyền cụ thể phụ thuộc Nexus version, repository format, edition, realm và privilege được tạo trong instance. Hãy kiểm tra privilege thực tế trong UI/API của môi trường. Bài tập trung vào cơ chế phân quyền repository group; không tự suy ra rằng mọi format hoặc mọi phiên bản hỗ trợ content selector và cùng một tập hành động.
+> Example repositories, usernames, roles, and endpoints in this lesson are illustrative. Exact permissions depend on Nexus version, repository format, edition, realm, and privileges created on the instance. Verify actual privileges in your environment's UI/API. This lesson focuses on repository group authorization mechanics; do not assume every format or version supports content selectors and the exact same set of actions.
 
-## 2. Các khái niệm authorization cần nắm
+## 2. Authorization Concepts to Master
 
-### 2.1. Authentication và authorization khác nhau
+### 2.1. Authentication and Authorization Are Different
 
-**Authentication** xác định request thuộc về ai. **Authorization** quyết định identity đó được làm gì trên repository hoặc chức năng Nexus.
+**Authentication** determines who a request belongs to. **Authorization** decides what that identity is allowed to do on a repository or Nexus feature.
 
-Ví dụ:
+Examples:
 
-- Docker client gửi credential và Nexus xác thực user.
-- Sau khi xác thực, Nexus kiểm tra user có quyền pull image trên repository hay không.
-- Một user có thể đăng nhập UI thành công nhưng không có quyền tải Maven artifact.
-- Một user có thể tải được artifact public theo anonymous role mà không cần login.
+- A Docker client sends credentials and Nexus authenticates the user.
+- After authentication, Nexus checks whether the user has permission to pull images on the repository.
+- A user can log into the UI successfully yet lack permission to download Maven artifacts.
+- A user can download public artifacts under the anonymous role without logging in.
 
-Vì vậy, khi điều tra một request thất bại, hãy tách câu hỏi:
-1. Nexus có nhận diện đúng identity không?
-2. Identity có privilege tương ứng với hành động và repository không?
+Therefore, when investigating a failed request, separate the questions:
+1. Did Nexus identify the right identity?
+2. Does that identity hold the privilege corresponding to the action and repository?
 
-### 2.2. Mô hình RBAC
+### 2.2. RBAC Model
 
-Nexus sử dụng Role-Based Access Control. Các thành phần chính:
+Nexus uses Role-Based Access Control. Key components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| User | Identity cá nhân hoặc hệ thống gửi request tới Nexus |
-| User group / external group | Nhóm identity được quản lý nội bộ hoặc từ IdP |
-| Privilege | Một quyền cụ thể, ví dụ read trên một repository |
-| Content Selector | Điều kiện chọn nội dung theo path/namespace |
-| Role | Nhóm privilege và/hoặc role khác |
-| Realm / identity provider | Nguồn xác thực và user/group |
+| User | Individual or system identity sending requests to Nexus |
+| User group / external group | Group of identities managed internally or from an IdP |
+| Privilege | A specific permission, e.g., read on a repository |
+| Content Selector | Condition selecting content by path/namespace |
+| Role | Group of privileges and/or other roles |
+| Realm / identity provider | Source of authentication and users/groups |
 
-Luồng khái quát:
+Overview flow:
 
 ~~~mermaid
 flowchart TD
-  U["User hoặc service account"] --> M["User / external group mapping"]
+  U["User or service account"] --> M["User / external group mapping"]
   M --> R["Role"]
   R --> P["Privileges"]
-  P --> V["Repository view hoặc content selector"]
+  P --> V["Repository view or content selector"]
   V --> A["Authorization decision"]
-  A --> E["Cho phép hoặc từ chối request"]
+  A --> E["Allow or deny request"]
 ~~~
 
-Một user có thể có nhiều role. Role có thể chứa nhiều privilege và có thể bao gồm role khác. Vì thế, kiểm tra một role riêng lẻ chưa đủ; cần tính toàn bộ role hiệu lực của user.
+A user can have multiple roles. A role can contain multiple privileges and can include other roles. Thus, inspecting a single role in isolation is insufficient; all effective roles of the user must be evaluated.
 
-### 2.3. Quyền được cấp, không phải quy tắc deny
+### 2.3. Permissions Are Grants, Not Deny Rules
 
-Một nguyên tắc quan trọng trong Nexus: **privilege cấp quyền truy cập, không phải cơ chế thu hồi quyền của privilege khác**. Nếu user có:
+An important principle in Nexus: **privileges grant access, rather than serving as mechanisms to revoke permissions from other privileges**. If a user has:
 
 ~~~text
 nexus:repository-view:maven2:maven-public:read
 nexus:repository-view:maven2:maven-central:*
 ~~~
 
-thì quyền wildcard trên maven-central bổ sung các hành động cho repository đó. Một role khác chỉ có read trên maven-public không thể giới hạn hoặc gỡ quyền wildcard đã cấp.
+then the wildcard permission on `maven-central` adds all actions for that repository. Another role with only `read` on `maven-public` cannot restrict or remove the already-granted wildcard permission.
 
-Khi một user có quyền quá rộng:
-- Kiểm tra tất cả direct roles và inherited roles.
-- Kiểm tra external role mapping/group mapping.
-- Kiểm tra default/anonymous role.
-- Kiểm tra wildcard privilege.
-- Gỡ privilege rộng ở nguồn đã cấp; không cố thêm role hẹp hơn để “deny”.
+When a user has overly broad permissions:
+- Check all direct roles and inherited roles.
+- Check external role mappings/group mappings.
+- Check default/anonymous roles.
+- Check wildcard privileges.
+- Remove the broad privilege at its grant source; do not try to add a narrower role expecting it to "deny."
 
-## 3. Repository group và phạm vi của privilege
+## 3. Repository Groups and Privilege Scope
 
-### 3.1. Group là một repository endpoint tổng hợp
+### 3.1. A Group Is an Aggregated Repository Endpoint
 
-Group repository kết hợp nhiều repository, kể cả group khác nếu format/cấu hình hỗ trợ, để consumer sử dụng một URL. Ví dụ:
+A group repository combines multiple repositories—including other groups if supported by the format/configuration—so consumers use a single URL. Example:
 
 ~~~text
 maven-public
@@ -112,62 +112,62 @@ maven-public
   └── maven-central
 ~~~
 
-Consumer cấu hình một URL:
+Consumers configure one URL:
 
 ~~~text
 https://nexus.example.internal/repository/maven-public/
 ~~~
 
-Nexus xử lý request qua group và tìm content trong các member. Admin có thể thêm repository phù hợp vào group mà consumer không cần đổi URL.
+Nexus handles requests via the group and looks up content across members. Admins can add appropriate repositories to the group without consumers needing to change URLs.
 
-### 3.2. Quyền group chỉ có hiệu lực khi request đi qua group
+### 3.2. Group Permissions Apply Only When Requests Go Through the Group
 
-Tài liệu Sonatype nêu rõ: khi user được cấp privilege trên một group repository, user nhận quyền đó với các member bắc cầu **chỉ khi request được gửi tới endpoint group**. Request trực tiếp tới member repository chỉ hoạt động nếu user có privilege riêng trên member đó.
+Sonatype documentation clearly states: when a user is granted a privilege on a group repository, the user receives that permission for transitive members **only when requests are sent to the group endpoint**. Direct requests to a member repository only succeed if the user holds separate privileges on that member.
 
-Ví dụ:
+Example:
 
-| Request | User có read trên maven-public | User không có read trên maven-releases |
+| Request | User has read on maven-public | User lacks read on maven-releases |
 | --- | --- | --- |
-| GET artifact qua maven-public | Có thể được phép | Group privilege áp dụng cho nội dung qua group |
-| GET cùng artifact qua maven-releases | Không được cấp từ group | Cần quyền trực tiếp trên member |
-| Browse member trực tiếp | Không được cấp từ group | Cần browse privilege trên member |
-| Search theo group | Theo quyền search/browse/read và version | Không đồng nghĩa quyền trực tiếp member |
+| GET artifact via maven-public | May be allowed | Group privilege applies to content via group |
+| GET same artifact via maven-releases | Not granted from group | Requires direct permission on member |
+| Browse member directly | Not granted from group | Requires browse privilege on member |
+| Search by group | Per search/browse/read privileges and version | Does not equal direct member permission |
 
-Đây là điều cần kiểm thử trên URL thật. Không kết luận từ việc user tải được artifact qua group rằng user có thể truy cập thẳng mọi member.
+This must be tested against real URLs. Never conclude from a user's ability to download artifacts via a group that they can directly access every member.
 
-Nguồn: [Sonatype Privileges](https://help.sonatype.com/en/privileges.html) và [Repository Types](https://help.sonatype.com/en/repository-types.html).
+Sources: [Sonatype Privileges](https://help.sonatype.com/en/privileges.html) and [Repository Types](https://help.sonatype.com/en/repository-types.html).
 
-### 3.3. Sơ đồ hai đường request
+### 3.3. Diagram of the Two Request Paths
 
 ~~~mermaid
 flowchart TD
-  U["Consumer có read trên maven-public"] --> G["GET /repository/maven-public/..."]
+  U["Consumer with read on maven-public"] --> G["GET /repository/maven-public/..."]
   G --> GM["Group authorization"]
-  GM --> M["Member nội dung: maven-releases"]
+  GM --> M["Member content: maven-releases"]
   U --> D["GET /repository/maven-releases/..."]
   D --> DM["Direct member authorization"]
-  GM --> OK["Có thể cho phép theo group privilege"]
-  DM --> NO["Không có member privilege: từ chối"]
+  GM --> OK["May allow per group privilege"]
+  DM --> NO["No member privilege: denied"]
 ~~~
 
-Group privilege không biến member thành public. Nó cho phép một request được ủy quyền qua group truy cập nội dung mà group tổng hợp.
+A group privilege does not make members public. It allows an authorized request through the group to access the content that the group aggregates.
 
-### 3.4. Quyền group không phải quyền quản lý group
+### 3.4. Group Permissions Are Not Group Management Permissions
 
-Phân biệt:
-- **Repository content privilege:** đọc, browse, thêm/sửa/xóa content.
-- **Repository administration privilege:** tạo, cập nhật, xóa cấu hình repository.
-- **System privilege:** quản lý user, role, realm, task hoặc chức năng quản trị.
+Distinguish:
+- **Repository content privilege:** read, browse, add/edit/delete content.
+- **Repository administration privilege:** create, update, delete repository configurations.
+- **System privilege:** manage users, roles, realms, tasks, or administrative features.
 
-User có read trên group không mặc nhiên được thêm member, đổi remote URL hay xóa repository. Tách role consumer khỏi role repository administrator.
+A user with `read` on a group is not automatically allowed to add members, change remote URLs, or delete the repository. Separate consumer roles from repository administrator roles.
 
-## 4. Member order và kết quả request qua group
+## 4. Member Order and Request Results Through a Group
 
-### 4.1. Thứ tự member có ý nghĩa
+### 4.1. Member Order Matters
 
-Nexus tìm content từ member theo thứ tự cấu hình trong group; member đứng trước được kiểm tra trước khi tiếp tục tới member sau. Điều này quan trọng khi nhiều member có cùng path hoặc cùng tọa độ artifact.
+Nexus looks up content from members in the order configured in the group; earlier members are checked before proceeding to later members. This matters when multiple members contain the same path or artifact coordinates.
 
-Ví dụ:
+Example:
 
 ~~~text
 maven-public
@@ -175,58 +175,58 @@ maven-public
   2. maven-central
 ~~~
 
-Nếu cùng tọa độ xuất hiện trong nhiều member, thứ tự có thể ảnh hưởng content được trả về. Không xem group là một phép merge metadata không xung đột.
+If the same coordinates appear in multiple members, order can affect which content is returned. Do not treat a group as a conflict-free metadata merge.
 
-### 4.2. Path collision và nguồn authoritative
+### 4.2. Path Collisions and Authoritative Sources
 
-Một artifact cùng path có thể xuất hiện trong hosted và proxy. Ví dụ:
+An artifact with the same path can exist in both hosted and proxy repositories. Example:
 
 ~~~text
 com/acme/payment-core/4.2.0/payment-core-4.2.0.pom
 ~~~
 
-Nếu cả hosted lẫn proxy có tọa độ này, cần biết member nào là nguồn chuẩn. Một package nội bộ bị trùng với public package có thể gây nhầm nguồn hoặc dependency confusion.
+If both hosted and proxy hold these coordinates, you must know which member is the authoritative source. An internal package colliding with a public package can cause source confusion or dependency confusion.
 
-Biện pháp:
-- Dùng namespace nội bộ được quản lý.
-- Không đưa proxy không tin cậy vào group phục vụ package private nếu chưa có source policy.
-- Giữ release nội bộ ở hosted có owner rõ ràng.
-- Kiểm tra member order và content thực tế.
-- Ghi URL/repository source trong điều tra release.
-- Nếu có xung đột, xử lý source of truth; không chỉ đổi thứ tự để che vấn đề.
+Mitigations:
+- Use managed internal namespaces.
+- Do not place untrusted proxies into groups serving private packages without a source policy.
+- Keep internal releases in hosted repositories with clear owners.
+- Verify member order and actual content.
+- Record URL/repository source during release investigations.
+- If conflicts occur, address the source of truth rather than just reordering members to hide the issue.
 
-### 4.3. Thay đổi group là thay đổi hành vi consumer
+### 4.3. Changing a Group Changes Consumer Behavior
 
-Thêm hoặc sắp xếp lại member có thể làm thay đổi:
-- Artifact nào được trả về khi có path trùng.
-- Nội dung mới có khả năng resolve hay không.
-- Request nào đi tới upstream.
-- Latency và cache hit/miss.
-- Nội dung consumer nhìn thấy mà không cần đổi URL.
+Adding or reordering members can change:
+- Which artifact is returned when paths collide.
+- Whether new content can be resolved.
+- Which requests go upstream.
+- Latency and cache hit/miss behavior.
+- Content visible to consumers without any URL change.
 
-Quản lý thay đổi group như change có tác động phát hành. Kiểm tra trước/sau bằng một số tọa độ artifact đại diện, bao gồm tọa độ có xung đột.
+Manage group changes as changes with release impact. Test before/after with representative artifact coordinates, including colliding coordinates.
 
-## 5. Hiểu các hành động browse, read, add, edit và delete
+## 5. Understanding browse, read, add, edit, and delete Actions
 
-### 5.1. Repository view privileges
+### 5.1. Repository View Privileges
 
-Repository view privilege kiểm soát các hành động trên repository/format:
+Repository view privileges control actions on a repository/format:
 
-| Action | Ý nghĩa vận hành |
+| Action | Operational Meaning |
 | --- | --- |
-| Browse | Xem/list nội dung hoặc metadata qua browse UI/API |
-| Read | Đọc/tải artifact |
-| Add | Thêm nội dung, upload artifact |
-| Edit | Chỉnh sửa nội dung hoặc metadata theo cơ chế format |
-| Delete | Xóa nội dung |
+| Browse | View/list content or metadata via browse UI/API |
+| Read | Read/download artifacts |
+| Add | Add content, upload artifacts |
+| Edit | Edit content or metadata per format mechanics |
+| Delete | Delete content |
 
-Tên privilege thường có dạng:
+Privilege names typically look like:
 
 ~~~text
 nexus:repository-view:<format>:<repository>:<action>
 ~~~
 
-Ví dụ minh họa:
+Illustrative examples:
 
 ~~~text
 nexus:repository-view:maven2:maven-public:read
@@ -234,55 +234,55 @@ nexus:repository-view:maven2:maven-public:browse
 nexus:repository-view:maven2:maven-releases:add
 ~~~
 
-Tên format và repository phải khớp đối tượng được tạo trong Nexus. Chọn privilege thực tế từ UI/API; không tự gõ wildcard khi không hiểu phạm vi.
+Format and repository names must match objects created in Nexus. Select actual privileges from the UI/API; do not manually type wildcards without understanding their scope.
 
-### 5.2. Browse không đồng nghĩa download
+### 5.2. Browse Does Not Equal Download
 
-Một người có thể cần xem package tồn tại, version hoặc metadata nhưng không được tải nội dung. Nexus phân biệt browse và read.
+Someone may need to verify that a package, version, or metadata exists without downloading the content. Nexus distinguishes `browse` from `read`.
 
-Lịch sử version có ảnh hưởng: Nexus 3.57.0 thay đổi hành vi search và yêu cầu read trong một số trường hợp; từ 3.76.0, tìm kiếm được khôi phục để không còn đòi read theo cách cũ. Với use case chỉ xem qua search/browse mà không tải, tài liệu Sonatype hướng dẫn dùng nx-search-read và repository browse privilege theo format/repository. Kiểm tra hành vi đúng version đang triển khai.
+Version history matters: Nexus 3.57.0 changed search behavior to require `read` in certain cases; starting in 3.76.0, search was restored so it no longer requires `read` in the old way. For use cases that only inspect via search/browse without downloading, Sonatype documentation instructs using `nx-search-read` and repository `browse` privileges per format/repository. Verify behavior on the exact deployed version.
 
-Không cho rằng browse là một quyền đọc file khác tên. Hãy test:
+Do not assume `browse` is just another name for reading files. Test:
 - UI Browse.
 - Search API/UI.
 - Direct artifact GET.
 - Group artifact GET.
-- Download bằng package manager.
+- Downloads via package managers.
 
-Nguồn: [Sonatype Privileges](https://help.sonatype.com/en/privileges.html).
+Source: [Sonatype Privileges](https://help.sonatype.com/en/privileges.html).
 
-### 5.3. Add không phải quyền trên mọi repository
+### 5.3. Add Is Not Permission Across All Repositories
 
-Publisher được cấp add trên một hosted cụ thể có thể upload vào repository đó. Việc có read trên group không tự cấp add trên hosted member. Ngược lại, có quyền add trên hosted không tự cấp direct read trên group.
+A publisher granted `add` on a specific hosted repository can upload to that repository. Having `read` on a group does not automatically grant `add` on hosted members. Conversely, having `add` on a hosted repository does not automatically grant direct `read` on a group.
 
-Một thiết kế thường gặp:
-- Consumer: read trên group.
-- Publisher: add trên hosted release hoặc snapshot.
-- Release manager: browse/read hosted và thao tác promote theo quy trình.
+A common design:
+- Consumer: `read` on group.
+- Publisher: `add` on hosted releases or snapshots.
+- Release manager: `browse`/`read` on hosted and promotion operations per workflow.
 - Operator: repository administration.
-- Auditor: browse/search nhưng không download nếu policy hỗ trợ và đã test.
+- Auditor: `browse`/`search` without download if supported by policy and tested.
 
-### 5.4. Delete cần tách riêng
+### 5.4. Delete Should Be Separated
 
-Không cấp delete chỉ vì publisher cần upload. Xóa release có thể làm hỏng build tái lập, rollback hoặc deployment đang chạy. Cấp delete cho cleanup/operator theo quy trình retention và audit riêng.
+Do not grant `delete` just because a publisher needs to upload. Deleting releases can break reproducible builds, rollbacks, or active deployments. Grant `delete` to cleanup/operators under separate retention and audit workflows.
 
-### 5.5. Privilege wildcard
+### 5.5. Wildcard Privileges
 
-Privilege wildcard có thể cấp nhiều hành động trên repository/format. Ví dụ quyền kiểu:
+Wildcard privileges can grant multiple actions across repositories/formats. For example, a permission like:
 
 ~~~text
 nexus:repository-view:maven2:maven-central:*
 ~~~
 
-có phạm vi rộng hơn read/browse. Nếu user vẫn upload/xóa được dù role consumer chỉ có read, tìm wildcard ở các role khác hoặc role lồng nhau.
+has broader scope than `read`/`browse`. If a user can still upload/delete even though the consumer role only has `read`, search for wildcards in other roles or nested roles.
 
-## 6. Content Selectors: giới hạn theo namespace/path
+## 6. Content Selectors: Restricting by Namespace/Path
 
-### 6.1. Khi nào dùng?
+### 6.1. When to Use Them
 
-Repository view privilege thường áp dụng toàn repository. Nếu nhiều team chia sẻ cùng hosted repository và cần giới hạn upload/read theo namespace/path, **Content Selector** có thể nhắm đến nội dung cụ thể trong repository.
+Repository view privileges usually apply to an entire repository. If multiple teams share the same hosted repository and need upload/read restricted by namespace/path, a **Content Selector** can target specific content within the repository.
 
-Mô hình:
+Model:
 
 ~~~text
 Content Selector
@@ -291,105 +291,105 @@ Custom Privilege
       ↓
 Role
       ↓
-User hoặc Group
+User or Group
 ~~~
 
-Ví dụ một selector nhắm Maven path dưới namespace com/acme/payments. Cú pháp CSEL và field có thể phụ thuộc format; phải thử trên repository test trước khi áp dụng production.
+For example, a selector targeting Maven paths under the `com/acme/payments` namespace. CSEL syntax and fields can depend on format; always test on a test repository before applying to production.
 
-### 6.2. Quy trình cấu hình
+### 6.2. Configuration Workflow
 
-1. Tạo Content Selector ở Settings → Content Selectors.
-2. Đặt tên và search expression theo CSEL.
-3. Kiểm tra selector match đúng artifact cần thiết.
-4. Tạo custom privilege loại Repository Content Selector.
-5. Chọn selector, format, repository và action (browse/read/edit/add/delete) được yêu cầu.
-6. Gắn privilege vào role.
-7. Gán role cho user hoặc group.
-8. Test positive và negative cases.
-9. Review các role khác để bảo đảm không có wildcard/direct privilege mở rộng hơn.
+1. Create a Content Selector under Settings → Content Selectors.
+2. Give it a name and CSEL search expression.
+3. Verify the selector matches the intended artifacts.
+4. Create a custom privilege of type Repository Content Selector.
+5. Select the selector, format, repository, and required actions (`browse`/`read`/`edit`/`add`/`delete`).
+6. Attach the privilege to a role.
+7. Assign the role to a user or group.
+8. Run positive and negative tests.
+9. Review other roles to ensure no wildcards/direct privileges grant broader access.
 
-Nguồn: [Sonatype Content Selectors](https://help.sonatype.com/en/content-selectors.html).
+Source: [Sonatype Content Selectors](https://help.sonatype.com/en/content-selectors.html).
 
-### 6.3. Ví dụ logic namespace
+### 6.3. Namespace Logic Example
 
-Giả sử team Payments quản lý Maven groupId:
+Suppose the Payments team manages the Maven `groupId`:
 
 ~~~text
 com.acme.payments
 ~~~
 
-Mục tiêu:
-- Team Payments được upload/read trong namespace này theo cấu hình selector.
-- Team Analytics không được sửa namespace Payments.
-- Consumer chung vẫn read group theo policy.
-- Publisher Payments không được delete release nếu không có quyền.
+Goals:
+- Team Payments can upload/read within this namespace per selector configuration.
+- Team Analytics cannot modify the Payments namespace.
+- General consumers still read the group per policy.
+- Payments publishers cannot delete releases if ungranted.
 
-Không lấy ví dụ selector trong bài làm biểu thức production dùng ngay. Viết CSEL đúng theo component path của format và test với tọa độ thực. Một selector match sai có thể cấp quyền quá rộng hoặc khiến publish lỗi.
+Do not take example selectors from this lesson straight to production. Write CSEL matching your format's component paths and test with real coordinates. A mismatched selector can grant overly broad access or break publishing.
 
-### 6.4. Content Selector không tạo deny rule
+### 6.4. Content Selectors Do Not Create Deny Rules
 
-Content Selector privilege cũng là cơ chế cấp quyền cho content phù hợp. Nó không phủ định repository-wide privilege đã được user nhận từ role khác. Nếu user có wildcard add/delete trên toàn repository, selector read-only không làm giảm quyền đó.
+A Content Selector privilege is also a mechanism for granting permissions on matching content. It does not negate repository-wide privileges a user already receives from another role. If a user holds wildcard `add`/`delete` across the entire repository, a read-only selector does not reduce those permissions.
 
-## 7. Thiết kế role cho repository group
+## 7. Designing Roles for Repository Groups
 
-### 7.1. Vai trò consumer
+### 7.1. Consumer Role
 
-Consumer cần cài dependency qua group. Role ví dụ:
+Consumers need to install dependencies through the group. Example role:
 
 ~~~text
 role: artifact-consumer
 privileges:
   - read on maven-public
-  - browse on maven-public (nếu cần)
+  - browse on maven-public (if needed)
 ~~~
 
-Đây là logic role, không phải YAML cấu hình Nexus. Consumer không cần add/edit/delete, repository administration hoặc user management.
+This represents role logic, not Nexus configuration YAML. Consumers do not need `add`/`edit`/`delete`, repository administration, or user management.
 
 ### 7.2. Publisher
 
-Publisher phát hành vào hosted cụ thể:
+Publishers release into specific hosted repositories:
 
 ~~~text
 role: billing-release-publisher
 privileges:
-  - add on maven-releases (hoặc hosted được giao)
-  - read/browse nếu quy trình publish cần kiểm tra artifact
+  - add on maven-releases (or assigned hosted)
+  - read/browse if the publishing process needs to inspect artifacts
 ~~~
 
-Không cấp quyền add trên group chỉ vì group là URL consumer. Không cấp delete nếu publisher không thực hiện cleanup.
+Do not grant `add` on the group just because the group is the consumer URL. Do not grant `delete` if the publisher does not perform cleanup.
 
-Nếu cần giới hạn publisher theo namespace trong repository dùng chung, cân nhắc content selector và custom privilege được hỗ trợ cho format. Nếu không thể giới hạn an toàn, chia hosted repository theo team/product.
+If publishers must be scoped by namespace inside a shared repository, consider content selectors and custom privileges supported for the format. If safe scoping is not possible, split hosted repositories by team/product.
 
 ### 7.3. Operator
 
-Operator cần quản lý repository config, group membership, proxy URL, connector, blob store hoặc policy tùy trách nhiệm. Những quyền đó nằm ở nhóm quản trị repository/system, không phải consumer content role.
+Operators need to manage repository configs, group memberships, proxy URLs, connectors, blob stores, or policies depending on their responsibilities. Those permissions sit in the repository/system administration group, not consumer content roles.
 
-Phân biệt operator với global administrator. Chỉ cấp chức năng quản trị cần thiết và duy trì ít nhất một nhóm admin khẩn cấp được bảo vệ theo quy trình.
+Distinguish operators from global administrators. Grant only the administrative functions needed and maintain at least one emergency admin group protected by procedure.
 
-### 7.4. Ma trận vai trò tham khảo
+### 7.4. Reference Role Matrix
 
-| Vai trò | Group read | Group browse | Hosted add | Hosted delete | Manage repository |
+| Role | Group read | Group browse | Hosted add | Hosted delete | Manage repository |
 | --- | --- | --- | --- | --- | --- |
-| Developer consumer | Có | Theo nhu cầu | Không | Không | Không |
-| CI consumer | Có | Thường không cần | Không | Không | Không |
-| CI publisher | Theo nhu cầu | Theo nhu cầu | Có, đúng hosted | Không | Không |
-| Release manager | Có | Có | Theo quy trình | Theo approval | Không hoặc hạn chế |
-| Repository operator | Theo nhu cầu | Có | Theo trách nhiệm | Theo quy trình | Có, theo phạm vi |
-| Auditor | Theo policy | Có | Không | Không | Không |
+| Developer consumer | Yes | As needed | No | No | No |
+| CI consumer | Yes | Usually unneeded | No | No | No |
+| CI publisher | As needed | As needed | Yes, right hosted | No | No |
+| Release manager | Yes | Yes | Per workflow | Per approval | No or restricted |
+| Repository operator | Per task | Yes | Per responsibility | Per workflow | Yes, within scope |
+| Auditor | Per policy | Yes | No | No | No |
 
-Quyền thực tế cần được kiểm tra cùng các role khác của user. Bảng không phải một deny matrix; privilege từ nhiều role được cộng lại.
+Actual permissions must be evaluated alongside the user's other roles. This table is not a deny matrix; privileges from multiple roles add together.
 
-## 8. Anonymous access và default role
+## 8. Anonymous Access and Default Role
 
-### 8.1. Anonymous là một identity
+### 8.1. Anonymous Is an Identity
 
-Nexus có user anonymous và role mặc định có thể cấp browse/read trên repository. Nếu anonymous access bật và privilege quá rộng, người không đăng nhập có thể đọc nội dung qua group endpoint.
+Nexus has an anonymous user and a default role that can grant browse/read on repositories. If anonymous access is enabled and privileges are overly broad, unauthenticated users can read content via group endpoints.
 
-Một group có member hosted private không tự làm member private nếu anonymous có quyền read group. Group privilege cấp quyền truy cập nội dung member khi request qua group. Vì vậy, một group public có thể làm lộ artifact hosted được đưa vào group.
+Having a private hosted member in a group does not keep that member private if `anonymous` has `read` on the group. Group privileges grant access to member content when requested via the group. Thus, a public group can expose hosted artifacts placed inside that group.
 
-### 8.2. Kiểm tra anonymous ở cả hai đường
+### 8.2. Checking Anonymous on Both Paths
 
-Kiểm tra từ client sạch không có credential:
+Test from a clean client with no credentials:
 
 ~~~bash
 curl --silent --show-error --output /dev/null --write-out "%{http_code}\n" \
@@ -399,116 +399,116 @@ curl --silent --show-error --output /dev/null --write-out "%{http_code}\n" \
   https://nexus.example.internal/repository/maven-releases/com/acme/app/1.0/app-1.0.jar
 ~~~
 
-Các URL là ví dụ. So:
+URLs are examples. Compare:
 - Group endpoint.
-- Member endpoint trực tiếp.
-- Browse/search endpoint nếu dùng.
-- Consumer có credential.
-- Anonymous không có credential.
+- Direct member endpoint.
+- Browse/search endpoints if used.
+- Authenticated consumer.
+- Unauthenticated anonymous.
 
-Máy developer có thể còn credential trong Maven settings, npm config hoặc Docker credential store; hãy sử dụng profile sạch để kiểm tra anonymous thật.
+Developer machines may retain credentials in Maven settings, npm config, or Docker credential stores; use a clean profile to verify true anonymous behavior.
 
-### 8.3. Quy tắc bảo vệ group
+### 8.3. Rules for Protecting Groups
 
-Nếu group chứa nội dung private:
-- Không cấp anonymous read trên group đó.
-- Tạo group public riêng với member đã được phân loại public.
-- Kiểm tra direct hosted endpoint và group endpoint.
-- Kiểm tra proxy/group không expose private upstream credential.
-- Test từ ngoài network trust boundary theo thiết kế.
+If a group contains private content:
+- Do not grant anonymous read on that group.
+- Create a separate public group containing only members classified as public.
+- Test both direct hosted endpoints and group endpoints.
+- Verify proxies/groups do not expose private upstream credentials.
+- Test from outside the network trust boundary per design.
 
-Nguồn: [Sonatype Access Control](https://help.sonatype.com/en/access-control.html) và [Users](https://help.sonatype.com/en/users.html).
+Sources: [Sonatype Access Control](https://help.sonatype.com/en/access-control.html) and [Users](https://help.sonatype.com/en/users.html).
 
-## 9. Tác động của group với từng đường truy cập
+## 9. Group Impact Across Each Access Path
 
-### 9.1. Bảng quyết định
+### 9.1. Decision Table
 
-Giả sử:
-- User U có read/browse trên group G.
-- G chứa hosted H và proxy P.
-- U không có privilege trực tiếp trên H hoặc P.
+Suppose:
+- User U has `read`/`browse` on group G.
+- G contains hosted H and proxy P.
+- U has no direct privileges on H or P.
 
-| Request | Kết quả cần hiểu |
+| Request | Result to Understand |
 | --- | --- |
-| Đọc artifact qua G | Có thể được phép theo quyền G |
-| Browse qua G | Có thể được phép theo browse G |
-| Search theo G | Phụ thuộc search privilege/version |
-| Đọc trực tiếp qua H | Không được suy ra từ quyền G |
-| Browse trực tiếp H | Không được suy ra từ quyền G |
-| Đọc trực tiếp P | Không được suy ra từ quyền G |
-| Upload trực tiếp H | Cần add privilege trên H |
-| Upload qua G | Không phải thiết kế publish; cần endpoint và quyền format phù hợp |
-| Thay group member | Cần quyền quản lý repository/group |
-| Đọc group khác | Cần privilege của group đó |
+| Read artifact via G | May be allowed per G permissions |
+| Browse via G | May be allowed per G browse |
+| Search on G | Depends on search privilege/version |
+| Read directly via H | Not inferred from G permissions |
+| Browse H directly | Not inferred from G permissions |
+| Read directly via P | Not inferred from G permissions |
+| Upload directly to H | Requires `add` privilege on H |
+| Upload via G | Not the publish design; requires suitable endpoint and format permissions |
+| Change group members | Requires repository/group management permission |
+| Read another group | Requires privileges on that group |
 
-Điểm quyết định là **URL/repository nhận request**. Cùng một file có thể truy cập qua group thành công nhưng truy cập trực tiếp member thất bại.
+The deciding factor is the **URL/repository receiving the request**. The same file may succeed when accessed via a group yet fail when accessed directly on a member.
 
-### 9.2. Search là một luồng riêng cần kiểm thử
+### 9.2. Search Is a Separate Flow That Must Be Tested
 
-Search có privilege riêng và hành vi từng thay đổi theo Nexus release. Không suy ra rằng browse/read group sẽ luôn cho phép mọi dạng search hoặc ngược lại. Nếu yêu cầu audit chỉ xem tên/version mà không download, kiểm tra nx-search-read cùng browse privileges theo tài liệu version.
+Search has its own privileges and behavior that has changed across Nexus releases. Do not assume group browse/read automatically enables every form of search or vice versa. If an audit requirement only needs viewing names/versions without downloading, test `nx-search-read` alongside browse privileges per your version's documentation.
 
-### 9.3. Package client có thể tạo nhiều request
+### 9.3. Package Clients May Send Multiple Requests
 
-Maven/npm/Docker không chỉ gửi một request. Client có thể:
-- Tra metadata/index.
-- Resolve version/dependency.
-- Tải manifest/descriptor.
-- Tải asset/layer/tarball.
-- Gửi checksum hoặc request kiểm tra bổ sung.
+Maven/npm/Docker do not send just a single request. Clients may:
+- Look up metadata/indexes.
+- Resolve versions/dependencies.
+- Fetch manifests/descriptors.
+- Download assets/layers/tarballs.
+- Send checksum or supplementary validation requests.
 
-Một user có thể vượt qua metadata request nhưng thất bại khi lấy asset nếu privilege hoặc endpoint khác. Khi test, dùng client gốc và log verbose đã lọc secret để nhìn toàn bộ flow.
+A user may pass metadata requests yet fail when fetching assets if privileges or endpoints differ. During tests, use the native client and secret-scrubbed verbose logs to observe the full flow.
 
-## 10. Kiểm thử tác động của quyền một cách có hệ thống
+## 10. Systematically Testing Permission Impact
 
-### 10.1. Xác định identity và privilege hiệu lực
+### 10.1. Identifying Effective Identity and Privileges
 
-Trước khi kiểm thử, thu thập:
+Before testing, gather:
 
-- User hoặc service account đang dùng.
-- Local/external realm và external group mapping.
-- Tất cả role trực tiếp và role lồng nhau.
-- Default/anonymous role nếu request không auth.
-- Repository view privilege.
-- Content selector privilege.
-- Wildcard privilege.
+- User or service account in use.
+- Local/external realm and external group mappings.
+- All direct roles and nested roles.
+- Default/anonymous role if requests are unauthenticated.
+- Repository view privileges.
+- Content selector privileges.
+- Wildcard privileges.
 - Admin/system privileges.
-- Group membership, member order và repository status.
+- Group memberships, member order, and repository statuses.
 
-Không chỉ nhìn một role được gán trong ticket. Cần biết toàn bộ quyền hiệu lực.
+Do not inspect only the one role assigned in a ticket. You need the full set of effective permissions.
 
-### 10.2. Ma trận kiểm thử tối thiểu
+### 10.2. Minimum Test Matrix
 
 | Identity | Group read | Group browse | Direct member read | Hosted add | Hosted delete |
 | --- | --- | --- | --- | --- | --- |
-| Consumer | Cho phép | Theo policy | Từ chối nếu không được cấp trực tiếp | Từ chối | Từ chối |
-| Publisher | Theo nhu cầu | Theo nhu cầu | Theo privilege riêng | Cho phép trên hosted được giao | Từ chối |
-| Operator | Theo nhiệm vụ | Cho phép | Theo nhiệm vụ | Theo nhiệm vụ | Theo approval |
-| Anonymous | Theo public policy | Theo public policy | Theo member policy | Từ chối | Từ chối |
+| Consumer | Allow | Per policy | Deny unless granted directly | Deny | Deny |
+| Publisher | As needed | As needed | Per separate privilege | Allow on assigned hosted | Deny |
+| Operator | Per task | Allow | Per task | Per task | Per approval |
+| Anonymous | Per public policy | Per public policy | Per member policy | Deny | Deny |
 
-Đây là kết quả kỳ vọng cho mô hình thiết kế, không phải kết quả bắt buộc của mọi instance. Role khác, default role và wildcard có thể làm kết quả khác.
+These are expected outcomes for the design model, not guaranteed outcomes on every instance. Other roles, the default role, and wildcards can alter results.
 
-### 10.3. Test positive và negative
+### 10.3. Positive and Negative Tests
 
-Mỗi privilege cần ít nhất:
-- **Positive test:** hành động được phép thành công.
-- **Negative test:** hành động ngoài phạm vi bị từ chối.
-- **Boundary test:** cùng content qua group và member trực tiếp.
-- **Identity test:** request có credential và không credential.
-- **Inheritance test:** user có nhiều role hoặc external group.
-- **Collision test:** hai member có cùng path/version.
+Each privilege needs at least:
+- **Positive test:** allowed actions succeed.
+- **Negative test:** out-of-scope actions are denied.
+- **Boundary test:** same content via group vs. direct member.
+- **Identity test:** requests with credentials and without credentials.
+- **Inheritance test:** users with multiple roles or external groups.
+- **Collision test:** two members sharing the same path/version.
 
-Ví dụ consumer:
-1. GET asset qua group: thành công.
-2. GET cùng asset qua hosted trực tiếp: bị từ chối nếu không có direct privilege.
-3. PUT asset vào hosted: bị từ chối.
-4. Browse group: theo policy.
-5. Anonymous request: kết quả theo default anonymous role.
+Consumer example:
+1. GET asset via group: succeeds.
+2. GET same asset via hosted directly: denied if no direct privilege exists.
+3. PUT asset to hosted: denied.
+4. Browse group: per policy.
+5. Anonymous request: matches default anonymous role.
 
-## 11. Thực hành kiểm tra qua HTTP và client gốc
+## 11. Hands-On Verification via HTTP and Native Clients
 
-### 11.1. Kiểm tra HTTP read
+### 11.1. Testing HTTP Read
 
-Dùng URL artifact đã biết:
+Use a known artifact URL:
 
 ~~~bash
 curl --fail --silent --show-error \
@@ -517,11 +517,11 @@ curl --fail --silent --show-error \
   "https://nexus.example.internal/repository/maven-public/com/acme/app/1.0/app-1.0.jar"
 ~~~
 
-Sau đó thử direct member URL với cùng account. Không bật shell tracing hoặc in credential. Ghi status, endpoint và hash để so nội dung.
+Then test the direct member URL with the same account. Do not enable shell tracing or print credentials. Record status, endpoint, and hash to compare contents.
 
-### 11.2. Kiểm tra upload
+### 11.2. Testing Upload
 
-Publisher upload vào hosted đã được cấp:
+Publisher uploads to the granted hosted repository:
 
 ~~~bash
 curl --fail --show-error \
@@ -530,11 +530,11 @@ curl --fail --show-error \
   "https://nexus.example.internal/repository/raw-staging/authz-test/smoke-test.txt"
 ~~~
 
-Consumer read-only thực hiện cùng thao tác trong repository lab; request phải bị từ chối. Không dùng production release path cho negative upload test.
+A read-only consumer executes the same operation in a lab repository; the request must be denied. Do not use production release paths for negative upload tests.
 
-### 11.3. Kiểm tra bằng Maven
+### 11.3. Testing with Maven
 
-Cấu hình một Maven mirror tới group và chạy resolve dependency bằng account consumer. Sau đó thử direct member endpoint trong môi trường test hoặc dùng URL được cấu hình riêng để xác định quyền member.
+Configure a Maven mirror pointing to the group and run dependency resolution using the consumer account. Then test the direct member endpoint in a test environment or via a separately configured URL to verify member permissions.
 
 ~~~bash
 mvn -U dependency:get \
@@ -542,130 +542,130 @@ mvn -U dependency:get \
   -DremoteRepositories=nexus-group::default::https://nexus.example.internal/repository/maven-public/
 ~~~
 
-Lệnh và option có thể khác với cấu hình settings.xml của tổ chức. Không để password trong command line; dùng Maven settings server credentials hoặc secret injection phù hợp. Client có thể cache artifact local; dùng local repository riêng trong lab khi cần chứng minh request thực sự tới Nexus.
+Commands and options may differ from your organization's `settings.xml` configuration. Never put passwords on the command line; use Maven settings server credentials or proper secret injection. Clients may cache artifacts locally; use a dedicated local repository in the lab when you need to prove requests actually reach Nexus.
 
-### 11.4. Kiểm tra bằng npm hoặc Docker
+### 11.4. Testing with npm or Docker
 
-Với npm, phân biệt group URL cài package và hosted URL publish; với Docker, phân biệt endpoint group/pull và hosted/push. Không giả định một user có quyền read group cũng có quyền publish vào member hosted.
+For npm, distinguish the group URL for installing packages from the hosted URL for publishing; for Docker, distinguish the group/pull endpoint from the hosted/push endpoint. Never assume a user with group read also has permission to publish to a hosted member.
 
-Dùng lệnh client gốc, credential store sạch và image/package chưa có trong cache khi kiểm tra. Kết hợp Nexus access logs để xác định request đi qua group hay direct member.
+Use native client commands, a clean credential store, and uncached images/packages when testing. Combine with Nexus access logs to verify whether requests hit the group or a direct member.
 
-## 12. Search, browse và quyền tối thiểu
+## 12. Search, Browse, and Least Privilege
 
-### 12.1. Use case chỉ xem metadata
+### 12.1. Metadata-Only Use Cases
 
-Một số team audit cần xem tên, version hoặc metadata để đối chiếu inventory, nhưng không được download binary. Có thể thiết kế bằng:
-- nx-search-read.
-- Repository browse privilege.
-- Không cấp repository read nếu version/use case cho phép tách biệt.
+Some audit teams need to view names, versions, or metadata for inventory reconciliation without downloading binaries. This can be designed using:
+- `nx-search-read`.
+- Repository `browse` privilege.
+- No repository `read` if the version/use case allows separating them.
 
-Tài liệu Sonatype nêu hành vi search đã thay đổi: Nexus 3.57.0 từng yêu cầu nx-repository-view read để search; từ 3.76.0, hành vi được khôi phục để search không cần read theo cách đó. Vì vậy, test trên đúng version và không sao chép role cũ một cách máy móc.
+Sonatype documentation notes that search behavior has changed: Nexus 3.57.0 once required `nx-repository-view` `read` to search; starting in 3.76.0, behavior was restored so search does not require `read` that way. Therefore, test on your exact version rather than mechanically copying old roles.
 
-### 12.2. Browse không đồng nghĩa không có rủi ro
+### 12.2. Browse Is Not Risk-Free
 
-Metadata có thể tiết lộ tên package private, version nội bộ, path và thời điểm phát hành. Dù không tải binary, browse/search vẫn có thể làm lộ thông tin kiến trúc. Cấp browse theo nhu cầu và đánh giá dữ liệu metadata.
+Metadata can reveal private package names, internal versions, paths, and release timestamps. Even without binary downloads, browse/search can still leak architectural details. Grant `browse` as needed and assess metadata sensitivity.
 
-### 12.3. Role theo công việc
+### 12.3. Roles by Job Function
 
-Cấu trúc role có thể gồm:
-- artifact-consumer.
-- team-a-publisher.
-- release-manager.
-- repository-operator.
-- artifact-auditor.
+Role structure might include:
+- `artifact-consumer`.
+- `team-a-publisher`.
+- `release-manager`.
+- `repository-operator`.
+- `artifact-auditor`.
 
-Tên role là convention. Mỗi role cần mô tả owner, privilege, repository, selector nếu có, review date và quy trình cấp/thu hồi.
+Role names are conventions. Each role should document its owner, privileges, repositories, selectors if any, review date, and grant/revocation workflow.
 
-## 13. Troubleshooting quyền qua group
+## 13. Troubleshooting Group Permissions
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Cách xác minh |
+| Symptom | Causes to Check | How to Verify |
 | --- | --- | --- |
-| Group URL trả 403 | User thiếu privilege trên group hoặc anonymous policy | Xem role hiệu lực và group read |
-| Group URL tải được nhưng direct member trả 403 | Chỉ có quyền group | Đây là hành vi dự kiến; kiểm tra member privilege |
-| Direct member vẫn tải được dù không có role dự kiến | Role khác, wildcard hoặc anonymous | Kiểm tra tất cả role/default role |
-| Consumer upload được | Add/wildcard được cấp từ role khác | Tìm repository-view add và wildcard |
-| Browse được nhưng download bị từ chối | Có browse nhưng thiếu read | Test GET artifact cụ thể |
-| Search hoạt động ngoài dự kiến | Search privilege và version behavior | Kiểm tra nx-search-read, browse/read và version |
-| Group trả artifact sai version/content | Member order hoặc path collision | Tải từ từng member và so checksum |
-| Hosted có artifact nhưng group không thấy | Group thiếu member, trạng thái member hoặc path | Kiểm tra membership và request log |
-| Anonymous đọc được hosted qua group | Anonymous có read trên group | Thử client sạch và xem anonymous role |
-| Gỡ một role nhưng user vẫn có quyền | Privilege được cấp từ role khác/group mapping | Tính lại quyền hợp nhất |
-| Content selector không giới hạn như mong đợi | Selector expression sai hoặc privilege rộng hơn | Test CSEL, custom privilege và wildcard |
-| UI Browse khác REST/client | API path và privilege khác nhau | Ghi chính xác endpoint/action |
-| Sau thay role vẫn thấy hành vi cũ | Permissions cache hoặc client credential/cache | Kiểm tra version, role change, thử lại từ client sạch |
+| Group URL returns 403 | User lacks privilege on group or anonymous policy | Check effective roles and group read |
+| Group URL downloads, direct member returns 403 | Only has group permission | Expected behavior; verify member privileges |
+| Direct member still downloads without expected role | Another role, wildcard, or anonymous | Check all roles/default role |
+| Consumer can upload | `add`/wildcard granted by another role | Find repository-view add and wildcards |
+| Can browse yet download denied | Has `browse` without `read` | Test GET for specific artifact |
+| Search behaves unexpectedly | Search privilege and version behavior | Check `nx-search-read`, `browse`/`read`, and version |
+| Group returns wrong artifact version/content | Member order or path collision | Download from each member and compare checksums |
+| Hosted has artifact but group does not show it | Missing member in group, member state, or path | Check membership and request logs |
+| Anonymous reads hosted via group | Anonymous has `read` on group | Test with clean client and inspect anonymous role |
+| Removed a role yet user retains permission | Privilege granted by another role/group mapping | Recompute combined permissions |
+| Content selector does not restrict as expected | Wrong selector expression or broader privilege | Test CSEL, custom privileges, and wildcards |
+| UI Browse differs from REST/client | Different API paths and privileges | Record exact endpoint/action |
+| Old behavior persists after role change | Permissions cache or client credentials/cache | Check version, role changes, retest from clean client |
 
-### 13.1. Checklist điều tra
+### 13.1. Investigation Checklist
 
-1. Ghi user/service account và realm.
-2. Xác định URL request là group hay member trực tiếp.
-3. Xác định HTTP method và action (browse/read/add/edit/delete).
-4. Liệt kê toàn bộ role hiệu lực.
-5. Kiểm tra wildcard và default/anonymous role.
-6. Kiểm tra repository privilege đúng format/name.
-7. Kiểm tra selector nếu dùng.
-8. Kiểm tra group members và thứ tự.
-9. Kiểm tra member trực tiếp bằng cùng identity.
-10. Đối chiếu log và phiên bản Nexus.
-11. Lặp lại bằng profile credential sạch.
-12. Ghi root cause và kiểm thử positive/negative sau sửa.
+1. Record user/service account and realm.
+2. Determine whether the request URL is a group or a direct member.
+3. Determine HTTP method and action (`browse`/`read`/`add`/`edit`/`delete`).
+4. List all effective roles.
+5. Check wildcards and default/anonymous roles.
+6. Check repository privileges for exact format/name.
+7. Check selectors if used.
+8. Check group members and order.
+9. Test direct member with the same identity.
+10. Cross-check logs and Nexus version.
+11. Repeat with a clean credential profile.
+12. Record root cause and run positive/negative tests after fixing.
 
-### 13.2. Permissions cache
+### 13.2. Permissions Cache
 
-Tài liệu Access Control nêu Permissions Cache được giới thiệu mới trong 3.89.0 và bật mặc định; nó lưu kết quả permission đã tính để tái sử dụng. Nexus tự clear cache khi có một số thay đổi security như cập nhật role hoặc authorization settings. Trước khi kết luận quyền cũ vẫn tồn tại sau thay đổi, kiểm tra thay đổi đã lưu, version và log. Không tự sửa cấu hình cache chỉ vì một lần test chưa phản ánh thay đổi.
+Access Control documentation notes that a Permissions Cache was newly introduced in 3.89.0 and enabled by default; it caches computed permission results for reuse. Nexus automatically clears the cache on certain security changes such as updating roles or authorization settings. Before concluding old permissions persist after a change, verify the change was saved, check the version, and inspect logs. Do not modify cache settings just because a single test did not reflect a change.
 
-Nếu cần điều chỉnh cache theo hướng dẫn hỗ trợ, phải dùng đúng thuộc tính và hướng dẫn của version đang chạy. Không tắt cache production theo phản xạ; xác định vấn đề bằng test lặp lại và audit evidence.
+If cache tuning is needed per support guidance, use the exact properties and documentation for your running version. Do not reflexively disable caching in production; isolate the issue through repeatable tests and audit evidence.
 
-Nguồn: [Sonatype Access Control](https://help.sonatype.com/en/access-control.html).
+Source: [Sonatype Access Control](https://help.sonatype.com/en/access-control.html).
 
-## 14. Quản trị thay đổi quyền và audit
+## 14. Permission Change Governance and Auditing
 
-### 14.1. Mọi thay đổi quyền cần có lý do
+### 14.1. Every Permission Change Needs Justification
 
-Change record nên có:
-- Requester và approver.
+A change record should include:
+- Requester and approver.
 - User/group/service account.
-- Role được thêm/gỡ.
-- Privilege và repository/group.
-- Content selector nếu có.
-- Hành động được phép.
-- Negative tests cần đạt.
-- Thời điểm áp dụng và review date.
+- Roles added/removed.
+- Privileges and repositories/groups.
+- Content selectors if any.
+- Allowed actions.
+- Negative tests required to pass.
+- Application timestamp and review date.
 
-Không chỉ ghi “cấp quyền Nexus”. Nêu rõ endpoint, repository và hành động.
+Do not simply write "grant Nexus access." Specify the endpoint, repository, and actions.
 
-### 14.2. Audit định kỳ
+### 14.2. Periodic Audits
 
-Định kỳ rà soát:
-- User không còn owner.
-- Service account token/role đã lỗi thời.
-- User có wildcard hoặc admin role không cần thiết.
-- Anonymous role được cấp read trên group private.
-- Group membership thay đổi làm lộ member.
-- Content selector không còn phù hợp.
-- Publisher có delete privilege.
-- User có quyền trực tiếp trên member ngoài nhu cầu.
-- External group mapping không đồng bộ với trách nhiệm.
+Periodically review:
+- Users without an active owner.
+- Stale service account tokens/roles.
+- Users with unnecessary wildcards or admin roles.
+- Anonymous role granted `read` on private groups.
+- Group membership changes exposing members.
+- Outdated content selectors.
+- Publishers holding `delete` privileges.
+- Users with direct member permissions beyond requirements.
+- External group mappings out of sync with responsibilities.
 
-Nexus không tự đồng bộ mọi thay đổi user/group từ IdP trong mọi mô hình; kiểm tra provisioning/deprovisioning theo cơ chế identity được cấu hình. Xem [Authentication](https://help.sonatype.com/en/authentication.html).
+Nexus does not automatically sync every user/group change from an IdP in all models; verify provisioning/deprovisioning per your configured identity mechanism. See [Authentication](https://help.sonatype.com/en/authentication.html).
 
-### 14.3. Khi quyền bị cấp quá rộng
+### 14.3. When Permissions Are Overly Broad
 
-1. Xác định privilege nguồn và toàn bộ user bị ảnh hưởng.
-2. Gỡ wildcard/admin privilege ở role nguồn.
-3. Kiểm tra inherited/nested roles và external role mappings.
-4. Kiểm tra default anonymous role.
-5. Test lại group URL và member URL.
-6. Xác nhận publisher/consumer vẫn làm đúng nhiệm vụ.
-7. Ghi audit/change evidence.
-8. Theo dõi các request bị từ chối sau khi thu hẹp.
+1. Identify the source privilege and all affected users.
+2. Remove wildcard/admin privileges from the source role.
+3. Inspect inherited/nested roles and external role mappings.
+4. Inspect the default anonymous role.
+5. Retest group URLs and member URLs.
+6. Confirm publishers/consumers can still do their jobs.
+7. Record audit/change evidence.
+8. Monitor denied requests after narrowing.
 
-Không thêm một role “deny” giả định để che quyền rộng; mô hình là grant-based.
+Do not add a hypothetical "deny" role to mask broad permissions; the model is grant-based.
 
-## 15. Bài thực hành: chứng minh quyền group và member khác nhau
+## 15. Hands-On Exercise: Proving Group and Member Permissions Differ
 
-### 15.1. Bối cảnh lab
+### 15.1. Lab Context
 
-Tạo ba repository cùng format Maven2:
+Create three repositories in the Maven2 format:
 
 ~~~text
 maven-hosted-lab (hosted)
@@ -675,79 +675,79 @@ maven-group-lab (group)
   - maven-proxy-lab
 ~~~
 
-Chuẩn bị artifact thử:
+Prepare a test artifact:
 
 ~~~text
 com.acme.training:demo-lib:1.0.0
 ~~~
 
-Tạo ba identity:
-- consumer-lab: đọc qua group.
-- publisher-lab: upload vào hosted.
-- operator-lab: quản trị repository/role theo lab.
+Create three identities:
+- `consumer-lab`: reads through the group.
+- `publisher-lab`: uploads to hosted.
+- `operator-lab`: administers lab repositories/roles.
 
-### 15.2. Phần A — Cấp role
+### 15.2. Part A — Assign Roles
 
 Consumer:
-- Read trên maven-group-lab.
-- Browse trên group nếu cần.
-- Không cấp trực tiếp read/add/delete trên member.
+- `read` on `maven-group-lab`.
+- `browse` on the group if needed.
+- No direct `read`/`add`/`delete` on members.
 
 Publisher:
-- Add trên maven-hosted-lab.
-- Read/browse nếu quy trình upload cần.
-- Không cấp delete hoặc repository administration.
+- `add` on `maven-hosted-lab`.
+- `read`/`browse` if upload workflow requires.
+- No `delete` or repository administration.
 
 Operator:
-- Quyền quản trị cần thiết cho lab.
-- Không dùng identity này để chạy test consumer.
+- Required administrative permissions for the lab.
+- Do not use this identity to run consumer tests.
 
-Trước khi test, xác nhận consumer không nhận role từ external group hoặc default role làm thay đổi kết quả.
+Before testing, verify the consumer does not receive roles from external groups or the default role that alter results.
 
-### 15.3. Phần B — Kiểm tra đường group và direct member
+### 15.3. Part B — Test Group Path and Direct Member Path
 
-Với consumer-lab:
-1. GET artifact qua maven-group-lab.
-2. GET cùng artifact qua maven-hosted-lab trực tiếp.
+With `consumer-lab`:
+1. GET artifact via `maven-group-lab`.
+2. GET same artifact directly via `maven-hosted-lab`.
 3. Browse group.
-4. Browse hosted trực tiếp.
-5. Thử upload vào hosted.
-6. Ghi status và nội dung response.
+4. Browse hosted directly.
+5. Attempt upload to hosted.
+6. Record statuses and response bodies.
 
-Kết quả dự kiến: request qua group được cho phép theo group read; direct member không được cấp quyền từ group; upload bị từ chối.
+Expected result: request via group is allowed per group `read`; direct member is not granted access by the group; upload is denied.
 
-### 15.4. Phần C — Kiểm tra additive privilege
+### 15.4. Part C — Test Additive Privileges
 
-Tạo role lab rộng có privilege wildcard trên hosted. Gán thêm role read-only cho cùng user. Kiểm tra user có upload/delete được không.
+Create a broad lab role with a wildcard privilege on hosted. Also assign the read-only role to the same user. Test whether the user can upload/delete.
 
-Sau đó gỡ wildcard từ role nguồn, lặp lại. Quan sát rằng role read-only không thể phủ định quyền wildcard; phải thu hồi privilege ở nơi đã cấp.
+Then remove the wildcard from the source role and repeat. Observe that the read-only role cannot negate the wildcard permission; the privilege must be revoked where it was granted.
 
-Chỉ làm trong repository/user lab.
+Perform this only on lab repositories/users.
 
-### 15.5. Phần D — Kiểm tra Content Selector
+### 15.5. Part D — Test Content Selectors
 
-Nếu format/version hỗ trợ:
-1. Tạo selector nhắm namespace com/acme/training.
-2. Tạo custom privilege cho selector và action add/read phù hợp.
-3. Gán role cho publisher-lab.
-4. Upload vào namespace match.
-5. Thử namespace khác.
-6. Kiểm tra direct repository-wide privilege hoặc wildcard có làm vượt selector không.
+If supported by format/version:
+1. Create a selector targeting the `com/acme/training` namespace.
+2. Create a custom privilege for the selector and appropriate `add`/`read` actions.
+3. Assign the role to `publisher-lab`.
+4. Upload to the matching namespace.
+5. Test another namespace.
+6. Verify whether direct repository-wide privileges or wildcards bypass the selector.
 
-Ghi expression đã dùng và các sample path match/non-match; không đưa selector vào production khi chưa review.
+Record the expression used and sample matching/non-matching paths; do not move selectors to production unreviewed.
 
-### 15.6. Phần E — Kiểm tra anonymous và group order
+### 15.6. Part E — Test Anonymous and Group Order
 
-1. Dùng client sạch không credential để GET group URL.
-2. GET direct hosted URL.
-3. Đối chiếu anonymous role.
-4. Đổi thứ tự member trong lab nếu có hai artifact trùng path.
-5. Gửi lại request group và so checksum/version.
-6. Khôi phục member order sau test.
+1. Use a clean client with no credentials to GET the group URL.
+2. GET the direct hosted URL.
+3. Cross-check the anonymous role.
+4. Change member order in the lab if two artifacts share the same path.
+5. Re-send the group request and compare checksums/versions.
+6. Restore member order after the test.
 
-Không đưa artifact private vào group public trong môi trường production để thử.
+Never put private artifacts into a production public group to test.
 
-### 15.7. Phiếu bằng chứng
+### 15.7. Evidence Form
 
 ~~~text
 Nexus version/edition:
@@ -776,38 +776,38 @@ Corrective change:
 Reviewer/owner:
 ~~~
 
-### 15.8. Checklist nghiệm thu
+### 15.8. Acceptance Checklist
 
-| Hạng mục | Bằng chứng đạt |
+| Item | Passing Evidence |
 | --- | --- |
-| Group/member được phân biệt | URL và repository name ghi rõ |
-| Group read được kiểm tra | Consumer đọc qua group |
-| Direct member được kiểm tra | Không suy quyền từ group |
-| Additive role được chứng minh | Wildcard từ role khác không bị role hẹp phủ định |
-| Browse/read tách biệt | Metadata view và artifact download test |
-| Member order được kiểm tra | Collision/path và checksum |
-| Content Selector được test | Match/non-match và privilege thực |
-| Anonymous được test | Client sạch, group và member |
-| Publisher least privilege | Upload đúng hosted, không delete/admin |
-| Audit evidence đầy đủ | Identity, request, action, status và thời điểm |
-| Version behavior được ghi | Search/permission cache theo Nexus version |
+| Group/member distinguished | URLs and repository names clearly recorded |
+| Group read tested | Consumer reads through group |
+| Direct member tested | No permission inferred from group |
+| Additive roles demonstrated | Wildcard from another role not negated by narrow role |
+| Browse/read separated | Metadata view and artifact download tested |
+| Member order tested | Path collision and checksums verified |
+| Content Selector tested | Match/non-match and real privileges |
+| Anonymous tested | Clean client, group, and member |
+| Publisher least privilege | Uploads to right hosted, no delete/admin |
+| Audit evidence complete | Identity, request, action, status, and timestamp |
+| Version behavior recorded | Search/permission cache per Nexus version |
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-Evaluation Questions
 
-1. Authentication khác authorization như thế nào trong Nexus?
-2. Vì sao read privilege trên group có thể cho phép đọc nội dung hosted member qua group URL?
-3. Vì sao cùng request tới hosted URL trực tiếp có thể bị từ chối?
-4. User có hai role read-only và wildcard thì quyền hiệu lực ra sao?
-5. Browse và read khác nhau thế nào?
-6. Vì sao search behavior cần đối chiếu Nexus version?
-7. Member order có thể ảnh hưởng kết quả group khi path trùng ra sao?
-8. Content Selector giải quyết bài toán gì và được gắn vào role theo chuỗi nào?
-9. Vì sao Content Selector không thu hồi privilege wildcard đã được cấp?
-10. Anonymous read trên group có thể làm lộ hosted member như thế nào?
-11. Vì sao publisher chỉ cần add trên hosted và thường không cần delete?
-12. Khi role thay đổi nhưng kết quả request chưa khác, cần kiểm tra những thành phần nào?
-13. Một client package manager có thể gửi những request nào ngoài GET file cuối cùng?
-14. Cách kiểm tra quyền hiệu lực của user được gán qua external group?
-15. Cần lưu bằng chứng gì để audit một thay đổi quyền trên repository group?
+1. How does authentication differ from authorization in Nexus?
+2. Why can a `read` privilege on a group allow reading hosted member content through the group URL?
+3. Why can the same request directly to the hosted URL be denied?
+4. If a user has both a read-only role and a wildcard role, what are their effective permissions?
+5. How do `browse` and `read` differ?
+6. Why must search behavior be checked against your Nexus version?
+7. How can member order affect group results when paths collide?
+8. What problem do Content Selectors solve and through what chain are they attached to a role?
+9. Why does a Content Selector not revoke an already-granted wildcard privilege?
+10. How can anonymous `read` on a group expose a hosted member?
+11. Why do publishers only need `add` on hosted and usually do not need `delete`?
+12. When a role changes yet request results have not changed, which components must be checked?
+13. Which requests might a package manager client send besides the final file GET?
+14. How do you verify effective permissions for a user assigned via an external group?
+15. What evidence should be saved to audit a permission change on a repository group?
 
-**Tiêu chí hoàn thành:** người học giải thích và kiểm chứng được khác biệt giữa quyền trên group và quyền truy cập trực tiếp member, hiểu quyền cộng dồn qua nhiều role, tách browse/read/add/delete, áp dụng content selector khi phù hợp, kiểm thử anonymous/member order và chứng minh least privilege bằng positive/negative tests trên endpoint thật.
+**Completion criteria:** learners explain and verify the difference between group permissions and direct member access, understand additive permissions across multiple roles, separate browse/read/add/delete, apply content selectors when appropriate, test anonymous/member order, and demonstrate least privilege via positive/negative tests on real endpoints.

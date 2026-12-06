@@ -1,29 +1,29 @@
-# Chống trùng yêu cầu tạo job và khôi phục sau khởi động lại
+# Preventing Duplicate Job Creation Requests and Recovering After Restarts
 
-Một người dùng yêu cầu xuất báo cáo gồm hàng triệu giao dịch. API không thể trả tệp ngay nên nhận yêu cầu, tạo **job xuất báo cáo** và trả đường dẫn để kiểm tra tiến độ. Đúng lúc server lưu job thành công, kết nối HTTP bị ngắt. Người dùng bấm lại; nếu mỗi lần POST đều tạo một job mới, hệ thống sẽ xử lý cùng một báo cáo nhiều lần, chiếm tài nguyên hoặc phát sinh chi phí. Nếu ứng dụng còn lưu hàng đợi trong RAM, việc khởi động lại có thể làm job đã nhận biến mất.
+A user requests exporting a report of millions of transactions. Because the API cannot return the file right away, it accepts the request, creates an **export job**, and returns a link to track progress. Just as the server finishes saving the job, the HTTP connection drops. The user clicks again; if every POST creates a new job, the system processes the same report multiple times, wasting resources or incurring extra costs. Furthermore, if the application keeps its queue only in RAM, a restart can wipe out already-accepted jobs.
 
-Thiết kế đúng cần giải quyết **hai vấn đề độc lập nhưng liên quan**:
+A sound design must solve **two independent yet related problems**:
 
-1. **Chống trùng khi tiếp nhận (submission idempotency):** nhiều request mang cùng ý định phải quy về **một logical job**, kể cả gửi đồng thời hoặc retry sau timeout.
-2. **Khôi phục thực thi (durable recovery):** khi API, worker hoặc broker khởi động lại, những job đã được chấp nhận vẫn có thể tìm thấy, chạy lại có kiểm soát hoặc được đối soát.
+1. **Submission idempotency:** multiple requests carrying the same intent must resolve to **a single logical job**, even under concurrent submissions or retries after timeouts.
+2. **Durable recovery:** when the API, worker, or broker restarts, already-accepted jobs can still be discovered, retried safely, or reconciled.
 
-Bài thuộc chương **Xử lý bất đồng bộ** của module **INTEGRATION_API_REST**. Ta kết hợp hợp đồng tài nguyên/URI, HTTP status, idempotency, Java/Spring, database, queue, bảo mật và kiểm thử sự cố. Ví dụ dùng **PostgreSQL**, nhưng nguyên tắc giao dịch và nhận diện operation áp dụng được cho công nghệ tương đương.
+This lesson belongs to the **Asynchronous Processing** chapter of the `INTEGRATION_API_REST` module. We combine resource/URI contracts, HTTP statuses, idempotency, Java/Spring, databases, queues, security, and failure testing. Examples use **PostgreSQL**, though the transactional and operation-identification principles apply to equivalent technologies.
 
-## 1. Mục tiêu và bất biến hệ thống
+## 1. Objectives and System Invariants
 
-Sau bài này, bạn có thể thiết kế API tạo job với **POST + Idempotency-Key**, đọc trạng thái bằng **GET**, trả **202 Accepted + Location**, bảo đảm ghi nhận bền vững trước khi phản hồi; dùng **unique constraint/transaction/outbox** để chống trùng; sử dụng **lease + fencing** cho worker; và kiểm thử restart, crash, retry, phân quyền và tác động bên ngoài.
+After this lesson, you will be able to design a job-creation API using **POST + Idempotency-Key**, read status with **GET**, return **202 Accepted + Location**, guarantee durable persistence before responding; use **unique constraints/transactions/outbox** to prevent duplicates; apply **leases + fencing** for workers; and test restarts, crashes, retries, authorization, and external side effects.
 
-Ba bất biến cần viết thành tiêu chí kiểm chứng:
+Three invariants to turn into verification criteria:
 
-- **I1 — Một logical request, một job:** trong phạm vi khóa đã công bố, cùng idempotency key và payload tương đương không tạo job mới. Cùng key nhưng payload khác phải bị từ chối.
-- **I2 — Accepted nghĩa là truy vết được:** sau khi server trả 202, job và thông tin khôi phục đã được **commit vào kho bền vững**. Worker có thể chưa chạy, nhưng không được chỉ nằm trong bộ nhớ một process.
-- **I3 — Thử lại không nhân đôi tác động nghiệp vụ:** có thể có nhiều *attempt*, event delivery hoặc worker execution; hiệu ứng cần tính đúng phải được dedupe hoặc đối soát ở ranh giới thích hợp.
+- **I1 — One logical request, one job:** within the published key scope, the same idempotency key and equivalent payload never create a new job. The same key with a different payload must be rejected.
+- **I2 — Accepted means traceable:** once the server returns 202, the job and recovery metadata have been **committed to a durable store**. A worker may not have run yet, but the job must never live solely in one process's memory.
+- **I3 — Retries never duplicate business impact:** multiple *attempts*, event deliveries, or worker executions may occur; effects requiring exactness must be deduplicated or reconciled at the appropriate boundary.
 
-**I1 không suy ra I3.** Dedupe ở API ngăn tạo hai job nhưng không tự ngăn một worker chạy lại tác vụ gửi email hoặc gọi cổng thanh toán hai lần sau crash.
+**I1 does not imply I3.** API-level deduplication stops creating two jobs, but it does not by itself stop a worker from sending an email or calling a payment gateway twice after a crash.
 
-## 2. Hợp đồng HTTP: tạo job rồi theo dõi
+## 2. HTTP Contract: Create Job Then Monitor
 
-Giả sử người dùng tạo báo cáo với bộ lọc:
+Suppose a user generates a filtered report:
 
 ~~~http
 POST /v1/report-exports HTTP/1.1
@@ -36,7 +36,7 @@ Idempotency-Key: export-2026-11-customer-73
 {"from":"2026-11-01","to":"2026-11-17","format":"csv"}
 ~~~
 
-Sau khi **commit job**:
+After **committing the job**:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -51,9 +51,9 @@ Cache-Control: no-store
 }
 ~~~
 
-**202 Accepted** nói yêu cầu đã được nhận xử lý nhưng công việc **chưa hoàn tất**; nó không bảo đảm job chắc chắn sẽ thành công. **Location** ở đây là URI của job resource theo *hợp đồng của API*, để client tra cứu. Không nhầm 202 với **201 Created**: nếu API mô hình hóa việc tạo job resource đã hoàn tất ngay, 201 cũng có thể phù hợp, nhưng bài này chọn 202 để nhấn mạnh xử lý bất đồng bộ chưa xong.
+**202 Accepted** states that the request was accepted for processing but work is **not yet complete**; it does not guarantee the job will succeed. Here **Location** is the URI of the job resource under the *API's contract*, enabling client lookups. Do not confuse 202 with **201 Created**: if an API models creating a job resource that completes immediately, 201 can also fit, whereas this lesson selects 202 to emphasize unfinished asynchronous processing.
 
-Client không cần giữ kết nối HTTP mở đến khi báo cáo sẵn sàng:
+The client does not need to hold the HTTP connection open until the report is ready:
 
 ~~~http
 GET /v1/jobs/j-73 HTTP/1.1
@@ -74,28 +74,28 @@ Cache-Control: no-store
 }
 ~~~
 
-GET chỉ đọc trạng thái; job FAILED vẫn có thể được GET bằng HTTP 200. **HTTP status** mô tả request, còn **job.status** mô tả tiến trình.
+GET only reads status; a FAILED job can still be fetched via HTTP 200. **HTTP status** describes the request, whereas **job.status** describes execution progress.
 
-### 2.1. Request lặp nhận gì?
+### 2.1. What Do Duplicate Requests Receive?
 
-| Trường hợp POST | Response đề xuất | Hiệu ứng |
+| POST scenario | Suggested response | Effect |
 |---|---|---|
-| Key mới, payload hợp lệ | **202 + Location** của job mới | Tạo một job và ghi bền vững |
-| Cùng key, cùng payload, job đang chờ/chạy | **202 + cùng Location** | Không tạo job mới |
-| Cùng key, cùng payload, job đã xong | **200 + cùng Location** và trạng thái hiện tại | Không tạo job mới; status có thể khác lần đầu |
-| Cùng key, payload khác | **409 Conflict** với mã **IDEMPOTENCY_KEY_REUSED** | Không sửa job cũ và không tạo job mới |
-| Thiếu key mà endpoint yêu cầu | **400 Bad Request** | Không nhận job |
-| Dữ liệu không hợp lệ | **400/422** theo contract | Không tạo job |
-| Chưa xác thực/không được phép | **401/403**, hoặc **404** khi che giấu resource | Không tiết lộ job của người khác |
-| Quá tải hoặc hạn mức | **429/503** tùy nguyên nhân; có thể kèm Retry-After | Không tuyên bố đã nhận job nếu chưa commit |
+| New key, valid payload | **202 + Location** of new job | Creates one job and persists durably |
+| Same key, same payload, job queued/running | **202 + same Location** | Does not create a new job |
+| Same key, same payload, job already finished | **200 + same Location** and current state | Does not create a new job; status may differ from first response |
+| Same key, different payload | **409 Conflict** with code **IDEMPOTENCY_KEY_REUSED** | Neither alters old job nor creates new job |
+| Missing key when endpoint requires it | **400 Bad Request** | Rejects job |
+| Invalid data | **400/422** per contract | Does not create job |
+| Unauthenticated / unauthorized | **401/403**, or **404** when hiding resources | Does not disclose another user's job |
+| Overloaded or quota exceeded | **429/503** by cause; optionally Retry-After | Does not claim job accepted if uncommitted |
 
-Đây là **chính sách ví dụ**, không phải mã bắt buộc của mọi API (một số dùng 422 khi key cũ đi với payload khác). Idempotency bảo đảm **không nhân đôi logical operation**, không bắt mọi response giống nhau.
+This is an **illustrative policy**, not mandatory codes for every API (some use 422 when an existing key carries a different payload). Idempotency ensures **not duplicating the logical operation**, rather than forcing identical responses forever.
 
-Nếu client gặp timeout/502/504 khi tạo job, **không sinh key mới cho cùng thao tác**. Hãy retry **cùng key/cùng payload**, hoặc truy vấn theo operation ID nếu contract cung cấp. Một **504** từ gateway không chứng minh transaction tạo job đã rollback.
+If the client hits a timeout/502/504 while creating a job, **never generate a new key for the same operation**. Retry with the **same key and same payload**, or query by operation ID if the contract supports it. A gateway **504** does not prove the job-creation transaction rolled back.
 
-### 2.2. Thông tin lỗi có cấu trúc
+### 2.2. Structured Error Information
 
-Ví dụ theo **Problem Details (RFC 9457)**:
+Example using **Problem Details (RFC 9457)**:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -111,13 +111,13 @@ Cache-Control: no-store
 }
 ~~~
 
-**code** là extension của ứng dụng, không phải member bắt buộc của RFC 9457. Không trả nguyên payload, khóa bí mật hoặc stack trace trong detail.
+**code** is an application extension, not a required member of RFC 9457. Never return raw payloads, secret keys, or stack traces inside detail.
 
-## 3. Phạm vi của idempotency key và dấu vân tay request
+## 3. Idempotency Key Scope and Request Fingerprinting
 
-**Idempotency-Key** chỉ có ý nghĩa khi server định nghĩa nó nhận diện điều gì và trong bao lâu.
+**Idempotency-Key** is meaningful only when the server defines what it identifies and for how long.
 
-Ví dụ khóa dữ liệu:
+Example data key:
 
 ~~~text
 scope = (tenantId, operationType, idempotencyKey)
@@ -125,11 +125,11 @@ operationType = "CREATE_REPORT_EXPORT"
 payloadFingerprint = SHA-256(canonicalBusinessRequest)
 ~~~
 
-Phạm vi phải **do server xác định từ principal/tenant đã xác thực**, không chỉ tin một trường tenantId do client khai báo. Hai tenant có thể vô tình dùng cùng một chuỗi key nhưng **không được đọc, sửa hoặc lấy job của nhau**.
+Scope must be **determined by the server from the authenticated principal/tenant**, never blindly trusting a client-declared `tenantId` field. Two tenants might accidentally pick the same key string, yet **must never read, modify, or retrieve each other's jobs**.
 
-### 3.1. Cùng payload nghĩa là gì?
+### 3.1. What Does “Same Payload” Mean?
 
-JSON có thể khác dấu cách hoặc thứ tự key mà cùng ý nghĩa:
+JSON may vary in whitespace or key ordering while carrying the same meaning:
 
 ~~~json
 {"from":"2026-11-01","to":"2026-11-17","format":"csv"}
@@ -139,19 +139,19 @@ JSON có thể khác dấu cách hoặc thứ tự key mà cùng ý nghĩa:
 {"format":"csv","to":"2026-11-17","from":"2026-11-01"}
 ~~~
 
-Nếu hợp đồng coi hai request tương đương, fingerprint nên tính từ **đối tượng nghiệp vụ đã validate/normalize** (trường, timezone, ngày, định dạng, tùy chọn mặc định, version schema), không phải đơn giản hash raw JSON bytes. Trường nào ảnh hưởng kết quả phải có mặt trong fingerprint; không được bỏ qua filter, account hay định dạng xuất.
+If the contract treats both requests as equivalent, the fingerprint should be computed from the **validated/normalized business object** (fields, timezones, dates, formats, default options, schema version), rather than hashing raw JSON bytes. Every field affecting the outcome must be included in the fingerprint; never omit filters, accounts, or export formats.
 
-Hash chỉ dùng để **so sánh tính nhất quán của yêu cầu**; nó không thay quyền truy cập và không bảo đảm bí mật. Không ghi raw request chứa dữ liệu nhạy cảm vào access log để phục vụ dedupe.
+Hashes only verify **request consistency**; they do not replace access control or provide confidentiality. Never write raw requests holding sensitive data into access logs for deduplication.
 
-### 3.2. Thời hạn lưu key
+### 3.2. Key Retention Lifetime
 
-Nếu chính sách lưu key **72 giờ**, client phải được thông báo rằng gửi lại sau thời hạn đó có thể không còn được suy ra là cùng operation. Nhưng nếu job đã chạy và có tác động không thể lặp, **xóa bản ghi chống trùng trước khi hết khả năng replay thực tế là nguy hiểm**.
+If the key retention policy is **72 hours**, clients must be informed that retries after that window might no longer resolve to the same operation. However, if a job has already executed with non-repeatable impact, **deleting the deduplication record before real replay risk ends is dangerous**.
 
-Trong hệ thống báo cáo, có thể giữ job/status 30 ngày và idempotency mapping theo cùng vòng đời hoặc lưu tombstone tối thiểu lâu hơn. Với nghiệp vụ thanh toán/hoàn tiền, cần thêm **business operation ID và ràng buộc duy nhất bền vững**, không chỉ TTL của Redis. Nếu user cố tình tạo **yêu cầu mới**, họ dùng key mới; cùng payload + key mới **không mặc nhiên bị chặn** trừ khi nghiệp vụ có một constraint riêng.
+In reporting systems, you can retain jobs/statuses for 30 days and keep idempotency mappings aligned with that lifecycle or keep minimal tombstones longer. For payments/refunds, pair this with **business operation IDs and durable unique constraints**, not merely Redis TTLs. If a user intentionally submits a **new request**, they use a new key; same payload + new key **is not blocked by default** unless business rules enforce another constraint.
 
-## 4. Thiết kế dữ liệu: unique constraint là điểm chống trùng đáng tin cậy
+## 4. Data Design: Unique Constraints Are the Reliable Deduplication Point
 
-Một ví dụ PostgreSQL tối giản:
+A minimal PostgreSQL example:
 
 ~~~sql
 CREATE TABLE jobs (
@@ -185,9 +185,9 @@ CREATE TABLE job_outbox (
 );
 ~~~
 
-Production cần CHECK/enum, retention, index theo tenant và phân quyền; UUID không phải authorization.
+Production requires CHECK/enum constraints, retention, tenant-scoped indexes, and authorization; UUIDs are not authorization.
 
-### 4.1. Một transaction cho job + tín hiệu giao việc
+### 4.1. One Transaction for Both Job and Dispatch Signal
 
 ~~~mermaid
 sequenceDiagram
@@ -202,25 +202,25 @@ sequenceDiagram
     A->>D: COMMIT
     D-->>A: Commit OK
     A-->>C: 202 + Location /jobs/J
-    W->>D: Đọc outbox / quét pending jobs
+    W->>D: Read outbox / scan pending jobs
     W->>D: Claim job J
-    Note over W,D: Worker có thể bắt đầu sau khi API restart
+    Note over W,D: Worker can start even after API restarts
 ~~~
 
-**Chỉ trả 202 khi transaction đã commit.** Nếu DB không thể ghi bền vững, đừng gửi 202 rồi giữ một job duy nhất trong bộ nhớ. Outbox được ghi cùng transaction để không rơi vào khoảng trống “đã có job nhưng sự kiện enqueue bị mất”. Worker vẫn cần **quét job ở DB** để có đường khôi phục nếu outbox publisher hoặc broker hỏng.
+**Return 202 only after the transaction commits.** If the DB cannot persist durably, do not send 202 and keep a job solely in memory. The outbox is written in the same transaction to eliminate the gap of “job exists, enqueue event was lost.” Workers still need to **scan DB jobs** for a recovery path if the outbox publisher or broker fails.
 
-### 4.2. Hai POST đồng thời cùng key
+### 4.2. Two Concurrent POSTs with the Same Key
 
-Không dùng cách:
+Do not use:
 
 ~~~text
 if not exists(key):
     insert(job)
 ~~~
 
-trên hai request đồng thời nếu không có lock/unique constraint. Cả hai có thể thấy “chưa có” rồi tạo hai job.
+across two concurrent requests without locking or a unique constraint. Both can observe “not exists” and insert two jobs.
 
-Trên PostgreSQL có thể dùng:
+On PostgreSQL, you can use:
 
 ~~~sql
 INSERT INTO jobs (
@@ -235,41 +235,41 @@ DO NOTHING
 RETURNING job_id;
 ~~~
 
-Nếu INSERT trả job_id, ghi outbox rồi commit. Nếu không, ở **READ COMMITTED** dùng SELECT mới tìm key đã commit, so request_hash rồi trả URI cũ hoặc 409. Nếu bản ghi cạnh tranh chưa hiển thị, retry truy vấn có giới hạn; **unique constraint** chống race.
+If INSERT returns `job_id`, insert the outbox record and commit. Otherwise, under **READ COMMITTED**, run a fresh SELECT to find the committed key, compare `request_hash`, and return either the existing URI or 409. If the competing record is not visible yet, retry the query with bounds; the **unique constraint** prevents races.
 
-**Không enqueue trước commit:** worker có thể nhận event rồi không tìm thấy job hoặc job rollback. **Không gọi broker trực tiếp trong transaction rồi tưởng đã atomic:** commit DB và publish mạng không chia sẻ một transaction chuẩn; dùng outbox hoặc một thiết kế giao dịch được chứng minh tương đương.
+**Never enqueue before commit:** workers may receive the event and fail to find the job, or the job may roll back. **Never call a broker directly inside a transaction assuming atomicity:** DB commits and network publishes do not share a standard transaction; use an outbox or a proven equivalent transactional design.
 
-## 5. Vòng đời job và khôi phục sau restart
+## 5. Job Lifecycle and Recovery After Restart
 
-Một state machine đủ dùng:
+A sufficient state machine:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> QUEUED: Commit create-job
-    QUEUED --> RUNNING: Claim với lease
-    RUNNING --> SUCCEEDED: Kết quả đã lưu
-    RUNNING --> RETRY_WAIT: Lỗi tạm thời
-    RETRY_WAIT --> RUNNING: Đến hạn và claim
-    RUNNING --> FAILED: Lỗi vĩnh viễn hoặc hết attempts
-    RUNNING --> RUNNING: Lease hết hạn và worker khác claim lại
-    QUEUED --> CANCELLED: Hủy trước khi chạy
-    RETRY_WAIT --> CANCELLED: Hủy trước khi retry
+    QUEUED --> RUNNING: Claim with lease
+    RUNNING --> SUCCEEDED: Result saved
+    RUNNING --> RETRY_WAIT: Transient error
+    RETRY_WAIT --> RUNNING: Due and claimed
+    RUNNING --> FAILED: Permanent error or max attempts
+    RUNNING --> RUNNING: Lease expired and another worker reclaims
+    QUEUED --> CANCELLED: Cancelled before running
+    RETRY_WAIT --> CANCELLED: Cancelled before retry
     SUCCEEDED --> [*]
     FAILED --> [*]
     CANCELLED --> [*]
 ~~~
 
-Trong thực tế, nhánh RUNNING → RUNNING là **một attempt mới**, không phải worker cũ tự biết mình đã bị thay thế. Có thể thêm **CANCEL_REQUESTED** cho tác vụ đang chạy, heartbeat, timeout công việc và cơ chế operator retry. Job **FAILED** nên ghi errorCode an toàn và thời điểm thất bại; không biến lỗi tạm thời thành vòng lặp vô hạn.
+In practice, the RUNNING → RUNNING edge represents **a new attempt**, not the stale worker noticing it was replaced. You can add **CANCEL_REQUESTED** for active jobs, heartbeats, job timeouts, and operator retry flows. **FAILED** jobs should record a safe `errorCode` and failure timestamp; never let transient errors spin in infinite loops.
 
-### 5.1. Claim job bằng lease, không bằng biến RAM
+### 5.1. Claiming Jobs via Leases, Not RAM Variables
 
-Worker lấy quyền xử lý bằng một thao tác **nguyên tử**, đặt:
+Workers acquire execution ownership using an **atomic** operation setting:
 
-- **lease_token:** ID riêng cho attempt hiện tại.
-- **lease_until:** thời điểm hết quyền xử lý nếu không gia hạn.
-- **attempt_count:** số lần bắt đầu xử lý, để giới hạn retry và phát cảnh báo.
+- **lease_token:** unique ID for the current attempt.
+- **lease_until:** expiration timestamp if not renewed.
+- **attempt_count:** number of execution starts, to cap retries and trigger alerts.
 
-PostgreSQL hỗ trợ một mẫu claim theo kiểu:
+PostgreSQL supports a claim pattern such as:
 
 ~~~sql
 WITH candidate AS (
@@ -295,9 +295,9 @@ WHERE j.job_id = c.job_id
 RETURNING j.*;
 ~~~
 
-**SKIP LOCKED** là cơ chế cụ thể của PostgreSQL, hữu ích khi nhiều worker tranh quyền. Cần giới hạn số worker, số lease, thời gian xử lý và cách **renew lease/heartbeat**; một tác vụ 10 phút không thể hoàn thành an toàn nếu lease chỉ 2 phút mà không gia hạn.
+**SKIP LOCKED** is a PostgreSQL-specific feature useful when multiple workers contend for jobs. Bound worker counts, leases, execution times, and **lease renewal/heartbeats**; a 10-minute task cannot finish safely on a 2-minute lease without renewal.
 
-Khi lưu kết quả, dùng **fencing** để worker cũ không ghi đè trạng thái sau khi lease đã thuộc về worker khác:
+When saving results, use **fencing** so a stale worker cannot overwrite state after the lease moved to another worker:
 
 ~~~sql
 UPDATE jobs
@@ -312,49 +312,49 @@ WHERE job_id = :job_id
   AND lease_until > now();
 ~~~
 
-**Số hàng cập nhật bằng 0** nghĩa là worker này không còn quyền finalize theo policy. Không được tiếp tục xuất kết quả như đã thành công; cần kiểm tra lease và trạng thái hiện tại. Ở production, có thể dùng **lease_epoch tăng đơn điệu** làm fencing token, quan trọng khi hệ thống đích cần so sánh thứ tự attempt.
+**Zero updated rows** means this worker no longer holds finalization rights per policy. It must not proceed as if successful; verify the lease and current state. In production, a **monotonically increasing `lease_epoch`** can serve as a fencing token, which matters when target systems compare attempt ordering.
 
-### 5.2. Worker restart tìm lại job ở đâu?
+### 5.2. Where Do Workers Rediscover Jobs After Restart?
 
-**Nguồn sự thật là durable job store**, không phải số phần tử còn trong thread pool:
+**The source of truth is the durable job store**, not items left in an in-memory thread pool:
 
-1. Worker hoặc bộ scheduler khởi động, đọc các job **QUEUED/RETRY_WAIT** đã đến hạn.
-2. Tìm các job **RUNNING có lease hết hạn** để reclaim theo quy tắc.
-3. Claim nguyên tử, nhận lease token mới, kiểm tra giới hạn attempts.
-4. Xử lý lại từ checkpoint hoặc chạy lại tác vụ có hiệu ứng idempotent.
-5. Commit kết quả có điều kiện; nếu lỗi tạm thời, ghi **RETRY_WAIT + next_run_at** có backoff/jitter.
+1. A worker or scheduler starts up and reads due **QUEUED/RETRY_WAIT** jobs.
+2. Finds **RUNNING jobs with expired leases** to reclaim per rules.
+3. Claims atomically, receives a new lease token, and enforces attempt limits.
+4. Resumes from a checkpoint or reruns the job with idempotent effects.
+5. Commits results conditionally; on transient failure, writes **RETRY_WAIT + next_run_at** with backoff/jitter.
 
-Queue/broker giúp **đánh thức nhanh** worker; nó không nhất thiết là nguồn sự thật duy nhất. Nếu outbox event bị gửi hai lần, cả hai worker vẫn phải tranh claim an toàn. Nếu broker tạm mất, scanner định kỳ vẫn tìm được job đã commit.
+Queues/brokers **wake workers quickly**; they do not have to be the sole source of truth. If an outbox event is delivered twice, both workers still race safely on the claim. If the broker goes down temporarily, periodic scanners still pick up committed jobs.
 
-### 5.3. Lease không chặn tác động bên ngoài lặp
+### 5.3. Leases Alone Do Not Prevent Duplicate External Effects
 
-Worker A có thể đã yêu cầu PSP hoàn tiền rồi **pause quá lâu**; lease hết hạn, worker B nhận cùng job. Cơ chế fencing ở **bảng jobs** chỉ ngăn A ghi đè status; nó **không tự hủy giao dịch PSP đã gửi**.
+Worker A might ask a PSP for a refund and then **pause too long**; its lease expires and worker B picks up the same job. Fencing on the **jobs table** only stops A from overwriting status; it **does not automatically cancel the PSP call already sent**.
 
-Đối với email, thanh toán, ERP hoặc phân bổ tài nguyên bên ngoài, cần một **external operation ID ổn định** (ví dụ refundId hay reportArtifactId) cùng idempotency được dịch vụ đích hỗ trợ. Nếu downstream không hỗ trợ, worker phải **tra cứu/đối soát trước khi thử lại** hoặc chấp nhận và quản trị khả năng at-least-once. Không hứa “exactly-once execution” chỉ vì có lease và UNIQUE key.
+For emails, payments, ERPs, or external resource allocations, maintain a **stable external operation ID** (e.g., `refundId` or `reportArtifactId`) alongside idempotency supported by the target service. If downstream lacks support, the worker must **query/reconcile before retrying** or accept and govern at-least-once semantics. Never promise “exactly-once execution” merely because you have leases and UNIQUE keys.
 
-## 6. Các điểm crash phải kiểm chứng
+## 6. Crash Points That Must Be Verified
 
-| Thời điểm lỗi | Điều có thể đã xảy ra | Cách khôi phục an toàn |
+| Failure moment | What may have happened | Safe recovery |
 |---|---|---|
-| Trước transaction commit | Chưa có job được nhận | POST retry cùng key có thể tạo job |
-| Commit thành công, response 202 bị mất | Job đã tồn tại, client tưởng thất bại | Retry cùng key tìm lại **cùng job ID** |
-| Commit job, API khởi động lại trước khi phát queue event | Job vẫn nằm trong DB/outbox | Dispatcher đọc outbox; scanner phát hiện QUEUED |
-| Outbox publisher gửi event rồi mất ACK | Event có thể đã tới broker | Phát lại event được phép; worker claim/dedupe |
-| Worker claim xong rồi crash | RUNNING có lease, chưa hoàn tất | Lease hết hạn và worker khác reclaim |
-| Worker đã ghi tệp, chưa ghi SUCCEEDED | Artifact có thể tồn tại | Ghi artifact bằng ID/tên ổn định; kiểm tra trước khi tạo lại |
-| PSP hoàn tất tác động nhưng worker crash trước khi lưu kết quả | Kết quả ngoài hệ thống chưa rõ | Tra cứu PSP bằng external operation ID; không tạo key mới |
-| Worker cũ sống lại sau khi lease bị thay | Có hai attempt cùng lúc | Fencing khi ghi DB; downstream dedupe/đối soát |
-| DB hoặc storage mất tính bền vững | Không thể xác minh job đã commit | Cần backup/replication/restore, RPO/RTO; không thể giải quyết chỉ bằng retry |
+| Before transaction commit | No job accepted | Retrying POST with same key creates the job |
+| Commit succeeded, 202 response lost | Job already exists, client thinks it failed | Retry with same key finds the **same job ID** |
+| Job committed, API restarts before publishing queue event | Job sits in DB/outbox | Dispatcher reads outbox; scanner finds QUEUED |
+| Outbox publisher sends event, loses ACK | Event may have reached broker | Re-publishing event is allowed; workers claim/deduplicate |
+| Worker claims job then crashes | RUNNING with lease, incomplete | Lease expires and another worker reclaims |
+| Worker wrote file, did not write SUCCEEDED | Artifact may exist | Write artifact under a deterministic ID/name; check before regenerating |
+| PSP completed side effect, worker crashes before saving result | External outcome unknown | Query PSP by external operation ID; never mint a new key |
+| Stale worker wakes after lease changed | Two attempts active simultaneously | Fencing on DB writes; downstream deduplication/reconciliation |
+| DB or storage loses durability | Cannot verify committed jobs | Requires backups/replication/restore, RPO/RTO; cannot be fixed by retries alone |
 
-Phân biệt **retry request tạo job** (chống trùng bằng key của client) với **retry execution** (claim/lease, trạng thái, side effect). Chúng là hai ranh giới cần bảo vệ riêng.
+Distinguish **retrying the job-creation request** (deduplicated by client key) from **retrying execution** (claims/leases, states, side effects). They are two separate boundaries to protect.
 
-**Retry execution** cần exponential backoff, jitter, max attempts và tổng deadline theo SLO; lỗi vĩnh viễn đưa vào FAILED/dead-letter workflow để điều tra. Khi shutdown, worker ngừng claim mới và chuyển giao có kiểm soát; nhưng crash vẫn có thể xảy ra nên **durable job store và lease recovery**, không phải graceful shutdown, là bảo đảm chính.
+**Execution retries** require exponential backoff, jitter, max attempts, and an overall deadline per SLO; permanent failures move to FAILED/dead-letter workflows for investigation. On shutdown, workers stop claiming new work and hand off cleanly; yet hard crashes still happen, so **durable job stores and lease recovery**—not graceful shutdown—are the primary guarantee.
 
-## 7. Java/Spring: controller mỏng, transaction ở dịch vụ
+## 7. Java/Spring: Thin Controller, Transactional Service
 
-Ví dụ dùng **Spring Boot 3 / Java 17**. API/controller hoàn chỉnh về ý tưởng, nhưng các interface lưu trữ, xác thực và worker là thành phần phải triển khai thêm; SQL PostgreSQL ở mục 4 là cơ sở cho repository.
+Example uses **Spring Boot 3 / Java 17**. The API/controller is conceptually complete, while storage, auth, and worker interfaces must be implemented; the PostgreSQL SQL in Section 4 underpins the repository.
 
-### 7.1. Tạo job và tra trạng thái
+### 7.1. Creating Jobs and Querying Status
 
 ~~~java
 import jakarta.validation.Valid;
@@ -384,7 +384,7 @@ interface TenantResolver {
 }
 
 interface JobQueries {
-    // Luôn lọc theo tenant và quyền đọc của principal hiện tại.
+    // Always filter by tenant and current principal's read permission.
     JobView findVisible(UUID tenantId, UUID jobId);
 }
 
@@ -442,9 +442,9 @@ class AsyncJobController {
 }
 ~~~
 
-Trong ứng dụng thực tế, **@Valid** chưa thay kiểm tra **from ≤ to**, giới hạn độ dài khoảng thời gian, quyền xuất dữ liệu và quota. Ví dụ còn thiếu controller advice chuẩn Problem Details và trả result URI ở POST khi job đã xong; GET cung cấp trạng thái/kết quả hiện hành. **Idempotency-Key** cần kiểm tra charset/độ dài theo contract trước khi dùng làm dữ liệu lưu.
+In real applications, **@Valid** does not replace checking **from ≤ to**, date-range span limits, export permissions, and quotas. The example also omits Problem Details controller advice and returning `resultUri` on POST if the job already completed; GET supplies the current state/result. **Idempotency-Key** needs charset/length validation per contract before persisting.
 
-### 7.2. Transaction tiếp nhận dùng chung một job
+### 7.2. Acceptance Transaction Sharing a Single Job
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -462,15 +462,15 @@ import org.springframework.web.server.ResponseStatusException;
 record StoredJob(UUID jobId, String requestHash, String status) {}
 
 interface DurableJobStore {
-    // Dùng INSERT ... ON CONFLICT DO NOTHING RETURNING job_id.
+    // Use INSERT ... ON CONFLICT DO NOTHING RETURNING job_id.
     Optional<StoredJob> tryCreate(
             UUID tenant, String operation, String key,
             String requestHash, ExportRequest payload);
 
-    // SELECT theo tenant + operation + key sau khi conflict được giải quyết.
+    // SELECT by tenant + operation + key once conflict is resolved.
     StoredJob findByKey(UUID tenant, String operation, String key);
 
-    // Ghi outbox trong CÙNG transaction với job mới.
+    // Write outbox in the SAME transaction as the new job.
     void insertOutbox(UUID eventId, UUID jobId, String eventType);
 }
 
@@ -526,63 +526,63 @@ class ExportSubmissionService {
 }
 ~~~
 
-**Điểm then chốt:** transaction của method submit kết thúc/commit khi lời gọi service qua Spring proxy trả về cho controller; chỉ sau đó controller mới tạo response **202**. Không gọi một method @Transactional qua **self-invocation** rồi tưởng proxy đã mở transaction. Repository phải thật sự enforce unique constraint, SELECT bản ghi theo phạm vi tenant và ghi outbox cùng datasource/transaction.
+**Crucial point:** the transaction on `submit` completes/commits when the Spring-proxied service call returns to the controller; only afterward does the controller construct the **202** response. Never call a `@Transactional` method via **self-invocation** expecting the proxy to open a transaction. The repository must actually enforce the unique constraint, SELECT within tenant scope, and write the outbox in the same datasource/transaction.
 
-Canonical string chỉ phù hợp với ba trường đã validate; JSON phức tạp cần chuẩn hóa có version và bao phủ mọi tham số. Repository phải xử lý race bằng retry truy vấn giới hạn, **không tạo job thứ hai**.
+Simple canonical strings only work for three validated fields; complex JSON requires versioned canonicalization covering every parameter. The repository must handle races with bounded query retries, **never creating a second job**.
 
-### 7.3. Không dùng @Async làm nguồn lưu trữ job
+### 7.3. Do Not Use @Async as a Job Store
 
-**@Async**, executor hay CompletableFuture chỉ chạy việc trong process, **không tự lưu job/lease/dedupe**. Chỉ dùng chúng sau durable commit và vẫn cần scanner khi restart.
+**@Async**, executors, and CompletableFuture only run work inside the process; they **do not persist jobs, leases, or deduplication**. Use them only after a durable commit, and still maintain a recovery scanner for restarts.
 
-## 8. Bảo mật, phân quyền và giới hạn tài nguyên
+## 8. Security, Authorization, and Resource Limits
 
-Một job xuất báo cáo có thể chứa thông tin tài chính hoặc dữ liệu của tenant. Bảo vệ **submission** và **status/result** bằng những ranh giới sau:
+Report-export jobs can hold financial data or tenant records. Protect **submission** and **status/results** with these boundaries:
 
-- **Tenant/owner từ authentication:** scope của unique key, truy vấn job và quyền tải kết quả phải được lấy từ principal đáng tin. Job ID hoặc Idempotency-Key không phải secret cấp quyền.
-- **Không lộ tồn tại:** GET job của tenant khác trả 404 hoặc 403 theo policy nhất quán. Không cho client suy đoán tồn tại từ thời gian response hay thông báo key trùng.
-- **Cache-Control: no-store:** phù hợp cho phản hồi trạng thái/kết quả cá nhân; URL tải tệp cần quyền, hạn sử dụng và lưu trữ phù hợp.
-- **Giới hạn abuse:** max jobs đang chạy theo user/tenant, rate limit POST, kích thước request, phạm vi ngày, thời gian chạy, dung lượng tệp và số lần polling.
-- **Payload và artifact:** encrypt at rest khi cần, retention rõ, tránh ghi filter nhạy cảm và signed download URL vào log. Nếu có webhook/callback URL, chống SSRF và xác thực đích.
-- **Quyền không bất biến mãi:** nếu user bị thu hồi quyền trước khi tải kết quả, endpoint tải phải kiểm tra lại; không dựa vào quyền từ lúc tạo job.
+- **Tenant/owner from authentication:** unique key scope, job queries, and result download permissions must come from a trusted principal. Job IDs and Idempotency-Keys are not authorization secrets.
+- **No existence leaks:** GET on another tenant's job returns 404 or 403 consistently per policy. Do not let clients infer existence from response timing or duplicate-key errors.
+- **Cache-Control: no-store:** appropriate for private status/result responses; file download URLs require permissions, expiration limits, and secure storage.
+- **Abuse limits:** cap concurrent active jobs per user/tenant, POST rate limits, request sizes, date-range spans, execution durations, file sizes, and polling counts.
+- **Payloads and artifacts:** encrypt at rest where required, enforce explicit retention, and keep sensitive filters and signed download URLs out of logs. For webhooks/callbacks, prevent SSRF and authenticate destinations.
+- **Permissions are not eternal:** if a user loses access before downloading the result, the download endpoint must re-check authorization rather than relying on permissions held at job creation.
 
-**Idempotency không thay authorization**. Một user không được xem job của người khác chỉ vì biết cùng một key; response trùng key phải được lọc theo scope đã xác thực trước khi hiển thị metadata.
+**Idempotency does not replace authorization**. One user must never view another user's job merely by knowing the same key; key-hit responses must be filtered by authenticated scope before exposing metadata.
 
-## 9. Kiểm thử hành vi dưới lỗi thật
+## 9. Testing Behavior Under Real Faults
 
-| Test | Cách thực hiện | Tiêu chí PASS |
+| Test | How to run | PASS criteria |
 |---|---|---|
-| Retry POST | Gửi 10 request cùng key/payload | Một job ID, một bản ghi job, không nhân số artifact |
-| Race | Gửi 20 POST đồng thời cùng key | Unique constraint chỉ cho một INSERT thắng |
-| Key khác payload | Retry với khoảng ngày khác | 409, không thay đổi job cũ |
-| Commit rồi mất response | Proxy cắt response sau commit | Retry trả cùng job, không tạo mới |
-| API restart | Restart ngay sau 202 | GET tìm được job từ DB |
-| Mất broker | Commit job khi broker tắt | Outbox/scanner phục hồi việc xử lý |
-| Worker chết sau claim | Kill worker khi RUNNING | Lease hết hạn, worker khác reclaim |
-| Worker cũ hoàn thành muộn | Cho A hết lease, B claim, rồi A finalize | Update có fencing của A thất bại |
-| External side effect | PSP/ERP thành công nhưng mất ACK | Đối soát, không nhân đôi giao dịch |
-| Cross-tenant | Tenant B đoán key/job ID của A | Không đọc được status, payload hay artifact |
-| Retry limit | Dependency liên tục lỗi | RETRY_WAIT/backoff rồi FAILED có thể điều tra |
+| Retry POST | Send 10 requests with same key/payload | One job ID, one job row, no duplicate artifacts |
+| Race | Send 20 concurrent POSTs with same key | Unique constraint lets only one INSERT win |
+| Key with different payload | Retry with a different date range | 409, old job unchanged |
+| Commit then lost response | Proxy drops response after commit | Retry returns same job, none created |
+| API restart | Restart right after 202 | GET retrieves job from DB |
+| Broker outage | Commit job while broker is down | Outbox/scanner recovers processing |
+| Worker dies after claim | Kill worker while RUNNING | Lease expires, another worker reclaims |
+| Stale worker finishes late | Let A's lease expire, B claim, then A finalize | A's fenced update fails |
+| External side effect | PSP/ERP succeeds but ACK lost | Reconciled, no duplicate transaction |
+| Cross-tenant | Tenant B guesses A's key/job ID | Cannot read status, payload, or artifact |
+| Retry limit | Dependency fails continuously | RETRY_WAIT/backoff then investigable FAILED |
 
-Trong integration test Spring, có thể dùng **MockMvc** kiểm tra 202/Location/409/GET, nhưng chỉ test controller **không chứng minh** durable commit hay recovery. Cần PostgreSQL thật hoặc môi trường tương đương, fault injection **sau commit**, và kiểm tra số bản ghi/result thực tế. Không mô phỏng “mất response” bằng exception trước khi INSERT.
+In Spring integration tests, **MockMvc** can verify 202/Location/409/GET, yet controller-only tests **do not prove** durable commits or recovery. You need real PostgreSQL or an equivalent engine, **post-commit** fault injection, and assertions on actual rows/results. Never simulate a “lost response” by throwing an exception before INSERT.
 
-## 10. Bài tập thiết kế
+## 10. Design Exercise
 
-Hệ thống nhận yêu cầu **POST /v1/invoice-exports** của 500 khách hàng. Mỗi job mất 2–5 phút, worker có thể chết giữa chừng; kết quả là một PDF trên object storage. Khách retry khi 504, có thể tải lại sau một ngày. Một số khách dùng hai tab gửi cùng key.
+A system receives **POST /v1/invoice-exports** requests from 500 customers. Each job takes 2–5 minutes, workers may die mid-run, and results are PDFs in object storage. Customers retry on 504 and may re-download a day later. Some customers use two tabs submitting the same key.
 
-**Yêu cầu:** (1) Viết response 202 và GET status; (2) chọn scope/key/fingerprint/retention; (3) đề xuất unique constraint và transaction outbox; (4) mô tả claim lease, heartbeat, fencing và restart scanner; (5) thiết kế artifact name, phân quyền tải, quota; (6) chọn ít nhất sáu test ở mục 9.
+**Tasks:** (1) Write the 202 and GET status responses; (2) choose scope/key/fingerprint/retention; (3) propose unique constraints and transactional outbox; (4) describe claim leases, heartbeats, fencing, and restart scanners; (5) design artifact naming, download authorization, and quotas; (6) pick at least six tests from Section 9.
 
-**Gợi ý:** scope gồm tenant + loại export + key; fingerprint bao gồm bộ lọc, thời gian, format và version schema. Commit job/outbox trước 202. Worker ghi tệp vào **object key ổn định theo jobId**, xác minh checksum, rồi finalize bằng lease token; thao tác upload lại không tạo hai artifact có ý nghĩa độc lập. Tenant chỉ tải qua endpoint kiểm tra quyền hoặc signed URL ngắn hạn. Giữ key ít nhất qua cửa sổ retry đã công bố và thêm chính sách lưu job/artifact có thể kiểm chứng. Nếu storage báo timeout sau khi upload, kiểm tra object trước khi upload lại.
+**Hints:** scope includes tenant + export type + key; fingerprint includes filters, dates, format, and schema version. Commit job/outbox before 202. Workers write files under an **object key stable per jobId**, verify checksums, and finalize with a lease token; re-uploading does not yield two independent artifacts. Tenants download only via an authorized endpoint or short-lived signed URLs. Retain keys at least across the published retry window and define verifiable job/artifact retention policies. If storage times out after upload, check whether the object exists before uploading again.
 
-## 11. Checklist và tài liệu tham khảo
+## 11. Checklist and References
 
-- [ ] 202 chỉ phát sau durable commit; GET job có trạng thái và quyền rõ ràng.
-- [ ] Unique constraint chống race, same key/different payload bị từ chối.
-- [ ] Job/outbox cùng transaction, broker event có thể phát lại an toàn.
-- [ ] Worker có lease, heartbeat, fencing, retry budget và scanner sau restart.
-- [ ] Side effect ngoài DB có operation ID, dedupe hoặc reconciliation.
-- [ ] Có quota, TTL/retention, no-store, isolation theo tenant và quyền tải artifact.
-- [ ] Test bao phủ timeout sau commit, restart, concurrency và crash giữa external call.
+- [ ] 202 is emitted only after durable commit; GET job has explicit states and permissions.
+- [ ] Unique constraint prevents races; same key with different payload is rejected.
+- [ ] Job and outbox share a transaction; broker events can be replayed safely.
+- [ ] Workers have leases, heartbeats, fencing, retry budgets, and restart scanners.
+- [ ] External side effects have operation IDs, deduplication, or reconciliation.
+- [ ] Quotas, TTL/retention, no-store, tenant isolation, and artifact download permissions exist.
+- [ ] Tests cover post-commit timeouts, restarts, concurrency, and crashes mid-external-call.
 
-Tài liệu: **RFC 9110 HTTP Semantics** (202 và ngữ nghĩa phương thức), https://www.rfc-editor.org/rfc/rfc9110.html; **RFC 9457 Problem Details**, https://www.rfc-editor.org/rfc/rfc9457.html; **PostgreSQL INSERT/ON CONFLICT**, https://www.postgresql.org/docs/current/sql-insert.html; **PostgreSQL SELECT / SKIP LOCKED**, https://www.postgresql.org/docs/current/sql-select.html; **Spring Transaction Management**, https://docs.spring.io/spring-framework/reference/data-access/transaction.html.
+References: **RFC 9110 HTTP Semantics** (202 and method semantics), https://www.rfc-editor.org/rfc/rfc9110.html; **RFC 9457 Problem Details**, https://www.rfc-editor.org/rfc/rfc9457.html; **PostgreSQL INSERT/ON CONFLICT**, https://www.postgresql.org/docs/current/sql-insert.html; **PostgreSQL SELECT / SKIP LOCKED**, https://www.postgresql.org/docs/current/sql-select.html; **Spring Transaction Management**, https://docs.spring.io/spring-framework/reference/data-access/transaction.html.
 
-**Kết luận:** chống trùng POST là **bảo đảm ở ranh giới tiếp nhận**, còn khôi phục sau restart là **bảo đảm ở ranh giới thực thi**. Cần khóa operation bền vững, commit job/outbox trước 202, worker lease/fencing và đối soát side effect. Khi đó retry có thể gây nhiều attempt nhưng vẫn hướng về **một job có thể truy vết**, không mất việc đã nhận hoặc nhân đôi kết quả nghiệp vụ.
+**Conclusion:** POST deduplication is a **guarantee at the acceptance boundary**, while restart recovery is a **guarantee at the execution boundary**. Persist operation locks durably, commit job/outbox before 202, use worker leases/fencing, and reconcile side effects. Then retries may produce multiple attempts yet still converge on **one traceable job**, neither dropping accepted work nor duplicating business outcomes.

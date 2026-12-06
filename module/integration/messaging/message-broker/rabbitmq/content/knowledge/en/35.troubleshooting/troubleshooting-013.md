@@ -1,73 +1,73 @@
-# Cụm mất đa số, lỗi DNS nội bộ và bản sao không theo kịp
+# Cluster Loss of Majority, Internal DNS Errors, and Replicas Falling Behind
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một RabbitMQ cluster có ba node báo ba Pod `Running`, nhưng publisher đôi khi timeout, consumer ngừng nhận message ở một vài queue, còn log chứa `leader election`, `nodedown` hoặc `epmd error: nxdomain`. Sau khi network được khôi phục, service vẫn chậm vì một follower đang tải lại Raft log. Đó là những triệu chứng có thể liên quan nhưng **không đồng nghĩa**.
+A three-node RabbitMQ cluster reports three `Running` Pods, yet publishers occasionally time out, consumers stop receiving messages on several queues, and the logs contain `leader election`, `nodedown`, or `epmd error: nxdomain`. After the network is restored, the service remains slow because one follower is still downloading the Raft log. These are symptoms that may be related, but they are **not synonymous**.
 
-Bài thuộc chương **Chẩn đoán sự cố** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. Nội dung kết nối exchange/queue/binding/routing, Java Client/Spring AMQP, publisher confirms, consumer acknowledgements, retry/DLX, quorum queues, bảo mật, capacity và vận hành Kubernetes/VM cluster.
+This lesson belongs to the **Troubleshooting** chapter of the `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` module. The content connects exchanges/queues/bindings/routing, Java Client/Spring AMQP, publisher confirms, consumer acknowledgements, retry/DLX, quorum queues, security, capacity, and Kubernetes/VM cluster operations.
 
-Hoàn thành bài, bạn có thể:
+Upon completing this lesson, you can:
 
-1. Tách ba lớp lỗi **RabbitMQ node connectivity**, **Raft majority/leader availability** và **replica catch-up lag**.
-2. Tính majority cho quorum queues và biết **cluster có N nodes không bảo đảm queue có N members**.
-3. Phân biệt mất leader trong thời gian bầu cử, mất majority thật và một follower chậm nhưng majority vẫn hoạt động.
-4. Đọc `rabbitmq-diagnostics cluster_status`, `rabbitmq-queues quorum_status`, `check_if_node_is_quorum_critical` và Kubernetes `RabbitmqCluster.status.quorumStatus`.
-5. Kiểm tra DNS nội bộ, StatefulSet/headless Service, EndpointSlice, CoreDNS, node names, Erlang cookie, EPMD `4369` và distribution `25672`.
-6. Hiểu ảnh hưởng của replica lag do network, disk IOPS, CPU/GC, WAL/segments, Khepri metadata và quorum queue leader placement.
-7. Khôi phục node bị cô lập **mà không dùng** `force_reset`, xóa PVC hay ép minority nhận writes.
-8. Viết producer/consumer Java/Spring Boot có publisher confirms, manual ACK, outbox/inbox và reconnect/retry idempotent.
-9. Dựng dashboard/alerts cho cluster, quorum, network và recovery SLO; thực hành fault injection trên lab ba node.
-10. Ra quyết định maintenance/rollback an toàn với PDB, quorum-critical checks và kiểm tra business event completeness.
+1. Separate the three failure layers: **RabbitMQ node connectivity**, **Raft majority/leader availability**, and **replica catch-up lag**.
+2. Calculate majority for quorum queues and understand that **an N-node cluster does not guarantee that a queue has N members**.
+3. Distinguish between losing a leader during an election window, genuinely losing majority, and having a slow follower while the majority remains operational.
+4. Read `rabbitmq-diagnostics cluster_status`, `rabbitmq-queues quorum_status`, `check_if_node_is_quorum_critical`, and Kubernetes `RabbitmqCluster.status.quorumStatus`.
+5. Inspect internal DNS, StatefulSet/headless Service, EndpointSlice, CoreDNS, node names, Erlang cookie, EPMD `4369`, and distribution `25672`.
+6. Understand the impact of replica lag caused by network, disk IOPS, CPU/GC, WAL/segments, Khepri metadata, and quorum queue leader placement.
+7. Recover an isolated node **without** using `force_reset`, deleting PVCs, or forcing a minority to accept writes.
+8. Write Java/Spring Boot producers/consumers with publisher confirms, manual ACK, outbox/inbox, and idempotent reconnect/retry.
+9. Build dashboards/alerts for cluster, quorum, network, and recovery SLOs; practice fault injection on a three-node lab.
+10. Make safe maintenance/rollback decisions with PDBs, quorum-critical checks, and business event completeness verification.
 
-> **Phạm vi và an toàn:** Các thao tác tạo network partition, chặn DNS, shutdown Pod hoặc làm chậm disk trong bài **chỉ dành cho cluster lab độc lập**, có bản sao dữ liệu test và phương án khôi phục đã kiểm chứng. Trong production, bắt đầu bằng lệnh **chỉ đọc** và điều tra hiện trạng. Không xóa Raft log, không `rabbitmqctl reset`/`force_reset`, không xóa PVC, không force-delete các Pod quorum-critical để “sửa nhanh”. RabbitMQ 4.3 có một số thay đổi lớn so với 4.1/4.2; khi triển khai phải đọc tài liệu **đúng version**.
+> **Scope and Safety:** Actions that create network partitions, block DNS, shut down Pods, or throttle disk in this lesson are **strictly for an isolated lab cluster** with test data copies and a verified recovery plan. In production, start with **read-only** commands and investigate the current state. Do not delete Raft logs, do not run `rabbitmqctl reset`/`force_reset`, do not delete PVCs, and do not force-delete quorum-critical Pods as a "quick fix." RabbitMQ 4.3 introduces several major changes compared to 4.1/4.2; when operating, read documentation for the **exact version**.
 
-## 1. Ba lớp sự cố: đừng nhập nhằng
+## 1. Three Failure Layers: Do Not Conflate Them
 
-Hãy tách các tín hiệu thành ba tầng:
+Separate signals into three layers:
 
-| Lớp | Câu hỏi | Triệu chứng điển hình | Điều chưa được kết luận |
+| Layer | Question | Typical Symptoms | What Is Not Yet Concluded |
 | --- | --- | --- | --- |
-| **Node/cluster connectivity** | Các RabbitMQ Erlang nodes nhìn và kết nối được với nhau không? | `nodedown`, `cluster_status` thiếu node, `nxdomain`, `no_epmd_port` | Chưa xác định queue nào mất majority |
-| **Quorum queue/Raft** | Queue cụ thể còn số members online đạt majority, còn elected leader không? | `quorum_status` có members offline, leader election, publish NACK/timeout | Không phải mọi queue trong cluster đều down |
-| **Replica catch-up** | Follower quay lại đã nhận đủ missing log entries/snapshot chưa? | Follower behind, disk/network saturate, member recovering | Không đồng nghĩa consumer backlog Ready/Unacked tăng |
+| **Node/cluster connectivity** | Can RabbitMQ Erlang nodes see and connect to each other? | `nodedown`, missing nodes in `cluster_status`, `nxdomain`, `no_epmd_port` | Not yet clear which queues lost majority |
+| **Quorum queue/Raft** | Does the specific queue still have majority members online and an elected leader? | Offline members in `quorum_status`, leader election, publish NACK/timeout | Not every queue in the cluster is down |
+| **Replica catch-up** | Has a returning follower received enough missing log entries/snapshots? | Follower behind, disk/network saturated, member recovering | Does not imply consumer Ready/Unacked backlog is growing |
 
-Một **node chỉ có thể** cùng lúc:
+A **single node** can simultaneously:
 
-- Vẫn trả `rabbitmq-diagnostics status` thành công nhưng bị các peers mất liên lạc.
-- Phục vụ TCP `5672` nhưng queue leader/quorum cần thiết không sẵn sàng.
-- Có follower đang catch up, trong khi leader và một follower khác vẫn commit và consumer xử lý được.
-- Báo Pod Ready theo probes nhưng ứng dụng có publish timeout do queue membership hoặc disk alarm.
+- Return `rabbitmq-diagnostics status` successfully while losing contact with its peers.
+- Serve TCP `5672` while a required queue leader/quorum is unavailable.
+- Have one follower catching up while the leader and another follower still commit and consumers continue processing.
+- Report Pod Ready per probes while applications experience publish timeouts due to queue membership or a disk alarm.
 
-### Sơ đồ luồng lỗi
+### Failure Flow Diagram
 
 ```mermaid
 flowchart TB
-    A["Kubernetes Pod/VM đang chạy"] --> B{"Node DNS + EPMD + distribution?"}
-    B -->|"Không"| NET["Node connectivity / peer discovery lỗi"]
-    B -->|"Có"| C{"Queue Raft members online đạt majority?"}
-    C -->|"Không"| DOWN["Queue unavailable: không ép writes"]
-    C -->|"Có"| D{"Có elected leader?"}
-    D -->|"Chưa"| ELECT["Election window: chờ/điều tra election churn"]
-    D -->|"Có"| E{"Follower mới quay lại và lag?"}
-    E -->|"Có"| LAG["Catch up: theo dõi disk/network/raft progress"]
-    E -->|"Không"| F["Kiểm tra publish confirms, routes, consumers"]
-    NET --> G["Sửa DNS/ports/cookie/network rồi quan sát Raft"]
+    A["Kubernetes Pod/VM running"] --> B{"Node DNS + EPMD + distribution?"}
+    B -->|"No"| NET["Node connectivity / peer discovery failure"]
+    B -->|"Yes"| C{"Queue Raft members online meet majority?"}
+    C -->|"No"| DOWN["Queue unavailable: do not force writes"]
+    C -->|"Yes"| D{"Elected leader present?"}
+    D -->|"Not yet"| ELECT["Election window: wait / investigate election churn"]
+    D -->|"Yes"| E{"Follower just returned and lagging?"}
+    E -->|"Yes"| LAG["Catch up: monitor disk/network/raft progress"]
+    E -->|"No"| F["Check publish confirms, routes, consumers"]
+    NET --> G["Fix DNS/ports/cookie/network then observe Raft"]
     G --> C
 ```
 
-**Nguyên tắc:** nhìn theo **cluster → vhost → queue → leader/members → application**. Đừng kết luận “RabbitMQ healthy” chỉ vì management dashboard mở được hoặc `up=1`.
+**Principle:** look from **cluster → vhost → queue → leader/members → application**. Never conclude "RabbitMQ is healthy" merely because the management dashboard opens or `up=1`.
 
-## 2. Raft majority, leader election và data safety
+## 2. Raft Majority, Leader Election, and Data Safety
 
-Quorum queue lưu nhiều bản sao **members** và dùng Raft. Mỗi queue có một **leader** và các **followers**. Leader điều phối thay đổi trạng thái, replicate log entries và đợi **đa số members** ghi nhận để commit. Khi leader không còn liên lạc được, bên đủ majority có thể bầu leader mới.
+Quorum queues store multiple **member** replicas and use Raft. Each queue has one **leader** and **followers**. The leader coordinates state transitions, replicates log entries, and waits for a **majority of members** to acknowledge before committing. When the leader becomes unreachable, the side holding a majority can elect a new leader.
 
-### 2.1. Công thức majority
+### 2.1. Majority Formula
 
 \[
 \operatorname{majority}(N)=\left\lfloor\frac{N}{2}\right\rfloor+1
 \]
 
-| Members của **một queue** | Majority | Cho phép unavailable tối đa, nếu các member còn lại liên lạc được |
+| Members of **one queue** | Majority | Maximum unavailable tolerated, if remaining members can communicate |
 | ---: | ---: | ---: |
 | 1 | 1 | 0 |
 | 2 | 2 | 0 |
@@ -76,131 +76,131 @@ Quorum queue lưu nhiều bản sao **members** và dùng Raft. Mỗi queue có 
 | 5 | 3 | 2 |
 | 7 | 4 | 3 |
 
-Ví dụ queue `orders.billing.q` có ba members A, B, C:
+For example, queue `orders.billing.q` has three members A, B, C:
 
-- A + B liên lạc được, C offline → **2/3**, queue có thể tiếp tục sau election nếu leader cần bầu lại.
-- Chỉ C chạy và không liên lạc được A/B → **1/3**, C thuộc minority, **không được commit mới**.
-- A chạy, B/C cùng offline → **1/3**, queue unavailable dù AMQP connection tới A có thể còn.
-- A/B/C đều Running nhưng C **không kết nối được** → điều kiện là **reachability**, không phải chỉ container status.
+- A + B can reach each other, C is offline → **2/3**, the queue can continue after an election if a new leader is needed.
+- Only C is running and cannot reach A/B → **1/3**, C is in the minority and **cannot commit new writes**.
+- A is running, B/C are both offline → **1/3**, the queue is unavailable even though AMQP connections to A may still exist.
+- A/B/C are all Running, but C **cannot be connected to** → the requirement is **reachability**, not merely container status.
 
 ```mermaid
 flowchart LR
-    subgraph A["Majority 2/3: có thể tiến triển"]
+    subgraph A["Majority 2/3: can make progress"]
       L["A<br/>Leader"] <-->|"Raft replication"| F["B<br/>Follower"]
     end
-    M["C<br/>Isolated minority"] -. "Không liên lạc" .-> L
-    M -. "Không liên lạc" .-> F
+    M["C<br/>Isolated minority"] -. "Unreachable" .-> L
+    M -. "Unreachable" .-> F
     CLI["Producer"] --> L
-    L --> ACK["Confirm khi broker đáp ứng semantics commit"]
+    L --> ACK["Confirm when broker satisfies commit semantics"]
 ```
 
-**Không phải cluster-wide leader:** RabbitMQ không có một “leader của cả cụm” cho mọi queue. **Mỗi quorum queue** có Raft leader/member set riêng; metadata store hoặc stream coordinator có Raft state độc lập. Mất một queue leader không có nghĩa cả cluster đã mất metadata majority.
+**No cluster-wide leader:** RabbitMQ does not have a single "cluster leader" for all queues. **Each quorum queue** has its own Raft leader/member set; the metadata store or stream coordinator also has independent Raft state. Losing one queue leader does not mean the entire cluster has lost metadata majority.
 
-### 2.2. Số broker nodes khác với số queue members
+### 2.2. Broker Node Count Differs from Queue Member Count
 
-Một cluster có ba RabbitMQ nodes nhưng queue `audit.q` có **một quorum member** thì queue này vẫn không chịu được node member bị mất. Một queue khác có ba members thì chịu được một unavailable. Thêm broker node mới **không tự bảo đảm** mọi quorum queues cũ được tự động mở rộng member set ngay.
+If a cluster has three RabbitMQ nodes, a queue `audit.q` with **one quorum member** still cannot tolerate losing that member node. Another queue with three members can tolerate one unavailable member. Adding a new broker node **does not automatically guarantee** that all existing quorum queues immediately expand their member sets.
 
-Vì thế phải tra `rabbitmq-queues quorum_status` **cho từng queue quan trọng**, hoặc tương đương Management API/monitoring, không suy từ `spec.replicas: 3`/Pods Ready=3.
+Therefore, check `rabbitmq-queues quorum_status` **for each critical queue**, or the Management API/monitoring equivalent, rather than inferring from `spec.replicas: 3`/Pods Ready=3.
 
-### 2.3. Leader mất khác với mất majority
+### 2.3. Losing a Leader Differs from Losing Majority
 
-| Sự kiện | Kết quả kỳ vọng | Ứng dụng cần làm |
+| Event | Expected Outcome | What the Application Must Do |
 | --- | --- | --- |
-| Một follower ngắt kết nối, vẫn còn leader + majority | Queue có thể tiếp tục commit | Theo dõi catch-up, chưa cần failover |
-| Leader ngắt kết nối, majority followers còn | Tạm gián đoạn trong election rồi leader mới hoạt động | Retry có backoff, publisher confirms/UNKNOWN |
-| Không bên nào có majority | Không có bên đủ quyền tiến hành Raft writes | Giữ outbox, không ép nhận publish |
-| Follower quay lại và ở phía chậm | Nhận missing log entries/snapshot; leader có thể tiếp tục | Theo dõi replication lag, disk/CPU/network |
-| Vừa phục hồi DNS nhưng peers chưa kết nối | Có thể mất thời gian reconnect, resolve cache hoặc TLS/auth | Xác minh nodes thực sự rejoin trước rollout khác |
+| One follower disconnects; leader + majority remain | Queue can continue committing | Monitor catch-up; no failover needed yet |
+| Leader disconnects; majority followers remain | Brief interruption during election, then new leader operates | Retry with backoff, handle publisher confirms/UNKNOWN |
+| Neither side has majority | Neither side is permitted to advance Raft writes | Keep in outbox; do not force acceptance of publishes |
+| Follower returns and is behind | Receives missing log entries/snapshots; leader can continue | Monitor replication lag, disk/CPU/network |
+| DNS just recovered, peers not yet connected | May take time for reconnect, resolve cache, or TLS/auth | Verify nodes actually rejoin before another rollout |
 
-RabbitMQ Raft-based features **ưu tiên an toàn dữ liệu trước khả dụng** khi mất majority: minority không được tự nhận writes rồi tạo lịch sử song song. Vì thế giải pháp “ép node minority tự lên làm leader bằng reset” có thể phá consistency.
+RabbitMQ Raft-based features **prioritize data safety over availability** when majority is lost: a minority must never unilaterally accept writes and create a divergent history. Therefore, attempting to "force a minority node to become leader via reset" can destroy consistency.
 
-### 2.4. RabbitMQ 4.3: metadata Khepri cũng dùng majority
+### 2.4. RabbitMQ 4.3: Khepri Metadata Also Uses Majority
 
-Từ **RabbitMQ 4.3**, RabbitMQ chỉ dùng **Khepri**, metadata store dựa trên Raft; Mnesia và cơ chế partition handling như `pause_minority` thuộc nhánh cũ đã bị loại bỏ. Điều này có nghĩa là:
+Starting with **RabbitMQ 4.3**, RabbitMQ uses **Khepri** exclusively—a Raft-based metadata store; Mnesia and legacy partition handling mechanisms such as `pause_minority` have been removed. This means:
 
-- **Quorum queue** cần majority của **queue members**.
-- **Khepri metadata** cần majority của metadata Raft group, thường liên quan các cluster members.
-- **Streams/stream coordinators** cũng có replication/group semantics riêng.
-- Một queue có thể healthy trong khi metadata operations gặp hạn chế, hoặc ngược lại; phân tích phải đúng **Raft group**.
+- **Quorum queues** require a majority of **queue members**.
+- **Khepri metadata** requires a majority of the metadata Raft group, typically involving cluster members.
+- **Streams/stream coordinators** also have their own replication/group semantics.
+- A queue may be healthy while metadata operations are restricted, or vice versa; analysis must target the exact **Raft group**.
 
-Với RabbitMQ **trước 4.3**, cụm có thể dùng metadata Mnesia hoặc Khepri tùy cấu hình/phiên bản; không copy tài liệu `pause_minority` 4.2 vào runbook 4.3. Hãy ghi exact server version trong incident report.
+For RabbitMQ **prior to 4.3**, a cluster may use Mnesia or Khepri metadata depending on configuration/version; do not copy 4.2 `pause_minority` documentation into a 4.3 runbook. Record the exact server version in the incident report.
 
-## 3. Điều tra đầu tiên: chụp hiện trạng trước khi sửa
+## 3. Initial Investigation: Capture Current State Before Fixing
 
-Ở giai đoạn đầu, đừng restart toàn bộ cluster. Thu thập snapshot từ **nhiều nodes**, vì một partition có thể khiến mỗi phía nhìn cluster khác nhau.
+In the early phase, do not restart the entire cluster. Collect snapshots from **multiple nodes**, because a partition can cause each side to view the cluster differently.
 
-### 3.1. Các lệnh chỉ đọc trên RabbitMQ node
+### 3.1. Read-Only Commands on a RabbitMQ Node
 
 ```bash
-# Trên từng RabbitMQ node có thể truy cập được:
+# On each accessible RabbitMQ node:
 rabbitmq-diagnostics status
 rabbitmq-diagnostics cluster_status
 rabbitmq-diagnostics alarms
 rabbitmq-diagnostics listeners
 
-# Xem node có đang quorum-critical không: non-zero => không tắt.
+# Check whether the node is quorum-critical: non-zero => do not shut down.
 rabbitmq-diagnostics check_if_node_is_quorum_critical
 
-# Queue quorum quan trọng, thay vhost và tên đúng thực tế:
+# Critical quorum queue; replace vhost and queue name with actual values:
 rabbitmq-queues quorum_status orders.billing.q --vhost /orders
 
-# Inventory queue type và backlog:
+# Inventory queue types and backlog:
 rabbitmqctl list_queues -p /orders \
   name type messages_ready messages_unacknowledged \
   messages consumers
 ```
 
-Chạy CLI trên cùng host/container với RabbitMQ thường đơn giản vì có đúng Erlang cookie/node-name. Nếu chạy remote CLI, phải có network/permissions/cookie và longname phù hợp; không đổ lỗi “node down” chỉ từ một CLI call sai credentials.
+Running the CLI on the same host/container as RabbitMQ is usually straightforward because it has the matching Erlang cookie/node-name. If running the CLI remotely, matching network/permissions/cookie and longname settings are required; do not blame "node down" solely on a CLI call with mismatched credentials.
 
-### 3.2. Đọc output theo từng tầng
+### 3.2. Reading Output by Layer
 
-**`cluster_status`** trả lời node membership/running nodes từ góc nhìn node được hỏi; nếu A nói B missing nhưng C thấy B thì có thể là partition/route bất đối xứng. **`quorum_status`** cho biết **leader/followers** của một queue, không phải snapshot mọi queues. **`check_if_node_is_quorum_critical`** dùng làm **gate trước khi chủ động dừng node**, không tự chứng minh cluster hoàn toàn khỏe trong mọi trường hợp.
+**`cluster_status`** reports node membership/running nodes from the perspective of the queried node; if A reports B missing while C sees B, there may be a partition or asymmetric routing. **`quorum_status`** shows the **leader/followers** of a single queue, not a cluster-wide snapshot of all queues. **`check_if_node_is_quorum_critical`** serves as a **gate before intentionally stopping a node**; it does not by itself prove the entire cluster is healthy in all respects.
 
-Trong log/monitoring ghi:
+Record in your log/monitoring notes:
 
-| Nhóm thông tin | Giá trị |
+| Information Group | Values |
 | --- | --- |
-| Version và timestamp | RabbitMQ, Erlang/OTP, Operator, K8s version, thời điểm bắt đầu |
-| Cluster và node identities | `rabbit@hostname` / longnames, vhost, instance/pod, node/AZ |
-| Node reachability | Running/missing members theo từng node, log network partitions |
+| Version and timestamp | RabbitMQ, Erlang/OTP, Operator, K8s versions, start timestamp |
+| Cluster and node identities | `rabbit@hostname` / longnames, vhost, instance/pod, node/AZ |
+| Node reachability | Running/missing members per node, network partition logs |
 | Queue-specific Raft | Queue name/type, leader, member list, online count, catch-up |
 | Storage/system | Disk free, IOPS latency, memory/alarms, CPU throttling, network RTT |
 | Client impact | Confirm ACK/NACK/UNKNOWN, returns, consumer lag/redelivery, oldest outbox age |
 | Deployment changes | DNS/CoreDNS, NetworkPolicy, certificates/cookie, OS clock, storage, rolling restarts |
 
-### 3.3. Đặt các câu hỏi có thể hành động ngay
+### 3.3. Ask Immediately Actionable Questions
 
-1. **Mất quorum một queue hay nhiều queues?** Nếu chỉ `orders.billing.q`, đừng assume tất cả queue đều down.
-2. **Node mất thật hay DNS không resolve được?** Container Running và pod IP reachable chưa đủ cho Erlang node name.
-3. **Leader mất hay follower chậm?** Nếu majority còn, có thể tập trung catch-up thay vì emergency recovery.
-4. **Đã có người drain/upgrade node khác chưa?** Không được tiếp tục maintenance khi node còn lại đang critical.
-5. **Disk alarm/volume full có tồn tại không?** Network khỏe nhưng Raft writes vẫn nghẽn vì disk.
-6. **Publish timeout là UNKNOWN không?** Giữ outbox, không retry nóng hoặc tạo eventId mới.
+1. **Has one queue lost quorum or multiple queues?** If only `orders.billing.q`, do not assume all queues are down.
+2. **Is the node truly lost or is DNS failing to resolve?** A Running container and reachable pod IP are not sufficient for an Erlang node name.
+3. **Is the leader lost or is a follower slow?** If majority remains, focus on catch-up rather than emergency recovery.
+4. **Has someone already started draining/upgrading another node?** Never continue maintenance while a remaining node is critical.
+5. **Is there a disk alarm or full volume?** Network may be healthy while Raft writes stall due to disk.
+6. **Are publish timeouts resulting in UNKNOWN?** Keep records in the outbox; do not hot-retry or generate a new `eventId`.
 
-## 4. Ma trận triệu chứng: DNS, kết nối, majority hay replica lag?
+## 4. Symptom Matrix: DNS, Connectivity, Majority, or Replica Lag?
 
-| Triệu chứng | Giả thuyết ưu tiên | Phép kiểm tra phân biệt |
+| Symptom | Primary Hypothesis | Discriminating Check |
 | --- | --- | --- |
-| `epmd error for host ...: nxdomain` khi boot | DNS Pod FQDN chưa có hoặc negative cache | DNS Service/EndpointSlice, nslookup từ Pod/utility |
-| `{error,no_epmd_port}` | DNS sai, epmd không chạy hoặc cổng `4369` bị chặn | Resolve host, listeners, connectivity 4369 |
-| Erlang cookie mismatch / `authentication failed` | Peers dùng secrets/cookies khác hoặc file permission sai | `erlang_cookie_sources`, Secret/OS perms (không log cookie) |
-| `cluster_status` thấy chỉ 1 node, Pods Ready=3 | NetworkPolicy, peer discovery, distribution ports, identity | DNS pod-to-pod, 4369/25672, node names |
-| AMQP 5672 reachable nhưng queue publish timeout | Queue không leader/majority, resource alarm, binding/routing | `quorum_status`, alarms, publisher returns |
-| Queue leader election lặp lại | Intermittent network, CPU pauses, disk latency | Logs timestamp, RTT, node I/O/CPU |
-| Một follower `behind` nhưng publisher confirms vẫn chạy | Member catch-up, leader+majority healthy | Quorum status, Raft progress/logs, IOPS |
-| Nhiều follower đồng loạt lag | Slow network/storage, overloaded leader, frequent partitions | Node metrics, cluster logs, Raft members |
-| Ready queue tăng | Consumer chậm/offline, producer quá nhanh | Consumer count/ACK rates, app processing p99 |
-| `Unacked` tăng, Ready thấp | Prefetch quá cao hoặc ACK/handler kẹt | Delivery logs, consumer thread/DB |
-| `quorumStatus=unavailable` | Operator không reach API/Pods/TLS, hoặc cluster down | Per-pod Management API health, Operator logs |
-| PDB không cho drain | Không đủ healthy Pods, quorum-critical hoặc readiness | `kubectl describe pdb`, quorum checks |
+| `epmd error for host ...: nxdomain` at boot | Pod FQDN DNS not yet created or negative cache | DNS Service/EndpointSlice, `nslookup` from Pod/utility |
+| `{error,no_epmd_port}` | Incorrect DNS, `epmd` not running, or port `4369` blocked | Host resolution, listeners, port 4369 connectivity |
+| Erlang cookie mismatch / `authentication failed` | Peers use different secrets/cookies or wrong file permissions | `erlang_cookie_sources`, Secret/OS perms (never log the cookie) |
+| `cluster_status` sees only 1 node while Pods Ready=3 | NetworkPolicy, peer discovery, distribution ports, identity | Pod-to-pod DNS, 4369/25672, node names |
+| AMQP 5672 reachable but queue publish times out | Queue lacks leader/majority, resource alarm, binding/routing | `quorum_status`, alarms, publisher returns |
+| Repeated queue leader elections | Intermittent network, CPU pauses, disk latency | Log timestamps, RTT, node I/O/CPU |
+| One follower `behind` while publisher confirms still succeed | Member catching up, leader+majority healthy | Quorum status, Raft progress/logs, IOPS |
+| Multiple followers lagging simultaneously | Slow network/storage, overloaded leader, frequent partitions | Node metrics, cluster logs, Raft members |
+| Queue `Ready` increasing | Slow/offline consumer, producer too fast | Consumer count/ACK rates, app processing p99 |
+| `Unacked` increasing, `Ready` low | Prefetch too high or ACK/handler stuck | Delivery logs, consumer threads/DB |
+| `quorumStatus=unavailable` | Operator cannot reach API/Pods/TLS, or cluster down | Per-pod Management API health, Operator logs |
+| PDB prevents drain | Insufficient healthy Pods, quorum-critical or readiness | `kubectl describe pdb`, quorum checks |
 
-**Nhớ:** quorum **replica lag** là follower thiếu Raft entries so với leader. Queue **backlog** là messages chờ consumers. Hai biểu đồ có thể tương quan khi disk/CPU quá tải, nhưng không thể dùng một metric `messages_ready` để đo replica lag.
+**Remember:** quorum **replica lag** means a follower is missing Raft entries relative to the leader. Queue **backlog** means messages waiting for consumers. Both charts may correlate during disk/CPU overload, but you cannot use `messages_ready` to measure replica lag.
 
-## 5. DNS nội bộ trên Kubernetes: StatefulSet, Service và node name
+## 5. Internal DNS on Kubernetes: StatefulSet, Service, and Node Name
 
-Với RabbitMQ Cluster Operator, các brokers thường chạy trong **StatefulSet**; mỗi Pod có tên ổn định và network identity thông qua **headless Service**.
+With the RabbitMQ Cluster Operator, brokers typically run inside a **StatefulSet**; each Pod has a stable name and network identity via a **headless Service**.
 
-Ví dụ RabbitmqCluster:
+Example `RabbitmqCluster`:
 
 ```yaml
 apiVersion: rabbitmq.com/v1beta1
@@ -221,15 +221,15 @@ spec:
       memory: 2Gi
 ```
 
-Đây là **manifest lab minh họa**, phải có Cluster Operator/CRD và StorageClass phù hợp trước khi áp. Chúng ta chỉ đọc trạng thái của một instance **đã được tạo** trong mục chẩn đoán, không tự cài/scale cluster đang chạy production.
+This is an **illustrative lab manifest**; an appropriate Cluster Operator/CRD and StorageClass must exist before applying. In troubleshooting, we only read the state of an **already created** instance—we do not install or scale a running production cluster ad hoc.
 
-### 5.1. Ba loại DNS khác nhau trong cùng cụm
+### 5.1. Three Different DNS Names in the Same Cluster
 
-| DNS | Vai trò | Ví dụ |
+| DNS | Role | Example |
 | --- | --- | --- |
-| **Client Service** | Ứng dụng AMQP kết nối các broker endpoints | `orders-rmq.messaging.svc.cluster.local` |
-| **Headless Service** | Discovery/endpoints cho các StatefulSet pods | `orders-rmq-nodes.messaging.svc.cluster.local` |
-| **Pod stable FQDN** | Tên riêng của node, một phần Erlang `RABBITMQ_NODENAME` | `orders-rmq-server-1.orders-rmq-nodes.messaging.svc.cluster.local` |
+| **Client Service** | AMQP applications connect to broker endpoints | `orders-rmq.messaging.svc.cluster.local` |
+| **Headless Service** | Discovery/endpoints for StatefulSet pods | `orders-rmq-nodes.messaging.svc.cluster.local` |
+| **Pod stable FQDN** | Individual node identity, part of Erlang `RABBITMQ_NODENAME` | `orders-rmq-server-1.orders-rmq-nodes.messaging.svc.cluster.local` |
 
 ```mermaid
 flowchart TB
@@ -245,70 +245,70 @@ flowchart TB
     P0 <-->|"Erlang distribution"| P2
 ```
 
-**Không thay Pod FQDN trong node name bằng Service client DNS.** Tất cả nodes có thể resolve `orders-rmq.messaging.svc.cluster.local`, nhưng đó là địa chỉ cân bằng đến **nhiều Pod IP** và không tạo một identity duy nhất cho mỗi Erlang node. Node names phải ổn định qua Pod restart với PVC tương ứng.
+**Never replace the Pod FQDN in a node name with the client Service DNS.** All nodes can resolve `orders-rmq.messaging.svc.cluster.local`, but that is a load-balanced address across **multiple Pod IPs** and does not provide a unique identity per Erlang node. Node names must remain stable across Pod restarts with their corresponding PVCs.
 
-### 5.2. Bắt đầu bằng Kubernetes API, chưa cần exec vào Pod
+### 5.2. Start with the Kubernetes API Before Exec-ing into a Pod
 
 ```bash
-# Chỉ đọc, thay namespace/cluster theo môi trường thực.
+# Read-only; adjust namespace/cluster to match the actual environment.
 kubectl -n messaging get rabbitmqcluster orders-rmq -o yaml
 kubectl -n messaging get statefulsets,pods,services -o wide
 kubectl -n messaging get service orders-rmq-nodes -o yaml
 
-# EndpointSlice của headless Service:
+# EndpointSlice of the headless Service:
 kubectl -n messaging get endpointslices \
   -l kubernetes.io/service-name=orders-rmq-nodes -o wide
 
 kubectl -n messaging get pods \
   -l app.kubernetes.io/name=orders-rmq -o wide
 
-# Events/conditions nếu Pod không ready/không được schedule.
+# Events/conditions if a Pod is not ready or not scheduled.
 kubectl -n messaging describe pod orders-rmq-server-1
 kubectl -n messaging get events --sort-by='.lastTimestamp'
 ```
 
-Giá trị label được Operator đặt khác nhau theo release; nếu query `-l app.kubernetes.io/name=orders-rmq` không thấy Pod, **dùng `kubectl get pods --show-labels`** để xem nhãn thực thay vì kết luận Pod biến mất. `EndpointSlice` không có Pod IP có thể là hậu quả Pod chưa Ready/selector sai/Service không publish unready endpoints; phải kiểm tra `publishNotReadyAddresses` và trạng thái readiness.
+Label values created by the Operator vary across releases; if `-l app.kubernetes.io/name=orders-rmq` returns no Pods, **use `kubectl get pods --show-labels`** to check actual labels instead of concluding Pods vanished. An `EndpointSlice` missing a Pod IP may result from a Pod not yet Ready, a mismatched selector, or the Service not publishing unready endpoints; verify `publishNotReadyAddresses` and readiness status.
 
-### 5.3. Kiểm tra DNS từ **bên trong network namespace**
+### 5.3. Checking DNS from **Inside the Network Namespace**
 
-Nếu image RabbitMQ có `getent`/`nslookup`:
+If the RabbitMQ image includes `getent`/`nslookup`:
 
 ```bash
-# Kiểm tra resolve một peer FQDN từ server-0:
+# Verify resolving a peer FQDN from server-0:
 kubectl -n messaging exec orders-rmq-server-0 -- \
   getent hosts \
   orders-rmq-server-1.orders-rmq-nodes.messaging.svc.cluster.local
 
-# Kiểm tra self FQDN trên server-0:
+# Verify self FQDN on server-0:
 kubectl -n messaging exec orders-rmq-server-0 -- \
   getent hosts \
   orders-rmq-server-0.orders-rmq-nodes.messaging.svc.cluster.local
 ```
 
-Nếu container thiếu `getent`, **không cài packages vào image production** hoặc thay entrypoint. Dùng **debug Pod do platform phê duyệt** ở namespace và network policy tương đương, hoặc RabbitMQ diagnostic resolver dưới đây.
+If the container lacks `getent`, **do not install packages into a production image** or alter its entrypoint. Use a **platform-approved debug Pod** in the matching namespace and network policy, or the RabbitMQ diagnostic resolver below.
 
-Trên RabbitMQ node hoặc CLI có đúng Erlang runtime:
+On a RabbitMQ node or CLI with a matching Erlang runtime:
 
 ```bash
-# CLI tra DNS qua Erlang resolver, không chỉ libc resolver:
+# CLI inspects DNS via the Erlang resolver, not just libc resolver:
 rabbitmq-diagnostics resolver_info
 
-# --offline tra hostname tại môi trường CLI, không kết nối remote node.
+# --offline resolves hostname in CLI's context without contacting a remote node.
 rabbitmq-diagnostics resolve_hostname \
   orders-rmq-server-1.orders-rmq-nodes.messaging.svc.cluster.local \
   --address-family IPv4 --offline
 
-# Chạy trên RabbitMQ node để kiểm tra server's resolver context.
+# Run on a RabbitMQ node to check the server's resolver context.
 rabbitmq-diagnostics resolve_hostname \
   orders-rmq-server-1.orders-rmq-nodes.messaging.svc.cluster.local \
   --address-family IPv4
 ```
 
-**Phân biệt:** `getent` dựa vào OS resolver, còn `rabbitmq-diagnostics resolve_hostname` phản ánh đường Erlang runtime mà RabbitMQ dùng. Nếu chúng cho kết quả khác, kiểm tra `/etc/hosts`, `/etc/resolv.conf`, Erlang inetrc/lookup order, IPv4/IPv6 và DNS caches.
+**Distinction:** `getent` relies on the OS resolver, whereas `rabbitmq-diagnostics resolve_hostname` reflects the Erlang runtime path that RabbitMQ uses. If they yield different results, inspect `/etc/hosts`, `/etc/resolv.conf`, Erlang `inetrc`/lookup order, IPv4/IPv6, and DNS caches.
 
-### 5.4. DNS lỗi khi Pod mới khởi động
+### 5.4. DNS Errors When a Pod Starts Up
 
-Một tình huống đặc trưng:
+A characteristic failure:
 
 ```text
 epmd error for host
@@ -318,121 +318,121 @@ nxdomain (non-existing domain)
 Error during startup: {error,no_epmd_port}
 ```
 
-Có thể Pod vừa được tạo nhưng DNS cache còn ghi nhận kết quả **NXDOMAIN** từ trước khi EndpointSlice được cập nhật. RabbitMQ cần resolve hostname của chính mình và peers **ngay khi boot**. Nếu CoreDNS negative cache tồn tại lâu, Pod có thể `CrashLoopBackOff` rồi Ready sau một thời gian khi cache hết hạn.
+A Pod may have just been created while the DNS cache still holds an **NXDOMAIN** entry from before the EndpointSlice was updated. RabbitMQ needs to resolve its own hostname and peers **immediately at boot**. If CoreDNS negative caching persists too long, the Pod may enter `CrashLoopBackOff` and then become Ready later once the cache expires.
 
-Tài liệu RabbitMQ Kubernetes troubleshooting hướng dẫn xem xét giảm **CoreDNS cache interval** về khoảng **5–10 giây** trong môi trường bị ảnh hưởng, thay vì default khoảng 30 giây ở một số cấu hình. Đây là thay đổi **chung của DNS infrastructure**, chỉ platform admin thực hiện sau khi đánh giá tải DNS, rollout/rollback và version; **không tự sửa CoreDNS ConfigMap** chỉ vì một lần lookup thất bại.
+RabbitMQ Kubernetes troubleshooting documentation recommends considering reducing the **CoreDNS cache interval** to roughly **5–10 seconds** in affected environments instead of the ~30-second default in some configurations. This is a **shared DNS infrastructure** change that only platform admins should execute after evaluating DNS load, rollout/rollback, and version; **do not edit the CoreDNS ConfigMap yourself** over a single lookup failure.
 
-Hãy kiểm tra:
+Check:
 
-1. Pod đã có `metadata.name` và `spec.hostname/subdomain` phù hợp với headless service chưa?
-2. Service `orders-rmq-nodes` có `clusterIP: None` và selector match Pod labels không?
-3. EndpointSlice có đúng endpoints IP/hostname và conditions không?
-4. `publishNotReadyAddresses` có phù hợp với yêu cầu DNS **trước readiness** không?
-5. CoreDNS pods còn Ready, Service `kube-dns` hoạt động, NetworkPolicy có cho UDP/TCP 53 không?
-6. Pod đang dùng `dnsPolicy` đúng và `/etc/resolv.conf` có search domain cần thiết không?
-7. DNS chỉ fail **lúc startup** (negative cache) hay fail **liên tục** (Service/endpoint/network/config)?
+1. Does the Pod have `metadata.name` and `spec.hostname/subdomain` matching the headless service?
+2. Does Service `orders-rmq-nodes` have `clusterIP: None` and a selector matching Pod labels?
+3. Does the EndpointSlice contain the right endpoint IPs/hostnames and conditions?
+4. Is `publishNotReadyAddresses` configured appropriately for DNS resolution **before readiness**?
+5. Are CoreDNS pods Ready, Service `kube-dns` healthy, and NetworkPolicy allowing UDP/TCP 53?
+6. Is the Pod using the right `dnsPolicy`, and does `/etc/resolv.conf` contain the necessary search domains?
+7. Does DNS fail **only at startup** (negative cache) or **continuously** (Service/endpoint/network/config)?
 
-### 5.5. DNS trong Kubernetes không phải chỉ có UDP 53
+### 5.5. DNS in Kubernetes Is Not Just UDP 53
 
-DNS queries chủ yếu dùng UDP 53, nhưng TCP 53 có thể dùng khi response lớn, fallback hoặc tuỳ resolver. Một NetworkPolicy allow only UDP 53 có thể làm những truy vấn khác lỗi khó tái hiện. Đồng thời:
+DNS queries primarily use UDP 53, though TCP 53 may be used for large responses, fallbacks, or certain resolvers. A NetworkPolicy allowing only UDP 53 can cause intermittent, hard-to-reproduce lookup failures. In addition:
 
-- CoreDNS truy cập Kubernetes API để biết Service/EndpointSlices.
-- Pod↔Pod TCP distribution vẫn cần các cổng riêng sau khi DNS đã thành công.
-- TLS/mTLS cần certificate SAN khớp Pod FQDN; DNS đúng nhưng TLS verify sai vẫn không liên lạc được.
-- K8s Service endpoint tồn tại không chứng minh EPMD hoặc Erlang distribution port đang nhận kết nối.
+- CoreDNS accesses the Kubernetes API to learn Services/EndpointSlices.
+- Pod↔Pod TCP distribution still requires dedicated ports after DNS succeeds.
+- TLS/mTLS requires certificate SANs matching the Pod FQDN; valid DNS with failed TLS verification still breaks communication.
+- Existing K8s Service endpoints do not prove that EPMD or the Erlang distribution port is accepting connections.
 
-### 5.6. Đừng chỉnh node name để “vượt” DNS nhanh
+### 5.6. Do Not Change the Node Name as a "Quick DNS Workaround"
 
-Thay `RABBITMQ_NODENAME` của một Pod đang có PVC có thể khiến nó được xem là **node khác** với metadata/member identity cũ. Với quorum/Raft state, đó không phải một đổi tên vô hại. Sửa đúng DNS/StatefulSet identity, không thay hàng loạt node names mà không có kế hoạch migration/backup/quorum.
+Changing `RABBITMQ_NODENAME` on a Pod that already has a PVC can cause it to be treated as a **different node** from its previous metadata/member identity. With quorum/Raft state, that is not a harmless rename. Fix the DNS/StatefulSet identity properly; never rename node names en masse without a migration/backup/quorum plan.
 
-## 6. VM và Kubernetes đều cần: node names, Erlang cookie, ports
+## 6. Both VMs and Kubernetes Need: Node Names, Erlang Cookie, Ports
 
-DNS là điều kiện cần, nhưng **không đủ**. RabbitMQ nodes còn cần xác thực inter-node và giao tiếp qua Erlang distribution.
+DNS is necessary, but **not sufficient**. RabbitMQ nodes also require inter-node authentication and communication over Erlang distribution.
 
-### 6.1. Short name / long name và hostname resolution
+### 6.1. Short Names / Long Names and Hostname Resolution
 
-Erlang node names có dạng `rabbit@hostname`. Nếu dùng FQDN như `rabbit@rmq1.internal.example`, RabbitMQ và CLI phải được cấu hình **longnames** nhất quán:
+Erlang node names take the form `rabbit@hostname`. When using an FQDN such as `rabbit@rmq1.internal.example`, RabbitMQ and the CLI must consistently configure **longnames**:
 
 ```bash
-# Chỉ minh họa biến môi trường trước khi khởi động node
-# trong config deployment, KHÔNG tự đổi live node identity.
+# Illustrative environment variables before starting a node
+# in deployment config; DO NOT change a live node's identity ad hoc.
 export RABBITMQ_USE_LONGNAME=true
 export RABBITMQ_NODENAME=rabbit@rmq1.internal.example
 ```
 
-Khi CLI chạy bên ngoài:
+When running the CLI externally:
 
 ```bash
 rabbitmq-diagnostics --longnames -n rabbit@rmq1.internal.example status
 ```
 
-**Lưu ý:** đã dùng shortnames thì không thể chỉ bật `RABBITMQ_USE_LONGNAME` giữa một cluster đang chạy và hy vọng mọi members tiếp tục join bình thường. Đồng bộ cả config, certificates, DNS và on-disk node identity theo runbook version.
+**Note:** if a cluster already uses shortnames, you cannot simply flip `RABBITMQ_USE_LONGNAME` on a running cluster and expect all members to rejoin normally. Align config, certificates, DNS, and on-disk node identity according to your version runbook.
 
-### 6.2. Erlang cookie
+### 6.2. Erlang Cookie
 
-Các nodes trong cùng RabbitMQ cluster phải dùng **cùng Erlang cookie**, còn permissions file phải bảo mật (thường `0600` cho OS user sở hữu). Sai cookie có thể dẫn tới lỗi authentication/`nodedown` dù DNS và port đều reachable.
+Nodes in the same RabbitMQ cluster must share the **same Erlang cookie**, and file permissions must remain secure (typically `0600` owned by the OS user). A mismatched cookie can cause authentication/`nodedown` errors even when DNS and ports are reachable.
 
 ```bash
-# Chỉ báo nơi CLI đọc cookie, không in nội dung bí mật.
+# Reports only where the CLI reads the cookie; does not print the secret.
 rabbitmq-diagnostics erlang_cookie_sources
 
-# Kiểm tra server node và CLI identity từ status.
+# Inspect server node and CLI identity via status.
 rabbitmq-diagnostics status
 ```
 
-Trong Kubernetes, cookie thường do Operator quản lý bằng Secret. Không copy literal cookie vào chat/ticket/log, không mở Secret cho mọi ServiceAccount và **không rotate cookie một Pod đơn lẻ** khi cluster đang chạy. Credential rotation liên node cần quy trình đồng bộ đặc biệt.
+In Kubernetes, the cookie is typically managed by the Operator via a Secret. Never paste a literal cookie into chat/tickets/logs, do not expose the Secret to arbitrary ServiceAccounts, and **do not rotate the cookie on a single Pod** while the cluster is running. Cross-node credential rotation requires a synchronized procedure.
 
-### 6.3. Những cổng cần kiểm tra
+### 6.3. Ports to Verify
 
-| Port mặc định | Thành phần | Có phải cổng duy nhất cần mở? |
+| Default Port | Component | Is This the Only Port Needed? |
 | --- | --- | --- |
-| `4369/TCP` | Erlang Port Mapper Daemon (**EPMD**) giúp tìm distribution port | Không, EPMD không thay kết nối distribution |
-| `25672/TCP` | Erlang inter-node distribution (mặc định AMQP port + 20000) | Có thể đổi theo cấu hình; kiểm tra listener thực |
-| `5672/TCP` | AMQP 0-9-1 client | Không phải Raft replication port |
-| `5671/TCP` | AMQPS client khi TLS bật | Có thể không được bật hoặc khác |
-| `15672/TCP` | Management UI/API HTTP theo config | Monitoring/control API, không thay distribution |
-| `15692/TCP` | Prometheus RabbitMQ plugin theo config | Metrics, không thay cluster communication |
-| `6000–6500/TCP` | Stream replication trong cấu hình phổ biến | Chỉ khi dùng Streams; tuân theo version/config |
+| `4369/TCP` | Erlang Port Mapper Daemon (**EPMD**) locates distribution ports | No, EPMD does not replace distribution connections |
+| `25672/TCP` | Erlang inter-node distribution (default AMQP port + 20000) | Configurable; check actual listener |
+| `5672/TCP` | AMQP 0-9-1 client | Not a Raft replication port |
+| `5671/TCP` | AMQPS client when TLS is enabled | May be disabled or customized |
+| `15672/TCP` | Management UI/API HTTP per config | Monitoring/control API, does not replace distribution |
+| `15692/TCP` | Prometheus RabbitMQ plugin per config | Metrics, does not replace cluster communication |
+| `6000–6500/TCP` | Stream replication in common configurations | Only when using Streams; follow version/config |
 
-Đối với Raft quorum queues, traffic replication thường đi qua **Erlang distribution**, không phải TCP 5672 mà ứng dụng dùng để publish. Một cấu hình cho phép AMQP clients nhưng chặn 25672 giữa RabbitMQ Pods có thể khiến **connection được chấp nhận nhưng quorum không tiến triển**.
+For Raft quorum queues, replication traffic normally flows over **Erlang distribution**, not TCP 5672 used by publishing applications. A configuration permitting AMQP clients while blocking 25672 between RabbitMQ Pods can lead to **accepted client connections while quorum makes no progress**.
 
-Trên node chạy được CLI:
+On a node where CLI runs:
 
 ```bash
 rabbitmq-diagnostics listeners
 rabbitmq-diagnostics status
 ```
 
-Từ Linux VM cùng mạng:
+From a Linux VM on the same network:
 
 ```bash
-# Chỉ kiểm tra connectivity (khi nc có sẵn).
+# Connectivity check only (when nc is available).
 nc -vz rmq1.internal.example 4369
 nc -vz rmq1.internal.example 25672
 
-# Kiểm tra DNS trước, tránh nhầm refused và NXDOMAIN.
+# Check DNS first to avoid confusing connection refused with NXDOMAIN.
 getent ahostsv4 rmq1.internal.example
 ```
 
-Trong Kubernetes, NetworkPolicy phải cho đúng **pod selectors, namespace selectors, cả ingress/egress** của các RabbitMQ Pods. Nếu cloud firewall/security group/NACL chặn, thay NetworkPolicy trong cluster thôi chưa đủ.
+In Kubernetes, NetworkPolicy must allow the exact **pod selectors, namespace selectors, and both ingress/egress** for RabbitMQ Pods. If cloud firewalls/security groups/NACLs block traffic, updating in-cluster NetworkPolicy alone is not enough.
 
-### 6.4. Bảng quyết định sau khi DNS đã resolve
+### 6.4. Decision Table Once DNS Resolves
 
-| DNS | TCP 4369 | TCP 25672 | Erlang auth | Hướng điều tra |
+| DNS | TCP 4369 | TCP 25672 | Erlang auth | Investigation Direction |
 | --- | --- | --- | --- | --- |
-| Fail | Chưa đáng tin | Chưa đáng tin | Chưa đáng tin | DNS Service/Endpoints/CoreDNS/hosts |
-| OK | Fail | Chưa chắc | Chưa chắc | EPMD listener, firewall, NetworkPolicy |
-| OK | OK | Fail | Chưa chắc | Distribution port/routing, port range, TLS firewall |
+| Fail | Unreliable | Unreliable | Unreliable | DNS Service/Endpoints/CoreDNS/hosts |
+| OK | Fail | Uncertain | Uncertain | EPMD listener, firewall, NetworkPolicy |
+| OK | OK | Fail | Uncertain | Distribution port/routing, port range, TLS firewall |
 | OK | OK | OK | Fail | Erlang cookie, longname, node identity, timeouts |
 | OK | OK | OK | OK | Raft queue members, disk/CPU/GC, leader election |
 
-**Cẩn trọng:** một lần `nc -vz` thành công không chứng minh Raft traffic khỏe về latency/loss, và không phát hiện packet drops từng lúc. Dùng broker logs + metrics/RTT trong một cửa sổ đủ dài.
+**Caution:** a single successful `nc -vz` does not prove Raft traffic is healthy regarding latency/loss, nor does it detect intermittent packet drops. Use broker logs + metrics/RTT over a sufficiently long window.
 
-## 7. Follower bị lag và bắt kịp: không giống backlog consumer
+## 7. Lagging Followers and Catch-Up: Different from Consumer Backlog
 
-### 7.1. Cơ chế catch-up
+### 7.1. Catch-Up Mechanism
 
-Raft followers của quorum queue nhận log entries từ leader. Nếu một follower tạm offline, rồi quay lại khi majority vẫn hoạt động, nó phải đồng bộ những entries đã bỏ lỡ; nếu dữ liệu cần thiết đã được compact, có thể cần snapshot theo cơ chế của phiên bản đang chạy.
+Raft followers of a quorum queue receive log entries from the leader. If a follower goes temporarily offline and returns while majority remains active, it must synchronize the entries it missed; if needed data has already been compacted, a snapshot transfer may be required according to the running version's mechanism.
 
 ```mermaid
 sequenceDiagram
@@ -452,60 +452,60 @@ sequenceDiagram
     Note over L,F2: Healthy follower is no longer behind
 ```
 
-**Leader + one up-to-date follower** trong queue 3-member có thể commit dù third follower lag; tuy nhiên khi một member khác mất, queue trở nên rất mong manh. Đừng thực hiện rolling restart một node đang healthy khi node còn lại vẫn lag hoặc offline.
+**Leader + one up-to-date follower** in a 3-member queue can commit even while the third follower lags; however, if another member fails, the queue becomes very fragile. Never perform a rolling restart of a healthy node while another member is still lagging or offline.
 
-### 7.2. Những nguyên nhân phổ biến khiến replica chậm
+### 7.2. Common Causes of Slow Replicas
 
-| Nhóm | Nguyên nhân | Bằng chứng cần xem |
+| Category | Cause | Evidence to Inspect |
 | --- | --- | --- |
-| Network | Loss/jitter, latency cao xuyên AZ, conn resets, firewall state | RTT, retransmits, Raft reconnect logs |
+| Network | Loss/jitter, high cross-AZ latency, conn resets, firewall state | RTT, retransmits, Raft reconnect logs |
 | Disk | PVC IOPS throttle, high fsync latency, disk full/resource alarm | Disk utilization/await/free, RabbitMQ alarms |
-| CPU | Erlang schedulers bận, Kubernetes CPU throttling, GC pauses | Process/container CPU, scheduler metrics, logs |
-| Resource contention | Nhiều queue leaders/streams, workload backfill lớn, compaction | Per-node queue placement, disk write rate |
-| Startup/recovery | Node mới reboot, lượng missing entries lớn, WAL/snapshot | Boot logs, replica progress theo version |
-| Topology/network DNS | Re-resolve peer host lỗi, Pod IP đổi, node name mismatch | EndpointSlice/Service, Erlang name resolution |
-| Quorum membership | Member thực tế chưa được add/grow hoặc đã bị remove | Queue-specific member list |
-| Version/config | Mixed incompatible versions, feature flags và configuration drift | Release matrix, server/operator logs |
+| CPU | Busy Erlang schedulers, Kubernetes CPU throttling, GC pauses | Process/container CPU, scheduler metrics, logs |
+| Resource contention | Many queue leaders/streams, large backfill workload, compaction | Per-node queue placement, disk write rate |
+| Startup/recovery | Newly rebooted node, large backlog of missing entries, WAL/snapshot | Boot logs, replica progress per version |
+| Topology/network DNS | Peer host re-resolution failure, changed Pod IP, node name mismatch | EndpointSlice/Service, Erlang name resolution |
+| Quorum membership | Member never added/grown or already removed | Queue-specific member list |
+| Version/config | Mixed incompatible versions, feature flags, configuration drift | Release matrix, server/operator logs |
 
-**Không nhầm:** một consumer DB chậm làm `messages_ready` tăng nhưng quorum replicas có thể vẫn theo kịp hoàn toàn. Ngược lại, consumer ACK nhanh không có nghĩa follower đã catch up.
+**Do not confuse:** a slow consumer DB causes `messages_ready` to rise while quorum replicas may still be completely caught up. Conversely, fast consumer ACKs do not mean a follower has finished catching up.
 
-### 7.3. Chẩn đoán catch-up trên đúng queue
+### 7.3. Diagnosing Catch-Up on the Exact Queue
 
 ```bash
-# Cùng một queue trên những nodes còn truy cập được:
+# Check the same queue from reachable nodes:
 rabbitmq-queues quorum_status orders.billing.q --vhost /orders
 
-# Kiểm tra chạy/partition/alarms:
+# Check running nodes/partitions/alarms:
 rabbitmq-diagnostics cluster_status
 rabbitmq-diagnostics alarms
 
-# Ngữ cảnh: xem node resource state và queue backlog.
+# Context: inspect node resource state and queue backlog.
 rabbitmqctl list_queues -p /orders \
   name type messages_ready messages_unacknowledged
 ```
 
-Xem **leader, followers, online/offline state, các chỉ số Raft indices hoặc tình trạng đồng bộ** nếu command/API của version xuất ra. Đừng giả định mọi RabbitMQ release đều có metric tên `replica_lag_seconds` hoặc mọi output có trường `commit_index`; kiểm tra `rabbitmq-queues help quorum_status` và Prometheus exporter metrics thực.
+Inspect **leader, followers, online/offline state, Raft indices, or sync status** as emitted by your version's command/API. Do not assume every RabbitMQ release exposes a metric named `replica_lag_seconds` or that every output has a `commit_index` field; verify `rabbitmq-queues help quorum_status` and actual Prometheus exporter metrics.
 
-Trong RabbitMQ 4.3+, node quay lại với Raft log còn nguyên thường tự đồng bộ phần còn thiếu; **không yêu cầu** bạn chạy thủ công một “full sync” destructive. Nếu follower mất PVC/data hoặc member identity bị đổi, đó là **một loại sự cố khác** và cần runbook quorum membership/data recovery đã được phê duyệt.
+In RabbitMQ 4.3+, a returning node with an intact Raft log normally synchronizes missing entries automatically; it **does not require** manually running a destructive "full sync." If a follower lost its PVC/data or its member identity changed, that is a **different incident class** requiring an approved quorum membership/data recovery runbook.
 
-### 7.4. Bốn sai lầm khi follower chậm
+### 7.4. Four Mistakes When a Follower Lags
 
-1. **Restart leader** để “buộc đổi leader”: có thể làm queue mất majority hoặc tăng election churn.
-2. **Xóa WAL/segment files** để giảm disk: có thể phá state và mất message.
-3. **Tăng producers/in-flight** trong lúc replica chậm vì IOPS: làm disk pressure/lag tệ hơn.
-4. **Thêm broker node rồi cho rằng queue đã thêm follower**: queue membership cần được kiểm chứng, không suy từ cluster size.
+1. **Restarting the leader** to "force a leader change": may drop the queue below majority or increase election churn.
+2. **Deleting WAL/segment files** to free disk space: corrupts state and causes message loss.
+3. **Increasing producers/in-flight** during IOPS-induced replica lag: worsens disk pressure and lag.
+4. **Adding a broker node and assuming the queue gained a follower**: queue membership must be verified, never inferred from cluster size.
 
-### 7.5. Khi nào nên chờ, khi nào cần can thiệp?
+### 7.5. When to Wait vs. When to Intervene
 
-**Có thể quan sát và cho catch-up tiếp tục** nếu leader+majority khỏe, missing entries giảm, storage/network còn headroom, confirm p99 và business SLO chấp nhận được.
+**You can observe and let catch-up continue** if leader+majority are healthy, missing entries are shrinking, storage/network have headroom, and confirm p99 and business SLOs remain acceptable.
 
-**Cần escalations/maintenance plan** nếu lag tiếp tục tăng, follower không reconnect, disk/CPU I/O bão hòa, leader election lặp lại, publisher confirms/consumer ACK bị ảnh hưởng, hoặc một member còn lại sắp phải dừng vì maintenance.
+**Escalate / prepare a maintenance plan** if lag keeps growing, the follower fails to reconnect, disk/CPU I/O is saturated, leader elections repeat, publisher confirms/consumer ACKs degrade, or another remaining member is scheduled for maintenance.
 
-**Không can thiệp phá hủy state** chỉ vì replica chưa theo kịp trong vài phút sau restart. Đo **xu hướng** chứ không chỉ một snapshot.
+**Never perform state-destructive actions** merely because a replica has not caught up within a few minutes after a restart. Measure the **trend**, not just a single snapshot.
 
-## 8. RabbitMQ Cluster Operator: đọc quorumStatus đúng cách
+## 8. RabbitMQ Cluster Operator: Reading quorumStatus Properly
 
-Khi RabbitMQ được triển khai bởi **RabbitMQ Cluster Operator**, có thể xem:
+When RabbitMQ is deployed via the **RabbitMQ Cluster Operator**, you can inspect:
 
 ```bash
 kubectl -n messaging get rabbitmqcluster orders-rmq \
@@ -516,26 +516,26 @@ kubectl -n messaging get statefulset orders-rmq-server
 kubectl -n messaging get pdb -o wide
 ```
 
-Theo RabbitMQ Operator documentation, field `status.quorumStatus` được tính qua **reconciliation loop**, dựa trên health check API của các RabbitMQ Pods. Nó là **tín hiệu hỗ trợ maintenance**, không phải data-plane health check cho mỗi publish.
+Per RabbitMQ Operator documentation, `status.quorumStatus` is computed via the **reconciliation loop**, based on health check API calls to RabbitMQ Pods. It is a **maintenance-assistance signal**, not a per-publish data-plane health check.
 
-| `quorumStatus` | Ý nghĩa | Quyết định maintenance |
+| `quorumStatus` | Meaning | Maintenance Decision |
 | --- | --- | --- |
-| `ok` | Không phát hiện node quorum-critical trong lần kiểm tra gần đây | Có thể tiếp tục đánh giá; vẫn kiểm tra queue/client SLO |
-| `ok (1 unavailable)` | Một Pod không được health check truy cập, chưa phát hiện critical node | **Chưa drain node khác** khi chưa điều tra unavailable |
-| `quorum-critical: orders-rmq-server-0` | Dừng Pod được nêu có thể khiến quorum unavailable | **Không stop/restart** Pod đó |
-| `quorum-critical: A, B (N unavailable)` | Nhiều critical nodes và unavailable peers | Tình trạng mong manh, ngừng rolling maintenance |
-| `unavailable` | Không kiểm tra được các nodes hoặc cụm chưa ready | Không suy rằng dữ liệu mất; điều tra Pod/API/TLS/DNS |
-| Trường rỗng/không tồn tại | Version không hỗ trợ hoặc chưa reconcile/status chưa có | Đọc version docs, sử dụng CLI queue checks |
+| `ok` | No quorum-critical node detected in the latest check | May continue evaluation; still verify queue/client SLOs |
+| `ok (1 unavailable)` | One Pod unreachable by health check; no critical node detected yet | **Do not drain another node** until unavailable Pod is investigated |
+| `quorum-critical: orders-rmq-server-0` | Stopping the named Pod could make quorum unavailable | **Do not stop/restart** that Pod |
+| `quorum-critical: A, B (N unavailable)` | Multiple critical nodes and unavailable peers | Fragile state; halt rolling maintenance |
+| `unavailable` | Cannot check nodes or cluster not ready | Do not assume data loss; inspect Pod/API/TLS/DNS |
+| Empty/missing field | Unsupported version or not yet reconciled/status absent | Check version docs; run CLI queue checks |
 
-### 8.1. Giới hạn của Operator status
+### 8.1. Limitations of Operator Status
 
-- Chỉ cập nhật khi Operator reconcile; không phải stream cập nhật từng millisecond.
-- Nếu Operator không truy cập được **Management API** của một Pod, có thể đánh dấu unavailable dù Pod/Raft hoạt động.
-- Nếu đã bật TLS, certificate SAN cần phù hợp **Pod stable FQDN**; Operator có thể fail peer verify dù DNS A record đúng.
-- Thay queue membership bằng CLI/API ngoài Operator có thể khiến status chậm phản ánh thực tế.
-- `quorumStatus` không ngăn `kubectl delete pod --force`; pod preStop/PDB bảo vệ một số đường graceful stop nhưng không chặn mọi cưỡng bức.
+- Updates only when the Operator reconciles; not a millisecond-level stream.
+- If the Operator cannot reach a Pod's **Management API**, it may mark it unavailable even if the Pod/Raft is operating.
+- When TLS is enabled, certificate SANs must match the **Pod stable FQDN**; the Operator may fail peer verification even when DNS A records resolve.
+- Changing queue membership via CLI/API outside the Operator can cause status to lag behind reality.
+- `quorumStatus` does not block `kubectl delete pod --force`; Pod preStop/PDB protect certain graceful shutdown paths, not forced deletion.
 
-Vì thế **trước khi dừng một node**, ngoài Operator status hãy chạy:
+Therefore, **before stopping a node**, in addition to checking Operator status, run:
 
 ```bash
 kubectl -n messaging exec orders-rmq-server-1 -- \
@@ -545,9 +545,9 @@ kubectl -n messaging exec orders-rmq-server-1 -- \
   rabbitmq-queues quorum_status orders.billing.q --vhost /orders
 ```
 
-Lệnh quorum-critical exit nonzero hoặc output không chắc chắn → **dừng maintenance**, điều tra queue/stream/metadata online members. Không coi không chạy được CLI là “không có critical member”.
+If the quorum-critical check exits non-zero or output is uncertain → **halt maintenance** and inspect queue/stream/metadata online members. Never treat an inability to run CLI checks as "no critical member."
 
-### 8.2. PodDisruptionBudget cũng không thay quorum check
+### 8.2. PodDisruptionBudget Does Not Replace Quorum Checks Either
 
 ```yaml
 apiVersion: policy/v1
@@ -562,144 +562,144 @@ spec:
       app.kubernetes.io/name: orders-rmq
 ```
 
-**Đây là ví dụ**, label phải khớp actual pods do Operator tạo. PDB hạn chế các **voluntary evictions** như `kubectl drain`, không giúp khi VM chết, Pod bị force-delete, disk hỏng hoặc network partition. Nó cũng không hiểu queue nào có majority; kiểm tra riêng `quorumStatus` và members.
+**This is an example**; labels must match the actual pods created by the Operator. A PDB restricts **voluntary evictions** like `kubectl drain`, and does not help with VM crashes, force-deleted Pods, disk failures, or network partitions. Nor does it understand which queues hold majority; check `quorumStatus` and members separately.
 
-## 9. Runbook khôi phục an toàn theo nguyên nhân
+## 9. Safe Recovery Runbooks by Cause
 
-### 9.1. Giai đoạn 0 — Bảo vệ dữ liệu và đóng băng thao tác nguy hiểm
+### 9.1. Phase 0 — Protect Data and Freeze Dangerous Actions
 
-Trong 5–10 phút đầu của một sự cố:
+In the first 5–10 minutes of an incident:
 
-1. **Dừng rolling upgrades/scale-down/node drains** mới. Tránh dừng một node khỏe để “thử xem”.
-2. Tách **thao tác chỉ đọc** (logs, DNS, status) khỏi thao tác ghi/khôi phục (restart, change policy, PVC, queue membership).
-3. Ghi exact cluster name, vhost, queue, version, leader/members, những node reachable/unreachable từ mỗi phía.
-4. Với publisher confirmations chưa đến: đánh dấu **UNKNOWN**, giữ durable outbox. Không retry flood với eventId mới.
-5. Với consumer deliveries chưa ACK: chuẩn bị cho **redelivery** sau reconnect; inbox/idempotency bảo vệ DB side effects.
-6. Kiểm tra `disk_free_limit`/memory alarms, leader election, network và storage trước khi chọn biện pháp.
-7. Phân công incident owner và ghi timestamps; không chạy `reset` hay `forget_cluster_node` theo phỏng đoán.
+1. **Halt new rolling upgrades, scale-downs, or node drains.** Avoid stopping a healthy node "just to see."
+2. Separate **read-only actions** (logs, DNS, status) from mutating/recovery actions (restarts, policy changes, PVCs, queue membership).
+3. Record the exact cluster name, vhost, queue, version, leader/members, and reachable/unreachable nodes from each side.
+4. For publisher confirmations not yet received: mark **UNKNOWN** and retain in durable outbox. Do not flood retries with new eventIds.
+5. For unacknowledged consumer deliveries: prepare for **redelivery** after reconnect; inbox/idempotency protects DB side effects.
+6. Check `disk_free_limit`/memory alarms, leader elections, network, and storage before selecting a remediation.
+7. Assign an incident owner and record timestamps; never run `reset` or `forget_cluster_node` by guesswork.
 
-### 9.2. Giai đoạn A — DNS/EPMD/node identity không thông
+### 9.2. Phase A — DNS/EPMD/Node Identity Not Working
 
-**Dấu hiệu:** `nxdomain`, `no_epmd_port`, peer discovery error, `cluster_status` không có node mặc dù Pod Running.
+**Indicators:** `nxdomain`, `no_epmd_port`, peer discovery error, `cluster_status` missing a node despite Pod Running.
 
-Quy trình:
+Procedure:
 
-1. So sánh Pod hostname/`RABBITMQ_NODENAME` với DNS dưới headless Service, EndpointSlices và Kubernetes namespace.
-2. Resolve Pod self/peers **từ Pod**, dùng Erlang `resolve_hostname` và OS resolver.
-3. Nếu DNS chưa resolve: xem CoreDNS readiness, negative caching, `publishNotReadyAddresses`, selector, NetworkPolicy TCP/UDP 53.
-4. Nếu DNS đúng nhưng EPMD fail: kiểm tra TCP `4369`; nếu EPMD OK nhưng distribution fail: TCP `25672` hoặc port custom.
-5. Nếu transport thông nhưng cluster join fail: so node names short/long, Erlang cookie/permissions, TLS/cert SAN và server logs.
-6. Sửa **hạ tầng/nguyên nhân**, không đổi một Pod thành node name mới hay xóa PVC. Để RabbitMQ tự reconnect và sau đó kiểm tra Raft majority/catch-up.
+1. Compare Pod hostname/`RABBITMQ_NODENAME` against DNS under the headless Service, EndpointSlices, and Kubernetes namespace.
+2. Resolve Pod self/peers **from inside the Pod** using both Erlang `resolve_hostname` and the OS resolver.
+3. If DNS does not resolve: check CoreDNS readiness, negative caching, `publishNotReadyAddresses`, selectors, and NetworkPolicy TCP/UDP 53.
+4. If DNS works but EPMD fails: check TCP `4369`; if EPMD succeeds but distribution fails: check TCP `25672` or custom port.
+5. If transport succeeds but cluster join fails: verify short/long node names, Erlang cookie/permissions, TLS/cert SANs, and server logs.
+6. Fix the **infrastructure/root cause**; do not change a Pod to a new node name or delete its PVC. Let RabbitMQ reconnect automatically and then verify Raft majority/catch-up.
 
-**Điểm dừng:** không bắt đầu upgrade/restart khác cho tới khi `cluster_status` và `quorum_status` nhất quán, DNS resolution bền trong nhiều lần đo và clients xác nhận publish/consume.
+**Stop gate:** do not start another upgrade/restart until `cluster_status` and `quorum_status` are consistent, DNS resolution stays stable across multiple probes, and clients confirm publish/consume.
 
-### 9.3. Giai đoạn B — Majority bị mất nhưng peers có thể phục hồi
+### 9.3. Phase B — Majority Lost but Peers Can Be Recovered
 
-**Dấu hiệu:** queue 3-member chỉ còn một member online/reachable, hoặc cluster metadata majority bị mất; producers timeout/NACK, consumer delivery bị ngưng.
+**Indicators:** a 3-member queue has only one online/reachable member, or cluster metadata majority is lost; producers time out/NACK and consumer deliveries stall.
 
-1. Xác nhận **members danh nghĩa** của queue và **members thật sự online/reachable**.
-2. Xác định node missing do **network**, **VM suspend**, **Pod scheduling/PVC attach**, **disk full**, **Erlang cookie**, hay process crash.
-3. Ưu tiên **khôi phục chính các members cũ với PVC/data identity nguyên vẹn**.
-4. Nếu là network partition, khôi phục đường truyền giữa các bên (DNS, CNI, firewall, security groups); **không ép minority làm leader**.
-5. Nếu process dừng, khởi động lại có kiểm soát **node đã dừng** sau khi xác nhận volume/config/identity. Không restart leader healthy và các members khác đồng thời.
-6. Chờ queue members reconnect/replay log; xác minh leader/majority, rồi publisher confirms và consumer ACK.
-7. Nếu **nhiều members mất vĩnh viễn dữ liệu** và không thể đạt majority, đó là tình huống **data recovery đặc biệt**; cần DBA/platform/vendor runbook, backup/replay và chấp nhận khả năng mất dữ liệu có phê duyệt. Không tự quyết `force_reset`.
+1. Confirm the **nominal members** of the queue and the **actually online/reachable members**.
+2. Determine whether the missing node is due to **network**, **VM suspend**, **Pod scheduling/PVC attach**, **disk full**, **Erlang cookie**, or a process crash.
+3. Prioritize **restoring the original members with intact PVCs/data identities**.
+4. If caused by a network partition, restore connectivity between sides (DNS, CNI, firewalls, security groups); **never force a minority to become leader**.
+5. If a process stopped, perform a controlled restart of the **stopped node** after verifying volume/config/identity. Do not restart the healthy leader and other members simultaneously.
+6. Wait for queue members to reconnect and replay logs; verify leader/majority, then publisher confirms and consumer ACKs.
+7. If **multiple members permanently lost data** and majority cannot be reached, this is a **special data recovery scenario**; involve DBA/platform/vendor runbooks, backup/replay, and approved data-loss decisions. Never unilaterally run `force_reset`.
 
-**Không chạy:** `rabbitmqctl force_reset`, `rabbitmqctl reset`, `rabbitmqctl forget_cluster_node`, `rabbitmq-queues shrink`, xóa quorum queue hoặc xóa PVC với mục tiêu “tạo majority mới”. Những lệnh quản trị có thể có use case khẩn cấp ở tài liệu chuyên biệt, nhưng không phải biện pháp mặc định và có thể **mất message/metadata**.
+**Do not run:** `rabbitmqctl force_reset`, `rabbitmqctl reset`, `rabbitmqctl forget_cluster_node`, `rabbitmq-queues shrink`, delete quorum queue, or delete PVC in order to "form a new majority." These administrative commands have specialized emergency uses in dedicated documentation, not as default steps, and can **lose messages/metadata**.
 
-### 9.4. Giai đoạn C — Majority khỏe nhưng follower catch-up chậm
+### 9.4. Phase C — Majority Healthy but Follower Catch-Up Is Slow
 
-1. Giữ **leader + majority members khỏe**; không chủ động stop thêm node.
-2. Đo xu hướng follower catch-up, log replay/snapshot; không dựa queue Ready để đo Raft lag.
-3. Kiểm tra NIC RTT/packet loss, PVC IOPS, fsync latency, disk pressure, CPU throttling và Erlang scheduler saturation.
-4. Tạm pause các backfill/bulk producers, giảm ingress rate nếu storage quá tải; không tăng publisher in-flight vô hạn.
-5. Tách hành vi leader election liên tục (network problem) khỏi một đợt catch-up ổn định (recovery).
-6. Theo dõi health check/node-critical khi follower hoàn tất, kiểm tra mỗi queue còn đủ members như contract.
-7. Nếu không có tiến triển, escalation tới DBA/platform hoặc RabbitMQ chuyên gia với version logs/metrics; **không xóa WAL/segment**.
+1. Preserve the **leader + healthy majority members**; do not intentionally stop another node.
+2. Measure the trend of follower catch-up, log replay/snapshot progress; do not rely on queue `Ready` to measure Raft lag.
+3. Check NIC RTT/packet loss, PVC IOPS, fsync latency, disk pressure, CPU throttling, and Erlang scheduler saturation.
+4. Temporarily pause backfill/bulk producers and reduce ingress rate if storage is saturated; do not raise publisher in-flight unboundedly.
+5. Distinguish repeated leader elections (network problem) from steady catch-up (recovery).
+6. Monitor health checks/node-critical status as the follower completes catch-up; verify every queue retains its contracted member count.
+7. If no progress occurs, escalate to DBA/platform or RabbitMQ specialists with version-specific logs/metrics; **never delete WAL/segment files**.
 
-### 9.5. Giai đoạn D — Verify phục hồi toàn diện
+### 9.5. Phase D — Verify Full Recovery
 
-Phải đạt **bốn** điều kiện:
+**Four** criteria must be satisfied:
 
-| Trụ cột | Câu hỏi xác minh |
+| Pillar | Verification Question |
 | --- | --- |
-| **Topology/network** | DNS ổn định, Erlang nodes nhìn nhau, không còn partition/epmd failures? |
-| **Raft** | Queue/metadata groups có majority, leader ổn định, members online và catch-up hoàn tất/đang tiến triển an toàn? |
-| **Application** | Publisher confirms/mandatory returns, consumer ACK/redelivery, outbox age và p99 processing trở lại SLO? |
-| **Data integrity** | Source outbox, inbox/DB, DLQ/Retry đối soát event IDs; không bỏ sót/duplicate side effects? |
+| **Topology/network** | Is DNS stable, do Erlang nodes see each other, and are partition/epmd failures gone? |
+| **Raft** | Do queue/metadata groups have majority, a stable leader, online members, and complete/safely progressing catch-up? |
+| **Application** | Have publisher confirms/mandatory returns, consumer ACK/redelivery, outbox age, and processing p99 returned to SLO? |
+| **Data integrity** | Are source outbox, inbox/DB, and DLQ/Retry reconciled by event IDs with no missing or duplicate side effects? |
 
-**Không đóng incident chỉ vì 3/3 Pods Ready hoặc RabbitMQ UI lên lại.**
+**Never close an incident solely because 3/3 Pods are Ready or the RabbitMQ UI loads again.**
 
-## 10. Ví dụ quyết định: 5 tình huống cần phản ứng khác nhau
+## 10. Decision Examples: 5 Scenarios Requiring Different Responses
 
-### Tình huống A — Follower C mất 30 giây
+### Scenario A — Follower C Drops for 30 Seconds
 
-Queue 3 members: leader A, followers B/C. C offline nhưng A–B liên lạc bình thường. Confirm latency chỉ tăng nhẹ; queue có thể tiếp tục. Khi C trở lại, Raft tự đồng bộ delta. **Hành động:** giữ A/B, quan sát catch-up, không restart A/B; xác minh giảm lag trước maintenance.
+A 3-member queue: leader A, followers B/C. C goes offline while A–B communicate normally. Confirm latency rises only slightly; the queue can continue. When C returns, Raft synchronizes the delta automatically. **Action:** keep A/B running, monitor catch-up, do not restart A/B; verify lag shrinks before maintenance.
 
-### Tình huống B — Leader A bị cô lập, B–C còn liên lạc
+### Scenario B — Leader A Is Isolated, B–C Remain Connected
 
-B/C giữ majority 2/3, bầu một leader mới sau cửa sổ election. Các publish đang chờ có thể NACK/timeout hoặc mất confirm. **Hành động:** producer outbox đánh UNKNOWN, retry có backoff cùng eventId; consumer idempotent.
+B/C retain a 2/3 majority and elect a new leader after the election window. In-flight publishes may NACK/time out or lose confirms. **Action:** producer outbox marks UNKNOWN and retries with backoff using the same `eventId`; consumer stays idempotent.
 
-### Tình huống C — Chỉ A còn accessible
+### Scenario C — Only A Remains Accessible
 
-Queue 3 members, A là minority 1/3. Không thể commit mới, dù A vẫn trả TCP AMQP và Management. **Hành động:** khôi phục B/C hoặc network để có majority, không bật writes trên A bằng reset.
+In a 3-member queue, A is a 1/3 minority. It cannot commit new writes, even though A still serves TCP AMQP and Management. **Action:** restore B/C or the network to regain majority; never enable writes on A via reset.
 
-### Tình huống D — B thấy C qua Pod IP nhưng không resolve Pod FQDN
+### Scenario D — B Reaches C via Pod IP but Cannot Resolve Pod FQDN
 
-Kiểm tra Service/headless, EndpointSlice, CoreDNS negative cache, `RABBITMQ_USE_LONGNAME`. IP reachable **không đủ** nếu Erlang identity cần hostname. **Hành động:** sửa DNS/identity, sau đó xác minh distribution và Raft; không hardcode IP trong node name.
+Inspect Service/headless Service, EndpointSlice, CoreDNS negative cache, and `RABBITMQ_USE_LONGNAME`. IP reachability is **insufficient** when Erlang identity relies on hostnames. **Action:** fix DNS/identity, then verify distribution and Raft; never hardcode an IP in the node name.
 
-### Tình huống E — C trở lại, Ready=0 nhưng log replication chưa xong
+### Scenario E — C Returns, Ready=0, but Log Replication Is Incomplete
 
-Queue Ready=0 chỉ nói không có messages đang chờ delivery. C còn lag Raft entries/snapshot; nếu B rơi tiếp, A–C có thể không sẵn sàng như kỳ vọng. **Hành động:** đo catch-up và quorum-critical check; chưa drain/upgrade B. Không dựa Ready/Unacked để kết luận replica caught up.
+Queue `Ready=0` only means no messages are waiting for delivery. C still lags on Raft entries/snapshots; if B subsequently drops, A–C may not be ready as expected. **Action:** measure catch-up and run quorum-critical checks; do not drain/upgrade B yet. Never rely on Ready/Unacked to conclude a replica has caught up.
 
-## 11. Thiết kế khả dụng ngay từ đầu: placement và upgrades
+## 11. Designing for Availability Upfront: Placement and Upgrades
 
-### 11.1. Failure domains quan trọng hơn số replicas
+### 11.1. Failure Domains Matter More Than Replica Count
 
-Ba quorum members trên ba Pods **cùng worker node** không chịu được một node failure. Trên Kubernetes:
+Three quorum members across three Pods on the **same worker node** cannot survive a single node failure. On Kubernetes:
 
-- Dùng Pod anti-affinity/topology spread theo `kubernetes.io/hostname` và `topology.kubernetes.io/zone`.
-- Kiểm tra **actual placement**, không chỉ spec có anti-affinity.
-- Storage/PVC zone topology phải tương thích với node rescheduling; một volume AZ-bound không tự mount ở AZ khác.
-- Dùng PDB để hạn chế voluntary evictions và quorum-critical hooks.
-- Có network policy cho peer-to-peer ports; kiểm thử sau mỗi thay đổi CNI/CoreDNS.
+- Use Pod anti-affinity / topology spread across `kubernetes.io/hostname` and `topology.kubernetes.io/zone`.
+- Verify **actual placement**, not merely that anti-affinity appears in the spec.
+- Storage/PVC zone topology must align with node rescheduling; an AZ-bound volume will not automatically mount in another AZ.
+- Use a PDB to constrain voluntary evictions alongside quorum-critical hooks.
+- Configure NetworkPolicy for peer-to-peer ports and test after every CNI/CoreDNS change.
 
-### 11.2. Rolling upgrade là chuỗi có điều kiện
+### 11.2. Rolling Upgrades Are Conditional Sequences
 
-Trước khi restart node tiếp theo:
+Before restarting the next node:
 
-1. Xác nhận queue quorum + Khepri metadata health, không có node-critical.
-2. Xem `rabbitmq-diagnostics check_if_node_is_quorum_critical` trên **node dự định dừng**.
-3. Kiểm tra follower vừa restart đã catch up, publisher confirm p99/consumer ACK rates ổn định.
-4. Kiểm tra data PVC, disk/memory alarms, network/DNS và CPU.
-5. Thực hiện **một node tại một thời điểm** theo supported upgrade path.
-6. Chờ cluster đạt conditions trước khi tiến hành node tiếp theo.
+1. Confirm queue quorum and Khepri metadata health with no node-critical warnings.
+2. Run `rabbitmq-diagnostics check_if_node_is_quorum_critical` on the **node slated to stop**.
+3. Verify the previously restarted follower has caught up and publisher confirm p99 / consumer ACK rates are stable.
+4. Check data PVCs, disk/memory alarms, network/DNS, and CPU.
+5. Proceed **one node at a time** along a supported upgrade path.
+6. Wait for the cluster to meet all conditions before advancing to the next node.
 
-RabbitMQ có lệnh `rabbitmq-upgrade await_online_quorum_plus_one` hỗ trợ việc chờ điều kiện đủ member cho rolling upgrade; nhiều deployment Operator đã có preStop hooks tương tự. Đây **không** phải sự thay thế monitoring, không nên chạy như “unblock” trên cluster đã mất majority.
+RabbitMQ provides `rabbitmq-upgrade await_online_quorum_plus_one` to help wait for sufficient online members during rolling upgrades; many Operator deployments include similar preStop hooks. This is **not** a substitute for monitoring and should not be used to "unblock" a cluster that has already lost majority.
 
-### 11.3. Node mới không có nghĩa queue tự rebalance ngay
+### 11.3. A New Node Does Not Immediately Rebalance Queues
 
-Việc tăng `RabbitmqCluster.spec.replicas` thêm RabbitMQ broker nodes không nhất thiết thêm quorum queue replicas tới node mới. Cần nhìn **member set mỗi queue**. Các thao tác `rabbitmq-queues grow/shrink` là thay đổi membership có hậu quả và có thể gây lag khi transfer lượng lớn data; phải có kế hoạch đầy đủ, version-specific docs và approval, không đưa vào playbook khôi phục thiếu DNS.
+Increasing `RabbitmqCluster.spec.replicas` to add RabbitMQ broker nodes does not necessarily add quorum queue replicas onto the new node. Inspect the **member set per queue**. Operations like `rabbitmq-queues grow/shrink` alter membership with significant side effects and can induce lag while transferring large volumes of data; they require full planning, version-specific documentation, and approval—never include them in a missing-DNS recovery playbook.
 
-## 12. Java Client: reconnect, publisher confirms và trạng thái UNKNOWN
+## 12. Java Client: Reconnect, Publisher Confirms, and UNKNOWN State
 
-Khi queue mất majority, producer Java có thể vẫn duy trì AMQP connection tới một RabbitMQ node. Tuy nhiên publish không nhất thiết được commit/confirmed. Với network partition, TCP socket có thể tiếp tục ghi trong một khoảng thời gian trước khi heartbeat phát hiện lỗi.
+When a queue loses majority, a Java producer may still hold an open AMQP connection to a RabbitMQ node. However, publishes will not necessarily be committed/confirmed. During a network partition, a TCP socket may continue accepting writes briefly before heartbeats detect the failure.
 
-### 12.1. Connection recovery **không** tự khôi phục messages chưa confirm
+### 12.1. Connection Recovery Does **Not** Automatically Replay Unconfirmed Messages
 
-RabbitMQ Java Client có automatic connection/topology recovery (bật mặc định trong các bản client hiện đại). Nó có thể reconnect, khôi phục channels/listeners/topology, nhưng:
+The RabbitMQ Java Client includes automatic connection/topology recovery (enabled by default in modern client versions). It can reconnect and recover channels/listeners/topology, yet it:
 
-- Không tự buffer/replay publishes khi connection down.
-- Không đảm bảo một message đã ghi vào socket chắc chắn đến broker.
-- Không tự biến một publish timeout thành NACK có thể xác định.
-- Không giải quyết channel-level lỗi cấu hình như `PRECONDITION_FAILED 406`.
-- Khi topology/consumer recovery thành công, **delivery tags/sequence scopes** có thể thay đổi; không reuse chúng làm business ID.
+- Does not automatically buffer/replay publishes while the connection is down.
+- Does not guarantee a message written to the socket reached the broker.
+- Does not automatically turn a publish timeout into a definitive NACK.
+- Does not resolve channel-level configuration errors such as `PRECONDITION_FAILED 406`.
+- May change **delivery tags/sequence scopes** after topology/consumer recovery; never reuse them as business IDs.
 
-Hãy lưu **business event** ở durable outbox trước khi dispatch. Mỗi publish attempt có `attemptId` riêng; `eventId` phải giữ nguyên qua retries.
+Persist the **business event** in a durable outbox before dispatching. Each publish attempt gets its own `attemptId`; `eventId` must stay unchanged across retries.
 
-### 12.2. Java Client connection tới nhiều broker endpoints
+### 12.2. Java Client Connecting to Multiple Broker Endpoints
 
-Mẫu tối thiểu:
+Minimal template:
 
 ```java
 package com.example.rabbitmq.ha;
@@ -721,8 +721,8 @@ public final class ClusterConnection {
         factory.setTopologyRecoveryEnabled(true);
         factory.setNetworkRecoveryInterval(5_000);
 
-        // Lab: ba endpoint DNS độc lập.
-        // Trên K8s có thể dùng ClusterIP Service do platform cung cấp.
+        // Lab: three independent DNS endpoints.
+        // On K8s, you can use the platform-provided ClusterIP Service.
         List<Address> addresses = List.of(
                 new Address("rmq-a.internal", 5672),
                 new Address("rmq-b.internal", 5672),
@@ -732,9 +732,9 @@ public final class ClusterConnection {
 }
 ```
 
-Trong production **dùng TLS** khi chính sách yêu cầu, có CA trust và hostname verification; ví dụ trên chỉ cho lab mạng nội bộ. Không hardcode credentials vào source, không chọn các endpoints trên public Internet. Khi đã dùng Kubernetes ClusterIP Service, Client Service DNS trỏ tới Pods nhưng **không thay thế** queue-specific Raft availability: client có thể kết nối node không giữ queue member; RabbitMQ vẫn route commands nội bộ tới leader theo semantics.
+In production, **use TLS** when required by policy, with CA trust and hostname verification; the example above is strictly for an internal lab network. Never hardcode credentials in source code or point endpoints at the public Internet. Even when using a Kubernetes ClusterIP Service, the Client Service DNS resolves to Pods but **does not substitute for** queue-specific Raft availability: a client may connect to a node that does not host a queue member, while RabbitMQ internally routes commands to the leader per its semantics.
 
-### 12.3. Publish with confirms, không xóa outbox trước ACK
+### 12.3. Publishing with Confirms Without Deleting Outbox Before ACK
 
 ```java
 package com.example.rabbitmq.ha;
@@ -746,18 +746,18 @@ import java.nio.charset.StandardCharsets;
 public final class ConfirmedPublisher {
     public enum Outcome { ACKED_ROUTING_UNVERIFIED, UNKNOWN }
 
-    // Gọi đúng MỘT lần trên mỗi publishing channel mới.
+    // Call exactly ONCE on each new publishing channel.
     public void enableConfirms(Channel channel) throws Exception {
         channel.confirmSelect();
     }
 
-    // Method một-attempt đơn giản. Channel do publishing thread sở hữu.
+    // Simple single-attempt method. Channel is owned by the publishing thread.
     public Outcome tryPublish(
             Channel channel,
             String eventId,
             String json) throws Exception {
 
-        // Caller đã gọi enableConfirms(channel) trước attempt đầu tiên.
+        // Caller already invoked enableConfirms(channel) before the first attempt.
 
         var props = new AMQP.BasicProperties.Builder()
                 .messageId(eventId)
@@ -771,24 +771,24 @@ public final class ConfirmedPublisher {
                     true, props,
                     json.getBytes(StandardCharsets.UTF_8));
             channel.waitForConfirmsOrDie(5_000);
-            // Chưa xử lý basic.return trong demo:
-            // broker ACK không chứng minh đã route tới queue.
+            // basic.return is not handled in this demo:
+            // broker ACK does not prove routing to a queue.
             return Outcome.ACKED_ROUTING_UNVERIFIED;
         }
         catch (Exception e) {
-            // Broker có thể đã commit rồi confirm bị mất.
-            // Giữ outbox record, retry cùng eventId có backoff.
+            // The broker may have committed before the confirm was lost.
+            // Keep the outbox record and retry the same eventId with backoff.
             return Outcome.UNKNOWN;
         }
     }
 }
 ```
 
-**Đây là mô hình đơn giản, không phải publisher production đầy đủ:** `waitForConfirmsOrDie` chỉ kiểm tra ACK/NACK, **không tự phân biệt mandatory return**. Vì vậy enum trả `ACKED_ROUTING_UNVERIFIED` thay vì `CONFIRMED`; với `mandatory=true`, producer phải xử lý `basic.return` để kết luận **UNROUTABLE** ngay cả khi confirm ACK. Caller phải gọi `enableConfirms` một lần khi tạo channel mới. Nếu channel bị đóng/invalid, caller phải tạo lại channel thay vì tiếp tục dùng.
+**This is a simplified model, not a complete production publisher:** `waitForConfirmsOrDie` only checks ACK/NACK and **does not distinguish mandatory returns**. Therefore, the enum returns `ACKED_ROUTING_UNVERIFIED` rather than `CONFIRMED`; with `mandatory=true`, the producer must handle `basic.return` to classify **UNROUTABLE** even when a confirm ACK arrives. The caller must invoke `enableConfirms` once upon channel creation. If the channel closes or becomes invalid, the caller must recreate it rather than continuing to use it.
 
-Trong production dùng callback/`CorrelationData` để theo dõi sequence/attempt, giới hạn in-flight count/bytes, queue settlement bounded và durable outbox. Đừng đẩy retry publish trực tiếp trong Java Client I/O confirm callback.
+In production, use callbacks/`CorrelationData` to track sequences/attempts, bound in-flight count/bytes, keep settlement queues bounded, and persist to a durable outbox. Never trigger synchronous publish retries directly inside the Java Client I/O confirm callback.
 
-### 12.4. Trạng thái cần có trong outbox
+### 12.4. Required States in the Outbox
 
 ```text
 PENDING
@@ -804,13 +804,13 @@ Retry:
   same eventId + new attemptId + backoff/jitter.
 ```
 
-**Quorum majority mất không cho phép hứa “publish success”**: nếu ứng dụng cần báo đồng bộ kết quả publish, nó phải phân biệt “đã nhận yêu cầu HTTP” với “broker đã xác nhận”, hoặc chuyển sang workflow outbox pending có response contract rõ.
+**Losing quorum majority disallows promising "publish success":** if the application must return a synchronous response on publish, it must distinguish "HTTP request accepted" from "broker confirmed," or adopt an outbox-pending workflow with a clear response contract.
 
-## 13. Spring Boot/Spring AMQP: publisher/consumer resilient nhưng không giấu lỗi
+## 13. Spring Boot / Spring AMQP: Resilient Publisher/Consumer Without Masking Errors
 
-### 13.1. Cấu hình Spring Boot AMQP 0-9-1
+### 13.1. Spring Boot AMQP 0-9-1 Configuration
 
-Ví dụ ứng dụng service trong Kubernetes namespace `messaging`:
+Example application service in Kubernetes namespace `messaging`:
 
 ```yaml
 spring:
@@ -834,9 +834,9 @@ spring:
         max-concurrency: 4
 ```
 
-Các thông số retry/heartbeat/prefetch chỉ là **điểm bắt đầu để benchmark**. Nếu dùng AMQPS thay vì AMQP plaintext, cần `spring.rabbitmq.ssl.*`/SSL bundle phù hợp Spring Boot version, host name verification và port TLS thực tế (thường 5671). Trong production, credentials phải từ Kubernetes Secret/secret store, không commit vào Git.
+These retry/heartbeat/prefetch values are only **starting points for benchmarking**. When using AMQPS instead of plaintext AMQP, configure `spring.rabbitmq.ssl.*`/SSL bundles matching your Spring Boot version, hostname verification, and actual TLS port (typically 5671). In production, credentials must come from Kubernetes Secrets or a secret store—never committed to Git.
 
-### 13.2. Correlated publisher: success chỉ khi ACK và không return
+### 13.2. Correlated Publisher: Success Only When ACKed and Not Returned
 
 ```java
 package com.example.orders;
@@ -870,8 +870,8 @@ public class QuorumAwarePublisher {
                     data);
         }
         catch (Exception e) {
-            // Sending có thể fail trước/sau khi client viết socket:
-            // bảo thủ đánh UNKNOWN và để outbox reconcile.
+            // Sending may fail before or after the client writes to the socket:
+            // conservatively mark UNKNOWN and let outbox reconcile.
             settlements.enqueueUnknown(eventId, attemptId);
             return;
         }
@@ -896,11 +896,11 @@ public class QuorumAwarePublisher {
 }
 ```
 
-`SettlementSink` là interface ứng dụng phải tự triển khai với các methods `enqueueUnknown`, `enqueueNack`, `enqueueUnroutable`, `enqueueConfirmed`. Nó nên giao việc cho durable outbox settlement worker, không JDBC blocking trong callback. `orTimeout` khiến future hoàn thành exceptionally khi timeout; **late ACK** có thể tới sau, vì vậy phải giữ trạng thái UNKNOWN và reconcile, không xóa outbox hoặc tạo eventId mới.
+`SettlementSink` is an application-implemented interface with methods `enqueueUnknown`, `enqueueNack`, `enqueueUnroutable`, and `enqueueConfirmed`. It should hand work off to a durable outbox settlement worker rather than executing blocking JDBC calls inside the callback. `orTimeout` completes the future exceptionally on timeout; a **late ACK** may still arrive afterward, so keep the state as UNKNOWN and reconcile rather than deleting the outbox row or generating a new `eventId`.
 
-**Lưu ý converter:** `convertAndSend(String json,...)` với converter mặc định không tự bảo đảm `contentType=application/json`. Đặt JSON converter/MessagePostProcessor đúng schema, `messageId` và body encoding nếu downstream phụ thuộc. Code này minh họa **confirm correlation**, không phải message schema chuẩn.
+**Converter note:** `convertAndSend(String json,...)` with the default converter does not automatically set `contentType=application/json`. Configure a proper JSON converter/`MessagePostProcessor`, `messageId`, and body encoding if downstream consumers rely on them. This snippet demonstrates **confirm correlation**, not a production message schema.
 
-### 13.3. Consumer manual ACK sau commit, xử lý redelivery
+### 13.3. Consumer Manual ACK After Commit, Handling Redelivery
 
 ```java
 package com.example.billing;
@@ -928,58 +928,58 @@ public class BillingListener {
         String eventId = message.getMessageProperties().getMessageId();
 
         try {
-            // processOnce phải commit DB + inbox idempotency
-            // trong một transaction trước khi return.
+            // processOnce must commit DB + inbox idempotency
+            // in a single transaction before returning.
             service.processOnce(eventId, message.getBody());
         }
         catch (PermanentEventException bad) {
-            // Chỉ an toàn khi DLX/DLQ được cấu hình đúng.
+            // Safe only when DLX/DLQ is properly configured.
             channel.basicReject(tag, false);
             return;
         }
         catch (Exception transientError) {
-            // Không requeue hot loop. NACK false -> DLX/retry topology.
+            // Avoid hot requeue loop. NACK false -> DLX/retry topology.
             channel.basicNack(tag, false, false);
             return;
         }
 
-        // ACK nằm NGOÀI try handler: nếu basicAck IOException,
-        // không gửi thêm NACK trên cùng channel/delivery tag.
+        // ACK sits OUTSIDE the try handler: if basicAck throws IOException,
+        // do not send an extra NACK on the same channel/delivery tag.
         channel.basicAck(tag, false);
     }
 }
 ```
 
-`BillingService` và `PermanentEventException` là types ứng dụng phải định nghĩa. Khi mất majority hoặc channel mất sau DB commit, broker có thể **redeliver**; unique inbox/business constraint theo `eventId` giúp tránh duplicate side effects. Nếu queue chưa có DLX, `basicReject(false)`/`basicNack(false,false)` có thể **loại message**, vì vậy retry/DLQ và attempt limits là điều kiện trước khi chạy.
+`BillingService` and `PermanentEventException` are application-defined types. When majority is lost or the channel drops after DB commit, the broker can **redeliver**; a unique inbox/business constraint on `eventId` prevents duplicate side effects. If the queue lacks a DLX, `basicReject(false)`/`basicNack(false,false)` may **drop the message**, so retry/DLQ routing and attempt limits are prerequisites before running.
 
-### 13.4. Đừng tăng concurrency khi queue không có leader
+### 13.4. Do Not Increase Concurrency When a Queue Has No Leader
 
-Quorum majority mất không phải consumer throughput bottleneck. Tăng từ 4 lên 100 consumers trong lúc queue không có leader có thể chỉ tạo reconnect/recovery storms, làm logs/CPU/connection count tăng. Sửa **Raft reachability** trước rồi mới quyết định scaling consumers theo database/API headroom.
+Loss of quorum majority is not a consumer throughput bottleneck. Scaling from 4 to 100 consumers while a queue lacks a leader only creates reconnect/recovery storms, driving up logs, CPU, and connection counts. Restore **Raft reachability** first, then decide consumer scaling based on database/API headroom.
 
-### 13.5. Reconciling late confirmations và outbox
+### 13.5. Reconciling Late Confirmations and Outbox
 
-Nếu Spring correlation future đã timeout và sau đó broker ACK:
+If the Spring correlation future timed out and the broker subsequently ACKs:
 
-- Business event vẫn có cùng `eventId`.
-- Outbox status cần idempotent state transitions (không cho late callback ghi đè terminal state sai).
-- Mỗi lần publish retry có `attemptId` khác, nhưng consumer inbox chỉ dựa trên **eventId** cho cùng business stream.
-- Nếu downstream side effect nằm ngoài DB như HTTP thanh toán, cần provider idempotency key/transaction boundary riêng.
-- Không dùng publisher confirm để tuyên bố consumer đã commit; publisher và consumer ACK là hai signal độc lập.
+- The business event keeps the exact same `eventId`.
+- Outbox status transitions must be idempotent (never let a late callback overwrite a terminal state erroneously).
+- Each publish retry carries a distinct `attemptId`, whereas the consumer inbox keys strictly on **`eventId`** for the same business stream.
+- If a downstream side effect is external to the DB (such as an HTTP payment call), enforce a provider idempotency key / dedicated transaction boundary.
+- Never use a publisher confirm to claim that a consumer has committed; publisher confirm and consumer ACK are independent signals.
 
-## 14. Quan sát replica/quorum, DNS và business health
+## 14. Observing Replica/Quorum, DNS, and Business Health
 
-Một dashboard tốt có **ba lớp metrics và một lớp sự kiện**:
+A solid dashboard combines **three metric layers and one event layer**:
 
-| Lớp | Dữ liệu | Nguồn |
+| Layer | Data | Source |
 | --- | --- | --- |
-| Kubernetes/DNS | Pod readiness/restarts, EndpointSlice count, CoreDNS SERVFAIL/NXDOMAIN, DNS latency, Node/AZ placement | kube-state-metrics, CoreDNS, CNI, Kubernetes events |
-| RabbitMQ node | `up` từng node, node alarms, connections/channel churn, disk free, memory, CPU/network | `rabbitmq_prometheus`, OS/node exporter |
-| Quorum queues | Leader/member availability, quorum-critical nodes, Raft election/replica progress | `rabbitmq-queues quorum_status`, operator `quorumStatus`, Raft/queue metrics |
+| Kubernetes/DNS | Pod readiness/restarts, EndpointSlice count, CoreDNS SERVFAIL/NXDOMAIN, DNS latency, Node/AZ placement | `kube-state-metrics`, CoreDNS, CNI, Kubernetes events |
+| RabbitMQ node | Per-node `up`, node alarms, connection/channel churn, disk free, memory, CPU/network | `rabbitmq_prometheus`, OS/node exporter |
+| Quorum queues | Leader/member availability, quorum-critical nodes, Raft election/replica progress | `rabbitmq-queues quorum_status`, Operator `quorumStatus`, Raft/queue metrics |
 | Business | Confirm ACK/NACK/returns/UNKNOWN, oldest outbox age, consumer ACK/redelivery, DB commits | Java/Spring Micrometer, logs/traces/outbox/inbox |
 
-### 14.1. Prometheus scrape theo node
+### 14.1. Per-Node Prometheus Scraping
 
-Không scrape một RabbitMQ Client Service dạng load-balancer rồi coi như đã có toàn cluster. Ví dụ:
+Never scrape a load-balanced RabbitMQ Client Service and assume you are observing the whole cluster. Example:
 
 ```yaml
 scrape_configs:
@@ -1008,24 +1008,24 @@ scrape_configs:
           environment: lab
 ```
 
-Targets/labels chỉ là ví dụ lab. Trong Kubernetes dùng PodMonitor/ServiceMonitor/discovery để scrape **mỗi Pod**. `/metrics/detailed` **không trả đầy đủ metrics mặc định**; phải truyền `family`. Với queue families, đối chiếu leader/replica ownership trước khi `sum` qua `instance` để không đếm trùng logical queue.
+Targets/labels are lab examples only. On Kubernetes, use PodMonitor/ServiceMonitor/discovery to scrape **each Pod**. `/metrics/detailed` **returns no metrics by default** unless `family` parameters are supplied. For queue families, reconcile leader/replica ownership before calling `sum` across `instance` so logical queues are not double-counted.
 
-### 14.2. Một số PromQL chẩn đoán **có giới hạn**
+### 14.2. Diagnostic PromQL **With Known Limitations**
 
 ```promql
-# Exporter/endpoint của node đang up hay không?
+# Is the node's exporter/endpoint up?
 up{job="rabbitmq-nodes"}
 ```
 
 ```promql
-# Ready backlog: đây KHÔNG PHẢI Raft follower lag.
+# Ready backlog: this is NOT Raft follower lag.
 rabbitmq_detailed_queue_messages_ready{
   job="rabbitmq-critical-queues"
 }
 ```
 
 ```promql
-# Redelivery rate do consumer/channel recovery.
+# Redelivery rate caused by consumer/channel recovery.
 rate(
   rabbitmq_detailed_queue_messages_redelivered_total{
     job="rabbitmq-critical-queues"
@@ -1033,51 +1033,51 @@ rate(
 )
 ```
 
-**Không tồn tại một phép suy luận chung** “Ready=0 ⇒ replica caught up” hay “`up=1` ⇒ quorum healthy”. Với Raft leader/member/replication metrics, dùng family `ra_metrics` và kiểm tra **metric names/labels đúng version** từ endpoint `/metrics/detailed?family=ra_metrics`, không giả định mọi version đều expose `replica_lag_seconds`. Một số thông tin tốt nhất vẫn phải lấy từ `quorum_status`/Management API và structured logs.
+**No universal inference exists** such that "Ready=0 ⇒ replica caught up" or "`up=1` ⇒ quorum healthy." For Raft leader/member/replication metrics, use the `ra_metrics` family and inspect **version-exact metric names/labels** from `/metrics/detailed?family=ra_metrics`, rather than assuming every release exposes `replica_lag_seconds`. Several key facts still must come from `quorum_status`/Management API and structured logs.
 
-### 14.3. Đề xuất metrics ở ứng dụng
+### 14.3. Recommended Application Metrics
 
-| Metric đề xuất | Type | Alert/use case |
+| Recommended Metric | Type | Alert / Use Case |
 | --- | --- | --- |
-| `app_rabbitmq_publish_confirm_latency_seconds` | histogram | p95/p99 tăng khi leader election/disk |
-| `app_rabbitmq_publish_unknown_total` | counter | Confirm timeout/disconnect |
-| `app_rabbitmq_publish_nack_total` | counter | Broker từ chối attempts |
+| `app_rabbitmq_publish_confirm_latency_seconds` | histogram | p95/p99 spikes during leader elections/disk load |
+| `app_rabbitmq_publish_unknown_total` | counter | Confirm timeouts/disconnects |
+| `app_rabbitmq_publish_nack_total` | counter | Broker rejections of publish attempts |
 | `app_rabbitmq_unroutable_total` | counter | Wrong exchange/binding/routing |
-| `app_outbox_oldest_pending_age_seconds` | gauge | SLO event chưa được publish/commit |
-| `app_consumer_processing_seconds` | histogram | DB/API bottleneck |
-| `app_consumer_redelivered_total` | counter | Redelivery/failover |
-| `app_business_committed_total` | counter | Side effects thực tế (idempotent) |
+| `app_outbox_oldest_pending_age_seconds` | gauge | Event publishing/commit SLA |
+| `app_consumer_processing_seconds` | histogram | DB/API bottlenecks |
+| `app_consumer_redelivered_total` | counter | Redeliveries/failovers |
+| `app_business_committed_total` | counter | Actual idempotent side effects |
 
-Các tên `app_*` chỉ là **metrics do ứng dụng định nghĩa**, không phải RabbitMQ builtin. Không đưa `eventId`/`orderId`/`attemptId` vào Prometheus labels; dùng logs/traces có phân quyền và sampling để điều tra từng event.
+The `app_*` names are **application-defined metrics**, not built into RabbitMQ. Never put `eventId`/`orderId`/`attemptId` into Prometheus labels; use access-controlled, sampled logs/traces to inspect individual events.
 
-## 15. Alert và incident timeline: đừng chỉ dựa RabbitMQ Management UI
+## 15. Alerts and Incident Timeline: Do Not Rely Only on RabbitMQ Management UI
 
-### 15.1. Các alert nên có
+### 15.1. Recommended Alerts
 
-| Tín hiệu | Mức ưu tiên gợi ý | Vì sao? |
+| Signal | Suggested Priority | Why? |
 | --- | --- | --- |
-| RabbitMQ node exporter `up=0` trong 2–5 phút | Warning/critical theo replica health | Một node không scrape được; chưa biết queue affected |
-| RabbitMQ node count running ít hơn expected | Warning | Phát hiện node unreachable; cần quorum gate |
-| Raft quorum unavailable cho queue critical | **Critical** | Business event pipeline không thể commit tiến triển |
-| `quorumStatus=quorum-critical` hoặc unavailable Pods | Warning/critical theo maintenance context | Không được stop thêm node |
-| Leader elections liên tục | Warning/critical khi kéo dài | Network/disk/CPU instability, confirm tail latency |
-| Replica lag tăng liên tục qua vài cửa sổ | Warning | Catch-up không theo kịp, resilience suy giảm |
-| DNS NXDOMAIN/SERVFAIL/timeout tăng | Warning/critical nếu liên quan broker pod | Pod unable to resolve peers |
-| Erlang distribution socket connect failures | Warning | Node peers không thể lập/tái lập connection |
-| Disk/memory resource alarm active | Critical | Có thể block producers |
-| Publisher UNKNOWN/NACK tăng, confirm p99 tăng | Critical nếu ảnh hưởng SLO | Ứng dụng không biết event đã được broker nhận chưa |
-| Consumer redelivery tăng đột biến sau failover | Warning | Cần idempotency/poison detection |
-| Outbox oldest pending age vượt SLA | Critical | Business event ngừng tiến triển |
+| RabbitMQ node exporter `up=0` for 2–5 minutes | Warning/critical depending on replica health | One node cannot be scraped; affected queues still unknown |
+| Running RabbitMQ node count lower than expected | Warning | Detects unreachable node; requires quorum gate |
+| Raft quorum unavailable for critical queue | **Critical** | Business event pipeline cannot commit progress |
+| `quorumStatus=quorum-critical` or unavailable Pods | Warning/critical by maintenance context | Must not stop additional nodes |
+| Continuous leader elections | Warning/critical when sustained | Network/disk/CPU instability, confirm tail latency |
+| Replica lag rising steadily over several windows | Warning | Catch-up falling behind, shrinking resilience |
+| Rising DNS NXDOMAIN/SERVFAIL/timeouts | Warning/critical if affecting broker pods | Pod unable to resolve peers |
+| Erlang distribution socket connect failures | Warning | Peers cannot establish/re-establish connections |
+| Active disk/memory resource alarm | Critical | Can block producers |
+| Rising publisher UNKNOWN/NACK or confirm p99 | Critical if SLO impacted | Application unsure whether broker accepted events |
+| Spike in consumer redelivery after failover | Warning | Requires idempotency/poison detection |
+| Outbox oldest pending age exceeds SLA | Critical | Business events stopped progressing |
 
-**Quy tắc cảnh báo:** thiếu một metric series không có nghĩa “giá trị bằng 0”. Cần phân biệt:
+**Alerting rule:** a missing metric series does not mean "value equals 0." Distinguish:
 
-- **Target DOWN**: `up=0` có series cho target dự kiến.
-- **Target MISSING**: target biến mất khỏi Kubernetes discovery; không còn `up` series cho node dự kiến.
-- **Business SLO violated**: event chưa hoàn tất theo deadline; có thể xảy ra dù mọi exporter `up=1`.
+- **Target DOWN**: `up=0` with a series present for an expected target.
+- **Target MISSING**: target disappeared from Kubernetes discovery; no `up` series exists for an expected node.
+- **Business SLO violated**: events fail to complete by deadline; can occur even when every exporter reports `up=1`.
 
-### 15.2. Prometheus alert cho một target known
+### 15.2. Prometheus Alert for a Known Target
 
-Trong môi trường có danh sách nodes và `job` tương ứng:
+In an environment with an explicit node list and corresponding `job`:
 
 ```yaml
 groups:
@@ -1105,72 +1105,72 @@ groups:
           description: "Check Raft quorum, connectivity, disk and app outbox"
 ```
 
-`app_rabbitmq_publish_unknown_total` là **counter minh họa do application instrument**, không phải RabbitMQ exporter metric. Ngưỡng `0.1/s` chỉ là giả định cần tuning theo traffic. Prometheus phải được cấu hình `rule_files` và Alertmanager routing phù hợp; alert `up==0` **không phát hiện target biến mất hẳn** khỏi discovery, nên cần inventory/expected-target alert riêng.
+`app_rabbitmq_publish_unknown_total` is an **illustrative application-instrumented counter**, not a RabbitMQ exporter metric. The `0.1/s` threshold is an arbitrary placeholder requiring traffic-based tuning. Prometheus must load `rule_files` with appropriate Alertmanager routing; note that `up==0` **does not detect a target missing entirely** from discovery, so add a separate inventory/expected-target alert.
 
-### 15.3. Raft-specific alerts không nên dựa metric name phỏng đoán
+### 15.3. Raft-Specific Alerts Must Not Rely on Guessed Metric Names
 
-`/metrics/detailed?family=ra_metrics` có các số đo Raft tùy version. Khi xây alert:
+`/metrics/detailed?family=ra_metrics` exposes Raft measurements depending on version. When building alerts:
 
-1. Scrape endpoint với family `ra_metrics` trên từng RabbitMQ Pod.
-2. Xem exporter output thật, type (counter/gauge), labels `vhost`/`queue`/`node`.
-3. Map queue business-critical sang member sets thực; tránh nhầm queue có 2/3 với node cluster có 2/3.
-4. Nếu thiếu metric đủ tin cậy, dùng scheduled **read-only quorum status probe** có tần suất/permissions kiểm soát và xuất application/operator metric riêng.
-5. Alert nếu quorum mất, follower lag không giảm, elections churn **và** business confirms/age bị ảnh hưởng.
-6. Không nhầm `rabbitmq_detailed_queue_messages_ready` với Raft log-index gap.
+1. Scrape the `ra_metrics` family on each RabbitMQ Pod.
+2. Inspect actual exporter output, metric types (counter/gauge), and `vhost`/`queue`/`node` labels.
+3. Map business-critical queues to their actual member sets; avoid confusing a 2/3 queue with a 2/3 node cluster.
+4. If reliable metrics are absent, run a scheduled **read-only quorum status probe** with bounded frequency/permissions and emit dedicated application/operator metrics.
+5. Alert when quorum is lost, follower lag fails to drop, election churn persists, **and** business confirms/age suffer.
+6. Never confuse `rabbitmq_detailed_queue_messages_ready` with a Raft log-index gap.
 
-### 15.4. Ví dụ timeline sự cố
+### 15.4. Example Incident Timeline
 
 ```text
-10:00:00  CoreDNS negative cache hit khi Pod server-2 vừa được tạo
-10:00:05  server-2 báo epmd host nxdomain, Pod CrashLoopBackOff
-10:00:10  Majority leader server-0 + follower server-1 còn hoạt động
-10:01:00  Một quy trình khác bắt đầu drain server-1
-10:01:10  Queue mất 2/3 => publish timeout, outbox UNKNOWN tăng
-10:02:00  Team dừng drain, điều tra PDB/quorumStatus
-10:03:00  DNS/EndpointSlice server-2 ổn định; server-2 rejoin
-10:04:00  Raft bắt đầu catch-up, leader/member online đủ majority
-10:07:00  Follower catches up; publisher confirms trở lại
-10:10:00  Outbox replay bounded, consumer redeliver có inbox dedup
-10:20:00  Đối soát eventId source/inbox và p99 latency
+10:00:00  CoreDNS negative cache hit when Pod server-2 is newly created
+10:00:05  server-2 logs epmd host nxdomain, Pod CrashLoopBackOff
+10:00:10  Majority leader server-0 + follower server-1 stay operational
+10:01:00  Another process begins draining server-1
+10:01:10  Queue loses 2/3 => publish timeouts, outbox UNKNOWN rises
+10:02:00  Team pauses drain, checks PDB/quorumStatus
+10:03:00  DNS/EndpointSlice for server-2 stabilizes; server-2 rejoins
+10:04:00  Raft catch-up starts; leader/members online satisfy majority
+10:07:00  Follower catches up; publisher confirms recover
+10:10:00  Bounded outbox replay; consumer redeliveries handled via inbox dedup
+10:20:00  Reconcile eventIds between source/inbox and verify p99 latency
 ```
 
-**Bài học:** một DNS issue ban đầu chưa làm queue unavailable (vẫn A+B). Nhưng tiếp tục maintenance trên node B trong khi C chưa catch up đã biến sự cố thành mất majority. PDB và quorum-critical check giúp phòng tránh, còn outbox/inbox xử lý giai đoạn publisher/consumer bị gián đoạn.
+**Lesson:** an initial DNS issue did not make the queue unavailable (A+B remained). Continuing maintenance on node B before C had caught up turned the incident into a loss of majority. PDBs and quorum-critical checks help prevent this, while outbox/inbox handle the producer/consumer disruption window.
 
-## 16. Troubleshooting: bảng phân biệt root cause
+## 16. Troubleshooting: Root-Cause Differentiation Table
 
-| Triệu chứng | Bước xác minh | Hướng xử lý | Không nên làm |
+| Symptom | Verification Step | Remediation | What Not to Do |
 | --- | --- | --- | --- |
-| Pod `Running`, không resolve peer FQDN | `getent`/`resolve_hostname`, EndpointSlice, CoreDNS | Sửa DNS/headless/NetworkPolicy | Thay RABBITMQ_NODENAME thành Pod IP |
-| `epmd error ... nxdomain` chỉ lúc startup | Pod creation time, CoreDNS negative cache | Chờ/hạ cache theo platform process | Xóa PVC/force-reset node |
-| `no_epmd_port` sau DNS OK | Port `4369`, EPMD process/firewall | Sửa EPMD connectivity | Mở 5672 công khai |
-| EPMD được nhưng nodes không join | `25672`, Erlang cookie, longnames | Sửa distribution/auth/name | Copy cookie ra logs |
-| Node tự chạy thành standalone mới | Node name/PVC/peer discovery config khác | Khôi phục identity + peers theo runbook | Merge data dirs bằng tay |
-| 3 Pods Ready nhưng cluster_status chỉ 2 | Network partition hoặc readiness health lệch | Đọc từ nhiều nodes, so pods/IP/FQDN | Coi Pods=3 là cluster healthy |
-| Queue 3 members còn 2 online | Một unavailable, majority vẫn có | Giữ 2 members; phục hồi member thứ ba | Drain một member còn lại |
-| Queue 3 members còn 1 online | Mất majority | Phục hồi 2 members cũ/network | Force-reset minority/loại member |
-| Leader biến mất, two followers online | Raft election đang diễn ra | Quan sát election/confirm, retry bounded | Restart thêm follower |
-| Follower catch-up còn lâu | Network/disk/CPU/large log gap | Đo trend, storage/IO, hạn chế bulk traffic | Xóa WAL/segments |
-| `up=1` nhưng publisher timeout | Queue Raft unavailable, alarms, routing | Quorum status + alarms + returns | Tăng concurrency producer vô hạn |
-| `quorumStatus=unavailable` | Operator API/TLS/DNS hoặc cluster down | Per-pod API + TLS SAN + Operator logs | Khẳng định tất cả queues đã mất |
-| `quorumStatus=ok (1 unavailable)` | Health check không tới được Pod | Điều tra unavailable trước maintenance | Coi như all green |
-| TLS fail sau đổi Pod names | SAN thiếu FQDN, CA/peer verify sai | Reissue cert đúng SAN/trust | Tắt TLS verify production |
-| Disk alarm active và follower lag | Disk pressure hoặc IOPS throttle | Storage resize/IOPS, giảm ingress | Hạ disk_free_limit để ép nhận |
-| Consumer redelivery tăng sau election | Channel/ACK loss | Inbox idempotency, retry bounded | Auto-ACK để biểu đồ đẹp |
-| Outbox pending tăng dù Ready=0 | Broker không route/confirm, no leader | Confirms/returns/quorum, source outbox | Kết luận event processed |
-| StatefulSet Pod stuck Terminating | Quorum-critical preStop hoặc PVC issue | PDB/quorum status, Operator logs | Force delete vì thấy lâu |
-| Một queue không khỏe nhưng queue khác bình thường | Member sets/leaders khác nhau | Queue-specific quorum_status | Restart cả cluster |
+| Pod `Running`, cannot resolve peer FQDN | `getent`/`resolve_hostname`, EndpointSlice, CoreDNS | Fix DNS/headless/NetworkPolicy | Change `RABBITMQ_NODENAME` to Pod IP |
+| `epmd error ... nxdomain` only at startup | Pod creation time, CoreDNS negative cache | Wait / lower cache via platform process | Delete PVC / force-reset node |
+| `no_epmd_port` after DNS succeeds | Port `4369`, EPMD process/firewall | Fix EPMD connectivity | Expose 5672 publicly |
+| EPMD works but nodes do not join | `25672`, Erlang cookie, longnames | Fix distribution/auth/naming | Print cookie to logs |
+| Node boots as a new standalone node | Differing node name/PVC/peer discovery config | Restore original identity + peers per runbook | Manually merge data dirs |
+| 3 Pods Ready but `cluster_status` shows only 2 | Network partition or readiness health mismatch | Query multiple nodes; compare pods/IP/FQDN | Treat Pods=3 as healthy cluster |
+| 3-member queue has 2 online | One unavailable, majority intact | Protect the 2 members; recover the third | Drain one of the remaining members |
+| 3-member queue has 1 online | Majority lost | Restore original 2 members / network | Force-reset minority / remove member |
+| Leader vanished, two followers online | Raft election in progress | Observe election/confirms; bounded retry | Restart another follower |
+| Follower catch-up taking long | Network/disk/CPU/large log gap | Measure trend, storage/IO, throttle bulk load | Delete WAL/segments |
+| `up=1` yet publishers time out | Queue Raft unavailable, alarms, routing | Quorum status + alarms + returns | Unbounded producer concurrency scaling |
+| `quorumStatus=unavailable` | Operator API/TLS/DNS or cluster down | Per-pod API + TLS SANs + Operator logs | Assume all queues are lost |
+| `quorumStatus=ok (1 unavailable)` | Health check cannot reach one Pod | Investigate unavailable Pod before maintenance | Treat as all-green |
+| TLS fails after Pod names change | SAN missing FQDN, wrong CA/peer verify | Reissue cert with proper SAN/trust | Disable TLS verify in production |
+| Disk alarm active and follower lagging | Disk pressure or IOPS throttling | Resize storage/IOPS, reduce ingress | Lower `disk_free_limit` to force writes |
+| Consumer redeliveries spike after election | Channel/ACK loss | Inbox idempotency, bounded retry | Switch to auto-ACK for cleaner graphs |
+| Outbox pending rises despite Ready=0 | Broker not routing/confirming, no leader | Confirms/returns/quorum, source outbox | Assume events were processed |
+| StatefulSet Pod stuck Terminating | Quorum-critical preStop or PVC issue | PDB/quorum status, Operator logs | Force-delete because it seems slow |
+| One queue unhealthy while others work | Different member sets/leaders | Queue-specific `quorum_status` | Restart the entire cluster |
 
-## 17. Diễn tập trên cluster lab: 20 bài thực hành
+## 17. Lab Drills on a Cluster: 20 Practice Exercises
 
-**Yêu cầu môi trường:** RabbitMQ Cluster Operator ba-node trên ba worker hosts/AZ (hoặc ba VM/containers với storage riêng), **quorum queue ba members**, isolated namespace/vhost, event IDs giả và ứng dụng test có outbox/inbox. Các bài fault injection được mô tả ở mức thao tác phê duyệt; **không áp production**, không dùng lệnh phá data. Nếu chỉ có cluster một node, chỉ làm các bài DNS/metrics/quorum calculations/Java test lý thuyết và **không giả nhận đã kiểm thử majority**.
+**Environment requirements:** a three-node RabbitMQ Cluster Operator deployment across three worker hosts/AZs (or three VMs/containers with separate storage), a **three-member quorum queue**, an isolated namespace/vhost, synthetic event IDs, and a test app with outbox/inbox. Fault injection exercises are described at an approved operational level; **never run on production**, and never use data-destructive commands. If only a single-node cluster is available, perform only the DNS/metrics/quorum-math/Java theory exercises and **never claim majority was tested**.
 
-### Bài 1 — Tính majority của queue
+### Exercise 1 — Calculate Queue Majority
 
-Điền bảng N=1,2,3,4,5,7 và số lỗi chịu được. Vẽ topology queue 3 members A/B/C và chỉ ra bên nào có quyền commit khi partition A | B+C.
+Fill out the table for N=1, 2, 3, 4, 5, 7 and maximum tolerated failures. Sketch a 3-member queue A/B/C and identify which side may commit under partition A | B+C.
 
-**PASS:** hiểu đó là members của **một Raft group**, không nhất thiết toàn broker cluster.
+**PASS:** understand these are members of **a single Raft group**, not necessarily the entire broker cluster.
 
-### Bài 2 — Đọc cluster_status từ nhiều nodes
+### Exercise 2 — Read `cluster_status` from Multiple Nodes
 
 ```bash
 kubectl -n messaging exec orders-rmq-server-0 -- \
@@ -1181,147 +1181,147 @@ kubectl -n messaging exec orders-rmq-server-2 -- \
   rabbitmq-diagnostics cluster_status
 ```
 
-**PASS:** chỉ ra membership/running nodes trong mỗi view. Nếu sai khác, điều tra network trước khi sửa.
+**PASS:** identify membership/running nodes in each view. If views diverge, investigate networking before making changes.
 
-### Bài 3 — Xác minh quorum queue leader/members
+### Exercise 3 — Verify Quorum Queue Leader/Members
 
-Tạo queue test `lab.quorum.q` ba members, chạy `rabbitmq-queues quorum_status lab.quorum.q --vhost /orders`. So sánh queue member set với ba RabbitMQ Pod nodes.
+Create a three-member test queue `lab.quorum.q` and run `rabbitmq-queues quorum_status lab.quorum.q --vhost /orders`. Compare the queue's member set with the three RabbitMQ Pod nodes.
 
-**PASS:** biết leader/followers, số online; không nhầm quorum queue 1 member với cluster 3 nodes.
+**PASS:** identify leader/followers and online count; avoid confusing a 1-member quorum queue with a 3-node cluster.
 
-### Bài 4 — Kiểm tra DNS Pod self/peer
+### Exercise 4 — Verify Pod Self/Peer DNS
 
-Từ Pod server-0, resolve Pod FQDN của server-0 và server-1 bằng Erlang `resolve_hostname` và `getent hosts` khi có.
+From Pod `server-0`, resolve the Pod FQDNs of `server-0` and `server-1` using Erlang `resolve_hostname` and `getent hosts` where available.
 
-**PASS:** giải thích khác biệt giữa Pod stable FQDN và Client Service DNS.
+**PASS:** explain the difference between a Pod stable FQDN and the Client Service DNS.
 
-### Bài 5 — EndpointSlice và CoreDNS
+### Exercise 5 — EndpointSlice and CoreDNS
 
-Đọc `kubectl get svc orders-rmq-nodes -o yaml`, EndpointSlices và Pod readiness. Thực hiện `nslookup`/`getent` nhiều lần trên debug Pod test.
+Inspect `kubectl get svc orders-rmq-nodes -o yaml`, EndpointSlices, and Pod readiness. Run `nslookup`/`getent` repeatedly from a test debug Pod.
 
-**PASS:** tìm đúng selector, publishNotReadyAddresses, Pod IP và DNS name; không tự thay CoreDNS config production.
+**PASS:** locate the exact selector, `publishNotReadyAddresses`, Pod IP, and DNS name without modifying production CoreDNS config.
 
-### Bài 6 — NXDOMAIN có thể là negative caching
+### Exercise 6 — `NXDOMAIN` Can Stem from Negative Caching
 
-Trong lab, mô phỏng việc lookup FQDN Pod trước khi endpoint xuất hiện, sau đó tạo Pod/EndpointSlice và quan sát thời gian lookup mới có A record. Đánh giá TTL/negative caching theo cấu hình lab.
+In the lab, simulate looking up a Pod FQDN before its endpoint exists, then create the Pod/EndpointSlice and measure how long lookups take to return an A record. Evaluate TTL/negative caching under lab config.
 
-**PASS:** phân biệt `NXDOMAIN` tạm thời lúc boot và Service selector sai tồn tại lâu.
+**PASS:** distinguish transient startup `NXDOMAIN` from a persistent wrong Service selector.
 
-### Bài 7 — EPMD và Erlang distribution ports
+### Exercise 7 — EPMD and Erlang Distribution Ports
 
-Kiểm tra TCP 4369/25672 giữa các Pods bằng debug utility được phép; đối chiếu `rabbitmq-diagnostics listeners` và NetworkPolicy.
+Test TCP 4369/25672 between Pods using an approved debug utility; cross-check `rabbitmq-diagnostics listeners` and NetworkPolicy.
 
-**PASS:** không nhầm mở 5672 cho AMQP clients là đủ cho clustering.
+**PASS:** never assume opening 5672 for AMQP clients suffices for clustering.
 
-### Bài 8 — Erlang cookie/longnames
+### Exercise 8 — Erlang Cookie/Longnames
 
-Chỉ **đọc** `rabbitmq-diagnostics erlang_cookie_sources`, node names và longname settings; không hiển thị cookie content. Tạo config note xác định identity requirements.
+**Read-only:** inspect `rabbitmq-diagnostics erlang_cookie_sources`, node names, and longname settings; never print cookie contents. Write a config note summarizing identity requirements.
 
-**PASS:** hiểu cookie phải khớp, longnames thống nhất và không đổi node identity tuỳ tiện khi đã có PVC.
+**PASS:** understand cookies must match, longnames must be consistent, and node identities must not be changed arbitrarily once PVCs exist.
 
-### Bài 9 — Một follower tạm unavailable
+### Exercise 9 — One Follower Temporarily Unavailable
 
-Trong cluster lab ba-node, dùng quy trình **graceful stop một member** (nếu quorum-critical check cho phép) hoặc network test fault đã được platform phê duyệt. Quan sát leader+majority còn hoạt động và producer confirmed event IDs.
+In the three-node lab cluster, use an approved **graceful stop of one member** (if allowed by quorum-critical checks) or a platform-approved network test fault. Observe leader+majority continuing and confirmed producer event IDs.
 
-**PASS:** A+B tiếp tục nếu C offline, không restart A/B cùng lúc.
+**PASS:** A+B continue while C is offline; never restart A and B simultaneously.
 
-### Bài 10 — Leader election khi leader unavailable
+### Exercise 10 — Leader Election When the Leader Is Unavailable
 
-Chọn queue test, xác định leader qua `quorum_status`. Trong lab, tạm đưa leader offline khi hai followers khỏe. Đo thời gian election, publish NACK/UNKNOWN, consumer redelivery sau khôi phục.
+Select a test queue and identify its leader via `quorum_status`. In the lab, temporarily take the leader offline while two followers remain healthy. Measure election duration, publish NACK/UNKNOWN, and post-recovery consumer redeliveries.
 
-**PASS:** side effect không nhân đôi nhờ inbox dedup, không tuyên bố mọi in-flight confirms đều chắc chắn failed.
+**PASS:** inbox dedup prevents duplicate side effects; never claim all in-flight confirms definitely failed.
 
-### Bài 11 — Mất majority
+### Exercise 11 — Losing Majority
 
-Chỉ trong **lab riêng**, tạo tình huống queue 3 members mà **không nhóm nào giữ 2/3 connectivity** theo test plan đã duyệt. Quan sát queue unavailable nhưng AMQP TCP có thể vẫn reachable.
+Only in an **isolated lab**, create a scenario on a 3-member queue where **no group retains 2/3 connectivity** per an approved test plan. Observe that the queue becomes unavailable while AMQP TCP may remain reachable.
 
-**PASS:** không publish thành công trên minority; khôi phục network/members cũ và đối soát event IDs. Không reset/delete Raft state.
+**PASS:** publishes do not succeed on the minority; restore network/original members and reconcile event IDs. Never reset or delete Raft state.
 
-### Bài 12 — Follower catch-up sau reconnect
+### Exercise 12 — Follower Catch-Up After Reconnect
 
-Tạo một khoảng follower offline có giới hạn, tiếp tục publish test events trên majority, rồi cho follower trở lại. Theo dõi quorum status, logs và disk/network throughput.
+Keep a follower offline for a bounded window while continuing to publish test events on the majority, then bring the follower back. Monitor quorum status, logs, and disk/network throughput.
 
-**PASS:** majority có thể tiếp tục; follower đồng bộ phần missing entries, không nhầm với consumer queue Ready.
+**PASS:** majority continues; follower synchronizes missing entries without confusing this with consumer queue `Ready`.
 
-### Bài 13 — Disk IOPS làm follower chậm
+### Exercise 13 — Disk IOPS Slowing a Follower
 
-Dùng **lab storage có throttle được quản trị**, thay đổi IO capability hoặc tạo tải disk test có giới hạn; quan sát confirm p99, leader election và catch-up. Không dùng `dd` ghi đầy production disk.
+Using **managed, throttled lab storage**, vary I/O capability or apply bounded disk test load; observe confirm p99, leader elections, and catch-up. Never fill production disks with `dd`.
 
-**PASS:** phân biệt disk latency với lỗi DNS, đo IOPS/await thay vì reset queue.
+**PASS:** distinguish disk latency from DNS failures and measure IOPS/await instead of resetting queues.
 
-### Bài 14 — Resource alarm khác lost majority
+### Exercise 14 — Resource Alarms Differ from Lost Majority
 
-Trong broker lab, mô phỏng disk alarm bằng thay ngưỡng có rollback thay vì ghi đầy volume. So sánh `rabbitmq-diagnostics alarms` và `quorum_status`.
+In the lab broker, trigger a disk alarm by adjusting the threshold (with rollback) instead of filling the volume. Compare `rabbitmq-diagnostics alarms` and `quorum_status`.
 
-**PASS:** hiểu disk alarm block publishers dù Raft majority vẫn có, không coi hai lỗi là một.
+**PASS:** understand a disk alarm blocks publishers even when Raft majority exists; do not conflate the two faults.
 
-### Bài 15 — Operator quorumStatus
+### Exercise 15 — Operator `quorumStatus`
 
-Đọc `RabbitmqCluster.status.quorumStatus` các trạng thái `ok`, `ok (N unavailable)`, `quorum-critical` và `unavailable` bằng kết quả lab hoặc synthetic examples.
+Inspect `RabbitmqCluster.status.quorumStatus` across `ok`, `ok (N unavailable)`, `quorum-critical`, and `unavailable` states using lab outputs or synthetic examples.
 
-**PASS:** không cho phép rolling maintenance khi còn unavailable/critical.
+**PASS:** disallow rolling maintenance whenever unavailable/critical states exist.
 
-### Bài 16 — PDB và drain gate
+### Exercise 16 — PDB and Drain Gate
 
-Kiểm tra PodDisruptionBudget của lab, Pod placement và `check_if_node_is_quorum_critical` trước khi thực hiện một voluntary node drain có quyền. Quan sát nếu PDB chặn.
+Inspect the lab's PodDisruptionBudget, Pod placement, and `check_if_node_is_quorum_critical` before executing an authorized voluntary node drain. Observe PDB blocking behavior.
 
-**PASS:** không bỏ PDB hoặc force-delete Pod để “lách” yêu cầu quorum.
+**PASS:** never delete the PDB or force-delete Pods to "bypass" quorum protections.
 
-### Bài 17 — Java Client recovery không replay publish
+### Exercise 17 — Java Client Recovery Does Not Replay Publishes
 
-Gửi test events với publisher confirms và durable outbox, ngắt network client↔broker trong lab. Quan sát auto reconnect chỉ khôi phục connection; các attempts chưa confirm cần do ứng dụng retry.
+Send test events using publisher confirms and a durable outbox, then disrupt the client↔broker network in the lab. Observe that automatic reconnect restores the connection only; unconfirmed attempts must be retried by the application.
 
-**PASS:** eventId giữ nguyên, producer không đánh dấu SENT chỉ vì `basicPublish` return.
+**PASS:** `eventId` remains unchanged, and the producer never marks SENT merely because `basicPublish` returned.
 
-### Bài 18 — Spring consumer ACK/redelivery
+### Exercise 18 — Spring Consumer ACK/Redelivery
 
-Consumer manual ACK sau database commit, mô phỏng channel/connection loss trước ACK. Kiểm tra event được redeliver nhưng `processOnce` có inbox unique key.
+Configure manual ACK after database commit, then simulate channel/connection loss before ACK. Verify the event is redelivered while `processOnce` enforces a unique inbox key.
 
-**PASS:** duplicate delivery không thành duplicate business side effect.
+**PASS:** duplicate deliveries produce zero duplicate business side effects.
 
-### Bài 19 — Grafana/Prometheus alert
+### Exercise 19 — Grafana/Prometheus Alerting
 
-Scrape mọi node, thêm dashboard `up`, Pod restart, disk/free, queue Ready/Unacked, ACK/redelivery rates, app UNKNOWN/outbox age. Giả lập một target down và một target bị xoá khỏi discovery.
+Scrape all nodes and build a dashboard with `up`, Pod restarts, free disk, queue `Ready`/`Unacked`, ACK/redelivery rates, and app UNKNOWN/outbox age. Simulate one target going down and one target disappearing from discovery.
 
-**PASS:** phân biệt exporter DOWN/MISSING, không kết luận `up=1` chứng minh quorum.
+**PASS:** distinguish exporter DOWN from MISSING and never equate `up=1` with healthy quorum.
 
-### Bài 20 — Recovery checklist và postmortem
+### Exercise 20 — Recovery Checklist and Postmortem
 
-Cho scenario: DNS peer server-2 lỗi lúc boot, server-1 đang được drain, publisher UNKNOWN tăng, server-0 vẫn trả AMQP TCP. Lập runbook ưu tiên:
+Given the scenario: `server-2` DNS fails at boot, `server-1` is being drained, publisher UNKNOWN increases, and `server-0` still serves AMQP TCP. Draft a prioritized runbook:
 
-1. Pause drain.
-2. Xác định queue majority từ member set.
-3. Kiểm tra DNS/headless/CoreDNS server-2.
-4. Khôi phục server-2/server-1 an toàn và theo dõi catch-up.
-5. Replay outbox bounded, inbox dedup.
-6. Đối soát eventIds/DLQ và capacity metrics.
+1. Pause the drain.
+2. Determine queue majority from its member set.
+3. Inspect DNS/headless/CoreDNS for `server-2`.
+4. Safely restore `server-2`/`server-1` and monitor catch-up.
+5. Perform bounded outbox replay with inbox dedup.
+6. Reconcile eventIds/DLQ and capacity metrics.
 
-**PASS:** không reset/force-delete/quorum shrink, biết cách chứng minh phục hồi dữ liệu thay vì chỉ thấy Pods Ready=3.
+**PASS:** no reset/force-delete/quorum shrink; demonstrate verified data recovery rather than merely `Pods Ready=3`.
 
-## 18. Runbook ra quyết định nhanh cho on-call
+## 18. Quick On-Call Decision Runbook
 
-Khi nhận cảnh báo RabbitMQ mất đa số, on-call nên dùng checklist quyết định **theo bằng chứng**, không chọn thao tác theo cảm giác. Bảng dưới là **gợi ý thứ tự**; mỗi cụm production cần runbook, RTO/RPO và escalation owners riêng.
+When paged for RabbitMQ majority loss, on-call engineers should follow an **evidence-driven** decision checklist rather than guessing actions. The table below suggests an **ordering**; every production cluster needs its own runbook, RTO/RPO, and escalation owners.
 
-### 18.1. Bảng quyết định
+### 18.1. Decision Table
 
-| Kết quả điều tra | Đường xử lý ưu tiên | Stop condition |
+| Investigation Finding | Priority Path | Stop Condition |
 | --- | --- | --- |
-| DNS Pod self/peer thất bại | Sửa Service/EndpointSlice/CoreDNS/NetworkPolicy; đợi resolver ổn định | Không đổi node name/cookie/PVC |
-| DNS OK, EPMD `4369` không kết nối | Kiểm tra process listener/transport/firewall | Không assume 5672 reachable = cluster healthy |
-| EPMD OK, distribution `25672` fail | Sửa network port/security groups/CNI | Không restart leader chỉ để thử |
-| Ports OK, auth Erlang fail | Xác minh cookie source/permissions/longnames | Không in cookie hoặc rotate một node |
-| Queue còn majority, follower offline | Bảo vệ members còn lại, sửa missing member | Không drain healthy member |
-| Majority tồn tại, leader election một lần | Chờ election, xem publisher UNKNOWN và p99 | Nếu election lặp lại, điều tra network/storage |
-| Queue mất majority, members vẫn có data | Khôi phục đường truyền/node identities/volumes cũ | Không force_reset/shrink/xóa PVC |
-| Majority ổn, follower lag giảm đều | Giữ network/disk headroom, quan sát đến catch-up | Không restart leader/đổi membership |
-| Majority ổn, follower lag tăng | Kiểm tra IOPS/CPU/network, throttle bulk ingress | Không tăng producer traffic |
-| Disk alarm trên một node | Giảm ingress, phục hồi storage headroom theo runbook | Không hạ limit để ép nhận writes |
-| Queue healthy nhưng outbox lag | Kiểm tra routing, confirms, consumer capacity | Không coi queue health=business success |
-| Mất vĩnh viễn >= majority members' data | Escalate DR/vendor, xác định recovery strategy/RPO | Không tự tạo cluster mới bằng destructive CLI |
+| Pod self/peer DNS fails | Fix Service/EndpointSlice/CoreDNS/NetworkPolicy; wait for resolver stability | Do not change node name/cookie/PVC |
+| DNS OK, EPMD `4369` fails to connect | Check process listener/transport/firewall | Do not assume 5672 reachable = healthy cluster |
+| EPMD OK, distribution `25672` fails | Fix network ports/security groups/CNI | Do not restart leader as a guess |
+| Ports OK, Erlang auth fails | Verify cookie source/permissions/longnames | Never print cookie or rotate a single node |
+| Queue keeps majority, follower offline | Protect remaining members, fix missing member | Never drain a healthy member |
+| Majority intact, single leader election | Wait out election, check publisher UNKNOWN and p99 | If elections repeat, investigate network/storage |
+| Queue lost majority, members still have data | Restore connectivity/original node identities/volumes | Never `force_reset`/shrink/delete PVC |
+| Majority stable, follower lag steadily decreasing | Maintain network/disk headroom, observe until caught up | Never restart leader or alter membership |
+| Majority stable, follower lag increasing | Check IOPS/CPU/network, throttle bulk ingress | Never ramp up producer traffic |
+| Disk alarm on a node | Reduce ingress, restore storage headroom per runbook | Never lower limit to force writes |
+| Queue healthy yet outbox lagging | Check routing, confirms, consumer capacity | Never equate queue health with business success |
+| Permanent data loss of >= majority members | Escalate to DR/vendor, determine recovery strategy/RPO | Never create a new cluster ad hoc via destructive CLI |
 
-### 18.2. Thứ tự 10 lệnh quan sát tối thiểu
+### 18.2. Minimal 10-Command Observation Sequence
 
-Mẫu trên Kubernetes RabbitMQ Cluster Operator; đổi tên phù hợp:
+Template for Kubernetes RabbitMQ Cluster Operator; substitute actual names:
 
 ```bash
 # 1. Kubernetes RabbitMQ CR / quorum summary
@@ -1337,15 +1337,15 @@ kubectl -n messaging get svc orders-rmq orders-rmq-nodes
 kubectl -n messaging get endpointslices \
   -l kubernetes.io/service-name=orders-rmq-nodes -o wide
 
-# 5. Operator logs; tìm reconcile/TLS/Pod checks failures
+# 5. Operator logs; look for reconcile/TLS/Pod check failures
 kubectl -n rabbitmq-system logs \
   deployment/rabbitmq-cluster-operator --tail=100
 
-# 6. Node view 0
+# 6. Node 0 view
 kubectl -n messaging exec orders-rmq-server-0 -- \
   rabbitmq-diagnostics cluster_status
 
-# 7. Node view 1
+# 7. Node 1 view
 kubectl -n messaging exec orders-rmq-server-1 -- \
   rabbitmq-diagnostics cluster_status
 
@@ -1362,9 +1362,9 @@ kubectl -n messaging exec orders-rmq-server-0 -- \
   rabbitmq-diagnostics check_if_node_is_quorum_critical
 ```
 
-Nếu một Pod không chạy/không reachable, `kubectl exec` sẽ thất bại: đó là một **finding**, không phải lý do dừng toàn bộ điều tra. Dùng `kubectl logs --previous`, Pod events, PVC/CSI status và chạy lệnh trên member khác còn hoạt động. Không lấy kết quả từ chỉ **một node** trong partition rồi cho rằng mọi node đều có cùng view.
+If a Pod is not running/unreachable, `kubectl exec` will fail: that is itself a **finding**, not a reason to halt the entire investigation. Inspect `kubectl logs --previous`, Pod events, PVC/CSI status, and run commands against another live member. Never take output from **only one node** during a partition and assume all nodes share the same view.
 
-### 18.3. Incident report mẫu
+### 18.3. Sample Incident Report
 
 ```yaml
 incident:
@@ -1400,114 +1400,114 @@ incident:
     - force_delete_quorum_critical_pod
 ```
 
-Thông tin trên là **tình huống mô phỏng**, không phải incident đã xảy ra. Trong production, tránh ghi secrets/IP cá nhân/customer payload vào báo cáo. Tách `actual findings` khỏi `assumptions`, ghi source và timestamps, cập nhật khi node views thay đổi.
+The information above represents a **simulated scenario**, not an actual incident. In production, avoid putting secrets, personal IPs, or customer payloads in reports. Separate `actual findings` from `assumptions`, record sources and timestamps, and update as node views change.
 
-## 19. Checklist trước/sau khi sửa cụm production
+## 19. Pre/Post-Remediation Production Checklist
 
-### A. Phân biệt nguyên nhân
+### A. Root-Cause Isolation
 
-- [ ] Đã xác định RabbitMQ/Kubernetes/Operator version, Node names short/long và vhost/queue bị ảnh hưởng.
-- [ ] Đã kiểm tra `cluster_status` từ nhiều nodes, không chỉ Pods Ready.
-- [ ] Có danh sách **member set theo từng quorum queue**, majority requirement và queue leader.
-- [ ] Không suy từ broker node count rằng quorum queue có cùng replication factor.
-- [ ] Có thông tin riêng cho Khepri metadata majority trên RabbitMQ 4.3+.
-- [ ] Đã tách DNS resolution failure, EPMD/distribution port failure, cookie/longname authentication failure.
-- [ ] Kiểm tra Pod FQDN, headless Service selector, EndpointSlices, Pod readiness, CoreDNS/network policy.
-- [ ] Nếu thấy `nxdomain` khi boot, đã xem xét negative DNS cache/endpoint timing.
-- [ ] Kiểm tra cả UDP/TCP 53, Erlang 4369/25672 và relevant custom ports.
-- [ ] Không dùng IP thay cho stable Erlang node name trên StatefulSet có PVC.
-- [ ] Phân biệt queue consumer backlog với Raft follower replication lag.
-- [ ] Có logs/metrics về leader elections, follower recovery, disk IOPS/CPU/network.
+- [ ] Identified RabbitMQ/Kubernetes/Operator versions, short/long node names, and affected vhosts/queues.
+- [ ] Checked `cluster_status` from multiple nodes, not just Pods Ready.
+- [ ] Obtained **per-quorum-queue member sets**, majority requirements, and queue leaders.
+- [ ] Did not infer quorum queue replication factor solely from broker node count.
+- [ ] Captured separate status for Khepri metadata majority on RabbitMQ 4.3+.
+- [ ] Separated DNS resolution failures, EPMD/distribution port failures, and cookie/longname auth failures.
+- [ ] Verified Pod FQDN, headless Service selector, EndpointSlices, Pod readiness, and CoreDNS/network policies.
+- [ ] If `nxdomain` appeared at boot, evaluated negative DNS caching and endpoint timing.
+- [ ] Verified both UDP/TCP 53, Erlang 4369/25672, and any custom ports.
+- [ ] Did not replace stable Erlang node names with IPs on StatefulSets backed by PVCs.
+- [ ] Distinguished queue consumer backlog from Raft follower replication lag.
+- [ ] Collected logs/metrics on leader elections, follower recovery, disk IOPS/CPU/network.
 
-### B. Bảo vệ majority và dữ liệu
+### B. Protecting Majority and Data
 
-- [ ] Đã pause rolling upgrade, scale-down, node drain nếu quorum chưa khỏe.
-- [ ] Đã chạy `check_if_node_is_quorum_critical` trước mỗi voluntary stop.
-- [ ] Đã đọc `RabbitmqCluster.status.quorumStatus` và hiểu giới hạn reconcile timing.
-- [ ] PDB và topology spread/anti-affinity đúng actual Pod placement.
-- [ ] Không force-delete Pod đang quorum-critical, không xóa PVC/raft log để “khởi động lại”.
-- [ ] Không dùng `reset/force_reset/forget_cluster_node/shrink` khi chưa có recovery approval.
-- [ ] Nếu missing majority, ưu tiên phục hồi **members cũ + persisted identities/data**.
-- [ ] Nếu mất vĩnh viễn dữ liệu nhiều members, đã escalated tới DR/vendor và RPO decision.
-- [ ] Không ép minority tiếp nhận writes, không mở network split-brain “fix” bằng thủ thuật.
-- [ ] Không triển khai release mới trong lúc follower đang catch-up với capacity không đủ.
+- [ ] Paused rolling upgrades, scale-downs, and node drains while quorum is unhealthy.
+- [ ] Ran `check_if_node_is_quorum_critical` prior to every voluntary stop.
+- [ ] Checked `RabbitmqCluster.status.quorumStatus` while accounting for reconciliation timing limits.
+- [ ] Confirmed PDB and topology spread/anti-affinity match actual Pod placement.
+- [ ] Never force-deleted quorum-critical Pods or deleted PVCs/Raft logs to "restart fresh."
+- [ ] Did not execute `reset/force_reset/forget_cluster_node/shrink` without recovery approval.
+- [ ] When majority was missing, prioritized recovering **original members + persisted identities/data**.
+- [ ] If multiple members suffered permanent data loss, escalated to DR/vendor and RPO decision makers.
+- [ ] Never forced a minority to accept writes or attempted split-brain "fixes" via hacks.
+- [ ] Avoided deploying new releases while a follower is catching up with tight capacity.
 
-### C. Ứng dụng và capacity
+### C. Application and Capacity
 
-- [ ] Producer bật publisher confirms, mandatory returns, giữ outbox khi ACK chưa đến.
-- [ ] Phân loại ACK+routed, NACK, UNROUTABLE, UNKNOWN.
-- [ ] Retry giữ business eventId, attemptId riêng, backoff/jitter và bounded in-flight.
-- [ ] Consumer manual ACK/container ACK sau DB commit, inbox idempotency.
-- [ ] Retry/DLX/DLQ có owner, không chạy requeue hot loops làm quá tải broker.
-- [ ] Khi majority mất, không scale producer/consumer bừa; fix Raft reachability.
-- [ ] Disk/memory alarms, IOPS, network RTT và CPU throttling đã được kiểm tra.
-- [ ] Không tự động replay toàn bộ outbox sau reconnect; ramp up theo capacity.
-- [ ] Application metrics theo dõi publish UNKNOWN/returns, consumer redelivery, outbox oldest age.
+- [ ] Producer enables publisher confirms, mandatory returns, and retains records in outbox until ACK.
+- [ ] Outcomes categorized into ACK+routed, NACK, UNROUTABLE, and UNKNOWN.
+- [ ] Retries preserve business `eventId`, generate distinct `attemptId`s, and use backoff/jitter with bounded in-flight.
+- [ ] Consumer performs manual/container ACK after DB commit with inbox idempotency.
+- [ ] Retry/DLX/DLQ have explicit owners and avoid hot requeue loops that overload the broker.
+- [ ] During lost majority, avoid blindly scaling producers/consumers; restore Raft reachability.
+- [ ] Checked disk/memory alarms, IOPS, network RTT, and CPU throttling.
+- [ ] Avoided slamming the entire outbox immediately after reconnect; ramp up within capacity.
+- [ ] Application metrics track publish UNKNOWN/returns, consumer redelivery, and oldest outbox age.
 
-### D. Xác nhận phục hồi
+### D. Recovery Verification
 
-- [ ] DNS Pod self/peer resolve ổn định từ Erlang runtime và đúng FQDN.
-- [ ] Các nodes có cluster views nhất quán, EPMD/distribution hoạt động.
-- [ ] Mọi critical queue có elected leader, đủ majority members và replica catch-up đạt yêu cầu.
-- [ ] Không còn unexpected election churn/partition alarms.
-- [ ] Operator status không có critical/unavailable chưa điều tra; PDB/maintenance gate khôi phục.
-- [ ] Publisher confirms và routing thực với mandatory returns được kiểm chứng.
-- [ ] Consumers commit/ACK và redelivery giảm, handler p95/p99 đáp ứng SLO.
-- [ ] Backlog/source outbox age và DLQ không tăng bất thường.
-- [ ] Outbox/inbox event IDs đối soát, duplicate physical deliveries không tạo duplicate side effects.
-- [ ] Incident report có timeline, root cause, cấu hình trước/sau, owner và next preventive action.
+- [ ] Pod self/peer DNS resolves reliably via the Erlang runtime to exact FQDNs.
+- [ ] Nodes report consistent cluster views; EPMD/distribution work properly.
+- [ ] Every critical queue has an elected leader, majority online members, and complete/healthy catch-up.
+- [ ] No unexpected election churn or partition alarms remain.
+- [ ] Operator status shows no uninvestigated critical/unavailable states; PDB/maintenance gates restored.
+- [ ] Publisher confirms and actual routing with mandatory returns verified.
+- [ ] Consumers commit/ACK normally, redeliveries drop, and handler p95/p99 meet SLOs.
+- [ ] Backlog/source outbox age and DLQ are not growing abnormally.
+- [ ] Outbox/inbox event IDs reconciled; duplicate physical deliveries produced no duplicate side effects.
+- [ ] Incident report captures timeline, root cause, before/after configuration, owner, and follow-up preventive actions.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. RabbitMQ cluster có 3 Pods Running có nghĩa mọi quorum queue đều có 3 members không?
-2. Majority của queue có 1, 2, 3, 4 và 5 members là bao nhiêu?
-3. Queue 3 members còn 1 reachable member có được nhận writes có xác nhận không?
-4. Queue 3 members có leader mất nhưng 2 followers còn liên lạc được sẽ xảy ra điều gì?
-5. Sự khác nhau giữa **node unreachable** và **quorum queue lost majority** là gì?
-6. Vì sao `rabbitmq-diagnostics cluster_status` từ chỉ một node có thể không đủ?
-7. `rabbitmq-queues quorum_status` bổ sung điều gì mà cluster_status không thể kết luận?
-8. Vì sao RabbitMQ 4.3 có thêm metadata majority concern với Khepri?
-9. Những khác biệt quan trọng giữa partition handling 4.2 và 4.3 là gì?
-10. `RabbitmqCluster.status.quorumStatus=ok (1 unavailable)` có cho phép tiếp tục drain node khác không?
-11. Tại sao `quorumStatus` có thể stale sau khi thay queue membership trực tiếp?
-12. `check_if_node_is_quorum_critical` dùng vào thời điểm nào?
-13. PodDisruptionBudget bảo vệ voluntary disruption hay mọi loại failure?
-14. Client ClusterIP Service DNS khác với headless Pod FQDN ở đâu?
-15. Tên `orders-rmq-server-1.orders-rmq-nodes.messaging.svc.cluster.local` có vai trò gì với Erlang node identity?
-16. Vì sao Pod IP reachable nhưng RabbitMQ nodes vẫn không join cluster?
-17. Khi log báo `nxdomain` lúc Pod boot, nên kiểm tra Service/EndpointSlice/CoreDNS gì?
-18. Negative DNS caching có thể làm Pod `CrashLoopBackOff` rồi tự Ready sau một thời gian như thế nào?
-19. Vì sao NetworkPolicy phải cho UDP/TCP 53 ngoài AMQP ports?
-20. EPMD thường dùng cổng nào? Distribution port thường là gì?
-21. Vì sao mở `5672` giữa RabbitMQ Pods không đủ cho peer-to-peer Raft?
-22. Erlang cookie có ý nghĩa gì? Có nên in cookie vào logs/CI không?
-23. Khi dùng FQDN node names, `RABBITMQ_USE_LONGNAME` cần áp dụng ra sao?
-24. `resolve_hostname` giúp kiểm tra điều gì khác với `getent`?
-25. Vì sao không tự đổi `RABBITMQ_NODENAME` trên Pod đang có PVC?
-26. Follower catch-up lag và queue consumer Ready backlog khác nhau thế nào?
-27. Một follower chưa caught up có nhất thiết làm publisher mất khả dụng nếu leader và majority còn không?
-28. Những nguyên nhân disk/network/CPU nào khiến follower catch-up kéo dài?
-29. Vì sao tăng publisher in-flight trong khi disk saturated có thể làm lag tệ hơn?
-30. Khi quorum queue chỉ còn hai trong ba members online, có nên rolling restart một member trong hai không?
-31. Khi mất majority, vì sao `force_reset`/xóa Raft files là giải pháp nguy hiểm?
-32. Nếu node bị partition nhưng PVC/data còn, nên ưu tiên phương án khôi phục nào?
-33. Java Client automatic recovery có tự buffer/replay publishes chưa confirm không?
-34. Tại sao publisher confirm timeout phải coi là UNKNOWN chứ không phải chắc chắn FAILED?
-35. Mandatory return và confirm ACK có thể cùng xảy ra khi message unroutable không?
-36. Khi consumer DB commit rồi mất ACK, redelivery có thể tạo duplicate side effects như thế nào?
-37. Vì sao ứng dụng cần inbox unique key theo business eventId?
-38. `up{job="rabbitmq-nodes"}=1` có chứng minh queue có majority không?
-39. Một target biến mất khỏi service discovery có biểu hiện khác `up=0` thế nào?
-40. Cần thu thập bằng chứng nào để kết luận replica đã catch up?
-41. Vì sao thêm node RabbitMQ không tự bảo đảm queue member set mở rộng?
-42. Khi network DNS vừa phục hồi, vì sao nên chờ Raft catch-up trước khi upgrade tiếp?
-43. Một resource alarm có thể khiến publish timeout dù quorum vẫn healthy bằng cách nào?
-44. Vì sao không thể đóng incident chỉ dựa trên `Pods Ready=3/3`?
-45. Bốn trụ cột cần kiểm chứng khi tuyên bố khôi phục hoàn toàn là gì?
+1. Does having 3 Running Pods in a RabbitMQ cluster guarantee every quorum queue has 3 members?
+2. What is the majority for queues with 1, 2, 3, 4, and 5 members?
+3. Can a 3-member queue with only 1 reachable member accept confirmed writes?
+4. In a 3-member queue, what happens if the leader is lost while 2 followers can still communicate?
+5. What is the difference between **node unreachable** and **quorum queue lost majority**?
+6. Why can running `rabbitmq-diagnostics cluster_status` on only one node be insufficient?
+7. What does `rabbitmq-queues quorum_status` add that `cluster_status` cannot determine?
+8. Why does RabbitMQ 4.3 introduce an additional metadata majority concern with Khepri?
+9. What are the key differences in partition handling between 4.2 and 4.3?
+10. Does `RabbitmqCluster.status.quorumStatus=ok (1 unavailable)` allow continuing to drain another node?
+11. Why can `quorumStatus` become stale right after changing queue membership directly?
+12. When should `check_if_node_is_quorum_critical` be used?
+13. Does PodDisruptionBudget protect against voluntary disruptions or all failure types?
+14. How does a Client ClusterIP Service DNS differ from a headless Pod FQDN?
+15. What role does `orders-rmq-server-1.orders-rmq-nodes.messaging.svc.cluster.local` play in Erlang node identity?
+16. Why might RabbitMQ nodes still fail to join a cluster even when Pod IPs are reachable?
+17. When boot logs report `nxdomain`, what should you inspect in Service/EndpointSlice/CoreDNS?
+18. How can negative DNS caching push a Pod into `CrashLoopBackOff` and then let it become Ready later?
+19. Why must a NetworkPolicy permit UDP/TCP 53 in addition to AMQP ports?
+20. Which port does EPMD normally use? What is the typical distribution port?
+21. Why is opening `5672` between RabbitMQ Pods insufficient for peer-to-peer Raft?
+22. What does the Erlang cookie do? Should it ever be printed to logs/CI?
+23. When using FQDN node names, how must `RABBITMQ_USE_LONGNAME` be applied?
+24. What does `resolve_hostname` verify differently from `getent`?
+25. Why should you never arbitrarily change `RABBITMQ_NODENAME` on a Pod with an existing PVC?
+26. How does follower catch-up lag differ from consumer queue `Ready` backlog?
+27. Does a follower that has not yet caught up necessarily cause publisher unavailability if the leader and majority remain?
+28. Which disk/network/CPU causes prolong follower catch-up?
+29. Why can increasing publisher in-flight during disk saturation worsen lag?
+30. When a 3-member quorum queue has only two members online, should you rolling-restart one of those two?
+31. When majority is lost, why is `force_reset`/deleting Raft files dangerous?
+32. If a node is partitioned while its PVC/data remains intact, what recovery approach should take priority?
+33. Does Java Client automatic recovery automatically buffer and replay unconfirmed publishes?
+34. Why must a publisher confirm timeout be treated as UNKNOWN rather than definitely FAILED?
+35. Can a mandatory return and a confirm ACK occur together for an unroutable message?
+36. When a consumer commits to the DB and then loses the ACK, how can redelivery cause duplicate side effects?
+37. Why does an application need a unique inbox key based on the business `eventId`?
+38. Does `up{job="rabbitmq-nodes"}=1` prove that queues have majority?
+39. How does a target disappearing from service discovery look different from `up=0`?
+40. What evidence is needed to conclude that a replica has caught up?
+41. Why does adding a RabbitMQ node not guarantee existing queue member sets expand?
+42. Once network DNS recovers, why wait for Raft catch-up before continuing upgrades?
+43. How can a resource alarm cause publish timeouts even while quorum remains healthy?
+44. Why can you not close an incident based solely on `Pods Ready=3/3`?
+45. What are the four pillars that must be verified before declaring full recovery?
 
-## 21. Tài liệu tham khảo
+## 21. References
 
-Tài liệu chính thức có thay đổi đáng kể **giữa RabbitMQ 4.1, 4.2 và 4.3**, nhất là Khepri/partitions. Trước khi thao tác recovery cần ghi phiên bản đang chạy và đối chiếu tài liệu đúng nhánh:
+Official documentation changes substantially **between RabbitMQ 4.1, 4.2, and 4.3**, especially around Khepri and partitions. Before executing recovery actions, record the running version and consult the matching branch docs:
 
 - [RabbitMQ — Quorum Queues: Raft, Members, Leader Election and Catch-up](https://www.rabbitmq.com/docs/quorum-queues)
 - [RabbitMQ — Clustering and Network Partitions (RabbitMQ 4.3+)](https://www.rabbitmq.com/docs/partitions)

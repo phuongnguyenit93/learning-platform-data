@@ -1,59 +1,59 @@
-# Định dạng mã với terraform fmt và kiểm tra bằng terraform validate
+# Formatting Code with terraform fmt and Checking with terraform validate
 
-Terraform có hai lệnh cơ bản giúp giữ cấu hình HCL nhất quán và phát hiện lỗi trước khi lập kế hoạch triển khai: `terraform fmt` và `terraform validate`. `fmt` chuẩn hóa cách trình bày file Terraform; `validate` kiểm tra cấu hình có đúng cú pháp và nhất quán về mặt cấu trúc hay không.
+Terraform provides two fundamental commands to keep HCL configurations consistent and catch errors before planning deployments: `terraform fmt` and `terraform validate`. `fmt` standardizes the formatting of Terraform files; `validate` checks whether the configuration is syntactically valid and structurally consistent.
 
-Hai lệnh này thường xuất hiện ở đầu quy trình làm việc và trong CI. Chúng giúp nhóm phát hiện lỗi sớm, review diff dễ hơn và giữ các module Terraform có cùng quy ước. Tuy nhiên, kết quả `validate` thành công không có nghĩa là hạ tầng chắc chắn triển khai được: cần tiếp tục kiểm tra input, quyền truy cập, trạng thái thực tế và plan.
+These two commands commonly appear at the start of local workflows and in CI. They help teams catch errors early, make diffs easier to review, and keep Terraform modules aligned with shared conventions. However, a passing `validate` result does not guarantee that infrastructure can actually be deployed: you still need to check inputs, permissions, actual state, and the plan.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích mục đích và phạm vi của `terraform fmt` và `terraform validate`.
-- Định dạng một file hoặc toàn bộ cây thư mục bằng `terraform fmt`.
-- Dùng `-check`, `-diff` và `-recursive` để kiểm tra định dạng mà không sửa file.
-- Khởi tạo cấu hình phục vụ validate bằng `terraform init -backend=false`.
-- Đọc và xử lý lỗi cú pháp, tham chiếu, kiểu dữ liệu và cấu trúc module.
-- Kiểm tra riêng từng root module và ví dụ độc lập trong repository.
-- Tổ chức thứ tự fmt, init, validate và plan trong CI.
-- Phân biệt kiểm tra tĩnh với kiểm tra cần provider API, credentials hoặc trạng thái hạ tầng.
+- Explain the purpose and scope of `terraform fmt` and `terraform validate`.
+- Format a single file or an entire directory tree using `terraform fmt`.
+- Use `-check`, `-diff`, and `-recursive` to verify formatting without modifying files.
+- Initialize a configuration for validation using `terraform init -backend=false`.
+- Read and resolve syntax, reference, data type, and module structure errors.
+- Validate individual root modules and standalone examples in a repository.
+- Organize the order of fmt, init, validate, and plan in CI.
+- Distinguish static checks from checks that require provider APIs, credentials, or infrastructure state.
 
-## 2. Quy trình kiểm tra cấu hình
+## 2. Configuration Verification Workflow
 
-Một vòng kiểm tra cơ bản thường gồm:
+A basic verification loop typically consists of:
 
-1. Định dạng các file HCL để diff dễ đọc.
-2. Khởi tạo provider và module cần thiết cho cấu hình hiện tại.
-3. Chạy validate để phát hiện lỗi cấu trúc và tham chiếu.
-4. Sửa lỗi, chạy lại các bước kiểm tra và review diff.
-5. Khi cần kiểm tra giá trị input và thay đổi hạ tầng, tiếp tục bằng `terraform plan`.
+1. Formatting HCL files so diffs are easy to read.
+2. Initializing providers and modules required by the current configuration.
+3. Running validate to catch structural and reference errors.
+4. Fixing errors, re-running checks, and reviewing the diff.
+5. Proceeding to `terraform plan` when input values and infrastructure changes need to be checked.
 
 ```mermaid
 flowchart TD
-  A[Sửa file Terraform] --> B[terraform fmt]
-  B --> C[Review diff định dạng]
+  A[Edit Terraform files] --> B[terraform fmt]
+  B --> C[Review formatting diff]
   C --> D[terraform init -backend=false]
   D --> E[terraform validate]
-  E --> F{Cấu hình hợp lệ?}
-  F -- Chưa --> G[Sửa lỗi HCL hoặc tham chiếu]
+  E --> F{Configuration valid?}
+  F -- No --> G[Fix HCL or reference errors]
   G --> B
-  F -- Đạt --> H[Review và chạy terraform plan]
+  F -- Yes --> H[Review and run terraform plan]
 ```
 
-`fmt` và `validate` bổ sung cho nhau. Một file có thể được format đúng nhưng vẫn tham chiếu resource không tồn tại. Ngược lại, cấu hình có thể validate được nhưng cách trình bày không thống nhất.
+`fmt` and `validate` complement each other. A file can be formatted properly yet still reference a nonexistent resource. Conversely, a configuration can pass validation while having inconsistent formatting.
 
-## 3. Định dạng mã bằng `terraform fmt`
+## 3. Formatting Code with `terraform fmt`
 
-### 3.1. `terraform fmt` làm gì?
+### 3.1. What Does `terraform fmt` Do?
 
-`terraform fmt` đọc các file cấu hình Terraform và ghi lại chúng theo quy tắc định dạng chuẩn của HCL/Terraform. Lệnh thường chuẩn hóa:
+`terraform fmt` reads Terraform configuration files and rewrites them according to canonical HCL/Terraform formatting rules. The command typically standardizes:
 
-- Thụt lề trong block và object.
-- Khoảng trắng quanh dấu `=`.
-- Căn chỉnh các phép gán liền nhau trong một block.
-- Cách trình bày list, map, argument và biểu thức nhiều dòng.
-- Một số chi tiết trình bày khác theo phiên bản Terraform CLI.
+- Indentation inside blocks and objects.
+- Whitespace around `=` signs.
+- Vertical alignment of consecutive assignments within a block.
+- Presentation of lists, maps, arguments, and multi-line expressions.
+- Certain other formatting details depending on the Terraform CLI version.
 
-Ví dụ trước khi format:
+Example before formatting:
 
 ```hcl
 resource "aws_instance" "app" {
@@ -63,7 +63,7 @@ tags={Name="orders-api",Environment="dev"}
 }
 ```
 
-Sau khi chạy `terraform fmt`, cấu hình có thể được trình bày như sau:
+After running `terraform fmt`, the configuration may be formatted as follows:
 
 ```hcl
 resource "aws_instance" "app" {
@@ -76,33 +76,33 @@ resource "aws_instance" "app" {
 }
 ```
 
-Việc format không thay đổi ý nghĩa biểu thức hoặc hành vi mong muốn của cấu hình. Mục tiêu là đưa cách trình bày về một chuẩn chung để người đọc tập trung vào nội dung thay đổi.
+Formatting does not change expression meaning or the intended behavior of the configuration. The goal is to bring presentation to a common standard so readers can focus on substantive changes.
 
-### 3.2. Định dạng thư mục hiện tại
+### 3.2. Formatting the Current Directory
 
-Chạy lệnh trong thư mục root module:
+Run the command inside the root module directory:
 
 ```bash
 terraform fmt
 ```
 
-Lệnh định dạng các file Terraform trong thư mục hiện tại và ghi thay đổi vào file. Đây là thao tác có sửa file; sau khi chạy nên xem `git diff` để xác nhận chỉ có thay đổi định dạng dự kiến.
+The command formats Terraform files in the current directory and writes changes back to those files. Because this operation modifies files, review `git diff` afterward to confirm only expected formatting changes occurred.
 
 ```bash
 git diff -- "*.tf" "*.tf.json"
 ```
 
-Không chạy lệnh từ một thư mục không rõ phạm vi. Nếu repository có nhiều module hoặc ví dụ, xác định trước các thư mục cần định dạng để tránh tạo diff ngoài ý muốn.
+Do not run the command from an unclear directory scope. If a repository contains multiple modules or examples, identify the target directories beforehand to avoid unintended diffs.
 
-### 3.3. Định dạng đệ quy bằng `-recursive`
+### 3.3. Recursive Formatting with `-recursive`
 
-Khi repository chứa các module con hoặc ví dụ ở nhiều thư mục, dùng `-recursive` để Terraform tìm và định dạng file trong các thư mục con:
+When a repository contains child modules or examples across multiple directories, use `-recursive` so Terraform finds and formats files inside subdirectories:
 
 ```bash
 terraform fmt -recursive
 ```
 
-Ví dụ repository:
+Example repository:
 
 ```text
 terraform-project/
@@ -122,77 +122,77 @@ terraform-project/
       main.tf
 ```
 
-Chạy `terraform fmt -recursive` từ `terraform-project/` sẽ định dạng các file Terraform trong cây thư mục đó. Đây là lựa chọn hữu ích khi muốn chuẩn hóa toàn bộ repository trước khi tạo pull request.
+Running `terraform fmt -recursive` from `terraform-project/` formats Terraform files throughout that directory tree. This is useful when standardizing the entire repository before opening a pull request.
 
-`-recursive` chỉ mở rộng phạm vi tìm file để định dạng. Nó không biến tất cả thư mục con thành một root module duy nhất; mỗi thư mục cấu hình vẫn có ranh giới module theo quy tắc Terraform.
+`-recursive` only expands the file search scope for formatting. It does not merge all subdirectories into a single root module; each configuration directory retains its module boundaries according to Terraform rules.
 
-### 3.4. Kiểm tra định dạng mà không sửa file: `-check`
+### 3.4. Checking Formatting Without Modifying Files: `-check`
 
-Trong CI, thông thường cần phát hiện file chưa được format và yêu cầu tác giả sửa ở nhánh làm việc. Dùng `-check` để kiểm tra mà không ghi lại file:
+In CI, you usually want to detect unformatted files and require the author to fix them on the working branch. Use `-check` to verify formatting without rewriting files:
 
 ```bash
 terraform fmt -check
 ```
 
-Với repository nhiều thư mục:
+For repositories with multiple directories:
 
 ```bash
 terraform fmt -check -recursive
 ```
 
-Nếu file chưa đúng chuẩn, lệnh trả mã thoát khác 0 để CI đánh dấu bước kiểm tra thất bại. `-check` không tự sửa file. Tác giả có thể chạy `terraform fmt -recursive` ở máy phát triển, xem diff và commit phần định dạng.
+If any file does not match the canonical format, the command returns a non-zero exit code so CI marks the check step as failed. `-check` does not modify files automatically. The author can run `terraform fmt -recursive` locally, review the diff, and commit the formatting changes.
 
-### 3.5. Hiển thị khác biệt bằng `-diff`
+### 3.5. Showing Differences with `-diff`
 
-Có thể kết hợp `-diff` với `-check` để hiển thị phần Terraform muốn thay đổi:
+You can combine `-diff` with `-check` to display what Terraform wants to change:
 
 ```bash
 terraform fmt -check -diff -recursive
 ```
 
-`-diff` hữu ích trong CI vì log có thể cho biết dòng nào chưa đúng chuẩn. Nó giúp người review xác định vấn đề mà không cần chạy lệnh ghi file trên runner.
+`-diff` is helpful in CI because the logs show which lines are improperly formatted. It helps reviewers identify the issue without running file-writing commands on the runner.
 
-### 3.6. Các tùy chọn thường dùng
+### 3.6. Commonly Used Options
 
-| Tùy chọn | Công dụng | Có sửa file? |
+| Option | Purpose | Modifies Files? |
 |---|---|---|
-| `terraform fmt` | Định dạng file trong thư mục hiện tại | Có |
-| `-recursive` | Tìm file trong các thư mục con | Tùy lệnh kết hợp |
-| `-check` | Kiểm tra file đã đúng định dạng chưa | Không |
-| `-diff` | Hiển thị diff định dạng | Theo chế độ ghi của lệnh; kết hợp `-check` để chỉ kiểm tra |
-| `-list=false` | Không in danh sách tên file đã thay đổi | Không quyết định việc ghi |
+| `terraform fmt` | Format files in the current directory | Yes |
+| `-recursive` | Search for files in subdirectories | Depends on combined flags |
+| `-check` | Check whether files are properly formatted | No |
+| `-diff` | Display formatting diffs | Follows write mode of the command; combine with `-check` to only inspect |
+| `-list=false` | Suppress printing the list of changed filenames | Does not determine whether files are written |
 
-Có thể xem các tùy chọn được CLI hiện tại hỗ trợ bằng:
+You can view the options supported by your current CLI with:
 
 ```bash
 terraform fmt -help
 ```
 
-### 3.7. Khi nào nên format?
+### 3.7. When Should You Format?
 
-Các thời điểm phù hợp gồm:
+Appropriate times include:
 
-- Sau khi tạo hoặc sửa file `.tf`/`.tf.json`.
-- Trước khi commit thay đổi.
-- Trước khi mở pull request.
-- Trong CI để bảo đảm mọi thay đổi tuân theo cùng quy ước.
-- Khi nâng phiên bản Terraform CLI nếu quy tắc formatter mới tạo ra diff.
+- After creating or editing `.tf`/`.tf.json` files.
+- Before committing changes.
+- Before opening a pull request.
+- In CI to ensure all changes adhere to the same convention.
+- When upgrading the Terraform CLI version if updated formatter rules produce diffs.
 
-Formatter có thể thay đổi cách trình bày giữa các phiên bản Terraform. Nhóm nên thống nhất phiên bản CLI dùng trên máy phát triển và CI, ví dụ qua công cụ quản lý phiên bản hoặc image runner đã ghim phiên bản.
+The formatter's output can change between Terraform versions. Teams should standardize the CLI version used on developer machines and in CI, for example via a version manager or a pinned runner image.
 
-## 4. Kiểm tra cấu hình bằng `terraform validate`
+## 4. Validating Configuration with `terraform validate`
 
-### 4.1. `terraform validate` kiểm tra gì?
+### 4.1. What Does `terraform validate` Check?
 
-`terraform validate` kiểm tra cấu hình Terraform trong thư mục làm việc hiện tại có hợp lệ về cú pháp và cấu trúc hay không. Các kiểm tra thường bao gồm:
+`terraform validate` checks whether the Terraform configuration in the current working directory is syntactically and structurally valid. Checks typically include:
 
-- Cú pháp HCL và cấu trúc block.
-- Tên resource, data source, module và tham chiếu có được khai báo phù hợp.
-- Thuộc tính hoặc argument có phù hợp với schema provider đã cài đặt.
-- Biểu thức có thể được phân tích và kiểm tra kiểu trong phạm vi dữ liệu hiện có.
-- Các lời gọi module và cấu hình provider có cấu trúc hợp lệ.
+- HCL syntax and block structure.
+- Whether resource, data source, and module names and references are properly declared.
+- Whether attributes or arguments match the installed provider schemas.
+- Whether expressions can be parsed and type-checked within the available data.
+- Whether module calls and provider configurations are structurally valid.
 
-Ví dụ lỗi tham chiếu một local value không tồn tại:
+Example error referencing a nonexistent local value:
 
 ```hcl
 resource "aws_instance" "app" {
@@ -201,41 +201,41 @@ resource "aws_instance" "app" {
 }
 ```
 
-`local.instance_szie` bị viết sai tên so với local value dự kiến. Validate có thể phát hiện tham chiếu không hợp lệ trước khi cấu hình được dùng để tạo plan.
+`local.instance_szie` is misspelled relative to the intended local value. Validate can detect the invalid reference before the configuration is used to create a plan.
 
-### 4.2. Khởi tạo trước khi validate
+### 4.2. Initializing Before Running validate
 
-Thông thường cần chạy `terraform init` trước `terraform validate` để tải provider và module cần thiết. Trong môi trường kiểm tra cấu hình, có thể tắt khởi tạo backend bằng `-backend=false`:
+Normally you need to run `terraform init` before `terraform validate` to download the required providers and modules. In configuration-checking environments, you can skip backend initialization with `-backend=false`:
 
 ```bash
 terraform init -backend=false
 terraform validate
 ```
 
-`-backend=false` yêu cầu Terraform khởi tạo working directory mà không kết nối hoặc cấu hình backend từ xa. Lệnh vẫn có thể tải provider và module từ registry hoặc nguồn đã khai báo, vì vậy runner cần truy cập các nguồn đó.
+`-backend=false` instructs Terraform to initialize the working directory without connecting to or configuring a remote backend. The command can still download providers and modules from registries or declared sources, so the runner needs network access to those sources.
 
-Với cấu hình dùng provider lock file, hãy quản lý `.terraform.lock.hcl` trong repository theo chính sách của nhóm. File này ghi lại lựa chọn phiên bản provider và checksum đã được chọn để các lần khởi tạo nhất quán hơn. Không chỉnh sửa lock file thủ công.
+For configurations using a provider lock file, manage `.terraform.lock.hcl` in the repository according to team policy. This file records selected provider versions and checksums so initializations remain consistent. Do not edit the lock file manually.
 
-### 4.3. Chạy validate
+### 4.3. Running validate
 
-Trong thư mục root module đã khởi tạo:
+In an initialized root module directory:
 
 ```bash
 terraform validate
 ```
 
-Khi cấu hình hợp lệ, CLI trả thông báo thành công. Nếu có lỗi, thông báo thường chỉ ra file, dòng và vị trí liên quan. Hãy sửa lỗi gần nguồn phát sinh, sau đó chạy lại validate để xác nhận.
+When the configuration is valid, the CLI returns a success message. If there are errors, the message usually points to the file, line, and relevant location. Fix errors near their source, then re-run validate to confirm.
 
-### 4.4. Đọc thông báo lỗi
+### 4.4. Reading Error Messages
 
-Một lỗi validate thường có các phần:
+A validate error typically contains these parts:
 
-- Loại lỗi hoặc thông điệp tổng quát.
-- Đường dẫn file và số dòng/cột.
-- Đoạn cấu hình liên quan.
-- Giải thích vì sao biểu thức hoặc cấu trúc không hợp lệ.
+- Error type or summary message.
+- File path and line/column numbers.
+- The relevant configuration snippet.
+- An explanation of why the expression or structure is invalid.
 
-Ví dụ minh họa lỗi cú pháp:
+Illustrative syntax error example:
 
 ```text
 Error: Missing required argument
@@ -246,35 +246,35 @@ Error: Missing required argument
 The argument "ami" is required, but no definition was found.
 ```
 
-Khi gặp lỗi, kiểm tra block được nêu trước, sau đó kiểm tra biến, module hoặc provider schema liên quan. Không nên sửa bằng cách thêm giá trị tùy ý chỉ để validate vượt qua; giá trị phải phù hợp với yêu cầu của hạ tầng.
+When encountering an error, check the indicated block first, then check related variables, modules, or provider schemas. Do not fix errors by adding arbitrary values just to make validate pass; values must meet actual infrastructure requirements.
 
-## 5. Những điều `terraform validate` không bảo đảm
+## 5. What `terraform validate` Does Not Guarantee
 
-Validate là kiểm tra cấu hình tĩnh trong ngữ cảnh đã khởi tạo. Nó không thay thế `terraform plan` hoặc kiểm tra tích hợp.
+Validate is a static configuration check within an initialized context. It does not replace `terraform plan` or integration testing.
 
-| Validate có thể kiểm tra | Validate không chứng minh được |
+| What validate Can Check | What validate Cannot Prove |
 |---|---|
-| Cú pháp và cấu trúc HCL | Resource có tạo thành công trên cloud hay không |
-| Tham chiếu đến biến, local, resource và module | Người chạy có đủ quyền API hay không |
-| Schema provider đã cài đặt | Tên tài nguyên hoặc ID từ xa có tồn tại hay không |
-| Tính hợp lệ của nhiều biểu thức trong cấu hình | Quota, billing hoặc policy thực tế có cho phép triển khai hay không |
-| Cấu trúc module trong cấu hình | Kết quả plan có an toàn hoặc không gây downtime hay không |
+| HCL syntax and structure | Whether resources can be successfully created on the cloud |
+| References to variables, locals, resources, and modules | Whether the caller has sufficient API permissions |
+| Installed provider schemas | Whether remote resource names or IDs exist |
+| Validity of many expressions in the configuration | Whether real quotas, billing, or policies allow deployment |
+| Module structure within the configuration | Whether the resulting plan is safe or zero-downtime |
 
-Ví dụ, `validate` có thể chấp nhận một cấu hình dùng `var.ami_id` hợp lệ về mặt biểu thức. Nó không bảo đảm AMI đó tồn tại trong region đã chọn hoặc tài khoản có quyền sử dụng AMI. Những điều này cần được kiểm tra khi chạy plan với provider và thông tin xác thực phù hợp.
+For example, `validate` may accept a configuration using `var.ami_id` that is valid as an expression. It does not guarantee that the AMI exists in the selected region or that the account has permission to use it. Those conditions must be checked when running a plan with the appropriate provider and credentials.
 
-Các giá trị input cụ thể và điều kiện validation phụ thuộc giá trị thường được đánh giá khi Terraform có giá trị thực tế, thường trong quá trình plan. Do đó, cấu hình có thể qua `terraform validate` nhưng vẫn thất bại khi plan vì thiếu biến, sai kiểu giá trị hoặc không thỏa variable validation.
+Specific input values and value-dependent validation rules are typically evaluated when Terraform has actual values, usually during a plan. Therefore, a configuration can pass `terraform validate` and still fail during plan due to missing variables, wrong value types, or failed variable validations.
 
-## 6. Kiểm tra nhiều module và ví dụ
+## 6. Checking Multiple Modules and Examples
 
-### 6.1. Phân biệt module source và root module
+### 6.1. Distinguishing Module Sources from Root Modules
 
-Terraform coi thư mục làm việc hiện tại là root module. Một thư mục con chỉ được xử lý như child module khi được gọi từ cấu hình thông qua khối `module` và `source`.
+Terraform treats the current working directory as the root module. A subdirectory is only processed as a child module when called from the configuration via a `module` block and `source`.
 
-Khi chạy `terraform validate` trong root module, Terraform kiểm tra cấu hình và các module con được gọi trong cấu hình đó. Tuy nhiên, thư mục ví dụ độc lập thường là root module riêng; cần khởi tạo và validate riêng từng ví dụ.
+When running `terraform validate` in the root module, Terraform validates the root configuration and the child modules called by that configuration. However, standalone example directories are usually separate root modules; each example must be initialized and validated individually.
 
-### 6.2. Ví dụ lệnh cho từng root module
+### 6.2. Example Commands for Each Root Module
 
-Giả sử repository có cấu trúc:
+Suppose the repository has this structure:
 
 ```text
 terraform-module/
@@ -291,57 +291,57 @@ terraform-module/
       main.tf
 ```
 
-Có thể kiểm tra root module:
+You can validate the root module:
 
 ```bash
 terraform init -backend=false
 terraform validate
 ```
 
-Sau đó kiểm tra ví dụ tối giản:
+Then validate the minimal example:
 
 ```bash
 terraform -chdir=examples/minimal init -backend=false
 terraform -chdir=examples/minimal validate
 ```
 
-Và ví dụ đầy đủ:
+And the complete example:
 
 ```bash
 terraform -chdir=examples/complete init -backend=false
 terraform -chdir=examples/complete validate
 ```
 
-`-chdir` yêu cầu Terraform chạy lệnh trong thư mục được chỉ định. Mỗi root module có thể có tập provider, module và lock file riêng; không giả định việc init ở root repository tự động khởi tạo mọi ví dụ độc lập.
+`-chdir` tells Terraform to run the command in the specified directory. Each root module can have its own set of providers, modules, and lock file; do not assume that running init at the repository root automatically initializes every standalone example.
 
-### 6.3. Không nhầm `fmt -recursive` với validate đệ quy
+### 6.3. Do Not Confuse `fmt -recursive` with Recursive validate
 
-`terraform fmt -recursive` có tùy chọn đệ quy để định dạng các file trong cây thư mục. `terraform validate` không có tùy chọn `-recursive` tương tự để tự động chạy qua mọi thư mục root module độc lập.
+`terraform fmt -recursive` has a recursive flag to format files across a directory tree. `terraform validate` has no equivalent `-recursive` option to automatically walk through all standalone root module directories.
 
-Với repository nhiều ví dụ, liệt kê rõ các thư mục cần kiểm tra trong CI hoặc dùng ma trận job. Điều này giúp biết root module nào đã được khởi tạo và validate thành công.
+For repositories with multiple examples, explicitly list the directories to check in CI or use a job matrix. This makes it clear which root modules were initialized and validated successfully.
 
-## 7. Tổ chức bước kiểm tra trong CI
+## 7. Organizing Verification Steps in CI
 
-### 7.1. Pipeline cơ bản
+### 7.1. Basic Pipeline
 
-Một job CI cơ bản có thể chạy các lệnh theo thứ tự:
+A basic CI job can run commands in this order:
 
 ```bash
-# 1. Kiểm tra định dạng toàn repository
+# 1. Check formatting across the entire repository
 terraform fmt -check -diff -recursive
 
-# 2. Khởi tạo root module mà không cấu hình backend từ xa
+# 2. Initialize the root module without configuring the remote backend
 terraform init -backend=false
 
-# 3. Kiểm tra cấu hình
+# 3. Validate the configuration
 terraform validate
 ```
 
-Bước fmt không cần provider hoặc credentials. Bước init có thể cần mạng để tải provider/module. Bước validate sử dụng các thành phần đã được init.
+The `fmt` step needs neither providers nor credentials. The `init` step may require network access to download providers/modules. The `validate` step uses the components prepared by init.
 
-### 7.2. Ví dụ workflow GitHub Actions
+### 7.2. Example GitHub Actions Workflow
 
-Ví dụ sau minh họa một job kiểm tra root module. Trong dự án thực tế, nên ghim phiên bản action và Terraform CLI theo chính sách bảo mật, cập nhật dependency của nhóm:
+The following example illustrates a root module verification job. In real projects, pin action and Terraform CLI versions according to your team's security and dependency update policies:
 
 ```yaml
 name: Terraform checks
@@ -373,11 +373,11 @@ jobs:
         run: terraform validate
 ```
 
-Phiên bản trong ví dụ là giá trị minh họa; chọn phiên bản đã được dự án hỗ trợ và đồng bộ giữa máy phát triển, CI và môi trường triển khai. Khi thay phiên bản Terraform, review diff do formatter tạo ra và chạy lại các bước kiểm tra.
+The version in the example is an illustrative value; choose a version supported by the project and keep it synchronized across developer machines, CI, and deployment environments. When changing the Terraform version, review any diffs produced by the formatter and re-run checks.
 
-### 7.3. Kiểm tra nhiều ví dụ trong CI
+### 7.3. Checking Multiple Examples in CI
 
-Với repository module, có thể tạo các bước riêng cho từng ví dụ:
+For a module repository, you can create separate steps for each example:
 
 ```yaml
 - name: Validate minimal example
@@ -393,21 +393,21 @@ Với repository module, có thể tạo các bước riêng cho từng ví dụ
     terraform validate
 ```
 
-Khi thêm ví dụ mới, thêm thư mục đó vào danh sách kiểm tra. Nếu có nhiều ví dụ, có thể dùng ma trận job để mỗi root module được khởi tạo và validate độc lập.
+When adding a new example, add that directory to the check list. If there are many examples, use a job matrix so each root module is initialized and validated independently.
 
-Không đưa credentials production vào job chỉ chạy fmt/validate. Nếu cần kiểm tra plan hoặc gọi API thật, tạo một job khác với quyền tối thiểu, môi trường sandbox và quy trình phê duyệt phù hợp.
+Do not pass production credentials into a job that only runs fmt/validate. If you need to check a plan or call real APIs, create a separate job with least-privilege permissions, a sandbox environment, and an appropriate approval workflow.
 
-## 8. Kết hợp fmt, validate và plan
+## 8. Combining fmt, validate, and plan
 
-Ba bước này kiểm tra các lớp khác nhau:
+These three steps verify different layers:
 
-| Lệnh | Câu hỏi được trả lời |
+| Command | Question Answered |
 |---|---|
-| `terraform fmt -check` | File đã theo định dạng chuẩn chưa? |
-| `terraform validate` | Cấu hình có hợp lệ về cú pháp và cấu trúc không? |
-| `terraform plan` | Với input, provider, credentials và state hiện tại, Terraform dự định thay đổi gì? |
+| `terraform fmt -check` | Are the files following canonical formatting? |
+| `terraform validate` | Is the configuration syntactically and structurally valid? |
+| `terraform plan` | Given the current inputs, providers, credentials, and state, what changes does Terraform intend to make? |
 
-Quy trình đầy đủ hơn có thể là:
+A more complete workflow might look like:
 
 ```bash
 terraform fmt -check -diff -recursive
@@ -417,75 +417,75 @@ terraform plan -out=review.tfplan
 terraform show review.tfplan
 ```
 
-Ở bước plan, backend và thông tin xác thực thường cần được cấu hình theo môi trường. Plan có thể truy vấn API, đọc state từ xa và phát hiện thay đổi thực tế. Vì vậy, không nên dùng plan như một bước thay thế cho validate trong mọi pull request nếu pipeline chưa có quyền hoặc môi trường phù hợp.
+At the plan step, the backend and authentication credentials typically must be configured for the target environment. Plan can query APIs, read remote state, and detect real-world changes. Therefore, do not use plan as a blanket replacement for validate on every pull request if the pipeline lacks appropriate permissions or environment access.
 
-Với job chỉ kiểm tra chất lượng HCL, `init -backend=false` thường phù hợp hơn. Với job triển khai hoặc kiểm tra plan, dùng backend đúng và áp dụng quyền truy cập có kiểm soát.
+For jobs that only check HCL quality, `init -backend=false` is usually more suitable. For deployment or plan-checking jobs, use the proper backend and apply controlled access permissions.
 
-## 9. Các lỗi thường gặp
+## 9. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách khắc phục |
+| Mistake | Cause | Fix |
 |---|---|---|
-| Chạy `terraform validate` trước init | Provider hoặc module chưa được cài đặt | Chạy `terraform init -backend=false` trước |
-| Nghĩ fmt kiểm tra logic | Formatter chỉ chuẩn hóa cách trình bày | Chạy thêm validate và plan phù hợp |
-| Dùng `fmt -check` rồi mong file tự sửa | `-check` chỉ kiểm tra | Chạy `terraform fmt` để ghi định dạng |
-| Chỉ format thư mục root | Bỏ sót file trong module hoặc examples | Dùng `-recursive` từ thư mục repository phù hợp |
-| Nghĩ validate kiểm tra cloud API | Validate không xác minh quyền, quota hay resource từ xa | Chạy plan trong môi trường và credentials phù hợp |
-| Chỉ validate root module nhưng bỏ examples | Ví dụ độc lập là root module riêng | Init và validate từng ví dụ |
-| CI dùng phiên bản Terraform khác máy phát triển | Formatter hoặc schema có thể khác nhau | Ghim và đồng bộ phiên bản CLI |
-| Init trong CI thay đổi lock file ngoài ý muốn | Runner chọn provider mới hoặc lock file không được kiểm soát | Review lock file, dùng quy trình dependency có chủ đích |
-| Dùng credentials production cho validate | Bước kiểm tra tĩnh không cần quyền triển khai production | Tách job validate khỏi job plan/apply |
+| Running `terraform validate` before init | Providers or modules are not installed yet | Run `terraform init -backend=false` first |
+| Thinking fmt checks logic | The formatter only standardizes layout | Also run validate and plan as appropriate |
+| Running `fmt -check` expecting files to be fixed automatically | `-check` only checks formatting | Run `terraform fmt` to write formatting changes |
+| Only formatting the root directory | Misses files in modules or examples | Use `-recursive` from the appropriate repository directory |
+| Thinking validate checks cloud APIs | Validate does not verify permissions, quotas, or remote resources | Run plan in an appropriate environment with valid credentials |
+| Validating only the root module while skipping examples | Standalone examples are separate root modules | Init and validate each example separately |
+| CI uses a different Terraform version than developer machines | Formatter or schemas may differ | Pin and synchronize the CLI version |
+| Init in CI unexpectedly changes the lock file | Runner picks a newer provider or lock file is unmanaged | Review the lock file and follow an intentional dependency workflow |
+| Using production credentials for validate | Static checks do not require production deployment permissions | Separate validate jobs from plan/apply jobs |
 
-## 10. Quy trình xử lý lỗi đề xuất
+## 10. Recommended Troubleshooting Workflow
 
-Khi CI thất bại, xử lý theo thứ tự:
+When CI fails, handle it in order:
 
-1. Xem bước nào thất bại: fmt, init hay validate.
-2. Nếu fmt thất bại, chạy `terraform fmt -recursive` ở môi trường phát triển.
-3. Xem diff để chắc chắn chỉ có thay đổi định dạng, sau đó commit.
-4. Nếu init thất bại, kiểm tra `required_providers`, source module, lock file, mạng và registry.
-5. Nếu validate thất bại, đọc file/dòng được chỉ ra và sửa lỗi HCL hoặc tham chiếu.
-6. Chạy lại cùng phiên bản Terraform và cùng phạm vi root module.
-7. Khi fmt/init/validate đã đạt, tiếp tục review plan nếu thay đổi cần kiểm tra tác động hạ tầng.
+1. Identify which step failed: fmt, init, or validate.
+2. If fmt failed, run `terraform fmt -recursive` in the development environment.
+3. Review the diff to confirm only formatting changes exist, then commit.
+4. If init failed, check `required_providers`, module sources, the lock file, network connectivity, and registries.
+5. If validate failed, read the reported file/line and fix the HCL or reference error.
+6. Re-run with the same Terraform version and the same root module scope.
+7. Once fmt/init/validate pass, proceed to review the plan if the change requires checking infrastructure impact.
 
-Không sửa lỗi bằng cách xóa kiểm tra CI hoặc bỏ qua validate. Nếu một provider hoặc module chưa hỗ trợ phiên bản CLI hiện tại, xác định phiên bản tương thích và cập nhật ràng buộc có kiểm soát.
+Do not fix errors by deleting CI checks or bypassing validate. If a provider or module does not yet support the current CLI version, determine the compatible version and update constraints in a controlled manner.
 
-## 11. Lộ trình thực hành
+## 11. Practice Roadmap
 
-Có thể thực hành trên một repository Terraform sandbox:
+You can practice on a sandbox Terraform repository:
 
-| Bước | Thực hành | Kết quả cần xác nhận |
+| Step | Practice | Expected Result to Verify |
 |---|---|---|
-| 1. Tạo file chưa format | Cố ý bỏ thụt lề và khoảng trắng trong một block | Nhìn thấy diff từ `terraform fmt -check -diff` |
-| 2. Format file | Chạy `terraform fmt` | File được chuẩn hóa và diff sạch |
-| 3. Format đệ quy | Thêm một file chưa format trong `modules/` | `terraform fmt -recursive` xử lý cả thư mục con |
-| 4. Kiểm tra cú pháp | Tạo một lỗi HCL có kiểm soát | `terraform validate` chỉ ra vị trí lỗi |
-| 5. Kiểm tra tham chiếu | Tham chiếu một local hoặc output không tồn tại | Validate báo lỗi tham chiếu |
-| 6. Khởi tạo không backend | Chạy `terraform init -backend=false` | Provider/module được chuẩn bị mà không khởi tạo remote backend |
-| 7. Kiểm tra ví dụ | Chạy init và validate trong từng thư mục `examples/` | Mỗi root module độc lập được kiểm tra |
-| 8. Tích hợp CI | Thêm fmt và validate vào pull request | Pull request thất bại khi có lỗi định dạng hoặc cấu hình |
+| 1. Create an unformatted file | Intentionally omit indentation and spaces in a block | See the diff from `terraform fmt -check -diff` |
+| 2. Format the file | Run `terraform fmt` | File is standardized and diff is clean |
+| 3. Format recursively | Add an unformatted file inside `modules/` | `terraform fmt -recursive` handles subdirectories too |
+| 4. Check syntax | Introduce a controlled HCL error | `terraform validate` pinpoints the error location |
+| 5. Check references | Reference a nonexistent local or output | Validate reports a reference error |
+| 6. Initialize without backend | Run `terraform init -backend=false` | Providers/modules are prepared without initializing a remote backend |
+| 7. Validate examples | Run init and validate inside each `examples/` directory | Each standalone root module is validated |
+| 8. Integrate into CI | Add fmt and validate to pull requests | Pull request fails on formatting or configuration errors |
 
-## 12. Checklist trước khi merge
+## 12. Pre-Merge Checklist
 
-- [ ] Phiên bản Terraform CLI trong máy phát triển và CI đã thống nhất.
-- [ ] `terraform fmt -check -diff -recursive` chạy thành công.
-- [ ] Diff không chứa thay đổi định dạng ngoài phạm vi dự kiến.
-- [ ] Root module đã được khởi tạo trước khi validate.
-- [ ] `terraform validate` chạy thành công trong đúng thư mục.
-- [ ] Các ví dụ độc lập và root module khác đã được kiểm tra riêng.
-- [ ] Provider requirements và `.terraform.lock.hcl` được quản lý có chủ đích.
-- [ ] CI không cần credentials production cho bước fmt/validate.
-- [ ] Các lỗi validate đã được sửa tại nguồn, không bị bỏ qua.
-- [ ] Nếu cần plan, đã dùng đúng backend, input và credentials của môi trường.
+- [ ] Terraform CLI version matches across developer machines and CI.
+- [ ] `terraform fmt -check -diff -recursive` succeeds.
+- [ ] Diff contains no unintended formatting changes outside scope.
+- [ ] Root module was initialized before running validate.
+- [ ] `terraform validate` succeeds in the correct directory.
+- [ ] Standalone examples and other root modules have been checked separately.
+- [ ] Provider requirements and `.terraform.lock.hcl` are managed intentionally.
+- [ ] CI does not require production credentials for fmt/validate steps.
+- [ ] Validation errors are fixed at the source, not bypassed.
+- [ ] If plan is needed, the environment's proper backend, inputs, and credentials are used.
 
-## 13. Câu hỏi tự đánh giá
+## 13. Self-Assessment Questions
 
-1. `terraform fmt` chuẩn hóa những khía cạnh nào của file HCL?
-2. Khác biệt giữa `terraform fmt -recursive` và `terraform fmt -check` là gì?
-3. Khi nào nên kết hợp `-check` với `-diff`?
-4. Vì sao cần chạy `terraform init -backend=false` trước `terraform validate`?
-5. Validate kiểm tra được điều gì và không bảo đảm điều gì về hạ tầng thực tế?
-6. Vì sao từng ví dụ độc lập trong `examples/` cần được init và validate riêng?
-7. Tại sao CI nên dùng cùng phiên bản Terraform với môi trường phát triển?
-8. Khi nào cần tiếp tục từ validate sang plan?
+1. What aspects of an HCL file does `terraform fmt` standardize?
+2. What is the difference between `terraform fmt -recursive` and `terraform fmt -check`?
+3. When should `-check` be combined with `-diff`?
+4. Why is `terraform init -backend=false` needed before `terraform validate`?
+5. What can validate check, and what can it not guarantee about real infrastructure?
+6. Why must each standalone example in `examples/` be initialized and validated separately?
+7. Why should CI use the same Terraform version as the development environment?
+8. When do you need to proceed from validate to plan?
 
-Người học sẵn sàng áp dụng quy trình CLI khi có thể format toàn bộ repository, đọc và sửa lỗi validate, giải thích được giới hạn của kiểm tra tĩnh và thiết lập CI để phát hiện lỗi trước khi thay đổi hạ tầng.
+Learners are ready to apply the CLI workflow when they can format an entire repository, read and fix validate errors, explain the limits of static checks, and configure CI to catch errors before changing infrastructure.

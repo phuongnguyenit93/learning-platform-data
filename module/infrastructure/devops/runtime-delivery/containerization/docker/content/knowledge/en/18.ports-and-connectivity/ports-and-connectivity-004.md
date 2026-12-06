@@ -1,127 +1,127 @@
-# Công bố TCP, UDP và kiểm tra bằng docker port
+# Publishing TCP, UDP, and Inspecting with docker port
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **cổng mà ứng dụng lắng nghe bên trong container**, **cổng được publish trên host** và cổng chỉ được khai báo bằng `EXPOSE`.
-- Dùng `docker run --publish`/`-p` cho **TCP** và **UDP**; hiểu vì sao không chỉ định giao thức thì Docker dùng **TCP**, và vì sao TCP/UDP cùng số cổng vẫn là hai endpoint khác nhau.
-- Đọc chính xác output của `docker port CONTAINER`, `docker port CONTAINER PRIVATE_PORT/PROTO`, `docker ps` và `docker container inspect`.
-- Giải thích sự khác biệt giữa **ánh xạ cổng được cấu hình** và **service thực sự hoạt động**; kiểm chứng HTTP/TCP bằng request, UDP bằng gửi/nhận datagram.
-- Chọn host bind address `127.0.0.1` khi chỉ dùng local, nhận diện rủi ro khi publish mặc định lên mọi interface; hiểu giới hạn Docker Desktop, Docker context từ xa và IPv6.
-- Phân biệt `-p` với `-P` và biết cách cấu hình TCP/UDP bằng Compose.
-- Hoàn thành lab tự chứa có một HTTP server ở `8080/tcp` và UDP echo server ở `9090/udp`, sau đó kiểm tra đúng hai host port với `docker port`.
-- Chẩn đoán lỗi chiếm host port, sai giao thức, listen sai interface, firewall, DNS, UDP timeout và các khác biệt giữa mạng container với host.
+- Distinguish **ports an application listens on inside the container**, **ports published on the host**, and ports only declared via `EXPOSE`.
+- Use `docker run --publish`/`-p` for **TCP** and **UDP**; understand why omitting the protocol makes Docker default to **TCP**, and why TCP and UDP with the same port number are still two distinct endpoints.
+- Read the exact output of `docker port CONTAINER`, `docker port CONTAINER PRIVATE_PORT/PROTO`, `docker ps`, and `docker container inspect`.
+- Explain the difference between a **configured port mapping** and a **working service**; verify HTTP/TCP with real requests and UDP by sending/receiving datagrams.
+- Choose host bind address `127.0.0.1` for local-only use, recognize the risk of publishing by default on all interfaces, and understand Docker Desktop, remote Docker context, and IPv6 limitations.
+- Distinguish `-p` from `-P` and configure TCP/UDP in Compose.
+- Complete a self-contained lab with an HTTP server on `8080/tcp` and a UDP echo server on `9090/udp`, then verify both host ports with `docker port`.
+- Diagnose host port conflicts, protocol mismatches, wrong-interface listeners, firewalls, DNS, UDP timeouts, and container-vs-host network differences.
 
-## 1. Bức tranh tổng thể: công bố cổng có nghĩa là gì?
+## 1. Big Picture: What Does Port Publishing Mean?
 
-Ứng dụng chạy bên trong Docker container có thể lắng nghe các socket TCP hoặc UDP. Với mô hình bridge network phổ biến, Docker Engine có thể **publish** một hoặc nhiều cổng ở phía host để client bên ngoài network namespace của container kết nối tới ứng dụng.
+Applications running inside a Docker container can listen on TCP or UDP sockets. In the common bridge network model, Docker Engine can **publish** one or more ports on the host side so clients outside the container's network namespace can connect to the application.
 
 ~~~mermaid
 flowchart LR
-    A["Client HTTP trên host<br/>127.0.0.1:18080/TCP"] --> B["Docker host port mapping<br/>18080/tcp → 8080/tcp"]
-    C["Client UDP trên host<br/>127.0.0.1:19090/UDP"] --> D["Docker host port mapping<br/>19090/udp → 9090/udp"]
+    A["HTTP client on host<br/>127.0.0.1:18080/TCP"] --> B["Docker host port mapping<br/>18080/tcp → 8080/tcp"]
+    C["UDP client on host<br/>127.0.0.1:19090/UDP"] --> D["Docker host port mapping<br/>19090/udp → 9090/udp"]
     B --> E["Container<br/>HTTP server: 0.0.0.0:8080/TCP"]
-    D --> F["Cùng container<br/>UDP echo: 0.0.0.0:9090/UDP"]
+    D --> F["Same container<br/>UDP echo: 0.0.0.0:9090/UDP"]
 ~~~
 
-Một container có thể phục vụ **nhiều protocol/cổng cùng lúc**. Host port không nhất thiết phải bằng container port; trong hình, container phục vụ HTTP ở cổng 8080, nhưng client trên host gọi cổng 18080.
+A single container can serve **multiple protocols/ports simultaneously**. The host port does not have to match the container port; in the diagram, the container serves HTTP on port 8080 while the host client calls port 18080.
 
-**Điểm mấu chốt:** Docker thiết lập đường chuyển tiếp/định tuyến cho một cổng và giao thức. Docker **không tự tạo TCP server hoặc UDP server**. Process trong container vẫn phải thật sự bind và xử lý dữ liệu ở cổng tương ứng.
+**Key takeaway:** Docker sets up forwarding/routing for a port and protocol. Docker **does not create a TCP server or UDP server for you**. A process inside the container must still actually bind and handle data on the corresponding port.
 
-### Ba câu hỏi phải trả lời riêng
+### Three Questions to Answer Separately
 
-| Câu hỏi | Đối tượng cần kiểm tra | Ví dụ |
+| Question | What to inspect | Example |
 | --- | --- | --- |
-| Ứng dụng lắng nghe ở đâu? | Socket/process trong network namespace của container. | `0.0.0.0:8080/tcp` và `0.0.0.0:9090/udp`. |
-| Docker đã publish những gì? | Cấu hình và trạng thái port mapping của container. | `127.0.0.1:18080→8080/tcp`. |
-| Client thật có trao đổi dữ liệu được không? | Request/response và log ứng dụng. | HTTP 200; UDP echo trả nội dung đã gửi. |
+| Where is the app listening? | Sockets/processes inside the container's network namespace. | `0.0.0.0:8080/tcp` and `0.0.0.0:9090/udp`. |
+| What has Docker published? | Port mapping configuration and state of the container. | `127.0.0.1:18080→8080/tcp`. |
+| Can real clients exchange data? | Requests/responses and application logs. | HTTP 200; UDP echo returns the sent payload. |
 
-**Đừng kết luận thành công chỉ vì `docker port` có dòng mapping.** Lệnh đó báo mapping, không chứng minh ứng dụng khỏe, nhận đúng giao thức hay trả kết quả hợp lệ.
+**Never conclude success just because `docker port` prints a mapping.** That command reports the mapping, not whether the app is healthy, speaking the right protocol, or returning valid responses.
 
-## 2. TCP và UDP khác nhau thế nào trong bài toán Docker port?
+## 2. How Do TCP and UDP Differ in Docker Port Publishing?
 
-Cả TCP và UDP đều dùng **port number** nhưng có ngữ nghĩa truyền dữ liệu khác nhau:
+Both TCP and UDP use **port numbers**, yet have different transport semantics:
 
-| Đặc điểm | TCP | UDP |
+| Characteristic | TCP | UDP |
 | --- | --- | --- |
-| Mô hình | Kết nối, có thiết lập và trạng thái phiên. | Datagram, không thiết lập kết nối kiểu TCP. |
-| Độ tin cậy | Cung cấp truyền dữ liệu có thứ tự, retransmission và kiểm soát luồng ở tầng TCP. | Không đảm bảo datagram đến nơi, đúng thứ tự hay không bị lặp. |
-| Ứng dụng thường gặp | HTTP/1.1, HTTP/2 truyền qua TCP, SSH, PostgreSQL. | DNS truy vấn phổ biến, syslog tùy cấu hình, game, VoIP; QUIC/HTTP/3 chạy trên UDP. |
-| Kiểm tra từ host | HTTP client, `curl`, TCP connect/test phù hợp. | UDP client có gửi datagram và quan sát phản hồi/log. |
+| Model | Connection-oriented, with session setup and state. | Datagram-based, no TCP-style connection handshake. |
+| Reliability | Provides ordered delivery, retransmission, and flow control at the TCP layer. | Does not guarantee datagram arrival, ordering, or non-duplication. |
+| Common applications | HTTP/1.1, HTTP/2 over TCP, SSH, PostgreSQL. | Common DNS queries, syslog depending on config, gaming, VoIP; QUIC/HTTP/3 runs over UDP. |
+| Testing from host | HTTP client, `curl`, appropriate TCP connect/test tools. | UDP client that sends datagrams and checks responses/logs. |
 | Docker publish | `-p HOST:CONTAINER/tcp`. | `-p HOST:CONTAINER/udp`. |
 
-**Một số cổng có cả TCP lẫn UDP.** Ví dụ service DNS có thể dùng `53/udp` và `53/tcp`. Đây là **hai endpoint khác nhau** dù số 53 trùng nhau.
+**Some ports use both TCP and UDP.** For example, a DNS service can use both `53/udp` and `53/tcp`. These are **two separate endpoints** even though the number 53 matches.
 
 ~~~text
 53/tcp != 53/udp
 8080/tcp != 8080/udp
 ~~~
 
-Không thể sửa lỗi UDP bằng cách kiểm tra TCP connect tới cùng số cổng. Tương tự, một HTTP server TCP không trở thành UDP server chỉ vì Docker được yêu cầu publish cổng UDP.
+You cannot troubleshoot a UDP error by running a TCP connect check against the same port number. Likewise, a TCP HTTP server does not become a UDP server simply because Docker was told to publish a UDP port.
 
-### Ví dụ cấu hình nhầm
+### Example of a Mistaken Configuration
 
 ~~~bash
-# Không ghi /udp thì Docker hiểu là TCP.
+# Omitting /udp makes Docker assume TCP.
 docker run -p 19090:9090 my-udp-image:1.0
 ~~~
 
-Lệnh trên tạo mapping `19090/tcp → 9090/tcp`. Nếu ứng dụng chỉ lắng nghe `9090/udp` thì client UDP gửi tới host `19090/udp` sẽ **không tới đúng server qua mapping này**.
+This creates the mapping `19090/tcp → 9090/tcp`. If the app only listens on `9090/udp`, UDP clients sending to host `19090/udp` will **not reach the server through this mapping**.
 
-Sửa thành:
+Fix it to:
 
 ~~~bash
 docker run -p 19090:9090/udp my-udp-image:1.0
 ~~~
 
-Tên image là minh họa; cần image thực có UDP server. **Giao thức nằm ở cuối container port**, không đặt `/udp` vào host port.
+The image name is illustrative; an actual image with a UDP server is required. **The protocol goes at the end of the container port**, not `/udp` on the host port.
 
-## 3. Cú pháp `-p`/`--publish`: host IP, host port, container port, protocol
+## 3. `-p`/`--publish` Syntax: Host IP, Host Port, Container Port, Protocol
 
-Dạng thông thường:
+Standard form:
 
 ~~~text
 docker run --publish [HOST_IP:]HOST_PORT:CONTAINER_PORT[/PROTOCOL] IMAGE
 docker run -p [HOST_IP:]HOST_PORT:CONTAINER_PORT[/PROTOCOL] IMAGE
 ~~~
 
-Với:
+Where:
 
-- **`HOST_IP`**: địa chỉ phía host nhận traffic. Có thể bỏ qua, hoặc chỉ định `127.0.0.1` cho lab local.
-- **`HOST_PORT`**: cổng client kết nối vào **host chạy Docker Engine**.
-- **`CONTAINER_PORT`**: cổng đích trong **network namespace của container**.
-- **`PROTOCOL`**: thường dùng `tcp` hoặc `udp`; **mặc định là `tcp`** nếu bỏ trống.
+- **`HOST_IP`**: host-side address receiving traffic. May be omitted, or set to `127.0.0.1` for local labs.
+- **`HOST_PORT`**: port clients connect to on the **host running Docker Engine**.
+- **`CONTAINER_PORT`**: target port inside the **container's network namespace**.
+- **`PROTOCOL`**: usually `tcp` or `udp`; **defaults to `tcp`** if omitted.
 
-### Ví dụ đọc nhanh
+### Quick-Reference Examples
 
-| Flag | Mapping có chủ đích |
+| Flag | Intended mapping |
 | --- | --- |
-| `-p 8080:80` | Host tất cả interface mặc định `8080/tcp` → container `80/tcp`. |
+| `-p 8080:80` | All default host interfaces `8080/tcp` → container `80/tcp`. |
 | `-p 127.0.0.1:18080:8080/tcp` | Host IPv4 loopback `18080/tcp` → container `8080/tcp`. |
 | `-p 127.0.0.1:19090:9090/udp` | Host IPv4 loopback `19090/udp` → container `9090/udp`. |
-| `-p 5353:5353/udp` | Publish UDP ở số cổng bằng nhau; cần kiểm tra cổng host không bị chiếm. |
-| `-p 127.0.0.1:18080:8080/tcp -p 127.0.0.1:19090:9090/udp` | Cùng container có hai mapping TCP và UDP độc lập. |
+| `-p 5353:5353/udp` | Publishes UDP with matching port numbers; verify the host port is free. |
+| `-p 127.0.0.1:18080:8080/tcp -p 127.0.0.1:19090:9090/udp` | Same container with two independent TCP and UDP mappings. |
 
-Bạn có thể lặp lại `-p` nhiều lần cho một container. Docker không giới hạn một container chỉ có một published port.
+You can repeat `-p` multiple times for one container. Docker does not restrict a container to a single published port.
 
-### Cùng host port number có thể dùng cho TCP và UDP?
+### Can the Same Host Port Number Be Used for Both TCP and UDP?
 
-Hai protocol có không gian socket riêng, nên trong điều kiện thông thường có thể publish **cùng số cổng host** cho TCP và UDP:
+Both protocols have separate socket spaces, so under normal conditions you can publish the **same host port number** for TCP and UDP:
 
 ~~~bash
-# Ví dụ cú pháp; image phải thực sự phục vụ cả hai protocol.
+# Syntax example; the image must actually serve both protocols.
 docker run \
   -p 127.0.0.1:15353:5353/tcp \
   -p 127.0.0.1:15353:5353/udp \
   my-dns-server:1.0
 ~~~
 
-Hai mapping cần được xác minh riêng bằng `docker port CONTAINER 5353/tcp` và `docker port CONTAINER 5353/udp`. Khi dùng IPv6, rootless/desktop proxy hoặc runtime đặc thù, cần kiểm chứng khả năng publish của môi trường thực tế.
+Verify both mappings individually using `docker port CONTAINER 5353/tcp` and `docker port CONTAINER 5353/udp`. When using IPv6, rootless/desktop proxies, or specialized runtimes, test publishing support in your actual environment.
 
-## 4. `EXPOSE` trong Dockerfile không phải publish
+## 4. `EXPOSE` in a Dockerfile Is Not Publishing
 
-Dockerfile có thể khai báo nhiều cổng và protocol:
+A Dockerfile can declare multiple ports and protocols:
 
 ~~~dockerfile
 FROM python:3.12-alpine
@@ -132,14 +132,14 @@ EXPOSE 9090/udp
 CMD ["python", "-u", "server.py"]
 ~~~
 
-`EXPOSE` mô tả **cổng mà image dự kiến sẽ sử dụng**. Nó không:
+`EXPOSE` documents the **ports the image is expected to use**. It does not:
 
-- Khởi động process lắng nghe ở cổng đó.
-- Tạo host port mapping khi chạy `docker run IMAGE` đơn thuần.
-- Mở host firewall hoặc cấp quyền truy cập từ mạng ngoài.
-- Bắt ứng dụng phải dùng đúng giao thức/cổng.
+- Start a process listening on those ports.
+- Create host port mappings when running `docker run IMAGE` alone.
+- Open the host firewall or grant access from external networks.
+- Force the application to use those exact protocols or ports.
 
-Kiểm tra metadata image:
+Inspect image metadata:
 
 ~~~bash
 docker image inspect \
@@ -147,67 +147,67 @@ docker image inspect \
   IMAGE:TAG
 ~~~
 
-Output minh họa:
+Illustrative output:
 
 ~~~json
 {"8080/tcp":{},"9090/udp":{}}
 ~~~
 
-Đây là metadata của **image**, không phải kết quả của `docker port` cho container đã được tạo.
+This is **image** metadata, not the `docker port` output of a created container.
 
-### Không có EXPOSE vẫn có thể publish
+### You Can Publish Without `EXPOSE`
 
-Nếu server thật lắng nghe `8080/tcp` nhưng Dockerfile không khai báo `EXPOSE`, lệnh `docker run -p 18080:8080/tcp ...` vẫn có thể publish cổng đó. Ngược lại, khai báo `EXPOSE 8080` mà không publish sẽ không tự tạo host port.
+If a server genuinely listens on `8080/tcp` while the Dockerfile omits `EXPOSE`, `docker run -p 18080:8080/tcp ...` can still publish that port. Conversely, declaring `EXPOSE 8080` without publishing creates no host port.
 
-Trong cùng Docker network, các container có thể giao tiếp tới service qua container port nếu network policy cho phép, kể cả khi không có host port mapping và không cần `EXPOSE`.
+On the same Docker network, containers can reach a service via its container port if network policy allows, even with no host port mapping and no `EXPOSE`.
 
-## 5. `-p` khác `-P` như thế nào?
+## 5. How Does `-p` Differ from `-P`?
 
-Docker hỗ trợ hai lựa chọn dễ nhầm:
+Docker supports two easily confused flags:
 
-| Tùy chọn | Cơ chế | Khi dùng |
+| Option | Mechanism | When to use |
 | --- | --- | --- |
-| `-p` hoặc `--publish` | Công bố **cổng cụ thể** theo chỉ định, có thể chọn host IP, host port, container port và protocol. | Phát triển có port cố định, tích hợp reverse proxy, lab cần dễ kiểm chứng. |
-| `-P` hoặc `--publish-all` | Công bố **tất cả port đã khai báo EXPOSE/--expose** tới các host port được Docker tự chọn. | Lab/test không quan trọng host port cụ thể, tránh xung đột port. |
+| `-p` or `--publish` | Publishes **specific ports** as directed, allowing host IP, host port, container port, and protocol selection. | Development with fixed ports, reverse proxy integration, easily verifiable labs. |
+| `-P` or `--publish-all` | Publishes **all ports declared with EXPOSE/--expose** to Docker-selected host ports. | Labs/tests where exact host ports do not matter and avoiding port collisions. |
 
-Ví dụ `-P`:
+Example with `-P`:
 
 ~~~bash
-# Chỉ dùng trên Engine lab được phép; có thể mở port trên nhiều host interface.
+# Run only on an authorized lab Engine; may open ports on multiple host interfaces.
 docker run -d --name ports004-auto -P ports004-dual:1.0
 docker port ports004-auto
 ~~~
 
-Với Dockerfile có `EXPOSE 8080/tcp` và `EXPOSE 9090/udp`, Docker có thể tự chọn **hai host port khác nhau**. Kết quả minh họa:
+With a Dockerfile containing `EXPOSE 8080/tcp` and `EXPOSE 9090/udp`, Docker can automatically pick **two different host ports**. Illustrative output:
 
 ~~~text
 8080/tcp -> 0.0.0.0:49160
 9090/udp -> 0.0.0.0:49161
 ~~~
 
-Các số 49160/49161 là **ví dụ**, không cố định. Với `-P`, host bind address còn phụ thuộc thiết lập Docker Engine/network; **đừng giả định tự động chỉ mở trên localhost**.
+Numbers 49160/49161 are **examples**, not fixed values. With `-P`, the host bind address also depends on Docker Engine/network settings; **do not assume it automatically binds only to localhost**.
 
-Kết thúc thử nghiệm này:
+End this test:
 
 ~~~bash
 docker stop ports004-auto
 docker rm ports004-auto
 ~~~
 
-**Lưu ý bảo mật:** Nếu bạn chỉ muốn truy cập từ laptop, nên ưu tiên `-p 127.0.0.1:HOST:CONTAINER/PROTO` tường minh. Đừng dùng `-P` trên server công cộng chỉ vì tiện.
+**Security note:** If you only need access from your laptop, prefer explicit `-p 127.0.0.1:HOST:CONTAINER/PROTO`. Do not use `-P` on public servers merely for convenience.
 
-## 6. Lệnh `docker port` chính xác trả lời câu hỏi nào?
+## 6. What Question Does `docker port` Exactly Answer?
 
-Cú pháp chính thức:
+Official syntax:
 
 ~~~text
 docker port CONTAINER [PRIVATE_PORT[/PROTO]]
 docker container port CONTAINER [PRIVATE_PORT[/PROTO]]
 ~~~
 
-Lệnh này **liệt kê mapping của một container** từ container port/protocol sang host IP/port tương ứng.
+This command **lists a container's mappings** from container port/protocol to the corresponding host IP/port.
 
-Ví dụ:
+Examples:
 
 ~~~bash
 docker port ports004-app
@@ -215,55 +215,55 @@ docker port ports004-app 8080/tcp
 docker port ports004-app 9090/udp
 ~~~
 
-Khi đã tạo container với cấu hình ở bài lab, output minh họa:
+Once the container is created with the lab configuration, illustrative output:
 
 ~~~text
 8080/tcp -> 127.0.0.1:18080
 9090/udp -> 127.0.0.1:19090
 ~~~
 
-Hai lệnh lọc theo protocol trả lần lượt:
+The two protocol-filtered commands return, respectively:
 
 ~~~text
 127.0.0.1:18080
 ~~~
 
-và:
+and:
 
 ~~~text
 127.0.0.1:19090
 ~~~
 
-### Vì sao phải ghi `/tcp` và `/udp` khi tra cứu?
+### Why Specify `/tcp` and `/udp` When Querying?
 
-Một container có thể publish cả `53/tcp` và `53/udp`. Nếu chỉ hỏi `docker port CONTAINER 53`, bạn không diễn đạt chính xác protocol cần tìm. Hãy dùng `53/tcp` hoặc `53/udp` để tránh kết luận sai.
+A container may publish both `53/tcp` and `53/udp`. Asking only `docker port CONTAINER 53` fails to specify which protocol you mean. Use `53/tcp` or `53/udp` to avoid misreading results.
 
-Ví dụ nếu chỉ có UDP mapping:
+For example, if only UDP is mapped:
 
 ~~~bash
-# Có dữ liệu nếu đã publish 9090/udp.
+# Returns data if 9090/udp is published.
 docker port ports004-app 9090/udp
 
-# Báo không có mapping TCP tương ứng; đó là hành vi dự kiến.
+# Reports no matching TCP mapping; expected behavior.
 docker port ports004-app 9090/tcp
 ~~~
 
-**Không có mapping được công bố** khác với **service không lắng nghe**, và cũng khác **Docker Engine không chạy**. Cần phân loại thông báo lỗi theo từng tầng.
+**Having no published mapping** differs from **the service not listening**, which also differs from **Docker Engine not running**. Classify errors by layer.
 
-### `docker port` không phải lệnh kiểm tra sức khỏe
+### `docker port` Is Not a Health Check Command
 
-| `docker port` có thể xác nhận | `docker port` không xác nhận |
+| What `docker port` can confirm | What `docker port` does NOT confirm |
 | --- | --- |
-| Container có host port mapping nào. | Process trong container đã bind đúng address/port chưa. |
-| Mapping đang dùng TCP hay UDP. | UDP server có nhận/trả datagram không. |
-| Host IP/host port được cấu hình. | Firewall, proxy, VPN, route và client thật có đi được không. |
-| Một container port có nhiều host mappings. | HTTP 200, database đã ready hoặc ứng dụng đã xác thực đúng. |
+| Which host port mappings the container has. | Whether the process in the container bound the right address/port. |
+| Whether the mapping uses TCP or UDP. | Whether a UDP server receives/replies to datagrams. |
+| Configured host IP/host port. | Whether firewalls, proxies, VPNs, routes, and real clients work. |
+| Whether one container port has multiple host mappings. | HTTP 200, database readiness, or valid app authentication. |
 
-Nếu bạn cần chứng minh **TCP request hoạt động**, hãy gọi HTTP/TCP client thật. Nếu cần chứng minh **UDP hoạt động**, hãy gửi datagram và kiểm tra **response hoặc log** ở ứng dụng.
+To prove a **TCP request works**, make a real HTTP/TCP client call. To prove **UDP works**, send a datagram and check **the response or logs** in the app.
 
-## 7. Đọc `docker ps` và `docker inspect` để đối chiếu
+## 7. Cross-Checking with `docker ps` and `docker inspect`
 
-Ba công cụ bổ sung cho nhau:
+Three complementary tools:
 
 ~~~bash
 docker ps --filter name=ports004-app
@@ -271,7 +271,7 @@ docker port ports004-app
 docker container inspect ports004-app
 ~~~
 
-Chỉ xem một số trường từ inspect:
+Inspect specific fields only:
 
 ~~~bash
 docker container inspect \
@@ -291,102 +291,102 @@ docker container inspect \
   ports004-app
 ~~~
 
-| Trường | Diễn giải |
+| Field | Interpretation |
 | --- | --- |
-| `Config.ExposedPorts` | Metadata các cổng/protocol được expose trong cấu hình container/image. |
-| `HostConfig.PortBindings` | Những yêu cầu bind host IP/port cho cổng/protocol container khi tạo container. |
-| `NetworkSettings.Ports` | Những mapping mà Docker Engine báo cáo trong trạng thái networking; hữu ích khi host port được chọn tự động. |
-| `State.Status` | Container còn running, exited, created...; không phải application healthcheck. |
+| `Config.ExposedPorts` | Metadata of exposed ports/protocols in the container/image configuration. |
+| `HostConfig.PortBindings` | Host IP/port binding requests for container ports/protocols at creation time. |
+| `NetworkSettings.Ports` | Mappings reported by Docker Engine in networking state; useful when host ports are auto-assigned. |
+| `State.Status` | Whether the container is running, exited, created, etc.; not an application healthcheck. |
 
-**Cẩn thận:** Một port có thể được khai báo `EXPOSE` nhưng không publish; `NetworkSettings.Ports` có thể chứa key với mapping rỗng/`null` tùy trường hợp. Vì vậy không lấy **sự xuất hiện của key** làm bằng chứng host có endpoint.
+**Caution:** A port can be declared via `EXPOSE` without being published; `NetworkSettings.Ports` may contain a key with an empty/`null` mapping depending on the case. Never treat **the mere presence of a key** as proof of a host endpoint.
 
-`docker ps` trình bày cột `PORTS` thuận tiện để nhìn nhanh, nhưng khi có nhiều mapping TCP/UDP hoặc IPv4/IPv6, **`docker port` theo `PRIVATE_PORT/PROTO`** là cách đọc rõ hơn.
+`docker ps` presents a convenient `PORTS` column for quick glances, but when multiple TCP/UDP or IPv4/IPv6 mappings exist, **`docker port` with `PRIVATE_PORT/PROTO`** is much clearer.
 
-## 8. Host bind address: `127.0.0.1` so với `0.0.0.0`
+## 8. Host Bind Address: `127.0.0.1` vs. `0.0.0.0`
 
-So sánh:
+Compare:
 
 ~~~bash
-# Chỉ publish host IPv4 loopback cho lab.
+# Publish only on host IPv4 loopback for the lab.
 docker run -p 127.0.0.1:18080:8080/tcp IMAGE
 
-# Không chỉ định host IP: thường publish trên tất cả interface host.
+# Host IP omitted: typically publishes on all host interfaces.
 docker run -p 18080:8080/tcp IMAGE
 ~~~
 
-Với mặc định bridge/NAT phổ biến, lệnh thứ hai có thể hiển thị:
+With standard bridge/NAT defaults, the second command may show:
 
 ~~~text
 8080/tcp -> 0.0.0.0:18080
 ~~~
 
-Điều đó có thể cho phép máy khác truy cập qua địa chỉ mạng của host, nếu các lớp mạng/firewall cho phép. **`0.0.0.0` là địa chỉ bind wildcard**, không phải hostname mà người dùng phải nhập vào trình duyệt.
+That can let other machines connect via the host's network IP if network layers and firewalls allow. **`0.0.0.0` is a wildcard bind address**, not a hostname a user types into a browser.
 
-Lệnh thứ nhất giảm phạm vi công bố khi chỉ cần local. Tuy nhiên, trên Docker Engine **cũ hơn 28.0.0**, tài liệu Docker lưu ý một số trường hợp host cùng mạng L2 vẫn có thể truy cập port publish lên loopback. Không dùng riêng localhost binding thay thế hoàn toàn host firewall, kiểm soát truy cập và cập nhật Engine.
+The first command limits publishing scope when only local access is needed. However, on Docker Engine **older than 28.0.0**, Docker documentation notes cases where hosts on the same L2 network could still reach loopback-published ports. Never rely solely on localhost binding in place of host firewalls, access controls, and Engine updates.
 
-### Hai lớp bind address độc lập
+### Two Independent Bind Address Layers
 
 ~~~text
-Client trên host
-   -> HOST_IP:HOST_PORT (cấu hình bởi -p)
+Client on host
+   -> HOST_IP:HOST_PORT (configured by -p)
    -> CONTAINER_IP:CONTAINER_PORT (Docker forwarding)
-   -> server socket (địa chỉ do ứng dụng bind)
+   -> server socket (address bound by the application)
 ~~~
 
-Ví dụ:
+For example:
 
-- Docker publish `127.0.0.1:18080 → 8080/tcp` ở host.
-- HTTP server trong container phải lắng nghe ở địa chỉ có thể nhận traffic đến container IP, thường là `0.0.0.0:8080`.
-- Nếu server chỉ bind `127.0.0.1:8080` **trong container**, host forwarding thông thường không tới được socket ấy dù `docker port` vẫn liệt kê mapping.
+- Docker publishes `127.0.0.1:18080 → 8080/tcp` on the host.
+- The HTTP server inside the container must listen on an address that receives traffic arriving at the container IP, usually `0.0.0.0:8080`.
+- If the server binds only `127.0.0.1:8080` **inside the container**, normal host forwarding cannot reach that socket even though `docker port` lists the mapping.
 
-Không “sửa” server bind loopback bằng cách đổi host port. Cần xác nhận server listener trong **network namespace container**.
+Do not "fix" a loopback-bound server by changing the host port. Verify the server listener inside the **container's network namespace**.
 
-## 9. Docker Desktop, remote Docker context và vị trí host port
+## 9. Docker Desktop, Remote Docker Contexts, and Host Port Location
 
-Nếu Docker CLI điều khiển Docker Desktop trên cùng laptop, Docker Desktop cung cấp cơ chế chuyển tiếp từ port host OS đến Engine/Linux VM. Với Engine Linux native, port mapping được thực hiện ở môi trường host chạy daemon.
+When Docker CLI drives Docker Desktop on the same laptop, Docker Desktop provides forwarding from host OS ports into the Engine/Linux VM. With native Linux Engine, port mapping occurs on the host running the daemon.
 
-Kiểm tra trước:
+Check first:
 
 ~~~bash
 docker context show
 docker info --format 'Engine={{.Name}} OS={{.OSType}}'
 ~~~
 
-| Tình huống | `127.0.0.1:18080` trỏ tới đâu? |
+| Scenario | Where does `127.0.0.1:18080` point? |
 | --- | --- |
-| Docker Engine local trên Linux | Loopback của host chạy Engine. |
-| Docker Desktop local (Linux containers) | Loopback của máy người dùng theo cơ chế port forwarding của Desktop. |
-| Docker CLI trên laptop, Engine ở server từ xa | Mapping thuộc **host server chạy daemon**; localhost trên laptop không tự đi qua đó. |
-| Browser người dùng ở máy khác | Loopback của **máy người dùng**, không phải host Docker. |
+| Local Docker Engine on Linux | Loopback of the host running the Engine. |
+| Local Docker Desktop (Linux containers) | User machine's loopback via Desktop port forwarding. |
+| Docker CLI on laptop, Engine on a remote server | Mapping belongs to the **remote daemon host**; laptop localhost does not route there automatically. |
+| User's browser on another machine | **User machine's** loopback, not the Docker host. |
 
-Nếu dùng remote context, không đặt `-p 127.0.0.1:...` rồi kỳ vọng laptop truy cập `localhost`. Hãy dùng endpoint remote được phép, reverse proxy hoặc tunnel được quản lý; **không tự mở port public** để khắc phục một lỗi kiểm thử.
+When using a remote context, do not pass `-p 127.0.0.1:...` expecting your laptop to reach `localhost`. Use an approved remote endpoint, reverse proxy, or managed tunnel; **never open a public port** just to work around a testing mistake.
 
-### IPv4 và IPv6
+### IPv4 and IPv6
 
-Trong một số môi trường hỗ trợ IPv6, Docker có thể publish cả địa chỉ IPv4/IPv6 hoặc chỉ một họ địa chỉ. Ví dụ cú pháp IPv6 có thể có dạng:
+In environments supporting IPv6, Docker may publish both IPv4/IPv6 addresses or only one family. An IPv6 syntax example looks like:
 
 ~~~bash
-# Chỉ minh họa; yêu cầu Engine/network có hỗ trợ IPv6 phù hợp.
+# Illustrative only; requires Engine/network with proper IPv6 support.
 docker run -p '[::1]:18080:8080/tcp' IMAGE
 ~~~
 
-Nếu `docker port` in `[::]:HOST_PORT` hoặc `[::1]:HOST_PORT`, đó là **địa chỉ IPv6 phía host**. Đừng suy ra socket IPv4 cũng được publish; cần kiểm tra Engine/network configuration, công cụ client và firewall. Các network mode `routed` có thể không sử dụng host port giống chế độ bridge NAT mặc định.
+If `docker port` prints `[::]:HOST_PORT` or `[::1]:HOST_PORT`, that is a **host-side IPv6 address**. Do not infer an IPv4 socket is also published; check Engine/network config, client tools, and firewalls. `routed` network modes may not use host ports the same way default NAT bridge mode does.
 
-## 10. Không publish vẫn có thể kết nối container-to-container
+## 10. Container-to-Container Connectivity Works Without Publishing
 
-Hai container trên cùng user-defined bridge có thể trao đổi qua **container port**:
+Two containers on the same user-defined bridge can communicate over the **container port**:
 
 ~~~bash
-# Ví dụ mô hình; ứng dụng image phải có thật.
+# Model example; the application image must actually exist.
 docker network create example-net
 docker run -d --name backend --network example-net some-backend:1.0
 docker run --rm --network example-net alpine:3.21 \
   wget -qO- http://backend:8080/
 ~~~
 
-Trong mô hình này không cần `-p` nếu chỉ có client ở cùng network truy cập backend. DNS nội bộ Docker phân giải `backend` đến địa chỉ container.
+In this model, `-p` is unnecessary if only clients on the same network access `backend`. Docker's internal DNS resolves `backend` to the container's address.
 
-Ví dụ Compose:
+Compose example:
 
 ~~~yaml
 services:
@@ -398,21 +398,21 @@ services:
 
   db:
     image: postgres:18
-    # Chỉ có traffic từ các service ở network nội bộ.
-    # Database thật phải có credential, volume, healthcheck và backup.
+    # Traffic comes only from services on the internal network.
+    # A real database needs credentials, volumes, healthcheck, and backups.
 ~~~
 
-Trong `api`, client database cần dùng `db:5432`, **không phải `localhost:5432`** trừ khi hai tiến trình cố ý chia sẻ network namespace.
+Inside `api`, the database client should use `db:5432`, **not `localhost:5432`** unless both processes intentionally share a network namespace.
 
-**Port publishing không phải service discovery.** Nó mở đường từ host/client phù hợp vào container. DNS theo tên service và quy tắc network mới là cơ chế kết nối container-to-container thông dụng.
+**Port publishing is not service discovery.** It opens a path from the host/authorized external clients into the container. Service-name DNS and network rules are the standard mechanism for container-to-container connectivity.
 
-## 11. Lab tự chứa: một container phục vụ TCP và UDP
+## 11. Self-Contained Lab: One Container Serving TCP and UDP
 
-Bài thực hành tạo một image Python dùng standard library: HTTP server trả `tcp-ok` trên `8080/tcp` và UDP echo server trả chuỗi bắt đầu `udp-ok:` trên `9090/udp`. Như vậy ta có thể kiểm chứng **thực sự có hai giao thức độc lập**, không chỉ nhìn metadata Docker.
+This exercise builds a Python image using only the standard library: an HTTP server returning `tcp-ok` on `8080/tcp` and a UDP echo server returning strings prefixed with `udp-ok:` on `9090/udp`. This lets you verify **two genuinely independent protocols**, rather than just reading Docker metadata.
 
-**Điều kiện:** Docker Engine chạy Linux containers trên máy local/lab được phép; có mạng pull `python:3.12-alpine` nếu chưa được cache; host port `18080/tcp` và `19090/udp` chưa bị chiếm. Không thử nghiệm trên Docker context production. Lệnh nối dòng `\` là Bash/Zsh; PowerShell có thể viết thành một dòng.
+**Prerequisites:** Docker Engine running Linux containers on an authorized local/lab machine; network access to pull `python:3.12-alpine` if uncached; host ports `18080/tcp` and `19090/udp` free. Do not test on a production Docker context. Line-continuation `\` is for Bash/Zsh; PowerShell users can put the command on a single line.
 
-### Bước 1 — Tạo dự án
+### Step 1 — Create the Project
 
 ~~~text
 ports004-lab/
@@ -422,9 +422,9 @@ ports004-lab/
 └── .dockerignore
 ~~~
 
-Hai file Python được viết riêng: `server.py` chạy **trong container**; `udp_client.py` được dùng **trên host nếu host có Python 3**, không bị copy vào image. Bạn có thể tạo các file bằng editor và đặt đúng tên.
+The two Python files serve separate roles: `server.py` runs **inside the container**; `udp_client.py` runs **on the host if Python 3 is installed**, and is not copied into the image. Create the files with your editor using the exact names.
 
-### Bước 2 — File `server.py`: HTTP và UDP echo
+### Step 2 — `server.py`: HTTP and UDP Echo
 
 ~~~python
 import socket
@@ -461,16 +461,16 @@ print("tcp-ready 0.0.0.0:8080", flush=True)
 httpd.serve_forever()
 ~~~
 
-**Cách hoạt động:**
+**How it works:**
 
-- HTTP server dùng **TCP** và trả nội dung `tcp-ok` cho `/` hoặc `/health`.
-- UDP server bind `0.0.0.0:9090`, nhận một datagram rồi trả `udp-ok:` cộng với nội dung client gửi.
-- Hai server cùng process Python; UDP chạy ở một thread daemon, HTTP phục vụ ở thread chính.
-- Output readiness/log được ghi ra stdout để `docker logs` kiểm tra.
+- The HTTP server uses **TCP** and returns `tcp-ok` for `/` or `/health`.
+- The UDP server binds `0.0.0.0:9090`, receives a datagram, and replies with `udp-ok:` plus the client's payload.
+- Both servers run in the same Python process; UDP runs in a daemon thread while HTTP serves on the main thread.
+- Readiness/request logs go to stdout for inspection with `docker logs`.
 
-Code chỉ phục vụ **lab mạng local**, không có authentication, rate limit hoặc xử lý lỗi production. UDP echo công khai có thể bị lạm dụng để khuếch đại/lạm dụng mạng nếu đưa ra Internet; **chỉ publish trên loopback host trong bài**.
+This code is strictly for **local network labs**, with no authentication, rate limiting, or production error handling. An open UDP echo service can be abused for amplification attacks if exposed to the Internet; **publish only on host loopback in this exercise**.
 
-### Bước 3 — File `Dockerfile`
+### Step 3 — `Dockerfile`
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -483,14 +483,14 @@ EXPOSE 9090/udp
 CMD ["python", "-u", "server.py"]
 ~~~
 
-Chú ý:
+Notes:
 
-- `EXPOSE` khai báo **hai protocol/cổng**, không tự mở host port.
-- `USER` chạy process không phải root; hai cổng 8080 và 9090 không cần bind cổng đặc quyền.
-- `-u` giúp Python đưa log ra stdout/stderr kịp thời.
-- `COPY server.py` không đưa `udp_client.py` vào image; chỉ có server được đóng gói.
+- `EXPOSE` declares **two protocols/ports**, without opening host ports.
+- `USER` runs the process as non-root; ports 8080 and 9090 do not require privileged-port binding.
+- `-u` flushes Python stdout/stderr logs immediately.
+- `COPY server.py` omits `udp_client.py` from the image; only the server is packaged.
 
-File `.dockerignore`:
+`.dockerignore` file:
 
 ~~~dockerignore
 .git
@@ -501,9 +501,9 @@ __pycache__/
 *.log
 ~~~
 
-Lab không dùng secret. Trong ứng dụng thực tế, tránh đưa token/credential vào image hay build context.
+The lab uses no secrets. In real applications, avoid baking tokens/credentials into images or build contexts.
 
-### Bước 4 — File `udp_client.py` dùng ở host
+### Step 4 — `udp_client.py` for Host Testing
 
 ~~~python
 import socket
@@ -525,13 +525,13 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
     print("response-from:", peer)
 ~~~
 
-Client sử dụng UDP socket, **không tạo TCP connection**. Có timeout 3 giây để tránh chờ vô hạn khi datagram thất lạc, bị chặn hoặc server không trả lời.
+The client uses a UDP socket and **creates no TCP connection**. It sets a 3-second timeout so it does not wait indefinitely if a datagram is lost, blocked, or unanswered.
 
-Nếu host không cài Python 3, vẫn có thể hoàn thành kiểm tra TCP và các mapping; phần UDP host sẽ cần công cụ gửi/nhận UDP tương đương. Mục 15 có hướng dẫn riêng dùng PowerShell/.NET khi không muốn cài Python trên Windows.
+If Python 3 is not installed on the host, you can still complete the TCP checks and mapping inspections; the host UDP check will need an equivalent UDP send/receive tool. Section 15 includes PowerShell/.NET instructions for Windows without installing Python on the host.
 
-## 12. Lab: build image, inspect EXPOSE, publish cả hai giao thức
+## 12. Lab: Build Image, Inspect EXPOSE, Publish Both Protocols
 
-### Bước 1 — Kiểm tra Docker context và tên tài nguyên
+### Step 1 — Check Docker Context and Resource Names
 
 ~~~bash
 docker context show
@@ -540,20 +540,20 @@ docker ps -a --filter name=ports004-app
 docker image ls ports004-dual
 ~~~
 
-Nếu tên container/image đã được dùng bởi công việc khác, chọn tên khác cho toàn bộ bài lab. Kiểm tra host port `18080/tcp` và `19090/udp` chưa có ứng dụng/container khác sử dụng. Chọn **Docker Engine local** thay vì remote production.
+If the container/image names are already used elsewhere, pick different names across the entire lab. Confirm host ports `18080/tcp` and `19090/udp` are not occupied by another app/container. Select your **local Docker Engine** rather than remote production.
 
-### Bước 2 — Build image
+### Step 2 — Build the Image
 
-Chạy trong thư mục `ports004-lab`:
+Run inside `ports004-lab`:
 
 ~~~bash
 docker build --tag ports004-dual:1.0 .
 docker image inspect --format 'Exposed={{json .Config.ExposedPorts}}' ports004-dual:1.0
 ~~~
 
-Phần `Exposed` mong đợi có cả `8080/tcp` và `9090/udp`. **Lúc này chưa có container hay host mapping** chỉ vì build thành công.
+`Exposed` should show both `8080/tcp` and `9090/udp`. **At this stage, no container or host mapping exists** simply because the build succeeded.
 
-### Bước 3 — Tạo container và publish
+### Step 3 — Create Container and Publish
 
 ~~~bash
 docker run -d --name ports004-app \
@@ -563,13 +563,13 @@ docker run -d --name ports004-app \
   ports004-dual:1.0
 ~~~
 
-Trên PowerShell, dùng một dòng:
+On PowerShell, use a single line:
 
 ~~~powershell
 docker run -d --name ports004-app --publish 127.0.0.1:18080:8080/tcp --publish 127.0.0.1:19090:9090/udp --restart no ports004-dual:1.0
 ~~~
 
-### Bước 4 — Xác minh trạng thái và log sẵn sàng
+### Step 4 — Verify Container Status and Readiness Logs
 
 ~~~bash
 docker ps --filter name=ports004-app
@@ -577,38 +577,38 @@ docker ps -a --filter name=ports004-app
 docker logs --tail 30 ports004-app
 ~~~
 
-Log dự kiến có:
+Expected logs include:
 
 ~~~text
 udp-ready 0.0.0.0:9090
 tcp-ready 0.0.0.0:8080
 ~~~
 
-Thứ tự hai dòng có thể khác nhau vì UDP chạy trong thread riêng. Nếu chưa thấy readiness, kiểm tra container có còn running và ứng dụng có lỗi Python/permission hay không.
+Line order may vary because UDP runs in its own thread. If readiness lines do not appear, check whether the container is still running and whether Python hit an error or permission issue.
 
-## 13. Lab trọng tâm: dùng `docker port` để kiểm tra mapping
+## 13. Core Lab: Using `docker port` to Verify Mappings
 
-### Bước 1 — Liệt kê mọi mapping
+### Step 1 — List All Mappings
 
 ~~~bash
 docker port ports004-app
 ~~~
 
-Kết quả mong đợi tương tự:
+Expected output looks like:
 
 ~~~text
 8080/tcp -> 127.0.0.1:18080
 9090/udp -> 127.0.0.1:19090
 ~~~
 
-### Bước 2 — Hỏi riêng từng protocol
+### Step 2 — Query Each Protocol Individually
 
 ~~~bash
 docker port ports004-app 8080/tcp
 docker port ports004-app 9090/udp
 ~~~
 
-Hai kết quả tương ứng:
+The two results respectively:
 
 ~~~text
 127.0.0.1:18080
@@ -618,9 +618,9 @@ Hai kết quả tương ứng:
 127.0.0.1:19090
 ~~~
 
-Nếu cố hỏi `docker port ports004-app 9090/tcp`, Docker báo không có **TCP mapping** cho container port 9090. Đây là kết quả bình thường: chỉ có `9090/udp` được công bố.
+If you ask `docker port ports004-app 9090/tcp`, Docker reports no **TCP mapping** for container port 9090. That is expected: only `9090/udp` was published.
 
-### Bước 3 — So sánh với inspect
+### Step 3 — Cross-Check with `inspect`
 
 ~~~bash
 docker container inspect \
@@ -630,7 +630,7 @@ docker container inspect \
   --format '{{json .NetworkSettings.Ports}}' ports004-app
 ~~~
 
-Kết quả minh họa có thể gồm:
+Illustrative output may contain:
 
 ~~~json
 {
@@ -639,80 +639,80 @@ Kết quả minh họa có thể gồm:
 }
 ~~~
 
-Không phụ thuộc vào thứ tự key hay định dạng whitespace của output. **Nếu không thấy đúng một trong hai giao thức**, hãy xem lại lệnh `docker run`, thay vì đoán rằng ứng dụng server bị lỗi.
+Do not depend on key ordering or whitespace formatting. **If either protocol is missing**, re-check your `docker run` command rather than assuming the server app is broken.
 
-### Bước 4 — Đọc nhanh từ `docker ps`
+### Step 4 — Quick Glance with `docker ps`
 
 ~~~bash
 docker ps --filter name=ports004-app
 ~~~
 
-Cột `PORTS` có thể hiển thị hai mapping và các metadata khác. Để xác định rõ một cổng ứng dụng cụ thể, dùng `docker port ports004-app 9090/udp` sẽ dễ đọc hơn nhìn toàn cột.
+The `PORTS` column may display both mappings alongside other metadata. To inspect one specific application port cleanly, `docker port ports004-app 9090/udp` is easier to read than parsing the full column.
 
-## 14. Lab: kiểm tra TCP bằng HTTP request thật
+## 14. Lab: Verifying TCP with Real HTTP Requests
 
-Trên Linux/macOS có `curl`:
+On Linux/macOS with `curl`:
 
 ~~~bash
 curl -i --max-time 5 http://127.0.0.1:18080/
 curl -i --max-time 5 http://127.0.0.1:18080/health
 ~~~
 
-Trên Windows PowerShell, có thể dùng `curl.exe` để tránh alias `curl` trong Windows PowerShell 5.1:
+On Windows PowerShell, use `curl.exe` to avoid the `curl` alias in Windows PowerShell 5.1:
 
 ~~~powershell
 curl.exe -i --max-time 5 http://127.0.0.1:18080/
 ~~~
 
-Kết quả kỳ vọng có HTTP status `200` và body:
+Expected output has HTTP status `200` and body:
 
 ~~~text
 tcp-ok
 ~~~
 
-Kiểm tra log:
+Check logs:
 
 ~~~bash
 docker logs --tail 30 ports004-app
 ~~~
 
-Trong tình huống này bạn đã xác minh **cả ba lớp**: Docker có `8080/tcp→18080/tcp`, process chạy và HTTP request thật nhận phản hồi.
+At this point you have verified **all three layers**: Docker has `8080/tcp→18080/tcp`, the process is running, and a real HTTP request received a response.
 
-### Một lỗi dễ hiểu sai
+### A Common Misleading Test
 
 ~~~bash
-# Đây vẫn là HTTP/TCP, không kiểm tra UDP.
+# Still HTTP/TCP; does not test UDP.
 curl http://127.0.0.1:19090/
 ~~~
 
-`curl` với URL HTTP thông thường cố kết nối TCP đến host port 19090. Nhưng lab chỉ publish **UDP** ở port ấy, nên việc lệnh thất bại **không chứng minh UDP server bị lỗi**.
+`curl` with an ordinary HTTP URL attempts a TCP connection to host port 19090. Because this lab published only **UDP** on that port, failure of this command **does not prove the UDP server is broken**.
 
-## 15. Lab: kiểm tra UDP bằng datagram và phản hồi
+## 15. Lab: Verifying UDP with Datagrams and Responses
 
-Trên host có Python 3, ở thư mục chứa `udp_client.py`:
+On a host with Python 3, inside the directory containing `udp_client.py`:
 
 ~~~bash
 python udp_client.py 127.0.0.1 19090
 ~~~
 
-Trên Windows nếu lệnh Python Launcher khả dụng:
+On Windows if the Python Launcher is available:
 
 ~~~powershell
 py -3 udp_client.py 127.0.0.1 19090
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 udp-ok:ping-from-host
 response-from: ('127.0.0.1', 19090)
 ~~~
 
-Dòng địa chỉ nguồn chỉ là ví dụ; cách biểu diễn tuple/địa chỉ phản hồi có thể khác tùy OS/proxy. Dòng quan trọng là **`udp-ok:ping-from-host`**. Nó chứng minh UDP datagram gửi từ host đến container và phản hồi đi ngược lại đã đến client.
+The source-address line is an example; tuple/address formatting may vary by OS/proxy. The critical line is **`udp-ok:ping-from-host`**. It proves a UDP datagram traveled from host to container and the reply returned to the client.
 
-### Test UDP bằng PowerShell/.NET, không cần Python host
+### Testing UDP with PowerShell/.NET Without Host Python
 
-Trong Windows PowerShell:
+In Windows PowerShell:
 
 ~~~powershell
 $client = [System.Net.Sockets.UdpClient]::new()
@@ -729,40 +729,40 @@ finally {
 }
 ~~~
 
-Kết quả cũng nên là:
+The output should also be:
 
 ~~~text
 udp-ok:ping-from-host
 ~~~
 
-Nếu timeout, **không mặc định kết luận Docker không publish UDP**: kiểm tra `docker port`, logs nhận datagram, server bind, host firewall, Desktop port forwarding và địa chỉ host. UDP không có bước handshake TCP cho bạn một bằng chứng connect nhanh tương đương.
+If it times out, **do not automatically conclude Docker failed to publish UDP**: check `docker port`, datagram receive logs, server bind address, host firewall, Desktop port forwarding, and host IP. UDP has no TCP handshake to give quick connection confirmation.
 
-### Test ngay trong network namespace container
+### Testing Inside the Container's Network Namespace
 
-Khi host chưa có công cụ UDP client phù hợp, có thể kiểm tra **socket UDP của ứng dụng bên trong chính container**:
+When the host lacks a suitable UDP client tool, you can test the **application's UDP socket from inside the container itself**:
 
 ~~~bash
 docker exec ports004-app python -c \
   'import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.settimeout(3); s.sendto(b"internal-test",("127.0.0.1",9090)); print(s.recvfrom(2048)[0].decode()); s.close()'
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 udp-ok:internal-test
 ~~~
 
-**Giới hạn:** Test này chỉ xác minh ứng dụng UDP trong container. Nó **không đi qua host port 19090**; muốn chứng minh port publishing end-to-end vẫn cần client UDP chạy từ host hoặc từ một nơi bên ngoài network namespace container và đi qua host endpoint phù hợp.
+**Limitation:** This test only verifies the UDP application inside the container. It **does not traverse host port 19090**; proving end-to-end port publishing still requires a UDP client running from the host or outside the container's network namespace targeting the proper host endpoint.
 
-## 16. Lab: đọc log để phân biệt gói UDP đến hay không
+## 16. Lab: Reading Logs to Tell Whether UDP Packets Arrived
 
-UDP server của lab ghi dòng mỗi khi nhận datagram:
+The lab's UDP server prints a line whenever it receives a datagram:
 
 ~~~bash
 docker logs --timestamps --tail 50 ports004-app
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 udp-ready 0.0.0.0:9090
@@ -770,13 +770,13 @@ tcp-ready 0.0.0.0:8080
 udp-recv 14 bytes
 ~~~
 
-Một request UDP đã tới ứng dụng khi bạn thấy `udp-recv ... bytes`. Nếu client timeout nhưng server **có log nhận**, hãy xem xét đường phản hồi, firewall, địa chỉ nguồn, timeout hoặc lỗi ở UDP client. Nếu **không có log nhận**, quay lại port mapping, daemon, host interface và listener.
+A UDP request reached the application if you see `udp-recv ... bytes`. If the client times out while the server **logs receipt**, investigate the return path, firewall, source address, timeout, or client bug. If **nothing is logged**, re-check port mapping, daemon, host interface, and listener.
 
-Không phải mọi ứng dụng UDP thực tế đều trả echo: syslog, telemetry hoặc streaming có thể chỉ nhận dữ liệu hoặc trả lời theo protocol riêng. Với ứng dụng đó, cần dùng **client/protocol đúng** và xác minh bằng application logs/metrics, không chỉ chờ một câu trả lời ngẫu nhiên.
+Not every real-world UDP app sends an echo: syslog, telemetry, or streaming may receive data silently or reply using a specific protocol. For such apps, use the **appropriate client/protocol** and verify via application logs/metrics rather than expecting an arbitrary reply.
 
-## 17. Dọn dẹp đúng container và image của lab
+## 17. Clean Up Only the Lab Container and Image
 
-Khi đã hoàn tất mọi request:
+Once all checks are complete:
 
 ~~~bash
 docker ps -a --filter name=ports004-app
@@ -785,15 +785,15 @@ docker rm ports004-app
 docker image rm ports004-dual:1.0
 ~~~
 
-Chỉ dùng các lệnh xóa nếu tài nguyên thực sự do **bài lab của bạn** tạo. Nếu chưa tạo container hoặc đã đổi tên, xem `docker ps -a` và sửa đúng tên. Nếu Docker báo image đang được container khác dùng, **không thêm `-f` để ép xóa**.
+Run removal commands only for resources genuinely created by **your lab**. If the container was not created or was renamed, inspect `docker ps -a` and adjust names accordingly. If Docker reports the image is still referenced by another container, **do not force removal with `-f`**.
 
-Thư mục `ports004-lab` chứa `Dockerfile` và các file Python vẫn còn trên host; Docker không xóa source code khi bạn xóa container/image.
+The `ports004-lab` directory containing `Dockerfile` and the Python files remains on the host; Docker does not delete source code when you remove containers/images.
 
-**Không dùng `docker system prune -a`** để dọn bài thực hành: lệnh đó có thể ảnh hưởng image/cache/tài nguyên của công việc khác.
+**Never run `docker system prune -a`** to clean up a practice exercise: it can wipe images, caches, or resources used by other work.
 
-## 18. Cấu hình tương đương trong Docker Compose
+## 18. Equivalent Configuration in Docker Compose
 
-Từ chính thư mục `ports004-lab`, bạn có thể tạo file `compose.yaml`:
+From inside `ports004-lab`, you can create `compose.yaml`:
 
 ~~~yaml
 services:
@@ -813,16 +813,16 @@ services:
         protocol: udp
 ~~~
 
-Trường của dạng dài:
+Long-syntax fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
 | `target` | Container port. |
-| `published` | Host port; viết dạng chuỗi giúp biểu đạt đúng kể cả range. |
+| `published` | Host port; quoting as a string properly represents values including ranges. |
 | `host_ip` | Host bind address. |
-| `protocol` | `tcp` hoặc `udp`; nếu bỏ qua mặc định là TCP. |
+| `protocol` | `tcp` or `udp`; defaults to TCP if omitted. |
 
-**Trước khi dùng Compose**, phải dừng/xóa `ports004-app` nếu nó đang chiếm `18080/tcp` hoặc `19090/udp`. Nếu không, Compose có thể báo host port đã được sử dụng.
+**Before running Compose**, stop/remove `ports004-app` if it is still holding `18080/tcp` or `19090/udp`. Otherwise Compose will report the host port is already in use.
 
 ~~~bash
 docker compose -p ports004demo -f compose.yaml config
@@ -831,17 +831,17 @@ docker compose -p ports004demo -f compose.yaml ps
 docker compose -p ports004demo -f compose.yaml logs --tail 30 dual
 ~~~
 
-Kiểm tra HTTP/UDP giống lab trước, nhưng container thực tế có **tên do Compose quản lý**. Bạn có thể xem tên/ID bằng `docker compose ps` và kiểm tra `docker port TEN_CONTAINER` trên container tương ứng.
+Run the same HTTP/UDP checks as in the previous lab, noting the container has a **Compose-managed name**. View its name/ID with `docker compose ps` and run `docker port TEN_CONTAINER` against that container.
 
-Dọn Compose:
+Clean up Compose:
 
 ~~~bash
 docker compose -p ports004demo -f compose.yaml down
 ~~~
 
-`down` không tự xóa image được build; khi không còn container dùng, bạn có thể gỡ riêng image lab nếu muốn.
+`down` does not remove built images by default; once no containers reference it, you can remove the lab image separately if desired.
 
-### Dạng ngắn Compose và lỗi UDP
+### Compose Short Syntax and UDP Mistakes
 
 ~~~yaml
 services:
@@ -852,229 +852,229 @@ services:
       - "127.0.0.1:19090:9090/udp"
 ~~~
 
-**Luôn ghi `/udp`** cho UDP. Nếu thiếu, Compose hiểu mapping đó là TCP. Dạng dài rõ ràng hơn khi cần review nhiều protocol/host IP.
+**Always include `/udp`** for UDP. Without it, Compose treats the mapping as TCP. Long syntax is clearer to review when mixing multiple protocols and host IPs.
 
-### `expose` không thay `ports`
+### `expose` Does Not Replace `ports`
 
-Trong Compose, `expose` mô tả container port cho mục đích cấu hình/mạng nội bộ; `ports` mới là khai báo publish ra host. Các service cùng Compose network có thể gọi service đích theo hostname/port container mà không cần mở host port.
+In Compose, `expose` documents container ports for configuration/internal networking; `ports` declares host publishing. Services on the same Compose network can call the target service via its hostname and container port without opening host ports.
 
-## 19. Địa chỉ và giao thức khi chạy trong host network mode
+## 19. Addresses and Protocols When Running in Host Network Mode
 
-Trong Linux host networking:
+In Linux host networking:
 
 ~~~bash
-# Mẫu chỉ minh họa network_mode=host; không chạy trên production.
+# Illustrative example of network_mode=host; do not run on production.
 docker run --network host IMAGE
 ~~~
 
-Container chia sẻ network namespace của host; không có port translation theo bridge mapping thông thường. Nếu đồng thời chỉ định `-p`/`-P`, Docker **bỏ qua published ports** và có thể cảnh báo.
+The container shares the host's network namespace; there is no typical bridge port translation. If `-p`/`-P` flags are passed alongside it, Docker **ignores published ports** and may emit a warning.
 
-Như vậy:
+Consequently:
 
-- `docker port CONTAINER` không phải nơi để tìm một mapping host→container theo bridge trong host mode.
-- Port mà ứng dụng trực tiếp bind có thể chiếm luôn port đó trên host và xung đột với process khác.
-- Docker Desktop hỗ trợ host networking trong các phiên bản/cấu hình nhất định nhưng có giới hạn, không hoàn toàn giống Linux native.
+- `docker port CONTAINER` is not where you look for bridge-style host→container mappings in host mode.
+- Ports bound directly by the app occupy those host ports and can collide with host processes.
+- Docker Desktop supports host networking in specific versions/settings with limitations, not identically to native Linux.
 
-**Không chuyển sang `--network host` chỉ để chữa một lỗi `-p`**. Trước tiên kiểm tra giao thức, port, địa chỉ listen và Docker context.
+**Do not switch to `--network host` merely to work around a `-p` error.** First verify protocol, port, listen address, and Docker context.
 
-## 20. Port mapping trong môi trường từ xa, IPv6 và network đặc biệt
+## 20. Port Mapping in Remote, IPv6, and Special Network Environments
 
-Các bài lab trên giả định Docker Engine dùng **bridge network với NAT phổ biến**. Trong thực tế còn có:
+The labs above assume Docker Engine uses a **bridge network with standard NAT**. In practice, you will also encounter:
 
-- **Rootless Docker:** cơ chế user-space networking/port forwarding có thể khác, đặc biệt với cổng đặc quyền và interface binding.
-- **Docker Desktop:** Linux VM/WSL backend có lớp chuyển tiếp port tới host OS, nên cách kiểm tra listener và firewall khác Linux native.
-- **Remote context:** mapping thuộc host của remote daemon, không phải máy chạy CLI.
-- **IPv6:** cần xem địa chỉ publish IPv6, cổng, firewall và cấu hình dual-stack.
-- **Bridge routed gateway mode:** có thể publish theo cơ chế direct routing, không sử dụng host port giống NAT; `docker port`/inspect có thể thể hiện `HostPort` rỗng ở họ địa chỉ routed.
-- **Swarm/Kubernetes:** service ingress, NodePort, LoadBalancer và endpoint abstraction có quy tắc riêng, không đồng nhất với `docker run -p`.
+- **Rootless Docker:** user-space networking/port forwarding can behave differently, especially with privileged ports and interface binding.
+- **Docker Desktop:** the Linux VM/WSL backend forwards ports to the host OS, so listener and firewall inspection differs from native Linux.
+- **Remote context:** mappings live on the remote daemon's host, not the CLI machine.
+- **IPv6:** requires checking IPv6 published addresses, ports, firewalls, and dual-stack settings.
+- **Bridge routed gateway mode:** can publish via direct routing without NAT-style host ports; `docker port`/inspect may show an empty `HostPort` for routed address families.
+- **Swarm/Kubernetes:** service ingress, NodePort, LoadBalancer, and endpoint abstractions have their own rules, distinct from `docker run -p`.
 
-**Giới hạn của bài:** Trọng tâm là Docker container/Compose kiểu bridge thông thường. Không dùng ví dụ `-p 127.0.0.1:...` để suy luận cho mọi network driver, mọi orchestrator và mọi phiên bản Engine.
+**Scope limitation:** This lesson focuses on standard bridge-mode Docker containers and Compose. Do not extrapolate `-p 127.0.0.1:...` examples identically to every network driver, orchestrator, and Engine version.
 
-## 21. Xử lý lỗi theo triệu chứng
+## 21. Symptom-Based Troubleshooting
 
-| Triệu chứng | Giả thuyết cần kiểm tra | Hướng xử lý |
+| Symptom | Hypothesis to check | Action |
 | --- | --- | --- |
-| `docker port` rỗng dù Dockerfile có `EXPOSE` | Container chưa dùng `-p`/`-P`; EXPOSE không publish. | Kiểm tra `docker ps`, tạo container mới với mapping đúng. |
-| `docker port CONTAINER 9090/udp` báo không có public port | Chỉ publish TCP hoặc sai container port. | Kiểm tra `docker port CONTAINER` và cú pháp `-p .../udp`. |
-| `docker port` hiển thị UDP, `curl http://host:port` thất bại | HTTP/curl đang dùng TCP, không test UDP. | Dùng UDP client/protocol thật, xem logs/metrics. |
-| HTTP `curl` host bị từ chối nhưng `docker port` có mapping | Server chưa chạy, sai cổng hoặc chỉ bind container loopback. | `docker logs`, inspect state, thử request trong container, sửa listen address. |
-| `bind: address already in use` | Host IP:port/protocol đã bị chiếm. | Kiểm tra container/host process, chọn host port khác hoặc giải phóng đúng service. |
-| Hai container cùng host port không chạy được | Trùng host bind cùng protocol/địa chỉ. | Mỗi container cần host port khác hoặc reverse proxy; phân biệt TCP và UDP. |
-| Container chạy nhưng UDP client timeout | Không có UDP mapping, firewall, server không reply hoặc datagram thất lạc. | `docker port .../udp`, log `udp-recv`, địa chỉ/port, client timeout. |
-| UDP client trả lỗi không rõ dù process `Up` | UDP không có TCP handshake, ứng dụng chưa ready hoặc response bị chặn. | Test datagram có echo/ack hợp lệ và quan sát cả hai phía. |
-| Compose báo host port đã được sử dụng | Container của lab thủ công còn giữ port. | `docker ps`, stop/remove đúng lab container hoặc đổi `published`. |
-| `docker port` có IPv4 nhưng client IPv6 thất bại | Không publish IPv6 hoặc listener/firewall khác. | Kiểm tra `[::1]`, `[::]`, Engine IPv6 settings và client family. |
-| Truy cập từ laptop không đến remote Engine | Port mapping ở host remote daemon. | `docker context show`, dùng endpoint remote/tunnel có phép. |
-| Host loopback truy cập được nhưng máy khác không truy cập | Chủ động bind `127.0.0.1` hoặc firewall hạn chế. | Nếu thực sự cần remote, thiết kế TLS/reverse proxy/firewall trước khi mở host interface. |
-| Host port không chỉ định `-p 18080:8080` bị truy cập ngoài ý muốn | Mặc định publish trên mọi interface host theo môi trường. | Bind IP cụ thể, dùng firewall và network policy; kiểm tra Engine version. |
-| `docker run -P` chọn host port lạ | `-P` tự chọn port cho các EXPOSE ports. | `docker port` để tra cứu, hoặc dùng `-p` fixed port. |
-| Kết nối container A → B bằng `localhost` thất bại | Loopback thuộc namespace A. | Dùng tên container/service trên network chung + container port. |
-| `docker port` không có mapping với `--network host` | Host mode không thực hiện port mapping bridge. | Kiểm tra process listen trực tiếp trên host và bỏ `-p`. |
-| `docker image inspect` có EXPOSE nhưng runtime chỉ dùng UDP | Metadata có thể khác listener thực tế. | Đọc Dockerfile, process/log và gửi probe đúng protocol. |
+| `docker port` empty despite `EXPOSE` in Dockerfile | Container launched without `-p`/`-P`; `EXPOSE` does not publish. | Check `docker ps`, recreate container with proper mapping. |
+| `docker port CONTAINER 9090/udp` shows no public port | Only TCP published or wrong container port. | Check `docker port CONTAINER` and `-p .../udp` syntax. |
+| `docker port` shows UDP, `curl http://host:port` fails | HTTP/curl uses TCP and does not test UDP. | Use a real UDP client/protocol; inspect logs/metrics. |
+| Host HTTP `curl` refused while `docker port` shows mapping | Server not running, wrong port, or bound to container loopback only. | Check `docker logs`, inspect state, test inside container, fix listen address. |
+| `bind: address already in use` | Host IP:port/protocol already claimed. | Check containers/host processes, pick another host port or stop owner appropriately. |
+| Two containers with same host port fail to start | Duplicate host bind for same protocol/address. | Each container needs its own host port or a reverse proxy; distinguish TCP and UDP. |
+| Container running, yet UDP client times out | Missing UDP mapping, firewall, server not replying, or dropped datagram. | Check `docker port .../udp`, `udp-recv` logs, bind IP/port, client timeout. |
+| UDP client returns unclear error while process is `Up` | UDP has no TCP handshake; app unready or replies blocked. | Send datagram with valid echo/ack and inspect both ends. |
+| Compose reports host port already in use | Manual lab container still holds the port. | `docker ps`, stop/remove the lab container or change `published`. |
+| `docker port` shows IPv4, yet IPv6 client fails | IPv6 not published or different listener/firewall. | Check `[::1]`, `[::]`, Engine IPv6 settings, and client address family. |
+| Laptop access fails to reach remote Engine | Port mapping resides on remote daemon host. | `docker context show`, use authorized remote endpoint/tunnel. |
+| Host loopback works, other machines cannot reach it | Intentionally bound `127.0.0.1` or firewall restriction. | If remote access is genuinely required, design TLS/reverse proxy/firewall before opening host interfaces. |
+| Omitted host IP (`-p 18080:8080`) exposed unexpectedly | Defaults to publishing on all/broad host interfaces per environment. | Bind specific IP, apply firewalls and network policies; check Engine version. |
+| `docker run -P` picks unfamiliar host port | `-P` dynamically assigns ports for `EXPOSE`d ports. | Query with `docker port`, or use `-p` with a fixed port. |
+| Container A → B fails via `localhost` | Loopback belongs to A's namespace. | Use container/service name on shared network + container port. |
+| `docker port` shows no mapping with `--network host` | Host mode performs no bridge port mapping. | Inspect processes listening directly on host and remove `-p`. |
+| `docker image inspect` shows `EXPOSE`, runtime uses UDP only | Metadata can diverge from actual runtime listeners. | Check Dockerfile, process/logs, and probe with matching protocol. |
 
-### Quy trình điều tra theo thứ tự
+### Step-by-Step Investigation Order
 
-1. **Đúng Engine?** Xem `docker context show` và `docker info`.
-2. **Đúng container đang chạy?** Xem `docker ps -a`, `docker logs` và `State`.
-3. **Đúng protocol?** `/tcp` hay `/udp`? Đây là câu hỏi cần trả lời trước khi thử client.
-4. **Đúng mapping?** `docker port CONTAINER PRIVATE_PORT/PROTO`.
-5. **Đúng listener?** Process có listen đúng container IP/interface và port?
-6. **Đúng nơi test?** Host của daemon, Docker Desktop host hay container client/network khác?
-7. **Đúng giao thức kiểm tra?** HTTP/TCP request hoặc UDP datagram/response.
-8. **Đúng chính sách mạng?** Firewall, VPN, proxy, host bind address, IPv6 và remote routing.
+1. **Right Engine?** Run `docker context show` and `docker info`.
+2. **Right container running?** Check `docker ps -a`, `docker logs`, and `State`.
+3. **Right protocol?** `/tcp` or `/udp`? Answer this before testing with a client.
+4. **Right mapping?** `docker port CONTAINER PRIVATE_PORT/PROTO`.
+5. **Right listener?** Does the process listen on the proper container IP/interface and port?
+6. **Right test origin?** Daemon host, Docker Desktop host, or another container/network?
+7. **Right test protocol?** HTTP/TCP request or UDP datagram/response.
+8. **Right network policies?** Firewalls, VPNs, proxies, host bind address, IPv6, and remote routing.
 
-Tránh dùng `--privileged`, tắt firewall hoặc mở `0.0.0.0` trên host chỉ để bỏ một thông báo lỗi mà chưa xác định tầng gây lỗi.
+Avoid using `--privileged`, disabling firewalls, or opening `0.0.0.0` on the host just to silence an error without identifying the failing layer.
 
-## 22. Case study: DNS service publish nhầm TCP
+## 22. Case Study: DNS Service Accidentally Published as TCP
 
-Một nhóm đóng gói dịch vụ DNS tùy biến chạy trên `5353/udp`. Dockerfile khai báo:
+A team packages a custom DNS service running on `5353/udp`. The Dockerfile declares:
 
 ~~~dockerfile
 EXPOSE 5353/udp
 ~~~
 
-Nhưng lệnh khởi động là:
+Yet the startup command is:
 
 ~~~bash
 docker run -d --name dns-demo -p 15353:5353 my-dns:1.0
 ~~~
 
-Client UDP gửi đến host cổng 15353 không nhận phản hồi. Người vận hành nhìn `docker ps` thấy mapping và nghĩ UDP đã được publish.
+UDP clients sending queries to host port 15353 receive no reply. Seeing a mapping in `docker ps`, the operator assumes UDP is published.
 
-**Phân tích:** Lệnh `-p 15353:5353` mặc định dùng **TCP**. Metadata `EXPOSE 5353/udp` trong image **không tự đổi giao thức của `-p`**.
+**Analysis:** `-p 15353:5353` defaults to **TCP**. `EXPOSE 5353/udp` metadata in the image **does not change `-p`'s protocol**.
 
-Kiểm tra:
+Verify:
 
 ~~~bash
 docker port dns-demo
 docker port dns-demo 5353/udp
 ~~~
 
-Lệnh thứ hai không tìm thấy UDP mapping theo giả thiết. Cách sửa là **tạo lại container** với `-p 15353:5353/udp`. Với container đã tạo, không thể sửa port binding tại chỗ chỉ bằng việc đổi Dockerfile hay `docker restart`; cần recreate container với cấu hình đúng.
+The second command finds no UDP mapping as expected. The fix is to **recreate the container** with `-p 15353:5353/udp`. For an already-created container, you cannot fix port bindings in place simply by editing the Dockerfile or running `docker restart`; recreate it with the right settings.
 
-**Bằng chứng hoàn thành:** `docker port` báo `5353/udp→15353/udp`, một DNS/UDP client nhận phản hồi hợp lệ và log service xác nhận request; không chỉ có dòng publish.
+**Completion evidence:** `docker port` reports `5353/udp→15353/udp`, a DNS/UDP client receives a valid response, and service logs confirm receipt—not merely seeing a published line.
 
-## 23. Case study: Docker port đúng, HTTP từ host vẫn lỗi
+## 23. Case Study: `docker port` Looks Right, Host HTTP Still Fails
 
-Một ứng dụng framework chỉ listen `127.0.0.1:8080` **bên trong container**. Người dùng tạo container:
+An app framework listens only on `127.0.0.1:8080` **inside the container**. The user launches:
 
 ~~~bash
 docker run -d --name app-demo -p 127.0.0.1:18080:8080/tcp app:1.0
 ~~~
 
-`docker port app-demo` cho kết quả:
+`docker port app-demo` prints:
 
 ~~~text
 8080/tcp -> 127.0.0.1:18080
 ~~~
 
-Nhưng `curl http://127.0.0.1:18080/` thất bại.
+Yet `curl http://127.0.0.1:18080/` fails.
 
-**Nguyên nhân:** Port publishing đã tạo đường đi, nhưng socket server bind vào **loopback riêng trong container**. Forwarding thông thường đi tới container IP, không tới socket chỉ lắng nghe loopback.
+**Cause:** Port publishing created a forwarding path, but the server socket bound **the container's internal loopback**. Standard forwarding targets the container IP, not loopback-only sockets.
 
-**Cách sửa:** Cấu hình ứng dụng bind `0.0.0.0:8080` trong container nếu cần nhận traffic từ ngoài namespace, giữ host publish `127.0.0.1:18080:8080/tcp` để chỉ truy cập local. Khi thay đổi cấu hình process/image, tạo lại container và kiểm tra bằng HTTP request thật.
+**Fix:** Configure the app to bind `0.0.0.0:8080` inside the container if it needs traffic from outside the namespace, while keeping host publishing at `127.0.0.1:18080:8080/tcp` for local-only access. After updating process/image configuration, recreate the container and test with a real HTTP request.
 
-Không chuyển host IP sang `0.0.0.0` để “sửa”; việc đó có thể **mở rộng bề mặt truy cập** mà vẫn không giải quyết socket bind sai trong container.
+Do not change the host IP to `0.0.0.0` to "fix" it; doing so **widens access exposure** without fixing the wrong socket bind inside the container.
 
-## 24. Bảo mật khi công bố TCP/UDP
+## 24. Security When Publishing TCP/UDP
 
-Port publishing thay đổi **mặt phẳng tiếp xúc mạng** của workload. Các nguyên tắc:
+Port publishing alters a workload's **network exposure surface**. Principles:
 
-- **Chỉ publish những cổng cần dùng từ ngoài host/network**. Nếu chỉ có service nội bộ gọi nhau, ưu tiên network riêng và tên service.
-- **Chỉ định host IP** như `127.0.0.1` cho lab local; nếu cần public endpoint, dùng reverse proxy, TLS và access controls được review.
-- **Giới hạn cả TCP lẫn UDP**. Đừng nghĩ chỉ HTTP/TCP mới cần firewall; UDP echo, DNS, game server và telemetry có thể bị scan, flood hoặc abuse.
-- **Tránh UDP amplification**: không cung cấp service phản hồi tùy ý quy mô lớn cho Internet không xác thực; thiết kế rate limiting/validation.
-- **Không dùng `EXPOSE` như security boundary**: Docker network, routing và application listeners quyết định đường truy cập thực.
-- **Không tin mỗi `docker port`**: luôn làm health/protocol verification, giám sát log, metrics và error rate.
-- **Không để credentials trong log ứng dụng**, URI debug hoặc image; dùng Docker/Compose secrets và nguyên tắc least privilege khi cần.
-- **Kiểm tra firewall Docker Engine thực tế**: Docker có thể tạo quy tắc forwarding riêng, nên không mặc định một UFW rule đã chặn được mọi published port.
-- **Cân nhắc Engine/Desktop version và network mode** trước khi dựa vào host loopback hoặc IPv6 binding như lớp bảo vệ duy nhất.
+- **Publish only ports needed from outside the host/network.** If only internal services communicate, prefer private networks and service names.
+- **Specify host IP** such as `127.0.0.1` for local labs; for public endpoints, use a reviewed reverse proxy, TLS, and access controls.
+- **Restrict both TCP and UDP.** Do not assume only HTTP/TCP needs a firewall; UDP echo, DNS, game servers, and telemetry can be scanned, flooded, or abused.
+- **Prevent UDP amplification:** never expose large-amplification unauthenticated responders to the Internet; design rate limiting and validation.
+- **Do not treat `EXPOSE` as a security boundary:** Docker networks, routing, and application listeners govern real reachability.
+- **Do not trust `docker port` alone:** always perform health/protocol verification and monitor logs, metrics, and error rates.
+- **Keep credentials out of app logs**, debug URIs, and images; use Docker/Compose secrets and least privilege as needed.
+- **Check actual Docker Engine firewalls:** Docker can create its own forwarding rules, so do not assume a simple UFW rule blocks every published port.
+- **Account for Engine/Desktop versions and network modes** before relying on host loopback or IPv6 bindings as a sole defense.
 
-Trong production, lưu lại danh sách published port/protocol như một phần của network inventory, review khi image/service thay đổi và thực hiện probe từ đúng phía mạng theo chính sách vận hành.
+In production, keep an inventory of published ports/protocols, review changes whenever images/services update, and probe from the intended network vantage points per operational policy.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-**Câu 1.** `EXPOSE 53/udp` có tự publish UDP cổng 53 trên Docker host không?
+**Q1.** Does `EXPOSE 53/udp` automatically publish UDP port 53 on the Docker host?
 
-*Gợi ý:* Không. `EXPOSE` chỉ là metadata; cần publish tương ứng khi tạo container nếu muốn host truy cập.
+*Hint:* No. `EXPOSE` is metadata only; publish explicitly at container creation if host access is needed.
 
-**Câu 2.** `-p 15353:53` mặc định công bố giao thức gì?
+**Q2.** Which protocol does `-p 15353:53` publish by default?
 
-*Gợi ý:* TCP; cần `-p 15353:53/udp` cho UDP.
+*Hint:* TCP; use `-p 15353:53/udp` for UDP.
 
-**Câu 3.** Vì sao `53/tcp` và `53/udp` phải được xem là hai mapping khác nhau?
+**Q3.** Why must `53/tcp` and `53/udp` be treated as two separate mappings?
 
-*Gợi ý:* Chúng thuộc hai giao thức transport khác nhau; một DNS server có thể cần cả hai.
+*Hint:* They belong to two different transport protocols; a DNS server may require both.
 
-**Câu 4.** `docker port myapp 9090/udp` in `127.0.0.1:19090`. Điều gì được chứng minh?
+**Q4.** `docker port myapp 9090/udp` prints `127.0.0.1:19090`. What does that prove?
 
-*Gợi ý:* Container có UDP mapping từ container port 9090 đến host loopback port 19090; không chứng minh server UDP nhận gói.
+*Hint:* The container has a UDP mapping from container port 9090 to host loopback port 19090; it does not prove the UDP server receives packets.
 
-**Câu 5.** Tại sao `curl http://127.0.0.1:19090` không phải bài test UDP?
+**Q5.** Why is `curl http://127.0.0.1:19090` not a UDP test?
 
-*Gợi ý:* HTTP trên URL đó dùng TCP; cần UDP socket client/protocol phù hợp.
+*Hint:* HTTP at that URL uses TCP; an appropriate UDP socket client/protocol is needed.
 
-**Câu 6.** Host publish `127.0.0.1:18080:8080/tcp`, server trong container bind `127.0.0.1:8080`. Host có chắc truy cập được không?
+**Q6.** Host publishes `127.0.0.1:18080:8080/tcp`, and the server inside the container binds `127.0.0.1:8080`. Will the host definitely reach it?
 
-*Gợi ý:* Không. Server chỉ lắng nghe loopback của container, forwarding thường đi qua interface container.
+*Hint:* No. The server only listens on the container's loopback, whereas forwarding normally traverses the container's network interface.
 
-**Câu 7.** `docker run -P` chọn host port như thế nào?
+**Q7.** How does `docker run -P` choose host ports?
 
-*Gợi ý:* Docker tự cấp host ports cho các cổng được EXPOSE/--expose; kiểm tra giá trị thật bằng `docker port`.
+*Hint:* Docker automatically allocates host ports for `EXPOSE`/`--expose` ports; inspect real assignments with `docker port`.
 
-**Câu 8.** Có cần publish database cổng 5432 để một container API cùng user-defined bridge gọi được không?
+**Q8.** Do you need to publish database port 5432 for an API container on the same user-defined bridge to call it?
 
-*Gợi ý:* Không. API dùng tên service/địa chỉ container và container port nếu network cho phép.
+*Hint:* No. The API uses the service name / container address and container port if the network allows.
 
-**Câu 9.** Lệnh `docker port` báo mapping nhưng UDP client timeout. Nên kiểm tra gì trước?
+**Q9.** `docker port` shows a mapping, yet the UDP client times out. What should you check first?
 
-*Gợi ý:* Đúng protocol, UDP server listener, log nhận datagram, firewall, địa chỉ bind và đường phản hồi.
+*Hint:* Right protocol, UDP server listener, datagram-receive logs, firewalls, bind address, and return path.
 
-**Câu 10.** Vì sao `-p 8080:80` có thể nguy hiểm hơn `-p 127.0.0.1:8080:80` trong lab?
+**Q10.** Why can `-p 8080:80` be riskier than `-p 127.0.0.1:8080:80` in a lab?
 
-*Gợi ý:* Không chỉ định host IP thường publish trên nhiều/all host interfaces, có khả năng bị client ngoài truy cập.
+*Hint:* Omitting host IP usually publishes on multiple/all host interfaces, potentially letting external clients connect.
 
-**Câu 11.** Bạn chạy Docker CLI trên laptop nhưng context trỏ tới remote server. `-p 127.0.0.1:18080:8080` mở port ở máy nào?
+**Q11.** You run Docker CLI on your laptop with a context pointing to a remote server. Which machine does `-p 127.0.0.1:18080:8080` open the port on?
 
-*Gợi ý:* Trên host của remote Docker Engine; không tự mở/tunnel về laptop.
+*Hint:* On the remote Docker Engine host; it does not automatically open or tunnel to your laptop.
 
-**Câu 12.** `--network host` có phù hợp để dùng `docker port` quan sát host→container NAT mapping không?
+**Q12.** Is `--network host` suited for using `docker port` to inspect host→container NAT mappings?
 
-*Gợi ý:* Không. Host mode không có port mapping bridge theo cơ chế đó; `-p` bị bỏ qua.
+*Hint:* No. Host mode has no such bridge port mapping; `-p` is ignored.
 
-## 26. Checklist trước khi xác nhận cổng được công bố đúng
+## 26. Checklist Before Confirming a Port Is Published Properly
 
-- [ ] Đúng Docker context/Engine và runtime mode?
-- [ ] Đúng container và image version đã chạy?
-- [ ] Server thực sự listen ở container port được cấu hình?
-- [ ] Listener bind interface có thể nhận traffic từ client dự kiến?
-- [ ] `-p` có **đúng protocol** `/tcp` hoặc `/udp`?
-- [ ] Host IP/host port có đúng và chưa bị service khác chiếm?
-- [ ] Đã đối chiếu `docker port CONTAINER PRIVATE_PORT/PROTO` với `docker inspect`?
-- [ ] Nếu dùng `-P`, đã tra host port động và đánh giá phạm vi host interface?
-- [ ] Với Compose, `ports.protocol`/`host_ip`/`published`/`target` có đúng?
-- [ ] Client đang ở host, browser, container khác hay remote machine? Có dùng đúng endpoint không?
-- [ ] Đã kiểm tra thực bằng TCP request hoặc UDP datagram/response thay vì chỉ đọc mapping?
-- [ ] Đã đánh giá firewall, IPv4/IPv6, Docker Desktop, remote context và network driver?
-- [ ] Không publish database/management port khi chỉ dùng nội bộ?
-- [ ] Có log, health/protocol check và kế hoạch thay container khi cấu hình mapping cần đổi?
+- [ ] Correct Docker context/Engine and runtime mode?
+- [ ] Correct container and image version running?
+- [ ] Server actually listening on the configured container port?
+- [ ] Listener binds an interface that can receive traffic from expected clients?
+- [ ] `-p` specifies the **right protocol** (`/tcp` or `/udp`)?
+- [ ] Host IP/host port accurate and unclaimed by another service?
+- [ ] Cross-checked `docker port CONTAINER PRIVATE_PORT/PROTO` with `docker inspect`?
+- [ ] If using `-P`, looked up dynamic host ports and evaluated host interface scope?
+- [ ] For Compose, verified `ports.protocol`/`host_ip`/`published`/`target`?
+- [ ] Checked where the client lives (host, browser, another container, remote machine) and used the right endpoint?
+- [ ] Tested empirically with a TCP request or UDP datagram/response instead of only reading mappings?
+- [ ] Assessed firewalls, IPv4/IPv6, Docker Desktop, remote context, and network driver?
+- [ ] Avoided publishing database/management ports when used internally only?
+- [ ] Logs, health/protocol checks, and a container-replacement plan ready when mapping config changes?
 
-## 27. Tổng kết
+## 27. Summary
 
-**Công bố cổng bằng Docker là một ánh xạ có cả số cổng và giao thức.** TCP và UDP không thể thay thế nhau; `docker run -p` mặc định dùng TCP, còn UDP phải được khai báo tường minh bằng `/udp`. Lệnh `docker port` là công cụ phù hợp để xác minh **Docker Engine đã công bố những cổng/protocol nào và trên host IP/port nào**.
+**Port publishing in Docker is a mapping with both a port number and a protocol.** TCP and UDP are not interchangeable; `docker run -p` defaults to TCP, while UDP must be explicitly specified with `/udp`. `docker port` is the proper command to verify **which ports/protocols Docker Engine has published and on which host IP/port**.
 
-Để kết luận ứng dụng thật sự truy cập được, hãy đi hết chuỗi: **Dockerfile EXPOSE (metadata) → process listen → container được tạo với mapping → `docker port`/`inspect` → client test đúng TCP hoặc UDP → logs/health**. Khi có lỗi, phân biệt host bind address với server bind address, host port với container port, localhost của host với localhost của container và Docker Engine local với remote.
+To confirm an application is truly reachable, walk the entire chain: **Dockerfile EXPOSE (metadata) → listening process → container created with mapping → `docker port`/`inspect` → real TCP or UDP client test → logs/health**. When troubleshooting, distinguish host bind addresses from server bind addresses, host ports from container ports, host localhost from container localhost, and local from remote Docker Engines.
 
-Hiểu rõ các ranh giới này giúp triển khai an toàn hơn, tránh mở port ngoài ý muốn, chẩn đoán đúng TCP/UDP và phối hợp Docker Engine, BuildKit, Compose trong môi trường phát triển lẫn vận hành.
+Understanding these boundaries yields safer deployments, prevents accidental port exposure, improves TCP/UDP troubleshooting, and aligns Docker Engine, BuildKit, and Compose across development and operations.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Docker Docs — docker container port](https://docs.docker.com/reference/cli/docker/container/port/): cú pháp và cách đọc port mapping theo `PRIVATE_PORT/PROTO`.
-- [Docker Docs — Port publishing and mapping](https://docs.docker.com/engine/network/port-publishing/): NAT, host IP, IPv4/IPv6, bridge gateway modes và lưu ý bảo mật localhost.
-- [Docker Docs — Publishing and exposing ports](https://docs.docker.com/get-started/docker-concepts/running-containers/publishing-ports/): `-p`, `-P` và host port được chọn tự động.
-- [Docker Docs — docker container run](https://docs.docker.com/reference/cli/docker/container/run/): `--publish`, `--expose` và mạng container.
-- [Docker Docs — Dockerfile reference](https://docs.docker.com/reference/dockerfile/): `EXPOSE` cho TCP/UDP.
-- [Docker Docs — Docker networking overview](https://docs.docker.com/engine/network/): kết nối container, drivers và published ports.
-- [Docker Docs — Compose services/ports](https://docs.docker.com/reference/compose-file/services/): `ports` dạng ngắn/dài và protocol, `expose`, network mode.
-- [Docker Docs — Compose networking](https://docs.docker.com/compose/how-tos/networking/): service DNS và khác biệt host port/container port.
-- [Docker Docs — Host network driver](https://docs.docker.com/engine/network/drivers/host/): trường hợp `-p` không áp dụng.
+- [Docker Docs — docker container port](https://docs.docker.com/reference/cli/docker/container/port/): syntax and reading port mappings by `PRIVATE_PORT/PROTO`.
+- [Docker Docs — Port publishing and mapping](https://docs.docker.com/engine/network/port-publishing/): NAT, host IP, IPv4/IPv6, bridge gateway modes, and localhost security notes.
+- [Docker Docs — Publishing and exposing ports](https://docs.docker.com/get-started/docker-concepts/running-containers/publishing-ports/): `-p`, `-P`, and auto-assigned host ports.
+- [Docker Docs — docker container run](https://docs.docker.com/reference/cli/docker/container/run/): `--publish`, `--expose`, and container networking.
+- [Docker Docs — Dockerfile reference](https://docs.docker.com/reference/dockerfile/): `EXPOSE` for TCP/UDP.
+- [Docker Docs — Docker networking overview](https://docs.docker.com/engine/network/): container connectivity, drivers, and published ports.
+- [Docker Docs — Compose services/ports](https://docs.docker.com/reference/compose-file/services/): short/long `ports` syntax and protocol, `expose`, network mode.
+- [Docker Docs — Compose networking](https://docs.docker.com/compose/how-tos/networking/): service DNS and host port vs. container port differences.
+- [Docker Docs — Host network driver](https://docs.docker.com/engine/network/drivers/host/): why `-p` does not apply.

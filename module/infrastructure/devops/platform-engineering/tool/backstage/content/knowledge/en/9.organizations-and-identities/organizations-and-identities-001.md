@@ -1,51 +1,51 @@
-# Mô hình hóa User và Group trong Backstage Software Catalog
+# Modeling Users and Groups in the Backstage Software Catalog
 
-## 1. Mục tiêu bài học
+## 1. Learning Objectives
 
-Trong module **DEVOPS_BACKSTAGE**, Backstage được dùng để xây dựng cổng thông tin lập trình viên, kết hợp **Software Catalog**, metadata sở hữu, **Software Templates** và **TechDocs** thành trải nghiệm tự phục vụ. Để Catalog thể hiện đúng ai đang phát triển, vận hành và chịu trách nhiệm cho phần mềm, cần mô hình hóa con người và nhóm làm việc bằng hai loại entity quan trọng: **User** và **Group**.
+In the **DEVOPS_BACKSTAGE** module, Backstage is used to build a developer portal, combining the **Software Catalog**, ownership metadata, **Software Templates**, and **TechDocs** into a self-service experience. For the Catalog to accurately reflect who develops, operates, and is responsible for software, people and working groups must be modeled using two key entity kinds: **User** and **Group**.
 
-User và Group không chỉ phục vụ hiển thị tên người và tên team. Chúng là các entity có định danh, quan hệ thành viên và liên kết ownership với Component, API, Resource, System hoặc Domain. Dữ liệu này còn có thể được dùng trong quy trình đăng nhập và permission framework, nếu ứng dụng cấu hình các cơ chế tương ứng.
+Users and Groups are not just for displaying people's names and team names. They are entities with identifiers, membership relations, and ownership links to Components, APIs, Resources, Systems, or Domains. This data can also be used in sign-in workflows and the permission framework, if the application configures the corresponding mechanisms.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt Catalog User, Group, danh tính xác thực và quyền truy cập.
-- Viết descriptor cho User và Group.
-- Mô hình hóa thành viên, nhóm con và quan hệ owner.
-- Đồng bộ tổ chức từ identity provider hoặc nguồn dữ liệu bên ngoài.
-- Liên kết danh tính đăng nhập với User entity trong Catalog.
-- Quản lý thay đổi tổ chức, người dùng rời công ty và dữ liệu danh tính an toàn.
+- Distinguish between Catalog Users, Groups, authentication identities, and authorization.
+- Write descriptors for Users and Groups.
+- Model membership, child groups, and owner relations.
+- Synchronize organization data from an identity provider or external data source.
+- Link login identities to User entities in the Catalog.
+- Safely manage organizational changes, offboarded users, and identity data.
 
-## 2. Phân biệt User, Group và danh tính xác thực
+## 2. Distinguishing Users, Groups, and Authentication Identities
 
 ### User entity
 
-**User** đại diện cho một người trong tổ chức theo góc nhìn Software Catalog. User entity có thể chứa tên hiển thị, email công việc, ảnh đại diện và quan hệ thành viên Group. User được tham chiếu trong Catalog bằng entity reference, ví dụ `user:default/alice.nguyen`.
+A **User** represents a person in the organization from the Software Catalog perspective. A User entity can contain a display name, work email, avatar, and Group membership relations. A User is referenced in the Catalog by an entity reference, for example `user:default/alice.nguyen`.
 
 ### Group entity
 
-**Group** đại diện cho một đơn vị tổ chức hoặc nhóm cộng tác, ví dụ Platform Engineering, SRE, Payments Team hoặc Developer Experience. Group có thể có thành viên là User và các Group con, nhờ đó Catalog biểu diễn được cấu trúc tổ chức.
+A **Group** represents an organizational unit or collaborative group, such as Platform Engineering, SRE, Payments Team, or Developer Experience. A Group can have Users and child Groups as members, allowing the Catalog to represent organizational structure.
 
-### Danh tính xác thực (authentication identity)
+### Authentication identity
 
-Danh tính xác thực được tạo bởi hệ thống đăng nhập, chẳng hạn Microsoft Entra ID, Okta, GitHub hoặc một identity provider khác. Provider xác minh người dùng và trả về thông tin danh tính/session cho Backstage. Backstage cần ánh xạ danh tính đó tới một User entity trong Catalog thông qua **sign-in resolver**.
+An authentication identity is produced by a login system, such as Microsoft Entra ID, Okta, GitHub, or another identity provider. The provider verifies the user and returns identity/session information to Backstage. Backstage needs to map that identity to a User entity in the Catalog via a **sign-in resolver**.
 
-### Quyền truy cập (authorization)
+### Authorization
 
-Quyền truy cập xác định người dùng được phép thực hiện hành động nào, ví dụ xem entity, tạo template, sửa catalog location hoặc quản trị plugin. Việc một User là thành viên của Group không tự động cấp mọi quyền cho Group đó. Quyền phải được cấu hình bằng permission framework, policy và quy tắc của ứng dụng.
+Authorization determines which actions a user is permitted to perform, such as viewing an entity, creating from a template, modifying a catalog location, or administering plugins. Being a member of a Group does not automatically grant all permissions to that Group. Permissions must be configured using the permission framework, policies, and application rules.
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 | --- | --- | --- |
-| User entity | Người này là ai trong Catalog? | `user:default/alice.nguyen` |
-| Group entity | Người này thuộc nhóm nào? | `group:default/platform-engineering` |
-| Authentication identity | Người dùng đã chứng minh danh tính bằng cách nào? | Tài khoản Entra ID hoặc GitHub đã xác thực |
-| Sign-in resolver | Danh tính bên ngoài tương ứng User entity nào? | Ánh xạ subject/email đã xác minh tới User entity |
-| Authorization | Người dùng được phép làm gì? | Được phép tạo template hoặc xem một nhóm entity |
+| User entity | Who is this person in the Catalog? | `user:default/alice.nguyen` |
+| Group entity | Which group does this person belong to? | `group:default/platform-engineering` |
+| Authentication identity | How did the user prove their identity? | Authenticated Entra ID or GitHub account |
+| Sign-in resolver | Which User entity corresponds to the external identity? | Mapping verified subject/email to a User entity |
+| Authorization | What is the user allowed to do? | Allowed to create from a template or view a set of entities |
 
-Một người có thể có nhiều thông tin hồ sơ hoặc tài khoản ở hệ thống bên ngoài, nhưng trong Catalog cần một định danh User ổn định theo quy ước tổ chức. Không dùng token đăng nhập, mật khẩu hoặc session ID làm `metadata.name`.
+A person may have multiple profile records or accounts in external systems, but in the Catalog a stable User identifier following organizational conventions is needed. Do not use login tokens, passwords, or session IDs as `metadata.name`.
 
-## 3. Mô hình User entity
+## 3. User Entity Model
 
-User descriptor thường dùng `kind: User`. Ví dụ:
+A User descriptor typically uses `kind: User`. Example:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -62,36 +62,36 @@ spec:
     - group:default/platform-engineering
 ~~~
 
-Giải thích:
+Explanation:
 
-- `kind: User` xác định entity là một người dùng.
-- `metadata.name` là định danh ổn định trong Catalog.
-- `metadata.namespace` phân vùng định danh; nếu bỏ qua, Catalog dùng namespace mặc định `default`.
-- `spec.profile.displayName` là tên hiển thị.
-- `spec.profile.email` là email hồ sơ.
-- `spec.profile.picture` là URL ảnh đại diện nếu tổ chức cho phép sử dụng.
-- `spec.memberOf` biểu diễn các Group mà User là thành viên theo descriptor.
+- `kind: User` identifies the entity as a user.
+- `metadata.name` is the stable identifier in the Catalog.
+- `metadata.namespace` partitions identifiers; if omitted, the Catalog uses the default namespace `default`.
+- `spec.profile.displayName` is the display name.
+- `spec.profile.email` is the profile email.
+- `spec.profile.picture` is the avatar URL if the organization permits its use.
+- `spec.memberOf` represents the Groups of which the User is a member according to the descriptor.
 
-Entity reference đầy đủ:
+Full entity reference:
 
 ~~~text
 user:default/alice.nguyen
 ~~~
 
-### Quy ước đặt tên User
+### User Naming Conventions
 
-Tên User nên:
+A User name should be:
 
-- Ổn định và duy nhất trong namespace.
-- Dựa trên định danh tổ chức có kiểm soát, chẳng hạn username/employee handle được đồng bộ từ identity source.
-- Không phụ thuộc tên hiển thị có thể thay đổi khi người dùng đổi tên.
-- Không chứa email/token hoặc dữ liệu cá nhân không cần thiết.
+- Stable and unique within the namespace.
+- Based on a controlled organizational identifier, such as a username/employee handle synced from an identity source.
+- Independent of display names that may change when a user changes their name.
+- Free of unnecessary personal data or tokens.
 
-Ví dụ `alice.nguyen` có thể là username chuẩn nếu identity provider bảo đảm duy nhất và ổn định. Nếu username có thể đổi hoặc tái sử dụng, cần chọn immutable identifier từ nguồn danh tính và xây dựng quy tắc ánh xạ phù hợp.
+For example, `alice.nguyen` can be a standard username if the identity provider guarantees uniqueness and stability. If usernames can change or be reused, choose an immutable identifier from the identity source and establish appropriate mapping rules.
 
-## 4. Mô hình Group entity
+## 4. Group Entity Model
 
-Group descriptor dùng `kind: Group`. Ví dụ:
+A Group descriptor uses `kind: Group`. Example:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -110,17 +110,17 @@ spec:
     - user:default/bob.tran
 ~~~
 
-Các trường quan trọng:
+Important fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `metadata.name` | Định danh Group |
-| `metadata.namespace` | Namespace của Group |
-| `spec.type` | Phân loại Group theo taxonomy tổ chức, ví dụ `team`, `department`, `business-unit` |
-| `spec.profile.displayName` | Tên hiển thị |
-| `spec.profile.email` | Email liên hệ chung nếu có |
-| `spec.profile.picture` | Ảnh đại diện nếu có |
-| `spec.members` | User hoặc Group con là thành viên theo mô hình descriptor |
+| `metadata.name` | Group identifier |
+| `metadata.namespace` | Group namespace |
+| `spec.type` | Group classification according to organizational taxonomy, e.g., `team`, `department`, `business-unit` |
+| `spec.profile.displayName` | Display name |
+| `spec.profile.email` | Shared contact email if applicable |
+| `spec.profile.picture` | Avatar if applicable |
+| `spec.members` | Users or child Groups that are members according to the descriptor model |
 
 Entity reference:
 
@@ -128,22 +128,22 @@ Entity reference:
 group:default/platform-engineering
 ~~~
 
-### Group không đồng nghĩa với System hoặc Domain
+### A Group Is Not Synonymous with a System or Domain
 
-- **Group** mô tả tổ chức con người và trách nhiệm.
-- **Domain** mô tả phạm vi nghiệp vụ.
-- **System** mô tả một tập hợp phần mềm phối hợp trong một năng lực/sản phẩm.
+- **Group** describes people organization and responsibilities.
+- **Domain** describes a business area.
+- **System** describes a collection of software cooperating within a capability/product.
 
-Ví dụ Platform Engineering Group có thể sở hữu Backstage Portal System; Group là đơn vị chịu trách nhiệm, còn System là sản phẩm phần mềm mà nhóm duy trì.
+For example, the Platform Engineering Group may own the Backstage Portal System; the Group is the responsible unit, while the System is the software product the team maintains.
 
-## 5. Thành viên và cấu trúc nhóm
+## 5. Membership and Group Structure
 
-### 5.1. User thuộc Group
+### 5.1. Users Belonging to a Group
 
-Membership có thể được khai báo từ phía Group bằng `spec.members`, hoặc từ phía User bằng `spec.memberOf` tùy cách tổ chức nguồn dữ liệu và API Catalog sử dụng. Hai cách biểu diễn mô tả cùng quan hệ thành viên theo hai góc nhìn:
+Membership can be declared from the Group side using `spec.members`, or from the User side using `spec.memberOf`, depending on how data sources are organized and which Catalog APIs are used. The two representations describe the same membership relation from two perspectives:
 
 ~~~yaml
-# Cách nhìn từ Group
+# Perspective from the Group
 apiVersion: backstage.io/v1alpha1
 kind: Group
 metadata:
@@ -157,7 +157,7 @@ spec:
 ~~~
 
 ~~~yaml
-# Cách nhìn từ User
+# Perspective from the User
 apiVersion: backstage.io/v1alpha1
 kind: User
 metadata:
@@ -170,11 +170,11 @@ spec:
     - group:default/sre
 ~~~
 
-Trong một tổ chức, hãy chọn nguồn sự thật cho membership và cách đồng bộ rõ ràng. Tránh để hai nguồn độc lập cùng ghi membership mà không có quy tắc ưu tiên, vì dữ liệu có thể mâu thuẫn. Khi provider quản lý Group/User, hãy theo contract của provider và phiên bản Catalog thay vì chỉnh entity đồng bộ bằng tay.
+Within an organization, choose a clear source of truth for membership and synchronization method. Avoid having two independent sources write membership without precedence rules, as data can conflict. When a provider manages Groups/Users, follow the provider's contract and Catalog version instead of manually editing synced entities.
 
-### 5.2. Group lồng nhau (nested groups)
+### 5.2. Nested Groups
 
-Tổ chức có thể có Group cha và Group con. Ví dụ:
+An organization can have parent Groups and child Groups. Example:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -190,7 +190,7 @@ spec:
     - group:default/product-engineering
 ~~~
 
-Group con có thể được khai báo với quan hệ cha tương ứng:
+Child Groups can be declared with the corresponding parent relation:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -206,15 +206,15 @@ spec:
     - user:default/alice.nguyen
 ~~~
 
-Trong Catalog, các quan hệ như `parentOf`/`childOf` và `hasMember`/`memberOf` giúp thể hiện cấu trúc. Nên duy trì một cách khai báo có thẩm quyền cho từng nguồn và bảo đảm dữ liệu cha/con nhất quán. Không tạo vòng lặp Group, ví dụ Engineering là cha của Platform Engineering nhưng Platform Engineering lại là cha của Engineering.
+In the Catalog, relations such as `parentOf`/`childOf` and `hasMember`/`memberOf` help represent the structure. Maintain an authoritative declaration method for each source and ensure parent/child data is consistent. Do not create Group cycles, such as Engineering being the parent of Platform Engineering while Platform Engineering is also the parent of Engineering.
 
-### 5.3. Group type là taxonomy của tổ chức
+### 5.3. Group Type Is an Organizational Taxonomy
 
-Giá trị `spec.type` không phải danh sách enum cố định cho mọi tổ chức. Nhóm có thể định nghĩa `team`, `department`, `business-unit`, `chapter` hoặc loại phù hợp với mô hình quản trị. Mỗi giá trị cần có định nghĩa rõ để tránh các biến thể đồng nghĩa như `squad`, `team`, `dev-team` được dùng tùy tiện.
+The `spec.type` value is not a fixed enum list for all organizations. Teams can define `team`, `department`, `business-unit`, `chapter`, or types fitting their governance model. Each value should have a clear definition to avoid synonymous variants like `squad`, `team`, and `dev-team` being used arbitrarily.
 
-## 6. Quan hệ User/Group với Software Catalog
+## 6. User/Group Relations with the Software Catalog
 
-User và Group tạo nền tảng cho ownership của các entity phần mềm. Ví dụ:
+Users and Groups form the foundation for ownership of software entities. Example:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -230,181 +230,181 @@ spec:
   system: system:default/developer-platform
 ~~~
 
-Trường `spec.owner` tham chiếu tới Group. Catalog có thể tạo relation ownership như `ownedBy` và quan hệ ngược `ownerOf`. Nhờ đó, người dùng có thể từ Group xem những Component mà nhóm chịu trách nhiệm.
+The `spec.owner` field references a Group. The Catalog can generate ownership relations such as `ownedBy` and the inverse relation `ownerOf`. This allows users to view which Components a team is responsible for from the Group page.
 
-Một Component cũng có thể được sở hữu trực tiếp bởi User nếu mô hình và chính sách tổ chức cho phép:
+A Component can also be owned directly by a User if the model and organizational policy allow it:
 
 ~~~yaml
 spec:
   owner: user:default/alice.nguyen
 ~~~
 
-Trong thực tế, nên ưu tiên Group làm owner cho dịch vụ được vận hành bởi team. User owner phù hợp với tài sản cá nhân hoặc trường hợp đặc biệt có người chịu trách nhiệm trực tiếp; cần quy định rõ cách chuyển giao khi người đó rời tổ chức.
+In practice, prefer Groups as owners for services operated by a team. A User owner is suitable for personal assets or special cases with direct individual responsibility; clearly define how ownership is transferred when that person leaves the organization.
 
-### Các relation phổ biến
+### Common Relations
 
-| Relation | Ý nghĩa |
+| Relation | Meaning |
 | --- | --- |
-| `memberOf` | User/Group là thành viên của Group |
-| `hasMember` | Group có thành viên là User hoặc Group |
-| `parentOf` | Group là cha của Group khác |
-| `childOf` | Group là con của Group khác |
-| `ownedBy` | Entity được sở hữu bởi User/Group |
-| `ownerOf` | User/Group sở hữu entity |
+| `memberOf` | User/Group is a member of a Group |
+| `hasMember` | Group has a User or Group as a member |
+| `parentOf` | Group is the parent of another Group |
+| `childOf` | Group is a child of another Group |
+| `ownedBy` | Entity is owned by a User/Group |
+| `ownerOf` | User/Group owns an entity |
 
-Relation là kết quả Catalog suy ra từ các field/entity reference theo mô hình chuẩn. Không nên tự tạo annotation hoặc label để thay thế relation nếu đã có trường chuẩn.
+Relations are derived by the Catalog from standard fields/entity references. Do not create custom annotations or labels to replace relations when standard fields already exist.
 
-## 7. Đồng bộ User và Group từ Identity Provider
+## 7. Synchronizing Users and Groups from an Identity Provider
 
-Trong tổ chức thực tế, danh sách nhân viên và cấu trúc team thường được quản lý ở một hệ thống khác. Backstage có thể đồng bộ dữ liệu tổ chức vào Catalog bằng provider hoặc tích hợp phù hợp.
+In real organizations, employee rosters and team structures are usually managed in another system. Backstage can synchronize organizational data into the Catalog using an appropriate provider or integration.
 
-Nguồn dữ liệu có thể là:
+Data sources may include:
 
-- LDAP hoặc Active Directory.
+- LDAP or Active Directory.
 - Microsoft Entra ID / Microsoft Graph.
-- Okta hoặc hệ thống Identity Governance.
-- SCM organization như GitHub/GitLab nếu tổ chức dùng nhóm ở đó làm nguồn quản lý.
-- HRIS hoặc CMDB thông qua integration/provider nội bộ.
+- Okta or an Identity Governance system.
+- SCM organizations such as GitHub/GitLab if the organization uses groups there as the management source.
+- HRIS or CMDB via internal integrations/providers.
 
-Không phải mọi nguồn đều có provider phù hợp sẵn trong mọi phiên bản Backstage. Cần kiểm tra plugin/provider tương thích, phạm vi dữ liệu hỗ trợ và cách nó quản lý entity.
+Not every source has a built-in provider available in every Backstage version. Check compatible plugins/providers, supported data scope, and how they manage entities.
 
-### 7.1. Chọn nguồn sự thật
+### 7.1. Choosing a Source of Truth
 
-Trước khi cấu hình provider, thống nhất:
+Before configuring a provider, agree on:
 
-1. Hệ thống nào là nguồn chính thức cho User?
-2. Hệ thống nào quản lý Group và cấu trúc cha/con?
-3. Thuộc tính nào được đồng bộ: username, email, display name, picture, membership?
-4. Bao lâu đồng bộ một lần và xử lý thay đổi theo cơ chế nào?
-5. Ai có quyền sửa dữ liệu nguồn?
-6. Điều gì xảy ra khi User bị vô hiệu hóa hoặc Group bị giải thể?
+1. Which system is the authoritative source for Users?
+2. Which system manages Groups and parent/child structures?
+3. Which attributes are synchronized: username, email, display name, picture, membership?
+4. How often does synchronization run, and by what mechanism are changes handled?
+5. Who has permission to modify source data?
+6. What happens when a User is disabled or a Group is dissolved?
 
-Nếu IdP quản lý danh tính và HRIS quản lý cơ cấu tổ chức, có thể cần hợp nhất dữ liệu qua provider riêng. Không để hai provider cùng sở hữu một User/Group mà không có quy tắc rõ.
+If an IdP manages identities and an HRIS manages organizational structure, it may be necessary to merge data via a custom provider. Do not let two providers own the same User/Group without clear rules.
 
-### 7.2. Static YAML và provider
+### 7.2. Static YAML and Providers
 
-| Cách quản lý | Khi phù hợp | Hạn chế |
+| Management Approach | When Appropriate | Limitations |
 | --- | --- | --- |
-| YAML descriptor tĩnh | Nhóm nhỏ, dữ liệu ít thay đổi, cần review bằng Git | Phải cập nhật thủ công; dễ stale khi tổ chức thay đổi |
-| Identity/SCM provider | Nhiều User/Group, cần đồng bộ tự động | Cần credential, quyền truy cập, mapping và giám sát provider |
-| Provider nội bộ | Dữ liệu đến từ HRIS/CMDB hoặc hệ thống đặc thù | Cần phát triển và vận hành integration |
+| Static YAML descriptors | Small teams, infrequently changing data, Git review required | Must be updated manually; easily becomes stale when the organization changes |
+| Identity/SCM provider | Many Users/Groups, automated sync needed | Requires credentials, access permissions, mapping, and provider monitoring |
+| Internal provider | Data comes from HRIS/CMDB or specialized systems | Requires developing and operating the integration |
 
-Với YAML tĩnh, cần đăng ký location chứa User/Group descriptors và bảo đảm Catalog cho phép các kind tương ứng. Với provider, cấu hình thường nằm trong backend config và phải bảo vệ credential. Không đặt token provider trong descriptor.
+With static YAML, register a location containing User/Group descriptors and ensure the Catalog allows the corresponding kinds. With a provider, configuration typically resides in backend config and credentials must be protected. Do not place provider tokens in descriptors.
 
-### 7.3. Mapping thuộc tính
+### 7.3. Attribute Mapping
 
-Ví dụ mapping ở mức khái niệm:
+Conceptual mapping example:
 
-| Identity source | Catalog User |
+| Identity Source | Catalog User |
 | --- | --- |
-| Immutable subject/employee handle | `metadata.name` theo quy ước |
+| Immutable subject/employee handle | `metadata.name` by convention |
 | Preferred display name | `spec.profile.displayName` |
 | Verified work email | `spec.profile.email` |
-| Avatar URL được phép chia sẻ | `spec.profile.picture` |
-| Team membership | `spec.memberOf` hoặc Group `spec.members` theo nguồn sự thật |
+| Sharable avatar URL | `spec.profile.picture` |
+| Team membership | `spec.memberOf` or Group `spec.members` per source of truth |
 
-Không nên lấy email làm định danh duy nhất nếu email có thể thay đổi hoặc tái sử dụng. Email vẫn hữu ích để hiển thị hoặc mapping nếu đã xác minh và duy nhất, nhưng một identifier bất biến từ nguồn danh tính thường ổn định hơn.
+Do not use email as the unique identifier if emails can change or be reused. Email remains useful for display or mapping if verified and unique, but an immutable identifier from the identity source is generally more stable.
 
-## 8. Liên kết đăng nhập với User entity
+## 8. Linking Login Identities to User Entities
 
-### 8.1. Authentication không tự tạo quyền Catalog
+### 8.1. Authentication Does Not Automatically Create Catalog Permissions
 
-Luồng đăng nhập có thể tóm tắt:
+The login flow can be summarized as:
 
 ~~~mermaid
 sequenceDiagram
-  actor User as Người dùng
+  actor User as User
   participant Portal as Backstage
   participant IdP as Identity Provider
   participant Resolver as Sign-in Resolver
   participant Catalog as Software Catalog
-  User->>Portal: Bắt đầu đăng nhập
-  Portal->>IdP: Chuyển sang xác thực
-  IdP-->>Portal: Trả thông tin danh tính đã xác thực
-  Portal->>Resolver: Ánh xạ danh tính sang Catalog User
-  Resolver->>Catalog: Tìm/kiểm tra User entity
+  User->>Portal: Initiate sign-in
+  Portal->>IdP: Redirect to authentication
+  IdP-->>Portal: Return authenticated identity info
+  Portal->>Resolver: Map identity to Catalog User
+  Resolver->>Catalog: Look up/verify User entity
   Catalog-->>Resolver: User entity reference
   Resolver-->>Portal: Sign-in identity
-  Portal-->>User: Phiên đăng nhập
+  Portal-->>User: Login session
 ~~~
 
-**Sign-in resolver** quyết định danh tính từ provider tương ứng với User entity nào. Ví dụ, resolver có thể dùng immutable subject hoặc email công việc đã xác minh để tìm User. Resolver phải tránh ánh xạ mơ hồ; nếu không tìm thấy User hoặc có nhiều kết quả, nên từ chối đăng nhập hoặc xử lý theo quy trình provisioning đã được phê duyệt.
+A **sign-in resolver** decides which User entity corresponds to an identity from the provider. For example, a resolver can use an immutable subject or verified work email to look up the User. The resolver must avoid ambiguous mapping; if no User is found or multiple results match, it should reject the sign-in or follow an approved provisioning workflow.
 
-### 8.2. Quy tắc resolver an toàn
+### 8.2. Safe Resolver Rules
 
-- Ưu tiên identifier ổn định, duy nhất do IdP cung cấp.
-- Nếu dùng email, chỉ dùng email đã xác minh và có quy tắc uniqueness rõ.
-- Không cho phép người dùng tự chọn bất kỳ User entity nào để gắn vào phiên đăng nhập.
-- Không dùng display name làm khóa định danh.
-- Không bật cơ chế cho phép đăng nhập khi User không tồn tại trong Catalog nếu chưa có lý do và kiểm soát phù hợp.
-- Kiểm tra người dùng đã bị disable ở IdP; việc xóa User entity khỏi Catalog không thay thế việc thu hồi quyền đăng nhập.
+- Prefer a stable, unique identifier provided by the IdP.
+- If using email, only use verified emails with clear uniqueness rules.
+- Do not allow users to freely pick any User entity to attach to their login session.
+- Do not use display names as an identifier key.
+- Do not enable mechanisms allowing sign-in when the User does not exist in the Catalog without sound justification and proper controls.
+- Verify disabled users at the IdP; removing a User entity from the Catalog does not replace revoking login access.
 
-Tên và API cụ thể của resolver phụ thuộc auth provider và phiên bản Backstage. Khi triển khai, dùng resolver được provider hỗ trợ và cấu hình theo tài liệu phiên bản hiện hành.
+The exact names and APIs of resolvers depend on the auth provider and Backstage version. When implementing, use resolvers supported by the provider and configure them according to the current version's documentation.
 
-### 8.3. User entity không lưu thông tin xác thực
+### 8.3. User Entities Do Not Store Authentication Credentials
 
-Catalog User mô tả hồ sơ và quan hệ tổ chức. Mật khẩu, refresh token, access token, MFA secret và session credential thuộc hệ thống xác thực/secret management, không được lưu trong User descriptor hoặc Catalog metadata.
+A Catalog User describes profile details and organizational relations. Passwords, refresh tokens, access tokens, MFA secrets, and session credentials belong to the authentication/secret management system and must not be stored in User descriptors or Catalog metadata.
 
-## 9. Ownership, membership và permission
+## 9. Ownership, Membership, and Permissions
 
-Ba khái niệm này có liên quan nhưng không thay thế nhau:
+These three concepts are related but do not replace one another:
 
-- **Membership:** Alice là thành viên của Platform Engineering.
-- **Ownership:** Platform Engineering chịu trách nhiệm cho Backstage Portal.
-- **Permission:** Alice hoặc nhóm được phép tạo Software Template, sửa location hoặc thực hiện hành động nào đó.
+- **Membership:** Alice is a member of Platform Engineering.
+- **Ownership:** Platform Engineering is responsible for Backstage Portal.
+- **Permission:** Alice or a group is allowed to execute a Software Template, modify a location, or perform a given action.
 
-Một Group membership có thể là đầu vào để permission policy xác định quyền. Tuy nhiên, Backstage cần cấu hình permission framework và policy tương ứng. Không nên giả định chỉ cần thêm User vào Group là người đó tự động có quyền quản trị Catalog hoặc đọc mọi dữ liệu.
+Group membership can serve as an input for a permission policy to determine permissions. However, Backstage requires configuring the permission framework and corresponding policies. Do not assume that merely adding a User to a Group automatically grants Catalog admin rights or read access to all data.
 
-### Ví dụ quyền theo vai trò
+### Example Role-Based Permissions
 
-| Nhóm | Trách nhiệm | Quyền có thể được cấp |
+| Group | Responsibilities | Permissions That May Be Granted |
 | --- | --- | --- |
-| Platform Engineering | Vận hành Backstage và Catalog | Quản lý plugin/config hoặc location theo policy |
-| Service Owners | Chịu trách nhiệm Component | Cập nhật metadata và tài liệu của dịch vụ |
-| Developers | Tạo và sử dụng dịch vụ | Xem Catalog, chạy template được phép |
-| Security | Quản trị tiêu chuẩn bảo mật | Review policy và metadata classification |
+| Platform Engineering | Operate Backstage and Catalog | Manage plugins/config or locations per policy |
+| Service Owners | Responsible for Components | Update service metadata and documentation |
+| Developers | Create and consume services | View Catalog, run permitted templates |
+| Security | Govern security standards | Review policies and metadata classification |
 
-Đây là mô hình tham khảo. Quyền thực tế cần được xác định theo nguyên tắc least privilege, cấu hình permission framework và khả năng của từng plugin.
+This is a reference model. Actual permissions must be determined following the principle of least privilege, permission framework configuration, and each plugin's capabilities.
 
-## 10. Quản lý thay đổi User và Group
+## 10. Managing User and Group Changes
 
-### 10.1. Người dùng đổi tên hoặc email
+### 10.1. User Changes Name or Email
 
-Nếu display name hoặc email thay đổi, cập nhật profile từ nguồn sự thật. Giữ nguyên `metadata.name` nếu định danh Catalog vẫn đại diện cùng một người. Nếu buộc phải đổi identifier, cần migration các reference, resolver và dữ liệu ownership liên quan.
+If a display name or email changes, update the profile from the source of truth. Keep `metadata.name` unchanged if the Catalog identifier still represents the same person. If the identifier must be changed, migrate related references, resolvers, and ownership data.
 
-### 10.2. Người dùng chuyển team
+### 10.2. User Changes Teams
 
-1. Cập nhật membership trong nguồn tổ chức.
-2. Đồng bộ provider hoặc cập nhật descriptor.
-3. Kiểm tra relation `memberOf`/`hasMember` đã thay đổi.
-4. Xác minh permission policy phản ánh membership mới.
-5. Kiểm tra các Component do User sở hữu trực tiếp và chuyển owner sang Group/người thay thế nếu cần.
+1. Update membership in the organizational source.
+2. Sync the provider or update the descriptor.
+3. Verify that `memberOf`/`hasMember` relations have changed.
+4. Verify that permission policies reflect the new membership.
+5. Check Components owned directly by the User and transfer ownership to a Group/replacement if needed.
 
-### 10.3. Người dùng rời tổ chức
+### 10.3. User Leaves the Organization
 
-- Vô hiệu hóa tài khoản và thu hồi session/credential tại IdP theo quy trình offboarding.
-- Chuyển giao các entity do User sở hữu trực tiếp.
-- Gỡ membership trong Group.
-- Đồng bộ hoặc loại bỏ User entity theo chính sách lưu giữ và nguồn quản lý.
-- Kiểm tra các quyền được cấp qua membership không còn hiệu lực.
+- Disable the account and revoke sessions/credentials at the IdP following the offboarding process.
+- Transfer entities owned directly by the User.
+- Remove membership from Groups.
+- Sync or remove the User entity according to retention policies and the management source.
+- Verify that permissions granted via membership are no longer effective.
 
-Không chỉ xóa User khỏi Catalog mà bỏ qua IdP; điều đó không đảm bảo người dùng mất khả năng đăng nhập. Ngược lại, không xóa entity ngay khi tài khoản bị disable nếu tổ chức cần lưu dấu vết ownership/audit hoặc còn reference cần chuyển giao.
+Do not simply delete the User from the Catalog while ignoring the IdP; that does not guarantee the user loses login access. Conversely, do not immediately delete the entity when an account is disabled if the organization needs to preserve ownership/audit trails or still has references to transfer.
 
-### 10.4. Group đổi tên, tách hoặc hợp nhất
+### 10.4. Group Renames, Splits, or Merges
 
-Group name là một phần entity reference. Đổi tên Group có thể ảnh hưởng tới:
+A Group name is part of its entity reference. Renaming a Group can affect:
 
-- `spec.owner` của Component, API, Resource và System.
-- Membership của User.
-- Group cha/con.
-- Permission policy tham chiếu Group.
-- Template hoặc automation dùng entity reference.
+- `spec.owner` of Components, APIs, Resources, and Systems.
+- User memberships.
+- Parent/child Groups.
+- Permission policies referencing the Group.
+- Templates or automations using entity references.
 
-Hãy ưu tiên giữ định danh ổn định khi chỉ đổi display name. Nếu tách/hợp nhất Group, lập kế hoạch chuyển membership, owner reference và policy trước khi xóa Group cũ.
+Prefer keeping identifiers stable when only changing the display name. If splitting/merging Groups, plan the migration of memberships, owner references, and policies before deleting the old Group.
 
-## 11. Ví dụ mô hình tổ chức cho DEVOPS_BACKSTAGE
+## 11. Example Organization Model for DEVOPS_BACKSTAGE
 
-Giả sử Developer Platform có một department và hai team:
+Suppose Developer Platform has one department and two teams:
 
 ~~~mermaid
 flowchart TD
@@ -421,7 +421,7 @@ flowchart TD
   Portal -->|"ownedBy"| Platform
 ~~~
 
-Các entity có thể được khai báo bằng các descriptor riêng. Ví dụ Group cấp cao:
+The entities can be declared in separate descriptors. Example top-level Group:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -437,7 +437,7 @@ spec:
     - group:default/sre
 ~~~
 
-Group Platform Engineering:
+Platform Engineering Group:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -479,75 +479,75 @@ spec:
   owner: group:default/platform-engineering
 ~~~
 
-Khi các entity được ingest và reference resolve thành công, Catalog có thể hiển thị Alice là thành viên của Platform Engineering và Platform Engineering là owner của Backstage Portal.
+Once the entities are ingested and references resolve successfully, the Catalog can display Alice as a member of Platform Engineering and Platform Engineering as the owner of Backstage Portal.
 
-## 12. Bảo mật và quyền riêng tư
+## 12. Security and Privacy
 
-User và Group metadata thường được nhiều người dùng portal truy cập. Chỉ lưu thông tin cần thiết cho khám phá và trách nhiệm:
+User and Group metadata are typically accessible to many portal users. Only store information necessary for discovery and accountability:
 
-- Dùng email công việc nếu được tổ chức cho phép; tránh đồng bộ số điện thoại cá nhân, địa chỉ nhà hoặc dữ liệu HR nhạy cảm.
-- Chỉ dùng ảnh đại diện từ nguồn tin cậy và được phép chia sẻ.
-- Không đưa password, token, MFA secret, private key hoặc session credential vào descriptor.
-- Bảo vệ credential của provider bằng secret manager/environment của backend.
-- Giới hạn quyền đọc/sửa location và provider config theo permission.
-- Không coi Group membership là ranh giới bảo mật duy nhất; xác thực và phân quyền phải được thiết kế riêng.
-- Khi offboarding, thu hồi quyền ở IdP và các hệ thống ngoài Backstage.
+- Use work emails if permitted by the organization; avoid syncing personal phone numbers, home addresses, or sensitive HR data.
+- Only use avatars from trusted sources permitted for sharing.
+- Do not put passwords, tokens, MFA secrets, private keys, or session credentials into descriptors.
+- Protect provider credentials using a secret manager/backend environment variables.
+- Restrict permissions to read/edit locations and provider configs.
+- Do not treat Group membership as the sole security boundary; authentication and authorization must be designed separately.
+- During offboarding, revoke permissions at the IdP and external systems outside Backstage.
 
-Nếu Catalog hiển thị email hoặc ảnh đại diện, cần xem xét đối tượng người xem và chính sách dữ liệu nội bộ. Không phải mọi thuộc tính có sẵn từ IdP đều nên được đồng bộ sang developer portal.
+If the Catalog displays emails or avatars, consider the audience and internal data policies. Not every attribute available from the IdP should be synced to the developer portal.
 
-## 13. Chẩn đoán lỗi User/Group
+## 13. Troubleshooting User/Group Issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| User không xuất hiện | Descriptor chưa được đăng ký hoặc provider không đồng bộ | Kiểm tra location/provider, filter và processing status |
-| Group không xuất hiện | Sai kind/schema hoặc nguồn identity không phát hiện Group | Kiểm tra Group descriptor/provider mapping |
-| User không có Group | Membership không được khai báo hoặc sync lỗi | Kiểm tra `spec.members`/`spec.memberOf` theo nguồn sự thật |
-| Group không hiển thị nhóm con | Reference parent/children sai namespace hoặc entity đích thiếu | Kiểm tra Group references và relations |
-| Component báo owner không tồn tại | Owner reference sai hoặc Group/User chưa được ingest | Kiểm tra kind, namespace, name và Catalog entity |
-| Đăng nhập thành công nhưng không map User | Sign-in resolver không tìm thấy entity hoặc mapping mơ hồ | Kiểm tra provider identity, resolver và User entity |
-| User bị từ chối quyền | Permission policy chưa cấp hoặc membership chưa đồng bộ | Kiểm tra permission framework, ownership refs và policy |
-| User đã nghỉ vẫn truy cập portal | Tài khoản/session chưa bị thu hồi tại IdP | Kiểm tra offboarding, session revocation và auth provider |
-| Một người có hai User entity | Quy tắc định danh không ổn định hoặc provider trùng nguồn | Kiểm tra immutable ID, namespace và provider ownership |
+| User does not appear | Descriptor not registered or provider not syncing | Check location/provider, filters, and processing status |
+| Group does not appear | Wrong kind/schema or identity source does not detect Group | Check Group descriptor/provider mapping |
+| User has no Group | Membership not declared or sync failed | Check `spec.members`/`spec.memberOf` per source of truth |
+| Group does not show child groups | Wrong parent/children reference namespace or missing target entity | Check Group references and relations |
+| Component reports missing owner | Wrong owner reference or Group/User not yet ingested | Check kind, namespace, name, and Catalog entity |
+| Login succeeds but fails to map User | Sign-in resolver cannot find entity or mapping is ambiguous | Check provider identity, resolver, and User entity |
+| User is denied permission | Permission policy not granted or membership not synced | Check permission framework, ownership refs, and policy |
+| Departed user still accesses portal | Account/session not revoked at IdP | Check offboarding, session revocation, and auth provider |
+| One person has two User entities | Unstable identifier rule or overlapping provider sources | Check immutable ID, namespace, and provider ownership |
 
-Khi điều tra, ghi lại entity reference đầy đủ, nguồn quản lý, thời điểm sync gần nhất, lỗi processing và trạng thái danh tính ở IdP. Không giải quyết bằng cách thêm quyền rộng cho cả Group để che lỗi mapping.
+When investigating, record the full entity reference, management source, last sync timestamp, processing errors, and identity status at the IdP. Do not resolve issues by granting broad permissions to an entire Group to mask mapping errors.
 
-## 14. Bài tập thực hành
+## 14. Hands-On Exercise
 
-**Tình huống:** Công ty có bộ phận Engineering gồm ba team: Platform Engineering, SRE và Payments. Alice thuộc Platform Engineering; Bob thuộc SRE; Carol thuộc Payments. Backstage Portal do Platform Engineering sở hữu, còn Payments API do Payments Team sở hữu.
+**Scenario:** A company has an Engineering department consisting of three teams: Platform Engineering, SRE, and Payments. Alice belongs to Platform Engineering; Bob belongs to SRE; Carol belongs to Payments. Backstage Portal is owned by Platform Engineering, while Payments API is owned by Payments Team.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tạo descriptor User cho Alice, Bob và Carol.
-2. Tạo Group Engineering với ba Group con tương ứng.
-3. Khai báo membership theo một nguồn sự thật thống nhất.
-4. Tạo Component Backstage Portal và Payments API với owner reference chính xác.
-5. Thiết kế mapping từ identity provider sang Catalog User.
-6. Mô tả sign-in resolver ánh xạ danh tính đã xác thực tới User entity.
-7. Phân biệt quyền xem Catalog, quyền chạy template và quyền sửa entity.
-8. Mô tả quy trình khi Alice chuyển sang SRE hoặc khi Bob rời công ty.
+1. Create User descriptors for Alice, Bob, and Carol.
+2. Create the Engineering Group with the three corresponding child Groups.
+3. Declare membership following a single unified source of truth.
+4. Create the Backstage Portal and Payments API Components with accurate owner references.
+5. Design a mapping from the identity provider to Catalog Users.
+6. Describe a sign-in resolver mapping authenticated identities to User entities.
+7. Distinguish between Catalog read permission, template execution permission, and entity modification permission.
+8. Describe the procedure when Alice transfers to SRE or when Bob leaves the company.
 
-**Tiêu chí hoàn thành:** Các User/Group có entity reference duy nhất; membership và group hierarchy resolve được; Component owner trỏ tới Group đúng; luồng đăng nhập ánh xạ đúng User; permission được thiết kế riêng và offboarding thu hồi quyền ở IdP.
+**Completion criteria:** Users/Groups have unique entity references; memberships and group hierarchy resolve properly; Component owners point to the right Groups; the login flow maps to the right User; permissions are designed separately and offboarding revokes access at the IdP.
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-- [ ] User và Group có định danh ổn định, namespace nhất quán.
-- [ ] Profile chỉ chứa thuộc tính được phép chia sẻ.
-- [ ] Group type theo taxonomy đã thống nhất.
-- [ ] Membership và nested groups có nguồn sự thật rõ.
-- [ ] Component/API/Resource/System owner dùng entity reference hợp lệ.
-- [ ] Identity provider mapping không tạo User trùng hoặc mơ hồ.
-- [ ] Sign-in resolver dùng identifier ổn định và đã xác minh.
-- [ ] Authentication identity được phân biệt với Catalog User.
-- [ ] Permission framework được cấu hình riêng theo least privilege.
-- [ ] Provider credential được bảo vệ; không lưu secret trong entity.
-- [ ] Có quy trình đổi team, đổi tên, tách/hợp nhất Group và offboarding.
-- [ ] Có giám sát lỗi đồng bộ và membership stale.
+- [ ] Users and Groups have stable identifiers and consistent namespaces.
+- [ ] Profiles contain only attributes permitted for sharing.
+- [ ] Group types follow an agreed-upon taxonomy.
+- [ ] Memberships and nested groups have a clear source of truth.
+- [ ] Component/API/Resource/System owners use valid entity references.
+- [ ] Identity provider mapping does not create duplicate or ambiguous Users.
+- [ ] Sign-in resolver uses a stable and verified identifier.
+- [ ] Authentication identity is distinguished from Catalog User.
+- [ ] Permission framework is configured separately following least privilege.
+- [ ] Provider credentials are protected; no secrets stored in entities.
+- [ ] Processes exist for team transfers, renames, Group splits/merges, and offboarding.
+- [ ] Monitoring is in place for sync errors and stale memberships.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**User** đại diện cho một người trong Software Catalog; **Group** biểu diễn nhóm và cấu trúc tổ chức. User/Group liên kết với nhau qua membership, còn Component và các entity khác tham chiếu owner qua entity reference. Identity provider xác thực người dùng; sign-in resolver ánh xạ danh tính bên ngoài tới User entity; permission framework quyết định hành động được phép. Khi các lớp này được thiết kế tách bạch và đồng bộ từ nguồn sự thật, Backstage có thể hiển thị ownership đáng tin cậy và hỗ trợ trải nghiệm tự phục vụ an toàn.
+A **User** represents a person in the Software Catalog; a **Group** represents a team and organizational structure. Users/Groups link together through membership, while Components and other entities reference owners via entity references. The identity provider authenticates users; the sign-in resolver maps external identities to User entities; the permission framework decides allowed actions. When these layers are cleanly separated and synchronized from a source of truth, Backstage can display reliable ownership and support a secure self-service experience.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Software Catalog](https://backstage.io/docs/features/software-catalog/)
 - [Backstage — Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/)

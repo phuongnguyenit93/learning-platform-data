@@ -1,28 +1,28 @@
-# Thực hành phát hiện secret trong layer và xử lý bằng thu hồi hoặc thay khóa
+# Lab: Detecting Secrets in Layers and Remediating via Revocation or Key Rotation
 
-Secret như password, API token, private key, registry credential hoặc cloud access key có thể lọt vào image trong quá trình build. Một lỗi phổ biến là sao chép file cấu hình vào image để cài dependency, dùng secret qua lệnh RUN, hoặc xóa file ở một layer sau rồi cho rằng dữ liệu đã biến mất. Image container được tạo từ các layer bất biến; thao tác xóa ở layer mới thường chỉ che file trong filesystem hợp nhất, còn nội dung ở layer cũ vẫn nằm trong image và có thể được khôi phục.
+Secrets such as passwords, API tokens, private keys, registry credentials, or cloud access keys can slip into an image during the build process. A common mistake is copying a configuration file into an image to install dependencies, using secrets inside a `RUN` command, or deleting the file in a later layer assuming the data is gone. Container images are composed of immutable layers; deleting a file in a newer layer normally only hides it in the merged filesystem, while contents in the earlier layer remain inside the image and can be extracted.
 
-Khi phát hiện secret trong bất kỳ layer nào, hãy xem credential đó đã bị lộ. Xóa file khỏi layer cuối hoặc xóa tag không làm secret mất hiệu lực. Cần thu hồi hoặc thay credential trước, đánh giá nơi image và build artifact đã được phân phối, sau đó build lại image sạch từ nguồn tin cậy, triển khai bản mới và xử lý các bản sao cũ theo chính sách registry/cache. Thứ tự này ngăn một bản image cũ tiếp tục sử dụng credential còn hiệu lực.
+Whenever a secret is detected in any layer, treat that credential as compromised. Deleting the file in the final layer or deleting a tag does not invalidate the secret. You must revoke or rotate the credential first, assess where the image and build artifacts were distributed, then rebuild a clean image from trusted sources, deploy the new build, and dispose of old copies according to registry/cache policies. This order prevents older image copies from continuing to use an active credential.
 
-Trong chương **An toàn image và nền tảng chuỗi cung ứng phần mềm**, người học tìm hiểu cách bảo vệ image, build pipeline và artifact trong suốt vòng đời phát hành. Nội dung thuộc module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, nơi người học thực hành đóng gói, phân phối và chạy container, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai.
+In the **Image Security and Software Supply Chain Fundamentals** chapter, learners study how to protect images, build pipelines, and artifacts throughout the release lifecycle. This content belongs to the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, where learners practice packaging, distributing, and running containers, managing networking, storage, resources, security, and the deployment lifecycle.
 
-## 1. Secret có thể xuất hiện ở đâu trong image?
+## 1. Where Can Secrets Appear Inside an Image?
 
-Một image thường gồm nhiều layer. Mỗi lệnh Dockerfile có thể tạo một layer filesystem mới hoặc góp phần tạo metadata của image. Các layer được ghép lại thành filesystem hợp nhất khi container chạy.
+An image typically consists of multiple layers. Each Dockerfile instruction can create a new filesystem layer or contribute to image metadata. Layers merge into a unified filesystem when a container runs.
 
-Secret có thể xuất hiện ở nhiều vị trí:
+Secrets can appear in many places:
 
-- File được đưa vào build context rồi COPY hoặc ADD vào image.
-- File tạm được tạo trong lệnh RUN để cài package hoặc truy cập private registry.
-- Giá trị truyền qua ARG rồi được dùng trong lệnh build.
-- Giá trị được khai báo bằng ENV trong Dockerfile.
-- Shell history, log hoặc file debug được tạo trong lúc build.
-- File cấu hình, credential helper hoặc token nằm trong thư mục home của user build.
-- Artifact trung gian hoặc cache của BuildKit.
-- Metadata hoặc lịch sử lệnh build chứa tham số nhạy cảm.
-- Image layer của stage trung gian được lưu trong cache hoặc registry.
+- Files included in the build context and copied via `COPY` or `ADD` into the image.
+- Temporary files created inside a `RUN` step to install packages or access private registries.
+- Values passed via `ARG` and used during build commands.
+- Values declared via `ENV` inside the Dockerfile.
+- Shell history, logs, or debug files generated during the build.
+- Config files, credential helpers, or tokens inside the build user's home directory.
+- Intermediate artifacts or BuildKit caches.
+- Metadata or build command history holding sensitive arguments.
+- Intermediate stage image layers saved in caches or registries.
 
-Ví dụ Dockerfile có rủi ro:
+Risky Dockerfile example:
 
 ~~~dockerfile
 FROM alpine:3.21
@@ -31,132 +31,132 @@ RUN npm install
 RUN rm -f /root/.npmrc
 ~~~
 
-Lệnh COPY đưa file .npmrc vào một layer. Lệnh RUN sau tạo layer mới đánh dấu file đã bị xóa trong filesystem hợp nhất. Nội dung file vẫn có thể tồn tại trong layer trước. Người có image archive hoặc quyền truy cập registry có thể lấy lại layer cũ và đọc secret.
+The `COPY` instruction puts `.npmrc` into one layer. The subsequent `RUN` creates a new layer marking the file deleted in the merged filesystem. The file's contents still exist in the prior layer. Anyone holding the image archive or registry pull access can extract the earlier layer and read the secret.
 
-### 1.1. Vì sao xóa file ở layer sau không xóa dữ liệu layer trước?
+### 1.1. Why Deleting a File in a Later Layer Does Not Erase Earlier Layer Data
 
-Layer là một thay đổi filesystem bất biến. Khi một file bị xóa ở layer sau, image lưu một dấu hiệu xóa (whiteout) để filesystem hợp nhất không hiển thị file đó nữa. Whiteout không sửa lại tar layer cũ và không ghi đè nội dung cũ bằng dữ liệu rỗng.
+A layer is an immutable filesystem delta. When a file is deleted in a later layer, the image records a deletion marker (whiteout) so the merged filesystem hides that file. A whiteout does not rewrite the older tar layer or overwrite old bytes with zeros.
 
 ~~~text
 Layer 1: COPY .npmrc /root/.npmrc
-          └── file chứa token được lưu trong layer
+          └── file containing token saved inside layer
 
 Layer 2: RUN rm -f /root/.npmrc
-          └── ghi nhận thao tác xóa/whiteout
+          └── deletion/whiteout entry recorded
 
-Filesystem hợp nhất khi chạy:
-          └── /root/.npmrc không còn xuất hiện
+Merged filesystem at runtime:
+          └── /root/.npmrc no longer appears
 
-Các layer trong image:
-          └── dữ liệu .npmrc ở Layer 1 vẫn có thể được trích xuất
+Layers inside image:
+          └── .npmrc data in Layer 1 can still be extracted
 ~~~
 
-Do đó, kiểm tra riêng filesystem cuối cùng có thể bỏ sót secret đã bị xóa trong một layer sau. Việc quét cần xét lịch sử layer hoặc image archive, không chỉ nhìn nội dung thư mục cuối.
+Consequently, inspecting only the final filesystem can miss secrets deleted in a later layer. Scanning must cover layer history or the image archive, not just the final directory tree.
 
-### 1.2. Multi-stage build có loại bỏ được secret không?
+### 1.2. Do Multi-Stage Builds Eliminate Secrets?
 
-Multi-stage build giúp chỉ sao chép artifact cần thiết từ stage build sang stage runtime. Nếu secret chỉ xuất hiện trong một stage không được đưa vào image cuối, nó có thể không nằm trong các layer của image runtime. Tuy vậy, stage trung gian, cache, build log và artifact builder vẫn có thể giữ dữ liệu.
+Multi-stage builds copy only selected artifacts from a build stage to a runtime stage. If a secret existed strictly in a stage omitted from the final image, it may stay out of the runtime image's layers. However, intermediate stages, caches, build logs, and builder artifacts can still retain the data.
 
-Multi-stage build không thay thế cách truyền secret an toàn. Dùng BuildKit secret mount để secret chỉ được cung cấp trong thời gian một lệnh RUN cần nó, đồng thời kiểm tra Dockerfile không sao chép secret vào output hoặc ghi nó ra log.
+Multi-stage builds do not replace secure secret injection. Use BuildKit secret mounts so secrets are supplied solely while a specific `RUN` instruction needs them, and audit the Dockerfile to ensure commands do not copy secrets into outputs or print them to logs.
 
-## 2. Dấu hiệu nhận biết secret trong layer
+## 2. Indicators of Secrets in Layers
 
-Một số dấu hiệu thường gặp:
+Common indicators include:
 
-- File như .env, .npmrc, .pypirc, settings.xml, credentials.json, id_rsa hoặc *.pem xuất hiện trong image.
-- Dockerfile có COPY . hoặc ADD . trong khi build context chứa file bí mật.
-- Dockerfile dùng ARG TOKEN, ARG PASSWORD hoặc ENV API_KEY.
-- Lệnh RUN có URL chứa user/password, header Authorization hoặc token.
-- Build log in toàn bộ biến môi trường hoặc nội dung file cấu hình.
-- File bị xóa trong lệnh RUN sau khi đã được COPY vào layer.
-- Image history có lệnh chứa tham số xác thực.
-- Image được build từ workspace CI có credential helper hoặc thư mục home đã được mount.
+- Files like `.env`, `.npmrc`, `.pypirc`, `settings.xml`, `credentials.json`, `id_rsa`, or `*.pem` appearing in the image.
+- Dockerfiles containing `COPY .` or `ADD .` while the build context contains secret files.
+- Dockerfiles using `ARG TOKEN`, `ARG PASSWORD`, or `ENV API_KEY`.
+- `RUN` commands containing URLs with embedded usernames/passwords, `Authorization` headers, or tokens.
+- Build logs printing full environment variables or config file contents.
+- Files deleted in `RUN` steps after being `COPY`'d into a layer.
+- Image history displaying commands containing authentication flags.
+- Images built from CI workspaces containing credential helpers or mounted home directories.
 
-Không phải mọi file có tên nhạy cảm đều chứa secret; ngược lại, token có thể nằm trong file tên bình thường hoặc trong metadata. Kết hợp quét theo pattern, entropy, loại file, lịch sử layer và kiểm tra thủ công trong môi trường được bảo vệ.
+Not every suspiciously named file holds a secret; conversely, tokens may sit in innocuously named files or metadata. Combine pattern matching, entropy checks, file-type inspection, layer history review, and manual checks in a secured environment.
 
-## 3. Chuẩn bị kiểm tra an toàn
+## 3. Preparing for Safe Inspection
 
-Trước khi quét:
+Before scanning:
 
-1. Xác định image repository, tag và digest bị nghi ngờ.
-2. Ghi nhận thời điểm build, pipeline, commit và builder đã tạo image.
-3. Lưu bằng chứng cần thiết trong thư mục giới hạn quyền truy cập.
-4. Không đăng kết quả quét có giá trị secret nguyên văn lên ticket, chat hoặc log công khai.
-5. Dùng scanner có chế độ redact hoặc chỉ xuất tên file, loại secret và vị trí.
-6. Không gửi image chứa credential tới dịch vụ quét bên ngoài nếu chưa được phép.
-7. Hạn chế người có quyền đọc image archive, build cache và báo cáo điều tra.
+1. Identify the suspected image repository, tag, and digest.
+2. Record build timestamp, pipeline, commit, and builder that produced the image.
+3. Store necessary evidence inside an access-restricted directory.
+4. Never post raw secret values from scan outputs into tickets, chats, or public logs.
+5. Use scanners with redaction enabled or output only filenames, secret types, and locations.
+6. Never upload an image containing credentials to an external scanning service without authorization.
+7. Restrict who can read image archives, build caches, and investigation reports.
 
-Nếu secret có thể đã được push tới registry hoặc phân phối cho người khác, bắt đầu quy trình thu hồi ngay khi xác định được loại credential. Không trì hoãn thu hồi chỉ để hoàn thành việc trích xuất image.
+If the secret may have been pushed to a registry or distributed externally, begin revocation immediately upon identifying the credential type. Do not delay revocation just to finish extracting the image.
 
-## 4. Kiểm tra metadata và lịch sử image
+## 4. Inspecting Image Metadata and History
 
-### 4.1. Xem lịch sử layer
+### 4.1. Viewing Layer History
 
-Lệnh:
+Command:
 
 ~~~bash
 docker image history --no-trunc example/orders-api:1.0
 ~~~
 
-History có thể cho thấy lệnh build đầy đủ, bao gồm các chuỗi đã được thay vào RUN. Nếu Dockerfile dùng ARG để chèn token vào câu lệnh, giá trị có thể xuất hiện trong lịch sử hoặc metadata liên quan. Không phải mọi secret đều hiển thị ở history; đây chỉ là một nguồn kiểm tra.
+History can reveal full build instructions, including strings interpolated into `RUN`. If a Dockerfile used `ARG` to inject a token into a command, the value may appear in history or related metadata. Not every secret surfaces in history; this is just one inspection source.
 
-Không chụp hoặc gửi output nguyên vẹn nếu có khả năng chứa credential. Dùng terminal và artifact điều tra có kiểm soát quyền truy cập; khi báo cáo, chỉ ghi loại secret, đường dẫn, layer và mức độ ảnh hưởng.
+Do not screenshot or share raw output if it might contain credentials. Work inside access-controlled terminals and artifacts; in reports, document only secret type, path, layer, and impact scope.
 
-### 4.2. Kiểm tra image configuration
+### 4.2. Inspecting Image Configuration
 
-Image config có thể chứa các biến ENV, command, entrypoint và lịch sử build:
+Image configs can hold `ENV` variables, commands, entrypoints, and build history:
 
 ~~~bash
 docker image inspect example/orders-api:1.0
 ~~~
 
-Đặc biệt chú ý Config.Env, Config.Cmd, Config.Entrypoint và metadata history. Nếu Dockerfile khai báo ENV DATABASE_PASSWORD=..., giá trị có thể được lưu trong cấu hình image và được kế thừa bởi container tạo từ image.
+Pay close attention to `Config.Env`, `Config.Cmd`, `Config.Entrypoint`, and history metadata. If a Dockerfile declares `ENV DATABASE_PASSWORD=...`, the value is stored in the image config and inherited by any container launched from that image.
 
-Tránh in toàn bộ config vào log CI. Nếu chỉ cần kiểm tra biến môi trường đã khai báo, dùng một truy vấn có kiểm soát và bảo vệ output:
+Avoid dumping full configs into CI logs. When checking declared environment variables, run a controlled query and protect the output:
 
 ~~~bash
 docker image inspect --format '{{json .Config.Env}}' example/orders-api:1.0
 ~~~
 
-Lệnh trên có thể in trực tiếp secret nếu image chứa nó. Chỉ chạy trong môi trường điều tra tin cậy, không copy output vào báo cáo công khai.
+This command can print secrets directly if present in the image. Run only in a trusted investigative environment and never copy raw output into public reports.
 
-## 5. Quét image bằng secret scanner
+## 5. Scanning Images with Secret Scanners
 
-Secret scanner tìm dấu hiệu như token theo pattern đã biết, private key, password hoặc chuỗi có entropy cao. Kết quả có thể có false positive và false negative; cần xác minh loại credential, vị trí và khả năng sử dụng.
+Secret scanners look for indicators such as known token patterns, private keys, passwords, or high-entropy strings. Results may include false positives and false negatives; verify credential type, location, and active usability.
 
-### 5.1. Quét image với Trivy
+### 5.1. Scanning an Image with Trivy
 
-Ví dụ dùng Trivy để chỉ chạy secret scanner:
+Example running Trivy's secret scanner only:
 
 ~~~bash
 trivy image --scanners secret example/orders-api:1.0
 ~~~
 
-Có thể quét cùng các loại phát hiện khác nếu pipeline đã cấu hình:
+You can combine it with other scan types if configured in the pipeline:
 
 ~~~bash
 trivy image --scanners vuln,misconfig,secret example/orders-api:1.0
 ~~~
 
-Kiểm tra phiên bản Trivy và cấu hình scanner của tổ chức. Cần xác nhận chế độ quét image bao phủ layer và file nào; không suy luận rằng mọi scanner chỉ quét filesystem hợp nhất đều phát hiện được file đã bị xóa ở layer sau.
+Verify your Trivy version and organizational scanner settings. Confirm which layers and files the image scan mode covers; never assume a scanner inspecting only the merged filesystem detects files deleted in later layers.
 
-Nếu scanner hỗ trợ redaction, bật chế độ đó. Nếu không, bảo vệ output như dữ liệu bí mật, không lưu vào artifact chia sẻ rộng và làm sạch bản sao sau khi điều tra theo chính sách lưu trữ.
+If the scanner supports redaction, enable it. Otherwise, safeguard output as confidential data, keep it out of broadly shared artifacts, and purge temporary copies per retention policy after investigation.
 
-### 5.2. Quét source và build context
+### 5.2. Scanning Source Code and Build Context
 
-Quét repository trước khi build giúp phát hiện secret chưa được đưa vào image:
+Scanning repositories before building catches secrets before they enter an image:
 
 ~~~bash
 gitleaks dir --redact .
 ~~~
 
-Lệnh mẫu dùng Gitleaks phiên bản có subcommand dir. Có thể dùng công cụ secret scanning khác của tổ chức. Bảo đảm scanner kiểm tra file bị bỏ khỏi Git nhưng vẫn nằm trong build context, vì Docker COPY có thể đưa file untracked vào image.
+This sample command uses a Gitleaks version supporting the `dir` subcommand. Use your organization's chosen secret scanner. Ensure the scanner inspects files ignored by Git yet still sitting in the build context, because Docker `COPY` can bake untracked files into images.
 
-Quét Git history cũng cần thiết nếu secret từng được commit rồi xóa ở commit sau. Xóa file khỏi working tree hoặc commit mới không xóa dữ liệu trong lịch sử Git, fork, mirror hoặc clone của người khác.
+Scanning Git history is also critical if a secret was ever committed and removed in a later commit. Deleting a file from the working tree or committing a removal does not erase data from Git history, forks, mirrors, or other people's clones.
 
-### 5.3. Quét từng layer
+### 5.3. Scanning Individual Layers
 
-Nếu scanner image không chứng minh được đã kiểm tra toàn bộ layer, xuất image archive và kiểm tra từng layer:
+If an image scanner does not clearly inspect every layer, export the image archive and scan each layer individually:
 
 ~~~bash
 docker save -o orders-api-image.tar example/orders-api:1.0
@@ -165,9 +165,9 @@ tar -xf orders-api-image.tar -C image-archive
 find image-archive -name layer.tar -print
 ~~~
 
-Docker archive thường chứa manifest và các file layer dạng tar. Duyệt từng layer archive riêng, không chỉ giải nén chồng tất cả layer thành một filesystem cuối cùng. Một file secret có thể xuất hiện ở layer cũ rồi bị whiteout ở layer mới.
+Docker archives typically hold a manifest and `tar` layer files. Inspect each layer archive separately rather than extracting all layers overlaid into a final filesystem. A secret file might exist in an earlier layer and be whited out in a newer layer.
 
-Ví dụ tạo thư mục tạm cho một layer:
+Example extracting one layer into a temporary directory:
 
 ~~~bash
 mkdir -p layer-check
@@ -175,67 +175,67 @@ tar -xf path/to/layer.tar -C layer-check
 gitleaks dir --redact layer-check
 ~~~
 
-Lặp lại cho từng layer cần kiểm tra. Trong thực tế, nên tự động hóa quy trình bằng scanner có khả năng đọc image layer trực tiếp hoặc script kiểm soát được đầu ra. Không in nội dung file secret; chỉ ghi nhận đường dẫn, layer index, loại phát hiện và fingerprint đã được che.
+Repeat for each layer under inspection. In practice, automate this using a layer-aware image scanner or a script with controlled output. Never print raw secret file contents; log only path, layer index, finding type, and redacted fingerprint.
 
-Image archive có thể chứa toàn bộ nội dung nhạy cảm của image. Lưu nó ở nơi giới hạn quyền truy cập và xóa theo quy trình xử lý bằng chứng sau khi hoàn tất.
+Image archives can hold an image's entire sensitive payload. Store them with restricted permissions and delete them per evidence-handling rules when finished.
 
-### 5.4. Kiểm tra cả layer của build stage và cache
+### 5.4. Inspecting Build-Stage Layers and Caches
 
-Image cuối không nhất thiết chứa mọi stage đã dùng trong quá trình build. Tuy nhiên, builder cache có thể lưu layer trung gian, snapshot và dữ liệu được tạo trong stage. Nếu secret từng được COPY vào một stage, hãy đánh giá builder cache, cache export, remote cache và artifact CI liên quan.
+The final image does not necessarily contain every stage executed during the build. However, builder caches can retain intermediate layers, snapshots, and stage outputs. If a secret was ever `COPY`'d into any stage, audit builder caches, cache exports, remote caches, and related CI artifacts.
 
-Không chỉ quét tag production. Xác định image trung gian, image dangling, cache registry, build artifact và bản sao được tạo trong các pipeline liên quan.
+Do not scan only production tags. Identify intermediate images, dangling images, cache registries, build artifacts, and copies spawned by related pipelines.
 
-## 6. Thực hành xử lý một secret phát hiện trong layer
+## 6. Walkthrough: Remediating a Secret Found in a Layer
 
-Giả sử image example/orders-api:1.0 có file /root/.config/registry chứa token registry. Dockerfile đã COPY file vào image rồi xóa nó trong một lệnh RUN sau đó.
+Suppose `example/orders-api:1.0` contains `/root/.config/registry` holding a registry token. The Dockerfile copied the file into the image and deleted it in a subsequent `RUN` step.
 
-Quy trình:
+Workflow:
 
-1. Ghi nhận image digest, tag, commit, pipeline và layer chứa file.
-2. Xác định token thuộc registry nào, chủ sở hữu nào và quyền của token.
-3. Thu hồi token hoặc vô hiệu hóa credential cũ.
-4. Tạo credential mới với quyền tối thiểu nếu ứng dụng/build còn cần.
-5. Kiểm tra log truy cập registry và các hoạt động bất thường kể từ thời điểm secret có thể bị lộ.
-6. Sửa Dockerfile và build pipeline để không đưa secret vào layer.
-7. Build image mới từ base image và source đã được kiểm tra.
-8. Quét lại image mới, metadata, layer và build artifact.
-9. Push image mới, triển khai theo digest đã xác minh.
-10. Xử lý tag, manifest, cache và các bản sao image cũ theo chính sách.
+1. Record the image digest, tag, commit, pipeline, and layer containing the file.
+2. Determine which registry owns the token, its owner, and its permissions.
+3. Revoke the token or disable the old credential.
+4. Issue a new least-privilege credential if the app/build still requires one.
+5. Inspect registry access logs and anomalous activity since the time the secret could have leaked.
+6. Fix the Dockerfile and build pipeline so secrets never enter layers.
+7. Build a new image from verified base images and source code.
+8. Rescan the new image, metadata, layers, and build artifacts.
+9. Push the new image and deploy using the verified digest.
+10. Dispose of old tags, manifests, caches, and image copies per policy.
 
-### 6.1. Thu hồi trước khi dọn image
+### 6.1. Revoke Before Cleaning Up Images
 
-Nếu token còn hiệu lực, người có bản image cũ vẫn có thể dùng token. Xóa tag hoặc xóa file trong image mới không vô hiệu hóa credential đã lộ.
+While a token remains valid, anyone holding an old image copy can use it. Deleting a tag or deleting a file in a new image does not invalidate an exposed credential.
 
-Thu hồi có thể gồm:
+Revocation actions can include:
 
-- Disable hoặc revoke token cũ tại hệ thống phát hành token.
-- Thu hồi API key hoặc access key ở cloud provider.
-- Đổi password tài khoản hoặc service account.
-- Thu hồi certificate và private key theo quy trình PKI.
-- Xóa hoặc vô hiệu hóa deploy key, SSH key hay signing key bị lộ.
-- Thu hồi refresh token và session nếu credential có thể tạo session kéo dài.
+- Disabling or revoking old tokens at the issuing service.
+- Revoking API keys or access keys at the cloud provider.
+- Changing account or service account passwords.
+- Revoking certificates and private keys per PKI procedures.
+- Deleting or disabling exposed deploy keys, SSH keys, or signing keys.
+- Invalidating refresh tokens and sessions if the credential grants persistent sessions.
 
-Nếu token có quyền truy cập nhiều repository hoặc môi trường, đánh giá toàn bộ phạm vi quyền. Không chỉ thay một biến trong pipeline trong khi token cũ vẫn còn hiệu lực.
+If a token grants access across multiple repositories or environments, evaluate the full permission blast radius. Never merely swap a pipeline variable while the old token stays active.
 
-### 6.2. Thay khóa và cập nhật consumer
+### 6.2. Rotate Keys and Update Consumers
 
-Sau khi thu hồi credential cũ, phát hành credential mới với quyền tối thiểu và phạm vi thời gian phù hợp. Cập nhật secret store, CI variable, runtime secret, deployment và những consumer hợp lệ.
+After revoking the old credential, issue a new credential with least privilege and appropriate lifetime. Update secret stores, CI variables, runtime secrets, deployments, and authorized consumers.
 
-Với private key hoặc certificate:
+For private keys or certificates:
 
-- Tạo cặp khóa mới ở nơi tin cậy.
-- Cập nhật certificate chain hoặc public key tương ứng.
-- Triển khai key mới tới consumer cần dùng.
-- Thu hồi certificate cũ hoặc loại bỏ trust liên quan theo quy trình PKI.
-- Kiểm tra các bản sao private key trong backup, artifact và workspace.
+- Generate a new key pair in a trusted environment.
+- Update corresponding certificate chains or public keys.
+- Roll out new keys to consuming services.
+- Revoke old certificates or drop associated trust per PKI procedures.
+- Audit backups, artifacts, and workspaces for copies of the old private key.
 
-Không tái sử dụng chính secret đã lộ bằng cách đổi tên file hoặc chuyển sang một layer khác.
+Never reuse the exposed secret by renaming the file or shifting it to a different layer.
 
-## 7. Sửa Dockerfile để secret không lọt vào layer
+## 7. Fixing the Dockerfile to Keep Secrets Out of Layers
 
-### 7.1. Tránh ARG và ENV cho secret
+### 7.1. Avoid `ARG` and `ENV` for Secrets
 
-Không truyền secret bằng ARG hoặc ENV:
+Never pass secrets using `ARG` or `ENV`:
 
 ~~~dockerfile
 ARG NPM_TOKEN
@@ -243,11 +243,11 @@ ENV NPM_TOKEN=$NPM_TOKEN
 RUN npm install
 ~~~
 
-ARG và ENV không phải cơ chế secret. Giá trị có thể bị lưu trong image metadata, history, build output hoặc được kế thừa vào container. Không dùng chúng cho password, token hay private key.
+`ARG` and `ENV` are not secret mechanisms. Values can persist in image metadata, history, build outputs, or be inherited by containers. Never use them for passwords, tokens, or private keys.
 
-### 7.2. Dùng BuildKit secret mount
+### 7.2. Use BuildKit Secret Mounts
 
-BuildKit cho phép mount secret tạm thời vào một lệnh RUN:
+BuildKit allows temporarily mounting secrets into a single `RUN` instruction:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -274,11 +274,11 @@ docker buildx build \
   .
 ~~~
 
-Secret được mount trong thời gian RUN và không được thêm vào layer như một file thông thường. Tuy nhiên, lệnh build vẫn có thể chủ động copy secret sang một vị trí khác, in nó ra log hoặc ghi vào artifact. Dockerfile và script cài đặt phải được review; secret mount không thể ngăn một lệnh độc hại sử dụng secret.
+The secret is mounted only during the `RUN` step and is not saved into the layer like a regular file. Still, build commands could explicitly copy the secret elsewhere, print it to logs, or embed it in artifacts. Review Dockerfiles and install scripts; a secret mount cannot stop a malicious script from exfiltrating a mounted secret.
 
-### 7.3. Dùng SSH mount khi cần truy cập repository riêng
+### 7.3. Use SSH Mounts for Private Repositories
 
-BuildKit hỗ trợ SSH mount để lệnh build dùng SSH agent hoặc key được cung cấp mà không COPY private key vào image:
+BuildKit supports SSH mounts so build commands use a provided SSH agent or key without `COPY`-ing private keys into the image:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -294,11 +294,11 @@ Build:
 docker buildx build --ssh default -t example/private-build:1.0 .
 ~~~
 
-Giới hạn SSH agent/key ở đúng build job và repository cần thiết. Kiểm tra script không xuất key hoặc ghi dữ liệu nhạy cảm vào layer.
+Restrict SSH agents/keys to the exact build job and repositories needed. Audit scripts so they do not export keys or write sensitive data into layers.
 
-### 7.4. Giới hạn build context bằng .dockerignore
+### 7.4. Restrict Build Context Using `.dockerignore`
 
-Không đưa file env, credential và thư mục quản trị vào build context nếu Dockerfile không cần:
+Exclude env files, credentials, and administrative directories from the build context if the Dockerfile does not need them:
 
 ~~~text
 .git
@@ -315,11 +315,11 @@ id_rsa
 id_ed25519
 ~~~
 
-Các pattern cần phù hợp cấu trúc dự án. Nếu build cần một file cấu hình mẫu không chứa secret, tạo file mẫu riêng và đưa vào context một cách có chủ đích. .dockerignore ngăn file được gửi vào build context; nó không xóa file đã nằm trong image cũ hoặc builder cache.
+Tailor patterns to your project structure. If a build needs a secret-free sample configuration file, create a separate template and include it intentionally. `.dockerignore` prevents files from entering the build context; it does not remove files already inside old images or builder caches.
 
-### 7.5. Dùng multi-stage và chỉ copy artifact cần thiết
+### 7.5. Use Multi-Stage Builds and Copy Only Required Artifacts
 
-Multi-stage giúp tách môi trường build khỏi runtime:
+Multi-stage builds separate build environments from runtime:
 
 ~~~dockerfile
 FROM golang:1.24 AS build
@@ -335,22 +335,22 @@ USER 65532:65532
 ENTRYPOINT ["/orders"]
 ~~~
 
-Chỉ artifact cần thiết được copy sang stage cuối. Điều này giảm toolchain và file build không cần thiết trong runtime image. Nếu stage build sử dụng secret, vẫn phải dùng secret mount và đánh giá cache; multi-stage không tự bảo vệ secret được ghi vào layer hoặc log của builder.
+Only required artifacts are copied into the final stage. This eliminates unnecessary toolchains and build files from the runtime image. If the build stage consumes secrets, you must still use secret mounts and audit caches; multi-stage builds do not shield secrets written into builder layers or logs.
 
-## 8. Rebuild image sạch
+## 8. Rebuilding a Clean Image
 
-Sau khi sửa nguồn:
+After fixing sources:
 
-1. Xóa tham chiếu secret khỏi Dockerfile, script và build context.
-2. Kiểm tra .dockerignore và pipeline để bảo đảm secret không được gửi vào builder.
-3. Dùng BuildKit secret hoặc SSH mount nếu build cần xác thực.
-4. Build lại từ base image tin cậy và source commit đã xác định.
-5. Dùng tag mới, duy nhất cho bản build đã sửa.
-6. Quét secret trên toàn bộ layer và metadata.
-7. Ghi nhận digest mới và provenance của build.
-8. Chỉ triển khai digest đã vượt qua kiểm tra.
+1. Remove secret references from Dockerfiles, scripts, and build contexts.
+2. Verify `.dockerignore` and pipelines ensure secrets are never sent to builders.
+3. Use BuildKit secret or SSH mounts if the build requires authentication.
+4. Rebuild from trusted base images and a verified source commit.
+5. Assign a new, unique tag for the fixed build.
+6. Scan all layers and metadata for secrets.
+7. Record the new digest and build provenance.
+8. Deploy only the digest passing all checks.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker buildx build \
@@ -361,11 +361,11 @@ docker buildx build \
   .
 ~~~
 
---no-cache buộc build không tái sử dụng cache cho các bước build thông thường, nhưng không phải lệnh xóa toàn bộ builder cache hoặc remote cache cũ. Secret mount vẫn là cách truyền credential phù hợp. Không dùng --no-cache như biện pháp thu hồi secret.
+`--no-cache` forces the build not to reuse layer caches for normal build steps, yet does not purge entire builder caches or old remote caches. Secret mounts remain the proper way to inject credentials. Never treat `--no-cache` as a secret revocation measure.
 
-### 8.1. Xác minh image mới
+### 8.1. Verifying the New Image
 
-Kiểm tra:
+Inspect:
 
 ~~~bash
 docker image history --no-trunc registry.example.com/team/orders-api:1.1.1
@@ -373,199 +373,199 @@ docker image inspect registry.example.com/team/orders-api:1.1.1
 trivy image --scanners secret registry.example.com/team/orders-api:1.1.1
 ~~~
 
-Quét layer-aware nếu scanner hỗ trợ; nếu không, trích xuất và quét từng layer theo quy trình điều tra. Xác nhận không còn file, biến môi trường, lệnh build hoặc metadata chứa secret cũ.
+Run layer-aware scans if supported by your scanner; otherwise extract and scan each layer following the investigation workflow. Confirm no files, environment variables, build commands, or metadata retain the old secret.
 
-Ghi lại digest image mới:
+Record the new image digest:
 
 ~~~bash
 docker image inspect --format '{{index .RepoDigests 0}}' registry.example.com/team/orders-api:1.1.1
 ~~~
 
-Nếu image được push qua registry, kiểm tra digest trên registry và triển khai bằng digest để tránh tag bị thay đổi ngoài dự kiến.
+When pushing via a registry, verify the registry digest and deploy by digest to avoid unexpected tag moves.
 
-## 9. Xử lý image cũ và bản sao đã phân phối
+## 9. Handling Old Images and Distributed Copies
 
-Khi image cũ đã chứa secret, cần xác định mọi nơi có thể giữ bản sao:
+When an older image held a secret, identify every location that could retain a copy:
 
-- Registry chính và các registry mirror.
-- Cache của builder hoặc remote build cache.
-- Node/container host đã pull image.
-- CI artifact, log và workspace.
-- Developer workstation, máy test và môi trường staging.
-- Backup registry hoặc snapshot storage.
-- Hệ thống proxy/cache ở giữa.
-- Image archive được lưu trong ticket hoặc kho artifact.
+- Primary registry and registry mirrors.
+- Builder caches or remote build caches.
+- Nodes/container hosts that pulled the image.
+- CI artifacts, logs, and workspaces.
+- Developer workstations, test machines, and staging environments.
+- Registry backups or snapshot storage.
+- Intermediate proxy/cache systems.
+- Image archives saved inside tickets or artifact stores.
 
-### 9.1. Tag, manifest và blob là các đối tượng khác nhau
+### 9.1. Tags, Manifests, and Blobs Are Distinct Objects
 
-Xóa tag thường chỉ bỏ một tham chiếu tới manifest. Manifest có thể vẫn tồn tại nếu tag khác còn tham chiếu. Blob layer chỉ có thể được thu gom khi không còn manifest nào tham chiếu và registry thực hiện garbage collection theo chính sách.
+Deleting a tag usually removes only one reference to a manifest. The manifest can remain if another tag points to it. Layer blobs are reclaimed only when zero manifests reference them and the registry runs garbage collection per policy.
 
-Ngay cả khi registry đã xóa manifest và blob, bản sao đã pull về node, cache, backup hoặc máy developer vẫn có thể còn. Xóa image khỏi registry không phải cách thu hồi secret.
+Even after a registry purges manifests and blobs, copies pulled onto nodes, caches, backups, or developer machines can persist. Deleting an image from a registry is not a secret revocation method.
 
-### 9.2. Thay tag không đảm bảo mọi consumer dùng image mới
+### 9.2. Updating a Tag Does Not Ensure Every Consumer Uses the New Image
 
-Nếu triển khai theo tag mutable như latest hoặc 1.0, một số node có thể vẫn giữ image cũ trong cache. Cần cập nhật deployment theo digest mới, rollout container và xác minh từng workload đang chạy image digest đã phê duyệt.
+If deploying via mutable tags like `latest` or `1.0`, some nodes may hold the old image in cache. Update deployments to the new digest, roll out new containers, and verify every workload runs the approved digest.
 
-Không chỉ push tag mới rồi giả định các container đang chạy tự thay image. Container hiện tại không tự cập nhật layer khi tag registry thay đổi.
+Never push a new tag and assume running containers swap images on their own. Existing containers do not update layers when registry tags change.
 
-### 9.3. Dọn cache và artifact
+### 9.3. Cleaning Caches and Artifacts
 
-Sau khi rebuild và rollout:
+After rebuilding and rolling out:
 
-- Dọn builder cache cũ theo chính sách và xác định phạm vi ảnh hưởng.
-- Xóa remote cache có thể chứa layer trung gian nhạy cảm.
-- Xử lý CI artifacts, logs và workspace theo retention.
-- Xóa hoặc hạn chế image cũ trên registry theo quy trình quản trị.
-- Thực hiện garbage collection theo hướng dẫn của registry sau khi manifest không còn tham chiếu.
-- Lập kế hoạch cho mirror, backup và node offline.
+- Purge old builder caches per policy after assessing impact.
+- Delete remote caches that may hold sensitive intermediate layers.
+- Handle CI artifacts, logs, and workspaces per retention rules.
+- Delete or restrict old images in the registry per governance workflows.
+- Run registry garbage collection per vendor guidance once manifests are unreferenced.
+- Plan remediation for mirrors, backups, and offline nodes.
 
-Không chạy lệnh prune diện rộng trên host production chỉ để xử lý một image nếu chưa đánh giá tác động tới workload khác. Ưu tiên công cụ quản trị registry và builder với phạm vi chọn lọc, có kiểm tra trước/sau.
+Never run sweeping prune commands on production hosts just to clear one image without evaluating impacts on other workloads. Prefer targeted registry and builder administration tools with before/after verification.
 
-## 10. Điều tra mức độ lộ secret
+## 10. Investigating Secret Exposure Scope
 
-Sau khi thu hồi hoặc thay credential, đánh giá việc sử dụng bất thường trong khoảng thời gian secret có thể đã bị lộ:
+After revoking or rotating credentials, evaluate anomalous activity across the exposure window:
 
-- Xác định thời điểm secret lần đầu xuất hiện trong layer hoặc log.
-- Xác định lần push đầu tiên và các lần tag/pull tiếp theo nếu registry có audit.
-- Kiểm tra danh tính, IP, thời gian và repository truy cập.
-- Xem credential có quyền đọc hay ghi, quyền quản trị hoặc quyền truy cập nhiều dự án không.
-- Kiểm tra hoạt động API, tạo token mới, thay đổi cấu hình hoặc truy cập dữ liệu.
-- Đánh giá image đã được chia sẻ cho đối tác, runner hoặc môi trường ngoài tổ chức chưa.
-- Kiểm tra Git history, cache, backup và artifact CI.
+- Determine when the secret first appeared in a layer or log.
+- Identify the first push and subsequent tags/pulls if the registry keeps audit logs.
+- Review accessing identities, IPs, timestamps, and repositories.
+- Assess whether the credential granted read/write access, admin privileges, or multi-project scope.
+- Check API activity, newly minted tokens, configuration edits, or data access.
+- Assess whether the image was shared with partners, external runners, or outside environments.
+- Audit Git history, caches, backups, and CI artifacts.
 
-Không kết luận rằng secret chưa bị sử dụng chỉ vì không thấy log. Hệ thống có thể không lưu đủ audit hoặc log đã hết retention. Ghi rõ khoảng trống quan sát trong báo cáo sự cố.
+Never conclude a secret was unused solely because logs show nothing. Systems might lack full auditing or logs may have expired past retention. Document observability gaps in the incident report.
 
-### 10.1. Phân loại theo loại secret
+### 10.1. Actions by Secret Type
 
-| Loại secret | Hành động thu hồi/thay thế |
+| Secret Type | Revocation / Rotation Action |
 |---|---|
-| Password người dùng/service | Đổi password, vô hiệu session và kiểm tra đăng nhập |
-| API token | Revoke token cũ, tạo token mới với scope tối thiểu |
-| Cloud access key | Disable/delete key, phát hành credential mới qua IAM |
-| Registry token | Revoke token, thay credential CI và kiểm tra pull/push audit |
-| SSH private key | Loại public key tương ứng khỏi authorized keys hoặc hệ thống tin cậy; tạo cặp mới |
-| TLS private key/certificate | Thay key/certificate, revoke certificate cũ nếu phù hợp |
-| Signing key | Thu hồi key theo quy trình tin cậy, đánh giá chữ ký và phát hành trust metadata mới |
-| Database credential | Rotate password/user secret, kiểm tra connection và quyền của account |
+| User/service password | Change password, invalidate sessions, and review logins |
+| API token | Revoke old token, issue new least-privilege token |
+| Cloud access key | Disable/delete key, issue new credentials via IAM |
+| Registry token | Revoke token, update CI credentials, and inspect pull/push audit logs |
+| SSH private key | Remove corresponding public key from `authorized_keys` or trust systems; generate new pair |
+| TLS private key/certificate | Replace key/certificate, revoke old certificate if appropriate |
+| Signing key | Revoke key per trust workflow, audit signatures, and publish updated trust metadata |
+| Database credential | Rotate password/user secret, inspect connections and account privileges |
 
-Với signing key hoặc CA private key, ảnh hưởng có thể lan tới tính xác thực của nhiều artifact hoặc certificate. Cần kích hoạt quy trình incident response và PKI/key management chuyên trách, xác định artifact đã ký trong khoảng thời gian rủi ro và xử lý trust theo chính sách.
+For signing keys or CA private keys, impact can extend to the authenticity of numerous artifacts or certificates. Trigger dedicated incident response and PKI/key management workflows, inventory artifacts signed during the exposure window, and remediate trust per policy.
 
-## 11. Ví dụ quy trình ứng phó sự cố
+## 11. Incident Response Workflow Example
 
-Giả sử scanner phát hiện token của private package registry trong layer 4 của image orders-api:1.0. File .npmrc đã bị xóa trong layer 6 nhưng vẫn tồn tại trong layer 4.
+Suppose a scanner detects a private package registry token in layer 4 of `orders-api:1.0`. The `.npmrc` file was deleted in layer 6, yet still persists in layer 4.
 
 ~~~text
-Phát hiện
+Detection
   |
   v
-Ghi nhận image digest, layer, build commit và pipeline
+Record image digest, layer, build commit, and pipeline
   |
   v
-Revoke token cũ tại package registry
+Revoke old token at the package registry
   |
   v
-Kiểm tra audit log và phạm vi repository/token
+Review audit logs and repository/token scope
   |
   v
-Tạo token mới, scope chỉ đọc package cần thiết
+Generate new read-only token scoped to required packages
   |
   v
-Sửa Dockerfile dùng BuildKit secret mount
+Update Dockerfile to use BuildKit secret mount
   |
   v
-Build image mới, quét mọi layer và metadata
+Build new image, scan all layers and metadata
   |
   v
-Push digest mới và rollout workload
+Push new digest and roll out workloads
   |
   v
-Xác minh runtime dùng digest mới
+Verify runtime runs the new digest
   |
   v
-Xử lý tag, manifest, cache, artifact và bản sao cũ
+Dispose of old tags, manifests, caches, artifacts, and copies
   |
   v
-Ghi nhận bằng chứng, nguyên nhân và biện pháp phòng ngừa
+Document evidence, root cause, and preventive controls
 ~~~
 
-Thứ tự ưu tiên là vô hiệu hóa credential có thể bị lộ, sau đó thay đổi cách build và triển khai image sạch. Dọn image cũ là bước xử lý dữ liệu tồn lưu, không phải biện pháp thay thế thu hồi token.
+Priority goes to invalidating the potentially exposed credential, then fixing the build and deploying a clean image. Cleaning up old images handles residual data—it never substitutes for token revocation.
 
-## 12. Ngăn secret xuất hiện trong build pipeline
+## 12. Preventing Secrets from Entering Build Pipelines
 
-Một pipeline an toàn cần kiểm soát cả source, context, builder, log, cache và registry:
+A secure pipeline controls source, context, builder, logs, caches, and registries:
 
-- Quét secret trước khi build và chặn commit chứa credential.
-- Review Dockerfile để phát hiện ARG/ENV hoặc lệnh RUN có secret.
-- Dùng BuildKit secret/SSH mount thay cho COPY credential.
-- Dùng .dockerignore loại file bí mật khỏi build context.
-- Không chạy build với home directory hoặc workspace chứa credential ngoài nhu cầu.
-- Giới hạn quyền của token build và thời hạn sống.
-- Tách credential đọc dependency khỏi credential push image.
-- Không in biến môi trường, file cấu hình hoặc command line nhạy cảm ra log.
-- Bảo vệ remote cache và artifact giống như registry.
-- Quét image theo digest trước khi phát hành.
-- Lưu SBOM, provenance và kết quả scan gắn với digest cụ thể.
-- Không cho phép tag mutable vượt qua chính sách phát hành mà không có xác minh.
+- Scan for secrets pre-build and block commits containing credentials.
+- Review Dockerfiles to catch `ARG`/`ENV` or `RUN` commands embedding secrets.
+- Use BuildKit secret/SSH mounts instead of `COPY`-ing credentials.
+- Use `.dockerignore` to exclude secret files from build contexts.
+- Avoid running builds in home directories or workspaces holding unrelated credentials.
+- Scope build tokens to least privilege with short lifetimes.
+- Separate credentials used to fetch dependencies from credentials used to push images.
+- Never print environment variables, config files, or sensitive command lines to logs.
+- Secure remote caches and artifacts with registry-equivalent controls.
+- Scan images by digest before publishing.
+- Store SBOMs, provenance, and scan results bound to specific digests.
+- Block mutable tags from bypassing release policy without verification.
 
-### 12.1. Secret theo từng bước build
+### 12.1. Per-Step Build Secrets
 
-Một bước build chỉ nên nhận đúng secret cần cho công việc đó. Ví dụ bước tải private dependency cần token read-only cho một registry, không cần cloud administrator key hoặc credential production database.
+A build step should receive only the exact secret needed for that task. For example, fetching private dependencies needs a read-only token for one registry—not cloud administrator keys or production database credentials.
 
-Nếu build gồm nhiều stage, chỉ mount secret vào lệnh thực sự cần. Không đặt secret ở ENV toàn stage hoặc truyền nó qua build arg rồi để các lệnh khác kế thừa.
+In multi-stage builds, mount secrets strictly into the instruction needing them. Never set secrets in stage-wide `ENV` or pass them via build args inherited by subsequent commands.
 
-### 12.2. Bảo vệ log và provenance
+### 12.2. Protecting Logs and Provenance
 
-Build log có thể ghi lại lệnh đã mở rộng biến hoặc output của package manager. Bật masking trong CI nhưng không coi masking là bảo vệ tuyệt đối; chuỗi được encode, chia nhỏ hoặc in theo định dạng khác có thể vượt bộ lọc.
+Build logs can capture expanded command variables or package manager output. Enable CI log masking, yet never rely on masking as absolute protection; encoded, split, or reformatted strings can slip past filters.
 
-Provenance và metadata build giúp truy vết source, builder và tham số. Không đưa giá trị secret vào build argument hoặc metadata. Kiểm tra artifact provenance để bảo đảm nó không chứa dữ liệu nhạy cảm.
+Provenance and build metadata trace sources, builders, and parameters. Never place secret values inside build arguments or metadata. Inspect provenance artifacts to verify no sensitive data leaked into them.
 
-## 13. Các hiểu lầm thường gặp
+## 13. Common Misconceptions
 
-| Hiểu lầm | Thực tế |
+| Misconception | Reality |
 |---|---|
-| Xóa secret ở layer cuối là đủ | Layer trước vẫn có thể chứa dữ liệu gốc |
-| Secret không thấy trong container đang chạy nghĩa là an toàn | Image archive vẫn có thể chứa layer cũ |
-| Đổi tag là đã xóa image cũ | Tag chỉ là tham chiếu; manifest/blob và bản sao khác có thể còn |
-| Xóa image trên registry là thu hồi token | Credential vẫn hiệu lực cho tới khi được revoke/rotate |
-| Dùng ARG an toàn hơn ENV | ARG cũng có thể lộ qua history, lệnh build, metadata hoặc cache |
-| Multi-stage tự động xóa mọi dấu vết | Stage trung gian, cache và log có thể giữ dữ liệu |
-| .dockerignore sửa được image đã build | Nó chỉ tác động build context của lần build mới |
-| Image scanner nào cũng quét layer đã bị xóa | Phải xác minh scanner có kiểm tra toàn bộ layer hay chỉ filesystem hợp nhất |
-| Secret trong private registry không cần xử lý | Người có quyền registry, mirror, cache hoặc artifact vẫn có thể lấy được |
+| Deleting a secret in the final layer is enough | Earlier layers can still retain the original data |
+| Secret absent in running container means safe | Image archives can still contain old layers |
+| Updating a tag deletes the old image | Tags are only pointers; manifests/blobs and copies may remain |
+| Deleting the registry image revokes the token | Credentials stay active until explicitly revoked/rotated |
+| `ARG` is safer than `ENV` | `ARG` can still leak via history, build commands, metadata, or caches |
+| Multi-stage automatically scrubs all traces | Intermediate stages, caches, and logs can hold data |
+| `.dockerignore` fixes an already-built image | It affects only the build context of future builds |
+| Every image scanner inspects deleted layers | Verify whether your scanner checks all layers or only the merged filesystem |
+| Secrets in a private registry need no remediation | Anyone with registry, mirror, cache, or artifact access can extract them |
 
-## 14. Checklist khi phát hiện secret trong image
+## 14. Checklist When a Secret Is Detected in an Image
 
-- Đã xác định repository, tag, digest, layer index và đường dẫn file/metadata.
-- Đã xác định loại credential, chủ sở hữu, scope và thời điểm có thể bị lộ.
-- Đã revoke hoặc disable credential cũ.
-- Đã phát hành credential mới với quyền tối thiểu nếu còn nhu cầu.
-- Đã kiểm tra audit log và hoạt động bất thường trong phạm vi quan sát.
-- Đã xác định registry, mirror, node, cache, backup và artifact có bản sao.
-- Đã sửa Dockerfile, build script và build context.
-- Đã dùng secret mount hoặc SSH mount khi build cần xác thực.
-- Đã loại file bí mật khỏi context bằng .dockerignore.
-- Đã build image mới từ source/base image tin cậy.
-- Đã quét image mới trên toàn bộ layer và metadata.
-- Đã triển khai theo digest mới và xác minh workload thực tế.
-- Đã xử lý tag, manifest, blob, remote cache và artifact cũ theo chính sách.
-- Đã ghi nhận bằng chứng, nguyên nhân gốc và hành động phòng ngừa.
+- Repository, tag, digest, layer index, and file/metadata path recorded.
+- Credential type, owner, scope, and potential exposure window identified.
+- Old credential revoked or disabled.
+- New least-privilege credential issued if still needed.
+- Audit logs and anomalous activity checked within observable limits.
+- Registries, mirrors, nodes, caches, backups, and artifacts holding copies identified.
+- Dockerfile, build scripts, and build context fixed.
+- Secret mount or SSH mount adopted where builds require authentication.
+- Secret files excluded from context via `.dockerignore`.
+- New image built from trusted sources/base images.
+- New image scanned across all layers and metadata.
+- Deployed by new digest and verified on live workloads.
+- Old tags, manifests, blobs, remote caches, and artifacts disposed of per policy.
+- Evidence, root cause, and preventive actions documented.
 
-## 15. Checklist phòng ngừa trong CI/CD
+## 15. CI/CD Prevention Checklist
 
-- Secret scanner chạy trước khi build và có chính sách chặn phát hành.
-- Dockerfile không dùng ARG/ENV để lưu credential.
-- BuildKit secret/SSH mount được dùng cho dependency riêng tư.
-- Build context được giới hạn và .dockerignore có kiểm tra.
-- Token build có scope tối thiểu, thời hạn ngắn và có thể revoke.
-- Build log không chứa secret hoặc output nhạy cảm.
-- Builder cache và remote cache có quyền truy cập/retention phù hợp.
-- Image được quét theo digest trước khi push hoặc promote.
-- Kết quả scan và provenance gắn với đúng digest.
-- Registry audit và quy trình thu hồi credential đã được kiểm tra.
-- Quy trình xử lý tag/manifest/blob và cache có người chịu trách nhiệm.
+- Secret scanner runs pre-build with release-blocking policies.
+- Dockerfiles never use `ARG`/`ENV` to hold credentials.
+- BuildKit secret/SSH mounts used for private dependencies.
+- Build context minimized and `.dockerignore` reviewed.
+- Build tokens are least-privilege, short-lived, and revocable.
+- Build logs free of secrets and sensitive outputs.
+- Builder caches and remote caches have proper access controls and retention.
+- Images scanned by digest prior to push or promotion.
+- Scan results and provenance bound to exact digests.
+- Registry auditing and credential revocation procedures tested.
+- Ownership assigned for tag/manifest/blob and cache lifecycle cleanup.
 
-## 16. Nguyên tắc kết luận
+## 16. Concluding Principles
 
-Secret từng được ghi vào image layer phải được xem là đã lộ, kể cả khi file bị xóa ở layer sau và không xuất hiện trong filesystem cuối. Kiểm tra Docker history, image config, scanner layer-aware và archive của từng layer; bảo vệ kết quả quét vì chính nó có thể chứa dữ liệu nhạy cảm.
+Any secret ever written to an image layer must be treated as compromised, even if deleted in a later layer and invisible in the final filesystem. Inspect Docker history, image configs, layer-aware scanners, and per-layer archives; protect scan outputs because those outputs themselves may contain sensitive details.
 
-Khi phát hiện, thu hồi hoặc vô hiệu hóa credential trước, kiểm tra dấu hiệu sử dụng trái phép, rồi phát hành khóa/token mới với quyền tối thiểu. Sửa build pipeline bằng BuildKit secret hoặc SSH mount, giới hạn build context, build lại image sạch và triển khai theo digest đã xác minh. Cuối cùng xử lý bản sao cũ trong registry, cache, artifact, node và backup theo chính sách. Rebuild và xóa image giúp loại bỏ dữ liệu tồn lưu; chỉ thu hồi hoặc thay khóa mới làm secret cũ mất hiệu lực.
+Upon discovery, revoke or disable credentials first, investigate unauthorized usage, and issue least-privilege replacements. Remediate build pipelines with BuildKit secret or SSH mounts, constrain build contexts, rebuild clean images, and deploy by verified digest. Finally, clean up old copies in registries, caches, artifacts, nodes, and backups per policy. Rebuilding and deleting images removes residual data; only revocation or key rotation renders old secrets invalid.

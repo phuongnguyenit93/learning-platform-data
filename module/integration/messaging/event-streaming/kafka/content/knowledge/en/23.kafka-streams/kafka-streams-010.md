@@ -1,22 +1,22 @@
-# Join giữa KStream, KTable và GlobalKTable
+# Joins Between KStream, KTable, and GlobalKTable
 
-## Chọn đúng kiểu join trong Kafka Streams
+## Choosing the Right Join Type in Kafka Streams
 
-Kafka Streams cung cấp ba abstraction thường dùng khi kết hợp dữ liệu:
+Kafka Streams provides three abstractions commonly used when combining data:
 
-- **KStream** biểu diễn một chuỗi event. Mỗi record là một sự kiện độc lập; nhiều record có thể cùng key.
-- **KTable** biểu diễn trạng thái mới nhất theo key. Một record mới cập nhật giá trị của key; tombstone xóa key khỏi trạng thái.
-- **GlobalKTable** cũng biểu diễn trạng thái mới nhất theo key, nhưng toàn bộ dữ liệu của bảng được sao chép đến từng instance Kafka Streams.
+- **KStream** represents a stream of events. Each record is an independent event; multiple records can share the same key.
+- **KTable** represents the latest state per key. A new record updates the key's value; a tombstone removes the key from state.
+- **GlobalKTable** also represents the latest state per key, but the entire table dataset is replicated to every Kafka Streams instance.
 
-Join giữa các abstraction này giúp enrich event bằng dữ liệu tham chiếu, kết hợp hai luồng sự kiện hoặc duy trì một read model. Điểm quyết định không chỉ là cú pháp `join()`, mà còn là key dùng để tra cứu, partitioning, thời điểm trạng thái được nhìn thấy, chi phí repartition và kích thước state store.
+Joining these abstractions lets you enrich events with reference data, combine two event streams, or maintain a read model. The critical decision is not just the `join()` syntax, but also the lookup key, partitioning, when state becomes visible, repartitioning costs, and state store size.
 
-Trong module KAFKA, cần phân biệt rõ KStream-KTable join với KStream-GlobalKTable join: KTable join thường cần co-partitioning theo key, còn GlobalKTable cho phép tra cứu bằng một key khác thông qua mapper vì toàn bộ bảng được nhân bản trên mỗi instance.
+In the KAFKA module, it is essential to distinguish KStream-KTable joins from KStream-GlobalKTable joins: KTable joins normally require key-based co-partitioning, whereas GlobalKTable allows lookups using a different key via a mapper because the full table is replicated on every instance.
 
-## 1. Hiểu ba abstraction trước khi join
+## 1. Understanding the Three Abstractions Before Joining
 
-### 1.1 KStream: event không bị thay thế theo key
+### 1.1 KStream: Events Are Not Replaced by Key
 
-KStream là luồng record append-only theo góc nhìn xử lý. Nếu topic nhận ba event cho `order-42`, stream có thể chứa cả ba:
+KStream is an append-only record stream from a processing viewpoint. If a topic receives three events for `order-42`, the stream can contain all three:
 
 ```text
 key=order-42 value=OrderPlaced
@@ -24,46 +24,46 @@ key=order-42 value=AddressChanged
 key=order-42 value=OrderPaid
 ```
 
-Mỗi record là một sự kiện cần xử lý. KStream không tự giữ một giá trị duy nhất mới nhất cho key.
+Each record is an event to process. KStream does not retain only one latest value per key.
 
-### 1.2 KTable: trạng thái mới nhất theo key
+### 1.2 KTable: Latest State by Key
 
-KTable diễn giải topic changelog theo key. Record mới cho một key thay thế giá trị hiện tại trong bảng:
+KTable interprets a changelog topic by key. A new record for a key replaces its current value in the table:
 
 ```text
 key=customer-7 value={name: "An", tier: "silver"}
 key=customer-7 value={name: "An", tier: "gold"}
 ```
 
-Sau record thứ hai, trạng thái KTable của `customer-7` là `tier=gold`. KTable thường được materialize vào state store để tra cứu nhanh.
+After the second record, the KTable state for `customer-7` is `tier=gold`. KTables are typically materialized into state stores for fast lookups.
 
-Nếu record có key và value `null`, đó là tombstone: key bị xóa khỏi trạng thái KTable. Tombstone khác với một object có các trường rỗng.
+If a record has a key and a `null` value, it is a tombstone: the key is removed from KTable state. A tombstone is distinct from an object with empty fields.
 
-### 1.3 GlobalKTable: bản sao đầy đủ trên mỗi instance
+### 1.3 GlobalKTable: Full Copy on Every Instance
 
-GlobalKTable cũng giữ trạng thái mới nhất theo key, nhưng mọi instance của Kafka Streams application nhận toàn bộ partition của topic bảng và duy trì bản sao cục bộ đầy đủ.
+GlobalKTable also keeps the latest state per key, but every instance of the Kafka Streams application receives all partitions of the table topic and maintains a full local copy.
 
-Điều này cho phép một stream record tra cứu GlobalKTable bằng một key được tính từ value, không cần hai input co-partition theo cùng key. Đổi lại, mỗi instance phải lưu và cập nhật toàn bộ bảng; chi phí storage, network và restore tăng theo số instance.
+This allows a stream record to query GlobalKTable using a key computed from the value, without needing both inputs co-partitioned by the same key. In return, every instance must store and update the full table; storage, network, and restore costs grow with instance count.
 
-### 1.4 So sánh nhanh
+### 1.4 Quick Comparison
 
-| Đặc điểm | KStream | KTable | GlobalKTable |
+| Characteristic | KStream | KTable | GlobalKTable |
 |---|---|---|---|
-| Ý nghĩa | Event stream | Trạng thái mới nhất theo key | Trạng thái đầy đủ được nhân bản |
-| Nhiều record cùng key | Tất cả đều là event | Record mới cập nhật giá trị | Record mới cập nhật giá trị |
-| Tombstone | Không phải mô hình xóa trạng thái mặc định | Xóa key khỏi table | Xóa key khỏi global table |
-| State store | Không bắt buộc | Thường được materialize khi cần join/state | Global state store |
-| Join key | Record key hoặc mapper tùy join | Join theo key chung | Có thể dùng mapper để tra cứu key khác |
-| Co-partitioning | Tùy loại join | Cần với KStream-KTable join | Không cần với KStream-GlobalKTable join |
-| Phạm vi dữ liệu trên mỗi instance | Theo partition được giao | Theo partition được giao | Toàn bộ bảng trên mỗi instance |
+| Meaning | Event stream | Latest state by key | Full replicated state |
+| Multiple records with same key | All are events | New record updates value | New record updates value |
+| Tombstone | Not a default state-deletion model | Deletes key from table | Deletes key from global table |
+| State store | Not required | Usually materialized for joins/state | Global state store |
+| Join key | Record key or mapper depending on join | Joined by shared key | Can use mapper to look up another key |
+| Co-partitioning | Depends on join type | Required for KStream-KTable joins | Not required for KStream-GlobalKTable joins |
+| Data scope per instance | Assigned partitions | Assigned partitions | Entire table on every instance |
 
-## 2. KStream-KTable join
+## 2. KStream-KTable Join
 
-### 2.1 Cách hoạt động
+### 2.1 How It Works
 
-KStream-KTable join tra cứu giá trị hiện tại của KTable bằng **record key của KStream**. Với mỗi stream record, Kafka Streams tìm giá trị table có cùng key rồi gọi `ValueJoiner` để tạo kết quả.
+A KStream-KTable join looks up the current KTable value using the **KStream record key**. For each stream record, Kafka Streams looks up the table value with the same key and invokes `ValueJoiner` to produce the result.
 
-Ví dụ topic `orders-by-customer` có key là `customerId`; KTable `customers` cũng có key là `customerId`:
+For example, topic `orders-by-customer` is keyed by `customerId`; KTable `customers` is also keyed by `customerId`:
 
 ```mermaid
 flowchart LR
@@ -72,11 +72,11 @@ flowchart LR
     J --> O[enriched-orders\nKStream]
 ```
 
-Nếu stream record có key `customer-7`, join lấy trạng thái customer hiện tại của `customer-7`. Join này không cần cửa sổ thời gian như KStream-KStream join.
+If a stream record has key `customer-7`, the join retrieves the current customer state for `customer-7`. This join does not require a time window like a KStream-KStream join.
 
-### 2.2 Ví dụ Java DSL với key đã tương thích
+### 2.2 Java DSL Example with Compatible Keys
 
-Giả sử event stream và customer table đều được partition theo `customerId`:
+Suppose both the event stream and customer table are partitioned by `customerId`:
 
 ```java
 KStream<String, OrderEvent> orders = builder.stream(
@@ -106,13 +106,13 @@ enriched.to(
 );
 ```
 
-`orderEventSerde`, `customerSerde` và `enrichedOrderSerde` là Serde đã được ứng dụng cấu hình, ví dụ JSON hoặc Avro. Kết quả giữ key của KStream đầu vào, tức `customerId`.
+`orderEventSerde`, `customerSerde`, and `enrichedOrderSerde` are application-configured Serdes, such as JSON or Avro. The output preserves the key of the input KStream, i.e., `customerId`.
 
-### 2.3 Inner join và left join
+### 2.3 Inner Join and Left Join
 
-`join()` là inner join: chỉ tạo kết quả khi có giá trị KTable tương ứng với key của stream record.
+`join()` is an inner join: it only emits output when a matching KTable value exists for the stream record's key.
 
-`leftJoin()` giữ stream record ngay cả khi không tìm thấy giá trị table:
+`leftJoin()` preserves stream records even when no table value is found:
 
 ```java
 KStream<String, EnrichedOrder> enriched = orders.leftJoin(
@@ -127,31 +127,31 @@ KStream<String, EnrichedOrder> enriched = orders.leftJoin(
 );
 ```
 
-Với left join, `customer` có thể là `null`. ValueJoiner phải xử lý trường hợp này; không gọi `customer.name()` mà không kiểm tra.
+With a left join, `customer` can be `null`. The ValueJoiner must handle this case; do not call `customer.name()` without checking.
 
-### 2.4 Join dùng trạng thái table tại thời điểm xử lý
+### 2.4 Joins Use Table State at Processing Time
 
-KStream-KTable join là non-windowed join. Với KTable không versioned, mỗi stream record tra cứu giá trị hiện có trong state store khi record được xử lý. Nếu customer vừa được cập nhật nhưng update chưa đến state store của instance xử lý stream, event có thể được enrich bằng giá trị cũ.
+A KStream-KTable join is a non-windowed join. With non-versioned KTables, each stream record queries whatever value currently sits in the state store when the record is processed. If a customer was just updated but the update has not reached the state store of the instance processing the stream, the event may be enriched with the old value.
 
-Khi KTable thay đổi, Kafka Streams không tự phát lại mọi stream record cũ để tạo kết quả join mới. Table update chỉ thay đổi trạng thái được dùng cho các stream record tiếp theo.
+When a KTable changes, Kafka Streams does not automatically replay all past stream records to generate new join outputs. Table updates only change the state seen by subsequent stream records.
 
-Nếu yêu cầu tra cứu trạng thái theo event time trong quá khứ, hãy nghiên cứu versioned state store/KTable và semantics temporal join của phiên bản Kafka Streams đang dùng. Không giả định KStream-KTable join mặc định là join theo timestamp hoặc đồng bộ tuyệt đối giữa hai topic.
+If your requirements call for looking up historical table state as of an event's timestamp, examine versioned state stores/KTables and temporal join semantics in your Kafka Streams version. Never assume a KStream-KTable join is time-aligned or strictly synchronized across two topics by default.
 
-## 3. Co-partitioning: điều kiện quan trọng của KStream-KTable
+## 3. Co-Partitioning: Critical Requirement for KStream-KTable
 
-### 3.1 Vì sao phải co-partition?
+### 3.1 Why Co-Partitioning Is Needed
 
-KStream-KTable join chạy phân tán. Mỗi task xử lý một tập partition của stream và cần truy cập phần KTable tương ứng với cùng key. Vì vậy, hai input phải có partitioning tương thích:
+A KStream-KTable join runs in a distributed fashion. Each task handles a subset of stream partitions and must access the matching KTable partition for the same keys. Therefore, both inputs must have compatible partitioning:
 
-- Cùng số partition.
-- Dùng cùng cách phân vùng key/partitioner tương thích.
-- Cùng key phải ánh xạ vào partition tương ứng ở cả hai topic.
+- Same partition count.
+- Same key partitioning rule / compatible partitioner.
+- Identical keys must map to corresponding partitions on both topics.
 
-Ví dụ, nếu `customer-7` nằm ở partition 2 của stream nhưng partition 0 của table, task xử lý stream partition 2 không thể mặc nhiên tìm được table row trong state store cục bộ của task đó.
+For instance, if `customer-7` sits in partition 2 of the stream but partition 0 of the table, the task processing stream partition 2 cannot find that table row in its local state store.
 
-### 3.2 Kiểm tra partition count và key strategy
+### 3.2 Verifying Partition Count and Key Strategy
 
-Trước khi join, kiểm tra metadata của hai topic:
+Before joining, inspect metadata for both topics:
 
 ```bash
 kafka-topics.sh --bootstrap-server kafka-1:9092 \
@@ -161,15 +161,15 @@ kafka-topics.sh --bootstrap-server kafka-1:9092 \
   --describe --topic customers
 ```
 
-Đếm partition và xác nhận producer dùng cùng key semantics. Cùng partition count là điều kiện cần nhưng chưa đủ nếu hai producer dùng partitioner hoặc custom partition mapping khác nhau.
+Check partition counts and confirm producers use identical key semantics. Equal partition counts are necessary but not sufficient if two producers use different partitioners or custom partition mappings.
 
-Không thay đổi partition count của một topic tham gia join mà chưa đánh giá tác động. Khi số partition thay đổi, hash key có thể ánh xạ sang partition khác và phá co-partitioning/order assumptions.
+Do not alter the partition count of a topic participating in a join without evaluating the consequences. When partition counts change, hashed keys can map to different partitions and break co-partitioning/ordering assumptions.
 
-### 3.3 Khi key của stream khác key tra cứu
+### 3.3 When the Stream Key Differs from the Lookup Key
 
-Thực tế, `orders` thường có key là `orderId`, trong khi `customers` có key là `customerId`. KStream-KTable join không tự đọc `customerId` bên trong value để tra cứu KTable; join mặc định dùng record key.
+In practice, `orders` is often keyed by `orderId`, while `customers` is keyed by `customerId`. A KStream-KTable join does not automatically read `customerId` inside the value to query the KTable; joins use the record key by default.
 
-Có thể đổi key của stream trước khi join:
+You can re-key the stream before joining:
 
 ```java
 KStream<String, OrderEvent> ordersByCustomer = orders
@@ -186,21 +186,21 @@ KStream<String, EnrichedOrder> enriched = ordersByCustomer.join(
 );
 ```
 
-`selectKey()` thay đổi record key sang `customerId`. `repartition()` ghi stream qua internal repartition topic để phân phối lại theo key mới trước join. KTable vẫn phải có partition count và partitioning tương thích với key `customerId`.
+`selectKey()` changes the record key to `customerId`. `repartition()` writes the stream through an internal repartition topic to redistribute by the new key before the join. The KTable must still have a compatible partition count and partitioning for `customerId` keys.
 
-Các phiên bản Kafka Streams hiện đại có thể tự chèn repartition node sau một số thao tác đổi key khi phát hiện join cần repartition. Dùng `repartition()` tường minh khi muốn kiểm soát rõ ràng topology và Serde; kiểm tra `Topology.describe()` để biết internal topic nào thực sự được tạo.
+Modern Kafka Streams versions can automatically insert a repartition node after certain key-changing operations when detecting a join that needs repartitioning. Use `repartition()` explicitly when you want direct control over topology and Serdes; inspect `Topology.describe()` to see which internal topics are actually created.
 
-### 3.4 Chi phí repartition
+### 3.4 Repartitioning Cost
 
-Repartition tạo thêm topic nội bộ, serialize/deserialize record và network traffic. Nó có thể tăng latency, disk I/O và consumer lag. Nếu join là đường xử lý nóng, cân nhắc producer phát stream ngay từ đầu với key phù hợp hoặc thiết kế topic theo access pattern.
+Repartitioning introduces an internal topic, record serialization/deserialization, and network traffic. It can raise latency, disk I/O, and consumer lag. If the join sits on a hot path, consider having producers publish the stream already keyed properly or designing topics around access patterns.
 
-Không đổi key chỉ để join cho thuận tiện nếu key mới làm mất partitioning/order cần thiết cho bước xử lý sau. Sau join, có thể chọn lại key theo aggregate ID, nhưng các thao tác key-changing tiếp theo có thể yêu cầu repartition khác.
+Do not change keys just for convenience in a join if the new key breaks partitioning/ordering required downstream. After joining, you can re-key back to an aggregate ID, though subsequent key-changing operations may require another repartition.
 
-## 4. KStream-GlobalKTable join
+## 4. KStream-GlobalKTable Join
 
-### 4.1 GlobalKTable giải quyết bài toán lookup key khác
+### 4.1 GlobalKTable Solves Differing Lookup Keys
 
-GlobalKTable cho phép stream record dùng một mapper để tính key tra cứu từ key/value của record. Ví dụ `orders` có key `orderId`, nhưng cần tìm customer bằng `order.customerId()`:
+GlobalKTable lets stream records use a mapper to compute a lookup key from the record's key/value. For example, `orders` is keyed by `orderId`, yet needs to look up customers by `order.customerId()`:
 
 ```mermaid
 flowchart LR
@@ -209,9 +209,9 @@ flowchart LR
     J --> O[enriched-orders\nKStream keyed by orderId]
 ```
 
-Do mỗi instance có toàn bộ GlobalKTable, stream record có thể tra cứu bất kỳ customer key nào mà không cần repartition stream theo customer ID và không cần co-partitioning giữa hai topic.
+Because every instance holds the entire GlobalKTable, stream records can look up any customer key without repartitioning the stream by customer ID and without co-partitioning between the two topics.
 
-### 4.2 Ví dụ Java DSL
+### 4.2 Java DSL Example
 
 ```java
 KStream<String, OrderEvent> orders = builder.stream(
@@ -241,11 +241,11 @@ enriched.to(
 );
 ```
 
-Tham số thứ hai là `KeyValueMapper`: nó nhận key và value của stream record rồi trả về key dùng để tra GlobalKTable. Tham số thứ ba là `ValueJoiner`. Kết quả giữ key gốc của KStream (`orderId`).
+The second argument is `KeyValueMapper`: it receives the stream record's key and value and returns the key used to look up the GlobalKTable. The third argument is `ValueJoiner`. The output retains the original KStream key (`orderId`).
 
-### 4.3 Global left join
+### 4.3 Global Left Join
 
-Nếu vẫn muốn phát order khi customer chưa có trong global store, dùng `leftJoin()`:
+If you still want to emit orders when a customer is missing from the global store, use `leftJoin()`:
 
 ```java
 KStream<String, EnrichedOrder> enriched = orders.leftJoin(
@@ -255,66 +255,66 @@ KStream<String, EnrichedOrder> enriched = orders.leftJoin(
 );
 ```
 
-`EnrichedOrder.fromNullable()` cần xử lý `customer == null`. Inner `join()` không tạo kết quả nếu key tra cứu không có giá trị; `leftJoin()` giữ record stream và truyền giá trị table là `null` cho ValueJoiner.
+`EnrichedOrder.fromNullable()` must handle `customer == null`. Inner `join()` emits nothing when the lookup key has no match; `leftJoin()` keeps the stream record and passes `null` as the table value to ValueJoiner.
 
-### 4.4 GlobalKTable không cần co-partitioning
+### 4.4 GlobalKTable Requires No Co-Partitioning
 
-Không cần cùng partition count giữa `orders` và `customers`, vì mỗi instance nhận toàn bộ dữ liệu GlobalKTable thay vì chỉ một phần tương ứng với stream partition.
+`orders` and `customers` do not need matching partition counts, because each instance receives all GlobalKTable data instead of only a slice matching stream partitions.
 
-Đây là lợi thế lớn khi:
+This is a major advantage when:
 
-- Stream key và lookup key khác nhau.
-- Bảng tham chiếu tương đối nhỏ và có thể nhân bản trên mọi instance.
-- Cần tra cứu nhiều key khác nhau mà không muốn tạo nhiều repartition topic.
+- Stream key and lookup key differ.
+- The reference table is relatively small and can be replicated on every instance.
+- Lookups by multiple different keys are needed without creating multiple repartition topics.
 
-Tuy nhiên, GlobalKTable không phải giải pháp miễn phí: mỗi instance phải đọc, lưu và phục hồi toàn bộ bảng. Khi số lượng customer tăng rất lớn, chi phí nhân bản có thể cao hơn chi phí repartition KStream-KTable.
+However, GlobalKTable is not free: every instance must read, store, and restore the entire table. When customer counts grow very large, replication costs can outweigh KStream-KTable repartitioning costs.
 
-### 4.5 Global table update và thời điểm lookup
+### 4.5 Global Table Updates and Lookup Timing
 
-GlobalKTable được cập nhật bất đồng bộ trên từng instance. Một stream record được xử lý trước khi instance nhận update customer mới có thể lookup thấy giá trị cũ. Không có một barrier toàn cục bảo đảm mọi instance đã áp dụng cùng một phiên bản bảng tại cùng thời điểm.
+GlobalKTable updates asynchronously on each instance. A stream record processed before an instance receives a new customer update may look up the stale value. There is no global barrier guaranteeing every instance applies the same table version simultaneously.
 
-GlobalKTable cũng không phát lại stream record khi một row customer thay đổi. Update chỉ làm thay đổi trạng thái lookup cho các stream record tiếp theo được xử lý trên instance đó.
+GlobalKTable also does not replay stream records when a customer row updates. Updates only alter lookup state for future stream records processed on that instance.
 
-Nếu cần consistency mạnh giữa event và reference data, đưa version/sequence vào payload, kiểm tra phiên bản khi join hoặc thiết kế luồng đồng bộ phù hợp. Không dùng GlobalKTable nếu nghiệp vụ đòi hỏi join chính xác theo một transaction boundary xuyên hai topic mà chưa có cơ chế phối hợp.
+If strong consistency is required between events and reference data, include a version/sequence in payloads, check versions during joins, or design an appropriate synchronization flow. Do not use GlobalKTable when business rules demand joining accurately across a transactional boundary spanning two topics without coordination.
 
-## 5. KStream-KTable và KStream-GlobalKTable: chọn loại nào?
+## 5. KStream-KTable vs. KStream-GlobalKTable: Which to Choose?
 
-| Tiêu chí | KStream-KTable | KStream-GlobalKTable |
+| Criterion | KStream-KTable | KStream-GlobalKTable |
 |---|---|---|
-| Lookup key | KStream record key | Key do `KeyValueMapper` tính ra |
-| Co-partitioning | Cần | Không cần |
-| Repartition | Có thể cần khi stream đổi key | Thường không cần để lookup global table |
-| State trên mỗi instance | Phần table thuộc task/partition được giao | Toàn bộ table |
-| Scaling | Chia table theo partition | Nhân bản table lên mọi instance |
-| Tài nguyên | Phân tán state và restore theo task | Tăng storage/network theo số instance |
-| Use case | Join theo cùng khóa partition | Lookup bảng tham chiếu nhỏ bằng field khác |
-| Ví dụ | Event key=`customerId`, table key=`customerId` | Event key=`orderId`, lookup bằng `customerId` |
+| Lookup key | KStream record key | Key computed by `KeyValueMapper` |
+| Co-partitioning | Required | Not required |
+| Repartitioning | May be needed when stream changes key | Usually not needed to look up global table |
+| State per instance | Table slice for assigned tasks/partitions | Entire table |
+| Scaling | Splits table across partitions | Replicates table to every instance |
+| Resources | Distributes state and restore across tasks | Increases storage/network with instance count |
+| Use case | Joins on the same partition key | Lookups on small reference tables by another field |
+| Example | Event key=`customerId`, table key=`customerId` | Event key=`orderId`, lookup by `customerId` |
 
-Quy tắc thực tế:
+Practical rules:
 
-- Chọn KStream-KTable khi hai luồng dữ liệu có cùng partition key và cần scale theo partition.
-- Chọn KStream-GlobalKTable khi bảng lookup đủ nhỏ để nhân bản, hoặc stream cần tra cứu bằng một key khác mà không muốn repartition.
-- Nếu bảng rất lớn, GlobalKTable có thể gây tốn RAM/disk/network và thời gian restore; ưu tiên KTable co-partitioned hoặc một kiến trúc lookup khác.
+- Choose KStream-KTable when both data streams share a partition key and need to scale across partitions.
+- Choose KStream-GlobalKTable when the lookup table is small enough to replicate, or the stream needs lookups by a different key without repartitioning.
+- If the table is very large, GlobalKTable can exhaust RAM/disk/network and lengthen restore times; prefer a co-partitioned KTable or a different lookup architecture.
 
-## 6. So sánh với KStream-KStream join
+## 6. Comparison with KStream-KStream Joins
 
-KStream-KStream join kết hợp hai event stream, thường yêu cầu `JoinWindows` vì hai event có thể đến ở các thời điểm khác nhau. Nó tìm record tương ứng trong cửa sổ thời gian và tạo kết quả khi record của hai stream thỏa điều kiện join.
+A KStream-KStream join combines two event streams, typically requiring `JoinWindows` since the two events can arrive at different times. It searches for matching records within the time window and produces output when records from both streams satisfy join conditions.
 
-KStream-KTable và KStream-GlobalKTable không phải window join: một stream event tra cứu trạng thái hiện tại của table. Sự khác nhau này quan trọng:
+KStream-KTable and KStream-GlobalKTable are not windowed joins: a stream event looks up the current state of a table. This distinction matters:
 
-| Join | Dữ liệu bên phải | Điều kiện chính | Kết quả khi bên phải thay đổi |
+| Join | Right-Side Data | Primary Condition | Result When Right Side Changes |
 |---|---|---|---|
-| KStream-KStream | Event stream | Key và time window | Event mới có thể ghép với event trong window |
-| KStream-KTable | Latest state theo key | Co-partitioning và key trùng | Không phát lại stream event cũ |
-| KStream-GlobalKTable | Bảng trạng thái được nhân bản | Key mapper lookup | Không phát lại stream event cũ |
+| KStream-KStream | Event stream | Key and time window | New event can match events in window |
+| KStream-KTable | Latest state by key | Co-partitioning and matching key | Does not re-emit past stream events |
+| KStream-GlobalKTable | Replicated state table | Key mapper lookup | Does not re-emit past stream events |
 
-Nếu bài toán là “order event kết hợp với customer profile hiện tại”, dùng KStream-KTable hoặc GlobalKTable. Nếu bài toán là “payment event ghép với shipment event xảy ra trong vòng 10 phút”, xem KStream-KStream windowed join.
+If the problem is "enrich an order event with the current customer profile", use KStream-KTable or GlobalKTable. If the problem is "match a payment event with a shipment event occurring within 10 minutes", look at KStream-KStream windowed joins.
 
-## 7. KTable-KTable join trong cùng mô hình dữ liệu
+## 7. KTable-KTable Joins in the Same Data Model
 
-KTable-KTable join kết hợp hai bảng trạng thái theo cùng primary key. Nó tạo ra một KTable kết quả; khi một bên thay đổi, kết quả tương ứng có thể được cập nhật.
+A KTable-KTable join combines two state tables sharing a primary key. It outputs a resulting KTable; when either side changes, the corresponding result can update.
 
-Ví dụ bảng customer và bảng loyalty cùng key `customerId`:
+Example customer table and loyalty table both keyed by `customerId`:
 
 ```java
 KTable<String, Customer> customers = builder.table(
@@ -337,15 +337,15 @@ KTable<String, CustomerProfile> profiles = customers.join(
 );
 ```
 
-KTable-KTable join cũng cần partitioning tương thích theo key. Nếu dùng left/outer join, cần xác định semantics khi một phía bị xóa bằng tombstone. Đây là join giữa hai trạng thái, khác với KStream-KTable join chỉ phát kết quả khi có stream record.
+KTable-KTable joins also require compatible key partitioning. When using left/outer joins, define semantics when one side is deleted via tombstone. This joins two states, unlike a KStream-KTable join which only emits output when a stream record arrives.
 
-## 8. State store, Serde và topology
+## 8. State Stores, Serdes, and Topologies
 
-### 8.1 Serde phải đúng cho input, repartition và output
+### 8.1 Serdes Must Be Right for Input, Repartition, and Output
 
-Kafka Streams cần serialize/deserialize key và value ở các điểm đọc topic, repartition, state store/changelog và ghi output. Khi đổi key trước join, cần cung cấp Serde phù hợp cho repartition topic.
+Kafka Streams needs to serialize/deserialize keys and values when reading topics, repartitioning, accessing state stores/changelogs, and writing outputs. When changing keys before a join, provide suitable Serdes for the repartition topic.
 
-Ví dụ:
+Example:
 
 ```java
 KStream<String, OrderEvent> ordersByCustomer = orders
@@ -356,11 +356,11 @@ KStream<String, OrderEvent> ordersByCustomer = orders
         ));
 ```
 
-Nếu thiếu Serde hoặc dùng sai schema, lỗi có thể chỉ xuất hiện khi task bắt đầu xử lý record hoặc khi state store restore. Nên cấu hình Serde tường minh trong topology quan trọng và kiểm thử dữ liệu thực tế.
+If Serdes are missing or use the wrong schema, failures may appear only once tasks begin processing records or restoring state stores. Configure Serdes explicitly in critical topologies and test with realistic data.
 
-### 8.2 Materialized state store
+### 8.2 Materialized State Stores
 
-KTable thường được materialize để join/lookup. Có thể đặt tên store và cấu hình Serde:
+KTables are often materialized for joins/lookups. You can name the store and configure Serdes:
 
 ```java
 KTable<String, Customer> customers = builder.table(
@@ -372,113 +372,113 @@ KTable<String, Customer> customers = builder.table(
 );
 ```
 
-Tên store ổn định giúp quan sát topology và truy cập Interactive Queries khi cần. Với GlobalKTable, store được nhân bản toàn cục trên mỗi instance; cân nhắc kích thước, retention, restore time và storage engine.
+Stable store names make topologies easier to observe and support Interactive Queries when needed. With GlobalKTable, the store is globally replicated on every instance; weigh size, retention, restore time, and storage engine.
 
-### 8.3 Xem topology và internal repartition topic
+### 8.3 Inspecting Topologies and Internal Repartition Topics
 
-In ra topology để kiểm tra các processor và internal topic:
+Print the topology to verify processors and internal topics:
 
 ```java
 Topology topology = builder.build();
 System.out.println(topology.describe());
 ```
 
-Tìm các node `REPARTITION`/source/sink và tên internal topic. Việc đổi key trước join có thể tạo repartition topic; join KStream-GlobalKTable thường không tạo repartition chỉ để lookup global key.
+Look for `REPARTITION`/source/sink nodes and internal topic names. Changing keys before a join may create repartition topics; KStream-GlobalKTable joins generally do not create repartition topics just to look up global keys.
 
-Không xóa internal repartition/changelog topic khi application đang chạy. Chúng là một phần của topology và state recovery.
+Never delete internal repartition/changelog topics while the application is running. They are part of the topology and state recovery.
 
-## 9. Xử lý null, tombstone và dữ liệu không khớp
+## 9. Handling Nulls, Tombstones, and Unmatched Data
 
-### 9.1 KTable tombstone
+### 9.1 KTable Tombstones
 
-Record có key và value `null` trên changelog của KTable xóa key khỏi state store. Sau khi tombstone được áp dụng, stream record lookup key đó sẽ không tìm thấy giá trị table.
+Records with a key and `null` value on a KTable's changelog delete that key from the state store. After a tombstone is applied, stream records looking up that key will find no table value.
 
-### 9.2 Inner join và left join
+### 9.2 Inner Join and Left Join
 
-- Inner `join()` bỏ qua stream record không có table match.
-- `leftJoin()` vẫn tạo output và truyền `null` cho phía table khi không có match.
-- Joiner cần định nghĩa rõ cách xử lý dữ liệu tham chiếu bị thiếu: gắn trạng thái `UNKNOWN`, route sang topic lỗi hay bỏ qua theo nghiệp vụ.
+- Inner `join()` skips stream records with no table match.
+- `leftJoin()` still produces output and passes `null` for the table side when unmatched.
+- The joiner must clearly define how missing reference data is handled: tag as `UNKNOWN`, route to an error topic, or skip per business rules.
 
-### 9.3 Null stream value
+### 9.3 Null Stream Values
 
-KStream record có value `null` không phải cách thông thường để biểu diễn trạng thái xóa trong stream event. Nếu producer có thể gửi null payload, hãy filter/validate trước join để tránh lỗi hoặc tạo kết quả không mong muốn. Dùng tombstone trong KTable source topic khi cần xóa key khỏi table.
+A KStream record with a `null` value is not the typical way to represent deletions in stream events. If producers can emit null payloads, filter/validate before joining to prevent errors or unintended outputs. Use tombstones in the KTable source topic when deleting keys from a table.
 
-### 9.4 Schema evolution
+### 9.4 Schema Evolution
 
-Serde của KStream và table phải tương thích với schema đang được phát. Khi thay đổi field trong customer/order, triển khai consumer có khả năng đọc cả schema cũ và mới theo chiến lược compatibility. Với GlobalKTable, lỗi deserialize ở một partition có thể làm quá trình cập nhật global store bị ảnh hưởng trên mỗi instance.
+Serdes for KStreams and tables must stay compatible with schemas being produced. When modifying fields in customer/order models, deploy consumers capable of reading both old and new schemas following your compatibility strategy. With GlobalKTable, a deserialization failure on a single partition can stall global store updates across every instance.
 
-## 10. Performance và sizing
+## 10. Performance and Sizing
 
-### 10.1 Chi phí KStream-KTable
+### 10.1 Cost of KStream-KTable
 
-KStream-KTable join tra cứu state store theo key. Nếu co-partitioning đúng, dữ liệu được chia theo task và có thể scale theo số partition. Chi phí tăng nếu phải repartition stream, state store lớn hoặc RocksDB/cache không đủ.
+A KStream-KTable join looks up a state store by key. When properly co-partitioned, data is split across tasks and scales with partition count. Costs rise if stream repartitioning is required, state stores grow large, or RocksDB/cache sizing is insufficient.
 
-Theo dõi:
+Monitor:
 
-- Repartition topic throughput và lag.
-- State store size, restore time và changelog throughput.
-- Processing latency, records consumed/produced và commit rate.
-- Disk, page cache, heap và RocksDB metrics.
+- Repartition topic throughput and lag.
+- State store size, restore time, and changelog throughput.
+- Processing latency, records consumed/produced, and commit rate.
+- Disk, page cache, heap, and RocksDB metrics.
 
-### 10.2 Chi phí GlobalKTable
+### 10.2 Cost of GlobalKTable
 
-Giả sử bảng có $N$ row và mỗi row sau deserialize/index chiếm trung bình $S$ byte. Một instance cần xấp xỉ $N × S$ byte cho dữ liệu state, chưa tính overhead, changelog và cache. Với $M$ instance, tổng tài nguyên cluster dành cho global state tăng gần theo $M × N × S$.
+Suppose a table has $N$ rows and each row occupies an average of $S$ bytes after deserialization/indexing. One instance needs approximately $N × S$ bytes for state data, excluding overhead, changelogs, and caches. With $M$ instances, total cluster resources devoted to global state scale roughly as $M × N × S$.
 
-GlobalKTable có thể giúp lookup nhanh và tránh repartition, nhưng bảng lớn sẽ làm tăng network bootstrap, disk usage, restore time và thời gian startup. Hãy benchmark số row thực tế thay vì chỉ nhìn kích thước compacted topic trên broker.
+GlobalKTable can provide fast lookups and avoid repartitioning, yet large tables raise network bootstrap, disk usage, restore times, and startup latency. Benchmark real row counts rather than looking solely at compacted topic size on brokers.
 
-### 10.3 Skew và hot key
+### 10.3 Skew and Hot Keys
 
-Nếu một customer hoặc tenant có lượng event vượt trội, mọi event của key đó đi vào cùng partition để giữ ordering. Một task có thể trở thành bottleneck dù các task khác còn rảnh.
+If one customer or tenant generates disproportionate event volume, all events for that key enter the same partition to preserve ordering. One task can become a bottleneck even while other tasks remain idle.
 
-Không thể chia một aggregate key sang nhiều partition mà vẫn giữ ordering Kafka tự nhiên. Nếu cần tăng throughput cho hot key, phải xem xét tách workload, giảm công việc trong joiner, xử lý state theo shard có sequence hoặc thiết kế lại yêu cầu ordering.
+You cannot split a single aggregate key across multiple partitions while preserving native Kafka ordering. To increase throughput for hot keys, consider isolating workloads, reducing work inside the joiner, sharding state with sequence tracking, or revisiting ordering requirements.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng KStream-KTable nhưng stream key khác table key | Không tìm được row tương ứng | `selectKey()` rồi repartition, hoặc dùng GlobalKTable |
-| Chỉ kiểm tra partition count | Key vẫn có thể nằm ở partition khác do partitioner khác nhau | Đồng bộ key encoding và partitioning strategy |
-| Tăng partition count một input topic | Phá co-partitioning hoặc đổi key mapping | Lập kế hoạch migration/repartition |
-| Dùng GlobalKTable cho bảng rất lớn | Mỗi instance phải giữ toàn bộ bảng | Dùng KTable co-partitioned hoặc kiến trúc lookup khác |
-| Nghĩ GlobalKTable có update đồng bộ toàn cluster | Instance có thể lookup thấy phiên bản khác nhau tạm thời | Dùng version/sequence và kiểm soát consistency |
-| Nghĩ table update sẽ phát lại stream event cũ | Không có output join mới khi chỉ table thay đổi | Thiết kế stream/table trigger hoặc KTable-KTable nếu cần |
-| Không xử lý null trong left join | NullPointerException | Kiểm tra giá trị table trong ValueJoiner |
-| Nhầm tombstone với object rỗng | State store không xóa key như dự kiến | Dùng value null đúng semantics |
-| Thiếu Serde cho repartition | Lỗi serialize/deserialize khi runtime | Cấu hình key/value Serde tường minh |
-| Nghĩ cùng key trên nhiều topic có ordering chung | Consumer quan sát event sai thứ tự | Route vào cùng topic/partition hoặc kiểm tra sequence |
+| Using KStream-KTable when stream key differs from table key | Cannot find matching rows | `selectKey()` then repartition, or use GlobalKTable |
+| Checking only partition counts | Keys can still land on different partitions due to differing partitioners | Align key encoding and partitioning strategy |
+| Expanding partitions on one input topic | Breaks co-partitioning or alters key mappings | Plan migration/repartitioning |
+| Using GlobalKTable for a massive table | Every instance must hold the entire table | Use a co-partitioned KTable or alternative lookup architecture |
+| Assuming GlobalKTable updates synchronously cluster-wide | Instances may temporarily look up different versions | Use versions/sequences and enforce consistency controls |
+| Thinking table updates replay old stream events | No new join output when only the table changes | Design stream/table triggers or KTable-KTable joins if needed |
+| Ignoring null in left joins | NullPointerException | Check table value for null in ValueJoiner |
+| Confusing tombstones with empty objects | State store does not delete key as expected | Use null value for proper tombstone semantics |
+| Missing Serdes for repartitioning | Runtime serialization/deserialization errors | Configure key/value Serdes explicitly |
+| Assuming same key across topics shares global order | Consumers see out-of-order events | Route into the same topic/partition or verify sequence numbers |
 
-## 12. Quy trình thiết kế join
+## 12. Join Design Process
 
-1. Xác định dữ liệu bên trái là event stream hay trạng thái table.
-2. Xác định lookup key: record key hiện tại hay một field trong value.
-3. Nếu dùng KTable, bảo đảm hai input co-partition theo cùng key.
-4. Nếu stream key chưa đúng, dùng `selectKey()` và repartition có Serde phù hợp.
-5. Nếu lookup bằng key khác và bảng đủ nhỏ, cân nhắc GlobalKTable.
-6. Chọn inner `join()` hay `leftJoin()` theo cách xử lý record không có match.
-7. Xác định semantics thời gian: trạng thái hiện tại, event-time hay windowed stream-to-stream.
-8. Thiết kế tombstone, schema evolution và null handling.
-9. Đo state store size, repartition throughput, restore time và processing latency.
-10. Kiểm thử table update, stream update, missing key, tombstone, out-of-order input và restart.
+1. Determine whether the left side is an event stream or table state.
+2. Determine the lookup key: existing record key or a field inside the value.
+3. If using KTable, ensure both inputs co-partition by the same key.
+4. If the stream key is not right yet, use `selectKey()` and repartition with suitable Serdes.
+5. If looking up by another key and the table is small enough, consider GlobalKTable.
+6. Choose inner `join()` or `leftJoin()` based on unmatched record handling.
+7. Clarify time semantics: current state, event-time, or windowed stream-to-stream.
+8. Design tombstone, schema evolution, and null handling.
+9. Measure state store size, repartition throughput, restore time, and processing latency.
+10. Test table updates, stream updates, missing keys, tombstones, out-of-order inputs, and restarts.
 
-## 13. Checklist production
+## 13. Production Checklist
 
-- KStream, KTable và GlobalKTable được chọn đúng theo semantics dữ liệu.
-- Join key được xác định rõ; không nhầm record key với field trong value.
-- KStream-KTable inputs co-partition về số partition và partitioner.
-- Repartition topic có Serde, retention và capacity phù hợp.
-- GlobalKTable đủ nhỏ để nhân bản trên mọi instance.
-- Global table update lag và restore time được theo dõi.
-- Inner/left join xử lý missing key và null rõ ràng.
-- Tombstone được hiểu đúng là thao tác xóa table key.
-- Không giả định table update phát lại stream record cũ.
-- Event-time requirement được phân biệt với current-state lookup.
-- Key strategy giữ ordering theo aggregate và tránh hot key ngoài dự kiến.
-- Schema/Serde tương thích giữa producer và Streams application.
-- Topology được kiểm tra để xác nhận repartition/store như mong đợi.
-- Đã thử nghiệm restart, state restore, table update, tombstone và partition expansion trong staging.
+- KStream, KTable, and GlobalKTable are chosen appropriately for data semantics.
+- Join keys are clearly defined; record keys are not confused with value fields.
+- KStream-KTable inputs co-partition by partition count and partitioner.
+- Repartition topics have suitable Serdes, retention, and capacity.
+- GlobalKTable is small enough to replicate across every instance.
+- Global table update lag and restore time are monitored.
+- Inner/left joins handle missing keys and nulls explicitly.
+- Tombstones are properly understood as table key deletions.
+- No assumption is made that table updates replay old stream records.
+- Event-time requirements are distinguished from current-state lookups.
+- Key strategy preserves per-aggregate ordering and avoids unexpected hot keys.
+- Schemas/Serdes are compatible between producers and the Streams application.
+- Topologies are inspected to verify expected repartitions/stores.
+- Restarts, state restoration, table updates, tombstones, and partition expansion are tested in staging.
 
-## Kết luận
+## Conclusion
 
-KStream biểu diễn event; KTable biểu diễn trạng thái mới nhất theo key; GlobalKTable là bản sao đầy đủ của trạng thái đó trên từng instance Kafka Streams. KStream-KTable join tra cứu bằng record key và cần hai input co-partition. KStream-GlobalKTable join dùng `KeyValueMapper` để chọn lookup key, không cần co-partition nhưng phải trả chi phí nhân bản toàn bộ bảng.
+KStream represents events; KTable represents latest state by key; GlobalKTable is a full replica of that state on every Kafka Streams instance. KStream-KTable joins look up by record key and require both inputs to be co-partitioned. KStream-GlobalKTable joins use `KeyValueMapper` to choose the lookup key without co-partitioning, at the cost of replicating the entire table.
 
-Khi thiết kế join, hãy bắt đầu từ semantics và key: xác định stream key, table key, có cần đổi key/repartition hay không, bảng có đủ nhỏ để làm GlobalKTable không, và consumer cần trạng thái hiện tại hay join theo event time. Xử lý rõ inner/left join, tombstone, Serde, update lag và state restore. Những quyết định này giúp Kafka Streams enrich event đúng dữ liệu, giữ khả năng scale và tránh chi phí repartition hoặc global replication ngoài dự kiến.
+When designing joins, start from semantics and keys: determine the stream key, table key, whether re-keying/repartitioning is needed, whether the table is small enough for GlobalKTable, and whether consumers need current state or event-time joins. Handle inner/left joins, tombstones, Serdes, update lag, and state restoration explicitly. These decisions keep Kafka Streams enrichments accurate, scalable, and free of unexpected repartition or global replication costs.

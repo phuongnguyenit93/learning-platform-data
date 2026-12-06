@@ -1,464 +1,464 @@
-# Thu thập yêu cầu về độ trễ, lưu lượng, tính sẵn sàng và độ mới dữ liệu
+# Gathering Latency, Traffic, Availability, and Data Freshness Requirements
 
-## 1. Vì sao cần thu thập các yêu cầu này trước khi thiết kế API?
+## 1. Why Gather These Requirements Before Designing an API?
 
-Trong mô-đun **INTEGRATION_API_FUNDAMENTALS**, API được xem là **hợp đồng giao tiếp giữa các hệ thống**. Hợp đồng không chỉ mô tả đường dẫn, phương thức HTTP, request body và response body, mà còn cần làm rõ những điều kiện vận hành mà bên cung cấp và bên sử dụng cùng dựa vào.
+In the **INTEGRATION_API_FUNDAMENTALS** module, an API is viewed as a **communication contract between systems**. A contract does not just describe paths, HTTP methods, request bodies, and response bodies—it must also clarify the operational conditions both provider and consumer rely upon.
 
-Xét một nền tảng bán hàng tích hợp với **hệ thống quản lý kho (WMS)**:
+Consider an e-commerce platform integrating with a **Warehouse Management System (WMS)**:
 
-- Website cần hiển thị số lượng hàng tồn khi khách xem sản phẩm.
-- Dịch vụ đặt hàng cần giữ hàng để tránh bán vượt tồn kho.
-- WMS cập nhật tồn kho sau mỗi lần nhập, xuất hoặc kiểm kê.
-- Đối tác vận chuyển cần nhận các thay đổi trạng thái đơn hàng.
+- The website needs to display stock quantities when customers view products.
+- The order service needs to reserve stock to prevent overselling.
+- The WMS updates stock after every inbound receipt, outbound shipment, or cycle count.
+- Shipping partners need to receive order status changes.
 
-Các bên có thể đưa ra yêu cầu như: “API phải nhanh”, “chịu được nhiều đơn”, “luôn hoạt động”, “dữ liệu tồn kho phải theo thời gian thực”. Những câu này là **điểm khởi đầu để hỏi**, chưa phải tiêu chí đủ rõ để thiết kế hoặc nghiệm thu.
+Stakeholders may state requirements like: "the API must be fast," "handle lots of orders," "always be up," or "inventory data must be real-time." These statements are **starting points for inquiry**, not clear enough criteria for design or acceptance testing.
 
-Một yêu cầu dùng được trong hợp đồng cần trả lời: **đo đại lượng gì, tại đâu, trên luồng nào, dưới tải nào, trong khoảng thời gian nào, bằng phương pháp nào và chuyện gì xảy ra nếu không đạt?**
+A contract-ready requirement must answer: **what metric is measured, where, on which flow, under what load, over what time window, by what method, and what happens if it is not met?**
 
-Bài học tập trung vào bốn nhóm yêu cầu:
+This lesson focuses on four requirement groups:
 
-| Nhóm yêu cầu | Câu hỏi trung tâm | Ví dụ phát biểu có thể đo |
+| Requirement Group | Core Question | Example Measurable Statement |
 | --- | --- | --- |
-| **Độ trễ (latency)** | Từ lúc bắt đầu đến lúc có kết quả mất bao lâu? | 95% lần gọi GET tồn kho hoàn tất trong 300 ms tại tải định mức |
-| **Lưu lượng (traffic/throughput)** | Bao nhiêu request/sự kiện đi qua hệ thống, đặc biệt lúc cao điểm? | Trung bình 80 request/giây; đỉnh dự kiến 400 request/giây trong 5 phút |
-| **Tính sẵn sàng (availability)** | Khi nào dịch vụ có thể thực hiện chức năng đã cam kết? | Tỷ lệ phản hồi đúng cho request hợp lệ đạt ít nhất 99,9% mỗi tháng |
-| **Độ mới dữ liệu (data freshness)** | Dữ liệu mà bên sử dụng thấy chậm hơn nguồn bao lâu? | 99% thay đổi tồn kho được phản ánh ở API đọc trong vòng 20 giây |
+| **Latency** | How long from start until a result arrives? | 95% of stock GET calls complete within 300 ms at nominal load |
+| **Traffic/throughput** | How many requests/events traverse the system, especially at peak? | Average 80 req/s; expected peak 400 req/s for 5 minutes |
+| **Availability** | When can the service perform its committed function? | Rate of valid responses to eligible requests reaches at least 99.9% per month |
+| **Data freshness** | How far behind the source is the data seen by the consumer? | 99% of stock changes are reflected in the read API within 20 seconds |
 
-**Phân biệt quan trọng:** Độ trễ trả lời một request không đồng nghĩa với độ mới của dữ liệu trong response. Một API có thể trả kết quả trong **50 ms** nhưng số lượng hàng tồn đã **cũ 10 phút**.
+**Critical distinction:** Request-response latency does not equal the freshness of the data inside the response. An API can respond in **50 ms** while returning stock counts that are **10 minutes stale**.
 
-## 2. Bắt đầu bằng luồng nghiệp vụ và ranh giới tích hợp
+## 2. Start with Business Flows and Integration Boundaries
 
-Không nên thu thập chỉ số hiệu năng cho “toàn bộ hệ thống” rồi áp dụng đồng loạt. Trước hết, cần biết **ai gọi ai, để làm gì, dữ liệu xuất phát từ đâu, kết quả được sử dụng ở đâu**.
+Do not gather performance metrics for "the whole system" and apply them uniformly. First, know **who calls whom, for what purpose, where data originates, and where results are used**.
 
-Ví dụ luồng đọc tồn kho:
+Example inventory read flow:
 
 ~~~mermaid
 flowchart LR
-    W["WMS: nguồn tồn kho"] -->|"Phát sinh thay đổi"| E["Đồng bộ sự kiện/CDC"]
-    E --> P["Dịch vụ tồn kho"]
+    W["WMS: inventory source"] -->|"Emits changes"| E["Event sync / CDC"]
+    E --> P["Inventory service"]
     P -->|"GET /inventory/{sku}"| A["API Gateway"]
-    A --> B["Website bán hàng"]
+    A --> B["E-commerce website"]
 ~~~
 
-Trong luồng này có ít nhất **hai thời gian cần đo riêng**:
+In this flow, at least **two durations must be measured separately**:
 
-1. **Độ trễ HTTP**: website gửi GET đến API Gateway cho tới khi nhận xong response.
-2. **Độ mới dữ liệu**: WMS ghi nhận thay đổi tồn kho cho tới khi website có thể đọc được giá trị mới qua API.
+1. **HTTP latency**: from when the website sends GET to the API Gateway until the full response is received.
+2. **Data freshness**: from when WMS commits an inventory change until the website can read the new value via the API.
 
-Luồng **giữ hàng** lại có yêu cầu khác:
+The **stock reservation** flow has different needs:
 
 ~~~mermaid
 flowchart LR
-    O["Dịch vụ đặt hàng"] -->|"POST /reservations"| R["API giữ hàng"]
-    R --> L["Nguồn tồn kho có kiểm soát đồng thời"]
+    O["Order service"] -->|"POST /reservations"| R["Reservation API"]
+    R --> L["Concurrency-controlled stock source"]
     L --> R
-    R -->|"Kết quả giữ hàng"| O
+    R -->|"Reservation result"| O
 ~~~
 
-Ở đây, tính đúng đắn của việc giữ hàng và ngăn **bán vượt tồn** có thể quan trọng hơn việc trả response thật nhanh. Giá trị tồn kho hiển thị trên trang sản phẩm có thể là dữ liệu gần đúng; quyết định giữ hàng cuối cùng phải dựa trên cơ chế kiểm tra và cập nhật có kiểm soát.
+Here, reservation correctness and preventing **overselling** may outweigh ultra-fast response times. Stock displayed on product pages can be approximate; the final reservation decision must rely on controlled checking and updating.
 
-### Những thông tin cần chốt trước khi hỏi về chỉ số
+### Facts to Lock Down Before Asking About Metrics
 
-| Cần xác định | Câu hỏi gợi mở | Vì sao ảnh hưởng đến yêu cầu? |
+| What to Identify | Guiding Question | Why It Affects Requirements |
 | --- | --- | --- |
-| **Mục đích nghiệp vụ** | API phục vụ hiển thị, báo giá, thanh toán hay đồng bộ nền? | Mỗi luồng chịu được độ trễ và dữ liệu cũ khác nhau |
-| **Consumer** | Ai gọi API: trình duyệt, dịch vụ nội bộ, đối tác, batch job? | Vị trí mạng, quyền truy cập và nhịp gọi khác nhau |
-| **Nguồn dữ liệu chính** | Hệ thống nào có quyền quyết định giá trị chính xác? | Xác định mốc đo độ mới và xử lý xung đột |
-| **Hình thức trao đổi** | Đồng bộ request–response, webhook, polling hay hàng đợi? | Quyết định latency, khả năng chịu tải và cách theo dõi kết quả |
-| **Phạm vi đo** | Chỉ server API hay toàn bộ đường đi qua mạng và hệ thống phụ trợ? | Tránh hai bên cùng đo nhưng ra số khác nhau |
-| **Mức độ quan trọng** | Chậm, thiếu dữ liệu hoặc ngừng dịch vụ gây hậu quả gì? | Giúp ưu tiên ngân sách và chọn mức cam kết phù hợp |
+| **Business purpose** | Does the API serve display, quoting, payment, or background sync? | Each flow tolerates different latency and staleness |
+| **Consumer** | Who calls the API: browser, internal service, partner, batch job? | Network location, access rights, and call cadence differ |
+| **Primary data source** | Which system holds authority to decide accurate values? | Determines freshness start point and conflict handling |
+| **Exchange style** | Synchronous request–response, webhook, polling, or queue? | Governs latency, load capacity, and result tracking |
+| **Measurement boundary** | API server only, or full path across network and downstream systems? | Prevents two teams from measuring the same API and getting different numbers |
+| **Criticality** | What are the consequences of slowness, missing data, or downtime? | Guides budget prioritization and commitment levels |
 
-## 3. Thu thập yêu cầu về độ trễ
+## 3. Gathering Latency Requirements
 
-**Latency** là khoảng thời gian một thao tác mất để phản hồi hoặc hoàn tất. Khi nói “API đáp ứng dưới 300 ms”, cần chỉ rõ **điểm bắt đầu**, **điểm kết thúc** và **đơn vị đo**.
+**Latency** is how long an operation takes to respond or complete. When saying "the API responds under 300 ms," specify **start point**, **end point**, and **unit**.
 
-### 3.1. Phân biệt các loại độ trễ
+### 3.1. Distinguishing Latency Types
 
-| Loại | Mốc bắt đầu → kết thúc | Dùng khi nào? |
+| Type | Start → End | When to Use |
 | --- | --- | --- |
-| **Client-perceived latency** | Client bắt đầu gửi request → nhận response hoàn chỉnh | Trải nghiệm thực tế của consumer; bao gồm mạng |
-| **Gateway/server latency** | Gateway/server nhận request → gửi xong response | SLO của nền tảng API khi có thể đo nhất quán tại gateway |
-| **Upstream latency** | Dịch vụ API gọi phụ trợ → nhận kết quả phụ trợ | Phát hiện nguyên nhân chậm trong chuỗi phụ thuộc |
-| **Queue waiting time** | Tác vụ được nhận vào hàng đợi → bắt đầu xử lý | Luồng bất đồng bộ |
-| **Job completion time** | Tác vụ được chấp nhận → có trạng thái cuối | Yêu cầu xử lý nghiệp vụ nền, không phải thời gian phản hồi HTTP ban đầu |
+| **Client-perceived latency** | Client starts sending request → receives full response | Actual consumer experience; includes network |
+| **Gateway/server latency** | Gateway/server receives request → finishes sending response | API platform SLO when consistently measurable at gateway |
+| **Upstream latency** | API service calls dependency → receives dependency result | Pinpointing bottlenecks inside the dependency chain |
+| **Queue waiting time** | Task enqueued → processing begins | Asynchronous flows |
+| **Job completion time** | Task accepted → reaches final status | Background business processing, not initial HTTP response time |
 
-Với request đồng bộ, có thể hình dung:
+For synchronous requests, think of it as:
 
 ~~~text
-Tổng thời gian client chờ
-≈ truyền request + xử lý tại gateway/API + gọi phụ trợ
-  + truyền response + thời gian chờ ở các hàng đợi liên quan
+Total client wait time
+≈ request transmission + gateway/API processing + upstream calls
+  + response transmission + wait time in any involved queues
 ~~~
 
-Đây là phép phân rã để phân tích, không phải công thức cộng đơn giản trong mọi kiến trúc: các thao tác song song có thể chồng lấp thời gian.
+This is an analytical breakdown, not a simple additive formula in every architecture: parallel operations can overlap in time.
 
-### 3.2. Hỏi về phân vị, không chỉ trung bình
+### 3.2. Ask About Percentiles, Not Just Averages
 
-Độ trễ phân bố không đều: phần lớn request có thể nhanh nhưng một phần nhỏ rất chậm. Vì vậy cần hỏi:
+Latency is unevenly distributed: most requests may be fast while a small fraction is very slow. Therefore ask about:
 
-- **p50 (median)**: khoảng 50% request có độ trễ không vượt quá giá trị này.
-- **p95**: khoảng 95% request có độ trễ không vượt quá giá trị này.
-- **p99**: khoảng 99% request có độ trễ không vượt quá giá trị này.
+- **p50 (median)**: roughly 50% of requests have latency at or below this value.
+- **p95**: roughly 95% of requests have latency at or below this value.
+- **p99**: roughly 99% of requests have latency at or below this value.
 
-Ví dụ “**p95 ≤ 300 ms**” nghĩa là trong tập mẫu được định nghĩa, ít nhất khoảng 95% số lần đo có độ trễ tối đa 300 ms; khoảng 5% còn lại có thể chậm hơn. Một yêu cầu chỉ ghi “thời gian trung bình < 300 ms” có thể che giấu đuôi trễ dài gây ảnh hưởng đến người dùng.
+For example, "**p95 ≤ 300 ms**" means within a defined sample set, at least ~95% of measurements take at most 300 ms; the remaining ~5% may be slower. A requirement stating only "average time < 300 ms" can hide a long tail that degrades user experience.
 
-**Câu hỏi phỏng vấn cần hỏi:**
+**Interview questions to ask:**
 
-1. Người dùng hoặc hệ thống gọi có thể chờ bao lâu trước khi thao tác trở nên vô ích?
-2. Ngưỡng áp dụng cho **p95, p99 hay mọi request**? Đơn vị là mili giây hay giây?
-3. Đo ở phía client, gateway hay dịch vụ? Tính cả độ trễ mạng liên vùng không?
-4. Kết quả đo được tính dưới mức tải nào, kích cỡ payload nào, với bộ lọc lỗi nào?
-5. Có cần ngưỡng riêng cho đọc dữ liệu, ghi dữ liệu, truy vấn phức tạp và xử lý nền không?
-6. Timeout của client, gateway và upstream hiện đặt bao nhiêu? Chúng có phù hợp với ngưỡng mong muốn không?
+1. How long can the user or calling system wait before the operation becomes useless?
+2. Does the threshold apply to **p95, p99, or all requests**? Is the unit milliseconds or seconds?
+3. Is it measured at client, gateway, or service? Does it include cross-region network latency?
+4. Under what load, payload size, and error filters are measurements calculated?
+5. Are separate thresholds needed for reads, writes, complex queries, and background jobs?
+6. What are the current timeouts at client, gateway, and upstream? Do they align with target thresholds?
 
-**Ví dụ chuyển yêu cầu mơ hồ thành tiêu chí rõ:**
+**Example of turning a vague requirement into a clear criterion:**
 
-> Mong muốn: “Tra cứu tồn kho phải nhanh.”
+> Wish: "Stock lookup must be fast."
 
-> Yêu cầu đề xuất: “Đối với **GET /v1/inventory/{sku}**, ở tải 120 request/giây và payload phản hồi tối đa 5 KiB, **p95 latency tại API Gateway ≤ 300 ms** và **p99 ≤ 700 ms** trong bài thử ổn định 30 phút, với môi trường, dữ liệu và vị trí client được ghi rõ.”
+> Proposed requirement: "For **GET /v1/inventory/{sku}**, at 120 req/s and max 5 KiB response payload, **p95 latency at API Gateway ≤ 300 ms** and **p99 ≤ 700 ms** during a 30-minute steady-state test, with environment, dataset, and client location documented."
 
-Đây là **giá trị minh họa** cần xác nhận bằng số liệu thực tế, không phải ngưỡng mặc định áp dụng cho mọi API. Trong hệ thống thực, phải thống nhất cách lấy mẫu, yêu cầu hợp lệ, số request tối thiểu và cách tính phân vị.
+These are **illustrative values** to be confirmed with real metrics, not default thresholds for every API. In real systems, agree on sampling method, eligible requests, minimum sample counts, and percentile computation.
 
-### 3.3. Phân bổ ngân sách thời gian
+### 3.3. Allocating a Time Budget
 
-Một cuộc trao đổi hữu ích là yêu cầu các bên liệt kê thành phần của luồng: mạng, gateway, xác thực, dịch vụ nghiệp vụ, cơ sở dữ liệu, dịch vụ phụ trợ và serialization. Khi mục tiêu end-to-end là 800 ms nhưng một dịch vụ phụ trợ thường mất 1,2 giây, yêu cầu hiện tại không khả thi nếu không đổi kiến trúc hoặc luồng nghiệp vụ.
+A useful exercise is asking stakeholders to list flow components: network, gateway, auth, business service, database, downstream services, and serialization. If the end-to-end target is 800 ms yet one downstream service routinely takes 1.2 seconds, the current requirement is infeasible without changing architecture or workflow.
 
-**Không dùng timeout để thay cho SLO**: timeout 3 giây chỉ là thời điểm client ngừng chờ, không chứng minh API đáp ứng mục tiêu p95 300 ms. Nếu tác vụ thực sự cần vài phút, có thể chuyển sang mô hình **202 Accepted + trạng thái tác vụ**, với **SLO thời gian hoàn tất công việc** riêng.
+**Do not substitute timeouts for SLOs**: a 3-second timeout is simply when the client stops waiting—it does not prove the API meets a 300 ms p95 target. If a task genuinely takes minutes, switch to **202 Accepted + task status**, with a separate **job completion time SLO**.
 
-## 4. Thu thập yêu cầu về lưu lượng
+## 4. Gathering Traffic Requirements
 
-**Traffic** mô tả nhu cầu gọi và khối lượng dữ liệu; **throughput** mô tả mức xử lý đạt được trong một khoảng thời gian. Không nên hỏi duy nhất “bao nhiêu người dùng”, vì một người dùng có thể tạo một hoặc nhiều request, còn job đồng bộ có thể phát hàng nghìn request mà không gắn với người dùng trực tiếp.
+**Traffic** describes call demand and data volume; **throughput** describes processing rate achieved over a period. Never ask solely "how many users," because one user can generate one or many requests, while sync jobs can emit thousands of requests without direct user interaction.
 
-### 4.1. Những con số cần thu thập
+### 4.1. Numbers to Collect
 
-| Đại lượng | Đơn vị ví dụ | Câu hỏi cần làm rõ |
+| Metric | Example Units | Questions to Clarify |
 | --- | --- | --- |
-| **Request rate** | RPS, request/phút | Trung bình và cực đại cho từng endpoint là bao nhiêu? |
-| **Tốc độ sự kiện** | Event/giây, message/phút | WMS, đối tác hoặc webhook phát sinh bao nhiêu thay đổi? |
-| **Peak và burst** | 400 RPS trong 5 phút; 1.000 RPS trong 10 giây | Đỉnh kéo dài bao lâu? Xảy ra lúc flash sale hay đồng bộ theo lịch? |
-| **Concurrency** | Số request đang xử lý đồng thời | Có bao nhiêu kết nối/tác vụ xử lý cùng lúc? |
-| **Payload** | KiB/request, MiB/tệp | Kích thước trung bình, p95 và tối đa; có file, danh sách lớn không? |
-| **Read/write mix** | 90% GET, 10% POST/PATCH | Đọc và ghi chiếm tỷ lệ nào? Có tài nguyên nào đặc biệt nóng không? |
-| **Số consumer** | 30 đối tác, 5 hệ thống nội bộ | Mỗi consumer có quota hoặc lịch chạy riêng không? |
-| **Tăng trưởng** | Tăng 2 lần theo mùa; 25% mỗi năm | Dự báo tới kỳ thiết kế tiếp theo cần bao nhiêu năng lực? |
+| **Request rate** | RPS, requests/minute | What are average and maximum rates per endpoint? |
+| **Event rate** | Events/second, messages/minute | How many changes do WMS, partners, or webhooks emit? |
+| **Peak and burst** | 400 RPS for 5 min; 1,000 RPS for 10 s | How long do peaks last? Do they happen during flash sales or scheduled syncs? |
+| **Concurrency** | In-flight requests being processed | How many connections/tasks run simultaneously? |
+| **Payload** | KiB/request, MiB/file | Average, p95, and max sizes; any files or large lists? |
+| **Read/write mix** | 90% GET, 10% POST/PATCH | What is the read/write split? Are specific resources hot? |
+| **Consumer count** | 30 partners, 5 internal systems | Does each consumer have its own quota or schedule? |
+| **Growth** | 2x seasonal spike; 25% YoY | How much capacity is needed until the next design horizon? |
 
-**Ví dụ:** Một đợt đồng bộ phát sinh **60.000 sự kiện trong 10 phút** tương ứng **100 sự kiện/giây tính trung bình trên 10 phút**. Tuy nhiên, nếu WMS gửi dồn trong 30 giây, đỉnh tức thời sẽ cao hơn nhiều. Thiết kế chỉ dựa vào giá trị trung bình dễ dẫn đến quá tải, tăng độ trễ và sinh lỗi khi cao điểm.
+**Example:** A sync batch emitting **60,000 events in 10 minutes** averages **100 events/second over 10 minutes**. However, if WMS pushes them all within 30 seconds, the instantaneous peak is far higher. Designing purely around averages leads to overload, rising latency, and peak-hour errors.
 
-### 4.2. Đỉnh tải, đồng thời và hiệu ứng khuếch đại
+### 4.2. Load Peaks, Concurrency, and Amplification Effects
 
-Các câu hỏi cần xác minh:
+Questions to verify:
 
-- Request có đến đều theo thời gian hay tập trung vào đầu giờ, cuối ngày, ngày khuyến mãi?
-- Một hành động người dùng tạo bao nhiêu HTTP request, lần gọi phụ trợ và thông báo cho đối tác?
-- Có cơ chế **polling** hay **retry** nào khiến lưu lượng tăng khi hệ thống chậm không?
-- Nhiều đối tác có cùng lịch đồng bộ lúc 00:00 không?
-- Giới hạn phân trang, batch size và kích thước payload tối đa là bao nhiêu?
-- Quota cần quản lý theo **API key, tenant, đối tác hay endpoint**?
+- Do requests arrive evenly over time, or cluster at top-of-hour, end-of-day, or promotions?
+- How many HTTP requests, downstream calls, and partner notifications does one user action trigger?
+- Are there **polling** or **retry** mechanisms that inflate traffic when the system slows down?
+- Do multiple partners share a 00:00 sync schedule?
+- What are pagination limits, batch sizes, and maximum payload sizes?
+- Should quotas be enforced per **API key, tenant, partner, or endpoint**?
 
-Nếu 100 consumer cùng hỏi tiến độ job mỗi giây, riêng việc polling đã phát sinh khoảng 100 RPS, kể cả không có request tạo job mới. Nếu request lỗi và mỗi client thử lại vài lần cùng lúc, tải lên server còn có thể tăng khi hệ thống đang yếu.
+If 100 consumers poll job progress every second, polling alone generates ~100 RPS even without new job creations. If requests fail and each client retries several times simultaneously, server load can surge precisely while the system is degraded.
 
-### 4.3. Biến lưu lượng thành chính sách API
+### 4.3. Turning Traffic into API Policies
 
-Các quyết định thường theo sau việc thu thập số liệu:
+Decisions that commonly follow traffic collection:
 
-- **Pagination và filtering** để tránh trả tập dữ liệu quá lớn trong một request.
-- **Batch API** nếu chi phí mỗi request lớn và nghiệp vụ cho phép xử lý nhóm.
-- **Caching** cho dữ liệu đọc nhiều và ít thay đổi, nhưng phải phù hợp yêu cầu độ mới.
-- **Queue/buffer** để hấp thụ đỉnh sự kiện khi downstream không xử lý ngay được.
-- **Rate limiting/quotas** phân biệt người dùng công bằng; response **429 Too Many Requests**, có thể kèm **Retry-After**.
-- **Load shedding và backpressure** khi vượt công suất; làm rõ cách phản hồi và tác động tới client.
+- **Pagination and filtering** to avoid returning oversized datasets in one request.
+- **Batch APIs** when per-request overhead is high and business rules permit group processing.
+- **Caching** for read-heavy, slowly changing data, respecting freshness constraints.
+- **Queues/buffers** to absorb event bursts when downstream cannot process immediately.
+- **Rate limiting/quotas** for fair multi-tenant allocation; **429 Too Many Requests** responses, potentially with **Retry-After**.
+- **Load shedding and backpressure** when exceeding capacity; clarify responses and client impact.
 
-**Đừng cam kết chịu 1.000 RPS nếu chưa nêu điều kiện**: loại endpoint, tỉ lệ đọc/ghi, payload, thời gian giữ đỉnh, số consumer và chất lượng phản hồi trong khi chịu tải.
+**Never promise 1,000 RPS without stating conditions**: endpoint mix, read/write ratio, payload size, peak duration, consumer count, and response quality under load.
 
-## 5. Thu thập yêu cầu về tính sẵn sàng
+## 5. Gathering Availability Requirements
 
-**Availability** cho biết trong thời gian quan sát, dịch vụ **có thể đáp ứng chức năng đã cam kết** đến mức nào. “Server còn chạy” hoặc “cổng TCP còn mở” chưa chắc đồng nghĩa với việc client có thể thực hiện yêu cầu nghiệp vụ.
+**Availability** indicates how reliably a service **delivers its committed functionality** during an observation window. "Server is up" or "TCP port is open" does not guarantee clients can execute business requests.
 
-### 5.1. Làm rõ đo cái gì, từ đâu, trong bao lâu
+### 5.1. Clarifying What Is Measured, From Where, and Over What Window
 
-Một cách định nghĩa **SLI về tính sẵn sàng** là tỷ lệ request hợp lệ nhận được **kết quả đúng theo hợp đồng** trong ngưỡng thời gian đã quy định:
+One way to define an **availability SLI** is the ratio of eligible requests receiving **contract-compliant outcomes** within the specified time limit:
 
 ~~~text
 Availability SLI (%)
- = 100 × số request đủ điều kiện được phục vụ đúng
-       / tổng số request đủ điều kiện
+ = 100 × eligible requests served properly
+       / total eligible requests
 ~~~
 
-“**Request đủ điều kiện**” và “**phục vụ đúng**” phải định nghĩa cụ thể. Ví dụ, **404** khi truy vấn tài nguyên thực sự không tồn tại có thể là một response **đúng hợp đồng**, trong khi **500** do lỗi backend là không đạt. Những **401** do token hết hạn có thể được tách khỏi mẫu tính vì đó là request không đáp ứng điều kiện xác thực. Nếu chọn chỉ đo request **2xx** mà bỏ qua ngữ nghĩa endpoint, chỉ số có thể sai lệch.
+"**Eligible requests**" and "**served properly**" must be defined precisely. For instance, a **404** when querying a genuinely nonexistent resource may be a **contract-compliant** response, whereas a **500** from backend failure is a miss. **401** errors from expired tokens might be excluded from the denominator because those requests failed auth preconditions. Measuring only **2xx** responses while ignoring endpoint semantics can skew the metric.
 
-Những điều cần hỏi:
+Questions to ask:
 
-1. Đo availability của **toàn dịch vụ**, **từng endpoint** hay **luồng nghiệp vụ quan trọng**?
-2. Đo bằng tổng request thực tế, **synthetic probes**, hay kết hợp? Vị trí của điểm đo là ở đâu?
-3. Thời gian đánh giá là **7 ngày, 30 ngày, tháng lịch** hay khung thời gian kinh doanh?
-4. Bảo trì có kế hoạch có được tính vào thời gian không sẵn sàng không? Điều khoản nào quy định?
-5. Khi bên phụ trợ ngừng hoạt động, API có cách phục vụ ở chế độ suy giảm (degraded) không?
-6. Những thành phần phụ thuộc như mạng liên vùng, DNS, gateway, xác thực và WMS thuộc phạm vi cam kết của bên nào?
+1. Measure availability for the **entire service**, **individual endpoints**, or **critical business flows**?
+2. Measure via live requests, **synthetic probes**, or both? Where are probes located?
+3. Is the evaluation window **7 days, 30 days, calendar month**, or business hours?
+4. Does planned maintenance count as downtime? Which clauses govern it?
+5. When dependencies go down, can the API operate in a **degraded** mode?
+6. Whose commitment covers dependencies like cross-region networking, DNS, gateway, auth, and WMS?
 
-### 5.2. SLI, SLO và SLA là ba khái niệm khác nhau
+### 5.2. SLI, SLO, and SLA Are Three Different Concepts
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| **SLI (Service Level Indicator)** | Chỉ số quan sát, đo thực tế | 99,93% request đủ điều kiện được phục vụ đúng trong 30 ngày |
-| **SLO (Service Level Objective)** | Mục tiêu nội bộ hoặc mục tiêu thống nhất | SLI availability phải đạt ≥ 99,9% trên cửa sổ 30 ngày |
-| **SLA (Service Level Agreement)** | Thỏa thuận cam kết với hệ quả nếu vi phạm, khi có áp dụng | Điều khoản dịch vụ xác định phạm vi, cách đo, mức hỗ trợ/đền bù |
+| **SLI (Service Level Indicator)** | Observed, measured metric | 99.93% of eligible requests served properly over 30 days |
+| **SLO (Service Level Objective)** | Internal or mutually agreed target | Availability SLI must be ≥ 99.9% over a 30-day window |
+| **SLA (Service Level Agreement)** | Binding agreement with consequences if breached, when applicable | Terms defining scope, measurement, support tiers/credits |
 
-Không phải API nội bộ nào cũng cần SLA pháp lý, nhưng các bên vẫn nên có **SLO đo được** và quy trình xử lý sự cố rõ ràng.
+Not every internal API needs a legal SLA, yet teams still benefit from **measurable SLOs** and clear incident runbooks.
 
-Để hình dung quy mô: với cửa sổ liên tục **30 ngày**, mục tiêu **99,9% theo thời gian** tương ứng tối đa khoảng **43,2 phút** không sẵn sàng, nếu tính theo thời gian và không có ngoại lệ. **99,95%** tương ứng khoảng **21,6 phút**. Nếu SLI được tính **theo số request**, không thể tự động đổi chính xác thành số phút downtime vì lưu lượng theo thời gian không đồng đều.
+To visualize scale: over a continuous **30-day** window, a **99.9% time-based** target corresponds to roughly **43.2 minutes** maximum unavailability, if measured by time without exclusions. **99.95%** corresponds to roughly **21.6 minutes**. If the SLI is **request-based**, it cannot convert directly into exact downtime minutes because traffic varies over time.
 
-### 5.3. Xác định hành vi khi lỗi
+### 5.3. Defining Behavior During Failures
 
-“99,9% available” chưa trả lời hệ thống làm gì trong phần thời gian còn lại. Cần bàn thêm:
+"99.9% available" does not specify what the system does during the remaining 0.1%. Discuss further:
 
-- **Timeout và retry:** client có được thử lại không? Có backoff, jitter, giới hạn số lần?
-- **Circuit breaker:** có tránh gọi liên tục vào dịch vụ phụ trợ đang lỗi không?
-- **Fallback:** có thể dùng cache cũ cho thông tin tham khảo nào? Có thao tác nào bắt buộc từ chối?
-- **Khôi phục:** ai trực hệ thống, phát hiện sự cố trong bao lâu, thông báo cho consumer bằng kênh nào?
-- **Điểm lỗi chung:** gateway, cơ sở dữ liệu, khóa xác thực hay mạng có tạo single point of failure không?
-- **Khả năng phục hồi dữ liệu:** cần thu thập riêng **RTO** (mục tiêu thời gian phục hồi) và **RPO** (mức mất mát dữ liệu tối đa chấp nhận) nếu nghiệp vụ cần; hai chỉ số này **khác availability**.
+- **Timeouts and retries:** may clients retry? Are backoff, jitter, and retry caps defined?
+- **Circuit breakers:** avoid hammering failing dependencies?
+- **Fallbacks:** which informational views can serve stale cache? Which actions must fail closed?
+- **Recovery:** who is on call, how fast are incidents detected, and which channel notifies consumers?
+- **Single points of failure:** do gateways, databases, signing keys, or networks introduce SPOFs?
+- **Data recovery:** gather **RTO** (Recovery Time Objective) and **RPO** (Recovery Point Objective) separately if required; these **differ from availability**.
 
-Ví dụ, đọc mô tả sản phẩm có thể cho phép hiển thị bản cache cũ khi backend gặp sự cố, kèm dấu hiệu dữ liệu đã cũ. Ngược lại, một API **giữ hàng** không nên trả thành công dựa trên dữ liệu tồn kho cũ nếu không có cơ chế đảm bảo tính đúng đắn.
+For example, reading product descriptions may serve stale cache during backend trouble if clearly flagged. Conversely, a **stock reservation** API must not return false success from stale inventory without correctness guarantees.
 
-## 6. Thu thập yêu cầu về độ mới dữ liệu
+## 6. Gathering Data Freshness Requirements
 
-**Data freshness** diễn tả mức chậm trễ giữa thời điểm dữ liệu thay đổi tại **nguồn có thẩm quyền** và thời điểm dữ liệu mới có thể được bên sử dụng đọc hoặc nhận theo hợp đồng.
+**Data freshness** describes the lag between when data changes at the **authoritative source** and when the updated data can be read or received by consumers under the contract.
 
-### 6.1. Chọn mốc đo rõ ràng
+### 6.1. Selecting Clear Measurement Milestones
 
-Với cập nhật tồn kho:
+For an inventory update:
 
 ~~~text
-t0: WMS xác nhận lưu thay đổi số lượng (source commit)
-t1: sự kiện được phát ra hoặc thay đổi được CDC ghi nhận
-t2: dịch vụ tích hợp nhận và xử lý thay đổi
-t3: API đọc bắt đầu trả giá trị mới
-t4: consumer gọi lại API và nhận được giá trị mới
+t0: WMS commits quantity change (source commit)
+t1: event is emitted or change is captured by CDC
+t2: integration service receives and processes change
+t3: read API begins returning new value
+t4: consumer calls API again and receives new value
 ~~~
 
-Có ít nhất ba thước đo khác nhau:
+There are at least three distinct measures:
 
-- **Propagation delay:** từ **t0 đến t3**; độ trễ lan truyền đến hệ thống đọc.
-- **Observed data age:** ở thời điểm đọc, phiên bản dữ liệu được trả đã cách thời điểm nguồn xác nhận phiên bản đó bao lâu; có thể theo dõi thời gian cập nhật và watermark.
-- **Consumer observation delay:** từ **t0 đến t4**; còn phụ thuộc client gọi lại lúc nào, chính sách cache và polling.
+- **Propagation delay:** **t0 to t3**; delay for changes to reach the read system.
+- **Observed data age:** at read time, how old the returned version is compared to when the source committed that version; trackable via update timestamps and watermarks.
+- **Consumer observation delay:** **t0 to t4**; also depends on when the client polls, cache policies, and polling intervals.
 
-Nếu hợp đồng ghi “tồn kho mới trong 20 giây”, cần hỏi **20 giây kể từ mốc nào đến mốc nào**. Hai bên chỉ có thể nghiệm thu nếu cùng dùng một định nghĩa.
+If a contract states "fresh inventory within 20 seconds," ask **20 seconds from which milestone to which milestone**. Both parties can only sign off if they share one definition.
 
-**Ví dụ định nghĩa có thể kiểm thử:**
+**Example testable definition:**
 
-> “Đối với cập nhật tồn kho được WMS **commit thành công**, trong điều kiện hệ thống và đường đồng bộ hoạt động bình thường, **p99 propagation delay từ commit của WMS đến khả năng đọc giá trị mới qua GET /v1/inventory/{sku} ≤ 20 giây**; đo trên các sự kiện hợp lệ trong cửa sổ 24 giờ.”
+> "For inventory updates **successfully committed** by WMS, under normal system and sync-pipeline operation, **p99 propagation delay from WMS commit to readability of the new value via GET /v1/inventory/{sku} is ≤ 20 seconds**; measured over valid events in a 24-hour window."
 
-Mục tiêu trên là **ví dụ để đàm phán**. Cần xác định phương án đồng bộ, đồng hồ giữa các hệ thống và cách đo khi dữ liệu cùng SKU thay đổi liên tiếp. Timestamps từ máy khác nhau có thể lệch nhau; nên dùng đồng bộ thời gian hoặc quan sát có correlation ID và nguồn thời gian thống nhất để tránh đo sai.
+This target is an **example for negotiation**. Align on sync mechanisms, clock skew across hosts, and measurement when the same SKU changes rapidly. Clocks across machines can drift; use time sync or correlation IDs with a unified time source to avoid measurement errors.
 
-### 6.2. Phân biệt freshness, consistency và correctness
+### 6.2. Distinguishing Freshness, Consistency, and Correctness
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Freshness** | Giá trị phản ánh thay đổi gần đây đến mức nào? | GET tồn kho trả phiên bản được cập nhật cách đây 8 giây |
-| **Consistency** | Các bản sao và thao tác có nhìn thấy các phiên bản theo quy tắc nào? | Sau ghi, một lần đọc có bảo đảm nhìn thấy thay đổi vừa ghi không? |
-| **Correctness** | Giá trị hoặc quyết định có đúng quy tắc nghiệp vụ không? | Không giữ hàng vượt số lượng thực sự còn sẵn |
-| **Completeness** | Đã nhận đủ bản ghi/sự kiện cần thiết chưa? | Đồng bộ đủ toàn bộ 20.000 SKU của lô nhập |
+| **Freshness** | How recent is the reflected change? | Inventory GET returns a version updated 8 seconds ago |
+| **Consistency** | What ordering/visibility guarantees govern replicas and operations? | After a write, is a subsequent read guaranteed to see the write? |
+| **Correctness** | Does the value or decision obey business rules? | Never reserving beyond actually available stock |
+| **Completeness** | Have all required records/events arrived? | Synced all 20,000 SKUs from an inbound batch |
 
-Một dữ liệu có vẻ “mới” không nhất thiết **đúng** nếu source đã ghi sai; một bản ghi **đúng tại thời điểm cũ** vẫn có thể không đáp ứng yêu cầu nghiệp vụ hiện tại. Đừng dùng một chỉ tiêu “real-time” để gộp cả bốn vấn đề.
+"Fresh" data is not automatically **correct** if the source wrote bad data; a record **correct at an older timestamp** may still fail current business needs. Do not lump all four concerns under a single "real-time" label.
 
-### 6.3. Những câu hỏi về độ mới
+### 6.3. Questions on Freshness
 
-1. Hệ thống nào là **source of truth** cho từng trường dữ liệu?
-2. “Cần mới” ở mức **mili giây, giây, phút hay ngày**? Tỷ lệ bảo đảm là p95, p99 hay toàn bộ sự kiện?
-3. Tại consumer, dữ liệu được **đọc qua API**, nhận bằng **webhook/event**, hay lấy theo **batch**?
-4. Nếu dữ liệu cũ hơn ngưỡng, client phải **từ chối**, **hiển thị cảnh báo**, **chờ làm mới** hay vẫn dùng được?
-5. Khi sự kiện đến **trễ, lặp hoặc không đúng thứ tự**, bên nhận quyết định phiên bản nào mới nhất bằng cách nào?
-6. Có cần đồng bộ sửa sai (reconciliation), replay sự kiện, watermark, hoặc đối soát định kỳ không?
-7. Dữ liệu có **TTL/cache** ở gateway, CDN, client và service không? Mỗi lớp giữ dữ liệu bao lâu?
+1. Which system is the **source of truth** for each field?
+2. How fresh is "fresh": **milliseconds, seconds, minutes, or days**? Is the guarantee p95, p99, or 100% of events?
+3. At the consumer, is data **queried via API**, pushed via **webhook/event**, or pulled in **batches**?
+4. If data exceeds the staleness threshold, should the client **reject**, **show a warning**, **wait for refresh**, or proceed?
+5. When events arrive **late, duplicated, or out of order**, how does the receiver determine the latest version?
+6. Are reconciliation jobs, event replays, watermarks, or periodic audits needed?
+7. Are there **TTLs/caches** at gateway, CDN, client, and service? How long does each layer retain data?
 
-**TTL là một yếu tố ảnh hưởng freshness nhưng không phải bảo đảm đầy đủ.** Ví dụ TTL 60 giây ở gateway chưa tính thời gian WMS phát sự kiện, hàng đợi, các cache phía client hoặc việc mất sự kiện. Muốn cam kết độ mới end-to-end, phải xác định toàn bộ đường đi.
+**TTL affects freshness, yet it is not an end-to-end guarantee.** A 60-second gateway TTL excludes WMS event emission lag, queue time, client-side caches, and dropped events. To commit to end-to-end freshness, account for the entire path.
 
-### 6.4. Phân nhóm theo mức chấp nhận dữ liệu cũ
+### 6.4. Grouping by Staleness Tolerance
 
-| Dữ liệu | Hậu quả nếu cũ | Khả năng chọn mô hình |
+| Data | Consequence if Stale | Likely Modeling Choice |
 | --- | --- | --- |
-| Mô tả sản phẩm | Hiển thị thông tin chưa cập nhật, thường tác động thấp | Cache có TTL và làm mới định kỳ |
-| Giá khuyến mãi | Báo giá sai hoặc tranh chấp với khách hàng | Làm mới nhanh; xác nhận giá tại bước đặt hàng |
-| Tồn kho hiển thị | Khách có thể thấy còn hàng trong khi đã hết | Đồng bộ gần thời gian thực; ghi rõ độ mới và xác nhận khi đặt |
-| Giữ hàng/thanh toán | Bán vượt tồn, ghi nhận giao dịch sai | Xử lý giao dịch trên dữ liệu có thẩm quyền; kiểm soát đồng thời và idempotency |
-| Báo cáo tài chính định kỳ | Thông tin trễ vài phút có thể vẫn chấp nhận, tùy kỳ chốt | Batch, watermark và công bố thời điểm dữ liệu gần nhất |
+| Product description | Displays outdated copy, usually low impact | TTL caching with periodic refresh |
+| Promotional price | Wrong quote or customer disputes | Fast refresh; re-verify price at order placement |
+| Displayed stock | Customer sees in-stock when sold out | Near-real-time sync; expose freshness and confirm at checkout |
+| Reservation / payment | Overselling, wrong financial records | Transact against authoritative data; concurrency control and idempotency |
+| Periodic financial reports | Minutes of lag acceptable depending on cutoff | Batching, watermarks, and publishing data cutoff timestamps |
 
-Những lựa chọn trên là **ví dụ để hỏi về mức độ quan trọng**, không phải chuẩn cố định. Mỗi nghiệp vụ cần chủ sở hữu xác nhận ngưỡng và rủi ro được chấp nhận.
+These options are **examples to probe criticality**, not rigid templates. Every business owner must confirm thresholds and accepted risk.
 
-## 7. Thu thập bằng phỏng vấn, số liệu và kịch bản cao điểm
+## 7. Gathering via Interviews, Metrics, and Peak Scenarios
 
-Một workshop thu thập yêu cầu có thể làm theo trình tự:
+A requirements-gathering workshop can proceed in sequence:
 
-1. **Chọn một luồng tích hợp ưu tiên.** Bắt đầu từ hành động nghiệp vụ và consumer; vẽ request/event đi qua các thành phần.
-2. **Xác định kết quả và tác động.** Nếu kết quả đến muộn, hệ thống dừng bao lâu, hay dữ liệu cũ 5 phút thì điều gì xảy ra?
-3. **Lấy baseline hiện có.** Thu logs, traces, số request theo phút, percentiles, lỗi, batch lịch sử, thời gian đồng bộ nếu đã có hệ thống.
-4. **Hỏi tình huống tăng tải và sự cố.** Chạy chiến dịch lớn, đóng sổ cuối tháng, mạng đối tác ngắt, WMS bảo trì, nhiều consumer retry cùng lúc.
-5. **Đề xuất ngưỡng và phạm vi đo.** Ghi đơn vị, phân vị, tải, cửa sổ, nguồn đo, ngoại lệ, điều kiện vận hành.
-6. **Kiểm tra tính khả thi và ưu tiên.** Đối chiếu kiến trúc, chi phí, năng lực hiện có; nếu mâu thuẫn cần chọn trade-off cùng chủ sở hữu nghiệp vụ.
-7. **Xác nhận bằng văn bản.** Mỗi yêu cầu có người chịu trách nhiệm, cách nghiệm thu, thời điểm xem xét lại và liên kết đến operation trong hợp đồng API.
+1. **Pick a priority integration flow.** Start with the business action and consumer; trace requests/events across components.
+2. **Determine outcomes and impacts.** What happens if results arrive late, the system is down for X minutes, or data is 5 minutes old?
+3. **Capture existing baselines.** Collect logs, traces, requests/minute, percentiles, errors, batch histories, and sync durations if systems exist.
+4. **Probe peak load and failure scenarios.** Major campaigns, month-end close, partner network drops, WMS maintenance, simultaneous consumer retries.
+5. **Propose thresholds and measurement scopes.** Record units, percentiles, load, windows, measurement points, exclusions, and operating conditions.
+6. **Check feasibility and priorities.** Weigh against architecture, cost, and capacity; resolve conflicts via trade-offs with business owners.
+7. **Confirm in writing.** Each requirement gets an owner, acceptance method, review cadence, and link to API contract operations.
 
-### Bộ câu hỏi phỏng vấn gợi ý
+### Suggested Interview Questions
 
-| Người trả lời | Câu hỏi trọng tâm | Bằng chứng nên xin |
+| Interviewee | Key Questions | Evidence to Request |
 | --- | --- | --- |
-| **Product/business owner** | Chậm bao lâu hoặc dữ liệu cũ đến mức nào khiến nghiệp vụ sai? | Mức độ ưu tiên, thiệt hại, cam kết với khách hàng |
-| **Consumer/đối tác tích hợp** | Timeout, tần suất gọi, lịch batch, retry, cache phía bạn ra sao? | Client metrics, lịch job, giới hạn mạng |
-| **API/backend engineer** | Đường xử lý, tác vụ nền, bottleneck, dependency nào? | Traces, p95/p99, dependency map |
-| **SRE/operations** | Mục tiêu uptime, lịch bảo trì, phát hiện/khôi phục sự cố? | SLI/SLO hiện tại, logs sự cố, dashboard |
-| **Data owner** | Nguồn dữ liệu, phiên bản, lịch thay đổi và mức trễ chấp nhận? | CDC/event timestamps, watermark, reconciliation |
-| **Security/architecture** | Đối tác có giới hạn truy cập hoặc vùng dữ liệu bắt buộc không? | Chính sách xác thực, phân quyền, luồng dữ liệu |
+| **Product/business owner** | How slow or stale before business breaks? | Priorities, financial impact, customer commitments |
+| **Consumer/integration partner** | What are your timeouts, call rates, batch schedules, retries, and caches? | Client metrics, job schedules, network constraints |
+| **API/backend engineer** | What are the execution paths, background jobs, bottlenecks, and dependencies? | Traces, p95/p99, dependency map |
+| **SRE/operations** | What are uptime targets, maintenance windows, and detection/recovery targets? | Current SLIs/SLOs, incident logs, dashboards |
+| **Data owner** | What are sources, versions, update schedules, and tolerable lag? | CDC/event timestamps, watermarks, reconciliation logs |
+| **Security/architecture** | Are there partner access restrictions or data residency mandates? | Auth policies, authorization rules, data flows |
 
-Khi câu trả lời mâu thuẫn, phải ghi nhận **điểm chưa thống nhất** thay vì tự chọn con số. Chẳng hạn, bên bán hàng muốn tồn kho cập nhật dưới 1 giây, nhưng WMS chỉ xuất dữ liệu mỗi 10 phút: cần thảo luận thay đổi cơ chế nguồn, điều chỉnh mục tiêu hoặc thay đổi quy trình đặt hàng.
+When answers conflict, document the **unresolved discrepancy** instead of picking a number unilaterally. For example, if retail wants sub-second inventory updates while WMS exports every 10 minutes, discuss changing the source mechanism, adjusting goals, or adapting the order workflow.
 
-## 8. Chuyển lời nói thành yêu cầu có thể nghiệm thu
+## 8. Turning Verbal Statements into Acceptance-Ready Requirements
 
-Một yêu cầu tốt phải có **đối tượng + điều kiện + ngưỡng + cách đo + phạm vi + chủ sở hữu**.
+A solid requirement includes **subject + condition + threshold + measurement method + scope + owner**.
 
-| Câu nói ban đầu | Yêu cầu viết lại (ví dụ) | Phần cần xác minh |
+| Initial Statement | Rewritten Requirement (Example) | Items to Verify |
 | --- | --- | --- |
-| “API tra cứu nhanh” | GET tồn kho có **p95 ≤ 300 ms** ở **120 RPS** trong bài thử **30 phút**, đo tại gateway | Vùng đo, payload, dữ liệu thử, SLI theo thời gian thực |
-| “Chịu được flash sale” | API đọc chịu tải đỉnh **400 RPS trong 5 phút** với **tỷ lệ phản hồi đúng ≥ 99,5%** và p95 dưới ngưỡng đã chốt | Cơ cấu endpoint, burst ngắn hơn, số lần retry |
-| “Luôn chạy” | SLO cho GET tồn kho **≥ 99,9% request hợp lệ thành công** mỗi cửa sổ **30 ngày**, theo định nghĩa SLI thống nhất | Điểm đo, điều kiện loại trừ, phụ thuộc bên thứ ba |
-| “Tồn kho gần realtime” | **99% cập nhật hợp lệ** từ WMS có thể đọc qua API trong **≤ 20 giây sau source commit** | Đồng bộ đồng hồ, cache, mất/lặp sự kiện |
+| "Lookup API is fast" | Stock GET has **p95 ≤ 300 ms** at **120 RPS** in a **30-minute** test, measured at gateway | Measurement point, payload, test dataset, real-time SLI |
+| "Survives flash sales" | Read API sustains **400 RPS peak for 5 minutes** with **valid response rate ≥ 99.5%** and p95 within agreed threshold | Endpoint mix, shorter bursts, retry counts |
+| "Always running" | Stock GET availability SLO **≥ 99.9% eligible requests succeed** per **30-day** window per agreed SLI definition | Measurement point, exclusions, third-party dependencies |
+| "Near-real-time stock" | **99% of valid WMS updates** are readable via API within **≤ 20 seconds of source commit** | Clock sync, caching, dropped/duplicate events |
 
-Các số liệu trên chỉ là **ngưỡng giả định** để minh họa cách ghi yêu cầu. Không sử dụng làm SLA mặc định khi chưa xác nhận với stakeholder và dữ liệu đo thực tế.
+These figures are **hypothetical thresholds** to illustrate requirement formatting. Do not adopt them as default SLAs without stakeholder sign-off and empirical measurements.
 
-### Mẫu phiếu yêu cầu phi chức năng cho một luồng
+### Non-Functional Requirement Sheet Template for One Flow
 
 ~~~yaml
 requirementId: NFR-INV-READ-01
-businessFlow: "Website hiển thị tồn kho của một SKU"
-consumer: "Website bán hàng"
+businessFlow: "Website displays stock for a SKU"
+consumer: "E-commerce website"
 producer: "Inventory API"
 operation: "GET /v1/inventory/{sku}"
-owner: "Nhóm nền tảng tích hợp"
+owner: "Integration Platform Team"
 
 latency:
   indicator: "p95 gateway request latency"
   target: "<= 300 ms"
-  condition: "120 RPS; payload <= 5 KiB; phép đo 30 phút"
+  condition: "120 RPS; payload <= 5 KiB; 30-minute test"
 
 traffic:
   average: "80 RPS"
-  expectedPeak: "400 RPS trong 5 phút"
-  source: "Log truy cập + dự báo flash sale"
+  expectedPeak: "400 RPS for 5 minutes"
+  source: "Access logs + flash sale forecast"
 
 availability:
-  indicator: "Tỷ lệ request hợp lệ nhận kết quả đúng hợp đồng"
-  target: ">= 99.9% trong cửa sổ 30 ngày"
-  exclusions: "Cần thống nhất cách tính request lỗi do client"
+  indicator: "Ratio of eligible requests receiving contract-compliant outcomes"
+  target: ">= 99.9% over a 30-day window"
+  exclusions: "Must agree on how client-side errors are counted"
 
 freshness:
-  indicator: "p99 thời gian từ WMS commit đến API đọc thấy phiên bản mới"
-  target: "<= 20 giây"
+  indicator: "p99 duration from WMS commit until read API returns new version"
+  target: "<= 20 seconds"
   sourceOfTruth: "WMS"
 
 verification:
-  method: "Load test, synthetic checks, correlation ID và đo event lag"
-  environment: "Cần thống nhất cấu hình, vùng triển khai và dữ liệu thử"
+  method: "Load testing, synthetic checks, correlation IDs, and event-lag measurement"
+  environment: "Must align on configuration, deployment region, and test data"
 
-status: "Đề xuất, chờ xác nhận"
+status: "Proposed, awaiting confirmation"
 ~~~
 
-Mẫu trên là **tài liệu thu thập yêu cầu minh họa**, không phải OpenAPI và không phải cấu hình tự động. Trong một dự án thật, các mốc đo chưa chốt được phải được đánh dấu **TBD** và giao người xác nhận; không giả định chúng đã được chấp nhận.
+This template is an **illustrative requirements artifact**, not OpenAPI or automated config. In a real project, unconfirmed targets must be marked **TBD** with assigned owners; never assume they are accepted.
 
-### Liên hệ với hợp đồng API
+### Linking to the API Contract
 
-Khi đã chốt, cần chuyển yêu cầu vào các phần phù hợp:
+Once finalized, map requirements into the appropriate artifacts:
 
-- **OpenAPI/đặc tả operation:** phương thức, endpoint, schema, mã thành công/lỗi, giới hạn payload, phân trang, header và hành vi timeout/retry được mô tả.
-- **Tài liệu vận hành/SLO:** chỉ số latency/availability, cửa sổ đo, quy tắc loại trừ và mức đáp ứng sự cố.
-- **Hợp đồng tích hợp dữ liệu:** định nghĩa source of truth, phiên bản, freshness, thứ tự sự kiện, cách đồng bộ lại và cách client phát hiện dữ liệu cũ.
-- **Kế hoạch kiểm thử:** tải đỉnh, phân bố payload, đo percentiles, kiểm thử ngắt kết nối và xác nhận dữ liệu cuối cùng.
+- **OpenAPI / operation specs:** methods, endpoints, schemas, success/error codes, payload limits, pagination, headers, and documented timeout/retry behavior.
+- **Operations / SLO docs:** latency/availability metrics, evaluation windows, exclusions, and incident response tiers.
+- **Data integration contracts:** source-of-truth definitions, versioning, freshness, event ordering, re-sync mechanisms, and how clients detect stale data.
+- **Test plans:** peak load, payload distributions, percentile tracking, disconnect tests, and final data verification.
 
-OpenAPI mô tả được nhiều phần của giao diện HTTP, nhưng những chỉ tiêu vận hành thường cần **tài liệu hoặc quy ước bổ sung** để đo và kiểm soát.
+OpenAPI captures many parts of an HTTP interface, yet operational targets typically require **supplementary documentation or conventions** to measure and govern.
 
-## 9. Các yêu cầu có quan hệ với nhau: quyết định trade-off
+## 9. Interconnected Requirements: Making Trade-Off Decisions
 
-Bốn nhóm yêu cầu ảnh hưởng lẫn nhau; đặt một mục tiêu cực cao có thể làm thay đổi kiến trúc, chi phí và rủi ro của nhóm còn lại.
+These four requirement groups influence one another; pushing one target to extremes alters architecture, cost, and risks in the others.
 
-### 9.1. Lưu lượng tăng có thể kéo theo độ trễ và lỗi
+### 9.1. Higher Traffic Can Drive Up Latency and Errors
 
-Khi traffic vượt năng lực xử lý, request xếp hàng, kéo dài latency, timeout và xuất hiện lỗi. Retry thiếu kiểm soát tạo thêm tải. Vì vậy **ngưỡng latency phải gắn với tải và payload**, còn mục tiêu availability phải được đánh giá khi có các đỉnh đã thống nhất.
+When traffic exceeds processing capacity, requests queue, latency climbs, timeouts trigger, and errors appear. Uncontrolled retries amplify load further. Therefore, **latency thresholds must bind to load and payload**, while availability targets must be evaluated against agreed peak loads.
 
-### 9.2. Cache làm API nhanh hơn nhưng có thể làm dữ liệu cũ đi
+### 9.2. Caching Speeds Up APIs at the Expense of Freshness
 
-Một cache TTL dài giúp giảm số lần gọi backend, cải thiện latency và khả năng phục vụ khi nguồn chậm. Tuy nhiên, cache đó có thể vi phạm mục tiêu freshness. Có thể cân nhắc:
+A long cache TTL cuts backend calls, improving latency and resilience when sources slow down. Yet that cache may breach freshness targets. Consider options:
 
-- TTL ngắn cho dữ liệu nhạy với thời gian.
-- Chủ động vô hiệu hóa cache khi nhận thay đổi từ nguồn.
-- Trả **thời điểm dữ liệu được cập nhật** hoặc **version** để client biết mức độ mới.
-- Chấp nhận dữ liệu cũ có thông báo với luồng xem thông tin; xác minh bằng nguồn có thẩm quyền khi giao dịch quan trọng.
+- Short TTLs for time-sensitive data.
+- Active cache invalidation upon receiving source updates.
+- Returning **last-updated timestamps** or **versions** so clients know data recency.
+- Accepting clearly labeled stale data for informational views; validating with the authoritative source during critical transactions.
 
-### 9.3. Tính sẵn sàng và tính đúng đắn không luôn chọn được cùng lúc
+### 9.3. Availability and Correctness Are Not Always Simultaneously Achievable
 
-Nếu nguồn tồn kho ngừng hoạt động, một API đọc có thể tiếp tục trả dữ liệu cache kèm nhãn dữ liệu cũ, nếu hợp đồng cho phép. Nhưng thao tác **giữ hàng** có thể cần từ chối tạm thời để tránh xác nhận sai. Mục tiêu availability không nên khiến API **trả thành công giả** khi không thể đảm bảo tính đúng đắn.
+If the inventory source goes down, a read API can continue serving cached data with a staleness label if the contract allows it. However, **stock reservation** may need to reject requests temporarily to avoid false confirmations. Availability goals should never force an API to **return fake successes** when correctness cannot be guaranteed.
 
-### 9.4. Xử lý bất đồng bộ thay đổi loại thời gian cần cam kết
+### 9.4. Asynchronous Processing Changes Which Durations You Commit To
 
-Một request lớn có thể được nhận nhanh bằng **202 Accepted**; điều đó **không** chứng minh công việc đã hoàn tất. Cần đặt:
+A large request can be accepted quickly with **202 Accepted**; that **does not** prove the job is done. Define:
 
-1. **SLO thời gian chấp nhận request** (latency của POST).
-2. **SLO thời gian hoàn tất tác vụ** (từ accepted đến succeeded/failed).
-3. **SLO độ mới kết quả** nếu tác vụ tạo dữ liệu cho consumer.
-4. Chính sách theo dõi trạng thái, retry an toàn và chống tạo job trùng.
+1. **Request acceptance SLO** (POST latency).
+2. **Task completion SLO** (from accepted to succeeded/failed).
+3. **Result freshness SLO** if the job generates consumer-readable data.
+4. Status-tracking policies, safe retries, and duplicate-job prevention.
 
-## 10. Thiết kế kiểm chứng và quan sát ngay từ đầu
+## 10. Designing Verification and Observability from the Start
 
-Nếu không có kế hoạch đo, các yêu cầu chỉ là lời hứa khó chứng minh.
+Without a measurement plan, requirements remain unprovable promises.
 
-| Yêu cầu | Cách đo gợi ý | Điều cần tránh |
+| Requirement | Suggested Measurement | Pitfalls to Avoid |
 | --- | --- | --- |
-| **Latency** | HTTP gateway metrics, distributed tracing, load test có phân vị | Chỉ đo thời gian xử lý hàm hoặc lấy trung bình |
-| **Traffic** | RPS theo endpoint/consumer, payload, burst, số connection, độ sâu queue | Dựa vào tổng số user hoặc tính trung bình theo ngày |
-| **Availability** | Synthetic probes từ vùng tiêu biểu, metrics request hợp lệ, kiểm tra dependency | Chỉ ping server hoặc tính mọi 4xx là lỗi server |
-| **Freshness** | Correlation ID, source commit time, thời điểm dữ liệu có thể đọc, event lag/watermark | Đồng nhất latency API với freshness hoặc tin tuyệt đối vào đồng hồ lệch nhau |
+| **Latency** | HTTP gateway metrics, distributed tracing, percentile load tests | Measuring only function execution time or using averages |
+| **Traffic** | RPS per endpoint/consumer, payloads, bursts, connections, queue depth | Relying on total user counts or daily averages |
+| **Availability** | Synthetic probes from representative regions, valid-request metrics, dependency checks | Pinging servers only or treating all 4xx as server failures |
+| **Freshness** | Correlation IDs, source commit times, readable timestamps, event lag/watermarks | Equating API latency with freshness or trusting unsynchronized clocks |
 
-### Các bước nghiệm thu một luồng tích hợp
+### Steps to Sign Off an Integration Flow
 
-1. **Lập tập dữ liệu và tải đại diện.** Bao gồm SKU phổ biến, payload dài, thời điểm cao điểm và thao tác đọc/ghi thực tế.
-2. **Đo latency trong điều kiện định nghĩa trước.** Thu p50/p95/p99, timeout, lỗi và throughput; so sánh cùng một phạm vi quan sát.
-3. **Kiểm tra burst và retry.** Tạo đỉnh ngắn, mô phỏng consumer gửi lại khi lỗi, xác nhận rate limiting/backpressure.
-4. **Mô phỏng lỗi phụ thuộc.** Ngắt hoặc làm chậm WMS, hàng đợi, gateway; quan sát hành vi degrade, thông báo và phục hồi.
-5. **Bơm thay đổi dữ liệu có gắn định danh.** Xác định source commit và lúc bản mới đọc được; đo phân vị freshness, thứ tự và khả năng bỏ sót.
-6. **Đối chiếu tiêu chí đã được ký xác nhận.** Ghi PASS/FAIL kèm số liệu, cấu hình, phiên bản, ngày đo và chủ sở hữu hành động khắc phục.
+1. **Build representative datasets and traffic profiles.** Include hot SKUs, large payloads, peak windows, and realistic read/write mixes.
+2. **Measure latency under predefined conditions.** Capture p50/p95/p99, timeouts, errors, and throughput within the same measurement boundary.
+3. **Test bursts and retries.** Inject short spikes, simulate client retries on failure, and verify rate limiting/backpressure.
+4. **Simulate dependency failures.** Cut or slow down WMS, queues, and gateways; observe degraded behavior, errors, and recovery.
+5. **Inject tagged data changes.** Record source commits and when new values become readable; measure freshness percentiles, ordering, and drop rates.
+6. **Verify against signed-off criteria.** Record PASS/FAIL with raw metrics, config, versions, test dates, and remediation owners.
 
-**Không nên lấy kết quả load test trong môi trường quá khác production làm bằng chứng duy nhất** cho cam kết production. Phải ghi rõ cấu hình, dữ liệu, vùng mạng và chênh lệch giữa môi trường thử nghiệm và thực tế.
+**Never rely solely on load tests in an environment vastly different from production** as proof of production readiness. Document config, data, network topology, and gaps between test and production environments.
 
-## 11. Bài tập tình huống: tích hợp bán hàng và kho
+## 11. Case Study: E-Commerce and Warehouse Integration
 
-Nhóm dự án nhận được các câu phát biểu sau:
+The project team receives these statements:
 
-> “Dữ liệu kho phải gần thời gian thực. API chạy nhanh khi flash sale. Không được down. Khi đối tác gửi một triệu bản ghi, phải phản hồi ngay.”
+> "Inventory data must be near real-time. API must be fast during flash sales. Zero downtime. When a partner sends one million records, respond immediately."
 
-### Yêu cầu học viên thực hiện
+### Tasks for Learners
 
-1. Liệt kê ít nhất **hai câu hỏi cần làm rõ cho mỗi nhóm**: latency, traffic, availability, freshness.
-2. Chia luồng **GET tồn kho**, **POST giữ hàng**, **POST nhập dữ liệu hàng loạt** thành các operation riêng. Chỉ ra luồng nào có thể dùng cache cũ và luồng nào không.
-3. Viết một yêu cầu đo được cho GET tồn kho, gồm phân vị latency, tải, cửa sổ đo, định nghĩa freshness và source of truth.
-4. Chỉ ra vì sao **API trả 202 trong 100 ms** không đồng nghĩa với việc đã nhập xong một triệu bản ghi.
-5. Đề xuất cách đo độ trễ lan truyền cập nhật kho nếu WMS và hệ thống tích hợp có thể lệch đồng hồ.
+1. List at least **two clarifying questions per group**: latency, traffic, availability, freshness.
+2. Separate **GET inventory**, **POST reserve stock**, and **POST bulk import** into distinct operations. Indicate which flows can use stale caches and which cannot.
+3. Write a measurable requirement for GET inventory, including latency percentiles, load, evaluation window, freshness definition, and source of truth.
+4. Explain why **returning 202 in 100 ms** does not mean one million records have finished importing.
+5. Propose a way to measure inventory propagation lag if WMS and the integration system may have clock skew.
 
-### Gợi ý hướng giải
+### Suggested Approach
 
-- Về **latency**, cần làm rõ điểm đo, percentile, payload, timeout và thời gian hoàn thành tác vụ nền.
-- Về **traffic**, cần biết lịch gửi batch, RPS trung bình, burst tối đa, kích thước bản ghi và tác động của retry.
-- Về **availability**, cần xác định operation quan trọng, SLI request hợp lệ, cửa sổ SLO, ngoại lệ và hành vi khi phụ thuộc lỗi.
-- Về **freshness**, cần xác định source commit, thời điểm consumer đọc thấy dữ liệu, ngưỡng chậm, cách xử lý phiên bản và cache.
-- **GET tồn kho** có thể dùng cache theo mức độ cho phép; **POST giữ hàng** cần xác minh và kiểm soát số lượng thực tế; **POST nhập dữ liệu lớn** phù hợp cơ chế bất đồng bộ khi không thể xử lý xong trong thời gian request.
-- Nếu đồng hồ không đồng bộ, có thể dùng ID/version của thay đổi, timestamps nguồn kèm độ lệch đã hiệu chỉnh, hoặc phép đo có kiểm soát với đồng hồ chuẩn và trace liên hệ các mốc; không lấy hiệu hai timestamp bất kỳ rồi coi là latency chính xác.
+- For **latency**, clarify measurement points, percentiles, payloads, timeouts, and background job completion times.
+- For **traffic**, clarify batch schedules, average RPS, peak bursts, record sizes, and retry impact.
+- For **availability**, identify critical operations, eligible-request SLIs, SLO windows, exclusions, and failure behavior.
+- For **freshness**, pinpoint source commits, consumer read visibility, staleness limits, versioning, and caching.
+- **GET inventory** can use bounded caching; **POST reserve stock** requires checking and controlling actual quantities; **POST bulk import** fits asynchronous execution when processing cannot finish within an HTTP request.
+- When clocks are unsynchronized, use change IDs/versions, source timestamps adjusted for calibrated skew, or controlled measurements using a reference clock and correlated traces; never subtract arbitrary timestamps from different hosts and treat the difference as exact latency.
 
-## 12. Checklist chốt yêu cầu trước khi thiết kế API
+## 12. Requirements Sign-Off Checklist Before API Design
 
-- [ ] Đã chỉ rõ **consumer**, **producer**, **luồng nghiệp vụ**, **operation** và **source of truth**.
-- [ ] Latency có mốc đo, phân vị, điều kiện tải, kích cỡ dữ liệu và cửa sổ quan sát.
-- [ ] Traffic có trung bình, đỉnh, thời lượng burst, cơ cấu request, batch size và tăng trưởng dự kiến.
-- [ ] Availability có SLI, SLO, phạm vi, điểm đo, cách tính request đủ điều kiện và kỳ đánh giá.
-- [ ] Freshness có mốc nguồn, mốc consumer, ngưỡng trễ, cách xử lý cache, lặp/mất/trễ sự kiện.
-- [ ] Đã mô tả behavior khi chậm, timeout, vượt quota, mất phụ thuộc và dữ liệu quá cũ.
-- [ ] Các yêu cầu mâu thuẫn hoặc chưa đủ số liệu đã được ghi rõ để người có thẩm quyền quyết định.
-- [ ] Có chủ sở hữu, nguồn bằng chứng, cách nghiệm thu và kế hoạch theo dõi sau triển khai.
+- [ ] Clearly identified **consumer**, **producer**, **business flow**, **operation**, and **source of truth**.
+- [ ] Latency includes measurement points, percentiles, load conditions, payload sizes, and observation windows.
+- [ ] Traffic includes averages, peaks, burst durations, request mix, batch sizes, and projected growth.
+- [ ] Availability defines SLI, SLO, scope, measurement point, eligible-request rules, and evaluation window.
+- [ ] Freshness defines source milestone, consumer milestone, lag bounds, caching, and duplicate/lost/late event handling.
+- [ ] Behavior is specified for slowness, timeouts, quota breaches, dependency outages, and overly stale data.
+- [ ] Conflicting or incomplete requirements are flagged for authorized owners to decide.
+- [ ] Owners, evidence sources, acceptance methods, and post-launch monitoring plans are established.
 
 ---
 
-**Ghi nhớ:** Khi thu thập yêu cầu tích hợp, đừng dừng ở những từ “nhanh”, “nhiều”, “ổn định” hay “real-time”. Hãy gắn từng mục tiêu **độ trễ, lưu lượng, tính sẵn sàng và độ mới dữ liệu** với một luồng nghiệp vụ, một cách đo cụ thể và một hệ quả khi vi phạm. Đó là nền tảng để thiết kế hợp đồng API phù hợp nhu cầu, cân bằng bảo mật, độ tin cậy, hiệu năng và tính đúng đắn của dữ liệu.
+**Takeaway:** When gathering integration requirements, never stop at words like "fast," "high-volume," "stable," or "real-time." Tie every target for **latency, traffic, availability, and data freshness** to a specific business flow, a concrete measurement method, and clear breach consequences. That is the foundation for designing an API contract suited to real needs—balancing security, reliability, performance, and data correctness.

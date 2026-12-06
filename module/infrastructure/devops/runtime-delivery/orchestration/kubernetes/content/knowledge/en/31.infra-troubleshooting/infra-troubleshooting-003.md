@@ -1,20 +1,20 @@
-# Lỗi đường truyền giữa Pod, giữa node và tới dịch vụ ngoài
+# Connectivity Failures Between Pods, Across Nodes, and to External Services
 
-> **Chương:** Chẩn đoán hạ tầng
+> **Chapter:** Infrastructure Troubleshooting
 >
-> **Bối cảnh:** Một ứng dụng Kubernetes có thể ở trạng thái Running, đạt số replica mong muốn nhưng vẫn không liên lạc được với backend trong cùng cluster hoặc với dịch vụ bên ngoài. Bài học kết hợp Pod, Deployment, Service, CNI, DNS, NetworkPolicy, scheduling, RBAC và quan sát hệ thống để xác định điểm đứt của đường truyền, kiểm chứng bằng dữ liệu và khắc phục an toàn.
+> **Context:** A Kubernetes application can be in the `Running` state with its desired replica count met and still fail to reach an in-cluster backend or an external service. This lesson combines Pod, Deployment, Service, CNI, DNS, NetworkPolicy, scheduling, RBAC, and system observability to pinpoint where the network path breaks, verify with data, and remediate safely.
 
-## 1. Học cách xác định đường truyền bị lỗi ở đâu
+## 1. Learning How to Pinpoint Where the Path Fails
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Vẽ và kiểm tra ba đường đi: **Pod → Pod**, **Pod ở node A → Pod ở node B**, **Pod → dịch vụ ngoài cluster**.
-2. Phân biệt trục trặc **DNS**, **Service discovery**, **Service load balancing**, **CNI/routing**, **NetworkPolicy**, **firewall/NAT** và **ứng dụng/TLS**.
-3. Chọn phép thử **cùng nguồn, cùng đích, cùng giao thức và cổng** để khoanh vùng; không kết luận từ một lệnh ping thất bại.
-4. Đọc Pod/Node status, EndpointSlice, sự kiện, nhãn chính sách và metrics/log phù hợp trước khi thay đổi hạ tầng.
-5. Đề xuất phương án khắc phục dựa trên tác động tới dịch vụ và xác nhận hệ thống trở về trạng thái mong muốn.
+1. Map and test three paths: **Pod → Pod**, **Pod on node A → Pod on node B**, and **Pod → external service outside the cluster**.
+2. Distinguish issues in **DNS**, **Service discovery**, **Service load balancing**, **CNI/routing**, **NetworkPolicy**, **firewall/NAT**, and **application/TLS**.
+3. Choose tests with the **same source, same destination, same protocol, and same port** to isolate the fault; never conclude from a single failed ping.
+4. Read Pod/Node status, EndpointSlices, events, policy labels, and relevant metrics/logs before altering infrastructure.
+5. Propose remediation based on service impact and confirm the system returns to its desired state.
 
-### Ba đường đi phải phân biệt
+### Three paths you must distinguish
 
 ~~~mermaid
 flowchart LR
@@ -30,104 +30,104 @@ flowchart LR
         P3["Pod checkout-api"]
         C2 --> P3
     end
-    C1 <-- "underlay / overlay; route + firewall + MTU" --> C2
+    C1 <-- "underlay / overlay; routes + firewall + MTU" --> C2
     P1 -. "DNS" .-> DNS["CoreDNS / cluster DNS"]
-    P1 -. "Service VIP hoặc eBPF LB" .-> S["Service checkout-api"]
-    S -. "endpoint được chọn" .-> P2
-    S -. "endpoint được chọn" .-> P3
+    P1 -. "Service VIP or eBPF LB" .-> S["Service checkout-api"]
+    S -. "selected endpoint" .-> P2
+    S -. "selected endpoint" .-> P3
     C1 --> GW["Egress NAT / proxy / gateway"]
-    GW --> EXT["Dịch vụ ngoài cluster"]
+    GW --> EXT["External service"]
 ~~~
 
-Sơ đồ chỉ thể hiện **đường đi logic**. Trong triển khai thật, Service ClusterIP không nhất thiết là một giao diện mạng có IP đang lắng nghe; kube-proxy dùng iptables/IPVS hoặc một datapath eBPF có thể chuyển tiếp/lựa chọn endpoint. CNI có thể dùng overlay, native routing, BGP hoặc giải pháp cloud; không được mặc định mỗi cluster đều có VXLAN hay kube-proxy.
+This diagram shows only the **logical path**. In real deployments, a Service ClusterIP is not necessarily a network interface with a listening IP; kube-proxy uses iptables/IPVS, or an eBPF datapath may forward/select endpoints. The CNI may use an overlay, native routing, BGP, or a cloud-managed solution; never assume every cluster runs VXLAN or kube-proxy.
 
-**Từ góc nhìn người dùng:** lỗi 5xx, timeout hoặc độ trễ tăng mới là tín hiệu chính để xác định mức nghiêm trọng. Việc một kết nối ICMP/ping thất bại, một counter drop tăng hoặc một Pod chưa sẵn sàng là bằng chứng hỗ trợ điều tra, chưa đủ kết luận toàn dịch vụ bị gián đoạn.
+**From the user's perspective:** rising 5xx rates, timeouts, or latency are the primary signals for determining severity. A failed ICMP/ping, an incrementing drop counter, or an unready Pod is supporting diagnostic evidence—not sufficient by itself to conclude total service disruption.
 
-## 2. Thu thập bối cảnh trước khi chạy thử
+## 2. Gather Context Before Running Tests
 
-Một kết quả thử kết nối chỉ có giá trị nếu biết **ai gọi ai**. Ghi lại đầy đủ:
+A connectivity test result is only useful if you know **who is calling whom**. Record all of the following:
 
-| Thành phần | Cần ghi nhận | Vì sao quan trọng |
+| Component | What to Record | Why It Matters |
 | --- | --- | --- |
-| **Nguồn** | Cluster, namespace, Pod, container, nhãn, node, Pod IP | NetworkPolicy áp dụng theo Pod/namespace; một nguồn ở node khác có thể đi tuyến khác |
-| **Đích** | Tên DNS, Service, Pod IP hoặc FQDN bên ngoài; IP sau phân giải | Phân biệt lỗi discovery, load balancing và đường truyền |
-| **Giao thức** | TCP/UDP, port, HTTP path, HTTPS/SNI, DNS A/AAAA | Ping thành công không chứng minh TCP 443 hoặc UDP 53 hoạt động |
-| **Thời điểm** | Mốc bắt đầu, kéo dài bao lâu, chỉ lúc rollout/scale hay liên tục | Đối chiếu thay đổi policy, node, CNI, DNS, version |
-| **Phạm vi** | Một Pod, toàn Deployment, một node/zone hay nhiều dịch vụ | Giúp tìm yếu tố chung và chọn owner đúng |
-| **Kết quả lỗi** | NXDOMAIN, SERVFAIL, timeout, connection refused, reset, lỗi TLS hay HTTP 403/500 | Mỗi loại đi qua các lớp khác nhau |
+| **Source** | Cluster, namespace, Pod, container, labels, node, Pod IP | NetworkPolicy applies by Pod/namespace; a source on another node may take a different path |
+| **Destination** | DNS name, Service, Pod IP, or external FQDN; resolved IP | Separates discovery, load balancing, and transport failures |
+| **Protocol** | TCP/UDP, port, HTTP path, HTTPS/SNI, DNS A/AAAA | Successful ping does not prove TCP 443 or UDP 53 works |
+| **Timing** | Start time, duration, only during rollout/scale or continuous | Correlates with policy, node, CNI, DNS, or version changes |
+| **Scope** | Single Pod, entire Deployment, one node/zone, or multiple services | Helps find common factors and identify the right owner |
+| **Error Output** | NXDOMAIN, SERVFAIL, timeout, connection refused, reset, TLS error, or HTTP 403/500 | Each category traverses different layers |
 
-Ví dụ: **frontend** ở namespace **shop** gọi **checkout-api.shop.svc.cluster.local:8080**. Nếu gọi tên DNS lỗi, cần thử tiếp **ClusterIP** và **Pod IP** từ **cùng Pod nguồn**. Nếu từ Pod A lỗi nhưng từ Pod B thành công, so sánh node, network policy, nhãn, route và endpoint được chọn trước khi suy đoán lỗi toàn cluster.
+Example: **frontend** in namespace **shop** calls **checkout-api.shop.svc.cluster.local:8080**. If calling the DNS name fails, test the **ClusterIP** and **Pod IP** next from the **same source Pod**. If it fails from Pod A but succeeds from Pod B, compare nodes, network policies, labels, routes, and selected endpoints before speculating about a cluster-wide failure.
 
-### Phân biệt các triệu chứng thường gặp
+### Distinguishing common symptoms
 
-| Triệu chứng | Điều đã biết | Chưa thể kết luận |
+| Symptom | What Is Known | What Cannot Yet Be Concluded |
 | --- | --- | --- |
-| **NXDOMAIN** | DNS trả lời tên không tồn tại theo ngữ cảnh truy vấn | Không đồng nghĩa CNI đứt; có thể sai tên/namespace/search domain |
-| **SERVFAIL** | Resolver không xử lý được truy vấn | Có thể là lỗi upstream, cấu hình CoreDNS hoặc dependency |
-| **DNS timeout** | Không nhận phản hồi trong thời hạn | Có thể chặn UDP/TCP 53, DNS quá tải, route hoặc NetworkPolicy |
-| **TCP connect timeout** | Bắt tay TCP không hoàn tất kịp | Có thể drop bởi policy/firewall, route, host/endpoint không đáp ứng |
-| **Connection refused** | Có phản hồi từ một thành phần mạng từ chối kết nối | Thường liên quan port không lắng nghe/đích sai; không xác định chắc ai phát RST |
-| **Connection reset** | Kết nối bị ngắt sau hoặc trong lúc thiết lập | Có thể do ứng dụng, proxy, middlebox hoặc timeout |
-| **TLS certificate error** | Đã đi tới bước kiểm tra chứng chỉ | Kiểm tra CA, tên host/SNI, thời gian hệ thống và proxy |
-| **HTTP 401/403/404/500** | Có phản hồi HTTP | Thường điều tra authorization/routing/ứng dụng trước khi quy cho mạng thuần túy |
+| **NXDOMAIN** | DNS replied that the name does not exist in the query context | Does not mean CNI is broken; could be wrong name/namespace/search domain |
+| **SERVFAIL** | Resolver failed to process the query | Could be upstream failure, CoreDNS config, or a dependency |
+| **DNS timeout** | No response within the timeout window | Could be blocked UDP/TCP 53, overloaded DNS, routing, or NetworkPolicy |
+| **TCP connect timeout** | TCP handshake did not complete in time | Could be dropped by policy/firewall, routing, or unresponsive host/endpoint |
+| **Connection refused** | A network component actively rejected the connection | Often relates to a non-listening port/wrong target; does not prove which component sent RST |
+| **Connection reset** | Connection dropped during or after setup | Could be application, proxy, middlebox, or timeout |
+| **TLS certificate error** | Connectivity reached the certificate check step | Check CA, hostname/SNI, system clock, and proxy |
+| **HTTP 401/403/404/500** | An HTTP response was returned | Typically investigate auth/routing/application before blaming pure networking |
 
-**Nguyên tắc thử:** luôn dùng giao thức và port mà ứng dụng thật sử dụng. ICMP thường không được bật hoặc bị giới hạn; ClusterIP của Service cũng không có nghĩa phải trả lời ping.
+**Testing principle:** always use the protocol and port the real application uses. ICMP is often disabled or rate-limited; a Service ClusterIP is also not required to respond to ping.
 
-## 3. Chẩn đoán theo ma trận kết nối
+## 3. Diagnosing with a Connectivity Matrix
 
-Tách từng lớp bằng phép thử từ **đúng Pod nguồn** hoặc một ephemeral debug container trong **cùng Pod đó**. Một Pod debug được tạo riêng có thể mang nhãn khác, ở node khác và chịu NetworkPolicy khác; kết quả của nó chỉ mang tính tham khảo nếu điều kiện khác workload thật.
+Isolate each layer by testing from the **exact source Pod** or an ephemeral debug container in **that same Pod**. A separately created debug Pod may carry different labels, sit on a different node, and be governed by different NetworkPolicies; its results are only reference data if conditions differ from the real workload.
 
-| Phép thử từ Pod nguồn | Nếu thành công | Nếu thất bại |
+| Test from Source Pod | If It Succeeds | If It Fails |
 | --- | --- | --- |
-| Tra DNS tên Service | Resolver biết Service và trả về bản ghi | Kiểm tra tên, namespace, search domain, kube-dns/CoreDNS và policy DNS |
-| TCP/HTTP tới **Pod IP** đích | Có đường đi tới backend cụ thể | Kiểm tra app listening, Pod IP, CNI, routing, policy, host firewall |
-| TCP/HTTP tới **Service ClusterIP** | Đường đi Service và lựa chọn endpoint hoạt động | Nếu Pod IP được mà Service IP không: kiểm tra Service, EndpointSlice, kube-proxy/eBPF LB |
-| TCP/HTTP tới **Service DNS** | DNS + Service + backend hoạt động | So sánh trực tiếp với ClusterIP để tách DNS |
-| TCP/TLS tới **FQDN ngoài cluster** | DNS, egress, NAT/proxy và đích đáp ứng | Tách lần lượt DNS, IP/route, egress policy, SNAT, firewall, proxy/TLS |
-| Cùng phép thử từ Pod ở **node khác** | Loại bớt giả thuyết lỗi toàn cluster | So sánh network path, node, MTU, firewall, CNI và endpoint trên từng node |
+| DNS lookup of Service name | Resolver knows the Service and returns records | Check name, namespace, search domain, kube-dns/CoreDNS, and DNS policy |
+| TCP/HTTP to target **Pod IP** | Path exists to that specific backend | Check app listening, Pod IP, CNI, routing, policy, host firewall |
+| TCP/HTTP to **Service ClusterIP** | Service path and endpoint selection work | If Pod IP works but Service IP fails: check Service, EndpointSlice, kube-proxy/eBPF LB |
+| TCP/HTTP to **Service DNS** | DNS + Service + backend work | Compare directly against ClusterIP to isolate DNS |
+| TCP/TLS to **external FQDN** | DNS, egress, NAT/proxy, and target respond | Isolate DNS, IP/route, egress policy, SNAT, firewall, proxy/TLS in order |
+| Same test from Pod on a **different node** | Narrows down cluster-wide outage hypotheses | Compare network path, node, MTU, firewall, CNI, and per-node endpoints |
 
-Với Service có nhiều endpoint, kết quả có thể **lúc được lúc không** nếu chỉ một backend lỗi. Chạy nhiều lần và ghi rõ IP backend thực sự được phục vụ (qua log/trace hoặc đáp ứng test), đồng thời kiểm tra readiness và EndpointSlice. Một lần curl thành công không chứng minh mọi replica đều kết nối được.
+For a Service with multiple endpoints, results can be **intermittent** if only one backend is failing. Run multiple attempts and record the actual backend IP that served each request (via logs/traces or test responses), while checking readiness and EndpointSlices. One successful curl does not prove every replica is reachable.
 
-### Lệnh nền tảng chỉ đọc
+### Baseline read-only commands
 
 ~~~bash
-# Nguồn, đích, node đang chạy, nhãn áp dụng policy
+# Source, destination, hosting nodes, labels targeted by policies
 kubectl -n shop get pods -o wide --show-labels
 kubectl get nodes -o wide
 kubectl -n shop get deploy,svc -o wide
 
-# Service và endpoint
+# Service and endpoints
 kubectl -n shop describe svc checkout-api
 kubectl -n shop get endpointslice -l kubernetes.io/service-name=checkout-api -o wide
 kubectl -n shop get endpointslice -l kubernetes.io/service-name=checkout-api -o yaml
 
-# Sự kiện và cấu hình NetworkPolicy
+# Events and NetworkPolicy configuration
 kubectl -n shop get events --sort-by=.lastTimestamp
 kubectl -n shop get networkpolicy -o yaml
 kubectl get networkpolicy -A
 kubectl get namespaces --show-labels
 ~~~
 
-Tên namespace và resource là ví dụ. Chỉ dùng các câu lệnh với tên đã kiểm tra trong cluster thực; một số môi trường có chính sách cấp quyền RBAC hạn chế đọc events, policies hoặc EndpointSlice.
+Namespace and resource names are examples. Always run commands with names verified in the real cluster; some environments enforce RBAC policies that restrict reading events, policies, or EndpointSlices.
 
-## 4. Pod ↔ Pod trong cùng node: kiểm tra ứng dụng và datapath nội bộ
+## 4. Pod ↔ Pod on the Same Node: Checking the App and Local Datapath
 
-Mỗi Pod thông thường có **network namespace** riêng, Pod IP và các container trong cùng Pod chia sẻ network namespace. CNI thực hiện kết nối interface và cấu hình đường truyền trên node; datapath có thể dựa trên veth/bridge, routing, iptables/nftables hoặc eBPF tùy plugin.
+Each regular Pod has its own **network namespace**, Pod IP, and containers within the same Pod share that network namespace. The CNI attaches interfaces and configures local forwarding on the node; the datapath may rely on veth/bridge, routing, iptables/nftables, or eBPF depending on the plugin.
 
-Điều cần xác minh theo thứ tự:
+Verify in order:
 
-1. **Đích có còn tồn tại và Ready?** Pod IP thay đổi khi Pod bị tái tạo; IP đang dùng có thể là bản ghi cũ hoặc Pod đã kết thúc.
-2. **Ứng dụng có lắng nghe đúng cổng và địa chỉ?** Một server chỉ bind **127.0.0.1** bên trong Pod sẽ không nhận kết nối trực tiếp từ Pod khác qua Pod IP; cần bind địa chỉ phù hợp, thường **0.0.0.0** cho IPv4.
-3. **NetworkPolicy của nguồn và đích có cho phép?** Nguồn cần được cho phép **egress** nếu bị egress-isolated, đích cần cho phép **ingress** nếu bị ingress-isolated.
-4. **Service hoặc proxy trung gian có can thiệp?** Nếu thử trực tiếp Pod IP, loại bỏ được một phần cơ chế Service load balancing nhưng có thể vẫn đi qua sidecar hoặc chính sách CNI.
-5. **Datapath và node firewall có drop?** Nếu cùng node mà TCP timeout, dùng CNI flow logs/drop logs hoặc packet capture có kiểm soát tại hai đầu để tìm nơi gói tin dừng lại.
+1. **Does the destination still exist and is it Ready?** Pod IPs change when Pods are recreated; the IP in use might be stale or the Pod may have terminated.
+2. **Is the application listening on the right port and address?** A server bound only to **127.0.0.1** inside the Pod cannot receive direct connections from other Pods over the Pod IP; it must bind an appropriate address, usually **0.0.0.0** for IPv4.
+3. **Do source and destination NetworkPolicies permit it?** The source needs **egress** allowed if egress-isolated, and the destination needs **ingress** allowed if ingress-isolated.
+4. **Is a Service or intermediate proxy involved?** Testing the Pod IP directly removes part of Service load balancing, but traffic may still pass through a sidecar or CNI policy.
+5. **Are the dataplane or node firewall dropping packets?** If same-node TCP times out, use CNI flow/drop logs or controlled packet captures at both ends to see where packets stop.
 
-Một kết nối thất bại do server không lắng nghe có thể thể hiện **connection refused**; lỗi routing/policy thường là **timeout**, nhưng hành vi chính xác tùy implementation. Không nên biến sự khác biệt đó thành quy tắc tuyệt đối.
+A failure due to the server not listening often manifests as **connection refused**, while routing/policy errors often appear as **timeouts**, though exact behavior depends on the implementation. Do not treat that distinction as an absolute rule.
 
-### Kiểm tra socket của container khi có công cụ
+### Inspecting container sockets when tools are present
 
 ~~~bash
-# Trong Pod nguồn hoặc ephemeral debug container ở cùng Pod
+# Inside the source Pod or an ephemeral debug container in the same Pod
 ip addr
 ip route
 cat /etc/resolv.conf
@@ -136,32 +136,32 @@ nc -vz -w 3 10.244.1.20 8080
 curl -sv --connect-timeout 3 --max-time 8 http://10.244.1.20:8080/ready
 ~~~
 
-**10.244.1.20** chỉ là IP ví dụ: thay bằng **Pod IP thực tế** và đường dẫn health check phù hợp. Không phải image nào cũng có **ip**, **ss**, **nc** hoặc **curl**; có thể dùng ephemeral debug container nếu chính sách và quyền cluster cho phép. Một debug container trong cùng Pod chia sẻ network namespace, giúp giữ đúng đường đi của nguồn, dù nó không nhất thiết có cùng process namespace hoặc quyền truy cập file của container ứng dụng.
+**10.244.1.20** is only an example IP: replace it with the **actual Pod IP** and appropriate health check path. Not every image includes **ip**, **ss**, **nc**, or **curl**; you can use an ephemeral debug container if cluster policies and permissions allow. A debug container in the same Pod shares the network namespace, preserving the source path, even though it does not necessarily share the process namespace or file permissions of the application container.
 
-## 5. Pod ↔ Pod ở hai node: CNI, underlay, overlay và MTU
+## 5. Pod ↔ Pod Across Two Nodes: CNI, Underlay, Overlay, and MTU
 
-Đây là bước khác biệt quan trọng so với Pod trên cùng node. Với yêu cầu Kubernetes thông thường, Pod IP phải liên lạc được xuyên node mà ứng dụng không tự quản NAT giữa các Pod, trừ khi chính sách mạng chủ động hạn chế. Để đạt điều đó, cluster cần một **đường định tuyến hợp lệ** từ node nguồn đến Pod CIDR/node đích và đường hồi đáp tương ứng.
+This is a key step that differs from same-node Pod communication. Under standard Kubernetes networking requirements, Pod IPs must be reachable across nodes without the application managing NAT between Pods, unless network policy deliberately restricts it. To achieve that, the cluster needs a **valid route** from the source node to the destination Pod CIDR/node and a corresponding return path.
 
-### Các cơ chế có thể gặp
+### Mechanisms you may encounter
 
-| Datapath | Những thứ cần kiểm tra | Dạng lỗi đặc trưng |
+| Datapath | What to Inspect | Typical Failure Modes |
 | --- | --- | --- |
-| **Overlay VXLAN/Geneve hoặc tunnel khác** | Tunnel endpoint, route, interface overlay, traffic được encapsulate và cổng tunnel do CNI cấu hình | Cùng node được, khác node timeout; bị chặn tunnel hoặc MTU |
-| **Native routing/BGP** | Route tới Pod CIDR, neighbor/peering, cloud route table, giao thông hai chiều | Một hoặc nhiều dải Pod IP không có route hoặc route sai |
-| **Cloud CNI dùng IP VPC/VNet** | Gắn NIC/IP, subnet route, security group/NACL, quota IP | Pod Pending do thiếu IP hoặc cross-node bị firewall/chính sách cloud |
-| **CNI eBPF** | Node/Pod endpoint identity, policy, map/program, drop reason, chế độ tunneling/native | Service hoặc Pod connectivity không đồng đều theo node/endpoint |
+| **VXLAN/Geneve or other overlay tunnels** | Tunnel endpoints, routes, overlay interfaces, encapsulated traffic, and CNI-configured tunnel ports | Same-node works, cross-node times out; blocked tunnel traffic or MTU |
+| **Native routing/BGP** | Routes to Pod CIDRs, neighbors/peering, cloud route tables, bidirectional traffic | Missing or wrong routes for one or more Pod IP ranges |
+| **Cloud CNI using VPC/VNet IPs** | NIC/IP attachment, subnet routes, security groups/NACLs, IP quotas | Pods Pending due to IP exhaustion, or cross-node blocked by cloud firewall/policy |
+| **eBPF CNI** | Node/Pod endpoint identity, policies, maps/programs, drop reasons, tunneling/native mode | Uneven Service or Pod connectivity across nodes/endpoints |
 
-Không tự suy đoán plugin đang dùng dựa vào tên metric hoặc một interface. Có cluster triển khai đường truyền trực tiếp mà **không dùng overlay**, nên việc không thấy VXLAN không phải lỗi.
+Do not guess the active plugin from a metric name or single interface. Some clusters implement direct routing **without an overlay**, so the absence of VXLAN is not a bug.
 
-### Dấu hiệu phân biệt lỗi xuyên node
+### Signs distinguishing cross-node failures
 
-- **Pod cùng node truy cập nhau được, khác node timeout:** ưu tiên kiểm tra tuyến liên node, CNI, firewall, encapsulation, routing bất đối xứng và MTU.
-- **Chỉ các Pod đặt trên một node bị lỗi:** kiểm tra trạng thái CNI agent của node đó, interface, địa chỉ IP, route và tình trạng node.
-- **Chỉ các kết nối payload lớn bị treo, request nhỏ thành công:** nghĩ đến **MTU/MSS/PMTUD**, nhất là khi tunnel thêm header làm giảm MTU hiệu dụng.
-- **Chỉ traffic trả về không tới nơi:** kiểm tra route hồi đáp, SNAT và stateful firewall/conntrack.
-- **Lỗi xuất hiện sau khi scale hoặc thêm node:** đối chiếu node mới với node cũ, CIDR allocation, route table và chính sách firewall.
+- **Pods on the same node communicate, different nodes time out:** prioritize checking inter-node paths, CNI, firewalls, encapsulation, asymmetric routing, and MTU.
+- **Only Pods scheduled on one specific node fail:** inspect that node's CNI agent status, interfaces, IP addresses, routes, and node health.
+- **Only large-payload connections hang while small requests succeed:** suspect **MTU/MSS/PMTUD**, especially when tunnel headers shrink effective MTU.
+- **Only return traffic fails to arrive:** check return routes, SNAT, and stateful firewalls/conntrack.
+- **Errors appear after scaling or adding nodes:** compare new nodes with old nodes, CIDR allocations, route tables, and firewall rules.
 
-### Lệnh kiểm tra ở tầng Kubernetes
+### Kubernetes-layer inspection commands
 
 ~~~bash
 kubectl get nodes -o wide
@@ -171,7 +171,7 @@ kubectl -n shop describe pod POD_NAME
 kubectl -n shop get events --sort-by=.lastTimestamp
 ~~~
 
-Trong hạ tầng được cấp quyền, kỹ sư node/CNI có thể đọc **ip route**, **ip -s link**, **ip rule**, **tracepath**, thông số MTU và log của agent CNI trên **hai node**. Ví dụ trên Linux:
+With authorized infrastructure access, node/CNI engineers can read **ip route**, **ip -s link**, **ip rule**, **tracepath**, MTU settings, and CNI agent logs on **both nodes**. Linux examples:
 
 ~~~bash
 ip addr
@@ -181,25 +181,25 @@ ip route get 10.244.2.15
 tracepath 10.244.2.15
 ~~~
 
-IP ví dụ phải được thay bằng Pod IP thực tế. Các lệnh này cần chạy trong **network namespace phù hợp** và chỉ với quyền vận hành được cấp; route tra cứu trong container không đồng nhất với route tại host. Packet capture trên host/CNI cần được thực hiện có kiểm soát, tối thiểu thời gian và hạn chế nội dung nhạy cảm.
+Example IPs must be replaced with actual Pod IPs. These commands must run in the **appropriate network namespace** and only with authorized operational access; routes looked up inside a container are not identical to host routes. Packet captures on the host/CNI must be controlled, brief, and avoid sensitive payload content.
 
-### MTU và đường hồi đáp
+### MTU and return paths
 
-Một giao diện có MTU **1500** không đảm bảo mọi đường giữa hai Pod truyền được payload 1500 byte: overlay có thể làm phần payload hữu dụng nhỏ hơn. Nếu một gói quá lớn cần phân mảnh hoặc báo lỗi Path MTU nhưng ICMP cần thiết bị chặn, kết nối có thể **kết nối TCP thành công rồi treo khi truyền dữ liệu lớn**. Kiểm tra MTU hiệu dụng ở hai đầu, tunnel, cấu hình CNI, TCP MSS và Path MTU Discovery trước khi chỉnh sửa. Đừng hạ MTU toàn cluster chỉ vì một lệnh ping lớn thất bại.
+An interface with MTU **1500** does not guarantee every path between two Pods carries a 1500-byte payload: overlays reduce usable payload size. If an oversized packet needs fragmentation or Path MTU errors are blocked by ICMP filtering, connections can **complete the TCP handshake and then hang during large data transfers**. Check effective MTU at both ends, tunnels, CNI settings, TCP MSS, and Path MTU Discovery before editing. Do not lower cluster-wide MTU simply because one large ping failed.
 
-**Lưu ý về cổng tunnel:** VXLAN thường dùng UDP 4789 và Geneve thường dùng UDP 6081, nhưng cổng, transport và đường tunnel thực tế do cấu hình CNI quyết định. Kiểm tra tài liệu/cấu hình của plugin và firewall trên cluster thật; không mở hàng loạt cổng theo danh sách mặc định.
+**Note on tunnel ports:** VXLAN commonly uses UDP 4789 and Geneve commonly uses UDP 6081, but the actual port, transport, and tunnel path are determined by CNI configuration. Check your plugin's documentation/configuration and real cluster firewalls; never open broad port ranges blindly from default lists.
 
-## 6. Service và EndpointSlice: Pod IP được nhưng ClusterIP lỗi
+## 6. Service and EndpointSlice: Pod IP Works but ClusterIP Fails
 
-Service là abstraction để client tìm các Pod backend qua tên và virtual IP (với Service kiểu ClusterIP). Service **selector** chọn Pod qua nhãn; **EndpointSlice** mô tả các endpoint; readiness và các điều kiện endpoint quyết định Pod nào được ưu tiên phục vụ tùy cấu hình Service.
+A Service is an abstraction allowing clients to reach backend Pods by name and virtual IP (for ClusterIP Services). The Service **selector** selects Pods by label; **EndpointSlice** describes the endpoints; readiness and endpoint conditions determine which Pods are preferred to serve traffic depending on Service settings.
 
-Thứ tự điều tra:
+Investigation order:
 
-1. **Đúng Service và namespace?** Tên **checkout-api.shop.svc.cluster.local** dùng cluster domain phổ biến **cluster.local**, nhưng domain có thể được tùy chỉnh.
-2. **Service port và targetPort hợp lệ?** Ví dụ client gọi Service port 80, nhưng container thực lắng nghe 8080. Nếu targetPort là tên, kiểm tra tên cổng container.
-3. **Service selector có khớp Pod labels?** Nếu không có endpoint, kiểm tra label mismatch hoặc backend không Ready.
-4. **EndpointSlice có IP/port đúng và endpoint healthy?** Pod đang chạy nhưng readiness thất bại có thể bị loại khỏi luồng Service thông thường.
-5. **Datapath của Service hoạt động?** Nếu gọi Pod IP thành công nhưng ClusterIP thất bại từ cùng nguồn, kiểm tra kube-proxy (nếu dùng) hoặc load balancer eBPF và policy áp dụng trên đường Service.
+1. **Right Service and namespace?** The name **checkout-api.shop.svc.cluster.local** uses the common cluster domain **cluster.local**, though domains can be customized.
+2. **Valid Service port and targetPort?** For example, client calls Service port 80, while the container actually listens on 8080. If `targetPort` is named, check the container port name.
+3. **Does the Service selector match Pod labels?** If there are no endpoints, check for label mismatches or unready backends.
+4. **Does EndpointSlice have the right IPs/ports and healthy endpoints?** Running Pods that fail readiness may be excluded from normal Service routing.
+5. **Is the Service datapath working?** If Pod IP succeeds while ClusterIP fails from the same source, inspect kube-proxy (if used) or the eBPF load balancer and policies applied along the Service path.
 
 ~~~bash
 kubectl -n shop get svc checkout-api -o yaml
@@ -208,29 +208,29 @@ kubectl -n shop get endpointslice -l kubernetes.io/service-name=checkout-api -o 
 kubectl -n shop describe deployment checkout-api
 ~~~
 
-Nếu Service là **headless** (clusterIP: None), DNS có thể trả thẳng IP endpoint thay vì một virtual ClusterIP. Nếu Service dùng **ExternalName**, DNS trả bản ghi kiểu alias; không kiểm tra nó như ClusterIP. Nếu sử dụng Service Mesh, sidecar hoặc ambient proxy có thể làm thay đổi luồng L4/L7, chính sách và biểu hiện lỗi.
+If the Service is **headless** (`clusterIP: None`), DNS may return endpoint IPs directly instead of a virtual ClusterIP. If the Service uses **ExternalName**, DNS returns an alias record; do not test it like a ClusterIP. When using a Service Mesh, sidecar or ambient proxies can alter L4/L7 flows, policies, and failure symptoms.
 
-### Ví dụ phân tách nguyên nhân
+### Example isolating root cause
 
-Từ cùng Pod frontend, **curl tới Pod IP:8080 thành công**, nhưng **curl tới ClusterIP:80 bị timeout**. Đừng vội sửa DNS. Kiểm tra **Service port=80, targetPort=8080**, EndpointSlice và datapath Service trước. Nếu **ClusterIP:80 thành công nhưng checkout-api.shop.svc.cluster.local không phân giải**, vấn đề tập trung ở tên/DNS.
+From the same frontend Pod, **curl to Pod IP:8080 succeeds**, while **curl to ClusterIP:80 times out**. Do not rush to fix DNS. Check **Service port=80, targetPort=8080**, EndpointSlice, and the Service datapath first. If **ClusterIP:80 succeeds while checkout-api.shop.svc.cluster.local fails to resolve**, focus on naming/DNS.
 
-Một Service không có endpoint thường khiến kết nối không thành công nhưng hình thức lỗi có thể khác theo datapath. Vì vậy, **đọc EndpointSlice** là bằng chứng tốt hơn việc suy đoán từ một kiểu thông báo curl.
+A Service with no endpoints usually causes connection failures, though the exact error appearance varies by datapath. Thus, **reading EndpointSlice** is better evidence than guessing from one style of curl error.
 
-## 7. DNS: lỗi tên, lỗi truy vấn và lỗi tới resolver
+## 7. DNS: Naming Errors, Query Errors, and Reachability to the Resolver
 
-Pod thường nhận cấu hình DNS trong **/etc/resolv.conf** từ kubelet. Dịch vụ DNS của cluster (thường là CoreDNS) trả lời tên Service và chuyển tiếp tên bên ngoài tùy cấu hình. Resolver có thể áp dụng **search domains** và **ndots**, dẫn tới nhiều truy vấn trước khi tới tên cuối cùng.
+Pods typically receive DNS settings in **/etc/resolv.conf** from kubelet. The cluster DNS service (usually CoreDNS) answers Service names and forwards external names depending on configuration. The resolver may apply **search domains** and **ndots**, producing multiple queries before reaching the final name.
 
-Ví dụ tên:
+Example names:
 
-- **checkout-api**: có thể phân giải nhờ search path nếu client ở namespace **shop**.
-- **checkout-api.shop**: có thể hoàn chỉnh thành tên Service trong cluster tùy cấu hình resolver.
-- **checkout-api.shop.svc.cluster.local**: dạng đầy đủ theo cluster domain thông dụng.
-- **api.partner.example**: tên ngoài cluster, có thể được forward đến resolver upstream.
+- **checkout-api**: may resolve via search path if the client is in namespace **shop**.
+- **checkout-api.shop**: may complete to the in-cluster Service name depending on resolver settings.
+- **checkout-api.shop.svc.cluster.local**: full name using the common cluster domain.
+- **api.partner.example**: external name, potentially forwarded to an upstream resolver.
 
-### Các phép thử DNS
+### DNS tests
 
 ~~~bash
-# Trong debug container dùng cùng network namespace với Pod nguồn
+# Inside a debug container sharing the source Pod's network namespace
 cat /etc/resolv.conf
 dig +time=2 +tries=1 checkout-api.shop.svc.cluster.local A
 dig +time=2 +tries=1 checkout-api.shop.svc.cluster.local AAAA
@@ -238,9 +238,9 @@ dig +time=2 +tries=1 api.partner.example A
 dig +tcp +time=2 +tries=1 api.partner.example A
 ~~~
 
-Tên **api.partner.example** chỉ là placeholder: thay bằng FQDN bên ngoài được phép kiểm tra. Lựa chọn bản ghi **A/AAAA** quan trọng trong cluster dual-stack; DNS có thể trả IPv6 nhưng đường egress IPv6 không hoạt động, hoặc ứng dụng ưu tiên một address family không khả dụng.
+**api.partner.example** is only a placeholder: replace it with an external FQDN authorized for testing. Choosing between **A/AAAA** records matters in dual-stack clusters; DNS may return IPv6 while IPv6 egress is broken, or the application may prefer an unavailable address family.
 
-Ở lớp Kubernetes:
+At the Kubernetes layer:
 
 ~~~bash
 kubectl -n kube-system get services
@@ -248,33 +248,33 @@ kubectl -n kube-system get pods -o wide
 kubectl -n shop get networkpolicy
 ~~~
 
-Đừng mặc định Service DNS tên **kube-dns**, CoreDNS chạy ở kube-system hay mang nhãn cố định trong mọi cluster. Xác minh cấu hình thực tế của nhà cung cấp. Nếu dùng **NodeLocal DNSCache**, truy vấn có thể đi đến IP cache trên node trước khi tới CoreDNS; kiểm tra daemon/cache tương ứng.
+Do not assume the DNS Service is named **kube-dns**, that CoreDNS runs in `kube-system`, or that it uses fixed labels in every cluster. Verify your provider's actual configuration. If using **NodeLocal DNSCache**, queries may hit a node-local cache IP before reaching CoreDNS; inspect the corresponding daemon/cache.
 
-**Cách đọc lỗi:**
+**How to read errors:**
 
-| Kết quả | Đường kiểm tra tiếp |
+| Result | Next Check |
 | --- | --- |
-| Service FQDN trả NXDOMAIN | Kiểm tra lỗi chính tả, namespace, Service tồn tại, cluster domain |
-| Trả SERVFAIL | Kiểm tra CoreDNS, upstream resolver, forward policy, tải và log DNS |
-| Timeout cả UDP lẫn TCP 53 | Kiểm tra reachability tới resolver, NetworkPolicy, CNI và DNS service health |
-| UDP timeout nhưng TCP 53 hoạt động | Xem firewall/NetworkPolicy hoặc vấn đề UDP; không mặc định chỉ do kích thước gói |
-| Chỉ tên bên ngoài lỗi | Kiểm tra DNS forwarding, upstream, split-horizon, proxy resolver |
-| DNS phân giải được nhưng TCP tới IP lỗi | Chuyển sang route, policy, NAT/firewall hoặc dịch vụ đích |
+| Service FQDN returns NXDOMAIN | Check spelling, namespace, Service existence, cluster domain |
+| Returns SERVFAIL | Check CoreDNS, upstream resolver, forward policy, load, and DNS logs |
+| Both UDP and TCP 53 time out | Check reachability to resolver, NetworkPolicy, CNI, and DNS service health |
+| UDP times out while TCP 53 works | Check firewall/NetworkPolicy or UDP issues; do not assume packet size alone |
+| Only external names fail | Check DNS forwarding, upstream, split-horizon, proxy resolver |
+| DNS resolves but TCP to IP fails | Move to routing, policy, NAT/firewall, or destination service |
 
-**DNS query thành công không chứng minh HTTPS thành công.** Sau khi phân giải, ứng dụng còn phải mở TCP, thương lượng TLS/SNI và nhận phản hồi đúng từ đích.
+**A successful DNS query does not prove HTTPS will succeed.** After resolution, the application must still complete TCP handshake, negotiate TLS/SNI, and receive a valid response from the destination.
 
-## 8. NetworkPolicy: phân biệt ingress và egress
+## 8. NetworkPolicy: Distinguishing Ingress and Egress
 
-NetworkPolicy chuẩn của Kubernetes quy định lưu lượng **đến** và **đi từ** một nhóm Pod trong một namespace, chủ yếu ở lớp IP/port/protocol. **NetworkPolicy chỉ có hiệu lực khi CNI/network plugin thực thi nó**. Các nền tảng có thể bổ sung chính sách cluster-wide riêng ngoài API chuẩn; cần xác nhận cơ chế đang được sử dụng.
+Standard Kubernetes NetworkPolicy regulates traffic **to** and **from** a group of Pods in a namespace, primarily at the IP/port/protocol level. **NetworkPolicies take effect only if the CNI/network plugin enforces them.** Platforms may add cluster-wide policies outside the standard API; confirm which enforcement mechanisms are active.
 
-### Bốn quy tắc cần nhớ
+### Four rules to remember
 
-1. **Mặc định, nếu không có policy khác áp dụng**, một Pod không bị cô lập bởi Kubernetes NetworkPolicy. Khi có policy chọn Pod và khai báo **Ingress**, Pod đó bị ingress-isolated; tương tự với **Egress**.
-2. **Các policy có tính cộng gộp**: một kết nối được cho phép nếu có bất kỳ rule áp dụng nào cho phép theo hướng tương ứng. Không có cơ chế “deny override allow” trong API NetworkPolicy chuẩn.
-3. Nếu **nguồn** bị egress-isolated và **đích** bị ingress-isolated, cả hai hướng quyền tương ứng phải cho phép đường truyền. Cho phép ingress ở đích **không tự mở** egress ở nguồn.
-4. **podSelector** trong một rule chọn Pod cùng namespace với policy nếu không kèm namespaceSelector; **namespaceSelector** chọn namespace theo nhãn. Khi hai selector nằm **trong cùng phần tử** của danh sách from/to, điều kiện kết hợp theo AND; hai phần tử riêng là OR.
+1. **By default, if no policy applies**, a Pod is not isolated by Kubernetes NetworkPolicy. Once a policy selects a Pod and declares **Ingress**, that Pod becomes ingress-isolated; the same applies to **Egress**.
+2. **Policies are additive**: a connection is allowed if any applicable rule permits it in the corresponding direction. There is no "deny overrides allow" mechanism in the standard NetworkPolicy API.
+3. If the **source** is egress-isolated and the **destination** is ingress-isolated, both respective directional permissions must allow the path. Allowing ingress at the destination **does not automatically open** egress at the source.
+4. **podSelector** inside a rule selects Pods in the same namespace as the policy unless paired with `namespaceSelector`; **namespaceSelector** selects namespaces by label. When both selectors are in **the same item** of a `from`/`to` list, they combine with AND; separate list items combine with OR.
 
-### Ví dụ chỉ cho Pod frontend gọi checkout-api
+### Example allowing only frontend Pods to call checkout-api
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -298,11 +298,11 @@ spec:
           port: 8080
 ~~~
 
-Policy trên **chọn các Pod checkout-api** trong namespace **shop** và cho phép TCP 8080 từ Pod có nhãn **app=frontend** cũng trong **shop**. Nó không cho phép truy cập từ frontend ở namespace khác; phải thêm **namespaceSelector** thích hợp khi thực sự cần. Nó cũng không tự giải quyết chính sách **egress** đang áp dụng cho nguồn. Port trong policy là port đích thực sự của Pod sau khi dịch địa chỉ tới endpoint, không nhất thiết là Service port được client gọi.
+This policy **selects checkout-api Pods** in namespace **shop** and allows TCP 8080 from Pods labeled **app=frontend** also in **shop**. It does not allow access from a frontend in another namespace; add an appropriate **namespaceSelector** when truly needed. Nor does it resolve any **egress** policy applied to the source. The port in the policy is the actual target Pod port after endpoint address translation, not necessarily the Service port called by the client.
 
-**Cảnh báo lab:** khi policy này chọn checkout-api, các kết nối ingress không được rule nào khác cho phép có thể bị chặn, gồm health checks từ workload khác, scraper hoặc traffic từ namespace khác. Không áp dụng trực tiếp vào production trước khi kiểm tra luồng phụ thuộc và chính sách hiện hữu. Cơ chế xử lý traffic từ node/kubelet có thể phụ thuộc plugin.
+**Lab warning:** once this policy selects `checkout-api`, ingress connections not permitted by another rule may be blocked, including health checks from other workloads, scrapers, or traffic from other namespaces. Do not apply directly to production before checking dependent flows and existing policies. How node/kubelet traffic is handled can depend on the plugin.
 
-### Kiểm tra chính sách theo nhãn thật
+### Checking policies against real labels
 
 ~~~bash
 kubectl -n shop get pods --show-labels
@@ -311,96 +311,96 @@ kubectl -n shop get networkpolicy -o yaml
 kubectl -n shop describe networkpolicy checkout-ingress-from-frontend
 ~~~
 
-Nếu lệnh cuối báo policy không tồn tại, đó chỉ là tên minh họa. Với policy có **namespaceSelector**, kiểm tra nhãn namespace hiện hành; với **podSelector**, kiểm tra nhãn Pod đang chạy, không chỉ labels trong Deployment template mong muốn.
+If the last command reports the policy does not exist, that was only an illustrative name. For policies with **namespaceSelector**, check current namespace labels; for **podSelector**, check labels on running Pods, not just labels in the intended Deployment template.
 
-**DNS egress là ca đặc biệt:** một policy default-deny egress có thể chặn UDP/TCP 53 tới resolver, khiến ứng dụng báo lỗi “không tìm thấy host” dù đường TCP tới địa chỉ IP đích vẫn hoạt động. Muốn mở DNS cần đúng Pod/namespace selector, đích resolver và cả protocol/port theo cấu hình thực tế, kể cả NodeLocal DNSCache nếu dùng.
+**DNS egress is a special case:** a default-deny egress policy can block UDP/TCP 53 to the resolver, causing applications to report "host not found" even when TCP to target IPs still works. Opening DNS requires matching the right Pod/namespace selectors, resolver destination, and both protocols/ports per actual configuration, including NodeLocal DNSCache if used.
 
-## 9. Pod → dịch vụ ngoài cluster: DNS, SNAT, gateway, proxy và TLS
+## 9. Pod → External Service: DNS, SNAT, Gateway, Proxy, and TLS
 
-Một kết nối từ Pod tới Internet, API đối tác hoặc dịch vụ trong VPC/VNet khác có thể đi qua nhiều lớp:
+A connection from a Pod to the Internet, a partner API, or a service in another VPC/VNet can traverse several layers:
 
 ~~~mermaid
 flowchart LR
-    A["Ứng dụng trong Pod"] --> B["DNS lookup"]
+    A["Application in Pod"] --> B["DNS lookup"]
     B --> C["Pod egress / NetworkPolicy"]
     C --> D["CNI routing"]
     D --> E["Node SNAT / egress gateway / NAT gateway"]
-    E --> F["Firewall / proxy / đường mạng ngoài"]
-    F --> G["Đích TCP + TLS + HTTP"]
+    E --> F["Firewall / proxy / external network"]
+    F --> G["Target TCP + TLS + HTTP"]
     G -. "response path" .-> A
 ~~~
 
-Không phải mọi cluster đều SNAT tại node: có hệ thống dùng VPC-native Pod IP, egress gateway hoặc proxy định tuyến; một số traffic tới subnet nội bộ không SNAT. Xác định **IP nguồn mà bên ngoài thực sự nhìn thấy** qua log egress/proxy hoặc thông tin của nền tảng trước khi cấu hình allowlist.
+Not every cluster performs SNAT at the node: some systems use VPC-native Pod IPs, egress gateways, or routing proxies; some traffic to internal subnets skips SNAT. Identify the **actual source IP observed externally** from egress/proxy logs or platform details before configuring allowlists.
 
-### Phân tích theo bước
+### Step-by-step analysis
 
-1. **DNS:** FQDN có trả A/AAAA đúng? Có split-horizon DNS, private endpoint hoặc resolver doanh nghiệp không?
-2. **NetworkPolicy/egress firewall:** có policy chọn Pod nguồn; có chặn IP/port đích hoặc cổng 53 không?
-3. **Route và NAT:** node/subnet có route đến NAT gateway, Internet gateway, peering/VPN/private link hay egress gateway phù hợp? Return path có hợp lệ không?
-4. **Security group, NACL, firewall doanh nghiệp:** cho phép đúng source IP/SNAT IP, destination, port và luồng phản hồi chưa?
-5. **Proxy:** ứng dụng có dùng **HTTP_PROXY, HTTPS_PROXY, NO_PROXY** không? Địa chỉ Service nội bộ có bị đẩy nhầm qua proxy?
-6. **TLS/SNI và ứng dụng:** tên host có khớp chứng chỉ; CA trust đúng; thời gian node/container đúng; đích có chính sách authentication/rate limit không?
+1. **DNS:** does the FQDN return the right A/AAAA? Are there split-horizon DNS, private endpoints, or corporate resolvers?
+2. **NetworkPolicy/egress firewall:** does a policy select the source Pod; is the target IP/port or port 53 blocked?
+3. **Routes and NAT:** does the node/subnet have a route to a NAT gateway, Internet gateway, peering/VPN/private link, or appropriate egress gateway? Is the return path valid?
+4. **Security groups, NACLs, corporate firewalls:** are the right source IP/SNAT IP, destination, port, and return flows permitted?
+5. **Proxy:** does the application use **HTTP_PROXY, HTTPS_PROXY, NO_PROXY**? Are internal Service addresses accidentally routed through the proxy?
+6. **TLS/SNI and application:** does the hostname match the certificate; is the CA trust right; are node/container clocks accurate; does the target enforce authentication or rate limits?
 
-**Cách tách lỗi DNS và đường TCP** từ môi trường được phép thử:
+**How to isolate DNS from the TCP path** in an authorized test environment:
 
 ~~~bash
-# Trong cùng network namespace của client bị lỗi
+# Inside the same network namespace as the failing client
 dig +time=2 +tries=1 api.partner.example A
 curl -v --connect-timeout 5 --max-time 12 https://api.partner.example/
 
-# Nếu đã xác minh IP của đích, có thể bỏ qua bước DNS mà vẫn giữ Host/SNI:
+# Once the target IP is verified, bypass DNS while preserving Host/SNI:
 curl -v --connect-timeout 5 --max-time 12 \
   --resolve api.partner.example:443:203.0.113.25 \
   https://api.partner.example/
 ~~~
 
-Tên và IP **api.partner.example / 203.0.113.25** chỉ là ví dụ tài liệu, **không phải đích để chạy trực tiếp**. Thay cả hai bằng FQDN và địa chỉ đã xác minh thuộc hệ thống được phép kiểm tra. **--resolve** giúp kiểm chứng DNS với cùng HTTPS Host/SNI; không dùng **-k/--insecure** làm cách xử lý lỗi TLS vì nó che lỗi chứng chỉ thực sự.
+The name and IP **api.partner.example / 203.0.113.25** are documentation examples, **not targets to run directly**. Replace both with an authorized FQDN and verified IP belonging to the system under test. **--resolve** tests DNS isolation with the same HTTPS Host/SNI; never use **-k/--insecure** as a fix for TLS errors, as it hides real certificate failures.
 
-### Lỗi chỉ xuất hiện khi traffic tăng
+### Failures appearing only when traffic increases
 
-Ngay cả khi DNS và route đúng, kết nối vẫn có thể gián đoạn do **conntrack table đầy**, **NAT port exhaustion**, timeout của stateful firewall, tăng retry/concurrency hoặc quá tải proxy. Dấu hiệu thường là timeout ngẫu nhiên, lỗi theo giờ cao điểm hoặc chỉ một node/subnet bị ảnh hưởng. Kiểm tra metrics/log của conntrack, egress gateway, NAT gateway và TCP retransmissions; đối chiếu request rate và số kết nối mới thay vì quy tất cả cho DNS.
+Even with valid DNS and routes, connections can break due to **conntrack table exhaustion**, **NAT port exhaustion**, stateful firewall timeouts, rising retries/concurrency, or proxy overload. Symptoms often include intermittent timeouts, peak-hour failures, or impact limited to one node/subnet. Inspect metrics/logs for conntrack, egress gateways, NAT gateways, and TCP retransmissions; correlate with request rates and new connection rates rather than blaming everything on DNS.
 
-### Điểm cần chú ý với IPv6 và dual-stack
+### Notes on IPv6 and dual-stack
 
-Một FQDN có thể trả cả **A** và **AAAA**. Nếu ứng dụng ưu tiên IPv6 trong khi cluster không có egress IPv6 hợp lệ, truy cập có thể chậm hoặc timeout tùy hành vi fallback. So sánh cùng endpoint bằng IPv4/IPv6 khi công cụ hỗ trợ; không tắt IPv6 toàn cluster chỉ để xử lý một service chưa xác minh.
+An FQDN can return both **A** and **AAAA** records. If an application prefers IPv6 while the cluster lacks valid IPv6 egress, access can be slow or time out depending on fallback behavior. Compare the same endpoint over IPv4/IPv6 when tools support it; do not disable IPv6 cluster-wide just to work around an unverified service.
 
-## 10. Lệnh chẩn đoán chuyên sâu và giới hạn quyền
+## 10. Advanced Diagnostic Commands and Permission Limits
 
-**Ưu tiên công cụ có sẵn ở Pod nguồn.** Nếu image tối giản không có curl/dig/ip, dùng một **ephemeral debug container** trong Pod nguồn với image đã được tổ chức phê duyệt. Cần quyền RBAC để tạo ephemeral container, và một số cluster chặn bằng admission/security policy.
+**Prefer tools already available in the source Pod.** If a minimal image lacks `curl`/`dig`/`ip`, use an **ephemeral debug container** inside the source Pod with an organization-approved image. Creating ephemeral containers requires RBAC permissions, and some clusters restrict them via admission/security policies.
 
-Ví dụ:
+Example:
 
 ~~~bash
-# Xem tên Pod và container nguồn
+# Check source Pod and container names
 kubectl -n shop get pods -o wide
 kubectl -n shop get pod FRONTEND_POD -o jsonpath='{.spec.containers[*].name}'
 
-# Khi được phép, mở ephemeral debug container trong chính Pod đó
+# When permitted, open an ephemeral debug container inside that same Pod
 kubectl -n shop debug -it pod/FRONTEND_POD \
   --image=nicolaka/netshoot:v0.13 \
   --target=frontend -- /bin/bash
 ~~~
 
-Thay **FRONTEND_POD** và tên container theo thông tin thực. Image ví dụ có thể không được pull trong môi trường riêng tư; dùng image diagnostic được phê duyệt nếu cần. Tùy runtime, **--target** không bảo đảm chia sẻ process namespace với container đích; debug container vẫn chia sẻ network namespace ở cấp Pod để thử đường truyền. Đừng xem quyền shell hoặc packet capture là mặc nhiên có.
+Replace **FRONTEND_POD** and container names with actual values. The example image may not be pullable in private environments; use an approved diagnostic image if needed. Depending on the runtime, **--target** does not guarantee sharing the target container's process namespace; the debug container still shares the Pod-level network namespace for testing connectivity. Do not assume shell or packet capture privileges are granted by default.
 
-Khi cần xem lưu lượng gói tin tại nguồn/đích trong môi trường được phân quyền, có thể quan sát header tối thiểu bằng **tcpdump** hoặc telemetry của CNI. Thực hiện trong thời gian ngắn, lọc đúng IP/port, không lưu payload chứa token hoặc dữ liệu người dùng. Ví dụ lọc TCP 8080:
+When packet inspection at source/destination is needed in an authorized environment, observe minimal headers using **tcpdump** or CNI telemetry. Keep captures brief, filter strictly to the relevant IP/port, and avoid storing payloads containing tokens or user data. Example filtering TCP 8080:
 
 ~~~bash
 tcpdump -ni any -c 30 'tcp port 8080'
 ~~~
 
-Trong cluster dùng Cilium, Calico hoặc cloud CNI, có thể có flow logs, policy verdict, drop reason và tool chuyên biệt. Chọn **công cụ đúng plugin đã cài** và kiểm tra phiên bản trước khi diễn giải; không trộn lệnh của các CNI khác nhau.
+Clusters running Cilium, Calico, or cloud CNIs may offer flow logs, policy verdicts, drop reasons, and dedicated tools. Pick **the tool matching the installed plugin** and check its version before interpreting output; do not mix commands across different CNIs.
 
-## 11. Runbook xử lý sự cố kết nối
+## 11. Connectivity Troubleshooting Runbook
 
-### Bước 1 — Xác nhận ảnh hưởng và phạm vi
+### Step 1 — Confirm impact and scope
 
-- SLI nào suy giảm: tỷ lệ HTTP 5xx, gRPC failures, timeout, latency p95/p99, synthetic probe hoặc số transaction thất bại?
-- Ai bị ảnh hưởng: một Pod, một node/zone, một route, toàn Service hay toàn namespace?
-- Trước đó có thay đổi gì: deploy/rollout, chỉnh labels/NetworkPolicy, thêm node, thay CNI, DNS, route table, NAT, firewall hoặc proxy?
-- Có đủ request để kết luận không? Khi **No data**, kiểm tra khả năng thu thập dữ liệu và probe độc lập.
+- Which SLI degraded: HTTP 5xx rate, gRPC failures, timeouts, p95/p99 latency, synthetic probes, or failed transaction counts?
+- Who is impacted: one Pod, one node/zone, one route, an entire Service, or an entire namespace?
+- What changed beforehand: deploy/rollout, label/NetworkPolicy edits, added nodes, CNI, DNS, route tables, NAT, firewall, or proxy changes?
+- Is there sufficient request volume to conclude? When seeing **No data**, check data collection and independent probes.
 
-### Bước 2 — Đối chiếu trạng thái Kubernetes
+### Step 2 — Cross-check Kubernetes state
 
 ~~~bash
 kubectl -n shop get deploy,svc,pods -o wide
@@ -410,46 +410,46 @@ kubectl -n shop get events --sort-by=.lastTimestamp
 kubectl get nodes -o wide
 ~~~
 
-Pod **Running** chưa chắc **Ready**; Service có thể mất endpoint healthy. Nếu Pod Pending vì lỗi scheduling/IP capacity, xử lý hướng đó trước khi điều tra datapath. Nếu Pod restart liên tục do OOMKilled, đứt kết nối có thể là hậu quả của vòng lặp container thay vì lỗi CNI.
+A **Running** Pod is not necessarily **Ready**; the Service may have lost healthy endpoints. If Pods are Pending due to scheduling/IP capacity issues, resolve that before investigating the datapath. If Pods restart continuously due to OOMKilled, broken connectivity may be a consequence of container crash loops rather than a CNI failure.
 
-### Bước 3 — Kiểm tra cùng nguồn theo thứ tự
+### Step 3 — Test from the same source in order
 
-1. **Tên DNS:** resolv.conf, dig A/AAAA; khi lỗi thì xét CoreDNS, DNSCache và policy cổng 53.
-2. **Pod IP:** thử TCP/HTTP trực tiếp tới một endpoint đã xác minh Ready.
-3. **Service ClusterIP:** thử port thực của Service; đối chiếu EndpointSlice và Service LB.
-4. **Khác node:** chạy cùng phép thử với đích/nguồn trên node khác nếu có; so sánh CNI, route, tunnel, firewall, MTU.
-5. **Ngoài cluster:** thử FQDN, so sánh kết nối tới IP đã xác minh, kiểm tra egress route/NAT/proxy/TLS.
+1. **DNS name:** `resolv.conf`, `dig` A/AAAA; if failing, inspect CoreDNS, DNSCache, and port 53 policy.
+2. **Pod IP:** test TCP/HTTP directly to an endpoint verified as Ready.
+3. **Service ClusterIP:** test the Service's actual port; cross-check EndpointSlice and Service LB.
+4. **Cross-node:** run the same test with destination/source on a different node if available; compare CNI, routes, tunnels, firewalls, and MTU.
+5. **External:** test the FQDN, compare against a verified IP, and check egress routes/NAT/proxy/TLS.
 
-Ghi kết quả trong bảng gồm **thời gian, source Pod/node, destination, protocol, port, DNS result, TCP result, HTTP/TLS result**. Phép thử đối chứng phải càng giống request thật càng tốt.
+Record results in a table covering **timestamp, source Pod/node, destination, protocol, port, DNS result, TCP result, HTTP/TLS result**. Control tests should mirror real requests as closely as possible.
 
-### Bước 4 — Chọn cách giảm tác động phù hợp
+### Step 4 — Choose the right mitigation
 
-| Bằng chứng chắc hơn | Hướng xử lý có căn cứ | Điều cần thận trọng |
+| Stronger Evidence | Evidence-Based Action | Caution Required |
 | --- | --- | --- |
-| Service selector sai hoặc backend không Ready | Sửa selector, port/targetPort hoặc nguyên nhân readiness thông qua pipeline triển khai | Tránh đưa Pod chưa khỏe vào luồng traffic |
-| Default-deny NetworkPolicy vô tình chặn frontend | Bổ sung rule tối thiểu theo đúng nhãn, namespace, port | Không mở ingress/egress toàn namespace vì tiện |
-| CoreDNS quá tải hoặc DNS forwarding lỗi | Phân tích tải/cấu hình upstream, capacity, policy DNS rồi khôi phục theo runbook | Cache chỉ giảm triệu chứng; cấu hình forward sai vẫn gây lỗi |
-| Chỉ cross-node lỗi sau đổi firewall/CNI | So sánh route/tunnel/MTU và thay đổi trước đó, sửa cấu hình gốc | Thay đổi routing/CNI có thể ảnh hưởng toàn cluster |
-| Lỗi egress chỉ từ một subnet/node | Kiểm tra route, NAT/egress gateway, SNAT IP, conntrack và firewall | Không thay allowlist khi chưa biết IP nguồn thật |
-| HTTPS fail nhưng TCP 443 kết nối được | Xem SNI, certificate chain, trust store, proxy và auth | Không tắt kiểm tra TLS để che sự cố |
+| Wrong Service selector or unready backend | Fix selector, port/targetPort, or readiness cause through the deployment pipeline | Avoid sending traffic to unhealthy Pods |
+| Default-deny NetworkPolicy accidentally blocks frontend | Add minimal allow rules matching exact labels, namespaces, ports | Do not open namespace-wide ingress/egress for convenience |
+| Overloaded CoreDNS or broken DNS forwarding | Analyze upstream load/config, capacity, DNS policies, then restore per runbook | Caching only masks symptoms; wrong forwarding still fails |
+| Only cross-node fails after firewall/CNI edit | Compare routes/tunnels/MTU and prior changes; fix the underlying configuration | Routing/CNI changes can impact the entire cluster |
+| Egress fails only from one subnet/node | Inspect routes, NAT/egress gateway, SNAT IP, conntrack, and firewalls | Do not alter allowlists before knowing the real source IP |
+| HTTPS fails while TCP 443 connects | Inspect SNI, certificate chain, trust store, proxy, and auth | Never disable TLS verification to mask an incident |
 
-Mọi thay đổi cấu hình nên qua quy trình được phân quyền, có phạm vi nhỏ, có phương án rollback và giám sát sau thay đổi. Khi nguồn dữ liệu chưa đủ, bảo toàn bằng chứng trước khi restart hàng loạt Pod, kube-proxy hoặc CNI agent.
+All configuration changes should go through authorized change processes, remain tightly scoped, have a rollback plan, and include post-change monitoring. When evidence is still incomplete, preserve diagnostic artifacts before mass-restarting Pods, kube-proxy, or CNI agents.
 
-### Bước 5 — Kiểm chứng phục hồi
+### Step 5 — Verify recovery
 
-Không đóng incident chỉ vì một lệnh curl thành công. Cần đo lại:
+Do not close an incident just because one curl succeeded. Re-measure:
 
-- **SLI phía người dùng:** 5xx/timeout, độ trễ, synthetic probe và tỉ lệ tác vụ thành công.
-- **Tính ổn định Kubernetes:** desired/available replicas, readiness, EndpointSlice và lỗi scheduling/restart.
-- **Đường truyền đa chiều:** từ Pod trên node khác nhau, DNS/Pod IP/Service IP/egress; cả kết nối ngắn và payload đủ lớn khi trước đó nghi MTU.
-- **Telemetry:** CNI drops, TCP retrans, DNS SERVFAIL/timeout, conntrack/NAT saturation không tiếp tục tăng bất thường.
-- **Tái diễn:** theo dõi sau rollout/scale và cập nhật runbook, SLI/alert, cấu hình GitOps nếu có thay đổi.
+- **User-facing SLIs:** 5xx/timeouts, latency, synthetic probes, and task success rate.
+- **Kubernetes stability:** desired/available replicas, readiness, EndpointSlices, and scheduling/restart errors.
+- **Multi-dimensional paths:** from Pods on different nodes, DNS/Pod IP/Service IP/egress; both short requests and sufficiently large payloads if MTU was previously suspected.
+- **Telemetry:** CNI drops, TCP retransmissions, DNS SERVFAIL/timeouts, and conntrack/NAT saturation no longer spike abnormally.
+- **Recurrence:** monitor after rollout/scale and update runbooks, SLIs/alerts, and GitOps configuration if modified.
 
-## 12. Lab an toàn: lập bản đồ đường truyền và thử NetworkPolicy
+## 12. Safe Lab: Mapping Network Paths and Testing NetworkPolicy
 
-**Mục tiêu:** dựng một HTTP echo backend và một Pod chẩn đoán trong namespace riêng, kiểm tra Service DNS, Pod IP và tùy chọn khác node. Chỉ thực hành ở **cluster lab/staging** có quyền quản lý namespace; không chạy test traffic trên dịch vụ ngoài không được cấp phép.
+**Objective:** deploy an HTTP echo backend and a diagnostic Pod in an isolated namespace, then test Service DNS, Pod IP, and optionally cross-node traffic. Practice only on a **lab/staging cluster** where you have namespace management rights; never send test traffic to unauthorized external services.
 
-### Phần A — Khởi tạo Service thử nghiệm
+### Part A — Initialize the test Service
 
 ~~~bash
 kubectl create namespace net-lab
@@ -466,9 +466,9 @@ kubectl -n net-lab get pod,svc -o wide --show-labels
 kubectl -n net-lab get endpointslice -l kubernetes.io/service-name=echo
 ~~~
 
-Image/version chỉ mang tính thực hành; cần xác nhận có thể pull image trong môi trường của bạn. Nếu **net-lab** đã tồn tại hoặc có tài nguyên khác, không tự coi đây là namespace riêng của bài lab.
+Image/version choices are for practice; verify they can be pulled in your environment. If **net-lab** already exists or holds other resources, do not treat it as an isolated lab namespace.
 
-Từ Pod **diag**, kiểm tra:
+From the **diag** Pod, test:
 
 ~~~bash
 kubectl -n net-lab exec diag -- cat /etc/resolv.conf
@@ -476,11 +476,11 @@ kubectl -n net-lab exec diag -- dig +time=2 +tries=1 echo.net-lab.svc.cluster.lo
 kubectl -n net-lab exec diag -- curl -sv --connect-timeout 3 --max-time 8 http://echo:5678/
 ~~~
 
-**Kỳ vọng:** DNS có bản ghi Service; HTTP trả về nội dung **ok** khi echo Pod Ready. Xem Pod IP của echo trong **get pod -o wide**, sau đó chạy **curl trực tiếp tới Pod IP:5678** để so sánh. Nếu câu lệnh qua DNS thất bại, kiểm tra lần lượt DNS result, ClusterIP và direct Pod IP.
+**Expected:** DNS holds the Service record; HTTP returns **ok** once the echo Pod is Ready. Check the echo Pod IP in **get pod -o wide**, then run **curl directly to Pod IP:5678** to compare. If the DNS-based command fails, inspect DNS results, ClusterIP, and direct Pod IP sequentially.
 
-### Phần B — Tùy chọn kiểm tra xuyên node
+### Part B — Optional cross-node test
 
-Nếu cluster lab có **ít nhất hai node** đủ tài nguyên, tạo **diag-other-node.yml** để đặt Pod test trên node khác với Pod echo bằng podAntiAffinity:
+If your lab cluster has **at least two nodes** with sufficient resources, create **diag-other-node.yml** to place the test Pod on a different node from the echo Pod using `podAntiAffinity`:
 
 ~~~yaml
 apiVersion: v1
@@ -502,7 +502,7 @@ spec:
       command: ["sleep", "3600"]
 ~~~
 
-Áp dụng và xác nhận node:
+Apply and verify node placement:
 
 ~~~bash
 kubectl apply -f diag-other-node.yml
@@ -510,11 +510,11 @@ kubectl -n net-lab get pod -o wide
 kubectl -n net-lab exec diag-other-node -- curl -sv --max-time 8 http://echo:5678/
 ~~~
 
-**Kỳ vọng:** khi anti-affinity được thỏa, **diag-other-node** chạy trên node khác với echo và vẫn truy cập Service được. Nếu Pod Pending, đọc events: cluster có thể không đủ node hoặc node phù hợp; **Pending không chứng minh CNI cross-node hỏng**. Để tập trung vào CNI, thử thêm **Pod IP** đích từ Pod này, rồi so với kết quả từ **diag** trong bước A. Xác nhận node thực tế thay vì giả định scheduler đã đặt đúng.
+**Expected:** when anti-affinity is satisfied, **diag-other-node** runs on a different node from echo and can still reach the Service. If the Pod stays Pending, read events: the cluster may lack enough nodes or eligible nodes; **Pending does not prove cross-node CNI is broken**. To isolate CNI further, also test the target **Pod IP** from this Pod, then compare with **diag** from Part A. Verify actual node placement instead of assuming the scheduler placed it as intended.
 
-### Phần C — Thử NetworkPolicy có kiểm soát
+### Part C — Controlled NetworkPolicy test
 
-Chỉ khi plugin có hỗ trợ NetworkPolicy, tạo file **deny-echo-ingress.yml**:
+Only if your plugin supports NetworkPolicy enforcement, create **deny-echo-ingress.yml**:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -530,7 +530,7 @@ spec:
     - Ingress
 ~~~
 
-Policy này chọn backend echo, cô lập ingress và không có rule cho phép. Áp dụng trong **net-lab**:
+This policy selects the echo backend, isolates ingress, and defines no allow rules. Apply in **net-lab**:
 
 ~~~bash
 kubectl apply -f deny-echo-ingress.yml
@@ -538,70 +538,70 @@ kubectl -n net-lab get networkpolicy
 kubectl -n net-lab exec diag -- curl -sv --connect-timeout 3 --max-time 8 http://echo:5678/
 ~~~
 
-**Kỳ vọng khi CNI thực thi chính sách:** kết nối từ **diag** tới echo bị chặn; loại lỗi có thể là timeout. Nếu kết nối vẫn thành công, kiểm tra Pod labels, chính sách khác có rule cho phép, plugin có enforcement hay không và có kết nối cũ được tái sử dụng hay không. Không kết luận YAML sai chỉ vì một lần curl thành công.
+**Expected when CNI enforces policy:** connections from **diag** to echo are blocked; the error type may be a timeout. If the connection still succeeds, inspect Pod labels, other policies with allow rules, whether the plugin enforces policies, and whether an existing connection is being reused. Do not conclude the YAML is wrong based on one successful curl.
 
-Gỡ policy rồi thử lại:
+Delete the policy and retest:
 
 ~~~bash
 kubectl -n net-lab delete networkpolicy deny-echo-ingress
 kubectl -n net-lab exec diag -- curl -sv --max-time 8 http://echo:5678/
 ~~~
 
-### Phần D — Thu thập bằng chứng và dọn lab
+### Part D — Collect evidence and clean up the lab
 
-Bản ghi tối thiểu cho bài thực hành:
+Minimum record for the lab exercise:
 
-| Phép thử | Nguồn / node | Đích | Kết quả và bằng chứng |
+| Test | Source / Node | Destination | Result and Evidence |
 | --- | --- | --- | --- |
-| Service DNS | diag / node A | echo.net-lab.svc.cluster.local | DNS answer / lỗi |
-| Service HTTP | diag / node A | Service echo:5678 | Mã HTTP, thời gian |
-| Direct Pod HTTP | diag / node A | Pod IP echo:5678 | Mã HTTP, thời gian |
-| Cross-node HTTP | diag-other-node / node B | Service và Pod IP | Thành công / timeout |
-| Sau deny NetworkPolicy | diag / node A | Service echo:5678 | Phản ứng khi policy áp dụng |
-| Sau gỡ NetworkPolicy | diag / node A | Service echo:5678 | Xác nhận khôi phục |
+| Service DNS | diag / node A | echo.net-lab.svc.cluster.local | DNS answer / error |
+| Service HTTP | diag / node A | Service echo:5678 | HTTP code, timing |
+| Direct Pod HTTP | diag / node A | Pod IP echo:5678 | HTTP code, timing |
+| Cross-node HTTP | diag-other-node / node B | Service and Pod IP | Success / timeout |
+| After deny NetworkPolicy | diag / node A | Service echo:5678 | Behavior while policy applied |
+| After removing NetworkPolicy | diag / node A | Service echo:5678 | Recovery confirmation |
 
 ~~~bash
-# Chỉ dọn namespace nếu chính bài lab tạo ra và nó không chứa tài nguyên cần giữ.
+# Only delete the namespace if it was created by this lab and holds no other resources to retain.
 kubectl delete namespace net-lab
 ~~~
 
-Một bài lab hoàn thành khi người học **giải thích được tầng nào chịu trách nhiệm**, chứng minh bằng kết quả thử và biết tại sao ping hoặc một curl đơn lẻ không đủ kết luận.
+The lab is complete when the learner can **explain which layer is responsible**, back it up with test results, and articulate why ping or a single curl is insufficient proof.
 
-## 13. Case study: lỗi xen kẽ sau khi bổ sung node mới
+## 13. Case Study: Intermittent Failures After Adding New Nodes
 
-Một Service checkout-api có bốn Pod, nằm trên hai node. Frontend gọi Service đôi khi nhanh, đôi khi timeout. Dashboard ghi nhận tỷ lệ lỗi tăng sau đợt bổ sung node mới; DNS vẫn phân giải đúng và tất cả Pod đều Running.
+A `checkout-api` Service has four Pods spread across two nodes. Frontend calls to the Service are sometimes fast and sometimes time out. Dashboards show rising error rates following a recent node addition; DNS still resolves accurately and all Pods are Running.
 
-**Giả thuyết và kiểm chứng:**
+**Hypotheses and verification:**
 
-1. Kiểm tra **EndpointSlice**: có bốn endpoint Ready và Service selector đúng.
-2. Gọi trực tiếp **Pod IP** từng endpoint từ frontend: hai endpoint trên node cũ hoạt động, hai endpoint trên node mới timeout.
-3. Gọi cùng Pod IP từ một Pod trên node mới: kết quả có thể khác tùy đường local/cross-node. Ghi chính xác node nguồn/đích để xác định sự cố liên node, không quy ngay cho Service.
-4. So sánh CNI datapath, node routing, policy và firewall trên node mới: phát hiện quy tắc firewall hạ tầng thiếu lưu lượng tunnel/underlay mà plugin thực tế dùng.
-5. Khôi phục rule tối thiểu theo cấu hình mạng được phê duyệt và xác minh lại Pod IP, Service IP, HTTP 5xx, latency cùng các flow drops.
+1. Inspect **EndpointSlice**: all four endpoints are Ready and the Service selector is accurate.
+2. Call each endpoint's **Pod IP** directly from frontend: two endpoints on the old node work, while two endpoints on the new node time out.
+3. Call the same Pod IPs from a Pod on the new node: results may differ depending on local vs. cross-node paths. Record exact source/destination nodes to confirm an inter-node issue rather than blaming the Service immediately.
+4. Compare CNI datapath, node routing, policies, and firewalls on the new node: discover that infrastructure firewall rules lack the tunnel/underlay traffic actually used by the plugin.
+5. Restore the minimal required rules per approved network configuration and re-verify Pod IP, Service IP, HTTP 5xx, latency, and flow drops.
 
-Đây là **tình huống giả định** để minh họa cách đặt giả thuyết. Nếu direct Pod IP hoạt động trên mọi node nhưng Service lỗi, hướng điều tra sẽ chuyển sang Service LB, EndpointSlice hoặc service mesh. Nếu chỉ request có payload lớn thất bại, phải bổ sung thử MTU/MSS thay vì kết luận firewall chặn hẳn đường truyền.
+This is a **hypothetical scenario** illustrating how to form hypotheses. If direct Pod IPs worked on every node while Service access failed, the investigation would shift toward Service LB, EndpointSlice, or a service mesh. If only large-payload requests failed, MTU/MSS tests would be needed instead of concluding the firewall blocks the entire path.
 
-## 14. Bảng quyết định nhanh và checklist trước khi đóng sự cố
+## 14. Quick Decision Table and Pre-Closure Checklist
 
-| Kết quả quan sát | Nghi phạm ưu tiên | Bằng chứng tiếp theo |
+| Observation | Priority Suspect | Next Evidence |
 | --- | --- | --- |
-| DNS FQDN lỗi; ClusterIP và Pod IP đều hoạt động | DNS/CoreDNS, search domain, DNS egress | resolv.conf, dig, DNSCache, policy UDP/TCP 53 |
-| Pod IP hoạt động; Service ClusterIP lỗi | Service selector/port, EndpointSlice, kube-proxy/eBPF LB | svc/endpointslice YAML, datapath LB, readiness |
-| Cùng node được; khác node lỗi | CNI, routing, tunnel, firewall, MTU | Node placement, route, CNI drops, MTU/path test |
-| Từ một nguồn lỗi, nguồn khác được | NetworkPolicy, nhãn, node, nguồn SNAT | Pod/ns labels, policy ingress+egress, route |
-| External FQDN phân giải nhưng TCP timeout | Egress route, NAT, firewall, proxy, upstream | IP nguồn thật, conntrack/NAT metrics, security group |
-| TCP kết nối được, TLS fail | SNI, certificate, CA/time, proxy | TLS diagnostics và server certificate chain |
-| Chỉ payload lớn hoặc traffic cao điểm lỗi | MTU/MSS/PMTUD, conntrack/NAT saturation | tracepath, retransmissions, drop counters, NAT/conntrack |
-| Pod Running nhưng 503 tăng | Backend readiness, EndpointSlice, app/Service | Ready condition, deployment status, 5xx theo backend |
+| DNS FQDN fails; ClusterIP and Pod IP both work | DNS/CoreDNS, search domain, DNS egress | resolv.conf, dig, DNSCache, UDP/TCP 53 policy |
+| Pod IP works; Service ClusterIP fails | Service selector/port, EndpointSlice, kube-proxy/eBPF LB | svc/endpointslice YAML, datapath LB, readiness |
+| Same-node works; cross-node fails | CNI, routing, tunnel, firewall, MTU | Node placement, routes, CNI drops, MTU/path tests |
+| Fails from one source, works from another | NetworkPolicy, labels, node, SNAT source | Pod/ns labels, ingress+egress policies, routes |
+| External FQDN resolves but TCP times out | Egress route, NAT, firewall, proxy, upstream | Real source IP, conntrack/NAT metrics, security groups |
+| TCP connects, TLS fails | SNI, certificate, CA/clock, proxy | TLS diagnostics and server certificate chain |
+| Only large payloads or peak traffic fail | MTU/MSS/PMTUD, conntrack/NAT saturation | tracepath, retransmissions, drop counters, NAT/conntrack |
+| Pod Running yet 503 increases | Backend readiness, EndpointSlice, app/Service | Ready condition, deployment status, per-backend 5xx |
 
-**Checklist vận hành:**
+**Operational checklist:**
 
-- Đã xác định **nguồn, đích, protocol, port, thời gian, phạm vi và tác động người dùng**.
-- Đã phân biệt thành công/thất bại của **DNS → Pod IP → Service IP → đường xuyên node → egress** bằng phép thử cùng nguồn.
-- Đã kiểm tra **Pod/Node/Deployment/Service/EndpointSlice**, nhãn và chính sách ingress/egress tương ứng.
-- Nếu nghi CNI, đã kiểm tra **đường đi ở hai chiều**, route, tunnel, MTU, firewall và telemetry theo **plugin thực tế**.
-- Nếu nghi egress, đã biết **DNS answer, route, IP nguồn sau NAT/proxy, firewall, TLS/SNI** và loại lỗi ứng dụng.
-- Nếu sửa cấu hình, đã review theo RBAC/quy trình, kiểm chứng sau rollout và có phương án khôi phục.
-- Đã xác nhận **SLI dịch vụ** về ngưỡng cho phép, cập nhật timeline, nguyên nhân, dashboard, alert và runbook.
+- Identified **source, destination, protocol, port, timing, scope, and user impact**.
+- Distinguished success/failure across **DNS → Pod IP → Service IP → cross-node path → egress** using same-source tests.
+- Verified **Pod/Node/Deployment/Service/EndpointSlice**, labels, and corresponding ingress/egress policies.
+- If CNI was suspected, checked **both directions of the path**, routes, tunnels, MTU, firewalls, and telemetry specific to the **actual plugin**.
+- If egress was suspected, verified **DNS answer, routes, post-NAT/proxy source IP, firewalls, TLS/SNI**, and application error type.
+- If configuration was changed, reviewed per RBAC/process, verified after rollout, and prepared a rollback plan.
+- Confirmed **service SLIs** returned within thresholds, and updated the timeline, root cause, dashboards, alerts, and runbooks.
 
-Chẩn đoán mạng Kubernetes hiệu quả là quá trình **thu hẹp phạm vi bằng những phép thử có đối chứng**. Một kết nối hỏng có thể phát sinh ở ứng dụng, DNS, policy, datapath CNI, đường node-to-node hoặc egress ngoài cluster. Khi luôn giữ bối cảnh nguồn/đích và xác thực tác động lên dịch vụ, người vận hành sẽ xử lý đúng tầng, giảm thay đổi không cần thiết và đưa workload về trạng thái mong muốn một cách an toàn.
+Effective Kubernetes network troubleshooting is the process of **narrowing scope through controlled tests**. A broken connection can originate in the application, DNS, policies, the CNI datapath, node-to-node links, or external egress. By maintaining source/destination context and validating service impact, operators act at the right layer, avoid unnecessary changes, and restore workloads to desired state safely.

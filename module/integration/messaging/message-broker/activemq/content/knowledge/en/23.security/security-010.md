@@ -1,24 +1,24 @@
-# Theo dõi bản vá, cảnh báo bảo mật và nhật ký thao tác quản trị
+# Patch Tracking, Security Advisories, and Administrative Audit Logs
 
-> **Chương:** Bảo mật  
-> **Học phần:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — Apache ActiveMQ Classic và Artemis trong giao tiếp bất đồng bộ bằng queue, topic, routing và JMS; thực hành producer/consumer Java, acknowledgment, transaction, redelivery, DLQ, bảo mật và vận hành broker đáng tin cậy.  
-> **Phạm vi:** Quy trình theo dõi advisory, xác định phiên bản bị ảnh hưởng, triển khai bản vá an toàn và lưu bằng chứng **ai thực hiện thao tác quản trị nào, trên broker nào, lúc nào**. Ví dụ tập trung vào Artemis 2.x và Classic 5.x, có cấu hình logging và Java/JMS. Các mẫu cấu hình phải được kiểm tra với phiên bản broker đang vận hành.
+> **Chapter:** Security  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — Apache ActiveMQ Classic and Artemis in asynchronous communication using queues, topics, routing, and JMS; Java producers/consumers, acknowledgments, transactions, redelivery, DLQs, security, and reliable broker operations.  
+> **Scope:** Procedures for tracking advisories, identifying affected versions, deploying patches safely, and retaining evidence of **who performed which administrative action, on which broker, and when**. Examples focus on Artemis 2.x and Classic 5.x with logging configs and Java/JMS. Configuration snippets must be verified against your running broker version.
 
-## 1. Bản vá và audit giải quyết hai nửa của một sự cố
+## 1. Patching and Auditing Solve Two Halves of an Incident
 
-Một cụm ActiveMQ Artemis có queue `payments.commands` bị tạm dừng, backlog tăng. Cùng ngày, có deployment thay đổi image broker và security roles. Đội vận hành cần trả lời đồng thời:
+An ActiveMQ Artemis cluster has queue `payments.commands` paused and its backlog growing. On the same day, a deployment changed the broker image and security roles. Operations needs to answer simultaneously:
 
-- **Đang chạy bản nào?** Release, image digest, JVM, plugin, client library và cấu hình thực tế.
-- **Có advisory nào liên quan?** Phạm vi affected/fixed versions, protocol và management endpoints thực sự được bật.
-- **Ai đổi gì?** Thao tác pause queue, tạo/xóa destination, thay roles/ACL hoặc redeploy do ai thực hiện?
-- **Có an toàn khi vá/rollback?** Broker store/journal, HA/cluster, JMS client compatibility và các message chưa ACK có được giữ không?
+- **What version is actually running?** Release, image digest, JVM, plugins, client libraries, and effective config.
+- **Are any advisories relevant?** Affected/fixed version ranges, protocols, and management endpoints actually enabled.
+- **Who changed what?** Who paused the queue, created/deleted destinations, modified roles/ACLs, or triggered the redeploy?
+- **Is patching/rolling back safe?** Are the broker store/journal, HA/cluster, JMS client compatibility, and unACKed messages preserved?
 
-Nếu chỉ theo dõi CVE mà không ghi thao tác quản trị, đội phản ứng sự cố khó phân biệt hành vi trái phép với thay đổi hợp lệ. Nếu chỉ lưu audit.log nhưng không giữ inventory phiên bản runtime, khó kết luận bản vá đã thực sự được triển khai.
+Tracking CVEs without recording administrative actions makes it hard for incident responders to tell unauthorized activity apart from legitimate changes. Keeping `audit.log` without a runtime version inventory makes it hard to prove a patch was actually deployed.
 
 ~~~mermaid
 flowchart LR
     A["Asset inventory + SBOM"] --> B["Apache advisories / CVE / vendor"]
-    B --> C["Triage phạm vi + exposure"]
+    B --> C["Triage scope + exposure"]
     C --> D["Patch plan + staging + backup"]
     D --> E["Rollout + verify running versions"]
     E --> F["Update inventory / close risk"]
@@ -28,26 +28,26 @@ flowchart LR
     H --> E
 ~~~
 
-**Nguyên tắc:** Một phiếu “đã vá” cần có **bằng chứng runtime version và regression tests**. Một phiếu “đã kiểm toán” cần có **bằng chứng từ nhiều đường quản trị**, không chỉ một file log.
+**Rule:** A "patched" ticket requires **runtime version evidence and regression tests**. An "audited" ticket requires **evidence across multiple control planes**, not just a single log file.
 
-## 2. Inventory phải bao phủ broker, client và control plane
+## 2. Inventory Must Cover Brokers, Clients, and the Control Plane
 
-| Tài sản | Cần ghi lại | Vì sao cần |
+| Asset | What to Record | Why It Is Needed |
 |---|---|---|
-| **Artemis broker** | Release, build/image digest, JVM, HA topology, protocols/acceptors | Advisory có thể ở Core, AMQP, security manager, management, journal hoặc dependency |
-| **Classic broker** | Release, image/package, JVM, OpenWire/other connectors, KahaDB, plugins | Codebase và cơ chế vá khác Artemis |
-| **Java JMS client** | Resolved Maven GAV, `jakarta.jms`/`javax.jms`, wire protocol | Vá broker không tự nâng client đang nằm trong ứng dụng |
-| **Spring Boot service** | Starter, BOM, dependency tree, SBOM, runtime JRE | Thư viện transitive có thể cần patch độc lập |
-| **Management** | Web console, Jolokia, JMX, CLI, reverse proxy, RBAC, network reachability | Nhiều thao tác đặc quyền nằm ngoài JMS data plane |
-| **Configuration** | broker.xml/activemq.xml, login modules, roles/ACL, TLS/secret refs, Git revision | Patch không thay thế least privilege hoặc chứng chỉ hợp lệ |
-| **Persistence** | Journal/KahaDB, page/large-message store, HA replication và backup policy | Upgrade/rollback ảnh hưởng dữ liệu đang giữ |
+| **Artemis broker** | Release, build/image digest, JVM, HA topology, protocols/acceptors | Advisories may affect Core, AMQP, security managers, management, journal, or dependencies |
+| **Classic broker** | Release, image/package, JVM, OpenWire/other connectors, KahaDB, plugins | Codebase and patching mechanics differ from Artemis |
+| **Java JMS clients** | Resolved Maven GAV, `jakarta.jms`/`javax.jms`, wire protocol | Patching the broker does not automatically upgrade clients embedded in apps |
+| **Spring Boot services** | Starters, BOMs, dependency trees, SBOMs, runtime JREs | Transitive libraries may require independent patching |
+| **Management** | Web console, Jolokia, JMX, CLI, reverse proxies, RBAC, network reachability | Many privileged actions sit outside the JMS data plane |
+| **Configuration** | `broker.xml`/`activemq.xml`, login modules, roles/ACLs, TLS/secret refs, Git revision | Patches do not replace least privilege or valid certificates |
+| **Persistence** | Journal/KahaDB, page/large-message stores, HA replication, backup policies | Upgrades/rollbacks affect retained data |
 
-**Không đánh đồng Classic với Artemis.** Một advisory ghi ActiveMQ Classic không tự động áp lên Artemis; nhưng một client Classic hoặc thư viện dùng chung có thể vẫn cần xử lý. Chỉ kết luận sau khi đọc chính xác **sản phẩm, thành phần, affected version, điều kiện khai thác và fixed version**.
+**Never equate Classic with Artemis.** An advisory naming ActiveMQ Classic does not automatically apply to Artemis; however, a Classic client or shared library might still require attention. Conclude only after reading exact **product, component, affected versions, exploitation prerequisites, and fixed versions**.
 
-### 2.1. Inventory có thể dùng cho triage
+### 2.1. Triage-Ready Inventory Schema
 
 ~~~yaml
-# Schema inventory minh họa, KHÔNG phải cấu hình broker.
+# Illustrative inventory schema, NOT a broker configuration.
 asset_id: mq-orders-prod-01
 environment: production
 product: apache-artemis
@@ -62,140 +62,140 @@ security_baseline_revision: "<git-commit>"
 last_verified_at_utc: "<timestamp>"
 ~~~
 
-Không gán phiên bản dựa vào `pom.xml` của producer rồi cho rằng broker cũng dùng bản đó. Trong rolling deployment, cần biết **phiên bản đang chạy của từng node**, không chỉ deployment manifest đã thay.
+Never infer the broker version from a producer's `pom.xml`. During rolling deployments, verify the **running version on every node**, not just an updated deployment manifest.
 
-## 3. Nguồn cảnh báo bảo mật và chu kỳ theo dõi
+## 3. Security Advisory Sources and Monitoring Cadence
 
-| Nguồn | Cung cấp điều gì? | Cần đối chiếu |
+| Source | What It Provides | What to Cross-Check |
 |---|---|---|
-| **Trang security advisories chính thức Apache ActiveMQ** | Phạm vi ảnh hưởng, cách khắc phục và tham chiếu upstream | Đúng Artemis hay Classic, affected/fixed release |
-| **Apache release notes / announce mailing list** | Bản vá đã phát hành, incompatibilities, hướng upgrade | Release đã thực sự có artifact được phát hành chưa |
-| **CVE / NVD** | Định danh và mô tả lỗ hổng, tham chiếu, điểm mức độ | Dữ liệu NVD có thể được cập nhật sau; không chỉ nhìn score |
-| **Vendor JDK, OS, base image và distro** | Backported patches và thay đổi package dependencies | Version string có thể chưa phản ánh vendor backport |
-| **SBOM/SCA tooling** | Client, transitive dependency và library hiện diện | False positives, shaded jars, reachability |
-| **SIEM / pentest / incident evidence** | Bằng chứng cố gắng khai thác hoặc policy sai | Có thể cần can thiệp ngay cả khi chưa có CVE |
+| **Official Apache ActiveMQ security advisories** | Affected scope, remediation, upstream references | Artemis vs. Classic, affected/fixed releases |
+| **Apache release notes / announce mailing list** | Published patches, incompatibilities, upgrade paths | Whether release artifacts are actually published |
+| **CVE / NVD** | Vulnerability IDs, descriptions, references, severity scores | NVD records update over time; never look only at the score |
+| **Vendor JDK, OS, base images, and distros** | Backported patches and package dependency updates | Version strings may not reflect vendor backports |
+| **SBOM/SCA tooling** | Clients, transitive dependencies, present libraries | False positives, shaded JARs, reachability |
+| **SIEM / pentests / incident evidence** | Exploitation attempts or policy flaws | May require immediate action even without a CVE |
 
-**Không hardcode danh sách CVE hay “bản mới nhất” cố định vào giáo trình.** Khi triage, phải truy nguồn advisory hiện hành, ghi **ngày xác minh**, artifact/version và bằng chứng áp dụng, đặc biệt đối với sản phẩm có release nhanh.
+**Never hardcode fixed CVE lists or "latest versions" into training materials.** During triage, consult current advisory sources and record **verification date**, artifact/version, and deployment evidence—especially for fast-releasing software.
 
-### 3.1. Một chu kỳ vận hành rõ ràng
+### 3.1. A Clear Operational Cadence
 
-- **Tự động hoặc hàng ngày:** nhận advisory/release và quét asset/SBOM; cảnh báo có đường khai thác đáng kể được chuyển vào security queue.
-- **Theo lịch, chẳng hạn hàng tuần:** rà tất cả advisory mở, ngoại lệ chưa vá, và client/broker chưa được kiểm tra.
-- **Khi khẩn:** kích hoạt SLA incident/patch theo đánh giá rủi ro, không đợi chu kỳ thông thường.
-- **Trước rollout:** chốt affected/fixed version, patch test plan, backup và rollback.
-- **Sau rollout:** xác minh binary/runtime, security regression, messaging/HA recovery và cập nhật evidence.
+- **Automated or daily:** ingest advisories/releases and scan assets/SBOMs; alerts with plausible exploit paths enter the security queue.
+- **Scheduled, e.g., weekly:** review all open advisories, unpatched exceptions, and unverified clients/brokers.
+- **Emergency:** trigger incident/patch SLAs per risk assessment without waiting for normal cycles.
+- **Pre-rollout:** finalize affected/fixed versions, patch test plans, backups, and rollbacks.
+- **Post-rollout:** verify binaries/runtime, security regressions, messaging/HA recovery, and update evidence.
 
-Một subscription tới mailing list chưa phải quy trình nếu không có người chịu trách nhiệm phân loại và đóng việc.
+Subscribing to a mailing list is not a process unless someone owns triage and closure.
 
-### 3.2. Mẫu phiếu xử lý advisory
+### 3.2. Advisory Triage Ticket Template
 
 ~~~text
-Advisory ID / nguồn / ngày công bố:
+Advisory ID / source / publication date:
 Product, component, affected version range:
-Fixed release hoặc vendor backport:
-Broker nodes / Java clients bị ảnh hưởng:
+Fixed release or vendor backport:
+Affected broker nodes / Java clients:
 Protocol, management endpoint, network exposure:
-Tiền điều kiện khai thác (authn, roles, config):
-Bằng chứng scanning/incident nếu có:
-Kết luận: AFFECTED / NOT_AFFECTED / INVESTIGATING
-Độ ưu tiên, SLA, owner:
-Mitigation tạm và ngày hết hạn:
+Exploitation preconditions (authn, roles, config):
+Scanning/incident evidence if any:
+Conclusion: AFFECTED / NOT_AFFECTED / INVESTIGATING
+Priority, SLA, owner:
+Temporary mitigation and expiration date:
 Patch window, HA/store compatibility, rollback:
-Test ID và runtime verification sau triển khai:
-Approval, ticket và audit evidence reference:
+Test IDs and post-deploy runtime verification:
+Approvals, tickets, and audit evidence references:
 ~~~
 
-**CVSS không phải câu trả lời duy nhất.** Một management interface exposed Internet có mức rủi ro khác với cùng component được khóa trong private segment có strong auth. Nhưng “chỉ nội bộ” cũng không làm một lỗi critical biến mất; còn khả năng credential theft và lateral movement.
+**CVSS is never the sole answer.** An Internet-exposed management interface carries vastly different risk from the same component locked inside a private segment with strong auth. Yet "internal only" does not erase a critical flaw either, given credential theft and lateral movement risks.
 
-## 4. Kiểm tra đúng phiên bản broker và dependency Java
+## 4. Verifying Exact Broker Versions and Java Dependencies
 
-### 4.1. Runtime broker khác image tag và client version
+### 4.1. Runtime Broker Differs from Image Tag and Client Version
 
-Với Artemis, dùng công cụ `artemis` đi kèm distribution để kiểm tra version, ví dụ khi CLI có subcommand phù hợp:
+In Artemis, use the bundled `artemis` CLI tool to check versions when the subcommand is supported:
 
 ~~~powershell
-# Chạy tại instance hoặc bộ công cụ quản trị được cho phép.
-# Kiểm tra syntax hỗ trợ của đúng bản Artemis đang dùng.
+# Run on the instance or via an authorized admin toolset.
+# Verify syntax supported by your exact Artemis version.
 ./artemis version
 ~~~
 
-Bổ sung bằng broker startup banner, management API hoặc release metadata từ distribution, tùy cách tổ chức quản trị. Với container, lưu **image digest**, không chỉ mutable tag như `latest` hoặc `stable`.
+Corroborate with broker startup banners, management APIs, or distribution release metadata per organizational tooling. For containers, record the **image digest**, never mutable tags like `latest` or `stable`.
 
-Với Classic, xem version thực từ startup/management và distribution image/package, **không dùng version của Artemis client** để suy ra bản Classic server.
+In Classic, inspect the actual version from startup/management and distribution images/packages—**never infer a Classic server version from an Artemis client version**.
 
-**Bằng chứng cần khớp nhau:** runtime process/version, image digest, broker node ID, config revision và thời điểm đo.
+**Evidence must align:** runtime process/version, image digest, broker node ID, config revision, and measurement timestamp.
 
-### 4.2. Maven dependency tree cho ứng dụng
+### 4.2. Maven Dependency Tree for Applications
 
-Tại dự án Maven sử dụng Spring Boot starter Artemis/Classic:
+In a Maven project using Spring Boot Artemis/Classic starters:
 
 ~~~powershell
 mvn dependency:tree "-Dincludes=org.apache.activemq"
 ~~~
 
-Khi kết quả khác mong đợi, kiểm tra BOM, dependencyManagement, exclusions, overrides và các JAR được đóng gói thực tế. `spring-boot-starter-artemis` và `spring-boot-starter-activemq` là hai nhánh khác nhau; Spring Boot 3 dùng `jakarta.jms`, Classic client cũ có thể dùng `javax.jms`.
+When output differs from expectations, inspect BOMs, `dependencyManagement`, exclusions, overrides, and actually packaged JARs. `spring-boot-starter-artemis` and `spring-boot-starter-activemq` are separate branches; Spring Boot 3 uses `jakarta.jms`, while legacy Classic clients may use `javax.jms`.
 
-### 4.3. Sinh SBOM với Maven để phân loại CVE
+### 4.3. Generating an SBOM with Maven for CVE Triage
 
-Ví dụ một bản plugin được pin cho bài học:
+Example using a pinned plugin version for this lesson:
 
 ~~~powershell
 mvn -DskipTests org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeBom
 ~~~
 
-Theo cấu hình plugin, artifact thường là `target/bom.xml` hoặc `target/bom.json`; hãy xác minh file đầu ra thật và giữ cùng build. **SBOM ứng dụng chưa bao gồm broker image, JVM và OS** nếu chúng được deploy riêng. Cần SBOM/inventory cả hai phía.
+Depending on plugin config, output is typically `target/bom.xml` or `target/bom.json`; verify the actual output file and store it with the build. **An application SBOM does not cover broker images, JVMs, or OS packages** deployed separately. Both sides require SBOMs/inventories.
 
-Nếu SCA báo một library có CVE, phải đánh giá: library có mặt ở artifact runtime không, version chính xác không, component có reachable không, vendor có backport không, và advisory có điều kiện đặc biệt nào. Không tự bỏ qua vì “chưa thấy exception”.
+If SCA flags a library CVE, evaluate whether the library exists in runtime artifacts, its exact version, component reachability, vendor backports, and specific advisory preconditions. Never ignore a finding simply because "no exception has occurred yet."
 
-### 4.4. Bằng chứng supply-chain
+### 4.4. Supply-Chain Evidence
 
-Sau khi quyết định target release, lưu:
+Once a target release is chosen, retain:
 
 ~~~text
-Package SHA-256 hoặc OCI image digest
-Release notes và advisory reference
-Source/signature/provenance verification theo chính sách
-Broker/JVM/plugin effective versions
-Git config revision và image rollout revision
+Package SHA-256 or OCI image digest
+Release notes and advisory references
+Source/signature/provenance verification per policy
+Effective Broker/JVM/plugin versions
+Git config revision and image rollout revision
 Backup/restore rehearsal ID
-Staging tests và canary result
+Staging test and canary results
 Change approver, window, rollback decision
-Post-patch runtime version và audit sample
+Post-patch runtime version and audit sample
 ~~~
 
-Checksum chỉ mạnh nếu **nguồn checksum đáng tin**; nếu tổ chức sử dụng chữ ký phát hành, phải kiểm tra chữ ký/chains từ nguồn phù hợp chứ không so một hash với giá trị lấy từ cùng host bị nghi xâm nhập.
+Checksums are only as strong as the **trustworthiness of their source**; if your organization uses release signatures, verify signatures/chains from trusted sources rather than comparing a hash against values pulled from a suspected compromised host.
 
-## 5. Triage lỗ hổng theo bề mặt thật của broker
+## 5. Triaging Vulnerabilities Against the Broker's Real Surface
 
-Khi một advisory xuất hiện, xét tuần tự:
+When an advisory drops, evaluate in sequence:
 
-1. **Product:** Artemis, Classic, console, management, client hoặc dependency transitive?
-2. **Affected version:** bản hiện chạy nằm trong phạm vi nào? Có bản vá backport không?
-3. **Entry point:** CORE/OpenWire/AMQP/STOMP/MQTT, HTTP/Jolokia, JMX hay thao tác local?
-4. **Reachability:** acceptor có bật không, ai từ đâu chạm tới, có TLS/gateway/firewall?
-5. **Permissions:** cần user thường, admin, unauthenticated, hoặc quyền tạo destination?
-6. **Impact:** lộ dữ liệu, sửa/làm mất message, DoS, leo quyền quản trị hay execution?
-7. **Remediation:** fixed release, mitigation tạm, restart/rolling rollout và compatibility?
-8. **Evidence:** cách kiểm tra bản vá đã chạy và đường tấn công bị chặn?
+1. **Product:** Artemis, Classic, console, management, client, or transitive dependency?
+2. **Affected version:** does the running version fall in range? Are vendor backports present?
+3. **Entry point:** CORE/OpenWire/AMQP/STOMP/MQTT, HTTP/Jolokia, JMX, or local action?
+4. **Reachability:** is the acceptor enabled, who can reach it from where, is TLS/gateway/firewall in place?
+5. **Permissions:** does it require a regular user, admin, unauthenticated access, or destination creation rights?
+6. **Impact:** data disclosure, message tampering/loss, DoS, admin privilege escalation, or code execution?
+7. **Remediation:** fixed release, temporary mitigation, restart/rolling rollout, and compatibility?
+8. **Evidence:** how will you verify the patch is running and the attack path is blocked?
 
-Một advisory management API không thể được coi là xử lý xong chỉ vì **JMS listener** đã nối TLS. Cần kiểm tra management port, JMX/Jolokia/console, identity provider và phân quyền quản trị riêng.
+A management API advisory cannot be considered resolved merely because the **JMS listener** enforces TLS. Audit management ports, JMX/Jolokia/consoles, identity providers, and admin authorization separately.
 
-### 5.1. Ví dụ tình huống giả định, không phải CVE thực tế
+### 5.1. Hypothetical Scenario Example, Not a Real CVE
 
 ~~~text
 Affected broker version: YES
 Vulnerable management path enabled: YES
-Reachable trực tiếp từ Internet: NO
-Reachable từ bastion/admin network: YES
-Mitigation: giới hạn network + MFA + kiểm soát admin roles
+Directly reachable from Internet: NO
+Reachable from bastion/admin network: YES
+Mitigation: network restriction + MFA + admin role controls
 Owner & exception expiry: assigned
-Permanent remediation: fixed release sau test staging
-Evidence: node version, gateway rule, auth deny test, audit
+Permanent remediation: fixed release after staging tests
+Evidence: node versions, gateway rules, auth deny tests, audits
 ~~~
 
-Không đánh dấu `NOT_AFFECTED` chỉ vì management nằm trong private subnet. Có thể ghi `AFFECTED_WITH_MITIGATION` cho tới khi patch đúng và xác minh kết quả.
+Never mark `NOT_AFFECTED` solely because management sits in a private subnet. Record `AFFECTED_WITH_MITIGATION` until properly patched and verified.
 
-## 6. Patch broker có thể đụng đến durability, HA và rollback
+## 6. Patching Brokers Can Affect Durability, HA, and Rollback
 
 ~~~mermaid
 flowchart TD
@@ -203,58 +203,58 @@ flowchart TD
     B --> C["Backup/restore rehearsal"]
     C --> D["Staging: security + JMS + persistence tests"]
     D --> E{"PASS?"}
-    E -->|Không| F["Sửa plan; không rollout"]
-    E -->|Có| G["Canary hoặc maintenance window"]
+    E -->|No| F["Revise plan; do not roll out"]
+    E -->|Yes| G["Canary or maintenance window"]
     G --> H["Runtime version + broker health + audit"]
-    H --> I{"Kết quả ổn?"}
-    I -->|Có| J["Close advisory + inventory update"]
-    I -->|Không| K["Rollback theo store compatibility plan"]
+    H --> I{"Results healthy?"}
+    I -->|Yes| J["Close advisory + update inventory"]
+    I -->|No| K["Rollback per store compatibility plan"]
 ~~~
 
-### 6.1. Trước khi nâng cấp
+### 6.1. Pre-Upgrade Checks
 
-- Ghi rõ **dòng broker**: Classic dùng mô hình store/config khác Artemis; không thay executable này lên data directory dòng kia.
-- Đọc upgrade guidance: store/journal schema, serialization, TLS/client protocol, broker.xml/activemq.xml, security plugin compatibility.
-- Kiểm tra queues, durable subscriptions, in-flight, DLQ, scheduled message, prepared transactions và disk headroom.
-- Backup nhất quán, **đã restore thử**, không chỉ chụp thư mục data đang thay đổi trong khi broker chạy.
-- Dự kiến downtime/rolling upgrade theo topology thực; không tuyên bố mọi version tương thích rolling.
-- Xác định producer retry và consumer idempotency: broker restart có thể gây trạng thái gửi/ACK không chắc chắn.
+- Identify the **broker family**: Classic uses a different store/config model from Artemis; never point one family's binaries at the other's data directory.
+- Read upgrade guidance: store/journal schemas, serialization, TLS/client protocols, `broker.xml`/`activemq.xml`, security plugin compatibility.
+- Inspect queues, durable subscriptions, in-flight messages, DLQs, scheduled messages, prepared transactions, and disk headroom.
+- Take consistent backups **with tested restores**, rather than copying live changing data directories while the broker runs.
+- Plan downtime or rolling upgrades per actual topology; never assume every release supports rolling upgrades.
+- Account for producer retries and consumer idempotency: broker restarts can create ambiguous send/ACK states.
 
-### 6.2. Staging regression cần có
+### 6.2. Required Staging Regressions
 
-| Test | Bằng chứng cần |
+| Test | Evidence Needed |
 |---|---|
-| Authentication | User đúng được chấp nhận; password sai bị từ chối |
-| Authorization | Writer send, reader consume, user thường không quản trị |
-| TLS | Certificate chain/SAN đúng, truststore và ciphers theo policy |
-| Queue/topic | Đúng routing, durable subscription và destination |
-| JMS transactions | Commit/rollback, redelivery, DLQ và không mất persistent message |
-| Storage | Journal/paging/large-message recovery khi broker restart |
-| HA/failover | Backup/replication/reconnect theo topology đang dùng |
-| Management | Console/JMX/Jolokia không mở rộng quyền, audit hoạt động |
-| Client compatibility | Java clients/Spring Boot hiện hữu handshake và xử lý |
-| Rollback | Khả năng đọc store/config của bản cũ đã được kiểm chứng |
+| Authentication | Valid user accepted; wrong password rejected |
+| Authorization | Writer sends, reader consumes, regular user cannot administer |
+| TLS | Valid certificate chain/SAN, truststores, and policy-compliant ciphers |
+| Queues/topics | Accurate routing, durable subscriptions, and destinations |
+| JMS transactions | Commit/rollback, redelivery, DLQs, zero loss of persistent messages |
+| Storage | Journal/paging/large-message recovery across broker restarts |
+| HA/failover | Backup/replication/reconnect per active topology |
+| Management | Console/JMX/Jolokia do not expand privileges; auditing works |
+| Client compatibility | Existing Java clients/Spring Boot handshake and process normally |
+| Rollback | Verified ability of old version to read store/config or restore |
 
-### 6.3. Vì sao downgrade có thể không an toàn?
+### 6.3. Why Downgrades Can Be Unsafe
 
-Bản broker mới có thể thay cấu trúc dữ liệu store, file journal hoặc config. Khi đã ghi dữ liệu bằng bản mới, **đổi image về bản cũ không tự chứng minh broker cũ đọc được store**. Kế hoạch rollback cần nêu rõ: có hỗ trợ downgrade không, hay phải restore backup nhất quán, và chấp nhận mất bao nhiêu dữ liệu theo RPO.
+New broker releases may alter store structures, journal files, or config formats. Once the new version writes data, **reverting the container image does not guarantee the older broker can read the store**. Rollback plans must specify whether downgrades are supported or require restoring a consistent backup, and state acceptable RPO data loss.
 
-Sau rollout, đóng ticket chỉ khi có **runtime version từng node + digest**, smoke tests, HA/storage, ACL/TLS tests và bằng chứng audit; một Git merge chưa đủ.
+After rollout, close tickets only with **per-node runtime versions + digests**, smoke tests, HA/storage, ACL/TLS checks, and audit evidence; a Git merge alone is insufficient.
 
-## 7. Phân loại nhật ký: application log không phải audit đầy đủ
+## 7. Log Taxonomy: Application Logs Are Not Complete Audits
 
-| Loại log | Phục vụ | Điểm mù điển hình |
+| Log Type | Purpose | Typical Blind Spot |
 |---|---|---|
-| Broker application/error log | Restart, journal errors, failover, exception | Có thể thiếu actor của JMX operation thành công |
-| Authentication/security log | Login failure, authorization denial, TLS error | Có thể không ghi mọi admin operation thành công |
-| Management/resource audit | Ai tạo/xóa/pause queue, gọi quản trị, thời gian/kết quả | Không tự biết ai sửa file ngoài broker |
-| Message audit | Quan sát send/receive theo cấp broker nếu hỗ trợ | Không chứng minh business DB transaction đã commit |
-| HTTP console/proxy access | HTTP request, nguồn truy cập, authentication gateway | Không phải mọi thay đổi đi qua console |
-| Git/CI-CD/Kubernetes/OS audit | Ai đổi binary, deployment, config, secret/cert | Không tự ghi một JMS message được publish |
+| Broker application/error log | Restarts, journal errors, failover, exceptions | May lack the actor for successful JMX calls |
+| Authentication/security log | Login failures, authz denials, TLS errors | May not log every successful admin operation |
+| Management/resource audit | Who created/deleted/paused queues, admin calls, time/outcome | Cannot see who edited files outside the broker |
+| Message audit | Broker-level send/receive observation if enabled | Does not prove business DB transactions committed |
+| HTTP console/proxy access | HTTP requests, source IPs, gateway authentication | Not all changes go through the console |
+| Git/CI-CD/Kubernetes/OS audit | Who changed binaries, deployments, configs, secrets/certs | Does not record individual published JMS messages |
 
-Ví dụ một operator sửa `broker.xml` rồi restart: broker có thể log restart nhưng **không tự ghi “operator sửa role X thành Y”** như management method. Cần **Git change review, deployment logs, Kubernetes API audit hoặc OS file audit** tương ứng.
+For example, if an operator edits `broker.xml` and restarts: the broker logs the restart, yet **does not automatically log "operator changed role X to Y"** like a management method call would. You need **Git change reviews, deployment logs, Kubernetes API audits, or OS file audits** accordingly.
 
-### 7.1. Audit record chuẩn hóa cho SIEM
+### 7.1. Normalized Audit Record for SIEM
 
 ~~~json
 {
@@ -270,39 +270,39 @@ Ví dụ một operator sửa `broker.xml` rồi restart: broker có thể log r
 }
 ~~~
 
-Đây là **schema khuyến nghị khi parse/enrich vào SIEM**, **không phải log JSON nguyên bản bắt buộc của Artemis/Classic**. Một số field như source IP, ticket ID hoặc SSO identity cần ghép từ gateway/identity/CI-CD chứ không có sẵn trong mọi broker event. Không bịa field khi nguồn không cung cấp.
+This is a **recommended schema when parsing/enriching into a SIEM**, **not a mandatory native JSON log format from Artemis/Classic**. Some fields like source IP, ticket ID, or SSO identity must be joined from gateways/identity/CI-CD rather than coming directly from every broker event. Never fabricate fields absent from the source.
 
-### 7.2. Nhóm thao tác cần có audit
+### 7.2. Action Groups Requiring Audits
 
 - Queue/address create, delete, purge, move/expire messages, pause/resume.
-- Thay DLQ, redelivery, expiry, max size, paging hoặc routing policy.
-- Thêm/xóa user, role, ACL, TLS certificate và management access.
-- Thao tác JMX/Jolokia/web console có quyền cao.
-- Thay acceptor/connector, protocol exposure hoặc network policy.
-- Disable audit logger, đổi log retention hoặc ngừng log collector.
-- Thay broker image/config/secret, deploy/restart, downgrade.
+- Changes to DLQ, redelivery, expiry, max size, paging, or routing policies.
+- Adding/removing users, roles, ACLs, TLS certificates, and management access.
+- High-privilege JMX/Jolokia/web console actions.
+- Changes to acceptors/connectors, protocol exposure, or network policies.
+- Disabling audit loggers, altering log retention, or stopping log collectors.
+- Changing broker images/configs/secrets, deploys/restarts, downgrades.
 
-Hai dòng cuối thường cần **control-plane audit ngoài broker**. Một file `audit.log` dù rất chi tiết vẫn không thể thay thế chúng.
+The last two lines typically require **control-plane audits outside the broker**. Even a detailed `audit.log` cannot replace them.
 
-## 8. Artemis: audit logger và Log4j2
+## 8. Artemis: Audit Loggers and Log4j2
 
-Artemis có audit logging theo những category phổ biến trên các phiên bản hỗ trợ:
+Artemis organizes audit logging into common categories across supported versions:
 
-- `org.apache.activemq.audit.base` — activity nền/quản trị theo cơ chế broker.
-- `org.apache.activemq.audit.resource` — activity với resources như queue/address.
-- `org.apache.activemq.audit.message` — sự kiện message; có thể rất nhiều.
+- `org.apache.activemq.audit.base` — baseline/management activity per broker mechanisms.
+- `org.apache.activemq.audit.resource` — activity on resources like queues/addresses.
+- `org.apache.activemq.audit.message` — message events; can be very high volume.
 
-**Quan trọng:** kiểm tra tài liệu và **cấu hình logging được nạp ở runtime** của phiên bản Artemis đang chạy. Các bản cũ có thể dùng `logging.properties` hoặc cấu hình khác; snippet `log4j2.properties` không áp dụng nguyên xi cho mọi version.
+**Important:** check documentation and **the logging config actually loaded at runtime** for your running Artemis version. Older releases may use `logging.properties` or another format; `log4j2.properties` snippets do not apply verbatim to all versions.
 
-### 8.1. Mảnh cấu hình Log4j2 cho audit file
+### 8.1. Log4j2 Configuration Fragment for Audit Files
 
-Thêm/hợp nhất vào `etc/log4j2.properties` **nếu broker đang dùng Log4j2**:
+Add/merge into `etc/log4j2.properties` **when the broker uses Log4j2**:
 
 ~~~properties
-# MẢNH cấu hình, KHÔNG thay thế cả file.
-# Thêm audit_file vào danh sách appenders nếu file yêu cầu.
-# Thêm audit_base/audit_resource/audit_message vào danh sách loggers
-# mà không xóa cấu hình logger/appender khác.
+# Config FRAGMENT—DO NOT replace the whole file.
+# Add audit_file to the appenders list if required by the file.
+# Add audit_base/audit_resource/audit_message to the loggers list
+# without deleting existing logger/appender configs.
 
 appender.audit_file.type = RollingFile
 appender.audit_file.name = AUDIT_FILE
@@ -326,54 +326,55 @@ logger.audit_resource.level = INFO
 logger.audit_resource.additivity = false
 logger.audit_resource.appenderRef.audit_file.ref = AUDIT_FILE
 
-# Không bật toàn bộ message audit nếu chưa tính volume/PII.
+# Do not enable full message auditing without sizing volume/PII impact.
 logger.audit_message.name = org.apache.activemq.audit.message
 logger.audit_message.level = OFF
 logger.audit_message.additivity = false
 logger.audit_message.appenderRef.audit_file.ref = AUDIT_FILE
 ~~~
 
-**Ghi chú cấu hình:**
+**Configuration notes:**
 
-- `${sys:artemis.instance}` là Log4j2 system-property substitution theo ví dụ; phải xác minh property/path được thiết lập trong deployment thực tế.
-- Nếu file đang có danh sách `appenders` và `loggers`, thêm các tên trên theo syntax thực tế, đừng thay cả danh sách làm mất log hệ thống.
-- `audit_message` có thể tạo lượng lớn record, ảnh hưởng hiệu năng/disk và privacy; mặc định **OFF** trong bài, chỉ bật khi có mục tiêu và thời hạn điều tra.
-- Đảm bảo file audit có permission/owner đúng, rotation và retention; tránh cùng volume đầy với journal/paging.
-- Xác minh broker thực sự load logger mới sau reload/restart phù hợp; đọc file config đơn lẻ chưa đủ chứng minh.
+- `${sys:artemis.instance}` is Log4j2 system-property substitution in this example; verify the property/path is set in your real deployment.
+- If the file maintains `appenders` and `loggers` lists, append these names using the file's syntax rather than replacing lists and dropping system logs.
+- `audit_message` can generate huge record volumes, impacting performance/disk and privacy; kept **OFF** by default here and enabled only with targeted scope and duration.
+- Ensure proper permissions/ownership, rotation, and retention on audit files; avoid sharing a volume that could fill up journal/paging storage.
+- Verify the broker actually loads the new loggers after reload/restart; reading the file on disk proves nothing by itself.
 
-### 8.2. Những gì broker audit không tự ghi
+### 8.2. What Broker Audits Do Not Record Automatically
 
 ~~~text
-Admin qua management API/JMX/Jolokia:
-    broker operation -> audit logger (nếu bật/có coverage)
+Admin via management API/JMX/Jolokia:
+    broker operation -> audit logger (if enabled and covered)
 
-Admin sửa ConfigMap/broker.xml, secret, image:
+Admin edits ConfigMap/broker.xml, secrets, images:
     Git / CI-CD / Kubernetes API / OS audit
-    -> broker restart/reload có thể xuất hiện trong application log
-    -> không mặc định có record "ai sửa ACL" từ broker audit
+    -> broker restart/reload may appear in application logs
+    -> no default "who edited ACL" record in broker audit
 ~~~
 
-Một audit category có thể ghi method/resource nhưng không có đầy đủ IP nguồn hoặc SSO identity. Đối chiếu access logs, JMX gateway, deployment change log và identity provider khi cần bằng chứng có thể điều tra.
+An audit category might record method/resource without full source IP or SSO identity. Correlate access logs, JMX gateways, deployment change logs, and identity providers when building investigable evidence.
 
-### 8.3. Kiểm thử audit logger trên broker lab
+### 8.3. Testing the Audit Logger on a Lab Broker
 
-1. Ghi timestamp UTC, broker node ID, config revision và kích thước `audit.log` ban đầu.
-2. Dùng management console/API **được cấp quyền** để đọc danh sách queue, quan sát log nếu operation được bao phủ.
-3. Tạo queue test `lab.audit.ephemeral` bằng admin đã được ủy quyền.
-4. Kiểm tra audit event với operation, resource, result và identity có sẵn; nếu thiếu trường, xác định nguồn enrich.
-5. Dùng account **không có quyền admin** thử quản lý queue lab và xác nhận DENIED ở security/audit path.
-6. Chỉ xóa queue lab vừa tạo sau khi xác minh không có message.
-7. Kiểm tra rotation và central collector; không purge log để “làm sạch”.
+1. Record UTC timestamp, broker node ID, config revision, and initial `audit.log` size.
+2. Use an **authorized** management console/API to list queues; inspect logs if the operation is covered.
+3. Create test queue `lab.audit.ephemeral` using an authorized admin.
+4. Check the audit event for operation, resource, outcome, and available identity; if fields are missing, identify enrichment sources.
+5. With an account **lacking admin rights**, try managing the lab queue and confirm DENIED in security/audit paths.
+6. Delete the lab queue only after verifying it holds zero messages.
+7. Verify rotation and central collector delivery; never purge logs to "clean up."
 
-**Audit coverage phải được chứng minh bằng một thao tác quản trị cụ thể**, không phải chỉ kiểm tra file tồn tại.
-## 9. ActiveMQ Classic: đừng nhầm broker logging với audit đầy đủ
+**Audit coverage must be proven with a concrete administrative operation**, not just checking that a file exists.
 
-Classic dùng cơ chế plugin, cấu hình `activemq.xml` và hệ thống logging theo release/distribution. **Không copy logger category và Log4j2 snippet của Artemis** rồi mặc định chúng ghi được các thao tác Classic.
+## 9. ActiveMQ Classic: Do Not Confuse Broker Logging with Complete Auditing
 
-Một plugin có thể giúp quan sát sự kiện broker/connection là `loggingBrokerPlugin`. Mảnh XBean đặt trong phần `<plugins>` của Classic:
+Classic uses plugins, `activemq.xml`, and distribution-specific logging systems. **Never copy Artemis logger categories and Log4j2 snippets** assuming they capture Classic operations.
+
+One plugin helpful for observing broker/connection events is `loggingBrokerPlugin`. XBean fragment inside `<plugins>` of Classic:
 
 ~~~xml
-<!-- Mảnh lab: kiểm tra syntax và sự hỗ trợ với Classic đang dùng. -->
+<!-- Lab fragment: verify syntax and support on your running Classic version. -->
 <loggingBrokerPlugin
     logAll="false"
     logConnectionEvents="true"
@@ -382,42 +383,42 @@ Một plugin có thể giúp quan sát sự kiện broker/connection là `loggin
     logInternalEvents="false"/>
 ~~~
 
-**Giới hạn rất quan trọng:** plugin này chủ yếu ghi các hoạt động broker/client mà plugin hỗ trợ. Nó **không bảo đảm** ghi đầy đủ mọi thao tác qua JMX, web console, cập nhật `activemq.xml`, thay file JAAS, đổi binary và deployment. Nó cũng không phải kho audit chống sửa/xóa.
+**Critical limitation:** this plugin mainly logs broker/client activities it supports. It **does not guarantee** complete logging of all JMX calls, web console actions, `activemq.xml` edits, JAAS file changes, binary swaps, or deployments. Nor is it tamper-proof audit storage.
 
-Khi vận hành Classic, cần ghép nhiều nguồn:
+When operating Classic, correlate multiple sources:
 
-| Loại thao tác | Nguồn nên kiểm tra |
+| Action Type | Source to Inspect |
 |---|---|
-| Connection, consumer, producer | Broker application/plugin logs |
-| Authentication/authorization failure | Authentication/JAAS/ACL/security logs |
-| Web console | Jetty/reverse proxy access logs và identity provider |
-| JMX management | JMX gateway/instrumentation hoặc management audit phù hợp |
-| Sửa `activemq.xml`, TLS hoặc users | Git, CI/CD, OS filesystem audit |
-| Nâng binary, restart, thay image | Runtime/container/orchestrator logs và change record |
+| Connections, consumers, producers | Broker application/plugin logs |
+| Authentication/authorization failures | Authentication/JAAS/ACL/security logs |
+| Web console | Jetty/reverse proxy access logs and identity provider |
+| JMX management | JMX gateway/instrumentation or appropriate management audits |
+| Edits to `activemq.xml`, TLS, or users | Git, CI/CD, OS filesystem audits |
+| Binary upgrades, restarts, image swaps | Runtime/container/orchestrator logs and change records |
 
-Không bật `logAll=true` cho mọi broker production chỉ vì muốn “audit tốt hơn”: có thể phát sinh throughput log lớn, tốn I/O và lộ metadata, nhưng vẫn còn khoảng trống control plane. Từng nguồn phải có **test chứng minh coverage**.
+Never enable `logAll=true` across all production brokers just for "better auditing": it can produce massive log throughput, I/O overhead, and metadata leaks while still leaving control-plane gaps. Every source needs **tests proving coverage**.
 
-### 9.1. Classic permissions và đường quản trị
+### 9.1. Classic Permissions and Management Paths
 
-Classic ACL thường phân loại `read`, `write` và `admin` với các authorization plugin/entries phù hợp. Artemis tách `send`, `consume`, `browse` và các quyền tạo/xóa queue/address riêng. Do đó:
+Classic ACLs usually categorize `read`, `write`, and `admin` via appropriate authorization plugins/entries. Artemis separates `send`, `consume`, `browse`, and address/queue create/delete permissions. Therefore:
 
-- Một thao tác JMS bị từ chối cần ghi **quyền của đúng sản phẩm**.
-- Không suy rằng quyền `read` của Classic tương đương một user audit chỉ được browse như `browse` của Artemis.
-- Một service account chỉ cần gửi/nhận không nên được cấp quyền quản trị queue.
-- Console/JMX có thể sử dụng security realm/quyền riêng; kiểm chứng tường minh thay vì chỉ nhìn JMS ACL.
+- A rejected JMS action must record the **product-accurate permission**.
+- Never assume Classic `read` equals a browse-only audit user like Artemis `browse`.
+- Service accounts needing only send/receive should never receive queue admin permissions.
+- Console/JMX may use separate security realms/permissions; verify explicitly rather than inspecting JMS ACLs alone.
 
-## 10. Lab Java/JMS: sinh sự kiện được phép và bị từ chối
+## 10. Java/JMS Lab: Generating Allowed and Denied Events
 
-Mục tiêu của chương trình sau là sinh **bằng chứng authentication/authorization** để đối chiếu với broker security logs. Đây **không phải** công cụ quản trị JMX; để kiểm tra audit của thao tác admin, cần thao tác lab ở mục 8.3.
+The goal of the program below is generating **authentication/authorization evidence** to cross-check against broker security logs. It is **not** a JMX management tool; to test admin operation audits, perform the lab in Section 8.3.
 
-Ví dụ dùng Artemis **2.40.0**, Java 17 và Jakarta JMS 3.1. Broker lab có address/queue `lab.security.audit`; hai user:
+Example uses Artemis **2.40.0**, Java 17, and Jakarta JMS 3.1. The lab broker has address/queue `lab.security.audit` and two users:
 
-- `lab-writer` thuộc role `lab-audit-writer`, được gửi.
-- `lab-reader` thuộc role `lab-audit-reader`, không được gửi.
+- `lab-writer` in role `lab-audit-writer`, allowed to send.
+- `lab-reader` in role `lab-audit-reader`, not allowed to send.
 
-### 10.1. Queue và quyền thử nghiệm trong Artemis
+### 10.1. Test Queue and Permissions in Artemis
 
-Mảnh cấu hình `broker.xml` đặt dưới `<addresses>` đang tồn tại:
+`broker.xml` fragment placed under existing `<addresses>`:
 
 ~~~xml
 <address name="lab.security.audit">
@@ -427,7 +428,7 @@ Mảnh cấu hình `broker.xml` đặt dưới `<addresses>` đang tồn tại:
 </address>
 ~~~
 
-Mảnh dưới `<security-settings>`:
+Fragment under `<security-settings>`:
 
 ~~~xml
 <security-setting match="lab.security.audit">
@@ -436,11 +437,11 @@ Mảnh dưới `<security-settings>`:
 </security-setting>
 ~~~
 
-Phải provision role/user bằng security backend thực của broker (JAAS/properties/LDAP...) và **đảm bảo rule match hiệu lực**. Nếu một user còn role admin hoặc wildcard permissive, phép thử `DENIED` có thể không phản ánh cấu hình dự định. Không đổi quyền queue production chỉ để thực hiện lab.
+Provision roles/users using the broker's real security backend (JAAS/properties/LDAP...) and **verify the effective matching rule**. If a user still holds an admin role or a permissive wildcard, `DENIED` tests may not reflect the intended config. Never alter production queue permissions just to run a lab.
 
-### 10.2. Maven dependencies
+### 10.2. Maven Dependencies
 
-Cấu trúc:
+Structure:
 
 ~~~text
 artemis-security-audit-lab/
@@ -492,7 +493,7 @@ artemis-security-audit-lab/
 </project>
 ~~~
 
-### 10.3. Java: một thao tác gửi có định danh để đối chiếu
+### 10.3. Java: An Identifiable Send Operation for Correlation
 
 File `src/main/java/lab/AuditSecurityProbe.java`:
 
@@ -516,7 +517,7 @@ public final class AuditSecurityProbe {
 
     public static void main(String[] args) {
         if (args.length != 1 || !"send".equals(args[0])) {
-            throw new IllegalArgumentException("Dùng: send");
+            throw new IllegalArgumentException("Usage: send");
         }
 
         String brokerUrl = System.getenv().getOrDefault(
@@ -539,7 +540,7 @@ public final class AuditSecurityProbe {
                .setDeliveryMode(DeliveryMode.PERSISTENT)
                .send(queue, message);
 
-            ctx.commit();  // Đây là producer JMS commit, không phải DB commit.
+            ctx.commit();  // Producer JMS commit, not a DB commit.
             System.out.println("JMS_PUBLISH_COMMITTED"
                     + " user=" + user
                     + " destination=" + DESTINATION
@@ -558,57 +559,57 @@ public final class AuditSecurityProbe {
     private static String require(String key) {
         String result = System.getenv(key);
         if (result == null || result.isBlank()) {
-            throw new IllegalArgumentException("Thiếu " + key);
+            throw new IllegalArgumentException("Missing " + key);
         }
         return result;
     }
 }
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- User có `send` và broker/queue hợp lệ sẽ nhận `JMS_PUBLISH_COMMITTED`. Đó là mốc **producer**, không phải consumer đã hoàn tất nghiệp vụ.
-- User được xác thực nhưng thiếu `send` có thể thấy `JMSRuntimeException`; loại exception và thời điểm phát sinh phụ thuộc provider.
-- Sai password cũng có thể gây `JMSRuntimeException` nhưng ở **authentication** chứ không phải authorization; phân loại bằng security log từ broker.
-- `testId` là application correlation ID. Broker audit category có thể **không ghi custom JMS properties**, nhất là khi message audit đang OFF. Không giả định tìm được testId trực tiếp trong audit.log; đối chiếu bằng thời gian, user, operation/destination và log ứng dụng.
-- Nếu connection mất lúc `commit()`, producer có thể không biết broker đã commit chưa. Thử lại cần event ID ổn định và idempotent consumer, không kết luận “gửi thất bại chắc chắn” chỉ từ timeout.
+- A user with `send` and valid broker/queue sees `JMS_PUBLISH_COMMITTED`. That is a **producer** milestone, not consumer business completion.
+- An authenticated user lacking `send` sees `JMSRuntimeException`; exact exception subtype and timing depend on the provider.
+- A wrong password also raises `JMSRuntimeException`, yet at **authentication** rather than authorization; classify via broker security logs.
+- `testId` is an application correlation ID. Broker audit categories might **not log custom JMS properties**, especially with message audit OFF. Do not assume `testId` appears directly in `audit.log`; correlate via timestamp, user, operation/destination, and application logs.
+- If the connection drops during `commit()`, the producer may not know whether the broker committed. Retries require a stable event ID and idempotent consumers; never conclude "send definitely failed" solely from a timeout.
 
-### 10.4. Chạy ba ca
+### 10.4. Running Three Cases
 
-Trong PowerShell:
+In PowerShell:
 
 ~~~powershell
 $env:BROKER_URL = "tcp://127.0.0.1:61616"
 mvn -q -DskipTests package
 
-# Có quyền gửi.
+# Permitted to send.
 $env:BROKER_USER = "lab-writer"
 $env:BROKER_PASSWORD = "LAB_ONLY_WRITER_PASSWORD"
 mvn -q exec:java "-Dexec.mainClass=lab.AuditSecurityProbe" "-Dexec.args=send"
 
-# Đăng nhập hợp lệ nhưng không có quyền gửi.
+# Valid login, but lacks send permission.
 $env:BROKER_USER = "lab-reader"
 $env:BROKER_PASSWORD = "LAB_ONLY_READER_PASSWORD"
 mvn -q exec:java "-Dexec.mainClass=lab.AuditSecurityProbe" "-Dexec.args=send"
 
-# Sai mật khẩu: authentication phải thất bại.
+# Wrong password: authentication must fail.
 $env:BROKER_USER = "lab-writer"
 $env:BROKER_PASSWORD = "WRONG_PASSWORD"
 mvn -q exec:java "-Dexec.mainClass=lab.AuditSecurityProbe" "-Dexec.args=send"
 ~~~
 
-Đối chiếu:
+Comparison:
 
-| Ca | Ứng dụng | Broker cần quan sát |
+| Case | Application | What to Observe on Broker |
 |---|---|---|
-| Writer có `send` | Commit OK | Có giao dịch gửi; message audit nếu thực sự bật/phủ thao tác |
-| Reader không có `send` | Thao tác gửi bị từ chối | Authorization failure, user/role/address |
-| Sai credential | Context/connect thất bại | Authentication failure, không nhầm với thiếu quyền |
-| Admin tạo queue lab | Không qua JMS code này | Management/resource audit + console/access log |
+| Writer with `send` | Commit OK | Send transaction recorded; message audit if genuinely enabled/covering the action |
+| Reader without `send` | Send rejected | Authorization failure with user/role/address |
+| Wrong credentials | Context/connect fails | Authentication failure, distinct from missing permissions |
+| Admin creates lab queue | Outside this JMS code | Management/resource audit + console/access log |
 
-Không chạy trên queue production hoặc user thực có nhiều đặc quyền. Dọn message thử bằng management API có phê duyệt trên queue lab; không tự xóa file journal.
+Never run against production queues or privileged real users. Clean up test messages via an approved management API on the lab queue; never delete journal files manually.
 
-## 11. Từ broker audit tới SIEM: bằng chứng phải có toàn vẹn
+## 11. From Broker Audits to SIEM: Evidence Must Preserve Integrity
 
 ~~~mermaid
 flowchart LR
@@ -620,164 +621,162 @@ flowchart LR
     F --> G["Alerts / investigation timeline"]
 ~~~
 
-### 11.1. Trường cần bảo toàn
+### 11.1. Fields to Preserve
 
-- Timestamp của nguồn và `ingestedAt` riêng; đồng bộ **UTC/NTP** để ghép sự kiện.
-- Product, broker/node ID, environment, image digest và log source.
-- Actor/role, operation, resource/destination và outcome **nếu nguồn cung cấp**.
-- Client IP hoặc SSO identity từ proxy/identity system **nếu có**, không tự suy đoán.
-- Change ticket/deployment revision từ CI/CD hoặc management gateway.
-- Parser version và integrity/checksum nếu log retention policy yêu cầu.
+- Source timestamp and separate `ingestedAt`; synchronize **UTC/NTP** to correlate events.
+- Product, broker/node ID, environment, image digest, and log source.
+- Actor/role, operation, resource/destination, and outcome **when supplied by the source**.
+- Client IP or SSO identity from proxies/identity systems **when available**, never guessed.
+- Change ticket/deployment revision from CI/CD or management gateways.
+- Parser version and integrity/checksums if required by log retention policy.
 
-Một raw audit record Artemis không nhất thiết đã có tất cả trường này. SIEM có thể enrich từ nhiều hệ thống, nhưng cần giữ **raw record** để kiểm chứng và tránh bịa dữ kiện.
+A raw Artemis audit record does not necessarily include all of these fields. The SIEM can enrich from multiple systems, while retaining the **raw record** for verification and avoiding fabricated facts.
 
-### 11.2. Phân quyền, lưu trữ và bảo vệ audit
+### 11.2. Permissions, Retention, and Protecting Audits
 
-- Broker operator không được có quyền tự xóa bản lưu SIEM.
-- Security auditor có quyền đọc theo nhu cầu, không được thay audit source tùy ý.
-- Chọn **append-only/WORM hoặc cơ chế tamper-evident** nếu có yêu cầu chứng cứ/tuân thủ.
-- Dùng rolling và retention để không làm đầy ổ chứa **journal/paging**. Kiểm tra log shipping lag, dropped records và collector uptime.
-- Hạn chế log raw message payload, thông tin khách hàng, password, truststore secret, token.
-- Khi cần audit message, bật có thời hạn, có giới hạn traffic và kế hoạch tắt.
-- Có alert khi audit categories chuyển `OFF`, file logging config thay đổi hoặc collector mất tín hiệu.
+- Broker operators must not have permission to delete SIEM archives.
+- Security auditors get read access as needed without ability to alter audit sources arbitrarily.
+- Prefer **append-only/WORM or tamper-evident mechanisms** when compliance/forensics require it.
+- Configure rolling and retention so logs cannot fill the **journal/paging** volume. Monitor log shipping lag, dropped records, and collector uptime.
+- Avoid logging raw message payloads, customer PII, passwords, truststore secrets, or tokens.
+- When message auditing is required, enable it time-bounded with traffic caps and a shutoff plan.
+- Alert if audit categories turn `OFF`, logging config files change, or collectors go silent.
 
-**Không thấy log không tự chứng minh không có thao tác.** Có thể logger bị OFF, category không phủ operation, collector lag hoặc thao tác diễn ra ngoài broker management API.
+**Absence of logs does not prove absence of actions.** A logger might be OFF, a category might not cover the operation, the collector might lag, or the change occurred outside broker management APIs.
 
-### 11.3. Cảnh báo nên tạo từ tín hiệu nào?
+### 11.3. Signals That Should Trigger Alerts
 
-| Tín hiệu | Điều tra ưu tiên |
+| Signal | Priority Investigation |
 |---|---|
-| Authentication failures đột biến | Sai secret sau deploy, credential stuffing, brute-force, client config |
-| Authorization denied vào management | Service account cố dùng quyền admin, policy drift hoặc misuse |
-| Queue pause/purge/delete ngoài change window | Change ticket, actor, business impact, incident |
-| Cấp role admin, mở ACL wildcard | Review least privilege, security approval, revert khi sai |
-| Audit logging bị tắt hoặc log gap | Tampering, disk full, collector outage hoặc config error |
-| Broker vẫn nằm trong affected version | Patch deadline, mitigation và asset reachability |
-| Restart/failover bất thường sau patch | Compatibility, store health, performance và rollback path |
+| Spike in authentication failures | Bad secret after deploy, credential stuffing, brute force, client misconfig |
+| Authorization denied on management | Service account attempting admin calls, policy drift, or misuse |
+| Queue pause/purge/delete outside change window | Change ticket, actor, business impact, incident |
+| Admin role grants, wildcard ACL widening | Least-privilege review, security approval, revert if wrong |
+| Audit logging disabled or log gaps | Tampering, full disk, collector outage, or config error |
+| Broker still on affected version | Patch deadline, mitigation, and asset reachability |
+| Unexpected restarts/failover post-patch | Compatibility, store health, performance, and rollback path |
 
-Ngưỡng cảnh báo phải phù hợp workload. Auto-scaling và health checks có thể tạo connection/auth events bình thường; chỉ đếm raw events sẽ gây false positives. Hãy ghép với **actor, thời gian, change ticket, source network và baseline**.
+Alert thresholds must match workload patterns. Autoscaling and health checks generate normal connection/auth events; counting raw events blindly causes false positives. Correlate with **actor, time, change ticket, source network, and baseline**.
 
-## 12. Runbook xử lý advisory và thao tác quản trị nghi vấn
+## 12. Runbooks for Advisories and Suspicious Admin Operations
 
-### 12.1. Khi xuất hiện advisory có khả năng ảnh hưởng
+### 12.1. When a Potentially Impacting Advisory Arrives
 
-1. Lưu advisory ID, ngày công bố, affected/fixed versions và nguồn.
-2. Tìm mọi broker/client tương ứng trong inventory, đối chiếu **runtime version**.
-3. Xác minh protocol, management endpoint, network exposure và preconditions.
-4. Phân loại rủi ro, áp dụng mitigation có thời hạn nếu chưa vá kịp.
-5. Chuẩn bị patch plan, compatibility, backup/restore rehearsal và owner.
-6. Test staging: authn/authz, TLS, JMS transactions, DLQ, persistence, HA, audit.
-7. Rollout có canary/change window; không downgrade bừa khi store schema thay đổi.
-8. Xác minh trên từng node và cập nhật inventory/ticket.
-9. Giữ bằng chứng liên kết giữa patch change, log/audit và test results.
+1. Record advisory ID, publication date, affected/fixed versions, and source.
+2. Locate all matching brokers/clients in inventory and verify **runtime versions**.
+3. Assess protocols, management endpoints, network exposure, and preconditions.
+4. Classify risk and apply time-bounded mitigations if immediate patching isn't possible.
+5. Prepare a patch plan, compatibility checks, backup/restore rehearsal, and owner.
+6. Test in staging: authn/authz, TLS, JMS transactions, DLQs, persistence, HA, audits.
+7. Roll out via canary/change window; never blindly downgrade if store schemas changed.
+8. Verify on every node and update inventory/tickets.
+9. Retain linked evidence tying patch changes, logs/audits, and test results together.
 
-### 12.2. Khi thấy dấu hiệu thao tác quản trị trái phép
+### 12.2. When Signs of Unauthorized Admin Operations Appear
 
-1. **Bảo toàn bằng chứng** theo runbook incident; không xóa/rotate log bằng tay.
-2. Xác định broker, thời gian, thao tác, target queue/address và user thực sự.
-3. Ghép broker audit với console/JMX access, identity provider, Git, deployment và OS/Kubernetes logs.
-4. Kiểm tra auth context, role, session, IP/gateway nếu có và change approval.
-5. Đánh giá hậu quả: queue pause/purge/delete, DLQ, message delay/loss, security ACL drift.
-6. Nếu phải cô lập hoặc revoke/rotate secret, thực hiện qua incident owner để tránh khóa dịch vụ quan trọng.
-7. Sửa permission/configuration hoặc patch component, kiểm thử an toàn messaging.
-8. Ghi timeline, root cause, detection gaps và action items.
+1. **Preserve evidence** per incident runbook; never manually delete or rotate logs.
+2. Identify the broker, timestamp, operation, target queue/address, and actual user.
+3. Correlate broker audits with console/JMX access, identity providers, Git, deployments, and OS/Kubernetes logs.
+4. Inspect auth context, roles, sessions, IP/gateway if available, and change approvals.
+5. Assess impact: queue pause/purge/delete, DLQs, message delay/loss, security ACL drift.
+6. If containment or secret revocation/rotation is needed, execute via the incident owner to avoid locking out critical services.
+7. Fix permissions/configs or patch components, and verify messaging safety.
+8. Document timeline, root cause, detection gaps, and action items.
 
-Không dùng thao tác **purge queue hoặc xóa journal** chỉ để làm sạch bằng chứng. Mất message và mất audit trail có thể làm sự cố nghiêm trọng hơn.
+Never **purge queues or delete journals** to clean up evidence. Losing messages and audit trails makes incidents far worse.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common Confusions
 
-**“Đã nâng version trong pom.xml nên broker hết CVE.”**  
-Không. Client dependency của app không thay đổi broker runtime. Ngược lại, nâng broker không tự cập nhật thư viện client cũ trong các service.
+**"We bumped the version in `pom.xml`, so the broker no longer has the CVE."**  
+False. Application client dependencies do not change the broker runtime. Conversely, upgrading the broker does not update stale client libraries inside services.
 
-**“Private network có nghĩa không bị ảnh hưởng.”**  
-Không. Nội bộ vẫn có risk credential compromise/lateral movement. Reachability giúp đánh giá ưu tiên và mitigation nhưng không tự biến affected version thành fixed.
+**"Private network means we aren't affected."**  
+False. Internal networks still face credential compromise and lateral movement. Reachability shapes priority and mitigations, not whether an affected version is fixed.
 
-**“Có file audit.log thì mọi thay đổi đều được ghi.”**  
-Sai. Thay config qua GitOps/Kubernetes hoặc hệ điều hành có thể không đi qua management API. Cần audit control plane.
+**"If `audit.log` exists, every change is recorded."**  
+False. Config changes via GitOps/Kubernetes or the OS may bypass management APIs. Control-plane auditing is required.
 
-**“Bật audit message cho toàn hệ thống càng nhiều càng an toàn.”**  
-Không nhất thiết. Overhead, disk full và PII exposure có thể tạo rủi ro mới; phải đánh giá scope và retention.
+**"Enabling system-wide message auditing everywhere makes us safer."**  
+Not necessarily. Overhead, disk exhaustion, and PII exposure introduce new risks; evaluate scope and retention carefully.
 
-**“Rollback chỉ là đổi image tag về bản cũ.”**  
-Nguy hiểm nếu journal/store, config hoặc HA state đã khác compatibility. Cần phương án được thử trước.
+**"Rolling back just means switching the image tag back to the old version."**  
+Dangerous if journal/store formats, configs, or HA states diverged in compatibility. Pre-tested rollback plans are essential.
 
-**“Không có security error log nghĩa là không ai thử truy cập.”**  
-Không chắc. Logger/collector có thể bị tắt, filter quá chặt hoặc endpoint khác không được thu thập.
+**"No security error logs means nobody tried to access it."**  
+Uncertain. Loggers/collectors might be disabled, filters overly strict, or other endpoints unmonitored.
 
-**“Chỉ cần CVSS trên ngưỡng X mới vá.”**  
-Không đủ. Exploitability, exposure, credentials/roles, active exploitation và blast radius quyết định priority thực tế.
+**"We only patch CVSS scores above threshold X."**  
+Insufficient. Exploitability, exposure, credentials/roles, active exploitation, and blast radius determine real priority.
 
-## 14. Bảng nghiệm thu kiểm soát security operations
+## 14. Security Operations Acceptance Matrix
 
-| ID | Test | Dấu hiệu PASS |
+| ID | Test | PASS Criteria |
 |---|---|---|
-| PATCH-01 | Inventory broker và client | Product/version runtime, digest, protocol, owner đầy đủ |
-| PATCH-02 | Đối chiếu advisory thật | Affected/not affected có nguồn và lập luận rõ |
-| PATCH-03 | Nâng broker staging/canary | Runtime version, TLS/authn/authz, JMS transaction/HA PASS |
-| PATCH-04 | Kiểm tra rollback | Compatibility store/restore rehearsal được ghi |
-| AUD-01 | Admin tạo queue lab có phép | Có audit/action evidence và change record |
-| AUD-02 | User không có admin thử operation | Denied với identity/time/resource có thể truy vết |
-| AUD-03 | GitOps thay config | CI/CD/Kubernetes audit lưu approver/revision |
-| AUD-04 | Log rotation | Không mất log bất thường; không làm đầy volume journal |
-| AUD-05 | Collector gián đoạn trong lab | Có gap/lag alert và kiểm tra recovery |
-| AUD-06 | Access control log | Broker admin không được tự xóa dữ liệu SIEM |
-| JMS-01 | Writer gửi `lab.security.audit` | Send/commit thành công; không lẫn admin audit |
-| JMS-02 | Reader cố send | Authorization denied |
-| JMS-03 | Sai password | Authentication denied |
-| JMS-04 | Sau patch consumer crash | Redelivery/idempotency và dữ liệu persistent đúng |
+| PATCH-01 | Broker and client inventory | Runtime product/versions, digests, protocols, owners complete |
+| PATCH-02 | Real advisory triage | Affected/not-affected backed by sources and clear rationale |
+| PATCH-03 | Staging/canary broker upgrade | Runtime version, TLS/authn/authz, JMS transactions/HA PASS |
+| PATCH-04 | Rollback check | Store compatibility / restore rehearsal documented |
+| AUD-01 | Authorized admin creates lab queue | Audit/action evidence and change record present |
+| AUD-02 | Non-admin user attempts operation | Denied with traceable identity/time/resource |
+| AUD-03 | GitOps config change | CI/CD/Kubernetes audit records approver/revision |
+| AUD-04 | Log rotation | No unexpected log loss; journal volume cannot fill |
+| AUD-05 | Collector outage in lab | Gap/lag alert fires and recovery verified |
+| AUD-06 | Log access control | Broker admins cannot delete SIEM archives |
+| JMS-01 | Writer sends to `lab.security.audit` | Send/commit succeeds; distinct from admin audits |
+| JMS-02 | Reader attempts send | Authorization denied |
+| JMS-03 | Wrong password | Authentication denied |
+| JMS-04 | Post-patch consumer crash | Redelivery/idempotency and persistent data intact |
 
-Nghiệm thu phải dựa vào **evidence thực tế**, không chỉ có dòng “PASS” do một script tự in.
+Acceptance must rely on **real evidence**, not merely a script printing "PASS."
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**1. Advisory chỉ nêu ActiveMQ Classic, doanh nghiệp có broker Artemis nhưng một ứng dụng dùng Classic client. Cần làm gì?**  
-Đọc phạm vi component/versions của advisory, kiểm tra client artifact trong SBOM và broker từng dòng riêng. Không tự quy cùng hoặc loại trừ tất cả theo tên ActiveMQ chung.
+**1. An advisory names only ActiveMQ Classic; the enterprise runs Artemis brokers, yet one app uses a Classic client. What should you do?**  
+Check the advisory's component/version scope, inspect client artifacts in SBOMs, and assess each broker family separately. Never lump everything together or blanket-exclude based on the shared "ActiveMQ" name.
 
-**2. Broker đã nâng nhưng web console vẫn dùng admin chung và reachable từ mạng rộng. Đã giải quyết rủi ro chưa?**  
-Chưa. Patch và hardening là hai lớp; cần least privilege, network isolation, strong auth/MFA ở gateway khi phù hợp, secret rotation và audit.
+**2. The broker was patched, yet the web console still uses a shared admin account and is broadly reachable. Is the risk resolved?**  
+No. Patching and hardening are separate layers; you need least privilege, network isolation, strong auth/MFA at gateways where appropriate, secret rotation, and auditing.
 
-**3. Vì sao broker audit không thay thế audit Git/CI-CD?**  
-Vì có thay đổi binary, ConfigMap, broker.xml, JAAS role file và TLS keystore diễn ra ngoài broker management operations.
+**3. Why can't broker audits replace Git/CI-CD audits?**  
+Because binary swaps, ConfigMaps, `broker.xml`, JAAS role files, and TLS keystores change outside broker management operations.
 
-**4. Khi nào bật message audit?**  
-Khi có mục tiêu điều tra/tuân thủ rõ ràng, kiểm soát volume và dữ liệu nhạy cảm, và đã kiểm tra event nào thực sự được category ghi.
+**4. When should message auditing be enabled?**  
+When a clear investigative/compliance objective exists, volume and sensitive data risks are controlled, and you have verified which events the category actually captures.
 
-**5. Sau thay image, vì sao cần xác minh runtime từng node?**  
-Rolling upgrade có thể chưa hoàn tất, instance cũ còn phục vụ, image tag mutable hoặc pod không restart thành công.
+**5. After swapping an image, why verify the runtime on every node?**  
+Rolling upgrades might be incomplete, stale instances might still serve traffic, image tags are mutable, or a pod might fail to restart.
 
-**6. Audit không có record thao tác pause queue nhưng có change trong deployment log. Có thể kết luận gì?**  
-Một đường quản trị ngoài audit category hoặc gap collector có thể đã xảy ra. Cần ghép nhiều nguồn và kiểm tra coverage, chưa thể kết luận actor chính xác từ một log thiếu.
+**6. The audit log has no record of pausing a queue, yet deployment logs show a change. What can you conclude?**  
+An admin path outside the audit category or a collector gap may have occurred. Correlate multiple sources and inspect coverage; never guess the exact actor from one incomplete log.
 
-**7. Producer gửi JMS timeout có tự là dấu hiệu bị tấn công không?**  
-Không. Có thể do mạng, broker overload hoặc reply mất. Điều tra performance/security context; retry dùng eventId ổn định và consumer idempotent.
+**7. Does a producer JMS send timeout automatically indicate an attack?**  
+No. It may stem from networking, broker overload, or a lost reply. Investigate performance/security context; retry with a stable `eventId` and idempotent consumers.
 
-**8. Vì sao không xóa local audit.log ngay khi collector dường như đang chạy?**  
-Phải xác nhận ingest/retention theo quy trình; collector có thể lag hoặc thiếu acknowledgement, việc xóa phá bằng chứng.
+**8. Why shouldn't you delete local `audit.log` immediately just because the collector appears running?**  
+Verify ingestion/retention per procedure first; the collector may be lagging or lacking acknowledgments, and deleting destroys evidence.
 
-## 16. Checklist vận hành
+## 16. Operations Checklist
 
-- [ ] Có inventory Artemis/Classic riêng, broker runtime versions, image digests, JDK, owner.
-- [ ] Có danh sách ứng dụng/client JMS thực tế và SBOM/dependency tree.
-- [ ] Theo dõi advisory Apache, CVE và vendor backport với owner/SLA.
-- [ ] Đánh giá affected component, protocol exposure, management endpoint và role.
-- [ ] Có patch/mitigation ticket, exception có hạn nếu chưa vá ngay.
-- [ ] Có backup/restore rehearsal, compatibility và rollback plan.
-- [ ] Staging/canary đã kiểm tra authn/authz/TLS, JMS transaction, persistence, HA.
-- [ ] Artemis audit categories phù hợp phiên bản được bật và **test coverage**.
-- [ ] Classic dùng log/plugin/management auditing phù hợp, không copy cấu hình Artemis.
-- [ ] Có access log của console/JMX gateway và Git/CI-CD/OS/Kubernetes audit.
-- [ ] Audit có timestamp UTC, broker node, actor, operation, resource, outcome theo nguồn sẵn có.
-- [ ] Log được ship off-host, retention và quyền xóa/đọc được tách biệt.
-- [ ] Có alert log gap, audit disabled, unauthorized admin action, ACL widening.
-- [ ] Không log secret, private key hoặc payload nhạy cảm không cần thiết.
-- [ ] Kiểm thử cả allowed và denied operations trên broker lab.
-- [ ] Sau patch cập nhật runtime inventory và lưu test/audit evidence.
-- [ ] Incident procedure bảo toàn bằng chứng trước khi khôi phục/sửa config.
+- [ ] Separate inventories for Artemis/Classic covering broker runtime versions, image digests, JDKs, and owners.
+- [ ] Actual list of JMS applications/clients and SBOMs/dependency trees.
+- [ ] Tracking Apache advisories, CVEs, and vendor backports with owners/SLAs.
+- [ ] Assessing affected components, protocol exposure, management endpoints, and roles.
+- [ ] Patch/mitigation tickets with time-bounded exceptions if not patched immediately.
+- [ ] Verified backup/restore rehearsals, compatibility checks, and rollback plans.
+- [ ] Staging/canary tested authn/authz/TLS, JMS transactions, persistence, and HA.
+- [ ] Version-appropriate Artemis audit categories enabled and **coverage tested**.
+- [ ] Classic uses matching logs/plugins/management auditing without copying Artemis config.
+- [ ] Access logs for console/JMX gateways and Git/CI-CD/OS/Kubernetes audits enabled.
+- [ ] Audits capture UTC timestamps, broker nodes, actors, operations, resources, and outcomes where provided.
+- [ ] Logs shipped off-host with separated retention, delete, and read permissions.
+- [ ] Alerts configured for log gaps, disabled audits, unauthorized admin actions, and ACL widening.
+- [ ] Secrets, private keys, and unnecessary sensitive payloads kept out of logs.
+- [ ] Tested both allowed and denied operations on a lab broker.
+- [ ] Updated runtime inventory and archived test/audit evidence after patching.
+- [ ] Incident procedures preserve evidence before restoring or editing configs.
 
-## 17. Kết luận
+## 17. Conclusion
 
-**Theo dõi bản vá** phải đi từ inventory phiên bản **đang chạy**, advisory có nguồn, đánh giá exposure/điều kiện khai thác, staging có kiểm thử đến rollout được xác nhận. **Nhật ký quản trị** phải chứng minh có thể đối chiếu **ai làm gì trên broker nào, khi nào, kết quả gì**, không chỉ chứa lỗi ứng dụng.
+**Patch tracking** must flow from an inventory of **running** versions, sourced advisories, exposure/precondition triage, and tested staging to verified rollouts. **Administrative audit logs** must prove you can reconcile **who did what on which broker, when, and with what outcome**, rather than capturing only application errors.
 
-Artemis hỗ trợ các audit categories theo cấu hình logging của phiên bản; Classic cần plugin/management/access audit theo cơ chế riêng. Cả hai cần **Git/CI-CD/OS/Kubernetes audit** vì nhiều thay đổi quan trọng diễn ra ngoài broker. Độ tin cậy của hệ thống messaging đòi hỏi vừa **vá đúng thành phần có rủi ro**, vừa **bảo vệ chứng cứ quản trị khỏi sửa/xóa**, trong khi vẫn giữ an toàn cho queue, transaction, journal, redelivery và DLQ trong suốt quá trình nâng cấp.
-
-
+Artemis provides audit categories via version-specific logging config; Classic requires plugins/management/access audits via its own mechanisms. Both require **Git/CI-CD/OS/Kubernetes audits** because many critical changes happen outside the broker. Messaging reliability demands both **patching vulnerable components** and **protecting administrative evidence from tampering/deletion**, while keeping queues, transactions, journals, redelivery, and DLQs safe throughout upgrades.

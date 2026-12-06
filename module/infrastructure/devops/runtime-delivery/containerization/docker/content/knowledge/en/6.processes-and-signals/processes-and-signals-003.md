@@ -1,112 +1,112 @@
-# Truyền tín hiệu đến ứng dụng và nguy cơ bị shell trung gian giữ lại
+# Delivering Signals to Applications and the Risk of Intermediate Shell Interception
 
-Một container API chạy bình thường nhưng mỗi lần `docker stop` đều mất hết thời gian chờ rồi bị Docker cưỡng bức kết thúc. Log không ghi nhận bất kỳ thông báo shutdown nào, dù ứng dụng đã có mã xử lý `SIGTERM`. Nguyên nhân có thể nằm ở **đường truyền tín hiệu**: Docker gửi tín hiệu đến tiến trình chính của container, nhưng tiến trình đó lại là một shell trung gian và không chuyển tín hiệu đến ứng dụng.
+An API container runs normally, yet every `docker stop` waits for the full timeout and Docker ends up forcibly terminating it. Logs show no shutdown messages at all, even though the application already has `SIGTERM` handling code. The cause may lie in the **signal delivery path**: Docker sends the signal to the container's main process, but that process is an intermediate shell that does not forward the signal to the application.
 
-Bài này thuộc chương **Tiến trình và tín hiệu** của Docker, tập trung giải thích cơ chế tín hiệu của Linux container, vai trò của PID 1, sự khác nhau giữa dạng shell và exec trong Dockerfile, cùng cách kiểm tra và sửa tình trạng shell giữ lại tín hiệu. Hiểu đúng cơ chế này giúp ứng dụng đóng kết nối, hoàn tất công việc dở dang và giải phóng tài nguyên khi triển khai qua Docker Engine, Docker Compose hoặc hạ tầng điều phối container.
+This lesson belongs to Docker's **Processes and Signals** chapter, focusing on Linux container signaling mechanics, the role of PID 1, differences between shell and exec forms in Dockerfiles, and how to verify and fix signal interception by a shell. Understanding this mechanism helps applications close connections, finish in-flight work, and release resources when deployed with Docker Engine, Docker Compose, or container orchestration platforms.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích Docker gửi tín hiệu đến tiến trình nào khi gọi `docker stop`, `docker kill --signal` và `docker restart`.
-- Nhận biết khi nào shell `/bin/sh -c` hoặc script entrypoint đứng giữa Docker và ứng dụng, làm tín hiệu không đến được tiến trình cần xử lý.
-- So sánh dạng exec và shell của `CMD`/`ENTRYPOINT`, giải thích vì sao `exec "$@"` thường là lựa chọn phù hợp trong entrypoint script.
-- Phân biệt **tiến trình nhận tín hiệu**, **handler xử lý tín hiệu**, **quy trình dừng có trật tự** và **mã thoát** của container.
-- Sử dụng `docker top`, `docker inspect`, `docker logs`, `docker stop` và `docker kill` để kiểm chứng một lỗi signal forwarding.
-- Xác định vai trò và giới hạn của `--init`, `STOPSIGNAL`, `stop_grace_period` và chính sách restart trong vận hành.
+- Explain which process Docker sends signals to when running `docker stop`, `docker kill --signal`, and `docker restart`.
+- Recognize when `/bin/sh -c` or an entrypoint script sits between Docker and the application, preventing signals from reaching the intended process.
+- Compare exec and shell forms of `CMD`/`ENTRYPOINT`, and explain why `exec "$@"` is usually the right choice in entrypoint scripts.
+- Distinguish the **signal-receiving process**, **signal handler**, **graceful shutdown workflow**, and **container exit code**.
+- Use `docker top`, `docker inspect`, `docker logs`, `docker stop`, and `docker kill` to verify a signal-forwarding bug.
+- Identify the roles and limitations of `--init`, `STOPSIGNAL`, `stop_grace_period`, and restart policies in operations.
 
-## 1. Tín hiệu được gửi đến đâu trong container?
+## 1. Where Are Signals Sent Inside a Container?
 
-Trên Linux, **signal** là thông báo do kernel gửi đến một tiến trình để yêu cầu hoặc báo một sự kiện. Một số tín hiệu thường gặp trong vận hành container:
+On Linux, a **signal** is a notification sent by the kernel to a process to request an action or report an event. Common signals in container operations include:
 
-| Tín hiệu | Ý nghĩa thường gặp | Điều cần nhớ |
+| Signal | Common meaning | Key notes |
 | --- | --- | --- |
-| `SIGTERM` (15) | Yêu cầu tiến trình kết thúc có trật tự | Ứng dụng có thể đăng ký handler để dừng nhận việc mới, đóng kết nối, ghi dữ liệu |
-| `SIGINT` (2) | Yêu cầu ngắt, thường gắn với Ctrl+C ở terminal | Có thể được ứng dụng xử lý tương tự hoặc khác `SIGTERM` |
-| `SIGHUP` (1) | Theo quy ước có thể yêu cầu reload cấu hình | Không phải ứng dụng nào cũng hỗ trợ reload |
-| `SIGQUIT` (3) | Yêu cầu thoát; hành vi chi tiết tùy chương trình | Có thể tạo core dump hoặc được xử lý riêng |
-| `SIGKILL` (9) | Kernel kết thúc tiến trình ngay | Không thể bắt, chặn hoặc bỏ qua bằng handler |
+| `SIGTERM` (15) | Request orderly process termination | Application can register a handler to stop accepting new work, close connections, flush data |
+| `SIGINT` (2) | Interrupt request, typically associated with Ctrl+C in a terminal | May be handled identically to or differently from `SIGTERM` by the application |
+| `SIGHUP` (1) | By convention, may request configuration reload | Not every application supports reloading |
+| `SIGQUIT` (3) | Request to quit; exact behavior depends on the program | May generate a core dump or receive custom handling |
+| `SIGKILL` (9) | Kernel terminates the process immediately | Cannot be caught, blocked, or ignored by a handler |
 
-Trong Docker Linux container, tiến trình khởi động chính thường có **PID 1 trong PID namespace của container**. Docker Engine chuyển yêu cầu điều khiển đến runtime và gửi tín hiệu dừng đến tiến trình chính này. **Docker không tự tìm tất cả tiến trình con rồi gửi `SIGTERM` lần lượt cho từng ứng dụng.**
+In a Docker Linux container, the main startup process typically holds **PID 1 in the container's PID namespace**. Docker Engine passes the control request to the runtime and sends the stop signal to this main process. **Docker does not automatically locate every child process and send `SIGTERM` individually to each application.**
 
-Một tiến trình chỉ xử lý được signal nếu signal đến được tiến trình đó và nó có hành vi phù hợp. Có thể phân biệt ba chặng:
+A process can only handle a signal if the signal reaches that process and it has appropriate handling behavior. Three stages can be distinguished:
 
-1. **Docker → PID 1:** Docker quyết định tín hiệu và gửi đến tiến trình chính.
-2. **PID 1 → ứng dụng:** Nếu PID 1 chính là ứng dụng thì tín hiệu đến trực tiếp; nếu PID 1 là wrapper/supervisor thì thành phần đó phải có cơ chế chuyển tiếp phù hợp.
-3. **Ứng dụng → shutdown:** Handler của ứng dụng cần ngừng nhận công việc, xử lý dữ liệu đang làm, đóng tài nguyên và kết thúc trong thời gian được phép.
+1. **Docker → PID 1:** Docker decides which signal to send and delivers it to the main process.
+2. **PID 1 → Application:** If PID 1 is the application itself, the signal arrives directly; if PID 1 is a wrapper/supervisor, that component must have a suitable forwarding mechanism.
+3. **Application → Shutdown:** The application's handler must stop accepting work, finish in-flight data processing, close resources, and exit within the allotted time.
 
 ```mermaid
 flowchart LR
-    D["docker stop"] -->|"SIGTERM"| P{"PID 1 là gì?"}
-    P -->|"Ứng dụng"| A["Handler của ứng dụng"]
-    P -->|"Shell / wrapper"| S["Shell nhận tín hiệu"]
-    S -->|"Có forward"| A
-    S -->|"Không forward"| L["Ứng dụng con không biết phải dừng"]
-    A --> G["Cleanup và exit"]
-    L --> T["Hết thời gian chờ"]
-    T --> K["Docker cưỡng bức kết thúc"]
+    D["docker stop"] -->|"SIGTERM"| P{"What is PID 1?"}
+    P -->|"Application"| A["Application handler"]
+    P -->|"Shell / wrapper"| S["Shell receives signal"]
+    S -->|"Forwards"| A
+    S -->|"Does not forward"| L["Child app does not know to stop"]
+    A --> G["Cleanup and exit"]
+    L --> T["Timeout expires"]
+    T --> K["Docker forcibly terminates"]
 ```
 
-### PID 1 có hành vi đặc biệt
+### PID 1 Has Special Behavior
 
-Trên Linux, PID 1 của một PID namespace có ngữ nghĩa xử lý tín hiệu khác tiến trình thông thường: với một số tín hiệu có hành động mặc định là kết thúc, PID 1 **không tự kết thúc theo hành vi mặc định nếu không thiết lập handler thích hợp**. Đây là lý do một chương trình hoạt động bình thường khi chạy trong shell ngoài host nhưng có thể không dừng như mong đợi khi trở thành PID 1 trong container.
+On Linux, PID 1 of a PID namespace has different signal-handling semantics from an ordinary process: for certain signals whose default action is termination, PID 1 **does not automatically terminate by default unless an appropriate handler is installed**. This is why a program that exits normally when run in a host shell may fail to stop as expected when it becomes PID 1 inside a container.
 
-Cũng vì vậy, **bỏ shell trung gian là bước sửa quan trọng nhưng chưa đủ**: ứng dụng trực tiếp làm PID 1 vẫn cần xử lý tín hiệu đúng cách. Các chương trình hoặc runtime khác nhau có hành vi khác nhau; phải kiểm chứng bằng thử nghiệm dừng thực tế.
+For the same reason, **removing the intermediate shell is an important fix but not sufficient on its own**: an application running directly as PID 1 still needs to handle signals properly. Different programs and runtimes behave differently; verify with an actual stop test.
 
-## 2. Docker dừng container theo trình tự nào?
+## 2. In What Sequence Does Docker Stop a Container?
 
-Lệnh:
+The command:
 
 ```bash
 docker stop --timeout 10 my-app
 ```
 
-thực hiện quy trình dừng có thời gian chờ:
+executes a stop sequence with a timeout:
 
-1. Docker gửi tín hiệu dừng mặc định là `SIGTERM` đến tiến trình chính của container, trừ khi image hoặc tùy chọn chạy quy định tín hiệu khác.
-2. Docker đợi tiến trình chính kết thúc trong khoảng thời gian đã đặt.
-3. Nếu thời gian chờ hết và container chưa dừng, Docker gửi `SIGKILL` để cưỡng bức kết thúc.
-4. Docker ghi nhận trạng thái, exit code và container chuyển thành `exited` (trừ các trường hợp được tự động xóa hoặc khởi động lại theo policy).
+1. Docker sends the default stop signal `SIGTERM` to the container's main process, unless the image or runtime options specify a different signal.
+2. Docker waits for the main process to exit within the configured timeout.
+3. If the timeout expires and the container has not stopped, Docker sends `SIGKILL` to force termination.
+4. Docker records the status and exit code, and the container transitions to `exited` (unless configured for automatic removal or restart policies).
 
-Mặc định trên Docker Linux, thời gian chờ thường là **10 giây**; có thể thay đổi bằng `--timeout`/`-t` khi dừng hoặc cấu hình thời gian dừng. Không nên phụ thuộc cứng vào một mặc định khi triển khai môi trường có chính sách riêng.
+By default on Docker Linux, the wait time is typically **10 seconds**; it can be adjusted via `--timeout`/`-t` when stopping or via container stop timeout settings. Do not hardcode assumptions around one default when deploying to environments with custom policies.
 
 ```mermaid
 sequenceDiagram
-    participant O as Người vận hành
+    participant O as Operator
     participant D as Docker Engine
-    participant P as PID 1 trong container
-    participant C as Ứng dụng con
+    participant P as PID 1 in container
+    participant C as Child application
     O->>D: docker stop my-app
     D->>P: SIGTERM
-    alt PID 1 chuyển tín hiệu đến ứng dụng
-        P->>C: SIGTERM (nếu ứng dụng là tiến trình con)
-        C->>C: Hoàn tất công việc và đóng kết nối
+    alt PID 1 forwards signal to application
+        P->>C: SIGTERM (if app is a child process)
+        C->>C: Finish work and close connections
         C-->>P: Exit
         P-->>D: Exit
-    else PID 1 không chuyển tín hiệu
-        Note over C: Ứng dụng con có thể tiếp tục chạy
-        D->>D: Chờ tới stop timeout
-        D->>P: SIGKILL / cưỡng bức kết thúc container
+    else PID 1 does not forward signal
+        Note over C: Child app may keep running
+        D->>D: Wait until stop timeout
+        D->>P: SIGKILL / force stop container
     end
 ```
 
-Với container mà ứng dụng chính tự làm PID 1, luồng không cần chặng `PID 1 → ứng dụng con`. Mô hình trên minh họa trường hợp có wrapper.
+For containers where the main application itself is PID 1, the flow omits the `PID 1 → Child application` step. The diagram above illustrates the wrapper case.
 
-So sánh ba lệnh:
+Comparing three commands:
 
-| Lệnh | Hành vi | Có khoảng chờ shutdown như `stop`? |
+| Command | Behavior | Has shutdown wait window like `stop`? |
 | --- | --- | --- |
-| `docker stop NAME` | Gửi stop signal, chờ, sau đó cưỡng bức nếu cần | **Có** |
-| `docker kill NAME` | Mặc định gửi `SIGKILL` đến tiến trình chính | **Không** có giai đoạn chờ `SIGTERM` |
-| `docker kill --signal=TERM NAME` | Gửi đúng `SIGTERM` đến tiến trình chính | **Không** tự bổ sung timeout và `SIGKILL` như `stop` |
+| `docker stop NAME` | Sends stop signal, waits, then forces stop if needed | **Yes** |
+| `docker kill NAME` | Sends `SIGKILL` to main process by default | **No** `SIGTERM` wait phase |
+| `docker kill --signal=TERM NAME` | Sends exact `SIGTERM` to main process | **Does not** automatically add timeout and `SIGKILL` like `stop` |
 
-Có thể gửi thử `SIGHUP` bằng `docker kill --signal=HUP NAME` nếu **ứng dụng hỗ trợ** reload. Tên lệnh `kill` không có nghĩa nó luôn gửi `SIGKILL`: cờ `--signal` cho phép chỉ định tín hiệu khác.
+You can test sending `SIGHUP` with `docker kill --signal=HUP NAME` if **the application supports** reload. The command name `kill` does not mean it always sends `SIGKILL`: the `--signal` flag lets you specify another signal.
 
-`docker restart` cũng thực hiện bước dừng có thời gian chờ trước khi khởi động container trở lại. Trong Compose, `docker compose stop` và `docker compose down` cần dừng service theo cơ chế tương ứng.
+`docker restart` also performs a stop step with a timeout before starting the container again. In Compose, `docker compose stop` and `docker compose down` stop services using the corresponding mechanism.
 
-## 3. Vì sao shell trung gian làm mất tín hiệu của ứng dụng?
+## 3. Why Does an Intermediate Shell Drop the Application's Signal?
 
-Xét Dockerfile có dòng:
+Consider a Dockerfile with:
 
 ```dockerfile
 FROM python:3.12-alpine
@@ -115,7 +115,7 @@ COPY app.py .
 CMD python -u app.py
 ```
 
-Dòng `CMD python -u app.py` là **shell form**. Trên Linux, Docker sử dụng shell được cấu hình (thường là `/bin/sh -c`) để thực thi câu lệnh. Kết quả có thể là:
+The line `CMD python -u app.py` is **shell form**. On Linux, Docker uses the configured shell (typically `/bin/sh -c`) to execute the command. The result can be:
 
 ```text
 Docker stop
@@ -123,45 +123,45 @@ Docker stop
     v
 PID 1: /bin/sh -c "python -u app.py"
     |
-    +--- PID khác: python -u app.py
+    +--- Other PID: python -u app.py
 ```
 
-Docker gửi `SIGTERM` đến shell ở PID 1. Một shell không có handler/logic chuyển tiếp sẽ **không tự động chuyển `SIGTERM` tới mọi tiến trình con** mà nó đã gọi. Ứng dụng Python có thể không nhận được tín hiệu để làm cleanup. Docker tiếp tục chờ, rồi cưỡng bức kết thúc container khi hết thời gian.
+Docker sends `SIGTERM` to the shell at PID 1. A shell without a handler/forwarding logic **does not automatically forward `SIGTERM` to every child process** it launched. The Python application may never receive the signal to run cleanup. Docker keeps waiting, then forcibly terminates the container when time runs out.
 
-Có một sắc thái quan trọng: một số shell có thể **tối ưu hóa lệnh cuối bằng cách tự thay thế tiến trình bằng chương trình được gọi**. Vì thế không nên khẳng định mọi lệnh shell form luôn có hai tiến trình; nhưng hành vi tối ưu phụ thuộc shell và câu lệnh. Khi cần vòng đời và tín hiệu dự đoán được, hãy diễn đạt lệnh khởi động một cách tường minh.
+There is an important nuance: some shells can **optimize the final command by replacing their own process with the invoked program**. Therefore, do not claim that every shell-form command always produces two processes; optimization behavior depends on the shell and command. When predictable lifecycle and signal behavior is required, express the startup command explicitly.
 
-### Shell form và exec form trong Dockerfile
+### Shell Form vs. Exec Form in Dockerfiles
 
-| Cấu hình | Tiến trình đầu vào | Độ rõ ràng của đường signal |
+| Configuration | Entry process | Clarity of signal path |
 | --- | --- | --- |
-| `CMD python -u app.py` | Shell form; thường thông qua `/bin/sh -c` | Có nguy cơ shell đứng giữa |
-| `CMD ["python", "-u", "app.py"]` | Docker yêu cầu chạy trực tiếp Python | Tín hiệu đi thẳng đến Python nếu không có wrapper khác |
-| `ENTRYPOINT ["./entrypoint.sh"]` | Script với interpreter trong shebang | Shell interpreter có thể là PID 1 |
-| `ENTRYPOINT ["sh", "-c", "python -u app.py"]` | Vẫn là shell dù dùng JSON array | Có nguy cơ shell giữ lại tín hiệu |
-| `ENTRYPOINT ["./entrypoint.sh"]` với script kết thúc bằng `exec "$@"` | Interpreter được thay bằng tiến trình ứng dụng | Tín hiệu đến ứng dụng trực tiếp |
+| `CMD python -u app.py` | Shell form; usually via `/bin/sh -c` | Risk of shell sitting in the middle |
+| `CMD ["python", "-u", "app.py"]` | Docker invokes Python directly | Signal goes straight to Python if no other wrapper exists |
+| `ENTRYPOINT ["./entrypoint.sh"]` | Script using shebang interpreter | Shell interpreter may be PID 1 |
+| `ENTRYPOINT ["sh", "-c", "python -u app.py"]` | Still a shell despite JSON array | Risk of shell intercepting signal |
+| `ENTRYPOINT ["./entrypoint.sh"]` with script ending in `exec "$@"` | Interpreter replaced by application process | Signal reaches application directly |
 
-**Exec form** là cú pháp mảng JSON; điều quan trọng nhất vẫn là **chương trình cuối cùng ở PID 1**. Chỉ dùng dấu ngoặc vuông nhưng gọi `sh -c` không loại được shell trung gian.
+**Exec form** is the JSON array syntax; what matters most is **which program ultimately holds PID 1**. Merely using square brackets while invoking `sh -c` does not eliminate the intermediate shell.
 
-Trong Dockerfile, `ENTRYPOINT` và `CMD` còn ảnh hưởng cách ghép chương trình với đối số. Một mẫu rõ ràng là:
+In a Dockerfile, `ENTRYPOINT` and `CMD` also govern how the program and arguments are combined. A clear pattern is:
 
 ```dockerfile
 ENTRYPOINT ["python", "-u", "/app/app.py"]
 ```
 
-hoặc, khi cần script chuẩn bị:
+or, when a preparation script is needed:
 
 ```dockerfile
 ENTRYPOINT ["/entrypoint.sh"]
 CMD ["python", "-u", "/app/app.py"]
 ```
 
-Trong trường hợp thứ hai, **script phải chủ động thay thế chính mình bằng chương trình chính**, như ví dụ ở phần sau.
+In the second case, **the script must actively replace itself with the main program**, as shown in the next section.
 
-## 4. Vì sao `exec "$@"` giải quyết vấn đề wrapper?
+## 4. Why Does `exec "$@"` Solve the Wrapper Problem?
 
-Một script entrypoint thường cần kiểm tra cấu hình, chuẩn bị quyền truy cập tệp hoặc chờ dependency trước khi chạy ứng dụng.
+An entrypoint script often needs to check configuration, prepare file permissions, or wait for dependencies before running the application.
 
-**Mẫu dễ gây lỗi:**
+**Error-prone pattern:**
 
 ```sh
 #!/bin/sh
@@ -171,9 +171,9 @@ echo "Checking configuration..."
 python -u /app/app.py
 ```
 
-Shell này vẫn là tiến trình bao ngoài của Python. Khi Docker gửi `SIGTERM` đến PID 1, shell không nhất thiết chuyển tín hiệu đó đến Python đang chạy.
+This shell remains the outer process around Python. When Docker sends `SIGTERM` to PID 1, the shell does not necessarily pass that signal along to the running Python process.
 
-**Mẫu khuyến nghị:**
+**Recommended pattern:**
 
 ```sh
 #!/bin/sh
@@ -183,38 +183,38 @@ echo "Checking configuration..."
 exec "$@"
 ```
 
-`exec` là builtin của shell: nó **thay thế tiến trình shell hiện tại** bằng chương trình được cung cấp, chứ không tạo một tiến trình con và đứng chờ. `"$@"` truyền nguyên các đối số vào từ Dockerfile, giữ ranh giới giữa các đối số có khoảng trắng.
+`exec` is a shell builtin: it **replaces the current shell process** with the given program rather than spawning a child process and waiting. `"$@"` passes along the arguments from the Dockerfile intact, preserving boundaries for arguments containing spaces.
 
-Nếu `ENTRYPOINT ["/entrypoint.sh"]` và `CMD ["python", "-u", "/app/app.py"]`, câu lệnh `exec "$@"` sẽ chạy trực tiếp Python. Khi ứng dụng đã khởi động, shell không còn đứng giữa Docker và Python; PID 1 lúc đó là tiến trình Python.
+If `ENTRYPOINT ["/entrypoint.sh"]` and `CMD ["python", "-u", "/app/app.py"]`, `exec "$@"` executes Python directly. Once the application starts, the shell no longer sits between Docker and Python; PID 1 is now the Python process.
 
 ```mermaid
 flowchart LR
-    D["Docker gửi SIGTERM"] --> P["PID 1: python -u app.py"]
+    D["Docker sends SIGTERM"] --> P["PID 1: python -u app.py"]
     P --> H["Python signal handler"]
     H --> C["Cleanup / exit"]
 ```
 
-Việc `exec` cũng giúp Docker nhận exit code từ ứng dụng theo cách rõ ràng hơn. Tuy nhiên, **`exec` không tự cài signal handler**; ứng dụng vẫn phải quyết định dừng ra sao khi `SIGTERM` hoặc `SIGINT` đến.
+Using `exec` also helps Docker receive the application's exit code more cleanly. However, **`exec` does not install a signal handler for you**; the application still has to decide how to shut down when `SIGTERM` or `SIGINT` arrives.
 
-### Khi nào không thể chỉ dùng `exec`?
+### When Is `exec` Alone Not Enough?
 
-Nếu entrypoint phải giám sát nhiều tiến trình con đồng thời, script không thể `exec` vào một chương trình rồi tiếp tục quản lý những chương trình còn lại. Khi đó, người viết wrapper phải chủ động:
+If an entrypoint must supervise multiple concurrent child processes, the script cannot `exec` into one program and continue managing the rest. In that case, the wrapper author must actively:
 
-- Thiết lập `trap` để bắt tín hiệu nhận từ Docker.
-- Chuyển đúng tín hiệu cho các tiến trình con thích hợp.
-- Gọi `wait` và thu hồi tiến trình con để tránh zombie.
-- Thực hiện cleanup và trả exit code phản ánh kết quả cần quan sát.
-- Xử lý trường hợp có nhiều tiến trình, con tạo thêm cháu, tiến trình chết bất thường và thời gian chờ.
+- Set up `trap` to catch signals received from Docker.
+- Forward the appropriate signals to the relevant child processes.
+- Call `wait` and reap child processes to avoid zombies.
+- Perform cleanup and return an exit code reflecting the desired outcome.
+- Handle multiple processes, grandchildren spawned by children, unexpected crashes, and timeouts.
 
-Viết shell supervisor chuẩn xác khó hơn một dòng `trap 'kill ...'` vì `wait` có thể bị ngắt khi shell nhận signal, trong khi tiến trình con vẫn đang dừng. Với service thông thường, ưu tiên **một tiến trình chính chạy foreground**, hoặc dùng init/supervisor được thiết kế phù hợp.
+Writing a rock-solid shell supervisor is harder than a one-line `trap 'kill ...'` because `wait` can be interrupted when the shell receives a signal while child processes are still stopping. For ordinary services, prefer **a single main process running in the foreground**, or use an init/supervisor designed for the job.
 
-## 5. Thực hành: cùng một ứng dụng, hai cách khởi chạy
+## 5. Lab: Same Application, Two Ways of Launching
 
-Thí nghiệm dưới đây cố ý tạo **một ứng dụng Python có handler SIGTERM**, sau đó quan sát khác biệt giữa chạy trực tiếp và đi qua shell. Cần Docker Engine hoặc Docker Desktop chạy Linux container và quyền kéo base image `python:3.12-alpine`.
+The experiment below intentionally builds **a Python application with a SIGTERM handler**, then observes the difference between running directly and running through a shell. You need Docker Engine or Docker Desktop running Linux containers and permission to pull the `python:3.12-alpine` base image.
 
-### 5.1. Tạo ứng dụng có xử lý tín hiệu
+### 5.1. Create an Application That Handles Signals
 
-Tạo thư mục lab chứa ba tệp: `app.py`, `entrypoint.sh` và `Dockerfile`.
+Create a lab directory containing three files: `app.py`, `entrypoint.sh`, and `Dockerfile`.
 
 File `app.py`:
 
@@ -238,7 +238,7 @@ while not stop_requested.wait(timeout=1):
 print("Graceful cleanup finished", flush=True)
 ```
 
-Ứng dụng mô phỏng một worker chạy liên tục. Khi nhận `SIGTERM`, handler bật cờ dừng; vòng lặp thoát, in thông báo cleanup và chương trình kết thúc thành công. Trong ứng dụng thật, phần cleanup có thể gồm hoàn tất transaction, đóng connection pool, flush log hoặc hủy consumer subscription.
+The application simulates a continuously running worker. Upon receiving `SIGTERM`, the handler sets the stop flag; the loop exits, prints the cleanup message, and the program exits successfully. In a real application, cleanup might include finishing transactions, closing connection pools, flushing logs, or canceling consumer subscriptions.
 
 File `entrypoint.sh`:
 
@@ -265,17 +265,17 @@ ENTRYPOINT ["/entrypoint.sh"]
 CMD ["python", "-u", "/app/app.py"]
 ```
 
-Nếu tạo file trên Windows, lưu shell script với xuống dòng **LF** và giữ dòng shebang `#!/bin/sh`. Ví dụ dùng `COPY --chmod` dựa trên cú pháp Dockerfile hiện hành hỗ trợ cùng BuildKit.
+If creating files on Windows, save the shell script with **LF** line endings and keep the `#!/bin/sh` shebang. The example uses `COPY --chmod` based on modern Dockerfile syntax supported with BuildKit.
 
-Build image:
+Build the image:
 
 ```bash
 docker build -t signals-lab:1 .
 ```
 
-### 5.2. Trường hợp tốt: script dùng `exec`
+### 5.2. Good Case: Script Using `exec`
 
-Khởi chạy và kiểm tra tiến trình:
+Start and inspect the process:
 
 ```bash
 docker run -d --name signal-good signals-lab:1
@@ -283,7 +283,7 @@ docker top signal-good
 docker logs --tail 5 signal-good
 ```
 
-Sau đó dừng:
+Then stop it:
 
 ```bash
 docker stop --timeout 5 signal-good
@@ -293,16 +293,16 @@ docker inspect --format \
 docker rm signal-good
 ```
 
-Quan sát mong đợi:
+Expected observations:
 
-- `docker top` thể hiện chương trình Python là tiến trình chính; trên Linux, PID hiển thị bởi `docker top` có thể là PID theo host, không nhất thiết là PID 1 trong namespace.
-- Log có `Starting application via exec`, `Application is ready` và khi dừng có `Application received signal 15` cùng `Graceful cleanup finished`.
-- Trạng thái cuối là `exited` với exit code dự kiến `0` vì Python hoàn thành shutdown.
-- Docker thường không cần chờ hết timeout.
+- `docker top` shows the Python program as the main process; on Linux, the PID shown by `docker top` may be the host-side PID rather than PID 1 inside the namespace.
+- Logs contain `Starting application via exec`, `Application is ready`, and upon stopping, `Application received signal 15` along with `Graceful cleanup finished`.
+- Final status is `exited` with expected exit code `0` because Python completed shutdown.
+- Docker typically does not need to wait the full timeout.
 
-### 5.3. Trường hợp xấu: cố tình để shell giữ lại tín hiệu
+### 5.3. Bad Case: Intentionally Letting the Shell Trap Signals
 
-Dùng **cùng image** nhưng ghi đè entrypoint để chạy shell làm PID 1 và đặt Python chạy con:
+Use **the same image**, but override the entrypoint to run a shell as PID 1 with Python as a child:
 
 ```bash
 docker run -d --name signal-shell --entrypoint /bin/sh \
@@ -312,14 +312,14 @@ docker top signal-shell
 docker logs --tail 5 signal-shell
 ```
 
-Shell đang chạy lệnh nền `python ... &` rồi `wait`, nên nó phải tồn tại để đợi Python. Cấu trúc tiến trình dự kiến:
+The shell runs the background command `python ... &` and then `wait`, so it must stay alive waiting on Python. Expected process structure:
 
 ```text
 PID 1: /bin/sh -c "python -u /app/app.py & wait"
   └── Python: python -u /app/app.py
 ```
 
-Thử dừng:
+Attempt to stop it:
 
 ```bash
 docker stop --timeout 3 signal-shell
@@ -329,45 +329,45 @@ docker inspect --format \
 docker rm signal-shell
 ```
 
-Trong cấu hình shell thông thường, shell không chuyển `SIGTERM` nhận được từ Docker cho Python đang chờ ở tiến trình con. Log ứng dụng vì thế **có thể không xuất hiện** dòng `Application received signal 15`; Docker phải dùng bước cưỡng bức kết thúc sau timeout. Exit code thường có thể là `137` khi kết thúc bởi `SIGKILL`, nhưng cần dựa trên output thực tế và môi trường đang kiểm tra.
+In a typical shell configuration, the shell does not forward the `SIGTERM` received from Docker to Python waiting in the child process. Consequently, the application log **may not show** `Application received signal 15`; Docker must forcibly terminate the container after the timeout. Exit code is often `137` when terminated by `SIGKILL`, though you must rely on actual output in your test environment.
 
-Đây là một thí nghiệm có chủ đích để quan sát rủi ro của wrapper; không nên triển khai biến thể này làm entrypoint production.
+This is a deliberate experiment to observe wrapper risk; do not deploy this variant as a production entrypoint.
 
-### Bài học từ thí nghiệm
+### Lessons from the Experiment
 
-Cả hai container dùng cùng mã Python và cùng image. Khác biệt là **tiến trình nào nhận tín hiệu đầu tiên**. Khi wrapper tự biến mất bằng `exec`, Python nhận `SIGTERM` và cleanup. Khi shell giữ PID 1 mà không forward, handler của Python có thể không chạy, dù nó được viết đúng.
+Both containers use the same Python code and the same image. The difference is **which process receives the signal first**. When the wrapper steps aside via `exec`, Python receives `SIGTERM` and cleans up. When the shell keeps PID 1 without forwarding, Python's handler may never run even though it is written correctly.
 
-Nếu kết quả trên hệ điều hành/shell của bạn khác mô tả, hãy đọc lại `docker top` và `docker inspect` để xác định PID 1/tiến trình thực tế. Một số shell và cách viết lệnh có cơ chế tối ưu hoặc xử lý tín hiệu riêng.
+If results on your OS/shell differ from this description, re-read `docker top` and `docker inspect` to identify the actual PID 1 and processes. Some shells and command forms have their own optimizations or signal-handling behavior.
 
-## 6. Phân biệt tín hiệu đến container và đến tiến trình khác
+## 6. Distinguishing Signals to the Container from Signals to Other Processes
 
-Tín hiệu Docker gửi qua `docker kill --signal` được nhắm tới **tiến trình chính của container**. Trong khi đó, lệnh `kill` thực thi **bên trong container** có thể nhắm đến PID bất kỳ mà tiến trình gọi có quyền gửi tín hiệu.
+Signals sent by Docker via `docker kill --signal` target the **container's main process**. By contrast, a `kill` command executed **inside the container** can target any PID to which the calling process has permission to send signals.
 
-Ví dụ, khi container `signal-good` đang chạy:
+For example, while `signal-good` is running:
 
 ```bash
 docker exec signal-good sh -c 'ps -o pid,ppid,args'
 ```
 
-Nếu công cụ `ps` có trong image, kết quả cho thấy PID và quan hệ cha–con mà tiến trình trong container nhìn thấy. Với base image tối giản, `ps` có thể thiếu hoặc không hỗ trợ đủ tùy chọn; khi đó có thể dùng `docker top signal-good` từ host.
+If `ps` is present in the image, the output shows PIDs and parent–child relationships seen inside the container. In minimal base images, `ps` may be missing or lack certain options; in that case, use `docker top signal-good` from the host.
 
-Lệnh sau gửi `SIGTERM` đến PID 1 từ bên trong container Linux, nếu shell được quyền thực hiện:
+The following command sends `SIGTERM` to PID 1 from inside the Linux container, provided the shell has permission:
 
 ```bash
 docker exec signal-good sh -c 'kill -TERM 1'
 ```
 
-Thao tác này sẽ khiến ứng dụng đã thiết kế đúng handler dừng container. Không nên dùng lệnh `kill -TERM 1` tùy tiện trong container vận hành; ở đây nó chỉ minh họa rằng PID 1 là điểm nhận tín hiệu.
+This causes an application with a proper stop handler to stop the container. Do not run `kill -TERM 1` arbitrarily in operational containers; here it merely illustrates that PID 1 is the signal target.
 
-Một điểm cần lưu ý: **dùng `docker exec` để chạy thêm một tiến trình không biến tiến trình đó thành tiến trình chính**. Nếu PID 1 dừng, container vẫn kết thúc và các tiến trình còn lại không tiếp tục giữ container sống.
+Important note: **using `docker exec` to launch an additional process does not turn that process into the main process**. If PID 1 stops, the container still terminates and any remaining processes do not keep the container alive.
 
-### Process group không mặc nhiên được nhận signal
+### Process Groups Do Not Automatically Receive Signals
 
-Ứng dụng có thể tạo worker hoặc subprocess. Docker gửi stop signal đến tiến trình chính, không mặc nhiên phát cho toàn bộ process group. Một supervisor có thể cần gửi tín hiệu đến process group hoặc các con liên quan theo mô hình ứng dụng, nhưng hành động này phải có quản lý quyền, thành viên nhóm và cleanup phù hợp. Đừng giả định `kill -TERM PID_1` đồng nghĩa mọi descendant đều nhận `SIGTERM`.
+An application may spawn workers or subprocesses. Docker sends the stop signal to the main process, and does not automatically broadcast it to the entire process group. A supervisor may need to signal a process group or relevant children according to the application model, but doing so requires proper management of permissions, group membership, and cleanup. Do not assume `kill -TERM PID_1` automatically means every descendant receives `SIGTERM`.
 
-## 7. `--init` có giải quyết vấn đề shell giữ tín hiệu không?
+## 7. Does `--init` Solve the Shell Signal-Trapping Problem?
 
-Docker hỗ trợ khởi tạo một **init process nhỏ** bằng `--init`:
+Docker supports launching a **tiny init process** with `--init`:
 
 ```bash
 docker run --init -d --name signal-init signals-lab:1
@@ -376,36 +376,36 @@ docker stop signal-init
 docker rm signal-init
 ```
 
-Khi dùng `--init`, init process làm PID 1, chuyển tín hiệu đến tiến trình con trực tiếp và thu hồi những tiến trình con đã kết thúc. Điều này hữu ích nếu ứng dụng có tạo subprocess hoặc cần cơ chế reaping. Trong Compose có thể cấu hình `init: true`.
+When `--init` is used, the init process becomes PID 1, forwards signals to its direct child process, and reaps terminated child processes. This is helpful if the application spawns subprocesses or needs reaping. In Compose, you can configure `init: true`.
 
-Tuy nhiên, **`--init` không tự biết ứng dụng thật nằm ở cháu/chắt của một shell wrapper**. Nếu init chuyển `SIGTERM` cho shell là tiến trình con trực tiếp, shell vẫn có thể không chuyển tiếp đến Python nằm phía dưới. Vì vậy:
+However, **`--init` does not automatically know that the real application lives as a grandchild/descendant under a shell wrapper**. If init forwards `SIGTERM` to a shell that is its direct child, the shell can still fail to forward it to Python underneath. Therefore:
 
-- `--init` hữu ích cho signal forwarding và reaping ở lớp init.
-- `exec "$@"` trong entrypoint script giúp loại shell wrapper không cần thiết.
-- Ứng dụng vẫn phải triển khai graceful shutdown.
-- Khi cần quản lý nhiều tiến trình, dùng supervisor phù hợp và kiểm thử việc chuyển tín hiệu tới toàn bộ tiến trình cần dừng.
+- `--init` helps with signal forwarding and reaping at the init layer.
+- `exec "$@"` in entrypoint scripts eliminates unnecessary shell wrappers.
+- Applications must still implement graceful shutdown.
+- When managing multiple processes, use a proper supervisor and test signal delivery to all processes that need to stop.
 
-Không dùng init như một cách che giấu rằng script khởi động hoặc ứng dụng đang sai vòng đời.
+Do not use init as a way to hide broken lifecycle logic in a startup script or application.
 
-## 8. Dockerfile và Compose cấu hình tín hiệu dừng như thế nào?
+## 8. How Do Dockerfiles and Compose Configure Stop Signals?
 
-Có ba nhóm cấu hình thường gặp:
+There are three common configuration groups:
 
-### 8.1. Chọn stop signal
+### 8.1. Choosing the Stop Signal
 
-Trong Dockerfile:
+In a Dockerfile:
 
 ```dockerfile
 STOPSIGNAL SIGTERM
 ```
 
-Khi tạo container, có thể chỉ định:
+When creating a container, you can specify:
 
 ```bash
 docker run --stop-signal=SIGTERM --name signal-app signals-lab:1
 ```
 
-Trong Compose:
+In Compose:
 
 ```yaml
 services:
@@ -418,47 +418,47 @@ services:
     restart: unless-stopped
 ```
 
-`stop_signal` quy định tín hiệu dừng; `stop_grace_period` tăng thời gian cho ứng dụng hoàn tất cleanup. `init: true` yêu cầu init process; `restart` chỉ áp dụng theo chính sách khởi động lại, **không tự sửa lỗi signal forwarding**.
+`stop_signal` sets the stop signal; `stop_grace_period` increases the time allowed for the application to complete cleanup. `init: true` requests the init process; `restart` only governs restart policy and **does not fix signal-forwarding bugs on its own**.
 
-Nếu một ứng dụng chủ động hỗ trợ tín hiệu dừng khác `SIGTERM`, có thể cấu hình riêng sau khi đã kiểm chứng handler. Thay `STOPSIGNAL` **không có tác dụng** nếu tín hiệu mới vẫn chỉ đến shell trung gian mà shell không forward.
+If an application intentionally supports a stop signal other than `SIGTERM`, you can configure it specifically after verifying the handler. Changing `STOPSIGNAL` **has no effect** if the new signal still only reaches an intermediate shell that does not forward it.
 
-### 8.2. Timeout phải phù hợp workload
+### 8.2. Timeout Must Fit the Workload
 
-Thời gian shutdown cần dựa trên đặc điểm ứng dụng:
+Shutdown time should reflect application characteristics:
 
-- Một web API có thể cần ngừng nhận request mới, chờ request hiện tại và đóng connection pool.
-- Worker xử lý message có thể cần dừng nhận message, hoàn tất hoặc trả lại job, xác nhận trạng thái xử lý.
-- Database cần cơ chế flush/checkpoint và thời gian kết thúc phù hợp yêu cầu dữ liệu.
+- A web API may need to stop accepting new requests, wait for active requests, and close connection pools.
+- A message worker may need to stop consuming messages, complete or requeue in-flight jobs, and acknowledge processed state.
+- A database needs flush/checkpoint mechanisms and enough time to terminate safely for data integrity.
 
-Nếu timeout quá ngắn, Docker có thể gửi `SIGKILL` khi ứng dụng vẫn đang cleanup; nếu quá dài, rollout hoặc dừng dịch vụ có thể kéo dài trong lúc ứng dụng treo. Chọn timeout bằng kiểm thử tình huống thực tế, kết hợp giám sát thời gian shutdown và các deadline ở lớp orchestrator.
+If the timeout is too short, Docker may send `SIGKILL` while the application is still cleaning up; if it is too long, rollouts or service stops can drag on if the application hangs. Choose timeouts through realistic testing, combined with monitoring shutdown durations and orchestrator-level deadlines.
 
-### 8.3. Restart policy không chữa được việc dừng sai tín hiệu
+### 8.3. Restart Policy Cannot Fix Wrong Signal Handling
 
-`restart: unless-stopped`, `restart: always` hoặc `on-failure` có thể khởi động lại container khi tiến trình chính kết thúc theo quy tắc đã cấu hình. Chúng không thay thế việc xử lý `SIGTERM`. Khi rollout, service vẫn cần dừng có trật tự để tránh mất request, mất dữ liệu hoặc làm chậm quá trình thay thế container.
+`restart: unless-stopped`, `restart: always`, or `on-failure` can restart a container when its main process exits according to configured rules. They do not replace handling `SIGTERM`. During rollouts, a service still needs orderly shutdown to avoid dropped requests, data loss, or slow container replacement.
 
-Tương tự, `HEALTHCHECK` chỉ phản ánh tình trạng ứng dụng; container có thể vẫn `running` nhưng đã `unhealthy`. Health check không bảo đảm chương trình nhận hoặc xử lý stop signal đúng.
+Similarly, `HEALTHCHECK` only reports application health; a container can still be `running` while `unhealthy`. Health checks do not guarantee that a program receives or properly handles stop signals.
 
-## 9. Chẩn đoán container dừng chậm hoặc bị cưỡng bức kết thúc
+## 9. Diagnosing Slow Stops or Forced Termination
 
-Khi quan sát `docker stop` đợi hết timeout hoặc ứng dụng bị ngắt đột ngột, hãy đi theo đường tín hiệu:
+When you observe `docker stop` waiting for the full timeout or an application being cut off abruptly, trace the signal path:
 
 ```mermaid
 flowchart TD
-    A["docker stop phải đợi timeout"] --> B["docker top / docker inspect"]
-    B --> C{"PID 1 thực tế là gì?"}
-    C -->|"sh, bash, wrapper"| D["Kiểm tra CMD / ENTRYPOINT / script"]
-    D --> E{"Có exec hoặc forwarding?"}
-    E -->|"Không"| F["Dùng exec hoặc supervisor có forwarding"]
-    E -->|"Có"| G["Kiểm tra wrapper có đợi cleanup không"]
-    C -->|"Ứng dụng"| H["Kiểm tra SIGTERM handler"]
-    H --> I["Log, thời gian cleanup, kết nối, tác vụ"]
-    F --> J["Chạy lại docker stop có thời hạn"]
+    A["docker stop hits timeout"] --> B["docker top / docker inspect"]
+    B --> C{"What is PID 1 actually?"}
+    C -->|"sh, bash, wrapper"| D["Inspect CMD / ENTRYPOINT / script"]
+    D --> E{"Has exec or forwarding?"}
+    E -->|"No"| F["Use exec or forwarding supervisor"]
+    E -->|"Yes"| G["Check if wrapper waits for cleanup"]
+    C -->|"Application"| H["Check SIGTERM handler"]
+    H --> I["Logs, cleanup time, connections, tasks"]
+    F --> J["Re-run docker stop with timeout"]
     G --> J
     I --> J
-    J --> K["Đối chiếu logs, exit code, duration"]
+    J --> K["Compare logs, exit code, duration"]
 ```
 
-Các lệnh quan sát cơ bản:
+Basic observation commands:
 
 ```bash
 docker ps -a
@@ -472,63 +472,63 @@ docker inspect --format \
   <container-name>
 ```
 
-Thay `<container-name>` bằng tên hoặc ID container thật. Dạng `{{...}}` là cú pháp Go template của lệnh `docker inspect`, không cần thay đổi.
+Replace `<container-name>` with the actual container name or ID. The `{{...}}` syntax is Go template syntax for `docker inspect` and does not need modification.
 
-Bảng đọc triệu chứng:
+Symptom-reading table:
 
-| Hiện tượng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible cause | Check |
 | --- | --- | --- |
-| Log ứng dụng không có thông báo SIGTERM | Docker gửi đến shell/wrapper, handler chưa được đăng ký, ứng dụng đã dừng | `docker top`, `Entrypoint`/`Cmd`, handler ứng dụng |
-| `docker stop` luôn gần hết timeout | Tiến trình không xử lý tín hiệu hoặc cleanup bị treo | Đường signal, log thời điểm nhận TERM, thời gian stop |
-| Exit code `137` | Thường là kết thúc bởi `SIGKILL`; có thể là stop timeout hoặc OOM | `OOMKilled`, log host, lịch sử lệnh stop/kill |
-| Exit code `143` | Thường liên quan `SIGTERM` (128 + 15) | Kiểm tra handler và cách runtime trả mã thoát |
-| `exited (0)` nhưng mất request | Ứng dụng thoát thành công về mặt mã, nhưng cleanup chưa bảo đảm nghiệp vụ | Log request, trạng thái queue, dữ liệu, test shutdown |
-| Chạy `--init` vẫn không thấy ứng dụng nhận TERM | Init chuyển tín hiệu cho shell, shell không forward đến chương trình con | Xem process tree và thay wrapper bằng `exec` |
-| `docker stop` đúng nhưng `docker kill NAME` làm mất dữ liệu | `docker kill` mặc định gửi SIGKILL không cho cleanup | Dùng stop/grace period phù hợp với nghiệp vụ |
+| Application log has no SIGTERM message | Docker sent it to shell/wrapper, handler not registered, or process died earlier | `docker top`, `Entrypoint`/`Cmd`, application handler |
+| `docker stop` always nears full timeout | Process doesn't handle signal or cleanup hangs | Signal path, timestamp when TERM was received, stop duration |
+| Exit code `137` | Usually terminated by `SIGKILL`; could be stop timeout or OOM | `OOMKilled`, host logs, stop/kill command history |
+| Exit code `143` | Typically related to `SIGTERM` (128 + 15) | Check handler and how runtime returns exit codes |
+| `exited (0)` yet requests dropped | Application exited cleanly code-wise, but cleanup didn't satisfy business guarantees | Request logs, queue state, data, shutdown tests |
+| `--init` enabled yet app still doesn't receive TERM | Init passed signal to shell, shell didn't forward to child | Inspect process tree and replace wrapper with `exec` |
+| `docker stop` works, `docker kill NAME` loses data | Default `docker kill` sends SIGKILL without allowing cleanup | Use stop and a grace period aligned with business requirements |
 
-**Không coi exit code `137` là bằng chứng chắc chắn của OOM.** Cả `docker kill` và bước cưỡng bức sau `docker stop` timeout đều có thể tạo tình huống tương tự. Đối chiếu `.State.OOMKilled`, tài nguyên host và sự kiện Docker.
+**Do not treat exit code `137` as definitive proof of OOM.** Both `docker kill` and forced termination after a `docker stop` timeout produce the same code. Cross-check `.State.OOMKilled`, host resources, and Docker events.
 
-Khi thay đổi Dockerfile/entrypoint, cần **build image mới và tạo container mới** để kiểm chứng. Sửa file Dockerfile trên host không làm thay đổi chương trình khởi động của container đã được tạo từ image trước đó.
+After modifying a Dockerfile or entrypoint, you must **build a new image and create a new container** to verify. Editing a Dockerfile on the host does not alter the startup program of an already created container.
 
-## 10. Những nguyên tắc thiết kế để signal đến đúng ứng dụng
+## 10. Design Principles So Signals Reach the Right Application
 
-Đối với một service Docker thông thường, quy trình thiết kế nên như sau:
+For a typical Docker service, follow this design workflow:
 
-1. **Chạy chương trình chính foreground**, không tự daemon hóa hoặc chạy với dấu `&` rồi cho tiến trình cha thoát.
-2. **Ưu tiên exec form** cho `CMD`/`ENTRYPOINT`, tránh shell khi không thực sự cần xử lý logic trong shell.
-3. Nếu cần entrypoint script, kết thúc bằng **`exec "$@"`** khi có thể.
-4. **Triển khai SIGTERM handler** trong ứng dụng, bảo đảm nó kết thúc trước stop timeout và trả mã thoát có ý nghĩa.
-5. Nếu ứng dụng sinh tiến trình con, thiết kế **forwarding, reaping và cleanup** phù hợp; cân nhắc `--init` khi cần.
-6. **Thử dừng container thực tế** bằng `docker stop` và kiểm tra `docker logs`, `docker inspect`, thời gian shutdown trước khi đưa image vào staging/production.
+1. **Run the main program in the foreground**, without self-daemonizing or backgrounding with `&` and letting the parent exit.
+2. **Prefer exec form** for `CMD`/`ENTRYPOINT`, avoiding a shell unless shell syntax logic is genuinely required.
+3. If an entrypoint script is needed, end it with **`exec "$@"`** whenever possible.
+4. **Implement a SIGTERM handler** in the application, ensuring it completes before the stop timeout and returns a meaningful exit code.
+5. If the application spawns child processes, design proper **forwarding, reaping, and cleanup**; consider `--init` when appropriate.
+6. **Test actual container stops** using `docker stop` and inspect `docker logs`, `docker inspect`, and shutdown duration before promoting the image to staging/production.
 
-### Tự kiểm tra
+### Self-Check
 
-**Câu 1.** Một Dockerfile có `CMD ["sh", "-c", "node server.js"]`. Vì sao đây vẫn có rủi ro truyền tín hiệu dù viết dạng JSON array?
+**Question 1.** A Dockerfile has `CMD ["sh", "-c", "node server.js"]`. Why does this still carry signal-delivery risk despite being written as a JSON array?
 
-**Gợi ý:** JSON array làm rõ chương trình được Docker khởi động, nhưng chương trình được chỉ định chính là `sh`; Node.js có thể là tiến trình con.
+**Hint:** The JSON array makes the program Docker starts explicit, but the specified program is `sh`; Node.js may end up as a child process.
 
-**Câu 2.** Vì sao thay `STOPSIGNAL SIGTERM` thành `STOPSIGNAL SIGINT` không nhất thiết sửa lỗi ứng dụng không shutdown?
+**Question 2.** Why might changing `STOPSIGNAL SIGTERM` to `STOPSIGNAL SIGINT` not fix an application that fails to shut down?
 
-**Gợi ý:** Nếu PID 1 là shell không forward, ứng dụng vẫn không nhận tín hiệu; thêm vào đó ứng dụng cần hỗ trợ signal được chọn.
+**Hint:** If PID 1 is a non-forwarding shell, the application still will not receive the signal; additionally, the application must support the chosen signal.
 
-**Câu 3.** `docker kill --signal=TERM` có tương đương `docker stop` không?
+**Question 3.** Is `docker kill --signal=TERM` equivalent to `docker stop`?
 
-**Gợi ý:** Cả hai có thể bắt đầu bằng TERM, nhưng `docker stop` có cơ chế chờ và sau đó cưỡng bức kết thúc; lệnh `kill --signal=TERM` chỉ gửi tín hiệu đã chọn.
+**Hint:** Both may start with TERM, but `docker stop` waits and then forces termination; `kill --signal=TERM` only sends the selected signal.
 
-**Câu 4.** Tại sao ứng dụng trực tiếp ở PID 1 vẫn có thể không xử lý TERM đúng cách?
+**Question 4.** Why can an application directly at PID 1 still fail to handle TERM properly?
 
-**Gợi ý:** Linux có ngữ nghĩa đặc biệt cho PID 1; chương trình cần handler và logic cleanup thực sự.
+**Hint:** Linux has special semantics for PID 1; the program needs an actual handler and cleanup logic.
 
-**Câu 5.** Một container bị dừng với mã 137 và log không có thông báo shutdown. Bạn sẽ kiểm tra gì?
+**Question 5.** A container stopped with code 137 and logs show no shutdown messages. What will you check?
 
-**Gợi ý:** Xem PID 1, shell wrapper, cấu hình signal, `stop timeout`, `OOMKilled` và các sự kiện stop/kill gần thời điểm lỗi.
+**Hint:** Inspect PID 1, shell wrappers, signal configuration, `stop timeout`, `OOMKilled`, and recent stop/kill events around the failure time.
 
-**Câu 6.** Khi nào cần dùng supervisor thay cho `exec "$@"`?
+**Question 6.** When should a supervisor be used instead of `exec "$@"`?
 
-**Gợi ý:** Khi tiến trình đầu vào phải duy trì vai trò quản lý nhiều tiến trình con, forward tín hiệu và thu hồi chúng; cần đảm bảo supervisor có logic shutdown nhất quán.
+**Hint:** When the entrypoint must continue managing multiple child processes, forwarding signals, and reaping them; ensure the supervisor has consistent shutdown logic.
 
-## Kết luận
+## Conclusion
 
-Docker dừng Linux container bằng cách **gửi tín hiệu đến tiến trình chính**, thường là PID 1, rồi đợi trước khi cưỡng bức kết thúc. Nếu PID 1 là shell được tạo từ `CMD`/`ENTRYPOINT` hoặc script wrapper và không forward tín hiệu, ứng dụng bên dưới có thể không bao giờ nhận được `SIGTERM` để shutdown.
+Docker stops a Linux container by **sending a signal to its main process**, usually PID 1, and waiting before forcing termination. If PID 1 is a shell created by `CMD`/`ENTRYPOINT` or a wrapper script that does not forward signals, the underlying application may never receive `SIGTERM` to shut down.
 
-Để ứng dụng có vòng đời rõ ràng, hãy ưu tiên exec form, dùng `exec "$@"` khi script chỉ làm bước khởi tạo, xử lý signal trong chính ứng dụng và kiểm thử `docker stop` cùng log/exit code. Khi cần init hoặc supervisor, cần hiểu tiến trình nào nhận signal và ai chịu trách nhiệm chuyển tiếp, chờ và thu hồi tiến trình con. Đó là nền tảng để bảo vệ dữ liệu, rút ngắn thời gian triển khai và vận hành container ổn định.
+For a predictable application lifecycle, prefer exec form, use `exec "$@"` when a script only performs initialization, handle signals inside the application itself, and verify `docker stop` alongside logs and exit codes. When an init or supervisor is required, know which process receives the signal and who is responsible for forwarding, waiting on, and reaping child processes. That is the foundation for protecting data, shortening deployment times, and running containers reliably.

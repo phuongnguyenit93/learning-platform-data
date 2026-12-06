@@ -1,73 +1,73 @@
-# Thu thập logs, kết quả kiểm thử và thông tin container khi thất bại với Docker Compose
+# Collecting Logs, Test Results, and Container Info on Failure with Docker Compose
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một pipeline Docker Compose có thể thất bại ở nhiều giai đoạn: `compose.yaml` không hợp lệ, image build lỗi, service không tạo được container, database chưa sẵn sàng, một tiến trình kết thúc bất thường, healthcheck trả `unhealthy` hoặc một assertion của test thất bại. Nếu pipeline chỉ in `Job failed` rồi lập tức chạy `docker compose down`, người xử lý có thể không còn đủ thông tin để xác định nguyên nhân.
+A Docker Compose pipeline can fail at many stages: invalid `compose.yaml`, image build errors, failure to create service containers, unready databases, abnormal process exits, healthchecks returning `unhealthy`, or a failed test assertion. If a pipeline merely prints `Job failed` and immediately runs `docker compose down`, operators may be left without enough evidence to pinpoint the root cause.
 
-Trong chương **Kiểm thử và CI**, bài này tập trung vào khả năng **thu thập và bảo toàn bằng chứng khi stack Docker Compose nhiều container thất bại**. Mục tiêu không chỉ là “có log”, mà là biết **thu loại log nào, vào thời điểm nào, từ service/container nào, với mã thoát và kết quả test nào**.
+In the **Testing and CI** chapter, this lesson focuses on **collecting and preserving evidence when a multi-container Docker Compose stack fails**. The goal is not merely "having logs," but knowing **which logs to capture, when, from which service/container, and alongside which exit codes and test results**.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Phân biệt exit code của lệnh Compose, trạng thái tiến trình container, Docker healthcheck và kết quả assertion của test.
-2. Thiết kế gói artifact khi fail gồm stdout/stderr, `docker compose logs`, `ps -a`, trạng thái `docker inspect` đã lọc, JUnit XML, JSON summary và metadata phiên bản.
-3. Thu bằng chứng **trước** `down`, `rm` hoặc các bước cleanup xóa container; hiểu vì sao `run --rm` cần chuyển output/file kết quả ra host.
-4. Viết Bash CI với `trap EXIT` và mã lỗi được giữ nguyên, kể cả khi build, startup, test hay cleanup đều có thể thất bại.
-5. Dựng lab API Python + Redis + container `tester`, dùng network, named volume, healthcheck, runtime secret và profile `tests`.
-6. Tạo một assertion fail có kiểm soát, xuất `junit.xml`/`summary.json` rồi đọc lại các bằng chứng để tìm đúng tầng lỗi.
-7. Chẩn đoán exit code, health, OOM, restart loop, DNS, host port, quyền mount và trường hợp test không khởi động được.
-8. Thiết kế upload artifact của CI có retention và quyền truy cập phù hợp, tránh đưa secrets hoặc dữ liệu nhạy cảm vào logs.
-9. Ghi metadata đủ để một người khác tái hiện failure trên máy/runner khác.
+1. Distinguish Compose CLI exit codes, container process states, Docker healthchecks, and test assertion results.
+2. Design a failure artifact bundle including stdout/stderr, `docker compose logs`, `ps -a`, filtered `docker inspect` state, JUnit XML, JSON summary, and version metadata.
+3. Capture evidence **before** `down`, `rm`, or container-removing cleanup steps; understand why `run --rm` requires redirecting output and writing result files out to the host.
+4. Write Bash CI using `trap EXIT` and preserved error codes across build, startup, test, and cleanup failures.
+5. Build a Python API + Redis + `tester` container lab using networks, named volumes, healthchecks, runtime secrets, and profile `tests`.
+6. Trigger a controlled assertion failure, generate `junit.xml`/`summary.json`, and inspect the collected evidence to isolate the exact failing layer.
+7. Diagnose exit codes, health status, OOM events, restart loops, DNS, host ports, mount permissions, and failures where tests never start.
+8. Configure CI artifact uploads with appropriate retention and access controls while avoiding secrets or sensitive data in logs.
+9. Record sufficient metadata for another engineer to reproduce the failure on a different machine or runner.
 
-> Các ví dụ sử dụng Docker Compose v2 với Linux containers và Bash. Một số tham số CLI phụ thuộc phiên bản; kiểm tra `docker compose version` và `docker compose --help`. Các đoạn lab dùng dữ liệu demo, không phải cấu hình production có đầy đủ auth, giám sát và backup.
+> Examples use Docker Compose v2 with Linux containers and Bash. Some CLI flags depend on version; verify with `docker compose version` and `docker compose --help`. Lab snippets use demo data and are not production configurations with full auth, monitoring, and backups.
 
-## 1. Thất bại không phải lúc nào cũng thuộc container ứng dụng
+## 1. Failures Do Not Always Belong to the Application Container
 
-Một câu “integration test failed” chỉ là kết luận của pipeline, chưa phải nguyên nhân. Có ít nhất bốn tầng trạng thái:
+Saying "integration test failed" is only the pipeline's conclusion, not the root cause. There are at least four status layers:
 
-| Tầng | Nguồn đo | Câu hỏi được trả lời | Điều chưa được bảo đảm |
+| Layer | Measurement source | Question answered | What remains unproven |
 |---|---|---|---|
-| Compose CLI | Exit code của `config`, `build`, `up`, `run` | Lệnh được gọi đã thành công không? | Ứng dụng hoạt động đúng nghiệp vụ không? |
-| Process/container | `.State.Status`, `.State.ExitCode`, `RestartCount` | Tiến trình chính còn chạy hay đã thoát? | HTTP/SQL thực tế thành công không? |
-| Docker health | `.State.Health.Status` khi có healthcheck | Probe định kỳ đang pass hay fail? | Tất cả chức năng của ứng dụng đều đúng không? |
-| Test runner | Exit code, tên test, assertion, JUnit | Các phép thử được thực thi có đạt yêu cầu không? | Các luồng chưa được test đều đúng không? |
+| Compose CLI | Exit code of `config`, `build`, `up`, `run` | Did the invoked CLI operation succeed? | Whether the application behaves properly? |
+| Process/container | `.State.Status`, `.State.ExitCode`, `RestartCount` | Is the main process still running or has it exited? | Whether real HTTP/SQL requests succeed? |
+| Docker health | `.State.Health.Status` when healthcheck exists | Is the periodic probe passing or failing? | Whether all application features work? |
+| Test runner | Exit code, test names, assertions, JUnit | Did the executed test cases meet expectations? | Whether untested paths also work? |
 
-**Lưu ý đặc biệt:** `docker compose logs` trả exit code 0 nếu thao tác đọc log thành công, kể cả khi log chứa lỗi. `docker compose up -d` trả 0 cũng không có nghĩa integration test đã pass.
+**Special note:** `docker compose logs` returns exit code 0 whenever reading logs succeeds, even if the logs contain errors. Similarly, `docker compose up -d` returning 0 does not mean integration tests passed.
 
 ~~~mermaid
 flowchart TD
-    A["Bắt đầu CI job"] --> B["config -q"]
-    B --> C{"Hợp lệ?"}
-    C -->|Không| F1["Lỗi mô hình Compose<br/>có thể chưa có container"]
-    C -->|Có| D["build / up"]
-    D --> E{"Tạo và khởi động thành công?"}
-    E -->|Không| F2["Build, image, port,<br/>volume, secret hoặc startup"]
-    E -->|Có| H["Health và dependency"]
+    A["Start CI job"] --> B["config -q"]
+    B --> C{"Valid?"}
+    C -->|No| F1["Compose model error<br/>no containers may exist"]
+    C -->|Yes| D["build / up"]
+    D --> E{"Created and started?"}
+    E -->|No| F2["Build, image, port,<br/>volume, secret, or startup"]
+    E -->|Yes| H["Health and dependencies"]
     H --> I{"Ready?"}
-    I -->|Không| F3["Running/unhealthy,<br/>exited hoặc timeout"]
-    I -->|Có| T["Chạy test"]
-    T --> U{"Assertion pass?"}
-    U -->|Không| F4["Business/test failure"]
-    U -->|Có| P["PASS trong phạm vi test"]
-    F1 --> C0["Thu bằng chứng phù hợp"]
+    I -->|No| F3["Running/unhealthy,<br/>exited, or timeout"]
+    I -->|Yes| T["Run tests"]
+    T --> U{"Assertions pass?"}
+    U -->|No| F4["Business/test failure"]
+    U -->|Yes| P["PASS within test scope"]
+    F1 --> C0["Collect appropriate evidence"]
     F2 --> C0
     F3 --> C0
     F4 --> C0
 ~~~
 
-### Bảng lựa chọn bằng chứng theo giai đoạn
+### Evidence Selection by Failing Stage
 
-| Giai đoạn fail | Nguồn nên ưu tiên | Nguồn có thể chưa có |
+| Failing stage | Primary sources to inspect | Sources that may not exist yet |
 |---|---|---|
-| `docker compose config -q` | Output lệnh config, commit, Compose version, danh sách file cấu hình | Container logs, JUnit, Docker inspect |
-| Image pull/build | `startup.log` chứa output CLI, Dockerfile và revision, lỗi registry/dependency | API runtime logs nếu process chưa chạy |
-| Container create/start | Output `up`, `ps -a`, logs service, mount/port/network và trạng thái container | JUnit nếu tester chưa chạy |
-| Healthcheck/dependency | `ps -a`, trạng thái health, logs service, dependency status | Business assertions nếu Compose chặn tester |
-| Test assertion | Exit code test, JUnit, test console, JSON summary, logs và container state | Không được bỏ qua metadata runtime chỉ vì đã có JUnit |
-| Cleanup | `cleanup.log` và exit code gốc đã lưu | Không dùng mã cleanup để thay mã failure |
+| `docker compose config -q` | `config` output, commit, Compose version, list of config files | Container logs, JUnit, Docker inspect |
+| Image pull/build | `startup.log` with CLI output, Dockerfile and revision, registry/dependency errors | API runtime logs if the process never started |
+| Container create/start | `up` output, `ps -a`, service logs, mounts/ports/networks, and container state | JUnit if `tester` never ran |
+| Healthcheck/dependency | `ps -a`, health state, service logs, dependency status | Business assertions if Compose blocked `tester` |
+| Test assertion | Test exit code, JUnit, test console, JSON summary, logs, and container state | Do not ignore runtime metadata just because JUnit exists |
+| Cleanup | `cleanup.log` and preserved original exit code | Never replace the failure code with cleanup's code |
 
-## 2. Gói artifact tối thiểu để chẩn đoán
+## 2. Minimum Diagnostic Artifact Bundle
 
-Một gói hữu ích cho mỗi CI run có thể có:
+A useful bundle for every CI run can contain:
 
 ~~~text
 artifacts/
@@ -84,51 +84,51 @@ artifacts/
 └── cleanup.log
 ~~~
 
-| File | Nguồn | Ý nghĩa |
+| File | Source | Purpose |
 |---|---|---|
-| `config-check.log` | stdout/stderr của `docker compose config -q` | Vì sao cấu hình chưa hợp lệ nếu CI fail trước start. |
-| `startup.log` | stdout/stderr của `docker compose up -d --build` | Lỗi pull, build, mount, port binding hoặc container create/start. |
-| `test-console.log` | stdout/stderr của lệnh `docker compose run` | Lỗi tạo test container, import/traceback hoặc output test. |
-| `unittest-output.txt` | Text runner bên trong container tester | Tên test đã chạy, assertion fail và exception. |
-| `junit.xml` | Structured reporter của test runner | Test case/failure/error để nền tảng CI hiển thị. |
-| `summary.json` | Test runner | Tổng test, fail, error, skipped, thời gian và PASS/FAIL. |
-| `compose-ps.txt` | `docker compose ps -a` | Trạng thái từng service/container trước teardown. |
-| `container-state.txt` | `docker inspect --format` giới hạn field | Status, exit code, OOMKilled, health, restart count, thời điểm. |
-| `services.log` | `docker compose logs --timestamps --no-color` | Nhật ký các service, phụ thuộc và lỗi runtime. |
-| `metadata.txt` | UTC, commit, Docker/Compose version, exit code | Giúp tái hiện và so sánh CI runner. |
-| `cleanup.log` | Output teardown | Cho biết dọn project thành công không. |
+| `config-check.log` | stdout/stderr of `docker compose config -q` | Explains invalid configuration if CI fails before startup. |
+| `startup.log` | stdout/stderr of `docker compose up -d --build` | Pull, build, mount, port-binding, or container create/start failures. |
+| `test-console.log` | stdout/stderr of `docker compose run` | Failures creating the test container, imports/tracebacks, or test output. |
+| `unittest-output.txt` | Text runner inside `tester` container | Executed test names, assertion failures, and exceptions. |
+| `junit.xml` | Structured reporter from test runner | Per-case results/failures/errors for CI UI display. |
+| `summary.json` | Test runner | Total tests, failures, errors, skipped, duration, and PASS/FAIL. |
+| `compose-ps.txt` | `docker compose ps -a` | Per-service/container state before teardown. |
+| `container-state.txt` | Field-limited `docker inspect --format` | Status, exit code, OOMKilled, health, restart count, timestamps. |
+| `services.log` | `docker compose logs --timestamps --no-color` | Service logs, dependencies, and runtime errors. |
+| `metadata.txt` | UTC timestamp, commit, Docker/Compose version, exit code | Helps reproduce and compare CI runners. |
+| `cleanup.log` | Teardown output | Shows whether project cleanup succeeded. |
 
-Không phải lần chạy nào cũng có mọi file. Ví dụ, `config -q` fail trước khi tạo container thì không thể có JUnit của test chưa chạy. **Không có JUnit phải được hiểu theo giai đoạn lỗi**, không thể suy ra “không test nào fail”.
+Not every run produces every file. For example, if `config -q` fails before creating containers, no JUnit file can exist from tests that never ran. **A missing JUnit file must be interpreted by failing stage**, never as "zero tests failed."
 
-### Giữ thứ tự thu thập
+### Preserving Collection Order
 
 ~~~mermaid
 flowchart LR
-    A["config/build/up"] --> B["Chạy test"]
-    B --> C{"Kết quả?"}
-    C -->|FAIL| D["Lưu exit code gốc"]
-    D --> E["Chụp ps, logs, inspect<br/>và kết quả test"]
-    E --> F["Dọn container/network"]
-    C -->|PASS| G["Giữ summary/test result<br/>theo chính sách"]
+    A["config/build/up"] --> B["Run tests"]
+    B --> C{"Outcome?"}
+    C -->|FAIL| D["Save original exit code"]
+    D --> E["Capture ps, logs, inspect,<br/>and test results"]
+    E --> F["Clean up containers/network"]
+    C -->|PASS| G["Keep summary/test results<br/>per policy"]
     G --> F
-    F --> H["CI nhận mã thoát GỐC"]
+    F --> H["CI receives ORIGINAL exit code"]
 ~~~
 
-**Không chạy `down` trước khi inspect:** `docker compose down` thường dừng và xóa container/network của project. Sau đó `docker inspect` có thể trả “No such object” và logs thuộc container đó không còn đọc được qua Compose.
+**Never run `down` before `inspect`:** `docker compose down` typically stops and removes the project's containers and networks. Afterward, `docker inspect` can return "No such object" and logs for removed containers are no longer readable via Compose.
 
-**Không tin rằng `run --rm` giữ container test:** lệnh này xóa container one-shot sau khi xong. stdout/stderr cần được redirect ra host, còn file JUnit cần nằm trên bind mount hoặc được copy ra khi container còn tồn tại.
+**Do not expect `run --rm` to keep the test container:** it removes the one-off container on exit. Redirect stdout/stderr to the host, and write JUnit files to a bind mount or copy them out while the container still exists.
 
-## 3. Lab nhiều container: API, Redis và tester
+## 3. Multi-Container Lab: API, Redis, and Tester
 
-Lab có ba service:
+The lab has three services:
 
-- `redis`: lưu bộ đếm, dùng named volume `redis_data`, có healthcheck `redis-cli ping` và không publish cổng host.
-- `api`: Python HTTP server kết nối Redis qua DNS `redis`, có `/healthz`, `/greeting`, `/counter` và endpoint dùng demo token.
-- `tester`: one-shot container thuộc profile `tests`, chờ API healthy, chạy `unittest`, ghi kết quả vào `/artifacts` được bind mount ra host.
+- `redis`: stores a counter using named volume `redis_data`, healthcheck `redis-cli ping`, and no published host port.
+- `api`: Python HTTP server connecting to Redis via DNS `redis`, exposing `/healthz`, `/greeting`, `/counter`, and a demo-token endpoint.
+- `tester`: one-shot container in profile `tests`, waits for API healthy, runs `unittest`, and writes results into `/artifacts` bind-mounted from the host.
 
-Network `backend` nối các service. Demo token được cấp qua Compose secrets **chỉ** cho API và tester. Tất cả dữ liệu dùng trong lab đều giả lập.
+Network `backend` connects the services. The demo token is granted via Compose secrets **only** to API and tester. All lab data is synthetic.
 
-### 3.1. Cấu trúc project
+### 3.1. Project Structure
 
 ~~~text
 compose-ci-evidence/
@@ -149,7 +149,7 @@ compose-ci-evidence/
     └── run.sh
 ~~~
 
-Trên Linux/macOS/WSL với Bash:
+On Linux/macOS/WSL with Bash:
 
 ~~~bash
 mkdir -p api tests secrets artifacts ci
@@ -157,7 +157,7 @@ umask 077
 openssl rand -hex 24 > secrets/api_token.txt
 ~~~
 
-Nếu không có OpenSSL, tạo token random bằng công cụ an toàn tương đương. Không commit giá trị token, kể cả đây là bài lab.
+If OpenSSL is unavailable, generate a random token with an equivalent secure tool. Never commit token values, even for this lab.
 
 `.gitignore`:
 
@@ -175,9 +175,9 @@ __pycache__/
 API_PORT=8080
 ~~~
 
-`.gitignore` chỉ ngăn file chưa được track; nó **không thu hồi** secret đã từng commit. Với production cần rotation, phân quyền và audit thực tế.
+`.gitignore` only prevents untracked files from being committed; it **does not revoke** secrets already committed earlier. Production requires rotation, access control, and real auditing.
 
-## 4. API Python: vừa có readiness, vừa có logic để kiểm thử
+## 4. Python API: Both Readiness and Testable Logic
 
 `api/requirements.txt`:
 
@@ -203,7 +203,7 @@ EXPOSE 8000
 CMD ["python", "-u", "/app/app.py"]
 ~~~
 
-Cài dependency trước khi copy mã nguồn giúp bước `pip install` có thể dùng build cache khi chỉ sửa `app.py`. Đây là demo dùng image tag và một dependency trực tiếp; môi trường CI cần tái hiện cao nên pin digest và khóa dependency bắc cầu.
+Installing dependencies before copying application code lets `pip install` reuse build cache when only `app.py` changes. This demo uses an image tag and one direct dependency; CI environments needing high reproducibility should pin digests and lock transitive dependencies.
 
 `api/app.py`:
 
@@ -287,7 +287,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(503, {"error": "redis unavailable"})
 
     def log_message(self, fmt, *args):
-        # Không log authorization header hoặc nội dung token.
+        # Never log authorization headers or token contents.
         print("api:", fmt % args, flush=True)
 
 
@@ -296,17 +296,17 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-| Endpoint | Chức năng | Failure cần phân biệt |
+| Endpoint | Function | Failures to distinguish |
 |---|---|---|
-| `GET /healthz` | `PING` Redis trước khi trả HTTP 200. | Process có thể running nhưng Redis timeout khiến health unhealthy. |
-| `GET /greeting` | Trả greeting từ environment. | Test fail khi expectation khác response dù API healthy. |
-| `GET /counter` | Đọc bộ đếm lưu Redis. | Dữ liệu volume cũ có thể làm counter khác 0. |
-| `POST /counter` | Tăng bộ đếm Redis. | Kiểm thử có thể xác nhận tăng tương đối. |
-| `GET /private/ping` | So sánh header với token demo được mount. | Sai credential dẫn tới HTTP 403; không cần in token để debug. |
+| `GET /healthz` | `PING`s Redis before returning HTTP 200. | Process may be running while Redis timeout makes health unhealthy. |
+| `GET /greeting` | Returns greeting from environment. | Test fails when expectation mismatches response despite healthy API. |
+| `GET /counter` | Reads counter stored in Redis. | Stale volume data can leave counter non-zero. |
+| `POST /counter` | Increments Redis counter. | Tests can verify relative increment. |
+| `GET /private/ping` | Compares header against mounted demo token. | Wrong credential returns HTTP 403; never log token to debug. |
 
-API này dành cho local/CI: Redis chưa có authentication, endpoint counter chưa có phân quyền. Chỉ publish loopback theo Compose, không dùng như API production có dữ liệu người dùng.
+This API is for local/CI use: Redis lacks authentication and the counter endpoint has no authorization. Publish only to loopback per Compose, and never use it as a production API holding user data.
 
-## 5. Test case và kết quả có cấu trúc
+## 5. Test Cases and Structured Results
 
 `tests/test_e2e.py`:
 
@@ -361,13 +361,13 @@ class ComposeIntegrationTests(unittest.TestCase):
         self.assertIs(data["ok"], True)
 ~~~
 
-Đây là bốn phép thử **tương đối độc lập**. Test counter không giả định Redis ban đầu rỗng vì named volume có thể giữ state cũ. Test token dùng header, không in credential. `EXPECTED_GREETING` cho phép giả lập một assertion fail có kiểm soát mà không cần làm hỏng API.
+These four checks are **relatively independent**. The counter test avoids assuming Redis starts empty because a named volume may preserve prior state. The token test sends a header without printing the credential. `EXPECTED_GREETING` allows simulating a controlled assertion failure without breaking the API.
 
-### Vì sao cần JUnit thay vì chỉ một exit code?
+### Why Use JUnit Instead of Just an Exit Code?
 
-Exit code nonzero chỉ nói rằng tập test không đạt. `junit.xml` cho CI biết test case nào fail/error, còn `unittest-output.txt` giữ traceback. `summary.json` tạo tổng quan dễ đọc bằng máy. Nếu test container không được tạo hoặc reporter chết quá sớm, JUnit có thể thiếu; khi đó phải xem `test-console.log` và `startup.log`.
+A non-zero exit code only says the suite did not pass. `junit.xml` tells CI which specific test case failed/errored, while `unittest-output.txt` preserves tracebacks. `summary.json` gives a machine-readable overview. If the test container never started or the reporter crashed early, JUnit will be absent; in that case inspect `test-console.log` and `startup.log`.
 
-Python standard library `unittest` có runner text; lab bổ sung một reporter XML nhỏ thay vì yêu cầu plugin ngoài.
+Python's standard library `unittest` provides a text runner; the lab adds a small XML reporter to avoid external plugin dependencies.
 
 `tests/run_tests.py`:
 
@@ -473,11 +473,11 @@ if __name__ == "__main__":
     main()
 ~~~
 
-**Cần nhớ:** Reporter này minh họa JUnit cơ bản, không có time cho từng testcase hay đầy đủ metadata của một JUnit plugin chuyên dụng. Nó vẫn giữ một bất biến quan trọng: **`result.wasSuccessful() == False` thì process trả nonzero**, không ghi XML rồi cố tình thoát 0.
+**Remember:** this reporter demonstrates basic JUnit output without per-testcase timing or all metadata of a full-featured JUnit plugin. It upholds one critical invariant: **when `result.wasSuccessful() == False`, the process exits non-zero**, never writing XML and then exiting 0.
 
-Các file sinh ở `/artifacts` là bind mount ra host. Nhờ vậy chúng còn tồn tại ngay cả khi `docker compose run --rm` xóa container tester.
+Files written to `/artifacts` land on a host bind mount, so they survive even after `docker compose run --rm` deletes the `tester` container.
 
-## 6. Compose file đầy đủ
+## 6. Complete Compose File
 
 `compose.yaml`:
 
@@ -558,18 +558,18 @@ secrets:
     file: ./secrets/api_token.txt
 ~~~
 
-Tại đây:
+Here:
 
-- API gọi Redis qua `redis:6379`, tester gọi API qua `api:8000`. Đây là **container port** trong `backend`, không phải host port.
-- Redis không có `ports`, chỉ API được publish trên `127.0.0.1:8080` cho local debugging.
-- API có `API_TOKEN_FILE` để đọc file secret; cả API và tester đều được grant `api_token`. Redis không được cấp.
-- `depends_on: service_healthy` giúp tester chờ readiness API khi khởi động. Nó **không tự bảo đảm các assertion sẽ pass**, cũng không thay retry của ứng dụng sau startup.
-- `redis_data` giữ counter qua recreate. Nếu job CI cần state hoàn toàn sạch, dùng project/volume riêng.
-- Profile `tests` giúp tester không chạy cùng `up -d api` bình thường; service vẫn có thể được nhắm đích trực tiếp.
+- API calls Redis at `redis:6379`, and tester calls API at `api:8000`. These are **container ports** on `backend`, not host ports.
+- Redis defines no `ports`; only API publishes `127.0.0.1:8080` for local debugging.
+- API sets `API_TOKEN_FILE` to read the secret file; both API and tester receive `api_token`. Redis does not.
+- `depends_on: service_healthy` makes tester wait for API readiness at startup. It **does not guarantee assertions will pass**, nor replace post-startup application retries.
+- `redis_data` preserves the counter across recreates. If a CI job needs completely clean state, use a separate project/volume.
+- Profile `tests` prevents tester from running on a normal `up -d api`; the service can still be targeted explicitly.
 
-## 7. Chạy thủ công và thu test output
+## 7. Running Manually and Capturing Test Output
 
-Kiểm tra cấu hình và dựng stack:
+Validate config and start the stack:
 
 ~~~bash
 docker compose version
@@ -579,7 +579,7 @@ docker compose ps -a
 docker compose logs --no-color --timestamps --tail=80 redis api
 ~~~
 
-Kiểm tra API từ host:
+Test the API from the host:
 
 ~~~bash
 docker compose port api 8000
@@ -588,16 +588,16 @@ curl -i http://127.0.0.1:8080/greeting
 curl -i http://127.0.0.1:8080/counter
 ~~~
 
-Kỳ vọng `/healthz` trả HTTP 200, `/greeting` trả `xin-chao`, còn counter là số nguyên có thể khác 0 nếu volume đã lưu dữ liệu.
+Expect `/healthz` to return HTTP 200, `/greeting` to return `xin-chao`, and counter to be an integer (possibly non-zero if the volume already holds data).
 
-Chạy tester:
+Run tester:
 
 ~~~bash
 mkdir -p artifacts
 docker compose --profile tests run --rm -T tester
 ~~~
 
-Nếu thành công, `summary.json` có `"status": "PASS"` và `junit.xml` có các `testcase`. Để giữ cả stdout/stderr của container one-shot:
+On success, `summary.json` shows `"status": "PASS"` and `junit.xml` lists all `testcase` elements. To preserve both stdout/stderr of the one-off container:
 
 ~~~bash
 if docker compose --profile tests run --rm -T tester \
@@ -610,11 +610,11 @@ fi
 printf 'tester exit code: %s\n' "$test_rc"
 ~~~
 
-Cách viết `if` tránh việc shell có `set -e` thoát quá sớm trước khi lưu mã lỗi. Sau `run --rm`, container tester đã bị xóa; đừng giả định `docker compose logs tester` hoặc `docker inspect tester` sẽ có đủ dữ liệu.
+The `if` wrapper prevents shells running with `set -e` from exiting early before saving the exit code. After `run --rm`, the `tester` container is removed; never assume `docker compose logs tester` or `docker inspect tester` will still yield full details.
 
-### Tạo assertion failure có kiểm soát
+### Triggering a Controlled Assertion Failure
 
-Trong Bash:
+In Bash:
 
 ~~~bash
 if EXPECTED_GREETING=sai-khac \
@@ -627,14 +627,14 @@ fi
 printf 'tester exit code: %s\n' "$test_rc"
 ~~~
 
-Kết quả mong đợi:
+Expected result:
 
-- `test_02_greeting` fail: giá trị API là `xin-chao`, kỳ vọng test là `sai-khac`.
-- `junit.xml` có phần tử `failure`; `summary.json` ghi `FAIL`.
-- `unittest-output.txt` có assertion mismatch; `test-console.log` giữ output lệnh Compose/test.
-- Tester trả nonzero, nhưng API/Redis có thể vẫn running/healthy. Điều này cho thấy **test assertion** và **Docker health** là hai loại bằng chứng độc lập.
+- `test_02_greeting` fails: API returns `xin-chao`, while test expects `sai-khac`.
+- `junit.xml` contains a `failure` element; `summary.json` records `FAIL`.
+- `unittest-output.txt` records the assertion mismatch; `test-console.log` captures the Compose/test output.
+- Tester returns non-zero, while API/Redis may remain running/healthy. This shows **test assertions** and **Docker health** are independent forms of evidence.
 
-Kiểm tra:
+Inspect:
 
 ~~~bash
 cat artifacts/summary.json
@@ -643,9 +643,9 @@ docker compose ps -a
 docker compose logs --timestamps --no-color --tail=80 api redis
 ~~~
 
-## 8. Tập lệnh CI với `trap EXIT` và bảo toàn exit code
+## 8. CI Script with `trap EXIT` and Exit Code Preservation
 
-Một bẫy nguy hiểm:
+A dangerous pitfall:
 
 ~~~bash
 docker compose --profile tests run --rm -T tester
@@ -653,9 +653,9 @@ docker compose down
 exit $?
 ~~~
 
-Ở đây `$?` cuối thường là mã của `down`, không phải tester. Nếu test fail còn cleanup thành công, pipeline có thể **báo PASS sai**. Với `set -e`, script có thể thoát ngay khi test fail, trước khi kịp đọc logs.
+Here the final `$?` usually reflects `down`'s exit code, not `tester`'s. If tests fail yet cleanup succeeds, the pipeline can **report a false PASS**. With `set -e`, the script may exit immediately when tests fail before collecting logs.
 
-File `ci/run.sh` dưới đây giải quyết cả hai:
+`ci/run.sh` below solves both issues:
 
 ~~~bash
 #!/usr/bin/env bash
@@ -668,7 +668,7 @@ collect_on_exit() {
   local original_rc="$1"
   trap - EXIT
 
-  # Metadata cho việc tái hiện; không dump environment.
+  # Metadata for reproduction; never dump full environment.
   {
     printf 'finished_utc=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     printf 'git_commit=%s\n' \
@@ -682,14 +682,14 @@ collect_on_exit() {
   if [ "$original_rc" -ne 0 ]; then
     echo "Collecting failure evidence (exit=$original_rc)" >&2
 
-    # PHẢI thu trước khi down xóa các container.
+    # MUST collect before down deletes containers.
     "${compose[@]}" ps -a \
       > artifacts/compose-ps.txt 2>&1 || true
 
     "${compose[@]}" logs --timestamps --no-color --tail=300 \
       > artifacts/services.log 2>&1 || true
 
-    # Chọn field trạng thái; không đưa nguyên docker inspect vào CI.
+    # Pick specific status fields; never dump full docker inspect in CI.
     : > artifacts/container-state.txt
     container_ids="$("${compose[@]}" ps -a -q 2>/dev/null || true)"
 
@@ -700,7 +700,7 @@ collect_on_exit() {
     done
   fi
 
-  # Cleanup thành công hay lỗi đều KHÔNG được ghi đè lỗi gốc.
+  # Whether cleanup succeeds or fails, it MUST NOT overwrite the original error.
   "${compose[@]}" --profile tests down --remove-orphans \
     > artifacts/cleanup.log 2>&1 || true
 
@@ -729,46 +729,46 @@ else
 fi
 ~~~
 
-### Giải thích bất biến của script
+### Explaining the Script's Invariants
 
-1. `set -Eeuo pipefail` dừng execution path thông thường nếu một lệnh bắt buộc fail.
-2. `trap 'collect_on_exit "$?"' EXIT` nhận exit code mà script đang mang khi thoát.
-3. `original_rc` được giữ trong biến riêng. Các lệnh thu log/cleanup có `|| true` để failure ở bước chẩn đoán không che mất nguyên nhân đầu tiên.
-4. `ps -a`, `logs` và `inspect` chạy **trước** `down`. Sau `down` có thể không còn container để lấy trạng thái.
-5. `docker inspect --format` chỉ lấy trạng thái, exit, OOM, health, restart và timestamp; không dump toàn bộ environment/mounts.
-6. stdout/stderr của `up` và `run` được lưu **trực tiếp từ lệnh Compose**, nên lỗi xảy ra trước khi ứng dụng ghi log vẫn có artifact.
-7. File JUnit/summary nằm trên bind mount. Nếu tester chưa chạy vì config/build lỗi, hai file có thể không tồn tại; hãy đọc `config-check.log` hoặc `startup.log`.
-8. Cuối cùng `exit "$original_rc"` khiến CI biết đúng PASS/FAIL của giai đoạn bắt buộc.
+1. `set -Eeuo pipefail` stops normal execution if a required command fails.
+2. `trap 'collect_on_exit "$?"' EXIT` receives the exit code the script is carrying on exit.
+3. `original_rc` is stored in its own variable. Log-collection and cleanup commands carry `|| true` so diagnostic failures do not mask the primary failure.
+4. `ps -a`, `logs`, and `inspect` run **before** `down`. After `down`, containers may no longer exist to inspect.
+5. `docker inspect --format` extracts only status, exit code, OOM, health, restarts, and timestamps; it never dumps full environments or mounts.
+6. stdout/stderr of `up` and `run` are captured **directly from the Compose CLI**, ensuring errors occurring before the application logs anything still leave artifacts.
+7. JUnit/summary files live on a bind mount. If `tester` never ran due to config/build failure, those files will not exist; inspect `config-check.log` or `startup.log`.
+8. Finally `exit "$original_rc"` returns the real PASS/FAIL status of the mandatory stage to CI.
 
-Lệnh `docker compose logs -f` **không phù hợp** trong trap này vì nó có thể tiếp tục theo dõi vô hạn và khiến job treo. Hãy lấy snapshot hữu hạn bằng `--tail` và không dùng `-f`.
+`docker compose logs -f` is **unsuitable** inside this trap because it follows logs indefinitely and hangs the job. Take a finite snapshot with `--tail` and omit `-f`.
 
-### Chạy script
+### Running the Script
 
 ~~~bash
-# Trường hợp pass:
+# Passing case:
 bash ci/run.sh
 
-# Trường hợp fail có kiểm soát:
+# Controlled failing case:
 EXPECTED_GREETING=sai-khac bash ci/run.sh
 ~~~
 
-Ở trường hợp fail, script phải trả nonzero và giữ được test output, logs, `ps` và container metadata **trước khi down**.
+In the failing case, the script must exit non-zero while preserving test output, logs, `ps`, and container metadata **before `down`**.
 
-**Quan trọng về run cũ:** lab ghi artifact dưới tên cố định. Trên CI thực tế, nên dùng workspace/đường dẫn artifact riêng mỗi job/run; nếu chạy nhiều lần trên cùng thư mục, một `junit.xml` cũ có thể còn đó khi lần mới fail **trước khi tester khởi động**. Đừng gán artifact cũ cho run mới chỉ vì file vẫn tồn tại. Dùng workspace sạch hoặc cơ chế đặt tên theo run ID đã được kiểm tra an toàn.
+**Important about previous runs:** the lab writes artifacts to fixed filenames. In real CI, use a dedicated workspace/artifact path per job/run; rerunning in the same folder can leave an old `junit.xml` behind when a new run fails **before `tester` starts**. Never attribute stale artifacts to a new run merely because the file exists. Use clean workspaces or safely validated run-ID paths.
 
-## 9. Đọc artifacts theo thứ tự, không chỉ đọc file lớn nhất
+## 9. Reading Artifacts in Order, Not Just the Largest File
 
-Sau khi một job fail, nên kiểm tra:
+After a job fails, inspect in order:
 
-1. **`metadata.txt`**: commit, Compose/Docker version, thời điểm UTC, exit code gốc.
-2. **`config-check.log` và `startup.log`**: lệnh đã đi qua giai đoạn config/build/start chưa?
-3. **`summary.json`/`junit.xml`/`unittest-output.txt`** nếu test runner chạy: test nào fail, đó là assertion hay exception?
-4. **`compose-ps.txt`/`container-state.txt`**: container nào exited/unhealthy/restarting; exit/OOM/health ra sao?
-5. **`services.log`**: lỗi dependency, readiness, connection hoặc exception quanh thời gian fail.
-6. **`test-console.log`**: lỗi tạo test container, exception stdout/stderr hoặc runner không thể viết artifact.
-7. **Nguồn mã tại commit tương ứng**: kiểm tra cấu hình test, environment được cho phép và cách tái hiện.
+1. **`metadata.txt`**: commit, Compose/Docker versions, UTC timestamp, original exit code.
+2. **`config-check.log` and `startup.log`**: did the pipeline pass config/build/startup?
+3. **`summary.json`/`junit.xml`/`unittest-output.txt`** if the test runner ran: which test failed, and was it an assertion or an exception?
+4. **`compose-ps.txt`/`container-state.txt`**: which container exited, went unhealthy, or entered a restart loop; exit code, OOM, health?
+5. **`services.log`**: dependency, readiness, connection errors, or exceptions around the failure timestamp.
+6. **`test-console.log`**: errors creating the test container, stdout/stderr exceptions, or failure writing artifacts.
+7. **Source at the matching commit**: verify test config, allowed environment variables, and reproduction steps.
 
-Ví dụ một run có thể ghi:
+For example, a run might record:
 
 ~~~text
 summary.json:
@@ -782,13 +782,13 @@ container-state.txt:
   redis status=running health=healthy
 ~~~
 
-Đây là output minh họa, không phải phép đo đã chạy trên máy hiện tại. Diễn giải hợp lý: **assertion của test không khớp dữ liệu trả về**, chưa có bằng chứng Redis crash. Nên kiểm tra `EXPECTED_GREETING` trước khi restart Redis.
+This is illustrative output, not a live run from the current machine. Reasonable diagnosis: **a test assertion mismatched the returned data**, with no evidence Redis crashed. Check `EXPECTED_GREETING` before restarting Redis.
 
-Ngược lại, nếu `startup.log` chứa lỗi bind host port và `junit.xml` không xuất hiện, failure xảy ra **trước khi test được chạy**. Không ghi “0 test failures → PASS”.
+Conversely, if `startup.log` shows a host port binding failure and `junit.xml` is absent, the failure occurred **before tests ran**. Never report "0 test failures → PASS."
 
-## 10. `docker compose logs`: chọn đúng log và thời điểm
+## 10. `docker compose logs`: Choosing the Right Logs and Timing
 
-### 10.1. Lệnh cơ bản
+### 10.1. Basic Commands
 
 ~~~bash
 docker compose logs
@@ -796,44 +796,44 @@ docker compose logs api redis
 docker compose logs --no-color --timestamps --tail=100 api redis
 ~~~
 
-| Cách gọi | Lợi ích | Giới hạn |
+| Invocation | Benefit | Limitation |
 |---|---|---|
-| `logs api redis` | Chọn service liên quan đến lỗi dependency. | Có thể bỏ sót lỗi ở service khác nếu chọn quá hẹp. |
-| `--timestamps` | Đối chiếu thời điểm giữa các service. | Clock, buffer và độ trễ ghi log vẫn có thể khác nhau. |
-| `--no-color` | File log dễ grep/hiển thị hơn trong CI. | Không tự lọc dữ liệu nhạy cảm. |
-| `--tail=100` | Không tạo artifact quá lớn. | Có thể mất nguyên nhân ở đầu quá trình startup. |
-| `--since` khi phiên bản hỗ trợ | Chỉ lấy một khoảng thời gian liên quan. | Cần thống nhất thời gian UTC/time zone. |
-| `-f`/`--follow` | Theo dõi log tương tác khi debug. | **Không đặt trong trap collect hữu hạn** nếu chưa có timeout. |
+| `logs api redis` | Focuses on services related to dependency errors. | Can miss errors in other services if narrowed too tightly. |
+| `--timestamps` | Correlates event timing across services. | Clocks, buffers, and flush delays can still differ. |
+| `--no-color` | Cleaner logs for grepping and CI display. | Does not redact sensitive data. |
+| `--tail=100` | Prevents overly large artifacts. | Can truncate root causes from early startup. |
+| `--since` when supported | Captures only a relevant time window. | Requires consistent UTC/timezone handling. |
+| `-f`/`--follow` | Interactive live tailing during debugging. | **Never place in a finite collection trap** without a timeout. |
 
-Trong môi trường phát triển, người dùng có thể chạy:
+During local development, you can run:
 
 ~~~bash
 docker compose logs -f --tail=50 api
 ~~~
 
-Nhưng `-f` tiếp tục nghe log trong khi service hoạt động. Nếu dùng trong `trap EXIT` của CI mà không dừng, pipeline có thể **treo ngay ở bước thu thập lỗi**. Script của bài cố ý chụp snapshot `logs --tail`, không theo dõi liên tục.
+However, `-f` keeps streaming as long as the service runs. Placing it inside a CI `EXIT` trap without stopping causes the pipeline to **hang at the failure-collection step**. The lesson script intentionally takes a bounded `logs --tail` snapshot instead of following.
 
-### 10.2. Log process khác output của Compose CLI
+### 10.2. Process Logs Differ from Compose CLI Output
 
-`docker compose logs api` chủ yếu cho biết stdout/stderr của process trong container theo logging driver. Nó không bảo đảm chứa:
+`docker compose logs api` mainly captures stdout/stderr from processes inside the container per the logging driver. It does not guarantee capturing:
 
-- Lỗi cú pháp Compose xảy ra trước khi có container.
-- Lỗi Dockerfile, pip install, image pull hoặc registry.
-- Lỗi host port bị chiếm, không tạo được network/volume, file secret không tồn tại.
-- Lỗi khi tạo tester one-shot trước khi process Python chạy.
-- Output của tester đã bị `run --rm` xóa nếu không được redirect ra host.
+- Compose syntax errors occurring before containers exist.
+- Dockerfile, `pip install`, image pull, or registry errors.
+- Host port collisions, network/volume creation failures, or missing secret files.
+- Failures creating the one-off `tester` container before Python starts.
+- Output of `tester` removed by `run --rm` unless redirected to the host.
 
-Vì vậy `config-check.log`, `startup.log` và `test-console.log` là những nguồn **bổ sung bắt buộc**. Chỉ thu service logs là chưa đủ để tìm nguyên nhân một pipeline không dựng được stack.
+Therefore `config-check.log`, `startup.log`, and `test-console.log` are **mandatory supplements**. Service logs alone are insufficient when a pipeline fails to stand up the stack.
 
-### 10.3. Khi file `services.log` rỗng
+### 10.3. When `services.log` Is Empty
 
-Đừng mặc định ứng dụng không có lỗi. Hãy hỏi: container đã được tạo chưa? `docker compose down` có chạy quá sớm không? Có đang dùng đúng project name/Docker context không? Logging driver có cho phép đọc log bằng Docker CLI theo cách mong đợi không? Process có crash trước khi logger ghi dòng nào không?
+Do not assume the application had no errors. Ask: were containers even created? Did `docker compose down` run too early? Are you using the exact project name and Docker context? Does the logging driver allow reading logs back via Docker CLI? Did the process crash before writing a single line?
 
-Khi cần, kiểm tra chính sách logging/rotation của Docker Engine và hệ thống log tập trung được tổ chức triển khai. Một số log có thể bị rotate hoặc không còn trong phạm vi `docker compose logs`. Thu output `up` ngay từ đầu giúp giảm phụ thuộc vào việc container đã từng chạy.
+When needed, check Docker Engine's logging/rotation policy and your organization's centralized logging system. Some logs may be rotated or outside `docker compose logs`'s scope. Capturing `up` output from the start reduces reliance on whether containers ever ran.
 
-### 10.4. Thời gian và correlation ID
+### 10.4. Timestamps and Correlation IDs
 
-Một log có timestamp chưa đủ chứng minh thứ tự nhân quả tuyệt đối giữa các container. Nếu ứng dụng hỗ trợ, dùng request/trace ID để nối gateway, API và worker:
+Timestamped logs alone do not prove strict causal ordering across containers. Where the application supports it, use request/trace IDs to link gateway, API, and worker entries:
 
 ~~~text
 gateway request_id=r42 path=/api/items status=503
@@ -841,28 +841,28 @@ api     request_id=r42 redis_operation=INCR result=timeout
 redis   ... resource pressure ...
 ~~~
 
-Đây là cấu trúc log minh họa, không phải output lab. ID không được chứa password/token hoặc dữ liệu người dùng nhạy cảm. Chuẩn hóa UTC và mức log để việc so sánh CI run dễ hơn.
+This is an illustrative log format, not lab output. Never put passwords, tokens, or sensitive user data inside correlation IDs. Standardize on UTC and log levels to simplify comparing CI runs.
 
-## 11. Thu thông tin container bằng `ps` và `inspect`
+## 11. Collecting Container Info with `ps` and `inspect`
 
-### 11.1. `ps -a` phải chạy trước cleanup
+### 11.1. `ps -a` Must Run Before Cleanup
 
 ~~~bash
 docker compose ps -a
 docker compose ps -a -q
 ~~~
 
-Cờ `-a` giúp nhìn các container đã exited, không chỉ process đang running. Khi Compose không tạo được container vì config/build fail, danh sách rỗng là trạng thái hợp lý — **không có nghĩa toàn bộ test pass**.
+The `-a` flag reveals exited containers, not just running ones. When Compose fails to create containers due to config/build failures, an empty list is expected — **it never means all tests passed**.
 
-### 11.2. `docker inspect` phải có phạm vi field rõ ràng
+### 11.2. Scope `docker inspect` to Explicit Fields
 
-Lệnh sau không phù hợp làm default của artifact uploader:
+The following command is unsuitable as a default artifact uploader:
 
 ~~~bash
 docker inspect "$cid" > artifacts/full-inspect.json
 ~~~
 
-Nó có thể chứa environment, labels, mounts, host paths và các thông tin nội bộ. Trong lab, chỉ lấy trạng thái:
+It can expose environment variables, labels, mounts, host paths, and internal metadata. In the lab, extract only state fields:
 
 ~~~bash
 cid="$(docker compose ps -a -q api)"
@@ -871,34 +871,34 @@ docker inspect --format \
   "$cid"
 ~~~
 
-Một kết quả minh họa:
+Sample output:
 
 ~~~text
 /compose-ci-evidence-api-1 status=running exit=0 oom=false restarts=0 health=healthy
 ~~~
 
-Cú pháp `if .State.Health` tránh giả định container nào cũng có healthcheck. Lệnh `inspect` chỉ thành công khi container còn tồn tại. Với tester đã `run --rm`, không thể lấy lại metadata container sau khi nó bị xóa — đó là lý do phải lưu exit/test console/JUnit ngay khi chạy.
+Checking `if .State.Health` avoids assuming every container defines a healthcheck. `inspect` succeeds only while the container still exists. For a `tester` container removed by `run --rm`, container metadata cannot be queried afterward — which is why exit code, test console, and JUnit must be captured during execution.
 
-### 11.3. Phân biệt exit code, OOM và health
+### 11.3. Distinguishing Exit Codes, OOM, and Health
 
-| Dấu hiệu | Cách hiểu thận trọng | Điều cần kiểm tra thêm |
+| Signal | Careful interpretation | Additional checks needed |
 |---|---|---|
-| `Exited (0)` | Process kết thúc và báo mã thành công. | Test thực sự có chạy assertion không, JUnit nói gì? |
-| `Exited (1)` | Process báo lỗi chung. | Traceback, logs, config và quyền mount/secret. |
-| `Exited (137)` | Thường là kết thúc bởi `SIGKILL` (128 + 9). | OOM, timeout khi stop, người vận hành kill hoặc nguyên nhân khác. |
-| `Exited (143)` | Thường là `SIGTERM` (128 + 15). | Stop có chủ đích hay crash, ứng dụng cleanup đúng chưa? |
-| `running + unhealthy` | PID 1 còn sống, probe health thất bại. | Probe logic, timeout, DNS, dependencies và application logs. |
-| `restarting`/restart count tăng | Runtime đang thử restart process theo policy. | Lỗi lặp ở startup, configuration, tài nguyên. |
+| `Exited (0)` | Process exited reporting success. | Did tests actually run assertions; what does JUnit say? |
+| `Exited (1)` | Process reported a general error. | Tracebacks, logs, config, and mount/secret permissions. |
+| `Exited (137)` | Usually terminated by `SIGKILL` (128 + 9). | OOM, stop timeout, manual kill, or another cause. |
+| `Exited (143)` | Usually terminated by `SIGTERM` (128 + 15). | Intentional stop vs. crash; did app clean up cleanly? |
+| `running + unhealthy` | PID 1 is alive, health probe is failing. | Probe logic, timeouts, DNS, dependencies, and app logs. |
+| `restarting`/rising restart count | Runtime is restarting the process per policy. | Repeated startup, configuration, or resource errors. |
 
-**Exit code 137 không đủ chứng minh container bị OOM kill.** Đối chiếu `.State.OOMKilled`, sự kiện runtime, memory limit và điều kiện host. Docker health status `unhealthy` không tự khiến Docker Engine restart container theo restart policy thông thường.
+**Exit code 137 alone does not prove an OOM kill.** Cross-check `.State.OOMKilled`, runtime events, memory limits, and host conditions. Docker health status `unhealthy` does not make Docker Engine restart the container under normal restart policies.
 
-Healthcheck có thể có output trong `.State.Health.Log`, nhưng output này có thể lộ URL/token nếu probe được viết kém. Artifact mặc định chỉ nên lấy health **status**; muốn lấy health log chi tiết cần kiểm soát nội dung/quyền.
+Healthchecks can store output in `.State.Health.Log`, which might expose URLs/tokens if a probe was poorly written. Default artifacts should collect only health **status**; if collecting detailed health logs, control their contents and access carefully.
 
-## 12. Trường hợp thất bại và nguồn bằng chứng tương ứng
+## 12. Failure Scenarios and Their Matching Evidence Sources
 
-### A — Cấu hình Compose sai
+### A — Invalid Compose Configuration
 
-Đoạn dưới cố ý sai kiểu dữ liệu:
+The snippet below intentionally uses an invalid field type:
 
 ~~~yaml
 services:
@@ -907,31 +907,31 @@ services:
       invalid_key: "8080:8000"
 ~~~
 
-Nếu `docker compose config -q` fail, không nên đợi API logs hay JUnit; có thể chưa tạo được container. Đọc `config-check.log`, revision và Compose version. Sửa YAML trong bản sao lab, không xóa named volume chỉ để khắc phục syntax.
+If `docker compose config -q` fails, do not look for API logs or JUnit; containers were likely never created. Read `config-check.log`, commit revision, and Compose version. Fix YAML in a lab copy; never delete named volumes just to fix syntax errors.
 
-### B — Lỗi image pull/build
+### B — Image Pull/Build Failure
 
-Nếu dependency Python không tải được, registry lỗi hoặc Dockerfile syntax sai, output `startup.log` thường quan trọng hơn `services.log`. Process API có thể chưa từng chạy để ghi log.
+If a Python dependency fails to download, the registry errors, or Dockerfile syntax is invalid, `startup.log` matters far more than `services.log`. The API process may never have started to write any logs.
 
-### C — Container chạy nhưng healthcheck fail
+### C — Container Running Yet Healthcheck Fails
 
-Nếu API đang chạy nhưng Redis hostname sai hoặc Redis bị timeout, `depends_on` có thể không cho tester bắt đầu. Kiểm tra `compose-ps.txt`, `container-state.txt` và `services.log`; thiếu JUnit ở lần chạy ấy không tự là lỗi reporter.
+If API is running while the Redis hostname is wrong or Redis times out, `depends_on` can block `tester` from starting. Inspect `compose-ps.txt`, `container-state.txt`, and `services.log`; missing JUnit on that run is not a reporter bug.
 
-### D — Tester fail nhưng API/Redis healthy
+### D — Tester Fails While API/Redis Are Healthy
 
-Khi `EXPECTED_GREETING=sai-khac`, `test_02_greeting` báo assertion mismatch. Đọc JUnit và environment kỳ vọng **không nhạy cảm** của test. Không suy diễn “Redis crash” chỉ vì test runner exit 1.
+When `EXPECTED_GREETING=sai-khac`, `test_02_greeting` reports an assertion mismatch. Read JUnit and the test's **non-sensitive** expected environment. Do not jump to "Redis crashed" merely because the test runner exited 1.
 
-### E — Tester không ghi được artifact
+### E — Tester Cannot Write Artifacts
 
-Có thể container tester chưa được tạo, `./tests` mount sai, `/artifacts` không writable, disk đầy hoặc reporter crash trước write. `test-console.log` và exit code `docker compose run` là nguồn trọng tâm. Không có JUnit **không** đồng nghĩa 0 failures.
+Possible causes: the `tester` container was never created, `./tests` mounted wrong, `/artifacts` is not writable, disk is full, or the reporter crashed before writing. `test-console.log` and `docker compose run`'s exit code are the primary sources. Missing JUnit **never** means 0 failures.
 
-### F — Cleanup cũng bị lỗi
+### F — Cleanup Also Fails
 
-Dùng `cleanup.log` để theo dõi nhưng luôn giữ `original_rc`. Nếu test exit 1 còn `down` exit 0, job phải vẫn FAIL. Nếu test pass nhưng cleanup fail, chính sách CI cần quyết định việc đó có làm job fail vì tài nguyên rò rỉ hay không; không âm thầm bỏ qua trong vận hành thực tế. Script lab ưu tiên giữ kết quả test gốc và ghi riêng cleanup.
+Inspect `cleanup.log`, yet always preserve `original_rc`. If tests exited 1 and `down` exited 0, the job must still FAIL. If tests passed yet cleanup failed, CI policy must decide whether leaked resources should fail the job; never ignore it silently in real operations. The lab script prioritizes preserving the original test status while logging cleanup separately.
 
-## 13. Upload artifacts ngay cả khi bài test thất bại
+## 13. Uploading Artifacts Even When Tests Fail
 
-Ví dụ GitHub Actions trên runner Linux:
+GitHub Actions example on a Linux runner:
 
 ~~~yaml
 name: Compose integration evidence
@@ -964,37 +964,37 @@ jobs:
           retention-days: 7
 ~~~
 
-- `run.sh` báo nonzero khi config/build/start/test thất bại; upload artifact không được thay đổi trạng thái lỗi đó.
-- `if: always()` giúp bước upload được xét ngay cả khi test trước đó fail. Nếu runner bị kill hoặc job bị hủy cưỡng chế, uploader vẫn có thể không chạy: **không bảo đảm tuyệt đối**.
-- Tên artifact theo run ID/attempt tránh nhầm với lần chạy lại.
-- `retention-days: 7` là giá trị minh họa, phải thay bằng chính sách của đội ngũ.
-- `if-no-files-found: warn` giúp cảnh báo khi không có file; có thể dùng chế độ nghiêm hơn nếu sự thiếu vắng artifact là lỗi cần chặn.
-- Không cấp production secrets cho workflow chạy mã từ untrusted pull request. Quyền tải artifacts và retention phải được kiểm soát.
+- `run.sh` exits non-zero on config/build/start/test failure; artifact upload must not alter that failure status.
+- `if: always()` ensures the upload step runs even if an earlier step failed. If the runner is killed or force-cancelled, upload may still not run: **never treat it as an absolute guarantee**.
+- Naming artifacts with run ID/attempt avoids colliding across reruns.
+- `retention-days: 7` is illustrative; align with your team's policy.
+- `if-no-files-found: warn` warns when files are missing; tighten it if missing artifacts should fail the step.
+- Never grant production secrets to workflows running untrusted pull requests. Control artifact download permissions and retention.
 
-Với GitLab CI/Jenkins hay hệ thống khác, hãy dùng cơ chế tương đương `always`/`on_failure` để upload kết quả. Thứ tự logic vẫn là **test → collect → cleanup → upload → báo lỗi gốc**.
+In GitLab CI/Jenkins or other platforms, use the equivalent `always`/`on_failure` mechanism to upload results. The logical order remains **test → collect → cleanup → upload → return original failure**.
 
-### Cẩn trọng artifact từ run cũ
+### Guarding Against Stale Artifacts from Previous Runs
 
-Lab có tên `junit.xml` và `summary.json` cố định. Nếu lần trước đã tạo JUnit, lần sau fail ở config trước khi chạy tester, file JUnit cũ có thể vẫn tồn tại. CI chuẩn nên dùng workspace riêng per job/run hoặc thư mục output có run ID đã được kiểm tra, ghi metadata và không tự kết luận “có file JUnit = tester của run này đã chạy”.
+The lab uses fixed names `junit.xml` and `summary.json`. If a previous run wrote JUnit and the next run fails at `config` before starting `tester`, old JUnit files may remain. Real CI should use a fresh workspace per job/run or a verified run-ID output folder, record metadata, and never assume "JUnit exists = `tester` ran in this run."
 
-Không dùng lệnh xóa đệ quy dựa trên đường dẫn động chưa kiểm tra quyền sở hữu của project.
+Never execute recursive deletes against dynamic paths without verifying project ownership.
 
-## 14. Metadata cho khả năng tái hiện trên runner khác
+## 14. Metadata for Reproducing Failures on Other Runners
 
-Khi đồng nghiệp nhận log “Redis timeout”, họ còn cần biết điều kiện xảy ra:
+When a teammate receives a "Redis timeout" log, they also need to know the execution conditions:
 
-| Nhóm | Dữ liệu cần giữ | Mục đích |
+| Category | Data to record | Purpose |
 |---|---|---|
-| Source | Commit/revision, build ID | Biết mã chạy tại thời điểm fail. |
-| CI | Run ID, attempt, stage fail, UTC | Liên kết đúng pipeline và artifact. |
-| Docker | Engine/Compose version, context phù hợp | Phát hiện thay đổi runtime hoặc nhầm daemon. |
-| Compose | File `-f` và thứ tự, project name, profiles | Tái hiện đúng mô hình hiệu lực. |
-| Images | Tag/digest/platform đã xác minh | Tránh tag thay đổi hoặc multi-arch khác. |
-| Input | Seed/state, biến không nhạy cảm, flags | Phân biệt môi trường và dữ liệu. |
-| Resource | CPU/RAM/disk limit nếu có | Điều tra OOM, timeout, performance. |
-| Output | Exit code gốc, test summary và file log | Xác định giai đoạn và trường hợp lỗi. |
+| Source | Commit/revision, build ID | Identifies exact code at failure time. |
+| CI | Run ID, attempt, failing stage, UTC | Links exact pipeline run and artifacts. |
+| Docker | Engine/Compose versions, relevant context | Detects runtime upgrades or wrong daemon. |
+| Compose | `-f` files and order, project name, profiles | Reproduces the exact effective model. |
+| Images | Verified tag/digest/platform | Avoids mutable tags or mismatched multi-arch images. |
+| Inputs | Seed/state, non-sensitive vars, flags | Distinguishes environment and dataset. |
+| Resources | CPU/RAM/disk limits if set | Investigates OOM, timeouts, performance. |
+| Outputs | Original exit code, test summary, log files | Pinpoints failing stage and test case. |
 
-**Không** dump mặc định:
+**Never** dump by default:
 
 ~~~bash
 env > artifacts/full-environment.txt
@@ -1002,13 +1002,13 @@ docker inspect "$cid" > artifacts/full-inspect.json
 docker compose config > artifacts/full-config.yaml
 ~~~
 
-Những file này có thể chứa credentials, mount paths, token hoặc dữ liệu hạ tầng nhạy cảm. Ưu tiên allowlist những field cần thiết và đường truyền artifact được bảo vệ.
+These files can leak credentials, mount paths, tokens, or sensitive infrastructure details. Prefer allowlisting only needed fields and protecting artifact channels.
 
-## 15. CI song song: project riêng chưa đủ
+## 15. Parallel CI: Unique Projects Alone Are Not Enough
 
-### 15.1. Tên project nhất quán
+### 15.1. Consistent Project Names
 
-Ví dụ project riêng với ID đã chuẩn hóa:
+Example dedicated project with a sanitized ID:
 
 ~~~bash
 docker compose -p ci-evidence-42 config -q
@@ -1017,52 +1017,52 @@ docker compose -p ci-evidence-42 --profile tests run --rm -T tester
 docker compose -p ci-evidence-42 down
 ~~~
 
-Phải dùng **cùng `-p`** cho config/up/logs/inspect/down. Nếu đổi project giữa các bước, có thể thu logs rỗng hoặc cleanup nhầm stack khác.
+Use the **exact same `-p`** for config/up/logs/inspect/down. Switching projects mid-run yields empty logs or tears down another stack.
 
-Script lab dùng top-level `name: compose-ci-evidence` để đơn giản hóa. Khi đưa vào shared CI runner, cần mở rộng script để nhận project name riêng theo job một cách có kiểm soát.
+The lab script uses top-level `name: compose-ci-evidence` for simplicity. On a shared CI runner, extend the script to accept a controlled job-unique project name.
 
-### 15.2. Host port vẫn có thể xung đột
+### 15.2. Host Ports Can Still Collide
 
-Hai project khác nhau vẫn có thể cùng cố publish `127.0.0.1:8080` trên một host. Với tester chạy nội bộ qua `api:8000`, CI có thể dùng override bỏ host port hoặc chọn port host riêng/động. Khi cần kết nối từ host, lấy mapping thực bằng `docker compose port api 8000`.
+Two distinct projects can still attempt to bind `127.0.0.1:8080` on the same host. When `tester` calls `api:8000` internally, CI can use an override omitting host ports or assign unique/dynamic host ports. When host access is needed, query the actual mapping with `docker compose port api 8000`.
 
-### 15.3. Named volume và external volume
+### 15.3. Named Volumes and External Volumes
 
-Volume `redis_data` mặc định thường được prefix theo project. Nếu dùng `external: true` với tên cố định, nhiều project có thể cùng chạm vào dữ liệu, gây flaky test và mất cô lập.
+The default `redis_data` volume is prefixed per project. Using `external: true` with a fixed name lets multiple projects touch shared data, causing flaky tests and breaking isolation.
 
-`docker compose down` thường giữ named volumes; nếu runner sử dụng lâu dài, cần quy trình dọn dữ liệu **thuộc job disposable**. Không dùng `down -v` hoặc prune trên daemon chia sẻ khi chưa xác nhận tác động.
+`docker compose down` preserves named volumes by default; long-lived runners need a controlled cleanup workflow for **job-owned disposable** data. Never run `down -v` or global `prune` on shared daemons without verifying impact.
 
-## 16. Quyền truy cập và bảo vệ artifacts
+## 16. Access Control and Protecting Artifacts
 
-Một gói bằng chứng kỹ thuật có thể chứa nhiều dữ liệu nhạy cảm hơn báo cáo kết quả test thông thường.
+A diagnostic evidence bundle can hold more sensitive data than a standard test report.
 
-| Rủi ro | Cách giảm |
+| Risk | Mitigation |
 |---|---|
-| Assertion in email/ID/PII vào traceback | Dùng dữ liệu synthetic hoặc ẩn, hạn chế payload trong failure message. |
-| Log ứng dụng in secret/cookie/header | Chặn log từ nguồn; lọc trước khi upload. |
-| Toàn bộ inspect/config lộ env và host paths | Lưu các field cần thiết, không dump raw mặc định. |
-| Healthcheck output chứa token | Không in secret trong probe, hạn chế khi trích Health.Log. |
-| Artifact ai cũng tải được | Cấp quyền theo vai trò, mã hóa/retention phù hợp. |
-| CI untrusted PR được cấp credential thật | Tách môi trường và quyền, không cấp production token. |
-| Artifact quá lớn | Giới hạn log tail/time window và mức verbosity. |
-| Cleanup xóa nhầm volume có dữ liệu | Xác định project/owner, không tự thêm `down -v`. |
+| Assertions print emails/IDs/PII in tracebacks | Use synthetic or masked data; limit payload dumps in failure messages. |
+| App logs print secrets/cookies/headers | Suppress sensitive logging at source; redact before upload. |
+| Full inspect/config leaks env and host paths | Save only allowlisted fields; never dump raw by default. |
+| Healthcheck output embeds tokens | Keep secrets out of probes; limit extracting Health.Log. |
+| Anyone can download artifacts | Enforce role-based access, encryption, and retention limits. |
+| Untrusted CI PR receives real credentials | Separate environments and scopes; never grant production tokens. |
+| Artifacts grow too large | Bound log tails, time windows, and verbosity. |
+| Cleanup wipes a volume holding valuable data | Verify project/ownership; never blindly append `down -v`. |
 
-Nếu có nghi ngờ lộ credential, phải xử lý theo incident response và rotate/revoke theo chính sách. Xóa artifact không thể chứng minh credential chưa từng bị sao chép.
+If credential exposure is suspected, follow incident response and rotate/revoke per policy. Deleting an artifact does not prove a credential was never copied.
 
-## 17. Runbook khi nhận failure
+## 17. Incident Handoff Runbook on Failure
 
-1. Đọc `metadata.txt` để biết run/commit/version/exit code gốc.
-2. Đọc `config-check.log` và `startup.log` xem pipeline đã tới giai đoạn nào.
-3. Nếu test chạy, đọc `summary.json`/`junit.xml` để biết assertion hay execution error.
-4. Đọc `compose-ps.txt` và `container-state.txt` để biết exited, unhealthy, OOM hoặc restart loop.
-5. Xem `services.log` quanh thời điểm lỗi, đối chiếu request ID và dependency.
-6. Kiểm tra source đúng commit, network/DNS, port, secret grant, Redis state và healthcheck.
-7. Ghi rõ **điều đã xác nhận**, **giả thuyết** và **bước kiểm tra tiếp theo**; không biến suy đoán thành nguyên nhân gốc.
+1. Read `metadata.txt` for run/commit/versions/original exit code.
+2. Read `config-check.log` and `startup.log` to see how far the pipeline got.
+3. If tests ran, read `summary.json`/`junit.xml` to distinguish assertion failures from execution errors.
+4. Read `compose-ps.txt` and `container-state.txt` for exited, unhealthy, OOM, or restarting containers.
+5. Check `services.log` around the failure timestamp, correlating request IDs and dependencies.
+6. Check source at the matching commit, network/DNS, ports, secret grants, Redis state, and healthchecks.
+7. Clearly separate **confirmed observations**, **hypotheses**, and **next verification steps**; never present guesses as root causes.
 
-Mẫu handoff:
+Sample handoff:
 
 ~~~text
 Run: ci-evidence-42 / attempt 2
-Source: revision ghi trong metadata
+Source: revision recorded in metadata
 Stage: integration tester
 Original exit code: 1
 Symptom: test_02_greeting assertion failed
@@ -1070,66 +1070,66 @@ Observed: actual "xin-chao"; expected "sai-khac"
 Container snapshot: API/Redis running, healthy
 Evidence: junit.xml, summary.json, test-console.log,
           services.log, container-state.txt
-Next step: kiểm tra EXPECTED_GREETING của CI invocation
+Next step: verify EXPECTED_GREETING passed to the CI invocation
 ~~~
 
-Đây là dữ liệu minh họa. Khi báo cáo thật, dùng các giá trị đã xác minh và không đưa secrets/PII vào issue hay artifact name.
+This is illustrative data. In real reports, state only verified values and keep secrets/PII out of issues and artifact names.
 
-## 18. Bảng chẩn đoán nhanh
+## 18. Quick Diagnostic Reference
 
-| Triệu chứng | Nguyên nhân có thể | Nguồn nên đọc |
+| Symptom | Possible cause | Sources to read |
 |---|---|---|
-| `config -q` fail, không có JUnit | Sai YAML/schema/biến nội suy. | `config-check.log`, source và version. |
-| Build fail, `services.log` rỗng | API process chưa chạy. | `startup.log` và Dockerfile. |
-| Tester chưa được start | API health chưa đạt hoặc test image pull fail. | `startup.log`, `test-console.log`, `compose-ps.txt`. |
-| API running nhưng unhealthy | Healthcheck lỗi, Redis không kết nối, timeout. | `container-state.txt`, logs, readiness. |
-| JUnit fail dù Redis healthy | Assertion mismatch hoặc lỗi nghiệp vụ/test data. | `junit.xml`, `unittest-output.txt`. |
-| JUnit thiếu, test console báo mount lỗi | Tester không ghi được file/bind mount. | `test-console.log`, host path/quyền. |
-| File JUnit thuộc run trước | Workspace dùng lại, output chưa cô lập. | Run ID và metadata timestamp. |
-| `docker compose logs tester` rỗng | Container `run --rm` đã bị xóa. | Test console redirect và bind-mounted JUnit. |
-| `inspect` báo No such object | Container đã bị `down` hoặc `--rm`. | Sửa thứ tự collect → cleanup. |
-| Exit 137, kết luận OOM chưa chắc | Có thể SIGKILL từ nguồn khác. | `OOMKilled`, events, resource limits. |
-| `logs -f` làm CI treo | Follow stream không có điểm kết thúc. | Dùng logs snapshot không `-f`. |
-| CI PASS khi test fail | Exit code cleanup/tee ghi đè mã test. | `original_rc`, `trap EXIT`, `pipefail`. |
-| Cleanup fail | Lỗi daemon/network hoặc quyền. | `cleanup.log`, preserve original exit. |
-| Nhiều job CI đè port/volume | Cùng host port, project hoặc external volume. | Startup log, project name, mapping. |
-| Artifact chứa token | Logger/test in dữ liệu nhạy cảm. | Hạn chế quyền, redact, rotate nếu cần. |
+| `config -q` fails, no JUnit | Invalid YAML/schema/interpolation variable. | `config-check.log`, source, and versions. |
+| Build fails, `services.log` empty | API process never started. | `startup.log` and Dockerfile. |
+| Tester never starts | API health not reached or test image pull failed. | `startup.log`, `test-console.log`, `compose-ps.txt`. |
+| API running yet unhealthy | Broken healthcheck, Redis unreachable, timeout. | `container-state.txt`, logs, readiness checks. |
+| JUnit fails though Redis healthy | Assertion mismatch or business/test-data bug. | `junit.xml`, `unittest-output.txt`. |
+| Missing JUnit, test console shows mount error | Tester could not write file/bind mount. | `test-console.log`, host paths/permissions. |
+| JUnit belongs to earlier run | Reused workspace without isolated output. | Run ID and metadata timestamps. |
+| `docker compose logs tester` empty | `run --rm` already removed container. | Redirected test console and bind-mounted JUnit. |
+| `inspect` says No such object | Container already removed by `down` or `--rm`. | Fix collect → cleanup ordering. |
+| Exit 137, OOM uncertain | Could be SIGKILL from another source. | `OOMKilled`, events, resource limits. |
+| `logs -f` hangs CI | Follow stream never terminates. | Use bounded logs snapshot without `-f`. |
+| CI PASSES despite test failure | Cleanup/tee exit code overwrote test status. | `original_rc`, `trap EXIT`, `pipefail`. |
+| Cleanup fails | Daemon/network error or permission issue. | `cleanup.log`, preserve original exit. |
+| Multiple CI jobs clash on port/volume | Shared host port, project, or external volume. | Startup log, project name, mappings. |
+| Artifact contains token | Logger/test printed sensitive data. | Restrict access, redact, rotate if needed. |
 
-## 19. Bài thực hành
+## 19. Practice Exercises
 
-### Bài A — Giả lập assertion failure
+### Exercise A — Simulate an Assertion Failure
 
-Chạy:
+Run:
 
 ~~~bash
 EXPECTED_GREETING=sai-khac bash ci/run.sh
 ~~~
 
-Tìm tên test fail, mã thoát, file JUnit, summary và trạng thái container. **Tiêu chí đạt:** Không suy diễn API crash khi chỉ test expectation sai.
+Identify the failing test name, exit code, JUnit file, summary, and container states. **Passing criteria:** Do not claim the API crashed when only the test expectation differed.
 
-### Bài B — Failure trước khi có container
+### Exercise B — Failure Before Any Container Exists
 
-Trong **bản sao lab**, cố ý làm sai kiểu `ports` trong Compose. Chạy CI script, kiểm tra output `config-check.log` và giải thích vì sao không có JUnit từ run mới.
+In a **copy of the lab**, intentionally introduce an invalid `ports` type in Compose. Run the CI script, inspect `config-check.log`, and explain why no JUnit from the new run exists.
 
-### Bài C — Lỗi build
+### Exercise C — Build Failure
 
-Thay dependency `redis==5.2.1` bằng package không tồn tại trong bản sao lab. Đọc `startup.log`, nêu vì sao `docker compose logs api` có thể không chứa nguyên nhân.
+Replace `redis==5.2.1` with a nonexistent package in a lab copy. Read `startup.log` and explain why `docker compose logs api` lacks the root cause.
 
-### Bài D — API unhealthy
+### Exercise D — Unhealthy API
 
-Đổi `REDIS_HOST` thành tên sai, dựng lại và quan sát health/logs. Giải thích vì sao Redis healthy chưa chứng minh API dùng hostname đúng.
+Change `REDIS_HOST` to a nonexistent name, rebuild/restart, and observe health and logs. Explain why a healthy Redis does not prove the API uses the right hostname.
 
-### Bài E — Phân biệt exit 137 và OOM
+### Exercise E — Distinguish Exit 137 from OOM
 
-Một container có `exit=137` và `oom=false`. Liệt kê ít nhất ba giả thuyết khác nhau và dữ liệu cần thiết để kiểm chứng.
+A container reports `exit=137` and `oom=false`. List at least three alternative hypotheses and the evidence needed to verify each.
 
-### Bài F — Thu sau cleanup
+### Exercise F — Collecting After Cleanup
 
-Trong lab disposable, thử `down` trước khi `inspect` rồi so sánh bằng chứng còn lại. **Tiêu chí đạt:** Biết metadata nào sẽ mất khi container bị xóa.
+In a disposable lab, try running `down` before `inspect` and compare what evidence remains. **Passing criteria:** Know which metadata disappears once containers are removed.
 
-### Bài G — Giữ exit code test
+### Exercise G — Preserving the Test Exit Code
 
-Phân tích đoạn sai:
+Analyze this flawed snippet:
 
 ~~~bash
 docker compose --profile tests run --rm -T tester
@@ -1137,27 +1137,27 @@ docker compose down
 exit $?
 ~~~
 
-Viết lại dùng `test_rc` hoặc `trap EXIT` để luôn trả nonzero khi test fail, kể cả cleanup thành công.
+Rewrite it using `test_rc` or `trap EXIT` so it always exits non-zero when tests fail, even if cleanup succeeds.
 
-### Bài H — File JUnit từ one-shot tester
+### Exercise H — JUnit File from One-Shot Tester
 
-Chạy `run --rm` và xác minh `artifacts/junit.xml` còn trên host. Giải thích vai trò của bind mount và stdout/stderr redirection.
+Run `run --rm` and verify `artifacts/junit.xml` persists on the host. Explain the roles of bind mounts and stdout/stderr redirection.
 
-### Bài I — Bảo mật artifact
+### Exercise I — Artifact Security
 
-Giả sử test vô tình ghi Authorization token vào failure message. Thiết kế chính sách: không log từ nguồn, quyền truy cập, retention, incident response và rotate/revoke.
+Suppose a test accidentally logs an Authorization token in a failure message. Design the response policy: stopping logging at source, access controls, retention, incident response, and token rotation/revocation.
 
-### Bài J — Chạy CI song song
+### Exercise J — Parallel CI Runs
 
-Hai job cùng daemon và host port 8080. Thiết kế project name riêng, phương án bỏ/đổi host port, volume test riêng, giữ logs và tránh cleanup nhầm.
+Two jobs share a daemon and host port 8080. Design unique project names, options to drop/isolate host ports, separate test volumes, log preservation, and avoiding cross-project cleanup.
 
-### Bài K — Phân tích flaky test
+### Exercise K — Analyzing a Flaky Test
 
-Mỗi 30 run, test counter timeout trong khi Redis snapshot healthy. Đề xuất correlation ID, thời gian, metrics, timeout/retry và cách tái hiện có kiểm soát. **Tiêu chí đạt:** Không xem một healthcheck `PING` là bằng chứng Redis không có vấn đề tại thời điểm lỗi.
+Once every 30 runs, the counter test times out while the Redis snapshot shows healthy. Propose correlation IDs, timestamps, metrics, bounded timeouts/retries, and controlled reproduction. **Passing criteria:** Never treat a `PING` healthcheck snapshot as proof Redis had no issues at the moment of failure.
 
-### Bài L — Sửa script `set -e`
+### Exercise L — Fixing a `set -e` Script
 
-Đoạn sau làm mất bằng chứng nếu test fail:
+This snippet loses evidence when tests fail:
 
 ~~~bash
 #!/usr/bin/env bash
@@ -1168,35 +1168,32 @@ docker compose logs > artifacts/services.log
 docker compose down
 ~~~
 
-Hãy sửa để khi config/build/up/run fail vẫn chụp các chứng cứ có thể chụp, thu logs snapshot và bảo toàn mã lỗi đầu tiên.
+Fix it so failures in config, build, up, or run still capture available evidence, collect a log snapshot, and preserve the first failure code.
 
-## 20. Câu hỏi ôn tập
+## 20. Review Questions
 
-1. Vì sao `docker compose up -d` trả 0 chưa đủ kết luận integration test PASS?
-2. `docker compose logs api` khác `startup.log` ở loại sự kiện nào?
-3. Vì sao `ps -a` và `inspect` phải thực hiện trước `down`?
-4. Khi tester `run --rm`, bạn giữ JUnit và stdout/stderr bằng hai cách nào?
-5. Vì sao kết quả `docker compose logs` thành công không nói gì về exit code assertion?
-6. JUnit `failure` và `error` phản ánh các loại thất bại nào?
-7. Vì sao không có `junit.xml` không đồng nghĩa không có lỗi?
-8. `running` và `healthy` khác kết quả kiểm thử nghiệp vụ thế nào?
-9. Vì sao `logs -f` không phù hợp trong trap collect một lần?
-10. `--timestamps` và `--no-color` giúp gì khi lưu logs?
-11. Tại sao phải giữ `original_rc` qua cleanup?
-12. `exit=137` có đủ để khẳng định OOM không?
-13. Vì sao không upload full `docker inspect` lên artifact mặc định?
-14. Điều gì xảy ra nếu `artifacts/` không được bind mount đúng vào tester?
-15. Vì sao cần run ID/workspace riêng để tránh JUnit cũ?
-16. `if: always()` hỗ trợ gì khi upload artifact, và trường hợp nào vẫn có thể không upload?
-17. Tại sao project name riêng chưa xử lý xung đột host port hoặc external volume?
-18. Cần ghi metadata nào để tái hiện lỗi ở runner có Docker/Compose version khác?
-19. Những loại bí mật nào có thể lộ trong logs, test traceback và health output?
-20. Khi nào nên ưu tiên `config-check.log`, khi nào nên ưu tiên JUnit?
-21. Phân biệt symptom, hypothesis và root cause qua một ví dụ.
-22. Vì sao không nên chạy `down -v` hoặc prune chỉ để “dọn sạch sau lỗi”?
-23. Một handoff failure ngắn gọn nhưng đầy đủ cần thông tin gì?
+1. Why is `docker compose up -d` returning 0 insufficient to conclude integration tests PASSED?
+2. Which event types distinguish `docker compose logs api` from `startup.log`?
+3. Why must `ps -a` and `inspect` run before `down`?
+4. When `tester` uses `run --rm`, what two mechanisms preserve JUnit and stdout/stderr?
+5. Why does `docker compose logs` succeeding tell you nothing about test assertion exit codes?
+6. Which failure types do JUnit `failure` and `error` represent?
+7. Why does a missing `junit.xml` not mean there were zero errors?
+8. How do `running` and `healthy` differ from business test results?
+9. Why is `logs -f` unsuitable inside a single-run collection trap?
+10. How do `--timestamps` and `--no-color` help when archiving logs?
+11. Why must `original_rc` be preserved across cleanup?
+12. Is `exit=137` enough to conclude an OOM kill occurred?
+13. Why should full `docker inspect` output not be uploaded as a default artifact?
+14. What happens if `artifacts/` is not properly bind-mounted into `tester`?
+15. Why are unique run IDs/workspaces needed to avoid stale JUnit files?
+16. How does `if: always()` help artifact uploads, and when can it still fail to run?
+17. Why do unique project names alone not resolve host port or external volume conflicts?
+18. Which metadata is needed to reproduce a failure on a runner with different Docker/Compose versions?
+19. Which kinds of secrets can leak in logs, test tracebacks, and health outputs?
+20. When should you inspect `config-check.log` first versus JUnit first?
+21. Distinguish symptom, hypothesis, and root cause with a concrete example.
+22. Why shouldn't you run `down -v` or `prune` solely to "clean up after an error"?
+23. What information belongs in a concise yet complete failure handoff?
 
-**Ghi nhớ:** **CI thất bại cần để lại bằng chứng, không chỉ một dòng “failed”.** Hãy giữ output config/build/start, test exit code, JUnit/JSON, stdout/stderr của container one-shot và trạng thái/log các service **trước khi dọn stack**. Dùng `trap EXIT` để bảo toàn mã lỗi gốc, tránh lấy exit code của `logs` hay `down` làm kết luận. Lưu metadata đủ tái hiện, lọc dữ liệu nhạy cảm và upload artifacts với quyền/retention phù hợp.
-
-
-
+**Takeaway:** **Failed CI runs must leave behind evidence, not just a line saying "failed."** Capture config/build/start output, test exit codes, JUnit/JSON, one-off container stdout/stderr, and service states/logs **before tearing down the stack**. Use `trap EXIT` to preserve the original exit code instead of returning `logs` or `down`'s status. Record reproducible metadata, scrub sensitive data, and upload artifacts under strict access and retention controls.

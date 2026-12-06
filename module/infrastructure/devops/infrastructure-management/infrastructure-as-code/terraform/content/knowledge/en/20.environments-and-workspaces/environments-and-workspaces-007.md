@@ -1,10 +1,10 @@
-# Tránh suy luận mọi chính sách bảo mật chỉ từ terraform.workspace
+# Avoiding Inferring All Security Policies Solely from terraform.workspace
 
-## 1. terraform.workspace cho biết điều gì?
+## 1. What does terraform.workspace tell you?
 
-Terraform cung cấp biểu thức `terraform.workspace` để đọc tên workspace hiện tại. Với CLI workspaces, giá trị này thường là `default` hoặc tên workspace mà người vận hành đã chọn bằng `terraform workspace select`.
+Terraform provides the `terraform.workspace` expression to read the name of the current workspace. With CLI workspaces, this value is typically `default` or the workspace name an operator selected using `terraform workspace select`.
 
-Ví dụ:
+Example:
 
 ```hcl
 locals {
@@ -13,43 +13,43 @@ locals {
 }
 ```
 
-Giá trị này hữu ích để gắn nhãn, đặt tên tài nguyên hoặc chọn một số tham số cấu hình theo workspace. Tuy nhiên, nó chỉ phản ánh tên workspace đang được Terraform sử dụng. Nó không xác thực danh tính người chạy, không chứng minh tài khoản cloud đang được chọn, không xác nhận backend thuộc môi trường nào và không cấp hay thu hồi quyền truy cập.
+This value is useful for labeling, naming resources, or choosing certain configuration parameters per workspace. However, it only reflects the workspace name Terraform is currently using. It does not authenticate the caller's identity, prove which cloud account is targeted, verify which environment the backend belongs to, or grant and revoke access permissions.
 
-Vì vậy, không thể xem `terraform.workspace == "prod"` như một hàng rào bảo mật. Nếu một người có quyền chọn workspace khác, thay đổi biến đầu vào hoặc chạy Terraform bằng credential khác, điều kiện dựa trên tên workspace có thể không còn phản ánh môi trường thực tế.
+Therefore, `terraform.workspace == "prod"` cannot be treated as a security barrier. If someone has permission to select another workspace, alter input variables, or run Terraform with different credentials, a condition based on workspace name may no longer reflect the actual environment.
 
-## 2. Workspace không phải ranh giới bảo mật
+## 2. Workspaces are not a security boundary
 
-CLI workspace cho phép một cấu hình Terraform dùng nhiều state độc lập trong cùng một backend. Điều này tiện lợi cho các bản triển khai có cấu trúc tương tự, nhưng các workspace trong cùng root module thường dùng chung:
+CLI workspaces allow a single Terraform configuration to use multiple independent states in the same backend. This is convenient for deployments with similar structure, yet workspaces in the same root module typically share:
 
-- Mã HCL và logic cấu hình.
-- Cấu hình backend và cơ chế truy cập backend.
-- Cấu hình provider trong root module.
-- Các ràng buộc Terraform/provider và quy trình triển khai.
-- Quyền của người hoặc pipeline có thể truy cập thư mục cấu hình và backend.
+- HCL code and configuration logic.
+- Backend configuration and backend access mechanisms.
+- Provider configurations in the root module.
+- Terraform/provider constraints and deployment workflows.
+- Permissions of users or pipelines able to access the configuration directory and backend.
 
-Workspace tách state theo tên, nhưng không tự tạo tài khoản cloud riêng, credential riêng, IAM policy riêng hoặc quyền approve riêng. Người có thể truy cập cùng cấu hình và có quyền chọn workspace có thể thử chuyển workspace trước khi chạy plan/apply.
+Workspaces separate state by name, but do not automatically create separate cloud accounts, separate credentials, separate IAM policies, or separate approval permissions. Someone who can access the same configuration and select workspaces can attempt to switch workspaces before running plan/apply.
 
-Ví dụ, việc chọn workspace `dev` không tự động buộc provider dùng AWS account dev. Nếu provider đang được cấu hình bằng credential có quyền trên production, một cấu hình chọn `dev` vẫn có thể gọi API trong account production.
+For example, selecting the `dev` workspace does not automatically force the provider to use the dev AWS account. If the provider is configured with credentials that hold production permissions, a configuration with `dev` selected can still call APIs in the production account.
 
-Do đó, workspace hữu ích cho việc tổ chức state và một số tham số, còn bảo mật cần được thực thi ở các lớp danh tính, quyền cloud, backend, CI/CD và policy.
+Thus, workspaces are useful for organizing state and certain parameters, while security must be enforced across identity, cloud permissions, backend, CI/CD, and policy layers.
 
-## 3. Phân biệt workspace, environment và cloud account
+## 3. Distinguishing workspace, environment, and cloud account
 
-Ba khái niệm này liên quan nhưng không đồng nghĩa:
+These three concepts are related but not synonymous:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Examples |
 | --- | --- | --- |
-| Terraform CLI workspace | Một state riêng được chọn trong cùng cấu hình/backend | `default`, `dev`, `staging`, `prod` |
-| Environment | Môi trường vận hành với mục tiêu, cấu hình và quy trình riêng | Development, staging, production |
-| Cloud account/project/subscription | Ranh giới tài nguyên và quyền do nhà cung cấp cloud quản lý | AWS account, GCP project, Azure subscription |
+| Terraform CLI workspace | A separate state selected within the same configuration/backend | `default`, `dev`, `staging`, `prod` |
+| Environment | An operational environment with its own goals, configuration, and workflow | Development, staging, production |
+| Cloud account/project/subscription | Resource and permission boundary managed by the cloud provider | AWS account, GCP project, Azure subscription |
 
-Một nhóm có thể đặt workspace trùng tên environment để dễ nhận biết, nhưng tên giống nhau không tạo ra liên kết bảo mật tự động. Cần có cấu hình và quyền thực tế bảo đảm workspace `prod` chỉ triển khai tới cloud account production bằng danh tính được phép.
+A team can name workspaces after environments for readability, but identical names do not create an automatic security binding. Real configuration and permissions are required to ensure the `prod` workspace only deploys to the production cloud account using an authorized identity.
 
-Với môi trường có yêu cầu cô lập cao, nên cân nhắc root module, backend/state và cloud account/project/subscription riêng. Cách này giúp giới hạn quyền đọc state, quyền truy cập tài nguyên và tác động của lỗi cấu hình.
+For environments with strict isolation requirements, consider separate root modules, backends/states, and cloud accounts/projects/subscriptions. This helps limit state read access, resource access, and the impact of configuration errors.
 
-## 4. Anti-pattern: dùng workspace làm điều kiện bảo mật duy nhất
+## 4. Anti-pattern: using workspace as the sole security condition
 
-Một cấu hình có thể dùng workspace để bật/tắt tính năng:
+A configuration might use the workspace to toggle features on or off:
 
 ```hcl
 locals {
@@ -68,23 +68,23 @@ resource "aws_security_group_rule" "debug_ssh" {
 }
 ```
 
-Đoạn mã minh họa một quy tắc phụ thuộc vào tên workspace. Nó có thể hữu ích cho cấu hình theo môi trường, nhưng không nên được xem là biện pháp bảo vệ production. Nếu người chạy chọn workspace `dev` trong khi provider vẫn có quyền trên production, điều kiện trên sẽ cho phép tạo quy tắc debug trong account production.
+This snippet illustrates a rule dependent on workspace name. It can be useful for per-environment configuration, but it should not be relied upon as a production safeguard. If an operator selects the `dev` workspace while the provider still holds production permissions, the condition above allows creating the debug rule in the production account.
 
-Tương tự, không nên dùng workspace làm điều kiện duy nhất để:
+Similarly, do not use workspace as the sole condition to:
 
-- Cho phép hoặc cấm xóa tài nguyên quan trọng.
-- Bật/tắt encryption, logging hoặc kiểm soát mạng.
-- Cấp quyền quản trị hoặc quyền truy cập dữ liệu.
-- Quyết định một plan có cần phê duyệt hay không.
-- Chọn credential hoặc secret có quyền rộng.
+- Permit or prohibit deleting critical resources.
+- Enable/disable encryption, logging, or network controls.
+- Grant administrative privileges or data access permissions.
+- Decide whether a plan requires approval.
+- Select credentials or broadly privileged secrets.
 
-Những chính sách này cần được thực thi bởi hệ thống có thể xác minh danh tính và quyền thực tế, không chỉ bởi một chuỗi tên trong cấu hình.
+These policies must be enforced by systems capable of verifying real identity and permissions, not merely a string name in configuration.
 
-## 5. Dùng workspace cho naming và cấu hình không nhạy cảm
+## 5. Using workspaces for naming and non-sensitive configuration
 
-Workspace vẫn có thể hữu ích cho các giá trị mang tính tổ chức, miễn là không nhầm chúng với cơ chế phân quyền.
+Workspaces remain useful for organizational values, provided they are not mistaken for an access-control mechanism.
 
-Ví dụ đặt tên tài nguyên:
+Resource naming example:
 
 ```hcl
 variable "project" {
@@ -102,27 +102,27 @@ locals {
 }
 ```
 
-Có thể dùng `local.resource_name` và `local.common_tags` để chuẩn hóa tên/tag. Các giá trị này hỗ trợ tìm kiếm, quản trị chi phí và quan sát tài nguyên.
+`local.resource_name` and `local.common_tags` can standardize names and tags. These values assist resource discovery, cost governance, and observability.
 
-Nếu dùng workspace để chọn thông số như kích thước máy chủ hoặc số lượng instance, hãy công bố rõ bảng cấu hình và kiểm tra plan. Không để giá trị theo workspace âm thầm quyết định quyền bảo mật hoặc tài khoản đích.
+If using workspaces to select parameters such as server size or instance count, publish the configuration table clearly and inspect plans. Never let workspace-derived values silently decide security privileges or target accounts.
 
-## 6. Xác định environment một cách tường minh
+## 6. Defining environment explicitly
 
-Một biến như `var.environment` giúp giao diện module thể hiện ý định triển khai rõ ràng:
+A variable such as `var.environment` helps the module interface express deployment intent clearly:
 
 ```hcl
 variable "environment" {
-  description = "Tên môi trường triển khai"
+  description = "Deployment environment name"
   type        = string
 
   validation {
     condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "environment phải là dev, staging hoặc prod."
+    error_message = "environment must be dev, staging, or prod."
   }
 }
 ```
 
-Sau đó có thể dùng biến này để chọn thông số phù hợp:
+This variable can then select appropriate parameters:
 
 ```hcl
 locals {
@@ -136,19 +136,19 @@ locals {
 }
 ```
 
-Biến tường minh giúp tránh việc mọi hành vi đều ngầm suy ra từ workspace. Tuy nhiên, validation chỉ kiểm tra giá trị đầu vào có thuộc danh sách cho phép hay không. Nếu người dùng có quyền thay đổi biến, họ vẫn có thể truyền `dev` trong khi chọn credential production.
+Explicit variables avoid inferring all behavior implicitly from the workspace. However, validation only checks whether the input belongs to the allowed list. If a user can modify variables, they could still pass `dev` while selecting production credentials.
 
-Vì vậy, `var.environment` là một phần của hợp đồng cấu hình và kiểm soát tính nhất quán; nó vẫn không phải bằng chứng độc lập về danh tính hoặc quyền truy cập. CI/CD cần truyền giá trị từ cấu hình môi trường được bảo vệ và policy cần đối chiếu với account/project thực tế.
+Therefore, `var.environment` is part of the configuration contract and consistency checks; it is still not independent proof of identity or permissions. CI/CD should supply values from protected environment configurations, and policies must cross-check against the actual account/project.
 
-## 7. Ràng buộc môi trường với cloud identity
+## 7. Binding environments to cloud identities
 
-Biện pháp bảo mật quan trọng là cấp danh tính triển khai riêng cho từng môi trường. Ví dụ:
+An essential security measure is issuing a dedicated deployment identity for each environment. For example:
 
-- Pipeline dev nhận danh tính chỉ có quyền trên account/project dev.
-- Pipeline staging nhận danh tính chỉ có quyền trên account/project staging.
-- Pipeline production nhận danh tính riêng, có quyền hạn chế và chỉ được dùng qua môi trường CI/CD được bảo vệ.
+- The dev pipeline receives an identity permitted only in the dev account/project.
+- The staging pipeline receives an identity permitted only in the staging account/project.
+- The production pipeline receives a dedicated, least-privilege identity usable only through a protected CI/CD environment.
 
-Với AWS, provider có thể dùng assume role:
+On AWS, the provider can use role assumption:
 
 ```hcl
 variable "aws_region" {
@@ -156,12 +156,12 @@ variable "aws_region" {
 }
 
 variable "deployment_role_arn" {
-  description = "Role ARN do pipeline môi trường cung cấp"
+  description = "Role ARN provided by the environment pipeline"
   type        = string
 }
 
 variable "expected_account_id" {
-  description = "AWS account ID được phép triển khai"
+  description = "AWS account ID authorized for deployment"
   type        = string
 }
 
@@ -175,23 +175,23 @@ provider "aws" {
 }
 ```
 
-`allowed_account_ids` giúp provider kiểm tra account đang xác thực có đúng với account được khai báo hay không. Đây là guardrail hữu ích để phát hiện cấu hình nhầm account. Tuy nhiên, nếu người chạy có thể tùy ý thay cả `expected_account_id`, `deployment_role_arn` hoặc credential, các biến đó không tự tạo thành ranh giới bảo mật.
+`allowed_account_ids` helps the provider verify that the authenticated account matches the declared account. This is a useful guardrail for catching account misconfigurations. Still, if an operator can arbitrarily change `expected_account_id`, `deployment_role_arn`, or credentials, those variables do not form a security boundary on their own.
 
-Ranh giới thực sự nằm ở trust policy và IAM policy của role, quyền cấp danh tính cho pipeline, quyền sửa cấu hình triển khai và khả năng kiểm soát ai được chạy pipeline production. Role production không nên cho phép danh tính dev assume chỉ bằng cách thay biến HCL.
+The real boundary lies in the role's trust policy and IAM policy, pipeline identity issuance, permissions to edit deployment configuration, and controls over who can trigger the production pipeline. A production role must never allow a dev identity to assume it simply by changing an HCL variable.
 
-## 8. Tách account, project hoặc subscription theo mức độ rủi ro
+## 8. Separating accounts, projects, or subscriptions by risk level
 
-Đối với production hoặc hệ thống có dữ liệu nhạy cảm, tách cloud account/project/subscription thường tạo ranh giới mạnh hơn việc chỉ tạo workspace khác tên.
+For production or systems handling sensitive data, separating cloud accounts/projects/subscriptions usually establishes a stronger boundary than merely creating differently named workspaces.
 
-Lợi ích của việc tách:
+Benefits of separation:
 
-- IAM và resource policy có thể giới hạn độc lập theo môi trường.
-- Quota, billing và audit log tách biệt hơn.
-- Credential của môi trường thấp không cần có quyền trên production.
-- Lỗi chọn workspace hoặc biến có ít khả năng tác động chéo môi trường hơn.
-- Có thể áp dụng organization policy hoặc service control policy riêng.
+- IAM and resource policies can be scoped independently per environment.
+- Quotas, billing, and audit logs are cleaner and better separated.
+- Lower-environment credentials do not need permissions in production.
+- Workspace or variable selection mistakes are less likely to cause cross-environment impact.
+- Dedicated organization policies or service control policies can be applied.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 organization/
@@ -206,103 +206,103 @@ organization/
     Deploy identity: terraform-production
 ```
 
-Đây là mô hình logic, không phải yêu cầu bắt buộc cho mọi hệ thống. Mức độ tách biệt cần dựa trên phân loại dữ liệu, rủi ro, chi phí vận hành và chính sách tổ chức.
+This is a logical model, not a mandatory requirement for every system. The degree of separation should reflect data classification, risk, operational overhead, and organizational policy.
 
-## 9. Bảo vệ backend và state độc lập theo môi trường
+## 9. Protecting backends and state independently per environment
 
-State có thể chứa thông tin nhạy cảm, địa chỉ nội bộ, thuộc tính resource và một số giá trị bí mật. Quyền đọc state vì vậy có thể tương đương quyền xem thông tin hạ tầng quan trọng.
+State can contain sensitive data, internal addresses, resource attributes, and certain secrets. State read permissions can therefore be equivalent to viewing critical infrastructure details.
 
-Các môi trường cần có quyền truy cập backend phù hợp:
+Each environment needs appropriate backend access permissions:
 
-- Danh tính pipeline dev chỉ đọc/ghi state dev.
-- Danh tính pipeline staging chỉ đọc/ghi state staging.
-- Danh tính production có quyền state production riêng, được bảo vệ bởi approval và logging.
-- Người dùng chỉ được đọc state nếu nhiệm vụ yêu cầu; hạn chế quyền ghi và quyền tải backup.
-- Bật encryption, state locking và versioning/backup theo khả năng backend.
+- The dev pipeline identity reads/writes only dev state.
+- The staging pipeline identity reads/writes only staging state.
+- The production identity has dedicated production state permissions protected by approvals and logging.
+- Users receive state read access only when required by their role; restrict write and backup download permissions.
+- Enable encryption, state locking, and versioning/backups per backend capabilities.
 
-Không dùng workspace như cách duy nhất để giới hạn ai được đọc state. Nếu nhiều workspace dùng chung backend và quyền backend, người có quyền truy cập backend có thể có phạm vi rộng hơn dự kiến.
+Do not use workspaces as the sole way to restrict who can read state. If multiple workspaces share a backend and backend permissions, anyone with backend access may have broader reach than intended.
 
-Với môi trường quan trọng, có thể dùng backend hoặc storage container/bucket riêng, key/path riêng và role truy cập riêng. Kiểm tra quyền trên backend độc lập với quyền cloud provider: một pipeline có thể không có quyền tạo máy chủ nhưng vẫn có quyền đọc state chứa thông tin nhạy cảm.
+For critical environments, use separate backends or storage containers/buckets, separate keys/paths, and separate access roles. Verify backend permissions independently from cloud provider permissions: a pipeline may lack permission to create servers yet still hold permission to read state containing sensitive information.
 
-## 10. Tách cấu hình triển khai và quyền CI/CD
+## 10. Separating deployment configuration and CI/CD permissions
 
-CI/CD nên là nơi điều phối danh tính, phê duyệt và artifact triển khai. Một mô hình thường dùng:
+CI/CD should coordinate identities, approvals, and deployment artifacts. A common pattern:
 
-1. Pull request chạy kiểm tra tĩnh và tạo plan với quyền đọc cần thiết.
-2. Plan artifact gắn với commit, môi trường, workspace và backend cụ thể.
-3. Reviewer kiểm tra thay đổi; production yêu cầu approver có thẩm quyền.
-4. Apply job chỉ chạy sau approval và dùng danh tính production riêng.
-5. Pipeline apply đúng saved plan đã được duyệt và lưu audit log.
+1. Pull requests run static checks and generate a plan using required read permissions.
+2. Plan artifacts are bound to a specific commit, environment, workspace, and backend.
+3. Reviewers inspect changes; production requires authorized approvers.
+4. The apply job runs only after approval and uses a dedicated production identity.
+5. The pipeline applies the exact approved saved plan and records audit logs.
 
-Đối với production, nên dùng protected environment, branch protection, required reviewers và workload identity/OIDC nếu nền tảng hỗ trợ. Không lưu access key dài hạn trong repository hoặc dùng chung credential giữa các môi trường.
+For production, use protected environments, branch protection, required reviewers, and workload identity/OIDC where supported by the platform. Do not store long-lived access keys in repositories or share credentials across environments.
 
-Quyền tạo plan và quyền apply có thể tách biệt. Plan thường cần đọc thông tin provider và state; apply cần thêm quyền thay đổi tài nguyên. Hãy cấp quyền tối thiểu theo từng bước và từng môi trường.
+Plan permissions and apply permissions can be separated. Plan typically needs read access to providers and state; apply additionally needs permissions to modify resources. Grant least-privilege permissions per stage and per environment.
 
-## 11. Dùng policy-as-code để kiểm tra plan
+## 11. Using policy-as-code to inspect plans
 
-Policy nên đánh giá nội dung plan và bối cảnh triển khai, ví dụ:
+Policies should evaluate plan contents and deployment context, for example:
 
-- Account/project/subscription đích có đúng với môi trường được phê duyệt không?
-- Resource công khai có được cho phép không?
-- Encryption, logging và backup có được bật theo tiêu chuẩn không?
-- Có thao tác destroy/replacement trên tài nguyên được bảo vệ không?
-- Có quyền IAM quá rộng hoặc thay đổi network nhạy cảm không?
-- Người tạo plan, commit và approval có đáp ứng quy trình không?
+- Does the target account/project/subscription match the approved environment?
+- Are public resources permitted?
+- Are encryption, logging, and backups enabled per standard?
+- Are there destroy/replacement actions on protected resources?
+- Are there overly broad IAM permissions or sensitive network changes?
+- Do the plan author, commit, and approval satisfy the workflow?
 
-Terraform có thể xuất plan JSON để policy engine kiểm tra:
+Terraform can export plan JSON for policy engine evaluation:
 
 ```bash
 terraform show -json tfplan > tfplan.json
 ```
 
-Các công cụ như Sentinel hoặc OPA/Conftest có thể thực thi quy tắc theo chính sách tổ chức. Ngoài ra, cloud organization guardrails như AWS Organizations SCP, Azure Policy hoặc Google Cloud Organization Policy có thể giới hạn thao tác ở cấp nền tảng.
+Tools such as Sentinel or OPA/Conftest can enforce rules aligned with organizational policy. Additionally, cloud organization guardrails like AWS Organizations SCPs, Azure Policy, or Google Cloud Organization Policy can constrain actions at the platform level.
 
-Policy không nên chỉ kiểm tra `terraform.workspace == "prod"`. Cần đối chiếu các thuộc tính đáng tin cậy hơn như account ID, project ID, subscription, resource scope, danh tính pipeline và trạng thái approval. Nếu plan JSON hoặc artifact chứa dữ liệu nhạy cảm, giới hạn quyền đọc và tránh in toàn bộ nội dung ra log công khai.
+Policies should not check only `terraform.workspace == "prod"`. Cross-check more trustworthy attributes such as account ID, project ID, subscription, resource scope, pipeline identity, and approval status. If plan JSON or artifacts contain sensitive data, restrict read access and avoid printing full contents to public logs.
 
-## 12. Bảo vệ secret theo môi trường
+## 12. Protecting secrets per environment
 
-Không đặt secret trực tiếp trong HCL, `*.tfvars` được commit hoặc output dễ bị ghi log. Mỗi môi trường nên sử dụng secret manager và danh tính riêng:
+Do not put secrets directly in HCL, committed `*.tfvars`, or easily logged outputs. Each environment should use its own secret manager and identity:
 
-- Secret dev chỉ được danh tính dev truy cập.
-- Secret staging chỉ được danh tính staging truy cập.
-- Secret production được giới hạn cho workload/pipeline production và quy trình có approval.
-- Ưu tiên short-lived credentials và workload identity thay vì access key dài hạn.
-- Không truyền secret qua tên workspace hoặc suy luận từ `terraform.workspace`.
+- Dev secrets are accessible only by dev identities.
+- Staging secrets are accessible only by staging identities.
+- Production secrets are restricted to production workloads/pipelines and approval-gated workflows.
+- Prefer short-lived credentials and workload identity over long-lived access keys.
+- Never pass secrets through workspace names or derive them from `terraform.workspace`.
 
-Đánh dấu biến/output `sensitive` giúp Terraform che một số giá trị trong output hiển thị, nhưng không mã hóa state hoặc saved plan. Backend, artifact store, log và quyền người dùng đều cần được bảo vệ riêng.
+Marking variables/outputs `sensitive` causes Terraform to redact certain values in displayed output, but it does not encrypt state or saved plans. Backends, artifact stores, logs, and user permissions must all be protected separately.
 
-## 13. Hạn chế các thay đổi bảo mật bằng nhiều lớp
+## 13. Constraining security changes with defense in depth
 
-Không có một điều kiện HCL đơn lẻ nào thay thế được kiểm soát truy cập. Một thiết kế an toàn thường kết hợp:
+No single HCL condition can replace access controls. A secure design typically combines:
 
-| Lớp | Biện pháp | Mục tiêu |
+| Layer | Control | Goal |
 | --- | --- | --- |
-| Source control | Branch protection, code review, CODEOWNERS | Hạn chế ai thay đổi cấu hình triển khai |
-| CI/CD | Protected environment, required approval, identity riêng | Hạn chế ai có thể triển khai từng môi trường |
-| Cloud IAM | Role/policy tối thiểu, trust policy, short-lived identity | Giới hạn API và tài nguyên mà pipeline được phép thay đổi |
-| Account/project | Tách môi trường và áp dụng organization guardrails | Giảm tác động chéo môi trường |
-| Backend | State access riêng, locking, encryption, versioning | Bảo vệ state và ngăn ghi đồng thời |
-| Policy-as-code | Kiểm tra plan và môi trường đích | Chặn cấu hình vi phạm tiêu chuẩn |
-| Runtime controls | Audit log, monitoring, alert và drift detection | Phát hiện thay đổi ngoài quy trình |
+| Source control | Branch protection, code review, CODEOWNERS | Restrict who can modify deployment configuration |
+| CI/CD | Protected environment, required approval, separate identity | Restrict who can deploy each environment |
+| Cloud IAM | Least-privilege roles/policies, trust policies, short-lived identity | Limit APIs and resources the pipeline can change |
+| Account/project | Separate environments and apply organization guardrails | Reduce cross-environment blast radius |
+| Backend | Separate state access, locking, encryption, versioning | Protect state and prevent concurrent writes |
+| Policy-as-code | Validate plans and target environments | Block non-compliant configurations |
+| Runtime controls | Audit logs, monitoring, alerts, and drift detection | Detect out-of-band changes |
 
-Các lớp này bổ trợ nhau. Ví dụ, branch protection không thay thế IAM; IAM không thay thế state locking; policy check không thay thế approval của người có thẩm quyền.
+These layers complement one another. For instance, branch protection does not replace IAM; IAM does not replace state locking; policy checks do not replace approval from authorized people.
 
-## 14. Phân biệt CLI workspaces với HCP Terraform workspaces
+## 14. Distinguishing CLI workspaces from HCP Terraform workspaces
 
-Tên gọi “workspace” cũng xuất hiện trong HCP Terraform/Terraform Enterprise. Không nên mặc định mọi workspace có cùng mô hình bảo mật.
+The term "workspace" also appears in HCP Terraform/Terraform Enterprise. Do not assume all workspaces share the same security model.
 
-| Loại | Đặc điểm | Lưu ý bảo mật |
+| Type | Characteristics | Security notes |
 | --- | --- | --- |
-| CLI workspace | Nhiều state trong một backend và một cấu hình làm việc | Không tự tách credential hoặc quyền truy cập cloud |
-| HCP Terraform workspace | Đơn vị quản lý runs, variables, state, permissions và settings trên nền tảng | Có thể cấu hình quyền workspace, team access và run permissions riêng; vẫn cần cloud IAM và policy |
+| CLI workspace | Multiple states in one backend and one working configuration | Does not automatically separate credentials or cloud permissions |
+| HCP Terraform workspace | Unit managing runs, variables, state, permissions, and platform settings | Can configure workspace permissions, team access, and run permissions separately; still needs cloud IAM and policies |
 
-HCP Terraform workspace có thể cung cấp thêm kiểm soát truy cập và quy trình run ở cấp nền tảng. Dù vậy, việc dùng `terraform.workspace` trong HCL vẫn chỉ đọc tên workspace trong lần chạy; không nên thay thế kiểm tra danh tính, quyền cloud hoặc policy bằng một phép so sánh chuỗi.
+HCP Terraform workspaces can provide additional platform-level access control and run governance. Even so, `terraform.workspace` in HCL still only reads the workspace name for that run; do not replace identity, cloud permission, or policy checks with a string comparison.
 
-Khi dùng HCP Terraform, hãy cấu hình team permissions, variable sets, run permissions, project/workspace access và policy enforcement theo tài liệu nền tảng. Khi dùng CLI workspaces, hãy thiết kế backend và CI/CD sao cho quyền truy cập từng state được kiểm soát độc lập.
+When using HCP Terraform, configure team permissions, variable sets, run permissions, project/workspace access, and policy enforcement per platform documentation. When using CLI workspaces, design the backend and CI/CD so access to each state is controlled independently.
 
-## 15. Ví dụ kiến trúc triển khai theo môi trường
+## 15. Example environment-based deployment architecture
 
-Một thiết kế đơn giản có thể dùng cùng module tái sử dụng nhưng tách root module và pipeline theo môi trường:
+A simple design can use shared reusable modules while separating root modules and pipelines per environment:
 
 ```text
 live/
@@ -326,9 +326,9 @@ modules/
     outputs.tf
 ```
 
-Mỗi root module có thể khai báo backend riêng và gọi cùng module dùng chung. Pipeline dev/staging/prod sử dụng danh tính cloud, quyền backend và approval khác nhau. Có thể vẫn dùng `terraform.workspace` trong mỗi root module để đặt tên hoặc gắn tag, nhưng ranh giới bảo mật đến từ account, IAM, backend và CI/CD.
+Each root module can declare its own backend and invoke the same shared modules. Dev/staging/prod pipelines use different cloud identities, backend permissions, and approvals. `terraform.workspace` can still be used inside each root module for naming or tagging, while the security boundary comes from accounts, IAM, backend, and CI/CD.
 
-Ví dụ gọi module:
+Example module invocation:
 
 ```hcl
 module "application" {
@@ -339,56 +339,56 @@ module "application" {
 }
 ```
 
-Giá trị `environment = "prod"` giúp module hiểu ý định cấu hình. Pipeline và cloud identity vẫn phải bảo đảm run này thực sự nhắm đến account production bằng role phù hợp. Nếu người dùng sửa thành `dev`, IAM và policy phải tiếp tục ngăn danh tính đó truy cập sai account.
+The value `environment = "prod"` conveys configuration intent to the module. The pipeline and cloud identity must still ensure this run actually targets the production account with an appropriate role. If a user changes it to `dev`, IAM and policies must continue preventing that identity from accessing the wrong account.
 
-## 16. Quy trình review khi có điều kiện dựa trên workspace
+## 16. Review checklist when workspace-based conditions appear
 
-Khi reviewer gặp biểu thức `terraform.workspace`, hãy đặt các câu hỏi:
+When a reviewer encounters a `terraform.workspace` expression, ask:
 
-1. Giá trị workspace được dùng để đặt tên/tag hay để quyết định quyền và chính sách bảo mật?
-2. Người chạy có thể tự chọn workspace khác không?
-3. Backend/state có được tách quyền theo môi trường không?
-4. Provider đang xác thực bằng danh tính nào và danh tính đó có thể truy cập account nào?
-5. Account/project/subscription thực tế có được kiểm tra độc lập không?
-6. Ai có thể thay đổi biến môi trường, provider config và pipeline definition?
-7. Production có protected environment và approval riêng không?
-8. Policy có kiểm tra resource scope, account ID, public exposure, encryption và destroy không?
-9. Secret và saved plan có được bảo vệ theo môi trường không?
-10. Có audit log để truy vết người tạo plan, người approve và actor apply không?
+1. Is the workspace value used for naming/tagging or for deciding permissions and security policies?
+2. Can an operator freely select a different workspace?
+3. Are backend/state permissions separated by environment?
+4. Which identity is the provider authenticating with, and which accounts can that identity access?
+5. Is the actual account/project/subscription verified independently?
+6. Who can modify environment variables, provider configs, and pipeline definitions?
+7. Does production have a protected environment and dedicated approval?
+8. Do policies check resource scope, account ID, public exposure, encryption, and destroy actions?
+9. Are secrets and saved plans protected per environment?
+10. Are audit logs present to trace who generated the plan, who approved, and which actor applied?
 
-Nếu câu trả lời cho các câu hỏi về danh tính, quyền cloud hoặc backend chỉ là “vì workspace đang là prod”, thiết kế chưa có đủ lớp bảo vệ.
+If the answer to questions about identity, cloud permissions, or backend access is merely "because the workspace is prod," the design lacks sufficient protective layers.
 
-## 17. Lỗi thường gặp
+## 17. Common mistakes
 
-| Hiểu nhầm hoặc lỗi | Rủi ro | Cách khắc phục |
+| Misconception or mistake | Risk | Remediation |
 | --- | --- | --- |
-| Coi `terraform.workspace == "prod"` là authorization | Người chạy có thể chọn workspace khác trong khi credential vẫn truy cập production | Ràng buộc bằng cloud IAM và CI/CD identity |
-| Cho rằng workspace tách credential | Workspace CLI không tự cấp credential riêng | Dùng role/service identity riêng theo môi trường |
-| Dùng chung backend quyền rộng cho mọi môi trường | Người có quyền backend có thể đọc hoặc sửa nhiều state | Tách backend/path và quyền truy cập phù hợp |
-| Dùng biến `environment` như bằng chứng danh tính | Người có quyền sửa biến có thể giả lập môi trường khác | Đối chiếu account/project và danh tính ở CI/policy |
-| Chỉ kiểm tra plan bằng tên workspace | Plan có thể nhắm sai account hoặc chứa thao tác nguy hiểm | Kiểm tra resource scope, cloud identity và policy |
-| Đưa secret vào tfvars hoặc output | Secret có thể xuất hiện trong repository, state hoặc artifact | Dùng secret manager và bảo vệ state/plan |
-| Cho rằng `sensitive` mã hóa state | Giá trị vẫn có thể nằm trong state và saved plan | Bảo vệ backend, artifact và quyền đọc |
-| Nhầm CLI workspace với HCP Terraform workspace | Áp dụng sai giả định về quyền và run control | Xác định đúng loại workspace và cấu hình quyền tương ứng |
+| Treating `terraform.workspace == "prod"` as authorization | Operator can select another workspace while credentials still reach production | Enforce with cloud IAM and CI/CD identity |
+| Assuming workspaces separate credentials | CLI workspaces do not provision separate credentials | Use dedicated roles/service identities per environment |
+| Sharing a broad-permission backend across all environments | Users with backend access can read or modify multiple states | Separate backends/paths and appropriate access permissions |
+| Using the `environment` variable as identity proof | Users who can edit variables can spoof another environment | Cross-check account/project and identity in CI/policies |
+| Reviewing plans only by workspace name | Plan may target the wrong account or contain dangerous actions | Verify resource scope, cloud identity, and policies |
+| Putting secrets in tfvars or outputs | Secrets may end up in the repository, state, or artifacts | Use a secret manager and protect state/plans |
+| Thinking `sensitive` encrypts state | Values may still remain in state and saved plans | Protect backend, artifacts, and read access |
+| Confusing CLI workspaces with HCP Terraform workspaces | Applying wrong assumptions about permissions and run controls | Identify the workspace type and configure permissions accordingly |
 
-## 18. Checklist thiết kế bảo mật theo môi trường
+## 18. Environment security design checklist
 
-- [ ] Xác định rõ CLI workspace hay HCP Terraform workspace.
-- [ ] Không dùng tên workspace làm cơ chế authorization duy nhất.
-- [ ] Phân biệt environment label với account/project/subscription thực tế.
-- [ ] Cấp cloud identity riêng và quyền tối thiểu cho từng môi trường.
-- [ ] Trust policy không cho danh tính môi trường thấp assume role production.
-- [ ] Kiểm tra account/project/subscription đích trước khi thay đổi tài nguyên.
-- [ ] Tách quyền backend/state và bật locking, encryption, backup/versioning.
-- [ ] Dùng protected branch, protected environment và approval cho production.
-- [ ] Kiểm tra plan bằng policy-as-code và cloud-level guardrails.
-- [ ] Lưu secret theo môi trường, ưu tiên short-lived credentials.
-- [ ] Bảo vệ saved plan, state, log và audit artifact.
-- [ ] Ghi nhận danh tính người tạo plan, người approve và actor apply.
-- [ ] Kiểm tra drift và audit log sau triển khai.
+- [ ] Clearly distinguish CLI workspaces from HCP Terraform workspaces.
+- [ ] Do not use workspace names as the sole authorization mechanism.
+- [ ] Distinguish environment labels from actual accounts/projects/subscriptions.
+- [ ] Issue separate, least-privilege cloud identities per environment.
+- [ ] Trust policies prevent lower-environment identities from assuming production roles.
+- [ ] Verify the target account/project/subscription before modifying resources.
+- [ ] Separate backend/state permissions and enable locking, encryption, and backup/versioning.
+- [ ] Use protected branches, protected environments, and approvals for production.
+- [ ] Validate plans with policy-as-code and cloud-level guardrails.
+- [ ] Store secrets per environment, preferring short-lived credentials.
+- [ ] Protect saved plans, state, logs, and audit artifacts.
+- [ ] Record the identities of plan author, approver, and apply actor.
+- [ ] Check drift and audit logs after deployment.
 
-## 19. Kết luận
+## 19. Conclusion
 
-`terraform.workspace` chỉ cho biết tên workspace hiện tại. Nó có thể hỗ trợ đặt tên, tag và chọn một số tham số cấu hình, nhưng không xác thực người chạy, không chứng minh cloud account đích và không cấp quyền truy cập. CLI workspaces chủ yếu tách state trong cùng cấu hình/backend; chúng không tự tạo ranh giới credential hoặc IAM.
+`terraform.workspace` only reports the name of the active workspace. It can assist with naming, tagging, and selecting certain configuration parameters, but it does not authenticate the operator, prove the target cloud account, or grant access permissions. CLI workspaces primarily separate state within the same configuration/backend; they do not establish credential or IAM boundaries.
 
-Hãy dùng cloud identity và IAM riêng theo môi trường, tách account/project/subscription khi cần cô lập, giới hạn quyền backend/state, bảo vệ secret và điều phối apply qua CI/CD có approval. Kết hợp policy-as-code với guardrails ở cấp cloud để kiểm tra account, resource scope và các thuộc tính bảo mật. Khi workspace chỉ là một tín hiệu cấu hình trong nhiều lớp kiểm soát, việc triển khai Terraform sẽ an toàn và dễ kiểm toán hơn.
+Use dedicated cloud identities and IAM per environment, separate accounts/projects/subscriptions when isolation is needed, restrict backend/state permissions, protect secrets, and coordinate applies through approval-gated CI/CD. Combine policy-as-code with cloud-level guardrails to verify accounts, resource scope, and security properties. When workspace is treated as just one configuration signal among multiple layers of control, Terraform deployments become safer and easier to audit.

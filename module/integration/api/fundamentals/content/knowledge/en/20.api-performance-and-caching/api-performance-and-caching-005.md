@@ -1,8 +1,8 @@
-# Nén dữ liệu, truyền dữ liệu lớn và các đánh đổi về tài nguyên
+# Data Compression, Large Transfers, and Resource Trade-offs
 
-## 1. Dữ liệu lớn làm chậm API ở những đâu?
+## 1. Where Does Large Data Slow an API Down?
 
-Một hệ thống tích hợp cho phép đối tác tải danh sách 800.000 đơn hàng. Mỗi đơn có vài chục trường JSON, kích thước không nén khoảng 160 MB. Một phương án ngây thơ có thể là:
+An integration system lets partners download a list of 800,000 orders. Each order has dozens of JSON fields, totaling roughly 160 MB uncompressed. A naive approach might be:
 
 ```http
 GET /v1/orders?limit=800000 HTTP/1.1
@@ -11,74 +11,74 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-Server thực hiện `SELECT` lớn, chuyển toàn bộ kết quả thành một mảng trong RAM, serialize thành JSON, nén rồi mới trả. Client cũng đợi đủ body mới parse. Thiết kế này có thể gặp đồng thời:
+The server runs a giant `SELECT`, materializes the whole result into an array in RAM, serializes to JSON, compresses it, and only then responds. The client also buffers the full body before parsing. This design can simultaneously suffer:
 
-- **Latency đến byte đầu tiên cao** vì chờ truy vấn/serialize/nén.
-- **Peak memory lớn** vì giữ DB rows, object và chuỗi JSON cùng lúc.
-- **Băng thông cao** nếu không nén hoặc response quá rộng.
-- **CPU tốn kém** nếu nén quá mạnh hoặc giải nén nhiều request cùng lúc.
-- **Timeout** tại client, reverse proxy, API gateway và upstream.
-- **Khó phục hồi** khi đứt mạng ở gần cuối file.
-- **Rủi ro bảo mật** nếu một caller có thể tạo phản hồi nặng làm cạn tài nguyên chung.
+- **High time to first byte** waiting on query/serialize/compress.
+- **Large peak memory** holding DB rows, domain objects, and JSON strings concurrently.
+- **High bandwidth** if uncompressed or over-broad.
+- **Heavy CPU** from aggressive compression or concurrent decompression.
+- **Timeouts** at the client, reverse proxy, API gateway, and upstream.
+- **Poor recovery** when the network drops near the end of a file.
+- **Security exposure** if one caller can trigger heavy responses that exhaust shared resources.
 
-Giải pháp không phải luôn bật nén mức cao nhất. Có những lựa chọn ở các tầng khác nhau:
+The fix is not always cranking compression up to max. Options span multiple layers:
 
-1. **Không gửi dữ liệu không cần thiết**: filtering, sparse fields, pagination, delta sync.
-2. **Nén nội dung**: gzip, Brotli, Zstandard tùy client/server và môi trường.
-3. **Truyền theo luồng**: đọc, tạo, gửi và xử lý từng phần với backpressure.
-4. **Truyền theo phần có thể tiếp tục**: byte ranges, chunked uploads hoặc resumable protocol được định nghĩa rõ.
-5. **Tận dụng cache/CDN/object storage** khi phù hợp với quyền truy cập và tính mới dữ liệu.
-6. **Đặt ngân sách tài nguyên**: CPU, RAM, I/O, concurrency, bytes và độ sâu/chi phí truy vấn.
+1. **Avoid sending unneeded data**: filtering, sparse fields, pagination, delta sync.
+2. **Compress content**: gzip, Brotli, Zstandard depending on client/server and environment.
+3. **Stream data**: read, generate, send, and process incrementally with backpressure.
+4. **Resumable partial transfers**: byte ranges, chunked uploads, or explicit resumable protocols.
+5. **Leverage caches/CDN/object storage** where access control and freshness permit.
+6. **Enforce resource budgets**: CPU, RAM, I/O, concurrency, bytes, and query depth/cost.
 
-Trong chương **Hiệu năng, bộ nhớ đệm và sử dụng tài nguyên** của module `INTEGRATION_API_FUNDAMENTALS`, bài học này đặt các kỹ thuật đó vào **hợp đồng giao tiếp giữa các hệ thống**: client phải biết biểu diễn nào được trả, encoding nào được dùng, cách nhận kết quả từng phần, hành vi khi đứt kết nối, cache và lỗi HTTP. Ta sẽ luôn xem xét đồng thời bảo mật, độ tin cậy, hiệu năng và tính tương thích.
+Within the **Performance, Caching, and Resource Utilization** chapter of `INTEGRATION_API_FUNDAMENTALS`, this lesson places those techniques inside the **communication contract between systems**: clients must know which representation is returned, which encoding applies, how partial outputs arrive, how disconnects behave, and how caching and HTTP errors work—while balancing security, reliability, performance, and compatibility.
 
-## 2. Bốn thước đo không được đánh đồng
+## 2. Four Measurements That Must Not Be Conflated
 
-Một response “nhanh hơn” có thể nhanh theo nghĩa này nhưng tốn hơn theo nghĩa khác.
+A "faster" response can be faster in one dimension yet costlier in another.
 
-| Thước đo | Câu hỏi | Điểm đánh đổi |
+| Metric | Question | Trade-off |
 | --- | --- | --- |
-| **Latency** | Bao lâu client nhận byte đầu tiên và hoàn tất công việc? | Nén mạnh giảm byte nhưng có thể tăng CPU và thời gian đợi. |
-| **Throughput** | Bao nhiêu request hoặc MB mỗi giây có thể phục vụ? | Nén và parse cùng lúc có thể dùng nhiều lõi CPU. |
-| **Peak memory** | Server/client giữ tối đa bao nhiêu dữ liệu cùng lúc? | Buffer toàn body đơn giản hơn stream nhưng có nguy cơ O(size). |
-| **Network/IO cost** | Bao nhiêu byte thật sự truyền qua đường mạng và đọc/ghi lưu trữ? | Nén giảm bytes, nhưng có thể tăng CPU, cache variants và temporary files. |
+| **Latency** | How long until the client gets the first byte and finishes? | Heavy compression cuts bytes yet can raise CPU and wait time. |
+| **Throughput** | How many requests or MB/s can be served? | Concurrent compression and parsing can saturate CPU cores. |
+| **Peak memory** | How much data do server/client hold simultaneously? | Buffering full bodies is simpler than streaming yet risks O(size). |
+| **Network/IO cost** | How many bytes actually cross the network and storage? | Compression saves wire bytes yet can add CPU, cache variants, and temp files. |
 
-Thường còn phải đo **TTFB** (*time to first byte*), **time to complete**, p95/p99, số kết nối đang mở, mức sử dụng CPU, garbage collection, băng thông outbound, pin thiết bị di động và tỷ lệ request đứt giữa chừng.
+Often you also measure **TTFB** (*time to first byte*), **time to complete**, p95/p99, open connections, CPU usage, garbage collection, outbound bandwidth, mobile battery drain, and mid-transfer abort rate.
 
-### 2.1. Ước lượng mô hình chi phí
+### 2.1. Cost Model Estimation
 
-Một cách đơn giản để đặt câu hỏi, không phải công thức dự báo chính xác:
+A simple way to frame questions, not an exact predictive formula:
 
 ```text
-Thời gian hoàn tất ≈
-  thời gian chờ/truy vấn DB
-  + thời gian serialize
-  + thời gian nén
-  + thời gian truyền bytes trên mạng
-  + thời gian giải nén/parse
-  + thời gian đợi do queue/backpressure
+Completion time ≈
+  DB wait/query time
+  + serialization time
+  + compression time
+  + network byte transfer time
+  + decompression/parsing time
+  + queue/backpressure wait time
 ```
 
-Các bước có thể **chồng lấp** khi streaming, vì vậy phép cộng chỉ để phân rã nguồn chi phí. Nếu pipeline hoạt động song song, tổng thời gian chịu ảnh hưởng của đường găng, tốc độ từng stage, số worker và mức buffer; không đơn thuần là tổng của mọi thời gian.
+Stages can **overlap** when streaming, so addition only decomposes cost sources. In a parallel pipeline, total time depends on the critical path, stage speeds, worker counts, and buffer sizes—not simply the sum of stage durations.
 
-### 2.2. Ví dụ định lượng có điều kiện
+### 2.2. Conditional Quantitative Example
 
-Giả sử JSON 20 MiB, sau gzip còn 4 MiB. Số byte tải giảm khoảng 80% trong ví dụ đó. Nhưng nếu mạng rất nhanh và server CPU đang bão hòa, việc nén thêm có thể khiến **latency cuối tăng**. Trên mạng di động chậm, lượng bytes giảm thường có ích hơn, nhưng giải nén trên thiết bị yếu cũng tiêu tốn CPU và năng lượng.
+Suppose 20 MiB of JSON shrinks to 4 MiB after gzip, cutting transferred bytes by roughly 80% in that case. Yet on a very fast network with a CPU-saturated server, extra compression can **increase end-to-end latency**. Over a slow mobile link, saving bytes usually helps more, though decompression on weak devices still burns CPU and battery.
 
-**Không suy một tỷ lệ nén cố định cho mọi dữ liệu.** JSON nhiều field lặp có thể nén tốt; ảnh JPEG, video MP4 hoặc file đã nén thường nén bổ sung rất ít.
+**Never assume a fixed compression ratio across all data.** Repetitive JSON compresses well; JPEG images, MP4 video, or already-compressed archives shrink very little further.
 
-## 3. Ba tầng dễ nhầm: representation, content coding và framing
+## 3. Three Often-Confused Layers: Representation, Content Coding, and Framing
 
-HTTP phân biệt **định dạng dữ liệu**, **mã hóa nội dung** và **cách thông điệp được truyền**.
+HTTP separates **data format**, **content encoding**, and **message transport framing**.
 
-| Tầng | Ví dụ | Nói về điều gì? |
+| Layer | Example | What It Governs |
 | --- | --- | --- |
-| Media type / representation | `Content-Type: application/json` | Cách hiểu nội dung ứng dụng sau khi xử lý content codings. |
-| Content coding | `Content-Encoding: gzip` | Representation content được mã hóa/nén theo coding được công bố. |
-| HTTP message framing / transport | `Transfer-Encoding: chunked` ở HTTP/1.1; DATA frames ở HTTP/2/3 | Cách truyền và xác định ranh giới body trên kết nối. |
-| Ứng dụng phân đoạn | NDJSON records, multipart upload parts, cursor pages | Ranh giới và ý nghĩa các phần theo hợp đồng ứng dụng. |
+| Media type / representation | `Content-Type: application/json` | How to interpret application content after decoding content codings. |
+| Content coding | `Content-Encoding: gzip` | The encoding/compression applied to the representation content. |
+| HTTP message framing / transport | `Transfer-Encoding: chunked` in HTTP/1.1; DATA frames in HTTP/2/3 | How message body boundaries are transmitted on the connection. |
+| Application segmentation | NDJSON records, multipart upload parts, cursor pages | Application-level boundaries and semantics of parts. |
 
-### 3.1. Content-Encoding không đổi JSON thành định dạng khác
+### 3.1. `Content-Encoding` Does Not Change JSON into Another Media Type
 
 ```http
 HTTP/1.1 200 OK
@@ -89,25 +89,25 @@ Vary: Accept-Encoding
 <gzip-compressed bytes representing JSON>
 ```
 
-Sau khi giải mã content coding gzip, client nhận **JSON**. `Content-Type` không phải `application/gzip` chỉ vì representation JSON đang được nén bằng HTTP content coding.
+After decoding gzip, the client gets **JSON**. `Content-Type` does not become `application/gzip` merely because a JSON representation is compressed via HTTP content coding.
 
-Ngược lại, nếu endpoint cho tải **một file .gz như tài nguyên riêng**, API có thể trả media type của file đó, và không nhất thiết gắn `Content-Encoding: gzip`. Hai trường hợp có semantics khác nhau cho cache, giải nén và download.
+Conversely, if an endpoint serves **a `.gz` file as a resource itself**, the API returns that file's media type and need not attach `Content-Encoding: gzip`. The two cases carry distinct semantics for caching, decompression, and downloads.
 
-### 3.2. `Transfer-Encoding: chunked` không phải gzip
+### 3.2. `Transfer-Encoding: chunked` Is Not Gzip
 
-Trong HTTP/1.1, `Transfer-Encoding: chunked` cho phép gửi body theo các chunk có framing, chẳng hạn khi không biết kích thước cuối. Nó **không giảm số byte của nội dung bằng nén**. Trong HTTP/2 và HTTP/3, framing diễn ra qua các frames/streams của giao thức; không áp dụng chunked transfer coding kiểu HTTP/1.1.
+In HTTP/1.1, `Transfer-Encoding: chunked` frames a body into chunks, e.g., when final length is unknown upfront. It **does not compress payload bytes**. HTTP/2 and HTTP/3 handle framing via protocol frames/streams and do not use HTTP/1.1 chunked transfer coding.
 
-“Trả response theo chunk” có thể chỉ **chuyển dần byte qua network**, không có nghĩa các chunk trùng với một JSON object, một dòng NDJSON hay một record nghiệp vụ. Client phải parse theo **ngữ pháp ứng dụng**, không dựa vào boundary của TCP hay HTTP DATA frames.
+"Streaming chunks" only **delivers bytes progressively over the network**; chunk boundaries do not align with JSON objects, NDJSON lines, or business records. Clients must parse by **application grammar**, never TCP segments or HTTP DATA frame boundaries.
 
-### 3.3. Content-Length và dữ liệu đã nén
+### 3.3. `Content-Length` and Compressed Data
 
-Với một response có `Content-Encoding: gzip` và `Content-Length`, length thể hiện **số octet của content được truyền ở dạng đã được content-encoded** theo HTTP semantics, không phải kích thước JSON sau giải nén. Nếu truyền streaming không xác định trước độ dài, server có thể không gửi `Content-Length`; HTTP framing sẽ đảm bảo ranh giới thông điệp.
+When a response includes both `Content-Encoding: gzip` and `Content-Length`, the length indicates **octets of the content-encoded message content** per HTTP semantics, not the uncompressed JSON size. For streaming responses without known upfront size, omit `Content-Length`; HTTP framing determines message boundaries.
 
-Không tính `Content-Length` bằng độ dài chuỗi JSON chưa nén rồi gắn vào response đã gzip: điều đó có thể gây truncation, parsing failure hoặc desynchronization.
+Never assign uncompressed JSON string length to `Content-Length` on a gzipped response—this causes truncation, parsing failures, or connection desynchronization.
 
-## 4. Thương lượng nén bằng Accept-Encoding
+## 4. Compression Negotiation via `Accept-Encoding`
 
-Client cho server biết những content codings có thể chấp nhận qua `Accept-Encoding`:
+Clients advertise acceptable content codings via `Accept-Encoding`:
 
 ```http
 GET /v1/orders/ORD-1042 HTTP/1.1
@@ -116,9 +116,9 @@ Accept: application/json
 Accept-Encoding: br, gzip;q=0.8, identity;q=0.5
 ```
 
-`q` là **quality value** (mức ưu tiên tương đối) trong khoảng 0 đến 1. Ví dụ này cho biết client chấp nhận Brotli (`br`) ưu tiên cao hơn gzip (`q=0.8`), và cho phép dạng không content coding (`identity`) với mức ưu tiên thấp hơn.
+`q` is a **quality value** (relative preference) between 0 and 1. This header prefers Brotli (`br`) over gzip (`q=0.8`), while permitting uncompressed (`identity`) at lower preference.
 
-Nếu server hỗ trợ và có lý do nén, nó có thể đáp:
+If supported and worthwhile, the server may reply:
 
 ```http
 HTTP/1.1 200 OK
@@ -130,64 +130,64 @@ Cache-Control: private, no-store
 <Brotli-encoded JSON bytes>
 ```
 
-**`Accept-Encoding` không phải một lệnh bắt buộc server phải nén.** Provider có thể chọn identity khi phù hợp, ví dụ response nhỏ hoặc loại dữ liệu đã nén, miễn đáp ứng các ràng buộc chấp nhận của request và contract.
+**`Accept-Encoding` does not force the server to compress.** Providers can choose `identity` when appropriate—e.g., tiny responses or already-compressed data—provided request acceptability and contract constraints are met.
 
-### 4.1. `q=0` có nghĩa không chấp nhận
+### 4.1. `q=0` Means Not Acceptable
 
 ```http
 Accept-Encoding: gzip;q=0, br;q=1
 ```
 
-Trong ví dụ, **không được chọn gzip** vì client đã từ chối. Dùng cách dò substring `header.includes("gzip")` mà không parse quality values là anti-pattern: nó có thể chọn một coding client đã cấm.
+Here, **gzip must not be chosen** because the client explicitly rejected it. Substring checks like `header.includes("gzip")` without parsing quality values are an anti-pattern: they can serve a forbidden coding.
 
-`identity` thường được xem là chấp nhận được trừ khi bị loại trừ rõ bằng `identity;q=0` hoặc wildcard `*;q=0` theo quy tắc `Accept-Encoding`. Nếu server không thể tạo một representation với content coding được chấp nhận, có thể gặp `406 Not Acceptable` theo ngữ nghĩa thương lượng nội dung; không tự bỏ qua sở thích đã biểu thị để phát nội dung client không giải mã được.
+`identity` is generally considered acceptable unless explicitly excluded via `identity;q=0` or wildcard `*;q=0` per `Accept-Encoding` rules. If the server cannot produce any acceptable content coding, `406 Not Acceptable` may result per content negotiation semantics—never ignore stated preferences and send bytes the client cannot decode.
 
-### 4.2. `Accept-Encoding` vắng mặt không đồng nghĩa phải gzip
+### 4.2. Missing `Accept-Encoding` Does Not Mean "Must Gzip"
 
-Theo HTTP, một request không có `Accept-Encoding` không biểu đạt ràng buộc lựa chọn coding như khi client đã đưa danh sách. Tuy nhiên, vì lý do tương thích, provider thường có thể chọn **identity** nếu không rõ client có hỗ trợ một coding mới hay không. Không được giả định mọi client đều đọc được `br` hoặc `zstd`.
+In HTTP, a request without `Accept-Encoding` expresses no coding preference list. For compatibility, providers commonly choose **`identity`** when unsure whether the caller supports newer codings. Never assume every client decodes `br` or `zstd`.
 
-### 4.3. Ai quyết định codec?
+### 4.3. Who Picks the Codec?
 
-Origin server, reverse proxy hoặc CDN có thể thực hiện thương lượng/nén tùy deployment. Quan trọng là response tới client có **`Content-Encoding` chính xác, `Vary` thích hợp, `Content-Length` đúng nếu có, và body tương ứng**. Nếu gateway nén hoặc giải nén, nó phải điều chỉnh metadata/ETag/cache behavior đúng; không gửi header nói gzip khi body là JSON thuần.
+The origin server, reverse proxy, or CDN may handle negotiation/compression depending on deployment. What matters is that the client receives accurate **`Content-Encoding`, proper `Vary`, accurate `Content-Length` if present, and matching body bytes**. If a gateway compresses or decompresses, it must keep metadata, ETags, and cache behavior consistent—never send a gzip header with plain JSON bytes.
 
-## 5. gzip, Brotli, Zstandard và dữ liệu vốn đã nén
+## 5. gzip, Brotli, Zstandard, and Already-Compressed Data
 
-| Coding/định dạng | Đặc điểm khái quát | Dùng trong API khi nào? | Đánh đổi |
+| Coding/Format | General Traits | When to Use in APIs | Trade-offs |
 | --- | --- | --- | --- |
-| **gzip** | Phổ biến và tương thích rộng với HTTP clients. | JSON, XML, CSV, text theo nhu cầu. | Compression level cao hơn có thể tốn CPU. |
-| **Brotli (`br`)** | Thường đạt tỷ lệ nén tốt với nhiều nội dung text, đặc biệt asset tĩnh. | JSON/text khi client và hạ tầng hỗ trợ. | Encoder ở cấu hình mạnh có thể tốn CPU/latency; cần benchmark. |
-| **Zstandard (`zstd`)** | Có các cấu hình tốc độ/tỷ lệ nén đa dạng, hỗ trợ một số workload hiện đại. | Truyền dữ liệu lớn giữa các consumer có hỗ trợ; file/log pipelines theo hợp đồng. | Phải xác minh client/proxy/SDK hỗ trợ content coding và dictionary nếu áp dụng. |
-| **identity** | Không áp content coding thêm. | Dữ liệu nhỏ, đã nén, hoặc cần byte offsets ổn định. | Có thể truyền nhiều byte hơn với dữ liệu text. |
-| **File format đã nén** | JPEG, MP4, ZIP, PDF tùy cấu trúc nội bộ. | Download/upload tài nguyên tương ứng. | Thêm gzip toàn payload thường ít lợi, có thể tăng CPU hoặc phình dữ liệu. |
+| **gzip** | Ubiquitous and broadly compatible across HTTP clients. | JSON, XML, CSV, text as needed. | Higher compression levels consume more CPU. |
+| **Brotli (`br`)** | Often achieves strong compression on text, especially static assets. | JSON/text when both client and infra support it. | High encoder settings can cost substantial CPU/latency; benchmark first. |
+| **Zstandard (`zstd`)** | Broad speed/ratio profiles, supported in some modern workloads. | Large transfers between controlled consumers; file/log pipelines per contract. | Must verify client/proxy/SDK content-coding support and dictionaries if used. |
+| **identity** | No extra content coding applied. | Small data, already-compressed media, or when stable byte offsets matter. | Transfers more bytes for compressible text. |
+| **Already-compressed formats** | JPEG, MP4, ZIP, PDF depending on internals. | Download/upload of those resources. | Extra gzip yields minimal savings and can burn CPU or bloat size. |
 
-Không có “mức nén tốt nhất” áp cho mọi loại payload. Brotli mức cao có thể thích hợp cho **tài nguyên tĩnh nén trước** nhưng không thích hợp cho response động phải trả trong vài mili-giây. Zstandard có thể rất hiệu quả trong một hệ tích hợp đã kiểm soát cả hai đầu, nhưng khả năng tương thích của browser, proxy, API gateway và SDK cần được kiểm thử thực tế.
+There is no universal "best compression level." High-level Brotli suits **precompressed static assets**, not dynamic responses targeting single-digit milliseconds. Zstandard shines in integrations controlling both ends, yet browser, proxy, API gateway, and SDK support must be verified empirically.
 
-### 5.1. Chọn theo dữ liệu và SLO, không chỉ benchmark kích thước
+### 5.1. Choose by Data and SLO, Not Size Benchmarks Alone
 
-Một bảng đánh giá nên gồm:
+An evaluation checklist should track:
 
 ```text
 payloadSizeBefore / payloadSizeAfter
 compressionWallTime / decompressionWallTime
-CPU time và memory peak
+CPU time and memory peak
 TTFB / total response time / p95-p99
 cache hit ratio / outgoing bytes
 failure rate / client compatibility
 ```
 
-Nếu nén mạnh giúp giảm thêm 2% bytes nhưng làm CPU tăng 80% và p99 xấu đi, cấu hình đó có thể không phù hợp với API động. Đây chỉ là ví dụ đánh đổi, **không phải tỷ lệ nén hay chi phí chung**.
+If heavy compression shaves 2% more bytes while spiking CPU 80% and hurting p99, it likely hurts dynamic APIs. This is an illustrative trade-off, **not universal compression ratios or costs**.
 
-### 5.2. Cẩn thận khi nén nhiều lớp
+### 5.2. Be Careful with Multi-Layer Compression
 
 ```http
 Content-Encoding: gzip, br
 ```
 
-Nếu có nhiều content codings, chúng được liệt kê **theo thứ tự áp dụng khi mã hóa**; client cần giải mã theo chiều ngược lại. Thiết kế nhiều lớp có thể làm tăng độ phức tạp, CPU và lỗi tương thích; không nên tự xếp gzip rồi br chỉ vì nghĩ “hai lần nén tốt hơn một lần”.
+Multiple content codings are listed **in the order applied during encoding**; clients decode in reverse order. Stacking layers adds complexity, CPU, and compatibility bugs—never chain gzip then br assuming "twice compressed is twice as good."
 
-## 6. Vary, ETag và cache cho representation được nén
+## 6. `Vary`, `ETag`, and Caching for Compressed Representations
 
-Một URI có thể có nhiều **biến thể representation** tùy content coding:
+One URI can have multiple **representation variants** depending on content coding:
 
 ```http
 GET /v1/catalog HTTP/1.1
@@ -203,7 +203,7 @@ ETag: "catalog-v17-gzip"
 Cache-Control: public, max-age=120
 ```
 
-Client khác:
+Another client:
 
 ```http
 GET /v1/catalog HTTP/1.1
@@ -218,15 +218,15 @@ ETag: "catalog-v17-identity"
 Cache-Control: public, max-age=120
 ```
 
-`Vary: Accept-Encoding` cho cache biết việc chọn representation phụ thuộc request header `Accept-Encoding`. Nếu thiếu `Vary`, shared cache có nguy cơ tái sử dụng body gzip cho client không hỗ trợ gzip hoặc ngược lại.
+`Vary: Accept-Encoding` informs caches that representation selection depends on `Accept-Encoding`. Without `Vary`, shared caches risk serving gzip bodies to clients expecting identity, or vice versa.
 
-### 6.1. Strong ETag và encoded bytes
+### 6.1. Strong ETag and Encoded Bytes
 
-Strong ETag biểu thị sự tương đương chặt của selected representations. Hai variants có content codings khác nhau có **representation data khác nhau**, nên không dùng cùng **strong ETag** cho gzip và identity khi bytes khác. Một `W/"catalog-v17"` weak validator có thể được dùng cho các variants có ý nghĩa tương đương nếu chính sách phù hợp; nhưng **`If-Range` yêu cầu strong validator thích hợp**.
+Strong ETags assert strict equivalence of selected representations. Variants with different content codings have **different representation data**, so do not share the same **strong ETag** across gzip and identity when bytes differ. A weak validator `W/"catalog-v17"` may be shared across semantically equivalent variants if policy permits; however, **`If-Range` requires an appropriate strong validator**.
 
-ETag không nhất thiết là hash mật mã; không dùng nó thay content integrity/security signature. Và đừng tự thay ETag sau gzip mà không thống nhất with origin/CDN validators.
+ETags are not cryptographic hashes; never substitute them for integrity/security signatures. Never rewrite ETags after gzipping without keeping origin and CDN validators aligned.
 
-### 6.2. 304 và revalidation
+### 6.2. 304 and Revalidation
 
 ```http
 GET /v1/catalog HTTP/1.1
@@ -234,114 +234,114 @@ Accept-Encoding: gzip
 If-None-Match: "catalog-v17-gzip"
 ```
 
-Nếu điều kiện thỏa và theo HTTP semantics, server có thể trả `304 Not Modified` để client dùng cached representation phù hợp. `304` **không chứa response content mới**; nó không có nghĩa server gửi lại body gzip kích thước 0. Cần nhất quán cache metadata/variant, đặc biệt khi CDN tự động chuyển encoding.
+When conditions match per HTTP semantics, the server can return `304 Not Modified` so the client uses its cached representation. `304` **carries no new response content**; it does not mean a zero-byte gzip body. Keep cache metadata and variants consistent, especially when CDNs transcode encodings.
 
-### 6.3. Dữ liệu riêng tư không nên shared cache chỉ vì đã nén
+### 6.3. Private Data Must Not Be Shared-Cached Merely Because It Is Compressed
 
-`Content-Encoding: gzip` không làm dữ liệu riêng tư trở thành công khai. Với order, statement hoặc report của từng user, cân nhắc:
+`Content-Encoding: gzip` does not make private data public. For per-user orders, statements, or reports, consider:
 
 ```http
 Cache-Control: private, no-store
 Vary: Accept-Encoding
 ```
 
-`private` ngăn shared cache lưu response theo cache semantics; `no-store` yêu cầu cache không lưu response. Phải cấu hình gateway/CDN đúng, tránh cache theo URL mà bỏ qua caller/tenant. `Vary` không thay authorization.
+`private` bars shared caches from storing per cache semantics; `no-store` bars caching altogether. Configure gateways/CDNs carefully so caches never key by URL while ignoring caller/tenant. `Vary` does not replace authorization.
 
-## 7. Nén có điều kiện: threshold, content type, tính động và latency
+## 7. Conditional Compression: Thresholds, Content Type, Dynamism, and Latency
 
-Mô hình quyết định:
+Decision model:
 
 ```mermaid
 flowchart TD
-    A["Response được tạo"] --> B{"Có payload đủ lớn để nén?"}
-    B -->|Không| I["Identity"]
-    B -->|Có| C{"Content type và dữ liệu có nén tốt?"}
-    C -->|Không / đã nén| I
-    C -->|Có| D{"Client chấp nhận codec phù hợp?"}
-    D -->|Không| I
-    D -->|Có| E{"CPU, latency, privacy và streaming policy cho phép?"}
-    E -->|Có| F["Dùng content coding được chọn"]
-    E -->|Không| I
-    F --> G["Đúng Content-Encoding, Vary, validator"]
+    A["Response generated"] --> B{"Payload large enough to compress?"}
+    B -->|No| I["Identity"]
+    B -->|Yes| C{"Content type & data compressible?"}
+    C -->|No / already compressed| I
+    C -->|Yes| D{"Client accepts suitable codec?"}
+    D -->|No| I
+    D -->|Yes| E{"Allowed by CPU, latency, privacy, streaming policy?"}
+    E -->|Yes| F["Apply chosen content coding"]
+    E -->|No| I
+    F --> G["Set accurate Content-Encoding, Vary, validators"]
     I --> G
 ```
 
-Đây là **decision flow minh họa**, không phải thuật toán thương lượng đầy đủ theo HTTP. Nếu client cấm identity và mọi coding khả dụng cũng bị cấm, phải xử lý điều kiện thương lượng thay vì luôn chọn identity.
+This is an **illustrative decision flow**, not a complete HTTP content negotiation algorithm. If a client forbids `identity` and all available codecs are rejected, handle negotiation failure rather than forcing `identity`.
 
-### 7.1. Vì sao response nhỏ thường không đáng nén?
+### 7.1. Why Small Responses Rarely Justify Compression
 
-Một JSON 180 bytes có thể phình ra do framing/header và chi phí thiết lập stream nén; tỷ lệ bytes giảm không chắc bù overhead CPU. Trên kết nối có RTT cao, thời gian network round-trip có thể chi phối hơn vài chục bytes payload. Threshold nên benchmark theo **loại nội dung và workload**, không lấy một con số cứng cho mọi hệ thống.
+A 180-byte JSON payload can grow due to stream framing/headers and stream setup cost; byte savings won't offset CPU. Over high-RTT links, network round trips outweigh a few dozen payload bytes. Thresholds should be benchmarked per **content type and workload**, not copied blindly.
 
-### 7.2. Nén trước hay nén khi trả?
+### 7.2. Precompression vs. On-the-Fly Compression
 
-- **Precompression:** hợp với asset tĩnh/versioned như CSS, JS, file catalog xuất bản; có thể tạo sẵn gzip/br variants và cache.
-- **On-the-fly compression:** hợp với JSON động; tiêu tốn CPU ở mỗi cache miss/request, cần concurrency budget.
-- **Compression tại edge:** giảm outbound bytes từ CDN tới client; phải điều chỉnh headers/cache variants/ETags đúng và cân nhắc truyền từ origin tới edge.
+- **Precompression:** fits static/versioned assets like CSS, JS, or published catalog files; pre-generate gzip/br variants and cache them.
+- **On-the-fly compression:** fits dynamic JSON; spends CPU on every cache miss/request and requires a concurrency budget.
+- **Edge compression:** saves outbound bytes from CDN to client; must keep headers/cache variants/ETags aligned and consider origin-to-edge transfer.
 
-Đối với JSON cá nhân hóa, không precompress toàn bộ biến thể theo từng user một cách bừa bãi vì storage, invalidation và nguy cơ lộ dữ liệu qua shared cache.
+For personalized JSON, avoid blindly precompressing per-user variants due to storage, invalidation, and shared-cache leak risks.
 
-### 7.3. Đừng nén dữ liệu chỉ vì middleware tự bật
+### 7.3. Do Not Compress Blindly via Global Middleware
 
-Middleware compression đặt toàn cục có thể vô tình nén file ZIP, video, output SSE cần flush liên tục hoặc body chứa bí mật xen lẫn attacker-controlled input. Cần policy loại media, kích thước, TLS threat model, response streaming và hạ tầng.
+Global compression middleware can accidentally compress ZIPs, videos, SSE streams needing immediate flushes, or bodies mixing secrets with attacker-controlled inputs. Enforce policies by media type, size, TLS threat model, streaming mode, and infrastructure.
 
-## 8. Bảo mật khi nén: zip bomb, lộ bí mật và cạn tài nguyên
+## 8. Compression Security: Zip Bombs, Secret Leaks, and Resource Exhaustion
 
-Nén không phải một cơ chế bảo mật. Nó tạo thêm những nguy cơ đặc thù.
+Compression is not a security control; it adds distinct risks.
 
-### 8.1. Decompression bomb
+### 8.1. Decompression Bombs
 
-Một request body nén có thể chỉ 200 KiB trên mạng nhưng giải nén thành hàng trăm MiB hoặc nhiều GiB. Nếu server chỉ kiểm tra `Content-Length` trên **bytes đã nén**, attacker có thể ép parser chiếm RAM/CPU cực lớn.
+A compressed request body might be 200 KiB on the wire yet decompress to hundreds of MiB or multiple GiB. Checking `Content-Length` on **compressed bytes** alone lets attackers exhaust parser RAM and CPU.
 
-Biện pháp:
+Defenses:
 
-- Giới hạn cả **compressed bytes** lẫn **decompressed bytes** và thời gian/CPU xử lý.
-- Giới hạn tỷ lệ nở, nesting depth, số file entries, kích thước uncompressed của archive khi nhận ZIP.
-- Giải nén bằng streaming khi có thể, áp hard limit trước khi tạo object/JSON tree.
-- Đặt timeout, queue/concurrency budgets và ngắt request khi vượt ngưỡng.
-- Không sử dụng tên file/path từ archive mà thiếu kiểm tra traversal, zip-slip, symlink và loại file.
+- Bound **both compressed bytes and decompressed bytes** plus CPU/time budgets.
+- Cap expansion ratios, nesting depth, file entry counts, and uncompressed archive sizes for ZIP inputs.
+- Stream decompression where possible, enforcing hard limits before building object/JSON trees.
+- Enforce timeouts, queue/concurrency budgets, and abort immediately past thresholds.
+- Never trust filenames/paths inside archives without traversal, zip-slip, symlink, and file-type validation.
 
-### 8.2. Compression side channel
+### 8.2. Compression Side Channels
 
-Nếu một response nén cùng lúc chứa **secret** và dữ liệu do attacker kiểm soát hoặc khiến attacker có thể đo kích thước response lặp đi lặp lại, tỷ lệ nén có thể tiết lộ thông tin về secret (những họ tấn công như BREACH trong ngữ cảnh thích hợp). HTTPS/TLS **không tự loại bỏ** side channel dựa trên kích thước ciphertext.
+When a compressed response combines **secrets** with attacker-controlled input and lets an attacker observe repeated response sizes, compression ratios can leak secrets (attacks such as BREACH in applicable contexts). HTTPS/TLS **does not automatically eliminate** ciphertext-length side channels.
 
-Tùy threat model, có thể:
+Depending on your threat model:
 
-- Không phản chiếu dữ liệu attacker-controlled cùng secret trong một compression context.
-- Tách response bí mật và public data, hạn chế cross-origin access.
-- Không nén response cực kỳ nhạy cảm có cấu trúc dễ khai thác.
-- Thiết kế CSRF/XSS và session protections thích hợp; chống probing/rate limit.
-- Cân nhắc padding/rotation secrets khi thực sự cần, nhưng không coi padding đơn lẻ là cách chữa toàn diện.
+- Never reflect attacker-controlled input alongside secrets in the same compression context.
+- Separate secret responses from public data and restrict cross-origin access.
+- Disable compression on highly sensitive exploitable structures.
+- Apply proper CSRF/XSS and session defenses plus anti-probing rate limits.
+- Consider padding/secret rotation when warranted, without relying on padding alone.
 
-Không đưa password, API key, session token hoặc private key vào JSON response chỉ vì đang dùng nén/TLS.
+Never put passwords, API keys, session tokens, or private keys in JSON responses just because compression/TLS is enabled.
 
-### 8.3. Nén input không bỏ qua xác thực và validation
+### 8.3. Compressed Inputs Never Skip Authentication or Validation
 
-Pipeline request hợp lý về logic:
+Logical request pipeline:
 
 ```text
-HTTP framing và giới hạn input bytes
-  → xác định Content-Encoding được hỗ trợ
-  → giải nén có giới hạn/chống bomb
-  → parse media type và schema
-  → xác thực/phân quyền
-  → business validation và transaction
+HTTP framing and input byte bounds
+  -> validate supported Content-Encoding
+  -> bounded/bomb-safe decompression
+  -> parse media type and schema
+  -> authentication/authorization
+  -> business validation and transaction
 ```
 
-Vị trí thực tế của authentication, quota và rejection sớm có thể khác vì cần chặn request không tin cậy trước khi tiêu tốn CPU giải nén. **Điều bắt buộc là không bỏ kiểm tra bảo mật ở bất kỳ ranh giới nào** và không cho parser nhận dữ liệu chưa qua giới hạn phù hợp.
+In practice, authentication, quotas, and early rejection often run earlier to block untrusted traffic before burning decompression CPU. **The invariant is never skipping security checks at any boundary** and never feeding unbounded input to parsers.
 
-## 9. Streaming: xử lý từng phần thay vì giữ toàn bộ trong RAM
+## 9. Streaming: Process Incrementally Instead of Buffering All in RAM
 
-Để giảm memory peak, server có thể:
+To cut peak memory, servers can:
 
-1. Đọc dữ liệu từ DB theo cursor hoặc pages có giới hạn.
-2. Serialize từng record.
-3. Đưa từng phần qua optional compression stream.
-4. Gửi ra network khi downstream sẵn sàng nhận.
-5. Client decode/parse từng phần và cập nhật kết quả theo contract.
+1. Read from the DB via bounded cursors or pages.
+2. Serialize each record.
+3. Pipe chunks through an optional compression stream.
+4. Write to the network as downstream becomes ready.
+5. Let the client decode/parse incrementally per contract.
 
 ```mermaid
 flowchart LR
-    DB["DB cursor/pages"] --> S["Serializer từng record"]
+    DB["DB cursor/pages"] --> S["Per-record serializer"]
     S --> C["Optional compression stream"]
     C --> N["HTTP response stream"]
     N --> D["Client decompressor"]
@@ -349,23 +349,23 @@ flowchart LR
     P --> B["Business consumer"]
 ```
 
-**Streaming không đồng nghĩa dữ liệu cuối ít hơn.** Nếu client vẫn yêu cầu tất cả 800.000 đơn, tổng byte không nén có thể giữ nguyên. Lợi ích nằm ở **TTFB, peak memory và khả năng xử lý sớm**, kèm đánh đổi là kết nối lâu hơn và xử lý lỗi sau khi đã gửi headers.
+**Streaming does not reduce final data volume.** If a client still wants all 800,000 orders, total uncompressed bytes stay the same. Gains come from **TTFB, peak memory, and early processing**, traded against longer connections and mid-stream error handling.
 
-### 9.1. Backpressure: không được tạo dữ liệu nhanh hơn nơi nhận
+### 9.1. Backpressure: Never Produce Faster Than Consumers Read
 
-Nếu DB đọc 100.000 rows/s nhưng network/client chỉ tiêu thụ 1.000 rows/s, một pipeline không có backpressure sẽ buffer tăng liên tục. Streaming đúng cần cho phép tầng downstream báo chậm, để upstream **tạm dừng đọc hoặc giảm tốc**, giữ memory bounded.
+If the DB yields 100,000 rows/s while the network/client drains 1,000 rows/s, an unthrottled pipeline swells buffers unboundedly. Proper streaming lets downstream signal slowness so upstream **pauses reading or throttles**, keeping memory bounded.
 
-Các runtime như Node streams, Java reactive streams, async iterators hoặc HTTP/2 flow control cung cấp những thành phần hỗ trợ, nhưng **không tự đảm bảo cả pipeline end-to-end** nếu code giữa đường tự gom tất cả rows vào mảng.
+Runtimes like Node streams, Java reactive streams, async iterators, or HTTP/2 flow control provide building blocks, yet **do not guarantee end-to-end backpressure** if intermediate code buffers everything into an array.
 
-### 9.2. Độ lớn buffer và concurrency
+### 9.2. Buffer Sizes and Concurrency
 
-Memory peak của một kết nối thường bao gồm buffers tại DB driver, serializer, compression library, HTTP stack và client parser. Nếu có 1.000 downloads đồng thời, mỗi download giữ 4 MiB buffer, riêng tầng buffer giả định đã cần khoảng 4 GiB RAM. Đây là phép ước lượng minh họa, không kể hệ điều hành, app objects hoặc allocator overhead.
+Per-connection peak memory sums buffers across the DB driver, serializer, compression library, HTTP stack, and client parser. With 1,000 concurrent downloads each holding 4 MiB of buffers, buffering alone takes ~4 GiB RAM—an illustrative estimate excluding OS, app objects, and allocator overhead.
 
-Vì vậy, phải đặt concurrency limit, chunk size/buffer thresholds và cancellation policy phù hợp; không đơn giản bật streaming rồi cho số luồng vô hạn.
+Enforce concurrency limits, chunk/buffer size caps, and cancellation policies rather than enabling streaming with unlimited parallel streams.
 
-## 10. Chọn cấu trúc dữ liệu cho response truyền theo luồng
+## 10. Choosing Data Formats for Streaming Responses
 
-Một JSON array lớn:
+A large JSON array:
 
 ```json
 [
@@ -374,7 +374,7 @@ Một JSON array lớn:
 ]
 ```
 
-có thể streaming từng byte, nhưng **đa số JSON parsers thông thường cần đủ cấu trúc JSON** trước khi trả một object hoàn chỉnh. Muốn parse incremental, cần parser streaming có hiểu mảng, chuỗi escape và nesting.
+can stream byte by byte, yet **most standard JSON parsers wait for the complete JSON document** before returning objects. Incremental parsing needs a streaming JSON parser that tracks arrays, string escapes, and nesting.
 
 ### 10.1. NDJSON / JSON Lines
 
@@ -384,7 +384,7 @@ có thể streaming từng byte, nhưng **đa số JSON parsers thông thường
 {"id":"ORD-3","status":"delivered"}
 ```
 
-Mỗi dòng là một JSON text độc lập, cho phép xử lý từng record. Media type `application/x-ndjson` được dùng khá phổ biến theo quy ước; **không mặc nhiên là media type chuẩn được mọi client hiểu**. Hợp đồng phải nói encoding (thường UTF-8), delimiter newline, xử lý blank lines, escape, max line length và semantics record cuối.
+Each line is an independent JSON text, enabling per-record processing. `application/x-ndjson` is widely used by convention, yet **is not universally understood out-of-the-box by every client**. Contracts must state encoding (typically UTF-8), newline delimiters, blank-line handling, escaping, max line length, and terminal-record semantics.
 
 ### 10.2. Server-Sent Events (SSE)
 
@@ -395,31 +395,31 @@ data: {"id":"ORD-2","status":"shipped"}
 
 ```
 
-SSE có `Content-Type: text/event-stream`, format event riêng và phù hợp **push thông báo một chiều**. Nó không mặc định thay thế file download, không có bảo đảm exactly-once và cần lưu ý reconnect/replay (`Last-Event-ID`), auth, proxy buffering và CORS.
+SSE uses `Content-Type: text/event-stream` with its own event framing, fitting **one-way push notifications**. It is not a general file-download replacement, lacks exactly-once delivery guarantees, and requires attention to reconnect/replay (`Last-Event-ID`), auth, proxy buffering, and CORS.
 
-### 10.3. Trang dữ liệu và file export
+### 10.3. Paginated Data vs. Export Files
 
-| Hình thức | Khi hợp lý | Giới hạn |
+| Format | When Suitable | Limitations |
 | --- | --- | --- |
-| Paginated JSON | Client cần duyệt một phần, sắp xếp/lọc, UI thông thường. | Cần cursor/consistency và nhiều requests. |
-| NDJSON stream | Consumer backend xử lý từng record tuần tự. | Lỗi giữa stream, không tự có random access/resume. |
-| SSE | Thông báo tiến độ/events liên tục. | Kết nối lâu, replay/backpressure cần policy. |
-| CSV/Parquet file export | Dataset lớn, ETL/warehouse/đối soát. | Job async, storage, URL expiry, schema/format/metadata. |
-| Byte-range download | File đã có và cần resume hoặc đọc đoạn. | Representation/version phải ổn định. |
+| Paginated JSON | Client browses subsets, filters/sorts, typical UIs. | Needs cursors/consistency and multiple requests. |
+| NDJSON stream | Backend consumers processing records sequentially. | Mid-stream errors; no automatic random access/resume. |
+| SSE | Continuous progress/event notifications. | Long connections; replay/backpressure need policy. |
+| CSV/Parquet export file | Large datasets, ETL/warehouse/reconciliation. | Async jobs, storage, URL expiry, schema/format/metadata. |
+| Byte-range download | Existing static/snapshot files needing resume or slices. | Representation/version must remain immutable. |
 
-**“Có thể stream” không có nghĩa “khả năng resume miễn phí”.** Resume cần một **checkpoint/offset/operation version hoặc byte range** có semantics rõ.
+**"Streamable" does not mean "free resumability."** Resuming requires an explicit **checkpoint, offset, operation version, or byte range** with defined semantics.
 
-## 11. Server-side streaming với backpressure: ví dụ Node.js
+## 11. Server-Side Streaming with Backpressure: Node.js Example
 
-Một server có thể stream NDJSON từ DB cursor thay vì tạo một mảng lớn:
+A server can stream NDJSON from a DB cursor instead of allocating a giant array:
 
 ```javascript
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 async function streamOrders(req, res, db, auth) {
-  // Middleware trước đó phải xác thực và xác định auth.tenantId tin cậy.
-  // Query/cursor phải áp row-level authorization và có timeout/cost budget.
+  // Prior middleware must authenticate and establish trusted auth.tenantId.
+  // Query/cursor must enforce row-level authorization and timeout/cost budgets.
   const cursor = db.iterateAuthorizedOrders({
     tenantId: auth.tenantId,
     maxRows: 50000
@@ -441,11 +441,11 @@ async function streamOrders(req, res, db, auth) {
   });
 
   try {
-    // pipeline quản lý backpressure và truyền lần lượt chunks.
+    // pipeline handles backpressure and passes chunks incrementally.
     await pipeline(Readable.from(encodeRows()), res);
   } catch (err) {
-    // Headers/body có thể đã gửi. Không được đổi thành HTTP 500 lúc này.
-    // Ghi audit/correlation với thông tin đã lọc; dọn cursor/connection.
+    // Headers/body may already be sent. Cannot switch to HTTP 500 now.
+    // Log redacted audit/correlation info; clean up cursor/connection.
     logStreamingFailure(err, req);
   } finally {
     await cursor.close?.();
@@ -453,30 +453,30 @@ async function streamOrders(req, res, db, auth) {
 }
 ```
 
-Đây là **mẫu ý tưởng**: `db.iterateAuthorizedOrders`, `auth`, `logStreamingFailure` và một số APIs phụ thuộc driver là những thành phần ứng dụng cần triển khai. Mẫu chưa tự giải quyết deadline, authorization theo từng resource, proxy buffering, compression negotiation hoặc đóng cursor khi client ngắt.
+This is a **conceptual pattern**: `db.iterateAuthorizedOrders`, `auth`, `logStreamingFailure`, and driver-specific APIs require real implementation. It does not handle deadlines, per-resource authorization, proxy buffering, compression negotiation, or aborting cursors on client disconnect by itself.
 
-### 11.1. Vì sao phải dùng pipeline?
+### 11.1. Why Use `pipeline`?
 
-Nếu code gọi `res.write()` trong vòng lặp mà **bỏ qua** tín hiệu write trả `false` và không đợi `drain`, buffers có thể tăng nhanh. `pipeline` với Node streams giúp truyền áp lực ngược, nhưng vẫn phải kiểm tra tầng DB/cursor không prefetch vô hạn.
+Calling `res.write()` inside a loop while **ignoring** `false` return values without waiting for `drain` bloats buffers rapidly. Node `pipeline` propagates backpressure, yet you must still verify the DB/cursor layer does not prefetch unboundedly.
 
-### 11.2. Lỗi sau khi đã bắt đầu response
+### 11.2. Errors After Starting the Response
 
-Khi headers `200` và vài dòng đã gửi, một exception ở record thứ 1000 **không thể sửa status code của response đã bắt đầu thành 500**. Client chỉ thấy kết nối bị cắt, NDJSON chưa hoàn chỉnh hoặc một số dòng đã nhận.
+Once `200` headers and several lines are sent, an exception at record 1,000 **cannot rewrite the HTTP status code to 500**. The client observes a dropped connection, incomplete NDJSON, or partial records.
 
-Để xử lý đúng:
+Handle this properly by:
 
-- Định nghĩa policy **partial result**: dữ liệu đã nhận có được commit hay phải bỏ?
-- Có record footer/completion marker hoặc checksum/end-of-stream protocol nếu cần xác nhận hoàn tất.
-- Có checkpoint/cursor để resume mà không tạo duplicate business effects.
-- Không dựa duy nhất vào việc “reader đã hết stream” để nói nghiệp vụ thành công, trừ khi framing/transport và contract bảo đảm đủ dữ liệu.
+- Defining a **partial result** policy: keep received records or discard?
+- Including a footer/completion marker or checksum/EOF protocol when completion verification is required.
+- Providing checkpoints/cursors to resume without duplicating business effects.
+- Never equating "reader reached stream end" with business success unless framing, transport, and contract guarantee completeness.
 
-### 11.3. Nén streaming
+### 11.3. Streaming Compression
 
-Có thể đặt `createGzip()` hoặc compression stream giữa source và response, nhưng phải thương lượng `Accept-Encoding` đúng, đặt `Content-Encoding: gzip`, `Vary: Accept-Encoding` và đo buffer/flush behavior. Compression middleware/gateway có thể giữ dữ liệu để tạo block lớn, làm TTFB hoặc tiến độ từng dòng chậm hơn. Với SSE, flush và proxy buffering đặc biệt quan trọng.
+You can place `createGzip()` or another compression stream between source and response, provided you negotiate `Accept-Encoding`, set `Content-Encoding: gzip` and `Vary: Accept-Encoding`, and measure buffer/flush behavior. Compression middleware/gateways may buffer blocks before flushing, hurting TTFB or per-line latency—particularly critical for SSE.
 
-## 12. Client-side incremental parsing: không dùng `response.json()` cho NDJSON
+## 12. Client-Side Incremental Parsing: Do Not Use `response.json()` for NDJSON
 
-Đối với browser hoặc runtime có Fetch/Web Streams, API có thể đọc `ReadableStream` từng chunk:
+In browsers or Fetch/Web Streams runtimes, read `ReadableStream` chunk by chunk:
 
 ```javascript
 async function consumeNdjson(response, onRow, signal) {
@@ -495,7 +495,7 @@ async function consumeNdjson(response, onRow, signal) {
       let line = buffer.slice(0, newline);
       buffer = buffer.slice(newline + 1);
       if (line.endsWith("\r")) line = line.slice(0, -1);
-      if (!line.trim()) continue; // Theo contract minh họa: bỏ dòng rỗng.
+      if (!line.trim()) continue; // Per illustrative contract: skip blank lines.
       if (line.length > maxBufferedChars) {
         throw new Error("NDJSON record too large");
       }
@@ -520,7 +520,7 @@ async function consumeNdjson(response, onRow, signal) {
       if (buffer.length > maxBufferedChars) {
         throw new Error("Trailing record too large");
       }
-      await onRow(JSON.parse(buffer)); // Cho phép final line thiếu LF.
+      await onRow(JSON.parse(buffer)); // Allow final line without trailing LF.
     }
   } finally {
     await reader.cancel().catch(() => {});
@@ -529,19 +529,19 @@ async function consumeNdjson(response, onRow, signal) {
 }
 ```
 
-### 12.1. Giới hạn của ví dụ
+### 12.1. Limitations of This Example
 
-Mẫu trên chặn một record/buffer quá dài sau khi nhận chunk; với threat model rất nghiêm, nên giới hạn cả **tổng số bytes đã xử lý**, kích thước chunks, thời gian, nesting depth và concurrency. `onRow` có thể chậm; việc `await` callback giúp giảm áp lực ngược ở phía consumer nhưng không bảo đảm mọi proxy/DB đều ngừng đọc đúng nhịp.
+This sample catches oversized records/buffers after reading chunks; strict threat models should also cap **total bytes processed**, chunk sizes, timeouts, nesting depth, and concurrency. `onRow` may be slow; `await`ing it applies consumer-side backpressure, though proxies/DBs may still buffer upstream.
 
-Fetch runtime/browser có thể **tự giải nén HTTP content codings** trước khi `response.body` được trao cho JavaScript. Không tự giải nén gzip lần thứ hai chỉ vì nhìn thấy `Content-Encoding` trên network trace; hãy xác minh semantics của runtime đang dùng.
+Fetch/browser runtimes typically **auto-decompress HTTP content codings** before exposing `response.body` to JavaScript. Never decompress gzip a second time just because network traces show `Content-Encoding`; verify your runtime's behavior.
 
-### 12.2. Đừng commit các record như toàn bộ dữ liệu nếu stream đứt
+### 12.2. Never Commit Partial Streams as Complete Datasets
 
-Nếu dữ liệu được dùng để đối soát số tiền, consumer không nên ghi “đã tải đầy đủ 100%” khi stream chỉ nhận 80%. Có thể cần **manifest/checksum/tổng số records, final marker hoặc snapshot ID**, và một checkpoint resume bảo đảm đúng tập dữ liệu. JSON Lines chỉ giúp parse incremental, không định nghĩa giao thức completeness.
+For financial reconciliation, consumers must never record "100% loaded" if a stream cut off at 80%. Require a **manifest, checksum, record count, final marker, or snapshot ID**, plus a checkpointed resume path matching the same dataset. JSON Lines enables incremental parsing; it does not define a completeness protocol.
 
-## 13. Tải xuống file lớn: Range và 206 Partial Content
+## 13. Large File Downloads: `Range` and `206 Partial Content`
 
-Khi file đã tồn tại dưới một representation ổn định, client có thể yêu cầu **một khoảng byte** thay vì tải lại từ đầu:
+When a file exists as a stable representation, clients can request **a byte range** instead of redownloading from the start:
 
 ```http
 GET /v1/reports/REPORT-18/download HTTP/1.1
@@ -550,7 +550,7 @@ Range: bytes=0-1048575
 Accept-Encoding: identity
 ```
 
-Giả sử selected representation là **identity** và file dài 10 MiB (10.485.760 bytes), server có thể phản hồi:
+Assuming the selected representation is **identity** and the file is 10 MiB (10,485,760 bytes), the server may respond:
 
 ```http
 HTTP/1.1 206 Partial Content
@@ -564,25 +564,25 @@ Cache-Control: private, no-store
 <1048576 selected representation octets>
 ```
 
-**`206 Partial Content`** nghĩa server đang trả phần được yêu cầu của selected representation, không phải response bị lỗi giữa chừng. Đoạn `0–1048575` chứa 1.048.576 bytes vì hai đầu đều **inclusive**.
+**`206 Partial Content`** indicates the server is returning the requested slice of the selected representation, not a mid-stream error. The range `0-1048575` spans 1,048,576 bytes because both bounds are **inclusive**.
 
-### 13.1. Các thành phần của byte range
+### 13.1. Byte-Range Components
 
-| Header/status | Ý nghĩa |
+| Header/Status | Meaning |
 | --- | --- |
-| `Range: bytes=START-END` | Client xin một dải byte; tính theo selected representation. |
-| `206 Partial Content` | Server đáp ứng một phần range request. |
-| `Content-Range: bytes START-END/TOTAL` | Mô tả khoảng byte và kích thước selected representation khi biết. |
-| `Accept-Ranges: bytes` | Báo hỗ trợ byte ranges; thiếu header này không tuyệt đối chứng minh không hỗ trợ. |
-| `ETag` | Validator representation/version, giúp an toàn khi resume. |
-| `If-Range` | Nếu validator phù hợp thì xử lý Range, nếu không server gửi representation đầy đủ. |
-| `416 Range Not Satisfiable` | Requested range không thể thỏa theo semantics. |
+| `Range: bytes=START-END` | Client requests a byte slice of the selected representation. |
+| `206 Partial Content` | Server satisfies a partial range request. |
+| `Content-Range: bytes START-END/TOTAL` | Byte interval and total selected representation size when known. |
+| `Accept-Ranges: bytes` | Advertises byte-range support; absence does not strictly prove non-support. |
+| `ETag` | Representation/version validator, enabling safe resumes. |
+| `If-Range` | Honors Range only if validator matches; otherwise sends full representation. |
+| `416 Range Not Satisfiable` | Requested range cannot be satisfied per semantics. |
 
-HTTP server có thể **bỏ qua `Range`** và trả `200 OK` với full representation theo điều kiện cho phép; client phải kiểm status. Không giả định đã nhận `206` chỉ vì request có header Range.
+An HTTP server may **ignore `Range`** and return `200 OK` with the full representation when permitted; clients must check status codes. Never assume `206` solely because `Range` was sent.
 
-### 13.2. Resume với If-Range
+### 13.2. Resuming with `If-Range`
 
-Giả sử client đã có 1 MiB đầu của file với strong ETag `"report-18-v1-identity"`:
+Suppose the client already holds the first 1 MiB with strong ETag `"report-18-v1-identity"`:
 
 ```http
 GET /v1/reports/REPORT-18/download HTTP/1.1
@@ -592,50 +592,50 @@ If-Range: "report-18-v1-identity"
 Accept-Encoding: identity
 ```
 
-Nếu representation chưa đổi, server có thể trả phần còn lại bằng `206`. Nếu file/version đã đổi, server có thể trả **`200` toàn bộ representation mới** để client không ghép hai phiên bản. Client phải kiểm status, `Content-Range`, `ETag` và kích thước trước khi nối vào file.
+If unchanged, the server returns the remainder via `206`. If the file/version changed, the server returns **`200` with the entire new representation** so the client never splices two versions together. Clients must verify status, `Content-Range`, `ETag`, and size before appending.
 
-`If-Range` không dùng weak ETag để làm strong match; nếu yêu cầu resume ở mức byte, nên dùng một validator mạnh và giữ ổn định encoding/version.
+`If-Range` does not accept weak ETags for strong matching; byte-level resumes require a strong validator and consistent encoding/version.
 
-### 13.3. Range không thỏa
+### 13.3. Unsatisfiable Ranges
 
-Với file 10 MiB, request `Range: bytes=20000000-` nằm ngoài cuối file có thể nhận:
+For a 10 MiB file, `Range: bytes=20000000-` past EOF may receive:
 
 ```http
 HTTP/1.1 416 Range Not Satisfiable
 Content-Range: bytes */10485760
 ```
 
-Client nên kiểm lại file size/version, không retry range sai vô hạn. Server cũng cần chống yêu cầu hàng nghìn ranges nhỏ hoặc multipart ranges quá phức tạp gây amplification.
+Clients should recheck file size/version instead of retrying bad ranges endlessly. Servers must also defend against amplification from thousands of tiny or overlapping multipart ranges.
 
-## 14. Range kết hợp nén: byte offset của biểu diễn nào?
+## 14. Ranges Combined with Compression: Byte Offsets of Which Representation?
 
-Đây là một trong những chỗ dễ sai nhất. Theo HTTP, **Range áp vào selected representation**, tức representation được chọn theo các đặc trưng bao gồm **content coding**. Khi chọn variant `Content-Encoding: gzip`, byte offsets của encoded representation **khác** byte offsets của JSON/file sau giải nén.
+This is one of the easiest places to get wrong. In HTTP, **Range applies to the selected representation**, meaning the representation selected including **content coding**. When `Content-Encoding: gzip` is selected, byte offsets of the encoded representation **differ** from offsets of the uncompressed JSON/file.
 
-Không được làm:
+Never do this:
 
 ```text
-Client: Range bytes=1000-1999 của file identity
-Server: nén gzip rồi cắt bytes=1000-1999 trên kết quả gzip
-Client: ghép trực tiếp vào identity file đã có
-→ Dữ liệu bị hỏng vì hai hệ tọa độ byte khác nhau.
+Client: Range bytes=1000-1999 of identity file
+Server: gzips first, then slices bytes=1000-1999 of gzip output
+Client: appends directly onto existing identity file
+→ File corrupted because two different byte coordinate spaces were mixed.
 ```
 
-### 14.1. Những chiến lược hợp lý
+### 14.1. Sound Strategies
 
-- **Chỉ phục vụ byte ranges trên identity variant** của tài nguyên, với strong ETag và offset ổn định.
-- **Precompress một variant thành file ổn định**, cho phép range trên **encoded bytes của chính variant đó** nếu client hiểu và giữ phiên bản nhất quán.
-- Không hỗ trợ Range cho dynamic compressed streaming; nếu client gửi Range, server có thể trả full `200` theo hợp đồng/HTTP.
-- Với file phân đoạn logic, dùng giao thức **chunk IDs/part offsets** riêng, không coi chúng là HTTP byte range tự động.
+- **Serve byte ranges on the identity variant only**, with a strong ETag and stable offsets.
+- **Precompress a variant into a stable artifact**, letting ranges operate on **that variant's encoded bytes** provided clients understand and maintain version consistency.
+- Disallow Range on dynamically compressed streams; if a client sends Range, return full `200` per contract/HTTP.
+- For logically chunked files, define explicit **chunk IDs / part offsets** instead of treating them as automatic HTTP byte ranges.
 
-Khi CDN chuyển gzip/br/identity, phải kiểm `Vary`, `ETag`, `Content-Range` và cách cache `206`. Không ghép các phần đã lấy từ hai content codings hoặc hai phiên bản tài nguyên khác nhau.
+When CDNs convert gzip/br/identity, verify `Vary`, `ETag`, `Content-Range`, and `206` caching. Never splice slices fetched from different content codings or resource versions.
 
-### 14.2. Multi-range và Content-Type
+### 14.2. Multi-Range and `Content-Type`
 
-Một request có thể xin nhiều ranges; server có thể trả `206` với `Content-Type: multipart/byteranges` theo đúng format. Đây là **định dạng response multipart cho các byte ranges**, không phải `multipart/form-data` dùng để upload file từ browser. Không nhầm hai khái niệm vì cùng chứa từ “multipart”.
+A request can ask for multiple ranges; the server may reply `206` with `Content-Type: multipart/byteranges` per spec. This is a **multipart byte-range response format**, not `multipart/form-data` used for browser file uploads—do not confuse them just because both contain "multipart."
 
-## 15. Tải file lớn an toàn: object storage, CDN và quyền truy cập
+## 15. Safe Large File Downloads: Object Storage, CDN, and Access Control
 
-Với báo cáo vài GiB, API application không nhất thiết phải giữ HTTP connection và stream mọi byte qua CPU của mình. Một kiến trúc thường dùng:
+For multi-GiB reports, the application API need not keep HTTP connections open and pump every byte through its own CPU. A common architecture:
 
 ```mermaid
 sequenceDiagram
@@ -645,41 +645,41 @@ sequenceDiagram
     participant S as Object Storage/CDN
     C->>A: POST /report-exports
     A-->>C: 202 + operation ID
-    W->>S: Tạo file và metadata
+    W->>S: Generate file and metadata
     W->>A: Commit operation succeeded + result ref
     C->>A: GET /operations/{id}
-    A-->>C: succeeded + link download được cấp quyền
+    A-->>C: succeeded + authorized download link
     C->>A: GET /reports/{id}/download
-    A-->>C: 302 redirect hoặc URL/token giới hạn tùy hợp đồng
-    C->>S: GET file (Range khi được hỗ trợ)
+    A-->>C: 302 redirect or scoped URL/token per contract
+    C->>S: GET file (Range if supported)
     S-->>C: 200 / 206 + bytes
 ```
 
-### 15.1. Lợi ích
+### 15.1. Benefits
 
-- File được tạo một lần, có thể tái sử dụng khi retry download.
-- Object storage/CDN thường phù hợp hơn để phục vụ byte ranges và tải lớn.
-- App API có thể dành CPU/worker cho nghiệp vụ thay vì copy bytes qua nhiều tầng.
-- Client có cơ chế tải tiếp, kiểm version và kiểm tra kết quả.
+- The file is generated once and reusable across download retries.
+- Object storage/CDNs handle byte ranges and large transfers efficiently.
+- App APIs spend CPU/workers on business logic instead of copying bytes across hops.
+- Clients get resume capabilities, version checks, and integrity verification.
 
-### 15.2. Không biến signed URL thành quyền truy cập vĩnh viễn
+### 15.2. Do Not Turn Signed URLs into Permanent Access
 
-Một pre-signed download URL hay bearer download token **là credential**, có thể bị lộ qua logs, browser history, referrers hoặc analytics. Cần:
+A pre-signed download URL or bearer download token **is a credential** that can leak via logs, browser history, referrers, or analytics. Require:
 
-- TTL ngắn phù hợp UX, scope một object/action và chính sách quyền rõ.
-- TLS, hạn chế logging và không nhúng URL vào tài liệu công khai.
-- Đối chiếu authorization khi tạo URL; xác định cách xử lý khi quyền của user bị thu hồi.
-- Cân nhắc `Content-Disposition`, filename và cache policy không lộ PII.
-- Chặn path traversal, SSRF/open redirect nếu URL/object key có nguồn không tin cậy.
-- Không tin `Host` hoặc một URL tải được client gửi lại mà không validate origin.
+- Short TTL balanced for UX, scoped to one object/action, with clear authorization rules.
+- TLS, log redaction, and never embedding URLs in public docs.
+- Authorization check when issuing the URL; define behavior if user access is later revoked.
+- Careful `Content-Disposition`, filename handling, and non-leaking cache policies for PII.
+- Protections against path traversal, SSRF, and open redirects if URLs/keys originate from untrusted input.
+- Never trust `Host` or client-supplied download URLs without origin validation.
 
-### 15.3. Kết quả export có tính thời điểm
+### 15.3. Export Results Are Point-in-Time
 
-Một file báo cáo là snapshot của dữ liệu tại một thời điểm/ranh giới nhất quán được công bố. Khi người dùng tải tiếp bằng Range, **phiên bản file không được thay bên dưới cùng URI/version**. Nếu file được tái tạo, nên dùng object version/ETag mới thay vì vô tình ghép bytes từ hai file khác nhau.
+A report file represents a snapshot at a published timestamp/consistency boundary. While clients resume with Range, **the underlying file version must not mutate under the same URI/version**. Regenerated files need new object versions/ETags so clients never splice two different files.
 
-## 16. Tải lên dữ liệu lớn: không bắt toàn bộ file đi qua application RAM
+## 16. Large Uploads: Don't Funnel Entire Files Through Application RAM
 
-Trong nhiều hệ thống, request tải lên còn nguy hiểm hơn download vì dữ liệu đến từ **caller không tin cậy**. Một request:
+In many systems, large uploads are riskier than downloads because inputs arrive from **untrusted callers**. A request:
 
 ```http
 POST /v1/documents HTTP/1.1
@@ -691,18 +691,18 @@ Content-Length: 125829120
 <multipart body with a 120 MiB document>
 ```
 
-có thể tạo áp lực lên network, request body buffer, parser multipart, temporary disk, antivirus scanner, database và storage. Tránh “đọc toàn bộ body thành byte array rồi mới lưu” khi file lớn hoặc concurrency cao.
+puts pressure on networks, request buffers, multipart parsers, temp disks, antivirus scanners, databases, and storage. Avoid "reading the whole body into a byte array before saving" when files are large or concurrency is high.
 
-### 16.1. Hai mô hình phổ biến
+### 16.1. Two Common Patterns
 
-| Mô hình | Luồng | Ưu điểm | Đánh đổi |
+| Pattern | Flow | Pros | Trade-offs |
 | --- | --- | --- | --- |
-| **Upload qua application** | Client → API → storage. | API trực tiếp kiểm auth, metadata, scan và biến đổi. | Server phải chuyển bytes; egress nội bộ và RAM/CPU tăng nếu buffering. |
-| **Direct-to-object-storage** | Client xin quyền từ API, rồi upload trực tiếp tới storage. | Giảm tải byte trên application, tận dụng upload multipart/resume của storage. | Cần policy ký URL, object key, file validation, completion callback và cleanup. |
+| **Upload through application** | Client → API → storage. | API directly checks auth, metadata, scans, and transforms. | Server relays all bytes; internal egress and RAM/CPU grow if buffered. |
+| **Direct-to-object-storage** | Client gets permission from API, then uploads directly to storage. | Removes byte relay from app; leverages storage multipart/resume. | Needs URL-signing policies, key hygiene, file validation, completion callbacks, cleanup. |
 
-Direct upload không có nghĩa API bỏ kiểm tra bảo mật. API vẫn nên quyết định **ai được upload**, loại dữ liệu, dung lượng/quota, object key, expiry và xác nhận **object thực sự đã tồn tại hợp lệ** trước khi công bố cho consumer khác.
+Direct upload does not mean skipping security checks. The API still controls **who may upload**, allowed types, size/quotas, object keys, expiry, and verifies **a valid object actually exists** before publishing it to other consumers.
 
-### 16.2. Quy trình upload trực tiếp minh họa
+### 16.2. Illustrative Direct Upload Flow
 
 ```mermaid
 sequenceDiagram
@@ -712,28 +712,28 @@ sequenceDiagram
     participant W as Scanner/Worker
     C->>A: POST /upload-sessions (metadata, size)
     A-->>C: Upload session + scoped authorization
-    C->>S: Upload bytes/parts theo policy
+    C->>S: Upload bytes/parts per policy
     S-->>C: ETag/part receipts
     C->>A: POST /upload-sessions/{id}/complete
     A->>S: Verify object size, identity, integrity
-    A->>W: Quét/kiểm tra định dạng
-    W-->>A: Approved hoặc rejected
-    A-->>C: Trạng thái kết quả theo contract
+    A->>W: Scan/validate format
+    W-->>A: Approved or rejected
+    A-->>C: Result status per contract
 ```
 
-Không phát hành object công khai chỉ vì storage báo upload 2xx. File có thể cần kiểm MIME thực tế, virus/malware, nội dung archive, quyền tenant, metadata và kích thước sau giải nén. Nếu scan bất đồng bộ, dùng trạng thái như `uploaded`, `scanning`, `ready`, `rejected` thay vì giả rằng “upload xong = được phép sử dụng”.
+Never publish an object publicly merely because storage returned 2xx on upload. Files may require true MIME sniffing, malware scanning, archive inspection, tenant authorization, metadata checks, and post-decompression size limits. When scanning asynchronously, use states like `uploaded`, `scanning`, `ready`, `rejected` instead of assuming "upload finished = ready to use."
 
-### 16.3. `multipart/form-data` khác object-storage multipart upload
+### 16.3. `multipart/form-data` Differs from Object-Storage Multipart Upload
 
-`multipart/form-data` là **media type của một HTTP request** chứa nhiều form fields/file parts. “Multipart upload” của object storage thường là **protocol/session chia file thành nhiều parts độc lập**, có ID, receipts và thao tác complete/abort. Hai khái niệm đều có nhiều phần nhưng **không dùng chung semantics hay giới hạn**.
+`multipart/form-data` is an **HTTP request media type** carrying form fields and file parts. Object-storage "multipart upload" is a **session protocol splitting a file into independent parts** with part IDs, receipts, and complete/abort calls. Both involve multiple parts yet **share neither semantics nor limits**.
 
-## 17. Resumable upload: phiên, offset, checksum và commit cuối
+## 17. Resumable Uploads: Sessions, Offsets, Checksums, and Final Commit
 
-Nếu một file 8 GiB tải lên qua mạng di động bị đứt ở 95%, retry nguyên file rất tốn kém. **Resumable upload** cho phép tiếp tục từ phần đã được server xác nhận.
+If an 8 GiB upload over mobile drops at 95%, retrying from byte 0 is wasteful. **Resumable upload** continues from what the server durably committed.
 
-Một giao thức ứng dụng minh họa (tự định nghĩa, **không tuyên bố tuân thủ tus hay một chuẩn upload cụ thể**):
+An illustrative application protocol (custom-defined, **claiming no compliance with tus or any specific upload standard**):
 
-### 17.1. Tạo upload session
+### 17.1. Creating an Upload Session
 
 ```http
 POST /v1/uploads HTTP/1.1
@@ -762,11 +762,11 @@ Content-Type: application/json
 }
 ```
 
-`201` xác nhận **upload session resource** đã được tạo, không khẳng định file cuối đã có. `committedOffset` là số byte đã được ghi/khẳng định bền vững theo contract; đừng dùng số bytes client **đã gửi** làm tiến độ server chắc chắn đã nhận.
+`201` confirms **the upload session resource** was created, not that the final file exists. `committedOffset` reports bytes durably persisted per contract; never treat bytes the client **sent** as guaranteed received by the server.
 
-### 17.2. Gửi một phần theo offset
+### 17.2. Sending a Part by Offset
 
-Ví dụ contract cho phép `PATCH` nhận raw binary ở offset đã biết:
+Example contract accepting raw binary via `PATCH` at a known offset:
 
 ```http
 PATCH /v1/uploads/UP-77 HTTP/1.1
@@ -783,18 +783,18 @@ HTTP/1.1 204 No Content
 Upload-Offset: 4194304
 ```
 
-**Các headers `Upload-Offset`, media type `application/offset+octet-stream` và behavior ở đây là lựa chọn của protocol minh họa**; API thực phải công bố đầy đủ quy tắc. Chúng gần với các khái niệm trong giao thức resumable upload như tus, nhưng **không đủ để tuyên bố tương thích tus** (tus còn có version negotiation và quy tắc khác).
+**`Upload-Offset`, media type `application/offset+octet-stream`, and behavior here are choices of this illustrative protocol**; real APIs must publish complete rules. Though conceptually similar to resumable protocols like tus, **this does not claim tus compatibility** (tus includes version negotiation and other rules).
 
-Server phải kiểm tra:
+The server must verify:
 
-1. Caller được quyền với `UP-77` và upload session chưa expired/completed.
-2. Offset đúng **committed offset** hiện tại; không chồng lấp hoặc bỏ lỗ hổng byte trừ khi protocol hỗ trợ rõ.
-3. Part size trong giới hạn, file tổng không vượt `totalBytes` và quota.
-4. Chunks có checksum/receipt theo contract nếu yêu cầu integrity.
-5. Commit offset nguyên tử sau khi bytes đã được lưu đủ bền.
-6. Retry cùng part sau timeout được xử lý **idempotently hoặc trả expected offset rõ ràng**, không ghi bytes trùng.
+1. Caller has permission on `UP-77` and the session has not expired or completed.
+2. Offset equals current **committed offset**; disallow overlaps or byte gaps unless explicitly supported.
+3. Part size stays within bounds, and total bytes stay within `totalBytes` and quota.
+4. Chunks include checksums/receipts per contract when integrity checks are required.
+5. Offset commits atomically only after bytes are durably persisted.
+6. Retries of the same part after timeouts are handled **idempotently or return the expected offset clearly**, never duplicating bytes.
 
-### 17.3. Truy vấn trạng thái sau mất kết nối
+### 17.3. Querying State After Connection Loss
 
 ```http
 GET /v1/uploads/UP-77 HTTP/1.1
@@ -811,9 +811,9 @@ Accept: application/json
 }
 ```
 
-Sau timeout, client nên **hỏi server đã commit tới đâu**, rồi tiếp tục theo offset đã được xác nhận; không dựa duy nhất vào buffer đã được gửi từ client. Nếu nhiều upload workers có thể ghi cùng session, cần serialize writes hoặc protocol quản lý parts song song bằng part IDs/ETags.
+After a timeout, the client should **ask the server how far it committed**, then resume from the confirmed offset—never rely solely on what the client thinks it sent. If multiple upload workers write to one session, serialize writes or use a parallel-part protocol with part IDs/ETags.
 
-### 17.4. Hoàn tất upload là một transition riêng
+### 17.4. Finalizing the Upload Is a Separate Transition
 
 ```http
 POST /v1/uploads/UP-77/completion HTTP/1.1
@@ -821,38 +821,38 @@ Authorization: Bearer <access-token>
 Idempotency-Key: complete-UP-77
 ```
 
-Chỉ khi server xác minh đủ parts, byte count, tính toàn vẹn và điều kiện security mới đánh dấu `completed` hoặc tiếp nhận `scanning`/`processing`. Với scan chậm, có thể trả `202 Accepted` kèm operation monitor. Nếu caller gửi complete hai lần, không tạo hai tài nguyên hay hai lần phát hành file.
+Only once the server verifies all parts, byte counts, integrity, and security checks does it mark `completed` or enter `scanning`/`processing`. Slow scans can return `202 Accepted` with an operation monitor. Calling completion twice must not create duplicate resources or duplicate releases.
 
-### 17.5. Không coi Content-Range của GET là giao thức upload
+### 17.5. Do Not Treat GET's `Content-Range` as an Upload Protocol
 
-`Range`/`Content-Range` trong HTTP là cơ chế cốt lõi cho **partial retrieval**. Gắn `Content-Range` tùy tiện vào `PUT` rồi hy vọng server “tự hiểu” là append part **không phải resumable upload được HTTP mặc nhiên định nghĩa**. Phải chọn một protocol partial upload rõ ràng (ví dụ API PATCH cụ thể, tus khi triển khai đúng, object-storage multipart API hoặc part resources) và công bố offset, checksum, finalization, retry và concurrency behavior.
+`Range`/`Content-Range` in HTTP primarily govern **partial retrieval**. Slapping `Content-Range` onto `PUT` and hoping servers "just know" to append parts **is not a standard HTTP resumable upload protocol**. Choose an explicit partial upload protocol (e.g., a specific PATCH API, compliant tus, object-storage multipart APIs, or part resources) and document offsets, checksums, finalization, retries, and concurrency.
 
-## 18. Kiểm tra integrity: checksum, digest và chữ ký
+## 18. Integrity Checks: Checksums, Digests, and Signatures
 
-Kích thước file đủ không chứng minh nội dung đúng. File có thể bị lỗi ghi đĩa, upload nhầm, thiếu parts hoặc ghép sai thứ tự.
+Matching file size does not prove content is intact. Files can suffer disk corruption, wrong uploads, missing parts, or misordered assembly.
 
-| Công cụ | Có thể bảo đảm gì? | Không tự bảo đảm |
+| Tool | What It Can Guarantee | What It Does Not Guarantee |
 | --- | --- | --- |
-| **Checksum/digest (SHA-256, ...) của bytes** | Phát hiện thay đổi dữ liệu khi so với giá trị kỳ vọng đáng tin. | Caller có được quyền upload, nguồn đáng tin, payload không độc hại. |
-| **Per-part checksum** | Phát hiện part lỗi và retry đúng phần. | Thứ tự/đủ parts hoặc tính toàn vẹn file cuối nếu không có manifest. |
-| **Whole-object digest** | Kiểm tra file cuối sau khi ghép. | Semantics nghiệp vụ của file. |
-| **TLS** | Bảo vệ kênh truyền theo cấu hình tin cậy. | Nội dung cố tình độc hại từ client đã xác thực. |
-| **Chữ ký số/HMAC** | Xác thực nguồn/toàn vẹn theo khóa và protocol. | File an toàn để parse hoặc được phép công bố. |
-| **ETag** | HTTP validator của selected representation. | Không mặc nhiên là SHA-256 hoặc digest của file. |
+| **Byte checksum/digest (SHA-256, ...)** | Detects data alteration against a trusted expected value. | Whether caller is authorized, source is honest, or payload is benign. |
+| **Per-part checksum** | Detects a corrupted part to retry that slice. | Part ordering/completeness or whole-file integrity without a manifest. |
+| **Whole-object digest** | Verifies final assembled file. | Business validity of the file's contents. |
+| **TLS** | Protects the transport channel per trust configuration. | Prevents malicious content sent by an authenticated caller. |
+| **Digital signature / HMAC** | Authenticates origin/integrity per keys and protocol. | That the file is safe to parse or permitted to publish. |
+| **ETag** | HTTP validator of the selected representation. | Not necessarily SHA-256 or a file digest. |
 
-**RFC 9530 — Digest Fields** định nghĩa các field HTTP cho digest content/representation. Nếu dùng chúng, phải tuân theo chính xác semantics của từng field và thứ tự content coding (digest bytes đang kiểm tra là bytes nào), không tự đổi thành header `X-SHA256` rồi nhận là chuẩn.
+**RFC 9530 — Digest Fields** defines HTTP fields for content/representation digests. When used, strictly follow field semantics and content-coding order (which bytes are hashed), instead of inventing `X-SHA256` and calling it standard.
 
-### 18.1. Digest phải đi cùng phạm vi và định nghĩa bytes
+### 18.1. Digests Must Specify Scope and Byte Definition
 
-Một upload có thể được gzip trước khi gửi. Digest tính trên **bytes đã nén** khác digest tính trên **file sau giải nén**. Contract cần xác định đang xác minh content coding hay dữ liệu nghiệp vụ sau decoding; nếu không, client và server có thể cùng đúng thuật toán SHA-256 nhưng so hai chuỗi bytes khác nhau.
+An upload may be gzipped before transmission. A digest over **compressed bytes** differs from a digest over the **decompressed file**. The contract must specify whether digests cover content-coded bytes or post-decoding business bytes; otherwise client and server can both run SHA-256 correctly yet compare different byte streams.
 
-### 18.2. Không tin checksum client như bằng chứng nguồn trung thực
+### 18.2. Never Treat Client Checksums as Proof of Honesty
 
-Một attacker có thể gửi file độc hại **và đúng checksum của chính file đó**. Checksum giúp phát hiện truyền lỗi; còn xác thực, authorization, malware scanning, parser hardening và policy file type phải được thực thi độc lập.
+An attacker can upload a malicious file **with its exact matching SHA-256 checksum**. Checksums detect transmission errors; authentication, authorization, malware scanning, parser hardening, and file-type policies must still run independently.
 
-## 19. Request nén: Content-Encoding khi tải lên và giới hạn sau giải nén
+## 19. Compressed Requests: `Content-Encoding` on Uploads and Post-Decompression Bounds
 
-Nén không chỉ áp cho response. Một client có thể gửi request body JSON đã gzip nếu API hỗ trợ:
+Compression does not apply solely to responses. Clients can upload gzipped JSON request bodies if supported:
 
 ```http
 POST /v1/imports HTTP/1.1
@@ -865,34 +865,34 @@ Content-Length: 250000
 <250000 gzip-coded bytes representing JSON>
 ```
 
-Server cần decode đúng `Content-Encoding`, sau đó parse JSON theo `Content-Type`. **Không tự động chấp nhận mọi request coding** chỉ vì server có thư viện giải nén; provider có thể giới hạn gzip/identity, cấm nhiều lớp, đặt quota riêng.
+The server decodes `Content-Encoding` and then parses JSON per `Content-Type`. **Never accept arbitrary request codings automatically** merely because a decompression library exists; providers may restrict to gzip/identity, ban stacked codings, and enforce separate quotas.
 
-### 19.1. Lỗi khi server không hỗ trợ request content coding
+### 19.1. Errors When Request Content Coding Is Unsupported
 
-Nếu client gửi coding server không hỗ trợ, `415 Unsupported Media Type` có thể phù hợp; HTTP semantics cho phép response chỉ ra các request content codings server sẵn lòng chấp nhận bằng `Accept-Encoding` trong những bối cảnh liên quan. Không nhầm với `406 Not Acceptable` dành cho thương lượng representation của **response**.
+If a client sends an unsupported coding, `415 Unsupported Media Type` fits; HTTP semantics permit the response to list accepted request content codings via `Accept-Encoding` in relevant contexts. Do not confuse this with `406 Not Acceptable`, which applies to **response** representation negotiation.
 
-### 19.2. Kích thước nén và kích thước giải nén
+### 19.2. Compressed Size and Decompressed Size
 
-Đặt **ít nhất hai giới hạn**:
+Enforce **at least two bounds**:
 
 ```text
-maxEncodedBytes       = ví dụ 8 MiB
-maxDecodedBytes       = ví dụ 32 MiB
-maxExpansionRatio     = giá trị do threat model chọn
+maxEncodedBytes       = e.g., 8 MiB
+maxDecodedBytes       = e.g., 32 MiB
+maxExpansionRatio     = value chosen by threat model
 maxDecompressionTime  = deadline/cost budget
 ```
 
-Các giá trị trên chỉ để minh họa, **không phải mức chuẩn**. Nếu body nén 4 MiB nhưng giải nén thành 500 MiB, phải dừng trước khi parser cấp phát memory quá lớn. Nếu JSON hợp lệ về cú pháp nhưng chứa mảng cực lớn, cần thêm **schema/semantic bounds**: số records, nesting depth, số field, string length và work cost.
+These values are illustrative, **not universal standards**. If a 4 MiB compressed body expands to 500 MiB, abort before the parser allocates huge memory. If syntactically valid JSON holds an enormous array, enforce **schema/semantic bounds**: record count, nesting depth, field count, string length, and work cost.
 
-### 19.3. `Content-Length` không luôn hiện diện
+### 19.3. `Content-Length` Is Not Always Present
 
-Trong HTTP/1.1, request streaming có thể dùng framing như `Transfer-Encoding: chunked`; HTTP/2/3 dùng framing của giao thức. Vì vậy, chỉ kiểm `Content-Length` **không đủ** để ngăn request vượt hạn mức. Server phải đếm bytes thực tế khi nhận, giải nén và parse.
+In HTTP/1.1, streaming requests may use `Transfer-Encoding: chunked`; HTTP/2/3 use protocol framing. Checking `Content-Length` alone **cannot stop oversized requests**. Servers must count actual bytes during receipt, decompression, and parsing.
 
-Không chấp nhận các trường hợp framing mâu thuẫn giữa proxies (như `Content-Length` và `Transfer-Encoding` không thống nhất) theo cách dẫn đến **request smuggling**. Gateway và origin cần parse nhất quán và từ chối thông điệp nhập nhằng.
+Reject conflicting proxy framing headers (such as mismatched `Content-Length` and `Transfer-Encoding`) to prevent **request smuggling**. Gateways and origins must parse consistently and reject ambiguous messages.
 
-## 20. `100 Continue`, `413` và cách từ chối upload sớm
+## 20. `100 Continue`, `413`, and Early Upload Rejection
 
-Nếu client định gửi body rất lớn, có thể dùng cơ chế HTTP/1.1 `Expect: 100-continue`:
+When planning to send a large body, a client can use HTTP/1.1 `Expect: 100-continue`:
 
 ```http
 POST /v1/imports HTTP/1.1
@@ -903,13 +903,13 @@ Content-Length: 104857600
 Expect: 100-continue
 ```
 
-Server có thể phản hồi **interim**:
+The server may send an **interim** response:
 
 ```http
 HTTP/1.1 100 Continue
 ```
 
-sau đó client gửi body. Server cũng có thể gửi response cuối **trước khi nhận body** nếu biết request sẽ bị từ chối, ví dụ do size/quota/auth:
+after which the client sends the body. Alternatively, the server can send a final rejection **before receiving the body** if size, quota, or auth already fails:
 
 ```http
 HTTP/1.1 413 Content Too Large
@@ -917,33 +917,33 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.shop.example/problems/content-too-large",
-  "title": "Nội dung yêu cầu vượt giới hạn",
+  "title": "Request content exceeds limit",
   "status": 413,
   "code": "REQUEST_BODY_TOO_LARGE"
 }
 ```
 
-`100 Continue` **không bảo đảm body sau đó sẽ được chấp nhận**; server vẫn có thể từ chối nếu nội dung thực tế sai. Proxy/gateway và HTTP client có thể quản lý handshake khác nhau; cần kiểm thử stack thực tế.
+`100 Continue` **does not guarantee the subsequent body will succeed**; the server can still reject invalid actual content. Proxies, gateways, and HTTP clients vary in how they handle the handshake; test on your real stack.
 
-### 20.1. 413 không phải 429
+### 20.1. `413` Is Not `429`
 
-| Lỗi | Điều chỉnh phù hợp từ client |
+| Error | Appropriate Client Adjustment |
 | --- | --- |
-| `413 Content Too Large` vì limit cố định | Giảm kích thước, chia file hoặc dùng upload protocol được hỗ trợ; retry body y nguyên thường vô ích. |
-| `429 Too Many Requests` | Giảm tần suất/đợi theo `Retry-After` và retry budget. |
-| `503 Service Unavailable` | Tạm quá tải/bảo trì; cân nhắc backoff và đối soát trạng thái upload/operation. |
-| `415 Unsupported Media Type` | Dùng media type/content coding server chấp nhận. |
-| `422 Unprocessable Content` theo API | Sửa business validation sau parse. |
+| `413 Content Too Large` (fixed limit) | Shrink payload, split file, or use a supported upload protocol; verbatim retries usually fail. |
+| `429 Too Many Requests` | Slow request rate / wait per `Retry-After` and retry budget. |
+| `503 Service Unavailable` | Temporary overload/maintenance; use backoff and reconcile upload/operation state. |
+| `415 Unsupported Media Type` | Switch to a media type / content coding the server accepts. |
+| `422 Unprocessable Content` per API | Fix business validation after parsing. |
 
-Không gắn `Retry-After` tự động vào `413` với hard limit 2 MiB nếu file 100 MiB sẽ **không bao giờ trở nên hợp lệ** sau vài giây. RFC 9110 có trường hợp `Retry-After` cho `413` khi điều kiện giới hạn tạm thời; phải mô tả đúng policy.
+Do not automatically attach `Retry-After` to `413` for a hard 2 MiB limit when a 100 MiB file will **never become valid** a few seconds later. RFC 9110 notes `Retry-After` on `413` for temporary constraints; document policy accurately.
 
-### 20.2. Lỗi xảy ra sau khi đã nhận một phần body
+### 20.2. Failures After Receiving Part of a Body
 
-Nếu stream upload bị ngắt vì vượt `maxDecodedBytes`, server có thể đã ghi một phần temporary file. Cần cleanup, quota accounting và rollback/finalization policy; **không đánh dấu upload session completed**, không để file chưa scan được truy cập. Client cần biết phần nào đã **commit bền vững**, không chỉ bytes đã gửi.
+If a streaming upload aborts for exceeding `maxDecodedBytes`, the server may have written part of a temp file. Run cleanup, quota accounting, and rollback/finalization policies; **never mark the upload session completed** or expose unscanned files. Clients must rely on **durably committed** state, not merely bytes sent.
 
-## 21. Giới hạn tài nguyên: phòng một request chiếm hết hệ thống
+## 21. Resource Limits: Stop One Request from Exhausting the System
 
-Một hệ thống chịu tải lớn cần đặt giới hạn ở nhiều tầng:
+Heavy-load systems need layered protections:
 
 ```mermaid
 flowchart TD
@@ -953,40 +953,40 @@ flowchart TD
     P --> W["Worker: CPU/memory/time budget"]
     W --> DB["DB: row/cost/timeout bounds"]
     W --> S["Storage: upload/download bandwidth"]
-    G -->|Reject| E1["413/429/431 hoặc policy error"]
+    G -->|Reject| E1["413/429/431 or policy error"]
     A -->|No capacity| E2["429/503"]
-    P -->|Over limit| E3["413/400/422 theo nguyên nhân"]
+    P -->|Over limit| E3["413/400/422 by cause"]
 ```
 
-| Tài nguyên | Giới hạn hữu ích | Điều cần đo |
+| Resource | Useful Limits | What to Measure |
 | --- | --- | --- |
-| **Request body bytes** | Encoded/decoded limits, upload session limits. | Bytes nhận/giải nén, 413, CPU. |
-| **Response bytes** | `limit` phân trang, fields allowlist, export job. | Byte mỗi response, egress và CDN hit. |
-| **Số bản ghi/cost** | Max rows/page, query depth, export quota. | DB reads, p95/p99 query, timeouts. |
-| **CPU nén/giải nén** | Codec level, threshold, concurrency semaphore. | CPU seconds/MiB, request queue. |
-| **RAM** | Stream buffers, max line/file sizes, concurrent streams. | RSS, heap, GC, OOM. |
-| **Disk/temp storage** | Temp-file quota, TTL cleanup, part limits. | Orphaned uploads, disk pressure. |
+| **Request body bytes** | Encoded/decoded limits, upload session caps. | Received/decoded bytes, 413s, CPU. |
+| **Response bytes** | Pagination `limit`, field allowlists, export jobs. | Bytes per response, egress, CDN hits. |
+| **Record count/cost** | Max rows/page, query depth, export quotas. | DB reads, p95/p99 queries, timeouts. |
+| **Compression/decompression CPU** | Codec levels, size thresholds, concurrency semaphores. | CPU seconds/MiB, request queues. |
+| **RAM** | Stream buffers, max line/file sizes, concurrent streams. | RSS, heap, GC, OOMs. |
+| **Disk/temp storage** | Temp-file quotas, TTL cleanup, part caps. | Orphaned uploads, disk pressure. |
 | **Network** | Per-tenant bandwidth/calls, rate shaping. | Egress/inbound bytes, retries. |
-| **Connection time** | Read/write/idle deadlines và backpressure. | Active streams, slow consumers. |
-| **External systems** | Object-store calls, DB pool, worker concurrency. | Retries, saturation và 503. |
+| **Connection time** | Read/write/idle deadlines and backpressure. | Active streams, slow consumers. |
+| **External systems** | Object-store calls, DB pools, worker concurrency. | Retries, saturation, 503s. |
 
-### 21.1. Phân biệt fairness và overload
+### 21.1. Distinguish Fairness from Overload
 
-Nếu tenant A vượt ngân sách riêng, `429` có thể phù hợp. Nếu toàn hệ thống quá tải tạm thời dù caller chưa vượt quota, `503` thường phản ánh đúng hơn. Đừng gộp hai nguyên nhân khiến client retry hoặc yêu cầu tăng hạn mức sai hướng.
+If tenant A exceeds its personal budget, `429` fits. If the entire system is temporarily overloaded while a caller is within quota, `503` reflects reality better. Never conflate the two causes and misdirect clients' retry or quota-increase actions.
 
-### 21.2. Slow reader / slow sender
+### 21.2. Slow Readers / Slow Senders
 
-Client đọc response rất chậm có thể giữ connection, file descriptor và buffers lâu. Client gửi upload từng byte cũng có thể chiếm tài nguyên. Đặt **minimum read rates hoặc idle timeouts theo hạ tầng**, connection concurrency budgets và cancellation khi không còn consumer. Không cấu hình timeout quá ngắn khiến người dùng có mạng yếu nhưng hợp lệ bị ngắt vô lý; cần benchmark và fairness policy.
+A client reading responses very slowly holds connections, file descriptors, and buffers open. A client trickling upload bytes ties up resources too. Enforce **minimum read rates or idle timeouts appropriate to infrastructure**, connection concurrency budgets, and cancellation when consumers vanish. Avoid overly aggressive timeouts that unfairly drop legitimate slow-network users; benchmark with fairness in mind.
 
-### 21.3. Adaptive protection
+### 21.3. Adaptive Protection
 
-Khi CPU compression queue dài, API có thể giảm compression level cho response được phép, tạm tắt compression với một số media types, giảm số streams đồng thời hoặc trả `503` để bảo vệ SLA. Tuy nhiên, không được bất ngờ dùng content coding client không chấp nhận hoặc làm thay đổi bytes của một byte-range stream đang tiếp tục.
+When compression CPU queues build up, an API can lower compression levels on eligible responses, temporarily bypass compression on some media types, cap concurrent streams, or shed load with `503` to protect SLAs. However, never unexpectedly emit a content coding the client forbade or mutate bytes inside an active byte-range resume stream.
 
-## 22. Khi nào pagination tốt hơn streaming và ngược lại?
+## 22. When Is Pagination Better Than Streaming, and Vice Versa?
 
-Streaming là một công cụ, không phải lý do để trả một collection không giới hạn.
+Streaming is a tool, not an excuse to expose an unbounded collection.
 
-### 22.1. Danh sách để hiển thị trong UI
+### 22.1. UI Lists
 
 ```http
 GET /v1/orders?limit=50&cursor=<opaque-cursor> HTTP/1.1
@@ -994,28 +994,28 @@ Accept: application/json
 Accept-Encoding: gzip
 ```
 
-Phân trang/cursor thường hợp hơn:
+Pagination/cursors usually win here:
 
-- Người dùng chỉ cần các kết quả trước mắt.
-- Có thể giữ connection ngắn và retry một trang.
-- Có thể cache những trang không nhạy cảm theo policy.
-- Client không phải đọc toàn bộ dataset chỉ để lấy 50 records.
+- Users only need immediate items.
+- Connections stay short and single pages retry cleanly.
+- Non-sensitive pages can be cached per policy.
+- Clients avoid downloading the whole dataset just to show 50 records.
 
-### 22.2. ETL cần quét nhiều records
+### 22.2. ETL Scanning Many Records
 
-NDJSON streaming hoặc file export thường hợp hơn khi client thực sự cần toàn bộ dữ liệu. Nhưng phải xác định:
+NDJSON streaming or file exports work better when clients truly need the full set. Yet define:
 
-- **Snapshot consistency**: dữ liệu tại cùng một thời điểm hay dữ liệu liên tục thay đổi?
-- **Dedup/checkpoints**: nếu stream đứt ở record thứ 5 triệu, bắt đầu lại từ đâu?
-- **Ordering**: records có thứ tự ổn định không?
-- **Authorization**: mỗi row/field có đúng tenant và scope không?
-- **Completion**: biết đã nhận toàn bộ số records bằng cách nào?
+- **Snapshot consistency**: data as of one instant or live-mutating?
+- **Dedup/checkpoints**: if the stream breaks at record 5 million, where to resume?
+- **Ordering**: is record order deterministic?
+- **Authorization**: does every row/field obey tenant and scope?
+- **Completion**: how does the consumer verify all records arrived?
 
-Nếu phần lớn client cần đồng bộ tăng dần, **delta API với cursor/checkpoint** có thể tốt hơn việc xuất full snapshot lặp lại. Gửi ít dữ liệu hơn thường tối ưu mạnh hơn so với cố nén một khối dữ liệu thừa.
+When most clients sync incrementally, a **delta API with cursors/checkpoints** outperforms repeated full-snapshot exports. Sending less data beats maximizing compression on unneeded bulk.
 
-## 23. Truyền dữ liệu lớn và tác vụ bất đồng bộ
+## 23. Large Data Transfers and Async Operations
 
-Một file export có thể mất phút để tạo. Thay vì cố duy trì một `GET` rất dài, API có thể:
+An export file can take minutes to build. Instead of holding a long-lived `GET` open, the API can use:
 
 ```http
 POST /v1/exports HTTP/1.1
@@ -1034,61 +1034,61 @@ Content-Type: application/json
 {"id":"OP-58","status":"queued"}
 ```
 
-Client poll operation monitor hoặc nhận webhook được xác thực; khi `succeeded`, tải file qua endpoint/object storage có auth và Range/ETag. Một pipeline có thể:
+Clients poll the operation monitor or receive an authenticated webhook; once `succeeded`, they download via an authenticated endpoint/object store supporting Range/ETag. A pipeline might run:
 
 ```text
-POST export → queued → running
-    → snapshot + streaming render vào object storage
-    → verify integrity/size/manifest
-    → succeeded + versioned download URL
-GET download với Range/If-Range
+POST export -> queued -> running
+    -> snapshot + streaming write to object storage
+    -> verify integrity/size/manifest
+    -> succeeded + versioned download URL
+GET download with Range/If-Range
 ```
 
-**`202` chỉ cam kết đã chấp nhận để xử lý, không phải file đã được tạo.** Client timeout khi POST phải dùng cùng idempotency key/scope để không sinh exports trùng. Nếu export thất bại, operation monitor trả state/error; `HTTP 200` khi GET trạng thái `failed` không có nghĩa export thành công.
+**`202` only commits to accepting the job, not that the file exists.** Clients timing out on POST must reuse the same idempotency key/scope to avoid duplicate exports. If an export fails, the operation monitor reports failed state/error; `HTTP 200` on GETting a `failed` status does not mean the export succeeded.
 
-### 23.1. Không bắt webhook mang file
+### 23.1. Do Not Stuff Files into Webhooks
 
-Một webhook nên mang operation ID, type, status, statusVersion và URI để consumer đọc kết quả theo quyền. Gửi file 2 GiB trong webhook sẽ làm retry/callback bùng nổ; callback receiver còn phải xác minh chữ ký, lưu và xử lý dữ liệu lớn không cần thiết.
+A webhook should deliver operation ID, type, status, `statusVersion`, and an authorized URI for fetching results. Pushing a 2 GiB file inside a webhook explodes retries/callbacks and forces receivers to verify signatures, buffer, and handle huge bodies needlessly.
 
-### 23.2. Retention là một phần hợp đồng
+### 23.2. Retention Is Part of the Contract
 
-Khi download URL hết hạn hoặc file bị xóa sau TTL, client cần biết lúc nào tải lại được; `succeeded` của export không tự đổi thành `failed` chỉ vì file không còn sau nhiều ngày. Operation monitor, idempotency record và result có thể có các TTL khác nhau; cần tài liệu hóa.
+When download URLs expire or files purge past TTL, clients need to know how long downloads remain available; an export's `succeeded` status does not flip to `failed` simply because the file expired days later. Operation monitors, idempotency records, and result files may have separate TTLs—document all of them.
 
-## 24. Bảo vệ kết nối và dữ liệu khi ngắt giữa chừng
+## 24. Protecting Connections and Data on Mid-Stream Disconnects
 
-Với response lớn, lỗi mạng có thể xảy ra **sau khi server đã gửi `200`/`206` và nhiều MB**. HTTP status không thể thay đổi lúc đó.
+With large responses, network failures happen **after the server already sent `200`/`206` and many MB**. HTTP status cannot change retroactively.
 
-### 24.1. Một kết nối đứt không tự chứng minh thao tác nghiệp vụ thất bại
+### 24.1. A Dropped Connection Does Not Prove the Business Operation Failed
 
-| Trường hợp | Client biết gì? | Cách phục hồi |
+| Case | What the Client Knows | Recovery Path |
 | --- | --- | --- |
-| Tải file `200` bị ngắt | Một phần bytes đã đến; chưa đủ file. | Range + If-Range cùng variant/version nếu hỗ trợ. |
-| Tải file `206` bị ngắt | Một phần của requested range đã đến. | Kiểm byte count/checksum, xin tiếp đúng offset. |
-| NDJSON stream đứt | Một số records hoàn chỉnh có thể đã parse. | Đối soát checkpoint/dedup; không khẳng định full success. |
-| Upload PATCH mất response | Không rõ offset đã commit. | GET/HEAD upload session theo contract rồi tiếp. |
-| Export POST mất response | Không rõ operation đã được tạo. | Retry cùng idempotency key hoặc lookup operation. |
-| Webhook callback timeout | Provider không biết receiver đã xử lý chưa. | Retry với event ID và dedup ở receiver. |
+| `200` file download cut | Partial bytes arrived; file incomplete. | `Range` + `If-Range` with same variant/version if supported. |
+| `206` file download cut | Partial slice of requested range arrived. | Check byte count/checksum; request remaining offset. |
+| NDJSON stream cut | Some complete records may already be parsed. | Reconcile checkpoints/dedup; never assume full success. |
+| Upload `PATCH` lost response | Committed offset uncertain. | Query upload session `GET`/`HEAD` per contract, then continue. |
+| Export `POST` lost response | Creation of operation uncertain. | Retry with same idempotency key or look up operation. |
+| Webhook callback timeout | Provider unsure if receiver processed it. | Retry with stable event ID; receiver deduplicates. |
 
-### 24.2. Kiểm tra completeness
+### 24.2. Verifying Completeness
 
-Một số chiến lược tùy mục đích:
+Strategies depending on purpose:
 
-- File manifest có object version, size và SHA-256 (giá trị kỳ vọng phải đáng tin).
-- Kiểm `Content-Range` và tổng số bytes với file range.
-- NDJSON có end marker/record count hoặc checkpoint token được định nghĩa.
-- Mỗi batch có page cursor, sequence number và dedup key.
-- Operation monitor chỉ `succeeded` khi file/manifest đã commit.
-- Audit/reconciliation để phát hiện thiếu/thừa records sau lỗi mạng.
+- File manifest containing object version, size, and SHA-256 (trusted expected value).
+- Checking `Content-Range` and total byte counts on ranged downloads.
+- NDJSON end markers, record counts, or defined checkpoint tokens.
+- Per-batch page cursors, sequence numbers, and dedup keys.
+- Marking the operation `succeeded` only after file/manifest commit.
+- Audits/reconciliation catching missing or extra records after network faults.
 
-**Đếm số bytes chưa đủ cho một giao dịch tài chính** nếu dữ liệu có thể sai nội dung hoặc được lấy từ snapshot khác. Cần integrity và business correctness theo mức rủi ro.
+**Byte counts alone are insufficient for financial transactions** if contents could be wrong or drawn from mixed snapshots. Match integrity and business checks to risk.
 
-### 24.3. Cancellation và cleanup
+### 24.3. Cancellation and Cleanup
 
-Khi client hủy download, server cần đóng DB cursor/object stream và giải phóng worker/connections. Khi upload bị hủy, cần xử lý temporary parts, locks và quota đã giữ. Với export job bất đồng bộ, client ngừng tải kết quả **không đồng nghĩa** operation tạo file đã bị hủy; hủy job cần endpoint và trạng thái riêng.
+When a client cancels a download, the server must close DB cursors/object streams and release workers/connections. When an upload aborts, clean up temp parts, locks, and held quotas. For async export jobs, stopping the file download **does not cancel** the generation job; job cancellation needs its own endpoint and state.
 
-## 25. Ví dụ client tải lên theo từng phần và phục hồi sau timeout
+## 25. Client Example: Chunked Upload and Recovery After Timeout
 
-Một client nên tin **committed offset do server công bố**, không chỉ số bytes đã gửi. Ví dụ JavaScript minh họa dùng Fetch API và `Blob.slice` theo **protocol riêng được mô tả ở mục 17**:
+Clients should trust the **committed offset published by the server**, not just bytes sent locally. Illustrative JavaScript example using Fetch and `Blob.slice` for the **custom protocol described in Section 17**:
 
 ```javascript
 async function getUploadState(sessionUrl, token, signal) {
@@ -1115,7 +1115,7 @@ async function uploadParts(file, sessionUrl, token, signal) {
   for (;;) {
     if (signal?.aborted) throw new Error("Upload stopped by caller");
 
-    // Mỗi vòng lấy committed state từ nguồn có thẩm quyền.
+    // Fetch authoritative committed state each loop iteration.
     const state = await getUploadState(sessionUrl, token, signal);
     if (state.status !== "receiving") {
       throw new Error("Upload session is not receiving");
@@ -1130,7 +1130,7 @@ async function uploadParts(file, sessionUrl, token, signal) {
         maxPart <= 0 || offset > total) {
       throw new Error("Invalid upload session state");
     }
-    if (offset === total) return state; // Upload bytes xong, chưa complete.
+    if (offset === total) return state; // Bytes uploaded, completion still needed.
 
     const end = Math.min(offset + maxPart, total);
     const bytes = file.slice(offset, end);
@@ -1161,11 +1161,11 @@ async function uploadParts(file, sessionUrl, token, signal) {
       }
 
       if (response.status === 409) {
-        // Server có thể đã commit part trước đó; hỏi lại trạng thái.
+        // Server may have committed part previously; re-query state.
         retryCount++;
       } else if (response.status === 429 || response.status === 503) {
         retryCount++;
-        // Production: parse Retry-After, backoff có jitter và retry budget.
+        // Production: parse Retry-After, backoff with jitter, and retry budget.
       } else {
         const error = new Error("Upload rejected: HTTP " + response.status);
         error.nonRetryable = true;
@@ -1174,8 +1174,8 @@ async function uploadParts(file, sessionUrl, token, signal) {
     } catch (err) {
       if (signal?.aborted || err?.nonRetryable) throw err;
       retryCount++;
-      // Timeout/mạng có thể xảy ra SAU khi part đã được commit.
-      // Không tự tăng offset hay gửi lại bằng offset cũ mãi.
+      // Timeout/network errors can occur AFTER the part committed.
+      // Never blindly advance offset or loop forever with stale offset.
     }
 
     if (retryCount > maxRetryCount) {
@@ -1187,23 +1187,23 @@ async function uploadParts(file, sessionUrl, token, signal) {
 }
 ```
 
-### 25.1. Hạn chế quan trọng của ví dụ
+### 25.1. Important Limitations of This Example
 
-- `sessionUrl` phải được tạo từ **API origin đã tin cậy**; không gửi access token tới URL có nguồn không tin hoặc redirect ngoài origin.
-- Code chưa có **deadline tổng, per-attempt timeout và parser `Retry-After`**, cần bổ sung trước production.
-- Browser tự quyết định một số headers như `Content-Length`; đừng tự đặt header này trong Fetch browser khi bị cấm.
-- `Blob.slice(start,end)` lấy đoạn byte **[start,end)**; vì vậy số bytes của part là `end - start`, khác quy ước inclusive của HTTP `Range`.
-- `committedOffset===totalBytes` chỉ nghĩa **đã nhận đủ bytes**; còn phải gọi completion, scan, checksum và policy khác.
-- Nếu upload có nhiều parts song song, một `committedOffset` đơn giản không đủ; phải dùng part IDs/receipts/manifest và quy tắc merge.
-- Để tránh xử lý dữ liệu nhạy cảm trong browser memory quá lâu, cần cleanup state và lưu upload session metadata đúng policy.
+- `sessionUrl` must come from a **trusted API origin**; never send access tokens to untrusted URLs or cross-origin redirects.
+- The snippet lacks **overall deadlines, per-attempt timeouts, and a `Retry-After` parser**, which must be added before production.
+- Browsers manage headers like `Content-Length` automatically; do not force forbidden headers in browser Fetch.
+- `Blob.slice(start,end)` returns the half-open interval **[start,end)**, so part size is `end - start`, unlike inclusive HTTP `Range` bounds.
+- `committedOffset===totalBytes` only means **all bytes arrived**; completion, scanning, checksums, and policies still run.
+- For parallel part uploads, a single `committedOffset` is insufficient; use part IDs/receipts/manifests and merge rules.
+- Avoid holding sensitive data in browser memory longer than necessary; clean up state and store upload session metadata per policy.
 
-### 25.2. Upload lại part đã commit không được nhân đôi bytes
+### 25.2. Re-Uploading a Committed Part Must Not Double Bytes
 
-Trong server transaction, xác minh expected offset với lock hoặc conditional update. Khi nhận offset cũ do client retry, có thể trả conflict cùng vị trí hiện tại hoặc nhận diện replay part theo digest/part ID. **Không đơn giản append một lần nữa** chỉ vì client gửi PATCH lần hai.
+Inside the server transaction, verify expected offset with locks or conditional updates. When receiving an old offset from a client retry, return conflict with the current position or recognize a replay via part digest/ID. **Never blindly append twice** just because a second PATCH arrived.
 
-## 26. OpenAPI 3.1: tài liệu hóa streaming, upload session và byte range
+## 26. OpenAPI 3.1: Documenting Streaming, Upload Sessions, and Byte Ranges
 
-OpenAPI mô tả **hợp đồng request/response**, còn compression negotiation, streaming/backpressure và resumable semantics cần phần mô tả và kiểm thử runtime. Ví dụ rút gọn:
+OpenAPI describes the **request/response contract**, while compression negotiation, streaming/backpressure, and resumable semantics require narrative documentation and runtime tests. Abbreviated example:
 
 ```yaml
 openapi: 3.1.0
@@ -1270,31 +1270,31 @@ components:
 paths:
   /orders/stream:
     get:
-      summary: Stream những order được cấp quyền ở dạng NDJSON
+      summary: Stream authorized orders as NDJSON
       description: >
-        application/x-ndjson là convention trong API này.
-        Mỗi dòng có đúng một JSON object được phân tách bởi LF.
-        Có thể sử dụng gzip khi client chấp nhận qua Accept-Encoding.
-        Response có thể bị ngắt giữa chừng; consumer cần checkpoint,
-        max line/byte bounds và quy tắc completeness riêng.
+        application/x-ndjson is a convention in this API.
+        Each line holds one JSON object separated by LF.
+        gzip may be applied when accepted via Accept-Encoding.
+        Responses may terminate mid-stream; consumers need checkpoints,
+        max line/byte bounds, and explicit completeness rules.
       security:
         - bearerAuth: []
       responses:
         "200":
           description: >
-            NDJSON stream; các bytes có thể đến dần.
-            Content-Encoding nếu có và Vary được phát theo
-            chính sách HTTP content negotiation.
+            NDJSON stream; bytes may arrive incrementally.
+            Content-Encoding (if used) and Vary follow HTTP
+            content negotiation policy.
           content:
             application/x-ndjson:
               example: '{"id":"ORD-1","status":"paid"}'
         "429":
-          description: Vượt giới hạn lưu lượng
+          description: Rate limit exceeded
         "503":
-          description: Service tạm không sẵn sàng
+          description: Service temporarily unavailable
   /uploads:
     post:
-      summary: Tạo resumable upload session
+      summary: Create a resumable upload session
       security:
         - bearerAuth: []
       parameters:
@@ -1311,7 +1311,7 @@ paths:
               $ref: "#/components/schemas/UploadInit"
       responses:
         "201":
-          description: Đã tạo session, chưa nhận file đầy đủ
+          description: Session created, full file not yet received
           headers:
             Location:
               schema:
@@ -1321,7 +1321,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/UploadSession"
         "409":
-          description: Trùng Idempotency-Key với payload khác
+          description: Idempotency-Key reused with different payload
   /uploads/{uploadId}:
     parameters:
       - name: uploadId
@@ -1330,25 +1330,25 @@ paths:
         schema:
           type: string
     get:
-      summary: Đọc committed offset/status của session
+      summary: Read committed offset/status of upload session
       security:
         - bearerAuth: []
       responses:
         "200":
-          description: Session state tại nguồn có thẩm quyền
+          description: Authoritative session state
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/UploadSession"
         "404":
-          description: Session không tồn tại hoặc ngoài phạm vi quyền
+          description: Session not found or outside permission scope
     patch:
-      summary: Ghi một đoạn byte ở offset hiện tại
+      summary: Write a byte chunk at current offset
       description: >
-        Protocol riêng của API, không tuyên bố tuân thủ tus.
-        Upload-Offset phải bằng committedOffset hiện tại.
-        Ghi part phải atomic và không duplicate khi retry.
-        Content-Length là số bytes của phần được gửi.
+        Custom API protocol, not claiming tus compliance.
+        Upload-Offset must match current committedOffset.
+        Part writes are atomic and must not duplicate on retry.
+        Content-Length is the byte size of the uploaded part.
       security:
         - bearerAuth: []
       parameters:
@@ -1367,21 +1367,21 @@ paths:
               format: binary
       responses:
         "204":
-          description: Part đã commit, trả offset tiếp theo
+          description: Part committed; returns next offset
           headers:
             Upload-Offset:
               schema:
                 type: integer
                 minimum: 0
         "409":
-          description: Offset không khớp hoặc trạng thái session xung đột
+          description: Offset mismatch or conflicting session state
         "413":
-          description: Part/total bytes vượt giới hạn
+          description: Part or total bytes exceed limits
         "415":
-          description: Content-Type hoặc coding không được hỗ trợ
+          description: Unsupported Content-Type or coding
   /uploads/{uploadId}/completion:
     post:
-      summary: Hoàn tất và kiểm tra file
+      summary: Finalize and validate uploaded file
       security:
         - bearerAuth: []
       parameters:
@@ -1392,16 +1392,16 @@ paths:
             type: string
       responses:
         "202":
-          description: Đã nhận yêu cầu verify/scan bất đồng bộ
+          description: Async verification/scan accepted
         "409":
-          description: Chưa đủ parts, checksum sai hoặc state không hợp lệ
+          description: Missing parts, bad checksum, or invalid state
   /reports/{reportId}/download:
     get:
-      summary: Tải file báo cáo được phân quyền
+      summary: Download authorized report file
       description: >
-        Hỗ trợ HTTP byte ranges trên identity representation
-        ổn định. Client dùng If-Range với strong ETag để resume,
-        không ghép bytes từ versions hoặc content codings khác nhau.
+        Supports HTTP byte ranges on a stable identity representation.
+        Clients use If-Range with a strong ETag to resume and never splice
+        bytes across differing versions or content codings.
       security:
         - bearerAuth: []
       parameters:
@@ -1414,15 +1414,15 @@ paths:
           in: header
           schema:
             type: string
-          description: Ví dụ bytes=0-1048575
+          description: Example bytes=0-1048575
         - name: If-Range
           in: header
           schema:
             type: string
-          description: Strong ETag của identity representation
+          description: Strong ETag of the identity representation
       responses:
         "200":
-          description: Full representation, kể cả khi Range bị bỏ qua
+          description: Full representation, including when Range is ignored
           headers:
             ETag:
               schema:
@@ -1436,7 +1436,7 @@ paths:
                 type: string
                 format: binary
         "206":
-          description: Một khoảng byte của selected representation
+          description: Byte range of the selected representation
           headers:
             Content-Range:
               schema:
@@ -1450,54 +1450,54 @@ paths:
                 type: string
                 format: binary
         "416":
-          description: Range không thể thỏa
+          description: Range not satisfiable
         "404":
-          description: Không tìm thấy hoặc không được tiết lộ
+          description: Not found or not disclosed
 ```
 
-### 26.1. Những gì OpenAPI không tự bảo đảm
+### 26.1. What OpenAPI Does Not Enforce by Itself
 
-OpenAPI không tự đặt `Content-Encoding: gzip` đúng với bytes thực, không tạo streaming backpressure, không giới hạn archive bombs, không kiểm strong ETag khi resume, không lưu upload offset atomically, không xác thực virus/tenant và không làm cho `PATCH` “tự hỗ trợ resume”. Những hành vi đó phải được **thực thi bằng runtime/storage**, mô tả chi tiết trong contract và kiểm thử qua gateway/CDN thực.
+OpenAPI does not ensure `Content-Encoding: gzip` matches real wire bytes, implement streaming backpressure, stop archive bombs, check strong ETags on resume, persist upload offsets atomically, run virus/tenant checks, or make `PATCH` "automatically resumable." These guarantees must be **implemented in runtime/storage**, detailed in the contract, and tested through real gateways/CDNs.
 
-### 26.2. Điều cần nêu trong tài liệu vận hành
+### 26.2. What Operational Docs Must Specify
 
-- Media types và supported content codings (response lẫn request) theo endpoint.
-- Kích thước giới hạn cho encoded/decoded payload, part và toàn upload.
-- Semantics `Range`/`If-Range`, strong validator và behavior của `200` khi Range không được đáp ứng.
-- Cách client nhận biết stream hoàn tất, fail partial, resume checkpoint.
-- Quota/concurrency, timeout, status/error codes và Retry-After khi phù hợp.
-- Tính nhất quán snapshot, dữ liệu nhạy cảm, caching, retention và checksum.
-- Các con số giới hạn là cam kết contract hay chỉ là mặc định có thể điều chỉnh.
+- Supported media types and content codings (both response and request) per endpoint.
+- Size caps for encoded/decoded payloads, parts, and full uploads.
+- `Range`/`If-Range` semantics, strong validators, and `200` fallback when Range is ignored.
+- How clients detect stream completion, partial failure, and resume checkpoints.
+- Quotas/concurrency, timeouts, status/error codes, and `Retry-After` where applicable.
+- Snapshot consistency, sensitive data handling, caching, retention, and checksums.
+- Whether numeric bounds are strict contractual guarantees or tunable defaults.
 
-## 27. Đo hiệu năng và chi phí bằng thí nghiệm có kiểm soát
+## 27. Measuring Performance and Cost with Controlled Experiments
 
-Không đánh giá nén bằng **tỷ lệ compressed size duy nhất**. Hãy tạo bộ thử phản ánh workload thật.
+Never evaluate compression by **compressed size ratio alone**. Build a test suite reflecting real workloads.
 
-### 27.1. Một ma trận benchmark
+### 27.1. A Benchmark Matrix
 
-| Dataset | Chọn kích thước/đặc trưng | So sánh |
+| Dataset | Size / Characteristics | Comparisons |
 | --- | --- | --- |
-| JSON nhỏ | 0,5–2 KiB, response thường xuyên | identity vs gzip; latency/CPU overhead. |
-| JSON vừa | 20–200 KiB, nhiều trường lặp | gzip/br/zstd mức hợp lý. |
-| JSON lớn | 5–50 MiB, text dễ nén | buffered vs streaming; RAM/TTFB. |
-| NDJSON | Nhiều record, network chậm | stream + identity/gzip; flush và throughput. |
-| CSV export | 100 MiB–vài GiB | precompressed file, object storage, resumable download. |
-| JPEG/ZIP/MP4 | File vốn đã nén | identity vs double compression. |
-| Request gzip | Payload nhỏ và payload giải nén lớn | CPU decode, 413 limits và bomb protection. |
-| Range download | File identity có ETag | resume cost, 206, bytes downloaded, integrity. |
+| Small JSON | 0.5–2 KiB, frequent responses | identity vs. gzip; latency/CPU overhead. |
+| Medium JSON | 20–200 KiB, many repeated fields | gzip/br/zstd at sensible levels. |
+| Large JSON | 5–50 MiB, compressible text | buffered vs. streaming; RAM/TTFB. |
+| NDJSON | Many records, slow network | stream + identity/gzip; flushing and throughput. |
+| CSV export | 100 MiB–several GiB | precompressed file, object storage, resumable download. |
+| JPEG/ZIP/MP4 | Already-compressed files | identity vs. redundant double compression. |
+| Gzip request | Small payloads and high-expansion payloads | Decode CPU, 413 limits, and bomb protection. |
+| Range download | Identity file with ETag | Resume cost, 206, bytes downloaded, integrity. |
 
-### 27.2. Đo ở nhiều loại mạng/client
+### 27.2. Measure Across Networks and Client Profiles
 
-Một benchmark chạy giữa hai processes cùng máy không đại diện mạng di động có RTT cao, packet loss và bandwidth thấp. Cần mô phỏng hoặc đo những điều kiện được phép:
+A benchmark between two localhost processes does not represent mobile networks with high RTT, packet loss, and low bandwidth. Simulate or measure across:
 
-- Băng thông thấp/trung bình/cao.
-- RTT cao và connection interruption.
-- Client mobile CPU yếu hoặc battery-limited.
-- Nhiều request/connections đồng thời.
-- Có/không CDN cache hit.
-- Nén ở origin vs edge và warm/cold cache.
+- Low / medium / high bandwidth.
+- High RTT and connection drops.
+- CPU-constrained or battery-limited mobile clients.
+- High concurrent requests/connections.
+- With and without CDN cache hits.
+- Origin vs. edge compression, warm vs. cold caches.
 
-### 27.3. Những metric cần thu
+### 27.3. Metrics to Collect
 
 ```text
 bytes_before_encoding
@@ -1513,68 +1513,68 @@ upload_resume_count / checksum_failures
 download_abort_rate / partial_result_rate
 ```
 
-Gắn metric theo **media type, endpoint group, codec, size bucket và policy**, tránh raw user ID, token, email hoặc filename làm labels không giới hạn.
+Tag metrics by **media type, endpoint group, codec, size bucket, and policy**, avoiding unbounded labels like raw user IDs, tokens, emails, or filenames.
 
-### 27.4. Một ví dụ tối ưu tổng thể
+### 27.4. An End-to-End Optimization Example
 
-Đội A nén file JSON 200 MiB xuống 40 MiB và giảm đáng kể băng thông tải. Đội B nhận thấy người dùng chỉ cần 2% fields và dữ liệu thay đổi trong ngày; bằng projection + delta sync, mỗi lần đồng bộ chỉ tải 3 MiB JSON chưa nén. Sau đó mới nén thêm.
+Team A compresses a 200 MiB JSON file down to 40 MiB, cutting bandwidth substantially. Team B notices users only need 2% of the fields and only daily changes; using projection + delta sync, each sync fetches only 3 MiB of uncompressed JSON—and compresses it afterward.
 
-**Tối ưu giảm lượng dữ liệu cần truyền thường mang lại lợi ích lớn hơn** so với cố tối đa hóa compression ratio trên một payload vốn không cần thiết. Không vì nén mà bỏ qua pagination, caching, query design và delta sync.
+**Cutting the amount of data needing transfer usually delivers far greater gains** than squeezing maximum compression ratios out of unnecessary bloat. Never let compression distract from pagination, caching, query design, and delta sync.
 
-## 28. Ma trận kiểm thử nén, truyền dữ liệu lớn và bảo vệ tài nguyên
+## 28. Test Matrix for Compression, Large Transfers, and Resource Protection
 
-| Nhóm | Trường hợp | Kỳ vọng |
+| Area | Case | Expectation |
 | --- | --- | --- |
-| Compression negotiation | `Accept-Encoding: gzip` | Server chỉ dùng coding được chấp nhận và phát `Content-Encoding` đúng. |
-| Quality values | `gzip;q=0, br;q=1` | Không gửi gzip bị cấm; logic không chỉ dò substring. |
-| Identity negotiation | Client cấm identity và mọi codec khả dụng | Server xử lý thương lượng theo HTTP, không phát representation client không đọc được. |
-| Already compressed | JPEG/ZIP/MP4 | Tránh recompression vô ích hoặc gây phình. |
-| Content-Length | Body gzip với Content-Length | Length đúng encoded bytes thực. |
-| Streaming compression | NDJSON + gzip | Flush/proxy không phá SLO hoặc làm lỗi framing ứng dụng. |
-| Cache variation | gzip vs identity trên cùng URI | `Vary: Accept-Encoding`, không trả nhầm variant. |
-| Strong ETag | Hai encoded variants khác bytes | Không dùng cùng strong validator không hợp lệ. |
-| Conditional request | `If-None-Match` đúng variant | `304` đúng semantics, không lộ dữ liệu khác quyền. |
-| Private cache | GET profile có `Authorization` | Không shared-cache response giữa users/tenants. |
-| NDJSON parsing | UTF-8 bị tách giữa chunks | Decoder incremental parse đúng không mất ký tự. |
-| Max line | Một record NDJSON cực lớn | Parser ngắt theo limit, không OOM. |
-| Backpressure | Client đọc rất chậm | Buffer không tăng vô hạn, file descriptor/DB cursor được giải phóng khi ngắt. |
-| Stream interruption | Response đang gửi giữa file/record | Client không đánh dấu full success khi thiếu dữ liệu. |
-| Byte range | `Range: bytes=0-1048575` | `206` + Content-Range/Content-Length chính xác trên identity representation. |
-| Range ignored | Server chọn full response | Client xử lý `200`, không append nhầm vào partial file. |
-| Unsatisfiable range | Offset ngoài file | `416` và metadata phù hợp, không retry vô hạn. |
-| If-Range changed | ETag khác | Server trả full representation mới theo contract; client không ghép hai versions. |
-| Range + coding | gzip/identity variants | Client/server thống nhất hệ tọa độ byte, không corrupt file. |
-| Multi-range abuse | Hàng nghìn tiny ranges | Bounded work và policy rejection phù hợp. |
-| Upload happy path | Các parts liên tiếp tới totalBytes | committedOffset tăng đúng, completion/scan xác minh file. |
-| Upload retry | PATCH part đã commit, response mất | Không append trùng, GET offset trả state có thẩm quyền. |
-| Upload concurrency | Hai clients/threads ghi cùng session | Không chồng lấp offsets; CAS/lock/part IDs đúng. |
-| Upload expiry | Session hết TTL, orphaned parts | Từ chối an toàn, cleanup và quota release. |
-| Upload checksum | Part/file bị sửa hoặc ghép sai | Không publish file sai, error có cấu trúc. |
-| Request compression | `Content-Encoding: gzip` | Giải nén đúng trước parse, không chấp nhận coding ngoài policy. |
-| Decompression bomb | Encoded nhỏ, decoded cực lớn | Giới hạn decoded bytes/CPU và trả lỗi an toàn. |
-| 100 Continue | Upload lớn với Expect | Server/intermediary xử lý interim và final response đúng. |
-| Size error | File 100 MiB trên endpoint 2 MiB | `413`, không tự retry y nguyên. |
-| Proxy framing | Content-Length/Transfer-Encoding nhập nhằng | Reject, tránh request smuggling/desync. |
-| Rate/overload | Tenant vượt quota hoặc service bão hòa | `429`/`503` đúng nguyên nhân, client backoff. |
-| Auth & privacy | File của tenant A bị tenant B đoán ID | Không trả bytes/metadata, kể cả `206/304`. |
-| Signed URL | URL hết TTL hoặc scope sai | Không cho tải/upload ngoài quyền. |
-| Compression side channel | Secret + attacker-controlled reflection | Policy bảo vệ, không đoán secret qua response sizes dễ khai thác. |
-| Content scanner | File upload xong nhưng chưa scan | Không phát file như `ready` trước khi policy hoàn tất. |
-| Browser/runtime | Fetch tự decode gzip | Không double-decompress, client đọc đúng media type. |
+| Compression negotiation | `Accept-Encoding: gzip` | Server picks only accepted coding and emits accurate `Content-Encoding`. |
+| Quality values | `gzip;q=0, br;q=1` | Forbidden gzip never sent; parser does not rely on naive substring search. |
+| Identity negotiation | Client rejects identity and all available codecs | Server follows HTTP negotiation rather than emitting unreadable coding. |
+| Already compressed | JPEG/ZIP/MP4 | Avoids wasteful recompression or bloat. |
+| `Content-Length` | Gzip body with `Content-Length` | Matches actual encoded bytes. |
+| Streaming compression | NDJSON + gzip | Flushes/proxies do not violate SLOs or break framing. |
+| Cache variation | gzip vs. identity on same URI | `Vary: Accept-Encoding`, never serves mismatched variant. |
+| Strong ETag | Two encoded variants with different bytes | Never share an invalid strong validator. |
+| Conditional request | `If-None-Match` matching variant | `304` semantics intact, zero cross-permission leaks. |
+| Private cache | Profile GET with `Authorization` | Never shared-cached across users/tenants. |
+| NDJSON parsing | Multi-byte UTF-8 split across chunks | Incremental decoder handles split bytes without corruption. |
+| Max line | Huge single NDJSON record | Parser aborts at limit without OOM. |
+| Backpressure | Very slow-reading client | Buffers stay bounded; FDs/DB cursors freed on disconnect. |
+| Stream interruption | Mid-file/mid-record disconnect | Client never flags incomplete transfer as full success. |
+| Byte range | `Range: bytes=0-1048575` | Accurate `206` + `Content-Range`/`Content-Length` on identity representation. |
+| Range ignored | Server returns full response | Client handles `200`, never appends onto partial file. |
+| Unsatisfiable range | Offset past EOF | `416` and metadata, no infinite retries. |
+| `If-Range` mismatch | ETag changed | Server sends full new representation per contract; client avoids splicing versions. |
+| Range + coding | gzip/identity variants | Consistent byte coordinate space, no file corruption. |
+| Multi-range abuse | Thousands of tiny ranges | Bounded work and policy rejection. |
+| Upload happy path | Sequential parts up to `totalBytes` | `committedOffset` advances accurately; completion/scan verifies file. |
+| Upload retry | `PATCH` part committed, response lost | No double append; `GET` offset returns authoritative state. |
+| Upload concurrency | Two clients/threads write same session | No overlapping offsets; CAS/locks/part IDs hold. |
+| Upload expiry | Session TTL expires, orphaned parts | Safely rejected, cleaned up, quota freed. |
+| Upload checksum | Corrupted or mis-assembled part/file | Rejected cleanly with structured error, never published. |
+| Request compression | `Content-Encoding: gzip` | Decompressed properly before parse; unsupported codings rejected. |
+| Decompression bomb | Small encoded, huge decoded body | Stopped by decoded byte/CPU caps with safe error. |
+| `100 Continue` | Large upload with `Expect` | Server/intermediaries handle interim and final responses cleanly. |
+| Size error | 100 MiB file on 2 MiB endpoint | `413`, never auto-retried verbatim. |
+| Proxy framing | Ambiguous `Content-Length`/`Transfer-Encoding` | Rejected to block request smuggling/desync. |
+| Rate/overload | Tenant over quota or service saturated | Accurate `429`/`503`, client backs off. |
+| Auth & privacy | Tenant B guesses tenant A's file ID | Zero bytes/metadata leaked, including on `206`/`304`. |
+| Signed URL | Expired TTL or wrong scope | Unauthorized download/upload blocked. |
+| Compression side channel | Secret + attacker-controlled reflection | Protected per policy; secrets not inferable via response size. |
+| Content scanner | Upload done but scan pending | Never exposed as `ready` before policy checks finish. |
+| Browser/runtime | Fetch auto-decodes gzip | No double decompression; client reads expected media type. |
 
-### 28.1. Kiểm thử qua đường mạng thực
+### 28.1. Testing Over Real Network Paths
 
-Các middleware/proxy có thể buffer, tự nén, thay `Content-Length`, bỏ `Vary` hoặc tắt Range. Unit test function serialize không đủ; cần kiểm qua TLS termination, API gateway, CDN và client runtime thực. Với upload/resume, kiểm thử **đứt mạng ngay sau commit nhưng trước ACK** — đó là thời điểm lỗi duplicate dễ phát sinh.
+Middleware and proxies can buffer, recompress, alter `Content-Length`, strip `Vary`, or disable `Range`. Unit-testing a serializer function is insufficient; test across TLS termination, API gateways, CDNs, and actual client runtimes. For uploads/resumes, explicitly test **dropping the network right after server commit but before the ACK**—that is where duplicate-byte bugs hide.
 
-### 28.2. Stress test có kiểm soát
+### 28.2. Controlled Stress Testing
 
-Không dùng tài khoản/tenant thật hoặc gửi decompression bombs không kiểm soát lên production. Thử tải với dữ liệu giả, traffic budget, giới hạn thời gian và cơ chế ngắt; giám sát RAM/disk/CPU và tránh làm ảnh hưởng người dùng khác.
+Never blast unthrottled decompression bombs or real tenant accounts in production. Use synthetic data, traffic budgets, time bounds, and kill switches; monitor RAM/disk/CPU and isolate other users.
 
-## 29. Case study: export dữ liệu lớn bị timeout, nén hai lần và resume sai
+## 29. Case Study: Large Export Timing Out, Double-Compressing, and Corrupting Resumes
 
-### 29.1. Bối cảnh
+### 29.1. Context
 
-Một đối tác B2B cần xuất 2 GiB đơn hàng mỗi đêm. API hiện tại:
+A B2B partner exports 2 GiB of orders nightly. Current API:
 
 ```http
 GET /v1/orders/export?all=true HTTP/1.1
@@ -1582,163 +1582,163 @@ Authorization: Bearer <access-token>
 Accept-Encoding: gzip
 ```
 
-Server tải toàn bộ kết quả vào bộ nhớ, serialize ra JSON rồi gzip. Gateway cũng bật compression; khi response lớn, memory tăng mạnh và client nhận file chậm. Client thấy timeout ở phút thứ 8 và gửi lại request từ đầu. Một phiên bản sửa nhanh bật Range nhưng server lại thực hiện Range trên **JSON identity** rồi nén đoạn đó, trong khi client tưởng đang nối bytes của **gzip representation**.
+The server loads all rows into RAM, serializes JSON, and gzips it. The gateway also enables compression; on large responses, memory spikes and transfers crawl. Clients time out at minute 8 and restart from scratch. A quick patch turns on `Range`, yet the server slices ranges on **identity JSON** and then compresses the slice while the client thinks it is stitching bytes of a **gzip representation**.
 
-### 29.2. Các lỗi thiết kế
+### 29.2. Design Flaws
 
-1. **Không có mục đích dữ liệu tối thiểu:** export toàn bộ fields dù consumer chỉ cần vài cột.
-2. **Buffer toàn bộ dataset:** memory tăng theo size, có nguy cơ OOM.
-3. **Không có mô hình snapshot:** dữ liệu đổi giữa hai lần retry, consumer có thể có file khác.
-4. **Compression policy ở nhiều tầng:** gateway và origin có thể tranh nhau encoding/headers, gây nén lặp hoặc metadata sai.
-5. **Không có resume contract:** Range không dùng cùng selected representation và strong ETag.
-6. **Thiếu operation ID:** timeout khiến client không biết export đã được tạo hay chưa.
-7. **Không có quota/retention:** mỗi retry tạo một export nặng mới, files cũ tích tụ.
-8. **Privacy/caching:** response theo tenant đi qua CDN nhưng cache configuration chưa xét caller scope.
+1. **No data minimization:** exporting every field when consumers need only a few columns.
+2. **Buffering the whole dataset:** O(size) RAM risks OOM.
+3. **No snapshot model:** data mutates between retries, producing inconsistent files.
+4. **Conflicting multi-layer compression:** gateway and origin clash over encodings/headers, risking double compression or mismatched metadata.
+5. **Broken resume contract:** Range mixes coordinate spaces and lacks a consistent selected representation and strong ETag.
+6. **Missing operation ID:** timeouts leave clients unsure whether the export started.
+7. **No quotas/retention:** each retry spawns another heavy export, piling up files.
+8. **Privacy/caching:** tenant-scoped responses pass through a CDN whose cache key ignores caller scope.
 
-### 29.3. Thiết kế lại
+### 29.3. Redesign
 
-**Bước 1 — Rút gọn dữ liệu.** Chỉ giữ fields và records cần; hỗ trợ delta sync hoặc cursor nếu consumer không thật sự cần full snapshot.
+**Step 1 — Trim data.** Keep only needed fields and records; offer delta sync or cursors if full snapshots aren't truly required.
 
-**Bước 2 — Tách tác vụ tạo file.** `POST /exports` với idempotency key, trả `202` và operation ID sau durable admission. Worker xây file theo streaming, bounded DB cursor và backpressure.
+**Step 2 — Decouple file generation.** `POST /exports` with an idempotency key returns `202` and an operation ID after durable admission. Workers stream via bounded DB cursors with backpressure.
 
-**Bước 3 — Tạo artifact bền vững.** Lưu file vào object storage cùng snapshot metadata, content type, size và digest/strong validator đúng representation. Chỉ đánh dấu `succeeded` khi artifact đủ điều kiện tải theo contract.
+**Step 3 — Persist a durable artifact.** Write the file to object storage with snapshot metadata, content type, size, and digest/strong validator matching the representation. Mark `succeeded` only once ready per contract.
 
-**Bước 4 — Chọn encoding theo nhu cầu.** Có thể lưu file CSV/NDJSON identity để resume byte ranges dễ dàng, hoặc lưu **một file nén versioned** và cho client resume theo encoded bytes của file đó. Không thay coding bất ngờ giữa các ranges.
+**Step 4 — Pick encoding deliberately.** Store an identity CSV/NDJSON artifact for straightforward byte-range resumes, or store **one versioned compressed file** so clients resume encoded bytes of that exact artifact. Never swap codings mid-resume.
 
-**Bước 5 — Download an toàn.** Trả URI có quyền/TTL; dùng `GET` với `Range`/`If-Range` và kiểm `206`/`200`/`416`. Cấm shared cache dữ liệu riêng tư trừ khi thiết kế partition đúng.
+**Step 5 — Secure downloads.** Issue authorized/TTL-bounded URIs; use `GET` with `Range`/`If-Range` handling `206`/`200`/`416`. Block shared caching of private data unless properly partitioned.
 
-**Bước 6 — Phục hồi và quan sát.** Client lưu operation ID, file version, downloaded byte offset và checksum. Nếu upload/download bị ngắt, hỏi state có thẩm quyền hoặc resume theo strong ETag thay vì tạo job mới. Đo CPU, bytes, RAM, TTFB, completion, retries và checksum failures.
+**Step 6 — Recovery and observability.** Clients persist operation IDs, file versions, byte offsets, and checksums. On disconnect, query authoritative state or resume with strong ETags instead of creating new jobs. Measure CPU, bytes, RAM, TTFB, completion, retries, and checksum failures.
 
-### 29.4. Hai lựa chọn artifact khác nhau
+### 29.4. Two Artifact Options
 
-| Chiến lược | Lợi ích | Rủi ro/chi phí |
+| Strategy | Benefits | Risks/Costs |
 | --- | --- | --- |
-| **File identity + Range** | Byte offsets đơn giản, kiểm tra dễ; linh hoạt content coding theo response khi không resume. | Truyền nhiều bytes hơn nếu không nén. |
-| **File compressed versioned + Range encoded bytes** | Ít bytes trên mạng và storage; có thể tải tiếp file nén ổn định. | Client phải hiểu đang nối **encoded bytes**, giải nén ở bước phù hợp; metadata/ETag/caching phức tạp hơn. |
+| **Identity file + Range** | Simple byte offsets, easy checks; flexible content coding when not resuming. | More wire bytes if uncompressed. |
+| **Versioned compressed file + Range on encoded bytes** | Fewer wire and storage bytes; resumable compressed artifact. | Client must understand it is appending **encoded bytes** and decompress afterward; metadata/ETag/caching trickier. |
 
-Không có lựa chọn đúng cho mọi tích hợp. Nếu một consumer tải file mỗi đêm trên đường truyền chậm, file compressed versioned có thể rất hiệu quả; nếu cần random access vào records hoặc clients không hỗ trợ coding, identity hoặc định dạng phân mảnh có index có thể hợp hơn.
+Neither fits every integration. Nightly transfers over slow links often favor versioned compressed files; random record access or coding-limited clients favor identity or indexed formats.
 
-### 29.5. Điều gì chứng minh thiết kế mới tốt hơn?
+### 29.5. What Proves the Redesign Is Better?
 
-Không chỉ “giảm 75% bytes”. Cần đo cùng dataset/client/network: completion p95/p99, memory peak, CPU cost, egress, retry bytes bị lãng phí, số lần export trùng, khả năng resume thành công và tỷ lệ checksum mismatch. Đồng thời xác nhận không lộ dữ liệu cross-tenant và không phá contract ở các SDK cũ.
+Not just "75% fewer bytes." Measure on identical datasets/clients/networks: completion p95/p99, peak memory, CPU cost, egress, wasted retry bytes, duplicate export counts, successful resume rate, and checksum mismatch rate—while verifying zero cross-tenant leaks and backward compatibility for older SDKs.
 
-## 30. Bài tập vận dụng
+## 30. Practice Exercises
 
-**Bài 1 — Content coding.** Response có `Content-Type: application/json` và `Content-Encoding: gzip`. Sau giải nén, parser nhận kiểu dữ liệu gì? `Content-Length` (nếu có) tính byte nào?
+**Ex 1 — Content coding.** A response carries `Content-Type: application/json` and `Content-Encoding: gzip`. After decompression, what format does the parser see? Which bytes does `Content-Length` (if present) measure?
 
-**Bài 2 — Thương lượng nén.** Client gửi `Accept-Encoding: gzip;q=0, br;q=1`. Server hỗ trợ cả gzip và br. Có được trả gzip không? Vì sao?
+**Ex 2 — Compression negotiation.** Client sends `Accept-Encoding: gzip;q=0, br;q=1`. Server supports both gzip and br. May it return gzip? Why?
 
-**Bài 3 — Nhỏ và lớn.** Một JSON response 150 bytes và một CSV 200 MiB đều được nén gzip level cao nhất. Điều gì có thể không tối ưu?
+**Ex 3 — Small vs. large.** Both a 150-byte JSON response and a 200 MiB CSV get compressed at max gzip level. What might be suboptimal?
 
-**Bài 4 — JSON vs JPEG.** Vì sao việc nén thêm JPEG/MP4 có thể tốn CPU mà ít giảm băng thông?
+**Ex 4 — JSON vs. JPEG.** Why can compressing JPEG/MP4 burn CPU with almost no bandwidth savings?
 
-**Bài 5 — Vary/cache.** Hai clients cùng GET catalog nhưng một dùng gzip, một dùng identity. Shared cache chỉ key theo URL, không xét `Accept-Encoding`. Điều gì có thể xảy ra?
+**Ex 5 — `Vary`/cache.** Two clients GET the same catalog: one accepts gzip, the other identity. A shared cache keys only by URL without `Accept-Encoding`. What can go wrong?
 
-**Bài 6 — ETag variants.** Server trả cùng strong ETag cho identity và gzip bytes khác nhau. Điều này có phù hợp semantics strong validator không?
+**Ex 6 — Variant ETags.** A server returns the same strong ETag for identity and gzip bytes that differ. Does that fit strong validator semantics?
 
-**Bài 7 — Transfer-Encoding.** `Transfer-Encoding: chunked` ở HTTP/1.1 có tự nén dữ liệu không? HTTP/2 có dùng cùng chunked framing không?
+**Ex 7 — `Transfer-Encoding`.** Does `Transfer-Encoding: chunked` in HTTP/1.1 compress data? Does HTTP/2 use the same chunked framing?
 
-**Bài 8 — Backpressure.** DB đọc 50.000 records/s, client xử lý 100 records/s, server luôn append vào array. Rủi ro gì? Nên thay đổi gì?
+**Ex 8 — Backpressure.** The DB yields 50,000 records/s while the client consumes 100 records/s, and the server appends to an array. What is the risk and what should change?
 
-**Bài 9 — NDJSON.** Client dùng `response.json()` trên một stream nhiều JSON objects phân tách newline. Kết quả có chắc đúng không? Cần parser nào?
+**Ex 9 — NDJSON.** A client calls `response.json()` on a stream of newline-delimited JSON objects. Will it work reliably? What parser is needed?
 
-**Bài 10 — Truncated stream.** Server đã gửi HTTP `200` và 90% NDJSON thì connection đứt. Client có được coi export thành công không? Nên có cơ chế nào?
+**Ex 10 — Truncated stream.** Server sent HTTP `200` and 90% of an NDJSON stream before the connection dropped. Can the client treat the export as complete? What mechanism is needed?
 
-**Bài 11 — Byte range.** Với file dài 10.485.760 bytes, `Range: bytes=0-1048575` yêu cầu bao nhiêu bytes? Status và `Content-Range` khi server đáp ứng?
+**Ex 11 — Byte range.** On a 10,485,760-byte file, how many bytes does `Range: bytes=0-1048575` request? What status and `Content-Range` does the server return?
 
-**Bài 12 — If-Range.** Client tải được 1 MiB của version v1, server đã thay file sang v2. Vì sao ghép bytes của v2 vào v1 nguy hiểm? `If-Range` giúp gì?
+**Ex 12 — `If-Range`.** A client downloaded 1 MiB of v1, and the server replaced the file with v2. Why is splicing v2 bytes onto v1 dangerous? How does `If-Range` help?
 
-**Bài 13 — Range + gzip.** Client lưu 1 MiB đầu của identity file, sau đó xin Range trên gzip variant. Có thể ghép trực tiếp hai phần không?
+**Ex 13 — Range + gzip.** A client saved the first 1 MiB of an identity file, then requests a Range on the gzip variant. Can the two parts be concatenated directly?
 
-**Bài 14 — 416.** Client xin bytes từ offset 20 triệu của file 10 MiB. Server nên phản hồi gì và client cần xử lý thế nào?
+**Ex 14 — `416`.** A client requests bytes starting at offset 20 million of a 10 MiB file. How should the server reply and how should the client handle it?
 
-**Bài 15 — Upload timeout.** Client PATCH 4 MiB part, server đã commit nhưng response mất. Client nên tự tăng offset, gửi lại cùng offset hay hỏi committed offset?
+**Ex 15 — Upload timeout.** Client PATCHes a 4 MiB part; the server commits it, yet the response drops. Should the client advance the offset itself, blindly resend the same offset, or query committed offset?
 
-**Bài 16 — Resumable upload.** Vì sao `Content-Range` trong một request PUT không tự biến endpoint thành protocol upload từng phần? Cần định nghĩa thêm gì?
+**Ex 16 — Resumable upload.** Why doesn't `Content-Range` inside a `PUT` automatically turn an endpoint into a resumable upload protocol? What else must be defined?
 
-**Bài 17 — Decompression bomb.** File nén 100 KiB mở ra 3 GiB. Chỉ có giới hạn `Content-Length <= 1 MiB` đã đủ bảo vệ API chưa?
+**Ex 17 — Decompression bomb.** A 100 KiB compressed upload expands to 3 GiB. Is `Content-Length <= 1 MiB` enough protection?
 
-**Bài 18 — Digest.** Client gửi file độc hại và SHA-256 chính xác của chính file đó. Digest có chứng minh file an toàn hoặc caller đáng tin không?
+**Ex 18 — Digest.** A client uploads malware along with its exact SHA-256 digest. Does the digest prove the file is safe or the caller trustworthy?
 
-**Bài 19 — Expect.** `Expect: 100-continue` giúp gì cho upload lớn? Sau `100 Continue`, server có thể vẫn trả `413` không?
+**Ex 19 — `Expect`.** How does `Expect: 100-continue` help large uploads? Can the server still return `413` after sending `100 Continue`?
 
-**Bài 20 — 202 vs download.** API nhận export job và trả `202`. Vì sao client không nên tiếp tục giữ HTTP connection chờ CSV trong chính response đó nếu contract là job bất đồng bộ?
+**Ex 20 — `202` vs. download.** An API accepts an export job with `202`. Why shouldn't the client hold that HTTP connection open waiting for the CSV when the contract is async?
 
-**Bài 21 — Signed URL.** Object-storage URL có chữ ký và hết hạn sau 10 phút bị ghi vào access log công khai. Những rủi ro gì?
+**Ex 21 — Signed URL.** A signed object-storage URL expiring in 10 minutes gets logged in public access logs. What are the risks?
 
-**Bài 22 — Chọn giải pháp.** UI chỉ hiển thị 30 đơn đầu, nhưng backend stream toàn bộ 1 triệu đơn. Thiết kế phù hợp hơn có thể là gì?
+**Ex 22 — Choosing the right fix.** The UI displays only the first 30 orders, yet the backend streams 1 million orders. What is a better design?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer Hints</summary>
 
-1. Sau giải nén, parser hiểu JSON. `Content-Length` nếu hiện diện cho content đã gzip mô tả encoded bytes được truyền, không phải JSON uncompressed length.
-2. Không. `q=0` loại gzip; `br` được chấp nhận. Server phải theo negotiation hoặc xử lý không có representation phù hợp.
-3. JSON quá nhỏ có overhead làm nén không lợi; CSV lớn nếu nén level tối đa có thể dùng quá nhiều CPU/TTFB. Cần threshold, streaming và benchmark.
-4. Những formats đó đã có cơ chế nén hiệu quả theo cấu trúc riêng; nén chồng thường ít giảm bytes, thậm chí tăng kích thước/CPU.
-5. Cache có thể trả gzip body cho client identity hoặc ngược lại. Dùng `Vary: Accept-Encoding` và đúng cache key/variant policy.
-6. Thường không phù hợp. Strong validator cho các representation bytes khác nhau cần được phân biệt; weak validator chỉ khi semantics cho phép.
-7. Không. Chunked là framing HTTP/1.1, không phải compression. HTTP/2/3 có cơ chế frames/streams khác.
-8. Buffer phình theo tốc độ chênh lệch, OOM và GC pressure. Dùng cursor/stream/backpressure, bounded buffers và concurrency limits.
-9. Không. NDJSON là nhiều JSON texts, không phải một JSON document. Dùng TextDecoder streaming và parser theo từng dòng với giới hạn size.
-10. Không. Cần completeness marker/count/checksum/checkpoint, hoặc tải tiếp đúng snapshot để đối soát; HTTP 200 ban đầu không xác nhận full completion.
-11. 1.048.576 bytes; `206 Partial Content` và `Content-Range: bytes 0-1048575/10485760` nếu đáp ứng range của identity file đó.
-12. Có thể làm file corrupt vì hai versions khác bytes. `If-Range` với strong ETag cho phép server gửi range nếu vẫn cùng variant/version, ngược lại trả full representation.
-13. Không. Range áp trên **selected representation encoded bytes**; offset gzip khác identity. Cần giữ cùng variant và validator.
-14. `416 Range Not Satisfiable`, có thể kèm `Content-Range: bytes */10485760`; client kiểm file size/version và sửa offset.
-15. Hỏi committed offset có thẩm quyền, rồi resume theo protocol; không tự giả định ACK thành công hoặc retry append mù.
-16. Range retrieval và upload update khác semantics. Cần protocol rõ về method, offset/part IDs, session, checksum, concurrency, completion và retry; không dùng PUT+Content-Range tùy tiện.
-17. Chưa. Cần max decoded bytes, ratio/time/CPU limits, parser bounds và streaming cleanup.
-18. Không. Digest chỉ giúp kiểm tính toàn vẹn với giá trị kỳ vọng; không xác thực chủ thể, không quét malware hay chứng minh file hợp lệ nghiệp vụ.
-19. Cho server cơ hội chấp nhận/từ chối trước khi client gửi body lớn. `100` là interim, không bảo đảm content sau đó sẽ hợp lệ; server vẫn có thể `413`.
-20. `202` chấp nhận job để xử lý sau; client nên theo dõi operation monitor hoặc webhook và tải artifact qua endpoint riêng khi ready.
-21. URL là credential; người đọc log có thể tải file trong TTL/scope, tiết lộ dữ liệu. Cần TTL/least privilege, không log URL, bảo vệ logs và kiểm soát quyền khi phát hành.
-22. Pagination/cursor với `limit=30` và sparse fields, cộng cache hợp lệ, thường giảm đáng kể bytes/DB cost so với stream toàn bộ tập dữ liệu.
+1. After decompression, the parser reads JSON. `Content-Length` (if present) measures transmitted content-encoded bytes, not uncompressed JSON length.
+2. No. `q=0` rejects gzip; `br` is accepted. Server must honor negotiation or handle having no acceptable representation.
+3. Tiny JSON suffers overhead where compression hurts; huge CSV at max compression level wastes CPU/TTFB. Use thresholds, streaming, and benchmarks.
+4. Those formats already use specialized compression; recompressing yields minimal savings and can even expand bytes while wasting CPU.
+5. The cache can serve gzip bytes to an identity client or vice versa. Use `Vary: Accept-Encoding` and proper cache keys/variants.
+6. Usually improper. Strong validators must distinguish differing byte representations; weak validators apply only where semantics allow.
+7. No. Chunked is HTTP/1.1 framing, not compression. HTTP/2 and HTTP/3 use different frame/stream mechanisms.
+8. Buffers grow at the speed mismatch rate, causing OOM and GC pressure. Use cursors, streaming with backpressure, bounded buffers, and concurrency limits.
+9. No. NDJSON is multiple JSON texts, not one JSON document. Use a streaming TextDecoder and line-by-line parser with size bounds.
+10. No. Require completeness markers, counts, checksums, checkpoints, or snapshot-matched resumes; an initial HTTP 200 does not prove full completion.
+11. 1,048,576 bytes; `206 Partial Content` and `Content-Range: bytes 0-1048575/10485760` for that identity file.
+12. Splicing two versions corrupts the file. `If-Range` with a strong ETag returns the range only if variant/version matches, otherwise returning the full representation.
+13. No. Range offsets apply to **selected representation encoded bytes**; gzip offsets differ from identity. Keep variant and validator aligned.
+14. `416 Range Not Satisfiable`, optionally with `Content-Range: bytes */10485760`; client rechecks size/version and fixes the offset.
+15. Query authoritative committed offset, then resume per protocol; never guess ACK success or blindly append again.
+16. Range retrieval and partial uploads differ semantically. Define methods, offset/part IDs, sessions, checksums, concurrency, completion, and retries instead of ad-hoc `PUT` + `Content-Range`.
+17. Not enough. Enforce max decoded bytes, ratio/time/CPU caps, parser limits, and streaming cleanup.
+18. No. Digests verify integrity against an expected value; they neither authenticate the sender, scan malware, nor prove business validity.
+19. Gives the server a chance to accept/reject before the client transmits huge bodies. `100` is interim and does not guarantee later content validity; `413` can still happen.
+20. `202` accepts a background job; clients should poll the operation monitor or await webhooks, then download the artifact via its separate endpoint once ready.
+21. The URL acts as a credential; anyone reading logs can download within TTL/scope, leaking data. Use short TTLs/least privilege, avoid logging URLs, secure logs, and enforce access checks on issuance.
+22. Pagination/cursors with `limit=30` and sparse fields plus valid caching drastically cut bytes and DB cost compared to streaming everything.
 
 </details>
 
-## 31. Checklist thiết kế nén và truyền dữ liệu lớn
+## 31. Checklist for Compression and Large Data Transfers
 
-1. **Mục đích:** consumer có thực sự cần toàn bộ dữ liệu hay chỉ một projection/page/delta?
-2. **Media type:** JSON/NDJSON/CSV/file binary có schema và delimiter/framing rõ?
-3. **Content coding:** supported gzip/br/zstd/identity, quality values và fallback được xử lý đúng?
-4. **Headers:** `Content-Type`, `Content-Encoding`, `Content-Length` và `Vary` có phản ánh đúng bytes được truyền?
-5. **Cache:** variant ETag, `304`, shared cache, privacy và CDN transform đã được thiết kế?
-6. **Threshold:** không nén response quá nhỏ hoặc dữ liệu vốn đã nén một cách mù quáng?
-7. **CPU/latency:** compression level, TTFB/p95/p99, client decode cost và bandwidth được benchmark?
-8. **Streaming:** DB cursor → serializer → compression → network → parser có backpressure end-to-end?
-9. **Memory:** peak buffers, concurrency, max records/chunks và cleanup khi client abort có giới hạn?
-10. **Completeness:** stream bị cắt có checkpoint/manifest/checksum để không coi partial result là success?
-11. **Range:** `206`/`416`/`Content-Range`/`Accept-Ranges` và behavior của `200` khi Range bị bỏ qua đã rõ?
-12. **Resume:** `If-Range` với strong ETag, variant/version không đổi; offsets đúng selected representation?
-13. **Upload:** direct storage hoặc app streaming, session/parts/offset/expiry và finalization hợp đồng rõ?
-14. **Integrity:** per-part và whole-object digest, bytes scope và malware/format validation có đầy đủ?
-15. **Limits:** encoded/decompressed bytes, ratio, parser depth, request cost, disk và timeout được enforce?
-16. **Framing:** HTTP/1.1 chunked khác content compression; HTTP/2/3, gateway và request smuggling được kiểm thử?
-17. **Early rejection:** `Expect: 100-continue` khi hỗ trợ, `413`/`415`/`429`/`503` đúng nguyên nhân?
-18. **Security:** compressed side channels, SSRF, path traversal, zip bombs, raw tokens và PII được bảo vệ?
-19. **Authorization:** file, stream, cache, signed URL, upload session và byte range đều phải kiểm quyền?
-20. **Async:** export lâu có `202`, operation ID, idempotency, status/result/retention và webhook phù hợp?
-21. **Client recovery:** mất response, timeout hoặc retry không tạo duplicate export/upload business effects?
-22. **Testing:** codec variants, gzip auto-decode, ranges, partial streams, upload races, CDN transform và failure injection?
-23. **Observability:** CPU/memory, compression ratios, egress, abort/resume/checksum failures và cost per tenant được đo?
-24. **Compatibility:** có kế hoạch cho clients/proxies không hiểu codec, Range hoặc streaming media type mới?
+1. **Purpose:** Does the consumer truly need all data, or just a projection/page/delta?
+2. **Media type:** Are JSON/NDJSON/CSV/binary schemas and delimiters/framing clear?
+3. **Content coding:** Are gzip/br/zstd/identity, quality values, and fallbacks handled properly?
+4. **Headers:** Do `Content-Type`, `Content-Encoding`, `Content-Length`, and `Vary` accurately reflect transmitted bytes?
+5. **Cache:** Are variant ETags, `304`, shared caching, privacy, and CDN transforms accounted for?
+6. **Threshold:** Are tiny payloads and already-compressed formats protected from blind compression?
+7. **CPU/latency:** Are compression levels, TTFB/p95/p99, client decode cost, and bandwidth benchmarked?
+8. **Streaming:** Does DB cursor → serializer → compression → network → parser enforce end-to-end backpressure?
+9. **Memory:** Are peak buffers, concurrency, max records/chunks, and client-abort cleanup bounded?
+10. **Completeness:** Do truncated streams have checkpoints/manifests/checksums so partial data never looks like success?
+11. **Range:** Are `206`/`416`/`Content-Range`/`Accept-Ranges` and `200` fallback semantics clear?
+12. **Resume:** Does `If-Range` use strong ETags, immutable variants/versions, and consistent byte offsets?
+13. **Uploads:** Are direct-storage or streaming upload sessions, parts/offsets, expiry, and completion contracts clear?
+14. **Integrity:** Are per-part and whole-object digests, byte scopes, and malware/format checks covered?
+15. **Limits:** Are encoded/decompressed bytes, ratios, parser depth, request cost, disk, and timeouts enforced?
+16. **Framing:** Is HTTP/1.1 chunking kept distinct from compression, and HTTP/2/3, gateways, and smuggling tested?
+17. **Early rejection:** Are `Expect: 100-continue` (when supported) and `413`/`415`/`429`/`503` accurate?
+18. **Security:** Are compression side channels, SSRF, path traversal, zip bombs, tokens, and PII mitigated?
+19. **Authorization:** Do files, streams, caches, signed URLs, upload sessions, and byte ranges all enforce permissions?
+20. **Async:** Do slow exports use `202`, operation IDs, idempotency, status/result retention, and webhooks properly?
+21. **Client recovery:** Do lost responses, timeouts, or retries avoid duplicating export/upload effects?
+22. **Testing:** Are codec variants, gzip auto-decoding, ranges, partial streams, upload races, CDN transforms, and faults tested?
+23. **Observability:** Are CPU/memory, compression ratios, egress, abort/resume/checksum failures, and per-tenant cost tracked?
+24. **Compatibility:** Is there a plan for clients/proxies lacking new codecs, `Range`, or streaming media types?
 
-## 32. Tài liệu tham khảo và điểm ghi nhớ
+## 32. References and Key Takeaways
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): `Accept-Encoding`, `Content-Encoding`, `Vary`, `Content-Length`, `Range`, `If-Range`, `206`, `413`, `415`, `416`, `100 Continue` và validators.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): `Cache-Control`, `Vary`, freshness và revalidation.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): message framing và chunked transfer coding.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): frames/streams và flow control của HTTP/2.
-- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): cách HTTP/3 vận hành trên QUIC streams.
-- [RFC 7932 — Brotli Compressed Data Format](https://www.rfc-editor.org/rfc/rfc7932): định dạng Brotli.
-- [RFC 8878 — Zstandard Compression and the application/zstd Media Type](https://www.rfc-editor.org/rfc/rfc8878): định dạng Zstandard và media type file zstd; **không đồng nghĩa mọi HTTP client bắt buộc hỗ trợ `Content-Encoding: zstd`**.
-- [RFC 9530 — Digest Fields](https://www.rfc-editor.org/rfc/rfc9530): `Content-Digest` và `Repr-Digest` cho tính toàn vẹn content/representation theo semantics chuẩn.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): trả lỗi có cấu trúc, ví dụ `413`/`409` theo contract.
-- [RFC 5789 — PATCH Method for HTTP](https://www.rfc-editor.org/rfc/rfc5789): PATCH semantics và partial updates, không tự định nghĩa resumable upload.
-- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html): request/response descriptions, media types và binary content.
-- [tus Resumable Upload Protocol](https://tus.io/protocols/resumable-upload): tham khảo một protocol có quy tắc rõ về sessions/offsets/version negotiation, không tự tương thích chỉ vì dùng `Upload-Offset`.
-- [OWASP API Security Top 10 (2023) — API4 Unrestricted Resource Consumption](https://owasp.org/API-Security/editions/2023/en/0xa4-unrestricted-resource-consumption/): hạn chế tài nguyên và tính năng tốn kém.
-- [OWASP File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html): kiểm MIME/extension, loại file, path, malware và lưu trữ upload an toàn.
-- [OWASP REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html): HTTPS, auth, giới hạn và bảo vệ đầu vào/đầu ra API.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): `Accept-Encoding`, `Content-Encoding`, `Vary`, `Content-Length`, `Range`, `If-Range`, `206`, `413`, `415`, `416`, `100 Continue`, and validators.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): `Cache-Control`, `Vary`, freshness, and revalidation.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): message framing and chunked transfer coding.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): HTTP/2 frames/streams and flow control.
+- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): how HTTP/3 operates over QUIC streams.
+- [RFC 7932 — Brotli Compressed Data Format](https://www.rfc-editor.org/rfc/rfc7932): Brotli format.
+- [RFC 8878 — Zstandard Compression and the application/zstd Media Type](https://www.rfc-editor.org/rfc/rfc8878): Zstandard format and media type; **does not mean every HTTP client supports `Content-Encoding: zstd`**.
+- [RFC 9530 — Digest Fields](https://www.rfc-editor.org/rfc/rfc9530): `Content-Digest` and `Repr-Digest` for content/representation integrity per standard semantics.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): structured error payloads, e.g., `413`/`409` per contract.
+- [RFC 5789 — PATCH Method for HTTP](https://www.rfc-editor.org/rfc/rfc5789): PATCH semantics and partial updates; does not define resumable upload on its own.
+- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html): request/response specs, media types, and binary content.
+- [tus Resumable Upload Protocol](https://tus.io/protocols/resumable-upload): reference protocol with explicit session/offset/version rules; using `Upload-Offset` alone does not make an API tus-compliant.
+- [OWASP API Security Top 10 (2023) — API4 Unrestricted Resource Consumption](https://owasp.org/API-Security/editions/2023/en/0xa4-unrestricted-resource-consumption/): bounding resources and expensive operations.
+- [OWASP File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html): MIME/extension checks, file types, paths, malware, and secure storage.
+- [OWASP REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html): HTTPS, auth, bounds, and API input/output protection.
 
-**Điểm ghi nhớ:** **Nén** giảm bytes nếu nội dung nén tốt nhưng tiêu tốn CPU/bộ nhớ và có thể tạo side channels; **streaming** giảm buffering/TTFB nhưng không tự giảm tổng dữ liệu hay bảo đảm resume; **byte-range download** cho phép tải từng phần khi giữ đúng selected representation, ETag và offsets; **resumable upload** cần một protocol ứng dụng rõ về session, offset, integrity và finalization; **cache/CDN** chỉ giúp khi representation variants và quyền truy cập được phân tách đúng. Thiết kế API phù hợp không cố nén mọi thứ: nó **gửi đúng dữ liệu cần thiết, chọn codec/format theo client, đặt ngân sách tài nguyên, có cách phục hồi khi đứt mạng và đo hiệu quả thực tế** trên toàn đường từ backend đến consumer.
+**Key takeaway:** **Compression** cuts wire bytes for compressible content at the cost of CPU/memory and potential side channels; **streaming** lowers buffering/TTFB without shrinking total volume or guaranteeing resume; **byte-range downloads** enable partial transfers when selected representations, ETags, and offsets stay aligned; **resumable uploads** require an explicit application protocol for sessions, offsets, integrity, and finalization; **caches/CDNs** help only when representation variants and access permissions are cleanly separated. Good API design does not blindly compress everything: it **sends only the data needed, picks codecs/formats fitting clients, enforces resource budgets, recovers cleanly from disconnects, and measures real end-to-end impact** from backend to consumer.

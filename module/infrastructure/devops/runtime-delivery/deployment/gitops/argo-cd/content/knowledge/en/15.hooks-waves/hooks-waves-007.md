@@ -1,28 +1,28 @@
-# Quản lý tên hook, generateName và hook deletion policy
+# Managing Hook Names, generateName, and Hook Deletion Policies
 
-Tên hook quyết định Argo CD nhận diện object nào trong Kubernetes. Hook deletion policy quyết định khi nào object đó được dọn hoặc thay thế trong vòng đời sync. Hai lựa chọn cần được thiết kế cùng nhau: một tên cố định cần cách xử lý lần chạy trước, còn tên được sinh theo operation cần cách hạn chế những object lịch sử còn lại.
+A hook's name determines which Kubernetes object Argo CD identifies. The hook deletion policy determines when that object is cleaned up or replaced during the sync lifecycle. Both choices must be designed together: a fixed name needs a way to handle previous runs, while a per-operation generated name needs a way to limit leftover historical objects.
 
-Mục tiêu không chỉ là chạy được Job. Cần phân biệt lần chạy bằng name, UID và operation; giữ đủ log khi điều tra; đồng thời tránh việc chạy lại hoặc cleanup tạo ra tác dụng ngoài ý định. Bài này dùng các Job chỉ ghi log trong namespace thử nghiệm để quan sát.
+The goal is not merely getting a Job to run. You must distinguish runs by name, UID, and operation; retain enough logs for investigation; and prevent re-runs or cleanup from causing unintended side effects. This lesson uses log-only Jobs in a test namespace for observation.
 
-## 1. Ba danh tính cần theo dõi
+## 1. Three Identities to Track
 
-Một hook có ít nhất ba ngữ cảnh:
+A hook has at least three contexts:
 
-| Ngữ cảnh | Ví dụ |
+| Context | Example |
 | --- | --- |
-| Khai báo trong nguồn | File YAML mô tả Job kiểm tra trước triển khai |
-| Object Kubernetes | Namespace/name và UID của Job sống |
-| Lần chạy Argo CD | Operation, revision, phase và thời điểm bắt đầu |
+| Source declaration | YAML file describing a pre-deployment check Job |
+| Kubernetes object | Namespace/name and UID of the live Job |
+| Argo CD run | Operation, revision, phase, and start time |
 
-Cùng một khai báo có thể tạo nhiều object qua các operation. Cùng một name có thể được dùng lại sau khi object cũ đã bị xóa. Vì vậy, “Job tên migration vẫn còn” chưa cho biết đó là Job của lần nào.
+The same declaration can create multiple objects across operations. The same name can be reused after the old object is deleted. Therefore, "a Job named migration still exists" does not tell you which run that Job came from.
 
-Kubernetes cấp UID riêng cho một lần tồn tại của object. Xóa Job rồi tạo lại cùng tên sẽ có một UID khác. [Object Names and IDs](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/)
+Kubernetes assigns a distinct UID to each lifetime of an object. Deleting a Job and recreating it with the same name produces a different UID. [Object Names and IDs](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/)
 
-Khi đọc bằng chứng, giữ cả operation và UID. Revision nguồn giống nhau cũng không chứng minh chỉ có một lần chạy; người vận hành có thể sync lại cùng revision.
+When reading evidence, keep both operation and UID. The same source revision does not prove there was only one run either; an operator may sync the same revision again.
 
-## 2. Hook có metadata.name cố định
+## 2. Hooks with a Fixed metadata.name
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: batch/v1
@@ -45,22 +45,22 @@ spec:
             - echo fixed-name-hook
 ~~~
 
-Khai báo hướng tới cùng danh tính namespace/name. Nó không tự tạo một dãy Job mới chỉ vì bạn đổi command hoặc chạy sync lần nữa. Vòng đời lần sau phụ thuộc chính sách xóa trước tạo, kết quả lần trước và đường xử lý hook.
+The declaration targets the same `namespace/name` identity. It does not automatically create a sequence of new Jobs just because you change the command or run sync again. The next run's lifecycle depends on the delete-before-creation policy, the prior outcome, and hook processing.
 
-Tên cố định có ưu điểm dễ tra cứu:
+A fixed name is easy to look up:
 
 ~~~shell
 kubectl -n hook-lifecycle-lab get job check-before-release -o yaml
 kubectl -n hook-lifecycle-lab logs job/check-before-release
 ~~~
 
-Nhược điểm là object cũ cùng tên có thể cần được xử lý trước lần mới. Kubernetes Job cũng có các ràng buộc cập nhật, nên apply một Pod template mới vào Job cũ không phải cách chạy lại đáng tin cậy.
+The downside is that the old object with the same name may need to be handled before the new run. Kubernetes Jobs also have update immutability constraints, so applying a new Pod template onto an old Job is not a reliable way to re-run it.
 
-Tên cố định cần duy nhất trong namespace cho loại resource tương ứng. Hai Application cùng tạo Job cố định một tên trong cùng namespace có thể tranh chấp; namespace và quy ước tên cần phản ánh phạm vi quản lý.
+Fixed names must be unique within the namespace for that resource kind. Two Applications both creating a fixed-name Job in the same namespace can collide; namespaces and naming conventions must reflect ownership boundaries.
 
-## 3. Hook dùng metadata.generateName
+## 3. Hooks Using metadata.generateName
 
-Ví dụ thay phần metadata:
+Example replacing the metadata section:
 
 ~~~yaml
 metadata:
@@ -70,34 +70,34 @@ metadata:
     argocd.argoproj.io/hook: PreSync
 ~~~
 
-Prefix giúp tạo tên cho object gắn với lần thực hiện, thay vì giữ một name cố định trong nguồn.
+The prefix lets names be generated per execution rather than pinning a fixed name in source.
 
-Cần phân biệt semantics API Kubernetes với cách Argo CD chuẩn bị hook. Kubernetes có khả năng sinh tên từ generateName khi create request không có name. Tuy nhiên, sync engine Argo CD hiện có thể tự xây metadata.name từ generateName và ngữ cảnh operation trước khi gửi resource.
+Distinguish Kubernetes API semantics from how Argo CD prepares hooks. Kubernetes can generate a name from `generateName` when a create request has no `name`. However, Argo CD's sync engine can itself construct `metadata.name` from `generateName` and operation context before submitting the resource.
 
-Vì thế, không hứa suffix của hook luôn là chuỗi ngẫu nhiên do API server cấp, cũng không viết script phụ thuộc một mẫu suffix nội bộ cố định. Đọc tên thực từ kết quả operation hoặc danh sách resource. [Cách sync engine tạo tên hook](https://github.com/argoproj/argo-cd/blob/master/gitops-engine/pkg/sync/sync_context.go)
+Therefore, do not assume the hook's suffix is always a random string assigned by the API server, and do not write scripts relying on a fixed internal suffix pattern. Read the actual name from the operation result or resource list. [How the sync engine names hooks](https://github.com/argoproj/argo-cd/blob/master/gitops-engine/pkg/sync/sync_context.go)
 
-Chọn một trong hai cách name hoặc generateName. Đặt cả hai không phải cách yêu cầu “name cố định nhưng mỗi lần thêm suffix”; trong đường xử lý hiện tại, name đã có sẽ được dùng.
+Choose one of `name` or `generateName`. Setting both is not a way to request "a fixed name with a suffix added each time"; in current handling, the explicit `name` will be used.
 
-GenerateName cũng không có nghĩa mỗi lần refresh hoặc mỗi sự kiện Git tạo ngay Job. Hook chỉ được xử lý khi một operation và phase phù hợp thực sự đi tới nó.
+Nor does `generateName` mean every refresh or every Git event immediately creates a Job. A hook is processed only when an operation and matching phase actually reach it.
 
-## 4. So sánh hai cách đặt tên
+## 4. Comparing the Two Naming Approaches
 
-| Tiêu chí | name cố định | generateName |
+| Criterion | Fixed `name` | `generateName` |
 | --- | --- | --- |
-| Tra cứu một object hiện tại | Dễ theo tên biết trước | Cần tên thực hoặc selector |
-| Phân biệt nhiều object lịch sử | Dựa thêm UID/bằng chứng đã lưu | Có thể cùng tồn tại nhiều tên |
-| Xử lý va chạm lần trước | Cần policy/lifecycle phù hợp | Giảm việc dùng lại cùng tên giữa các operation |
-| Kiểm soát tồn đọng | Có thể giữ một object tới lần sau | Cần cleanup rõ để tránh nhiều object cũ |
-| Tích hợp script | Không coi cùng tên là cùng lần chạy | Không tự dựng suffix thay controller |
-| Tác vụ ngoài | Vẫn cần idempotency | Vẫn cần idempotency |
+| Looking up the current object | Easy via known name | Requires actual name or label selector |
+| Distinguishing historical objects | Relies additionally on UID/saved evidence | Multiple names can coexist |
+| Handling collision with prior run | Requires matching policy/lifecycle | Reduces reusing the exact same name across operations |
+| Controlling buildup | Can keep one object until the next run | Requires clear cleanup to avoid many old objects |
+| Script integration | Do not treat same name as same run | Do not synthesize suffixes on behalf of the controller |
+| External side effects | Still needs idempotency | Still needs idempotency |
 
-Dùng prefix ngắn, hợp lệ và phân biệt từng hook khai báo. Hai hook khác nhau dùng cùng prefix, phase và ngữ cảnh operation có thể không tạo được danh tính độc lập như bạn kỳ vọng.
+Use short, valid prefixes that distinguish each declared hook. Two different hooks sharing the same prefix, phase, and operation context may not produce the independent identities you expect.
 
-Không dùng generateName như một khóa nghiệp vụ duy nhất bảo đảm exactly-once. Nó hỗ trợ danh tính object, không giải quyết việc một request bên ngoài đã được thực hiện nhưng response bị mất.
+Do not treat `generateName` as a unique business key guaranteeing exactly-once execution. It supports Kubernetes object identity; it does not solve an external request succeeding while its response was lost.
 
-## 5. Ba hook deletion policy chính
+## 5. The Three Main Hook Deletion Policies
 
-Cấu hình bằng annotation:
+Configured via annotation:
 
 ~~~yaml
 metadata:
@@ -105,15 +105,15 @@ metadata:
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
 ~~~
 
-Các policy:
+Policies:
 
-| Giá trị | Vai trò cần hiểu |
+| Value | Role to understand |
 | --- | --- |
-| BeforeHookCreation | Xử lý object hook hiện có trước khi tạo lần cần chạy mới |
-| HookSucceeded | Cleanup theo nhánh kết quả thành công mà cơ chế hook/sync xử lý |
-| HookFailed | Cleanup theo nhánh kết quả thất bại mà cơ chế hook/sync xử lý |
+| BeforeHookCreation | Handles an existing hook object before creating the new run |
+| HookSucceeded | Cleans up along the success branch handled by the hook/sync mechanism |
+| HookFailed | Cleans up along the failure branch handled by the hook/sync mechanism |
 
-Có thể ghép bằng dấu phẩy:
+They can be combined with commas:
 
 ~~~yaml
 metadata:
@@ -121,15 +121,15 @@ metadata:
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
 ~~~
 
-Đừng coi HookSucceeded là lời hứa mọi hook object lập tức biến mất ngay lúc Pod thoát 0. Trong pipeline nhiều phase, thời điểm cleanup có liên hệ với tiến độ và kết quả sync; một hook PreSync đã hoàn tất có thể còn hiện trong các bước sau.
+Do not treat `HookSucceeded` as a promise that every hook object vanishes the instant the Pod exits 0. In a multi-phase pipeline, cleanup timing is tied to sync progress and outcomes; a completed PreSync hook may still remain visible during later steps.
 
-Với Job đơn giản, kết quả hook và operation thường dễ đối chiếu. Với resource thụ động như ConfigMap hoặc ServiceAccount làm hook, không có cùng mô hình completion như Job. [Hook lifecycle and cleanup](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/#hook-lifecycle-and-cleanup)
+For simple Jobs, hook outcome and operation outcome are usually easy to correlate. Passive resources such as a ConfigMap or ServiceAccount used as a hook do not have the same completion model as a Job. [Hook lifecycle and cleanup](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/#hook-lifecycle-and-cleanup)
 
-## 6. Mặc định không phải là không cleanup
+## 6. Default Is Not "No Cleanup"
 
-Theo cơ chế hiện tại, khi không có deletion policy được nhận diện, Argo CD dùng `BeforeHookCreation`. Vì vậy, việc bỏ annotation không tự đồng nghĩa “giữ tất cả lần chạy mãi mãi”.
+Under current behavior, when no valid deletion policy is recognized, Argo CD defaults to `BeforeHookCreation`. Thus, omitting the annotation does not automatically mean "keep all runs forever."
 
-Ví dụ:
+Example:
 
 ~~~yaml
 metadata:
@@ -138,122 +138,122 @@ metadata:
     argocd.argoproj.io/hook: PreSync
 ~~~
 
-Khi lần operation mới xử lý hook cùng tên, cơ chế mặc định có thể xóa object trước rồi tạo lần mới. Log hoặc trạng thái cũ có thể mất vào lúc đó.
+When a new operation processes the hook of the same name, the default mechanism can delete the old object before creating the new run. Old logs or status may be lost at that point.
 
-Ngược lại, khi đã khai báo một policy hợp lệ như `HookSucceeded`, không mặc định rằng BeforeHookCreation vẫn được cộng vào. Muốn cả hai, ghi rõ cả hai.
+Conversely, once a valid policy such as `HookSucceeded` is declared, do not assume `BeforeHookCreation` is still added implicitly. If you want both, specify both explicitly.
 
-Mã đọc policy bổ sung BeforeHookCreation khi danh sách policy nhận diện được rỗng. [Xử lý mặc định hook delete policy](https://github.com/argoproj/argo-cd/blob/master/gitops-engine/pkg/sync/hook/delete_policy.go)
+The policy-parsing code adds `BeforeHookCreation` when the parsed list of recognized policies is empty. [Default hook delete policy handling](https://github.com/argoproj/argo-cd/blob/master/gitops-engine/pkg/sync/hook/delete_policy.go)
 
-Một lỗi gõ tên policy có thể khiến cấu hình không diễn đạt điều bạn muốn; không dùng chuỗi chưa xác minh như cách tạo “policy không xóa”. Đọc policy đúng chữ hoa/thường và kiểm thử theo phiên bản.
+A typo in a policy name can keep the config from expressing what you meant; do not use unverified strings as a way to create a "no-delete policy." Use exact casing and test on your target version.
 
-## 7. BeforeHookCreation không phải cơ chế dọn theo prefix
+## 7. BeforeHookCreation Is Not Prefix-Based Cleanup
 
-Với tên cố định, BeforeHookCreation hướng tới object cùng danh tính mà operation cần xử lý. Đây là cách dễ hiểu cho việc chạy lại một Job có tên ổn định.
+With a fixed name, `BeforeHookCreation` targets the object with the same identity that the operation needs to process. This is straightforward for re-running a Job with a stable name.
 
-Với generateName, object của operation mới có thể mang một tên khác. BeforeHookCreation không có nghĩa “tìm và xóa mọi Job có prefix này”. Các hook cũ có tên khác vẫn có thể còn lại.
+With `generateName`, the new operation's object can carry a different name. `BeforeHookCreation` does not mean "find and delete all Jobs with this prefix." Old hooks with different names can still remain.
 
-Ví dụ:
+Example:
 
 ~~~text
-check-<lan-A>: còn từ operation A
-check-<lan-B>: còn từ operation B
-Operation C cần check-<lan-C>
+check-<run-A>: left over from operation A
+check-<run-B>: left over from operation B
+Operation C needs check-<run-C>
 ~~~
 
-BeforeHookCreation của C không nên được xem như một luật quét A và B theo prefix. Muốn hạn chế lịch sử, chọn policy cleanup phù hợp và cơ chế lưu log; khi cần dọn tồn đọng, xác định đúng object lịch sử.
+`BeforeHookCreation` on C should not be assumed to sweep A and B by prefix. To bound history, choose appropriate cleanup policies and log storage; when clearing backlog, identify the exact historical objects.
 
-Cũng không coi BeforeHookCreation là distributed lock ngăn mọi thao tác đồng thời. Nó không thay thế cơ chế khóa hoặc idempotency ở tác vụ bên ngoài, nhất là khi nhiều Application có thể chạy công việc tương tự.
+Nor should `BeforeHookCreation` be viewed as a distributed lock preventing concurrent actions. It does not replace locking or idempotency on external tasks, especially when multiple Applications can run similar jobs.
 
-## 8. Chọn policy theo mục tiêu quan sát
+## 8. Choosing Policies Based on Observability Goals
 
-Một số cấu hình thường gặp:
+Common configurations:
 
-| Cấu hình | Mục tiêu | Điều đánh đổi |
+| Configuration | Goal | Trade-off |
 | --- | --- | --- |
-| Named + BeforeHookCreation | Giữ object tới lần chạy kế tiếp | Lần sau có thể mất log cũ |
-| Named + BeforeHookCreation,HookSucceeded | Dọn ca thành công; ca lỗi có thể giữ để đọc trước lần sau | Cần lấy log lỗi trước khi chạy lại |
-| Generated + HookSucceeded | Dọn khi nhánh thành công được xử lý | Ca lỗi có thể tích lũy |
-| Generated + HookFailed | Giữ ca thành công để quan sát trong thiết kế phù hợp | Cần dọn lịch sử thành công |
-| HookSucceeded,HookFailed | Dọn cả các nhánh kết quả tương ứng | Cần log/bằng chứng ngoài object |
+| Named + `BeforeHookCreation` | Keep object until the next run | Next run can lose old logs |
+| Named + `BeforeHookCreation,HookSucceeded` | Clean up successes; failures may remain for reading before next run | Must capture failure logs before re-running |
+| Generated + `HookSucceeded` | Clean up when success branch is processed | Failure objects can accumulate |
+| Generated + `HookFailed` | Keep successes for observation in suitable designs | Must clean up success history |
+| `HookSucceeded,HookFailed` | Clean up both outcome branches | Requires external log/evidence storage |
 
-Bảng mô tả ý định vận hành, không thay thế kiểm tra pipeline cụ thể. Nếu một PreSync hook hoàn tất nhưng phase sau thất bại, kết quả tổng và thời điểm cleanup cần được đọc theo cơ chế của phiên bản.
+This table describes operational intent and does not replace testing a specific pipeline. If a PreSync hook completes while a later phase fails, the overall result and cleanup timing must be checked against your version's mechanics.
 
-Đừng chọn xóa cả thành công lẫn thất bại rồi chỉ dựa vào `kubectl logs job/...` sau khi operation đã xong. Nếu object đã được cleanup, nguồn log cục bộ ấy có thể không còn.
+Do not configure deletion on both success and failure and then expect `kubectl logs job/...` to work after the operation finishes. Once the object is cleaned up, that local log source may be gone.
 
-Policy xóa là một phần của chính sách bằng chứng: dọn lúc nào phải đi cùng biết dữ liệu cần điều tra được lưu ở đâu.
+Deletion policy is part of your evidence policy: when something is deleted must align with where diagnostic data is stored.
 
-## 9. Xóa hook không hoàn tác tác vụ
+## 9. Deleting a Hook Does Not Undo Its Work
 
-Hook Job có thể làm nhiều việc:
+A hook Job can do many things:
 
 ~~~text
-Đọc đầu vào
+Read inputs
    |
    v
-Gửi request tới database/dịch vụ
+Send request to database/service
    |
    v
-Nhận kết quả và thoát
+Receive result and exit
    |
    v
-Argo CD cleanup Job
+Argo CD cleans up Job
 ~~~
 
-Cleanup Job không tự rollback request đã commit, hủy mọi workflow từ xa hoặc xóa dữ liệu đã tạo. Nếu Job được chạy lại bằng BeforeHookCreation, tác dụng ngoài có thể lặp.
+Cleaning up the Job does not automatically roll back committed requests, cancel remote workflows, or delete created data. If the Job re-runs via `BeforeHookCreation`, external side effects may repeat.
 
-Cần thiết kế tác vụ với trạng thái và tiêu chí rõ:
+Design tasks with clear state and criteria:
 
-- Có thể chạy lại sau một lần thành công không?
-- Nếu lần trước chỉ hoàn tất một phần thì xử lý thế nào?
-- Có khóa/idempotency key hoặc bảng phiên bản migration không?
-- Timeout của Job có liên hệ gì với timeout tác vụ ngoài?
-- Mã thoát 0 có chứng minh công việc đạt điều kiện không?
+- Can it safely re-run after a previous success?
+- If the previous run completed only partially, how is it handled?
+- Is there a lock/idempotency key or migration version table?
+- How does the Job timeout relate to the external task timeout?
+- Does exit code 0 prove the work met its condition?
 
-Không dùng name hoặc UID Job làm thay cho toàn bộ hợp đồng nghiệp vụ. UID xác định object Kubernetes; nó không tự xác nhận một giao dịch bên ngoài chưa từng xảy ra.
+Do not use Job name or UID as a substitute for the entire business contract. A UID identifies a Kubernetes object; it does not confirm an external transaction never occurred.
 
-## 10. TTL-after-finished là cơ chế khác
+## 10. TTL-After-Finished Is a Separate Mechanism
 
-Kubernetes có `spec.ttlSecondsAfterFinished` để dọn Job đã hoàn tất. Bộ đếm TTL bắt đầu theo condition Complete hoặc Failed; controller TTL có thể xóa Job cùng đối tượng phụ thuộc theo vòng đời Kubernetes. [Automatic Cleanup for Finished Jobs](https://kubernetes.io/docs/concepts/workloads/controllers/ttlafterfinished/)
+Kubernetes provides `spec.ttlSecondsAfterFinished` to clean up finished Jobs. The TTL timer starts from the Complete or Failed condition; the TTL controller can delete the Job and its dependent objects under Kubernetes lifecycle rules. [Automatic Cleanup for Finished Jobs](https://kubernetes.io/docs/concepts/workloads/controllers/ttlafterfinished/)
 
-Đối với hook Argo CD, không nên tự ghép TTL ngắn vào bài lab như cách thay thế hook-delete-policy. Argo CD cần đọc status Job để xác định kết quả phase. Nếu Job bị cơ chế khác xóa trước khi controller quan sát được kết quả, operation có thể bị ảnh hưởng.
+For Argo CD hooks, do not inject short TTLs in the lab as a replacement for `hook-delete-policy`. Argo CD needs to read Job status to determine phase outcomes. If the Job is deleted by another mechanism before the controller observes the result, the operation can be affected.
 
-Tài liệu Argo CD khuyến nghị dùng hook deletion policy cho cleanup hook Job thay vì TTL. Nếu môi trường có admission tự thêm TTL, phải kiểm tra cấu hình ấy khi điều tra hook mất sớm.
+Argo CD documentation recommends using hook deletion policies for hook Job cleanup rather than TTLs. If an environment's admission controller injects TTL automatically, check that configuration when investigating hooks disappearing early.
 
-Tương tự, một cron/script quét Job hoàn tất ở namespace cũng có thể cạnh tranh với việc Argo CD quan sát. Ghi rõ thành phần nào sở hữu cleanup; không để ba cơ chế cùng xóa mà không biết cơ chế nào đã tác động.
+Likewise, a cron job or script sweeping completed Jobs in the namespace can race with Argo CD's observation. Document which component owns cleanup; do not let three mechanisms delete the same objects without knowing which one acted.
 
-## 11. Finalizer và trạng thái đang xóa
+## 11. Finalizers and Terminating State
 
-Argo CD có thể thêm finalizer liên quan hook để phối hợp việc quan sát/kết thúc. Sau yêu cầu xóa, object có thể còn một thời gian với deletionTimestamp và finalizers.
+Argo CD may add hook-related finalizers to coordinate observation/termination. After a deletion request, an object can linger briefly with `deletionTimestamp` and finalizers.
 
-Không đồng nhất:
+Do not conflate:
 
-| Quan sát | Điều đã biết |
+| Observation | What is known |
 | --- | --- |
-| Có deletionTimestamp | Đã có yêu cầu xóa |
-| Object vẫn đọc được | Việc xóa chưa hoàn tất |
-| Không còn Job | Job không còn tại API được đọc |
-| Pod vẫn có thể xuất hiện | Cần đọc owner và tiến độ cleanup riêng |
-| Operation Terminating | Argo CD đang xử lý yêu cầu chấm dứt tương ứng |
+| `deletionTimestamp` present | A deletion request has been issued |
+| Object is still readable | Deletion has not finished yet |
+| Job is gone | Job no longer exists in the queried API |
+| Pods may still appear | Inspect owner and cleanup progress separately |
+| Operation Terminating | Argo CD is processing the corresponding terminate request |
 
-Kubernetes finalizer điều phối công việc trước khi object được xóa hẳn. Không bỏ sạch finalizers như bước mặc định khi BeforeHookCreation chờ lâu. [Finalizers](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/)
+Kubernetes finalizers coordinate work before an object is fully removed. Do not strip finalizers by default when `BeforeHookCreation` waits too long. [Finalizers](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/)
 
-Đọc resource result, controller log và quyền get/update/delete khi cần. Một Job có finalizer của thành phần khác có thể cần controller đó hoàn thành trách nhiệm riêng.
+Read resource results, controller logs, and get/update/delete permissions when needed. A Job carrying another component's finalizer may require that controller to finish its own duty.
 
-## 12. Chuẩn bị bài lab vòng đời hook
+## 12. Preparing the Hook Lifecycle Lab
 
-Sử dụng:
+Use:
 
 ~~~text
 Application: hook-lifecycle-lab
-Namespace chứa Application: argocd
-Namespace workload: hook-lifecycle-lab
-Nguồn: repository/path riêng
-Sync: thủ công, toàn Application
+Namespace holding Application: argocd
+Workload namespace: hook-lifecycle-lab
+Source: dedicated repository/path
+Sync: manual, whole Application
 ~~~
 
-Tạo namespace qua quy trình lab trước khi chạy PreSync. Không để hook phụ thuộc một Secret/ConfigMap chưa được tạo ở Sync phase.
+Create the namespace via lab procedure before running PreSync. Do not make hooks depend on a Secret/ConfigMap created only in the Sync phase.
 
-Trong path ứng dụng, giữ một ConfigMap thường làm dấu mốc:
+In the application path, keep a regular ConfigMap as an anchor:
 
 ~~~yaml
 apiVersion: v1
@@ -265,15 +265,15 @@ data:
   purpose: hook-lifecycle
 ~~~
 
-Thêm một hook của ca đang thử. Khi chuyển ca, lưu bằng chứng và kiểm kê hook cũ; không giả định bỏ file hook khỏi Git tự dọn mọi object lịch sử.
+Add the hook for the case under test. When switching cases, save evidence and inventory old hooks; do not assume removing the hook file from Git automatically cleans up all historical objects.
 
-Không bật auto-sync, retry tùy chỉnh, Force/Replace hay TTL. Image `busybox:1.36.1` phải tải được và phù hợp policy cluster. Tác vụ chỉ ghi log, không gọi hệ thống ngoài.
+Do not enable auto-sync, custom retries, Force/Replace, or TTL. The `busybox:1.36.1` image must be pullable and comply with cluster policy. Tasks only print logs and call no external systems.
 
-Các lệnh sync là thao tác thật trong lab. Kiểm tra Application, destination, manifest và revision trước mỗi lượt.
+Sync commands are real actions in the lab. Verify Application, destination, manifests, and revision before each run.
 
-## 13. Ca A: tên cố định với mặc định BeforeHookCreation
+## 13. Case A: Fixed Name with Default BeforeHookCreation
 
-Hook ban đầu:
+Initial hook:
 
 ~~~yaml
 apiVersion: batch/v1
@@ -303,7 +303,7 @@ spec:
             - echo fixed-run-A; sleep 5; echo fixed-complete-A
 ~~~
 
-Không khai báo hook-delete-policy để quan sát mặc định. Commit/push baseline, xem manifest rồi sync toàn Application:
+Omit `hook-delete-policy` to observe the default. Commit/push the baseline, inspect manifests, then sync the full Application:
 
 ~~~shell
 argocd app manifests hook-lifecycle-lab --app-namespace argocd
@@ -312,21 +312,21 @@ kubectl -n hook-lifecycle-lab get job fixed-check -o yaml
 kubectl -n hook-lifecycle-lab logs job/fixed-check
 ~~~
 
-Ghi UID và creationTimestamp:
+Record UID and `creationTimestamp`:
 
 ~~~powershell
 $fixedUidA = kubectl -n hook-lifecycle-lab get job fixed-check -o jsonpath='{.metadata.uid}'
 if ($LASTEXITCODE -ne 0) {
-    throw 'Khong doc duoc UID fixed-check'
+    throw 'Failed to read fixed-check UID'
 }
-Write-Output "UID lan A: $fixedUidA"
+Write-Output "Run A UID: $fixedUidA"
 ~~~
 
-Kết quả cần đọc là Job của operation A đã hoàn tất và vẫn có thể tra cứu sau operation theo policy đang thử. Đối chiếu phase, revision và log thay vì chỉ thấy một Job Complete.
+Verify that operation A's Job completed and remains inspectable after the operation under the tested policy. Cross-check phase, revision, and logs rather than just seeing a Complete Job.
 
-## 14. Chạy lại tên cố định và kiểm tra UID
+## 14. Re-Running a Fixed Name and Checking UID
 
-Đổi command trong nguồn thành các marker B:
+Change the command in source to markers B:
 
 ~~~yaml
 command:
@@ -335,30 +335,30 @@ command:
   - echo fixed-run-B; sleep 5; echo fixed-complete-B
 ~~~
 
-Commit/push, ghi revision B và sync toàn Application. Sau đó:
+Commit/push, record revision B, and sync the full Application. Then:
 
 ~~~powershell
 $fixedUidB = kubectl -n hook-lifecycle-lab get job fixed-check -o jsonpath='{.metadata.uid}'
 if ($LASTEXITCODE -ne 0) {
-    throw 'Khong doc duoc UID fixed-check sau lan B'
+    throw 'Failed to read fixed-check UID after run B'
 }
 
-Write-Output "UID lan A: $fixedUidA"
-Write-Output "UID lan B: $fixedUidB"
+Write-Output "Run A UID: $fixedUidA"
+Write-Output "Run B UID: $fixedUidB"
 if ($fixedUidA -eq $fixedUidB) {
-    throw 'Chua co bang chung object hook duoc tao moi'
+    throw 'No evidence hook object was recreated'
 }
 ~~~
 
-Đọc log B và operationState. Kỳ vọng cùng name nhưng UID khác khi mặc định BeforeHookCreation được thực hiện để chạy hook mới.
+Read B's logs and `operationState`. Expect the same name but a different UID as default `BeforeHookCreation` runs to create the new hook.
 
-Lưu log A trước khi sync B. Nếu chỉ đọc `logs job/fixed-check` sau B, bạn thường đang đọc object B, không phải kho lịch sử tự động của A.
+Save A's logs before syncing B. Running `logs job/fixed-check` after B normally reads object B, not an automatic history store of A.
 
-Ca này cũng cho thấy việc thay command không phải phép cập nhật thông thường vào Job cũ. Hook lifecycle đã xử lý object cũ để có lần chạy mới.
+This case also shows that changing the command is not an in-place update to the old Job. The hook lifecycle replaced the old object to produce a fresh run.
 
-## 15. Ca B: dọn thành công, giữ ca lỗi để đọc
+## 15. Case B: Clean Up Successes, Keep Failures for Reading
 
-Trên hook fixed-check, thêm policy rõ ràng:
+On the `fixed-check` hook, add an explicit policy:
 
 ~~~yaml
 metadata:
@@ -367,7 +367,7 @@ metadata:
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
 ~~~
 
-Giữ một lệnh thành công có thời gian đủ quan sát:
+Keep a succeeding command long enough to observe:
 
 ~~~yaml
 command:
@@ -376,9 +376,9 @@ command:
   - echo success-cleanup-demo; sleep 10; echo success-cleanup-complete
 ~~~
 
-Commit/push và sync. Trong lúc Job chạy, có thể đọc log; sau operation thành công, quan sát việc cleanup theo policy. Nếu Job đã NotFound, xem operation result và nguồn log đã lưu thay vì kết luận nó chưa từng chạy.
+Commit/push and sync. While the Job runs, you can read its logs; after the operation succeeds, observe cleanup per policy. If the Job becomes NotFound, check the operation result and saved logs instead of concluding it never ran.
 
-Sau đó tạo một revision lỗi có chủ đích:
+Next, create an intentional failure revision:
 
 ~~~yaml
 command:
@@ -387,7 +387,7 @@ command:
   - echo expected-lab-failure; exit 1
 ~~~
 
-Sync và đọc:
+Sync and inspect:
 
 ~~~shell
 argocd app get hook-lifecycle-lab --app-namespace argocd --show-operation -o yaml
@@ -395,11 +395,11 @@ kubectl -n hook-lifecycle-lab get job fixed-check -o yaml
 kubectl -n hook-lifecycle-lab logs job/fixed-check
 ~~~
 
-Với ca PreSync đơn giản này, kỳ vọng lỗi được giữ để điều tra khi chỉ có BeforeHookCreation và HookSucceeded. Trước khi chạy lại, lưu log/status; lần sau BeforeHookCreation có thể xóa object lỗi đang giữ.
+In this simple PreSync case, expect the failure to be retained for investigation when only `BeforeHookCreation` and `HookSucceeded` are configured. Before re-running, save logs/status; on the next run, `BeforeHookCreation` may delete the retained failed object.
 
-## 16. Ca C: cleanup cả nhánh thất bại
+## 16. Case C: Clean Up the Failure Branch Too
 
-Đổi policy:
+Change the policy:
 
 ~~~yaml
 metadata:
@@ -408,25 +408,25 @@ metadata:
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded,HookFailed
 ~~~
 
-Giữ lệnh lỗi lab, commit/push và sync. Phần BeforeHookCreation xử lý object cũ theo cơ chế trước tạo; HookFailed cho phép cleanup theo nhánh thất bại tương ứng.
+Keep the failing lab command, commit/push, and sync. `BeforeHookCreation` handles the old object before creation; `HookFailed` enables cleanup along the corresponding failure branch.
 
-Kết quả cần quan sát:
+Results to observe:
 
-| Dữ liệu | Kỳ vọng cần kiểm chứng |
+| Data | Expected verification |
 | --- | --- |
-| Operation | Thất bại vì hook, không biến thành thành công nhờ cleanup |
-| Hook resource result | Có tên, phase và message phù hợp |
-| Job sau cleanup | Có thể đã bị xóa |
-| Log | Cần được lấy trước hoặc lưu tại hệ thống log ngoài |
-| Resource phần Sync | Không suy ra vừa được triển khai nếu PreSync thất bại |
+| Operation | Failed because of the hook; does not become successful due to cleanup |
+| Hook resource result | Has appropriate name, phase, and message |
+| Job after cleanup | May already be deleted |
+| Logs | Must be captured beforehand or stored in external logging |
+| Sync resources | Do not infer they were just deployed if PreSync failed |
 
-Cleanup thành công không làm lỗi công việc biến mất. Một PreSync exit 1 vẫn là lỗi của lần triển khai ngay cả khi Job đã được dọn.
+Successful cleanup does not erase the task failure. A PreSync `exit 1` remains a deployment failure even after the Job has been cleaned up.
 
-Nếu pipeline cần bằng chứng đầy đủ của ca thất bại sau nhiều ngày, chọn cơ chế log/artefact đủ thời gian lưu. Chỉ hook-delete-policy không cung cấp kho audit lâu dài.
+If a pipeline needs full failure evidence days later, choose log/artifact storage with sufficient retention. `hook-delete-policy` alone does not provide a long-term audit archive.
 
-## 17. Ca D: generateName và các object lịch sử
+## 17. Case D: generateName and Historical Objects
 
-Sau khi ghi nhận ca fixed-check, thay hook nguồn bằng một khai báo generateName cho ca riêng:
+After recording the `fixed-check` cases, replace the source hook with a `generateName` declaration for a dedicated case:
 
 ~~~yaml
 apiVersion: batch/v1
@@ -457,138 +457,138 @@ spec:
             - echo generated-success; sleep 5; echo generated-complete
 ~~~
 
-Policy HookFailed được dùng để ca thành công có thể còn lại cho quan sát trong pipeline lab này. Không xem nó là cấu hình giữ lịch sử không giới hạn nên dùng mặc định.
+`HookFailed` is used so succeeding runs remain observable in this lab pipeline. Do not treat it as an unlimited history-retention setting for default use.
 
-Thực hiện hai operation thành công riêng biệt, đợi operation trước kết thúc và ghi mốc thời gian trước khi gửi operation sau. Không cần bịa suffix; đọc tên thực:
+Execute two separate successful operations, waiting for the first operation to finish and recording timestamps before sending the second. Do not invent suffixes; read the actual names:
 
 ~~~shell
 kubectl -n hook-lifecycle-lab get jobs -l lab.example.com/case=generated
 argocd app get hook-lifecycle-lab --app-namespace argocd --show-operation -o yaml
 ~~~
 
-Đối chiếu name, UID, creationTimestamp và phase/revision của mỗi lượt. Với generateName, kỳ vọng các operation riêng có thể để lại các object mang tên khác nhau.
+Cross-check name, UID, `creationTimestamp`, and phase/revision of each run. With `generateName`, expect separate operations to leave objects with distinct names.
 
-Nếu không thấy lượt mới, kiểm tra sync có thực sự chạy hook, có chọn selective sync hoặc chỉ xem refresh không. Không kết luận generateName có lỗi chỉ vì chưa có operation đi tới PreSync.
+If no new run appears, check whether sync actually ran hooks, whether selective sync was used, or whether only refresh ran. Do not conclude `generateName` is broken merely because no operation reached PreSync.
 
-## 18. GenerateName không tự giải quyết tồn đọng
+## 18. generateName Does Not Solve Buildup by Itself
 
-Sau ca D, có thể đổi policy của khai báo generateName sang HookSucceeded và chạy một operation thành công mới trong lab.
+After Case D, you can change the `generateName` hook's policy to `HookSucceeded` and run a new successful operation in the lab.
 
-Quan sát cần phân biệt:
+Observations to distinguish:
 
-- Object của lần mới có thể được cleanup theo policy mới.
-- Các Job cũ còn từ những operation trước có thể vẫn tồn tại.
-- Policy trên khai báo mới không phải một lệnh quét mọi object cũ theo label/prefix.
+- The new run's object may be cleaned up under the new policy.
+- Old Jobs remaining from earlier operations can still exist.
+- The policy on the new declaration is not a sweep command over old objects matching a label/prefix.
 
-Lập bảng lịch sử:
+Build a history table:
 
-| Name thực | UID | Operation/revision | Kết quả | Policy lúc tạo | Còn tồn tại? |
+| Actual name | UID | Operation/revision | Outcome | Policy at creation | Still exists? |
 | --- | --- | --- | --- | --- | --- |
-| Lượt D1 | Ghi thực tế | Ghi thực tế | Thành công | HookFailed | Quan sát |
-| Lượt D2 | Ghi thực tế | Ghi thực tế | Thành công | HookFailed | Quan sát |
-| Lượt mới | Ghi thực tế | Ghi thực tế | Thành công | HookSucceeded | Quan sát |
+| Run D1 | Record actual | Record actual | Succeeded | `HookFailed` | Observe |
+| Run D2 | Record actual | Record actual | Succeeded | `HookFailed` | Observe |
+| New run | Record actual | Record actual | Succeeded | `HookSucceeded` | Observe |
 
-Bảng giúp giải thích vì sao “đã đổi policy” chưa làm mọi lịch sử biến mất.
+This table explains why "having changed the policy" has not made all history vanish.
 
-Với nhiều Application chia sẻ namespace, label chỉ dùng để tìm kiếm và lọc sơ bộ. Trước khi dọn, kiểm tra tên, annotation tracking, UID và trạng thái object đích; không xóa hàng loạt mọi Job có cùng một label chung.
+When multiple Applications share a namespace, labels serve only for initial search and filtering. Before cleaning up, inspect name, tracking annotations, UID, and target object status; do not bulk-delete all Jobs sharing a generic label.
 
-## 19. Lấy log từ hook có tên được sinh
+## 19. Retrieving Logs from a Hook with a Generated Name
 
-Cách đáng tin cậy là lấy tên từ operation/resource result rồi đọc đúng object:
+The reliable approach is to get the name from the operation/resource result and read that exact object:
 
 ~~~shell
 kubectl -n hook-lifecycle-lab logs job/ACTUAL_GENERATED_JOB_NAME
 ~~~
 
-Thay placeholder bằng tên thật, không dùng nguyên chuỗi.
+Replace the placeholder with the real name; do not run it literally.
 
-Nếu dùng selector, liệt kê trước và chọn đối tượng đúng lượt:
+If using a selector, list first and pick the object for the right run:
 
 ~~~shell
 kubectl -n hook-lifecycle-lab get jobs -l lab.example.com/case=generated -o yaml
 ~~~
 
-Không mặc định “Job mới nhất theo tên sắp xếp” luôn là operation cần điều tra. Tên có thể chứa dữ liệu nội bộ khác nhau theo phiên bản; creationTimestamp, UID và operation đáng tin cậy hơn một biểu thức cắt suffix tự viết.
+Do not assume "the latest Job by sorted name" is always the operation under investigation. Names may encode internal data that differs across versions; `creationTimestamp`, UID, and operation are more reliable than a custom suffix-parsing expression.
 
-Với Job có nhiều Pod/lần thử, `logs job/...` có thể chưa bao quát mọi lần thực thi. Xem danh sách Pod và ownerReferences để biết cần log nào. Trong lab backoffLimit=0 giúp đơn giản hóa, còn môi trường thật phải tính cả retry ở cấp Job lẫn Argo CD.
+For Jobs with multiple Pods/attempts, `logs job/...` may not cover every execution. Check the Pod list and `ownerReferences` to see which logs are needed. In the lab `backoffLimit: 0` simplifies things, whereas real environments must account for retries at both Job and Argo CD levels.
 
-Khi object đã bị cleanup, nguồn log tập trung hoặc artefact đã lưu là nơi cần đọc. Không có một lệnh lấy lại toàn bộ log đã xóa chỉ từ prefix.
+Once an object has been cleaned up, centralized logging or saved artifacts are where you must look. There is no command to recover deleted logs solely from a prefix.
 
-## 20. Chạy lại, retry và dừng operation
+## 20. Re-Runs, Retries, and Terminating Operations
 
-Một lần hook chạy lại có thể xuất phát từ operation mới, retry theo cơ chế cụ thể hoặc người dùng gửi sync thủ công. Không suy ra số Job bằng số commit.
+A hook re-run can stem from a new operation, a retry under a specific mechanism, or a manual sync submitted by a user. Do not infer the number of Jobs from the number of commits.
 
-Các điều cần kiểm tra:
+Items to verify:
 
-| Tình huống | Câu hỏi |
+| Situation | Question |
 | --- | --- |
-| Sync lại cùng revision | Hook có được đưa vào xử lý và có policy tạo lại không |
-| Retry operation | Tên/task/result được phiên bản đó tiếp tục thế nào |
-| BeforeHookCreation đang chờ | Object cũ đã xóa hẳn chưa, finalizer/quyền nào chặn |
-| Terminate operation | Hook có bị cleanup, tác vụ ngoài còn gì |
-| Selective sync | Hook có được chạy trong loại operation ấy không |
+| Re-sync same revision | Is the hook included and does its policy recreate it? |
+| Operation retry | How does that version continue names/tasks/results? |
+| `BeforeHookCreation` waiting | Has the old object finished deleting, or do finalizers/permissions block it? |
+| Terminate operation | Are hooks cleaned up, and what external work remains? |
+| Selective sync | Do hooks even run in that type of operation? |
 
-Selective sync không chạy hook theo tài liệu, nên không dùng nó như cách kiểm thử cùng lifecycle của sync toàn Application. [Selective Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/selective_sync/)
+Selective sync does not run hooks per documentation, so do not use it to test the same full-Application sync lifecycle. [Selective Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/selective_sync/)
 
-Terminate có luồng xử lý hook riêng và không chỉ là một kết quả thông thường rồi áp policy như mọi ca thành công/thất bại. Sau khi dừng, đọc resource thực cùng tác vụ bên ngoài. Đừng hứa rằng đổi HookFailed sẽ là cách hủy một migration đang chạy ở database.
+Terminate has its own hook-handling flow and is not simply a normal result applying policies like regular success/failure cases. After terminating, inspect real resources and external tasks. Do not promise that setting `HookFailed` will cancel a running database migration.
 
-Không lặp sync liên tục trước khi lưu bằng chứng; named hook có thể xóa object cũ ngay khi lượt sau xử lý bước tạo.
+Do not repeat syncs back-to-back before saving evidence; a named hook can delete the old object as soon as the next run hits creation.
 
-## 21. Policy trên object được render từ Helm
+## 21. Policies on Objects Rendered from Helm
 
-Nếu chart có Helm hook annotations được Argo CD ánh xạ, lifecycle cuối cùng vẫn phải được hiểu theo phase và kết quả sync của Argo CD. Không mang nguyên giả định “Helm release event” sang cách Argo CD dùng manifest.
+If a chart contains Helm hook annotations mapped by Argo CD, the final lifecycle must still be understood in terms of Argo CD's sync phases and outcomes. Do not carry "Helm release event" assumptions directly into how Argo CD applies manifests.
 
-Trước khi chọn cleanup, đọc manifest cuối:
+Before choosing cleanup, read the final rendered manifests:
 
 ~~~shell
 argocd app manifests hook-lifecycle-lab --app-namespace argocd
 ~~~
 
-Kiểm tra:
+Check:
 
-- Có annotation hook kiểu Argo CD, Helm hay cả hai không?
-- Name/generateName sau render là gì?
-- Delete policy nào đang được nhận diện?
-- Chart đã có TTL, finalizer hoặc cleanup khác không?
-- Lần sync này có thể chạy tác vụ bao nhiêu lần?
+- Are there Argo CD hook annotations, Helm ones, or both?
+- What are `name`/`generateName` after rendering?
+- Which delete policy is actually recognized?
+- Does the chart already include TTLs, finalizers, or other cleanup?
+- How many times can this sync run the task?
 
-Không thêm một hook-delete-policy vào values mà không biết chart có truyền nó tới metadata Job hay không. Bằng chứng là object render, không phải tên biến trong values.
+Do not add a `hook-delete-policy` key to values without knowing whether the chart passes it through to the Job's metadata. Rendered objects are the evidence, not variable names in values.
 
-Nếu cần sửa chart, dùng cơ chế được chart hỗ trợ hoặc patch có target rõ. Tránh common annotation khiến nhiều Job không liên quan nhận cùng policy.
+If the chart needs editing, use supported chart mechanisms or a precisely targeted patch. Avoid common annotations that give unrelated Jobs the same policy.
 
-## 22. Dọn bài lab đúng phạm vi
+## 22. Cleaning Up the Lab Within Scope
 
-Trước khi cleanup, lưu bảng kết quả và log cần thiết. Kiểm tra không còn operation đang chạy.
+Before cleanup, save your results table and necessary logs. Confirm no operation is still running.
 
-Đưa nguồn về trạng thái cuối mong muốn: giữ anchor và các hook muốn giữ cho bài sau, hoặc bỏ hook thử nghiệm theo kế hoạch. Việc bỏ nguồn không được xem như bảo đảm mọi generated Job cũ đã được dọn.
+Return the source to the desired final state: keep the anchor and any hooks meant for later lessons, or remove test hooks as planned. Removing the source does not guarantee all old generated Jobs were cleaned up.
 
-Với các Job lịch sử đã hoàn tất, liệt kê và xác nhận từng tên thực trước khi xóa trong namespace lab. Ví dụ chỉ minh họa một object đã được chọn:
+For completed historical Jobs, list and verify each actual name before deleting in the lab namespace. The example illustrates deleting a single chosen object:
 
 ~~~shell
 kubectl -n hook-lifecycle-lab delete job ACTUAL_COMPLETED_LAB_JOB_NAME
 ~~~
 
-Không chạy với tên chưa thay, không dùng wildcard suy từ prefix và không xóa namespace để thay bước xác minh vòng đời.
+Do not run with an unsubstituted placeholder, do not use wildcards guessed from a prefix, and do not delete the namespace as a substitute for verifying lifecycle behavior.
 
-Nếu object còn Terminating, đọc finalizer và controller chịu trách nhiệm. Giữ điều tra ở phạm vi resource cụ thể; không xóa finalizers hàng loạt để làm danh sách trống.
+If an object stays Terminating, inspect finalizers and the responsible controller. Keep investigation scoped to the specific resource; do not strip finalizers en masse just to empty the list.
 
-Trạng thái sau cùng cần được ghi rõ: object nào đã dọn, log ở đâu và khai báo nguồn còn những hook nào.
+Record the final state clearly: which objects were cleaned up, where logs live, and which hooks remain in source.
 
-## 23. Chẩn đoán các trường hợp bất ngờ
+## 23. Diagnosing Unexpected Cases
 
-| Hiện tượng | Kiểm tra tiếp |
+| Symptom | Check next |
 | --- | --- |
-| Named hook không có UID mới | Operation có chạy hook, policy nào nhận diện được, object cũ còn không |
-| Job biến mất trước khi đọc log | HookSucceeded/HookFailed, TTL hoặc cleanup bên ngoài |
-| Không khai báo policy mà Job cũ bị thay | Mặc định BeforeHookCreation |
-| Chỉ khai báo HookSucceeded nhưng ca lỗi còn chặn lần sau | BeforeHookCreation không tự được cộng khi đã có policy hợp lệ |
-| GenerateName vẫn tích lũy Job | Policy giữ lịch sử và không có cơ chế quét prefix |
-| Hai hook tranh tên | Name/prefix, namespace và ngữ cảnh tạo |
-| Successful PreSync còn tồn tại giữa operation | Thời điểm cleanup theo phase/result, chưa phải lỗi ngay |
-| Job NotFound nhưng operation chưa rõ | Resource result, finalizer, TTL và log controller |
-| Log cùng tên nhưng nội dung không đúng lượt | UID, timestamp, operation và retry của Pod/Job |
-| Cleanup xong nhưng dữ liệu vẫn đổi | Tác dụng ngoài không được rollback bởi việc xóa Job |
+| Named hook has no new UID | Did the operation run hooks, which policy was recognized, and did the old object exist? |
+| Job disappeared before logs were read | `HookSucceeded`/`HookFailed`, TTL, or external cleanup |
+| No policy declared yet old Job was replaced | Default `BeforeHookCreation` |
+| Declared only `HookSucceeded` yet failed run blocks next run | `BeforeHookCreation` is not added automatically when a valid policy is present |
+| `generateName` keeps accumulating Jobs | Retention policy keeps history and there is no prefix sweep |
+| Two hooks collide on name | Name/prefix, namespace, and creation context |
+| Succeeded PreSync still exists mid-operation | Cleanup timing per phase/result; not immediately an error |
+| Job NotFound yet operation unclear | Resource results, finalizers, TTL, and controller logs |
+| Logs under same name have wrong run's output | UID, timestamp, operation, and Pod/Job retries |
+| Cleanup finished yet data stays changed | External side effects are not rolled back by deleting the Job |
 
-Đọc trạng thái thật trước khi chọn một policy khác. Một thay đổi chỉ làm mất object lỗi có thể làm mất cả bằng chứng mà chưa sửa nguyên nhân công việc thất bại.
+Read actual state before switching policies. A change that simply deletes failed objects can destroy evidence without fixing why the task failed.
 
-Bài hoàn thành khi có thể giải thích tên nào được dùng, object nào là lần chạy hiện tại, khi nào nó bị dọn và dữ liệu nào cần giữ trước cleanup. Sự nhất quán giữa tên, policy và bằng chứng giúp hook có vòng đời dễ vận hành thay vì chỉ là một Job xuất hiện rồi biến mất.
+The lesson is complete when you can explain which name is used, which object belongs to the current run, when it gets cleaned up, and which data must be saved prior to cleanup. Consistency across name, policy, and evidence gives hooks an operable lifecycle rather than just Jobs appearing and disappearing.

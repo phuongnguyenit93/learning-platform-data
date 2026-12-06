@@ -1,8 +1,8 @@
-# Thiết kế API truy vấn có lọc, phân trang và giới hạn kết quả
+# Designing Query APIs with Filtering, Pagination, and Result Limits
 
-## 1. Tình huống: một endpoint trả đúng JSON vẫn có thể trả sai tập dữ liệu
+## 1. Scenario: An Endpoint Returning Valid JSON Can Still Return the Wrong Dataset
 
-Một nền tảng xử lý đơn hàng phục vụ ba bên: ứng dụng bán hàng tra cứu đơn của cửa hàng, nhân viên kho lấy danh sách cần đóng gói, và hệ thống đối soát tổng hợp dữ liệu theo kỳ. Ban đầu API cung cấp:
+An order-processing platform serves three consumers: a storefront app looking up store orders, warehouse staff fetching packing lists, and a reconciliation system aggregating periodic data. Initially the API exposes:
 
 ```http
 GET /v1/orders HTTP/1.1
@@ -23,64 +23,64 @@ Content-Type: application/json
 ]
 ```
 
-Khi số đơn tăng tới hàng triệu, team thêm `status`, `warehouseId`, `createdFrom`, `limit` và `cursor`. Một bản phát hành mới vẫn trả `200 OK` cùng JSON hợp schema, nhưng bắt đầu xuất hiện những sự cố:
+Once order volume hits millions, the team adds `status`, `warehouseId`, `createdFrom`, `limit`, and `cursor`. The new release still returns `200 OK` with schema-valid JSON, yet incidents start piling up:
 
-- Người dùng tenant B nhận được một vài đơn của tenant A.
-- Client tải “trang 2” có một đơn trùng trang 1 dù không có lỗi mạng.
-- Khi có nhiều đơn có cùng `createdAt`, một số đơn bị bỏ sót.
-- `limit=100000` làm database và gateway quá tải.
-- Một client thay `status` rồi dùng lại cursor cũ, nhận tập dữ liệu khó giải thích.
-- Người đối soát tin rằng `hasMore: false` nghĩa là đã có **toàn bộ** đơn trong khi truy vấn bị chặn bởi một giới hạn nội bộ.
-- Ứng dụng thêm `sort=customerEmail` rồi vô tình tiết lộ thứ tự dữ liệu nhạy cảm.
-- Cả API origin và SDK đều tính “tổng số đơn”, nhưng một bên đếm trước phân quyền, bên kia đếm sau phân quyền.
+- Users in tenant B receive a few orders belonging to tenant A.
+- Clients fetching "page 2" see an order duplicated from page 1 despite no network error.
+- When multiple orders share the same `createdAt`, several orders are skipped.
+- `limit=100000` overloads the database and gateway.
+- A client switches `status` while reusing an old cursor and receives inexplicable results.
+- Reconciliation assumes `hasMore: false` means it fetched **all** orders, while the query silently stopped at an internal cap.
+- The app adds `sort=customerEmail` and inadvertently leaks sensitive data ordering.
+- Origin API and SDK both compute "total orders", yet one counts before authorization and the other after.
 
-**Một API danh sách không chỉ hứa trả mảng JSON.** Nó hứa trả **đúng tập dữ liệu** theo phạm vi được phép, điều kiện lọc, thứ tự, kích thước trang, cách tiếp tục truy vấn và giới hạn tài nguyên đã được công bố.
+**A list API does not merely promise a JSON array.** It promises **the right dataset** matching authorized scope, filter predicates, ordering, page size, continuation semantics, and published resource bounds.
 
-Bài **“Thiết kế API truy vấn có lọc, phân trang và giới hạn kết quả”** thuộc chương **Tình huống tổng hợp và rà soát hợp đồng API** của module `INTEGRATION_API_FUNDAMENTALS`. Module xây nền tảng thiết kế API như **hợp đồng giao tiếp giữa các hệ thống**, từ mô hình request–response, dữ liệu trao đổi và HTTP đến lỗi, phiên bản, tương thích, bảo mật, độ tin cậy và hiệu năng. Bài học dùng một ca thiết kế tổng hợp để kết nối các lựa chọn đó thành một API có thể triển khai và kiểm chứng.
+The lesson **"Designing Query APIs with Filtering, Pagination, and Result Limits"** belongs to the **Comprehensive Case Studies and API Contract Review** chapter of the `INTEGRATION_API_FUNDAMENTALS` module. The module builds foundations for designing APIs as **communication contracts between systems**, spanning request–response models, exchanged data, HTTP semantics, errors, versioning, compatibility, security, reliability, and performance. This lesson weaves those decisions into a single implementable and verifiable query API case study.
 
-**Kết quả học tập:**
+**Learning outcomes:**
 
-1. Phân tích nhu cầu truy vấn của consumer và chọn filter, search, sort, projection phù hợp.
-2. Xây dựng hợp đồng GET collection có **mặc định, giới hạn kết quả, phân trang và lỗi validation** rõ.
-3. Thiết kế **cursor/keyset pagination** với thứ tự toàn phần, bảo vệ quyền và ràng buộc cursor với truy vấn.
-4. Chọn mức nhất quán/snapshot phù hợp khi danh sách thay đổi giữa các trang.
-5. Rà soát cache, privacy, abuse, performance và quan sát vận hành của truy vấn.
-6. Viết OpenAPI 3.1, SQL/pseudocode an toàn, ma trận contract tests và tiêu chí review.
+1. Analyze consumer query needs and select appropriate filters, search, sorting, and projections.
+2. Design a GET collection contract with clear **defaults, result limits, pagination, and validation errors**.
+3. Build **cursor/keyset pagination** with total ordering, authorization protection, and query binding.
+4. Choose appropriate consistency/snapshot guarantees when the dataset mutates between pages.
+5. Review caching, privacy, abuse prevention, performance, and operational observability for queries.
+6. Produce OpenAPI 3.1 specs, safe SQL/pseudocode, contract test matrices, and review criteria.
 
-## 2. Phân tích consumer trước khi chọn endpoint
+## 2. Analyzing Consumers Before Choosing Endpoints
 
-Một API có thể được dùng bởi nhiều tác vụ, nhưng **tập dữ liệu cần trả** khác nhau.
+Multiple workflows may call one API while needing **different datasets**.
 
-| Consumer | Câu hỏi thực sự cần trả lời | Tính năng truy vấn cần thiết |
-|---|---|---|
-| Nhân viên kho | “Các đơn READY tại kho wh_17 mới nhất?” | `status`, `warehouseId`, thứ tự theo thời gian, page size vừa phải |
-| Chăm sóc khách hàng | “Những đơn của khách cust_42 trong 30 ngày?” | `customerId` có kiểm quyền, khoảng thời gian, kết quả mới nhất |
-| Quản lý vận hành | “Có bao nhiêu đơn SHIPPED theo từng ngày?” | Aggregate endpoint/report, không tải toàn bộ orders rồi tự đếm |
-| Batch đối soát | “Xuất tất cả đơn thuộc kỳ tháng trước theo snapshot?” | Export job, snapshot/filter semantics, pagination hoặc file |
-| Ứng dụng di động | “20 đơn gần đây của người đăng nhập?” | Projection nhẹ, giới hạn nhỏ, cursor ổn định |
+| Consumer | Real question to answer | Required query capabilities |
+| --- | --- | --- |
+| Warehouse staff | "Latest READY orders at warehouse wh_17?" | `status`, `warehouseId`, chronological order, moderate page size |
+| Customer support | "Orders for customer cust_42 in the last 30 days?" | Authorized `customerId`, time range, newest results |
+| Operations manager | "How many SHIPPED orders per day?" | Aggregate endpoint/report, never download all orders to count client-side |
+| Reconciliation batch | "Export all orders from last month as a snapshot?" | Export job, snapshot/filter semantics, pagination or file |
+| Mobile app | "20 recent orders for the signed-in user?" | Lightweight projection, small cap, stable cursor |
 
-Nếu chỉ một nhân viên kho cần 20 bản ghi để đóng gói, việc trả 10.000 đơn rồi để client lọc tại chỗ vừa tốn băng thông vừa có thể lộ dữ liệu ngoài quyền.
+If a warehouse worker only needs 20 orders to pack, returning 10,000 orders for client-side filtering wastes bandwidth and risks leaking out-of-scope data.
 
-### 2.1. Câu hỏi thiết kế đầu vào
+### 2.1. Intake design questions
 
-- Bên nào **sở hữu dữ liệu**; tenant/user lấy từ credential hay từ query?
-- Consumer cần **list summaries** hay toàn bộ resource?
-- Truy vấn có cần kết quả ổn định khi dữ liệu đang được thêm/sửa/xóa?
-- Lọc theo chính xác, khoảng giá trị, prefix text hay full-text search?
-- Sort nào thật sự cần? Có thể dùng một thứ tự mặc định nhất quán không?
-- Khối lượng kết quả tối đa/độ lớn mỗi item và tần suất gọi dự kiến?
-- Client muốn đọc một trang, duyệt nhiều trang hay export toàn bộ?
-- Có dữ liệu nhạy cảm làm search/filter/sort phải bị giới hạn quyền không?
-- Consumer có biết cách dùng cursor, xử lý invalid/expired cursor và dữ liệu thay đổi không?
-- Hệ thống có phải bảo đảm kết quả **snapshot** hay chấp nhận live feed không?
+- Who **owns the data**; are tenant/user derived from credentials or query params?
+- Do consumers need **list summaries** or full resources?
+- Must queries return stable results while records are inserted, updated, or deleted?
+- Is filtering exact match, range-based, prefix text, or full-text search?
+- Which sorts are genuinely needed? Can one consistent default order serve?
+- What are maximum result volumes, per-item sizes, and expected call frequencies?
+- Do clients read a single page, traverse several pages, or export everything?
+- Does sensitive data require restricting search, filter, or sort permissions?
+- Can consumers handle cursors, invalid/expired cursor errors, and mutating datasets?
+- Must the system guarantee **snapshot** results or is a live feed acceptable?
 
-### 2.2. Mục tiêu thiết kế thay vì “hỗ trợ mọi truy vấn”
+### 2.2. Design goal: purposeful queries over "query everything"
 
-Thiết kế tốt là cung cấp **đủ biểu thức truy vấn cho các tác vụ được hỗ trợ**, không biến API thành SQL tự do từ Internet. Mỗi filter/sort cần có nghĩa, validation, index/performance budget và quyền truy cập.
+Good design exposes **sufficient query expressiveness for supported workflows**, rather than turning the API into open SQL over the Internet. Every filter and sort needs clear semantics, validation, index/performance budgets, and access checks.
 
-## 3. Từ yêu cầu đến một hợp đồng GET collection
+## 3. From Requirements to a GET Collection Contract
 
-Ta chọn endpoint:
+Choose the endpoint:
 
 ```http
 GET /v1/orders?status=READY&warehouseId=wh_17&createdFrom=2026-11-01T00%3A00%3A00Z&createdBefore=2026-12-01T00%3A00%3A00Z&sort=-createdAt,-id&limit=2 HTTP/1.1
@@ -123,42 +123,42 @@ Cache-Control: private, no-store
 }
 ```
 
-`nextCursor` trong ví dụ chỉ là **giá trị giả** để đọc tài liệu; production phải sinh opaque token và bảo vệ nội dung theo chính sách. Dữ liệu trong ví dụ là synthetic, không dùng token hay tên khách thật.
+`nextCursor` here is a **placeholder value** for readability; production must generate opaque tokens protected per policy. Example data is synthetic, using no real tokens or customer names.
 
-### Hợp đồng ban đầu được chọn
+### Initial chosen contract
 
-| Đặc tính | Quyết định ví dụ | Lý do |
-|---|---|---|
-| Collection | `GET /v1/orders` | Đọc tập tài nguyên, không tạo effect nghiệp vụ |
-| Quyền | Token xác thực + tenant/object-level access | Không cho caller tự xem toàn kho |
-| Bộ lọc | `status`, `warehouseId`, `customerId`, `createdFrom`, `createdBefore` | Phục vụ tác vụ cụ thể |
-| Sort | `-createdAt,-id` mặc định | Mới nhất trước, tie-breaker duy nhất |
-| Page size | Mặc định 50; từ 1 đến 200 | Kết quả vừa phải, có mức trần |
-| Pagination | Cursor, không lộ offset | Phù hợp tập dữ liệu biến động và quy mô lớn |
-| Response | `items` + `page` | Bao rõ điều kiện đi tiếp |
-| Consistency | Live keyset theo data committed nhìn thấy khi đọc | Không hứa snapshot tuyệt đối |
-| Search toàn văn | Chưa mở trên endpoint này | Tránh ngữ nghĩa/chi phí không kiểm soát |
-| Tổng số | Không trả `totalCount` mặc định | Tránh count nặng và gây nhầm lẫn |
-| Cache | `private, no-store` cho ví dụ có dữ liệu người dùng | Tránh lưu ngoài ý định |
-| Export hàng loạt | Một workflow riêng | Không ép list endpoint làm batch export |
+| Aspect | Illustrative decision | Rationale |
+| --- | --- | --- |
+| Collection | `GET /v1/orders` | Reads resource collection with no business side effects |
+| Authorization | Bearer auth + tenant/object-level access | Prevents callers from reading across warehouses |
+| Filters | `status`, `warehouseId`, `customerId`, `createdFrom`, `createdBefore` | Serves concrete tasks |
+| Sort | `-createdAt,-id` default | Newest first with unique tie-breaker |
+| Page size | Default 50; range 1 to 200 | Bounded payloads with hard cap |
+| Pagination | Cursor, no offset exposed | Fits mutating datasets and scale |
+| Response | `items` + `page` | Explicit continuation state |
+| Consistency | Live keyset over committed reads visible at query time | Makes no false snapshot promise |
+| Full-text search | Not opened on this endpoint yet | Avoids uncontrolled semantics and cost |
+| Total count | `totalCount` omitted by default | Avoids expensive counts and leaks |
+| Cache | `private, no-store` for user-scoped data | Prevents unintended storage |
+| Bulk export | Dedicated workflow | Avoids forcing list endpoints to act as batch exports |
 
-Những giới hạn là **số giả định để minh họa thiết kế**, không phải quy định chung cho mọi API.
+These caps are **hypothetical illustration parameters**, not universal standards.
 
-## 4. Xác định tập kết quả đúng: tập quyền trước, tập lọc sau
+## 4. Determining the Correct Result Set: Authorize First, Filter Second
 
-Một cách hình dung:
+Conceptually:
 
 ```text
-S = Tất cả orders trong hệ thống
-A = Những orders caller được phép đọc
-F = Những orders thỏa filter nghiệp vụ
-R = Những orders trong A ∩ F
-P = Một trang được chọn từ R theo thứ tự đã công bố
+S = All orders in the system
+A = Orders the caller is authorized to read
+F = Orders matching business filters
+R = Orders in A ∩ F
+P = A page selected from R in the published order
 ```
 
-Kết quả trả cho client là `P`, **không phải** chọn một trang từ `S` rồi xóa các đơn không thuộc `A`.
+The result returned to the client is `P` — **never** selecting a page from `S` and then stripping orders outside `A`.
 
-### Trình tự logic
+### Logical sequence
 
 ```mermaid
 flowchart TD
@@ -172,123 +172,123 @@ flowchart TD
     H --> I[Build page metadata, return response]
 ```
 
-Trong implementation thật, phần validation và authorization có thể xảy ra ở nhiều tầng; điểm không đổi là **không để dữ liệu nằm ngoài scope lọt vào quá trình tạo response hoặc count**.
+In real implementations, validation and authorization may span layers; the invariant is **never letting out-of-scope data enter pagination or count construction**.
 
-### Phản ví dụ
+### Anti-example
 
 ```text
-Sai:
+Wrong:
   SELECT all orders ORDER BY created_at DESC LIMIT 50
   filter unauthorized tenant in application memory
 
-Hậu quả:
-  - Người dùng có thể nhận trang rỗng dù còn đơn hợp lệ ở trang sau.
-  - hasMore và cursor bị tính theo tập không có quyền.
-  - totalCount có thể tiết lộ quy mô của tenant khác.
-  - Rất khó bảo đảm không rò data qua logs/cache.
+Consequences:
+  - Users can receive empty pages despite valid orders on later pages.
+  - hasMore and cursor are computed over unauthorized rows.
+  - totalCount can disclose another tenant's scale.
+  - Preventing leaks via logs/cache becomes very difficult.
 ```
 
-**Giới hạn và phân trang phải áp dụng trên tập đã được lọc theo quyền**, hoặc một cơ chế truy vấn tương đương có bằng chứng bảo đảm cùng kết quả.
+**Limits and pagination must apply to the authorization-filtered set**, or use an equivalent mechanism proven to yield the exact same result.
 
-## 5. Thiết kế bộ lọc theo tác vụ và type
+## 5. Designing Typed, Task-Driven Filters
 
-Các query parameters của ví dụ:
+Query parameters in this example:
 
-| Parameter | Type/ngữ nghĩa | Quy tắc |
-|---|---|---|
-| `status` | Một giá trị enum `READY, PACKING, SHIPPED, CANCELLED` | Exact match; unknown value bị từ chối |
-| `warehouseId` | ID của kho được cấp quyền | Exact match; không tiết lộ kho ngoài scope |
-| `customerId` | ID khách hàng | Chỉ sử dụng khi consumer có quyền tra cứu khách |
-| `createdFrom` | RFC 3339 timestamp inclusive | `createdAt >= createdFrom` |
-| `createdBefore` | RFC 3339 timestamp exclusive | `createdAt < createdBefore` |
-| `sort` | Chuỗi được cho phép, mặc định `-createdAt,-id` | Không nhận biểu thức SQL tự do |
-| `limit` | Integer, default 50, max 200 | Không silently clamp |
-| `cursor` | Token opaque server cấp | Gắn với scope/filter/sort và thời hạn |
+| Parameter | Type / semantics | Rule |
+| --- | --- | --- |
+| `status` | Single enum value `READY, PACKING, SHIPPED, CANCELLED` | Exact match; unknown values rejected |
+| `warehouseId` | Authorized warehouse ID | Exact match; never disclose out-of-scope warehouses |
+| `customerId` | Customer ID | Allowed only when caller has customer-lookup permission |
+| `createdFrom` | Inclusive RFC 3339 timestamp | `createdAt >= createdFrom` |
+| `createdBefore` | Exclusive RFC 3339 timestamp | `createdAt < createdBefore` |
+| `sort` | Allowlisted string, default `-createdAt,-id` | Never accepts arbitrary SQL expressions |
+| `limit` | Integer, default 50, max 200 | Never silently clamped |
+| `cursor` | Server-issued opaque token | Bound to scope/filter/sort and TTL |
 
-### 5.1. Exact match khác text search
+### 5.1. Exact match vs. text search
 
-`status=READY` là exact enum filter. `customerName=an` có thể là substring, prefix, case-insensitive hay full-text; nếu không định nghĩa rõ, consumer không thể dự đoán kết quả. Trường hợp tìm tên có thể cần endpoint `/orders/search` với semantics riêng và kiểm quyền chặt hơn.
+`status=READY` is an exact enum match. `customerName=an` could mean substring, prefix, case-insensitive, or full-text; left unspecified, consumers cannot predict matches. Name search likely belongs on `/orders/search` with dedicated semantics and stricter authorization.
 
-### 5.2. Ranh giới thời gian nửa mở
+### 5.2. Half-open time intervals
 
-Dùng:
+Use:
 
 \[
 createdAt \in [createdFrom,\ createdBefore)
 \]
 
-Ví dụ:
+Example:
 
 ```text
-createdFrom   = 2026-11-01T00:00:00Z  (bao gồm)
-createdBefore = 2026-12-01T00:00:00Z  (không bao gồm)
+createdFrom   = 2026-11-01T00:00:00Z  (inclusive)
+createdBefore = 2026-12-01T00:00:00Z  (exclusive)
 ```
 
-Điều này giúp truy vấn các kỳ liên tiếp không trùng tại biên, miễn client dùng cùng timezone/precision và server hiểu thống nhất.
+Adjacent periods never overlap on boundaries, provided clients and the server agree on timezone and precision.
 
-### 5.3. Không dùng `createdBefore=2026-11-30 23:59:59`
+### 5.3. Avoid `createdBefore=2026-11-30 23:59:59`
 
-Timestamp có thể có microseconds/nanoseconds, khiến nhiều bản ghi sau 23:59:59 bị bỏ qua. **Biên exclusive** giảm lỗi này.
+Timestamps can carry microseconds or nanoseconds, causing records after `23:59:59` to be skipped. **Exclusive upper bounds** eliminate that bug.
 
-### 5.4. Ngày và timezone
+### 5.4. Dates and timezones
 
-Một query “đơn ngày 27/11 tại Việt Nam” không tương đương tự động với `2026-11-27T00:00:00Z` đến ngày sau UTC. Cần chuyển ngày theo timezone nghiệp vụ sang khoảng UTC tương ứng, tính đúng DST nếu timezone có DST. Server nên nhận ISO/RFC 3339 timestamp có offset rõ, hoặc định nghĩa local date + timezone như một filter riêng.
+A query for "orders on Nov 27 in Vietnam" is not automatically equivalent to `2026-11-27T00:00:00Z` through the next UTC day. Convert the business-timezone day into UTC bounds, accounting for DST if applicable. Servers should accept RFC 3339 timestamps with explicit offsets, or define local date + timezone as distinct filters.
 
-### 5.5. Giới hạn khoảng thời gian
+### 5.5. Capping time windows
 
-Có thể áp giới hạn, ví dụ `createdBefore - createdFrom <= 90 ngày` cho interactive queries. Nếu cần kỳ dài hơn, dùng export workflow. **Đây là chính sách API**, phải công bố và kiểm thử, không phải tự silently cắt khoảng.
+You can enforce a cap such as `createdBefore - createdFrom <= 90 days` for interactive queries, directing longer spans to the export workflow. **This is an API policy** that must be published and tested, never silently truncated.
 
-## 6. Ngữ nghĩa kết hợp filter và trường rỗng
+## 6. Combining Filters and Handling Empty Values
 
-Giả sử request:
+Suppose the request is:
 
 ```http
 GET /v1/orders?status=READY&warehouseId=wh_17&createdFrom=2026-11-01T00%3A00%3A00Z HTTP/1.1
 ```
 
-Hợp đồng nên ghi:
+The contract should state:
 
 ```text
 status = READY
 AND warehouseId = wh_17
 AND createdAt >= 2026-11-01T00:00:00Z
-AND order thuộc phạm vi caller được phép.
+AND order is within the caller's authorized scope.
 ```
 
-Nếu API sau này hỗ trợ nhiều statuses:
+If the API later supports multiple statuses:
 
 ```http
 GET /v1/orders?status=READY,PACKING HTTP/1.1
 ```
 
-cần công bố `status=READY,PACKING` có nghĩa **status thuộc tập** chứ không phải literal string, và quy định whitespace, duplicate values, max số phần tử. Không tự nhận comma-separated nếu schema hiện tại chỉ hỗ trợ một enum.
+publish that `status=READY,PACKING` means **status in set** rather than a literal string, specifying whitespace, duplicates, and max element count. Do not silently accept comma-separated lists if the schema specifies a single enum.
 
-### 6.1. Không có filter và giá trị rỗng
+### 6.1. Omitted filters and empty values
 
-- Không gửi `status`: không giới hạn theo trạng thái trong scope được phép.
-- `status=`: input không hợp lệ nếu contract chỉ nhận enum không rỗng.
-- `status=null`: chuỗi literal `null`, không phải JSON null.
-- `status=READY&status=PACKING`: phải có policy rõ; trong ví dụ này **reject duplicate singular parameter**.
-- `status=ready`: reject nếu case-sensitive enum; không tự lower-case nếu hợp đồng chưa công bố.
-- Query string có unknown key: reject theo policy, không âm thầm bỏ typo quan trọng.
+- `status` omitted: no status filter within permitted scope.
+- `status=`: invalid input if the contract requires a non-empty enum.
+- `status=null`: literal string `"null"`, not JSON `null`.
+- `status=READY&status=PACKING`: require an explicit policy; this example **rejects duplicate singular parameters**.
+- `status=ready`: rejected if enum is case-sensitive; do not silently lowercase unless documented.
+- Unknown query keys: reject per policy rather than silently ignoring critical typos.
 
-### 6.2. Khi filter không match dữ liệu nào
+### 6.2. When filters match zero records
 
-Một request hợp lệ nhưng không có kết quả trả `200 OK` với:
+A valid request with zero matches returns `200 OK` with:
 
 ```json
 {"items":[],"page":{"limit":50,"hasMore":false,"nextCursor":null}}
 ```
 
-Không trả `404` chỉ vì collection query hợp lệ không có item. `404` có nghĩa riêng với tài nguyên hoặc route không tìm thấy; tài nguyên collection vẫn tồn tại.
+Do not return `404` simply because a valid collection query yields zero items. `404` applies to missing resources or routes; the collection resource itself exists.
 
-### 6.3. Phân biệt lỗi filter với không có quyền
+### 6.3. Separating filter errors from unauthorized access
 
-`warehouseId` không thuộc quyền caller có thể được xử lý bằng empty result hoặc lỗi quyền/không tìm thấy theo chính sách bảo mật đã công bố. Không dùng error message tiết lộ “kho này tồn tại nhưng thuộc tenant khác” khi caller không có quyền biết thông tin đó.
+An unauthorized `warehouseId` can yield empty results or a permission/not-found error per published security policy. Never return messages revealing "this warehouse exists under another tenant" when the caller lacks permission to know.
 
-## 7. Không biến query API thành SQL từ phía consumer
+## 7. Do Not Turn the Query API into Client-Controlled SQL
 
-Các tham số cần được ánh xạ qua allowlist:
+Map parameters via an explicit allowlist:
 
 ```text
 Allowed filters:
@@ -306,21 +306,21 @@ Not allowed:
   orderBy=someInternalDatabaseColumn
 ```
 
-### 7.1. Tại sao chỉ parameterized values chưa đủ?
+### 7.1. Why parameterized values alone are not enough
 
-Trong SQL, **values** thường có thể bind parameter, nhưng tên column và hướng sort không nên nhận thẳng từ input rồi nối chuỗi. Dùng mapping field names sang cột/biểu thức đã duyệt, và chuẩn bị truy vấn có cấu trúc.
+In SQL, **values** can bind as parameters, yet column names and sort directions must never be concatenated directly from user input. Map allowed field names to approved columns/expressions and build structured queries.
 
-### 7.2. Quyền truy vấn một field khác quyền hiển thị field đó
+### 7.2. Permission to query a field differs from permission to view it
 
-Một consumer có thể không được xem email nhưng vẫn suy ra thông tin nhạy cảm qua filter `customerEmail=...` hoặc sort theo email. Field-level authorization cần xét cả **filter, search, sort, projection, count và error messages**, không chỉ body.
+A consumer forbidden from viewing email addresses could still infer sensitive details via `customerEmail=...` filters or sorting by email. Field-level authorization must cover **filtering, searching, sorting, projection, counts, and error messages**, not only response bodies.
 
-### 7.3. Không cho query tùy ý tính toán dữ liệu nhạy cảm
+### 7.3. Block arbitrary probing of sensitive data
 
-Những filter có thể bị lạm dụng để làm membership oracle, ví dụ thử hàng loạt email/phone IDs rồi phân biệt count=0 và count=1. Cần giới hạn field, mục đích, quota và logging an toàn.
+Filters can be abused as membership oracles — for instance, probing batches of email/phone IDs and distinguishing count=0 from count=1. Restrict queryable fields, purposes, quotas, and secure logging.
 
-## 8. Sắp xếp xác định để phân trang không bỏ sót
+## 8. Deterministic Ordering So Pagination Never Skips
 
-Chỉ dùng `ORDER BY created_at DESC` có thể không đủ. Nhiều đơn được tạo cùng một thời điểm:
+`ORDER BY created_at DESC` alone is insufficient. Multiple orders can share the exact same timestamp:
 
 ```text
 ord_410 createdAt=2026-11-25T10:30:00Z
@@ -329,67 +329,67 @@ ord_408 createdAt=2026-11-25T10:15:00Z
 ord_407 createdAt=2026-11-25T10:15:00Z
 ```
 
-Nếu hai requests chạy ở các DB nodes khác nhau, thứ tự giữa những bản ghi có cùng `createdAt` có thể thay đổi. Một client dùng cursor chỉ chứa timestamp sẽ không phân biệt được `ord_409`, `ord_408`, `ord_407` tại cùng timestamp.
+If two requests hit different DB nodes, relative order among tied `createdAt` rows can shift. A cursor holding only a timestamp cannot distinguish `ord_409`, `ord_408`, and `ord_407`.
 
-### Chọn thứ tự toàn phần
+### Choosing a total order
 
 ```sql
 ORDER BY created_at DESC, id DESC
 ```
 
-Giả sử `id` duy nhất và so sánh theo thứ tự ổn định tại DB, cặp `(created_at, id)` là khóa sắp xếp đủ phân biệt. Nếu `id` là text có collation không thống nhất, cần định nghĩa so sánh ổn định hoặc dùng một khóa tie-breaker kỹ thuật thích hợp.
+Assuming `id` is unique and compares deterministically in the DB, `(created_at, id)` forms a distinguishing sort key. If text `id` collations vary, define stable comparison rules or use an appropriate technical tie-breaker key.
 
-### Nguyên tắc
+### Rules
 
-- **Thứ tự phải xác định** trong phạm vi tập query.
-- Có tie-breaker unique.
-- Cursor phải mang đủ vị trí để đi tiếp.
-- Nếu cho sort khác, mọi sort được hỗ trợ đều cần tie-breaker và index/chi phí tương ứng.
-- Sort theo giá trị có thể đổi (`status`, `updatedAt`) có nguy cơ bản ghi di chuyển qua biên giữa các trang; phải công bố consistency policy.
+- **Order must be deterministic** across the query scope.
+- Include a unique tie-breaker.
+- Cursors must encode enough position state to resume cleanly.
+- If alternate sorts are permitted, every supported sort requires a tie-breaker and matching index/cost budget.
+- Sorting by mutable fields (`status`, `updatedAt`) risks rows jumping across page boundaries; publish consistency expectations.
 
-**Mặc định nên chọn một thứ tự hữu ích cho tác vụ và giữ ổn định**. Không bắt client biết đến cột nội bộ vô nghĩa nhưng cũng không hứa mọi kết quả sẽ có thứ tự “tự nhiên” của database.
+**Choose a useful default sort and keep it stable.** Do not force clients to understand meaningless internal columns, yet never promise "natural" database order.
 
-## 9. Chọn phân trang: offset hay cursor?
+## 9. Choosing Pagination: Offset or Cursor?
 
-Hai cách phổ biến:
+Two common approaches:
 
-### 9.1. Offset/page number
+### 9.1. Offset / page number
 
 ```http
 GET /v1/orders?limit=50&offset=5000 HTTP/1.1
 ```
 
-Ưu điểm: client dễ hiểu trang số 1, 2, 3; phù hợp dữ liệu nhỏ, ổn định, bảng nội bộ.
+Pros: easy for clients to grasp page 1, 2, 3; suitable for small, static, internal tables.
 
-Nhược điểm: DB có thể phải duyệt/bỏ nhiều hàng khi offset lớn; thêm/xóa item trước offset có thể làm **trùng hoặc thiếu kết quả** giữa hai requests.
+Cons: the DB may scan and discard many rows at deep offsets; inserts/deletes before the offset cause **duplicate or skipped results** across requests.
 
-### 9.2. Cursor/keyset
+### 9.2. Cursor / keyset
 
 ```http
 GET /v1/orders?limit=50&cursor=<opaque_cursor> HTTP/1.1
 ```
 
-Ưu điểm: hiệu quả cho nhiều trường hợp khi có index phù hợp; đi tiếp từ vị trí sort đã thấy thay vì bỏ N hàng. Dễ dùng cho feed theo thời gian.
+Pros: efficient with proper indexes; resumes from the last seen sort key instead of skipping N rows. Well suited to chronological feeds.
 
-Nhược điểm: khó nhảy trực tiếp tới “trang 17”; cần quản lý cursor, expiry, filter binding và consistency. Một cursor không tự bảo đảm snapshot.
+Cons: hard to jump directly to "page 17"; requires managing cursor lifecycle, expiry, filter binding, and consistency. Cursors do not inherently guarantee snapshots.
 
-### So sánh ra quyết định
+### Decision comparison
 
-| Tiêu chí | Offset | Cursor/keyset |
-|---|---|---|
-| Nhảy trang bất kỳ | Dễ hơn | Thường không trực tiếp |
-| Dữ liệu lớn, offset sâu | Có thể tốn kém | Thường tốt khi query/index phù hợp |
-| Có insert/delete đồng thời | Dễ thay đổi vị trí | Ít bị trượt vị trí, không loại bỏ mọi thay đổi |
-| Điều kiện sort | Cần sort ổn định | Cần sort ổn định và biên seek |
-| Kiểu client | UI số trang | Feed, infinite scroll, API integration |
-| Tổng số trang | Cần count chính xác | Thường không có khái niệm trang cố định |
-| Cursors an toàn | Không cần | Có token lifecycle và bảo vệ scope |
+| Criterion | Offset | Cursor / keyset |
+| --- | --- | --- |
+| Arbitrary page jumps | Easier | Typically not direct |
+| Large data, deep pages | Can be expensive | Usually good with aligned indexes |
+| Concurrent inserts/deletes | Easily shifts positions | Less positional drift; does not eliminate all mutations |
+| Sort requirements | Needs stable sort | Needs stable sort and seek bounds |
+| Client style | Numbered-page UI | Feeds, infinite scroll, API integrations |
+| Total page count | Needs accurate count | Typically no fixed page-number concept |
+| Cursor security | Not needed | Requires token lifecycle and scope protection |
 
-**Không có lựa chọn luôn đúng.** Ca này chọn cursor vì consumer thường duyệt danh sách theo thời gian và dữ liệu thay đổi liên tục.
+**Neither choice always wins.** This case chooses cursors because consumers traverse chronological lists over continuously mutating data.
 
-## 10. Cursor phải gắn với trạng thái truy vấn, không chỉ vị trí
+## 10. Cursors Must Bind to Query State, Not Just Position
 
-Một cursor hợp lệ cần đủ dữ liệu để server khôi phục **vị trí trong cùng tập kết quả**. Về mặt khái niệm:
+A valid cursor must hold enough state for the server to resume **position within the same result set**. Conceptually:
 
 ```json
 {
@@ -405,42 +405,42 @@ Một cursor hợp lệ cần đủ dữ liệu để server khôi phục **vị
 }
 ```
 
-**Đây là nội dung khái niệm**, không được gửi JSON này như cursor công khai. Trong ví dụ production, server cấp một token opaque có integrity protection (ký/MAC hoặc tham chiếu tới state server). Nếu payload chứa thông tin nhạy cảm, **chữ ký không mã hóa**: cần tránh đưa thông tin nhạy cảm hoặc dùng encryption + integrity phù hợp.
+**This JSON is conceptual only**, never sent raw as a public cursor. Production servers issue opaque, integrity-protected tokens (signed/MACed or referencing server state). Because **signing does not encrypt** payloads, keep sensitive data out or apply proper authenticated encryption.
 
-### 10.1. Cursor cần ràng buộc những gì?
+### 10.1. What must a cursor bind to?
 
-- API/contract version hoặc token version.
-- Tập filter đã được chuẩn hóa.
-- Sort order và tie-breaker.
-- Tenant/principal scope theo chính sách quyền.
-- Vị trí cuối cùng của trang.
-- Expiry và thuật toán/key rotation nếu dùng token ký.
-- Snapshot ID/high-water mark nếu API hứa snapshot.
-- Có thể bao gồm page-size policy nếu việc đổi `limit` bị cấm hoặc cần kiểm soát.
+- API/contract version or token version.
+- Normalized filter set.
+- Sort order and tie-breaker.
+- Tenant/principal scope per authorization policy.
+- Last item's position on the page.
+- Expiry and key ID/rotation metadata for signed tokens.
+- Snapshot ID / high-water mark if the API promises snapshots.
+- Optionally page-size policy if changing `limit` mid-traversal is disallowed.
 
-### 10.2. Không cho dùng lại cursor khi đổi filter
+### 10.2. Reject cursor reuse when filters change
 
 ```text
 Page 1:
   status=READY, warehouseId=wh_17, limit=50
   → cursor K
 
-Page 2 sai:
+Wrong Page 2:
   status=SHIPPED, warehouseId=wh_17, cursor=K
 
 Expected:
-  Reject cursor/query mismatch, không trả tập lẫn lộn.
+  Reject cursor/query mismatch; never return a mixed dataset.
 ```
 
-Một API có thể yêu cầu client gửi lại filter/sort cùng cursor, hoặc tự mã hóa query trong cursor rồi chỉ cho gửi cursor. **Chọn một contract**; ví dụ này yêu cầu query giữ nguyên, `limit` có thể giữ nguyên để đơn giản.
+An API can require clients to resend filters/sort alongside the cursor, or encode the query inside the cursor and accept cursor-only next requests. **Pick one contract**; this example keeps query parameters identical (and `limit` unchanged for simplicity).
 
-### 10.3. Cursor không phải authorization token
+### 10.3. Cursors are not authorization tokens
 
-Dù token được ký, server phải tái xác minh quyền hiện tại ở mỗi request. Một cursor từng hợp lệ không cho caller quyền tiếp tục đọc khi tenant membership đã thay đổi.
+Even when signed, the server must re-verify current permissions on every request. A previously issued cursor does not grant ongoing access after tenant membership is revoked.
 
-## 11. Keyset query: cách lấy trang kế tiếp với sort giảm dần
+## 11. Keyset Query: Fetching the Next Page in Descending Order
 
-Giả định một số thứ tự:
+Assume this ordering:
 
 ```text
 Page 1, limit=2:
@@ -454,7 +454,7 @@ Page 2:
   ord_407  2026-11-25T10:15:00Z
 ```
 
-Với `ORDER BY created_at DESC, id DESC`, biên seek đúng là:
+With `ORDER BY created_at DESC, id DESC`, the seek boundary is:
 
 ```sql
 WHERE
@@ -469,28 +469,28 @@ ORDER BY created_at DESC, id DESC
 LIMIT :page_size_plus_one;
 ```
 
-Đoạn này **chỉ minh họa phần cursor boundary**, còn truy vấn thật phải gắn tenant/permission filters, các filter nghiệp vụ, snapshot conditions và parameterization.
+This snippet **illustrates only the cursor boundary**; real queries must also attach tenant/permission predicates, business filters, snapshot conditions, and parameterization.
 
-### 11.1. Vì sao cần dấu nhỏ hơn?
+### 11.1. Why less-than?
 
-Nếu sort DESC, các phần tử **sau** cursor có sort keys nhỏ hơn. Nếu sort ASC, điều kiện đảo dấu. Khi sort gồm trường nullable hoặc nhiều hướng khác nhau, seek predicate phải được thiết kế theo total ordering có xử lý null/collation rõ ràng.
+Under DESC sorting, items **after** the cursor have smaller sort keys. Under ASC sorting, the inequality flips. When sorting nullable fields or mixed directions, design seek predicates for total ordering with explicit null/collation behavior.
 
-### 11.2. Lấy limit + 1 để xác định hasMore
+### 11.2. Fetching `limit + 1` to determine `hasMore`
 
-Với `limit=2`, query lấy tối đa 3 bản ghi:
+With `limit=2`, fetch up to 3 rows:
 
-- Trả tối đa 2 trong `items`.
-- Nếu có phần tử thứ ba thì `hasMore=true`.
-- Cursor lấy vị trí **item cuối thực sự trả**, không lấy item thứ ba (vì sẽ bỏ qua nó).
-- Nếu không có phần tử thứ ba thì `hasMore=false`, `nextCursor=null`.
+- Return at most 2 in `items`.
+- If a 3rd row exists, set `hasMore=true`.
+- Build the cursor from **the last actually returned item**, not the 3rd row (which would otherwise be skipped).
+- If no 3rd row exists, set `hasMore=false` and `nextCursor=null`.
 
-**Không dùng limit+1 thay cho authorization**. Trước khi xét page size, truy vấn đã phải tạo tập được phép đọc.
+**Never substitute `limit+1` for authorization.** Permissions must filter the set before applying page limits.
 
-### 11.3. Trang rỗng nhưng có more?
+### 11.3. Empty page with `hasMore=true`?
 
-Trong hợp đồng đã lọc quyền trước khi phân trang, khi không còn kết quả thì `items=[]`, `hasMore=false`. Nếu dùng authorization hậu xử lý khiến trang rỗng nhưng phía dưới còn kết quả, đó là dấu hiệu thiết kế sai; đừng vá bằng cách vòng lặp fetch những trang không có quyền.
+When authorization filters run before pagination, running out of rows yields `items=[]` and `hasMore=false`. Post-fetch filtering that produces empty pages despite remaining rows indicates a broken design; never paper over it by looping across unauthorized pages.
 
-## 12. hasMore, nextCursor và totalCount: mỗi thứ có nghĩa riêng
+## 12. `hasMore`, `nextCursor`, and `totalCount`: Distinct Meanings
 
 Response:
 
@@ -505,116 +505,115 @@ Response:
 }
 ```
 
-Ý nghĩa `hasMore=false` trong thiết kế này: **không còn item nào sau boundary trong tập kết quả mà query vừa quan sát, theo semantics consistency của endpoint**. Nó không hứa những item mới sẽ không được tạo sau đó.
+Meaning of `hasMore=false` in this design: **no further items exist beyond the boundary in the result set observed by this query under the endpoint's consistency semantics**. It does not promise future orders will not be created.
 
-### 12.1. Không bắt buộc phải có totalCount
+### 12.1. `totalCount` is not mandatory
 
-Count chính xác:
+An exact count:
 
 ```json
 {"totalCount": 1502387}
 ```
 
-có thể gây full-scan/aggregate tốn chi phí, nhất là sau permission joins, filter phức tạp hoặc dataset thay đổi. Trong ca này **không trả totalCount mặc định**. Nếu UI cần count, có thể:
+can trigger expensive full scans/aggregates, especially across permission joins, complex filters, or changing datasets. Here **we omit `totalCount` by default**. If UIs need counts:
 
-- Có endpoint count riêng có budget và quyền.
-- Trả approximate count được đánh dấu rõ.
-- Dùng async aggregate/report job.
-- Tính count ở snapshot được chỉ định nếu nghiệp vụ đòi chính xác.
+- Provide a dedicated count endpoint with its own budget and permissions.
+- Return an explicitly labeled approximate count.
+- Use an async aggregate/report job.
+- Compute exact counts against a designated snapshot when business rules demand accuracy.
 
-### 12.2. totalCount không được tính trước authz
+### 12.2. Never compute `totalCount` before authorization
 
-Nếu client được xem 150 đơn nhưng toàn hệ thống có 1 triệu, `totalCount:1000000` có thể rò thông tin. Count phải theo **scope được phép và filter**, hoặc không trả.
+If a client may view 150 orders out of 1 million system-wide, `totalCount:1000000` leaks data. Counts must apply **authorized scope and filters**, or be omitted.
 
-### 12.3. Không có khái niệm “trang cuối vĩnh viễn” cho feed live
+### 12.3. No "permanent last page" for live feeds
 
-Ở `hasMore=false` hôm nay, ngày mai có thể có đơn mới. Một client muốn đồng bộ thay đổi liên tục nên dùng change feed/event/webhook với watermark/sequence theo contract thay vì chạy lại toàn bộ list như một CDC protocol không chính thức.
+`hasMore=false` today does not prevent new orders tomorrow. Clients needing continuous incremental sync should use a contract-defined change feed, event stream, or webhook with watermarks/sequences rather than polling the list endpoint as an informal CDC protocol.
 
+## 13. Lists Mutating Between Requests: Consistency Contracts Must Be Explicit
 
-## 13. Danh sách thay đổi giữa hai lần gọi: hợp đồng nhất quán phải rõ
+Order feeds rarely sit still. While a client reads page 1, new orders arrive, statuses change, or orders are cancelled.
 
-Một feed đơn hàng thường không đứng yên. Trong lúc client đang xem trang 1, các đơn mới được tạo, một đơn đổi trạng thái, hoặc một đơn bị hủy.
+### 13.1. New orders arrive ahead of the cursor
 
-### 13.1. Có đơn mới ở phía trước cursor
-
-Giả sử sort `-createdAt,-id` và trang 1 đã trả những đơn mới nhất đến `ord_409`. Trước khi client gọi trang 2, hệ thống tạo `ord_411` với `createdAt` mới hơn.
+Suppose sort is `-createdAt,-id` and page 1 returned newest orders down to `ord_409`. Before page 2 is requested, `ord_411` is created with a newer `createdAt`.
 
 ```text
 T1: page 1 → [ord_410, ord_409], cursor after ord_409
-T2: create ord_411 (mới hơn ord_410)
+T2: create ord_411 (newer than ord_410)
 T3: page 2 → [ord_408, ord_407]
 
-ord_411 không nằm trong lần duyệt đã bắt đầu.
+ord_411 does not appear in the ongoing traversal.
 ```
 
-Đó có thể là hành vi **chấp nhận được đối với live forward pagination**. Client muốn đơn mới nên **bắt đầu truy vấn mới** hoặc dùng change feed, không giả định cursor hiện tại có thể quay ngược về đầu.
+That can be **acceptable for live forward pagination**. Clients wanting newer orders should **start a fresh query** or use a change feed, never expecting an existing cursor to walk backward to the head.
 
-### 13.2. Có đơn đổi status sau khi trang 1 được đọc
+### 13.2. Orders change status after page 1 was read
 
-Nếu filter là `status=READY` và một đơn chuyển từ `PACKING` sang `READY` giữa hai trang, nó có thể xuất hiện trong lần duyệt dù trước đó chưa thuộc tập. Nếu đơn từ `READY` chuyển sang `PACKING` thì nó có thể biến mất khỏi các trang còn lại.
+If filtering `status=READY` and an order transitions `PACKING → READY` between pages, it may appear later even though it wasn't eligible earlier. Conversely, `READY → PACKING` can make it vanish from remaining pages.
 
-**Cursor ổn định về vị trí không có nghĩa tập thành viên được đóng băng.** Đặc biệt khi filter dựa trên trạng thái thay đổi, client không nên dùng “duyệt hết mọi trang live” để chứng minh đã xuất toàn bộ dữ liệu tại một thời điểm.
+**Positional cursor stability does not freeze set membership.** Especially when filtering by mutable statuses, clients must not assume "traversing all live pages" exports a point-in-time dataset.
 
-### 13.3. Sort key có thay đổi không?
+### 13.3. Can the sort key itself mutate?
 
-`createdAt` thường là field bất biến sau khi tạo và phù hợp cho seek pagination. Nếu sort bằng `updatedAt`, một bản ghi có thể chuyển qua cursor boundary sau update, gây hiển thị trùng hoặc bỏ sót tùy thời điểm. Nếu chọn `sort=-updatedAt,-id`, phải mô tả kỳ vọng biến động hoặc cung cấp snapshot.
+`createdAt` is generally immutable after creation, making it suitable for seek pagination. Sorting by `updatedAt` lets rows jump across cursor boundaries on edit, causing duplicates or omissions. If exposing `sort=-updatedAt,-id`, document expected drift or provide snapshots.
 
-### 13.4. Offset và cursor không cùng bảo đảm
+### 13.4. Offsets and cursors offer different guarantees
 
-Offset pagination có thể trượt khi thêm bản ghi ở đầu; keyset thường giảm lỗi trượt do insert trước cursor. Nhưng nếu row bị xóa, đổi filter, đổi khóa sort hoặc query chạy trên replica khác nhau, keyset vẫn không cung cấp lịch sử snapshot tuyệt đối.
+Offset pagination drifts when rows are inserted at the head; keyset paging reduces drift from pre-cursor inserts. Still, when rows are deleted, filters/sort keys mutate, or queries hit lagging replicas, keyset paging alone does not give strict historical snapshots.
 
-## 14. Chọn live, high-water mark hay snapshot?
+## 14. Choosing Live, High-Water Mark, or Snapshot
 
-Ba lựa chọn có mức đảm bảo khác nhau.
+Three models provide distinct guarantees:
 
-| Mô hình | Ý nghĩa | Phù hợp |
-|---|---|---|
-| **Live keyset** | Mỗi page query dữ liệu nhìn thấy lúc gọi, tiếp tục sau vị trí cursor | UI danh sách, infinite scroll, feed có biến động chấp nhận được |
-| **High-water bound** | Giới hạn khóa trên được chụp từ đầu để ngăn các bản ghi mới hơn mốc đi vào lần duyệt | Chặn inserts mới vượt mốc trong một số mô hình dữ liệu |
-| **Snapshot thực sự** | Mọi page cùng nhìn một phiên bản dữ liệu logic nhất quán | Đối soát, export chính xác, báo cáo pháp lý |
+| Model | Meaning | Best suited for |
+| --- | --- | --- |
+| **Live keyset** | Each page queries currently visible data, continuing past cursor position | List UIs, infinite scroll, feeds tolerant of mutation |
+| **High-water bound** | Captures an upper key bound upfront to exclude newer records from the traversal | Blocking post-start inserts in certain append-only models |
+| **True snapshot** | Every page reads a consistent logical version of the dataset | Reconciliation, exact exports, regulatory reports |
 
-### 14.1. High-water mark không tự tạo snapshot
+### 14.1. High-water marks do not create snapshots on their own
 
-Giả sử ở trang đầu server lưu `maxCreatedAt` và `maxId` để chặn những order mới hơn. Cách này có thể ngăn insert mới sau mốc. Nhưng một order cũ vẫn có thể đổi trạng thái từ `READY` sang `SHIPPED` hoặc bị xóa; kết quả các trang sau vẫn thay đổi.
+Suppose page 1 records `maxCreatedAt` and `maxId` to exclude newer orders. That blocks new inserts after the mark. Yet older orders can still change status from `READY` to `SHIPPED` or be deleted; later pages still shift.
 
-**Đóng biên thời gian không đồng nghĩa đóng băng nội dung.** Cần xác định những field filter/sort có bất biến hay không, dữ liệu có bị xóa/sửa không, và mức isolation thực tế.
+**Closing the upper time bound does not freeze contents.** Evaluate whether filter/sort fields are immutable, whether mutations/deletions happen, and actual isolation levels.
 
-### 14.2. Snapshot thật cần hạ tầng tương ứng
+### 14.2. True snapshots require supporting infrastructure
 
-Một số cách thiết kế:
+Design options include:
 
-- Database snapshot/isolation token có tuổi thọ phù hợp (cẩn trọng với transaction kéo dài).
-- Materialized result set/ID list có TTL và phân quyền.
-- Export job chụp một dữ liệu tại thời điểm xác định, trả file hoặc collection snapshot riêng.
-- Event sourcing/ledger với watermark và cơ chế tái tạo tại version nếu sản phẩm hỗ trợ.
+- Short-lived database snapshot/isolation tokens (watch long-running transaction costs).
+- Materialized result sets or ID lists with TTL and authorization.
+- Export jobs capturing point-in-time datasets into files or dedicated snapshot collections.
+- Event-sourced/ledger projections queried at a specific version/watermark if supported.
 
-Snapshot có chi phí storage, thời gian giữ phiên bản và semantics expiry. Không nên hứa “không thiếu/không trùng trong toàn bộ kỳ” nếu chỉ implement cursor vị trí.
+Snapshots incur storage, version-retention, and expiry overhead. Never promise "zero omissions/duplicates across a period" using only a positional cursor.
 
-### 14.3. Lựa chọn của ca học này
+### 14.3. Choice in this case study
 
-`GET /v1/orders` dùng **live keyset**, cho consumer UI và truy vấn tương tác. API công bố:
+`GET /v1/orders` uses **live keyset** for UI and interactive queries. The API publishes:
 
-> Mỗi trang phản ánh những orders thuộc phạm vi caller có thể đọc tại thời điểm truy vấn trang đó. Cursor tiến theo thứ tự `createdAt DESC, id DESC`. Kết quả nhiều trang không phải snapshot nhất quán khi orders bị sửa/xóa hoặc chuyển trạng thái. Để xuất dữ liệu đối soát có tính toàn vẹn, sử dụng export workflow.
+> Each page reflects orders within the caller's authorized scope visible at the time that page is queried. Cursors advance in `createdAt DESC, id DESC` order. Multi-page results do not form a consistent snapshot when orders are modified, deleted, or change status. For complete reconciliation exports, use the export workflow.
 
-Đây là **một cam kết có thể kiểm chứng**, rõ hơn câu “phân trang ổn định” vốn có thể bị hiểu quá rộng.
+This is a **testable commitment**, far clearer than saying "stable pagination", which invites overinterpretation.
 
-## 15. Token cursor: vòng đời, an toàn và lỗi cần công bố
+## 15. Cursor Tokens: Lifecycle, Security, and Documented Errors
 
-Một cursor cần được xử lý như **dữ liệu đầu vào không tin cậy** dù do server từng tạo ra.
+Treat every cursor as **untrusted client input**, even when issued by your own server.
 
-### 15.1. Bốn loại lỗi
+### 15.1. Error categories
 
-| Trường hợp | Contract ví dụ | Hướng phục hồi |
-|---|---|---|
-| Cursor không parse/không đúng version | `400` + `INVALID_CURSOR` | Bắt đầu truy vấn mới |
-| Cursor bị sửa hoặc signature sai | `400` + `INVALID_CURSOR` | Không tiết lộ nội dung token |
-| Cursor hết hạn | `400` + `CURSOR_EXPIRED` | Bắt đầu lại theo current data |
-| Cursor hợp lệ nhưng filter/sort khác | `400` + `CURSOR_QUERY_MISMATCH` | Giữ filter cũ hoặc bắt đầu query mới |
-| Cursor có scope không còn được phép | `403`/`404` theo privacy policy, hoặc lỗi cursor không tiết lộ thông tin | Xác thực lại/đổi quyền nếu hợp pháp |
+| Case | Sample contract | Recovery path |
+| --- | --- | --- |
+| Unparseable / wrong version cursor | `400` + `INVALID_CURSOR` | Start a new query |
+| Tampered cursor or bad signature | `400` + `INVALID_CURSOR` | Do not disclose token contents |
+| Expired cursor | `400` + `CURSOR_EXPIRED` | Restart against current data |
+| Valid cursor, mismatched filter/sort | `400` + `CURSOR_QUERY_MISMATCH` | Keep original filters or start new query |
+| Cursor scope no longer authorized | `403`/`404` per privacy policy, or non-disclosing cursor error | Re-authenticate / update permissions if valid |
 
-**`400` và error code trong bảng là lựa chọn hợp đồng**, không phải HTTP quy định riêng cho cursor. Một API khác có thể chọn `422` hoặc một status khác hợp lý, nhưng phải nhất quán. Không tùy tiện dùng `410 Gone` cho cursor như thể nó là một resource URI đã bị xóa, trừ khi hợp đồng thực sự mô hình hóa resource như vậy.
+**Using `400` and these error codes is a contract choice**, not an HTTP standard rule for cursors. Another API might choose `422` consistently. Avoid misusing `410 Gone` for cursors as if they were deleted resource URIs unless the contract genuinely models them as resources.
 
-### 15.2. Lỗi tham khảo
+### 15.2. Reference error
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -630,26 +629,26 @@ Cache-Control: no-store
 }
 ```
 
-`code` là extension member do API định nghĩa theo mô hình Problem Details, không phải field bắt buộc của mọi `application/problem+json`.
+`code` and `invalidParams` are Problem Details extension members, not universal mandatory fields. Do not echo full URLs, bearer tokens, or raw customer identifiers in errors.
 
-### 15.3. Bảo vệ token
+### 15.3. Token protection
 
-- Không nhận cursor chưa có integrity protection nếu nó cho phép thay `tenantId`, vị trí hoặc phạm vi truy vấn.
-- Nếu dùng MAC/chữ ký, có thể dùng key ID/version phục vụ rotation.
-- Chữ ký **không che nội dung** của một payload chỉ được base64; đừng đặt PII trực tiếp bên trong.
-- Giới hạn chiều dài cursor, độ sâu payload và chi phí xác minh.
-- Không log raw cursor/token; log code lỗi và hash/correlation an toàn khi thật sự cần.
-- Không cấp quyền chỉ vì cursor hợp lệ; reauthorize trên request mới.
-- Có expiry thật sự và thông báo cách bắt đầu lại.
-- Không gắn cursor với địa chỉ IP một cách máy móc nếu làm hỏng client di động/roaming mà không có yêu cầu bảo mật tương ứng.
+- Never accept unauthenticated/unsigned cursors if tampering could alter `tenantId`, seek position, or scope.
+- When using MACs/signatures, include key ID/version for rotation.
+- Signing **does not hide contents** of plain base64 payloads; omit PII or apply proper encryption + integrity.
+- Cap cursor length, payload depth, and verification cost.
+- Never log raw cursor tokens; log error codes and safe hashes/correlation IDs if needed.
+- Never grant access based on a valid cursor; reauthorize every request.
+- Enforce real expiration and document restart behavior.
+- Avoid binding cursors rigidly to client IP if it breaks mobile/roaming clients unnecessarily.
 
-### 15.4. Ràng buộc cursor vào query
+### 15.4. Binding cursors to queries
 
-Trong ví dụ này client phải gửi lại `status`, `warehouseId`, `createdFrom`, `createdBefore`, `sort` và `limit` y như ý nghĩa đã chuẩn hóa. Cursor mang fingerprint của tập này. Nếu một trong các điều kiện đổi làm tập kết quả hoặc seek semantics thay đổi, server trả mismatch.
+Here, clients must resend `status`, `warehouseId`, `createdFrom`, `createdBefore`, `sort`, and `limit` with identical normalized meaning. The cursor carries a fingerprint of that set; changing any condition that alters the dataset or seek semantics triggers a mismatch error.
 
-## 16. Giới hạn kết quả là ràng buộc hợp đồng và bảo vệ tài nguyên
+## 16. Result Limits Are Contract Constraints and Resource Protections
 
-Trong ca này:
+In this case:
 
 ```text
 limit omitted  → default 50
@@ -664,41 +663,41 @@ limit=         → 400 INVALID_LIMIT
 duplicate limit → 400 DUPLICATE_PARAMETER
 ```
 
-Có hệ thống chọn **clamp** `limit=10000` về 200. Đây cũng có thể là policy hợp lệ nếu công bố rõ. Tuy nhiên, **không nên silently clamp** rồi trả metadata `limit=10000` khiến client tin nó nhận đúng số phần tử đã yêu cầu. Ca này chọn **reject** và trả giới hạn tối đa trong docs/error.
+Some systems **clamp** `limit=10000` down to 200, which can be valid if explicitly published. However, **never silently clamp** while echoing `limit=10000` in metadata so the client assumes it received everything requested. This case chooses to **reject** out-of-range values and document the max in docs/errors.
 
-### 16.1. limit là tối đa số item, không phải lời hứa đủ item
+### 16.1. `limit` is a maximum item count, not a guaranteed count
 
-`limit=50` nghĩa là trả tối đa 50 item, không đảm bảo luôn có 50. Nếu chỉ còn 7 item sau cursor, trả 7 và `hasMore=false`. Nếu query có 50 items nhưng cả 50 bị lọc quyền sau khi phân trang, đó là lỗi implementation, không phải trường hợp “trang rỗng hợp lệ”.
+`limit=50` means up to 50 items, not always 50. If 7 items remain past the cursor, return 7 with `hasMore=false`. Returning 0 items out of 50 candidates because post-pagination auth stripped all 50 is an implementation bug, not a valid empty page.
 
-### 16.2. Giới hạn nhiều tầng
+### 16.2. Layered limits
 
-| Giới hạn | Ví dụ chính sách | Vì sao |
-|---|---|---|
-| Page size | `1..200`, default 50 | Giữ body/CPU hợp lý |
-| Interactive time range | Tối đa 90 ngày | Giảm scan quá rộng |
-| Số filter values | Nếu có multi-select, tối đa 10 | Chặn query fan-out |
-| Request URL length | Gateway limit đã công bố hoặc theo môi trường | Tránh query quá dài |
-| Query execution deadline | Ví dụ 3 giây tại tầng ứng dụng | Ngăn chiếm DB resources |
-| Response size budget | Ví dụ 1 MiB cho list summary | Bảo vệ mạng/client |
-| Rate limit | Theo token/app/tenant và cost class | Chống abuse công bằng |
-| Cursor TTL | Ví dụ 15 phút | Giới hạn vòng đời seek context |
-| Export quota | Số job và bytes mỗi kỳ | Không buộc GET xử lý toàn tập |
+| Limit | Sample policy | Why |
+| --- | --- | --- |
+| Page size | `1..200`, default 50 | Bounds payload size and CPU |
+| Interactive time range | Max 90 days | Prevents overly broad scans |
+| Filter value count | If multi-select added, max 10 | Blocks query fan-out |
+| Request URL length | Published gateway/environment cap | Prevents oversized query strings |
+| Query execution deadline | e.g., 3 seconds at app layer | Prevents DB resource exhaustion |
+| Response size budget | e.g., 1 MiB for list summaries | Protects network and clients |
+| Rate limit | Per token/app/tenant and cost class | Fairness and abuse protection |
+| Cursor TTL | e.g., 15 minutes | Bounds seek context lifetime |
+| Export quota | Jobs and bytes per period | Keeps bulk extraction off GET |
 
-Các con số là **tham số giả định của ca học**, cần chọn theo tải thực và consumer. Nếu response có thể vượt budget với 200 items, cần thiết kế **item summary có giới hạn**, projection hoặc giới hạn khác; không cắt body JSON giữa chừng rồi báo success.
+Numbers are **hypothetical case parameters**, calibrated to actual workloads and consumers. If 200 items could exceed the byte budget, design **bounded item summaries**, projections, or lower caps; never truncate JSON mid-stream and report success.
 
-### 16.3. Không tự giới hạn âm thầm “toàn bộ kết quả”
+### 16.3. Never silently stop at an internal cap and report "no more results"
 
-Nếu backend chỉ cho duyệt tối đa 10.000 bản ghi mỗi truy vấn, nhưng docs không nêu, server không được trả `hasMore=false` sau item thứ 10.000 khi thực tế còn kết quả. Có thể trả lỗi/định nghĩa cursor limit rõ, yêu cầu export workflow hoặc giới hạn phạm vi filter trước khi bắt đầu.
+If the backend caps traversal at 10,000 rows without documenting it, never return `hasMore=false` after row 10,000 while matching data remains. Return an explicit error/traversal limit, direct callers to the export workflow, or require tighter filters upfront.
 
-### 16.4. Không dùng 413 để báo “response quá lớn”
+### 16.4. Do not use `413` for "response too large"
 
-`413 Content Too Large` trong HTTP gắn với **request content** mà server từ chối nhận/xử lý vì quá lớn. Một backend sợ **response** lớn cần áp giới hạn truy vấn/projection sớm và chọn lỗi/chính sách phù hợp; đừng tùy tiện trả 413 cho server response budget.
+In HTTP, `413 Content Too Large` applies to **request content** the server refuses to process. A backend guarding against oversized **responses** should enforce query/projection caps early and pick appropriate errors/policies rather than misusing `413`.
 
-## 17. Kích thước item, projection và field mở rộng
+## 17. Item Size, Projections, and Extensible Fields
 
-Đơn hàng có thể chứa hàng trăm dòng hàng, địa chỉ, payment metadata và lịch sử. Nếu collection GET trả toàn bộ resource thì `limit=50` vẫn có thể là vài MB.
+An order can contain hundreds of line items, addresses, payment metadata, and history. Returning full resources in collection GETs can push `limit=50` to several megabytes.
 
-### 17.1. Summary representation cho danh sách
+### 17.1. Summary representation for lists
 
 ```json
 {
@@ -711,31 +710,31 @@ Nếu backend chỉ cho duyệt tối đa 10.000 bản ghi mỗi truy vấn, nh�
 }
 ```
 
-Chi tiết đơn có thể xem qua `GET /v1/orders/{id}` sau khi kiểm quyền. Không đưa mặc định email, địa chỉ giao hàng, chi tiết thẻ hoặc toàn bộ items vào collection summary.
+Full order details belong on `GET /v1/orders/{id}` after authorization. Omit emails, shipping addresses, card details, and full line-item arrays from default collection summaries.
 
-### 17.2. Có nên hỗ trợ fields/include?
+### 17.2. Should `fields`/`include` be supported?
 
-Một số API cho:
+Some APIs allow:
 
 ```http
 GET /v1/orders?fields=id,status,createdAt&limit=50 HTTP/1.1
 ```
 
-Nếu hỗ trợ sparse fieldsets, cần quy định:
+Supporting sparse fieldsets requires defining:
 
-- Allowlist field nào được chọn và ai có quyền.
-- Required structural fields và pagination keys có thể bị ẩn khỏi body không?
-- Giới hạn số fields/expansions, depth, n+1 queries.
-- Cache/ETag thay đổi theo projection.
-- Cursor có bị gắn với projection không, và client có được đổi fields giữa các trang không?
-- Unknown field bị từ chối hay bỏ qua?
-- Có cho include nested resources hay bắt buộc call resource detail?
+- Allowlist of selectable fields and per-field permissions.
+- Whether structural or pagination fields can be omitted.
+- Caps on field/expansion count, depth, and N+1 queries.
+- How cache keys and ETags vary with projection.
+- Whether cursors bind to projection and whether fields may change mid-traversal.
+- Whether unknown fields are rejected or ignored.
+- Whether nested resources can be included vs. requiring detail GETs.
 
-**Trong ca học này chưa đưa `fields` vào contract** để tránh mở rộng ngoài nhu cầu. Một API có thể thêm projection sau khi có consumer use case và kiểm thử hiệu năng/quyền. Không nên “future-proof” bằng cách nhận mọi field bất kỳ.
+**This case intentionally omits `fields` from v1** to avoid premature complexity. Add projections only when concrete consumer use cases and performance/security tests justify them — never "future-proof" by accepting arbitrary field names.
 
-## 18. Thiết kế SQL/query plan bảo vệ tính đúng và hiệu năng
+## 18. Designing SQL / Query Plans for Correctness and Performance
 
-Một ví dụ SQL-like pseudocode (cần chỉnh theo DB engine) cho request có `warehouseId`, `status` và khoảng thời gian:
+Illustrative SQL-like pseudocode (adapt per DB engine) when `warehouseId`, `status`, and time bounds are given:
 
 ```sql
 SELECT
@@ -771,19 +770,19 @@ ORDER BY o.created_at DESC, o.id DESC
 LIMIT :page_size_plus_one;
 ```
 
-**Đây là ví dụ giới hạn**: giả định các filter đều được cung cấp và `warehouse_access` là một phần quyền của domain. Không coi chính nó là SQL đã tối ưu hoặc đủ bảo mật cho mọi hệ thống. Trong implementation thật:
+**This example is limited**: it assumes all filters are present and `warehouse_access` models permissions. Do not treat it as universally optimal or secure as written. In production:
 
-- Build query từ allowlisted optional predicates thay vì nối raw input vào SQL.
-- Bind values theo parameterization, không nối `status`/`warehouseId` làm SQL expression.
-- Nếu dùng row-level security ở DB, vẫn kiểm policy ở API và test đường đi thực.
-- Cân nhắc index/query plans theo phân bố dữ liệu, không chỉ nhìn cú pháp.
-- Dùng một nguồn authority cho tenant/principal từ credential.
-- Nếu quyền có thể đổi giữa trang 1 và trang 2, request mới phải reauthorize.
-- Kiểm data types, timezone, precision và collation của ID.
+- Assemble queries from allowlisted optional predicates instead of concatenating raw input.
+- Bind values via parameters; never interpolate `status`/`warehouseId` as SQL expressions.
+- Even with DB row-level security, enforce API policies and test actual execution paths.
+- Evaluate indexes and query plans against realistic data distributions, not syntax alone.
+- Derive tenant/principal strictly from trusted credentials.
+- Reauthorize each request in case permissions change between pages.
+- Verify column types, timezones, timestamp precision, and ID collations.
 
-### 18.1. Index theo truy vấn thực
+### 18.1. Aligning indexes with real queries
 
-Một index gợi ý cho tập truy vấn thường dùng:
+Suggested index for a frequent query shape:
 
 ```sql
 CREATE INDEX idx_orders_tenant_wh_status_created_id
@@ -796,92 +795,92 @@ ON orders (
 );
 ```
 
-Đây là **đề xuất để benchmark**, không phải index duy nhất hay tối ưu toàn năng. Khi consumer không filter `warehouseId` hoặc `status`, thứ tự cột của index có thể không phục vụ hiệu quả. Có thể cần index khác cho tác vụ `customerId` hoặc chọn thiết kế query chỉ hỗ trợ một số combinations.
+This is a **benchmark candidate**, not a silver bullet. When consumers omit `warehouseId` or `status`, this column order may not serve efficiently. Separate indexes for `customerId` workflows or stricter query-combination rules may be needed.
 
-### 18.2. Permission joins và index
+### 18.2. Permission joins and indexes
 
-Nếu quyền được lọc qua mapping bảng nhiều-nhiều, query plan có thể tốn chi phí. Cần đo số rows scanned, join cardinality, page latency và hiệu quả index dưới dữ liệu gần production, **không bỏ lọc quyền để tăng tốc**.
+Filtering permissions across many-to-many tables can bloat query plans. Measure rows examined, join cardinality, page latency, and index selectivity on production-like data — **never drop permission filters for speed**.
 
-### 18.3. Keyset không bảo đảm truy vấn rẻ
+### 18.3. Keyset paging is not automatically cheap
 
-Với filter text không có index hoặc sort tính toán phức tạp, keyset vẫn có thể scan nhiều rows. Chỉ so offset/cursor mà không đo kế hoạch truy vấn là chưa đủ.
+Unindexed text filters or computed sorts still scan heavily even with keyset cursors. Comparing offset vs. keyset without inspecting query plans is insufficient.
 
-### 18.4. Tránh N+1 khi dựng response
+### 18.4. Avoiding N+1 response assembly
 
-Lấy 50 orders rồi query riêng từng dòng hàng/khách hàng/kho có thể tạo hàng trăm calls. Collection summary nên chứa field phù hợp, và những expansions có chi phí phải có giới hạn hoặc batch fetch được kiểm soát.
+Fetching 50 orders and then running per-order queries for line items, customers, or warehouses spawns hundreds of round-trips. Keep collection summaries self-contained and bound/batch any allowed expansions.
 
-## 19. Cursor và thứ tự null/precision/collation
+## 19. Cursors and Nulls, Precision, and Collation
 
-Một thiết kế chạy đúng trong test nhỏ có thể sai ở trường hợp biên.
+Designs that pass small tests can fail on edge cases.
 
-### 19.1. Timestamp có precision khác nhau
+### 19.1. Mismatched timestamp precision
 
-Nếu database lưu microseconds nhưng cursor serialize timestamp tới giây, nhiều bản ghi được gộp nhầm một biên, dẫn đến skip hoặc duplicate. Cursor phải bảo toàn **giá trị khóa sắp xếp ở precision thực sự so sánh**, hoặc dùng khóa monotonic khác có thứ tự ổn định.
+If the DB stores microseconds while the cursor serializes timestamps to seconds, distinct rows collapse onto one boundary, causing skips or duplicates. Cursors must preserve **exact sort-key precision used in comparisons**, or use a monotonic tie-breaker with stable ordering.
 
-### 19.2. ID so sánh dạng text
+### 19.2. Text ID comparisons
 
-Nếu ID `ord_9` và `ord_10` là chuỗi, thứ tự lexical không giống thứ tự số. Điều đó không nhất thiết sai nếu hợp đồng không hứa numeric order, nhưng cursor và SQL phải dùng **cùng kiểu so sánh/collation**. Không encode ID dạng string rồi decode bằng quy tắc sort khác.
+Lexical order for string IDs `ord_9` and `ord_10` differs from numeric order. That is fine if numeric order is not promised, provided the cursor and SQL apply the **exact same comparison/collation**. Never serialize string IDs and decode/compare under different rules.
 
-### 19.3. Sort field nullable
+### 19.3. Nullable sort fields
 
-Nếu cho sort theo `shippedAt`, orders chưa giao có `null`. Phải chọn thứ tự nulls-first/nulls-last và seek predicate bao phủ null đúng. Một điều kiện `shippedAt < :last_shipped_at` không đủ cho mọi trường hợp null.
+Sorting by `shippedAt` encounters `null` for unshipped orders. Define nulls-first/nulls-last explicitly and build seek predicates covering nulls accurately. `shippedAt < :last_shipped_at` alone breaks around nulls.
 
-### 19.4. Sorting theo locale
+### 19.4. Locale-sensitive sorting
 
-Nếu sort tên khách dùng collation theo ngôn ngữ, thay version database/ICU có thể đổi thứ tự. Với cursor dài hạn hoặc nhiều DB regions, cần consistency và index policy hoặc từ chối sort không có thứ tự bền.
+Sorting customer names under linguistic collations can shift across DB/ICU upgrades. For long-lived cursors or multi-region DBs, enforce consistent collations/indexes or disallow unstable sorts.
 
-## 20. Search và filter không được đánh đồng
+## 20. Never Conflate Search and Filtering
 
-**Filter** giảm tập theo predicate có type/ngữ nghĩa cụ thể: `status=READY`, `warehouseId=wh_17`.
+**Filtering** narrows results using typed predicates with exact semantics: `status=READY`, `warehouseId=wh_17`.
 
-**Search** có thể xếp hạng kết quả theo độ liên quan, chuẩn hóa từ, dấu tiếng Việt, lỗi chính tả, prefix/substring/full-text. Nếu cho `q=hang dep`, cần mô tả:
+**Search** may rank by relevance, stem words, handle Vietnamese diacritics, tolerate typos, or match prefixes/substrings. Exposing `q=hang dep` requires defining:
 
-- Tokenization, Unicode normalization và dấu/hoa thường.
-- Tìm ở những fields nào và fields có được phép tra cứu không.
-- Điều kiện match chính xác, prefix, substring hay relevance.
-- Cách sort theo score; tie-breaker cho cùng score.
-- Độ ổn định của score/index khi index được cập nhật.
-- Cursor có gắn với index version hoặc search-after token không.
-- Search timeout, max query length và quota riêng.
-- Khác biệt giữa `no matches` với backend search unavailable.
+- Tokenization, Unicode normalization, diacritic/case folding.
+- Searched fields and field-level lookup permissions.
+- Exact, prefix, substring, or relevance matching rules.
+- Score sorting and tie-breaking for equal scores.
+- Score/index stability during index updates.
+- Whether cursors bind to index versions or search-after tokens.
+- Search timeouts, query length caps, and dedicated quotas.
+- Distinguishing zero matches from search-backend unavailability.
 
-**Trong ca này**, giữ GET collection với allowlisted filters và sort ổn định, không mở `q` tùy ý. Nếu yêu cầu search thực sự xuất hiện, thiết kế contract riêng và test relevance, privacy, concurrency/cursor trên search index.
+**In this case**, stick to GET collection with allowlisted filters and stable sorting without arbitrary `q`. When search is needed, design a dedicated contract and test relevance, privacy, and cursor behavior against the search index.
 
-### 20.1. Khi nào dùng POST search?
+### 20.1. When to use POST search
 
-Query phức tạp có nested AND/OR, danh sách ID dài hoặc dữ liệu nhạy cảm trong query string có thể cần một `POST /v1/orders/search` với body JSON, validation và giới hạn riêng. Nhưng:
+Complex nested AND/OR trees, long ID lists, or sensitive query terms best kept out of URLs may warrant `POST /v1/orders/search` with a JSON body, validation, and separate limits. Note:
 
-- POST search vẫn là thao tác đọc về nghiệp vụ nếu thiết kế như vậy; HTTP `POST` **không mặc định safe/cacheable như GET**.
-- Đừng tự cho mọi intermediary cache POST search.
-- Dữ liệu nhạy cảm **vẫn có thể bị log** trong body nếu logging sai.
-- Cursor cần ràng buộc toàn bộ query body đã chuẩn hóa và scope.
-- Một endpoint POST mới không giải quyết hiệu năng nếu predicate không có index.
+- POST search remains logically read-only if designed that way, yet HTTP `POST` is **not safe/cacheable like GET**.
+- Do not expect intermediaries to cache POST search.
+- Sensitive body data **can still leak into logs** if request-body logging is misconfigured.
+- Cursors must bind to the full canonical query body and scope.
+- Switching to POST does not fix missing indexes.
 
-Không chuyển sang POST chỉ vì thích body JSON khi tập filter nhỏ và URL vẫn rõ ràng.
+Do not switch to POST merely out of preference for JSON bodies when filters are simple and URLs stay clean.
 
-## 21. Lỗi HTTP và thông báo phục hồi cho query consumer
+## 21. HTTP Errors and Recovery Guidance for Query Consumers
 
-Một API tích hợp cần phân biệt input sai với backend tạm không thể xử lý.
+An integration API must distinguish invalid client input from transient backend unavailability.
 
-| Trường hợp | Status theo contract ví dụ | Mã lỗi/đường phục hồi |
-|---|---|---|
-| `limit` không phải integer hoặc vượt 200 | `400 Bad Request` | `INVALID_LIMIT`; dùng `1..200` |
+| Scenario | Sample contract status | Error code / recovery |
+| --- | --- | --- |
+| Non-integer `limit` or `> 200` | `400 Bad Request` | `INVALID_LIMIT`; use `1..200` |
 | `createdFrom >= createdBefore` | `400` | `INVALID_TIME_RANGE` |
-| Time range vượt 90 ngày | `400` | `TIME_RANGE_TOO_WIDE`; thu hẹp hoặc export |
-| `status` không thuộc enum | `400` | `INVALID_FILTER_VALUE` |
-| Query param lạ | `400` | `UNKNOWN_QUERY_PARAMETER` |
-| `sort` không được hỗ trợ | `400` | `UNSUPPORTED_SORT` |
-| Cursor sai signature/hết hạn/mismatch | `400` | `INVALID_CURSOR`/`CURSOR_EXPIRED`/`CURSOR_QUERY_MISMATCH` |
-| Không gửi credential | `401 Unauthorized` | Xác thực và gửi credential hợp lệ |
-| Không có quyền vào endpoint hoặc scope | `403 Forbidden` hoặc `404` che tồn tại theo policy | Không rò thêm metadata |
-| Vượt quota đã công bố | `429 Too Many Requests` | Backoff/`Retry-After` nếu có |
-| Query backend quá tải/tạm unavailable | `503 Service Unavailable` | Retry an toàn với backoff phù hợp |
-| Không có item thỏa query hợp lệ | `200 OK`, `items=[]` | Đây là kết quả bình thường |
-| Conditional GET cache hợp lệ không đổi | `304 Not Modified` khi supported | Dùng cached representation đúng scope |
+| Time range > 90 days | `400` | `TIME_RANGE_TOO_WIDE`; narrow range or export |
+| `status` outside enum | `400` | `INVALID_FILTER_VALUE` |
+| Unknown query parameter | `400` | `UNKNOWN_QUERY_PARAMETER` |
+| Unsupported `sort` | `400` | `UNSUPPORTED_SORT` |
+| Invalid signature / expired / mismatched cursor | `400` | `INVALID_CURSOR` / `CURSOR_EXPIRED` / `CURSOR_QUERY_MISMATCH` |
+| Missing credentials | `401 Unauthorized` | Authenticate and send valid credentials |
+| Unauthorized endpoint or scope | `403 Forbidden` or `404` concealment per policy | Leak no extra metadata |
+| Quota exceeded | `429 Too Many Requests` | Backoff / respect `Retry-After` if present |
+| Query backend overloaded / unavailable | `503 Service Unavailable` | Safe retry with backoff |
+| Zero items match valid query | `200 OK`, `items=[]` | Normal outcome |
+| Unchanged conditional GET cache | `304 Not Modified` when supported | Reuse scoped cached representation |
 
-Từ chối yêu cầu không hợp lệ có thể dùng `422 Unprocessable Content` theo convention khác. Ca này **chọn `400`** cho validation query; nhất quán quan trọng hơn tranh luận một status duy nhất bắt buộc.
+Rejecting invalid queries can alternatively use `422 Unprocessable Content`. This case **chooses `400`** for query validation; consistency matters more than arguing over a single mandatory code.
 
-### 21.1. Ví dụ lỗi rõ field
+### 21.1. Clear field-level error example
 
 ```http
 GET /v1/orders?limit=500 HTTP/1.1
@@ -908,66 +907,66 @@ Cache-Control: no-store
 }
 ```
 
-`code` và `invalidParams` là extension fields theo RFC 9457, không phải những trường HTTP nào cũng phải có. Không echo toàn URL, bearer token hoặc raw customer identifier trong lỗi.
+`code` and `invalidParams` are RFC 9457 extension fields, not mandatory across all HTTP errors. Never echo full URLs, bearer tokens, or raw customer identifiers in errors.
 
-### 21.2. Query timeout không được trả `hasMore=false` giả
+### 21.2. Query timeouts must never return a fake `hasMore=false`
 
-Nếu database query timeout, đừng trả `200` với `items=[]` vì client sẽ hiểu thật sự không có đơn. Trả lỗi/partial outcome **theo contract đã công bố**, đồng thời không tiết lộ SQL/cấu trúc nội bộ.
+If the DB query times out, never return `200` with `items=[]`, which misleads clients into thinking zero orders exist. Return a documented failure/partial-outcome error without leaking SQL or internal structure.
 
-### 21.3. Không tự dùng 206 cho “lấy một trang”
+### 21.3. Never use `206` to mean "one page of results"
 
-Mỗi trang JSON của pagination là một **representation hợp đồng của trang truy vấn**, không phải HTTP range transfer. Bình thường trả `200 OK`, không dùng `206 Partial Content` chỉ vì còn `hasMore=true`. `206` gắn với Range request semantics.
+Each paginated JSON page is a **contract representation of a query page**, not an HTTP byte-range transfer. Return `200 OK`, never `206 Partial Content` simply because `hasMore=true`. `206` belongs to Range request semantics.
 
-## 22. Bảo mật và quyền riêng tư trong toàn đường truy vấn
+## 22. Security and Privacy Across the Entire Query Path
 
-Một API đọc danh sách có nhiều bề mặt rò dữ liệu hơn một `GET /orders/{id}`.
+Collection endpoints expose a broader leakage surface than single-resource `GET /orders/{id}`.
 
-### 22.1. Object- và collection-level authorization
+### 22.1. Object- and collection-level authorization
 
-- Token phải được xác minh `issuer`, `audience`, expiry, scope theo hệ thống.
-- Tenant được lấy từ nguồn tin cậy, không dựa vào query `tenantId` tự khai.
-- Caller phải có quyền vào **collection**, warehouse hoặc customer scope đã yêu cầu.
-- Filter theo quyền ở DB/authority path trước paging/count.
-- Pagination pages phải kiểm quyền **mỗi lần**, không coi cursor là vé truy cập.
-- Nếu quyền bị thu hồi giữa hai trang, truy vấn tiếp theo không được trả dữ liệu trái quyền.
+- Verify token `issuer`, `audience`, expiry, and scopes.
+- Derive tenant from trusted credentials, never from query `tenantId`.
+- Confirm caller access to the requested **collection**, warehouse, or customer scope.
+- Apply authorization predicates in the DB/authoritative path prior to paging/counting.
+- Re-check permissions on **every paginated request**; cursors are not access passes.
+- If access is revoked between pages, subsequent requests must return zero unauthorized data.
 
-### 22.2. Field-level authorization, search oracle và count leak
+### 22.2. Field-level authorization, search oracles, and count leaks
 
-Ngay cả khi body không chứa email, lọc `email=secret@example.test` và trả 0/1 có thể tiết lộ **sự tồn tại của khách**. Sort theo field nhạy cảm cũng có thể tiết lộ quan hệ thứ tự. Restrict filter/sort/project/count dựa trên quyền.
+Even when `email` is absent from response bodies, filtering `email=secret@example.test` and returning 0 vs. 1 rows discloses **customer existence**. Sorting on sensitive fields likewise leaks relative ordering. Restrict filters, search, sorting, projections, and counts by permission.
 
-### 22.3. Cursor, URL và log
+### 22.3. Cursors, URLs, and logs
 
-Query string thường có thể xuất hiện trong browser history, logs, analytics, proxy và referrers. Không truyền token, mật khẩu hoặc dữ liệu nhạy cảm không cần thiết qua URL. Nếu phải tìm PII, cân nhắc query body qua endpoint riêng có hợp đồng và logging an toàn.
+Query strings show up in browser histories, logs, analytics, proxies, and referrers. Never pass tokens, passwords, or unnecessary sensitive data in URLs. If searching PII is required, prefer a dedicated POST body endpoint with strict logging controls.
 
-### 22.4. Cross-tenant pagination attack
+### 22.4. Cross-tenant pagination attacks
 
-Một tester có thể lấy cursor của tenant A, dùng lại với credential tenant B. Kết quả phải từ chối hoặc xử lý an toàn theo policy, **không trả trang tiếp của tenant A**. Không dựa chỉ vào chữ ký cursor; phải ràng buộc scope và reauthorize.
+A tester may take tenant A's cursor and replay it with tenant B's credentials. The server must reject or safely isolate per policy — **never returning tenant A's next page**. Do not rely on cursor signatures alone; bind scope and reauthorize.
 
-### 22.5. Chống query abuse
+### 22.5. Mitigating query abuse
 
-- Rate limiting theo verified caller/app/tenant và chi phí endpoint.
-- Throttle khi nhiều concurrent expensive queries.
-- Giới hạn values, range, cursor size, body/response bytes.
-- Không cho sort/filter tùy ý chạm cột không index hoặc chứa PII.
-- Theo dõi query timeout, rows scanned và hot partitions.
-- Phân biệt `429` vì quota với `503` do platform unavailable theo hợp đồng.
-- Không để user A khiến tenant B bị chặn vì dùng chung một global limiter không cân nhắc fairness.
+- Rate-limit by verified caller/app/tenant and endpoint cost.
+- Throttle excessive concurrent heavy queries.
+- Bound filter value counts, time windows, cursor sizes, and payload/response bytes.
+- Disallow arbitrary filtering/sorting on unindexed or PII columns.
+- Monitor query timeouts, rows examined, and hot partitions.
+- Distinguish `429` quota throttling from `503` platform unavailability per contract.
+- Prevent user A from exhausting a global limiter that starves tenant B.
 
-## 23. Cache, ETag và pagination variants
+## 23. Caching, ETags, and Pagination Variants
 
-Một query GET có thể được cache theo HTTP nếu đúng policy. Tuy nhiên, dữ liệu cá nhân và trạng thái đơn thường không phù hợp shared cache.
+GET queries may use HTTP caching when policies allow. However, personal data and order statuses are generally unsuitable for shared caches.
 
-Trong ca này response có:
+Here the response uses:
 
 ```http
 Cache-Control: private, no-store
 ```
 
-`no-store` yêu cầu HTTP caches không lưu message theo semantics caching; `private` bổ sung mô tả phân loại, dù `no-store` đã là chỉ thị mạnh hơn về lưu trữ. Cách chọn cho production tùy data classification và hiệu năng.
+`no-store` instructs HTTP caches not to persist the message; `private` reinforces classification, though `no-store` is the stronger storage restriction. Production settings depend on data classification and performance requirements.
 
-### 23.1. Nếu cần cache private với revalidation
+### 23.1. Private caching with revalidation
 
-Có thể chọn `Cache-Control: private, no-cache` ở một endpoint khác, với ETag và conditional GET được thiết kế đúng.
+Another endpoint could use `Cache-Control: private, no-cache` paired with proper ETags and conditional GETs:
 
 ```http
 GET /v1/orders?status=READY&limit=50 HTTP/1.1
@@ -975,31 +974,31 @@ If-None-Match: "query-variant-v7"
 Authorization: Bearer <access_token>
 ```
 
-Phải kiểm quyền trước khi trả `304`. ETag thuộc **selected representation**: filters, sort, cursor, projection, quyền/tenant và data version có thể ảnh hưởng representation. Không dùng ETag của một trang cho trang hoặc user khác rồi trả `304` sai.
+Authorize before returning `304`. ETags belong to the **selected representation**: filters, sort, cursor, projection, tenant/permissions, and data version all affect the representation. Never reuse one page's or user's ETag to issue a false `304` for another.
 
-### 23.2. Cache key không được bỏ query parameters
+### 23.2. Cache keys must never drop query parameters
 
-Nếu gateway chỉ cache theo `/v1/orders` mà bỏ `status`/`cursor`/`limit` hoặc authorization scope, có thể trả nhầm trang/bộ lọc hoặc rò dữ liệu. Không chỉ thêm `Vary: Authorization` rồi mặc định đã giải quyết mọi cách cache tùy biến; gateway/vendor phải được kiểm cấu hình thật, đặc biệt với private authenticated responses.
+If a gateway caches by `/v1/orders` while ignoring `status`, `cursor`, `limit`, or authorization scope, it will serve wrong pages or leak cross-tenant data. Never assume adding `Vary: Authorization` alone solves custom caching; verify gateway/CDN behavior, especially for authenticated responses.
 
-### 23.3. Không cache mã lỗi tùy tiện
+### 23.3. Never cache error responses carelessly
 
-Các kết quả `401`/`403`/`404` có thể thay đổi khi quyền/tài nguyên thay đổi. Nếu caching, cần policy đúng HTTP và privacy, không để một authorization failure của user A làm hỏng request user B. Với endpoint nhạy cảm, `no-store` cho response lỗi có thể là lựa chọn đơn giản.
+`401`/`403`/`404` responses change when permissions or resources change. Cache errors only with strict HTTP/privacy alignment so user A's authorization failure never breaks user B. For sensitive endpoints, `no-store` on error responses is a clean default.
 
-## 24. Khi người dùng cần toàn bộ dữ liệu, đừng lạm dụng list endpoint
+## 24. When Users Need All Data, Do Not Abuse List Endpoints
 
-Một bên đối soát cần xuất **toàn bộ đơn tháng trước**:
+A reconciliation consumer needs **all orders from last month**:
 
 ```text
 GET /v1/orders?createdFrom=...&createdBefore=...&limit=200
-→ lặp hàng nghìn trang
-→ dữ liệu đang thay đổi
-→ một vài cursor hết hạn
-→ khó chứng minh đúng toàn bộ kỳ
+→ loops thousands of pages
+→ underlying data mutates
+→ cursors occasionally expire
+→ cannot prove period completeness
 ```
 
-Đây thường là dấu hiệu cần **export workflow hoặc bulk query được thiết kế riêng**.
+This signals the need for a **dedicated export workflow or bulk query**.
 
-### Ví dụ workflow
+### Example workflow
 
 ```http
 POST /v1/order-exports HTTP/1.1
@@ -1023,24 +1022,24 @@ Content-Type: application/json
 {"operationId":"op_export_901","state":"QUEUED"}
 ```
 
-Consumer poll operation, chờ `SUCCEEDED` rồi tải file qua URL có kiểm quyền/TTL theo contract.
+The consumer polls the operation, waits for `SUCCEEDED`, and downloads the file via an authorized/TTL-bounded URL per contract.
 
-### Export cần hợp đồng khác list
+### Exports require a different contract than lists
 
-- Snapshot hoặc business watermark đã chọn.
-- Validation kỳ, quota, dung lượng và số concurrent jobs.
-- Idempotency/retry, deadline, cancel và retention.
-- Format/encoding, schema columns và version.
-- Kiểm quyền cả lúc tạo job, đọc status và tải file.
-- Mã hóa dữ liệu nhạy cảm nếu cần, audit và lifecycle/expiry.
-- Kiểm row count/checksum nếu nghiệp vụ cần đối soát.
-- Failure state không được báo `SUCCEEDED` khi file chưa sẵn sàng.
+- Defined snapshot or business watermark.
+- Range validation, quotas, size limits, and concurrent-job caps.
+- Idempotency/retries, deadlines, cancellation, and retention.
+- Format/encoding, column schemas, and versioning.
+- Authorization at job creation, status reads, and file download.
+- Sensitive-data encryption if required, auditing, and expiry lifecycles.
+- Row counts and checksums when reconciliation requires integrity checks.
+- Never report `SUCCEEDED` before the file is finalized and downloadable.
 
-**Trang thứ N của live list không tự là một phần của snapshot export.**
+**Page N of a live list is not a slice of a snapshot export.**
 
-## 25. Hướng dẫn consumer duyệt trang đúng
+## 25. Guiding Consumers to Paginate Safely
 
-Một consumer có thể gọi lặp:
+A consumer might iterate like this:
 
 ```typescript
 type Page<T> = {
@@ -1078,25 +1077,24 @@ async function fetchAllVisiblePages<T>(
 }
 ```
 
-**Đây là đoạn code minh họa cho small bounded traversal**, không phải giải pháp export production. Consumer thực tế còn cần:
+**This code illustrates small bounded traversal**, not a production export solution. Real consumers must also:
 
-- Giữ filter, sort và limit nhất quán giữa các trang.
-- Retry GET với backoff/deadline và kiểm authorization.
-- Xử lý `CURSOR_EXPIRED` bằng bắt đầu lại hoặc quy trình chuyên biệt, **không nối tùy tiện hai tập data**.
-- Ngừng an toàn khi quota/timeout và lưu checkpoint nếu hợp đồng hỗ trợ.
-- Giới hạn RAM; có thể xử lý/stream từng trang thay vì tích toàn bộ vào mảng.
-- Dedupe theo resource ID khi live list cho phép biến động, nhưng không tự tuyên bố đã thu thập mọi bản ghi.
-- Không tin cursor từ nguồn không rõ; không log nó hoặc dùng thay credential.
-- Không dùng cơ chế này để cam kết full export nếu API chỉ cung cấp live consistency.
+- Keep filters, sort, and limit identical across pages.
+- Retry GETs with backoff/deadlines and handle authorization errors.
+- Handle `CURSOR_EXPIRED` by restarting or using a dedicated workflow — **never blindly stitching two disjoint traversals**.
+- Stop safely on quota/timeout and checkpoint if supported.
+- Bound memory by streaming/processing pages instead of buffering everything in RAM.
+- Deduplicate by resource ID when live lists allow drift, without claiming complete capture.
+- Never trust cursors from untrusted sources, log them, or use them as credentials.
+- Never treat live pagination as a guaranteed full export.
 
-### 25.1. Chống vòng lặp cursor sai
+### 25.1. Guarding against stuck cursor loops
 
-Nếu server vô tình trả cùng `nextCursor` qua nhiều trang và `hasMore=true`, SDK có thể lặp vô hạn. Client nên có page budget/deadline, và test contract nên phát hiện cursor không tiến. Với feed live, một item có thể xuất hiện lại theo ngữ nghĩa thay đổi, nhưng **cùng cursor liên tục không có tiến triển** là dấu hiệu lỗi cần xử lý.
+If a server bug returns the same `nextCursor` across pages with `hasMore=true`, SDKs can loop infinitely. Clients need page budgets/deadlines, and contract tests should catch non-advancing cursors. On live feeds, an item may legitimately reappear on edits, yet **repeatedly returning the exact same cursor without progress** indicates a bug.
 
+## 26. OpenAPI 3.1 Specification: Complete Lesson-Level GET Collection Contract
 
-## 26. Đặc tả OpenAPI 3.1: hợp đồng GET collection hoàn chỉnh ở mức bài học
-
-Một bản đặc tả rút gọn nhưng đủ biểu diễn những quyết định đã chọn:
+A compact spec capturing all chosen decisions:
 
 ```yaml
 openapi: 3.1.0
@@ -1112,7 +1110,7 @@ paths:
   /v1/orders:
     get:
       operationId: listOrders
-      summary: Truy vấn đơn hàng caller được phép đọc
+      summary: Query orders the caller is authorized to read
       description: >
         Filters are combined with AND and authorization is applied
         before pagination. A live cursor does not guarantee a
@@ -1352,38 +1350,38 @@ components:
       additionalProperties: true
 ```
 
-### 26.1. Những quy tắc OpenAPI chưa tự thực thi
+### 26.1. Rules OpenAPI does not automatically enforce
 
-Bản YAML trên không tự bảo đảm:
+The YAML above does not itself guarantee:
 
-- Token xác thực thuộc tenant nào và có quyền đọc warehouse/customer nào.
-- Filter/query parameters không bị lặp và unknown keys bị từ chối.
-- `createdFrom`/`createdBefore` phải đi cùng nhau và chênh tối đa 90 ngày.
-- `limit` bị từ chối khi ngoài range thay vì framework tự clamp.
-- `cursor` được ký, hết hạn sau 15 phút và gắn với query fingerprint.
-- `hasMore` tương ứng với một bản ghi thứ `limit+1` trong tập có quyền.
-- Sort key được so sánh với đúng precision và collation.
-- 200 trả dữ liệu đúng nguồn; lỗi backend không bị chuyển thành danh sách rỗng.
-- Rate limit/caching thực tế đúng gateway/CDN.
-- Query không bị lộ PII qua logs hoặc metric labels.
+- Which tenant the token belongs to or which warehouses/customers it may read.
+- Rejection of duplicate query parameters and unknown keys.
+- Pairing of `createdFrom`/`createdBefore` and the 90-day max span.
+- Rejecting out-of-range `limit` instead of framework auto-clamping.
+- Cursor signing, 15-minute expiry, and query fingerprint binding.
+- `hasMore` matching a `(limit+1)`th authorized row.
+- Sort-key comparisons at accurate precision and collation.
+- `200` returning authoritative data; backend errors never converted into empty arrays.
+- Gateway/CDN rate limits and caching matching expectations.
+- Queries not leaking PII into logs or metric labels.
 
-Những quy tắc này cần **mô tả bằng văn bản, mã thực thi và contract tests**. Có thể thêm ràng buộc schema bằng các keywords ở chỗ phù hợp, nhưng không kỳ vọng OpenAPI thay logic nghiệp vụ và quyền.
+These require **prose documentation, runtime code, and contract tests**. Schema keywords can express more constraints where suitable, yet OpenAPI cannot replace business and authorization logic.
 
-### 26.2. Một chi tiết của schema: PageMetadata
+### 26.2. A schema detail: `PageMetadata`
 
-`nextCursor` được khai báo có thể `null`. Khi `hasMore=false`, contract kỳ vọng `nextCursor=null`; khi `hasMore=true`, cần token. JSON Schema `if/then` có thể biểu đạt quan hệ này, hoặc test ứng dụng kiểm trực tiếp. **Chỉ nhìn từng field hợp type chưa đủ** để bảo đảm mối quan hệ.
+`nextCursor` allows `null`. When `hasMore=false`, the contract expects `nextCursor=null`; when `hasMore=true`, a token is required. JSON Schema `if/then` can express that coupling, or application tests can assert it directly. **Validating each field's type in isolation is not enough** to enforce the invariant.
 
-### 26.3. Mặc định nằm ở docs phải được runtime thực hiện
+### 26.3. Documented defaults must execute at runtime
 
-`default: 50` và `default: "-createdAt,-id"` là thông tin schema. Server phải thật sự chọn 50 và sort đó khi client không gửi; các codegen/validator có thể xử lý `default` khác nhau. Test request **không có** `limit`/`sort` là bắt buộc.
+`default: 50` and `default: "-createdAt,-id"` are schema hints. The server must actually apply 50 and that sort when omitted; code generators and validators handle `default` differently. Tests omitting `limit` and `sort` are mandatory.
 
-### 26.4. Đường dẫn 200/400/429/503 không thay mọi thứ
+### 26.4. Statuses 200/400/429/503 do not cover everything
 
-Một public edge có thể trả `502`/`504`, hoặc kết nối mất trước response. Consumer cần xử lý những lỗi HTTP/network không được liệt kê hết trong OpenAPI bằng cơ chế fallback phù hợp. Không bao giờ xem HTTP timeout là bằng chứng list đã trả hết trang.
+A public edge can return `502`/`504`, or drop connections mid-flight. Consumers must handle unlisted HTTP/network failures gracefully, never treating a timeout as proof that pagination reached the end.
 
-## 27. Pseudocode provider: một pipeline từ input đến page response
+## 27. Provider Pseudocode: Input-to-Page Pipeline
 
-Dưới đây là pseudocode có chủ đích phân ranh giới tin cậy:
+Pseudocode intentionally highlighting trust boundaries:
 
 ```text
 function listOrders(request):
@@ -1456,154 +1454,154 @@ function listOrders(request):
     }
 ```
 
-**Pseudocode chỉ mang tính hướng dẫn**, không thể chạy trực tiếp. Một implementation thật cần xử lý:
+**This pseudocode is illustrative**, not runnable directly. A real implementation must handle:
 
-- Nếu `visible` không có phần tử nhưng `hasMore=true`, đó có thể là lỗi dữ liệu/filter/policy cần được giải quyết, không thể lấy sort key của phần tử không tồn tại.
-- Kiểm tra và áp quyền **trong query DB** hoặc kỹ thuật tương đương bảo đảm dữ liệu trả đúng; project sau fetch không thay thế row-level authorization.
-- Nếu quyền theo field làm ẩn một field required, phải xác định một response representation khác hoặc từ chối, không trả schema sai.
-- Query timeout/cancel và DB errors không được chuyển thành `200 []`.
-- Cursor generation failures không được gây `hasMore=true` mà `nextCursor=null`.
-- DB read consistency và replica selection phải phù hợp với live paging contract.
-- Correlation IDs/logs không lưu raw cursor, token hay customer details.
-- Unknown enum/field trong DB được xử lý theo contract version, không crash không kiểm soát.
-- Query builder phải tránh nối raw field names vào SQL.
+- If `visible` is empty yet `hasMore=true`, that signals a data/filter/policy bug because no last item exists to derive a sort key.
+- Enforce authorization **inside the DB query** or equivalent guarantee; post-fetch projection never substitutes for row-level authorization.
+- If field-level permissions hide a required response field, define a distinct representation or reject rather than violating the schema.
+- Query timeouts/cancellations and DB failures must never turn into `200 []`.
+- Cursor signing failures must never emit `hasMore=true` with `nextCursor=null`.
+- DB read consistency and replica routing must match the published live-paging contract.
+- Correlation IDs/logs must not record raw cursors, tokens, or customer details.
+- Handle unexpected DB enums/fields per contract version without crashing uncontrollably.
+- Query builders must avoid interpolating raw field names into SQL.
 
-### 27.1. Vị trí xác minh yêu cầu hợp đồng
+### 27.1. Where contract requirements are verified
 
-| Bước | Assertion thiết yếu |
-|---|---|
-| Authentication | Token hợp lệ cho API audience/issuer và chưa hết hạn |
+| Step | Essential assertion |
+| --- | --- |
+| Authentication | Token valid for API audience/issuer and unexpired |
 | Authorization | Scope/tenant/object/field/filter permissions |
-| Query parsing | Known keys, correct scalar/array types, duplicates policy |
-| Business validation | Time range, status enums, filter combinations |
-| Cursor verification | Integrity, expiry, binding, progress |
-| Database selection | Auth scope và filters được áp trước limit |
-| Ordering | Stable total sort, đúng tie-breaker |
+| Query parsing | Known keys, valid scalar/array types, duplicate policy |
+| Business validation | Time ranges, status enums, filter combinations |
+| Cursor verification | Integrity, expiry, binding, forward progress |
+| Database selection | Auth scope and filters applied before limit |
+| Ordering | Stable total sort, proper tie-breaker |
 | Page generation | maxItems, limit+1, hasMore/nextCursor |
 | Serialization | JSON schema, privacy, headers |
-| Observability | Metrics/logs phân loại đúng, không lộ PII |
+| Observability | Properly classified metrics/logs, no PII leaked |
 
-## 28. Performance budget và query execution plan
+## 28. Performance Budgets and Query Execution Plans
 
-API có thể đúng schema và không rò dữ liệu nhưng vẫn không đáp ứng được consumer nếu mỗi trang mất 20 giây.
+An API can satisfy its schema and leak zero data yet still fail consumers if each page takes 20 seconds.
 
-### 28.1. Những phép đo có ý nghĩa
+### 28.1. Meaningful measurements
 
-| Chỉ số | Vì sao cần |
-|---|---|
-| p50/p95/p99 latency tại public edge | Trải nghiệm latency ngoài handler |
-| Query execution time tại database | Tìm query plan chậm |
-| Rows examined vs rows returned | Phát hiện scan quá rộng/permission filter không hiệu quả |
-| Buffer/cache hit, I/O | Giải thích tải hệ thống |
-| Index use và sort spill | Kiểm index hỗ trợ filter+order |
-| Response bytes và items/page | Hiểu tương quan page size–network |
-| Cursor error rate | Client đang giữ query/scope/TTL sai? |
-| `400` invalid filter/limit | Hợp đồng docs/SDK khó dùng? |
-| `429` và quota-cost | Chống abuse và công bằng giữa clients |
-| Timeouts/`503` | Capacity hay dependency không đáp ứng |
-| Number of active queries | Tránh overload DB |
-| Count/export demand | Dấu hiệu cần endpoint tổng hợp/batch riêng |
+| Metric | Why needed |
+| --- | --- |
+| p50/p95/p99 latency at public edge | External latency seen outside the handler |
+| Query execution time at database | Spots slow query plans |
+| Rows examined vs. rows returned | Detects overly wide scans or inefficient permission filters |
+| Buffer/cache hit, I/O | Explains system load |
+| Index usage and sort spills | Verifies indexes serve both filter and order |
+| Response bytes and items/page | Tracks page size vs. network cost |
+| Cursor error rate | Reveals clients mishandling query/scope/TTL |
+| `400` invalid filter/limit | Signals confusing docs or SDK usage |
+| `429` and quota-cost | Abuse control and multi-client fairness |
+| Timeouts / `503` | Capacity limits or dependency issues |
+| Active query count | Prevents DB saturation |
+| Count/export demand | Signals need for dedicated aggregate/batch endpoints |
 
-### 28.2. Benchmark theo bốn tình huống
+### 28.2. Benchmark across four scenarios
 
-1. **Trang đầu phổ biến:** `status=READY&warehouseId=wh_17&limit=50`.
-2. **Trang sâu:** cursor ở sau hàng chục nghìn items, vẫn cùng filter.
-3. **Filter thưa:** thời gian dài, ít kết quả, cần quyền phức tạp.
-4. **High contention:** nhiều clients cùng kho trong giờ cao điểm.
+1. **Common first page:** `status=READY&warehouseId=wh_17&limit=50`.
+2. **Deep page:** cursor tens of thousands of items deep under the same filters.
+3. **Sparse filter:** wide time window, few matches, complex permissions.
+4. **High contention:** many clients querying the same warehouse at peak hours.
 
-Chỉ benchmark trang đầu trên test database 100 records chưa đủ. Hãy thử cùng engine, index, tenant distribution, concurrency và gateway config gần production.
+Benchmarking page 1 on a 100-row test database proves nothing. Test with production-like engines, indexes, tenant skew, concurrency, and gateway configs.
 
-### 28.3. Không chỉ tối ưu p95 bằng cách loại những query khó
+### 28.3. Do not optimize p95 by silently dropping hard queries
 
-Nếu product hứa hỗ trợ bộ lọc phức tạp trong 90 ngày nhưng backend thường timeout rồi team lặng lẽ thay `createdFrom` thành “7 ngày gần nhất”, đó là **breaking change**. Cần review lại task requirements, endpoint separation và version/migration, không làm khác contract để tạo dashboard đẹp.
+If product commits to complex filters over 90 days, yet the backend times out and the team silently narrows `createdFrom` to "last 7 days", that is a **breaking change**. Revisit task requirements, endpoint separation, and versioning/migrations instead of violating the contract to make dashboards look green.
 
-### 28.4. Thiết kế SLO phù hợp tác vụ
+### 28.4. Designing task-aligned SLOs
 
-Một ví dụ:
+Example:
 
-> Ít nhất 99% các GET collection requests hợp lệ trong quota trả kết quả đúng quyền, đúng filter/order và hoàn tất trong 700 ms tại public gateway, trên rolling 30 ngày.
+> At least 99% of valid within-quota GET collection requests return properly authorized, filtered, and ordered results within 700 ms at the public gateway over a rolling 30-day window.
 
-Các con số là **target giả định**. Một SLI chỉ đếm HTTP `2xx` sẽ không phát hiện sai thứ tự, lọt quyền hoặc dữ liệu stale; cần contract/synthetic correctness guardrails riêng.
+Figures are **illustrative targets**. An SLI counting only HTTP `2xx` misses wrong ordering, authorization leaks, and stale data; add dedicated contract/synthetic correctness guardrails.
 
-## 29. Sửa đổi filter, sort, limit và response theo thời gian
+## 29. Evolving Filters, Sorts, Limits, and Responses Over Time
 
-Vì API là hợp đồng tích hợp, mọi thay đổi phải được phân tích tương thích.
+Because an API is an integration contract, analyze every change for compatibility.
 
-| Thay đổi | Tác động có thể xảy ra |
-|---|---|
-| Thêm optional filter mới | Client cũ thường không gửi, nhưng server cũ có thể không hiểu client mới |
-| Đổi default sort | Trang đầu, thứ tự và cursor bị đổi; có thể breaking |
-| Đổi `limit` mặc định 50 → 100 | Bytes, latency và UI pagination có thể đổi |
-| Giảm `limit` max 200 → 100 | Client đang dùng 200 có thể bị lỗi |
-| Đổi `createdBefore` từ exclusive sang inclusive | Trùng bản ghi ở biên kỳ; breaking semantics |
-| Thay status enum hoặc nghĩa filter | Client nhận tập kết quả khác |
-| Thêm `totalCount` | Có thể additive schema, nhưng có chi phí/PII count |
-| Đổi cursor encoding/validation | Cursor cũ có thể bị reject giữa rollout |
-| Đổi TTL cursor 15 phút → 2 phút | Client chậm bị lỗi, cần thông báo |
-| Thêm sort field mới | Phát sinh index/consistency/security burden |
-| Trả thêm PII field trong item | Security review bắt buộc dù parser cho phép |
-| Thay live paging bằng snapshot paging | Có thể tăng chi phí và đổi freshness/semantics |
+| Change | Potential impact |
+| --- | --- |
+| Add new optional filter | Old clients ignore it, though old servers in rollouts reject new clients |
+| Change default sort | Alters first page, order, and cursors; potentially breaking |
+| Change default `limit` 50 → 100 | Changes bytes, latency, and UI paging |
+| Lower max `limit` 200 → 100 | Existing clients requesting 200 fail |
+| Change `createdBefore` from exclusive to inclusive | Duplicates boundary records; breaking semantics |
+| Alter status enum or filter meaning | Clients receive different datasets |
+| Add `totalCount` | Schema-additive, yet adds cost and PII/count risks |
+| Change cursor encoding/validation | Old cursors rejected mid-rollout |
+| Shorten cursor TTL 15m → 2m | Slow clients fail; requires notice |
+| Add new sort field | Adds index, consistency, and security burden |
+| Expose new PII field in item | Mandatory security review even if parsers tolerate it |
+| Switch live paging to snapshot paging | Raises cost and shifts freshness/semantics |
 
-### 29.1. Version cursor trong rolling deploy
+### 29.1. Cursor versioning during rolling deployments
 
-Một deployment có phiên bản A/B chạy đồng thời; cursor do server mới cấp có thể được route sang server cũ. Nếu server cũ không biết token version, client sẽ gặp lỗi ngẫu nhiên.
+During a deployment running versions A and B side by side, a cursor issued by a new server can hit an old server. If the old server rejects the new token version, clients experience random failures.
 
-Cần kế hoạch:
+Plan ahead:
 
-- Version token rõ ràng và decoder hỗ trợ phiên bản trong thời hạn cần thiết.
-- Hoặc sticky routing/feature gate có kiểm soát, không gây lẫn data scope.
-- Expiry đã công bố và fallback an toàn.
-- Revoke/rotate signing keys theo chính sách.
-- Contract tests đa instance và region.
+- Explicit token versioning with decoders supporting prior versions over the overlap window.
+- Or controlled sticky routing/feature gates that never mix data scopes.
+- Published expiry and safe fallback.
+- Key rotation/revocation policy for signing keys.
+- Multi-instance and multi-region contract tests.
 
-### 29.2. Hợp đồng sai không chữa bằng thay docs sau deploy
+### 29.2. Never fix a broken deployed contract by editing docs after the fact
 
-Nếu server v2 đổi sort/limit không được phê duyệt và đã triển khai, không nên chỉ chỉnh OpenAPI để hợp thức hóa. Cần xem consumer impact, sửa code/rollback hoặc migration được phê duyệt.
+If v2 shipped with an unapproved default sort/limit change, do not simply rewrite OpenAPI to legalize it. Assess consumer impact, fix/rollback the code, or execute an approved migration.
 
-### 29.3. Thêm trường request khác thêm trường response
+### 29.3. Adding request parameters differs from adding response fields
 
-Client cũ đọc item summary có thể bỏ qua một field response mới. Nhưng client mới gửi filter mới tới server cũ có thể bị **400 UNKNOWN_QUERY_PARAMETER**. Server-first rollout hoặc version/capability negotiation có thể cần thiết.
+Old clients reading item summaries usually ignore new response fields. Yet new clients sending a new filter to an old server receive **400 UNKNOWN_QUERY_PARAMETER**. Server-first rollouts or capability negotiation may be necessary.
 
-## 30. Ma trận contract tests cho parsing và filtering
+## 30. Contract Test Matrix for Parsing and Filtering
 
-Những test dưới đây phải chạy với implementation thật theo khả năng, không chỉ JSON schema:
+Run these tests against real implementations wherever possible, not JSON schemas alone:
 
-| # | Request/tình huống | Kỳ vọng |
-|---|---|---|
-| 1 | Không filter, không sort/limit | Mặc định sort `-createdAt,-id`, limit 50 |
-| 2 | `status=READY` | Chỉ READY trong scope được phép |
-| 3 | `warehouseId=wh_17` | Chỉ kho được quyền truy vấn |
-| 4 | `customerId=cust_42` với quyền | Đúng customer scope, không lọt khác |
-| 5 | `customerId` thiếu quyền | Không trả data, không leak existence |
-| 6 | Nhiều filters | AND semantics đúng |
-| 7 | `createdFrom` đúng biên | Gồm record tại đúng mốc from |
-| 8 | `createdBefore` đúng biên | Loại record tại đúng mốc before |
-| 9 | Hai kỳ thời gian kề nhau | Không trùng bản ghi chỉ vì biên |
-| 10 | Thiếu một đầu mốc | `400` theo paired-time policy |
+| # | Request / scenario | Expected result |
+| --- | --- | --- |
+| 1 | No filters, no sort/limit | Defaults to sort `-createdAt,-id`, limit 50 |
+| 2 | `status=READY` | Only READY within authorized scope |
+| 3 | `warehouseId=wh_17` | Only authorized warehouse returned |
+| 4 | `customerId=cust_42` with permission | Exact customer scope, no leakage |
+| 5 | `customerId` without permission | No data returned, existence concealed |
+| 6 | Multiple filters | Proper AND semantics |
+| 7 | `createdFrom` exact boundary | Includes record at exact start timestamp |
+| 8 | `createdBefore` exact boundary | Excludes record at exact end timestamp |
+| 9 | Adjacent time windows | Zero duplicate records across boundary |
+| 10 | Missing one bound of pair | `400` per paired-time policy |
 | 11 | `createdFrom >= createdBefore` | `400 INVALID_TIME_RANGE` |
-| 12 | Time range 91 ngày | `400 TIME_RANGE_TOO_WIDE` |
-| 13 | Timestamp sai format/offset | `400` rõ field, không đổi timezone âm thầm |
-| 14 | Enum status chưa biết | `400 INVALID_FILTER_VALUE` |
-| 15 | `status=ready` | Reject vì enum case-sensitive |
-| 16 | `status=` | Reject empty value |
-| 17 | `status=READY&status=PACKING` | Reject duplicate singular key |
+| 12 | 91-day time range | `400 TIME_RANGE_TOO_WIDE` |
+| 13 | Malformed timestamp/offset | `400` naming field; no silent timezone shift |
+| 14 | Unknown status enum | `400 INVALID_FILTER_VALUE` |
+| 15 | `status=ready` | Rejected (case-sensitive enum) |
+| 16 | `status=` | Rejected (empty value) |
+| 17 | `status=READY&status=PACKING` | Rejected (duplicate singular key) |
 | 18 | `limit=0` | `400 INVALID_LIMIT` |
-| 19 | `limit=1` | Tối đa 1 item, hasMore đúng |
-| 20 | `limit=200` | Tối đa 200 item |
-| 21 | `limit=201` hoặc `limit=100000` | `400`, không silently clamp |
-| 22 | `limit=abc` hoặc decimal | `400`, không ép kiểu sai |
+| 19 | `limit=1` | Max 1 item, accurate `hasMore` |
+| 20 | `limit=200` | Max 200 items |
+| 21 | `limit=201` or `limit=100000` | `400`, never silently clamped |
+| 22 | `limit=abc` or decimal | `400`, no loose coercion |
 | 23 | Duplicate `limit` | `400 DUPLICATE_PARAMETER` |
-| 24 | `sort=-createdAt,-id` | Thứ tự chuẩn được hỗ trợ |
-| 25 | `sort=customerEmail` | `400 UNSUPPORTED_SORT`, không leak |
+| 24 | `sort=-createdAt,-id` | Supported canonical ordering |
+| 25 | `sort=customerEmail` | `400 UNSUPPORTED_SORT`, no leaks |
 | 26 | Unknown `shipingStatus` | `400 UNKNOWN_QUERY_PARAMETER` |
-| 27 | Không có items sau filter | `200` và `items=[]`, `hasMore=false` |
-| 28 | Record cùng `createdAt` | Thứ tự theo `id DESC` ổn định |
-| 29 | Wrong type persisted/serialized | Không trả `200` schema sai lặng lẽ |
-| 30 | Chặn quyền trước paging | Không thiếu trang/lọt data do filter hậu xử lý |
+| 27 | Zero matching items | `200` with `items=[]`, `hasMore=false` |
+| 28 | Records sharing `createdAt` | Deterministic `id DESC` order |
+| 29 | Wrong type persisted/serialized | Never silently returns `200` violating schema |
+| 30 | Authorization before paging | No short pages or leaks from post-filtering |
 
-### 30.1. Thiết kế fixtures để test có ý nghĩa
+### 30.1. Designing meaningful test fixtures
 
-Tạo dữ liệu synthetic:
+Seed synthetic data:
 
 ```text
 tenant_A:
@@ -1612,80 +1610,79 @@ tenant_A:
 tenant_B:
   wh_99: 7 READY
 
-Đặc biệt:
-  4 orders cùng createdAt nhưng id khác nhau.
-  2 orders tại đúng createdFrom/createdBefore.
-  1 order thuộc customer ngoài quyền caller.
+Special cases:
+  4 orders sharing createdAt with distinct ids.
+  2 orders sitting right on createdFrom/createdBefore bounds.
+  1 order belonging to an out-of-scope customer.
 ```
 
-Với `limit=2`, dùng dữ liệu có ít nhất ba kết quả hợp lệ để thử `limit+1` và `hasMore`; không test pagination chỉ trên hai bản ghi vì sẽ không thể biết cursor có tiến đúng không.
+With `limit=2`, ensure at least three valid matches exist so `limit+1` and `hasMore` are exercised; never test pagination with only two matching records.
 
-## 31. Ma trận contract tests cho cursor, consistency và quyền
+## 31. Contract Test Matrix for Cursors, Consistency, and Authorization
 
-| # | Tình huống | Kỳ vọng |
-|---|---|---|
-| 1 | Trang đầu có 3 items, `limit=2` | Trả 2, `hasMore=true`, cursor từ item thứ 2 |
-| 2 | Trang thứ 2 | Không bỏ item thứ 3 |
-| 3 | Trang cuối | `hasMore=false`, `nextCursor=null` |
-| 4 | Cursor không thay đổi filter | Server tiếp tục đúng vị trí |
-| 5 | Dùng cursor READY với filter SHIPPED | `400 CURSOR_QUERY_MISMATCH` |
-| 6 | Đổi warehouse/customer filter | Không trộn tập; mismatch |
-| 7 | Đổi limit trên request tiếp | Theo ví dụ reject mismatch |
-| 8 | Cursor sai chữ ký/bytes | Lỗi, không có data |
-| 9 | Cursor version chưa hỗ trợ | Lỗi có hướng phục hồi |
-| 10 | Cursor expired | `CURSOR_EXPIRED`, restart theo policy |
-| 11 | Cursor dài quá max | Reject trước xử lý tốn tài nguyên |
-| 12 | Cursor của tenant A dùng với token B | Không trả dữ liệu A |
-| 13 | Caller bị thu hồi quyền giữa hai trang | Request tiếp phải reauthorize |
-| 14 | Người dùng đổi app/client scope | Không dùng cursor ngoài scope |
-| 15 | Thêm order mới hơn cursor | Không lộn thứ tự của các trang sau |
-| 16 | Order đổi status trong khi paging | Đúng live consistency policy, không hứa snapshot |
-| 17 | Order bị xóa giữa hai trang | Không crash; cursor vẫn xử lý theo policy |
-| 18 | Nhiều items cùng timestamp | Không trùng/thiếu chỉ vì tie |
-| 19 | Timestamp microseconds | Không bị cắt precision trong cursor |
-| 20 | Collation/ID compare thay đổi giữa nodes | Phát hiện mismatch hoặc có policy nhất quán |
-| 21 | Hai API instances đọc cùng cursor | Cùng semantics và token support |
-| 22 | Rolling deploy token version mới | Server cũ không làm hỏng khi được công bố hỗ trợ |
-| 23 | Database replica lag | Không hứa consistency mạnh hơn thực tế |
-| 24 | Query backend timeout | Trả lỗi; không `200 []` giả |
-| 25 | Cursor tiến sai, lặp chính token | Contract test phát hiện vòng lặp |
+| # | Scenario | Expected result |
+| --- | --- | --- |
+| 1 | Page 1 with 3 matches, `limit=2` | Returns 2, `hasMore=true`, cursor from item 2 |
+| 2 | Page 2 | Does not skip item 3 |
+| 3 | Final page | `hasMore=false`, `nextCursor=null` |
+| 4 | Cursor with unchanged filters | Server resumes cleanly from exact position |
+| 5 | Reuse READY cursor with `status=SHIPPED` | `400 CURSOR_QUERY_MISMATCH` |
+| 6 | Change warehouse/customer filter | Never mixes sets; mismatch |
+| 7 | Change limit on next page | Rejected as mismatch in this example |
+| 8 | Tampered signature/bytes in cursor | Error, zero data |
+| 9 | Unsupported cursor version | Error with recovery guidance |
+| 10 | Expired cursor | `CURSOR_EXPIRED`, restart per policy |
+| 11 | Over-max-length cursor | Rejected cheaply before heavy work |
+| 12 | Tenant A's cursor with tenant B's token | Never returns A's data |
+| 13 | Caller permissions revoked between pages | Next page reauthorizes and blocks |
+| 14 | Caller changes app/client scope | Cursor unusable outside scope |
+| 15 | Insert order newer than cursor | Does not scramble subsequent pages |
+| 16 | Order changes status mid-traversal | Matches live consistency policy; no false snapshot claim |
+| 17 | Order deleted between pages | No crash; cursor resolves per policy |
+| 18 | Multiple items share timestamp | No skips or duplicates from ties |
+| 19 | Microsecond timestamps | Precision preserved in cursor |
+| 20 | Collation/ID comparison varies across nodes | Detected or kept consistent by policy |
+| 21 | Two API instances read same cursor | Identical semantics and token support |
+| 22 | Rolling deploy of new token version | Old servers tolerate within documented overlap |
+| 23 | DB replica lag | Does not promise stronger consistency than actual |
+| 24 | Query backend timeout | Error returned; never fake `200 []` |
+| 25 | Stuck cursor repeating same token | Contract test catches infinite loop |
 | 26 | Page items > limit | Contract failure |
-| 27 | hasMore true nhưng nextCursor null | Contract failure |
-| 28 | hasMore false nhưng nextCursor non-null | Contract failure theo ca này |
-| 29 | Count nếu được bổ sung | Không lộ tổng toàn hệ thống |
-| 30 | Full export cần snapshot | Dùng workflow phù hợp, không nhầm live list |
+| 27 | `hasMore=true` with `nextCursor=null` | Contract failure |
+| 28 | `hasMore=false` with non-null `nextCursor` | Contract failure in this case |
+| 29 | Counts if added | Never leaks system-wide totals |
+| 30 | Full export needing snapshot | Uses dedicated workflow, not live list |
 
+## 32. Security and Abuse Testing: Don't Test Only Valid Data
 
-## 32. Test bảo mật và khả năng chống lạm dụng: đừng chỉ thử dữ liệu đúng
+Collection queries can be abused via ID probing, filter tampering, forged cursors, or forcing massive scans. Tests must inspect **both responses and side effects/telemetry**, not status codes alone.
 
-Truy vấn collection có thể bị khai thác qua việc dò ID, thay filter, tạo các cursor giả hoặc ép backend scan dữ liệu lớn. Các test cần quan sát **response và side effects/telemetry**, không chỉ status.
+| # | Input or condition | Expected result |
+| --- | --- | --- |
+| 1 | Missing or invalid token/credentials | `401` or policy-compliant auth rejection |
+| 2 | Valid token lacking `orders:list` | `403`/policy; returns no page |
+| 3 | Tenant B supplies tenant A's `warehouseId` | Returns no items or unauthorized metadata |
+| 4 | Tenant A's cursor in session B | Cannot continue reading A's set |
+| 5 | Permission revoked after page 1 | Page 2 reauthorizes rather than trusting old cursor |
+| 6 | Unauthorized `customerId` filter | Cannot serve as a membership oracle |
+| 7 | Sort/filter on undeclared PII column | Rejected without leaking info |
+| 8 | `status=READY OR 1=1` | Never interpolated into SQL |
+| 9 | Base64 cursor with spoofed tenant | Blocked by integrity check and authz |
+| 10 | Deeply nested or huge cursor payload | Rejected at cap before resource exhaustion |
+| 11 | Expensive filters or huge time range | Rejected or routed to export per contract |
+| 12 | One caller fires heavy concurrent queries | Quotas/concurrency guards protect other callers |
+| 13 | Cache key missing tenant/scope/cursor | Test catches cross-user response leakage |
+| 14 | Conditional 304 after revocation | Cannot reuse prior permission |
+| 15 | Raw URL containing customer data | Logging/analytics exclude sensitive scope |
+| 16 | Invalid cursor error body | Never echoes token, signature details, or SQL |
+| 17 | Same route across multiple versions | Metrics and API behaviors stay separated |
+| 18 | Gateway limit differs from origin | Public contract verified at edge |
+| 19 | Slow query execution cancelled | DB transactions/connections released promptly |
+| 20 | Request flood triggering 429 | Does not exhaust quotas of other legitimate callers |
 
-| # | Đầu vào hoặc điều kiện | Kỳ vọng |
-|---|---|---|
-| 1 | Không token/credential không hợp lệ | `401` hoặc behavior xác thực đúng policy |
-| 2 | Token đúng nhưng thiếu `orders:list` | `403`/policy, không trả trang |
-| 3 | Tenant B dùng `warehouseId` của tenant A | Không trả item hoặc metadata ngoài quyền |
-| 4 | Dùng cursor của tenant A trong session B | Không đọc tiếp tập A |
-| 5 | Quyền bị thu hồi sau trang 1 | Trang 2 reauthorize, không dựa vào token cursor cũ |
-| 6 | Filter `customerId` ngoài quyền | Không trở thành membership oracle |
-| 7 | Sort/filter vào cột PII không khai báo | Reject mà không rò thông tin |
-| 8 | `status=READY OR 1=1` | Không bị nối thành SQL |
-| 9 | Cursor base64 chứa tenant giả | Integrity check và authz bảo vệ |
-| 10 | Cursor chứa payload rất sâu/rất dài | Reject theo giới hạn trước khi gây resource exhaustion |
-| 11 | Nhiều filters đắt hoặc time range rất rộng | Reject/route export theo hợp đồng |
-| 12 | Một caller tạo nhiều concurrent queries nặng | Quota/concurrency guard bảo vệ các callers khác |
-| 13 | Cache key thiếu tenant/scope/cursor | Test phát hiện cross-user response leak |
-| 14 | Conditional 304 sau revoke | Không tái sử dụng quyền cũ |
-| 15 | Raw URL chứa customer data | Logging/analytics policy không ghi trái phạm vi |
-| 16 | Error response của cursor sai | Không echo token, signature detail hoặc SQL |
-| 17 | Cùng tên route nhiều versions | Không lẫn phân loại metrics/API behavior |
-| 18 | Gateway limit khác origin | Public contract được kiểm tại edge |
-| 19 | Thực thi từ query chậm bị cancel | Không giữ DB transaction/connection vô hạn |
-| 20 | Lặp request gây 429 | Không làm sai quota cho caller hợp lệ khác |
+### 32.1. Where to authorize count or facet queries
 
-### 32.1. Kiểm quyền ở đâu cho query có count hoặc facet?
-
-Nếu API bổ sung:
+If the API adds facets:
 
 ```json
 {
@@ -1697,56 +1694,56 @@ Nếu API bổ sung:
 }
 ```
 
-thì **facet counts cũng là dữ liệu**. Chúng phải tính từ tập đã được phép đọc, tránh để những con số phản ánh đơn của tenant khác. Việc không hiển thị field nhạy cảm trong `items` chưa đủ bảo vệ.
+**facet counts are also data**. Compute them strictly over the authorized set so counts never reflect another tenant's orders. Hiding sensitive fields in `items` alone is insufficient.
 
-### 32.2. Kiểm thử với cache và cursor thực sự
+### 32.2. Test with real caches and real cursors
 
-Các unit tests thường gọi handler với một identity giả đã hợp lệ; chúng không bắt được lỗi gateway/cache. Cần ít nhất một bộ integration tests qua public routing với hai tenant synthetic và cursor thực do server cấp, rồi đổi credential, filter, quyền và conditionals.
+Unit tests often inject a pre-authorized mock identity and miss gateway/cache bugs. Run integration tests through public routing using two synthetic tenants and real server-issued cursors, mutating credentials, filters, permissions, and conditional headers.
 
-### 32.3. Không dùng dữ liệu thật để kiểm security
+### 32.3. Never use real production data for security tests
 
-Test phải tạo tenant và orders giả, làm sạch kết quả và không dùng email/token thực trong fixtures công khai. Đối với test liên quan PII, chỉ chứa dữ liệu tổng hợp theo chính sách cho phép.
+Seed synthetic tenants and orders, clean up afterward, and never commit real emails or tokens into public fixtures. Any PII-shaped fixtures must use synthetic data per policy.
 
-## 33. Kiểm thử tải và vận hành: đúng nhưng có dùng được không?
+## 33. Load and Operational Testing: Correctness Under Scale
 
-Một endpoint có thể cho đúng kết quả ở 10 bản ghi nhưng không chịu được 1 triệu bản ghi và 500 requests/giây.
+An endpoint that works on 10 rows can collapse at 1 million rows and 500 requests/second.
 
-### 33.1. Phép thử và kết quả nên đo
+### 33.1. Scenarios and metrics to observe
 
-| Kịch bản | Điều cần quan sát |
-|---|---|
-| Trang đầu filter phổ biến | p95 latency, index selectivity, rows examined |
-| Trang thứ 1000 tương đương keyset | Latency có tăng tuyến tính theo độ sâu không? |
-| Filter không có kết quả | Query time và scan cost |
-| Warehouse có 90% toàn bộ orders | Hot partition và index/lock contention |
-| Nhiều tenants cùng truy vấn | Công bằng, isolation và quota |
-| Cursor bị sai liên tục | Chi phí validate trước DB và error rate |
-| `limit=1` so với `limit=200` | Response bytes, CPU, memory và tail latency |
-| 50 concurrent expensive GETs | Pool saturation, cancellation và load shedding |
-| DB failover/read replica lag | Behavior tương thích consistency policy |
-| CDN/gateway timeout | Trả lỗi rõ, không `200 []` hoặc trang cắt ngắn |
-| Mixed-version deployment | Cursor compatibility và default filter behavior |
-| Query cancellation | Không giữ session/connection sau request hết deadline |
+| Scenario | What to observe |
+| --- | --- |
+| First page with common filters | p95 latency, index selectivity, rows examined |
+| Keyset equivalent of page 1000 | Does latency stay flat or grow linearly with depth? |
+| Zero-match filters | Execution time and scan cost |
+| One warehouse holds 90% of orders | Hot partitions and index/lock contention |
+| Multi-tenant concurrent queries | Fairness, isolation, and quotas |
+| Repeated invalid cursors | Validation cost before DB and error rate |
+| `limit=1` vs. `limit=200` | Response bytes, CPU, memory, tail latency |
+| 50 concurrent expensive GETs | Pool saturation, cancellation, load shedding |
+| DB failover / read-replica lag | Behavior matches consistency policy |
+| CDN/gateway timeout | Clean error, never `200 []` or truncated page |
+| Mixed-version deployment | Cursor compatibility and default filter behavior |
+| Query cancellation | No leaked sessions/connections after request deadline |
 
-### 33.2. Tối ưu phải giữ tính đúng và quyền
+### 33.2. Optimizations must preserve correctness and security
 
-Không được bỏ permission join vì “query nhanh hơn”, thay `LIMIT 200` thành `LIMIT 10` âm thầm để giảm p99, hoặc trả data từ shared cache chưa có tenant isolation. Performance tốt nhưng sai hợp đồng không phải cải tiến.
+Never drop permission joins "to speed up the query", silently clamp `LIMIT 200` to `LIMIT 10` to improve p99, or serve from a shared cache lacking tenant isolation. Fast but contract-breaking is regression, not optimization.
 
-### 33.3. Phân loại lỗi theo nguồn
+### 33.3. Classifying errors by source
 
-- `400 INVALID_FILTER`: có thể là vấn đề DX/docs/client usage, không nhất thiết provider outage.
-- `429` trong quota đã công bố: policy response.
-- `429` xảy ra với caller hợp lệ dưới quota do overload: consumer harm theo SLO.
-- `500/503`: thường là provider failure cho eligible requests.
-- `200` nhưng thiếu items/khác sort/tenant: **correctness failure** dù status đẹp.
+- `400 INVALID_FILTER`: DX/docs/client bug, not necessarily a provider outage.
+- `429` above published quota: intended policy enforcement.
+- `429` hitting valid callers below quota due to overload: consumer harm under SLO.
+- `500/503`: provider failure for eligible requests.
+- `200` with missing items, wrong order, or wrong tenant: **correctness failure** despite green status.
 
-Metrics nên phân nhóm theo **route template, operation, region, result class và release**, không đặt raw cursor, ID hay query text làm metric labels.
+Group metrics by **route template, operation, region, result class, and release** — never put raw cursors, IDs, or query strings into metric labels.
 
-## 34. Contract tests end-to-end từ góc nhìn consumer
+## 34. End-to-End Contract Tests from the Consumer Perspective
 
-Một client tích hợp đúng cần duyệt và sử dụng kết quả có kiểm soát.
+Well-behaved clients traverse and consume results carefully.
 
-### 34.1. Kịch bản chuẩn
+### 34.1. Standard flow
 
 ```mermaid
 sequenceDiagram
@@ -1768,42 +1765,42 @@ sequenceDiagram
     G-->>C: 200 items + hasMore=false
 ```
 
-Sau hai trang, consumer kiểm:
+Across two pages, the consumer verifies:
 
-1. Tất cả items thuộc caller scope và filter.
-2. Từng trang sắp xếp `-createdAt,-id`.
-3. Toàn bộ chuỗi kết quả giảm dần theo cùng thứ tự, theo mức live consistency đã cam kết.
-4. Không có ID trùng trong fixture tĩnh.
-5. Mỗi trang `items.length <= limit`.
-6. `hasMore` và `nextCursor` nhất quán.
-7. Không có một khoảng dữ liệu fixture cố định bị bỏ sót.
-8. API không trả kết quả sai khi token/permission thay đổi.
-9. Lỗi/timing được client xử lý theo contract.
-10. Client không suy từ `hasMore=false` rằng database không bao giờ có order mới.
+1. All items belong to the caller's scope and filters.
+2. Each page is sorted `-createdAt,-id`.
+3. The combined sequence descends monotonically under the promised live consistency.
+4. Zero duplicate IDs on a static fixture.
+5. Every page satisfies `items.length <= limit`.
+6. `hasMore` and `nextCursor` remain consistent.
+7. No segment of a static fixture is skipped.
+8. Changing tokens/permissions blocks unauthorized data.
+9. Errors and timing obey the contract.
+10. Clients never infer from `hasMore=false` that no future orders will arrive.
 
-### 34.2. Test riêng dữ liệu tĩnh và dữ liệu biến động
+### 34.2. Testing static vs. mutating datasets separately
 
-Đối với dataset **tĩnh**, kiểm chính xác chuỗi IDs bằng golden fixtures. Với dataset **live**, kiểm những invariant hợp đồng vẫn đúng (quyền, thứ tự per-page, seek progression, chính sách snapshot), không ép kết quả bằng một snapshot giả nếu service không hứa.
+Against **static** fixtures, assert exact ID sequences with golden outputs. Against **live** mutating datasets, assert contract invariants (permissions, per-page ordering, cursor progression, consistency policy) rather than forcing false snapshot equality.
 
-### 34.3. Bắt lỗi frontend/SDK
+### 34.3. Catching frontend/SDK bugs
 
-Một số lỗi consumer:
+Common consumer mistakes:
 
-- Dùng lại cursor nhưng quên gửi `status`/`warehouseId`.
-- Chuyển query từ `status=READY` sang `PACKING` mà không reset cursor.
-- Coi `items.length < limit` là trang cuối dù server đã cung cấp `hasMore`.
-- Coi response `200 []` là “không có quyền”, thay vì kết quả rỗng hợp lệ.
-- Retry vô hạn `400 INVALID_CURSOR` thay vì bắt đầu query mới.
-- Lưu raw cursor vào analytics hoặc URL chia sẻ công khai.
-- Nối các trang live như kết quả đối soát chính xác.
-- Tích toàn bộ items vào RAM khi người dùng chỉ xem một trang.
-- Không giới hạn số request khi một response sai làm cursor lặp.
+- Reusing a cursor while forgetting to pass `status`/`warehouseId`.
+- Switching from `status=READY` to `PACKING` without resetting the cursor.
+- Assuming `items.length < limit` means last page despite `hasMore`.
+- Treating `200 []` as "unauthorized" instead of a valid empty match.
+- Infinitely retrying `400 INVALID_CURSOR` instead of restarting the query.
+- Logging raw cursors into analytics or shareable public URLs.
+- Stitching live pages together as a guaranteed reconciliation report.
+- Buffering all items in RAM when users view one page at a time.
+- Omitting request budgets when a buggy server repeats the same cursor.
 
-**Chất lượng tích hợp là trách nhiệm của cả producer và consumer**, với hợp đồng đủ cụ thể để hai bên kiểm thử độc lập.
+**Integration quality is a shared responsibility of producer and consumer**, backed by a contract specific enough for independent testing.
 
-## 35. Rà soát thiết kế: một bản ghi quyết định có thể dùng trong review
+## 35. Design Review: A Decision Record Template
 
-Một đội nên có **Decision Record** cho những lựa chọn ảnh hưởng consumer:
+Document consumer-facing choices in a **Decision Record**:
 
 ```text
 Decision ID: ORDERS-QUERY-001
@@ -1848,117 +1845,117 @@ Validation:
   authz tests, cursor race tests and edge smoke checks
 ```
 
-Những tên và con số là giả định của ca học. Điều có giá trị là **mỗi lựa chọn có lý do, phương án thay thế, rủi ro và cách kiểm chứng**.
+Names and numbers are lesson assumptions. What matters is capturing **rationale, alternatives, risks, and verification** for each choice.
 
-### 35.1. Những câu hỏi của reviewer
+### 35.1. Reviewer questions
 
-- User journey nào chưa được hỗ trợ bởi bộ filter hiện tại?
-- Có phải field nào cũng được tìm kiếm/sort không? Vì sao?
-- Một thứ tự nhất quán được bảo đảm thế nào khi timestamps trùng?
-- Cursor có thể lộ tenant/PII hoặc được dùng như credential không?
-- `limit`/date range có đủ bảo vệ tài nguyên khi query có joins và filters thưa?
-- Điều gì xảy ra khi data thay đổi giữa hai trang?
-- Nếu consumer cần đúng **toàn bộ** dữ liệu trong một kỳ, workflow nào đáp ứng?
-- Có thể kiểm chứng lỗi cursor expired/invalid mà không đoán nội dung token không?
-- Có cặp consumer được hỗ trợ nào phụ thuộc vào default sort/page size cũ?
-- Cấu hình gateway/cache có làm thay public contract không?
+- Which user journeys are unsupported by the current filters?
+- Should every field be searchable/sortable? Why or why not?
+- How is deterministic ordering guaranteed on duplicate timestamps?
+- Could cursors leak tenant/PII or act as credentials?
+- Do `limit` and date ranges protect resources when joins and sparse filters combine?
+- What happens when data mutates between two pages?
+- When consumers need **every** record in a period, which workflow handles it?
+- Can expired/invalid cursor errors be tested without guessing token internals?
+- Do any supported consumers depend on an old default sort or page size?
+- Do gateway/cache configurations alter the public contract?
 
-## 36. Anti-patterns: mẫu sai và cách sửa
+## 36. Anti-Patterns: Bad Patterns and Fixes
 
-### 36.1. Lấy một trang trước rồi lọc quyền
-
-```text
-Sai: SELECT global LIMIT 50 → filter tenant in memory.
-Đúng: scope by trusted tenant/permissions → filter → order → LIMIT.
-```
-
-Hậu quả của cách sai: trang có ít items hơn, next cursor sai, count rò dữ liệu.
-
-### 36.2. Chỉ sort theo timestamp
+### 36.1. Paginating before filtering permissions
 
 ```text
-Sai: ORDER BY created_at DESC
-Đúng: ORDER BY created_at DESC, id DESC
-      với tie-breaker unique và seek predicate tương ứng.
+Wrong: SELECT global LIMIT 50 → filter tenant in memory.
+Right: scope by trusted tenant/permissions → filter → order → LIMIT.
 ```
 
-Hậu quả của cách sai: các item cùng timestamp bị bỏ sót hoặc trùng khi đi trang.
+Consequence: short pages, broken next cursors, leaked counts.
 
-### 36.3. Bỏ qua cursor mismatch
+### 36.2. Sorting only by timestamp
 
 ```text
-Sai: cursor READY được dùng tiếp với status=SHIPPED.
-Đúng: verify normalized query fingerprint, scope and expiry.
+Wrong: ORDER BY created_at DESC
+Right: ORDER BY created_at DESC, id DESC
+       with unique tie-breaker and matching seek predicate.
 ```
 
-Hậu quả: kết quả khó giải thích, có thể rò thông tin ngoài tập query.
+Consequence: items with matching timestamps are skipped or duplicated across pages.
 
-### 36.4. Chặn trang ở giới hạn nội bộ nhưng báo đã hết
+### 36.3. Ignoring cursor mismatches
 
 ```text
-Sai: hard stop after 10,000 items → hasMore=false dù vẫn còn.
-Đúng: contract max traversal rõ + lỗi/continuation/async export.
+Wrong: READY cursor reused with status=SHIPPED.
+Right: verify normalized query fingerprint, scope and expiry.
 ```
 
-Hậu quả: consumer tin rằng dữ liệu đã đầy đủ trong khi bị cắt.
+Consequence: unpredictable pages, potential out-of-scope leakage.
 
-### 36.5. Trả 200 [] khi database timeout
+### 36.4. Stopping at an internal limit while claiming end-of-list
 
 ```text
-Sai: catch all exceptions → return {items:[],hasMore:false}
-Đúng: classify errors, return 503/appropriate failure with recovery.
+Wrong: hard stop after 10,000 items → hasMore=false despite remaining rows.
+Right: explicit max traversal contract + error/continuation/async export.
 ```
 
-Hậu quả: dashboard/xuất báo cáo bị thiếu dữ liệu mà không ai biết là lỗi.
+Consequence: consumers believe data is complete when it was silently truncated.
 
-### 36.6. Tính tổng count trước quyền
+### 36.5. Returning `200 []` on database timeout
 
 ```text
-Sai: SELECT COUNT(*) FROM all_orders;
-Đúng: COUNT only within authorized, filtered scope, or omit.
+Wrong: catch all exceptions → return {items:[],hasMore:false}
+Right: classify errors, return 503/appropriate failure with recovery.
 ```
 
-Hậu quả: leak volume của người dùng khác và query đắt.
+Consequence: dashboards and reports silently miss orders with no error signal.
 
-### 36.7. Dùng một GET để stream mọi record
+### 36.6. Counting before authorization
 
 ```text
-Sai: GET /orders?limit=1000000 rồi trả hàng GB dữ liệu.
-Đúng: interactive pagination; async export with snapshot if needed.
+Wrong: SELECT COUNT(*) FROM all_orders;
+Right: COUNT only within authorized, filtered scope, or omit.
 ```
 
-Hậu quả: timeout, memory pressure, inconsistent traversal.
+Consequence: leaks system-wide volumes and runs expensive queries.
 
-### 36.8. Nhận mọi filter/sort
+### 36.7. Using one GET to stream every record
 
 ```text
-Sai: sort=<raw SQL expression>, filter=<JSON-to-SQL arbitrary tree>
-Đúng: explicit allowlist, typed predicates, bounded query complexity.
+Wrong: GET /orders?limit=1000000 returning GBs of data.
+Right: interactive pagination; async export with snapshot if needed.
 ```
 
-Hậu quả: SQL injection, data probing, resource abuse.
+Consequence: timeouts, memory pressure, inconsistent traversal.
 
-### 36.9. Tự cho rằng cursor = snapshot
+### 36.8. Accepting arbitrary filters and sorts
 
 ```text
-Sai: "Using cursor guarantees no missing records during edits."
-Đúng: document live/seek consistency; snapshot needs own mechanism.
+Wrong: sort=<raw SQL expression>, filter=<JSON-to-SQL arbitrary tree>
+Right: explicit allowlist, typed predicates, bounded query complexity.
 ```
 
-Hậu quả: đối soát sai khi records đổi status hoặc bị xóa.
+Consequence: SQL injection, data probing, resource abuse.
 
-### 36.10. Chỉ đo success bằng HTTP 200
+### 36.9. Assuming cursor equals snapshot
 
 ```text
-Sai: 99.99% HTTP 200 means pagination contract is correct.
-Đúng: test correctness, permissions, order, cursor and latency.
+Wrong: "Using cursor guarantees no missing records during edits."
+Right: document live/seek consistency; snapshot needs its own mechanism.
 ```
 
-Hậu quả: API nhanh nhưng trả sai tập dữ liệu vẫn đạt chỉ số.
+Consequence: inaccurate reconciliation when records change status or are deleted.
 
-## 37. Bài tập tình huống tổng hợp: đánh giá API của một đội khác
+### 36.10. Measuring success solely by HTTP 200
 
-Một nhóm đề xuất thay API trong ca học bằng phiên bản sau:
+```text
+Wrong: 99.99% HTTP 200 means pagination contract is correct.
+Right: test correctness, permissions, order, cursor and latency.
+```
+
+Consequence: a fast API returning the wrong dataset still passes metrics.
+
+## 37. Synthesis Exercise: Reviewing Another Team's Query API
+
+A team proposes replacing this lesson's API with:
 
 ```http
 GET /v1/orders?tenantId=t_9&status=READY&sort=createdAt&limit=10000&page=5 HTTP/1.1
@@ -1966,65 +1963,65 @@ Host: api.example.test
 Authorization: Bearer <access_token>
 ```
 
-Họ đưa ra những quyết định:
+Their design decisions:
 
-1. Tenant ID lấy trực tiếp từ query parameter `tenantId`.
-2. SQL dùng `SELECT *` vì “client có thể bỏ những field không cần”.
-3. Dùng `ORDER BY created_at DESC`, không tie-breaker.
-4. Dùng `OFFSET page*limit` với page bắt đầu từ 1 nhưng không công bố rõ.
-5. Nếu `limit` lớn hơn 500, tự clamp về 500 và vẫn trả metadata theo giá trị client yêu cầu.
-6. Đối với kho không có quyền, lấy từ DB trước rồi filter trong code.
-7. Bỏ qua các unknown query parameters để “dễ mở rộng”.
-8. Trả `totalCount` toàn hệ thống để UI tính số trang.
-9. Khi DB query timeout, trả `200 {"items":[]}`.
-10. Mọi response được cache public 60 giây bằng key chỉ chứa path.
-11. Consumer được khuyên tải toàn bộ 1 triệu đơn bằng cách lặp trang số.
-12. API docs chỉ có happy path 200, không có errors hoặc độ mới dữ liệu.
-13. Cho `sort=customerEmail` mà không kiểm quyền.
-14. Đếm request success ratio từ application handler, không đo gateway timeout.
-15. Không có test khi timestamp trùng hoặc dữ liệu đổi giữa các trang.
-16. Khi bug xuất hiện, team dự định đổi sort mặc định mà không nâng API contract.
+1. Take tenant ID directly from query parameter `tenantId`.
+2. SQL uses `SELECT *` because "clients can ignore fields they don't need."
+3. Use `ORDER BY created_at DESC` with no tie-breaker.
+4. Use `OFFSET page*limit` with 1-based pages, undocumented.
+5. If `limit > 500`, clamp to 500 while echoing the client's requested value in metadata.
+6. For unauthorized warehouses, fetch from DB first and filter in code.
+7. Ignore unknown query parameters for "extensibility."
+8. Return system-wide `totalCount` so the UI can compute page counts.
+9. On DB timeout, return `200 {"items":[]}`.
+10. Publicly cache every response for 60 seconds keyed by path alone.
+11. Advise consumers to download all 1 million orders by looping page numbers.
+12. Docs show only happy-path 200, omitting errors and freshness.
+13. Allow `sort=customerEmail` with no permission check.
+14. Measure request success ratio inside the app handler, ignoring gateway timeouts.
+15. No tests for duplicate timestamps or mutating data between pages.
+16. When bugs appear, plan to change default sort without bumping the API contract.
 
-### Bài tập
+### Tasks
 
-1. Xác định **ít nhất 12 lỗi thiết kế**, phân loại theo bảo mật, dữ liệu, HTTP, compatibility, performance và reliability.
-2. Chọn lại tập filters phù hợp ba consumer đã nêu ở mục 2.
-3. Giải thích vì sao `ORDER BY created_at DESC` chưa đủ để phân trang cursor.
-4. Viết request/response ví dụ có `limit` và `nextCursor`.
-5. Định nghĩa ngữ nghĩa ranh giới `createdFrom`/`createdBefore` bằng hai timestamps.
-6. Đề xuất chính sách unknown/duplicate/invalid query parameters.
-7. Với hai tenants cùng biết một warehouse ID, giải thích cách kiểm quyền trước paging/count.
-8. So sánh offset với keyset cho các thao tác duyệt trang sâu.
-9. Nêu sự khác biệt giữa live pagination và snapshot export.
-10. Viết logic `limit+1` và chọn item dùng để tạo cursor.
-11. Trình bày chính sách lỗi khi cursor hết hạn hoặc bị dùng sai filter.
-12. Nêu những indexes cần benchmark và trường hợp query plan có thể chậm.
-13. Lập một ma trận **ít nhất 15 contract tests**, gồm security và concurrency.
-14. Đề xuất SLI/SLO cùng guardrails để phát hiện kết quả đúng/sai.
-15. Phân tích kế hoạch rollout nếu hệ thống đã có clients dùng `page=5`.
+1. Identify **at least 12 design flaws**, grouped by security, data, HTTP, compatibility, performance, and reliability.
+2. Redesign filters matching the three consumers in Section 2.
+3. Explain why `ORDER BY created_at DESC` fails cursor pagination.
+4. Write a sample request/response with `limit` and `nextCursor`.
+5. Define boundary semantics for `createdFrom`/`createdBefore` using two timestamps.
+6. Propose a policy for unknown, duplicate, and invalid query parameters.
+7. If two tenants know the same warehouse ID, explain how permissions are checked prior to paging/counting.
+8. Compare offset vs. keyset for deep page traversals.
+9. Explain the difference between live pagination and snapshot export.
+10. Write `limit+1` logic and identify which item produces the cursor.
+11. State the error policy when a cursor expires or is paired with altered filters.
+12. List indexes to benchmark and query shapes that may degrade.
+13. Build a matrix of **at least 15 contract tests**, including security and concurrency.
+14. Propose SLIs/SLOs with correctness guardrails.
+15. Outline a rollout plan if existing clients already rely on `page=5`.
 
-## 38. Gợi ý lời giải và trade-off
+## 38. Suggested Solutions and Trade-Offs
 
-### 38.1. Mười hai nhận xét đầu tiên cần phát hiện
+### 38.1. First twelve findings to catch
 
-- **Tenant ID từ query:** không đáng tin, có nguy cơ IDOR/BOLA. Dùng scope đã xác thực.
-- **SELECT *:** body không được kiểm soát kích thước và field-level authorization, có thể lộ PII.
-- **Thiếu tie-breaker:** thứ tự giữa timestamps trùng không xác định.
-- **OFFSET deep pages:** tốn chi phí và có thể trượt vị trí khi insert/delete.
-- **Clamping không công bố:** phản hồi không đúng yêu cầu đã ghi trong metadata.
-- **Authorization sau LIMIT:** trang sai và có thể leak count/cursor.
-- **Unknown parameter bị bỏ qua:** typo có thể tạo query khác ý định caller.
-- **Total count toàn hệ thống:** leak quy mô và gây query nặng.
-- **Timeout thành empty result:** false success nghiêm trọng.
-- **Shared cache chỉ theo path:** rò dữ liệu giữa filter/tenant/users.
-- **Duyệt 1 triệu records bằng list:** hiệu năng và consistency không đáp ứng export.
-- **Docs không có lỗi/limits:** consumer không biết phục hồi.
-- **Sort theo email:** có thể lộ thông tin nhạy cảm.
-- **Handler-only metrics:** bỏ sót lỗi gateway người dùng thấy.
-- **Không test dữ liệu biến động:** không chứng minh pagination contract.
-- **Đổi default không qua review:** có thể breaking với SDK/client cũ.
+- **Tenant ID from query:** untrusted; IDOR/BOLA risk. Derive from authenticated scope.
+- **`SELECT *`:** unbounded payload sizes and broken field-level auth, leaking PII.
+- **Missing tie-breaker:** nondeterministic ordering across equal timestamps.
+- **Deep `OFFSET`:** costly scans and positional drift on inserts/deletes.
+- **Silent clamping:** response metadata contradicts actual returned limit.
+- **Post-LIMIT authz:** short pages and leaked counts/cursors.
+- **Ignored unknown params:** typos silently run unintended queries.
+- **System-wide `totalCount`:** leaks global scale and adds heavy queries.
+- **Timeout turned into empty result:** dangerous false success.
+- **Path-only shared cache:** leaks data across filters, tenants, and users.
+- **List-looping 1M records:** fails both performance and export consistency.
+- **Docs omit errors/limits:** consumers cannot recover cleanly.
+- **Sorting by email:** leaks sensitive ordering info.
+- **Handler-only metrics:** misses edge/gateway timeouts seen by users.
+- **No mutation/tie tests:** pagination contract remains unproven.
+- **Unreviewed default sort change:** breaks legacy SDKs/clients.
 
-### 38.2. Một thiết kế cân bằng hơn
+### 38.2. A more balanced design
 
 ```http
 GET /v1/orders?status=READY&warehouseId=wh_17&createdFrom=2026-11-01T00%3A00%3A00Z&createdBefore=2026-12-01T00%3A00%3A00Z&limit=50 HTTP/1.1
@@ -2051,128 +2048,128 @@ Authorization: Bearer <access_token>
 }
 ```
 
-Mẫu chỉ có một item và `hasMore=false` là **fixture một phần tử**, không đại diện trường hợp còn nhiều trang. Một fixture khác cần trả `hasMore=true` và cursor dùng được.
+A single-item response with `hasMore=false` is a **one-element fixture**, not representative of multi-page cases. Add a separate fixture returning `hasMore=true` with a usable cursor.
 
-### 38.3. Lựa chọn và giới hạn phải được giải thích
+### 38.3. Choices and bounds must be justified
 
-- **Default 50, max 200:** bảo vệ size/CPU; đo với workload thực.
-- **Một sort mặc định:** đơn giản và ổn định, có unique tie-breaker.
-- **Cursor live:** tốt cho UI, không bảo đảm snapshot khi data đổi.
-- **Export async:** giải quyết kỳ đối soát với snapshot/retention.
-- **No totalCount:** tránh chi phí/count leak, thêm sau khi có nhu cầu đã thẩm định.
-- **Strict request validation:** tránh typo âm thầm; muốn chuyển policy phải xét client cũ.
-- **Tenant scope authoritative:** áp permission trong DB query và kết quả.
-- **Cache private/no-store:** đơn giản cho dữ liệu cá nhân; tối ưu cache sau nếu có bằng chứng an toàn.
+- **Default 50, max 200:** bounds size/CPU; validate with real workloads.
+- **Single default sort:** simple and stable with unique tie-breaker.
+- **Live cursor:** good for UIs; promises no snapshot on mutating data.
+- **Async export:** solves exact period reconciliation with snapshots/retention.
+- **No `totalCount`:** avoids cost and count leaks; add only for validated needs.
+- **Strict request validation:** catches silent typos; consider legacy clients before tightening existing APIs.
+- **Authoritative tenant scope:** enforce permissions inside DB queries and results.
+- **Private/no-store cache:** safe default for personal data; optimize caching later only with proven isolation.
 
-### 38.4. Vấn đề tương thích nếu API đã tồn tại
+### 38.4. Compatibility if the API already exists
 
-Nếu clients đang dùng `page=5`, không thể tùy tiện xóa `page` và chuyển sang `cursor` mà không có migration. Có thể:
+If clients already call `page=5`, you cannot abruptly drop `page` for `cursor` without a migration plan:
 
-1. Duy trì v1 offset theo hỗ trợ đã cam kết trong thời hạn chuyển đổi.
-2. Thêm v2 cursor hoặc capability opt-in rõ ràng.
-3. Viết migration guide với ví dụ SDK lấy `nextCursor`.
-4. Kiểm consumer-driven contracts cho clients được hỗ trợ.
-5. Đo usage `page` vs `cursor` bằng metrics có thể chấp nhận về privacy.
-6. Khi hết thời hạn deprecation, sunset v1 theo policy đã công bố.
-7. Đảm bảo data/security filters tương đương trong cả hai versions.
-8. Không dùng fallback tự trả cursor mà thiếu metadata của contract cũ.
+1. Maintain v1 offset under committed support over the transition window.
+2. Introduce v2 cursors or an explicit opt-in capability.
+3. Publish a migration guide with SDK examples using `nextCursor`.
+4. Run consumer-driven contract tests for supported clients.
+5. Track `page` vs. `cursor` usage via privacy-safe metrics.
+6. Sunset v1 after the deprecation period per published policy.
+7. Ensure equivalent data and security filters across both versions.
+8. Never fall back by returning cursors without the old contract's required metadata.
 
-**Kết quả design review phải có kế hoạch cho những consumers đang tồn tại**, không chỉ kiến trúc đích của team.
+**A design review must plan for existing consumers**, not only the team's target architecture.
 
-## 39. Rubric rà soát chất lượng thiết kế API truy vấn
+## 39. Quality Review Rubric for Query API Design
 
-Một rubric có thể dùng trong workshop hoặc review trước khi triển khai:
+A rubric for workshops or pre-implementation reviews:
 
-| Nhóm đánh giá | Trọng số gợi ý | Bằng chứng cần có |
-|---|---:|---|
-| **Đúng nhu cầu và ngữ nghĩa filter** | 20 | Consumer journeys, typed filters, temporal boundaries, errors |
-| **Authorization và privacy** | 25 | Trusted tenant scope, row/field/filter permissions, negative tests |
-| **Pagination và consistency** | 20 | Stable sort, cursor binding/expiry, hasMore, live vs snapshot |
-| **Performance và giới hạn** | 15 | Max size/range, indexes, plans, quota, load tests |
-| **Hợp đồng HTTP/OpenAPI và DX** | 10 | Spec, examples, errors, SDK instructions, backward compatibility |
-| **Vận hành và testability** | 10 | Metrics/SLI, synthetic tests, runbooks, rollout/rollback |
-| **Tổng** | **100** |  |
+| Evaluation area | Suggested weight | Required evidence |
+| --- | ---: | --- |
+| **Requirement fit and filter semantics** | 20 | Consumer journeys, typed filters, time boundaries, errors |
+| **Authorization and privacy** | 25 | Trusted tenant scope, row/field/filter permissions, negative tests |
+| **Pagination and consistency** | 20 | Stable sort, cursor binding/expiry, `hasMore`, live vs. snapshot |
+| **Performance and limits** | 15 | Max size/range, indexes, query plans, quotas, load tests |
+| **HTTP/OpenAPI contract and DX** | 10 | Spec, examples, errors, SDK guidance, backward compatibility |
+| **Operations and testability** | 10 | Metrics/SLIs, synthetic tests, runbooks, rollout/rollback |
+| **Total** | **100** | |
 
-Trọng số này là **công cụ đào tạo**, không phải chuẩn ngành. Một thiết kế có 95/100 nhưng **lộ dữ liệu tenant** hoặc không thể bảo vệ truy vấn khỏi abuse vẫn có thể bị **chặn phát hành**; không cho phép điểm cao ở tài liệu bù cho lỗi bảo mật nghiêm trọng.
+Weights are a **training aid**, not an industry standard. A design scoring 95/100 that **leaks tenant data** or leaves queries unprotected against abuse is still a **release blocker**; high doc scores never compensate for critical security flaws.
 
-### Điều kiện “must pass” ngoài điểm số
+### Mandatory pass gates beyond score
 
-- Không có truy cập chéo tenant ngoài quyền.
-- Không để filter/count/cursor trở thành membership oracle ngoài chính sách.
-- Query không bị SQL injection hoặc thực thi expression tùy ý.
-- Không có `200` rỗng giả khi backend timeout.
-- Cursor không thể bị giả mạo/đổi scope.
-- Pagination trả đúng thứ tự, metadata và giới hạn.
-- Có đường phục hồi cho lỗi cursor/quota và migration cho breaking change.
-- Load test chứng minh các truy vấn được hỗ trợ hoạt động trong ngân sách.
-- Có test cho ranh giới thời gian, null, timestamp tie và data mutation.
-- Có owner cho contract, quota, security và vận hành.
+- Zero unauthorized cross-tenant access.
+- Filters, counts, and cursors cannot act as membership oracles outside policy.
+- Zero SQL injection or arbitrary expression execution.
+- No fake empty `200` on backend timeout.
+- Cursors cannot be forged or swapped across scopes.
+- Pagination preserves ordering, metadata, and limits.
+- Recovery paths exist for expired/invalid cursors and migrations for breaking changes.
+- Load tests prove supported queries operate within budget.
+- Tests cover time boundaries, nulls, timestamp ties, and data mutations.
+- Named owners exist for contract, quotas, security, and operations.
 
-## 40. Checklist trước khi phát hành API truy vấn
+## 40. Pre-Release Checklist for Query APIs
 
-- [ ] Consumer journeys được xác định bằng nhiệm vụ, không chỉ nhu cầu “list tất cả”.
-- [ ] Endpoint collection dùng method/URI nhất quán với ngữ nghĩa đọc.
-- [ ] Các filter được allowlist, typed và có quyền tương ứng.
-- [ ] Có định nghĩa AND/OR, exact/range/search và cách kết hợp filter.
-- [ ] Khoảng thời gian dùng biên inclusive/exclusive và timezone rõ.
-- [ ] Missing, empty, null-string, duplicate và unknown query params có policy.
-- [ ] Query tối thiểu không filter có default/range rõ và được benchmark.
-- [ ] Tenant/principal scope lấy từ nguồn xác thực, không tin header/query tùy ý.
-- [ ] Authorization được áp trước limit/pagination/count.
-- [ ] Không cho filter/sort/count theo field nhạy cảm nếu chưa có quyền.
-- [ ] Sort được allowlist và có unique deterministic tie-breaker.
-- [ ] Cursor lưu đủ seek position và dùng cùng collation/precision với DB.
-- [ ] Cursor opaque, integrity-protected, có expiry và version hỗ trợ.
-- [ ] Cursor được ràng buộc filter, sort, tenant/scope và page policy.
-- [ ] Mỗi request dùng cursor phải được xác thực/phân quyền lại.
-- [ ] Client đổi filter phải reset cursor.
-- [ ] Có default/max page size và hành vi out-of-range rõ.
-- [ ] `limit+1` tính hasMore; cursor lấy từ item cuối đã trả.
-- [ ] `hasMore`/`nextCursor` có invariant test, không có vòng lặp vô hạn.
-- [ ] Empty result là `200 items=[]`, không dùng `404` sai nghĩa.
-- [ ] Không silently truncate tập kết quả rồi tuyên bố đã hết.
-- [ ] `totalCount` nếu có phải theo scope/filter và chi phí được quản lý.
-- [ ] Live paging khác snapshot/export được giải thích.
-- [ ] Có workflow snapshot/export cho nghiệp vụ yêu cầu toàn vẹn dữ liệu.
-- [ ] Query plan/index và permission joins được benchmark với data lớn.
-- [ ] Response item là summary bounded, không tự trả PII/nested data lớn.
-- [ ] API có giới hạn range, URL, response bytes, query time và concurrency.
-- [ ] HTTP errors, Problem Details codes và retry/backoff được công bố.
-- [ ] Không dùng 206 cho JSON page hoặc 413 cho response quá lớn.
-- [ ] Cache-Control, cursor/filter cache variants và authz được kiểm ở edge.
-- [ ] Gateway và origin có cùng giới hạn/hành vi public contract.
-- [ ] OpenAPI 3.1 có schema, examples, auth, parameters, responses phù hợp.
-- [ ] Runtime validation và code không dựa chỉ vào `default` trong schema.
-- [ ] Provider/consumer contract tests có cả negative và security cases.
-- [ ] Có fixtures nhiều timestamps trùng, biên thời gian và data đổi giữa trang.
-- [ ] Rolling deploy/versioning đã xét cursor token compatibility.
-- [ ] Có migration nếu thay offset/default sort/limit hoặc semantics cũ.
-- [ ] Logs/metrics/traces không lưu raw token, cursor hay PII không cần thiết.
-- [ ] SLI/SLO và guardrails đo đúng kết quả/lỗi gateway, không chỉ HTTP 200.
-- [ ] Có runbook, owner, canary, rollback và tài liệu phục hồi khi cursor lỗi.
-- [ ] Những giới hạn và trade-off đều được đánh giá dựa trên consumer task.
+- [ ] Consumer journeys defined by tasks, not merely "list everything."
+- [ ] Collection endpoint uses method/URI aligned with read semantics.
+- [ ] Filters allowlisted, typed, and authorized.
+- [ ] AND/OR logic, exact/range/search semantics, and filter combinations documented.
+- [ ] Time intervals specify inclusive/exclusive bounds and timezones clearly.
+- [ ] Missing, empty, literal `"null"`, duplicate, and unknown query params have clear policies.
+- [ ] Unfiltered default query has clear defaults/ranges and is benchmarked.
+- [ ] Tenant/principal scope derived from authenticated credentials, never query/header overrides.
+- [ ] Authorization applied prior to limit/pagination/count.
+- [ ] Sensitive fields disallowed in filter/sort/count without authorization.
+- [ ] Sorts allowlisted with unique deterministic tie-breakers.
+- [ ] Cursors preserve full seek position and match DB collation/precision.
+- [ ] Cursors are opaque, integrity-protected, expiring, and versioned.
+- [ ] Cursors bound to filters, sort, tenant/scope, and page policy.
+- [ ] Every cursor request re-authenticates and reauthorizes.
+- [ ] Changing filters forces resetting the cursor.
+- [ ] Default/max page sizes and out-of-range behavior defined.
+- [ ] `limit+1` drives `hasMore`; cursor derives from last returned item.
+- [ ] `hasMore`/`nextCursor` invariants tested, preventing infinite loops.
+- [ ] Empty result returns `200 items=[]`, never misusing `404`.
+- [ ] Never silently truncate results and claim end-of-list.
+- [ ] `totalCount`, if present, stays within authorized/filtered scope with bounded cost.
+- [ ] Live pagination clearly distinguished from snapshot/export.
+- [ ] Dedicated snapshot/export workflow exists when full completeness is required.
+- [ ] Query plans/indexes and permission joins benchmarked on large datasets.
+- [ ] List items are bounded summaries, avoiding PII/large nested payloads by default.
+- [ ] Caps exist for ranges, URLs, response bytes, query execution time, and concurrency.
+- [ ] HTTP errors, Problem Details codes, and retry/backoff documented.
+- [ ] Never misuse `206` for JSON pages or `413` for oversized responses.
+- [ ] `Cache-Control`, cursor/filter cache keys, and authz verified at the edge.
+- [ ] Gateway and origin enforce matching public-contract limits.
+- [ ] OpenAPI 3.1 includes accurate schemas, examples, auth, parameters, and responses.
+- [ ] Runtime validation enforces defaults rather than trusting schema `default` alone.
+- [ ] Provider/consumer contract tests include negative and security cases.
+- [ ] Fixtures include duplicate timestamps, boundary timestamps, and mutating data.
+- [ ] Rolling deploy/versioning covers cursor token compatibility.
+- [ ] Migration plan exists when changing offsets, default sort, limits, or semantics.
+- [ ] Logs/metrics/traces omit raw tokens, cursors, and unnecessary PII.
+- [ ] SLIs/SLOs and guardrails measure correctness and gateway errors, not just HTTP 200.
+- [ ] Runbooks, owners, canary checks, rollback, and cursor-error recovery docs exist.
+- [ ] All limits and trade-offs evaluated against concrete consumer tasks.
 
-## 41. Ghi nhớ
+## 41. Key Takeaways
 
-**Thiết kế API truy vấn là thiết kế hợp đồng về một tập dữ liệu, không chỉ một URL trả array.** Consumer cần biết **tập nào mình có quyền đọc, các filter loại dữ liệu thế nào, thứ tự nào ổn định, một trang chứa tối đa bao nhiêu item, và khi nào có thể tiếp tục**.
+**Designing a query API means designing a contract over a dataset, not just a URL returning an array.** Consumers need to know **which set they may read, how filters narrow it, what order stays stable, how many items fit per page, and how to continue safely**.
 
-Ba nguyên tắc quan trọng nhất:
+Three core principles:
 
-1. **Đúng và an toàn trước khi nhanh:** áp tenant/object/field authorization trước pagination/count; không cho filter/search/sort trở thành đường vòng rò dữ liệu.
-2. **Phân trang có ngữ nghĩa rõ:** sort có tie-breaker unique, cursor ràng buộc query/scope, giới hạn kết quả được công bố, `hasMore` và `nextCursor` phản ánh kết quả thật.
-3. **Không hứa snapshot khi chỉ có live cursor:** dữ liệu thay đổi giữa trang; nếu consumer cần dữ liệu đầy đủ tại một mốc để đối soát, hãy dùng snapshot/export có contract riêng.
+1. **Correct and secure before fast:** enforce tenant/object/field authorization before pagination and counts; never let filters, search, or sorting leak data.
+2. **Clear pagination semantics:** sorts need unique tie-breakers, cursors bind to query/scope, result limits are explicit, and `hasMore`/`nextCursor` reflect truth.
+3. **Never promise snapshots from live cursors:** data mutates between pages; when consumers need complete point-in-time data for reconciliation, provide a separate snapshot/export contract.
 
-Về HTTP, một truy vấn hợp lệ không có kết quả vẫn có thể trả `200` với `items=[]`; lỗi query invalid khác query timeout; pagination không cần `206 Partial Content`. Về reliability và hiệu năng, `limit`, time ranges, quotas, indexes, cursor expiry và retry là một phần quan trọng của contract, không phải chi tiết triển khai vô hình.
+In HTTP, a valid query yielding zero rows still returns `200` with `items=[]`; invalid queries differ from query timeouts; pagination does not need `206 Partial Content`. For reliability and performance, `limit`, time ranges, quotas, indexes, cursor expiry, and retries are essential parts of the contract, not invisible implementation details.
 
-Trong module `INTEGRATION_API_FUNDAMENTALS`, ca học này tổng hợp cách cân nhắc **đúng dữ liệu, đúng quyền, HTTP semantics, tương thích, hiệu năng và vận hành** để API truy vấn đáp ứng những tác vụ cụ thể của bên tích hợp và có thể được rà soát/kiểm thử trước khi đưa vào sử dụng.
+Within `INTEGRATION_API_FUNDAMENTALS`, this case study brings together **data correctness, authorization, HTTP semantics, compatibility, performance, and operations** so query APIs serve concrete integration tasks and can be thoroughly reviewed and tested before release.
 
-**Tài liệu tham khảo:**
+**References:**
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): GET, status codes, request targets và conditional requests.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): Cache-Control, private/no-store, validators và shared caches.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): error types và extension fields có cấu trúc.
-- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html): query parameters, schemas, responses, security và examples.
-- [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12): mô tả required/optional/null, arrays, enums và validation.
-- [OWASP API Security Top 10](https://owasp.org/API-Security/): Broken Object Level Authorization, resource consumption và các rủi ro API.
-- [RFC 3339 — Date and Time on the Internet](https://www.rfc-editor.org/rfc/rfc3339): format thời gian và offset.
-- [Google SRE Book — Service Level Objectives](https://sre.google/sre-book/service-level-objectives/): chọn SLI/SLO phản ánh nhu cầu consumer, hỗ trợ vận hành API.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): GET, status codes, request targets, and conditional requests.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): Cache-Control, private/no-store, validators, and shared caches.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): structured error types and extension fields.
+- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html): query parameters, schemas, responses, security, and examples.
+- [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12): required/optional/null, arrays, enums, and validation.
+- [OWASP API Security Top 10](https://owasp.org/API-Security/): Broken Object Level Authorization, unrestricted resource consumption, and API risks.
+- [RFC 3339 — Date and Time on the Internet](https://www.rfc-editor.org/rfc/rfc3339): timestamp formats and offsets.
+- [Google SRE Book — Service Level Objectives](https://sre.google/sre-book/service-level-objectives/): choosing SLIs/SLOs aligned with consumer needs to guide API operations.

@@ -1,61 +1,61 @@
-# Chuẩn hóa lỗi parse JSON, thiếu tham số, sai media type
+# Standardizing JSON Parsing, Missing Parameter, and Media Type Errors
 
-> **Chương:** Dữ liệu và lỗi Spring  
-> **Module:** `INTEGRATION_API_REST` — học thiết kế REST API theo resource, URI và HTTP status; thực hành phân quyền, OpenAPI, xử lý lỗi và kiểm thử với Java/Spring.
+> **Chapter:** Spring Data and Errors  
+> **Module:** `INTEGRATION_API_REST` — learn REST API design around resources, URIs, and HTTP statuses; practice authorization, OpenAPI, error handling, and testing with Java/Spring.
 
-Một API tạo hóa đơn có thể gặp **JSON hỏng**, **thiếu `page`/`Idempotency-Key`**, **`Content-Type` sai**, hoặc client **không chấp nhận response JSON**. Đây là những tầng lỗi khác nhau; không nên gom lại thành một thông báo “Bad request” tùy ý.
+An invoice creation API can encounter **malformed JSON**, **missing `page`/`Idempotency-Key`**, **wrong `Content-Type`**, or a client **rejecting JSON responses**. These are distinct error layers and must not be lumped together into an arbitrary “Bad request” message.
 
-Bài học xây dựng **hợp đồng lỗi HTTP ổn định** bằng Problem Details và `@RestControllerAdvice`, phân biệt các lỗi parse/binding, parameter/header và media negotiation, rồi kiểm tra bằng MockMvc, OpenAPI và security tests. Lỗi nghiệp vụ và database chỉ xuất hiện để xác định ranh giới.
+This lesson builds a **stable HTTP error contract** using Problem Details and `@RestControllerAdvice`, distinguishing parse/binding errors, missing parameters/headers, and media negotiation, then verifying them with MockMvc, OpenAPI, and security tests. Business and database errors appear only to clarify boundaries.
 
-## Mục tiêu
+## Objectives
 
-- Phân biệt JSON syntax/type errors, thiếu query/header, validation và content negotiation.
-- Ánh xạ các exception Spring MVC thành `400`, `415`, `406` và mã lỗi ứng dụng tương ứng.
-- Dùng `ProblemDetail`, `code` ổn định mà không lộ secret/PII.
-- Giữ `401/403`, `404/405`, `409` và `5xx` theo đúng ngữ nghĩa; kiểm thử qua HTTP thật.
+- Distinguish JSON syntax/type errors, missing query/headers, validation, and content negotiation.
+- Map Spring MVC exceptions to `400`, `415`, `406`, and corresponding application error codes.
+- Use `ProblemDetail` and stable `code` values without leaking secrets or PII.
+- Preserve `401/403`, `404/405`, `409`, and `5xx` semantics; test over real HTTP.
 
-## 1. Bản đồ lỗi HTTP
+## 1. HTTP Error Map
 
-| Lỗi | HTTP | `code` minh họa |
+| Error | HTTP | Illustrative `code` |
 | --- | --- | --- |
-| JSON sai cú pháp/kiểu hoặc body bắt buộc bị thiếu | **400** | `INVALID_JSON_BODY` |
-| Thiếu query parameter | **400** | `MISSING_QUERY_PARAMETER` |
-| Thiếu header nghiệp vụ | **400** | `MISSING_REQUIRED_HEADER` |
-| Parameter có nhưng không convert được thành kiểu Java | **400** | `INVALID_PARAMETER_TYPE` |
-| `@Valid` DTO không đạt | **400** mặc định phổ biến, hoặc **422** theo hợp đồng | `VALIDATION_FAILED` |
-| `Content-Type` không được hỗ trợ | **415** | `UNSUPPORTED_MEDIA_TYPE` |
-| `Accept` không tương thích representation | **406** | Có thể không có body |
-| URL/method không phù hợp | **404 / 405** | Không gộp với lỗi body; 405 cần `Allow` |
-| Không đăng nhập/không có quyền | **401 / 403** | Do security policy xử lý |
-| Trạng thái nghiệp vụ xung đột | **409** | Ví dụ `INVOICE_ALREADY_PAID` |
-| Body vượt hạn mức | **413** | Gateway hoặc server giới hạn |
-| Lỗi DB/hệ thống | **5xx** thích hợp | Không gọi là validation |
+| Malformed JSON syntax/type or missing required body | **400** | `INVALID_JSON_BODY` |
+| Missing query parameter | **400** | `MISSING_QUERY_PARAMETER` |
+| Missing business header | **400** | `MISSING_REQUIRED_HEADER` |
+| Parameter present but cannot convert to Java type | **400** | `INVALID_PARAMETER_TYPE` |
+| `@Valid` DTO failure | **400** common default, or **422** per contract | `VALIDATION_FAILED` |
+| Unsupported `Content-Type` | **415** | `UNSUPPORTED_MEDIA_TYPE` |
+| `Accept` incompatible with representation | **406** | May have no body |
+| Unmatched URL/method | **404 / 405** | Do not merge with body errors; 405 needs `Allow` |
+| Unauthenticated/unauthorized | **401 / 403** | Handled by security policy |
+| Conflicting business state | **409** | E.g., `INVOICE_ALREADY_PAID` |
+| Body exceeds limit | **413** | Gateway or server limit |
+| DB/system failure | Appropriate **5xx** | Do not call it validation |
 
-`422 Unprocessable Content` dành cho content có thể hiểu cú pháp/media type nhưng không xử lý được chỉ dẫn. Spring MVC thường chọn **400** cho lỗi `@Valid @RequestBody`; dùng 422 phải có error contract và handler riêng. JSON bị cắt ngang không nên bị đổi thành 422.
+`422 Unprocessable Content` is for content whose syntax and media type are understood, yet whose instructions cannot be processed. Spring MVC typically uses **400** for `@Valid @RequestBody` failures; using 422 requires an explicit error contract and handler. Truncated JSON must never be turned into 422.
 
-## 2. Ranh giới xử lý lỗi trong Spring MVC
+## 2. Error-Handling Boundaries in Spring MVC
 
 ```mermaid
 flowchart TD
     A["HTTP method / URI / headers / body"] --> B["Gateway, filters, Security"]
     B --> C["HandlerMapping: path, method, consumes, produces"]
     C --> D["Argument resolver / converter"]
-    D --> E{"Body và parameters<br/>bind được?"}
-    E -- "Không" --> F["400 / 415 theo nguyên nhân"]
-    E -- "Có" --> G["@Valid / method validation"]
-    G --> H["Controller / Service<br/>authz + nghiệp vụ + DB"]
+    D --> E{"Body and parameters<br/>bindable?"}
+    E -- "No" --> F["400 / 415 per cause"]
+    E -- "Yes" --> G["@Valid / method validation"]
+    G --> H["Controller / Service<br/>authz + business + DB"]
     H --> I["HTTP response"]
 ```
 
-`DispatcherServlet` chọn handler; `@RequestBody` thường qua `HttpMessageConverter`/Jackson, trong khi `@RequestParam`, `@RequestHeader`, `@PathVariable` có resolver riêng. Khi bind DTO xong, `@Valid` mới có thể kiểm tra constraints. Gateway/Spring Security có thể từ chối request **trước** conversion; thứ tự và status cụ thể phụ thuộc cấu hình.
+`DispatcherServlet` selects a handler; `@RequestBody` typically goes through `HttpMessageConverter`/Jackson, while `@RequestParam`, `@RequestHeader`, and `@PathVariable` use dedicated resolvers. Only after the DTO binds can `@Valid` check constraints. Gateway/Spring Security can reject a request **before** conversion; exact ordering and statuses depend on configuration.
 
-Không bắt `Exception.class` để trả `400`: sẽ che lỗi quyền, database outage và bugs. Chuẩn hóa **từng loại lỗi tại tầng phát sinh**, không gom mọi lỗi thành “JSON sai”.
+Never catch `Exception.class` to return `400`: that masks permission errors, database outages, and bugs. Standardize **each error type at its originating layer** rather than blaming “bad JSON” for everything.
 
-## 3. JSON sai: syntax, type và body vắng
+## 3. Invalid JSON: Syntax, Types, and Missing Body
 
-Ba trường hợp thường dẫn tới `HttpMessageNotReadableException` và **400**:
+Three scenarios commonly producing `HttpMessageNotReadableException` and **400**:
 
-**JSON bị cắt:**
+**Truncated JSON:**
 
 ```http
 POST /api/invoices HTTP/1.1
@@ -64,13 +64,13 @@ Content-Type: application/json
 {"customerId":15,"items":[
 ```
 
-**JSON đúng cú pháp nhưng không bind vào DTO** cần `Integer quantity`:
+**Syntactically valid JSON unbindable to DTO** expecting `Integer quantity`:
 
 ```json
 {"customerId":15,"items":[{"productId":7,"quantity":{}}]}
 ```
 
-**Body trống** dù `@RequestBody(required=true)`:
+**Empty body** when `@RequestBody(required=true)`:
 
 ```http
 POST /api/invoices HTTP/1.1
@@ -78,11 +78,11 @@ Content-Type: application/json
 Content-Length: 0
 ```
 
-Client có thể nhận `400 INVALID_JSON_BODY` cho cả ba; đừng phản chiếu Jackson exception/stack trace. Coercion như `"2"` → integer tùy cấu hình, cần test.
+Clients can receive `400 INVALID_JSON_BODY` for all three; never reflect Jackson exceptions or stack traces. Coercion such as `"2"` → integer depends on configuration and must be tested.
 
-Ngược lại, `{"quantity":0}` có thể bind thành công nhưng vi phạm `@Min(1)` ⇒ **`VALIDATION_FAILED`**, không phải parser error. Trường JSON **vắng** thường bind thành `null` rồi `@NotNull/@NotEmpty` phát hiện; một số Jackson creator/strict settings có thể từ chối sớm. Xác minh trên DTO thực.
+Conversely, `{"quantity":0}` binds cleanly yet violates `@Min(1)` ⇒ **`VALIDATION_FAILED`**, not a parser error. **Missing** JSON fields typically bind as `null` and are caught by `@NotNull/@NotEmpty`; certain strict Jackson creator settings can reject them early. Verify against the actual DTO.
 
-## 4. Thiếu query/header và chuyển kiểu parameter
+## 4. Missing Query/Header and Parameter Type Conversion
 
 ```java
 @GetMapping("/api/invoices")
@@ -91,18 +91,18 @@ ResponseEntity<?> list(@RequestParam("page") Integer page) {
 }
 ```
 
-- `GET /api/invoices` → thường `MissingServletRequestParameterException` ⇒ **400 MISSING_QUERY_PARAMETER**.
-- `GET /api/invoices?page=abc` → thường `MethodArgumentTypeMismatchException` ⇒ **400 INVALID_PARAMETER_TYPE**.
-- `GET ...?page=0` → parse integer được nhưng có thể vi phạm `@Min(1)`/business rule.
-- `@RequestParam(defaultValue="1")` biến việc thiếu `page` thành mặc định, phải đồng bộ OpenAPI.
+- `GET /api/invoices` → typically `MissingServletRequestParameterException` ⇒ **400 MISSING_QUERY_PARAMETER**.
+- `GET /api/invoices?page=abc` → typically `MethodArgumentTypeMismatchException` ⇒ **400 INVALID_PARAMETER_TYPE**.
+- `GET ...?page=0` → parses as integer, yet may violate `@Min(1)` or a business rule.
+- `@RequestParam(defaultValue="1")` turns missing `page` into a default; keep OpenAPI synchronized.
 
-Với `@RequestHeader("Idempotency-Key")`, header vắng thường tạo `MissingRequestHeaderException` ⇒ **400 MISSING_REQUIRED_HEADER**. Header có nhưng rỗng vẫn cần `@NotBlank` hoặc policy riêng; phải kiểm tra độ dài, phạm vi và reuse của key.
+With `@RequestHeader("Idempotency-Key")`, a missing header typically produces `MissingRequestHeaderException` ⇒ **400 MISSING_REQUIRED_HEADER**. A present but blank header still needs `@NotBlank` or a dedicated policy; also check key length, tenant scope, and reuse.
 
-**Không xử lý `Authorization` như header nghiệp vụ thiếu**: Spring Security nên trả `401`/challenge Bearer hoặc `403` theo quyền. Với `/api/invoices/{id}`, thiếu hẳn segment `id` thường là **không match route** (404 hoặc route khác), không phải `MissingServletRequestParameterException`. `MissingPathVariableException` thường báo lỗi cấu hình/binding phía server; đừng tự đổ lỗi client bằng 400.
+**Do not treat `Authorization` like a missing business header**: Spring Security must return `401`/Bearer challenge or `403` based on permissions. For `/api/invoices/{id}`, omitting the `id` segment usually causes a **route mismatch** (404 or another route), not `MissingServletRequestParameterException`. `MissingPathVariableException` usually indicates a server-side handler/binding misconfiguration; do not blame the client with 400 automatically.
 
-## 5. Content-Type và Accept: 415 khác 406
+## 5. Content-Type and Accept: 415 Differs from 406
 
-`Content-Type` mô tả **body client gửi**; `Accept` mô tả **representation client muốn nhận**. Spring `consumes` và `produces` là các giới hạn tương ứng:
+`Content-Type` describes **the body the client sends**; `Accept` describes **the representation the client wants back**. Spring's `consumes` and `produces` enforce the corresponding constraints:
 
 ```java
 @PostMapping(path="/api/invoices",
@@ -111,19 +111,19 @@ ResponseEntity<InvoiceView> create(
         @Valid @RequestBody CreateInvoiceRequest input) { /* ... */ }
 ```
 
-| Tình huống | Kết quả |
+| Situation | Result |
 | --- | --- |
-| `Content-Type: text/plain`, body nhìn giống JSON, chỉ nhận JSON | **415**, thường `HttpMediaTypeNotSupportedException`. |
-| `Content-Type: application/json`, body hỏng | **400**, JSON parse error; **không** phải 415. |
-| Có body nhưng không gửi `Content-Type`, endpoint đòi JSON | Có thể **415** theo mapping/converter. |
-| `Accept: text/plain`, handler chỉ trả JSON | **406**, thường `HttpMediaTypeNotAcceptableException`. |
-| `Accept: application/json` hoặc `*/*` | Có thể nhận JSON khi response phù hợp. |
+| `Content-Type: text/plain`, body looks like JSON, endpoint consumes JSON only | **415**, typically `HttpMediaTypeNotSupportedException`. |
+| `Content-Type: application/json`, malformed body | **400**, JSON parse error; **not** 415. |
+| Body sent without `Content-Type`, endpoint requires JSON | May return **415** depending on mapping/converter. |
+| `Accept: text/plain`, handler produces JSON only | **406**, typically `HttpMediaTypeNotAcceptableException`. |
+| `Accept: application/json` or `*/*` | Can receive JSON when response matches. |
 
-**406 có thể không có body.** Nếu client từ chối JSON, trả `application/problem+json` bất chấp `Accept` là mâu thuẫn. Đừng hứa error envelope JSON cho mọi tình huống negotiation. Security filter/mapping có thể từ chối trước nên thứ tự status không tuyệt đối.
+**406 may have no body.** If the client refuses JSON, forcing `application/problem+json` despite `Accept` is contradictory. Do not promise a JSON error envelope for every negotiation failure. Security filters/mappings may reject earlier, so status precedence is not absolute.
 
-## 6. Problem Details: status đúng, mã ổn định
+## 6. Problem Details: Accurate Status, Stable Codes
 
-Dùng `application/problem+json` theo RFC 9457; ví dụ lỗi parse:
+Use `application/problem+json` per RFC 9457; parse error example:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -139,9 +139,9 @@ Cache-Control: no-store
 }
 ```
 
-`type` định danh loại lỗi, `title` là tên ngắn, `status` khớp HTTP response và `detail` là thông báo an toàn. `code`, `errors[]` là **extension fields của API**, không bắt buộc trong RFC; client dựa vào code ổn định thay vì parse câu chữ.
+`type` identifies the error category, `title` is a short name, `status` matches the HTTP response, and `detail` is a safe explanation. `code` and `errors[]` are **API extension fields**, optional in the RFC; clients rely on stable codes rather than parsing prose.
 
-Ví dụ thiếu query:
+Missing query example:
 
 ```json
 {
@@ -153,9 +153,9 @@ Ví dụ thiếu query:
 }
 ```
 
-Không trả raw request, token, stack trace, Java class, SQL hoặc rejected PII. `instance`/`traceId` chỉ thêm nếu nguồn đáng tin, không phản chiếu query hay header tự gửi chứa secret. Với lỗi riêng tư, `Cache-Control: no-store` là lựa chọn thận trọng.
+Never return raw requests, tokens, stack traces, Java classes, SQL, or rejected PII. Add `instance`/`traceId` only from trusted sources without echoing queries or client headers containing secrets. For private errors, `Cache-Control: no-store` is a prudent default.
 
-## 7. Ví dụ REST controller: một hợp đồng đầu vào rõ
+## 7. REST Controller Example: A Clear Input Contract
 
 Spring Boot 3 / Spring Framework 6:
 
@@ -221,15 +221,15 @@ class InvoiceController {
 }
 ```
 
-Controller này có **cả hai loại đầu vào**: `POST` nhận JSON body và header bắt buộc; `GET` nhận query parameter `page` bắt buộc. Nó giúp kiểm thử các lỗi từ **những resolver khác nhau** chứ không giả định mọi thứ đi qua Jackson.
+This controller accepts **both input styles**: `POST` takes a JSON body and required header; `GET` takes a required `page` query parameter. It lets you test errors originating from **different resolvers** rather than assuming everything passes through Jackson.
 
-**Giới hạn của skeleton:** chưa có security filter, implementation service, persistence, error handlers và validation `page>=1`. Trong dự án thật, kiểm tra idempotency key (blank/length/reuse với payload khác), tenant/owner theo principal và trạng thái hóa đơn tại service. Không deserialize request thẳng vào JPA entity chứa `paid`, `tenantId` hay `totalAmount`.
+**Skeleton limitations:** lacks security filters, service implementation, persistence, error handlers, and `page>=1` validation. In real projects, validate idempotency keys (blank/length/reuse with different payloads), tenant/owner per principal, and invoice state in the service. Never deserialize requests directly into JPA entities holding `paid`, `tenantId`, or `totalAmount`.
 
-## 8. Spring @RestControllerAdvice: ánh xạ đúng exception
+## 8. Spring @RestControllerAdvice: Mapping the Right Exceptions
 
-Một cách triển khai dễ kiểm soát là dùng **`@RestControllerAdvice` độc lập**, không mở rộng `ResponseEntityExceptionHandler` trong cùng class dưới đây. Nếu ứng dụng đã **extends `ResponseEntityExceptionHandler`**, hãy override các phương thức `handle...` được framework cung cấp, **không** thêm `@ExceptionHandler` trùng các exception mà base class đã xử lý; việc đăng ký chồng chéo có thể gây ambiguous exception mapping.
+A clean, controllable pattern is a **standalone `@RestControllerAdvice`** without extending `ResponseEntityExceptionHandler` in the same class below. If your app **already extends `ResponseEntityExceptionHandler`**, override the framework-provided `handle...` methods instead of adding duplicate `@ExceptionHandler` methods for exceptions the base class handles; overlapping registrations can cause ambiguous exception mapping.
 
-Ví dụ sau cố tình chỉ xử lý những nhóm lỗi thuộc phạm vi bài:
+The example deliberately handles only the error groups within this lesson's scope:
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -329,7 +329,7 @@ class ApiInputErrorAdvice {
     @ExceptionHandler(HttpMediaTypeNotAcceptableException.class)
     ResponseEntity<Void> unacceptable(
             HttpMediaTypeNotAcceptableException ex) {
-        // Không cố ép application/problem+json khi Accept cấm JSON.
+        // Do not force application/problem+json when Accept forbids JSON.
         return ResponseEntity.status(HttpStatus.NOT_ACCEPTABLE)
             .cacheControl(CacheControl.noStore())
             .build();
@@ -337,41 +337,41 @@ class ApiInputErrorAdvice {
 }
 ```
 
-**Vì sao không bắt hết mọi thứ?**
+**Why not catch everything here?**
 
-- `MissingPathVariableException` thường chỉ ra lỗi cấu hình handler hoặc binding phía server; trả `400` “thiếu input” có thể đổ lỗi sai cho client.
-- `AccessDeniedException`, authentication errors thường đi qua Spring Security và cần status, `WWW-Authenticate`/policy tương ứng.
-- `DataIntegrityViolationException` không mặc nhiên là lỗi input; có trường hợp là unique domain conflict `409`, có trường hợp là sự cố cần 5xx.
-- `NoResourceFoundException`/`NoHandlerFoundException`, `HttpRequestMethodNotSupportedException` và request limits có handlers riêng, không nằm trong nhóm parse JSON.
-- Với constraint trực tiếp trên method parameters, Spring mới có thể phát `HandlerMethodValidationException`; cần xử lý riêng theo cấu hình, không nhầm với `MethodArgumentNotValidException`.
+- `MissingPathVariableException` usually points to a server-side handler config or binding bug; returning `400` “missing input” wrongly blames the client.
+- `AccessDeniedException` and auth errors typically flow through Spring Security and require the matching status, `WWW-Authenticate`/policy.
+- `DataIntegrityViolationException` is not automatically an input error; some cases are `409` unique domain conflicts, while others are 5xx failures.
+- `NoResourceFoundException`/`NoHandlerFoundException`, `HttpRequestMethodNotSupportedException`, and size limits have their own handlers and are not JSON parsing errors.
+- With constraints directly on method parameters, newer Spring can raise `HandlerMethodValidationException`; handle it specifically per config instead of assuming `MethodArgumentNotValidException`.
 
-Ví dụ `dtoInvalid` trả mã chung `VALIDATION_FAILED` để tập trung luồng; production có thể thêm `errors[]` từ `BindingResult` với **field name và code an toàn**, không xuất `rejectedValue`. Response của mọi handler cần test với filter/advice thực tế: status và Content-Type của lỗi có thể bị ảnh hưởng khi client chỉ chấp nhận một media type hạn chế.
+In the example, `dtoInvalid` returns a generic `VALIDATION_FAILED` code to stay focused on flow; production can add `errors[]` from `BindingResult` with **safe field names and codes**, omitting `rejectedValue`. Responses from every handler should be tested with actual filters/advice: error status and Content-Type can be affected when a client accepts only restricted media types.
 
-## 9. Security và thứ tự lỗi
+## 9. Security and Error Precedence
 
-Một request có token sai lẫn JSON hỏng không có status “ưu tiên” bất biến. Spring Security hoặc gateway có thể trả `401/403` trước khi MVC parse body.
+A request with both an invalid token and malformed JSON has no immutable “priority” status. Spring Security or a gateway can return `401/403` before MVC ever parses the body.
 
-- **Authorization** là auth/security concern, không phải `MissingRequestHeaderException` chung của header nghiệp vụ.
-- Chỉ service/repository quyết định người gọi có quyền với `customerId`/invoice; có thể dùng `404` để che giấu sự tồn tại.
-- Không trả `ex.getMessage()` hay rejected body; parser errors có thể chứa giá trị nhạy cảm.
-- Idempotency key được giới hạn kích thước và bảo vệ theo tenant/payload; không log nguyên văn.
-- DTO chỉ nhận fields cần thiết; không mass assign `paid`/`ownerId`/`roles`.
+- **Authorization** is an auth/security concern, not a generic business `MissingRequestHeaderException`.
+- Only the service/repository decides whether the caller has permission on `customerId`/invoice; `404` may be used to hide existence.
+- Never return `ex.getMessage()` or rejected bodies; parser errors can expose sensitive values.
+- Idempotency keys are length-bounded and scoped per tenant/payload; never log them verbatim.
+- DTOs accept only required fields; never mass-assign `paid`/`ownerId`/`roles`.
 
-Không kiểm tra resource existence trong handler parse JSON để chọn status: nó vừa sai tầng vừa có nguy cơ lộ thông tin.
+Never query resource existence inside a JSON parse error handler to pick a status: it violates layering and risks leaking information.
 
-## 10. Quan sát lỗi mà không tiết lộ dữ liệu
+## 10. Observing Errors Without Leaking Data
 
-| Nơi | Nên lưu | Tránh |
+| Place | What to Store | What to Avoid |
 | --- | --- | --- |
-| Client | HTTP status, `type`, `code`, field name an toàn | Parser message, SQL, stack trace, PII |
-| Logs/traces nội bộ | Route template, correlation ID đáng tin, exception class, error code | Raw JSON body, bearer token, cookies |
-| Metrics | Số lỗi theo `route/status/code` và tỷ lệ sau deploy | User/order/token thành high-cardinality labels |
+| Client | HTTP status, `type`, `code`, safe field names | Parser messages, SQL, stack traces, PII |
+| Internal logs/traces | Route template, trusted correlation ID, exception class, error code | Raw JSON body, bearer tokens, cookies |
+| Metrics | Error counts by `route/status/code` and post-deploy ratios | User/order/token as high-cardinality labels |
 
-`INVALID_JSON_BODY` tăng sau release có thể do serializer/SDK đổi; `MISSING_QUERY_PARAMETER` tăng thường do client chưa biết required input; `415` tăng khi đổi `Content-Type`/`consumes`; `406` tăng khi `Accept` hoặc `produces` thay đổi. Truy nguyên ở log nội bộ có redaction, không phản chiếu exception gốc ra response.
+Spikes in `INVALID_JSON_BODY` after a release may indicate serializer/SDK changes; spikes in `MISSING_QUERY_PARAMETER` usually mean clients are unaware of a required input; `415` spikes occur when `Content-Type`/`consumes` changes; `406` spikes occur when `Accept` or `produces` changes. Investigate via redacted internal logs rather than reflecting raw exceptions in responses.
 
-## 11. OpenAPI 3.1 phải phản ánh hợp đồng lỗi runtime
+## 11. OpenAPI 3.1 Must Reflect the Runtime Error Contract
 
-Một đoạn contract rút gọn:
+A condensed contract excerpt:
 
 ```yaml
 openapi: 3.1.0
@@ -487,15 +487,15 @@ components:
           schema: { $ref: '#/components/schemas/ApiProblem' }
 ```
 
-**Chú ý:** schema cho `401/403/409/422` trong ví dụ chỉ rút gọn, không phải bản production đầy đủ. `422` không nên công bố nếu runtime không trả nó; `GET` thiếu `page` phải trả `400` như contract. `requestBody.content.application/json` là chỗ mô tả `Content-Type`, còn `Authorization` thuộc `securitySchemes` và `Accept` được hiểu từ media types của response — **không** khai báo chúng như header parameters thông thường.
+**Note:** schemas for `401/403/409/422` in the example are simplified, not full production schemas. Never publish `422` if the runtime does not return it; `GET` missing `page` must return `400` as contracted. `requestBody.content.application/json` documents `Content-Type`, whereas `Authorization` belongs in `securitySchemes` and `Accept` is implied by response media types—**do not** declare them as regular header parameters.
 
-Các công cụ sinh SDK thường dùng status và schema error nhưng không tự thực hiện security policy hoặc field validation trên server. Kiểm thử runtime vẫn bắt buộc.
+SDK generators use error statuses and schemas, yet they do not enforce security policies or server-side field validation. Runtime testing remains mandatory.
 
-## 12. MockMvc: kiểm tra đường lỗi thực, không gọi controller trực tiếp
+## 12. MockMvc: Testing Real Error Paths, Not Direct Controller Calls
 
-MockMvc đưa request qua Spring MVC mapping, argument resolvers và converters; nó phù hợp để kiểm chứng exception mapping. Các ví dụ sau giả định test context có controller, advice, service mock và Spring Security Test.
+MockMvc routes requests through Spring MVC mappings, argument resolvers, and converters; it is well suited to verifying exception mapping. The following examples assume a test context with controller, advice, mocked service, and Spring Security Test.
 
-### 12.1 JSON sai cú pháp thành 400
+### 12.1 Invalid JSON Syntax Becomes 400
 
 ```java
 @Test
@@ -515,7 +515,7 @@ void malformedJsonHasStableProblemCode() throws Exception {
 }
 ```
 
-### 12.2 Thiếu query và header
+### 12.2 Missing Query and Header
 
 ```java
 @Test
@@ -539,7 +539,7 @@ void missingIdempotencyKeyIsNotJsonError() throws Exception {
 }
 ```
 
-### 12.3 Media type request 415 và Accept 406
+### 12.3 Request Media Type 415 and Accept 406
 
 ```java
 @Test
@@ -564,69 +564,69 @@ void unacceptableResponseTypeIs406() throws Exception {
 }
 ```
 
-**Kiểm thử cần cấu hình rõ CSRF/filter và authorization:** `with(user(...))` cung cấp principal giả trong Spring Security Test, nhưng không chứng minh security production chặn truy cập tenant khác. Khi chỉ test controller riêng lẻ, `invoiceService` là mock; phải có integration test với database và security configuration thật.
+**Tests must explicitly configure CSRF/filters and authorization:** `with(user(...))` supplies a mocked principal in Spring Security Test, which does not prove production security blocks cross-tenant access. When testing a controller in isolation, `invoiceService` is mocked; integration tests with a real database and security configuration are required.
 
-### Ma trận tối thiểu nên có trong CI
+### Minimum CI Matrix
 
-| ID | Request | Status và bất biến |
+| ID | Request | Status and Invariant |
 | --- | --- | --- |
-| T01 | POST JSON hợp lệ, đủ header/quyền | `201` + `Location`; service tạo đúng một invoice. |
-| T02 | POST JSON hỏng | `400 INVALID_JSON_BODY`; service không gọi. |
-| T03 | POST JSON type sai, `quantity={}` | `400`; không ghi. |
-| T04 | POST body rỗng, `@RequestBody` bắt buộc | `400` theo contract. |
-| T05 | POST thiếu `Idempotency-Key` | `400 MISSING_REQUIRED_HEADER`. |
-| T06 | GET thiếu `page` | `400 MISSING_QUERY_PARAMETER`. |
+| T01 | Valid POST JSON, headers, and permissions | `201` + `Location`; service creates exactly one invoice. |
+| T02 | POST malformed JSON | `400 INVALID_JSON_BODY`; service not called. |
+| T03 | POST wrong JSON type, `quantity={}` | `400`; nothing written. |
+| T04 | POST empty body, required `@RequestBody` | `400` per contract. |
+| T05 | POST missing `Idempotency-Key` | `400 MISSING_REQUIRED_HEADER`. |
+| T06 | GET missing `page` | `400 MISSING_QUERY_PARAMETER`. |
 | T07 | GET `page=banana` | `400 INVALID_PARAMETER_TYPE`. |
-| T08 | POST `quantity=0`, DTO có `@Min(1)` | `400 VALIDATION_FAILED` theo chính sách. |
+| T08 | POST `quantity=0`, DTO has `@Min(1)` | `400 VALIDATION_FAILED` per policy. |
 | T09 | POST `Content-Type: text/plain` | `415 UNSUPPORTED_MEDIA_TYPE`. |
-| T10 | GET `Accept: text/plain` | `406`; không ép Problem JSON khi không được chấp nhận. |
-| T11 | Thiếu token, token sai | `401` và auth challenge đúng; không coi là lỗi JSON. |
-| T12 | Người dùng tenant B gửi customerId tenant A | `403/404`; dữ liệu không đổi. |
-| T13 | Body quá giới hạn gateway | `413` hoặc contract limit phù hợp; không OOM. |
-| T14 | Thay Jackson strictness/`consumes` | Test client cũ phát hiện drift. |
-| T15 | Trùng idempotency key với payload khác | `409` nếu API quy định; không có side effect thứ hai. |
+| T10 | GET `Accept: text/plain` | `406`; do not force Problem JSON when unacceptable. |
+| T11 | Missing/invalid token | `401` and valid auth challenge; not treated as JSON error. |
+| T12 | Tenant B user sends tenant A customerId | `403/404`; data unchanged. |
+| T13 | Body exceeds gateway limit | `413` or contract limit; no OOM. |
+| T14 | Changing Jackson strictness/`consumes` | Legacy client test detects drift. |
+| T15 | Reused idempotency key with different payload | `409` if specified by API; no second side effect. |
 
-**Đừng chỉ test trực tiếp** `controller.create(new CreateInvoiceRequest(...))`: thao tác đó bỏ qua Jackson, Servlet parameter resolution, media negotiation và exception advice.
+**Never test only by calling `controller.create(new CreateInvoiceRequest(...))` directly:** that skips Jackson, Servlet parameter resolution, media negotiation, and exception advice.
 
-## 13. Lưu ý khi deploy và nâng Spring
+## 13. Deployment and Spring Upgrade Notes
 
-- Nếu dùng `ResponseEntityExceptionHandler`, hãy **override `handle...` methods** thích hợp; không thêm `@ExceptionHandler` trùng trong cùng class. Với nhiều advice, kiểm tra phạm vi/`@Order` để tránh handler chồng.
-- Security/gateway có thể trả `401/413/431` **trước ứng dụng**, nên không hứa mọi lỗi đều mang Problem Details của Spring. Muốn đồng nhất xuyên gateway cần cấu hình và end-to-end tests riêng.
-- Không dùng `ex.getMostSpecificCause().getMessage()` trực tiếp cho `detail`; cần giới hạn request size/depth, redaction và no-store.
-- Mã `code` hoặc status thay đổi là **API evolution**; kiểm tra consumer cũ/SDK khi nâng Spring, Jackson hoặc đổi `consumes/produces`.
+- If extending `ResponseEntityExceptionHandler`, **override the appropriate `handle...` methods**; never add duplicate `@ExceptionHandler` methods in the same class. With multiple advices, verify scopes/`@Order` to avoid overlapping handlers.
+- Security/gateways can return `401/413/431` **before the application**, so never promise that every error carries Spring Problem Details. Aligning across gateways requires dedicated configuration and end-to-end tests.
+- Never pass `ex.getMostSpecificCause().getMessage()` directly into `detail`; enforce request size/depth limits, redaction, and no-store.
+- Changing `code` or status values is **API evolution**; test old clients/SDKs when upgrading Spring, Jackson, or changing `consumes/produces`.
 
-## 14. Bài thực hành: chuẩn hóa lỗi API hoàn tiền
+## 14. Practice Exercise: Standardizing Refund API Errors
 
-Thiết kế `POST /api/refunds` nhận:
+Design `POST /api/refunds` accepting:
 
 ```json
 {"paymentId":"pay_123","amountMinor":150000,"reason":"DUPLICATE_CHARGE"}
 ```
 
-Contract: bắt buộc `Content-Type: application/json`, `Idempotency-Key`; `amountMinor` dương, `reason` thuộc enum; `GET /api/refunds` đòi `page` integer dương. Chỉ caller có quyền với payment được hoàn tiền. Thành công `201 + Location`; số dư hoàn tiền được kiểm tra trong transaction.
+Contract: requires `Content-Type: application/json`, `Idempotency-Key`; `amountMinor` positive, `reason` in enum; `GET /api/refunds` requires positive integer `page`. Only callers authorized on the payment may refund it. Success returns `201 + Location`; refundable balance is checked inside a transaction.
 
-**Nhiệm vụ:** viết DTO/controller, handlers cho `HttpMessageNotReadableException`, `MissingServletRequestParameterException`, `MissingRequestHeaderException`, `MethodArgumentTypeMismatchException` và `HttpMediaTypeNotSupportedException`. Chọn phản hồi `Accept: text/plain` khi server chỉ tạo JSON. Viết OpenAPI schemas/statuses và tám MockMvc tests: JSON hỏng/body rỗng/sai type, thiếu key, thiếu page, `page=abc`, 415, 406; bổ sung security/concurrency test.
+**Tasks:** write DTO/controller and handlers for `HttpMessageNotReadableException`, `MissingServletRequestParameterException`, `MissingRequestHeaderException`, `MethodArgumentTypeMismatchException`, and `HttpMediaTypeNotSupportedException`. Decide the response for `Accept: text/plain` when the server only produces JSON. Write OpenAPI schemas/statuses and eight MockMvc tests: malformed JSON/empty body/wrong type, missing key, missing page, `page=abc`, 415, 406; add security/concurrency tests.
 
-| Lỗi | Phản hồi |
+| Error | Response |
 | --- | --- |
 | `{"paymentId":` | `400 INVALID_JSON_BODY` |
-| Thiếu key hoặc `page` | `400` với mã missing tương ứng |
+| Missing key or `page` | `400` with corresponding missing code |
 | `page=abc` | `400 INVALID_PARAMETER_TYPE` |
 | `Content-Type: text/plain` | `415 UNSUPPORTED_MEDIA_TYPE` |
-| `Accept: text/plain` | `406`, có thể không body |
-| `amountMinor=-1` | `400/422 VALIDATION_FAILED` theo contract |
-| Payment tenant khác / hết số dư hoàn | `403/404` theo quyền hoặc `409` domain conflict |
+| `Accept: text/plain` | `406`, optionally empty body |
+| `amountMinor=-1` | `400/422 VALIDATION_FAILED` per contract |
+| Cross-tenant payment / insufficient refundable balance | `403/404` per auth or `409` domain conflict |
 
 ## 15. Checklist
 
-- [ ] JSON syntax/type/body vắng khác Bean Validation và thiếu query/header.
-- [ ] `Content-Type` sai → 415; `Accept` không đáp ứng → 406 khi negotiation thất bại.
-- [ ] Mapping thiếu path segment không bị gọi nhầm missing query; method không hỗ trợ giữ 405.
-- [ ] Advice không đăng ký handler trùng `ResponseEntityExceptionHandler`.
-- [ ] Problem Details có `type/code` ổn định, không lộ rejected PII/secret.
-- [ ] Security, domain conflict và 5xx được phân loại riêng.
-- [ ] OpenAPI mô tả required inputs, media types và error schemas đúng runtime.
-- [ ] MockMvc test 400/415/406; integration test security, gateway limits và DB.
-- [ ] Metrics/trace có redaction, CI kiểm tra thay đổi error contract.
+- [ ] JSON syntax/type/empty body are separated from Bean Validation and missing query/header.
+- [ ] Wrong `Content-Type` → 415; unsatisfied `Accept` → 406 when negotiation fails.
+- [ ] Route missing a path segment is not mislabeled as missing query; unsupported methods preserve 405.
+- [ ] Advice registers no duplicate handlers alongside `ResponseEntityExceptionHandler`.
+- [ ] Problem Details has stable `type/code` and leaks no rejected PII/secrets.
+- [ ] Security, domain conflicts, and 5xx are classified separately.
+- [ ] OpenAPI documents required inputs, media types, and error schemas matching runtime.
+- [ ] MockMvc tests 400/415/406; integration tests cover security, gateway limits, and DB.
+- [ ] Metrics/traces apply redaction; CI detects error contract changes.
 
-**Kết luận:** chuẩn hóa lỗi API là phân biệt **nguồn lỗi**, không làm mọi exception thành một envelope giống nhau. Spring MVC cung cấp resolver, converter và advice để trả đúng `400/415/406`; hiệu quả và an toàn còn phụ thuộc HTTP contract, security, gateway và kiểm thử.
+**Conclusion:** standardizing API errors means distinguishing **error sources**, not forcing every exception into an identical envelope. Spring MVC provides resolvers, converters, and advice to return accurate `400/415/406` responses; overall reliability and safety also depend on HTTP contracts, security, gateways, and testing.

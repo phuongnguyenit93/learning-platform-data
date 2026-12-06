@@ -1,29 +1,29 @@
-# Lỗi mạng, timeout và phản hồi không xác định kết quả
+# Network Errors, Timeouts, and Indeterminate Outcomes
 
-**Chương:** Lỗi và khả năng phục hồi  
+**Chapter:** Errors and Resilience  
 **Module:** SPRING_VAULT
 
-## 1. Một timeout không trả lời được câu hỏi “Vault đã làm xong chưa?”
+## 1. A Timeout Does Not Answer "Did Vault Finish?"
 
-Một dịch vụ Java sử dụng **Spring Vault** để truy cập **HashiCorp Vault** thường gặp các yêu cầu quan trọng: đọc secret KV, lấy mật khẩu database động, tạo token, mã hóa bằng Transit, cấp chứng thư PKI, renew lease hoặc unwrap một response wrapping token. Khi mạng ổn định, ứng dụng gửi request qua `VaultTemplate` / `VaultOperations`, nhận response, rồi cập nhật trạng thái nghiệp vụ. Nhưng một request không có response **không có nghĩa Vault chưa thực hiện thao tác**.
+A Java service using **Spring Vault** to access **HashiCorp Vault** commonly performs critical requests: reading KV secrets, acquiring dynamic database passwords, creating tokens, encrypting via Transit, issuing PKI certificates, renewing leases, or unwrapping a response-wrapping token. When the network is healthy, the application sends a request via `VaultTemplate` / `VaultOperations`, receives the response, and updates business state. However, a request with no response **does not mean Vault failed to execute the operation**.
 
-Ví dụ, dịch vụ dùng `VaultOperations.read("database/creds/reporting-readonly")` để lấy database credential động. Vault đã sinh username/password và cấp lease. Đúng lúc Vault gửi response, proxy ngắt kết nối hoặc Java hết **read timeout**. Ứng dụng chỉ thấy một lỗi I/O. Nếu tự động gửi lại request, Vault có thể **sinh thêm một credential khác**; credential đầu tiên vẫn tồn tại với lease của nó nhưng ứng dụng không biết giá trị.
+For example, a service calls `VaultOperations.read("database/creds/reporting-readonly")` to acquire dynamic database credentials. Vault generates a username/password and issues a lease. Just as Vault sends the response, a proxy drops the connection or Java hits a **read timeout**. The application sees only an I/O error. If it automatically resends the request, Vault may **generate another credential**; the first credential still exists with its own lease, yet the application never learned its value.
 
-Tình trạng này gọi là **kết quả không xác định** (*ambiguous/unknown outcome*): phía client không đủ chứng cứ để kết luận request đã được xử lý thành công hay thất bại ở server.
+This situation is called an **indeterminate outcome** (*ambiguous/unknown outcome*): the client lacks sufficient evidence to conclude whether the request succeeded or failed on the server.
 
-Bài này giải thích cách suy luận từ lỗi mạng và thời điểm timeout, phân loại retry an toàn theo **ngữ nghĩa endpoint Vault**, xử lý lỗi trong Spring Vault, cấu hình timeout, điều tra kết quả, quản lý token/lease và kiểm thử tích hợp. Nó nằm trong phạm vi SPRING_VAULT: ứng dụng Java kết nối Vault theo danh tính workload và ACL, sử dụng KV, Transit encryption, PKI và các engine khác.
+This lesson explains how to reason about network failures and timeout timing, classify safe retries by **Vault endpoint semantics**, handle errors in Spring Vault, configure timeouts, reconcile outcomes, manage tokens/leases, and write integration tests. It falls within the SPRING_VAULT scope: Java applications connecting to Vault via workload identities and ACLs, using KV, Transit encryption, PKI, and other engines.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-1. Phân biệt lỗi trước khi gửi request, lỗi trong lúc xử lý và lỗi mất response sau khi server đã thực thi.
-2. Giải thích vì sao HTTP `GET` hay `POST` **không đủ** để quyết định có thể retry trong Vault.
-3. Lập chính sách retry riêng cho KV v1/v2, database credentials, Transit, PKI, token, lease và response wrapping.
-4. Xây dựng cách xử lý `UNKNOWN_RESULT` trong Spring Vault, tránh báo sai “ghi thất bại”.
-5. Cấu hình timeout, backoff, deadline, quan sát hệ thống và fault-injection test phù hợp.
+1. Distinguish errors before sending a request, errors mid-flight, and lost responses after server execution.
+2. Explain why HTTP `GET` vs. `POST` is **insufficient** to decide retry safety in Vault.
+3. Define distinct retry policies for KV v1/v2, database credentials, Transit, PKI, tokens, leases, and response wrapping.
+4. Implement `UNKNOWN_RESULT` handling in Spring Vault, avoiding false "write failed" reporting.
+5. Configure appropriate timeouts, backoff, deadlines, observability, and fault-injection tests.
 
-## 2. Request đã đi đến đâu trước khi lỗi?
+## 2. How Far Did the Request Get Before Failing?
 
-Một lời gọi qua Spring Vault có thể đi qua các thành phần:
+A call through Spring Vault can traverse these components:
 
 ```mermaid
 sequenceDiagram
@@ -33,86 +33,86 @@ sequenceDiagram
     participant B as Secrets engine/backend
 
     J->>P: HTTP request + Vault token
-    P->>V: Chuyển request
-    V->>B: Xử lý thao tác
-    B-->>V: Thành công, tạo giá trị / cập nhật trạng thái
+    P->>V: Forward request
+    V->>B: Execute operation
+    B-->>V: Succeeds, creates value / updates state
     V-->>P: HTTP response
-    Note over P,J: Kết nối đứt hoặc read timeout
-    P--xJ: Response không đến ứng dụng
-    Note over J: Client chỉ thấy lỗi I/O, không có dữ liệu kết quả
+    Note over P,J: Connection drops or read timeout
+    P--xJ: Response never reaches application
+    Note over J: Client sees only an I/O error, no result data
 ```
 
-Có ba lớp sự cố cần phân biệt:
+There are three failure phases to distinguish:
 
-| Giai đoạn | Ví dụ | Điều client có thể kết luận |
+| Phase | Examples | What the Client Can Conclude |
 | --- | --- | --- |
-| **Trước khi gửi request** | DNS thất bại, không tạo được kết nối TCP, TLS handshake bị từ chối trước khi gửi HTTP | Nếu xác minh chắc chắn **chưa có request nào được gửi**, thao tác cụ thể này chưa đến Vault |
-| **Đang gửi hoặc xử lý** | Socket reset khi upload body, proxy đóng connection, network partition, hết deadline | Không biết server đã nhận đủ body và xử lý hay chưa |
-| **Sau khi Vault xử lý, trước khi client nhận kết quả** | Vault đã lưu KV version mới/cấp cert, response thất lạc hoặc client read timeout | **Có thể thành công ở Vault nhưng client báo lỗi** |
+| **Before sending request** | DNS failure, TCP connect failure, TLS handshake rejected before HTTP send | If verified conclusively that **no request was sent**, this specific attempt did not reach Vault |
+| **During send or processing** | Socket reset while uploading body, proxy closes connection, network partition, deadline reached | Unknown whether the server received the full body and processed it |
+| **After Vault processed, before client received result** | Vault saved new KV version/issued cert, response lost or client read timeout | **May have succeeded in Vault even though the client reports an error** |
 
-Một exception dạng `ResourceAccessException`, `SocketTimeoutException` hoặc “connection reset” thường **không kèm chứng cứ đáng tin cậy về điểm request bị ngắt**. Không được suy từ tên exception rằng server chắc chắn chưa xử lý.
+Exceptions like `ResourceAccessException`, `SocketTimeoutException`, or "connection reset" usually **carry no reliable proof of where the request broke**. Never infer from an exception class name that the server definitely did not process the request.
 
-Tương tự, có HTTP response nhưng là `5xx` cũng chưa đủ để kết luận thao tác không có side effect: lỗi có thể đến từ Vault, load balancer, proxy hoặc backend sau khi một phần công việc được thực hiện. Cần biết hợp đồng endpoint và vị trí phát sinh lỗi.
+Similarly, receiving a `5xx` HTTP response is still insufficient to prove the operation had no side effects: the error may originate from Vault, a load balancer, a proxy, or a backend after partial work occurred. You must know the endpoint contract and where the error originated.
 
-### Ba trạng thái nghiệp vụ nên dùng
+### Three Business Outcome States to Use
 
-- **`CONFIRMED_SUCCESS`:** có response hợp lệ hoặc bằng chứng đối chiếu đáng tin cậy chứng minh kết quả đã được chấp nhận.
-- **`CONFIRMED_FAILURE`:** có bằng chứng request không được gửi/không thể thực hiện, hoặc server trả lỗi xác định là không có side effect theo contract endpoint.
-- **`UNKNOWN_RESULT`:** request có thể đã được thực thi nhưng không có đủ bằng chứng; phải điều tra/đối chiếu trước khi retry hoặc quyết định nghiệp vụ.
+- **`CONFIRMED_SUCCESS`:** a valid response or reliable reconciliation evidence proves the outcome was accepted.
+- **`CONFIRMED_FAILURE`:** evidence shows the request was not sent/could not execute, or the server returned an error guaranteed by the endpoint contract to have no side effects.
+- **`UNKNOWN_RESULT`:** the request may have executed, but evidence is insufficient; must investigate/reconcile before retrying or finalizing business decisions.
 
-Không gộp `UNKNOWN_RESULT` vào `FAILURE` rồi hiển thị “Vault không ghi gì”. Điều đó dễ tạo bản ghi trùng, credential thừa, token không kiểm soát hoặc chứng thư đã cấp nhưng mất private key.
+Never collapse `UNKNOWN_RESULT` into `FAILURE` and display "Vault wrote nothing". That easily causes duplicate records, leaked credentials, untracked tokens, or issued certificates with lost private keys.
 
-## 3. Các loại timeout không tương đương nhau
+## 3. Different Timeouts Are Not Equivalent
 
-| Giới hạn thời gian | Đo phần nào? | Khi bị vượt |
+| Timeout | What It Measures | When Exceeded |
 | --- | --- | --- |
-| **Connection timeout** | Thiết lập kết nối TCP đến Vault/proxy | Có thể request chưa được gửi, nhưng phải xác định có retry từ tầng dưới không |
-| **TLS handshake timeout** | Thương lượng TLS và xác minh chứng thư | Nếu chưa gửi HTTP request thì endpoint chưa xử lý; phân biệt với lỗi cert/trust |
-| **Read/response timeout** | Chờ dữ liệu từ kết nối đã thiết lập | Kết quả phía Vault **có thể đã xảy ra** |
-| **Pool-acquisition timeout** | Chờ connection sẵn có từ HTTP pool | Nếu chưa nhận được connection để gửi request, không có side effect từ lời gọi đó |
-| **Application deadline** | Tổng ngân sách của một nghiệp vụ, gồm mọi retry và đối chiếu | Hết deadline có thể dừng client nhưng không hủy được xử lý đã xảy ra ở Vault |
-| **Token TTL / lease TTL** | Thời hạn của credential hoặc lease do Vault cấp | Không phải network timeout; có thể hết hạn dù request ban đầu thành công |
+| **Connection timeout** | Establishing TCP connection to Vault/proxy | Request may not have been sent yet, but check whether lower layers retried |
+| **TLS handshake timeout** | TLS negotiation and certificate verification | If HTTP request was not sent yet, endpoint did not process it; distinguish from cert/trust errors |
+| **Read/response timeout** | Waiting for data on an established connection | Vault-side execution **may already have occurred** |
+| **Pool-acquisition timeout** | Waiting for an available connection from the HTTP pool | If no connection was acquired to send the request, that call caused no side effect |
+| **Application deadline** | Total budget of a business operation, including all retries and reconciliation | Exceeding deadline stops the client but does not cancel work already executed in Vault |
+| **Token TTL / lease TTL** | Lifetime of Vault-issued credentials or leases | Not a network timeout; can expire even when the initial request succeeded |
 
-**Read timeout không phải giao dịch rollback.** Khi Java dừng chờ response, Vault có thể đã hoàn tất thao tác. `Future.cancel()`, cắt kết nối HTTP hoặc huỷ một Reactor subscription cũng không tự đảo ngược lệnh tạo token, cấp PKI cert hay revoke lease đã gửi.
+**A read timeout is not a transaction rollback.** When Java stops waiting for a response, Vault may already have finished the operation. `Future.cancel()`, closing the HTTP socket, or cancelling a Reactor subscription does not undo a sent token creation, PKI cert issuance, or lease revocation.
 
-Một chuỗi timeout thường gặp:
+A common timeout chain:
 
 ```text
-Connect timeout:        2 giây
-Read timeout:           8 giây
-Backoff giữa các lần:   0,15-0,5 giây
-Tổng deadline nghiệp vụ: 12 giây
+Connect timeout:           2 seconds
+Read timeout:              8 seconds
+Backoff between attempts:  0.15-0.5 seconds
+Total business deadline:   12 seconds
 ```
 
-Các số chỉ minh họa. Nếu đặt **ba lần thử, mỗi lần read timeout 8 giây**, tổng chờ có thể vượt 24 giây cộng thời gian connect và backoff, làm hỏng SLO của API gọi bên ngoài. Chỉ đặt số lần retry sau khi đã tính **tổng ngân sách** ở mọi tầng (Spring Vault client, reverse proxy, service mesh, load balancer, worker).
+These numbers are illustrative. If you set **three attempts, each with an 8-second read timeout**, total wait can exceed 24 seconds plus connect and backoff time, breaching the caller API's SLO. Choose retry counts only after budgeting **total time** across every layer (Spring Vault client, reverse proxy, service mesh, load balancer, worker).
 
-## 4. Không lấy HTTP method làm quy tắc retry duy nhất
+## 4. Never Use HTTP Method as the Sole Retry Rule
 
-Tài liệu HTTP phân biệt thao tác idempotent, nhưng **ngữ nghĩa Vault endpoint cụ thể** mới quyết định việc gọi lại có tác dụng phụ gì. Một request có thể dùng `GET` mà mỗi lần gọi lại tạo ra **secret mới**.
+HTTP specifications classify idempotent methods, yet **specific Vault endpoint semantics** determine what side effects a repeat call produces. A request can use `GET` and still create **a brand-new secret** on every call.
 
-| Endpoint/nhóm thao tác | Hành vi khi gọi | Retry sau lỗi mạng có thể gây gì? | Chiến lược mặc định |
+| Endpoint / Operation Group | Behavior When Called | What Retrying After Network Error Can Cause? | Default Strategy |
 | --- | --- | --- | --- |
-| `GET secret/data/apps/orders` (KV v2) | Đọc version hiện tại | Thường không thay đổi dữ liệu; kết quả có thể đổi nếu writer khác cập nhật | Bounded retry có backoff đối với lỗi transient |
-| `POST secret/data/apps/orders` (KV v2) | Tạo version mới | Ghi trùng version hoặc ghi đè trạng thái mới nếu không dùng CAS | Không tự retry mù; dùng CAS và đối chiếu version |
-| `GET database/creds/reporting-readonly` | **Sinh credential động mới** | Phát sinh nhiều username/password và lease | `UNKNOWN_RESULT` sau timeout; kiểm soát cấp phát |
-| `POST transit/encrypt/payments` | Mã hóa plaintext, trả ciphertext | Có thể tạo ciphertext khác cho cùng plaintext; response đầu thất lạc | Chỉ retry nếu ứng dụng chấp nhận tạo mã hóa mới; không giả định ciphertext ổn định |
-| `POST transit/decrypt/payments` | Giải mã ciphertext | Thường không làm thay đổi dữ liệu nghiệp vụ; vẫn phụ thuộc token/context | Có thể bounded retry khi lỗi transient và quyền còn hợp lệ |
-| `POST pki/issue/web-server` | Sinh private key, ký cert/serial | Chứng thư đầu đã cấp nhưng private key/serial bị mất; cấp thêm cert | Không retry tự động; đối chiếu issuance/audit |
-| `POST pki/sign/web-server` | Ký CSR | Có thể cấp thêm chứng thư cho cùng CSR | Kiểm tra issuance và serial trước khi quyết định lại |
-| `POST auth/token/create` | Tạo client token | Có thể có token mới không được client nhận/kiểm soát | Không retry mù; điều tra và revoke nếu truy vết được |
-| `POST auth/approle/login` | Đăng nhập/nhận token | Có thể tạo token mới và tiêu thụ SecretID có giới hạn số lần dùng | Theo cơ chế auth/session; tránh tự gửi lại vô hạn |
-| `POST sys/wrapping/unwrap` | **Tiêu thụ wrapping token dùng một lần** | Lần đầu có thể thành công, retry báo token không hợp lệ; secret gốc không lấy lại | Không retry mù; yêu cầu quy trình bootstrap lại |
-| `POST sys/wrapping/rewrap` | Vô hiệu token cũ, tạo token wrap mới | Token cũ bị hủy còn token mới thất lạc | Coi kết quả mơ hồ; không tự lặp |
-| `POST sys/leases/renew` / `revoke` | Gia hạn / thu hồi lease | Trạng thái lease có thể đã thay đổi dù mất response | Đối chiếu lease ID và trạng thái theo quyền được cấp |
-| `POST pki/revoke` | Thu hồi cert theo serial | Thao tác có thể đã thực hiện; retry có thể nhận lỗi “đã thu hồi” | Đối chiếu serial/CRL theo contract và operator |
+| `GET secret/data/apps/orders` (KV v2) | Reads current version | Usually mutates no data; result can change if another writer updates | Bounded retry with backoff on transient errors |
+| `POST secret/data/apps/orders` (KV v2) | Creates a new version | Duplicate versions or overwriting newer state without CAS | Do not blindly retry; use CAS and reconcile version |
+| `GET database/creds/reporting-readonly` | **Generates new dynamic credentials** | Spawns multiple usernames/passwords and leases | `UNKNOWN_RESULT` after timeout; control issuance |
+| `POST transit/encrypt/payments` | Encrypts plaintext, returns ciphertext | Can produce different ciphertext for the same plaintext; first response lost | Retry only if app accepts fresh ciphertext; do not assume stable ciphertext |
+| `POST transit/decrypt/payments` | Decrypts ciphertext | Typically mutates no business data; still depends on token/context | Bounded retry allowed on transient errors with valid permissions |
+| `POST pki/issue/web-server` | Generates private key, signs cert/serial | First cert issued while private key/serial lost; issues extra cert | No automatic retry; reconcile issuance/audit |
+| `POST pki/sign/web-server` | Signs CSR | Can issue an additional certificate for the same CSR | Check issuance and serial before deciding again |
+| `POST auth/token/create` | Creates client token | May leave an untracked new token on the server | No blind retry; investigate and revoke if traceable |
+| `POST auth/approle/login` | Logs in / obtains token | May create a new token and consume limited-use SecretIDs | Follow auth/session mechanism; avoid unbounded resends |
+| `POST sys/wrapping/unwrap` | **Consumes single-use wrapping token** | First attempt may have succeeded; retry fails as invalid token; secret unrecoverable | No blind retry; restart distribution workflow |
+| `POST sys/wrapping/rewrap` | Invalidates old token, creates new wrap token | Old token invalidated while new token lost | Treat outcome as ambiguous; do not auto-repeat |
+| `POST sys/leases/renew` / `revoke` | Renews / revokes lease | Lease state may have changed despite lost response | Inspect lease ID and status per authorized permissions |
+| `POST pki/revoke` | Revokes cert by serial | Operation may have executed; retry may return "already revoked" | Reconcile serial/CRL per contract and operator |
 
-**Quy tắc quyết định:** chỉ cho phép retry tự động nếu hành động được xác minh là **có thể thử lại an toàn ở mức nghiệp vụ**, hoặc đã có **cơ chế điều kiện/idempotency thực sự** ngăn tác động lặp. Thời gian chờ ngắn hoặc phương thức GET **không** tự tạo ra tính an toàn đó.
+**Decision rule:** permit automatic retries only when the action is verified **safe to repeat at the business level**, or protected by **genuine conditional/idempotency mechanisms** preventing duplicate effects. Short timeouts or the GET method **do not** create that safety.
 
-## 5. Những tình huống Vault cụ thể
+## 5. Specific Vault Scenarios
 
-### 5.1. Đọc KV v1/v2: có thể retry nhưng vẫn phải kiểm tra dữ liệu
+### 5.1. Reading KV v1/v2: Retryable, Yet Still Requires Data Validation
 
-Đọc secret KV thường là một truy vấn có thể lặp với ngân sách giới hạn. Với KV v2, `VaultKeyValueOperations` hoặc `VaultVersionedKeyValueOperations` của Spring Vault xử lý đúng đường dẫn, ví dụ logical path `apps/orders` bên trong mount `secret`.
+Reading a KV secret is generally a repeatable query within a bounded budget. For KV v2, Spring Vault's `VaultKeyValueOperations` or `VaultVersionedKeyValueOperations` handles path formatting—for instance, logical path `apps/orders` under mount `secret`.
 
 ```java
 import java.util.Map;
@@ -136,13 +136,13 @@ public Map<String, Object> readKv2(VaultOperations vault) {
 }
 ```
 
-`kv.get("apps/orders")` tương ứng đường dẫn API kiểu `GET secret/data/apps/orders`. Nếu một lần đọc timeout, lần đọc sau có thể nhận **version mới hơn** do process khác vừa cập nhật. Vì thế, “retry thành công” **không** có nghĩa đã đọc cùng snapshot với lần đầu. Khi ứng dụng cần một version cụ thể, sử dụng `VaultVersionedKeyValueOperations`.
+`kv.get("apps/orders")` maps to an API path like `GET secret/data/apps/orders`. If one read times out, the retry may receive a **newer version** written concurrently by another process. Thus, "retry succeeded" **does not** guarantee you read the same snapshot as the first attempt. When the application needs a specific version, use `VaultVersionedKeyValueOperations`.
 
-Lỗi `404`/`null` do secret không tồn tại thường phải được xử lý theo logic ứng dụng; không nên retry một cách vô hạn với hy vọng giá trị tự xuất hiện. Lỗi `403` từ policy là vấn đề auth/ACL hoặc session, không nên bị che thành “secret rỗng”.
+`404`/`null` from a missing secret should be handled according to application logic; do not retry infinitely hoping a value appears. A `403` from policy is an auth/ACL or session issue and must not be masked as "empty secret".
 
-### 5.2. Ghi KV v2: CAS bảo vệ cạnh tranh và giới hạn side effect
+### 5.2. Writing KV v2: CAS Protects Concurrency and Limits Side Effects
 
-KV v2 cung cấp **Check-And-Set**. Với API HTTP, body có thể mang `options.cas`:
+KV v2 provides **Check-And-Set**. In the HTTP API, the body can carry `options.cas`:
 
 ```http
 POST /v1/secret/data/apps/orders
@@ -157,9 +157,9 @@ X-Vault-Token: <WORKLOAD_TOKEN>
 }
 ```
 
-`cas=7` yêu cầu version hiện tại đúng bằng 7 trước khi chấp nhận ghi. Nếu bản ghi chưa tồn tại, `cas=0` mang ý nghĩa chỉ tạo khi chưa có key; tùy policy mount có thể bắt buộc CAS cho mọi lần ghi.
+`cas=7` requires the current version to equal 7 before accepting the write. If no record exists yet, `cas=0` creates only when the key does not exist; mount policies can also mandate CAS on all writes.
 
-Trong Spring Vault, dùng abstraction versioned:
+In Spring Vault, use the versioned abstraction:
 
 ```java
 import java.util.Map;
@@ -186,105 +186,105 @@ public Versioned.Metadata updateWithCas(
 }
 ```
 
-**Ý nghĩa trong lỗi mạng:** giả sử CAS write lần đầu đã thành công nhưng response mất. Việc gửi lại **cùng version CAS cũ** sẽ bị Vault từ chối vì version đã tăng. Điều này ngăn một lần gửi lại đơn giản tạo **hai version** dưới điều kiện không có thao tác quản trị sửa version. Tuy nhiên, **CAS mismatch không chứng minh lần đầu của chính client đã thành công**: writer khác cũng có thể cập nhật key. Khi cần xác nhận, phải đọc version/data hiện tại rồi **đối chiếu dữ liệu nghiệp vụ hoặc một operation marker an toàn**.
+**Meaning under network failures:** suppose the first CAS write succeeded, yet the response was lost. Resending the **same old CAS version** will be rejected by Vault because the version incremented. This prevents a simple resend from creating **two versions** absent administrative version edits. However, **a CAS mismatch does not prove this client's first attempt succeeded**: another writer may have updated the key. To confirm, read the current version/data and **reconcile business data or a safe operation marker**.
 
-Nếu xử lý sự kiện có `operationId`, cân nhắc lưu marker đó cùng payload theo schema được chấp nhận; nhưng **thêm idempotency key vào JSON không tự khiến Vault deduplicate request**. Cần logic kiểm tra và điều kiện ghi (CAS), đồng thời thiết kế cho race condition giữa các writer.
+If processing events with an `operationId`, consider storing that marker alongside the payload under an accepted schema; however, **adding an idempotency key to JSON does not make Vault deduplicate requests automatically**. You still need validation logic, conditional writes (CAS), and race-condition handling across writers.
 
-### 5.3. Database credentials: GET có thể tạo lease mới
+### 5.3. Database Credentials: GET Can Create a New Lease
 
-`GET /v1/database/creds/reporting-readonly` có thể cấp username/password động mới với `lease_id` và `lease_duration`. Mỗi request mới là **một đợt cấp phát khác**, dù HTTP method là GET.
+`GET /v1/database/creds/reporting-readonly` can issue a brand-new dynamic username/password with `lease_id` and `lease_duration`. Every new request is **another credential issuance**, despite the HTTP method being GET.
 
-Giả sử lần đầu được Vault xử lý, nhưng client không nhận `lease_id`. Không có lease ID, ứng dụng thường **không thể xác định chính xác credential nào vừa được tạo** chỉ bằng cách gọi lại endpoint cấp phát; retry có thể tạo thêm credential. Quy trình khôi phục có thể cần operator xem audit log/lease state, quy trình dọn credential không sử dụng hoặc cấp lại có giới hạn và giám sát. Tuyệt đối không dùng các lệnh revoke theo prefix diện rộng để “dọn cho chắc” trong môi trường dùng chung.
+Suppose the first call was processed by Vault, yet the client never received `lease_id`. Without the lease ID, the application generally **cannot identify which credential was just created** simply by calling the issuance endpoint again; retrying can create yet another credential. Recovery may require an operator checking audit logs/lease state, cleaning up unused credentials, or re-issuing under limits and monitoring. Never run broad prefix revocations to "clean up just in case" in shared environments.
 
-Khi ứng dụng thực sự nhận được lease ID, việc renew/revoke cũng phải theo vòng đời; Spring Vault có `SecretLeaseContainer` và các thành phần quản lý lease phù hợp, nhưng **một lần gọi `vault.read(...)` thuần không tự đảm bảo pool DB sẽ đổi mật khẩu khi hết TTL**.
+Once the application does receive a lease ID, renewal/revocation must follow its lifecycle; Spring Vault offers `SecretLeaseContainer` and lease-management components, whereas **a raw `vault.read(...)` call alone does not ensure a DB pool rotates passwords when TTL expires**.
 
-### 5.4. PKI: nguy cơ chứng thư đã cấp nhưng private key bị mất
+### 5.4. PKI: Risk of Issued Certificate with Lost Private Key
 
-`VaultPkiOperations.issueCertificate("web-server", request)` có thể khiến Vault sinh private key và cấp chứng thư X.509. Nếu response thất lạc, ứng dụng không có private key trả về để dùng TLS, trong khi chứng thư vẫn có thể đã được phát hành. Retry không điều tra có thể cấp thêm chứng thư/serial.
+`VaultPkiOperations.issueCertificate("web-server", request)` can cause Vault to generate a private key and issue an X.509 certificate. If the response is lost, the application has no private key for TLS, yet the certificate may already have been issued. Uninvestigated retries can issue extra certificates/serials.
 
-Với `signCertificateRequest(...)`, private key nằm ở client nên không bị mất khi Vault mất response, nhưng ký lại vẫn có thể sinh **chứng thư mới** cho cùng CSR. Việc kiểm tra issuer/serial/issuance metadata hoặc audit cần tuân theo quyền operator và phiên bản PKI. Một chứng thư được cấp rồi không tự bị hủy chỉ vì Java read timeout. Revoke theo serial nếu có bằng chứng và quyền thích hợp; không đoán serial.
+With `signCertificateRequest(...)`, the private key stays on the client so it is not lost if Vault's response drops, though re-signing can still issue a **new certificate** for the same CSR. Inspecting issuer/serial/issuance metadata or audits must respect operator permissions and PKI version. An already-issued certificate is not automatically cancelled just because Java hit a read timeout. Revoke by serial given proper evidence and permissions; never guess serials.
 
-### 5.5. Transit: retry không luôn gây state mutation, nhưng output không ổn định
+### 5.5. Transit: Retries Do Not Always Mutate State, Yet Output Varies
 
-`VaultTransitOperations.encrypt(...)` có thể trả các ciphertext khác nhau cho cùng một dãy byte vì nonce/IV của thuật toán mã hóa xác thực. Nếu response mất và ta mã hóa lại, có thể thu được ciphertext mới giải mã về cùng plaintext nhưng **không byte-for-byte giống ciphertext đã mất**.
+`VaultTransitOperations.encrypt(...)` can return different ciphertexts for the exact same byte sequence due to nonces/IVs in authenticated encryption. If a response is lost and we re-encrypt, we get a new ciphertext that decrypts to the same plaintext, yet is **not byte-for-byte identical to the lost ciphertext**.
 
-Đây thường là lựa chọn có thể chấp nhận **khi** ứng dụng chưa ghi ciphertext đầu tiên hoặc chưa dùng nó làm ID liên kết. Nếu nghiệp vụ đang gắn ciphertext với event ID, transaction ID, hoặc một hệ downstream, cần giữ idempotency ở tầng nghiệp vụ để không phát hai sự kiện khác nhau. Với `decrypt`, retry thường không tạo secret mới nhưng vẫn phải giới hạn tài nguyên, kiểm tra `context` của derived key và quyền `transit/decrypt/...`.
+This is usually acceptable **when** the application has not stored the first ciphertext or used it as a correlation ID. If business flows tie ciphertext to event IDs, transaction IDs, or downstream systems, preserve business-layer idempotency to avoid emitting two distinct events. For `decrypt`, retries usually create no new secrets, though you still must bound resources and verify derived-key `context` and `transit/decrypt/...` permissions.
 
-### 5.6. Wrapping và token lifecycle: tránh tiêu thụ hai lần
+### 5.6. Wrapping and Token Lifecycles: Avoid Double Consumption
 
-Response wrapping dùng token ngắn hạn có thể **unwrap một lần**. Sau khi Vault xử lý `sys/wrapping/unwrap`, wrapping token không còn hiệu lực. Nếu client read timeout ngay sau đó, gọi unwrap lần nữa sẽ không lấy được secret ban đầu. `lookup` chỉ kiểm tra metadata mà không tiêu thụ, nhưng một lookup sau lỗi không thể tái tạo payload đã unwrap.
+Response wrapping uses a short-lived token that can be **unwrapped once**. After Vault processes `sys/wrapping/unwrap`, the wrapping token is no longer valid. If the client hits a read timeout immediately afterward, calling unwrap again will not retrieve the original secret. `lookup` inspects metadata without consuming, yet a post-failure lookup cannot recreate an already-unwrapped payload.
 
-Tương tự, `rewrap` tạo token mới và làm token cũ mất hiệu lực; response bị mất đồng nghĩa ứng dụng có thể không biết token mới. Với token login, response thất lạc có thể để lại client token đã tạo mà ứng dụng chưa nắm được. Khi xảy ra sự cố, cần khởi tạo lại luồng phân phối secret qua kênh chính thức, kiểm tra audit và revoke/rotate credential bên trong nếu nghi bị lộ.
+Similarly, `rewrap` creates a new token and invalidates the old one; a lost response means the application may not know the new token. On token login, a lost response can leave an orphaned client token unknown to the application. When such failures happen, restart secret distribution through official channels, check audits, and revoke/rotate the inner credential if exposure is suspected.
 
-## 6. Đọc lỗi trong Spring Vault: phân biệt HTTP response và lỗi vận chuyển
+## 6. Reading Errors in Spring Vault: HTTP Responses vs. Transport Errors
 
-`VaultOperations` có các method như `read`, `write`, `delete`, `doWithSession`; `VaultTemplate` là implementation chính của giao diện. Theo API Spring Vault, callback `doWithSession` có thể đưa ra `VaultException` khi nhận HTTP status lỗi và `RestClientException` từ tầng REST. Các exception cụ thể còn phụ thuộc phiên bản Spring Vault, Spring Framework và HTTP client.
+`VaultOperations` exposes methods like `read`, `write`, `delete`, and `doWithSession`; `VaultTemplate` is its primary implementation. Per Spring Vault APIs, `doWithSession` callbacks can throw `VaultException` on error HTTP statuses and `RestClientException` from the REST layer. Exact exceptions also depend on Spring Vault, Spring Framework, and HTTP client versions.
 
-| Nhóm lỗi | Ví dụ quan sát | Cách diễn giải |
+| Error Group | Observed Examples | Interpretation |
 | --- | --- | --- |
-| **Authentication/authorization** | 403, token hết hạn, thiếu ACL | Xác minh identity, policy, `SessionManager`, namespace và mount; không retry bằng token root |
-| **Yêu cầu không hợp lệ** | 400, role/TLL/format sai, CAS mismatch | Sửa request hoặc đối chiếu trạng thái; retry y nguyên thường không giúp |
-| **Không thấy resource** | 404 hoặc `VaultResponse == null` tùy method | Không được nhầm với timeout; kiểm tra path/version của engine |
-| **HTTP lỗi server/proxy** | 429, 5xx, standby/transient upstream | Xem loại endpoint và ý nghĩa của response trước retry |
-| **I/O/transport** | `ResourceAccessException`, socket reset, SSL error, read timeout | Có thể không biết thao tác đã thực thi; không tự kết luận thất bại |
-| **Response sai schema** | JSON deserialize lỗi, body thiếu `data`, `wrap_info` | Response đã nhận nhưng chưa sử dụng được; thao tác có thể đã có side effect |
-| **Local cancellation/deadline** | Thread interrupted, timeout từ caller | Client dừng chờ, không chứng minh Vault đã hủy thao tác |
+| **Authentication/authorization** | 403, expired token, missing ACL | Verify identity, policy, `SessionManager`, namespace, and mount; never retry with a root token |
+| **Invalid request** | 400, bad role/TTL/format, CAS mismatch | Fix request or reconcile state; repeating unchanged usually fails |
+| **Resource not found** | 404 or `VaultResponse == null` depending on method | Do not confuse with timeout; verify engine path/version |
+| **Server/proxy HTTP error** | 429, 5xx, standby/transient upstream | Check endpoint type and response meaning before retrying |
+| **I/O / transport** | `ResourceAccessException`, socket reset, SSL error, read timeout | May not know whether operation executed; do not assume failure |
+| **Invalid response schema** | JSON deserialization failure, missing `data`, `wrap_info` | Response arrived but unusable; operation may have caused side effects |
+| **Local cancellation/deadline** | Thread interrupted, caller timeout | Client stopped waiting; does not prove Vault aborted execution |
 
-**Cần kiểm tra chuỗi nguyên nhân exception**, không chỉ tên lớp ngoài cùng. Ví dụ `VaultException` có thể mô tả phản hồi Vault lỗi xác thực; `ResourceAccessException` thường gắn với I/O, nhưng thư viện/HTTP proxy có thể bọc lỗi khác. Không phân loại `VaultException` nào cũng là “retryable”; cũng không xem mọi `RestClientException` là lỗi mạng.
+**Inspect the full exception cause chain**, not just the outermost class name. For instance, `VaultException` can represent an auth failure response from Vault; `ResourceAccessException` usually indicates I/O, though libraries/HTTP proxies can wrap other errors. Never treat every `VaultException` as "retryable", and never assume every `RestClientException` is a network error.
 
-### 6.1. Khi có HTTP status, phải giữ nguyên ngữ nghĩa lỗi
+### 6.1. Preserve Error Semantics When an HTTP Status Is Present
 
-Giả sử credential provider bị Vault trả 403 vì policy chỉ cấp `read` cho KV nhưng lại gọi `database/creds/...`. Retry ba lần không tạo quyền mới; nó làm tăng tải và che lỗi cấu hình. Với 400 do CAS mismatch, ứng dụng cần đọc trạng thái mới và xử lý conflict, không ghi đè bằng request khác bỏ điều kiện CAS.
+Suppose a credential provider receives 403 because its policy only grants `read` on KV while it calls `database/creds/...`. Retrying three times will not conjure new permissions; it increases load and hides misconfiguration. For a 400 from a CAS mismatch, the application must read the new state and resolve conflicts rather than overwriting without CAS.
 
-Với các lỗi tạm thời như 429/503, có thể cân nhắc retry trên **request an toàn**. Với request sinh token hoặc chứng thư, bản thân HTTP status có thể không đủ để chắc chắn không có side effect; cần đối chiếu theo contract và khả năng điều tra.
+For transient statuses like 429/503, consider retries on **safe requests**. For requests issuing tokens or certificates, the HTTP status alone may not guarantee zero side effects; reconcile per contract and audit capabilities.
 
-### 6.2. Không xuất nguyên exception/request ra API công khai
+### 6.2. Never Expose Raw Exceptions or Requests on Public APIs
 
-Lỗi bên ngoài chỉ nên mang mã an toàn và trạng thái nghiệp vụ, ví dụ:
+External errors should carry only safe codes and business statuses, for example:
 
 ```json
 {
   "code": "VAULT_RESULT_UNKNOWN",
-  "message": "Chưa xác định được kết quả thao tác cấp credential",
+  "message": "Credential issuance outcome could not be determined",
   "correlationId": "op-9d5a"
 }
 ```
 
-`correlationId` là ID do ứng dụng phát hành, **không phải Vault token, lease ID, wrapping token hay secret**. Không trả về `X-Vault-Token`, response body, password, `private_key`, Transit plaintext hoặc toàn bộ message của exception nếu chứa URL/path/credential nhạy cảm.
+`correlationId` is an application-generated ID—**not a Vault token, lease ID, wrapping token, or secret**. Never return `X-Vault-Token`, response bodies, passwords, `private_key`, Transit plaintext, or full exception messages if they contain sensitive URLs, paths, or credentials.
 
-## 7. Chính sách retry an toàn: phân nhóm theo nghiệp vụ
+## 7. Safe Retry Policy: Grouping by Business Semantics
 
-Một retry policy cần khai báo ít nhất:
+A retry policy should declare at least:
 
-- **Nhóm endpoint:** `READ_ONLY`, `CONDITIONAL_WRITE`, `ISSUE_CREDENTIAL`, `ONE_TIME_CONSUMPTION`, `ADMIN_MUTATION`...
-- **Các loại lỗi cho phép:** lỗi transport đã xác định, HTTP 429/503, lỗi tạm thời của Vault; không retry trên 400/403 mặc định.
-- **Số lần thử và ngân sách tổng:** ví dụ tối đa 3 lần, thời hạn trần 5–12 giây tuỳ SLO.
-- **Backoff + jitter:** giãn các lần thử, tránh tất cả instance retry đồng thời.
-- **Điều kiện đối chiếu:** sau timeout của ghi, phải có đường xác minh (KV version/CAS, lease ID, serial, request metadata).
-- **Cách kết thúc:** trả `UNKNOWN_RESULT` nếu chưa xác minh được, ghi sự kiện vận hành và đưa vào luồng xử lý phù hợp.
+- **Endpoint group:** `READ_ONLY`, `CONDITIONAL_WRITE`, `ISSUE_CREDENTIAL`, `ONE_TIME_CONSUMPTION`, `ADMIN_MUTATION`, etc.
+- **Retryable error types:** identified transport errors, HTTP 429/503, transient Vault errors; no default retries on 400/403.
+- **Attempt cap and total budget:** e.g., at most 3 attempts, hard ceiling 5–12 seconds depending on SLO.
+- **Backoff + jitter:** space out attempts so all instances do not retry in unison.
+- **Reconciliation hook:** after a write timeout, require a verification path (KV version/CAS, lease ID, serial, request metadata).
+- **Terminal behavior:** return `UNKNOWN_RESULT` if unverified, emit an operational event, and hand off to recovery workflows.
 
 ```mermaid
 flowchart TD
-    A["Một lời gọi Vault bị lỗi"] --> B{"Có bằng chứng thao tác<br/>đã hoàn tất?"}
-    B -->|"Có"| C["Xác nhận kết quả<br/>không gửi lại"]
-    B -->|"Chưa"| D{"Endpoint có thể<br/>retry an toàn?"}
-    D -->|"Có"| E{"Còn ngân sách<br/>và lỗi thuộc nhóm transient?"}
-    E -->|"Có"| F["Retry bounded<br/>backoff + jitter"]
+    A["Vault call failed"] --> B{"Evidence operation<br/>completed?"}
+    B -->|"Yes"| C["Confirm outcome<br/>do not resend"]
+    B -->|"No"| D{"Endpoint safe<br/>to retry?"}
+    D -->|"Yes"| E{"Budget left and<br/>error is transient?"}
+    E -->|"Yes"| F["Bounded retry<br/>backoff + jitter"]
     F --> A
-    E -->|"Không"| G["Trả lỗi khả dụng/timeout<br/>theo nghĩa nghiệp vụ"]
-    D -->|"Không"| H{"Có cách đối chiếu<br/>trạng thái chính xác?"}
-    H -->|"Có"| I["Tra cứu, so sánh version/<br/>serial/lease/audit"]
-    I --> J{"Xác nhận thành công<br/>hay thất bại?"}
-    J -->|"Có"| C
-    J -->|"Không"| K["UNKNOWN_RESULT<br/>điều phối phục hồi"]
-    H -->|"Không"| K
+    E -->|"No"| G["Return availability/timeout error<br/>in business terms"]
+    D -->|"No"| H{"Accurate state<br/>reconciliation available?"}
+    H -->|"Yes"| I["Lookup, compare version/<br/>serial/lease/audit"]
+    I --> J{"Confirmed success<br/>or failure?"}
+    J -->|"Yes"| C
+    J -->|"No"| K["UNKNOWN_RESULT<br/>coordinate recovery"]
+    H -->|"No"| K
 ```
 
-**Không chỉ dùng Spring Retry/Resilience4j một cách bao trùm** quanh mọi `VaultOperations.write`. Các thư viện retry hữu ích cho giới hạn thời gian, backoff, jitter và metrics, nhưng **chúng không biết endpoint Vault nào có side effect**. Phân loại tại adapter nghiệp vụ trước khi bọc retry.
+**Do not wrap every `VaultOperations.write` indiscriminately with Spring Retry/Resilience4j.** Retry libraries are great for time limits, backoff, jitter, and metrics, yet **they do not know which Vault endpoints have side effects**. Classify at the business adapter before applying retries.
 
-### 7.1. Ví dụ Java: retry giới hạn cho đọc KV v2
+### 7.1. Java Example: Bounded Retry for KV v2 Reads
 
-Đoạn sau dùng Java 17 và Spring Vault synchronous API; chỉ retry một loại lỗi I/O ở request **đọc KV**. Đây là ví dụ minh họa, không phải thư viện retry tổng quát.
+The snippet uses Java 17 and the Spring Vault synchronous API; it retries only one I/O error category on a **KV read** request. It is an illustrative example, not a general-purpose retry framework.
 
 ```java
 import java.util.Map;
@@ -313,7 +313,7 @@ public class ResilientKvReader {
             try {
                 VaultResponse response = kv.get("apps/orders");
 
-                // Không xem missing secret là lỗi mạng để retry.
+                // Do not treat a missing secret as a network error to retry.
                 if (response == null) {
                     throw new IllegalStateException(
                         "Required KV config does not exist");
@@ -345,17 +345,17 @@ public class ResilientKvReader {
 }
 ```
 
-Điểm quan trọng:
+Key points:
 
-- Code **chỉ** retry đọc KV v2, không áp cho `database/creds`, PKI, token creation, wrapping unwrap.
-- `ResourceAccessException` là một dạng lỗi I/O phổ biến. Nếu HTTP client/library khác bọc exception theo cách khác, phải kiểm tra cause chain và bổ sung classifier đã kiểm thử theo phiên bản dự án.
-- `response == null` là nhánh “thiếu secret”, không phải cứ retry cho đến khi xuất hiện.
-- 120–440 ms là **backoff minh họa**; các hệ thống thật phải dùng deadline chung, quan sát tổng latency và giới hạn concurrency. `Thread.sleep` chỉ phù hợp trong adapter đồng bộ đơn giản; với reactive API, dùng retry không chặn thread.
-- Không tự động retry mọi `VaultException` hoặc 403/400 trong block này.
+- The code retries **only** KV v2 reads, never `database/creds`, PKI, token creation, or wrapping unwrap.
+- `ResourceAccessException` is one common I/O error type. If another HTTP client/library wraps exceptions differently, inspect the cause chain and add classifiers tested against your project's versions.
+- `response == null` is the "missing secret" branch—do not retry until something magically appears.
+- 120–440 ms is an **illustrative backoff**; real systems must enforce an overall deadline, observe total latency, and bound concurrency. `Thread.sleep` fits only simple synchronous adapters; in reactive APIs, use non-blocking retries.
+- Never automatically retry every `VaultException` or 403/400 in this block.
 
-### 7.2. Ví dụ Java: ghi KV với trạng thái kết quả chưa xác định
+### 7.2. Java Example: KV Write with Indeterminate Outcome State
 
-Một request ghi có thể thành công tại Vault dù Java nhận lỗi mạng. Ví dụ adapter cố ý **không lặp lời gọi write**:
+A write request may succeed in Vault even when Java sees a network error. Example adapter that intentionally **does not repeat the write call**:
 
 ```java
 import java.util.Map;
@@ -380,14 +380,14 @@ public class GuardedKvWriter {
             Map<String, Object> newData,
             Versioned.Version expectedVersion) {
 
-        // logicalPath phải đến từ allowlist/cấu hình đáng tin cậy.
-        // Đừng cho HTTP caller chỉ định tùy ý API path của Vault.
+        // logicalPath must come from an allowlist/trusted configuration.
+        // Never let HTTP callers specify arbitrary Vault API paths.
         try {
             return kv.put(
                 logicalPath,
                 Versioned.create(newData, expectedVersion));
         } catch (ResourceAccessException transportError) {
-            // Không được suy ra request đã rollback ở Vault.
+            // Must not assume Vault rolled back the request.
             throw new VaultResultUnknownException(
                 "KV update outcome is unknown; reconcile by version",
                 transportError);
@@ -404,13 +404,13 @@ public class GuardedKvWriter {
 }
 ```
 
-Trong hệ thống thật, exception vận chuyển có thể được bọc ở lớp khác, vì vậy error mapping phải dựa trên request/response thực tế. Tránh tự động cho mọi lỗi của `kv.put` thành `UNKNOWN_RESULT`: lỗi CAS đã xác định không giống mất kết nối. Khi mất response sau write, **đọc lại bằng credential chỉ có quyền phù hợp**, xem version hiện tại và kiểm tra dữ liệu/operation marker. CAS giúp bảo vệ write concurrency nhưng không tự kết luận ai là người đã ghi.
+In real systems, transport exceptions may be wrapped at another layer, so error mapping must reflect actual request/response behavior. Avoid mapping every `kv.put` failure to `UNKNOWN_RESULT`: a confirmed CAS error is not the same as a dropped connection. When a response is lost after a write, **re-read using credentials with appropriate read-only scope**, inspect the current version, and check data/operation markers. CAS guards write concurrency, yet does not prove who wrote the latest version.
 
-Đối với thao tác không có endpoint đọc lại chính xác, cần chọn trạng thái nghiệp vụ “đang đối chiếu”, hàng đợi điều tra hoặc quy trình bù trừ có kiểm soát. Không tự thêm “force delete” hoặc revoke toàn bộ tài nguyên để giải quyết timeout.
+For operations lacking an exact readback endpoint, enter a "reconciling" business state, an investigation queue, or a controlled compensation workflow. Never add "force delete" or bulk resource revocation just to resolve timeouts.
 
-## 8. Cấu hình timeout trong Spring Cloud Vault và Spring Vault thuần
+## 8. Timeout Configuration in Spring Cloud Vault and Plain Spring Vault
 
-Với ứng dụng sử dụng **Spring Cloud Vault**, tài liệu hỗ trợ các thuộc tính `spring.cloud.vault.connection-timeout` và `spring.cloud.vault.read-timeout` (đơn vị **milliseconds**). Ví dụ:
+For applications using **Spring Cloud Vault**, the documentation supports `spring.cloud.vault.connection-timeout` and `spring.cloud.vault.read-timeout` (in **milliseconds**). Example:
 
 ```yaml
 spring:
@@ -424,156 +424,156 @@ spring:
     import: vault://
 ```
 
-Đây là **minh họa cấu hình Spring Cloud Vault**, không phải bộ timeout tối ưu cho mọi hệ thống. `fail-fast` hữu ích khi ứng dụng không được khởi động thiếu secret quan trọng; nó không biến timeout thành lỗi chắc chắn không có side effect. `spring.config.import: vault://` liên quan tải cấu hình vào Spring; nếu không dùng Spring Cloud Vault Config Data, không sao chép trường này một cách máy móc.
+This is an **illustrative Spring Cloud Vault configuration**, not an optimal timeout set for every system. `fail-fast` helps when an app must not start without critical secrets; it does not turn a timeout into a failure guaranteed to have zero side effects. `spring.config.import: vault://` relates to loading config into Spring; if you are not using Spring Cloud Vault Config Data, do not copy that key mechanically.
 
-Với **Spring Vault thuần** (tự khởi tạo `VaultTemplate`/`RestTemplate`), thiết lập timeout ở HTTP client/request factory của `RestOperations` dùng cho Vault, kèm TLS trust, connection pool và session manager. Tên API khởi tạo và cách inject phụ thuộc phiên bản Spring Vault/Spring Framework. Không thay đổi một property của Spring Cloud Vault rồi mặc định nó sẽ cấu hình mọi `VaultTemplate` do ứng dụng tự tạo.
+With **plain Spring Vault** (manually instantiating `VaultTemplate`/`RestTemplate`), configure timeouts on the HTTP client/request factory backing `RestOperations`, alongside TLS trust, connection pooling, and the session manager. Exact builder APIs and injection depend on Spring Vault/Spring Framework versions. Do not set a Spring Cloud Vault property and assume it configures custom `VaultTemplate` beans built manually by the application.
 
-### Thiết kế ngân sách thời gian tổng
+### Designing an Overall Time Budget
 
-Ví dụ API đồng bộ có thời hạn 10 giây:
+Example synchronous API with a 10-second budget:
 
 ```text
-SLO caller:               10.000 ms
-Time budget service:      8.000 ms
-HTTP connect timeout:     1.000 ms
-HTTP read timeout:        3.000 ms / attempt
-Retry:                    tối đa 2 attempts cho KV static read
-Backoff + jitter:         tối đa 300 ms
-Phần dự phòng:            xử lý, log an toàn, trả phản hồi
+Caller SLO:                 10,000 ms
+Service time budget:         8,000 ms
+HTTP connect timeout:        1,000 ms
+HTTP read timeout:           3,000 ms / attempt
+Retry:                       at most 2 attempts for static KV read
+Backoff + jitter:            at most 300 ms
+Reserve margin:              processing, safe logging, response serialization
 ```
 
-Chỉ là kịch bản tính toán. Vì thời gian connect, handshake, queue và server/proxy có thể cộng thêm, deadline phải được thực thi tại tầng orchestration, không chỉ dựa vào từng timeout riêng. Tăng read timeout có thể giảm timeout giả, nhưng nếu Vault thực sự chậm hoặc backend treo thì tăng quá nhiều sẽ giữ thread/connection quá lâu.
+This is solely a calculation exercise. Since connect, TLS handshake, queueing, and server/proxy overhead add up, enforce deadlines at the orchestration layer rather than relying solely on individual socket timeouts. Raising read timeouts can reduce false timeouts, yet if Vault is genuinely slow or a backend hangs, excessive timeouts tie up threads/connections too long.
 
-**Không disable TLS validation để “chữa timeout”**. TLS trust/hostname error là lỗi bảo mật/cấu hình phải sửa root CA, server certificate, DNS và path mạng. Chỉ nhận biết lỗi mạng có thể retry sau khi kiểm tra không phải lỗi chứng thư.
+**Never disable TLS validation to "fix timeouts"**. TLS trust/hostname errors are security/configuration failures that must be fixed via root CA, server certificates, DNS, and network paths. Treat errors as retryable network issues only after confirming they are not certificate failures.
 
-## 9. Khi nào có thể đối chiếu kết quả?
+## 9. When Can Outcomes Be Reconciled?
 
-Tùy endpoint, hệ thống có thể tự đối chiếu hoặc cần operator:
+Depending on the endpoint, either the system can reconcile automatically or an operator is needed:
 
-| Thao tác bị timeout | Dấu vết có thể đối chiếu | Giới hạn cần nhớ |
+| Timed-Out Operation | Reconcilable Artifacts | Limitations to Remember |
 | --- | --- | --- |
-| KV v2 write | Đọc version hiện tại và value/operation marker | Writer khác có thể đã sửa tiếp; value giống nhau chưa chắc cùng request |
-| KV v2 CAS write | Kiểm tra CAS version kỳ vọng, version hiện tại và audit | CAS mismatch không xác nhận người nào ghi |
-| Database dynamic creds | Lease ID nếu response từng được lưu; audit log/lease inventory do operator kiểm soát | Nếu không có lease ID và password, không thể “đọc lại credential vừa cấp” bằng GET |
-| PKI issue/sign | Serial/issuer/issuance record, audit, chứng thư được lưu nếu có | Private key đã mất trong response issue có thể không phục hồi được |
-| AppRole SecretID | Accessor/metadata nếu ứng dụng đã nhận; audit/role state | Không tự liệt kê được SecretID plaintext đã mất |
-| Token create/login | Token accessor/audit nếu có, các mốc auth | Mất token value có thể không lấy lại được; phải thu hồi nếu xác định chính xác |
-| Wrapping unwrap | Lookup trạng thái wrapping token, audit log | Token hết hạn/đã dùng không giúp khôi phục nội dung đã unwrap |
-| Lease renew/revoke | `sys/leases/lookup` với lease ID và quyền phù hợp | Lệnh có thể đã chạy; TTL còn lại có thể thay đổi theo thời gian |
-| Transit encrypt | Ciphertext đã lưu ở phía ứng dụng/downstream, correlation event | Vault không lưu ciphertext ứng dụng để “lấy lại mã hóa vừa thất lạc” |
+| KV v2 write | Read current version and value/operation marker | Another writer may have updated further; matching values do not prove same request |
+| KV v2 CAS write | Inspect expected CAS version, current version, and audit | CAS mismatch does not confirm which writer succeeded |
+| Database dynamic creds | Lease ID if response was ever recorded; audit log/lease inventory controlled by operator | Without lease ID and password, you cannot "re-read the newly issued credential" via GET |
+| PKI issue/sign | Serial/issuer/issuance record, audit, stored cert if any | A lost private key from an `issue` response may be unrecoverable |
+| AppRole SecretID | Accessor/metadata if received by the app; audit/role state | Cannot list/recover a lost plaintext SecretID |
+| Token create/login | Token accessor/audit if available, auth timestamps | A lost token value may be unrecoverable; revoke if accurately identified |
+| Wrapping unwrap | Lookup wrapping token state, audit log | Expired/consumed tokens cannot recover unwrapped content |
+| Lease renew/revoke | `sys/leases/lookup` with lease ID and proper permissions | Command may have run; remaining TTL shifts over time |
+| Transit encrypt | Ciphertext stored in app/downstream, correlation event | Vault does not store app ciphertexts to "re-fetch a lost encryption" |
 
-### 9.1. Đối chiếu không được làm lộ secret
+### 9.1. Reconciling Without Leaking Secrets
 
-Không đưa plaintext, password, private key, Vault token hoặc wrapping token vào log để “khớp” request. Sử dụng request correlation ID **do ứng dụng phát sinh**, identity workload, loại operation, mount/path đã được phép hiển thị, thời điểm, HTTP status/loại lỗi, version/serial/lease ID **chỉ khi chính sách bảo mật cho phép**. Vault audit logs giúp điều tra nhưng không bảo đảm client luôn nhận được request ID khi response mất. Nhiều trường trong audit logs được HMAC hoặc bảo vệ; việc tìm kết quả đúng cần phối hợp operator.
+Never place plaintext, passwords, private keys, Vault tokens, or wrapping tokens into logs to "match" requests. Use an **application-generated** request correlation ID, workload identity, operation type, allowlisted mount/path, timestamp, HTTP status/error category, and version/serial/lease ID **only when security policy permits**. Vault audit logs aid investigation, yet clients are not guaranteed to receive a Vault request ID when responses drop. Many audit fields are HMAC'd or protected; finding the exact record requires operator collaboration.
 
-Một correlation ID ở log ứng dụng **không tự là idempotency key ở Vault**. Để thực sự ngăn thao tác trùng cần hợp đồng endpoint hỗ trợ điều kiện (như CAS) hoặc hệ điều phối nghiệp vụ có trạng thái đã áp dụng.
+An application log correlation ID **does not act as a Vault idempotency key**. To truly prevent duplicate operations, you need an endpoint contract supporting preconditions (like CAS) or a stateful business orchestrator.
 
-### 9.2. Không lấy “readback giống dữ liệu” làm bằng chứng tuyệt đối
+### 9.2. Do Not Treat "Readback Matches Data" as Absolute Proof
 
-Giả sử hai writer cùng ghi `{"mode":"active"}` vào KV v2. Sau timeout, client đọc thấy `mode=active`. Nó **không chứng minh** request của client là request đã ghi; writer khác cũng có thể tạo cùng nội dung. Nếu nghiệp vụ phải xác nhận chính xác một thao tác, thiết kế marker, version và quyền ghi phù hợp ngay từ đầu, đồng thời tính đến race và cập nhật tiếp sau thời điểm ghi.
+Suppose two writers both write `{"mode":"active"}` to KV v2. After a timeout, the client reads back `mode=active`. That **does not prove** this client's request wrote it; the other writer could have written the same payload. If business logic must verify a specific mutation, design markers, versions, and write permissions from the start, accounting for races and subsequent updates.
 
-## 10. Circuit breaker, fallback và trạng thái suy giảm
+## 10. Circuit Breakers, Fallbacks, and Degraded Modes
 
-Khi Vault không sẵn sàng, hệ thống thường cần quyết định **tiếp tục phục vụ**, **từ chối** hoặc **chuyển trạng thái suy giảm**. Quyết định này phụ thuộc loại secret.
+When Vault is unavailable, systems must decide whether to **keep serving**, **reject**, or **degrade**. That decision depends on the secret type.
 
-| Dữ liệu/động tác | Có thể fallback? | Điều kiện |
+| Data / Action | Fallback Possible? | Conditions |
 | --- | --- | --- |
-| KV secret tĩnh đã cache | Có thể, theo chính sách, khi còn phù hợp và được phép dùng cache | Phải có TTL/cache policy, bảo vệ memory, cơ chế phát hiện revoke/rotate |
-| Database credential động | Chỉ khi lease thực sự còn hiệu lực và backend chấp nhận | Sau lease expiry/revoke không được coi credential cũ còn dùng được |
-| Transit encrypt/decrypt online | Không tự giả lập khóa hoặc chuyển sang khóa tĩnh cục bộ | Có thể xếp hàng xử lý nếu không ảnh hưởng bảo mật và có kiểm soát plaintext |
-| PKI issue | Không thể tự tạo cert “thay Vault” nếu không có CA được ủy quyền | Từ chối/đợi hoặc dự phòng PKI có chính sách rõ |
-| Response wrapping unwrap | Không có nguồn thay thế an toàn mặc định | Không bỏ qua wrapping validation hoặc lấy raw secret từ log |
-| Token refresh/login | Tùy cơ chế auth/session và TTL token hiện tại | Không gắn root token làm “fallback” |
+| Cached static KV secret | Possibly, per policy, while still valid and caching is allowed | Must have TTL/cache policy, memory protection, and rotation/revocation detection |
+| Dynamic database credentials | Only while lease is genuinely valid and accepted by backend | After lease expiry/revocation, stale credentials must not be treated as usable |
+| Online Transit encrypt/decrypt | Never fabricate keys or fall back to static local keys | May queue work if security allows and plaintext exposure is controlled |
+| PKI issue | Cannot self-issue certs "for Vault" without an authorized CA | Reject/wait or fail over to an explicitly authorized backup PKI |
+| Response wrapping unwrap | No safe default substitute source | Never bypass wrapping validation or pull raw secrets from logs |
+| Token refresh/login | Depends on auth/session mechanism and current token TTL | Never attach a root token as a "fallback" |
 
-**Circuit breaker** hữu ích để tránh bão request đến Vault khi đang outage, nhưng nên phân chia theo operation/tenant/workload phù hợp. Một circuit breaker mở không được biến thành “cache credential đã hết hạn vẫn OK”. Với ứng dụng buộc có secret để startup, dùng fail-fast/readiness có điều kiện; với ứng dụng chỉ cần secret cho một tính năng phụ, có thể degrade riêng tính năng đó.
+**Circuit breakers** prevent request floods to Vault during outages, but should be scoped by operation/tenant/workload. An open circuit breaker must never turn into "expired cached credentials are fine". For apps requiring secrets at startup, use fail-fast/conditional readiness; for apps needing a secret only for a secondary feature, degrade only that feature.
 
-**Bulkhead/concurrency limit** ngăn hàng nghìn thread cùng chờ Vault. Khi mở kết nối lại, dùng jitter để tránh đồng loạt retry. Đặt giới hạn retry cả ở service, proxy, HTTP client và job scheduler; nếu ba tầng đều retry 3 lần, một tác vụ gốc có thể tạo ra nhiều lần gửi ngoài dự kiến.
+**Bulkheads / concurrency limits** prevent thousands of threads from piling up on Vault. When re-establishing connections, apply jitter to prevent synchronized retries. Enforce retry bounds across service, proxy, HTTP client, and job scheduler; if three layers each retry 3 times, a single logical call can multiply into many unintended requests.
 
-## 11. Token và lease: lỗi mạng có thể gây hiệu ứng dây chuyền
+## 11. Tokens and Leases: Network Errors Can Cascade
 
-Giả sử network partition 30 giây:
+Suppose a 30-second network partition occurs:
 
-1. Spring Vault `SessionManager` không renew được login token trước hạn.
-2. Dịch vụ vẫn giữ database credential đã cấp nhưng lease có thể hết trong thời gian mất kết nối.
-3. `VaultOperations.read` bắt đầu nhận lỗi 403 khi token đã hết hạn, còn DB connection pool có thể tiếp tục dùng credential cũ trong một khoảng thời gian.
-4. Nhiều instance đồng thời cố re-login và cấp credential mới khi Vault phục hồi.
-5. Nếu mọi instance retry mạnh, Vault và database backend có thể chịu thêm tải, gây outage kéo dài.
+1. Spring Vault's `SessionManager` fails to renew the login token before expiry.
+2. The service still holds issued database credentials, yet leases may expire during the disconnect.
+3. `VaultOperations.read` starts receiving 403 once the token expires, while the DB connection pool may keep using old credentials briefly.
+4. Many instances try to re-login and request new credentials simultaneously as Vault recovers.
+5. If every instance retries aggressively, Vault and the database backend suffer overload, prolonging the outage.
 
-Hướng xử lý:
+Mitigation approach:
 
-- Phân biệt **lỗi xác thực** (token không hợp lệ) với **lỗi quyền** (ACL thiếu) và **lỗi mạng**. Không dùng cùng một chính sách retry.
-- Để `ClientAuthentication`/`SessionManager` hoặc Vault Agent/Proxy quản lý login token theo kiến trúc đã chọn. Không tự tạo thêm một vòng renew độc lập nếu không cần.
-- Theo dõi **TTL còn lại** và renew động của secret/lease. Khi lease thực sự hết hạn, xử lý rotate/reconnect hoặc từ chối chức năng tương ứng; không che giấu bằng cache vô hạn.
-- Khi Vault phục hồi, phân tán thời gian refresh để tránh “thundering herd”, giữ tổng số request trong ngưỡng Vault/backend.
-- Không giả định Vault đã rollback một lệnh renew/revoke chỉ vì client timeout. Với lease ID đáng tin cậy, thực hiện lookup khi có quyền và contract hỗ trợ.
+- Separate **authentication failures** (invalid token) from **authorization failures** (missing ACL) and **network failures**. Do not use the same retry policy for all three.
+- Let `ClientAuthentication`/`SessionManager` or Vault Agent/Proxy manage login tokens per your chosen architecture. Avoid adding a redundant independent renewal loop.
+- Monitor **remaining TTL** and dynamic renewal of secrets/leases. Once a lease genuinely expires, rotate/reconnect or reject the dependent feature; never mask it with unbounded caching.
+- On Vault recovery, stagger refreshes to avoid a "thundering herd", keeping total request rate within Vault/backend capacity.
+- Never assume Vault rolled back a renew/revoke command just because the client timed out. Given a trusted lease ID, perform a lookup when authorized and supported by the contract.
 
-Đối với certificate PKI, hạn `NotAfter` độc lập với Vault token và network timeout. Khi cấp chứng thư mới thất bại không chắc chắn, ứng dụng không nên bất ngờ thay keypair/cert đang phục vụ bằng vật liệu chưa xác minh. Giữ chứng thư cũ **chỉ khi còn hạn và chính sách cho phép**, chủ động alert trước khi hết hạn.
+For PKI certificates, `NotAfter` is independent of Vault tokens and network timeouts. When issuing a replacement certificate fails ambiguously, the application must never overwrite its active serving keypair/cert with unverified material. Keep the existing certificate **only while unexpired and allowed by policy**, alerting proactively before expiry.
 
-## 12. Quan sát và cảnh báo: đo điều gì để phân tích timeout?
+## 12. Observability and Alerting: What to Measure for Timeout Analysis
 
-Các chỉ số hữu ích theo endpoint hoặc nhóm operation:
+Useful metrics by endpoint or operation group:
 
-| Metric/sự kiện | Ý nghĩa | Cảnh báo gợi ý |
+| Metric / Event | Meaning | Suggested Alert |
 | --- | --- | --- |
-| `vault_requests_total{operation,outcome}` | Số request thành công, lỗi xác định, chưa xác định | Tỷ lệ `UNKNOWN_RESULT` tăng |
-| `vault_request_duration_seconds` | Phân bố latency từng nhóm thao tác | P95/P99 tăng sát read timeout |
-| `vault_retry_attempts_total` | Số retry thực tế | Tăng đột biến hoặc vượt ngân sách |
-| `vault_timeouts_total{phase}` | Lỗi connect/read/caller deadline nếu phân loại được | Tăng có hệ thống trên nhiều instance |
-| `vault_auth_refresh_failures_total` | Login/renew token thất bại | Token gần hết hạn và không re-login |
-| `vault_lease_seconds_remaining` | Thời gian còn lại của credential động đã nhận | Dưới ngưỡng cần rotate |
-| `vault_pki_certificate_seconds_until_expiry` | Thời gian còn lại của cert đang phục vụ | Đã tới ngưỡng renewal |
-| `vault_unknown_operations_pending` | Số thao tác cần đối chiếu | Tồn đọng lâu hoặc tăng liên tục |
+| `vault_requests_total{operation,outcome}` | Counts of successes, confirmed failures, and unknown outcomes | Rising `UNKNOWN_RESULT` ratio |
+| `vault_request_duration_seconds` | Latency distribution per operation group | P95/P99 approaching read timeout |
+| `vault_retry_attempts_total` | Actual retry counts | Sudden spike or budget exhaustion |
+| `vault_timeouts_total{phase}` | Connect/read/caller-deadline timeouts where classifiable | Systematic rise across instances |
+| `vault_auth_refresh_failures_total` | Login/token renewal failures | Token nearing expiry without re-login |
+| `vault_lease_seconds_remaining` | Remaining TTL of active dynamic credentials | Below rotation threshold |
+| `vault_pki_certificate_seconds_until_expiry` | Remaining lifetime of active serving certs | Renewal threshold reached |
+| `vault_unknown_operations_pending` | Operations awaiting reconciliation | Growing backlog or long-lived pending items |
 
-Các metric trên là **tên đề xuất** để minh họa schema, không phải tên metric mặc định của Vault hoặc Spring Vault.
+These metric names are **illustrative schema proposals**, not default Vault or Spring Vault metric names.
 
-Khi thu thập trace:
+When collecting traces:
 
-- Ghi **tên thao tác và trạng thái**, correlation ID ngắn, loại exception an toàn, latency, attempts và token/lease expiry bucket.
-- Không để `VaultResponse`, request body, token, private key, DB password hay Transit plaintext xuất hiện trong logs hoặc trace attributes.
-- Chỉ log mount/path nếu đã qua allowlist và không tiết lộ thông tin nhạy cảm của tenant.
-- Ghi trạng thái rõ ràng giữa “Vault trả 403” và “network read timeout” để không nhầm lỗi vận hành với lỗi permission.
-- Ghép log ứng dụng, proxy/service mesh, Vault audit và backend metrics theo khoảng thời gian; độ lệch đồng hồ giữa hệ thống ảnh hưởng đối chiếu.
+- Record **operation name and outcome**, short correlation ID, safe exception class, latency, attempt count, and token/lease expiry buckets.
+- Never allow `VaultResponse`, request bodies, tokens, private keys, DB passwords, or Transit plaintext in logs or trace attributes.
+- Log mount/path only if allowlisted and free of sensitive tenant identifiers.
+- Distinguish clearly between "Vault returned 403" and "network read timeout" so operational issues are not confused with permission errors.
+- Correlate application logs, proxy/service-mesh logs, Vault audit logs, and backend metrics over time windows; clock skew affects correlation.
 
-**SLO ví dụ:** tính riêng độ trễ/khả dụng của **KV read** và **PKI issue**. Nếu trộn tất cả operation, việc tạo cert (vốn thường tốn thời gian hơn đọc KV) có thể che mất vấn đề với endpoint ngắn. Ngoài thành công HTTP, phải đo “đã áp dụng thành công tại ứng dụng” (thay config, nạp certificate, kết nối DB).
+**SLO tip:** measure latency and availability separately for **KV reads** and **PKI issuance**. Mixing all operations together allows slower certificate issuance to mask issues on fast endpoints. Beyond HTTP success, measure "successfully applied in the application" (config updated, certificate loaded, DB connected).
 
-## 13. Kiểm thử lỗi mạng và kết quả không xác định
+## 13. Testing Network Failures and Indeterminate Outcomes
 
-Không thể chứng minh chính sách retry an toàn chỉ bằng unit test mock luôn trả 500 trước khi xử lý. Cần **fault injection** vào từng giai đoạn request:
+You cannot prove a retry policy is safe with a unit test whose mock always returns 500 before processing. You need **fault injection** at each stage of a request:
 
 ```mermaid
 flowchart LR
     A["Java test client"] --> P["Fault-injection proxy"]
     P --> V["Vault dev/test"]
     V --> B["Test secrets engine"]
-    P -.->|"Chặn request"| X["Trước khi Vault nhận"]
-    P -.->|"Cắt response"| Y["Sau khi Vault xử lý"]
-    P -.->|"Độ trễ"| Z["Read timeout"]
+    P -.->|"Block request"| X["Before Vault receives"]
+    P -.->|"Cut response"| Y["After Vault executes"]
+    P -.->|"Latency"| Z["Read timeout"]
 ```
 
-Có thể dùng proxy lỗi mạng trong môi trường test, network emulator hoặc test server điều khiển được response. Với Vault thật, chạy trong cluster/dev instance riêng và các mount/roles/credentials chuyên cho test, không thao tác trên Vault production.
+You can use a fault-injecting network proxy in test environments, a network emulator, or a controllable test server. With real Vault, run against a dedicated dev/test cluster with test-specific mounts, roles, and credentials—never against production Vault.
 
-### 13.1. Ma trận kiểm thử gợi ý
+### 13.1. Suggested Test Matrix
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| DNS/connect không thiết lập được trước khi gửi | Không có side effect ở Vault; policy retry của read có giới hạn |
-| GET KV v2 bị mất response lần đầu | Bounded retry thành công hoặc fail theo deadline, không log secret |
-| GET KV v2 thay version giữa 2 lần thử | Ứng dụng dùng version phù hợp/không giả định snapshot ban đầu |
-| KV v2 CAS write đã commit rồi response mất | Không tạo thêm version mù; đọc lại/đối chiếu thay vì ghi không CAS |
-| CAS write bị writer khác vượt version | Xử lý conflict, không báo success chỉ dựa vào version mới |
-| GET database/creds đã tạo lease nhưng response mất | Không tự cấp credential liên tục; báo `UNKNOWN_RESULT` và có quy trình dọn |
-| PKI issue đã cấp cert nhưng response mất | Không auto-issue; điều tra serial/issuer và private key delivery |
-| Transit encrypt hai lần cùng plaintext | Hai ciphertext có thể khác nhau nhưng giải mã ra cùng byte |
-| Response wrapping unwrap thành công nhưng response bị cắt | Token không dùng lại được; khởi tạo lại quy trình nhận secret |
-| Login token hết TTL giữa retry | Phân biệt auth/session renew với network retry |
-| Lỗi TLS trust/hostname | Được phân loại là lỗi cấu hình bảo mật, không tắt xác minh TLS |
-| Trễ 2s, 5s, 20s từ Vault/backend | Deadline tổng, backoff, circuit breaker và readiness hoạt động đúng |
-| Client mất response với HTTP 5xx từ proxy | Không kết luận server đã rollback |
-| 50 instance cùng thử lại sau outage | Jitter/bulkhead giới hạn request và backend không quá tải |
+| DNS/connect fails before sending | Zero Vault side effects; read retry policy stays bounded |
+| KV v2 GET loses first response | Bounded retry succeeds or fails by deadline; secrets never logged |
+| KV v2 changes version between two attempts | Application uses appropriate version without assuming identical snapshot |
+| KV v2 CAS write commits then response drops | No blind duplicate version; reads/reconciles instead of non-CAS write |
+| CAS write overtaken by another writer | Handles conflict; does not declare success merely from a higher version |
+| Database creds GET creates lease then response drops | Does not keep issuing credentials; reports `UNKNOWN_RESULT` with cleanup process |
+| PKI issue creates cert then response drops | No auto-reissue; reconciles serial/issuer and private key delivery |
+| Two Transit encrypt calls on same plaintext | Ciphertexts may differ yet decrypt to identical bytes |
+| Response wrapping unwrap succeeds then response truncates | Token cannot be reused; restarts secret delivery workflow |
+| Login token TTL expires mid-retry | Distinguishes auth/session renewal from network retry |
+| TLS trust/hostname error | Classified as security config error; never disables TLS verification |
+| 2s, 5s, 20s delays from Vault/backend | Overall deadline, backoff, circuit breaker, and readiness behave properly |
+| Client loses response with HTTP 5xx from proxy | Does not conclude server rolled back |
+| 50 instances retry concurrently after outage | Jitter/bulkhead limits traffic so backend does not overload |
 
-### 13.2. Mẫu unit test cho chính sách không retry write mù
+### 13.2. Unit Test Sample for Never Blindly Retrying Writes
 
-Thay vì kiểm tra implementation gọi mock bao nhiêu lần mà không có ý nghĩa, test phải xác nhận hành vi quan trọng: **một lỗi mạng sau lệnh ghi được chuyển thành outcome chưa biết, không có request ghi thứ hai**.
+Rather than trivially verifying how many times a mock was called, tests should prove critical behavior: **a network error after a write translates into an unknown outcome with no second write request**.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -618,77 +618,77 @@ class GuardedKvWriterTest {
 }
 ```
 
-Đoạn trên cần **JUnit 5** và **Mockito** ở test dependencies. Nó chỉ xác nhận lựa chọn ở adapter, **chưa** chứng minh kết quả trong Vault sau khi response mất. Để kiểm tra thực tế, integration test phải cho request được Vault nhận và xử lý thành công rồi **cắt đường trả response**, sau đó đọc lại KV version hoặc kiểm tra phát sinh lease/serial.
+This snippet requires **JUnit 5** and **Mockito** in test dependencies. It verifies only the adapter's decision, **not** Vault's actual state after a dropped response. For real verification, integration tests must let Vault accept and execute the request, **cut the response channel**, and then read back the KV version or inspect generated leases/serials.
 
-### 13.3. Chuẩn bị dữ liệu test và cleanup
+### 13.3. Test Data Setup and Cleanup
 
-- Dùng Vault dev/test được quản lý, mount riêng cho KV v2, database test, PKI test và AppRole test.
-- Không dùng dữ liệu khách hàng thật, private key sản xuất hoặc root token để chứng minh quyền workload; dùng token có ACL giới hạn.
-- Khi test tạo dynamic credential, lease hoặc chứng thư, ghi nhận ID/serial nếu nhận được; cleanup có kiểm soát theo identity và tài nguyên **test**.
-- Với lỗi mất response mà không lấy được lease ID, dựa vào audit/test fixture chuyên dụng; không chạy `revoke-prefix` diện rộng lên môi trường chia sẻ.
-- Khả năng Vault có một số phiên bản HTTP API khác nhau cần được kiểm tra ở đúng version ứng dụng sẽ chạy. Thử fault injection ở cả HTTP client, proxy/service mesh và Vault backend là hữu ích vì điểm timeout có thể khác nhau.
+- Use a managed dev/test Vault with dedicated mounts for KV v2, test databases, test PKI, and test AppRole.
+- Never use real customer data, production private keys, or root tokens to validate workload access; use tokens with scoped ACLs.
+- When tests create dynamic credentials, leases, or certificates, record IDs/serials if returned; clean up cleanly by identity and **test** resources.
+- For lost-response cases where no lease ID was returned, rely on dedicated test fixtures/audits; never run broad `revoke-prefix` on shared environments.
+- Vault HTTP API differences across versions must be tested on the exact version the application runs in production. Fault-inject at the HTTP client, proxy/service mesh, and Vault backend since timeout points can differ.
 
-## 14. Quy trình xử lý sự cố ở production
+## 14. Production Incident Response Workflow
 
-Khi xuất hiện lỗi mạng trên một thao tác nhạy cảm, hệ thống ứng dụng và người vận hành có thể làm theo chuỗi:
+When a network error occurs on a sensitive operation, applications and operators can follow this sequence:
 
-1. **Xác định operation và timestamp:** KV read, KV CAS write, database issue, Transit, PKI issue, unwrap hay token create.
-2. **Ghi trạng thái lỗi phù hợp:** có HTTP response xác nhận hay chỉ có transport error? Nếu chưa biết kết quả, ghi `UNKNOWN_RESULT`.
-3. **Ngừng retry không an toàn:** chặn việc hệ thống tự gửi thêm lệnh tạo credential, issue certificate hoặc unwrap.
-4. **Thu thập bằng chứng an toàn:** correlation ID, request path hợp lệ, workload identity, thời gian, retry count, Vault audit và backend signal; không xuất secret.
-5. **Đối chiếu nếu có cơ chế:** đọc KV version/CAS, lookup lease, kiểm tra issuer/serial hoặc wrapping state theo quyền và hợp đồng API.
-6. **Phục hồi theo loại secret:** phát lại wrapped SecretID mới, issue credential mới có kiểm soát, rotate/revoke token/cert đã xác định, hoặc điều phối kỹ thuật viên xử lý khi chưa thể chứng minh trạng thái.
-7. **Khôi phục readiness và theo dõi:** bảo đảm ứng dụng đã nạp giá trị/cert/credential hợp lệ, không chỉ dừng ở việc HTTP trả thành công.
-8. **Rút kinh nghiệm:** điều chỉnh timeout, retry policy, quan sát và fault injection đúng kịch bản đã gặp.
+1. **Identify operation and timestamp:** KV read, KV CAS write, database issue, Transit, PKI issue, unwrap, or token create.
+2. **Record accurate failure state:** was there a confirmed HTTP response or only a transport error? If outcome is unknown, record `UNKNOWN_RESULT`.
+3. **Halt unsafe retries:** block automatic resends of credential issuance, certificate issuance, or unwrap calls.
+4. **Collect safe evidence:** correlation ID, permitted request path, workload identity, timestamp, retry count, Vault audit, and backend signals; never emit secrets.
+5. **Reconcile where supported:** read KV version/CAS, lookup lease, inspect issuer/serial or wrapping state per permissions and API contract.
+6. **Recover by secret type:** reissue new wrapped SecretID, issue controlled replacement credentials, rotate/revoke identified tokens/certs, or escalate to engineers when state remains unproven.
+7. **Restore readiness and monitor:** confirm the application loaded valid values/certs/credentials rather than stopping at HTTP success.
+8. **Post-incident refinement:** tune timeouts, retry policies, observability, and fault-injection tests to match the observed scenario.
 
-Nếu không thể đối chiếu được, **trạng thái chưa xác định là kết quả hợp lệ** của hệ phân tán. Cần cung cấp một luồng điều phối phục hồi và định nghĩa ai chịu trách nhiệm xử lý, thay vì “giả lập” thành công hoặc thất bại để đóng ticket.
+When reconciliation cannot prove the outcome, **an indeterminate state is a valid outcome** in a distributed system. Provide a recovery orchestration flow with clear ownership instead of fabricating success or failure to close a ticket.
 
-## 15. Những hiểu lầm thường gặp
+## 15. Common Misconceptions
 
-| Nhận định | Cách hiểu đúng |
+| Statement | Accurate Understanding |
 | --- | --- |
-| “Read timeout nghĩa là Vault chưa thực thi.” | Sai; thao tác có thể đã commit, chỉ response bị thất lạc. |
-| “GET luôn an toàn khi retry.” | Sai; GET database credentials có thể tạo credential và lease mới. |
-| “Chỉ POST mới có side effect.” | Sai; phải đọc contract của secrets engine và endpoint. |
-| “HTTP 5xx chứng minh Vault rollback.” | Sai; lỗi có thể ở proxy/backend sau khi một phần thao tác xảy ra. |
-| “CAS mismatch nghĩa là write trước của tôi đã thành công.” | Sai; writer khác có thể đã tạo version mới. |
-| “Gửi idempotency key trong header tùy ý là đủ.” | Sai; server/API phải thực sự hỗ trợ và xử lý idempotency key đó. |
-| “Encrypt lại dữ liệu thì nhận cùng ciphertext.” | Thường sai; Transit mã hóa có thể tạo ciphertext khác nhau cho cùng plaintext. |
-| “Response wrapping token có thể unwrap lại nếu mất mạng.” | Sai; unwrap thành công sẽ tiêu thụ token. |
-| “Token đã renew thì database password còn dùng mãi.” | Sai; token TTL và dynamic secret lease TTL là hai vòng đời riêng. |
-| “Không log secret thì không điều tra được lỗi.” | Sai; có thể dùng correlation ID, thời gian, operation metadata và Vault audit có kiểm soát. |
-| “Circuit breaker mở thì cứ dùng credential cache cũ.” | Sai nếu credential đã hết hạn, bị revoke hoặc chính sách cấm stale cache. |
-| “Retry trong RestTemplate/Proxy không cần tính vì đã có retry ở service.” | Sai; mọi tầng retry cộng hoặc nhân số lần gửi request. |
+| "Read timeout means Vault never executed." | False; the operation may have committed, with only the response lost. |
+| "GET is always safe to retry." | False; GET on database credentials can create new credentials and leases. |
+| "Only POST has side effects." | False; read the secrets engine and endpoint contract. |
+| "HTTP 5xx proves Vault rolled back." | False; the error may originate in a proxy/backend after partial execution. |
+| "CAS mismatch means my previous write succeeded." | False; another writer may have created the newer version. |
+| "Sending an arbitrary idempotency-key header is enough." | False; the server/API must explicitly support and enforce that idempotency key. |
+| "Re-encrypting data produces the same ciphertext." | Usually false; Transit encryption can produce distinct ciphertexts for the same plaintext. |
+| "A response-wrapping token can be unwrapped again after a network drop." | False; a successful unwrap consumes the token. |
+| "Renewing the token means database passwords stay valid forever." | False; token TTL and dynamic secret lease TTL are separate lifecycles. |
+| "Without logging secrets, errors cannot be debugged." | False; use correlation IDs, timestamps, operation metadata, and controlled Vault audits. |
+| "When the circuit breaker opens, just use old cached credentials." | False if credentials expired, were revoked, or policy forbids stale caching. |
+| "Retries in RestTemplate/Proxy don't count because the service already retries." | False; retries across layers add up or multiply request volume. |
 
-## 16. Tự đánh giá kiến thức
+## 16. Knowledge Self-Check
 
-1. Client nhận `SocketTimeoutException` sau khi gọi `pki/issue/web-server`. Có thể kết luận chứng thư chưa được cấp không? Vì sao?
-2. Tại sao một `GET database/creds/reporting-readonly` có thể khiến retry tạo thêm tài nguyên?
-3. Phân biệt connection timeout, read timeout và Vault lease TTL.
-4. Trong KV v2, CAS giúp hạn chế điều gì? Vì sao CAS mismatch không đủ để xác nhận request của mình?
-5. Tại sao hai lần `transit/encrypt` cùng plaintext có thể tạo ciphertext khác nhau, và lúc nào retry vẫn được chấp nhận?
-6. Khi `sys/wrapping/unwrap` bị read timeout, tại sao gọi lại có thể không lấy được secret?
-7. Vì sao không nên retry tất cả `VaultException` với backoff?
-8. `ResourceAccessException` có chứng minh rằng HTTP request chưa đến Vault không?
-9. Vì sao sau khi Vault phục hồi có thể xuất hiện “thundering herd” từ nhiều instance Spring Boot?
-10. Cần những bằng chứng và bước nào để xác nhận một lần ghi KV v2 đã commit sau khi response thất lạc?
-11. Tại sao `spring.cloud.vault.read-timeout` không phải deadline tổng cho cả một workflow nhiều lần thử?
-12. Một ứng dụng phát hiện DB lease đã hết hạn khi Vault đang outage có được dùng credential cũ vô thời hạn không?
-13. Hãy đề xuất ma trận retry cho KV read, PKI issue, token create và unwrap, kèm lý do.
+1. A client receives `SocketTimeoutException` after calling `pki/issue/web-server`. Can it conclude no certificate was issued? Why?
+2. Why can retrying `GET database/creds/reporting-readonly` spawn extra resources?
+3. Distinguish connection timeout, read timeout, and Vault lease TTL.
+4. In KV v2, what does CAS prevent? Why is a CAS mismatch insufficient to confirm your own request succeeded?
+5. Why can two `transit/encrypt` calls with the same plaintext yield different ciphertexts, and when is retrying still acceptable?
+6. When `sys/wrapping/unwrap` hits a read timeout, why may calling it again fail to retrieve the secret?
+7. Why should you not retry every `VaultException` with backoff?
+8. Does `ResourceAccessException` prove the HTTP request never reached Vault?
+9. Why can a "thundering herd" from multiple Spring Boot instances occur right after Vault recovers?
+10. Which evidence and steps are needed to confirm a KV v2 write committed after a lost response?
+11. Why is `spring.cloud.vault.read-timeout` not an overall deadline for a multi-attempt workflow?
+12. If an application discovers a DB lease expired during a Vault outage, may it keep using the old credentials indefinitely?
+13. Propose a retry matrix for KV read, PKI issue, token create, and unwrap, with rationale.
 
-**Gợi ý:** (1) Không; response có thể mất sau phát hành; (2) mỗi GET có thể cấp credential/lease mới; (3) pha mạng so với vòng đời secret; (4) chống ghi dựa trên version cũ, nhưng writer khác cũng có thể thắng; (5) nonce/IV và trạng thái nghiệp vụ; (6) token một lần đã tiêu thụ; (7) có lỗi 403/400 và lỗi không có nghĩa là transient; (8) không; (9) nhiều nơi đồng thời retry/re-login; (10) kiểm tra version/data/marker và audit; (11) chỉ là thời gian chờ response của một request; (12) không nếu credential không còn hiệu lực; (13) retry bounded đọc, đối chiếu các thao tác cấp phát và tiêu thụ.
+**Hints:** (1) No; response may drop after issuance; (2) each GET can issue new credentials/leases; (3) network phases vs. secret lifecycle; (4) guards against stale-version writes, though another writer may win; (5) nonces/IVs and business state; (6) single-use token already consumed; (7) includes 403/400 and non-transient errors; (8) no; (9) synchronized retries/re-logins across pods; (10) inspect version/data/markers and audit; (11) it only bounds waiting for a single request response; (12) no if credentials are no longer valid; (13) bounded retry for reads, reconcile for issuing and one-time-consumption operations.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Vault — VaultOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultOperations.html): `read`, `write`, callback, nullable response và các exception ở lớp Spring Vault.
-- [Spring Vault — VaultKeyValueOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultKeyValueOperations.html): đọc/ghi KV và phân biệt abstraction v1/v2.
-- [Spring Vault — VaultVersionedKeyValueOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultVersionedKeyValueOperations.html): version, put có điều kiện và CAS.
+- [Spring Vault — VaultOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultOperations.html): `read`, `write`, callbacks, nullable responses, and Spring Vault exceptions.
+- [Spring Vault — VaultKeyValueOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultKeyValueOperations.html): reading/writing KV and distinguishing v1/v2 abstractions.
+- [Spring Vault — VaultVersionedKeyValueOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultVersionedKeyValueOperations.html): versions, conditional puts, and CAS.
 - [Spring Vault — Versioned API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/Versioned.html): `Versioned.create(...)`, `Versioned.Version`.
-- [Spring Cloud Vault — Quick Start](https://docs.spring.io/spring-cloud-vault/reference/quickstart.html): `connection-timeout`, `read-timeout` và Config Data integration.
-- [HashiCorp Vault — KV v2 HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): cấu trúc dữ liệu và CAS.
-- [HashiCorp Vault — Database secrets engine API](https://developer.hashicorp.com/vault/api-docs/secret/databases): cấp credential động và lease.
-- [HashiCorp Vault — Lease, Renew, and Revoke](https://developer.hashicorp.com/vault/docs/concepts/lease): TTL và vòng đời secret.
-- [HashiCorp Vault — System Leases API](https://developer.hashicorp.com/vault/api-docs/system/leases): lookup, renew và revoke lease khi có ID.
-- [HashiCorp Vault — Transit HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/transit): encrypt/decrypt và ciphertext.
-- [HashiCorp Vault — PKI HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/pki): issue/sign/revoke certificate và serial.
-- [HashiCorp Vault — Response Wrapping](https://developer.hashicorp.com/vault/docs/concepts/response-wrapping): wrapping token, TTL và tính dùng một lần.
+- [Spring Cloud Vault — Quick Start](https://docs.spring.io/spring-cloud-vault/reference/quickstart.html): `connection-timeout`, `read-timeout`, and Config Data integration.
+- [HashiCorp Vault — KV v2 HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): data structure and CAS.
+- [HashiCorp Vault — Database secrets engine API](https://developer.hashicorp.com/vault/api-docs/secret/databases): issuing dynamic credentials and leases.
+- [HashiCorp Vault — Lease, Renew, and Revoke](https://developer.hashicorp.com/vault/docs/concepts/lease): TTLs and secret lifecycles.
+- [HashiCorp Vault — System Leases API](https://developer.hashicorp.com/vault/api-docs/system/leases): lookup, renew, and revoke leases given an ID.
+- [HashiCorp Vault — Transit HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/transit): encrypt/decrypt and ciphertexts.
+- [HashiCorp Vault — PKI HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/pki): issuing/signing/revoking certificates and serials.
+- [HashiCorp Vault — Response Wrapping](https://developer.hashicorp.com/vault/docs/concepts/response-wrapping): wrapping tokens, TTL, and single-use semantics.

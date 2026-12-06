@@ -1,21 +1,21 @@
-# StatelessSession và khác biệt với Session có context trong Hibernate
+# StatelessSession and Its Differences from Context-Managed Session in Hibernate
 
-Trong Hibernate ORM, một tác vụ nhập hàng trăm nghìn sản phẩm có thể dùng `Session` thông thường hoặc `StatelessSession`. Hai API cùng làm việc với entity mapping và database, nhưng khác nhau về **quản lý trạng thái đối tượng, thời điểm ghi SQL, cascade và trách nhiệm của mã nghiệp vụ**.
+In Hibernate ORM, a job importing hundreds of thousands of products can use a standard `Session` or a `StatelessSession`. Both APIs work with entity mappings and the database, yet differ in **object state management, SQL emission timing, cascades, and application code responsibilities**.
 
-- **`Session` (stateful)** có *persistence context*, first-level cache, identity map, dirty checking, write-behind/action queue và các cơ chế cascade/lifecycle.
-- **`StatelessSession`** không duy trì persistence context cấp một theo cách trên. Entity được đọc không được theo dõi dirty state; thao tác ghi phải gọi `insert()`, `update()` hoặc `delete()` tường minh; ORM cascade và các entity events/interceptors thông thường không diễn ra như trong Session.
+- **`Session` (stateful)** has a *persistence context*, first-level cache, identity map, dirty checking, write-behind/action queue, and cascade/lifecycle mechanisms.
+- **`StatelessSession`** does not maintain a first-level persistence context in that manner. Read entities are not dirty-checked; write operations require explicit `insert()`, `update()`, or `delete()` calls; standard ORM cascades and entity events/interceptors do not run as in a Session.
 
-Ví dụ với StatelessSession:
+Example with StatelessSession:
 
 ~~~java
 try (StatelessSession ss = sessionFactory.openStatelessSession()) {
     Transaction tx = ss.beginTransaction();
     try {
-        Product p = new Product("SKU-001", "Bút", new BigDecimal("15000"));
+        Product p = new Product("SKU-001", "Pen", new BigDecimal("15000"));
         ss.insert(p);
 
-        p.rename("Bút xanh");
-        ss.update(p);  // Không có dirty checking tự động.
+        p.rename("Blue Pen");
+        ss.update(p);  // No automatic dirty checking.
 
         tx.commit();
     } catch (RuntimeException ex) {
@@ -25,17 +25,17 @@ try (StatelessSession ss = sessionFactory.openStatelessSession()) {
 }
 ~~~
 
-Với Session thông thường, một entity được `persist()` hoặc `get()` trở thành managed; Hibernate có thể nhận biết thay đổi ở lần flush:
+With a standard Session, an entity passed to `persist()` or returned by `get()` becomes managed; Hibernate can detect modifications on the next flush:
 
 ~~~java
 try (Session session = sessionFactory.openSession()) {
     Transaction tx = session.beginTransaction();
     try {
-        Product p = new Product("SKU-002", "Sổ", new BigDecimal("25000"));
+        Product p = new Product("SKU-002", "Notebook", new BigDecimal("25000"));
         session.persist(p);
-        p.rename("Sổ A");
+        p.rename("Notebook A");
 
-        tx.commit();  // Dirty checking/flush theo Session.
+        tx.commit();  // Dirty checking/flush per Session.
     } catch (RuntimeException ex) {
         if (tx.isActive()) tx.rollback();
         throw ex;
@@ -43,11 +43,11 @@ try (Session session = sessionFactory.openSession()) {
 }
 ~~~
 
-> **Phạm vi:** Ví dụ theo Hibernate ORM 6.x, Java 17+, Jakarta Persistence và JDBC. StatelessSession là API **riêng của Hibernate**, không phải chuẩn JPA `EntityManager`. Batching, API multi-row, custom SQL và một số tính năng có khác biệt giữa Hibernate 5, các bản 6.x và 7.x. Hãy kiểm chứng đúng phiên bản ứng dụng; không mặc định mọi release có cùng hành vi.
+> **Scope:** Examples follow Hibernate ORM 6.x, Java 17+, Jakarta Persistence, and JDBC. StatelessSession is a **Hibernate-specific** API, not standard JPA `EntityManager`. Batching, multi-row APIs, custom SQL, and certain features differ across Hibernate 5, 6.x, and 7.x releases. Verify against your exact application version; never assume all releases behave identically.
 
-## 1. Vì sao cần cân nhắc StatelessSession?
+## 1. Why consider StatelessSession?
 
-Một import naïve có thể trông như sau:
+A naive import might look like this:
 
 ~~~java
 List<Product> products = parseEntireCsv();
@@ -60,21 +60,21 @@ try (Session session = sessionFactory.openSession()) {
 }
 ~~~
 
-Nếu có một triệu bản ghi, bộ nhớ có thể chứa:
+With one million records, memory may hold:
 
-1. Một triệu objects trong `products`.
-2. Entity entries và các managed objects ở first-level persistence context.
-3. Snapshots phục vụ dirty checking.
-4. Pending actions trước flush.
-5. Associations/collections và JDBC buffers.
+1. One million objects in `products`.
+2. Entity entries and managed objects in the first-level persistence context.
+3. Snapshots for dirty checking.
+4. Pending actions prior to flush.
+5. Associations/collections and JDBC buffers.
 
-Ngay cả khi mã hợp lệ, thao tác có thể bị `OutOfMemoryError`, GC pauses và flush kéo dài. StatelessSession giảm một phần overhead **ORM state tracking**; nhưng nếu input vẫn là List một triệu objects, RAM vẫn lớn.
+Even if the code is valid, the operation can suffer `OutOfMemoryError`, GC pauses, and lengthy flushes. StatelessSession reduces part of the **ORM state-tracking** overhead; however, if the input is still a List of one million objects, RAM remains huge.
 
-Hai giải pháp cạnh tranh cần so sánh là **stateful Session + flush/clear** và **StatelessSession + explicit operations**. Khi nhiều rows có thể thay đổi bằng một câu SQL, bulk DML/JDBC loader là lựa chọn thứ ba.
+The two competing approaches to compare are **stateful Session + flush/clear** and **StatelessSession + explicit operations**. When many rows can be updated by a single SQL statement, bulk DML/JDBC loaders are a third option.
 
-## 2. Persistence context trong Session stateful
+## 2. Persistence context in stateful Session
 
-Persistence context chứa các entity instances được Hibernate quản lý. Trong cùng Session:
+The persistence context holds entity instances managed by Hibernate. Within the same Session:
 
 ~~~java
 Product a = session.get(Product.class, 42L);
@@ -83,74 +83,74 @@ Product b = session.get(Product.class, 42L);
 assert a == b;
 ~~~
 
-Điều này xuất phát từ **identity map**: cùng entity key có một managed instance đại diện trong context.
+This comes from the **identity map**: the same entity key has a single managed representation in the context.
 
 ~~~java
 Product p = session.get(Product.class, 42L);
-p.rename("Tên mới");
+p.rename("New Name");
 
-// Trong transaction, Hibernate có thể UPDATE khi flush.
+// Inside a transaction, Hibernate can UPDATE on flush.
 ~~~
 
-Các thành phần liên quan:
+Related components:
 
-- **Managed lifecycle:** Entity được gắn với persistence context.
-- **Dirty checking:** Phát hiện khác biệt giữa state hiện tại và state theo dõi.
-- **Write-behind/action queue:** Gom, sắp xếp pending operations đến khi flush phù hợp.
-- **Cascade:** Truyền `PERSIST`, `MERGE`, `REMOVE` theo association mapping.
-- **Callbacks/events:** Phối hợp entity listeners và Hibernate events.
-- **Auto-flush:** Đồng bộ pending SQL theo flush mode.
+- **Managed lifecycle:** Entities are bound to the persistence context.
+- **Dirty checking:** Detects differences between current state and tracked state.
+- **Write-behind/action queue:** Groups and orders pending operations until an appropriate flush.
+- **Cascades:** Propagates `PERSIST`, `MERGE`, `REMOVE` per association mapping.
+- **Callbacks/events:** Coordinates entity listeners and Hibernate events.
+- **Auto-flush:** Synchronizes pending SQL per flush mode.
 
-Đây là cơ chế hữu ích cho aggregate/domain logic, nhưng đi kèm chi phí khi số managed entities quá lớn.
+This mechanism is helpful for aggregate/domain logic, yet carries overhead when the number of managed entities becomes huge.
 
-## 3. StatelessSession không quản lý dirty state
+## 3. StatelessSession does not manage dirty state
 
 ~~~java
 Product p = ss.get(Product.class, 42L);
-p.rename("Tên mới");
+p.rename("New Name");
 
-// Không tự UPDATE database.
+// Does not automatically UPDATE the database.
 ~~~
 
-Muốn ghi:
+To write:
 
 ~~~java
 ss.update(p);
 ~~~
 
-StatelessSession không giữ first-level managed identity map giống Session; gọi `get()` nhiều lần có thể tạo các Java objects độc lập cho cùng row:
+StatelessSession does not maintain a first-level managed identity map like Session; calling `get()` multiple times can create independent Java objects for the same row:
 
 ~~~java
 Product a = ss.get(Product.class, 42L);
 Product b = ss.get(Product.class, 42L);
 
-// Không dựa vào a == b.
+// Do not rely on a == b.
 ~~~
 
-“Stateless” không có nghĩa một Hibernate object hoàn toàn không có state vận hành. Nó vẫn có JDBC connection, transaction và query resources. Điểm cần nhớ: **không có lifecycle quản lý entity state như Session stateful**.
+"Stateless" does not mean a Hibernate object has zero operational state. It still holds a JDBC connection, transaction, and query resources. The key point to remember: **there is no managed entity state lifecycle like a stateful Session**.
 
-## 4. Bảng so sánh
+## 4. Comparison table
 
-| Thuộc tính | Session có persistence context | StatelessSession |
+| Property | Session with persistence context | StatelessSession |
 |---|---|---|
-| First-level cache/identity map | Có | Không theo mô hình stateful |
-| Managed entity | Có | Không dirty-check như managed entity |
-| Dirty checking | Có | Không |
-| Automatic flush của changes | Có theo flush mode | Không có managed dirty state để flush |
-| SQL write-behind/action queue | Có | Không theo cơ chế stateful |
-| CRUD thường dùng | `persist`, `merge`, `remove`, `get` | `insert`, `update`, `delete`, `get` |
-| ORM cascade | Có theo mapping | Không cascade lifecycle thông thường |
-| Orphan removal | Có theo mapping | Không tự phát hiện |
-| Entity events/callbacks | Có theo lifecycle | Bỏ qua lifecycle events/interceptors thông thường |
-| Entity aliasing trong cùng session | Identity map giảm rủi ro | Có thể có nhiều copies cùng ID |
-| L2 cache | Có thể dùng | Thông thường bypass |
-| JDBC connection/transaction | Có | Có |
-| Phù hợp | CRUD domain, entity graph | Bulk read/write rows độc lập |
-| Tính portable JPA | Có phần JPA tương ứng | Hibernate-specific |
+| First-level cache/identity map | Yes | Not in the stateful sense |
+| Managed entities | Yes | Not dirty-checked as managed entities |
+| Dirty checking | Yes | No |
+| Automatic flush of changes | Yes per flush mode | No managed dirty state to flush |
+| SQL write-behind/action queue | Yes | Not in the stateful mechanism |
+| Common CRUD | `persist`, `merge`, `remove`, `get` | `insert`, `update`, `delete`, `get` |
+| ORM cascade | Yes per mapping | No standard lifecycle cascades |
+| Orphan removal | Yes per mapping | Not detected automatically |
+| Entity events/callbacks | Yes per lifecycle | Bypasses standard lifecycle events/interceptors |
+| Entity aliasing in same session | Identity map mitigates risk | Can have multiple copies of the same ID |
+| L2 cache | Can use | Typically bypassed |
+| JDBC connection/transaction | Yes | Yes |
+| Suitable for | Domain CRUD, entity graphs | Bulk reading/writing independent rows |
+| JPA portability | Has JPA equivalent | Hibernate-specific |
 
-Số câu SQL và throughput không cố định theo bảng này: generator, mapping, JDBC batching, driver và database dialect vẫn ảnh hưởng kết quả.
+SQL count and throughput are not fixed solely by this table: generators, mappings, JDBC batching, drivers, and database dialects still affect results.
 
-## 5. Sơ đồ hai mô hình
+## 5. Diagram of the two models
 
 ~~~mermaid
 flowchart LR
@@ -167,18 +167,18 @@ flowchart LR
 Stateful:
 
 ~~~text
-get/persist -> managed -> thay đổi field -> dirty checking -> flush -> commit
+get/persist -> managed -> mutate field -> dirty checking -> flush -> commit
 ~~~
 
 Stateless:
 
 ~~~text
-get -> Java object -> thay đổi field -> update(entity) -> commit
+get -> Java object -> mutate field -> update(entity) -> commit
 ~~~
 
-Khi StatelessSession được gọi để ghi, SQL có thể được thực hiện ngay theo operation; nhưng transaction vẫn có thể rollback cho đến khi commit. Không có dirty-check write-behind như Session stateful.
+When StatelessSession is called to write, SQL may execute immediately per operation; however, the transaction can still roll back until commit. There is no dirty-check write-behind like a stateful Session.
 
-## 6. Entity Product dùng xuyên suốt
+## 6. Product entity used throughout
 
 ~~~java
 import jakarta.persistence.*;
@@ -230,7 +230,7 @@ public class Product {
 }
 ~~~
 
-PostgreSQL DDL minh họa:
+Illustrative PostgreSQL DDL:
 
 ~~~sql
 CREATE SEQUENCE product_id_seq START WITH 1 INCREMENT BY 50;
@@ -244,43 +244,43 @@ CREATE TABLE product (
 );
 ~~~
 
-Trong dự án thực, sequence allocation/increment, schema migration và mapping phải khớp nhau. Đoạn này chỉ phục vụ bài học; không thay cho migration production.
+In a real project, sequence allocation/increment, schema migrations, and mappings must align. This snippet serves the lesson only and does not replace production migrations.
 
-## 7. Tạo StatelessSession
+## 7. Creating a StatelessSession
 
 ~~~java
 import org.hibernate.SessionFactory;
 import org.hibernate.StatelessSession;
 
 try (StatelessSession ss = sessionFactory.openStatelessSession()) {
-    // Chủ sở hữu phải đóng StatelessSession.
+    // The owner must close StatelessSession.
 }
 ~~~
 
-Nếu đang dùng Hibernate làm JPA provider:
+If using Hibernate as a JPA provider:
 
 ~~~java
 SessionFactory sessionFactory =
     entityManagerFactory.unwrap(SessionFactory.class);
 ~~~
 
-`StatelessSession` không phải một `EntityManager` chuẩn, và API khác với `Session`.
+`StatelessSession` is not a standard `EntityManager`, and its API differs from `Session`.
 
-### Với Spring @Transactional
+### With Spring `@Transactional`
 
-Không nên mặc định `sessionFactory.openStatelessSession()` mới sẽ tham gia chính transaction/connection của EntityManager đã được Spring quản lý. Cần xác nhận integration, transaction manager, session ownership và kết nối thực tế. Nếu tự quản lý session, pattern `beginTransaction/commit/rollback` là cách minh họa rõ ràng.
+Do not assume a newly opened `sessionFactory.openStatelessSession()` participates in the exact same transaction/connection as a Spring-managed EntityManager. Verify integration, transaction manager, session ownership, and the actual connection. When managing the session manually, the `beginTransaction/commit/rollback` pattern is clear and illustrative.
 
-## 8. Transaction vẫn có ý nghĩa
+## 8. Transactions still matter
 
 ~~~java
 try (StatelessSession ss = sessionFactory.openStatelessSession()) {
     Transaction tx = ss.beginTransaction();
     try {
         ss.insert(new Product(
-            "SKU-101", "Bút bi", new BigDecimal("5000")
+            "SKU-101", "Ballpoint Pen", new BigDecimal("5000")
         ));
         ss.insert(new Product(
-            "SKU-102", "Sổ tay", new BigDecimal("30000")
+            "SKU-102", "Notebook", new BigDecimal("30000")
         ));
         tx.commit();
     } catch (RuntimeException ex) {
@@ -290,11 +290,11 @@ try (StatelessSession ss = sessionFactory.openStatelessSession()) {
 }
 ~~~
 
-Nếu INSERT thứ hai lỗi unique/FK constraint, rollback sẽ hoàn nguyên những thay đổi transactional trước đó khi DB hỗ trợ atomicity. `StatelessSession` không tự tạo một transaction phân tán cho các side effects như HTTP calls, message brokers hoặc filesystem.
+If the second INSERT fails a unique/FK constraint, rollback reverts previous transactional changes when the DB supports atomicity. `StatelessSession` does not automatically create a distributed transaction for side effects like HTTP calls, message brokers, or filesystem writes.
 
-Không nuốt lỗi SQL rồi tiếp tục dùng transaction đã aborted; PostgreSQL và nhiều môi trường DB có quy tắc rollback rõ ràng sau lỗi statement.
+Do not swallow SQL errors and continue using an aborted transaction; PostgreSQL and many DB environments have strict rollback rules after statement errors.
 
-## 9. Đọc bằng get()
+## 9. Reading with get()
 
 ~~~java
 try (StatelessSession ss = sessionFactory.openStatelessSession()) {
@@ -305,14 +305,14 @@ try (StatelessSession ss = sessionFactory.openStatelessSession()) {
 }
 ~~~
 
-Hibernate hydrate object theo entity mapping, nhưng object đó không được tự dirty-check. Một lần đọc mới có thể trả Java instance khác. Nếu chỉ cần ID/SKU/price cho export, scalar/DTO projection có thể tiết kiệm hơn việc tạo full entity.
+Hibernate hydrates the object per entity mapping, yet that object is not automatically dirty-checked. A new read can return a different Java instance. If only ID/SKU/price are needed for export, a scalar/DTO projection can be cheaper than instantiating full entities.
 
-## 10. insert(): yêu cầu ghi tường minh
+## 10. insert(): explicit write required
 
 ~~~java
 Product product = new Product(
     "SKU-203",
-    "Bàn phím",
+    "Keyboard",
     new BigDecimal("800000.00")
 );
 
@@ -328,11 +328,11 @@ try (StatelessSession ss = sessionFactory.openStatelessSession()) {
 }
 ~~~
 
-`insert()` dựa trên entity mapping để xác định table, columns và generated identifier. Nó **không** đưa product vào managed context để Hibernate theo dõi những thay đổi sau này, và **không cascade** persist sang children.
+`insert()` uses the entity mapping to determine the table, columns, and generated identifier. It **does not** place product into a managed context for Hibernate to track subsequent changes, and **does not cascade** persist to children.
 
-Generator kiểu IDENTITY/SEQUENCE ảnh hưởng khả năng cấp ID và batching. Không giả định một operation insert luôn có đúng một network round trip.
+IDENTITY/SEQUENCE generators affect ID allocation and batching capabilities. Never assume a single insert operation always takes exactly one network round trip.
 
-## 11. update(): thiếu dirty checking phải gọi rõ
+## 11. update(): without dirty checking, it must be called explicitly
 
 ~~~java
 try (StatelessSession ss = sessionFactory.openStatelessSession()) {
@@ -354,11 +354,11 @@ try (StatelessSession ss = sessionFactory.openStatelessSession()) {
 }
 ~~~
 
-Nếu chỉ sửa `p.changePrice()` mà không gọi `ss.update(p)`, database không tự thay đổi.
+If you only call `p.changePrice()` without calling `ss.update(p)`, the database does not change automatically.
 
-Cần lưu ý `update(entity)` có thể phát SQL gồm nhiều mapped columns, không chỉ field vừa thay đổi. Nếu entity là object dựng thiếu thuộc tính hoặc chứa state cũ, update có thể ghi đè dữ liệu đúng. Với partial updates, cân nhắc SQL UPDATE có danh sách columns tường minh.
+Note that `update(entity)` may emit SQL covering many mapped columns, not just the changed field. If the entity is an incompletely constructed object or holds stale state, update can overwrite valid data. For partial updates, consider an SQL UPDATE with an explicit column list.
 
-## 12. delete(): không có cascade REMOVE thông thường
+## 12. delete(): no standard cascade REMOVE
 
 ~~~java
 try (StatelessSession ss = sessionFactory.openStatelessSession()) {
@@ -374,34 +374,34 @@ try (StatelessSession ss = sessionFactory.openStatelessSession()) {
 }
 ~~~
 
-Nếu Product bị tham chiếu bởi child rows, DB FK có thể từ chối DELETE. Annotation `cascade = REMOVE` trong association không khiến StatelessSession tự thực hiện ORM cascade.
+If Product is referenced by child rows, DB FKs can reject the DELETE. A `cascade = REMOVE` annotation on the association does not cause StatelessSession to perform ORM cascades automatically.
 
-Nếu FK có `ON DELETE CASCADE`, database tự xóa child rows khi parent row bị physical DELETE; đó là **DB cascade**, không phải entity lifecycle cascade. Java `@PreRemove` của các child DB tự xóa không được gọi.
+If the FK has `ON DELETE CASCADE`, the database automatically deletes child rows when the parent row undergoes a physical DELETE; that is a **DB cascade**, not an entity lifecycle cascade. Java `@PreRemove` callbacks on DB-deleted children will not be invoked.
 
-## 13. Không nhầm update() và merge()
+## 13. Do not confuse update() with merge()
 
-JPA/Session stateful có `merge(detachedEntity)`:
+JPA/stateful Session has `merge(detachedEntity)`:
 
 ~~~java
 Product managed = entityManager.merge(detachedProduct);
 ~~~
 
-Merge copy state vào managed instance trong persistence context. StatelessSession không có managed context tương tự; `update()` là operation ghi tường minh theo entity mapping.
+Merge copies state into a managed instance inside the persistence context. StatelessSession has no equivalent managed context; `update()` is an explicit write operation per entity mapping.
 
-Không thay `merge()` bằng `stateless.update()` một cách máy móc khi chưa xét:
+Do not mechanically replace `merge()` with `stateless.update()` without checking:
 
-- Entity mới hay đã tồn tại?
-- Identifier hợp lệ?
-- Version có stale?
-- Field nào đang NULL hoặc chưa được load?
-- Các relationships cần thao tác riêng không?
-- Có callback/validation trước đây tự chạy?
+- Is the entity new or existing?
+- Is the identifier valid?
+- Is the version stale?
+- Which fields are NULL or unloaded?
+- Do relationships require separate handling?
+- Were callbacks/validations previously running automatically?
 
-Một object chỉ có ID và price nhưng các field khác NULL có thể gây mất dữ liệu khi update nhiều columns. SQL mutation đúng columns thường thích hợp hơn.
+An object with only ID and price populated while other fields are NULL can cause data loss when updating multiple columns. SQL mutations targeting exact columns are often safer.
 
-## 14. Flush/clear thuộc mẫu stateful
+## 14. Flush/clear belongs to the stateful pattern
 
-Trong Session:
+In Session:
 
 ~~~java
 session.persist(product);
@@ -409,15 +409,15 @@ session.flush();
 session.clear();
 ~~~
 
-`flush()` đồng bộ pending changes với DB; `clear()` detach managed entities, giảm first-level cache.
+`flush()` synchronizes pending changes with the DB; `clear()` detaches managed entities, shrinking the first-level cache.
 
-StatelessSession không có managed dirty-state queue tương tự để flush/clear theo cách này. Muốn giới hạn memory, xử lý input theo lô và quản lý transaction/objects ở application.
+StatelessSession does not have an equivalent managed dirty-state queue to flush/clear in this fashion. To bound memory, process inputs in chunks and manage transactions/objects in application code.
 
-Không sao chép phương thức của `Session` sang `StatelessSession` chỉ vì tên gần giống.
+Do not port methods from `Session` to `StatelessSession` merely because names look similar.
 
-## 15. Cascading cần được thay bằng explicit operations
+## 15. Cascading must be replaced by explicit operations
 
-Giả sử:
+Suppose:
 
 ~~~java
 @Entity
@@ -442,21 +442,21 @@ class OrderLine {
 }
 ~~~
 
-Với Stateful Session:
+With Stateful Session:
 
 ~~~java
 session.persist(order);
-// Cascade PERSIST có thể lưu child theo mapping.
+// Cascade PERSIST can save children per mapping.
 ~~~
 
-Với StatelessSession:
+With StatelessSession:
 
 ~~~java
 ss.insert(order);
-// Không tự insert toàn bộ OrderLine.
+// Does not automatically insert all OrderLines.
 ~~~
 
-Cần thuật toán tường minh:
+An explicit algorithm is required:
 
 ~~~java
 ss.insert(order);
@@ -467,9 +467,9 @@ for (OrderLine line : lines) {
 }
 ~~~
 
-Thứ tự, ID generation và owning side/FK phải đúng với schema thật. Không có cascade không đồng nghĩa database bỏ qua referential integrity.
+Order, ID generation, and owning side/FKs must match the real schema. Lacking ORM cascades does not mean the database ignores referential integrity.
 
-## 16. Thứ tự INSERT/DELETE và foreign key
+## 16. INSERT/DELETE order and foreign keys
 
 Schema:
 
@@ -484,113 +484,113 @@ CREATE TABLE order_line (
 );
 ~~~
 
-Thứ tự insert thường:
+Typical insert order:
 
 ~~~text
 INSERT purchase_order
-INSERT order_line (order_id đã hợp lệ)
+INSERT order_line (order_id already valid)
 ~~~
 
-Thứ tự delete khi FK không cascade:
+Delete order when FKs do not cascade:
 
 ~~~text
 DELETE order_line
 DELETE purchase_order
 ~~~
 
-Stateful Hibernate có action queue/cascade để phối hợp với mapping. Stateless code phải xác định thứ tự operations. Khi batch import graph phức tạp, sự khác biệt này có thể làm tăng độ phức tạp ứng dụng đáng kể.
+Stateful Hibernate uses its action queue/cascades to coordinate with mappings. Stateless code must explicitly sequence operations. When batch-importing complex graphs, this difference can significantly raise application complexity.
 
-## 17. orphanRemoval không tự phát hiện orphan
+## 17. orphanRemoval does not detect orphans automatically
 
-Với Stateful Session, remove child khỏi managed collection có `orphanRemoval=true` có thể khiến Hibernate DELETE child khi flush.
+With Stateful Session, removing a child from a managed collection marked `orphanRemoval=true` can make Hibernate DELETE the child on flush.
 
-StatelessSession không theo dõi collection snapshots để phát hiện child bị tách khỏi parent. Nếu yêu cầu xóa OrderLine, phải gọi `ss.delete(line)` hoặc một SQL DELETE thích hợp.
+StatelessSession does not track collection snapshots to detect children removed from a parent. To delete an OrderLine, call `ss.delete(line)` or an appropriate SQL DELETE.
 
-Đừng giả định việc sửa `order.getLines()` rồi `ss.update(order)` sẽ tự tìm children bị xóa/thêm. Các child/association operations phải được thiết kế tường minh.
+Do not assume mutating `order.getLines()` and calling `ss.update(order)` will automatically detect removed/added children. Child/association operations must be designed explicitly.
 
-## 18. Entity callbacks và interceptors
+## 18. Entity callbacks and interceptors
 
-Với Stateful Session, các annotations như:
+With Stateful Session, annotations like:
 
 ~~~java
 @PrePersist
 void beforeInsert() {
-    // Đặt createdAt, chuẩn hóa SKU...
+    // Set createdAt, normalize SKU...
 }
 
 @PreUpdate
 void beforeUpdate() {
-    // Ghi metadata...
+    // Record metadata...
 }
 
 @PreRemove
 void beforeDelete() {
-    // Kiểm tra invariant...
+    // Check invariant...
 }
 ~~~
 
-có thể chạy theo lifecycle. **StatelessSession bỏ qua Hibernate event model/interceptors và JPA entity callbacks thông thường.**
+can run according to lifecycle. **StatelessSession bypasses the standard Hibernate event model/interceptors and JPA entity callbacks.**
 
-Do đó, nếu trước đây `@PrePersist` tự điền timestamp, batch stateless insert có thể thiếu timestamp.
+Therefore, if `@PrePersist` previously populated timestamps, a stateless batch insert may miss timestamps.
 
-Hướng xử lý:
+Approaches:
 
-- Validate và normalize trong service trước khi `insert()`.
-- Gọi domain methods tường minh.
-- Dùng DB DEFAULT/CHECK/UNIQUE/NOT NULL constraints phù hợp.
-- Nếu audit áp dụng với mọi writer, dùng database trigger/CDC hoặc workflow outbox.
-- Không đặt toàn bộ authorization/tenant checks vào callback có thể bị bỏ qua.
+- Validate and normalize in the service before `insert()`.
+- Call domain methods explicitly.
+- Use appropriate DB DEFAULT/CHECK/UNIQUE/NOT NULL constraints.
+- If auditing applies to all writers, use database triggers/CDC or an outbox workflow.
+- Do not place authorization/tenant checks solely inside callbacks that might be bypassed.
 
-Database triggers vẫn có thể được kích hoạt bởi SQL của stateless operations, nhưng không phải Java ORM callbacks.
+Database triggers can still fire on SQL from stateless operations, unlike Java ORM callbacks.
 
-## 19. Identity aliasing và lost update
+## 19. Identity aliasing and lost updates
 
-Vì không có identity map:
+Because there is no identity map:
 
 ~~~java
 Product first = ss.get(Product.class, 10L);
 Product second = ss.get(Product.class, 10L);
 
 first.changePrice(new BigDecimal("200000"));
-second.rename("Tên mới");
+second.rename("New Name");
 
 ss.update(first);
 ss.update(second);
 ~~~
 
-Nếu hai objects giữ các phiên bản state khác nhau, thao tác UPDATE thứ hai có thể ghi đè field của update thứ nhất:
+If two objects hold different versions of state, the second UPDATE can overwrite fields from the first update:
 
 ~~~text
 DB:     price=100000, name=A
 first:  price=200000, name=A
-second: price=100000, name=Tên mới
+second: price=100000, name=New Name
 
 update(first):  price=200000, name=A
-update(second): price=100000, name=Tên mới
+update(second): price=100000, name=New Name
 ~~~
 
-Đây là **data aliasing risk**, thậm chí trong cùng một thread. Cần deduplicate theo ID/natural key, dùng version checking, tránh partial entities và cân nhắc SQL update đúng columns.
+This is a **data aliasing risk**, even within a single thread. Deduplicate by ID/natural key, use version checking, avoid partial entities, and consider column-specific SQL updates.
 
-## 20. Optimistic locking với @Version
+## 20. Optimistic locking with `@Version`
 
-Entity có thể khai báo:
+An entity can declare:
 
 ~~~java
 @Version
 private long version;
 ~~~
 
-Stateful Session phối hợp version với managed entity updates. Stateless operations trên versioned entity có thể dùng optimistic locking theo mapping/phiên bản Hibernate, nhưng không tự giả định semantics giống dirty checking trong mọi trường hợp.
+Stateful Session integrates versioning with managed entity updates. Stateless operations on versioned entities can use optimistic locking depending on mapping/Hibernate version, yet do not assume identical semantics to dirty checking in all cases.
 
-Integration test nên:
+Integration tests should:
 
-1. Cho hai transactions đọc cùng row/version.
-2. Transaction 1 update và commit.
-3. Transaction 2 update dựa trên state cũ.
-4. Kiểm tra xung đột/version exception hoặc policy phù hợp.
-5. Xác nhận DB version thay đổi đúng.
+1. Have two transactions read the same row/version.
+2. Transaction 1 updates and commits.
+3. Transaction 2 updates based on the old state.
+4. Verify conflict/version exception or appropriate policy.
+5. Confirm DB version incremented properly.
 
-Nếu dùng native SQL:
+If using native SQL:
 
 ~~~sql
 UPDATE product
@@ -600,41 +600,41 @@ WHERE id = :id
   AND version = :expectedVersion
 ~~~
 
-Kết quả 0 rows cần được xử lý như conflict/not-found. Không dùng StatelessSession thay cho concurrency strategy.
+A result of 0 rows should be treated as conflict/not-found. Do not substitute StatelessSession for a concurrency strategy.
 
-## 21. Memory vẫn có thể tăng khi stateless
+## 21. Memory can still grow when stateless
 
-Không giữ first-level cache không có nghĩa toàn hệ thống chỉ dùng O(1) RAM.
+Not keeping a first-level cache does not mean the whole system uses O(1) RAM.
 
-Những nguyên nhân khác:
+Other causes:
 
-- Đọc toàn bộ CSV vào `List<Product>`.
-- JDBC driver buffer rows khi streaming.
-- Một queue không giới hạn chứa messages.
-- Consumer gom danh sách kết quả/lỗi.
-- Associations/DTOs được giữ sau khi xử lý.
+- Reading the entire CSV into `List<Product>`.
+- JDBC driver buffering rows while streaming.
+- An unbounded queue holding messages.
+- Consumers accumulating result/error lists.
+- Associations/DTOs retained after processing.
 
-Pipeline hiệu quả thường là:
+An effective pipeline usually looks like:
 
 ~~~text
-CSV reader từng dòng
+Line-by-line CSV reader
       |
 parse + validate
       |
-batch nhỏ trong RAM
+small batch in RAM
       |
 StatelessSession explicit INSERT/UPDATE
       |
 commit + checkpoint
       |
-batch tiếp
+next batch
 ~~~
 
-Chỉ thay Session thành StatelessSession trong một vòng `for` trên List cực lớn chưa giải quyết memory của input.
+Merely swapping Session for StatelessSession in a `for` loop over a huge List will not solve input memory bloat.
 
-## 22. Ghi hàng loạt bằng Session + flush/clear
+## 22. Batch writing with Session + flush/clear
 
-Nếu cần cascade/callbacks, Session vẫn có thể ghi hiệu quả theo batch:
+If cascades/callbacks are required, Session can still batch-write effectively:
 
 ~~~java
 int batchSize = 50;
@@ -663,13 +663,13 @@ try (Session session = sessionFactory.openSession()) {
 }
 ~~~
 
-`readProductsLazily()` là nguồn input minh họa, có resource lifecycle riêng.
+`readProductsLazily()` is an illustrative input source with its own resource lifecycle.
 
-Ưu điểm: tiếp tục dùng managed lifecycle, cascade và callbacks. Nhược điểm: cần flush/clear đúng thời điểm; clear detach toàn context, có thể làm mất pending changes nếu dùng sai và khiến references trở thành detached.
+Pros: preserves managed lifecycle, cascades, and callbacks. Cons: requires flush/clear at the right points; clear detaches the whole context, risking lost pending changes if misused and leaving references detached.
 
-Với các association graph lớn, batch boundaries phải giữ tính nhất quán quan hệ.
+With large association graphs, batch boundaries must preserve relational consistency.
 
-## 23. Ghi hàng loạt bằng StatelessSession
+## 23. Batch writing with StatelessSession
 
 ~~~java
 try (StatelessSession ss = sessionFactory.openStatelessSession()) {
@@ -687,45 +687,45 @@ try (StatelessSession ss = sessionFactory.openStatelessSession()) {
 }
 ~~~
 
-Không cần flush/clear để quản lý persistence context. Tuy nhiên cần tường minh:
+No need for flush/clear to manage a persistence context. However, you must handle explicitly:
 
-- Validation/defaults từng row.
-- Thứ tự parent-child/FK.
-- Generated ID và version mapping.
+- Per-row validation/defaults.
+- Parent-child/FK ordering.
+- Generated IDs and version mapping.
 - Duplicate ID/unique key behavior.
-- Transaction/rollback.
-- Retry/idempotency.
-- JDBC batching support của chính Hibernate version.
+- Transactions/rollback.
+- Retries/idempotency.
+- JDBC batching support in your exact Hibernate version.
 
-**Một vòng `for` không tự chứng minh có JDBC statement batching.**
+**A `for` loop does not automatically prove JDBC statement batching occurs.**
 
-## 24. Transaction batching khác JDBC batching
+## 24. Transaction batching differs from JDBC batching
 
-**Transaction batch:** Ghi 1.000 rows rồi commit. Đây là quyết định atomicity và resource duration.
+**Transaction batch:** Writing 1,000 rows then committing. This is an atomicity and resource duration decision.
 
-**JDBC batch:** Gom nhiều statement executions bằng JDBC batch API để giảm network round trips.
+**JDBC batch:** Grouping multiple statement executions via the JDBC batch API to reduce network round trips.
 
-Hai khái niệm độc lập:
+Two independent concepts:
 
 ~~~text
-Transaction: 1.000 rows
+Transaction: 1,000 rows
      |
-     +--- JDBC batch 50 statements (nếu hỗ trợ)
+     +--- JDBC batch 50 statements (if supported)
      +--- JDBC batch 50 statements
      +--- ...
 ~~~
 
-StatelessSession thích hợp xử lý nhiều rows với overhead context thấp nhưng mức độ JDBC batching **khác nhau theo Hibernate version/API**. Không khẳng định nó tự dùng `hibernate.jdbc.batch_size` trong mọi 5/6/7 release.
+StatelessSession suits processing many rows with low context overhead, yet the degree of JDBC batching **varies by Hibernate version/API**. Do not claim it automatically obeys `hibernate.jdbc.batch_size` across all 5/6/7 releases.
 
-Trước khi chọn:
+Before choosing:
 
-- Xác định exact Hibernate version.
-- Xem API batching của StatelessSession trong version đó.
-- Đo JDBC batch executions/round trips.
-- Kiểm tra IDENTITY/SEQUENCE mapping.
-- So sánh với Session + flush/clear và JDBC trực tiếp.
+- Identify the exact Hibernate version.
+- Inspect StatelessSession batching APIs in that version.
+- Measure JDBC batch executions/round trips.
+- Check IDENTITY/SEQUENCE mappings.
+- Compare against Session + flush/clear and direct JDBC.
 
-## 25. Cấu hình batching cho Session có context
+## 25. Configuring batching for context-managed Session
 
 ~~~properties
 hibernate.jdbc.batch_size=50
@@ -733,39 +733,39 @@ hibernate.order_inserts=true
 hibernate.order_updates=true
 ~~~
 
-Stateful Session có thể dùng cấu hình này để nhóm/sắp xếp SQL operations tương thích. Mức độ sử dụng thật phụ thuộc ID generator, SQL shape, mapping, dialect và driver.
+Stateful Session can use these settings to group/order compatible SQL operations. Actual usage depends on ID generator, SQL shape, mapping, dialect, and driver.
 
-**Không tự chuyển kết luận này sang StatelessSession.** Một số phiên bản có cơ chế batch riêng hoặc không áp dụng cùng thiết lập. Cần quan sát JDBC metrics/SQL thực tế.
+**Do not automatically carry this conclusion over to StatelessSession.** Some versions have separate batching mechanisms or do not apply the same settings. Observe actual JDBC metrics/SQL.
 
-## 26. IDENTITY và SEQUENCE khác biệt thế nào?
+## 26. How do IDENTITY and SEQUENCE differ?
 
-Với:
+With:
 
 ~~~java
 @GeneratedValue(strategy = GenerationType.IDENTITY)
 ~~~
 
-Hibernate thường phải thực hiện INSERT để lấy database-generated ID, hạn chế việc trì hoãn/batching inserts trong một số cấu hình.
+Hibernate usually must execute INSERT to obtain the database-generated ID, limiting deferred/batched inserts in several configurations.
 
-Với:
+With:
 
 ~~~java
 @GeneratedValue(strategy = GenerationType.SEQUENCE)
 ~~~
 
-ID có thể được lấy trước INSERT; sequence pooling/allocation phù hợp có thể giảm round trips cấp ID và thuận lợi cho batch trong môi trường hỗ trợ.
+IDs can be retrieved before INSERT; appropriate sequence pooling/allocation can reduce ID-allocation round trips and favor batching in supported environments.
 
-Nhưng:
+However:
 
-- Không phải DB nào cũng có native sequence.
-- `allocationSize` phải phù hợp schema.
-- Gaps trong sequence có thể bình thường.
-- Stateless batching rules vẫn riêng theo version.
-- Cần benchmark với workload thật.
+- Not all DBs have native sequences.
+- `allocationSize` must match the schema.
+- Sequence gaps can be normal.
+- Stateless batching rules still vary by version.
+- Benchmark with real workloads.
 
-## 27. Transactions theo từng lô để tránh transaction khổng lồ
+## 27. Per-chunk transactions to avoid giant transactions
 
-Một transaction ghi triệu rows có thể giữ locks/undo/WAL lâu, chậm rollback, dễ timeout. Nếu domain cho phép partial progress:
+A transaction writing millions of rows can hold locks/undo/WAL for a long time, roll back slowly, and time out easily. If the domain allows partial progress:
 
 ~~~java
 void writeBatch(List<Product> batch) {
@@ -785,7 +785,7 @@ void writeBatch(List<Product> batch) {
 }
 ~~~
 
-Bên ngoài:
+Outside:
 
 ~~~java
 List<Product> batch = new ArrayList<>(1000);
@@ -802,32 +802,32 @@ if (!batch.isEmpty()) {
 }
 ~~~
 
-Nếu batch A commit và batch B lỗi, dữ liệu đã ghi một phần. Cần checkpoint và idempotency; nếu phải all-or-nothing, cân nhắc staging + publish/merge hoặc transaction policy khác.
+If batch A commits and batch B fails, data is partially written. Checkpoints and idempotency are required; if all-or-nothing is mandatory, consider staging + publish/merge or a different transaction policy.
 
-Đây là **batch transactions**, không tự đồng nghĩa JDBC statement batching.
+These are **batch transactions**, not automatically equivalent to JDBC statement batching.
 
-## 28. Retry và idempotency
+## 28. Retries and idempotency
 
-Nếu bảng có `sku UNIQUE`, retry batch đã commit có thể vi phạm constraint:
+If a table has `sku UNIQUE`, retrying an already-committed batch can violate the constraint:
 
 ~~~sql
 INSERT INTO product(sku, name, price)
-VALUES ('SKU-A', 'Sản phẩm A', 100000);
+VALUES ('SKU-A', 'Product A', 100000);
 ~~~
 
-Có thể dùng:
+Options include:
 
-- Checkpoint sau commit, resume đúng vị trí.
-- Unique natural key và logic kiểm tra duplicate.
-- Database UPSERT, ví dụ PostgreSQL `ON CONFLICT`, nếu chấp nhận DB-specific syntax.
-- Staging tables và merge.
-- Import job ID/row hash.
+- Checkpoint after commit, resuming at the right position.
+- Unique natural keys and duplicate-checking logic.
+- Database UPSERT, e.g., PostgreSQL `ON CONFLICT`, if DB-specific syntax is acceptable.
+- Staging tables and merge.
+- Import job ID/row hashes.
 
-Không mặc định `ss.insert()` có nghĩa UPSERT. Một số Hibernate versions có thêm upsert API nhưng availability/dialect khác nhau.
+Do not assume `ss.insert()` means UPSERT. Some Hibernate versions add an upsert API, yet availability/dialects vary.
 
-## 29. Lỗi DB phải rollback đúng
+## 29. DB errors must roll back properly
 
-Không an toàn:
+Unsafe:
 
 ~~~java
 for (Product p : batch) {
@@ -835,74 +835,74 @@ for (Product p : batch) {
         ss.insert(p);
     } catch (Exception ex) {
         log.warn("Skipped", ex);
-        // Có thể đang ở transaction bị aborted.
+        // May now be inside an aborted transaction.
     }
 }
 ~~~
 
-Với PostgreSQL, một SQL error thông thường có thể làm transaction phải rollback trước khi tiếp tục, trừ khi savepoint được quản lý đúng.
+With PostgreSQL, a normal SQL error can force the transaction to roll back before continuing, unless savepoints are properly managed.
 
-Thiết kế đáng tin cậy:
+Reliable design:
 
-1. Validate trước khi ghi.
-2. Rollback batch lỗi.
-3. Log row ID/natural key và nguyên nhân.
-4. Retry với batches nhỏ hơn nếu policy cho phép.
-5. Dùng savepoints chỉ khi DB/transaction manager hỗ trợ rõ ràng.
-6. Không tiếp tục dùng Session sau Hibernate/JDBC exception nghiêm trọng nếu provider yêu cầu kết thúc unit of work.
+1. Validate before writing.
+2. Roll back the failed batch.
+3. Log row ID/natural key and cause.
+4. Retry in smaller batches if policy permits.
+5. Use savepoints only when DB/transaction manager explicitly supports them.
+6. Do not continue using a Session after severe Hibernate/JDBC exceptions if the provider requires ending the unit of work.
 
-Nuốt exception có thể khiến dữ liệu không đầy đủ và báo cáo sai.
+Swallowing exceptions can lead to incomplete data and inaccurate reporting.
 
-## 30. Second-level cache và stale state
+## 30. Second-level cache and stale state
 
-Stateful Session có thể đọc/ghi L2 cache theo cấu hình. StatelessSession thông thường bypass second-level cache.
+Stateful Session can read/write L2 cache per configuration. StatelessSession typically bypasses the second-level cache.
 
-Nhưng khi StatelessSession thay đổi DB rows, một stateful Session hoặc process khác có thể đang giữ dữ liệu trong L1/L2 cache. Không giả định mọi cache tự đồng bộ hoàn toàn.
+However, when StatelessSession mutates DB rows, another stateful Session or process may retain stale data in L1/L2 caches. Never assume all caches synchronize completely automatically.
 
-Nếu có nhiều writers/readers:
+When multiple writers/readers exist:
 
-- Xác định invalidation/eviction behavior của Hibernate version.
-- Kiểm tra entity, collection và query cache regions.
-- Với SQL ngoài ORM, cần policy invalidation riêng.
-- Test cache và persistence context của nhiều sessions.
-- Không dùng stale cached entity như nguồn duy nhất cho quyết định concurrency.
+- Check invalidation/eviction behavior for your Hibernate version.
+- Inspect entity, collection, and query cache regions.
+- For SQL outside the ORM, establish a dedicated invalidation policy.
+- Test caches and persistence contexts across multiple sessions.
+- Do not rely on stale cached entities as the sole source for concurrency decisions.
 
-Evict L2 không tự cập nhật object đã managed trong first-level context khác.
+Evicting L2 does not automatically update managed objects inside another first-level context.
 
-## 31. StatelessSession không thread-safe
+## 31. StatelessSession is not thread-safe
 
-StatelessSession không có managed PC, nhưng vẫn sở hữu connection, transaction và query resources. Nó không phải một immutable singleton dùng chung threads.
+StatelessSession lacks a managed PC, yet still owns a connection, transaction, and query resources. It is not an immutable singleton to share across threads.
 
-Không nên:
+Avoid:
 
 ~~~java
 StatelessSession shared = sessionFactory.openStatelessSession();
-// Nhiều threads đồng thời gọi shared.insert(...).
+// Multiple threads concurrently calling shared.insert(...).
 ~~~
 
-Nên:
+Prefer:
 
-- Mỗi worker sở hữu một session và transaction.
-- Partition input theo key để giảm conflicts.
-- Giới hạn concurrency theo connection pool/DB capacity.
-- Dùng bounded queue thay vì tích lũy vô hạn.
-- Có retry logic cho deadlock/serialization conflict.
+- Each worker owns its own session and transaction.
+- Partition input by key to reduce conflicts.
+- Bound concurrency to connection pool/DB capacity.
+- Use bounded queues instead of accumulating infinitely.
+- Have retry logic for deadlock/serialization conflicts.
 
-**Stateless về entity state không đồng nghĩa thread-safe.**
+**Stateless regarding entity state does not mean thread-safe.**
 
-## 32. Associations và lazy fetching
+## 32. Associations and lazy fetching
 
-Stateful Session quản lý lazy proxies/collections thông qua context. StatelessSession không có managed context tương đương, vì vậy không nên giả định mọi lazy association sẽ hoạt động như trong Session thường.
+Stateful Session manages lazy proxies/collections via context. StatelessSession lacks an equivalent managed context, so do not assume every lazy association behaves like in a regular Session.
 
-Nếu cần dữ liệu liên quan:
+When related data is needed:
 
-- Dùng HQL/SQL projection với JOIN rõ ràng.
-- Truy vấn children riêng theo batch.
-- Kiểm tra explicit fetch support của phiên bản StatelessSession.
-- Không giữ entity rồi truy cập LAZY association sau khi đóng session.
-- Không kỳ vọng cascade tự load/ghi graph.
+- Use HQL/SQL projections with explicit JOINs.
+- Query children separately in batches.
+- Check explicit fetch support for your StatelessSession version.
+- Do not retain entities and access LAZY associations after closing the session.
+- Do not expect cascades to load/write graphs automatically.
 
-Ví dụ DTO:
+DTO example:
 
 ~~~java
 record ProductRow(Long id, String sku, String name) {}
@@ -919,49 +919,49 @@ List<ProductRow> rows = ss.createQuery(
 .getResultList();
 ~~~
 
-Tên `com.example.ProductRow` là placeholder của lớp DTO thật; constructor phải khớp. Với lượng dữ liệu lớn, stream hoặc phân trang thay vì materialize toàn bộ List.
+`com.example.ProductRow` is a placeholder for the real DTO class; constructor parameters must match. For large datasets, stream or paginate rather than materializing the entire List.
 
-## 33. Soft delete, filters và custom SQL
+## 33. Soft deletes, filters, and custom SQL
 
-Khi ứng dụng dùng soft delete hoặc SQL riêng của Hibernate, ví dụ:
+When an application uses soft deletes or Hibernate custom SQL, e.g.:
 
 ~~~java
 @SQLDelete(sql = "UPDATE product SET deleted = true WHERE id = ?")
 @SQLRestriction("deleted = false")
 @Entity
 class Product {
-    // Các thuộc tính entity.
+    // Entity attributes.
 }
 ~~~
 
-Cần kiểm tra behavior **đúng Hibernate version**. Custom SQL với `@Version` có thể đòi placeholders hoặc semantics đặc biệt. Hibernate mới có thêm cơ chế soft-delete khác.
+Verify behavior in your **exact Hibernate version**. Custom SQL with `@Version` can require special placeholders or semantics. Newer Hibernate versions also introduce other soft-delete mechanisms.
 
-Trước khi dùng `ss.delete()`:
+Before using `ss.delete()`:
 
-1. Xem SQL thật phát ra.
-2. Xác nhận row bị xóa vật lý hay chỉ đánh dấu deleted.
-3. Kiểm tra stateless queries có áp dụng restriction/filter đúng.
-4. Kiểm tra auditing và retention policy.
-5. Viết integration tests với DB production-like.
+1. Inspect the actual SQL emitted.
+2. Confirm whether the row is physically deleted or marked deleted.
+3. Verify stateless queries apply restrictions/filters properly.
+4. Check auditing and retention policies.
+5. Write integration tests against a production-like DB.
 
-Không dựa trên một annotation để khẳng định mọi release có behavior giống stateful Session.
+Do not rely on an annotation alone to assert every release behaves identically to stateful Session.
 
-## 34. Tenant và bảo mật dữ liệu
+## 34. Multi-tenancy and data security
 
-Nếu hệ thống phụ thuộc:
+If the system depends on:
 
 - Hibernate `@Filter`, `@TenantId`, multi-tenancy.
-- Entity listeners để set tenantId/createdBy.
+- Entity listeners setting tenantId/createdBy.
 - Application permissions.
 - Database row-level security.
 
-thì chuyển sang StatelessSession phải được kiểm thử riêng. Logic đặt trong `@PrePersist` có thể không chạy. Tenant ID và authorization phải được thực hiện trong service và/hoặc enforce tại database.
+then switching to StatelessSession must be tested specifically. Logic placed inside `@PrePersist` may not run. Tenant ID and authorization must be enforced in the service and/or at the database level.
 
-Không dùng một callback có thể bị bypass như hàng rào bảo mật duy nhất.
+Never use a bypassable callback as the sole security barrier.
 
-## 35. Bulk HQL/SQL có thể phù hợp hơn
+## 35. Bulk HQL/SQL may be more suitable
 
-Nếu tăng giá cho hàng trăm nghìn sản phẩm cùng rule:
+If increasing prices on hundreds of thousands of products under a single rule:
 
 ~~~java
 int changed = entityManager.createQuery(
@@ -975,45 +975,45 @@ int changed = entityManager.createQuery(
 .executeUpdate();
 ~~~
 
-Một bulk query có thể hiệu quả hơn việc load và `update()` từng Product. Nhưng bulk HQL/native DML cũng bỏ qua managed entity lifecycle trên từng row và cần xử lý cache/version/context consistency.
+A bulk query can be more efficient than loading and calling `update()` on each Product. However, bulk HQL/native DML also bypasses per-row managed entity lifecycles and requires managing cache/version/context consistency.
 
-| Nhu cầu | Công cụ cân nhắc |
+| Need | Tool to consider |
 |---|---|
-| Mỗi row tính toán riêng bằng Java | StatelessSession hoặc Session batch |
-| Cùng một phép cập nhật cho nhiều rows | Bulk HQL/SQL |
-| Dữ liệu nhập cực lớn | JDBC batch, COPY, DB bulk loader |
-| Phải dùng callbacks/cascade đầy đủ | Stateful Session |
-| Export chỉ vài columns | DTO/scalar projection |
+| Each row computed individually in Java | StatelessSession or Session batch |
+| Same update formula across many rows | Bulk HQL/SQL |
+| Massive data ingestion | JDBC batch, COPY, DB bulk loader |
+| Full callbacks/cascades required | Stateful Session |
+| Exporting only a few columns | DTO/scalar projection |
 
-StatelessSession vẫn sử dụng Hibernate entity mapping; nó không phải JDBC PreparedStatement được đổi tên.
+StatelessSession still uses Hibernate entity mappings; it is not a renamed JDBC PreparedStatement.
 
-## 36. Stateful read-only khác StatelessSession
+## 36. Read-only stateful Session vs. StatelessSession
 
-Trong Session thường:
+In a regular Session:
 
 ~~~java
 session.setDefaultReadOnly(true);
 ~~~
 
-Hoặc:
+Or:
 
 ~~~java
 query.setReadOnly(true);
 ~~~
 
-có thể giảm dirty-checking overhead trong một số tình huống, nhưng Session **vẫn có persistence context/identity map**.
+can reduce dirty-checking overhead in certain scenarios, yet the Session **still has a persistence context/identity map**.
 
-| Kỹ thuật | Ý nghĩa |
+| Technique | Meaning |
 |---|---|
 | Stateful Session | Managed entities |
-| Read-only Session/query | Vẫn stateful nhưng giảm một phần tracking |
-| StatelessSession | Không có managed PC theo kiểu stateful |
-| DTO projection | Không hydrate managed entity đầy đủ |
-| Keyset pagination | Giới hạn batch/page và tạo điểm resume |
+| Read-only Session/query | Still stateful, yet reduces part of tracking |
+| StatelessSession | No stateful-style managed PC |
+| DTO projection | Does not hydrate full managed entities |
+| Keyset pagination | Bounds batch/page and provides resume points |
 
-Với report đơn giản, DTO projection + pagination có thể đủ mà không cần chuyển sang stateless.
+For simple reports, DTO projection + pagination may suffice without switching to stateless.
 
-## 37. Dùng StatelessSession để đọc nhiều rows
+## 37. Using StatelessSession to read many rows
 
 ~~~java
 try (StatelessSession ss = sessionFactory.openStatelessSession()) {
@@ -1037,13 +1037,13 @@ try (StatelessSession ss = sessionFactory.openStatelessSession()) {
 }
 ~~~
 
-Dù không có L1 dirty tracking, JDBC vẫn có thể giữ ResultSet, Statement, connection/cursor. `fetchSize` là driver hint, không đảm bảo chỉ có 250 rows trên heap. Stream phải đóng bằng try-with-resources.
+Even without L1 dirty tracking, JDBC can still hold a ResultSet, Statement, and connection/cursor. `fetchSize` is a driver hint, not a guarantee that only 250 rows sit on the heap. The stream must be closed via try-with-resources.
 
-Khi job rất dài hoặc cần resume, keyset pagination với transaction ngắn thường thuận tiện hơn một cursor mở hàng giờ.
+When jobs are very long or need resumption, keyset pagination with short transactions is usually easier to manage than holding a cursor open for hours.
 
-## 38. Ghi cha-con theo transaction
+## 38. Writing parent-child in a transaction
 
-Stateless insert Order và children:
+Stateless insert of Order and children:
 
 ~~~java
 ss.insert(order);
@@ -1054,38 +1054,38 @@ for (OrderLine line : orderLines) {
 }
 ~~~
 
-Nếu child thứ mười lỗi constraint, rollback cả transaction nếu Order cần atomicity.
+If the tenth child hits a constraint error, roll back the whole transaction if Order needs atomicity.
 
-Với update/xóa graph, phải tường minh từng child operation hoặc SQL/FK action phù hợp. Không chia một aggregate phụ thuộc nhau thành nhiều transactions nếu trạng thái trung gian không được phép tồn tại.
+For updating/deleting graphs, every child operation or appropriate SQL/FK action must be explicit. Do not split a dependent aggregate across multiple transactions if intermediate states are invalid.
 
-## 39. Pipeline import toàn diện
+## 39. Comprehensive import pipeline
 
 ~~~mermaid
 flowchart TD
-    A["Đọc từng dòng"] --> B["Parse + validate"]
+    A["Read line by line"] --> B["Parse + validate"]
     B --> C["Normalize SKU/price/tenant"]
-    C --> D["Batch giới hạn trong RAM"]
+    C --> D["Bounded batch in RAM"]
     D --> E["StatelessSession + transaction"]
     E --> F["Explicit insert/update"]
-    F --> G{"Thành công?"}
-    G -- "Có" --> H["Commit"]
+    F --> G{"Success?"}
+    G -- "Yes" --> H["Commit"]
     H --> I["Checkpoint"]
-    I --> J["Batch kế tiếp"]
-    G -- "Không" --> K["Rollback"]
-    K --> L["Log/retry/reject theo policy"]
+    I --> J["Next batch"]
+    G -- "No" --> K["Rollback"]
+    K --> L["Log/retry/reject per policy"]
 ~~~
 
-Pipeline cần trả lời:
+The pipeline must answer:
 
-- Duplicate ID/SKU được xử lý thế nào?
-- Retry sau commit nhưng trước checkpoint có double-insert không?
-- Import có cần all-or-nothing không?
-- Callback/audit/tenant constraints đã được chuyển ra đâu?
-- Rows có thể bị người dùng khác sửa đồng thời không?
+- How are duplicate IDs/SKUs handled?
+- Will retrying after commit but before checkpoint double-insert?
+- Does the import need all-or-nothing atomicity?
+- Where were callbacks/audits/tenant constraints moved?
+- Can other users modify rows concurrently?
 
-StatelessSession không tự cung cấp exactly-once processing hay idempotency.
+StatelessSession does not automatically provide exactly-once processing or idempotency.
 
-## 40. Integration test phân biệt dirty checking
+## 40. Integration tests distinguishing dirty checking
 
 ~~~java
 @Test
@@ -1095,18 +1095,18 @@ void statelessNeedsExplicitUpdate() {
     try (StatelessSession ss = sessionFactory.openStatelessSession()) {
         Transaction tx = ss.beginTransaction();
         Product p = ss.get(Product.class, id);
-        p.rename("Chỉ đổi trong Java");
+        p.rename("Changed only in Java");
         tx.commit();
     }
 
     try (StatelessSession verify = sessionFactory.openStatelessSession()) {
         Product actual = verify.get(Product.class, id);
-        assertNotEquals("Chỉ đổi trong Java", actual.getName());
+        assertNotEquals("Changed only in Java", actual.getName());
     }
 }
 ~~~
 
-Đối chứng với `update()`:
+Contrasted with `update()`:
 
 ~~~java
 @Test
@@ -1116,156 +1116,156 @@ void explicitUpdatePersists() {
     try (StatelessSession ss = sessionFactory.openStatelessSession()) {
         Transaction tx = ss.beginTransaction();
         Product p = ss.get(Product.class, id);
-        p.rename("Tên đã ghi");
+        p.rename("Persisted Name");
         ss.update(p);
         tx.commit();
     }
 
     try (StatelessSession verify = sessionFactory.openStatelessSession()) {
         Product actual = verify.get(Product.class, id);
-        assertEquals("Tên đã ghi", actual.getName());
+        assertEquals("Persisted Name", actual.getName());
     }
 }
 ~~~
 
-`insertFixtureProduct()` và `sessionFactory` thuộc test fixture của dự án. Test thêm version conflicts, FK, callbacks và cache nếu có liên quan.
+`insertFixtureProduct()` and `sessionFactory` belong to the project's test fixture. Also test version conflicts, FKs, callbacks, and caches if relevant.
 
-## 41. Test cascade và callbacks đúng cơ chế
+## 41. Testing cascades and callbacks via the right mechanism
 
-Một test dễ nhầm: nếu FK có `ON DELETE CASCADE`, xóa parent bằng StatelessSession có thể xóa children **do database**, không phải do ORM cascade.
+A trap test: if an FK has `ON DELETE CASCADE`, deleting a parent via StatelessSession may delete children **because of the database**, not ORM cascades.
 
-Nên:
+So:
 
-- Test FK không có ON DELETE CASCADE để quan sát stateless parent delete bị DB chặn.
-- Test Session stateful với cascade REMOVE để quan sát ORM lifecycle.
-- Phân biệt DB triggers với JPA callbacks.
-- Test orphanRemoval trên managed stateful graph.
-- Xác nhận stateless insert parent không tự insert children.
-- Test SQL thật và row counts thay vì chỉ dựa vào state Java.
+- Test FKs without ON DELETE CASCADE to observe stateless parent deletes being blocked by the DB.
+- Test stateful Session with cascade REMOVE to observe the ORM lifecycle.
+- Distinguish DB triggers from JPA callbacks.
+- Test `orphanRemoval` on a managed stateful graph.
+- Confirm stateless parent insert does not automatically insert children.
+- Verify actual SQL and row counts rather than relying solely on Java state.
 
-## 42. Benchmark hợp lý
+## 42. Sensible benchmarking
 
-| Biến thể | Cần đo |
+| Variant | What to measure |
 |---|---|
-| Stateful naïve | Peak heap, flush time |
+| Naive stateful | Peak heap, flush time |
 | Stateful + flush/clear | Managed entity count, throughput |
 | Stateful + JDBC batching | Batch executions, round trips |
 | StatelessSession | Heap, SQL count, batching behavior |
-| JDBC batch/DB loader | Throughput khi ít ORM lifecycle |
-| Bulk HQL/SQL | Tốc độ khi chung một update rule |
+| JDBC batch/DB loader | Throughput with minimal ORM lifecycle |
+| Bulk HQL/SQL | Speed when sharing one update rule |
 
-Đo rows/s, DB CPU/IO/WAL, network RTT, GC, transaction duration, connection pool wait, rollback/retry và audit behavior.
+Measure rows/s, DB CPU/IO/WAL, network RTT, GC, transaction duration, connection pool waits, rollback/retry, and audit behavior.
 
-Không coi benchmark công bằng nếu một biến thể bỏ validation/callbacks mà biến thể khác vẫn chạy đầy đủ.
+Do not consider a benchmark fair if one variant skips validations/callbacks that another variant executes completely.
 
-## 43. Lỗi thường gặp
+## 43. Common errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Đổi field nhưng DB không đổi | Không dirty checking | `update()` tường minh |
-| Parent có, children thiếu | Không cascade persist | Insert children đúng FK |
-| Delete parent lỗi FK | Không cascade remove | Xử lý child/DB referential action |
-| Callback không chạy | Stateless bypass lifecycle | Service validation/DB defaults |
-| Hai objects cùng ID ghi đè nhau | Không identity map | Deduplicate, optimistic lock |
-| Update làm mất fields khác | Stale/partial entity | Versioning/SQL update đúng cột |
-| RAM tăng dù stateless | Input List/driver buffer | Streaming input, bounded batches |
-| JDBC batch không chạy | Version/config/generator | Xác nhận Hibernate version, metrics |
-| Import partial fail | Không checkpoint/idempotency | Staging, retry strategy |
-| Cache vẫn stale | L2/other contexts | Cache invalidation policy |
-| Tenant/soft delete sai | Mapping/callback assumptions | Integration tests theo DB/version |
-| Concurrency lỗi | Share StatelessSession threads | Mỗi worker session riêng |
-| Transaction aborted | Tiếp tục sau SQL exception | Rollback trước retry |
+| Mutated field yet DB unchanged | No dirty checking | Explicit `update()` |
+| Parent exists, children missing | No cascade persist | Insert children with proper FK |
+| Parent delete fails FK | No cascade remove | Handle child/DB referential actions |
+| Callbacks do not run | Stateless bypasses lifecycle | Service validation/DB defaults |
+| Two objects with same ID overwrite each other | No identity map | Deduplicate, optimistic locking |
+| Update loses other fields | Stale/partial entity | Versioning/column-specific SQL update |
+| RAM grows despite stateless | Input List/driver buffer | Stream inputs, bounded batches |
+| JDBC batching doesn't run | Version/config/generator | Verify Hibernate version, metrics |
+| Import partially fails | No checkpoint/idempotency | Staging, retry strategy |
+| Cache stays stale | L2/other contexts | Cache invalidation policy |
+| Tenant/soft delete wrong | Mapping/callback assumptions | Integration tests per DB/version |
+| Concurrency failures | Sharing StatelessSession across threads | Dedicated session per worker |
+| Transaction aborted | Continuing after SQL exception | Roll back before retrying |
 
-## 44. Chọn API theo tình huống
+## 44. Choosing an API by scenario
 
-| Tình huống | Lựa chọn thường phù hợp |
+| Scenario | Usually suitable option |
 |---|---|
-| CRUD aggregate nhiều child/listeners | Stateful Session/JPA |
-| Import độc lập hàng triệu rows | StatelessSession hoặc JDBC batch |
-| Import cần cascade graph phức tạp | Stateful + flush/clear hoặc stateless graph algorithm rõ |
-| Update nhiều rows cùng quy tắc | Bulk HQL/SQL |
-| Export vài fields | DTO/scalar projection + stream/pagination |
-| Job lâu cần retry/resume | Keyset pagination + transactions theo batch |
-| Domain phụ thuộc entity listeners | Stateful hoặc refactor trước |
-| Cần portable giữa JPA providers | JPA EntityManager |
-| Tối đa DB ingestion throughput | DB bulk loader/COPY/staging |
-| Concurrent updates quan trọng | Version/lock strategy rõ |
+| Aggregate CRUD with many children/listeners | Stateful Session/JPA |
+| Importing millions of independent rows | StatelessSession or JDBC batch |
+| Import needing complex cascade graphs | Stateful + flush/clear or explicit stateless graph algorithm |
+| Updating many rows with the same rule | Bulk HQL/SQL |
+| Exporting a few fields | DTO/scalar projection + stream/pagination |
+| Long job needing retry/resume | Keyset pagination + batched transactions |
+| Domain relying on entity listeners | Stateful or refactor first |
+| Need portability across JPA providers | JPA EntityManager |
+| Maximum DB ingestion throughput | DB bulk loader/COPY/staging |
+| Concurrent updates matter | Explicit version/lock strategy |
 
-## 45. Checklist trước khi triển khai
+## 45. Pre-deployment checklist
 
-**Domain và semantics**
+**Domain and semantics**
 
-- [ ] Chấp nhận bỏ dirty checking và managed identity map?
-- [ ] Cascade/orphan removal đã được thay bằng explicit operations?
-- [ ] Callbacks/audit/timestamps/tenantId có cơ chế thay thế?
-- [ ] Không update stale/partial entity gây mất fields?
-- [ ] Version/locking được kiểm thử?
+- [ ] Accepted dropping dirty checking and managed identity map?
+- [ ] Cascades/orphan removal replaced with explicit operations?
+- [ ] Callbacks/audits/timestamps/tenantId have alternative mechanisms?
+- [ ] No stale/partial entity updates risking lost fields?
+- [ ] Versioning/locking tested?
 
-**Schema và mapping**
+**Schema and mapping**
 
-- [ ] ID generator và DB sequence/identity phù hợp?
-- [ ] Thứ tự operations thỏa FK?
-- [ ] Soft delete/custom SQL/filter/tenant được kiểm chứng?
-- [ ] Có unique constraints và deduplication?
-- [ ] Ràng buộc fields bắt buộc có ở DB?
+- [ ] ID generator and DB sequence/identity appropriate?
+- [ ] Operation order satisfies FKs?
+- [ ] Soft deletes/custom SQL/filters/tenancy verified?
+- [ ] Unique constraints and deduplication in place?
+- [ ] Required field constraints enforced at DB?
 
-**Vận hành**
+**Operations**
 
-- [ ] Input không materialize toàn bộ file?
-- [ ] Transaction batch size/rollback policy rõ?
-- [ ] JDBC batching behavior xác nhận đúng Hibernate version?
-- [ ] Checkpoint/idempotency cho partial commits?
-- [ ] Không share Session giữa threads?
-- [ ] Đã đo heap/SQL/DB load?
+- [ ] Input does not materialize entire file?
+- [ ] Transaction batch size/rollback policy clear?
+- [ ] JDBC batching behavior verified on exact Hibernate version?
+- [ ] Checkpoints/idempotency for partial commits?
+- [ ] Session never shared across threads?
+- [ ] Heap/SQL/DB load measured?
 
-**Kiểm thử**
+**Testing**
 
 - [ ] Stateful vs stateless dirty checking?
 - [ ] Cascade/callback behavior?
 - [ ] Version/FK/duplicate/rollback?
 - [ ] Cache/tenant/soft-delete?
-- [ ] Database/dialect production-like?
+- [ ] Production-like database/dialect?
 
-## 46. Câu hỏi thường gặp
+## 46. Frequently asked questions
 
-**1. StatelessSession có luôn nhanh hơn Session?** Không. Nó giảm context overhead nhưng SQL, JDBC batching, driver, constraints và transaction policy vẫn quyết định throughput.
+**1. Is StatelessSession always faster than Session?** No. It reduces context overhead, yet SQL, JDBC batching, drivers, constraints, and transaction policy still determine throughput.
 
-**2. StatelessSession có first-level cache không?** Không có identity map/persistence context theo kiểu Session managed entities.
+**2. Does StatelessSession have a first-level cache?** No identity map/persistence context like Session-managed entities.
 
-**3. Có cần flush() sau mỗi 50 inserts không?** Không dùng stateful flush/clear pattern; quản lý transaction batches và API batching thích hợp phiên bản.
+**3. Should `flush()` be called after every 50 inserts?** Do not use the stateful flush/clear pattern; manage transaction batches and version-appropriate batching APIs.
 
-**4. CascadeType.ALL tự lưu children không?** Không theo lifecycle cascade thông thường. Child operations phải tường minh.
+**4. Does `CascadeType.ALL` automatically save children?** Not via standard lifecycle cascades. Child operations must be explicit.
 
-**5. Có dùng @Version không?** Có thể, nhưng optimistic locking semantics phải test đúng mapping/version; native/bulk DML khác.
+**5. Can `@Version` be used?** Yes, potentially, though optimistic locking semantics must be tested for the exact mapping/version; native/bulk DML differs.
 
-**6. Có thread-safe không?** Không nên coi là thread-safe; mỗi worker một session/transaction.
+**6. Is it thread-safe?** Never treat it as thread-safe; one session/transaction per worker.
 
-**7. Nếu chỉ đọc, có cần stateless?** Chưa chắc; read-only Session, DTO projection và pagination có thể đủ.
+**7. If read-only, is stateless required?** Not necessarily; read-only Session, DTO projections, and pagination may suffice.
 
-**8. L2 cache thì sao?** Stateless thường bypass, nhưng cache readers khác có thể stale khi DB thay đổi; cần invalidation strategy.
+**8. What about the L2 cache?** Stateless traditionally bypasses it, yet other cache readers can become stale when the DB changes; an invalidation strategy is needed.
 
-**9. Trong Spring @Transactional được không?** Cần xác nhận stateless session thực sự tham gia đúng transaction; không mặc định `openStatelessSession()` tham gia EntityManager transaction đã có.
+**9. Does it work inside Spring `@Transactional`?** Verify that the stateless session actually joins the right transaction; do not assume `openStatelessSession()` joins an existing EntityManager transaction automatically.
 
-**10. Khi nào không nên chuyển sang StatelessSession?** Khi phụ thuộc nặng vào dirty checking, callbacks, cascades, identity map hoặc complex association graphs chưa xử lý tường minh.
+**10. When should you not switch to StatelessSession?** When heavily dependent on dirty checking, callbacks, cascades, identity map, or complex association graphs not yet explicitly handled.
 
-## 47. Mô hình ghi nhớ cuối bài
+## 47. Final mental model
 
 ~~~mermaid
 flowchart TD
-    A["Cần ghi hàng loạt"] --> B{"Cần cascade, callbacks, dirty checking?"}
-    B -- "Có" --> C["Stateful Session"]
+    A["Need batch writes"] --> B{"Need cascades, callbacks, dirty checking?"}
+    B -- "Yes" --> C["Stateful Session"]
     C --> D["flush + clear / JDBC batching"]
-    B -- "Không" --> E{"Cùng một SQL rule cho mọi rows?"}
-    E -- "Có" --> F["Bulk HQL/SQL/DB loader"]
-    E -- "Không" --> G["StatelessSession"]
+    B -- "No" --> E{"Same SQL rule for all rows?"}
+    E -- "Yes" --> F["Bulk HQL/SQL/DB loader"]
+    E -- "No" --> G["StatelessSession"]
     G --> H["Explicit CRUD + FK order + validation"]
-    H --> I["Transactions theo batch"]
+    H --> I["Batched transactions"]
     I --> J["Version/cache/idempotency"]
-    J --> K["Benchmark DB thực tế"]
+    J --> K["Benchmark real DB"]
     D --> K
     F --> K
 ~~~
 
-**Session có context** quản lý vòng đời entity: identity map, dirty checking, cascade, events và flush. **StatelessSession** dùng entity mapping mà **không giữ first-level persistence context để theo dõi thay đổi**; ghi là explicit và trách nhiệm điều phối chuyển sang application.
+**Context-managed Session** handles the entity lifecycle: identity map, dirty checking, cascades, events, and flushing. **StatelessSession** uses entity mappings **without keeping a first-level persistence context to track changes**; writes are explicit and coordination responsibilities shift to the application.
 
-Trong ghi hàng loạt, chọn công cụ theo độ phức tạp domain, transaction boundaries, ràng buộc FK, callbacks, cache và optimistic locking. Đo hiệu năng trên **đúng Hibernate version và JDBC driver**; không coi StatelessSession là một công tắc tự bật JDBC batching hoặc giữ nguyên toàn bộ semantics của Session stateful.
+In batch writes, choose tools according to domain complexity, transaction boundaries, FK constraints, callbacks, caches, and optimistic locking. Measure performance on your **exact Hibernate version and JDBC driver**; do not treat StatelessSession as a switch that automatically enables JDBC batching or preserves all stateful Session semantics.

@@ -1,291 +1,291 @@
-# Chuẩn hóa thông báo mở sự cố với tác động và thời điểm cập nhật tiếp
+# Standardizing Incident Opening Notices with Impact and Next Update Time
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
-- Viết thông báo mở sự cố nội bộ ngắn gọn, có thể hành động và thống nhất với Incident Command.
-- Phân biệt điều đã xác minh, giả thuyết đang điều tra và thông tin chưa biết.
-- Mô tả ảnh hưởng theo dịch vụ, hành trình người dùng, khu vực, cohort, thời gian và mức độ gián đoạn.
-- Ghi severity theo policy, giải thích impact bằng số liệu có nguồn, phạm vi và timestamp.
-- Nêu trạng thái xử lý, mitigation, owner, yêu cầu phối hợp và thời điểm cập nhật tiếp theo.
-- Chọn audience/kênh phù hợp; giữ một nguồn thông tin chuẩn.
-- Sửa thông tin sai, cập nhật khi scope thay đổi và bàn giao truyền thông khi đổi ca.
-- Dùng template, checklist và diễn tập để chuẩn hóa truyền thông trong **DEVOPS_INCIDENT_MANAGEMENT**.
+After this lesson, learners will be able to:
+- Write a concise, actionable internal incident opening notice aligned with Incident Command.
+- Distinguish verified facts, hypotheses under investigation, and unknowns.
+- Describe impact by service, user journey, region, cohort, time, and disruption level.
+- Record severity per policy and explain impact using sourced metrics, scope, and timestamps.
+- State response status, mitigation, owners, coordination requests, and next update time.
+- Select appropriate audiences and channels while maintaining a single source of truth.
+- Correct inaccurate information, update when scope changes, and hand off communications across shifts.
+- Use templates, checklists, and drills to standardize communications in **DEVOPS_INCIDENT_MANAGEMENT**.
 
-## 1. Vì sao cần chuẩn hóa thông báo mở sự cố?
+## 1. Why Standardize the Incident Opening Notice?
 
-Khi dịch vụ thanh toán bắt đầu timeout, các nhóm có thể cùng lúc nhận alert, báo cáo từ hỗ trợ khách hàng, dashboard và thông tin từ đối tác. Nếu mỗi người gửi một phiên bản khác nhau, người đọc sẽ không biết sự cố nào đang được điều phối, journey nào bị ảnh hưởng, điều gì đã xác minh, ai đang chỉ huy và khi nào có thông tin tiếp theo.
+When a payment service starts timing out, teams may simultaneously receive alerts, customer support reports, dashboards, and partner notices. If each person sends a different version, readers will not know which incident is being coordinated, which journey is affected, what has been verified, who is in command, or when the next update will arrive.
 
-**Thông báo mở sự cố (incident opening notice)** là thông điệp đầu tiên trong kênh phối hợp nội bộ để xác lập bức tranh chung, khởi động nhịp cập nhật và giúp các nhóm liên quan hành động có tổ chức. Nó không phải postmortem và không cần chờ xác định root cause mới gửi.
+An **incident opening notice** is the first message in the internal coordination channel to establish a shared picture, kick off the update cadence, and enable involved teams to act in an organized way. It is not a postmortem, and it does not wait for root cause confirmation before being sent.
 
-Trong module **DEVOPS_INCIDENT_MANAGEMENT**, thông báo mở sự cố phải trả lời năm câu hỏi:
+In the **DEVOPS_INCIDENT_MANAGEMENT** module, an incident opening notice must answer five questions:
 
-1. **Điều gì đang xảy ra?** Dịch vụ, hành trình và thời điểm phát hiện.
-2. **Ai/cái gì bị ảnh hưởng?** Phạm vi, mức độ, bằng chứng và giới hạn hiểu biết.
-3. **Đội đang làm gì?** Trạng thái điều tra, mitigation và nhóm chịu trách nhiệm.
-4. **Cần ai phối hợp?** Owner, SME, business/security/support hoặc quyết định cần thiết.
-5. **Khi nào có tin tiếp?** Thời điểm cụ thể, múi giờ và kênh cập nhật.
+1. **What is happening?** Service, journey, and detection time.
+2. **Who/what is affected?** Scope, level, evidence, and limits of current knowledge.
+3. **What is the team doing?** Investigation status, mitigation, and responsible team.
+4. **Who is needed to coordinate?** Owners, SMEs, business/security/support, or required decisions.
+5. **When is the next update?** Specific time, timezone, and update channel.
 
-> **Nguyên tắc:** Gửi sớm khi đã xác định cần phối hợp; nêu sự kiện đã xác minh, tác động hiện tại, hành động đang diễn ra và thời điểm cập nhật tiếp. Nếu chưa biết nguyên nhân, nói rõ là chưa biết.
+> **Principle:** Send early once coordination is determined to be needed; state verified facts, current impact, ongoing actions, and next update time. If the cause is not yet known, state clearly that it is unknown.
 
-### 1.1. Thông báo mở sự cố khác với alert và postmortem
+### 1.1. How an Opening Notice Differs from an Alert and a Postmortem
 
-| Loại thông tin | Mục đích | Nội dung chính |
+| Information Type | Purpose | Key Content |
 | --- | --- | --- |
-| Alert | Báo điều kiện cần kiểm tra | Metric/event, ngưỡng, thời gian, telemetry |
-| Incident opening notice | Tạo nhận thức và phối hợp chung | Impact, scope, severity, status, owner, next update |
-| Operational update | Cập nhật diễn biến | Delta kể từ bản trước, bằng chứng, quyết định, việc tiếp |
-| Stakeholder/customer notice | Giúp đối tượng chịu ảnh hưởng hiểu tình trạng | Tác động, workaround, thời điểm cập nhật |
-| Resolution notice | Xác nhận phục hồi trong scope | Bằng chứng, residual và monitoring |
-| Postmortem | Học hỏi và cải tiến | Timeline, contributing factors, impact, actions |
+| Alert | Flag a condition needing inspection | Metric/event, threshold, time, telemetry |
+| Incident opening notice | Create shared awareness and coordination | Impact, scope, severity, status, owner, next update |
+| Operational update | Update developments | Delta since prior notice, evidence, decisions, next steps |
+| Stakeholder/customer notice | Help affected parties understand the state | Impact, workaround, next update time |
+| Resolution notice | Confirm recovery within scope | Evidence, residuals, and monitoring |
+| Postmortem | Learn and improve | Timeline, contributing factors, impact, actions |
 
-Một alert không tự động là incident. Một incident có thể cần nhiều alert. Opening notice được gửi khi Incident Commander hoặc quy trình trực xác định cần điều phối nhiều người/nhóm, có tác động hoặc rủi ro đáng kể.
+An alert is not automatically an incident. One incident may involve multiple alerts. An opening notice is sent when the Incident Commander or on-call procedure determines that multiple people/teams need coordination, or there is significant impact or risk.
 
-### 1.2. Ai sở hữu thông báo?
+### 1.2. Who Owns the Notice?
 
-- **Incident Commander (IC):** chịu trách nhiệm về trạng thái, mức độ, quyết định và nhịp cập nhật.
-- **Communications/Scribe:** soạn, kiểm tra, gửi và ghi lại bản tin theo hướng dẫn của IC.
-- **Technical/Operations Lead:** cung cấp bằng chứng kỹ thuật, scope, mitigation và thay đổi trạng thái.
-- **Business/Service Owner:** xác nhận journey, tác động nghiệp vụ, ưu tiên và workaround.
-- **Security/Privacy/Legal:** tham gia theo quy trình khi có dữ liệu, bảo mật, pháp lý hoặc nghĩa vụ thông báo.
-- **Support/Customer Operations:** cung cấp tín hiệu từ người dùng và chuyển tiếp hướng dẫn đã duyệt.
+- **Incident Commander (IC):** accountable for status, severity, decisions, and update cadence.
+- **Communications/Scribe:** drafts, checks, sends, and records notices under IC direction.
+- **Technical/Operations Lead:** provides technical evidence, scope, mitigation, and state changes.
+- **Business/Service Owner:** confirms affected journeys, business impact, priorities, and workarounds.
+- **Security/Privacy/Legal:** participates per procedure when data, security, legal, or notification obligations apply.
+- **Support/Customer Operations:** supplies user signals and relays approved guidance.
 
-Trong incident nhỏ, IC có thể trực tiếp gửi. Dù ai soạn, một vai trò phải chịu trách nhiệm duyệt nội dung và giữ nguồn thông tin chuẩn.
+In small incidents, the IC may send it directly. Regardless of who drafts it, one role must be accountable for reviewing content and maintaining the canonical source of truth.
 
-## 2. Khi nào gửi thông báo mở sự cố?
+## 2. When to Send an Incident Opening Notice
 
-### 2.1. Gửi theo nhu cầu điều phối, không đợi đủ nguyên nhân
+### 2.1. Send Based on Coordination Need, Not Complete Root Cause
 
-Có thể cần mở incident khi:
-- SLI/SLO hoặc hành trình quan trọng bị suy giảm.
-- Dependency làm nhiều dịch vụ hoặc nhóm người dùng bị ảnh hưởng.
-- Có nguy cơ data loss, duplicate side effect, security/privacy hoặc correctness.
-- Cần nhiều nhóm cùng điều tra hoặc thực hiện mitigation.
-- Cần quyết định ưu tiên, thay đổi traffic, tạm dừng công việc hoặc thông báo stakeholder.
-- Nguyên nhân chưa rõ nhưng phạm vi/tác động cần phối hợp khẩn cấp.
+Opening an incident may be warranted when:
+- An SLI/SLO or critical journey is degraded.
+- A dependency affects multiple services or user groups.
+- There is risk of data loss, duplicate side effects, security/privacy, or correctness issues.
+- Multiple teams must investigate or execute mitigation together.
+- Prioritization, traffic shifts, pausing work, or stakeholder notification decisions are needed.
+- The cause is unclear, yet scope/impact requires urgent coordination.
 
-Không cần chờ root cause. Có thể mở với status INVESTIGATING và ghi “nguyên nhân đang được xác minh”.
+Do not wait for root cause. Open with status INVESTIGATING and state “root cause is currently being verified.”
 
-### 2.2. Không biến mọi cảnh báo thành incident
+### 2.2. Do Not Turn Every Alert into an Incident
 
-Trước khi gửi, xác định:
-- Có tác động hoặc rủi ro dịch vụ đủ đáng kể?
-- Có cần điều phối vượt quá một người trực?
-- Có cần một kênh incident/source of truth?
-- Có hành động hoặc quyết định cần người khác biết?
+Before sending, determine:
+- Is there significant service impact or risk?
+- Is coordination needed beyond a single on-call responder?
+- Is a dedicated incident channel / source of truth needed?
+- Are there actions or decisions others need to know about?
 
-Nếu chỉ là cảnh báo tự hồi phục, không có tác động và không cần phối hợp, xử lý theo quy trình alert/operational event. Nếu tác động chưa rõ nhưng cần điều tra, có thể mở incident với scope thận trọng và cập nhật khi có dữ liệu.
+If it is just a self-recovering alert with no impact and no coordination needed, handle it under the alert/operational event procedure. If impact is unclear but requires investigation, open the incident with a conservative scope and update as data arrives.
 
-### 2.3. Severity có thể thay đổi
+### 2.3. Severity Can Change
 
-Severity là mức ưu tiên ứng phó theo policy nội bộ. Opening notice cần ghi severity hiện tại, thời điểm phân loại, tác động dẫn tới phân loại và owner có quyền thay đổi severity.
+Severity is the response priority level under internal policy. The opening notice should state current severity, classification time, the impact driving that classification, and the owner authorized to change severity.
 
-Không dùng severity thay cho mô tả tác động. “SEV2” không cho người đọc biết checkout, login hay batch nào bị ảnh hưởng.
+Do not use severity as a substitute for describing impact. “SEV2” does not tell readers whether checkout, login, or batch jobs are affected.
 
-## 3. Thu thập dữ kiện trước khi viết
+## 3. Gathering Facts Before Writing
 
-### 3.1. Bộ dữ kiện tối thiểu
+### 3.1. Minimum Fact Set
 
-| Trường | Cần xác minh | Ví dụ |
+| Field | What to Verify | Example |
 | --- | --- | --- |
-| Incident ID | ID chính thức | INC-2026-0412 |
-| Thời điểm | Phát hiện, bắt đầu ước tính, cập nhật | 09:12 ICT |
-| Service/journey | Dịch vụ hoặc hành trình | Checkout payment API |
+| Incident ID | Official ID | INC-2026-0412 |
+| Timestamp | Detection, estimated start, update time | 09:12 ICT |
+| Service/journey | Service or user journey | Checkout payment API |
 | Scope | Region, route, tenant tier, version, job class | Region A, payment authorization |
-| Impact | Loại lỗi và ảnh hưởng | Timeout/5xx tăng |
-| Magnitude | Count/rate/percentage và denominator | 720/4.000 attempts |
-| User/business effect | Hành động nào chậm/thất bại | Payment confirmation chậm |
-| Severity/status | Phân loại và trạng thái | SEV2 / INVESTIGATING |
-| Evidence | Dashboard, alert, trace, support signal | Link dashboard đã kiểm tra |
-| Action | Mitigation và trạng thái | Giảm concurrency worker |
-| Owner | IC, technical lead, communications | Role/team theo roster |
-| Next update | Thời điểm cập nhật tiếp | 09:35 ICT |
+| Impact | Error type and effect | Elevated timeouts/5xx |
+| Magnitude | Count/rate/percentage and denominator | 720/4,000 attempts |
+| User/business effect | Which action is slow/failing | Payment confirmation delayed |
+| Severity/status | Classification and state | SEV2 / INVESTIGATING |
+| Evidence | Verified dashboard, alert, trace, support signal | Checked dashboard link |
+| Action | Mitigation and state | Reducing worker concurrency |
+| Owner | IC, technical lead, communications | Roles/teams per roster |
+| Next update | Next update time | 09:35 ICT |
 
-Không phải trường nào cũng cần giá trị chính xác ngay. Nếu chưa có số liệu tin cậy, ghi “đang xác minh” và nêu nguồn sẽ dùng. Không tạo số ước lượng để làm bản tin có vẻ đầy đủ.
+Not every field requires an exact value immediately. If reliable figures are unavailable, write “being verified” and name the source to be used. Do not invent estimates just to make the notice look complete.
 
-### 3.2. Gắn thời điểm và nguồn cho số liệu
+### 3.2. Attach Timestamp and Source to Figures
 
-Mỗi con số nên trả lời:
-- Đo từ khi nào đến khi nào?
-- Denominator là gì?
-- Phạm vi nào?
-- Dữ liệu đã mature hay còn pending?
-- Nguồn nào cung cấp?
+Every number should answer:
+- Over what time window was it measured?
+- What is the denominator?
+- What scope?
+- Is the data mature or still pending?
+- Which source provided it?
 
-Ví dụ tốt: “Trong 8 phút gần nhất, 720/4.000 payment attempts tại region A thất bại hoặc timeout theo gateway metric đến 09:20 ICT.”
+Good example: “Over the last 8 minutes, 720/4,000 payment attempts in region A failed or timed out per gateway metrics up to 09:20 ICT.”
 
-Ví dụ thiếu: “Khoảng 20% giao dịch bị lỗi.”
+Insufficient example: “About 20% of transactions are failing.”
 
-Nếu metric đo attempts chứ không phải khách hàng duy nhất, không gọi đó là “20% khách hàng”. Một khách hàng có thể tạo nhiều attempts; timeout cũng chưa chứng minh provider không thực hiện side effect.
+If the metric measures attempts rather than unique customers, do not call it “20% of customers.” One customer can generate multiple attempts; a timeout also does not prove the provider did not perform a side effect.
 
-### 3.3. Phân biệt fact, hypothesis và unknown
+### 3.3. Distinguish Fact, Hypothesis, and Unknown
 
-| Nhãn | Ý nghĩa | Cách viết |
+| Label | Meaning | Phrasing |
 | --- | --- | --- |
-| **Đã xác minh** | Có bằng chứng từ nguồn đáng tin | “Gateway ghi nhận timeout tăng tại region A.” |
-| **Đang điều tra** | Giả thuyết cần kiểm tra | “Đội đang kiểm tra khả năng liên quan tới provider latency.” |
-| **Chưa xác định** | Chưa đủ dữ liệu kết luận | “Nguyên nhân gốc chưa được xác nhận.” |
-| **Boundary** | Phạm vi đã kiểm tra hoặc chưa kiểm chứng | “Chưa ghi nhận cùng mẫu lỗi ở region B tới 09:20 ICT.” |
+| **Verified** | Backed by evidence from a reliable source | “Gateway records elevated timeouts in region A.” |
+| **Investigating** | Hypothesis being tested | “Team is checking potential link to provider latency.” |
+| **Unknown** | Insufficient data to conclude | “Root cause is not yet confirmed.” |
+| **Boundary** | Checked or unverified scope | “Same error pattern not observed in region B as of 09:20 ICT.” |
 
-Không biến correlation thành causation. Nếu provider latency tăng cùng lúc với timeout, có thể nói hai tín hiệu đang được điều tra cùng nhau; không kết luận provider là nguyên nhân cho tới khi có bằng chứng.
+Do not turn correlation into causation. If provider latency rises at the same time as timeouts, state that both signals are being investigated together; do not conclude the provider is the cause until evidence proves it.
 
-### 3.4. Nói rõ điều chưa biết
+### 3.4. State Unknowns Clearly
 
-Các câu có thể dùng:
-- “Nguyên nhân gốc hiện chưa được xác nhận.”
-- “Chưa xác định được số lượng người dùng duy nhất bị ảnh hưởng.”
-- “Một số payment outcome vẫn đang được đối soát; timeout không đồng nghĩa giao dịch chưa được xử lý.”
-- “Phạm vi ngoài region A đang được kiểm tra.”
-- “Chưa có ETA khôi phục đáng tin cậy; thời điểm cập nhật tiếp theo là 09:35 ICT.”
+Usable phrases:
+- “Root cause is currently not confirmed.”
+- “Number of unique affected users has not yet been determined.”
+- “Some payment outcomes are still being reconciled; a timeout does not mean the transaction was not processed.”
+- “Scope outside region A is being checked.”
+- “No reliable recovery ETA yet; next update at 09:35 ICT.”
 
-Không thay phần chưa biết bằng “dự kiến sớm”, “chắc chắn do deploy” hoặc “không có dữ liệu nào bị mất” nếu chưa kiểm chứng.
+Do not replace unknowns with “expected soon,” “definitely caused by deploy,” or “no data was lost” unless verified.
 
-## 4. Mô tả tác động rõ ràng và có giới hạn
+## 4. Describing Impact Clearly and Within Bounds
 
-### 4.1. Dùng cấu trúc scope → symptom → user effect
+### 4.1. Use the Scope → Symptom → User Effect Structure
 
-Một mô tả tác động nên gồm:
-1. **Scope:** service, route, region, cohort, version hoặc thời gian.
-2. **Symptom:** timeout, 5xx, latency, backlog, data mismatch.
-3. **User/business effect:** hành động nào chậm, thất bại hoặc chưa thể xác nhận.
-4. **Magnitude:** số liệu, denominator, thời điểm và nguồn.
-5. **Boundary:** phần nào chưa bị ảnh hưởng hoặc chưa được xác minh.
+An impact description should include:
+1. **Scope:** service, route, region, cohort, version, or time window.
+2. **Symptom:** timeouts, 5xx, latency, backlog, data mismatch.
+3. **User/business effect:** which action is slow, failing, or unconfirmed.
+4. **Magnitude:** figures, denominator, timestamp, and source.
+5. **Boundary:** what is not currently affected or not yet verified.
 
-Ví dụ:
+Example:
 
-“Checkout payment API tại region A đang có tỷ lệ timeout tăng. Trong 8 phút tới 09:20 ICT, gateway ghi nhận 720/4.000 attempts timeout hoặc thất bại. Người dùng có thể chưa nhận được xác nhận thanh toán; trạng thái cuối của một số attempts đang được đối soát. Chưa ghi nhận cùng mẫu lỗi ở region B trong dữ liệu hiện có.”
+“Checkout payment API in region A is experiencing elevated timeout rates. In the 8 minutes up to 09:20 ICT, gateway recorded 720/4,000 attempts timing out or failing. Users may not receive payment confirmation; final status of some attempts is being reconciled. The same error pattern has not been observed in region B in available data.”
 
-Câu này mô tả tác động mà không khẳng định mọi giao dịch đều thất bại hoặc mọi khách hàng đều bị ảnh hưởng.
+This sentence describes impact without asserting that all transactions failed or all customers are affected.
 
-### 4.2. Nêu cả chức năng còn hoạt động
+### 4.2. State Functions Still Working
 
-Khi hữu ích, ghi:
-- Journey nào vẫn hoạt động.
-- Region/route nào chưa ghi nhận tác động.
-- Workaround nào đã được xác minh.
-- Chức năng nào bị giới hạn do mitigation.
+When helpful, note:
+- Which journeys still work.
+- Which regions/routes show no observed impact.
+- Which workarounds are verified.
+- Which functions are limited due to mitigation.
 
-Ví dụ: “Trang checkout vẫn truy cập được; một số yêu cầu thanh toán có thể timeout. Không gửi lại payment request nhiều lần khi trạng thái giao dịch trước chưa được xác minh.”
+Example: “Checkout page remains accessible; some payment requests may time out. Do not resubmit payment requests multiple times when the previous transaction status is unverified.”
 
-Chỉ nêu điều đã kiểm tra. “Login vẫn hoạt động” cần có nguồn đo hoặc xác nhận; không suy ra từ việc checkout page mở được.
+State only what was checked. “Login still works” requires a measurement source or verification; do not infer it from the checkout page loading.
 
-### 4.3. Không trộn impact với root cause
+### 4.3. Do Not Mix Impact with Root Cause
 
-Impact trả lời “điều gì đang xảy ra với dịch vụ/người dùng”. Root cause trả lời “vì sao”. Opening notice cần impact rõ ngay cả khi root cause chưa biết.
+Impact answers “what is happening to the service/users.” Root cause answers “why.” The opening notice needs clear impact even when root cause is unknown.
 
-Không viết:
-- “Do DB lỗi nên 20% khách hàng không thanh toán được” nếu DB chỉ là giả thuyết.
-- “Provider đã thu tiền nhưng không phản hồi” nếu chưa đối soát.
-- “Không có data loss” nếu chưa kiểm tra nguồn dữ liệu liên quan.
+Do not write:
+- “Due to DB failure, 20% of customers cannot pay” if DB is only a hypothesis.
+- “Provider captured funds without responding” if reconciliation has not run.
+- “No data loss” if relevant data sources have not been checked.
 
-Có thể viết:
-- “DB pool wait và provider 429 đang tăng; quan hệ nhân quả chưa được xác nhận.”
-- “Payment outcomes đang ở trạng thái chưa rõ; đội đang đối chiếu provider reference.”
-- “Chưa phát hiện data mismatch trong scope đã kiểm tra tới thời điểm này.”
+You can write:
+- “DB pool wait and provider 429s are both rising; causal relationship not yet confirmed.”
+- “Payment outcomes are in an unknown state; team is reconciling provider references.”
+- “No data mismatch detected within the scope checked so far.”
 
-### 4.4. Khi tác động chưa thể định lượng
+### 4.4. When Impact Cannot Yet Be Quantified
 
-Dùng phạm vi định tính có giới hạn:
-- “Một số request trong route X đang timeout.”
-- “Queue age đang tăng; số lượng job trễ đang được xác minh.”
-- “Một nhóm tenant thuộc tier Y báo lỗi; chưa có denominator đủ tin cậy.”
-- “Có khả năng ảnh hưởng tới giao dịch đang chờ xác nhận; đội đang đối soát.”
+Use bounded qualitative scope:
+- “Some requests on route X are timing out.”
+- “Queue age is increasing; count of delayed jobs is being verified.”
+- “A group of tenants in tier Y reported errors; no reliable denominator yet.”
+- “Potential impact to transactions awaiting confirmation; team is reconciling.”
 
-Nêu rõ thời điểm và kế hoạch lấy số liệu. Cập nhật magnitude khi có denominator đáng tin cậy.
+State the timestamp and the plan for obtaining figures. Update magnitude once a reliable denominator is available.
 
-## 5. Severity, status và mức độ chắc chắn
+## 5. Severity, Status, and Certainty Level
 
-### 5.1. Severity theo policy nội bộ
+### 5.1. Severity Under Internal Policy
 
-Tổ chức có thể dùng SEV1–SEV4 hoặc thang khác. Không tự định nghĩa lại thang severity trong từng thông báo. Dùng tiêu chí nội bộ về:
-- Mức độ ảnh hưởng tới dịch vụ trọng yếu.
-- Số lượng/cohort người dùng.
-- Thời gian gián đoạn và business deadline.
-- Data correctness, security/privacy và financial risk.
-- Khả năng có workaround.
-- Phạm vi lan rộng và dependency.
+An organization may use SEV1–SEV4 or another scale. Do not redefine the severity scale in individual messages. Use internal criteria covering:
+- Impact level on critical services.
+- Number/cohort of users.
+- Disruption duration and business deadlines.
+- Data correctness, security/privacy, and financial risk.
+- Availability of workarounds.
+- Spread scope and dependencies.
 
-Nếu severity chưa được chốt, ghi “classification in progress” theo quy trình; người nhận vẫn cần biết impact và owner.
+If severity is not yet finalized, record “classification in progress” per procedure; recipients still need impact and owners.
 
-### 5.2. Status không đồng nghĩa severity
+### 5.2. Status Is Not Severity
 
-Các trạng thái tham khảo:
-- **INVESTIGATING:** đang xác minh scope, nguyên nhân và tác động.
-- **IDENTIFIED:** đã xác định cơ chế/nguyên nhân đủ để chọn hành động.
-- **MITIGATING:** đang triển khai hoặc đánh giá biện pháp giảm thiểu.
-- **MONITORING:** mitigation/recovery có hiệu lực, đang kiểm chứng.
-- **RESOLVED:** tiêu chí phục hồi trong scope đã đạt và residual được bàn giao theo policy.
+Reference statuses:
+- **INVESTIGATING:** verifying scope, cause, and impact.
+- **IDENTIFIED:** mechanism/cause sufficiently identified to choose an action.
+- **MITIGATING:** deploying or evaluating mitigation measures.
+- **MONITORING:** mitigation/recovery has taken effect, verifying stability.
+- **RESOLVED:** recovery criteria within scope met and residuals handed off per policy.
 
-Một incident SEV2 có thể chuyển INVESTIGATING → MITIGATING → MONITORING nhưng vẫn giữ SEV2 cho tới khi impact/criteria cho phép thay đổi. Không dùng RESOLVED chỉ vì alert đã tắt.
+A SEV2 incident can move INVESTIGATING → MITIGATING → MONITORING while remaining SEV2 until impact/criteria allow changing it. Do not mark RESOLVED merely because alerts cleared.
 
-### 5.3. Thay đổi severity và scope
+### 5.3. Severity and Scope Changes
 
-Khi severity tăng/giảm:
-- Nêu severity mới và thời điểm thay đổi.
-- Nêu bằng chứng/tác động làm thay đổi phân loại.
-- Ghi người quyết định theo policy.
-- Cập nhật đối tượng nhận tin và nhịp cập nhật.
-- Giữ lịch sử, không sửa lặng lẽ bản tin cũ.
+When severity increases/decreases:
+- State the new severity and time of change.
+- State the evidence/impact driving the classification change.
+- Record the decision maker per policy.
+- Update the recipient list and update cadence.
+- Preserve history; do not silently edit past notices.
 
-Khi phát hiện thêm region hoặc cohort bị ảnh hưởng, sửa scope và thông báo rõ phạm vi mới được xác nhận.
+When additional affected regions or cohorts are discovered, revise scope and clearly announce the newly confirmed boundary.
 
-## 6. Cấu trúc thông báo mở sự cố
+## 6. Structure of an Incident Opening Notice
 
-### 6.1. Tiêu đề dễ tìm và dễ phân loại
+### 6.1. Searchable, Classifiable Subject Line
 
-Một tiêu đề hữu ích:
+A useful subject line:
 
-`[INCIDENT][SEV2][checkout-payment] Timeout tăng tại region A — 09:20 ICT`
+`[INCIDENT][SEV2][checkout-payment] Elevated timeouts in region A — 09:20 ICT`
 
-Tiêu đề nên có:
-- Nhãn INCIDENT để phân biệt với câu hỏi thường.
-- Severity hiện tại.
-- Service/journey hoặc incident ID.
-- Triệu chứng/tác động ngắn.
-- Timestamp hoặc link incident thread.
+The subject line should include:
+- INCIDENT tag to distinguish from routine questions.
+- Current severity.
+- Service/journey or incident ID.
+- Short symptom/impact.
+- Timestamp or link to incident thread.
 
-Không đưa dữ liệu cá nhân, token, payment reference hoặc chi tiết khai thác vào tiêu đề.
+Do not include personal data, tokens, payment references, or exploit details in the subject line.
 
-### 6.2. Thứ tự nội dung
+### 6.2. Content Ordering
 
-Thông báo mở nên ưu tiên:
-1. **Tình trạng:** incident ID, severity, status, thời điểm.
-2. **Tác động:** service/journey, scope, symptom, magnitude và boundary.
-3. **Điều đã biết/chưa biết:** facts, hypotheses, unknowns.
-4. **Hành động:** mitigation đang thực hiện, trạng thái hiệu lực.
-5. **Điều phối:** IC, technical lead, nhóm cần phối hợp.
-6. **Yêu cầu:** việc cụ thể người nhận cần làm hoặc không làm.
-7. **Cập nhật tiếp:** thời điểm cụ thể, múi giờ và kênh.
+An opening notice should prioritize:
+1. **Status:** incident ID, severity, status, timestamp.
+2. **Impact:** service/journey, scope, symptom, magnitude, and boundary.
+3. **Known / Unknown:** facts, hypotheses, unknowns.
+4. **Actions:** mitigation underway, effectiveness state.
+5. **Coordination:** IC, technical lead, teams needed.
+6. **Requests:** specific actions recipients should take or avoid.
+7. **Next update:** specific timestamp, timezone, and channel.
 
-Đặt impact và next update ở vị trí dễ nhìn. Người đọc không nên phải đọc một đoạn kỹ thuật dài mới biết journey nào bị ảnh hưởng.
+Put impact and next update where they are easy to see. Readers should not have to read a long technical paragraph just to learn which journey is affected.
 
-### 6.3. Thông tin next update phải cụ thể
+### 6.3. Next Update Details Must Be Specific
 
-Một cam kết tốt gồm:
-- Ngày nếu có khả năng qua nửa đêm.
-- Giờ và múi giờ, ví dụ `09:35 ICT (UTC+7)`.
-- Kênh cập nhật.
-- Cam kết vẫn gửi bản tin khi chưa có thay đổi đáng kể.
+A good commitment includes:
+- Date if it could cross midnight.
+- Time and timezone, e.g., `09:35 ICT (UTC+7)`.
+- Update channel.
+- Commitment to send an update even if there is no material change.
 
-Ví dụ: “Cập nhật tiếp theo lúc 09:35 ICT trong #inc-2026-0412, kể cả khi chưa có thay đổi về impact.”
+Example: “Next update at 09:35 ICT in #inc-2026-0412, even if there is no material change in impact.”
 
-Tránh:
-- “Sẽ cập nhật sớm.”
-- “Cập nhật khi có thông tin.”
-- “Trong ít phút nữa” mà không có mốc cụ thể.
-- Timestamp không có timezone khi các nhóm ở nhiều khu vực.
+Avoid:
+- “Will update soon.”
+- “Updating when more info is available.”
+- “In a few minutes” without a concrete time.
+- Timestamps without timezones when teams span multiple regions.
 
-Nếu chưa thể dự báo ETA khôi phục, đừng bịa ETA. Next update là thời điểm đội sẽ cung cấp trạng thái mới, không phải lời hứa sự cố sẽ được giải quyết.
+If a recovery ETA cannot yet be forecast, do not invent an ETA. Next update is when the team will provide a status update, not a promise that the incident will be resolved.
 
-### 6.4. Kênh và nguồn thông tin chuẩn
+### 6.4. Channels and Canonical Source of Truth
 
-Thông báo nên chỉ rõ:
-- Incident channel/thread là nơi cập nhật kỹ thuật và quyết định.
-- Incident record/ticket là nơi lưu timeline và owner.
-- Dashboard/status tool là nguồn số liệu có timestamp.
-- Kênh stakeholder/customer được dùng theo quy trình phê duyệt riêng.
+The notice should specify:
+- Incident channel/thread as the place for technical updates and decisions.
+- Incident record/ticket as the place for timeline and owners.
+- Dashboard/status tool as the timestamped source of figures.
+- Stakeholder/customer channels used under separate approval procedures.
 
-Không để các nhóm thảo luận rải rác rồi mỗi nơi có một trạng thái khác nhau. Tóm tắt quyết định quan trọng từ cuộc gọi vào incident record hoặc kênh chuẩn.
+Do not let discussions scatter across groups so each place holds a different status. Summarize important decisions from calls into the incident record or canonical channel.
 
 ```mermaid
 flowchart TD
@@ -306,9 +306,9 @@ flowchart TD
     J --> N[Resolution and handoff notice]
 ```
 
-## 7. Mẫu thông báo mở sự cố chuẩn
+## 7. Standard Incident Opening Notice Template
 
-Mẫu có thể sao chép và điền; xóa trường không áp dụng nhưng không bỏ scope, impact, owner hoặc next update.
+Copy and fill in the template; remove inapplicable fields, but never omit scope, impact, owner, or next update.
 
 ```text
 [INCIDENT][SEV<level>][<service-or-journey>] <short impact> — <HH:MM TZ>
@@ -348,207 +348,207 @@ NEXT UPDATE
 Recovery ETA: <only if evidence supports it; otherwise "not yet available">
 ```
 
-### 7.1. Phiên bản ngắn cho kênh chat
+### 7.1. Short Version for Chat Channels
 
 ```text
-[INCIDENT][SEV2][checkout-payment] Timeout tăng tại region A — 09:20 ICT
+[INCIDENT][SEV2][checkout-payment] Elevated timeouts in region A — 09:20 ICT
 
-Tác động: Trong 8 phút tới 09:20 ICT, gateway ghi nhận 720/4.000 payment attempts timeout hoặc thất bại tại region A. Một số người dùng có thể chưa nhận được xác nhận thanh toán; outcome của các attempts đang được đối soát. Chưa ghi nhận cùng mẫu lỗi ở region B trong dữ liệu hiện có.
+Impact: In the 8 minutes up to 09:20 ICT, gateway recorded 720/4,000 payment attempts timing out or failing in region A. Some users may not receive payment confirmation; attempt outcomes are being reconciled. Same error pattern has not been observed in region B in current data.
 
-Trạng thái: INVESTIGATING. Nguyên nhân gốc chưa được xác nhận.
-Đang làm: IC điều phối; Operations đang giảm concurrency worker và kiểm tra provider/DB signals.
-Lưu ý: Không gửi lại payment request khi trạng thái giao dịch trước chưa được xác minh.
-Điều phối: <incident channel/thread>; IC: <role>.
-Cập nhật tiếp: 09:35 ICT tại <incident channel>, kể cả khi chưa có thay đổi đáng kể.
-ETA khôi phục: Chưa có cơ sở đáng tin cậy để đưa ETA.
+Status: INVESTIGATING. Root cause not yet confirmed.
+Actions: IC coordinating; Operations reducing worker concurrency and checking provider/DB signals.
+Note: Do not resubmit payment requests while prior transaction status is unverified.
+Coordination: <incident channel/thread>; IC: <role>.
+Next update: 09:35 ICT in <incident channel>, even if no material change.
+Recovery ETA: No reliable basis to provide an ETA yet.
 ```
 
-### 7.2. Phiên bản khi chưa có số liệu impact
+### 7.2. Version When Impact Figures Are Not Yet Available
 
 ```text
-[INCIDENT][SEV?][<service>] Suy giảm đang được xác minh — <HH:MM TZ>
+[INCIDENT][SEV?][<service>] Degradation being verified — <HH:MM TZ>
 
-Đội trực đang điều tra các tín hiệu lỗi trên <service/route>. Phạm vi và số lượng người dùng bị ảnh hưởng chưa được xác định; hiện chưa có denominator đủ tin cậy để định lượng. Incident Commander đã được chỉ định và đang phối hợp với <team/SME>. Các hành động giảm thiểu sẽ được thông báo sau khi xác minh tác động và rủi ro.
+On-call team is investigating error signals on <service/route>. Scope and number of affected users are not yet determined; no reliable denominator is available to quantify yet. Incident Commander has been assigned and is coordinating with <team/SME>. Mitigation actions will be communicated once impact and risks are verified.
 
-Cập nhật tiếp: <YYYY-MM-DD HH:MM TZ> tại <channel>, kể cả khi chưa có thay đổi đáng kể.
+Next update: <YYYY-MM-DD HH:MM TZ> in <channel>, even if there is no material change.
 ```
 
-### 7.3. Phiên bản cho incident có rủi ro correctness/security
+### 7.3. Version for Incidents with Correctness/Security Risk
 
 ```text
-[INCIDENT][<severity>][<service>] Tạm dừng xử lý một luồng để xác minh tính đúng — <HH:MM TZ>
+[INCIDENT][<severity>][<service>] Pausing a flow to verify correctness — <HH:MM TZ>
 
-Tác động đã xác minh: <scope and observed condition>.
-Rủi ro đang đánh giá: <possible duplicate/data exposure/corruption, clearly labelled as unconfirmed if so>.
-Hành động: <pause/isolate/containment> đang được thực hiện theo incident procedure.
-Yêu cầu: Không replay, retry thủ công, sửa dữ liệu hoặc chia sẻ payload liên quan ngoài quy trình được duyệt.
+Verified impact: <scope and observed condition>.
+Risk under assessment: <possible duplicate/data exposure/corruption, clearly labelled as unconfirmed if so>.
+Action: <pause/isolate/containment> is underway per incident procedure.
+Request: Do not replay, manually retry, modify data, or share related payloads outside approved procedures.
 Owner: <IC and data/security owner>.
-Cập nhật tiếp: <YYYY-MM-DD HH:MM TZ> tại <channel>.
+Next update: <YYYY-MM-DD HH:MM TZ> in <channel>.
 ```
 
-## 8. Kiểm tra thông báo trước khi gửi
+## 8. Reviewing the Notice Before Sending
 
-### 8.1. Kiểm tra nội dung
+### 8.1. Content Check
 
-- Incident ID và severity đúng.
-- Tên dịch vụ/journey và scope cụ thể.
-- Impact nói bằng ngôn ngữ người dùng/nghiệp vụ.
-- Số liệu có denominator, khoảng thời gian, nguồn và timestamp.
-- Fact, hypothesis và unknown được tách.
-- Không suy đoán root cause, ETA hoặc data safety.
-- Hành động ghi rõ planned/in progress/effective.
-- Owner và yêu cầu hỗ trợ cụ thể.
-- Next update có ngày/giờ/timezone/kênh.
-- Có ghi workaround hoặc hành động người nhận cần tránh nếu cần.
+- Incident ID and severity are accurate.
+- Service/journey name and scope are specific.
+- Impact is stated in user/business language.
+- Figures include denominator, time range, source, and timestamp.
+- Facts, hypotheses, and unknowns are separated.
+- No speculation on root cause, ETA, or data safety.
+- Actions specify planned/in progress/effective.
+- Owners and support requests are specific.
+- Next update includes date/time/timezone/channel.
+- Workarounds or actions recipients must avoid are noted if needed.
 
-### 8.2. Kiểm tra khả năng đọc
+### 8.2. Readability Check
 
-Một người không trực tiếp xử lý có thể trả lời trong 30 giây:
-- Dịch vụ nào đang gặp sự cố?
-- Người dùng/hoạt động nào bị ảnh hưởng?
-- Tác động lớn tới đâu và phạm vi nào?
-- Đội đang làm gì?
-- Ai điều phối?
-- Khi nào có tin tiếp?
+A reader not directly handling the incident can answer within 30 seconds:
+- Which service is having an incident?
+- Which users/activities are affected?
+- How large is the impact and what is the scope?
+- What is the team doing?
+- Who is coordinating?
+- When is the next update?
 
-Nếu không, rút ngắn phần kỹ thuật, đưa impact lên trước và tách chi tiết vào thread/dashboard.
+If not, shorten the technical section, move impact up front, and put details in a thread/dashboard.
 
-### 8.3. Kiểm tra bảo mật và quyền riêng tư
+### 8.3. Security and Privacy Check
 
-Không đưa vào thông báo rộng:
-- Tên, email, số điện thoại, địa chỉ hoặc định danh người dùng.
-- Payment/card data, token, credential, API key, secret.
-- Payload đầy đủ, log chứa dữ liệu nhạy cảm.
-- Chi tiết exploit, lỗ hổng chưa công bố hoặc thông tin có thể giúp tấn công.
-- Thông tin đối tác bị ràng buộc bởi hợp đồng/bảo mật.
+Do not include in broad notices:
+- Names, emails, phone numbers, addresses, or user identifiers.
+- Payment/card data, tokens, credentials, API keys, secrets.
+- Full payloads, logs containing sensitive data.
+- Exploit details, undisclosed vulnerabilities, or information that could aid an attack.
+- Partner information bound by contract/confidentiality.
 
-Chia sẻ evidence qua hệ thống được phân quyền. Nếu cần hỗ trợ security/privacy/legal, dùng kênh và quy trình phù hợp; không đính kèm dữ liệu nhạy cảm vào chat mở.
+Share evidence through access-controlled systems. If security/privacy/legal support is needed, use appropriate channels and procedures; do not attach sensitive data in open chat.
 
-## 9. Chọn đối tượng nhận tin và mức chi tiết
+## 9. Selecting Recipients and Detail Level
 
-### 9.1. Nhóm kỹ thuật trực tiếp
+### 9.1. Direct Technical Teams
 
-Cần service/component/region/version/dependency, alert/dashboard/log/trace link, impact/scope, mitigation/owner/next action và thay đổi cần phối hợp. Giữ chi tiết nhạy cảm trong hệ thống có phân quyền.
+Need service/component/region/version/dependency, alert/dashboard/log/trace links, impact/scope, mitigation/owner/next action, and changes requiring coordination. Keep sensitive details in access-controlled systems.
 
-### 9.2. Lãnh đạo và stakeholder nghiệp vụ
+### 9.2. Leadership and Business Stakeholders
 
-Cần journey bị ảnh hưởng, tác động khách hàng/doanh thu/vận hành/deadline, mức độ và xu hướng phạm vi, workaround đã xác minh, quyết định/nguồn lực cần hỗ trợ và next update. Không cần stack trace hoặc tên pod nếu không giúp ra quyết định.
+Need affected journey, customer/revenue/operational/deadline impact, magnitude and scope trend, verified workarounds, decisions/resources needed, and next update. Do not need stack traces or pod names unless relevant to a decision.
 
-### 9.3. Support và customer operations
+### 9.3. Support and Customer Operations
 
-Cần dấu hiệu người dùng gặp, điều đã xác minh/chưa thể hứa, workaround được duyệt, cách ghi nhận ticket/escalation và câu trả lời thống nhất. Không yêu cầu support khuyên người dùng lặp payment/reset/retry thao tác có side effect khi trạng thái chưa rõ.
+Need symptoms users see, what is verified / cannot yet be promised, approved workarounds, ticket logging/escalation procedures, and consistent responses. Do not instruct support to tell users to repeat payments/resets/retries with side effects while status is unclear.
 
-### 9.4. Security, privacy và legal
+### 9.4. Security, Privacy, and Legal
 
-Khi có dấu hiệu security/privacy:
-- Thông báo theo incident/security response policy.
-- Giới hạn audience theo need-to-know.
-- Bảo toàn evidence theo quy trình.
-- Không kết luận có hoặc không có data breach khi chưa xác minh.
-- Để security/privacy/legal owner quyết định nghĩa vụ và nội dung thông báo bên ngoài.
+When security/privacy indicators appear:
+- Notify under incident/security response policy.
+- Restrict audience on a need-to-know basis.
+- Preserve evidence per procedure.
+- Do not conclude whether there was or was not a data breach before verification.
+- Let security/privacy/legal owners decide external notification obligations and wording.
 
-Thông báo mở incident kỹ thuật không thay thế quy trình thông báo vi phạm dữ liệu hoặc nghĩa vụ pháp lý.
+A technical incident opening notice does not replace data breach notification procedures or legal obligations.
 
-## 10. Nhịp cập nhật sau thông báo mở
+## 10. Update Cadence After the Opening Notice
 
-### 10.1. Cam kết cadence ngay trong bản đầu
+### 10.1. Commit to Cadence in the First Notice
 
-Chọn cadence theo severity, volatility và tốc độ thay đổi:
-- Incident tác động cao/đang lan rộng: cập nhật thường xuyên hơn theo incident policy.
-- Incident đang điều tra ổn định: cadence cố định, ví dụ 15–30 phút.
-- Incident đang monitoring: cadence có thể thưa hơn nhưng nêu rõ điều kiện đổi nhịp.
-- Hard safety/security event: cập nhật theo quy trình chuyên biệt.
+Choose cadence by severity, volatility, and rate of change:
+- High-impact/expanding incident: update more frequently per incident policy.
+- Stable ongoing investigation: fixed cadence, e.g., 15–30 minutes.
+- Monitoring incident: cadence can be longer, stating conditions that change the cadence.
+- Hard safety/security event: update per dedicated procedure.
 
-Các khoảng thời gian là ví dụ, không thay policy nội bộ. Quan trọng là giữ đúng mốc đã hứa hoặc chủ động gửi thông báo nếu cần đổi lịch.
+Intervals are examples, not replacements for internal policy. What matters is keeping the committed milestone or proactively sending a notice if rescheduling is needed.
 
-### 10.2. Mỗi bản cập nhật phải nói điều gì đã thay đổi
+### 10.2. Every Update Must State What Changed
 
-Cấu trúc:
-1. Timestamp và status.
-2. Thay đổi về impact/scope kể từ bản trước.
-3. Bằng chứng mới.
-4. Hành động đã hoàn tất/đang làm.
-5. Rủi ro hoặc unknown còn lại.
+Structure:
+1. Timestamp and status.
+2. Impact/scope changes since previous notice.
+3. New evidence.
+4. Actions completed / in progress.
+5. Remaining risks or unknowns.
 6. Next update time.
 
-Nếu không có thay đổi:
-“Chưa có thay đổi đáng kể về phạm vi/tác động kể từ 09:20 ICT. Đội tiếp tục kiểm tra provider outcome và DB pool; cập nhật tiếp lúc 09:50 ICT.”
+If there is no change:
+“No material change in scope/impact since 09:20 ICT. Team continues checking provider outcomes and DB pool; next update at 09:50 ICT.”
 
-Đừng gửi lại toàn bộ opening notice như thể đó là update mới. Giữ summary và nêu delta.
+Do not re-send the entire opening notice as if it were a new update. Keep a summary and state the delta.
 
-### 10.3. Cập nhật ngay khi có thay đổi trọng yếu
+### 10.3. Update Immediately on Material Change
 
-Không đợi cadence tiếp theo nếu:
-- Severity tăng.
-- Tác động lan sang region/journey mới.
-- Mitigation đã có hiệu lực hoặc thất bại.
-- Data/security correctness risk được xác nhận.
-- Có workaround mới đã được duyệt.
-- ETA thay đổi đáng kể hoặc đã có căn cứ mới.
-- Incident chuyển sang MONITORING/RESOLVED.
+Do not wait for the next cadence slot if:
+- Severity increases.
+- Impact spreads to a new region/journey.
+- Mitigation takes effect or fails.
+- Data/security correctness risk is confirmed.
+- A new approved workaround is available.
+- ETA changes significantly or new evidence supports one.
+- Incident transitions to MONITORING/RESOLVED.
 
-Sau update sớm, đặt lại next update time và thông báo rõ.
+After an early update, reset the next update time and state it clearly.
 
-### 10.4. Không có ETA đáng tin cậy
+### 10.4. No Reliable ETA
 
-ETA chỉ nên đưa khi kế hoạch kỹ thuật rõ, phụ thuộc/propagation được hiểu, thời gian kiểm chứng đã tính và owner chịu trách nhiệm. Nếu chưa có, nói “chưa có ETA đáng tin cậy” và cam kết thời điểm cập nhật tiếp theo. Đây hữu ích hơn một con số đoán.
+Provide an ETA only when the technical plan is clear, dependencies/propagation are understood, verification time is factored in, and an owner is accountable. Otherwise, state “no reliable ETA yet” and commit to the next update time. This is more useful than a guessed number.
 
-## 11. Cập nhật scope, sửa sai và quản lý phiên bản thông tin
+## 11. Updating Scope, Corrections, and Information Versioning
 
-### 11.1. Scope mở rộng hoặc thu hẹp
+### 11.1. Scope Expansion or Narrowing
 
-Khi scope thay đổi, ghi:
-- Phạm vi cũ và mới.
-- Dữ liệu xác nhận thay đổi.
-- Thời điểm áp dụng.
-- Severity có thay đổi hay không.
-- Nhóm/đối tượng mới cần được thông báo.
+When scope changes, record:
+- Previous and new scope.
+- Data confirming the change.
+- Effective time.
+- Whether severity changed.
+- New teams/audiences needing notification.
 
-Không xóa lịch sử. Giữ bản trước và đăng bản mới có timestamp.
+Do not delete history. Keep the prior notice and post a new timestamped notice.
 
-### 11.2. Sửa thông tin sai
+### 11.2. Correcting Inaccurate Information
 
-Nếu đã gửi sai số liệu hoặc thông tin:
-1. Gửi correction rõ ràng trong cùng kênh.
-2. Nêu chính xác câu/số liệu trước sai ở đâu.
-3. Đưa giá trị đúng, denominator, time range và nguồn.
-4. Nêu tác động tới quyết định trước đó nếu có.
-5. Cập nhật incident record và thông báo các nhóm đã nhận bản cũ.
-6. Không chỉnh sửa âm thầm hoặc chỉ sửa tài liệu gốc.
+If wrong figures or facts were sent:
+1. Post a clear correction in the same channel.
+2. State precisely where the previous figure/statement was wrong.
+3. Provide the verified value, denominator, time range, and source.
+4. State impact on prior decisions if any.
+5. Update the incident record and notify groups that received the old version.
+6. Do not silently edit or fix only the source document.
 
-Ví dụ:
-“Correction 09:42 ICT: Bản tin 09:20 ghi 720/4.000 attempts. Sau khi loại duplicate telemetry, số liệu được xác minh là 680/4.000. Severity và phạm vi region A không thay đổi.”
+Example:
+“Correction 09:42 ICT: The 09:20 notice stated 720/4,000 attempts. After deduplicating telemetry, the verified figure is 680/4,000. Severity and region A scope remain unchanged.”
 
-### 11.3. Tránh nhiều nguồn sự thật
+### 11.3. Avoiding Multiple Sources of Truth
 
-Mỗi incident nên có:
-- Một incident channel/thread chuẩn.
-- Một incident record/timeline.
-- Một dashboard/status source có timestamp.
-- Một owner truyền thông.
+Each incident should have:
+- One canonical incident channel/thread.
+- One incident record/timeline.
+- One timestamped dashboard/status source.
+- One communications owner.
 
-Các bản tin qua email hoặc nhóm stakeholder nên liên kết tới source of truth và có cùng timestamp/status. Nếu công cụ status page và incident channel không đồng bộ, chỉ rõ nguồn nào là nguồn cập nhật chuẩn.
+Email updates or stakeholder group messages should link to the source of truth and share the same timestamp/status. If a status page tool and the incident channel are out of sync, specify clearly which is the canonical update source.
 
-## 12. Case study giả định: mở incident cho payment timeout
+## 12. Fictional Case Study: Opening an Incident for Payment Timeouts
 
-> **Tên dịch vụ, số liệu, severity, thời gian và quyết định dưới đây là giả định đào tạo.** Không dùng làm severity policy hoặc ngưỡng production.
+> **Service names, metrics, severities, times, and decisions below are training assumptions.** Do not use them as production severity policy or thresholds.
 
-### 12.1. Tình huống
+### 12.1. Scenario
 
-Lúc 09:12 ICT, alert phát hiện payment timeout tăng ở region A. Gateway metric trong khoảng 09:12–09:20 ghi nhận 4.000 attempts, trong đó 720 timeout/failed. Tỷ lệ quan sát:
+At 09:12 ICT, an alert detects elevated payment timeouts in region A. Gateway metrics from 09:12–09:20 record 4,000 attempts, of which 720 timed out or failed. Observed ratio:
 
 ```text
 720 / 4,000 * 100 = 18%
 ```
 
-Checkout page vẫn truy cập được. Một số payment attempts chưa có kết quả cuối; timeout không chứng minh provider chưa xử lý giao dịch. Chưa có số liệu khách hàng duy nhất. Region B chưa ghi nhận cùng mẫu lỗi trong telemetry hiện tại. Root cause chưa xác định.
+The checkout page remains accessible. Some payment attempts have no final outcome; timeouts do not prove the provider did not process the transaction. Unique customer count is not yet available. Region B has not shown the same error pattern in current telemetry. Root cause is unknown.
 
-IC phân loại SEV2 theo policy giả định và mở incident channel. Operations đang giảm concurrency worker reconciliation để bảo vệ DB pool; payment SME kiểm tra provider references và trạng thái giao dịch.
+The IC classifies this as SEV2 under fictional policy and opens an incident channel. Operations is reducing reconciliation worker concurrency to protect the DB pool; a payment SME is checking provider references and transaction states.
 
-### 12.2. Thông báo mở lúc 09:20 ICT
+### 12.2. Opening Notice at 09:20 ICT
 
 ```text
-[INCIDENT][SEV2][checkout-payment] Timeout tăng tại region A — 09:20 ICT
+[INCIDENT][SEV2][checkout-payment] Elevated timeouts in region A — 09:20 ICT
 
 Incident ID: INC-2026-0412
 Status: INVESTIGATING
@@ -556,89 +556,89 @@ Opened: 09:20 ICT
 Incident Commander: Incident Commander on-call
 Technical Lead: Payments Operations
 
-TÁC ĐỘNG
-Trong 8 phút tới 09:20 ICT, gateway ghi nhận 720/4.000 payment attempts timeout hoặc thất bại tại region A (18%). Checkout page vẫn truy cập được, nhưng một số người dùng có thể chưa nhận được xác nhận thanh toán. Trạng thái cuối của một số attempts đang được đối soát. Chưa có số liệu khách hàng duy nhất. Chưa ghi nhận cùng mẫu lỗi ở region B trong telemetry hiện có.
+IMPACT
+In the 8 minutes up to 09:20 ICT, gateway recorded 720/4,000 payment attempts timing out or failing in region A (18%). Checkout page remains accessible, though some users may not receive payment confirmation. Final status of some attempts is being reconciled. Unique customer count is not yet available. Same error pattern has not been observed in region B in available telemetry.
 
-ĐÃ BIẾT / CHƯA BIẾT
-- Đã xác minh: timeout tăng tại payment route ở region A.
-- Đang điều tra: DB pool pressure và provider latency.
-- Chưa xác định: root cause và trạng thái cuối của các attempts timeout.
+KNOWN / UNKNOWN
+- Verified: elevated timeouts on payment route in region A.
+- Investigating: DB pool pressure and provider latency.
+- Unknown: root cause and final state of timed-out attempts.
 
-ĐANG THỰC HIỆN
-- Operations giảm concurrency worker reconciliation; đang xác minh hiệu lực.
-- Payments SME đối chiếu provider reference và local ledger.
-- IC điều phối trong #inc-2026-0412.
+CURRENT ACTIONS
+- Operations reducing reconciliation worker concurrency; verifying effectiveness.
+- Payments SME reconciling provider references and local ledger.
+- IC coordinating in #inc-2026-0412.
 
-YÊU CẦU
-Không gửi lại payment request khi trạng thái giao dịch trước chưa được xác minh. Chuyển trường hợp cần hỗ trợ vào incident channel theo quy trình; không chia sẻ payment reference hoặc payload nhạy cảm ở kênh rộng.
+REQUESTS
+Do not resubmit payment requests while prior transaction status is unverified. Route support cases into the incident channel per procedure; do not share payment references or sensitive payloads in wide channels.
 
-CẬP NHẬT TIẾP
-09:35 ICT trong #inc-2026-0412, kể cả khi chưa có thay đổi đáng kể.
-ETA khôi phục: Chưa có cơ sở đáng tin cậy để đưa ETA.
+NEXT UPDATE
+09:35 ICT in #inc-2026-0412, even if there is no material change.
+Recovery ETA: No reliable basis to provide an ETA yet.
 ```
 
-### 12.3. Timeline và nhịp cập nhật
+### 12.3. Timeline and Update Cadence
 
-| Thời điểm | Diễn biến | Truyền thông |
+| Time | Development | Communication |
 | --- | --- | --- |
-| 09:12 | Alert phát hiện timeout tăng | On-call xác minh signal |
-| 09:16 | Nhiều nhóm cần phối hợp; IC được chỉ định | Tạo incident channel/record |
-| 09:20 | Có scope và số liệu gateway ban đầu | Gửi opening notice SEV2 |
-| 09:24 | Worker concurrency giảm; propagation đang diễn ra | Chưa gọi mitigation effective |
-| 09:28 | Worker state đã hội tụ; timeout rate bắt đầu giảm | Gửi update sớm nếu là thay đổi trọng yếu |
-| 09:35 | Đến mốc update đã cam kết | Báo impact mới, provider reconciliation và next update |
-| 09:50 | Cohort business outcomes bắt đầu mature | Cập nhật số liệu có denominator và trạng thái pending |
-| 10:05 | Ledger/provider đã đối chiếu scope ban đầu | IC xem xét MONITORING nếu gates đạt |
+| 09:12 | Alert detects elevated timeouts | On-call verifies signal |
+| 09:16 | Multiple teams needed; IC assigned | Incident channel/record created |
+| 09:20 | Initial scope and gateway metrics ready | Publish SEV2 opening notice |
+| 09:24 | Worker concurrency reduced; propagation underway | Do not call mitigation effective yet |
+| 09:28 | Worker state converged; timeout rate begins dropping | Send early update if material change |
+| 09:35 | Committed update milestone reached | Report new impact, provider reconciliation, and next update |
+| 09:50 | Cohort business outcomes begin maturing | Update figures with denominator and pending status |
+| 10:05 | Ledger/provider reconciled for initial scope | IC evaluates MONITORING if gates pass |
 
-Timeline là ví dụ. Từng mốc chỉ được công bố khi có evidence; nếu không đạt, thông báo trạng thái đang chờ thay vì tự điền kết quả dự kiến.
+This timeline is illustrative. Each milestone is published only with evidence; if not met, report pending status instead of filling in expected results.
 
-### 12.4. Ví dụ update lúc 09:35 ICT
+### 12.4. Example Update at 09:35 ICT
 
 ```text
 [UPDATE][INC-2026-0412][SEV2] Payment timeout — 09:35 ICT
 
-Thay đổi kể từ 09:20:
-- Worker concurrency đã về mức giới hạn theo mitigation; Operations xác nhận trạng thái trên các worker thuộc scope.
-- Gateway timeout rate đang giảm trong các cửa sổ gần nhất; cần thêm mẫu trước khi kết luận ổn định.
-- Provider reconciliation vẫn đang xử lý các attempts chưa rõ outcome.
+Changes since 09:20:
+- Worker concurrency reached target cap per mitigation; Operations confirmed state across in-scope workers.
+- Gateway timeout rate is decreasing in recent windows; additional samples needed before concluding stability.
+- Provider reconciliation continues processing attempts with unknown outcomes.
 
-Tác động:
-- Phạm vi đã xác minh vẫn là payment route tại region A.
-- Chưa có số liệu khách hàng duy nhất.
-- Không ghi nhận cùng mẫu lỗi ở region B trong telemetry hiện tại.
+Impact:
+- Verified scope remains payment route in region A.
+- Unique customer count still unavailable.
+- Same error pattern not observed in region B in current telemetry.
 
-Trạng thái: MITIGATING.
-Nguyên nhân gốc: Chưa xác nhận.
-Cập nhật tiếp: 09:50 ICT tại #inc-2026-0412.
+Status: MITIGATING.
+Root cause: Unconfirmed.
+Next update: 09:50 ICT in #inc-2026-0412.
 ```
 
-### 12.5. Ví dụ update khi chuyển MONITORING
+### 12.5. Example Update When Moving to MONITORING
 
-Chỉ dùng khi SLI, business outcomes và safety gates đã đạt theo tiêu chí thực tế:
+Use only when SLIs, business outcomes, and safety gates pass real criteria:
 
 ```text
 [UPDATE][INC-2026-0412][SEV2] Payment timeout — 10:05 ICT
 
-Các chỉ số payment route trong scope region A đã trở về ngưỡng mục tiêu qua cửa sổ quan sát đã định. Các payment attempts trong manifest đối soát đã có final disposition; không còn UNKNOWN trong tập được kiểm tra. Không ghi nhận duplicate capture mới trong nguồn ledger/provider đã đối chiếu.
+Payment route metrics within region A scope have returned to target thresholds over the defined observation window. Payment attempts in the reconciliation manifest now have final dispositions; zero UNKNOWN remaining in the checked set. No new duplicate captures observed in reconciled ledger/provider sources.
 
-Trạng thái chuyển sang MONITORING. Worker vẫn giữ concurrency cap trong lúc nhóm kiểm tra capacity cho bước phục hồi tiếp theo. Dịch vụ đã phục hồi trong scope nêu trên; một số tác vụ nền vẫn ở chế độ giới hạn.
+Status moved to MONITORING. Workers remain under concurrency cap while team verifies capacity for subsequent recovery steps. Service has recovered within the stated scope; some background tasks remain rate-limited.
 
-Cập nhật tiếp: 10:20 ICT tại #inc-2026-0412, hoặc sớm hơn nếu có regression.
+Next update: 10:20 ICT in #inc-2026-0412, or earlier if regression occurs.
 ```
 
-### 12.6. Bài học từ case
+### 12.6. Case Lessons
 
-- Số attempts không đồng nghĩa số khách hàng duy nhất.
-- Timeout không đồng nghĩa payment thất bại hoặc chưa bị capture.
-- Nêu rõ region A và boundary region B; không tuyên bố toàn hệ thống.
-- Tách fact về timeout khỏi hypothesis DB/provider.
-- Phân biệt worker action đã chạy với mitigation đã effective.
-- Next update là cam kết thời điểm truyền thông, không phải ETA recovery.
-- Khi chuyển MONITORING, nêu residual và chức năng vẫn bị giới hạn.
+- Attempt count is not unique customer count.
+- Timeout does not mean payment failed or was not captured.
+- State region A and the region B boundary; do not claim system-wide.
+- Separate the fact of timeouts from DB/provider hypotheses.
+- Distinguish worker action applied from mitigation effective.
+- Next update is a communication time commitment, not a recovery ETA.
+- When moving to MONITORING, state residuals and still-limited functions.
 
-## 13. Mẫu runbook truyền thông mở sự cố
+## 13. Runbook Template for Incident Opening Communications
 
-Mẫu YAML dưới đây phục vụ đào tạo, không phải cấu hình production:
+The YAML template below is for training, not production configuration:
 
 ```yaml
 incident_communication:
@@ -685,28 +685,28 @@ incident_communication:
     send_even_if_no_material_change: true
 ```
 
-### 13.1. Checklist duyệt opening notice
+### 13.1. Opening Notice Review Checklist
 
 ```text
-[ ] Incident ID, severity, status và timestamp chính xác.
-[ ] Service/journey và scope cụ thể.
-[ ] Impact có symptom, user/business effect và magnitude.
-[ ] Số liệu có denominator, time range, source và maturity.
-[ ] Fact / hypothesis / unknown được phân biệt.
-[ ] Root cause và ETA không bị suy đoán.
-[ ] Mitigation có owner và state planned/in progress/effective.
-[ ] IC, technical lead, channel và support request rõ.
-[ ] Next update có ngày, giờ, timezone và kênh.
-[ ] Workaround/hành động người nhận cần tránh đã được duyệt.
-[ ] Không có PII, credential, token hoặc payload nhạy cảm.
-[ ] Bản tin được ghi vào source of truth.
+[ ] Incident ID, severity, status, and timestamp are accurate.
+[ ] Service/journey and scope are specific.
+[ ] Impact includes symptom, user/business effect, and magnitude.
+[ ] Figures include denominator, time range, source, and maturity.
+[ ] Fact / hypothesis / unknown are distinguished.
+[ ] Root cause and ETA are not guessed.
+[ ] Mitigation has owner and state planned/in progress/effective.
+[ ] IC, technical lead, channel, and support requests are clear.
+[ ] Next update includes date, time, timezone, and channel.
+[ ] Approved workaround / actions recipients must avoid are stated.
+[ ] No PII, credentials, tokens, or sensitive payloads included.
+[ ] Notice is logged in the source of truth.
 ```
 
-## 14. Truy vấn và tín hiệu hỗ trợ impact statement
+## 14. Queries and Signals Supporting Impact Statements
 
-Các truy vấn dưới đây là ví dụ. Xác minh metric semantics, scope, counter reset, scrape lag và quyền truy cập trước khi dùng. Không chạy truy vấn nặng trên hệ thống đang suy giảm.
+The queries below are examples. Verify metric semantics, scope, counter resets, scrape lag, and access permissions before use. Do not run heavy queries against a degraded system.
 
-### 14.1. Attempts và failed attempts theo region
+### 14.1. Attempts and Failed Attempts by Region
 
 ```promql
 sum by (service, region, route) (
@@ -720,9 +720,9 @@ sum by (service, region, route) (
 )
 ```
 
-Chỉ chia hai metric khi cùng cohort, cùng event semantics và cùng khoảng thời gian. Metric này đếm attempts, không đếm unique customers.
+Divide the two metrics only when they share the same cohort, event semantics, and time window. This metric counts attempts, not unique customers.
 
-### 14.2. Error ratio có denominator
+### 14.2. Error Ratio with Denominator
 
 ```promql
 sum by (service, region, route) (
@@ -737,9 +737,9 @@ clamp_min(
 )
 ```
 
-Ghi rõ numerator/denominator, route và region. Nếu requests bị reject trước service, cần thêm admission/rejection metric để tránh che tác động.
+Specify numerator/denominator, route, and region. If requests are rejected before reaching the service, add admission/rejection metrics to avoid masking impact.
 
-### 14.3. Queue age và mitigation state
+### 14.3. Queue Age and Mitigation State
 
 ```promql
 max by (queue, job_class) (
@@ -753,205 +753,204 @@ max by (worker_pool, region) (
 )
 ```
 
-Worker config metric phải phản ánh giá trị đang có hiệu lực, không chỉ giá trị control plane vừa yêu cầu.
+The worker config metric must reflect the effective value currently running, not just the control-plane value recently requested.
 
-### 14.4. Data correctness signal
+### 14.4. Data Correctness Signal
 
 ```promql
 increase(payment_reconciliation_mismatch_total[5m])
 ```
 
-Đối chiếu với operation ledger/provider source. Counter không tăng không tự chứng minh không có mismatch nếu telemetry thiếu hoặc event chưa mature.
+Cross-check against the operation ledger / provider source. A flat counter does not prove zero mismatches if telemetry is missing or events have not matured.
 
-## 15. Những lỗi truyền thông thường gặp
+## 15. Common Communication Mistakes
 
-| Lỗi | Vì sao gây hại | Cách sửa |
+| Mistake | Why Harmful | Fix |
 | --- | --- | --- |
-| “Hệ thống đang lỗi” | Không rõ service/scope/impact | Nêu journey, region, symptom và boundary |
-| Chỉ ghi SEV2 | Không cho biết người dùng chịu ảnh hưởng gì | Thêm user/business impact |
-| Đoán root cause | Dẫn hướng điều tra sai và giảm tin cậy | Tách hypothesis khỏi fact |
-| Không có denominator | Phần trăm có thể gây hiểu nhầm | Ghi count, denominator, time range |
-| Gọi attempts là customers | Đếm sai người dùng | Dùng đúng đơn vị đo |
-| Timeout được gọi là failed payment | Có thể gây retry/duplicate side effect | Nêu outcome chưa rõ và reconciliation |
-| “Sẽ cập nhật sớm” | Không tạo nhịp phối hợp | Ghi timestamp và timezone |
-| Đưa ETA thiếu căn cứ | Tạo kỳ vọng sai | Nêu next update, không đoán ETA |
-| Không nói ai điều phối | Các nhóm làm việc rời rạc | Ghi IC và channel chuẩn |
-| Nói mitigation effective khi mới chạy lệnh | Tạo cảm giác an toàn giả | Xác minh T_effective/actual state |
-| Sửa số liệu âm thầm | Người đọc giữ thông tin sai | Gửi correction có timestamp |
-| Dán log/payload nhạy cảm | Rủi ro bảo mật/riêng tư | Dùng evidence link có phân quyền |
+| “System is down” | Unclear service/scope/impact | State journey, region, symptom, and boundary |
+| Only writing SEV2 | Does not show user impact | Add user/business impact |
+| Guessing root cause | Misleads investigation and erodes trust | Separate hypothesis from fact |
+| Missing denominator | Percentages can mislead | State count, denominator, time range |
+| Calling attempts “customers” | Miscounts affected users | Use exact unit of measure |
+| Calling timeouts “failed payments” | May trigger retries/duplicate side effects | State unknown outcome and reconciliation |
+| “Will update soon” | Fails to establish coordination cadence | State timestamp and timezone |
+| Unsupported ETA | Creates false expectations | Give next update, do not guess ETA |
+| Not naming who is coordinating | Teams work in silos | State IC and canonical channel |
+| Calling mitigation effective on command run | Creates false sense of safety | Verify T_effective / actual state |
+| Silently editing figures | Readers retain wrong numbers | Send timestamped correction |
+| Pasting sensitive logs/payloads | Security/privacy risk | Use access-controlled evidence links |
 
-## 16. Postmortem và cải tiến quy trình truyền thông
+## 16. Postmortem and Improving the Communications Process
 
-### 16.1. Câu hỏi hồi cứu
+### 16.1. Retrospective Questions
 
-- Opening notice được gửi khi đã có đủ dữ kiện tối thiểu chưa?
-- Có chậm trễ vì chờ root cause hoặc số liệu hoàn chỉnh?
-- Impact có mô tả đúng service, scope, cohort và user effect?
-- Số liệu có denominator, time range, source và maturity?
-- Fact/hypothesis/unknown có được tách rõ?
-- Severity có theo policy và có lý do?
-- Ai chịu trách nhiệm duyệt và cập nhật thông tin?
-- Next update có timestamp/timezone cụ thể và được giữ đúng?
-- Các nhóm nhận tin có hiểu đúng yêu cầu cần làm?
-- Có bản tin mâu thuẫn giữa incident channel, ticket và stakeholder channel?
-- Correction có được gửi tới tất cả nhóm đã nhận bản cũ?
-- Có chia sẻ PII, secret hoặc evidence ngoài quyền?
-- Handoff có giữ continuity của thông tin và owner?
+- Was the opening notice sent once minimum facts were ready?
+- Was there delay waiting for root cause or complete metrics?
+- Did impact accurately describe service, scope, cohort, and user effect?
+- Did metrics include denominator, time range, source, and maturity?
+- Were facts, hypotheses, and unknowns clearly separated?
+- Did severity follow policy with stated rationale?
+- Who was accountable for reviewing and updating communications?
+- Did next update have a specific timestamp/timezone and was it met?
+- Did recipient teams clearly understand requested actions?
+- Were there conflicting notices across incident channel, ticket, and stakeholder channels?
+- Was any correction sent to all groups that received the prior version?
+- Was PII, secret, or restricted evidence shared outside authorized bounds?
+- Did handoffs preserve continuity of information and ownership?
 
-Không kết luận “người viết thiếu cẩn thận” như nguyên nhân duy nhất. Hãy tìm xem template, nguồn số liệu, quyền duyệt, incident tooling, channel ownership và nhịp cập nhật có giúp người trực làm đúng trong điều kiện áp lực hay không.
+Do not conclude “the writer was careless” as the sole cause. Examine whether templates, metric sources, approval rights, incident tooling, channel ownership, and cadence support responders under pressure.
 
-### 16.2. Hành động cải tiến có thể kiểm định
+### 16.2. Verifiable Improvement Actions
 
-| Phát hiện | Cải tiến | Cách xác minh |
+| Finding | Improvement | Verification Method |
 | --- | --- | --- |
-| Opening notice thiếu denominator | Template bắt buộc count/time/source | Tabletop có số liệu nhiễu |
-| Không nêu next update | Timestamp/timezone là field bắt buộc | Review bản tin trong game day |
-| Root cause bị suy đoán | Tách fact/hypothesis/unknown | Đưa dữ kiện mâu thuẫn cho người viết |
-| Không rõ IC | Roster/role field trong incident template | Diễn tập đổi IC |
-| Nhiều nguồn trạng thái | Chọn channel và incident record chuẩn | Tabletop gửi update nhiều kênh |
-| Sửa số liệu âm thầm | Quy trình correction/version history | Inject sai denominator rồi sửa |
-| Lộ thông tin nhạy cảm | Audience review và restricted evidence links | Security tabletop |
-| ETA không có căn cứ | Phân biệt recovery ETA với next update | Diễn tập dependency chưa rõ |
-| Scope thay đổi không báo | Delta update và timestamp | Mở rộng region/cohort trong game day |
-| Support đưa workaround sai | Approved response snippet và owner | Mô phỏng payment timeout |
+| Opening notice missing denominator | Template mandates count/time/source | Tabletop with noisy metrics |
+| Missing next update | Timestamp/timezone as required field | Review notices in game day |
+| Root cause speculated | Separate fact/hypothesis/unknown | Feed conflicting data to writer |
+| Unclear IC | Roster/role field in incident template | Drill IC handoff |
+| Multiple status sources | Designate canonical channel and record | Tabletop sending multi-channel updates |
+| Silent figure edits | Correction/version history workflow | Inject wrong denominator then correct |
+| Sensitive info exposed | Audience review and restricted evidence links | Security tabletop |
+| Unsupported ETA | Distinguish recovery ETA from next update | Drill with unknown dependency |
+| Scope change unreported | Delta update and timestamp | Expand region/cohort during game day |
+| Support gave wrong workaround | Approved response snippet and owner | Simulate payment timeout |
 
-### 16.3. Game day viết opening notice
+### 16.3. Game Day for Writing Opening Notices
 
-Trong sandbox/tabletop:
-1. Cung cấp alert 5xx tăng nhưng chưa có root cause.
-2. Đưa số liệu attempts và denominator khác nhau giữa hai dashboard.
-3. Mô phỏng payment timeout với provider outcome chưa rõ.
-4. Yêu cầu người viết phân biệt fact/hypothesis/unknown.
-5. Chỉ định IC, communications owner và incident channel.
-6. Viết opening notice trong thời gian ngắn theo policy.
-7. Thêm thông tin region thứ hai bị ảnh hưởng; yêu cầu cập nhật scope/severity.
-8. Gửi một số liệu sai có chủ đích; yêu cầu correction minh bạch.
-9. Mô phỏng mất ETA; yêu cầu cam kết next update cụ thể.
-10. Kiểm tra privacy/security trước khi gửi.
-11. Bàn giao cho ca trực tiếp theo và yêu cầu người nhận tóm tắt impact/next action.
-12. Viết postmortem về chất lượng thông tin và quyết định.
+In a sandbox/tabletop:
+1. Provide an elevated 5xx alert with no root cause.
+2. Supply differing attempt counts and denominators across two dashboards.
+3. Simulate payment timeouts with unknown provider outcomes.
+4. Require the writer to separate fact/hypothesis/unknown.
+5. Assign IC, communications owner, and incident channel.
+6. Write an opening notice under time pressure per policy.
+7. Inject a second affected region; require scope/severity updates.
+8. Deliberately publish an incorrect metric; require transparent correction.
+9. Simulate lost ETA; require a concrete next update commitment.
+10. Run privacy/security review before publishing.
+11. Hand off to the next shift and have the receiver summarize impact/next actions.
+12. Write a postmortem on communication and decision quality.
 
-Không sử dụng dữ liệu khách hàng thật hoặc gửi thông báo ra kênh công khai trong game day nếu chưa được phê duyệt.
+Do not use real customer data or send notices to public channels during a game day unless approved.
 
-## 17. Checklist trực on-call
+## 17. On-Call Checklist
 
-- [ ] Xác định đây là incident cần điều phối, có incident ID.
-- [ ] Severity và status theo policy hiện hành.
-- [ ] Service/journey, scope và thời điểm được xác minh.
-- [ ] Impact mô tả symptom và user/business effect.
-- [ ] Magnitude có count, denominator, time range, source và timestamp.
-- [ ] Attempts, sessions, customers và transactions không bị dùng lẫn.
-- [ ] Fact, hypothesis và unknown được tách.
-- [ ] Root cause, safety và ETA không bị suy đoán.
-- [ ] Mitigation/action có owner và trạng thái thực tế.
-- [ ] Incident Commander, technical lead và communications owner rõ.
-- [ ] Kênh chuẩn và incident record được liên kết.
-- [ ] Người nhận biết điều cần làm/không nên làm.
-- [ ] Next update có ngày/giờ/timezone/kênh.
-- [ ] Cam kết gửi update ngay khi có thay đổi trọng yếu.
-- [ ] Không chứa PII, credential, token hoặc payload nhạy cảm.
-- [ ] Correction và scope change giữ lịch sử.
-- [ ] Handoff có owner, residual, next update và re-escalation.
+- [ ] Confirmed this is an incident needing coordination, with an incident ID.
+- [ ] Severity and status follow current policy.
+- [ ] Service/journey, scope, and timestamp verified.
+- [ ] Impact describes symptom and user/business effect.
+- [ ] Magnitude includes count, denominator, time range, source, and timestamp.
+- [ ] Attempts, sessions, customers, and transactions are not conflated.
+- [ ] Facts, hypotheses, and unknowns are separated.
+- [ ] Root cause, safety, and ETA are not guessed.
+- [ ] Mitigation/actions have owners and actual state.
+- [ ] Incident Commander, technical lead, and communications owner are clear.
+- [ ] Canonical channel and incident record are linked.
+- [ ] Recipients know what to do / avoid doing.
+- [ ] Next update includes date/time/timezone/channel.
+- [ ] Committed to immediate update on material change.
+- [ ] No PII, credentials, tokens, or sensitive payloads included.
+- [ ] Corrections and scope changes preserve history.
+- [ ] Handoff includes owner, residuals, next update, and re-escalation.
 
-## 18. Bài tập tự kiểm tra và gợi ý đáp án
+## 18. Self-Check Exercises and Suggested Answers
 
-**Bài 1 – Opening notice.** Một alert báo 5xx tăng nhưng root cause chưa rõ. Có nên chờ điều tra xong mới gửi?
+**Exercise 1 – Opening notice.** An alert shows elevated 5xx, root cause unclear. Wait until investigation finishes to send?
 
-**Gợi ý:** Không nếu incident cần phối hợp. Gửi thông báo INVESTIGATING với symptom, scope đã biết, unknown và next update.
+**Hint:** No, if coordination is needed. Send an INVESTIGATING notice with symptom, known scope, unknowns, and next update.
 
-**Bài 2 – Severity.** Bản tin chỉ ghi SEV2. Người đọc còn thiếu gì?
+**Exercise 2 – Severity.** Notice only says SEV2. What are readers missing?
 
-**Gợi ý:** Service/journey, user/business impact, scope, magnitude, status, owner, action và next update.
+**Hint:** Service/journey, user/business impact, scope, magnitude, status, owner, action, and next update.
 
-**Bài 3 – Denominator.** Có 720 failed/timeout trên 4.000 attempts. Tỷ lệ là bao nhiêu?
+**Exercise 3 – Denominator.** 720 failed/timed out out of 4,000 attempts. What is the rate?
 
-**Gợi ý:** 720/4.000 = **18%**. Gọi đây là attempt failure/timeout ratio trong scope và time range đã nêu.
+**Hint:** 720/4,000 = **18%**. Call it the attempt failure/timeout ratio within the stated scope and time range.
 
-**Bài 4 – Attempts vs customers.** Có 4.000 attempts nhưng chưa biết unique customer count. Có thể viết “720 khách hàng bị ảnh hưởng”?
+**Exercise 4 – Attempts vs customers.** There are 4,000 attempts, unique customer count unknown. Can you write “720 customers affected”?
 
-**Gợi ý:** Không. Chỉ có thể nói 720 attempts nếu đó là đơn vị metric; unique customers đang được xác minh.
+**Hint:** No. Only state 720 attempts if that is the metric unit; unique customers are being verified.
 
-**Bài 5 – Timeout payment.** Payment request timeout. Có thể hướng dẫn khách gửi lại request ngay?
+**Exercise 5 – Timeout payment.** Payment requests are timing out. Advise customers to retry immediately?
 
-**Gợi ý:** Không nếu outcome trước chưa rõ. Có thể tạo duplicate side effect; cần reconciliation và hướng dẫn đã được duyệt.
+**Hint:** No if prior outcomes are unclear. Could cause duplicate side effects; need reconciliation and approved guidance.
 
-**Bài 6 – Fact vs hypothesis.** DB pool wait và provider 429 cùng tăng. Có thể viết “provider gây lỗi DB”?
+**Exercise 6 – Fact vs hypothesis.** DB pool wait and provider 429s both rose. Write “provider caused DB error”?
 
-**Gợi ý:** Không. Ghi hai tín hiệu đã quan sát và nêu quan hệ nhân quả đang được điều tra.
+**Hint:** No. Record both observed signals and state that the causal link is under investigation.
 
-**Bài 7 – Next update.** “Sẽ cập nhật sớm” có đủ không?
+**Exercise 7 – Next update.** Is “Will update soon” enough?
 
-**Gợi ý:** Không. Ghi ngày/giờ/timezone và kênh cụ thể; gửi update kể cả khi không có thay đổi đáng kể.
+**Hint:** No. Give specific date/time/timezone and channel; send an update even with no material change.
 
-**Bài 8 – ETA.** Chưa rõ dependency recovery time. Nên đưa ETA 15 phút để người đọc yên tâm?
+**Exercise 8 – ETA.** Dependency recovery time unclear. Give a 15-minute ETA to reassure readers?
 
-**Gợi ý:** Không. Nói chưa có ETA đáng tin cậy và cam kết thời điểm cập nhật tiếp theo.
+**Hint:** No. State no reliable ETA yet and commit to the next update time.
 
-**Bài 9 – Scope boundary.** Region A lỗi, region B chưa thấy lỗi trong telemetry. Nên viết “region B không bị ảnh hưởng”?
+**Exercise 9 – Scope boundary.** Region A failing, region B shows no errors in telemetry. Write “region B is unaffected”?
 
-**Gợi ý:** Viết “chưa ghi nhận cùng mẫu lỗi ở region B trong telemetry tới thời điểm X”; nêu giới hạn bằng chứng.
+**Hint:** Write “same error pattern not observed in region B in telemetry up to time X”; state evidence limits.
 
-**Bài 10 – Mitigation status.** Lệnh giảm concurrency trả success nhưng worker chưa hội tụ. Có thể viết mitigation effective?
+**Exercise 10 – Mitigation status.** Reduce-concurrency command succeeded, workers not yet converged. Call mitigation effective?
 
-**Gợi ý:** Không. Ghi action đã thực hiện/đang propagation; chỉ gọi effective sau khi xác minh actual worker state.
+**Hint:** No. Record action applied/propagating; call effective only after verifying actual worker state.
 
-**Bài 11 – Severity change.** Phát hiện thêm region C bị ảnh hưởng. Bản tin cần cập nhật gì?
+**Exercise 11 – Severity change.** Region C discovered affected as well. What must the notice update?
 
-**Gợi ý:** Scope, impact, severity nếu policy yêu cầu, evidence/time, owner và next update; giữ lịch sử bản cũ.
+**Hint:** Scope, impact, severity if policy requires, evidence/time, owner, and next update; preserve prior notice history.
 
-**Bài 12 – Correction.** Bản tin trước ghi 720/4.000 nhưng dữ liệu sạch xác nhận 680/4.000. Cần làm gì?
+**Exercise 12 – Correction.** Prior notice said 720/4,000, clean data confirms 680/4,000. What to do?
 
-**Gợi ý:** Gửi correction có timestamp, số cũ/số mới, lý do, denominator/time range và tác động tới quyết định; không sửa âm thầm.
+**Hint:** Send a timestamped correction with old/new numbers, reason, denominator/time range, and impact on decisions; do not edit silently.
 
-**Bài 13 – Security evidence.** Một engineer muốn dán full request payload vào incident channel rộng. Hành động?
+**Exercise 13 – Security evidence.** An engineer wants to paste a full request payload into the broad incident channel. Action?
 
-**Gợi ý:** Không. Dùng evidence store có phân quyền, loại bỏ dữ liệu nhạy cảm và mời security/privacy owner nếu cần.
+**Hint:** No. Use an access-controlled evidence store, strip sensitive data, and bring in security/privacy owner if needed.
 
-**Bài 14 – Workaround.** Support muốn hướng dẫn người dùng retry payment để giảm ticket. Có thể tự gửi?
+**Exercise 14 – Workaround.** Support wants to tell users to retry payments to reduce tickets. Can they send on their own?
 
-**Gợi ý:** Không nếu payment outcome chưa rõ. Chỉ phát hành workaround đã được payment/business owner xác minh.
+**Hint:** No if payment outcomes are unclear. Publish only workarounds verified by the payment/business owner.
 
-**Bài 15 – Update không đổi.** Đến mốc 09:35 nhưng chưa có thông tin mới. Có nên bỏ qua update?
+**Exercise 15 – Unchanged update.** 09:35 arrives with no new info. Skip the update?
 
-**Gợi ý:** Không. Gửi bản tin ngắn xác nhận chưa có thay đổi đáng kể, công việc đang làm và next update tiếp theo.
+**Hint:** No. Send a short notice confirming no material change, ongoing work, and the next update time.
 
-**Bài 16 – Nhiều kênh.** Engineering channel ghi MITIGATING, stakeholder email ghi RESOLVED. Vấn đề?
+**Exercise 16 – Multiple channels.** Engineering channel says MITIGATING, stakeholder email says RESOLVED. Problem?
 
-**Gợi ý:** Có hai trạng thái mâu thuẫn. Đồng bộ từ source of truth, correction tới audience nhận bản sai và chỉ định owner truyền thông.
+**Hint:** Conflicting statuses. Sync from source of truth, send correction to the audience that received the wrong version, and designate a comms owner.
 
-**Bài 17 – Status vs severity.** Incident chuyển MONITORING. Có bắt buộc hạ severity ngay?
+**Exercise 17 – Status vs severity.** Incident moves to MONITORING. Must severity drop immediately?
 
-**Gợi ý:** Không. Severity theo impact/policy; status mô tả giai đoạn xử lý. Thay đổi độc lập nếu tiêu chí cho phép.
+**Hint:** No. Severity follows impact/policy; status describes response phase. They change independently if criteria allow.
 
-**Bài 18 – Không có số liệu.** Chỉ biết một số người báo lỗi, denominator chưa có. Viết thế nào?
+**Exercise 18 – No figures.** Only know some users reported errors, no denominator yet. How to write?
 
-**Gợi ý:** Nêu signal và scope hiện biết, số lượng chưa xác định, nguồn đang kiểm tra và next update; không tự ước lượng.
+**Hint:** State signal and known scope, state count is undetermined, name the source being checked, and give next update; do not invent estimates.
 
-**Bài 19 – Impact vs root cause.** Opening notice cần ưu tiên phần nào?
+**Exercise 19 – Impact vs root cause.** What should the opening notice prioritize?
 
-**Gợi ý:** Impact và scope đã xác minh. Root cause có thể để “đang điều tra” cho tới khi có bằng chứng.
+**Hint:** Verified impact and scope. Root cause can stay “investigating” until evidence exists.
 
-**Bài 20 – Customer vs internal notice.** Có thể gửi cùng một bản tin kỹ thuật cho khách hàng?
+**Exercise 20 – Customer vs internal notice.** Can the same technical notice go to customers?
 
-**Gợi ý:** Không mặc định. Customer notice cần ngôn ngữ người dùng, hướng dẫn được duyệt và không chứa chi tiết nội bộ/nhạy cảm.
+**Hint:** Not by default. Customer notices require user-facing language, approved guidance, and no internal/sensitive details.
 
-**Bài 21 – IC handoff.** Đổi Incident Commander giữa incident. Cần chuyển gì?
+**Exercise 21 – IC handoff.** Changing Incident Commander mid-incident. What to transfer?
 
-**Gợi ý:** Incident summary, impact/scope, severity/status, timeline, actions, unknowns, decisions, next update commitment, owners và residual.
+**Hint:** Incident summary, impact/scope, severity/status, timeline, actions, unknowns, decisions, next update commitment, owners, and residuals.
 
-**Bài 22 – Correction impact.** Số liệu correction làm severity có thể thay đổi. Cần làm gì?
+**Exercise 22 – Correction impact.** Corrected numbers may change severity. What to do?
 
-**Gợi ý:** IC đánh giá lại theo policy, ghi decision/time/evidence, cập nhật audience và nhịp truyền thông.
+**Hint:** IC re-evaluates per policy, records decision/time/evidence, updates audience and update cadence.
 
-**Bài 23 – Resolution.** Alert tắt nhưng payment reconciliation còn UNKNOWN. Có gửi RESOLVED?
+**Exercise 23 – Resolution.** Alert cleared, but payment reconciliation still UNKNOWN. Send RESOLVED?
 
-**Gợi ý:** Không nếu business outcome là exit gate. Nêu service signals đã phục hồi nhưng reconciliation còn pending, owner và next update.
+**Hint:** No if business outcome is an exit gate. State service signals recovered while reconciliation remains pending, with owner and next update.
 
-**Bài 24 – Viết thông báo.** Soạn một opening notice ngắn cho API login có timeout ở một region, root cause chưa rõ và update tiếp sau 15 phút.
+**Exercise 24 – Draft notice.** Write a short opening notice for login API timeouts in one region, root cause unknown, next update in 15 minutes.
 
-**Gợi ý:** “[INCIDENT][CLASSIFICATION IN PROGRESS][login-api] Timeout tăng tại region A — 14:00 ICT. Gateway ghi nhận timeout tăng trong route login tại region A; số request và tỷ lệ đang được xác minh. Người dùng trong scope có thể gặp lỗi đăng nhập hoặc phải thử lại sau khi trạng thái session được kiểm tra. Nguyên nhân gốc chưa xác nhận. IC đã mở incident channel; Operations đang kiểm tra gateway, identity provider và session store. Cập nhật tiếp lúc 14:15 ICT tại <channel>, kể cả khi chưa có thay đổi đáng kể.”
+**Hint:** “[INCIDENT][CLASSIFICATION IN PROGRESS][login-api] Elevated timeouts in region A — 14:00 ICT. Gateway is recording elevated timeouts on the login route in region A; request count and ratio are being verified. Users in scope may experience login failures or need to retry once session state is checked. Root cause is unconfirmed. IC has opened the incident channel; Operations is checking gateway, identity provider, and session store. Next update at 14:15 ICT in <channel>, even if there is no material change.”
 
 ---
 
-**Ghi nhớ:** **Chuẩn hóa thông báo mở sự cố với tác động và thời điểm cập nhật tiếp** là tạo một bức tranh chung có thể kiểm chứng ngay từ đầu. Nêu service, scope, impact, magnitude có denominator, severity/status, fact/hypothesis/unknown, hành động, owner và next update có timezone. Không đoán nguyên nhân hoặc ETA; không gọi attempts là customers; không coi timeout là payment failure; không chia sẻ dữ liệu nhạy cảm. Giữ một source of truth, cập nhật khi có thay đổi trọng yếu, sửa sai minh bạch và bàn giao rõ để mọi nhóm phối hợp theo cùng một trạng thái.
-
+**Key Takeaway:** **Standardizing incident opening notices with impact and next update time** is about creating a verifiable shared picture from the start. State service, scope, impact, magnitude with denominator, severity/status, facts/hypotheses/unknowns, actions, owners, and next update with timezone. Do not guess cause or ETA; do not call attempts customers; do not treat timeouts as payment failures; do not share sensitive data. Keep one source of truth, update on material change, correct mistakes transparently, and hand off clearly so every team coordinates around the same state.

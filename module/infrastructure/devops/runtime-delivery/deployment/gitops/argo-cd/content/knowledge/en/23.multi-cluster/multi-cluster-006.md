@@ -1,124 +1,124 @@
-# Ghim nguồn và cấu hình khác biệt theo cluster
+# Pinning Sources and Per-Cluster Configuration Differences
 
-Khi một Argo CD quản lý nhiều cluster, cần trả lời được hai câu hỏi cho từng nơi triển khai: **cluster này đang dùng phiên bản nào, và những khác biệt cấu hình nào là chủ ý?** Nếu tất cả Application cùng theo nhánh `main`, một commit mới có thể trở thành trạng thái mong muốn của cả đội cluster. Nếu cấu hình riêng chỉ tồn tại dưới dạng chỉnh tay trong UI hoặc `kubectl edit`, lần đồng bộ sau có thể xóa mất khác biệt đó.
+When one Argo CD instance manages multiple clusters, two questions must be answerable for every deployment target: **which version is this cluster running, and which configuration differences are intentional?** If all Applications track the `main` branch together, a single new commit can become the desired state of the entire fleet. If per-cluster differences only exist as manual edits in the UI or `kubectl edit`, the next sync can wipe them out.
 
-Bài này xây dựng một cách biểu diễn rõ ràng: mỗi cluster có một bản ghi trong Git, chỉ ra revision workload đã duyệt và overlay tương ứng. ApplicationSet tạo Application từ các bản ghi ấy. Ta nâng cấp một cluster trước, giữ cluster còn lại ở phiên bản cũ, rồi kiểm chứng cả revision lẫn dữ liệu thực tế.
+This lesson builds a clear representation: each cluster has a record in Git specifying the approved workload revision and corresponding overlay. An ApplicationSet generates Applications from those records. We upgrade one cluster first, hold the other at the older version, and verify both revisions and live data.
 
-## 1. Kết quả cần đạt
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt revision của Git generator với revision workload của Application được sinh ra.
-- Chọn cách ghim phù hợp cho Git, Helm chart và values ở repository khác.
-- Tách phần cấu hình dùng chung khỏi khác biệt theo cluster bằng Kustomize hoặc Helm.
-- Promotion từng cluster mà không đổi tên Application hay destination ngoài ý muốn.
-- Xác minh cấu hình mong muốn, cấu hình thực tế và nguyên nhân `OutOfSync`.
-- Hoàn tác phiên bản bằng thay đổi Git có thể truy vết.
+- Distinguish the Git generator's revision from the workload revision of generated Applications.
+- Choose appropriate pinning for Git, Helm charts, and values in another repository.
+- Separate shared configuration from per-cluster differences using Kustomize or Helm.
+- Promote cluster by cluster without unintentionally changing Application names or destinations.
+- Verify desired configuration, live configuration, and causes of `OutOfSync`.
+- Roll back a version through traceable Git changes.
 
-Phạm vi thực hành là phân phối một ConfigMap không chứa bí mật. Nó giúp quan sát chính xác nội dung sau render và sau sync, nhưng không chứng minh tính sẵn sàng của một ứng dụng có Pod, Service hay cơ sở dữ liệu.
+The hands-on scope distributes a non-secret ConfigMap. It makes post-render and post-sync content easy to inspect, though it does not prove readiness of an application with Pods, Services, or databases.
 
-## 2. Ghim chính xác điều gì?
+## 2. What exactly are we pinning?
 
-### 2.1. Git reference và mức ổn định
+### 2.1. Git references and stability levels
 
-Với Application lấy manifest từ Git, `spec.source.targetRevision` là reference dùng để lấy nội dung nguồn.
+For an Application fetching manifests from Git, `spec.source.targetRevision` is the reference used to resolve source content.
 
-| Giá trị | Hành vi dự kiến | Hệ quả vận hành |
-| --- | --- | --- |
-| `HEAD` hoặc tên nhánh | Theo đầu reference khi Argo CD làm mới nguồn | Commit tiếp theo có thể thay đổi desired state |
-| Tag phát hành | Lấy commit mà tag trỏ tới | Cần chính sách bảo vệ tag; tag Git có thể bị di chuyển |
-| Commit SHA đầy đủ | Lấy nội dung tại commit cụ thể | Promotion cần thay SHA trong cấu hình quản lý Application |
+| Value | Expected behavior | Operational consequence |
+|---|---|---|
+| `HEAD` or branch name | Tracks the tip of the reference whenever Argo CD refreshes | Subsequent commits can change desired state |
+| Release tag | Fetches the commit the tag points to | Requires tag protection policy; Git tags can be moved |
+| Full commit SHA | Fetches content at a specific commit | Promotion requires updating the SHA in the config managing the Application |
 
-Ghim SHA giúp cố định nội dung Git của nguồn đó. Parameter override của Application vẫn là một đầu vào khác, nên không thể chỉ nhìn SHA rồi kết luận toàn bộ cấu hình đã cố định. Cơ chế theo dõi revision được mô tả trong [Tracking and Deployment Strategies của Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/).
+Pinning a SHA fixes the Git content of that source. Application parameter overrides are still another input, so seeing a SHA alone does not mean every configuration input is fixed. Revision tracking is described in [Argo CD Tracking and Deployment Strategies](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/).
 
-Trong môi trường cần tái tạo chính xác, dùng SHA đầy đủ do Git trả về, lưu lịch sử xét duyệt và giữ commit còn truy xuất được trên server. Không nhập một chuỗi trông giống SHA để làm dữ liệu giả rồi chạy bài thực hành.
+Where exact reproducibility is required, use the full SHA returned by Git, record approval history, and keep the commit fetchable on the server. Do not invent a SHA-looking placeholder string and run the exercise with dummy data.
 
-### 2.2. Revision của catalog khác revision của workload
+### 2.2. Catalog revision vs. workload revision
 
-ApplicationSet dùng Git file generator có thể đọc một repository catalog, trong khi Application con triển khai từ một repository workload khác.
+An ApplicationSet using the Git file generator can read a catalog repository, while child Applications deploy from a separate workload repository.
 
 ```mermaid
 flowchart LR
-    A[Catalog tại commit C1] --> B[Git file generator]
+    A[Catalog at commit C1] --> B[Git file generator]
     B --> C[Application east]
     B --> D[Application west]
     E[Workload commit W1] --> C
     E --> D
-    C --> F[Overlay east tới cluster east]
-    D --> G[Overlay west tới cluster west]
+    C --> F[East overlay to east cluster]
+    D --> G[West overlay to west cluster]
 ```
 
-| Trường | Chọn nội dung nào? | Ví dụ trong bài |
-| --- | --- | --- |
-| `generators[].git.revision` | Các file catalog dùng làm tham số sinh Application | `C1`, rồi `C2` |
-| `template.spec.source.targetRevision` sau render | Manifest workload mà từng Application triển khai | East dùng `W2`, west vẫn `W1` |
-| `template.spec.source.path` sau render | Thư mục manifest hoặc overlay trong workload revision đó | `apps/demo/overlays/east` |
-| `template.spec.destination` sau render | Cluster và namespace đích | API server east, `mc-pin-lab` |
+| Field | What content does it select? | Example in this lesson |
+|---|---|---|
+| `generators[].git.revision` | Catalog files used as parameters to generate Applications | `C1`, then `C2` |
+| Rendered `template.spec.source.targetRevision` | Workload manifests each Application deploys | East uses `W2`, west stays on `W1` |
+| Rendered `template.spec.source.path` | Manifest folder or overlay within that workload revision | `apps/demo/overlays/east` |
+| Rendered `template.spec.destination` | Target cluster and namespace | East API server, `mc-pin-lab` |
 
-Git file generator đọc dữ liệu JSON/YAML rồi cung cấp tham số cho template. Nó không tự suy ra rằng revision của catalog cũng phải là revision của workload. Trong mô hình này, hai repository và hai vòng xét duyệt được quản lý độc lập. Xem [Git Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/).
+The Git file generator reads JSON/YAML data and feeds parameters to the template. It does not assume the catalog revision must also be the workload revision. In this model, two repositories and two review cycles are managed independently. See [Git Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/).
 
-Nếu catalog được ghim ở `C1`, việc merge một file cluster mới lên nhánh chính **chưa làm ApplicationSet nhìn thấy file ấy**. Muốn dùng catalog `C2`, phải cập nhật cả pin của generator trong cấu hình ApplicationSet đang được quản lý.
+If the catalog is pinned at `C1`, merging a new cluster file to the main branch **does not yet make the ApplicationSet see that file**. To use catalog `C2`, you must also update the generator's pin in the managed ApplicationSet configuration.
 
-### 2.3. Một revision không khóa mọi đầu vào
+### 2.3. One revision does not lock every input
 
-Có thể diễn đạt đầu ra mong muốn như sau:
+Desired output can be expressed as:
 
 ```text
-manifest = render(nguồn, revision, path, values/patches, renderer, API capabilities)
+manifest = render(source, revision, path, values/patches, renderer, API capabilities)
 ```
 
-Cùng SHA gốc vẫn chưa đủ để tái tạo toàn bộ đầu ra nếu một dependency từ xa còn theo nhánh, chart có dependency không được quản lý ổn định, hoặc tùy chọn render thay đổi. Hãy ghi nhận phiên bản công cụ, build options và các nguồn phụ trong hồ sơ phát hành.
+The same root SHA is still insufficient to reproduce full output if a remote dependency tracks a branch, a chart has unmanaged dependencies, or renderer options change. Record tool versions, build options, and auxiliary sources in the release record.
 
-Image trong workload là một lớp riêng. Một tag như `latest` có thể trỏ sang nội dung khác dù YAML trong Git không đổi; image digest giúp chỉ định nội dung image cụ thể. Khi mở rộng bài sang Deployment, quản lý digest cùng cấu hình phát hành. Xem [Container images của Kubernetes](https://kubernetes.io/docs/concepts/containers/images/).
+Workload images are a separate layer. A tag like `latest` can point to different contents even when YAML in Git is unchanged; an image digest pins exact image content. When extending this lesson to Deployments, manage digests alongside release configuration. See [Kubernetes Container Images](https://kubernetes.io/docs/concepts/containers/images/).
 
-## 3. Cấu hình khác nhau không nhất thiết là drift
+## 3. Different configurations are not necessarily drift
 
-Giả sử hai cluster đều chạy bản phát hành `v1`, nhưng có cấu hình sau:
+Suppose both clusters run release `v1`, with the following configurations:
 
-| Thuộc tính | East | West | Cách quản lý |
-| --- | --- | --- | --- |
-| Tên ConfigMap | `cluster-config` | `cluster-config` | Phần dùng chung |
-| Namespace | `mc-pin-lab` | `mc-pin-lab` | Bản ghi destination |
-| `release` | `v1` | `v1` | Base của workload |
-| `region` | `east` | `west` | Overlay của từng cluster |
-| `featureMode` | `standard` | `isolated` | Overlay của từng cluster |
-| `apiTimeout` | `5s` | `10s` | Overlay của từng cluster |
+| Attribute | East | West | How managed |
+|---|---|---|---|
+| ConfigMap name | `cluster-config` | `cluster-config` | Shared base |
+| Namespace | `mc-pin-lab` | `mc-pin-lab` | Destination record |
+| `release` | `v1` | `v1` | Workload base |
+| `region` | `east` | `west` | Per-cluster overlay |
+| `featureMode` | `standard` | `isolated` | Per-cluster overlay |
+| `apiTimeout` | `5s` | `10s` | Per-cluster overlay |
 
-East và west có thể cùng `Synced` dù nội dung ConfigMap khác nhau, vì mỗi Application so sánh với đầu ra nguồn của chính nó. Ngược lại, east có thể bị drift nếu ai đó sửa `region` thành `west` trên cluster east.
+`east` and `west` can both be `Synced` even though ConfigMap contents differ, because each Application compares against its own rendered source output. Conversely, `east` drifts if someone manually edits `region` to `west` on the `east` cluster.
 
-Định danh tài nguyên cần bao gồm cả cluster. Hai ConfigMap cùng group/kind/namespace/name trên hai cluster khác nhau là hai đối tượng riêng. Đừng thêm hậu tố ngẫu nhiên vào tên Application sau mỗi lần phát hành; giữ identity ổn định và thay revision hoặc cấu hình trong nguồn.
+Resource identity must include the cluster. Two ConfigMaps with the same group/kind/namespace/name on two different clusters are two separate objects. Do not append random suffixes to Application names after every release; keep identity stable and change the revision or configuration in source.
 
-Nên xác định chủ sở hữu cho mỗi loại giá trị:
+Define an owner for each category of value:
 
-- Nhóm phát triển quản lý cấu trúc manifest và mặc định hợp lệ.
-- Nhóm vận hành quản lý thông số khu vực, kết nối, năng lực và chính sách từng cluster.
-- Người phê duyệt phát hành quản lý revision được phép triển khai tại từng nơi.
+- Development team manages manifest structure and valid defaults.
+- Operations team manages regional parameters, connectivity, capacity, and per-cluster policies.
+- Release approvers manage which revision is permitted to deploy to each site.
 
-Đây là phân công tham khảo cho mô hình trong bài. Quyền thực tế cần được thể hiện bằng branch protection, review và quyền Argo CD, thay vì chỉ ghi trong quy ước.
+This is a reference division of responsibilities for the model in this lesson. Actual permissions should be enforced through branch protection, reviews, and Argo CD permissions rather than remaining mere conventions.
 
-## 4. Chuẩn bị thực hành
+## 4. Hands-on preparation
 
-### 4.1. Điều kiện và tên sử dụng
+### 4.1. Prerequisites and naming
 
-Cần một Argo CD đã có ApplicationSet controller, hai cluster lab đã được đăng ký, kết nối TLS/RBAC hoạt động và hai repository Git mà Argo CD đọc được. Bài không thực hiện đăng ký lại cluster hoặc thay credential.
+You need an Argo CD with the ApplicationSet controller, two registered lab clusters, working TLS/RBAC connectivity, and two Git repositories readable by Argo CD. This lesson does not re-register clusters or change credentials.
 
-| Thành phần | Giá trị minh họa |
-| --- | --- |
-| Kubernetes context chứa Argo CD | `mgmt-lab` |
-| Namespace cài Argo CD | `argocd` |
+| Component | Illustrative value |
+|---|---|
+| Kubernetes context hosting Argo CD | `mgmt-lab` |
+| Argo CD installation namespace | `argocd` |
 | Argo CD CLI context | `lab-control` |
-| Kubernetes context cluster east | `lab-east` |
-| Kubernetes context cluster west | `lab-west` |
-| API server east | `https://api.lab-east.example:6443` |
-| API server west | `https://api.lab-west.example:6443` |
+| Kubernetes context for cluster east | `lab-east` |
+| Kubernetes context for cluster west | `lab-west` |
+| East API server | `https://api.lab-east.example:6443` |
+| West API server | `https://api.lab-west.example:6443` |
 | Workload repository | `https://git.example.com/platform/demo-config.git` |
 | Catalog repository | `https://git.example.com/platform/fleet-catalog.git` |
 
-Thay các URL/context bằng giá trị thực của lab. Hai API server phải ánh xạ đúng hai cluster khác nhau và khớp thông tin đăng ký trong Argo CD. URL không phải credential; không đặt token, kubeconfig hoặc mật khẩu vào catalog.
+Replace URLs/contexts with real lab values. The two API servers must map to two distinct clusters and match registrations in Argo CD. URLs are not credentials; do not store tokens, kubeconfigs, or passwords in the catalog.
 
-Các lệnh bên dưới dùng cú pháp PowerShell. Cờ `kubectl --context` chọn Kubernetes context; cờ `argocd --argocd-context` chọn kết nối Argo CD CLI. Hai loại context không dùng thay cho nhau.
+Commands below use PowerShell syntax. `kubectl --context` selects the Kubernetes context; `argocd --argocd-context` selects the Argo CD CLI connection. The two context types are not interchangeable.
 
-Kiểm tra đích trước khi tạo tài nguyên:
+Check targets before creating resources:
 
 ```powershell
 kubectl --context mgmt-lab -n argocd get applicationsets.argoproj.io
@@ -127,34 +127,34 @@ kubectl --context lab-east get namespaces
 kubectl --context lab-west get namespaces
 ```
 
-Các lệnh Kubernetes từ máy bạn chỉ kiểm tra đường truy cập của máy bạn. Việc Argo CD triển khai được còn phụ thuộc kết nối và quyền của controller tới từng cluster.
+Kubernetes commands from your machine only verify reachability from your workstation. Whether Argo CD can deploy still depends on controller connectivity and permissions to each cluster.
 
-Chỉ dùng hai cluster thử nghiệm. Các tên Application, AppProject, ApplicationSet và namespace sau đây phải chưa thuộc ứng dụng khác. Tạo namespace riêng trên từng cluster sau khi đã xác nhận context:
+Use only the two test clusters. The Application, AppProject, ApplicationSet, and namespace names below must not belong to other applications. Create dedicated namespaces on each cluster after confirming contexts:
 
 ```powershell
 kubectl --context lab-east create namespace mc-pin-lab
 kubectl --context lab-west create namespace mc-pin-lab
 ```
 
-Nếu namespace đã tồn tại, kiểm tra ownership và nội dung trước khi dùng lại. Không xóa namespace để làm cho lệnh mẫu chạy lại thành công.
+If a namespace already exists, check ownership and contents before reusing it. Do not delete a namespace just to make sample commands run cleanly again.
 
-### 4.2. Quy ước revision trong bài
+### 4.2. Revision notation in this lesson
 
-Ta dùng các ký hiệu trong phần diễn giải:
+We use the following symbols in explanations:
 
-| Ký hiệu | Ý nghĩa |
-| --- | --- |
-| `W1` | Commit workload có `release: v1` |
-| `W2` | Commit workload có `release: v2` |
-| `C1` | Commit catalog đặt east và west cùng dùng `W1` |
-| `C2` | Commit catalog đặt east dùng `W2`, west dùng `W1` |
-| `C3` | Commit catalog đặt cả hai cùng dùng `W2` |
+| Symbol | Meaning |
+|---|---|
+| `W1` | Workload commit with `release: v1` |
+| `W2` | Workload commit with `release: v2` |
+| `C1` | Catalog commit setting both east and west to `W1` |
+| `C2` | Catalog commit setting east to `W2`, west to `W1` |
+| `C3` | Catalog commit setting both to `W2` |
 
-Các ký hiệu này không phải Git reference để chép vào manifest. Trong YAML, chuỗi `REPLACE_WITH_WORKLOAD_COMMIT_SHA` và `REPLACE_WITH_CATALOG_COMMIT_SHA` phải được thay bằng SHA thật, đã push và Argo CD truy xuất được.
+These symbols are not Git references to copy into manifests. In YAML, `REPLACE_WITH_WORKLOAD_COMMIT_SHA` and `REPLACE_WITH_CATALOG_COMMIT_SHA` must be replaced with real SHAs that are pushed and fetchable by Argo CD.
 
-## 5. Xây workload có base và hai overlay
+## 5. Building a workload with a base and two overlays
 
-Trong repository `demo-config`, tạo cấu trúc:
+In the `demo-config` repository, create the structure:
 
 ```text
 apps/demo/
@@ -170,7 +170,7 @@ apps/demo/
         └── config-patch.yaml
 ```
 
-Kustomize tổ chức phần dùng chung thành base, rồi dùng overlay để tạo biến thể bằng tài nguyên bổ sung và patches. Ví dụ dưới đây dùng trường `patches`. Xem [Declarative Management Using Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/).
+Kustomize organizes shared parts into a base and uses overlays to create variants via additional resources and patches. Examples below use the `patches` field. See [Declarative Management Using Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/).
 
 `apps/demo/base/kustomization.yaml`:
 
@@ -221,7 +221,7 @@ data:
   apiTimeout: "5s"
 ```
 
-`apps/demo/overlays/west/kustomization.yaml` có cùng cấu trúc với east:
+`apps/demo/overlays/west/kustomization.yaml` shares the same structure as east:
 
 ```yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -245,30 +245,30 @@ data:
   apiTimeout: "10s"
 ```
 
-Ở thư mục gốc repository workload, render để quan sát:
+At the root of the workload repository, render to inspect:
 
 ```powershell
 kubectl kustomize apps/demo/overlays/east
 kubectl kustomize apps/demo/overlays/west
 ```
 
-Cả hai đầu ra phải có một ConfigMap `cluster-config`, cùng `release: v1` và đúng ba giá trị riêng trong bảng ở trên. `region: unset` không được còn lại trong overlay đã chọn. Các lệnh này chỉ render; chưa triển khai tài nguyên.
+Both outputs must yield one ConfigMap `cluster-config` with `release: v1` and the exact three per-cluster values from the table above. `region: unset` must not remain in the selected overlay. These commands only render; no resources are deployed yet.
 
-Commit và push các file theo quy trình của repository. Lấy SHA đầy đủ của commit vừa duyệt, gọi là `W1`:
+Commit and push the files per repository workflow. Retrieve the full SHA of the approved commit, called `W1`:
 
 ```powershell
 git rev-parse HEAD
 ```
 
-Đảm bảo SHA này là commit chứa đủ cả hai overlay và Argo CD có thể fetch từ remote. Chỉ có commit ở máy cá nhân chưa đáp ứng điều kiện đó.
+Make sure this SHA contains both overlays and can be fetched from the remote by Argo CD. A local-only commit does not meet that requirement.
 
-Application ở phần sau trỏ `source.path` tới overlay. Argo CD nhận diện Kustomize từ `kustomization.yaml`; không thêm `source.directory` để ép thư mục này thành nguồn plain YAML. Khả năng phát hiện và tùy chọn Kustomize được mô tả tại [Kustomize trong Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/).
+Later Applications point `source.path` to the overlay. Argo CD detects Kustomize from `kustomization.yaml`; do not add `source.directory` to force this folder to be treated as plain YAML. Kustomize detection and options are documented in [Kustomize in Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/).
 
-## 6. Lập catalog và ApplicationSet
+## 6. Building the catalog and ApplicationSet
 
-### 6.1. Hai bản ghi cluster
+### 6.1. Two cluster records
 
-Trong repository `fleet-catalog`, trước tiên tạo hai file dưới `clusters/`.
+In the `fleet-catalog` repository, first create two files under `clusters/`.
 
 `clusters/lab-east.yaml`:
 
@@ -294,13 +294,13 @@ workload:
   path: apps/demo/overlays/west
 ```
 
-Thay hai `revision` bằng cùng SHA `W1`, rồi commit và push catalog. Gọi commit catalog đó là `C1`. `clusterKey` chỉ dùng để tạo tên/label ổn định; địa chỉ triển khai nằm trong `destination.server`. Không đổi `clusterKey` khi chỉ muốn nâng phiên bản.
+Replace both `revision` fields with the same SHA `W1`, then commit and push the catalog. Call that catalog commit `C1`. `clusterKey` is only used for stable naming/labeling; the deployment address lives in `destination.server`. Do not change `clusterKey` when merely upgrading versions.
 
-Giữ các file bootstrap dưới thư mục `bootstrap/`, ngoài pattern `clusters/*.yaml`. Đây là dữ liệu điều khiển đã được phê duyệt, không phải một bản ghi cluster.
+Keep bootstrap files under `bootstrap/`, outside the `clusters/*.yaml` pattern. These are approved control data, not cluster records.
 
-### 6.2. Giới hạn AppProject cho lab
+### 6.2. AppProject boundaries for the lab
 
-Tạo `bootstrap/mc-pin-project.yaml` trong catalog repository, thay URL bằng giá trị thật:
+Create `bootstrap/mc-pin-project.yaml` in the catalog repository, replacing URLs with real values:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -309,7 +309,7 @@ metadata:
   name: mc-pin
   namespace: argocd
 spec:
-  description: Lab ghim revision va overlay cho hai cluster
+  description: Lab pinning revisions and overlays for two clusters
   sourceRepos:
     - https://git.example.com/platform/demo-config.git
   destinations:
@@ -323,13 +323,13 @@ spec:
       kind: ConfigMap
 ```
 
-Project này chỉ cho Application con lấy workload từ repository nêu trên, tới hai destination và quản lý ConfigMap. Nó không cho phép Application con quản lý Namespace, nên namespace đã được chuẩn bị riêng. AppProject hỗ trợ hạn chế nguồn, destination và loại tài nguyên; xem [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
+This project only lets child Applications take workloads from the stated repository, target the two destinations, and manage ConfigMaps. It does not allow child Applications to manage Namespaces, so namespaces were prepared separately. AppProject supports restricting sources, destinations, and resource kinds; see [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
 
-Repository catalog được Git generator đọc qua cấu hình truy cập repository của Argo CD. Nếu repository riêng tư, cấu hình credential phù hợp cho cả catalog và workload. Không thêm repository catalog vào `sourceRepos` chỉ để cho phép generator: danh sách đó kiểm soát nguồn của Application con, vốn đang là workload repository.
+The catalog repository is read by the Git generator through Argo CD's repository access configuration. If repositories are private, configure appropriate credentials for both catalog and workload repos. Do not add the catalog repository to `sourceRepos` just to allow the generator: that list controls child Applications' sources, which are the workload repository.
 
-### 6.3. Sinh Application với revision riêng
+### 6.3. Generating Applications with per-cluster revisions
 
-Tạo `bootstrap/mc-pin-appset.yaml`:
+Create `bootstrap/mc-pin-appset.yaml`:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -367,63 +367,63 @@ spec:
     preserveResourcesOnDeletion: true
 ```
 
-Thay generator `revision` bằng SHA catalog `C1`. Các trường nested trong file cluster được truy cập qua Go template như `.workload.revision`. `missingkey=error` giúp phát hiện thiếu khóa được template sử dụng, nhưng không xác nhận URL đúng, SHA tồn tại hay tên cluster được phê duyệt. Xem [Go Template](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/GoTemplate/).
+Replace generator `revision` with catalog SHA `C1`. Nested fields in cluster files are accessed via Go template as `.workload.revision`. `missingkey=error` helps catch missing keys referenced by the template, though it does not confirm URLs are right, SHAs exist, or cluster names are approved. See [Go Template](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/GoTemplate/).
 
-Có hai `syncPolicy` ở hai cấp:
+There are two `syncPolicy` sections at two levels:
 
-- `template.spec.syncPolicy: {}` không bật automated sync cho Application con. Bài dùng sync thủ công để quan sát promotion.
-- `spec.syncPolicy.preserveResourcesOnDeletion: true` điều khiển việc giữ workload khi Application bị xóa theo vòng đời ApplicationSet. Nó không ngăn chỉnh sửa workload hay thay destination, cũng không thay thế việc kiểm tra finalizer thực tế trước thao tác xóa.
+- `template.spec.syncPolicy: {}` disables automated sync on child Applications. The lesson uses manual sync to observe promotion.
+- `spec.syncPolicy.preserveResourcesOnDeletion: true` controls preserving workloads when Applications are deleted via the ApplicationSet lifecycle. It does not prevent workload edits or destination changes, nor does it replace inspecting live finalizers before deletion.
 
-Hai cấp cấu hình được phân biệt trong [ApplicationSet Specification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/applicationset-specification/).
+The two configuration levels are distinguished in [ApplicationSet Specification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/applicationset-specification/).
 
-File ApplicationSet chứa SHA `C1` có thể được commit ở một commit catalog sau đó. Không cần tạo một commit tự chứa chính SHA của nó: generator đang đọc các file `clusters/` tại `C1`, còn bootstrap manifest là cấu hình điều khiển tham chiếu tới snapshot đó.
+The ApplicationSet file containing SHA `C1` can be committed in a later catalog commit. There is no need to craft a commit containing its own SHA: the generator reads `clusters/` files at `C1`, while the bootstrap manifest is control configuration referencing that snapshot.
 
-## 7. Preview và triển khai W1
+## 7. Previewing and deploying W1
 
-### 7.1. Kiểm tra Application được sinh ra
+### 7.1. Checking generated Applications
 
-Từ thư mục gốc repository catalog, dùng CLI tương thích với server:
+From the root of the catalog repository, use a CLI compatible with the server:
 
 ```powershell
 argocd appset generate bootstrap/mc-pin-appset.yaml --argocd-context lab-control
 ```
 
-Lệnh này dùng để xem Application được render từ ApplicationSet. Nó không phải lệnh sync workload; xem [argocd appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/). Không lấy các Application kết quả rồi apply riêng, vì ApplicationSet phải tiếp tục sở hữu cấu hình của chúng.
+This command previews Applications rendered from the ApplicationSet. It does not sync workloads; see [argocd appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/). Do not take the resulting Applications and apply them standalone, as the ApplicationSet must retain ownership of their configuration.
 
-Đối chiếu toàn bộ output với bảng sau trước khi triển khai:
+Verify the full output against the table below before deploying:
 
-| Tên Application phải có | Source SHA | Source path | Server đích | Namespace |
-| --- | --- | --- | --- | --- |
-| `mc-pin-lab-east` | SHA thật của `W1` | `apps/demo/overlays/east` | API server east | `mc-pin-lab` |
-| `mc-pin-lab-west` | SHA thật của `W1` | `apps/demo/overlays/west` | API server west | `mc-pin-lab` |
+| Expected Application name | Source SHA | Source path | Target server | Namespace |
+|---|---|---|---|---|
+| `mc-pin-lab-east` | Real SHA of `W1` | `apps/demo/overlays/east` | East API server | `mc-pin-lab` |
+| `mc-pin-lab-west` | Real SHA of `W1` | `apps/demo/overlays/west` | West API server | `mc-pin-lab` |
 
-Output phải có đúng hai Application, project `mc-pin`, repository workload cố định và không bật automated sync. Dừng nếu có tên trùng, thiếu west, cả hai trỏ east, revision còn placeholder hoặc path không đúng overlay. YAML hợp lệ về cú pháp chưa xác nhận được những điều này.
+Output must contain exactly two Applications, project `mc-pin`, the fixed workload repository, and no automated sync enabled. Stop if there are duplicate names, `west` is missing, both point to `east`, a revision still has a placeholder, or a path points to the wrong overlay. Syntactically valid YAML alone does not confirm these checks.
 
-### 7.2. Tạo cấu hình điều khiển trên management cluster
+### 7.2. Creating control configs on the management cluster
 
-Với lab độc lập chưa có Application cha quản lý hai tài nguyên này, sau khi review có thể áp dụng:
+For an isolated lab without a parent Application managing these two resources, after review you can apply:
 
 ```powershell
 kubectl --context mgmt-lab -n argocd apply -f bootstrap/mc-pin-project.yaml
 kubectl --context mgmt-lab -n argocd apply -f bootstrap/mc-pin-appset.yaml
 ```
 
-Nếu nền tảng đã quản lý AppProject/ApplicationSet bằng GitOps, đưa các manifest vào đúng nguồn của Application cha rồi triển khai theo quy trình đó. Chỉ dùng một luồng sở hữu cấu hình, tránh việc sửa tay vừa bị Application cha ghi đè.
+If the platform already manages AppProject/ApplicationSet with GitOps, place the manifests into the parent Application's source and deploy via that workflow. Use only one configuration ownership flow to avoid manual edits being overwritten by the parent Application.
 
-Chờ controller tạo Application và kiểm tra:
+Wait for the controller to create the Applications and check:
 
 ```powershell
 kubectl --context mgmt-lab -n argocd get applicationsets.argoproj.io mc-pin-lab
 kubectl --context mgmt-lab -n argocd get applications.argoproj.io -l learning.example.com/fleet=mc-pin-lab
 ```
 
-Có thể đọc condition khi set không sinh đủ app:
+Inspect conditions if the set does not generate all expected apps:
 
 ```powershell
 kubectl --context mgmt-lab -n argocd get applicationsets.argoproj.io mc-pin-lab -o jsonpath='{.status.conditions}'
 ```
 
-Trước khi sync, đọc source và destination thực tế của từng Application. Ví dụ kiểm tra east bằng PowerShell:
+Before syncing, read the actual source and destination of each Application. Example checking east with PowerShell:
 
 ```powershell
 $eastApp = kubectl --context mgmt-lab -n argocd get application mc-pin-lab-east -o json | ConvertFrom-Json
@@ -440,11 +440,11 @@ $eastApp = kubectl --context mgmt-lab -n argocd get application mc-pin-lab-east 
 }
 ```
 
-Lặp lại cho `mc-pin-lab-west`. Trước sync đầu tiên, `OutOfSync` vì ConfigMap chưa tồn tại là điều phù hợp với bài. Nếu nguồn không render được, cần xử lý lỗi nguồn trước khi bàn đến drift.
+Repeat for `mc-pin-lab-west`. Before the first sync, `OutOfSync` because the ConfigMap does not exist yet matches this lesson. If the source fails to render, resolve the source error before discussing drift.
 
-### 7.3. Kiểm tra diff rồi sync từng Application
+### 7.3. Checking diff and syncing each Application
 
-Làm mới và xem diff cho từng app:
+Refresh and inspect diff for each app:
 
 ```powershell
 argocd app get mc-pin-lab-east --refresh --argocd-context lab-control
@@ -453,9 +453,9 @@ argocd app get mc-pin-lab-west --refresh --argocd-context lab-control
 argocd app diff mc-pin-lab-west --argocd-context lab-control
 ```
 
-Diff có khác biệt thường trả exit code khác 0 để biểu thị khác biệt. Cần phân biệt kết quả đó với lỗi kết nối/render bằng nội dung thông báo. Với lab mới, chỉ mong đợi tạo một ConfigMap trên mỗi cluster. Nếu thấy xóa tài nguyên cũ, đổi namespace hoặc loại tài nguyên khác, dừng để kiểm tra ownership và nguồn.
+A diff showing changes normally returns a non-zero exit code to signal differences. Distinguish that result from connection/render errors by reading the message. For a fresh lab, expect only creating one ConfigMap per cluster. If you see old resources being deleted, namespaces changing, or other resource kinds, stop to check ownership and sources.
 
-Đặt biến bằng SHA `W1` thật rồi sync:
+Set a variable to the real `W1` SHA and sync:
 
 ```powershell
 $workloadW1 = 'REPLACE_WITH_WORKLOAD_COMMIT_SHA'
@@ -465,29 +465,29 @@ argocd app sync mc-pin-lab-west --revision $workloadW1 --argocd-context lab-cont
 argocd app wait mc-pin-lab-west --sync --timeout 120 --argocd-context lab-control
 ```
 
-Không chạy khi biến còn placeholder. Revision truyền cho thao tác sync phải trùng revision đã duyệt trong Application. Nếu hết timeout, đọc trạng thái và lỗi thay vì lặp lại thao tác một cách tự động.
+Do not run while the variable still holds the placeholder. The revision passed to sync must match the approved revision on the Application. If it times out, read status and errors rather than automatically retrying.
 
-Xác minh tài nguyên trên từng cluster bằng context tường minh:
+Verify the resource on each cluster with explicit contexts:
 
 ```powershell
 kubectl --context lab-east -n mc-pin-lab get configmap cluster-config -o jsonpath='{.data}'
 kubectl --context lab-west -n mc-pin-lab get configmap cluster-config -o jsonpath='{.data}'
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 east: release=v1, region=east, featureMode=standard, apiTimeout=5s
 west: release=v1, region=west, featureMode=isolated, apiTimeout=10s
 ```
 
-Sau refresh, cả hai Application cần `Synced` với observed revision là SHA `W1`. Quan sát thêm operation đã hoàn tất và không có lỗi nguồn/permission. Chỉ nhìn thông báo lệnh sync được chấp nhận chưa xác nhận ConfigMap đã đến đúng cluster.
+After refresh, both Applications should be `Synced` with observed revision equal to SHA `W1`. Also observe that operations completed with no source/permission errors. Merely seeing a sync command accepted does not confirm the ConfigMap reached the right cluster.
 
-## 8. Promotion east trước, west sau
+## 8. Promoting east first, west second
 
-### 8.1. Tạo W2 nhưng chưa thay pin
+### 8.1. Creating W2 without changing pins yet
 
-Trong workload repository, chỉ đổi base:
+In the workload repository, change only the base:
 
 ```yaml
 data:
@@ -497,13 +497,13 @@ data:
   apiTimeout: "5s"
 ```
 
-Đây là phần `data` mới của `apps/demo/base/configmap.yaml`; giữ nguyên `apiVersion`, `kind`, metadata và hai overlay. Commit, review, push rồi ghi lại SHA đầy đủ `W2`.
+This is the new `data` block of `apps/demo/base/configmap.yaml`; keep `apiVersion`, `kind`, metadata, and both overlays unchanged. Commit, review, push, and record the full SHA `W2`.
 
-Tại thời điểm này, cả hai Application vẫn ghim `W1`, nên việc xuất bản `W2` chưa tự đổi desired state của chúng. Muốn east nâng trước, thay bản ghi east trong catalog, không sửa trực tiếp Application được sinh ra.
+At this point, both Applications still pin `W1`, so publishing `W2` does not automatically change their desired state. To upgrade `east` first, update east's record in the catalog—do not directly edit the generated Application.
 
-### 8.2. Tạo C2 cho một cluster
+### 8.2. Creating C2 for one cluster
 
-Trong `clusters/lab-east.yaml`, đổi duy nhất `workload.revision` thành SHA `W2`. West giữ SHA `W1`. Commit và push hai trạng thái catalog hiện có; gọi commit mới là `C2`.
+In `clusters/lab-east.yaml`, change only `workload.revision` to SHA `W2`. Keep `west` at SHA `W1`. Commit and push the updated catalog state; call the new commit `C2`.
 
 ```text
 Catalog C2
@@ -511,26 +511,26 @@ Catalog C2
   lab-west: workload W1, overlay west, destination west
 ```
 
-Tiếp theo cập nhật `generators[0].git.revision` trong `bootstrap/mc-pin-appset.yaml` từ SHA `C1` sang SHA `C2`, rồi review cấu hình điều khiển này. Nếu chỉ sửa catalog mà quên bước này, generator vẫn đọc snapshot `C1`.
+Next, update `generators[0].git.revision` in `bootstrap/mc-pin-appset.yaml` from SHA `C1` to SHA `C2`, then review this control configuration. Editing only the catalog without this step leaves the generator reading snapshot `C1`.
 
-Render lại bằng `argocd appset generate`. So với trạng thái trước, kết quả chỉ được đổi source revision của `mc-pin-lab-east` sang `W2`. Cần xác nhận:
+Re-render with `argocd appset generate`. Compared to the previous state, the output should change only the source revision of `mc-pin-lab-east` to `W2`. Verify:
 
-- Tập tên Application vẫn đúng hai tên ban đầu, không có thêm/xóa Application.
-- Hai destination, namespace, project và source repository giữ đúng giá trị đã duyệt.
-- East vẫn chọn overlay east; west vẫn chọn overlay west.
-- West tiếp tục dùng SHA `W1`.
+- The Application name set remains the exact two original names, with no additions or deletions.
+- Both destinations, namespaces, project, and source repository retain their approved values.
+- East still selects the east overlay; west still selects the west overlay.
+- West continues using SHA `W1`.
 
-Sau đó triển khai bản ApplicationSet mới bằng đúng luồng đã dùng ở bước bootstrap. Với lab độc lập:
+Then deploy the updated ApplicationSet via the same flow used at bootstrap. For an isolated lab:
 
 ```powershell
 kubectl --context mgmt-lab -n argocd apply -f bootstrap/mc-pin-appset.yaml
 ```
 
-Chờ ApplicationSet controller cập nhật `spec.source.targetRevision` của east thành `W2`. Việc controller sửa Application và việc application controller sync workload là hai bước khác nhau. Vì chưa bật automated sync, ConfigMap east chưa đổi chỉ do Application vừa nhận revision mới.
+Wait for the ApplicationSet controller to update `spec.source.targetRevision` on `east` to `W2`. The controller updating the Application and the application controller syncing the workload are two separate steps. Because automated sync is off, the `east` ConfigMap does not change merely because the Application received the new revision.
 
-### 8.3. Xác minh diff và triển khai east
+### 8.3. Verifying diff and deploying east
 
-Đọc lại spec của hai Application, rồi refresh và diff:
+Inspect both Applications' specs again, then refresh and diff:
 
 ```powershell
 argocd app get mc-pin-lab-east --refresh --argocd-context lab-control
@@ -539,14 +539,14 @@ argocd app get mc-pin-lab-west --refresh --argocd-context lab-control
 argocd app diff mc-pin-lab-west --argocd-context lab-control
 ```
 
-Ở trạng thái lab không bị chỉnh tay:
+In a lab without manual edits:
 
-| Application | Desired revision | Dữ liệu live trước sync | Kết quả dự kiến |
-| --- | --- | --- | --- |
-| East | `W2` | `release=v1` | `OutOfSync`, diff chỉ `release` thành `v2` |
-| West | `W1` | `release=v1` | `Synced`, không có diff workload |
+| Application | Desired revision | Live data before sync | Expected result |
+|---|---|---|---|
+| East | `W2` | `release=v1` | `OutOfSync`, diff only changes `release` to `v2` |
+| West | `W1` | `release=v1` | `Synced`, no workload diff |
 
-Đặt SHA `W2` thật rồi sync east:
+Set the real `W2` SHA and sync `east`:
 
 ```powershell
 $workloadW2 = 'REPLACE_WITH_NEW_WORKLOAD_COMMIT_SHA'
@@ -556,62 +556,62 @@ kubectl --context lab-east -n mc-pin-lab get configmap cluster-config -o jsonpat
 kubectl --context lab-west -n mc-pin-lab get configmap cluster-config -o jsonpath='{.data}'
 ```
 
-East phải có `release=v2`, west vẫn `release=v1`; cả hai vẫn giữ đúng `region`, `featureMode`, `apiTimeout` của mình. Sau refresh, east có observed revision `W2`, west có observed revision `W1`.
+`east` must show `release=v2` while `west` remains `release=v1`; both keep their respective `region`, `featureMode`, and `apiTimeout`. After refresh, `east` has observed revision `W2` and `west` has observed revision `W1`.
 
-Đây là trạng thái đội cluster cố ý chạy hai revision khác nhau. Không cần ép west thành `W2` chỉ để dashboard có cùng một SHA. Tiêu chí chấp nhận là từng cluster khớp bản ghi đã được duyệt của chính nó.
+This is a state where the fleet intentionally runs two different revisions. Do not force `west` to `W2` merely so a dashboard displays one uniform SHA. Acceptance criteria mean each cluster matches its own approved record.
 
-Với workload thật, bước quan sát còn cần kiểm tra rollout, readiness, hành vi nghiệp vụ và chỉ số lỗi tại east trước khi chuyển west. Một ConfigMap `Synced` không cung cấp bằng chứng cho các tiêu chí ấy.
+For real workloads, the observation step also checks rollout, readiness, business behavior, and error metrics on `east` before moving `west`. A `Synced` ConfigMap provides no evidence for those criteria.
 
-### 8.4. Promotion west sau khi chấp nhận east
+### 8.4. Promoting west after accepting east
 
-Đổi `workload.revision` của west sang `W2`, tạo catalog commit `C3`, cập nhật generator pin sang `C3`, preview và triển khai ApplicationSet. Chờ spec của west thành `W2`, xem diff rồi sync riêng west với SHA đó.
+Update `workload.revision` for `west` to `W2`, create catalog commit `C3`, update the generator pin to `C3`, preview, and deploy the ApplicationSet. Wait for west's spec to become `W2`, inspect diff, then sync `west` alone with that SHA.
 
-Không đổi overlay west thành overlay east trong thao tác promotion. Mục tiêu là nâng cùng phiên bản workload và giữ khác biệt cấu hình đã được phê duyệt.
+Do not swap west's overlay to east's overlay during promotion. The goal is to upgrade the same workload version while keeping approved configuration differences.
 
-Có thể lưu một bảng chứng cứ phát hành trong hệ thống review:
+You can store a release evidence table in your review system:
 
-| Thời điểm | Catalog pin | East desired/observed | West desired/observed | Kết luận |
-| --- | --- | --- | --- | --- |
-| Ban đầu | `C1` | `W1 / W1` | `W1 / W1` | Cả hai ở v1 |
-| East hoàn tất | `C2` | `W2 / W2` | `W1 / W1` | East v2, west v1 theo kế hoạch |
-| West hoàn tất | `C3` | `W2 / W2` | `W2 / W2` | Cả hai ở v2, overlay vẫn riêng |
+| Milestone | Catalog pin | East desired/observed | West desired/observed | Conclusion |
+|---|---|---|---|---|
+| Initial | `C1` | `W1 / W1` | `W1 / W1` | Both on v1 |
+| East complete | `C2` | `W2 / W2` | `W1 / W1` | East v2, west v1 per plan |
+| West complete | `C3` | `W2 / W2` | `W2 / W2` | Both on v2, overlays still separate |
 
-Trong hồ sơ thật, thay các ký hiệu bằng SHA đầy đủ, liên kết review và kết quả kiểm tra. Desired và observed phải được đọc tại thời điểm phù hợp, sau khi controller đã xử lý thay đổi.
+In real records, replace symbols with full SHAs, review links, and check results. Desired and observed must be read at the right time, after the controller has processed the change.
 
-## 9. Rollback có giữ được cấu hình riêng không?
+## 9. Does rollback preserve per-cluster configuration?
 
-Giả sử east gặp vấn đề ở `W2`. Tạo commit catalog mới đặt east trở lại `W1`, giữ nguyên destination và path overlay east. Với west, giữ revision theo quyết định vận hành hiện tại; không suy ra rằng east rollback thì west cũng phải rollback.
+Suppose `east` hits an issue on `W2`. Create a new catalog commit setting `east` back to `W1`, keeping the `east` destination and overlay path unchanged. Keep `west` at its revision per current operational decision; do not assume rolling back `east` forces `west` to roll back too.
 
-Luồng thực hiện:
+Workflow:
 
-1. Đánh giá sự cố thuộc bản phát hành hay cấu hình riêng của east.
-2. Tạo thay đổi catalog đặt revision east về SHA đã biết hoạt động, chẳng hạn `W1`.
-3. Cập nhật pin generator tới commit catalog mới đó.
-4. Preview, kiểm tra identity/destination và các giá trị sẽ render.
-5. Triển khai ApplicationSet; chờ spec Application east cập nhật.
-6. Xem diff và sync east với SHA đã phê duyệt cho rollback.
-7. Kiểm tra nội dung live cùng tiêu chí sức khỏe/nghiệp vụ của workload thật.
+1. Assess whether the incident belongs to the release or east-specific configuration.
+2. Create a catalog change setting east's revision back to a known working SHA, such as `W1`.
+3. Update the generator pin to that new catalog commit.
+4. Preview and check identity/destination and rendered values.
+5. Deploy the ApplicationSet; wait for the `east` Application spec to update.
+6. Review diff and sync `east` with the rollback-approved SHA.
+7. Verify live contents along with health/business criteria for a real workload.
 
-Trong lab, quay east về `W1` phải trả `release=v1` và vẫn có `region=east`, `featureMode=standard`, `apiTimeout=5s`.
+In the lab, returning `east` to `W1` must restore `release=v1` while retaining `region=east`, `featureMode=standard`, `apiTimeout=5s`.
 
-Rollback revision workload còn có thể khôi phục cả nội dung overlay ở revision cũ. Nếu overlay đã thay đổi giữa `W1` và `W2`, cần đọc diff để biết giá trị riêng nào cũng quay lại. Khi phải quay code cũ nhưng giữ cấu hình mới, nên tạo và duyệt một commit workload thể hiện chính xác tổ hợp đó.
+Rolling back the workload revision can also revert overlay contents from the older revision. If the overlay changed between `W1` and `W2`, read the diff to know which per-cluster values also revert. When you must revert code while keeping new config, create and approve a workload commit representing that exact combination.
 
-Không chỉ dựa vào thao tác History/Rollback hoặc sửa `targetRevision` trên Application con rồi coi sự cố đã được xử lý bền vững. Cấu hình do ApplicationSet sinh ra sẽ tiếp tục theo catalog; nguồn quản lý ApplicationSet cũng có thể đối soát lại pin của generator. Cần sửa đúng nguồn đang sở hữu desired state.
+Do not rely solely on History/Rollback or editing `targetRevision` on the child Application and consider the incident durably resolved. Configuration generated by ApplicationSet continues following the catalog; the source managing the ApplicationSet can also reconcile the generator pin back. Fix the true owner of the desired state.
 
-Hoàn tác manifest không khôi phục dữ liệu ứng dụng, schema database hoặc nội dung volume. Trước rollback workload thật, kiểm tra khả năng tương thích dữ liệu và quy trình khôi phục riêng.
+Reverting manifests does not restore application data, database schemas, or volume contents. Before rolling back a real workload, check data compatibility and separate recovery procedures.
 
-## 10. Áp dụng cùng nguyên tắc khi dùng Helm
+## 10. Applying the same principles to Helm
 
-### 10.1. Phân biệt chart version với Git SHA
+### 10.1. Distinguishing chart version from Git SHA
 
-| Dạng nguồn Helm | Trường chọn nguồn | `targetRevision` mang nghĩa gì? |
-| --- | --- | --- |
-| Chart trong Helm repository | `repoURL` và `chart` | Phiên bản chart, chẳng hạn `2.4.1` |
-| Chart nằm trong Git | `repoURL` và `path` | Git reference/SHA chứa chart |
+| Helm source type | Fields selecting source | What does `targetRevision` mean? |
+|---|---|---|
+| Chart in a Helm repository | `repoURL` and `chart` | Chart version, e.g. `2.4.1` |
+| Chart inside Git | `repoURL` and `path` | Git reference/SHA containing the chart |
 
-Với chart repository, chọn phiên bản chính xác thay vì range nếu muốn rollout theo từng cluster. Với chart trong Git, ghim SHA và quản lý các dependency mà chart dùng. Bảo đảm kho artifact và chính sách xuất bản không cho thay nội dung cùng version mà không kiểm soát.
+With a chart repository, pick an exact version rather than a range if rolling out cluster by cluster. With a chart in Git, pin a SHA and manage chart dependencies. Ensure the artifact repository and publishing policy prevent mutating content under an existing version without control.
 
-Cấu hình theo cluster có thể dùng values file rõ ràng. Ví dụ dưới đây là một source cho chart giả định nằm tại `charts/demo` trong Git; phải tạo chart và các values tương ứng trước khi sử dụng:
+Per-cluster configuration can use explicit values files. The example below is a source for a hypothetical chart at `charts/demo` in Git; create the chart and matching values before use:
 
 ```yaml
 source:
@@ -624,15 +624,15 @@ source:
       - values-east.yaml
 ```
 
-West dùng `values-west.yaml`. Đường dẫn hai values file trong ví dụ là tương đối với thư mục chart. Đặt cluster-specific file sau file chung để các khóa riêng có ưu tiên cao hơn.
+`west` uses `values-west.yaml`. Both values file paths in the example are relative to the chart directory. Put the cluster-specific file after the common file so per-cluster keys take higher precedence.
 
-Thứ tự ưu tiên cấu hình Argo CD Helm là `parameters > valuesObject > values > valueFiles > values.yaml` của chart; trong nhiều `valueFiles`, file sau thắng khi trùng khóa. Vì vậy một `parameter` lưu trong Application có thể giải thích việc sửa values file mà đầu ra không đổi. Xem [Helm Value Precedence](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#helm-value-precedence).
+Argo CD's Helm configuration precedence is `parameters > valuesObject > values > valueFiles > values.yaml` of the chart; across multiple `valueFiles`, later files win on key collisions. Therefore, a `parameter` stored on the Application can explain why editing a values file did not change rendered output. See [Helm Value Precedence](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#helm-value-precedence).
 
-Chọn một chỗ sở hữu rõ ràng cho các giá trị quan trọng. Nếu bắt buộc có nhiều lớp override, review đầu ra manifest đã render, thay vì suy kết quả từ một file riêng lẻ. Không bật `ignoreMissingValueFiles` để bỏ qua việc thiếu một values file bắt buộc của cluster; việc âm thầm dùng mặc định có thể đưa cấu hình sai vào production.
+Choose one clear owner for critical values. If multiple override layers are unavoidable, review the final rendered manifest rather than inferring results from one isolated file. Do not enable `ignoreMissingValueFiles` to skip missing required cluster values files; silently falling back to defaults can push wrong configurations into production.
 
-### 10.2. Chart và values ở hai repository
+### 10.2. Chart and values in two repositories
 
-Khi dùng `spec.sources`, cần ghim từng nguồn liên quan. Ví dụ minh họa, không phải phần mở rộng chạy ngay của lab ConfigMap:
+When using `spec.sources`, pin each involved source. Illustrative example, not an immediate extension of the ConfigMap lab:
 
 ```yaml
 sources:
@@ -648,66 +648,66 @@ sources:
     ref: clusterValues
 ```
 
-`$clusterValues` ánh xạ tới repository có `ref: clusterValues` và bắt đầu từ root repository ấy. Nguồn values không có `path` trong ví dụ nên chỉ cung cấp values. Khi khai báo `sources`, trường `source` đơn bị bỏ qua. Xem [Multiple Sources for an Application](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
+`$clusterValues` maps to the repository with `ref: clusterValues` starting from that repository's root. The values source has no `path` in this example so it only supplies values. When `sources` is declared, the single `source` field is ignored. See [Multiple Sources for an Application](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
 
-Một hồ sơ phát hành Helm kiểu này cần ghi nhận ít nhất chart version và values commit cho mỗi cluster. Nếu Application được sinh từ catalog, còn có catalog commit chọn hai đầu vào đó. Ghim chart `2.4.1` trong khi values vẫn theo `main` chưa cố định cấu hình của cluster.
+A Helm release record like this must capture at least the chart version and values commit for each cluster. If generated from a catalog, there is also the catalog commit selecting both inputs. Pinning chart `2.4.1` while values still track `main` does not freeze the cluster's configuration.
 
-Không dùng nhiều source để đặt toàn bộ đội cluster vào một Application. Mô hình trong bài vẫn là một Application cho một đích cluster; ApplicationSet quản lý tập Application.
+Do not use multiple sources to cram an entire fleet into one Application. The model here remains one Application per cluster target; ApplicationSet manages the set of Applications.
 
-## 11. Chẩn đoán những tình huống dễ nhầm
+## 11. Diagnosing common points of confusion
 
-| Hiện tượng | Kiểm tra đầu tiên | Hướng xử lý |
-| --- | --- | --- |
-| Commit W2 đã push nhưng cả hai vẫn W1 | `spec.source.targetRevision` của từng Application | Nếu pin vẫn W1 thì đúng hành vi; tạo promotion qua catalog |
-| Catalog mới đã merge nhưng Application không đổi | `generators[].git.revision` của ApplicationSet live | Đổi pin tới catalog commit mới theo luồng sở hữu cấu hình |
-| Generator pin đúng nhưng spec Application vẫn cũ | Condition ApplicationSet, quyền controller và chính sách cho phép update | Xử lý lỗi reconcile; kiểm tra có chính sách `create-only` hoặc trường bị ignore |
-| East nhận cấu hình west | `source.path`, values files và nội dung render tại SHA thực | Sửa bản ghi/overlay đúng nguồn; không che bằng ignore diff |
-| Application báo không tìm thấy path | Path có tồn tại trong chính revision được ghim không? | Commit cả overlay trước, dùng SHA chứa đủ file và đúng chữ hoa/thường |
-| Revision không resolve được | SHA đã có trên remote, repository URL và quyền đọc | Khôi phục khả năng truy cập hoặc chọn revision hợp lệ; không đổi tùy tiện sang HEAD |
-| Sync đi nhầm cluster | Application live có đúng `destination.server` và cluster registration không? | Dừng sync, sửa mapping có review và đánh giá tài nguyên đã tạo ở đích sai |
-| Sửa values nhưng manifest không đổi | Các lớp override trong Application và nguồn values thực | Loại bỏ xung đột tại nguồn sở hữu, xác minh manifest cuối |
-| Hai app cùng Synced nhưng dữ liệu khác nhau | Desired manifest riêng và catalog đã duyệt | Có thể là khác biệt hợp lệ; so sánh từng app với đúng nguồn |
-| Cùng SHA nhưng output khác lần trước | Dependencies từ xa, renderer, build options và API capabilities | Xác định đầu vào thay đổi, cố định hoặc ghi nhận nó trong release |
-| `region` bị sửa tay trên east | Diff live east so với overlay east | Khôi phục theo Git hoặc đề xuất thay đổi Git nếu đó là nhu cầu thật |
+| Symptom | Check first | Direction to resolve |
+|---|---|---|
+| `W2` pushed yet both still show `W1` | `spec.source.targetRevision` of each Application | Expected if still pinned to `W1`; create promotion via catalog |
+| New catalog merged yet Applications unchanged | `generators[].git.revision` on live ApplicationSet | Update pin to new catalog commit via owning config flow |
+| Generator pin right yet Application spec stale | ApplicationSet conditions, controller permissions, update policy | Resolve reconciliation error; check for `create-only` policy or ignored fields |
+| `east` receives `west` configuration | `source.path`, values files, and rendered content at actual SHA | Fix record/overlay at right source; do not mask with diff ignore |
+| Application reports path not found | Does path exist in the exact pinned revision? | Commit overlay first, use SHA containing all files with matching case |
+| Revision fails to resolve | SHA on remote, repository URL, read permissions | Restore access or pick valid SHA; do not switch casually to HEAD |
+| Sync goes to wrong cluster | Live Application's `destination.server` and cluster registration | Stop sync, fix mapping with review, evaluate resources created on wrong target |
+| Values edited yet manifest unchanged | Override layers in Application and actual values sources | Remove conflicts at owning source, verify final manifest |
+| Both apps Synced yet data differs | Separate desired manifests and approved catalog | May be valid difference; compare each app against its own source |
+| Same SHA yields different output than before | Remote dependencies, renderer, build options, API capabilities | Identify changed input, pin or document it in the release |
+| `region` manually edited on `east` | Diff live `east` against `east` overlay | Restore from Git or propose Git change if genuinely needed |
 
-Nếu manifest có `metadata.namespace` hoặc Kustomize đặt namespace khác với `destination.namespace`, đừng giả định destination tự viết lại mọi namespace đã khai báo. Bài lab chủ động không gắn namespace trong base/overlay. Khi bổ sung namespace transformer hoặc chart, kiểm tra đầu ra và quyền project cho các namespace thực tế.
+If manifests carry `metadata.namespace` or Kustomize sets a namespace different from `destination.namespace`, do not assume destination rewrites every declared namespace. This lab deliberately omits namespace from base/overlays. When adding namespace transformers or charts, inspect output and project permissions for actual namespaces.
 
-Nếu chỉ một cluster bị lỗi, so sánh đúng những đầu vào của cluster ấy: source revision, overlay, mapping đích, API hỗ trợ và khả năng kết nối. Việc cluster bên cạnh đang `Synced` không xác nhận cluster lỗi có cùng API, cùng quyền hoặc cùng cấu hình.
+If only one cluster fails, compare that cluster's exact inputs: source revision, overlay, target mapping, API support, and connectivity. The neighboring cluster being `Synced` does not confirm the failing cluster shares the same APIs, permissions, or configuration.
 
-## 12. Quy tắc vận hành cho một đội cluster
+## 12. Operational rules for a cluster fleet
 
-Một catalog tốt cần giúp reviewer nhìn thấy thay đổi có phạm vi rõ ràng. Đối với mỗi bản ghi cluster, nên kiểm tra tên ổn định, server/namespace đúng, revision truy xuất được, overlay tồn tại và tập tài nguyên render phù hợp quyền của project. Khóa `missingkey=error` chỉ giải quyết phần thiếu tham số, không thay các kiểm tra này.
+A good catalog helps reviewers see clearly scoped changes. For each cluster record, check stable naming, right server/namespace, fetchable revision, existing overlay, and rendered resource set matching project permissions. `missingkey=error` only catches missing parameters, not these checks.
 
-Tách thao tác đổi phiên bản khỏi thao tác chuyển destination khi có thể. Đổi destination là thay nơi quản lý tài nguyên, không phải một cách nâng cấp thông thường và cũng không tự giải quyết vòng đời tài nguyên ở cluster cũ.
+Separate version changes from destination moves whenever possible. Changing destination moves where resources are managed; it is not a normal upgrade and does not automatically manage resource lifecycles on the old cluster.
 
-Cấu hình bí mật cần có cơ chế quản lý riêng được nền tảng phê duyệt. Catalog, ConfigMap, values file và output diff trong bài đều dành cho dữ liệu không nhạy cảm. Trong workload thật, tránh đưa bí mật vào bằng override rồi để chúng xuất hiện trong Git, manifest render hoặc nhật ký pipeline.
+Secret configuration requires a dedicated platform-approved mechanism. The catalog, ConfigMap, values files, and diff outputs in this lesson are strictly for non-sensitive data. In real workloads, avoid injecting secrets via overrides where they appear in Git, rendered manifests, or pipeline logs.
 
-Trong một lần promotion, bằng chứng có ích gồm bốn lớp:
+During a promotion, useful evidence spans four layers:
 
-1. Commit catalog được duyệt mô tả cluster nào dùng revision nào.
-2. Application live có source, path và destination đúng sau reconcile.
-3. Kết quả sync/observed revision phản ánh đúng revision đã chọn.
-4. Tài nguyên và hành vi thực tế tại chính cluster đó đáp ứng tiêu chí chấp nhận.
+1. Approved catalog commit stating which cluster uses which revision.
+2. Live Application showing right source, path, and destination after reconciliation.
+3. Sync/observed revision reflecting the chosen revision.
+4. Live resources and actual behavior on that cluster meeting acceptance criteria.
 
-Khi bật automated sync về sau, việc thay pin có thể dẫn tới thay đổi workload ngay sau khi hệ thống phát hiện khác biệt. Khi đó cần đưa thứ tự rollout và điều kiện dừng vào quy trình phát hành hoặc cơ chế rollout đã chọn. Việc ghim revision vẫn xác định nội dung được phép triển khai; nó không tự thiết kế lịch triển khai cho cả đội cluster.
+When enabling automated sync later, changing a pin can immediately drive workload changes once differences are detected. At that point, introduce rollout ordering and halt conditions into the release workflow or chosen rollout mechanism. Pinning revisions still defines what is permitted to deploy; it does not design a fleet rollout schedule by itself.
 
-## 13. Tự kiểm tra kết quả bài thực hành
+## 13. Self-checking lab results
 
-Bài thực hành hoàn tất khi bạn chỉ ra được các bằng chứng sau:
+The exercise is complete when you can demonstrate:
 
-- Ở `C1`, hai Application cùng ghim `W1`, nhưng mỗi nơi có đúng cấu hình riêng.
-- Việc tạo `W2` không tự thay desired state khi Application vẫn ghim `W1`.
-- Ở `C2`, chỉ east chuyển sang `W2`; west tiếp tục `W1`, không đổi destination hay overlay.
-- Ở `C3`, west cũng sang `W2`, trong khi `region`, `featureMode`, `apiTimeout` vẫn theo từng cluster.
-- Bạn giải thích được vì sao đổi workload SHA và đổi catalog SHA là hai thao tác khác nhau.
-- Bạn có thể lập thay đổi rollback cho east mà không vô tình đổi west hoặc chọn lại destination.
+- At `C1`, both Applications pin `W1`, yet each gets its own configuration.
+- Creating `W2` does not change desired state while Applications still pin `W1`.
+- At `C2`, only `east` moves to `W2`; `west` stays on `W1`, with no destination or overlay changes.
+- At `C3`, `west` also moves to `W2`, while `region`, `featureMode`, and `apiTimeout` remain per-cluster.
+- You can explain why changing the workload SHA and changing the catalog SHA are two distinct operations.
+- You can prepare a rollback change for `east` without accidentally altering `west` or switching destinations.
 
-Câu hỏi suy nghĩ: nếu east và west cùng dùng chart `2.4.1`, nhưng values repository của cả hai vẫn theo `main`, ta đã ghim đầy đủ cấu hình chưa? Nếu một overlay east mới chỉ có ở `W2`, việc chọn overlay đó cùng SHA `W1` sẽ cho kết quả gì? Những câu hỏi này giúp kiểm tra tính nhất quán của toàn bộ tổ hợp nguồn, revision và cấu hình đích.
+Thought question: if `east` and `west` both use chart `2.4.1`, while their values repository still tracks `main`, have we fully pinned configuration? If a new `east` overlay exists only in `W2`, what happens when selecting that overlay together with SHA `W1`? These questions verify consistency across the full combination of sources, revisions, and target configurations.
 
-## 14. Dọn lab theo ownership thực tế
+## 14. Cleaning up the lab according to actual ownership
 
-Nếu giữ lab để thực hành tiếp, có thể để nguyên ConfigMap và hai Application. Nếu dọn, trước hết kiểm tra nguồn nào đang quản lý ApplicationSet/AppProject và ngừng việc tự tạo lại chúng qua nguồn đó.
+If keeping the lab for further practice, you can leave the ConfigMaps and two Applications in place. If cleaning up, first check which source manages the ApplicationSet/AppProject and stop auto-recreation through that source.
 
-Đọc Application, ownerReference và finalizer thực tế trước khi xóa. `preserveResourcesOnDeletion` trong manifest không thay cho việc kiểm tra live state, và cách gọi xóa có thể yêu cầu hành vi cascade khác nhau. Sau khi loại bỏ cấu hình điều khiển theo quy trình đã chọn, xác minh riêng Application nào còn tồn tại và ConfigMap nào còn trên từng cluster.
+Inspect live Applications, `ownerReference`, and finalizers before deleting. `preserveResourcesOnDeletion` in the manifest does not substitute for inspecting live state, and delete invocations can specify different cascade behaviors. After removing control configs via your chosen workflow, check separately which Applications still exist and which ConfigMaps remain on each cluster.
 
-Chỉ xóa ConfigMap của lab khi đã chắc chắn đúng context, namespace, tên và label. Không xóa namespace, credential cluster hoặc tài nguyên dùng chung chỉ để dọn bài này. AppProject chỉ được loại bỏ sau khi không còn Application cần nó.
+Only delete the lab ConfigMaps once sure of the right context, namespace, name, and label. Do not delete namespaces, cluster credentials, or shared resources just to clean up this lesson. The AppProject should only be removed once no Applications depend on it.

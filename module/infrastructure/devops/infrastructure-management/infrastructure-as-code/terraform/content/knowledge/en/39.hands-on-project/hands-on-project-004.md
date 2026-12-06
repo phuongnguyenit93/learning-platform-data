@@ -1,54 +1,54 @@
-# Thiết lập backend từ xa, khóa state và làm việc bằng pull request
+# Setting Up a Remote Backend, State Locking, and Pull Request Workflows
 
-Một nhóm có thể cùng quản lý hạ tầng bằng Terraform khi mọi người sử dụng chung một nguồn state, có cơ chế khóa để tránh ghi đè đồng thời và review thay đổi trước khi apply. Nếu mỗi người giữ state cục bộ riêng, các bản state có thể lệch nhau, resource bị tạo trùng hoặc thay đổi của người này bị ghi đè bởi người khác.
+A team can safely collaborate on infrastructure with Terraform when everyone shares a single source of state, uses a locking mechanism to prevent concurrent writes, and reviews changes before applying. If each engineer keeps a separate local state, states can diverge, duplicate resources can be created, or one person's changes can overwrite another's.
 
-Bài thực hành này xây dựng quy trình làm việc theo nhóm: chuẩn bị remote backend, bật versioning và mã hóa cho state, cấp quyền tối thiểu, bật state locking, tách state theo môi trường và dùng pull request (PR) để review Terraform plan trước khi triển khai. Ví dụ sử dụng S3 backend để minh họa; các nguyên tắc tương tự áp dụng cho những backend từ xa khác.
+This lab builds a team workflow: preparing a remote backend, enabling versioning and encryption for state, granting least-privilege permissions, enabling state locking, separating state per environment, and using pull requests (PRs) to review Terraform plans before deployment. The examples use an S3 backend for illustration; similar principles apply to other remote backends.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, bài học kết nối backend, state, locking, Git và CI/CD thành một quy trình có thể kiểm soát từ lúc tạo branch tới lúc apply và theo dõi sau triển khai.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, this lesson connects backends, state, locking, Git, and CI/CD into a controlled workflow from branch creation through apply and post-deployment tracking.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích vì sao nhóm cần remote backend thay vì chia sẻ file state cục bộ.
-- Thiết kế backend có versioning, encryption, access control và audit.
-- Cấu hình S3 backend với state locking phù hợp phiên bản Terraform.
-- Phân biệt quyền truy cập state, quyền gọi provider API và quyền CI.
-- Tách state theo môi trường và hiểu giới hạn của Terraform workspaces.
-- Khởi tạo hoặc migrate backend an toàn.
-- Thiết kế PR workflow có format, validate, plan, review và apply sau merge.
-- Bảo vệ plan artifact, state và credentials trong pipeline.
-- Xử lý lock contention và nhận diện lock bị bỏ lại sau sự cố.
-- Hoàn thành một bài lab end-to-end với checklist bàn giao.
+- Explain why teams need a remote backend instead of sharing local state files.
+- Design a backend with versioning, encryption, access control, and auditing.
+- Configure an S3 backend with state locking appropriate for the Terraform version.
+- Distinguish between state access permissions, provider API permissions, and CI permissions.
+- Isolate state per environment and understand the limits of Terraform workspaces.
+- Safely initialize or migrate a backend.
+- Design a PR workflow with format, validate, plan, review, and post-merge apply.
+- Protect plan artifacts, state, and credentials in pipelines.
+- Handle lock contention and identify orphaned locks after incidents.
+- Complete an end-to-end lab with a handoff checklist.
 
-## 1. Bài toán khi nhiều người cùng dùng local state
+## 1. The Problem When Multiple People Use Local State
 
-Mặc định, Terraform có thể lưu state trong file cục bộ terraform.tfstate. Cách này tiện cho thử nghiệm cá nhân, nhưng không phù hợp khi nhiều người hoặc CI cùng thay đổi một môi trường.
+By default, Terraform stores state in a local `terraform.tfstate` file. This is convenient for personal experiments, but unsuitable when multiple engineers or CI pipelines modify an environment.
 
-Ví dụ:
+For example:
 
-1. Kỹ sư A và kỹ sư B cùng checkout một repository.
-2. Cả hai có bản state cục bộ riêng từ thời điểm ban đầu.
-3. A apply thay đổi tạo một subnet mới và state cục bộ của A được cập nhật.
-4. B apply từ state cũ, không biết subnet mới đã tồn tại.
-5. B có thể tạo thay đổi trùng, gặp xung đột tên hoặc ghi nhận sai resource mapping.
-6. Nếu một bản state cũ được commit hoặc chép đè lên bản mới, nhóm có thể mất metadata quản lý quan trọng.
+1. Engineer A and Engineer B both check out a repository.
+2. Each has a separate local state file from the initial point in time.
+3. A applies a change creating a new subnet, updating A's local state.
+4. B applies from the stale state, unaware the new subnet exists.
+5. B may attempt duplicate creation, hit naming conflicts, or record incorrect resource mappings.
+6. If an older state file is committed or overwritten on top of a newer one, the team can lose critical management metadata.
 
-Git không phải cơ chế state locking. Commit một file state không bảo đảm hai lần apply được tuần tự hóa, cũng không bảo vệ state khỏi việc ghi đồng thời.
+Git is not a state-locking mechanism. Committing a state file does not serialize two apply runs, nor does it protect state from concurrent writes.
 
-Remote backend giải quyết việc lưu state ở một vị trí dùng chung. Backend hỗ trợ locking có thể giữ khóa trong khi Terraform thực hiện thao tác cần khóa, giúp các tiến trình khác không ghi cùng state đồng thời.
+A remote backend solves storing state in a shared location. A backend supporting locking holds a lock while Terraform performs write operations, preventing other processes from modifying the same state simultaneously.
 
-## 2. Kiến trúc làm việc tổng thể
+## 2. Overall Workflow Architecture
 
-Quy trình thực hành có các thành phần:
+The lab workflow consists of the following components:
 
-- Git repository lưu HCL, module, provider lock file và pipeline definition.
-- Remote backend lưu state theo từng môi trường.
-- Lock mechanism ngăn các thao tác ghi state xung đột.
-- CI chạy kiểm tra và tạo plan cho PR.
-- Người review xem plan, kiểm tra tác động và phê duyệt.
-- Apply chỉ chạy từ nhánh được bảo vệ hoặc protected environment.
-- Cloud provider nhận request từ identity của CI có quyền phù hợp.
+- A Git repository storing HCL, modules, provider lock files, and pipeline definitions.
+- A remote backend storing state per environment.
+- A lock mechanism preventing conflicting state writes.
+- CI running checks and generating plans for PRs.
+- Reviewers inspecting the plan, assessing impact, and approving.
+- Apply running only from a protected branch or protected environment.
+- The cloud provider receiving requests from a CI identity with scoped permissions.
 
 ```mermaid
 flowchart TD
@@ -67,45 +67,45 @@ flowchart TD
     M --> N[Release lock and report result]
 ```
 
-Remote backend và Git giải quyết hai loại dữ liệu khác nhau: Git lưu lịch sử thay đổi cấu hình; backend lưu trạng thái Terraform quan sát được của hạ tầng. PR review kết nối hai phần đó bằng plan.
+A remote backend and Git handle two different kinds of data: Git tracks configuration change history; the backend stores Terraform's observed state of infrastructure. PR reviews bridge the two using the plan.
 
-## 3. Remote backend lưu những gì?
+## 3. What Does a Remote Backend Store?
 
-Backend lưu state để các lần chạy Terraform có thể tiếp tục quản lý cùng tập resource. Backend không lưu toàn bộ source code của dự án và không thay thế Git.
+A backend stores state so subsequent Terraform runs can continue managing the same set of resources. It does not store the project's full source code and does not replace Git.
 
-Một backend cần được đánh giá theo các tiêu chí:
+Evaluate a backend against these criteria:
 
-| Tiêu chí | Câu hỏi cần trả lời |
+| Criterion | Question to Answer |
 | --- | --- |
-| Durability | State có được lưu trong dịch vụ bền vững và có versioning không? |
-| Locking | Backend có cơ chế khóa state được hỗ trợ không? |
-| Encryption | Dữ liệu được mã hóa khi truyền và khi lưu như thế nào? |
-| Access control | Ai được đọc, ghi, xóa state và lock? |
-| Audit | Có thể truy vết ai truy cập hoặc thay đổi state không? |
-| Recovery | Có thể khôi phục phiên bản state trước đó không? |
-| Isolation | Có thể tách state giữa dev, staging và production không? |
-| Availability | Runner có network path và quyền truy cập backend khi cần không? |
+| Durability | Is state stored in a durable service with versioning? |
+| Locking | Does the backend support a state-locking mechanism? |
+| Encryption | How is data encrypted in transit and at rest? |
+| Access control | Who can read, write, and delete state and locks? |
+| Audit | Can we trace who accessed or modified state? |
+| Recovery | Can a previous version of state be restored? |
+| Isolation | Can state be separated across dev, staging, and production? |
+| Availability | Do runners have a network path and permissions to reach the backend when needed? |
 
-State có thể chứa giá trị nhạy cảm do provider ghi nhận. Hãy coi quyền đọc state gần tương đương quyền đọc dữ liệu cấu hình nhạy cảm của hạ tầng.
+State can contain sensitive values recorded by providers. Treat state read access nearly on par with read access to sensitive infrastructure configuration data.
 
-## 4. Chuẩn bị backend trước khi dùng
+## 4. Preparing the Backend Before Use
 
-Backend phải tồn tại và có thể truy cập trước khi Terraform khởi tạo root module sử dụng backend đó. Ví dụ, S3 bucket lưu state phải được tạo trước lần terraform init của stack ứng dụng.
+The backend must exist and be accessible before Terraform initializes a root module configured to use it. For instance, an S3 bucket storing state must be created before the application stack runs `terraform init`.
 
-Một cách tổ chức là có một stack bootstrap nhỏ quản lý nền tảng state:
+One approach is maintaining a small bootstrap stack to manage the state foundation:
 
-- S3 bucket riêng cho Terraform state.
-- Versioning bật.
-- Public access bị chặn.
-- Server-side encryption được bật.
-- Lifecycle và retention phù hợp.
-- Bucket policy chỉ cho phép identity cần thiết.
-- CloudTrail hoặc audit log theo dõi truy cập nếu kiến trúc yêu cầu.
-- KMS key và key policy nếu dùng customer-managed key.
+- A dedicated S3 bucket for Terraform state.
+- Versioning enabled.
+- Public access blocked.
+- Server-side encryption enabled.
+- Appropriate lifecycle and retention rules.
+- A bucket policy allowing only required identities.
+- CloudTrail or audit logging tracking access if required by architecture.
+- A KMS key and key policy if using a customer-managed key.
 
-Stack bootstrap có thể dùng local state trong giai đoạn đầu hoặc một backend đã tồn tại độc lập. Không đặt bucket backend và stack đang cần bucket đó vào cùng một lần khởi tạo backend nếu điều này tạo vòng phụ thuộc.
+The bootstrap stack may use local state initially or an independently existing backend. Avoid placing the backend bucket and a stack using that same bucket into a single backend initialization that creates a circular dependency.
 
-Ví dụ HCL rút gọn cho bucket bootstrap:
+Abbreviated HCL example for a bootstrap bucket:
 
 ```hcl
 resource "aws_s3_bucket" "terraform_state" {
@@ -144,11 +144,11 @@ resource "aws_s3_bucket_public_access_block" "terraform_state" {
 }
 ```
 
-Đây là ví dụ minh họa cấu trúc. Môi trường production cần review thêm bucket policy, TLS-only access, logging, replication, KMS policy, lifecycle và quyền xóa phiên bản. Không coi việc bật versioning là đủ để chống mọi sự cố xóa hoặc compromise account.
+This is a structural example. Production environments must also review bucket policies, TLS-only access, logging, replication, KMS policies, lifecycle rules, and version deletion permissions. Do not assume enabling versioning alone prevents all accidental deletions or account compromise scenarios.
 
-## 5. Cấu hình S3 backend
+## 5. Configuring the S3 Backend
 
-Trong root module ứng dụng, khai báo backend type:
+In the application root module, declare the backend type:
 
 ```hcl
 terraform {
@@ -165,7 +165,7 @@ terraform {
 }
 ```
 
-Thông tin backend được truyền riêng qua file cấu hình backend:
+Supply backend details separately via a backend configuration file:
 
 ```hcl
 bucket       = "company-terraform-state"
@@ -175,47 +175,47 @@ encrypt      = true
 use_lockfile = true
 ```
 
-Lưu file này, ví dụ backend/dev.hcl, trong repository nếu file chỉ chứa metadata không nhạy cảm và tổ chức cho phép. Không đặt access key, secret key hoặc session token trong backend config.
+Store this file, such as `backend/dev.hcl`, in the repository if it contains only non-sensitive metadata and organizational policy permits. Never put access keys, secret keys, or session tokens in a backend config.
 
-Khởi tạo:
+Initialize:
 
 ```bash
 terraform init -backend-config=backend/dev.hcl
 ```
 
-Terraform backend config được xử lý trong giai đoạn init. Thay đổi backend hoặc backend key cần được review như thay đổi quan trọng vì có thể khiến CLI trỏ tới state khác.
+Terraform processes backend configuration during `init`. Changing the backend or backend key should be reviewed as a critical change because it can point the CLI to a completely different state.
 
-## 6. State locking
+## 6. State Locking
 
-State locking ngăn nhiều thao tác Terraform cùng ghi một state trong thời gian xung đột. Khi một lệnh lấy lock thành công, backend ghi nhận lock metadata để tiến trình khác biết state đang được sử dụng.
+State locking prevents multiple Terraform operations from writing to the same state concurrently. When a command acquires a lock, the backend records lock metadata so other processes know the state is in use.
 
-Với S3 backend, Terraform hỗ trợ lock file bằng tùy chọn use_lockfile = true. Cơ chế DynamoDB locking cũ vẫn có thể xuất hiện trong cấu hình hiện hữu để tương thích, nhưng đã được đánh dấu deprecated trong tài liệu Terraform hiện hành. Với dự án mới, hãy dùng lockfile nếu phiên bản Terraform và backend hỗ trợ; khi migrate hệ thống cũ, lập kế hoạch chuyển đổi và kiểm tra yêu cầu phiên bản trước.
+For the S3 backend, Terraform supports lock files via `use_lockfile = true`. The legacy DynamoDB locking mechanism may still appear in existing configurations for compatibility, but is marked deprecated in current Terraform documentation. For new projects, use lock files if your Terraform version and backend support them; when migrating legacy setups, plan the transition and check version requirements first.
 
-Khi dùng S3 lockfile, identity cần quyền truy cập object state và object lock tương ứng. Thông thường:
+When using an S3 lock file, the identity needs permissions for both the state object and the corresponding lock object. Typically:
 
-- State object cần quyền đọc và ghi.
-- Lock object cần quyền đọc, tạo và xóa để lấy/giải phóng khóa.
-- Quyền xóa state object nên được giới hạn chặt hơn quyền cập nhật state.
+- The state object requires read and write permissions.
+- The lock object requires read, create, and delete permissions to acquire and release locks.
+- Permission to delete the state object should be more tightly restricted than permission to update state.
 
-Hãy kiểm tra IAM policy theo đúng bucket/key prefix thay vì cấp quyền toàn bucket hoặc toàn account.
+Scope IAM policies to the exact bucket and key prefix rather than granting bucket-wide or account-wide access.
 
-## 7. Vì sao không tắt locking để xử lý nhanh?
+## 7. Why Not Disable Locking for Quick Fixes?
 
-Tùy chọn -lock=false bỏ qua cơ chế khóa. Nếu có một apply đang chạy, tiến trình khác có thể đọc hoặc ghi state trong thời điểm không an toàn. Hậu quả có thể là state không phản ánh đúng remote resources hoặc một lần apply bị xung đột.
+The `-lock=false` flag bypasses the locking mechanism. If an apply is already running, another process could read or write state at an unsafe moment. The result may be a state that no longer reflects remote resources or a conflicting apply.
 
-Không dùng -lock=false như cách giải quyết lock contention thông thường. Khi không lấy được lock:
+Do not use `-lock=false` as a routine way to resolve lock contention. When a lock cannot be acquired:
 
-1. Đọc thông báo lock ID và thông tin owner.
-2. Kiểm tra CI run hoặc process đang giữ lock.
-3. Xác nhận run đó còn hoạt động hay đã kết thúc.
-4. Chờ tiến trình hợp lệ hoàn tất hoặc yêu cầu owner xử lý.
-5. Chỉ xem xét force-unlock khi đã xác nhận lock bị bỏ lại và process cũ không còn chạy.
+1. Read the lock ID and owner information from the error message.
+2. Check the CI run or process holding the lock.
+3. Confirm whether that run is still active or has finished.
+4. Wait for the legitimate process to finish or coordinate with the owner.
+5. Consider `force-unlock` only after confirming the lock is orphaned and the old process is no longer running.
 
-Không xóa lock object trực tiếp bằng console/storage CLI để né quy trình. Nếu cần terraform force-unlock, xác minh workspace/backend/lock ID và ghi lại lý do trong incident/change record. Force-unlock khi một apply vẫn hoạt động có thể làm hỏng state.
+Do not delete the lock object directly via console or storage CLI to bypass the workflow. If `terraform force-unlock` is needed, verify the workspace, backend, and lock ID, and record the reason in an incident or change record. Running `force-unlock` while an apply is still active can corrupt state.
 
-## 8. Tách state theo môi trường
+## 8. Separating State by Environment
 
-Một dự án có thể dùng các key khác nhau trong cùng bucket:
+A project can use different keys within the same bucket:
 
 ```text
 network/
@@ -228,7 +228,7 @@ application/
   prod/terraform.tfstate
 ```
 
-Ví dụ backend config cho staging:
+Example backend config for staging:
 
 ```hcl
 bucket       = "company-terraform-state"
@@ -238,97 +238,97 @@ encrypt      = true
 use_lockfile = true
 ```
 
-Tách key giúp state độc lập và giảm nguy cơ một lần apply vô tình tác động tới môi trường khác. Với production quan trọng, cân nhắc bucket hoặc account riêng, IAM role riêng và approval environment riêng.
+Separating keys keeps states independent and reduces the risk of an apply accidentally impacting another environment. For critical production environments, consider dedicated buckets or accounts, dedicated IAM roles, and separate approval environments.
 
-Không chọn key chỉ dựa trên tên branch. State identity phải ổn định và được ánh xạ rõ ràng tới workspace/environment.
+Do not derive keys solely from branch names. State identity must remain stable and map explicitly to a workspace/environment.
 
-## 9. Workspaces và giới hạn isolation
+## 9. Workspaces and Isolation Limits
 
-Terraform workspaces cho phép một cấu hình root module có nhiều state instance. Workspaces hữu ích khi cùng một cấu hình được lặp lại cho các môi trường tương tự.
+Terraform workspaces allow a single root module configuration to maintain multiple state instances. Workspaces are useful when the same configuration is repeated across similar environments.
 
-Tuy nhiên, workspaces không phải ranh giới bảo mật. Các workspace thường chia sẻ cùng backend configuration và quyền truy cập backend. Nếu production cần quyền, approval, retention hoặc account boundary riêng, hãy dùng backend/key/account/role được phân tách rõ ràng.
+However, workspaces are not a security boundary. Workspaces typically share the same backend configuration and backend access permissions. If production requires separate permissions, approvals, retention, or account boundaries, use clearly separated backends, keys, accounts, and roles.
 
-Không dùng workspace để che giấu việc hai môi trường có topology hoặc lifecycle rất khác nhau. Khi môi trường cần cấu hình, quyền hoặc quy trình thay đổi riêng, tách root module hoặc state có thể dễ kiểm soát hơn.
+Do not use workspaces to paper over two environments with vastly different topologies or lifecycles. When environments require distinct configurations, permissions, or change workflows, separating root modules or states is easier to control.
 
-## 10. Credentials cho backend và provider
+## 10. Credentials for Backend and Provider
 
-Backend và provider có thể cần hai tập quyền khác nhau:
+The backend and provider may require two separate permission sets:
 
-- Backend identity: đọc/ghi state và quản lý lock.
-- Provider identity: đọc và thay đổi cloud resources.
+- Backend identity: read/write state and manage locks.
+- Provider identity: read and modify cloud resources.
 
-Không nhất thiết dùng cùng một role với quyền quản trị rộng cho cả hai. Tách quyền giúp giới hạn blast radius và dễ audit.
+You do not need to use the same broad administrative role for both. Separating permissions limits blast radius and simplifies auditing.
 
-Trong CI, ưu tiên workload identity/OIDC hoặc cơ chế credential ngắn hạn của nền tảng thay vì access key dài hạn. Trust policy nên giới hạn repository, branch, workflow và environment được phép nhận role.
+In CI, prefer workload identity/OIDC or short-lived platform credentials over long-lived access keys. Trust policies should restrict which repository, branch, workflow, and environment may assume a role.
 
-Không commit credentials vào:
+Never commit credentials into:
 
-- HCL hoặc backend config.
-- .tfvars trong Git.
+- HCL or backend configs.
+- `.tfvars` files in Git.
 - Pipeline YAML.
-- Shell script hoặc command line.
-- PR comment, build log hoặc artifact công khai.
+- Shell scripts or command lines.
+- PR comments, build logs, or public artifacts.
 
-Với local development, dùng profile/credential chain được tổ chức phê duyệt. Với CI, cấp quyền theo job và thu hồi tự động khi job kết thúc.
+For local development, use an organization-approved profile or credential chain. For CI, scope permissions per job and revoke them automatically when the job finishes.
 
-## 11. Quyền truy cập tối thiểu
+## 11. Least-Privilege Access Control
 
-Tách quyền theo vai trò:
+Separate permissions by role:
 
-| Identity | Backend | Provider API | Mục đích |
+| Identity | Backend | Provider API | Purpose |
 | --- | --- | --- | --- |
-| Developer local | Có thể đọc state theo policy; thường không có quyền apply production | Read-only hoặc quyền dev | Phát triển và tạo plan phù hợp |
-| PR plan job | Đọc state và lock theo nhu cầu plan | Read-only/data-source permissions | Tạo plan để review |
-| Protected apply job | Đọc/ghi state và lock | Quyền thay đổi resource trong scope | Apply sau merge/approval |
-| Recovery operator | Quyền restore state có kiểm soát | Quyền điều tra/khôi phục cần thiết | Xử lý sự cố |
+| Local developer | Can read state per policy; usually no production apply rights | Read-only or dev permissions | Development and generating appropriate plans |
+| PR plan job | Read state and lock as required for planning | Read-only/data-source permissions | Generate plans for review |
+| Protected apply job | Read/write state and lock | Permissions to modify resources within scope | Apply after merge/approval |
+| Recovery operator | Controlled state restore permissions | Necessary investigation/recovery permissions | Incident handling |
 
-Terraform plan đôi khi cần provider read permissions và backend lock. Không giả định plan hoàn toàn không có side effect ở mọi provider/data source; hãy review data sources, external calls và policy.
+`terraform plan` sometimes requires provider read permissions and a backend lock. Do not assume `plan` is completely side-effect-free across every provider or data source; review data sources, external calls, and policies.
 
-## 12. Khởi tạo backend lần đầu
+## 12. Initial Backend Setup
 
-Quy trình ban đầu:
+Initial workflow:
 
-1. Tạo và kiểm tra bucket/backend bằng stack bootstrap.
-2. Xác minh versioning, encryption, public access block và audit.
-3. Cấp quyền backend identity theo đúng prefix.
-4. Tạo file backend config không chứa secret.
-5. Thêm backend block vào root module.
-6. Chạy terraform init -backend-config=backend/dev.hcl.
-7. Xác nhận workspace và backend identity đúng.
-8. Chạy terraform plan và review trước lần apply đầu tiên.
+1. Create and verify the bucket/backend using the bootstrap stack.
+2. Verify versioning, encryption, public access block, and auditing.
+3. Grant backend identity permissions scoped to the target prefix.
+4. Create a backend config file containing no secrets.
+5. Add the `backend` block to the root module.
+6. Run `terraform init -backend-config=backend/dev.hcl`.
+7. Confirm the workspace and backend identity are correct.
+8. Run `terraform plan` and review before the first apply.
 
-Nếu thư mục đang có local state, terraform init có thể hỏi có migrate state sang backend mới hay không. Đọc kỹ thông báo và chọn migration khi đó là mục tiêu dự kiến.
+If the directory currently has local state, `terraform init` may prompt whether to migrate state to the new backend. Read the prompt carefully and choose migration if that is the intended goal.
 
-## 13. Migrate từ local state sang remote backend
+## 13. Migrating from Local State to a Remote Backend
 
-Trước migration:
+Before migrating:
 
-- Dừng mọi apply khác cho root module.
-- Xác nhận local state là bản mới nhất.
-- Sao lưu local state vào vùng bảo vệ.
-- Xác nhận backend mới đúng bucket, key và region.
-- Xác nhận quyền ghi state và tạo lock.
-- Ghi lại workspace hiện tại.
+- Stop all other applies for the root module.
+- Confirm the local state is the latest copy.
+- Back up the local state to a protected location.
+- Verify the new backend bucket, key, and region.
+- Confirm permissions to write state and create locks.
+- Record the current workspace.
 
-Sau đó chạy:
+Then run:
 
 ```bash
 terraform init -backend-config=backend/dev.hcl -migrate-state
 ```
 
-Đọc kỹ câu hỏi xác nhận và thông báo migration. Sau khi hoàn tất:
+Carefully read the confirmation prompt and migration output. Once complete:
 
-1. Kiểm tra state trong backend.
-2. Chạy terraform state list để xác nhận resource addresses.
-3. Chạy plan để xem có thay đổi ngoài dự kiến không.
-4. Kiểm tra lock có thể được tạo và giải phóng.
-5. Chỉ dọn local state sau khi backup và migration được xác minh theo policy.
+1. Verify the state exists in the backend.
+2. Run `terraform state list` to confirm resource addresses.
+3. Run `plan` to check for unexpected changes.
+4. Verify locks can be acquired and released.
+5. Clean up local state only after backups and migration are verified per policy.
 
-terraform init -reconfigure yêu cầu CLI cấu hình lại backend mà không tự động migrate state theo cách -migrate-state thực hiện. Không dùng hai tùy chọn thay thế cho nhau; chọn theo mục tiêu và đọc hướng dẫn CLI cho phiên bản đang dùng.
+`terraform init -reconfigure` tells the CLI to reconfigure the backend without automatically migrating state the way `-migrate-state` does. Do not use these two options interchangeably; choose based on your goal and check CLI documentation for your version.
 
-## 14. Tổ chức repository cho PR workflow
+## 14. Organizing the Repository for a PR Workflow
 
-Một cấu trúc tham khảo:
+A reference structure:
 
 ```text
 terraform-network/
@@ -358,9 +358,9 @@ terraform-network/
       terraform-apply.yml
 ```
 
-Đây chỉ là một cách tổ chức. Với module có nhiều lifecycle hoặc quyền khác nhau, có thể tách thành nhiều root module/repository. Điều quan trọng là xác định rõ working directory, backend key, variable set và owner của từng state.
+This is just one way to organize files. For modules with differing lifecycles or permissions, splitting into multiple root modules or repositories may be better. What matters is clearly identifying the working directory, backend key, variable set, and owner for each state.
 
-Ví dụ .gitignore:
+Example `.gitignore`:
 
 ```gitignore
 .terraform/
@@ -374,28 +374,28 @@ override.tf.json
 *_override.tf.json
 ```
 
-Giữ .terraform.lock.hcl trong Git để pin provider selections. Không commit .terraform/, state file hoặc saved plan.
+Keep `.terraform.lock.hcl` in Git to pin provider selections. Do not commit `.terraform/`, state files, or saved plans.
 
-## 15. Pull request workflow
+## 15. Pull Request Workflow
 
-Một PR nên đi qua các bước:
+A PR should progress through these steps:
 
-1. Developer tạo branch từ nhánh được bảo vệ.
-2. Thay đổi HCL, variables, module hoặc backend config.
-3. Chạy format và validate ở local.
-4. Tạo PR với mục đích, phạm vi và rủi ro.
-5. CI chạy init, validate, policy check và plan.
-6. CI đưa plan summary an toàn vào PR.
-7. Reviewer kiểm tra create/update/replace/destroy, IAM, network, data loss và state impact.
-8. Reviewer phê duyệt và branch protection cho phép merge.
-9. Protected apply job chạy từ commit đã merge.
-10. Job báo kết quả, state và deployment evidence.
+1. Developer creates a branch from a protected branch.
+2. Modifies HCL, variables, modules, or backend configs.
+3. Runs format and validate locally.
+4. Opens a PR explaining purpose, scope, and risks.
+5. CI runs init, validate, policy checks, and plan.
+6. CI posts a safe plan summary to the PR.
+7. Reviewers inspect create/update/replace/destroy actions, IAM, networking, data loss risks, and state impact.
+8. Reviewers approve and branch protection permits merge.
+9. Protected apply job runs from the merged commit.
+10. Job reports results, state status, and deployment evidence.
 
-PR là nơi review thay đổi mong muốn trước khi thay đổi hạ tầng. Không chạy apply production tự động từ mọi branch hoặc từ mã chưa được review.
+PRs are where intended changes are reviewed before modifying infrastructure. Never run production applies automatically from arbitrary branches or unreviewed code.
 
-## 16. Kiểm tra local trước khi mở PR
+## 16. Local Checks Before Opening a PR
 
-Các lệnh thường dùng:
+Common commands:
 
 ```bash
 terraform fmt -check -recursive
@@ -404,185 +404,185 @@ terraform validate
 terraform plan -var-file=environments/dev/terraform.tfvars
 ```
 
-Terraform validate kiểm tra tính hợp lệ của cấu hình trong context đã khởi tạo provider/module. Nó không chứng minh quyền cloud, network connectivity hoặc kết quả apply.
+`terraform validate` checks configuration validity in the context of initialized providers and modules. It does not prove cloud permissions, network connectivity, or apply success.
 
-Plan cần đúng backend key và biến môi trường. Trước khi review, xác nhận CLI đang ở đúng root module, workspace và account/project.
+Plans require the right backend key and environment variables. Before reviewing, confirm the CLI is operating in the intended root module, workspace, and account/project.
 
-## 17. CI cho pull request
+## 17. CI for Pull Requests
 
-PR validation thường gồm:
+PR validation typically includes:
 
-- Checkout đúng commit.
-- Cài Terraform version đã pin.
-- Thiết lập provider credentials theo OIDC/short-lived identity.
-- Khởi tạo đúng backend và workspace.
-- Chạy terraform fmt -check.
-- Chạy terraform validate.
-- Chạy policy/security checks.
-- Chạy terraform plan -out=...
-- Tạo summary dễ review, không công khai dữ liệu nhạy cảm.
+- Checking out the exact commit.
+- Installing the pinned Terraform version.
+- Configuring provider credentials via OIDC/short-lived identity.
+- Initializing the right backend and workspace.
+- Running `terraform fmt -check`.
+- Running `terraform validate`.
+- Running policy/security checks.
+- Running `terraform plan -out=...`
+- Generating a readable summary without exposing sensitive data.
 
-Plan job cần có quyền đọc state và provider API tối thiểu. Với PR từ fork hoặc nguồn không tin cậy, không cấp secret hoặc production credentials. Có thể chỉ chạy static checks cho fork, sau đó tạo plan bằng một workflow đáng tin cậy sau khi kiểm tra source và approval.
+The plan job needs minimal state read and provider API permissions. For PRs from forks or untrusted sources, do not expose secrets or production credentials. You can run only static checks on forks, then generate plans in a trusted workflow after verifying the source and receiving approval.
 
-## 18. Saved plan và bảo vệ artifact
+## 18. Saved Plans and Artifact Protection
 
-Saved plan giúp apply đúng kế hoạch đã được tạo, nhưng file plan có thể chứa thông tin nhạy cảm và phải được bảo vệ như state.
+A saved plan ensures apply executes the exact generated plan, but plan files can contain sensitive details and must be protected like state.
 
-Nếu pipeline lưu plan artifact:
+If a pipeline stores plan artifacts:
 
-- Hạn chế người và workflow có quyền tải artifact.
-- Dùng retention ngắn theo nhu cầu.
-- Không đính kèm file plan vào PR công khai.
-- Ràng buộc artifact với commit SHA, backend key, workspace và Terraform version.
-- Không apply plan cũ sau khi cấu hình hoặc state đã thay đổi.
-- Tạo plan mới khi artifact hết hạn hoặc không còn khớp commit.
+- Restrict which users and workflows can download the artifact.
+- Use short retention periods as needed.
+- Do not attach raw plan files to public PRs.
+- Bind artifacts to commit SHA, backend key, workspace, and Terraform version.
+- Never apply an old plan after configuration or state has changed.
+- Regenerate the plan if the artifact expires or no longer matches the commit.
 
-Một số nhóm chọn chạy lại plan trong protected apply job sau merge để bảo đảm plan phản ánh commit đã merge và state hiện tại. Nhóm khác dùng saved plan đã được phê duyệt với quy trình bảo vệ artifact nghiêm ngặt. Dù chọn cách nào, phải xác định rõ reviewer đã phê duyệt plan nào và apply job sử dụng đúng plan đó.
+Some teams choose to re-run `plan` in a protected post-merge apply job to ensure the plan reflects the merged commit and current state. Others use approved saved plans with strict artifact protection. Whichever approach is chosen, it must be clear which plan reviewers approved and that the apply job executes that exact plan.
 
-Không chỉ dựa vào việc terraform show đánh dấu một thuộc tính là sensitive để coi file plan an toàn chia sẻ. Giới hạn truy cập file plan gốc và output đã render.
+Do not rely solely on `terraform show` marking an attribute as sensitive to assume a plan file is safe to share. Restrict access to both raw plan files and rendered output.
 
-## 19. Apply sau merge
+## 19. Post-Merge Apply
 
-Apply job chỉ chạy từ branch hoặc commit đã được bảo vệ. Trước apply, kiểm tra:
+The apply job must run only from a protected branch or commit. Before applying, verify:
 
-- Commit SHA là commit đã merge và đã review.
-- Backend key/workspace đúng.
-- Terraform version và provider lock file đúng.
-- Credentials đến từ trusted OIDC/environment.
-- Không có run khác đang thay đổi cùng state.
-- Required approval đã được đáp ứng.
+- The commit SHA is the merged, reviewed commit.
+- Backend key and workspace are correct.
+- Terraform version and provider lock file match.
+- Credentials come from trusted OIDC/environment bindings.
+- No other run is currently modifying the same state.
+- Required approvals have been satisfied.
 
-Có thể apply trực tiếp từ cấu hình sau khi tạo plan mới:
+You can apply directly after generating a fresh plan:
 
 ```bash
 terraform plan -out=tfplan
 terraform apply tfplan
 ```
 
-Nếu dùng saved plan được tạo trong PR, xác minh commit và state chưa thay đổi theo cách làm plan stale. Không dùng -auto-approve như cách bỏ qua branch protection hoặc approval; nếu CI dùng auto approval ở bước CLI, approval phải được thực thi ở protected environment trước đó.
+If using a saved plan generated during the PR, verify that neither commit nor state has changed in a way that makes the plan stale. Do not use `-auto-approve` as a way to bypass branch protection or approvals; if CI passes an auto-approval flag at the CLI step, human approval must be enforced beforehand via a protected environment gate.
 
-## 20. Điều phối nhiều pipeline và state
+## 20. Coordinating Multiple Pipelines and States
 
-Locking bảo vệ các thao tác cạnh tranh trên cùng state, nhưng không thay thế CI concurrency control.
+Locking protects competing operations on the same state, but does not replace CI concurrency controls.
 
-Pipeline nên:
+Pipelines should:
 
-- Chỉ cho phép một apply job đồng thời trên cùng state key.
-- Dùng concurrency group gắn với backend/workspace identity.
-- Không hủy apply job đang thực hiện một cách tùy tiện.
-- Chờ job trước hoàn tất trước khi bắt đầu apply tiếp theo.
-- Giữ các state độc lập có thể chạy song song nếu dependency cho phép.
+- Allow only one concurrent apply job per state key.
+- Use concurrency groups tied to backend/workspace identity.
+- Avoid arbitrarily canceling an in-progress apply job.
+- Wait for the prior job to finish before starting the next apply.
+- Allow independent states to run in parallel when dependencies permit.
 
-Nếu hai root module dùng hai state khác nhau nhưng cùng thay đổi một shared resource, state lock không ngăn xung đột giữa chúng. Thiết kế ownership sao cho mỗi remote resource có một state owner rõ ràng.
+If two root modules use separate states yet modify the same shared resource, state locking will not prevent conflicts between them. Design ownership so each remote resource has one clear state owner.
 
-## 21. Branch protection và approval
+## 21. Branch Protection and Approvals
 
-Nhánh triển khai chính nên yêu cầu:
+Main deployment branches should require:
 
-- Pull request thay vì push trực tiếp.
-- Một hoặc nhiều reviewer theo mức rủi ro.
-- CI required checks pass.
-- CODEOWNERS review cho backend, IAM, network hoặc production.
-- Không cho phép force push hoặc xóa nhánh bảo vệ tùy tiện.
-- Protected environment approval trước production apply.
+- Pull requests rather than direct pushes.
+- One or more reviewers scaled by risk level.
+- Passing required CI checks.
+- CODEOWNERS review for backend, IAM, network, or production changes.
+- Disallowing force pushes or arbitrary deletion of protected branches.
+- Protected environment approval prior to production apply.
 
-Các thay đổi backend, state key, IAM và encryption policy có thể ảnh hưởng mọi lần triển khai. Hãy yêu cầu reviewer có trách nhiệm với platform/security cho những file này.
+Changes to backend config, state keys, IAM, and encryption policies can affect every deployment. Require platform/security owners to review these files.
 
-## 22. Drift detection trong quy trình PR
+## 22. Drift Detection in the PR Workflow
 
-Drift xảy ra khi remote infrastructure khác cấu hình/state mong muốn do thay đổi ngoài Terraform hoặc do hệ thống khác quản lý.
+Drift occurs when remote infrastructure diverges from desired configuration/state due to changes outside Terraform or management by another system.
 
-Một scheduled plan có thể phát hiện drift:
+A scheduled plan can detect drift:
 
 ```bash
 terraform plan -detailed-exitcode
 ```
 
-Exit code thường phân biệt:
+Exit codes typically distinguish:
 
-- 0: không có thay đổi được đề xuất.
-- 1: lỗi.
-- 2: có thay đổi được đề xuất.
+- `0`: no changes proposed.
+- `1`: error.
+- `2`: changes proposed.
 
-Pipeline drift nên báo cáo và mở quy trình review; không tự động apply mọi khác biệt. Một số thay đổi ngoài Terraform có thể là emergency fix hoặc thay đổi được chủ động chấp nhận. Cần xác định owner và quyết định import, update code hay revert remote change.
+A drift pipeline should report findings and trigger a review workflow; it should not automatically apply every difference. Some out-of-band changes may be emergency fixes or intentionally accepted changes. Identify the owner and decide whether to import, update code, or revert the remote change.
 
-## 23. Xử lý lock contention
+## 23. Handling Lock Contention
 
-Nếu PR plan hoặc apply không lấy được lock:
+If a PR plan or apply cannot acquire a lock:
 
-1. Ghi lại lock ID, workspace và backend key.
-2. Kiểm tra run đang giữ lock trong CI/HCP Terraform hoặc process local.
-3. Xác định đó là plan/apply hợp lệ đang chạy hay process đã chết.
-4. Nếu job còn chạy, chờ hoàn tất.
-5. Nếu job bị treo, owner xử lý theo runbook và xác minh không còn process gọi provider.
-6. Chỉ force-unlock khi đã xác nhận lock orphaned.
-7. Chạy plan mới để đánh giá state và remote resources.
+1. Record the lock ID, workspace, and backend key.
+2. Check the run holding the lock in CI/HCP Terraform or local processes.
+3. Determine whether it is a legitimate active plan/apply or a dead process.
+4. If the job is still running, wait for it to finish.
+5. If the job is stuck, the owner follows the runbook and verifies no process is still making provider calls.
+6. Run `force-unlock` only after confirming the lock is orphaned.
+7. Run a fresh plan to assess state and remote resources.
 
-Không xóa lock file bằng thao tác storage trực tiếp để giải quyết nhanh. Việc này bỏ qua metadata và quy trình bảo vệ mà Terraform backend sử dụng.
+Do not delete lock files directly via storage operations for a quick fix. Doing so bypasses metadata and safety checks used by the Terraform backend.
 
-## 24. Phục hồi khi CI bị ngắt giữa apply
+## 24. Recovering When CI Is Interrupted Mid-Apply
 
-Nếu runner mất kết nối hoặc bị hủy trong lúc apply:
+If a runner loses connectivity or is canceled during an apply:
 
-- Không lập tức khởi chạy apply thứ hai.
-- Xác định run cũ đã kết thúc hay còn process.
-- Kiểm tra lock status và backend access.
-- Xem log provider và cloud audit event.
-- Kiểm tra remote resources thực tế.
-- Xác nhận state đã được ghi tới phiên bản nào.
-- Tạo plan mới sau khi hệ thống ổn định.
+- Do not immediately trigger a second apply.
+- Determine whether the old run finished or a process is still running.
+- Check lock status and backend access.
+- Inspect provider logs and cloud audit events.
+- Check the actual state of remote resources.
+- Confirm up to which version state was written.
+- Generate a fresh plan once the system is stable.
 
-Một provider request có thể đã thành công dù runner không nhận được response. Terraform không bảo đảm rollback mọi thay đổi đã xảy ra trước lỗi. Không force-unlock khi apply cũ vẫn có thể tiếp tục.
+A provider request may have succeeded even if the runner never received the response. Terraform does not guarantee rollback of changes made prior to a failure. Never `force-unlock` while the previous apply might still be active.
 
-## 25. Backend migration và thay đổi key
+## 25. Backend Migration and Key Changes
 
-Đổi backend hoặc state key là một thay đổi có tác động lớn. Có thể khiến Terraform nhìn thấy một state trống hoặc một state khác.
+Changing a backend or state key is a high-impact operation. It can cause Terraform to see an empty state or a completely different state.
 
-Trước migration:
+Before migrating:
 
-- Lưu bản sao state hiện tại.
-- Dừng pipeline ghi state.
-- Ghi nhận workspace, backend và key cũ.
-- Chuẩn bị backend/key mới và quyền IAM.
-- Chọn migration hoặc reconfigure đúng mục tiêu.
-- Kiểm tra resource mapping sau migration.
-- Chạy plan và review trước apply.
+- Save a backup copy of the current state.
+- Pause pipelines writing to state.
+- Record the old workspace, backend, and key.
+- Prepare the new backend/key and IAM permissions.
+- Choose migration or reconfiguration appropriate for the goal.
+- Verify resource mappings after migration.
+- Run `plan` and review before applying.
 
-Nếu đổi state key để tách environment, không copy state vào hai key rồi để cả hai tiếp tục quản lý cùng remote resources. Mỗi resource cần một owner state duy nhất.
+If changing state keys to split environments, never copy state into two keys and leave both managing the same remote resources. Each resource must have a single state owner.
 
-## 26. Những anti-pattern cần tránh
+## 26. Anti-Patterns to Avoid
 
-| Anti-pattern | Rủi ro | Cách làm phù hợp |
+| Anti-Pattern | Risk | Better Practice |
 | --- | --- | --- |
-| Commit terraform.tfstate | Lộ dữ liệu và xung đột state | Remote backend có access control |
-| Chia sẻ state qua chat/file share | Không có lock và audit đầy đủ | Backend dùng chung |
-| Tắt lock để pipeline chạy song song | Ghi state cạnh tranh | Concurrency control theo state |
-| Cấp admin cloud cho mọi PR | PR không tin cậy có thể thay đổi production | OIDC và quyền tối thiểu theo job |
-| Apply từ feature branch | Chưa qua review | Apply từ protected branch |
-| Đưa plan artifact công khai | Có thể lộ dữ liệu nhạy cảm | Artifact private, retention ngắn |
-| Dùng một state cho mọi môi trường | Blast radius lớn | State/key/account tách biệt |
-| Dùng workspace làm security boundary | Các workspace vẫn chia sẻ quyền backend | Tách identity/backend/account |
-| Xóa lock object thủ công | Có thể gây ghi state đồng thời | Xác minh owner và force-unlock có kiểm soát |
-| Tạo state mới rồi apply khi resource cũ còn | Duplicate hoặc replace ngoài ý muốn | Restore state hoặc import resource |
+| Committing `terraform.tfstate` | Data exposure and state conflicts | Remote backend with access control |
+| Sharing state via chat/file share | Lacks locking and full auditing | Shared backend |
+| Disabling locks for parallel pipelines | Competing state writes | Per-state concurrency control |
+| Granting cloud admin to every PR | Untrusted PRs could alter production | OIDC and per-job least privilege |
+| Applying from feature branches | Unreviewed changes | Apply only from protected branches |
+| Making plan artifacts public | May expose sensitive data | Private artifacts, short retention |
+| Using one state for all environments | Large blast radius | Separate states/keys/accounts |
+| Using workspaces as security boundaries | Workspaces share backend permissions | Separate identities/backends/accounts |
+| Manually deleting lock objects | Risk of concurrent state writes | Verify owner and controlled `force-unlock` |
+| Creating fresh state and applying over existing resources | Duplicates or unintended replacements | Restore state or import resources |
 
-## 27. Bài thực hành end-to-end
+## 27. End-to-End Practice Lab
 
-### Bối cảnh
+### Scenario
 
-Nhóm Platform quản lý một VPC cho môi trường dev và production. Mã Terraform nằm trong Git repository. Nhóm muốn chuyển state từ local sang S3 remote backend, bật locking và yêu cầu mọi thay đổi đi qua PR.
+The Platform team manages a VPC for dev and production environments. Terraform code resides in a Git repository. The team wants to move state from local to an S3 remote backend, enable locking, and require all changes to go through PRs.
 
-### Phần A — Bootstrap backend
+### Part A — Bootstrap Backend
 
-1. Chọn tên bucket duy nhất và region lưu state.
-2. Dùng stack bootstrap tạo bucket.
-3. Bật versioning, encryption và public access block.
-4. Thiết lập bucket policy và IAM role cho backend access.
-5. Tạo audit logging theo policy.
-6. Xác minh lockfile permissions.
+1. Choose a unique bucket name and region for storing state.
+2. Use a bootstrap stack to create the bucket.
+3. Enable versioning, encryption, and public access block.
+4. Set up the bucket policy and IAM roles for backend access.
+5. Configure audit logging per policy.
+6. Verify lockfile permissions.
 
-### Phần B — Chuyển root module sang remote state
+### Part B — Migrate Root Module to Remote State
 
-Thêm backend block:
+Add the backend block:
 
 ```hcl
 terraform {
@@ -590,7 +590,7 @@ terraform {
 }
 ```
 
-Tạo backend/dev.hcl:
+Create `backend/dev.hcl`:
 
 ```hcl
 bucket       = "company-terraform-state"
@@ -600,105 +600,105 @@ encrypt      = true
 use_lockfile = true
 ```
 
-Thực hiện:
+Execute:
 
-1. Sao lưu local state.
-2. Dừng apply khác.
-3. Chạy terraform init -backend-config=backend/dev.hcl -migrate-state.
-4. Xác minh state đã xuất hiện ở remote backend.
-5. Chạy terraform state list.
-6. Chạy plan và xác nhận không có thay đổi bất ngờ.
+1. Back up local state.
+2. Stop any other applies.
+3. Run `terraform init -backend-config=backend/dev.hcl -migrate-state`.
+4. Verify state appears in the remote backend.
+5. Run `terraform state list`.
+6. Run `plan` and confirm no unexpected changes.
 
-### Phần C — Kiểm thử locking
+### Part C — Test Locking
 
-1. Mở một terminal và chạy thao tác Terraform có thời gian đủ để giữ lock, trong môi trường lab an toàn.
-2. Trong terminal thứ hai, thử chạy một thao tác cần cùng state.
-3. Quan sát thông báo lock contention.
-4. Chờ tiến trình đầu tiên hoàn tất.
-5. Xác minh lock được giải phóng.
-6. Ghi lại hành vi và không xóa lock thủ công.
+1. Open a terminal and run a Terraform operation long enough to hold a lock, in a safe lab environment.
+2. In a second terminal, attempt an operation requiring the same state.
+3. Observe the lock contention message.
+4. Wait for the first process to finish.
+5. Verify the lock is released.
+6. Document the behavior without deleting the lock manually.
 
-Không cố tình làm hỏng state hoặc force-unlock trong bài lab thông thường.
+Do not intentionally corrupt state or run `force-unlock` in a normal lab exercise.
 
-### Phần D — Thiết lập PR workflow
+### Part D — Set Up the PR Workflow
 
-1. Tạo branch feature/add-private-subnet.
-2. Thay đổi HCL để thêm subnet và route cần thiết.
-3. Chạy terraform fmt -check, init, validate và plan.
-4. Mở PR kèm mục đích, sơ đồ tác động và plan summary.
-5. CI chạy lại các kiểm tra trên đúng commit.
-6. Reviewer xác minh CIDR, route, security group, environment và destroy/replace actions.
-7. Merge sau khi required checks và approval pass.
-8. Protected apply job chạy từ commit đã merge.
-9. Xác minh state mới, resource trên cloud và pipeline result.
+1. Create a branch `feature/add-private-subnet`.
+2. Modify HCL to add the subnet and required routes.
+3. Run `terraform fmt -check`, `init`, `validate`, and `plan`.
+4. Open a PR with purpose, impact diagram, and plan summary.
+5. CI re-runs checks on the exact commit.
+6. Reviewers verify CIDRs, routes, security groups, environment, and destroy/replace actions.
+7. Merge after required checks and approvals pass.
+8. Protected apply job runs from the merged commit.
+9. Verify new state, cloud resources, and pipeline result.
 
-### Phần E — Thử nghiệm tình huống lỗi
+### Part E — Error Scenario Exercises
 
-Trả lời và mô tả quy trình cho các tình huống:
+Answer and document the procedure for these scenarios:
 
-- Hai PR cùng thay đổi một state.
-- Một apply job bị timeout nhưng provider có thể đã tạo resource.
-- Backend lock object không thể xóa do thiếu IAM permission.
-- Developer đổi nhầm backend key.
-- Một plan artifact được tạo từ commit cũ.
-- PR đến từ fork không đáng tin cậy.
-- State hiện tại bị ghi sai nhưng remote resources vẫn còn.
+- Two PRs modify the same state concurrently.
+- An apply job times out, though the provider may already have created the resource.
+- A backend lock object cannot be deleted due to missing IAM permissions.
+- A developer accidentally changes the backend key.
+- A plan artifact was generated from an older commit.
+- A PR originates from an untrusted fork.
+- Current state was overwritten incorrectly while remote resources still exist.
 
-Với mỗi tình huống, ghi rõ người chịu trách nhiệm, bằng chứng cần thu thập và điều kiện được phép chạy plan/apply tiếp.
+For each scenario, document the responsible owner, required evidence to collect, and preconditions before running `plan`/`apply` again.
 
-## 28. Checklist review pull request
+## 28. Pull Request Review Checklist
 
-Reviewer có thể dùng checklist:
+Reviewers can use this checklist:
 
-- PR giải thích mục đích và phạm vi thay đổi.
-- Working directory, backend key và environment đúng.
-- Provider version và .terraform.lock.hcl được kiểm soát.
-- terraform fmt và terraform validate pass.
-- Plan được tạo từ commit đang review.
-- Các action create/update/replace/destroy đã được giải thích.
-- Không có resource quan trọng bị thay thế ngoài ý muốn.
-- CIDR, routing, IAM và firewall được review.
-- State/backend/lock configuration không bị đổi ngoài kế hoạch.
-- Không có secret trong source, tfvars, plan output hoặc PR comment.
+- PR explains the purpose and scope of the change.
+- Working directory, backend key, and environment are correct.
+- Provider version and `.terraform.lock.hcl` are controlled.
+- `terraform fmt` and `terraform validate` pass.
+- Plan was generated from the commit under review.
+- All create/update/replace/destroy actions are explained.
+- No critical resources are unexpectedly replaced.
+- CIDRs, routing, IAM, and firewall rules are reviewed.
+- State/backend/lock configuration is not altered unexpectedly.
+- No secrets appear in source, tfvars, plan output, or PR comments.
 - Policy/security checks pass.
-- Required reviewer và CODEOWNERS đã phê duyệt.
-- Apply job chỉ chạy từ protected branch/environment.
-- Có rollback/recovery plan cho thay đổi rủi ro cao.
+- Required reviewers and CODEOWNERS approved.
+- Apply job runs only from a protected branch/environment.
+- Rollback/recovery plan exists for high-risk changes.
 
-## 29. Bằng chứng cần lưu sau triển khai
+## 29. Post-Deployment Evidence to Retain
 
-Sau mỗi lần apply, pipeline nên lưu metadata phục vụ audit:
+After each apply, the pipeline should record audit metadata:
 
-- Repository và commit SHA.
-- PR number và reviewer approvals.
+- Repository and commit SHA.
+- PR number and reviewer approvals.
 - Terraform version.
 - Provider lock file digest.
 - Workspace/backend key.
-- CI run ID và thời điểm apply.
-- Plan/apply result và resource summary.
-- Approval record của protected environment.
-- Links tới logs và monitoring evidence.
+- CI run ID and apply timestamp.
+- Plan/apply result and resource summary.
+- Protected environment approval record.
+- Links to logs and monitoring evidence.
 
-Không lưu raw state, credentials hoặc saved plan vào nơi người không có quyền có thể tải xuống. Nếu cần giữ plan để audit, áp dụng access control, encryption và retention tương ứng.
+Do not store raw state, credentials, or saved plans where unauthorized users can download them. If plans must be retained for auditing, apply appropriate access control, encryption, and retention policies.
 
-## 30. Tự kiểm tra
+## 30. Self-Check
 
-- Vì sao Git không thể thay thế remote backend và state locking?
-- Remote backend cần những thuộc tính bảo vệ nào?
-- S3 backend lockfile cần quyền truy cập gì?
-- Vì sao backend bucket phải tồn tại trước khi terraform init?
-- Khi nào dùng terraform init -migrate-state?
-- Workspaces có phải ranh giới bảo mật không?
-- Vì sao backend identity và provider identity nên được phân biệt?
-- PR plan cần quyền gì và apply job cần quyền gì?
-- Vì sao không cấp production credential cho PR từ fork?
-- Saved plan có thể chứa thông tin nhạy cảm nào?
-- Làm thế nào xử lý lock contention an toàn?
-- Vì sao state lock không thay thế CI concurrency control?
-- Cần kiểm tra gì khi CI bị ngắt giữa apply?
-- Những bằng chứng nào cần lưu sau khi merge và apply?
+- Why can't Git replace a remote backend and state locking?
+- What protective properties does a remote backend require?
+- What permissions does an S3 backend lockfile require?
+- Why must the backend bucket exist before `terraform init`?
+- When is `terraform init -migrate-state` used?
+- Are workspaces a security boundary?
+- Why should backend identity and provider identity be separated?
+- What permissions does a PR plan need compared to an apply job?
+- Why shouldn't production credentials be granted to PRs from forks?
+- What sensitive information can a saved plan contain?
+- How do you handle lock contention safely?
+- Why doesn't state locking replace CI concurrency controls?
+- What should you inspect when CI is interrupted mid-apply?
+- What evidence should be stored after merge and apply?
 
-## Tài liệu tham khảo
+## References
 
 - Terraform backends: https://developer.hashicorp.com/terraform/language/backend
 - S3 backend: https://developer.hashicorp.com/terraform/language/backend/s3

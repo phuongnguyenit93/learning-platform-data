@@ -1,58 +1,58 @@
-# Kiến thức Git, Kubernetes, Helm, Kustomize và mạng cần chuẩn bị
+# Prerequisites in Git, Kubernetes, Helm, Kustomize, and Networking
 
-Argo CD nối nguồn cấu hình với Kubernetes bằng một vòng lặp đối soát. Để học hiệu quả, bạn cần đọc được thay đổi trong Git, hiểu tài nguyên Kubernetes, dựng được manifest từ Helm/Kustomize và xác định được đường kết nối đang gặp lỗi. Không cần trở thành chuyên gia ở mọi lĩnh vực trước khi bắt đầu, nhưng phải biết mỗi lớp chịu trách nhiệm cho việc gì.
+Argo CD connects configuration sources to Kubernetes through a reconciliation loop. To learn effectively, you need to read changes in Git, understand Kubernetes resources, render manifests from Helm/Kustomize, and identify which network connection is failing. You do not need to become an expert in every domain before starting, but you must know what each layer is responsible for.
 
-Bài học thuộc chương **Tổng quan** của module `DEVOPS_ARGO_CD`, chuẩn bị nền tảng cho Application, ApplicationSet, đồng bộ, quản lý quyền, phát hiện drift và vận hành GitOps. Mục tiêu là làm được các thao tác nhỏ có thể kiểm chứng, rồi đưa chúng vào quy trình Argo CD ở các bài tiếp theo.
+This lesson belongs to the **Overview** chapter of the `DEVOPS_ARGO_CD` module, building the foundation for Application, ApplicationSet, syncing, RBAC, drift detection, and GitOps operations. The goal is performing small, verifiable tasks first and then bringing them into Argo CD workflows in later lessons.
 
-## 1. Nhìn toàn bộ luồng trước khi học từng công cụ
+## 1. View the Whole Flow Before Studying Individual Tools
 
 ```mermaid
 flowchart LR
-    U[Người phát triển] --> G[Git: cấu hình đã commit]
-    G --> R[Dựng manifest: YAML / Helm / Kustomize]
-    R --> A[Argo CD đối chiếu và đồng bộ]
+    U[Developer] --> G[Git: committed configuration]
+    G --> R[Manifest generation: YAML / Helm / Kustomize]
+    R --> A[Argo CD compares and syncs]
     A --> K[Kubernetes API]
-    K --> W[Controller và workload]
-    W --> S[Service và đường truy cập]
+    K --> W[Controllers and workloads]
+    W --> S[Service and access path]
 ```
 
-Mỗi phần kiến thức giải quyết một câu hỏi:
+Each foundational skill answers one question:
 
-| Nền tảng | Câu hỏi cần tự trả lời | Dấu hiệu đã đủ để bắt đầu |
+| Foundation | Question to answer for yourself | Sign you are ready to start |
 |---|---|---|
-| Git | Argo CD đang đọc phiên bản cấu hình nào? | Xác định được repo, nhánh/commit và diff của một thay đổi |
-| Kubernetes | Manifest tạo tài nguyên gì và controller thực hiện thế nào? | Đọc Deployment/Service, context, namespace và events |
-| Helm | Values nào tạo ra manifest cuối cùng? | Render chart và giải thích một giá trị đầu ra |
-| Kustomize | Base/overlay thay đổi tài nguyên nào? | Build overlay và đối chiếu manifest kết quả |
-| Mạng | Thành phần nào đang kết nối đến đâu? | Tách được DNS, TCP, TLS, xác thực và đường vào dịch vụ |
+| Git | Which configuration version is Argo CD reading? | Can identify repo, branch/commit, and diff of a change |
+| Kubernetes | Which resources do manifests create and how do controllers act? | Can inspect Deployment/Service, context, namespace, and events |
+| Helm | Which values produce the final manifests? | Can render a chart and explain an output field |
+| Kustomize | Which resources do base/overlay modify? | Can build an overlay and compare resulting manifests |
+| Networking | Which component connects to where? | Can separate DNS, TCP, TLS, auth, and service ingress paths |
 
-Khi gặp sự cố, hãy đặt nó vào đúng đoạn của luồng. Repo không đọc được, manifest render sai và Pod không sẵn sàng là ba loại vấn đề khác nhau dù đều có thể xuất hiện trên cùng màn hình Argo CD.
+When troubleshooting, map the problem to the right segment of the flow. Unreadable repos, misrendered manifests, and unready Pods are three distinct classes of problems even though all three can surface on the same Argo CD screen.
 
-## 2. Git: từ thư mục đang sửa đến revision có thể triển khai
+## 2. Git: From Edited Working Files to a Deployable Revision
 
-### 2.1. Các khái niệm tối thiểu
+### 2.1. Minimum Concepts
 
-Git có working tree, vùng staging/index và các commit. Commit ghi một snapshot có định danh; branch là một tham chiếu có thể chuyển sang commit mới. Remote giúp trao đổi lịch sử với kho khác. Cần phân biệt thay đổi chỉ có trên máy với commit đã được chia sẻ đến nguồn mà Argo CD đọc. [Git Glossary](https://git-scm.com/docs/gitglossary)
+Git has a working tree, staging/index area, and commits. Commits record an identified snapshot; branches are references that can advance to new commits. Remotes exchange history with other repositories. Distinguish changes existing only on your laptop from commits pushed to the source Argo CD reads. [Git Glossary](https://git-scm.com/docs/gitglossary)
 
-Ví dụ thực tế:
+Practical example:
 
 ```text
-Bạn sửa values-dev.yaml trên laptop
+You edit values-dev.yaml on your laptop
              |
              | git add + git commit
              v
-Commit mới tồn tại trong repo local
+New commit exists in local repo
              |
-             | git push / quy trình merge của nhóm
+             | git push / team merge process
              v
-Revision mới có ở nguồn Git mà Argo CD theo dõi
+New revision exists in Git source tracked by Argo CD
 ```
 
-Lưu file chưa làm Argo CD thấy thay đổi. Commit chưa được push hoặc chưa vào nhánh được theo dõi cũng chưa trở thành đầu vào mới của Application đó.
+Saving a file does not make Argo CD see the change. Unpushed commits or commits not yet on the tracked branch do not become new inputs for that Application either.
 
-### 2.2. Đọc đúng thay đổi trước khi phát hành
+### 2.2. Reading Changes Accurately Before Release
 
-Trong một repo thực hành đã có sẵn:
+Inside an existing practice repo:
 
 ```bash
 git status --short
@@ -63,34 +63,34 @@ git diff
 git diff --cached
 ```
 
-Bạn cần giải thích được:
+You should be able to explain:
 
-- File nào chỉ mới sửa và file nào đã được stage?
-- Commit hiện tại là gì?
-- Diff thay image, replica, tài nguyên, endpoint hay quyền truy cập?
-- Thay đổi có tác động đến một môi trường hay một base dùng chung?
+- Which files are only modified and which are staged?
+- What is the current commit?
+- Does the diff change image, replicas, resources, endpoints, or access permissions?
+- Does the change impact one environment or a shared base?
 
-Khi xem remote, tránh chia sẻ URL có token nhúng. Dùng credential helper hoặc cơ chế xác thực của tổ chức; không đưa mật khẩu, private key hoặc access token vào manifest để tiện thử nghiệm.
+When inspecting remotes, avoid sharing URLs with embedded tokens. Use credential helpers or organizational authentication mechanisms; never place passwords, private keys, or access tokens in manifests for testing convenience.
 
-### 2.3. Revision phải được hiểu theo loại nguồn
+### 2.3. Revisions Must Be Understood by Source Type
 
-Trong Application dùng Git, `targetRevision` có thể chọn nhánh, tag hoặc commit. Nhánh có thể tiếp tục di chuyển; commit cụ thể giúp xác định chính xác snapshot cần đọc. Đối với chart lấy từ Helm repository, revision chọn phiên bản chart, không phải Git commit. Hãy đọc cấu hình nguồn trước khi diễn giải cùng một tên trường.
+In Git-backed Applications, `targetRevision` can select a branch, tag, or commit. Branches can continue moving; a specific commit pins the exact snapshot to read. For charts fetched from a Helm repository, revision selects the chart version, not a Git commit. Read the source configuration before interpreting the same field name.
 
-Ví dụ câu hỏi kiểm tra: “Application trỏ đến `main`, nhưng tôi vừa push vào `feature/change-probe`; vì sao cluster chưa thay đổi?” Câu trả lời cần bắt đầu ở quan hệ nguồn/revision, trước khi nghĩ đến refresh hoặc sync lại.
+Sample check question: "The Application points to `main`, yet I just pushed to `feature/change-probe`; why hasn't the cluster changed?" The answer must begin at the source/revision relationship before considering refresh or re-sync.
 
-### 2.4. Hiểu hoàn tác bằng lịch sử mới
+### 2.4. Understanding Reversion via New History
 
-`git revert` tạo commit mới đảo tác động của commit được chọn; đây là kiến thức cần có để hiểu cách đưa một thay đổi hoàn tác vào nguồn cấu hình. Không nên đánh đồng nó với việc xóa lịch sử hoặc trả trạng thái live về một phiên bản cũ. [git-revert](https://git-scm.com/docs/git-revert)
+`git revert` creates a new commit reversing the effects of a selected commit; this is essential knowledge for introducing a rollback change into the configuration source. Do not equate it with erasing history or directly returning live state to an older version. [git-revert](https://git-scm.com/docs/git-revert)
 
-Trong lab, thực hiện hoàn tác một commit nhỏ trên nhánh riêng và đọc diff của commit mới. Với commit merge hoặc thay đổi có phụ thuộc, phải hiểu nội dung đảo ngược trước khi áp dụng. Một commit hoàn tác manifest cũng không tự phục hồi dữ liệu đã bị migration thay đổi.
+In a lab, revert a small commit on a separate branch and inspect the new commit's diff. For merge commits or dependent changes, understand what is being reversed before applying. A manifest revert commit also does not restore data altered by migrations.
 
-## 3. Kubernetes: đọc tài nguyên và quan hệ điều khiển
+## 3. Kubernetes: Reading Resources and Control Relationships
 
-### 3.1. Đọc được cấu trúc manifest
+### 3.1. Reading Manifest Structure
 
-Kubernetes object thường có `apiVersion`, `kind`, `metadata` và phần mô tả cấu hình. `spec` biểu diễn trạng thái mong muốn; `status` phản ánh thông tin được hệ thống quan sát/cập nhật. Controller sử dụng mô hình này để đưa trạng thái thực tế về đích. [Objects In Kubernetes](https://kubernetes.io/docs/concepts/overview/working-with-objects/)
+Kubernetes objects typically contain `apiVersion`, `kind`, `metadata`, and configuration specifications. `spec` expresses desired state; `status` reflects system-observed/updated state. Controllers use this model to drive live state toward the target. [Objects In Kubernetes](https://kubernetes.io/docs/concepts/overview/working-with-objects/)
 
-Với một Deployment, cần chỉ được các trường sau:
+For a Deployment, point out these fields:
 
 ```yaml
 apiVersion: apps/v1
@@ -116,28 +116,28 @@ spec:
               containerPort: 80
 ```
 
-Đọc bằng lời: “Deployment `web` ở namespace `argocd-lab`, yêu cầu hai replica, tạo Pod có label `app: web`, container dùng image đã chỉ định.” Đây là cấu hình cho controller, không phải bản mô tả hai Pod có tên cố định.
+Read aloud: "Deployment `web` in namespace `argocd-lab`, requesting two replicas, creating Pods labeled `app: web`, container running the specified image." This is configuration for a controller, not a static list of two named Pods.
 
-### 3.2. Nắm chức năng của những tài nguyên thường gặp
+### 3.2. Know the Function of Common Resources
 
-| Tài nguyên/khái niệm | Điều cần biết khi học Argo CD |
+| Resource/concept | What to know when learning Argo CD |
 |---|---|
-| Namespace | Phạm vi của nhiều tài nguyên; không phải mọi tài nguyên đều thuộc namespace |
-| Deployment, ReplicaSet, Pod | Quan hệ sở hữu và rollout của workload |
-| Service | Đường truy cập ổn định đến tập backend phù hợp |
-| ConfigMap, Secret | Cách cấu hình được đưa vào workload; Secret không đồng nghĩa được phép commit plaintext |
-| Job | Công việc cần chạy đến hoàn tất, thường xuất hiện trong tác vụ triển khai |
-| ServiceAccount và RBAC | Danh tính/quyền truy cập Kubernetes API |
-| CRD và custom resource | Khai báo một loại tài nguyên mới và đối tượng của loại đó |
-| PVC | Yêu cầu lưu trữ; vòng đời dữ liệu cần xem riêng khi xóa/khôi phục ứng dụng |
+| Namespace | Scope for many resources; not all resources are namespaced |
+| Deployment, ReplicaSet, Pod | Workload ownership and rollout relationships |
+| Service | Stable access path to matching backend Pods |
+| ConfigMap, Secret | How config enters workloads; Secret does not mean plaintext commits are acceptable |
+| Job | Task running to completion, often appearing in deployment hooks |
+| ServiceAccount and RBAC | Identities and permissions for Kubernetes API access |
+| CRD and custom resource | Declares a new resource type and instances of that type |
+| PVC | Storage claim; data lifecycle needs separate review upon app deletion/recovery |
 
-Đặc biệt, phân biệt **CRD đã được cài** với **operator/controller tương ứng đang chạy**. API có thể chấp nhận một custom resource nhưng controller xử lý nó chưa hoạt động hoặc chưa có quyền cần thiết.
+In particular, distinguish **CRDs installed** from **the corresponding operator/controller running**. The API may accept a custom resource while the controller handling it is not running or lacks required permissions.
 
-### 3.3. Context, namespace và danh tính là ba dữ kiện phải biết
+### 3.3. Context, Namespace, and Identity Are Three Must-Know Facts
 
-Một kubeconfig có thể chứa nhiều cluster, người dùng và context; context chọn tổ hợp cluster, user và namespace. CLI của bạn có thể trỏ đến cluster khác với cluster đích của Application. [Organizing Cluster Access Using kubeconfig Files](https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/)
+A kubeconfig can contain multiple clusters, users, and contexts; a context selects a combination of cluster, user, and namespace. Your CLI might point to a different cluster than the Application's target cluster. [Organizing Cluster Access Using kubeconfig Files](https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/)
 
-Các lệnh đọc để tự kiểm tra:
+Inspection commands to self-verify:
 
 ```bash
 kubectl config current-context
@@ -147,13 +147,13 @@ kubectl -n argocd-lab get deployments
 kubectl auth can-i get deployments -n argocd-lab
 ```
 
-Không cần quyền quản trị toàn cluster chỉ để học đọc trạng thái ứng dụng. Kết quả `can-i` ở đây nói về danh tính kubectl hiện tại, không tự chứng minh Argo CD có cùng quyền.
+You do not need cluster-admin permissions merely to learn how to read application status. The `can-i` result here reflects the current kubectl identity, not proof that Argo CD holds identical permissions.
 
-Kubernetes RBAC sử dụng Role/ClusterRole để định nghĩa quyền và binding để gắn quyền với chủ thể. Học cách đọc `verbs`, `apiGroups`, `resources` và namespace trước khi mở rộng quyền xử lý một lỗi `Forbidden`. [Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)
+Kubernetes RBAC uses Roles/ClusterRoles to define permissions and bindings to attach them to subjects. Learn to read `verbs`, `apiGroups`, `resources`, and namespaces before widening permissions to fix a `Forbidden` error. [Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)
 
-### 3.4. Bộ lệnh điều tra cơ bản
+### 3.4. Basic Investigation Command Set
 
-Với workload thực hành đã tồn tại:
+With an existing practice workload:
 
 ```bash
 kubectl -n argocd-lab get deployments,pods,services
@@ -163,11 +163,11 @@ kubectl -n argocd-lab get events --sort-by=.metadata.creationTimestamp
 kubectl -n argocd-lab rollout status deployment/web --timeout=120s
 ```
 
-Sau khi chọn đúng Pod/container, đọc log để giải thích lỗi ứng dụng. Cần biết phân biệt lỗi scheduling, kéo image, khởi động container, readiness và Service không chọn đúng backend. Nếu chỉ nhìn “Pod chưa chạy” rồi sync lại, bạn chưa xác định được lớp lỗi.
+After picking the right Pod/container, inspect logs to explain application failures. Know how to separate scheduling errors, image pull errors, container startup failures, readiness failures, and Services failing to select backends. Merely seeing "Pod isn't running" and hitting sync again means you have not isolated the failing layer.
 
-## 4. YAML và dữ liệu cấu hình: một nền tảng nhỏ nhưng quan trọng
+## 4. YAML and Configuration Data: A Small Yet Crucial Foundation
 
-Trước khi dùng template hoặc overlay, hãy đọc chắc mapping, list, kiểu dữ liệu và thụt lề. Hai lỗi thường gặp là đặt một trường sai cấp và đổi một chuỗi thành số/boolean ngoài ý muốn.
+Before working with templates or overlays, make sure you reliably read mappings, lists, data types, and indentation. Two common mistakes are placing a field at the wrong indentation level and unintentionally turning a string into a number/boolean.
 
 ```yaml
 image:
@@ -177,26 +177,26 @@ replicaCount: 2
 featureFlag: "false"
 ```
 
-Ở ví dụ này, `replicaCount` là số; `featureFlag` là chuỗi chứa chữ `false`. Chương trình/template nhận hai kiểu dữ liệu khác nhau có thể xử lý khác nhau. Khi chart yêu cầu chuỗi, phải giữ đúng kiểu mà schema/template quy định.
+In this example, `replicaCount` is a number; `featureFlag` is a string holding the text `false`. Programs/templates receiving different data types may behave differently. When a chart expects a string, preserve the exact type required by the schema/template.
 
-Ngoài cú pháp, cần hiểu đơn vị tài nguyên như CPU/memory, label/selector và tên namespace. Một file YAML hợp lệ về cú pháp vẫn có thể sai schema Kubernetes hoặc sai ý định triển khai.
+Beyond syntax, understand resource units like CPU/memory, labels/selectors, and namespace names. A syntactically valid YAML file can still violate Kubernetes schemas or deployment intent.
 
-## 5. Helm: hiểu chart, values và manifest sau render
+## 5. Helm: Understanding Charts, Values, and Rendered Manifests
 
-### 5.1. Mức kiến thức cần đạt
+### 5.1. Target Proficiency Level
 
-Bạn cần phân biệt:
+You need to distinguish:
 
-- **Chart:** gói chứa metadata, template và các đầu vào liên quan.
-- **Values:** dữ liệu đầu vào được template sử dụng.
-- **Rendered manifests:** YAML Kubernetes thực tế sau khi xử lý chart với values.
-- **Release lifecycle của Helm:** khái niệm cần tách khỏi cách Argo CD quản lý ứng dụng.
+- **Chart:** package containing metadata, templates, and related inputs.
+- **Values:** input data consumed by templates.
+- **Rendered manifests:** actual Kubernetes YAML after processing the chart with values.
+- **Helm release lifecycle:** concept to keep separate from how Argo CD manages applications.
 
-Argo CD dùng Helm để dựng chart thành manifest bằng `helm template`; vòng đời ứng dụng được Argo CD quản lý. Vì vậy, không nên dùng lịch sử `helm list` như bằng chứng đầy đủ về Application mà Argo CD triển khai từ chart. [Argo CD Helm](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/)
+Argo CD uses Helm to render charts into manifests via `helm template`; application lifecycle is managed by Argo CD. Therefore, do not use `helm list` history as complete evidence of Applications deployed by Argo CD from charts. [Argo CD Helm](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/)
 
-### 5.2. Tự render một chart tối thiểu
+### 5.2. Rendering a Minimal Chart Locally
 
-Bài tập này chỉ dựng cấu hình trên máy, chưa triển khai vào cluster. Tạo một thư mục thực hành riêng:
+This exercise only builds configurations locally without deploying to a cluster. Create a separate practice directory:
 
 ```text
 preflight-lab/
@@ -245,30 +245,30 @@ data:
   MESSAGE: {{ .Values.message | quote }}
 ```
 
-Tại `preflight-lab`, chạy:
+Inside `preflight-lab`, run:
 
 ```bash
 helm lint ./charts/preflight
 helm template preflight ./charts/preflight --namespace argocd-lab -f ./charts/preflight/values-dev.yaml
 ```
 
-Tìm trong kết quả: tên `preflight-info`, namespace `argocd-lab`, `ENVIRONMENT: "dev"` và message dành cho dev. Sau đó thay một giá trị trong `values-dev.yaml`, render lại và giải thích đúng trường đầu ra bị đổi.
+Verify in the output: name `preflight-info`, namespace `argocd-lab`, `ENVIRONMENT: "dev"`, and the dev message. Next, change a value in `values-dev.yaml`, re-render, and explain exactly which output field changed.
 
-`helm template` dựng template cục bộ; việc render thành công không bao gồm mọi kiểm tra phía Kubernetes server, chẳng hạn cluster có hỗ trợ API đó không. Đây là bước kiểm tra đầu ra, chưa phải xác nhận ứng dụng triển khai được. [Helm template](https://helm.sh/docs/helm/helm_template/)
+`helm template` renders templates locally; successful rendering does not cover Kubernetes server-side checks, such as whether the cluster supports that API. It is an output verification step, not proof the application can deploy. [Helm template](https://helm.sh/docs/helm/helm_template/)
 
-### 5.3. Những điều cần biết thêm khi chuyển sang Argo CD
+### 5.3. Additional Details When Moving to Argo CD
 
-Đọc được thứ tự ghi đè values, phiên bản chart và dependency. Nếu nhiều nguồn values cùng đặt một key, phải biết nguồn nào thắng. Trong Argo CD, các tầng `parameters`, `valuesObject`, `values`, `valueFiles` và values mặc định của chart có mức ưu tiên khác nhau. [Argo CD Helm Value Precedence](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#helm-value-precedence)
+Understand value override precedence, chart versions, and dependencies. If multiple values sources set the same key, know which one wins. In Argo CD, `parameters`, `valuesObject`, `values`, `valueFiles`, and default chart values carry different precedence levels. [Argo CD Helm Value Precedence](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#helm-value-precedence)
 
-Khi kết quả local khác Argo CD, đối chiếu đúng chart/revision, release name, namespace, values, tham số, capabilities và phiên bản công cụ. Đừng kết luận một values file là “không có tác dụng” trước khi kiểm tra nguồn ghi đè nó.
+When local output differs from Argo CD, cross-check exact chart/revision, release name, namespace, values, parameters, capabilities, and tool versions. Never conclude a values file "has no effect" before checking which source overrides it.
 
-## 6. Kustomize: đọc base, overlay và đầu ra cuối cùng
+## 6. Kustomize: Reading Base, Overlays, and Final Output
 
-Kustomize kết hợp các tài nguyên rồi áp dụng tùy biến qua `kustomization.yaml`. Bạn cần đọc được `resources`, namespace, tên tài nguyên, thay image và patches. `kubectl kustomize` cho phép dựng và xem đầu ra của một thư mục kustomization. [Kubernetes: Declarative Management Using Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/)
+Kustomize combines resources and applies customizations via `kustomization.yaml`. You must be able to read `resources`, namespaces, resource names, image replacements, and patches. `kubectl kustomize` lets you build and inspect the output of a kustomization directory. [Kubernetes: Declarative Management Using Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/)
 
-### 6.1. Bài tập base và overlay độc lập
+### 6.1. Standalone Base and Overlay Exercise
 
-Trong `preflight-lab`, thêm nhánh thư mục khác với chart:
+Inside `preflight-lab`, add a directory branch separate from the chart:
 
 ```text
 deploy/
@@ -320,84 +320,84 @@ patches:
         value: dev
 ```
 
-Chạy:
+Run:
 
 ```bash
 kubectl kustomize ./deploy/base
 kubectl kustomize ./deploy/overlays/dev
 ```
 
-Đầu ra overlay cần có ConfigMap tên `dev-runtime-info`, namespace `argocd-lab` và `ENVIRONMENT: dev`. So sánh với base để chỉ ra tác động của từng cấu hình.
+Overlay output should show a ConfigMap named `dev-runtime-info`, namespace `argocd-lab`, and `ENVIRONMENT: dev`. Compare against base to point out the effect of each setting.
 
-### 6.2. Hiểu đúng quan hệ với Helm
+### 6.2. Properly Understanding the Relationship with Helm
 
-| Câu hỏi | Helm trong bài tập | Kustomize trong bài tập |
+| Question | Helm in the exercise | Kustomize in the exercise |
 |---|---|---|
-| Đầu vào chính | Chart và values | Tài nguyên base và kustomization |
-| Cách diễn đạt thay đổi | Template sử dụng dữ liệu values | Biến đổi/patch tài nguyên |
-| Bước cần kiểm tra | Render manifest | Build manifest |
-| Kết quả đem đối chiếu | YAML Kubernetes sau render | YAML Kubernetes sau build |
+| Primary inputs | Chart and values | Base resources and kustomization |
+| How changes are expressed | Templates using values data | Resource transformations/patches |
+| Step to verify | Render manifests | Build manifests |
+| Output reconciled | Rendered Kubernetes YAML | Built Kubernetes YAML |
 
-Hai bài tập là hai nguồn độc lập. Đừng mặc định Argo CD sẽ tự chạy Helm rồi Kustomize nối tiếp chỉ vì repo chứa cả hai thư mục. Trong bài thực hành tiếp theo, Application phải chọn đúng nguồn/đường dẫn và cơ chế dựng mong muốn.
+The two exercises are independent sources. Do not assume Argo CD automatically runs Helm followed by Kustomize just because a repo holds both directories. In upcoming labs, the Application must select the desired source/path and build mechanism.
 
-Khi dùng bản Kustomize riêng so với bản tích hợp trong kubectl hoặc repo-server, có thể gặp khác biệt phiên bản/tính năng. Ghi lại công cụ đã dùng và đối chiếu khi một patch chỉ hoạt động trên máy cá nhân.
+When using a standalone Kustomize binary versus the version embedded in kubectl or repo-server, version/feature discrepancies can occur. Record which tool was used and compare when a patch only works on a personal machine.
 
-## 7. Mạng: luôn xác định nguồn kết nối và đích kết nối
+## 7. Networking: Always Identify Connection Source and Destination
 
-### 7.1. Các đường kết nối không thể thay thế cho nhau
+### 7.1. Non-Interchangeable Connection Paths
 
-| Nguồn → đích | Mục đích | Ví dụ điều kiện cần |
+| Source → destination | Purpose | Example prerequisites |
 |---|---|---|
-| Laptop/browser/CLI → Argo CD API/UI | Xem trạng thái và yêu cầu thao tác | DNS, TLS, đường truy cập và đăng nhập |
-| Thành phần đọc nguồn của Argo CD → Git/Helm/OCI registry | Lấy nguồn/đầu vào triển khai | Egress, proxy, CA và credential phù hợp |
-| Argo CD controller → Kubernetes API đích | Đọc và thay đổi tài nguyên | Endpoint API, kết nối, danh tính và quyền |
-| Node/container runtime → container registry | Kéo image workload | DNS, network và image pull credential |
-| Client → Service/Ingress/backend | Sử dụng ứng dụng | Route, port, selector, readiness và chính sách mạng |
+| Laptop/browser/CLI → Argo CD API/UI | View status and trigger operations | DNS, TLS, routing path, and login |
+| Argo CD source reader → Git/Helm/OCI registry | Fetch deployment sources/inputs | Egress, proxy, CA, and proper credentials |
+| Argo CD controller → target Kubernetes API | Read and modify resources | API endpoint, connectivity, identity, and permissions |
+| Node/container runtime → container registry | Pull workload images | DNS, network, and image pull credentials |
+| Client → Service/Ingress/backend | Consume application | Routes, ports, selectors, readiness, and network policies |
 
-Bạn clone được repo trên laptop chỉ chứng minh đường từ laptop đang hoạt động. Repo-server trong cluster có DNS, proxy, CA, credential và chính sách egress riêng. Tương tự, vào được giao diện Argo CD không chứng minh controller kết nối được API của cluster đích.
+Cloning a repo on your laptop only proves the path from your laptop works. The repo-server inside the cluster has its own DNS, proxy, CA, credentials, and egress policies. Likewise, reaching the Argo CD UI does not prove the controller can reach the target cluster's API.
 
-### 7.2. Các khái niệm cần hiểu
+### 7.2. Concepts to Understand
 
-- **DNS:** chuyển tên thành địa chỉ, phụ thuộc nơi thực hiện truy vấn.
-- **TCP/port:** xác định dịch vụ nghe ở đâu và đường mạng có đến được không.
-- **TLS:** bảo vệ kết nối và xác minh danh tính server theo certificate, hostname, CA.
-- **HTTP/gRPC/SSH:** các giao thức có thể xuất hiện trên những đường kết nối khác nhau.
-- **Proxy, firewall, NetworkPolicy:** có thể giới hạn đường vào/ra dù ứng dụng cấu hình đúng.
-- **Authentication và authorization:** kết nối được chưa có nghĩa đã xác thực hoặc được quyền thực hiện thao tác.
+- **DNS:** translates names to addresses, depending on where the query originates.
+- **TCP/port:** identifies where a service listens and whether the network path reaches it.
+- **TLS:** secures connections and verifies server identity via certificates, hostnames, and CAs.
+- **HTTP/gRPC/SSH:** protocols that may appear across different connection paths.
+- **Proxies, firewalls, NetworkPolicy:** can block ingress/egress paths even when application configuration is valid.
+- **Authentication and authorization:** network reachability does not imply valid identity or permission to perform operations.
 
-Không mặc định Kubernetes API luôn dùng một port cố định; đọc endpoint cấu hình thực tế. Với Git, phân biệt URL HTTPS và SSH vì cơ chế credential, xác minh server và đường mạng có thể khác.
+Do not assume Kubernetes APIs always use one fixed port; read the configured endpoint. For Git, distinguish HTTPS and SSH URLs because credential mechanisms, server verification, and network paths differ.
 
-### 7.3. Service, port và DNS nội bộ
+### 7.3. Services, Ports, and Internal DNS
 
-Service có thể dùng selector để chọn backend; `port` là cổng phục vụ ở Service và `targetPort` chỉ cổng phía Pod. `containerPort` trong manifest không tự tạo Service hay tự công bố ứng dụng ra Internet. [Kubernetes Service](https://kubernetes.io/docs/concepts/services-networking/service/)
+Services can use selectors to pick backends; `port` is the Service port and `targetPort` points to the Pod port. `containerPort` in a manifest does not automatically create a Service or expose an application to the Internet. [Kubernetes Service](https://kubernetes.io/docs/concepts/services-networking/service/)
 
-Ví dụ:
+Example:
 
 ```text
 Client -> Service web:80 -> Pod:8080
             port=80         targetPort=8080
 ```
 
-Nếu ứng dụng thực sự nghe ở `8080` nhưng Service chuyển đến `80`, Git và cluster vẫn có thể khớp đúng cấu hình sai đó. Vì vậy, đọc manifest phải đi cùng hiểu biết về tiến trình ứng dụng.
+If the application actually listens on `8080` while the Service forwards to `80`, Git and the cluster can happily match that broken configuration. Therefore, reading manifests must go alongside understanding the application process.
 
-Trong cấu hình DNS Kubernetes thông thường, một Service có thể được gọi theo tên và namespace, chẳng hạn `web.argocd-lab.svc.<cluster-domain>`. Tên ngắn có cách tìm kiếm phụ thuộc namespace và DNS configuration; không mặc định cluster domain luôn giống nhau. [Kubernetes DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/)
+In standard Kubernetes DNS setups, a Service can be addressed by name and namespace, such as `web.argocd-lab.svc.<cluster-domain>`. Short-name resolution depends on namespace and DNS configuration; do not assume every cluster domain is identical. [Kubernetes DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/)
 
-### 7.4. Đọc triệu chứng theo lớp
+### 7.4. Reading Symptoms by Layer
 
-| Triệu chứng | Hướng điều tra đầu tiên | Chưa thể kết luận |
+| Symptom | First investigation direction | Cannot conclude yet |
 |---|---|---|
-| Không phân giải được hostname | DNS từ đúng nguồn kết nối | Server đích đã dừng hoạt động |
-| Kết nối timeout | Route, firewall, proxy, egress, endpoint | Chắc chắn token sai |
-| Certificate/hostname không được tin cậy | CA, certificate chain, hostname, thời hạn | Cần tắt TLS verification |
-| `401`/`403` hoặc `Forbidden` | Danh tính và quyền của bên đang gọi | Mọi thành phần đều mất kết nối mạng |
-| `ImagePullBackOff` | Registry, image reference, credential và mạng từ node | Repo Git không truy cập được |
-| Service không có backend sẵn sàng | Selector, label, readiness, EndpointSlice | Argo CD cần cài lại |
+| Cannot resolve hostname | DNS from the exact connection source | Target server is down |
+| Connection timeout | Route, firewall, proxy, egress, endpoint | Token is definitely wrong |
+| Untrusted certificate/hostname | CA, certificate chain, hostname, expiration | Need to disable TLS verification |
+| `401`/`403` or `Forbidden` | Caller identity and permissions | All components lost network connectivity |
+| `ImagePullBackOff` | Registry, image reference, credentials, node network | Git repo is unreachable |
+| Service has no ready backends | Selectors, labels, readiness, EndpointSlices | Argo CD needs reinstalling |
 
-Các gợi ý là điểm bắt đầu, không phải chẩn đoán tuyệt đối. Ví dụ, proxy trung gian cũng có thể trả mã HTTP; phải xác định phản hồi do thành phần nào tạo ra.
+These hints are starting points, not absolute diagnoses. For instance, an intermediate proxy can also return HTTP status codes; determine which component generated the response.
 
-## 8. Chuẩn bị công cụ và kiểm chứng năng lực
+## 8. Preparing Tools and Verifying Readiness
 
-Ghi lại phiên bản công cụ của môi trường học:
+Record the tool versions in your learning environment:
 
 ```bash
 git --version
@@ -405,30 +405,30 @@ kubectl version --client
 helm version
 ```
 
-Nếu dùng binary Kustomize riêng, thêm `kustomize version`; nếu đã có Argo CD CLI, kiểm tra phiên bản client theo tùy chọn mà CLI đang cài hỗ trợ. Chọn công cụ tương thích với môi trường khóa học và repo-server thực tế; không thay toàn bộ công cụ lên bản mới chỉ để khắc phục một lỗi chưa xác định.
+If using a standalone Kustomize binary, add `kustomize version`; if Argo CD CLI is already installed, check client version using the flag supported by that CLI. Pick tools compatible with your course environment and real repo-server; do not upgrade every tool to latest just to chase an undiagnosed error.
 
-Các bài tập render trong bài không yêu cầu truy cập cluster. Các lệnh `kubectl get`, `describe`, `logs`, `auth can-i` cần kubeconfig và quyền phù hợp. Khi chưa có cluster, có thể hoàn thành phần Git và render trước, rồi thực hành phần quan sát tài nguyên ở môi trường lab được cung cấp.
+The rendering exercises in this lesson require no cluster access. Commands like `kubectl get`, `describe`, `logs`, and `auth can-i` require a kubeconfig and appropriate permissions. If no cluster is available yet, complete the Git and rendering portions first, then practice resource inspection in the provided lab environment.
 
-### Bài kiểm tra đầu vào đề xuất
+### Suggested Readiness Check
 
-| Thử thách | Kết quả cần trình bày |
+| Challenge | Expected output to present |
 |---|---|
-| Sửa một cấu hình nhỏ trên nhánh lab | Commit, diff và giải thích phạm vi tác động |
-| Render chart với values dev | Chỉ ra name, namespace và dữ liệu ConfigMap cuối cùng |
-| Build overlay dev | Chỉ ra khác biệt với base và patch tạo ra khác biệt đó |
-| Đọc một Deployment đang chạy | Namespace, image, replica mong muốn/khả dụng và conditions |
-| Đọc một Service | Selector, label backend, port và targetPort |
-| Phân tích lỗi kết nối giả định | Nêu nguồn, đích, lớp lỗi và bằng chứng cần lấy tiếp |
+| Make a small config edit on a lab branch | Commit, diff, and explanation of impact scope |
+| Render chart with dev values | Identify final ConfigMap name, namespace, and data |
+| Build dev overlay | Identify differences from base and the patch producing them |
+| Inspect a running Deployment | Namespace, image, desired/available replicas, and conditions |
+| Inspect a Service | Selector, backend labels, port, and targetPort |
+| Analyze a hypothetical connection failure | Name source, destination, failure layer, and next evidence to collect |
 
-Tiêu chí là giải thích được đầu ra bằng cấu hình đầu vào, không chỉ chạy lệnh không báo lỗi.
+The criterion is explaining outputs via configuration inputs, not merely running commands without errors.
 
-## 9. Những nhầm lẫn cần giải quyết trước khi chuyển bài
+## 9. Misconceptions to Clear Before Moving On
 
-- **“Sửa file trên máy là đã đổi desired state của Argo CD.”** Cần xem commit có ở đúng nguồn/revision mà Application đang đọc chưa.
-- **“Kubectl của tôi đọc được thì Argo CD có cùng quyền.”** Hai bên có thể dùng danh tính và đường kết nối khác nhau.
-- **“Render thành công là Kubernetes sẽ triển khai thành công.”** API schema, quyền, admission, quota và khả năng chạy workload còn phải được kiểm chứng.
-- **“Có chart nghĩa là dùng Helm CLI để quản lý cùng ứng dụng.”** Cần thống nhất bên sở hữu vòng đời tài nguyên, tránh nhiều công cụ ghi đè nhau.
-- **“Overlay dev không ảnh hưởng prod vì tên thư mục là dev.”** Phạm vi thật phụ thuộc resources/patches và Application nào sử dụng đầu ra đó.
-- **“Mở được UI là mọi mạng đã ổn.”** Phải kiểm tra từng đường kết nối từ đúng nơi.
+- **"Editing a file locally already changed Argo CD's desired state."** Check whether the commit is in the exact source/revision the Application reads.
+- **"If my kubectl can read it, Argo CD has the same permissions."** The two may use different identities and network paths.
+- **"Rendering succeeded means Kubernetes will deploy it successfully."** API schemas, permissions, admission, quotas, and workload execution still need verification.
+- **"Having a chart means using Helm CLI to manage the same app."** Agree on which tool owns resource lifecycles to avoid multiple tools overwriting each other.
+- **"The dev overlay won't affect prod because the folder is named dev."** True scope depends on resources/patches and which Applications consume that output.
+- **"If the UI opens, all networking is fine."** Verify each connection path from its actual source.
 
-Bạn đã sẵn sàng học Argo CD khi có thể nối bốn dữ kiện: **revision nào tạo manifest nào, manifest tác động tài nguyên nào, danh tính nào thực hiện và đường kết nối nào cần hoạt động**. Nền tảng này giúp việc học Application, tự đồng bộ, drift và xử lý sự cố có nguyên nhân rõ ràng thay vì dựa vào thao tác thử lại.
+You are ready to learn Argo CD when you can connect four facts: **which revision generates which manifests, which resources those manifests affect, which identity executes, and which network paths must work**. This foundation makes learning Applications, automated sync, drift, and troubleshooting cause-driven rather than trial-and-error.

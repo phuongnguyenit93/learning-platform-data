@@ -1,20 +1,20 @@
-# Namespace, URI, prefix và tên đầy đủ QName
+# Namespaces, URIs, Prefixes, and Qualified Names (QName)
 
-Trong **Spring Web Services (Spring-WS)**, một thông điệp SOAP được định tuyến và kiểm tra dựa trên cấu trúc XML của nó. Tên phần tử như `CreateOrderRequest` chỉ là một phần của danh tính: hệ thống còn cần biết phần tử thuộc **namespace** nào. Hiểu đúng namespace, URI, prefix và **QName** là nền tảng để thiết kế XSD/WSDL theo hướng **contract-first**, ánh xạ JAXB và tránh lỗi tích hợp khi hai bên dùng các prefix khác nhau.
+In **Spring Web Services (Spring-WS)**, a SOAP message is routed and validated based on its XML structure. An element name like `CreateOrderRequest` is only part of its identity: the system also needs to know which **namespace** the element belongs to. Understanding namespaces, URIs, prefixes, and **QNames** properly is foundational to designing **contract-first** XSD/WSDL, configuring JAXB mappings, and avoiding integration bugs when two parties use different prefixes.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao hai phần tử cùng tên cục bộ vẫn có thể là hai phần tử khác nhau.
-- Phân biệt namespace URI, prefix, local name, QName và cách viết `{namespaceURI}localName`.
-- Xác định namespace của phần tử, thuộc tính và giá trị QName khi đọc XML.
-- Đối chiếu QName trong payload SOAP, khai báo XSD/WSDL, JAXB và `@PayloadRoot` của Spring-WS.
-- Nhận diện lỗi namespace thường gặp và kiểm tra thông điệp từ phía client đến endpoint.
+- Explain why two elements with the same local name can still be two distinct elements.
+- Distinguish namespace URI, prefix, local name, QName, and the `{namespaceURI}localName` notation.
+- Determine the namespace of elements, attributes, and QName values when reading XML.
+- Reconcile QNames across SOAP payloads, XSD/WSDL declarations, JAXB, and Spring-WS `@PayloadRoot`.
+- Identify common namespace errors and trace messages from client to endpoint.
 
-## 1. Vì sao XML cần namespace?
+## 1. Why Does XML Need Namespaces?
 
-Giả sử doanh nghiệp tích hợp hệ thống bán hàng và kho vận. Cả hai đều dùng tên `id`, nhưng một bên muốn nói mã đơn hàng, bên kia muốn nói mã kiện hàng:
+Suppose an enterprise integrates a sales system and a warehouse system. Both use the name `id`, but one means an order ID while the other means a package ID:
 
 ```xml
 <order>
@@ -26,24 +26,24 @@ Giả sử doanh nghiệp tích hợp hệ thống bán hàng và kho vận. C�
 </parcel>
 ```
 
-Trong ví dụ đơn giản này, cha của phần tử giúp người đọc suy luận ý nghĩa. Tuy nhiên, khi nhiều hệ thống cùng chia sẻ payload, chỉ dựa vào tên `id` hoặc `status` không đủ để xác định phần tử theo hợp đồng XML. Namespace cung cấp một không gian tên để tránh va chạm.
+In this simple example, the parent element helps a human reader infer the meaning. However, when multiple systems share payloads, relying solely on names like `id` or `status` is not enough to identify an element in an XML contract. Namespaces provide a naming scope to prevent collisions.
 
 ```xml
 <ord:id xmlns:ord="https://example.org/contracts/order/v1">ORD-1024</ord:id>
 <ship:id xmlns:ship="https://example.org/contracts/shipping/v1">PKG-8899</ship:id>
 ```
 
-Hai phần tử đều có **local name** là `id`, nhưng có **namespace URI** khác nhau, nên chúng có **QName** khác nhau.
+Both elements have the **local name** `id`, but different **namespace URIs**, so they have different **QNames**.
 
-Về mặt danh tính, một tên phần tử có namespace được xác định bằng cặp:
+In terms of identity, a namespaced element name is determined by the pair:
 
 **(namespace URI, local name)**
 
-Prefix chỉ là cách viết ngắn trong tài liệu XML. Nó không tham gia quyết định hai tên có bằng nhau hay không.
+The prefix is only a shorthand notation inside an XML document. It plays no part in deciding whether two names are equal.
 
-## 2. Phân biệt namespace URI, prefix, local name và QName
+## 2. Distinguishing Namespace URI, Prefix, Local Name, and QName
 
-Xem đoạn XML sau:
+Consider the following XML snippet:
 
 ```xml
 <ord:CreateOrderRequest
@@ -52,29 +52,29 @@ Xem đoạn XML sau:
 </ord:CreateOrderRequest>
 ```
 
-| Khái niệm | Giá trị trong ví dụ | Vai trò |
+| Concept | Value in Example | Role |
 |---|---|---|
-| **Namespace URI** | `https://example.org/contracts/order/v1` | Định danh không gian tên của hợp đồng. |
-| **Prefix** | `ord` | Bí danh được khai báo bằng `xmlns:ord`, dùng để viết gọn trong phạm vi XML. |
-| **Local name** | `CreateOrderRequest` | Phần tên nằm sau dấu `:`, hoặc toàn bộ tên nếu không có prefix. |
-| **QName trong XML** | `ord:CreateOrderRequest` | Tên có prefix được phân giải theo các khai báo namespace đang có hiệu lực. |
-| **Tên mở rộng (expanded name)** | `{https://example.org/contracts/order/v1}CreateOrderRequest` | Cách trình bày rõ cặp URI và local name, thường thấy trong thư viện Java và thông báo lỗi. |
+| **Namespace URI** | `https://example.org/contracts/order/v1` | Identifies the namespace of the contract. |
+| **Prefix** | `ord` | An alias declared via `xmlns:ord`, used for concise writing within the XML scope. |
+| **Local name** | `CreateOrderRequest` | The name after the `:` character, or the entire name if no prefix is present. |
+| **QName in XML** | `ord:CreateOrderRequest` | A prefixed name resolved against the namespace declarations currently in scope. |
+| **Expanded name** | `{https://example.org/contracts/order/v1}CreateOrderRequest` | Explicit representation of the URI and local name pair, commonly seen in Java libraries and error messages. |
 
-**Namespace URI không nhất thiết là URL truy cập được.** Một URI dạng `https://...` có thể trông giống địa chỉ web, nhưng XML dùng nó làm định danh, không yêu cầu máy chủ trả về tài liệu tại địa chỉ ấy. URI dạng `urn:...` cũng hợp lệ nếu hệ thống cùng thống nhất sử dụng.
+**A namespace URI does not have to be a reachable URL.** A URI starting with `https://...` may look like a web address, but XML uses it purely as an identifier and does not require a server to serve a document at that address. URIs in the `urn:...` form are equally valid if systems agree to use them.
 
-Cần phân biệt ba thứ dễ bị nhầm:
+You should distinguish three things that are often confused:
 
-- **Namespace URI**: danh tính logic của nhóm tên XML.
-- **Endpoint URL**: địa chỉ mạng mà SOAP client gửi HTTP request, chẳng hạn `https://api.example.org/ws`.
-- **Đường dẫn schema**: vị trí tệp XSD để công cụ tải và kiểm tra hợp đồng, chẳng hạn `schemas/order-v1.xsd`.
+- **Namespace URI**: the logical identity of a group of XML names.
+- **Endpoint URL**: the network address to which a SOAP client sends an HTTP request, such as `https://api.example.org/ws`.
+- **Schema path**: the location of an XSD file for tools to load and validate the contract, such as `schemas/order-v1.xsd`.
 
-Chúng có thể liên quan trong một dự án nhưng không thay thế cho nhau. Đổi endpoint URL không bắt buộc đổi namespace; ngược lại, đổi namespace URI có thể làm thay đổi QName trong payload và phá vỡ tương thích dù tên các phần tử giữ nguyên.
+They may be related within a project, but they are not interchangeable. Changing the endpoint URL does not require changing the namespace; conversely, changing the namespace URI changes the QNames in the payload and breaks compatibility even if element names remain the same.
 
-Namespace URI cần được so khớp chính xác. Ví dụ `https://example.org/contracts/order/v1` và `https://example.org/contracts/order/v1/` là hai chuỗi định danh khác nhau.
+Namespace URIs must match exactly. For example, `https://example.org/contracts/order/v1` and `https://example.org/contracts/order/v1/` are two different identifier strings.
 
-## 3. Prefix là bí danh có phạm vi, không phải định danh cố định
+## 3. A Prefix Is a Scoped Alias, Not a Fixed Identifier
 
-Hai tài liệu dưới đây biểu diễn cùng tên mở rộng của phần tử gốc:
+The two documents below represent the exact same expanded name for the root element:
 
 ```xml
 <ord:CreateOrderRequest
@@ -90,17 +90,17 @@ Hai tài liệu dưới đây biểu diễn cùng tên mở rộng của phần 
 </x:CreateOrderRequest>
 ```
 
-Vì `ord` và `x` đều trỏ đến cùng URI, hai phần tử gốc có cùng QName ở dạng mở rộng. SOAP endpoint tuân theo hợp đồng namespace sẽ xử lý chúng như cùng loại thông điệp.
+Because both `ord` and `x` point to the same URI, the two root elements have the same expanded QName. A SOAP endpoint adhering to the namespace contract will treat them as the same message type.
 
-Quy tắc quan trọng:
+Important rules:
 
-1. Prefix được khai báo bằng `xmlns:tenPrefix="namespaceURI"`; dùng prefix chưa khai báo khiến tài liệu XML không hợp lệ theo XML Namespaces.
-2. Khai báo có hiệu lực trên phần tử chứa nó và các phần tử con, trừ khi bị khai báo lại trong phạm vi con.
-3. Cùng prefix có thể được gán URI khác ở một phạm vi con; khi đó ý nghĩa QName cũng thay đổi.
-4. Các prefix như `xml` và `xmlns` có quy tắc dành riêng của chuẩn; không tự dùng chúng cho namespace nghiệp vụ.
-5. Prefix `tns` trong ví dụ XSD/WSDL chỉ là quy ước viết tắt của “this namespace”, không phải từ khóa đặc biệt.
+1. A prefix is declared via `xmlns:prefixName="namespaceURI"`; using an undeclared prefix makes the XML document invalid under XML Namespaces.
+2. A declaration is in scope on the element containing it and its descendants, unless redeclared in a child scope.
+3. The same prefix can be bound to a different URI in a child scope, which changes its QName meaning there.
+4. Prefixes such as `xml` and `xmlns` have reserved rules in the specification; do not repurpose them for business namespaces.
+5. The prefix `tns` in XSD/WSDL examples is merely a convention standing for "this namespace", not a special keyword.
 
-Ví dụ cần đọc cẩn thận phạm vi:
+Example requiring careful scope reading:
 
 ```xml
 <root xmlns:a="urn:example:orders">
@@ -111,11 +111,11 @@ Ví dụ cần đọc cẩn thận phạm vi:
 </root>
 ```
 
-Hai thẻ `a:id` ở hai phạm vi có tên mở rộng khác nhau. Không thể kết luận cùng QName chỉ vì nhìn thấy cùng prefix và local name.
+The two `a:id` tags in the two scopes have different expanded names. You cannot conclude two elements share the same QName just because you see the same prefix and local name.
 
-## 4. Default namespace và điểm khác biệt giữa phần tử với thuộc tính
+## 4. Default Namespace and Differences Between Elements and Attributes
 
-Khai báo `xmlns="..."` thiết lập **default namespace** cho tên **phần tử không có prefix** trong phạm vi đó:
+A declaration `xmlns="..."` sets the **default namespace** for **unprefixed element names** within that scope:
 
 ```xml
 <CreateOrderRequest xmlns="https://example.org/contracts/order/v1">
@@ -123,12 +123,12 @@ Khai báo `xmlns="..."` thiết lập **default namespace** cho tên **phần t�
 </CreateOrderRequest>
 ```
 
-Ở đây cả `CreateOrderRequest` và `orderId` đều thuộc namespace `https://example.org/contracts/order/v1`. Tên mở rộng tương ứng là:
+Here both `CreateOrderRequest` and `orderId` belong to the namespace `https://example.org/contracts/order/v1`. Their corresponding expanded names are:
 
 - `{https://example.org/contracts/order/v1}CreateOrderRequest`
 - `{https://example.org/contracts/order/v1}orderId`
 
-**Default namespace không tự áp dụng cho tên thuộc tính không có prefix.** Ví dụ:
+**The default namespace does not automatically apply to unprefixed attribute names.** Example:
 
 ```xml
 <order xmlns="urn:example:orders"
@@ -140,27 +140,27 @@ Khai báo `xmlns="..."` thiết lập **default namespace** cho tên **phần t�
 </order>
 ```
 
-- Phần tử `order` và `orderId` thuộc `urn:example:orders`.
-- Thuộc tính `id` nằm trong **namespace rỗng**; thuộc tính `meta:id` thuộc `urn:example:metadata`.
-- `xmlns=""` hủy default namespace trong phạm vi `debug`, nên `debug` không thuộc namespace nào.
+- Elements `order` and `orderId` belong to `urn:example:orders`.
+- Attribute `id` is in **no namespace** (empty namespace); attribute `meta:id` belongs to `urn:example:metadata`.
+- `xmlns=""` undeclares the default namespace in the scope of `debug`, so `debug` belongs to no namespace.
 
-Khi dùng namespace trên một thuộc tính, phải chỉ rõ prefix, chẳng hạn `meta:id`. Một thuộc tính không có prefix và một thuộc tính có prefix có thể cùng local name nhưng vẫn là hai thuộc tính khác nhau nếu tên mở rộng khác nhau.
+To place an attribute in a namespace, you must specify a prefix, such as `meta:id`. An unprefixed attribute and a prefixed attribute can have the same local name and still be two distinct attributes if their expanded names differ.
 
-### Tên trong giá trị thuộc tính không tự động trở thành QName
+### Names in Attribute Values Do Not Automatically Become QNames
 
-Xét khai báo:
+Consider the declaration:
 
 ```xml
 <item xmlns:ord="urn:example:orders" type="ord:OrderType"/>
 ```
 
-Về mặt cú pháp XML thuần, `type` chỉ chứa một chuỗi ký tự. Chỉ khi đặc tả hoặc schema định nghĩa giá trị này có kiểu **QName** thì bộ xử lý mới phân giải `ord:OrderType` theo khai báo `xmlns:ord`. Các thuộc tính như `xsi:type`, `wsdl:part/@element` hay `ref` trong XSD có ngữ nghĩa QName; các thuộc tính nghiệp vụ tùy ý thì không mặc nhiên có ngữ nghĩa đó.
+At the pure XML syntax level, `type` simply holds a character string. Only when a specification or schema defines this value as having type **QName** does the processor resolve `ord:OrderType` against the `xmlns:ord` declaration. Attributes such as `xsi:type`, `wsdl:part/@element`, or `ref` in XSD carry QName semantics; arbitrary business attributes do not implicitly have that semantics.
 
-Để tránh mơ hồ trong các vị trí có giá trị kiểu QName, nên sử dụng một prefix được khai báo rõ ràng.
+To avoid ambiguity in places that hold QName-typed values, use an explicitly declared prefix.
 
-## 5. QName trong Java: URI và local name mới quyết định tính bằng nhau
+## 5. QName in Java: URI and Local Name Determine Equality
 
-Java cung cấp `javax.xml.namespace.QName` (thuộc JDK, vẫn dùng tên package này khi ứng dụng chuyển sang Jakarta XML Binding):
+Java provides `javax.xml.namespace.QName` (part of the JDK, which keeps this package name even when applications migrate to Jakarta XML Binding):
 
 ```java
 import javax.xml.namespace.QName;
@@ -174,9 +174,9 @@ System.out.println(first.equals(second)); // true
 System.out.println(first);                // {https://example.org/contracts/order/v1}CreateOrderRequest
 ```
 
-`QName` lưu namespace URI, local part và một prefix tùy chọn. Phép so sánh `equals` dựa trên **namespace URI và local part**, bỏ qua prefix. Dạng `{URI}localName` trong kết quả `toString()` là ký pháp quen dùng để mô tả tên mở rộng, không phải cú pháp thẻ XML mà ta trực tiếp viết vào tài liệu.
+`QName` stores a namespace URI, a local part, and an optional prefix. Its `equals` comparison relies on **namespace URI and local part**, ignoring the prefix. The `{URI}localName` format returned by `toString()` is a common notation for representing expanded names, not XML tag syntax that you write directly in a document.
 
-Ngược lại:
+Conversely:
 
 ```java
 QName v1 = new QName("urn:example:orders:v1", "CreateOrderRequest");
@@ -185,11 +185,11 @@ QName v2 = new QName("urn:example:orders:v2", "CreateOrderRequest");
 System.out.println(v1.equals(v2)); // false
 ```
 
-Việc thay đổi URI khi phiên bản hóa contract là quyết định ảnh hưởng trực tiếp đến định tuyến SOAP, các ràng buộc schema và client đã sinh mã. Không nên đổi namespace một cách tùy tiện chỉ để chỉnh tên thư mục hoặc vị trí lưu XSD.
+Changing a URI when versioning a contract is a decision that directly affects SOAP routing, schema constraints, and generated clients. You should not arbitrarily change a namespace just to match a renamed folder or XSD file location.
 
-## 6. Namespace trong XSD: `targetNamespace` và `elementFormDefault`
+## 6. Namespaces in XSD: `targetNamespace` and `elementFormDefault`
 
-Với cách xây dựng dịch vụ SOAP **contract-first**, XSD thường là nguồn định nghĩa cấu trúc request/response trước khi sinh lớp JAXB và viết endpoint. Xét một schema tối giản:
+In **contract-first** SOAP development, XSD is typically the source defining the request/response structure before generating JAXB classes and writing endpoints. Consider a minimal schema:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -220,14 +220,14 @@ Với cách xây dựng dịch vụ SOAP **contract-first**, XSD thường là n
 </xs:schema>
 ```
 
-Có bốn điểm cần nắm:
+There are four key points to understand:
 
-- `xmlns:xs` chỉ định namespace của **ngôn ngữ XML Schema**. Nó cho phép công cụ hiểu `xs:element`, `xs:string` và `xs:complexType`. URI này không phải namespace của dữ liệu nghiệp vụ.
-- `targetNamespace` là namespace mà các **khai báo toàn cục** của schema này thuộc về, chẳng hạn phần tử `CreateOrderRequest`.
-- `xmlns:tns` tạo prefix thuận tiện để **tham chiếu** các khai báo trong cùng namespace, ví dụ `type="tns:OrderType"` nếu có kiểu toàn cục đó. `targetNamespace` không tự tạo ra prefix `tns`.
-- `elementFormDefault="qualified"` làm cho **phần tử cục bộ** như `orderId` và `amount` phải xuất hiện trong target namespace, trừ trường hợp có cấu hình `form` riêng. `attributeFormDefault="unqualified"` giữ thuộc tính cục bộ `requestId` ở namespace rỗng, trừ khi khai báo khác.
+- `xmlns:xs` specifies the namespace of the **XML Schema language**. It lets tools understand `xs:element`, `xs:string`, and `xs:complexType`. This URI is not the namespace of your business data.
+- `targetNamespace` is the namespace to which the **global declarations** of this schema belong, such as the `CreateOrderRequest` element.
+- `xmlns:tns` creates a convenient prefix to **reference** declarations in the same namespace, such as `type="tns:OrderType"` if such a global type existed. `targetNamespace` does not automatically create the `tns` prefix.
+- `elementFormDefault="qualified"` requires **local elements** like `orderId` and `amount` to appear in the target namespace unless overridden by an explicit `form` attribute. `attributeFormDefault="unqualified"` keeps the local attribute `requestId` in no namespace unless declared otherwise.
 
-Một XML instance phù hợp với schema này là:
+An XML instance conforming to this schema is:
 
 ```xml
 <ord:CreateOrderRequest
@@ -238,16 +238,16 @@ Một XML instance phù hợp với schema này là:
 </ord:CreateOrderRequest>
 ```
 
-Nếu gửi `<orderId>` không có prefix và không khai báo default namespace, phần tử đó ở namespace rỗng, trái với quy định `elementFormDefault="qualified"` trong schema này. Dù nội dung văn bản có đúng, bộ kiểm tra XSD vẫn có thể từ chối thông điệp.
+If you send `<orderId>` without a prefix and without declaring a default namespace, that element is in no namespace, violating `elementFormDefault="qualified"` in this schema. Even if the text content is valid, the XSD validator may reject the message.
 
-### `xs:import` và `xs:include` khác nhau ở namespace
+### `xs:import` and `xs:include` Differ in Namespace Handling
 
-Khi chia schema thành nhiều tệp:
+When splitting a schema across multiple files:
 
-- `xs:include` dùng cho các schema thuộc cùng target namespace (hoặc trường hợp schema được include không khai báo target namespace theo quy tắc của XSD).
-- `xs:import` dùng để khai báo phụ thuộc sang **namespace khác**, sau đó dùng prefix đã khai báo để tham chiếu kiểu/phần tử bên ngoài.
+- `xs:include` is used for schemas sharing the same target namespace (or when an included schema declares no target namespace, per XSD chameleon rules).
+- `xs:import` is used to declare a dependency on a **different namespace**, after which you use a declared prefix to reference external types/elements.
 
-Ví dụ schema đơn hàng cần một phần tử được định nghĩa ở namespace khách hàng:
+For example, an order schema needing an element defined in the customer namespace:
 
 ```xml
 <xs:import
@@ -255,13 +255,13 @@ Ví dụ schema đơn hàng cần một phần tử được định nghĩa ở 
     schemaLocation="customer-v1.xsd"/>
 ```
 
-`namespace` cho biết **danh tính** của namespace được import; `schemaLocation` là gợi ý **nơi tìm schema**. Chúng không phải hai cách viết cùng một giá trị.
+`namespace` specifies the **identity** of the imported namespace; `schemaLocation` is a hint for **where to find the schema**. They are not two ways of writing the same value.
 
-## 7. Namespace trong WSDL và SOAP message
+## 7. Namespaces in WSDL and SOAP Messages
 
-WSDL 1.1 sử dụng namespace riêng cho các thành phần mô tả dịch vụ; nó đồng thời có thể tham chiếu các phần tử do XSD khai báo.
+WSDL 1.1 uses its own namespace for service description components; at the same time, it can reference elements declared by XSD.
 
-Ví dụ rút gọn về một `wsdl:message`:
+A condensed example of a `wsdl:message`:
 
 ```xml
 <wsdl:definitions
@@ -275,13 +275,13 @@ Ví dụ rút gọn về một `wsdl:message`:
 </wsdl:definitions>
 ```
 
-Ở đây:
+Here:
 
-- `wsdl:definitions`, `wsdl:message` và `wsdl:part` là các phần tử thuộc namespace WSDL.
-- `targetNamespace` của **WSDL** định danh các cấu phần WSDL được khai báo trong đó; nó có thể khác `targetNamespace` của **XSD**.
-- `element="ord:CreateOrderRequest"` tham chiếu đến **phần tử toàn cục trong XSD** theo QName. Để tài liệu WSDL đầy đủ hợp lệ và dùng được, phần tử đó phải hiện diện trong schema được nhúng hoặc import ở phần `wsdl:types`.
+- `wsdl:definitions`, `wsdl:message`, and `wsdl:part` are elements belonging to the WSDL namespace.
+- The `targetNamespace` of the **WSDL** identifies the WSDL components declared in it; it can differ from the `targetNamespace` of the **XSD**.
+- `element="ord:CreateOrderRequest"` references the **global element in the XSD** by QName. For the full WSDL document to be valid and usable, that element must be present in a schema embedded or imported inside `wsdl:types`.
 
-Trong SOAP, lớp vỏ (Envelope) và phần tử nghiệp vụ (payload) thuộc những namespace khác nhau:
+In SOAP, the wrapper (Envelope) and the business element (payload) belong to different namespaces:
 
 ```xml
 <soap:Envelope
@@ -297,13 +297,13 @@ Trong SOAP, lớp vỏ (Envelope) và phần tử nghiệp vụ (payload) thuộ
 </soap:Envelope>
 ```
 
-Đây là SOAP **1.1**, có Envelope namespace `http://schemas.xmlsoap.org/soap/envelope/`. SOAP **1.2** dùng Envelope namespace `http://www.w3.org/2003/05/soap-envelope`. Hai URI này không hoán đổi cho nhau; client và server phải thống nhất phiên bản SOAP, định dạng thông điệp và binding liên quan.
+This is SOAP **1.1**, whose Envelope namespace is `http://schemas.xmlsoap.org/soap/envelope/`. SOAP **1.2** uses the Envelope namespace `http://www.w3.org/2003/05/soap-envelope`. These two URIs are not interchangeable; client and server must agree on the SOAP version, message format, and corresponding binding.
 
-**QName của payload** trong ví dụ là `{https://example.org/contracts/order/v1}CreateOrderRequest`. QName này độc lập với prefix `soap` dùng ở Envelope và với địa chỉ HTTP đích.
+The **payload QName** in this example is `{https://example.org/contracts/order/v1}CreateOrderRequest`. This QName is independent of the `soap` prefix used on the Envelope and of the target HTTP address.
 
-## 8. Liên hệ với JAXB và endpoint Spring Web Services
+## 8. Connecting to JAXB and Spring Web Services Endpoints
 
-Spring-WS có thể định tuyến request theo QName của **phần tử gốc bên trong SOAP Body**. Khi dùng `@PayloadRoot`, namespace và local part phải khớp với contract:
+Spring-WS can route requests based on the QName of the **root element inside the SOAP Body**. When using `@PayloadRoot`, the namespace and local part must match the contract:
 
 ```java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -327,9 +327,9 @@ public class OrderEndpoint {
 }
 ```
 
-Đoạn mã minh họa giả định các lớp `CreateOrderRequest` và `CreateOrderResponse` được ánh xạ JAXB thành phần tử gốc tương ứng từ XSD. Trong dự án thật, kiểu tham số/trả về phụ thuộc mã JAXB đã sinh, cấu hình marshaller và việc lớp được gắn `@XmlRootElement` hay cần `JAXBElement` cùng `ObjectFactory`.
+The illustrative snippet assumes `CreateOrderRequest` and `CreateOrderResponse` are JAXB-mapped to the corresponding root elements from the XSD. In a real project, parameter/return types depend on the generated JAXB code, marshaller configuration, and whether classes carry `@XmlRootElement` or require `JAXBElement` together with `ObjectFactory`.
 
-Định tuyến cần so khớp:
+Routing needs to match:
 
 ```text
 SOAP Body child QName:
@@ -342,9 +342,9 @@ SOAP Body child QName:
              OrderEndpoint.handle(...)
 ```
 
-Nếu SOAP client chọn prefix `x` thay cho `ord` nhưng vẫn giữ cùng namespace URI, endpoint vẫn có thể được định tuyến đúng. Nếu client thay **URI** hoặc **local name**, `@PayloadRoot` trên sẽ không còn khớp.
+If a SOAP client chooses the prefix `x` instead of `ord` while keeping the same namespace URI, the endpoint can still route correctly. If the client changes the **URI** or **local name**, `@PayloadRoot` above will no longer match.
 
-Ở phía JAXB, namespace có thể xuất hiện trong các annotation như `@XmlRootElement`, `@XmlElement` và `@XmlSchema`. Với Jakarta XML Binding, khai báo ở `package-info.java` có thể có dạng:
+On the JAXB side, namespaces can appear in annotations such as `@XmlRootElement`, `@XmlElement`, and `@XmlSchema`. With Jakarta XML Binding, a declaration in `package-info.java` may look like:
 
 ```java
 @jakarta.xml.bind.annotation.XmlSchema(
@@ -355,35 +355,35 @@ Nếu SOAP client chọn prefix `x` thay cho `ord` nhưng vẫn giữ cùng name
 package org.example.orders.contract;
 ```
 
-Điều này giúp thống nhất namespace của các phần tử được ánh xạ trong package. Trên các phiên bản Spring/JAXB cũ, annotation có thể thuộc `javax.xml.bind.annotation`; cần dùng bộ thư viện thống nhất với phiên bản framework đang chạy. Riêng `javax.xml.namespace.QName` vẫn là lớp của JDK.
+This keeps the namespace consistent across mapped elements in the package. On older Spring/JAXB versions, annotations may belong to `javax.xml.bind.annotation`; use the library package consistent with your framework version. Meanwhile, `javax.xml.namespace.QName` remains a JDK class.
 
-Khi sinh mã từ XSD, nên coi QName trong XSD là nguồn sự thật: chỉnh sửa thủ công annotation JAXB mà không sửa contract có thể khiến request/response không còn tương thích với phía đối tác.
+When generating code from XSD, treat the QNames in the XSD as the source of truth: manually editing JAXB annotations without updating the contract can break request/response compatibility with partners.
 
-## 9. Các lỗi namespace thường gặp và cách chẩn đoán
+## 9. Common Namespace Errors and How to Diagnose Them
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 |---|---|---|
-| Không tìm thấy endpoint cho payload | QName của phần tử đầu tiên trong SOAP Body không khớp `@PayloadRoot`. | In namespace URI và local name của payload; so với annotation; đừng chỉ nhìn prefix. |
-| JAXB báo `unexpected element` | Namespace hoặc tên phần tử thực tế khác khai báo JAXB, hoặc loại root element đã ánh xạ không đúng. | So `{URI}localName` trong lỗi với XSD và mapping JAXB. |
-| XML parser báo prefix chưa khai báo | Dùng `ord:...` nhưng thiếu `xmlns:ord` ở phạm vi đang có hiệu lực. | Tìm khai báo `xmlns:ord` gần nhất ở phần tử hoặc tổ tiên. |
-| XSD validation báo không tìm thấy khai báo phần tử | Phần tử được gửi ở namespace rỗng/sai namespace, hoặc schema import chưa phù hợp. | So `targetNamespace`, `elementFormDefault`, QName phần tử và `xs:import`. |
-| Cùng prefix nhưng hệ thống coi là hai phần tử khác nhau | Prefix được gán hai URI khác nhau tại các phạm vi khác nhau. | Kiểm tra từng khai báo `xmlns:prefix` cùng phạm vi áp dụng. |
-| Đổi sang SOAP 1.2 gây lỗi Envelope/binding | Namespace SOAP Envelope và phiên bản protocol không khớp cấu hình dịch vụ. | Xác nhận SOAP 1.1/1.2, namespace Envelope và binding WSDL. |
-| Đường dẫn XSD tải được nhưng payload vẫn sai | Có file schema không đồng nghĩa namespace của XML đã đúng. | Kiểm tra namespace URI trong XML, không chỉ `schemaLocation` hay endpoint URL. |
+| No endpoint found for payload | The QName of the first element in the SOAP Body does not match `@PayloadRoot`. | Print the payload's namespace URI and local name; compare with the annotation; do not look only at the prefix. |
+| JAXB reports `unexpected element` | Actual namespace or element name differs from JAXB declarations, or the mapped root element type is wrong. | Compare `{URI}localName` in the error against the XSD and JAXB mapping. |
+| XML parser reports undeclared prefix | Using `ord:...` without `xmlns:ord` in the active scope. | Find the nearest `xmlns:ord` declaration on the element or an ancestor. |
+| XSD validation reports element declaration not found | Element was sent in an empty or wrong namespace, or schema import is misconfigured. | Check `targetNamespace`, `elementFormDefault`, the element's QName, and `xs:import`. |
+| Same prefix but system treats them as two different elements | The prefix is bound to two different URIs in different scopes. | Inspect each `xmlns:prefix` declaration along with its applicable scope. |
+| Switching to SOAP 1.2 causes Envelope/binding errors | SOAP Envelope namespace and protocol version do not match service configuration. | Verify SOAP 1.1/1.2, Envelope namespace, and WSDL binding. |
+| XSD path loads fine but payload still fails | Having the schema file does not mean the XML's namespace is right. | Check the namespace URI in the XML, not just `schemaLocation` or endpoint URL. |
 
-Một quy trình chẩn đoán có thể áp dụng khi tích hợp Spring-WS:
+A practical diagnostic workflow when integrating Spring-WS:
 
-1. **Lấy SOAP XML thực tế** trên dây truyền hoặc từ test, chú ý phần tử trực tiếp trong `Body`.
-2. **Phân giải QName** của phần tử đó: tìm prefix, truy vết `xmlns` có hiệu lực và ghi lại `{URI}localName`. Nếu không có prefix, kiểm tra default namespace.
-3. **Đối chiếu XSD**: kiểm tra global element, `targetNamespace`, quy tắc `elementFormDefault` và các `import`.
-4. **Đối chiếu Spring-WS/JAXB**: kiểm tra `@PayloadRoot`, các annotation XML binding, root element được sinh và cấu hình marshaller.
-5. **Kiểm tra phiên bản SOAP** nếu lỗi liên quan Envelope, binding hoặc xử lý SOAP Fault.
+1. **Capture the actual SOAP XML** over the wire or from a test, paying attention to the direct child element of `Body`.
+2. **Resolve the QName** of that element: find its prefix, trace the active `xmlns` declaration, and write down `{URI}localName`. If there is no prefix, check the default namespace.
+3. **Compare against the XSD**: verify the global element, `targetNamespace`, `elementFormDefault` rules, and `import` statements.
+4. **Compare against Spring-WS/JAXB**: check `@PayloadRoot`, XML binding annotations, generated root elements, and marshaller configuration.
+5. **Check the SOAP version** if the error involves Envelope, binding, or SOAP Fault handling.
 
-Khi triển khai kiểm thử tương thích giữa nhiều client, nên có ít nhất hai ca: một thông điệp dùng prefix quen thuộc và một thông điệp dùng prefix khác nhưng cùng namespace URI. Cả hai phải được xử lý như cùng một QName. Thêm ca dùng URI khác để xác nhận contract từ chối hoặc báo lỗi đúng kỳ vọng.
+When writing interoperability tests across multiple clients, include at least two cases: one message using the familiar prefix and another using a different prefix with the same namespace URI. Both must be handled as the same QName. Add a case with a different URI to confirm the contract rejects or errors as expected.
 
-## 10. Bài thực hành đọc QName
+## 10. Practice Exercise: Reading QNames
 
-Cho tài liệu XML:
+Given the XML document:
 
 ```xml
 <env:Envelope
@@ -398,20 +398,20 @@ Cho tài liệu XML:
 </env:Envelope>
 ```
 
-Hãy phân giải tên mở rộng của các phần tử và thuộc tính sau. Kết quả:
+Resolve the expanded names of the following elements and attributes. Results:
 
-| Thành phần | Tên mở rộng |
+| Component | Expanded Name |
 |---|---|
 | `env:Body` | `{http://schemas.xmlsoap.org/soap/envelope/}Body` |
 | `CreateOrderRequest` | `{https://example.org/contracts/order/v1}CreateOrderRequest` |
 | `orderId` | `{https://example.org/contracts/order/v1}orderId` |
-| Thuộc tính `a:traceId` | `{https://example.org/contracts/audit/v1}traceId` |
-| Thuộc tính `source` | `source`, thuộc namespace rỗng |
+| Attribute `a:traceId` | `{https://example.org/contracts/audit/v1}traceId` |
+| Attribute `source` | `source`, in no namespace |
 
-Ví dụ cho thấy có thể không dùng prefix cho payload nhưng vẫn khớp `@PayloadRoot(namespace = "...", localPart = "CreateOrderRequest")`. Phần tử và thuộc tính được phân giải namespace theo hai quy tắc khác nhau.
+This example shows you can omit a prefix on the payload and still match `@PayloadRoot(namespace = "...", localPart = "CreateOrderRequest")`. Elements and attributes follow two different namespace resolution rules.
 
-## Tổng kết
+## Summary
 
-Để đọc chính xác một hợp đồng SOAP, hãy luôn xác định **namespace URI + local name** trước khi so sánh tên XML. Prefix và default namespace quyết định cách viết tên trong phạm vi tài liệu; `targetNamespace` và quy tắc `form` trong XSD quyết định các QName hợp lệ; WSDL tham chiếu QName của các thành phần contract; JAXB và `@PayloadRoot` của Spring-WS phải ánh xạ đúng các QName đó.
+To read a SOAP contract accurately, always identify **namespace URI + local name** before comparing XML names. Prefixes and default namespaces determine how names are written within document scope; `targetNamespace` and `form` rules in XSD determine valid QNames; WSDL references contract component QNames; and JAXB along with Spring-WS `@PayloadRoot` must map to those exact QNames.
 
-Khi gặp lỗi tích hợp, kiểm tra QName thực tế của payload thường hiệu quả hơn việc chỉ so tên thẻ, prefix, URL dịch vụ hoặc đường dẫn tệp XSD.
+When encountering integration errors, checking the payload's actual QName is usually far more effective than comparing tag names, prefixes, service URLs, or XSD file paths alone.

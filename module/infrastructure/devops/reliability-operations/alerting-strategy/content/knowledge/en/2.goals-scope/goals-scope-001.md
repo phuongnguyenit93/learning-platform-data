@@ -1,269 +1,269 @@
-# Xác định dịch vụ, hành trình người dùng và kết quả cần bảo vệ
+# Defining Services, User Journeys, and Protected Outcomes
 
-Một cảnh báo vận hành chỉ có ích khi người nhận hiểu dịch vụ nào đang gặp vấn đề, người dùng đang bị ảnh hưởng ra sao và cần hành động gì để khôi phục kết quả mong đợi. Vì vậy, trước khi đặt ngưỡng CPU, tỷ lệ lỗi hay độ trễ, đội vận hành cần thống nhất ba điều: **ranh giới của dịch vụ**, **hành trình người dùng quan trọng** và **kết quả mà dịch vụ phải bảo vệ**.
+An operational alert is only useful when the recipient understands which service is experiencing an issue, how users are affected, and what action is needed to restore the expected outcome. Therefore, before setting thresholds for CPU, error rate, or latency, the operations team needs to agree on three things: **service boundaries**, **critical user journeys**, and **the outcomes the service must protect**.
 
-Trong phạm vi `DEVOPS_ALERTING_STRATEGY`, mục tiêu là thiết kế cảnh báo có thể hành động dựa trên tín hiệu sức khỏe dịch vụ, SLO và mức độ ảnh hưởng tới người dùng. Việc xác định đúng ngữ cảnh từ đầu giúp các bước tiếp theo như đặt ngưỡng, grouping, inhibition, định tuyến tới đội trực, xây runbook và kiểm thử đường truyền cảnh báo có căn cứ rõ ràng.
+Within the scope of `DEVOPS_ALERTING_STRATEGY`, the goal is to design actionable alerts based on service health signals, SLOs, and user impact. Establishing the right context from the start gives subsequent steps—such as setting thresholds, grouping, inhibition, routing to the on-call team, building runbooks, and testing the alerting pipeline—a clear foundation.
 
-## Kết quả cần đạt
+## Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả một dịch vụ bằng trách nhiệm mà nó cung cấp, ranh giới vận hành, người sở hữu và các phụ thuộc chính.
-- Tách một hành trình người dùng thành các bước có điểm bắt đầu, điều kiện thành công và các điểm có thể gây gián đoạn.
-- Chọn kết quả cần bảo vệ và biểu diễn chúng bằng các chỉ số mức dịch vụ (SLI) cùng mục tiêu mức dịch vụ (SLO) phù hợp.
-- Ước lượng mức ảnh hưởng của sự cố để phân biệt cảnh báo cần đánh thức người trực với tín hiệu chỉ cần theo dõi hoặc tạo công việc xử lý.
-- Ghi lại đủ ngữ cảnh để một cảnh báo có thể được định tuyến tới đúng đội và dẫn người nhận tới hành động tiếp theo.
+- Describe a service by the capability it provides, its operational boundaries, its owner, and its key dependencies.
+- Break down a user journey into steps with a starting point, success conditions, and potential points of disruption.
+- Select protected outcomes and express them using appropriate Service Level Indicators (SLIs) and Service Level Objectives (SLOs).
+- Estimate incident impact to distinguish alerts that require waking up the on-call engineer from signals that only need monitoring or creating follow-up work.
+- Document sufficient context so an alert can be routed to the right team and guide the recipient to the next action.
 
-## 1. Xác định dịch vụ và ranh giới trách nhiệm
+## 1. Defining Services and Responsibility Boundaries
 
-### Dịch vụ là một năng lực có người sử dụng
+### A Service Is a Capability with Consumers
 
-Trong thiết kế cảnh báo, dịch vụ nên được hiểu là một năng lực có hợp đồng đầu vào và đầu ra, có người dùng hoặc hệ thống tiêu thụ, có đội chịu trách nhiệm vận hành và có kết quả cần duy trì. Dịch vụ có thể được triển khai bằng một hoặc nhiều ứng dụng, worker, cơ sở dữ liệu và tài nguyên hạ tầng.
+In alert design, a service should be understood as a capability with an input and output contract, users or consuming systems, a team responsible for operations, and outcomes to maintain. A service may be deployed across one or more applications, workers, databases, and infrastructure resources.
 
-Không nên mặc định một máy chủ, pod, container hay tiến trình tương ứng với một dịch vụ. Đó thường là thành phần triển khai. Một dịch vụ có thể tiếp tục phục vụ người dùng khi một instance bị thay thế; ngược lại, một thành phần dùng chung có thể làm nhiều dịch vụ cùng suy giảm. Nếu coi mỗi tài nguyên là một dịch vụ độc lập, hệ thống cảnh báo dễ tạo nhiều thông báo trùng lặp mà không chỉ ra được năng lực nào đang hỏng.
+Do not assume that a single host, pod, container, or process corresponds to a service. Those are usually deployment components. A service can continue serving users when one instance is replaced; conversely, a shared component can degrade multiple services at once. If each resource is treated as an independent service, the alerting system tends to generate duplicate notifications without indicating which capability is broken.
 
-Hãy phân biệt các khái niệm sau:
+Distinguish the following concepts:
 
-| Khái niệm | Ý nghĩa trong vận hành | Ví dụ |
+| Concept | Operational Meaning | Example |
 |---|---|---|
-| Sản phẩm | Giá trị hoặc trải nghiệm tổng thể được cung cấp cho khách hàng | Nền tảng bán hàng trực tuyến |
-| Dịch vụ | Năng lực có thể mô tả, đo lường và giao trách nhiệm vận hành | Dịch vụ thanh toán đơn hàng |
-| Thành phần | Phần mềm hoặc tài nguyên tham gia cung cấp dịch vụ | API thanh toán, worker xử lý giao dịch, cơ sở dữ liệu |
-| Phụ thuộc | Năng lực bên trong hoặc bên ngoài mà dịch vụ cần để hoàn thành công việc | Nhà cung cấp thanh toán, DNS, message broker |
+| Product | The overall value or experience delivered to customers | Online retail platform |
+| Service | A capability that can be described, measured, and assigned operational ownership | Order checkout service |
+| Component | Software or resources participating in delivering the service | Checkout API, transaction processing worker, database |
+| Dependency | An internal or external capability required by the service to complete its work | Payment provider, DNS, message broker |
 
-Một ranh giới dịch vụ hữu ích phải trả lời được bốn câu hỏi:
+A useful service boundary must answer four questions:
 
-1. Dịch vụ chịu trách nhiệm hoàn thành việc gì?
-2. Người dùng hoặc hệ thống khác tương tác với nó qua đâu?
-3. Đội nào chịu trách nhiệm khôi phục khi dịch vụ suy giảm?
-4. Có bằng chứng nào cho thấy dịch vụ đang hoàn thành hoặc không hoàn thành trách nhiệm đó?
+1. What is the service responsible for completing?
+2. How do users or other systems interact with it?
+3. Which team is responsible for recovery when the service degrades?
+4. What evidence shows whether the service is fulfilling or failing that responsibility?
 
-Ranh giới không nhất thiết trùng với ranh giới repository hay deployment. Nếu một API và một worker được phát hành riêng nhưng cùng chịu trách nhiệm hoàn thành một giao dịch, có thể mô hình hóa chúng như các thành phần của cùng một dịch vụ nghiệp vụ. Nếu worker có mục tiêu, chủ sở hữu và SLO độc lập, nó có thể cần được quản lý như một dịch vụ riêng. Quyết định này nên dựa trên trách nhiệm, cách đo lường và cách xử lý sự cố.
+Service boundaries do not have to match repository or deployment boundaries. If an API and a worker are released separately but share responsibility for completing a transaction, they can be modeled as components of the same business service. If the worker has independent goals, owners, and SLOs, it may need to be managed as a separate service. This decision should be based on responsibility, measurement, and incident handling.
 
-### Lập hồ sơ ngữ cảnh dịch vụ
+### Creating a Service Context Profile
 
-Với mỗi dịch vụ quan trọng, hãy ghi tối thiểu:
+For each critical service, document at least:
 
-- **Tên và mục đích:** dịch vụ cung cấp năng lực gì, cho ai.
-- **Người dùng và hệ thống tiêu thụ:** khách hàng, ứng dụng nội bộ, API hoặc tác vụ định kỳ.
-- **Điểm vào:** endpoint, giao diện, topic, lịch chạy hoặc giao thức mà bên tiêu thụ sử dụng.
-- **Thành phần chính:** ứng dụng, worker, kho dữ liệu và các phần triển khai quan trọng.
-- **Phụ thuộc:** dịch vụ nội bộ, nhà cung cấp bên ngoài, mạng, DNS, lưu trữ hoặc nền tảng nhắn tin.
-- **Chủ sở hữu:** đội chịu trách nhiệm, kênh liên hệ và đội trực nhận cảnh báo.
-- **Hợp đồng dịch vụ:** điều kiện thành công, giới hạn thời gian, tính đúng đắn và SLO đã thống nhất.
-- **Tài liệu vận hành:** dashboard, runbook và quy trình chuyển cấp khi đội đầu tiên không xử lý được.
+- **Name and purpose:** what capability the service provides, and for whom.
+- **Users and consuming systems:** customers, internal applications, APIs, or scheduled jobs.
+- **Entry points:** endpoints, interfaces, topics, schedules, or protocols used by consumers.
+- **Key components:** applications, workers, data stores, and critical deployment units.
+- **Dependencies:** internal services, external providers, network, DNS, storage, or messaging platforms.
+- **Owner:** accountable team, contact channels, and on-call team receiving alerts.
+- **Service contract:** success conditions, time bounds, correctness, and agreed SLOs.
+- **Operational documentation:** dashboards, runbooks, and escalation procedures when the first-line team cannot resolve the issue.
 
-Hồ sơ này là điểm tham chiếu cho định tuyến cảnh báo. Một cảnh báo chỉ ghi tên pod hoặc tên metric thường thiếu thông tin để người trực xác định dịch vụ, khách hàng và hành động cần làm.
+This profile serves as the reference point for alert routing. An alert that only lists a pod name or metric name typically lacks the information needed for the on-call engineer to identify the service, affected customers, and required action.
 
-## 2. Mô tả hành trình người dùng
+## 2. Describing User Journeys
 
-### Bắt đầu từ việc người dùng muốn hoàn thành
+### Start from What the User Wants to Accomplish
 
-Hành trình người dùng là chuỗi bước mà người dùng hoặc hệ thống tiêu thụ thực hiện để đạt một mục tiêu. Hãy mô tả hành trình bằng ngôn ngữ của kết quả, sau đó mới ánh xạ sang API, service, database và hạ tầng.
+A user journey is the sequence of steps a user or consuming system takes to achieve a goal. Describe the journey in terms of outcomes first, and only then map it to APIs, services, databases, and infrastructure.
 
-Ví dụ với một nền tảng bán hàng, hành trình đặt hàng có thể gồm:
+For example, on a retail platform, an order placement journey might include:
 
-1. Người dùng chọn sản phẩm và số lượng.
-2. Hệ thống xác thực giỏ hàng và tính giá cuối cùng.
-3. Dịch vụ kho xác nhận và giữ hàng.
-4. Dịch vụ đơn hàng tạo giao dịch.
-5. Nhà cung cấp thanh toán xác nhận khoản thanh toán.
-6. Hệ thống ghi nhận đơn hàng thành công và hiển thị mã đơn cho người dùng.
-7. Một tác vụ nền gửi email hoặc thông báo xác nhận.
+1. The user selects products and quantities.
+2. The system validates the cart and calculates the final price.
+3. The inventory service confirms and reserves stock.
+4. The order service creates the transaction.
+5. The payment provider confirms the payment.
+6. The system records the order as successful and displays the order ID to the user.
+7. A background job sends a confirmation email or notification.
 
-Điểm kết thúc của hành trình chính cần được định nghĩa rõ. Trong ví dụ này, kết quả cốt lõi có thể là đơn hàng được ghi nhận đúng một lần và người dùng nhận được xác nhận trên giao diện. Email là một bước theo sau có thể bất đồng bộ; lỗi gửi email không nhất thiết có nghĩa là giao dịch đặt hàng thất bại. Nó vẫn cần được theo dõi, nhưng có thể có mục tiêu và mức độ ưu tiên riêng.
+The endpoint of the primary journey must be clearly defined. In this example, the core outcome might be that the order is recorded exactly once and the user receives confirmation in the UI. The email is a follow-up step that can be asynchronous; an email delivery failure does not necessarily mean the order transaction failed. It still needs monitoring, but it can have its own target and priority level.
 
-### Ghi lại từng hành trình theo cùng một cấu trúc
+### Document Each Journey with a Consistent Structure
 
-Với mỗi hành trình quan trọng, hãy ghi:
+For each critical journey, record:
 
-- **Tác nhân:** ai hoặc hệ thống nào khởi tạo hành trình.
-- **Mục tiêu:** việc cần hoàn thành từ góc nhìn người dùng.
-- **Điểm bắt đầu:** sự kiện hoặc yêu cầu xác định một lượt thực hiện hợp lệ.
-- **Điều kiện thành công:** sự kiện có thể kiểm chứng cho biết mục tiêu đã đạt.
-- **Các bước bắt buộc:** bước nào nằm trên đường đi tới kết quả chính.
-- **Các bước bất đồng bộ:** công việc nào diễn ra sau khi kết quả chính đã được ghi nhận.
-- **Biến thể:** luồng khác nhau theo khu vực, loại tài khoản, phương thức thanh toán hoặc kênh truy cập.
-- **Cách nhận biết thất bại:** lỗi, hết thời gian chờ, kết quả sai, dữ liệu không cập nhật hoặc công việc bị tồn đọng.
+- **Actor:** who or what system initiates the journey.
+- **Goal:** what needs to be accomplished from the user's perspective.
+- **Starting point:** the event or request that defines a valid execution attempt.
+- **Success condition:** a verifiable event indicating that the goal has been achieved.
+- **Required steps:** which steps lie on the path to the primary outcome.
+- **Asynchronous steps:** what work happens after the primary outcome has been recorded.
+- **Variants:** differing flows by region, account type, payment method, or access channel.
+- **Failure modes:** errors, timeouts, incorrect results, stale data, or backlogged work.
 
-Phân biệt bước bắt buộc với bước hỗ trợ. Một hệ thống gửi email chậm có thể làm giảm trải nghiệm nhưng không nhất thiết ngăn người dùng hoàn tất thanh toán. Ngược lại, việc không thể giữ hàng có thể khiến giao dịch không thể hoàn thành dù API vẫn trả mã HTTP thành công. Chỉ nhìn vào trạng thái HTTP hoặc sức khỏe của từng thành phần sẽ bỏ sót khác biệt này.
+Distinguish required steps from supporting steps. A slow email delivery system may degrade the experience without necessarily preventing the user from completing payment. Conversely, an inability to reserve inventory can prevent the transaction from completing even if the API still returns a successful HTTP status code. Looking only at HTTP status codes or individual component health misses this distinction.
 
-### Ánh xạ hành trình sang dịch vụ và phụ thuộc
+### Map the Journey to Services and Dependencies
 
-Sơ đồ dưới đây minh họa một hành trình đặt hàng. Đây là ví dụ để thảo luận; kiến trúc thực tế có thể có thứ tự hoặc thành phần khác.
+The diagram below illustrates an order placement journey. This is an example for discussion; an actual architecture may have a different sequence or components.
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> C[Checkout API]
-    C --> I[Dịch vụ giữ hàng]
-    C --> P[Nhà cung cấp thanh toán]
-    C --> O[Dịch vụ đơn hàng]
-    O --> DB[(Kho dữ liệu đơn hàng)]
-    O --> E[Phát sự kiện đơn hàng]
-    E --> N[Worker gửi thông báo]
+    U[User] --> C[Checkout API]
+    C --> I[Inventory Reservation Service]
+    C --> P[Payment Provider]
+    C --> O[Order Service]
+    O --> DB[(Order Data Store)]
+    O --> E[Order Event Publisher]
+    E --> N[Notification Worker]
 ```
 
-Khi lập sơ đồ, đánh dấu rõ:
+When drawing the diagram, clearly mark:
 
-- Đường đi đồng bộ mà người dùng phải chờ để nhận kết quả.
-- Công việc bất đồng bộ có thể hoàn tất sau đó.
-- Phụ thuộc bên ngoài mà đội dịch vụ không trực tiếp kiểm soát.
-- Điểm lưu trạng thái có thẩm quyền để xác nhận kết quả.
-- Ranh giới giữa lỗi của dịch vụ và lỗi do đầu vào hoặc hành động hợp lệ của người dùng.
+- The synchronous path where the user waits for a result.
+- Asynchronous work that can complete afterward.
+- External dependencies not directly controlled by the service team.
+- The authoritative state store that confirms the outcome.
+- The boundary between service errors and errors caused by invalid input or valid user actions.
 
-Sơ đồ phụ thuộc giúp khoanh vùng nguyên nhân, nhưng không tự quyết định mức độ nghiêm trọng. Mức độ nghiêm trọng phải dựa trên việc hành trình và kết quả của người dùng bị ảnh hưởng đến đâu.
+A dependency diagram helps narrow down root causes, but it does not by itself determine severity. Severity must be based on how severely the user journey and outcome are affected.
 
-## 3. Chọn kết quả cần bảo vệ
+## 3. Selecting Protected Outcomes
 
-### Chuyển mục tiêu người dùng thành kết quả đo được
+### Translate User Goals into Measurable Outcomes
 
-Một kết quả cần bảo vệ nên diễn đạt được điều người dùng cần nhận, không chỉ điều hệ thống cần làm. Những nhóm kết quả thường gặp gồm:
+A protected outcome should express what the user needs to receive, not merely what the system needs to do. Common outcome categories include:
 
-| Nhóm kết quả | Câu hỏi cần trả lời | Ví dụ tín hiệu |
+| Outcome Category | Question to Answer | Signal Examples |
 |---|---|---|
-| Khả dụng | Người dùng có thực hiện được thao tác hợp lệ không? | Tỷ lệ yêu cầu hợp lệ hoàn thành |
-| Độ trễ | Kết quả có đến trong thời gian chấp nhận được không? | Phân vị độ trễ của giao dịch |
-| Tính đúng đắn | Hệ thống có trả hoặc lưu kết quả chính xác không? | Tỷ lệ giao dịch sai, bản ghi trùng hoặc đối soát không khớp |
-| Tính kịp thời | Dữ liệu hoặc tác vụ có được cập nhật đủ nhanh không? | Tuổi dữ liệu, thời gian chờ trong hàng đợi |
-| Độ bền | Dữ liệu đã xác nhận có được bảo toàn không? | Số lỗi ghi, lỗi phục hồi hoặc mất bản ghi được xác nhận |
-| An toàn và quyền truy cập | Người dùng có truy cập đúng quyền và dữ liệu được bảo vệ không? | Tỷ lệ từ chối bất thường, sự kiện truy cập trái phép |
+| Availability | Can users perform valid operations? | Ratio of valid requests completed |
+| Latency | Do results arrive within an acceptable time? | Transaction latency percentiles |
+| Correctness | Does the system return or store accurate results? | Error transaction rate, duplicate records, or reconciliation mismatches |
+| Freshness / Timeliness | Is data or work updated fast enough? | Data age, queue wait time |
+| Durability | Is confirmed data preserved? | Write errors, recovery errors, or loss of confirmed records |
+| Security and Access | Do users have proper access and is data protected? | Abnormal rejection rate, unauthorized access events |
 
-Không phải kết quả nào cũng nên trở thành cảnh báo đánh thức đội trực. Hãy xác định hậu quả, tốc độ hậu quả tăng lên và khả năng can thiệp trước khi chọn cách thông báo. Một chỉ số có thể hữu ích trên dashboard nhưng chưa đủ điều kiện để paging.
+Not every outcome should become an alert that wakes up the on-call team. Assess the impact, how fast the impact grows, and the ability to intervene before choosing the notification method. A metric may be useful on a dashboard without qualifying for paging.
 
-### Phân biệt metric, SLI và SLO
+### Distinguish Metrics, SLIs, and SLOs
 
-- **Metric** là số đo kỹ thuật hoặc nghiệp vụ, chẳng hạn CPU, số request, số đơn hàng hoặc thời gian xử lý.
-- **SLI (Service Level Indicator)** là cách đo một khía cạnh cụ thể của chất lượng dịch vụ từ góc nhìn người dùng hoặc hợp đồng dịch vụ.
-- **SLO (Service Level Objective)** là mục tiêu định lượng đã thống nhất cho SLI trong một khoảng thời gian.
+- **Metric:** a technical or business measurement, such as CPU, request count, order count, or processing time.
+- **SLI (Service Level Indicator):** a measurement of a specific aspect of service quality from the user's or service contract's perspective.
+- **SLO (Service Level Objective):** an agreed quantitative target for an SLI over a given time window.
 
-Metric chỉ trở thành SLI phù hợp khi cách đo phản ánh đúng kết quả cần bảo vệ. Ví dụ, số HTTP 200 không đủ để chứng minh đặt hàng thành công nếu hệ thống trả 200 trước khi lưu đơn hàng hoặc xác nhận thanh toán. Cần xác định sự kiện thành công có ý nghĩa nghiệp vụ và nguồn dữ liệu đáng tin cậy để đo nó.
+A metric only becomes a suitable SLI when the measurement accurately reflects the outcome being protected. For instance, HTTP 200 counts are insufficient to prove an order succeeded if the system returns 200 before persisting the order or confirming payment. You must define a business-meaningful success event and a reliable data source to measure it.
 
-Ví dụ minh họa cho hành trình checkout:
+Illustrative examples for the checkout journey:
 
-- SLI khả dụng: số lượt checkout hợp lệ được ghi nhận thành công chia cho tổng số lượt checkout hợp lệ đã bắt đầu.
-- SLI độ trễ: tỷ lệ lượt checkout hợp lệ hoàn tất trong giới hạn thời gian đã chọn.
-- SLI tính đúng đắn: tỷ lệ giao dịch không bị ghi trùng và có trạng thái thanh toán, đơn hàng nhất quán.
-- SLO: mục tiêu tỷ lệ thành công hoặc độ trễ trong một cửa sổ thời gian được thống nhất với chủ sở hữu sản phẩm.
+- Availability SLI: number of valid checkout attempts successfully recorded divided by total valid checkout attempts started.
+- Latency SLI: proportion of valid checkout attempts completing within the chosen time limit.
+- Correctness SLI: proportion of transactions without duplicate records and with consistent payment and order states.
+- SLO: success rate or latency target over a time window agreed upon with the product owner.
 
-Các con số mục tiêu phải được xác lập từ kỳ vọng người dùng, dữ liệu lịch sử, yêu cầu nghiệp vụ và khả năng vận hành. Không sao chép một tỷ lệ SLO hoặc ngưỡng độ trễ chung cho mọi dịch vụ. Khi định nghĩa SLI, hãy nói rõ mẫu số, điều kiện loại trừ, cửa sổ đo, nguồn dữ liệu và cách xử lý dữ liệu thiếu. Nếu những điều này không rõ, hai dashboard có thể đưa ra kết luận khác nhau về cùng một dịch vụ.
+Target numbers must be established from user expectations, historical data, business requirements, and operational capacity. Do not copy a generic SLO percentage or latency threshold across all services. When defining an SLI, specify the denominator, exclusion criteria, measurement window, data source, and handling of missing data. If these are unclear, two dashboards may reach different conclusions about the same service.
 
-### Gắn kết quả với mức ảnh hưởng
+### Tie Outcomes to Impact Levels
 
-Để đánh giá ảnh hưởng, hãy trả lời:
+To evaluate impact, answer:
 
-- Bao nhiêu người dùng hoặc giao dịch bị tác động?
-- Hành trình cốt lõi hay chức năng phụ bị gián đoạn?
-- Ảnh hưởng xảy ra ở mọi khu vực hay chỉ một phân khúc?
-- Người dùng có cách tiếp tục hoặc phương án thay thế an toàn không?
-- Dữ liệu có nguy cơ sai, mất, trùng hoặc không thể khôi phục không?
-- Tác động đang tăng nhanh hay đã được giới hạn?
+- How many users or transactions are affected?
+- Is a core journey or a secondary feature disrupted?
+- Does the impact occur across all regions or only in one segment?
+- Do users have a way to proceed or a safe workaround?
+- Is data at risk of being corrupted, lost, duplicated, or unrecoverable?
+- Is the impact growing rapidly or already bounded?
 
-Không nên dùng riêng số lượng lỗi tuyệt đối. Một trăm lỗi trong một triệu yêu cầu có thể ít nghiêm trọng hơn mười lỗi trong mười giao dịch của một luồng thanh toán quan trọng. Tỷ lệ, phạm vi người dùng, loại hành trình và hậu quả nghiệp vụ cần được xem cùng nhau.
+Do not rely solely on absolute error counts. A hundred errors out of a million requests may be less severe than ten errors out of ten transactions in a critical payment flow. Error rate, user scope, journey type, and business consequence must be considered together.
 
-## 4. Từ ngữ cảnh dịch vụ đến ý định cảnh báo
+## 4. From Service Context to Alert Intent
 
-Trước khi tạo một cảnh báo, hãy viết được câu sau:
+Before creating an alert, be able to write the following statement:
 
-> Khi [điều kiện có thể đo], [kết quả hoặc hành trình] đang bị ảnh hưởng ở mức [phạm vi/tốc độ], vì vậy [đội chịu trách nhiệm] cần [hành động cụ thể] trong [khoảng thời gian phù hợp].
+> When [measurable condition], [outcome or journey] is being impacted at [scope/rate], so [responsible team] needs to [specific action] within [appropriate timeframe].
 
-Ví dụ: “Khi tỷ lệ checkout hợp lệ hoàn tất giảm liên tục trong khi lưu lượng vẫn bình thường, hành trình đặt hàng đang thất bại đối với người dùng; đội Commerce On-call cần kiểm tra dashboard giao dịch và trạng thái phụ thuộc thanh toán theo runbook checkout.” Tên đội và hành động trong ví dụ cần được thay bằng thông tin thực tế của tổ chức.
+Example: "When the valid checkout completion rate drops continuously while traffic remains normal, the order placement journey is failing for users; the Commerce On-call team needs to check the transaction dashboard and payment dependency status following the checkout runbook." Team names and actions in the example should be replaced with your organization's actual details.
 
-Một cảnh báo có thể hành động thường có đủ các thành phần:
+An actionable alert typically includes all of the following elements:
 
-1. **Đối tượng:** dịch vụ và hành trình liên quan.
-2. **Triệu chứng:** SLI hoặc tín hiệu sức khỏe đang vi phạm mục tiêu.
-3. **Ảnh hưởng:** nhóm người dùng, khu vực, tỷ lệ giao dịch hoặc kết quả bị đe dọa.
-4. **Mức khẩn cấp:** có cần người trực can thiệp ngay hay có thể xử lý trong giờ làm việc.
-5. **Chủ sở hữu:** đội nhận và chịu trách nhiệm điều phối.
-6. **Hành động:** dashboard, truy vấn, runbook hoặc bước giảm thiểu đầu tiên.
+1. **Subject:** the relevant service and journey.
+2. **Symptom:** the SLI or health signal violating its target.
+3. **Impact:** the user group, region, transaction ratio, or outcome at risk.
+4. **Urgency:** whether immediate on-call intervention is needed or it can be handled during business hours.
+5. **Owner:** the team receiving and coordinating the response.
+6. **Action:** the dashboard, query, runbook, or initial mitigation step.
 
-Ưu tiên cảnh báo dựa trên triệu chứng người dùng có thể quan sát được, chẳng hạn tỷ lệ giao dịch thất bại, độ trễ vượt mục tiêu hoặc hàng đợi làm chậm kết quả. Tín hiệu nguyên nhân như CPU cao, bộ nhớ tăng hoặc một instance lỗi vẫn quan trọng, nhưng thường cần được đặt trong ngữ cảnh. Chúng có thể là cảnh báo sớm hoặc công việc điều tra; chỉ nên paging khi có mức ảnh hưởng và hành động tương ứng.
+Prioritize alerts based on observable user-facing symptoms, such as failed transaction rates, latency exceeding targets, or queues delaying outcomes. Cause-based signals such as high CPU, increasing memory, or a failed instance remain important, but they usually need context. They can serve as early warnings or investigation tasks; only page when there is corresponding impact and action.
 
-Một phân loại đơn giản có thể dùng để thống nhất cách phản ứng:
+A simple classification can be used to align response behavior:
 
-| Mức xử lý | Tình huống điển hình | Phản ứng phù hợp |
+| Response Level | Typical Situation | Appropriate Response |
 |---|---|---|
-| Khẩn cấp | Hành trình cốt lõi ngừng hoạt động trên diện rộng, dữ liệu có nguy cơ mất hoặc sai nghiêm trọng | Đánh thức đội trực, mở quy trình sự cố và cập nhật tình hình |
-| Cao | Một phần đáng kể người dùng bị suy giảm, tốc độ ảnh hưởng đang tăng hoặc thời gian khôi phục có giới hạn | Thông báo đội trực và điều tra trong thời gian cam kết |
-| Trung bình | Chức năng phụ suy giảm, phạm vi nhỏ hoặc có phương án thay thế | Tạo công việc có chủ sở hữu và thời hạn xử lý |
-| Thấp / thông tin | Tín hiệu bất thường chưa có ảnh hưởng rõ, hoặc xu hướng cần theo dõi | Ghi nhận trên dashboard hoặc gửi thông báo không đánh thức |
+| Urgent | Core journey unavailable at wide scale, severe risk of data loss or corruption | Wake up the on-call team, initiate incident process, and provide status updates |
+| High | Significant portion of users degraded, impact accelerating, or limited time to recover | Notify the on-call team and investigate within the committed timeframe |
+| Medium | Secondary feature degraded, narrow scope, or workaround available | Create a tracked task with an owner and due date |
+| Low / Informational | Abnormal signal without clear impact yet, or trend requiring observation | Record on a dashboard or send a non-waking notification |
 
-Đây là khung tham khảo, không phải định nghĩa severity bắt buộc. Mỗi tổ chức cần thống nhất tiêu chí, thời gian phản hồi, cách chuyển cấp và người có quyền tuyên bố mức độ sự cố. Một cảnh báo không nên có mức độ cao chỉ vì metric có giá trị lớn; nó cần phản ánh hậu quả và thời gian còn lại để hành động.
+This is a reference framework, not a mandatory severity definition. Each organization must agree on criteria, response times, escalation paths, and who is authorized to declare incident severity. An alert should not have high severity simply because a metric has a large numeric value; it must reflect consequences and remaining time to act.
 
-## 5. Ví dụ: xác định phạm vi bảo vệ cho dịch vụ checkout
+## 5. Example: Defining Protection Scope for the Checkout Service
 
-Giả sử một nền tảng thương mại điện tử có dịch vụ checkout. Bảng dưới đây cho thấy cách nối mục tiêu người dùng với đo lường và cách phản ứng.
+Suppose an e-commerce platform has a checkout service. The table below shows how to connect user goals with measurements and responses.
 
-| Thành phần | Mô tả ví dụ |
+| Element | Example Description |
 |---|---|
-| Dịch vụ | Checkout, chịu trách nhiệm tiếp nhận và hoàn tất yêu cầu đặt hàng hợp lệ |
-| Người dùng | Khách hàng trên web và ứng dụng di động |
-| Hành trình chính | Xác thực giỏ hàng → giữ hàng → thanh toán → ghi nhận đơn hàng → trả xác nhận |
-| Kết quả cốt lõi | Đơn hàng hợp lệ được ghi nhận đúng một lần với trạng thái nhất quán |
-| Kết quả bổ trợ | Email hoặc thông báo xác nhận được gửi trong thời gian mục tiêu |
-| SLI khả dụng | Tỷ lệ lượt checkout hợp lệ kết thúc bằng trạng thái đơn hàng thành công |
-| SLI độ trễ | Tỷ lệ lượt checkout hoàn tất trong giới hạn thời gian đã thống nhất |
-| Phụ thuộc quan trọng | Dịch vụ giữ hàng, nhà cung cấp thanh toán, kho dữ liệu đơn hàng và message broker |
-| Chủ sở hữu | Đội Commerce; tên đội trực và kênh liên hệ được khai báo trong service catalog |
-| Hành động ban đầu | Kiểm tra tỷ lệ thành công theo bước, độ trễ phụ thuộc và trạng thái giao dịch; làm theo runbook checkout |
+| Service | Checkout, responsible for accepting and completing valid order requests |
+| Users | Customers on web and mobile apps |
+| Primary Journey | Validate cart → reserve inventory → process payment → record order → return confirmation |
+| Core Outcome | Valid orders are recorded exactly once with consistent state |
+| Supporting Outcome | Confirmation email or notification is sent within target time |
+| Availability SLI | Ratio of valid checkout attempts ending in a successful order status |
+| Latency SLI | Ratio of checkout attempts completing within the agreed time limit |
+| Critical Dependencies | Inventory reservation service, payment provider, order data store, and message broker |
+| Owner | Commerce team; on-call team name and contact channel declared in the service catalog |
+| Initial Action | Check per-step success rates, dependency latency, and transaction status; follow the checkout runbook |
 
-Từ hồ sơ này có thể suy ra các tình huống cần quan sát khác nhau:
+From this profile, several distinct observability scenarios follow:
 
-- Nếu checkout thất bại ở bước giữ hàng, người dùng không thể hoàn tất hành trình dù API và database vẫn đang hoạt động.
-- Nếu nhà cung cấp thanh toán phản hồi chậm, độ trễ toàn hành trình có thể tăng trước khi tỷ lệ thất bại tăng. Cần theo dõi cả kết quả và độ trễ.
-- Nếu đơn hàng đã được ghi nhận nhưng worker gửi email bị lỗi, kết quả cốt lõi vẫn có thể thành công. Cần cảnh báo riêng cho độ trễ hoặc tồn đọng thông báo, với chủ sở hữu và mức khẩn cấp phù hợp.
-- Nếu sự kiện được phát hai lần và tạo đơn hàng trùng, đây là vấn đề tính đúng đắn dù tỷ lệ request thành công vẫn cao.
+- If checkout fails at the inventory reservation step, users cannot complete the journey even while the API and database remain healthy.
+- If the payment provider responds slowly, end-to-end journey latency may rise before the failure rate rises. Both outcome and latency must be monitored.
+- If the order is already recorded but the email worker fails, the core outcome can still succeed. A separate alert is needed for notification delay or backlog, with the appropriate owner and urgency.
+- If an event is published twice and creates duplicate orders, this is a correctness issue even if the request success rate remains high.
 
-Ví dụ cho thấy một dashboard chỉ có CPU, memory và HTTP status chưa đủ để xác nhận dịch vụ đang khỏe. Cần có tín hiệu trực tiếp về hành trình và kết quả nghiệp vụ.
+This example shows that a dashboard containing only CPU, memory, and HTTP status is insufficient to confirm service health. Direct signals about user journeys and business outcomes are needed.
 
-## 6. Thu thập và xác minh ngữ cảnh
+## 6. Gathering and Verifying Context
 
-Đừng xây hồ sơ dịch vụ chỉ từ sơ đồ kiến trúc hoặc trí nhớ của một kỹ sư. Hãy kết hợp nhiều nguồn:
+Do not build a service profile solely from architecture diagrams or one engineer's memory. Combine multiple sources:
 
-- Trao đổi với chủ sở hữu sản phẩm để xác định hành trình và hậu quả mà khách hàng quan tâm.
-- Trao đổi với đội hỗ trợ để biết lỗi người dùng thường báo, cách họ nhận biết và phương án thay thế hiện có.
-- Trao đổi với đội phát triển và vận hành để xác định thành phần, phụ thuộc, giới hạn và cách khôi phục.
-- Kiểm tra trace, log, metric và sự kiện nghiệp vụ để xác minh đường đi thực tế của một giao dịch.
-- Dùng kiểm thử tổng hợp hoặc giao dịch thử có kiểm soát để kiểm tra hành trình từ điểm vào tới kết quả.
-- So sánh định nghĩa thành công với dữ liệu thực tế, bao gồm trường hợp timeout, retry, hủy giao dịch và xử lý bất đồng bộ.
+- Talk to product owners to identify journeys and consequences customers care about.
+- Talk to support teams to learn what errors users commonly report, how they recognize them, and what workarounds exist.
+- Talk to development and operations teams to identify components, dependencies, limits, and recovery procedures.
+- Inspect traces, logs, metrics, and business events to verify the actual path of a transaction.
+- Use synthetic tests or controlled test transactions to verify the journey from entry point to outcome.
+- Compare success definitions against real data, including timeouts, retries, cancellations, and asynchronous processing.
 
-Khi có bất đồng, ghi lại giả định và người cần xác nhận. Ví dụ, nhóm phát triển có thể coi một yêu cầu được chấp nhận là thành công, trong khi nhóm sản phẩm chỉ coi giao dịch thành công khi người dùng nhận được mã đơn. Định nghĩa này phải được thống nhất trước khi dùng làm SLI.
+When disagreements arise, document the assumptions and who needs to confirm them. For example, the development team might treat an accepted request as success, whereas the product team only considers a transaction successful when the user receives an order ID. This definition must be agreed upon before using it as an SLI.
 
-## 7. Những sai lầm thường gặp
+## 7. Common Pitfalls
 
-- **Bắt đầu từ hạ tầng:** tạo cảnh báo cho từng CPU, pod và ổ đĩa nhưng không biết hành trình nào bị ảnh hưởng. Hãy bắt đầu từ kết quả rồi mới chọn tín hiệu kỹ thuật hỗ trợ.
-- **Gộp mọi thứ vào một dịch vụ:** một cảnh báo không rõ chủ sở hữu hoặc một dịch vụ có quá nhiều mục tiêu độc lập sẽ khó định tuyến và khó đặt SLO. Tách theo trách nhiệm và khả năng phản ứng.
-- **Bỏ qua công việc bất đồng bộ:** API trả thành công nhưng hàng đợi bị tồn đọng hoặc tác vụ nền không hoàn tất. Hãy xác định rõ kết quả nào đã hoàn thành và kết quả nào còn chờ.
-- **Đo số lượng thay vì tỷ lệ hoặc chất lượng:** lưu lượng thay đổi có thể làm số lỗi tăng dù chất lượng ổn định, hoặc che giấu tỷ lệ lỗi cao ở một luồng nhỏ. Chọn mẫu số phản ánh đúng hành trình.
-- **Không xác định chủ sở hữu:** cảnh báo tới một kênh chung nhưng không ai chịu trách nhiệm xử lý. Gắn dịch vụ với đội trực, quy trình chuyển cấp và runbook.
-- **Đặt SLO không có căn cứ:** sao chép mục tiêu của dịch vụ khác hoặc chọn số đẹp mà không hiểu kỳ vọng người dùng. Xác minh bằng dữ liệu và thỏa thuận với bên liên quan.
-- **Cảnh báo không có hành động:** người nhận biết metric bất thường nhưng không biết kiểm tra gì. Mỗi cảnh báo cần có ngữ cảnh, liên kết và bước xử lý ban đầu.
+- **Starting from infrastructure:** creating alerts for every CPU, pod, and disk without knowing which journey is affected. Start from outcomes, then choose supporting technical signals.
+- **Lumping everything into one service:** an alert with an unclear owner or a service with too many independent goals is hard to route and hard to set SLOs for. Split by responsibility and response capability.
+- **Ignoring asynchronous work:** the API returns success while queues back up or background tasks fail to finish. Clearly distinguish completed outcomes from pending ones.
+- **Measuring counts instead of rates or quality:** fluctuating traffic can increase error counts even when quality is stable, or mask a high error rate in a small flow. Choose denominators that reflect the journey accurately.
+- **Omitting ownership:** alerts go to a shared channel with no one accountable for handling them. Bind services to an on-call team, escalation path, and runbook.
+- **Setting arbitrary SLOs:** copying another service's target or picking round numbers without understanding user expectations. Verify with data and stakeholder agreement.
+- **Unactionable alerts:** recipients see an abnormal metric but do not know what to check. Every alert needs context, links, and initial troubleshooting steps.
 
-## 8. Bài tập thực hành
+## 8. Hands-On Exercise
 
-Chọn một dịch vụ mà đội của bạn đang vận hành. Có thể chọn API đăng nhập, xử lý thanh toán, đồng bộ dữ liệu hoặc gửi thông báo. Hoàn thành các bước sau:
+Choose a service your team operates—such as a login API, payment processor, data synchronization service, or notification sender. Complete the following steps:
 
-1. Viết một câu mô tả trách nhiệm của dịch vụ và xác định người dùng chính.
-2. Liệt kê các điểm vào, thành phần chính, phụ thuộc và đội sở hữu.
-3. Mô tả một hành trình quan trọng với điểm bắt đầu, điều kiện thành công, các bước bắt buộc và bước bất đồng bộ.
-4. Chọn tối đa ba kết quả cần bảo vệ. Với mỗi kết quả, nêu cách đo, nguồn dữ liệu và SLO cần được thống nhất.
-5. Mô tả hai tình huống: một tình huống cần đánh thức người trực và một tình huống chỉ cần tạo công việc theo dõi.
-6. Viết nội dung cảnh báo mẫu có dịch vụ, triệu chứng, ảnh hưởng, đội nhận và hành động đầu tiên.
+1. Write a one-sentence description of the service's responsibility and identify its primary users.
+2. List its entry points, key components, dependencies, and owning team.
+3. Describe one critical journey with its starting point, success condition, required steps, and asynchronous steps.
+4. Choose up to three protected outcomes. For each outcome, state how it is measured, the data source, and the SLO to be agreed upon.
+5. Describe two scenarios: one that requires waking up the on-call engineer and one that only requires creating a follow-up task.
+6. Draft a sample alert containing the service, symptom, impact, receiving team, and first action.
 
-Đánh giá bài làm bằng các câu hỏi: một người mới trực có xác định được dịch vụ và chủ sở hữu không? Có biết người dùng không thể hoàn thành việc gì không? Có thể kiểm chứng điều kiện thành công từ dữ liệu không? Có phân biệt được lỗi của hành trình chính với lỗi của công việc phụ không? Nếu chưa, hãy bổ sung ngữ cảnh trước khi thiết kế rule cảnh báo.
+Evaluate your work with these questions: Can a newly onboarded on-call engineer identify the service and owner? Can they tell what users are unable to accomplish? Can the success condition be verified from data? Is a primary journey failure distinguished from a secondary job failure? If not, add more context before designing alert rules.
 
-## Mẫu ghi nhận ngữ cảnh dịch vụ
+## Service Context Profile Template
 
-Mẫu sau là cấu trúc tham khảo để nhóm thống nhất thông tin. Đây không phải schema cấu hình bắt buộc của một công cụ giám sát cụ thể.
+The template below is a reference structure for teams to align information. It is not a mandatory configuration schema for any specific monitoring tool.
 
 ```yaml
 service:
   name: checkout
-  purpose: Hoàn tất yêu cầu đặt hàng hợp lệ của khách hàng
+  purpose: Complete valid customer order requests
   owner_team: commerce
   primary_users:
-    - khách hàng web
-    - khách hàng ứng dụng di động
+    - web customers
+    - mobile app customers
   entry_points:
     - checkout API
   dependencies:
@@ -273,26 +273,26 @@ service:
     - message broker
   critical_journeys:
     - name: place_order
-      start: yêu cầu checkout hợp lệ được tiếp nhận
-      success: đơn hàng được ghi nhận đúng một lần và có trạng thái nhất quán
+      start: valid checkout request is received
+      success: order is recorded exactly once with consistent state
       synchronous_steps:
-        - kiểm tra giỏ hàng
-        - giữ hàng
-        - xác nhận thanh toán
-        - ghi nhận đơn hàng
+        - validate cart
+        - reserve inventory
+        - confirm payment
+        - record order
       asynchronous_steps:
-        - gửi email xác nhận
+        - send confirmation email
   protected_outcomes:
     - name: checkout_success
-      sli: tỷ lệ checkout hợp lệ được ghi nhận thành công
-      slo: mục tiêu do chủ sở hữu sản phẩm và đội vận hành thống nhất
+      sli: ratio of valid checkout attempts recorded successfully
+      slo: target agreed upon by product owner and operations team
     - name: checkout_latency
-      sli: tỷ lệ checkout hoàn tất trong giới hạn thời gian
-      slo: mục tiêu do chủ sở hữu sản phẩm và đội vận hành thống nhất
+      sli: ratio of checkout attempts completed within the time limit
+      slo: target agreed upon by product owner and operations team
   operations:
     on_call_team: commerce-on-call
-    runbook: runbook checkout đã được công bố trong hệ thống nội bộ
-    dashboard: dashboard sức khỏe hành trình checkout
+    runbook: checkout runbook published in the internal system
+    dashboard: checkout journey health dashboard
 ```
 
-Hồ sơ hoàn chỉnh là đầu vào cho thiết kế cảnh báo. Khi ranh giới, hành trình, kết quả, SLO và chủ sở hữu đã rõ, đội vận hành mới có thể chọn tín hiệu, đặt ngưỡng, nhóm các cảnh báo liên quan, ngăn thông báo thứ cấp gây nhiễu và định tuyến sự cố tới đúng người.
+A complete profile is the input to alert design. Once boundaries, journeys, outcomes, SLOs, and owners are clear, the operations team can select signals, set thresholds, group related alerts, inhibit noisy secondary notifications, and route incidents to the right people.

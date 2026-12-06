@@ -1,24 +1,24 @@
-# Đối chiếu hành vi NULL, chuỗi rỗng và so sánh chuỗi
+# Comparing NULL, Empty Strings, and String Comparison Behavior
 
-Ứng dụng **JDBC** có thể dùng cùng `DataSource`, `PreparedStatement` và `ResultSet` để làm việc với nhiều cơ sở dữ liệu quan hệ. Tuy nhiên, cùng một giá trị Java `""`, cùng câu SQL `WHERE name = ?` hoặc cùng ràng buộc `UNIQUE` **không chắc có cùng ý nghĩa trên mọi DBMS**. Khác biệt về `NULL`, chuỗi rỗng, kiểu `CHAR`/`VARCHAR`, collation và Unicode có thể dẫn đến lỗi tìm kiếm, trùng khóa, mất dữ liệu khi migration hoặc kết quả kiểm thử chỉ đúng trên một hệ quản trị.
+A **JDBC** application can use the same `DataSource`, `PreparedStatement`, and `ResultSet` across multiple relational databases. However, the exact same Java `""` value, the same `WHERE name = ?` SQL predicate, or the same `UNIQUE` constraint **does not necessarily carry the same meaning across all DBMSs**. Differences in `NULL`, empty strings, `CHAR`/`VARCHAR` types, collations, and Unicode can cause search bugs, key collisions, data loss during migrations, or tests that pass on only one engine.
 
-Trong chương **Đa hệ quản trị** của module **JDBC**, bài này tập trung vào cách **đối chiếu có kiểm soát** hành vi `NULL`, `""`, chuỗi toàn dấu cách và so sánh chuỗi. Bạn sẽ dùng SQL tham số hóa, `setString()`/`setNull()`, `getString()`/`wasNull()`, các phép so sánh và bộ kiểm thử trên nhiều JDBC driver để xác định **hợp đồng dữ liệu thực tế** thay vì dựa vào giả định “chuỗi là chuỗi”.
+In the **Multi-Database Support** chapter of the **JDBC** module, this lesson focuses on **systematically comparing** the behavior of `NULL`, `""`, whitespace-only strings, and string comparisons. You will use parameterized SQL, `setString()`/`setNull()`, `getString()`/`wasNull()`, comparison predicates, and multi-driver tests to establish **your actual data contract** instead of assuming "a string is a string."
 
-> **Điểm quan trọng nhất:** `NULL` không phải chuỗi rỗng. Đặc biệt, **Oracle hiện xem chuỗi ký tự độ dài 0 là `NULL` đối với các kiểu chuỗi như `VARCHAR2`**, còn PostgreSQL, MySQL và SQL Server thường giữ `''` tách biệt với `NULL` ở cột chuỗi thông thường. Ngoài ra, **“bằng nhau” trong SQL phụ thuộc kiểu và collation**, không nhất thiết giống `String.equals()` của Java.
+> **Most important point:** `NULL` is not an empty string. Specifically, **Oracle currently treats zero-length character strings as `NULL` for string types such as `VARCHAR2`**, whereas PostgreSQL, MySQL, and SQL Server normally keep `''` distinct from `NULL` in standard string columns. Furthermore, **"equality" in SQL depends on column type and collation**, not necessarily Java's `String.equals()`.
 
-## 1. Ba trạng thái cần phân biệt từ đầu
+## 1. Three states to distinguish from the start
 
-Giả sử một form đăng ký có trường `display_name`. Ba đầu vào sau có thể mang ba ý nghĩa nghiệp vụ khác nhau:
+Suppose a registration form has a `display_name` field. The three inputs below can carry three distinct business meanings:
 
-| Giá trị Java | Diễn giải có thể chọn | Trong Java |
+| Java Value | Possible Interpretation | In Java |
 | --- | --- | --- |
-| `null` | Chưa được cung cấp/không biết/không áp dụng. | `value == null` là `true`. |
-| `""` | Người dùng đã gửi một chuỗi độ dài bằng 0. | `value != null` và `value.isEmpty()` là `true`. |
-| `" "` | Có đúng một ký tự dấu cách. | Không rỗng; `value.isBlank()` là `true` trên Java 11+. |
+| `null` | Not provided / unknown / not applicable. | `value == null` is `true`. |
+| `""` | The user submitted a zero-length string. | `value != null` and `value.isEmpty()` is `true`. |
+| `" "` | Contains a single space character. | Not empty; `value.isBlank()` is `true` in Java 11+. |
 
-**Không có ý nghĩa nghiệp vụ mặc định** cho ba giá trị này. Có ứng dụng muốn giữ nguyên `""`, có ứng dụng muốn coi `""` như `NULL`, có ứng dụng muốn từ chối cả chuỗi trắng. Hãy quyết định và ghi thành quy tắc của API trước khi thiết kế repository, validation, migration hoặc đồng bộ dữ liệu nhiều DBMS.
+**There is no universal default business meaning** for these three values. Some applications preserve `""`, some treat `""` as `NULL`, and some reject blank strings altogether. Decide and document this in your API contract before designing repositories, validation, migrations, or multi-DBMS data sync.
 
-Ví dụ:
+Example:
 
 ```java
 String missing = null;
@@ -31,39 +31,39 @@ System.out.println(spaces.isEmpty()); // false
 System.out.println(spaces.isBlank()); // true (Java 11+)
 ```
 
-Không gọi `isEmpty()`/`isBlank()` khi biến có thể `null` mà chưa kiểm tra. `String.trim()`, `String.strip()` và `isBlank()` có các quy tắc ký tự trắng khác nhau; việc “trim rồi coi rỗng là NULL” là **chính sách chuẩn hóa của ứng dụng**, không phải hành vi mặc định của JDBC.
+Never call `isEmpty()`/`isBlank()` on a possibly `null` variable without checking first. `String.trim()`, `String.strip()`, and `isBlank()` follow different whitespace rules; "trim then treat empty as NULL" is an **application normalization policy**, not default JDBC behavior.
 
-## 2. NULL trong SQL: logic ba giá trị
+## 2. NULL in SQL: three-valued logic
 
-SQL sử dụng logic **TRUE**, **FALSE** và **UNKNOWN** đối với các phép so sánh liên quan đến `NULL`. Chẳng hạn:
+SQL uses **TRUE**, **FALSE**, and **UNKNOWN** logic for comparisons involving `NULL`. For example:
 
 ```sql
--- Không đúng: phép so sánh với NULL không trả TRUE.
+-- Wrong: comparison against NULL does not return TRUE.
 WHERE display_name = NULL
 
--- Đúng khi muốn tìm giá trị SQL NULL.
+-- Right when searching for SQL NULL values.
 WHERE display_name IS NULL
 
--- Đúng khi muốn loại bỏ giá trị SQL NULL.
+-- Right when excluding SQL NULL values.
 WHERE display_name IS NOT NULL
 ```
 
-Kể cả `NULL = NULL` hoặc `NULL <> NULL` cũng cho kết quả **UNKNOWN**, không phải `TRUE`. Trong mệnh đề `WHERE`, chỉ các hàng có điều kiện **TRUE** mới được giữ; `FALSE` và `UNKNOWN` đều bị loại.
+Even `NULL = NULL` or `NULL <> NULL` evaluates to **UNKNOWN**, not `TRUE`. In a `WHERE` clause, only rows evaluating to **TRUE** are kept; both `FALSE` and `UNKNOWN` are filtered out.
 
-| Giá trị `display_name` | `display_name = 'Mai'` | `display_name <> 'Mai'` | `display_name IS NULL` |
+| `display_name` Value | `display_name = 'Mai'` | `display_name <> 'Mai'` | `display_name IS NULL` |
 | --- | --- | --- | --- |
 | `'Mai'` | TRUE | FALSE | FALSE |
 | `'An'` | FALSE | TRUE | FALSE |
 | `NULL` | UNKNOWN | UNKNOWN | TRUE |
 
-Hai lỗi phổ biến:
+Two common mistakes:
 
-1. `WHERE display_name <> ?` **không** tự chọn cả hàng có `NULL`. Nếu nghiệp vụ muốn “khác giá trị X **hoặc chưa có tên**”, phải thể hiện điều kiện `OR display_name IS NULL` hoặc dùng phép so sánh null-safe được DBMS hỗ trợ.
-2. `NOT IN` với danh sách chứa `NULL` có thể loại cả những hàng tưởng như hợp lệ. Ví dụ về mặt logic `1 NOT IN (2, NULL)` là UNKNOWN. Khi dữ liệu con có thể `NULL`, nhiều bài toán nên dùng `NOT EXISTS` với điều kiện nối phù hợp.
+1. `WHERE display_name <> ?` **does not** automatically include rows with `NULL`. If the business rule means "different from X **or has no name**," express `OR display_name IS NULL` or use a DBMS-supported null-safe comparison.
+2. `NOT IN` with a list containing `NULL` can filter out seemingly valid rows. Logically, `1 NOT IN (2, NULL)` evaluates to UNKNOWN. When child values can be `NULL`, many queries should use `NOT EXISTS` with proper join conditions instead.
 
-### Các hàm NULL cũng không xóa khác biệt DBMS
+### NULL functions do not erase DBMS differences either
 
-`COALESCE(expr, fallback)` chọn biểu thức **không NULL đầu tiên**. `COUNT(column)` không tính các hàng mà `column` là `NULL`, trong khi `COUNT(*)` đếm mọi hàng:
+`COALESCE(expr, fallback)` picks the **first non-NULL** expression. `COUNT(column)` skips rows where `column` is `NULL`, while `COUNT(*)` counts every row:
 
 ```sql
 SELECT COUNT(*) AS all_rows,
@@ -71,59 +71,59 @@ SELECT COUNT(*) AS all_rows,
 FROM customer_labels;
 ```
 
-Ở PostgreSQL/MySQL/SQL Server, `COALESCE(NULL, '')` thường trả chuỗi rỗng. **Trên Oracle, chính literal `''` cũng được xem là `NULL`**, nên `COALESCE(NULL, '')` vẫn là `NULL`. Đó là lý do không thể dùng `COALESCE(column, '')` làm một biểu thức “đảm bảo trả chuỗi không NULL” trên tất cả DBMS.
+In PostgreSQL/MySQL/SQL Server, `COALESCE(NULL, '')` typically returns an empty string. **In Oracle, the literal `''` itself is treated as `NULL`**, so `COALESCE(NULL, '')` still yields `NULL`. That is why you cannot rely on `COALESCE(column, '')` as a universal expression "guaranteed to return a non-NULL string" across all DBMSs.
 
-`NULLIF(a, b)` trả `NULL` khi hai biểu thức so sánh bằng nhau, nhưng phép “bằng nhau” vẫn chịu ảnh hưởng của collation, kiểu chuỗi và chính sách chuỗi rỗng. Không áp dụng `NULLIF(TRIM(name), '')` như một công thức di động tuyệt đối khi migration.
+`NULLIF(a, b)` returns `NULL` when both expressions compare equal, yet "equal" remains governed by collation, string type, and empty-string rules. Do not treat `NULLIF(TRIM(name), '')` as an unconditionally portable migration formula.
 
-## 3. Bảng đối chiếu: NULL và chuỗi rỗng giữa các hệ quản trị
+## 3. Comparison table: NULL and empty strings across DBMSs
 
-Bảng sau nói về **cột chuỗi ký tự thông thường** và hành vi phổ biến của DBMS hiện đại; cần kiểm tra phiên bản, kiểu cột, driver và cấu hình cụ thể:
+The table below covers **standard character string columns** and common modern DBMS behavior; verify your exact version, column type, driver, and configuration:
 
-| Câu hỏi | PostgreSQL | MySQL | SQL Server | Oracle |
+| Question | PostgreSQL | MySQL | SQL Server | Oracle |
 | --- | --- | --- | --- | --- |
-| `VARCHAR`/`TEXT` lưu `''` tách biệt `NULL`? | **Có**, với kiểu chuỗi thông dụng. | **Có**, với kiểu chuỗi thông dụng. | **Có**, với `varchar`/`nvarchar`. | **Không** đối với chuỗi độ dài 0 ở `VARCHAR2`/`NVARCHAR2`: được xử lý như `NULL`. |
-| `IS NULL` có khớp hàng đã gán `''` không? | Không, nếu hàng thực sự lưu chuỗi rỗng. | Không, nếu hàng thực sự lưu chuỗi rỗng. | Không, nếu hàng thực sự lưu chuỗi rỗng. | **Có** nếu `''` được chuyển thành `NULL`. |
-| `LENGTH('')` hoặc hàm đo độ dài tương đương | `0`. | `CHAR_LENGTH('') = 0`. | `LEN('') = 0`. | `LENGTH('')` là `NULL` vì literal rỗng được hiểu là `NULL`. |
-| `getString()` trên hàng lưu `NULL` | Java `null`. | Java `null`. | Java `null`. | Java `null`. |
-| So sánh `'abc'` với `'ABC'` | Theo collation/cách so sánh. | Theo collation. | Theo collation. | Theo collation và cấu hình so sánh. |
-| So sánh `'abc'` với `'abc '` | Phụ thuộc kiểu, `varchar`/`text` thường phân biệt. | Phụ thuộc collation và thuộc tính padding. | Nhiều phép so sánh bằng của chuỗi ký tự **bỏ qua dấu cách cuối**. | Phụ thuộc kiểu và ngữ nghĩa so sánh blank-padded/nonpadded. |
+| Does `VARCHAR`/`TEXT` store `''` distinct from `NULL`? | **Yes**, for standard string types. | **Yes**, for standard string types. | **Yes**, for `varchar`/`nvarchar`. | **No** for zero-length strings in `VARCHAR2`/`NVARCHAR2`: treated as `NULL`. |
+| Does `IS NULL` match a row inserted with `''`? | No, if the row actually stores an empty string. | No, if the row actually stores an empty string. | No, if the row actually stores an empty string. | **Yes**, if `''` was converted to `NULL`. |
+| `LENGTH('')` or equivalent length function | `0`. | `CHAR_LENGTH('') = 0`. | `LEN('') = 0`. | `LENGTH('')` returns `NULL` because the empty literal is treated as `NULL`. |
+| `getString()` on a `NULL` row | Java `null`. | Java `null`. | Java `null`. | Java `null`. |
+| Comparing `'abc'` with `'ABC'` | Depends on collation/comparison rules. | Depends on collation. | Depends on collation. | Depends on collation and comparison settings. |
+| Comparing `'abc'` with `'abc '` | Depends on type; `varchar`/`text` normally distinguishes them. | Depends on collation and padding attributes. | Many character-string equality checks **ignore trailing spaces**. | Depends on type and blank-padded/nonpadded comparison semantics. |
 
-**Giới hạn quan trọng của bảng:**
+**Important limitations of this table:**
 
-- Không suy luận rằng toàn bộ Oracle `CLOB`, `BLOB` hay mọi loại dữ liệu đều có cùng chính sách với `VARCHAR2`. Ví dụ LOB rỗng có thể khác `NULL`; phải kiểm tra theo kiểu dữ liệu thực.
-- Kiểu `CHAR(n)` có quy tắc **đệm dấu cách** và so sánh khác `VARCHAR`/`VARCHAR2`. Không dùng kết quả đo trên `CHAR` để suy ra hành vi của mọi cột chuỗi.
-- PostgreSQL, MySQL, SQL Server và Oracle đều có tùy chọn collation/case/accent ở những mức khác nhau; **không gắn nhãn “luôn phân biệt hoa thường” hoặc “luôn không phân biệt” cho cả DBMS**.
-- Oracle hiện xử lý chuỗi ký tự độ dài 0 như `NULL`; thiết kế ứng dụng nên coi đây là **hành vi triển khai cần xác nhận**, không xây một hợp đồng dữ liệu rằng mọi phiên bản tương lai và mọi kiểu dữ liệu bắt buộc giống nhau.
+- Do not assume Oracle `CLOB`, `BLOB`, or every other type shares the same policy as `VARCHAR2`. For instance, an empty LOB can behave differently from `NULL`; check the actual column type.
+- `CHAR(n)` has **space-padding** and comparison rules different from `VARCHAR`/`VARCHAR2`. Never extrapolate behavior observed on `CHAR` to all string columns.
+- PostgreSQL, MySQL, SQL Server, and Oracle all offer collation, case, and accent options at various levels; **never label an entire DBMS as "always case-sensitive" or "always case-insensitive."**
+- Oracle currently treats zero-length character strings as `NULL`; application designs should treat this as **deployment behavior to verify**, not build a data contract assuming every future version and data type behaves identically.
 
-### Một chuỗi rỗng có thể biến thành NULL mà không có lỗi JDBC
+### An empty string can turn into NULL with no JDBC error
 
 ```java
 try (PreparedStatement ps = connection.prepareStatement(
         "INSERT INTO customer_labels (id, label) VALUES (?, ?)")) {
     ps.setLong(1, 101L);
-    ps.setString(2, ""); // Truyền đúng Java String độ dài 0.
+    ps.setString(2, ""); // Passes a valid zero-length Java String.
     ps.executeUpdate();
 }
 ```
 
-JDBC không tự định nghĩa rằng mọi DBMS phải lưu `""` thành một chuỗi rỗng riêng biệt. Trên Oracle `VARCHAR2`, truy vấn đọc lại có thể thấy `NULL` và `ResultSet.getString("label")` trả Java `null`. **Không được kết luận driver đã “làm mất dữ liệu” theo một quy tắc JDBC chung**; cần xét semantics cột và DBMS đang lưu trữ.
+JDBC does not mandate that every DBMS store `""` as a distinct empty string. On Oracle `VARCHAR2`, a subsequent query may see `NULL` and `ResultSet.getString("label")` return Java `null`. **Do not conclude the driver "corrupted data" under some universal JDBC rule**; examine column and DBMS storage semantics.
 
-Nếu API bắt buộc phân biệt “không được gửi” với “đã gửi rỗng”, ứng dụng sử dụng Oracle `VARCHAR2` cần một mô hình dữ liệu khác: ví dụ **cột trạng thái riêng** (có giá trị đã-cung-cấp hay chưa), hoặc encoding/biểu diễn được thiết kế tường minh. Không sử dụng một ký tự giả như dấu cách tùy tiện: nó có thể hợp lệ với người dùng, bị chuẩn hóa hoặc so sánh bằng chuỗi rỗng dưới một số collation.
+If an API strictly requires distinguishing "not sent" from "sent empty," an application using Oracle `VARCHAR2` needs a different data model: such as a **separate status column** (indicating whether a value was supplied) or an explicit encoding/representation. Never use an arbitrary dummy character like a space: it could be valid user input, get normalized, or compare equal to an empty string under certain collations.
 
-## 4. Ví dụ kiểm thử round-trip JDBC trên từng DBMS
+## 4. JDBC round-trip test example per DBMS
 
-Muốn biết DBMS thực sự lưu gì, hãy kiểm thử theo chu trình **Java → PreparedStatement → DBMS → ResultSet → Java**. Dùng bảng dành riêng cho môi trường integration test:
+To know what a DBMS truly stores, test the full **Java → PreparedStatement → DBMS → ResultSet → Java** cycle using a dedicated integration-test table:
 
 ```sql
--- Ví dụ DDL cho PostgreSQL/MySQL/SQL Server;
--- tùy DBMS có thể cần điều chỉnh kiểu và migration.
+-- Example DDL for PostgreSQL/MySQL/SQL Server;
+-- adjust types and migrations per DBMS as needed.
 CREATE TABLE customer_labels (
     id BIGINT PRIMARY KEY,
     label VARCHAR(80) NULL
 );
 ```
 
-Với Oracle, có thể dùng kiểu tương ứng:
+For Oracle, use the corresponding type:
 
 ```sql
 CREATE TABLE customer_labels (
@@ -132,7 +132,7 @@ CREATE TABLE customer_labels (
 );
 ```
 
-Mã dưới đây dùng `DataSource`, gửi ba trạng thái `null`, `""` và `" "`, rồi đọc lại từng hàng. Tất cả hoạt động nằm trong **một transaction thử nghiệm** và được `rollback()` ở cuối để không giữ dữ liệu mẫu. Mỗi DBMS nên dùng một `DataSource` riêng trỏ đến **database/schema test được cấp quyền phù hợp**.
+The code below uses a `DataSource`, inserts three states (`null`, `""`, and `" "`), and reads them back. All operations execute within **one test transaction** rolled back at the end to leave no fixture rows behind. Each DBMS should use its own `DataSource` pointing to a **properly authorized test database/schema**.
 
 ```java
 import java.sql.Connection;
@@ -155,15 +155,15 @@ public final class StringRoundTripProbe {
     public List<ObservedValue> inspect(long firstId)
             throws SQLException {
         if (firstId < 1 || firstId > Long.MAX_VALUE - 2) {
-            throw new IllegalArgumentException("firstId không hợp lệ");
+            throw new IllegalArgumentException("Invalid firstId");
         }
 
         try (Connection connection = dataSource.getConnection()) {
-            // Ví dụ tự sở hữu transaction, không dùng dưới transaction
-            // manager/framework đang điều khiển Connection.
+            // Example owns its transaction; do not use under a framework
+            // or transaction manager controlling the Connection.
             if (!connection.getAutoCommit()) {
                 throw new SQLException(
-                        "Ví dụ yêu cầu autoCommit=true ban đầu");
+                        "Example requires initial autoCommit=true");
             }
             connection.setAutoCommit(false);
 
@@ -191,7 +191,7 @@ public final class StringRoundTripProbe {
                         }
                     }
                 }
-                return result; // finally vẫn rollback trước khi trả về.
+                return result; // finally still rolls back before returning.
             } catch (SQLException | RuntimeException failure) {
                 originalFailure = failure;
                 throw failure;
@@ -217,8 +217,8 @@ public final class StringRoundTripProbe {
                         }
                     }
                 }
-                // Nếu rollback thất bại, không ép autoCommit=true:
-                // pool phải xử lý connection không còn đáng tin cậy.
+                // If rollback failed, do not force autoCommit=true:
+                // the pool must handle the untrusted connection.
             }
         }
     }
@@ -261,7 +261,7 @@ public final class StringRoundTripProbe {
 }
 ```
 
-Đoạn sử dụng, khi đã có `dataSource` phù hợp:
+Usage, once a suitable `dataSource` is configured:
 
 ```java
 StringRoundTripProbe probe = new StringRoundTripProbe(dataSource);
@@ -275,42 +275,42 @@ for (StringRoundTripProbe.ObservedValue value : values) {
 }
 ```
 
-**Kỳ vọng định hướng khi dùng `VARCHAR`/`VARCHAR2` như ví dụ:**
+**Expected behavior when using `VARCHAR`/`VARCHAR2` as shown:**
 
-| ID | Đầu vào `setString`/`setNull` | PostgreSQL/MySQL/SQL Server | Oracle `VARCHAR2` |
+| ID | `setString`/`setNull` Input | PostgreSQL/MySQL/SQL Server | Oracle `VARCHAR2` |
 | --- | --- | --- | --- |
 | `9001` | `setNull(..., Types.VARCHAR)` | `NULL` | `NULL` |
 | `9002` | `setString(..., "")` | `EMPTY` | `NULL` |
 | `9003` | `setString(..., " ")` | `BLANK` | `BLANK` |
 
-**Chú ý:** `getString()` trả `null` cho SQL `NULL`. Gọi `wasNull()` **ngay sau getter** muốn kiểm tra (ở ví dụ là sau `getString("label")`), vì nó phản ánh **cột được đọc gần nhất**. Với `String`, kiểm tra `label == null` cũng đủ nhận diện giá trị SQL NULL, nhưng `wasNull()` giúp minh họa quy tắc dùng getter của JDBC và đặc biệt quan trọng khi dùng getter nguyên thủy như `getInt()`/`getLong()`.
+**Note:** `getString()` returns `null` for SQL `NULL`. Call `wasNull()` **immediately after the getter** you want to check (here, right after `getString("label")`), because it reflects **the most recently read column**. With `String`, checking `label == null` already detects SQL NULL, yet `wasNull()` illustrates JDBC getter discipline and is essential for primitive getters like `getInt()`/`getLong()`.
 
-Ví dụ dùng `String.isBlank()` nên cần **Java 11 trở lên**. `firstId` phải thuộc khoảng khóa chưa có trong fixture; nếu ID trùng hoặc có worker khác sửa dữ liệu, phép thử sẽ không độc lập. Sau rollback, hãy xác nhận bảng không còn các hàng mẫu đã chèn. Không chạy trên database dùng cho sản xuất và không mặc định driver hỗ trợ mọi quy tắc tương tự nhau đối với kiểu chuỗi đặc thù.
+Because the example calls `String.isBlank()`, it requires **Java 11 or later**. `firstId` must lie in an unused key range; if IDs collide or another worker modifies rows, the probe is not isolated. After rollback, confirm the table contains none of the inserted sample rows. Never run against production databases, and never assume every driver enforces identical rules for specialized string types.
 
-## 5. Lọc bằng NULL và chuỗi rỗng: đừng bind mọi thứ vào dấu bằng
+## 5. Filtering by NULL and empty strings: do not bind everything to `=`
 
-Đây là lỗi thường gặp:
+This is a classic mistake:
 
 ```java
 String sql = "SELECT id FROM customer_labels WHERE label = ?";
 try (PreparedStatement ps = connection.prepareStatement(sql)) {
     ps.setNull(1, java.sql.Types.VARCHAR);
     try (ResultSet rs = ps.executeQuery()) {
-        System.out.println(rs.next()); // false theo logic NULL chuẩn.
-        // Phép label = NULL không tìm các hàng có label IS NULL.
+        System.out.println(rs.next()); // false under standard NULL logic.
+        // label = NULL never matches rows where label IS NULL.
     }
 }
 ```
 
-Vấn đề không phải `setNull()` lỗi mà vì **`label = NULL` có kết quả UNKNOWN**. Muốn tìm các hàng SQL NULL, cần câu SQL `IS NULL`:
+The bug is not `setNull()` failing; it is that **`label = NULL` evaluates to UNKNOWN**. To match SQL NULL rows, use `IS NULL`:
 
 ```sql
 SELECT id FROM customer_labels WHERE label IS NULL;
 ```
 
-### DAO có hai nhánh SQL tĩnh
+### A DAO with two static SQL branches
 
-Để tránh nối input vào cú pháp, có thể viết:
+To avoid splicing input into SQL syntax, write:
 
 ```java
 import java.sql.Connection;
@@ -344,43 +344,43 @@ static List<Long> findIdsByLabel(
 }
 ```
 
-Đây là phương thức tiện ích đặt bên trong một lớp Java; caller quản lý `Connection`/transaction. Nó **cố ý** phân biệt Java `null` với `""` ở phía nhập. Nhưng nếu database là Oracle và `expected=""`, `setString("", ...)` có thể trở thành `NULL`; nhánh `label = ?` **không** có cùng ý nghĩa như nhánh `IS NULL`. Vì vậy repository phải nhận **giá trị đã chuẩn hóa theo hợp đồng lưu trữ** hoặc một đối tượng truy vấn biểu thị rõ “tìm NULL”/“tìm rỗng” trước khi gọi SQL.
+This is a utility method inside a Java class; the caller manages the `Connection`/transaction. It **intentionally** separates Java `null` from `""` on input. However, if the database is Oracle and `expected=""`, `setString("", ...)` behaves like `NULL`; the `label = ?` branch **does not** match rows the way `IS NULL` does. Therefore, the repository should receive **values normalized to the storage contract** or a query parameter explicitly expressing "find NULL" vs. "find empty" before executing SQL.
 
-Nếu nghiệp vụ muốn coi `null` và `""` như nhau, hãy chuẩn hóa tường minh tại biên API; nếu nghiệp vụ cần phân biệt, phải thiết kế lược đồ có khả năng biểu diễn cả hai trạng thái trên mọi DBMS mục tiêu. Không để sự khác biệt Oracle âm thầm quyết định quy tắc nghiệp vụ.
+If the domain treats `null` and `""` as equivalent, normalize explicitly at the API boundary; if it must distinguish them, design a schema capable of representing both states across every target DBMS. Never let Oracle's quirk silently dictate business rules.
 
-### Còn so sánh NULL-safe thì sao?
+### What about NULL-safe comparisons?
 
-Một số DBMS hỗ trợ `IS [NOT] DISTINCT FROM` theo các phiên bản nhất định; MySQL có toán tử null-safe `<=>`. Những cách này có thể giúp so sánh hai giá trị cùng `NULL` một cách có chủ ý, nhưng **không thể giả định một cú pháp dùng nguyên vẹn trên mọi phiên bản PostgreSQL, SQL Server, MySQL và Oracle**. Nếu cần tính di động, dùng adapter SQL theo DBMS hoặc hai nhánh tĩnh `IS NULL`/`= ?` như ví dụ, rồi kiểm thử hành vi thật.
+Some DBMSs support `IS [NOT] DISTINCT FROM` in certain versions; MySQL has the null-safe `<=>` operator. These can intentionally compare two `NULL` values as equal, yet **you cannot assume one syntax works verbatim across all versions of PostgreSQL, SQL Server, MySQL, and Oracle**. For portability, use a per-DBMS SQL adapter or the two static `IS NULL`/`= ?` branches above, and test real behavior.
 
-## 6. So sánh chuỗi: collation quan trọng hơn cú pháp dấu bằng
+## 6. String comparison: collation matters more than the `=` operator
 
-Câu lệnh:
+The statement:
 
 ```sql
 SELECT id FROM customer_labels WHERE label = ?;
 ```
 
-không có nghĩa DBMS sẽ so sánh **từng byte** như Java `String.equals()`. Tùy kiểu chuỗi, collation của cột/biểu thức/database và quy tắc padding, hai giá trị ký tự khác nhau vẫn có thể được xem là bằng nhau, hoặc ngược lại.
+does not imply the DBMS compares **byte-by-byte** like Java's `String.equals()`. Depending on string type, column/expression/database collation, and padding rules, two distinct character sequences may compare equal, or vice versa.
 
-| Cặp chuỗi | Câu hỏi cần kiểm tra | Có thể khác vì |
+| String Pair | Question to Verify | Why It Can Differ |
 | --- | --- | --- |
-| `"An"` và `"an"` | Có phân biệt chữ hoa/chữ thường không? | Collation case-sensitive/case-insensitive. |
-| `"cafe"` và `"café"` | Có phân biệt dấu/âm sắc không? | Accent-sensitive hoặc accent-insensitive collation. |
-| `"A"` và `"A "` | Dấu cách cuối có ảnh hưởng đến `=` không? | Kiểu `CHAR`/`VARCHAR` và quy tắc padding. |
-| `"é"` và `"e\u0301"` | Chuỗi Unicode dựng sẵn và tổ hợp có được xem tương đương không? | Collation và dạng chuẩn hóa Unicode. |
-| `""` và `" "` | Có khác rỗng với một dấu cách không? | Oracle empty-as-NULL, padding/collation ở DBMS khác. |
-| `"2"` và `"10"` | Thứ tự sắp xếp chữ có giống thứ tự số không? | So sánh chuỗi, numeric collation, kiểu dữ liệu. |
+| `"An"` and `"an"` | Is case distinguished? | Case-sensitive vs. case-insensitive collation. |
+| `"cafe"` and `"café"` | Are accents/diacritics distinguished? | Accent-sensitive vs. accent-insensitive collation. |
+| `"A"` and `"A "` | Do trailing spaces affect `=`? | `CHAR`/`VARCHAR` types and padding rules. |
+| `"é"` and `"e\u0301"` | Are precomposed and combining Unicode forms equivalent? | Collation and Unicode normalization forms. |
+| `""` and `" "` | Are empty and a single space distinct? | Oracle empty-as-NULL; padding/collation in other DBMSs. |
+| `"2"` and `"10"` | Does sort order follow text or numbers? | Lexicographical comparison, numeric collation, data type. |
 
-**Không đánh giá “DBMS nào đúng” bằng một câu SQL duy nhất.** Nếu nghiệp vụ quy định mã định danh `"AB12"` khác `"ab12"`, collation không phân biệt hoa/thường có thể **vi phạm hợp đồng** dù câu SQL hợp lệ. Ngược lại, với tên người dùng muốn tìm kiếm không phân biệt hoa thường, collation phân biệt hoa thường có thể làm trải nghiệm không đạt yêu cầu.
+**Do not judge "which DBMS is right" from a single SQL query.** If the domain specifies that code `"AB12"` differs from `"ab12"`, a case-insensitive collation **breaks the contract** even when the SQL runs cleanly. Conversely, for user names where case-insensitive search is desired, a case-sensitive collation yields poor UX.
 
-### Khác biệt theo DBMS phải được kiểm tra tại nơi triển khai
+### DBMS-specific differences must be verified at deployment time
 
-- **PostgreSQL:** kiểu `text`/`varchar` với nhiều collation deterministic phổ biến phân biệt các chuỗi khác ký tự, nhưng có các lựa chọn kiểu/collation cho so sánh không phân biệt trong những điều kiện nhất định. `char(n)` có quy tắc dấu cách cuối khác `varchar`/`text`.
-- **MySQL:** collation của column có thể phân biệt hoặc không phân biệt hoa thường/dấu, và thuộc tính **`PAD SPACE`/`NO PAD`** ảnh hưởng so sánh dấu cách cuối. Không coi mọi `utf8mb4` collation là giống nhau.
-- **SQL Server:** tên collation thường thể hiện thuộc tính như `CI`/`CS` và `AI`/`AS`. Nhiều phép so sánh chuỗi bằng có quy tắc **đệm dấu cách cuối**; ngay cả một collation case-sensitive cũng không mặc nhiên tương đương so sánh byte-for-byte của Java.
-- **Oracle:** `VARCHAR2` không lưu chuỗi độ dài 0 riêng `NULL`; ngoài ra có khác biệt giữa **blank-padded** và **nonpadded** comparison tùy kiểu toán hạng, và cấu hình/collation ngôn ngữ. Tránh áp quy tắc của literal `CHAR` lên mọi cột `VARCHAR2`.
+- **PostgreSQL:** `text`/`varchar` with common deterministic collations distinguish different character strings, though options exist for case-insensitive comparisons under certain conditions. `char(n)` has trailing-space rules different from `varchar`/`text`.
+- **MySQL:** column collations can be case/accent-sensitive or insensitive, and **`PAD SPACE`/`NO PAD`** attributes affect trailing-space comparison. Never assume all `utf8mb4` collations behave identically.
+- **SQL Server:** collation names commonly indicate flags like `CI`/`CS` and `AI`/`AS`. Many string equality comparisons apply **trailing-space padding rules**; even a case-sensitive collation is not automatically identical to Java's byte-for-byte comparison.
+- **Oracle:** `VARCHAR2` does not store zero-length strings separately from `NULL`; furthermore, **blank-padded** vs. **nonpadded** comparison semantics differ depending on operand types and NLS/collation settings. Avoid projecting `CHAR` literal rules onto all `VARCHAR2` columns.
 
-Khi dùng `ORDER BY`, cùng collation cũng có thể cho thứ tự khác nhau. Một số DBMS mặc định sắp `NULL` trước, một số sau; nếu việc phân trang cần thứ tự ổn định, đừng phụ thuộc mặc định. Ví dụ biểu diễn thứ tự `NULL` cuối bằng SQL phổ biến:
+With `ORDER BY`, collations also alter sort order. Some DBMSs sort `NULL` first by default, others last; if pagination depends on stable ordering, never rely on defaults. A portable SQL way to sort `NULL` last is:
 
 ```sql
 SELECT id, label
@@ -390,11 +390,11 @@ ORDER BY CASE WHEN label IS NULL THEN 1 ELSE 0 END,
          id;
 ```
 
-`id` là khóa duy nhất để cố định thứ tự khi `label` có giá trị trùng theo collation. Tuy vậy, **thứ tự giữa các giá trị text khác nhau vẫn chịu ảnh hưởng của collation**, nên không được sử dụng thứ tự đó làm cursor chung cho hai database khác collation mà không thiết kế lại khóa phân trang.
+`id` acts as a unique tie-breaker when `label` values tie under the collation. Still, **the ordering among distinct text values remains governed by collation**, so never reuse that ordering as a shared cursor across two databases with different collations without redesigning the pagination key.
 
-## 7. Dấu cách cuối, CHAR/VARCHAR và độ dài chuỗi
+## 7. Trailing spaces, CHAR/VARCHAR, and string length
 
-Một tình huống dễ gây sai khi chuyển DBMS:
+A classic pitfall when switching DBMSs:
 
 ```sql
 SELECT id
@@ -402,20 +402,20 @@ FROM customer_labels
 WHERE label = 'ABC';
 ```
 
-Trên một hệ thống, hàng lưu `"ABC "` có thể khớp do quy tắc so sánh đệm dấu cách; trên hệ thống khác với kiểu/collation khác, có thể không. Vì vậy:
+On one engine, a row storing `"ABC "` can match because of padded comparison rules; on another with a different type or collation, it will not. Therefore:
 
-- Đừng dùng `WHERE label = ''` làm phép thử **chuỗi có đúng 0 ký tự** trên mọi DBMS. Trên Oracle `VARCHAR2`, literal rỗng là `NULL`; trên SQL Server, nhiều phép so sánh bằng có quy tắc dấu cách cuối.
-- `CHAR(n)` thường lưu hoặc so sánh với **padding**, không tương đương `VARCHAR(n)` về trailing spaces.
-- Không lấy `LEN()`, `LENGTH()`, `CHAR_LENGTH()` hoặc độ dài của `getString()` làm một tiêu chuẩn duy nhất nếu chưa thống nhất **độ dài theo ký tự, mã Unicode, byte, hay dấu cách cuối**. Ví dụ `LEN` của SQL Server có quy tắc bỏ dấu cách cuối trong nhiều trường hợp.
-- `DATALENGTH` (SQL Server) hay `OCTET_LENGTH` trên những DBMS hỗ trợ có thể hữu ích để khảo sát **số byte lưu trữ** nhưng cú pháp và encoding khác nhau. Không kết luận hai chuỗi nghiệp vụ tương đương chỉ vì cùng độ dài byte.
+- Never use `WHERE label = ''` as a portable test for **a zero-character string** across all DBMSs. In Oracle `VARCHAR2`, an empty literal is `NULL`; in SQL Server, many equality checks ignore trailing spaces.
+- `CHAR(n)` commonly stores or compares with **padding**, unlike `VARCHAR(n)` for trailing spaces.
+- Never treat `LEN()`, `LENGTH()`, `CHAR_LENGTH()`, or `getString().length()` as a single universal standard without agreeing on **characters, Unicode code points, bytes, or trailing spaces**. For example, SQL Server `LEN` excludes trailing spaces in many cases.
+- `DATALENGTH` (SQL Server) or `OCTET_LENGTH` on supporting DBMSs helps inspect **storage byte length**, though syntax and encoding vary. Never conclude two business strings match just because their byte lengths match.
 
-Một quyết định thiết kế quan trọng: **mã kỹ thuật** (SKU, token nghiệp vụ, external key) nên có quy tắc chuẩn hóa và so sánh khác với **tên hiển thị tự do**. Không nên dùng `TRIM`/`LOWER` cho mọi cột một cách tự động.
+A crucial design rule: **technical codes** (SKUs, business tokens, external keys) should have different normalization and comparison rules from **free-form display names**. Do not automatically apply `TRIM`/`LOWER` to every column.
 
-## 8. Unicode, hoa/thường và chuẩn hóa đầu vào
+## 8. Unicode, casing, and input normalization
 
-Hai chuỗi trông giống nhau trên giao diện có thể chứa dãy mã Unicode khác nhau. Ví dụ ký tự `é` có thể biểu diễn bằng một mã dựng sẵn (`U+00E9`) hoặc `e` theo sau là combining acute accent (`U+0065 U+0301`). Với Java `String.equals()`, hai biểu diễn khác nhau có thể **không bằng nhau**, dù được hiển thị tương tự.
+Two visually identical strings can contain different Unicode code point sequences. For example, `é` can be represented as one precomposed code point (`U+00E9`) or `e` followed by a combining acute accent (`U+0065 U+0301`). Under Java `String.equals()`, different forms are **not equal**, despite rendering similarly.
 
-Nếu nghiệp vụ cần một khóa tìm kiếm có quy tắc nhất quán, có thể chuẩn hóa ở biên ứng dụng:
+When the domain requires a search key with consistent rules, normalize at the application boundary:
 
 ```java
 import java.text.Normalizer;
@@ -426,7 +426,7 @@ public final class LabelNormalizer {
         if (input == null) {
             return null;
         }
-        // Giữ phân biệt NULL và EMPTY; chỉ chuẩn hóa dạng Unicode.
+        // Preserve NULL vs. EMPTY; normalize Unicode form only.
         return Normalizer.normalize(input, Normalizer.Form.NFC);
     }
 
@@ -440,24 +440,24 @@ public final class LabelNormalizer {
 }
 ```
 
-Tên `simpleCaseFoldForLookup` ở đây chỉ mô tả **lowercase đơn giản cho ví dụ**, **không phải Unicode full case folding**. Các quy tắc chữ hoa/thường có ngoại lệ theo ngôn ngữ và ký tự; nếu hệ thống quản lý tên người hoặc tên pháp lý, hãy chọn chính sách locale/collation phù hợp. `NFC` giúp thống nhất biểu diễn Unicode ở phía Java, **không tự thay đổi collation hoặc cách đánh chỉ mục ở DBMS**.
+The name `simpleCaseFoldForLookup` here denotes **simple lowercasing for illustration**, **not full Unicode case folding**. Casing rules have language- and character-specific exceptions; if managing personal or legal names, choose an appropriate locale/collation policy. `NFC` unifies Unicode representations on the Java side, **without automatically changing DBMS collation or indexing**.
 
-Nếu muốn so sánh **không phân biệt hoa thường** trong SQL:
+To compare **case-insensitively** in SQL:
 
 ```sql
 SELECT id FROM customer_labels
 WHERE LOWER(label) = LOWER(?);
 ```
 
-Đây là cách viết minh họa, **không phải bảo đảm di động tuyệt đối** cho mọi locale, Unicode hay collation. Gọi hàm lên cột cũng có thể khiến chỉ mục thông thường khó được sử dụng, trừ khi DBMS có functional/computed index hoặc chiến lược index phù hợp. Hơn nữa, `LOWER()` không tự biến chuỗi không dấu thành có dấu hoặc xử lý mọi trường hợp Unicode tương đương.
+This is an illustrative snippet, **not a guarantee of universal portability** across all locales, Unicode characters, or collations. Calling a function on a column can also prevent standard indexes from being used unless the DBMS has functional/computed indexes or another indexing strategy. Moreover, `LOWER()` does not strip accents or resolve all Unicode equivalences.
 
-**Chiến lược cho mã định danh nghiệp vụ:** khi cần so sánh nhất quán xuyên DBMS, có thể lưu thêm `normalized_key` được tính theo **một quy tắc Java cố định**, dùng equality/unique constraint theo cấu hình database đã kiểm thử. Không cho rằng chuẩn hóa ở Java **tự khắc** xóa mọi khác biệt của collation SQL; phải kiểm tra cả index, constraint và dữ liệu migration.
+**Strategy for business identifiers:** when consistent cross-DBMS comparison is required, store an extra `normalized_key` computed by **one fixed Java rule**, and enforce equality/unique constraints under a tested database configuration. Do not assume Java-side normalization **automatically** eliminates SQL collation differences; test indexes, constraints, and migration data too.
 
-## 9. Tìm kiếm LIKE và ký tự đặc biệt
+## 9. LIKE searches and special characters
 
-`LIKE` dùng wildcard: `%` khớp nhiều ký tự và `_` khớp một ký tự theo quy tắc DBMS. Nếu nhận chuỗi từ người dùng rồi nối trực tiếp vào pattern, một input có `%` hoặc `_` có thể thay đổi ý nghĩa tìm kiếm dù bạn vẫn bind bằng `PreparedStatement`.
+`LIKE` uses wildcards: `%` matches zero or more characters and `_` matches one character per DBMS rules. If user input is concatenated directly into a pattern, input containing `%` or `_` alters search semantics even when bound via `PreparedStatement`.
 
-Ví dụ muốn tìm **chuỗi con theo nghĩa literal**:
+Example searching for a **literal substring**:
 
 ```java
 import java.sql.Connection;
@@ -476,7 +476,7 @@ static String escapeBasicLike(String raw) {
 static List<Long> containsLiteral(
         Connection connection, String text) throws SQLException {
     if (text == null) {
-        throw new IllegalArgumentException("text không được NULL");
+        throw new IllegalArgumentException("text must not be NULL");
     }
     String sql = "SELECT id FROM customer_labels "
                + "WHERE label LIKE ? ESCAPE '!' ORDER BY id";
@@ -493,65 +493,65 @@ static List<Long> containsLiteral(
 }
 ```
 
-Hai hàm là đoạn mã đặt trong một lớp Java; caller quản lý `Connection`. Cách escape trên chỉ xử lý các ký tự wildcard **cơ bản** `%`, `_` và ký tự escape `!`. Ví dụ SQL Server có cú pháp mẫu với dấu ngoặc vuông `[...]`; cú pháp `LIKE`, ký tự escape, collation và hành vi đối với Unicode cần kiểm thử trên **từng DBMS**. Với văn bản dài, tìm kiếm toàn văn có thể cần full-text index hoặc công cụ tìm kiếm riêng; `LIKE '%...%'` có thể không tận dụng chỉ mục B-tree thông thường.
+Both methods live inside a Java class; the caller manages `Connection`. This escaping handles only the **basic** wildcards `%`, `_`, and the escape character `!`. SQL Server also supports bracketed character-range patterns `[...]`; `LIKE` syntax, escape characters, collation, and Unicode behavior must be tested on **each DBMS**. For long text, full-text search may require full-text indexes or a dedicated search engine; `LIKE '%...%'` generally cannot use a standard B-tree index.
 
-Nếu `text=""`, pattern trở thành `"%%"`, vốn không diễn đạt một câu hỏi “cột bằng chuỗi rỗng”. Trong trường hợp cần tìm **chính xác chuỗi rỗng**, hãy sử dụng hợp đồng `EMPTY` riêng và xử lý đặc thù Oracle, không trá hình tìm rỗng bằng một câu `LIKE`.
+If `text=""`, the pattern becomes `"%%"`, which does not mean "column equals empty string." When searching for an **exact empty string**, use a dedicated `EMPTY` contract and handle Oracle specifically instead of disguising an empty check as `LIKE`.
 
-## 10. UNIQUE, chỉ mục và migration dữ liệu
+## 10. UNIQUE constraints, indexes, and data migration
 
-Khác biệt `NULL`/chuỗi rỗng và collation ảnh hưởng trực tiếp đến **ràng buộc duy nhất**. Một vài câu hỏi bắt buộc kiểm tra trước khi chuyển DBMS:
+Differences in `NULL`/empty strings and collations directly affect **unique constraints**. Essential questions to verify before migrating DBMSs:
 
-1. **Một cột UNIQUE có cho nhiều hàng `NULL` không?** PostgreSQL/MySQL/Oracle thường cho nhiều `NULL` với thiết lập thông dụng, nhưng **SQL Server với unique constraint/index một cột thường chỉ cho một hàng có `NULL`**; các loại index có filter và tùy chọn DBMS có thể thay đổi thiết kế. PostgreSQL còn có lựa chọn unique xử lý `NULL` như không phân biệt trong những phiên bản hỗ trợ. Không lấy hành vi của một DBMS làm hợp đồng chung.
-2. **`''` có va chạm `NULL` không?** Trên Oracle `VARCHAR2`, có thể là **cùng trạng thái NULL**; trên hệ khác chúng thường khác nhau. Nếu migration từ PostgreSQL giữ cả `NULL` và `''` như hai trạng thái có ý nghĩa, sẽ **mất thông tin** khi chuyển trực tiếp vào một cột Oracle `VARCHAR2`.
-3. **`'ABC'` và `'abc'` có được xem là trùng không?** Phụ thuộc collation/index và kiểu cột. Dữ liệu vốn hợp lệ trên DBMS phân biệt hoa/thường có thể bị từ chối trên DBMS có unique index không phân biệt hoa/thường.
-4. **`'ABC'` và `'ABC '` có thể va chạm không?** Có, tùy chính sách trailing-space; ngay cả khi Java `String.equals()` trả `false`.
-5. **Chỉ mục thay đổi ý nghĩa tìm kiếm không?** Unique constraint và index thường dùng quy tắc so sánh của DBMS/collation; việc thêm functional index/normalized key phải được kiểm thử lại toàn bộ tập dữ liệu hiện hữu.
+1. **Does a UNIQUE column allow multiple `NULL` rows?** PostgreSQL/MySQL/Oracle normally allow multiple `NULL` values under default settings, whereas **SQL Server single-column unique constraints/indexes normally allow only one `NULL` row**; filtered indexes and DBMS options can alter this. PostgreSQL also offers unique options treating `NULL` values as non-distinct in supported versions. Never treat one DBMS's rule as universal.
+2. **Does `''` collide with `NULL`?** On Oracle `VARCHAR2`, both share the **same NULL state**; on other engines they are distinct. If a migration from PostgreSQL preserves both `NULL` and `''` as meaningful distinct states, loading directly into Oracle `VARCHAR2` **loses information**.
+3. **Are `'ABC'` and `'abc'` treated as duplicates?** Depends on collation, index, and column type. Data valid on a case-sensitive DBMS can be rejected on a DBMS with a case-insensitive unique index.
+4. **Can `'ABC'` and `'ABC '` collide?** Yes, depending on trailing-space rules—even when Java `String.equals()` returns `false`.
+5. **Do indexes alter search semantics?** Unique constraints and indexes generally follow DBMS/collation comparison rules; adding functional indexes or normalized keys must be tested against the entire existing dataset.
 
-### Checklist migration tối thiểu
+### Minimum migration checklist
 
 ```text
-Trước migration:
-  - Đếm NULL, EMPTY, BLANK riêng theo DBMS nguồn.
-  - Tìm các nhóm giá trị va chạm khi chuyển collation/case/space.
-  - Thống nhất chính sách API: giữ rỗng, gộp rỗng, hay từ chối.
-  - Quyết định schema biểu diễn đủ trạng thái cần giữ.
-  - Thử constraint/unique/index với dữ liệu mẫu và dữ liệu thật.
+Before migration:
+  - Count NULL, EMPTY, and BLANK separately in the source DBMS.
+  - Identify value groups that collide under new collation/case/space rules.
+  - Agree on API policy: preserve empty, merge empty to NULL, or reject.
+  - Ensure the target schema can represent every state that must be kept.
+  - Test constraints/uniques/indexes on sample and real datasets.
 
-Sau migration thử nghiệm:
-  - Đọc lại qua JDBC, kiểm tra NULL/EMPTY/BLANK.
-  - Đối soát số hàng và các khóa nghiệp vụ.
-  - So kết quả WHERE = ?, IS NULL, LIKE, ORDER BY.
-  - Chạy kiểm thử nhiều Connection và transaction nếu có cập nhật.
+After trial migration:
+  - Read back via JDBC, verifying NULL/EMPTY/BLANK.
+  - Reconcile row counts and business keys.
+  - Compare results of WHERE = ?, IS NULL, LIKE, and ORDER BY.
+  - Run multi-Connection and transaction tests if writes occur.
 ```
 
-Không dùng một truy vấn `COUNT(label)` để đếm “không rỗng” rồi cho rằng có thể so trực tiếp giữa Oracle và PostgreSQL: trên Oracle chuỗi rỗng `VARCHAR2` chuyển thành `NULL` sẽ **không được `COUNT(label)` tính**, nhưng trên PostgreSQL chuỗi rỗng **được tính**. Phải định nghĩa lại chỉ số thống kê theo hợp đồng chung.
+Never use `COUNT(label)` to count "non-empty" rows and assume you can compare numbers directly between Oracle and PostgreSQL: on Oracle, empty `VARCHAR2` strings stored as `NULL` are **excluded by `COUNT(label)`**, whereas on PostgreSQL empty strings **are counted**. Redefine metrics under a shared contract.
 
-## 11. Kiểm thử hành vi nhiều DBMS bằng bảng ca kiểm thử
+## 11. Testing multi-DBMS behavior with a test-case table
 
-Với mỗi DBMS/driver thực tế, tạo một bảng test riêng và seed các giá trị sau, rồi đối chiếu **cả dữ liệu đọc lại và kết quả SQL**:
+On each real DBMS/driver, create a dedicated test table, seed these values, and compare **both read-back values and SQL query outcomes**:
 
-| Ca | Giá trị gửi từ Java | Kiểm tra |
+| Case | Value Sent from Java | What to Verify |
 | --- | --- | --- |
 | 1 | `null` | `getString() == null`, `wasNull()`, `IS NULL`. |
-| 2 | `""` | Có giữ `EMPTY` hay biến thành `NULL`? `WHERE label = ?` trả gì? |
-| 3 | `" "` | `getString()`, `isBlank()`, có khớp `''` khi `=` không? |
-| 4 | `"ABC"`, `"abc"` | Equality, unique index và `ORDER BY` theo collation. |
-| 5 | `"cafe"`, `"café"` | Accent-sensitive hay accent-insensitive? |
-| 6 | `"ABC"`, `"ABC "` | Trailing-space comparison và độ dài. |
-| 7 | `"\u00E9"` và `"e\u0301"` | Unicode composition, normalization, equality. |
-| 8 | `"100%"`, `"a_b"`, `"a!b"` | `LIKE` literal với escaping. |
-| 9 | `NULL` và `''` trong cột unique | Các trạng thái có bị gộp hay va chạm constraint? |
-| 10 | `NULL` trong truy vấn `<>` và `NOT IN` | Có bị loại vì logic UNKNOWN không? |
+| 2 | `""` | Preserved as `EMPTY` or turned into `NULL`? What does `WHERE label = ?` return? |
+| 3 | `" "` | `getString()`, `isBlank()`, does it match `''` under `=`? |
+| 4 | `"ABC"`, `"abc"` | Equality, unique index, and `ORDER BY` under collation. |
+| 5 | `"cafe"`, `"café"` | Accent-sensitive or accent-insensitive? |
+| 6 | `"ABC"`, `"ABC "` | Trailing-space comparison and length functions. |
+| 7 | `"\u00E9"` and `"e\u0301"` | Unicode composition, normalization, equality. |
+| 8 | `"100%"`, `"a_b"`, `"a!b"` | Literal `LIKE` with escaping. |
+| 9 | `NULL` and `''` in a unique column | Are states merged or do constraints collide? |
+| 10 | `NULL` in `<>` and `NOT IN` queries | Filtered out by UNKNOWN logic? |
 
-**Cách tổ chức test:**
+**How to organize tests:**
 
-- Chạy bộ test theo **DataSource riêng** cho PostgreSQL, MySQL, SQL Server, Oracle tương ứng, dùng DBMS thật hoặc container tương thích; **không dựa vào một DB in-memory** để dự đoán engine khác.
-- Ghi lại **phiên bản DBMS, phiên bản JDBC driver, kiểu cột, charset, collation, mức isolation** và cấu hình SQL mode/NLS có liên quan.
-- Phân tách **hợp đồng chung** (ví dụ `SQL NULL` trả Java `null` khi `getString`) khỏi **quan sát đặc thù** (`""` trên Oracle, case/accent/trailing-space equality). Chỉ áp assertion cố định cho hành vi mà sản phẩm đã cam kết.
-- Khi một lệnh `INSERT` bị unique constraint từ chối, kiểm tra trạng thái transaction và rollback đúng; không biến lỗi thành “mặc định hai chuỗi bằng nhau” khi chưa xác nhận collation/index.
-- Dùng `PreparedStatement` tham số hóa với cùng giá trị Java ở từng DBMS, không so các literal SQL vô tình khác kiểu/quoting rồi kết luận do JDBC.
+- Run the suite with a **dedicated `DataSource`** for PostgreSQL, MySQL, SQL Server, and Oracle using real DBMSs or compatible containers; **never rely on one in-memory DB** to predict another engine.
+- Record **DBMS version, JDBC driver version, column type, charset, collation, isolation level**, and relevant SQL mode/NLS settings.
+- Separate **shared contract assertions** (e.g., `SQL NULL` returns Java `null` on `getString`) from **engine-specific observations** (`""` on Oracle, case/accent/trailing-space equality). Enforce fixed assertions only for behavior committed to by the product.
+- When an `INSERT` is rejected by a unique constraint, verify transaction state and proper rollback; do not turn an error into "assume two strings are equal" without checking collation and indexes.
+- Use parameterized `PreparedStatement` with identical Java values across DBMSs instead of comparing SQL literals that might accidentally differ in type or quoting and blaming JDBC.
 
-### Mẫu assertion JUnit 5 theo hợp đồng
+### Contract-based JUnit 5 assertion example
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -560,7 +560,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 class StringRoundTripIT {
-    // Được fixture/extension cấp trước từng test.
+    // Provided per test by fixture/extension.
     private javax.sql.DataSource testDataSource;
     private boolean oracleVarchar2Semantics;
 
@@ -583,19 +583,19 @@ class StringRoundTripIT {
 }
 ```
 
-Đây là **thân lớp integration test minh họa**; phải cấp `testDataSource`, `oracleVarchar2Semantics` và fixture cho đúng hệ quản trị, cùng dependency JUnit 5. Với các phép thử so sánh chữ hoa/dấu/cách cuối, **không hard-code kỳ vọng chỉ bằng tên “MySQL” hay “SQL Server”**; cần kỳ vọng theo **collation và loại cột đang cấu hình**. Nếu muốn phép thử chạy song song, dùng schema/ID khác nhau để không tranh chấp bảng fixture.
+This is an **illustrative integration test body**; supply `testDataSource`, `oracleVarchar2Semantics`, fixtures for the target DBMS, and JUnit 5 dependencies. For case, accent, and trailing-space comparisons, **do not hardcode expectations merely by the name "MySQL" or "SQL Server"**; base expectations on the **configured collation and column type**. To run tests in parallel, use isolated schemas or ID ranges so fixture tables do not contend.
 
-## 12. Quyết định chính sách dữ liệu ở biên ứng dụng
+## 12. Deciding data policies at the application boundary
 
-Có ba chính sách thường gặp cho đầu vào chuỗi tùy yêu cầu nghiệp vụ:
+Three common policies govern string inputs depending on business needs:
 
-| Chính sách | Với `null` | Với `""` | Với `" "` | Phù hợp khi |
+| Policy | For `null` | For `""` | For `" "` | Suitable When |
 | --- | --- | --- | --- | --- |
-| **PRESERVE** | Giữ NULL. | Cố giữ EMPTY. | Giữ BLANK. | Cần phân biệt tuyệt đối từng trạng thái, **nhưng DBMS đích phải hỗ trợ biểu diễn**. |
-| **EMPTY_AS_NULL** | Giữ NULL. | Chuyển NULL. | Giữ BLANK hoặc xử lý theo quy tắc riêng. | Một chuỗi không nhập có cùng nghĩa “không có giá trị”. |
-| **REJECT_BLANK** | Tùy trường bắt buộc/không. | Từ chối. | Từ chối. | Mã định danh hoặc tên bắt buộc phải có ký tự có nghĩa. |
+| **PRESERVE** | Keep NULL. | Attempt to keep EMPTY. | Keep BLANK. | Every state must stay strictly distinct, **provided the target DBMS can represent it**. |
+| **EMPTY_AS_NULL** | Keep NULL. | Convert to NULL. | Keep BLANK or apply explicit rule. | An unentered string means "no value." |
+| **REJECT_BLANK** | Depends on required/optional. | Reject. | Reject. | Identifiers or names must contain meaningful characters. |
 
-Ví dụ chính sách **gộp rỗng thành NULL** ở biên Java:
+Example of **merging empty to NULL** or rejecting blanks at the Java boundary:
 
 ```java
 static String emptyAsNull(String value) {
@@ -604,56 +604,56 @@ static String emptyAsNull(String value) {
 
 static String rejectBlank(String value) {
     if (value == null || value.isBlank()) {
-        throw new IllegalArgumentException("Không chấp nhận chuỗi trắng");
+        throw new IllegalArgumentException("Blank strings are not allowed");
     }
     return value;
 }
 ```
 
-Nếu nghiệp vụ chọn `EMPTY_AS_NULL`, hãy **chuẩn hóa trước cả INSERT lẫn SELECT** để kết quả tìm kiếm nhất quán. Nếu chọn `PRESERVE` nhưng dùng Oracle `VARCHAR2`, chỉ đổi `getString`/`setString` là **không đủ**; cần thêm trạng thái/encoding hoặc lược đồ khác để lưu hai khái niệm độc lập.
+If the business chooses `EMPTY_AS_NULL`, **normalize before both `INSERT` and `SELECT`** so search results remain consistent. If you choose `PRESERVE` while using Oracle `VARCHAR2`, swapping `getString`/`setString` is **not enough**; add a status flag, encoding, or different schema to store both concepts independently.
 
-**Không trộn các chính sách:** tầng API coi `""` như giá trị hợp lệ, DAO tự chuyển nó thành `null`, còn service lại so sánh bằng `String.equals()` sẽ gây ra hành vi không thể giải thích nhất quán. Nên định nghĩa một hợp đồng rõ ràng cho dữ liệu và kiểm thử từ request đến DB rồi đọc lại.
+**Do not mix policies:** having the API treat `""` as valid, the DAO quietly convert it to `null`, and the service compare via `String.equals()` creates inconsistent, inexplicable behavior. Define one explicit data contract and test it end-to-end from request to DB and back.
 
-## 13. Những sai lầm cần tránh
+## 13. Mistakes to avoid
 
-| Sai lầm | Hệ quả | Cách làm đúng hơn |
+| Mistake | Consequence | Better Practice |
 | --- | --- | --- |
-| `WHERE name = NULL` | Không tìm được hàng SQL NULL. | `IS NULL` hoặc phép so sánh null-safe phù hợp DBMS. |
-| `ps.setNull(...); WHERE name = ?` rồi chờ khớp NULL | Dấu `=` với NULL cho UNKNOWN. | SQL tĩnh `IS NULL` khi cần lọc NULL. |
-| Cho rằng `""` luôn lưu thành chuỗi rỗng trên mọi DBMS. | Oracle `VARCHAR2` có thể lưu thành NULL. | Đo round-trip và xác định chính sách dữ liệu. |
-| Dùng `COALESCE(name, '')` làm default chuỗi trên Oracle. | `''` cũng là NULL, không tạo default không-null. | Dùng default không rỗng có ý nghĩa hoặc xử lý ở Java. |
-| Cho rằng `"A"` khác `"a"` vì Java `equals` khác. | DB có thể dùng case-insensitive collation. | Kiểm tra collation/unique constraint và hợp đồng nghiệp vụ. |
-| Nghĩ `VARCHAR` không bao giờ bỏ qua dấu cách cuối. | SQL Server/MySQL collation có thể so sánh theo padding. | Test equality và trailing spaces trên kiểu cột thật. |
-| Dùng `LOWER(column)` ở mọi query để “cố định” so sánh. | Thay ngữ nghĩa ngôn ngữ, có thể mất khả năng dùng index. | Chọn collation/normalized key được kiểm thử. |
-| Không chuẩn hóa Unicode nhưng dựa vào hình thức hiển thị. | Các dãy mã khác nhau có thể được xem khác nhau khi lookup. | Chọn Unicode normalization và chính sách lookup rõ ràng. |
-| Dùng `LIKE '%'+input+'%'` mà không escape wildcard. | `%`/`_` trong input được xem như pattern. | Bind pattern đã escape, test cú pháp từng DBMS. |
-| Tạo UNIQUE ở DBMS mới mà không rà dữ liệu. | Dữ liệu cũ có thể va chạm vì case/accent/space/NULL. | Kiểm tra nhóm xung đột trước migration. |
-| Chỉ kiểm tra một DBMS và gọi là đa hệ quản trị. | Không phát hiện khác biệt Oracle/SQL Server/collation. | Integration test cùng contract trên driver/DBMS đích. |
+| `WHERE name = NULL` | Never matches SQL NULL rows. | `IS NULL` or a DBMS-appropriate null-safe comparison. |
+| `ps.setNull(...); WHERE name = ?` expecting NULL matches | `=` against NULL evaluates to UNKNOWN. | Use static `IS NULL` SQL when filtering for NULL. |
+| Assuming `""` always persists as an empty string everywhere | Oracle `VARCHAR2` may store NULL. | Run round-trip checks and define a data policy. |
+| Using `COALESCE(name, '')` as a non-null default on Oracle | `''` is also NULL, yielding no non-null default. | Use a meaningful non-empty default or handle in Java. |
+| Assuming `"A"` differs from `"a"` because Java `equals` does | DB may use a case-insensitive collation. | Verify collation/unique constraints and business contract. |
+| Assuming `VARCHAR` never ignores trailing spaces | SQL Server/MySQL collations may pad on compare. | Test equality and trailing spaces on real column types. |
+| Wrapping columns in `LOWER(column)` in every query | Changes linguistic semantics and may disable indexes. | Choose tested collations or normalized keys. |
+| Relying on visual appearance without Unicode normalization | Different code-point sequences fail lookup equality. | Define Unicode normalization and lookup rules clearly. |
+| Writing `LIKE '%'+input+'%'` without escaping wildcards | `%`/`_` in input act as wildcards. | Bind escaped patterns and test per-DBMS syntax. |
+| Creating UNIQUE constraints on a new DB without auditing data | Legacy rows collide under case/accent/space/NULL rules. | Audit conflict groups before migration. |
+| Testing on one DBMS and claiming multi-DBMS support | Misses Oracle/SQL Server/collation differences. | Run contract integration tests on target drivers/DBMSs. |
 
-## 14. Bài tập thực hành
+## 14. Practice exercise
 
-Một dịch vụ JDBC quản lý mã khách hàng `customer_code`. Hệ thống chạy trên PostgreSQL và Oracle, dự kiến mở rộng SQL Server/MySQL. Các request có thể gửi `null`, `""`, `"ABC"`, `"abc"` và `"ABC "`. Trường này được dùng trong `WHERE customer_code = ?` và có unique constraint.
+A JDBC service manages customer codes `customer_code`. It runs on PostgreSQL and Oracle, with plans to add SQL Server and MySQL. Requests may send `null`, `""`, `"ABC"`, `"abc"`, and `"ABC "`. The field is queried in `WHERE customer_code = ?` and has a unique constraint.
 
-Hãy trả lời:
+Answer the following:
 
-1. Nếu `setString(1, "")` được dùng để ghi một cột `VARCHAR2` của Oracle, giá trị đọc lại qua `getString()` thường là gì? Điều này có giống PostgreSQL `varchar` không?
-2. Tại sao `WHERE customer_code = ?` với `setNull(1, Types.VARCHAR)` không tìm được các hàng SQL `NULL`? SQL nào đúng cho trường hợp đó?
-3. `COUNT(customer_code)` có được dùng để đếm các hàng “có tên khác chuỗi rỗng” một cách chung cho Oracle và PostgreSQL không?
-4. Khi di chuyển từ PostgreSQL sang SQL Server, nếu có hai hàng `"ABC"` và `"abc"`, việc tạo unique index có thể gặp vấn đề nào? Điều gì quyết định kết quả?
-5. Với `"ABC"` và `"ABC "`, tại sao không thể dùng `String.equals()` của Java để dự đoán kết quả `WHERE customer_code = ?` trên mọi DBMS?
-6. Nếu API cần **phân biệt chắc chắn** “không gửi trường” với “đã gửi chuỗi rỗng”, nên sửa getter JDBC hay thiết kế dữ liệu/contract? Vì sao?
-7. Input tìm kiếm literal là `"50%"`. Vì sao `LIKE '%50%%'` có thể cho kết quả rộng hơn yêu cầu? Bạn sẽ bind pattern như thế nào?
-8. Thiết kế ít nhất năm ca integration test cần chạy trên **mỗi** DBMS, và liệt kê cấu hình DB nào phải ghi lại để giải thích kết quả.
+1. If `setString(1, "")` writes to an Oracle `VARCHAR2` column, what does `getString()` typically return when read back? Does this match PostgreSQL `varchar`?
+2. Why does `WHERE customer_code = ?` with `setNull(1, Types.VARCHAR)` fail to find SQL `NULL` rows? What SQL works?
+3. Can `COUNT(customer_code)` be used consistently across Oracle and PostgreSQL to count "rows with non-empty codes"?
+4. When migrating from PostgreSQL to SQL Server, if rows `"ABC"` and `"abc"` both exist, what issue might creating a unique index encounter? What determines the outcome?
+5. For `"ABC"` and `"ABC "`, why can't Java `String.equals()` predict `WHERE customer_code = ?` across all DBMSs?
+6. If the API must **strictly distinguish** "field omitted" from "empty string sent," should you fix the JDBC getter or redesign the data/contract? Why?
+7. A literal search input is `"50%"`. Why can `LIKE '%50%%'` return broader results than intended? How should you bind the pattern?
+8. Design at least five integration test cases to run on **each** DBMS, and list which DB settings must be recorded to explain the results.
 
-**Đáp án định hướng:**
+**Suggested answers:**
 
-1. Với Oracle `VARCHAR2`, chuỗi ký tự độ dài 0 thường được xem là SQL `NULL` nên `getString()` trả Java `null`; PostgreSQL `varchar` giữ `""` riêng.
-2. Vì logic SQL ba giá trị: `NULL = NULL` là UNKNOWN; dùng `WHERE customer_code IS NULL`.
-3. Không. Oracle đã gộp `''` vào `NULL` nên `COUNT(column)` bỏ qua, còn PostgreSQL vẫn tính chuỗi rỗng là non-NULL.
-4. Có thể có unique conflict nếu collation SQL Server không phân biệt hoa/thường; phải xem loại cột, collation và cấu hình constraint/index.
-5. SQL equality phụ thuộc collation/kiểu và padding; Java `String.equals()` so sánh dãy ký tự theo quy tắc Java, không tự áp dụng quy tắc DBMS.
-6. Phải định nghĩa hợp đồng và **mô hình lưu trữ đủ hai trạng thái**; trên Oracle `VARCHAR2`, chỉ dùng `getString()` khác không thể phục hồi thông tin rỗng đã bị gộp thành NULL.
-7. `%` là wildcard. Escape dấu `%` và bind vào `PreparedStatement` theo quy tắc `LIKE ... ESCAPE` đã được kiểm thử, không nối raw SQL.
-8. Test NULL/EMPTY/BLANK round-trip, case/accent equality, trailing-space equality, LIKE escaping, unique collisions, Unicode normalization và `ORDER BY`; ghi DBMS/driver version, column type, collation, charset và cấu hình liên quan.
+1. In Oracle `VARCHAR2`, zero-length character strings are normally treated as SQL `NULL`, so `getString()` returns Java `null`; PostgreSQL `varchar` keeps `""` distinct.
+2. Three-valued SQL logic: `NULL = NULL` is UNKNOWN; use `WHERE customer_code IS NULL`.
+3. No. Oracle folds `''` to `NULL` so `COUNT(column)` skips it, whereas PostgreSQL counts empty strings as non-NULL.
+4. A unique conflict may occur if the SQL Server collation is case-insensitive; check column type, collation, and constraint/index settings.
+5. SQL equality depends on collation, type, and padding; Java `String.equals()` compares character sequences under Java rules, not DBMS rules.
+6. Define the contract and a **storage model capable of holding both states**; on Oracle `VARCHAR2`, changing `getString()` alone cannot recover empty-string information already folded to NULL.
+7. `%` is a wildcard. Escape `%` and bind into `PreparedStatement` using a tested `LIKE ... ESCAPE` clause—never concatenate raw SQL.
+8. Test NULL/EMPTY/BLANK round-trips, case/accent equality, trailing-space equality, LIKE escaping, unique collisions, Unicode normalization, and `ORDER BY`; record DBMS/driver versions, column types, collations, charsets, and relevant configuration.
 
-**Ghi nhớ:** **`NULL` khác `""` và khác `" "` về ý nghĩa**, nhưng DBMS có thể **không lưu hoặc so sánh chúng giống nhau**. Trong JDBC, dùng `setNull()`/`setString()` đúng kiểu, `getString()`/`wasNull()` để kiểm tra dữ liệu đọc lại và `IS NULL` thay cho `= NULL`. Khi triển khai đa hệ quản trị, kiểm thử **Oracle empty-as-NULL, collation, case/accent, trailing spaces, Unicode, LIKE và UNIQUE** trên từng driver/DBMS; sau đó đưa chính sách chuẩn hóa vào hợp đồng dữ liệu trước khi migration hoặc viết repository dùng chung.
+**Remember:** **`NULL` differs semantically from `""` and `" "`**, yet DBMSs may **not store or compare them identically**. In JDBC, use `setNull()`/`setString()` with the right types, `getString()`/`wasNull()` to inspect read-back values, and `IS NULL` instead of `= NULL`. When targeting multiple DBMSs, test **Oracle empty-as-NULL, collations, case/accents, trailing spaces, Unicode, LIKE, and UNIQUE** on each driver and DBMS; then codify normalization policies in your data contract before migrating or writing shared repositories.

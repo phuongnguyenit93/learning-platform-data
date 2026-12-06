@@ -1,73 +1,73 @@
-# Tải nhiều phiên bản ứng dụng và tác động đến số token, lease
+# Running Multiple Application Versions and Its Impact on Token and Lease Counts
 
-Trong chương **Quan sát và hiệu năng**, chúng ta xem xét điều gì xảy ra khi một ứng dụng Java dùng **Spring Vault** triển khai nhiều phiên bản song song: rolling update, canary, blue-green hoặc tăng số replica. Trong một khoảng thời gian, các Pod của phiên bản mới đã đăng nhập Vault trong khi Pod cũ vẫn còn hoạt động. Mỗi instance có thể giữ token, xin database credentials với lease, dùng PKI, Transit hoặc Vault Agent.
+In the **Observability and Performance** chapter, we examine what happens when a Java application using **Spring Vault** runs multiple versions in parallel: rolling updates, canary deployments, blue-green deployments, or replica scale-ups. For a window of time, new-version Pods have already logged in to Vault while old-version Pods are still running. Each instance may hold tokens, request leased database credentials, use PKI, Transit, or Vault Agent.
 
-**Tăng phiên bản không trực tiếp tạo token hay lease; chính số phiên xác thực, các yêu cầu cấp secret động và vòng đời tài nguyên quyết định mức tăng.** Hiểu nguyên tắc này giúp dự báo tải Vault trước khi rollout, tránh tăng đột biến token/lease và phân biệt mở rộng bình thường với rò rỉ tài nguyên sau khi Pod dừng.
+**Adding application versions does not directly create tokens or leases; the number of active authentication sessions, dynamic secret issuance calls, and resource lifecycles determine the growth.** Understanding this principle helps forecast Vault load before rollouts, prevent token/lease spikes, and distinguish normal scaling from resource leaks after Pods terminate.
 
-Trong module **SPRING_VAULT**, ứng dụng Java truy cập HashiCorp Vault qua `VaultTemplate`/`VaultOperations`, xác thực theo workload, dùng KV secrets, token/lease, Transit encryption và PKI. Bài này kết hợp các chủ đề đó để:
+In the **SPRING_VAULT** module, Java applications access HashiCorp Vault via `VaultTemplate`/`VaultOperations`, authenticate by workload identity, and use KV secrets, tokens/leases, Transit encryption, and PKI. This lesson ties those topics together to:
 
-- Ước tính số token, dynamic lease và lượng request khi chạy nhiều phiên bản.
-- Phân biệt token renew với re-login, lease renew với cấp credential mới.
-- Hiểu phạm vi quản lý của `LifecycleAwareSessionManager`, `SecretLeaseContainer` và Vault Agent.
-- Đo đúng các metrics Vault, Spring Boot và Kubernetes trong lúc triển khai.
-- Thiết kế rollout, cleanup, cảnh báo và kiểm thử tải an toàn.
+- Estimate token counts, dynamic leases, and request volumes when running multiple versions.
+- Distinguish token renewal from re-login, and lease renewal from issuing new credentials.
+- Understand the management scope of `LifecycleAwareSessionManager`, `SecretLeaseContainer`, and Vault Agent.
+- Measure Vault, Spring Boot, and Kubernetes metrics accurately during deployments.
+- Design safe rollouts, cleanup, alerting, and load tests.
 
-## 1. Cần đếm những thực thể nào?
+## 1. Which Entities Need to Be Counted?
 
-Vault không tự hiểu nhãn image `orders:v1` hay `orders:v2`. Vault ghi nhận **login, token, API requests và leases**. Mọi ứng dụng, phiên bản hoặc process chỉ là một nguồn phát sinh các hoạt động đó.
+Vault does not natively know image tags like `orders:v1` or `orders:v2`. Vault tracks **logins, tokens, API requests, and leases**. Every application, version, or process is simply a source generating those operations.
 
-| Thực thể | Ví dụ | Có thể làm tăng tài nguyên nào? |
+| Entity | Example | Which Resources Can It Increase? |
 | --- | --- | --- |
-| Replica/Pod | 20 Pod v1, 5 Pod v2 | Thêm process có thể tự đăng nhập và đọc secrets |
-| Spring Vault client/session | Một `LifecycleAwareSessionManager` trong JVM | Một phiên token hoặc re-login khi hết khả năng renew |
-| Vault Agent sidecar | Một Agent auto-auth trên mỗi Pod | Thêm phiên token độc lập so với client Java |
-| Database dynamic secret | `database/creds/orders-readonly` | Mỗi lần cấp có thể tạo credential và lease riêng |
-| KV v2 read | `secret/data/orders/config` | Request đọc dữ liệu; thông thường không tạo dynamic lease mới |
-| Transit encrypt/HMAC | `transit/encrypt/orders-key` | Traffic API theo từng payload; không tự sinh lease credential mới |
-| PKI issue/sign | `pki/issue/orders-server` | Chứng thư mới; có lease hay không tùy cấu hình role/backend |
+| Replica/Pod | 20 v1 Pods, 5 v2 Pods | Additional processes that may log in and read secrets |
+| Spring Vault client/session | One `LifecycleAwareSessionManager` per JVM | One token session, or re-login when no longer renewable |
+| Vault Agent sidecar | One Auto-Auth Agent per Pod | An independent token session alongside the Java client |
+| Dynamic database secret | `database/creds/orders-readonly` | Each issuance can create a separate credential and lease |
+| KV v2 read | `secret/data/orders/config` | Data read request; normally creates no new dynamic lease |
+| Transit encrypt/HMAC | `transit/encrypt/orders-key` | Per-payload API traffic; creates no dynamic credential lease |
+| PKI issue/sign | `pki/issue/orders-server` | New certificate; leased or not depending on role/backend config |
 
-**Không giả định một HTTP request đến ứng dụng tạo một Vault token.** Một client `VaultOperations` được cấu hình để tái sử dụng session có thể thực hiện hàng nghìn lượt đọc KV bằng cùng token. Ngược lại, một Pod có cả Vault Agent auto-auth và Spring Vault đăng nhập trực tiếp có thể giữ hai token độc lập.
+**Never assume one incoming HTTP request creates one Vault token.** A `VaultOperations` client configured for session reuse can perform thousands of KV reads using the same token. Conversely, a Pod running both Vault Agent Auto-Auth and direct Spring Vault login can hold two independent tokens.
 
-### Token khác với lease
+### Tokens Differ from Leases
 
-**Vault token** là kết quả xác thực, mang policies và thời hạn. Với **service token**, Vault lưu trạng thái và có cơ chế TTL/renew/revoke. **Batch token** ít chi phí lưu trữ hơn nhưng không hỗ trợ nhiều chức năng của service token, đặc biệt không hỗ trợ renew/revoke từng token hay accessor theo cùng cách. Không tự đổi sang batch token chỉ để giảm metric nếu ứng dụng cần lifecycle của service token.
+A **Vault token** is the output of authentication, carrying policies and lifetimes. For **service tokens**, Vault stores state and supports TTL/renew/revoke. **Batch tokens** carry lower storage overhead but omit many service-token features, notably individual token renewal/revocation and accessors in the same form. Do not switch to batch tokens merely to shrink metrics if the application relies on service-token lifecycles.
 
-**Lease** theo dõi thời hạn sử dụng của dynamic secrets và service token. Ví dụ:
+A **lease** tracks the lifetime of dynamic secrets and service tokens. For example:
 
 ~~~text
 Pod v2 / Spring Vault session
     |
-    +-- login Kubernetes/AppRole --> service token (TTL)
+    +-- Kubernetes/AppRole login --> service token (TTL)
     |                               |
     |                               +-- GET database/creds/orders --> DB lease A
     |                               +-- GET database/creds/orders --> DB lease B
     |                               +-- GET secret/data/orders/config --> KV data
     |
-    +-- Transit encrypt request --> ciphertext, không phải DB lease
+    +-- Transit encrypt request --> ciphertext, not a DB lease
 ~~~
 
-Hai lần xin `database/creds/orders` thường tạo hai bộ database credentials với hai lease, dù dùng cùng token. Đọc KV v2 thông thường không phát hành lease động. Do đó chỉ đếm số lần gọi API là không đủ để suy ra tổng lease.
+Two calls to `database/creds/orders` normally create two sets of database credentials with two leases, even under the same token. Reading KV v2 normally issues no dynamic lease. Therefore counting API calls alone cannot tell you total leases.
 
-### Bốn sự kiện vòng đời khác nhau
+### Four Distinct Lifecycle Events
 
-| Sự kiện | Bản chất | Số tài nguyên có tăng? |
+| Event | Nature | Does Resource Count Grow? |
 | --- | --- | --- |
-| Token **renew** | Gia hạn token hiện có theo giới hạn cho phép | Không tự tạo token mới |
-| Token **re-login** | Xác thực lại để nhận token khác | Có thể tăng tạm thời khi token cũ còn sống |
-| Dynamic lease **renew** | Gia hạn lease credential đã cấp | Thường giữ nguyên lease/credential |
-| Dynamic secret **rotation** | Xin credential mới khi cần thay đổi/hết hạn | Có thể phát sinh lease mới và overlap với lease cũ |
+| Token **renew** | Extends existing token within allowed limits | Does not create a new token |
+| Token **re-login** | Re-authenticates to obtain another token | Can increase temporarily while old token remains alive |
+| Dynamic lease **renew** | Extends an issued credential's lease | Usually keeps the same lease/credential |
+| Dynamic secret **rotation** | Requests a new credential on change/expiry | Can create a new lease overlapping the old lease |
 
-Khi service token bị revoke/hết hạn, các dynamic leases gắn với token có thể cũng bị revoke. Tuy vậy, Pod bị kill không có nghĩa Vault ngay lập tức nhận lệnh revoke; nếu không có cleanup thành công, phải chờ cơ chế TTL/revocation của Vault.
+When a service token is revoked or expires, dynamic leases tied to that token may also be revoked. Still, killing a Pod does not mean Vault instantly receives a revoke call; if graceful cleanup fails, Vault's TTL/expiration mechanism must clean it up later.
 
-## 2. Rolling update, canary và blue-green ảnh hưởng ra sao?
+## 2. How Rolling Updates, Canaries, and Blue-Green Deployments Affect Counts
 
-| Kiểu rollout | Số Pod chạy đồng thời | Đặc điểm tài nguyên Vault |
+| Rollout Strategy | Concurrent Running Pods | Vault Resource Characteristics |
 | --- | --- | --- |
-| **Rolling update** | Một phần v1 và v2 chồng lấn, có thể vượt desired replicas trong giới hạn surge | Peak phụ thuộc `maxSurge`, readiness, drain và TTL |
-| **Canary** | Một nhóm v2 nhỏ chạy bên cạnh v1 | Token/lease phụ thuộc **số Pod**, không chỉ tỷ lệ traffic v2 |
-| **Blue-green** | Hai nhóm ứng dụng có thể cùng chạy toàn bộ | Peak token/lease có thể gần gấp đôi nếu mỗi nhóm dùng cấu hình tương tự |
+| **Rolling update** | v1 and v2 overlap partially; may exceed desired replicas within surge limits | Peak depends on `maxSurge`, readiness, draining, and TTL |
+| **Canary** | Small v2 group alongside v1 | Tokens/leases scale with **Pod count**, not just v2 traffic share |
+| **Blue-green** | Both full application fleets may run simultaneously | Peak tokens/leases can nearly double if configured identically |
 
-Một canary chỉ nhận **5% lưu lượng** vẫn có thể chạy nhiều Pod và mỗi Pod tự login Vault, tạo dynamic secrets ngay lúc startup. Tương tự, blue-green chưa chuyển traffic vẫn có thể tạo gần đủ token/lease của hệ thống thứ hai nếu `readiness` cần lấy secret trước khi mở cổng nhận request.
+A canary receiving only **5% of traffic** can still run multiple Pods, each logging in to Vault and issuing dynamic secrets at startup. Likewise, a blue-green deployment receiving zero user traffic yet can still create nearly a full second fleet's worth of tokens/leases if `readiness` fetches secrets before opening traffic gates.
 
 ~~~mermaid
 sequenceDiagram
@@ -75,32 +75,32 @@ sequenceDiagram
     participant O as Pod v1
     participant N as Pod v2
     participant V as Vault
-    K->>N: Khởi động Pod v2
-    N->>V: Login bằng workload identity
+    K->>N: Start Pod v2
+    N->>V: Login with workload identity
     V-->>N: Service token v2
-    N->>V: Đọc KV / xin DB credentials
-    V-->>N: Secret + lease mới nếu là dynamic secret
-    K->>K: V2 vượt readiness
-    K->>O: Drain traffic và terminate v1
-    O->>V: Shutdown / revoke nếu thành công
-    Note over O,V: Nếu Pod chết đột ngột, tài nguyên có thể còn đến TTL
+    N->>V: Read KV / request DB credentials
+    V-->>N: Secret + new lease if dynamic secret
+    K->>K: v2 passes readiness
+    K->>O: Drain traffic and terminate v1
+    O->>V: Shutdown / revoke if successful
+    Note over O,V: If Pod dies abruptly, resources can persist until TTL
 ~~~
 
-Đỉnh sử dụng xuất hiện **sau khi Pod mới nhận token/lease nhưng trước khi token/lease cũ biến mất**. Vì thế biểu đồ token và lease có thể giảm chậm hơn biểu đồ số Pod v1.
+Peak usage occurs **after new Pods acquire tokens/leases and before old tokens/leases disappear**. Consequently, token and lease graphs often drop more slowly than v1 Pod count graphs.
 
-## 3. Ước lượng số token/lease trước khi triển khai
+## 3. Estimating Token and Lease Counts Before Deployment
 
-Với từng phiên bản `v`, đặt:
+For each version `v`, define:
 
-| Ký hiệu | Diễn giải |
+| Symbol | Meaning |
 | --- | --- |
-| `P_v` | Số Pod/instance còn hoạt động |
-| `S_v` | Số phiên xác thực Vault độc lập trên mỗi Pod (Java, Agent...) |
-| `D_v` | Số dynamic secret leases mà mỗi Pod đang giữ trung bình |
-| `T_old` | Token của instance đã dừng nhưng vẫn còn hiệu lực |
-| `L_old` | Dynamic leases từ instance cũ chưa hết hạn/revoke |
+| `P_v` | Active Pods/instances |
+| `S_v` | Independent Vault auth sessions per Pod (Java, Agent, etc.) |
+| `D_v` | Average dynamic secret leases held per Pod |
+| `T_old` | Tokens from stopped instances that are still valid |
+| `L_old` | Dynamic leases from old instances not yet expired/revoked |
 
-Ngân sách **gần đúng**:
+**Approximate** budgets:
 
 \[
 T_{\text{active}} \approx \sum_v P_v \times S_v + T_{\text{old}}
@@ -110,164 +110,164 @@ T_{\text{active}} \approx \sum_v P_v \times S_v + T_{\text{old}}
 L_{\text{dynamic}} \approx \sum_v P_v \times D_v + L_{\text{old}}
 \]
 
-Với những token trên là **service tokens**, một mô hình đơn giản cho số lease được Vault theo dõi là:
+When those tokens are **service tokens**, a simplified model for leases tracked by Vault is:
 
 \[
 L_{\text{tracked}} \approx T_{\text{service}} + L_{\text{dynamic}} + L_{\text{other}}
 \]
 
-Đây là công thức lập **capacity budget**, không phải đẳng thức chính xác của toàn bộ các metrics. Batch token không có chi phí token-store giống service token; backend, namespace, replication, lease không thể revoke và tình trạng TTL thực tế đều ảnh hưởng kết quả.
+This is a **capacity budgeting** formula, not an exact identity across every metric. Batch tokens do not incur the same token-store cost as service tokens; backends, namespaces, replication, irrevocable leases, and real TTL states all influence totals.
 
-### Ví dụ có số liệu cụ thể
+### Concrete Numeric Example
 
-Giả sử `orders-api` có 20 Pod v1. Mỗi Pod:
+Suppose `orders-api` runs 20 v1 Pods. Each Pod:
 
-- Sử dụng **một** Spring Vault session với một service token.
-- Xin **một** dynamic database credential và duy trì một lease của nó.
-- Không chạy Vault Agent, không có lease từ những đợt rollout trước.
+- Uses **one** Spring Vault session with one service token.
+- Requests **one** dynamic database credential and maintains one lease for it.
+- Runs no Vault Agent and has no leftover leases from prior rollouts.
 
-| Trạng thái | Pod v1 | Pod v2 | Service tokens | DB leases | Tracked leases ước tính |
+| State | Pod v1 | Pod v2 | Service Tokens | DB Leases | Estimated Tracked Leases |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Bình thường | 20 | 0 | 20 | 20 | 40 |
-| Rolling, thêm 5 Pod v2 | 20 | 5 | 25 | 25 | 50 |
-| Blue-green, cả hai nhóm đủ 20 Pod | 20 | 20 | 40 | 40 | 80 |
-| Hoàn tất và cleanup đầy đủ | 0 | 20 | 20 | 20 | 40 |
+| Steady state | 20 | 0 | 20 | 20 | 40 |
+| Rolling, +5 v2 Pods | 20 | 5 | 25 | 25 | 50 |
+| Blue-green, both fleets at 20 Pods | 20 | 20 | 40 | 40 | 80 |
+| Complete with full cleanup | 0 | 20 | 20 | 20 | 40 |
 
-Nếu trên 25 Pod ở đỉnh rolling còn có **một Vault Agent tự auto-auth trên mỗi Pod**, trong khi Java vẫn tự login, ước lượng thành **50 service tokens**. Khi chỉ Java xin DB credentials, còn 25 DB leases, tổng tracked leases theo mô hình là **75**. Nếu Agent cũng xin DB credentials độc lập, số DB leases có thể tăng tiếp. Vì vậy phải kiểm kê **chủ sở hữu từng request**, không suy diễn từ tên phiên bản.
+If those 25 Pods at rolling peak also run **an Auto-Auth Vault Agent per Pod** while Java still logs in separately, the estimate becomes **50 service tokens**. If only Java requests DB credentials, DB leases remain 25, giving **75** tracked leases under this model. If the Agent also fetches DB credentials independently, DB leases climb further. Always inventory **the owner of each request** rather than extrapolating from version names.
 
-Nếu v1 bị force-kill và không dọn token, những token/lease cũ còn TTL sẽ tồn tại cùng v2 và làm tổng số đo cao hơn bảng. Đây chính là lý do cần theo dõi cả **số Pod đang chạy** lẫn **tài nguyên chưa expire**.
+If v1 Pods are force-killed without token cleanup, old unexpired tokens/leases coexist with v2 and push measurements higher than the table. That is why you must watch both **running Pod count** and **unexpired resources**.
 
-### Ước lượng làn sóng request lúc startup
+### Estimating Startup Request Waves
 
-Giả sử một Pod cần ít nhất 1 lần login, 3 lần đọc KV và 2 request cấp dynamic credentials, tổng cộng **6 request Vault/Pod**. Khi 30 Pod khởi động trong 10 giây:
+Suppose a Pod needs at least 1 login, 3 KV reads, and 2 dynamic credential requests—**6 Vault requests/Pod** total. When 30 Pods start over 10 seconds:
 
 \[
-R_{\text{startup}} \approx \frac{30 \times 6}{10} = 18\ \text{request/giây}
+R_{\text{startup}} \approx \frac{30 \times 6}{10} = 18\ \text{requests/second}
 \]
 
-Đây chỉ là mức trung bình của các API call được liệt kê: chưa bao gồm token lookup, retry, renew, Transit/PKI, nhiều bước auth hay request khác. Nếu 30 Pod khởi động dàn đều trong 2 phút, tốc độ trung bình giảm nhiều; tuy vậy vẫn cần quan sát **đỉnh theo cửa sổ ngắn**, không chỉ trung bình toàn đợt.
+This is only the average across those listed API calls: it omits token lookups, retries, renewals, Transit/PKI, multi-step auth, or other calls. Spreading 30 Pod startups across 2 minutes lowers the average rate substantially; still monitor **short-window peaks**, not just the whole-rollout average.
 
-## 4. Spring Vault quản lý token theo phạm vi JVM
+## 4. Spring Vault Manages Tokens at JVM Scope
 
 ### `LifecycleAwareSessionManager`
 
-Spring Vault cung cấp `LifecycleAwareSessionManager` để lấy token thông qua `ClientAuthentication`, quản lý TTL, renew và thực hiện re-login khi cần. Trong một process, manager có thể phối hợp nhiều thread yêu cầu token thay vì tạo một token mới cho mỗi request.
+Spring Vault provides `LifecycleAwareSessionManager` to acquire tokens via `ClientAuthentication`, track TTLs, renew tokens, and re-login when necessary. Within one process, the manager coordinates multiple threads requesting tokens instead of minting a fresh token per request.
 
-Các điểm quan trọng khi scale:
+Key scaling behaviors:
 
-1. **Mỗi JVM/Pod là một phạm vi session riêng**; hai Pod dùng cùng Kubernetes service account vẫn thường có hai lần login và hai token riêng.
-2. Nếu Spring-managed `VaultOperations` và session manager được tái sử dụng qua dependency injection, hàng nghìn lượt đọc KV có thể dùng chung một token còn hợp lệ.
-3. Nếu code tự tạo nhiều `VaultTemplate`, `ClientAuthentication` và `SessionManager` độc lập trong cùng process, số phiên login có thể cao hơn số Pod.
-4. `LoginToken` do phương thức login cấp được `LifecycleAwareSessionManager` xử lý lifecycle và có thể được revoke khi manager shutdown đúng cách. `VaultToken` cấp tĩnh có semantics khác: tài liệu Spring Vault nêu manager không tự revoke kiểu token này như `LoginToken`.
-5. Nếu process bị `SIGKILL`, mất node hoặc shutdown chưa xong, cleanup không chắc chạy; TTL hữu hạn vẫn là cơ chế dự phòng cần thiết.
+1. **Each JVM/Pod is its own session scope**; two Pods sharing a Kubernetes service account normally perform two logins and hold two separate tokens.
+2. When a Spring-managed `VaultOperations` and session manager are reused via dependency injection, thousands of KV reads share one valid token.
+3. If application code constructs multiple independent `VaultTemplate`, `ClientAuthentication`, and `SessionManager` instances inside one process, login sessions can exceed Pod count.
+4. `LoginToken`s returned by login methods have lifecycles managed by `LifecycleAwareSessionManager` and can be revoked on clean manager shutdown. Static `VaultToken`s have different semantics: Spring Vault docs note the manager does not automatically revoke such tokens the way it revokes `LoginToken`s.
+5. If a process receives `SIGKILL`, loses its node, or terminates mid-shutdown, cleanup may not run; finite TTLs remain an essential fallback.
 
-**Token renew không tạo thêm token mới.** Token count có thể tăng do **re-login**, restart hoặc các session manager độc lập, đặc biệt khi token cũ chưa được revoke/expire.
+**Token renewal does not mint a new token.** Token counts rise due to **re-logins**, restarts, or independent session managers—especially when old tokens have not yet been revoked or expired.
 
-### `SecretLeaseContainer` quản lý dynamic secret
+### `SecretLeaseContainer` Manages Dynamic Secrets
 
-`SecretLeaseContainer` theo dõi các `RequestedSecret`, renew/rotate lease và phát các sự kiện cho listener. Nhiều đăng ký giống nhau **trong một container** được hợp nhất theo semantics của nó; các **Pod khác nhau không chia sẻ container** hay lease.
+`SecretLeaseContainer` tracks `RequestedSecret`s, renews/rotates leases, and emits listener events. Multiple identical registrations **within one container** are coalesced per its semantics; **separate Pods do not share containers** or leases.
 
-| Hành vi | Ý nghĩa |
+| Behavior | Meaning |
 | --- | --- |
-| `start()` | Bắt đầu theo dõi/yêu cầu secret đã đăng ký |
-| `renew(...)` | Gia hạn lease đủ điều kiện |
-| `rotate(...)` | Lấy secret mới theo chính sách rotation |
-| `stop()` | Dừng các hoạt động background; không tương đương revoke toàn bộ lease |
-| `destroy()` | Thực hiện cleanup/revoke lease của container khi lifecycle hoàn tất |
+| `start()` | Begins tracking/fetching registered secrets |
+| `renew(...)` | Renews eligible leases |
+| `rotate(...)` | Fetches new secrets per rotation policy |
+| `stop()` | Stops background activities; not equivalent to revoking all leases |
+| `destroy()` | Performs container lease cleanup/revocation on lifecycle completion |
 
-Ví dụ, 20 Pod cùng đăng ký `database/creds/orders-readonly` thường nhận 20 bộ credential động độc lập. Khi rotate, một Pod có thể tạm thời có credential cũ và mới. Sự kiện renewal/rotation của Spring Vault chưa có nghĩa connection pool **HikariCP/JDBC đã sử dụng credential mới**: phần cập nhật pool/client cần thiết kế và kiểm thử riêng.
+For example, 20 Pods each registering `database/creds/orders-readonly` normally receive 20 independent dynamic credential sets. During rotation, one Pod can briefly hold both old and new credentials. A Spring Vault renewal/rotation event does not mean **HikariCP/JDBC connection pools have already adopted the new credentials**: pool/client updates require dedicated design and testing.
 
-### Vault Agent có thể tạo thêm một token
+### Vault Agent Can Add Another Token
 
 ~~~text
 Pod orders-v2
   +-- Spring Boot: Spring Vault auth -> Token A
-  |                                  +-- DB lease(s) nếu có
+  |                                  +-- DB lease(s) if any
   +-- Vault Agent: auto_auth -------> Token B
-                                     +-- KV/DB/PKI template nếu cấu hình
+                                     +-- KV/DB/PKI templates if configured
 ~~~
 
-Nếu Java chỉ đọc file Agent render, nó có thể không cần session/token A. Nếu Java cần Transit encrypt theo từng payload trong khi Agent quản lý file KV, việc tồn tại cả hai là hợp lý nhưng phải tính toán. Tránh để Agent và Java cùng rotation một credential mà không có người sở hữu vòng đời rõ ràng.
+If Java only reads files rendered by the Agent, it might not need session/token A at all. If Java needs per-payload Transit encryption while the Agent manages KV files, running both makes sense but must be accounted for. Avoid having both the Agent and Java rotate the same credential without a clear lifecycle owner.
 
-## 5. Vì sao scale down không làm lease biến mất ngay?
+## 5. Why Scaling Down Does Not Make Leases Vanish Immediately
 
-Sự kiện Pod đã bị xóa **không chứng minh**:
+A Pod deletion event **does not prove**:
 
-- Spring context đã đóng sạch và session manager/lease container đã chạy cleanup.
-- Vault đã nhận request revoke và xử lý xong.
-- Database backend đã thu hồi đúng username/password cũ.
-- Connection pool ở Pod cũ đã drain toàn bộ giao dịch.
-- Telemetry đã cập nhật ngay sau khi thao tác kết thúc.
+- The Spring context closed cleanly and the session manager/lease container ran cleanup.
+- Vault received and finished processing the revocation request.
+- The database backend revoked the old username/password.
+- Connection pools in the old Pod drained every in-flight transaction.
+- Telemetry updated instantaneously after the operation finished.
 
-Một quy trình triển khai có kiểm soát:
+A controlled rollout sequence:
 
-1. Khởi động v2 từng nhóm, đợi readiness chứng minh auth và secret cần thiết đã sẵn sàng.
-2. Ngừng nhận request mới ở v1, cho request đang xử lý đủ thời gian hoàn tất.
-3. Đóng database/HTTP clients và Spring context đúng thứ tự; để các thành phần token/lease cleanup.
-4. Theo dõi số Pod v1 giảm, token count và lease count theo thời gian, kể cả độ trễ của metrics.
-5. Nếu số liệu không trở về baseline sau cửa sổ TTL kỳ vọng, điều tra token/lease **đúng owner và scope** trước khi revoke.
+1. Start v2 in waves, waiting for readiness to prove auth and required secrets are ready.
+2. Stop routing new traffic to v1 and give in-flight requests time to finish.
+3. Close database/HTTP clients and the Spring context in order, letting token/lease components clean up.
+4. Watch v1 Pod count fall alongside token counts and lease counts over time, accounting for metric lag.
+5. If counts do not return to baseline after the expected TTL window, inspect tokens/leases **by exact owner and scope** before revoking.
 
-Một lỗi phổ biến là service crash-loop: Pod mới liên tục login/xin credentials, Pod cũ chết trước cleanup, khiến số lease tăng dù số replica Ready không tăng. **TTL quá dài** làm hiện tượng kéo dài; TTL quá ngắn lại tăng renew/rotation traffic hoặc gây lỗi mất hiệu lực giữa request. Cần một TTL cân bằng với thời gian xử lý, restart, mạng và mục tiêu an toàn.
+A common failure mode is a crash-looping service: new Pods keep logging in and requesting credentials while old Pods die before cleanup, driving lease counts up even though Ready replicas stay flat. **Overly long TTLs** prolong the bloat; overly short TTLs inflate renewal/rotation traffic or cause mid-request expiration failures. Pick a TTL balanced against processing times, restarts, network delays, and security goals.
 
-Không revoke token cũ trước khi connection pool và request của Pod cũ đã drain: Vault có thể revoke dynamic leases phụ thuộc token, khiến credential database bị vô hiệu ngay trong giao dịch.
+Never revoke old tokens before old Pods' connection pools and requests have drained: Vault can revoke dynamic leases attached to that token, invalidating database credentials mid-transaction.
 
-## 6. Quan sát ở ba tầng cùng một timeline
+## 6. Observing Three Layers on One Timeline
 
 ~~~mermaid
 flowchart LR
-    K[Kubernetes: Pod v1/v2, Ready, Terminating] --> D[Dashboard rollout]
+    K[Kubernetes: Pod v1/v2, Ready, Terminating] --> D[Rollout dashboard]
     A[Java: auth, read, renew, rotate, errors, latency] --> D
-    V[Vault: token, lease, expiration, rate limit] --> D
-    D --> O[Phân biệt surge bình thường và leak lifecycle]
+    V[Vault: tokens, leases, expiration, rate limits] --> D
+    D --> O[Distinguish normal surge from lifecycle leaks]
 ~~~
 
-### Metrics có sẵn ở Vault
+### Built-In Vault Metrics
 
-| Metric | Công dụng | Giới hạn diễn giải |
+| Metric | Use | Interpretation Caveats |
 | --- | --- | --- |
-| `vault.token.count` | Token chưa expire/revoke trong token store | Được cập nhật theo chu kỳ, ví dụ 10 phút; không phải số Pod real-time |
-| `vault.token.count.by_auth` | Đếm service token theo auth method | Kiểm tra Kubernetes/AppRole; labels và khả năng xuất tùy phiên bản |
-| `vault.expire.num_leases` | Các leases đủ điều kiện eventual expiry | Bao gồm token lease và dynamic lease, không chỉ database |
-| `vault.expire.num_irrevocable_leases` | Lease không thể revoke tự động | Không dùng thay cho total active leases |
-| `vault.expire.leases.by_expiration` | Buckets lease sắp đến hạn | Dự báo đợt expire/revocation |
-| `vault.expire.register`, `vault.expire.register-auth` | Chi phí đăng ký lease/token lease | Phát hiện chi phí tăng lúc scale |
-| `vault.expire.renew`, `vault.expire.renew-token` | Thời gian xử lý renew | Phân biệt renew với login mới |
-| `vault.expire.lease_expiration`, `vault.expire.lease_expiration.error` | Expire thành công và lỗi | Theo dõi backlog/khó khăn cleanup |
+| `vault.token.count` | Unexpired/unrevoked tokens in token store | Updated periodically, e.g., every 10 minutes; not real-time Pod count |
+| `vault.token.count.by_auth` | Service tokens grouped by auth method | Check Kubernetes/AppRole; labels and availability vary by version |
+| `vault.expire.num_leases` | Leases eligible for eventual expiration | Includes both token leases and dynamic leases, not just DB |
+| `vault.expire.num_irrevocable_leases` | Leases that could not be auto-revoked | Not a substitute for total active leases |
+| `vault.expire.leases.by_expiration` | Buckets of leases nearing expiration | Forecasts expiration/revocation waves |
+| `vault.expire.register`, `vault.expire.register-auth` | Cost of registering leases/token leases | Detects registration pressure during scale-outs |
+| `vault.expire.renew`, `vault.expire.renew-token` | Renewal processing time | Separates renewals from fresh logins |
+| `vault.expire.lease_expiration`, `vault.expire.lease_expiration.error` | Expiration successes and errors | Tracks cleanup backlogs/failures |
 
-Tên metric trong tài liệu Vault thường có dấu chấm, còn exporter Prometheus có thể biểu diễn bằng dấu gạch dưới, chẳng hạn `vault_expire_num_leases`. Kiểm tra tên thực trong monitoring của cluster trước khi tạo PromQL/alert. Không giả định mọi metric/nhãn luôn bật.
+Metric names in Vault docs often use dots, while Prometheus exporters may emit underscores such as `vault_expire_num_leases`. Check actual metric names in your cluster's monitoring before writing PromQL/alerts. Never assume every metric/label is enabled by default.
 
-Monitoring service với quyền riêng có thể đọc `GET /v1/sys/metrics`:
+A monitoring service with dedicated permissions can scrape `GET /v1/sys/metrics`:
 
 ~~~bash
-# Chỉ chạy với monitoring token được bảo vệ; không log token.
+# Run only with a protected monitoring token; never log the token.
 curl --silent --show-error --fail \
   --header "X-Vault-Token: $VAULT_MONITORING_TOKEN" \
   "$VAULT_ADDR/v1/sys/metrics?format=prometheus"
 ~~~
 
-Endpoint này cần được cấu hình, phân quyền và bảo vệ bằng TLS; yêu cầu metadata thống kê cần đúng node/namespace theo kiến trúc Vault. **Không cấp quyền đọc metrics toàn cluster cho token của ứng dụng chỉ cần đọc KV.**
+This endpoint must be configured, access-controlled, and TLS-protected; query the right node/namespace per your Vault architecture. **Never grant cluster-wide metrics read permissions to an application token that only needs to read KV.**
 
-### Cạm bẫy của `sys/leases/count`
+### Pitfalls of `sys/leases/count`
 
-`GET /v1/sys/leases/count?type=irrevocable` **chỉ đếm irrevocable leases**, không trả tổng mọi active leases. Hãy dùng `vault.expire.num_leases` để theo dõi tổng số lease đủ điều kiện hết hạn, đồng thời xem `vault.expire.num_irrevocable_leases` khi cần.
+`GET /v1/sys/leases/count?type=irrevocable` **counts only irrevocable leases**, not all active leases. Use `vault.expire.num_leases` to track total expirable leases, alongside `vault.expire.num_irrevocable_leases` when needed.
 
-`LIST /sys/leases/lookup/<prefix>` có thể liệt kê lease IDs nhưng cần quyền `sudo`, có thể gây tải và lộ metadata nhạy cảm. Không dùng thao tác list toàn cluster làm nguồn dashboard thông thường. `sys/leases/tidy` và `revoke-prefix` là các thao tác quản trị mạnh, không phải giải pháp mặc định để làm số lease “đẹp” sau rollout.
+`LIST /sys/leases/lookup/<prefix>` can list lease IDs, but requires `sudo`, adds load, and exposes sensitive metadata. Never use cluster-wide list operations as a routine dashboard source. `sys/leases/tidy` and `revoke-prefix` are heavy administrative commands, not routine ways to make lease graphs look "tidy" after a rollout.
 
-### Metrics ứng dụng Spring Boot
+### Spring Boot Application Metrics
 
-Những metric cần tự instrument, thay vì giả định Spring Vault tạo sẵn:
+Metrics to instrument yourself rather than assuming Spring Vault exports them out of the box:
 
-- Login attempts, login failures, token renewal/re-login events theo phiên bản ứng dụng.
-- Read KV, lấy DB credentials, gọi Transit/PKI: request duration, lỗi `403`/`429`/`5xx` và timeout.
-- Số `RequestedSecret` đang theo dõi trên **mỗi instance**; lease renew/rotation/error events.
-- Khoảng thời gian từ khi container khởi động đến khi dependency Vault đủ điều kiện readiness.
-- Thời điểm application connection pool hoặc TLS context **áp dụng credential/chứng thư mới**, không chỉ thời điểm Vault cấp thành công.
+- Login attempts, login failures, and token renewal/re-login events by application version.
+- KV reads, DB credential fetches, Transit/PKI calls: request durations, `403`/`429`/`5xx` errors, and timeouts.
+- Number of tracked `RequestedSecret`s **per instance**; lease renew/rotation/error events.
+- Time from container start until Vault dependencies satisfy readiness.
+- Timestamp when application connection pools or TLS contexts **apply new credentials/certificates**, not only when Vault issued them.
 
-Có thể dùng Micrometer với các tên tự đặt `app_vault_login_attempts_total`, `app_vault_dynamic_lease_registrations` và `app_vault_read_duration_seconds`. Chúng là ví dụ về custom metrics, **không** mặc định là metric Spring Vault tự phát hành. Nhãn cần có cardinality thấp: `service`, `environment`, `version` và `operation` từ tập định trước. Không gắn raw token, lease ID, SecretID, password, URL chứa secret hoặc request payload vào metric/log/traces.
+You can use Micrometer with custom names like `app_vault_login_attempts_total`, `app_vault_dynamic_lease_registrations`, and `app_vault_read_duration_seconds`. These are custom metric examples, **not** default metrics emitted by Spring Vault. Keep tags low-cardinality: `service`, `environment`, `version`, and `operation` from a predefined set. Never put raw tokens, lease IDs, SecretIDs, passwords, secret-bearing URLs, or request payloads in metrics/logs/traces.
 
-## 7. Ví dụ Java: một Vault client dùng chung, telemetry không chứa secret
+## 7. Java Example: Shared Vault Client with Secret-Free Telemetry
 
-Ví dụ Java 17+, Spring Vault và Micrometer. Bean `VaultOperations` đã được cấu hình workload authentication và TLS trust. Service đọc một KV v2 secret bằng **client được inject**, đo thời gian và tổng lỗi; nó không tự login mới cho từng HTTP request.
+Example using Java 17+, Spring Vault, and Micrometer. The `VaultOperations` bean is preconfigured with workload authentication and TLS trust. The service reads a KV v2 secret via the **injected client**, measuring duration and failure counts without logging in per HTTP request.
 
 ~~~java
 import java.util.Map;
@@ -303,36 +303,36 @@ public class OrdersConfigReader {
                 VaultResponse response = kv.get("orders/config");
                 if (response == null) {
                     throw new IllegalStateException(
-                            "Thiếu cấu hình Vault bắt buộc");
+                            "Required Vault configuration missing");
                 }
                 Map<String, Object> data = response.getRequiredData();
                 Object value = data.get("apiKey");
                 if (!(value instanceof String key) || key.isBlank()) {
                     throw new IllegalStateException(
-                            "Thiếu trường cấu hình bắt buộc");
+                            "Required configuration field missing");
                 }
-                return key; // Chỉ trả cho nghiệp vụ nội bộ.
+                return key; // Return to internal business caller only.
             } catch (RuntimeException ex) {
                 failures.increment();
-                throw ex; // Lớp trên xử lý lỗi an toàn.
+                throw ex; // Upper layer handles error safely.
             }
         });
     }
 }
 ~~~
 
-Đoạn mã chỉ đo **KV read timing/error**, không tự đo token/lease lifecycle. Muốn quan sát login/renew và lease events, cần listener/instrumentation riêng tương thích phiên bản Spring Vault đang chạy. Không gọi `log.error(..., ex)` hay xuất raw response khi exception có thể chứa dữ liệu nhạy cảm.
+This snippet measures only **KV read timing/errors**, not token/lease lifecycles. To observe logins/renewals and lease events, attach listeners/instrumentation compatible with your Spring Vault version. Never call `log.error(..., ex)` or print raw responses when exceptions could carry sensitive data.
 
-Nếu ứng dụng cache kết quả KV, số request Vault sẽ thấp hơn số lần business logic sử dụng secret. Một cơ chế cache có thể giúp giảm tải nhưng phải đi kèm thời hạn refresh, chính sách dữ liệu cũ và cách phản ứng khi Vault tạm thời mất kết nối.
+If the application caches KV results, Vault request counts will be lower than business secret usages. Caching reduces load, provided it is paired with refresh lifetimes, staleness policies, and behavior during temporary Vault disconnects.
 
-## 8. Giảm đỉnh tải trong lúc nhiều phiên bản chạy
+## 8. Reducing Load Peaks While Multiple Versions Run
 
-### Giới hạn số Pod xuất hiện đồng thời
+### Limiting Simultaneously Starting Pods
 
-Một cấu hình rollout minh họa cho Deployment:
+An illustrative Deployment rollout configuration:
 
 ~~~yaml
-# Trích đoạn spec, chưa phải manifest Kubernetes đầy đủ.
+# Spec excerpt, not a complete Kubernetes manifest.
 spec:
   replicas: 20
   strategy:
@@ -342,109 +342,112 @@ spec:
       maxUnavailable: 0
 ~~~
 
-Trong điều kiện rollout bình thường, controller có thể tạo thêm tới 5 Pod mới so với desired replicas; terminating pods và readiness vẫn ảnh hưởng số Pod thực tế. Cấu hình này **không trực tiếp giới hạn số request Vault mỗi Pod**. Nếu mỗi Pod xin nhiều credentials và retry đồng thời, request peak vẫn có thể rất lớn.
+Hold on! Notice in the source file line 334 had `~~~yaml` and line 343 had `~~~` (matching tilde fences!). Make sure we close with `~~~`, not ` ``` `! Good catch—let's double check line 334 and 343 of source: both are `~~~`. Let's make sure we keep `~~~` exact.
 
-Một số biện pháp hữu ích:
+Continuing translation:
+Under normal rollouts, the controller can spin up up to 5 extra Pods above desired replicas; terminating Pods and readiness still affect actual live Pod count. This setting **does not directly cap Vault requests per Pod**. If each Pod requests multiple credentials and retries concurrently, request peaks can still be huge.
 
-1. **Tái sử dụng session manager** và `VaultOperations` cho mỗi process. Không tạo Vault client/login trong từng request.
-2. **Giới hạn concurrency và tốc độ startup** theo tổng request Vault/Pod; thêm jitter khi lịch renew/rotation có thể đồng bộ.
-3. **Dùng TTL phù hợp:** quá ngắn làm tăng renew/rotation traffic, quá dài giữ lại token/lease từ Pod đã chết.
-4. **Quản lý dynamic credentials theo lifecycle:** cùng Pod nên tránh tạo nhiều credential cho cùng một nhu cầu nếu không cần, nhưng vẫn giữ tách biệt quyền giữa các workload.
-5. **Giám sát startup readiness** và backoff khi Vault bị 429/timeout; tránh toàn bộ Pod re-login dồn dập.
-6. **Kiểm soát Vault Agent cùng Java:** xác định ai đọc KV, ai xin DB credentials, ai sở hữu rotation và ai đóng token/lease.
-7. **Draining trước shutdown:** không revoke credential mà Pod cũ vẫn đang dùng để xử lý transaction.
+Useful mitigations:
 
-### Rate limit và lease count quotas
+1. **Reuse one session manager** and `VaultOperations` per process. Never construct Vault clients or log in per request.
+2. **Bound concurrency and startup rate** by total Vault requests/Pod; add jitter where renewal/rotation schedules might synchronize.
+3. **Choose balanced TTLs:** too short raises renewal/rotation traffic; too long keeps tokens/leases alive after Pods die.
+4. **Manage dynamic credentials by lifecycle:** avoid issuing multiple credentials within the same Pod for the same need unnecessarily, while preserving isolation across distinct workloads.
+5. **Monitor startup readiness** and back off on Vault 429/timeouts; prevent all Pods from re-logging in simultaneously.
+6. **Coordinate Vault Agent alongside Java:** define who reads KV, who requests DB credentials, who owns rotation, and who closes tokens/leases.
+7. **Drain before shutdown:** never revoke credentials that old Pods still use for active transactions.
 
-Vault có **rate limit quotas** tùy cấu hình, giúp giới hạn lượng API traffic theo phạm vi namespace/mount/path. Khi chạm giới hạn hoặc gặp sự cố, ứng dụng có thể nhận 429 và cần retry có backoff, jitter, deadline và số lần tối đa.
+### Rate Limits and Lease Count Quotas
 
-**Lease count quotas** phụ thuộc phiên bản/edition Vault; tài liệu HashiCorp mô tả tính năng này cho Enterprise. Chạm lease quota có thể làm request cấp credential mới thất bại trong khi đọc KV tĩnh vẫn hoạt động. Không suy đoán nguyên nhân chỉ từ số lỗi 4xx: phải kiểm tra quota thực tế đang bật và audit/metrics.
+Vault offers configurable **rate limit quotas** to bound API traffic per namespace/mount/path scope. When hitting limits or encountering outages, applications can receive 429s and must retry with backoff, jitter, deadlines, and max attempts.
 
-Không đổi từ service token sang batch token một cách máy móc: batch token không hỗ trợ renew và có semantics lease khác. Lựa chọn token type phải phù hợp auth method, TTL, chính sách và khả năng phục hồi.
+**Lease count quotas** depend on Vault version/edition; HashiCorp docs describe this feature for Enterprise. Hitting a lease quota can fail new credential issuance calls while static KV reads still succeed. Never guess the cause from 4xx counts alone: check active configured quotas alongside audit logs and metrics.
 
-## 9. Nhận diện bất thường trên dashboard
+Do not mechanically switch from service tokens to batch tokens: batch tokens do not support renewal and have different lease semantics. Choose token types matching auth methods, TTLs, policies, and recovery requirements.
 
-| Dấu hiệu | Nguyên nhân khả dĩ | Cần kiểm tra |
+## 9. Spotting Anomalies on Dashboards
+
+| Symptom | Likely Cause | What to Check |
 | --- | --- | --- |
-| Token/lease tăng khi v2 lên | Surge bình thường, nhiều Pod sống song song | Đối chiếu số Pod v1/v2 và số session/lease trên Pod |
-| Token tăng gấp đôi số Pod | Java và Agent cùng login, hoặc nhiều session managers | Kiểm kê danh tính auto-auth và Java client |
-| Token không tăng nhưng DB lease tăng | Một token xin nhiều credentials, rotation overlap | Endpoint `database/creds`, RequestedSecret registrations |
-| Token vẫn tăng sau rollout | Crash loop/re-login, shutdown không cleanup | Restart count, login rate, TTL và token revoke events |
-| Lease giảm chậm sau scale down | TTL dài, cleanup lỗi hoặc metric chậm | Thời hạn lease, expire/revoke error, chu kỳ scrape |
-| Vault latency/429 tăng lúc canary | Login burst, rate quota, storage/audit bottleneck | RPS theo endpoint, quota, register/renew time |
-| Database cạn tài khoản/kết nối | Credential và pool nhân lên theo Pod | DB engine lease, max connections, kích thước Hikari pool |
-| `vault.token.count` trễ vài phút | Metric cập nhật theo chu kỳ | Login events và app metrics thời gian gần |
-| `sys/leases/count` rất thấp | Đang đếm `irrevocable`, không phải tất cả lease | Dùng `vault.expire.num_leases` và đối chiếu loại |
+| Tokens/leases rise as v2 rolls out | Normal surge with both versions running concurrently | Compare v1/v2 Pod counts and sessions/leases per Pod |
+| Tokens double relative to Pod count | Both Java and Agent logging in, or multiple session managers | Inventory Auto-Auth and Java client identities |
+| Tokens flat yet DB leases climb | One token requesting multiple credentials, rotation overlap | `database/creds` endpoint calls, `RequestedSecret` registrations |
+| Tokens keep rising after rollout | Crash loops/re-logins, shutdown skipping cleanup | Restart counts, login rates, TTLs, and token revoke events |
+| Leases drop slowly after scale-down | Long TTLs, cleanup errors, or metric lag | Lease lifetimes, expire/revoke errors, scrape intervals |
+| Vault latency/429s spike during canary | Login bursts, rate quotas, storage/audit bottlenecks | Per-endpoint RPS, quotas, register/renew times |
+| Database runs out of accounts/connections | Credentials and pools multiplying with Pod count | DB engine leases, max connections, Hikari pool sizes |
+| `vault.token.count` lags by minutes | Metric updates periodically | Recent login events and application metrics |
+| `sys/leases/count` looks very low | Counting `irrevocable` only, not all leases | Use `vault.expire.num_leases` and check lease types |
 
-**Không kết luận ngay có “lease leak” chỉ vì số liệu chưa về baseline một giây sau rollout.** Phải biết TTL, độ trễ metric, các instance còn chạy, trạng thái rotation và số tài nguyên khác dùng chung Vault. Ngược lại, cũng không bỏ qua xu hướng tăng kéo dài khi Pod đã ổn định.
+**Do not jump to calling something a "lease leak" one second after a rollout finishes.** Account for TTLs, metric lag, remaining terminating instances, rotation state, and other workloads sharing Vault. Conversely, never ignore steady upward drift once Pod counts stabilize.
 
-## 10. Thực hành kiểm thử tích hợp theo đợt rollout
+## 10. Hands-On Rollout Integration Testing
 
-Chuẩn bị **môi trường lab riêng**: Vault test instance, KV v2 `secret/`, database role động và Spring Boot service có workload auth. Dùng thông tin giả, không đưa token hoặc password thật vào output test.
+Prepare a **dedicated lab environment**: a test Vault instance, KV v2 `secret/`, a dynamic database role, and a Spring Boot service with workload auth. Use dummy values—never put real tokens or passwords into test outputs.
 
-1. **Baseline:** chạy 4 Pod v1, mỗi Pod một Spring Vault session và một database lease; đo Pod Ready, login events, token/lease metrics, đọc KV.
-2. **Canary:** thêm 2 Pod v2; kỳ vọng token/DB lease tăng gần tương ứng 2 Pod mới, sau khi xét thời gian cập nhật metric.
-3. **Blue-green:** giữ 4 Pod v1 và tăng lên 4 Pod v2; đo peak số token, lease, startup RPS, latency và DB connections.
-4. **Scale down bình thường:** drain v1, đóng Spring context đúng cách và đo mức giảm; đối chiếu thời hạn TTL và lease revoke/expiration.
-5. **Crash test:** ép một Pod lab dừng đột ngột, quan sát những token/lease còn sống cho đến khi Vault xử lý TTL.
-6. **Lỗi Vault:** mô phỏng timeout và 429 trong startup/rotation; kiểm tra retry/backoff và readiness, tránh request storm.
-7. **Dual client:** thêm Vault Agent auto-auth trong Pod, kiểm chứng số token tăng so với baseline chỉ Java; xác định đúng component cấp DB credential.
+1. **Baseline:** run 4 v1 Pods, each with one Spring Vault session and one database lease; measure Ready Pods, login events, token/lease metrics, and KV reads.
+2. **Canary:** add 2 v2 Pods; expect tokens/DB leases to rise roughly in step with the 2 new Pods, accounting for metric refresh intervals.
+3. **Blue-green:** keep 4 v1 Pods and scale v2 up to 4 Pods; measure peak tokens, leases, startup RPS, latency, and DB connections.
+4. **Graceful scale-down:** drain v1, close Spring contexts cleanly, and observe the drop; verify against TTLs and lease revocation/expiration.
+5. **Crash test:** force-kill a lab Pod abruptly and observe surviving tokens/leases until Vault expires them at TTL.
+6. **Vault errors:** inject timeouts and 429s during startup/rotation; verify retry/backoff and readiness without request storms.
+7. **Dual client:** add Vault Agent Auto-Auth inside the Pod, confirm token counts rise above the Java-only baseline, and verify which component owns DB credential issuance.
 
-| Trường hợp | Điều kiện đạt |
+| Case | Passing Criteria |
 | --- | --- |
-| 4 Pod v1, một session/Pod | Khoảng 4 service tokens và 4 DB leases thuộc lab, cộng nhiễu nếu có |
-| Thêm 2 Pod v2 | Tăng theo Pod mới, không theo tỷ lệ traffic của canary |
-| Mỗi request HTTP chỉ đọc KV | Không tạo thêm dynamic DB lease nếu tái sử dụng session |
-| Token renew | Không phát sinh token mới vì chính thao tác renew |
-| Token re-login | Có token mới, nhưng token cũ cần được dọn đúng vòng đời |
-| Graceful shutdown | Các tài nguyên Spring quản lý được cleanup theo hợp đồng và quyền, có độ trễ thống kê |
-| Force kill | Token/lease có thể còn sống theo TTL dù Pod đã mất |
-| Lỗi quota/429 | App dùng backoff/jitter, không retry đồng thời vô hạn |
-| Vault Agent + Java | Số session/token phản ánh cả hai nếu cả hai tự login |
+| 4 v1 Pods, one session/Pod | Roughly 4 service tokens and 4 DB leases belonging to the lab, plus any baseline noise |
+| Adding 2 v2 Pods | Grows with new Pod count, not canary traffic percentage |
+| Each HTTP request reads KV only | Creates no extra dynamic DB leases when reusing sessions |
+| Token renew | Does not create a new token from the renewal itself |
+| Token re-login | Issues a new token, while the old token cleans up per lifecycle |
+| Graceful shutdown | Spring-managed resources clean up per contract and permissions, subject to telemetry lag |
+| Force kill | Tokens/leases may survive until TTL despite Pod loss |
+| Quota/429 error | App uses backoff/jitter, no infinite concurrent retries |
+| Vault Agent + Java | Session/token counts reflect both if both log in independently |
 
-Không assert con số chính xác từng giây khi metrics có chu kỳ cập nhật, TTL và các workloads khác cùng cluster. Nên dùng namespace/mount lab riêng, ghi baseline trước test và so sánh độ lệch sau các cửa sổ thời gian phù hợp. Tránh thử revoke-prefix trên mount dùng chung.
+Do not assert exact per-second counts when metrics update periodically, TTLs vary, and other cluster workloads exist. Use a dedicated lab namespace/mount, record a pre-test baseline, and compare deltas over appropriate windows. Avoid running `revoke-prefix` on shared mounts.
 
-## 11. Checklist trước khi phát hành
+## 11. Pre-Release Checklist
 
-- [ ] Đã tính số Pod v1/v2 chạy đồng thời, `maxSurge`, thời gian canary và blue-green overlap.
-- [ ] Đã biết số Vault sessions độc lập trên một Pod, kể cả Java và Agent.
-- [ ] Đã phân loại các secret KV tĩnh, dynamic database, PKI và các API Transit.
-- [ ] Đã ước lượng token/lease peak, cộng thêm phần tồn do crash, re-login và rotation.
-- [ ] Đã kiểm tra `LifecycleAwareSessionManager` và `SecretLeaseContainer` hoạt động/cleanup theo lifecycle.
-- [ ] Đã đặt TTL, retry, backoff, jitter và concurrency theo khả năng Vault/DB backend.
-- [ ] Dashboard hiển thị Pod Ready/Terminating, login/renew/rotation và metrics token/lease cùng timeline.
-- [ ] Đã thử scale down bình thường và force kill trong môi trường lab.
-- [ ] Đã biết rate/lease quota hiện hành và quy trình xử lý khi đụng giới hạn.
-- [ ] Không log token, lease ID, private key, password hoặc raw Vault response.
+- [ ] Calculated concurrent v1/v2 Pods, `maxSurge`, canary duration, and blue-green overlap.
+- [ ] Identified independent Vault sessions per Pod, including both Java and Agent.
+- [ ] Categorized static KV secrets, dynamic database credentials, PKI, and Transit APIs.
+- [ ] Estimated peak tokens/leases, adding headroom for crashes, re-logins, and rotations.
+- [ ] Verified `LifecycleAwareSessionManager` and `SecretLeaseContainer` operate and clean up with lifecycle.
+- [ ] Tuned TTLs, retries, backoff, jitter, and concurrency to match Vault/DB backend capacity.
+- [ ] Dashboards show Pod Ready/Terminating, login/renew/rotation events, and token/lease metrics on one timeline.
+- [ ] Tested both graceful scale-down and force-kill in a lab environment.
+- [ ] Documented active rate/lease quotas and procedures when hitting limits.
+- [ ] Confirmed zero tokens, lease IDs, private keys, passwords, or raw Vault responses appear in logs.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-**Khi nhiều phiên bản ứng dụng chạy đồng thời, số token tăng theo các phiên xác thực còn sống và số lease động tăng theo các yêu cầu cấp secret chưa hết hạn.** Rolling update, canary và blue-green làm thay đổi số Pod cùng tồn tại; Spring Vault, Vault Agent và dynamic secret rotation quyết định tài nguyên cụ thể.
+**When multiple application versions run simultaneously, token counts scale with active authentication sessions and dynamic lease counts scale with unexpired secret issuances.** Rolling updates, canaries, and blue-green rollouts alter concurrent Pod counts; Spring Vault, Vault Agent, and dynamic secret rotations determine the exact resource footprint.
 
-Để quản lý hiệu năng, dự báo **Pod × session/token/lease**, cộng phần còn tồn từ Pod cũ; quan sát `vault.token.count`, `vault.expire.num_leases`, chi phí renew/revoke và tốc độ login theo cùng timeline với quá trình rollout. Token renew không phải token mới; đọc KV v2 không giống xin database credentials; dừng Pod cũng không đảm bảo mọi lease biến mất tức thì.
+To manage performance, forecast **Pods × sessions/tokens/leases**, add leftovers from old Pods, and watch `vault.token.count`, `vault.expire.num_leases`, renewal/revocation cost, and login rates on the same timeline as rollouts. Token renewals are not new tokens; reading KV v2 is not requesting database credentials; and stopping a Pod does not guarantee every lease vanishes instantly.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. 20 Pod v1 chuyển thành 20 Pod v1 + 5 Pod v2, mỗi Pod có một service token và một DB lease. Vì sao tracked lease ước tính tăng từ 40 lên 50?
-2. Nếu một Pod có cả Spring Vault trực tiếp và Vault Agent auto-auth, bạn cần bổ sung biến nào vào công thức token?
-3. Vì sao `vault.expire.num_leases` không bằng số database credentials và `/sys/leases/count?type=irrevocable` không đại diện cho mọi lease?
-4. Sự khác biệt về token count giữa thành công `renew` và `re-login` là gì?
-5. 1.000 lượt đọc KV v2 bằng cùng một session manager có tạo 1.000 dynamic leases không?
-6. Vì sao token/lease có thể giảm chậm hơn số Pod cũ sau rollout?
-7. Bạn cần những metric nào để phân biệt blue-green surge với token tăng do crash loop?
-8. Vì sao revoke token của Pod cũ trước khi drain xong có thể làm hỏng giao dịch database?
+1. 20 v1 Pods transition to 20 v1 + 5 v2 Pods, each holding one service token and one DB lease. Why do estimated tracked leases rise from 40 to 50?
+2. If a Pod runs both direct Spring Vault and Vault Agent Auto-Auth, which variable in the token formula changes?
+3. Why does `vault.expire.num_leases` not equal database credential count, and why doesn't `/sys/leases/count?type=irrevocable` represent all leases?
+4. What is the difference in token count between a successful `renew` and a `re-login`?
+5. Do 1,000 KV v2 reads using the same session manager create 1,000 dynamic leases?
+6. Why can token/lease counts drop more slowly than old Pod counts after a rollout?
+7. Which metrics distinguish a blue-green surge from token growth caused by a crash loop?
+8. Why can revoking an old Pod's token before draining finishes break database transactions?
 
-### Tài liệu tham khảo
+### References
 
-- [HashiCorp Vault — Token concepts, service và batch tokens](https://developer.hashicorp.com/vault/docs/concepts/tokens)
-- [HashiCorp Vault — Lease, renew và revoke](https://developer.hashicorp.com/vault/docs/concepts/lease)
-- [HashiCorp Vault — Telemetry metrics](https://developer.hashicorp.com/vault/docs/internals/telemetry/metrics/all)
-- [HashiCorp Vault — Key metrics for common health checks](https://developer.hashicorp.com/vault/docs/internals/telemetry/key-metrics)
-- [HashiCorp Vault — System API leases](https://developer.hashicorp.com/vault/api-docs/system/leases)
-- [HashiCorp Vault — System API metrics](https://developer.hashicorp.com/vault/api-docs/system/metrics)
-- [HashiCorp Vault — Resource quotas](https://developer.hashicorp.com/vault/docs/concepts/resource-quotas)
-- [Spring Vault — Authentication and token lifecycle](https://docs.spring.io/spring-vault/reference/vault/authentication.html)
-- [Spring Vault — Credentials rotation](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html)
+- [HashiCorp Vault — Token Concepts, Service and Batch Tokens](https://developer.hashicorp.com/vault/docs/concepts/tokens)
+- [HashiCorp Vault — Lease, Renew and Revoke](https://developer.hashicorp.com/vault/docs/concepts/lease)
+- [HashiCorp Vault — Telemetry Metrics](https://developer.hashicorp.com/vault/docs/internals/telemetry/metrics/all)
+- [HashiCorp Vault — Key Metrics for Common Health Checks](https://developer.hashicorp.com/vault/docs/internals/telemetry/key-metrics)
+- [HashiCorp Vault — System API Leases](https://developer.hashicorp.com/vault/api-docs/system/leases)
+- [HashiCorp Vault — System API Metrics](https://developer.hashicorp.com/vault/api-docs/system/metrics)
+- [HashiCorp Vault — Resource Quotas](https://developer.hashicorp.com/vault/docs/concepts/resource-quotas)
+- [Spring Vault — Authentication and Token Lifecycle](https://docs.spring.io/spring-vault/reference/vault/authentication.html)
+- [Spring Vault — Credentials Rotation](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html)
 - [Spring Vault — SecretLeaseContainer API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/SecretLeaseContainer.html)
 - [Spring Vault — LifecycleAwareSessionManager API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/LifecycleAwareSessionManager.html)
-- [HashiCorp Vault — Agent templates và secret renewal](https://developer.hashicorp.com/vault/docs/agent-and-proxy/agent/template)
+- [HashiCorp Vault — Agent Templates and Secret Renewal](https://developer.hashicorp.com/vault/docs/agent-and-proxy/agent/template)

@@ -1,29 +1,29 @@
-# Tránh mở rộng đồ thị quan hệ chỉ để thuận tiện truy vấn trong JPA
+# Avoiding Expanding Entity Relationship Graphs Just for Query Convenience in JPA
 
-Trong ứng dụng dùng Spring Data JPA, một nhu cầu phổ biến là: “Từ khách hàng, làm sao lấy danh sách đơn hàng?”, “Từ sản phẩm, làm sao biết đơn hàng nào đã mua?”, hoặc “Làm sao trả về một màn hình gồm dữ liệu của nhiều bảng?”. Phản xạ dễ gặp là thêm quan hệ hai chiều, thêm các collection vào entity, rồi đi theo chuỗi getter để lấy dữ liệu. Cách này có vẻ thuận tiện lúc viết code, nhưng có thể khiến mô hình miền bị phình to, làm tăng điểm phát sinh truy vấn, tạo vòng tham chiếu và đưa trách nhiệm truy vấn vào những entity vốn không cần sở hữu quan hệ đó.
+In applications using Spring Data JPA, a common requirement is: "From a customer, how do I get their list of orders?", "From a product, how do I know which orders purchased it?", or "How do I return a screen containing data from multiple tables?". A common reflex is to add bidirectional relationships, add collections to entities, and then traverse chains of getters to fetch data. This may feel convenient when writing code, but it can bloat the domain model, increase points where queries are triggered, create circular references, and push query responsibilities onto entities that do not need to own those relationships.
 
-Nguyên tắc thiết kế Repository là: **chỉ mở rộng quan hệ trong entity khi quan hệ đó phục vụ mô hình nghiệp vụ, bất biến dữ liệu hoặc vòng đời đối tượng; nếu chỉ cần lấy dữ liệu để đọc, hãy thiết kế truy vấn phù hợp ở Repository**. Database vẫn có khóa ngoại và có thể JOIN bình thường dù entity không khai báo collection ngược chiều.
+The Repository design principle is: **only expand relationships in an entity when the relationship serves the domain model, data invariants, or object lifecycle; if you only need to read data, design an appropriate query in the Repository**. The database still has foreign keys and can perform JOINs normally even if the entity does not declare the inverse collection.
 
-## 1. Phân biệt bốn loại “đồ thị”
+## 1. Distinguishing Four Types of "Graphs"
 
-Không nên xem các khái niệm sau là một:
+Do not treat the following concepts as the same thing:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| **Quan hệ trong cơ sở dữ liệu** | Xác định khóa ngoại và ràng buộc toàn vẹn | Cột `purchase_orders.customer_id` tham chiếu `customers.id` |
-| **Đồ thị đối tượng JPA** | Các tham chiếu giữa entity mà ứng dụng có thể điều hướng | `PurchaseOrder.customer`, có thể có hoặc không có `Customer.orders` |
-| **Đồ thị dữ liệu được tải** | Những thuộc tính/association được lấy cho một thao tác cụ thể | Truy vấn lấy đơn hàng cùng khách hàng bằng `JOIN FETCH` hoặc `@EntityGraph` |
-| **Hình dạng kết quả trả về** | Các trường API, báo cáo, danh sách thực sự cần | DTO gồm mã đơn hàng, thời gian đặt, tổng tiền, tên khách hàng |
+| **Database relationship** | Defines foreign keys and integrity constraints | Column `purchase_orders.customer_id` references `customers.id` |
+| **JPA object graph** | References between entities that the application can navigate | `PurchaseOrder.customer`, with or without `Customer.orders` |
+| **Loaded data graph** | Attributes/associations fetched for a specific operation | Query loading order with customer via `JOIN FETCH` or `@EntityGraph` |
+| **Return result shape** | Fields that the API, report, or list actually needs | DTO containing order code, order time, total amount, customer name |
 
-Một foreign key trong database **không bắt buộc** phải có mapping JPA theo cả hai chiều. Truy vấn SQL/JPQL cũng không bắt buộc phải tải toàn bộ object graph. Và một API cần thông tin từ nhiều bảng không có nghĩa entity phải chứa tất cả các collection nối tới những bảng ấy.
+A foreign key in the database **does not require** bidirectional JPA mapping. SQL/JPQL queries also do not have to load the entire object graph. And an API needing information from multiple tables does not mean an entity must contain collections pointing to all of those tables.
 
-Ví dụ, nếu đơn hàng lưu `customer_id`, ta có thể tìm tất cả đơn hàng của khách hàng bằng `PurchaseOrderRepository`. Việc thêm `List<PurchaseOrder> orders` vào `Customer` chỉ để gọi `customer.getOrders()` thường không tạo thêm giá trị nghiệp vụ.
+For example, if an order stores `customer_id`, we can find all orders of a customer using `PurchaseOrderRepository`. Adding `List<PurchaseOrder> orders` to `Customer` just to call `customer.getOrders()` usually adds no business value.
 
-## 2. Ví dụ: không thêm collection ngược chiều chỉ để hiển thị danh sách
+## 2. Example: Not Adding an Inverse Collection Just to Display a List
 
-Giả sử hệ thống có khách hàng và đơn hàng. Mỗi đơn hàng thuộc một khách hàng; màn hình khách hàng cần hiển thị 20 đơn hàng gần nhất.
+Suppose a system has customers and orders. Each order belongs to one customer; the customer screen needs to display the 20 most recent orders.
 
-Thiết kế entity theo chiều thực sự cần thiết:
+Design entities only in the direction actually needed:
 
 ~~~java
 package com.example.sales.domain;
@@ -73,14 +73,14 @@ public class PurchaseOrder {
 }
 ~~~
 
-Với hai entity này:
+With these two entities:
 
-- Đơn hàng biết khách hàng mà nó thuộc về.
-- Khách hàng không cần giữ collection đơn hàng.
-- Khóa ngoại `purchase_orders.customer_id` vẫn bảo đảm tính liên kết ở database nếu schema có ràng buộc tương ứng.
-- Repository có thể lọc, sắp xếp và phân trang đơn hàng theo mã khách hàng.
+- An order knows which customer it belongs to.
+- The customer does not need to hold a collection of orders.
+- The foreign key `purchase_orders.customer_id` still guarantees referential integrity in the database if the schema defines the corresponding constraint.
+- The Repository can filter, sort, and paginate orders by customer ID.
 
-Một cách truy vấn trực tiếp:
+A direct query approach:
 
 ~~~java
 package com.example.sales.repository;
@@ -108,11 +108,11 @@ public interface PurchaseOrderRepository
 }
 ~~~
 
-Gọi với `PageRequest.of(0, 20)` để giới hạn 20 kết quả. Ở đây `Pageable` được dùng để giới hạn truy vấn; do JPQL đã có `ORDER BY`, nên sắp xếp được xác định tại truy vấn. Cặp `orderedAt, id` giúp thứ tự ổn định khi nhiều đơn có cùng thời điểm.
+Call with `PageRequest.of(0, 20)` to limit to 20 results. Here `Pageable` is used to bound the query; since JPQL already includes `ORDER BY`, ordering is determined in the query. The pair `orderedAt, id` provides a stable order when multiple orders share the same timestamp.
 
-Nếu dùng Spring Data query derivation, có thể khai báo `findByCustomer_Id(Long customerId, Pageable pageable)` để duyệt thuộc tính `customer.id` mà không cần `Customer.orders`. Chọn cách nào tùy yêu cầu lọc, thứ tự và quy ước dự án.
+If using Spring Data query derivation, you can declare `findByCustomer_Id(Long customerId, Pageable pageable)` to traverse the `customer.id` property without needing `Customer.orders`. Which approach to choose depends on filtering requirements, ordering, and project conventions.
 
-### Cách dễ viết nhưng không phù hợp với nhu cầu này
+### Easy-to-write approach that is unsuitable for this requirement
 
 ~~~java
 @Entity
@@ -124,7 +124,7 @@ public class Customer {
     private List<PurchaseOrder> orders = new ArrayList<>();
 }
 
-// Ở một service khác:
+// In another service:
 Customer customer = customerRepository.findById(customerId).orElseThrow();
 List<PurchaseOrder> allOrders = customer.getOrders();
 List<PurchaseOrder> recentOrders = allOrders.stream()
@@ -133,15 +133,15 @@ List<PurchaseOrder> recentOrders = allOrders.stream()
     .toList();
 ~~~
 
-Cách trên đẩy việc lọc và lấy 20 phần tử sang bộ nhớ sau khi collection được khởi tạo. Với khách hàng có hàng chục nghìn đơn, đây có thể là truy vấn/tải dữ liệu lớn không cần thiết. Collection lazy vẫn có thể bị khởi tạo khi truy cập, và tải collection không đồng nghĩa với phân trang ở database.
+The approach above pushes filtering and taking 20 elements into memory after initializing the collection. For a customer with tens of thousands of orders, this can be an unnecessary large query/data load. A lazy collection can still be triggered when accessed, and loading a collection is not equivalent to database-level pagination.
 
-Thay bằng truy vấn Repository có điều kiện và giới hạn kết quả. **Nhu cầu đọc một phần dữ liệu không phải lý do để mở rộng khả năng điều hướng của toàn bộ entity.**
+Replace this with a Repository query that includes conditions and result limits. **Needing to read a subset of data is not a reason to expand the navigation capabilities of the entire entity.**
 
-## 3. Thiết kế API đọc bằng projection hoặc DTO
+## 3. Designing Read APIs Using Projections or DTOs
 
-Với trang danh sách, thường không cần cả đối tượng `PurchaseOrder` đang được JPA quản lý. DTO cho phép chọn đúng trường cần hiển thị, giảm nguy cơ vô tình truy cập lazy association ở controller hoặc lúc serialize JSON.
+For list pages, you usually do not need the entire `PurchaseOrder` object managed by JPA. DTOs allow selecting only the fields needed for display, reducing the risk of accidentally accessing lazy associations in the controller or during JSON serialization.
 
-Ví dụ DTO dùng Java record:
+Example DTO using a Java record:
 
 ~~~java
 package com.example.sales.api;
@@ -156,7 +156,7 @@ public record OrderSummary(
 ) {}
 ~~~
 
-Repository trả về dữ liệu ngay trong truy vấn:
+Repository returning the data directly in the query:
 
 ~~~java
 public interface PurchaseOrderRepository
@@ -183,9 +183,9 @@ public interface PurchaseOrderRepository
 }
 ~~~
 
-Trong ví dụ này, `Pageable` có thể mang `Sort.by(DESC, "orderedAt").and(Sort.by(DESC, "id"))` để phân trang ổn định. `Page` có thể phát sinh truy vấn đếm; nếu UI chỉ cần “còn trang tiếp theo không”, cân nhắc `Slice` để tránh yêu cầu tổng số bản ghi. Với dữ liệu lớn và thao tác cuộn liên tục, cân nhắc keyset pagination nếu yêu cầu cho phép.
+In this example, `Pageable` can carry `Sort.by(DESC, "orderedAt").and(Sort.by(DESC, "id"))` for stable pagination. `Page` may issue a count query; if the UI only needs "is there a next page?", consider `Slice` to avoid requesting the total record count. For large datasets and continuous scrolling, consider keyset pagination if requirements permit.
 
-Dịch vụ đọc:
+Read service:
 
 ~~~java
 @Service
@@ -209,11 +209,11 @@ public class OrderQueryService {
 }
 ~~~
 
-Trong dự án thực tế cần bổ sung kiểm tra quyền truy cập và phạm vi tenant ngay trong truy vấn hoặc ở tầng dịch vụ phù hợp. Không được coi một `customerId` hợp lệ về kiểu dữ liệu là bằng chứng người gọi có quyền xem đơn hàng đó.
+In a real project, access control checks and tenant scoping must be added directly in the query or in the appropriate service layer. A type-valid `customerId` must never be treated as proof that the caller has permission to view those orders.
 
-### Nhiều bảng vẫn đọc được khi không có quan hệ ngược chiều
+### Multiple tables can still be queried without an inverse relationship
 
-Giả sử màn hình cần tên khách hàng cùng thông tin đơn hàng:
+Suppose a screen needs the customer's name along with order information:
 
 ~~~java
 public record OrderRow(
@@ -237,15 +237,15 @@ Page<OrderRow> findOrderRows(
 );
 ~~~
 
-JPQL có thể JOIN theo mapping `PurchaseOrder.customer`. Không cần khai báo `Customer.orders`. Đối với màn hình tổng hợp không cần quản lý entity, cũng có thể dùng native SQL, Spring Data projection, Criteria API hoặc Querydsl theo độ phức tạp truy vấn. Tiêu chí lựa chọn là khả năng diễn đạt điều kiện, giới hạn dữ liệu và khả năng bảo trì.
+JPQL can JOIN along the `PurchaseOrder.customer` mapping. There is no need to declare `Customer.orders`. For summary screens that do not require managed entities, native SQL, Spring Data projections, Criteria API, or Querydsl can also be used depending on query complexity. The selection criteria are expressiveness of conditions, data bounding, and maintainability.
 
-## 4. Phân biệt mapping quan hệ với chiến lược fetch
+## 4. Distinguishing Relationship Mapping from Fetch Strategy
 
-Một số vấn đề hiệu năng thường bị xử lý sai bằng cách thêm association:
+Some performance issues are often mishandled by adding associations:
 
-**N+1 queries.** Khi lặp qua một danh sách đơn hàng và gọi `order.getCustomer().getName()`, nếu `customer` đang lazy và chưa được tải, ORM có thể thực hiện nhiều truy vấn phụ. Thêm `Customer.orders` không giải quyết nguyên nhân. Hãy lấy đúng dữ liệu bằng DTO projection, hoặc dùng fetch theo từng use case.
+**N+1 queries.** When iterating through a list of orders and calling `order.getCustomer().getName()`, if `customer` is lazy and not yet loaded, the ORM may execute many extra queries. Adding `Customer.orders` does not fix the root cause. Fetch the right data using DTO projections, or use per-use-case fetching.
 
-**Truy vấn lấy chi tiết cần một quan hệ to-one.** Khi thực sự cần entity đơn hàng cùng khách hàng trong cùng thao tác, có thể dùng:
+**Detail queries needing a to-one relationship.** When you genuinely need the order entity along with the customer in the same operation, you can use:
 
 ~~~java
 @Query("""
@@ -259,21 +259,21 @@ Optional<PurchaseOrder> findDetailWithCustomer(
 );
 ~~~
 
-Hoặc dùng `@EntityGraph(attributePaths = "customer")` trên một phương thức truy vấn phù hợp. Hai cách này chọn dữ liệu tải cho **một thao tác đọc**; chúng không buộc mọi truy vấn khác đều đi theo mối quan hệ ấy.
+Or use `@EntityGraph(attributePaths = "customer")` on an appropriate query method. Both approaches specify the data to load for **a single read operation**; they do not force every other query to traverse that relationship.
 
-**Lazy/Eager.** Theo mặc định JPA, `@ManyToOne` và `@OneToOne` là EAGER, trong khi `@OneToMany` và `@ManyToMany` là LAZY. Vì vậy nên xét rõ nhu cầu và thường khai báo `fetch = FetchType.LAZY` cho to-one khi phù hợp. Tuy nhiên lazy chỉ trì hoãn việc tải; nó không tự bảo đảm truy vấn tối ưu. EAGER cũng không đồng nghĩa sẽ luôn dùng một câu SQL JOIN duy nhất.
+**Lazy/Eager.** By JPA default, `@ManyToOne` and `@OneToOne` are EAGER, whereas `@OneToMany` and `@ManyToMany` are LAZY. Therefore, evaluate requirements explicitly and typically declare `fetch = FetchType.LAZY` for to-one associations where appropriate. However, lazy only defers loading; it does not automatically guarantee optimal queries. EAGER also does not mean a single SQL JOIN will always be used.
 
-**Phân trang cùng collection.** `JOIN FETCH` một collection to-many trong truy vấn phân trang có thể gây nhân bản hàng SQL và khiến ORM phải xử lý phân trang không đúng kỳ vọng hoặc trong bộ nhớ; hành vi cụ thể tùy provider và phiên bản. Với danh sách, ưu tiên DTO hoặc phân trang ID trước rồi lấy chi tiết cần thiết theo nhóm. Không giải bài toán bằng việc biến mọi quan hệ thành EAGER.
+**Pagination with collections.** Using `JOIN FETCH` on a to-many collection in a paginated query can cause SQL row multiplication and lead the ORM to paginate unexpectedly or in memory; exact behavior depends on the provider and version. For lists, prefer DTOs or paginating IDs first and then fetching necessary details in batches. Do not solve the problem by turning every relationship into EAGER.
 
-## 5. Khi nào `@OneToMany` thực sự có lý do tồn tại?
+## 5. When Does `@OneToMany` Actually Have a Reason to Exist?
 
-Không phải cứ có collection là thiết kế sai. Collection phù hợp khi đối tượng cha thật sự quản lý **tập con như một phần của nghiệp vụ**, chẳng hạn:
+Having a collection is not automatically bad design. A collection is appropriate when the parent object genuinely manages **the child set as part of its business logic**, such as:
 
-- `PurchaseOrder` quản lý các dòng hàng của chính đơn đó; thao tác thêm/xóa dòng phải kiểm tra bất biến tổng tiền hoặc trạng thái đơn.
-- Một aggregate root chịu trách nhiệm thay đổi và kiểm soát vòng đời của các thực thể con.
-- Nghiệp vụ thường xuyên thao tác nhất quán trên cả nhóm con trong một transaction và quan hệ có phạm vi rõ ràng, thường có kích thước có thể quản lý.
+- `PurchaseOrder` manages the line items of that order; adding/removing lines must validate total amount invariants or order status.
+- An aggregate root is responsible for modifying and controlling the lifecycle of child entities.
+- Business operations frequently act consistently on the entire child group within a single transaction, and the relationship has a clear scope, typically of manageable size.
 
-Ví dụ về quan hệ trong aggregate:
+Example of an intra-aggregate relationship:
 
 ~~~java
 @Entity
@@ -317,54 +317,54 @@ public class PurchaseOrderItem {
 }
 ~~~
 
-Đây là minh họa việc đồng bộ hai đầu quan hệ, không phải một mô hình nghiệp vụ hoàn chỉnh. Trong thực tế còn cần constructor, kiểm tra trạng thái đơn, giá trị tiền, quy tắc tạo/xóa dòng và ràng buộc nullable tương ứng. **`orphanRemoval = true` có thể khiến bản ghi con bị xóa khi bị loại khỏi quan hệ**, nên chỉ dùng nếu vòng đời con thật sự thuộc cha. `CascadeType.REMOVE` hoặc `CascadeType.ALL` không nên sao chép tùy tiện sang quan hệ chia sẻ như `Customer`–`PurchaseOrder`, `OrderItem`–`Product`.
+This illustrates synchronizing both sides of a relationship, not a complete business model. In practice, you also need constructors, order status checks, monetary values, line creation/deletion rules, and corresponding nullable constraints. **`orphanRemoval = true` can cause child records to be deleted when removed from the relationship**, so only use it if the child lifecycle truly belongs to the parent. `CascadeType.REMOVE` or `CascadeType.ALL` must not be copied indiscriminately to shared relationships such as `Customer`–`PurchaseOrder` or `OrderItem`–`Product`.
 
-Một điểm quan trọng: trong quan hệ hai chiều `@OneToMany(mappedBy = "order")` và `@ManyToOne`, phía `PurchaseOrderItem.order` là phía sở hữu khóa ngoại. Chỉ thêm phần tử vào collection mà không cập nhật phía sở hữu có thể không tạo ra liên kết như mong muốn. Helper method duy trì hai đầu giúp giảm lỗi.
+An important point: in a bidirectional `@OneToMany(mappedBy = "order")` and `@ManyToOne` relationship, `PurchaseOrderItem.order` is the owning side of the foreign key. Only adding an element to the collection without updating the owning side may fail to persist the link as intended. Helper methods that maintain both sides reduce errors.
 
-Nếu “lấy toàn bộ đơn hàng của khách hàng” là mục đích duy nhất, trường hợp đó khác với “đơn hàng quản lý dòng hàng theo bất biến nghiệp vụ”. Hai nhu cầu nên dẫn đến hai quyết định mapping khác nhau.
+If "getting all orders of a customer" is the sole purpose, that case differs from "an order manages line items under business invariants." The two requirements should lead to two different mapping decisions.
 
-## 6. Rủi ro khi mở rộng đồ thị quá mức
+## 6. Risks of Over-Expanding the Graph
 
-### 6.1. Tăng số đường đi có thể vô tình khởi tạo dữ liệu
+### 6.1. Increasing paths that can accidentally initialize data
 
-Khi `Customer.orders`, `PurchaseOrder.items`, `PurchaseOrderItem.product` và `Product.orders` đều tồn tại, code rất dễ điều hướng nhiều cấp. Một mapper, debugger, logger hay serializer có thể truy cập getter và kích hoạt truy vấn ngoài dự tính. Với collection lớn, chi phí tăng đáng kể.
+When `Customer.orders`, `PurchaseOrder.items`, `PurchaseOrderItem.product`, and `Product.orders` all exist, code can easily navigate across multiple levels. A mapper, debugger, logger, or serializer can invoke getters and trigger unexpected queries. With large collections, the cost increases significantly.
 
-### 6.2. Vòng tham chiếu và rò rỉ cấu trúc domain ra API
+### 6.2. Circular references and leaking domain structure to APIs
 
-Trả entity trực tiếp từ REST controller có thể gây vòng tham chiếu khi serialize (khách hàng → đơn hàng → khách hàng), gặp lazy-loading exception khi persistence context đã đóng, hoặc để lộ trường không thuộc hợp đồng API. Annotation chặn JSON recursion chỉ xử lý một triệu chứng. DTO giúp API có cấu trúc rõ ràng và độc lập với mapping của ORM.
+Returning entities directly from a REST controller can cause circular references during serialization (customer → order → customer), encounter lazy-loading exceptions once the persistence context closes, or expose fields outside the API contract. Annotations suppressing JSON recursion only treat a symptom. DTOs give APIs a clear structure independent of ORM mappings.
 
-### 6.3. Cascade và xóa dữ liệu ngoài ý định
+### 6.3. Cascades and unintended data deletion
 
-Khi thêm quan hệ ngược chiều, lập trình viên có thể thêm `cascade = ALL` để thao tác “đơn giản hơn”. Nhưng cascade có ý nghĩa về **lan truyền trạng thái persistence**, không phải tối ưu truy vấn. Nếu nhiều aggregate cùng liên quan đến một entity, lựa chọn cascade/remove sai có thể làm mất dữ liệu hoặc tạo thao tác ngoài phạm vi mong muốn.
+When adding an inverse relationship, developers may add `cascade = ALL` to make operations "simpler." However, cascade governs **persistence state propagation**, not query optimization. When multiple aggregates reference an entity, choosing the wrong cascade/remove setting can cause data loss or unintended operations outside the desired scope.
 
-### 6.4. Khó giữ ranh giới aggregate
+### 6.4. Difficulty preserving aggregate boundaries
 
-Entity có quá nhiều đường đi dễ khiến service thay đổi dữ liệu của aggregate khác qua getter, làm mờ ranh giới transaction và trách nhiệm kiểm tra bất biến. Với các quan hệ chỉ phục vụ báo cáo, query service và DTO thường là ranh giới rõ ràng hơn.
+Entities with too many traversal paths make it easy for services to modify data of another aggregate via getters, blurring transaction boundaries and invariant enforcement responsibilities. For relationships used solely for reporting, a query service and DTO provide a much clearer boundary.
 
-### 6.5. Hành vi `equals`, `hashCode`, `toString` khó kiểm soát
+### 6.5. Unpredictable `equals`, `hashCode`, and `toString` behavior
 
-Nếu các phương thức được sinh tự động bao gồm association/collection, chúng có thể kích hoạt lazy load, đệ quy hoặc trở nên không ổn định. Hạn chế đưa quan hệ vào các phương thức này, đặc biệt với entity có ID được cấp sau persist. Cần có quy tắc định danh rõ ràng của dự án.
+If auto-generated methods include associations or collections, they can trigger lazy loading, recursion, or become unstable. Avoid including relationships in these methods, especially for entities whose ID is assigned after persist. Establish clear project identity rules.
 
-## 7. Thiết kế Repository quanh thao tác sử dụng dữ liệu
+## 7. Designing the Repository Around Data Usage Operations
 
-Repository nên diễn đạt câu hỏi nghiệp vụ và hỗ trợ lọc ngay tại database.
+The Repository should express business questions and support filtering directly at the database level.
 
-| Nhu cầu | Cách thiết kế nên cân nhắc | Có cần collection ở entity cha? |
+| Need | Design approach to consider | Is a collection on the parent entity needed? |
 | --- | --- | --- |
-| Liệt kê 20 đơn gần nhất của khách hàng | Truy vấn theo `customerId`, `ORDER BY`, giới hạn số dòng | Không |
-| Tìm đơn hàng theo trạng thái, ngày và người mua | Repository query/specification trả DTO có phân trang | Không |
-| Hiển thị tên khách hàng trong danh sách đơn | Projection JOIN qua `order.customer` | Không |
-| Thống kê số đơn hoặc tổng doanh thu theo khách hàng | Query `COUNT`, `SUM`, `GROUP BY` | Không |
-| Đổi số lượng một dòng hàng và tính lại tổng đơn | Thao tác qua aggregate root `PurchaseOrder` và items | Có thể có |
-| Xóa một dòng mà vòng đời hoàn toàn thuộc đơn | Collection có helper, cân nhắc `orphanRemoval` | Có thể có |
-| Hiển thị số sản phẩm từng được mua cùng nhau | Query phân tích/aggregate chuyên biệt | Không |
-| Phân quyền theo khách hàng hoặc tenant | Predicate trong query và tầng ứng dụng | Không |
+| List the 20 most recent orders of a customer | Query by `customerId`, `ORDER BY`, limit rows | No |
+| Search orders by status, date, and buyer | Repository query/specification returning paginated DTO | No |
+| Display customer name in an order list | Projection JOIN via `order.customer` | No |
+| Count orders or sum revenue per customer | `COUNT`, `SUM`, `GROUP BY` query | No |
+| Change quantity of a line item and recalculate order total | Operate through `PurchaseOrder` aggregate root and items | Possibly yes |
+| Delete a line whose lifecycle belongs solely to the order | Collection with helper, consider `orphanRemoval` | Possibly yes |
+| Show products frequently bought together | Dedicated analytical/aggregate query | No |
+| Access control by customer or tenant | Predicate in query and application layer | No |
 
-Một Repository không nên trả toàn bộ entity rồi dựa vào `stream().filter(...)` cho điều kiện vốn có thể đưa xuống SQL, nhất là với dữ liệu tăng trưởng. Với truy vấn có nhiều tiêu chí tùy chọn, sử dụng Specification/Criteria/Querydsl để dựng predicate rõ ràng, thay vì thêm association chỉ để tạo các chuỗi getter.
+A Repository should not return all entities and rely on `stream().filter(...)` for conditions that can be pushed down to SQL, especially as data grows. For queries with multiple optional criteria, use Specification/Criteria/Querydsl to build clear predicates rather than adding associations just to chain getters.
 
-## 8. Quan hệ ở database và chỉ mục vẫn rất quan trọng
+## 8. Database Relationships and Indexes Remain Crucial
 
-Không khai báo `Customer.orders` **không có nghĩa bỏ foreign key**. Phải giữ ràng buộc và chỉ mục theo nhu cầu truy vấn. Ví dụ, với hệ quản trị hỗ trợ cú pháp tương ứng:
+Not declaring `Customer.orders` **does not mean removing foreign keys**. Constraints and indexes must still match query needs. For example, on a database supporting this syntax:
 
 ~~~sql
 ALTER TABLE purchase_orders
@@ -375,9 +375,9 @@ CREATE INDEX idx_orders_customer_time_id
     ON purchase_orders (customer_id, ordered_at DESC, id DESC);
 ~~~
 
-Chỉ mục kết hợp ở trên có thể hỗ trợ lọc đơn theo khách hàng và duyệt theo thời gian. Cần kiểm chứng bằng execution plan và khối lượng dữ liệu thực tế; thiết kế index phụ thuộc hệ quản trị, tần suất ghi và loại truy vấn. Không tạo trùng index đã có.
+The composite index above can support filtering orders by customer and scanning in time order. Verify with execution plans and realistic data volumes; index design depends on the DBMS, write frequency, and query types. Avoid creating duplicate indexes.
 
-Một truy vấn cơ bản có thể có dạng:
+An underlying query might look like:
 
 ~~~sql
 SELECT id, ordered_at, total_amount
@@ -387,49 +387,49 @@ ORDER BY ordered_at DESC, id DESC
 LIMIT 20;
 ~~~
 
-Cú pháp giới hạn kết quả tùy database; Spring Data `Pageable` để ORM sinh cú pháp phân trang tương thích dialect. Việc ràng buộc, lọc và JOIN ở database là một bài toán khác với việc Java entity có collection hai chiều hay không.
+Row-limiting syntax varies by database; Spring Data `Pageable` lets the ORM generate dialect-compatible pagination syntax. Constraints, filtering, and JOINs at the database are a separate concern from whether a Java entity holds a bidirectional collection.
 
-## 9. Quy trình ra quyết định trước khi thêm association
+## 9. Decision Process Before Adding an Association
 
-Khi có đề nghị thêm `@OneToMany`, `@ManyToMany` hoặc quan hệ ngược chiều, hãy trả lời theo thứ tự:
+When someone proposes adding `@OneToMany`, `@ManyToMany`, or an inverse relationship, answer in order:
 
-1. **Nghiệp vụ có cần điều hướng và thay đổi con từ cha không?** Nếu chỉ đọc danh sách/báo cáo, bắt đầu bằng Repository query.
-2. **Ai sở hữu vòng đời và bất biến dữ liệu?** Nếu con thuộc aggregate root và được chỉnh sửa thông qua root, mapping collection có thể hợp lý.
-3. **Kích thước quan hệ có bị chặn không?** Collection có thể tăng không giới hạn là tín hiệu mạnh cần query phân trang.
-4. **Màn hình thực sự cần trường nào?** Nếu chỉ cần vài trường, ưu tiên DTO/projection thay vì tải entity graph.
-5. **Fetch plan nào phù hợp từng thao tác?** Lựa chọn `JOIN FETCH`, `@EntityGraph`, batch fetching hoặc query DTO theo access pattern thực tế, không mặc định fetch tất cả.
-6. **Có hệ quả về cascade, orphan removal, serialize và equality không?** Chỉ thêm mapping khi đã hiểu trách nhiệm và tác dụng phụ.
-7. **Điều kiện lọc, quyền truy cập, index, thứ tự và phân trang đã được xác định chưa?** Những yếu tố này thường quyết định chất lượng truy vấn hơn số lượng association.
+1. **Does the business logic need to navigate and modify children from the parent?** If only reading lists or reports, start with a Repository query.
+2. **Who owns the lifecycle and data invariants?** If children belong to the aggregate root and are modified through the root, mapping the collection can make sense.
+3. **Is the relationship size bounded?** A collection that can grow unboundedly is a strong signal for a paginated query.
+4. **Which fields does the screen actually need?** If only a few fields are needed, prefer DTO/projection over loading an entity graph.
+5. **Which fetch plan fits each operation?** Choose `JOIN FETCH`, `@EntityGraph`, batch fetching, or DTO queries based on actual access patterns, rather than fetching everything by default.
+6. **What are the consequences for cascade, orphan removal, serialization, and equality?** Only add mappings once responsibilities and side effects are understood.
+7. **Have filtering, access control, indexing, ordering, and pagination been defined?** These factors usually determine query quality more than the number of associations.
 
-### Minh họa quyết định
+### Decision illustration
 
-Yêu cầu: “Trong trang chi tiết khách hàng, hiển thị năm đơn gần nhất cùng tổng số đơn”.
+Requirement: "On the customer detail page, display the five most recent orders along with total order count."
 
-Thiết kế phù hợp:
+Appropriate design:
 
-- `CustomerRepository.findById(customerId)` để lấy thông tin khách hàng.
-- `PurchaseOrderRepository.findRecentByCustomerId(customerId, PageRequest.of(0, 5))` để lấy đúng năm dòng, hoặc phiên bản DTO.
-- `PurchaseOrderRepository.countByCustomer_Id(customerId)` (hoặc aggregate query phù hợp) để lấy số lượng.
-- Service kết hợp thành `CustomerDetailResponse` gồm thông tin khách hàng, năm đơn và `totalOrders`.
+- `CustomerRepository.findById(customerId)` to retrieve customer information.
+- `PurchaseOrderRepository.findRecentByCustomerId(customerId, PageRequest.of(0, 5))` to get the exact five rows, or a DTO version.
+- `PurchaseOrderRepository.countByCustomer_Id(customerId)` (or an appropriate aggregate query) to get the count.
+- The service combines these into `CustomerDetailResponse` containing customer info, five orders, and `totalOrders`.
 
-Không cần thêm `Customer.orders`, tải toàn bộ các đơn rồi đếm bằng `getOrders().size()` và cắt năm phần tử. Với `LAZY` và các cấu hình tối ưu collection, `size()` có thể có hành vi truy vấn khác nhau theo provider; cách an toàn, rõ ý định là query đếm riêng.
+There is no need to add `Customer.orders`, load all orders, count via `getOrders().size()`, and slice five elements. With `LAZY` and collection optimization settings, `size()` can trigger varying query behavior depending on the provider; the safe, explicit approach is a dedicated count query.
 
-Yêu cầu khác: “Khi xác nhận đơn, kiểm tra từng dòng hàng, tính lại tổng tiền và cấm sửa dòng sau khi đã giao”. Lúc này dòng hàng thuộc nghiệp vụ của đơn. Việc để aggregate root `PurchaseOrder` quản lý collection `items` có lý do thiết kế rõ ràng, miễn là quy mô và lifecycle được kiểm soát.
+Different requirement: "When confirming an order, validate every line item, recalculate the total amount, and forbid editing lines after shipment." Here, line items belong to the order's business rules. Having the `PurchaseOrder` aggregate root manage the `items` collection has a clear design rationale, provided scale and lifecycle are controlled.
 
-## 10. Các nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-**“Có foreign key thì bắt buộc có mapping hai chiều.”** Không đúng. FK là quan hệ dữ liệu; JPA mapping chỉ thể hiện những hướng điều hướng mà model cần.
+**"Having a foreign key requires bidirectional mapping."** False. A FK is a data relationship; JPA mappings only express the navigation directions the model needs.
 
-**“Thêm `@OneToMany` sẽ làm JOIN nhanh hơn.”** Không đúng. Mapping không tạo tối ưu hiệu năng tự động; tốc độ phụ thuộc truy vấn SQL, chỉ mục, số dòng trả về, fetch strategy và execution plan.
+**"Adding `@OneToMany` makes JOINs faster."** False. Mapping does not create automatic performance optimizations; speed depends on SQL queries, indexes, rows returned, fetch strategy, and execution plans.
 
-**“Đặt collection là LAZY thì không lo tốn tài nguyên.”** Không đủ. Truy cập collection vẫn có thể tải hàng loạt bản ghi; lặp qua nhiều entity dễ tạo N+1.
+**"Making a collection LAZY means no resource concerns."** Insufficient. Accessing the collection can still load massive numbers of records; looping over multiple entities easily causes N+1 queries.
 
-**“Tất cả entity phải trả trực tiếp qua REST để đỡ viết DTO.”** Cách này trộn cấu trúc database, trạng thái persistence và API contract. Projection/DTO thường rõ ràng hơn cho các use case đọc.
+**"Every entity should be returned directly via REST to avoid writing DTOs."** This couples database structure, persistence state, and API contract. Projections/DTOs are usually clearer for read use cases.
 
-**“Không dùng quan hệ ngược chiều thì không thể truy vấn từ phía cha.”** Có thể lọc theo FK ở repository của entity con, dùng JPQL/SQL, projection và các truy vấn aggregate. Nhu cầu tra cứu không đồng nghĩa phải có khả năng điều hướng trong bộ nhớ.
+**"Without an inverse relationship, you cannot query from the parent side."** You can filter by FK in the child entity's repository, use JPQL/SQL, projections, and aggregate queries. Lookup needs do not imply requiring in-memory navigation.
 
-**“Mọi collection đều là anti-pattern.”** Cũng không đúng. Collection được dùng đúng khi thể hiện ownership, invariant hoặc tương tác nghiệp vụ thực sự; vấn đề là thêm collection *chỉ để tiện lấy dữ liệu*.
+**"Every collection is an anti-pattern."** Also false. Collections are used properly when expressing ownership, invariants, or genuine business interactions; the issue is adding collections *purely for data-fetching convenience*.
 
-## Kết luận
+## Conclusion
 
-**Thiết kế quan hệ entity theo nghĩa vụ nghiệp vụ; thiết kế Repository theo nhu cầu đọc và cập nhật dữ liệu.** Một màn hình cần danh sách bản ghi không phải lý do đủ mạnh để thêm quan hệ hai chiều hay mở rộng object graph. Khi có thể mô tả nhu cầu bằng điều kiện lọc, JOIN, projection, phép tổng hợp hoặc phân trang, hãy để database và Repository làm việc đó. Chỉ đưa collection vào entity khi nó giúp thể hiện ranh giới aggregate, quy tắc nhất quán hoặc vòng đời của các đối tượng liên quan.
+**Design entity relationships according to business obligations; design Repositories around data read and update needs.** A screen needing a list of records is not a strong enough reason to add bidirectional relationships or expand the object graph. When a requirement can be expressed through filters, JOINs, projections, aggregations, or pagination, let the database and Repository handle it. Only include a collection in an entity when it helps express an aggregate boundary, consistency rules, or the lifecycle of related objects.

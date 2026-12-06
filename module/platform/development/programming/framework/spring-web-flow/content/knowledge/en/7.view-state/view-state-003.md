@@ -1,20 +1,20 @@
-# View tương đối với flow, view tuyệt đối và tên view logic trong Spring Web Flow
+# Flow-Relative Views, Absolute Views, and Logical View Names in Spring Web Flow
 
-## Bạn sẽ học được gì?
+## What Will You Learn?
 
-Trong module **Spring Web Flow**, một hành trình nhiều bước được biểu diễn bằng các state, event và transition. `view-state` là điểm framework hiển thị màn hình, kết thúc request render và chờ người dùng phát event để tiếp tục flow. Để màn hình đó xuất hiện đúng, framework phải xác định **view cần render nằm ở đâu**.
+In **Spring Web Flow**, a multi-step journey is represented by states, events, and transitions. `view-state` is the point where the framework renders a screen, finishes the render request, and waits for the user to emit an event to continue the flow. For that screen to appear properly, the framework must determine **where the view to render lives**.
 
-Bài này tập trung vào ba cách chỉ định view cho `view-state`:
+This lesson focuses on the three ways to specify a view for `view-state`:
 
-1. **View tương đối với flow**: đường dẫn tài nguyên tính từ nơi đặt tài liệu định nghĩa flow.
-2. **View tuyệt đối**: đường dẫn tài nguyên tính từ gốc web application.
-3. **Tên view logic**: một tên độc lập với vị trí file, được `ViewResolver` phù hợp của Spring MVC chuyển thành view thực tế.
+1. **Flow-relative view**: a resource path resolved from the location of the flow definition file.
+2. **Absolute view**: a resource path resolved from the web application root.
+3. **Logical view name**: a location-independent name resolved into an actual view by a matching Spring MVC `ViewResolver`.
 
-Sau khi học, bạn có thể đọc chính xác một thuộc tính `view`, chọn cách khai báo phù hợp với cấu trúc dự án, thiết lập phân giải view khi tích hợp Spring MVC và chẩn đoán lỗi hiển thị trong hành trình nhiều bước.
+After this lesson, you will be able to read a `view` attribute accurately, choose the right declaration for your project structure, configure view resolution when integrating Spring Web Flow with Spring MVC, and diagnose rendering issues in a multi-step journey.
 
-## 1. `view-state` có những định danh nào?
+## 1. Which Identifiers Does `view-state` Have?
 
-Xét ví dụ đơn giản:
+Consider a simple example:
 
 ```xml
 <view-state id="enterShippingAddress" view="address-form.xhtml">
@@ -22,16 +22,16 @@ Xét ví dụ đơn giản:
 </view-state>
 ```
 
-Trong một dòng `<view-state>` có hai thông tin độc lập:
+A single `<view-state>` line contains two independent pieces of information:
 
-| Thuộc tính | Giá trị ví dụ | Ý nghĩa |
+| Attribute | Example value | Meaning |
 | --- | --- | --- |
-| `id` | `enterShippingAddress` | **State ID**, định danh bước trong state machine của flow. |
-| `view` | `address-form.xhtml` | **View ID**, mô tả view mà framework cần hiển thị tại bước này. |
+| `id` | `enterShippingAddress` | **State ID**, identifying the step in the flow's state machine. |
+| `view` | `address-form.xhtml` | **View ID**, describing the view the framework should render at this step. |
 
-`to="reviewOrder"` là **ID của state đích** khi nhận event `next`. Nó không phải đường dẫn file view, cũng không phải tên URL cần gửi từ trình duyệt.
+`to="reviewOrder"` is the **target state ID** when receiving the `next` event. It is neither a view file path nor a URL path sent from the browser.
 
-Nếu **bỏ thuộc tính `view`**, Spring Web Flow dùng **quy ước view ID từ state ID**. Ví dụ:
+If you **omit the `view` attribute**, Spring Web Flow uses the **view ID convention derived from the state ID**. For example:
 
 ```xml
 <view-state id="enterShippingAddress">
@@ -39,15 +39,15 @@ Nếu **bỏ thuộc tính `view`**, Spring Web Flow dùng **quy ước view ID 
 </view-state>
 ```
 
-Với khai báo này, tên `enterShippingAddress` được dùng làm cơ sở tìm view theo cơ chế phân giải đang áp dụng. Resource hoặc template thực tế vẫn phụ thuộc công nghệ giao diện và cấu hình resolver; không nên suy ra một phần mở rộng cố định như `.jsp` hay `.xhtml` chỉ từ state ID.
+With this declaration, the name `enterShippingAddress` is used as the basis to look up the view under the active resolution mechanism. The actual resource or template still depends on the UI technology and resolver configuration; do not assume a fixed extension like `.jsp` or `.xhtml` from the state ID alone.
 
-Nếu muốn **tên state ổn định theo nghiệp vụ** nhưng **tên màn hình khác**, hãy khai báo `view` rõ ràng. Ba kiểu view dưới đây chính là những cách đặt định danh này.
+If you want **business-stable state names** while using **different screen names**, declare `view` explicitly. The three view styles below are the ways to set that identifier.
 
-## 2. View tương đối với flow
+## 2. Flow-Relative Views
 
-### 2.1. Đường dẫn được tính từ đâu?
+### 2.1. Where Is the Path Resolved From?
 
-Một flow thường có một file định nghĩa, ví dụ `checkout-flow.xml`. Nếu view được đặt trong cùng thư mục với file định nghĩa flow, có thể dùng đường dẫn tương đối:
+A flow typically has a definition file, such as `checkout-flow.xml`. If views are placed in the same directory as the flow definition file, you can use a relative path:
 
 ```text
 src/main/webapp/
@@ -59,7 +59,7 @@ src/main/webapp/
             └── order-review.xhtml
 ```
 
-Trong `checkout-flow.xml`:
+In `checkout-flow.xml`:
 
 ```xml
 <view-state id="enterShippingAddress" view="address-form.xhtml">
@@ -71,23 +71,23 @@ Trong `checkout-flow.xml`:
 </view-state>
 ```
 
-`address-form.xhtml` được hiểu là tài nguyên nằm **cạnh file định nghĩa flow**, nghĩa là đường dẫn đích trong ví dụ sẽ là:
+`address-form.xhtml` is interpreted as a resource **next to the flow definition file**, meaning the target path in this example is:
 
 ```text
 /WEB-INF/flows/checkout/address-form.xhtml
 ```
 
-Tương tự, `order-review.xhtml` trỏ tới:
+Likewise, `order-review.xhtml` points to:
 
 ```text
 /WEB-INF/flows/checkout/order-review.xhtml
 ```
 
-Lưu ý rằng **đây là ví dụ về vị trí tài nguyên và cách phân giải theo flow**, không phải quy tắc buộc mọi dự án Spring Web Flow đều dùng XHTML. Tùy nền tảng rendering, dự án có thể dùng một loại view hoặc resolver khác.
+Note that **this is an example of resource placement and flow-relative resolution**, not a rule forcing all Spring Web Flow projects to use XHTML. Depending on the rendering platform, a project may use a different view type or resolver.
 
-### 2.2. Có thể tổ chức thêm thư mục con
+### 2.2. Organizing Into Subdirectories
 
-Đường dẫn tương đối có thể gồm phần thư mục:
+Relative paths can include subdirectories:
 
 ```text
 WEB-INF/flows/checkout/
@@ -97,49 +97,49 @@ WEB-INF/flows/checkout/
     └── order-review.xhtml
 ```
 
-Khai báo:
+Declaration:
 
 ```xml
 <view-state id="enterShippingAddress" view="views/address-form.xhtml" />
 <view-state id="reviewOrder" view="views/order-review.xhtml" />
 ```
 
-Ở đây, `views/address-form.xhtml` được phân giải so với **thư mục chứa `checkout-flow.xml`**, chứ không phải so với URL hiện tại trên thanh địa chỉ trình duyệt.
+Here, `views/address-form.xhtml` is resolved relative to the **directory containing `checkout-flow.xml`**, not relative to the current URL in the browser's address bar.
 
-### 2.3. Khi nào phù hợp?
+### 2.3. When Is It Suitable?
 
-View tương đối thường hữu ích khi:
+Flow-relative views are usually helpful when:
 
-- Mỗi flow có nhóm màn hình riêng, được đóng gói và quản lý cùng một nơi.
-- Bạn muốn người đọc flow tìm ngay được template tương ứng mà không phải truy ngược tới bộ view toàn ứng dụng.
-- Bạn cần di chuyển nguyên thư mục flow và các template đi cùng trong một lần refactor.
+- Each flow has its own set of screens, packaged and maintained together in one place.
+- You want readers of the flow to locate the corresponding templates immediately without tracing back to an application-wide view folder.
+- You need to move the entire flow directory and its templates together in a single refactor.
 
-Đổi lại, nếu nhiều flow muốn dùng chung một tập template tập trung, đường dẫn tương đối có thể làm tăng nhu cầu tổ chức các thư mục chia sẻ hoặc phải khai báo đường dẫn khác. Khi đó hãy cân nhắc view tuyệt đối hay tên view logic.
+On the other hand, if multiple flows want to reuse a centralized set of templates, relative paths may increase the need for shared directory conventions or alternative path declarations. In that case, consider absolute views or logical view names.
 
-## 3. View tuyệt đối từ gốc web application
+## 3. Absolute Views from the Web Application Root
 
-### 3.1. Dấu `/` ở đầu thay đổi ý nghĩa
+### 3.1. A Leading `/` Changes the Meaning
 
-Giả sử một template được lưu tại:
+Suppose a template is stored at:
 
 ```text
 src/main/webapp/WEB-INF/views/shared/address-form.xhtml
 ```
 
-Mặc dù flow definition vẫn nằm tại:
+Even though the flow definition still lives at:
 
 ```text
 src/main/webapp/WEB-INF/flows/checkout/checkout-flow.xml
 ```
 
-bạn có thể trỏ trực tiếp tới view bằng đường dẫn tuyệt đối:
+you can point directly to the view with an absolute path:
 
 ```xml
 <view-state id="enterShippingAddress"
             view="/WEB-INF/views/shared/address-form.xhtml" />
 ```
 
-Dấu `/` đứng đầu cho biết đây là một **đường dẫn tài nguyên tuyệt đối trong web application**, không ghép thêm thư mục chứa flow. Trong ví dụ webapp trên:
+The leading `/` indicates an **absolute resource path within the web application**, without prepending the flow directory. In the webapp example above:
 
 ```text
 view="address-form.xhtml"
@@ -149,45 +149,45 @@ view="/WEB-INF/views/shared/address-form.xhtml"
   → /WEB-INF/views/shared/address-form.xhtml
 ```
 
-Hai khai báo có thể có tên file giống nhau nhưng chỉ tới **hai vị trí khác nhau**.
+Two declarations may share the same filename while pointing to **two different locations**.
 
-### 3.2. “Tuyệt đối” không đồng nghĩa với URL ngoài Internet
+### 3.2. "Absolute" Does Not Mean an External Internet URL
 
-Đường dẫn `/WEB-INF/views/shared/address-form.xhtml` ở đây là đường dẫn **resource trong webapp**. Nó không phải `https://...`, không phải đường dẫn tuyệt đối của hệ điều hành như `C:\...`, và cũng không phải một endpoint mà trình duyệt được quyền truy cập trực tiếp.
+The path `/WEB-INF/views/shared/address-form.xhtml` here is a **resource path inside the webapp**. It is not `https://...`, not an OS absolute filesystem path like `C:\...`, and not an endpoint that a browser is allowed to request directly.
 
-Thông thường, tài nguyên trong `/WEB-INF/` được web container bảo vệ khỏi truy cập trực tiếp; framework phía server có thể chọn và render nó thông qua cơ chế view phù hợp.
+Normally, resources under `/WEB-INF/` are protected by the web container from direct access; the server-side framework selects and renders them via the appropriate view mechanism.
 
-### 3.3. Khi nào phù hợp?
+### 3.3. When Is It Suitable?
 
-View tuyệt đối giúp ích khi:
+Absolute views help when:
 
-- Màn hình nằm ngoài thư mục flow nhưng bạn muốn **chỉ rõ vị trí resource**.
-- Nhiều flow cùng dùng một file view chung trong webapp.
-- Dự án đang chuyển đổi dần từ những template cũ và cần giữ nguyên vị trí tài nguyên.
+- A screen sits outside the flow directory and you want to **state the exact resource location**.
+- Multiple flows share a common view file within the webapp.
+- A project is gradually migrating from older templates and needs to keep existing resource paths intact.
 
-Nhược điểm là khai báo flow phụ thuộc trực tiếp vào cấu trúc thư mục của webapp. Di chuyển template từ `/WEB-INF/views/shared/` sang vị trí mới có thể đòi hỏi cập nhật nhiều flow XML.
+The drawback is that the flow declaration depends directly on the webapp directory layout. Moving templates out of `/WEB-INF/views/shared/` may require updating multiple flow XML files.
 
-## 4. Tên view logic qua Spring MVC
+## 4. Logical View Names via Spring MVC
 
-### 4.1. Tại sao cần tách tên view và đường dẫn file?
+### 4.1. Why Separate View Names from File Paths?
 
-Trong ứng dụng Spring MVC, controller thường trả về một **tên view logic**, chẳng hạn `checkout/address`, còn `ViewResolver` quyết định template nào thể hiện tên đó.
+In a Spring MVC application, a controller typically returns a **logical view name**, such as `checkout/address`, and a `ViewResolver` decides which template implements that name.
 
-Bạn có thể dùng cách tương tự trong Spring Web Flow:
+You can use the same approach in Spring Web Flow:
 
 ```xml
 <view-state id="enterShippingAddress"
             view="checkout/address" />
 ```
 
-Nếu Web Flow được nối đúng với cơ chế phân giải view của Spring MVC và có `InternalResourceViewResolver` với:
+If Web Flow is properly connected to Spring MVC's view resolution mechanism and has an `InternalResourceViewResolver` with:
 
 ```text
 prefix = /WEB-INF/views/
 suffix = .jsp
 ```
 
-thì tên logic này có thể được giải quyết thành:
+then this logical name can be resolved to:
 
 ```text
 checkout/address
@@ -195,24 +195,24 @@ checkout/address
 /WEB-INF/views/checkout/address.jsp
 ```
 
-Điểm khác biệt: `checkout/address` là **tên logic**, không cần thể hiện loại template hoặc vị trí thư mục vật lý đầy đủ. Khi thay JSP bằng một giải pháp view khác, bạn có thể giữ lại tên logic nếu bộ resolver mới hỗ trợ cùng tên.
+The key difference: `checkout/address` is a **logical name**, so it does not need to expose the template type or full physical folder location. When replacing JSP with another view solution, you can keep the logical name if the new resolver supports the same name.
 
-### 4.2. Không thể đoán kiểu chỉ từ chuỗi `view`
+### 4.2. You Cannot Guess the Type from the `view` String Alone
 
-So sánh:
+Compare:
 
 ```xml
 <view-state id="details" view="details.xhtml" />
 <view-state id="details" view="checkout/details" />
 ```
 
-`details.xhtml` là minh họa điển hình cho tài nguyên tương đối; `checkout/details` là minh họa điển hình cho tên view logic. Tuy nhiên, **chuỗi không có `/` ở đầu không tự động trở thành tên logic**. Cấu hình `ViewFactoryCreator` và `ViewResolver` quyết định cách Web Flow diễn giải và tìm view thực tế.
+`details.xhtml` is a typical illustration of a relative resource; `checkout/details` is a typical illustration of a logical view name. However, **a string without a leading `/` does not automatically become a logical name**. The `ViewFactoryCreator` and `ViewResolver` configuration determines how Web Flow interprets and resolves the actual view.
 
-Nếu ứng dụng chưa cấu hình Web Flow sử dụng các MVC `ViewResolver` thích hợp, khai báo `view="checkout/details"` có thể bị diễn giải như một đường dẫn tương đối theo flow và thất bại khi không có resource tại đó.
+If the application has not configured Web Flow to use the appropriate MVC `ViewResolver` beans, `view="checkout/details"` may be interpreted as a flow-relative path and fail when no resource exists there.
 
-### 4.3. Cấu hình tích hợp với Spring MVC
+### 4.3. Integration Configuration with Spring MVC
 
-Ví dụ XML dưới đây minh họa những bean liên quan đến **phần phân giải view**. Nó giả định ứng dụng đang dùng Spring Web Flow tích hợp Spring MVC và khai báo các namespace `beans` và `webflow` phù hợp:
+The XML example below illustrates the beans involved in **view resolution**. It assumes the application uses Spring Web Flow integrated with Spring MVC and declares the appropriate `beans` and `webflow` namespaces:
 
 ```xml
 <webflow:flow-registry id="flowRegistry"
@@ -241,7 +241,7 @@ Ví dụ XML dưới đây minh họa những bean liên quan đến **phần ph
 </bean>
 ```
 
-Khi cấu hình này được áp dụng, các khai báo:
+When this configuration is applied, the declarations:
 
 ```xml
 <view-state id="enterShippingAddress"
@@ -251,61 +251,61 @@ Khi cấu hình này được áp dụng, các khai báo:
             view="checkout/review" />
 ```
 
-có thể ánh xạ tới:
+can map to:
 
 ```text
 /WEB-INF/views/checkout/address.jsp
 /WEB-INF/views/checkout/review.jsp
 ```
 
-**Giới hạn của ví dụ:** đoạn cấu hình chưa bao gồm toàn bộ phần khởi chạy flow qua HTTP như `FlowExecutor`, `FlowHandlerMapping`, `FlowHandlerAdapter` và đăng ký các bean MVC. Nó chỉ minh họa điểm kết nối `MvcViewFactoryCreator` với `ViewResolver`. Trong dự án dùng Java config hoặc Spring Boot, phần đăng ký bean có thể khác, nhưng nguyên tắc vẫn là phải có cơ chế phân giải view tương thích.
+**Scope of the example:** this configuration snippet does not include the full HTTP flow-execution wiring such as `FlowExecutor`, `FlowHandlerMapping`, `FlowHandlerAdapter`, and MVC bean registration. It only illustrates how `MvcViewFactoryCreator` connects to `ViewResolver`. In a Java config or Spring Boot project, bean registration may differ, but the principle remains that a compatible view resolution mechanism must be wired.
 
-### 4.4. Tên logic có nhất thiết là JSP?
+### 4.4. Must Logical Names Always Be JSP?
 
-Không. `checkout/address` chỉ là một tên; template thực tế phụ thuộc bộ resolver. Một ứng dụng khác có thể dùng Thymeleaf hay một công nghệ render khác và ánh xạ tên logic đó tới template tương ứng. Điều cần kiểm tra là **view resolver thích hợp đã được cấu hình và gắn cho Web Flow**, chứ không chỉ được cấu hình ở riêng các MVC controller thông thường.
+No. `checkout/address` is only a name; the actual template depends on the resolver. Another application can use Thymeleaf or another rendering technology and map that logical name to its corresponding template. What you need to check is that **the appropriate view resolver is configured and attached to Web Flow**, not just configured for regular MVC controllers.
 
-Tên logic đặc biệt hữu ích nếu:
+Logical names are especially useful when:
 
-- Dự án có thư mục view tập trung và nhiều controller/flow dùng chung.
-- Bạn muốn tránh hardcode phần mở rộng `.jsp`, `.xhtml` trong từng flow.
-- Việc đổi công nghệ render hoặc di chuyển template có thể giải quyết ở tầng cấu hình mà không phải sửa hàng loạt state.
+- The project has a centralized view directory shared across controllers and flows.
+- You want to avoid hardcoding `.jsp` or `.xhtml` extensions inside every flow.
+- Changing rendering technology or moving templates can be handled at the configuration layer without modifying many states.
 
-## 5. Bảng so sánh ba kiểu view
+## 5. Comparison Table of the Three View Types
 
-Giả sử flow nằm tại `/WEB-INF/flows/checkout/checkout-flow.xml`.
+Suppose the flow is located at `/WEB-INF/flows/checkout/checkout-flow.xml`.
 
-| Cách chỉ định | Ví dụ `view` | Cách phân giải điển hình | Điểm mạnh |
+| Specification style | Example `view` | Typical resolution | Strength |
 | --- | --- | --- | --- |
-| **Tương đối với flow** | `view="views/address.xhtml"` | `/WEB-INF/flows/checkout/views/address.xhtml` | Đóng gói màn hình ngay trong thư mục flow |
-| **Tuyệt đối** | `view="/WEB-INF/views/shared/address.xhtml"` | `/WEB-INF/views/shared/address.xhtml` | Thể hiện rõ tài nguyên chung trong webapp |
-| **Tên logic** | `view="checkout/address"` | Qua Spring MVC `ViewResolver` → ví dụ `/WEB-INF/views/checkout/address.jsp` | Tách cấu trúc file khỏi flow XML |
+| **Flow-relative** | `view="views/address.xhtml"` | `/WEB-INF/flows/checkout/views/address.xhtml` | Packages screens directly inside the flow directory |
+| **Absolute** | `view="/WEB-INF/views/shared/address.xhtml"` | `/WEB-INF/views/shared/address.xhtml` | Explicitly identifies a shared resource in the webapp |
+| **Logical name** | `view="checkout/address"` | Via Spring MVC `ViewResolver` → e.g. `/WEB-INF/views/checkout/address.jsp` | Decouples file layout from flow XML |
 
-Đừng dùng bảng này để suy luận rằng mọi dự án chắc chắn render được ba định dạng này ngay lập tức. Mỗi kiểu cần cơ chế phân giải resource/view tương ứng.
+Do not infer from this table that every project can immediately render all three formats out of the box. Each style requires its corresponding resource/view resolution mechanism.
 
 ```mermaid
 flowchart TD
-    S["view-state: enterShippingAddress"] --> C{"Cách khai báo view?"}
-    C -->|"Tương đối"| R["views/address.xhtml"]
-    C -->|"Tuyệt đối"| A["/WEB-INF/views/shared/address.xhtml"]
-    C -->|"Tên logic"| L["checkout/address"]
-    R --> RR["Resource bên cạnh thư mục flow"]
-    A --> AA["Resource từ webapp root"]
+    S["view-state: enterShippingAddress"] --> C{"How is view declared?"}
+    C -->|"Relative"| R["views/address.xhtml"]
+    C -->|"Absolute"| A["/WEB-INF/views/shared/address.xhtml"]
+    C -->|"Logical name"| L["checkout/address"]
+    R --> RR["Resource alongside the flow directory"]
+    A --> AA["Resource from the webapp root"]
     L --> V["Spring MVC ViewResolver"]
-    V --> T["Template thực tế, ví dụ /WEB-INF/views/checkout/address.jsp"]
+    V --> T["Actual template, e.g. /WEB-INF/views/checkout/address.jsp"]
     RR --> H["Render HTTP response"]
     AA --> H
     T --> H
 ```
 
-## 6. Ví dụ thực hành: một checkout flow sử dụng các màn hình khác vị trí
+## 6. Practical Example: A Checkout Flow Using Screens in Different Locations
 
-Một hệ thống có thể có nhiều thế hệ giao diện:
+A system may span multiple UI generations:
 
-- Form địa chỉ cũ nằm ngay trong flow.
-- Màn hình điều khoản được chia sẻ giữa nhiều hành trình.
-- Màn hình xác nhận đơn hàng mới sử dụng layout chung của Spring MVC.
+- A legacy address form sitting directly inside the flow.
+- A terms screen shared across multiple journeys.
+- A newer order confirmation screen using the shared Spring MVC layout.
 
-Giả sử cấu trúc:
+Suppose the directory structure is:
 
 ```text
 src/main/webapp/
@@ -321,7 +321,7 @@ src/main/webapp/
             └── review.jsp
 ```
 
-Trong ví dụ này, ứng dụng có cấu hình phân giải view/resource phù hợp với từng đường dẫn được dùng trong flow. Khi dùng chung nhiều kiểu trong một flow, cần xác nhận `ViewFactoryCreator`/resolver hỗ trợ chúng như mong muốn.
+In this example, the application has view/resource resolution configured for each path used in the flow. When combining multiple styles in one flow, confirm that `ViewFactoryCreator`/resolvers support all of them as expected.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -352,7 +352,7 @@ Trong ví dụ này, ứng dụng có cấu hình phân giải view/resource ph�
 </flow>
 ```
 
-Vòng đi của người dùng:
+User flow:
 
 ```mermaid
 stateDiagram-v2
@@ -367,20 +367,20 @@ stateDiagram-v2
     cancelled --> [*]
 ```
 
-Từ XML, ta đọc được:
+From the XML, we can read:
 
-1. `enterAddress` chọn **view tương đối**, `address-form.xhtml` nằm trong thư mục chứa `checkout-flow.xml`.
-2. `readTerms` chọn **view tuyệt đối**, `/WEB-INF/views/shared/terms.xhtml` từ gốc webapp.
-3. `reviewOrder` chọn **view logic**, `checkout/review`; trong cấu hình MVC resolver có `prefix=/WEB-INF/views/`, `suffix=.jsp`, nó hướng tới `/WEB-INF/views/checkout/review.jsp`.
-4. `next`, `accept`, `back`, `confirm`, `cancel` là **event**; `to="..."` là ID state đích. Các event không thay đổi cách xác định `view` của state.
+1. `enterAddress` uses a **relative view**, `address-form.xhtml` in the directory containing `checkout-flow.xml`.
+2. `readTerms` uses an **absolute view**, `/WEB-INF/views/shared/terms.xhtml` from the webapp root.
+3. `reviewOrder` uses a **logical view**, `checkout/review`; with an MVC resolver configured with `prefix=/WEB-INF/views/`, `suffix=.jsp`, it resolves to `/WEB-INF/views/checkout/review.jsp`.
+4. `next`, `accept`, `back`, `confirm`, and `cancel` are **events**; `to="..."` is a target state ID. Events do not change how a state determines its `view`.
 
-**Lưu ý về khả năng chạy được:** Đây là mô hình minh họa ba cách định danh; một ứng dụng cụ thể cần có renderer và resolver thực sự hỗ trợ các file XHTML/JSP cùng lúc. Không giả định cứ đặt các file này vào dự án là Web Flow sẽ tự cấu hình mọi template engine. Để tạo dự án nhất quán, bạn có thể chọn **một công nghệ view** rồi chuyển tất cả ba ví dụ về công nghệ đó.
+**Note on runnability:** This is a model illustrating the three naming styles; an actual application needs renderers and resolvers that support both XHTML and JSP files simultaneously. Do not assume that merely placing these files in a project causes Web Flow to auto-configure every template engine. For a consistent project, choose **one view technology** and adapt all three examples to that technology.
 
-### Dùng `model` với cả ba cách có khác nhau không?
+### Does Using `model` Differ Across the Three Styles?
 
-Không có sự khác biệt về *ý nghĩa của `model`*. Đường dẫn view chỉ quyết định nơi render; binding, validation và scope vẫn được Spring Web Flow điều khiển theo state, model và transition.
+There is no difference in the *meaning of `model`*. The view path only decides where to render; binding, validation, and scopes are still controlled by Spring Web Flow according to the state, model, and transitions.
 
-Ví dụ:
+Example:
 
 ```xml
 <on-start>
@@ -396,99 +396,99 @@ Ví dụ:
 </view-state>
 ```
 
-`orderDraft` được đặt trong `flowScope` để giữ bản nháp qua nhiều state; `view="checkout/address"` chỉ chọn template. Form có thể gửi event `next` qua `_eventId_next`, rồi framework thực hiện binding/validation theo cấu hình trước khi chuyển state. Nếu dữ liệu sai, việc render lại view là kết quả xử lý form, không phải lỗi đường dẫn.
+`orderDraft` is placed in `flowScope` to keep the draft across multiple states; `view="checkout/address"` only selects the template. The form can send the `next` event via `_eventId_next`, and the framework runs binding/validation according to the configuration before transitioning. If the data is invalid, re-rendering the view is the result of form processing, not a path error.
 
-## 7. Khi nào nên chọn kiểu nào?
+## 7. When Should You Choose Which Style?
 
-### Kịch bản A: một flow độc lập với ba màn hình riêng
+### Scenario A: An Independent Flow with Three Dedicated Screens
 
-Ưu tiên **view tương đối với flow** nếu cả ba màn hình luôn đi cùng flow, ít được tái sử dụng ở phần khác của hệ thống. Khi mở thư mục flow, bạn có thể nhìn thấy gần như toàn bộ XML và template liên quan.
+Prefer **flow-relative views** if all three screens always travel with the flow and are rarely reused elsewhere in the system. Opening the flow directory lets you see nearly all related XML and templates at a glance.
 
-### Kịch bản B: dùng một màn hình điều khoản chung cho nhiều flow
+### Scenario B: A Shared Terms Screen Across Multiple Flows
 
-**View tuyệt đối** có thể diễn đạt rõ vị trí chung của resource trong webapp. Nếu cấu trúc thư mục dự kiến ổn định, đây là cách dễ đọc, dễ đối chiếu với file thực tế.
+An **absolute view** can clearly express a shared resource location inside the webapp. If the directory structure is expected to stay stable, this is easy to read and verify against the physical file.
 
-### Kịch bản C: ứng dụng Spring MVC đã có naming convention và ViewResolver
+### Scenario C: A Spring MVC Application with Existing Naming Conventions and `ViewResolver`
 
-Ưu tiên **tên view logic** nếu muốn giữ nhất quán với cách controller thông thường trả về view name; đường dẫn file có thể thay đổi khi cập nhật resolver mà không ảnh hưởng nhiều đến flow definition.
+Prefer **logical view names** if you want consistency with how regular controllers return view names; file paths can be changed by updating the resolver without largely affecting flow definitions.
 
-Không cần chọn một quy tắc cứng cho mọi hệ thống. Điều quan trọng là **cơ chế phân giải được cấu hình rõ ràng**, tên view dễ đoán và kiểm thử render thực tế được đưa vào quy trình thay đổi.
+There is no need to force one rigid rule across every system. What matters is that **the resolution mechanism is explicitly configured**, view names are predictable, and actual render testing is part of your change workflow.
 
-## 8. Những hiểu nhầm thường gặp
+## 8. Common Misconceptions
 
-### Nhầm đường dẫn tài nguyên với URL trên trình duyệt
+### Confusing Resource Paths with Browser URLs
 
-Nếu người dùng đang ở `/checkout?execution=e1s2`, đường dẫn tương đối `address-form.xhtml` **không được ghép với `/checkout`**. Nó được xử lý dựa trên vị trí flow definition và cơ chế resource/view resolution. URL flow execution phục vụ routing và quản lý trạng thái chứ không đóng vai trò làm thư mục của template.
+If the user is at `/checkout?execution=e1s2`, the relative path `address-form.xhtml` is **not appended to `/checkout`**. It is resolved based on the flow definition location and the resource/view resolution mechanism. The flow execution URL handles routing and state management, not template directory structure.
 
-### Nhầm dấu `/` mở đầu với tên view logic
+### Confusing a Leading `/` with a Logical View Name
 
 ```xml
 <view-state id="reviewOrder"
             view="/WEB-INF/views/checkout/review.jsp" />
 ```
 
-Đây là khai báo đường dẫn resource tuyệt đối. Trong khi đó:
+This is an absolute resource path declaration. Meanwhile:
 
 ```xml
 <view-state id="reviewOrder"
             view="checkout/review" />
 ```
 
-thường được thiết kế như tên logic khi có MVC `ViewResolver`. Không nên tự thêm tiền tố `/WEB-INF/views/` vào mọi tên view nếu resolver đã có `prefix`, vì có thể tạo đường dẫn lặp hoặc đưa view sang resolver khác.
+is normally designed as a logical name when an MVC `ViewResolver` is present. Do not manually add `/WEB-INF/views/` prefixes to every view name if the resolver already has a `prefix`, as that can produce duplicated paths or route the view to another resolver.
 
-### Đặt `ViewResolver` cho MVC controller rồi nghĩ Web Flow tự dùng
+### Configuring `ViewResolver` for MVC Controllers and Assuming Web Flow Automatically Uses It
 
-Controller thông thường có thể render thành công `checkout/review` nhưng `view-state` vẫn báo không tìm thấy view nếu cấu hình Web Flow chưa gắn `MvcViewFactoryCreator` với resolver phù hợp. Hãy kiểm tra đồng thời **cấu hình MVC** và **flow-builder-services**.
+Regular controllers may render `checkout/review` successfully while `view-state` still reports a missing view if the Web Flow configuration has not attached `MvcViewFactoryCreator` with the appropriate resolvers. Check both the **MVC configuration** and **flow-builder-services**.
 
-### Bỏ phần mở rộng khi đang dùng resource theo flow
+### Omitting the Extension When Using Flow-Relative Resources
 
 ```xml
 <view-state id="enterAddress" view="address-form" />
 ```
 
-Không thể mặc định coi đó là `address-form.xhtml`. Với một cấu hình view resource yêu cầu tên file, việc bỏ đuôi sẽ khiến phân giải thất bại. Khi đi theo resource-path approach, hãy viết view ID đúng định dạng resource của bộ resolver bạn đang sử dụng.
+You cannot assume this automatically becomes `address-form.xhtml`. With a resource-based view configuration that requires filenames, omitting the extension will cause resolution to fail. When using the resource-path approach, write the view ID in the exact resource format expected by your active resolver.
 
-### Nhầm `transition.to` với đường dẫn view
+### Confusing `transition.to` with a View Path
 
 ```xml
-<!-- Sai nếu không có state ID tên checkout/review -->
+<!-- Wrong if there is no state ID named checkout/review -->
 <transition on="next" to="checkout/review" />
 ```
 
-Nếu state đích là `reviewOrder`, phải dùng:
+If the target state is `reviewOrder`, you must use:
 
 ```xml
 <transition on="next" to="reviewOrder" />
 ```
 
-Sau đó state `reviewOrder` có thể chọn view bằng `view="checkout/review"`.
+Then the `reviewOrder` state can select its view via `view="checkout/review"`.
 
-### Màn hình render được nhưng event không chạy
+### The Screen Renders, but Events Do Not Fire
 
-Render đúng template mới xác nhận **view resolution**. Một request tiếp tục flow còn cần execution key hiện hành và event hợp lệ, ví dụ nút:
+Rendering the right template only confirms **view resolution**. A request that resumes the flow also needs the active execution key and a valid event, such as a button:
 
 ```html
-<button type="submit" name="_eventId_next">Tiếp tục</button>
+<button type="submit" name="_eventId_next">Next</button>
 ```
 
-Nếu nhấn nút rồi vẫn ở màn hình hiện tại, hãy phân biệt lỗi **binding/validation** và lỗi **transition/event**, thay vì quy toàn bộ cho view ID.
+If clicking the button leaves you on the current screen, distinguish between **binding/validation** errors and **transition/event** errors instead of blaming everything on the view ID.
 
-## 9. Checklist gỡ lỗi theo đúng thứ tự
+## 9. Step-by-Step Debugging Checklist
 
-Khi ứng dụng báo không tìm thấy view hoặc render sai trang, kiểm tra:
+When the application reports a missing view or renders the wrong page, check in order:
 
-| Điểm kiểm tra | Câu hỏi | Ví dụ phát hiện |
+| Checkpoint | Question | Example finding |
 | --- | --- | --- |
-| **State hiện tại** | Flow đã vào đúng state cần render chưa? | `next` chuyển đến `reviewOrder`, nhưng log cho thấy flow vẫn ở `enterAddress` |
-| **View ID** | Có `view` không, hoặc đang dùng tên theo quy ước? | Đổi `id` nhưng quên mapping `view` |
-| **Kiểu định danh** | Đang muốn dùng relative resource, absolute resource hay tên logic? | `checkout/review` bị xử lý như relative path |
-| **Vị trí flow definition** | File XML định nghĩa flow đang nằm ở đâu? | Đường dẫn tương đối vô tình trỏ sang thư mục khác |
-| **Gốc webapp** | Resource tuyệt đối có tồn tại từ webapp root không? | Thiếu `/WEB-INF/` hoặc đặt sai thư mục |
-| **View resolver** | Resolver nào thực sự được Web Flow dùng? | Quên `MvcViewFactoryCreator` hoặc gắn resolver không đúng |
-| **Template engine** | Resolver có hỗ trợ loại template đang chọn? | Resolver JSP nhưng view lại là XHTML |
-| **Packaging** | File có được đưa vào artifact chạy thực tế không? | Có trong source tree nhưng thiếu sau khi build WAR |
+| **Current state** | Did the flow enter the expected state to render? | `next` should move to `reviewOrder`, but logs show the flow is still in `enterAddress` |
+| **View ID** | Is `view` declared, or is the conventional name being used? | Renamed `id` but forgot to map `view` |
+| **Identifier type** | Did you intend a relative resource, absolute resource, or logical name? | `checkout/review` is being treated as a relative path |
+| **Flow definition location** | Where does the flow XML file reside? | Relative path accidentally resolves against another folder |
+| **Webapp root** | Does the absolute resource exist from the webapp root? | Missing `/WEB-INF/` or placed in the wrong folder |
+| **View resolver** | Which resolver is Web Flow actually using? | Forgot `MvcViewFactoryCreator` or wired the wrong resolver |
+| **Template engine** | Does the resolver support the chosen template type? | JSP resolver configured while the view is XHTML |
+| **Packaging** | Is the file included in the runtime artifact? | Exists in the source tree but missing after WAR build |
 
-Với tên logic, kiểm tra cụ thể chuỗi chuyển đổi:
+For logical names, inspect the exact transformation chain:
 
 ```text
 view="checkout/review"
@@ -504,7 +504,7 @@ InternalResourceViewResolver
 /WEB-INF/views/checkout/review.jsp
 ```
 
-Với view tương đối, kiểm tra:
+For relative views, check:
 
 ```text
 Flow definition:
@@ -513,39 +513,39 @@ Flow definition:
 View ID:
   views/address-form.xhtml
 
-Resource đích dự kiến:
+Expected target resource:
   /WEB-INF/flows/checkout/views/address-form.xhtml
 ```
 
-Việc kiểm tra resource đích giúp phát hiện nhanh nhất lỗi đặt nhầm file và nhầm quan hệ giữa đường dẫn tương đối/tuyệt đối.
+Checking the expected target resource is the fastest way to catch misplaced files and relative-vs-absolute path mix-ups.
 
-## 10. Kiểm thử định danh view và điều hướng
+## 10. Testing View Identifiers and Navigation
 
-Để xác nhận cấu hình đã đúng, nên tách hai loại kiểm thử:
+To confirm the configuration is correct, separate two kinds of tests:
 
-**Kiểm thử flow logic**
+**Flow logic tests**
 
-Khởi động một `FlowExecution`, xác nhận state được kích hoạt và phát event để kiểm tra transition. Ví dụ `next` phải đi từ `enterAddress` tới `readTerms`, `accept` tới `reviewOrder`. Kiểm thử này giúp phát hiện nhầm `state ID` và `transition.to`.
+Start a `FlowExecution`, assert the active state, and fire events to verify transitions. For example, `next` must move from `enterAddress` to `readTerms`, and `accept` to `reviewOrder`. These tests catch mistaken `state ID` and `transition.to` values.
 
-**Kiểm thử tích hợp view**
+**View integration tests**
 
-Khởi động ứng dụng với flow registry, view factory, MVC resolver và resource thực tế. Gửi HTTP request để render từng bước, kiểm tra template trả về có đúng không. Kiểm thử chỉ kiểm tra XML transition sẽ **không xác nhận được** rằng `/WEB-INF/views/checkout/review.jsp` thực sự tồn tại và được resolver chọn.
+Boot the application with the flow registry, view factory, MVC resolvers, and actual resources. Send HTTP requests to render each step and verify the returned template is correct. Tests that only validate XML transitions **cannot confirm** that `/WEB-INF/views/checkout/review.jsp` actually exists and is selected by the resolver.
 
-Bảng kỳ vọng cho ví dụ:
+Expectation table for the example:
 
-| Tình huống | State dự kiến | View dự kiến |
+| Scenario | Expected state | Expected view |
 | --- | --- | --- |
-| Bắt đầu flow | `enterAddress` | `address-form.xhtml` cạnh flow |
-| Gửi `next` | `readTerms` | `/WEB-INF/views/shared/terms.xhtml` |
-| Gửi `accept` | `reviewOrder` | Tên logic `checkout/review` → resolver phù hợp |
-| Gửi `back` từ `reviewOrder` | `enterAddress` | Render lại `address-form.xhtml` |
-| Gửi `confirm` | `completed` | Flow kết thúc, không còn `view-state` đang chờ |
+| Start flow | `enterAddress` | `address-form.xhtml` alongside the flow |
+| Send `next` | `readTerms` | `/WEB-INF/views/shared/terms.xhtml` |
+| Send `accept` | `reviewOrder` | Logical name `checkout/review` → matching resolver |
+| Send `back` from `reviewOrder` | `enterAddress` | Re-renders `address-form.xhtml` |
+| Send `confirm` | `completed` | Flow ends, no `view-state` waiting |
 
-Nếu flow dùng JSP ở môi trường triển khai thực tế, test render nên chạy bằng cấu hình servlet container phù hợp với JSP; một bài test chỉ dùng mock context có thể không thực thi đầy đủ bước render template.
+If the flow uses JSP in real deployment, render tests should run under a servlet container setup that supports JSP; a test using only a mock context might not fully execute template rendering.
 
-## 11. Bài tập áp dụng
+## 11. Practice Exercise
 
-Cho thư mục:
+Given the directory layout:
 
 ```text
 src/main/webapp/
@@ -562,39 +562,39 @@ src/main/webapp/
             └── summary.jsp
 ```
 
-Ứng dụng có `MvcViewFactoryCreator` được gắn với MVC resolver kiểu JSP, `prefix="/WEB-INF/views/"`, `suffix=".jsp"`.
+The application has `MvcViewFactoryCreator` wired with a JSP-style MVC resolver, `prefix="/WEB-INF/views/"`, `suffix=".jsp"`.
 
-Hãy điền ba giá trị `view`:
+Fill in the three `view` values:
 
-1. State `editProfile` muốn hiển thị XHTML nằm ở `views/edit.xhtml` **tương đối với flow**.
-2. State `acceptTerms` muốn hiển thị `/WEB-INF/views/common/terms.xhtml` bằng **đường dẫn tuyệt đối**.
-3. State `profileSummary` muốn hiển thị JSP `summary.jsp` thông qua **tên view logic**.
+1. State `editProfile` wants to display the XHTML file at `views/edit.xhtml` **relative to the flow**.
+2. State `acceptTerms` wants to display `/WEB-INF/views/common/terms.xhtml` using an **absolute path**.
+3. State `profileSummary` wants to display the JSP `summary.jsp` via a **logical view name**.
 
-**Đáp án định hướng**:
+**Reference answers**:
 
 ```xml
-<!-- 1. Đường dẫn tương đối -->
+<!-- 1. Relative path -->
 <view-state id="editProfile" view="views/edit.xhtml" />
 
-<!-- 2. Đường dẫn tuyệt đối từ webapp root -->
+<!-- 2. Absolute path from the webapp root -->
 <view-state id="acceptTerms"
             view="/WEB-INF/views/common/terms.xhtml" />
 
-<!-- 3. Tên logic, cần MVC resolver phù hợp -->
+<!-- 3. Logical name, requires a matching MVC resolver -->
 <view-state id="profileSummary" view="profile/summary" />
 ```
 
-Điểm cần kiểm tra thêm trong ứng dụng thật là renderer/resolver có hỗ trợ đồng thời các tài nguyên XHTML và tên logic JSP. Nếu không, hãy chuyển sang một cơ chế view thống nhất hoặc bổ sung resolver tương ứng một cách có kiểm soát.
+An additional thing to verify in a real application is whether the renderers/resolvers support both XHTML resources and logical JSP views together. If not, switch to one unified view mechanism or add the corresponding resolver in a controlled way.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- `view-state.id` định danh **trạng thái**; `view-state.view` định danh **giao diện**. Hai giá trị có thể giống hoặc khác nhau.
-- **View tương đối** được tìm theo vị trí file định nghĩa flow, ví dụ `view="views/edit.xhtml"`.
-- **View tuyệt đối** bắt đầu bằng `/` và mô tả đường dẫn resource từ gốc webapp, ví dụ `view="/WEB-INF/views/common/terms.xhtml"`.
-- **Tên view logic** cần cơ chế phân giải thích hợp, thường là `MvcViewFactoryCreator` sử dụng `ViewResolver` của Spring MVC, ví dụ `view="profile/summary"`.
-- Chọn đúng view chỉ giải quyết phần **render**; event, transition, binding, validation, flow scope và xử lý phiên vẫn phải được định nghĩa riêng cho hành trình web.
+- `view-state.id` identifies the **state**; `view-state.view` identifies the **view**. The two values may be identical or different.
+- **Relative views** are resolved from the flow definition file's location, e.g., `view="views/edit.xhtml"`.
+- **Absolute views** start with `/` and specify a resource path from the webapp root, e.g., `view="/WEB-INF/views/common/terms.xhtml"`.
+- **Logical view names** require an appropriate resolution mechanism, typically `MvcViewFactoryCreator` using a Spring MVC `ViewResolver`, e.g., `view="profile/summary"`.
+- Choosing the right view only solves **rendering**; events, transitions, binding, validation, flow scope, and session handling must still be defined separately for the web journey.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Web Flow Reference Guide — Rendering Views](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#rendering-views): quy ước tìm view và cách khai báo view.
-- [Spring Web Flow Reference Guide — Spring MVC Integration](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#spring-mvc-integration): liên kết Spring MVC view resolution với Spring Web Flow.
+- [Spring Web Flow Reference Guide — Rendering Views](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#rendering-views): view lookup conventions and view declaration options.
+- [Spring Web Flow Reference Guide — Spring MVC Integration](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#spring-mvc-integration): linking Spring MVC view resolution with Spring Web Flow.

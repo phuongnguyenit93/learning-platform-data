@@ -1,33 +1,33 @@
-# `basic.get` và những giới hạn của việc lấy từng thông điệp trong RabbitMQ
+# `basic.get` and the Limitations of Fetching Individual Messages in RabbitMQ
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong chương **Nhận thông điệp**, người học thường gặp hai cách tiêu thụ message bằng **AMQP 0-9-1**:
+In the **Message Consuming** chapter, learners typically encounter two ways of consuming messages with **AMQP 0-9-1**:
 
-- **`basic.get`**: ứng dụng **chủ động hỏi broker một lần** xem queue có thông điệp sẵn sàng hay không, rồi nhận tối đa **một** thông điệp.
-- **`basic.consume`**: ứng dụng **đăng ký một consumer tồn tại lâu dài**; broker chủ động đẩy delivery tới consumer khi message sẵn sàng và còn khả năng nhận.
+- **`basic.get`**: the application **actively asks the broker once** whether a queue has a ready message, and receives at most **one** message.
+- **`basic.consume`**: the application **registers a long-lived consumer**; the broker proactively pushes deliveries to the consumer whenever messages are ready and capacity is available.
 
-Cả hai có thể dùng acknowledgements. Tuy nhiên, `basic.get` **không phải phiên bản đơn giản của `basic.consume` để chạy vòng lặp vô hạn trong production**. Nó tạo thêm một lượt request–response cho từng lần lấy, đặc biệt tốn tài nguyên khi queue thường xuyên rỗng. RabbitMQ khuyến nghị ưu tiên **long-lived consumers** cho phần lớn workload.
+Both can use acknowledgements. However, `basic.get` **is not a simpler version of `basic.consume` meant to be run in an infinite loop in production**. It incurs an extra request–response round trip for every fetch, wasting resources especially when the queue is frequently empty. RabbitMQ recommends preferring **long-lived consumers** for most workloads.
 
-Bài nằm trong module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`: xây dựng hệ thống nhắn tin bất đồng bộ với exchange, queue, binding, routing và Java/Spring AMQP, kết hợp publisher confirms, consumer acknowledgements, retry, dead-letter, quorum queue, giới hạn tải, bảo mật và vận hành cụm.
+This lesson belongs to module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`: building asynchronous messaging systems with exchanges, queues, bindings, routing, and Java/Spring AMQP, combined with publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limiting, security, and cluster operations.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Diễn giải `basic.get`, `basic.get-ok` và `basic.get-empty` theo sơ đồ trình tự.
-2. Sử dụng `Channel#basicGet(queue, autoAck)`, đọc `GetResponse` và xử lý trường hợp trả về `null`.
-3. Chọn automatic hoặc manual acknowledgement, dùng `basicAck`/`basicNack` đúng delivery tag và channel.
-4. Phân tích giới hạn về latency, throughput, busy polling, empty polls, thứ tự delivery và khả năng mở rộng.
-5. Giải thích vì sao **QoS prefetch không áp dụng cho `basic.get`**, kể cả khi đặt `autoAck=false`.
-6. So sánh `basic.get` với `basic.consume` và Spring AMQP `RabbitTemplate.receive` / `@RabbitListener`.
-7. Thiết kế thí nghiệm, quan sát các chỉ số broker, và chọn phương án phù hợp khi xây dựng consumer tin cậy.
+1. Interpret `basic.get`, `basic.get-ok`, and `basic.get-empty` using a sequence diagram.
+2. Use `Channel#basicGet(queue, autoAck)`, read `GetResponse`, and handle `null` responses.
+3. Choose automatic or manual acknowledgement, and use `basicAck`/`basicNack` with the right delivery tag and channel.
+4. Analyze limitations in latency, throughput, busy polling, empty polls, delivery order, and scalability.
+5. Explain why **QoS prefetch does not apply to `basic.get`**, even when `autoAck=false`.
+6. Compare `basic.get` with `basic.consume` and Spring AMQP `RabbitTemplate.receive` / `@RabbitListener`.
+7. Design experiments, observe broker metrics, and choose the right approach when building reliable consumers.
 
-> **Phạm vi:** Bài tập trung vào RabbitMQ **AMQP 0-9-1**. Một số API của Stream Protocol, MQTT hoặc AMQP 1.0 không có thao tác tương đương theo từng field, nên không sử dụng lẫn ngữ nghĩa.
+> **Scope:** This lesson focuses on RabbitMQ **AMQP 0-9-1**. Some APIs in the Stream Protocol, MQTT, or AMQP 1.0 do not have field-for-field equivalent operations, so do not mix their semantics.
 
-## 2. Hiểu nhanh: `basic.get` hoạt động thế nào?
+## 2. Quick Overview: How Does `basic.get` Work?
 
-Giả sử publisher gửi một event `order.created.v1` qua exchange `orders.events` và binding đưa event tới queue `billing.orders.q`. Một worker Java muốn lấy một message để xử lý ngay tại thời điểm được yêu cầu.
+Suppose a publisher sends an `order.created.v1` event through exchange `orders.events`, and a binding routes it to queue `billing.orders.q`. A Java worker wants to fetch one message to process immediately when requested.
 
-Luồng `basic.get`:
+The `basic.get` flow:
 
 ```mermaid
 sequenceDiagram
@@ -35,54 +35,54 @@ sequenceDiagram
     participant B as RabbitMQ broker
     participant Q as billing.orders.q
     W->>B: basic.get(queue="billing.orders.q", noAck=false)
-    B->>Q: Kiểm tra message Ready
-    alt Có một message Ready
-        Q-->>B: Lấy một message
+    B->>Q: Check Ready messages
+    alt A Ready message exists
+        Q-->>B: Fetch one message
         B-->>W: basic.get-ok + envelope/properties/body
-        Note over W: Xử lý và commit nghiệp vụ
+        Note over W: Process and commit business work
         W->>B: basic.ack(deliveryTag)
-    else Không có message Ready
+    else No Ready message
         B-->>W: basic.get-empty
-        Note over W: Java client trả về null
+        Note over W: Java client returns null
     end
 ```
 
-**Mỗi lần gọi tương ứng một câu hỏi đồng bộ.** Broker không giữ một `basic.get` đang chờ cho đến khi có message mới. Nếu lúc kiểm tra queue rỗng, broker trả về `basic.get-empty` ngay; ứng dụng muốn kiểm tra tiếp **phải gửi một lời gọi mới**.
+**Each call corresponds to one synchronous query.** The broker does not hold a `basic.get` open waiting for a new message. If the queue is empty at check time, the broker returns `basic.get-empty` immediately; to check again, the application **must send a new call**.
 
-Kết quả:
+Results:
 
-| Phía broker | Phía RabbitMQ Java client | Ý nghĩa |
+| Broker side | RabbitMQ Java client side | Meaning |
 | --- | --- | --- |
-| `basic.get-ok`, kèm message | `GetResponse` khác `null` | Đã lấy được **một** delivery |
-| `basic.get-empty` | `null` | Tại thời điểm kiểm tra, không có message sẵn sàng để lấy |
-| Queue không tồn tại trong vhost | Exception/protocol error, channel thường bị đóng | **Không giống** queue trống |
-| Connection lỗi, channel đóng hoặc broker không phản hồi | Exception/timeout tùy trường hợp | Trạng thái giao nhận có thể chưa chắc chắn |
+| `basic.get-ok`, with message | Non-`null` `GetResponse` | Fetched **one** delivery |
+| `basic.get-empty` | `null` | At check time, no message was ready to fetch |
+| Queue does not exist in vhost | Exception/protocol error; channel usually closes | **Not the same** as an empty queue |
+| Connection error, closed channel, or broker unresponsive | Exception/timeout depending on case | Delivery status may be uncertain |
 
-Nếu message nằm trong trạng thái **Unacked** ở một consumer khác, nó không còn là message Ready cho một lời gọi `basic.get` mới. Vì vậy `null` **không chứng minh mọi message đã được xử lý xong**.
+If a message is in the **Unacked** state on another consumer, it is no longer a Ready message for a new `basic.get` call. Thus `null` **does not prove all messages have been processed**.
 
-### Một phép gọi, một message
+### One Call, One Message
 
 ```java
 GetResponse response = channel.basicGet("billing.orders.q", false);
 ```
 
-- Tham số đầu là **tên queue** trong vhost mà connection đang dùng, không phải tên exchange.
-- Tham số thứ hai là `autoAck`. Với `false`, cần xác nhận hoặc từ chối delivery sau đó.
-- Kết quả là **tối đa một** message, hoặc `null`.
-- Không có `consumerTag` cho một subscription dài hạn, vì `basic.get` không đăng ký consumer.
-- Message nhận được có **body, BasicProperties và Envelope**, tương tự nhiều thông tin có được từ delivery của `basic.consume`.
+- The first parameter is the **queue name** in the connection's vhost, not an exchange name.
+- The second parameter is `autoAck`. With `false`, you must acknowledge or reject the delivery afterward.
+- The result is **at most one** message, or `null`.
+- There is no `consumerTag` for a long-lived subscription, because `basic.get` does not register a consumer.
+- The received message has **body, BasicProperties, and Envelope**, similar to much of the information in a `basic.consume` delivery.
 
-Không gọi `basic.get` trực tiếp trên exchange hoặc với routing key. Routing xảy ra **trước đó**, lúc publisher đưa message tới exchange và broker chọn queue qua binding.
+Do not call `basic.get` directly on an exchange or with a routing key. Routing happens **earlier**, when the publisher sends the message to an exchange and the broker selects queues via bindings.
 
-## 3. `GetResponse` chứa những gì?
+## 3. What Does `GetResponse` Contain?
 
-Khi có message, RabbitMQ Java client trả về `com.rabbitmq.client.GetResponse`.
+When a message is available, the RabbitMQ Java client returns `com.rabbitmq.client.GetResponse`.
 
 ```java
 GetResponse response = channel.basicGet("billing.orders.q", false);
 
 if (response == null) {
-    System.out.println("Không có message Ready lúc này");
+    System.out.println("No Ready message right now");
 } else {
     byte[] body = response.getBody();
     AMQP.BasicProperties properties = response.getProps();
@@ -99,51 +99,51 @@ if (response == null) {
 }
 ```
 
-Các import liên quan: `com.rabbitmq.client.GetResponse`, `com.rabbitmq.client.AMQP` và `com.rabbitmq.client.Envelope`.
+Related imports: `com.rabbitmq.client.GetResponse`, `com.rabbitmq.client.AMQP`, and `com.rabbitmq.client.Envelope`.
 
-| Thành phần | API | Mục đích |
+| Component | API | Purpose |
 | --- | --- | --- |
-| Body | `getBody()` | Nội dung dạng bytes; tự giải mã theo contract |
-| Message properties | `getProps()` | `contentType`, `messageId`, `correlationId`, `headers`, `type`... |
-| Exchange đã route | `getEnvelope().getExchange()` | Quan sát nguồn định tuyến |
-| Routing key | `getEnvelope().getRoutingKey()` | Quan sát routing key publisher đã dùng |
-| Delivery tag | `getEnvelope().getDeliveryTag()` | Ack/nack trên **đúng channel** đã nhận |
-| Cờ giao lại | `getEnvelope().isRedeliver()` | Cho biết có thể là lần giao lại |
-| Message count | `getMessageCount()` | Ước lượng snapshot message còn Ready sau lần get |
+| Body | `getBody()` | Payload as bytes; decode per contract |
+| Message properties | `getProps()` | `contentType`, `messageId`, `correlationId`, `headers`, `type`, etc. |
+| Exchange routed from | `getEnvelope().getExchange()` | Inspect routing source |
+| Routing key | `getEnvelope().getRoutingKey()` | Inspect routing key used by publisher |
+| Delivery tag | `getEnvelope().getDeliveryTag()` | Ack/nack on the **exact channel** that received it |
+| Redelivery flag | `getEnvelope().isRedeliver()` | Indicates this may be a redelivery |
+| Message count | `getMessageCount()` | Snapshot estimate of Ready messages remaining after this get |
 
-### `getMessageCount()` không phải phép đếm ổn định
+### `getMessageCount()` Is Not a Stable Count
 
-Giả sử `getMessageCount() = 4`. Điều đó **không hứa** lời gọi kế tiếp sẽ lấy đúng bốn message vì:
+Suppose `getMessageCount() = 4`. That **does not promise** subsequent calls will fetch exactly four messages because:
 
-- Publisher khác có thể vừa thêm message.
-- Consumer khác có thể lấy và ack.
-- Message có thể expire, bị drop theo max-length hoặc chuyển qua DLX.
-- Một message chưa ack có thể được requeue.
-- Queue/cụm có thể đang failover hoặc có thay đổi consumer.
+- Another publisher may have just added a message.
+- Another consumer may fetch and ack one.
+- Messages may expire, be dropped due to max-length, or move via DLX.
+- An unacked message may be requeued.
+- The queue/cluster may be failing over or experiencing consumer changes.
 
-`getMessageCount()` là thông tin tại thời điểm broker phản hồi `basic.get-ok`; **không nên dùng làm điều kiện kết thúc batch có tính transaction hoặc thống kê backlog chính xác**. Để quan sát tổng thể, đọc metrics `messages_ready` và `messages_unacknowledged` theo queue, vẫn hiểu rằng chúng thay đổi liên tục.
+`getMessageCount()` reflects the moment the broker replied `basic.get-ok`; **do not use it as a transactional batch termination condition or exact backlog statistic**. For overall visibility, check per-queue metrics `messages_ready` and `messages_unacknowledged`, keeping in mind they change continuously.
 
-### `redelivered=true` không chứng minh đã xử lý
+### `redelivered=true` Does Not Prove Processing Happened
 
-Nếu `isRedeliver()` trả về `true`, message từng được giao rồi có thể được đưa lại vào queue. Cờ này **không cho biết business transaction đã commit hay chưa**. Consumer vẫn cần idempotency theo `messageId`/event ID hoặc khóa nghiệp vụ.
+If `isRedeliver()` returns `true`, the message was previously delivered and may have been returned to the queue. This flag **does not indicate whether a business transaction committed**. Consumers still need idempotency based on `messageId`/event ID or a business key.
 
-## 4. Hai chế độ acknowledgement của `basic.get`
+## 4. Two Acknowledgement Modes for `basic.get`
 
-Tham số `autoAck` là một lựa chọn **độ tin cậy**, không phải tối ưu hiệu năng đơn thuần.
+The `autoAck` parameter is a **reliability** choice, not merely a performance optimization.
 
-### 4.1. `autoAck=true`: broker coi như đã giao xong
+### 4.1. `autoAck=true`: Broker Considers the Delivery Finished
 
 ```java
 GetResponse response = channel.basicGet("jobs.pending.q", true);
 ```
 
-Nếu có message, broker coi message đã được acknowledge khi giao theo chế độ này. Ứng dụng **không gửi `basicAck` nữa**.
+If a message is present, the broker treats it as acknowledged upon delivery in this mode. The application **does not send `basicAck`**.
 
-Ưu điểm: ít thao tác giao thức hơn, phù hợp đọc dữ liệu có thể bỏ hoặc kiểm tra rất đơn giản. Nhưng nếu process crash, deserialize lỗi hoặc transaction database thất bại sau khi delivery được gửi, message **không được broker tự động giao lại** vì nó đã được xem là acked.
+Advantage: fewer protocol operations, suitable for reading disposable data or very simple checks. However, if the process crashes, deserialization fails, or the database transaction fails after the delivery was sent, the message **will not be automatically redelivered by the broker** because it is already considered acked.
 
-**Không chọn automatic ack cho đơn hàng/thanh toán chỉ để code ngắn hơn.**
+**Do not choose automatic ack for orders or payments just to write shorter code.**
 
-### 4.2. `autoAck=false`: manual acknowledgement
+### 4.2. `autoAck=false`: Manual Acknowledgement
 
 ```java
 GetResponse response = channel.basicGet("jobs.pending.q", false);
@@ -156,28 +156,28 @@ if (response != null) {
         channel.basicAck(tag, false);
     } catch (Exception ex) {
         channel.basicNack(tag, false, true);
-        // Requeue trong ví dụ; production cần phân loại lỗi và retry giới hạn.
+        // Requeued in this example; production needs error classification and bounded retries.
     }
 }
 ```
 
-Đây là **mảnh mã**: `processAndCommit` là hàm xử lý nghiệp vụ phải tự xây dựng.
+This is a **code snippet**: `processAndCommit` is a business-processing method you must implement yourself.
 
-- `basicAck(tag, false)` xác nhận delivery có tag tương ứng, **không ack hàng loạt**.
-- `basicNack(tag, false, true)` từ chối và **cho phép requeue**.
-- `basicNack(tag, false, false)` từ chối **không requeue**; nếu queue được cấu hình DLX phù hợp, message có thể được dead-letter, nếu không có thể bị discard.
-- `basicReject(tag, requeue)` là biến thể từ chối một delivery; `basicNack` còn hỗ trợ chọn multiple.
+- `basicAck(tag, false)` acknowledges the delivery with that tag, **not a batch ack**.
+- `basicNack(tag, false, true)` rejects and **allows requeue**.
+- `basicNack(tag, false, false)` rejects **without requeue**; if the queue has an appropriate DLX configured, the message can be dead-lettered, otherwise it may be discarded.
+- `basicReject(tag, requeue)` is the single-delivery variant; `basicNack` also supports `multiple`.
 
-Khi `autoAck=false`, message sau get trở thành **Unacked** trên channel cho đến khi được xử lý. Nếu channel/connection mất trước khi ack đến broker, message chưa ack thường được **tự động requeue**. Vì network failure có thể xảy ra giữa **commit DB** và **ack**, business effect có thể đã thực hiện nhưng message vẫn được giao lại.
+When `autoAck=false`, the fetched message becomes **Unacked** on the channel until handled. If the channel/connection drops before the ack reaches the broker, unacked messages are usually **requeued automatically**. Because a network failure can occur between **DB commit** and **ack**, the business effect may have already occurred while the message is still redelivered.
 
-**Hệ quả:** cần consumer **idempotent**, không hứa hẹn xử lý “exactly once” chỉ nhờ manual ack.
+**Consequence:** an **idempotent** consumer is required—do not promise "exactly-once" processing solely through manual ack.
 
-### 4.3. Delivery tag chỉ có phạm vi channel
+### 4.3. Delivery Tags Are Scoped to the Channel
 
-Mỗi delivery nhận bằng `basic.get` hoặc `basic.consume` mang một delivery tag do broker cấp trên **channel đang nhận**. Bạn phải ack/nack **trên cùng channel**.
+Each delivery received via `basic.get` or `basic.consume` carries a delivery tag assigned by the broker on the **receiving channel**. You must ack/nack **on the same channel**.
 
 ```java
-// Sai: message lấy trên channelA nhưng ack trên channelB.
+// Wrong: message fetched on channelA but acked on channelB.
 GetResponse response = channelA.basicGet("jobs.pending.q", false);
 if (response != null) {
     channelB.basicAck(
@@ -185,79 +185,79 @@ if (response != null) {
 }
 ```
 
-Sai phạm vi hoặc ack một tag hai lần có thể gây `PRECONDITION_FAILED - unknown delivery tag` khiến broker đóng channel. Không lưu delivery tag vào database với mục đích ack sau khi reconnect: connection/channel mới có **phạm vi tag mới**. Khi xử lý sau reconnect, đọc message mới và dùng tag mới.
+Using the wrong scope or acking a tag twice can cause `PRECONDITION_FAILED - unknown delivery tag`, closing the channel. Do not store a delivery tag in a database intending to ack after reconnecting: a new connection/channel has a **new tag scope**. When processing after a reconnect, read the fresh delivery and use its new tag.
 
-### 4.4. Không requeue nóng vô hạn
+### 4.4. Avoid Infinite Hot Requeues
 
-Khi consumer gặp “poison message” (JSON không hợp lệ, validation fail), vòng:
+When a consumer encounters a "poison message" (invalid JSON, failed validation), the loop:
 
 ```text
-basic.get → xử lý lỗi → basic.nack(requeue=true)
-        → basic.get lại ngay → cùng message → lỗi tiếp ...
+basic.get → processing error → basic.nack(requeue=true)
+        → immediate basic.get again → same message → fails again ...
 ```
 
-có thể gây **requeue/redelivery loop**, tốn CPU, băng thông và làm message khác bị đói tài nguyên. Hãy phân biệt:
+can create a **requeue/redelivery loop**, wasting CPU and bandwidth and starving other messages. Distinguish between:
 
-- **Lỗi tạm thời:** downstream timeout/overload → delay, backoff, retry có giới hạn.
-- **Lỗi vĩnh viễn:** schema sai/không thể xử lý → nack không requeue và DLX nếu cấu hình.
-- **Lỗi không xác định:** giữ event ID, log có cấu trúc, trạng thái an toàn và quyết định lại dựa trên bằng chứng.
+- **Transient errors:** downstream timeout/overload → delay, backoff, bounded retries.
+- **Permanent errors:** invalid schema/unprocessable → nack without requeue and route to DLX if configured.
+- **Unknown errors:** preserve event ID, structured logs, safe state, and decide based on evidence.
 
-Với quorum queue, có thể có **delivery limit** và chính sách dead-letter riêng; đừng dựa vào việc nack/requeue vô hạn như một chiến lược tin cậy.
+With quorum queues, there may be a **delivery limit** and specific dead-letter policies; never rely on infinite nack/requeue as a reliability strategy.
 
-## 5. Vì sao `basic.get` không phù hợp cho consumer chạy liên tục?
+## 5. Why Is `basic.get` Unsuitable for Continuously Running Consumers?
 
-### 5.1. Chi phí một lượt request–response cho từng message
+### 5.1. One Request–Response Round Trip per Message
 
-Trong `basic.consume`, client gửi yêu cầu đăng ký **một lần**, rồi broker đẩy delivery bất đồng bộ tới consumer. Ngược lại, mỗi `basic.get` cần broker nhận lệnh hỏi và trả lời `get-ok` hoặc `get-empty`.
+In `basic.consume`, the client sends a subscription request **once**, and the broker pushes deliveries asynchronously to the consumer. Conversely, each `basic.get` requires the broker to receive the query command and reply with `get-ok` or `get-empty`.
 
 ```mermaid
 flowchart TB
     subgraph GET["Polling: basic.get"]
-      G1["basic.get"] --> G2["get-ok hoặc get-empty"]
-      G2 --> G3["App quyết định hỏi tiếp"]
+      G1["basic.get"] --> G2["get-ok or get-empty"]
+      G2 --> G3["App decides to query again"]
       G3 --> G1
     end
     subgraph CONSUME["Long-lived: basic.consume"]
-      C1["basic.consume (đăng ký một lần)"] --> C2["Broker chủ động basic.deliver"]
-      C2 --> C3["Xử lý + basic.ack"]
+      C1["basic.consume (subscribe once)"] --> C2["Broker proactively sends basic.deliver"]
+      C2 --> C3["Process + basic.ack"]
       C3 --> C2
     end
 ```
 
-Chi phí của polling bao gồm:
+The cost of polling includes:
 
-1. **Round trip** client ↔ broker cho từng lần lấy.
-2. Chi phí xử lý lệnh và tạo response ở broker.
-3. Kết quả `get-empty` khi queue đang rỗng, dù không có công việc hữu ích.
-4. Đồng bộ trong luồng ứng dụng: phải chờ phản hồi mới biết có message hay không.
-5. Nhu cầu tự viết lịch polling, backoff, dừng, reconnect, theo dõi lỗi.
+1. Client ↔ broker **round trip** for every fetch.
+2. Broker overhead to process the command and build the response.
+3. `get-empty` responses when the queue is empty, doing no useful work.
+4. Synchronous blocking in the application flow: waiting for a reply just to know if a message exists.
+5. Having to write polling schedules, backoff, shutdown, reconnect, and error tracking manually.
 
-Nếu chạy một vòng lặp `basicGet` không có giới hạn, client có thể phát rất nhiều request rỗng. Chuyển từ vòng lặp nóng sang sleep giảm số request nhưng tạo **độ trễ phát hiện message mới**.
+Running an unthrottled `basicGet` loop can generate huge numbers of empty requests. Switching from a tight loop to sleeping reduces request volume but introduces **detection latency for new messages**.
 
-### 5.2. Bài toán giữa độ trễ và mức sử dụng tài nguyên
+### 5.2. The Trade-Off Between Latency and Resource Usage
 
-| Chiến lược | Khi queue rỗng | Khi message mới tới | Đánh đổi |
+| Strategy | When queue is empty | When a new message arrives | Trade-off |
 | --- | --- | --- | --- |
-| Poll liên tục không nghỉ | Nhiều `get-empty` | Có thể nhìn thấy nhanh | Tốn CPU/network/broker; không nên |
-| Poll mỗi 5 giây | Ít request rỗng hơn | Có thể phải đợi gần 5 giây | Latency tăng; phụ thuộc chu kỳ |
-| Poll với exponential backoff | Giảm tải khi rỗng lâu | Latency lớn hơn sau nhiều lần rỗng | Phải cân bằng backoff và SLA |
-| `basic.consume` lâu dài | Không phát lệnh hỏi liên tục | Broker đẩy delivery khi sẵn sàng | Cần quản lý consumer lifecycle, callback và concurrency |
+| Continuous tight polling | Many `get-empty` calls | Can be seen quickly | Wastes CPU/network/broker; avoid |
+| Poll every 5 seconds | Fewer empty requests | May wait nearly 5 seconds | Higher latency; depends on interval |
+| Poll with exponential backoff | Reduces load when empty long | Higher latency after consecutive empties | Must balance backoff against SLA |
+| Long-lived `basic.consume` | No repeated polling commands | Broker pushes delivery when ready | Requires managing consumer lifecycle, callbacks, and concurrency |
 
-**Ví dụ định tính:** Nếu một job xuất hiện ngay sau lần kiểm tra queue, worker polling chỉ thấy nó ở **lần kiểm tra kế tiếp**. Long-lived consumer có thể được broker deliver ngay khi có message và còn credit/khả năng nhận.
+**Qualitative example:** If a job arrives right after a queue check, a polling worker only sees it on the **next check**. A long-lived consumer can receive the delivery immediately when the message arrives and credit/capacity is available.
 
-### 5.3. Dùng nhiều poller để “tăng tốc” dễ làm chi phí tăng
+### 5.3. Adding More Pollers to "Speed Up" Easily Increases Overhead
 
-Nhiều instance cùng gọi `basic.get` trên một queue sẽ cạnh tranh lấy message (mỗi message được giao cho một consumer/poller tại một thời điểm), nhưng tổng số **empty polls và round trip** cũng tăng. Mở nhiều connection và channel không giải quyết hạn chế cơ bản; nó có thể tạo thêm chi phí socket, bộ nhớ và quản trị.
+Multiple instances calling `basic.get` on the same queue compete for messages (each message goes to one consumer/poller at a time), but total **empty polls and round trips** also multiply. Opening more connections and channels does not solve the fundamental limitation; it adds socket, memory, and management overhead.
 
-Nếu mục tiêu là thông lượng consumer cao, hãy ưu tiên **nhiều long-lived consumers với manual ack, prefetch và concurrency phù hợp**, đo bottleneck database và thời gian xử lý thực tế.
+If high consumer throughput is the goal, prefer **multiple long-lived consumers with manual ack, proper prefetch, and concurrency**, measuring database bottlenecks and actual processing time.
 
-## 6. Quan trọng: `basic.qos` / prefetch **không áp dụng** cho `basic.get`
+## 6. Important: `basic.qos` / Prefetch **Does Not Apply** to `basic.get`
 
-Đây là một khác biệt có tính kỹ thuật rất đáng nhớ.
+This is a technical distinction well worth remembering.
 
-Trong RabbitMQ, `basic.qos(prefetchCount)` dùng để kiểm soát lượng **delivery chưa ack của consumer subscription** mà broker đẩy tới ứng dụng. **QoS prefetch không có hiệu lực đối với các message lấy bằng `basic.get`**, **ngay cả khi `autoAck=false`**.
+In RabbitMQ, `basic.qos(prefetchCount)` controls how many **unacked consumer subscription deliveries** the broker pushes to the application. **QoS prefetch has no effect on messages fetched with `basic.get`**, **even when `autoAck=false`**.
 
-Ví dụ:
+Example:
 
 ```java
 channel.basicQos(1);
@@ -266,41 +266,41 @@ GetResponse first = channel.basicGet("jobs.pending.q", false);
 GetResponse second = channel.basicGet("jobs.pending.q", false);
 GetResponse third = channel.basicGet("jobs.pending.q", false);
 
-// Nếu queue còn Ready, cả ba lời gọi có thể trả về message
-// dù chưa ack first và prefetchCount = 1.
+// If Ready messages remain in the queue, all three calls can return messages
+// even though first is unacked and prefetchCount = 1.
 ```
 
-**Không suy ra** `basicQos(1)` khiến các lời gọi `basicGet` tiếp theo tự chặn, trả về null hoặc chờ ack. Với pull API, ứng dụng tự chịu trách nhiệm **giới hạn số message đang giữ Unacked**.
+**Do not assume** `basicQos(1)` causes subsequent `basicGet` calls to block, return null, or wait for an ack. With a pull API, the application itself is responsible for **limiting how many Unacked messages it holds**.
 
-Giải pháp khi vẫn cần `basic.get`:
+Options when you still must use `basic.get`:
 
-- Chỉ gọi get tiếp sau khi message hiện tại đã được xử lý và ack/nack; hoặc
-- Dùng semaphore/bộ đếm số tác vụ đang chạy, chỉ gọi get khi còn năng lực; hoặc
-- Chuyển sang `basic.consume` nếu cần broker điều tiết luồng delivery theo prefetch.
+- Call `basicGet` next only after the current message is processed and acked/nacked; or
+- Use a semaphore/counter of active tasks and call `basicGet` only when capacity remains; or
+- Switch to `basic.consume` if you want the broker to throttle delivery flow via prefetch.
 
-### Ví dụ hệ quả thực tế
+### Practical Consequence Example
 
-Ứng dụng đặt `basicQos(10)` rồi khởi chạy 200 tác vụ, mỗi tác vụ gọi `basicGet(queue,false)` trên các channel khác nhau, không ack ngay. **Không có giới hạn tự động “chỉ 10 message Unacked”** cho cơ chế get này.
+An application sets `basicQos(10)` and launches 200 tasks, each calling `basicGet(queue, false)` on separate channels without acking immediately. **There is no automatic "only 10 Unacked messages" limit** for this get mechanism.
 
-Tác động có thể là:
+Possible impacts:
 
-- Nhiều message bị giữ ở trạng thái `Unacked`.
-- Tăng bộ nhớ và dữ liệu giữ lại trên broker.
-- Giảm khả năng consumer khác nhận các message đó.
-- Khi connection chết, nhiều message được requeue hàng loạt.
-- Quorum queue có thể chịu thêm tải lưu/replication.
+- Many messages held in `Unacked` state.
+- Increased broker memory and retained state.
+- Reduced availability of those messages to other consumers.
+- When the connection drops, massive batch requeues.
+- Quorum queues may experience additional storage/replication load.
 
-Nếu muốn broker cấp message theo năng lực xử lý và kiểm soát độ rộng inflight, dùng consumer subscription với prefetch là lựa chọn hợp lý hơn.
+If you want the broker to dispense messages according to processing capacity and control in-flight concurrency, a consumer subscription with prefetch is the better choice.
 
-## 7. Java lab hoàn chỉnh: lấy một message, ack và quan sát khi rỗng
+## 7. Complete Java Lab: Fetch One Message, Ack, and Observe Empty State
 
-Lab dưới đây dùng **RabbitMQ Java client** (`com.rabbitmq:amqp-client`) và Java 17+. Giả định RabbitMQ chạy cục bộ tại `localhost:5672` và có quyền khai báo queue trong vhost đang kết nối.
+The lab below uses the **RabbitMQ Java client** (`com.rabbitmq:amqp-client`) and Java 17+. It assumes RabbitMQ runs locally at `localhost:5672` with permission to declare queues in the target vhost.
 
-Để thí nghiệm **không ăn nhầm message của bài cũ**, ví dụ sử dụng queue **server-named, non-durable, exclusive** chỉ thuộc connection hiện tại, tự bị xóa khi connection đóng. Đây là lựa chọn riêng cho lab — **không dùng exclusive reply queue làm queue nghiệp vụ production**.
+To prevent the experiment from **consuming leftover messages from prior exercises**, the example uses a **server-named, non-durable, exclusive** queue belonging only to the current connection, automatically deleted when the connection closes. This is purely a lab choice—**do not use an exclusive reply queue as a production business queue**.
 
-### 7.1. Chuẩn bị Maven
+### 7.1. Maven Setup
 
-Thêm dependency vào `pom.xml` của dự án Java hiện có:
+Add the dependency to your existing Java project's `pom.xml`:
 
 ```xml
 <dependency>
@@ -310,9 +310,9 @@ Thêm dependency vào `pom.xml` của dự án Java hiện có:
 </dependency>
 ```
 
-Phiên bản trên là **ví dụ**; dùng phiên bản phù hợp với ứng dụng và chính sách dependency của dự án.
+This version is an **example**; use a version aligned with your application and project dependency policy.
 
-### 7.2. Chương trình Java hoàn chỉnh
+### 7.2. Complete Java Program
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -338,15 +338,15 @@ public class BasicGetOneShotDemo {
         try (Connection connection = factory.newConnection("basic-get-demo");
              Channel channel = connection.createChannel()) {
 
-            // Lab: queue tạm do server đặt tên, chỉ connection này sở hữu.
-            // autoDelete=false vì chưa đăng ký consumer nào;
-            // exclusive=true bảo đảm queue bị xóa khi connection đóng.
+            // Lab: temporary server-named queue owned solely by this connection.
+            // autoDelete=false because no consumer is registered;
+            // exclusive=true ensures the queue is deleted when connection closes.
             String queueName = channel.queueDeclare(
                     "", false, true, false, null).getQueue();
 
             System.out.println("Temporary queue = " + queueName);
 
-            // Publish một event qua default exchange (routing key = tên queue).
+            // Publish an event via default exchange (routing key = queue name).
             String messageId = UUID.randomUUID().toString();
             AMQP.BasicProperties props =
                     new AMQP.BasicProperties.Builder()
@@ -363,7 +363,7 @@ public class BasicGetOneShotDemo {
                     json.getBytes(StandardCharsets.UTF_8));
             channel.waitForConfirmsOrDie(5_000);
 
-            // Lấy một lần, manual ack.
+            // Fetch once, manual ack.
             GetResponse response = channel.basicGet(queueName, false);
 
             if (response == null) {
@@ -382,8 +382,8 @@ public class BasicGetOneShotDemo {
                 System.out.println("Remaining Ready after get = "
                         + response.getMessageCount());
 
-                // Lab: xem như xử lý thành công.
-                // Production: validate + commit database trước khi ACK.
+                // Lab: treat as successful processing.
+                // Production: validate + commit database before ACK.
                 if (!receivedJson.contains("ORD-1001")) {
                     throw new IllegalArgumentException("Unexpected body");
                 }
@@ -391,22 +391,22 @@ public class BasicGetOneShotDemo {
                 channel.basicAck(deliveryTag, false);
                 System.out.println("ACK sent");
             } catch (Exception processingFailure) {
-                // Lab: trả lại queue. Production phải có retry hữu hạn.
+                // Lab: return to queue. Production must use bounded retries.
                 channel.basicNack(deliveryTag, false, true);
                 throw processingFailure;
             }
 
-            // Lời gọi thứ hai: queue đã rỗng nên trả về null ngay.
+            // Second call: queue is now empty so returns null immediately.
             GetResponse empty = channel.basicGet(queueName, false);
             System.out.println("Next basicGet empty? " + (empty == null));
         }
 
-        // Đóng connection làm queue exclusive tạm biến mất.
+        // Closing connection removes the temporary exclusive queue.
     }
 }
 ```
 
-**Kết quả mong đợi** (tên queue/message ID được tạo ngẫu nhiên):
+**Expected output** (queue name and message ID are generated randomly):
 
 ```text
 Temporary queue = amq.gen-...
@@ -417,19 +417,19 @@ ACK sent
 Next basicGet empty? true
 ```
 
-Trong ví dụ, publisher và receiver dùng chung một channel để trình diễn tối thiểu; hai thao tác được thực hiện tuần tự. Ở hệ thống thật, thường tách trách nhiệm publisher/consumer và quản lý channel riêng an toàn.
+In the example, the publisher and receiver share a single channel for minimal demonstration; the two operations execute sequentially. In real systems, publisher and consumer responsibilities are typically separated and channels are managed safely apart.
 
-**Vì sao dùng publisher confirms ở đây?** Để biết broker đã xử lý publish trước khi demo gọi get; nó không thay consumer ACK. Với queue lab non-durable, confirm **không biến queue/message thành bền vững**.
+**Why use publisher confirms here?** To know the broker processed the publish before the demo calls get; it does not replace consumer ACK. With a non-durable lab queue, confirms **do not make the queue/message durable**.
 
-### 7.3. Thử nghiệm manual ack và redelivery
+### 7.3. Experimenting with Manual Ack and Redelivery
 
-Thử thay đoạn `channel.basicAck(deliveryTag,false)` bằng:
+Try replacing `channel.basicAck(deliveryTag, false)` with:
 
 ```java
 channel.basicNack(deliveryTag, false, true);
 ```
 
-Sau đó gọi `basicGet` lại:
+Then call `basicGet` again:
 
 ```java
 GetResponse again = channel.basicGet(queueName, false);
@@ -441,25 +441,25 @@ if (again != null) {
 }
 ```
 
-Bạn có thể thấy message quay lại và cờ `redelivered`. Tuy nhiên, thứ tự/khả năng được cấp ngay phụ thuộc trạng thái queue và cạnh tranh delivery; không thiết kế code production dựa trên giả định “nack xong, lần get kế tiếp chắc chắn là cùng message”.
+You can observe the message returning and the `redelivered` flag. However, exact ordering/immediate availability depends on queue state and delivery contention; never design production code assuming "after nack, the very next get is guaranteed to return the exact same message".
 
-### 7.4. Thử nghiệm queue rỗng và không tồn tại
+### 7.4. Testing Empty and Nonexistent Queues
 
-- **Queue rỗng:** `basicGet(queueName,false)` trả về `null`.
-- **Queue không tồn tại:** gọi `basicGet("queue.that.does.not.exist",false)` có thể gây `NOT_FOUND (404)`, broker đóng channel.
-- **Không có consumer:** `list_queues consumers` có thể hiển thị `0` trong khi `basicGet` vẫn lấy được message vì nó **không đăng ký subscription**.
+- **Empty queue:** `basicGet(queueName, false)` returns `null`.
+- **Nonexistent queue:** calling `basicGet("queue.that.does.not.exist", false)` can cause `NOT_FOUND (404)`, and the broker closes the channel.
+- **No consumers:** `list_queues consumers` can display `0` while `basicGet` still retrieves messages because it **does not register a subscription**.
 
-Luôn dùng **channel mới** sau một channel-level protocol exception; đừng tiếp tục ack/get trên channel đã bị đóng.
+Always use a **new channel** after a channel-level protocol exception; do not continue calling ack/get on a closed channel.
 
-## 8. Polling có kiểm soát: nếu bắt buộc phải dùng `basic.get`
+## 8. Controlled Polling: If You Must Use `basic.get`
 
-Trong một số workload, ứng dụng chỉ muốn hỏi queue theo yêu cầu người dùng hoặc vào một mốc lịch định sẵn, không chạy consumer liên tục. Khi đó `basic.get` có thể phù hợp, nhưng phải có **giới hạn và điều kiện dừng**.
+In some workloads, an application only wants to check a queue on user demand or on a fixed schedule rather than running a continuous consumer. In that case `basic.get` may fit, provided it has **bounds and stopping conditions**.
 
-### 8.1. Mẫu polling có giới hạn
+### 8.1. Bounded Polling Pattern
 
 ```java
-// Mảnh code: giả định channel đã mở, queue tồn tại,
-// process(byte[]) thực hiện nghiệp vụ và có idempotency.
+// Code snippet: assumes channel is open, queue exists,
+// process(byte[]) executes business logic idempotently.
 int emptyChecks = 0;
 final int maxEmptyChecks = 8;
 long delayMillis = 200;
@@ -484,40 +484,40 @@ while (!Thread.currentThread().isInterrupted()
         process(item.getBody());
         channel.basicAck(tag, false);
     } catch (Exception problem) {
-        // Tránh lặp tức thời vô hạn với message lỗi:
-        // dùng DLX/retry scheduler phù hợp cho production.
+        // Avoid immediate infinite loops on failing messages:
+        // use an appropriate DLX/retry scheduler for production.
         channel.basicNack(tag, false, false);
     }
 }
 ```
 
-Mẫu này chỉ nhằm diễn giải **backoff và giới hạn số lần kiểm tra rỗng**. Nó chưa giải quyết đầy đủ chuyện xử lý timeout downstream, shutdown khi còn message Unacked, quản lý transaction, metrics, và quyết định đưa message vào DLX hay drop.
+This pattern only illustrates **backoff and limiting empty checks**. It does not solve downstream timeouts, shutdown with Unacked messages, transaction management, metrics, or deciding between DLX and dropping messages.
 
-**Điểm an toàn:** Nếu code dùng `basicNack(..., false, false)` nhưng queue **không có DLX**, message có thể bị loại bỏ. Chỉ dùng khi hệ thống đã chọn chiến lược xử lý lỗi phù hợp; không sao chép nguyên đoạn cho nghiệp vụ thanh toán.
+**Safety note:** If code calls `basicNack(..., false, false)` on a queue **without a DLX**, messages can be dropped. Use this only when the system has an explicit error-handling strategy; do not copy verbatim for payment processing.
 
-### 8.2. Poll theo lịch khác vòng lặp chạy mãi
+### 8.2. Scheduled Polling vs. Infinite Loops
 
-Có thể dùng một scheduled job:
+You can use a scheduled job:
 
 ```text
-Mỗi giờ một lần:
-    mở/kế thừa connection an toàn
-    lấy tối đa N message bằng basic.get
-    commit nghiệp vụ + ack từng message
-    kết thúc sau N lần hoặc K lần liên tục queue rỗng
+Once per hour:
+    open/reuse connection safely
+    fetch at most N messages using basic.get
+    commit business work + ack each message
+    stop after N items or K consecutive empty checks
 ```
 
-Cách này phù hợp tác vụ admin/batch **hữu hạn**. Không nên định kỳ tạo connection mới cho mỗi lần `basic.get`; nên dùng connection/channel được quản lý và tái sử dụng theo vòng đời ứng dụng.
+This suits **bounded** admin/batch tasks. Do not create a new connection on a schedule for every `basic.get`; manage and reuse connections/channels over the application lifecycle.
 
-### 8.3. Nếu cần chờ có message, đừng dùng vòng get nóng
+### 8.3. If You Need to Wait for Messages, Do Not Use a Tight Get Loop
 
-`basic.get` **không có tham số “chờ tối đa 10 giây cho tới khi có message mới” ở cấp AMQP request**. Lời gọi get kiểm tra hiện trạng và trả về kết quả.
+`basic.get` **has no "wait up to 10 seconds for a new message" parameter at the AMQP request level**. A get call checks current state and returns immediately.
 
-Muốn chờ message không tốn polling rỗng, chuyển sang **`basic.consume`** hoặc một API framework sử dụng consumer subscription để đợi. Với Spring AMQP, điều này cần lưu ý riêng ở mục tiếp theo.
+To wait for messages without empty polling overhead, switch to **`basic.consume`** or a framework API that uses a consumer subscription to wait. With Spring AMQP, see the dedicated notes in the next section.
 
-## 9. Thay bằng `basic.consume` cho xử lý liên tục
+## 9. Replacing with `basic.consume` for Continuous Processing
 
-### 9.1. Cách hoạt động
+### 9.1. How It Works
 
 ```mermaid
 sequenceDiagram
@@ -526,17 +526,17 @@ sequenceDiagram
     C->>B: basic.qos(prefetch=10)
     C->>B: basic.consume(queue, autoAck=false)
     B-->>C: basic.consume-ok (consumerTag)
-    loop Khi queue có message và consumer còn credit
+    loop While queue has messages and consumer has credit
         B-->>C: basic.deliver + body/properties
         C->>C: Validate, process, commit
         C->>B: basic.ack(deliveryTag)
     end
-    C->>B: basic.cancel (khi shutdown)
+    C->>B: basic.cancel (on shutdown)
 ```
 
-Một consumer subscription duy trì trạng thái trên broker để broker gửi delivery khi có message, không yêu cầu một `basic.get` mới cho từng message.
+A consumer subscription maintains state on the broker so the broker sends deliveries when messages arrive, without requiring a new `basic.get` for every message.
 
-### 9.2. Ví dụ Java callback consumer
+### 9.2. Java Callback Consumer Example
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -552,8 +552,8 @@ public class LongLivedConsumerDemo {
         Connection connection = factory.newConnection("billing-consumer");
         Channel channel = connection.createChannel();
 
-        // Giả định queue đã được provision và binding đúng.
-        // Prefetch có tác dụng với subscription này.
+        // Assumes queue is already provisioned and properly bound.
+        // Prefetch takes effect with this subscription.
         channel.basicQos(10);
 
         channel.basicConsume(
@@ -569,7 +569,7 @@ public class LongLivedConsumerDemo {
                         System.out.println("Process " + body);
                         channel.basicAck(tag, false);
                     } catch (Exception failure) {
-                        // Lỗi không phục hồi: có DLX thì dead-letter.
+                        // Unrecoverable error: dead-letters if DLX exists.
                         channel.basicNack(tag, false, false);
                     }
                 },
@@ -578,35 +578,35 @@ public class LongLivedConsumerDemo {
         );
 
         System.out.println("Listening for messages");
-        // Ứng dụng service giữ process chạy, quản lý shutdown riêng.
+        // Production service keeps process running and manages shutdown explicitly.
     }
 }
 ```
 
-Đây là ví dụ listener; trong production cần quản lý lifecycle của connection/channel, auto recovery, errors và shutdown hook. Consumer callback không phải transaction database; ack chỉ sau khi xử lý an toàn.
+This is a listener example; in production you must manage connection/channel lifecycle, automatic recovery, errors, and shutdown hooks. A consumer callback is not a database transaction; ack only after safe completion.
 
-### 9.3. Bảng so sánh quan trọng
+### 9.3. Key Comparison Table
 
-| Tiêu chí | `basic.get` | `basic.consume` |
+| Criterion | `basic.get` | `basic.consume` |
 | --- | --- | --- |
-| Mô hình | **Pull** / polling | **Push** / subscription lâu dài |
-| Mỗi lần gọi nhận | Tối đa **1 message** hoặc empty | Broker deliver nhiều message qua callback |
-| Khi queue rỗng | `get-empty` / Java `null` ngay | Consumer tiếp tục đăng ký, không phải hỏi liên tục |
-| Round trip per message | Có request riêng | Không cần get request cho từng delivery |
-| Consumer tag/subscription | **Không có** subscription | Có `consumerTag` và consumer lifecycle |
-| Số consumer trong queue metrics | `basic.get` không tạo consumer | Có consumer đang đăng ký |
-| Automatic/manual ack | Hỗ trợ cả hai | Hỗ trợ cả hai |
-| QoS prefetch | **Không có hiệu lực** | Có hiệu lực theo ngữ nghĩa RabbitMQ |
-| Latency khi message mới đến | Phụ thuộc lịch poll | Broker có thể push ngay khi consumer sẵn sàng |
-| Khả năng chịu tải lớn | Kém hiệu quả, nhất là queue rỗng | Tốt hơn với prefetch/concurrency phù hợp |
-| Khi nên dùng | Test, admin, batch hữu hạn, lấy một message theo yêu cầu | Worker/service xử lý liên tục |
-| Khi xử lý lỗi | Tự thiết kế retry/backoff | Callback/container hỗ trợ lifecycle; vẫn cần business retry |
+| Model | **Pull** / polling | **Push** / long-lived subscription |
+| Received per call | At most **1 message** or empty | Broker delivers many messages via callbacks |
+| When queue is empty | `get-empty` / Java `null` immediately | Consumer stays registered; no repeated polling needed |
+| Round trip per message | Dedicated request required | No get request per delivery |
+| Consumer tag / subscription | **No** subscription | Has `consumerTag` and consumer lifecycle |
+| Consumer count in queue metrics | `basic.get` creates no consumer | Shows registered consumers |
+| Automatic/manual ack | Both supported | Both supported |
+| QoS prefetch | **No effect** | Effective per RabbitMQ semantics |
+| Latency on new message | Depends on polling schedule | Broker can push immediately when consumer is ready |
+| High-load capability | Inefficient, especially on empty queues | Better with proper prefetch/concurrency |
+| When to use | Tests, admin tools, bounded batches, on-demand single fetch | Continuously processing workers/services |
+| Error handling | Custom retry/backoff required | Callbacks/containers support lifecycle; still need business retry |
 
-**Không phải `basic.consume` luôn nhanh hơn mọi tình huống**: nếu tác vụ chỉ chạy một lần rất hiếm và cần lấy đúng một message, tạo consumer lâu dài có thể không cần thiết. Nhưng với service hoạt động liên tục, lựa chọn mặc định tốt hơn là subscription.
+**`basic.consume` is not always faster in every scenario**: if a task runs very rarely and only needs to fetch one exact message, creating a long-lived consumer may be unnecessary. For continuously running services, however, a subscription is the better default.
 
-## 10. Spring AMQP: `RabbitTemplate.receive` có giống `basic.get` không?
+## 10. Spring AMQP: Is `RabbitTemplate.receive` Like `basic.get`?
 
-Spring AMQP có `AmqpTemplate` / `RabbitTemplate` hỗ trợ nhận từng message:
+Spring AMQP provides `AmqpTemplate` / `RabbitTemplate` for receiving individual messages:
 
 ```java
 import org.springframework.amqp.core.Message;
@@ -622,7 +622,7 @@ public class SpringOneShotReader {
     public void checkOnce() {
         Message message = rabbitTemplate.receive("billing.orders.q");
         if (message == null) {
-            System.out.println("Không có message sẵn sàng");
+            System.out.println("No message ready");
             return;
         }
 
@@ -631,27 +631,27 @@ public class SpringOneShotReader {
 }
 ```
 
-Khi **receive timeout bằng 0** (mặc định), việc nhận một message được thực hiện kiểu **polling không chờ**, tương ứng với ý nghĩa `basic.get`: queue rỗng → trả về `null`. Nhưng có một **chi tiết quan trọng khi đặt timeout dương**.
+When the **receive timeout is 0** (the default), receiving one message performs **non-blocking polling**, matching `basic.get` semantics: empty queue → returns `null`. However, there is an **important detail when setting a positive timeout**.
 
-### 10.1. `receive(timeout)` không chỉ là `basic.get` lặp lại
+### 10.1. `receive(timeout)` Is Not Just Repeated `basic.get`
 
-Trong Spring AMQP hiện đại, `RabbitTemplate.receive(queueName, timeoutMillis)` hoặc `receiveTimeout` dương cho phép **chờ message trong một khoảng thời gian**. Spring sử dụng **consumer tạm thời** để chờ, thay vì gửi liên tục các lệnh `basic.get`.
+In modern Spring AMQP, `RabbitTemplate.receive(queueName, timeoutMillis)` or a positive `receiveTimeout` allows **waiting for a message for a period of time**. Spring uses a **temporary consumer** to wait instead of repeatedly sending `basic.get` commands.
 
-Ví dụ:
+Example:
 
 ```java
 Message message = rabbitTemplate.receive(
         "billing.orders.q",
-        2_000L); // Chờ tối đa khoảng 2 giây.
+        2_000L); // Wait up to ~2 seconds.
 
 if (message == null) {
     System.out.println("Timeout without message");
 }
 ```
 
-**Vì sao không dùng cách này làm worker thông lượng cao?** Spring documentation lưu ý việc nhận có timeout dương có thể tạo một consumer mới **cho mỗi lần nhận**, nên không phù hợp cho workload có tần suất cao. Với một service cần xử lý liên tục, dùng `@RabbitListener` hoặc listener container lâu dài.
+**Why not use this for a high-throughput worker?** Spring documentation notes that receiving with a positive timeout can create a new consumer **for each receive call**, making it unsuitable for high-frequency workloads. For a continuously processing service, use `@RabbitListener` or a long-lived listener container.
 
-### 10.2. `receiveAndConvert` và ranh giới ack
+### 10.2. `receiveAndConvert` and the Ack Boundary
 
 ```java
 Object payload = rabbitTemplate.receiveAndConvert(
@@ -662,11 +662,11 @@ if (payload != null) {
 }
 ```
 
-`receiveAndConvert` áp dụng `MessageConverter` đã được cấu hình và trả về object; phải hiểu content type/schema và rủi ro deserialize.
+`receiveAndConvert` applies the configured `MessageConverter` and returns an object; you must understand the content type/schema and deserialization risks.
 
-**Đừng nhầm `RabbitTemplate.receive` với `Channel.basicGet(..., false)`.** RabbitTemplate quản lý channel, acknowledgment và transaction theo cấu hình template; API `receive` không trao cho bạn một delivery tag/channel lâu dài để gọi `basicAck` sau một database transaction bất kỳ. Nếu nghiệp vụ cần **manual ack chính xác sau commit**, hãy dùng RabbitMQ Java client với `basicGet(queue,false)` được quản lý đầy đủ, hoặc tốt hơn là Spring listener container với `AcknowledgeMode.MANUAL`/`AUTO` phù hợp.
+**Do not confuse `RabbitTemplate.receive` with `Channel.basicGet(..., false)`.** `RabbitTemplate` manages channels, acknowledgements, and transactions per template configuration; the `receive` API does not hand you a long-lived delivery tag/channel to call `basicAck` after an arbitrary database transaction. If business logic needs **exact manual ack after commit**, use the RabbitMQ Java client with properly managed `basicGet(queue, false)` or, better yet, a Spring listener container with `AcknowledgeMode.MANUAL`/`AUTO` as appropriate.
 
-### 10.3. Spring `@RabbitListener` cho consumer lâu dài
+### 10.3. Spring `@RabbitListener` for Long-Lived Consumers
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -676,32 +676,32 @@ import org.springframework.stereotype.Component;
 public class BillingOrderListener {
     @RabbitListener(queues = "billing.orders.q")
     public void onMessage(String payload) {
-        // Validate, idempotency và commit nghiệp vụ.
+        // Validate, idempotency, and business commit.
         System.out.println("Processed " + payload);
     }
 }
 ```
 
-Listener container duy trì consumer và có thể cấu hình concurrency, prefetch, retry, requeue và ack mode. Spring `AcknowledgeMode.AUTO` thường có nghĩa container **ack sau khi listener hoàn thành thành công**, **không giống AMQP auto-ack** gửi delivery không cần application ack.
+The listener container maintains consumers and can configure concurrency, prefetch, retries, requeue, and ack modes. Spring `AcknowledgeMode.AUTO` typically means the container **acks after the listener completes successfully**, **unlike AMQP auto-ack**, which delivers without waiting for application ack.
 
-Nếu xử lý cần ranh giới transactional hoặc kết hợp database, hãy thiết kế rõ thứ tự commit và ack, không cho rằng một annotation bảo đảm exactly-once.
+If processing needs transactional boundaries or database integration, design commit and ack order explicitly; do not assume a single annotation guarantees exactly-once.
 
-## 11. Thiết kế một batch worker chạy theo yêu cầu
+## 11. Designing an On-Demand Batch Worker
 
-Giả sử một công cụ vận hành chỉ lấy **tối đa 20 message** để xử lý trong một lần chạy. Đây là nơi `basic.get` có thể sử dụng hợp lý nếu có kiểm soát.
+Suppose an operations tool only fetches **up to 20 messages** per run. This is where `basic.get` can be used appropriately if properly bounded.
 
-### Các quyết định trước khi viết code
+### Decisions Before Writing Code
 
-1. Queue đích phải **tồn tại** và quyền `read` đúng vhost.
-2. Lấy tối đa `N` message; dừng khi queue rỗng.
-3. Dùng `autoAck=false` nếu dữ liệu quan trọng.
-4. Mỗi message phải được **validate → ghi nghiệp vụ → ack**; lỗi xử lý theo DLX/retry.
-5. Có **timeout chung** cho job; không poll mãi nếu không có dữ liệu.
-6. Không dựa vào `GetResponse.messageCount` để quyết định chính xác số message cần lấy.
-7. Ghi log có `messageId`, thời gian xử lý, số ACK, reject, empty check.
-8. Không dùng một shared Channel đồng thời từ nhiều thread.
+1. The target queue must **exist** and the account must have `read` permission in the right vhost.
+2. Fetch at most `N` messages; stop when the queue is empty.
+3. Use `autoAck=false` for important data.
+4. Every message must follow **validate → business write → ack**; handle errors via DLX/retry.
+5. Set an **overall timeout** for the job; do not poll forever when no data exists.
+6. Do not rely on `GetResponse.messageCount` to determine the exact count of messages to fetch.
+7. Log `messageId`, processing time, ACK count, reject count, and empty checks.
+8. Never use a single shared `Channel` concurrently across multiple threads.
 
-### Pseudocode của batch hữu hạn
+### Bounded Batch Pseudocode
 
 ```text
 processed = 0
@@ -711,7 +711,7 @@ while processed < MAX_ITEMS and job_not_cancelled:
     response = basic.get(queue, noAck=false)
     if response is empty:
         empty += 1
-        stop this batch             # queue đang trống lúc kiểm tra
+        stop this batch             # queue is empty at check time
 
     try:
         validate_and_commit_business(response.body, response.messageId)
@@ -721,216 +721,216 @@ while processed < MAX_ITEMS and job_not_cancelled:
         basic.reject(response.deliveryTag, requeue=false)
     catch transient_error:
         schedule_retry_with_backoff()
-        # Chỉ ack original sau khi bản retry đã được gửi/lưu an toàn.
-        # Nếu không thể bảo toàn trạng thái, giữ error để có thể redeliver.
+        # Only ack original after retry copy is safely sent/persisted.
+        # If state cannot be preserved, keep error so redelivery can occur.
 ```
 
-Với nghiệp vụ quan trọng, một phương án thay thế là subscribe `basic.consume` với giới hạn concurrency và **đóng subscription sau khi nhận đủ N message**. Cách này vẫn phức tạp hơn một batch polling đơn giản, nhưng tránh round trip riêng cho mỗi message.
+For critical workflows, an alternative is subscribing via `basic.consume` with bounded concurrency and **closing the subscription after receiving N messages**. This is more complex than simple batch polling, yet avoids per-message round trips.
 
-**Không tạo/đóng TCP connection cho từng message.** Nếu phải poll, tái sử dụng connection/channel theo một phiên xử lý hữu hạn. Connection là tài nguyên tốn socket và handshake, channel nhẹ hơn nhưng cũng cần quản lý.
+**Do not create/close a TCP connection for every message.** If you must poll, reuse the connection/channel across a bounded processing session. Connections are expensive in sockets and handshakes; channels are lighter but still require proper lifecycle management.
 
-## 12. Thứ tự, cạnh tranh và độ tin cậy
+## 12. Ordering, Contention, and Reliability
 
-### 12.1. “FIFO” không bảo đảm business completion order
+### 12.1. "FIFO" Does Not Guarantee Business Completion Order
 
-RabbitMQ enqueue và cung cấp delivery theo thứ tự queue trong các điều kiện thông thường, nhưng các yếu tố sau làm thay đổi thứ tự thực tế quan sát được:
+RabbitMQ enqueues and delivers in queue order under normal conditions, but the following factors alter observed completion order:
 
-- Có nhiều consumers hoặc pollers trên cùng queue.
-- Một message chưa ack bị requeue sau lỗi.
-- Consumer xử lý chậm hơn consumer khác.
-- Queue dùng priority, TTL, DLX hoặc cơ chế cụ thể của loại queue.
-- Các message được publish từ nhiều channel/producer đồng thời.
+- Multiple consumers or pollers on the same queue.
+- An unacked message requeued after an error.
+- One consumer processing slower than another.
+- Queues using priorities, TTL, DLX, or queue-type-specific behaviors.
+- Messages published concurrently from multiple channels/producers.
 
-Vì vậy **`basic.get` không tự tạo ra thứ tự hoàn tất nghiệp vụ**. Một lời gọi lấy message A trước B không chứng minh A được commit DB trước B nếu việc xử lý chạy song song.
+Therefore **`basic.get` does not automatically enforce business completion order**. Fetching message A before B does not prove A commits to the DB before B if processing runs concurrently.
 
-Nếu yêu cầu bảo đảm thứ tự theo `orderId` hoặc aggregate, cần thiết kế partition/serialization, version/sequence và cách xử lý redelivery phù hợp.
+If ordering per `orderId` or aggregate is required, design partitioning/serialization, version/sequence checks, and proper redelivery handling.
 
-### 12.2. Trạng thái message Ready và Unacked
+### 12.2. Ready and Unacked Message States
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Ready: Publisher định tuyến vào queue
+    [*] --> Ready: Publisher routes to queue
     Ready --> Unacked: basic.get(autoAck=false)
     Unacked --> Done: basic.ack
     Unacked --> Ready: basic.nack(requeue=true)
-    Unacked --> Ready: Channel/connection mất trước ack
+    Unacked --> Ready: Channel/connection lost before ack
     Unacked --> DeadLetter: basic.nack(requeue=false) + DLX
-    Unacked --> Discarded: basic.nack(requeue=false) không có tuyến DLX
-    Ready --> Discarded: TTL hoặc policy khác (tùy cấu hình)
+    Unacked --> Discarded: basic.nack(requeue=false) without DLX route
+    Ready --> Discarded: TTL or other policy (per config)
 ```
 
-Trong trường hợp `autoAck=true`, broker coi delivery được xác nhận ngay theo chế độ automatic ack, nên không có bước ứng dụng gửi `basicAck`. Với manual ack, các trạng thái có thể được quan sát qua metrics queue.
+When `autoAck=true`, the broker considers the delivery acknowledged immediately under automatic ack mode, so there is no step where the application sends `basicAck`. With manual ack, these states can be observed through queue metrics.
 
-### 12.3. At-least-once đòi consumer idempotent
+### 12.3. At-Least-Once Demands Idempotent Consumers
 
-Một kịch bản:
+A scenario:
 
 ```text
-T1: Worker basic.get(autoAck=false), nhận messageId=evt-1001.
-T2: Worker ghi DB thành công.
-T3: Network mất trước khi broker nhận basic.ack.
-T4: Broker đóng channel, requeue message chưa ack.
-T5: Worker/instance khác basic.get và nhận lại evt-1001.
+T1: Worker calls basic.get(autoAck=false), receives messageId=evt-1001.
+T2: Worker writes to DB successfully.
+T3: Network drops before broker receives basic.ack.
+T4: Broker closes channel, requeues unacked message.
+T5: Another worker/instance calls basic.get and receives evt-1001 again.
 ```
 
-Nếu không idempotent, worker có thể ghi hóa đơn hai lần. Cách xử lý thực tế thường dùng unique constraint hoặc bảng processed-events theo `messageId`/business key trong **cùng transaction dữ liệu**. Khi thấy event đã xử lý, worker có thể ack mà không chạy lại side effect.
+Without idempotency, the worker might record the invoice twice. Practical solutions typically use a unique constraint or a processed-events table keyed by `messageId`/business key inside the **same data transaction**. Seeing that the event was already processed, the worker can ack without repeating side effects.
 
-### 12.4. Quorum queue, backpressure và lỗi hệ thống
+### 12.4. Quorum Queues, Backpressure, and System Failures
 
-Khi queue là quorum queue, broker còn xử lý replication, leader election và delivery-limit. Lấy message bằng `basic.get` không thay các tính chất này và **không né được** resource alarms/disk limits.
+With quorum queues, the broker also handles replication, leader election, and delivery limits. Fetching via `basic.get` does not alter these properties and **cannot bypass** resource alarms or disk limits.
 
-- Publisher confirm cho biết broker đã xử lý publish theo ngữ nghĩa xác nhận; không thay consumer ack.
-- Nếu disk/memory alarm, publish có thể bị block và backlog tăng.
-- Quorum queue cần đủ node/majority để hoạt động đúng; polling không giúp failover nhanh hơn.
-- Consumer xử lý chậm cần giới hạn inflight, metrics và chính sách retry, không tăng số vòng polling vô hạn.
-- Các delivery requeued hoặc dead-lettered cần được đo, nhất là message độc hại hoặc quá số lần retry.
+- Publisher confirms indicate the broker processed the publish per confirm semantics; they do not replace consumer acks.
+- Under disk/memory alarms, publishing can block and backlogs grow.
+- Quorum queues need a node majority to operate properly; polling does not speed up failover.
+- Slow consumers require bounded in-flight work, metrics, and retry policies—not infinite polling loops.
+- Requeued or dead-lettered deliveries must be measured, especially poison messages or those exceeding retry limits.
 
-## 13. Quan sát `basic.get` trên RabbitMQ
+## 13. Observing `basic.get` in RabbitMQ
 
-RabbitMQ Management UI và Prometheus/management metrics có thể cho thấy dấu hiệu ứng dụng polling, gồm số lần get thành công/rỗng và mức độ giao nhận. Tên metric cụ thể có thể thay đổi theo phiên bản/plugin; hãy đối chiếu dashboard và tài liệu của cluster đang chạy.
+RabbitMQ Management UI and Prometheus/management metrics can reveal polling behavior, including successful/empty get counts and delivery rates. Exact metric names vary by version/plugin; check your cluster's dashboards and documentation.
 
-### 13.1. Các lệnh kiểm tra cơ bản
+### 13.1. Basic Inspection Commands
 
-Nếu đang có quyền quản trị RabbitMQ:
+If you have RabbitMQ administrative access:
 
 ```bash
-# Message sẵn sàng và đang chờ ACK.
+# Ready messages and messages waiting for ACK.
 rabbitmqctl list_queues -p / \
   name messages_ready messages_unacknowledged consumers
 
-# Quan sát số channel, consumer, Unacked theo connection/channel.
+# Inspect channel counts, consumers, and Unacked per connection/channel.
 rabbitmqctl list_channels \
   connection number consumer_count messages_unacknowledged
 ```
 
-Nếu dùng Docker Compose với service `rabbitmq`:
+If using Docker Compose with service `rabbitmq`:
 
 ```bash
 docker compose exec rabbitmq rabbitmqctl list_queues -p / \
   name messages_ready messages_unacknowledged consumers
 ```
 
-Trong Management UI, mục **Queues and Streams** thể hiện Ready/Unacked, consumers và rates tùy phiên bản. Một queue có **consumer count = 0** vẫn có thể có message bị lấy bằng `basic.get`, bởi get **không tạo consumer đăng ký dài hạn**.
+In the Management UI, **Queues and Streams** shows Ready/Unacked, consumers, and rates depending on version. A queue with **consumer count = 0** can still have messages consumed via `basic.get`, because get **does not create a long-lived consumer subscription**.
 
-### 13.2. Các chỉ số đáng theo dõi
+### 13.2. Metrics Worth Monitoring
 
-| Chỉ số | Ý nghĩa | Dấu hiệu |
+| Metric | Meaning | Signal |
 | --- | --- | --- |
-| `messages_ready` | Message chưa được giao/lấy | Tăng liên tục → worker không theo kịp |
-| `messages_unacknowledged` | Message đã giao nhưng chưa ACK | Tăng → worker giữ nhiều inflight, có thể kẹt |
-| Consumer count | Số subscription đang đăng ký | Có thể bằng 0 với `basic.get` |
-| Get rate, get-empty rate | Tần suất lấy được/rỗng | Empty rate cao → busy polling lãng phí |
-| Redelivery rate | Message được giao lại | Cao → crash, nack/requeue loop hoặc lỗi nghiệp vụ |
-| CPU, network, channel/connection count | Chi phí hạ tầng | Tăng khi tạo nhiều pollers |
-| End-to-end latency | Từ event phát tới khi nghiệp vụ hoàn tất | Có thể cao vì chu kỳ poll |
-| DLQ / retries | Message lỗi hoặc hết hạn | Cần owner và quy trình xử lý |
+| `messages_ready` | Messages not yet delivered/fetched | Continuously rising → workers cannot keep up |
+| `messages_unacknowledged` | Messages delivered but not yet ACKed | Rising → workers holding many in-flight, possibly stuck |
+| Consumer count | Active registered subscriptions | May be 0 with `basic.get` |
+| Get rate, get-empty rate | Frequency of successful/empty gets | High empty rate → wasteful busy polling |
+| Redelivery rate | Messages redelivered | High → crashes, nack/requeue loops, or business errors |
+| CPU, network, channel/connection count | Infrastructure cost | Rises when spawning many pollers |
+| End-to-end latency | From event publish to business completion | Can be high due to polling intervals |
+| DLQ / retries | Failed or expired messages | Needs an owner and remediation process |
 
-### 13.3. Management UI “Get messages” chỉ dành cho kiểm tra có chủ đích
+### 13.3. Management UI "Get messages" Is Only for Intentional Inspection
 
-RabbitMQ Management UI có chức năng lấy message thủ công. Nó có thể dùng cơ chế pull và có lựa chọn ack/requeue. Không coi đây là công cụ xem dữ liệu **chỉ đọc, không tác động**, vì thao tác get có thể làm thay đổi trạng thái delivery, thậm chí loại message nếu chọn chế độ ack không phù hợp.
+The RabbitMQ Management UI has a manual "Get messages" feature. It can use pull mechanics with ack/requeue options. Do not treat it as a **read-only, zero-impact** viewer, because fetching messages can alter delivery state and even remove messages if an inappropriate ack mode is selected.
 
-Đối với dữ liệu production, hãy ưu tiên dashboard/metrics hoặc công cụ inspect có quy trình bảo toàn message, tránh “Get messages” tùy tiện khi queue chứa đơn hàng/thanh toán.
+For production data, prefer dashboards/metrics or message-preserving inspection tools, and avoid casual use of "Get messages" on queues holding orders or payments.
 
-## 14. Các lỗi thường gặp
+## 14. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `basicGet` luôn trả về `null` | Queue thực sự rỗng, message đang Unacked, consumer khác đã lấy, hoặc sai queue/vhost | Xem Ready/Unacked, consumers, bindings và vhost |
-| `basicGet` trả về `null` dù sắp có publish | Get **không đợi** message tương lai | Dùng `basic.consume` hoặc poll có lịch/backoff |
-| CPU/network tăng khi queue rỗng | Vòng `while(true) basicGet` không delay | Ngừng busy polling, dùng consumer lâu dài |
-| Đặt `basicQos(1)` nhưng vẫn giữ nhiều get Unacked | Prefetch **không áp dụng** cho get | Tự giới hạn inflight hoặc dùng `basic.consume` |
-| Message bị mất sau crash | `autoAck=true` hoặc ack trước commit | Manual ack sau commit và idempotency |
-| Message xuất hiện lại sau khi DB đã commit | Ack không tới broker, message được requeue | Dedupe bằng event ID/unique constraint |
-| `PRECONDITION_FAILED - unknown delivery tag` | Ack/nack sai channel, lặp tag hoặc ack hai lần | Dùng đúng channel/tag mỗi delivery, không lưu tag xuyên reconnect |
-| `NOT_FOUND (404)` | Queue không tồn tại hoặc sai vhost | Provision queue, dùng đúng tên/vhost; tạo channel mới sau lỗi |
-| Nack requeue lặp lại liên tục | Poison message hoặc downstream luôn lỗi | Backoff, retry hữu hạn, DLX/DLQ và cảnh báo |
-| `getMessageCount()` tăng/giảm bất ngờ | Publisher và consumer chạy đồng thời; snapshot không ổn định | Không dùng count làm khóa điều khiển chính |
-| Hàng đợi có Ready lớn nhưng worker lấy quá chậm | Một request–response cho mỗi get, round-trip latency | Chuyển sang `basic.consume` và tune concurrency/prefetch |
-| Spring `receive(timeout)` gây tải tài nguyên | Consumer tạm mỗi lần receive có timeout dương | Dùng listener container lâu dài |
-| Queue còn message nhưng `consumers=0` | Chương trình chỉ dùng pull API hoặc consumer bị ngắt | Xem get rate, đánh giá có nên tạo subscription |
-| Consumer nhận nhầm message ở môi trường khác | Vhost/queue naming hoặc credential cấu hình sai | Kiểm tra topology và quyền read trong đúng vhost |
+| `basicGet` always returns `null` | Queue genuinely empty, messages are Unacked, another consumer fetched them, or wrong queue/vhost | Check Ready/Unacked, consumers, bindings, and vhost |
+| `basicGet` returns `null` right before a publish | Get **does not wait** for future messages | Use `basic.consume` or scheduled/backoff polling |
+| CPU/network spike when queue is empty | `while(true) basicGet` loop without delay | Stop busy polling; use a long-lived consumer |
+| Set `basicQos(1)` yet still hold many Unacked gets | Prefetch **does not apply** to get | Self-limit in-flight work or use `basic.consume` |
+| Messages lost after crash | `autoAck=true` or acking before commit | Use manual ack after commit and idempotency |
+| Message reappears after DB commit | Ack never reached broker; message requeued | Deduplicate using event ID/unique constraint |
+| `PRECONDITION_FAILED - unknown delivery tag` | Ack/nack on wrong channel, stale tag, or double-ack | Use the right channel/tag per delivery; never persist tags across reconnects |
+| `NOT_FOUND (404)` | Queue does not exist or wrong vhost | Provision queue, check name/vhost; open new channel after error |
+| Continuous nack requeue loops | Poison message or downstream always failing | Backoff, bounded retries, DLX/DLQ, and alerts |
+| `getMessageCount()` jumps unexpectedly | Concurrent publishers and consumers; unstable snapshot | Do not use count as primary control flow |
+| Large Ready backlog while worker fetches slowly | One request–response per get, round-trip latency | Switch to `basic.consume` and tune concurrency/prefetch |
+| Spring `receive(timeout)` causes resource load | Temporary consumer per positive-timeout receive | Use a long-lived listener container |
+| Queue has messages but `consumers=0` | App only uses pull API or consumers disconnected | Check get rate; evaluate switching to a subscription |
+| Consumer receives messages from another environment | Misconfigured vhost/queue naming or credentials | Verify topology and read permissions in the right vhost |
 
-## 15. Bài tập tình huống có đáp án
+## 15. Scenario-Based Exercises with Answers
 
-**Câu 1.** Worker gọi `basicGet(queue,false)` một lần vào 10:00:00, queue rỗng. Publisher gửi message vào 10:00:01. Lời gọi get lúc 10:00:00 có tự chờ và nhận message không?
+**Q1.** A worker calls `basicGet(queue, false)` once at 10:00:00 when the queue is empty. A publisher sends a message at 10:00:01. Will the 10:00:00 get call automatically wait and receive that message?
 
-**Đáp án:** Không. Nó đã nhận `get-empty`/`null`; worker phải gọi tiếp hoặc dùng consumer subscription.
+**A:** No. It already returned `get-empty`/`null`; the worker must call again or use a consumer subscription.
 
-**Câu 2.** Đã `basicQos(1)` nhưng worker gọi liên tiếp 5 lần `basicGet(queue,false)` mà chưa ack. Điều gì có thể xảy ra?
+**Q2.** `basicQos(1)` is set, yet a worker calls `basicGet(queue, false)` 5 times in a row without acking. What can happen?
 
-**Đáp án:** Nếu queue có đủ message Ready, worker có thể nhận 5 delivery Unacked. Prefetch không giới hạn `basic.get`.
+**A:** If enough Ready messages exist in the queue, the worker can receive 5 Unacked deliveries. Prefetch does not restrict `basic.get`.
 
-**Câu 3.** Một queue có 100 message Ready nhưng `consumers=0`. Có thể Java client vẫn nhận message không?
+**Q3.** A queue has 100 Ready messages, yet `consumers=0`. Can a Java client still fetch messages?
 
-**Đáp án:** Có. `basic.get` không đăng ký consumer subscription, nên consumer count vẫn có thể bằng 0.
+**A:** Yes. `basic.get` does not register a consumer subscription, so consumer count can remain 0.
 
-**Câu 4.** Worker lấy message với `autoAck=true`, sau đó crash trước khi ghi database. RabbitMQ có tự giao lại không?
+**Q4.** A worker fetches a message with `autoAck=true` and crashes before writing to the database. Does RabbitMQ automatically redeliver it?
 
-**Đáp án:** Không theo cơ chế ACK thông thường, vì message đã được xem là acked khi giao. Dữ liệu quan trọng nên dùng manual ack.
+**A:** Not under normal ACK mechanisms, because the message was already marked acked at delivery. Critical data should use manual ack.
 
-**Câu 5.** Worker lấy message trên channel 1, sau đó cố ack bằng channel 2. Kết quả?
+**Q5.** A worker fetches a message on channel 1, then attempts to ack it on channel 2. What is the result?
 
-**Đáp án:** Sai phạm vi delivery tag, có thể gây `PRECONDITION_FAILED` và đóng channel. Ack trên chính channel đã nhận.
+**A:** Wrong delivery tag scope—likely `PRECONDITION_FAILED` and channel closure. Ack on the channel that received it.
 
-**Câu 6.** Một message đã được get, chưa ack, và worker mất connection. Điều gì xảy ra?
+**Q6.** A message is fetched, not yet acked, and the worker loses its connection. What happens?
 
-**Đáp án:** Khi broker phát hiện connection/channel mất, message Unacked thường được requeue để giao lại. Consumer khác cần chịu được redelivery.
+**A:** When the broker detects connection/channel loss, Unacked messages are typically requeued for redelivery. Other consumers must tolerate redelivery.
 
-**Câu 7.** `GetResponse.getMessageCount()` trả về `0`. Có phải job có thể kết luận sẽ không bao giờ có message mới?
+**Q7.** `GetResponse.getMessageCount()` returns `0`. Can the job conclude no new messages will ever arrive?
 
-**Đáp án:** Không. Đây chỉ là số Ready tại thời điểm phản hồi. Producer có thể publish thêm ngay sau đó.
+**A:** No. That is only the Ready count at response time. Producers can publish more immediately afterward.
 
-**Câu 8.** Trong một service xử lý hàng nghìn event mỗi phút, developer viết vòng `basicGet` cứ mỗi 10 ms. Có nên giữ thiết kế đó không?
+**Q8.** In a service processing thousands of events per minute, a developer writes a `basicGet` loop every 10 ms. Should this design be kept?
 
-**Đáp án:** Thường không. Vòng polling tốn round trip và request rỗng, không dùng được prefetch. Dùng `basic.consume` hoặc Spring `@RabbitListener` với concurrency/acks phù hợp.
+**A:** Usually no. Polling loops waste round trips and empty requests, and cannot use prefetch. Use `basic.consume` or Spring `@RabbitListener` with proper concurrency and acks.
 
-**Câu 9.** Consumer nhận dữ liệu JSON không hợp lệ và gọi `basicNack(tag,false,true)`, sau đó get lại ngay. Rủi ro?
+**Q9.** A consumer receives invalid JSON and calls `basicNack(tag, false, true)`, then immediately calls get again. What is the risk?
 
-**Đáp án:** Requeue loop, message độc hại được xử lý lặp mãi. Cần reject và DLX hoặc retry hữu hạn sau khi phân loại lỗi.
+**A:** A requeue loop, reprocessing the poison message indefinitely. Reject with DLX or use bounded retries after error classification.
 
-**Câu 10.** Spring `rabbitTemplate.receive("jobs.q", 2_000)` có bắt buộc gọi `basic.get` liên tục trong hai giây không?
+**Q10.** Does Spring `rabbitTemplate.receive("jobs.q", 2_000)` necessarily call `basic.get` repeatedly for two seconds?
 
-**Đáp án:** Không. Với timeout dương, Spring AMQP có thể tạo consumer tạm để chờ; nó khác pull API `basic.get` và cũng không nên dùng thành worker thông lượng cao.
+**A:** No. With a positive timeout, Spring AMQP can create a temporary consumer to wait; it differs from the `basic.get` pull API and should likewise not be used as a high-throughput worker.
 
-**Câu 11.** Worker `basic.get` nhận event A trước B, nhưng cho hai thread xử lý song song. Có chắc DB ghi A trước B không?
+**Q11.** A `basic.get` worker fetches event A before B, then hands them to two parallel threads. Is the DB guaranteed to write A before B?
 
-**Đáp án:** Không. Thứ tự nhận không đồng nghĩa thứ tự hoàn tất xử lý. Cần quản lý thứ tự theo aggregate hoặc tuần tự hóa nghiệp vụ khi cần.
+**A:** No. Fetch order does not mean processing completion order. Manage ordering per aggregate or serialize business execution when needed.
 
-**Câu 12.** Một batch admin chỉ cần lấy tối đa một message nếu hiện có, không cần chạy service liên tục. Có thể dùng `basic.get` không?
+**Q12.** An admin batch only needs to fetch at most one message if available right now, without running a continuous service. Can `basic.get` be used?
 
-**Đáp án:** Có. Đây là trường hợp phù hợp, miễn dùng ack đúng, có xử lý lỗi và không biến thành vòng polling nóng.
+**A:** Yes. This is a valid use case, provided acks are handled properly, errors are managed, and it is not turned into a hot polling loop.
 
-## 16. Checklist trước khi chọn cơ chế nhận message
+## 16. Checklist Before Choosing a Message Consumption Mechanism
 
-- **Nhu cầu thực:** lấy một lần theo yêu cầu, hay service xử lý liên tục?
-- **Độ trễ chấp nhận được:** chờ tới lần poll sau có phá SLA không?
-- **Đã hiểu `null`:** queue trống tại thời điểm get khác queue không tồn tại?
-- **Acknowledgement:** có dùng manual ack sau commit và idempotency cho message quan trọng?
-- **Delivery tags:** ack đúng channel, không ack hai lần?
-- **Prefetch:** có nhớ rằng `basic.qos` không áp dụng cho `basic.get`?
-- **Chi phí:** có đo get-empty rate, network/CPU và latency khi queue rỗng?
-- **Giới hạn inflight:** nếu dùng get, đã tự giới hạn số delivery Unacked chưa?
-- **Failure handling:** phân biệt lỗi tạm/vĩnh viễn, tránh requeue vô hạn, có DLX/DLQ?
-- **Topology:** queue đúng vhost, exchange/binding/routing đã được khai báo?
-- **Backpressure:** có quan sát Ready/Unacked, memory/disk alarms, quorum queue health?
-- **Spring AMQP:** đã phân biệt `receive()` không chờ, `receive(timeout>0)` và `@RabbitListener`?
-- **Bảo mật:** account có quyền `read` queue; credentials/TLS không được hardcode cho production?
-- **Shutdown/reconnect:** đóng connection/channel có kiểm soát, xử lý lại message chưa ack?
-- **Production:** nếu cần throughput và latency ổn định, ưu tiên consumer subscription dài hạn?
+- **Actual need:** one-off on-demand fetch, or continuous processing service?
+- **Acceptable latency:** will waiting until the next poll violate SLAs?
+- **Understand `null`:** is an empty queue at get time distinguished from a missing queue?
+- **Acknowledgement:** are manual ack after commit and idempotency used for critical messages?
+- **Delivery tags:** acking on the right channel, never double-acking?
+- **Prefetch:** remembered that `basic.qos` does not apply to `basic.get`?
+- **Overhead:** measured get-empty rate, network/CPU, and latency when the queue is empty?
+- **In-flight limit:** if using get, did you self-limit Unacked deliveries?
+- **Failure handling:** transient vs. permanent errors separated, no infinite requeues, DLX/DLQ in place?
+- **Topology:** right vhost, exchange/binding/routing declared?
+- **Backpressure:** monitoring Ready/Unacked, memory/disk alarms, quorum queue health?
+- **Spring AMQP:** distinguished non-waiting `receive()`, `receive(timeout>0)`, and `@RabbitListener`?
+- **Security:** account has queue `read` permission; credentials/TLS not hardcoded for production?
+- **Shutdown/reconnect:** closing connections/channels cleanly, handling unacked redelivery?
+- **Production:** if stable throughput and latency are needed, preferring long-lived consumer subscriptions?
 
-## 17. Tổng kết
+## 17. Summary
 
-**`basic.get` là API pull đồng bộ, mỗi lời gọi nhận tối đa một message hoặc kết quả rỗng ngay.** Nó hữu ích cho bài lab, công cụ quản trị và batch hữu hạn; thường **không phù hợp cho consumer production chạy liên tục** vì polling gây round trip, request rỗng, độ trễ và chi phí lớn.
+**`basic.get` is a synchronous pull API; each call receives at most one message or an immediate empty response.** It is useful for labs, admin tools, and bounded batches, and is usually **unsuitable for continuously running production consumers** because polling incurs round trips, empty requests, latency, and high overhead.
 
-Ba điểm quan trọng nhất:
+Three key takeaways:
 
-1. **`basic.get` không đăng ký consumer dài hạn:** queue có thể báo `consumers=0` nhưng client vẫn lấy được message.
-2. **Manual ack vẫn áp dụng, nhưng prefetch không áp dụng:** `basic.qos` không giới hạn số message lấy bằng `basic.get`; client phải tự quản lý delivery tag và inflight.
-3. **Chọn `basic.consume` cho xử lý liên tục:** broker đẩy delivery, hỗ trợ prefetch/concurrency, ít polling rỗng hơn và dễ quản lý tải qua Java callback hoặc Spring `@RabbitListener`.
+1. **`basic.get` does not register a long-lived consumer:** a queue may report `consumers=0` while clients still fetch messages.
+2. **Manual ack still applies, but prefetch does not:** `basic.qos` does not limit messages fetched via `basic.get`; the client must manage delivery tags and in-flight counts itself.
+3. **Choose `basic.consume` for continuous processing:** the broker pushes deliveries, supports prefetch/concurrency, avoids empty polling, and simplifies load management via Java callbacks or Spring `@RabbitListener`.
 
-Với hệ thống RabbitMQ đáng tin cậy, cách nhận message phải kết hợp đúng topology exchange/queue/binding, publisher confirms, consumer acknowledgements, idempotency, retry/DLX, quorum queue, giới hạn tải, bảo mật và giám sát. Không có một lệnh get đơn lẻ nào bảo đảm message đã được xử lý thành công end-to-end.
+For reliable RabbitMQ systems, message consumption must combine proper exchange/queue/binding topology, publisher confirms, consumer acknowledgements, idempotency, retry/DLX, quorum queues, load limits, security, and monitoring. No single `get` command guarantees end-to-end processing success.
 
-### Tài liệu tham khảo
+### References
 
 - [RabbitMQ — Consumers: Polling for Individual Messages](https://www.rabbitmq.com/docs/consumers)
 - [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms)

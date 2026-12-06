@@ -1,83 +1,83 @@
-# Kết hợp nhiều nguồn inventory và kiểm tra dữ liệu hợp nhất
+# Combining Multiple Inventory Sources and Verifying Merged Data
 
-## Mục tiêu bài học
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Hiểu cách Ansible xây dựng **một inventory hợp nhất** từ nhiều nguồn tĩnh, inventory plugin hoặc nguồn động.
-- Dùng nhiều tham số `-i` hoặc một thư mục inventory để tập hợp host, group và biến.
-- Phân biệt **hợp nhất host/group** với **ghi đè biến**, nhận biết ảnh hưởng của thứ tự nạp nguồn và mức ưu tiên host/group.
-- Dùng `ansible-inventory --graph`, `--host`, `--list` và `ansible --list-hosts` để kiểm tra dữ liệu trước khi chạy module.
-- Phát hiện trùng tên host, trùng địa chỉ kết nối, cấu hình đè nhau, thiếu group hoặc lỗi phân tích nguồn.
-- Viết một bước kiểm tra inventory chạy cục bộ bằng `ansible.builtin.assert`, có thể tích hợp vào quy trình CI/CD.
+- Understand how Ansible builds **one merged inventory** from multiple static sources, inventory plugins, or dynamic sources.
+- Use multiple `-i` arguments or an inventory directory to assemble hosts, groups, and variables.
+- Distinguish **host/group merging** from **variable overriding**, recognizing the effects of source load order and host/group precedence.
+- Use `ansible-inventory --graph`, `--host`, `--list`, and `ansible --list-hosts` to inspect data before running modules.
+- Detect duplicate host names, duplicate connection addresses, overlapping overrides, missing groups, or source parsing errors.
+- Write a local inventory validation step using `ansible.builtin.assert` that can integrate into a CI/CD pipeline.
 
-Bài học thuộc chương **Inventory** của module Ansible về tự động hóa cấu hình hạ tầng. Trong thực tế, danh sách máy cần quản lý có thể đến từ tệp tĩnh của đội vận hành, nguồn cloud động, tệp ghi đè dành cho môi trường và các nhóm được sinh từ metadata. Hợp nhất đúng các nguồn này là điều kiện để playbook, roles, collections và cơ chế kiểm tra trước khi thay đổi hoạt động nhất quán trên nhiều máy.
+This lesson belongs to the **Inventory** chapter of the Ansible infrastructure configuration automation module. In practice, the list of managed machines may come from an operations team's static file, a dynamic cloud source, environment override files, and metadata-generated groups. Merging these sources properly is essential so playbooks, roles, collections, and pre-change checks work consistently across many machines.
 
-## 1. Một lệnh Ansible có thể nhận nhiều nguồn inventory
+## 1. A Single Ansible Command Can Accept Multiple Inventory Sources
 
-**Inventory source** là một đầu vào mà Ansible có thể đọc để biết host, group và biến liên quan. Các loại phổ biến gồm:
+An **inventory source** is an input Ansible can read to learn about hosts, groups, and associated variables. Common types include:
 
-| Loại nguồn | Ví dụ | Phù hợp khi |
+| Source type | Example | Best suited when |
 | --- | --- | --- |
-| Tệp tĩnh INI | `inventory/on-prem` | Danh sách máy ít thay đổi, dễ duyệt thủ công |
-| Tệp tĩnh YAML | `inventory/20-overrides.yml` | Cần nhóm lồng nhau hoặc dữ liệu có kiểu rõ ràng |
-| Inventory plugin động | `amazon.aws.aws_ec2`, plugin OpenStack hoặc nền tảng khác | Máy ảo, instance thay đổi theo API của hệ thống |
-| Script inventory động | Chương trình tạo JSON inventory | Tích hợp cũ hoặc nguồn không có plugin phù hợp |
-| Thư mục chứa nhiều nguồn | `-i inventory/` | Muốn quản lý nhiều nguồn và thứ tự nạp trong một vị trí |
+| Static INI file | `inventory/on-prem` | Machine list changes infrequently and is easy to review manually |
+| Static YAML file | `inventory/20-overrides.yml` | Nested groups or explicitly typed data are needed |
+| Dynamic inventory plugin | `amazon.aws.aws_ec2`, OpenStack plugin, or another platform | VMs/instances change dynamically via system APIs |
+| Dynamic inventory script | Program outputting JSON inventory | Legacy integrations or sources lacking a suitable plugin |
+| Directory containing multiple sources | `-i inventory/` | Managing multiple sources and load order in a single location |
 
-Các cách chọn nguồn chính:
+Primary ways to select sources:
 
 ```bash
-# Nạp hai nguồn theo thứ tự chỉ định
+# Load two sources in the specified order
 ansible-inventory -i inventory/on-prem -i inventory/20-overrides.yml --list
 
-# Nạp các nguồn hợp lệ trong một thư mục inventory
+# Load valid sources inside an inventory directory
 ansible-inventory -i inventory/ --list
 
-# Dùng đúng cùng tập nguồn khi chạy playbook
+# Use the exact same source set when running a playbook
 ansible-playbook -i inventory/on-prem -i inventory/20-overrides.yml site.yml
 ```
 
-Cú pháp `-i` có thể lặp lại nhiều lần. Ansible không tạo ra nhiều phiên chạy tách biệt cho mỗi nguồn: nó xây dựng **một cấu trúc host/group chung** từ các nguồn được nạp.
+The `-i` option can be repeated multiple times. Ansible does not create separate execution runs per source: it constructs **one shared host/group structure** from all loaded sources.
 
 ```text
-Source A: máy on-prem, nhóm web     ─┐
-                                     │
-Source B: ghi đè host/group          ├──> Inventory hợp nhất
-                                     │    ├── Host: app01, app02, app03
-Source C: cloud/dynamic inventory   ─┘    ├── Group: web, monitored, ...
-                                          └── Biến hiệu lực trên từng host
-                                                        │
-                                                        v
-                                              Pattern, playbook, task
+Source A: on-prem machines, web group ─┐
+                                       │
+Source B: host/group overrides         ├──> Merged inventory
+                                       │    ├── Hosts: app01, app02, app03
+Source C: cloud/dynamic inventory     ─┘    ├── Groups: web, monitored, ...
+                                            └── Effective variables per host
+                                                          │
+                                                          v
+                                                Pattern, playbook, task
 ```
 
-Nguồn động chỉ là một ví dụ mở rộng ở sơ đồ; phần thực hành dưới đây dùng hai nguồn tĩnh để có thể tự kiểm tra mà không cần tài khoản cloud hay kết nối đến máy đích.
+The dynamic source is just an extension shown in the diagram; the hands-on sections below use two static sources so you can test locally without a cloud account or connecting to target machines.
 
-## 2. Ansible hợp nhất host, group và biến như thế nào?
+## 2. How Does Ansible Merge Hosts, Groups, and Variables?
 
-Cần phân biệt **danh tính inventory** với **địa chỉ kết nối**:
+Distinguish **inventory identity** from **connection address**:
 
-- **`inventory_hostname`** là tên định danh host trong inventory, ví dụ `app01`. Tên này dùng để hợp nhất các lần định nghĩa host.
-- **`ansible_host`** là địa chỉ hoặc DNS mà connection plugin dùng để kết nối, ví dụ `192.0.2.10`.
-- **Group** là tập hợp các host có cùng mục đích. Một host có thể nằm trong nhiều group và vẫn chỉ là **một host logic** trong inventory.
-- **Biến** có thể gắn với host hoặc group. Khi có xung đột, phải xét **cả nguồn nạp và độ ưu tiên của biến**.
+- **`inventory_hostname`** is the host identifier name in the inventory, e.g., `app01`. This name is used to merge host definitions.
+- **`ansible_host`** is the address or DNS name used by the connection plugin to connect, e.g., `192.0.2.10`.
+- **Group** is a collection of hosts sharing a purpose. A host can belong to multiple groups and still remain **one logical host** in the inventory.
+- **Variables** can be attached to hosts or groups. When conflicts occur, consider **both load source and variable precedence**.
 
-Ví dụ hai nguồn cùng định nghĩa `app01`: Ansible gộp về cùng host `app01`, có thể bổ sung group membership và cập nhật biến. Tuy nhiên, nếu nguồn thứ nhất gọi máy là `app01` còn nguồn thứ hai gọi cùng địa chỉ IP bằng tên `prod-web-01`, Ansible xem đó là **hai host inventory khác nhau**. Một playbook chọn `all` có thể chạy hai lần trên cùng máy vật lý.
+For example, if two sources both define `app01`, Ansible merges them into the same `app01` host, adding group memberships and updating variables. However, if the first source names a machine `app01` while the second source gives the same IP address the name `prod-web-01`, Ansible treats them as **two separate inventory hosts**. A playbook targeting `all` may run twice on the same physical machine.
 
-Những quy tắc chủ đạo:
+Key guiding rules:
 
-1. Host trùng **tên inventory** được hợp nhất, thay vì nhân thành hai host.
-2. Group cùng tên được hợp nhất; thành viên mới được bổ sung. Host có thể đồng thời là thành viên của nhiều group.
-3. Khi cùng một biến được định nghĩa **cùng mức ưu tiên**, nguồn được nạp sau thường ghi đè nguồn trước.
-4. Khi **khác mức ưu tiên**, biến host cao hơn biến group; group con cao hơn group cha và group `all`, bất kể định nghĩa nào đến sau.
-5. Giá trị mặc định được **thay thế** khi xung đột; đừng giả định hai dictionary tự động được merge sâu. Quy tắc variable precedence và cấu hình xử lý biến có thể tác động đến kết quả cuối.
+1. Hosts with the same **inventory name** are merged rather than duplicated into two hosts.
+2. Groups with the same name are merged; new members are added. A host can belong to multiple groups simultaneously.
+3. When the same variable is defined at the **same precedence level**, the source loaded later usually overrides the earlier source.
+4. Across **different precedence levels**, host variables rank higher than group variables; child groups rank higher than parent groups and the `all` group, regardless of which definition came later.
+5. Values are **replaced** by default on conflict; do not assume two dictionaries are automatically deep-merged. Variable precedence rules and variable-handling configuration can affect the final outcome.
 
-Đây là lý do chỉ nhìn thứ tự hai file chưa đủ. Hãy luôn xem **giá trị cuối cùng trên từng host** bằng `ansible-inventory`.
+This is why looking only at the order of two files is not enough. Always check the **final per-host values** with `ansible-inventory`.
 
-## 3. Thực hành với hai nguồn tĩnh hoàn chỉnh
+## 3. Hands-On with Two Complete Static Sources
 
-Giả sử đội vận hành có hai tệp cùng nằm dưới thư mục `inventory/`:
+Suppose the operations team has two files inside the `inventory/` directory:
 
 ```text
 project/
@@ -87,9 +87,9 @@ project/
 └── validate-inventory.yml
 ```
 
-Địa chỉ `192.0.2.0/24` và `198.51.100.0/24` là dải IP dành cho tài liệu; không phải máy thật có thể SSH tới. Tất cả thao tác kiểm tra dữ liệu bên dưới đều thực hiện **trước khi kết nối** máy đích.
+Addresses in `192.0.2.0/24` and `198.51.100.0/24` are reserved for documentation; they are not real machines you can SSH into. All data inspection commands below run **before connecting** to target machines.
 
-### 3.1. Nguồn thứ nhất: `inventory/10-base` (định dạng INI)
+### 3.1. First Source: `inventory/10-base` (INI Format)
 
 ```ini
 [web]
@@ -100,16 +100,16 @@ app02 ansible_host=192.0.2.11 ansible_user=deploy app_port=8081
 app_port=8080
 ```
 
-Nguồn này định nghĩa:
+This source defines:
 
-- Nhóm `web` có hai host `app01` và `app02`.
-- Cả hai kết nối bằng tài khoản `deploy`.
-- Port chung của nhóm là `8080`, nhưng `app02` có giá trị riêng tại cấp host là `8081`.
-- `app01` có `release_channel=stable`.
+- Group `web` with two hosts, `app01` and `app02`.
+- Both connect using the `deploy` account.
+- Group-wide port is `8080`, while `app02` has a host-level value of `8081`.
+- `app01` has `release_channel=stable`.
 
-Tên tệp `10-base` không có phần mở rộng nhưng chứa nội dung INI; Ansible có thể đọc qua inventory plugin INI. Việc dùng tên không có `.ini` còn giúp ví dụ hoạt động khi **nạp cả thư mục**, bởi một số phần mở rộng, bao gồm `.ini`, nằm trong danh sách mặc định bị bỏ qua khi quét thư mục inventory. Nếu dùng tệp `base.ini`, hãy chọn nó **trực tiếp bằng `-i base.ini`** hoặc kiểm tra cấu hình bỏ qua của dự án.
+The filename `10-base` has no extension but contains INI content; Ansible can read it via the INI inventory plugin. Omitting `.ini` also helps the example work when **loading the entire directory**, because certain extensions—including `.ini`—are on the default ignore list when scanning an inventory directory. If you use `base.ini`, pass it **directly with `-i base.ini`** or check the project's ignore configuration.
 
-### 3.2. Nguồn thứ hai: `inventory/20-overrides.yml`
+### 3.2. Second Source: `inventory/20-overrides.yml`
 
 ```yaml
 all:
@@ -130,16 +130,16 @@ all:
         app01:
 ```
 
-Nguồn thứ hai:
+The second source:
 
-- Định nghĩa thêm `app03` vào nhóm `web`.
-- Định nghĩa lại `app01` với `ansible_host` và `release_channel` mới.
-- Ghi đè biến **cấp nhóm `web`** từ `app_port=8080` sang `9090`.
-- Bổ sung `app01` vào nhóm `monitored` mà không làm mất thành viên `web` của host này.
+- Adds `app03` to the `web` group.
+- Redefines `app01` with a new `ansible_host` and `release_channel`.
+- Overrides the **`web` group-level** variable from `app_port=8080` to `9090`.
+- Adds `app01` to the `monitored` group without losing its `web` membership.
 
-Cú pháp YAML cần đúng thụt dòng. `app01:` dưới `monitored.hosts` là một host đã có, dù không khai báo biến mới tại vị trí đó.
+YAML syntax requires proper indentation. `app01:` under `monitored.hosts` refers to the existing host, even though no new variables are declared there.
 
-### 3.3. Nạp hai nguồn theo thứ tự
+### 3.3. Loading Both Sources in Order
 
 ```bash
 ansible-inventory \
@@ -148,37 +148,37 @@ ansible-inventory \
   --list --yaml
 ```
 
-Trình tự xử lý logic:
+Logical processing sequence:
 
 ```text
-Đọc 10-base                    Đọc 20-overrides.yml
-web: app01, app02       +       web: app01, app03
-app01 -> 192.0.2.10             app01 -> 198.51.100.10
-web.app_port = 8080             web.app_port = 9090
-app02.app_port = 8081           monitored: app01
+Read 10-base                   Read 20-overrides.yml
+web: app01, app02       +      web: app01, app03
+app01 -> 192.0.2.10            app01 -> 198.51.100.10
+web.app_port = 8080            web.app_port = 9090
+app02.app_port = 8081          monitored: app01
                 │
                 ▼
-Hợp nhất:
+Merged:
 - web:       app01, app02, app03
 - monitored: app01
 - app01.ansible_host = 198.51.100.10
 - app01.release_channel = canary
-- app01.app_port = 9090  (kế thừa biến group web)
-- app02.app_port = 8081  (biến host có ưu tiên cao hơn group)
-- app03.app_port = 9090  (kế thừa biến group web)
+- app01.app_port = 9090  (inherits web group var)
+- app02.app_port = 8081  (host var has higher precedence than group)
+- app03.app_port = 9090  (inherits web group var)
 ```
 
-Bảng kết quả cần đối chiếu:
+Result table to verify against:
 
-| Host | Group trực tiếp | `ansible_host` | `release_channel` | `app_port` |
+| Host | Direct groups | `ansible_host` | `release_channel` | `app_port` |
 | --- | --- | --- | --- | --- |
 | `app01` | `web`, `monitored` | `198.51.100.10` | `canary` | `9090` |
-| `app02` | `web` | `192.0.2.11` | Không đặt trong ví dụ | `8081` |
-| `app03` | `web` | `198.51.100.12` | Không đặt trong ví dụ | `9090` |
+| `app02` | `web` | `192.0.2.11` | Not set in example | `8081` |
+| `app03` | `web` | `198.51.100.12` | Not set in example | `9090` |
 
-Ở `app02`, giá trị `8081` vẫn thắng `9090` vì **biến host có độ ưu tiên cao hơn biến group**. Ở `app01`, biến `ansible_host` và `release_channel` được định nghĩa ở cùng cấp host trong hai nguồn, nên giá trị ở nguồn nạp sau thắng.
+On `app02`, `8081` still beats `9090` because **host variables take precedence over group variables**. On `app01`, `ansible_host` and `release_channel` are defined at the same host level in both sources, so the value from the source loaded later wins.
 
-**Thử đảo thứ tự:**
+**Try reversing the order:**
 
 ```bash
 ansible-inventory \
@@ -187,44 +187,44 @@ ansible-inventory \
   --host app01 --yaml
 ```
 
-Lúc này, các biến cùng cấp được định nghĩa sau trong `10-base` có thể đưa `ansible_host` của `app01` về `192.0.2.10` và `release_channel` về `stable`. Group `web` vẫn có ba host và `monitored` vẫn chứa `app01`. Port cấp group của `web` chuyển về `8080`, còn host `app02` vẫn có port riêng `8081`.
+Now, same-level variables defined later in `10-base` can revert `app01`'s `ansible_host` to `192.0.2.10` and `release_channel` to `stable`. The `web` group still has three hosts and `monitored` still contains `app01`. The `web` group-level port reverts to `8080`, while host `app02` still keeps its own port `8081`.
 
-**Kết luận thực hành:** Thứ tự nguồn có tác động đến biến cùng cấp. Đừng dùng việc đảo thứ tự nguồn như một cách chữa lỗi mà không biết biến đang xuất hiện ở host, group hay `group_vars`.
+**Practical takeaway:** Source order affects same-level variables. Do not use swapping source order as a quick fix without knowing whether a variable is defined at host, group, or `group_vars` level.
 
-## 4. Nạp nhiều nguồn từ một thư mục
+## 4. Loading Multiple Sources from a Directory
 
-Để dùng đúng cấu trúc ví dụ trên, chạy:
+Using the exact example structure above, run:
 
 ```bash
 ansible-inventory -i inventory/ --graph
 ansible-inventory -i inventory/ --host app01 --yaml
 ```
 
-Khi nạp một thư mục inventory, Ansible duyệt các nguồn hợp lệ theo thứ tự tên tệp. Với `10-base` rồi `20-overrides.yml`, thứ tự mặc định tương ứng với hai tùy chọn `-i` ở mục trước. Có thể đặt tiền tố `01-`, `02-`, `90-` để mô tả rõ chính sách thứ tự nạp. Cần nhớ:
+When loading an inventory directory, Ansible traverses valid sources in filename order. With `10-base` then `20-overrides.yml`, the default order matches the two `-i` options from the previous section. You can use numeric prefixes like `01-`, `02-`, `90-` to make load-order policy explicit. Keep in mind:
 
-- Không phải mọi file trong thư mục đều là nguồn hợp lệ: Ansible mặc định bỏ qua một số hậu tố như `.ini`, `.bak`, `.orig`, `.retry` và các tên bị cấu hình bỏ qua.
-- Với script inventory động, cần đủ quyền thực thi và định dạng đầu ra phù hợp. Với inventory plugin, tệp cấu hình và plugin cần hợp lệ.
-- Các thư mục `group_vars/` và `host_vars/` dưới thư mục inventory được xử lý theo cơ chế vars plugin, không phải những nguồn inventory độc lập thông thường.
-- Việc nạp thư mục có thể bị ảnh hưởng bởi cấu hình `ansible.cfg` và tập inventory plugin đang được bật.
+- Not every file in the directory is a valid source: Ansible ignores certain suffixes by default, such as `.ini`, `.bak`, `.orig`, `.retry`, and configured ignore patterns.
+- Dynamic inventory scripts require execute permissions and valid output formatting. Inventory plugins require valid configuration files and enabled plugins.
+- `group_vars/` and `host_vars/` directories inside an inventory directory are handled by the vars plugin mechanism, not as ordinary standalone inventory sources.
+- Directory loading can be affected by `ansible.cfg` settings and the set of enabled inventory plugins.
 
-Mẫu bố cục thực tế:
+Practical layout sample:
 
 ```text
 inventory/
-├── 10-on-prem            # INI tĩnh, không có đuôi .ini
-├── 20-cloud.aws_ec2.yml  # Ví dụ tên cấu hình plugin cloud; cần cấu hình thật
-├── 30-overrides.yml      # Các định nghĩa tĩnh bổ sung
+├── 10-on-prem            # Static INI, without .ini extension
+├── 20-cloud.aws_ec2.yml  # Example cloud plugin config name; needs real config
+├── 30-overrides.yml      # Additional static definitions
 ├── group_vars/
 │   └── web.yml
 └── host_vars/
     └── app01.yml
 ```
 
-Ở đây `20-cloud.aws_ec2.yml` chỉ minh họa kiểu nguồn, **không phải cấu hình plugin hoàn chỉnh**. Khi dùng cloud thực, phải cài collection tương ứng, cung cấp thông tin truy cập, bộ lọc vùng/tag và kiểm tra tên host sinh ra. Không dùng một nguồn động chưa kiểm chứng để chạy playbook thay đổi trạng thái.
+Here `20-cloud.aws_ec2.yml` merely illustrates the source type, **not a complete plugin configuration**. When using a real cloud environment, install the appropriate collection, configure credentials, region/tag filters, and verify generated host names. Never run state-changing playbooks against an unverified dynamic source.
 
-## 5. Đọc và kiểm tra inventory hợp nhất bằng CLI
+## 5. Reading and Inspecting Merged Inventory via CLI
 
-### 5.1. Xem cây group/host với `--graph`
+### 5.1. Viewing the Group/Host Tree with `--graph`
 
 ```bash
 ansible-inventory \
@@ -232,7 +232,7 @@ ansible-inventory \
   --graph
 ```
 
-Một phần cấu trúc mong đợi:
+Expected partial structure:
 
 ```text
 @all:
@@ -245,17 +245,17 @@ Một phần cấu trúc mong đợi:
   |  |--app01
 ```
 
-`app01` hiện dưới cả hai group là **hai lần hiển thị thành viên**, không phải hai lần định nghĩa host độc lập. Thứ tự dòng khi in cây có thể khác theo cách Ansible sắp xếp group; quan trọng là tập thành viên cuối cùng.
+`app01` appearing under both groups is **two membership displays**, not two independent host definitions. Line order when printing the tree may vary by how Ansible sorts groups; what matters is the final membership set.
 
-Xem thêm biến tại mỗi nhánh nếu phiên bản Ansible hỗ trợ:
+Also display variables on each branch if your Ansible version supports it:
 
 ```bash
 ansible-inventory -i inventory/ --graph --vars
 ```
 
-`--graph --vars` hữu ích để rà dữ liệu nhưng đầu ra có thể chứa biến nhạy cảm. Không chia sẻ toàn bộ log inventory ra ngoài nếu chưa kiểm tra nội dung.
+`--graph --vars` is useful for auditing data, though output can contain sensitive variables. Do not share full inventory logs externally without reviewing their contents.
 
-### 5.2. Xem một host đã gộp với `--host`
+### 5.2. Inspecting One Merged Host with `--host`
 
 ```bash
 ansible-inventory \
@@ -263,7 +263,7 @@ ansible-inventory \
   --host app01 --yaml
 ```
 
-Các giá trị quan trọng cần thấy trong kết quả:
+Key values to look for in the output:
 
 ```yaml
 ansible_host: 198.51.100.10
@@ -272,25 +272,25 @@ app_port: 9090
 release_channel: canary
 ```
 
-Đoạn trên là **trích các biến cần kiểm tra**, không nhất thiết là toàn bộ output. Nếu kết quả khác, đừng đoán từ hai tệp; kiểm tra tệp được nạp, thứ tự, `group_vars`/`host_vars` và biến ghi đè.
+The snippet above is an **excerpt of the variables to verify**, not necessarily the complete output. If results differ, do not guess from the two files; inspect which files were loaded, their order, `group_vars`/`host_vars`, and overrides.
 
-Kiểm tra giá trị ưu tiên theo cấp host:
+Verify host-level precedence:
 
 ```bash
 ansible-inventory -i inventory/ --host app02 --yaml
 ```
 
-Tại đây, `app02` phải giữ `app_port: 8081` (hoặc giá trị tương đương khi biểu diễn kiểu dữ liệu) vì có biến riêng ở cấp host.
+Here, `app02` must retain `app_port: 8081` (or the equivalent value in its data type representation) because it has a host-level variable.
 
-### 5.3. Xem toàn bộ dữ liệu với `--list`
+### 5.3. Viewing All Data with `--list`
 
 ```bash
 ansible-inventory -i inventory/ --list --yaml
 ```
 
-Dữ liệu thường chứa group, danh sách host và các biến hợp nhất, bao gồm phần metadata host khi ở định dạng JSON. Đây là cách kiểm tra **Ansible nhìn thấy gì** trước khi chạy một playbook. Không dùng `--export` làm nguồn xác minh cuối cùng, vì chế độ export được tối ưu cho xuất inventory và có thể không phản ánh đầy đủ quá trình Ansible đã xử lý.
+The data usually includes groups, host lists, and merged variables, including host metadata when in JSON format. This is how you check **what Ansible sees** before running a playbook. Do not use `--export` as the final verification source, as export mode is optimized for exporting inventory and may not reflect Ansible's complete processing.
 
-Nếu các biến được tính dựa trên vị trí playbook, có thể chỉ rõ ngữ cảnh:
+If variables are resolved relative to the playbook location, specify that context explicitly:
 
 ```bash
 ansible-inventory \
@@ -299,9 +299,9 @@ ansible-inventory \
   --host app01 --yaml
 ```
 
-`--playbook-dir` giúp `ansible-inventory` xác định đường dẫn tham chiếu cho những thành phần như `group_vars`/`host_vars`, vì bản thân lệnh này không mở playbook. Khi kiểm tra trước CI, dùng cùng môi trường thư mục, inventory và cấu hình với lượt chạy thực tế.
+`--playbook-dir` helps `ansible-inventory` determine reference paths for components like `group_vars`/`host_vars`, because the command itself does not open a playbook. When running pre-CI checks, use the same directory structure, inventory, and configuration as the actual run.
 
-### 5.4. Kiểm tra host pattern trước khi chạy task
+### 5.4. Checking Host Patterns Before Running Tasks
 
 ```bash
 ansible -i inventory/ web --list-hosts
@@ -309,26 +309,26 @@ ansible -i inventory/ monitored --list-hosts
 ansible -i inventory/ 'web:!monitored' --list-hosts
 ```
 
-Theo ví dụ:
+In this example:
 
-- Pattern `web` chọn `app01`, `app02`, `app03`.
-- Pattern `monitored` chỉ chọn `app01`.
-- Pattern `web:!monitored` chọn `app02` và `app03`.
+- Pattern `web` selects `app01`, `app02`, `app03`.
+- Pattern `monitored` selects only `app01`.
+- Pattern `web:!monitored` selects `app02` and `app03`.
 
-`--list-hosts` không chạy module trên máy đích; nó chỉ xác nhận tập host sẽ được chọn bởi pattern. Có thể dùng `--limit` để giới hạn thêm khi thực thi, nhưng giới hạn host **không làm thay đổi dữ liệu inventory đã hợp nhất**.
+`--list-hosts` does not run modules on target machines; it only confirms the host set that the pattern will select. You can use `--limit` to constrain execution further, though host limits **do not alter the merged inventory data**.
 
-## 6. Phân biệt thứ tự nạp nguồn và độ ưu tiên biến
+## 6. Distinguishing Source Load Order from Variable Precedence
 
-Bốn tình huống thường gặp:
+Four common scenarios:
 
-| Trường hợp | Kết quả dự kiến | Lý do |
+| Scenario | Expected outcome | Reason |
 | --- | --- | --- |
-| Hai nguồn đều đặt `app01.release_channel` tại cấp host | Giá trị ở nguồn nạp sau | Cùng một biến, cùng cấp |
-| Nguồn sau đặt `web.app_port=9090`, nguồn trước đặt `app02.app_port=8081` | `app02` vẫn dùng `8081` | Host cao hơn group |
-| Hai group ngang cấp cùng đặt biến cho một host | Phụ thuộc thứ tự ưu tiên group | Các group cùng cấp thường xử lý theo thứ tự tên; có thể điều chỉnh bằng `ansible_group_priority` |
-| Playbook khai báo biến ở `vars` hoặc `--extra-vars` ghi đè biến inventory | Có thể khác giá trị chỉ xem từ nguồn inventory | Variable precedence bao gồm các nguồn ngoài inventory |
+| Both sources set `app01.release_channel` at host level | Value from the source loaded later | Same variable, same level |
+| Later source sets `web.app_port=9090`, earlier source sets `app02.app_port=8081` | `app02` still uses `8081` | Host outranks group |
+| Two sibling groups both set a variable for a host | Depends on group priority order | Sibling groups are typically processed alphabetically by name; adjustable via `ansible_group_priority` |
+| Playbook declares variable in `vars` or `--extra-vars` overriding inventory var | May differ from value seen in inventory sources alone | Variable precedence includes non-inventory sources |
 
-Với các biến inventory, quy tắc khái quát từ thấp đến cao là:
+For inventory variables, the general order from lowest to highest is:
 
 ```text
 all group
@@ -337,29 +337,29 @@ all group
            < host
 ```
 
-Nếu một host nằm trong nhiều group **cùng cấp**, Ansible xử lý group theo thứ tự mặc định dựa trên tên; `ansible_group_priority` có thể điều chỉnh thứ tự ghi đè. Biến `ansible_group_priority` cần đặt trong **inventory source**, không đặt trong `group_vars/`, vì Ansible cần biết nó khi nạp các biến group.
+If a host belongs to multiple **sibling groups**, Ansible processes groups in a default name-based order; `ansible_group_priority` can adjust override order. The `ansible_group_priority` variable must be placed in the **inventory source**, not in `group_vars/`, because Ansible needs it while loading group variables.
 
-**Lưu ý về kiểu dữ liệu:** Inventory INI và YAML có cách diễn giải kiểu khác nhau. Giá trị cùng biểu diễn `8081` có thể là chuỗi hoặc số tùy vị trí khai báo trong INI; YAML có thể tạo số nguyên. Khi dùng điều kiện hoặc `assert`, chuyển kiểu có chủ đích, ví dụ `| int`, và tránh giả định kiểu khi pha trộn nguồn.
+**Data type note:** INI and YAML inventories interpret types differently. A value written as `8081` can be a string or integer depending on where it is declared in INI; YAML can produce an integer. When using conditions or `assert`, cast types intentionally, such as `| int`, and avoid assuming types when mixing sources.
 
-Trong playbook, các biến từ `role vars`, `task vars` hoặc `-e` cũng có độ ưu tiên riêng. Vì thế `ansible-inventory --host` thích hợp để kiểm tra **inventory sau hợp nhất**, còn giá trị **thực thi tại một task** phải được phân tích trong toàn bộ ngữ cảnh playbook.
+Inside a playbook, variables from `role vars`, `task vars`, or `-e` also have their own precedence. Therefore, `ansible-inventory --host` is suited for verifying the **merged inventory**, whereas **runtime values at a given task** must be analyzed in the full playbook context.
 
-Tài liệu chính thức: [How variables are merged](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_inventory.html#how-variables-are-merged) và [Variable precedence](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html#understanding-variable-precedence).
+Official docs: [How variables are merged](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_inventory.html#how-variables-are-merged) and [Variable precedence](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html#understanding-variable-precedence).
 
-## 7. Tạo bài kiểm tra tự động mà không SSH đến managed node
+## 7. Creating Automated Checks Without SSHing to Managed Nodes
 
-Khi có yêu cầu bảo đảm đúng dữ liệu inventory trước các bước cấu hình, ta có thể chạy playbook **trên control node**, kiểm tra host và biến thông qua `groups` và `hostvars`.
+When you need to guarantee valid inventory data before configuration steps, you can run a playbook **on the control node** checking hosts and variables via `groups` and `hostvars`.
 
-Tạo `validate-inventory.yml` bên cạnh thư mục `inventory/`:
+Create `validate-inventory.yml` next to the `inventory/` directory:
 
 ```yaml
 ---
-- name: Kiem tra inventory hop nhat tren control node
+- name: Validate merged inventory on control node
   hosts: localhost
   connection: local
   gather_facts: false
 
   tasks:
-    - name: Kiem tra group, host va bien quan trong
+    - name: Verify key groups, hosts, and variables
       ansible.builtin.assert:
         that:
           - "'web' in groups"
@@ -371,19 +371,19 @@ Tạo `validate-inventory.yml` bên cạnh thư mục `inventory/`:
           - "(hostvars['app01']['app_port'] | int) == 9090"
           - "(hostvars['app02']['app_port'] | int) == 8081"
           - "(hostvars['app03']['app_port'] | int) == 9090"
-        fail_msg: "Inventory hop nhat khong dung voi gia tri du kien."
-        success_msg: "Inventory hop nhat dat cac dieu kien kiem tra."
+        fail_msg: "Merged inventory does not match expected values."
+        success_msg: "Merged inventory passed validation checks."
 ```
 
-Chạy:
+Run:
 
 ```bash
 ansible-playbook -i inventory/ validate-inventory.yml
 ```
 
-Playbook này chỉ chọn `localhost` và chỉ sử dụng `ansible.builtin.assert` để đọc dữ liệu inventory. Nó **không SSH tới `app01`, `app02` hay `app03`**. Nhờ vậy, có thể dùng làm bước kiểm tra trước khi cho phép một pipeline chạy những playbook thay đổi cấu hình thực tế.
+This playbook targets only `localhost` and uses only `ansible.builtin.assert` to read inventory data. It **does not SSH to `app01`, `app02`, or `app03`**. As a result, it can serve as a validation gate before allowing a pipeline to run playbooks that make real configuration changes.
 
-Để chứng minh phép kiểm tra phát hiện lỗi, hãy thử đảo thứ tự hai `-i`:
+To prove the check catches mistakes, try reversing the order of the two `-i` flags:
 
 ```bash
 ansible-playbook \
@@ -392,124 +392,124 @@ ansible-playbook \
   validate-inventory.yml
 ```
 
-Điều kiện kiểm tra `ansible_host` và `release_channel` của `app01` lúc này sẽ không còn khớp mong đợi. Thử nghiệm này làm rõ **thứ tự nguồn ảnh hưởng đến dữ liệu hiệu lực** mà không làm thay đổi máy đích.
+The assertions for `app01`'s `ansible_host` and `release_channel` will now fail to match expectations. This experiment demonstrates that **source order affects effective data** without altering any target machine.
 
-**Phân biệt các mức kiểm tra:** Kiểm tra cấu trúc và biến chỉ xác nhận inventory đang được nạp như kỳ vọng. Nó không chứng minh SSH hoạt động, Python phù hợp, thông tin xác thực chính xác hoặc playbook cấu hình idempotent. Sau khi kiểm tra inventory, có thể chạy `ansible -i inventory/ web -m ansible.builtin.ping` trên máy thật được phép quản lý, rồi dùng `--check --diff` cho những tác vụ hỗ trợ chế độ kiểm tra.
+**Distinguishing check levels:** Structural and variable checks only confirm that the inventory is loaded as expected. They do not prove that SSH works, Python is compatible, credentials are accurate, or configuration playbooks are idempotent. After validating the inventory, you can run `ansible -i inventory/ web -m ansible.builtin.ping` on authorized real machines, then use `--check --diff` for tasks supporting check mode.
 
-## 8. Kết hợp inventory tĩnh và inventory động
+## 8. Combining Static and Dynamic Inventory
 
-Trong hạ tầng thực tế, source thứ nhất có thể là danh sách máy on-prem, còn source thứ hai là plugin truy vấn cloud hoặc CMDB. Ví dụ cách gọi khái quát:
+In real-world infrastructure, the first source may be an on-premises machine list, while the second source is a plugin querying cloud or CMDB. General invocation example:
 
 ```bash
-# cloud-config.aws_ec2.yml là cấu hình plugin có thật, đã được kiểm thử
+# cloud-config.aws_ec2.yml is a real, tested plugin configuration
 ansible-inventory \
   -i inventory/10-base \
   -i inventory/cloud-config.aws_ec2.yml \
   --graph
 ```
 
-Không phải tệp YAML nào cũng tự động trở thành nguồn động: tệp plugin cần khai báo `plugin: ...`, cấu hình theo schema của collection và có đủ quyền truy cập tới API. Cùng một source có thể được nạp ở các thời điểm khác nhau với tập máy khác nhau vì cloud/CMDB liên tục thay đổi.
+Not every YAML file automatically becomes a dynamic source: a plugin file must declare `plugin: ...`, follow the collection's schema, and have sufficient API permissions. The same source loaded at different times may return different machine sets because cloud/CMDB state changes continuously.
 
-Một số vấn đề cần kiểm tra thêm khi kết hợp nguồn động:
+Additional issues to check when combining dynamic sources:
 
-| Vấn đề | Tác động | Cách kiểm tra |
+| Issue | Impact | How to check |
 | --- | --- | --- |
-| Plugin không cài hoặc không được bật | Source bị bỏ qua hoặc không parse được | Đọc cảnh báo parser, kiểm tra collection và plugin được bật |
-| API không truy cập được hoặc thiếu quyền | Trả về inventory thiếu host, hoặc lỗi | Kiểm tra thông tin xác thực, bộ lọc và khả năng truy cập API |
-| Cache inventory còn dữ liệu cũ | Host đã xóa vẫn xuất hiện, hoặc host mới chưa hiện | Xem cấu hình cache; dùng tùy chọn làm mới cache mà plugin hỗ trợ |
-| Tên host động không ổn định | Một máy có thể hiện dưới tên khác giữa hai lần chạy | Chọn chiến lược định danh ổn định, nhất quán giữa các nguồn |
-| Host động và host tĩnh trùng tên | Biến có thể bị ghi đè | Kiểm tra `--host` và quyết định nguồn nào được quyền cung cấp biến quan trọng |
-| Hai tên khác nhau cùng `ansible_host` | Một máy vật lý xuất hiện hai lần | So sánh tên host và địa chỉ, hợp nhất hoặc loại trừ bằng bộ lọc hợp lý |
-| Group sinh tự động trùng group tĩnh | Thành viên và biến group được hợp nhất | Kiểm tra `--graph --vars` và precedence |
-| Dữ liệu có bí mật | Lệnh dump inventory có thể phơi bày thông tin nhạy cảm | Quản lý bí mật bằng Vault/secret manager; không đăng công khai output đầy đủ |
+| Plugin not installed or not enabled | Source is skipped or fails to parse | Read parser warnings, check installed collection and enabled plugins |
+| API unreachable or lacks permissions | Returns inventory missing hosts, or fails | Check credentials, filters, and API reachability |
+| Inventory cache holds stale data | Deleted hosts still appear, or new hosts are missing | Inspect cache config; use cache-refresh options supported by the plugin |
+| Unstable dynamic host names | One machine appears under different names across runs | Choose a stable naming strategy consistent across sources |
+| Dynamic and static hosts share a name | Variables may be overwritten | Inspect `--host` and decide which source owns critical variables |
+| Two different names share `ansible_host` | One physical machine appears twice | Compare host names and addresses, merge or exclude with appropriate filters |
+| Auto-generated group matches static group name | Members and group vars are merged | Inspect `--graph --vars` and precedence |
+| Data contains secrets | Inventory dump commands can expose sensitive info | Manage secrets via Vault/secret manager; do not publicly post full output |
 
-Tùy inventory plugin, khả năng làm mới cache khác nhau. `ansible-inventory --flush-cache` là tùy chọn CLI, nhưng kết quả còn phụ thuộc plugin và cấu hình cache đang dùng; không nên mặc định rằng mọi nguồn bên ngoài sẽ được cập nhật ngay lập tức chỉ nhờ một tùy chọn.
+Cache-refresh behavior varies by inventory plugin. `ansible-inventory --flush-cache` is a CLI option, yet the outcome still depends on the plugin and cache settings in use; do not assume every external source updates immediately from that flag alone.
 
-Nguồn tham khảo: [Working with dynamic inventory](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_dynamic_inventory.html) và [Inventory plugins](https://docs.ansible.com/projects/ansible/latest/plugins/inventory.html).
+References: [Working with dynamic inventory](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_dynamic_inventory.html) and [Inventory plugins](https://docs.ansible.com/projects/ansible/latest/plugins/inventory.html).
 
-## 9. Những lỗi thường gặp khi gộp inventory
+## 9. Common Errors When Merging Inventories
 
-### 9.1. Nguồn không được đọc nhưng lệnh vẫn tiếp tục
+### 9.1. Source Is Skipped Without Stopping the Command
 
-Triệu chứng: `--list` thiếu host hoặc group mà bạn chắc chắn đã khai báo.
+Symptom: `--list` is missing hosts or groups you are certain were declared.
 
-Hướng xử lý:
+Troubleshooting:
 
 ```bash
 ansible-inventory -i inventory/ --list -vvv
 ```
 
-Quan sát Ansible chọn parser/plugin nào và các cảnh báo parse. Một tình huống dễ gặp là tệp `*.ini` bị bỏ qua khi bạn truyền **thư mục** inventory, dù cùng tệp hoạt động khi truyền **trực tiếp** với `-i path/file.ini`. Kiểm tra phần mở rộng, cấu trúc YAML/INI, tên plugin và cấu hình ignore của dự án.
+Observe which parser/plugin Ansible selects and any parse warnings. A common case is `*.ini` files being ignored when you pass an inventory **directory**, even though the same file works when passed **directly** with `-i path/file.ini`. Check file extensions, YAML/INI syntax, plugin names, and project ignore configuration.
 
-### 9.2. Host trùng tên nhưng kết nối sai máy
+### 9.2. Duplicate Host Name Connects to the Wrong Machine
 
-Hai source cùng định nghĩa `app01` với hai `ansible_host` khác nhau. Ansible vẫn coi là một host và biến kết nối cuối cùng có thể không như bạn tưởng.
+Two sources both define `app01` with two different `ansible_host` values. Ansible still treats it as one host, and the final connection variable may not be what you expect.
 
-Hướng xử lý: chạy `ansible-inventory --host app01 --yaml`, xem nguồn nạp sau, rồi thống nhất quy tắc sở hữu `ansible_host`. Nếu cần tách staging và production, đặt tên inventory phân biệt như `staging-app01` và `prod-app01` hoặc bảo đảm các nguồn không vô tình dùng cùng tên cho hai máy khác nhau.
+Resolution: run `ansible-inventory --host app01 --yaml`, see which source loads later, and establish clear ownership rules for `ansible_host`. If you need to separate staging and production, use distinct inventory names such as `staging-app01` and `prod-app01` or ensure sources do not accidentally reuse the same name for two different machines.
 
-### 9.3. Một máy bị chạy hai lần
+### 9.3. One Machine Is Operated On Twice
 
-Hai nguồn khai báo `app01` và `prod-web-01` nhưng cùng `ansible_host=198.51.100.10`. Đây là **hai host inventory**, nên pattern `all` có thể chọn cả hai.
+Two sources declare `app01` and `prod-web-01` both with `ansible_host=198.51.100.10`. These are **two inventory hosts**, so the `all` pattern can select both.
 
-Hướng xử lý: dùng định danh host thống nhất và kiểm tra trùng địa chỉ kết nối trong dữ liệu hợp nhất. Lưu ý: đôi khi hai host cố ý trỏ cùng địa chỉ qua những port/container khác nhau; vì vậy phát hiện IP trùng cần kết hợp cả `ansible_port` và ngữ cảnh kết nối.
+Resolution: use consistent host identifiers and check for duplicate connection addresses in the merged data. Note: occasionally two hosts intentionally point to the same address via different ports/containers; thus detecting duplicate IPs should consider `ansible_port` and connection context too.
 
-### 9.4. Biến group tưởng ghi đè được biến host
+### 9.4. Expecting a Group Variable to Override a Host Variable
 
-Source B nạp sau đặt `web.app_port=9090`, nhưng `app02.app_port` trong source A vẫn là `8081`. Đây là hành vi **đúng theo variable precedence**, không phải lỗi nạp file.
+Source B loaded later sets `web.app_port=9090`, yet `app02.app_port` from source A remains `8081`. This is **expected variable precedence behavior**, not a file-loading bug.
 
-Hướng xử lý: quyết định port nên là biến group hay biến host. Nếu muốn áp dụng cùng port cho mọi máy, xóa hoặc điều chỉnh khai báo ở cấp host tại nguồn sở hữu nó; sau đó xác minh lại với `--host`.
+Resolution: decide whether the port should be a group variable or a host variable. To apply the same port to all machines, remove or update the host-level declaration in the owning source; then re-verify with `--host`.
 
-### 9.5. Có group trên một nguồn nhưng thành viên bị thiếu
+### 9.5. Group Exists in One Source Yet Members Are Missing
 
-Một số inventory parser bỏ nhóm rỗng khi xử lý từng nguồn. Nếu một nguồn chỉ khai báo group cha chứa một group con chưa xuất hiện trong chính nguồn đó, quá trình parse có thể thất bại hoặc nhóm không được giữ như mong muốn.
+Some inventory parsers drop empty groups when processing individual sources. If one source declares only a parent group containing a child group that has not appeared yet in that same source, parsing can fail or the group may not be retained as expected.
 
-Hướng xử lý: khai báo rõ quan hệ cần thiết trong một source hợp lệ, hoặc thêm định nghĩa group rỗng theo hướng dẫn của plugin đang dùng. Đừng giả định nguồn nạp sau sẽ tự sửa cấu trúc không hợp lệ của nguồn trước.
+Resolution: declare the required relationships cleanly within a valid source, or add empty group definitions according to the plugin's documentation. Do not assume a later source will automatically repair an invalid structure in an earlier source.
 
-### 9.6. Kết quả local khác với pipeline
+### 9.6. Local Results Differ from CI Pipeline
 
-Có thể CI dùng tệp `ansible.cfg` khác, collection khác, không có quyền cloud, hoặc không tải `group_vars` vì đường dẫn làm việc khác.
+CI may use a different `ansible.cfg`, different collections, lack cloud permissions, or fail to load `group_vars` due to a different working directory.
 
-Hướng xử lý: kiểm tra `ansible --version` để biết cấu hình Ansible đang dùng; ghi rõ danh sách `-i`, thứ tự nguồn, thư mục chạy, collection và biến ngoài inventory. Chạy `ansible-inventory --list` trong cùng môi trường CI, nhưng tránh xuất bí mật vào log. Dùng `--playbook-dir` khi cần mô phỏng đường dẫn của playbook.
+Resolution: run `ansible --version` to see which Ansible config is active; document the `-i` list, source order, working directory, collections, and non-inventory variables. Run `ansible-inventory --list` inside the same CI environment while keeping secrets out of logs. Use `--playbook-dir` when you need to simulate the playbook path.
 
-## 10. Quy trình kiểm tra trước khi triển khai thay đổi
+## 10. Pre-Rollout Verification Workflow
 
-Với các dự án có nhiều nguồn inventory, có thể dùng quy trình ngắn sau:
+For projects with multiple inventory sources, use this short workflow:
 
-1. **Xác định nguồn và thứ tự:** ghi rõ tệp tĩnh, plugin động, thư mục inventory và lựa chọn `-i`.
-2. **Xác minh parser:** chạy `ansible-inventory --list -vvv` khi có nghi ngờ thiếu nguồn, xử lý mọi cảnh báo có liên quan.
-3. **Kiểm tra topology:** dùng `--graph` để xác nhận host và group, kể cả quan hệ cha/con và host nằm ở nhiều group.
-4. **Kiểm tra giá trị hiệu lực:** dùng `--host` cho các host quan trọng, đối chiếu `ansible_host`, `ansible_user`, `ansible_connection` và biến ứng dụng.
-5. **Kiểm tra tập mục tiêu:** dùng `ansible ... --list-hosts` với pattern và `--limit` dự kiến.
-6. **Chặn cấu hình sai bằng assert:** chạy playbook kiểm tra cục bộ ở mục 7 hoặc một kiểm thử inventory tương đương trong CI.
-7. **Chỉ sau đó mới kiểm tra kết nối và thay đổi:** thử `ping`/module phù hợp, dùng `--check`/`--diff` nơi được hỗ trợ, xác nhận quyền nâng quyền, biến bí mật và giới hạn host trước khi chạy thật.
+1. **Identify sources and order:** record static files, dynamic plugins, inventory directories, and `-i` flags.
+2. **Verify parsers:** run `ansible-inventory --list -vvv` whenever missing sources are suspected, addressing all relevant warnings.
+3. **Check topology:** use `--graph` to confirm hosts and groups, including parent/child relationships and multi-group hosts.
+4. **Check effective values:** use `--host` for critical hosts to verify `ansible_host`, `ansible_user`, `ansible_connection`, and application variables.
+5. **Check target set:** run `ansible ... --list-hosts` with the planned pattern and `--limit`.
+6. **Catch misconfigurations with assert:** run the local validation playbook from section 7 or an equivalent inventory test in CI.
+7. **Only then test connectivity and changes:** run `ping`/appropriate modules, use `--check`/`--diff` where supported, and confirm privilege escalation, secrets, and host limits before a real run.
 
-Việc gộp nguồn cho phép một playbook hoặc một role sử dụng inventory thống nhất mà không cần tự xử lý nhiều danh sách máy. Tuy nhiên, đối với dữ liệu nhạy cảm như host đích, tài khoản kết nối, secret hay biến môi trường production, **thứ tự nạp và variable precedence phải có chủ đích và được kiểm chứng**.
+Merging sources allows a playbook or role to work against a unified inventory without manually maintaining multiple machine lists. However, for sensitive data such as target hosts, connection accounts, secrets, or production environment variables, **load order and variable precedence must be intentional and verified**.
 
-## 11. Bài tập thực hành và câu hỏi tự kiểm tra
+## 11. Practice Exercise and Self-Check Questions
 
-### Bài tập
+### Exercise
 
-Từ hai source `10-base` và `20-overrides.yml` ở mục 3, hãy:
+Using the two sources `10-base` and `20-overrides.yml` from section 3:
 
-1. Ghi lại danh sách thành viên của `web` và `monitored` sau khi gộp.
-2. Dự đoán và kiểm tra `ansible_host`, `release_channel`, `app_port` của `app01`.
-3. Giải thích vì sao `app02` vẫn giữ `app_port=8081`.
-4. Đảo thứ tự `-i`, ghi nhận những giá trị nào thay đổi và những group membership nào không đổi.
-5. Thêm một host `app04` vào nguồn thứ hai, dùng `--graph` và `--list-hosts` để xác minh kết quả.
-6. Chạy `validate-inventory.yml`; cập nhật điều kiện kiểm tra nếu yêu cầu mới là cố ý, và giữ phép kiểm tra thất bại nếu việc thay đổi nguồn gây sai dữ liệu.
+1. Record the member lists of `web` and `monitored` after merging.
+2. Predict and verify `ansible_host`, `release_channel`, and `app_port` for `app01`.
+3. Explain why `app02` still keeps `app_port=8081`.
+4. Reverse the `-i` order, noting which values change and which group memberships stay the same.
+5. Add a host `app04` to the second source, and use `--graph` and `--list-hosts` to verify the outcome.
+6. Run `validate-inventory.yml`; update the assertions if the new requirement is intentional, and keep the check failing if changing source order introduces bad data.
 
-Đối với bước 5, hãy tự kiểm tra xem `app04` có `ansible_host` duy nhất và đúng nhóm hay chưa trước khi nghĩ đến chạy task trên máy thật.
+For step 5, verify that `app04` has a unique `ansible_host` and belongs to the right groups before considering running tasks on real machines.
 
-### Câu hỏi
+### Questions
 
-- Khi nào hai định nghĩa host được coi là cùng một host? Khi nào hai tên lại là hai host riêng dù cùng IP?
-- Tại sao việc đặt source override ở cuối không nhất thiết ghi đè biến host bằng biến group?
-- `ansible-inventory --graph` và `--host` trả lời hai loại câu hỏi khác nhau như thế nào?
-- Tại sao khi dùng `-i inventory/`, một tệp `base.ini` có thể không được nạp?
-- Vì sao `ansible-inventory --list` không bảo đảm playbook sẽ SSH thành công hoặc thay đổi đúng trạng thái?
-- Bạn sẽ làm gì để kiểm tra inventory động trước khi dùng trên môi trường production?
+- When are two host definitions treated as the same host? When are two names treated as separate hosts despite sharing an IP?
+- Why does putting an override source last not necessarily overwrite a host variable with a group variable?
+- How do `ansible-inventory --graph` and `--host` answer two different kinds of questions?
+- Why might a `base.ini` file not be loaded when passing `-i inventory/`?
+- Why does `ansible-inventory --list` not guarantee that a playbook will SSH successfully or reach the desired state?
+- What would you do to verify a dynamic inventory before using it in a production environment?
 
-## Tài liệu tham khảo
+## References
 
 - [Ansible — How to build your inventory](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_inventory.html)
 - [Ansible — Working with dynamic inventory](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_dynamic_inventory.html)
@@ -517,4 +517,3 @@ Từ hai source `10-base` và `20-overrides.yml` ở mục 3, hãy:
 - [Ansible — ansible-inventory CLI](https://docs.ansible.com/projects/ansible/latest/cli/ansible-inventory.html)
 - [Ansible — Variable precedence](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html#understanding-variable-precedence)
 - [Ansible — Controlling how Ansible behaves: precedence rules](https://docs.ansible.com/projects/ansible/latest/reference_appendices/general_precedence.html)
-

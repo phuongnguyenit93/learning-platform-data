@@ -1,492 +1,492 @@
-# Bàn giao đầy đủ trạng thái, quyết định và rủi ro khi thay người
+# Handing Off Complete State, Decisions, and Risks During Responder Transitions
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Giải thích vì sao **bàn giao trong sự cố (incident handoff)** là một **chuyển giao trách nhiệm có kiểm chứng**, không chỉ gửi bản tóm tắt hoặc nhắc tên người kế nhiệm trong chat.
-2. Chuẩn bị **gói bàn giao** chứa trạng thái dịch vụ và tác động người dùng, quyết định còn hiệu lực, nhiệm vụ và hành động production đang chạy, giả thuyết, blocker, rủi ro, guardrail, kế hoạch khôi phục và các mốc truyền thông.
-3. Phân biệt **trạng thái đã xác minh**, kết luận ước lượng, giả thuyết và **khoảng trống thông tin**; chuyển giao dữ liệu có timestamp, phạm vi, bằng chứng và mức độ tin cậy.
-4. Thực hiện quy trình **đề xuất người nhận → kiểm tra năng lực/quyền → ACK → chốt thời điểm hiệu lực → cập nhật nguồn trạng thái → kiểm tra sau bàn giao**, đặc biệt với vai trò Incident Commander (IC), Operations, Investigation và Communications.
-5. Bảo đảm **chỉ một đầu mối được phép điều phối một hành động production xung đột** và kiểm chứng trạng thái job từ nguồn có thẩm quyền trước khi đổi executor hoặc retry sau timeout.
-6. Xử lý tình huống người cũ không còn liên lạc, người mới chưa ACK, thay ca gấp, công cụ điều phối lỗi, sự cố song song hoặc kênh có dữ liệu nhạy cảm.
-7. Dùng mẫu bàn giao, checklist và bài diễn tập để duy trì khả năng ứng phó an toàn qua nhiều ca, đồng thời lưu dấu vết cho postmortem không đổ lỗi.
+1. Explain why **incident handoff** is a **verified transfer of accountability**, rather than dropping a summary or `@mentioning` a successor in chat.
+2. Assemble a **handoff packet** covering service state and user impact, active decisions, in-flight tasks and production actions, hypotheses, blockers, risks, guardrails, recovery plans, and communications deadlines.
+3. Separate **verified state**, estimated conclusions, hypotheses, and **information gaps**; transferring data with timestamps, scope, evidence, and confidence levels.
+4. Execute **propose recipient → check capability/permissions → ACK → announce effective time → update status sources → post-handoff check**, especially for Incident Commander (IC), Operations, Investigation, and Communications roles.
+5. Ensure **only one lead coordinates conflicting production actions** and verify server-side job states from authoritative sources before changing executors or retrying after timeouts.
+6. Handle unreachable outgoing responders, un-ACKed incoming responders, rushed shift swaps, coordination-tool outages, parallel incidents, and channels holding sensitive data.
+7. Use handoff templates, checklists, and drills to sustain safe response across shifts while preserving traceability for blameless postmortems.
 
-Bài thuộc chương **Điều phối ứng phó** của năng lực **DEVOPS_INCIDENT_MANAGEMENT**: quản lý sự cố dịch vụ từ phát hiện và phân cấp mức ảnh hưởng đến tổ chức Incident Command, điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, hậu kiểm không đổ lỗi, cải tiến runbook và diễn tập. Chủ đề ở đây là **cách giữ mạch chỉ huy, thông tin và an toàn khi có thay đổi con người**, không phải quy trình nhân sự thông thường.
+This lesson belongs to the **Response Coordination** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** competency: managing service incidents from detection and impact classification through Incident Command organization, investigation, mitigation, recovery verification, emergency communications, blameless postmortems, runbook improvements, and drills. Its focus is **preserving command continuity, context, and safety across human transitions**—not routine HR shift paperwork.
 
-> **Nguyên tắc cốt lõi:** Bàn giao hoàn tất khi **người nhận có đủ ngữ cảnh và quyền phù hợp, đã xác nhận nhận trách nhiệm, và mọi người biết từ khi nào sự thay đổi có hiệu lực**. Một tin nhắn “@người-mới xử lý tiếp nhé” không xác nhận các điều kiện đó. Nếu người cũ không còn khả dụng, phải kích hoạt **đường dự phòng có thẩm quyền** thay vì giả định trách nhiệm tự động chuyển.
+> **Core Principle:** A handoff finishes only when **the incoming responder holds sufficient context and matching permissions, explicitly ACKs accountability, and everyone knows when the change takes effect**. Typing "@new-person take over" satisfies none of those conditions. If an outgoing responder drops offline, activate **authorized backup takeover** rather than assuming accountability magically shifted.
 
-Các tên trạng thái, mẫu giờ và incident ID trong bài là ví dụ đào tạo; quy định về quyền phê duyệt, mức độ nghiêm trọng, yêu cầu thông báo và thời gian ca trực phải theo **chính sách của tổ chức đang vận hành**.
+State names, clock examples, and incident IDs here are training examples; real approval rights, severities, notification obligations, and shift durations must follow **the operating organization's policies**.
 
 ---
 
-## 1. Tại sao thay người là thời điểm có rủi ro cao?
+## 1. Why Are Responder Transitions High-Risk Moments?
 
-Trong một incident, kiến thức quan trọng thường không nằm ở một tài liệu duy nhất. Ops biết có một lệnh vừa chạy, Investigation biết giả thuyết nào đã bị bác bỏ, Comms biết thông điệp nào đang chờ phê duyệt, còn IC nhớ vì sao một phương án đã bị đánh dấu NO-GO.
+During an incident, vital context rarely lives in a single document. Ops knows a command just ran, Investigation knows which hypothesis failed, Comms knows which bulletin awaits sign-off, and the IC remembers why an option was marked NO-GO.
 
-Khi một trong những người đó rời vai trò, đội ngũ có thể mất:
+When one of those people steps away, the team risks losing:
 
-- **Bức tranh hiện tại:** không biết chức năng nào còn lỗi, vùng nào đã cải thiện và số liệu mới nhất có còn đáng tin hay không.
-- **Bối cảnh quyết định:** thấy quyết định “không replay” nhưng không biết rủi ro ghi trùng giao dịch phía sau.
-- **Trạng thái hành động:** terminal báo timeout nhưng thay đổi production phía server có thể đã được nhận và còn chạy.
-- **Giới hạn an toàn:** người mới không biết điều kiện dừng, lượng traffic tối đa, quyền được cấp hoặc nơi lưu chứng cứ nhạy cảm.
-- **Quyền chịu trách nhiệm:** hai người cùng nghĩ mình có thể thao tác, hoặc cả hai đều cho rằng người kia đã nhận việc.
-- **Cam kết thông tin:** bỏ lỡ lịch cập nhật khách hàng, stakeholder hoặc owner của một task P0.
-- **Khả năng truy vết:** không còn ai biết vì sao dùng một workaround tạm và khi nào phải đảo lại.
+- **Current situation awareness:** unclear which features still fail, which regions improved, or whether latest metrics remain trustworthy.
+- **Decision rationale:** seeing "no replay" without knowing the duplicate-transaction risk behind it.
+- **Execution state:** terminal showed timeout yet the backend may already have accepted and started running the production edit.
+- **Safety guardrails:** incoming person misses stop thresholds, traffic caps, permission boundaries, or where sensitive evidence lives.
+- **Clear accountability:** two people think they both hold edit control, or both assume the other took the task.
+- **Information commitments:** missing customer updates, stakeholder pings, or P0 task deadlines.
+- **Traceability:** nobody remembers why a temporary workaround exists or when to revert it.
 
-### 1.1. Một cuộc chuyển ca tưởng như đơn giản
+### 1.1. A Deceptively Simple Shift Swap
 
-Giả sử lúc **09:56 ICT**, Ops-a đang theo dõi một thay đổi routing để giảm lỗi Checkout API. Ca Ops-a kết thúc lúc 10:00; Ops-b vừa vào và được gửi:
+Suppose at **09:56 ICT**, Ops-a monitors a routing change mitigating Checkout API errors. Ops-a's shift ends at 10:00; Ops-b arrives and receives:
 
 ```text
-@ops-b: Giờ tới lượt bạn nhé. Đã chuyển traffic, đang ổn hơn.
+@ops-b: Your turn now. Shifted traffic, looking better.
 ```
 
-Thông điệp này còn thiếu ít nhất bảy điều: phạm vi nào đã chuyển; job đã thực sự hoàn tất chưa; ai có quyền đổi route tiếp; chỉ số cải thiện từ nguồn và cửa sổ nào; điều kiện dừng/đảo ngược là gì; dữ liệu giao dịch còn rủi ro không; ai chịu trách nhiệm kể từ thời điểm nào.
+This misses at least seven critical items: what scope shifted; whether the job finished cleanly; who may edit routes further; which source and window showed improvement; what triggers halting/reverting; whether transactions still carry data risk; and who holds accountability from what exact timestamp.
 
-Nếu Ops-b nhầm “đang ổn hơn” là “đã phục hồi”, người mới có thể dừng giám sát backlog hoặc chạy lại một lệnh vừa timeout. Kết quả có thể làm xấu thêm sự cố.
+If Ops-b misreads "looking better" as "recovered," they might drop backlog monitoring or re-run a timed-out command—worsening the incident.
 
-**Bài học:** bàn giao phải truyền **trạng thái có chứng cứ + quyết định có lý do + rủi ro cần bảo vệ + trách nhiệm có hiệu lực**, không chỉ diễn biến tóm tắt.
+**Takeaway:** handoffs must transfer **evidenced state + reasoned decisions + guarded risks + effective accountability**, not casual recaps.
 
-## 2. Khi nào phải bàn giao và ai quyết định?
+## 2. When Must Handoff Happen and Who Decides?
 
-Bàn giao có thể xảy ra vì hết ca, bổ sung chuyên gia, thay IC khi severity tăng, người cũ quá tải, cần người có quyền production, thay kênh liên lạc hoặc chuyển việc giữa hai incident.
+Handoffs happen at shift ends, when adding specialists, upgrading IC as severity rises, relieving overload, bringing in production-privileged operators, switching broken comms channels, or shifting staff between concurrent incidents.
 
-### 2.1. Các tình huống thường gặp
+### 2.1. Common Transition Scenarios
 
-| Tình huống | Nguy cơ chính | Hình thức bàn giao nên dùng |
+| Scenario | Primary Risk | Recommended Handoff Form |
 | --- | --- | --- |
-| **Thay ca có kế hoạch** | Thiếu ngữ cảnh và bỏ mốc báo | Gói bàn giao bằng văn bản; trao đổi ngắn cho các quyết định rủi ro; người nhận ACK. |
-| **Thay Incident Commander** | Khoảng trống chỉ huy hoặc quyết định mâu thuẫn | IC mới kiểm tra SITREP, các quyết định còn hiệu lực, owner, escalation và lịch Comms; công bố thời điểm chuyển chỉ huy. |
-| **Thay Operations Lead/executor** | Hai người cùng sửa production hoặc không ai kiểm tra job | Kiểm tra trạng thái job/audit/revision, quyền, guardrail; bàn giao quyền điều phối thay đổi một cách rõ ràng. |
-| **Bàn giao Investigation Lead/SME** | Mất giả thuyết đã bác bỏ, chạy lại phép thử có hại | Ghi giả thuyết, bằng chứng, độ chắc chắn, phép thử kế và điều cấm làm. |
-| **Thay Communications Lead** | Gửi nhầm thông điệp hoặc bỏ lịch đã cam kết | Bàn giao bản đã gửi, bản chờ duyệt, quyền phát, đối tượng, mốc tiếp và trigger sửa thông tin. |
-| **Rút một SME sang incident mới** | Task P0 cũ mất owner hoặc bỏ dở thao tác | Đánh giá WIP, chuyển đúng task, xác nhận người thay, bảo vệ các thay đổi đang chạy. |
-| **Người cũ mất kết nối đột ngột** | Không thể lấy ACK bàn giao từ người cũ | Kích hoạt takeover/backup theo runbook; kiểm tra hệ thống và quyền để khôi phục một người điều phối hợp lệ. |
-| **Incident chuyển sang monitoring** | Giải phóng người quá sớm, bỏ sót tái phát | Chuyển giao giám sát với tiêu chí phục hồi, trigger báo ngay và mốc kiểm tra. |
+| **Planned shift change** | Context loss and missed report checkpoints | Written handoff packet; short sync on risky decisions; incoming ACK. |
+| **Changing Incident Commander** | Command gap or conflicting rulings | Incoming IC checks SITREP, active decisions, owners, escalations, Comms schedule; announces command transfer timestamp. |
+| **Changing Operations Lead / executor** | Dual production edits or unmonitored jobs | Check server job/audit/revision, permissions, guardrails; transfer change-control explicitly. |
+| **Handing off Investigation Lead / SME** | Re-testing disproven hypotheses or running harmful checks | Log hypotheses, evidence, confidence, next test, and prohibited steps. |
+| **Changing Communications Lead** | Sending wrong updates or missing promised schedules | Transfer sent bulletins, pending drafts, publishing rights, audiences, next checkpoints, correction triggers. |
+| **Pulling SME to a new incident** | Old P0 task loses owner or drops mid-change | Audit WIP, transfer exact tasks, confirm replacement ACK, shield active edits. |
+| **Outgoing responder drops offline** | Cannot get outgoing ACK | Trigger runbook takeover/backup; inspect live systems and permissions to restore valid single control. |
+| **Transitioning to monitoring** | Releasing staff prematurely, missing recurrence | Hand over monitoring with recovery criteria, urgent triggers, and check schedule. |
 
-**Không phải mọi thay đổi người đều cần một cuộc họp lớn.** Với task read-only ít rủi ro, ghi chú và ACK có thể đủ. Với production change đang chạy hoặc chuyển chỉ huy của incident nghiêm trọng, trao đổi trực tiếp giữa đúng người có thể là điều kiện cần.
+**Not every transition requires a big call.** Low-risk read-only tasks need only written notes and ACK. Active production edits or major-incident IC swaps often require brief direct alignment among key people.
 
-### 2.2. Phân biệt ba loại chuyển giao
+### 2.2. Separating Three Kinds of Transfer
 
-- **Role handoff:** chuyển trách nhiệm điều phối của IC/Ops/Comms/Scribe.
-- **Task handoff:** chuyển một công việc có đầu ra và thời hạn cụ thể, trong khi vai trò cấp trên giữ nguyên.
-- **Authority handoff:** thay đổi ai được phép phê duyệt hoặc thao tác; cần tuân thủ quyền, chính sách truy cập và audit, không tự phát sinh từ tin nhắn.
+- **Role handoff:** transferring coordination accountability for IC/Ops/Comms/Scribe.
+- **Task handoff:** transferring a bounded deliverable and deadline while role leads stay unchanged.
+- **Authority handoff:** changing who may approve or execute; governed by permissions, access policy, and audits—never granted by chat message alone.
 
-Ví dụ Ops-b có thể **ACK nhận nhiệm vụ theo dõi** nhưng chưa có quyền **phê duyệt traffic shift tiếp theo**. Không gộp ba chuyển giao thành một câu “bạn nhận thay nhé”.
+For instance, Ops-b can **ACK taking monitoring** without yet holding **authority to approve a wider traffic shift**. Never lump all three into "cover for me."
 
-## 3. Mô hình dữ liệu tối thiểu: trạng thái, quyết định, rủi ro, công việc
+## 3. Minimum Data Model: State, Decisions, Risks, Actions
 
-Một gói bàn giao nên có bốn lớp dữ liệu:
+A handoff packet needs four data layers:
 
-| Lớp | Người nhận cần biết | Ví dụ câu hỏi |
+| Layer | What Incoming Responder Needs | Example Questions |
 | --- | --- | --- |
-| **STATE / IMPACT** | Điều gì đang xảy ra với hệ thống và người dùng, theo bằng chứng nào? | Checkout còn lỗi ở vùng nào; dữ liệu mới nhất là lúc nào? |
-| **DECISIONS / AUTHORITY** | Quyết định nào đang hiệu lực, ai phê duyệt, lý do, phạm vi và điều kiện chấm dứt? | Vì sao đang NO-GO replay; approval traffic shift có áp dụng vùng B không? |
-| **RISKS / GUARDRAILS** | Điều gì chưa rõ, nguy cơ lớn nhất, thao tác nào bị cấm hoặc phải dừng? | Có nguy cơ ghi trùng không; khi nào phải hủy rollout? |
-| **ACTIONS / OWNERSHIP** | Task nào đang chạy/chờ/bị chặn, ai đã ACK, việc tiếp, mốc và blocker? | Job đã xong chưa; ai nhận báo cáo callback trước 10:15? |
+| **STATE / IMPACT** | What is happening to systems and users, per what evidence? | Which checkout regions still fail; how fresh is the data? |
+| **DECISIONS / AUTHORITY** | Which rulings stand, who approved, rationale, scope, expiry? | Why is replay NO-GO; does shift approval cover region B? |
+| **RISKS / GUARDRAILS** | Unknowns, worst hazards, prohibited or stop-gated actions? | Duplicate-write risk; when must rollout abort? |
+| **ACTIONS / OWNERSHIP** | Tasks running/waiting/blocked, who ACKed, next steps, deadlines, blockers? | Did job finish; who owes callback report before 10:15? |
 
-Có thể dùng một **handoff packet** duy nhất liên kết SITREP, action board, decision log, change log và các dashboard. Không cần sao chép toàn bộ dữ liệu thô vào một tin dài; quan trọng là **người nhận tìm được nguồn có thẩm quyền** và biết dữ kiện nào phải kiểm tra ngay.
+A single **handoff packet** can link out to the SITREP, action board, decision log, change log, and dashboards. Avoid copying raw data dumps into a wall of text; ensure **the incoming responder reaches authoritative sources** and spots critical checks right away.
 
-### 3.1. Các mốc thời gian phải phân biệt
+### 3.1. Timestamps That Must Stay Distinct
 
-- `observed_at`: khi tín hiệu được quan sát; có thể khác thời điểm sự kiện xảy ra.
-- `as_of`: bản tóm tắt phản ánh trạng thái tại mốc nào.
-- `published_at`: khi thông điệp được phát hành thực sự.
-- `job_started_at` / `job_finished_at`: trạng thái thao tác được chứng minh từ công cụ.
-- `report_by`: chủ task phải báo lại khi nào.
-- `next_sitrep_at` và `next_customer_update_at`: cam kết thông tin tiếp theo.
-- `handoff_proposed_at`: lúc đề xuất chuyển trách nhiệm.
-- `handoff_ack_at`: lúc người nhận xác nhận.
-- `effective_at`: lúc người có thẩm quyền công bố trách nhiệm mới có hiệu lực.
+- `observed_at`: when a signal was observed (may lag occurrence).
+- `as_of`: time point described by the summary.
+- `published_at`: when the update actually went out.
+- `job_started_at` / `job_finished_at`: execution timestamps proven by tooling.
+- `report_by`: when a task owner reports status.
+- `next_sitrep_at` and `next_customer_update_at`: committed future information updates.
+- `handoff_proposed_at`: when transfer was proposed.
+- `handoff_ack_at`: when incoming responder accepted.
+- `effective_at`: when authorized coordinator announced accountability transferred.
 
-Không đồng nhất `ack_at` với `effective_at`: một người có thể đọc và ACK thông tin lúc 09:56 nhưng chỉ tiếp nhận vai chính thức từ 10:00, sau khi kiểm tra job và quyền.
+Never conflate `ack_at` with `effective_at`: someone may read and ACK at 09:56 while formally taking command at 10:00 once job and access checks finish.
 
-Trong môi trường đa múi giờ, dùng timestamp có offset hoặc UTC, ví dụ `2026-04-16T10:00:00+07:00`; đừng chỉ ghi “10 giờ” khi người nhận ở nơi khác. Mốc cập nhật tiếp **không phải ETA khôi phục**.
+Across timezones, use offset or UTC timestamps like `2026-04-16T10:00:00+07:00`; never write bare "10 o'clock" for remote shifts. Next update timestamps **are never recovery ETAs**.
 
-### 3.2. Gắn nhãn mức độ chắc chắn
+### 3.2. Labeling Certainty Levels
 
-| Nhãn | Có thể công bố điều gì? | Cảnh báo |
+| Label | What Can Be Stated | Warning |
 | --- | --- | --- |
-| **CONFIRMED** | Bằng chứng đã kiểm tra trong phạm vi và thời gian xác định | Không suy từ một vùng/mẫu nhỏ thành toàn hệ thống. |
-| **ESTIMATED** | Ước lượng có phương pháp, độ lệch và giới hạn | Ghi rõ request ≠ người dùng ≠ giao dịch. |
-| **HYPOTHESIS** | Giả thuyết đang kiểm tra, bằng chứng ủng hộ/bác bỏ | Không ghi thành root cause đã xác minh. |
-| **UNKNOWN** | Chưa đủ dữ kiện hoặc nguồn đo không khả dụng | Không thay bằng “không có lỗi”. |
-| **PENDING_DECISION** | Có đề xuất nhưng người có quyền chưa chốt | Không nhầm thành APPROVED. |
+| **CONFIRMED** | Verified evidence in explicit scope and time window | Never extrapolate a narrow sample to the whole system. |
+| **ESTIMATED** | Methodical estimate noting bias and limits | State requests ≠ users ≠ transactions. |
+| **HYPOTHESIS** | Hypothesis under test with supporting/refuting clues | Never write as verified root cause. |
+| **UNKNOWN** | Insufficient data or broken observability | Never replace with "no errors." |
+| **PENDING_DECISION** | Proposal raised, awaiting authorized ruling | Never treat as `APPROVED`. |
 
-**Bàn giao bất định là hành động đúng.** Người mới cần biết **chưa biết gì và phải kiểm tra như thế nào**, không phải nhận một bản tường thuật giả vờ mọi vấn đề đã rõ.
+**Handing off uncertainty is the right thing to do.** Incoming responders need to know **what remains unknown and how to check it**, rather than inheriting a false story that everything is clear.
 
-## 4. Phần STATE: truyền bức tranh người dùng và dịch vụ
+## 4. STATE Section: Conveying User and Service Reality
 
-Một SITREP dùng cho bàn giao phải ưu tiên tình trạng người dùng, không chỉ số liệu CPU hoặc tin nhắn “có vẻ ổn”.
+A handoff SITREP prioritizes user impact—not CPU graphs or "looks okay."
 
-### 4.1. Checklist STATE
+### 4.1. STATE Checklist
 
-- Incident ID chuẩn, severity/state chính thức theo nguồn có quyền.
-- Thời điểm tuyên bố, nguồn phát hiện và thời gian tác động ước lượng nếu có.
-- Dịch vụ/hành trình người dùng ảnh hưởng và phần còn hoạt động.
-- Region, tenant, client, phiên bản, dependency hoặc đối tác liên quan.
-- Xu hướng gần nhất: xấu đi, ổn định, cải thiện hay chưa đủ đo.
-- Metric có nguồn, đơn vị, mẫu số và cửa sổ đo, ví dụ `Gateway 5xx = 5% request Checkout APAC trong 09:50–09:54 ICT`.
-- Synthetic end-to-end và phản hồi CS/khách hàng, nếu có.
-- Tình trạng dữ liệu: transaction, backlog, queue lag, replication, idempotency hoặc rủi ro an ninh có liên quan.
-- Độ tin cậy nguồn đo, các vùng/nhóm chưa kiểm chứng.
-- Tiêu chí recovery chưa đạt và việc cần xác minh tiếp.
+- Canonical incident ID, official severity/state per authoritative record.
+- Declaration time, detection source, estimated impact start if known.
+- Affected services/user journeys and what still works.
+- Regions, tenants, clients, versions, dependencies, or partners involved.
+- Recent trend: worsening, steady, improving, or insufficient measurement.
+- Sourced metrics with units, denominators, and windows, e.g., `Gateway 5xx = 5% of APAC Checkout requests in 09:50–09:54 ICT`.
+- End-to-end synthetics and CS/customer reports if any.
+- Data state: transactions, backlogs, queue lag, replication, idempotency, or security risks.
+- Measurement reliability caveats and unchecked regions/cohorts.
+- Unmet recovery criteria and remaining verification work.
 
-Ví dụ bàn giao không nên viết: “Lỗi đã hết.” Thay bằng:
+Instead of "Errors are gone," write:
 
 ```text
 [STATE] INC-20260416-0042 | as of 09:56 ICT
-Severity/state: theo incident record, SEV-2 / VERIFYING.
-Confirmed: Gateway Checkout APAC 5xx giảm ~16% (09:12–09:17)
-           xuống ~5% (09:51–09:55), theo request metrics.
-Still affected: Synthetic Checkout Singapore lỗi 1/5 lần trong mẫu gần nhất.
-Unknown: Callback backlog và các client timeout đã commit chưa đối soát hết.
-Telemetry gap: Metric pool B có độ trễ khoảng vài phút; không tự kết luận khỏe.
-Recovery: CHƯA xác nhận; cần end-to-end, data integrity và stability window
-          theo runbook trước khi thông báo resolved.
+Severity/state: per incident record, SEV-2 / VERIFYING.
+Confirmed: APAC Checkout Gateway 5xx fell ~16% (09:12–09:17)
+           to ~5% (09:51–09:55), per request metrics.
+Still affected: Singapore synthetic Checkout failed 1/5 runs in latest sample.
+Unknown: Callback backlog and committed client timeouts not fully reconciled.
+Telemetry gap: Pool B metrics lagging several minutes; do not infer healthy.
+Recovery: UNCONFIRMED; need end-to-end, data integrity, and stability window
+          per runbook before declaring resolved.
 Sources: <incident-record> <gateway-metrics> <synthetic> <db-tasks>.
 ```
 
-Số liệu và mốc trong bài đều là **kịch bản giả lập**. Không tự suy từ “5% request lỗi” thành “5% khách hàng bị ảnh hưởng”.
+Metrics and times here are **simulated training examples**. Never convert "5% request errors" into "5% of customers impacted."
 
-### 4.2. Nếu nguồn quan sát mâu thuẫn
+### 4.2. When Monitoring Sources Conflict
 
-Khi Gateway 5xx đã giảm nhưng synthetic Checkout thất bại, người cũ không được tổng hợp thành “đã hồi phục” để người mới khỏi lo. Ghi rõ:
+If Gateway 5xx dropped while synthetic Checkout fails, outgoing responders must never smooth it over as "recovered" to reassure the incoming shift. Write explicitly:
 
 ```text
 [CONFLICTING EVIDENCE] as of 09:56 ICT
-Gateway 5xx cải thiện trong cửa sổ đo đã nêu.
-Synthetic Checkout ở Singapore vẫn lỗi; hai nguồn đo các lớp khác nhau.
-Chưa kết luận user journey phục hồi.
-Verifier @ops-verifier (ACK) kiểm tra route/client và telemetry lag;
-report_by 10:06 ICT. Báo ngay nếu phạm vi lỗi mở rộng.
+Gateway 5xx improved across cited measurement window.
+Singapore synthetic Checkout still failing; sources measure different layers.
+User-journey recovery not concluded.
+Verifier @ops-verifier (ACK) checking routing/client and telemetry lag;
+report_by 10:06 ICT. Report immediately if errors widen.
 ```
 
-Nếu monitoring bị mất, ghi `TELEMETRY DEGRADED` và owner khôi phục khả năng quan sát. **Không có dữ liệu không phải không có lỗi.**
+If monitoring goes down, mark `TELEMETRY DEGRADED` with an owner restoring visibility. **Missing data never means zero errors.**
 
-## 5. Phần DECISIONS: chuyển đúng điều đã được chốt và lý do
+## 5. DECISIONS Section: Passing Active Rulings and Rationale
 
-Quyết định có thể bị hiểu sai khi chỉ ghi “rollback không được làm” hoặc “traffic shift đã duyệt”.
+Decisions get misread when shortened to "no rollback" or "traffic shift approved."
 
-Mỗi quyết định quan trọng nên có:
+Every major decision needs:
 
-1. **Decision ID** và liên kết nguồn có thẩm quyền.
-2. **Vấn đề cần giải quyết** cùng lựa chọn đã cân nhắc.
-3. **Kết luận hiện hành**: GO/NO-GO/DEFER, phạm vi và điều kiện.
-4. **Bằng chứng và giả định** dùng khi quyết định.
-5. **Người có quyền chốt** theo runbook/policy, thời điểm hiệu lực.
-6. **Tác động tới các task**: việc nào phải dừng, việc nào có thể tiếp tục.
-7. **Điều kiện xem lại hoặc hủy bỏ**, người cần tham gia.
-8. **Quan hệ với quyết định trước**: có thay thế/supersede quyết định nào không?
+1. **Decision ID** and link to authoritative record.
+2. **Issue settled** alongside options weighed.
+3. **Active ruling**: GO/NO-GO/DEFER, scope, and preconditions.
+4. **Evidence and assumptions** backing the decision.
+5. **Authorized decider** per runbook/policy and effective timestamp.
+6. **Impact on tasks**: what stops, what proceeds.
+7. **Reopen or cancellation criteria** and required participants.
+8. **Relationship to prior rulings**: whether it supersedes earlier decisions.
 
-### 5.1. Mẫu tóm tắt decision log khi bàn giao
+### 5.1. Sample Decision Log Summary at Handoff
 
-| Quyết định | Kết luận | Lý do và phạm vi | Hiệu lực / điểm xem lại |
+| Decision | Ruling | Rationale & Scope | Validity / Revisit Point |
 | --- | --- | --- | --- |
-| `D-04` | GO traffic shift từng phần | Capacity pool B đủ trong phạm vi được duyệt, có guardrail; không phê duyệt chuyển toàn vùng | Đang VERIFYING; kiểm tra pool B và synthetic trước mở rộng. |
-| `D-05` | NO-GO callback replay | Một số request timeout đã commit; idempotency chưa xác minh | Giữ BLOCKED đến khi DB/Payments đối soát và người có quyền chốt lại. |
-| `D-06` | DEFER rollback Gateway | Pipeline/route change khác còn chạy; có nguy cơ xung đột | Chỉ xem lại sau xác minh job và revision. |
-| `D-07` | Giữ severity hiện tại tạm thời | Dữ liệu ảnh hưởng chưa đủ cho đổi cấp; rủi ro transaction chưa đóng | IC đánh giá lại khi có kết quả DB hoặc tác động mới. |
+| `D-04` | GO partial traffic shift | Pool B capacity sufficient within approved scope, guardrails active; full-region shift not approved | Currently `VERIFYING`; verify pool B & synthetics before expanding. |
+| `D-05` | NO-GO callback replay | Some timeouts committed; idempotency unverified | Hold `BLOCKED` until DB/Payments reconcile and authority re-evaluates. |
+| `D-06` | DEFER Gateway rollback | Other route pipeline/change active; collision risk | Revisit only after checking job and revision state. |
+| `D-07` | Hold current severity provisionally | Impact data insufficient to reclassify; transaction risk open | IC re-evaluates upon DB results or new impact. |
 
-**NO-GO và DEFER là thông tin quan trọng**, không phải “chưa có quyết định”. Người mới không được tự động mở lại thao tác chỉ vì không biết vì sao nó bị chặn.
+**NO-GO and DEFER are vital decisions**, not "undecided." Incoming responders must never silently unblock prohibited actions simply because they missed why they were halted.
 
-### 5.2. Quyết định và approval không tự chuyển theo con người
+### 5.2. Decisions and Approvals Do Not Transfer Automatically Between People
 
-Nếu Ops-a nhận approval để thao tác một resource trong phạm vi nhất định, Ops-b **không mặc nhiên có cùng quyền kỹ thuật hoặc quyền phê duyệt**, dù đã ACK bàn giao. Cần kiểm tra:
+If Ops-a held approval to modify a resource in a narrow scope, Ops-b **does not automatically inherit technical rights or change approval** merely by ACKing handoff. Check:
 
-- Approval còn hiệu lực cho đúng hành động, phiên bản và phạm vi không?
-- Approval có gắn vào executor, môi trường hay time window không?
-- Người mới có đúng quyền kỹ thuật, được phép sử dụng workflow và có audit trail không?
-- Có yêu cầu phê duyệt lại khi đổi người hoặc điều kiện hệ thống đổi không?
+- Does the approval remain valid for the exact action, version, and scope?
+- Was approval tied to a specific executor, environment, or time window?
+- Does the incoming responder hold matching technical rights, authorized workflow access, and audit logging?
+- Does organizational policy require re-approval when changing operators or system states?
 
-Bảo vệ quyền tối thiểu: **không chia sẻ secret, tài khoản hoặc token** trong bản bàn giao. Dẫn tới quy trình truy cập và người cấp quyền phù hợp.
+Protect least privilege: **never paste secrets, shared accounts, or tokens** in handoffs. Point to proper access workflows and grantors.
 
-## 6. Phần ACTIONS: bảo vệ công việc và thay đổi production đang chạy
+## 6. ACTIONS Section: Guarding In-Flight Work and Production Changes
 
-Đây là phần phải kiểm chứng kỹ nhất khi chuyển Ops Lead hoặc executor. Một câu “Job đã chạy” có thể mang ít nhất bốn nghĩa: đã được gửi, đã được nhận, đang chạy, hoặc đã hoàn tất. Nếu công cụ trả timeout, không thể suy ra kết quả chỉ từ terminal của người cũ.
+Verify this most rigorously when swapping Ops Lead or executors. "Job ran" can mean at least four things: submitted, accepted, executing, or completed. If tooling timed out, never guess outcomes from the outgoing terminal.
 
-### 6.1. Trạng thái task và trạng thái thực thi không giống nhau
+### 6.1. Task State vs. Live Execution State
 
-| Trạng thái | Điều đã biết | Việc người nhận phải làm |
+| State | What Is Known | What Incoming Responder Must Do |
 | --- | --- | --- |
-| `PROPOSED` | Có phương án nhưng chưa có approval | Xem guardrail, người có quyền, điều kiện GO. |
-| `PENDING_APPROVAL` | Đã xin duyệt, chưa có GO hợp lệ | Không tự thực thi, theo dõi escalation. |
-| `READY` | Đã đủ điều kiện để chuẩn bị theo runbook | Kiểm tra điều kiện mới trước khi thực hiện. |
-| `EXECUTING` | Job/command đang chạy được nguồn có thẩm quyền xác nhận | Không retry hoặc chạy thay đổi xung đột; theo dõi job và điểm dừng. |
-| `UNKNOWN_EXECUTION_STATE` | Client mất kết nối, chưa biết server có nhận lệnh không | Tra job/audit/revision phía server, giữ thay đổi xung đột BLOCKED. |
-| `VERIFYING` | Thao tác có thể đã hoàn tất nhưng hiệu quả/rủi ro chưa được xác minh | Đo trước/sau, synthetic, dữ liệu, các guardrail. |
-| `DONE` của task | Đầu ra cụ thể đã hoàn thành | Không suy ra toàn incident RESOLVED. |
-| `BLOCKED` | Không được hoặc không thể thực hiện vì điều kiện rõ | Kiểm tra owner gỡ blocker, quyền và thời điểm xem lại. |
+| `PROPOSED` | Option drafted without approval | Review guardrails, authority, GO preconditions. |
+| `PENDING_APPROVAL` | Requested review, lacking valid GO | Do not execute; track escalation. |
+| `READY` | Runbook preconditions met for prep | Re-check live conditions right before acting. |
+| `EXECUTING` | Job/command confirmed running by authoritative source | Do not retry or run conflicting edits; watch job and stop criteria. |
+| `UNKNOWN_EXECUTION_STATE` | Client disconnected, server acceptance unclear | Inspect server job/audit/revision; block conflicting edits. |
+| `VERIFYING` | Edit likely finished, impact/risks unverified | Measure before/after, synthetics, data, guardrails. |
+| `DONE` (task) | Specific task deliverable complete | Never infer whole incident `RESOLVED`. |
+| `BLOCKED` | Halted on explicit precondition | Check blocker owner, permissions, revisit time. |
 
-Tổ chức có thể dùng tên trạng thái khác; điểm quan trọng là **không đánh đồng trạng thái trong task board với trạng thái job hệ thống**.
+Tools may use different state names; the rule is **never confuse a task board card with server execution state**.
 
-### 6.2. Handoff một thay đổi production: những trường tối thiểu
+### 6.2. Minimum Fields for Handing Off a Production Change
 
-- Action ID, incident ID, mục tiêu, resource ID và môi trường.
-- Executor hiện tại, người điều phối thay đổi và người xác minh.
-- Change approval: người duyệt, scope, hạn và đường dẫn.
-- Thời điểm bắt đầu và **job ID/operation ID** nếu công cụ hỗ trợ.
-- Revision/config version và tình trạng controller/GitOps/pipeline.
-- Trạng thái từ nguồn có thẩm quyền, không chỉ lời nhớ của operator.
-- Guardrail, điều kiện dừng/rollback, phương án an toàn khi không rõ state.
-- Metric baseline và nguồn đo sau thao tác.
-- Action khác đang chờ hoặc có thể xung đột.
-- Ai được phép tiếp tục, từ thời điểm nào, mốc báo kết quả và người dự phòng.
+- Action ID, incident ID, objective, resource ID, environment.
+- Current executor, change coordinator, verifier.
+- Change approval: approver, scope, expiry, link.
+- Start timestamp and **job ID / operation ID** where supported.
+- Config revision/version and controller/GitOps/pipeline state.
+- Status from authoritative system sources, not operator memory.
+- Guardrails, stop/rollback criteria, safe handling if state unknown.
+- Baseline metrics and post-change measurement sources.
+- Queued or potentially conflicting actions.
+- Who may proceed, from when, report-back checkpoint, and backup.
 
-### 6.3. Mẫu bàn giao Ops an toàn
+### 6.3. Safe Ops Handoff Template
 
 ```text
 [OPS ACTION HANDOFF] INC-20260416-0042 | MIT-07 | as of 09:57 ICT
-Change: Shift có giới hạn Checkout traffic route A -> pool B.
+Change: Bounded Checkout traffic shift route A -> pool B.
 Approval: D-04, scope APAC subset; <approval-link>.
-Old executor: @ops-a; proposed new executor/verifier: @ops-b.
-Authoritative job: <job-MIT-07>, state = VERIFYING theo control plane.
-Config revision: <revision-id>, đã đối chiếu với intended weight.
-Other writers: GitOps/pipeline đã kiểm tra <link>; rollback Gateway đang BLOCKED.
-Baseline: Gateway 5xx ~16%, synthetic Checkout lỗi (cửa sổ trước change).
-Latest: Gateway 5xx ~5%; synthetic 1 vùng chưa đạt.
-Guardrail: Không tăng thêm weight khi pool B thiếu headroom;
-           không retry nếu trạng thái job chưa rõ; không replay callback.
-Rollback: <approved-plan>, cần chốt theo quyền nếu safety gate thay đổi.
-Pending: @db-oncall đối soát timeout/commit; report_by 10:12 ICT.
-Receiver checks: job state, revision, quyền, baseline, guardrail và mốc.
-Xin [ACK OPS MIT-07] sau kiểm tra; IC công bố thời điểm hiệu lực.
+Outgoing executor: @ops-a; proposed incoming executor/verifier: @ops-b.
+Authoritative job: <job-MIT-07>, state = VERIFYING per control plane.
+Config revision: <revision-id>, matched against intended weights.
+Other writers: GitOps/pipeline checked <link>; Gateway rollback BLOCKED.
+Baseline: Gateway 5xx ~16%, synthetic Checkout failing (pre-change window).
+Latest: Gateway 5xx ~5%; 1 region's synthetics still failing.
+Guardrails: Do not raise weight if pool B lacks headroom;
+            no retry if job state unclear; no callback replay.
+Rollback: <approved-plan>, re-check authority if safety gate shifts.
+Pending: @db-oncall reconciling timeouts/commits; report_by 10:12 ICT.
+Receiver checks: job state, revision, permissions, baseline, guardrails, checkpoints.
+Please [ACK OPS MIT-07] after checks; IC will announce effective time.
 ```
 
-Nếu trạng thái job vẫn là `UNKNOWN_EXECUTION_STATE`, **không viết `VERIFYING` chỉ để dễ bàn giao**. Thay vào đó ghi chưa biết, xác định phép kiểm tra phía server, người chịu trách nhiệm tạm và chặn retry/xung đột.
+If job state remains `UNKNOWN_EXECUTION_STATE`, **never write `VERIFYING` just to simplify handoff**. Mark state unknown, specify server-side checks, assign interim monitoring, and block retries/collisions.
 
-### 6.4. Vì sao cần kiểm soát đồng thời?
+### 6.4. Why Enforce Concurrency Controls?
 
-Trong môi trường nhiều controller và người thao tác, đổi owner trên bảng **không khóa kỹ thuật** tài nguyên. Hai người có thể đồng thời patch Gateway, GitOps controller có thể khôi phục cấu hình cũ hoặc một script retry tiếp tục chạy.
+With multiple controllers and operators, swapping names on a board **does not lock infrastructure**. Two people could patch Gateway together, GitOps could revert overrides, or a retry script could keep firing.
 
-Nguyên tắc thực hành:
+Practical rules:
 
-1. Có **một change coordinator** cho tập resource xung đột.
-2. Ghi action nào `ACTIVE` và action nào `BLOCKED`, có owner ACK.
-3. Dùng cơ chế kỹ thuật nếu hệ thống hỗ trợ: phiên bản/CAS, pipeline serialization, lock/lease có bảo vệ, job ID và idempotency.
-4. Trước khi đổi executor, **xác minh job cũ không còn thao tác nguy hiểm đang chạy** hoặc cơ chế takeover có kiểm soát.
-5. Không coi terminal timeout = action thất bại; xác minh phía server.
-6. Không tự chạy lại action có side effect dữ liệu khi chưa chứng minh an toàn retry.
-7. Khi quyền điều phối chuyển, công bố thời điểm và kiểm tra khả năng writer cũ tiếp tục tác động.
+1. Maintain **one change coordinator** per conflicting resource group.
+2. Track `ACTIVE` vs. `BLOCKED` edits with ACKed owners.
+3. Rely on platform controls where supported: version/CAS checks, serialized pipelines, fenced locks/leases, job IDs, idempotency.
+4. Before changing executors, **confirm the old job stopped mutating** or use controlled takeover.
+5. Never equate terminal timeout with failure; verify server-side.
+6. Never re-run side-effecting data operations without proving retry safety.
+7. When control transfers, announce timestamp and guard against stale writers.
 
-Đối với thao tác tài chính, dữ liệu hoặc an ninh, quyền truy cập và cơ chế bảo vệ bắt buộc phải tuân theo playbook chuyên biệt.
+Financial, data, and security actions must strictly follow specialized playbooks and access controls.
 
-## 7. Phần RISKS: chuyển cả những điều chưa giải quyết
+## 7. RISKS Section: Transferring Open Hazards
 
-Bàn giao tốt không chỉ kể “đã làm được gì” mà còn truyền **những điều nếu bị quên có thể khiến sự cố nặng hơn**.
+Good handoffs share not just "what we accomplished" but **what could worsen the incident if forgotten**.
 
-### 7.1. Risk register gọn cho ca tiếp theo
+### 7.1. Compact Risk Register for the Next Shift
 
-| Rủi ro | Bằng chứng / độ chắc chắn | Guardrail | Owner / trigger |
+| Risk | Evidence / Certainty | Guardrail | Owner / Trigger |
 | --- | --- | --- | --- |
-| Client timeout nhưng transaction đã commit | Có trong mẫu đối soát; chưa suy ra toàn bộ giao dịch | Không replay khi chưa xác minh idempotency và được duyệt | DB/Payments; báo ngay nếu phát hiện ghi trùng. |
-| Pool B có thể cạn capacity | Headroom còn hạn chế; metric bị trễ vài phút | Không mở rộng traffic shift trước kiểm tra capacity | Ops Verifier; báo khi saturation/latency vượt ngưỡng runbook. |
-| Synthetic Checkout vẫn thất bại tại một vùng | Đã xác minh qua bộ test end-to-end | Không tuyên bố khôi phục toàn bộ | Ops/Service Owner; báo khi lỗi lan rộng. |
-| Một approval có thể hết hiệu lực khi đổi người | Chưa đối chiếu phạm vi executor và thời gian | Không dùng approval cũ ngoài scope | Change coordinator; kiểm tra trước action mới. |
-| Dữ kiện Security cần bảo toàn | Nhánh triage riêng, mức chi tiết hạn chế | Không xóa log hoặc chạy cleanup trên tài nguyên liên quan nếu chưa phối hợp | Security liaison; dùng kênh hạn chế. |
+| Client timeouts committed | Seen in sample; not generalized | Do not replay before verifying idempotency & approval | DB/Payments; alert immediately on duplicates. |
+| Pool B capacity exhaustion | Tight headroom; metrics lag minutes | Do not expand shift without capacity check | Ops Verifier; alert if saturation/latency breaches runbook. |
+| Regional synthetic Checkout failing | Verified on E2E probes | Do not declare full recovery | Ops/Service Owner; alert if errors spread. |
+| Approval may expire across operators | Executor/time scope unverified | Do not reuse stale approvals out of scope | Change coordinator; verify before new actions. |
+| Security evidence preservation | Separate restricted triage branch | Never purge logs or run cleanup without aligning | Security liaison; restricted channel. |
 
-Rủi ro nên có **điều kiện kích hoạt hành động**, không chỉ nhãn “cao”. Ví dụ “Nếu synthetic Checkout thất bại trở lại, Ops báo IC ngay và xem lại traffic shift theo runbook” hữu ích hơn “nguy cơ tái phát”.
+Risks should include **action triggers**, not vague "high" tags. Writing "If synthetic Checkout fails again, Ops alerts IC immediately and reviews traffic shift per runbook" beats writing "recurrence risk."
 
-### 7.2. Những giả thuyết đã bác bỏ cũng đáng bàn giao
+### 7.2. Disproven Hypotheses Are Worth Handing Off Too
 
-Nếu Investigation đã kiểm tra giả thuyết DNS không phù hợp với trace và bỏ qua, ghi lại:
+If Investigation ruled out DNS against traces and moved on, record:
 
 ```text
 [INVESTIGATION HANDOFF][INV-04]
-Confirmed: Route A có latency pool cao trong 09:14–09:19 ICT.
-Hypothesis downgraded: DNS resolution là nguyên nhân trực tiếp;
-                       trace trong mẫu không ủng hộ, chưa loại trừ mọi trường hợp.
-Unknown: connection pool leak hay saturation do traffic mix.
-Next discriminating test: so sánh pool metrics với revision và load window.
-Guardrail: chỉ kiểm tra read-only; không restart pool khi MIT-07 đang VERIFYING.
-Owner đề xuất: @gateway-sme-b | report_by: 10:15 ICT | evidence: <link>.
+Confirmed: Route A showed high pool latency 09:14–09:19 ICT.
+Hypothesis downgraded: DNS resolution as direct cause;
+                       sampled traces do not support, not universally excluded.
+Unknown: connection pool leak vs. traffic-mix saturation.
+Next discriminating test: compare pool metrics against revision and load window.
+Guardrail: read-only checks only; do not restart pool while MIT-07 VERIFYING.
+Proposed owner: @gateway-sme-b | report_by: 10:15 ICT | evidence: <link>.
 ```
 
-Nhờ vậy người kế nhiệm không phải **lặp lại thí nghiệm** hay diễn đạt “giả thuyết bị bác bỏ trong mẫu” thành “đã chắc chắn không phải DNS”.
+Successors avoid **repeating dead experiments**—or exaggerating "disproven in sample" into "guaranteed not DNS."
 
-### 7.3. Dữ liệu nhạy cảm không đi qua gói bàn giao rộng
+### 7.3. Sensitive Data Stays Out of Broad Handoff Packets
 
-Gói bàn giao chính chỉ nên nêu **ràng buộc điều phối**. Log chứa token, PII, dữ liệu giao dịch hoặc chứng cứ an ninh phải nằm trong nguồn có quyền phù hợp. Người mới cần được cấp truy cập theo nguyên tắc tối thiểu qua quy trình; không gửi secret dưới dạng văn bản “cho tiện bàn giao”.
+General handoffs state only **coordination constraints**. Logs holding tokens, PII, transaction data, or security forensics stay in appropriately permissioned systems. Grant incoming staff least-privilege access through proper workflows rather than pasting secrets "for convenience."
 
-## 8. Vai trò nào bàn giao những gì?
+## 8. Who Hands Off What?
 
-Một sự cố có thể thay một vai trò hoặc nhiều vai trò cùng lúc. Mỗi vai có một bộ thông tin đặc thù.
+Transitions may swap one role or several at once. Each role carries specific essentials.
 
-### 8.1. Bàn giao Incident Commander
+### 8.1. Incident Commander Handoff
 
-**Mục tiêu:** bảo toàn sự thống nhất của quyết định, ưu tiên, trách nhiệm và truyền thông.
+**Goal:** preserve unified decisions, priorities, accountability, and communications.
 
-IC cũ cần bàn giao:
+Outgoing IC passes:
 
-1. Incident ID, severity/state chính thức, thời điểm và bằng chứng tác động mới nhất.
-2. **1–3 mục tiêu ứng phó trước mắt** và điều kiện thành công.
-3. Các workstream Investigation, Mitigation, Communications, Security/Data nếu có, lead đã ACK.
-4. Quyết định quan trọng, người có quyền chốt, hiệu lực và phương án đang bị NO-GO/DEFER.
-5. Action queue, production changes đang chạy, blocker/escalation và tài nguyên dùng chung.
-6. Guardrail lớn và tình huống phải báo ngay trước mốc SITREP.
-7. Cam kết thông tin nội bộ/đối ngoại, owner và thời điểm tới.
-8. Các điều chưa biết làm thay đổi severity hoặc phương án.
-9. Nguồn trạng thái chuẩn, timeline, bản SITREP và backup.
-10. Thời điểm chuyển chỉ huy, ai giữ quyền nếu IC kế nhiệm chưa ACK.
+1. Incident ID, official severity/state, timestamps, latest impact evidence.
+2. **1–3 immediate objectives** and success criteria.
+3. Active workstreams (Investigation, Mitigation, Comms, Security/Data) and ACKed leads.
+4. Key rulings, approvers, validity scopes, and NO-GO/DEFER options.
+5. Action queue, running production edits, blockers/escalations, shared resources.
+6. Major guardrails and immediate triggers ahead of next SITREP.
+7. Internal/external update commitments, owners, upcoming deadlines.
+8. Unknowns capable of altering severity or plans.
+9. Canonical sources, timeline, SITREP, backups.
+10. Transfer timestamp and who holds fallback command until incoming ACK.
 
-IC mới cần **đọc lại các điểm quyết định**, xác nhận quyền/khả năng điều phối và công bố một bản `[IC TRANSFER]`. Người nhận không tự thay severity hoặc cam kết khôi phục chỉ vì được bàn giao.
+Incoming IC **reads back key decision points**, confirms authority/readiness, and posts `[IC TRANSFER]`. Successors never alter severity or promise recovery solely because command transferred.
 
-### 8.2. Bàn giao Operations Lead / executor
+### 8.2. Operations Lead / Executor Handoff
 
-Ưu tiên trạng thái **job thực tế, target resource, approval, guardrail, change conflict, rollback plan và verifier**. Người nhận phải có quyền đúng scope và xác minh với hệ thống. Handoff này có thể cần một cuộc trao đổi trực tiếp ngắn và checklist thao tác trước khi đổi người thực hiện.
+Prioritize **live job state, target resources, approvals, guardrails, change conflicts, rollback plans, and verifiers**. Incoming owner must hold scoped rights and verify directly against tooling. Often warrants a quick live call plus a pre-transfer checklist before switching executors.
 
-Nếu Ops-a đang thực thi hành động nguy hiểm, **không ép kết thúc bàn giao vào đúng giờ ca** bằng cách để một lệnh chạy vô chủ. IC cần bố trí takeover/handover an toàn theo quy định hoặc dừng hành động theo runbook khi được phép.
+If Ops-a is mid-flight on a risky edit, **never force transfer right on the shift bell** by leaving a command unattended. IC arranges safe takeover/handover per policy or runbook-approved halting.
 
-### 8.3. Bàn giao Investigation Lead và SME
+### 8.3. Investigation Lead and SME Handoff
 
-Ưu tiên:
+Prioritize:
 
-- Những phát hiện đã xác nhận và giới hạn dữ kiện.
-- Danh sách giả thuyết đang mở, bị hạ độ tin cậy hoặc bác bỏ trong phạm vi test.
-- Bằng chứng/log/traces và quyền truy cập cần có.
-- Phép thử kế tiếp có thể **làm đổi GO/NO-GO**, đầu ra và mốc báo.
-- Ràng buộc không được can thiệp production, không làm hỏng chứng cứ.
-- Các câu hỏi cần phối hợp với Ops/DB/Security.
-- Điều tra root cause sâu nào tạm hoãn cho giai đoạn sau khi đã giảm tác động.
+- Verified findings and evidence caveats.
+- Open, downgraded, or sample-refuted hypotheses.
+- Evidence/log/trace links and needed permissions.
+- Next check capable of **flipping GO/NO-GO**, deliverable, and report time.
+- Prohibitions on touching production or altering forensic evidence.
+- Open cross-questions with Ops/DB/Security.
+- Deep root-cause tracks deferred until impact subsides.
 
-### 8.4. Bàn giao Communications Lead
+### 8.4. Communications Lead Handoff
 
-**Mục tiêu:** không sai trạng thái, không lỡ lời hứa và không phát hai phiên bản mâu thuẫn.
+**Goal:** zero status drift, zero missed promises, zero conflicting versions.
 
-| Hạng mục | Người kế nhiệm phải xác nhận |
+| Item | Incoming Comms Must Confirm |
 | --- | --- |
-| **Đối tượng** | Nội bộ kỹ thuật, CS, lãnh đạo, đối tác, khách hàng; nhóm nào có lịch riêng. |
-| **Bản đã phát** | Link, thời điểm thực phát, phạm vi và nội dung đã được phê duyệt. |
-| **Bản đang soạn** | Draft nào chờ số liệu/duyệt, ai là approver; không tự phát bản cũ. |
-| **Dữ kiện mới nhất** | SITREP `as_of` nào đang được dùng; có event update phá giả định cũ không. |
-| **Cam kết** | `next_update_at` cho từng kênh, có múi giờ và người dự phòng. |
-| **Quyền công bố** | Ai có quyền phát, kênh bảo mật, loại thông tin không được chia sẻ. |
-| **Trigger báo ngay** | Severity đổi, ảnh hưởng lan rộng, rủi ro dữ liệu, khôi phục hoặc tái phát. |
+| **Audiences** | Technical teams, CS, leadership, partners, customers; per-group schedules. |
+| **Sent bulletins** | Links, actual send timestamps, scopes, approved wording. |
+| **Drafts in progress** | Which drafts await numbers/approval, who approves; never send stale drafts. |
+| **Latest facts** | Which `as_of` SITREP anchors facts; any urgent event updates overriding it. |
+| **Commitments** | `next_update_at` per channel with timezones and backups. |
+| **Publishing rights** | Who may post, restricted channels, forbidden disclosures. |
+| **Immediate triggers** | Severity shifts, spreading impact, data risks, recovery, recurrence. |
 
-Một bản cập nhật khẩn không tự xóa mốc thông tin định kỳ đã cam kết. Người nhận ca mới phải biết **deadline nào còn hiệu lực**.
+Urgent event bulletins never wipe out promised periodic updates. Incoming shift must know **every still-active deadline**.
 
-### 8.5. Bàn giao Scribe / Timeline Keeper
+### 8.5. Scribe / Timeline Keeper Handoff
 
-Người nhận kiểm tra incident record, phiên bản SITREP, action board, decision log, backlog ghi chép và các tài liệu bảo mật được phân quyền. Nếu có ghi chú tạm trên bridge khi công cụ hỏng, cần phân biệt **thời gian sự kiện** với **thời điểm nhập bổ sung**. Không xóa quyết định cũ để timeline “gọn hơn”.
+Incoming Scribe checks incident record, SITREP version, action board, decision log, scribing backlog, and permissioned security docs. If bridge notes were kept offline during a tool outage, separate **event occurrence time** from **backfill entry time**. Never delete past decisions to make timelines "prettier."
 
-### 8.6. Bàn giao Security/Data hoặc sự cố có yêu cầu đặc thù
+### 8.6. Security/Data or Specialized Incident Handoffs
 
-Bàn giao qua kênh có quyền phù hợp, với danh sách evidence, bảo toàn chứng cứ, chain of custody nếu policy yêu cầu, quyền xử lý, phạm vi truy cập và điều kiện phối hợp Ops. IC ở kênh chính chỉ cần biết guardrail và quyết định nào phải chờ, không cần được chia sẻ toàn bộ log nhạy cảm.
+Use appropriately permissioned channels covering evidence inventory, preservation, chain-of-custody if mandated, handling authority, access bounds, and Ops coordination constraints. General command channels get only guardrails and blocking decisions—never full sensitive logs.
 
-## 9. Quy trình bàn giao có xác nhận và thời điểm hiệu lực
+## 9. Confirmed Handoff Workflow and Effective Timestamp
 
-Có thể mô hình hóa bàn giao thành **hai pha được kiểm soát**: (A) chuẩn bị và người nhận xác nhận khả năng, (B) chuyển trách nhiệm có hiệu lực và kiểm tra lại.
+Model handoff in **two controlled phases**: (A) preparation and recipient capability ACK, (B) effective transfer announcement and post-handoff verification.
 
-### 9.1. Pha A — Chuẩn bị và xác minh khả năng nhận
+### 9.1. Phase A — Prepare and Verify Readiness
 
-1. **Đề xuất thay người:** chỉ rõ vai trò/task, lý do, người cũ, người mới và mốc dự kiến.
-2. **Chốt trạng thái tại `as_of`:** lấy SITREP, quyết định, action board, job state, lịch Comms và risk register từ nguồn chuẩn.
-3. **Kiểm tra quyền/công cụ:** người mới có quyền xem dashboard, kênh, pipeline, incident tool, thông tin đã được phép, có khả năng nhận ca và không đang giữ nhiệm vụ xung đột.
-4. **Duyệt gói bàn giao:** hỏi trực tiếp về các rủi ro sống còn: job nào đang chạy, điều gì tuyệt đối không làm, ai cần phê duyệt, mốc nào sắp đến.
-5. **Người nhận ACK có nội dung:** xác nhận hiểu trách nhiệm, nguồn trạng thái, hạn báo và guardrail; có thể từ chối nếu không đủ quyền/thời gian.
+1. **Propose successor:** specify role/task, rationale, outgoing/incoming owners, target transfer time.
+2. **Freeze snapshot at `as_of`:** pull SITREP, decisions, board, job states, Comms schedule, and risk register from canonical sources.
+3. **Verify permissions/tools:** incoming responder can access dashboards, channels, pipelines, incident tools, authorized info, has bandwidth, and carries no conflicting work.
+4. **Walk through critical risks:** explicitly verify live jobs, absolute prohibitions, pending approvers, imminent deadlines.
+5. **Substantive ACK:** recipient confirms understanding responsibilities, sources, deadlines, and guardrails—or declines if missing access/capacity.
 
-Một ACK chỉ nói “OK” mà chưa biết job ID hoặc điều kiện dừng **không đủ** cho handoff thay đổi production rủi ro cao.
+A bare "OK" without verifying job IDs or stop conditions **is insufficient** for risky production handoffs.
 
-### 9.2. Pha B — Chuyển vai và xác minh
+### 9.2. Phase B — Transfer Accountability and Verify
 
-6. Người có trách nhiệm điều phối **công bố `effective_at`** và vai trò được chuyển, không để người khác tự suy ra.
-7. Cập nhật incident record/task board/on-call ownership, các đường paging/nhắc việc liên quan theo policy.
-8. Xác định **old owner không tiếp tục phát hành lệnh xung đột** kể từ khi quyền thực thi chuyển; kiểm tra automation/job đang chạy.
-9. Người mới **xác nhận sau chuyển giao**: có quyền và khả năng giám sát; job state, dashboard, task, deadline và điều kiện báo khẩn khớp nguồn chuẩn.
-10. Nếu phát hiện sai lệch, IC xử lý ngay: sửa ownership, kích hoạt backup, đưa action nguy hiểm về trạng thái chờ hoặc chuyển quyền theo quy trình được phép.
+6. Authorized coordinator **announces `effective_at`** and transferred role rather than leaving people guessing.
+7. Update incident record/board/on-call rosters and paging/reminder targets per policy.
+8. Confirm **old owner stops issuing conflicting commands** once control shifts; verify active automation/jobs.
+9. Incoming owner runs **post-handoff check**: confirms live monitoring access and verifies job state, dashboards, tasks, deadlines, and triggers match canonical records.
+10. Upon discrepancies, IC acts immediately: fixes ownership, triggers backups, pauses hazardous edits, or routes via valid authority.
 
-Chỉ lúc các bước thiết yếu hoàn tất mới coi bàn giao **COMPLETED**. Với thay đổi chỉ là nhiệm vụ read-only, kiểm tra có thể gọn; với executor production, phải kỹ hơn.
+Only once essential checks pass is handoff **`COMPLETED`**. Read-only task handoffs can stay lean; live production executors demand full rigor.
 
-### 9.3. Sơ đồ vòng bàn giao
+### 9.3. Handoff Sequence Diagram
 
 ```mermaid
 flowchart TD
-    A["Phát sinh nhu cầu đổi người/ca"] --> B["Lấy SITREP, decision, risk, task và job state hiện hành"]
-    B --> C["Đề xuất owner kế nhiệm và mốc chuyển"]
-    C --> D{"Người mới có kỹ năng, quyền và khả năng nhận?"}
-    D -- "Không" --> E["Gọi backup / escalation, bảo vệ trách nhiệm tạm"]
+    A["Role/shift transfer need arises"] --> B["Pull current SITREP, decisions, risks, tasks, job states"]
+    B --> C["Propose incoming owner and target transfer time"]
+    C --> D{"Incoming owner has skills, rights, and capacity?"}
+    D -- "No" --> E["Page backup / escalate, protect interim ownership"]
     E --> C
-    D -- "Có" --> F["Người mới kiểm tra nguồn và ACK vai trò, guardrail, deadline"]
-    F --> G{"Đã xác minh thao tác đang chạy và xung đột?"}
-    G -- "Chưa" --> H["Giữ action BLOCKED, kiểm tra server-side job/audit/revision"]
+    D -- "Yes" --> F["Incoming checks sources and ACKs role, guardrails, deadlines"]
+    F --> G{"In-flight edits and conflicts verified?"}
+    G -- "Not yet" --> H["Hold action BLOCKED, check server-side job/audit/revision"]
     H --> G
-    G -- "Rồi" --> I["IC/role được quyền công bố thời điểm hiệu lực"]
-    I --> J["Cập nhật owner/kênh/pager/timeline; chặn writer cũ xung đột"]
-    J --> K["Người mới kiểm tra sau bàn giao, phát hiện bất nhất?"]
-    K -- "Có" --> L["Escalate, khôi phục nguồn trạng thái/điều phối hợp lệ"]
+    G -- "Yes" --> I["IC/authorized role announces effective timestamp"]
+    I --> J["Update owners/channel/pager/timeline; block old writer conflicts"]
+    J --> K["Incoming runs post-handoff check; any mismatch?"]
+    K -- "Yes" --> L["Escalate, restore valid status source/coordination"]
     L --> J
-    K -- "Không" --> M["Handoff hoàn tất, tiếp tục SITREP và hành động"]
+    K -- "No" --> M["Handoff complete; continue SITREPs and actions"]
 ```
 
-**Lưu ý:** Nếu người cũ mất liên lạc, không thể yêu cầu ACK từ họ. Đường takeover phải do người có quyền theo runbook điều phối; trước khi đổi executor, kiểm tra nguồn hệ thống và vô hiệu hóa hoặc cô lập writer cũ nếu quy trình cho phép. Không giả vờ đã có bàn giao hai bên.
+**Note:** If the outgoing responder is unreachable, outgoing ACK is impossible. Authorized roles execute **runbook takeover**: check live system state, appoint interim leads, protect guardrails, and transparently log why outgoing confirmation was absent—never faking two-party handoff.
 
-### 9.4. Mẫu xác nhận của người nhận
+### 9.4. Incoming Acceptance Template
 
 ```text
 [ACK HANDOFF] INC-20260416-0042 | role=Operations Lead | 09:59 ICT
-Tôi @ops-b nhận đề xuất vai Ops từ 10:00 ICT.
-Đã xem SITREP as_of 09:56, action board, quyết định D-04/D-05 và risk register.
-Đã kiểm tra MIT-07 job/revision tại nguồn có thẩm quyền;
-trạng thái hiện tại VERIFYING, không có quyền replay callback.
-Đã có quyền cần thiết để giám sát và thực hiện trong scope được cấp;
-nếu muốn mở rộng traffic shift phải kiểm tra lại approval và safety gate.
-Cam kết báo Ops trước 10:12 ICT; sẽ báo IC ngay nếu synthetic xấu đi,
-pool B thiếu capacity hoặc phát hiện bất nhất dữ liệu.
-Xin IC xác nhận giờ hiệu lực và cập nhật owner/đường nhắc việc.
+I, @ops-b, accept the proposed Ops role starting 10:00 ICT.
+Reviewed SITREP as_of 09:56, action board, decisions D-04/D-05, risk register.
+Verified MIT-07 job/revision at authoritative source;
+state is VERIFYING, no authority to replay callbacks.
+Confirmed permissions to monitor and act within approved scope;
+expanding traffic shift requires fresh approval and safety gate.
+Committed to Ops report before 10:12 ICT; will alert IC immediately if
+synthetics worsen, pool B capacity tightens, or data inconsistencies appear.
+Please confirm effective time and update owner/reminder routing.
 ```
 
-Có thể thay định dạng bằng trường trong công cụ, nhưng ý nghĩa ACK phải đủ rõ để người khác kiểm chứng.
+Tool fields may replace text formatting, yet acceptance meaning must remain equally verifiable.
 
-## 10. Gói bàn giao tổng thể: biểu mẫu dùng ngay
+## 10. Comprehensive Incident Handoff Packet Template
 
-Mẫu dưới đây dành cho thay IC hoặc một role quan trọng trong incident đang ảnh hưởng người dùng. Khi chỉ thay một task nhỏ, dùng tập con cần thiết.
+Use this for swapping IC or major roles during user-impacting incidents. For small task swaps, use the relevant subset.
 
 ```text
 [INCIDENT HANDOFF PACKET] INC-20260416-0042
 Prepared: 2026-04-16T09:56:00+07:00 | as_of: 09:56 ICT
 Transfer: Incident Commander @ic-a -> proposed @ic-b
-Proposed effective_at: 10:00 ICT (CHƯA hiệu lực cho tới xác nhận)
+Proposed effective_at: 10:00 ICT (NOT effective until confirmed)
 
 1. CURRENT STATE / IMPACT
-- Severity/state: theo record hiện hành SEV-2 / VERIFYING.
-- Impact: Một phần Checkout APAC còn thất bại; chưa resolved.
-- Trend: Gateway 5xx giảm ~16% -> ~5% (cửa sổ trong metrics link).
-- Unknown: Synthetic 1 vùng chưa đạt; timeout/commit và backlog chưa đối soát.
+- Severity/state: per active record SEV-2 / VERIFYING.
+- Impact: Subset of APAC Checkout still failing; not yet resolved.
+- Trend: Gateway 5xx fell ~16% -> ~5% (windows in metrics link).
+- Unknown: 1 region synthetic failing; timeout/commit & backlog unreconciled.
 - Sources: <incident> <metrics> <synthetic> <customer-signals>.
 
 2. OBJECTIVES & ROLES
-- O1: Xác minh checkout end-to-end @ops-verifier (ACK).
-- O2: Xác minh transaction integrity @db-oncall (ACK).
-- O3: Giữ CS update @comms-oncall (ACK).
-- Ops @ops-b dự kiến nhận ca sau ACK; Scribe @scribe-a (ACK).
+- O1: Verify end-to-end checkout @ops-verifier (ACK).
+- O2: Verify transaction integrity @db-oncall (ACK).
+- O3: Maintain CS updates @comms-oncall (ACK).
+- Ops @ops-b planned shift takeover after ACK; Scribe @scribe-a (ACK).
 
 3. DECISIONS / AUTHORITY
-- D-04 GO traffic shift từng phần, chỉ scope APAC subset; <approval>.
-- D-05 NO-GO callback replay khi chưa chứng minh an toàn; <decision>.
-- D-06 rollback Gateway đang DEFER chờ job/revision; <decision>.
-- Severity chỉ đổi theo incident policy; không tự suy trạng thái.
+- D-04 GO partial traffic shift, APAC subset scope only; <approval>.
+- D-05 NO-GO callback replay until safety proven; <decision>.
+- D-06 Gateway rollback DEFER pending job/revision checks; <decision>.
+- Severity changes solely per incident policy; never infer state.
 
 4. IN-FLIGHT ACTIONS
 - MIT-07 traffic shift: VERIFYING, job <id>, revision <id>.
-- MIT-08 Gateway rollback: BLOCKED, chưa được phép chạy.
-- Tool/controller status: <pipeline> <GitOps reconciliation>.
+- MIT-08 Gateway rollback: BLOCKED, not permitted to run.
+- Tool/controller state: <pipeline> <GitOps reconciliation>.
 
 5. RISKS & GUARDRAILS
-- Pool B headroom hạn chế: theo dõi synthetic/latency, không tăng weight tự phát.
-- Transaction timeout có thể đã commit: không replay/sửa dữ liệu.
-- Unknown metrics pool B lag; phải dùng thêm synthetic/nguồn độc lập.
-- Trigger báo ngay: 5xx tăng lại, rủi ro data, job state bất thường.
+- Pool B headroom tight: watch synthetics/latency, no ad-hoc weight hikes.
+- Timed-out transactions may have committed: no replay/data edits.
+- Unknown pool B metrics lag; rely on synthetics/independent signals.
+- Immediate triggers: rising 5xx, data risk, anomalous job state.
 
 6. BLOCKERS / ESCALATIONS
-- INV-DB-03 chờ callback read access, @queue-oncall đang được gọi.
-- ESC-07 approval mở rộng route: đang WAITING_ON_EVIDENCE, chưa GO.
+- INV-DB-03 awaiting callback read access, paging @queue-oncall.
+- ESC-07 route expansion approval: WAITING_ON_EVIDENCE, no GO.
 
 7. NEXT ACTIONS / UPDATES
 - Ops verification @ops-verifier report_by 10:12 ICT.
 - DB reconciliation @db-oncall report_by 10:15 ICT.
-- Next SITREP 10:10 ICT; Comms CS update trước 10:20 ICT.
-- Recovery: cần user journey, backlog/data checks và stability window theo runbook.
+- Next SITREP 10:10 ICT; Comms CS update before 10:20 ICT.
+- Recovery: requires user journey, backlog/data checks, stability window per runbook.
 
 8. EVIDENCE & BACKUPS
 - SITREP <link>; action board <link>; decision log <link>.
@@ -494,257 +494,257 @@ Proposed effective_at: 10:00 ICT (CHƯA hiệu lực cho tới xác nhận)
 - IC backup <person>; Ops backup <person>; fallback channel <approved>.
 
 9. ACCEPTANCE
-- @ic-b kiểm tra nguồn, quyền, mốc và phản hồi [ACK IC HANDOFF].
-- Sau ACK, người có quyền công bố effective_at + role update.
-- Nếu chưa ACK: kích hoạt backup theo policy, không tuyên bố bàn giao xong.
+- @ic-b verify sources, permissions, checkpoints, reply [ACK IC HANDOFF].
+- Post-ACK, authorized role posts effective_at + role update.
+- If un-ACKed: trigger policy backup; do not declare handoff done.
 ```
 
-**Một gói tốt có thể được đọc trong vài phút nhưng dẫn đến các bằng chứng chi tiết khi cần.** Đừng biến nó thành hàng trăm dòng log không phân loại, cũng đừng rút gọn đến mức mất guardrail và ownership.
+**A strong packet reads in minutes yet links straight to granular evidence.** Never pad with hundreds of uncategorized log lines, nor trim away guardrails and ownership.
 
-## 11. Bàn giao theo nhịp mà không kéo cả đội vào cuộc họp
+## 11. Handoffs on Cadence Without Dragging the Whole Team Into Calls
 
-Cách bàn giao tùy mức rủi ro:
+Match handoff format to risk:
 
-- **Task read-only thông thường:** owner cũ cập nhật task với evidence, next và `report_by`; người mới ACK, IC/lead xác nhận thay đổi.
-- **Vai trò Comms:** dùng checklist bản đã gửi/chờ duyệt, mốc hẹn và người có quyền; trao đổi ngắn nếu có thông điệp nhạy cảm hoặc đang đến deadline.
-- **IC đang điều phối nhiều nhóm:** nên có một cuộc chuyển giao ngắn giữa IC cũ/mới và Scribe, tập trung vào quyết định, rủi ro, nguồn lực và các mốc.
-- **Ops với production action đang chạy:** trao đổi trực tiếp đúng người cùng change coordinator/verifier khi cần; xác minh job thực tế trước đổi quyền.
+- **Routine read-only tasks:** outgoing owner updates task with evidence, next steps, `report_by`; incoming ACKs, IC/lead confirms.
+- **Comms role:** review sent/pending checklist, checkpoints, approvers; brief call if messaging is sensitive or deadlines imminent.
+- **Multi-team IC:** short sync among outgoing/incoming ICs and Scribe focusing on decisions, risks, capacity, deadlines.
+- **Ops with active production changes:** direct huddle with relevant operators, change coordinator, and verifier; check live job states before switching control.
 
-Một cuộc bàn giao tốt không phải “mọi người thuật lại toàn bộ timeline”. Người mới **đọc SITREP và action board trước**, sau đó hỏi về **các ngoại lệ và quyết định chưa thể suy từ tài liệu**. Người không có vai trò trong quyết định tiếp tục làm task đang ACK.
+Good handoff calls never feature "everyone retelling the entire timeline." Incoming responders **read SITREP and action board beforehand**, asking only about **exceptions and non-obvious pending calls**. Uninvolved engineers keep working ACKed tasks.
 
-### 11.1. Mẫu agenda ngắn theo mục tiêu
+### 11.1. Targeted Handoff Sync Agenda
 
 ```text
 [HANDOFF SYNC] INC-20260416-0042 | IC @ic-a -> @ic-b
-Cần: IC cũ/mới, Scribe; Ops Lead nếu có production action rủi ro.
-Nguồn đọc trước: <current-SITREP> <decision-log> <action-board>.
-Mục tiêu cuộc trao đổi:
-1) Tác động và điều chưa biết quan trọng nhất.
-2) Quyết định/guardrail còn hiệu lực; action đang chạy.
-3) Blocker cần người mới chốt trong vòng tới.
-4) Người/backup ACK và mốc Comms/SITREP còn hứa.
-5) Đọc lại thời điểm hiệu lực; công bố transfer trên kênh chính.
-Không yêu cầu cả nhóm Investigation/Ops tham gia nếu không cần quyết định.
+Required: Outgoing/incoming ICs, Scribe; Ops Lead if risky production action active.
+Pre-read: <current-SITREP> <decision-log> <action-board>.
+Sync goals:
+1) Top impact and biggest unknowns.
+2) Active decisions/guardrails; in-flight actions.
+3) Blockers incoming IC must settle next cycle.
+4) ACKed owners/backups and promised Comms/SITREP deadlines.
+5) Read back effective time; post transfer in primary channel.
+Other Investigation/Ops staff stay off unless needed for a decision.
 ```
 
-**Timebox là công cụ tránh lan man, không phải lý do bỏ kiểm tra an toàn**. Nếu job đang ở trạng thái không rõ, phải giải quyết hoặc đặt guardrail/owner tạm thay vì kết thúc handoff chỉ vì hết thời gian.
+**Timeboxing prevents rambling, never excuses skipping safety checks.** If job state remains unclear, resolve it or assign interim guardrails/owners rather than ending handoff just because time ran out.
 
-## 12. Tình huống xuyên suốt: Checkout APAC, đổi IC và Ops trong lúc xác minh
+## 12. End-to-End Scenario: APAC Checkout Swapping IC and Ops During Verification
 
-Tình huống sau là **mô phỏng học tập**. Tên ID, mức severity, số liệu và giờ chỉ để luyện quy trình; không phải ngưỡng tiêu chuẩn hay hồ sơ sự cố thực.
+Simulated learning scenario. IDs, severities, metrics, and clocks practice workflow—never real benchmarks or production logs.
 
-### 12.1. Bối cảnh trước bàn giao
+### 12.1. Pre-Handoff Context
 
-Một nền tảng thương mại điện tử có Checkout API, Gateway, Payments Service, Transaction DB và Callback Queue.
+An e-commerce platform runs Checkout API, Gateway, Payments Service, Transaction DB, and Callback Queue.
 
-- **09:12 ICT:** `INC-20260416-0042` được tuyên bố do Checkout APAC tăng lỗi, severity tạm `SEV-2` theo policy giả định.
-- **09:22:** DB phát hiện một số request timeout đã commit, chưa chứng minh có ghi trùng. IC ghi `D-05: NO-GO replay`.
-- **09:30:** Ops được phê duyệt chuyển traffic từng phần khỏi pool A, scope giới hạn; `D-04` ghi guardrail không làm quá tải pool B.
-- **09:38:** Metrics Gateway cải thiện nhưng synthetic Singapore còn lỗi; backlog chưa đối soát. Không tuyên bố recovery.
-- **09:50:** Comms phát tình trạng “đang cải thiện và tiếp tục xác minh”, hứa cập nhật trước 10:20.
-- **09:55:** Ops-a và IC-a chuẩn bị hết ca; Ops-b và IC-b được gọi thay.
+- **09:12 ICT:** `INC-20260416-0042` declared for APAC Checkout errors, drill-provisional `SEV-2`.
+- **09:22:** DB finds sample timeouts committed without proving duplicates. IC logs `D-05: NO-GO replay`.
+- **09:30:** Ops gets scoped approval to shift partial traffic off pool A; `D-04` sets guardrail against overloading pool B.
+- **09:38:** Gateway metrics improve yet Singapore synthetics fail; backlog unreconciled. No recovery declared.
+- **09:50:** Comms publishes "improving and continuing verification," promising next update before 10:20.
+- **09:55:** Ops-a and IC-a near shift end; Ops-b and IC-b paged to relieve.
 
-### 12.2. Timeline bàn giao an toàn
+### 12.2. Safe Handoff Timeline
 
-| Mốc ICT | Hoạt động | Điều phải xác nhận |
+| Time (ICT) | Activity | What Must Be Confirmed |
 | --- | --- | --- |
-| **09:54** | Scribe chốt SITREP bản mới nhất và liên kết board/decision log | `as_of`, nguồn, trạng thái chưa rõ được đánh dấu. |
-| **09:56** | Ops-a đưa `MIT-07` sang đề xuất handoff | Kiểm tra job/revision, approval D-04, controller, guardrail và verifier. |
-| **09:57** | IC-a gửi handoff packet, đề xuất IC-b | Quyết định D-04/D-05, blocker DB, Comms deadline, người có quyền. |
-| **09:58** | Ops-b kiểm tra control plane và metrics | Xác minh không có job route xung đột; kiểm tra quyền thao tác. |
-| **09:59** | Ops-b và IC-b ACK với các giới hạn đã đọc | ACK không tự mở rộng approval hoặc khẳng định khôi phục. |
-| **10:00** | Điều phối có quyền công bố role transfer | Mốc hiệu lực rõ; bảng owner/pager/timeline cập nhật. |
-| **10:03** | IC-b kiểm tra tình hình sau nhận trách nhiệm | Các task P0 có owner, rủi ro dữ liệu vẫn được theo dõi. |
-| **10:07** | Synthetic Singapore còn không ổn định | Không giải phóng task verification hoặc báo resolved. |
-| **10:10** | IC-b phát SITREP theo mốc | Tác động, thay đổi mới, blocker và mốc tiếp có nguồn. |
-| **10:12** | Ops-b báo kết quả kiểm tra routing | Giữ phạm vi D-04; không mở rộng nếu guardrail chưa đạt. |
-| **10:15** | DB báo tiến độ đối soát | Cập nhật tính toàn vẹn và cần hỗ trợ queue nếu vẫn blocked. |
-| **10:20** | Comms cập nhật theo cam kết | Chỉ nêu trạng thái đã kiểm chứng, không bịa ETA. |
+| **09:54** | Scribe locks latest SITREP linking board/decision log | `as_of`, sources, unknowns marked explicitly. |
+| **09:56** | Ops-a proposes handing off `MIT-07` | Job/revision, D-04 approval, controller, guardrails, verifier checked. |
+| **09:57** | IC-a sends handoff packet proposing IC-b | D-04/D-05 rulings, DB blocker, Comms deadline, authorities. |
+| **09:58** | Ops-b inspects control plane and metrics | Confirms no conflicting route job; verifies edit permissions. |
+| **09:59** | Ops-b and IC-b ACK explicitly reading limits | ACK never widens approvals or implies recovery. |
+| **10:00** | Authorized coordinator posts role transfer | Effective time clear; owners/pager/timeline updated. |
+| **10:03** | IC-b runs post-handoff check | P0 tasks owned, data risks still watched. |
+| **10:07** | Singapore synthetics remain unstable | Do not release verification tasks or report resolved. |
+| **10:10** | IC-b publishes scheduled SITREP | Impact, deltas, blockers, sourced next checkpoints. |
+| **10:12** | Ops-b reports routing check results | Holds D-04 bounds; does not expand until guardrails hold. |
+| **10:15** | DB reports reconciliation progress | Integrity status and whether queue support still blocks. |
+| **10:20** | Comms updates on promised time | Verified state only, no fabricated ETA. |
 
-Một mốc như `10:20` chỉ là **lịch cập nhật**, không có nghĩa Checkout sẽ hồi phục đúng lúc đó.
+`10:20` is strictly **an update schedule**, never a promise Checkout recovers at 10:20.
 
-### 12.3. Trích đoạn hội thoại
+### 12.3. Channel Transcript Excerpt
 
 ```text
 09:57 [IC HANDOFF PROPOSED] @ic-a
-Đề xuất @ic-b nhận chỉ huy lúc 10:00 ICT.
+Proposing @ic-b take command at 10:00 ICT.
 SITREP <link>, decision log <link>, action board <link>.
-D-04 chỉ cho traffic shift giới hạn; D-05 replay NO-GO.
-Synthetic còn lỗi một vùng, DB đang đối soát timeout/commit.
-Comms đã hứa update 10:20; chưa đủ điều kiện resolved.
-Xin ACK sau khi xem evidence/owner và các mốc.
+D-04 covers limited traffic shift only; D-05 replay NO-GO.
+Synthetics still failing in one region; DB reconciling timeouts/commits.
+Comms promised 10:20 update; criteria not met for resolved.
+Please ACK after checking evidence/owners and checkpoints.
 
 09:58 [OPS HANDOFF PROPOSED] @ops-a
-MIT-07 ở VERIFYING, job <id>, config revision <id>.
-Không còn lệnh route từ tôi sau effective transfer;
-phải kiểm tra GitOps/controller trước thay đổi tiếp.
-Guardrail pool B capacity và synthetic vẫn có hiệu lực.
-@ops-b xin xác minh job/revision + ACK.
+MIT-07 VERIFYING, job <id>, config revision <id>.
+No further route commands from me post effective transfer;
+verify GitOps/controller before future edits.
+Pool B capacity and synthetic guardrails remain active.
+@ops-b please verify job/revision + ACK.
 
 09:59 [ACK OPS HANDOFF] @ops-b
-Đã xác minh job/revision và quyền. Tôi nhận giám sát MIT-07
-từ 10:00 ICT; không suy D-04 cho phép mở rộng route.
+Verified job/revision and permissions. Taking MIT-07 monitoring
+from 10:00 ICT; will not treat D-04 as permission to expand routing.
 
 09:59 [ACK IC HANDOFF] @ic-b
-Đã đọc SITREP, D-04/D-05, các task P0, blocker và lịch Comms.
-Tôi nhận IC từ 10:00 ICT, giữ guardrail không replay,
-đánh giá lại khi synthetic hoặc dữ liệu đổi.
+Reviewed SITREP, D-04/D-05, P0 tasks, blockers, Comms schedule.
+Taking IC from 10:00 ICT, holding no-replay guardrail,
+reassessing if synthetics or data shift.
 
 10:00 [ROLE TRANSFER CONFIRMED] @ic-a / Scribe
 INC-20260416-0042: IC @ic-a -> @ic-b; Ops @ops-a -> @ops-b.
-Hiệu lực 10:00 ICT. Bảng owner/pager và incident record đã cập nhật.
-Mọi quyết định hiện hành giữ nguyên cho tới khi có quyết định mới có quyền.
+Effective 10:00 ICT. Roster/pager and incident record updated.
+All active rulings hold until changed by authorized decision.
 
 10:03 [POST-HANDOFF CHECK] @ic-b
-SITREP nguồn <link>; task Ops/DB/Comms đều có owner ACK.
-MIT-07 VERIFYING; D-05 replay vẫn NO-GO.
+SITREP source <link>; Ops/DB/Comms tasks all have ACKed owners.
+MIT-07 VERIFYING; D-05 replay stays NO-GO.
 Next SITREP 10:10; CS update 10:20 ICT.
-Báo ngay nếu Checkout xấu đi hoặc rủi ro giao dịch tăng.
+Report immediately if Checkout worsens or transaction risk rises.
 ```
 
-**Điểm quan trọng:** Người nhận không chỉ nhắn “đã nhận”. Họ **xác nhận những giới hạn sống còn**, điều kiện sản xuất và cam kết thông tin, rồi người có thẩm quyền công bố thay đổi vai trò.
+**Key insight:** Incoming responders don't just type "got it." They **read back critical guardrails**, production state, and information commitments before an authorized role posts the transfer.
 
-### 12.4. Nếu Ops-a bị mất kết nối lúc 09:58?
+### 12.4. What If Ops-a Disconnects at 09:58?
 
-Không thể nhận lời bàn giao cuối từ Ops-a. Giả sử console Ops-a timeout đúng lúc job đang áp dụng routing:
+No final word arrives from Ops-a. Suppose Ops-a's console timed out mid-routing apply:
 
-1. IC đánh dấu `MIT-07: UNKNOWN_EXECUTION_STATE` nếu nguồn chưa xác minh được.
-2. Giữ rollback hoặc traffic shift mới ở trạng thái `BLOCKED`, không tự retry.
-3. Gọi change coordinator và Ops backup đủ quyền; kiểm tra **server-side job, control plane, audit và revision**.
-4. Theo chính sách, xác nhận executor cũ không còn quyền ghi gây xung đột hoặc dùng cơ chế takeover/fencing được hỗ trợ.
-5. Người mới ACK vai và guardrail sau khi kiểm tra hiện trạng; IC/role có quyền công bố effective transfer.
-6. Scribe ghi **mất kết nối và cơ chế takeover**, không dựng một ACK giả của Ops-a.
-7. Nếu job vẫn chạy, bố trí người theo dõi và phương án dừng/đảo ngược theo runbook; không khởi chạy thêm action trùng.
+1. IC marks `MIT-07: UNKNOWN_EXECUTION_STATE` while authoritative state stays unverified.
+2. Keep new rollbacks or traffic shifts `BLOCKED`; do not auto-retry.
+3. Summon change coordinator and authorized Ops backup; inspect **server-side jobs, control plane, audits, and revisions**.
+4. Per policy, revoke/confirm old executor cannot emit conflicting writes or rely on supported takeover/fencing.
+5. Incoming owner ACKs role and guardrails after live inspection; IC/authorized role announces effective transfer.
+6. Scribe records **disconnect and takeover path**, never fabricating an Ops-a sign-off.
+7. If a job still runs, assign active monitoring and runbook stop/revert plans rather than firing duplicate actions.
 
-Sự khác biệt nằm ở **nguồn xác minh**: từ lời thuật của người cũ chuyển sang trạng thái có thẩm quyền của hệ thống và quy trình dự phòng.
+The difference is **verification source**: shifting from outgoing memory to live infrastructure authority and backup procedures.
 
-### 12.5. Nếu Comms đã gửi một bản tin lạc hậu?
+### 12.5. What If Comms Almost Sends a Stale Bulletin?
 
-Giả sử lúc 10:17, Comms-b định phát dự thảo từ 09:40 nói “Checkout gần hồi phục”, nhưng 10:15 Ops vừa xác minh lỗi tái phát. Quy trình đúng là:
+Suppose at 10:17, Comms-b prepares to send an old 09:40 draft saying "Checkout near recovery," yet at 10:15 Ops confirmed recurrence. Right workflow:
 
-- Đối chiếu bản draft với SITREP `as_of` mới nhất và event update.
-- Dừng phiên bản không còn chính xác, báo IC/approver và cập nhật nội dung.
-- Gửi bản tin đúng mốc hoặc công bố thay đổi lịch theo quy trình, **không dùng bản sai chỉ để đúng giờ**.
-- Giữ lịch sử bản đã phát, giờ phát và quyết định sửa; không âm thầm xóa bản tin cũ.
-- Nhắc lại rằng **thời điểm Comms hẹn không phải ETA khôi phục**.
+- Cross-check draft against latest `as_of` SITREP and event updates.
+- Halt the inaccurate draft, alert IC/approver, update text.
+- Send accurate update on time or formally reschedule per process—**never ship wrong claims just to meet the clock**.
+- Keep history of sent bulletins, times, and revisions; never silently delete old notices.
+- Reiterate that **promised Comms times are not recovery ETAs**.
 
-## 13. Những trường hợp bàn giao khó
+## 13. Difficult Handoff Edge Cases
 
-### 13.1. Người kế nhiệm chưa ACK
+### 13.1. Incoming Responder Fails to ACK
 
-Một @mention không đảm bảo người được gọi có quyền và đang sẵn sàng. Nếu chưa ACK:
+An `@mention` does not prove availability or permissions. Until ACKed:
 
-- Giữ trạng thái `HANDOFF_PROPOSED / PENDING_ACK`.
-- Chủ trách nhiệm hiện hành hoặc vai trò tạm được chỉ định theo policy tiếp tục theo dõi.
-- Gọi backup/escalation nếu mốc chuyển ca đến gần hoặc người cũ không thể tiếp tục.
-- Không tự đổi executor production hoặc coi cả hai bên cùng có quyền.
-- Bảo vệ deadline SITREP/Comms và các task P0 trong lúc giải quyết.
+- Keep state `HANDOFF_PROPOSED / PENDING_ACK`.
+- Outgoing holder or policy-designated interim retains monitoring.
+- Escalate/page backup as shift-change nears or outgoing cannot stay.
+- Never swap production executors or assume dual active control.
+- Shield SITREP/Comms deadlines and P0 tasks meanwhile.
 
-Nếu người cũ đã mất khả năng tiếp tục, đây là **sự cố về năng lực điều phối** cần takeover theo runbook, không phải lý do để im lặng.
+If outgoing cannot continue, treat it as **a coordination capacity event** requiring runbook takeover—not silence.
 
-### 13.2. Người nhận ACK nhưng thiếu quyền
+### 13.2. Recipient ACKs Yet Lacks Permissions
 
-Bàn giao chưa hoàn tất cho những nhiệm vụ cần quyền đó. Có thể để người nhận làm **đầu mối theo dõi/chuẩn bị** trong quyền hiện có, nhưng phải gọi người có quyền thực thi hoặc dùng emergency access hợp lệ. Không gửi secret/token hoặc dùng tài khoản chung để “vá” khoảng trống.
+Handoff stays incomplete for tasks requiring those rights. Let the newcomer cover **monitoring/prep** within current permissions while paging authorized operators or invoking valid emergency access. Never share secrets/tokens or shared accounts to "patch" gaps.
 
-### 13.3. Hai người cùng nghĩ mình là IC hoặc executor
+### 13.3. Two Responders Both Think They Are IC or Executor
 
-Cần giải quyết **split-brain ownership**:
+Resolve **split-brain ownership** fast:
 
-- Công bố một record/vai trò có thẩm quyền và mốc hiệu lực.
-- Xác định ai được quyền ra quyết định ngay trong thời gian tranh chấp theo policy.
-- Chặn các action xung đột và xác minh job nào đang chạy.
-- Cập nhật kênh, pager, bảng trách nhiệm và các nhánh liên quan.
-- Ghi quyết định thay thế; không để hai chuỗi chỉ huy cùng phát GO khác nhau.
+- Announce one authoritative record/role and effective time.
+- Identify who decides immediately during overlap per policy.
+- Freeze conflicting edits and verify which jobs are live.
+- Sync channels, pagers, rosters, and dependent streams.
+- Record superseding rulings; never allow two command chains issuing competing GOs.
 
-Một công cụ dùng shared lock có thể hỗ trợ chống ghi trùng nhưng **không thay thế quyền và trách nhiệm điều phối**.
+Shared locks in tooling help prevent duplicate writes, yet **never replace clear coordination authority**.
 
-### 13.4. Incident tiếp tục mở sau khi Ops chuyển sang monitoring
+### 13.4. Incident Stays Open After Ops Moves to Monitoring
 
-Khi lỗi bề mặt giảm, có thể thay đội Ops lớn bằng owner monitoring. Gói bàn giao phải có tiêu chí:
+Once surface errors subside, a lean monitoring owner can replace full Ops. Handoff packet must state criteria:
 
-- Cửa sổ ổn định theo runbook.
-- User journey/synthetic và dữ liệu đã kiểm chứng đến đâu.
-- Backlog còn task nào, ai đối soát.
-- Threshold/trigger tái phát và đường page lại.
-- Khi nào chấm dứt workaround/traffic shift tạm, ai có quyền.
-- Mốc truyền thông và người có quyền xác nhận resolved.
+- Runbook stability window.
+- How far user journeys/synthetics and data passed checks.
+- Remaining backlog tasks and reconciliation owner.
+- Recurrence triggers/thresholds and re-page paths.
+- When temporary workarounds/shifts expire and who holds authority.
+- Comms deadlines and who holds authority to confirm resolved.
 
-**Bàn giao sang monitoring không tự động là hạ severity hoặc xác nhận khôi phục.**
+**Handing off to monitoring does not automatically lower severity or confirm recovery.**
 
-### 13.5. Sự cố mới xuất hiện khi đang bàn giao
+### 13.5. New Incident Appears Mid-Handoff
 
-Nếu `INC-B` mới xuất hiện và cần cùng Gateway SME, đừng rút người đang giữ `INC-A` ra giữa một job. Rà:
+If `INC-B` surfaces needing the shared Gateway SME, never pull them mid-job off `INC-A`. Check:
 
-1. A đang có action/rủi ro nào không thể bỏ?
-2. Có backup và handoff có ACK cho A chưa?
-3. B là alert trùng, tác động mở rộng hay incident độc lập theo policy?
-4. Hai kế hoạch có sửa chung resource/pool/controller không?
-5. Ai có quyền phân bổ nguồn lực và thứ tự shared change?
+1. Which `INC-A` actions/risks cannot be dropped?
+2. Does A have an ACKed backup and handoff?
+3. Is B a duplicate alert, scope expansion, or independent incident per policy?
+4. Do both plans touch shared resources/pools/controllers?
+5. Who allocates capacity and sequences shared changes?
 
-Có thể bổ sung **cross-incident liaison** nhưng vẫn giữ incident ID, impact, timeline và mốc Comms riêng khi là hai sự cố. Không để “bàn giao người” biến thành “gộp lịch sử hai incident”.
+Add a **cross-incident liaison** while preserving separate IDs, impacts, timelines, and Comms schedules for two incidents. Never let "moving staff" accidentally merge two incident histories.
 
-### 13.6. Mất công cụ chat, incident-management hoặc paging
+### 13.6. Chat, Incident Tool, or Paging Breaks
 
-Nếu kênh chính không khả dụng, IC dùng **đường dự phòng được duyệt**, xác nhận người nhận ca qua kênh đó, duy trì nhật ký tạm có quyền phù hợp và ghi rõ khi nào quay lại nguồn chuẩn.
+If primary channels fail, IC switches to **approved fallback paths**, confirms incoming transfer there, keeps an authorized temporary log, and defines how to return to canonical tools.
 
 ```text
 [FALLBACK HANDOFF] INC-20260416-0042 | 10:00 ICT
-Incident tool/chat đang không khả dụng; điều phối tạm qua <approved-bridge>.
-IC tạm: @ic-b theo takeover policy, đã ACK qua bridge.
-Scribe: @scribe-backup ghi timeline tạm tại <secure-location>.
-Các action production mới xung đột giữ BLOCKED khi chưa rõ job state.
-Next check: 10:10 ICT; Comms backup đã nhận lịch thông báo.
-Khi công cụ phục hồi: nhập sự kiện với thời gian thực và thời gian nhập,
-đồng bộ quyết định/owner, công bố kênh chính thức được khôi phục.
+Incident tool/chat unavailable; coordinating temporarily via <approved-bridge>.
+Interim IC: @ic-b per takeover policy, ACKed on bridge.
+Scribe: @scribe-backup keeping temporary log at <secure-location>.
+New conflicting production edits stay BLOCKED while job states remain unclear.
+Next check: 10:10 ICT; Comms backup holds update schedule.
+Upon tool recovery: backfill actual event times and entry times,
+reconcile decisions/owners, announce return to official channel.
 ```
 
-Không ghi “không có thay đổi” chỉ vì chat không có log. Sau khi đồng bộ lại, phân biệt sự kiện gốc và thao tác nhập bù.
+Never log "no change" simply because chat went dark. On recovery, separate event timestamps from backfill entry timestamps.
 
-### 13.7. Chuyển ca qua nhiều múi giờ
+### 13.7. Cross-Timezone Shift Changes
 
-Ghi giờ đầy đủ với offset, ví dụ `2026-04-16T10:00:00+07:00`. Nếu nhóm Mỹ hoặc châu Âu nhận ca, chuyển múi giờ bằng công cụ chuẩn và **kiểm tra lại lịch Comms**. Không dùng “sáng mai”, “giờ địa phương” hoặc “10:00” không có offset khi trách nhiệm vượt vùng.
+Write full timestamps with offsets, e.g., `2026-04-16T10:00:00+07:00`. When US or EU shifts take over, convert using standard timezone tools and **re-verify Comms clocks**. Never say "tomorrow morning," "local time," or bare "10:00" across regions.
 
-### 13.8. Sự cố liên quan bảo mật hoặc dữ liệu cá nhân
+### 13.8. Security or Personal Data Incidents
 
-Gói bàn giao rộng chỉ chứa ràng buộc tác động: “không xóa log/tắt audit khi chưa được Security đồng ý”, “có nhánh triage hạn chế quyền”. Dữ liệu chi tiết, chain-of-custody, bằng chứng và nghĩa vụ thông báo phải chuyển qua kênh được ủy quyền. Không vì thay ca mà mở rộng quyền xem chứng cứ cho toàn bộ war room.
+Broad handoffs carry only operational constraints: "do not purge logs/disable audits before Security sign-off," "restricted triage branch active." Forensic details, chain-of-custody, evidence, and legal notices travel strictly inside authorized channels. Never widen evidence access across an entire war room just because shifts changed.
 
-## 14. Sau bàn giao: kiểm chứng trách nhiệm và kết quả
+## 14. Post-Handoff: Verifying Accountability and Outcomes
 
-Bàn giao không hoàn toàn kết thúc ngay khi phát `[ROLE UPDATE]`. Cần một bước **post-handoff verification** để phát hiện bất nhất:
+Handoff doesn't end the second `[ROLE UPDATE]` posts. Run a **post-handoff check** to catch drift:
 
-| Kiểm tra | Cách xác minh | Nếu sai |
+| Check | How to Verify | If Broken |
 | --- | --- | --- |
-| IC/lead mới biết bức tranh hiện hành | Người mới đọc lại impact, mục tiêu, rủi ro, next actions | Tạo SITREP mới, làm rõ nguồn hoặc gọi bàn giao bổ sung. |
-| Owner task và pager đã đổi | Incident tool, task board và kênh trực có tên đúng | Sửa theo quyền và thông báo, tránh nhiệm vụ P0 không ai nhận. |
-| Production change không bị bỏ vô chủ | Job/audit/revision, executor/verifier đã ACK | Giữ action khác BLOCKED, gọi change coordinator/backup. |
-| Quyết định và approval còn đúng scope | Đối chiếu decision log và quyền người kế nhiệm | NO-GO thay đổi ngoài quyền; xin approval mới nếu cần. |
-| Guardrail và trigger báo ngay còn được giám sát | Dashboard/synthetic, người theo dõi và đường page thử nếu policy cho phép | Giao owner có quyền hoặc escalation, không tuyên bố đã an toàn. |
-| Cam kết Comms được bảo vệ | Bản đã phát, draft chờ duyệt, mốc kế và approver | Gọi backup trước deadline, không gửi bản stale. |
-| Timeline ghi đúng thời điểm và trách nhiệm | Event log có chuyển vai, ACK, effective time và người xác nhận | Bổ sung minh bạch, không sửa/xóa lịch sử để che khoảng trống. |
+| Incoming IC/lead grasps current picture | Reads back impact, objectives, risks, next steps | Refresh SITREP, clarify sources, or run quick follow-up sync. |
+| Task owners and pagers updated | Incident tool, board, on-call roster show right names | Fix per permissions and announce so P0 tasks stay owned. |
+| Production edits never orphaned | Job/audit/revision, executor/verifier ACKed | Hold other edits `BLOCKED`, call change coordinator/backup. |
+| Decisions and approvals fit scope | Compare decision log against successor's permissions | NO-GO out-of-scope edits; request fresh approval if needed. |
+| Guardrails & urgent triggers watched | Dashboards/synthetics, monitor owner, test page if permitted | Assign authorized monitor or escalate; never assume safe. |
+| Comms commitments protected | Sent bulletins, pending drafts, deadlines, approvers verified | Summon backup ahead of deadline; block stale sends. |
+| Timeline records timestamps & ownership | Event log captures transfers, ACKs, effective times, verifiers | Append transparently; never rewrite/delete history to hide gaps. |
 
-Nếu không thể kiểm chứng một điều kiện quan trọng, **đánh dấu đúng trạng thái chưa rõ** và giao người theo dõi. Không dùng một dấu tick checklist để thay thế trạng thái production.
+If a key check remains unverified, **mark it explicitly unknown** and assign a follow-up owner. Never treat a checklist tick as substituting for live production state.
 
-### 14.1. Định nghĩa hoàn thành bàn giao
+### 14.1. Definition of a Complete Handoff
 
-Một handoff có thể coi là **hoàn thành kỹ thuật** khi:
+A handoff is **technically complete** when:
 
-- Người mới có khả năng/quyền phù hợp, đã ACK phạm vi vai trò.
-- Chức danh/vai trò và mốc hiệu lực đã được công bố và cập nhật ở nguồn chuẩn.
-- Không còn khoảng trống hoặc xung đột ownership trên task/action trọng yếu.
-- Guardrail, decision và mốc thông báo quan trọng được chuyển giao.
-- Trạng thái job rủi ro đã được kiểm chứng, hoặc có **owner tạm và kế hoạch an toàn rõ** nếu trạng thái vẫn chưa biết.
-- Các bên liên quan biết kênh và người liên lạc mới.
-- Timeline giữ chứng cứ và phương án escalation khi người kế nhiệm không đủ năng lực.
+- Incoming responder holds matching skills/rights and ACKed role scope.
+- Role title and effective timestamp are announced and updated in canonical sources.
+- Zero ownership gaps or conflicts exist on critical tasks/actions.
+- Key guardrails, decisions, and update deadlines transferred cleanly.
+- Risky job states are verified—or hold an **explicit interim owner and safe plan** if unknown.
+- Stakeholders know new contacts and channels.
+- Timeline keeps evidence and escalation triggers if the successor hits limits.
 
-Một handoff hoàn thành **không có nghĩa** sự cố đã khôi phục, đã xác định root cause hay đã xuất bản postmortem.
+Completing a handoff **never implies** the incident recovered, root cause finished, or postmortem shipped.
 
-## 15. Dữ liệu cấu trúc và tự động hóa hỗ trợ bàn giao
+## 15. Structured Data and Automation Supporting Handoffs
 
-Hệ thống quản lý incident có thể tạo mẫu bàn giao, lấy trạng thái task, giữ lịch sử chuyển vai, nhắc deadline, liên kết job/approval. Nhưng không nên tự phát một lời **ACK**, tự duyệt change hoặc tự công bố recovered chỉ từ trạng thái `DONE` của một task.
+Incident tooling can generate handoff packets, pull task states, keep transfer history, nudge deadlines, and link jobs/approvals. Yet it must never auto-issue **ACKs**, auto-approve edits, or declare recovered from a task's `DONE` flag.
 
-### 15.1. Ví dụ YAML vận hành minh họa
+### 15.1. Illustrative Operational YAML Example
 
-Đoạn YAML sau **không phải metadata của bài học**, không phải schema chuẩn của mọi công cụ. Nó mô tả cách một record có thể giữ dữ kiện quan trọng.
+This YAML is **not lesson metadata** and not a universal schema. It illustrates how a record preserves key handoff facts.
 
 ```yaml
 incident_id: INC-20260416-0042
@@ -761,7 +761,7 @@ actual_effective_at: null
 incident:
   severity: SEV-2
   state: VERIFYING
-  impact_summary: "Một phần Checkout APAC chưa hoàn tất"
+  impact_summary: "Subset of APAC Checkout still incomplete"
   impact_source: "<official-sitrep>"
   recovery_confirmed: false
 decisions:
@@ -782,13 +782,13 @@ in_flight_actions:
     conflicting_actions:
       - MIT-08
     guardrails:
-      - "Không mở rộng traffic nếu pool B thiếu headroom"
-      - "Không retry nếu execution state chưa rõ"
+      - "Do not expand traffic if pool B lacks headroom"
+      - "Do not retry if execution state unclear"
 risks:
   - category: transaction_integrity
     confidence: "Unresolved"
     owner: db-oncall
-    guardrail: "Không replay khi chưa đối soát/idempotency"
+    guardrail: "Do not replay before reconciliation/idempotency"
     report_by: "2026-04-16T10:15:00+07:00"
 next_updates:
   command_sitrep_at: "2026-04-16T10:10:00+07:00"
@@ -811,201 +811,201 @@ fallback:
   escalation_channel: "<approved-channel>"
 ```
 
-Ở trạng thái trên, **handoff chưa được hoàn tất**, vì `incoming_owner_ack: false` và `actual_effective_at: null`. Không được để bot thấy `proposed_effective_at` rồi tự động coi Ops-b đã nhận quyền.
+Here, **handoff is unfinished** because `incoming_owner_ack: false` and `actual_effective_at: null`. Bots must never read `proposed_effective_at` and automatically flip control to Ops-b.
 
-### 15.2. Kiểm soát phiên bản và tránh thông điệp cũ
+### 15.2. Versioning and Blocking Stale Packets
 
-Một bản handoff có thể được sửa nhiều lần khi sự cố thay đổi. Công cụ nên lưu:
+Handoff packets may be revised as situations evolve. Store:
 
-- `packet_version` hoặc thời điểm `as_of`.
-- Người xác minh dữ kiện và bản decision log tương ứng.
-- Thời điểm phê duyệt/ACK, phiên bản job/revision.
-- Lịch sử thay owner và lý do sửa.
-- Cơ chế ngăn bản cũ ghi đè bản mới; kiểm tra version nếu hệ thống hỗ trợ.
-- Thông báo **event-driven** khi dữ kiện mới làm packet trở nên stale trước giờ bàn giao.
+- `packet_version` or `as_of` timestamp.
+- Who verified facts and matching decision-log version.
+- Approval/ACK times and job/revision versions.
+- Owner-change history and edit rationale.
+- Concurrency guards preventing stale writes from clobbering updates.
+- **Event-driven alerts** when new facts invalidate a packet before transfer time.
 
-Nếu có AI hỗ trợ tóm tắt, bản sinh ra là **nháp cần người có trách nhiệm xác minh**: không được tự bịa owner/approval, suy hypothesis thành root cause, hoặc gộp thông điệp từ incident khác.
+AI-generated summaries are **drafts requiring human verification**: never invent owners/approvals, promote hypotheses to root cause, or mix incidents.
 
-## 16. Đo chất lượng bàn giao và cải tiến không đổ lỗi
+## 16. Measuring Handoff Quality and Blameless Improvement
 
-Không đánh giá bàn giao bằng “đã có bao nhiêu lời chào cuối ca”. Cần đo **tính liên tục, an toàn, khả năng hiểu đúng và thời gian khôi phục**.
+Never judge handoffs by "how many shift goodbye messages posted." Measure **continuity, safety, accurate comprehension, and recovery time**.
 
-| Thước đo / câu hỏi | Dùng để cải tiến | Tránh hiểu sai |
+| Metric / Question | Improvement Focus | Pitfall to Avoid |
 | --- | --- | --- |
-| Tỷ lệ handoff có người nhận ACK và thời điểm hiệu lực | Độ rõ ownership và phân ca | ACK không thay việc kiểm tra quyền/job thực. |
-| Tỷ lệ role/task trọng yếu không bị trống owner trong thời điểm chuyển | Khả năng dự phòng và takeover | Cần xem cả năng lực thực, không chỉ tên trên bảng. |
-| Số action production bị retry/chạy xung đột sau bàn giao | Chất lượng kiểm soát đồng thời và job verification | Phân tích kỹ thuật/procedure, không đổ cho “người mới không cẩn thận”. |
-| Tỷ lệ handoff có decision/guardrail còn hiệu lực | Khả năng giữ điều kiện an toàn | Cần kiểm tra chất lượng và tính mới của quyết định. |
-| Số lần người mới phải hỏi lại thông tin đã ghi trong record | Tính dễ tìm của SITREP, board, timeline | Có thể do quyền truy cập hoặc bản tin khó đọc. |
-| Số mốc Comms bị lỡ/sai thông tin ngay sau thay người | Chất lượng lịch, approval và backup | Đúng giờ nhưng nội dung stale cũng có vấn đề. |
-| Độ trễ phát hiện xấu đi sau chuyển ca | Chất lượng monitoring/guardrail và đường page | Phân biệt thời điểm xảy ra và thời điểm phát hiện. |
-| Tỷ lệ takeover khi người cũ mất kết nối có chứng cứ | Khả năng phục hồi điều phối khẩn | Không yêu cầu “ACK người cũ” bất khả thi. |
-| Tỷ lệ follow-up từ bàn giao được đóng theo owner | Khả năng hoàn tất verification/postmortem | Không biến việc đóng ticket thành mục tiêu thay cho an toàn. |
+| Handoffs with incoming ACK and effective timestamp | Ownership clarity and shift coverage | ACK doesn't replace checking permissions/jobs. |
+| Critical roles/tasks without owner gaps at transitions | Backups and takeover readiness | Look at real bandwidth, not roster names. |
+| Colliding/retried production actions post-handoff | Concurrency controls and job verification | Fix tooling/procedures; never blame "careless newcomers." |
+| Handoffs carrying active decisions and guardrails | Preserving safety boundaries | Check decision quality and freshness. |
+| Times incoming responders ask questions already in records | Discoverability/readability of SITREP, board, timeline | Could reflect missing access permissions. |
+| Missed or inaccurate Comms deadlines post-swap | Schedules, approvals, backups | On-time stale messaging still fails. |
+| Lag spotting degradation after shift change | Monitoring/guardrails and paging paths | Separate occurrence time from detection time. |
+| Evidenced takeovers when outgoing drops offline | Emergency coordination resilience | Never demand impossible outgoing ACKs. |
+| Post-handoff follow-ups closed with owners | Verification/postmortem completion | Never turn ticket closure into a goal above safety. |
 
-### 16.1. Câu hỏi postmortem không đổ lỗi
+### 16.1. Blameless Postmortem Questions
 
-- Vì sao người mới không biết một quyết định đã NO-GO? Decision log có dễ tìm không?
-- Vì sao terminal timeout khiến hai operator cùng retry? Thiếu job ID hoặc bảo vệ kỹ thuật nào?
-- Có chính sách rõ cho takeover khi người cũ không khả dụng không?
-- Vai trò nào bị quá tải khiến người bàn giao không thể viết packet?
-- Vì sao mốc cập nhật khách hàng bị bỏ sót: không có owner, lịch không hiển thị hay approval chậm?
-- Cách ghi timestamp/version có làm lẫn trạng thái cũ và mới không?
-- Có training hoặc diễn tập nào kiểm tra việc truyền guardrail và quyền, không chỉ chuyển tên trên bảng?
-- Những cải tiến runbook, dashboard, backup, paging, action queue hoặc hạn chế quyền nào giúp lần sau an toàn hơn?
+- Why did the newcomer miss a NO-GO ruling? Was the decision log hard to find?
+- Why did a terminal timeout trigger two operators retrying? Missing job IDs or technical locks?
+- Did policy clearly define takeover when an outgoing responder vanished?
+- Which roles were overloaded, preventing writing clean handoff packets?
+- Why did a customer deadline slip: missing owner, hidden schedule, or slow approval?
+- Did timestamp/version formats blur stale vs. fresh state?
+- Do training and drills test transferring guardrails and permissions—not just swapping names?
+- Which runbook, dashboard, backup, paging, action-queue, or access fixes prevent recurrence?
 
-Ghi action items với owner, kết quả mong đợi và mốc kiểm tra. Không suy lỗi đạo đức cá nhân từ một handoff trục trặc khi hệ thống giao trách nhiệm hoặc công cụ không cung cấp nguồn trạng thái đáng tin.
+Create owned action items with target outcomes and checkpoints. Never blame individuals when systems and tools failed to surface trustworthy live state.
 
-## 17. Những phản mẫu cần tránh
+## 17. Anti-Patterns to Avoid
 
-| Phản mẫu | Hậu quả | Thay bằng |
+| Anti-Pattern | Consequence | Replace With |
 | --- | --- | --- |
-| “@người-mới nhận nhé” là đã bàn giao | Có thể người mới chưa online, thiếu quyền hoặc không hiểu rủi ro | Yêu cầu ACK phạm vi, kiểm tra nguồn và công bố hiệu lực. |
-| Gửi một đoạn chat kể toàn bộ lịch sử từ đầu | Nhiều chữ nhưng thiếu trạng thái/điểm quyết định | Handoff packet tập trung trạng thái, decision, risk, action, next. |
-| Chỉ báo metric đã xanh | Bỏ sót synthetic, backlog, dữ liệu và telemetry gap | Tóm tắt theo người dùng, chỉ số có phạm vi và điều chưa rõ. |
-| Quên quyết định NO-GO | Người mới tự làm hành động nguy hiểm | Giữ decision log và guardrail trong packet. |
-| Coi timeout của terminal là job thất bại | Retry trùng, hai writer thay đổi production | Kiểm tra job/audit/revision phía server, chặn xung đột. |
-| Nghĩ đổi owner trên bảng sẽ ngăn script cũ chạy | Automation/old writer vẫn có thể ghi | Kiểm soát kỹ thuật, change coordination, xác minh quyền. |
-| Chuyển hết người khỏi incident sau khi 5xx giảm | Task dữ liệu và recovery không ai xử lý | Giữ owner VERIFYING/MONITORING theo criteria. |
-| ACK đồng nghĩa approval GO | Thao tác vượt quyền | Phân biệt nhận trách nhiệm, quyền kỹ thuật và quyết định có thẩm quyền. |
-| Copy secret/log nhạy cảm vào packet | Lộ thông tin, sai quyền truy cập | Link tới nguồn có phân quyền và quy trình access. |
-| Bàn giao Comms nhưng quên draft chờ duyệt | Tin sai hoặc lỡ deadline | Bàn giao bản đã phát/chờ duyệt, approver và lịch tiếp. |
-| Hai IC cùng tuyên bố nhận vai | Quyết định mâu thuẫn, resource conflict | Công bố một effective time và nguồn authority rõ ràng. |
-| Xóa sự kiện cũ khi ghi timeline | Không thể tái dựng quyết định | Lưu event thực, giờ ghi bù và lý do sửa. |
-| Không bàn giao incident thứ hai đang tranh SME | Incident cũ/b mới mất owner | Cross-incident resource board, liaison và ACK từng task. |
-| Giao người mới mà không xác minh sau chuyển | Hỏng pager/quyền hoặc dữ liệu stale không được phát hiện | Post-handoff verification và escalation nếu còn khoảng trống. |
+| "@new-person take over" equals handed off | Successor offline, lacks rights, or misses risks | Scoped ACK, source checks, announced effective time. |
+| Pasting a wall of chat history from minute zero | Verbose yet misses live state and decision gates | Handoff packet centered on state, decisions, risks, actions, next. |
+| Reporting only "metrics are green" | Misses synthetics, backlogs, data, telemetry gaps | User-centric summary, scoped metrics, explicit unknowns. |
+| Dropping NO-GO rulings | Newcomer runs hazardous blocked action | Include decision log and guardrails in packet. |
+| Treating terminal timeout as failed job | Duplicate retries, colliding writers | Check server-side job/audit/revision, block conflicts. |
+| Assuming swapping board names stops old scripts | Automation/old writers keep mutating | Technical controls, change coordination, permission checks. |
+| Dismissing everyone once 5xx drops | Data checks and recovery verification orphaned | Keep `VERIFYING`/`MONITORING` owners per criteria. |
+| Treating ACK as GO approval | Unauthorized edits | Separate accountability ACK, technical rights, and approvals. |
+| Copying secrets/sensitive logs into packets | Data exposure, broken access boundaries | Permissioned links and proper access workflows. |
+| Handing off Comms forgetting pending drafts | Outdated bulletins or missed deadlines | Transfer sent/pending drafts, approvers, next schedules. |
+| Two ICs claiming command together | Conflicting decisions, resource clashes | Announce single effective timestamp and clear authority. |
+| Deleting old events to tidy the timeline | Cannot reconstruct decisions | Keep original events, backfill times, edit reasons. |
+| Ignoring a second incident sharing an SME | Old or new incident loses owner | Cross-incident resource board, liaison, per-task ACK. |
+| Leaving post-transfer unverified | Broken pagers/permissions or stale facts unnoticed | Post-handoff verification and immediate escalation on gaps. |
 
-## 18. Checklist bàn giao dùng ngay
+## 18. Ready-to-Use Handoff Checklist
 
-**Trước khi đề xuất:**
+**Before proposing:**
 
-- [ ] Incident ID, severity/state theo nguồn có thẩm quyền và `as_of` hiện hành.
-- [ ] Impact người dùng, trend, vùng, cửa sổ đo và hạn chế telemetry đã rõ.
-- [ ] Các mục tiêu P0, task có owner/ACK, blocker và `report_by`.
-- [ ] Decision log GO/NO-GO/DEFER còn hiệu lực với authority, scope, bằng chứng.
-- [ ] Action production đang chạy, job ID, revision, executor, verifier và conflict.
-- [ ] Guardrail dữ liệu/an ninh/capacity và trigger báo ngay đã ghi.
-- [ ] Mốc SITREP/Comms, thông điệp đã phát/chờ duyệt và backup đã rõ.
-- [ ] Người kế nhiệm có kỹ năng/quyền/khả năng nhận, không đang giữ task xung đột.
+- [ ] Canonical incident ID, authoritative severity/state, and current `as_of` ready.
+- [ ] User impact, trend, region, measurement windows, and telemetry caveats clear.
+- [ ] P0 objectives, owned/ACKed tasks, blockers, and `report_by` listed.
+- [ ] Active GO/NO-GO/DEFER rulings include authority, scope, and evidence.
+- [ ] In-flight production actions note job IDs, revisions, executors, verifiers, conflicts.
+- [ ] Data/security/capacity guardrails and immediate-report triggers documented.
+- [ ] SITREP/Comms deadlines, sent/pending drafts, and backups clear.
+- [ ] Successor holds skills/rights/bandwidth without conflicting work.
 
-**Trong lúc bàn giao:**
+**During handoff:**
 
-- [ ] Người mới xem các nguồn liên quan, hỏi lại bất định và quyết định quan trọng.
-- [ ] Với thao tác production, đã kiểm tra server-side job/audit/revision.
-- [ ] Không chia sẻ secret, không cấp quyền ngoài quy trình.
-- [ ] Người mới ACK chính xác vai trò, scope, risk, next và deadline.
-- [ ] Quyền phê duyệt và trách nhiệm executor được kiểm tra riêng.
-- [ ] Có người/role có thẩm quyền chốt và công bố `effective_at`.
-- [ ] Bảng owner, pager, task board và timeline được cập nhật.
-- [ ] Nếu ACK/kiểm tra thất bại, kích hoạt backup/takeover, không tự ghi hoàn tất.
+- [ ] Incoming responder inspects sources and clarifies unknowns/key rulings.
+- [ ] For production actions, server-side job/audit/revision verified.
+- [ ] Zero secret sharing or informal privilege escalation.
+- [ ] Incoming responder explicitly ACKs role, scope, risks, next actions, deadlines.
+- [ ] Approval authority and executor accountability verified separately.
+- [ ] Authorized role locks and announces `effective_at`.
+- [ ] Owners, pagers, task boards, and timeline updated.
+- [ ] If ACK/checks fail, trigger backup/takeover rather than marking complete.
 
-**Sau khi chuyển:**
+**After transfer:**
 
-- [ ] Người mới xác nhận trạng thái hiện hành và các task P0 vẫn có owner.
-- [ ] Không có hai executor xung đột hoặc job unknown bị retry.
-- [ ] Guardrail còn được quan sát, decision vẫn đúng phạm vi.
-- [ ] Các lịch thông báo đã hứa tiếp tục có owner.
-- [ ] Các nguồn dữ kiện mới sau packet đã được ghi/đối chiếu.
-- [ ] Có trigger gọi lại người cũ/backup hoặc escalation khi sự cố xấu đi.
-- [ ] Việc xác nhận recovery không bị nhầm với hoàn tất bàn giao.
-- [ ] Dữ kiện handoff lưu đủ cho hậu kiểm không đổ lỗi và cải tiến runbook.
+- [ ] Incoming responder confirms live status and P0 tasks retain owners.
+- [ ] Zero colliding executors or blind retries of unknown-state jobs.
+- [ ] Guardrails remain monitored; decisions stay within approved scope.
+- [ ] Committed update schedules keep clear owners.
+- [ ] Any fresh evidence arriving post-packet gets reconciled.
+- [ ] Re-escalation/backup triggers defined if situation worsens.
+- [ ] Recovery verification stays distinct from completing handoff.
+- [ ] Handoff evidence preserved for blameless postmortems and runbook improvements.
 
-## 19. Bài tập thực hành và đáp án gợi ý
+## 19. Practice Exercises and Suggested Answers
 
-### Bài tập A — Từ một câu nói thành handoff packet
+### Exercise A — From One Casual Line to a Handoff Packet
 
-Ops-a gửi: “Đã chuyển traffic xong, lỗi giảm. Ops-b xử lý tiếp nhé.”
+Ops-a posts: "Traffic shift done, errors down. Ops-b take over."
 
-**Yêu cầu:** Viết lại gói handoff tối đa 15 dòng có incident/action ID, `as_of`, job/revision, bằng chứng before/after, approval, guardrail, việc chưa rõ, người nhận, `report_by` và yêu cầu ACK.
+**Prompt:** Rewrite into a handoff packet (max 15 lines) with incident/action IDs, `as_of`, job/revision, before/after evidence, approvals, guardrails, unknowns, recipient, `report_by`, and ACK prompt.
 
-*Gợi ý đáp án:* Phải nêu job đã kết thúc theo control plane hay đang VERIFYING; 5xx giảm trong cửa sổ nào; synthetic/data còn lỗi không; traffic shift chỉ trong scope D-04; không replay; Ops-b phải kiểm tra job/quyền và ACK. Không viết “resolved” khi chưa đạt recovery criteria.
+*Suggested answer:* Must specify whether the job finished per control plane or sits `VERIFYING`; which window saw 5xx fall; whether synthetics/data still show errors; that traffic shift is bounded to D-04 scope; no replay; Ops-b must check job/permissions and ACK. Never write "resolved" before recovery criteria pass.
 
-### Bài tập B — Người nhận chưa có quyền
+### Exercise B — Incoming Responder Lacks Permissions
 
-Ops-b nhận ca đúng giờ và ACK, nhưng không truy cập được dashboard production, không có quyền xem change job. Ops-a đã rời cuộc gọi.
+Ops-b arrives on time and ACKs, yet cannot open production dashboards or change jobs. Ops-a already dropped off the call.
 
-**Yêu cầu:** Có được ghi `HANDOFF_COMPLETED` không? Ai phải làm gì trước?
+**Prompt:** Can you record `HANDOFF_COMPLETED`? Who acts first?
 
-*Gợi ý đáp án:* Chưa hoàn tất bàn giao cho nhiệm vụ cần quyền/kiểm chứng đó. IC gọi người có quyền/backup hoặc kích hoạt đường truy cập khẩn hợp lệ; giữ owner tạm và chặn thao tác xung đột khi job chưa rõ. Người mới có thể hỗ trợ phần read-only trong quyền hiện có nhưng không được dùng tài khoản của người khác.
+*Suggested answer:* Handoff is incomplete for tasks needing those rights/checks. IC summons authorized roles/backups or triggers valid emergency access; retains interim ownership and blocks conflicting edits while job state stays unclear. Incoming responder can cover read-only items within existing permissions—never using someone else's account.
 
-### Bài tập C — Quyết định NO-GO bị quên
+### Exercise C — A Forgotten NO-GO Decision
 
-Trong ca trước, IC ghi NO-GO callback replay vì có request timeout đã commit. Người mới thấy queue backlog tăng và đề xuất replay ngay.
+Previous shift logged NO-GO on callback replay due to committed timed-out requests. Incoming responder sees growing queue depth and proposes replaying right away.
 
-**Yêu cầu:** Soạn một phản hồi của Scribe hoặc IC để bảo toàn quyết định và nêu điều kiện xem lại.
+**Prompt:** Draft a Scribe or IC reply preserving the ruling and setting revisit criteria.
 
-*Gợi ý đáp án:* Dẫn decision ID, bằng chứng timeout/commit, rủi ro ghi trùng và status NO-GO; giao DB/Payments kiểm tra idempotency và đối soát, yêu cầu approver hợp lệ nếu muốn đổi. Không xem queue depth giảm nhanh là lý do bỏ qua tính toàn vẹn dữ liệu.
+*Suggested answer:* Cite decision ID, timeout/commit evidence, duplicate-write risk, and NO-GO status; task DB/Payments with idempotency/reconciliation checks, requiring authorized approver to revisit. Never let queue depth override data integrity.
 
-### Bài tập D — Terminal timeout khi đổi executor
+### Exercise D — Terminal Timeout During Executor Swap
 
-Ops-a khởi chạy traffic shift, terminal báo timeout. Ops-b đến nhận ca nhưng chưa biết job đã được server nhận hay chưa.
+Ops-a launched a traffic shift and the terminal timed out. Ops-b arrives for shift change, unsure whether the server accepted the job.
 
-**Yêu cầu:** Đưa ra trình tự bàn giao an toàn và trạng thái cần ghi.
+**Prompt:** Outline safe handoff sequence and state to log.
 
-*Gợi ý đáp án:* Ghi `UNKNOWN_EXECUTION_STATE`, kiểm tra job ID/audit/revision/control plane và controller; giữ thay đổi xung đột BLOCKED, không retry mù. Người có quyền điều phối takeover, xác minh old writer/job, rồi Ops-b ACK scope/guardrail và nhận quyền theo effective time được công bố. Lưu timeline và phép đo trước/sau.
+*Suggested answer:* Log `UNKNOWN_EXECUTION_STATE`, inspect server-side job ID/audit/revision/control plane and controllers; keep conflicting edits `BLOCKED`, block blind retries. Authorized role runs takeover checks on old writer/job, then Ops-b ACKs scope/guardrails and takes control at announced effective time. Record timeline and before/after measurements.
 
-### Bài tập E — Comms đổi ca khi bản tin sắp gửi
+### Exercise E — Comms Shift Swap Right Before Publish Time
 
-Comms-a đã gửi CS lúc 09:30, hứa cập nhật tiếp 10:00. Lúc 09:52 có event mới làm tăng severity. Comms-b vào lúc 09:55, draft cũ ghi “sự cố đang ổn định”.
+Comms-a updated CS at 09:30, promising next update at 10:00. At 09:52 a new event raises severity. Comms-b arrives at 09:55 while an old draft says "incident stabilizing."
 
-**Yêu cầu:** Nêu các việc cần bàn giao, xử lý bản draft và cam kết 10:00.
+**Prompt:** List items to hand off, how to handle the draft, and the 10:00 deadline.
 
-*Gợi ý đáp án:* Comms-b kiểm tra SITREP mới và sự kiện tăng severity, bỏ/sửa draft stale, xin phê duyệt lại theo policy; biết ai được phát và mốc 10:00. Bản tin mới cần tình trạng đã xác minh và next update, không biến severity chưa chốt hoặc root cause giả thuyết thành kết luận. Nếu không thể gửi đúng giờ, công bố đổi lịch theo quy trình, không im lặng.
+*Suggested answer:* Comms-b checks latest SITREP and severity-escalation event, discards/rewrites stale draft, requests fresh policy approval; confirms publishing rights and 10:00 commitment. New update cites verified status and next update—never publishing unconfirmed severity or root-cause guesses. If unable to hit 10:00, formally announce revised time rather than going dark.
 
-### Bài tập F — IC cũ đột ngột mất liên lạc
+### Exercise F — Outgoing IC Vanishes Mid-Crisis
 
-Incident đang nghiêm trọng và IC-a không phản hồi pager trong lúc Ops chờ quyết định. IC-b là backup nhưng chưa từng tham gia kênh, Scribe có timeline đầy đủ.
+During a severe incident, IC-a stops answering pages while Ops waits on a decision. IC-b is backup with no prior channel presence; Scribe holds a full timeline.
 
-**Yêu cầu:** Viết các bước takeover và thông điệp công bố IC mới.
+**Prompt:** Write takeover steps and new-IC announcement.
 
-*Gợi ý đáp án:* Kích hoạt đường backup theo incident policy; IC-b đọc SITREP, decision log, task board, risk/guardrail, mốc Comms; xác minh quyền và ACK. Người có thẩm quyền công bố IC hiệu lực, cập nhật incident tool/paging, chốt một chuỗi chỉ huy. Không bịa ACK của IC-a; các action vượt quyền vẫn phải xin approval phù hợp.
+*Suggested answer:* Trigger backup path per incident policy; IC-b reviews SITREP, decision log, task board, risks/guardrails, Comms schedule; verifies permissions and ACKs. Authorized role announces IC transfer, updates tooling/pagers, locks single command chain. Never fake IC-a's ACK; out-of-authority actions still require proper approvals.
 
-### Bài tập G — Hai incident tranh cùng người
+### Exercise G — Two Incidents Competing During Handoff
 
-Payments incident A đang VERIFYING transaction; Auth incident B mới xuất hiện và cần DBA duy nhất đang phục vụ A. B cũng muốn đổi shared Gateway.
+Payments incident A is `VERIFYING` transactions; Auth incident B needs the sole DBA serving A, and B also wants to modify shared Gateway.
 
-**Yêu cầu:** Lập kế hoạch phân bổ nguồn lực và bàn giao một task.
+**Prompt:** Build a resource-allocation and task-handoff plan.
 
-*Gợi ý đáp án:* Đánh giá tác động/rủi ro A và B, giữ DBA cho kiểm chứng giao dịch trọng yếu nếu chưa có thay thế, tìm backup cho B hoặc trao đổi read-only có giới hạn. Cử cross-incident liaison/change coordinator cho Gateway, chặn thay đổi xung đột. Nếu chuyển người, người kế nhiệm A phải ACK, biết data guardrail/job status trước thời điểm hiệu lực; giữ timeline và Comms riêng.
+*Suggested answer:* Compare impact/risk of A and B; shield DBA for critical transaction verification without replacement; find backup for B or scoped read-only help. Appoint cross-incident liaison/change coordinator for Gateway and block conflicting edits. Any replacement on A must ACK and verify data guardrails/job states before effective time; preserve separate timelines and Comms.
 
-### Bài tập H — Diễn tập bàn giao một incident có thay đổi đang chạy
+### Exercise H — Team Drill: Handing Off an Incident With Running Changes
 
-Chia nhóm thành IC-a, IC-b, Ops-a, Ops-b, Investigation Lead, Comms, Scribe và Verifier. Người hướng dẫn cung cấp từng đợt dữ liệu:
+Assign IC-a, IC-b, Ops-a, Ops-b, Investigation Lead, Comms, Scribe, and Verifier. Facilitator injects waves:
 
-1. Checkout APAC tăng lỗi, một traffic shift được phê duyệt trong phạm vi hẹp.
-2. DB thấy một số client timeout đã commit, replay trở nên nguy hiểm.
-3. Traffic shift chạy, terminal một người timeout; trạng thái control plane cần xác minh.
-4. Ca trực sắp kết thúc, người mới chưa có đầy đủ quyền và một bản Comms sắp đến mốc.
-5. Sau takeover, metrics Gateway cải thiện nhưng synthetic một vùng vẫn lỗi.
+1. APAC checkout errors climb; bounded traffic shift approved.
+2. DB sees sample client timeouts committed; replay becomes risky.
+3. Traffic shift runs, terminal times out; control-plane state needs verification.
+4. Shift nears end, incoming lacks full permissions, Comms deadline approaches.
+5. Post-takeover, Gateway metrics improve yet one region's synthetics still fail.
 
-**Mỗi vòng**, người học phải:
+**Every round**, learners must:
 
-- Ghi impact có nguồn, `as_of` và mức chắc chắn.
-- Duy trì decision/approval, guardrail và điều kiện recovery.
-- Xác minh job từ nguồn có thẩm quyền hoặc ghi UNKNOWN.
-- Đề xuất người nhận, kiểm tra quyền/khả năng, yêu cầu ACK.
-- Công bố effective transfer hoặc kích hoạt takeover theo policy.
-- Cập nhật action board, SITREP, Comms deadline và timeline.
-- Tạo một `[POST-HANDOFF CHECK]`, chỉ ra task nào tiếp tục và trigger báo ngay.
-- Ghi một action item cải tiến runbook sau diễn tập.
+- Record sourced impact, `as_of`, and certainty level.
+- Maintain decisions/approvals, guardrails, and recovery gates.
+- Verify jobs via authoritative sources or log `UNKNOWN`.
+- Propose successors, check permissions/capacity, demand ACK.
+- Announce effective transfer or run policy takeover.
+- Update action board, SITREP, Comms deadlines, and timeline.
+- Execute one `[POST-HANDOFF CHECK]` naming active tasks and urgent triggers.
+- Log one runbook improvement action post-drill.
 
-Người quan sát đặt sáu câu hỏi: **Ai đang chỉ huy? Ai được thao tác production? Job thực tế đang ở trạng thái nào? Quyết định NO-GO nào còn hiệu lực? Rủi ro người dùng/dữ liệu nào chưa đóng? Ai cập nhật cho ai, vào mốc nào?** Nếu phải mở cuộc gọi để hỏi lại toàn bộ diễn biến, packet hoặc luồng sở hữu còn thiếu.
+Observers ask six questions: **Who commands? Who holds production edit rights? What is the real job state? Which NO-GO rulings still bind? Which user/data risks stay open? Who updates whom, and when?** If a live call is needed to re-explain history, packets or ownership flows fell short.
 
-## 20. Câu hỏi ôn tập
+## 20. Review Questions
 
-1. Vì sao handoff là chuyển trách nhiệm có kiểm chứng chứ không chỉ thông báo?
-2. `ACK`, `effective_at` và approval GO khác nhau thế nào?
-3. Gói bàn giao tối thiểu có bốn lớp thông tin nào?
-4. Tại sao phải ghi `as_of`, cửa sổ metric và điều chưa xác minh?
-5. Khi một job báo timeout ở terminal, người mới phải làm gì trước retry?
-6. Quyết định NO-GO hoặc DEFER có cần chuyển giao không, và vì sao?
-7. Thay IC khác gì thay Investigation Lead hoặc Communications Lead?
-8. Khi người nhận không có quyền truy cập, có thể xem bàn giao hoàn tất không?
-9. Vì sao đổi owner trên bảng không tự ngăn old writer/GitOps controller thao tác?
-10. Khi người cũ mất liên lạc, ai quyết định takeover và cần lưu dấu vết gì?
-11. Khi nào cần trao đổi trực tiếp thay vì chỉ cập nhật bất đồng bộ?
-12. Một sự cố mới xuất hiện giữa ca có thể làm rủi ro handoff tăng ra sao?
-13. Bàn giao sang monitoring có tự động chứng minh recovered hoặc resolved không?
-14. Làm sao Comms bảo đảm bản tin không stale ngay khi đổi ca?
-15. Những dữ kiện nào giúp postmortem phân tích sự cố bàn giao theo hướng không đổ lỗi?
+1. Why is handoff a verified transfer of accountability rather than a notification?
+2. How do `ACK`, `effective_at`, and GO approval differ?
+3. What four data layers belong in a minimal handoff packet?
+4. Why record `as_of`, metric windows, and unverified caveats?
+5. When a terminal times out on a job, what must the incoming responder do before retrying?
+6. Must NO-GO or DEFER decisions be handed off, and why?
+7. How does IC handoff differ from Investigation Lead or Communications Lead handoff?
+8. When an incoming responder lacks access permissions, can handoff be considered complete?
+9. Why doesn't changing owner on a board stop an old writer or GitOps controller?
+10. When an outgoing responder becomes unreachable, who triggers takeover and what audit trail is kept?
+11. When is direct live alignment required instead of async handoff?
+12. How can a new mid-shift incident amplify handoff risks?
+13. Does handing off to monitoring automatically prove recovered or resolved?
+14. How does Comms keep bulletins from going stale across shift swaps?
+15. Which facts enable a postmortem to analyze broken handoffs blamelessly?
 
-**Kết quả mong đợi:** Người học có thể lập và thực hiện **bàn giao đầy đủ trạng thái, quyết định và rủi ro**, giữ một nguồn sự thật rõ ràng, người có quyền và trách nhiệm đã ACK, công bố thời điểm hiệu lực và kiểm tra hành động production thực tế. Nhờ vậy, incident không bị mất chỉ huy hoặc giám sát khi đổi người; các guardrail, việc xác minh khôi phục và cam kết truyền thông tiếp tục được bảo vệ qua các ca, tạo nền tảng cho hậu kiểm và cải tiến runbook dài hạn.
+**Expected outcome:** Learners can assemble and execute **complete handoffs of state, decisions, and risks**, maintaining one clear source of truth, ACKed owners with matching rights, announced transfer times, and live verification of production actions—protecting command continuity, guardrails, recovery verification, and communications commitments across shifts while fueling long-term runbook improvements.

@@ -1,40 +1,40 @@
-# Khai báo output để công bố kết quả của root module và child module
+# Declaring outputs to expose root module and child module results
 
-## Output là giao diện công bố kết quả của module
+## Outputs are a module's result-publishing interface
 
-Trong Terraform, resource mô tả tài nguyên cần quản lý, còn output công bố những giá trị mà người dùng hoặc module khác cần nhận được sau khi đánh giá cấu hình. Output thường dùng để hiển thị ID, địa chỉ, tên, endpoint hoặc tập hợp thông tin được tạo từ các resource và biểu thức HCL.
+In Terraform, resources describe the infrastructure to be managed, while outputs expose values that users or other modules need after configuration evaluation. Outputs are commonly used to display IDs, addresses, names, endpoints, or aggregated information produced from resources and HCL expressions.
 
-Một module có thể chứa nhiều tệp `.tf`; việc đặt output trong `outputs.tf` là quy ước phổ biến giúp người đọc tìm thấy giao diện đầu ra, nhưng Terraform nạp tất cả tệp cấu hình trong cùng thư mục module nên tên tệp không làm thay đổi ý nghĩa của khối `output`.
+A module can contain multiple `.tf` files; placing outputs in `outputs.tf` is a common convention that helps readers locate the output interface, though Terraform loads all configuration files in the same module directory so the filename does not change the semantics of `output` blocks.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, output giúp kết nối các lớp hạ tầng: root module có thể công bố thông tin triển khai cho người vận hành hoặc pipeline; child module có thể công bố kết quả để module cha sử dụng. Khi thiết kế output rõ ràng, module dễ tái sử dụng, kiểm thử và tích hợp vào quy trình `plan`/`apply` cũng như CI/CD.
+Within the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, outputs connect infrastructure layers: the root module can expose deployment information to operators or pipelines, while child modules can expose results for parent modules to consume. Clear output design makes modules easier to reuse, test, and integrate into `plan`/`apply` workflows and CI/CD.
 
-## Cấu trúc của khối output
+## Structure of an output block
 
-Một khối output có dạng:
+An output block has the form:
 
 ```hcl
 output "output_name" {
-  description = "Mô tả ngắn về giá trị được công bố."
+  description = "Short description of the exposed value."
   value       = expression
   sensitive   = false
 }
 ```
 
-Các thành phần thường dùng:
+Commonly used attributes:
 
-- **Tên output** (`output_name`) là định danh duy nhất trong phạm vi module. Tên này được dùng khi tham chiếu output của child module hoặc truy vấn output của root module từ CLI.
-- **`description`** mô tả ý nghĩa, đơn vị hoặc cách sử dụng của giá trị. Mô tả hữu ích khi người khác dùng module mà không cần đọc toàn bộ phần triển khai.
-- **`value`** là biểu thức HCL tạo ra giá trị output. Đây là thuộc tính bắt buộc; Terraform suy ra kiểu từ biểu thức, không khai báo `type` trực tiếp trong khối output.
-- **`sensitive`** đánh dấu giá trị nhạy cảm để Terraform che giá trị trong một số thông báo và đầu ra thông thường. Mặc định là `false`.
-- **`depends_on`** khai báo phụ thuộc tường minh khi quan hệ cần chờ không thể suy ra từ biểu thức `value`. Chỉ nên dùng khi có lý do rõ ràng.
+- **Output name** (`output_name`) is a unique identifier within the module scope. This name is used when referencing a child module's output or querying a root module's output from the CLI.
+- **`description`** describes the meaning, unit, or usage of the value. Descriptions help others use the module without reading its full implementation.
+- **`value`** is an HCL expression producing the output value. This is a required attribute; Terraform infers the type from the expression rather than declaring `type` directly in the output block.
+- **`sensitive`** marks sensitive values so Terraform masks them in certain messages and standard CLI output. Defaults to `false`.
+- **`depends_on`** declares explicit dependencies when a wait relationship cannot be inferred from the `value` expression. Use only when there is a clear reason.
 
-Output có thể trả về nhiều kiểu giá trị: string, number, bool, list, set, map, object hoặc tuple. Giá trị có thể là thuộc tính của một resource, một local value, biểu thức tổng hợp hoặc output của module con.
+Outputs can return many value types: string, number, bool, list, set, map, object, or tuple. The value can be a resource attribute, a local value, a composite expression, or a child module output.
 
-## Khai báo output trong root module
+## Declaring outputs in the root module
 
-Root module là module ở thư mục làm việc mà bạn chạy các lệnh Terraform như `terraform plan`, `terraform apply` và `terraform output`. Output của root module là giao diện hiển thị kết quả cho người vận hành, pipeline hoặc hệ thống gọi Terraform.
+The root module is the module in the working directory where you run Terraform commands such as `terraform plan`, `terraform apply`, and `terraform output`. Root module outputs serve as the interface displaying results to operators, pipelines, or systems invoking Terraform.
 
-Ví dụ, root module tạo một VPC và hai subnet:
+For example, a root module creates a VPC and two subnets:
 
 ```hcl
 resource "aws_vpc" "main" {
@@ -56,21 +56,21 @@ resource "aws_subnet" "public" {
 }
 
 output "vpc_id" {
-  description = "ID của VPC được tạo cho ứng dụng."
+  description = "ID of the VPC created for the application."
   value       = aws_vpc.main.id
 }
 
 output "public_subnet_ids" {
-  description = "Map ID subnet công khai theo khóa cấu hình."
+  description = "Map of public subnet IDs by configuration key."
   value = {
     for key, subnet in aws_subnet.public : key => subnet.id
   }
 }
 ```
 
-Ở đây, `vpc_id` công bố ID VPC, còn `public_subnet_ids` công bố một map có khóa `a` và `b`. Vì các biểu thức output tham chiếu trực tiếp thuộc tính resource, Terraform tự suy ra output phụ thuộc vào các resource đó. Nếu resource mới được tạo, giá trị ID có thể chưa biết trong plan và được xác định sau khi apply.
+Here, `vpc_id` exposes the VPC ID, and `public_subnet_ids` exposes a map with keys `a` and `b`. Because the output expressions directly reference resource attributes, Terraform automatically infers that the outputs depend on those resources. If a resource is newly created, the ID value may be unknown during plan and resolved after apply.
 
-Output có thể công bố một giá trị đã được chuẩn hóa bằng local value thay vì lặp lại biểu thức dài:
+An output can expose a value standardized by a local value instead of repeating a long expression:
 
 ```hcl
 locals {
@@ -82,50 +82,50 @@ locals {
 }
 
 output "service_endpoint" {
-  description = "Địa chỉ truy cập dịch vụ sau khi triển khai."
+  description = "Service access address after deployment."
   value       = local.service_endpoint
 }
 ```
 
-Local value giúp gom biểu thức và quy tắc tính toán trong module; output quyết định giá trị nào được công bố ra bên ngoài. Không phải local value nào cũng cần trở thành output. Chỉ công bố những giá trị thực sự có người dùng hoặc module gọi cần đến.
+Local values consolidate expressions and computation rules inside a module; outputs decide which values are exposed externally. Not every local value needs to become an output. Only expose values that users or calling modules genuinely need.
 
-## Đọc output của root module từ CLI
+## Reading root module outputs from the CLI
 
-Sau khi apply thành công, có thể xem tất cả output của root module bằng:
+After a successful apply, you can inspect all root module outputs with:
 
 ```bash
 terraform output
 ```
 
-Để xem một output cụ thể:
+To inspect a specific output:
 
 ```bash
 terraform output vpc_id
 ```
 
-Với output có kiểu đơn giản như string, có thể dùng `-raw` để lấy giá trị không kèm định dạng trình bày:
+For simple types such as strings, you can use `-raw` to retrieve the value without display formatting:
 
 ```bash
 terraform output -raw service_endpoint
 ```
 
-Để nhận cấu trúc dữ liệu dưới dạng JSON, dùng:
+To receive structured data as JSON, use:
 
 ```bash
 terraform output -json
 ```
 
-Đầu ra JSON hữu ích cho script và pipeline vì giữ được cấu trúc map, list và object. Tuy nhiên, nếu output được đánh dấu `sensitive`, lệnh `-json` hoặc `-raw` có thể hiển thị giá trị thật. Hãy xử lý đầu ra như dữ liệu nhạy cảm, tránh ghi vào log công khai hoặc lưu trong artifact không được bảo vệ.
+JSON output is useful for scripts and pipelines because it preserves map, list, and object structures. However, if an output is marked `sensitive`, `-json` or `-raw` can reveal the real value. Treat the output as sensitive data, and avoid writing it to public logs or storing it in unprotected artifacts.
 
-Lệnh `terraform output` đọc giá trị output đã lưu trong state sau lần apply gần nhất; nó không tự chạy một plan mới hoặc cập nhật hạ tầng. Nếu vừa thay đổi cấu hình mà chưa apply, output đang lưu có thể chưa phản ánh trạng thái mong muốn mới.
+`terraform output` reads output values stored in state from the most recent apply; it does not run a new plan or update infrastructure. If you recently changed the configuration without applying, the stored outputs may not yet reflect the new desired state.
 
-Trong một plan, output phụ thuộc vào resource sắp được tạo hoặc cập nhật có thể hiển thị là `(known after apply)`. Đây là trạng thái unknown trong giai đoạn lập kế hoạch, không phải lỗi của output. Sau khi apply hoàn tất và provider trả kết quả, Terraform có thể lưu giá trị cụ thể vào state và hiển thị nó.
+In a plan, outputs depending on resources about to be created or updated may display as `(known after apply)`. This is an unknown state during planning, not an output error. Once apply completes and the provider returns the result, Terraform can store the concrete value in state and display it.
 
-## Khai báo output trong child module
+## Declaring outputs in a child module
 
-Child module là module được gọi từ một module khác bằng khối `module`. Output của child module tạo thành giao diện để module cha lấy kết quả mà không cần truy cập trực tiếp vào chi tiết resource bên trong.
+A child module is a module called from another module via a `module` block. A child module's outputs form the interface through which the parent module retrieves results without directly accessing internal resource details.
 
-Giả sử cấu trúc thư mục như sau:
+Suppose the directory structure is as follows:
 
 ```text
 terraform-project/
@@ -137,7 +137,7 @@ terraform-project/
         └── outputs.tf
 ```
 
-Trong `modules/network/main.tf`, child module tạo VPC và subnet:
+In `modules/network/main.tf`, the child module creates a VPC and subnets:
 
 ```hcl
 resource "aws_vpc" "this" {
@@ -152,23 +152,23 @@ resource "aws_subnet" "private" {
 }
 ```
 
-Child module công bố kết quả trong `modules/network/outputs.tf`:
+The child module exposes results in `modules/network/outputs.tf`:
 
 ```hcl
 output "vpc_id" {
-  description = "ID của VPC do module network quản lý."
+  description = "ID of the VPC managed by the network module."
   value       = aws_vpc.this.id
 }
 
 output "private_subnet_ids" {
-  description = "Map ID subnet riêng theo khóa cấu hình."
+  description = "Map of private subnet IDs by configuration key."
   value = {
     for key, subnet in aws_subnet.private : key => subnet.id
   }
 }
 ```
 
-Root module gọi child module và có thể sử dụng các output đó:
+The root module calls the child module and can use those outputs:
 
 ```hcl
 module "network" {
@@ -187,46 +187,46 @@ resource "aws_security_group" "application" {
 }
 
 output "network_vpc_id" {
-  description = "ID VPC do child module network tạo."
+  description = "VPC ID created by the network child module."
   value       = module.network.vpc_id
 }
 
 output "private_subnet_ids" {
-  description = "Các subnet riêng được module network công bố."
+  description = "Private subnets exposed by the network module."
   value       = module.network.private_subnet_ids
 }
 ```
 
-Cú pháp `module.network.vpc_id` có nghĩa là lấy output tên `vpc_id` từ instance module có tên `network`. Output của child module không tự động xuất hiện trong giao diện root module. Nếu muốn người chạy lệnh `terraform output` nhìn thấy giá trị đó, root module phải khai báo một output riêng để chuyển tiếp giá trị, như `network_vpc_id` trong ví dụ.
+The syntax `module.network.vpc_id` retrieves the output named `vpc_id` from the module instance named `network`. Child module outputs do not automatically appear in the root module interface. If someone running `terraform output` needs to see that value, the root module must declare its own output to forward the value, such as `network_vpc_id` in the example.
 
-Module cha cũng có thể dùng output của child module trực tiếp trong biểu thức resource, local hoặc output khác. Cách này giúp module cha phụ thuộc vào giao diện công bố của child module thay vì tham chiếu trực tiếp vào resource nội bộ của nó.
+A parent module can also use a child module's output directly in resource, local, or other output expressions. This lets the parent module depend on the child module's published interface rather than referencing its internal resources directly.
 
-## Output là hợp đồng giao diện của module
+## Outputs as a module interface contract
 
-Khi thiết kế một module có thể tái sử dụng, hãy xem tên và cấu trúc output như một phần của hợp đồng giao diện:
+When designing a reusable module, treat output names and structures as part of an interface contract:
 
-- Chọn tên mô tả đúng ý nghĩa, chẳng hạn `vpc_id`, `private_subnet_ids`, `load_balancer_dns_name`.
-- Viết `description` cho biết giá trị đại diện cho điều gì, có đơn vị nào và được dùng trong trường hợp nào.
-- Chọn kiểu dữ liệu phù hợp. Nếu người gọi cần tra cứu theo tên subnet, một map có thể hữu ích hơn list không có khóa.
-- Chỉ công bố những thuộc tính cần thiết; không làm lộ các chi tiết triển khai nội bộ mà module có thể thay đổi.
-- Giữ giao diện ổn định khi có thể. Đổi tên hoặc đổi kiểu output có thể làm hỏng module gọi và pipeline đang tiêu thụ output đó.
+- Choose descriptive names, such as `vpc_id`, `private_subnet_ids`, `load_balancer_dns_name`.
+- Write a `description` stating what the value represents, any units, and how it is used.
+- Choose an appropriate data type. If callers need to look up by subnet name, a map may be more useful than an unkeyed list.
+- Expose only the necessary attributes; do not leak internal implementation details that the module may change.
+- Keep the interface stable when possible. Renaming or changing an output's type can break calling modules and pipelines consuming that output.
 
-Ví dụ, nếu child module trả về một map:
+For example, if a child module returns a map:
 
 ```hcl
 output "subnet_ids" {
-  description = "Map ID subnet theo tên logic."
+  description = "Map of subnet IDs by logical name."
   value = {
     for name, subnet in aws_subnet.this : name => subnet.id
   }
 }
 ```
 
-Module cha có thể truy cập theo khóa như `module.network.subnet_ids["app"]`. Cách công bố này giữ được mối liên hệ giữa tên logic và ID, thuận tiện hơn khi tập subnet có thể mở rộng.
+The parent module can access it by key such as `module.network.subnet_ids["app"]`. This preserves the association between logical names and IDs, which is more convenient when the set of subnets can grow.
 
-## Output và đồ thị phụ thuộc
+## Outputs and the dependency graph
 
-Khi `value` của output tham chiếu một resource hoặc output module khác, Terraform tự suy ra quan hệ phụ thuộc từ tham chiếu đó. Ví dụ:
+When an output's `value` references a resource or another module's output, Terraform automatically infers the dependency from that reference. For example:
 
 ```hcl
 output "database_endpoint" {
@@ -234,9 +234,9 @@ output "database_endpoint" {
 }
 ```
 
-Terraform biết output cần thuộc tính `endpoint` của database. Nếu database đang được tạo, output sẽ chờ giá trị đó được provider trả về.
+Terraform knows the output requires the database's `endpoint` attribute. If the database is being created, the output waits for that value to be returned by the provider.
 
-Đôi khi output cần biểu thị rằng một thao tác khác đã hoàn tất dù giá trị output không trực tiếp tham chiếu thao tác đó. Khi đó có thể dùng `depends_on`:
+Sometimes an output needs to indicate that another operation has completed even though the output value does not directly reference that operation. In that case, `depends_on` can be used:
 
 ```hcl
 resource "aws_iam_role" "application" {
@@ -251,65 +251,65 @@ resource "aws_iam_role_policy_attachment" "application" {
 }
 
 output "application_role_arn" {
-  description = "ARN role sau khi policy ứng dụng được gắn."
+  description = "Role ARN after the application policy has been attached."
   value       = aws_iam_role.application.arn
 
   depends_on = [aws_iam_role_policy_attachment.application]
 }
 ```
 
-Giá trị output chỉ tham chiếu ARN của role, nên nếu không có `depends_on`, Terraform không biết rằng người dùng muốn đợi cả thao tác gắn policy hoàn tất trước khi xem output là sẵn sàng. `depends_on` bổ sung quan hệ phụ thuộc ngầm này. Chỉ dùng khi phụ thuộc không thể diễn đạt qua tham chiếu giá trị; lạm dụng nó có thể làm đồ thị phụ thuộc rộng hơn và giảm khả năng thực hiện song song.
+The output value only references the role ARN, so without `depends_on`, Terraform would not know you want to wait for the policy attachment to finish before considering the output ready. `depends_on` adds this implicit wait relationship. Use it only when a dependency cannot be expressed through a value reference; overusing it widens the dependency graph and reduces parallelism.
 
-## Bảo vệ output nhạy cảm
+## Protecting sensitive outputs
 
-Một output có thể chứa thông tin nhạy cảm như mật khẩu, token hoặc chuỗi kết nối. Có thể đánh dấu bằng `sensitive = true`:
+An output may contain sensitive information such as passwords, tokens, or connection strings. You can mark it with `sensitive = true`:
 
 ```hcl
 output "database_password" {
-  description = "Mật khẩu quản trị cơ sở dữ liệu."
+  description = "Database administrator password."
   value       = random_password.database.result
   sensitive   = true
 }
 ```
 
-Terraform sẽ che giá trị trong một số đầu ra thông thường, chẳng hạn phần hiển thị output của `plan` hoặc `apply`. Đánh dấu sensitive không mã hóa dữ liệu và không ngăn giá trị được lưu trong state. Người có quyền đọc state hoặc gọi lệnh hiển thị output theo định dạng có thể lấy được giá trị thật.
+Terraform masks the value in certain standard outputs, such as the output display during `plan` or `apply`. Marking an output sensitive does not encrypt the data and does not prevent the value from being stored in state. Anyone with permission to read state or run formatted output commands can retrieve the real value.
 
-Vì vậy:
+Therefore:
 
-- Hạn chế output secret nếu module gọi không thực sự cần nhận giá trị đó.
-- Dùng remote backend có mã hóa, kiểm soát quyền truy cập và audit phù hợp.
-- Không đưa output nhạy cảm vào log CI, thông báo chat hoặc artifact không được bảo vệ.
-- Cấp quyền đọc state theo nguyên tắc tối thiểu; state có thể chứa cả dữ liệu nhạy cảm không được đánh dấu sensitive.
-- Dùng secret manager hoặc cơ chế cấp phát danh tính phù hợp để phân phối bí mật đến ứng dụng thay vì truyền bí mật qua nhiều lớp output nếu có thể.
+- Limit secret outputs if calling modules do not genuinely need to receive those values.
+- Use a remote backend with encryption, access controls, and proper auditing.
+- Do not write sensitive outputs to CI logs, chat notifications, or unprotected artifacts.
+- Grant state read permissions following the principle of least privilege; state can contain sensitive data even if not marked sensitive.
+- Use a secrets manager or appropriate identity issuance mechanism to distribute secrets to applications rather than passing secrets through multiple output layers when possible.
 
-Output `sensitive` vẫn có thể được dùng trong biểu thức HCL và được truyền từ child module lên root module. Tính nhạy cảm có thể được lan truyền đến output phụ thuộc vào giá trị đó; không nên bỏ cờ sensitive chỉ để làm cho đầu ra hiển thị dễ hơn.
+A `sensitive` output can still be used in HCL expressions and passed from a child module to a root module. Sensitivity can propagate to outputs that depend on that value; do not remove the `sensitive` flag just to make display output easier to view.
 
-## Kiểm tra và sử dụng output trong CI/CD
+## Verifying and using outputs in CI/CD
 
-Một quy trình đơn giản để kiểm tra output có thể gồm:
+A simple workflow to verify outputs may include:
 
-1. Chạy `terraform init` để khởi tạo provider và module.
-2. Chạy `terraform fmt -check` và `terraform validate` để kiểm tra cấu hình.
-3. Chạy `terraform plan` và xem các output dự kiến, chú ý giá trị unknown hoặc thay đổi không mong muốn.
-4. Sau khi plan được review và apply theo quy trình, dùng `terraform output` để đọc kết quả root module.
-5. Nếu pipeline cần truyền giá trị sang bước khác, dùng định dạng có cấu trúc như `terraform output -json` và bảo vệ dữ liệu nhạy cảm trong toàn bộ luồng xử lý.
+1. Run `terraform init` to initialize providers and modules.
+2. Run `terraform fmt -check` and `terraform validate` to check configuration.
+3. Run `terraform plan` and inspect projected outputs, paying attention to unknown values or unexpected changes.
+4. Once the plan is reviewed and applied per workflow, use `terraform output` to read root module results.
+5. If a pipeline needs to pass values to another step, use a structured format like `terraform output -json` and protect sensitive data throughout the entire processing flow.
 
-Có thể kiểm tra output bằng `terraform console` để thử biểu thức như `module.network.vpc_id` sau khi state có dữ liệu phù hợp. Console giúp quan sát cách Terraform đánh giá biểu thức, nhưng không thay thế việc kiểm tra output sau apply trong môi trường đích.
+You can test outputs using `terraform console` to try expressions like `module.network.vpc_id` once state contains appropriate data. The console helps observe how Terraform evaluates expressions, but it does not replace verifying outputs after apply in the target environment.
 
-Không nên giả định output luôn có giá trị ngay trong plan. Nếu output phụ thuộc vào resource mới hoặc data source được đọc sau apply, nó có thể unknown cho đến khi thao tác hoàn tất. Pipeline cần xử lý trường hợp này theo đúng giai đoạn thay vì cố đọc một giá trị chưa được tạo.
+Do not assume an output always has a value during plan. If an output depends on a new resource or a data source read after apply, it may be unknown until the operation completes. Pipelines must handle this case at the proper stage instead of attempting to read a value that has not yet been created.
 
-## Lỗi thường gặp và cách xử lý
+## Common errors and troubleshooting
 
-**Không tìm thấy output khi chạy `terraform output`.** CLI chỉ liệt kê output của root module đã được lưu trong state. Nếu giá trị nằm trong child module, hãy tạo output ở root module để chuyển tiếp, sau đó apply và chạy lại lệnh.
+**Output not found when running `terraform output`.** The CLI only lists root module outputs stored in state. If the value resides in a child module, create an output in the root module to forward it, then apply and run the command again.
 
-**Module cha không truy cập được `module.child.name`.** Kiểm tra child module đã khai báo output tên `name` chưa, tên instance module trong root có đúng không và biểu thức có viết đúng `module.<module_name>.<output_name>` không.
+**Parent module cannot access `module.child.name`.** Check whether the child module declares an output named `name`, whether the module instance name in the root is correct, and whether the expression is written as `module.<module_name>.<output_name>`.
 
-**Output hiển thị `(known after apply)`.** Kiểm tra giá trị có phụ thuộc resource mới, thuộc tính provider chưa có hoặc data source bị trì hoãn không. Nếu phụ thuộc hợp lệ, giá trị sẽ được xác định sau apply.
+**Output displays `(known after apply)`.** Check whether the value depends on a new resource, an unavailable provider attribute, or a deferred data source. If the dependency is valid, the value will be resolved after apply.
 
-**Output bị che thành giá trị nhạy cảm.** Kiểm tra `sensitive` ở output và các giá trị nguồn. Nếu pipeline cần sử dụng secret, truyền nó qua một kênh bí mật được kiểm soát; không tắt sensitive chỉ để in giá trị ra log.
+**Output is masked as a sensitive value.** Check `sensitive` on the output and its source values. If a pipeline needs to use a secret, pass it through a controlled secret channel; do not disable `sensitive` just to print the value to logs.
 
-**Output thay đổi ngoài dự kiến.** Lần theo biểu thức `value`, các local value và output của child module mà nó tham chiếu. Kiểm tra resource hoặc dữ liệu bên ngoài đã thay đổi hay chưa, rồi review plan trước khi apply.
+**Output changes unexpectedly.** Trace the `value` expression, local values, and child module outputs it references. Check whether resources or external data have changed, then review the plan before applying.
 
-## Kết luận
+## Conclusion
 
-Khối `output` công bố kết quả mà người dùng hoặc module khác cần nhận được. Root module output xuất hiện qua `terraform output` và có thể được pipeline tiêu thụ; child module output tạo giao diện để module cha tham chiếu bằng `module.<tên_module>.<tên_output>`. Các tham chiếu giá trị tạo phụ thuộc tự động, còn `depends_on` chỉ nên dùng cho quan hệ ẩn cần chờ rõ ràng. Khi chọn tên, kiểu dữ liệu và mô tả ổn định, đồng thời bảo vệ output nhạy cảm cùng state, nhóm có thể xây dựng các module Terraform dễ kết hợp, dễ kiểm thử và vận hành an toàn hơn.
+The `output` block exposes results that users or other modules need to receive. Root module outputs appear through `terraform output` and can be consumed by pipelines; child module outputs form an interface for parent modules to reference using `module.<module_name>.<output_name>`. Value references create automatic dependencies, while `depends_on` should be used only for hidden relationships that require an explicit wait. By choosing stable names, data types, and descriptions—while protecting sensitive outputs and state—teams can build Terraform modules that are easier to compose, test, and operate safely.

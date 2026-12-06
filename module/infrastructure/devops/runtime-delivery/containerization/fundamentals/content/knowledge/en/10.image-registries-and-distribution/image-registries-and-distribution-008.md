@@ -1,167 +1,167 @@
-# Registry và phân phối image có kiểm soát
+# Controlled Image Registries and Distribution
 
-## Phân quyền đọc hoặc ghi repository theo vai trò sử dụng
+## Role-Based Read and Write Permissions for Repositories
 
-Registry lưu trữ image và cung cấp API để client push, pull hoặc tra cứu manifest và layer. Trong một tổ chức, không phải người dùng hay pipeline nào cũng cần quyền giống nhau: người triển khai production thường chỉ cần đọc image đã phát hành; pipeline build cần ghi vào repository của ứng dụng; nhóm vận hành registry có thể cần quản lý project, retention hoặc quyền thành viên. Phân quyền theo vai trò giúp giới hạn hành động ở đúng repository và đúng nhóm trách nhiệm.
+Registries store images and expose APIs for clients to push, pull, or inspect manifests and layers. Within an organization, not every user or pipeline needs the same permissions: production deployers generally only need read access to released images; build pipelines need write access to their application's repository; registry operators may need to manage projects, retention, or membership. Role-based access control restricts actions to the right repositories and responsibilities.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Phân quyền repository là một phần của chuỗi cung ứng container: kiểm soát ai được đọc image, ai được phát hành artifact mới và ai được quản trị quyền truy cập giúp giảm nguy cơ lộ mã nguồn, ghi đè image hoặc đưa image không được phép vào môi trường chạy.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, managing networking, storage, resources, security, and deployment lifecycles. Repository authorization is part of the container supply chain: controlling who can read images, who can publish new artifacts, and who administers access permissions reduces the risk of leaking source code, overwriting images, or introducing unauthorized images into runtime environments.
 
-### 1. Xác thực và phân quyền là hai bước khác nhau
+### 1. Authentication and Authorization Are Two Distinct Steps
 
-Khi client truy cập registry, cần phân biệt hai câu hỏi:
+When a client accesses a registry, distinguish two questions:
 
-- **Authentication (xác thực):** client là ai? Registry hoặc hệ thống định danh kiểm tra thông tin đăng nhập, token, chứng thư hoặc danh tính workload.
-- **Authorization (phân quyền):** danh tính đó được phép làm gì trên repository/project cụ thể? Hệ thống kiểm tra vai trò, policy và phạm vi hành động.
+- **Authentication:** who is the client? The registry or identity system verifies login credentials, tokens, certificates, or workload identity.
+- **Authorization:** what is that identity allowed to do on a specific repository/project? The system evaluates roles, policies, and action scopes.
 
-Đăng nhập thành công không có nghĩa người dùng được push vào mọi repository. Một token có thể hợp lệ nhưng chỉ được phép pull từ một số repository. Tương tự, quyền truy cập registry host không tự động cấp quyền đọc hoặc ghi mọi image.
+A successful login does not mean a user can push to every repository. A token can be valid yet permitted only to pull from specific repositories. Likewise, network reachability to a registry host does not automatically grant read or write access to every image.
 
-Luồng khái quát:
+High-level flow:
 
 ```mermaid
 flowchart TD
     C[Docker client / CI workload] --> A[Authentication]
-    A -->|Danh tính hợp lệ| I[Identity và group membership]
+    A -->|Valid identity| I[Identity and group membership]
     I --> Z[Authorization policy / RBAC]
-    Z -->|Repository + action được phép| T[Token hoặc quyền truy cập]
+    Z -->|Permitted repository + action| T[Token or access grant]
     T --> R[Registry API]
-    Z -->|Không đủ quyền| D[403 DENIED]
-    A -->|Thông tin không hợp lệ| U[401 UNAUTHORIZED]
+    Z -->|Insufficient permissions| D[403 DENIED]
+    A -->|Invalid credentials| U[401 UNAUTHORIZED]
 ```
 
-Thông báo `unauthorized` thường liên quan đến xác thực hoặc token không hợp lệ/thiếu scope; `denied` thường cho biết danh tính đã được nhận diện nhưng không có quyền thực hiện hành động. Cách registry biểu diễn lỗi có thể khác nhau, nên cần xem HTTP status, response body và log phía registry.
+An `unauthorized` response typically relates to authentication or an invalid/missing-scope token; `denied` typically means the identity was recognized but lacks permission for the requested action. How registries format errors may vary, so inspect HTTP status codes, response bodies, and registry-side logs.
 
-### 2. Các hành động phổ biến trên repository
+### 2. Common Repository Actions
 
-Quyền nên được chia theo hành động thực tế thay vì gộp tất cả vào một quyền “registry access”.
+Permissions should be split by real actions rather than lumped into a single "registry access" grant.
 
-| Hành động | Ý nghĩa | Ví dụ tình huống |
+| Action | Meaning | Example scenario |
 |---|---|---|
-| Pull/read | Đọc manifest, tải config và các layer | Node triển khai production tải image đã phát hành |
-| Push/write | Đẩy manifest/layer và tạo hoặc cập nhật tag | CI build phát hành image mới |
-| Delete | Xóa tag, manifest hoặc artifact theo khả năng registry | Quản trị viên dọn image theo retention policy |
-| List/catalog | Liệt kê project hoặc repository | Công cụ kiểm kê image trong phạm vi được cấp |
-| Manage repository | Tạo repository, cấu hình policy hoặc metadata | Maintainer quản lý repository của nhóm |
-| Manage members/roles | Cấp hoặc thu hồi quyền người dùng và robot account | Project administrator quản lý thành viên |
+| Pull/read | Read manifests, download config and layers | Production deployment nodes downloading released images |
+| Push/write | Upload manifests/layers and create or update tags | CI builds publishing new images |
+| Delete | Remove tags, manifests, or artifacts per registry capability | Administrators cleaning up images per retention policy |
+| List/catalog | List projects or repositories | Inventory tools auditing images within granted scope |
+| Manage repository | Create repositories, configure policies or metadata | Maintainers managing their team's repositories |
+| Manage members/roles | Grant or revoke user and robot account permissions | Project administrators managing membership |
 
-Không phải registry nào cũng cung cấp từng quyền thành một action riêng. Có nền tảng gộp delete với write hoặc chỉ cho phép xóa qua role quản trị. Cần kiểm tra mô hình quyền cụ thể của registry đang dùng.
+Not every registry exposes every permission as an individual action. Some platforms combine delete with write or permit deletion only via admin roles. Verify the exact permission model of the registry in use.
 
-### 3. Nguyên tắc phân quyền theo vai trò (RBAC)
+### 3. Role-Based Access Control (RBAC) Principles
 
-Role-Based Access Control (RBAC) gán các quyền cho vai trò, sau đó gán người dùng hoặc workload vào vai trò phù hợp. Thay vì cấp từng quyền riêng lẻ cho mỗi người, tổ chức định nghĩa các vai trò tiêu chuẩn và áp dụng ở phạm vi project, namespace hoặc repository.
+Role-Based Access Control (RBAC) assigns permissions to roles, then assigns users or workloads to appropriate roles. Rather than granting individual permissions per person, organizations define standard roles and apply them at the project, namespace, or repository scope.
 
-Một ma trận vai trò tham khảo:
+A reference role matrix:
 
-| Vai trò | Pull | Push | Delete | Quản lý thành viên/policy |
+| Role | Pull | Push | Delete | Manage members/policies |
 |---|---:|---:|---:|---:|
-| Consumer / Runtime | Có | Không | Không | Không |
-| Developer | Có | Có, trong repository được giao | Không mặc định | Không |
-| CI Publisher | Có thể cần | Có, chỉ repository đích | Không | Không |
-| Maintainer | Có | Có | Theo policy | Có thể quản lý cấu hình repository |
-| Registry/Project Admin | Có | Có | Có | Có |
+| Consumer / Runtime | Yes | No | No | No |
+| Developer | Yes | Yes, in assigned repositories | Not by default | No |
+| CI Publisher | May need | Yes, target repository only | No | No |
+| Maintainer | Yes | Yes | Per policy | Can manage repository settings |
+| Registry/Project Admin | Yes | Yes | Yes | Yes |
 
-Đây là mô hình thiết kế tham khảo, không phải tên role chuẩn chung của mọi registry. Ví dụ, một nền tảng có thể đặt tên `Reader`, `Developer`, `Maintainer`, `Project Admin`; nền tảng khác dùng IAM policy hoặc quyền package. Hãy ánh xạ nhu cầu công việc vào khả năng thật của sản phẩm.
+This is a reference design model, not universal role names across all registries. For example, one platform might name roles `Reader`, `Developer`, `Maintainer`, and `Project Admin`; another uses IAM policies or package permissions. Map operational needs to the real capabilities of the product.
 
-### 4. Phân quyền ở cấp nào?
+### 4. At Which Scope Should Permissions Be Granted?
 
-Registry có thể tổ chức quyền theo nhiều cấp:
+Registries can organize permissions at multiple levels:
 
-- **Registry instance:** quyền quản trị toàn bộ registry, cấu hình storage, authentication provider hoặc replication.
-- **Project/namespace:** nhóm repository cùng chủ sở hữu, môi trường hoặc đơn vị phát triển.
-- **Repository:** một image cụ thể hoặc một đường dẫn repository.
-- **Artifact/tag:** một số nền tảng hỗ trợ policy chi tiết theo artifact, tag pattern hoặc immutable tag.
+- **Registry instance:** administrative control over the entire registry, storage config, authentication providers, or replication.
+- **Project/namespace:** a group of repositories sharing an owner, environment, or development unit.
+- **Repository:** a single specific image or repository path.
+- **Artifact/tag:** some platforms support fine-grained policies by artifact, tag pattern, or immutable tags.
 
-Nên cấp quyền ở phạm vi hẹp nhất đáp ứng công việc. Nếu developer chỉ duy trì `payments/api`, không nên mặc định cấp quyền ghi toàn bộ `platform/*`. Nếu node production chỉ cần tải `orders-api`, credential pull nên giới hạn vào repository đó hoặc một nhóm repository cần thiết.
+Grant permissions at the narrowest scope sufficient for the job. If a developer only maintains `payments/api`, do not grant write access to all of `platform/*` by default. If production nodes only need `orders-api`, pull credentials should be limited to that repository or required repository set.
 
-Một registry có thể chỉ hỗ trợ RBAC ở cấp project, không phải repository. Trong trường hợp đó, tổ chức có thể chia project theo ranh giới tin cậy hoặc dùng policy bổ sung nếu nền tảng hỗ trợ. Không nên giả định mọi registry đều có quyền granular giống nhau.
+Some registries only support RBAC at the project level rather than per repository. In that case, organizations can partition projects by trust boundary or layer additional policies if supported. Never assume every registry shares identical permission granularity.
 
-### 5. Quyền pull: ai được phép đọc image?
+### 5. Pull Permissions: Who May Read Images?
 
-Pull cho phép client đọc manifest và tải các layer của image. Quyền này thường cần cho:
+Pull allows a client to read manifests and download image layers. This permission is typically required for:
 
-- Developer tải image để chạy thử hoặc debug.
-- CI job tải base image và dependency image.
-- Kubernetes node hoặc container runtime tải image khi tạo Pod.
-- Máy chủ production pull image đã được phát hành.
-- Scanner tải image để phân tích lỗ hổng.
+- Developers downloading images for local testing or debugging.
+- CI jobs pulling base images and dependency images.
+- Kubernetes nodes or container runtimes pulling images when starting Pods.
+- Production servers pulling published images.
+- Scanners downloading images for vulnerability analysis.
 
-Quyền đọc cũng có rủi ro: người có pull access có thể tải các layer và kiểm tra nội dung image. Nếu image vô tình chứa source code, file cấu hình, certificate hoặc secret, người đọc có thể trích xuất chúng. Vì vậy, repository private không thay thế việc kiểm soát nội dung image và loại bỏ secret khỏi build context/layer.
+Read access also carries risk: anyone with pull access can download layers and inspect image contents. If an image accidentally contains source code, config files, certificates, or secrets, readers can extract them. Thus, a private repository does not replace controlling image contents and keeping secrets out of build contexts and layers.
 
-Ví dụ, một runtime account chỉ cần pull:
+For example, a runtime account needs only pull:
 
 ```text
 registry.example.com/payments/orders-api
     actions: pull
 ```
 
-Credential của runtime không nên có quyền push hoặc delete. Nếu credential bị lộ từ node hoặc manifest triển khai, kẻ tấn công vẫn bị giới hạn trong khả năng đọc repository đã cấp, thay vì có thể thay thế image được triển khai.
+Runtime credentials should not hold push or delete permissions. If credentials leak from a node or deployment manifest, an attacker remains limited to reading granted repositories rather than replacing deployed images.
 
-### 6. Quyền push: ai được phép phát hành image?
+### 6. Push Permissions: Who May Publish Images?
 
-Push cho phép client tải layer lên registry và tạo/cập nhật manifest hoặc tag theo policy. Quyền này thường cần cho pipeline CI/CD, bot phát hành hoặc developer được giao trách nhiệm publish.
+Push allows a client to upload layers to a registry and create/update manifests or tags per policy. This permission is typically required for CI/CD pipelines, release bots, or developers authorized to publish.
 
-Push access có mức ảnh hưởng cao hơn pull vì người ghi có thể phát hành nội dung mới. Nếu tag như `stable` hoặc `production` có thể bị di chuyển, người có quyền push có thể thay đổi artifact mà downstream consumer tải bằng tag đó. Một image độc hại hoặc build sai có thể đi vào môi trường triển khai.
+Push access has higher impact than pull because writers can publish new content. If tags like `stable` or `production` can move, someone with push rights can alter the artifact downstream consumers fetch under that tag. A malicious or broken build could enter deployment environments.
 
-Nên áp dụng:
+Recommended practices:
 
-- Chỉ pipeline hoặc nhóm phát hành được push vào repository production.
-- Tách quyền push khỏi quyền delete nếu registry hỗ trợ.
-- Dùng protected/immutable tags cho release đã công bố khi nền tảng hỗ trợ.
-- Ghi nhận digest sau push và triển khai theo digest trong môi trường cần tính bất biến.
-- Yêu cầu scan, test, signature hoặc approval trước khi cập nhật tag phát hành.
-- Không dùng credential quản trị toàn registry trong pipeline build thông thường.
+- Only approved pipelines or release teams may push to production repositories.
+- Separate push permissions from delete permissions if the registry supports it.
+- Use protected/immutable tags for published releases when supported by the platform.
+- Record digests after pushing and deploy by digest in environments needing immutability.
+- Require scans, tests, signatures, or approvals before updating release tags.
+- Never use registry-wide admin credentials in routine build pipelines.
 
-Ví dụ scope của một publisher:
+Example scope for a publisher:
 
 ```text
 repository: payments/orders-api
 actions: pull, push
 ```
 
-Một số registry yêu cầu quyền `pull` kèm `push` vì client cần kiểm tra blob đã tồn tại hoặc đọc manifest trong quá trình push. Đây không có nghĩa pipeline cần quyền ghi mọi repository khác.
+Some registries require `pull` alongside `push` because clients check whether blobs already exist or read manifests during a push. That does not mean the pipeline needs write access to any other repository.
 
-### 7. Delete và quản trị repository nên là quyền riêng
+### 7. Delete and Repository Management Should Be Separate Permissions
 
-Xóa image hoặc tag có thể làm gián đoạn deploy/rollback, phá vỡ quy trình điều tra hoặc làm mất artifact được tham chiếu trong manifest triển khai cũ. Không nên gộp delete với quyền push nếu nền tảng cho phép tách riêng.
+Deleting an image or tag can break deployments/rollbacks, disrupt incident investigations, or remove artifacts referenced in older deployment manifests. Do not bundle delete with push if the platform allows separating them.
 
-Quyền delete thường chỉ cấp cho maintainer hoặc automation dọn dẹp được kiểm soát. Trước khi xóa, cần có retention policy, xác định tag/digest còn được triển khai hay không, và bảo đảm có bản lưu hoặc quy trình khôi phục phù hợp.
+Delete permissions are usually restricted to maintainers or controlled cleanup automation. Before deleting, establish a retention policy, verify whether any deployments still reference the tag/digest, and ensure backups or recovery procedures exist.
 
-Các thao tác quản trị khác như tạo repository, thay đổi visibility, cấu hình replication, scan policy, retention, immutable tags hoặc cấp thành viên nên giới hạn ở project/registry admin. Developer cần publish image không nhất thiết cần quản lý thành viên hay policy.
+Other administrative operations—creating repositories, changing visibility, configuring replication, scan policies, retention, immutable tags, or managing members—should be limited to project/registry admins. Developers publishing images do not generally need membership or policy administration rights.
 
-### 8. Cơ chế token scope trong OCI/Docker Registry
+### 8. Token Scope Mechanism in OCI/Docker Registries
 
-Một số registry triển khai mô hình Bearer token theo Docker Registry authentication flow. Client gửi yêu cầu tới registry; registry có thể trả `401` cùng `WWW-Authenticate` chỉ định token service và scope cần thiết. Client lấy token từ authorization service bằng thông tin đăng nhập, sau đó gửi lại yêu cầu với bearer token.
+Some registries implement the Bearer token model defined by the Docker Registry authentication flow. A client sends a request to the registry; the registry may reply with `401` and a `WWW-Authenticate` header specifying the token service and required scope. The client retrieves a token from the authorization service using its credentials, then retries the request with the bearer token.
 
-Scope thường mô tả resource và action. Ví dụ:
+Scopes typically describe resource and actions. Examples:
 
 ```text
 repository:payments/orders-api:pull
 repository:payments/orders-api:pull,push
 ```
 
-Scope đầu cho phép đọc repository `payments/orders-api`; scope thứ hai cho phép pull và push repository đó. Registry có thể dùng cú pháp, token service và policy khác nhau; đây là ví dụ theo mô hình Docker Registry token authentication.
+The first scope permits reading repository `payments/orders-api`; the second permits pulling and pushing to that repository. Registries may use different syntax, token services, and policies; these examples follow the Docker Registry token authentication pattern.
 
-Quy trình đơn giản:
+Simplified flow:
 
-1. Client yêu cầu manifest hoặc layer từ registry.
-2. Registry trả challenge cho biết realm, service và scope cần thiết.
-3. Client xác thực với token service bằng credential đã cấu hình.
-4. Token service kiểm tra danh tính và authorization policy.
-5. Token được cấp với tập scope được cho phép.
-6. Client gọi registry API bằng bearer token.
+1. Client requests a manifest or layer from the registry.
+2. Registry returns a challenge specifying realm, service, and required scope.
+3. Client authenticates with the token service using configured credentials.
+4. Token service checks identity and authorization policy.
+5. Token is issued with the permitted scope set.
+6. Client calls the registry API with the bearer token.
 
-Nếu người dùng yêu cầu `push` nhưng policy chỉ cấp `pull`, thao tác push sẽ bị từ chối. Token có thể có thời hạn ngắn; client cần lấy token mới khi hết hạn. Credential đăng nhập và bearer token là hai đối tượng khác nhau: credential dùng để lấy token, còn token giới hạn các action trong một khoảng thời gian.
+If a user requests `push` while policy grants only `pull`, the push fails. Tokens can be short-lived; clients must fetch a fresh token upon expiration. Login credentials and bearer tokens are two distinct objects: credentials are used to acquire tokens, while tokens restrict actions for a time window.
 
-### 9. Docker login không đồng nghĩa quyền quản trị registry
+### 9. `docker login` Does Not Grant Registry Admin Rights
 
-`docker login` lưu hoặc sử dụng thông tin xác thực để client làm việc với registry:
+`docker login` saves or uses credentials so the client can interact with a registry:
 
 ```bash
 docker login registry.example.com
 ```
 
-Sau khi login, client có thể thử pull hoặc push. Registry vẫn kiểm tra quyền trên repository và action. Người dùng đăng nhập thành công nhưng không có quyền push có thể pull được image nhưng push sẽ bị từ chối.
+After logging in, the client can attempt pulls or pushes. The registry still checks permissions per repository and action. A user who logs in successfully without push permission can pull images, yet pushes will be denied.
 
-Với CI, dùng token hoặc robot account có scope giới hạn và truyền secret qua secret store của CI:
+For CI, use scoped tokens or robot accounts and pass secrets via the CI secret store:
 
 ```bash
 printf '%s' "$REGISTRY_TOKEN" | \
@@ -172,32 +172,32 @@ printf '%s' "$REGISTRY_TOKEN" | \
 docker pull registry.example.com/payments/orders-api:2.4.0
 ```
 
-Tránh ghi token trực tiếp vào script, Dockerfile, command history hoặc log. Sau job, xóa credential khỏi runner dùng chung nếu cơ chế runner không tự cô lập hoặc dọn trạng thái đăng nhập.
+Avoid putting tokens directly into scripts, Dockerfiles, command history, or logs. After a job finishes, purge credentials from shared runners if the runner does not isolate or clean up login state automatically.
 
-### 10. Ví dụ phân quyền theo project trong Harbor
+### 10. Example: Project-Based Permissions in Harbor
 
-Harbor hỗ trợ project và role-based permissions. Tên role, khả năng cụ thể và một số quyền chi tiết có thể khác theo phiên bản/cấu hình, nhưng mô hình thường gặp gồm:
+Harbor supports projects and role-based permissions. Exact role names, capabilities, and granular permissions may differ by version/configuration, yet common models include:
 
-| Role Harbor (tham khảo) | Mục đích sử dụng | Quyền điển hình |
+| Harbor Role (reference) | Intended use | Typical permissions |
 |---|---|---|
-| Guest | Người cần tải image của project | Pull/read |
-| Developer | Người phát triển/publish image | Pull và push |
-| Maintainer | Người duy trì repository/project | Pull, push và một số thao tác quản lý/xóa theo phiên bản |
-| Project Admin | Quản trị project | Quản lý thành viên, role và cấu hình project |
+| Guest | Users who need to download project images | Pull/read |
+| Developer | Developers/publishers | Pull and push |
+| Maintainer | Repository/project maintainers | Pull, push, and selected management/deletion operations depending on version |
+| Project Admin | Project administrators | Manage members, roles, and project configuration |
 
-Ví dụ cách tổ chức:
+Example organization:
 
-- Project `payments`: developer team có quyền push/pull; nhóm runtime production chỉ có pull.
-- Project `platform-base`: nhóm platform có quyền push; các team ứng dụng chỉ có pull để dùng base image đã duyệt.
-- Project `sandbox`: developer có quyền rộng hơn để thử nghiệm, nhưng không được ghi vào project release production.
+- Project `payments`: developer team has push/pull; production runtime group has pull only.
+- Project `platform-base`: platform team has push; application teams have pull only to consume approved base images.
+- Project `sandbox`: developers have broader permissions for experimentation, but cannot write to production release projects.
 
-Không cấp quyền `Project Admin` cho pipeline chỉ cần push. Tạo robot account hoặc credential riêng cho CI với quyền project tối thiểu. Trước khi áp dụng, kiểm tra role matrix của phiên bản Harbor đang chạy và xác minh quyền bằng một tài khoản thử nghiệm.
+Never grant `Project Admin` to pipelines that only need to push. Create dedicated robot accounts or CI credentials with minimal project permissions. Before deploying, check the role matrix of the running Harbor version and verify permissions with a test account.
 
-### 11. Ví dụ GitHub Container Registry (GHCR)
+### 11. Example: GitHub Container Registry (GHCR)
 
-GHCR tích hợp với mô hình package permissions của GitHub. Quyền đọc/ghi package có thể được kế thừa từ repository liên kết hoặc được quản lý độc lập theo cấu hình package. Token và workflow cần đúng quyền package.
+GHCR integrates with GitHub's package permissions model. Package read/write access can be inherited from a linked repository or managed independently per package settings. Tokens and workflows need matching package permissions.
 
-Trong GitHub Actions, workflow thường khai báo quyền ở mức tối thiểu:
+In GitHub Actions, workflows normally declare least-privilege permissions:
 
 ```yaml
 permissions:
@@ -220,52 +220,52 @@ steps:
       tags: ghcr.io/${{ github.repository }}:${{ github.sha }}
 ```
 
-`packages: write` cho phép workflow ghi package theo quyền và liên kết package đã cấu hình; `contents: read` cho phép checkout source khi workflow cần. Workflow chỉ cần pull package thường có thể dùng `packages: read`. Với package private thuộc repository khác hoặc package có quyền độc lập, cần cấp quyền truy cập package cho repository/workflow phù hợp; chỉ khai báo scope token không tự vượt qua package ACL.
+`packages: write` permits the workflow to write packages per configured permissions and repository links; `contents: read` allows checking out source when needed. Workflows that only pull packages can typically use `packages: read`. For private packages belonging to another repository or packages with independent permissions, grant package access to the appropriate repository/workflow; declaring token scopes alone does not bypass package ACLs.
 
-Không dùng PAT cá nhân có quyền rộng nếu `GITHUB_TOKEN` hoặc bot identity giới hạn hơn đáp ứng nhu cầu. Kiểm tra quyền package, visibility và liên kết repository theo cấu hình GHCR hiện tại.
+Avoid broad personal PATs when `GITHUB_TOKEN` or a narrower bot identity suffices. Verify package permissions, visibility, and repository linkage under current GHCR configuration.
 
-### 12. Ví dụ Amazon ECR và IAM
+### 12. Example: Amazon ECR and IAM
 
-Amazon ECR dùng IAM để kiểm soát các API registry. Một workload chỉ pull thường cần các hành động đọc như lấy authorization token và tải manifest/layer. Pipeline push cần thêm các hành động upload layer và tạo image manifest.
+Amazon ECR uses IAM to control registry APIs. A pull-only workload typically needs read actions such as fetching an authorization token and downloading manifests/layers. A push pipeline adds layer upload and manifest creation actions.
 
-Các action IAM thường gặp:
+Common IAM actions:
 
-| Mục đích | Action ví dụ |
+| Purpose | Example actions |
 |---|---|
-| Lấy token xác thực | `ecr:GetAuthorizationToken` |
-| Kiểm tra layer hoặc đọc image | `ecr:BatchCheckLayerAvailability`, `ecr:BatchGetImage`, `ecr:GetDownloadUrlForLayer` |
-| Bắt đầu và tải layer | `ecr:InitiateLayerUpload`, `ecr:UploadLayerPart`, `ecr:CompleteLayerUpload` |
-| Ghi manifest/tag | `ecr:PutImage` |
-| Xóa image | `ecr:BatchDeleteImage` |
+| Obtain auth token | `ecr:GetAuthorizationToken` |
+| Check layers or read images | `ecr:BatchCheckLayerAvailability`, `ecr:BatchGetImage`, `ecr:GetDownloadUrlForLayer` |
+| Initiate and upload layers | `ecr:InitiateLayerUpload`, `ecr:UploadLayerPart`, `ecr:CompleteLayerUpload` |
+| Write manifest/tag | `ecr:PutImage` |
+| Delete images | `ecr:BatchDeleteImage` |
 
-Policy nên giới hạn resource repository ARN cho các action hỗ trợ resource-level permission. `ecr:GetAuthorizationToken` thường cần resource `*`, trong khi nhiều action repository có thể giới hạn vào ARN của repository cụ thể. Cần đối chiếu IAM Service Authorization Reference của ECR để xác định action/resource/condition chính xác theo region và loại thao tác.
+Policies should restrict repository ARN resources for actions supporting resource-level permissions. `ecr:GetAuthorizationToken` generally requires resource `*`, whereas many repository actions can be scoped to specific repository ARNs. Consult ECR's IAM Service Authorization Reference for exact actions, resources, and conditions per region and operation.
 
-Một role cho node/runtime chỉ pull không nên có `PutImage` hoặc `BatchDeleteImage`. Một role CI publisher chỉ nên có quyền upload/publish vào repository của ứng dụng. Tách role theo môi trường hoặc repository giúp giảm phạm vi tác động khi credential bị lộ.
+A pull-only role for nodes/runtimes should not include `PutImage` or `BatchDeleteImage`. A CI publisher role should only be permitted to upload/publish to its application's repository. Separating roles by environment or repository limits impact if credentials leak.
 
-### 13. Robot account và workload identity
+### 13. Robot Accounts and Workload Identity
 
-Robot account hoặc service account là danh tính kỹ thuật dùng bởi pipeline, node hoặc automation thay cho tài khoản cá nhân. Credential kỹ thuật nên có các đặc điểm:
+A robot account or service account is a technical identity used by pipelines, nodes, or automation instead of personal accounts. Technical credentials should have these properties:
 
-- Được tạo cho một mục đích rõ ràng, ví dụ `ci-orders-publisher` hoặc `prod-cluster-puller`.
-- Có quyền trên đúng project/repository cần thiết.
-- Có thời hạn hoặc cơ chế rotation phù hợp.
-- Không dùng chung giữa development, staging và production nếu các môi trường có ranh giới tin cậy khác nhau.
-- Có thể thu hồi độc lập khi pipeline, cluster hoặc nhân sự thay đổi.
-- Có log/audit để truy vết hoạt động push, pull, delete và thay đổi quyền.
+- Created for a clear purpose, such as `ci-orders-publisher` or `prod-cluster-puller`.
+- Scoped strictly to required projects/repositories.
+- Configured with an appropriate expiration or rotation mechanism.
+- Not shared across development, staging, and production when environments have distinct trust boundaries.
+- Independently revocable when pipelines, clusters, or personnel change.
+- Logged/audited to trace push, pull, delete, and permission changes.
 
-Nếu nền tảng hỗ trợ workload identity hoặc federated identity, ưu tiên cấp token ngắn hạn từ danh tính workload thay vì lưu một password lâu dài. Ví dụ, cloud runner có thể nhận role thông qua OIDC federation; Kubernetes workload có thể dùng cơ chế identity của cloud provider để truy cập registry mà không phải nhúng credential tĩnh vào image.
+Where platforms support workload identity or federated identity, prefer short-lived tokens derived from workload identity rather than static long-lived passwords. For instance, cloud runners can assume roles via OIDC federation; Kubernetes workloads can use cloud provider identity mechanisms to access registries without embedding static credentials in images.
 
-Không nên đặt credential registry trong Dockerfile bằng `ARG` hoặc `ENV`. Nếu secret bị ghi vào layer hoặc image metadata, việc xóa biến ở bước sau không bảo đảm loại bỏ credential khỏi các layer cũ.
+Never put registry credentials in Dockerfiles via `ARG` or `ENV`. Once a secret is written to a layer or image metadata, deleting or unsetting the variable in a subsequent instruction does not ensure removal from earlier layers.
 
-### 14. Phân quyền cho Kubernetes node và workload
+### 14. Permissions for Kubernetes Nodes and Workloads
 
-Khi Kubernetes cần tải image private, node/container runtime phải có credential hoặc workload identity được registry chấp nhận. Một số cách triển khai thường gặp:
+When Kubernetes needs to pull private images, nodes/container runtimes must have credentials or workload identities accepted by the registry. Common patterns include:
 
-- `imagePullSecrets` tham chiếu tới Secret kiểu `kubernetes.io/dockerconfigjson` trong cùng namespace của Pod.
-- Node identity hoặc cloud IAM role cho phép pull từ registry tích hợp.
-- Credential provider plugin của kubelet lấy credential theo registry và workload policy.
+- `imagePullSecrets` referencing a `kubernetes.io/dockerconfigjson` Secret in the Pod's namespace.
+- Node identities or cloud IAM roles permitting pulls from integrated registries.
+- Kubelet credential provider plugins fetching credentials per registry and workload policy.
 
-Ví dụ khai báo `imagePullSecrets`:
+Example `imagePullSecrets` declaration:
 
 ```yaml
 apiVersion: v1
@@ -280,102 +280,102 @@ spec:
       image: registry.example.com/payments/orders-api:2.4.0
 ```
 
-Secret cần tồn tại trong cùng namespace của Pod và chứa cấu hình xác thực đúng registry. Credential chỉ nên có quyền pull. Không cấp quyền push cho node chỉ vì node cần tải image.
+The Secret must reside in the same namespace as the Pod and contain authentication configuration for the right registry. Credentials should have pull permissions only. Never grant push access to nodes just because they need to download images.
 
-`imagePullSecrets` phục vụ xác thực khi tải image; nó không tự cấp quyền push cho container process đang chạy. Nếu ứng dụng trong Pod cần push image, hãy cấp một workload identity riêng qua secret manager hoặc cơ chế identity của nền tảng và giới hạn scope vào repository đích.
+`imagePullSecrets` handles authentication during image pulling; it does not grant push rights to the running container process. If an application inside a Pod needs to push images, supply a separate workload identity via a secret manager or platform identity system and limit its scope to target repositories.
 
-### 15. Quyền registry và quyền truy cập Docker daemon khác nhau
+### 15. Registry Permissions vs. Docker Daemon Access
 
-Quyền pull/push repository không đồng nghĩa quyền quản trị container host. Docker daemon API thường có quyền rất cao trên host; người có quyền truy cập socket Docker có thể tạo container với mount hoặc quyền đặc biệt, từ đó tác động sâu tới host. Vì vậy:
+Repository pull/push rights are not equivalent to container host administration rights. The Docker daemon API holds extensive privileges on the host; anyone with access to the Docker socket can start containers with privileged mounts or capabilities, impacting the host deeply. Therefore:
 
-- Không mount `/var/run/docker.sock` vào container chỉ để thuận tiện nếu không có thiết kế bảo mật rõ ràng.
-- Không cấp quyền Docker daemon cho người chỉ cần pull image.
-- Tách quyền registry khỏi quyền điều khiển runtime host.
-- Bảo vệ endpoint daemon bằng cơ chế xác thực, TLS/SSH và authorization phù hợp.
-- Dùng runner riêng hoặc workload identity để pipeline truy cập registry mà không cần quyền quản trị host ngoài nhu cầu.
+- Do not mount `/var/run/docker.sock` into containers merely for convenience without explicit security design.
+- Do not grant Docker daemon access to users who only need to pull images.
+- Separate registry permissions from runtime host control permissions.
+- Protect daemon endpoints with appropriate authentication, TLS/SSH, and authorization.
+- Use dedicated runners or workload identities so pipelines access registries without unnecessary host-admin privileges.
 
-Registry RBAC kiểm soát artifact trong registry; OS permission, Docker daemon access, Kubernetes RBAC và cloud IAM là các lớp quyền khác nhau. Cần thiết kế từng lớp theo trách nhiệm thực tế.
+Registry RBAC governs artifacts inside the registry; OS permissions, Docker daemon access, Kubernetes RBAC, and cloud IAM are distinct permission layers. Design each layer according to actual responsibilities.
 
-### 16. Quy trình cấp quyền theo vai trò
+### 16. Role-Based Permission Provisioning Process
 
-Một quy trình cấp quyền có kiểm soát có thể thực hiện như sau:
+A controlled provisioning process can follow these steps:
 
-1. **Xác định danh tính:** người dùng, nhóm, robot account, CI runner, cluster node hoặc workload identity.
-2. **Xác định repository:** registry host, project/namespace và repository chính xác.
-3. **Xác định action:** pull, push, delete, list hoặc quản trị project.
-4. **Chọn role tối thiểu:** ánh xạ công việc vào role của registry; tránh cấp admin nếu chỉ cần read/write.
-5. **Gán ở phạm vi nhỏ:** cấp theo repository/project cần thiết, không mở toàn registry nếu không có lý do.
-6. **Kiểm thử quyền:** thử pull/push bằng danh tính tương ứng và xác nhận hành động ngoài phạm vi bị từ chối.
-7. **Ghi nhận và audit:** lưu người phê duyệt, mục đích, repository, role và thời hạn.
-8. **Rà soát định kỳ:** thu hồi credential không dùng, chuyển người phụ trách và giảm quyền khi vai trò thay đổi.
+1. **Identify the principal:** user, group, robot account, CI runner, cluster node, or workload identity.
+2. **Identify the repository:** exact registry host, project/namespace, and repository.
+3. **Identify actions:** pull, push, delete, list, or project administration.
+4. **Select the least-privilege role:** map tasks to registry roles; avoid granting admin when read/write suffices.
+5. **Assign at the narrowest scope:** grant on specific repositories/projects rather than registry-wide unless justified.
+6. **Test permissions:** test pull/push using that identity and confirm out-of-scope operations are denied.
+7. **Record and audit:** log approver, purpose, repository, role, and expiration.
+8. **Review periodically:** revoke unused credentials, transfer ownership, and reduce access when roles change.
 
-Ví dụ ma trận nhu cầu:
+Example requirements matrix:
 
-| Danh tính | Repository | Quyền nên cấp | Không nên cấp mặc định |
+| Identity | Repository | Permissions to grant | Do not grant by default |
 |---|---|---|---|
-| Developer của `orders-api` | `payments/orders-api` | Pull, push | Delete, project admin |
-| CI build `orders-api` | `payments/orders-api` | Pull base image, push output | Ghi mọi repository trong registry |
+| `orders-api` developer | `payments/orders-api` | Pull, push | Delete, project admin |
+| `orders-api` CI build | `payments/orders-api` | Pull base images, push output | Write to all registry repositories |
 | Production cluster | `payments/orders-api` | Pull | Push, delete |
-| Security scanner | Repository được quét | Pull/read | Push, delete |
-| Registry project admin | Project được giao | Quản lý thành viên/policy theo trách nhiệm | Admin toàn registry nếu không cần |
+| Security scanner | Scanned repositories | Pull/read | Push, delete |
+| Registry project admin | Assigned project | Manage members/policies per duty | Registry-wide admin unless required |
 
-### 17. Kiểm thử quyền và chẩn đoán lỗi
+### 17. Testing Permissions and Troubleshooting Errors
 
-Sau khi cấp quyền, kiểm tra bằng đúng danh tính sẽ dùng trong production:
+After provisioning permissions, test with the exact identity to be used in production:
 
 ```bash
-# Xác thực với registry
+# Authenticate with the registry
 docker login registry.example.com
 
-# Thử pull repository được phép
+# Test pulling an authorized repository
 docker pull registry.example.com/payments/orders-api:2.4.0
 
-# Thử push trong repository được cấp quyền
+# Test pushing to an authorized repository
 docker tag orders-api:test \
   registry.example.com/payments/orders-api:permission-test
 docker push registry.example.com/payments/orders-api:permission-test
 ```
 
-Không thử push vào repository production đang dùng chỉ để xác minh quyền. Hãy dùng repository thử nghiệm hoặc tag kiểm thử đã thống nhất, rồi xóa theo quy trình được phê duyệt nếu có quyền.
+Do not test pushing against an active production repository just to check permissions. Use a test repository or an agreed test tag, then clean it up through an approved process if permitted.
 
-Các tình huống thường gặp:
+Common situations:
 
-| Lỗi | Nguyên nhân có thể có | Hướng xử lý |
+| Error | Possible cause | Resolution |
 |---|---|---|
-| `unauthorized: authentication required` | Chưa login, credential sai/hết hạn hoặc token service không cấp token | Kiểm tra registry host, login, thời hạn credential và token realm |
-| `denied: requested access to the resource is denied` | Danh tính không có action/scope cần thiết | Kiểm tra role, project membership và repository scope |
-| Pull được nhưng push bị từ chối | Chỉ có quyền read/pull | Cấp write/push đúng repository cho publisher nếu được phê duyệt |
-| Push được nhưng không xóa được tag | Delete là quyền riêng hoặc bị policy khóa | Dùng quy trình quản trị/retention; không mở rộng quyền tùy tiện |
-| CI hoạt động nhưng cluster pull thất bại | CI và cluster dùng hai danh tính khác nhau | Kiểm tra pull credential/identity của node hoặc workload |
-| `imagePullBackOff` | Kubernetes không pull được image vì auth, path, tag, network hoặc registry | Xem Pod events, image reference, secret và quyền pull |
-| Token có quyền nhưng repository không tồn tại | Sai namespace/repository hoặc repository chưa được tạo | Xác minh path và project; phân biệt lỗi quyền với lỗi tên |
-| Tài khoản cá nhân mất quyền làm pipeline hỏng | Pipeline phụ thuộc credential cá nhân | Chuyển sang robot/service account hoặc workload identity |
+| `unauthorized: authentication required` | Not logged in, invalid/expired credentials, or token service failed to issue token | Check registry host, login, credential expiration, and token realm |
+| `denied: requested access to the resource is denied` | Identity lacks required action/scope | Check role, project membership, and repository scope |
+| Pull succeeds but push denied | Identity only has read/pull permission | Grant write/push on the target repository to approved publishers |
+| Push succeeds but cannot delete tag | Delete is a separate permission or blocked by policy | Use admin/retention workflow; do not widen permissions casually |
+| CI works but cluster pull fails | CI and cluster use two different identities | Inspect node or workload pull credentials/identities |
+| `imagePullBackOff` | Kubernetes failed to pull due to auth, path, tag, network, or registry | Inspect Pod events, image reference, secret, and pull permissions |
+| Token has permission yet repository not found | Wrong namespace/repository or repository not created | Verify path and project; distinguish permission errors from naming errors |
+| Personal account losing access breaks pipeline | Pipeline depended on personal credentials | Migrate to robot/service account or workload identity |
 
-### 18. Audit, rotation và thu hồi quyền
+### 18. Auditing, Rotation, and Revocation
 
-Phân quyền chỉ có hiệu lực lâu dài khi tổ chức theo dõi và rà soát. Nên ghi nhận các sự kiện:
+Permissions remain effective over time only when monitored and reviewed. Log key events:
 
-- Ai đã pull/push image, vào repository nào và thời điểm nào.
-- Tag hoặc digest nào được tạo, di chuyển hoặc xóa.
-- Ai đã thay đổi role, project membership hoặc policy.
-- Credential nào được tạo, xoay vòng, thu hồi hoặc hết hạn.
-- Pipeline/run nào đã publish artifact và liên kết với source revision tương ứng.
+- Who pulled/pushed an image, to which repository, and when.
+- Which tags or digests were created, moved, or deleted.
+- Who altered roles, project memberships, or policies.
+- Which credentials were created, rotated, revoked, or expired.
+- Which pipeline/run published an artifact and its link to the corresponding source revision.
 
-Credential cần rotation theo chính sách tổ chức và phải được thu hồi khi không còn sử dụng. Nếu nghi ngờ token bị lộ, thu hồi hoặc vô hiệu hóa token, xác định các image/tag đã bị ghi, kiểm tra audit log và digest, sau đó phát hành lại artifact đáng tin cậy nếu cần.
+Credentials must be rotated per organizational policy and revoked when no longer needed. If token exposure is suspected, revoke or disable the token, identify any images/tags written, inspect audit logs and digests, and republish trusted artifacts if necessary.
 
-Kết hợp quyền repository với immutable tag, digest pinning, image scanning, signature verification và provenance giúp kiểm soát cả người có thể ghi image lẫn artifact nào được phép triển khai. Quyền push không nên là bước duy nhất quyết định image có được đưa vào production hay không.
+Combining repository permissions with immutable tags, digest pinning, image scanning, signature verification, and provenance controls both who can write images and which artifacts may deploy. Push permissions should never be the sole gate deciding whether an image reaches production.
 
-### 19. Nguyên tắc thiết kế phân quyền repository
+### 19. Principles for Designing Repository Permissions
 
-- Phân biệt authentication với authorization; login thành công không đồng nghĩa có quyền trên mọi repository.
-- Cấp pull cho consumer/runtime và scanner; chỉ cấp push cho developer/publisher có trách nhiệm.
-- Tách delete và quản trị project khỏi quyền push nếu registry hỗ trợ.
-- Dùng RBAC theo project/repository và nguyên tắc least privilege.
-- Tạo robot account hoặc workload identity riêng cho CI, node và từng môi trường.
-- Ưu tiên token ngắn hạn, scope hẹp và credential có thể thu hồi độc lập.
-- Không đưa credential vào Dockerfile, image layer, label hoặc log.
-- Kiểm thử cả hành động được phép lẫn hành động phải bị từ chối.
-- Bảo vệ registry ACL, Docker daemon, Kubernetes RBAC và cloud IAM như các lớp quyền độc lập.
-- Kết hợp audit, rotation, immutable tag, digest, scan, signature và provenance trong quy trình phát hành.
+- Distinguish authentication from authorization; successful login does not imply access to every repository.
+- Grant pull to consumers/runtimes and scanners; grant push only to responsible developers/publishers.
+- Separate delete and project admin from push permissions where supported by the registry.
+- Apply project/repository RBAC and the principle of least privilege.
+- Create dedicated robot accounts or workload identities per CI, node, and environment.
+- Prefer short-lived, narrowly scoped tokens and independently revocable credentials.
+- Never embed credentials in Dockerfiles, image layers, labels, or logs.
+- Test both permitted actions and actions that must be denied.
+- Protect registry ACLs, Docker daemon access, Kubernetes RBAC, and cloud IAM as independent permission boundaries.
+- Combine auditing, rotation, immutable tags, digests, scanning, signatures, and provenance across the release pipeline.
 
-Phân quyền repository theo vai trò giúp mỗi người dùng và workload chỉ đọc hoặc ghi những image cần thiết cho nhiệm vụ của mình. Khi tách rõ pull, push, delete và quản trị; cấp quyền ở phạm vi nhỏ; dùng danh tính kỹ thuật riêng; và kiểm tra hoạt động bằng audit log, tổ chức có thể giảm nguy cơ lộ artifact hoặc phát hành image trái phép, đồng thời duy trì quy trình phân phối container có thể truy vết và kiểm soát.
+Role-based repository permissions ensure every user and workload reads or writes only the images needed for its responsibilities. By separating pull, push, delete, and admin; scoping permissions narrowly; using dedicated technical identities; and reviewing activity via audit logs, organizations reduce artifact leakage or unauthorized image releases while keeping container distribution traceable and controlled.

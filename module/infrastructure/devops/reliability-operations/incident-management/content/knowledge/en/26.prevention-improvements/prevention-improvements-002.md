@@ -1,446 +1,446 @@
-# Ưu tiên cải tiến theo rủi ro, chi phí và phạm vi ảnh hưởng
+# Prioritizing Improvements by Risk, Cost, and Scope of Impact
 
-Sau một sự cố xử lý đơn hàng, đội vận hành có thể nhận được mười đề xuất: tối ưu truy vấn, tách queue theo tenant, thêm cảnh báo backlog, tăng worker, xây dashboard, nâng cấp broker, thêm idempotency, viết lại runbook, diễn tập failover và chuyển một workload sang vùng khác. Tất cả đều có lý do. Nhưng đội chỉ có đủ năng lực thực hiện ba hoặc bốn việc trong quý này.
+After an order-processing incident, an operations team may receive ten proposals: optimize queries, split queues by tenant, add backlog alerts, scale workers, build dashboards, upgrade the broker, add idempotency, rewrite runbooks, rehearse failover, and move a workload to another region. Every proposal has merit. Yet the team only has capacity for three or four items this quarter.
 
-Nếu chọn theo thứ tự người đề xuất, mức độ dễ làm hoặc số lượng ticket, những cải tiến quan trọng nhất có thể bị trì hoãn. Một cảnh báo nhỏ có thể hoàn thành trong một ngày trong khi rủi ro mất đơn cần nhiều tuần để xử lý. Ngược lại, một dự án tái kiến trúc tốn kém có thể được ưu tiên quá cao dù rủi ro có thể được giảm đáng kể bằng một guard nhỏ, có thể triển khai ngay.
+If choices follow whoever proposed first, easiest implementation, or raw ticket count, the most critical improvements may be delayed. A minor alert can ship in a day while losing orders takes weeks to fix. Conversely, a costly re-architecture project may be over-prioritized even when most risk could be cut immediately by a small guard.
 
-Vì vậy, **ưu tiên cải tiến sau sự cố là bài toán phân bổ nguồn lực để giảm rủi ro còn lại**. Cần cân nhắc đồng thời:
+Therefore, **post-incident improvement prioritization is a resource-allocation problem aimed at reducing residual risk**. You must weigh simultaneously:
 
-- **Rủi ro:** khả năng xảy ra, mức độ nghiêm trọng, phạm vi tiếp xúc, blast radius, khả năng phát hiện và hậu quả thứ cấp.
-- **Hiệu quả hành động:** phần rủi ro mà hành động có thể giảm, độ tin cậy của giả thuyết, thời gian tạo ra lợi ích và khả năng duy trì.
-- **Chi phí:** engineering effort, chi phí hạ tầng/vendor, vận hành, migration, kiểm thử, cơ hội bị bỏ lỡ và chi phí trì hoãn.
-- **Phạm vi ảnh hưởng:** dịch vụ, tenant, vùng, dữ liệu, người dùng, business process và các hệ thống phụ thuộc.
-- **Ràng buộc:** safety/security, compliance, hợp đồng, SLO, capacity, release window và dependency giữa các nhóm.
+- **Risk:** likelihood, severity, exposure, blast radius, detectability, and secondary consequences.
+- **Action effectiveness:** share of risk the action reduces, confidence in the hypothesis, time to benefit, and maintainability.
+- **Cost:** engineering effort, infrastructure/vendor spend, operational load, migration, testing, opportunity cost, and cost of delay.
+- **Scope of impact:** services, tenants, regions, data, users, business processes, and dependent systems.
+- **Constraints:** safety/security, compliance, contracts, SLOs, capacity, release windows, and cross-team dependencies.
 
-Không có một công thức điểm số nào thay thế được quyết định kỹ thuật và nghiệp vụ. Một mô hình định lượng có thể giúp so sánh, nhưng phải giữ lại **risk rationale, assumptions, confidence, residual risk và người có thẩm quyền quyết định**.
+No single numeric formula replaces engineering and business judgment. A quantitative model can aid comparison, yet it must retain **risk rationale, assumptions, confidence, residual risk, and the authorized decision maker**.
 
-Bài học thuộc chương **Cải tiến phòng ngừa** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó.
+This lesson belongs to the **Prevention and Improvements** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capabilities from detection, impact classification, and Incident Command through investigation, mitigation, recovery verification, emergency communication, blameless postmortems, runbook improvements, and response drills.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you can:**
 
-1. Phân rã rủi ro thành likelihood, impact, exposure, blast radius, recurrence, detectability và residual risk.
-2. Ước lượng lợi ích giảm rủi ro và chi phí thực hiện, vận hành, trì hoãn hoặc không hành động.
-3. So sánh hành động có scope, effort, confidence, dependencies và time-to-benefit khác nhau.
-4. Dùng risk matrix, expected-loss model và weighted scoring đúng giới hạn, tránh tạo cảm giác chính xác giả.
-5. Xây backlog/portfolio cân bằng giữa quick containment, cải tiến hệ thống, detection và năng lực vận hành.
-6. Ghi quyết định, risk acceptance, owner, milestone và điều kiện xem xét lại một cách minh bạch.
+1. Decompose risk into likelihood, impact, exposure, blast radius, recurrence, detectability, and residual risk.
+2. Estimate risk-reduction benefits alongside implementation, operational, delay, and inaction costs.
+3. Compare actions differing in scope, effort, confidence, dependencies, and time-to-benefit.
+4. Apply risk matrices, expected-loss models, and weighted scoring within their limits while avoiding false precision.
+5. Build a balanced backlog/portfolio across quick containment, systemic improvements, detection, and operational capability.
+6. Document decisions, risk acceptances, owners, milestones, and reassessment conditions transparently.
 
-## 1. Ưu tiên là chọn rủi ro nào cần giảm trước
+## 1. Prioritization Means Choosing Which Risk to Reduce First
 
-Một action item chỉ có ý nghĩa khi nó gắn với **một rủi ro cụ thể**. Nếu không biết rủi ro nào đang được giảm, không thể đánh giá hành động có đáng làm trước việc khác hay không.
+An action item is meaningful only when tied to **a specific risk**. Without knowing which risk is being reduced, you cannot evaluate whether one action should precede another.
 
-### 1.1. Phân biệt bốn đối tượng
+### 1.1. Distinguishing Four Objects
 
-| Đối tượng | Câu hỏi | Ví dụ |
+| Object | Question | Example |
 |---|---|---|
-| **Incident** | Điều gì đã xảy ra? | Queue xử lý đơn bị backlog trong 35 phút. |
-| **Finding/risk** | Điều kiện nào có thể gây ra hoặc khuếch đại sự cố? | Một tenant có thể chiếm toàn bộ worker slots; queue không có bound. |
-| **Action** | Ta định thay đổi điều gì? | Thêm per-tenant concurrency cap và bounded queue. |
-| **Outcome** | Rủi ro hoặc tác động thay đổi ra sao? | Tenant burst không làm các tenant khác mất tiến độ; overdue orders giảm. |
+| **Incident** | What happened? | The order-processing queue backed up for 35 minutes. |
+| **Finding/risk** | What condition can cause or amplify an incident? | One tenant can consume all worker slots; the queue is unbounded. |
+| **Action** | What do we plan to change? | Add a per-tenant concurrency cap and bounded queue. |
+| **Outcome** | How does the risk or impact change? | Tenant bursts no longer starve other tenants; overdue orders drop. |
 
-Một finding có thể sinh nhiều actions; một action có thể xử lý nhiều findings. Nhưng phải giữ liên kết để biết **vì sao việc đó được ưu tiên**.
+One finding can produce multiple actions; one action can address multiple findings. Maintain the links so everyone knows **why the work was prioritized**.
 
-### 1.2. Không đồng nhất mức độ nghiêm trọng của incident với priority của action
+### 1.2. Do Not Equate Incident Severity with Action Priority
 
-Incident SEV1 không có nghĩa mọi action trong postmortem đều P1. Một action nhỏ liên quan trực tiếp tới nguyên nhân có thể cần làm ngay; một đề xuất dashboard bổ sung có thể làm sau. Ngược lại, một finding không gây incident nghiêm trọng lần này nhưng có thể tạo rủi ro dữ liệu/bảo mật rất lớn khi xảy ra ở quy mô khác.
+A SEV1 incident does not mean every action in its postmortem is P1. A small action directly targeting the root cause may need immediate execution; a supplementary dashboard proposal can wait. Conversely, a finding that caused a minor incident this time may create huge data or security risk at another scale.
 
-Priority của action cần xét:
+Action priority must weigh:
 
-- Rủi ro còn lại sau mitigation hiện tại.
-- Khả năng tái diễn trong điều kiện tương tự.
-- Phạm vi nếu tái diễn ở tải/tenant/region khác.
-- Hành động có giảm đúng failure mechanism không.
-- Chi phí và thời gian để giảm rủi ro.
-- Rủi ro trong thời gian chờ thực hiện.
+- Residual risk remaining after current mitigations.
+- Likelihood of recurrence under similar conditions.
+- Potential scope if it recurs under different load, tenants, or regions.
+- Whether the action actually reduces the failure mechanism.
+- Cost and time required to reduce the risk.
+- Risk incurred while waiting for implementation.
 
-### 1.3. Bắt đầu từ risk statement
+### 1.3. Start from a Risk Statement
 
-Mẫu:
+Template:
 
-> Khi **[điều kiện/trigger]**, do **[weakness/contributing condition]**, hệ thống có thể **[failure/propagation]**, dẫn đến **[user/business impact]** trên **[scope]**.
+> **When** [condition/trigger], **due to** [weakness/contributing condition], the system may **[failure/propagation]**, resulting in **[user/business impact]** across **[scope]**.
 
-Ví dụ:
+Example:
 
-> Khi một tenant phát burst lớn, queue dùng chung và worker pool không có quota theo tenant có thể bị tenant đó chiếm hết, làm đơn hàng của các tenant khác vượt deadline tại nhiều vùng.
+> When a large tenant sends a big burst, the shared queue and worker pool lacking per-tenant quotas can be monopolized by that tenant, causing other tenants' orders to miss deadlines across multiple regions.
 
-Risk statement này giúp phân biệt hành động:
+This risk statement helps differentiate candidate actions:
 
-- Tăng worker count có thể tăng throughput nhưng chưa chắc giải quyết fairness.
-- Per-tenant concurrency cap giảm blast radius.
-- Bounded queue và admission control giới hạn backlog.
-- Alert oldest age theo tenant giúp phát hiện nhóm bị starvation.
-- Chuyển workload sang broker khác có thể tốn kém mà chưa giải quyết consumer fairness.
+- Scaling worker count raises throughput yet does not guarantee fairness.
+- A per-tenant concurrency cap shrinks blast radius.
+- A bounded queue and admission control cap backlogs.
+- Per-tenant oldest-age alerts spot starved cohorts.
+- Migrating to a different broker can be expensive without solving consumer fairness.
 
-## 2. Phân rã rủi ro trước khi chấm điểm
+## 2. Decomposing Risk Before Scoring
 
-Rủi ro vận hành có nhiều chiều. Một score tổng hợp có thể hữu ích, nhưng trước hết hãy ghi từng chiều riêng để tránh mất thông tin.
+Operational risk spans multiple dimensions. A composite score can help, yet record each dimension separately first to avoid losing information.
 
-| Chiều rủi ro | Ý nghĩa | Câu hỏi đánh giá |
+| Risk Dimension | Meaning | Evaluation Questions |
 |---|---|---|
-| **Likelihood** | Khả năng điều kiện/failure xuất hiện trong khoảng thời gian xác định. | Trigger có thường gặp? Có xu hướng tăng? |
-| **Impact severity** | Mức hậu quả nếu failure xảy ra. | Có mất dữ liệu, thanh toán sai, downtime, vi phạm hay mất an toàn? |
-| **Exposure** | Mức độ hệ thống/traffic/dữ liệu có thể gặp điều kiện đó. | Bao nhiêu operations/tenants/regions đi qua path? |
-| **Blast radius** | Phạm vi có thể bị lan ảnh hưởng. | Một pod, một tenant, một vùng hay nhiều dịch vụ? |
-| **Duration** | Tác động có thể kéo dài bao lâu trước khi tự hết hoặc được xử lý. | Có queue backlog, retry, data repair hoặc manual recovery? |
-| **Detectability** | Khả năng nhận biết đúng và kịp thời. | Alert có coverage, signal rõ và owner không? |
-| **Recurrence** | Cơ chế đã tái diễn hoặc có near miss. | Có cùng failure mechanism trong lịch sử? |
-| **Recoverability** | Khả năng khôi phục an toàn. | Có rollback, replay, backup, reconciliation và owner? |
-| **Residual risk** | Phần rủi ro còn lại sau các controls hiện có. | Mitigation hiện tại có giới hạn nhưng chưa loại bỏ điều kiện? |
+| **Likelihood** | Probability that the condition/failure occurs in a given period. | How common is the trigger? Is the trend rising? |
+| **Impact severity** | Magnitude of consequence if failure occurs. | Data loss, wrong billing, downtime, breach, or safety risk? |
+| **Exposure** | How much of the system, traffic, or data hits the condition. | How many operations, tenants, or regions traverse this path? |
+| **Blast radius** | How broadly impact can spread once failure occurs. | One pod, one tenant, one region, or multiple services? |
+| **Duration** | How long impact persists before clearing or being resolved. | Queue backlog, retries, data repair, or manual recovery? |
+| **Detectability** | Ability to notice accurately and in time. | Do alerts have coverage, clear signals, and owners? |
+| **Recurrence** | Whether the mechanism has recurred or had near misses. | Has the same failure mechanism appeared historically? |
+| **Recoverability** | Ability to restore safely. | Are rollback, replay, backup, reconciliation, and owners ready? |
+| **Residual risk** | Risk remaining after existing controls. | Do current mitigations bound without eliminating the condition? |
 
-### 2.1. Likelihood cần gắn với time horizon
+### 2.1. Likelihood Needs a Time Horizon
 
-“Có thể xảy ra” không đủ để xếp hạng. Hãy nói rõ khoảng thời gian và exposure:
+"Possible" is not enough for ranking. Specify the timeframe and exposure:
 
-- Có khả năng xảy ra trong mỗi lần deploy?
-- Trong mỗi peak event?
-- Mỗi tháng, mỗi quý hay trong vòng một năm?
-- Chỉ khi một vendor lỗi đồng thời với failover?
-- Chỉ khi traffic vượt một ngưỡng nhất định?
+- Likely on every deployment?
+- During every peak event?
+- Monthly, quarterly, or within a year?
+- Only when a vendor fails concurrently with failover?
+- Only when traffic crosses a specific threshold?
 
-Likelihood của một failure mode có thể tăng khi traffic, số tenant, số integrations hoặc độ phức tạp thay đổi. Không dùng một nhãn “thấp” vô thời hạn mà không có review date.
+A failure mode's likelihood rises as traffic, tenants, integrations, or complexity grow. Never apply a "low" label indefinitely without a review date.
 
-### 2.2. Impact không chỉ là downtime
+### 2.2. Impact Is More Than Downtime
 
-Đánh giá riêng:
+Evaluate separately:
 
-- Availability/latency và user journey.
-- Mất, trùng, sai hoặc stale dữ liệu.
-- Bảo mật, quyền truy cập và privacy.
-- An toàn vận hành và khả năng điều khiển hệ thống.
-- Tài chính, giao dịch, doanh thu và chi phí phục hồi.
-- Hợp đồng/SLA, compliance và nghĩa vụ báo cáo.
-- Uy tín, customer trust và khối lượng support.
-- Tác động tới các dịch vụ/tenant phụ thuộc.
+- Availability, latency, and user journeys.
+- Lost, duplicated, corrupted, or stale data.
+- Security, access control, and privacy.
+- Operational safety and system controllability.
+- Financial impact, transactions, revenue, and recovery cost.
+- Contracts/SLAs, compliance, and reporting obligations.
+- Reputation, customer trust, and support load.
+- Impact on dependent services and tenants.
 
-Một sự cố chỉ ảnh hưởng 0,1% traffic vẫn có thể rất nghiêm trọng nếu cohort đó chứa giao dịch giá trị cao hoặc dữ liệu nhạy cảm.
+An incident hitting just 0.1% of traffic can still be severe if that cohort holds high-value transactions or sensitive data.
 
-### 2.3. Exposure khác blast radius
+### 2.3. Exposure Differs from Blast Radius
 
-**Exposure** cho biết có bao nhiêu hoạt động/đối tượng có thể gặp failure mode; **blast radius** mô tả mức độ ảnh hưởng lan rộng khi failure xảy ra.
+**Exposure** indicates how many operations/subjects encounter the failure mode; **blast radius** describes how widely impact propagates once failure happens.
 
-Ví dụ:
+Examples:
 
-- Một shared database có exposure rất cao vì nhiều dịch vụ sử dụng.
-- Bulkhead tốt có thể làm blast radius thấp vì mỗi workload có pool riêng.
-- Một bug chỉ kích hoạt với tenant đặc biệt có exposure thấp nhưng impact severity cao.
-- Một queue dùng chung có exposure cao và blast radius lớn nếu tenant burst làm starvation toàn bộ.
+- A shared database has very high exposure because many services use it.
+- Strong bulkheads keep blast radius small because each workload has its own pool.
+- A bug triggered only by a special tenant has low exposure yet high impact severity.
+- A shared queue has high exposure and large blast radius if one tenant's burst starves everyone.
 
-Không dùng số user traffic đơn thuần làm đại diện cho blast radius; phải hiểu dependency topology và isolation boundaries.
+Never use raw user traffic alone as a proxy for blast radius; understand dependency topology and isolation boundaries.
 
-### 2.4. Detectability và recoverability làm thay đổi rủi ro còn lại
+### 2.4. Detectability and Recoverability Shift Residual Risk
 
-Hai failure mode có impact tương tự có thể cần priority khác nhau:
+Two failure modes with similar impact can warrant different priorities:
 
-- Mode A được synthetic phát hiện trong 1 phút, có rollback tự động và không có side effect dữ liệu.
-- Mode B chỉ được phát hiện qua support sau 30 phút, có payment unknown và cần đối soát thủ công.
+- Mode A is caught by synthetics within 1 minute, rolls back automatically, and leaves zero data side effects.
+- Mode B is discovered via customer support after 30 minutes, leaves unknown payments, and requires manual reconciliation.
 
-Mode B có thể cần ưu tiên cao hơn dù likelihood thấp hơn, vì **thời gian mù và chi phí phục hồi** lớn hơn.
+Mode B may deserve higher priority even at lower likelihood because **blind time and recovery cost** are far larger.
 
-## 3. Ước lượng rủi ro hiện tại và residual risk
+## 3. Estimating Current Risk and Residual Risk
 
-Rủi ro không chỉ là điều kiện ban đầu; cần xét các controls đã có.
+Risk is not just the raw condition; existing controls matter.
 
-### 3.1. Inherent risk và residual risk
+### 3.1. Inherent Risk vs. Residual Risk
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Inherent risk** | Rủi ro trước khi tính các controls. | Shared queue không giới hạn có thể bị một tenant chiếm hết. |
-| **Existing controls** | Guard đang hoạt động. | Worker concurrency cap toàn service, alert queue depth. |
-| **Control effectiveness** | Controls có thực sự giảm likelihood/impact/detection gap? | Cap toàn service không bảo vệ fairness giữa tenants. |
-| **Residual risk** | Rủi ro còn lại sau controls. | Tenant burst vẫn có thể chiếm phần lớn slots; alert chỉ thấy aggregate. |
+| **Inherent risk** | Risk before factoring in controls. | An unbounded shared queue can be monopolized by one tenant. |
+| **Existing controls** | Active guards currently running. | Service-wide worker concurrency cap, queue depth alert. |
+| **Control effectiveness** | Do controls truly lower likelihood, impact, or detection gaps? | A global cap does not protect per-tenant fairness. |
+| **Residual risk** | Risk remaining after controls. | A tenant burst can still take most slots; alerts see only aggregates. |
 
-Không đánh giá control chỉ vì nó tồn tại trên sơ đồ. Cần bằng chứng rằng nó đang bật, có đúng scope và được thử nghiệm.
+Do not credit a control merely because it appears on an architecture diagram. Verify evidence that it is enabled, properly scoped, and tested.
 
-### 3.2. Rủi ro sau mitigation tạm thời
+### 3.2. Risk After Temporary Mitigation
 
-Trong incident, đội có thể pause batch hoặc giảm concurrency. Đây là containment, không nhất thiết là prevention dài hạn. Khi lập backlog:
+During an incident, the team may pause batches or lower concurrency. That is containment, not necessarily long-term prevention. When planning the backlog:
 
-1. Ghi control tạm thời và owner duy trì.
-2. Xác định khi nào control hết hiệu lực hoặc được gỡ.
-3. Tính residual risk trong thời gian chờ giải pháp bền vững.
-4. Không đánh giá priority dựa trên inherent risk như thể chưa có mitigation, nhưng cũng không coi rủi ro bằng 0.
+1. Record the temporary control and maintaining owner.
+2. Specify when the control expires or gets removed.
+3. Calculate residual risk while waiting for the durable fix.
+4. Neither prioritize using inherent risk as if no mitigation exists, nor pretend residual risk is zero.
 
-### 3.3. Controls có thể làm tăng rủi ro ở chiều khác
+### 3.3. Controls Can Increase Risk in Another Dimension
 
-Ví dụ:
+Examples:
 
-- Rate limit giảm DB overload nhưng có thể từ chối user hợp lệ.
-- Stale cache giảm latency nhưng tăng freshness risk.
-- Failover tăng availability nhưng có thể tạo split-brain hoặc replication lag.
-- Manual approval giảm thay đổi sai nhưng kéo dài recovery.
+- Rate limits prevent DB overload yet reject valid users.
+- Stale caches lower latency yet raise freshness risk.
+- Failover raises availability yet risks split-brain or replication lag.
+- Manual approvals cut bad changes yet lengthen recovery time.
 
-Ghi **benefit và new risk** cho từng action. Một hành động chỉ giảm tổng rủi ro khi guard mới không tạo hậu quả lớn hơn ở chiều khác.
+Document **benefits and new risks** for each action. An action cuts net risk only when new guards do not create larger harm elsewhere.
 
-## 4. Đánh giá phạm vi ảnh hưởng (scope) có cấu trúc
+## 4. Structuring Scope of Impact Assessment
 
-Scope giúp biết hành động có tác động tới một điểm hay nhiều phần của hệ thống, và có thể cần phối hợp bao nhiêu nhóm.
+Scope shows whether an action touches one spot or many parts of the system, and how many teams must coordinate.
 
-### 4.1. Các chiều scope
+### 4.1. Scope Dimensions
 
-| Chiều | Mức phạm vi | Ví dụ |
+| Dimension | Scope Scale | Example |
 |---|---|---|
-| **Service** | Một service → nhiều service → platform chung. | Worker xử lý đơn hay broker dùng chung. |
-| **Region/zone** | Một zone → một region → multi-region. | Một vùng failover hay mọi vùng cùng queue. |
-| **Tenant/customer** | Một tenant → segment → toàn bộ. | Tenant lớn gây starvation. |
-| **User journey** | Một bước → một flow → nhiều journey. | Webhook chậm hay checkout end-to-end. |
-| **Data** | Một record → một partition → toàn bộ ledger. | Một batch mất events hay sai trạng thái đơn. |
-| **Dependency** | Một vendor/DB → nhiều upstream callers. | Payment provider dùng chung. |
-| **Time** | Một burst → peak window → tích lũy lâu dài. | Queue backlog tăng theo giờ. |
-| **Operational ownership** | Một team → nhiều team → vendor/partner. | Cần change window và phê duyệt ngoài tổ chức. |
+| **Service** | One service → multiple services → shared platform. | Order worker vs. shared message broker. |
+| **Region/zone** | One zone → one region → multi-region. | One failover region vs. all regions sharing a queue. |
+| **Tenant/customer** | One tenant → segment → all tenants. | Large tenant causing starvation. |
+| **User journey** | One step → one flow → multiple journeys. | Slow webhook vs. end-to-end checkout. |
+| **Data** | One record → one partition → whole ledger. | One batch dropping events vs. corrupted order states. |
+| **Dependency** | One vendor/DB → many upstream callers. | Shared payment provider. |
+| **Time** | One burst → peak window → long-term accumulation. | Queue backlog growing over hours. |
+| **Operational ownership** | One team → multiple teams → vendor/partner. | Needs change windows and external approvals. |
 
-### 4.2. Scope rộng không tự động có priority cao hơn
+### 4.2. Broad Scope Does Not Automatically Mean Higher Priority
 
-Một bug ảnh hưởng toàn bộ users trong 20 giây có thể ít rủi ro hơn một lỗi chỉ ảnh hưởng một tenant nhưng làm sai dữ liệu thanh toán kéo dài. Cần kết hợp:
+A bug hitting all users for 20 seconds may carry less risk than an error hitting one tenant yet corrupting payment data over hours. Combine:
 
-- Số đối tượng bị ảnh hưởng.
-- Tính trọng yếu của cohort.
-- Mức độ và thời gian ảnh hưởng.
-- Khả năng lan sang dependency khác.
-- Khả năng phục hồi và tính đúng dữ liệu.
+- Number of affected entities.
+- Criticality of the cohort.
+- Severity and duration of impact.
+- Propagation potential to other dependencies.
+- Recoverability and data correctness.
 
-### 4.3. Scope của action cũng cần ghi rõ
+### 4.3. Action Scope Must Also Be Explicit
 
-Một action có thể:
+An action may:
 
-- Chỉ áp dụng cho một service.
-- Yêu cầu thay đổi platform chung.
-- Cần rollout theo region/tenant.
-- Thay đổi contract của nhiều clients.
-- Cần vendor hỗ trợ.
+- Apply to a single service.
+- Require shared platform changes.
+- Need per-region/per-tenant rollout.
+- Alter contracts across multiple clients.
+- Require vendor support.
 
-Scope rộng thường tăng coordination cost và implementation risk. Nhưng nếu failure mode có blast radius rộng, một control platform-wide có thể mang lại lợi ích lớn. Đánh giá cả **risk reduction lẫn rollout complexity**.
+Broad scope typically raises coordination cost and implementation risk. Yet when a failure mode has a wide blast radius, a platform-wide control can yield major benefits. Weigh **risk reduction alongside rollout complexity**.
 
-## 5. Chi phí cần tính khi ưu tiên
+## 5. Costs to Include When Prioritizing
 
-Không chỉ ước lượng số ngày developer. Chi phí cải tiến gồm nhiều phần.
+Look beyond developer days. Improvement costs include several components.
 
-| Nhóm chi phí | Thành phần | Câu hỏi |
+| Cost Category | Components | Questions |
 |---|---|---|
-| **Engineering effort** | Design, implementation, code review, tests, migration. | Bao nhiêu người/ngày và chuyên môn nào? |
-| **Operational effort** | On-call burden, runbook, dashboards, maintenance. | Control có tạo alert/ticket/rotation burden? |
-| **Infrastructure** | Compute, storage, network, licenses, observability. | Chi phí recurring mỗi tháng/năm? |
-| **Vendor/partner** | Contract change, support, quota, migration fee. | Có phụ thuộc lịch/vendor approval? |
-| **Migration/compatibility** | Dual-run, backfill, data conversion, client upgrade. | Có giai đoạn chạy hai hệ thống? |
-| **Testing/validation** | Load test, game day, sandbox, test data. | Cần môi trường và người tham gia bao lâu? |
-| **Change risk** | Downtime, regression, data migration risk. | Bản thân action có thể gây incident? |
-| **Opportunity cost** | Công việc sản phẩm/tech debt khác bị trì hoãn. | Nếu làm việc này, việc gì không được làm? |
-| **Ongoing ownership** | Review controls, renewals, alert tuning, capacity. | Ai giữ control sau khi hoàn thành? |
+| **Engineering effort** | Design, implementation, code review, tests, migration. | How many person-days and which specialties? |
+| **Operational effort** | On-call burden, runbooks, dashboards, maintenance. | Will the control add alert/ticket/rotation load? |
+| **Infrastructure** | Compute, storage, network, licenses, observability. | Monthly/annual recurring cost? |
+| **Vendor/partner** | Contract updates, support, quotas, migration fees. | Dependent on vendor timelines or approvals? |
+| **Migration/compatibility** | Dual-run, backfill, data conversion, client upgrades. | Will two systems need to run concurrently? |
+| **Testing/validation** | Load tests, game days, sandboxes, test data. | How much environment and participant time? |
+| **Change risk** | Downtime, regressions, data migration risk. | Could the action itself trigger an incident? |
+| **Opportunity cost** | Other product or tech-debt work delayed. | If we do this, what does not get done? |
+| **Ongoing ownership** | Control reviews, renewals, alert tuning, capacity. | Who maintains the control after completion? |
 
-### 5.1. One-time cost và recurring cost
+### 5.1. One-Time Cost vs. Recurring Cost
 
-Một giải pháp có thể rẻ khi triển khai nhưng đắt khi vận hành:
+A solution may be cheap to build yet expensive to operate:
 
-- Thêm một hệ thống monitoring mới cần license, retention và người bảo trì.
-- Tách một queue giúp isolation nhưng tạo thêm broker, dashboards và runbooks.
-- Tăng replicas giảm CPU nhưng tăng cloud cost và DB connections.
-- Thêm manual approval giảm change risk nhưng tăng thời gian recovery.
+- Adding a new monitoring system brings license, retention, and maintenance costs.
+- Splitting a queue improves isolation yet adds another broker, dashboards, and runbooks.
+- Adding replicas cuts CPU yet raises cloud spend and DB connections.
+- Adding manual approvals cuts change risk yet slows recovery.
 
-Tính tổng chi phí trong **time horizon phù hợp**, không chỉ effort ban đầu.
+Compute total cost over an **appropriate time horizon**, not just initial build effort.
 
-### 5.2. Cost of delay
+### 5.2. Cost of Delay
 
-Cost of delay là chi phí/rủi ro phải chịu khi trì hoãn hành động. Nó có thể gồm:
+Cost of delay is the risk/cost borne while an action is not yet active. It can include:
 
-- Khả năng incident tái diễn trong thời gian chờ.
-- Tác động user/business nếu tái diễn.
-- Chi phí trực, support và reconciliation.
-- Cơ hội bị mất vì service không thể mở rộng an toàn.
-- Việc phải duy trì mitigation tạm thời.
-- Chi phí phối hợp/rollback lặp lại.
+- Likelihood of incident recurrence while waiting.
+- User/business impact if it recurs.
+- On-call, support, and reconciliation costs.
+- Lost opportunity because the service cannot scale safely.
+- Cost of maintaining temporary mitigations.
+- Repeated coordination and rollback costs.
 
-Không cộng toàn bộ các khoản nếu chúng trùng nhau. Cost of delay thường là **ước lượng theo kịch bản**, không phải số kế toán chắc chắn.
+Do not sum overlapping items twice. Cost of delay is typically a **scenario-based estimate**, not exact accounting.
 
-### 5.3. Cost of inaction không phải luôn bằng expected loss
+### 5.3. Cost of Inaction Is Not Always Equal to Expected Loss
 
-Expected loss là một cách lượng hóa tổn thất kỳ vọng khi có dữ liệu likelihood/impact phù hợp. Cost of inaction có thể rộng hơn, gồm chi phí giữ controls tạm, trì hoãn roadmap và exposure tích lũy. Nêu rõ thành phần và giả định để tránh đếm hai lần.
+Expected loss quantifies expected event losses when reliable likelihood/impact data exists. Cost of inaction can be broader, encompassing temporary-control upkeep, delayed roadmaps, and compounding exposure. State components and assumptions explicitly to avoid double counting.
 
-## 6. Expected loss: một công cụ để so sánh rủi ro
+## 6. Expected Loss: A Tool for Comparing Risks
 
-Khi có dữ liệu đủ tốt, có thể ước lượng tổn thất kỳ vọng:
+When data quality allows, expected loss can be estimated:
 
 \[
 \text{Expected annual loss} =
 \sum_i P_i(\text{event in period}) \times \text{Impact}_i
 \]
 
-Trong đó mỗi kịch bản có likelihood và impact riêng. Với một failure mode đơn giản:
+Where each scenario has its own likelihood and impact. For a single simple failure mode:
 
 \[
 \text{EAL} = \text{Annual event frequency} \times
 \text{Average loss per event}
 \]
 
-Ví dụ, nếu có 2 sự cố tương tự mỗi năm, mỗi sự cố gây tổn thất ước lượng 40.000 đơn vị tiền, EAL là 80.000/năm. Một hành động tốn 20.000 để giảm tần suất hoặc hậu quả có thể đáng cân nhắc. Nhưng cần kiểm tra **độ tin cậy của tần suất, phân phối severity, chi phí recurring và rủi ro mới do hành động**.
+For instance, if 2 similar incidents occur per year at an estimated loss of 40,000 currency units each, EAL is 80,000/year. An action costing 20,000 to cut frequency or impact looks worthwhile. Still, check **frequency confidence, severity variance, recurring costs, and new risks introduced by the action**.
 
-### 6.1. Frequency và probability khác nhau
+### 6.1. Frequency Differs from Probability
 
-- **Frequency:** số sự kiện kỳ vọng trong một khoảng thời gian, ví dụ 2 incidents/năm.
-- **Probability:** xác suất có ít nhất một sự kiện trong khoảng thời gian đó.
+- **Frequency:** expected number of events in a period, e.g., 2 incidents/year.
+- **Probability:** chance of at least one event in that period.
 
-Nếu dùng mô hình Poisson với tần suất trung bình \(\lambda\), xác suất có ít nhất một event trong khoảng thời gian \(t\) là:
+Under a Poisson model with mean rate \(\lambda\), the probability of at least one event in interval \(t\) is:
 
 \[
 P(N(t)\geq 1)=1-e^{-\lambda t}
 \]
 
-Đây là mô hình giả định sự kiện độc lập với rate ổn định. Sự cố production thường có **correlation, seasonality, common-cause failure và thay đổi exposure**, nên không áp dụng máy móc.
+This model assumes independent events at a constant rate. Production incidents exhibit **correlation, seasonality, common-cause failures, and shifting exposure**, so never apply it mechanically.
 
-### 6.2. Expected loss không thể mô tả mọi rủi ro
+### 6.2. Expected Loss Cannot Capture Every Risk
 
-Expected loss có thể đánh giá thấp:
+Expected loss can understate:
 
-- Sự kiện hiếm nhưng gây hậu quả không thể chấp nhận.
-- Safety/security/privacy hoặc nghĩa vụ pháp lý có ngưỡng bắt buộc.
-- Mất niềm tin, uy tín hoặc hệ quả dây chuyền khó quy tiền.
-- Tail risk, khi phân phối impact có một số trường hợp cực lớn.
-- Rủi ro tương quan, khi nhiều hệ thống cùng phụ thuộc một provider/region.
+- Rare events with unacceptable consequences.
+- Safety, security, privacy, or legal obligations with mandatory thresholds.
+- Lost trust, reputation, or cascading effects hard to price.
+- Tail risk, where impact distribution contains extreme outliers.
+- Correlated risks, where many systems share one provider or region.
 
-Vì vậy, dùng expected loss như **một input**, không phải tiêu chuẩn duy nhất. Các ràng buộc cứng có thể yêu cầu xử lý bất kể điểm kinh tế.
+Treat expected loss as **one input**, never the sole standard. Hard constraints can require action regardless of economic scoring.
 
-### 6.3. Tránh đếm trùng impact
+### 6.3. Avoid Double-Counting Impact
 
-Ví dụ một incident gây downtime, lost orders và support cost. Nếu lost orders đã được tính trong revenue impact, không cộng lại cùng giá trị ở mục business impact. Hãy ghi rõ:
+Suppose an incident causes downtime, lost orders, and support cost. If lost orders are already counted in revenue impact, do not add the same figure again under business impact. Separate clearly:
 
-- Direct cost.
-- Indirect cost.
-- Recovery/engineering cost.
+- Direct costs.
+- Indirect costs.
+- Recovery/engineering costs.
 - Contractual/legal exposure.
-- Non-financial impact.
+- Non-financial impacts.
 
-Không cần quy đổi mọi hậu quả thành tiền. Có thể dùng **impact class** và rationale nếu dữ liệu tài chính không đáng tin hoặc không phù hợp.
+You do not have to monetize every consequence. Qualitative **impact classes** and written rationale work better when financial data is unreliable or inappropriate.
 
-## 7. Ước lượng hiệu quả giảm rủi ro của một action
+## 7. Estimating an Action's Risk Reduction
 
-Một action hiếm khi loại bỏ 100% rủi ro. Cần ước lượng:
+An action rarely eliminates 100% of risk. Estimate:
 
-1. Action ảnh hưởng likelihood, impact, duration hay detectability?
-2. Bao nhiêu phần của failure path được kiểm soát?
-3. Control áp dụng cho toàn scope hay chỉ một cohort?
-4. Có bypass path?
-5. Bằng chứng effectiveness là test, game day hay production observation?
-6. Confidence của ước lượng cao, trung bình hay thấp?
+1. Does the action affect likelihood, impact, duration, or detectability?
+2. How much of the failure path is controlled?
+3. Does the control cover the entire scope or one cohort?
+4. Are there bypass paths?
+5. Is effectiveness evidenced by tests, game days, or production observation?
+6. Is confidence in the estimate high, medium, or low?
 
-### 7.1. Risk reduction theo likelihood
+### 7.1. Risk Reduction by Likelihood
 
-Nếu action giảm xác suất sự cố nhưng impact không đổi:
+If an action lowers probability while impact stays constant:
 
 \[
 \Delta R_L = (P_{\text{before}}-P_{\text{after}})\times I
 \]
 
-Ví dụ, xác suất kịch bản trong một năm được ước lượng từ 0,20 xuống 0,08, impact score là 80. Điểm risk reduction theo mô hình là:
+For example, annual scenario probability drops from 0.20 to 0.08 with an impact score of 80. Model risk reduction is:
 
 \[
-(0,20-0,08)\times80=9,6
+(0.20-0.08)\times80=9.6
 \]
 
-Đây là điểm so sánh trong mô hình đã định nghĩa, không phải đơn vị thiệt hại thực.
+This is a relative comparison score in the defined model, not real monetary loss.
 
-### 7.2. Risk reduction theo impact/blast radius
+### 7.2. Risk Reduction by Impact / Blast Radius
 
-Một bulkhead có thể không giảm xác suất provider lỗi nhưng giới hạn số operations bị ảnh hưởng:
+A bulkhead may not change provider failure probability yet bounds affected operations:
 
 \[
 \Delta R_I=P\times(I_{\text{before}}-I_{\text{after}})
 \]
 
-Nếu likelihood 0,20; impact score giảm từ 80 xuống 35, risk reduction là 9 điểm theo mô hình. Hành động này vẫn có giá trị dù provider tiếp tục có incident.
+With likelihood 0.20 and impact score dropping from 80 to 35, model risk reduction is 9 points. This action remains valuable even if the provider keeps having outages.
 
-### 7.3. Risk reduction theo detectability/duration
+### 7.3. Risk Reduction by Detectability / Duration
 
-Một alert có thể giảm thời gian phát hiện từ 20 phút xuống 3 phút. Impact không nhất thiết giảm tuyến tính theo thời gian; queue growth, traffic và business deadlines có thể phi tuyến. Cần mô hình hóa theo:
+An alert can cut detection time from 20 minutes to 3 minutes. Impact does not necessarily scale linearly with time; queue growth, traffic, and business deadlines can be nonlinear. Model according to:
 
-- Tốc độ impact tích lũy.
-- Tỷ lệ user/transactions mỗi phút.
-- Thời gian tới deadline hoặc ngưỡng không thể phục hồi.
-- Khả năng containment sau alert.
+- Rate of impact accumulation.
+- User/transaction rate per minute.
+- Time until deadlines or unrecoverable thresholds.
+- Containment speed once alerted.
 
-Nếu chưa có dữ liệu, dùng scenario ranges và ghi confidence. Không tuyên bố alert giảm loss 85% chỉ vì MTTD giảm từ 20 xuống 3 phút.
+Without hard data, use scenario ranges and state confidence. Never claim an alert cuts loss by 85% solely because MTTD dropped from 20 to 3 minutes.
 
-### 7.4. Controls kết hợp có thể phụ thuộc lẫn nhau
+### 7.4. Combined Controls Can Depend on Each Other
 
-Không cộng cơ học benefit của nhiều actions:
+Do not add benefits across multiple actions mechanically:
 
-- Alert nhanh chỉ giảm impact nếu có người/automation hành động.
-- Bulkhead chỉ hoạt động nếu concurrency budget đúng và không có bypass.
-- Retry budget chỉ hiệu quả nếu mọi tầng cùng tuân thủ.
-- Idempotency chỉ bảo vệ side effect nếu stable key đi qua toàn flow.
+- Fast alerts only cut impact if people or automation act.
+- Bulkheads only work if concurrency budgets are right and unbypassed.
+- Retry budgets only work if every layer complies.
+- Idempotency only protects side effects if stable keys flow end-to-end.
 
-Một portfolio cần kiểm tra **control chain**: detection → decision → containment → recovery. Thiếu một mắt xích có thể làm benefit kỳ vọng giảm mạnh.
+A portfolio must inspect the **control chain**: detection → decision → containment → recovery. One missing link can collapse expected benefits.
 
-## 8. Cost-effectiveness và time-to-benefit
+## 8. Cost-Effectiveness and Time-to-Benefit
 
-Sau khi ước lượng risk reduction, so với tổng chi phí và thời gian.
+After estimating risk reduction, compare against total cost and lead time.
 
-### 8.1. Một số cách so sánh
+### 8.1. Useful Comparison Ratios
 
-| Chỉ số | Cách tính khái niệm | Dùng để |
+| Metric | Conceptual Formula | Used For |
 |---|---|---|
-| **Effort per risk point** | Effort / risk reduction estimate. | So sánh các actions có score tương thích. |
-| **Cost per expected loss reduced** | Tổng chi phí / EAL giảm ước lượng. | So sánh economic benefit khi dữ liệu đủ. |
-| **Time to benefit** | Thời gian từ quyết định đến guard hoạt động. | Ưu tiên quick containment. |
-| **Cost of delay** | Rủi ro/chi phí trong thời gian action chưa có hiệu lực. | Quyết định có cần interim control. |
-| **Ongoing cost** | Chi phí vận hành/duy trì trong time horizon. | Tránh chọn giải pháp rẻ lúc đầu nhưng đắt lâu dài. |
-| **Change risk** | Rủi ro phát sinh khi triển khai action. | Chọn rollout, migration và rollback. |
+| **Effort per risk point** | Effort / estimated risk reduction. | Comparing actions on compatible scales. |
+| **Cost per expected loss reduced** | Total cost / estimated EAL reduction. | Economic comparison when data is solid. |
+| **Time to benefit** | Time from decision to active guard. | Prioritizing quick containment. |
+| **Cost of delay** | Risk/cost borne while action is inactive. | Deciding whether interim controls are needed. |
+| **Ongoing cost** | Operating/maintenance spend over time horizon. | Avoiding cheap-to-build, expensive-to-run traps. |
+| **Change risk** | Risk introduced while deploying the action. | Designing rollouts, migrations, and rollbacks. |
 
-### 8.2. Effort không chỉ là engineering days
+### 8.2. Effort Is More Than Engineering Days
 
-Một action có thể cần:
+An action might require:
 
-- 5 ngày code.
-- 3 ngày security/data review.
-- 2 tuần chờ vendor contract.
-- Một release window.
-- 1 tuần dual-run và validation.
-- On-call training và recurring maintenance.
+- 5 coding days.
+- 3 days for security/data review.
+- 2 weeks waiting on a vendor contract.
+- A release window.
+- 1 week of dual-run and validation.
+- On-call training and recurring upkeep.
 
-Nếu chỉ ghi “5 engineering days”, roadmap có thể thiếu critical path. Dùng **calendar time, effort, dependencies và earliest safe deployment** riêng.
+Listing only "5 engineering days" hides the critical path. Track **calendar time, effort, dependencies, and earliest safe deployment** separately.
 
-### 8.3. Quick win không mặc định tốt hơn systemic fix
+### 8.3. Quick Wins Are Not Automatically Better Than Systemic Fixes
 
-Một alert rẻ có thể phát hiện sớm nhưng không ngăn queue starvation. Một tenant quota cần nhiều tuần có thể giảm blast radius đáng kể. Chọn theo:
+A cheap alert detects early without stopping queue starvation. A multi-week tenant quota cuts blast radius significantly. Decide based on:
 
-- Rủi ro còn lại trong thời gian chờ.
-- Khả năng triển khai interim guard.
-- Mức độ giảm rủi ro dài hạn.
-- Chi phí duy trì và độ phức tạp.
+- Residual risk while waiting.
+- Ability to deploy an interim guard.
+- Long-term risk reduction.
+- Maintenance cost and complexity.
 
-Thường nên kết hợp **containment sớm + systemic improvement** thay vì chỉ chọn một trong hai.
+Usually you combine **early containment + systemic improvement** rather than picking only one.
 
-### 8.4. Reversibility và option value
+### 8.4. Reversibility and Option Value
 
-Một action nhỏ, có thể bật/tắt theo scope, có thể tạo lợi ích nhanh và giữ quyền lựa chọn:
+Small, scoped toggleable actions yield fast benefits while preserving flexibility:
 
-- Canary flag theo region.
-- Concurrency cap có config guard.
-- Alert mới chạy shadow trước khi paging.
-- Bounded queue với admission response rõ.
+- Regional canary flags.
+- Config-guarded concurrency caps.
+- New alerts running in shadow before paging.
+- Bounded queues with explicit admission responses.
 
-Action khó đảo ngược như migration schema, đổi vendor hoặc tách region cần **spike, staged rollout, compatibility và rollback plan**. Reversibility không tự quyết định priority, nhưng ảnh hưởng change risk và cách triển khai.
+Hard-to-reverse actions like schema migrations, vendor switches, or region splits need **spikes, staged rollouts, compatibility checks, and rollback plans**. Reversibility does not set priority alone, yet shapes change risk and rollout design.
 
-### 8.5. Total cost of ownership theo time horizon
+### 8.5. Total Cost of Ownership Over a Time Horizon
 
-Một phép so sánh đơn giản trong ba năm:
+A simple three-year comparison:
 
 \[
 \text{TCO}_{3y}=\text{One-time cost}+3\times\text{Annual recurring cost}
 \]
 
-Giả sử:
+Suppose:
 
-| Phương án | One-time cost | Recurring cost/năm | TCO 3 năm |
+| Option | One-Time Cost | Annual Recurring Cost | 3-Year TCO |
 |---|---:|---:|---:|
-| **A: thêm managed queue** | 30.000 | 18.000 | 84.000 |
-| **B: quota và scheduler hiện tại** | 16.000 | 6.000 | 34.000 |
-| **C: alert + dashboard** | 5.000 | 2.000 | 11.000 |
+| **A: Add managed queue** | 30,000 | 18,000 | 84,000 |
+| **B: Quotas & current scheduler** | 16,000 | 6,000 | 34,000 |
+| **C: Alert + dashboard** | 5,000 | 2,000 | 11,000 |
 
-Nếu A giảm blast radius nhiều hơn B, không có nghĩa A tự động đáng làm hơn. So sánh thêm **risk reduction, capacity headroom, migration risk, operational burden và thời gian lợi ích bắt đầu**. TCO không bao gồm mọi chi phí cơ hội hoặc tổn thất sự cố; ghi rõ phạm vi tính toán.
+Even if A cuts blast radius more than B, A is not automatically the better pick. Compare **risk reduction, capacity headroom, migration risk, operational burden, and when benefits start**. TCO omits opportunity costs and incident losses; state calculation scope clearly.
 
-## 9. Mô hình chấm điểm: dùng để hỗ trợ, không thay quyết định
+## 9. Scoring Models: Support Decisions, Do Not Replace Them
 
-Một tổ chức có thể dùng risk matrix hoặc weighted score. Điều quan trọng là **thang đo nhất quán, giả định công khai và không che ràng buộc cứng**.
+An organization may use a risk matrix or weighted score. What matters is **consistent scales, explicit assumptions, and never masking hard constraints**.
 
-### 9.1. Risk matrix định tính
+### 9.1. Qualitative Risk Matrix
 
 | Impact \ Likelihood | Rare | Unlikely | Possible | Likely | Frequent |
 |---|---|---|---|---|---|
@@ -449,36 +449,36 @@ Một tổ chức có thể dùng risk matrix hoặc weighted score. Điều qua
 | **Moderate** | Low | Medium | Medium | High | High |
 | **Minor** | Low | Low | Medium | Medium | High |
 
-Đây là ví dụ minh họa; tổ chức phải định nghĩa mỗi mức và cách xử lý. Matrix giúp **nhìn nhanh vùng ưu tiên**, nhưng không đủ để chọn giữa hai actions có cost, scope và confidence khác nhau.
+This is an illustrative example; each organization must define levels and handling rules. Matrices give a **quick view of priority zones**, yet cannot decide between two actions differing in cost, scope, and confidence.
 
-### 9.2. Weighted score cho backlog
+### 9.2. Weighted Backlog Score
 
-Một mô hình minh họa có thể chấm mỗi chiều từ 1 đến 5:
+An illustrative model scoring each dimension 1–5:
 
 \[
 S = w_I I + w_L L + w_E E + w_B B + w_D D
 \]
 
-Trong đó:
+Where:
 
 - \(I\): impact severity.
-- \(L\): likelihood trong time horizon đã xác định.
+- \(L\): likelihood within the defined time horizon.
 - \(E\): exposure/extent.
 - \(B\): blast radius.
-- \(D\): detectability gap hoặc recovery difficulty.
-- \(w\): trọng số được tổ chức phê duyệt, tổng trọng số bằng 1 nếu muốn score nằm trong cùng dải.
+- \(D\): detectability gap or recovery difficulty.
+- \(w\): organization-approved weights, summing to 1 to keep scores on the same scale.
 
-Ví dụ:
+Example:
 
 \[
-S=0,30I+0,20L+0,15E+0,20B+0,15D
+S=0.30I+0.20L+0.15E+0.20B+0.15D
 \]
 
-Score này chỉ phục vụ **sắp xếp tương đối trong cùng rubric**. Không dùng các trọng số mặc định trên như chuẩn chung.
+This score serves only **relative sorting within the same rubric**. Never treat those illustrative weights as universal defaults.
 
-### 9.3. Tính cost-adjusted priority
+### 9.3. Cost-Adjusted Priority
 
-Có thể so sánh sơ bộ:
+A rough efficiency comparison:
 
 \[
 P_{\text{efficiency}}=
@@ -486,171 +486,171 @@ P_{\text{efficiency}}=
 {\text{Effort units}\times\text{Time-to-benefit factor}}
 \]
 
-Confidence cần có thang định nghĩa, ví dụ 0,5/0,75/0,9 chỉ là hệ số ước lượng. Time-to-benefit factor phải được định nghĩa nhất quán; nếu không, công thức chỉ tạo con số tùy ý.
+Confidence needs a defined scale—for instance, 0.5/0.75/0.9 as estimation multipliers. Time-to-benefit factors must be defined consistently, or the formula yields arbitrary numbers.
 
-Không xếp một action safety-critical xuống thấp chỉ vì cost cao. **Hard constraints, regulatory obligations và risk appetite** được xét trước cost efficiency.
+Never push a safety-critical action down just because cost is high. **Hard constraints, regulatory obligations, and risk appetite** come before cost efficiency.
 
-### 9.4. Khi nào không nên chấm điểm?
+### 9.4. When Not to Score?
 
-- Rủi ro có thể gây hậu quả không thể chấp nhận hoặc vi phạm bắt buộc.
-- Dữ liệu likelihood/impact quá thiếu để chấm có ý nghĩa.
-- Actions không độc lập hoặc có dependencies quan trọng.
-- Một action là prerequisite cho nhiều actions khác.
-- Score che khuất sự bất đồng giữa business và engineering.
+- Risks that could cause unacceptable harm or violate mandatory obligations.
+- Likelihood/impact data is too sparse for meaningful numbers.
+- Actions are interdependent or have critical dependencies.
+- One action is a prerequisite for many others.
+- Scoring hides real disagreements between business and engineering.
 
-Trong các trường hợp này, ghi rationale, scenario và decision owner; dùng workshop hoặc risk review thay cho công thức.
+In those cases, document rationale, scenarios, and decision owners; hold a workshop or risk review instead of forcing a formula.
 
-## 10. Ví dụ tính toán: chọn giữa bốn cải tiến sau sự cố queue
+## 10. Worked Calculation: Choosing Among Four Queue-Incident Actions
 
-### 10.1. Bối cảnh
+### 10.1. Context
 
-Một hệ thống fulfillment nhận events tạo đơn và cập nhật trạng thái giao hàng. Một tenant lớn gửi burst làm queue dùng chung tăng nhanh. Worker pool không có quota theo tenant; một số đơn của tenant khác vượt deadline. Alert hiện tại chỉ cảnh báo queue depth tổng sau khi đã cao, không có oldest age theo tenant.
+A fulfillment system ingests order-creation and delivery-status events. A large tenant sends a burst, rapidly backing up the shared queue. The worker pool lacks per-tenant quotas; several other tenants' orders miss deadlines. Current alerts fire only on aggregate queue depth after it is already high, lacking per-tenant oldest age.
 
-Sau containment, đội xác định bốn candidate actions:
+Post-containment, the team identifies four candidate actions:
 
-| ID | Action | Mục tiêu chính | Effort ước lượng |
+| ID | Action | Primary Objective | Estimated Effort |
 |---|---|---|---:|
-| **A** | Thêm per-tenant concurrency quota và weighted scheduling. | Mitigation | 12 engineer-days |
-| **B** | Alert oldest age/overdue order theo tenant và region. | Detection | 3 engineer-days |
-| **C** | Tách queue theo tenant tier và xây lại consumer topology. | Mitigation/architecture | 35 engineer-days |
-| **D** | Tối ưu event handler và giảm thời gian transaction. | Prevention/capacity | 10 engineer-days |
+| **A** | Add per-tenant concurrency quota and weighted scheduling. | Mitigation | 12 engineer-days |
+| **B** | Alert on oldest age / overdue orders by tenant and region. | Detection | 3 engineer-days |
+| **C** | Split queues by tenant tier and rebuild consumer topology. | Mitigation/architecture | 35 engineer-days |
+| **D** | Optimize event handler and shorten transaction duration. | Prevention/capacity | 10 engineer-days |
 
-### 10.2. Chấm rủi ro hiện tại
+### 10.2. Scoring Current Risk
 
-Đội dùng rubric 1–5 đã được thống nhất:
+Using an agreed 1–5 rubric:
 
-- Impact: 5 là critical.
-- Likelihood/exposure: 5 là điều kiện thường gặp trong peak.
-- Blast radius: 5 là ảnh hưởng nhiều tenant/region.
-- Detectability gap: 5 là phát hiện rất muộn/khó định vị.
-- Recoverability difficulty: 5 là phục hồi/đối soát rất khó.
+- Impact: 5 is critical.
+- Likelihood/exposure: 5 means common during peaks.
+- Blast radius: 5 spans multiple tenants/regions.
+- Detectability gap: 5 means very late detection / hard localization.
+- Recoverability difficulty: 5 means very hard recovery/reconciliation.
 
-| Risk dimension | Score | Evidence |
+| Risk Dimension | Score | Evidence |
 |---|---:|---|
-| Impact | 4 | Đơn vượt deadline, customer support và fulfillment delay. |
-| Likelihood/exposure | 4 | Burst tenant lớn có thể lặp lại trong các campaign. |
-| Blast radius | 5 | Queue dùng chung, ảnh hưởng nhiều tenant. |
-| Detectability gap | 4 | Alert aggregate phát muộn, không có oldest age. |
-| Recovery difficulty | 3 | Có thể replay nhưng cần kiểm tra duplicate và thứ tự. |
+| Impact | 4 | Missed order deadlines, customer support load, fulfillment delays. |
+| Likelihood/exposure | 4 | Large tenant bursts can repeat during campaigns. |
+| Blast radius | 5 | Shared queue impacts many tenants. |
+| Detectability gap | 4 | Aggregate alerts fire late; no oldest age. |
+| Recovery difficulty | 3 | Replayable, yet requires duplicate and ordering checks. |
 
-Score này mô tả **risk hiện tại**, không phải priority tự động cho một action.
+This score describes **current risk**, not automatic priority for any single action.
 
-### 10.3. Ước lượng risk reduction
+### 10.3. Estimating Risk Reduction
 
-Đội đánh giá từng action theo cùng rubric và evidence:
+Using the same rubric and evidence:
 
-| Action | Risk reduction estimate | Confidence | Ghi chú |
+| Action | Risk Reduction Estimate | Confidence | Notes |
 |---|---:|---:|---|
-| **A** | 16 điểm | 0,85 | Quota/weighted scheduling trực tiếp giới hạn tenant starvation; cần test fairness. |
-| **B** | 4 điểm | 0,90 | Phát hiện sớm hơn nhưng không tự ngăn queue tăng. |
-| **C** | 19 điểm | 0,60 | Isolation mạnh nhưng topology migration phức tạp, chưa kiểm thử đầy đủ. |
-| **D** | 10 điểm | 0,80 | Giảm service time, nhưng chưa giải quyết fairness nếu burst vẫn áp đảo. |
+| **A** | 16 points | 0.85 | Quota/weighted scheduling directly caps tenant starvation; needs fairness tests. |
+| **B** | 4 points | 0.90 | Earlier detection without stopping queue growth directly. |
+| **C** | 19 points | 0.60 | Strong isolation, yet topology migration is complex and untested. |
+| **D** | 10 points | 0.80 | Cuts service time, yet does not solve fairness if bursts overwhelm pool. |
 
-### 10.4. Ước lượng chi phí và time-to-benefit
+### 10.4. Estimating Cost and Time-to-Benefit
 
-| Action | Engineering effort | Calendar time | Recurring cost/ops | Change risk |
+| Action | Engineering Effort | Calendar Time | Recurring Cost/Ops | Change Risk |
 |---|---:|---:|---|---|
-| **A** | 12 ngày | 3 tuần | Trung bình: policy/quota review | Trung bình |
-| **B** | 3 ngày | 1 tuần | Thấp: alert tuning | Thấp |
-| **C** | 35 ngày | 10–14 tuần | Cao: queue topology/operations | Cao |
-| **D** | 10 ngày | 4 tuần | Thấp | Trung bình |
+| **A** | 12 days | 3 weeks | Medium: policy/quota reviews | Medium |
+| **B** | 3 days | 1 week | Low: alert tuning | Low |
+| **C** | 35 days | 10–14 weeks | High: queue topology/ops | High |
+| **D** | 10 days | 4 weeks | Low | Medium |
 
-### 10.5. Cost-adjusted comparison minh họa
+### 10.5. Illustrative Cost-Adjusted Comparison
 
-Dùng công thức minh họa:
+Using an illustrative formula:
 
 \[
 V=\frac{\text{Risk reduction}\times\text{Confidence}}
 {\text{Engineer-days}\times\text{Calendar factor}}
 \]
 
-Giả sử calendar factor được quy đổi về cùng đơn vị kế hoạch, tạm dùng 1 cho mọi action để so sánh effort efficiency:
+Assuming calendar factors normalize to 1 across actions here to compare effort efficiency:
 
-| Action | Tính toán | Value minh họa |
+| Action | Calculation | Illustrative Value |
 |---|---|---:|
-| **A** | \(16\times0,85/12\) | 1,13 |
-| **B** | \(4\times0,90/3\) | 1,20 |
-| **C** | \(19\times0,60/35\) | 0,33 |
-| **D** | \(10\times0,80/10\) | 0,80 |
+| **A** | \(16\times0.85/12\) | 1.13 |
+| **B** | \(4\times0.90/3\) | 1.20 |
+| **C** | \(19\times0.60/35\) | 0.33 |
+| **D** | \(10\times0.80/10\) | 0.80 |
 
-**B** có value/effort cao nhất, nhưng B chỉ phát hiện sớm hơn, không giảm trực tiếp starvation. Nếu đội chỉ chọn B vì score efficiency, risk lớn vẫn tồn tại. Một lựa chọn hợp lý có thể là **B trước để có tín hiệu sớm, A tiếp theo để giới hạn fairness**, đồng thời giữ D trong roadmap. C có lợi ích isolation cao nhưng cần prototype và phân tích migration trước khi cam kết toàn bộ.
+**B** has the highest value/effort ratio, yet B only detects sooner—it does not stop starvation. Picking only B for efficiency leaves the major risk intact. A sound choice is **B first for fast visibility, followed immediately by A for fairness bounds**, while keeping D on the roadmap. C delivers high isolation value yet needs a prototype and migration analysis before full commitment.
 
-### 10.6. Quyết định portfolio theo capacity
+### 10.6. Portfolio Decision Under Capacity Limits
 
-Giả sử quý này có 20 engineer-days cho reliability improvements:
+Suppose this quarter allows 20 engineer-days for reliability improvements:
 
-- B (3 ngày) và A (12 ngày) dùng 15 ngày, để lại 5 ngày cho prototype/validation của C hoặc D.
-- Nếu C là prerequisite để đáp ứng một hợp đồng bắt buộc, priority có thể thay đổi dù cost efficiency thấp.
-- Nếu A có thể rollout canary trong 3 tuần, blast radius giảm sớm trong khi C được thiết kế.
-- Nếu B alert quá nhiều false positives, phải tuning trước khi paging.
+- B (3 days) plus A (12 days) take 15 days, leaving 5 days for a prototype/validation of C or D.
+- If C is a mandatory prerequisite for a contractual commitment, priority may shift despite low cost efficiency.
+- If A can canary-rollout in 3 weeks, blast radius shrinks early while C is designed.
+- If B produces excessive false positives, tune before paging.
 
-Không coi phép tính trên là đáp án duy nhất. **Rationale của quyết định** mới là phần cần review: risk reduction, assumptions, residual risk, scope, capacity và owner.
+Never treat the arithmetic above as the sole answer. The **decision rationale** is what gets reviewed: risk reduction, assumptions, residual risk, scope, capacity, and owners.
 
-## 11. Phân tích sensitivity và uncertainty
+## 11. Sensitivity and Uncertainty Analysis
 
-Một score thay đổi mạnh khi giả định thay đổi cần được đánh dấu là **decision-sensitive**.
+Any ranking that flips sharply when an assumption changes should be flagged as **decision-sensitive**.
 
-### 11.1. Hỏi “điều gì sẽ làm thứ tự ưu tiên đảo ngược?”
+### 11.1. Ask "What Would Reverse the Priority Order?"
 
-Với các candidate actions, thử thay đổi:
+For candidate actions, test perturbations:
 
-- Likelihood từ 2 lên 4 nếu campaign peak diễn ra thường xuyên.
-- Impact từ 3 lên 5 nếu fulfillment deadline là nghĩa vụ hợp đồng.
-- Confidence của action C từ 0,60 lên 0,90 sau prototype.
-- Effort của A từ 12 lên 25 ngày nếu scheduler không hỗ trợ weighted fairness.
-- Calendar time của B từ 1 tuần lên 6 tuần nếu telemetry platform cần migration.
+- Likelihood rises from 2 to 4 if peak campaigns happen frequently.
+- Impact rises from 3 to 5 if fulfillment deadlines are contractual obligations.
+- Confidence in C rises from 0.60 to 0.90 after a prototype.
+- Effort for A jumps from 12 to 25 days if the scheduler lacks weighted fairness support.
+- Calendar time for B jumps from 1 week to 6 weeks if the telemetry platform needs migration.
 
-Nếu thứ tự ưu tiên đảo ngược chỉ vì một giả định chưa xác minh, hãy **thu thập thêm evidence hoặc chạy spike** trước khi cam kết roadmap.
+If priority reverses due to one unverified assumption, **gather more evidence or run a spike** before locking the roadmap.
 
-### 11.2. Dùng ranges thay cho một con số chắc chắn
+### 11.2. Use Ranges Instead of False Single-Point Estimates
 
-Thay vì ghi:
+Instead of writing:
 
-> Action A mất 12 ngày.
+> Action A takes 12 days.
 
-Có thể ghi:
+Write:
 
-> Effort ước lượng 8–16 engineer-days, confidence trung bình; cần spike 2 ngày để kiểm tra scheduler và migration compatibility.
+> Effort estimated at 8–16 engineer-days, medium confidence; 2-day spike needed to check scheduler support and migration compatibility.
 
-Với likelihood/impact:
+For likelihood/impact:
 
 - Low/base/high scenarios.
 - Best/base/worst-case impact.
-- Confidence và nguồn dữ liệu.
-- Điều kiện làm scenario thay đổi.
+- Confidence and data sources.
+- Conditions that would alter scenarios.
 
-Ranges giúp thể hiện uncertainty. Không dùng một số trung bình làm mất tail risk.
+Ranges express uncertainty honestly. Never collapse into a single mean that hides tail risk.
 
-### 11.3. Value of information
+### 11.3. Value of Information
 
-Một spike/test nhỏ có thể giảm uncertainty trước quyết định lớn:
+A small spike/test reduces uncertainty ahead of a big bet:
 
-- Load test để biết action D thực sự tăng throughput bao nhiêu.
-- Prototype weighted scheduling để xác minh fairness.
-- Query audit để biết alert B có thể tính oldest age chính xác không.
-- Vendor proof-of-concept để ước lượng cost/lead time của C.
+- Load test to measure how much throughput D actually adds.
+- Prototype weighted scheduling to confirm fairness.
+- Query audit to check whether B can compute oldest age accurately.
+- Vendor proof-of-concept to estimate C's cost and lead time.
 
-Chi phí spike đáng làm khi **giá trị thông tin có thể thay đổi quyết định hoặc tránh đầu tư sai lớn hơn chi phí thử nghiệm**.
+A spike pays off when **the value of information could change the decision or prevent a misinvestment larger than the test cost**.
 
-### 11.4. Confidence không phải cảm giác
+### 11.4. Confidence Is Not a Gut Feeling
 
-Một rubric confidence có thể là:
+A confidence rubric might look like:
 
-| Mức | Bằng chứng |
+| Level | Evidence |
 |---|---|
-| **High** | Đã tái hiện failure mechanism, test control trong điều kiện đại diện, có metrics và reviewer độc lập. |
-| **Medium** | Có evidence production và thiết kế hợp lý, nhưng chưa test đủ scope hoặc workload. |
-| **Low** | Chủ yếu là giả thuyết, vendor promise hoặc ước lượng chưa kiểm chứng. |
+| **High** | Failure mechanism reproduced, control tested under representative conditions, metrics and independent reviewer exist. |
+| **Medium** | Production evidence and sound design exist, yet full scope or workload untested. |
+| **Low** | Mostly hypothesis, vendor promise, or unverified estimate. |
 
-Confidence của **risk estimate** và confidence của **action effectiveness** là hai thứ khác nhau. Có thể chắc chắn rủi ro tồn tại nhưng chưa chắc action đề xuất sẽ giải quyết nó.
+Confidence in the **risk estimate** and confidence in **action effectiveness** are distinct. You can be certain a risk exists while unsure whether the proposed action solves it.
 
-## 12. Dependencies, critical path và sequencing
+## 12. Dependencies, Critical Path, and Sequencing
 
-Actions không phải lúc nào cũng độc lập. Một số việc cần hoàn thành theo thứ tự.
+Actions are not always independent. Some must execute in sequence.
 
-### 12.1. Dependency map
+### 12.1. Dependency Map
 
-Ví dụ triển khai tenant isolation:
+Example tenant-isolation rollout:
 
 ~~~mermaid
 flowchart TD
@@ -664,229 +664,229 @@ flowchart TD
     H --> E
 ~~~
 
-Nếu chỉ ghi tổng effort 20 ngày, roadmap có thể bỏ qua thời gian chờ policy, instrumentation hoặc review. Ghi:
+Summing 20 days of effort misses wait times for policy sign-off, instrumentation, or reviews. Record:
 
-- **Predecessor:** action nào phải xong trước.
-- **Parallel work:** phần nào có thể làm đồng thời.
-- **Critical path:** chuỗi quyết định thời gian hoàn tất.
-- **External dependency:** vendor, legal, security, product hoặc platform.
-- **Interim control:** guard giảm risk trong thời gian chờ.
+- **Predecessors:** actions that must finish first.
+- **Parallel work:** parts that can run concurrently.
+- **Critical path:** the chain governing earliest completion.
+- **External dependencies:** vendor, legal, security, product, or platform.
+- **Interim controls:** guards reducing risk while waiting.
 
-### 12.2. Một action có thể là prerequisite cho nhiều risks
+### 12.2. One Action Can Unlock Many Risks
 
-Ví dụ chuẩn hóa logical operation IDs có thể hỗ trợ:
+Standardizing logical operation IDs, for example, supports:
 
-- Idempotency và duplicate protection.
-- Retry budget theo logical operation.
-- Business outcome SLI.
+- Idempotency and duplicate protection.
+- Retry budgets per logical operation.
+- Business-outcome SLIs.
 - Payment reconciliation.
-- Incident timeline/correlation.
+- Incident timelines and correlation.
 
-Action nền tảng này có thể có priority cao hơn một alert đơn lẻ dù effort lớn hơn, vì nó mở khóa nhiều controls. Ghi **enablement value** và những actions phụ thuộc.
+Such foundational work may merit higher priority than an isolated alert despite larger effort because it enables multiple controls. Record **enablement value** and dependent actions.
 
-### 12.3. Tránh dependency cycle
+### 12.3. Break Dependency Cycles
 
-Nếu action A chờ telemetry B, B lại chờ data model C, C lại chờ A, backlog sẽ đứng. Phá vòng bằng:
+If A waits on telemetry B, B waits on data model C, and C waits on A, the backlog stalls. Break cycles by:
 
-- Chọn minimal contract/temporary schema.
-- Tạo prototype có phạm vi nhỏ.
-- Gán decision owner để giải quyết trade-off.
-- Dùng interim instrumentation an toàn.
+- Picking a minimal contract or temporary schema.
+- Building a small-scoped prototype.
+- Naming a decision owner to resolve trade-offs.
+- Using safe interim instrumentation.
 
-Không để “blocked by another team” tồn tại không có next step.
+Never leave "blocked by another team" sitting with no next step.
 
-## 13. Portfolio: cân bằng các loại cải tiến
+## 13. Portfolio: Balancing Improvement Types
 
-Một backlog chỉ có detection actions có thể phát hiện mọi vấn đề nhưng vẫn để failure path nguyên vẹn. Một backlog chỉ có prevention có thể giảm xác suất nhưng khi lỗi hiếm xảy ra, đội vẫn không phát hiện/khôi phục được.
+A backlog containing only detection detects everything while leaving failure paths intact. A backlog containing only prevention lowers frequency while leaving teams blind and unable to recover when rare faults occur.
 
-### 13.1. Các nhóm portfolio
+### 13.1. Portfolio Categories
 
-| Nhóm | Mục đích | Ví dụ |
+| Category | Purpose | Examples |
 |---|---|---|
-| **Risk containment** | Giảm exposure ngay. | Rate/concurrency cap, feature fallback, queue bound. |
-| **Root-cause/systemic prevention** | Loại bỏ weakness dài hạn. | Sửa transaction, idempotency, kiến trúc isolation. |
-| **Detection/observability** | Phát hiện sớm và định vị. | User SLI, per-tenant oldest age, no-data alerts. |
-| **Recovery/readiness** | Phục hồi an toàn. | Reconciliation, rollback, runbook, backup restore test. |
-| **Capacity/resilience** | Giữ headroom và chịu tải/failure. | Load testing, failover capacity, autoscaling guard. |
-| **People/process** | Tăng năng lực phối hợp. | Incident command drill, escalation, handoff. |
+| **Risk containment** | Reduce exposure right away. | Rate/concurrency caps, feature fallbacks, queue bounds. |
+| **Root-cause/systemic prevention** | Eliminate long-term weaknesses. | Transaction fixes, idempotency, isolation architecture. |
+| **Detection/observability** | Detect early and localize. | User SLIs, per-tenant oldest age, no-data alerts. |
+| **Recovery/readiness** | Recover safely. | Reconciliation, rollback, runbooks, backup restore tests. |
+| **Capacity/resilience** | Maintain headroom and withstand load/faults. | Load testing, failover capacity, autoscaling guards. |
+| **People/process** | Strengthen coordination capability. | Incident command drills, escalation, handovers. |
 
-### 13.2. Portfolio không cần tỷ lệ cố định
+### 13.2. Portfolios Do Not Need Rigid Ratios
 
-Không áp dụng máy móc 40% prevention, 30% mitigation, 20% detection, 10% training. Phân bổ tùy:
+Never enforce mechanical splits like 40% prevention, 30% mitigation, 20% detection, 10% training. Allocate based on:
 
-- Failure modes nổi bật trong module/service.
-- Rủi ro đang tồn tại và residual risk.
-- Các control gaps.
-- Mức độ trưởng thành và capacity.
-- Ràng buộc compliance/business.
+- Dominant failure modes in the module/service.
+- Active risks and residual risk.
+- Control gaps.
+- Maturity and capacity.
+- Compliance and business constraints.
 
-Nếu vừa trải qua nhiều incident không được phát hiện kịp, detection có thể được ưu tiên ngắn hạn. Nếu monitoring đã tốt nhưng cùng một failure mechanism lặp lại, cần chuyển đầu tư sang prevention.
+After repeated undetected incidents, prioritize detection short-term. When monitoring is solid yet the same failure mechanism recurs, shift investment toward prevention.
 
-### 13.3. Bảo vệ capacity cho reliability work
+### 13.3. Protect Capacity for Reliability Work
 
-Nếu reliability improvements luôn cạnh tranh với feature work, các action quan trọng có thể bị trì hoãn. Tổ chức có thể:
+If reliability improvements always lose to feature delivery, critical actions stall. Organizations can:
 
-- Dành capacity theo quý cho reliability/risk reduction.
-- Gắn reliability work vào definition of done của feature.
-- Yêu cầu risk review cho thay đổi có blast radius lớn.
-- Đưa action bắt buộc vào release gate.
-- Công khai residual risks để business sponsor quyết định.
+- Dedicate quarterly capacity for reliability/risk reduction.
+- Embed reliability work into feature definition of done.
+- Require risk reviews for high-blast-radius changes.
+- Place mandatory actions into release gates.
+- Surface residual risks transparently to business sponsors.
 
-Không đặt quota phần trăm mà không xét capacity và risk profile; cần có cơ chế bảo đảm các việc có priority cao được thực hiện.
+Never set arbitrary percentage quotas without considering capacity and risk profiles; ensure mechanisms guarantee high-priority reliability work gets done.
 
-## 14. Hard constraints, risk appetite và quyền quyết định
+## 14. Hard Constraints, Risk Appetite, and Decision Authority
 
-Có những rủi ro không thể được cân bằng bằng điểm cost-effectiveness:
+Some risks cannot be traded off with cost-effectiveness scores:
 
-- Vi phạm security/privacy hoặc truy cập dữ liệu sai tenant.
-- Mất/nhân đôi giao dịch không thể đối soát.
+- Security/privacy breaches or cross-tenant data access.
+- Unreconcilable lost/duplicated transactions.
 - Safety impact.
-- Nghĩa vụ pháp lý/compliance hoặc hợp đồng.
-- Data retention, auditability và disaster recovery bắt buộc.
+- Legal/compliance or contractual obligations.
+- Mandatory data retention, auditability, and disaster recovery.
 
-### 14.1. Hard constraint trước weighted score
+### 14.1. Hard Constraints Before Weighted Scores
 
-Một quy trình có thể:
+A sound process:
 
-1. Xác định hard constraints và policy bắt buộc.
-2. Loại bỏ phương án không đáp ứng constraint.
-3. Đánh giá residual risk của các phương án còn lại.
-4. So cost, time, scope và benefit.
-5. Ghi decision owner và risk acceptance.
+1. Identify hard constraints and mandatory policies.
+2. Eliminate options violating constraints.
+3. Evaluate residual risk of remaining options.
+4. Compare cost, time, scope, and benefit.
+5. Record decision owner and risk acceptance.
 
-Một action rẻ nhưng vi phạm data correctness không được chọn chỉ vì score efficiency cao.
+A cheap action that breaks data correctness must never win solely because of high score efficiency.
 
-### 14.2. Risk appetite và risk tolerance
+### 14.2. Risk Appetite and Risk Tolerance
 
-- **Risk appetite:** loại/mức rủi ro tổ chức sẵn sàng chấp nhận để đạt mục tiêu.
-- **Risk tolerance:** giới hạn cụ thể có thể đo hoặc vận hành.
+- **Risk appetite:** type/level of risk the organization is willing to accept to achieve goals.
+- **Risk tolerance:** concrete measurable or operational limits.
 
-Ví dụ: tổ chức có appetite thấp với mất dữ liệu giao dịch; tolerance có thể là không chấp nhận mất logical operations đã accepted. Với recommendation, tổ chức có thể chấp nhận degraded mode trong một cửa sổ ngắn nếu checkout vẫn đúng.
+Example: low appetite for losing transaction data; tolerance might be zero loss of accepted logical operations. For recommendations, the organization might tolerate degraded mode briefly as long as checkout stays accurate.
 
-Các giới hạn cần được business, service và risk owners thống nhất, không để on-call tự suy đoán trong incident.
+Limits must be agreed upon by business, service, and risk owners—never left for on-call engineers to guess mid-incident.
 
-### 14.3. Ai quyết định?
+### 14.3. Who Decides?
 
-| Quyết định | Người/nhóm thường chịu trách nhiệm |
+| Decision | Typically Accountable Person/Group |
 |---|---|
-| Technical design và implementation feasibility | Technical/service owner. |
-| Business impact và feature trade-off | Product/business owner. |
+| Technical design and implementation feasibility | Technical/service owner. |
+| Business impact and feature trade-offs | Product/business owner. |
 | Data/security/privacy constraints | Security/data owner. |
-| Capacity/operational cost | Platform/SRE/FinOps hoặc owner tương ứng. |
-| Priority giữa nhiều services | Engineering leadership/reliability governance. |
-| Accepted residual risk | Người có thẩm quyền theo risk policy. |
-| Incident containment trong thời gian ứng phó | Incident Commander theo quyền được ủy quyền. |
+| Capacity/operational cost | Platform/SRE/FinOps or designated owner. |
+| Cross-service prioritization | Engineering leadership/reliability governance. |
+| Accepted residual risk | Authorized person per risk policy. |
+| In-incident containment | Incident Commander within delegated authority. |
 
-Incident Commander có thể điều phối containment, nhưng không tự chấp nhận một residual risk lâu dài ngoài thẩm quyền. Ghi rõ **ai quyết định, dựa trên bằng chứng nào và review khi nào**.
+The Incident Commander coordinates containment yet does not unilaterally accept long-term residual risk outside delegated authority. Record **who decides, based on what evidence, and when to review**.
 
-## 15. Cost of delay: khi nào nên làm ngay?
+## 15. Cost of Delay: When Should We Act Immediately?
 
-Cost of delay giúp đánh giá rủi ro trong thời gian action chưa có hiệu lực. Nó đặc biệt quan trọng khi action có lead time dài.
+Cost of delay assesses risk incurred while an action is not yet active—critical for long-lead-time actions.
 
-### 15.1. Các thành phần
+### 15.1. Components
 
-| Thành phần | Ví dụ |
+| Component | Example |
 |---|---|
-| **Expected incident exposure** | Có thể gặp lại trong peak event sắp tới. |
-| **Temporary control cost** | On-call phải theo dõi thủ công, pause workload hoặc tăng capacity dự phòng. |
-| **Business opportunity loss** | Không thể mở rộng traffic/tenant vì chưa có isolation. |
-| **Repeated recovery cost** | Reconciliation, support, rollback và incident coordination. |
-| **Deadline/seasonality** | Campaign, settlement, regulatory window hoặc migration date sắp đến. |
-| **Compounding exposure** | Số tenants/operations tăng khiến blast radius lớn hơn theo thời gian. |
+| **Expected incident exposure** | Likely to recur during an upcoming peak event. |
+| **Temporary control cost** | Manual on-call watching, pausing workloads, or excess standby capacity. |
+| **Business opportunity loss** | Unable to onboard traffic/tenants without isolation. |
+| **Repeated recovery cost** | Reconciliation, support, rollbacks, and incident coordination. |
+| **Deadlines/seasonality** | Upcoming campaigns, settlements, regulatory windows, or migrations. |
+| **Compounding exposure** | Growing tenants/operations enlarge blast radius over time. |
 
-### 15.2. Ví dụ
+### 15.2. Example
 
-Một hành động tách queue theo tenant cần 8 tuần. Trong thời gian đó có hai campaign lớn. Nếu không có interim concurrency cap, một tenant burst có thể làm starvation nhiều khách hàng. Một cap có thể triển khai trong 4 ngày và giới hạn phần lớn blast radius.
+Splitting queues by tenant takes 8 weeks, spanning two major campaigns. Without an interim concurrency cap, a tenant burst can starve many customers. A cap ships in 4 days and eliminates most blast radius.
 
-Lộ trình có thể:
+A phased path:
 
-1. **Ngay:** áp per-tenant cap với conservative defaults và dashboard theo tenant.
-2. **Ngắn hạn:** test weighted scheduler và queue fairness.
-3. **Dài hạn:** tách topology nếu evidence cho thấy cap chưa đủ hoặc isolation cần mạnh hơn.
+1. **Immediate:** apply per-tenant caps with conservative defaults and a per-tenant dashboard.
+2. **Short-term:** test weighted scheduling and queue fairness.
+3. **Long-term:** split topology if evidence shows caps are insufficient or stronger isolation is needed.
 
-Đây là cách giảm cost of delay trong khi vẫn theo đuổi giải pháp systemic.
+This lowers cost of delay while still pursuing the systemic fix.
 
-### 15.3. Không lấy “ngày incident tiếp theo” làm deadline duy nhất
+### 15.3. Never Use "Next Incident Date" as the Only Deadline
 
-Nếu không biết khi nào sự cố lặp lại, không có nghĩa trì hoãn là miễn phí. Có thể dựa trên:
+Not knowing when an incident will recur does not make delay free. Anchor deadlines to:
 
-- Exposure hiện tại và xu hướng tăng.
-- Peak events đã lên lịch.
-- Thời gian cần để rollout/test.
-- Thời gian giữ interim control.
-- Mức độ khó phục hồi nếu xảy ra trong lúc chờ.
+- Current exposure and growth trends.
+- Scheduled peak events.
+- Rollout and test lead time.
+- How long interim controls can hold.
+- Recovery difficulty if it strikes while waiting.
 
-Deadline action cần gắn với **mốc rủi ro**, không chỉ ngày sprint kết thúc.
+Tie action deadlines to **risk milestones**, not merely sprint end dates.
 
-## 16. Quyết định khi nguồn lực không đủ
+## 16. Deciding When Capacity Is Insufficient
 
-Không phải mọi high-risk action đều có thể làm đồng thời. Khi capacity hạn chế:
+Not all high-risk actions can run simultaneously. Under tight capacity:
 
-1. Tách việc bắt buộc theo hard constraint khỏi việc có thể cân đối.
-2. Chọn interim controls có time-to-benefit ngắn.
-3. Bảo vệ capacity cho actions có risk reduction lớn hoặc mở khóa nhiều controls.
-4. Chia action lớn thành milestones có giá trị độc lập.
-5. Đưa residual risk lên đúng người có thẩm quyền.
-6. Đặt review date để đánh giá lại khi assumptions/capacity thay đổi.
+1. Separate mandatory hard-constraint work from negotiable work.
+2. Pick short time-to-benefit interim controls.
+3. Protect capacity for high-risk-reduction or multi-control-enabling actions.
+4. Slice large actions into independently valuable milestones.
+5. Escalate residual risk to the proper authority.
+6. Set review dates to reassess as assumptions or capacity shift.
 
-### 16.1. Không dùng effort thấp để lấn át impact cao
+### 16.1. Do Not Let Low Effort Crowd Out High Impact
 
-Một action 1 ngày có score efficiency cao có thể đứng trước action 20 ngày trong backlog, nhưng nếu action 20 ngày xử lý rủi ro mất dữ liệu nghiêm trọng, cần:
+A 1-day action with high score efficiency may outrank a 20-day action, yet if the 20-day action prevents severe data loss:
 
-- Chọn một phần containment có thể triển khai trước.
-- Tạo sponsor và capacity riêng cho systemic fix.
-- Ghi residual risk và thời gian exposure.
-- Đặt mốc escalation nếu không đạt milestone.
+- Ship a fast containment slice first.
+- Assign a dedicated sponsor and capacity for the systemic fix.
+- Document residual risk and exposure window.
+- Set escalation milestones if targets slip.
 
-### 16.2. Khi action không khả thi
+### 16.2. When an Action Is Not Feasible
 
-Nếu vendor không hỗ trợ, platform không có feature hoặc migration không thể hoàn thành trong thời hạn:
+If a vendor lacks support, the platform lacks a feature, or a migration cannot finish in time:
 
-- Ghi constraint và bằng chứng.
-- Tìm phương án thay thế giảm likelihood/impact/detectability gap.
-- Xác định risk acceptance có thời hạn.
-- Theo dõi trigger khiến cần đánh giá lại.
+- Record the constraint and evidence.
+- Find alternative controls that reduce likelihood, impact, or detectability gaps.
+- Establish time-bounded risk acceptance.
+- Monitor triggers requiring reassessment.
 
-“Không làm được” phải chuyển thành **quyết định quản lý rủi ro**, không chỉ để ticket blocked.
+"Cannot be done" must convert into a **formal risk management decision**, not a stagnant blocked ticket.
 
-## 17. Review và điều chỉnh priority theo thời gian
+## 17. Reviewing and Adjusting Priority Over Time
 
-Priority không phải nhãn bất biến. Nó có thể thay đổi khi:
+Priority is not permanent. It shifts when:
 
-- Traffic hoặc tenant mix tăng.
-- Incident mới xác nhận likelihood cao hơn.
-- Một control khác đã giảm residual risk.
-- Vendor contract/quota thay đổi.
-- Một action dependency bị trễ.
-- Một change tạo failure mode mới.
-- Chi phí hoặc khả năng triển khai thay đổi.
+- Traffic or tenant mix grows.
+- A new incident confirms higher likelihood.
+- Another control reduces residual risk.
+- Vendor contracts or quotas change.
+- An action dependency slips.
+- A change introduces a new failure mode.
+- Cost or implementation feasibility changes.
 
-### 17.1. Reassessment triggers
+### 17.1. Reassessment Triggers
 
-| Trigger | Việc cần làm |
+| Trigger | Action Needed |
 |---|---|
-| Cùng failure mechanism tái diễn | Tăng likelihood/recurrence, review action effectiveness. |
-| Blast radius mở rộng | Cập nhật scope và impact score. |
-| Interim control bị disable/expired | Đánh giá lại residual risk ngay. |
-| Traffic/tenant tăng đáng kể | Recalculate exposure và capacity assumptions. |
-| Action không đạt game day | Hạ confidence, thiết kế lại hoặc thêm control. |
-| Vendor/platform thay đổi | Review dependencies, cost và feasibility. |
-| Action overdue | Tính cost of delay, escalate và xem interim guard. |
-| Control drift hoặc owner rời nhóm | Gán lại owner và xác minh control còn hoạt động. |
+| Same failure mechanism recurs | Raise likelihood/recurrence, review action effectiveness. |
+| Blast radius expands | Update scope and impact scores. |
+| Interim control disabled/expired | Reassess residual risk immediately. |
+| Traffic/tenants grow significantly | Recalculate exposure and capacity assumptions. |
+| Action fails a game day | Lower confidence, redesign, or add controls. |
+| Vendor/platform changes | Re-check dependencies, cost, and feasibility. |
+| Action goes overdue | Compute cost of delay, escalate, check interim guards. |
+| Control drifts or owner leaves | Reassign owner and verify control remains active. |
 
-### 17.2. Không thay priority âm thầm
+### 17.2. Never Change Priorities Silently
 
-Khi đổi priority, lưu:
+When changing priority, log:
 
-- Priority cũ và mới.
-- Ngày thay đổi.
-- Evidence/assumptions mới.
-- Người đề xuất và người phê duyệt.
-- Tác động tới các actions bị đẩy xuống.
+- Old and new priority.
+- Date of change.
+- New evidence or assumptions.
+- Proposer and approver.
+- Impact on displaced actions.
 
-Điều này giữ audit và giúp hiểu vì sao roadmap thay đổi.
+This preserves auditability and explains why the roadmap shifted.
 
-## 18. Mẫu decision record cho ưu tiên cải tiến
+## 18. Decision Record Template for Improvement Prioritization
 
 ~~~yaml
 decision_id: PRI-QUEUE-2026-04
@@ -895,8 +895,8 @@ service: fulfillment-event-processing
 finding:
   incident_id: INC-FULFILL-091
   risk_statement: >-
-    Một tenant burst có thể chiếm shared worker pool,
-    làm đơn của các tenant khác vượt deadline.
+    A tenant burst can monopolize the shared worker pool,
+    causing other tenants' orders to miss deadlines.
   scope:
     services:
       - event-ingestion
@@ -904,7 +904,7 @@ finding:
     regions:
       - region-a
       - region-b
-    tenants_exposed: 'Nhiều tenant dùng chung queue'
+    tenants_exposed: 'Multiple tenants sharing the queue'
   residual_risk:
     likelihood: possible
     impact: major
@@ -921,7 +921,7 @@ candidate_actions:
     recurring_cost: medium
     change_risk: medium
   - id: ACT-B
-    title: 'Oldest age alert theo tenant'
+    title: 'Oldest age alert by tenant'
     objective: detection
     effort_engineer_days: 3
     calendar_weeks: 1
@@ -935,11 +935,11 @@ decision:
     - ACT-A
   deferred:
     - id: ACT-C
-      reason: 'Topology migration cần prototype và capacity riêng'
+      reason: 'Topology migration requires a prototype and dedicated capacity'
   rationale:
-    - 'ACT-B tạo detection nhanh trong tuần đầu'
-    - 'ACT-A trực tiếp giảm starvation và blast radius'
-  interim_control: 'Giới hạn concurrency tenant lớn theo policy hiện hành'
+    - 'ACT-B delivers fast detection in week 1'
+    - 'ACT-A directly reduces starvation and blast radius'
+  interim_control: 'Cap large tenant concurrency per current policy'
   residual_risk_owner: 'Fulfillment service owner'
   review_at: '2027-01-15'
 approvals:
@@ -948,25 +948,25 @@ approvals:
   risk: 'Service risk owner'
 ~~~
 
-Mẫu này dùng để ghi quyết định, không phải runtime configuration. Không lưu dữ liệu nhạy cảm. Các scores phải có rubric và evidence; không copy số minh họa vào hệ thống thật.
+This template records decisions, not runtime configuration. Never store sensitive data. Scores require rubrics and evidence; never copy illustrative numbers into live systems.
 
-## 19. Mẫu backlog item và Definition of Ready
+## 19. Backlog Item Template and Definition of Ready
 
-Một action chỉ nên vào committed backlog khi đã đủ thông tin để nhóm thực hiện.
+An action should enter committed backlog only once teams have enough detail to execute.
 
 ### 19.1. Definition of Ready
 
-- Có incident/finding link và risk statement.
-- Có primary objective và scope.
-- Có risk dimensions hoặc rationale định tính.
-- Có candidate design/approach hoặc spike cần thực hiện.
-- Có effort range và calendar dependency sơ bộ.
-- Có accountable owner và reviewer.
-- Có priority và due date/review date.
-- Có acceptance criteria và effectiveness measure.
-- Có residual risk/interim control trong thời gian chờ.
+- Incident/finding link and risk statement present.
+- Primary objective and scope defined.
+- Risk dimensions or qualitative rationale recorded.
+- Candidate design/approach or required spike specified.
+- Effort range and preliminary calendar dependencies estimated.
+- Accountable owner and reviewer assigned.
+- Priority and due date/review date set.
+- Acceptance criteria and effectiveness measures defined.
+- Residual risk/interim controls documented while waiting.
 
-### 19.2. Mẫu backlog item
+### 19.2. Backlog Item Template
 
 ~~~text
 Title:
@@ -1007,98 +1007,98 @@ Decision / residual-risk approval:
 
 ### 19.3. Definition of Done
 
-- Implementation evidence được lưu.
-- Acceptance criteria đã pass.
-- Verifier độc lập hoặc người có thẩm quyền đã xác nhận.
-- Game day/controlled test hoàn thành nếu risk yêu cầu.
-- Metrics/dashboards/runbooks được cập nhật.
-- Rollback hoặc safe fallback đã được kiểm tra khi phù hợp.
-- Residual risk và ongoing owner được ghi.
-- Action được liên kết với finding/incident gốc.
+- Implementation evidence archived.
+- Acceptance criteria passed.
+- Independent verifier or authorized person confirmed.
+- Game day/controlled tests completed if risk requires.
+- Metrics, dashboards, and runbooks updated.
+- Rollback or safe fallback tested where applicable.
+- Residual risk and ongoing owner recorded.
+- Action linked back to originating finding/incident.
 
-## 20. Governance: ai điều phối portfolio cải tiến?
+## 20. Governance: Who Coordinates the Improvement Portfolio?
 
-Ở quy mô nhiều service, action items sau incident dễ trùng lặp, cạnh tranh nguồn lực hoặc bị bỏ quên. Cần một cơ chế review ở cấp service và cấp tổ chức.
+Across multiple services, post-incident actions easily duplicate, contend for capacity, or get dropped. Establish both service-level and organization-level reviews.
 
-### 20.1. Service-level review
+### 20.1. Service-Level Review
 
-Service owner và reliability lead thường:
+The service owner and reliability lead typically:
 
-- Review findings mới.
-- Xác nhận failure mechanism và residual risk.
+- Review new findings.
+- Verify failure mechanisms and residual risks.
 - Deduplicate action items.
-- Đề xuất priority và effort.
-- Theo dõi owner/dependencies.
-- Xác nhận acceptance/effectiveness.
+- Propose priorities and effort.
+- Track owners and dependencies.
+- Confirm acceptance and effectiveness.
 
-### 20.2. Cross-service/reliability review
+### 20.2. Cross-Service / Reliability Review
 
-Nhóm điều phối cấp tổ chức có thể:
+An organization-wide coordinating group can:
 
-- So sánh rủi ro giữa các services theo policy.
-- Phân bổ capacity cho systemic/platform controls.
-- Xử lý dependency conflicts.
-- Escalate hard constraints và accepted risks.
-- Theo dõi overdue high-risk actions.
-- Đánh giá trends recurrence/blast radius.
+- Compare risks across services under consistent policy.
+- Allocate capacity for systemic/platform controls.
+- Resolve dependency conflicts.
+- Escalate hard constraints and accepted risks.
+- Monitor overdue high-risk actions.
+- Evaluate recurrence and blast-radius trends.
 
-### 20.3. Không tập trung hóa mọi quyết định kỹ thuật
+### 20.3. Do Not Centralize Every Technical Decision
 
-Governance nên đặt **guardrails, priority policy, risk appetite và escalation**, còn service owners chịu trách nhiệm technical design trong phạm vi. Nếu mọi action phải qua một hội đồng lớn, time-to-risk-reduction có thể tăng. Chỉ escalate khi scope, cost, cross-service dependency hoặc residual risk vượt thẩm quyền.
+Governance should set **guardrails, priority policies, risk appetite, and escalations**, leaving service owners responsible for technical design in scope. Routing every small action through a central board slows time-to-risk-reduction. Escalate only when scope, cost, cross-service dependencies, or residual risk exceed local authority.
 
-## 21. Các chỉ số theo dõi chất lượng ưu tiên
+## 21. Metrics for Monitoring Prioritization Quality
 
-Không đánh giá chương trình chỉ bằng số ticket đóng. Có thể theo dõi:
+Do not evaluate the program solely by closed ticket counts. Track:
 
-| Metric | Điều muốn biết | Cảnh báo diễn giải |
+| Metric | What You Want to Know | Interpretation Caveat |
 |---|---|---|
-| **Risk-weighted overdue actions** | Bao nhiêu rủi ro quan trọng đang quá hạn? | Cần rubric risk nhất quán. |
-| **Time to first risk reduction** | Từ finding tới khi guard đầu tiên hoạt động mất bao lâu? | Không đồng nghĩa root cause đã được sửa. |
-| **Verified action ratio** | Bao nhiêu actions có acceptance/effectiveness evidence? | Không chỉ dùng state Done. |
-| **Residual risk accepted** | Bao nhiêu risk được chấp nhận và đến hạn review? | Acceptance không phải xóa rủi ro. |
-| **Recurrence by mechanism** | Failure mechanisms nào tiếp tục lặp? | Taxonomy và exposure phải ổn định. |
-| **Blast-radius trend** | Tác động có thu hẹp qua thời gian? | Cần phân đoạn và severity context. |
-| **Cost per risk reduction** | Chi phí đầu tư so với benefit ước lượng. | Giả định và confidence phải rõ. |
-| **Dependency delay** | Actions bị chậm vì team/vendor/platform nào? | Tránh biến metric thành blame. |
-| **Control drift** | Controls có bị disable hoặc mất owner? | Cần inventory có scope phù hợp. |
+| **Risk-weighted overdue actions** | How much critical risk is overdue? | Requires a consistent risk rubric. |
+| **Time to first risk reduction** | How long from finding until the first guard is live? | Does not mean the root cause is fixed. |
+| **Verified action ratio** | How many actions carry acceptance/effectiveness evidence? | Do not use `Done` state alone. |
+| **Residual risk accepted** | How much risk is accepted and due for review? | Acceptance does not erase risk. |
+| **Recurrence by mechanism** | Which failure mechanisms keep repeating? | Taxonomy and exposure must stay stable. |
+| **Blast-radius trend** | Is impact narrowing over time? | Needs segmentation and severity context. |
+| **Cost per risk reduction** | Investment compared against estimated benefit. | Assumptions and confidence must be explicit. |
+| **Dependency delay** | Which teams, vendors, or platforms slow actions? | Avoid turning metrics into blame. |
+| **Control drift** | Are controls getting disabled or losing owners? | Needs a properly scoped inventory. |
 
-### 21.1. Không khuyến khích hành vi tối ưu sai
+### 21.1. Avoid Incentivizing Wrong Behaviors
 
-- Không đặt mục tiêu “đóng 100% actions” nếu làm tăng ticket đóng hình thức.
-- Không thưởng đội có ít incidents nếu họ giảm logging/alert hoặc thay taxonomy.
-- Không phạt team có nhiều findings; báo cáo trung thực là nền tảng cải tiến.
-- Không ép mọi service dùng cùng ngưỡng cost/risk nếu business criticality khác.
-- Không dùng score như ranking cá nhân hoặc cơ sở đổ lỗi.
+- Never set "close 100% of actions" targets that encourage superficial closures.
+- Never reward teams with fewer incidents if they cut logging/alerts or alter taxonomies.
+- Never punish teams for logging many findings; honest reporting underpins improvement.
+- Never force identical cost/risk thresholds across services with different business criticality.
+- Never use scores for individual rankings or blame.
 
-Metrics phải phục vụ **học hỏi, phân bổ nguồn lực và giảm rủi ro**, không tạo động cơ che giấu incident.
+Metrics must serve **learning, resource allocation, and risk reduction**, never creating incentives to hide incidents.
 
-## 22. Kịch bản workshop ưu tiên sau postmortem
+## 22. Post-Postmortem Prioritization Workshop Script
 
-Một workshop 60–90 phút có thể tổ chức:
+A 60–90 minute workshop can follow:
 
-1. **10 phút — Context:** incident impact, timeline và scope.
-2. **15 phút — Risk decomposition:** trigger, likelihood, impact, exposure, blast radius, detectability, recoverability.
-3. **15 phút — Candidate actions:** prevention/mitigation/detection, control layer và dependencies.
-4. **15 phút — Cost and confidence:** effort ranges, recurring cost, change risk, cost of delay, evidence confidence.
-5. **10 phút — Portfolio:** hard constraints, priority matrix, capacity và sequencing.
-6. **10 phút — Ownership:** owner, due date, acceptance, verifier và residual-risk approver.
-7. **5 phút — Decision log:** rationale, assumptions và next review.
+1. **10 min — Context:** incident impact, timeline, and scope.
+2. **15 min — Risk decomposition:** trigger, likelihood, impact, exposure, blast radius, detectability, recoverability.
+3. **15 min — Candidate actions:** prevention/mitigation/detection, control layers, dependencies.
+4. **15 min — Cost and confidence:** effort ranges, recurring cost, change risk, cost of delay, evidence confidence.
+5. **10 min — Portfolio:** hard constraints, priority matrix, capacity, sequencing.
+6. **10 min — Ownership:** owners, due dates, acceptance, verifiers, residual-risk approvers.
+7. **5 min — Decision log:** rationale, assumptions, next review.
 
-### 22.1. Quy tắc workshop
+### 22.1. Workshop Rules
 
-- Phân biệt evidence với giả thuyết.
-- Cho phép bất đồng về risk estimate; ghi lại rationale.
-- Không để người nói lớn nhất quyết định score.
-- Mời business/data/security owners khi tác động liên quan.
-- Tách quick containment khỏi systemic fix.
-- Không dùng điểm số để phủ quyết hard constraints.
-- Kết thúc bằng decision record và người chịu trách nhiệm.
+- Separate evidence from hypotheses.
+- Allow disagreement on risk estimates; record rationale.
+- Do not let the loudest voice dictate scores.
+- Invite business, data, and security owners when impact touches them.
+- Separate quick containment from systemic fixes.
+- Never use scores to override hard constraints.
+- End with a decision record and accountable owners.
 
-## 23. PromQL minh họa cho backlog và hiệu quả cải tiến
+## 23. Illustrative PromQL for Improvement Backlogs and Effectiveness
 
-Các metric dưới đây là **tên giả định**. Cần xác minh instrumentation, labels, state semantics, source và denominator trước khi dùng trong production dashboard. Issue tracker không phải Prometheus mặc định; các series action có thể được export qua reporting pipeline.
+Metrics below are **hypothetical names**. Verify instrumentation, labels, state semantics, sources, and denominators before using in production dashboards. Issue trackers are not Prometheus-native; action series are typically exported via reporting pipelines.
 
-### 23.1. Action items quá hạn theo objective và priority
+### 23.1. Overdue Action Items by Objective and Priority
 
 ~~~promql
 sum by (objective, priority, owner_team) (
@@ -1114,9 +1114,9 @@ sum by (objective, service) (
 )
 ~~~
 
-Nếu một action có nhiều labels hoặc được export từ nhiều nguồn, phải tránh đếm trùng. Owner team nên là dimension được quản trị; không đưa mô tả ticket hoặc tên cá nhân tùy ý vào labels.
+If an action carries multiple labels or exports from multiple sources, prevent double counting. `owner_team` should be a governed dimension; avoid arbitrary ticket descriptions or individual names in labels.
 
-### 23.2. Tỷ lệ actions có verification evidence
+### 23.2. Share of Actions with Verification Evidence
 
 ~~~promql
 sum by (objective) (
@@ -1131,9 +1131,9 @@ clamp_min(
 )
 ~~~
 
-Tỷ lệ này chỉ có ý nghĩa nếu state và verification được cập nhật đúng. Nếu mẫu số bằng 0, dashboard cần hiển thị **no-data**, không diễn giải thành 0% hoặc 100%.
+This ratio is meaningful only if states and verification fields stay accurate. When the denominator is 0, dashboards must display **no-data**, never 0% or 100%.
 
-### 23.3. Time-to-risk-reduction
+### 23.3. Time-to-Risk-Reduction
 
 ~~~promql
 histogram_quantile(
@@ -1151,9 +1151,9 @@ histogram_quantile(
 )
 ~~~
 
-Phân biệt thời gian tới **guard đầu tiên** và thời gian tới **effectiveness đã verify**. Một interim cap có thể giảm exposure sớm trong khi systemic architecture change vẫn đang thực hiện.
+Distinguish time to **first guard** from time to **verified effectiveness**. An interim cap lowers exposure early while systemic architectural changes remain underway.
 
-### 23.4. Recurrence và blast radius
+### 23.4. Recurrence and Blast Radius
 
 ~~~promql
 sum by (failure_mechanism, severity) (
@@ -1169,16 +1169,16 @@ max by (failure_mechanism, service) (
 )
 ~~~
 
-Recurrence label phải thuộc taxonomy được review. Nếu một incident có nhiều mechanisms, metric có thể đếm incident ở nhiều nhóm; giải thích semantics và không cộng tổng một cách máy móc.
+Recurrence labels must belong to a reviewed taxonomy. If one incident has multiple mechanisms, metrics may count it in multiple groups; document semantics and never sum blindly.
 
-## 24. SQL phân tích cost, priority và action aging
+## 24. SQL for Analyzing Cost, Priority, and Action Aging
 
-Các truy vấn dùng **schema PostgreSQL giả định**:
+Queries use a **hypothetical PostgreSQL schema**:
 
-- risk_register: risk_id, service, failure_mechanism, likelihood_score, impact_score, exposure_score, blast_radius_score, detectability_gap_score, residual_risk, owner, reviewed_at.
-- improvement_actions: action_id, risk_id, objective, priority, state, owner_team, effort_days_low, effort_days_high, calendar_days, one_time_cost, annual_recurring_cost, expected_risk_reduction, confidence, created_at, due_at, verified_at.
+- `risk_register`: `risk_id, service, failure_mechanism, likelihood_score, impact_score, exposure_score, blast_radius_score, detectability_gap_score, residual_risk, owner, reviewed_at`.
+- `improvement_actions`: `action_id, risk_id, objective, priority, state, owner_team, effort_days_low, effort_days_high, calendar_days, one_time_cost, annual_recurring_cost, expected_risk_reduction, confidence, created_at, due_at, verified_at`.
 
-### 24.1. Action backlog theo risk và effort range
+### 24.1. Action Backlog by Risk and Effort Range
 
 ~~~sql
 SELECT
@@ -1203,9 +1203,9 @@ ORDER BY
     action_count DESC;
 ~~~
 
-Không cộng effort ranges thành cam kết lịch nếu các actions chạy song song hoặc dùng chung contributors. Effort, calendar time và recurring cost phải báo riêng.
+Do not sum effort ranges into calendar commitments when actions run in parallel or share contributors. Report effort, calendar time, and recurring cost separately.
 
-### 24.2. Risk register cần review lại
+### 24.2. Risk Register Items Due for Review
 
 ~~~sql
 SELECT
@@ -1225,9 +1225,9 @@ WHERE reviewed_at < CURRENT_DATE - INTERVAL '90 days'
 ORDER BY impact_score DESC, blast_radius_score DESC;
 ~~~
 
-Chu kỳ 90 ngày là ví dụ. Risk có thể cần review ngay sau incident mới, traffic shift hoặc control drift; không đợi tới lịch định kỳ.
+A 90-day cycle is illustrative. Risks may require immediate review after a new incident, traffic shift, or control drift—never wait for the calendar cycle.
 
-### 24.3. So sánh expected value ước lượng
+### 24.3. Comparing Estimated Expected Value
 
 ~~~sql
 SELECT
@@ -1247,30 +1247,30 @@ WHERE state NOT IN ('done', 'cancelled', 'merged')
 ORDER BY conservative_risk_reduction_per_effort_day DESC NULLS LAST;
 ~~~
 
-Đây là chỉ số so sánh thô, không tính hard constraints, cost of delay, calendar dependencies, recurring cost hoặc interaction giữa controls. Không dùng để tự động quyết định priority.
+This is a rough comparison metric that omits hard constraints, cost of delay, calendar dependencies, recurring costs, and interactions among controls. Never use it to auto-decide priority.
 
-## 25. Những sai lầm khi ưu tiên cải tiến
+## 25. Common Mistakes in Prioritizing Improvements
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| **Chọn việc dễ nhất trước.** | Rủi ro lớn có thể tiếp tục tồn tại. | So risk reduction và cost of delay. |
-| **Chọn action có score cao nhất máy móc.** | Hard constraints/dependencies bị bỏ qua. | Review rationale, confidence và risk appetite. |
-| **Dùng incident severity làm priority cho mọi ticket.** | Action không liên quan trực tiếp bị ưu tiên sai. | Chấm residual risk của từng finding/action. |
-| **Chỉ nhìn likelihood.** | Rủi ro hiếm nhưng hậu quả nghiêm trọng bị hạ thấp. | Impact class và hard constraints. |
-| **Chỉ nhìn số users.** | Cohort nhỏ nhưng critical hoặc dữ liệu nhạy cảm bị bỏ qua. | Business criticality, data/safety impact. |
-| **Gộp exposure và blast radius.** | Hiểu sai isolation và phạm vi lan truyền. | Đánh giá riêng khả năng tiếp xúc và propagation. |
-| **Chỉ tính engineering days.** | Bỏ sót recurring cost, vendor, migration và calendar delay. | Total cost of ownership và critical path. |
-| **Không tính cost of delay.** | Interim controls kéo dài, exposure tích lũy. | Ghi risk trong thời gian chờ và milestone. |
-| **Ước lượng một con số chính xác giả.** | Score thay đổi mạnh theo giả định nhưng không ai biết. | Ranges, confidence và sensitivity analysis. |
-| **Cộng benefit của các controls phụ thuộc.** | Đánh giá quá cao hiệu quả portfolio. | Mô hình control chain và test tích hợp. |
-| **Không ghi recurring cost.** | Giải pháp triển khai xong nhưng không ai duy trì. | Gán operational owner và budget. |
-| **Chờ systemic fix mới làm containment.** | Rủi ro không được giảm trong nhiều tuần/tháng. | Interim guard có expiry và roadmap. |
-| **Containment trở thành giải pháp vĩnh viễn.** | Residual risk và operational burden không được xử lý. | Parent risk, review date và systemic milestone. |
-| **Không có risk owner.** | Không ai chấp nhận residual risk khi action bị hoãn. | Gán accountable risk owner và approver. |
-| **Accepted risk không có expiry.** | Rủi ro bị quên. | Approver, rationale, review/expiry date. |
-| **Đo số ticket đóng.** | Khuyến khích đóng việc dễ, không chứng minh giảm risk. | Verified effectiveness và outcome trends. |
+| **Picking easiest tasks first.** | Major risks keep persisting. | Compare risk reduction and cost of delay. |
+| **Mechanically picking highest-scoring actions.** | Hard constraints/dependencies get bypassed. | Review rationale, confidence, and risk appetite. |
+| **Using incident severity as priority for all tickets.** | Unrelated actions get mis-prioritized. | Score residual risk of each finding/action. |
+| **Looking only at likelihood.** | Rare yet catastrophic risks get downgraded. | Impact classes and hard constraints. |
+| **Looking only at user counts.** | Small critical cohorts or sensitive data ignored. | Business criticality, data/safety impact. |
+| **Conflating exposure and blast radius.** | Misjudges isolation and propagation scope. | Assess exposure and propagation separately. |
+| **Counting only engineering days.** | Misses recurring cost, vendors, migrations, and calendar delays. | Total cost of ownership and critical paths. |
+| **Ignoring cost of delay.** | Interim controls drag on; exposure compounds. | Record waiting risk and milestones. |
+| **False single-number precision.** | Scores swing wildly on hidden assumptions. | Ranges, confidence, and sensitivity analysis. |
+| **Summing benefits of dependent controls.** | Overstates portfolio effectiveness. | Model control chains and test integration. |
+| **Omitting recurring cost.** | Solutions deploy with nobody maintaining them. | Assign operational owners and budgets. |
+| **Waiting for systemic fixes before containment.** | Risk stays unmitigated for weeks/months. | Interim guards with expiries and roadmaps. |
+| **Letting containment become permanent.** | Residual risk and ops burden go unaddressed. | Parent risks, review dates, systemic milestones. |
+| **No risk owner.** | Nobody accepts residual risk when deferred. | Assign accountable risk owner and approver. |
+| **Accepted risks without expiry.** | Risks get forgotten. | Approver, rationale, review/expiry date. |
+| **Measuring closed ticket counts.** | Incentivizes easy closures without proving risk reduction. | Verified effectiveness and outcome trends. |
 
-## 26. Runbook nhanh để ưu tiên backlog cải tiến
+## 26. Quick Runbook for Prioritizing an Improvement Backlog
 
 ~~~text
 1. COLLECT
@@ -1313,171 +1313,171 @@ ORDER BY conservative_risk_reduction_per_effort_day DESC NULLS LAST;
     Overdue actions, residual risk, control drift, recurrence and expiry.
 ~~~
 
-### Checklist cho người chủ trì risk review
+### Checklist for Risk Review Facilitators
 
-- [ ] Mỗi action liên kết với finding/risk statement có evidence?
-- [ ] Likelihood có time horizon và exposure?
-- [ ] Impact gồm user, data, security, safety, contract và recovery cost?
-- [ ] Exposure và blast radius được đánh giá riêng?
-- [ ] Existing controls đã được kiểm tra effectiveness, không chỉ existence?
-- [ ] Residual risk sau interim mitigation được ghi?
-- [ ] Hard constraints/risk appetite được xét trước cost score?
-- [ ] Expected risk reduction có confidence và assumptions?
-- [ ] Có sensitivity analysis cho giả định quyết định thứ tự?
-- [ ] Chi phí gồm engineering, operations, infrastructure, vendor, migration và recurring?
-- [ ] Cost of delay và time-to-benefit được đánh giá?
-- [ ] Dependencies/critical path và calendar time đã rõ?
-- [ ] Portfolio có cả containment, systemic prevention, detection và recovery readiness?
-- [ ] Một accountable owner, verifier và risk approver đã được chỉ định?
-- [ ] Acceptance/effectiveness criteria có thể kiểm chứng?
-- [ ] Accepted risk có rationale, expiry và trigger reassessment?
+- [ ] Every action links to an evidence-backed finding/risk statement?
+- [ ] Likelihood specifies time horizon and exposure?
+- [ ] Impact covers user, data, security, safety, contractual, and recovery costs?
+- [ ] Exposure and blast radius are evaluated separately?
+- [ ] Existing controls verified for effectiveness, not mere existence?
+- [ ] Residual risk post-interim-mitigation documented?
+- [ ] Hard constraints and risk appetite applied before cost scores?
+- [ ] Expected risk reduction states confidence and assumptions?
+- [ ] Sensitivity analysis checked for order-deciding assumptions?
+- [ ] Costs include engineering, operations, infrastructure, vendor, migration, and recurring?
+- [ ] Cost of delay and time-to-benefit assessed?
+- [ ] Dependencies, critical path, and calendar time clear?
+- [ ] Portfolio balances containment, systemic prevention, detection, and recovery readiness?
+- [ ] One accountable owner, verifier, and risk approver assigned?
+- [ ] Acceptance and effectiveness criteria are verifiable?
+- [ ] Accepted risks carry rationale, expiry, and reassessment triggers?
 
-### Decision flow
+### Decision Flow
 
 ~~~mermaid
 flowchart TD
-    A["Finding + evidence"] --> B["Risk statement và residual risk"]
+    A["Finding + evidence"] --> B["Risk statement and residual risk"]
     B --> C{"Hard constraint / mandatory obligation?"}
-    C -->|"Có"| D["Đưa vào priority bắt buộc, xác định deadline và owner"]
-    C -->|"Không"| E["Ước lượng likelihood, impact, exposure, blast radius"]
-    E --> F["Tạo candidate actions và risk reduction"]
-    F --> G["Ước lượng confidence, cost, time-to-benefit, dependencies"]
-    G --> H{"Có interim guard giảm exposure sớm?"}
-    H -->|"Có"| I["Triển khai guard có expiry và verify"]
-    H -->|"Không"| J["Lập sequencing theo critical path"]
+    C -->|"Yes"| D["Assign mandatory priority, set deadline and owner"]
+    C -->|"No"| E["Estimate likelihood, impact, exposure, blast radius"]
+    E --> F["Create candidate actions and risk reduction"]
+    F --> G["Estimate confidence, cost, time-to-benefit, dependencies"]
+    G --> H{"Interim guard cuts exposure early?"}
+    H -->|"Yes"| I["Deploy guard with expiry and verify"]
+    H -->|"No"| J["Sequence along critical path"]
     I --> J
     D --> K["Capacity / portfolio review"]
     J --> K
     K --> L["Owner + acceptance + effectiveness measure"]
-    L --> M["Implement, test và review residual risk"]
+    L --> M["Implement, test and review residual risk"]
 ~~~
 
-## 27. Bài tập tự kiểm tra và đáp án
+## 27. Self-Check Exercises and Answers
 
-### Bài 1 — Incident severity và action priority
+### Exercise 1 — Incident Severity vs. Action Priority
 
-Một incident SEV1 có 12 findings. Có phải cả 12 actions đều phải P1?
+A SEV1 incident produces 12 findings. Must all 12 actions be P1?
 
-**Đáp án:** **Không.** Đánh giá residual risk và hiệu quả của từng action. Action xử lý nguyên nhân/impact nghiêm trọng có thể P1; dashboard phụ hoặc tài liệu có thể priority thấp hơn.
+**Answer:** **No.** Assess each action's residual risk and effectiveness. Actions targeting critical causes or impact may be P1; secondary dashboards or documentation can carry lower priority.
 
-### Bài 2 — Likelihood và impact
+### Exercise 2 — Likelihood vs. Impact
 
-Failure A có likelihood cao nhưng impact nhỏ; failure B likelihood thấp nhưng có thể làm mất dữ liệu thanh toán không thể phục hồi. Chỉ xếp theo likelihood có đúng không?
+Failure A has high likelihood and minor impact; Failure B has low likelihood yet can cause unrecoverable payment data loss. Is sorting by likelihood alone valid?
 
-**Đáp án:** **Không.** Phải xét impact, hard constraints, data integrity, exposure và recoverability. Failure B có thể được ưu tiên cao dù hiếm.
+**Answer:** **No.** Weigh impact, hard constraints, data integrity, exposure, and recoverability. Failure B may take higher priority despite low likelihood.
 
-### Bài 3 — Exposure và blast radius
+### Exercise 3 — Exposure vs. Blast Radius
 
-Một queue được nhiều tenants sử dụng nhưng có per-tenant isolation tốt. Exposure và blast radius có giống nhau không?
+A queue is shared by many tenants yet has strong per-tenant isolation. Are exposure and blast radius identical?
 
-**Đáp án:** **Không.** Exposure cao vì nhiều tenants dùng queue; blast radius có thể thấp hơn nhờ isolation. Cần test xem isolation có thực sự hoạt động.
+**Answer:** **No.** Exposure is high because many tenants use the queue; blast radius can be low thanks to isolation. Test to confirm isolation actually holds.
 
-### Bài 4 — Residual risk
+### Exercise 4 — Residual Risk
 
-Đội đã thêm global concurrency cap nhưng một tenant lớn vẫn có thể chiếm 80% slots. Có thể ghi risk bằng 0 không?
+The team added a global concurrency cap, yet one large tenant can still occupy 80% of slots. Can residual risk be marked zero?
 
-**Đáp án:** **Không.** Control tồn tại nhưng chưa bảo vệ fairness. Residual risk còn lại cần per-tenant cap/weighted scheduling hoặc risk acceptance.
+**Answer:** **No.** The control exists yet fails to enforce fairness. Remaining residual risk needs per-tenant caps/weighted scheduling or formal risk acceptance.
 
-### Bài 5 — Expected annual loss
+### Exercise 5 — Expected Annual Loss
 
-Một failure mode được ước lượng xảy ra 2 lần/năm, mỗi lần impact 40.000 đơn vị tiền. Expected annual loss theo mô hình đơn giản là bao nhiêu?
+A failure mode is estimated at 2 occurrences/year, averaging 40,000 currency units per impact. What is simple expected annual loss?
 
-**Đáp án:** \(2\times40.000=80.000\) đơn vị/năm. Đây là kỳ vọng theo giả định, không phải cam kết tổn thất thực tế.
+**Answer:** \(2\times40,000=80,000\) units/year. This is an assumption-based expectation, not a guaranteed actual loss.
 
-### Bài 6 — Risk reduction
+### Exercise 6 — Risk Reduction
 
-Likelihood giảm từ 0,20 xuống 0,08, impact score 80. Risk reduction theo công thức likelihood là bao nhiêu?
+Likelihood falls from 0.20 to 0.08 with an impact score of 80. What is likelihood-based risk reduction?
 
-**Đáp án:** \((0,20-0,08)\times80=9,6\) điểm mô hình.
+**Answer:** \((0.20-0.08)\times80=9.6\) model points.
 
-### Bài 7 — Mitigation thay vì prevention
+### Exercise 7 — Mitigation vs. Prevention
 
-Thêm bulkhead để khi provider lỗi, recommendation không chiếm worker slots của checkout. Hành động thuộc mục tiêu nào?
+Adding bulkheads prevents recommendations from consuming checkout worker slots during provider faults. Which objective does this serve?
 
-**Đáp án:** **Mitigation**, vì giới hạn propagation/blast radius khi provider lỗi. Nó không loại bỏ khả năng provider bị lỗi.
+**Answer:** **Mitigation**, because it limits propagation and blast radius when the provider fails. It does not prevent the provider from failing.
 
-### Bài 8 — Detection không đủ
+### Exercise 8 — Detection Alone Is Insufficient
 
-Một alert mới phát hiện queue backlog sớm hơn nhưng không có bounded queue hoặc admission control. Rủi ro nào còn lại?
+A new alert spots queue backlogs sooner, yet there is no bounded queue or admission control. What risk remains?
 
-**Đáp án:** Alert giúp detection nhưng backlog vẫn có thể tăng và làm hệ thống cạn tài nguyên. Cần mitigation và prevention phù hợp.
+**Answer:** The alert improves detection, yet backlogs can still grow and exhaust resources. Appropriate mitigation and prevention are still needed.
 
-### Bài 9 — Cost of delay
+### Exercise 9 — Cost of Delay
 
-Một migration cần 8 tuần; peak event sẽ diễn ra sau 2 tuần. Nên chờ migration xong mới giảm rủi ro?
+A migration takes 8 weeks; a peak event arrives in 2 weeks. Should we wait until the migration finishes to cut risk?
 
-**Đáp án:** Không nhất thiết. Xem xét interim guard có thể triển khai nhanh, như per-tenant cap hoặc bounded queue, rồi tiếp tục migration systemic.
+**Answer:** Not necessarily. Evaluate fast-deploying interim guards such as per-tenant caps or bounded queues while pursuing the systemic migration.
 
-### Bài 10 — Engineering effort và calendar time
+### Exercise 10 — Engineering Effort vs. Calendar Time
 
-Action cần 5 engineer-days nhưng phải chờ vendor 4 tuần. Có thể ghi thời gian hoàn thành là 5 ngày?
+An action needs 5 engineer-days yet must wait 4 weeks on a vendor. Can completion time be listed as 5 days?
 
-**Đáp án:** **Không.** Effort và calendar time khác nhau. Ghi 5 engineer-days, 4 tuần chờ vendor và critical path riêng.
+**Answer:** **No.** Effort and calendar time differ. Record 5 engineer-days, 4 weeks vendor wait, and the critical path separately.
 
-### Bài 11 — Weighted score
+### Exercise 11 — Weighted Scores
 
-Action A có score 90, action B có score 70, nhưng B là bắt buộc theo compliance. Chọn A trước có đúng không?
+Action A scores 90 and Action B scores 70, yet B is mandatory for compliance. Is choosing A first right?
 
-**Đáp án:** **Không mặc định.** Hard constraint/compliance được xét trước weighted score. B cần được xử lý theo deadline nghĩa vụ.
+**Answer:** **Not by default.** Hard constraints and compliance come before weighted scores. B must meet its mandatory deadline.
 
-### Bài 12 — Confidence
+### Exercise 12 — Confidence
 
-Một action có expected risk reduction cao nhưng confidence thấp vì chưa prototype. Bước tiếp theo?
+An action shows high expected risk reduction yet low confidence because no prototype exists. What is the next step?
 
-**Đáp án:** Chạy spike/prototype hoặc test có phạm vi nhỏ để tăng value of information trước khi commit đầu tư lớn.
+**Answer:** Run a small-scoped spike, prototype, or test to raise value of information before committing large investments.
 
-### Bài 13 — Cost-adjusted priority
+### Exercise 13 — Cost-Adjusted Priority
 
-Action A giảm 16 risk points, confidence 0,85, effort 12 ngày. Value/effort theo mô hình là bao nhiêu?
+Action A cuts 16 risk points at 0.85 confidence over 12 days. What is its modeled value/effort?
 
-**Đáp án:** \(16\times0,85/12\approx1,13\) risk points ước lượng trên engineer-day. Chỉ so được nếu cùng rubric và assumptions.
+**Answer:** \(16\times0.85/12\approx1.13\) estimated risk points per engineer-day. Comparable only under the same rubric and assumptions.
 
-### Bài 14 — Action rẻ nhưng không giảm risk chính
+### Exercise 14 — Cheap Action Missing Main Risk
 
-Alert B có value/effort cao nhất, nhưng chỉ phát hiện sớm và không ngăn tenant starvation. Có nên chỉ chọn B?
+Alert B has the highest value/effort ratio, yet only detects sooner without stopping tenant starvation. Should we pick B alone?
 
-**Đáp án:** **Không nhất thiết.** Có thể làm B trước để tăng detection, nhưng cần chọn thêm A hoặc control khác để giảm blast radius trực tiếp.
+**Answer:** **Not necessarily.** Shipping B first improves detection, yet you must also select A or another control to directly shrink blast radius.
 
-### Bài 15 — Recurring cost
+### Exercise 15 — Recurring Costs
 
-Tách queue theo tenant giúp isolation nhưng cần vận hành 40 queues riêng. Những chi phí nào phải tính?
+Splitting queues by tenant provides isolation yet creates 40 separate queues to run. Which costs must be counted?
 
-**Đáp án:** Broker/storage, monitoring, on-call, retention, tooling, capacity, upgrade, incident response và operational ownership; không chỉ migration effort.
+**Answer:** Broker/storage, monitoring, on-call, retention, tooling, capacity, upgrades, incident response, and operational ownership—not just migration effort.
 
-### Bài 16 — Accepted risk
+### Exercise 16 — Accepted Risk
 
-Một risk được chấp nhận vì chưa có capacity, nhưng không có owner/review date. Thiếu gì?
+A risk is accepted due to missing capacity, without an owner or review date. What is missing?
 
-**Đáp án:** Người có thẩm quyền, rationale, residual risk, interim control, expiry/review date và trigger tái đánh giá.
+**Answer:** Authorized approver, rationale, residual risk, interim controls, expiry/review date, and reassessment triggers.
 
-### Bài 17 — Portfolio
+### Exercise 17 — Portfolio
 
-Backlog chỉ có detection actions và rất ít prevention/mitigation. Rủi ro?
+A backlog contains only detection actions and very little prevention/mitigation. What is the risk?
 
-**Đáp án:** Đội có thể biết sự cố sớm nhưng failure mechanism và blast radius vẫn còn. Cần cân bằng portfolio theo failure modes thực tế.
+**Answer:** The team detects incidents sooner while failure mechanisms and blast radius stay untouched. Balance the portfolio against real failure modes.
 
-### Bài 18 — Dependency
+### Exercise 18 — Dependencies
 
-Action A cần tenant policy; action B xây scheduler theo policy đó. Sequencing?
+Action A defines tenant policy; Action B builds the scheduler implementing that policy. How should they be sequenced?
 
-**Đáp án:** A phải chốt policy trước; có thể làm prototype scheduler song song nhưng không commit behavior cuối trước khi policy rõ. Ghi predecessor/critical path.
+**Answer:** A must finalize policy first; a scheduler prototype can run in parallel without committing final behavior until policy is set. Log predecessor and critical path.
 
-### Bài 19 — Đo effectiveness
+### Exercise 19 — Measuring Effectiveness
 
-PR đã merge và ticket Done, nhưng chưa có test/game day chứng minh cap giới hạn starvation. Có thể xem action hiệu quả chưa?
+A PR merged and the ticket closed Done, yet no test or game day proved the cap prevents starvation. Can the action be considered effective?
 
-**Đáp án:** **Chưa.** Implementation complete khác effectiveness. Chuyển verifying, chạy test fairness/load và lưu evidence.
+**Answer:** **No.** Implementation complete differs from effectiveness. Move to `verifying`, run fairness/load tests, and store evidence.
 
-### Bài 20 — Chọn hành động theo scope
+### Exercise 20 — Choosing by Scope
 
-Một bug chỉ ảnh hưởng một tenant nhưng gây sai dữ liệu tài chính; một alert aggregate ảnh hưởng mọi service. Hành động nào luôn ưu tiên hơn?
+One bug affects a single tenant yet corrupts financial data; an aggregate alert affects all services. Does one always outrank the other?
 
-**Đáp án:** Không có câu trả lời tự động. Bug dữ liệu có thể là hard constraint và cần priority cao; alert aggregate có thể có benefit rộng. Cần xét impact, likelihood, residual risk, scope, cost, confidence và obligations; không dùng số tenants làm tiêu chí duy nhất.
+**Answer:** No automatic rule. The data bug may trigger a hard constraint and high priority; the aggregate alert may deliver broad value. Weigh impact, likelihood, residual risk, scope, cost, confidence, and obligations rather than tenant count alone.
 
-## 28. Kết luận
+## 28. Conclusion
 
-**Ưu tiên cải tiến là quyết định giảm rủi ro còn lại trong giới hạn nguồn lực, thời gian và chi phí.** Hãy bắt đầu từ risk statement, phân rã likelihood, impact, exposure, blast radius, detectability và recoverability; sau đó xác định controls hiện có và residual risk. Đánh giá từng action theo mức risk reduction kỳ vọng, confidence, scope, engineering/operational/recurring cost, change risk, dependencies và cost of delay.
+**Prioritizing improvements means deciding how to cut residual risk within finite resources, time, and cost.** Start from a risk statement, decompose likelihood, impact, exposure, blast radius, detectability, and recoverability; then evaluate existing controls and residual risk. Assess each action by expected risk reduction, confidence, scope, engineering/operational/recurring costs, change risk, dependencies, and cost of delay.
 
-Risk matrix, expected-loss model và weighted scoring giúp so sánh, nhưng không thay thế hard constraints, risk appetite, business judgment và quyền chấp nhận rủi ro. Khi uncertainty cao, dùng ranges, sensitivity analysis và spike để thu thập thông tin. Khi systemic fix cần nhiều tuần, chọn interim containment có guard, owner và expiry để giảm exposure trong thời gian chờ. Khi action phụ thuộc nhiều nhóm, lập critical path và sequencing thay vì chỉ cộng engineer-days.
+Risk matrices, expected-loss models, and weighted scores aid comparison, yet never replace hard constraints, risk appetite, business judgment, and risk-acceptance authority. When uncertainty is high, use ranges, sensitivity analysis, and spikes to gather information. When systemic fixes take weeks, deploy interim containment with guards, owners, and expiries to cut exposure while waiting. When actions cross teams, map critical paths and sequencing instead of summing engineer-days.
 
-Một portfolio tốt cân bằng **containment, systemic prevention, detection, recovery readiness và năng lực vận hành**. Mỗi action cần accountable owner, acceptance criteria, effectiveness measures và evidence. Review priority khi recurrence, traffic, dependencies hoặc controls thay đổi; không coi ticket đóng là bằng chứng rủi ro đã giảm. Mục tiêu cuối cùng là đầu tư đúng nơi để **sự cố ít có khả năng xảy ra hơn, phạm vi/hậu quả nhỏ hơn và đội ngũ phát hiện, xử lý với độ tin cậy cao hơn**.
+A balanced portfolio combines **containment, systemic prevention, detection, recovery readiness, and operational capability**. Every action needs an accountable owner, acceptance criteria, effectiveness measures, and evidence. Revisit priorities whenever recurrence, traffic, dependencies, or controls shift—never mistake closed tickets for reduced risk. The ultimate goal is investing where it makes **incidents less likely to happen, smaller in scope and impact, and more reliably detected and handled**.

@@ -1,37 +1,37 @@
-# Quản lý chỉ mục và tác động trong lúc migration
+# Index Management and Impact During Migrations
 
-Thêm một chỉ mục (*index*) thường được mô tả đơn giản bằng một câu `CREATE INDEX`. Nhưng trên bảng đang có hàng chục triệu bản ghi và luôn nhận giao dịch, câu lệnh ấy là **một thay đổi vận hành**: database phải đọc dữ liệu cũ, xây cấu trúc mới, ghi log và có thể chờ hoặc giữ những loại khóa nhất định. Trong thời gian đó, các request Java vẫn cần đọc, ghi và commit đúng hạn.
+Adding an *index* is often described simply as a `CREATE INDEX` statement. Yet on a table holding tens of millions of records and continuously serving transactions, that command is **an operational change**: the database must read existing data, build a new structure, write logs, and potentially wait on or hold specific locks. Meanwhile, Java requests still need to read, write, and commit on time.
 
-Ngược lại, xóa một chỉ mục tưởng như không còn dùng đến có thể đột ngột làm câu truy vấn quan trọng chậm đi, tăng tải CPU/I/O, làm hàng chờ connection dài hơn và gây timeout cho toàn ứng dụng. Vì vậy quản lý chỉ mục phải là một phần của **schema migration có kế hoạch**, chứ không chỉ là chỉnh một tệp SQL cho chạy được.
+Conversely, dropping an index that appears unused can suddenly slow critical queries, spike CPU/I/O, lengthen connection wait queues, and trigger application-wide timeouts. Index management must therefore be part of **planned schema migration**, not just editing a SQL file until it runs.
 
-Trong chương **Tiến hóa dữ liệu** của **DATA_PERSISTENCE_FUNDAMENTALS**, bài học tập trung vào cách lập kế hoạch, triển khai, quan sát và khôi phục khi thêm, thay đổi hoặc bỏ chỉ mục trong hệ thống Java dùng cơ sở dữ liệu quan hệ. Các ví dụ chi tiết dùng **PostgreSQL**; cú pháp và mức độ trực tuyến (*online*) cần được xác minh lại nếu sử dụng MySQL/InnoDB, SQL Server, Oracle hoặc hệ quản trị khác.
+In the **Data Evolution** chapter of **DATA_PERSISTENCE_FUNDAMENTALS**, this lesson focuses on planning, executing, observing, and recovering when adding, modifying, or dropping indexes in Java systems backed by relational databases. Detailed examples use **PostgreSQL**; syntax and *online* capabilities must be verified if using MySQL/InnoDB, SQL Server, Oracle, or other DBMSs.
 
-## 1. Chỉ mục giải quyết điều gì, và vì sao migration có rủi ro?
+## 1. What Do Indexes Solve, and Why Are Migrations Risky?
 
-Chỉ mục là cấu trúc phụ trợ giúp database tìm, sắp xếp hoặc kiểm tra dữ liệu theo một số điều kiện. Một B-tree index thường hỗ trợ tốt các phép so sánh bằng, khoảng giá trị và một số thứ tự sắp xếp, tùy thứ tự cột, kiểu toán tử và biểu thức truy vấn.
+Indexes are auxiliary structures helping the database locate, sort, or check data under certain conditions. A B-tree index typically supports equality predicates, range predicates, and specific sort orders well, depending on column order, operator classes, and query expressions.
 
-Tuy nhiên, chỉ mục **không miễn phí**:
+However, indexes **are not free**:
 
-| Tác động | Khi thêm chỉ mục | Khi bỏ chỉ mục |
+| Impact | When Adding an Index | When Dropping an Index |
 | --- | --- | --- |
-| Truy vấn đọc | Có thể giảm số hàng phải quét và tránh bước sort | Query từng sử dụng index có thể chuyển sang scan/sort tốn kém |
-| Ghi `INSERT/UPDATE/DELETE` | Phải duy trì thêm một cấu trúc; tăng write amplification | Có thể giảm chi phí duy trì index |
-| Dung lượng | Tốn thêm disk, page cache và dung lượng backup | Giải phóng không gian của index sau khi xóa thành công |
-| I/O và log | Xây index phải quét bảng, sort/ghi dữ liệu, có thể tạo WAL/replication lag | DDL và kế hoạch truy vấn vẫn có thể gây tác động |
-| Khóa và đồng thời | Tùy cách tạo index, có thể chặn thao tác ghi hoặc chờ transaction đang tồn tại | Tùy lệnh DROP, có thể yêu cầu khóa và ảnh hưởng query đang chạy |
-| Quy tắc dữ liệu | Unique index có thể thực thi tính duy nhất | Xóa index ràng buộc có thể làm mất bảo vệ bất biến nếu được phép |
+| Read queries | May reduce scanned rows and avoid sort steps | Queries previously using it may fall back to costly scans/sorts |
+| `INSERT/UPDATE/DELETE` writes | Must maintain an extra structure; increases write amplification | Can reduce index maintenance overhead |
+| Storage | Consumes extra disk, page cache, and backup space | Frees index space after successful removal |
+| I/O and logs | Index build scans table, sorts/writes data; can cause WAL/replication lag | DDL and shifted query plans can still have impact |
+| Locks and concurrency | Depending on creation method, can block writes or wait on existing transactions | Depending on `DROP` command, can require locks and affect active queries |
+| Data rules | Unique index can enforce uniqueness | Dropping a constraint-backing index may break invariant protection if permitted |
 
-Một thay đổi index có thể không sửa **một byte dữ liệu nghiệp vụ** nào nhưng vẫn gây downtime qua lock wait hoặc làm mất mục tiêu độ trễ (*latency SLO*). Mục tiêu migration phải bao gồm cả **tính đúng đắn, hiệu năng, độ sẵn sàng và khả năng hoàn nguyên**.
+An index change might not alter **a single byte of business data**, yet still cause downtime via lock waits or breach latency SLOs (*latency SLO*). Migration goals must encompass **correctness, performance, availability, and reversibility**.
 
-### Chỉ mục không phải ràng buộc nghiệp vụ thay thế mọi kiểm tra
+### Indexes Are Not Business Constraints Replacing All Checks
 
-Một **unique index/unique constraint** có thể chặn hai hàng trùng khóa, kể cả khi các request Java đến đồng thời. Đây là bảo vệ dữ liệu ở tầng DB. Ngược lại, một index thường để tăng tốc truy vấn **không** bảo đảm giá trị hợp lệ hay thứ tự commit.
+A **unique index/unique constraint** can reject two rows with duplicate keys even when Java requests arrive concurrently. This enforces data protection at the DB layer. Conversely, a regular query-speeding index **does not** enforce valid values or commit ordering.
 
-Ví dụ, unique index trên `(tenant_id, external_id)` phù hợp khi mỗi mã ngoài chỉ xuất hiện một lần **trong từng tenant**. Unique index trên `external_id` một mình sẽ áp đặt quy tắc khác và có thể chặn dữ liệu hợp lệ của các tenant khác. Migration phải xác định bất biến cần bảo vệ trước khi chọn khóa index.
+For example, a unique index on `(tenant_id, external_id)` fits when each external ID appears at most once **per tenant**. A unique index on `external_id` alone enforces a different rule and can reject valid records from other tenants. Migrations must specify the invariant to protect before choosing index keys.
 
-## 2. Ví dụ xuyên suốt: tối ưu danh sách đơn hàng
+## 2. Running Example: Optimizing the Orders List
 
-Giả sử ứng dụng SaaS Java có bảng đơn hàng đang hoạt động:
+Suppose a Java SaaS application has an active orders table:
 
 ```sql
 CREATE TABLE orders (
@@ -44,7 +44,7 @@ CREATE TABLE orders (
 );
 ```
 
-Một API được gọi thường xuyên để đọc 50 đơn đã thanh toán gần nhất của tenant:
+A frequently called API fetches a tenant's 50 most recent paid orders:
 
 ```sql
 SELECT order_id, created_at, total_amount, version
@@ -55,7 +55,7 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT 50;
 ```
 
-Nếu chưa có chỉ mục phù hợp, database có thể phải đọc nhiều hàng rồi sort. Một ứng viên chỉ mục PostgreSQL:
+Without a matching index, the database may have to read many rows and sort them. A PostgreSQL index candidate:
 
 ```sql
 CREATE INDEX CONCURRENTLY idx_orders_tenant_status_recent
@@ -63,24 +63,24 @@ ON orders (tenant_id, status, created_at DESC, order_id DESC)
 INCLUDE (total_amount, version);
 ```
 
-Thứ tự khóa được thiết kế theo truy vấn: hai cột lọc bằng trước, tiếp đến hai cột sắp xếp. `INCLUDE` thêm dữ liệu payload vào index để **có cơ hội** đọc đủ cột cần thiết mà không phải lấy từng heap tuple. Nó không làm các cột INCLUDE tham gia thứ tự tìm kiếm, và **không bảo đảm** truy vấn sẽ dùng index-only scan: visibility map, thống kê, độ chọn lọc và chi phí thực tế ảnh hưởng kế hoạch.
+Key order matches the query: two equality-filtered columns first, followed by two sort columns. `INCLUDE` adds payload data to the index for **a chance** to read all needed columns without fetching every heap tuple. It does not place `INCLUDE` columns into search ordering, and **does not guarantee** index-only scans: the visibility map, statistics, selectivity, and actual cost influence the plan.
 
-Nếu chỉ mục trở nên quá rộng, chi phí ghi và không gian có thể lớn hơn lợi ích của việc hạn chế heap access. Có thể bỏ `INCLUDE` hoặc chọn ít cột hơn sau khi đo trên workload đại diện.
+If the index grows too wide, write cost and storage overhead may outweigh benefits from avoiding heap access. Remove `INCLUDE` or pick fewer columns after measuring on representative workloads.
 
-**Không được mặc định index trên mọi cột sẽ tốt hơn.** Query planner có thể chọn sequential scan khi bảng nhỏ, điều kiện không chọn lọc hoặc đọc phần lớn dữ liệu. Đánh giá dựa trên kế hoạch và chi phí thực tế, không chỉ dựa vào việc tên index đã xuất hiện trong schema.
+**Never assume indexing every column is better.** The query planner may choose a sequential scan on small tables, unselective predicates, or queries reading most of the table. Evaluate using actual plans and costs rather than merely seeing the index name in the schema.
 
-## 3. Đo trạng thái trước khi viết migration
+## 3. Measure State Before Writing the Migration
 
-Một migration index nên bắt đầu bằng **bằng chứng về truy vấn** và **bảng kế hoạch tác động**:
+An index migration should begin with **query evidence** and an **impact plan**:
 
-1. Lưu câu SQL thực tế (kể cả điều kiện `WHERE`, `ORDER BY`, số hàng, mẫu bind value) và tần suất gọi.
-2. Đo p50/p95/p99 của use case, số row đọc, thời gian SQL, I/O, lock wait, CPU, WAL rate và replication lag.
-3. Xem `EXPLAIN (ANALYZE, BUFFERS)` cho câu `SELECT` trên môi trường kiểm soát, có dữ liệu/kiểu phân bố giống production.
-4. Liệt kê index đã có để tránh tạo bản sao gần giống và tăng gánh nặng duy trì.
-5. Ước lượng dung lượng index, dung lượng trống cho thao tác sort/build, IOPS, WAL, áp lực trên replica và thời lượng có thể chạy.
-6. Xác định DDL đang dùng có thể chặn `INSERT/UPDATE/DELETE` hay không; dự trù `lock_timeout` và điểm hủy an toàn.
+1. Record the actual SQL (including `WHERE`, `ORDER BY`, row counts, sample bind values) and call frequency.
+2. Measure p50/p95/p99 for the use case, rows read, SQL time, I/O, lock waits, CPU, WAL rate, and replication lag.
+3. Inspect `EXPLAIN (ANALYZE, BUFFERS)` for the `SELECT` in a controlled environment with production-like data/distributions.
+4. List existing indexes to avoid near-duplicates increasing maintenance burden.
+5. Estimate index size, free disk for sorting/building, IOPS, WAL, replica pressure, and expected duration.
+6. Check whether the chosen DDL blocks `INSERT/UPDATE/DELETE`; set `lock_timeout` and safe abort thresholds.
 
-Trong PostgreSQL, xem các index đã khai báo và trạng thái hợp lệ của chúng:
+In PostgreSQL, inspect declared indexes and their validity states:
 
 ```sql
 SELECT indexrelid::regclass AS index_name,
@@ -92,9 +92,9 @@ WHERE indrelid = 'public.orders'::regclass
 ORDER BY indexrelid::regclass::text;
 ```
 
-`indisvalid=false` là tín hiệu index **chưa được planner dùng như index hợp lệ**; cần điều tra nguyên nhân và cách cleanup, nhất là sau khi tạo index đồng thời thất bại. `indisready` liên quan khả năng index nhận cập nhật. Không kết luận index hoàn tất chỉ từ sự tồn tại của tên trong catalog.
+`indisvalid=false` signals the index **is not used by the planner as a valid index**; investigate the cause and cleanup procedure, especially after a failed concurrent build. `indisready` relates to whether the index receives updates. Never conclude an index is complete solely because its name exists in the catalog.
 
-Quan sát kích thước và thống kê sử dụng (đây là bộ đếm tích lũy, không phải bản ghi đầy đủ của mọi query):
+Inspect sizes and usage stats (these are cumulative counters, not full logs of every query):
 
 ```sql
 SELECT indexrelname,
@@ -105,9 +105,9 @@ WHERE schemaname = 'public' AND relname = 'orders'
 ORDER BY pg_relation_size(indexrelid) DESC;
 ```
 
-`idx_scan=0` **không chứng minh index vô dụng**: chỉ số có thể vừa reset, ít xảy ra một truy vấn quan trọng, hoặc index phục vụ unique/constraint. Trước khi xóa, phải đối chiếu với quyền ràng buộc, query plan và workload theo chu kỳ ngày/tuần/tháng.
+`idx_scan=0` **does not prove an index is useless**: stats may have just reset, an important query may run infrequently, or the index backs a unique/constraint rule. Before dropping, cross-check constraints, query plans, and daily/weekly/monthly workload cycles.
 
-Đo truy vấn SELECT mẫu:
+Measure the sample `SELECT` query:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -118,93 +118,93 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT 50;
 ```
 
-`EXPLAIN ANALYZE` **thực thi câu lệnh**; ví dụ trên là SELECT nên phù hợp để đo ở môi trường thử nghiệm. Đừng vô tư chạy `EXPLAIN ANALYZE` trên `UPDATE/DELETE` production: nó có thể làm thay đổi dữ liệu; nếu buộc thử, phải thiết kế transaction và rollback an toàn theo đặc tính câu lệnh. Thời gian chạy, cache nóng/lạnh, số tenant và tham số bind có thể làm kết quả khác nhau.
+`EXPLAIN ANALYZE` **actually executes the statement**; above it is a `SELECT`, making it suitable for testing in a test environment. Never casually run `EXPLAIN ANALYZE` on production `UPDATE/DELETE`: it modifies data; if forced to test, wrap in a safe transaction and rollback per statement characteristics. Runtime, warm/cold cache, tenant size, and bind parameters can shift results.
 
-## 4. CREATE INDEX thường và CREATE INDEX CONCURRENTLY
+## 4. Regular `CREATE INDEX` vs. `CREATE INDEX CONCURRENTLY`
 
-Trong PostgreSQL, cách tạo index quyết định mức gián đoạn:
+In PostgreSQL, creation mode governs disruption level:
 
 ```sql
--- Cách truyền thống:
+-- Traditional approach:
 CREATE INDEX idx_orders_tenant_status_recent
 ON orders (tenant_id, status, created_at DESC, order_id DESC);
 
--- Cách xây index đồng thời cho bảng đang có giao dịch ghi:
+-- Concurrent index build for tables serving live writes:
 CREATE INDEX CONCURRENTLY idx_orders_tenant_status_recent
 ON orders (tenant_id, status, created_at DESC, order_id DESC);
 ```
 
-Đây là **hai phương án thay thế**, không phải hai câu cần chạy liên tiếp trên cùng tên index.
+These are **two mutually exclusive alternatives**, not two statements to run sequentially on the same index name.
 
-| Tính chất | `CREATE INDEX` | `CREATE INDEX CONCURRENTLY` |
+| Property | `CREATE INDEX` | `CREATE INDEX CONCURRENTLY` |
 | --- | --- | --- |
-| Hoạt động ghi cùng lúc | Bản tạo thông thường có thể chặn ghi vào bảng trong thời gian build | Thiết kế để các `INSERT/UPDATE/DELETE` vẫn tiếp tục trong phần lớn quá trình |
-| Thời gian và I/O | Thường xây nhanh hơn trong điều kiện tương đương | Thường tốn nhiều việc/quét hơn và có thể chờ giao dịch/snapshot cũ |
-| Dùng trong transaction block | Có thể chạy trong một transaction theo quy tắc DDL PostgreSQL | **Không được** chạy bên trong transaction block tường minh |
-| Khi lỗi giữa chừng | Transaction có thể rollback toàn bộ thay đổi DDL | Có thể để lại một index **INVALID** cần xử lý |
-| Mức khóa | Vẫn cần các khóa để thay đổi schema | Không có nghĩa “không khóa”: các pha vẫn cần lock thích hợp và có thể chờ |
+| Concurrent writes | Regular build can block table writes during build | Designed so `INSERT/UPDATE/DELETE` continue through most of the build |
+| Duration and I/O | Usually builds faster under comparable conditions | Usually performs more work/scans and may wait on old transactions/snapshots |
+| Inside transaction block | Can run in a transaction per PostgreSQL DDL rules | **Cannot** run inside an explicit transaction block |
+| Mid-run failure | Transaction can roll back the entire DDL change | May leave an **INVALID** index requiring cleanup |
+| Lock level | Acquires schema-modifying locks | Not "zero-lock": phases still need appropriate locks and may wait |
 
-`CREATE INDEX CONCURRENTLY` thường gồm nhiều pha/quét và chờ những transaction liên quan. Nó **không bảo đảm không blocking tuyệt đối**; một transaction dài, DDL khác hay thay đổi topology vẫn có thể khiến migration chạy lâu hoặc bị chặn. Cần kiểm soát thời điểm chạy, lock timeout, statement timeout và số thao tác build đồng thời.
+`CREATE INDEX CONCURRENTLY` typically executes multiple phases/scans and waits on relevant transactions. It **does not guarantee absolute non-blocking**: a long transaction, another DDL command, or topology changes can still stall or block the migration. Control execution timing, lock timeouts, statement timeouts, and concurrent build count.
 
-Một ví dụ vận hành trên **cùng một session PostgreSQL**:
+Operational example on **a single PostgreSQL session**:
 
 ```sql
--- Chính sách timeout chỉ có tính minh họa, phải điều chỉnh theo hệ thống.
+-- Timeout policy is illustrative only; tune per system.
 SET lock_timeout = '5s';
 SET statement_timeout = '30min';
 
--- Câu này không được bị migration tool bao trong BEGIN ... COMMIT.
+-- This statement must not be wrapped by the migration tool in BEGIN ... COMMIT.
 CREATE INDEX CONCURRENTLY idx_orders_tenant_status_recent
 ON orders (tenant_id, status, created_at DESC, order_id DESC)
 INCLUDE (total_amount, version);
 ```
 
-`lock_timeout` đặt giới hạn chờ một khóa, không giới hạn toàn bộ thời gian build. `statement_timeout` giới hạn thời gian thực thi statement và có thể hủy một build đang chạy nếu quá ngưỡng, để lại công việc cleanup. Cấu hình phải theo đúng connection/session thực thi DDL; nếu runner dùng connection khác cho mỗi câu, những câu SET phía trên có thể không áp dụng như kỳ vọng.
+`lock_timeout` bounds waiting for a single lock, not total build duration. `statement_timeout` caps statement runtime and can cancel an ongoing build if exceeded, leaving cleanup work. Settings must apply to the exact connection/session running DDL; if a runner opens a different connection per statement, those `SET` commands may not take effect as expected.
 
-### Công cụ migration và transaction mặc định
+### Migration Tools and Default Transactions
 
-Flyway, Liquibase hoặc công cụ nội bộ có thể mặc định bọc migration trong transaction. Đối với `CREATE INDEX CONCURRENTLY` của PostgreSQL, cần **cấu hình migration đó chạy ngoài transaction** theo khả năng và phiên bản công cụ cụ thể. Không cố vượt lỗi bằng cách chạy index thường trên bảng đang nóng mà chưa đánh giá lock.
+Flyway, Liquibase, or internal tools may wrap each migration in a transaction by default. For PostgreSQL `CREATE INDEX CONCURRENTLY`, **configure that migration to run outside a transaction** per the exact tool's version capabilities. Do not bypass errors by running a regular index build on a hot table without assessing locks.
 
-Một cách tổ chức dễ kiểm soát:
+A controllable organization:
 
-1. Migration/version dành riêng cho index concurrent, có cấu hình non-transactional rõ.
-2. Cơ chế quản lý thời điểm chạy và **chỉ một orchestrator sở hữu rollout**.
-3. Kiểm tra sự tồn tại và tình trạng hợp lệ sau khi hoàn thành.
-4. Chỉ đánh dấu rollout ứng dụng sẵn sàng dùng index khi query plan/latency thực tế đã được xác minh.
+1. Dedicated migration/version for concurrent indexing with explicit non-transactional configuration.
+2. Execution timing control and **a single orchestrator owning rollout**.
+3. Checking existence and valid status upon completion.
+4. Marking the app rollout ready to rely on the index only once real query plans/latencies are verified.
 
-Đừng chạy nhiều bản ứng dụng cùng tự thực thi DDL index lúc khởi động mà không có cơ chế điều phối; sự cạnh tranh schema lock có thể làm startup hoặc DB bị nghẽn.
+Never let multiple app instances independently run index DDL at startup without coordination; schema lock contention can stall startup or the DB.
 
-## 5. Index INVALID và xử lý migration thất bại
+## 5. `INVALID` Indexes and Handling Failed Migrations
 
-Nếu tạo index đồng thời bị hủy, mất kết nối hoặc gặp lỗi trong quá trình xây dựng, PostgreSQL có thể để lại **index entry mang trạng thái không hợp lệ**. Hậu quả có thể gồm tốn không gian và chi phí duy trì cập nhật, mặc dù index không được planner dùng cho truy vấn.
+If concurrent index creation is canceled, disconnects, or errors mid-build, PostgreSQL may leave an **index entry marked invalid**. Consequences include wasted space and write maintenance cost, even though the planner does not use the index for queries.
 
-Quy trình xử lý an toàn:
+Safe remediation workflow:
 
-1. **Dừng retry tự động:** lưu mã lỗi, tên index, thời điểm, phiên bản migration và nguyên nhân.
-2. **Đọc catalog:** xác minh `indisvalid` và `indisready`; đồng thời kiểm tra có tác vụ build/reindex nào còn chạy.
-3. **Đánh giá loại index:** unique index đồng thời thất bại có những trường hợp vẫn ảnh hưởng tới việc thực thi tính duy nhất; không tự xem nó là đối tượng “vô hại”.
-4. **Chọn hướng sửa:** với index thường được tạo chưa hợp lệ và không ràng buộc constraint, có thể loại bỏ index invalid bằng thao tác phù hợp rồi tạo lại; một số trường hợp dùng `REINDEX INDEX CONCURRENTLY` theo hỗ trợ của PostgreSQL.
-5. **Chỉ coi thành công sau readback:** index phải hợp lệ, kế hoạch truy vấn đã kiểm tra và không còn tác động ngoài dự kiến.
+1. **Halt auto-retries:** record error code, index name, timestamp, migration version, and root cause.
+2. **Read catalog:** check `indisvalid` and `indisready`; also check if any build/reindex task is still running.
+3. **Check index type:** a failed concurrent unique index can in some cases still affect uniqueness checks; do not assume it is "harmless".
+4. **Pick fix path:** for a non-constraint invalid regular index, remove the invalid index cleanly and recreate it; some situations use `REINDEX INDEX CONCURRENTLY` per PostgreSQL version support.
+5. **Declare success only after readback:** index must be valid, query plans checked, and no unexpected impacts remaining.
 
-Ví dụ, khi đã xác minh index invalid **không** là phần bắt buộc của một ràng buộc và đã bảo đảm không có build đang chạy:
+For example, once verified that the invalid index is **not** backing a required constraint and no build is still active:
 
 ```sql
--- Không chạy trong explicit transaction block.
+-- Do not run inside an explicit transaction block.
 DROP INDEX CONCURRENTLY IF EXISTS idx_orders_tenant_status_recent;
 
--- Sau đó chạy lại CREATE INDEX CONCURRENTLY theo migration đã sửa.
+-- Then rerun CREATE INDEX CONCURRENTLY via the corrected migration.
 ```
 
-Không dùng `CREATE INDEX CONCURRENTLY IF NOT EXISTS` như một dấu hiệu “migration đã hoàn tất”: nếu một index **cùng tên** còn tồn tại nhưng **INVALID**, điều kiện `IF NOT EXISTS` có thể bỏ qua việc tạo mà không làm index sẵn sàng cho query. Tương tự, cùng tên không đồng nghĩa cùng định nghĩa, cùng cột INCLUDE hay cùng predicate.
+Never use `CREATE INDEX CONCURRENTLY IF NOT EXISTS` as proof "the migration finished": if an index of **the same name** exists yet is **INVALID**, `IF NOT EXISTS` skips creation without making the index usable for queries. Likewise, matching names do not prove matching definitions, `INCLUDE` columns, or predicates.
 
-**Lưu ý về rollback:** câu `DROP INDEX CONCURRENTLY` của PostgreSQL không được chạy trong transaction block, không hỗ trợ `CASCADE`, và không được dùng tùy tiện với index đang hỗ trợ một constraint mà DB quản lý. Với những ràng buộc đó, cần quy trình thay đổi constraint riêng, không “drop thử” ở production.
+**Rollback note:** PostgreSQL's `DROP INDEX CONCURRENTLY` cannot run inside a transaction block, does not support `CASCADE`, and must not be run casually on an index backing a DB-managed constraint. Those constraints require dedicated constraint-modification procedures, not "test drops" in production.
 
-## 6. Unique index: migration còn là bài toán làm sạch dữ liệu
+## 6. Unique Indexes: Migration Is Also a Data-Cleaning Problem
 
-Thêm một unique index có thể thất bại nếu **dữ liệu cũ đang vi phạm quy tắc**. Ví dụ yêu cầu mỗi tenant chỉ có một địa chỉ email (sau khi chuẩn hóa chữ hoa/chữ thường):
+Adding a unique index fails if **existing data violates the rule**. For example, requiring each tenant to have only one email address (case-normalized):
 
 ```sql
--- Giả sử bảng customers có tenant_id, email.
+-- Assuming customers has tenant_id, email.
 SELECT tenant_id, lower(email) AS normalized_email, COUNT(*) AS duplicates
 FROM customers
 WHERE email IS NOT NULL
@@ -212,14 +212,14 @@ GROUP BY tenant_id, lower(email)
 HAVING COUNT(*) > 1;
 ```
 
-Trước khi tạo unique index:
+Before creating a unique index:
 
-- Xác định **quy tắc null**, cách chuẩn hóa email, collation/case sensitivity và dữ liệu cũ cần xử lý. Nhiều DB cho phép nhiều NULL trong unique index mặc định; yêu cầu “mỗi tenant phải có email” còn cần ràng buộc riêng.
-- Dọn dữ liệu lỗi bằng một quy trình có audit, tránh tự xóa tài khoản chỉ để làm index build thành công.
-- Triển khai hoặc chuẩn bị đường ghi Java mới sao cho **không tiếp tục tạo bản ghi trùng** trong khi cleanup/build; kiểm tra trùng bằng SELECT ở ứng dụng một mình vẫn có race.
-- Dự trù việc xây index đồng thời có thể thất bại vì có duplicate đang tồn tại hoặc xuất hiện trong lúc build.
+- Define **null rules**, email normalization, collation/case sensitivity, and legacy rows needing cleanup. Many DBs allow multiple `NULL`s in a default unique index; requiring "every tenant has an email" needs a separate constraint.
+- Clean bad data via an audited process; avoid deleting accounts automatically just to make index builds succeed.
+- Deploy or prepare new Java write paths so **no new duplicates are created** during cleanup/build; application-only `SELECT`-then-insert checks still race.
+- Expect concurrent index builds to fail if duplicates already exist or arrive mid-build.
 
-Một index biểu thức PostgreSQL có thể hỗ trợ chuẩn hóa:
+A PostgreSQL expression index can support normalization:
 
 ```sql
 CREATE UNIQUE INDEX CONCURRENTLY ux_customers_tenant_email_ci
@@ -227,13 +227,13 @@ ON customers (tenant_id, lower(email))
 WHERE email IS NOT NULL;
 ```
 
-Ví dụ này chọn **partial unique expression index** để áp dụng quy tắc cho email không null. Đây là một *unique index* bảo vệ dữ liệu, nhưng không phải index nào cũng có thể trực tiếp chuyển thành constraint bảng bằng `ALTER TABLE ... ADD CONSTRAINT ... USING INDEX`; PostgreSQL có các giới hạn với index biểu thức/partial. Không giả định hai cú pháp tương đương trong mọi trường hợp.
+This example uses a **partial unique expression index** to enforce the rule on non-null emails. It is a *unique index* protecting data, yet not every index can convert directly into a table constraint via `ALTER TABLE ... ADD CONSTRAINT ... USING INDEX`; PostgreSQL has restrictions on expression/partial indexes. Do not assume the two syntaxes are interchangeable in all cases.
 
-**Nguy cơ đáng chú ý:** trong quá trình `CREATE UNIQUE INDEX CONCURRENTLY`, PostgreSQL có thể bắt đầu áp dụng kiểm tra duy nhất trước khi index trở thành hợp lệ. Nếu build thất bại và để lại index invalid, một số trường hợp index vẫn ảnh hưởng các thao tác ghi. Vì vậy cần chuẩn bị đường khôi phục và phối hợp đội vận hành, không chỉ xem đây là lỗi hiệu năng.
+**Notable hazard:** during `CREATE UNIQUE INDEX CONCURRENTLY`, PostgreSQL may begin enforcing uniqueness before the index becomes valid. If the build fails and leaves an invalid index, it can still impact writes in certain scenarios. Prepare recovery paths and coordinate with operations rather than treating this purely as a performance error.
 
-## 7. Chỉ mục partial, expression và kế hoạch truy vấn Java
+## 7. Partial Indexes, Expression Indexes, and Java Query Plans
 
-Với bảng `orders`, nếu đa số truy vấn quan tâm riêng `status='PAID'`, có thể cân nhắc index nhỏ hơn:
+On `orders`, if most queries specifically target `status='PAID'`, consider a smaller index:
 
 ```sql
 CREATE INDEX CONCURRENTLY idx_orders_paid_by_tenant
@@ -242,16 +242,16 @@ INCLUDE (total_amount, version)
 WHERE status = 'PAID';
 ```
 
-Index này lưu các hàng đáp ứng predicate. Nó có thể tiết kiệm dung lượng nếu `PAID` chỉ là một phần nhỏ bảng và query luôn lọc đúng trạng thái ấy. Tuy nhiên:
+This index stores only rows matching the predicate. It saves space when `PAID` is a small fraction of the table and queries consistently filter for that status. However:
 
-- PostgreSQL chỉ dùng partial index khi planner có thể chứng minh điều kiện truy vấn **hàm ý predicate** của index.
-- Một query dùng `WHERE status = ?` có thể không dùng partial index ở **generic prepared plan** vì planner không biết giá trị bind ở lúc lập kế hoạch tổng quát; có thể có khác biệt giữa custom/generic plan.
-- Nếu use case cần `PENDING` hoặc các trạng thái khác, index partial trên `PAID` không giúp trực tiếp.
-- Khi điều kiện trạng thái thay đổi, các hàng có thể phải được thêm/xóa khỏi partial index, vẫn phát sinh write cost.
+- PostgreSQL uses a partial index only when the planner can prove the query condition **implies the index predicate**.
+- A query using `WHERE status = ?` may miss a partial index in a **generic prepared plan** because the planner lacks the bind value when building the generic plan; custom vs. generic plans can behave differently.
+- If use cases need `PENDING` or other statuses, a partial index on `PAID` does not directly help.
+- When status transitions occur, rows may have to be inserted into or deleted from the partial index, still incurring write costs.
 
-Không hardcode trạng thái hoặc nối SQL từ HTTP một cách tùy tiện chỉ để ép planner dùng index. Query shape phải phản ánh use case có quyền truy cập và semantics nghiệp vụ rõ. Trong migration, kiểm thử **đúng PreparedStatement và distribution tham số** của Java, không chỉ thử một SQL hằng với literal.
+Never hardcode statuses or concatenate SQL from HTTP inputs arbitrarily just to force planner index usage. Query shapes must reflect proper access control and clear business semantics. During migrations, test the **exact Java `PreparedStatement` and parameter distributions**, not only constant-literal SQL.
 
-Ví dụ JDBC đọc danh sách đơn đã thanh toán, với query shape phù hợp cho cả index tổng quát lẫn partial index:
+Example JDBC reader fetching paid orders, with a query shape suitable for both general and partial indexes:
 
 ```java
 import javax.sql.DataSource;
@@ -278,7 +278,7 @@ public final class PaidOrderReader {
     public List<PaidOrder> latest(long tenantId, int limit)
             throws SQLException {
         if (limit < 1 || limit > 100) {
-            throw new IllegalArgumentException("limit phải nằm trong 1..100");
+            throw new IllegalArgumentException("limit must be within 1..100");
         }
 
         String sql = """
@@ -294,7 +294,7 @@ public final class PaidOrderReader {
              PreparedStatement ps = connection.prepareStatement(sql)) {
             ps.setLong(1, tenantId);
             ps.setInt(2, limit);
-            ps.setQueryTimeout(5); // giây; hành vi hủy tùy JDBC driver
+            ps.setQueryTimeout(5); // seconds; cancellation behavior depends on JDBC driver
 
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
@@ -311,70 +311,70 @@ public final class PaidOrderReader {
 }
 ```
 
-Service trả DTO hoàn chỉnh và trả connection về pool khi rời `try-with-resources`. Nó không được **mặc định dựa vào sự tồn tại của index để bảo đảm thời gian chạy**: query timeout chỉ giới hạn chờ thực thi theo hỗ trợ driver, không tự tạo phương án fallback an toàn hoặc tránh pool exhaustion. Khi migration đổi index, theo dõi query latency và timeouts từ **cùng code path** trước/sau thay đổi.
+The service returns complete DTOs and returns the connection to the pool when exiting `try-with-resources`. It must not **blindly assume an index exists to guarantee runtime**: query timeouts only bound execution wait as supported by the driver and do not automatically provide safe fallbacks or prevent pool exhaustion. When migrating indexes, track query latency and timeouts on **the same code path** before/after the change.
 
-## 8. Expand–migrate–contract cho chỉ mục
+## 8. Expand–Migrate–Contract for Indexes
 
-Một rollout an toàn cho bảng lớn thường chia thành các pha. Với ví dụ thêm `idx_orders_tenant_status_recent`:
+A safe rollout on large tables usually splits into phases. For adding `idx_orders_tenant_status_recent`:
 
 ```text
-Pha 0: Đo baseline + xác định query/DDL
+Phase 0: Measure baseline + identify queries/DDL
    |
    v
-Pha 1: Expand
-        CREATE INDEX CONCURRENTLY (không transaction block)
-        Kiểm tra index VALID và kích thước/lag
+Phase 1: Expand
+        CREATE INDEX CONCURRENTLY (outside transaction block)
+        Verify VALID index and size/lag
    |
    v
-Pha 2: Rollout ứng dụng
-        Query mới sử dụng schema tương thích cũ/mới
-        Đo plan, p95/p99, write overhead, lock wait
+Phase 2: Application rollout
+        New queries use old/new compatible schema
+        Measure plans, p95/p99, write overhead, lock waits
    |
    v
-Pha 3: Contract
-        Chỉ khi đã chứng minh index cũ không cần thiết:
-        DROP INDEX CONCURRENTLY index_cu
+Phase 3: Contract
+        Only once old index is proven unneeded:
+        DROP INDEX CONCURRENTLY old_index
    |
    v
-Pha 4: Theo dõi và đóng migration
-        Kiểm tra lỗi, ghi nhận rollback/runbook
+Phase 4: Monitor and close migration
+        Check errors, document rollback/runbook
 ```
 
-Lý do chia pha: trong triển khai rolling deployment, phiên bản ứng dụng cũ và mới có thể cùng chạy. Một index mới **không bắt buộc** phải thay đổi API Java; vì vậy có thể tạo trước, đo tác động ghi, rồi chuyển query sau. Ngược lại, nếu index cũ phục vụ câu SQL từ một phiên bản ứng dụng vẫn hoạt động, xóa nó quá sớm có thể gây suy giảm hiệu năng mà không cần schema lỗi.
+Why split phases? During rolling deployments, old and new application versions run concurrently. A new index **does not require** changing the Java API, so it can be built first, its write overhead measured, and queries switched afterward. Conversely, if an old index serves SQL from a still-running app version, dropping it prematurely causes performance degradation without even throwing schema errors.
 
-### Backward compatibility và rollback
+### Backward Compatibility and Rollback
 
-Đối với index tối ưu hiệu năng, **rollback ứng dụng** thường đơn giản hơn **rollback toàn bộ DDL**: code cũ vẫn có thể chạy khi index mới còn tồn tại. Thường không cần vội xóa index mới ngay khi rollback code nếu quá trình xóa làm tăng rủi ro vận hành; có thể lên lịch dọn sau khi kiểm soát sự cố.
+For performance indexes, **application rollback** is usually simpler than **full DDL rollback**: old code can still run while the new index exists. Avoid rushing to drop a new index right when rolling back code if dropping increases operational risk; schedule cleanup after stabilizing the incident.
 
-Đối với **unique index** hoặc constraint mới, rollback có thể **không chỉ là xóa index**: quy tắc dữ liệu có thể đã được áp dụng, dữ liệu không còn giống trước và các writer phụ thuộc quy tắc mới. Cần xem đây là migration bất biến nghiệp vụ, có kịch bản thay đổi ngược có phê duyệt riêng.
+For **unique indexes** or new constraints, rollback may **not just mean dropping the index**: data rules may have been enforced, data may differ from before, and writers may depend on the new rule. Treat it as a business-invariant migration requiring its own approved reverse-change scenario.
 
-Một migration tạo index concurrent thường không có atomic rollback DDL như migration SQL trong transaction. Nên có một **rollback/repair runbook** tách biệt: cách nhận biết index invalid, điều kiện khi được drop/rebuild, metric nào cần kiểm tra, ai quyết định cắt chuyển.
+A migration creating an index concurrently lacks atomic DDL rollback like a transactional SQL migration. Maintain a separate **rollback/repair runbook**: how to identify invalid indexes, criteria to drop/rebuild, which metrics to check, and who decides cutover.
 
-## 9. Bỏ index cũ: chỉ sau khi chứng minh an toàn
+## 9. Dropping Old Indexes: Only After Proving Safe
 
-Trước khi bỏ index, cần kiểm tra:
+Before dropping an index, check:
 
-1. Nó có phục vụ **PRIMARY KEY, UNIQUE, EXCLUDE** hoặc ràng buộc thiết yếu khác không? Index do constraint sở hữu không được loại bỏ tùy tiện.
-2. Có code, batch, job hoặc truy vấn hiếm chạy theo lịch tháng/quý cần index không?
-3. Query plan mới có dùng index thay thế hay chuyển sang scan/sort tốn kém?
-4. Chỉ số write amplification, disk và thời gian migration có thực sự cải thiện sau khi bỏ không?
-5. Có kế hoạch phục hồi nếu query chậm và quy trình tạo lại index phù hợp với bảng đang có ghi không?
+1. Does it back **`PRIMARY KEY`, `UNIQUE`, `EXCLUDE`**, or another essential constraint? Constraint-owned indexes cannot be dropped arbitrarily.
+2. Does any code, batch, job, or rare monthly/quarterly query need the index?
+3. Will the new query plan use a replacement index or fall back to an expensive scan/sort?
+4. Do write amplification, disk space, and migration times genuinely improve after removal?
+5. Is there a recovery plan if queries degrade, including an index-recreation procedure suited to live write traffic?
 
-Đối với index thông thường không thuộc constraint trong PostgreSQL:
+For a regular non-constraint index in PostgreSQL:
 
 ```sql
--- Chỉ chạy khi đã đánh giá các điều kiện an toàn.
--- Không nằm trong explicit transaction block.
+-- Run only after evaluating safety conditions.
+-- Must not be inside an explicit transaction block.
 DROP INDEX CONCURRENTLY IF EXISTS public.idx_orders_status_legacy;
 ```
 
-Tên `idx_orders_status_legacy` là **ví dụ giả định**, không phải index đã được tạo ở phần trước. Không chạy nếu index đó không thuộc phạm vi được phê duyệt. `IF EXISTS` chỉ giúp tránh lỗi tên không tồn tại; nó không xác nhận index đã đúng loại hoặc an toàn để xóa.
+The name `idx_orders_status_legacy` is a **hypothetical example**, not an index created earlier. Do not execute it if that index is outside approved scope. `IF EXISTS` only avoids errors if the name is missing; it does not confirm the index is the right type or safe to drop.
 
-Một khi index đã bị drop, planner có thể đổi kế hoạch ngay. Cần theo dõi sau migration và có phương án **recreate concurrent**; đừng giả định khôi phục một index rất lớn sẽ tức thời hoặc miễn phí.
+Once dropped, the planner can switch plans immediately. Monitor post-migration and keep a **concurrent recreate** plan ready; never assume rebuilding a massive index is instant or free.
 
-## 10. Lock, I/O, WAL và replication lag: giám sát khi chạy
+## 10. Locks, I/O, WAL, and Replication Lag: Runtime Monitoring
 
-PostgreSQL có thể cho quan sát tiến độ tạo index:
+PostgreSQL exposes index-build progress:
 
 ```sql
 SELECT pid, datname, relid::regclass AS table_name,
@@ -383,9 +383,9 @@ SELECT pid, datname, relid::regclass AS table_name,
 FROM pg_stat_progress_create_index;
 ```
 
-`phase` có thể cho biết đang build hay đang chờ những transaction/snapshot khác. Các bộ đếm tiến độ phản ánh **pha hiện hành**, không phải dự báo thời gian kết thúc tuyệt đối. Đừng lấy `blocks_done / blocks_total` làm một % hoàn thành toàn bộ migration nếu có nhiều pha với cách đếm khác nhau.
+`phase` shows whether it is building or waiting on other transactions/snapshots. Progress counters reflect the **current phase**, not an absolute completion forecast. Do not treat `blocks_done / blocks_total` as overall migration percentage across multiple differently counted phases.
 
-Có thể quan sát các phiên đang chờ khóa:
+Inspect sessions waiting on locks:
 
 ```sql
 SELECT pid, state, wait_event_type, wait_event,
@@ -395,105 +395,107 @@ FROM pg_stat_activity
 WHERE wait_event_type = 'Lock';
 ```
 
-Việc xem query của session khác phụ thuộc quyền DB; đoạn SQL trên cũng có nguy cơ hiển thị dữ liệu nhạy cảm nếu ứng dụng nối literal vào câu truy vấn — nên hạn chế quyền và cẩn trọng khi log/copy kết quả.
+Viewing queries from other sessions depends on DB privileges; the SQL above can also expose sensitive data if apps inline literals into queries—restrict permissions and handle logged/copied output carefully.
 
-Trong quá trình build cần quan sát:
+During builds, monitor:
 
-| Tín hiệu | Nguy cơ gợi ý | Hành động |
+| Signal | Potential Risk | Action |
 | --- | --- | --- |
-| DDL chờ lock lâu | Transaction khác đang giữ khóa, migration khác xung đột | Xác định blocker; không kill bừa transaction nghiệp vụ |
-| CPU/I/O của primary tăng mạnh | Index build tranh chấp với truy vấn ứng dụng | Hạ concurrency, chọn khung giờ hoặc tạm dừng theo kế hoạch |
-| WAL rate và replica lag tăng | Replica không theo kịp thay đổi trong lúc build/ghi | Theo dõi giới hạn disk, băng thông, RPO/read freshness |
-| Query p95/p99 tăng | Planner đổi kế hoạch hoặc hệ thống thiếu I/O | So plan trước/sau và kiểm tra load/locks |
-| Dung lượng disk giảm nhanh | Tạo index/sort/log tiêu thụ thêm dung lượng | Có ngưỡng dừng và kế hoạch mở rộng/dọn an toàn |
-| Ghi chậm hoặc deadlock tăng | Thêm index tăng chi phí DML/lock contention | So sánh tần suất và phân tích transaction, không chỉ đổ cho index |
-| Build dừng giữa chừng, index INVALID | Lỗi/hủy DDL concurrent | Kiểm tra catalog và repair, không đánh dấu hoàn tất |
+| DDL waiting long on locks | Another transaction holds locks, or conflicting migration | Identify blocker; never blindly kill business transactions |
+| Primary CPU/I/O spikes | Index build competes with app queries | Lower concurrency, pick off-peak window, or pause per plan |
+| WAL rate and replica lag rise | Replicas fall behind build/write changes | Watch disk limits, bandwidth, RPO/read freshness |
+| Query p95/p99 climbs | Planner changed plan or system lacks I/O | Compare plans before/after and inspect load/locks |
+| Free disk shrinks rapidly | Index build/sort/WAL consumes space | Define stop thresholds and safe expansion/cleanup plans |
+| Slow writes or more deadlocks | Extra index raises DML cost/lock contention | Compare rates and analyze transactions rather than blaming index alone |
+| Build aborts mid-way, index `INVALID` | Concurrent DDL error/cancellation | Inspect catalog and repair; never mark complete |
 
-**Không có một con số “tạo index an toàn dưới X giây” cho mọi bảng.** Dung lượng, IOPS, transaction kéo dài, checkpoint, thống kê, replication và workload quyết định thời gian/cửa sổ rủi ro. Chạy thử trên bản sao dữ liệu đại diện và xác định SLO/ngưỡng dừng thực tế.
+**There is no universal "building an index is safe under X seconds" rule for all tables.** Size, IOPS, long transactions, checkpoints, statistics, replication, and workloads dictate duration and risk windows. Benchmark on representative data copies and set realistic SLOs/stop thresholds.
 
-## 11. Khác biệt giữa các DB và trách nhiệm của ứng dụng Java
+## 11. Differences Across DBs and Java Application Responsibilities
 
-| Hệ quản trị | Đặc điểm cần xác minh trước migration index |
+| DBMS | Details to Verify Before Index Migration |
 | --- | --- |
-| **PostgreSQL** | `CREATE/DROP INDEX CONCURRENTLY` có quy tắc không chạy trong transaction block; build lỗi có thể để lại index invalid; xem tiến độ và catalog |
-| **MySQL/InnoDB** | `ALTER TABLE ... ADD INDEX` có các lựa chọn `ALGORITHM`/`LOCK` tùy phiên bản và loại DDL; “online DDL” vẫn có metadata lock và một số giới hạn |
-| **SQL Server** | Tùy phiên bản/edition/loại index, có tính năng tạo/rebuild online, resumable và các giới hạn; phải xem khả năng hỗ trợ thực tế |
-| **Oracle** | Có cơ chế xây/rebuild index online tùy loại và phiên bản; việc chờ/khóa và hỗ trợ cú pháp cần xác minh |
-| **SQLite** | Thay đổi schema/index liên quan cơ chế khóa và journal/WAL; không suy từ `CONCURRENTLY` của PostgreSQL |
+| **PostgreSQL** | `CREATE/DROP INDEX CONCURRENTLY` cannot run in transaction blocks; failed builds can leave invalid indexes; inspect progress and catalogs |
+| **MySQL/InnoDB** | `ALTER TABLE ... ADD INDEX` offers `ALGORITHM`/`LOCK` options depending on version and DDL type; "online DDL" still uses metadata locks and has limits |
+| **SQL Server** | Depending on version/edition/index type, supports online create/rebuild, resumable operations, and limits; verify exact support |
+| **Oracle** | Provides online index build/rebuild mechanisms depending on type and version; verify lock waiting and syntax support |
+| **SQLite** | Schema/index changes tie into locking and journal/WAL modes; do not extrapolate from PostgreSQL `CONCURRENTLY` |
 
-Trong Java:
+In Java:
 
-- **JDBC/JdbcTemplate:** SQL ghi rõ trong code có thể được thay đổi độc lập với index; dùng `PreparedStatement` và kiểm tra query plan của pattern bind thật.
-- **MyBatis/jOOQ:** mapper SQL hoặc mã sinh schema cần khớp migration; không chỉ deploy index rồi để mapper tạo query có thứ tự/điều kiện khác.
-- **JPA/Hibernate:** query JPQL, `@Index`, `@Table` và auto schema generation là những cơ chế khác nhau. Annotation khai báo index không bảo đảm một build online an toàn ở production. Nên quản lý DDL có kế hoạch bằng Flyway/Liquibase hoặc quy trình được phê duyệt, tránh auto-update schema không kiểm soát.
-- **Connection pool/transaction:** migration DDL có thể làm query chờ; các request giữ connection lâu khi chờ DB dễ gây pool exhaustion. Giới hạn transaction duration và cấu hình timeout rõ ràng.
-- **Rolling deployment:** giữ khả năng tương thích giữa các phiên bản ứng dụng trong pha expand/contract, tránh phụ thuộc vào một index chưa hoàn tất.
+- **JDBC/JdbcTemplate:** SQL written explicitly in code can change independently of indexes; use `PreparedStatement` and test query plans with real bind distributions.
+- **MyBatis/jOOQ:** SQL mappers or generated schemas must align with migrations; do not deploy an index while mappers emit queries with different column orders or predicates.
+- **JPA/Hibernate:** JPQL queries, `@Index`, `@Table`, and auto schema generation are separate mechanisms. Index annotations do not ensure safe online builds in production. Manage DDL intentionally via Flyway/Liquibase or approved workflows instead of uncontrolled schema auto-updates.
+- **Connection pools/transactions:** migration DDL can stall queries; requests holding connections while waiting on DB easily cause pool exhaustion. Bound transaction durations and configure timeouts explicitly.
+- **Rolling deployments:** maintain compatibility across app versions during expand/contract, avoiding dependencies on an unfinished index.
 
-Một index là **chi tiết vật lý của database**, không nên rò rỉ thành giả định “endpoint này luôn có index X nên không cần pagination”. Application boundary phải vẫn có giới hạn số hàng, quyền truy cập và xử lý timeout khi plan thay đổi.
+An index is a **physical database detail** and should not leak into assumptions like "this endpoint always has index X so pagination isn't needed". Application boundaries must still enforce row limits, authorization, and timeout handling if query plans shift.
 
-## 12. Runbook mẫu cho migration trên bảng đang hoạt động
+## 12. Sample Runbook for Migrating an Active Table
 
-| Giai đoạn | Việc cần làm | Điều kiện vượt qua |
+| Stage | Tasks | Pass Criteria |
 | --- | --- | --- |
-| **Trước rollout** | Lấy baseline, kiểm tra index trùng/ràng buộc, estimate disk/IO, kiểm thử ở staging | Đã có query plan, ngưỡng dừng và người chịu trách nhiệm |
-| **Chuẩn bị** | Xác nhận backup/restore, phiên bản migration tool, non-transactional DDL, timeout | Có phương án khôi phục riêng cho index invalid |
-| **Build** | Chạy `CREATE INDEX CONCURRENTLY` có điều phối một owner, quan sát lock/progress | Không vi phạm SLO và resource guardrails |
-| **Verify** | Xem `indisvalid`, size, plan, latency, WAL/replica lag | Index tồn tại **và** valid; hành vi truy vấn đúng |
-| **App rollout** | Deploy query/version mới theo canary/rolling, theo dõi read/write workload | p95/p99/errored requests và write overhead trong ngưỡng |
-| **Contract** | Đối soát mọi consumer rồi drop index cũ nếu an toàn | Không còn đường truy vấn cần index cũ |
-| **Hậu kiểm** | Giám sát thêm một chu kỳ hoạt động, ghi lại quyết định và chi phí | Có số liệu, tài liệu sửa/rollback và owner vận hành |
+| **Pre-rollout** | Gather baseline, check duplicate/constraint indexes, estimate disk/IO, test in staging | Query plans, stop thresholds, and owner established |
+| **Preparation** | Confirm backups/restore, migration tool version, non-transactional DDL, timeouts | Dedicated recovery path ready for invalid indexes |
+| **Build** | Run `CREATE INDEX CONCURRENTLY` with a single coordinator, watch locks/progress | No SLO breaches or resource guardrail violations |
+| **Verify** | Inspect `indisvalid`, size, plans, latency, WAL/replica lag | Index exists **and** is valid; query behavior matches |
+| **App rollout** | Deploy new queries/versions via canary/rolling, watch read/write workloads | p95/p99, error rates, and write overhead within limits |
+| **Contract** | Audit all consumers then drop old index if safe | Zero remaining paths needing the old index |
+| **Post-check** | Monitor an extra operational cycle, document decisions and costs | Metrics, fix/rollback docs, and operational owner recorded |
 
-Một **dấu hiệu thành công kỹ thuật** là công cụ migration báo hoàn tất. Một **dấu hiệu thành công vận hành** là: query đạt yêu cầu, dữ liệu không bị hỏng, write throughput không giảm quá ngưỡng, replica theo kịp và ứng dụng không tăng timeout. Cần cả hai.
+A **technical success signal** is the migration tool reporting completion. An **operational success signal** is: queries meet requirements, data is uncorrupted, write throughput remains within budget, replicas keep up, and app timeouts do not rise. Both are required.
 
-## 13. Bài tập và tình huống
+## 13. Exercises and Scenarios
 
-### Bài tập 1: chọn cách xây index
+### Exercise 1: Choosing How to Build an Index
 
-Một bảng có 80 triệu hàng, ứng dụng vẫn ghi liên tục. Developer định dùng `CREATE INDEX idx_x ON orders(tenant_id, created_at);` trong migration PostgreSQL mặc định có transaction.
+A table has 80 million rows and continuous writes. A developer plans `CREATE INDEX idx_x ON orders(tenant_id, created_at);` in a default transactional PostgreSQL migration.
 
-**Câu hỏi:** nguy cơ chính và cách tiếp cận phù hợp hơn là gì?
+**Question:** What is the main risk and a better approach?
 
-**Đáp án:** cách tạo thông thường có thể chặn ghi trong thời gian build; với bảng nóng cần đánh giá `CREATE INDEX CONCURRENTLY`, tách migration khỏi transaction block, dự trù I/O/WAL/disk và theo dõi lock/tiến độ. `CONCURRENTLY` không đồng nghĩa bằng không thời gian chờ.
+**Answer:** Regular creation can block writes for the entire build duration; on hot tables evaluate `CREATE INDEX CONCURRENTLY`, move the migration outside a transaction block, budget I/O/WAL/disk, and monitor locks/progress. `CONCURRENTLY` does not mean zero wait time.
 
-### Bài tập 2: tên index tồn tại nhưng query vẫn chậm
+### Exercise 2: Index Name Exists Yet Queries Stay Slow
 
-Migration chạy `CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_orders_tenant_status_recent ...` rồi log ghi “OK”. Catalog lại báo `indisvalid=false`.
+A migration ran `CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_orders_tenant_status_recent ...` and logged `"OK"`. Yet the catalog shows `indisvalid=false`.
 
-**Câu hỏi:** có thể coi hoàn thành không?
+**Question:** Can this be considered complete?
 
-**Đáp án:** không. Tên index tồn tại không bảo đảm index hợp lệ; câu `IF NOT EXISTS` có thể bỏ qua index invalid cũ. Phải điều tra build cũ, xác định cách cleanup/reindex, chạy lại phù hợp và verify cả catalog lẫn query plan.
+**Answer:** No. Name existence does not guarantee validity; `IF NOT EXISTS` can skip an existing invalid index. Investigate the prior build, clean up/reindex properly, rerun cleanly, and verify both catalog and query plans.
 
-### Bài tập 3: partial index không được dùng
+### Exercise 3: Partial Index Not Used
 
-Index `WHERE status='PAID'` đã có, nhưng một `PreparedStatement` Java dùng `WHERE status=?` với bind `PAID` vẫn chọn sequential scan trong một số lần chạy.
+An index `WHERE status='PAID'` exists, yet a Java `PreparedStatement` using `WHERE status=?` bound to `PAID` chooses a sequential scan in some runs.
 
-**Câu hỏi:** đây chắc chắn là lỗi DB không?
+**Question:** Is this definitely a DB bug?
 
-**Đáp án:** chưa chắc. Generic plan có thể không chứng minh predicate của partial index từ placeholder; ngoài ra thống kê, tỷ lệ hàng lọc và chi phí cũng quyết định plan. Đo query thật, kiểm tra custom/generic plan và cân nhắc SQL use case riêng hoặc index tổng quát khi hợp lý.
+**Answer:** Not necessarily. Generic plans cannot prove the partial index predicate from a placeholder; statistics, row selectivity, and costs also drive plans. Measure real queries, inspect custom vs. generic plans, and consider dedicated use-case SQL or a general index when appropriate.
 
-### Bài tập 4: thêm uniqueness trên dữ liệu cũ
+### Exercise 4: Adding Uniqueness on Legacy Data
 
-Hệ thống muốn unique trên `(tenant_id, lower(email))` nhưng truy vấn kiểm tra thấy nhiều email trùng trong cùng tenant.
+The system wants uniqueness on `(tenant_id, lower(email))`, yet check queries reveal duplicate emails within the same tenant.
 
-**Câu hỏi:** có nên cứ chạy `CREATE UNIQUE INDEX CONCURRENTLY` rồi để DB tự xử lý?
+**Question:** Should you just run `CREATE UNIQUE INDEX CONCURRENTLY` and let the DB handle it?
 
-**Đáp án:** không. Cần làm sạch dữ liệu theo chính sách nghiệp vụ và ngăn writer tiếp tục tạo trùng, sau đó xây index và kiểm tra kết quả. Một build unique concurrent lỗi còn có thể để lại index invalid ảnh hưởng ghi; phải có runbook xử lý.
+**Answer:** No. Clean data under business policy and prevent writers from creating new duplicates first, then build and verify the index. A failed concurrent unique build can also leave an invalid index affecting writes; prepare a remediation runbook.
 
-### Bài tập 5: xóa index cũ
+### Exercise 5: Dropping an Old Index
 
-Sau khi thêm index composite, `pg_stat_user_indexes.idx_scan` cho index cũ đang bằng 0 trong một ngày. Có thể xóa ngay không?
+After adding a composite index, `pg_stat_user_indexes.idx_scan` for the old index reads 0 for one day. Can it be dropped immediately?
 
-**Đáp án:** chưa. Có thể là index phục vụ constraint, chỉ có workload chạy hằng tuần hoặc thống kê bị reset; cần xem query plan, phụ thuộc ứng dụng và khoảng đo đủ dài. Chỉ drop khi có phương án phục hồi và giám sát sau xóa.
+**Question:** Can it be dropped immediately?
 
-### Checklist trước khi đánh dấu migration thành công
+**Answer:** Not yet. It might back a constraint, serve weekly jobs, or stats might have been reset; inspect query plans, app dependencies, and observe over an adequate window. Drop only with a recovery plan and post-drop monitoring.
 
-- Chỉ mục mới phục vụ **query thực tế** hay chỉ do suy đoán? Có đo `EXPLAIN` và latency không?
-- Có xác định DDL lock behavior, transaction boundary, timeout, kích thước disk/WAL và replication lag chưa?
-- Nếu dùng `CONCURRENTLY`, migration tool có thực sự chạy **ngoài transaction block** không?
-- Đã kiểm tra index **VALID**, đúng định nghĩa, không bị bỏ qua bởi `IF NOT EXISTS` trên index invalid chưa?
-- Với unique/partial/expression index, đã kiểm chứng dữ liệu cũ, predicate, trạng thái writer và concurrency chưa?
-- Có tính write amplification, maintenance, backup/restore và khả năng canary/rollback khi planner đổi kế hoạch không?
-- Có giữ index cũ đến khi các phiên bản ứng dụng và workload phụ thuộc đã được đối soát không?
-- Có runbook cho build bị hủy, index invalid, lock wait kéo dài và drop/recreate không?
+### Checklist Before Marking the Migration Successful
 
-**Kết luận:** Migration chỉ mục không chỉ là câu `CREATE INDEX` hay `DROP INDEX`. Nó thay đổi cách DB sử dụng CPU, I/O, WAL, khóa và dung lượng trong khi ứng dụng vẫn hoạt động; với unique index, nó còn thay đổi **quy tắc chấp nhận dữ liệu**. Cách tiếp cận an toàn là **đo trước, tạo theo phương thức phù hợp, quan sát khi chạy, xác minh index hợp lệ, rollout dần và chỉ xóa cấu trúc cũ khi đã chứng minh không còn cần thiết**.
+- Does the new index serve **actual queries** rather than guesses? Were `EXPLAIN` and latencies measured?
+- Are DDL lock behavior, transaction boundaries, timeouts, disk/WAL size, and replication lag accounted for?
+- If using `CONCURRENTLY`, did the migration tool truly run **outside a transaction block**?
+- Was the index verified **VALID**, matching its exact definition, and not skipped by `IF NOT EXISTS` over an invalid index?
+- For unique/partial/expression indexes, were legacy data, predicates, writer states, and concurrency verified?
+- Were write amplification, maintenance, backups/restores, and canary/rollback plans considered in case planner choices shift?
+- Was the old index retained until dependent application versions and workloads were audited?
+- Is there a runbook for aborted builds, invalid indexes, prolonged lock waits, and drop/recreate?
+
+**Conclusion:** Index migration is more than a `CREATE INDEX` or `DROP INDEX` statement. It changes how the DB uses CPU, I/O, WAL, locks, and storage while applications keep running; for unique indexes, it also changes **data acceptance rules**. The safe approach is **measure first, build with the right mode, observe execution, verify index validity, roll out gradually, and drop old structures only when proven unnecessary**.

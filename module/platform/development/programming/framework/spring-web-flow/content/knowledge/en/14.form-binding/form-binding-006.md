@@ -1,53 +1,53 @@
-# Checkbox, trường không xuất hiện và giá trị rỗng
+# Checkboxes, Omitted Fields, and Empty Values
 
-Một biểu mẫu HTML nhiều bước thường có checkbox, radio, select và các trường tùy chọn. Khi người dùng gửi form, **trình duyệt không gửi mọi control theo cùng một cách**: checkbox không được chọn thường không xuất hiện trong request; input text để trống lại có thể gửi tham số với giá trị rỗng; control bị disable thường không được gửi; một nhóm checkbox có thể gửi nhiều giá trị cho cùng một tên.
+A multi-step HTML form often includes checkboxes, radio buttons, select boxes, and optional text fields. When a user submits a form, **browsers do not submit every control the same way**: an unchecked checkbox normally sends no parameter; an empty text input may send a parameter with an empty string; a disabled control is usually omitted; a checkbox group may send multiple values under the same name.
 
-Nếu không hiểu các quy tắc này, ứng dụng Spring Web Flow (SWF) có thể giữ lại lựa chọn cũ dù người dùng đã bỏ chọn, xóa nhầm dữ liệu ở bước khác, hoặc báo lỗi required ngoài ý muốn. Bài này giải thích cách trình duyệt tạo request, cách binder của SWF xử lý **field marker**, cách phân biệt tham số thiếu với giá trị rỗng, và cách kiểm thử các trường hợp đó trong flow nhiều bước.
+Without understanding these rules, a Spring Web Flow (SWF) application can retain stale selections after the user unchecks a box, accidentally wipe data from another step, or trigger unexpected required errors. This lesson explains how browsers build requests, how SWF's binder handles **field markers**, how to distinguish missing parameters from empty values, and how to test those cases in a multi-step flow.
 
-Bài thuộc chương **Liên kết biểu mẫu** của module **SPRING_WEB_FLOW**. SWF mô hình hóa hành trình web qua state, event, transition và subflow; binder nối dữ liệu HTTP với model trong từng view-state, validation kiểm tra giá trị sau binding, còn flow scope giữ bản nháp qua các bước. Khi thiết kế checkbox và trường tùy chọn, ta cần đồng bộ hợp đồng giữa HTML, binder, model và validation.
+This lesson belongs to the **Form Binding** chapter of the **SPRING_WEB_FLOW** module. SWF models a web journey through states, events, transitions, and subflows; the binder connects HTTP data to the model in each `view-state`, validation checks values after binding, and `flowScope` holds the draft across steps. When designing checkboxes and optional fields, align the contract across HTML, binder, model, and validation.
 
-## 1. Trình duyệt gửi những control nào?
+## 1. Which Controls Does the Browser Submit?
 
-Một form HTML chỉ gửi các **successful controls**: control có tên, đang được gửi theo form và thỏa quy tắc của trình duyệt. Một số quy tắc quan trọng:
+An HTML form submits only **successful controls**: named controls active in the form that satisfy browser submission rules. Important rules:
 
-- Checkbox được chọn gửi tên và giá trị của nó.
-- Checkbox không được chọn thường **không gửi tham số**.
-- Radio chỉ gửi giá trị của lựa chọn đang được chọn; nếu không có lựa chọn, tham số có thể vắng mặt.
-- Select một lựa chọn thường gửi option được chọn; option có value rỗng gửi một chuỗi rỗng.
-- Select nhiều lựa chọn gửi các giá trị đã chọn; nếu không chọn mục nào, tham số có thể vắng mặt.
-- Input text để trống thường gửi tham số với giá trị rỗng, ví dụ **nickname=**.
-- Control có thuộc tính **disabled** thường không được gửi.
-- Hidden input vẫn được gửi, nhưng giá trị của nó vẫn do client kiểm soát và không đáng tin cậy cho mục đích phân quyền.
+- A checked checkbox sends its name and value.
+- An unchecked checkbox normally **sends no parameter**.
+- A radio group sends only the selected option's value; if none is selected, the parameter may be absent.
+- A single-select sends the chosen option; an option with an empty value sends an empty string.
+- A multi-select sends the selected values; if none are chosen, the parameter may be absent.
+- An empty text input usually sends the parameter with an empty string, such as **nickname=**.
+- A control with the **disabled** attribute is normally not submitted.
+- Hidden inputs are still submitted, yet their values remain client-controlled and untrustworthy for authorization.
 
-Bảng sau minh họa dữ liệu mà server có thể nhận:
+The table below illustrates data the server can receive:
 
-| Control | Trạng thái | Tham số ví dụ |
+| Control | State | Example parameter |
 |---|---|---|
-| Checkbox **newsletter** | Được chọn | **newsletter=true** |
-| Checkbox **newsletter** | Không được chọn | Không có **newsletter** |
-| Text **nickname** | Để trống | **nickname=** |
-| Text **nickname** | Không nằm trong form/request | Không có **nickname** |
-| Radio **deliveryMode** | Chọn **PICKUP** | **deliveryMode=PICKUP** |
-| Radio **deliveryMode** | Chưa chọn | Không có **deliveryMode** |
-| Select **city** | Chọn option rỗng | **city=** |
-| Select nhiều **amenities** | Chọn hai mục | **amenities=POOL&amenities=GYM** |
-| Input **comment** | Bị disable | Không có **comment** |
+| Checkbox **newsletter** | Checked | **newsletter=true** |
+| Checkbox **newsletter** | Unchecked | No **newsletter** parameter |
+| Text **nickname** | Left blank | **nickname=** |
+| Text **nickname** | Not in form/request | No **nickname** parameter |
+| Radio **deliveryMode** | **PICKUP** selected | **deliveryMode=PICKUP** |
+| Radio **deliveryMode** | None selected | No **deliveryMode** parameter |
+| Select **city** | Empty option selected | **city=** |
+| Multi-select **amenities** | Two items chosen | **amenities=POOL&amenities=GYM** |
+| Input **comment** | Disabled | No **comment** parameter |
 
-Điểm dễ nhầm nhất là **không có tham số** và **có tham số nhưng rỗng** là hai request khác nhau:
+The easiest point to confuse is that **no parameter** and **present parameter with empty value** are two distinct requests:
 
 ~~~http
-# Trường nickname hoàn toàn vắng mặt
+# Field nickname completely absent
 _eventId_save=&newsletter=true
 
-# Trường nickname có mặt nhưng rỗng
+# Field nickname present but empty
 _eventId_save=&nickname=&newsletter=true
 ~~~
 
-Trong trường hợp đầu, server không nhận được khóa **nickname**. Trong trường hợp sau, server nhận được khóa nhưng giá trị là chuỗi rỗng. Binder có thể xử lý hai trường hợp khác nhau tùy cấu hình view-state và field marker.
+In the first case, the server receives no **nickname** key. In the second, the server receives the key with an empty string value. The binder can handle these two cases differently depending on `view-state` and field marker configuration.
 
-## 2. Vì sao checkbox không được chọn gây vấn đề?
+## 2. Why Do Unchecked Checkboxes Cause Problems?
 
-Giả sử model của một bản nháp có:
+Suppose a draft model has:
 
 ~~~java
 public class PreferenceDraft {
@@ -72,30 +72,30 @@ public class PreferenceDraft {
 }
 ~~~
 
-Người dùng mở form, checkbox newsletter đang được chọn. Model có **newsletter=true**. Sau đó họ bỏ chọn và nhấn Save.
+The user opens the form with the newsletter checkbox checked. The model has **newsletter=true**. Then they uncheck it and click Save.
 
-Theo quy tắc HTML, checkbox không được chọn không gửi tham số **newsletter**. Nếu request không có dấu hiệu nào cho biết control này đã xuất hiện trên form, binder không thể phân biệt chắc chắn hai tình huống:
+By HTML rules, an unchecked checkbox sends no **newsletter** parameter. Without some signal in the request showing that the control appeared on the form, the binder cannot reliably tell these two situations apart:
 
-1. Người dùng đã bỏ chọn checkbox.
-2. Request hiện tại không chứa field newsletter vì form chỉ gửi một phần dữ liệu.
+1. The user unchecked the checkbox.
+2. The current request does not include the newsletter field because the form sent only partial data.
 
-Nếu binder không cập nhật property, giá trị cũ **true** có thể vẫn còn trong model. Điều này tạo lỗi nghiệp vụ: giao diện cho thấy người dùng đã bỏ chọn nhưng dữ liệu vẫn ghi nhận đã đăng ký.
+If the binder does not update the property, the old **true** value can stay in the model. That causes a business bug: the UI showed the user unchecked the option, yet persisted data still says subscribed.
 
-**Field marker** giải quyết vấn đề này bằng cách gửi thêm một tham số đánh dấu rằng checkbox thuộc form hiện tại, kể cả khi checkbox không được chọn.
+**Field markers** solve this by sending an extra parameter indicating that the checkbox belongs to the current form, even when unchecked.
 
-## 3. Field marker của Spring Web Flow
+## 3. Spring Web Flow Field Markers
 
-Với Spring Web MVC view trong Spring Web Flow 2.5.x, **AbstractMvcView** hỗ trợ một **field marker prefix**. Prefix mặc định là dấu gạch dưới **_**.
+For Spring Web MVC views in Spring Web Flow 2.5.x, **AbstractMvcView** supports a **field marker prefix**. The default prefix is an underscore **_**.
 
-Nếu field có tên **newsletter**, marker tương ứng là:
+If a field is named **newsletter**, its corresponding marker is:
 
 ~~~text
 _newsletter
 ~~~
 
-Binder kiểm tra sự tồn tại của marker; giá trị marker không cần mang ý nghĩa nghiệp vụ. Ví dụ **visible**, **1** hoặc chuỗi rỗng đều có thể dùng làm giá trị đánh dấu, miễn request có tham số marker theo quy ước.
+The binder checks for the marker's presence; the marker value carries no business meaning. For instance, **visible**, **1**, or an empty string can serve as the marker value as long as the request contains the parameter matching the convention.
 
-HTML có thể viết:
+HTML can be written as:
 
 ~~~html
 <form method="post">
@@ -107,27 +107,27 @@ HTML có thể viết:
         <input type="checkbox"
                name="newsletter"
                value="true">
-        Nhận bản tin qua email
+        Receive newsletter by email
     </label>
 
     <button type="submit" name="_eventId_save" value="">
-        Lưu lựa chọn
+        Save preferences
     </button>
 </form>
 ~~~
 
-Hai tình huống:
+Two cases:
 
-| Trạng thái checkbox | Request parameters |
+| Checkbox state | Request parameters |
 |---|---|
-| Được chọn | **_newsletter=visible**, **newsletter=true** |
-| Không được chọn | **_newsletter=visible** |
+| Checked | **_newsletter=visible**, **newsletter=true** |
+| Unchecked | **_newsletter=visible** |
 
-Khi checkbox không được chọn, marker vẫn xuất hiện. Binder nhận ra field **newsletter** đã có mặt trong form nhưng không có giá trị được chọn, rồi **reset property về empty value phù hợp** theo cơ chế binding. Giá trị cụ thể cần được xác minh với kiểu property, conversion và phiên bản đang dùng; không nên giả định mọi kiểu đều nhận cùng một giá trị.
+When the checkbox is unchecked, the marker is still present. The binder recognizes that **newsletter** was rendered on the form with no value chosen, and **resets the property to an appropriate empty value** per the binding mechanism. Verify the exact resulting value against your property type, conversion setup, and SWF version rather than assuming every type gets the same value.
 
-### 3.1. Marker được kiểm tra theo sự tồn tại
+### 3.1. Markers Are Checked by Presence
 
-Marker không phải một cờ bảo mật. SWF kiểm tra tham số marker có tồn tại hay không; giá trị của nó có thể là bất kỳ chuỗi nào.
+Markers are not a security flag. SWF checks whether the marker parameter exists; its value can be any string.
 
 ~~~text
 _newsletter=visible
@@ -135,27 +135,27 @@ _newsletter=1
 _newsletter=
 ~~~
 
-Cả ba đều biểu diễn sự hiện diện của marker. Không dùng nội dung marker để quyết định người dùng có quyền hay đã đồng ý điều khoản.
+All three signify the marker's presence. Never use marker content to decide user permissions or agreement with terms.
 
-### 3.2. Cấu hình prefix
+### 3.2. Configuring the Prefix
 
-Trong API Spring Web Flow 2.5.x, **AbstractMvcView#setFieldMarkerPrefix(...)** cho phép thay đổi prefix. **MvcViewFactoryCreator** cũng cung cấp cấu hình tương ứng cho MVC view factory.
+In the Spring Web Flow 2.5.x API, **AbstractMvcView#setFieldMarkerPrefix(...)** allows changing the prefix. **MvcViewFactoryCreator** also exposes matching configuration for the MVC view factory.
 
-Ví dụ, nếu ứng dụng chọn prefix **__**, field **newsletter** cần marker:
+For example, if an application chooses the prefix **__**, the **newsletter** field needs marker:
 
 ~~~text
 __newsletter
 ~~~
 
-HTML và cấu hình phải dùng cùng prefix. Nếu thay prefix ở server nhưng template vẫn phát **_newsletter**, binder sẽ không nhận diện marker theo quy ước mới.
+HTML and server configuration must use the same prefix. If you change the server prefix while templates still emit **_newsletter**, the binder will fail to recognize markers under the new convention.
 
-Đặt prefix thành **null** sẽ tắt cơ chế kiểm tra field marker. Chỉ làm vậy khi ứng dụng đã có một cách khác để biểu diễn trạng thái bỏ chọn và đã kiểm thử tất cả form có checkbox/select tùy chọn.
+Setting the prefix to **null** disables field marker checking. Only do so when the application uses another mechanism to represent unchecked state and all forms with optional checkboxes/selects have been tested.
 
-## 4. Checkbox đơn và nhóm checkbox
+## 4. Single Checkboxes and Checkbox Groups
 
-### 4.1. Checkbox Boolean
+### 4.1. Boolean Checkboxes
 
-Với một lựa chọn đúng/sai, dùng tên field ổn định và giá trị rõ ràng:
+For a true/false choice, use a stable field name and clear value:
 
 ~~~html
 <input type="hidden" name="_marketingOptIn" value="visible">
@@ -164,11 +164,11 @@ Với một lựa chọn đúng/sai, dùng tên field ổn định và giá tr�
     <input type="checkbox"
            name="marketingOptIn"
            value="true">
-    Tôi đồng ý nhận thông tin tiếp thị
+    I agree to receive marketing information
 </label>
 ~~~
 
-Model có thể dùng **boolean** hoặc **Boolean**:
+The model can use **boolean** or **Boolean**:
 
 ~~~java
 public class ContactPreferences {
@@ -184,13 +184,13 @@ public class ContactPreferences {
 }
 ~~~
 
-Với primitive **boolean**, trạng thái mặc định của Java là **false**. Với wrapper **Boolean**, model có thể biểu diễn cả **null**, **true** và **false**. Việc binder reset về empty value nào còn phụ thuộc loại property và conversion. Nếu nghiệp vụ cần phân biệt “chưa trả lời” với “đã chọn không”, wrapper hoặc enum có thể phù hợp hơn; hãy xác minh bằng test thay vì dựa vào giả định.
+With primitive **boolean**, Java's default is **false**. With wrapper **Boolean**, the model can represent **null**, **true**, and **false**. Which empty value the binder resets to depends on property type and conversion. If domain rules need to distinguish "not yet answered" from "selected no", a wrapper or enum may fit better; verify with tests instead of guessing.
 
-**Không dùng required="true" để bắt người dùng tick checkbox.** Required binding kiểm tra việc có giá trị được bind theo quy tắc của binder; giá trị Boolean **false** vẫn là một giá trị Boolean. Nếu điều kiện nghiệp vụ là người dùng phải đồng ý, hãy kiểm tra rõ **marketingOptIn == true** bằng validator hoặc service.
+**Do not use required="true" to force the user to tick a checkbox.** Required binding checks that a value is bound under binder rules; Boolean **false** is still a Boolean value. If the business rule requires consent, check **marketingOptIn == true** explicitly in a validator or service.
 
-### 4.2. Nhiều checkbox cùng một property
+### 4.2. Multiple Checkboxes Sharing One Property
 
-Giả sử người dùng chọn các tiện ích muốn sử dụng. Model dùng tập hợp:
+Suppose the user picks amenities they want. The model uses a collection:
 
 ~~~java
 public class PreferenceDraft {
@@ -213,21 +213,21 @@ Form:
 
 <label>
     <input type="checkbox" name="amenities" value="POOL">
-    Hồ bơi
+    Swimming pool
 </label>
 
 <label>
     <input type="checkbox" name="amenities" value="GYM">
-    Phòng tập
+    Gym
 </label>
 
 <label>
     <input type="checkbox" name="amenities" value="BREAKFAST">
-    Bữa sáng
+    Breakfast
 </label>
 ~~~
 
-Nếu người dùng chọn hồ bơi và phòng tập, request có thể chứa:
+If the user picks pool and gym, the request may contain:
 
 ~~~text
 _amenities=visible
@@ -235,19 +235,19 @@ amenities=POOL
 amenities=GYM
 ~~~
 
-Nếu người dùng bỏ chọn tất cả, request vẫn có:
+If the user unchecks all of them, the request still has:
 
 ~~~text
 _amenities=visible
 ~~~
 
-Nhờ marker, binder biết nhóm checkbox có mặt trên form và có thể xóa tập lựa chọn cũ thay vì giữ lại các mục trước đó.
+Thanks to the marker, the binder knows the checkbox group was present on the form and can clear the previous selection rather than keeping stale items.
 
-**Chỉ cần một marker cho cả nhóm checkbox có cùng tên property**, không cần một marker cho từng option. Nếu từng checkbox là một property riêng, mỗi property cần marker tương ứng.
+**Only one marker is needed for an entire checkbox group sharing a property name**—you do not need a marker per option. If each checkbox maps to a separate property, each property needs its own marker.
 
-### 4.3. Không dùng cùng tên cho các nhóm khác nhau
+### 4.3. Do Not Reuse the Same Name Across Different Groups
 
-Nếu hai nhóm checkbox độc lập đều dùng tên **options**, binder không thể phân biệt nhóm nào tạo ra giá trị. Dùng property path riêng:
+If two independent checkbox groups both use the name **options**, the binder cannot tell which group produced which values. Use distinct property paths:
 
 ~~~text
 contactChannels
@@ -255,11 +255,11 @@ bookingAmenities
 notificationTypes
 ~~~
 
-Mỗi nhóm có marker riêng và được ánh xạ tới đúng collection trong model.
+Each group gets its own marker and maps to the right collection on the model.
 
-## 5. Binder cấu hình tường minh và field không xuất hiện
+## 5. Explicitly Configured Binders and Omitted Fields
 
-Trong SWF, **view-state** có thể khai báo **<binder>** để giới hạn property được phép bind:
+In SWF, a **view-state** can declare **<binder>** to restrict allowed properties:
 
 ~~~xml
 <view-state id="preferences"
@@ -279,67 +279,67 @@ Trong SWF, **view-state** có thể khai báo **<binder>** để giới hạn pr
 </view-state>
 ~~~
 
-Binder tường minh có hai mục tiêu:
+An explicit binder serves two purposes:
 
-1. Chỉ cho phép các property đã khai báo được cập nhật từ view.
-2. Xác định rõ các property mà view-state này quản lý.
+1. Permit only declared properties to be updated from the view.
+2. Clearly define the properties managed by this `view-state`.
 
-Theo API **AbstractMvcView** của SWF 2.5.x, khi view có binder configuration, các binding đã khai báo được xét trong quá trình tạo mapping. Nếu request không có tham số tương ứng, SWF tạo mapping đặc biệt để đặt property về empty value (thường là **null**). Vì vậy, **field được khai báo trong binder nhưng vắng mặt khỏi request có thể bị reset**.
+Per the SWF 2.5.x **AbstractMvcView** API, when a view has a binder configuration, declared bindings are evaluated while constructing mappings. If a request lacks the corresponding parameter, SWF creates a special mapping that sets the property to an empty value (typically **null**). Therefore, **a field declared in the binder but absent from the request can be reset**.
 
-Điều này rất quan trọng với form gửi một phần dữ liệu:
+This matters greatly for partial form submissions:
 
-- Nếu view-state quản lý toàn bộ các field đã khai báo, việc reset field vắng mặt có thể là hành vi mong muốn.
-- Nếu request chỉ gửi một phần form qua AJAX, các field không gửi có thể bị xóa ngoài ý muốn.
-- Nếu field bị ẩn hoặc disable theo điều kiện, binder vẫn có thể xem property đã khai báo là một phần của view và reset nó khi không có giá trị.
+- If the `view-state` owns all declared fields, resetting omitted fields may be the intended behavior.
+- If an Ajax request sends only part of the form, unsent fields may be wiped unintentionally.
+- If a field is conditionally hidden or disabled, the binder can still treat the declared property as part of the view and reset it when no value arrives.
 
-**Binder whitelist không phải cơ chế PATCH tự động.** Hãy thiết kế binder theo từng view-state và xác định rõ request đó đại diện cho toàn bộ form hay chỉ một phần dữ liệu.
+**A binder allowlist is not automatic PATCH semantics.** Design binders per `view-state` and clarify whether each request represents the entire form or a partial update.
 
-### 5.1. Khi không khai báo binder
+### 5.1. When No Binder Is Declared
 
-Nếu view không có binder configuration, SWF MVC view mặc định tạo mapping từ các request parameter đến property model trùng tên. Những parameter có prefix marker được loại khỏi mapping thông thường và xử lý như field marker.
+If a view has no binder configuration, SWF's MVC view creates default mappings from request parameters to matching model properties. Parameters with the marker prefix are excluded from ordinary mapping and handled as field markers.
 
-Cách này linh hoạt nhưng có thể cho phép nhiều property public của model được bind hơn dự kiến. Với form nghiệp vụ, binder tường minh thường giúp giới hạn trường đầu vào và giảm nguy cơ over-posting.
+This is flexible, yet may expose more public model properties to binding than intended. For business forms, an explicit binder usually tightens input boundaries and reduces over-posting risks.
 
-### 5.2. So sánh hành vi
+### 5.2. Behavior Comparison
 
-| Trường hợp | Binder tường minh | Không khai báo binder |
+| Case | Explicit binder | No binder declared |
 |---|---|---|
-| Field được gửi với giá trị | Mapping theo binding đã khai báo | Mapping nếu tên khớp property |
-| Field không có request parameter | Mapping empty value cho binding đã khai báo | Thường không tạo mapping thông thường cho property đó |
-| Field marker có mặt | Dùng để biểu diễn field rỗng/bỏ chọn theo cấu hình | Được loại khỏi mapping thường và xử lý như marker |
-| Field không nằm trong whitelist | Không được bind | Có thể được bind nếu request parameter khớp property public |
-| Partial/AJAX submit | Cần chú ý field đã khai báo nhưng không gửi | Chỉ các parameter nhận được mới được map, trừ marker |
+| Field sent with a value | Mapped per declared binding | Mapped if name matches property |
+| Field has no request parameter | Empty-value mapping created for declared binding | Ordinarily no normal mapping created for that property |
+| Field marker present | Represents empty/unchecked field per configuration | Excluded from normal mapping and handled as marker |
+| Field outside allowlist | Not bound | May bind if parameter matches public property |
+| Partial/Ajax submit | Watch out for declared fields omitted from payload | Only received parameters map, aside from markers |
 
-Chi tiết có thể thay đổi theo loại view, binder implementation và phiên bản SWF. Dùng HTTP integration test với chính renderer và view factory của ứng dụng để xác nhận.
+Exact details vary by view type, binder implementation, and SWF version. Use HTTP integration tests with your application's actual renderer and view factory to confirm behavior.
 
-## 6. Phân biệt missing, empty và blank
+## 6. Distinguishing Missing, Empty, and Blank
 
-Ba trạng thái này cần được xử lý theo ngữ nghĩa của trường:
+Handle these three states according to field semantics:
 
-| Trạng thái | Ví dụ request | Ý nghĩa |
+| State | Example request | Meaning |
 |---|---|---|
-| Missing | Không có **nickname** | Request không gửi field |
-| Empty | **nickname=** | Field được gửi với chuỗi rỗng |
-| Blank | **nickname=+++** hoặc giá trị chỉ có khoảng trắng | Field có chuỗi nhưng không có nội dung hữu ích |
-| Explicit false | **newsletter=false** | Có giá trị false được gửi rõ ràng |
-| Marker only | **_newsletter=visible** | Field có trên form nhưng không có lựa chọn được gửi |
-| Disabled | Control bị disable | Trình duyệt không gửi control đó |
+| Missing | No **nickname** | Request did not send the field |
+| Empty | **nickname=** | Field was sent as an empty string |
+| Blank | **nickname=+++** or whitespace-only value | Field contains a string with no meaningful content |
+| Explicit false | **newsletter=false** | An explicit false value was submitted |
+| Marker only | **_newsletter=visible** | Field was on the form, but no selection was submitted |
+| Disabled | Disabled control | Browser did not submit that control |
 
-### 6.1. Input text để trống
+### 6.1. Empty Text Input
 
 HTML:
 
 ~~~html
-<label for="nickname">Tên hiển thị</label>
+<label for="nickname">Display Name</label>
 <input id="nickname"
        name="nickname"
        type="text"
        value="">
 ~~~
 
-Khi submit, trình duyệt thường gửi **nickname=**. Với property kiểu **String**, binder có thể nhận chuỗi rỗng; với property số/ngày, kết quả conversion phụ thuộc converter/formatter và cấu hình. Không nên coi mọi giá trị rỗng đều tự động trở thành **null**.
+On submit, the browser normally sends **nickname=**. For a **String** property, the binder may assign an empty string; for numeric/date properties, conversion results depend on converters/formatters and configuration. Do not assume every empty string automatically becomes **null**.
 
-### 6.2. Chuỗi chỉ có khoảng trắng
+### 6.2. Whitespace-Only Strings
 
 Request:
 
@@ -347,38 +347,38 @@ Request:
 nickname=%20%20%20
 ~~~
 
-Đây là một giá trị chuỗi có ba dấu cách, không giống việc tham số hoàn toàn vắng mặt. Nếu nghiệp vụ coi chuỗi chỉ có khoảng trắng là rỗng, dùng trim/normalization phù hợp và validation như **@NotBlank**.
+This is a three-space string, distinct from an omitted parameter. If domain rules treat whitespace-only strings as empty, apply trimming/normalization and validation such as **@NotBlank**.
 
-Không dùng **required="true"** như cách duy nhất để loại chuỗi whitespace nếu binder không trim giá trị theo cấu hình. Required binding tập trung vào giá trị null/empty theo cơ chế mapping; quy tắc “phải có ký tự có nghĩa” thuộc validation.
+Do not rely on **required="true"** as the sole guard against whitespace strings if the binder does not trim values per configuration. Required binding focuses on null/empty in mapping semantics; "must contain meaningful characters" belongs to validation.
 
-### 6.3. Giá trị false và giá trị không được gửi
+### 6.3. Explicit False vs. Unsent Parameter
 
-Với checkbox:
+For a checkbox:
 
 ~~~text
 newsletter=false
 ~~~
 
-là tham số được gửi rõ ràng. Còn:
+is an explicitly sent parameter. Meanwhile:
 
 ~~~text
 _newsletter=visible
 ~~~
 
-là marker cho biết field có trên form nhưng không được chọn. Hai request có thể dẫn tới cùng trạng thái cuối trong model, nhưng ngữ nghĩa request khác nhau và có thể được xử lý khác tùy conversion.
+is a marker indicating the field was on the form but unchecked. Both requests may yield the same final model state, yet their request semantics differ and may be processed differently depending on conversion.
 
-## 7. Trường tùy chọn và trường bắt buộc
+## 7. Optional Fields vs. Required Fields
 
-Không phải mọi field không xuất hiện đều là lỗi. Hãy phân loại theo nghiệp vụ:
+Not every omitted field is an error. Classify by business rules:
 
-- **Bắt buộc nhập:** ví dụ email liên hệ.
-- **Tùy chọn:** ví dụ nickname.
-- **Checkbox đồng ý bắt buộc phải chọn:** ví dụ đồng ý điều khoản.
-- **Checkbox tùy chọn:** ví dụ nhận bản tin.
-- **Trường phụ thuộc lựa chọn khác:** ví dụ địa chỉ chỉ bắt buộc khi chọn giao tận nơi.
-- **Trường không thuộc form hiện tại:** không nên bị bind/reset trong request của view-state khác.
+- **Mandatory input:** e.g., contact email.
+- **Optional:** e.g., nickname.
+- **Mandatory consent checkbox:** e.g., accepting terms of service.
+- **Optional checkbox:** e.g., newsletter subscription.
+- **Conditionally required field:** e.g., street address required only when choosing home delivery.
+- **Fields outside the current form:** should not be bound or reset during another `view-state`'s request.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <view-state id="contact"
@@ -394,9 +394,9 @@ Ví dụ:
 </view-state>
 ~~~
 
-Ở đây **email** được đánh dấu required. Các field còn lại có thể nhận empty value. Tuy nhiên, nếu **termsAccepted** phải là true, cần kiểm tra điều kiện đó trong validation/service. **required="true" không có nghĩa checkbox phải được tick.**
+Here **email** is marked required. The remaining fields may receive empty values. However, if **termsAccepted** must be true, validate that condition in validation/service logic. **required="true" does not mean a checkbox must be checked.**
 
-Ví dụ validator:
+Validator example:
 
 ~~~java
 public void validateContact(
@@ -408,20 +408,20 @@ public void validateContact(
             new MessageBuilder()
                 .error()
                 .source("termsAccepted")
-                .defaultText("Bạn cần đồng ý điều khoản để tiếp tục.")
+                .defaultText("You must agree to the terms to continue.")
                 .build()
         );
     }
 }
 ~~~
 
-Đây là ví dụ validator theo quy ước SWF; cần đăng ký validator hoặc phương thức validation theo đúng cấu hình model/view-state của ứng dụng. Với checkbox bắt buộc, kiểm tra **giá trị nghiệp vụ là true**, không chỉ sự tồn tại của parameter.
+This follows SWF's validator convention; register the validator or validation method per your application's model/`view-state` setup. For mandatory checkboxes, check **that the business value is true**, not merely parameter presence.
 
-## 8. Trường bị disable, ẩn hoặc render có điều kiện
+## 8. Disabled, Hidden, or Conditionally Rendered Fields
 
-### 8.1. Disabled control
+### 8.1. Disabled Controls
 
-Một control có thuộc tính **disabled** thường không được gửi trong form. Ví dụ:
+A control with the **disabled** attribute is generally omitted from form submission. For example:
 
 ~~~html
 <input type="checkbox"
@@ -430,28 +430,28 @@ Một control có thuộc tính **disabled** thường không được gửi tro
        disabled>
 ~~~
 
-Nếu model đang có **newsletter=true**, request không có field này. Nếu binder tường minh quản lý **newsletter**, mapping empty value có thể reset property. Nếu mục tiêu là giữ giá trị cũ, đừng vô tình đưa field đó vào binding của request hiện tại; hãy thiết kế view-state/binder hoặc logic xử lý phù hợp.
+If the model currently holds **newsletter=true**, the request lacks that field. If an explicit binder manages **newsletter**, an empty-value mapping can reset the property. If the intent is to preserve the old value, avoid including that field in the current request's binding; adjust your `view-state`/binder or handling logic accordingly.
 
-Không dùng disabled để bảo vệ giá trị quan trọng. Người dùng có thể sửa request và gửi tham số khác; dữ liệu như giá, owner ID, approval status phải được server lấy hoặc xác minh từ nguồn tin cậy.
+Never use `disabled` to protect sensitive values. Users can tamper with requests and inject arbitrary parameters; prices, owner IDs, and approval statuses must be fetched or verified server-side from trusted sources.
 
-### 8.2. Trường ẩn bằng CSS
+### 8.2. Fields Hidden with CSS
 
-Một input bị ẩn bằng CSS nhưng vẫn enable và có name thường vẫn được gửi. Đây khác với input bị disable. Đừng dựa vào việc người dùng không nhìn thấy field để kết luận field không thể bị sửa.
+An input hidden via CSS that remains enabled and named is normally still submitted. This differs from a `disabled` input. Never assume a field cannot be altered merely because users cannot see it on screen.
 
-### 8.3. Conditional rendering
+### 8.3. Conditional Rendering
 
-Giả sử checkbox **hasCompany** điều khiển việc hiển thị trường **companyName**. Khi **hasCompany=false**, giao diện có thể bỏ render input companyName. Nếu binder view-state luôn khai báo **companyName**, field có thể được đặt empty value khi request không chứa nó.
+Suppose a **hasCompany** checkbox toggles visibility of a **companyName** field. When **hasCompany=false**, the UI may omit rendering the companyName input. If the `view-state` binder always declares **companyName**, the field may be set to an empty value when absent from the request.
 
-Có hai lựa chọn thiết kế:
+Two design choices:
 
-1. Nếu **companyName** không còn có ý nghĩa khi **hasCompany=false**, hãy xóa/reset nó một cách có chủ đích và kiểm tra ở service.
-2. Nếu muốn giữ bản nháp để người dùng bật lại checkbox, đừng để request không chứa field tự động xóa dữ liệu; dùng binder/transition hoặc cơ chế cập nhật partial phù hợp.
+1. If **companyName** is meaningless when **hasCompany=false**, clear/reset it deliberately and enforce that invariant in the service.
+2. If you want to retain the draft in case the user re-checks the box, do not let an omitted parameter wipe it automatically; use an appropriate binder/transition or partial-update pattern.
 
-Không để hành vi xóa dữ liệu phụ thuộc ngẫu nhiên vào việc template có render một input hay không.
+Never let data deletion depend accidentally on whether a template rendered an input tag.
 
-## 9. Nhiều bước và nhiều loại submit
+## 9. Multi-Step Flows and Submit Variants
 
-Trong flow nhiều bước, cùng một model có thể được dùng ở nhiều view-state nhưng mỗi view chỉ sửa một phần:
+In a multi-step flow, one model can span multiple `view-state`s where each screen edits only its slice:
 
 ~~~xml
 <view-state id="contact"
@@ -479,16 +479,16 @@ Trong flow nhiều bước, cùng một model có thể được dùng ở nhi�
 </view-state>
 ~~~
 
-Mỗi view-state có binder riêng nên chỉ quản lý field của màn hình tương ứng. Điều này giảm nguy cơ request của bước preferences tác động vào email đã nhập ở contact.
+Each `view-state` has its own binder managing only that screen's fields. This reduces the risk of a preferences-step request altering the email entered on the contact step.
 
-### 9.1. Phân biệt bind=false và validate=false
+### 9.1. Distinguishing `bind=false` from `validate=false`
 
-Hai thuộc tính này có tác dụng khác nhau:
+These two attributes behave differently:
 
-- **bind="false"**: bỏ qua binding model cho transition đó; khi không binding thì validation gắn với model cũng không được chạy theo đường binding thông thường.
-- **validate="false"**: bỏ qua validation nhưng **binding vẫn có thể xảy ra**.
+- **bind="false"**: skips model binding for that transition; without binding, model validation via the normal binding path also does not run.
+- **validate="false"**: skips validation while **binding can still run**.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <transition on="back"
@@ -497,13 +497,13 @@ Ví dụ:
             validate="false"/>
 ~~~
 
-Dùng khi nút Back chỉ điều hướng và không muốn các giá trị dang dở của form hiện tại được bind. Nếu muốn giữ các thay đổi người dùng vừa nhập nhưng không chặn họ bằng validation, có thể cân nhắc chỉ đặt **validate="false"**; khi đó binding vẫn diễn ra.
+Use this when Back purely navigates and should not bind incomplete values from the current screen. If you want to keep in-progress edits without blocking the user on validation, consider setting only **validate="false"** so binding still occurs.
 
-Hãy chọn theo ý nghĩa nút bấm. Không mặc định mọi event Back phải bỏ binding, vì người dùng có thể mong muốn dữ liệu vừa nhập vẫn được giữ lại.
+Choose based on what the button means. Do not blindly skip binding on every Back event, as users may expect their typed changes to persist.
 
-### 9.2. Submit Save Draft
+### 9.2. Save Draft Submission
 
-Một nút Save Draft có thể cho phép field chưa hoàn chỉnh. Có thể định nghĩa transition riêng:
+A Save Draft button may allow incomplete fields. Define a dedicated transition:
 
 ~~~xml
 <transition on="saveDraft"
@@ -513,27 +513,27 @@ Một nút Save Draft có thể cho phép field chưa hoàn chỉnh. Có thể �
 </transition>
 ~~~
 
-Ví dụ này vẫn cho phép binding vì không tắt **bind**; validation bị bỏ qua. Service phải biết đây là bản nháp chưa hoàn chỉnh, kiểm tra quyền và chỉ lưu những field hợp lệ theo hợp đồng draft. Không dùng **validate="false"** để bỏ qua kiểm tra bảo mật hoặc bất biến cần thiết khi lưu chính thức.
+This still permits binding because **bind** is not disabled; validation is skipped. The service must recognize this as an incomplete draft, enforce permissions, and save only valid fields per the draft contract. Never use **validate="false"** to bypass security checks or invariants required for final submission.
 
-## 10. Marker với select và radio
+## 10. Markers with Select and Radio Controls
 
-Field marker không chỉ hữu ích với checkbox. API **AbstractMvcView** mô tả marker cho các field có thể rỗng, bao gồm checkbox và select options.
+Field markers are not only for checkboxes. The **AbstractMvcView** API describes markers for fields that can be empty, including checkboxes and select options.
 
-### 10.1. Select một lựa chọn
+### 10.1. Single-Select
 
 ~~~html
 <input type="hidden" name="_deliveryMode" value="visible">
 
 <select name="deliveryMode">
-    <option value="">-- Chọn hình thức nhận --</option>
-    <option value="DELIVERY">Giao tận nơi</option>
-    <option value="PICKUP">Nhận tại quầy</option>
+    <option value="">-- Choose delivery mode --</option>
+    <option value="DELIVERY">Home delivery</option>
+    <option value="PICKUP">Counter pickup</option>
 </select>
 ~~~
 
-Nếu người dùng chọn option rỗng, request có **deliveryMode=**. Nếu control không gửi tham số, marker có thể giúp binder nhận ra field thuộc form và cần reset. Cần phân biệt option rỗng với field hoàn toàn không được render.
+If the user picks the empty option, the request includes **deliveryMode=**. If the control sends no parameter, a marker lets the binder detect the field was present and reset it. Distinguish an empty option from a field never rendered at all.
 
-### 10.2. Radio group
+### 10.2. Radio Group
 
 ~~~html
 <input type="hidden" name="_contactMethod" value="visible">
@@ -545,21 +545,21 @@ Nếu người dùng chọn option rỗng, request có **deliveryMode=**. Nếu 
 
 <label>
     <input type="radio" name="contactMethod" value="PHONE">
-    Điện thoại
+    Phone
 </label>
 ~~~
 
-Nếu không chọn radio nào, marker vẫn có thể được gửi để biểu diễn field đã xuất hiện nhưng không có lựa chọn. Nếu radio là bắt buộc, validation phải yêu cầu giá trị hợp lệ.
+If no radio button is chosen, the marker can still be submitted to show the field appeared with no choice selected. If a radio choice is mandatory, validation must require a valid value.
 
-### 10.3. Multi-select
+### 10.3. Multi-Select
 
-Một multi-select có thể không gửi giá trị nào khi người dùng bỏ hết lựa chọn. Marker giúp phân biệt “đã mở form và bỏ hết” với “field không thuộc request”. Test thực tế với renderer, browser và binder configuration trước khi dùng cho dữ liệu cần bảo toàn.
+A multi-select may send no values when the user deselects everything. A marker distinguishes "opened form and deselected all" from "field excluded from request." Test against your actual renderer, browser, and binder configuration before relying on it for persisted state.
 
-## 11. Những lưu ý bảo mật khi bind checkbox và hidden field
+## 11. Security Notes When Binding Checkboxes and Hidden Fields
 
-Checkbox có thể biểu diễn lựa chọn người dùng, nhưng **không phải cơ chế phân quyền**.
+Checkboxes represent user choices, **not authorization mechanisms**.
 
-Không dùng các field sau làm bằng chứng đáng tin cậy:
+Never treat the following fields as trustworthy proof:
 
 - **isAdmin**
 - **approved**
@@ -567,11 +567,11 @@ Không dùng các field sau làm bằng chứng đáng tin cậy:
 - **tenantId**
 - **price**
 - **isPaid**
-- **termsAcceptedAt** nếu timestamp do client gửi
+- **termsAcceptedAt** if the timestamp is client-supplied
 
-Người dùng có thể tự thêm parameter hoặc sửa hidden input. Binder whitelist chỉ giới hạn property được bind từ view; service vẫn cần xác minh danh tính, quyền và trạng thái dữ liệu.
+Users can append parameters or alter hidden inputs. A binder allowlist only restricts which properties bind from the view; services must still verify identity, permissions, and data state.
 
-Ví dụ không nên khai báo:
+Example of what NOT to declare:
 
 ~~~xml
 <binder>
@@ -581,57 +581,57 @@ Ví dụ không nên khai báo:
 </binder>
 ~~~
 
-nếu hai field cuối chỉ do server quyết định. Hãy tách form DTO khỏi entity nghiệp vụ và chỉ cho bind các trường mà người dùng được phép chỉnh sửa.
+if the last two fields are server-determined. Separate form DTOs from domain entities and bind only fields users are authorized to edit.
 
-Với đồng ý điều khoản, nên lưu cả **phiên bản điều khoản** và thời điểm server ghi nhận sau khi xác nhận. Không tin một checkbox **termsAccepted=true** nếu request không qua bước xác thực và ghi nhận server-side phù hợp.
+For terms consent, record both the **terms version** and a server-generated timestamp upon confirmation. Do not trust **termsAccepted=true** unless the request passes proper verification and server-side recording.
 
-## 12. Kiểm thử các trạng thái của checkbox và field rỗng
+## 12. Testing Checkboxes and Empty Field States
 
-Một test chỉ gửi checkbox checked chưa đủ. Cần kiểm thử việc bỏ chọn sau khi model đã có giá trị true, vì đây là tình huống dễ làm dữ liệu cũ bị giữ lại.
+Testing only a checked checkbox is not enough. You must test unchecking after the model already holds `true`, as that is where stale data bugs hide.
 
-| ID | Giá trị ban đầu | Request | Kỳ vọng cần xác minh |
+| ID | Initial value | Request | Expectation to verify |
 |---|---|---|---|
-| C01 | **newsletter=false** | Marker + **newsletter=true** | Property thành true |
-| C02 | **newsletter=true** | Chỉ marker **_newsletter** | Property được reset theo empty value của kiểu |
-| C03 | **newsletter=true** | Không có marker, không có field | Hành vi theo binder config; không tự suy ra người dùng bỏ chọn |
-| C04 | **nickname="Lan"** | **nickname=** | Property nhận empty value theo converter/binder |
-| C05 | **nickname="Lan"** | Không có **nickname**, binder tường minh có binding | Kiểm tra mapping empty value của SWF |
-| C06 | **nickname="Lan"** | Không có **nickname**, không binder config | Property thường không được map từ request thiếu |
-| C07 | **newsletter=true** | Field disabled, không marker | Kiểm tra nguy cơ reset/giữ giá trị theo binder |
-| C08 | **amenities={POOL,GYM}** | Marker **_amenities** nhưng không có **amenities** | Collection được reset theo cơ chế binder |
-| C09 | **termsAccepted=false** | Marker nhưng checkbox không chọn | Validation phải từ chối nếu điều khoản bắt buộc |
-| C10 | **newsletter=true** | AJAX chỉ gửi email | Không được vô tình xóa newsletter ngoài ý muốn |
-| C11 | Có field ngoài whitelist | Gửi thêm **adminApproved=true** | Property không được bind |
-| C12 | Có field chỉ whitespace | **nickname=%20%20** | Validation theo quy tắc blank của ứng dụng |
+| C01 | **newsletter=false** | Marker + **newsletter=true** | Property becomes true |
+| C02 | **newsletter=true** | Only marker **_newsletter** | Property resets to type's empty value |
+| C03 | **newsletter=true** | No marker, no field | Follows binder config; do not assume user unchecked |
+| C04 | **nickname="Lan"** | **nickname=** | Property receives empty value per converter/binder |
+| C05 | **nickname="Lan"** | Missing **nickname**, explicit binder declares it | Verify SWF empty-value mapping |
+| C06 | **nickname="Lan"** | Missing **nickname**, no binder config | Property usually not mapped from missing param |
+| C07 | **newsletter=true** | Disabled field, no marker | Check reset/retention risk per binder |
+| C08 | **amenities={POOL,GYM}** | Marker **_amenities** without **amenities** | Collection resets per binder mechanism |
+| C09 | **termsAccepted=false** | Marker present, checkbox unchecked | Validation must reject if terms are mandatory |
+| C10 | **newsletter=true** | Ajax sending only email | Must not accidentally wipe newsletter |
+| C11 | Field outside allowlist | Extra **adminApproved=true** sent | Property is not bound |
+| C12 | Whitespace-only field | **nickname=%20%20** | Validation enforces app's blank rules |
 
-### 12.1. Flow test
+### 12.1. Flow Tests
 
-Dùng flow execution test để xác minh binder xử lý event:
+Use flow execution tests to verify how the binder handles events:
 
-1. Bắt đầu flow và vào view-state preferences.
-2. Đặt model ban đầu có **newsletter=true**.
-3. Phát event save với request parameter chỉ chứa **_newsletter=visible**.
-4. Kiểm tra property được reset theo empty-value policy của binder.
-5. Lặp lại với **newsletter=true** và marker để xác nhận checked state.
-6. Lặp lại với request thiếu cả marker và field để hiểu khác biệt của binder cấu hình tường minh và binder mặc định.
-7. Kiểm tra validation message khi **termsAccepted** chưa được chọn.
+1. Start the flow and enter the preferences `view-state`.
+2. Initialize the model with **newsletter=true**.
+3. Signal the `save` event with request parameters containing only **_newsletter=visible**.
+4. Verify the property resets per the binder's empty-value policy.
+5. Repeat with **newsletter=true** and marker to verify the checked state.
+6. Repeat with a request lacking both marker and field to observe differences between explicit and default binders.
+7. Verify validation messages when **termsAccepted** is unchecked.
 
-Không chỉ gọi setter trực tiếp rồi kết luận checkbox binding đúng. Phải gửi **request parameters qua flow view binding**.
+Never call setters directly and conclude checkbox binding works. You must send **request parameters through flow view binding**.
 
-### 12.2. HTTP integration test
+### 12.2. HTTP Integration Tests
 
-Dùng Spring MVC test hoặc servlet integration test với session và flow execution URL thực tế:
+Use Spring MVC tests or servlet integration tests with a real session and flow execution URL:
 
 ~~~java
-// Pseudocode: helpers phải lấy action URL từ view do SWF render.
+// Pseudocode: helpers must extract the action URL from the SWF-rendered view.
 MvcResult page = mvc.perform(get("/booking/preferences"))
         .andReturn();
 
 MockHttpSession session = sessionOf(page);
 String actionUrl = flowExecutionUrlFrom(page);
 
-// Người dùng bỏ chọn newsletter: marker có mặt,
-// giá trị checkbox không xuất hiện.
+// User unchecks newsletter: marker is present,
+// checkbox value is absent.
 MvcResult response = mvc.perform(
         post(actionUrl)
             .session(session)
@@ -640,68 +640,68 @@ MvcResult response = mvc.perform(
         .andReturn();
 ~~~
 
-Đây là pseudocode để thể hiện request cần gửi; **sessionOf** và **flowExecutionUrlFrom** là helper cần viết theo ứng dụng. Nếu form dùng CSRF, thêm token hợp lệ vào request. Với JSP, **MockMvc** có thể không render JSP thành HTML đầy đủ; khi cần kiểm tra hidden marker thực sự xuất hiện, dùng môi trường servlet có view rendering phù hợp hoặc browser test.
+This is pseudocode showing the request shape; **sessionOf** and **flowExecutionUrlFrom** are application helpers you write. If CSRF is enabled, include a valid CSRF token. With JSP, **MockMvc** may not render full HTML; when verifying that hidden markers actually render, use a servlet test environment with view rendering or browser tests.
 
-### 12.3. Kiểm tra HTML được render
+### 12.3. Inspecting Rendered HTML
 
-Mở DevTools → Network và xem payload của request khi:
+Open DevTools → Network and inspect request payloads when:
 
-- Checkbox được chọn.
-- Checkbox bị bỏ chọn.
-- Người dùng bỏ chọn tất cả checkbox trong nhóm.
-- Control bị disable.
-- Một trường bị ẩn theo điều kiện.
-- Form gửi qua AJAX chỉ gồm một phần field.
+- A checkbox is checked.
+- A checkbox is unchecked.
+- All checkboxes in a group are unchecked.
+- A control is disabled.
+- A field is conditionally hidden.
+- An Ajax request submits only a subset of fields.
 
-Đừng chỉ xem trạng thái control trên màn hình. **Payload HTTP thực tế** mới cho biết server nhận được tham số nào.
+Do not judge solely by control states on screen. The **actual HTTP payload** reveals what parameters the server receives.
 
-## 13. Lỗi thường gặp và cách xử lý
+## 13. Common Errors and How to Handle Them
 
-### 13.1. Bỏ chọn checkbox nhưng model vẫn true
+### 13.1. Unchecking a Checkbox Leaves the Model `true`
 
-**Nguyên nhân có thể:** HTML không gửi marker, field marker prefix không khớp, marker bị disable hoặc form không chứa hidden marker.
+**Likely causes:** HTML omits the marker, field marker prefix mismatches, marker is disabled, or hidden marker is outside the form.
 
-**Cách xử lý:** xác nhận request có **_field**, kiểm tra prefix của view factory và kiểm thử lại khi model ban đầu đã là true.
+**Fix:** confirm **_field** is in the request, check the view factory's prefix, and re-test starting from `true` in the model.
 
-### 13.2. Checkbox bị reset dù người dùng không thay đổi
+### 13.2. Checkbox Gets Reset Even Though the User Didn't Touch It
 
-**Nguyên nhân có thể:** binder tường minh quản lý field nhưng request hiện tại không gửi field đó; form submit một phần hoặc control bị disable.
+**Likely causes:** explicit binder manages the field while the current request omits it; partial submit or disabled control.
 
-**Cách xử lý:** tách binder theo view-state, tránh đưa field không thuộc form vào binder hiện tại, hoặc thiết kế partial-update contract rõ ràng. Không xóa field khỏi binder chỉ để che lỗi mà chưa kiểm tra yêu cầu bảo mật/whitelist.
+**Fix:** split binders by `view-state`, keep non-form fields out of the current binder, or design an explicit partial-update contract. Never remove a field from the binder solely to mask a bug without checking security/allowlist rules.
 
-### 13.3. Marker bị bind vào model như một field bình thường
+### 13.3. Marker Binds to the Model as an Ordinary Field
 
-**Nguyên nhân có thể:** custom view factory tắt field marker, đổi prefix hoặc view không dùng SWF MVC view implementation dự kiến.
+**Likely causes:** custom view factory disabled field markers, changed prefix, or view does not use the expected SWF MVC view implementation.
 
-**Cách xử lý:** kiểm tra **fieldMarkerPrefix** và view factory; test để marker không trở thành property ngoài ý muốn.
+**Fix:** inspect **fieldMarkerPrefix** and view factory; add tests verifying markers never populate unintended properties.
 
-### 13.4. Required checkbox vẫn cho qua khi không được chọn
+### 13.4. Required Checkbox Passes When Unchecked
 
-**Nguyên nhân:** **required="true"** không tương đương điều kiện Boolean phải là true. Giá trị false vẫn không phải null.
+**Cause:** **required="true"** is not equivalent to requiring Boolean `true`. `false` is still non-null.
 
-**Cách xử lý:** dùng validator kiểm tra true, thêm thông báo gắn với field và test request marker-only.
+**Fix:** use a validator checking `true`, attach a field message, and test marker-only requests.
 
-### 13.5. Tất cả lựa chọn cũ vẫn còn sau khi bỏ chọn hết
+### 13.5. Previous Selections Remain After Unchecking Every Box
 
-**Nguyên nhân:** nhóm checkbox không có marker, binder không nhận ra nhóm đã được gửi nhưng không có lựa chọn, hoặc template chỉ gửi marker khi có option được chọn.
+**Likely causes:** checkbox group lacks a marker, binder does not see the group was submitted empty, or template emits the marker only when an option is selected.
 
-**Cách xử lý:** đặt marker một lần cho cả nhóm ở ngoài danh sách option, bảo đảm nó luôn được gửi cùng form.
+**Fix:** place one marker for the entire group outside the options loop so it is always submitted with the form.
 
-### 13.6. AJAX xóa những field không có trong payload
+### 13.6. Ajax Wipes Fields Omitted from the Payload
 
-**Nguyên nhân:** binder cấu hình tường minh tạo empty-value mapping cho field được khai báo nhưng request không chứa parameter.
+**Likely cause:** explicit binder creates empty-value mappings for declared bindings absent from the request.
 
-**Cách xử lý:** chỉ bind các field của request partial, dùng transition phù hợp hoặc tách view-state/binder cho thao tác AJAX. Không dùng một binder của toàn form cho mọi request fragment nếu payload chỉ chứa một phần dữ liệu.
+**Fix:** bind only fields included in the partial request, use an appropriate transition, or separate the `view-state`/binder for Ajax actions. Avoid reusing a full-form binder for partial-payload requests.
 
-### 13.7. Field disabled bị coi là người dùng bỏ chọn
+### 13.7. Disabled Field Treated as User Unchecking It
 
-**Nguyên nhân:** control không gửi value, nhưng binder vẫn quản lý property hoặc marker còn được gửi.
+**Likely cause:** control submits no value, yet binder still manages the property or a marker is still sent.
 
-**Cách xử lý:** xác định rõ disabled có nghĩa là giữ giá trị, xóa giá trị hay không cho phép thay đổi. Thực hiện quyết định đó ở server; đừng dựa vào việc trình duyệt bỏ gửi field.
+**Fix:** decide explicitly whether disabled means retain value, clear value, or forbid changes. Enforce that decision server-side rather than relying on browser omission.
 
-## 14. Bài tập thực hành: form tùy chọn dịch vụ
+## 14. Practice Exercise: Service Preferences Form
 
-Tạo flow đăng ký dịch vụ có hai bước:
+Build a two-step service registration flow:
 
 ~~~text
 contact → preferences → review → submitted
@@ -717,67 +717,66 @@ public class ServiceDraft implements Serializable {
     private String nickname;
     private boolean termsAccepted;
 
-    // Getter/setter cho các property.
+    // Getters/setters for properties.
 }
 ~~~
 
-Yêu cầu:
+Requirements:
 
-1. Ở state **preferences**, hiển thị checkbox newsletter.
-2. Dùng marker **_newsletter** để server nhận biết trường hợp người dùng bỏ chọn.
-3. Tạo nhóm checkbox **channels** gồm EMAIL, SMS và APP; chỉ dùng một marker **_channels**.
-4. Cho nickname là tùy chọn; thử cả **nickname=**, chuỗi whitespace và request không có tham số.
-5. Bắt buộc **termsAccepted** phải true; dùng validator thay vì chỉ **required="true"**.
-6. Cấu hình binder chỉ cho phép các property của màn hình preferences.
-7. Gửi request partial chỉ chứa newsletter, quan sát field nào bị reset khi binder có nhiều binding.
-8. Tạo một nút Back với **bind="false" validate="false"** và một nút Save Draft với binding bật nhưng validation tắt.
-9. Viết test khi model ban đầu có newsletter=true, request marker-only phải reset trạng thái.
-10. Thử tắt field marker prefix trong môi trường test và ghi nhận khác biệt.
-11. Xác nhận server không dùng hidden input để quyết định quyền hoặc trạng thái phê duyệt.
+1. On the **preferences** state, render the newsletter checkbox.
+2. Use marker **_newsletter** so the server detects when the user unchecks it.
+3. Build a **channels** checkbox group with EMAIL, SMS, and APP using a single **_channels** marker.
+4. Make nickname optional; test **nickname=**, whitespace strings, and a request omitting the parameter.
+5. Require **termsAccepted** to be true using a validator rather than only **required="true"**.
+6. Configure the binder to allow only properties belonging to the preferences screen.
+7. Send a partial request containing only newsletter and observe which fields reset when the binder declares multiple bindings.
+8. Add a Back button with **bind="false" validate="false"** and a Save Draft button with binding enabled and validation disabled.
+9. Write a test where the model starts with `newsletter=true` and a marker-only request resets it.
+10. Try disabling the field marker prefix in a test environment and note the difference.
+11. Confirm the server never relies on hidden inputs to decide permissions or approval status.
 
-### Câu hỏi ôn tập
+### Review Questions
 
-**1. Vì sao checkbox không được chọn thường không có request parameter?** Vì theo quy tắc HTML, checkbox chỉ được gửi khi được chọn.
+**1. Why do unchecked checkboxes normally omit their request parameter?** Because per HTML rules, checkboxes are submitted only when checked.
 
-**2. Field marker giải quyết vấn đề nào?** Nó báo cho binder biết field thuộc form hiện tại dù không có giá trị checkbox được gửi, để property có thể được reset.
+**2. What problem do field markers solve?** They inform the binder that the field belonged to the current form even when no checkbox value was sent, allowing the property to reset.
 
-**3. Prefix marker mặc định của SWF MVC 2.5.x là gì?** Dấu gạch dưới **_**, ví dụ **_newsletter**.
+**3. What is the default marker prefix in SWF MVC 2.5.x?** An underscore **_**, e.g. **_newsletter**.
 
-**4. Giá trị của marker có cần là true không?** Không. Binder kiểm tra sự tồn tại của marker, không dùng giá trị đó làm lựa chọn nghiệp vụ.
+**4. Must a marker's value be `true`?** No. The binder checks marker existence and does not treat its value as a business selection.
 
-**5. nickname= có giống không gửi nickname không?** Không. Một request có tham số với chuỗi rỗng; trường hợp kia không có khóa.
+**5. Is `nickname=` the same as omitting `nickname`?** No. One request carries the parameter with an empty string; the other lacks the key.
 
-**6. Vì sao required="true" không đủ để bắt buộc checkbox được chọn?** Vì giá trị Boolean false vẫn không phải null; cần validation kiểm tra điều kiện true.
+**6. Why is `required="true"` not enough to force a checkbox to be checked?** Because Boolean `false` is not null; validation must check the `true` condition.
 
-**7. Tại sao binder tường minh có thể xóa field trong AJAX partial submit?** Vì SWF MVC view có thể tạo empty-value mapping cho binding đã khai báo nhưng request không chứa parameter tương ứng.
+**7. Why can an explicit binder erase fields in an Ajax partial submit?** Because the SWF MVC view can create empty-value mappings for declared bindings whose parameters are absent from the request.
 
-**8. Hidden field có đáng tin hơn checkbox không?** Không. Người dùng có thể sửa mọi parameter từ client; server phải xác minh dữ liệu và quyền.
+**8. Are hidden fields more trustworthy than checkboxes?** No. Users can modify any client-side parameter; the server must verify data and authorization.
 
-## 15. Checklist trước khi triển khai
+## 15. Pre-Deployment Checklist
 
-- [ ] Đã xác định field nào là checkbox đơn, nhóm checkbox, radio, select và text tùy chọn.
-- [ ] Đã phân biệt missing, empty, blank, false và marker-only.
-- [ ] Checkbox cần nhận biết bỏ chọn có field marker phù hợp.
-- [ ] Prefix marker trong HTML khớp với cấu hình SWF MVC view factory.
-- [ ] Marker được gửi kể cả khi mọi checkbox trong nhóm đều không chọn.
-- [ ] Chỉ dùng một marker cho một property collection có nhiều checkbox cùng tên.
-- [ ] Binder whitelist chỉ chứa property được phép cập nhật từ view-state.
-- [ ] Đã kiểm tra tác động của binding tường minh khi request thiếu field.
-- [ ] Partial/AJAX submit không vô tình xóa field ngoài payload.
-- [ ] Trường disabled/ẩn có chính sách giữ, xóa hoặc bỏ qua rõ ràng.
-- [ ] required="true" không bị nhầm với validation Boolean phải là true.
-- [ ] Model dùng kiểu dữ liệu phù hợp nếu cần phân biệt null, false và chưa trả lời.
-- [ ] Validation xử lý chuỗi whitespace và điều kiện phụ thuộc.
-- [ ] Back/Cancel/Save Draft có cấu hình bind/validate phù hợp.
-- [ ] Test bao phủ checked, unchecked, marker-only, missing, empty, blank và partial request.
-- [ ] Service không tin hidden field hoặc dữ liệu client làm bằng chứng quyền.
+- [ ] Identified which fields are single checkboxes, checkbox groups, radios, selects, and optional text inputs.
+- [ ] Distinguished missing, empty, blank, explicit false, and marker-only.
+- [ ] Checkboxes that need uncheck detection have matching field markers.
+- [ ] HTML marker prefixes match the SWF MVC view factory configuration.
+- [ ] Markers are submitted even when all checkboxes in a group are unchecked.
+- [ ] Only one marker is used per collection property shared by multiple checkboxes.
+- [ ] Binder allowlist contains only properties permitted for updates in that `view-state`.
+- [ ] Checked the impact of explicit binding when fields are omitted from requests.
+- [ ] Partial/Ajax submissions do not accidentally wipe fields outside the payload.
+- [ ] Disabled/hidden fields have clear retain, clear, or ignore policies.
+- [ ] `required="true"` is not confused with validating Boolean `true`.
+- [ ] Model uses appropriate types when needing to distinguish null, false, and unanswered.
+- [ ] Validation handles whitespace strings and conditional rules.
+- [ ] Back/Cancel/Save Draft use suitable `bind`/`validate` settings.
+- [ ] Tests cover checked, unchecked, marker-only, missing, empty, blank, and partial requests.
+- [ ] Services do not trust hidden fields or client data as authorization proof.
 
-**Ghi nhớ:** Checkbox không được chọn thường **không gửi tham số**; field marker giúp SWF nhận ra control đã xuất hiện nhưng không có lựa chọn. Một field có tham số rỗng, một field hoàn toàn vắng mặt và một field chỉ có marker là ba request khác nhau. Kết hợp marker đúng prefix, binder theo từng view-state và validation theo nghiệp vụ sẽ giúp dữ liệu checkbox không bị giữ cũ hoặc xóa nhầm trong hành trình Spring Web Flow nhiều bước.
+**Remember:** Unchecked checkboxes normally **send no parameter**; field markers let SWF recognize that a control was rendered with no selection. An empty parameter, a completely absent parameter, and a marker-only field are three distinct requests. Combining matching-prefix markers, per-`view-state` binders, and business validation prevents checkbox data from sticking or wiping unexpectedly across multi-step Spring Web Flow journeys.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Web Flow 2.5.1 Reference — Binding to a model, specifying bindings and required checks](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/)
 - [Spring Web Flow 2.5.x API — AbstractMvcView#setFieldMarkerPrefix](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/mvc/view/AbstractMvcView.html)
 - [Spring Web Flow 2.5.1 API — MvcViewFactoryCreator](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/webflow/mvc/builder/MvcViewFactoryCreator.html)
 - [Spring Framework API — WebDataBinder field markers](https://docs.spring.io/spring-framework/docs/6.0.21/javadoc-api/org/springframework/web/bind/WebDataBinder.html)
-

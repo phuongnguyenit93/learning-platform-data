@@ -1,23 +1,23 @@
-# Phân biệt module chuyên dụng, `command`, `shell` và `raw` trong Ansible
+# Distinguishing Dedicated Modules, `command`, `shell`, and `raw` in Ansible
 
-## 1. Cùng một công việc, nhiều cách thực thi
+## 1. One Task, Multiple Ways to Execute
 
-Ansible giúp quản lý cấu hình nhiều máy bằng inventory, kết nối, playbook, module, biến và template Jinja2. Ngoài playbook, người vận hành có thể thực hiện **lệnh ad hoc** để kiểm tra nhanh hoặc xử lý một tác vụ nhỏ trên các host đã chọn. Một quyết định quan trọng là chọn **module nào** để chạy trên máy đích.
+Ansible manages multi-machine configuration using inventories, connections, playbooks, modules, variables, and Jinja2 templates. Beyond playbooks, operators can run **ad hoc commands** for quick checks or small tasks on selected hosts. A critical decision is choosing **which module** to run on the target machine.
 
-Ví dụ cần bảo đảm Nginx đã được cài đặt. Có thể chạy `apt-get install nginx` thông qua `shell`, nhưng Ansible đã có `ansible.builtin.apt` để diễn đạt trạng thái mong muốn của package. Tương tự, kiểm tra `uptime` thường chỉ cần `command`; lệnh nối nhiều chương trình bằng pipe có thể cần `shell`; còn một máy Linux mới tạo chưa có Python có thể cần `raw` trong bước bootstrap.
+For example, suppose you need to ensure Nginx is installed. You could run `apt-get install nginx` via `shell`, yet Ansible already provides `ansible.builtin.apt` to express the desired state of a package. Similarly, checking `uptime` usually only needs `command`; chaining multiple programs with a pipe may need `shell`; and a newly provisioned Linux host without Python may require `raw` during bootstrapping.
 
-Bốn lựa chọn cần phân biệt:
+Four options to distinguish:
 
-- **Module chuyên dụng:** module thiết kế cho một loại tài nguyên hoặc thao tác, ví dụ `apt`, `dnf`, `package`, `service`, `file`, `user`, `copy`.
-- **`ansible.builtin.command`:** chạy một chương trình với các đối số, **không thông qua shell** trên máy đích.
-- **`ansible.builtin.shell`:** chạy chuỗi lệnh qua shell trên máy đích, cho phép dùng pipe, redirect, toán tử shell và cú pháp mở rộng của shell đó.
-- **`ansible.builtin.raw`:** chuyển lệnh trực tiếp qua connection plugin, không yêu cầu Python trên managed node để thực thi chính tác vụ; thường dùng khi khởi tạo máy hoặc xử lý hệ thống chưa thể chạy module Python.
+- **Dedicated module:** a module designed for a specific resource type or operation, such as `apt`, `dnf`, `package`, `service`, `file`, `user`, or `copy`.
+- **`ansible.builtin.command`:** executes a program with arguments **without going through a shell** on the target machine.
+- **`ansible.builtin.shell`:** executes a command string through a shell on the target machine, enabling pipes, redirects, shell operators, and shell expansions.
+- **`ansible.builtin.raw`:** sends a command directly through the connection plugin without requiring Python on the managed node to run the task itself; typically used during initial machine provisioning or on systems unable to run Python modules.
 
-Điểm cần nhớ là **có thể thực hiện được** không có nghĩa là **phù hợp nhất**. Lựa chọn ảnh hưởng trực tiếp đến tính lặp lại an toàn (*idempotence*), thông tin `changed`, chế độ kiểm tra trước thay đổi, khả năng tái sử dụng và độ an toàn của lệnh.
+Remember that **possible** does not mean **most appropriate**. Your choice directly impacts safe repeatability (*idempotence*), `changed` reporting, dry-run check mode, reusability, and command safety.
 
-## 2. Cú pháp lệnh ad hoc và phạm vi tác động
+## 2. Ad Hoc Syntax and Scope of Impact
 
-Một lệnh ad hoc thường có dạng:
+An ad hoc command typically looks like:
 
 ~~~bash
 ansible -i inventory.ini 'web' \
@@ -25,21 +25,21 @@ ansible -i inventory.ini 'web' \
   -a 'uptime'
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-| Thành phần | Chức năng |
+| Component | Function |
 |---|---|
-| `ansible` | Chạy tác vụ ad hoc trên các host phù hợp |
-| `-i inventory.ini` | Chọn inventory chứa host, nhóm và biến kết nối |
-| `'web'` | Host pattern: tập máy mục tiêu được chọn từ inventory |
-| `-m ansible.builtin.command` | Chọn module thực thi; dùng FQCN để tránh nhầm tên module |
-| `-a 'uptime'` | Đưa tham số hoặc nội dung lệnh vào module |
-| `--limit 'web01.example.internal'` | Giới hạn thêm tập host trong pattern đã chọn |
-| `-b` hoặc `--become` | Yêu cầu nâng quyền cho tác vụ nếu cần và nếu tài khoản được phép |
-| `--check` | Đề nghị mô phỏng thay đổi; mức hỗ trợ phụ thuộc module |
-| `--diff` | Yêu cầu hiển thị khác biệt nếu module hỗ trợ |
+| `ansible` | Runs an ad hoc task on matched hosts |
+| `-i inventory.ini` | Selects the inventory containing hosts, groups, and connection variables |
+| `'web'` | Host pattern: target machine set selected from the inventory |
+| `-m ansible.builtin.command` | Selects the module to execute; use FQCN to avoid module name ambiguity |
+| `-a 'uptime'` | Passes parameters or command string to the module |
+| `--limit 'web01.example.internal'` | Further restricts the host set within the selected pattern |
+| `-b` or `--become` | Requests privilege escalation for the task if needed and permitted |
+| `--check` | Requests a simulated change preview; support depends on the module |
+| `--diff` | Requests displaying differences if supported by the module |
 
-Trước khi thao tác trên nhiều máy, hãy xem host thực tế sẽ được chọn:
+Before operating on multiple machines, inspect the actual hosts that will be selected:
 
 ~~~bash
 ansible -i inventory.ini 'web' \
@@ -47,30 +47,30 @@ ansible -i inventory.ini 'web' \
   --list-hosts
 ~~~
 
-**`--limit` chỉ lọc host do Ansible chọn**. Với các module thao tác qua API hoặc với lệnh có tác động bên ngoài, phạm vi tác động thực tế vẫn cần được đánh giá riêng. Khi chạy qua SSH, cũng phải xác minh SSH host key và quyền của tài khoản kết nối theo quy trình quản trị.
+**`--limit` only filters hosts selected by Ansible**. For modules calling external APIs or commands with external side effects, the real blast radius must still be evaluated separately. When running over SSH, also verify SSH host keys and connection account permissions according to governance procedures.
 
-Trong các ví dụ bên dưới, giả sử inventory đã có nhóm `web`; máy đích là Linux và control node đã cấu hình SSH hợp lệ. Một số lệnh thay đổi hệ thống chỉ nên thử trên môi trường kiểm thử được phép và đã xác minh host đích.
+In the examples below, assume the inventory defines a `web` group, target hosts run Linux, and the control node has valid SSH access configured. Commands that modify system state should only be tested in authorized test environments against verified target hosts.
 
-## 3. Bảng so sánh nhanh
+## 3. Quick Comparison Table
 
-| Tiêu chí | Module chuyên dụng | `command` | `shell` | `raw` |
+| Criterion | Dedicated Module | `command` | `shell` | `raw` |
 |---|---|---|---|---|
-| Mục đích | Quản lý tài nguyên bằng tham số có ý nghĩa nghiệp vụ | Chạy một chương trình và đối số | Chạy chuỗi lệnh có cú pháp shell | Gửi lệnh thô qua connection plugin |
-| Dùng shell trên máy đích? | Tùy cách module được xây dựng; người dùng không cần ghép chuỗi shell thông thường | **Không** | **Có**, mặc định là `/bin/sh` trên hệ thống POSIX | Thường thực thi qua shell của kết nối SSH |
-| Pipe, redirect, `&&`, glob từ shell | Không dùng theo cách truyền một chuỗi lệnh | Không được shell diễn giải | Được shell diễn giải | Có thể dùng theo shell/connection đang sử dụng |
-| Cần Python trên Linux managed node? | Phần lớn module Python cần; tùy module | Có, để chạy module `command` | Có, để chạy module `shell` | **Không cần cho chính lệnh `raw`** |
-| Idempotence | Thường được thiết kế để quản lý trạng thái, tùy module/tham số | Người viết phải thiết kế, có `creates`/`removes` hỗ trợ một số trường hợp | Người viết phải thiết kế, có `creates`/`removes` hỗ trợ một số trường hợp | Người viết phải tự kiểm soát điều kiện |
-| Dấu `changed` | Thường dựa trên việc tài nguyên thực sự thay đổi | Thường báo changed khi lệnh chạy, trừ khi đặt điều kiện | Thường báo changed khi lệnh chạy, trừ khi đặt điều kiện | Thường báo changed khi lệnh chạy; cần tự điều chỉnh nếu chỉ đọc |
-| Check mode | Tùy module; nhiều module chuyên dụng hỗ trợ | **Hỗ trợ một phần** khi có `creates`/`removes` | **Hỗ trợ một phần** khi có `creates`/`removes` | Không hỗ trợ check mode theo cơ chế module thông thường |
-| Khả năng dùng lâu dài | Thường là lựa chọn đầu tiên để quản lý cấu hình | Phù hợp thao tác đọc, kiểm tra hoặc lệnh không có module tương ứng | Khi bắt buộc cần cú pháp shell | Bootstrap và chẩn đoán hệ thống tối thiểu |
+| Purpose | Manage resources via semantically meaningful parameters | Run a single program with arguments | Run a command string using shell syntax | Send raw commands over the connection plugin |
+| Uses shell on target? | Depends on module implementation; user does not compose shell strings | **No** | **Yes**, defaults to `/bin/sh` on POSIX systems | Typically executes via the SSH connection's shell |
+| Pipes, redirects, `&&`, shell globs | Not passed as a single shell command string | Not interpreted by a shell | Interpreted by the shell | May work depending on the active shell/connection |
+| Requires Python on Linux managed node? | Most Python modules do; depends on module | Yes, to run the `command` module | Yes, to run the `shell` module | **Not required for `raw` itself** |
+| Idempotence | Generally built for state management, depending on module/params | Author must design it; `creates`/`removes` help in some cases | Author must design it; `creates`/`removes` help in some cases | Author must manage conditions manually |
+| `changed` flag | Usually reflects whether the resource actually changed | Usually reports changed when run, unless overridden | Usually reports changed when run, unless overridden | Usually reports changed when run; must adjust manually if read-only |
+| Check mode | Depends on module; many dedicated modules support it | **Partially supported** with `creates`/`removes` | **Partially supported** with `creates`/`removes` | No check mode support via standard module mechanism |
+| Long-term maintainability | Usually the first choice for configuration management | Good for reads, checks, or commands lacking a dedicated module | When shell syntax is strictly required | Bootstrapping and minimal system diagnostics |
 
-Không nên hiểu rằng module chuyên dụng luôn bảo đảm an toàn 100%, hoặc mọi lệnh `command`/`shell` đều làm phát sinh thay đổi. Hành vi thực tế phụ thuộc tác vụ được chọn, tham số và việc người viết xác định đúng trạng thái thay đổi.
+Do not assume dedicated modules are 100% risk-free, or that every `command`/`shell` invocation changes system state. Actual behavior depends on the selected task, arguments, and how the author defines change conditions.
 
-## 4. Ưu tiên module chuyên dụng khi có thể diễn đạt trạng thái mong muốn
+## 4. Prefer Dedicated Modules When Desired State Can Be Expressed
 
-### 4.1. Cài đặt package
+### 4.1. Installing Packages
 
-Với máy Ubuntu/Debian, dùng module `apt`:
+On Ubuntu/Debian hosts, use the `apt` module:
 
 ~~~bash
 ansible -i inventory.ini 'web' \
@@ -79,9 +79,9 @@ ansible -i inventory.ini 'web' \
   --become
 ~~~
 
-Ở đây, `state=present` diễn đạt mục tiêu **Nginx phải được cài**. Khi chạy lại trên hệ thống đã thỏa mãn, module thường không cài lại package và có thể trả `changed=false`. Ví dụ giả định tài khoản điều khiển có quyền nâng lên root và máy đích có trình quản lý package phù hợp.
+Here, `state=present` expresses the goal **Nginx must be installed**. When re-run on a system that already satisfies this, the module normally skips reinstalling the package and can return `changed=false`. This example assumes the control account can escalate to root and the target host has a working package manager.
 
-So với:
+Compare that with:
 
 ~~~bash
 ansible -i inventory.ini 'web' \
@@ -90,11 +90,11 @@ ansible -i inventory.ini 'web' \
   --become
 ~~~
 
-lệnh `apt-get` có thể tự tránh cài lại package, nhưng **module `shell` không biết mục tiêu nghiệp vụ “package đã hiện diện”**; thông thường nó báo tác vụ thay đổi nếu lệnh thực thi thành công. Module chuyên dụng có thể cung cấp cách kiểm tra trạng thái và ý nghĩa kết quả rõ hơn.
+`apt-get` itself may avoid reinstalling the package, but **the `shell` module has no concept of the goal "package is present"**; it typically reports the task as changed whenever the command succeeds. Dedicated modules provide clearer state checks and meaningful result reporting.
 
-Đối với môi trường sử dụng nhiều bản phân phối, có thể cân nhắc `ansible.builtin.package` để quản lý gói phổ biến ở mức tổng quát, hoặc chọn `dnf`/`apt` khi cần tính năng riêng của trình quản lý package. Không có một lệnh cài gói duy nhất tương thích mọi hệ điều hành.
+For multi-distribution environments, consider `ansible.builtin.package` for generic package management, or pick `dnf`/`apt` when package-manager-specific features are needed. No single package installation command works across all operating systems.
 
-### 4.2. Bảo đảm dịch vụ đang chạy
+### 4.2. Ensuring a Service Is Running
 
 ~~~bash
 ansible -i inventory.ini 'web' \
@@ -103,9 +103,9 @@ ansible -i inventory.ini 'web' \
   --become
 ~~~
 
-`state=started` biểu thị trạng thái dịch vụ cần đang chạy, còn `enabled=yes` yêu cầu dịch vụ bật khi khởi động nếu hệ thống quản lý dịch vụ hỗ trợ. Cách mô tả này rõ hơn việc gọi `systemctl start nginx` bằng shell trên mọi máy; đồng thời tránh phụ thuộc trực tiếp vào một lệnh quản lý dịch vụ cụ thể.
+`state=started` declares that the service should be running, while `enabled=yes` ensures it starts on boot if supported by the service manager. This declaration is clearer than invoking `systemctl start nginx` through a shell everywhere, and avoids tying directly to a single init command.
 
-### 4.3. Quản lý file và quyền truy cập
+### 4.3. Managing Files and Permissions
 
 ~~~bash
 ansible -i inventory.ini 'web' \
@@ -114,13 +114,13 @@ ansible -i inventory.ini 'web' \
   --become
 ~~~
 
-Module `file` có thể bảo đảm thư mục tồn tại và thuộc đúng chủ sở hữu/quyền. Đối với nội dung file cấu hình, dùng `copy` hoặc `template` trong playbook sẽ phù hợp hơn việc nối nội dung bằng `echo ... >> file`. Lệnh nối thêm có thể tạo bản ghi trùng nếu chạy lặp lại, còn module chuyên dụng có thể so sánh trạng thái rồi thay đổi khi cần.
+The `file` module ensures the directory exists with the right ownership and permissions. For configuration file contents, using `copy` or `template` in a playbook is much better than appending lines with `echo ... >> file`. Appending commands can create duplicate entries when re-run, whereas dedicated modules compare state and update only when needed.
 
-**Nguyên tắc lựa chọn:** Nếu yêu cầu là “bảo đảm package/file/user/service ở trạng thái X”, hãy tìm module có thể mô tả trạng thái ấy trước. Module thường mang lại khả năng kiểm tra, báo thay đổi và tái sử dụng tốt hơn so với lệnh shell tự viết.
+**Selection principle:** If the requirement is "ensure package/file/user/service is in state X," look for a module that describes that state first. Modules generally offer better verification, change reporting, and reusability than hand-crafted shell commands.
 
-## 5. `ansible.builtin.command`: chạy chương trình mà không dùng shell
+## 5. `ansible.builtin.command`: Running Programs Without a Shell
 
-`command` thực thi chương trình trực tiếp với đối số. Nó phù hợp cho các lệnh như `uptime`, `id`, `uname` hoặc chương trình quản trị có CLI rõ ràng và không cần các cú pháp shell.
+`command` executes a program directly with its arguments. It fits commands like `uptime`, `id`, `uname`, or administrative CLIs with clear flags that do not need shell syntax.
 
 ~~~bash
 ansible -i inventory.ini 'web' \
@@ -128,7 +128,7 @@ ansible -i inventory.ini 'web' \
   -a 'uname -r'
 ~~~
 
-Ví dụ khác:
+Another example:
 
 ~~~bash
 ansible -i inventory.ini 'web' \
@@ -137,30 +137,30 @@ ansible -i inventory.ini 'web' \
   --limit web01.example.internal
 ~~~
 
-### 5.1. Những cú pháp không hoạt động như khi gõ vào Bash
+### 5.1. Syntax That Does Not Work Like Typing into Bash
 
-Vì không qua shell, `command` **không xử lý các toán tử shell**:
+Because it bypasses the shell, `command` **does not process shell operators**:
 
-| Chuỗi được đưa vào `command` | Điều người viết dễ nhầm | Thực tế |
+| String Passed to `command` | Common Author Misconception | Reality |
 |---|---|---|
-| `cat /var/log/app.log \| tail -n 10` | Có pipe giữa hai chương trình | Ký tự `\|` và các từ phía sau không tạo pipeline shell |
-| `echo hello > /tmp/out.txt` | Nội dung được chuyển hướng vào file | Ký tự `>` không được shell dùng để ghi file |
-| `touch /tmp/a && touch /tmp/b` | Hai chương trình chạy nối tiếp | `&&` không được shell diễn giải thành toán tử |
-| `ls /var/log/*.log` | Wildcard được shell mở rộng | Globbing bằng shell không diễn ra theo cách này |
+| `cat /var/log/app.log \| tail -n 10` | Pipes between two programs | `\|` and trailing tokens do not form a shell pipeline |
+| `echo hello > /tmp/out.txt` | Output gets redirected to a file | `>` is not used by a shell to write a file |
+| `touch /tmp/a && touch /tmp/b` | Both commands run sequentially | `&&` is not interpreted as a shell operator |
+| `ls /var/log/*.log` | Wildcard expands via shell | Shell globbing does not occur this way |
 
-**Không dùng `command` để thử một pipeline rồi suy ra SSH/Ansible bị lỗi**. Nếu mục tiêu là đọc file, chạy công cụ chuyên dụng hoặc mô tả một trạng thái, hãy chọn cách không cần pipeline nếu có thể. Nếu thực sự cần shell syntax thì chuyển sang `shell` và kiểm soát đầu vào.
+**Do not pass a pipeline to `command` and conclude that SSH or Ansible is broken**. If your goal is to read a file, run a specialized tool, or declare state, choose an approach without pipelines whenever possible. If shell syntax is genuinely required, switch to `shell` and sanitize inputs.
 
-### 5.2. Dùng `argv` trong playbook để truyền đối số rõ ràng
+### 5.2. Using `argv` in Playbooks for Unambiguous Arguments
 
-Khi đối số chứa khoảng trắng hoặc ký tự đặc biệt, dùng dạng `argv` giúp tránh sự nhập nhằng của chuỗi free-form:
+When arguments contain spaces or special characters, `argv` avoids the ambiguity of free-form strings:
 
 ~~~yaml
 ---
-- name: Kiểm tra file bằng command
+- name: Inspect file with command
   hosts: web
   gather_facts: false
   tasks:
-    - name: Đọc thông tin file cấu hình
+    - name: Read config file info
       ansible.builtin.command:
         argv:
           - /usr/bin/stat
@@ -169,24 +169,24 @@ Khi đối số chứa khoảng trắng hoặc ký tự đặc biệt, dùng d�
       register: file_stat
       changed_when: false
 
-    - name: Hiển thị kết quả
+    - name: Display output
       ansible.builtin.debug:
         var: file_stat.stdout
 ~~~
 
-Trong ví dụ này, chuỗi `--format=%n (%s bytes)` được giữ như **một đối số**. `changed_when: false` phù hợp vì `stat` chỉ đọc thông tin; nếu chương trình thất bại, task vẫn báo lỗi trừ khi tác giả chủ động thay đổi điều kiện thất bại.
+In this example, `--format=%n (%s bytes)` is preserved as **a single argument**. `changed_when: false` is appropriate because `stat` only reads information; if the binary fails, the task still errors unless the author explicitly overrides failure conditions.
 
-### 5.3. Tính idempotent của `command` không tự xuất hiện
+### 5.3. Idempotence with `command` Is Not Automatic
 
-Nếu chạy một công cụ khởi tạo có tác dụng phụ nhiều lần, mỗi lần chạy có thể lặp lại thao tác. Trong playbook, hai tham số thường hữu ích là:
+If you run an initialization tool with side effects multiple times, each run may repeat the operation. In playbooks, two parameters are often helpful:
 
-- `creates`: bỏ qua lệnh khi một đường dẫn (hoặc glob phù hợp) **đã tồn tại**.
-- `removes`: chỉ chạy lệnh khi một đường dẫn (hoặc glob phù hợp) **đang tồn tại**.
+- `creates`: skips the command if a path (or matching glob) **already exists**.
+- `removes`: runs the command only if a path (or matching glob) **currently exists**.
 
-Ví dụ:
+Example:
 
 ~~~yaml
-- name: Khởi tạo ứng dụng một lần
+- name: Initialize application once
   ansible.builtin.command:
     argv:
       - /usr/local/bin/app-init
@@ -195,13 +195,13 @@ Ví dụ:
     creates: /var/lib/myapp/initialized
 ~~~
 
-Ví dụ giả định chương trình `app-init` tồn tại và **thực sự tạo** file `/var/lib/myapp/initialized` khi thành công. Nếu công cụ không tạo file này thì điều kiện `creates` không thể ngăn chạy lại. Lệnh và đường dẫn chỉ có tính minh họa, không phải công cụ mặc định của Ansible.
+This example assumes `app-init` exists and **actually creates** `/var/lib/myapp/initialized` upon success. If the tool does not create this file, `creates` cannot prevent re-execution. The command and path are illustrative only, not built-in Ansible tools.
 
-## 6. `ansible.builtin.shell`: khi thật sự cần cú pháp shell
+## 6. `ansible.builtin.shell`: When Shell Syntax Is Truly Needed
 
-Module `shell` chạy chuỗi lệnh trong shell của managed node (thường là `/bin/sh` trên máy POSIX). Nó phù hợp với pipeline, redirect, biến môi trường hoặc tính năng shell mà một chương trình đơn lẻ không đáp ứng.
+The `shell` module runs a command string inside the managed node's shell (typically `/bin/sh` on POSIX systems). It fits pipelines, redirects, environment variables, or shell features that a single program cannot handle alone.
 
-Ví dụ kiểm tra các dòng log mới nhất của Nginx:
+Example checking recent Nginx log lines:
 
 ~~~bash
 ansible -i inventory.ini 'web' \
@@ -210,47 +210,47 @@ ansible -i inventory.ini 'web' \
   --limit web01.example.internal
 ~~~
 
-Tại đây dấu `|` thật sự tạo pipeline. Ví dụ giả định máy đích dùng systemd/journald và tài khoản SSH có quyền đọc các log tương ứng. Nếu chỉ cần 20 dòng log gần nhất, có thể dùng trực tiếp `journalctl -n 20` qua `command` và không cần shell.
+Here `|` genuinely creates a pipeline. The example assumes the target machine uses systemd/journald and the SSH account has permission to read those logs. If you only need the latest 20 lines, `journalctl -n 20` can be run directly via `command` without needing a shell.
 
-### 6.1. Hai rủi ro phổ biến
+### 6.1. Two Common Risks
 
-**Rủi ro 1 — Chạy lại và báo changed:** `shell` không tự phân biệt lệnh chỉ đọc với lệnh gây thay đổi. Cách khai báo trong playbook nên phản ánh đúng ý nghĩa:
+**Risk 1 — Re-running and reporting changed:** `shell` cannot distinguish read-only commands from state-changing ones on its own. Playbook definitions should reflect the true intent:
 
 ~~~yaml
-- name: Đọc thông tin dung lượng đĩa
+- name: Read disk usage info
   ansible.builtin.shell: "df -h / | tail -n 1"
   register: disk_usage
   changed_when: false
 ~~~
 
-`changed_when: false` **chỉ điều chỉnh báo cáo của Ansible**, không ngăn một lệnh thực sự sửa dữ liệu. Chỉ dùng khi biết chắc tác vụ là thao tác đọc.
+`changed_when: false` **only adjusts Ansible's reporting**; it does not stop a command from modifying data. Use it only when you are certain the task is read-only.
 
-**Rủi ro 2 — Shell injection:** Nếu xây chuỗi shell bằng biến chứa dữ liệu không tin cậy, nội dung như dấu nháy hoặc toán tử shell có thể bị diễn giải thành lệnh ngoài ý muốn. Khi phải đưa biến vào lệnh shell, sử dụng bộ lọc `quote` theo đúng kiểu shell đích:
+**Risk 2 — Shell injection:** If you construct a shell string from variables holding untrusted data, characters like quotes or shell operators can be interpreted as unintended commands. When variables must be interpolated into shell commands, apply the `quote` filter matching the target shell:
 
 ~~~yaml
-- name: Tìm chuỗi văn bản cố định trong log
+- name: Search for fixed text string in log
   ansible.builtin.shell: >-
     grep -F -- {{ search_text | quote }} {{ log_file | quote }}
   register: grep_result
   changed_when: false
 ~~~
 
-Ví dụ chỉ phù hợp khi `search_text`, `log_file` đã được xác định hợp lệ và môi trường dùng POSIX shell. `grep` trả exit code 1 khi không tìm thấy, nên task mặc định sẽ bị Ansible coi là thất bại; cần thiết kế `failed_when` dựa trên yêu cầu nghiệp vụ nếu “không có kết quả” được chấp nhận. Việc quote giảm rủi ro diễn giải cú pháp shell, nhưng không thay thế kiểm soát quyền truy cập và xác thực đầu vào.
+This example only applies when `search_text` and `log_file` are validated and the environment uses a POSIX shell. `grep` exits with code 1 when no match is found, which Ansible treats as a failure by default; configure `failed_when` based on business rules if "no matches" is acceptable. Quoting reduces shell syntax injection risk, but does not replace access control and input validation.
 
-Nếu không cần shell syntax, `command` với `argv` là lựa chọn dễ kiểm soát đối số hơn.
+If shell syntax is unnecessary, `command` with `argv` provides cleaner argument control.
 
-### 6.2. Khi pipeline làm che lỗi của lệnh đầu
+### 6.2. When Pipelines Mask Failures in Earlier Commands
 
-Trong nhiều POSIX shell, exit code của pipeline mặc định là trạng thái của lệnh cuối. Ví dụ:
+In many POSIX shells, a pipeline's exit code defaults to the status of the last command. For example:
 
 ~~~bash
 false | cat
 ~~~
 
-có thể trả thành công vì `cat` thành công, dù lệnh đầu `false` đã lỗi. Khi cần phát hiện lỗi ở bất kỳ thành phần nào, shell hỗ trợ `pipefail` như Bash có thể được chọn rõ trong playbook:
+can return success because `cat` succeeds, even though `false` failed first. When you need to catch failures in any stage, a shell supporting `pipefail` like Bash can be chosen explicitly in a playbook:
 
 ~~~yaml
-- name: Kiểm tra pipeline bằng Bash
+- name: Run pipeline check with Bash
   ansible.builtin.shell: |
     set -o pipefail
     journalctl -u nginx --no-pager -n 100 | tail -n 20
@@ -259,13 +259,13 @@ có thể trả thành công vì `cat` thành công, dù lệnh đầu `false` �
   changed_when: false
 ~~~
 
-Điều này đòi hỏi `/bin/bash` tồn tại trên máy đích; không giả định `/bin/sh` luôn hỗ trợ `pipefail`. Khi chỉ cần một chương trình, ưu tiên chạy thẳng bằng `command` để bớt phụ thuộc vào shell.
+This requires `/bin/bash` to exist on the target machine; never assume `/bin/sh` supports `pipefail`. When a single program suffices, prefer running it directly with `command` to minimize shell dependencies.
 
-## 7. `ansible.builtin.raw`: bootstrap máy chưa có Python
+## 7. `ansible.builtin.raw`: Bootstrapping Machines Without Python
 
-Nhiều module của Ansible cần Python trên managed node để giải mã và chạy mã module. `raw` là một trong những cách thực thi lệnh **không yêu cầu Python trên máy đích** cho chính tác vụ đó. Nó hữu ích ở giai đoạn chuẩn bị hệ thống mới hoặc môi trường tối giản.
+Many Ansible modules require Python on the managed node to unpack and execute module code. `raw` is one way to run commands **without requiring Python on the target machine** for that task. It is useful when preparing fresh systems or minimal environments.
 
-Ví dụ kiểm tra Python qua SSH:
+Example checking for Python over SSH:
 
 ~~~bash
 ansible -i inventory.ini 'bootstrap' \
@@ -273,9 +273,9 @@ ansible -i inventory.ini 'bootstrap' \
   -a 'command -v python3 || echo python3_missing'
 ~~~
 
-Lệnh này dựa vào shell và tiện ích trên managed node. `raw` **không tự trở thành câu lệnh an toàn hơn `shell`**: nó vẫn có thể thực hiện các thao tác nguy hiểm, phụ thuộc shell/connection và cần xác minh quyền, nguồn lệnh, host đích.
+This command relies on the shell and utilities available on the managed node. `raw` **is not inherently safer than `shell`**: it can still execute dangerous operations, depends on the shell/connection, and requires verifying permissions, command sources, and target hosts.
 
-Giả sử máy chạy Ubuntu/Debian và quản trị viên được phép cài Python, một lệnh bootstrap minh họa là:
+Assuming an Ubuntu/Debian machine where the administrator is authorized to install Python, an illustrative bootstrap command is:
 
 ~~~bash
 ansible -i inventory.ini 'bootstrap' \
@@ -285,9 +285,9 @@ ansible -i inventory.ini 'bootstrap' \
   -a 'apt-get update && apt-get install -y python3'
 ~~~
 
-Lệnh trên **có thay đổi hệ thống**, không phải thao tác thăm dò. Nó chỉ phù hợp sau khi xác nhận máy, phiên bản hệ điều hành, trình quản lý gói, quyền nâng cấp và kế hoạch triển khai. Có thể cần phương thức cài đặt khác ở các bản phân phối không dùng APT.
+The command above **modifies the system**; it is not a read-only probe. Run it only after confirming the host, OS version, package manager, privilege escalation rights, and deployment plan. Non-APT distributions require different installation methods.
 
-Sau khi Python sẵn sàng, kiểm tra module:
+Once Python is ready, verify module execution:
 
 ~~~bash
 ansible -i inventory.ini 'bootstrap' \
@@ -295,34 +295,34 @@ ansible -i inventory.ini 'bootstrap' \
   -m ansible.builtin.ping
 ~~~
 
-`ansible.builtin.ping` là kiểm tra chạy module qua Ansible, **không phải ICMP ping**. Nếu kết nối được nhưng ping lỗi, có thể do Python, interpreter hoặc môi trường thực thi, không nhất thiết do mạng.
+`ansible.builtin.ping` tests Ansible module execution, **not ICMP ping**. If connection works but `ping` fails, the cause may be Python, the interpreter setting, or the execution environment—not necessarily the network.
 
-Các đặc điểm riêng cần nhớ:
+Key characteristics to remember:
 
-- `raw` không cần Python để chạy chính lệnh, nhưng người vận hành vẫn cần kết nối và shell/command processor phù hợp với đích.
-- `raw` không có bộ tham số trạng thái phong phú như module quản lý package/file.
-- `raw` không cung cấp dự đoán thay đổi đáng tin cậy theo `--check` như các module chuyên dụng có hỗ trợ check mode.
-- Với tác vụ chỉ đọc trong playbook, có thể khai báo `changed_when: false` để phản ánh đúng kết quả; **không dùng** cách này che một tác vụ thực sự thay đổi.
-- Khi việc bootstrap đã xong, nên chuyển lại module chuyên dụng hoặc `command`/`shell` khi có lý do rõ ràng.
+- `raw` does not need Python to execute the command itself, but the operator still needs working connectivity and a compatible shell/command processor on the target.
+- `raw` lacks rich state parameters like package/file management modules.
+- `raw` does not provide reliable `--check` previews like dedicated modules that support check mode.
+- For read-only tasks in playbooks, you can set `changed_when: false` to reflect true behavior; **do not** use this to hide a task that actually modifies state.
+- Once bootstrapping is done, switch back to dedicated modules or `command`/`shell` where justified.
 
-## 8. Bốn cách làm dưới góc nhìn idempotence và check mode
+## 8. The Four Approaches Through the Lens of Idempotence and Check Mode
 
-**Idempotence** nghĩa là áp dụng lại cùng mục tiêu không tạo thêm thay đổi không cần thiết khi hệ thống đã ở trạng thái mong muốn. Cần phân biệt đặc tính của **lệnh hệ điều hành** và khả năng **Ansible phát hiện/report thay đổi**.
+**Idempotence** means re-applying the same goal produces no further unnecessary changes once the system is already in the desired state. Distinguish between the properties of an **OS command** and Ansible's ability to **detect/report changes**.
 
-Ví dụ:
+Examples:
 
-| Yêu cầu | Lựa chọn phù hợp | Vì sao |
+| Requirement | Appropriate Choice | Why |
 |---|---|---|
-| Bảo đảm Nginx đã cài | `apt` hoặc `package` | Mô tả trạng thái package |
-| Bảo đảm Nginx chạy | `service` / `systemd_service` | Mô tả trạng thái dịch vụ |
-| Đọc kernel version | `command: uname -r` | Một chương trình, không cần shell |
-| Xử lý pipeline log | `shell` khi không có giải pháp đơn giản hơn | Cần toán tử pipeline |
-| Cài Python trên máy chưa chạy được module Python | `raw` | Bootstrap môi trường tối thiểu |
-| Tạo thư mục đúng quyền | `file` | Trạng thái tồn tại, owner, group, mode |
+| Ensure Nginx is installed | `apt` or `package` | Describes package state |
+| Ensure Nginx is running | `service` / `systemd_service` | Describes service state |
+| Read kernel version | `command: uname -r` | Single program, no shell needed |
+| Process a log pipeline | `shell` when no simpler tool exists | Needs pipeline operator |
+| Install Python on a host unable to run Python modules | `raw` | Minimal environment bootstrap |
+| Create a directory with proper permissions | `file` | Existence, owner, group, and mode state |
 
-### 8.1. `--check` không đồng nghĩa mọi module đều mô phỏng được
+### 8.1. `--check` Does Not Mean Every Module Can Simulate Changes
 
-Ví dụ trước khi thay đổi package:
+Example before changing a package:
 
 ~~~bash
 ansible -i inventory.ini 'web' \
@@ -331,25 +331,25 @@ ansible -i inventory.ini 'web' \
   -b --check
 ~~~
 
-Nhiều module chuyên dụng, trong đó có `apt` theo điều kiện môi trường phù hợp, hỗ trợ check mode để ước lượng thay đổi. Tuy nhiên, kết quả không bảo đảm môi trường vẫn giữ nguyên khi chạy thật, và một số tác vụ hoặc đối số có hạn chế riêng.
+Many dedicated modules, including `apt` under suitable environment conditions, support check mode to estimate changes. However, check output does not guarantee the environment remains identical during a real run, and certain tasks or options have limitations.
 
-Đối với `command` và `shell`, Ansible có thể **dự đoán một phần** thông qua `creates`/`removes`. Nếu không cung cấp những điều kiện này, task thường được bỏ qua khi bật check mode. `raw` không có cơ chế check mode để mô phỏng lệnh như một module trạng thái; không nên lấy sự im lặng của nó trong dry run làm bằng chứng rằng lệnh bootstrap sẽ an toàn.
+For `command` and `shell`, Ansible can **partially predict** outcomes via `creates`/`removes`. Without those conditions, tasks are normally skipped in check mode. `raw` has no check mode mechanism to simulate commands like a state module; do not mistake its silence in a dry run for proof that a bootstrap command is safe.
 
-### 8.2. Điều chỉnh báo cáo thay đổi trong playbook
+### 8.2. Adjusting Change Reporting in Playbooks
 
-Một tác vụ chỉ đọc:
+A read-only task:
 
 ~~~yaml
-- name: Kiểm tra user kết nối
+- name: Check connection user
   ansible.builtin.command: id -un
   register: user_output
   changed_when: false
 ~~~
 
-Một tác vụ cần đánh dấu thay đổi dựa trên output của công cụ:
+A task that marks changes based on tool output:
 
 ~~~yaml
-- name: Chạy công cụ có kết quả cụ thể
+- name: Run tool with specific output
   ansible.builtin.command:
     argv:
       - /usr/local/bin/myappctl
@@ -358,32 +358,32 @@ Một tác vụ cần đánh dấu thay đổi dựa trên output của công c�
   changed_when: "'updated' in reconcile_result.stdout"
 ~~~
 
-Ví dụ giả định chương trình `myappctl reconcile` tồn tại và ghi chữ `updated` **chỉ khi thật sự thay đổi tài nguyên**. Nếu tiêu chí output không đáng tin, không nên dùng nó để che trạng thái thực. Khi một lệnh có thể gây thay đổi, hãy đánh giá tính lặp lại an toàn của **chính chương trình** chứ không chỉ điều chỉnh `changed_when`.
+This example assumes `myappctl reconcile` exists and prints `updated` **only when it genuinely modifies a resource**. If the output criterion is unreliable, do not use it to mask real state. Whenever a command can cause changes, evaluate the safe repeatability of the **program itself**, not just `changed_when`.
 
-## 9. Từ ad hoc sang playbook, roles và collections
+## 9. From Ad Hoc to Playbooks, Roles, and Collections
 
-Ad hoc tiện cho kiểm tra nhanh, nhưng khi một chuỗi lệnh cần áp dụng lặp lại cho nhiều host, việc đưa nó vào playbook giúp kiểm soát thứ tự, xử lý lỗi, biến và trạng thái tốt hơn.
+Ad hoc commands are handy for quick checks, but when a sequence of commands must be applied repeatedly across hosts, moving it into a playbook improves ordering, error handling, variables, and state control.
 
-Ví dụ kết hợp module chuyên dụng và `command`:
+Example combining dedicated modules and `command`:
 
 ~~~yaml
 ---
-- name: Bảo đảm Nginx đang chạy và đọc phiên bản
+- name: Ensure Nginx is running and check version
   hosts: web
   become: true
   tasks:
-    - name: Cài Nginx
+    - name: Install Nginx
       ansible.builtin.package:
         name: nginx
         state: present
 
-    - name: Bật dịch vụ Nginx
+    - name: Start Nginx service
       ansible.builtin.service:
         name: nginx
         state: started
         enabled: true
 
-    - name: Kiểm tra phiên bản Nginx
+    - name: Check Nginx version
       ansible.builtin.command:
         argv:
           - nginx
@@ -391,50 +391,50 @@ Ví dụ kết hợp module chuyên dụng và `command`:
       register: nginx_version
       changed_when: false
 
-    - name: Hiển thị thông báo phiên bản
+    - name: Display version message
       ansible.builtin.debug:
         var: nginx_version.stderr
 ~~~
 
-Lệnh `nginx -v` thường đưa thông tin phiên bản vào stderr, nên ví dụ hiển thị `nginx_version.stderr`. Playbook giả định máy đích hỗ trợ trình quản lý gói và dịch vụ tương ứng, có Python phù hợp và quyền nâng cấp. Nếu kiểm tra phiên bản không yêu cầu nâng quyền, có thể đặt `become: false` cho riêng task đó để giảm quyền cần thiết.
+`nginx -v` typically writes version info to stderr, so the example prints `nginx_version.stderr`. The playbook assumes targets support the relevant package/service managers, have compatible Python, and allow privilege escalation. If checking the version does not require elevated privileges, you can set `become: false` on that specific task to enforce least privilege.
 
-Khi số lượng playbook tăng, có thể tổ chức lại thành **roles**; **collections** chứa module, plugin và roles có thể tái sử dụng. Biến và template Jinja2 dùng để tùy chỉnh theo host/nhóm. Bí mật cần được bảo vệ bằng Ansible Vault hoặc secret manager phù hợp; không đặt mật khẩu trực tiếp trong chuỗi `shell` hoặc lệnh ad hoc dễ lọt vào lịch sử shell hay log.
+As playbooks grow, they can be structured into **roles**; **collections** package reusable modules, plugins, and roles. Variables and Jinja2 templates customize configs per host/group. Secrets must be protected with Ansible Vault or an appropriate secret manager; never embed passwords directly in `shell` strings or ad hoc commands where they leak into shell history or logs.
 
-### Chọn module theo khả năng kiểm soát trạng thái
+### Choosing a Module Based on State Control
 
-Một quy trình quyết định thực tế:
+A practical decision flow:
 
 ~~~mermaid
 flowchart TD
-    A["Cần thực thi tác vụ trên managed node"] --> B{"Có module chuyên dụng<br/>mô tả đúng mục tiêu?"}
-    B -->|"Có"| C["Ưu tiên module chuyên dụng"]
-    B -->|"Không"| D{"Máy đích đã sẵn sàng<br/>chạy module Python?"}
-    D -->|"Không"| E["Dùng raw cho bootstrap<br/>và kiểm tra điều kiện"]
-    D -->|"Có"| F{"Có cần pipe, redirect<br/>hoặc cú pháp shell?"}
-    F -->|"Không"| G["Dùng command<br/>ưu tiên argv khi phù hợp"]
-    F -->|"Có"| H["Dùng shell<br/>quote dữ liệu đầu vào"]
-    C --> I["Kiểm tra phạm vi, quyền,<br/>changed và check mode"]
+    A["Need to execute a task on managed node"] --> B{"Is there a dedicated module<br/>that describes the exact goal?"}
+    B -->|"Yes"| C["Prefer dedicated module"]
+    B -->|"No"| D{"Is target ready<br/>to run Python modules?"}
+    D -->|"No"| E["Use raw for bootstrapping<br/>and checking prerequisites"]
+    D -->|"Yes"| F{"Need pipes, redirects,<br/>or shell syntax?"}
+    F -->|"No"| G["Use command<br/>prefer argv when appropriate"]
+    F -->|"Yes"| H["Use shell<br/>quote input data"]
+    C --> I["Verify scope, privileges,<br/>changed, and check mode"]
     E --> I
     G --> I
     H --> I
 ~~~
 
-Sơ đồ là quy tắc lựa chọn thông dụng, không thay thế việc xem tài liệu module và đặc điểm từng nền tảng.
+This flowchart is a general rule of thumb, not a substitute for reviewing module documentation and platform specifics.
 
-## 10. An toàn khi chạy lệnh ad hoc trên nhiều máy
+## 10. Safety When Running Ad Hoc Commands Across Multiple Machines
 
-Vì một lệnh ad hoc dễ thao tác nhanh, nên cũng dễ chọn nhầm host hoặc quyền. Trước khi áp dụng thay đổi rộng, cần:
+Because ad hoc commands are fast to type, it is also easy to target the wrong hosts or privileges. Before applying broad changes:
 
-1. **Xem danh sách đích:** chạy `--list-hosts` với đúng inventory và pattern dự kiến.
-2. **Giới hạn phạm vi:** thử trên host kiểm thử/canary bằng `--limit` trước khi mở rộng.
-3. **Kiểm tra kết nối:** dùng `ansible.builtin.ping` khi máy có Python, hoặc `raw` có chủ đích để chẩn đoán môi trường tối thiểu.
-4. **Ưu tiên module trạng thái:** khi công việc có module chuyên dụng, chọn module đó để dễ đánh giá thay đổi.
-5. **Xem trước nếu hỗ trợ:** dùng `--check`, `--diff` và đọc ý nghĩa kết quả; không suy ra rằng mọi task đã được mô phỏng.
-6. **Áp dụng quyền tối thiểu:** chỉ dùng `--become`/`become: true` cho tác vụ cần thiết.
-7. **Bảo vệ dữ liệu nhạy cảm:** tránh đặt secret trong tham số dòng lệnh, output, lịch sử terminal; cân nhắc `no_log` và cơ chế quản lý bí mật trong playbook.
-8. **Theo dõi kết quả từng host:** phân biệt `ok`, `changed`, `failed`, `unreachable` và điều tra host thất bại trước khi tiếp tục.
+1. **Inspect the target list:** run `--list-hosts` with the exact inventory and pattern planned.
+2. **Limit scope:** test on a staging/canary host with `--limit` before expanding.
+3. **Check connectivity:** use `ansible.builtin.ping` when Python is present, or `raw` purposefully to diagnose minimal environments.
+4. **Prefer state modules:** when a dedicated module exists for the job, pick it for cleaner change evaluation.
+5. **Preview when supported:** use `--check`, `--diff` and read the meaning of the results; do not assume every task was simulated.
+6. **Apply least privilege:** only pass `--become`/`become: true` to tasks that need it.
+7. **Protect sensitive data:** keep secrets out of CLI arguments, output, and terminal history; consider `no_log` and secret management in playbooks.
+8. **Track per-host results:** distinguish `ok`, `changed`, `failed`, and `unreachable`, and investigate failures before proceeding.
 
-**Ví dụ kiểm tra hai bước** trước khi bảo đảm package đã cài:
+**Two-step verification example** before ensuring a package is installed:
 
 ~~~bash
 ansible -i inventory.ini 'web' \
@@ -447,47 +447,47 @@ ansible -i inventory.ini 'web' \
   -b --check
 ~~~
 
-Trong môi trường thực, cần xem kỹ kết quả chạy thử trước khi thực thi lệnh thay đổi thật; chạy check mode không cấp quyền thay đổi và không phải bảo đảm tính đúng đắn tuyệt đối.
+In production environments, inspect dry-run results carefully before running real changes; check mode does not grant change authorization and is not an absolute guarantee of correctness.
 
-## 11. Lỗi thường gặp và cách xác định nguyên nhân
+## 11. Common Errors and Root-Cause Identification
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Dùng `command` với `|`, `>` hoặc `&&` không hoạt động như dự kiến | `command` không chạy qua shell | Dùng chương trình trực tiếp, hoặc `shell` khi thật sự cần cú pháp shell |
-| Dùng `shell` nhưng nhận `Syntax error` | Mặc định có thể dùng `/bin/sh`, cú pháp viết riêng cho Bash | Chuyển về POSIX shell hoặc chọn `executable: /bin/bash` nếu máy có Bash |
-| `command`/`shell` trả `changed` dù chỉ đọc | Module không tự suy ra tác vụ chỉ đọc | Khai báo `changed_when: false` trong playbook khi đúng bản chất |
-| Chạy lại lệnh khởi tạo tạo dữ liệu trùng | Lệnh không idempotent | Ưu tiên module chuyên dụng hoặc dùng điều kiện như `creates` khi phù hợp |
-| Chạy `command`/`shell` thất bại do Python | Python/interpreter trên managed node chưa sẵn sàng | Kiểm tra interpreter, bootstrap bằng `raw` hoặc provisioning phù hợp |
-| `--check` bỏ qua task `command`/`shell` | Không có `creates`/`removes` để dự đoán | Xem xét cách diễn đạt thành module trạng thái hoặc thiết kế kiểm tra riêng |
-| `raw` chạy được nhưng `ping` của Ansible lỗi | Kết nối hoạt động, nhưng Python hoặc môi trường chạy module còn thiếu | Cài đặt/cấu hình Python phù hợp rồi thử lại |
-| Lệnh chạy với `-b` bị từ chối | Tài khoản không có sudo hoặc cần mật khẩu nâng quyền | Kiểm tra sudo policy; dùng `--ask-become-pass` nếu được phép |
-| Lệnh trả mã lỗi ngoài dự kiến | Chương trình đích gặp lỗi hoặc tham số sai | Đọc `stdout`/`stderr`/`rc`; nếu là trạng thái hợp lệ, thiết kế `failed_when` rõ ràng |
-| Không thấy host được xử lý | Sai inventory, pattern hoặc `--limit` không khớp | Kiểm tra `ansible-inventory --graph` và `--list-hosts` |
+| Using `command` with `\|`, `>`, or `&&` fails to behave as expected | `command` does not run through a shell | Run the program directly, or use `shell` when shell syntax is truly needed |
+| Using `shell` produces `Syntax error` | Default shell may be `/bin/sh`, syntax written for Bash | Rewrite in POSIX shell or set `executable: /bin/bash` if Bash is installed |
+| `command`/`shell` reports `changed` despite being read-only | Module cannot infer read-only intent | Set `changed_when: false` in a playbook when truly read-only |
+| Re-running an initialization command creates duplicate data | Command is not idempotent | Prefer a dedicated module or use guards like `creates` where appropriate |
+| Running `command`/`shell` fails with Python error | Python/interpreter on managed node is missing or broken | Check interpreter, bootstrap with `raw` or proper provisioning |
+| `--check` skips `command`/`shell` tasks | Missing `creates`/`removes` for prediction | Consider expressing with a state module or designing dedicated checks |
+| `raw` works but Ansible `ping` fails | Connection works, but Python or module runtime environment is missing | Install/configure compatible Python and re-test |
+| Command with `-b` is rejected | Account lacks sudo rights or requires a password | Check sudo policy; use `--ask-become-pass` if permitted |
+| Command exits with unexpected error code | Target binary errored or received bad arguments | Inspect `stdout`/`stderr`/`rc`; if a non-zero code is valid, configure `failed_when` explicitly |
+| No hosts processed | Wrong inventory, pattern, or overly narrow `--limit` | Check `ansible-inventory --graph` and `--list-hosts` |
 
-Lưu ý: chỉ dùng `-vvv` để chẩn đoán khi có quyền và đã cân nhắc nội dung log. Mức verbose cao có thể làm lộ chi tiết kết nối hoặc dữ liệu ứng dụng; không chia sẻ đầu ra có secret qua kênh công khai.
+Note: use `-vvv` for diagnostics only when authorized and mindful of log contents. High verbosity can expose connection details or application data; never post outputs containing secrets on public channels.
 
-## 12. Bài tập vận dụng
+## 12. Applied Exercises
 
-Giả sử inventory có nhóm `web` gồm 10 máy Linux, một số máy mới chỉ có SSH và chưa cài Python. Hãy xác định module phù hợp:
+Suppose an inventory has a `web` group with 10 Linux machines, where several new machines only have SSH and no Python installed yet. Determine the appropriate module:
 
-1. Cần bảo đảm thư mục `/opt/app` tồn tại và thuộc user `deploy`, group `deploy` với mode `0755`. Dùng module nào và vì sao?
-2. Cần đọc kernel version trên một host đã có Python, không cần pipe. Chọn `command` hay `shell`?
-3. Cần xem 20 dòng cuối cùng của output sau khi lọc qua nhiều chương trình, và không có công cụ đơn lẻ tương đương. Chọn module nào? Nêu một rủi ro của pipeline.
-4. Máy vừa tạo kết nối SSH được nhưng module `ping` báo lỗi thiếu Python. Cách bootstrap ban đầu là gì?
-5. Lệnh đọc `id -un` trong playbook luôn báo `changed`. Cần chỉnh báo cáo trạng thái như thế nào?
-6. Vì sao `--check` không thể được xem là bằng chứng an toàn đầy đủ đối với `raw` hoặc `shell` tùy ý?
-7. Khi mục tiêu là “Nginx phải được cài và chạy”, vì sao `apt`/`service` thường phù hợp hơn lệnh shell gọi `apt-get` và `systemctl`?
-8. Với một giá trị lấy từ biến, vì sao `command` dùng `argv` thường dễ kiểm soát hơn tự ghép thành lệnh `shell`? Nếu bắt buộc dùng shell cần chú ý điều gì?
+1. Ensure `/opt/app` exists and is owned by user `deploy`, group `deploy` with mode `0755`. Which module and why?
+2. Read the kernel version on a host that already has Python, no pipes needed. Choose `command` or `shell`?
+3. View the last 20 lines of output after filtering through multiple programs, with no single-binary equivalent. Which module? State one pipeline risk.
+4. A newly created machine accepts SSH, but the `ping` module fails due to missing Python. What is the initial bootstrap approach?
+5. A playbook task running `id -un` always reports `changed`. How should you adjust status reporting?
+6. Why cannot `--check` be treated as complete proof of safety for arbitrary `raw` or `shell` commands?
+7. When the goal is "Nginx must be installed and running," why are `apt`/`service` usually better than shell calls to `apt-get` and `systemctl`?
+8. Given a value from a variable, why is `command` with `argv` usually safer to control than string-interpolating into `shell`? If `shell` is unavoidable, what must you watch out for?
 
-**Gợi ý trả lời:**
+**Suggested Answers:**
 
-1. `ansible.builtin.file` vì mô tả trực tiếp trạng thái và quyền của thư mục.
-2. `ansible.builtin.command` vì chỉ chạy một chương trình, không cần shell.
-3. `ansible.builtin.shell`; pipeline có thể che lỗi ở lệnh đầu nếu không kiểm soát exit code, và biến chưa quote có thể gây shell injection.
-4. Xác minh kết nối/quyền rồi dùng `ansible.builtin.raw` có kiểm soát để cài Python theo hệ điều hành; sau đó kiểm tra lại bằng `ansible.builtin.ping`.
-5. Dùng `changed_when: false` nếu lệnh chỉ đọc; trạng thái lỗi vẫn phải được giữ đúng.
-6. Check mode phụ thuộc module và không mô phỏng tùy ý lệnh thô; phải xem tác động thực và kiểm soát đích.
-7. Module chuyên dụng diễn đạt trạng thái mong muốn, kiểm tra trạng thái và báo thay đổi chính xác hơn trong nhiều trường hợp.
-8. `argv` truyền đối số trực tiếp, không cần shell diễn giải; với `shell` cần quote/kiểm tra đầu vào, hạn chế quyền và tránh log bí mật.
+1. `ansible.builtin.file`, because it directly declares directory state and permissions.
+2. `ansible.builtin.command`, because it executes a single program without needing a shell.
+3. `ansible.builtin.shell`; pipelines can mask errors in earlier commands if exit codes are unchecked, and unquoted variables risk shell injection.
+4. Verify connectivity/privileges, then use `ansible.builtin.raw` purposefully to install Python per OS; afterwards verify with `ansible.builtin.ping`.
+5. Set `changed_when: false` if the command is strictly read-only; failure conditions must still be preserved accurately.
+6. Check mode depends on the module and does not simulate arbitrary raw commands; you must evaluate actual impact and target controls.
+7. Dedicated modules express desired state, verify existing state, and report changes accurately in far more scenarios.
+8. `argv` passes arguments directly without shell interpretation; with `shell`, you must quote/validate inputs, restrict privileges, and avoid logging secrets.
 
-**Ghi nhớ:** Bắt đầu bằng câu hỏi “Trạng thái mong muốn của tài nguyên là gì?”. Nếu có module chuyên dụng để diễn đạt trạng thái đó, ưu tiên sử dụng. Chọn `command` cho một chương trình không cần cú pháp shell, `shell` cho nhu cầu shell thực sự và `raw` khi phải bootstrap một hệ thống chưa sẵn sàng chạy module Python.
+**Key takeaway:** Start by asking "What is the desired state of this resource?" If a dedicated module exists to express that state, prefer it. Choose `command` for a single program without shell syntax, `shell` for genuine shell requirements, and `raw` when bootstrapping systems not yet ready to run Python modules.

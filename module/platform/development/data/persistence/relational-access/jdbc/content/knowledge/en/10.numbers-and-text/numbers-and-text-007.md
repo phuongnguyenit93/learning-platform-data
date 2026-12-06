@@ -1,41 +1,41 @@
-# Phân biệt độ dài ký tự và kích thước byte của cột
+# Distinguishing Character Length from Column Byte Size
 
-## 1. Vì sao một chuỗi ngắn vẫn có thể vượt giới hạn cột?
+## 1. Why Can a Short String Still Exceed a Column Limit?
 
-Khi dùng **JDBC** để ghi văn bản từ Java vào cơ sở dữ liệu quan hệ, một chuỗi có thể hợp lệ theo giới hạn **số ký tự** nhưng vẫn vượt giới hạn **số byte**; ngược lại, có hệ quản trị cơ sở dữ liệu diễn giải độ dài khai báo của cột theo byte ngay từ đầu.
+When using **JDBC** to write text from Java to a relational database, a string can be valid under a **character count** limit yet still exceed a **byte count** limit; conversely, some database management systems interpret declared column lengths in bytes from the start.
 
-Ví dụ, cả hai chuỗi sau đều gồm bốn ký tự Unicode nhưng chiếm số byte khác nhau khi mã hóa UTF-8:
+For example, both strings below contain four Unicode characters, yet occupy different numbers of bytes when UTF-8 encoded:
 
-| Giá trị | Số ký tự Unicode | Số byte UTF-8 |
+| Value | Unicode Characters | UTF-8 Bytes |
 | --- | ---: | ---: |
 | `"ABCD"` | 4 | 4 |
 | `"😀😀😀😀"` | 4 | 16 |
 
-Nếu ứng dụng chỉ kiểm tra `text.length() <= 4`, kết luận càng dễ sai: trong Java, một emoji như `😀` thường chiếm **hai đơn vị mã UTF-16**, dù chỉ là **một code point Unicode** và chiếm **bốn byte UTF-8**.
+If an application only checks `text.length() <= 4`, the conclusion can be even further off: in Java, an emoji like `😀` typically occupies **two UTF-16 code units**, even though it is only **one Unicode code point** and takes **four UTF-8 bytes**.
 
-Để chọn đúng kiểu cột, kiểm tra dữ liệu trước khi ghi và giải thích lỗi phát sinh qua `PreparedStatement`, cần phân biệt ít nhất ba đại lượng:
+To choose the right column type, validate data before writing, and explain errors raised through `PreparedStatement`, you need to distinguish at least three quantities:
 
-1. **Độ dài Java `String`:** số đơn vị mã UTF-16.
-2. **Số ký tự Unicode/code point:** số mã Unicode trong chuỗi, khác với số “ký tự người nhìn thấy”.
-3. **Số byte:** số đơn vị lưu trữ sau khi chuỗi được mã hóa bằng một bảng mã cụ thể, chẳng hạn UTF-8.
+1. **Java `String` length:** number of UTF-16 code units.
+2. **Unicode character / code point count:** number of Unicode code points in the string, which differs from the number of "characters the user sees".
+3. **Byte count:** number of storage units after the string is encoded with a specific character encoding, such as UTF-8.
 
-Ba con số này thường trùng nhau với ASCII nhưng không thể mặc định luôn bằng nhau.
+These three numbers often match for ASCII, but must never be assumed equal in general.
 
-## 2. Hiểu đúng các đơn vị đếm của văn bản
+## 2. Understanding Text Counting Units Properly
 
-### 2.1. UTF-16, code point và cụm ký tự
+### 2.1. UTF-16, Code Points, and Grapheme Clusters
 
-Java lưu nội dung `String` theo các đơn vị mã UTF-16. Phương thức `String.length()` trả về **số đơn vị mã UTF-16**, không nhất thiết là số ký tự người đọc nhìn thấy.
+Java stores `String` content as UTF-16 code units. `String.length()` returns **the number of UTF-16 code units**, not necessarily the number of characters the reader sees.
 
-Đối với chuỗi Unicode hợp lệ:
+For valid Unicode strings:
 
-- Ký tự ASCII `A`: 1 đơn vị UTF-16, 1 code point, 1 byte UTF-8.
-- Chữ `Đ`: 1 đơn vị UTF-16, 1 code point, 2 byte UTF-8.
-- Chữ Hán `你`: 1 đơn vị UTF-16, 1 code point, 3 byte UTF-8.
-- Emoji `😀` (U+1F600): 2 đơn vị UTF-16, 1 code point, 4 byte UTF-8.
-- `e` + dấu sắc kết hợp U+0301 (`é`): 2 đơn vị UTF-16, **2 code point**, 3 byte UTF-8; người dùng thường nhìn thấy **một** chữ.
+- ASCII letter `A`: 1 UTF-16 unit, 1 code point, 1 UTF-8 byte.
+- Letter `Đ`: 1 UTF-16 unit, 1 code point, 2 UTF-8 bytes.
+- Chinese character `你`: 1 UTF-16 unit, 1 code point, 3 UTF-8 bytes.
+- Emoji `😀` (U+1F600): 2 UTF-16 units, 1 code point, 4 UTF-8 bytes.
+- `e` + combining acute accent U+0301 (`é`): 2 UTF-16 units, **2 code points**, 3 UTF-8 bytes; users normally see **one** letter.
 
-| Chuỗi | `String.length()` | Code point | Byte UTF-8 | Số cụm ký tự nhìn thấy (thông thường) |
+| String | `String.length()` | Code Points | UTF-8 Bytes | Visible Grapheme Clusters (Typical) |
 | --- | ---: | ---: | ---: | ---: |
 | `"A"` | 1 | 1 | 1 | 1 |
 | `"Đ"` | 1 | 1 | 2 | 1 |
@@ -43,50 +43,50 @@ Java lưu nội dung `String` theo các đơn vị mã UTF-16. Phương thức `
 | `"😀"` | 2 | 1 | 4 | 1 |
 | `"e\u0301"` | 2 | 2 | 3 | 1 |
 
-*Code point* là một giá trị mã Unicode. *Grapheme cluster* (cụm ký tự) là đơn vị mà người đọc thường xem như một ký tự; một cụm có thể chứa nhiều code point, chẳng hạn emoji có ký tự nối, biến thể màu da hoặc chuỗi chữ có dấu kết hợp. Nếu yêu cầu là “tối đa 20 ký tự người dùng nhìn thấy”, không nên thay việc đếm cụm ký tự bằng `String.length()` hoặc `codePointCount()`. Cần một bộ phân đoạn grapheme theo chuẩn Unicode, chẳng hạn thư viện ICU4J, với phiên bản Unicode phù hợp.
+A *code point* is a Unicode code value. A *grapheme cluster* is the unit a reader typically perceives as a single character; one cluster can contain multiple code points, such as emoji with joiners, skin-tone modifiers, or letters with combining marks. If a requirement states "at most 20 user-visible characters", do not substitute `String.length()` or `codePointCount()` for grapheme cluster counting. You need a Unicode-standard grapheme segmenter, such as the ICU4J library, with an appropriate Unicode version.
 
-### 2.2. Byte chỉ có ý nghĩa khi xác định bảng mã
+### 2.2. Bytes Only Have Meaning When the Encoding Is Specified
 
-Với cùng một chuỗi `"Đ"`, số byte tùy thuộc mã hóa. UTF-8 dùng 2 byte, còn UTF-16 thường dùng 2 byte cho code point này. Do đó, phát biểu “chuỗi này dài 2 byte” phải đi kèm ngữ cảnh **mã hóa nào**.
+For the same string `"Đ"`, the byte count depends on the encoding. UTF-8 uses 2 bytes, and UTF-16 normally uses 2 bytes for this code point. Thus, saying "this string is 2 bytes long" must be accompanied by **which encoding** is meant.
 
-Trong JDBC, `PreparedStatement.setString(...)` nhận một **chuỗi Java**. Driver và hệ quản trị có thể chuyển đổi ký tự theo giao thức kết nối, charset của cột và charset của cơ sở dữ liệu. Không thể suy ra chính xác dung lượng lưu ở máy chủ chỉ từ `String.length()`.
+In JDBC, `PreparedStatement.setString(...)` takes a **Java string**. The driver and DBMS may transcode characters according to the connection protocol, column charset, and database charset. You cannot deduce exact server storage size from `String.length()` alone.
 
-Thêm nữa, **số byte của giá trị đã mã hóa** không đồng nghĩa với **dung lượng đĩa thực tế của cả hàng dữ liệu**: còn có header hàng, thông tin độ dài, chỉ mục, cơ chế nén và chi phí lưu trữ khác. Nội dung bài này tập trung vào giới hạn cột và độ dài byte của **giá trị văn bản**.
+Furthermore, **the byte count of an encoded value** is not the same as **the actual disk size of the entire data row**: there are also row headers, length prefixes, indexes, compression, and other storage overhead. This lesson focuses on column limits and the byte length of **text values**.
 
-## 3. Ý nghĩa của `VARCHAR(n)` khác nhau giữa các hệ quản trị
+## 3. Meaning of `VARCHAR(n)` Differs Across DBMSs
 
-Không nên đọc `VARCHAR(20)` thành “chứa tối đa 20 ký tự Unicode” mà chưa biết hệ quản trị và kiểu mã hóa.
+Do not read `VARCHAR(20)` as "holds at most 20 Unicode characters" without knowing the DBMS and encoding.
 
-| Hệ quản trị / kiểu cột | Ý nghĩa cơ bản của độ dài khai báo | Cách đo liên quan |
+| DBMS / Column Type | Core Meaning of Declared Length | Related Measurements |
 | --- | --- | --- |
-| **PostgreSQL** `VARCHAR(n)` | `n` ký tự theo ngữ nghĩa ký tự của PostgreSQL; số byte tùy mã hóa cơ sở dữ liệu | `char_length(text)` / `octet_length(text)` |
-| **MySQL** `VARCHAR(n)` | `n` ký tự; dung lượng byte thực tế còn phụ thuộc charset như `utf8mb4` và giới hạn hàng | `CHAR_LENGTH(text)` / `LENGTH(text)` |
-| **Oracle Database** `VARCHAR2(n BYTE)` | `n` byte | `LENGTH(text)` / `LENGTHB(text)` |
-| **Oracle Database** `VARCHAR2(n CHAR)` | `n` ký tự theo ngữ nghĩa ký tự của Oracle; vẫn chịu các giới hạn byte tổng thể | `LENGTH(text)` / `LENGTHB(text)` |
-| **SQL Server** `VARCHAR(n)` | `n` byte; cách biểu diễn ký tự tùy collation và mã hóa | `LEN(text)` / `DATALENGTH(text)` |
-| **SQL Server** `NVARCHAR(n)` | `n` **byte-pair** (đơn vị 2 byte) của UTF-16; ký tự bổ sung như emoji thường dùng hai byte-pair | `LEN(text)` / `DATALENGTH(text)` |
+| **PostgreSQL** `VARCHAR(n)` | `n` characters per PostgreSQL character semantics; byte count depends on database encoding | `char_length(text)` / `octet_length(text)` |
+| **MySQL** `VARCHAR(n)` | `n` characters; actual byte size also depends on charset such as `utf8mb4` and row limits | `CHAR_LENGTH(text)` / `LENGTH(text)` |
+| **Oracle Database** `VARCHAR2(n BYTE)` | `n` bytes | `LENGTH(text)` / `LENGTHB(text)` |
+| **Oracle Database** `VARCHAR2(n CHAR)` | `n` characters per Oracle character semantics; still subject to overall byte limits | `LENGTH(text)` / `LENGTHB(text)` |
+| **SQL Server** `VARCHAR(n)` | `n` bytes; character representation depends on collation and encoding | `LEN(text)` / `DATALENGTH(text)` |
+| **SQL Server** `NVARCHAR(n)` | `n` UTF-16 **byte-pairs** (2-byte units); supplementary characters like emoji typically take two byte-pairs | `LEN(text)` / `DATALENGTH(text)` |
 
-Các lưu ý khi diễn giải bảng:
+Notes for interpreting the table:
 
-- **PostgreSQL:** với mã hóa máy chủ UTF-8, `VARCHAR(8)` có thể chứa tám emoji đơn lẻ (8 code point, 32 byte UTF-8), nếu không có ràng buộc bổ sung. `VARCHAR(n)` không hứa dung lượng thực tế bằng `n` byte.
-- **MySQL:** `utf8mb4` cho phép ký tự UTF-8 dùng tới bốn byte; giới hạn kích thước hàng và các giới hạn nội bộ vẫn có thể khiến việc tạo hoặc ghi cột `VARCHAR` lớn bị từ chối.
-- **Oracle:** hãy xem rõ `BYTE` hay `CHAR` trên định nghĩa cột; thiết lập mặc định cho length semantics có thể ảnh hưởng định nghĩa không ghi rõ đơn vị.
-- **SQL Server:** `NVARCHAR(8)` **không bảo đảm** lưu được tám emoji: mỗi emoji bổ sung thường chiếm hai đơn vị UTF-16, nên bốn emoji đã sử dụng tám byte-pair. `LEN` cũng có cách xử lý khoảng trắng cuối và ký tự bổ sung tùy collation; nó không phải phép đo byte.
+- **PostgreSQL:** with UTF-8 server encoding, `VARCHAR(8)` can hold eight standalone emoji (8 code points, 32 UTF-8 bytes) if there are no additional constraints. `VARCHAR(n)` does not promise an actual storage limit of `n` bytes.
+- **MySQL:** `utf8mb4` allows UTF-8 characters to use up to four bytes; row size limits and internal limits can still cause creation or writes to large `VARCHAR` columns to be rejected.
+- **Oracle:** check explicitly whether `BYTE` or `CHAR` is specified on the column definition; default length semantics settings can affect definitions that omit the unit.
+- **SQL Server:** `NVARCHAR(8)` **does not guarantee** storing eight emoji: each supplementary emoji usually takes two UTF-16 units, so four emoji already consume eight byte-pairs. `LEN` also has specific handling for trailing spaces and supplementary characters depending on collation; it is not a byte measurement.
 
-Vì vậy, ví dụ SQL của hệ quản trị này không thể áp dụng nguyên xi cho hệ quản trị khác mà vẫn giữ cùng ngữ nghĩa độ dài.
+Therefore, SQL examples for one DBMS cannot be applied verbatim to another DBMS while preserving the exact same length semantics.
 
-## 4. Đo độ dài thực tế ngay trong cơ sở dữ liệu
+## 4. Measuring Actual Length Directly in the Database
 
-### 4.1. Ví dụ PostgreSQL dùng UTF-8
+### 4.1. PostgreSQL Example Using UTF-8
 
-Xác nhận mã hóa máy chủ trước khi kết luận về byte:
+Confirm the server encoding before drawing conclusions about bytes:
 
 ```sql
 SHOW server_encoding;
--- Ví dụ kết quả: UTF8
+-- Example output: UTF8
 ```
 
-Khi `server_encoding` là `UTF8`:
+When `server_encoding` is `UTF8`:
 
 ```sql
 SELECT
@@ -95,14 +95,14 @@ SELECT
     char_length('😀😀😀😀') AS emoji_characters,
     octet_length('😀😀😀😀') AS emoji_bytes;
 
--- Kết quả:
+-- Output:
 -- ascii_characters | ascii_bytes | emoji_characters | emoji_bytes
 --                 4 |           4 |                4 |          16
 ```
 
-`char_length` trả về số ký tự; `octet_length` trả về số **octet (byte)** biểu diễn giá trị theo mã hóa của máy chủ. Các hàm này đo **giá trị đang có**, khác với việc đọc ngưỡng cấu hình của cột.
+`char_length` returns the character count; `octet_length` returns the number of **octets (bytes)** representing the value in the server's encoding. These functions measure **the value present**, unlike reading a column's configured threshold.
 
-Giả sử nghiệp vụ quy định nhãn có **tối đa 8 code point** và **tối đa 16 byte UTF-8**. Có thể thể hiện cả hai điều kiện bằng schema PostgreSQL:
+Suppose business rules require labels to have **at most 8 code points** and **at most 16 UTF-8 bytes**. Both conditions can be expressed in a PostgreSQL schema:
 
 ```sql
 CREATE TABLE ui_labels (
@@ -113,16 +113,16 @@ CREATE TABLE ui_labels (
 );
 ```
 
-Trong ví dụ:
+In this example:
 
-- `'abcdefgh'` có 8 ký tự, 8 byte → **hợp lệ**.
-- `'😀😀😀😀'` có 4 ký tự, 16 byte → **hợp lệ**.
-- `'😀😀😀😀😀'` có 5 ký tự, 20 byte → **không hợp lệ** do ràng buộc byte.
-- `'abcdefghi'` có 9 ký tự, 9 byte → **không hợp lệ** do vượt `VARCHAR(8)`.
+- `'abcdefgh'` has 8 characters, 8 bytes → **valid**.
+- `'😀😀😀😀'` has 4 characters, 16 bytes → **valid**.
+- `'😀😀😀😀😀'` has 5 characters, 20 bytes → **invalid** due to the byte constraint.
+- `'abcdefghi'` has 9 characters, 9 bytes → **invalid** because it exceeds `VARCHAR(8)`.
 
-Ràng buộc trên dùng UTF-8 của PostgreSQL để thực hiện giới hạn byte; nếu triển khai sang hệ quản trị hoặc encoding khác, phải viết lại theo ngữ nghĩa phù hợp. Một cơ sở dữ liệu cũng có thể tự xử lý khoảng trắng ở cuối trong một số ngữ cảnh ép kiểu; không nên dựa vào việc cột tự cắt hoặc sửa chuỗi như một cơ chế xác thực nghiệp vụ.
+The constraint above uses PostgreSQL's UTF-8 encoding to enforce the byte limit; when deploying to another DBMS or encoding, it must be rewritten with the appropriate semantics. A database may also handle trailing spaces automatically in certain cast contexts; do not rely on a column truncating or altering strings as a business validation mechanism.
 
-Để xem **giới hạn cột theo metadata SQL**, PostgreSQL cung cấp các cột tiêu chuẩn:
+To inspect **column limits from SQL metadata**, PostgreSQL exposes standard columns:
 
 ```sql
 SELECT
@@ -136,31 +136,31 @@ WHERE table_schema = 'public'
   AND column_name = 'label';
 ```
 
-`character_maximum_length` và `character_octet_length` thể hiện **giới hạn khai báo/khả năng tối đa**, không phải độ dài của từng bản ghi; đồng thời chúng không thay thế ràng buộc `CHECK` tùy chỉnh nói trên.
+`character_maximum_length` and `character_octet_length` reflect **declared limits / maximum capacity**, not the length of individual records; nor do they replace the custom `CHECK` constraint shown above.
 
-### 4.2. Ví dụ MySQL
+### 4.2. MySQL Example
 
-Với cột văn bản dùng charset `utf8mb4`:
+For a text column using the `utf8mb4` charset:
 
 ```sql
 SELECT
     CHAR_LENGTH('😀') AS character_count,
     LENGTH('😀') AS byte_count;
--- Với utf8mb4: 1 và 4
+-- With utf8mb4: 1 and 4
 ```
 
-Trong MySQL, `LENGTH()` trả về **byte**, không nên dùng thay `CHAR_LENGTH()` khi quy tắc sản phẩm giới hạn **ký tự**. Để áp dụng một giới hạn byte hoặc ký tự, cần kiểm tra phiên bản MySQL và cách thực thi ràng buộc `CHECK`, đồng thời xác nhận charset của cột và phiên kết nối.
+In MySQL, `LENGTH()` returns **bytes**, and should not be used in place of `CHAR_LENGTH()` when product rules limit **characters**. To enforce a byte or character limit, verify the MySQL version and `CHECK` constraint enforcement behavior, and confirm the column and session connection charsets.
 
-## 5. Đo trong Java trước khi gọi JDBC
+## 5. Measuring in Java Before Calling JDBC
 
-Java cho phép đo hai đơn vị liên quan đến quy tắc trên:
+Java lets you measure two quantities relevant to the rules above:
 
 ```java
 import java.nio.charset.StandardCharsets;
 
 public class TextSizes {
     public static void main(String[] args) {
-        String value = "A😀e\u0301"; // A + emoji + e + dấu sắc kết hợp
+        String value = "A😀e\u0301"; // A + emoji + e + combining acute accent
 
         int utf16Units = value.length();
         int codePoints = value.codePointCount(0, value.length());
@@ -173,18 +173,18 @@ public class TextSizes {
 }
 ```
 
-Giải thích phép tính byte: `A` chiếm 1 byte, `😀` chiếm 4 byte, `e` chiếm 1 byte và dấu sắc kết hợp U+0301 chiếm 2 byte, tổng cộng **8 byte UTF-8**.
+Breakdown of the byte calculation: `A` takes 1 byte, `😀` takes 4 bytes, `e` takes 1 byte, and the combining acute accent U+0301 takes 2 bytes, totaling **8 UTF-8 bytes**.
 
-Điểm cần chú ý:
+Points to note:
 
-- `String.length()` dùng cho độ dài UTF-16, ví dụ khi làm việc với chỉ số trong `String`; nó không tương đương `char_length` của PostgreSQL.
-- `codePointCount(0, value.length())` đếm code point trong một chuỗi UTF-16 hợp lệ. Nếu chuỗi chứa **surrogate lẻ** không hợp lệ, phép đếm này vẫn có thể tính đơn vị đó, còn bộ mã hóa UTF-8 của Java có thể thay thế ký tự không hợp lệ. Cần xác thực Unicode hợp lệ nếu dữ liệu đến từ nguồn không tin cậy và quy tắc byte đòi hỏi tính chính xác.
-- `getBytes(StandardCharsets.UTF_8).length` cho số byte trong **UTF-8**. Nó phù hợp để kiểm tra điều kiện byte ở ví dụ PostgreSQL UTF-8, nhưng có thể khác số byte của cột dùng mã hóa hoặc kiểu dữ liệu khác.
-- Không sử dụng `value.getBytes()` không truyền charset để kiểm tra giới hạn: charset mặc định có thể khác theo môi trường/JDK và khiến kết quả thiếu ổn định giữa hệ thống.
+- `String.length()` is for UTF-16 length, such as working with indices in `String`; it is not equivalent to PostgreSQL's `char_length`.
+- `codePointCount(0, value.length())` counts code points in a valid UTF-16 string. If the string contains invalid **unpaired surrogates**, this count may still count that unit while Java's UTF-8 encoder may substitute invalid characters. Validate well-formed Unicode if data comes from untrusted sources and byte rules require accuracy.
+- `getBytes(StandardCharsets.UTF_8).length` gives the byte count in **UTF-8**. It is suitable for checking the byte condition in the PostgreSQL UTF-8 example, but may differ from the byte count of a column using another encoding or data type.
+- Do not call `value.getBytes()` without a charset to check limits: the default charset can vary across environments/JDKs and produce inconsistent results across systems.
 
-### Chuẩn hóa Unicode làm thay đổi cả độ dài ký tự lẫn byte
+### Unicode Normalization Changes Both Character and Byte Lengths
 
-Hai chuỗi có thể nhìn giống nhau nhưng được biểu diễn bằng code point khác nhau:
+Two strings can look identical yet be represented by different code points:
 
 ```java
 import java.text.Normalizer;
@@ -200,11 +200,11 @@ System.out.println(decomposed.getBytes(StandardCharsets.UTF_8).length); // 3
 System.out.println(composed.getBytes(StandardCharsets.UTF_8).length);   // 2
 ```
 
-Nếu sản phẩm quy định chuẩn hóa NFC, hãy thực hiện **trước** khi đo và ghi qua JDBC, và nhất quán ở các đường nhập dữ liệu. Không tự động chuẩn hóa hoặc đổi biểu diễn của định danh, mật khẩu hay chuỗi có yêu cầu chính xác từng code point khi chưa có quy tắc nghiệp vụ.
+If the product mandates NFC normalization, perform it **before** measuring and writing via JDBC, and apply it consistently across input paths. Do not automatically normalize or alter the representation of identifiers, passwords, or strings requiring exact code-point fidelity unless a business rule specifies it.
 
-## 6. Ghi và đọc qua `PreparedStatement`, `ResultSet`
+## 6. Writing and Reading via `PreparedStatement` and `ResultSet`
 
-Ví dụ sau dùng bảng PostgreSQL `ui_labels` đã tạo ở mục 4.1. `DataSource` được cấu hình sẵn cho cơ sở dữ liệu PostgreSQL dùng UTF-8. Ứng dụng kiểm tra giới hạn trước khi ghi để cung cấp thông báo dễ hiểu, còn cơ sở dữ liệu tiếp tục giữ vai trò xác thực cuối cùng.
+The following example uses the PostgreSQL `ui_labels` table created in Section 4.1. `DataSource` is preconfigured for a PostgreSQL database using UTF-8. The application checks limits before writing to provide clear error messages, while the database continues to act as the final enforcement layer.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -259,7 +259,7 @@ public final class LabelRepository {
 
     private static void validateLabel(String label) {
         if (label == null) {
-            throw new IllegalArgumentException("Nhãn không được null");
+            throw new IllegalArgumentException("Label cannot be null");
         }
 
         for (int i = 0; i < label.length(); i++) {
@@ -267,11 +267,11 @@ public final class LabelRepository {
             if (Character.isHighSurrogate(unit)) {
                 if (i + 1 >= label.length()
                         || !Character.isLowSurrogate(label.charAt(i + 1))) {
-                    throw new IllegalArgumentException("UTF-16 không hợp lệ");
+                    throw new IllegalArgumentException("Invalid UTF-16");
                 }
-                i++; // Đã xác nhận cặp surrogate hợp lệ.
+                i++; // Valid surrogate pair confirmed.
             } else if (Character.isLowSurrogate(unit)) {
-                throw new IllegalArgumentException("UTF-16 không hợp lệ");
+                throw new IllegalArgumentException("Invalid UTF-16");
             }
         }
 
@@ -279,13 +279,13 @@ public final class LabelRepository {
         int utf8Bytes = label.getBytes(StandardCharsets.UTF_8).length;
         if (codePoints > 8 || utf8Bytes > 16) {
             throw new IllegalArgumentException(
-                    "Nhãn tối đa 8 code point và 16 byte UTF-8");
+                    "Label allows at most 8 code points and 16 UTF-8 bytes");
         }
     }
 }
 ```
 
-Sử dụng khi đã có `dataSource` hợp lệ:
+Usage with a valid `dataSource`:
 
 ```java
 LabelRepository repository = new LabelRepository(dataSource);
@@ -294,26 +294,26 @@ repository.inspectLabel("A😀e\u0301");
 // Value=A😀é; chars=4; bytes=8; equal=true
 ```
 
-Trong ứng dụng thực tế, nên trả về một đối tượng chứa các số đo thay vì in ra màn hình; ví dụ sử dụng `System.out.printf` để người học nhìn rõ sự khác nhau. Các hàm `char_length` và `octet_length` ở truy vấn là hàm PostgreSQL; khi đổi DBMS, truy vấn phải tương ứng với hệ quản trị đó.
+In production applications, return an object containing the measurements rather than printing to stdout; the example uses `System.out.printf` so learners can clearly see the difference. `char_length` and `octet_length` in the query are PostgreSQL functions; when switching DBMSs, the query must be adapted to that DBMS.
 
-**Vai trò của từng API JDBC:**
+**Role of each JDBC API:**
 
-1. `Connection` từ `DataSource` mở một phiên làm việc với DBMS. Charset và driver của kết nối ảnh hưởng việc chuyển đổi chuỗi.
-2. `PreparedStatement.setString(1, label)` truyền giá trị dạng tham số, tránh ghép nối SQL và giữ nội dung văn bản theo hợp đồng driver/cột.
-3. `executeUpdate()` thực thi lệnh ghi; nếu vượt giới hạn cột hoặc `CHECK`, DBMS phát sinh `SQLException`.
-4. `ResultSet.getString(1)` đọc chính giá trị văn bản; `getInt(2)` và `getInt(3)` đọc hai **kết quả đếm** vốn là số nguyên. Không chuyển cột `label` sang kiểu số.
-5. `try-with-resources` đóng `ResultSet`, `PreparedStatement` và `Connection` đúng cách, kể cả khi có lỗi.
+1. `Connection` from `DataSource` opens a session with the DBMS. Connection charset and driver affect string conversion.
+2. `PreparedStatement.setString(1, label)` passes the value as a parameter, avoiding SQL concatenation and preserving text content per the driver/column contract.
+3. `executeUpdate()` executes the write command; if column limits or `CHECK` constraints are exceeded, the DBMS throws `SQLException`.
+4. `ResultSet.getString(1)` reads the text value itself; `getInt(2)` and `getInt(3)` read the two **count results**, which are integers. Do not convert the `label` column to a numeric type.
+5. `try-with-resources` closes `ResultSet`, `PreparedStatement`, and `Connection` properly, even when errors occur.
 
-Khi gặp `SQLException`, cần ghi lại mã `SQLState` và loại ràng buộc bị vi phạm, rồi chuyển thành lỗi nghiệp vụ phù hợp. Một số DBMS trả SQLState `22001` khi chuỗi vượt kích thước cột, trong khi vi phạm `CHECK` là lỗi khác; chi tiết thông điệp và ngoại lệ có thể khác theo driver/DBMS. Không nên tự ý cắt chuỗi để ghi lại vì có thể làm sai nội dung người dùng gửi.
+When catching `SQLException`, log the `SQLState` code and violated constraint type, then translate into an appropriate business error. Some DBMSs return SQLState `22001` when a string exceeds column size, whereas a `CHECK` violation is a different error; exact messages and exceptions vary by driver/DBMS. Do not arbitrarily truncate strings just to make writes succeed, as that alters user-submitted content.
 
-## 7. Đọc metadata cột qua JDBC: đừng nhầm kích thước tối đa với dữ liệu thực
+## 7. Reading Column Metadata via JDBC: Do Not Confuse Maximum Size with Actual Data
 
-`DatabaseMetaData.getColumns(...)` có thể cho biết giới hạn được công bố của cột. Với cột văn bản, hai trường thường cần xem là:
+`DatabaseMetaData.getColumns(...)` can report a column's declared limits. For text columns, two fields are commonly inspected:
 
-- `COLUMN_SIZE`: kích thước cột được driver báo cáo; với kiểu văn bản thường là **độ dài theo ký tự**.
-- `CHAR_OCTET_LENGTH`: số byte tối đa của kiểu cột ký tự nếu metadata hỗ trợ; kết quả có thể là `NULL` hoặc phụ thuộc driver/kiểu cột.
+- `COLUMN_SIZE`: column size reported by the driver; for text types this is usually **character length**.
+- `CHAR_OCTET_LENGTH`: maximum number of bytes for character column types if supported by metadata; the result may be `NULL` or depend on the driver/column type.
 
-Ví dụ:
+Example:
 
 ```java
 import java.sql.Connection;
@@ -342,38 +342,38 @@ public final class LabelMetadataInspector {
 }
 ```
 
-**Không dùng** `ResultSetMetaData.getColumnDisplaySize(...)` làm giới hạn byte cho đầu vào: nó mô tả kích thước hiển thị được báo cáo, không bảo đảm số byte lưu trữ. `getPrecision(...)` và `COLUMN_SIZE` cũng không thay được phép đo byte thực tế của giá trị.
+**Do not use** `ResultSetMetaData.getColumnDisplaySize(...)` as a byte limit for input: it describes a reported display width, not guaranteed storage bytes. `getPrecision(...)` and `COLUMN_SIZE` also cannot replace actual byte measurements of a value.
 
-Đặc biệt, với `ui_labels`, `VARCHAR(8)` là giới hạn độ dài văn bản nhưng ràng buộc `CHECK (octet_length(label) <= 16)` đặt thêm giới hạn byte: metadata cột thông thường có thể **không cho thấy** điều kiện `CHECK` này. Muốn kiểm tra đầy đủ phải đọc schema/ràng buộc hoặc thử ghi qua cơ sở dữ liệu.
+In particular, for `ui_labels`, `VARCHAR(8)` is the text length limit while `CHECK (octet_length(label) <= 16)` imposes an additional byte limit: ordinary column metadata may **not reveal** this `CHECK` condition. To check fully, inspect schema/constraints or test writes against the database.
 
-## 8. Những lỗi thiết kế và xử lý thường gặp
+## 8. Common Design and Handling Mistakes
 
-| Tình huống | Sai lầm | Cách xử lý |
+| Situation | Mistake | How to Handle |
 | --- | --- | --- |
-| Dùng `name.length() <= 10` để bảo đảm vừa 10 ký tự Unicode | `length()` đo UTF-16, emoji chiếm hai đơn vị | Làm rõ ngữ nghĩa “ký tự”, dùng code point hoặc grapheme tùy yêu cầu |
-| Dùng `String.getBytes(UTF_8).length` để kiểm tra cột `NVARCHAR` SQL Server | Độ dài byte UTF-8 không phản ánh số byte-pair UTF-16 của cột | Kiểm tra theo ngữ nghĩa cột và metadata SQL Server |
-| Tưởng `VARCHAR(20)` luôn là 20 byte | Không đúng trên PostgreSQL và MySQL với mã hóa nhiều byte | Xác nhận DBMS, charset, semantics và ngưỡng kích thước |
-| Dùng `LENGTH()` ở mọi DBMS như nhau | PostgreSQL và MySQL cho ngữ nghĩa khác với nhiều trường hợp; Oracle, SQL Server có hàm riêng | Chọn hàm đo ký tự và byte tương ứng từng DBMS |
-| Trả lỗi ngay khi thấy `byteLength > n` với `VARCHAR(n)` PostgreSQL | `n` là giới hạn ký tự, không phải byte | Kiểm tra số ký tự; áp dụng thêm giới hạn byte nếu nghiệp vụ cần |
-| Chỉ kiểm tra dữ liệu ở Java | Có thể có đường ghi khác hoặc schema đổi | Duy trì constraint DB và kiểm thử tích hợp |
-| Cắt chuỗi bằng `substring(0, n)` | Có thể tách đôi surrogate pair hoặc cắt sai cụm ký tự | Từ chối dữ liệu hoặc cắt theo đơn vị đã quy định, có chính sách rõ ràng |
-| Thấy `CHAR_OCTET_LENGTH` và tưởng đó là byte đang lưu của bản ghi | Metadata thể hiện khả năng kiểu cột, không phải giá trị từng hàng | Dùng phép đo byte trên giá trị thực tế, chẳng hạn `octet_length(label)` ở PostgreSQL |
+| Using `name.length() <= 10` to ensure 10 Unicode characters fit | `length()` measures UTF-16; emoji take two units | Clarify "character" semantics; use code points or graphemes as required |
+| Using `String.getBytes(UTF_8).length` to check SQL Server `NVARCHAR` columns | UTF-8 byte length does not reflect UTF-16 byte-pairs of the column | Check according to SQL Server column semantics and metadata |
+| Assuming `VARCHAR(20)` is always 20 bytes | False in PostgreSQL and MySQL with multi-byte encodings | Confirm DBMS, charset, semantics, and size thresholds |
+| Using `LENGTH()` identically across all DBMSs | PostgreSQL and MySQL give different semantics in many cases; Oracle and SQL Server have their own functions | Choose character and byte measurement functions per DBMS |
+| Returning an error immediately when `byteLength > n` on PostgreSQL `VARCHAR(n)` | `n` is a character limit, not bytes | Check character count; apply an additional byte limit only if business logic requires it |
+| Validating data only in Java | Other write paths may exist or the schema may change | Maintain DB constraints and integration tests |
+| Truncating strings with `substring(0, n)` | Can split surrogate pairs or cut grapheme clusters improperly | Reject data or truncate by defined units with a clear policy |
+| Seeing `CHAR_OCTET_LENGTH` and thinking it is the stored bytes of a record | Metadata reflects column type capacity, not per-row values | Use byte measurements on actual values, such as `octet_length(label)` in PostgreSQL |
 
-## 9. Kiểm thử biên với văn bản nhiều byte
+## 9. Boundary Testing with Multi-Byte Text
 
-Với quy tắc **tối đa 8 code point** và **16 byte UTF-8** của bảng `ui_labels`, có thể lập các ca kiểm thử sau:
+For the `ui_labels` rule of **at most 8 code points** and **16 UTF-8 bytes**, you can design the following test cases:
 
-| Giá trị | Code point | Byte UTF-8 | Kết quả mong đợi |
+| Value | Code Points | UTF-8 Bytes | Expected Result |
 | --- | ---: | ---: | --- |
-| `"12345678"` | 8 | 8 | Hợp lệ |
-| `"123456789"` | 9 | 9 | Bị từ chối do vượt 8 code point |
-| `"😀😀😀😀"` | 4 | 16 | Hợp lệ tại ngưỡng byte |
-| `"😀😀😀😀😀"` | 5 | 20 | Bị từ chối do vượt 16 byte |
-| `"你你你你你"` | 5 | 15 | Hợp lệ |
-| `"你你你你你你"` | 6 | 18 | Bị từ chối do vượt 16 byte |
-| `"A😀e\u0301"` | 4 | 8 | Hợp lệ, dù Java `length()` bằng 5 |
-| `null` | — | — | Bị từ chối theo `NOT NULL` và kiểm tra Java |
+| `"12345678"` | 8 | 8 | Valid |
+| `"123456789"` | 9 | 9 | Rejected for exceeding 8 code points |
+| `"😀😀😀😀"` | 4 | 16 | Valid at byte threshold |
+| `"😀😀😀😀😀"` | 5 | 20 | Rejected for exceeding 16 bytes |
+| `"你你你你你"` | 5 | 15 | Valid |
+| `"你你你你你你"` | 6 | 18 | Rejected for exceeding 16 bytes |
+| `"A😀e\u0301"` | 4 | 8 | Valid, even though Java `length()` is 5 |
+| `null` | — | — | Rejected by `NOT NULL` and Java validation |
 
-Một kiểm thử tích hợp cần ghi qua `setString`, đọc lại qua `getString`, so sánh `String.equals` và đo `char_length` / `octet_length` trên giá trị lưu thực tế. Nên chạy thử thêm với chuỗi có dấu kết hợp, emoji nhiều code point, khoảng trắng cuối, chữ không thuộc ASCII và dữ liệu sát giới hạn.
+An integration test should write via `setString`, read back via `getString`, compare with `String.equals`, and measure `char_length` / `octet_length` on the actual stored value. Also test strings with combining marks, multi-code-point emoji, trailing spaces, non-ASCII scripts, and boundary-length data.
 
-**Ghi nhớ:** “8 ký tự”, “8 đơn vị UTF-16” và “8 byte” là **ba ràng buộc khác nhau**. Trong JDBC, hãy xác định rõ hệ quản trị, mã hóa cột và đơn vị giới hạn; dùng `setString` / `getString` cho dữ liệu văn bản; đo độ dài theo yêu cầu nghiệp vụ; cuối cùng xác minh lại bằng quy tắc và phép đo của cơ sở dữ liệu.
+**Key takeaway:** "8 characters", "8 UTF-16 units", and "8 bytes" are **three different constraints**. In JDBC, explicitly identify the DBMS, column encoding, and limit units; use `setString` / `getString` for text data; measure length according to business requirements; and finally verify using database rules and measurements.

@@ -1,8 +1,8 @@
-# Kiểm tra request và response theo schema của hợp đồng
+# Validating Requests and Responses Against Contract Schemas
 
-## 1. Một API chạy được nhưng vẫn có thể vi phạm hợp đồng
+## 1. An API Can Run Yet Still Violate Its Contract
 
-Giả sử nhóm tích hợp phát hành Orders API. Tài liệu công bố rằng khi tạo đơn thành công, server trả HTTP **201 Created**, body JSON có **id**, **status**, **currency**, **items**, và header **Location**:
+Suppose an integration team publishes an Orders API. The documentation states that on successful order creation, the server returns HTTP **201 Created**, a JSON body containing **id**, **status**, **currency**, **items**, and a **Location** header:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -18,7 +18,7 @@ Accept: application/json
 }
 ~~~
 
-Response được hứa trong hợp đồng:
+Response promised in the contract:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -35,7 +35,7 @@ Content-Type: application/json
 }
 ~~~
 
-Nhưng bản triển khai mới lại trả:
+Yet the new implementation returns:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -48,65 +48,65 @@ Content-Type: application/json
 }
 ~~~
 
-Một bài kiểm thử chỉ kiểm tra “HTTP không phải 500” có thể vẫn báo thành công. Thực tế API đã có nhiều sai lệch:
+A test checking only “HTTP is not 500” can still pass. In reality, the API has several deviations:
 
-- **200** không khớp status **201** được công bố cho tạo tài nguyên.
-- Thiếu header **Location** mà contract yêu cầu.
-- **orderId** dạng số thay vì **id** dạng chuỗi.
-- **state=NEW** thay vì field **status** với các giá trị enum đã công bố.
-- **quantity** bị serialize thành chuỗi thay vì số nguyên.
-- Thiếu **externalOrderId**, **currency** và **createdAt** bắt buộc trong response.
+- **200** does not match the **201** status published for resource creation.
+- Missing the **Location** header required by the contract.
+- **orderId** as a number instead of **id** as a string.
+- **state=NEW** instead of the **status** field with published enum values.
+- **quantity** serialized as a string instead of an integer.
+- Missing required **externalOrderId**, **currency**, and **createdAt** in the response.
 
-Nếu SDK đối tác được sinh từ OpenAPI, quá trình deserialize có thể lỗi, bỏ dữ liệu hoặc tạo hành vi khó dự đoán. **Schema validation** giúp phát hiện các khác biệt cấu trúc; **contract testing** giúp kiểm tra toàn bộ giao kèo HTTP chứ không chỉ một JSON body.
+If a partner SDK is generated from OpenAPI, deserialization may fail, drop data, or produce unpredictable behavior. **Schema validation** catches structural mismatches; **contract testing** checks the entire HTTP agreement rather than just a single JSON body.
 
-Bài **“Kiểm tra request và response theo schema của hợp đồng”** thuộc chương **Kiểm thử hợp đồng và đánh giá chất lượng thiết kế** của module **INTEGRATION_API_FUNDAMENTALS**. Module xây nền tảng thiết kế API như hợp đồng giao tiếp giữa các hệ thống: từ request-response, dữ liệu trao đổi và HTTP đến lỗi, phiên bản, tương thích, bảo mật, độ tin cậy và hiệu năng. Bài này tập trung biến **hợp đồng máy đọc được** thành những phép kiểm thử đủ tin cậy để bảo vệ cả bên cung cấp và bên tích hợp.
+The lesson **“Validating Requests and Responses Against Contract Schemas”** belongs to the chapter **Contract Testing and Design Quality Evaluation** of the **INTEGRATION_API_FUNDAMENTALS** module. The module builds a foundation for designing APIs as communication contracts between systems: from request-response, exchanged data, and HTTP to errors, versioning, compatibility, security, reliability, and performance. This lesson focuses on turning **machine-readable contracts** into reliable checks that protect both providers and integrators.
 
-**Sau bài học, người học có thể:**
+**After this lesson, learners will be able to:**
 
-1. Phân biệt **request schema validation**, **response schema validation** và **behavioral contract testing**.
-2. Đọc và áp dụng constraints trong **OpenAPI 3.1 / JSON Schema 2020-12** cho các request/response.
-3. Kiểm tra cả **status, path, query, headers, Content-Type, body, required/optional/nullability và enum**, không chỉ JSON hợp lệ.
-4. Tạo **positive, negative, boundary và concurrency/failure tests**, có ánh xạ về từng operation.
-5. Phân biệt lỗi **400/415/422** và các lỗi quyền, xung đột, quota, downstream theo hợp đồng.
-6. Bảo vệ việc serialize dữ liệu: **int64, decimal, datetime, Unicode, arrays, unknown fields, oneOf/anyOf và readOnly/writeOnly**.
-7. Thiết lập **provider contract tests**, **consumer verification**, kiểm tra tương thích và CI/release gates.
-8. Hiểu điều **schema không chứng minh được**: authorization, idempotency, nhất quán nghiệp vụ, latency và side effects.
+1. Distinguish **request schema validation**, **response schema validation**, and **behavioral contract testing**.
+2. Read and apply constraints in **OpenAPI 3.1 / JSON Schema 2020-12** for requests and responses.
+3. Validate **status, path, query, headers, Content-Type, body, required/optional/nullability, and enums**, not just valid JSON.
+4. Create **positive, negative, boundary, and concurrency/failure tests**, mapped back to each operation.
+5. Distinguish **400/415/422** errors from permission, conflict, quota, and downstream errors per contract.
+6. Safeguard data serialization: **int64, decimal, datetime, Unicode, arrays, unknown fields, oneOf/anyOf, and readOnly/writeOnly**.
+7. Set up **provider contract tests**, **consumer verification**, compatibility checks, and CI/release gates.
+8. Understand what **schemas cannot prove**: authorization, idempotency, business consistency, latency, and side effects.
 
-> **Nguyên tắc:** Một request hợp schema chưa chắc được phép xử lý; một response là JSON hợp lệ chưa chắc đúng hợp đồng. Phải kiểm tra **đúng schema ở đúng phương thức, đường dẫn, status, media type và ngữ cảnh**.
+> **Principle:** A schema-valid request is not necessarily authorized to be processed; a valid JSON response is not necessarily contract-compliant. You must validate **the right schema at the right method, path, status, media type, and context**.
 
-## 2. Bốn lớp kiểm tra cần phân biệt
+## 2. Four Verification Layers to Distinguish
 
-Thay vì chỉ hỏi “JSON có parse được không?”, hãy chia thành bốn lớp:
+Instead of asking only “Does the JSON parse?”, separate into four layers:
 
-| Lớp | Câu hỏi chính | Ví dụ |
+| Layer | Core Question | Example |
 | --- | --- | --- |
-| **Cú pháp/transport** | HTTP request và representation có đọc được không? | JSON thiếu dấu đóng ngoặc, header sai, body quá lớn |
-| **Schema/shape** | Dữ liệu có đúng kiểu, trường bắt buộc và constraints không? | quantity phải là integer tối thiểu 1 |
-| **Hợp đồng HTTP** | Operation trả status, media type, header và body đúng mô tả không? | POST thành công phải trả 201 và Location |
-| **Ngữ nghĩa/nghiệp vụ/bảo mật** | Caller được quyền và hành vi có đúng domain không? | Không tạo đơn trùng khi retry; tenant không đọc đơn của tenant khác |
+| **Syntax/transport** | Are the HTTP request and representation readable? | Unclosed JSON brace, malformed header, oversized body |
+| **Schema/shape** | Does data have the right types, required fields, and constraints? | quantity must be an integer >= 1 |
+| **HTTP contract** | Does the operation return the documented status, media type, headers, and body? | Successful POST must return 201 and Location |
+| **Semantics/business/security** | Is the caller authorized and does behavior match the domain? | No duplicate order on retry; tenant cannot read another tenant's order |
 
-Các lớp không độc lập tuyệt đối; ứng dụng có thể thiết kế một bộ test bao trùm nhiều lớp. Nhưng phân biệt giúp tránh kết luận quá mức:
+These layers are not strictly isolated; an application can design a suite covering multiple layers. Still, distinguishing them prevents overclaiming:
 
-- **Schema PASS** không chứng minh user có quyền truy cập.
-- **HTTP 201 PASS** không chứng minh body đúng shape hoặc đơn đã commit.
-- **Body đúng JSON Schema** không chứng minh payment không bị charge hai lần.
-- **Contract tests PASS** không thay thế load tests, security tests hay monitoring.
+- **Schema PASS** does not prove the user has access permission.
+- **HTTP 201 PASS** does not prove the body has the right shape or the order committed.
+- **JSON Schema-valid body** does not prove payment was not charged twice.
+- **Contract tests PASS** do not replace load tests, security tests, or monitoring.
 
-### 2.1. Request và response có vai trò đối xứng nhưng trách nhiệm khác
+### 2.1. Request and Response Roles Are Symmetric Yet Have Different Responsibilities
 
-**Request:** provider cần kiểm tra dữ liệu client gửi trước khi dùng để quyết định nghiệp vụ. Client SDK cũng có thể validate sớm để cải thiện trải nghiệm, nhưng **không được tin validation phía client là hàng rào bảo mật**.
+**Request:** the provider must validate client-sent data before using it for business decisions. Client SDKs can also validate early to improve UX, but **client-side validation must never be trusted as a security boundary**.
 
-**Response:** provider phải giữ output phù hợp hợp đồng đã công bố; consumer có thể kiểm tra để bảo vệ mình trước drift. Khi response sai, đó thường là **bug của provider hoặc mismatch hợp đồng**, không phải lỗi để đổ cho caller.
+**Response:** the provider must keep output aligned with the published contract; consumers can validate to protect against drift. When a response is wrong, it is usually a **provider bug or contract mismatch**, not an error to blame on the caller.
 
-### 2.2. Contract tests và schema tests liên hệ thế nào?
+### 2.2. How Do Contract Tests and Schema Tests Relate?
 
-**Schema test** là phép kiểm tra một đối tượng/biểu diễn so với schema. **Contract test** rộng hơn: chọn operation, gửi request, xác minh status/media type/headers, đối chiếu schema response và trong nhiều trường hợp kiểm tra cả nghĩa của tương tác.
+A **schema test** checks an object/representation against a schema. A **contract test** is broader: selecting an operation, sending a request, verifying status/media type/headers, checking the response schema, and in many cases verifying the interaction's semantics.
 
-Ví dụ server trả JSON body đúng nhưng **Content-Type: text/html**: một JSON Schema validator chỉ nhìn body vẫn PASS, trong khi contract HTTP có thể FAIL.
+For example, if a server returns a valid JSON body with **Content-Type: text/html**, a JSON Schema validator inspecting only the body will PASS, whereas the HTTP contract will FAIL.
 
-## 3. Bản đồ vị trí của schema trong OpenAPI
+## 3. Map of Where Schemas Live in OpenAPI
 
-Một tài liệu OpenAPI có các nhóm thành phần khác nhau:
+An OpenAPI document contains distinct component groups:
 
 ~~~text
 OpenAPI document
@@ -118,7 +118,7 @@ OpenAPI document
         requestBody           -> application/json + CreateOrder schema
         responses
           201                 -> Location + application/json + Order schema
-          400                 -> Problem schema nếu công bố
+          400                 -> Problem schema if published
           401                 -> authentication error
           409                 -> conflict body
           422                 -> validation error
@@ -135,19 +135,19 @@ OpenAPI document
     securitySchemes
 ~~~
 
-### 3.1. Schema nào áp dụng cho request nào?
+### 3.1. Which Schema Applies to Which Request?
 
-Không lấy một schema **Order** rồi dùng chung để kiểm tra mọi request. Ví dụ:
+Do not take a single **Order** schema and reuse it to validate every request. For example:
 
-- **POST /v1/orders** nhận **CreateOrder** không có server-generated **id**.
-- **GET /v1/orders/{id}** trả **Order** có **id**, **status**.
-- **PATCH /v1/orders/{id}** có thể dùng **MergePatchOrder** với requiredness khác POST.
-- **422** có thể trả **Problem Details**, không phải Order.
-- **204 No Content** không được tự yêu cầu body Order vì response không có representation content.
+- **POST /v1/orders** accepts **CreateOrder** without a server-generated **id**.
+- **GET /v1/orders/{id}** returns **Order** with **id** and **status**.
+- **PATCH /v1/orders/{id}** may use **MergePatchOrder** with different requiredness than POST.
+- **422** may return **Problem Details**, not Order.
+- **204 No Content** must not expect an Order body since the response has no representation content.
 
-### 3.2. Chọn theo cả status code và media type
+### 3.2. Select by Both Status Code and Media Type
 
-Một operation có thể trả:
+An operation can return:
 
 ~~~text
 POST /v1/orders
@@ -157,25 +157,25 @@ POST /v1/orders
   -> 422 application/problem+json  Problem
 ~~~
 
-Một schema validator phải nhận **đúng schema của status/Content-Type thực tế**. Nếu chạy Order schema trên response **422**, nó sẽ báo sai, dù response 422 đúng Problem contract.
+A schema validator must receive **the exact schema for the actual status/Content-Type**. Running the Order schema on a **422** response will report false failures even when the 422 obeys the Problem contract.
 
-### 3.3. OAS 3.1 và JSON Schema 2020-12
+### 3.3. OAS 3.1 and JSON Schema 2020-12
 
-OpenAPI 3.1 dùng **JSON Schema dialect tương thích JSON Schema Draft 2020-12** cho Schema Object, với các quy tắc bổ sung của OpenAPI. Các keyword như **type, properties, required, minLength, maximum, items, oneOf, allOf, additionalProperties** có nghĩa theo JSON Schema và dialect phù hợp.
+OpenAPI 3.1 uses a **JSON Schema dialect compatible with JSON Schema Draft 2020-12** for Schema Objects, along with OpenAPI's additions. Keywords such as **type, properties, required, minLength, maximum, items, oneOf, allOf, additionalProperties** carry their meanings under JSON Schema and the applicable dialect.
 
-**Chọn validator hỗ trợ đúng dialect**. Một tool chỉ hiểu OpenAPI 3.0 hoặc JSON Schema draft cũ có thể cho kết quả sai với **type: [string, 'null']**, **unevaluatedProperties**, các schema composition hoặc những tính năng mới.
+**Choose a validator supporting the right dialect.** A tool understanding only OpenAPI 3.0 or older JSON Schema drafts can misbehave on **type: [string, 'null']**, **unevaluatedProperties**, schema compositions, or newer keywords.
 
-### 3.4. Không đánh đồng validator của OpenAPI document với validator payload
+### 3.4. Do Not Conflate OpenAPI Document Validators with Payload Validators
 
-- **Document validation:** File OpenAPI có đúng cấu trúc, reference và rules được đặc tả không?
-- **Instance validation:** JSON request/response có khớp Schema Object tương ứng không?
-- **HTTP contract validation:** Header, method, path, parameter serialization, status và media type có khớp operation không?
+- **Document validation:** Does the OpenAPI file follow the specified structure, references, and rules?
+- **Instance validation:** Does a JSON request/response match its corresponding Schema Object?
+- **HTTP contract validation:** Do headers, method, path, parameter serialization, status, and media type match the operation?
 
-Cần cả ba lớp công cụ hoặc một test harness xử lý đầy đủ chúng.
+All three tool layers—or a test harness handling all three—are needed.
 
-## 4. Ví dụ OpenAPI 3.1 cho kiểm thử request và response
+## 4. OpenAPI 3.1 Example for Request and Response Testing
 
-Một bản đặc tả rút gọn dùng xuyên suốt bài:
+A condensed specification used throughout this lesson:
 
 ~~~yaml
 openapi: 3.1.0
@@ -280,7 +280,7 @@ paths:
   /v1/orders:
     post:
       operationId: createOrder
-      summary: Tạo đơn hàng
+      summary: Create an order
       security:
         - bearerAuth: []
       parameters:
@@ -299,7 +299,7 @@ paths:
               $ref: '#/components/schemas/CreateOrder'
       responses:
         '201':
-          description: Đã tạo đơn
+          description: Order created
           headers:
             Location:
               required: true
@@ -310,33 +310,33 @@ paths:
               schema:
                 $ref: '#/components/schemas/Order'
         '400':
-          description: Request sai cú pháp
+          description: Malformed syntax request
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
         '401':
-          description: Thiếu hoặc sai credential
+          description: Missing or invalid credentials
         '403':
-          description: Không đủ quyền
+          description: Insufficient permissions
         '409':
-          description: Xung đột nghiệp vụ
+          description: Business conflict
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
         '415':
-          description: Content-Type không được hỗ trợ
+          description: Unsupported Content-Type
         '422':
-          description: Dữ liệu hợp cú pháp nhưng không thỏa ràng buộc
+          description: Syntactically valid data failing constraints
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
         '429':
-          description: Giới hạn tốc độ hoặc quota
+          description: Rate limit or quota exceeded
         '503':
-          description: Dịch vụ tạm không sẵn sàng
+          description: Service temporarily unavailable
   /v1/orders/{orderId}:
     get:
       operationId: getOrder
@@ -351,7 +351,7 @@ paths:
             minLength: 1
       responses:
         '200':
-          description: Đơn có thể đọc
+          description: Readable order
           headers:
             ETag:
               schema:
@@ -361,105 +361,105 @@ paths:
               schema:
                 $ref: '#/components/schemas/Order'
         '401':
-          description: Thiếu hoặc sai credential
+          description: Missing or invalid credentials
         '403':
-          description: Không đủ quyền
+          description: Insufficient permissions
         '404':
-          description: Không có tài nguyên có thể cung cấp
+          description: No available resource
 ~~~
 
-Đây là **hợp đồng ví dụ để học**, không phải chuẩn bắt buộc mọi API. Đặc tả có thể mở rộng thêm **examples, scopes, 429/503 bodies, error codes, PATCH, pagination, headers** và các policies khác khi nhu cầu thực tế đòi hỏi.
+This is an **example contract for learning**, not a mandatory standard for all APIs. A specification can be extended with **examples, scopes, 429/503 bodies, error codes, PATCH, pagination, headers**, and other policies when real requirements call for them.
 
-### 4.1. Đọc các ràng buộc quan trọng
+### 4.1. Reading Key Constraints
 
-- **CreateOrder.required**: request phải có **externalOrderId**, **currency**, **items**.
-- **additionalProperties: false**: CreateOrder và OrderItem không chấp nhận member ngoài danh sách schema cho phép.
-- **items.minItems: 1**: danh sách items không được rỗng.
-- **quantity.type: integer**, **minimum: 1**: quantity=0, -2, "2" đều không phù hợp, với cách serialize JSON đã công bố.
-- **note.type: [string, 'null']**: note có thể vắng mặt vì không nằm trong required; nếu có thì có thể là string hoặc null.
-- **Order.required**: response 201/200 phải có **id**, **status**, **createdAt** bên cạnh các field khác.
-- **response headers.Location.required: true**: riêng 201 phải có Location theo hợp đồng.
-- **Problem**: lỗi có shape khác Order và được chọn theo status/media type.
+- **CreateOrder.required**: request must contain **externalOrderId**, **currency**, **items**.
+- **additionalProperties: false**: CreateOrder and OrderItem reject members outside the schema's allowed list.
+- **items.minItems: 1**: items array cannot be empty.
+- **quantity.type: integer**, **minimum: 1**: quantity=0, -2, "2" are all invalid given the published JSON serialization.
+- **note.type: [string, 'null']**: note can be omitted since it is not in required; if present, it can be a string or null.
+- **Order.required**: 201/200 responses must include **id**, **status**, **createdAt** alongside the other fields.
+- **response headers.Location.required: true**: specifically 201 must include Location per contract.
+- **Problem**: errors have a different shape than Order and are selected by status/media type.
 
-### 4.2. Các giới hạn của ví dụ
+### 4.2. Limitations of the Example
 
-- **format: date-time** mô tả cách biểu diễn thời gian, nhưng **format trong JSON Schema có thể chỉ là annotation**; muốn assert RFC 3339 phải cấu hình validator hỗ trợ format assertion hoặc kiểm tra riêng.
-- **readOnly** không có nghĩa runtime validator bất kỳ sẽ tự loại bỏ field đó khỏi request; phải hiểu chiều request/response và cách công cụ xử lý annotations.
-- **Idempotency-Key** được mô tả là required, nhưng schema không tự lưu key hoặc ngăn double insert.
-- **bearerAuth** yêu cầu caller có credential, nhưng không chứng minh tenant authorization.
-- **additionalProperties: false** chỉ được áp dụng tại nơi có khai báo, không tự đóng toàn bộ mọi nested response object.
-- OpenAPI **không tự quyết định** request bị giới hạn tốc độ, timeout hay conflict nghiệp vụ.
+- **format: date-time** describes time representation, yet **format in JSON Schema may act only as an annotation**; to assert RFC 3339, configure a validator supporting format assertion or verify separately.
+- **readOnly** does not mean any runtime validator will automatically strip that field from requests; understand request/response direction and how tools process annotations.
+- **Idempotency-Key** is marked required, yet schema neither stores keys nor prevents double inserts.
+- **bearerAuth** requires callers to present credentials, yet does not prove tenant authorization.
+- **additionalProperties: false** applies only where declared, not automatically closing all nested response objects.
+- OpenAPI **does not decide on its own** whether a request is rate-limited, timed out, or in business conflict.
 
-## 5. Dùng một pipeline kiểm tra đúng thứ tự
+## 5. Using a Properly Ordered Validation Pipeline
 
-Một request đi qua nhiều lớp xử lý:
+A request passes through multiple processing layers:
 
 ~~~mermaid
 flowchart TD
-    A["HTTP request đến gateway/server"] --> B["Giới hạn kích thước, cú pháp và media type"]
-    B --> C["Xác thực caller"]
-    C --> D["Chọn operation theo method/path"]
-    D --> E["Parse path/query/header/body theo contract"]
-    E --> F["Validate schema và constraints"]
-    F --> G["Phân quyền theo tenant/resource/field"]
-    G --> H["Kiểm tra domain invariants và concurrency"]
+    A["HTTP request arrives at gateway/server"] --> B["Size limits, syntax, and media type"]
+    B --> C["Authenticate caller"]
+    C --> D["Select operation by method/path"]
+    D --> E["Parse path/query/header/body per contract"]
+    E --> F["Validate schema and constraints"]
+    F --> G["Authorize by tenant/resource/field"]
+    G --> H["Check domain invariants and concurrency"]
     H --> I["Commit/execute operation"]
-    I --> J["Build response đúng status+headers+body"]
-    J --> K["Response conformance test / telemetry có kiểm soát"]
+    I --> J["Build response with proper status+headers+body"]
+    J --> K["Response conformance test / controlled telemetry"]
 ~~~
 
-Sơ đồ là **mô hình logic**, không áp đặt một thứ tự duy nhất cho mọi framework. Một số hệ thống route trước authentication; tầng gateway có thể giới hạn request size trước auth; resource authorization có thể cần lấy dữ liệu; **HTTP preconditions** có thứ tự đánh giá chuẩn; và response validation có thể chỉ chạy trong CI/staging vì chi phí production.
+This diagram is a **logical model**, not mandating a single order for every framework. Some systems route before authentication; the gateway tier may enforce request size limits before auth; resource authorization may require fetching data; **HTTP preconditions** have standard evaluation ordering; and response validation may run only in CI/staging due to production cost.
 
-### 5.1. Đừng tính validation schema là authorization
+### 5.1. Do Not Count Schema Validation as Authorization
 
-Dữ liệu có thể đúng schema nhưng caller không có quyền:
+Data can be schema-valid while the caller lacks permission:
 
 ~~~http
 GET /v1/orders/ord_other_tenant HTTP/1.1
 Authorization: Bearer <token-tenant-A>
 ~~~
 
-**orderId** là string hợp lệ không làm đơn của tenant B trở thành tài nguyên được phép đọc. Runtime vẫn phải authorize theo principal, tenant và ownership.
+That **orderId** is a valid string does not make tenant B's order readable. Runtime must still authorize by principal, tenant, and ownership.
 
-### 5.2. Đừng tự biến mọi failure thành 422
+### 5.2. Do Not Turn Every Failure into 422
 
-Các lỗi có nguyên nhân khác nhau:
+Failures have distinct root causes:
 
-| Tình huống | Status thường phù hợp | Lớp lỗi |
+| Situation | Typically Appropriate Status | Error Class |
 | --- | --- | --- |
-| JSON body sai cú pháp | **400 Bad Request** | Parsing/syntax |
-| Content-Type không được hỗ trợ | **415 Unsupported Media Type** | Representation/media type |
-| JSON hợp cú pháp nhưng sai schema semantic validation | **422 Unprocessable Content**, hoặc **400** theo policy | Schema/validation |
-| Token thiếu hoặc sai | **401 Unauthorized** | Authentication |
-| Đúng token nhưng không đủ quyền | **403 Forbidden** hoặc 404 để che tồn tại | Authorization |
-| Tài nguyên không tìm thấy/không thể cung cấp | **404 Not Found** | Routing/domain visibility |
-| State transition/unique business conflict | **409 Conflict** theo contract | Domain |
-| If-Match hiện tại không khớp | **412 Precondition Failed** | HTTP precondition |
-| Thiếu điều kiện mà endpoint bắt buộc | **428 Precondition Required** | HTTP policy |
-| Giới hạn request/quota | **429 Too Many Requests** | Admission control |
-| Dịch vụ tạm quá tải | **503 Service Unavailable** | Capacity/availability |
+| Malformed JSON body | **400 Bad Request** | Parsing/syntax |
+| Unsupported Content-Type | **415 Unsupported Media Type** | Representation/media type |
+| Syntactically valid JSON failing semantic schema validation | **422 Unprocessable Content**, or **400** per policy | Schema/validation |
+| Missing or invalid token | **401 Unauthorized** | Authentication |
+| Valid token, insufficient permissions | **403 Forbidden** or 404 to hide existence | Authorization |
+| Resource not found/not exposable | **404 Not Found** | Routing/domain visibility |
+| State transition/unique business conflict | **409 Conflict** per contract | Domain |
+| Current If-Match does not match | **412 Precondition Failed** | HTTP precondition |
+| Missing condition mandated by endpoint | **428 Precondition Required** | HTTP policy |
+| Request rate/quota exceeded | **429 Too Many Requests** | Admission control |
+| Service temporarily overloaded | **503 Service Unavailable** | Capacity/availability |
 
-Không có quy tắc HTTP yêu cầu mọi vi phạm JSON Schema trả 422; **hãy chọn và công bố nhất quán**, kể cả error body và hành động client cần làm.
+There is no HTTP rule requiring every JSON Schema violation to return 422; **choose and publish consistently**, including error bodies and what action the client should take.
 
-## 6. Request validation không chỉ có JSON body
+## 6. Request Validation Is More Than the JSON Body
 
-Một HTTP operation có thể nhận dữ liệu từ:
+An HTTP operation can receive input from:
 
-1. **Path parameter**: orderId.
+1. **Path parameters**: orderId.
 2. **Query parameters**: pageSize, cursor, filter, sort.
 3. **Request headers**: Idempotency-Key, If-Match, Accept, Authorization.
-4. **Cookie parameters** nếu API dùng.
-5. **Request body**: JSON, form, multipart, binary hoặc media type khác.
+4. **Cookie parameters** if the API uses them.
+5. **Request body**: JSON, form, multipart, binary, or other media types.
 
-Một tool chỉ chạy JSON Schema trên body **không kiểm tra đầy đủ request contract**.
+A tool running JSON Schema only on the body **does not test the full request contract**.
 
-### 6.1. Path parameter
+### 6.1. Path Parameters
 
 ~~~http
 GET /v1/orders/ord_42 HTTP/1.1
 ~~~
 
-OpenAPI có thể khai báo:
+OpenAPI may declare:
 
 ~~~yaml
 - name: orderId
@@ -470,15 +470,15 @@ OpenAPI có thể khai báo:
     minLength: 1
 ~~~
 
-Path parameter được parse/percent-decode theo URI rules của router/HTTP stack trước khi áp schema; không lấy raw path string rồi so trực tiếp với regex cho JSON. Phải xử lý path traversal, encoded separators, ambiguous normalization và authorization trong application/security layer.
+Path parameters are parsed/percent-decoded according to the router/HTTP stack's URI rules before schema validation; do not take raw path strings and run JSON regexes directly against them. Path traversal, encoded separators, ambiguous normalization, and authorization must be handled in application/security layers.
 
-### 6.2. Query parameter và serialization
+### 6.2. Query Parameters and Serialization
 
 ~~~http
 GET /v1/orders?pageSize=50&status=CREATED HTTP/1.1
 ~~~
 
-Ví dụ khai báo:
+Example declaration:
 
 ~~~yaml
 - name: pageSize
@@ -496,40 +496,40 @@ Ví dụ khai báo:
     enum: [CREATED, CONFIRMED, CANCELLED]
 ~~~
 
-Wire value **pageSize=50** đi qua query string là text và được **parse theo parameter serialization**, rồi validate như integer. Đừng áp “kiểu JSON string” lên raw query và kết luận trang số 50 sai.
+Wire value **pageSize=50** travels in the query string as text and is **parsed per parameter serialization**, then validated as an integer. Do not apply “JSON string typing” to raw query text and conclude page size 50 is invalid.
 
-Ngược lại, **pageSize=fifty** hoặc **pageSize=1000** phải bị từ chối theo contract nếu parameter được cung cấp.
+Conversely, **pageSize=fifty** or **pageSize=1000** must be rejected per contract when provided.
 
-### 6.3. Repeated và array parameters
+### 6.3. Repeated and Array Parameters
 
-Các trường hợp:
+Cases:
 
 ~~~text
 ?status=CREATED&status=CONFIRMED
 ?status=CREATED,CONFIRMED
 ~~~
 
-có semantics khác nhau tùy **style/explode** và backend parser. Nếu API hỗ trợ multi-status filter, phải định nghĩa serialization rõ trong OpenAPI; không để framework A lấy giá trị đầu còn framework B lấy giá trị cuối.
+have different semantics depending on **style/explode** and backend parser. If the API supports multi-status filters, define serialization clearly in OpenAPI; do not let framework A take the first value while framework B takes the last.
 
-### 6.4. Header parameters
+### 6.4. Header Parameters
 
 ~~~http
 Idempotency-Key: order-P-42-intent-1
 ~~~
 
-Schema có thể ràng buộc độ dài/type, nhưng còn cần quy tắc nghiệp vụ: **cùng key + cùng intent**, scope theo caller/tenant, handling key conflict và retention. Header name theo HTTP là **case-insensitive**, vì vậy không nên fail chỉ vì client gửi **idempotency-key** thay cho **Idempotency-Key**.
+Schemas can constrain length/type, yet business rules are still needed: **same key + same intent**, scoped by caller/tenant, key conflict handling, and retention. HTTP header names are **case-insensitive**, so do not fail merely because a client sends **idempotency-key** instead of **Idempotency-Key**.
 
-### 6.5. Authorization và Accept không phải hai string bất kỳ
+### 6.5. Authorization and Accept Are Not Two Arbitrary Strings
 
-**Authorization** không được xử lý như “có header dài hơn 1 ký tự là hợp lệ”; phải verify token/credential và quyền. **Accept** dùng quy tắc content negotiation, có thể ảnh hưởng media type của response. Nếu client không chấp nhận representation nào server có thể cung cấp, API cần behavior theo HTTP/content negotiation policy, có thể trả **406 Not Acceptable** nếu appropriate.
+**Authorization** must not be treated as “header length > 1 is valid”; tokens/credentials and permissions must be verified. **Accept** follows content negotiation rules, which can affect the response media type. If the client accepts no representation the server can provide, the API needs behavior matching HTTP/content negotiation policy, potentially returning **406 Not Acceptable** when appropriate.
 
-### 6.6. Missing vs empty ở query/header
+### 6.6. Missing vs. Empty in Queries/Headers
 
-Thiếu query parameter **pageSize** khác với **pageSize=**. Missing Idempotency-Key khác header có value rỗng. Requiredness ở OpenAPI không tự giải thích mọi semantic default; cần test rõ request parser và chuẩn hóa đầu vào.
+Omitting query parameter **pageSize** differs from **pageSize=**. Missing Idempotency-Key differs from a header with an empty value. Requiredness in OpenAPI does not explain every default semantic; test the request parser and input normalization explicitly.
 
-## 7. Content-Type và parsing: kiểm tra trước schema instance
+## 7. Content-Type and Parsing: Check Before Schema Instance Validation
 
-### 7.1. JSON hợp lệ nhưng media type sai
+### 7.1. Valid JSON with Wrong Media Type
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -538,9 +538,9 @@ Content-Type: text/plain
 {"externalOrderId":"P-42","currency":"VND","items":[{"sku":"sku_01","quantity":2}]}
 ~~~
 
-Body trông là JSON, nhưng **text/plain** không phù hợp requestBody chỉ công bố **application/json**. Server có thể trả **415 Unsupported Media Type**, không nên tự parse mọi text thành JSON nếu contract không cho phép.
+The body looks like JSON, yet **text/plain** mismatches a requestBody publishing only **application/json**. The server may return **415 Unsupported Media Type**, and should not silently parse any text as JSON unless the contract allows it.
 
-### 7.2. application/json nhưng JSON lỗi cú pháp
+### 7.2. application/json with Malformed JSON Syntax
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -549,9 +549,9 @@ Content-Type: application/json
 {"externalOrderId":"P-42","items":[}
 ~~~
 
-Đây là lỗi **parsing/representation syntax**, thường trả **400 Bad Request**. JSON Schema validator chưa có JSON instance hợp lệ để kiểm tra.
+This is a **parsing/representation syntax error**, usually returning **400 Bad Request**. The JSON Schema validator does not yet have a valid JSON instance to inspect.
 
-### 7.3. Body hợp JSON syntax nhưng sai schema
+### 7.3. Syntactically Valid JSON Violating the Schema
 
 ~~~json
 {
@@ -563,29 +563,29 @@ Content-Type: application/json
 }
 ~~~
 
-**quantity** là chuỗi, trong khi schema yêu cầu **integer**. Không coi đây là request đúng chỉ vì một framework đã tự **coerce** chuỗi thành số. Nếu server có chủ đích chấp nhận coercion, phải xem lại hợp đồng wire/validation và tài liệu hóa rõ.
+**quantity** is a string, whereas the schema requires **integer**. Do not treat this as valid merely because a framework automatically **coerced** the string to a number. If the server intentionally accepts coercion, review the wire/validation contract and document it clearly.
 
-### 7.4. Media type có parameters
+### 7.4. Media Types with Parameters
 
 ~~~http
 Content-Type: application/json; charset=utf-8
 ~~~
 
-Cần dùng parser media type đúng; không so toàn chuỗi với **application/json** một cách máy móc rồi từ chối các tham số hợp lệ theo policy. Với JSON, charset encoding phải được xử lý theo chuẩn JSON/HTTP, không tùy tiện decode thành một kiểu bất kỳ.
+Use a proper media type parser; do not mechanically compare the whole string against **application/json** and reject parameters valid under policy. For JSON, charset encoding must follow JSON/HTTP standards rather than arbitrary decoding.
 
-### 7.5. Không phải body nào cũng là JSON
+### 7.5. Not Every Body Is JSON
 
-OpenAPI có thể mô tả **multipart/form-data**, **application/x-www-form-urlencoded**, **application/octet-stream** hoặc **application/problem+json**. Công cụ cần chọn validator/decoder tương ứng. Không lấy JSON Schema validator rồi thử chạy trực tiếp trên bytes PDF/upload mà không có hợp đồng biểu diễn thích hợp.
+OpenAPI can describe **multipart/form-data**, **application/x-www-form-urlencoded**, **application/octet-stream**, or **application/problem+json**. Tooling must pick the matching validator/decoder. Do not run a JSON Schema validator directly on raw PDF/upload bytes without an appropriate representation contract.
 
-### 7.6. Kích thước và độ sâu phải có giới hạn độc lập
+### 7.6. Size and Depth Must Have Independent Limits
 
-Một JSON body có thể hợp schema nhưng lớn bất thường hoặc lồng quá sâu theo cách gây tiêu tốn CPU/memory. Cần max body bytes, parser depth, timeout và resource budget. Các constraints như **maxItems** hữu ích nhưng không thay thế protection ở transport và gateway.
+A JSON body can be schema-valid yet abnormally large or deeply nested so as to exhaust CPU/memory. Enforce max body bytes, parser depth, timeouts, and resource budgets. Constraints like **maxItems** are useful, yet do not replace transport and gateway protections.
 
-## 8. Required, optional, null, rỗng và default
+## 8. Required, Optional, Null, Empty, and Default
 
-Đây là nhóm gây nhiều lỗi giữa SDK client và backend.
+This group causes many bugs between client SDKs and backends.
 
-### 8.1. Required nghĩa là member phải xuất hiện
+### 8.1. Required Means the Member Must Be Present
 
 Schema:
 
@@ -599,23 +599,23 @@ Schema:
 }
 ~~~
 
-Một instance:
+An instance:
 
 ~~~json
 {}
 ~~~
 
-không hợp vì **externalOrderId** vắng mặt.
+is invalid because **externalOrderId** is absent.
 
-Instance sau có member nhưng sai constraint:
+The following instance has the member yet fails the constraint:
 
 ~~~json
 {"externalOrderId": ""}
 ~~~
 
-vì minLength=1.
+because minLength=1.
 
-### 8.2. Optional không đồng nghĩa nullable
+### 8.2. Optional Does Not Mean Nullable
 
 Schema:
 
@@ -628,27 +628,27 @@ Schema:
 }
 ~~~
 
-Cho phép:
+Allows:
 
 ~~~json
 {}
 ~~~
 
-và:
+and:
 
 ~~~json
-{"note":"Giao giờ hành chính"}
+{"note":"Deliver during business hours"}
 ~~~
 
-nhưng **không cho phép**:
+yet **disallows**:
 
 ~~~json
 {"note": null}
 ~~~
 
-trừ khi thêm **null** vào type hoặc schema combinator tương ứng.
+unless **null** is added to type or a corresponding schema combinator.
 
-### 8.3. Nullable trong OAS 3.1
+### 8.3. Nullable in OAS 3.1
 
 ~~~json
 {
@@ -662,29 +662,29 @@ trừ khi thêm **null** vào type hoặc schema combinator tương ứng.
 }
 ~~~
 
-Cho phép **note vắng mặt, null hoặc string tối đa 500 ký tự**. Keyword **maxLength** chỉ áp dụng khi instance là string, không khiến null tự bị lỗi.
+Allows **note absent, null, or a string up to 500 characters**. The **maxLength** keyword applies only when the instance is a string, so null does not fail.
 
-OpenAPI 3.0 có cách biểu diễn khác với **nullable: true**; khi dùng OAS 3.1, ưu tiên cú pháp JSON Schema dialect phù hợp. Đừng đưa **nullable: true** kiểu 3.0 vào OAS 3.1 rồi mặc định validator Draft 2020-12 sẽ hiểu.
+OpenAPI 3.0 uses **nullable: true**; in OAS 3.1, prefer the appropriate JSON Schema dialect syntax. Do not put 3.0-style **nullable: true** into OAS 3.1 and assume Draft 2020-12 validators will understand it.
 
-### 8.4. Empty array khác absent và null
+### 8.4. Empty Array Differs from Absent and Null
 
 ~~~json
 {"items":[]}
 ~~~
 
-Với schema **minItems: 1**, đây là array đúng type nhưng **không hợp constraint**. **items: null** thì sai type, còn items vắng mặt vi phạm **required**.
+With **minItems: 1**, this array has the right type yet **violates the constraint**. **items: null** has the wrong type, while absent items violates **required**.
 
-### 8.5. Số 0 và false là giá trị hợp lệ theo type
+### 8.5. Zero and False Are Valid Values by Type
 
 ~~~json
 {"quantity":0}
 ~~~
 
-Lỗi vì **minimum: 1**, không phải vì 0 bị xem như missing. Tương tự **false** là boolean có mặt, không được xem như field vắng mặt bởi logic “if (!value)”.
+Fails due to **minimum: 1**, not because 0 is treated as missing. Similarly **false** is a present boolean, and must not be treated as absent by “if (!value)” logic.
 
-### 8.6. default không phải câu lệnh tự động điền dữ liệu
+### 8.6. default Is Not an Auto-Fill Instruction
 
-Một schema:
+A schema:
 
 ~~~json
 {
@@ -695,53 +695,53 @@ Một schema:
 }
 ~~~
 
-Keyword **default** trong JSON Schema đóng vai trò annotation; JSON Schema validation **không bắt buộc tự chèn 50** vào instance khi field vắng mặt. Một framework có thể cấu hình defaulting nhưng đó là **hành vi implementation**, phải được công bố và test.
+The **default** keyword in JSON Schema serves as an annotation; JSON Schema validation **does not require inserting 50** when the field is missing. A framework can be configured to apply defaults, which is **implementation behavior** that must be documented and tested.
 
-### 8.7. readOnly/writeOnly ảnh hưởng request/response direction
+### 8.7. readOnly/writeOnly Affect Request/Response Direction
 
-Một property **readOnly** có thể xuất hiện trong response và không nên được consumer gửi làm giá trị cập nhật có thẩm quyền; **writeOnly** dùng cho dữ liệu request mà không nên trả về. Ý nghĩa và requiredness khi dùng trong OpenAPI sẽ được phân tích riêng vì đây là nguồn sai khác rất thường gặp giữa generators.
+A **readOnly** property can appear in responses and should not be sent by consumers as an authoritative update value; **writeOnly** is for request data that should not be returned. Their meaning and requiredness in OpenAPI are analyzed separately because they are a very common source of discrepancy across generators.
 
-## 9. Số nguyên, thập phân và độ chính xác
+## 9. Integers, Decimals, and Precision
 
-### 9.1. Integer là kiểu JSON number có giá trị nguyên
+### 9.1. Integer Means a JSON Number with an Integer Mathematical Value
 
-JSON có number, không có kiểu int32/int64 ở cú pháp. JSON Schema **type: integer** áp dụng cho giá trị JSON số nguyên về mặt toán học; một validator có thể chấp nhận numeric token **2.0** như integer nếu số không có phần thập phân về giá trị, tùy cách parser giữ representation.
+JSON has number, not syntactic int32/int64 types. JSON Schema **type: integer** applies to JSON numbers with integer mathematical values; a validator may accept numeric token **2.0** as an integer since it has no fractional part by value, depending on parser representation handling.
 
-Không dùng **regex trên JSON text** thay thế JSON Schema semantics nếu hợp đồng không yêu cầu cú pháp chữ số cụ thể.
+Do not use **regexes on raw JSON text** in place of JSON Schema semantics unless the contract mandates a specific digit syntax.
 
-### 9.2. int64 và JavaScript safe integer
+### 9.2. int64 and JavaScript Safe Integers
 
-Một số backend serialize identifier hoặc counter 64-bit:
+Some backends serialize 64-bit identifiers or counters:
 
 ~~~json
 {"orderSequence": 9007199254740993}
 ~~~
 
-Giá trị này vượt **Number.MAX_SAFE_INTEGER = 9007199254740991** của JavaScript. Dù JSON hợp cú pháp và schema dùng integer, client JS parse thành Number có thể **mất chính xác**.
+This value exceeds JavaScript's **Number.MAX_SAFE_INTEGER = 9007199254740991**. Even though the JSON is syntactically valid and schema uses integer, a JS client parsing it as Number may **lose precision**.
 
-Nếu cần giữ nguyên identifier lớn, cân nhắc wire format dạng string:
+If large identifiers must remain exact, consider string wire format:
 
 ~~~json
 {"orderSequence": "9007199254740993"}
 ~~~
 
-và công bố schema/type tương ứng. Không tự đổi một field đang là number sang string mà bỏ qua compatibility của clients cũ.
+and publish the corresponding schema/type. Never change an existing number field to string without accounting for old client compatibility.
 
-### 9.3. Decimal money không nên dùng float thiếu kiểm soát
+### 9.3. Decimal Money Should Not Use Uncontrolled Floats
 
-Ví dụ:
+Example:
 
 ~~~json
 {"amount": "125000.50", "currency": "VND"}
 ~~~
 
-Dùng chuỗi decimal có quy tắc hoặc integer minor units theo currency có thể phù hợp hơn khi yêu cầu chính xác. Schema cần mô tả **type, pattern/range, precision và unit**. Validation cũng cần kiểm tra currency/amount business rules, không chỉ chuỗi khớp pattern.
+Using a well-defined decimal string or minor-unit integer per currency can be safer when precision matters. Schemas should specify **type, pattern/range, precision, and unit**. Validation must also check currency/amount business rules, not just pattern matching.
 
-### 9.4. NaN, Infinity và negative zero
+### 9.4. NaN, Infinity, and Negative Zero
 
-**NaN/Infinity** không là number hợp lệ của JSON theo RFC 8259. Parser nên từ chối hoặc xử lý như lỗi cú pháp theo chính sách. **-0** có thể parse thành số không; nếu nghiệp vụ coi dấu âm của zero có nghĩa đặc biệt, schema type=number không tự thể hiện được semantics đó.
+**NaN/Infinity** are not valid JSON numbers per RFC 8259. Parsers should reject them or handle them as syntax errors per policy. **-0** can parse as zero; if business rules attach special meaning to negative zero, schema type=number does not capture those semantics.
 
-### 9.5. minimum, maximum và multipleOf
+### 9.5. minimum, maximum, and multipleOf
 
 ~~~json
 {
@@ -752,17 +752,17 @@ Dùng chuỗi decimal có quy tắc hoặc integer minor units theo currency có
 }
 ~~~
 
-Một validator đúng cần xử lý giá trị số theo semantics JSON Schema, không dùng float nhị phân ngây thơ rồi tự kết luận **0.3** không chia hết **0.01** do sai số máy. Với tiền và precision, cần kiểm thử trên thư viện decimal phù hợp.
+A proper validator evaluates numbers per JSON Schema semantics rather than naive binary floating-point math that falsely concludes **0.3** is not a multiple of **0.01** due to machine epsilon. For money and precision, test with an appropriate decimal library.
 
-## 10. Chuỗi, Unicode và thời gian
+## 10. Strings, Unicode, and Time
 
-### 10.1. minLength/maxLength không đo byte UTF-8
+### 10.1. minLength/maxLength Do Not Measure UTF-8 Bytes
 
-JSON Schema độ dài string được diễn giải theo **Unicode code points** theo quy tắc của JSON Schema, không phải số byte UTF-8 hoặc số UTF-16 code units của từng ngôn ngữ. Một chuỗi có dấu hoặc emoji có thể khác đáng kể giữa byte length và character/code point length.
+JSON Schema string length is interpreted in **Unicode code points** per JSON Schema rules, not UTF-8 byte count or language-specific UTF-16 code units. A string with diacritics or emojis can differ significantly between byte length and character/code point length.
 
-Test với tiếng Việt có dấu, ký tự emoji, tổ hợp dấu và các input Unicode hợp lệ; đừng tự dùng một thư viện length của runtime làm thước đo tương đương chuẩn nếu nó đếm đơn vị khác.
+Test with accented Vietnamese, emojis, combining marks, and valid Unicode inputs; do not assume a runtime's length function matches the standard if it counts different units.
 
-### 10.2. pattern là regex nhưng cần biết flavor
+### 10.2. pattern Is Regex, Yet Flavor Matters
 
 ~~~json
 {
@@ -771,7 +771,7 @@ Test với tiếng Việt có dấu, ký tự emoji, tổ hợp dấu và các i
 }
 ~~~
 
-Ví dụ chấp nhận **ORD-0042** và từ chối **ord-0042**. JSON Schema pattern sử dụng một cú pháp regex theo khuyến nghị ECMA-262, nhưng mức hỗ trợ của validators có thể khác nhau; nên dùng tập con ổn định và kiểm thử các client languages.
+This example accepts **ORD-0042** and rejects **ord-0042**. JSON Schema pattern uses an ECMA-262 recommended regex syntax, though validator support varies; stick to a portable subset and test across client languages.
 
 ### 10.3. format date-time
 
@@ -782,30 +782,30 @@ Ví dụ chấp nhận **ORD-0042** và từ chối **ord-0042**. JSON Schema pa
 }
 ~~~
 
-Giá trị ví dụ:
+Example value:
 
 ~~~json
 "2026-11-27T10:15:30Z"
 ~~~
 
-Cần phân biệt **schema annotation/format assertion** và kiểm tra nghiệp vụ: một ngày hợp RFC 3339 vẫn có thể **nằm ngoài cửa sổ được phép** hoặc không thỏa deadline quy trình. Đừng khẳng định định dạng date-time đã bảo đảm thời gian hiện tại/hạn token.
+Distinguish **schema annotation/format assertion** from business checks: a valid RFC 3339 date may still **fall outside an allowed window** or miss a workflow deadline. Never assume date-time format guarantees current time or valid token expiry.
 
-### 10.4. Không tùy tiện dùng timezone địa phương
+### 10.4. Do Not Arbitrarily Use Local Timezones
 
-Các mốc instant trao đổi qua API nên có timezone/offset rõ; nếu contract dùng UTC, ví dụ cần có **Z** hoặc định dạng tương thích. **Date-only** như ngày sinh hoặc ngày hóa đơn thường có ý nghĩa lịch, không giống instant trong timezone.
+Instants exchanged over APIs should have explicit timezone/offset; if the contract uses UTC, values need **Z** or a compatible offset format. **Date-only** values like birth dates or invoice dates carry calendar meaning, distinct from instants in timezones.
 
-### 10.5. Email, URI và format khác
+### 10.5. Email, URI, and Other Formats
 
-Keyword **format: email/uri/uuid** không phải mọi validator đều assert mặc định. Nếu format ảnh hưởng acceptance ở server, xác định rõ **format assertion mode**, phụ thuộc thư viện và negative tests. UUID syntax hợp lệ không chứng minh resource tồn tại; email syntax hợp lệ không chứng minh mailbox thực sự nhận thư.
+Not all validators assert **format: email/uri/uuid** by default. If format affects server acceptance, specify **format assertion mode**, library dependencies, and negative tests. Valid UUID syntax does not prove a resource exists; valid email syntax does not prove a mailbox actually receives mail.
 
-### 10.6. Unicode normalization
+### 10.6. Unicode Normalization
 
-Hai chuỗi nhìn giống nhau có thể dùng code points khác nhau. JSON Schema **không tự NFC-normalize input**. Nếu domain key/name cần normalization hoặc case folding, quyết định quy tắc trước validation/dedup và test nhất quán ở mọi tầng.
+Two visually identical strings can use different code points. JSON Schema **does not automatically NFC-normalize inputs**. If domain keys/names require normalization or case folding, decide rules prior to validation/dedup and test consistently across every layer.
 
 
-## 11. Objects, nested arrays và constraints ở nhiều cấp
+## 11. Objects, Nested Arrays, and Multi-Level Constraints
 
-Một request hợp lệ:
+A valid request:
 
 ~~~json
 {
@@ -819,9 +819,9 @@ Một request hợp lệ:
 }
 ~~~
 
-Validator cần kiểm tra root **object**, required members, enum currency, items array **1..100** phần tử, từng item có sku/quantity đúng type và giới hạn, cùng rule unknown fields. Chỉ kiểm tra root có property tên **items** là chưa đủ.
+Validators must check the root **object**, required members, currency enum, items array **1..100** elements, each item's sku/quantity types and bounds, plus unknown-field rules. Checking only that the root has an **items** property is insufficient.
 
-### 11.1. additionalProperties: false là quyết định công khai
+### 11.1. additionalProperties: false Is a Public Decision
 
 ~~~json
 {
@@ -835,23 +835,23 @@ Validator cần kiểm tra root **object**, required members, enum currency, ite
 }
 ~~~
 
-Một instance:
+Instance:
 
 ~~~json
 {"sku":"sku_01","quantity":2,"isAdmin":true}
 ~~~
 
-sai schema vì có unknown property. Rule này hữu ích để phát hiện typo và overposting. Nhưng **additionalProperties: false** trong schema **response** cũng có thể khiến SDK/consumer validator strict từ chối field mới trong tương lai. Đừng đóng mọi response object mà không xét chính sách tương thích.
+fails schema due to the unknown property. This rule helps catch typos and overposting. However, **additionalProperties: false** in **response** schemas can also cause strict consumer SDKs/validators to reject new fields in the future. Do not close every response object without evaluating compatibility policy.
 
-### 11.2. Unknown request fields: ba lựa chọn
+### 11.2. Unknown Request Fields: Three Options
 
-- **Reject:** lỗi rõ, giúp ngăn typo và mass assignment.
-- **Ignore:** khoan dung nhưng có thể che bug client vì field không được áp dụng.
-- **Extension fields:** chấp nhận một namespace/map đã ràng buộc kiểu và kích thước.
+- **Reject:** clear error, prevents typos and mass assignment.
+- **Ignore:** tolerant, yet can hide client bugs since the field has no effect.
+- **Extension fields:** accept a type- and size-bounded namespace/map.
 
-Chọn chính sách, công bố và test nhất quán. Nếu spec cấm unknown fields nhưng runtime âm thầm bỏ qua, đã có **contract drift**.
+Choose a policy, publish it, and test consistently. If the spec forbids unknown fields while runtime silently ignores them, **contract drift** already exists.
 
-### 11.3. uniqueItems không đồng nghĩa unique business key
+### 11.3. uniqueItems Does Not Mean Unique Business Keys
 
 ~~~json
 {
@@ -861,11 +861,11 @@ Chọn chính sách, công bố và test nhất quán. Nếu spec cấm unknown 
 }
 ~~~
 
-**uniqueItems** loại JSON values giống nhau. Nhưng hai line items có cùng sku và quantity khác nhau có thể là hai JSON objects khác nhau; JSON Schema không tự kết luận **sku phải duy nhất**. Quy tắc nghiệp vụ đó cần custom validation/thiết kế model phù hợp.
+**uniqueItems** rejects identical JSON values. Yet two line items with the same sku and different quantities are two distinct JSON objects; JSON Schema cannot conclude **sku must be unique**. That business rule requires custom validation or appropriate model design.
 
-### 11.4. Ràng buộc nhiều trường
+### 11.4. Cross-Field Constraints
 
-Một schema có thể yêu cầu **pickupLocationId** khi **deliveryMethod=PICKUP**:
+A schema can require **pickupLocationId** when **deliveryMethod=PICKUP**:
 
 ~~~json
 {
@@ -885,21 +885,21 @@ Một schema có thể yêu cầu **pickupLocationId** khi **deliveryMethod=PICK
 }
 ~~~
 
-**if/then/else**, **dependentRequired** và composition có thể biểu diễn nhiều cross-field conditions. Tuy nhiên, schema này không biết pickupLocationId có tồn tại, thuộc tenant đúng hoặc đang mở cửa.
+**if/then/else**, **dependentRequired**, and composition can express many cross-field conditions. Still, this schema does not know whether pickupLocationId exists, belongs to the right tenant, or is open.
 
-### 11.5. Map fields và property names
+### 11.5. Map Fields and Property Names
 
-Một field labels có thể là map:
+A labels field might be a map:
 
 ~~~json
 {"labels":{"department":"support","priority":"normal"}}
 ~~~
 
-Có thể dùng **additionalProperties: {type: string}**, **patternProperties**, **propertyNames**, **maxProperties** để giới hạn kiểu/keys. Nhưng vẫn cần max payload bytes và resource budgets để chặn input quá lớn hoặc nested quá sâu.
+Use **additionalProperties: {type: string}**, **patternProperties**, **propertyNames**, and **maxProperties** to bound types/keys. Max payload bytes and resource budgets are still required to block oversized or deeply nested inputs.
 
-## 12. oneOf, anyOf, allOf và discriminator
+## 12. oneOf, anyOf, allOf, and Discriminator
 
-### 12.1. oneOf nghĩa là đúng một schema khớp
+### 12.1. oneOf Means Exactly One Schema Matches
 
 ~~~json
 {
@@ -924,27 +924,27 @@ Có thể dùng **additionalProperties: {type: string}**, **patternProperties**,
 }
 ~~~
 
-Instance phải khớp **chính xác một** nhánh. Nếu schema của các nhánh overlap, một instance khớp cả hai sẽ **không** hợp oneOf.
+An instance must match **exactly one** branch. If branch schemas overlap, an instance matching both **fails** oneOf.
 
-### 12.2. anyOf và allOf
+### 12.2. anyOf and allOf
 
-- **anyOf:** ít nhất một subschema đúng.
-- **allOf:** tất cả subschemas đúng.
-- **oneOf:** chính xác một subschema đúng.
+- **anyOf:** at least one subschema validates.
+- **allOf:** all subschemas validate.
+- **oneOf:** exactly one subschema validates.
 
-Dùng đúng toán tử khi contract chứa polymorphic payloads. Không dùng oneOf chỉ vì “trông giống union” mà bỏ qua khả năng overlap.
+Use the right operator for polymorphic payloads. Never use oneOf merely because it “looks like a union” while ignoring overlap.
 
-### 12.3. OpenAPI discriminator không thay thế validation
+### 12.3. OpenAPI Discriminator Does Not Replace Validation
 
-**discriminator** hỗ trợ ánh xạ subtype trong các công cụ OpenAPI, nhưng không tự làm JSON instance hợp schema khi subschema constraints sai. Test phải chạy **oneOf/anyOf** thật, không chỉ đọc field kind rồi bỏ qua ràng buộc còn lại.
+**discriminator** assists subtype mapping in OpenAPI tooling, yet does not make a JSON instance valid when subschema constraints fail. Tests must execute real **oneOf/anyOf** validation rather than just inspecting the kind field and skipping remaining constraints.
 
-### 12.4. Composition với additionalProperties
+### 12.4. Composition with additionalProperties
 
-Khi dùng **allOf** để ghép object schemas, một subschema đặt **additionalProperties: false** có thể từ chối properties được định nghĩa ở subschema khác. JSON Schema 2020-12 có **unevaluatedProperties** để hỗ trợ một số mô hình composition, nhưng cần validator đúng dialect và tests.
+When combining object schemas via **allOf**, a subschema setting **additionalProperties: false** can reject properties defined in sibling subschemas. JSON Schema 2020-12 provides **unevaluatedProperties** to support certain composition patterns, requiring compatible validators and tests.
 
-## 13. readOnly, writeOnly và schema dùng hai chiều
+## 13. readOnly, writeOnly, and Bidirectional Schemas
 
-### 13.1. Cùng một Order schema có thể gây nhầm
+### 13.1. A Single Order Schema Can Cause Confusion
 
 ~~~yaml
 Order:
@@ -968,21 +968,21 @@ Order:
       writeOnly: true
 ~~~
 
-Trong OpenAPI, **readOnly** định hướng property cho response, **writeOnly** cho request. Khi một property readOnly thuộc required, tính bắt buộc áp ở **response**; với writeOnly thuộc required thì áp tương ứng ở **request**.
+In OpenAPI, **readOnly** marks response-oriented properties, **writeOnly** request-oriented properties. When a readOnly property is in required, requiredness applies to **responses**; for writeOnly in required, it applies to **requests**.
 
-### 13.2. JSON Schema validator thông thường không tự hiểu direction
+### 13.2. Plain JSON Schema Validators Do Not Know Direction Automatically
 
-Các keyword readOnly/writeOnly có tính chất annotation trong JSON Schema. Một validator chỉ nhìn JSON Schema không biết đang kiểm tra request hay response, cũng không nhất thiết enforce requiredness theo chiều OpenAPI.
+readOnly/writeOnly are annotations in JSON Schema. A plain JSON Schema validator does not know whether it is checking a request or response, nor does it necessarily enforce OpenAPI directional requiredness.
 
-Có thể chọn:
+Options include:
 
-- **OpenAPI-aware validator** cấu hình context request/response.
-- **Schemas tách biệt** như CreateOrder, UpdateOrderPatch và OrderResponse.
-- **Negative tests** xác minh id/status từ client không bị dùng để sửa field server-managed, writeOnly secrets không được echo.
+- **OpenAPI-aware validator** configured with request/response context.
+- **Separate schemas** like CreateOrder, UpdateOrderPatch, and OrderResponse.
+- **Negative tests** confirming client-sent id/status cannot alter server-managed fields and writeOnly secrets are never echoed.
 
-### 13.3. Không lấy annotation làm bảo mật
+### 13.3. Never Treat Annotations as Security
 
-Nếu framework tự bind request body vào database entity, caller có thể thử:
+If a framework automatically binds request bodies onto database entities, a caller can try:
 
 ~~~json
 {
@@ -994,32 +994,32 @@ Nếu framework tự bind request body vào database entity, caller có thể th
 }
 ~~~
 
-Một API có **additionalProperties: false** phải từ chối unknown fields; ngoài ra vẫn cần **DTO allowlist, resource authorization và domain rules**, không chỉ tin readOnly/description. Đây là nguy cơ mass assignment/overposting.
+An API with **additionalProperties: false** must reject unknown fields; additionally, runtime needs **DTO allowlists, resource authorization, and domain rules**, rather than relying on readOnly/description. This is the mass assignment/overposting risk.
 
-### 13.4. Tách hướng có thể giảm nhầm lẫn
+### 13.4. Separating Directions Reduces Confusion
 
 ~~~text
 CreateOrderRequest   -> externalOrderId, currency, items, note
 OrderResponse        -> id, externalOrderId, status, createdAt, ...
-OrderMergePatch      -> chỉ các field được phép sửa
+OrderMergePatch      -> only editable fields
 ProblemResponse      -> type, title, status, code, errors
 ~~~
 
-Dùng component chung cho Item, Money hay Address nếu ổn, nhưng không buộc mọi representation chia cùng requiredness.
+Reuse shared components for Item, Money, or Address when stable, without forcing every representation to share identical requiredness.
 
-## 14. Response validation phải chọn đúng status, headers và media type
+## 14. Response Validation Must Select the Right Status, Headers, and Media Type
 
-Một test response cần hỏi:
+A response test must ask:
 
-1. **Status** có được operation công bố không?
-2. **Content-Type** có phù hợp body và response content map không?
-3. **Headers** bắt buộc có đủ, values hợp lệ không?
-4. **Body** hợp schema của đúng **status + media type** không?
-5. Headers/body có tuân HTTP semantics, ví dụ 201 Location hoặc 204 không content?
-6. Error response có tuân Problem Details/error contract, tránh leak không?
-7. Hành vi nghiệp vụ thực đã commit và quyền có đúng không?
+1. Is **status** declared by the operation?
+2. Does **Content-Type** match the body and response content map?
+3. Are required **headers** present with valid values?
+4. Does **body** match the schema for that exact **status + media type**?
+5. Do headers/body follow HTTP semantics, such as Location on 201 or no content on 204?
+6. Do error responses follow Problem Details/error contract without leaks?
+7. Did the real business behavior commit with proper authorization?
 
-### 14.1. Status sai dù body đúng
+### 14.1. Wrong Status Despite Valid Body
 
 ~~~http
 HTTP/1.1 200 OK
@@ -1035,9 +1035,9 @@ Content-Type: application/json
 }
 ~~~
 
-Body có thể hợp Order schema. Nhưng nếu **POST** contract chỉ mô tả **201** cho tạo đơn thành công và không công bố 200 cho trường hợp này, **status/operation contract mismatch** vẫn phải bị phát hiện.
+The body may match the Order schema. Yet if the **POST** contract declares only **201** for creation success and omits 200 for that case, the **status/operation contract mismatch** must still be caught.
 
-### 14.2. 201 đúng status nhưng thiếu Location
+### 14.2. Valid 201 Status Yet Missing Location
 
 ~~~http
 HTTP/1.1 201 Created
@@ -1053,19 +1053,19 @@ Content-Type: application/json
 }
 ~~~
 
-Response này thiếu **Location** bắt buộc theo ví dụ OpenAPI. Ngoài ra items=[] có thể vi phạm nghiệp vụ. Riêng **Order schema** trong ví dụ chưa có **minItems** ở response, nên một validator chạy chỉ schema đó vẫn có thể **PASS items=[]**. Đây là minh họa **schema chỉ kiểm được những ràng buộc thực sự đã công bố**.
+This response lacks the mandatory **Location** per the OpenAPI example. Also, items=[] may violate business rules. Note that the **Order schema** in the example omitted **minItems** on the response, so a validator checking only that schema would **PASS items=[]**. This shows **schemas only enforce constraints actually declared**.
 
-### 14.3. Headers có syntax riêng
+### 14.3. Headers Have Their Own Syntax
 
-Header names HTTP **case-insensitive**. **Content-Type: application/json; charset=utf-8** không nhất thiết là vi phạm nếu policy cho phép. **Location** là URI reference cần semantics tương ứng; **ETag** dùng cú pháp entity-tag; **Retry-After** có thể dùng delta-seconds hoặc HTTP-date.
+HTTP header names are **case-insensitive**. **Content-Type: application/json; charset=utf-8** is not necessarily a violation if policy allows it. **Location** is a URI reference needing matching semantics; **ETag** uses entity-tag syntax; **Retry-After** uses delta-seconds or HTTP-date.
 
-Đừng chỉ dùng JSON Schema **type: string** cho header rồi kết luận mọi value đều đúng nghĩa.
+Do not put JSON Schema **type: string** on a header and conclude every value is semantically valid.
 
-### 14.4. Gateway tạo response cũng phải tuân hợp đồng
+### 14.4. Gateway-Generated Responses Must Also Obey the Contract
 
-Một 422 của backend có thể là Problem JSON, nhưng một 429 của API gateway hoặc 503 của load balancer có thể trả HTML. Nếu docs hứa mọi error response dùng **application/problem+json**, cần test cả các tầng đó; nếu không thể đảm bảo, SDK phải có fallback dựa trên **status/Content-Type**.
+A backend 422 might be Problem JSON, yet an API gateway 429 or load balancer 503 might return HTML. If docs promise all error responses use **application/problem+json**, test across all layers; if that cannot be guaranteed, SDKs need fallbacks based on **status/Content-Type**.
 
-## 15. 204, 304, 202 và những response không có JSON Order
+## 15. 204, 304, 202, and Responses Without an Order JSON Body
 
 ### 15.1. 204 No Content
 
@@ -1074,7 +1074,7 @@ HTTP/1.1 204 No Content
 ETag: "order-42-v8"
 ~~~
 
-**204** không có message content. Không được cố parse JSON body Order hoặc yêu cầu id trong body 204. Nếu backend thực tế gửi JSON body cho 204 thì vi phạm HTTP semantics.
+**204** has no message content. Never try to parse an Order JSON body or require an id in a 204 body. If a backend actually sends a JSON body on 204, it violates HTTP semantics.
 
 ### 15.2. 304 Not Modified
 
@@ -1084,7 +1084,7 @@ ETag: "order-42-v8"
 Cache-Control: private, no-cache
 ~~~
 
-**304** không mang representation content. Một cache có thể dùng stored body theo quy tắc revalidation; không coi body trống của 304 là resource rỗng.
+**304** carries no representation content. Caches can reuse stored bodies per revalidation rules; never treat an empty 304 body as an empty resource.
 
 ### 15.3. 202 Accepted
 
@@ -1100,19 +1100,19 @@ Location: /v1/jobs/job_42
 }
 ~~~
 
-**202** có thể trả **JobAccepted schema**, không phải Order schema. API chỉ nhận yêu cầu để xử lý; job có thể thất bại sau đó. Test cần kiểm tra status endpoint và async workflow.
+**202** can return a **JobAccepted schema**, not Order schema. The API merely accepted the request for processing; the job may fail later. Tests must verify the status endpoint and async workflow.
 
-### 15.4. 201 theo HTTP khác một contract 201 cụ thể
+### 15.4. 201 Under HTTP vs. a Specific 201 Contract
 
-HTTP không bắt buộc mọi response 201 đều có JSON Order body, nhưng **OpenAPI ví dụ ở bài này yêu cầu Location và body Order**. Phân biệt nghĩa vụ từ HTTP với nghĩa vụ mà một provider tự công bố.
+HTTP does not require every 201 response to carry an Order JSON body, yet **this lesson's OpenAPI example requires Location and an Order body**. Distinguish HTTP obligations from provider-published obligations.
 
-### 15.5. HEAD không có representation body
+### 15.5. HEAD Has No Representation Body
 
-**HEAD** cung cấp metadata tương ứng GET theo HTTP semantics khi được hỗ trợ, nhưng không truyền body. Không chạy GET response-body validation trên một HEAD response trống mà không xét phương thức.
+**HEAD** provides metadata corresponding to GET per HTTP semantics when supported, without transmitting a body. Never run GET response-body validation against an empty HEAD response without checking the method.
 
-## 16. Problem Details và kiểm thử error schema
+## 16. Problem Details and Error Schema Testing
 
-### 16.1. Error response là phần bắt buộc của thiết kế hợp đồng
+### 16.1. Error Responses Are a Mandatory Part of Contract Design
 
 ~~~http
 HTTP/1.1 422 Unprocessable Content
@@ -1122,9 +1122,9 @@ X-Request-Id: req_422_a1
 
 {
   "type": "https://api.example.test/problems/invalid-order",
-  "title": "Dữ liệu đơn hàng không hợp lệ",
+  "title": "Invalid order data",
   "status": 422,
-  "detail": "Có trường không thỏa ràng buộc.",
+  "detail": "One or more fields failed constraints.",
   "code": "VALIDATION_FAILED",
   "errors": [
     {"path": "/items/0/quantity", "reason": "MUST_BE_POSITIVE_INTEGER"}
@@ -1132,13 +1132,13 @@ X-Request-Id: req_422_a1
 }
 ~~~
 
-Các members **type, title, status, detail** thuộc RFC 9457 Problem Details; **code/errors** là extensions theo hợp đồng ví dụ. Phải công bố những extensions client cần dựa vào, không coi chúng là thuộc tính bắt buộc của mọi Problem.
+Members **type, title, status, detail** belong to RFC 9457 Problem Details; **code/errors** are extensions per the example contract. Publish any extensions clients depend on, and do not treat them as mandatory properties of every Problem.
 
-### 16.2. Body status và HTTP status phải nhất quán
+### 16.2. Body status and HTTP status Must Agree
 
-Một response HTTP 422 với JSON **"status": 500** vẫn có thể khớp schema chỉ yêu cầu integer, nhưng **vi phạm semantic contract**. Cần assertion so hai giá trị và kiểm tra code/reason theo error catalog.
+An HTTP 422 response with JSON **"status": 500** can still pass a schema requiring only integer, yet **violates the semantic contract**. Add assertions comparing both values and checking code/reason against the error catalog.
 
-### 16.3. Lỗi theo field path
+### 16.3. Errors by Field Path
 
 ~~~json
 {
@@ -1148,17 +1148,17 @@ Một response HTTP 422 với JSON **"status": 500** vẫn có thể khớp sche
 }
 ~~~
 
-Nếu dùng **JSON Pointer**, phải định nghĩa escaping ký tự **~** và **/**, cũng như cách biểu diễn lỗi query/header. Không mặc định mọi server error path tuân JSON Pointer nếu contract chưa công bố.
+If using **JSON Pointer**, define escaping for **~** and **/**, as well as how query/header errors are represented. Do not assume every server error path follows JSON Pointer unless published in the contract.
 
-### 16.4. Không leak dữ liệu lỗi nội bộ
+### 16.4. Do Not Leak Internal Error Details
 
-Schema có thể cho extra fields, nên một payload lỡ chứa **SQL exception, raw token, password hoặc tenant data** vẫn có thể PASS basic schema. Cần security tests và response allowlist/redaction. Không echo nguyên request nhạy cảm vào public validation error.
+Schemas may allow extra properties, so a payload leaking an **SQL exception, raw token, password, or tenant data** can still PASS basic schema validation. Security tests and response allowlists/redaction are needed. Never echo sensitive raw requests into public validation errors.
 
-### 16.5. Authentication, authorization và gateway errors
+### 16.5. Authentication, Authorization, and Gateway Errors
 
-401/403/404/429/503 cũng cần negative tests. Nếu một lỗi được tạo trước khi tới application, cần cấu hình proxy/gateway để đáp ứng contract hoặc công bố fallback hợp lý cho SDK. Không giả định mọi lỗi đều có JSON body.
+401/403/404/429/503 also need negative tests. If an error is generated before reaching the application, configure proxies/gateways to match the contract or publish sensible SDK fallbacks. Never assume every error carries a JSON body.
 
-## 17. Kiểm tra request phía server và tránh coercion ngoài hợp đồng
+## 17. Server-Side Request Validation and Avoiding Out-of-Contract Coercion
 
 Pseudocode:
 
@@ -1187,34 +1187,34 @@ handleCreateOrder(httpRequest):
     return build201Response(order)
 ~~~
 
-Đây là pseudocode, không áp đặt thứ tự middleware duy nhất cho mọi framework. Cấu hình parser, authentication, tenant isolation, HTTP preconditions và rate limit cần phối hợp theo hệ thống cụ thể.
+This is pseudocode, not mandating a single middleware order for every framework. Parsers, authentication, tenant isolation, HTTP preconditions, and rate limiting must coordinate per system.
 
-### 17.1. Validator cần đúng dialect
+### 17.1. Validators Need the Right Dialect
 
-Một validator chỉ hỗ trợ Draft 7 không nên được xem là đã kiểm thử đầy đủ schema OAS 3.1 dùng **type union, unevaluatedProperties, if/then** và các keywords 2020-12. Chọn đúng phiên bản và test cả các keyword khó.
+A validator supporting only Draft 7 cannot be considered sufficient for OAS 3.1 schemas using **type unions, unevaluatedProperties, if/then**, and 2020-12 keywords. Choose the right version and test tricky keywords.
 
-### 17.2. Không tự biến string thành number trong JSON body
+### 17.2. Do Not Silently Coerce Strings to Numbers in JSON Bodies
 
-Nếu body gửi:
+If a body sends:
 
 ~~~json
 {"quantity":"2"}
 ~~~
 
-một framework có chế độ **coerce string to integer** có thể accept. Nhưng nếu public JSON contract yêu cầu integer, runtime đã accept ngoài schema. Query parameters cần deserialize từ URI text, còn JSON body đã có JSON types; hai trường hợp **không nên bị trộn lẫn**.
+a framework with **coerce string to integer** enabled may accept it. Yet if the public JSON contract requires integer, runtime accepts out-of-schema input. Query parameters require deserializing from URI text, whereas JSON bodies already have JSON types; those two cases **must not be conflated**.
 
-### 17.3. Schema đúng chưa chứng minh authorization
+### 17.3. Valid Schema Does Not Prove Authorization
 
-Sau validation vẫn cần actor permissions, tenant ownership, database constraints, idempotency, transaction và request cost limits. Không lấy schema validator làm lớp bảo mật duy nhất.
+After validation, actor permissions, tenant ownership, database constraints, idempotency, transactions, and request cost limits are still needed. Never treat schema validators as the sole security layer.
 
-### 17.4. Validate trước side effect không mong muốn
+### 17.4. Validate Before Unwanted Side Effects
 
-Request quantity=-3 bị 422 **không nên gọi Payment API để giữ tiền** rồi mới từ chối. Nếu domain workflow có side effects, validation/admission boundaries phải được thiết kế để một request bị reject không gây mutation trái hợp đồng.
+A request with quantity=-3 rejected with 422 **must not call the Payment API to authorize funds** before rejecting. When domain workflows have side effects, validation/admission boundaries must ensure rejected requests cause no out-of-contract mutations.
 
 
-## 18. Mẫu kiểm tra response theo contract đã publish
+## 18. Pattern for Checking Responses Against Published Contracts
 
-Một response harness có thể kiểm tra theo thứ tự logic sau:
+A response harness can validate in this logical order:
 
 ~~~text
 assertResponseMatchesContract(request, response, openapi):
@@ -1244,142 +1244,142 @@ assertResponseMatchesContract(request, response, openapi):
     assertSemanticInvariants(request, response, instance)
 ~~~
 
-Đây là pseudocode, không bao quát mọi trường hợp HTTP như 1xx, CONNECT, response streaming hoặc multipart. Mục tiêu là tránh cách kiểm sai như **mọi 2xx đều dùng Order schema**, **mọi error đều có JSON body**.
+This is pseudocode and does not cover every HTTP case such as 1xx, CONNECT, response streaming, or multipart. The goal is avoiding bad checks like **every 2xx uses Order schema** or **every error has a JSON body**.
 
-### 18.1. Chọn đúng operation khi có route parameters
+### 18.1. Match the Right Operation When Route Parameters Exist
 
-Request thực:
+Actual request:
 
 ~~~http
 GET /v1/orders/ord_42 HTTP/1.1
 ~~~
 
-Phải ánh xạ tới operation trong spec:
+Must map to the spec operation:
 
 ~~~text
 GET /v1/orders/{orderId}
 ~~~
 
-không tra raw path **/v1/orders/ord_42** như một key literal. Bộ kiểm tra cũng phải phát hiện route mơ hồ, percent encoding và path precedence.
+rather than looking up raw path **/v1/orders/ord_42** as a literal key. The test harness must also handle ambiguous routes, percent-encoding, and path precedence.
 
-### 18.2. Status cụ thể, wildcard và default
+### 18.2. Specific Statuses, Wildcards, and Default
 
-OpenAPI Response Object có thể mô tả status cụ thể như **200, 201, 422**, patterns như **2XX** hoặc response **default** theo đặc tả. Một validator phải dùng matching rules phù hợp, không lấy schema 200 để kiểm tra mọi 2xx một cách tùy tiện.
+An OpenAPI Response Object can describe specific statuses like **200, 201, 422**, patterns like **2XX**, or a **default** response per spec. Validators must apply proper matching rules rather than arbitrarily picking the 200 schema for all 2xxs.
 
-Khi hợp đồng có default error response, vẫn cần phân biệt **error body không được công bố** với lỗi 4xx/5xx thuộc default. Test nên báo rõ schema nào được dùng để đánh giá.
+When a contract uses a default error response, still distinguish **undocumented error bodies** from 4xx/5xx covered by default. Tests should clearly report which schema evaluated the response.
 
-### 18.3. Content-Type và headers phải được đối chiếu độc lập
+### 18.3. Content-Type and Headers Must Be Checked Independently
 
-Nếu body là JSON nhưng server trả **Content-Type: text/html**, một JSON Schema validator sẽ không phát hiện vấn đề HTTP. Nếu Location required mà thiếu, body đúng schema vẫn chưa đạt. Hãy kiểm tra đầy đủ status/header/media type trước instance validation.
+If the body is JSON yet the server returns **Content-Type: text/html**, a plain JSON Schema validator misses the HTTP issue. If required Location is missing, a schema-valid body still fails. Check status/headers/media type before instance validation.
 
-### 18.4. Response validation ở staging và production
+### 18.4. Response Validation in Staging vs. Production
 
-**CI/staging:** có thể validate đầy đủ responses và fail test ngay khi mismatch.
+**CI/staging:** validate full responses and fail tests immediately on mismatch.
 
-**Production:** validate toàn bộ body lớn hoặc streaming có thể tốn tài nguyên; có thể sampling, giới hạn kích thước và chỉ log **mã lỗi + schema path + operation ID**, không ghi raw PII. Nhưng sampling không thay CI conformance; production telemetry dùng phát hiện drift ngoài môi trường test.
+**Production:** validating large bodies or streams can hurt resources; consider sampling, size limits, and logging only **error code + schema path + operation ID**, never raw PII. Yet sampling does not replace CI conformance; production telemetry detects drift outside test environments.
 
-### 18.5. Không tự sửa response thiếu field bằng cách gán default
+### 18.5. Never Patch Missing Response Fields with Defaults
 
-Nếu provider quên **status**, client SDK tự đặt **status=CREATED** có thể che provider bug và gây quyết định nghiệp vụ sai. Tests cần ghi nhận mismatch thay vì lặng lẽ sửa response để vượt schema.
+If the provider forgets **status**, a client SDK silently inserting **status=CREATED** can mask provider bugs and trigger wrong business decisions. Tests must record mismatches instead of quietly fixing responses to pass schemas.
 
-## 19. Provider và consumer contract testing
+## 19. Provider and Consumer Contract Testing
 
-### 19.1. Provider verification
+### 19.1. Provider Verification
 
-Provider chạy API triển khai thật, gửi request theo contract và kiểm tra response:
+The provider runs its real API implementation, sends requests per contract, and checks responses:
 
 ~~~text
 POST /v1/orders, valid body, valid caller
  -> 201, Location, Order schema
 
 POST /v1/orders, quantity=0
- -> error theo policy, Problem schema nếu công bố
+ -> error per policy, Problem schema if published
 
 GET /v1/orders/ord_42, authorized
  -> 200, Order schema
 
-GET /v1/orders/ord_42, caller tenant khác
- -> không lộ dữ liệu
+GET /v1/orders/ord_42, caller from different tenant
+ -> no data leaked
 ~~~
 
-Không chỉ validate file OpenAPI: **đã publish thì implementation phải khớp**.
+Do not validate only the OpenAPI file: **once published, implementation must match**.
 
-### 19.2. Consumer-driven contracts
+### 19.2. Consumer-Driven Contracts
 
-Consumer có thể ghi những interactions nó dựa vào: request shape, status, một số fields quan trọng, error behavior. Provider chạy verification với interactions đó trước release.
+Consumers can record interactions they depend on: request shape, status, key fields, error behavior. The provider verifies against those interactions before release.
 
-**Consumer-driven contract tests** bổ sung bảo vệ cho client cụ thể, nhưng không thay full public OpenAPI, validation của các endpoints khác, bảo mật hoặc các trường hợp chưa consumer nào ghi lại.
+**Consumer-driven contract tests** add protection for specific clients, yet do not replace full public OpenAPI coverage, validation of other endpoints, security, or scenarios unrecorded by any consumer.
 
-### 19.3. Nhiều consumers đồng thời
+### 19.3. Multiple Simultaneous Consumers
 
-Client A chỉ dùng **id/status**; client B cần **createdAt/items**; SDK C có enum đóng. Provider có thể pass test A nhưng phá B/C.
+Client A uses only **id/status**; client B needs **createdAt/items**; SDK C has closed enums. A provider can pass A's tests while breaking B/C.
 
-Cần:
+You need:
 
-- Một **public contract** có version.
-- Provider conformance với contract chung.
-- Consumer verification cho các client versions được hỗ trợ.
-- Compatibility rules và deprecation notices.
-- Tránh chỉ test SDK mới nhất.
+- A versioned **public contract**.
+- Provider conformance against the shared contract.
+- Consumer verification across supported client versions.
+- Compatibility rules and deprecation notices.
+- Avoiding testing only the latest SDK.
 
-### 19.4. Mock không thay server thật
+### 19.4. Mocks Do Not Replace Real Servers
 
-Mock sinh từ spec có thể luôn trả một JSON Order đúng, trong khi backend trả 500 hoặc thiếu Location. Mock giúp frontend/partner làm việc sớm, **không chứng minh runtime schema conformance hoặc domain behavior**.
+A mock generated from a spec can always return a valid Order JSON while the real backend returns 500 or omits Location. Mocks help frontend/partner teams work early, **never proving runtime schema conformance or domain behavior**.
 
-### 19.5. Spec sinh từ code có thể cùng sai với code
+### 19.5. Code-Generated Specs Can Be Wrong Together with Code
 
-Nếu test provider bằng OpenAPI vừa sinh tự động từ chính code sai, cả hai có thể **khớp nhau nhưng cùng phá bản đã công bố**. Luôn diff với **published baseline**, không tự lấy generated spec hiện tại làm chân lý duy nhất cho compatibility.
+If you test a provider against an OpenAPI spec auto-generated from broken code, both can **match each other while breaking the published contract**. Always diff against the **published baseline**, never treating the currently generated spec as the sole truth for compatibility.
 
-## 20. Thiết kế tests từ các schema constraints
+## 20. Designing Tests from Schema Constraints
 
-Đừng chỉ tạo một valid JSON và một invalid JSON tổng quát. Mỗi keyword cần positive, negative và boundary cases.
+Do not just create one valid JSON and one generic invalid JSON. Every keyword needs positive, negative, and boundary cases.
 
-| Constraint | Request hợp lệ | Request cần bị từ chối |
+| Constraint | Valid Request | Request to Reject |
 | --- | --- | --- |
 | type: string | "P-42" | 42 |
-| required | Member có mặt | Member vắng |
+| required | Member present | Member absent |
 | minLength: 1 | "x" | "" |
 | maxLength: 100 | 100 code points | 101 code points |
 | enum: [VND, USD] | "VND" | "EUR" |
-| type: integer | 2 | "2" hoặc 2.5 |
+| type: integer | 2 | "2" or 2.5 |
 | minimum: 1 | 1 | 0 |
 | maximum: 1000 | 1000 | 1001 |
-| minItems: 1 | Một phần tử | [] |
-| maxItems: 100 | 100 phần tử | 101 phần tử |
-| additionalProperties: false | Known fields | Field không được khai báo |
+| minItems: 1 | One element | [] |
+| maxItems: 100 | 100 elements | 101 elements |
+| additionalProperties: false | Known fields | Undeclared field |
 | type: [string, null] | string, null | true |
-| format: date-time | Timestamp đúng RFC 3339 | Chuỗi không hợp lệ nếu validator bật assertion |
-| pattern | Chuỗi đúng định dạng | Chuỗi sai case/length |
-| oneOf | Match đúng một nhánh | Match không hoặc nhiều nhánh |
-| readOnly/writeOnly | Đúng chiều | Gửi/echo trái policy |
+| format: date-time | Valid RFC 3339 timestamp | Invalid string if validator asserts format |
+| pattern | Matching string | Wrong case/length |
+| oneOf | Matches exactly one branch | Matches zero or multiple branches |
+| readOnly/writeOnly | Right direction | Sent/echoed against policy |
 
-### 20.1. Một invalid case cho một rule chính
+### 20.1. One Invalid Case per Primary Rule
 
-Nếu một request vừa thiếu externalOrderId, vừa có quantity âm, vừa dùng currency không hợp lệ, backend có thể chỉ báo lỗi đầu tiên. Điều đó **không chứng minh đã kiểm tra cả ba constraints**.
+If a request simultaneously omits externalOrderId, has a negative quantity, and uses an invalid currency, the backend may report only the first error. That **does not prove all three constraints were checked**.
 
-Nên test từng constraint độc lập, sau đó có thêm multi-error tests cho error aggregation nếu contract công bố.
+Test each constraint independently, then add multi-error tests for error aggregation if the contract publishes it.
 
-### 20.2. Test expected status, không chỉ “bị từ chối”
+### 20.2. Test Expected Status, Not Just “Rejected”
 
-Nếu quantity=0, test cần assert **HTTP status** theo policy (ví dụ 422), media type **application/problem+json**, schema Problem và code/path tương ứng. **500** cũng là từ chối, nhưng không đúng loại lỗi hợp đồng.
+If quantity=0, tests should assert **HTTP status** per policy (e.g., 422), media type **application/problem+json**, Problem schema, and matching code/path. **500** is also a rejection, yet the wrong contract error type.
 
-### 20.3. Boundary tests bắt off-by-one
+### 20.3. Boundary Tests Catch Off-by-One Errors
 
-Với minLength 1: kiểm tra 0 và 1; với maxItems 100: kiểm tra 100 và 101; với quantity range 1..1000: kiểm tra 0, 1, 1000, 1001. Không chỉ test 2 và 999 rồi tin boundaries đúng.
+For minLength 1: test 0 and 1; for maxItems 100: test 100 and 101; for quantity range 1..1000: test 0, 1, 1000, 1001. Never test only 2 and 999 and assume boundaries work.
 
-### 20.4. Test cả nested fields
+### 20.4. Test Nested Fields Too
 
-Với items array, lỗi có thể ở **/items/0/quantity**. Test có nhiều phần tử, thử phần tử đầu, giữa và cuối; đối chiếu error paths không bị chỉ số sai.
+In the items array, an error can occur at **/items/0/quantity**. Test multi-element arrays at first, middle, and last positions; verify error paths do not misreport indices.
 
-## 21. Fuzzing, property-based và metamorphic tests
+## 21. Fuzzing, Property-Based, and Metamorphic Tests
 
-### 21.1. Schema-driven fuzzing
+### 21.1. Schema-Driven Fuzzing
 
-Một generator có thể tạo nhiều JSON instances hợp/không hợp schema. Hữu ích để phát hiện parser crashes, edge cases và unexpected type coercion. Nhưng fuzzing **không tự biết** payment đã charge hai lần hoặc tenant isolation bị sai.
+A generator can produce many schema-valid and schema-invalid JSON instances. Useful for finding parser crashes, edge cases, and unexpected type coercion. However, fuzzing **does not automatically know** whether payment charged twice or tenant isolation broke.
 
-### 21.2. Property-based validation
+### 21.2. Property-Based Validation
 
-Một số thuộc tính:
+Example properties:
 
 ~~~text
 For each valid CreateOrder generated from schema:
@@ -1392,82 +1392,82 @@ For each number outside declared minimum/maximum:
     request must not pass the corresponding numeric constraint
 ~~~
 
-Những thuộc tính này phải kèm **preconditions về quyền, business state và resource limits**; không phải mọi JSON hợp schema đều phải tạo đơn thành công.
+These properties must include **preconditions on permissions, business state, and resource limits**; not every schema-valid JSON must succeed in creating an order.
 
-### 21.3. Metamorphic testing
+### 21.3. Metamorphic Testing
 
-Các biến đổi không thay ý nghĩa JSON:
+Transformations preserving JSON meaning:
 
-- Đổi thứ tự JSON object members, giữ nguyên values.
-- Thêm whitespace JSON hợp lệ.
-- Đổi tên HTTP header từ **Idempotency-Key** sang **idempotency-key**.
-- Parse cùng datetime instant với offset hợp lệ khác nếu contract chấp nhận.
+- Reordering JSON object members while keeping values unchanged.
+- Adding valid JSON whitespace.
+- Changing HTTP header casing from **Idempotency-Key** to **idempotency-key**.
+- Expressing the same datetime instant with another valid offset if the contract accepts it.
 
-Những biến đổi này không nên làm server diễn giải sai dữ liệu theo semantics chuẩn. Các biến đổi có thể làm đổi business outcome (như đổi tenant token hoặc currency) phải được kiểm tra theo ý nghĩa riêng, không xem là tương đương.
+These transformations should not make the server misinterpret data under standard semantics. Transformations that can alter business outcomes (such as changing tenant token or currency) must be tested by their own meaning, not treated as equivalents.
 
-### 21.4. Duplicate JSON keys
+### 21.4. Duplicate JSON Keys
 
-JSON object với hai member cùng tên có thể được parser khác nhau xử lý **first-wins, last-wins hoặc reject**. RFC 8259 nói tên member nên unique để interoperable; schema validation trên object đã parse có thể **không phát hiện được duplicate raw keys**.
+A JSON object with duplicate member names can be handled by different parsers as **first-wins, last-wins, or reject**. RFC 8259 states member names should be unique for interoperability; schema validation on an already-parsed object **may not detect raw duplicate keys**.
 
-Nếu an toàn/độ nhất quán yêu cầu reject duplicate keys, phải kiểm tra ở **JSON parsing layer** hoặc dùng parser có chế độ strict; không kỳ vọng một JSON Schema validator sau parse nhìn thấy cả hai key.
+If safety/consistency demands rejecting duplicate keys, check at the **JSON parsing layer** or use a strict parser; do not expect a post-parse JSON Schema validator to see both keys.
 
-### 21.5. Giới hạn fuzzing
+### 21.5. Fuzzing Limits
 
-Chỉ chạy fuzz/load trên staging được cấp phép; giới hạn request size, nested depth, RPS, concurrency, timeout, số cases và cleanup. Không tự gửi payload hàng gigabyte để “xem giới hạn” trên production.
+Run fuzz/load tests only in authorized staging environments; cap request size, nesting depth, RPS, concurrency, timeouts, case counts, and cleanup. Never send gigabyte payloads to “probe limits” on production.
 
-## 22. Đo coverage theo hợp đồng, không chỉ theo code
+## 22. Measuring Coverage by Contract, Not Just by Code
 
-### 22.1. Coverage theo operation và status
+### 22.1. Coverage by Operation and Status
 
-| Operation | Happy path | Input errors | Auth errors | Domain conflict | Capacity |
+| Operation | Happy Path | Input Errors | Auth Errors | Domain Conflict | Capacity |
 | --- | --- | --- | --- | --- | --- |
 | POST /v1/orders | 201 + Order | 400/415/422 | 401/403 | 409 | 429/503 |
-| GET /v1/orders/{id} | 200 + Order | Invalid path/query | 401/403/404 | Không áp nếu không có ghi | 429/503 |
-| PATCH /v1/orders/{id} | 200/204 theo contract | 400/415/422 | 401/403/404 | 409/412/428 | 429/503 |
+| GET /v1/orders/{id} | 200 + Order | Invalid path/query | 401/403/404 | N/A unless documented | 429/503 |
+| PATCH /v1/orders/{id} | 200/204 per contract | 400/415/422 | 401/403/404 | 409/412/428 | 429/503 |
 
-Đây là matrix định hướng; mỗi operation thực tế chỉ cần test các responses có trong **published contract**. Không áp mọi status cho mọi method.
+This is a guiding matrix; each real operation need only test responses present in its **published contract**. Do not force every status onto every method.
 
-### 22.2. Coverage theo từng constraint
+### 22.2. Coverage by Constraint
 
-Với mỗi required field có test missing; với optional nullable có test missing/null/value; với enum có test allowed/unknown; với nested arrays có size bounds và item schema.
+For every required field, test missing; for optional nullable, test missing/null/value; for enums, test allowed/unknown; for nested arrays, test size bounds and item schemas.
 
-### 22.3. Coverage theo client version
+### 22.3. Coverage by Client Version
 
-Nếu SDK phiên bản cũ vẫn được hỗ trợ, provider phải chạy compatibility/consumer tests tương ứng. Một response thêm status enum có thể phù hợp spec mới nhưng phá client cũ với exhaustive switch.
+If older SDK versions remain supported, the provider must run corresponding compatibility/consumer tests. Adding a response status enum can pass the new spec yet break old clients using exhaustive switches.
 
-### 22.4. Khi spec bị thiếu, coverage 100% vẫn sai
+### 22.4. When Specs Are Incomplete, 100% Coverage Is Still Wrong
 
-Một OpenAPI không có endpoint **/v1/admin/export** có thể đạt 100% coverage cho những routes được liệt kê, trong khi endpoint thực tế không được kiểm soát. Cần đối chiếu **route inventory**, gateway configuration và generated metadata với public spec.
+An OpenAPI document omitting **/v1/admin/export** can reach 100% coverage of listed routes while the actual endpoint goes ungoverned. Reconcile **route inventory**, gateway configs, and generated metadata against the public spec.
 
-## 23. Compatibility: schema mới đúng nhưng consumer cũ vẫn hỏng
+## 23. Compatibility: New Schema Valid Yet Old Consumers Break
 
-### 23.1. Thay requiredness
+### 23.1. Changing Requiredness
 
-Một request field **optional → required** có thể khiến mọi client cũ không gửi field bị từ chối. Một response field **required → optional** có thể làm SDK cũ thiếu dữ liệu. Cần diff/schema review và migration policy.
+Changing a request field from **optional → required** can reject all old clients omitting it. Changing a response field from **required → optional** can leave old SDKs missing data. Spec diffs/reviews and migration policies are needed.
 
-### 23.2. Thêm enum response value
+### 23.2. Adding Response Enum Values
 
-Nếu **Order.status** thêm **ARCHIVED**, một client dùng enum đóng có thể không deserialize được. Việc thêm enum không nhất thiết backward compatible với mọi consumers. Nên công bố **open enum** hoặc unknown fallback khi nghiệp vụ có thể mở rộng.
+If **Order.status** adds **ARCHIVED**, a client using a closed enum may fail deserialization. Adding enum values is not automatically backward compatible for every consumer. Publish **open enums** or unknown fallbacks when business states may expand.
 
-### 23.3. additionalProperties và extension policy
+### 23.3. additionalProperties and Extension Policy
 
-Một provider thêm optional response field nhưng schema **additionalProperties: false** và consumer strict validator vẫn dựa vào schema cũ có thể bị lỗi. Nếu API muốn hỗ trợ mở rộng, cần contract chính thức về unknown response fields và test SDK.
+Adding an optional response field while the schema uses **additionalProperties: false** and strict consumer validators still use the old schema can break clients. If the API supports extensibility, define formal unknown-response-field contracts and test SDKs.
 
-### 23.4. Đổi HTTP status dù body giữ nguyên
+### 23.4. Changing HTTP Status Despite Same Body
 
-Provider đổi POST tạo đơn từ **201 Created** sang **202 Accepted** có thể thay hẳn workflow: client không còn nhận created resource mà phải poll job. Schema diff có thể báo thay responses, nhưng chỉ **semantic review** mới đánh giá đủ tác động.
+Changing order creation POST from **201 Created** to **202 Accepted** alters the entire workflow: the client no longer gets a created resource immediately and must poll a job. Schema diff shows a response change, yet only **semantic review** gauges the full impact.
 
-### 23.5. Những thay đổi schema không nhận diện được
+### 23.5. Changes Invisible to Schemas
 
-Một endpoint vẫn trả cùng schema nhưng đổi sort order, timezone interpretation, quota, idempotency semantics hoặc quyền field; compatibility tool chỉ nhìn JSON shape có thể không phát hiện. Cần behavior tests và changelog.
+An endpoint can return the same schema while changing sort order, timezone interpretation, quotas, idempotency semantics, or field permissions; tools inspecting only JSON shape will miss these. Behavioral tests and changelogs are required.
 
-### 23.6. Provider-driven và consumer-driven không loại trừ nhau
+### 23.6. Provider-Driven and Consumer-Driven Are Not Mutually Exclusive
 
-Provider kiểm tra hợp đồng public; consumer tests kiểm tra tương tác thực của client. Dùng cả hai để giảm rủi ro khi phát hành không đồng bộ.
+Provider tests check the public contract; consumer tests check actual client interactions. Use both to reduce risk during asynchronous releases.
 
-## 24. Contract drift: khi spec, code và tài liệu không còn khớp
+## 24. Contract Drift: When Spec, Code, and Docs Diverge
 
-Có nhiều dạng drift:
+Drift takes several forms:
 
 ~~~text
 OpenAPI says required field currency
@@ -1487,31 +1487,31 @@ Public clients still use previous contract
     -> published-compatibility drift
 ~~~
 
-### 24.1. Design-first hay code-first đều có drift
+### 24.1. Both Design-First and Code-First Can Drift
 
-Design-first có thể sửa spec mà quên implement; code-first có thể refactor DTO rồi sinh spec mới mà không review với consumers. Cần CI conformance và baseline diff ở cả hai luồng.
+Design-first teams can edit specs and forget to implement them; code-first teams can refactor DTOs and regenerate specs without consumer review. Both flows need CI conformance and baseline diffs.
 
-### 24.2. Mocks không thể là nguồn xác minh cuối
+### 24.2. Mocks Cannot Be the Final Verification Source
 
-Mock sinh từ spec draft có thể đúng shape nhưng backend chưa hỗ trợ. Client pass mock không chứng minh production release sẵn sàng.
+Mocks generated from draft specs may have the right shape before the backend supports them. Clients passing against mocks do not prove production readiness.
 
-### 24.3. Contract version khớp deployment stage
+### 24.3. Contract Versions Must Match Deployment Stages
 
-Không công bố OpenAPI của code branch mới nhất như contract production khi server production chưa triển khai. Cần **spec artifact có version**, SDK/docs phù hợp và release compatibility window rõ.
+Never publish OpenAPI from the latest main branch as the production contract before production deploys it. Maintain **versioned spec artifacts**, matching SDKs/docs, and clear release compatibility windows.
 
-### 24.4. Drift báo từ telemetry phải có owner
+### 24.4. Telemetry-Reported Drift Needs an Owner
 
-Khi phát hiện status không công bố, response body thiếu field hoặc 422 thay vì 409, cần có owner xử lý, regression test và quyết định **sửa code hay sửa contract** sau khi đánh giá tác động. Không “sửa spec cho khớp lỗi” mà bỏ qua lời hứa với consumer cũ.
+When undocumented statuses, missing response fields, or 422 instead of 409 appear, assign an owner, add a regression test, and decide whether to **fix code or update the contract** after impact assessment. Never “edit the spec to match a bug” while ignoring promises to existing consumers.
 
 
-## 25. Tích hợp schema validation vào CI và release gates
+## 25. Integrating Schema Validation into CI and Release Gates
 
-Một quy trình tốt không chỉ chạy validator trên một file YAML, mà phải bảo vệ **contract đã công bố** trước khi consumer nhận release mới.
+A solid workflow does more than lint one YAML file; it protects the **published contract** before consumers receive a new release.
 
-### 25.1. Pipeline design-first
+### 25.1. Design-First Pipeline
 
 ~~~yaml
-# CI pseudocode; tên action minh họa trách nhiệm, không phải lệnh thật.
+# CI pseudocode; action names illustrate responsibilities, not real commands.
 pull_request:
   files: [api/openapi.yaml, docs/api]
 steps:
@@ -1529,12 +1529,12 @@ steps:
     action: release_server_spec_docs_sdk
 ~~~
 
-Một spec PR có thể đi trước backend, nhưng trước release vẫn cần **provider runtime conformance**, security và integration tests.
+A spec PR may precede backend work, yet before release you still need **provider runtime conformance**, security, and integration tests.
 
-### 25.2. Pipeline code-first
+### 25.2. Code-First Pipeline
 
 ~~~yaml
-# CI pseudocode, không phải cấu hình của CI provider cụ thể.
+# CI pseudocode, not configuration for a specific CI provider.
 pull_request:
   files: [src/controllers, src/models, src/validators]
 steps:
@@ -1554,35 +1554,35 @@ steps:
     action: versioned_publication
 ~~~
 
-**Generated OpenAPI đúng code hiện tại chưa chắc đúng public contract cũ**. Nếu generator và server cùng thay, test chỉ so hai thứ đó sẽ bỏ qua breaking changes đối với consumer.
+**Generated OpenAPI matching current code does not prove compatibility with the old public contract.** If generator and server change together, comparing only those two misses breaking changes for consumers.
 
-### 25.3. Phân tầng gates
+### 25.3. Tiered Gates
 
-| Gate | Điều bắt được |
+| Gate | What It Catches |
 | --- | --- |
-| OpenAPI validator | File sai OAS 3.1, refs sai |
-| Schema example validator | Ví dụ JSON không hợp schema |
-| Lint/style rules | Naming, errors, security metadata thiếu |
+| OpenAPI validator | Invalid OAS 3.1 file, broken refs |
+| Schema example validator | JSON examples failing schema |
+| Lint/style rules | Naming, errors, missing security metadata |
 | Compatibility diff | Breaking schema/status/parameter changes |
-| HTTP provider conformance | Runtime request/response lệch spec |
-| Consumer verification | Client version cũ bị phá |
+| HTTP provider conformance | Runtime request/response deviating from spec |
+| Consumer verification | Legacy client versions broken |
 | Security negatives | BOLA, mass assignment, secret leaks |
-| Resilience/load tests | Retry, timeout, capacity và concurrency |
-| Runtime telemetry | Drift hiếm xảy ra ngoài CI |
+| Resilience/load tests | Retries, timeouts, capacity, concurrency |
+| Runtime telemetry | Rare drift occurring outside CI |
 
-### 25.4. Pin toolchain và dialect
+### 25.4. Pin Toolchain and Dialect
 
-Một số validators/generators khác nhau về **nullable type union, format assertion, oneOf, Unicode, additionalProperties, precision**. Pin phiên bản, kiểm tra output deterministic, và chạy regression tests khi nâng tooling để phân biệt lỗi từ tool với thay đổi contract thật.
+Validators and generators differ on **nullable type unions, format assertions, oneOf, Unicode, additionalProperties, and precision**. Pin versions, verify deterministic outputs, and run regression tests when upgrading tooling to separate tool quirks from real contract changes.
 
-### 25.5. Publish đúng release stage
+### 25.5. Publish to the Right Release Stage
 
-Một portal tự lấy spec từ nhánh main mới nhất có thể mô tả endpoint production chưa hỗ trợ. Cần quản lý **server version, OpenAPI artifact, SDK, docs, release notes và tính tương thích** như những phần của cùng public contract lifecycle.
+A portal pulling specs automatically from main may advertise endpoints production does not yet serve. Manage **server versions, OpenAPI artifacts, SDKs, docs, release notes, and compatibility** as parts of a single public contract lifecycle.
 
-## 26. Thực hành với curl và một test harness
+## 26. Hands-On Practice with curl and a Test Harness
 
-Địa chỉ **api.example.test** và token placeholders chỉ để học; dùng staging được phép khi thực hành.
+**api.example.test** and token placeholders are for learning only; use authorized staging environments when practicing.
 
-### 26.1. Request hợp schema
+### 26.1. Schema-Valid Request
 
 ~~~bash
 curl -i -X POST \
@@ -1593,9 +1593,9 @@ curl -i -X POST \
   --data '{"externalOrderId":"P-42","currency":"VND","items":[{"sku":"sku_01","quantity":2}]}'
 ~~~
 
-Test không dừng ở 2xx: kiểm tra status **201**, **Location**, **Content-Type**, JSON Order schema, createdAt, id và khả năng đọc resource theo Location với quyền phù hợp.
+Do not stop at 2xx: check status **201**, **Location**, **Content-Type**, Order JSON schema, createdAt, id, and ability to read the resource via Location with proper permissions.
 
-### 26.2. Request sai nested type
+### 26.2. Invalid Nested Type Request
 
 ~~~bash
 curl -i -X POST \
@@ -1606,9 +1606,9 @@ curl -i -X POST \
   --data '{"externalOrderId":"P-43","currency":"VND","items":[{"sku":"sku_01","quantity":"2"}]}'
 ~~~
 
-Khi schema yêu cầu integer và server không có policy coercion, cần từ chối theo validation contract (ví dụ 422), không tự chấp nhận chuỗi "2".
+When the schema requires integer and the server has no coercion policy, reject per the validation contract (e.g., 422) rather than accepting string "2".
 
-### 26.3. Content-Type sai
+### 26.3. Wrong Content-Type
 
 ~~~bash
 curl -i -X POST \
@@ -1619,24 +1619,24 @@ curl -i -X POST \
   --data '{"externalOrderId":"P-44"}'
 ~~~
 
-Nếu operation chỉ nhận application/json, thường mong đợi **415 Unsupported Media Type** theo HTTP/contract, chứ không parse text/plain như JSON.
+If the operation accepts only application/json, expect **415 Unsupported Media Type** per HTTP/contract rather than parsing text/plain as JSON.
 
-### 26.4. Một test harness có schema awareness
+### 26.4. A Schema-Aware Test Harness
 
 ~~~text
-1. Parse OpenAPI 3.1 và resolve refs.
-2. Chọn operation từ method + path template.
-3. Chọn request schema từ requestBody content media type.
-4. Validate input JSON instance bằng đúng JSON Schema dialect.
-5. Gửi request đến provider và ghi nhận HTTP status/headers/body.
-6. Chọn response schema từ status + Content-Type.
-7. Validate response body, status và required headers.
-8. Kiểm tra semantic invariants, quyền và side effects.
+1. Parse OpenAPI 3.1 and resolve refs.
+2. Select operation from method + path template.
+3. Select request schema from requestBody content media type.
+4. Validate input JSON instance using the right JSON Schema dialect.
+5. Send request to provider and record HTTP status/headers/body.
+6. Select response schema from status + Content-Type.
+7. Validate response body, status, and required headers.
+8. Check semantic invariants, permissions, and side effects.
 ~~~
 
-Nếu chỉ làm bước 4, đó là **schema instance test**, chưa phải HTTP contract test. Nếu chỉ làm bước 5, có thể bỏ sót mismatch ở response.
+Doing only step 4 is a **schema instance test**, not an HTTP contract test. Doing only step 5 misses response mismatches.
 
-### 26.5. Một bộ assertions mẫu
+### 26.5. Sample Assertion Set
 
 ~~~text
 response = sendValidCreateOrderRequest()
@@ -1651,19 +1651,19 @@ assert GET(response.Location, tenantA) can read new order
 assert GET(response.Location, tenantB) cannot read new order
 ~~~
 
-Các assertion về **status=CREATED**, Location GET và tenant isolation là semantic/security tests, không thể thay hoàn toàn bằng JSON Schema.
+Assertions on **status=CREATED**, Location GET, and tenant isolation are semantic/security checks that JSON Schema alone cannot replace.
 
-### 26.6. Không hard-code toàn bộ dynamic response
+### 26.6. Avoid Hard-Coding Entire Dynamic Responses
 
-Một error body có requestId/timestamp mới mỗi lần. Snapshot byte-for-byte có thể thất bại giả. Ưu tiên schema + semantic assertions có chủ đích; chỉ snapshot các phần ổn định đã công bố.
+An error body has a fresh requestId/timestamp each time. Byte-for-byte snapshots produce false failures. Prefer intentional schema + semantic assertions; snapshot only stable published parts.
 
-## 27. Bảo mật và dữ liệu thử nghiệm
+## 27. Security and Test Data
 
-### 27.1. Schema pass chưa phải authorization pass
+### 27.1. Schema Pass Is Not Authorization Pass
 
-Một caller có thể gửi JSON đúng schema nhưng dùng **orderId của tenant khác**. Server vẫn phải kiểm tra token, scope, tenant/resource ownership và field permissions.
+A caller can send schema-valid JSON referencing **another tenant's orderId**. The server must still check tokens, scopes, tenant/resource ownership, and field permissions.
 
-### 27.2. Mass assignment
+### 27.2. Mass Assignment
 
 ~~~json
 {
@@ -1675,9 +1675,9 @@ Một caller có thể gửi JSON đúng schema nhưng dùng **orderId của ten
 }
 ~~~
 
-Với schema CreateOrder **additionalProperties: false**, test phải xác minh unknown fields bị từ chối. Ngoài ra runtime cần **DTO allowlist và authorization**, không cho caller đổi server-managed fields ngay cả khi code binding dễ dãi.
+With CreateOrder schema **additionalProperties: false**, tests must verify unknown fields are rejected. Runtime also needs **DTO allowlists and authorization**, preventing callers from modifying server-managed fields even under permissive binding.
 
-### 27.3. Response schema mở có thể không bắt secret leak
+### 27.3. Open Response Schemas Can Miss Secret Leaks
 
 ~~~json
 {
@@ -1691,191 +1691,191 @@ Với schema CreateOrder **additionalProperties: false**, test phải xác minh 
 }
 ~~~
 
-Nếu schema response cho additional properties, JSON này có thể **PASS schema** dù có thông tin nhạy cảm không được công bố. Cần explicit response serializers/allowlists, security tests và secret scanning. Ví dụ dùng placeholder, tuyệt đối không đưa token thật vào fixtures.
+If a response schema permits additional properties, this JSON **PASSES the schema** despite leaking unpublished sensitive data. Explicit response serializers/allowlists, security tests, and secret scanning are required. Use placeholders in examples—never put real tokens in fixtures.
 
-### 27.4. Validation failures không nên lưu raw PII
+### 27.4. Validation Failures Should Not Store Raw PII
 
-Khi contract tests hoặc runtime validators thất bại, log có thể chứa payload đầy đủ. Nên chỉ lưu **operationId, schema path/keyword, status, requestId** và scrub/redact dữ liệu nhạy cảm. Dùng test tenants, synthetic data và quyền kiểm soát truy cập phù hợp.
+When contract tests or runtime validators fail, logs might capture full payloads. Log only **operationId, schema path/keyword, status, requestId** and scrub/redact sensitive data. Use test tenants, synthetic data, and proper access controls.
 
-### 27.5. Không thử cross-tenant với tài khoản production thật
+### 27.5. Never Test Cross-Tenant Against Real Production Accounts
 
-Security negatives nên thực hiện trong staging/lab được phép với hai test principals/tenants. Mục tiêu kiểm tra isolation, không phải truy cập dữ liệu thật của người khác.
+Run security negatives in authorized staging/lab environments with two test principals/tenants. The goal is verifying isolation, not accessing others' real data.
 
-### 27.6. Schema validation không thay an toàn truy vấn
+### 27.6. Schema Validation Does Not Replace Query Safety
 
-Một field hợp pattern có thể vẫn nguy hiểm nếu server nối trực tiếp vào SQL, command hoặc URL. Cần parameterized queries, output encoding, URL allowlists và SSRF protection theo threat model. Không dùng schema như hàng rào an ninh duy nhất.
+A pattern-valid field can still be dangerous if concatenated directly into SQL, commands, or URLs. Use parameterized queries, output encoding, URL allowlists, and SSRF protections per threat model. Never treat schemas as the sole security barrier.
 
 
-## 28. Reliability và failure handling vẫn cần semantic tests
+## 28. Reliability and Failure Handling Still Need Semantic Tests
 
-### 28.1. Timeout không chứng minh request chưa commit
+### 28.1. Timeouts Do Not Prove a Request Did Not Commit
 
-Một POST có thể qua schema validation, commit thành công, rồi response bị mất. Client thấy timeout nhưng **không thể kết luận chưa tạo đơn**. Contract cần mô tả Idempotency-Key và cách đối soát operation.
+A POST can pass schema validation, commit successfully, and lose its response. The client sees a timeout yet **cannot conclude no order was created**. Contracts need Idempotency-Key and operation reconciliation.
 
 ~~~text
 POST /v1/orders + Idempotency-Key=intent-42
-  -> server commit ord_42
-  -> response 201 mất trên mạng
-  -> client retry cùng key + cùng payload
-  -> provider trả kết quả/trạng thái intent đã nhận
-  -> không tạo thêm ord_43 chỉ vì retry
+  -> server commits ord_42
+  -> 201 response lost on network
+  -> client retries same key + same payload
+  -> provider returns recorded outcome/state for intent
+  -> does not create ord_43 merely due to retry
 ~~~
 
-### 28.2. 429 và 503 có thể đến từ tầng khác
+### 28.2. 429 and 503 Can Come from Different Layers
 
-Một gateway trả **429** theo rate/quota, backend trả **503** do quá tải. Nếu contract công bố **Retry-After**, kiểm tra header (delta-seconds hoặc HTTP-date) và hành vi backoff/retry budget của SDK. Error body hợp schema chưa chứng minh retry an toàn.
+A gateway returns **429** for rate/quota, while the backend returns **503** for overload. If the contract publishes **Retry-After**, test the header (delta-seconds or HTTP-date) and SDK backoff/retry-budget behavior. A schema-valid error body does not prove safe retries.
 
-### 28.3. Async 202 cần theo dõi kết quả
+### 28.3. Async 202 Requires Tracking Final Outcomes
 
-Response 202 có thể hợp JobAccepted schema nhưng job cuối cùng thất bại. Test GET status, terminal states, cancellation, error contract và idempotency của job, không chỉ xác nhận response 202 đầu tiên.
+A 202 response can match the JobAccepted schema while the job ultimately fails. Test GET status, terminal states, cancellation, error contracts, and job idempotency, not just the initial 202 response.
 
-### 28.4. Optimistic concurrency không được bỏ qua
+### 28.4. Optimistic Concurrency Cannot Be Ignored
 
-Một PATCH có schema đúng nhưng **If-Match stale** phải bị xử lý theo HTTP precondition, thường **412 Precondition Failed**. Điều kiện phải được kiểm tra nguyên tử khi commit; JSON Schema không nhìn thấy tình trạng race.
+A schema-valid PATCH with a **stale If-Match** must follow HTTP precondition semantics, typically **412 Precondition Failed**. The check must execute atomically at commit; JSON Schema cannot see races.
 
-### 28.5. Xác minh side effect đối với negative requests
+### 28.5. Verify Side Effects on Negative Requests
 
-Nếu một request có quantity=-3 và bị 422 nhưng Payment đã được gọi để giữ tiền, hệ thống đã vi phạm kỳ vọng admission/validation. Test phải kiểm tra database, outbox và downstream events, không chỉ status.
+If a request with quantity=-3 returns 422 yet already called the Payment API to hold funds, the system violated admission/validation expectations. Tests must check the database, outbox, and downstream events, not just status.
 
-### 28.6. Production response validation cần ngân sách hiệu năng
+### 28.6. Production Response Validation Needs a Performance Budget
 
-Validate toàn bộ response body lớn hoặc stream có thể làm tăng p99 latency, memory/CPU. Chạy conformance đầy đủ trong CI/staging; ở production có thể dùng sampling/size limit/structured telemetry nhưng phải bảo vệ PII và không phụ thuộc duy nhất vào sampling.
+Validating large response bodies or streams can increase p99 latency, memory, and CPU. Run full conformance in CI/staging; in production, use sampling, size limits, and structured telemetry while protecting PII and not relying solely on sampling.
 
-## 29. Ma trận 70 tình huống kiểm thử request/response contract
+## 29. Matrix of 70 Request/Response Contract Test Scenarios
 
-Bảng này bao gồm **schema constraints, HTTP semantics, security, compatibility và runtime behavior**. Không bắt một JSON Schema validator xử lý toàn bộ các mục; mỗi mục cần test ở tầng thích hợp.
+This table covers **schema constraints, HTTP semantics, security, compatibility, and runtime behavior**. Do not expect a single JSON Schema validator to handle every item; test each item at its appropriate layer.
 
-| # | Tình huống | Kỳ vọng |
+| # | Scenario | Expectation |
 | --- | --- | --- |
-| 1 | OpenAPI YAML sai cú pháp | Parser reject |
-| 2 | YAML parse nhưng sai OAS 3.1 | Specification validator fail |
-| 3 | $ref tới component không tồn tại | Reference resolution fail |
-| 4 | Validator không hỗ trợ 2020-12 union | Tool/dialect incompatibility được phát hiện |
-| 5 | Request JSON thiếu dấu đóng ngoặc | 400 theo syntax policy |
-| 6 | Request JSON duplicate member names | Parser xử lý theo chính sách an toàn/nhất quán |
-| 7 | POST Content-Type text/plain | 415 theo contract |
-| 8 | POST Content-Type application/json; charset=utf-8 | Parse media type đúng |
-| 9 | Thiếu header Idempotency-Key bắt buộc | Reject theo contract |
-| 10 | Idempotency-Key rỗng | minLength reject |
-| 11 | Idempotency-Key quá 128 ký tự | maxLength reject |
-| 12 | Tên header idempotency-key viết thường | Parse case-insensitive |
-| 13 | GET thiếu orderId path segment | Routing/validation hợp đồng |
-| 14 | Query pageSize=abc | Reject type conversion |
-| 15 | Query pageSize=0 | minimum reject |
-| 16 | Query pageSize=100 với max 100 | Boundary accept |
-| 17 | Query pageSize=101 | maximum reject |
-| 18 | Query list serialization sai style/explode | Parse/validation theo contract |
-| 19 | POST body là array thay vì object | Schema reject |
-| 20 | Thiếu externalOrderId | required reject |
-| 21 | externalOrderId="" | minLength reject |
-| 22 | externalOrderId vượt 100 code points | maxLength reject |
-| 23 | currency="EUR" | enum reject |
-| 24 | currency=null | type reject |
-| 25 | items vắng | required reject |
-| 26 | items=null | type reject |
-| 27 | items=[] | minItems reject |
-| 28 | items có 100 phần tử | Boundary accept |
-| 29 | items có 101 phần tử | maxItems reject |
-| 30 | item thiếu sku | Nested required reject |
-| 31 | sku="" | Nested minLength reject |
-| 32 | quantity="2" | Type reject, không silent coerce |
-| 33 | quantity=2.5 | Integer type reject |
-| 34 | quantity=0 | minimum reject |
-| 35 | quantity=1000 | Boundary accept |
-| 36 | quantity=1001 | maximum reject |
-| 37 | Root có isAdmin=true | additionalProperties reject |
-| 38 | Nested item có extra internal field | Nested additionalProperties reject |
-| 39 | note vắng | Optional accepted |
+| 1 | Syntactically invalid OpenAPI YAML | Parser rejects |
+| 2 | YAML parses but violates OAS 3.1 | Specification validator fails |
+| 3 | `$ref` points to nonexistent component | Reference resolution fails |
+| 4 | Validator lacks 2020-12 union support | Tool/dialect incompatibility detected |
+| 5 | Request JSON missing closing brace | 400 per syntax policy |
+| 6 | Request JSON duplicate member names | Parser handles per safe/consistent policy |
+| 7 | POST Content-Type text/plain | 415 per contract |
+| 8 | POST Content-Type application/json; charset=utf-8 | Media type parsed properly |
+| 9 | Missing mandatory Idempotency-Key header | Rejected per contract |
+| 10 | Empty Idempotency-Key | minLength rejects |
+| 11 | Idempotency-Key over 128 characters | maxLength rejects |
+| 12 | Lowercase idempotency-key header name | Parsed case-insensitively |
+| 13 | GET missing orderId path segment | Routing/validation per contract |
+| 14 | Query pageSize=abc | Type conversion rejected |
+| 15 | Query pageSize=0 | minimum rejects |
+| 16 | Query pageSize=100 with max 100 | Boundary accepted |
+| 17 | Query pageSize=101 | maximum rejects |
+| 18 | Query list serialization wrong style/explode | Parsed/validated per contract |
+| 19 | POST body is array instead of object | Schema rejects |
+| 20 | Missing externalOrderId | required rejects |
+| 21 | externalOrderId="" | minLength rejects |
+| 22 | externalOrderId exceeds 100 code points | maxLength rejects |
+| 23 | currency="EUR" | enum rejects |
+| 24 | currency=null | type rejects |
+| 25 | items absent | required rejects |
+| 26 | items=null | type rejects |
+| 27 | items=[] | minItems rejects |
+| 28 | items has 100 elements | Boundary accepted |
+| 29 | items has 101 elements | maxItems rejects |
+| 30 | item missing sku | Nested required rejects |
+| 31 | sku="" | Nested minLength rejects |
+| 32 | quantity="2" | Type rejects, no silent coercion |
+| 33 | quantity=2.5 | Integer type rejects |
+| 34 | quantity=0 | minimum rejects |
+| 35 | quantity=1000 | Boundary accepted |
+| 36 | quantity=1001 | maximum rejects |
+| 37 | Root has isAdmin=true | additionalProperties rejects |
+| 38 | Nested item has extra internal field | Nested additionalProperties rejects |
+| 39 | note absent | Optional accepted |
 | 40 | note=null | Nullable accepted |
-| 41 | note=123 | Type reject |
-| 42 | note dài hơn 500 code points | maxLength reject |
-| 43 | Unicode tiếng Việt/emoji | Length validation đúng |
-| 44 | date-time RFC 3339 hợp lệ | Format pass khi assertion phù hợp |
-| 45 | date-time vô nghĩa | Reject khi format assertion được bật |
-| 46 | oneOf instance không khớp nhánh nào | Reject |
-| 47 | oneOf instance khớp hai nhánh | Reject |
-| 48 | Caller gửi server-managed id/status | Runtime không cho thay ngoài quyền |
-| 49 | writeOnly secret bị echo trong response | Security test fail |
-| 50 | Request hợp schema, token thiếu | 401 theo contract |
-| 51 | Request hợp schema, caller khác tenant | 403/404, không lộ dữ liệu |
-| 52 | 201 body hợp Order schema | Response schema pass |
-| 53 | 201 thiếu Location required | Header contract fail |
-| 54 | 201 có orderId number thay id string | Response schema fail |
-| 55 | 201 thiếu createdAt | Required response fail |
-| 56 | 201 có quantity dạng string | Nested response schema fail |
-| 57 | 201 status="NEW" ngoài enum | Response schema fail |
-| 58 | Tạo đơn trả 200 thay vì expected 201 | HTTP operation contract fail |
-| 59 | 422 trả Content-Type text/html trái contract | Error media type fail |
-| 60 | HTTP 422 nhưng Problem.status=500 | Semantic consistency fail |
-| 61 | Problem errors[0].path không theo convention | Error contract fail |
-| 62 | 204 mang JSON body | HTTP semantics fail |
-| 63 | 304 mang JSON body | HTTP semantics fail |
-| 64 | Async response 202 dùng Job schema | Chọn đúng status/schema |
-| 65 | Gateway 429/503 không như docs | Cross-layer conformance fail |
-| 66 | POST retry sau commit, response mất | Không tạo duplicate, có đối soát |
-| 67 | PATCH có If-Match stale | 412, không overwrite |
-| 68 | Provider thêm enum value; SDK cũ enum đóng | Compatibility test phát hiện |
-| 69 | Generated spec đổi required request field | Diff với published baseline |
-| 70 | Response lộ raw secret trong extra property | Security/allowlist test fail |
+| 41 | note=123 | Type rejects |
+| 42 | note longer than 500 code points | maxLength rejects |
+| 43 | Vietnamese diacritics/emoji Unicode | Length validated accurately |
+| 44 | Valid RFC 3339 date-time | Format passes with appropriate assertions |
+| 45 | Nonsensical date-time | Rejected when format assertion enabled |
+| 46 | oneOf instance matches zero branches | Rejected |
+| 47 | oneOf instance matches two branches | Rejected |
+| 48 | Caller sends server-managed id/status | Runtime disallows unauthorized changes |
+| 49 | writeOnly secret echoed in response | Security test fails |
+| 50 | Schema-valid request, missing token | 401 per contract |
+| 51 | Schema-valid request, different tenant caller | 403/404, no data leaked |
+| 52 | 201 body matches Order schema | Response schema passes |
+| 53 | 201 missing required Location | Header contract fails |
+| 54 | 201 has numeric orderId instead of string id | Response schema fails |
+| 55 | 201 missing createdAt | Required response fails |
+| 56 | 201 has string quantity | Nested response schema fails |
+| 57 | 201 status="NEW" outside enum | Response schema fails |
+| 58 | Order creation returns 200 instead of expected 201 | HTTP operation contract fails |
+| 59 | 422 returns Content-Type text/html against contract | Error media type fails |
+| 60 | HTTP 422 yet Problem.status=500 | Semantic consistency fails |
+| 61 | Problem errors[0].path violates convention | Error contract fails |
+| 62 | 204 carries JSON body | HTTP semantics fail |
+| 63 | 304 carries JSON body | HTTP semantics fail |
+| 64 | Async 202 response uses Job schema | Right status/schema selected |
+| 65 | Gateway 429/503 differs from docs | Cross-layer conformance fails |
+| 66 | POST retry after commit, response lost | No duplicate created, reconcilable |
+| 67 | PATCH with stale If-Match | 412, no overwrite |
+| 68 | Provider adds enum value; old closed-enum SDK | Compatibility test catches |
+| 69 | Generated spec changes required request field | Caught by diff against published baseline |
+| 70 | Response leaks raw secret in extra property | Security/allowlist test fails |
 
-### 29.1. Phân nhóm test ownership
+### 29.1. Grouping Test Ownership
 
-**Schema/unit:** 19–47 và các ràng buộc thuộc type/required/array/composition.
+**Schema/unit:** 19–47 and constraints under type/required/array/composition.
 
 **HTTP/provider conformance:** 5–18, 52–65.
 
 **Security/domain:** 48–51, 66–67, 70.
 
-**Compatibility:** 68–69 và các thay đổi status/nullable/enum/pagination khác.
+**Compatibility:** 68–69 and other changes in status/nullable/enum/pagination.
 
-Các nhóm có overlap; phân loại để bố trí trách nhiệm và CI, không có ý nghĩa chỉ được chạy một lần.
+Groups overlap; classification organizes ownership and CI, not meaning a check runs only once.
 
-### 29.2. Dùng fixture đúng một nguồn
+### 29.2. Use a Single-Source Baseline Fixture
 
-Tạo một valid CreateOrder JSON làm baseline; mỗi negative case thay đổi **một** ràng buộc chính. Cách này tránh request sai nhiều thứ nhưng server báo một lỗi khiến tests kết luận thiếu cơ sở.
+Create one valid CreateOrder JSON as baseline; each negative case mutates **one** primary constraint. This avoids requests broken in multiple ways where the server reports only one error, leaving tests inconclusive.
 
-### 29.3. Kiểm thử side effects
+### 29.3. Verify Side Effects
 
-Khi request bị reject theo hợp đồng, kiểm tra thêm **không có order mới, không có payment charge, không có outbox event sai**. Chỉ assert 422 không đủ nếu business mutation đã xảy ra trước bước validation.
+When a request is rejected per contract, also verify **no new order, no payment charge, and no erroneous outbox event**. Asserting 422 alone is insufficient if business mutation occurred prior to validation.
 
 
-## 30. Case study: CI “xanh” nhưng đối tác vẫn không đọc được response
+## 30. Case Study: CI Is “Green” Yet Partners Still Cannot Parse Responses
 
-**Bối cảnh:** Orders API phục vụ nhiều đối tác. CI hiện chỉ làm hai việc: kiểm tra OpenAPI có parse được và gọi POST một lần với JSON hợp lệ, assert status thuộc họ 2xx. Sau khi refactor, backend:
+**Context:** Orders API serves multiple partners. CI currently does only two things: verifies OpenAPI parses and calls POST once with valid JSON, asserting a 2xx status. After refactoring, the backend:
 
-- Trả **quantity: "2"** thay vì integer.
-- Đổi status tạo đơn từ **201** sang **200**.
-- Bỏ field required **createdAt**.
-- Một lỗi 422 do gateway trả **HTML** thay vì application/problem+json.
-- Trả thêm **internalRiskScore** và thông tin nội bộ không được phép công bố.
-- Client SDK đối tác cũ không parse được schema mới, và error handler crash khi gặp HTML.
+- Returns **quantity: "2"** instead of integer.
+- Changes creation status from **201** to **200**.
+- Drops required field **createdAt**.
+- Gateway returns **HTML** on a 422 error instead of application/problem+json.
+- Returns **internalRiskScore** and unpublished internal details.
+- Partner's legacy SDK fails parsing the new schema, and its error handler crashes on HTML.
 
-### 30.1. Vì sao tests cũ không phát hiện?
+### 30.1. Why Did the Old Tests Miss This?
 
-| Biểu hiện | Khoảng trống |
+| Symptom | Gap |
 | --- | --- |
-| quantity là string | Không validate nested item schema trên response |
-| 200 thay vì 201 | Chỉ kiểm “2xx”, không kiểm exact operation response |
-| Thiếu createdAt | Không kiểm required response members |
-| 422 trả HTML | Không kiểm Content-Type và gateway-generated errors |
-| internalRiskScore bị trả | Không có public serializer allowlist/security test |
-| SDK cũ parse lỗi | Không chạy consumer compatibility tests |
-| Portal có schema mới nhưng server cũ | Spec/server artifact không được ghép version |
+| quantity as string | Did not validate nested item schema on responses |
+| 200 instead of 201 | Checked only “2xx,” not exact operation response |
+| Missing createdAt | Did not check required response members |
+| 422 returns HTML | Did not check Content-Type and gateway-generated errors |
+| internalRiskScore returned | No public serializer allowlist/security test |
+| Old SDK fails to parse | Did not run consumer compatibility tests |
+| Portal shows new schema while server is old | Spec/server artifacts not version-paired |
 
-### 30.2. Thiết kế lại bộ test
+### 30.2. Redesigning the Test Suite
 
-1. Xác định **published OpenAPI baseline** có thẩm quyền.
-2. Test POST 201, **Location**, Content-Type và Order schema.
-3. Validate nested items, enum status, createdAt và optional/null semantics.
-4. Test 400/415/422 và Problem Details qua cả gateway lẫn backend.
-5. Dùng response DTO allowlist để tránh công bố field nội bộ.
-6. Test authorization/tenant isolation riêng với schema.
-7. Chạy consumer verification với SDK versions được hỗ trợ.
-8. Diff spec/code thay đổi với public baseline trước merge.
-9. Gắn spec/docs/SDK đúng server version.
-10. Ghi telemetry các mismatch nhưng không log raw PII.
+1. Establish the authoritative **published OpenAPI baseline**.
+2. Test POST 201, **Location**, Content-Type, and Order schema.
+3. Validate nested items, status enum, createdAt, and optional/null semantics.
+4. Test 400/415/422 and Problem Details through both gateway and backend.
+5. Use a response DTO allowlist to avoid exposing internal fields.
+6. Test authorization/tenant isolation separately from schema.
+7. Run consumer verification against supported SDK versions.
+8. Diff spec/code changes against the public baseline before merge.
+9. Pair spec/docs/SDK to the exact server version.
+10. Emit telemetry for mismatches without logging raw PII.
 
-### 30.3. Một test đủ sâu hơn
+### 30.3. A Deeper Test Example
 
 ~~~text
 Given: valid tenant A credential + valid CreateOrder
@@ -1884,7 +1884,7 @@ When: POST /v1/orders
 
 Then:
   HTTP status == 201
-  Content-Type == application/json (media type tương đương)
+  Content-Type == application/json (equivalent media type)
   Location header exists
   JSON body matches OrderResponse schema
   id is a nonempty string
@@ -1895,76 +1895,76 @@ Then:
   tenant B cannot read it
 ~~~
 
-Trong đó **status == CREATED**, GET Location, resource được commit và tenant B bị từ chối là **semantic/security assertions**, không phải kết luận của JSON Schema riêng lẻ.
+Here **status == CREATED**, Location GET, committed resource, and tenant B denial are **semantic/security assertions**, not conclusions from JSON Schema alone.
 
-### 30.4. Câu hỏi thảo luận
+### 30.4. Discussion Questions
 
-1. Vì sao YAML/OpenAPI parse thành công chưa bảo đảm runtime đúng?
-2. Một JSON body hợp schema có cứu được status sai không?
-3. Khi 201 thiếu Location mà header được khai báo required, test phải kết luận gì?
-4. Vì sao một schema response mở có thể bỏ lọt data leak?
-5. Ai kiểm soát lỗi do gateway tạo nếu hứa Problem Details?
-6. Nếu provider sinh OpenAPI tự động từ code lỗi, kiểm thử thêm gì để không phá consumer?
-7. Dùng một valid fixture rồi mutation từng field có lợi gì?
-8. Tại sao phải kiểm tra business side effects của rejected requests?
-9. Làm sao tránh ghi token/PII vào contract-test failure logs?
-10. Khi nào cần test provider, consumer, integration và load riêng?
+1. Why does successful YAML/OpenAPI parsing not guarantee runtime correctness?
+2. Can a schema-valid JSON body excuse a wrong HTTP status?
+3. When 201 omits Location while the header is declared required, what must the test conclude?
+4. Why can an open response schema miss a data leak?
+5. Who governs gateway-generated errors if Problem Details is promised?
+6. If a provider auto-generates OpenAPI from broken code, what extra checks prevent breaking consumers?
+7. What is the benefit of starting with one valid fixture and mutating one field per test?
+8. Why verify business side effects of rejected requests?
+9. How do you avoid logging tokens/PII in contract-test failure logs?
+10. When do you need separate provider, consumer, integration, and load tests?
 
-**Gợi ý:** (1) Mới kiểm tài liệu. (2) Không. (3) Contract fail. (4) Unknown response members được cho qua. (5) API platform/provider chịu trách nhiệm phối hợp. (6) Public baseline diff và consumer verification. (7) Tách nguyên nhân lỗi. (8) Có thể đã commit trước khi từ chối. (9) Scrub/structured logs. (10) Theo mục tiêu tương ứng, không thay thế nhau.
+**Hints:** (1) It checks only the document. (2) No. (3) Contract fail. (4) Unknown response members are allowed through. (5) API platform/provider teams coordinating ownership. (6) Public baseline diff and consumer verification. (7) Isolates error causes. (8) Mutations might commit before rejection. (9) Scrub/structured logs. (10) Based on each distinct goal; they do not replace each other.
 
-## 31. Checklist trước khi công bố API đáp ứng hợp đồng
+## 31. Checklist Before Declaring an API Contract-Compliant
 
-1. **Operation:** Đã chọn đúng method, path template và request/response contract?
-2. **Document:** OpenAPI 3.1 hợp lệ, $ref resolution đúng?
-3. **Dialect:** JSON Schema validator hỗ trợ đúng Draft 2020-12/OAS dialect?
-4. **Transport:** Có kiểm HTTP syntax, body size và parser errors?
-5. **Media type:** Request Content-Type khớp operation requestBody?
-6. **Parameters:** Path/query/header/cookie được parse theo style/explode?
-7. **Missing/null:** Required khác optional, null, empty string, empty array, false và 0?
-8. **Types:** JSON string không bị silent coerce thành integer ngoài hợp đồng?
-9. **Object fields:** additionalProperties/unknown-field policy nhất quán?
-10. **Nested:** Array items, subobjects, reference schemas được validate sâu?
-11. **Boundaries:** minimum/maximum/minLength/maxLength/minItems/maxItems có tests biên?
-12. **Composition:** oneOf/anyOf/allOf/discriminator đúng semantics?
-13. **Format:** RFC 3339, email/uri/uuid validators có cấu hình assertion và tests?
-14. **Precision:** int64/decimal/Unicode/timezone không mất nghĩa giữa platforms?
-15. **Direction:** readOnly/writeOnly và response requiredness đúng?
-16. **Authentication:** Token/credential được kiểm chứng, không chỉ có header?
-17. **Authorization:** Tenant/resource/field permissions được kiểm tra độc lập schema?
-18. **Admission:** Rejected input không thực hiện side effect trái contract?
-19. **HTTP status:** Chọn response schema theo đúng status của operation?
-20. **Headers:** Location, ETag, Retry-After và các required headers đúng?
-21. **Content-Type:** Response body khớp media type đã khai báo?
-22. **Body:** Request/response đều được validate theo schema đúng chiều?
-23. **No body:** 204/304/HEAD không bị coi như JSON object rỗng?
-24. **Errors:** Problem Details/status/code/path và error recovery ổn định?
-25. **Gateway:** Errors từ proxy/gateway có tuân contract hoặc fallback được công bố?
-26. **Security:** Không lộ secret/PII/stack trace qua response hoặc logs?
-27. **Idempotency:** Retry cùng intent sau timeout không tạo trùng?
-28. **Concurrency:** If-Match/version conflict được xử lý nguyên tử?
-29. **Async:** 202/job status/error states được test theo workflow?
-30. **Compatibility:** Diff với published baseline, không chỉ generated spec hiện tại?
-31. **Consumers:** SDK/client versions đang hỗ trợ có verification tests?
-32. **Coverage:** Có positive, negative, boundary, malformed payload, errors và auth cases?
-33. **CI:** Spec lint, examples, conformance, compatibility, security gates chạy?
-34. **Telemetry:** Mismatch có requestId/schema path nhưng không log raw dữ liệu?
-35. **Release:** Spec/docs/SDK được ghép đúng bản backend đang phục vụ?
+1. **Operation:** Selected the exact method, path template, and request/response contract?
+2. **Document:** Valid OpenAPI 3.1 with clean `$ref` resolution?
+3. **Dialect:** JSON Schema validator supports the exact Draft 2020-12/OAS dialect?
+4. **Transport:** Checked HTTP syntax, body size, and parser errors?
+5. **Media type:** Request Content-Type matches operation requestBody?
+6. **Parameters:** Path/query/header/cookie parsed per style/explode?
+7. **Missing/null:** Required distinguished from optional, null, empty string, empty array, false, and 0?
+8. **Types:** JSON strings not silently coerced into integers outside contract?
+9. **Object fields:** Consistent additionalProperties/unknown-field policy?
+10. **Nested:** Array items, subobjects, referenced schemas deeply validated?
+11. **Boundaries:** minimum/maximum/minLength/maxLength/minItems/maxItems have boundary tests?
+12. **Composition:** oneOf/anyOf/allOf/discriminator follow exact semantics?
+13. **Format:** RFC 3339, email/uri/uuid validators configured for format assertion and tested?
+14. **Precision:** int64/decimal/Unicode/timezones preserve meaning across platforms?
+15. **Direction:** readOnly/writeOnly and response requiredness accurate?
+16. **Authentication:** Tokens/credentials verified, not merely header presence?
+17. **Authorization:** Tenant/resource/field permissions checked independently of schema?
+18. **Admission:** Rejected inputs cause no out-of-contract side effects?
+19. **HTTP status:** Response schema selected by exact operation status?
+20. **Headers:** Location, ETag, Retry-After, and required headers accurate?
+21. **Content-Type:** Response body matches declared media type?
+22. **Body:** Requests/responses validated against direction-appropriate schemas?
+23. **No body:** 204/304/HEAD never treated as empty JSON objects?
+24. **Errors:** Stable Problem Details/status/code/path and error recovery?
+25. **Gateway:** Proxy/gateway errors obey contract or published fallbacks?
+26. **Security:** No secret/PII/stack trace leaks via responses or logs?
+27. **Idempotency:** Retries with same intent after timeout create no duplicates?
+28. **Concurrency:** If-Match/version conflicts handled atomically?
+29. **Async:** 202/job status/error states tested end-to-end?
+30. **Compatibility:** Diffed against published baseline, not just current generated spec?
+31. **Consumers:** Supported SDK/client versions have verification tests?
+32. **Coverage:** Includes positive, negative, boundary, malformed payload, errors, and auth cases?
+33. **CI:** Spec lint, examples, conformance, compatibility, and security gates run?
+34. **Telemetry:** Mismatches log requestId/schema path without logging raw data?
+35. **Release:** Spec/docs/SDK paired to exact serving backend version?
 
-## 32. Ghi nhớ và tài liệu chuẩn
+## 32. Key Takeaways and Reference Standards
 
-- **Request schema validation** kiểm tra dữ liệu client gửi sau parse: type, required, enum, constraints, nested values và media type/parameter semantics. Nó **không thay thế authentication, authorization hoặc business invariants**.
-- **Response schema validation** phải kiểm tra body cùng **method, path, status, Content-Type và headers**. Body đúng JSON Schema nhưng trả sai status vẫn có thể vi phạm hợp đồng.
-- **OpenAPI 3.1** và **JSON Schema Draft 2020-12** yêu cầu tooling hiểu đúng dialect; **format** không mặc nhiên được assert và readOnly/writeOnly cần ngữ cảnh request/response.
-- **Missing, null, empty, zero, false** khác nhau. String vs integer, large int64, decimal money, Unicode và timezone là nguồn sai khác phổ biến giữa backend và SDK.
-- **additionalProperties** và schema composition cần được thiết kế theo compatibility policy. Schema response mở có thể cho phép mở rộng nhưng **không tự bảo vệ khỏi secret leak**.
-- **204/304/HEAD** không có body content; **202** có thể dùng Job schema; **201** có thể được contract yêu cầu Location/Order body.
-- **RFC 9457 Problem Details** tạo khung error response, nhưng extensions như code/errors phải công bố rõ; kiểm tra cả lỗi do gateway tạo.
-- **Provider conformance**, **consumer verification** và **breaking-change diff so published baseline** bảo vệ lời hứa với client khi spec và code thay đổi.
-- **Schema PASS không có nghĩa nghiệp vụ PASS**: vẫn cần tests cho tenant isolation, retry/idempotency, concurrency, side effects và reliability.
-- **Contract tests có chiều sâu** cần test từng keyword, biên, status và client version; đừng coi 100% schema test coverage là bằng chứng đặc tả đủ mọi behavior.
-- **Release đúng hợp đồng** gồm bản spec, docs, SDK, server và CI gates có version và owner rõ.
+- **Request schema validation** checks client-sent data after parsing: types, required, enums, constraints, nested values, and media-type/parameter semantics. It **does not replace authentication, authorization, or business invariants**.
+- **Response schema validation** must check the body together with **method, path, status, Content-Type, and headers**. A JSON Schema-valid body with the wrong status can still violate the contract.
+- **OpenAPI 3.1** and **JSON Schema Draft 2020-12** require dialect-aware tooling; **format** is not asserted by default, and readOnly/writeOnly require request/response context.
+- **Missing, null, empty, zero, and false** are distinct. String vs. integer, large int64, decimal money, Unicode, and timezones are common backend-to-SDK mismatch sources.
+- **additionalProperties** and schema composition must align with compatibility policy. Open response schemas allow extensibility yet **do not protect against secret leaks**.
+- **204/304/HEAD** carry no body content; **202** may use a Job schema; **201** may be contracted to return Location/Order body.
+- **RFC 9457 Problem Details** structures error responses, yet extensions like code/errors must be published explicitly; test gateway-generated errors too.
+- **Provider conformance**, **consumer verification**, and **breaking-change diffs against the published baseline** protect client promises as specs and code evolve.
+- **Schema PASS does not mean business PASS**: tests are still needed for tenant isolation, retry/idempotency, concurrency, side effects, and reliability.
+- **Deep contract tests** exercise each keyword, boundary, status, and client version; never equate 100% schema coverage with full behavioral verification.
+- **Contract-compliant releases** require versioned specs, docs, SDKs, servers, and CI gates with clear owners.
 
-**Tài liệu chuẩn tham khảo:**
+**Reference Standards:**
 
 - [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0)
 - [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12)
@@ -1974,4 +1974,4 @@ Trong đó **status == CREATED**, GET Location, resource được commit và ten
 - [RFC 7396 — JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396)
 - [RFC 6902 — JSON Patch](https://www.rfc-editor.org/rfc/rfc6902)
 
-Một API tích hợp đáng tin cậy không chỉ **nhận được một JSON hợp lệ rồi trả lại một JSON hợp lệ**. Nó phải **nhận hoặc từ chối đúng request, trả đúng response cho từng HTTP outcome, bảo vệ dữ liệu và nghiệp vụ**, và tiếp tục giữ cam kết đó khi provider nâng cấp nhưng các consumer vẫn dùng nhiều phiên bản khác nhau.
+A reliable integration API does more than **accept valid JSON and return valid JSON**. It must **accept or reject the right requests, return the right responses for every HTTP outcome, protect data and business logic**, and keep those promises as the provider upgrades while consumers remain on multiple versions.

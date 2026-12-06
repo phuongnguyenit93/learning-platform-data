@@ -1,20 +1,20 @@
-# Dựng broker thật bằng Testcontainers hoặc container theo vòng đời kiểm thử
+# Running a Real Broker with Testcontainers or Containers by Test Lifecycle
 
-> **Chương:** Kiểm thử  
-> **Phạm vi:** Kiểm thử tích hợp Java/JMS với Apache ActiveMQ Artemis và ActiveMQ Classic bằng broker chạy thật trong Docker. Trọng tâm là **vòng đời container**, cấp phát endpoint động, chờ broker sẵn sàng, nối cấu hình Spring Boot vào container và dọn tài nguyên sau test. Các ví dụ dùng JUnit 5, Testcontainers và Spring Boot 3.x/Jakarta Messaging.
+> **Chapter:** Testing  
+> **Scope:** Java/JMS integration testing with Apache ActiveMQ Artemis and ActiveMQ Classic using real brokers running in Docker. Focuses on **container lifecycle**, dynamic endpoint allocation, waiting for broker readiness, wiring Spring Boot configuration to the container, and cleaning up resources after tests. Examples use JUnit 5, Testcontainers, and Spring Boot 3.x/Jakarta Messaging.
 
-## 1. Vì sao integration test cần broker thật?
+## 1. Why Do Integration Tests Need a Real Broker?
 
-Unit test có thể mock `JmsTemplate` hoặc một interface publisher để xác nhận service gọi đúng phương thức. Nó không kiểm tra được:
+A unit test can mock `JmsTemplate` or a publisher interface to confirm that a service calls the right method. It cannot test:
 
-- Broker có chấp nhận kết nối, xác thực user và protocol không?
-- Queue có được tạo/resolve đúng không?
-- Message persistent có được lưu và đọc lại không?
-- Transaction JMS rollback có khiến message được redeliver không?
-- Header, selector, delivery mode và provider-specific behavior có đúng với broker đang dùng không?
-- Client có thực sự tương thích phiên bản Classic/Artemis trong môi trường triển khai không?
+- Does the broker accept connections and authenticate the user and protocol?
+- Is the queue created/resolved properly?
+- Are persistent messages stored and read back?
+- Does a JMS transaction rollback cause messages to be redelivered?
+- Do headers, selectors, delivery modes, and provider-specific behaviors match the broker in use?
+- Is the client actually compatible with the Classic/Artemis version in the deployment environment?
 
-Một broker thật cho phép kiểm tra **giao thức và semantics giữa client với server**. Tuy nhiên, integration test không thay thế unit test: test nghiệp vụ thuần vẫn nên chạy nhanh với mock/fake ở ranh giới thích hợp.
+A real broker lets you test the **protocol and semantics between client and server**. However, integration tests do not replace unit tests: pure business tests should still run fast with mocks/fakes at appropriate boundaries.
 
 ```mermaid
 flowchart TB
@@ -28,31 +28,31 @@ flowchart TB
     B --> ASSERT
 ```
 
-**Nguyên tắc:** test phải sở hữu vòng đời broker mà nó phụ thuộc, hoặc có một hợp đồng rõ ràng với container bên ngoài. Không để test âm thầm dùng broker developer đang chạy ở `localhost:61616`; kết quả khi đó phụ thuộc trạng thái máy cá nhân.
+**Principle:** a test must own the lifecycle of the broker it depends on, or have an explicit contract with an external container. Never let a test silently use a developer's locally running broker at `localhost:61616`; results would then depend on personal machine state.
 
-## 2. Chọn cách quản lý container
+## 2. Choosing How to Manage Containers
 
-| Cách | Vòng đời | Phù hợp khi | Rủi ro cần quản lý |
+| Approach | Lifecycle | Best suited when | Risks to manage |
 |---|---|---|---|
-| **Testcontainers `@Container` static** | Một container cho cả test class; extension tự start/stop | Phần lớn integration test Spring/JUnit | Spring context cache có thể giữ ConnectionFactory trỏ tới container đã dừng |
-| **Testcontainers `@Container` instance** | Một container cho mỗi test method | Test cần trạng thái broker hoàn toàn tách biệt | Khởi động chậm, tiêu thụ CPU/RAM |
-| **`GenericContainer.start()/stop()` thủ công** | Test tự điều khiển thời điểm start/stop | Test không dùng Spring Test Context hoặc cần lifecycle đặc biệt | Phải bảo đảm cleanup kể cả khi assertion/test thất bại |
-| **Docker Compose/container do CI quản lý** | Pipeline khởi động trước test và teardown sau test | Cần dựng nhiều service hoặc môi trường giống staging | Test không sở hữu container; phải chờ readiness và dọn tài nguyên rõ ràng |
+| **Testcontainers static `@Container`** | One container for the whole test class; extension starts/stops automatically | Most Spring/JUnit integration tests | Spring context cache may hold a ConnectionFactory pointing to a stopped container |
+| **Testcontainers instance `@Container`** | One container per test method | Tests require completely isolated broker state | Slow startup, high CPU/RAM consumption |
+| **Manual `GenericContainer.start()/stop()`** | Test directly controls start/stop timing | Non-Spring Test Context tests or custom lifecycles | Must guarantee cleanup even when assertions/tests fail |
+| **CI-managed Docker Compose/containers** | Pipeline starts before tests and tears down afterward | Standing up multiple services or staging-like environments | Tests do not own the container; must wait for readiness and clean up resources explicitly |
 
-Với một broker cho một lớp test, **static `@Container`** thường là lựa chọn gọn. Nếu test cần kiểm tra restart/persistence hoặc failover, thiết kế container và storage/network riêng cho bài kiểm tra đó; đừng coi lifecycle mặc định của `@Container` là môi trường HA.
+With one broker per test class, **static `@Container`** is usually the cleanest option. If a test needs to verify restart/persistence or failover, design dedicated containers and storage/networking for that test; do not treat the default `@Container` lifecycle as an HA environment.
 
-### 2.1. Phân biệt vòng đời container và vòng đời broker
+### 2.1. Distinguishing Container Lifecycle from Broker Lifecycle
 
-- **Container start:** Docker tạo và chạy container process.
-- **Broker ready:** broker đã khởi tạo journal/store, acceptor và security policy; chỉ mở cổng TCP chưa chắc đã sẵn sàng.
-- **JMS connection ready:** client thật tạo được connection/session với protocol và credential đúng.
-- **Test complete:** assertion đã hoàn tất; Testcontainers mới dọn container theo lifecycle.
+- **Container start:** Docker creates and runs the container process.
+- **Broker ready:** the broker has initialized its journal/store, acceptors, and security policies; merely opening a TCP port does not guarantee readiness.
+- **JMS connection ready:** a real client can establish a connection/session with the right protocol and credentials.
+- **Test complete:** assertions have finished; Testcontainers then tears down the container according to its lifecycle.
 
-`Wait.forListeningPort()` chỉ kiểm tra cổng đã listen. **Phép kết nối JMS đầu tiên trong test mới xác nhận được broker và client giao tiếp thành công.** Nếu image có health check hoặc log readiness ổn định theo version, có thể thêm wait strategy tương ứng; tránh hard-code chuỗi log mà không khóa version image.
+`Wait.forListeningPort()` only checks that the port is listening. **The first JMS connection in the test is what confirms the broker and client communicate successfully.** If the image has a health check or version-stable readiness log, you can add a matching wait strategy; avoid hard-coding log strings without pinning the image version.
 
-## 3. Chuẩn bị dependency cho Spring Boot 3.x và Testcontainers
+## 3. Preparing Dependencies for Spring Boot 3.x and Testcontainers
 
-Ví dụ Maven dùng dependency management của Spring Boot và Testcontainers BOM. Version Testcontainers được pin để test reproducible; dự án có thể nâng version đồng bộ theo chính sách dependency.
+Maven example using Spring Boot dependency management and the Testcontainers BOM. The Testcontainers version is pinned for reproducible tests; projects can upgrade versions together per dependency policy.
 
 ```xml
 <dependencyManagement>
@@ -68,7 +68,7 @@ Ví dụ Maven dùng dependency management của Spring Boot và Testcontainers 
 </dependencyManagement>
 
 <dependencies>
-  <!-- Chọn provider mà ứng dụng thực sự sử dụng. -->
+  <!-- Choose the provider the application actually uses. -->
   <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-artemis</artifactId>
@@ -94,7 +94,7 @@ Ví dụ Maven dùng dependency management của Spring Boot và Testcontainers 
 </dependencies>
 ```
 
-Với Gradle Kotlin DSL:
+With Gradle Kotlin DSL:
 
 ```kotlin
 dependencies {
@@ -107,13 +107,13 @@ dependencies {
 }
 ```
 
-**Chỉ chọn một provider cho test profile thông thường.** Nếu classpath đồng thời có Classic và Artemis starter, Spring Boot có thể có nhiều auto-configuration candidates; khi thật sự cần kiểm thử cả hai provider, tách test module/profile hoặc cấu hình từng `ConnectionFactory` tường minh. Spring Boot 3.x dùng `jakarta.jms`; không ghép client `javax.jms` cũ vào cùng ví dụ.
+**Select only one provider for standard test profiles.** If the classpath has both Classic and Artemis starters simultaneously, Spring Boot may find multiple auto-configuration candidates; when you genuinely need to test both providers, split test modules/profiles or configure each `ConnectionFactory` explicitly. Spring Boot 3.x uses `jakarta.jms`; do not mix old `javax.jms` clients into the same example.
 
-## 4. Dựng Artemis container với `GenericContainer`
+## 4. Standing Up an Artemis Container with `GenericContainer`
 
-Ví dụ sử dụng image Artemis có version cố định. Image tag là một phần của test fixture: khi nâng broker, hãy nâng có chủ đích và chạy lại integration suite.
+The example uses a version-pinned Artemis image. The image tag is part of the test fixture: when upgrading the broker, do so intentionally and rerun the integration suite.
 
-### 4.1. Container lifecycle theo test class
+### 4.1. Container Lifecycle per Test Class
 
 ```java
 import java.time.Duration;
@@ -178,57 +178,57 @@ class ArtemisMessagingIT {
 }
 ```
 
-**Giải thích lifecycle:**
+**Lifecycle explanation:**
 
-- `@Testcontainers` đăng ký JUnit 5 extension để quản lý các field `@Container`.
-- `static @Container` khởi động một broker trước test class và dừng sau class; mọi test trong class dùng chung container.
-- `withExposedPorts(61616)` yêu cầu Docker publish cổng broker. Testcontainers ánh xạ sang **host port động**, không giả định host luôn là `61616`.
-- `getHost()` và `getMappedPort(61616)` tạo endpoint mà JVM chạy test có thể truy cập, kể cả CI dùng Docker host từ xa.
-- `@DynamicPropertySource` đưa URL/user/password vào Spring Environment **trước khi application context tạo ConnectionFactory**.
-- `withStartupTimeout` giới hạn thời gian khởi động; nếu broker không mở cổng, test thất bại thay vì treo vô hạn.
+- `@Testcontainers` registers the JUnit 5 extension to manage `@Container` fields.
+- `static @Container` starts one broker before the test class and stops it after the class; all tests in the class share the container.
+- `withExposedPorts(61616)` tells Docker to publish the broker port. Testcontainers maps it to a **dynamic host port**, never assuming the host port is always `61616`.
+- `getHost()` and `getMappedPort(61616)` construct an endpoint reachable by the test JVM, even in CI using a remote Docker host.
+- `@DynamicPropertySource` injects URL/user/password into the Spring Environment **before the application context creates ConnectionFactory**.
+- `withStartupTimeout` bounds startup time; if the broker fails to open the port, the test fails instead of hanging forever.
 
-Image Artemis chính thức thường dùng `ARTEMIS_USER` và `ARTEMIS_PASSWORD` để tạo thông tin đăng nhập; cần khóa image tag và kiểm tra hợp đồng biến môi trường của đúng image đang dùng. Nếu tổ chức dùng image nội bộ, thay phần image/env theo fixture đã được kiểm soát.
+Official Artemis images typically use `ARTEMIS_USER` and `ARTEMIS_PASSWORD` to create credentials; pin the image tag and verify the environment variable contract of the exact image in use. If your organization uses an internal image, adapt the image/env section to the controlled fixture.
 
-### 4.2. Vì sao không hard-code `localhost:61616`?
+### 4.2. Why Not Hard-Code `localhost:61616`?
 
-Docker thường ánh xạ cổng container 61616 sang một host port ngẫu nhiên để tránh xung đột:
+Docker usually maps container port 61616 to a random host port to avoid collisions:
 
 ```text
 Container port: 61616
 Host:           127.0.0.1
-Mapped port:    32791 (ví dụ, không cố định)
+Mapped port:    32791 (example, not fixed)
 Broker URL:     tcp://127.0.0.1:32791
 ```
 
-Nếu cấu hình test vẫn trỏ `tcp://localhost:61616`, test có thể vô tình nối tới broker local khác, hoặc thất bại khi cổng đó không được publish. Dùng `getHost()`/`getMappedPort()` là cách lấy endpoint do Docker cấp.
+If test configuration still points to `tcp://localhost:61616`, the test may accidentally connect to another local broker, or fail when that port is not published. Using `getHost()`/`getMappedPort()` is the way to obtain the Docker-assigned endpoint.
 
-**Không publish web console 8161 nếu test không cần.** Chỉ mở các cổng test thực sự sử dụng để giảm bề mặt truy cập.
+**Do not publish web console port 8161 if tests do not need it.** Expose only the ports the tests actually use to minimize exposure.
 
-### 4.3. Readiness phải kiểm tra đúng lớp
+### 4.3. Readiness Must Be Checked at the Right Layer
 
 ```java
-// Thêm method này vào class ArtemisMessagingIT ở mục 4.1.
+// Add this method to the ArtemisMessagingIT class in Section 4.1.
 @Test
 void canCreateRealJmsConnection() throws Exception {
     try (Connection connection = connectionFactory.createConnection()) {
         assertNotNull(connection);
-        // Tạo connection thành công là smoke check của JMS protocol.
+        // Creating a connection succeeds as a JMS protocol smoke check.
     }
 }
 ```
 
-Đây là **method bổ sung trong class `ArtemisMessagingIT` ở mục 4.1**; không tạo test class con thứ hai. Cùng một container và Spring context được dùng cho cả smoke test lẫn test message.
+This is an **additional method inside the `ArtemisMessagingIT` class in Section 4.1**; do not create a second subclass. The same container and Spring context are used for both the smoke test and message tests.
 
-Một TCP port mở không chứng minh credential, protocol, broker security hoặc queue policy đã đúng. Nếu `createConnection()` thất bại, kiểm tra container logs, user/password, protocol acceptor và endpoint đã ánh xạ.
+An open TCP port does not prove credentials, protocol, broker security, or queue policies are correct. If `createConnection()` fails, inspect container logs, user/password, protocol acceptors, and the mapped endpoint.
 
-## 5. Kiểm thử send/receive và rollback trên broker thật
+## 5. Testing Send/Receive and Rollback Against a Real Broker
 
-Một test có giá trị nên đi qua provider client thật, dùng destination riêng và xác nhận kết quả từ broker. Ví dụ sau sử dụng `jakarta.jms.JMSContext` với **một transacted session**.
+A meaningful test should go through the real provider client, use an isolated destination, and verify results from the broker. The following example uses `jakarta.jms.JMSContext` with **a transacted session**.
 
-### 5.1. Test message persistent và redelivery
+### 5.1. Testing Persistent Messages and Redelivery
 
 ```java
-// Thêm method này vào class ArtemisMessagingIT ở mục 4.1.
+// Add this method to the ArtemisMessagingIT class in Section 4.1.
 @Test
 void persistentMessageIsRedeliveredAfterRollback() throws Exception {
     String queueName = "it.orders."
@@ -247,59 +247,59 @@ void persistentMessageIsRedeliveredAfterRollback() throws Exception {
         context.start();
 
         producer.send(queue, body);
-        context.commit(); // Commit transaction gửi.
+        context.commit(); // Commit the send transaction.
 
         Message first = consumer.receive(5_000L);
         assertNotNull(first, "Broker did not deliver the message");
         assertInstanceOf(TextMessage.class, first);
         assertEquals(body, ((TextMessage) first).getText());
 
-        context.rollback(); // Không ACK delivery đầu tiên.
+        context.rollback(); // Do not ACK the first delivery.
 
         Message redelivered = consumer.receive(5_000L);
         assertNotNull(redelivered, "Expected redelivery after rollback");
         assertTrue(redelivered.getJMSRedelivered());
         assertEquals(body, ((TextMessage) redelivered).getText());
 
-        context.commit(); // Xác nhận delivery thứ hai.
+        context.commit(); // Acknowledge the second delivery.
     }
 }
 ```
 
-**Đọc test theo đúng thứ tự:**
+**Reading the test in order:**
 
-1. Tạo queue name duy nhất để các test không đọc nhầm message của lần chạy trước.
-2. Tạo JMS context ở chế độ `SESSION_TRANSACTED`.
-3. Producer gửi message persistent rồi commit transaction gửi.
-4. Consumer nhận message nhưng test gọi rollback, do đó delivery chưa được xác nhận.
-5. Consumer nhận lại message; `JMSRedelivered` phải thể hiện đây là lần giao lại.
-6. Commit lần nhận thứ hai để queue không còn message của test.
+1. Generate a unique queue name so tests do not accidentally read messages from previous runs.
+2. Create a JMS context in `SESSION_TRANSACTED` mode.
+3. Producer sends a persistent message and commits the send transaction.
+4. Consumer receives the message, then the test calls rollback so delivery is unacknowledged.
+5. Consumer receives the message again; `JMSRedelivered` must indicate this is a redelivery.
+6. Commit the second receive so the queue retains no test messages.
 
-`createQueue()` tạo đối tượng destination phía client; việc **queue vật lý có được tạo tự động** hay không phụ thuộc policy của broker. Test fixture phải provision queue trước hoặc bật auto-create phù hợp trong cấu hình broker test. Không mặc định môi trường production cũng bật auto-create.
+`createQueue()` creates a client-side destination handle; whether the **physical queue is auto-created** depends on broker policy. The test fixture must pre-provision the queue or enable appropriate auto-create in the test broker configuration. Do not assume production also enables auto-create.
 
-### 5.2. Một lưu ý về assertion redelivery
+### 5.2. A Note on Redelivery Assertions
 
-JMS định nghĩa cờ `JMSRedelivered` để báo delivery đã được giao trước đó nhưng chưa được xác nhận thành công. Nếu test chỉ kiểm tra body giống nhau mà không kiểm tra cờ này, nó chứng minh receive được message lần nữa nhưng chưa xác minh rõ semantics redelivery.
+JMS defines the `JMSRedelivered` flag to signal that a delivery was previously attempted but not successfully acknowledged. If a test only checks that the body is the same without checking this flag, it proves the message was received again but does not clearly verify redelivery semantics.
 
-`JMSXDeliveryCount` có thể bổ sung bằng chứng về số lần giao theo provider/JMS version, nhưng không nên dựa vào nó nếu broker/client đang dùng không cung cấp đúng property đó. Hãy kiểm tra provider thực tế và giới hạn retry để tránh poison-message loop.
+`JMSXDeliveryCount` can provide additional delivery-count evidence depending on provider/JMS version, but you should not rely on it if the broker/client in use does not supply that property. Verify your actual provider and cap retries to avoid poison-message loops.
 
-### 5.3. Test phải cô lập destination
+### 5.3. Tests Must Isolate Destinations
 
-Các cách cô lập:
+Isolation techniques:
 
-- Queue name có prefix `it.` và suffix UUID cho từng test.
-- Mỗi test class có broker riêng nếu trạng thái test ảnh hưởng lẫn nhau.
-- Nếu dùng queue cố định, drain message và xác minh queue rỗng trước/sau test.
-- Nếu auto-create queue, đặt giới hạn tài nguyên và có quy trình xóa queue test qua management API phù hợp; không purge queue nghiệp vụ.
-- Dùng `runId`/`eventId` trong body/property để đối chiếu log khi test timeout.
+- Prefix queue names with `it.` and append a UUID per test.
+- Give each test class its own broker if test state interferes across classes.
+- If using fixed queues, drain messages and verify the queue is empty before/after tests.
+- If auto-creating queues, enforce resource limits and delete test queues via the appropriate management API; never purge business queues.
+- Include `runId`/`eventId` in bodies/properties to correlate logs when tests time out.
 
-Không dùng một queue dùng chung cho nhiều test chạy song song nếu không có cơ chế phân biệt message. Nếu làm vậy, test có thể nhận message của test khác và tạo false positive.
+Do not share one queue across parallel tests without a mechanism to distinguish messages. Otherwise, tests can consume each other's messages and produce false positives.
 
-## 6. Biến thể cho ActiveMQ Classic
+## 6. Variant for ActiveMQ Classic
 
-Classic và Artemis đều hỗ trợ JMS nhưng dùng client/protocol và cấu hình broker khác nhau. Testcontainers `GenericContainer` có thể chạy image Classic, sau đó đưa endpoint động vào Spring Boot.
+Classic and Artemis both support JMS, but use different clients/protocols and broker configurations. Testcontainers `GenericContainer` can run a Classic image and pass the dynamic endpoint into Spring Boot.
 
-### 6.1. Container Classic
+### 6.1. Classic Container
 
 ```java
 @Container
@@ -311,7 +311,7 @@ static final GenericContainer<?> classic =
         .withStartupTimeout(Duration.ofMinutes(2));
 ```
 
-Property Spring Boot cho Classic:
+Spring Boot properties for Classic:
 
 ```java
 @DynamicPropertySource
@@ -319,29 +319,29 @@ static void classicProperties(DynamicPropertyRegistry registry) {
     registry.add("spring.activemq.broker-url",
         () -> "tcp://" + classic.getHost()
             + ":" + classic.getMappedPort(61616));
-    // Đăng ký user/password theo security fixture của image test.
+    // Register user/password per the test image's security fixture.
 }
 ```
 
-Dependency ứng dụng dùng `spring-boot-starter-activemq` thay cho `spring-boot-starter-artemis`. Chọn client Classic **tương thích namespace Jakarta JMS của Spring Boot 3.x**; không đưa `javax.jms` client Classic cũ vào cùng context. Broker Classic 5.x có thể giao tiếp qua OpenWire với client phù hợp, nhưng cần kiểm thử version matrix thay vì chỉ dựa trên việc TCP port mở.
+Application dependencies use `spring-boot-starter-activemq` instead of `spring-boot-starter-artemis`. Choose a Classic client **compatible with Spring Boot 3.x's Jakarta JMS namespace**; do not mix an old `javax.jms` Classic client into the same context. Classic 5.x brokers can communicate over OpenWire with a compatible client, but you must test the version matrix rather than relying solely on an open TCP port.
 
-**Thông tin xác thực:** user mặc định và biến môi trường tạo user khác nhau tùy image tag/entrypoint. Không sao chép `admin/admin` hoặc tên biến môi trường từ một image sang image khác mà không kiểm tra cấu hình fixture. Tạo credential test riêng, quyền tối thiểu cần thiết và không dùng password production.
+**Credentials:** default users and credential environment variables vary by image tag/entrypoint. Do not copy `admin/admin` or env variable names from one image to another without checking the fixture configuration. Create dedicated test credentials with minimum required permissions and never use production passwords.
 
-### 6.2. Khi nào tách test theo provider?
+### 6.2. When to Split Tests by Provider?
 
-| Mục tiêu | Fixture nên dùng |
+| Goal | Recommended fixture |
 |---|---|
-| Kiểm tra ứng dụng chạy trên Artemis | Artemis image + Artemis client + `spring.artemis.*` |
-| Kiểm tra ứng dụng chạy trên Classic | Classic image + Classic-compatible client + `spring.activemq.*` |
-| So sánh cùng một contract JMS trên cả hai | Hai test profile/CI job riêng, cùng test contract nhưng provider fixture khác |
-| Kiểm tra Network of Brokers Classic | Nhiều Classic containers với connector config và network riêng |
-| Kiểm tra Artemis HA/replication | Primary/backup containers, network, storage và fault injection đúng mô hình HA |
+| Verify app running on Artemis | Artemis image + Artemis client + `spring.artemis.*` |
+| Verify app running on Classic | Classic image + Classic-compatible client + `spring.activemq.*` |
+| Compare the same JMS contract on both | Two separate test profiles/CI jobs, same contract tests with different provider fixtures |
+| Verify Classic Network of Brokers | Multiple Classic containers with dedicated connector configs and network |
+| Verify Artemis HA/replication | Primary/backup containers, network, storage, and fault injection matching the HA model |
 
-Không bật cả hai starter rồi để auto-configuration tự đoán broker nào cần kết nối. Nếu cần hai provider trong cùng JVM, khai báo `ConnectionFactory` và `JmsTemplate` có tên/qualifier rõ ràng; test riêng thường dễ chẩn đoán hơn.
+Do not enable both starters and let auto-configuration guess which broker to connect to. If both providers are needed in the same JVM, declare named/qualified `ConnectionFactory` and `JmsTemplate` beans explicitly; separate test runs are usually easier to diagnose.
 
-## 7. Container theo vòng đời thủ công
+## 7. Manual Container Lifecycle
 
-Không phải mọi test đều cần `@Testcontainers`. Với test JUnit thuần, có thể tự start/stop `GenericContainer`:
+Not every test needs `@Testcontainers`. In plain JUnit tests, you can start/stop `GenericContainer` directly:
 
 ```java
 import java.time.Duration;
@@ -377,18 +377,18 @@ class ManualArtemisLifecycleTest {
         }
     }
 
-    // Tạo ConnectionFactory sau startBroker(), dùng getHost()
-    // và getMappedPort(61616) để kết nối trong test.
+    // Create ConnectionFactory after startBroker(), using getHost()
+    // and getMappedPort(61616) to connect in tests.
 }
 ```
 
-`@BeforeAll`/`@AfterAll` giúp nhìn rõ lifecycle, nhưng test phải bảo đảm `stop()` được gọi ngay cả khi setup hoặc assertion lỗi. Testcontainers JUnit extension thường quản lý cleanup an toàn hơn; dùng manual lifecycle khi có lý do cụ thể.
+`@BeforeAll`/`@AfterAll` make the lifecycle explicit, but the test must ensure `stop()` runs even if setup or assertions fail. The Testcontainers JUnit extension usually manages cleanup more safely; use manual lifecycle only for specific reasons.
 
-**Không dùng pattern trên nguyên xi với `@SpringBootTest` nếu Spring context khởi tạo trước khi `@BeforeAll` chạy.** Spring cần broker endpoint khi nạp cấu hình; khi đó dùng static `@Container` kết hợp `@DynamicPropertySource`, hoặc tự quản lý thứ tự bootstrap context một cách tường minh.
+**Do not use this pattern verbatim with `@SpringBootTest` if the Spring context initializes before `@BeforeAll` runs.** Spring needs the broker endpoint when loading configuration; in that case, use static `@Container` with `@DynamicPropertySource`, or explicitly manage context bootstrap order.
 
-### 7.1. Container cho mỗi test method
+### 7.1. Container per Test Method
 
-Nếu mỗi test phải bắt đầu từ một broker mới, khai báo `@Container` là **instance field**:
+If every test must start from a clean broker, declare `@Container` as an **instance field**:
 
 ```java
 @Testcontainers
@@ -405,57 +405,57 @@ class IsolatedBrokerTest {
 
     @Test
     void testOne() {
-        // Container mới cho test method này.
+        // Fresh container for this test method.
     }
 
     @Test
     void testTwo() {
-        // Container khác; không chia sẻ broker state với testOne.
+        // Different container; shares no broker state with testOne.
     }
 }
 ```
 
-Cách này tăng isolation nhưng tốn thời gian khởi động broker. Chỉ chọn khi state của test không thể dọn an toàn hoặc test đang cố ý xác minh bootstrap từ trạng thái trống.
+This increases isolation at the cost of broker startup time. Choose it only when test state cannot be cleaned safely or the test deliberately verifies bootstrapping from an empty state.
 
-## 8. Spring Test Context cache và container đã dừng
+## 8. Spring Test Context Cache and Stopped Containers
 
-Spring TestContext có thể **cache ApplicationContext** để tái sử dụng giữa test classes có cấu hình tương đương. Testcontainers static container lại dừng khi test class kết thúc. Hai vòng đời không luôn trùng nhau:
+Spring TestContext can **cache the ApplicationContext** for reuse across test classes with equivalent configurations. Meanwhile, a static Testcontainers container stops when its test class finishes. Those two lifecycles do not always align:
 
 ```text
 Test class A:
-  Container A start
-  Spring context A tạo ConnectionFactory trỏ hostPort A
-  Test chạy
-  Container A stop
+  Container A starts
+  Spring context A creates ConnectionFactory pointing to hostPort A
+  Tests run
+  Container A stops
 
 Test class B:
-  Spring có thể tái sử dụng context A
-  ConnectionFactory vẫn trỏ hostPort A đã hết hiệu lực
-  Test B thất bại khi connect
+  Spring may reuse context A
+  ConnectionFactory still points to expired hostPort A
+  Test B fails to connect
 ```
 
-Có ba hướng xử lý:
+Three ways to handle this:
 
-1. **Một singleton container cho cả suite:** phù hợp khi các test dùng chung một broker fixture; tự quản lý lifecycle ở base test class và chỉ dừng sau toàn bộ suite.
-2. **Context riêng cho mỗi test class:** dùng `@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)` khi cần đóng context sau class, tránh tái sử dụng ConnectionFactory trỏ container đã dừng.
-3. **Tách profile/configuration:** khi provider, port hoặc broker topology khác nhau, để Spring tạo context riêng theo property/configuration khác biệt.
+1. **One singleton container for the whole suite:** suitable when tests share one broker fixture; manage its lifecycle in a base test class and stop only after the entire suite.
+2. **Dedicated context per test class:** use `@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)` when you need to close the context after the class, preventing reuse of a ConnectionFactory pointing to a stopped container.
+3. **Separate profiles/configurations:** when providers, ports, or broker topologies differ, ensure Spring creates distinct contexts per differing property/configuration.
 
-`@DirtiesContext` đóng Spring context, **không** tự xóa broker data hoặc thay thế Testcontainers cleanup. Ngược lại, Testcontainers dừng broker nhưng không tự làm mới mọi Spring bean đã cache.
+`@DirtiesContext` closes the Spring context; it does **not** delete broker data or replace Testcontainers cleanup. Conversely, Testcontainers stops the broker but does not automatically refresh cached Spring beans.
 
-Không bật Testcontainers reusable containers một cách mặc định trong CI. Reuse có thể giữ state giữa các lần chạy và làm test phụ thuộc dữ liệu cũ; nếu dùng cho local development, cần tách rõ khỏi test xác nhận tính cô lập.
+Do not enable Testcontainers reusable containers by default in CI. Reuse can carry state across runs and make tests depend on stale data; if used for local development, keep it clearly separated from tests validating isolation.
 
-## 9. Container networking, ports và broker topology
+## 9. Container Networking, Ports, and Broker Topology
 
-### 9.1. Host port và container port là hai khái niệm
+### 9.1. Host Port and Container Port Are Two Different Concepts
 
-Khi JVM test chạy trên host:
+When the test JVM runs on the host:
 
 ```java
 String brokerUrl = "tcp://" + broker.getHost()
     + ":" + broker.getMappedPort(61616);
 ```
 
-Khi một container ứng dụng kết nối broker **cùng Docker network**, không dùng host-mapped port. Tạo network và alias:
+When an application container connects to a broker **on the same Docker network**, do not use the host-mapped port. Create a network and alias:
 
 ```java
 import org.testcontainers.containers.Network;
@@ -470,66 +470,66 @@ static final GenericContainer<?> broker =
         .withExposedPorts(61616);
 ```
 
-Container khác trong cùng network có thể kết nối tới:
+Another container on the same network can connect to:
 
 ```text
 tcp://artemis:61616
 ```
 
-Đây là **địa chỉ nội bộ Docker network**, không phải endpoint cho JVM host. Nếu dùng `getMappedPort()` trong container khác, route có thể không như dự kiến. Cần quyết định rõ test client chạy trên host hay chạy trong container.
+This is an **internal Docker network address**, not an endpoint for the host JVM. Using `getMappedPort()` from inside another container may not route as expected. Decide explicitly whether the test client runs on the host or inside a container.
 
-### 9.2. HA test cần nhiều container và fault model thật
+### 9.2. HA Tests Require Multiple Containers and Real Fault Models
 
-Một broker container đủ cho send/receive, selector, transaction và redelivery. Nó **không đủ** để kiểm chứng:
+A single broker container suffices for send/receive, selectors, transactions, and redelivery. It is **not enough** to verify:
 
-- ActiveMQ Classic shared-store master/standby hoặc Network of Brokers.
-- Artemis primary/backup shared-store hoặc replication.
-- Client failover khi node active bị kill.
-- Split-brain, quorum, storage outage và recovery RTO/RPO.
+- ActiveMQ Classic shared-store master/standby or Network of Brokers.
+- Artemis primary/backup shared-store or replication.
+- Client failover when the active node is killed.
+- Split-brain, quorum, storage outages, and recovery RTO/RPO.
 
-Những bài test đó cần nhiều broker containers, cấu hình connector/HA, network/storage riêng, health checks và fault injection có kiểm soát. Không gắn nhãn “HA test PASS” chỉ vì một broker container khởi động thành công.
+Those tests require multiple broker containers, connector/HA configuration, dedicated network/storage, health checks, and controlled fault injection. Never mark an "HA test PASS" simply because a single broker container started successfully.
 
-## 10. Persistence và restart: dữ liệu container có được giữ không?
+## 10. Persistence and Restarts: Is Container Data Preserved?
 
-Container mặc định thường dùng filesystem layer riêng. Khi container bị xóa, dữ liệu trong writable layer cũng mất. Vì vậy, test container **không tự chứng minh persistence qua việc tạo container mới**.
+Containers by default use an ephemeral filesystem layer. When a container is removed, data in its writable layer is lost. Therefore, container tests **do not automatically prove persistence across creating a new container**.
 
-Phân biệt:
+Distinguish:
 
-- **Restart process trong cùng container:** dữ liệu trong data directory có thể còn, nếu broker shutdown/restart đúng cách.
-- **Stop/start cùng container object:** cần kiểm tra hành vi Testcontainers/Docker và data path của image; không suy ra storage đã được giữ chỉ từ việc gọi `start()`.
-- **Remove rồi tạo container mới:** cần volume/bind mount chứa đúng persistent data directory và broker config tương thích.
-- **Backup/restore:** phải kiểm thử snapshot/backup được tạo theo quy trình thực tế, không thay bằng việc mount thư mục live đang ghi.
+- **Restarting the process inside the same container:** data in the data directory may survive if the broker shuts down/restarts properly.
+- **Stopping/starting the same container object:** inspect Testcontainers/Docker behavior and the image's data path; do not infer storage durability merely from calling `start()`.
+- **Removing and recreating a new container:** requires a volume/bind mount targeting the exact persistent data directory and compatible broker config.
+- **Backup/restore:** must test snapshots/backups created via real procedures, rather than substituting a live directory mount while writes occur.
 
-Nếu mục tiêu là durability, trước hết xác định **data directory thật của image/version**, mount named volume hoặc host directory vào đúng đường dẫn, rồi kiểm tra quyền sở hữu file và quy trình shutdown/recovery. Không mount một thư mục đoán mò; sai mount path có thể làm broker tiếp tục ghi vào filesystem tạm mà test vẫn tưởng dữ liệu đã bền vững.
+If durability is the goal, first identify the **actual data directory of the image/version**, mount a named volume or host directory to that exact path, and verify file ownership and shutdown/recovery procedures. Never mount a guessed path; a wrong mount path lets the broker keep writing to temporary filesystem space while the test falsely assumes data is durable.
 
-### 10.1. Khi nào cần volume?
+### 10.1. When Is a Volume Needed?
 
-| Loại test | Volume có cần không? | Điều chứng minh |
+| Test type | Volume needed? | What it proves |
 |---|---|---|
-| Send/receive trong một lần chạy | Thường không | Protocol và routing cơ bản |
-| Commit/rollback/redelivery | Thường không | JMS transaction behavior của broker đang chạy |
-| Restart broker process trong cùng container | Có thể không, nếu data directory còn nguyên | Recovery sau process restart |
-| Recreate container và giữ message | **Có** | Persistence qua container replacement |
-| Backup/restore hoặc node migration | **Có**, cùng quy trình snapshot/restore | Khả năng phục hồi storage thực tế |
+| Send/receive in a single run | Usually no | Basic protocol and routing |
+| Commit/rollback/redelivery | Usually no | JMS transaction behavior on a running broker |
+| Restart broker process in the same container | Possibly no, if data directory stays intact | Recovery after process restart |
+| Recreate container and retain messages | **Yes** | Persistence across container replacement |
+| Backup/restore or node migration | **Yes**, plus snapshot/restore procedure | Actual storage recovery capability |
 
-Volume không biến một broker đơn lẻ thành HA. Nếu cần thử replication, phải có topology và storage riêng cho từng node theo HA policy.
+A volume does not turn a single broker into HA. If testing replication, each node needs its own topology and storage per the HA policy.
 
-## 11. Chạy test trong CI và xử lý lỗi khởi động
+## 11. Running Tests in CI and Troubleshooting Startup Failures
 
-### 11.1. Điều kiện runner
+### 11.1. Runner Prerequisites
 
-CI runner phải có Docker daemon hoặc môi trường tương thích Testcontainers. Trước khi debug code, kiểm tra:
+CI runners must have a Docker daemon or Testcontainers-compatible environment. Before debugging code, verify:
 
-- Docker daemon đang chạy và user test có quyền truy cập.
-- Runner có thể pull image registry và đúng architecture.
-- Network/pull rate limit/proxy cho phép tải image.
-- Cổng ngẫu nhiên được Docker publish có thể truy cập từ JVM test.
-- RAM/CPU đủ để chạy broker và ứng dụng đồng thời.
-- Container logs được lưu khi job fail.
+- The Docker daemon is running and the test user has access permissions.
+- The runner can pull from the image registry for the right CPU architecture.
+- Network/pull rate limits/proxies allow fetching the image.
+- Random host ports published by Docker are reachable from the test JVM.
+- RAM/CPU are sufficient to run the broker and application concurrently.
+- Container logs are preserved when jobs fail.
 
-Không bỏ qua toàn bộ integration test chỉ vì runner không có Docker trong pipeline release. Nếu test được định nghĩa là **bắt buộc**, pipeline phải cung cấp Docker; profile skip chỉ nên dùng cho tác vụ local có ghi nhận rõ.
+Do not skip the entire integration suite simply because a runner lacks Docker in a release pipeline. If tests are defined as **required**, the pipeline must provide Docker; skip profiles should only be used for explicitly noted local workflows.
 
-### 11.2. Ví dụ pipeline theo trình tự
+### 11.2. Sequential Pipeline Example
 
 ```yaml
 steps:
@@ -539,90 +539,90 @@ steps:
   - name: Run unit and integration tests
     run: ./mvnw verify
 
-  # Testcontainers tự dừng container do test tạo.
-  # Giữ lại test reports và logs nếu bước verify thất bại.
+  # Testcontainers automatically stops containers created by tests.
+  # Retain test reports and logs if the verify step fails.
 ```
 
-Đây là **mảnh trình tự pipeline minh họa**, cú pháp `steps` và `run` phải được đặt trong cấu hình CI tương ứng (GitHub Actions, GitLab CI hoặc hệ thống nội bộ). Không chép thành một file YAML độc lập rồi kỳ vọng CI tự hiểu.
+This is an **illustrative pipeline sequence snippet**; `steps` and `run` syntax must be placed inside your actual CI configuration (GitHub Actions, GitLab CI, or internal system). Do not copy it as a standalone YAML file expecting CI to parse it directly.
 
-### 11.3. Ghi log container khi test thất bại
+### 11.3. Capturing Container Logs on Failure
 
-Testcontainers có thể cung cấp logs từ container để chẩn đoán. Ví dụ trong teardown hoặc failure hook:
+Testcontainers can provide container logs for diagnostics. Example in teardown or a failure hook:
 
 ```java
 String brokerLogs = broker.getLogs();
 System.err.println(brokerLogs);
 ```
 
-Không in credentials hoặc dữ liệu message nhạy cảm vào CI log. Có thể dùng log consumer/CI artifact để lưu có kiểm soát; tránh log toàn bộ traffic production-like.
+Do not print credentials or sensitive message payloads to CI logs. You can use a log consumer/CI artifact to store logs under control; avoid logging full production-like traffic.
 
-### 11.4. Bảng lỗi thường gặp
+### 11.4. Common Failure Table
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Docker environment not found | Docker daemon/socket không sẵn sàng | Kiểm tra runner, quyền socket và Docker context |
-| Image pull timeout | Registry/proxy/rate limit | Pin image, cache image hợp lệ hoặc cấu hình mirror |
-| Container started nhưng JMS connect fail | Port listen trước khi broker ready, credential/protocol sai | JMS smoke test, readiness log/healthcheck và kiểm tra logs |
-| `Connection refused` | Dùng sai host port hoặc broker chưa listen | Dùng `getHost()`/`getMappedPort()` và startup timeout |
-| Spring app vẫn nối port cũ | Context cache hoặc property không được override | Kiểm tra `@DynamicPropertySource`, context lifecycle |
-| Queue không tồn tại | Auto-create bị tắt hoặc destination chưa provision | Provision queue trong fixture hoặc bật policy test phù hợp |
-| Test nhận message cũ | Queue state dùng chung giữa test | Destination riêng, cleanup và eventId |
-| Test pass local nhưng fail CI | Docker network, architecture, resource hoặc timing | Thu container logs, tăng timeout hợp lý và bỏ hard-coded ports |
-| Test chập chờn khi chạy song song | Cùng queue/credential/state hoặc broker thiếu tài nguyên | Queue riêng, giới hạn concurrency và tránh shared mutable fixture |
-| Restart test mất message | Container data layer bị xóa hoặc volume sai path | Mount đúng persistent data directory và kiểm tra recovery |
+| Docker environment not found | Docker daemon/socket unavailable | Check runner, socket permissions, and Docker context |
+| Image pull timeout | Registry/proxy/rate limit | Pin image, cache valid images, or configure a mirror |
+| Container started but JMS connect fails | Port listening before broker ready, wrong credentials/protocol | JMS smoke test, readiness log/healthcheck, and inspect logs |
+| `Connection refused` | Wrong host port used or broker not listening yet | Use `getHost()`/`getMappedPort()` and startup timeout |
+| Spring app still connects to old port | Context cache or property not overridden | Check `@DynamicPropertySource` and context lifecycle |
+| Queue does not exist | Auto-create disabled or destination unprovisioned | Provision queue in fixture or enable matching test policy |
+| Test receives stale messages | Queue state shared across tests | Dedicated destination, cleanup, and eventId |
+| Passes locally, fails in CI | Docker networking, architecture, resources, or timing | Collect container logs, increase timeouts reasonably, remove hard-coded ports |
+| Flaky when run in parallel | Shared queue/credentials/state or broker resource exhaustion | Dedicated queues, limit concurrency, avoid shared mutable fixtures |
+| Restart test loses messages | Container data layer wiped or wrong volume path | Mount exact persistent data directory and verify recovery |
 
-## 12. Những gì nên kiểm tra ở từng tầng
+## 12. What Should Be Checked at Each Layer
 
-| Tầng | Assertion phù hợp | Không nên suy ra |
+| Layer | Appropriate assertions | What not to infer |
 |---|---|---|
-| **Container lifecycle** | Container start, port mapping, stop/cleanup | Broker đã sẵn sàng nghiệp vụ |
-| **Broker readiness** | JMS connection/session tạo thành công | Queue policy và consumer xử lý đúng |
-| **JMS protocol** | Send/receive, header, selector, persistent delivery | Side effect DB đã commit |
+| **Container lifecycle** | Container start, port mapping, stop/cleanup | Broker is business-ready |
+| **Broker readiness** | JMS connection/session created successfully | Queue policies and consumers process properly |
+| **JMS protocol** | Send/receive, headers, selector, persistent delivery | DB side effects committed |
 | **Transaction** | Commit/rollback, redelivery, ACK behavior | Exactly-once business processing |
-| **Application** | Handler result, database state, idempotency | Broker HA hoặc RPO=0 |
-| **HA/DR** | Failover nhiều node, data reconciliation, RTO/RPO | Mọi failure domain đều được bảo vệ |
+| **Application** | Handler results, database state, idempotency | Broker HA or RPO=0 |
+| **HA/DR** | Multi-node failover, data reconciliation, RTO/RPO | Every failure domain is protected |
 
-Test càng gần hệ thống thật thì càng có giá trị cho integration contract, nhưng cũng chậm và khó cô lập hơn. Hãy giữ một bộ test nhỏ, ổn định cho mỗi PR và một bộ HA/fault-injection sâu hơn theo lịch hoặc pipeline chuyên biệt.
+Tests closer to the real system provide stronger integration-contract coverage, but are slower and harder to isolate. Keep a small, stable suite on every PR and a deeper HA/fault-injection suite on a schedule or dedicated pipeline.
 
-## 13. Checklist trước khi merge
+## 13. Pre-Merge Checklist
 
-- [ ] Test sử dụng image broker **được pin version/digest**, không dùng `latest`.
-- [ ] Testcontainers JUnit extension quản lý start/stop, hoặc manual lifecycle có cleanup trong mọi đường thoát.
-- [ ] Broker endpoint dùng host và mapped port động, không chiếm cổng cố định trên máy.
-- [ ] Wait strategy có timeout; test đầu tiên xác nhận kết nối JMS thực sự.
-- [ ] User/password là credential test riêng, không dùng secret production.
-- [ ] Spring properties được nạp qua `@DynamicPropertySource` trước khi context tạo ConnectionFactory.
-- [ ] Test destination có tính cô lập; queue auto-create/provisioning được xác định.
-- [ ] Có test send/receive và ít nhất một semantics quan trọng như transaction rollback/redelivery.
-- [ ] Test container lifecycle không xung đột Spring context cache.
-- [ ] Container logs và test reports có thể xem khi CI thất bại.
-- [ ] Docker daemon và image registry sẵn sàng trong CI bắt buộc.
-- [ ] Test durability/restart có volume đúng data path; không nhầm container ephemeral với persistent store.
-- [ ] Test HA dùng topology nhiều node và fault injection riêng, không suy từ single-broker test.
+- [ ] Tests use a **version/digest-pinned** broker image, not `latest`.
+- [ ] The Testcontainers JUnit extension manages start/stop, or manual lifecycle cleans up on every exit path.
+- [ ] The broker endpoint uses dynamic host and mapped port, not a fixed port on the machine.
+- [ ] Wait strategy has a timeout; the first test verifies an actual JMS connection.
+- [ ] User/password are dedicated test credentials, never production secrets.
+- [ ] Spring properties are supplied via `@DynamicPropertySource` before the context builds ConnectionFactory.
+- [ ] Test destinations are isolated; queue auto-create/provisioning is explicit.
+- [ ] Tests cover send/receive and at least one core semantic like transaction rollback/redelivery.
+- [ ] Container lifecycle does not conflict with the Spring context cache.
+- [ ] Container logs and test reports are accessible on CI failure.
+- [ ] Docker daemon and image registry are available in required CI stages.
+- [ ] Durability/restart tests mount a volume at the exact data path; ephemeral containers are not confused with persistent stores.
+- [ ] HA tests use multi-node topologies and dedicated fault injection, rather than inferring from single-broker tests.
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercises
 
-1. Vì sao `@Container static` phù hợp khi một test class có nhiều test method, và khi nào nên dùng instance `@Container`?
-2. Một test dùng `tcp://localhost:61616` chạy local nhưng fail trên CI. Giải thích host port mapping và sửa bằng `getHost()`/`getMappedPort()`.
-3. `Wait.forListeningPort()` đã PASS nhưng `ConnectionFactory.createConnection()` thất bại. Nêu các lớp readiness cần kiểm tra.
-4. Spring context được cache từ test class A, nhưng Testcontainers đã dừng broker A. Vì sao test class B có thể vẫn dùng URL cũ? Đưa ra hai cách khắc phục.
-5. Bạn cần kiểm thử persistent message qua container replacement. Vì sao volume phải mount đúng data directory và cấu hình broker tương thích?
-6. Một test send/receive chạy trên Artemis nhưng ứng dụng production dùng Classic. Test đó chứng minh được điều gì và chưa chứng minh điều gì?
-7. Vì sao queue name dùng chung khiến integration tests chạy song song nhận nhầm message?
-8. Test transaction rollback nhận lại message và `JMSRedelivered=true`. Kết quả này chứng minh semantics nào? Có chứng minh exactly-once không?
-9. Khi nào nên dùng broker container do CI/Docker Compose quản lý thay vì `@Container`?
-10. Muốn kiểm thử Artemis primary/backup failover, cần bổ sung những container, network, storage và phép đo nào ngoài một broker đơn lẻ?
+1. Why is `static @Container` appropriate when a test class has multiple test methods, and when should an instance `@Container` be used?
+2. A test using `tcp://localhost:61616` passes locally but fails in CI. Explain host port mapping and fix it with `getHost()`/`getMappedPort()`.
+3. `Wait.forListeningPort()` passed, yet `ConnectionFactory.createConnection()` failed. List the readiness layers to inspect.
+4. A Spring context was cached from test class A, while Testcontainers stopped broker A. Why might test class B still use the old URL? Give two fixes.
+5. You need to test persistent messages across container replacement. Why must the volume mount the exact data directory and compatible broker configuration?
+6. A send/receive test runs against Artemis while the production application uses Classic. What does that test prove and what does it leave unproved?
+7. Why do shared queue names cause parallel integration tests to consume the wrong messages?
+8. A transaction rollback test receives the message again with `JMSRedelivered=true`. Which semantics does that prove? Does it prove exactly-once?
+9. When should CI/Docker Compose-managed broker containers be used instead of `@Container`?
+10. To test Artemis primary/backup failover, what additional containers, networks, storage, and measurements are required beyond a single broker?
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [Testcontainers — JUnit 5 Quickstart](https://java.testcontainers.org/test_framework_integration/junit_5/): annotation `@Testcontainers`, `@Container` và lifecycle.
-- [Testcontainers — Generic Container](https://java.testcontainers.org/features/creating_container/): `GenericContainer`, exposed ports, wait strategy và startup timeout.
-- [Testcontainers — Networking](https://java.testcontainers.org/features/networking/): mapped ports, host access và container network aliases.
-- [Testcontainers — Lifecycle and Singleton Containers](https://java.testcontainers.org/test_framework_integration/manual_lifecycle_control/): quản lý container theo class/suite và manual lifecycle.
-- [Spring Framework — DynamicPropertySource](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/dynamic-property-sources.html): inject endpoint động vào Spring Test Context.
-- [Spring Boot — Artemis](https://docs.spring.io/spring-boot/reference/messaging/jms.html): Artemis starter và thuộc tính kết nối.
-- [ActiveMQ Classic — Docker](https://activemq.apache.org/components/classic/documentation/docker-image): image và cách cấu hình broker Classic.
-- [ActiveMQ Artemis — Docker](https://artemis.apache.org/components/artemis/documentation/latest/docker.html): image, environment và cách chạy Artemis container.
-- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/): JMS context, transaction, delivery mode và redelivery semantics.
+- [Testcontainers — JUnit 5 Quickstart](https://java.testcontainers.org/test_framework_integration/junit_5/): `@Testcontainers`, `@Container` annotations, and lifecycle.
+- [Testcontainers — Generic Container](https://java.testcontainers.org/features/creating_container/): `GenericContainer`, exposed ports, wait strategies, and startup timeout.
+- [Testcontainers — Networking](https://java.testcontainers.org/features/networking/): mapped ports, host access, and container network aliases.
+- [Testcontainers — Lifecycle and Singleton Containers](https://java.testcontainers.org/test_framework_integration/manual_lifecycle_control/): class/suite container management and manual lifecycle.
+- [Spring Framework — DynamicPropertySource](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/dynamic-property-sources.html): injecting dynamic endpoints into the Spring Test Context.
+- [Spring Boot — Artemis](https://docs.spring.io/spring-boot/reference/messaging/jms.html): Artemis starter and connection properties.
+- [ActiveMQ Classic — Docker](https://activemq.apache.org/components/classic/documentation/docker-image): Classic broker image and configuration.
+- [ActiveMQ Artemis — Docker](https://artemis.apache.org/components/artemis/documentation/latest/docker.html): image, environment variables, and running Artemis containers.
+- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/): JMS context, transactions, delivery modes, and redelivery semantics.
 
-**Ghi nhớ:** Integration test phải kiểm tra **broker thật và client thật**, nhưng kết quả chỉ đáng tin khi container được quản lý theo vòng đời rõ ràng, endpoint động được truyền đúng vào Spring, broker readiness được xác minh bằng kết nối JMS và queue state được cô lập. `@Container` giúp tự động start/stop; volume chỉ cần khi bài test kiểm tra persistence qua restart/recreate; HA cần nhiều broker và fault model riêng.
+**Takeaway:** Integration tests must validate **real brokers and real clients**, but results are only trustworthy when container lifecycles are managed cleanly, dynamic endpoints are wired properly into Spring, broker readiness is verified via a JMS connection, and queue state is isolated. `@Container` automates start/stop; volumes are needed only when testing persistence across restarts/recreates; HA requires multiple brokers and a dedicated fault model.

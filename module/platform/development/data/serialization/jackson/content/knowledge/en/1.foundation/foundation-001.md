@@ -1,24 +1,24 @@
-# Jackson là gì và giải quyết bài toán trao đổi dữ liệu nào
+# What Is Jackson and What Data Exchange Problem Does It Solve?
 
-Hãy hình dung một ứng dụng Java có đối tượng `Order` đang nằm trong bộ nhớ. Ứng dụng cần gửi đơn hàng đó cho giao diện web, một dịch vụ Java khác, hoặc lưu thành tệp để xử lý sau. Đối tượng `Order` là cấu trúc dữ liệu của chương trình Java; một ứng dụng viết bằng JavaScript hay Python không thể nhận trực tiếp đối tượng đang nằm trong bộ nhớ JVM. Hai phía cần một cách biểu diễn dữ liệu chung mà cả hai đều có thể đọc và tạo ra.
+Imagine a Java application with an `Order` object in memory. The application needs to send that order to a web frontend, another Java service, or save it to a file for later processing. The `Order` object is a data structure belonging to the Java program; an application written in JavaScript or Python cannot directly receive an object residing in JVM memory. Both sides need a common data representation that both can read and produce.
 
-Đó là bài toán trao đổi dữ liệu. **Jackson** là một thư viện trong hệ sinh thái Java giúp giải quyết bài toán này bằng cách chuyển đổi dữ liệu giữa các đối tượng Java và những định dạng dữ liệu có cấu trúc, phổ biến nhất là JSON.
+That is the data exchange problem. **Jackson** is a library in the Java ecosystem that solves this problem by converting data between Java objects and structured data formats, most commonly JSON.
 
-## 1. Vì sao các ứng dụng cần trao đổi dữ liệu?
+## 1. Why Do Applications Need to Exchange Data?
 
-Một chương trình thường không hoạt động một mình. Nó có thể trao đổi thông tin với:
+A program rarely operates in isolation. It may exchange information with:
 
-- Giao diện web hoặc ứng dụng di động.
-- Một dịch vụ khác trong cùng hệ thống.
-- Hệ thống của đối tác.
-- Hàng đợi thông điệp hoặc một tiến trình chạy độc lập.
-- Tệp cấu hình, tệp dữ liệu được lưu để đọc lại sau này.
+- A web frontend or mobile application.
+- Another service within the same system.
+- A partner's system.
+- A message queue or an independently running process.
+- Configuration files or data files saved to be read back later.
 
-Mỗi chương trình có thể dùng ngôn ngữ, nền tảng và cách tổ chức dữ liệu riêng. Chẳng hạn, Java biểu diễn một đơn hàng bằng class hoặc record; JavaScript có thể biểu diễn cùng thông tin bằng object. Dù cách lưu trữ trong bộ nhớ khác nhau, hai phía vẫn cần thống nhất **dữ liệu nào được gửi, tên trường là gì và mỗi trường mang kiểu giá trị nào**.
+Each program may use its own language, platform, and way of organizing data. For example, Java represents an order with a class or record; JavaScript might represent the same information with an object. Even though their in-memory storage differs, both sides still need to agree on **which data is sent, what the field names are, and what value type each field carries**.
 
-Một đối tượng Java không phải là định dạng trao đổi phù hợp vì nó gắn với cấu trúc class, kiểu dữ liệu và môi trường chạy của Java. Gửi nguyên trạng vùng nhớ của một đối tượng cũng không tạo ra một hợp đồng dữ liệu ổn định cho chương trình khác. Thay vào đó, hệ thống thường chuyển dữ liệu thành một biểu diễn có cấu trúc, độc lập với ngôn ngữ, rồi truyền biểu diễn đó qua HTTP, ghi vào tệp hoặc gửi qua message broker.
+A Java object is not a suitable exchange format because it is tied to Java's class structure, data types, and runtime environment. Sending the raw memory layout of an object also does not create a stable data contract for another program. Instead, systems typically convert data into a structured, language-independent representation, then transmit that representation over HTTP, write it to a file, or send it through a message broker.
 
-Ví dụ, thông tin một đơn hàng có thể được biểu diễn bằng JSON như sau:
+For example, order information can be represented in JSON as follows:
 
 ```json
 {
@@ -28,45 +28,45 @@ Ví dụ, thông tin một đơn hàng có thể được biểu diễn bằng J
 }
 ```
 
-JSON thể hiện dữ liệu bằng văn bản với các kiểu giá trị cơ bản như object, array, string, number, boolean và null. Nhiều ngôn ngữ có thư viện để đọc và tạo JSON, vì vậy các hệ thống có thể thống nhất cách trao đổi mà không cần dùng chung class Java.
+JSON represents data as text with basic value types such as object, array, string, number, boolean, and null. Many languages have libraries to read and produce JSON, so systems can agree on how to exchange data without sharing Java classes.
 
-## 2. Jackson là gì?
+## 2. What Is Jackson?
 
-Jackson là một bộ thư viện mã nguồn mở dành cho Java, được dùng để đọc, ghi và chuyển đổi dữ liệu có cấu trúc. JSON là định dạng Jackson thường gặp nhất trong ứng dụng Java, đặc biệt khi xây dựng REST API.
+Jackson is an open-source suite of libraries for Java used to read, write, and convert structured data. JSON is the format Jackson most commonly encounters in Java applications, especially when building REST APIs.
 
-Điểm cần phân biệt:
+Points to distinguish:
 
-- **JSON** là một định dạng biểu diễn dữ liệu.
-- **Jackson** là thư viện Java có thể đọc và ghi JSON, đồng thời hỗ trợ các cách làm việc với dữ liệu có cấu trúc khác thông qua các thành phần mở rộng.
-- **Đối tượng Java** là dữ liệu được chương trình biểu diễn trong bộ nhớ bằng class, record, collection và các kiểu Java khác.
+- **JSON** is a data representation format.
+- **Jackson** is a Java library that can read and write JSON, while also supporting ways to work with other structured data through extension components.
+- **Java objects** are data represented by the program in memory using classes, records, collections, and other Java types.
 
-Jackson đứng giữa đối tượng Java và biểu diễn dữ liệu cần trao đổi. Nó giúp chương trình không phải tự ghép từng chuỗi JSON hoặc tự phân tích từng ký tự để dựng lại đối tượng.
+Jackson sits between Java objects and the data representation to be exchanged. It saves the program from having to manually concatenate JSON strings or parse character by character to reconstruct objects.
 
-Trong hệ sinh thái Jackson, ba thành phần thường được nhắc đến là:
+In the Jackson ecosystem, three components are commonly mentioned:
 
-| Thành phần | Vai trò chính |
+| Component | Main Role |
 | --- | --- |
-| `jackson-core` | Đọc và ghi JSON ở mức luồng token, cung cấp nền tảng xử lý JSON. |
-| `jackson-databind` | Ánh xạ dữ liệu JSON với object Java và cung cấp API như `ObjectMapper`. |
-| `jackson-annotations` | Cung cấp annotation để điều khiển cách ánh xạ, chẳng hạn tên thuộc tính trong JSON. |
+| `jackson-core` | Reads and writes JSON at the token stream level, providing the foundation for JSON processing. |
+| `jackson-databind` | Maps JSON data to and from Java objects and provides APIs such as `ObjectMapper`. |
+| `jackson-annotations` | Provides annotations to control mapping behavior, such as property names in JSON. |
 
-Khi mới bắt đầu, bạn thường làm việc trực tiếp với `ObjectMapper` thuộc `jackson-databind`. Các thành phần bên dưới phối hợp để phân tích JSON, xác định giá trị và tạo ra kết quả Java tương ứng.
+When starting out, you usually work directly with `ObjectMapper` from `jackson-databind`. The underlying components collaborate to parse JSON, resolve values, and produce the corresponding Java results.
 
-## 3. Hai chiều chuyển đổi: Serialization và Deserialization
+## 3. Two Conversion Directions: Serialization and Deserialization
 
-Trao đổi dữ liệu thường cần hai chiều chuyển đổi.
+Data exchange typically requires two directions of conversion.
 
-### Serialization: từ đối tượng Java sang JSON
+### Serialization: from Java object to JSON
 
-Serialization (tuần tự hóa) là quá trình chuyển dữ liệu trong chương trình thành một biểu diễn có thể ghi hoặc truyền đi. Với Jackson, một trường hợp phổ biến là chuyển object Java thành chuỗi JSON.
+Serialization is the process of converting in-program data into a representation that can be written or transmitted. With Jackson, a common case is converting a Java object into a JSON string.
 
-Ví dụ, ứng dụng đang có một đơn hàng:
+For example, the application has an order:
 
 ```java
 Order order = new Order("DH-1001", new BigDecimal("129.50"), true);
 ```
 
-Jackson có thể chuyển object đó thành JSON:
+Jackson can convert that object into JSON:
 
 ```json
 {
@@ -76,13 +76,13 @@ Jackson có thể chuyển object đó thành JSON:
 }
 ```
 
-Sau bước này, ứng dụng có thể ghi chuỗi JSON vào tệp hoặc đưa nó cho thành phần HTTP để gửi đến client. Bên nhận không cần biết object ban đầu được tạo từ class hay record nào trong Java.
+After this step, the application can write the JSON string to a file or pass it to an HTTP component to send to a client. The receiver does not need to know which Java class or record the original object was created from.
 
-### Deserialization: từ JSON sang đối tượng Java
+### Deserialization: from JSON to Java object
 
-Deserialization (giải tuần tự hóa) là chiều ngược lại: đọc dữ liệu đã được biểu diễn, phân tích cấu trúc của nó và tạo ra giá trị hoặc object tương ứng trong chương trình.
+Deserialization is the reverse direction: reading the serialized representation, parsing its structure, and creating the corresponding value or object in the program.
 
-Ví dụ, server nhận được JSON:
+For example, the server receives JSON:
 
 ```json
 {
@@ -92,18 +92,18 @@ Ví dụ, server nhận được JSON:
 }
 ```
 
-Jackson có thể ánh xạ các trường `id`, `amount` và `paid` vào một đối tượng `Order`. Sau đó, code Java có thể đọc `order.id()`, `order.amount()` hoặc `order.paid()` như dữ liệu Java thông thường.
+Jackson can map the `id`, `amount`, and `paid` fields into an `Order` object. Afterward, Java code can read `order.id()`, `order.amount()`, or `order.paid()` as ordinary Java data.
 
-Có thể nhớ hai chiều này bằng bảng sau:
+You can remember these two directions with the following table:
 
-| Hướng chuyển đổi | Tên gọi | Kết quả |
+| Conversion Direction | Name | Result |
 | --- | --- | --- |
-| Java object → JSON | Serialization | Dữ liệu dạng JSON để ghi hoặc gửi đi |
-| JSON → Java object | Deserialization | Object hoặc giá trị Java để chương trình xử lý |
+| Java object → JSON | Serialization | JSON-formatted data to write or send |
+| JSON → Java object | Deserialization | Java object or value for the program to process |
 
-## 4. Ví dụ tối giản với ObjectMapper
+## 4. Minimal Example with ObjectMapper
 
-`ObjectMapper` là API cấp cao thường dùng để chuyển đổi giữa JSON và kiểu Java. Ví dụ sau dùng một Java record để mô tả đơn hàng:
+`ObjectMapper` is the high-level API commonly used to convert between JSON and Java types. The following example uses a Java record to describe an order:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -116,41 +116,41 @@ public class JacksonExample {
     public static void main(String[] args) throws Exception {
         ObjectMapper mapper = new ObjectMapper();
 
-        // Dữ liệu đang tồn tại dưới dạng object Java.
+        // Data existing as a Java object.
         Order original = new Order(
                 "DH-1001",
                 new BigDecimal("129.50"),
                 true
         );
 
-        // Serialization: object Java -> chuỗi JSON.
+        // Serialization: Java object -> JSON string.
         String json = mapper.writeValueAsString(original);
         System.out.println(json);
 
-        // Deserialization: chuỗi JSON -> object Java.
+        // Deserialization: JSON string -> Java object.
         Order restored = mapper.readValue(json, Order.class);
         System.out.println(restored.amount());
     }
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-1. `ObjectMapper` là đối tượng cung cấp các thao tác ánh xạ JSON.
-2. `writeValueAsString(original)` đọc dữ liệu từ object và tạo chuỗi JSON.
-3. `readValue(json, Order.class)` phân tích JSON và tạo một `Order`.
-4. `Order.class` cho Jackson biết kiểu Java mà kết quả cần được ánh xạ vào.
+1. `ObjectMapper` is the object that provides JSON mapping operations.
+2. `writeValueAsString(original)` reads data from the object and produces a JSON string.
+3. `readValue(json, Order.class)` parses the JSON and creates an `Order`.
+4. `Order.class` tells Jackson the Java type into which the result should be mapped.
 
-Ví dụ tập trung vào ý tưởng chuyển đổi. Trong dự án thực tế, class hoặc record dùng để nhận và trả dữ liệu thường được thiết kế như DTO (Data Transfer Object), phù hợp với hợp đồng API của hệ thống.
+The example focuses on the conversion concept. In real projects, classes or records used to receive and return data are usually designed as DTOs (Data Transfer Objects) aligned with the system's API contract.
 
-## 5. Jackson tham gia vào quá trình trao đổi dữ liệu như thế nào?
+## 5. How Does Jackson Participate in Data Exchange?
 
-Trong một API, dữ liệu thường đi qua một luồng như sau:
+In an API, data typically passes through a flow like this:
 
 ```text
 Client
   │
-  │ gửi JSON trong HTTP request
+  │ sends JSON in HTTP request
   ▼
 HTTP message converter + Jackson
   │
@@ -158,74 +158,74 @@ HTTP message converter + Jackson
   ▼
 Java DTO
   │
-  │ xử lý nghiệp vụ
+  │ business processing
   ▼
-Java DTO hoặc kết quả trả về
+Java DTO or return result
   │
   │ serialization
   ▼
 HTTP message converter + Jackson
   │
-  │ JSON trong HTTP response
+  │ JSON in HTTP response
   ▼
 Client
 ```
 
-Khi client gửi request, Jackson giúp chuyển phần JSON trong request thành kiểu Java mà controller hoặc tầng xử lý có thể sử dụng. Khi server trả kết quả, Jackson giúp chuyển object Java thành JSON trong response.
+When a client sends a request, Jackson helps convert the JSON portion of the request into a Java type that the controller or processing layer can use. When the server returns a result, Jackson helps convert the Java object into JSON in the response.
 
-Với Spring Boot Web, khi các dependency phù hợp có mặt, framework thường tích hợp Jackson thông qua HTTP message converter. Vì vậy, controller có thể nhận một DTO làm tham số và trả về một object; Spring MVC phối hợp với converter để đọc hoặc ghi JSON. Jackson đảm nhiệm việc ánh xạ dữ liệu, còn Spring MVC quản lý luồng xử lý HTTP và gọi controller.
+With Spring Boot Web, when the appropriate dependencies are present, the framework usually integrates Jackson via HTTP message converters. As a result, a controller can accept a DTO as a parameter and return an object; Spring MVC works with the converter to read or write JSON. Jackson handles data mapping, while Spring MVC manages the HTTP processing flow and invokes the controller.
 
-Điều này cũng cho thấy Jackson không phải là REST API hay giao thức HTTP. HTTP quy định cách request và response được truyền; REST là phong cách thiết kế API; JSON là định dạng dữ liệu; Jackson là thư viện Java giúp đọc và ghi định dạng đó.
+This also shows that Jackson is neither a REST API nor the HTTP protocol. HTTP governs how requests and responses are transmitted; REST is an API design style; JSON is a data format; Jackson is a Java library that helps read and write that format.
 
-## 6. Jackson có thể ánh xạ những loại dữ liệu nào?
+## 6. What Types of Data Can Jackson Map?
 
-Với cơ chế ánh xạ dữ liệu, Jackson có thể làm việc với nhiều cấu trúc thường gặp:
+With its data-binding mechanism, Jackson can work with many common structures:
 
-- **Kiểu đơn giản:** `String`, số, `boolean` và các kiểu tương ứng.
-- **Object:** class hoặc record có các thuộc tính.
-- **Object lồng nhau:** một object chứa object khác.
-- **Collection:** `List`, mảng và các cấu trúc tập hợp phù hợp.
-- **Map:** dữ liệu dạng cặp khóa và giá trị.
-- **Enum:** các giá trị được định nghĩa trong một kiểu liệt kê.
-- **Cây JSON:** dùng `JsonNode` khi muốn đọc hoặc thao tác với cấu trúc JSON mà chưa cần ánh xạ ngay vào một class cụ thể.
+- **Simple types:** `String`, numbers, `boolean`, and their corresponding types.
+- **Objects:** classes or records with properties.
+- **Nested objects:** an object containing another object.
+- **Collections:** `List`, arrays, and compatible collection structures.
+- **Maps:** key-value pair data.
+- **Enums:** values defined in an enumerated type.
+- **JSON trees:** using `JsonNode` when you want to read or manipulate a JSON structure without immediately mapping it to a specific class.
 
-Jackson còn có các module để hỗ trợ những kiểu dữ liệu hoặc định dạng bổ sung. Chẳng hạn, dự án có thể bổ sung module phù hợp khi cần xử lý kiểu ngày giờ của Java Time. Khả năng ánh xạ cụ thể phụ thuộc vào phiên bản, module và cấu hình đang dùng.
+Jackson also has modules to support additional data types or formats. For instance, a project can add the appropriate module when it needs to handle Java Time date/time types. Specific mapping capabilities depend on the version, modules, and configuration in use.
 
-## 7. Jackson giải quyết phần nào và không giải quyết phần nào?
+## 7. What Does Jackson Solve and What Does It Not Solve?
 
-Jackson tập trung vào việc đọc, ghi và ánh xạ cấu trúc dữ liệu. Nó không tự quyết định ý nghĩa nghiệp vụ của dữ liệu.
+Jackson focuses on reading, writing, and mapping data structures. It does not determine the business meaning of the data on its own.
 
-Ví dụ, Jackson có thể đọc trường `amount` thành `BigDecimal`, nhưng việc số tiền đó có hợp lệ với đơn hàng hay người dùng có quyền thanh toán hay không thuộc về validation và logic nghiệp vụ. Tương tự, Jackson có thể tạo JSON, nhưng không tự gửi HTTP request, xác thực người gọi, mã hóa kết nối hay bảo đảm thông điệp được giao đến hệ thống đích.
+For example, Jackson can read the `amount` field as a `BigDecimal`, but whether that amount is valid for the order or whether the user is authorized to pay belongs to validation and business logic. Similarly, Jackson can produce JSON, but it does not send HTTP requests, authenticate callers, encrypt connections, or guarantee message delivery to the destination system.
 
-Khi thiết kế dữ liệu trao đổi, ứng dụng vẫn cần thống nhất các quy tắc như:
+When designing exchanged data, the application still needs to agree on rules such as:
 
-- Tên trường trong JSON và kiểu giá trị của từng trường.
-- Trường nào bắt buộc, trường nào có thể vắng mặt hoặc nhận `null`.
-- Cách biểu diễn ngày giờ, số thập phân và giá trị enum.
-- Cách xử lý trường mới hoặc trường không còn được sử dụng khi hai phía được triển khai ở thời điểm khác nhau.
-- Trường nào được phép công khai ra bên ngoài.
+- Field names in JSON and the value type of each field.
+- Which fields are required and which may be absent or `null`.
+- How dates/times, decimal numbers, and enum values are represented.
+- How new or deprecated fields are handled when the two sides are deployed at different times.
+- Which fields are allowed to be exposed externally.
 
-Đặc biệt, không nên mặc định rằng mọi field trong entity nội bộ đều phù hợp để đưa thẳng ra API. DTO giúp xác định rõ dữ liệu nào thuộc hợp đồng trao đổi, tránh vô tình công khai thông tin nội bộ hoặc làm API phụ thuộc quá chặt vào mô hình lưu trữ.
+In particular, do not assume every field in an internal entity is suitable to expose directly in an API. DTOs help clearly define which data belongs to the exchange contract, avoiding accidental exposure of internal information or tightly coupling the API to the storage model.
 
-Nếu JSON không khớp với kiểu Java mong đợi, quá trình ánh xạ có thể thất bại. Ví dụ, một trường được mong đợi là số nhưng phía gửi lại cung cấp một chuỗi không thể chuyển đổi. Khi đó ứng dụng cần xử lý lỗi đầu vào phù hợp; Jackson không thể tự suy đoán chính xác ý nghĩa nghiệp vụ thay cho chương trình.
+If JSON does not match the expected Java type, mapping may fail. For example, a field expected to be a number is sent as a string that cannot be converted. In that case, the application needs to handle the input error appropriately; Jackson cannot accurately guess business intent on the program's behalf.
 
-## 8. Khi nào nên nghĩ đến Jackson?
+## 8. When Should You Think of Jackson?
 
-Jackson hữu ích khi một ứng dụng Java cần:
+Jackson is useful when a Java application needs to:
 
-1. Nhận JSON từ REST API và chuyển thành DTO để xử lý.
-2. Chuyển kết quả Java thành JSON để trả về client.
-3. Đọc hoặc ghi dữ liệu JSON trong tệp.
-4. Gửi và nhận payload JSON qua hệ thống message hoặc tích hợp với dịch vụ khác.
-5. Phân tích JSON linh hoạt bằng cây dữ liệu khi cấu trúc đầu vào chưa cố định hoàn toàn.
+1. Receive JSON from a REST API and convert it into a DTO for processing.
+2. Convert Java results into JSON to return to a client.
+3. Read or write JSON data in files.
+4. Send and receive JSON payloads through messaging systems or integrate with other services.
+5. Flexibly parse JSON using a data tree when the input structure is not completely fixed.
 
-Trong những tình huống này, Jackson đảm nhận phần chuyển đổi giữa biểu diễn dữ liệu bên ngoài và kiểu dữ liệu mà chương trình Java sử dụng. Nhờ vậy, code nghiệp vụ có thể làm việc với object Java thay vì phải tự xử lý chuỗi JSON ở mọi nơi.
+In these situations, Jackson handles the conversion between external data representations and the data types used by the Java program. This allows business code to work with Java objects rather than manually processing JSON strings everywhere.
 
-## Ghi nhớ
+## Key Takeaways
 
-Jackson là bộ thư viện xử lý dữ liệu cho Java, thường được dùng nhất để làm việc với JSON. Nó giải quyết nhu cầu chuyển đổi dữ liệu giữa các object Java và một biểu diễn có cấu trúc mà những ứng dụng hoặc ngôn ngữ khác có thể trao đổi.
+Jackson is a data-processing library suite for Java, most commonly used to work with JSON. It solves the need to convert data between Java objects and a structured representation that other applications or languages can exchange.
 
-- Java object sang JSON là **serialization**.
-- JSON sang Java object là **deserialization**.
-- `ObjectMapper` là API cấp cao phổ biến để thực hiện hai chiều chuyển đổi.
-- Jackson xử lý việc đọc, ghi và ánh xạ dữ liệu; hợp đồng API, validation, nghiệp vụ và truyền tải thuộc những phần trách nhiệm khác của ứng dụng.
+- Java object to JSON is **serialization**.
+- JSON to Java object is **deserialization**.
+- `ObjectMapper` is the common high-level API for performing both conversion directions.
+- Jackson handles reading, writing, and mapping data; API contracts, validation, business logic, and transport belong to other parts of the application's responsibilities.

@@ -1,178 +1,178 @@
-# So sánh nhóm bị ảnh hưởng với nhóm hoạt động bình thường
+# Compare the Affected Cohort Against a Healthy Cohort
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định **nhóm bị ảnh hưởng** và **nhóm đối chứng đang hoạt động bình thường** dựa trên một hành trình người dùng, cùng định nghĩa kết quả thành công/thất bại.
-- Chọn nhóm so sánh phù hợp theo region, phiên bản, route, tính năng, phương thức thanh toán, tải và thời điểm; nhận diện nguy cơ **khác biệt về cơ cấu người dùng** hoặc hạ tầng.
-- So sánh tỷ lệ thành công, số lỗi tuyệt đối, độ trễ, throughput, saturation và trạng thái nghiệp vụ bằng metrics, logs, traces; kiểm tra số mẫu và chất lượng telemetry.
-- Sử dụng **chênh lệch giữa nhóm**, **chênh lệch trước–sau** và **chênh lệch của các chênh lệch** như công cụ suy luận có điều kiện, không nhầm tương quan với chứng minh nguyên nhân.
-- Đưa kết quả so sánh vào điều phối Incident Command, giảm thiểu an toàn, truyền thông rõ mức chắc chắn, xác nhận khôi phục và cải tiến postmortem/runbook/diễn tập.
+- Identify the **affected cohort** and **healthy comparison cohort** based on a single user journey and a shared definition of success/failure outcomes.
+- Select appropriate comparison cohorts by region, version, route, feature, payment method, load, and timeframe; recognize risks from **differences in user mix** or shared infrastructure.
+- Compare success rates, absolute error counts, latency, throughput, saturation, and business state using metrics, logs, and traces; verify sample sizes and telemetry quality.
+- Use **between-group differences**, **before–after differences**, and **difference-in-differences** as conditional reasoning tools without mistaking correlation for causal proof.
+- Feed comparison results into Incident Command coordination, safe mitigation, clear-certainty communication, recovery verification, and postmortem/runbook/drill improvements.
 
-## 1. Câu hỏi chẩn đoán: vì sao chỉ một nhóm gặp lỗi?
+## 1. Diagnostic Question: Why Is Only One Cohort Failing?
 
-Trong một sự cố dịch vụ, dashboard tổng có thể báo tỷ lệ lỗi 2%. Nhưng nếu 2% đó đều thuộc nhóm người dùng không thể hoàn tất thanh toán, tác động đối với nhóm này có thể rất lớn. Cùng thời điểm, một nhóm khác vẫn hoàn thành checkout bình thường. **Khác biệt giữa hai nhóm** là cơ hội khoanh vùng nguyên nhân và cũng là cơ sở để chọn biện pháp giảm thiểu có phạm vi phù hợp.
+During a service incident, an overall dashboard might show a 2% error rate. Yet if all of that 2% belongs to users unable to complete checkout, impact on that group can be severe. Meanwhile, another group continues completing checkout normally. The **difference between the two groups** is both an opportunity to narrow down the cause and a basis for choosing a properly scoped mitigation.
 
-Ví dụ: sau khi bật một phiên bản mới cho một phần lưu lượng, người dùng trong nhóm canary timeout khi thanh toán, còn nhóm stable không thấy lỗi tương tự. Thay vì kết luận ngay “bản mới gây lỗi”, đội cần kiểm tra hai nhóm có thật sự tương đương hay không, khác nhau ở yếu tố nào, và telemetry có phản ánh cùng một bước nghiệp vụ không.
+For example, after enabling a new version for a slice of traffic, users in the canary cohort time out at checkout while the stable cohort sees no similar errors. Instead of jumping straight to "the new release broke it," the team must check whether the two cohorts are truly comparable, which factor differs, and whether telemetry reflects the same business step.
 
-Trong module **DEVOPS_INCIDENT_MANAGEMENT**, cách so sánh này phục vụ **chẩn đoán có căn cứ và quản lý tác động**: phát hiện, xác định mức độ nghiêm trọng, phân công người điều tra trong Incident Command, chọn giảm thiểu, đo phục hồi và lưu thông tin cho postmortem không đổ lỗi. Nếu người dùng đang chịu ảnh hưởng lớn, công việc so sánh có thể diễn ra **song song** với biện pháp giảm thiểu đã được đánh giá an toàn.
+In the **DEVOPS_INCIDENT_MANAGEMENT** module, this comparison supports **evidence-based diagnostics and impact management**: detection, severity classification, assigning investigators within Incident Command, choosing mitigation, measuring recovery, and capturing lessons for blameless postmortems. If user impact is high, comparison work can run **in parallel** with vetted safe mitigations.
 
-> **Nguyên tắc:** Chỉ gọi một nhóm là “đối chứng” khi bạn đã kiểm tra nó có điều kiện đủ giống nhóm bị ảnh hưởng để kết quả mang ý nghĩa. “Không có alert” chỉ là tín hiệu ban đầu, chưa chứng minh nhóm đó hoạt động bình thường.
+> **Principle:** Only call a group a "control" once you have verified its conditions are similar enough to the affected cohort for comparisons to be meaningful. "No alerts" is only an initial signal, not proof that the group is healthy.
 
-### 1.1. Phân biệt ba loại nhóm
+### 1.1. Distinguish Three Types of Groups
 
-| Khái niệm | Định nghĩa | Ví dụ |
+| Concept | Definition | Example |
 | --- | --- | --- |
-| **Nhóm bị ảnh hưởng (affected cohort)** | Tập người dùng/request/giao dịch chịu tác động của sự cố | Checkout đi qua release canary v4.6 tại region A |
-| **Nhóm đối chứng (comparison cohort)** | Tập đủ giống nhóm bị ảnh hưởng nhưng **không chịu yếu tố nghi ngờ**, dùng để đối chiếu | Checkout cùng route, vùng và phương thức thanh toán nhưng vẫn ở stable v4.5 |
-| **Nhóm kiểm tra âm (negative control)** | Tập hoặc chỉ số được dự đoán **không** chịu tác động nếu giả thuyết đúng | Tỷ lệ xem sản phẩm thành công, không gọi payment-adapter |
+| **Affected cohort** | Set of users/requests/transactions experiencing incident impact | Checkouts routed through canary release v4.6 in region A |
+| **Comparison cohort** | Group similar enough to the affected cohort but **unexposed to the suspected factor**, used for contrast | Checkouts on the same route, region, and payment method still on stable v4.5 |
+| **Negative control** | Group or metric predicted **not** to be affected if the hypothesis holds | Product view success rate, which does not call `payment-adapter` |
 
-Nhóm đối chứng cần có hoạt động và lượng dữ liệu đủ tin cậy. Negative control hữu ích để phát hiện một sự cố rộng hơn dự đoán hoặc lỗi đo lường, nhưng chưa đủ để kết luận nguyên nhân.
+The comparison cohort needs sufficient activity and reliable data. A negative control helps detect a broader-than-expected outage or measurement bug, though it cannot establish root cause alone.
 
-Không chọn nhóm bằng chính kết quả cần giải thích theo kiểu “request lỗi” so với “request không lỗi” rồi nói “lỗi chỉ xảy ra ở nhóm lỗi”. Thay vào đó, xác định **đặc điểm phơi nhiễm** (*exposure*) độc lập với outcome: version, rollout bucket, cấu hình, region, cụm phụ thuộc hoặc cờ tính năng.
+Never define cohorts using the outcome you are trying to explain—such as comparing "failed requests" vs. "successful requests" and claiming "errors only occur in the error group." Instead, define **exposure characteristics** independently of outcome: version, rollout bucket, config, region, dependency cluster, or feature flag.
 
-## 2. Chọn nhóm có thể so sánh được
+## 2. Select Comparable Cohorts
 
-### 2.1. Bắt đầu từ cùng một hành trình và điều kiện thành công
+### 2.1. Start from the Same Journey and Success Criteria
 
-Ví dụ checkout có các bước: xác nhận giỏ → đặt lệnh thanh toán → xác thực với nhà cung cấp → ghi trạng thái đơn → gửi kết quả. **Thành công** có thể được định nghĩa là đơn hoàn thành trạng thái nghiệp vụ hợp lệ trong thời hạn đã thống nhất.
+For example, checkout has steps: validate cart → initiate payment → authorize with provider → record order state → deliver result. **Success** can be defined as the order reaching a valid business state within an agreed deadline.
 
-Nếu nhóm canary chỉ được đo bằng HTTP `200`, còn nhóm stable đo bằng trạng thái order cuối, hai tỷ lệ không thể đặt cạnh nhau. Tương tự, một nhóm chứa nhiều giao dịch thanh toán quốc tế phức tạp hơn nhóm kia thì p95 cao chưa chắc do lỗi release.
+If the canary cohort is measured by HTTP `200` while stable is measured by final order state, those two rates cannot be compared side by side. Similarly, if one cohort contains more complex international payment transactions than the other, higher p95 does not necessarily indicate a release bug.
 
-Ghi rõ:
+Explicitly record:
 
-- **Đơn vị phân tích:** request, logical operation, checkout attempt, đơn hàng hay người dùng. Một người dùng retry năm lần không nên mặc nhiên được coi là năm người dùng độc lập.
-- **Tử số và mẫu số:** thành công/thất bại được đếm như thế nào? Có yêu cầu chưa có trạng thái cuối không?
-- **Thời điểm hình thành cohort:** trước khi outcome xảy ra hay sau đó? Có tránh được việc chỉ đếm các request đã hoàn tất không?
-- **Thời gian quan sát:** cùng cửa sổ và thời gian đủ dài cho luồng xử lý bất đồng bộ.
-- **Phạm vi kỹ thuật:** route, region, version, service, kênh, phương thức thanh toán và tài nguyên chia sẻ.
+- **Unit of analysis:** request, logical operation, checkout attempt, order, or user. One user retrying five times should not implicitly count as five independent users.
+- **Numerator and denominator:** how are successes/failures counted? Are there operations without a final state yet?
+- **Cohort assignment timing:** before the outcome occurs or afterward? Have we avoided survivorship bias from counting only completed requests?
+- **Observation window:** identical window and duration long enough for asynchronous processing.
+- **Technical scope:** route, region, version, service, channel, payment method, and shared resources.
 
-### 2.2. Bảng kiểm tra độ tương đương
+### 2.2. Equivalence Checklist Table
 
-| Yếu tố | Câu hỏi đối chiếu | Rủi ro nếu khác nhau |
+| Factor | Comparison Check | Risk If Different |
 | --- | --- | --- |
-| **Route và mục tiêu nghiệp vụ** | Cả hai nhóm có cùng thao tác và điều kiện hoàn thành không? | So hai quy trình khác nhau, kết luận sai về lỗi |
-| **Kênh và client** | Web/mobile, phiên bản SDK, timeout phía client tương tự không? | Client cũ timeout trước khi server trả lời |
-| **Khu vực và mạng** | Có cùng vùng, đường mạng, CDN hoặc ISP không? | Khác biệt mạng bị gán nhầm cho release |
-| **Phương thức hoặc phân khúc** | Loại thanh toán, kích thước đơn, người dùng mới/cũ tương đương không? | Tỷ lệ lỗi nền và phân bố độ trễ vốn khác nhau |
-| **Phiên bản và feature flag** | Biến cần kiểm tra có được ghi nhãn chính xác theo request không? | Nút canary/stable lẫn nhau do routing hoặc cache |
-| **Tải và mức bão hòa** | RPS, concurrency, dữ liệu nóng, resource limit và autoscaling có khác không? | Cùng code nhưng tải/capacity khác |
-| **Hạ tầng chia sẻ** | Hai nhóm có dùng chung DB, queue, provider, cache hoặc connection pool không? | Lỗi của nhóm A lan sang B, làm nhóm B không còn “bình thường” |
-| **Chất lượng telemetry** | Cùng instrumentation, sampling, đơn vị, timestamp và pipeline không? | So sự khác biệt trong cách đo thay vì hành vi hệ thống |
-| **Số lượng mẫu** | Đủ mẫu để đánh giá tỷ lệ và p95/p99 không? | Số ít request tạo dao động lớn |
+| **Route and business goal** | Do both cohorts execute the same operation and completion criteria? | Comparing two different workflows leads to false error conclusions |
+| **Channel and client** | Are web/mobile mix, SDK versions, and client timeouts similar? | Older clients time out before the server responds |
+| **Region and network** | Same region, network path, CDN, or ISP? | Network differences misattributed to the release |
+| **Method or segment** | Are payment types, order sizes, and new/returning user mix comparable? | Baseline error rates and latency distributions already differ |
+| **Version and feature flags** | Is the tested variable accurately tagged per request? | Canary/stable mixed by routing or caching |
+| **Load and saturation** | Do RPS, concurrency, hot keys, resource limits, and autoscaling differ? | Same code under different load/capacity |
+| **Shared infrastructure** | Do both cohorts share DBs, queues, providers, caches, or pools? | Cohort A's failure spills into B, making B no longer "normal" |
+| **Telemetry quality** | Same instrumentation, sampling, units, timestamps, and pipelines? | Comparing measurement differences rather than system behavior |
+| **Sample size** | Enough samples to evaluate rates and p95/p99? | Low request counts produce noisy swings |
 
-Cố gắng **giữ các yếu tố giống nhau, chỉ thay đổi yếu tố đang điều tra**. Không phải lúc nào có thể chọn đối chứng hoàn hảo: khi chỉ region A bị lỗi và region B là ứng viên đối chứng, hai vùng có thể khác traffic, phụ thuộc hoặc cấu hình. Ghi rõ khác biệt còn tồn tại thay vì xóa khỏi báo cáo.
+Strive to **keep factors equivalent while varying only the investigated factor**. Perfect controls are not always available: when only region A fails and region B is a comparison candidate, the two regions may differ in traffic, dependencies, or config. Document remaining differences rather than omitting them from reports.
 
-### 2.3. Nhóm đối chứng cũng có thể bị “nhiễm”
+### 2.3. Comparison Cohorts Can Also Get "Contaminated"
 
-Nếu canary làm DB chung bão hòa, stable cũng chậm. Khi đó dùng stable làm “nhóm bình thường” có thể **đánh giá thấp** tác động thực của canary. Một provider chung chậm có thể làm cả hai nhóm lỗi, khiến so sánh theo version không phân biệt được provider incident.
+If the canary saturates a shared DB, stable slows down too. Treating stable as "normal" then **underestimates** the canary's true impact. A slow shared provider can cause errors in both cohorts, so comparing by version fails to distinguish a provider incident.
 
-Đây là hiện tượng **spillover/interference**. Hãy hỏi:
+This phenomenon is **spillover/interference**. Ask:
 
-- Hai nhóm có dùng chung tài nguyên nào dễ bão hòa?
-- Canary làm tăng retry, fan-out hoặc queueing tác động lên nhóm stable không?
-- Có traffic shifting hoặc autoscaling trong lúc incident làm phân bố hai nhóm thay đổi không?
-- Nhóm stable thật sự không bị phơi nhiễm thay đổi nghi ngờ, hay có request bị route nhầm?
+- Do both cohorts share any easily saturated resource?
+- Does the canary increase retries, fan-out, or queueing that degrades stable?
+- Did traffic shifting or autoscaling during the incident alter cohort distributions?
+- Is stable truly unexposed to the suspected change, or were some requests misrouted?
 
-Nếu đối chứng bị ảnh hưởng, cần chọn nguồn so sánh khác, mô tả tác động theo tài nguyên chia sẻ hoặc chỉ báo kết quả chưa kết luận. Không tuyên bố “không có vấn đề” vì cả hai nhóm tương đương nhau khi **cả hai cùng xấu đi**.
+If the comparison cohort is affected, choose another comparison source, describe impact in terms of shared resources, or mark results inconclusive. Never declare "no problem" just because two cohorts match when **both degraded together**.
 
-## 3. Đọc sự khác biệt bằng số liệu: tỷ lệ, quy mô và thời gian
+## 3. Reading Differences in Numbers: Rates, Volume, and Time
 
-### 3.1. Bảng số liệu phải có tử số và mẫu số
+### 3.1. Metric Tables Must Include Numerators and Denominators
 
-Giả sử cùng một cửa sổ 10 phút có:
+Suppose in the same 10-minute window:
 
-| Cohort | Thành công trong cửa sổ | Tổng hành trình đủ điều kiện đánh giá | Tỷ lệ thành công |
+| Cohort | Successes in Window | Eligible Journeys Evaluated | Success Rate |
 | --- | ---: | ---: | ---: |
-| Canary A | 840 | 1.000 | **84,0%** |
-| Stable B | 3.948 | 4.000 | **98,7%** |
+| Canary A | 840 | 1,000 | **84.0%** |
+| Stable B | 3,948 | 4,000 | **98.7%** |
 
-Chênh lệch tỷ lệ thành công:
+Success rate difference:
 
 ```text
-84,0% - 98,7% = -14,7 điểm phần trăm
+84.0% - 98.7% = -14.7 percentage points
 ```
 
-Canary thấp hơn stable **14,7 điểm phần trăm**, không phải “thấp hơn 14,7% tương đối”. Nếu nói giảm tương đối, phải dùng mẫu số 98,7% và nêu công thức riêng. Nên trình bày cả **số thất bại**: A có 160 trường hợp không thành công, B có 52 trường hợp không thành công, dù B có số hành trình lớn gấp bốn lần.
+Canary is **14.7 percentage points** lower than stable, not "14.7% relatively lower." For relative reduction, you must divide by 98.7% and state the formula explicitly. Also show **failure counts**: A had 160 unsuccessful cases and B had 52, even though B had four times as many journeys.
 
-Chú ý định nghĩa “đủ điều kiện đánh giá”: với checkout xử lý bất đồng bộ, cần lấy cohort đã bắt đầu đủ lâu để quan sát đến hạn hoàn thành, hoặc dùng chỉ số SLI đã chuẩn hóa theo start-time. Các giao dịch còn pending không được tự động biến thành “thành công”; trong một số SLI, quá hạn chính là thất bại.
+Pay attention to "eligible for evaluation": for asynchronous checkout, select a cohort that started early enough to be observed through its completion deadline, or use a start-time normalized SLI. Still-pending transactions must not automatically become "successes"; in some SLIs, exceeding the deadline counts as failure.
 
-### 3.2. So theo thời gian để tránh nhầm khác biệt nền
+### 3.2. Compare Over Time to Avoid Confusing Baseline Differences
 
-Hai nhóm có thể khác sẵn từ trước. Ví dụ nhóm mobile cấu hình cũ vốn có tỷ lệ thành công thấp hơn web một chút; khi không có thông tin trước sự cố, khác biệt quan sát được dễ bị nhầm là do sự cố.
+Two cohorts may already differ beforehand. For instance, older mobile clients may normally have a slightly lower completion rate than web; without pre-incident data, an existing difference is easily mistaken for an incident effect.
 
-Một cách đơn giản là so **thay đổi trước–sau của từng nhóm**, rồi lấy hiệu hai thay đổi. Ví dụ số liệu giả định:
+A straightforward approach is comparing **each group's before–after change**, then taking the difference of those changes. Hypothetical numbers:
 
-| Cohort | Trước rollout | Sau rollout | Thay đổi |
+| Cohort | Pre-Rollout | Post-Rollout | Change |
 | --- | ---: | ---: | ---: |
-| Canary-eligible A | 99,2% (992/1.000) | 84,0% (840/1.000) | **−15,2 điểm %** |
-| Stable B | 99,0% (3.960/4.000) | 98,7% (3.948/4.000) | **−0,3 điểm %** |
+| Canary-eligible A | 99.2% (992/1,000) | 84.0% (840/1,000) | **−15.2 percentage pts** |
+| Stable B | 99.0% (3,960/4,000) | 98.7% (3,948/4,000) | **−0.3 percentage pts** |
 
-Chênh lệch của các chênh lệch (*difference-in-differences*, DiD) là:
+The *difference-in-differences* (DiD) is:
 
 ```text
-DiD = (84,0 - 99,2) - (98,7 - 99,0)
-    = -15,2 - (-0,3)
-    = -14,9 điểm phần trăm
+DiD = (84.0 - 99.2) - (98.7 - 99.0)
+    = -15.2 - (-0.3)
+    = -14.9 percentage points
 ```
 
-Đây là **ước lượng chênh lệch thay đổi của A so với B**. Nó hữu ích để loại bớt biến động chung, nhưng **không tự động là hiệu ứng nhân quả**. Muốn diễn giải nhân quả cần các giả định mạnh, đặc biệt rằng nếu không có thay đổi nghi ngờ, xu hướng của hai nhóm sẽ tương tự nhau (*parallel trends*), không có tác động lan giữa nhóm, không có yếu tố khác chỉ tác động A cùng thời điểm và phân bổ cohort không đổi bất thường.
+This is an **estimate of how much more A changed compared to B**. It helps strip out shared fluctuations, yet is **not automatically a causal effect**. Causal interpretation requires strong assumptions: absent the suspected change, both cohorts would have followed similar trajectories (*parallel trends*), no spillover between groups, no concurrent shock affecting only A, and stable cohort composition.
 
-Trong ví dụ, **A là nhóm được đánh dấu canary-eligible từ trước rollout**. Trước rollout, cả A và B chạy bản stable; sau rollout chỉ A nhận bản mới. Nếu chọn A bằng cách “những request đã chạy v4.6”, nhóm A sẽ không tồn tại đúng nghĩa trong khoảng trước rollout, khiến phép so trước–sau kém nhất quán. Vì vậy, nên dùng một assignment ID ổn định hoặc cohort được xác định từ trước.
+In this example, **A was tagged as canary-eligible prior to rollout**. Pre-rollout, both A and B ran stable; post-rollout, only A received the new version. If you instead defined A as "requests that ran v4.6," cohort A would not meaningfully exist pre-rollout, breaking before–after consistency. Therefore, use a stable assignment ID or pre-defined cohort.
 
-### 3.3. Khi nào không nên dùng DiD?
+### 3.3. When Should You Not Rely on DiD?
 
-Không áp dụng một công thức như bằng chứng đủ mạnh khi:
+Do not treat a formula as strong proof when:
 
-- Không có dữ liệu nền hoặc các đường xu hướng trước sự cố đi khác nhau.
-- Release rollout cùng lúc với việc chuyển region, thay đổi traffic source hay phương thức thanh toán.
-- Nhóm stable cùng chịu lỗi vì chung DB/provider nên không còn là đối chứng không bị tác động.
-- Kích thước mẫu nhỏ, phân đoạn được chọn sau khi nhìn thấy lỗi, hoặc instrumentation thay đổi cùng release.
-- Tín hiệu đo là một tỷ lệ trên các request hoàn tất, còn request timeout/pending bị thiếu khỏi mẫu.
+- Pre-incident baseline data is missing or pre-incident trends diverge.
+- Release rollout coincides with region failover, traffic-source shifts, or payment-method changes.
+- Stable also suffers errors via shared DB/provider, ceasing to be an unaffected control.
+- Sample sizes are tiny, segments were cherry-picked after seeing errors, or instrumentation changed in the release.
+- The measured signal is a rate over completed requests while timed-out/pending requests are missing from the sample.
 
-Trong trường hợp đó, hãy mô tả **khác biệt quan sát được**, kiểm tra các yếu tố gây nhiễu và sử dụng thêm trace, log, configuration diff, hướng thay đổi sau giảm thiểu. Không bắt buộc phải có kết luận nhân quả định lượng trong giai đoạn khẩn cấp.
+In those cases, describe **observed differences**, check confounders, and rely on traces, logs, configuration diffs, and post-mitigation behavior. Quantitative causal estimation is not required during an emergency.
 
-### 3.4. Đừng bỏ qua độ tin cậy thống kê
+### 3.4. Do Not Ignore Statistical Reliability
 
-Tỷ lệ lỗi 50% trên hai request khác với tỷ lệ 5% trên 20.000 request. Khi các nhóm có kích thước rất khác nhau hoặc tỷ lệ lỗi nhỏ, luôn hiển thị **count và rate**, chọn khoảng đủ mẫu và xem độ biến thiên trước đó.
+A 50% error rate across two requests differs from 5% across 20,000 requests. When cohort sizes differ sharply or error rates are low, always display **counts and rates**, pick windows with enough samples, and review prior variability.
 
-Có thể dùng khoảng tin cậy hoặc kiểm định thống kê khi điều kiện lấy mẫu phù hợp. Tuy nhiên, trong distributed systems request không luôn độc lập (nhiều retry từ một người dùng hoặc nhiều request trên cùng instance). Bất kỳ khoảng tin cậy nào cũng cần gắn với **đơn vị phân tích**, cách lấy mẫu và khả năng tương quan giữa các quan sát. Không đặt kết luận “đã chắc chắn” chỉ vì đồ thị của một nhóm đẹp hơn.
+Confidence intervals or statistical tests can help when sampling assumptions hold. However, in distributed systems requests are not always independent (multiple retries from one user or many requests hitting one instance). Any confidence interval must state the **unit of analysis**, sampling method, and potential correlation across observations. Never declare "certain" simply because one group's chart looks cleaner.
 
-## 4. Phân tích cùng vấn đề ở các lớp quan sát
+## 4. Inspecting the Same Issue Across Observability Layers
 
-Chỉ số thành công chỉ cho thấy **ai bị ảnh hưởng**. Muốn hiểu **vì sao**, cần tìm chỗ hành vi hai nhóm bắt đầu khác nhau.
+Success metrics only tell you **who is affected**. To understand **why**, find where the two cohorts' behaviors start diverging.
 
-| Lớp | So sánh A/B cần làm | Dấu hiệu hỗ trợ |
+| Layer | A/B Comparison to Run | Supporting Signal |
 | --- | --- | --- |
-| **Hành trình người dùng** | Tỷ lệ hoàn thành cuối, bỏ cuộc, timeout, retry từ client | Lỗi tập trung ở bước xác nhận thanh toán, không phải chọn hàng |
-| **API entrypoint** | Route, status code, p95/p99, RPS, concurrency | A chậm ở `POST /checkout`; B ổn định |
-| **Traces** | Span nào dài hơn, số lần gọi, critical path, lỗi ở cạnh nào | A chờ lấy kết nối payment-adapter nhiều hơn B |
-| **Service/resource** | Connection pool, queue, CPU, GC, lock, saturation | Pool wait A tăng trong khi provider RTT không tăng |
-| **Downstream** | Latency và lỗi của DB, broker, third-party provider | Provider phản hồi nhanh khi request được gửi đi |
-| **Thay đổi** | Release/config/flag/routing chỉ có ở A | Bản mới có giới hạn pool thấp hơn, thời điểm khớp |
-| **Negative control** | Hành trình không đi qua phụ thuộc nghi ngờ | Xem sản phẩm bình thường ở cả A và B |
+| **User journey** | Final completion rate, abandonment, timeouts, client retries | Failures concentrated at payment confirmation, not browsing |
+| **API entrypoint** | Route, status codes, p95/p99, RPS, concurrency | A slow on `POST /checkout`; B steady |
+| **Traces** | Longer spans, call counts, critical path, which edge fails | A waits longer than B to acquire `payment-adapter` connection |
+| **Service/resources** | Connection pools, queues, CPU, GC, locks, saturation | Pool wait up in A while provider RTT stays flat |
+| **Downstream** | Latency and errors of DB, broker, third-party provider | Provider responds fast once request is actually sent |
+| **Changes** | Release/config/flag/routing present only in A | New release lowers pool limit; timing matches |
+| **Negative control** | Journey not traversing suspected dependency | Product browsing healthy in both A and B |
 
-### 4.1. So request tương đương thay vì chọn trace thuận ý
+### 4.1. Compare Equivalent Requests Instead of Cherry-Picking Traces
 
-Một trace lỗi của A và một trace tốt của B chưa đủ đại diện. Hãy lấy **một tập** request theo cùng route, payment method, region, loại client và khoảng thời gian; có cả thành công lẫn lỗi trong từng nhóm nếu có.
+One error trace from A and one good trace from B are not representative. Gather **a set** of requests matching route, payment method, region, client type, and time window, including both successes and failures per group where available.
 
-Khi đọc trace, lưu ý:
+When reading traces, keep in mind:
 
-- Span cha chậm có thể chỉ đang **chờ downstream**; nhìn span con và thời gian chờ trước khi quy nguyên nhân.
-- Các span song song chồng lấp, không thể cộng tất cả thời gian span con thành latency tổng.
-- Traces có thể lấy mẫu theo quy tắc khác nhau giữa version; không có span không chứng minh không có lời gọi.
-- Retry có thể nhân số span mà không nhân số hành trình; cần đo **attempts trên logical operation**.
-- Một request thất bại trước khi có server log có thể chỉ xuất hiện trong client telemetry.
+- A slow parent span may just be **waiting downstream**; inspect child spans and wait phases before assigning cause.
+- Parallel spans overlap; you cannot sum all child span durations to get total latency.
+- Traces may be sampled differently across versions; missing spans do not prove no call was made.
+- Retries multiply span counts without multiplying journeys; measure **attempts per logical operation**.
+- Requests failing before server logging may appear only in client telemetry.
 
-Nếu cả A và B cùng có p95 cao nhưng user-success giảm mạnh hơn ở A, vấn đề có thể nằm ở timeout threshold/client hoặc một nhánh phụ thuộc chỉ A sử dụng. Ngược lại, nếu p95 giống nhau nhưng A lỗi nghiệp vụ nhiều hơn, cần xem kết quả nghiệp vụ và error types thay vì chỉ tối ưu latency.
+If both A and B have high p95 yet user success drops much more in A, the issue may lie in timeout thresholds/clients or a dependency branch unique to A. Conversely, if p95 is similar while A has more business failures, inspect business outcomes and error types instead of chasing latency.
 
-### 4.2. Chọn metric theo cohort một cách nhất quán
+### 4.2. Consistent Cohort Metrics
 
-Ví dụ Prometheus dưới đây chỉ minh họa. Tên metric/label cần điều chỉnh theo hệ thống thật; chỉ dùng khi mỗi request đã được gắn đúng `region` và `cohort` từ thời điểm nhận vào.
+The Prometheus examples below are illustrative. Adjust metric/label names to your actual system; use only when each request is accurately tagged with `region` and `cohort` upon ingress.
 
 ```promql
-# Tỷ lệ HTTP 5xx theo cohort trong 5 phút
+# HTTP 5xx rate by cohort over 5 minutes
 sum by (region, cohort) (
   rate(http_server_requests_total{
     service="checkout-api",
@@ -192,10 +192,10 @@ clamp_min(
 )
 ```
 
-Ở đây hai vế cùng giữ label `region` và `cohort` nên phép chia ghép đúng các tập nhãn. Nếu một cohort không có chuỗi 5xx, kết quả có thể **không xuất hiện** thay vì hiển thị 0; cần dựng zero-fill có kiểm soát hoặc kiểm tra số đếm thô, không đánh đồng missing với zero. Metric 5xx không đo được toàn bộ thất bại nghiệp vụ, client abandon hoặc trạng thái pending.
+Both sides retain `region` and `cohort` labels so division aligns label sets properly. If a cohort has no 5xx series, the division may return **no series** instead of 0; implement controlled zero-filling or inspect raw counts rather than equating missing with zero. The 5xx metric misses business failures, client abandonments, and pending states.
 
 ```promql
-# p95 latency theo cohort, giả định classic histogram đơn vị giây
+# p95 latency by cohort, assuming classic histogram in seconds
 histogram_quantile(
   0.95,
   sum by (le, region, cohort) (
@@ -207,10 +207,10 @@ histogram_quantile(
 )
 ```
 
-Cần xem số lượng request cùng p95. Không lấy trung bình p95 của A và B thành p95 chung; muốn gộp thì tổng hợp các bucket đúng cách và tính lại quantile. Nếu số mẫu nhỏ, độ ổn định của p95 có thể rất thấp.
+Examine request counts alongside p95. Never average A's p95 and B's p95 to get a combined p95; merge histogram buckets properly and recompute the quantile. With small sample counts, p95 stability is very low.
 
 ```promql
-# Số request mỗi phút theo cohort để đọc mẫu số và biến động traffic
+# Requests per minute by cohort to inspect denominators and traffic shifts
 60 * sum by (region, cohort) (
   rate(http_server_requests_total{
     service="checkout-api",
@@ -219,76 +219,76 @@ Cần xem số lượng request cùng p95. Không lấy trung bình p95 của A 
 )
 ```
 
-Lưu ý: thống kê HTTP dùng **request** làm đơn vị. Nếu người dùng retry hoặc client timeout, request count không bằng số checkout logic. Để đo hành trình, thiết kế riêng metric hoàn tất/trễ theo cohort bắt đầu và định nghĩa success; không suy success nghiệp vụ chỉ từ mã HTTP.
+Note: HTTP stats use **requests** as the unit. If users retry or clients time out, request count does not equal logical checkouts. To measure journeys, design completion/latency metrics by cohort start time and business success definition; never infer business success from HTTP status alone.
 
-### 4.3. Kết hợp business SLI với kỹ thuật
+### 4.3. Combine Business SLIs with Technical Metrics
 
-Với những luồng bất đồng bộ, số đơn hàng bắt đầu, hoàn tất, thất bại, chờ xử lý và đã quá hạn cần được đọc theo cùng cohort. Ví dụ dashboard có thể cho thấy HTTP 202 của cả A và B giống nhau, trong khi A có nhiều order ở trạng thái pending quá SLA. Khi đó biểu đồ API sẽ làm mất triệu chứng chính.
+For asynchronous flows, initiated, completed, failed, pending, and overdue orders should be tracked by the same cohort. For example, dashboards might show identical HTTP 202 rates for A and B while A accumulates many orders stuck `pending` past SLA. In that case, API charts hide the primary symptom.
 
-Định nghĩa một phép đo theo **cohort start-time**: những checkout bắt đầu trong cửa sổ T, quan sát đến hạn kết thúc; số đủ điều kiện làm mẫu số, số hoàn thành đúng hạn làm tử số. Điều này tránh thiên lệch khi chỉ đếm “giao dịch đã hoàn thành” và bỏ sót phần còn pending.
+Define a **start-time cohort** measurement: checkouts initiated in window T, observed through completion deadline; eligible count is the denominator, on-time completions are the numerator. This avoids bias from counting only "completed transactions" while omitting still-pending ones.
 
-Cần tránh đưa order ID, PAN, token thanh toán, email hoặc dữ liệu cá nhân lên dashboard có quyền xem rộng. Dùng định danh tương quan đã được bảo vệ và phân quyền thích hợp.
+Avoid exposing order IDs, PANs, payment tokens, emails, or personal data on widely accessible dashboards. Use protected correlation identifiers and proper access controls.
 
-## 5. Quy trình chẩn đoán A/B trong một incident
+## 5. A/B Diagnostic Workflow in an Incident
 
 ```mermaid
 flowchart TD
-    A[Phát hiện hành trình lỗi] --> B[Đo impact và severity theo user SLI]
-    B --> C[Định nghĩa exposure và cohort A]
-    C --> D[Chọn cohort B đủ tương đương]
-    D --> E{B có thật sự bình thường và không bị spillover?}
-    E -- Không/chưa rõ --> F[Chọn đối chứng khác hoặc ghi giới hạn]
+    A[Detect broken journey] --> B[Measure impact and severity via user SLI]
+    B --> C[Define exposure and cohort A]
+    C --> D[Select sufficiently equivalent cohort B]
+    D --> E{Is B truly healthy and free of spillover?}
+    E -- No/unclear --> F[Pick another control or note limits]
     F --> D
-    E -- Có --> G[So user outcome, count, error, latency]
-    G --> H[So trước/sau, kiểm tra workload và telemetry]
-    H --> I[Traces, logs, config diff để tìm điểm phân kỳ]
-    I --> J[Giả thuyết có dự đoán và phản chứng]
-    J --> K[Giảm thiểu an toàn theo IC/runbook]
-    K --> L[Theo dõi cả A, B và tác động chung]
-    L --> M[Đối soát trạng thái cuối và xác nhận phục hồi]
+    E -- Yes --> G[Compare user outcomes, counts, errors, latency]
+    G --> H[Compare before/after; check workload and telemetry]
+    H --> I[Traces, logs, config diff to locate divergence point]
+    I --> J[Formulate hypotheses with predictions and refutations]
+    J --> K[Apply safe mitigation per IC/runbook]
+    K --> L[Monitor A, B, and overall impact]
+    L --> M[Reconcile final states and verify recovery]
 ```
 
-Quy trình này có thể lặp lại hoặc rút ngắn tùy severity; **giảm thiểu không nhất thiết phải đợi tất cả bước chẩn đoán hoàn thành**. Với sự cố lan rộng, IC có thể kích hoạt rollback đã được đánh giá an toàn, đồng thời giao người khác theo dõi cohort và lưu bằng chứng.
+This workflow can iterate or shortcut based on severity; **mitigation does not have to wait for every diagnostic step to finish**. For spreading incidents, the IC can trigger a vetted safe rollback while others monitor cohorts and preserve evidence.
 
-### Bước 1. Viết mô tả tác động có định danh nhóm
+### Step 1. Write an Impact Statement Identifying the Cohort
 
-Ví dụ: “Từ khoảng 15:03, checkout hoàn tất đúng hạn giảm trong nhóm canary-eligible A ở region A, trong khi nhóm stable B cùng route và payment method chưa có suy giảm tương tự. Chưa xác định ảnh hưởng ở vùng khác.”
+Example: "Since around 15:03, on-time checkout completion dropped in canary-eligible cohort A in region A, while stable cohort B on the same route and payment method has not shown similar degradation. Impact in other regions is not yet determined."
 
-Đánh dấu các phần **đã xác minh**, **ước tính** và **chưa biết**. Không tự gán mức SEV từ một ngưỡng chung; áp dụng quy định severity của tổ chức.
+Mark **verified**, **estimated**, and **unknown** parts. Do not infer SEV level from a generic threshold; follow organizational severity policy.
 
-### Bước 2. Chọn exposure và tập so sánh
+### Step 2. Choose Exposure and Comparison Set
 
-Nếu nghi release v4.6, phân nhóm theo assignment được tạo trước khi phục vụ request, không theo lỗi thành công/thất bại. Ghi rõ phần trăm rollout, sticky routing, cờ tính năng và khả năng request đổi đường phục vụ. So đặc tính đầu vào; nếu A chứa người dùng đơn hàng lớn còn B chứa đơn nhỏ, tách tiếp các nhóm tương ứng hoặc ghi giới hạn của so sánh.
+If suspecting release v4.6, group by assignment made prior to serving requests, not by success/failure outcomes. Record rollout percentage, sticky routing, feature flags, and whether requests can switch serving paths. Compare input characteristics; if A receives high-value orders while B gets small ones, stratify further or document comparison limits.
 
-### Bước 3. Xác nhận B thật sự khỏe
+### Step 3. Verify B Is Truly Healthy
 
-Đo success nghiệp vụ, error, p95, backlog và các vấn đề xuất hiện trong khoảng trước–sau T0. B bình thường theo HTTP nhưng có queue pending là **đối chứng không đáng tin cho business success**. Kiểm tra phụ thuộc chia sẻ và tác động gián tiếp từ A.
+Measure business success, errors, p95, backlog, and anomalies across before–after T0. B looking healthy on HTTP while holding queued pending work is **an unreliable control for business success**. Check shared dependencies and indirect effects from A.
 
-### Bước 4. So cùng khoảng và làm rõ biến gây nhiễu
+### Step 4. Compare Same Window and Account for Confounders
 
-Kiểm tra rate/count từng cohort, chọn cửa sổ tương đương. Đặt event time và deploy effective time lên cùng timeline, xem log ingest lag, trace sampling, resource limits và autoscaling. Giữ cả các chỉ số không đổi như một dạng bằng chứng, nhưng không biến “không thấy log” thành “không có lỗi” khi nguồn thiếu dữ liệu.
+Check per-cohort rates/counts over equivalent windows. Place event times and deploy effective times on the same timeline; check log ingest lag, trace sampling, resource limits, and autoscaling. Retain unchanged metrics as evidence too, without turning "no logs seen" into "no errors" when data is missing.
 
-### Bước 5. Tìm điểm phân kỳ rồi viết giả thuyết
+### Step 5. Locate Divergence Point, Then Write Hypotheses
 
-Ví dụ:
+Example:
 
-> Nếu bản v4.6 khiến connection pool của `payment-adapter` chờ lâu ở nhóm A, thì nhóm A có acquire time và pending wait cao hơn B, trong khi thời gian xử lý thực của provider sau khi lấy được kết nối không tăng tương ứng. Nếu pool metric không đổi trong A, nhưng RTT provider tăng đồng thời ở A/B có cùng phương thức, giả thuyết này yếu đi.
+> If v4.6 causes `payment-adapter` connection pool waits in cohort A, then cohort A will show higher acquire time and pending wait than B, while actual provider processing time after connection acquisition will not rise proportionally. If pool metrics are unchanged in A while provider RTT rises simultaneously in both A and B for the same payment method, this hypothesis weakens.
 
-Điều quan trọng là giả thuyết phải có **dự đoán phân biệt** và **điều kiện làm yếu**. Sự khác biệt giữa A và B chỉ khoanh vùng cơ chế, chưa tự động chứng minh release là nguyên nhân.
+Crucially, hypotheses must carry **differentiating predictions** and **weakening conditions**. A difference between A and B narrows the mechanism; it does not automatically prove the release caused it.
 
-### Bước 6. Chọn giảm thiểu và đo ảnh hưởng sau hành động
+### Step 6. Pick Mitigation and Measure Post-Action Impact
 
-Nếu đủ bằng chứng và runbook cho phép, IC có thể quyết định tạm dừng rollout, rollback canary hoặc tắt feature flag. Đánh giá khả năng tương thích schema, tác động đến giao dịch đang xử lý, idempotency, giới hạn tỷ lệ và khả năng chuyển lưu lượng vào stable. Không đổ toàn bộ traffic A sang B nếu B không đủ capacity.
+If evidence suffices and runbooks permit, the IC may pause rollout, roll back canary, or disable a feature flag. Evaluate schema compatibility, impact on in-flight transactions, idempotency, rate limits, and capacity when shifting traffic to stable. Never dump all of A's traffic onto B if B lacks headroom.
 
-Sau giảm thiểu, đo cả hai nhóm: A có hồi phục không, B có bị tăng tải/lỗi do chuyển traffic không, trạng thái pending có được xử lý không? Nếu cần, so xu hướng của một negative control để phát hiện vấn đề rộng hơn.
+After mitigation, monitor both cohorts: did A recover, did B suffer load/errors from shifted traffic, and are pending states clearing? When needed, check a negative control trend to spot broader issues.
 
-## 6. Case study giả định: chỉ nhóm canary checkout bị timeout
+## 6. Hypothetical Case Study: Only the Canary Checkout Cohort Times Out
 
-> **Tất cả tên phiên bản, thời gian và số liệu bên dưới là giả định**, dùng làm bài luyện cách so nhóm. Không lấy làm baseline/chuẩn vận hành thực tế.
+> **All version names, timestamps, and metrics below are hypothetical**, used as an exercise in cohort comparison. Do not treat as real operational baselines.
 
-### 6.1. Kiến trúc và rollout
+### 6.1. Architecture and Rollout
 
-Một nền tảng có luồng checkout: web → API gateway → `checkout-api` → `payment-adapter` → payment provider; đơn hàng được ghi trạng thái và thông báo sau khi xác nhận thành công.
+A platform has the checkout flow: web → API gateway → `checkout-api` → `payment-adapter` → payment provider; orders record state and notify users after confirmation succeeds.
 
 ```mermaid
 flowchart LR
@@ -297,156 +297,155 @@ flowchart LR
     R -- B: stable --> CB[checkout-api v4.5]
     CA --> PA[payment-adapter canary pool]
     CB --> PB[payment-adapter stable pool]
-    PA --> P[Nhà cung cấp thanh toán chung]
+    PA --> P[Shared payment provider]
     PB --> P
     CA --> O[(order state)]
     CB --> O
 ```
 
-Bộ định tuyến chia lưu lượng bằng **assignment ổn định**, nhóm A chiếm khoảng 20% và nhóm B khoảng 80% với cùng route, region, client và loại phương thức thanh toán. Trước rollout, **cả hai nhóm đều chạy v4.5**; sau rollout lúc **15:00**, A chuyển sang v4.6, B ở v4.5.
+The router splits traffic using **stable assignment**, with cohort A at roughly 20% and cohort B at roughly 80% across the same route, region, client, and payment method mix. Before rollout, **both cohorts ran v4.5**; after rollout at **15:00**, A moved to v4.6 while B stayed on v4.5.
 
-Khoảng **15:03**, tỷ lệ checkout hoàn tất đúng hạn của A giảm; cảnh báo tổng chỉ xuất hiện lúc **15:08** vì traffic của A là phần nhỏ tổng. T0 được ghi tạm thời là 15:02–15:04 theo SLI từng cohort. Incident Commander được kích hoạt theo mức ảnh hưởng thực tế và quy định tổ chức.
+Around **15:03**, A's on-time checkout completion rate drops; aggregate alerts only fire at **15:08** because A is a small slice of total traffic. Provisional T0 is logged as 15:02–15:04 from per-cohort SLIs. The Incident Commander activates per actual impact and organizational policy.
 
-### 6.2. Bảng đo outcome và chênh lệch
+### 6.2. Outcome and Difference Table
 
-Giả sử các tập checkout đã trưởng thành đủ thời gian để biết kết quả nghiệp vụ:
+Assume checkout cohorts have matured long enough to observe business outcomes:
 
-| Giai đoạn | Nhóm | Checkout đủ điều kiện | Hoàn tất đúng hạn | Tỷ lệ |
+| Phase | Cohort | Eligible Checkouts | Completed On Time | Rate |
 | --- | --- | ---: | ---: | ---: |
-| **Trước** | A canary-eligible (đang v4.5) | 1.000 | 992 | 99,2% |
-| **Trước** | B stable (v4.5) | 4.000 | 3.960 | 99,0% |
-| **Sau** | A canary (v4.6) | 1.000 | 840 | 84,0% |
-| **Sau** | B stable (v4.5) | 4.000 | 3.948 | 98,7% |
+| **Before** | A canary-eligible (still v4.5) | 1,000 | 992 | 99.2% |
+| **Before** | B stable (v4.5) | 4,000 | 3,960 | 99.0% |
+| **After** | A canary (v4.6) | 1,000 | 840 | 84.0% |
+| **After** | B stable (v4.5) | 4,000 | 3,948 | 98.7% |
 
-Ở giai đoạn sau, tỷ lệ A thấp hơn B **14,7 điểm phần trăm**. Xét thay đổi trước–sau, A giảm **15,2 điểm phần trăm**, B giảm **0,3 điểm phần trăm**; chênh lệch của hai thay đổi là **−14,9 điểm phần trăm**. Đây là tín hiệu mạnh để **tập trung vào những gì khác giữa hai nhóm**, với điều kiện assignment và đặc tính traffic đủ ổn định.
+In the post-rollout window, A's rate is **14.7 percentage points** below B. Looking at before–after shifts, A dropped **15.2 percentage points** while B dropped **0.3 percentage points**; the difference of those differences is **−14.9 percentage points**. This is a strong signal to **focus on what differs between the two groups**, assuming stable assignment and traffic characteristics.
 
-Đội còn so:
+The team also compares:
 
-| Telemetry giả định | Nhóm A sau rollout | Nhóm B sau rollout |
+| Hypothetical Telemetry | Cohort A Post-Rollout | Cohort B Post-Rollout |
 | --- | ---: | ---: |
-| API checkout p95 | 6,2 giây | 0,9 giây |
-| Tỷ lệ HTTP 5xx | 10,0% | 0,5% |
-| p95 chờ lấy kết nối payment-adapter | 4,8 giây | 0,06 giây |
-| p95 provider RTT sau khi có kết nối | 0,24 giây | 0,23 giây |
-| Số checkout/giây đã chuẩn hóa theo capacity | Trong giới hạn dự kiến | Trong giới hạn dự kiến |
+| Checkout API p95 | 6.2 s | 0.9 s |
+| HTTP 5xx rate | 10.0% | 0.5% |
+| p95 `payment-adapter` connection wait | 4.8 s | 0.06 s |
+| p95 provider RTT once connected | 0.24 s | 0.23 s |
+| Capacity-normalized checkouts/sec | Within expected limits | Within expected limits |
 
-Tuy nhiên, phần lỗi HTTP 5xx **không bằng** phần không hoàn tất nghiệp vụ: có thể có client timeout và giao dịch pending không ghi thành 5xx. Chỉ số hoàn tất đầu-cuối vẫn là phép đo tác động quan trọng nhất.
+Note that HTTP 5xx failures **do not equal** total business non-completions: client timeouts and pending transactions may not appear as 5xx. End-to-end completion remains the primary impact measure.
 
-### 6.3. Ba giả thuyết cạnh tranh
+### 6.3. Three Competing Hypotheses
 
-| Giả thuyết | Dự đoán nếu đúng | Bằng chứng làm yếu |
+| Hypothesis | Predicted If True | Weakening Evidence |
 | --- | --- | --- |
-| **H1: lỗi cấu hình pool ở canary** | A chờ connection pool lâu; B không; provider RTT khi gọi được vẫn ổn | Pool acquire A bình thường, lỗi xảy ra trước bước payment |
-| **H2: nhà cung cấp thanh toán suy giảm** | Cùng phương thức thanh toán, cả A và B đều thấy provider latency hoặc lỗi tăng | Provider RTT B ổn, A chủ yếu chờ pool nội bộ trước khi gửi |
-| **H3: nhóm A nhiều giao dịch khó hơn** | A có cơ cấu payment method/order size/client khác B, khác biệt đã tồn tại trước rollout | Assignment cố định, phân bố đầu vào tương tự và A trước rollout gần B |
+| **H1: pool misconfiguration in canary** | A waits long on connection pool; B does not; provider RTT once connected stays healthy | Pool acquire in A is normal; errors happen before payment step |
+| **H2: payment provider degraded** | For the same payment method, both A and B show rising provider latency or errors | Provider RTT in B is fine; A mainly waits on internal pool before sending |
+| **H3: cohort A has harder transactions** | A differs from B in payment method/order size/client mix, predating the rollout | Fixed assignment, similar input mix, and pre-rollout A matches B |
 
-Các phép kiểm tra đầu tiên là dashboard pool theo version, trace mẫu cùng loại request và diff cấu hình release. Không tạo thêm thanh toán thật, không tăng retry/timeout vô điều kiện để “thử nghiệm”.
+First checks are per-version pool dashboards, sample traces of matching request types, and the release config diff. Do not create extra real payments or blindly raise retries/timeouts to "test."
 
-### 6.4. Kết luận ở mức bằng chứng cho phép
+### 6.4. Conclusion Within Evidence Limits
 
-Đến **15:13**, các trace cho thấy A chờ connection pool kéo dài, trong khi lời gọi provider sau khi có kết nối vẫn nhanh tương tự B. Diff cấu hình xác nhận giới hạn kết nối của `payment-adapter` canary giảm từ **80 xuống 8** trên mỗi instance trong bản mới; traffic trên mỗi instance tương tự trước rollout. Metrics pending acquire requests cũng tăng ở A, phù hợp với cơ chế nghẽn tại pool.
+By **15:13**, traces show A waiting on connection pool acquisition while post-connection provider calls remain as fast as B's. Config diff confirms `payment-adapter` canary connection limit dropped from **80 to 8** per instance in the new release; per-instance traffic matched pre-rollout levels. Pending acquire request metrics also rose in A, matching pool contention.
 
-Đội có cơ sở **ưu tiên H1**: khác biệt tồn tại đúng ở phần thay đổi, có cơ chế kỹ thuật, nhóm stable đối chứng tốt, không thấy provider RTT tăng chung. H2 và H3 yếu đi với các dữ liệu hiện có, nhưng không tuyên bố “chắc chắn 100%” hoặc gán lỗi cho cá nhân đã triển khai.
+The team has grounds to **prioritize H1**: the difference sits right at the changed component, has a technical mechanism, a solid stable control, and no general provider RTT jump. H2 and H3 weaken with current data, though we do not declare "100% certain" or blame the individual who deployed.
 
-### 6.5. Giảm thiểu an toàn, quan sát cả hai nhóm
+### 6.5. Safe Mitigation and Monitoring Both Groups
 
-Lúc **15:16**, Incident Commander chọn **rollback riêng canary** về cấu hình/phiên bản đã biết an toàn theo runbook. Operations lead xác minh compatibility của thay đổi, ghi mốc hiệu lực và kiểm tra capacity B nếu routing chuyển lưu lượng. Communications lead cập nhật tình hình người dùng và mức chắc chắn của giả thuyết.
+At **15:16**, the Incident Commander chooses to **roll back canary only** to a known-safe config/version per runbook. Operations verifies compatibility, records effective timestamp, and checks B's capacity if routing shifts traffic. Communications updates user impact and hypothesis certainty.
 
-Từ **15:20–15:30**, giả định tỷ lệ thành công A trở lại khoảng **99,0%**, latency pool giảm, B vẫn gần baseline và không có dấu hiệu tăng tải bất thường. Đội tiếp tục kiểm tra backlog, giao dịch chưa rõ trạng thái, idempotency và thời gian hoàn tất nghiệp vụ. Chỉ xác nhận khôi phục khi **cả A và B** đáp ứng tiêu chí kết quả người dùng và không còn tác động tồn đọng vượt ngưỡng đã thống nhất.
+From **15:20–15:30**, hypothetically A's success rate returns to around **99.0%**, pool wait drops, and B stays near baseline without abnormal load spikes. The team continues inspecting backlog, indeterminate transactions, idempotency, and business completion times. Recovery is confirmed only when **both A and B** meet user outcome criteria and residual impact falls within agreed bounds.
 
-Phục hồi sau rollback **ủng hộ liên hệ với thay đổi canary**, không chứng minh được toàn bộ câu chuyện nhân quả nếu còn yếu tố khác cùng xảy ra. Những câu hỏi sau incident có thể là: vì sao cấu hình pool giảm đến mức đó, tại sao kiểm tra capacity/canary guardrails không phát hiện sớm, và làm thế nào để rollback không dồn tải bất ngờ lên stable.
+Recovery after rollback **supports an association with the canary change**, without proving the full causal story if other variables shifted concurrently. Post-incident questions include: why the pool limit dropped that low, why capacity/canary guardrails did not catch it earlier, and how rollbacks avoid sudden load spikes on stable.
 
-## 7. Cách truyền thông phát hiện theo nhóm
+## 7. How to Communicate Cohort-Scoped Findings
 
-Khi chỉ một cohort bị lỗi, cần nói rõ **ai bị ảnh hưởng** để tránh các thông điệp kiểu “toàn bộ hệ thống thanh toán ngừng hoạt động”. Đồng thời, không kết luận quá sớm từ dashboard tổng rằng “chỉ 2% lỗi nên không nghiêm trọng” nếu nhóm chịu tác động có tỷ lệ thất bại cao.
+When only one cohort is failing, specify **who is affected** to avoid alarming messages like "the entire payment system is down." Conversely, never dismiss an outage from an aggregate dashboard as "only 2% errors so minor" when an affected cohort suffers high failure rates.
 
-**Bản cập nhật giả định lúc 15:11:**
+**Hypothetical update at 15:11:**
 
-> Từ khoảng 15:03, một phần người dùng web được phục vụ bởi nhóm checkout canary tại region A gặp timeout hoặc chưa hoàn tất thanh toán. Nhóm stable cùng hành trình chưa ghi nhận sự suy giảm tương tự ở thời điểm quan sát. Đội đang đối chiếu trace, tài nguyên kết nối và thay đổi release để khoanh vùng nguyên nhân; chưa có kết luận cuối. Incident Commander đang điều phối biện pháp giảm thiểu và tiếp tục cập nhật ảnh hưởng.
+> Since around 15:03, a subset of web users served by the checkout canary cohort in region A has experienced timeouts or incomplete checkouts. The stable cohort on the same journey has not shown similar degradation at this observation time. The team is cross-checking traces, connection resources, and release changes to isolate the cause; no final conclusion yet. The Incident Commander is coordinating mitigation and continuing to update on impact.
 
-**Bản cập nhật giả định lúc 15:31:**
+**Hypothetical update at 15:31:**
 
-> Sau khi đưa nhóm canary về cấu hình đã biết an toàn, tỷ lệ hoàn tất checkout trong nhóm này trở gần baseline; nhóm stable vẫn hoạt động bình thường. Đội tiếp tục đối soát các giao dịch pending và theo dõi tính ổn định trước khi xác nhận phục hồi hoàn toàn. Dữ liệu hiện ủng hộ việc giới hạn connection pool ở canary là yếu tố góp phần trực tiếp.
+> After restoring the canary cohort to a known-safe configuration, checkout completion rate in that group returned near baseline; the stable group remains healthy. The team continues reconciling pending transactions and monitoring stability before confirming full recovery. Current data supports connection pool limits in canary as a direct contributing factor.
 
-Các bản cập nhật phải phân biệt **đã thấy**, **đang suy luận**, **đã làm** và **còn phải xác nhận**. Không chia sẻ định danh người dùng hoặc thông tin thanh toán trong kênh incident chung.
+Updates must distinguish **observed**, **inferred**, **acted upon**, and **still to be verified**. Do not share user identifiers or payment details in shared incident channels.
 
-## 8. Các bẫy chẩn đoán theo cohort
+## 8. Cohort Diagnostic Traps
 
-| Bẫy | Vì sao làm sai kết luận | Cách khắc phục |
+| Trap | Why It Distorts Conclusions | Remedy |
 | --- | --- | --- |
-| Chọn đối chứng chỉ vì “không có alert” | Alert có thể thiếu coverage hoặc ngưỡng khác | Kiểm tra business SLI, số mẫu, backlog và telemetry của B |
-| Chia nhóm theo lỗi rồi giải thích lỗi bằng nhóm | Định nghĩa nhóm phụ thuộc outcome, kết luận vòng tròn | Chia theo exposure độc lập: assignment, version, region, flag |
-| So request với logical operation | Retry làm tăng request count nhưng không tăng người dùng/đơn | Định nghĩa đơn vị và đo attempts trên mỗi operation |
-| Chỉ nhìn tổng | Nhóm nhỏ lỗi nặng bị nhóm lớn khỏe che | Xem tổng lẫn phân đoạn có ý nghĩa |
-| Coi A/B khác nhau là do release | A và B có thể khác client, traffic, provider, cấu hình | Kiểm tra độ tương đương, so trước–sau và bằng chứng cơ chế |
-| Stable cũng dùng DB/provider chung | Spillover làm B chậm theo A, giảm tương phản | Kiểm tra shared dependencies và dùng thêm nguồn đối chứng khác |
-| Lấy một trace lỗi của A và một trace tốt của B | Chọn mẫu có chủ đích tạo bias | Lấy tập request cùng loại, gồm thành công/thất bại; đối chiếu metric |
-| Cửa sổ quá ngắn hoặc chưa “matured” | Pending chưa có trạng thái cuối, p95 dao động | Dùng cửa sổ/SLI đủ trưởng thành, count và baseline |
-| Metric đổi nhãn hoặc sampling theo version | Sự khác biệt chỉ là instrumentation | Kiểm tra nguồn và nhãn, so thêm log, trace, outcome nghiệp vụ |
-| Gộp p95 của nhiều nhóm bằng trung bình | Phép tính percentile không hợp lệ | Gộp histogram bucket rồi tính quantile nếu cần |
-| Chuyển A sang B mà không tính capacity | Biện pháp giảm thiểu gây bão hòa stable | Phân tích tải, routing, guardrails và giới hạn chuyển lưu lượng |
-| Tuyên bố root cause sau rollback | Có thể có biến đồng thời hoặc yếu tố khởi phát khác | Ghi mức tin cậy, cơ chế và việc cần xác minh trong postmortem |
+| Picking control only because "no alert" | Alerts may lack coverage or have different thresholds | Verify B's business SLI, sample count, backlog, and telemetry |
+| Grouping by error then explaining error by group | Outcome-dependent grouping creates circular reasoning | Split by independent exposure: assignment, version, region, flag |
+| Conflating requests with logical operations | Retries inflate request counts without more users/orders | Define units and measure attempts per operation |
+| Reading aggregates only | Small severely broken cohort hidden by large healthy cohort | Inspect totals alongside meaningful segments |
+| Assuming A/B difference is the release | A and B may differ in client, traffic, provider, or config | Verify equivalence, before–after trends, and mechanism evidence |
+| Stable shares a common DB/provider | Spillover slows B alongside A, reducing contrast | Check shared dependencies and add another comparison source |
+| Picking one error trace from A and one good trace from B | Purposeful sampling creates bias | Sample equivalent requests, both pass/fail; cross-check metrics |
+| Window too short or not "matured" | Pending cases lack final state; p95 fluctuates | Use matured windows/SLIs, counts, and baselines |
+| Metric labels or sampling changed by version | Difference is purely instrumentation | Check sources/labels; corroborate via logs, traces, business state |
+| Averaging p95 across cohorts | Invalid percentile arithmetic | Merge histogram buckets before recomputing quantile |
+| Shifting A onto B without checking capacity | Mitigation saturates stable | Analyze load, routing, guardrails, and traffic-shift limits |
+| Declaring root cause right after rollback | Concurrent variables or other triggers may exist | Record confidence, mechanism, and postmortem verification items |
 
-## 9. Vai trò trong Incident Command và cải tiến sau sự cố
+## 9. Roles in Incident Command and Post-Incident Improvement
 
-Khi điều tra nhiều cohort, mỗi vai trò cần biết cách dùng dữ liệu so sánh:
+When investigating multiple cohorts, each role needs to know how to use comparison data:
 
-| Vai trò | Đầu ra quan trọng |
+| Role | Key Output |
 | --- | --- |
-| **Incident Commander** | Mức ảnh hưởng theo cohort và tổng, ưu tiên giảm thiểu, người phụ trách thay đổi, quyết định khôi phục |
-| **Investigator** | Định nghĩa A/B, độ tương đương, metrics/traces/logs, giả thuyết có dự đoán và yếu tố gây nhiễu |
-| **Operations/Remediation lead** | Kiểm tra rollout/rollback, shared capacity, compatibility, guardrails và an toàn giao dịch |
-| **Communications lead** | Mô tả nhóm bị tác động chính xác, dữ kiện đã xác minh, hành động và mức chắc chắn |
-| **Scribe** | Timeline, assignment rule, cửa sổ dữ liệu, số mẫu/tỷ lệ, các nhóm được kiểm tra và kết quả sau hành động |
+| **Incident Commander** | Per-cohort and total impact, mitigation priority, change owners, recovery decision |
+| **Investigator** | A/B definition, equivalence check, metrics/traces/logs, hypotheses with predictions and confounders |
+| **Operations/Remediation lead** | Rollout/rollback readiness, shared capacity, compatibility, guardrails, transaction safety |
+| **Communications lead** | Accurate description of affected cohort, verified facts, actions, and certainty |
+| **Scribe** | Timeline, assignment rules, data windows, counts/rates, cohorts checked, and post-action results |
 
-Đội nhỏ có thể kiêm vai trò; vẫn cần rõ người được thay đổi production và kênh ghi quyết định. Quan sát cohort có thể làm song song, còn các thao tác chuyển traffic hoặc rollback cần được điều phối để tránh thay đổi xung đột.
+Small teams may combine roles; keep production change authority and the decision channel explicit. Cohort observations can run in parallel, while traffic shifts or rollbacks must be coordinated to prevent conflicting changes.
 
-Postmortem không đổ lỗi nên ghi nhận điều kiện kỹ thuật khiến nhóm A chịu ảnh hưởng, quá trình phát hiện và giới hạn quan sát. Các cải tiến phù hợp với case study gồm: metric theo cohort, synthetic checkout có khả năng so kết quả, ngưỡng canary trên business SLI và pool waiting, kiểm tra giới hạn kết nối trong release, rollback playbook và diễn tập tình huống stable chịu áp lực do chuyển traffic.
+A blameless postmortem should document technical conditions exposing cohort A, the detection path, and observability limits. Improvements fitting this case study include: per-cohort metrics, synthetic checkouts comparing outcomes, canary thresholds on business SLIs and pool wait, release checks on connection limits, rollback playbooks, and drills where stable absorbs shifted traffic pressure.
 
-Không nên ghi “cá nhân cấu hình sai” là lời giải thích cuối cùng. Cần tìm tại sao hệ thống cho phép cấu hình không phù hợp đi tới production mà guardrails không phát hiện đủ sớm.
+Never leave "individual misconfigured a setting" as the final explanation. Ask why the system allowed an unsuitable config to reach production without guardrails catching it promptly.
 
-## 10. Checklist dùng ngay khi trực on-call
+## 10. On-Call Checklist for Live Shifts
 
-- [ ] Đã xác định hành trình hỏng, kết quả nghiệp vụ, phạm vi và severity theo quy định.
-- [ ] Đã định nghĩa cohort A theo **exposure độc lập với outcome** và ghi cách phân nhóm/assignment.
-- [ ] Đã chọn B cùng route, region hoặc điều kiện tương đương; ghi các khác biệt chưa kiểm soát.
-- [ ] Đã kiểm tra B thật sự khỏe qua business SLI, latency, lỗi, backlog và số mẫu.
-- [ ] Đã kiểm tra tài nguyên/phụ thuộc dùng chung và nguy cơ spillover giữa A và B.
-- [ ] Đã ghi tử số, mẫu số, thời điểm hình thành cohort và cửa sổ đủ để biết kết quả cuối.
-- [ ] Đã so A/B trong cùng thời gian, đồng thời xem xu hướng trước–sau và traffic/capacity.
-- [ ] Đã kiểm tra instrumentation, labels, clock skew, missing data, sampling và trace representativeness.
-- [ ] Đã tìm điểm phân kỳ bằng metrics, traces, logs, config diff và nêu dấu hiệu bác bỏ giả thuyết.
-- [ ] Trước giảm thiểu đã có owner, quyền hạn, guardrails, đường rollback và đánh giá sức chứa của nhóm còn lại.
-- [ ] Sau hành động đã xác nhận **cả A và B** theo kết quả đầu-cuối, backlog và các giao dịch chưa rõ trạng thái.
-- [ ] Đã ghi giới hạn suy luận, quyết định, timeline và việc cải tiến vào postmortem/runbook/diễn tập.
+- [ ] Defined the broken journey, business outcome, scope, and severity per policy.
+- [ ] Defined cohort A by **outcome-independent exposure** and recorded assignment rules.
+- [ ] Selected B with matching route, region, or equivalent conditions; documented uncontrolled differences.
+- [ ] Verified B is actually healthy via business SLI, latency, errors, backlog, and sample count.
+- [ ] Checked shared resources/dependencies and risk of spillover between A and B.
+- [ ] Recorded numerators, denominators, cohort formation timing, and a window long enough for final outcomes.
+- [ ] Compared A/B concurrently, plus before–after trends and traffic/capacity.
+- [ ] Verified instrumentation, labels, clock skew, missing data, sampling, and trace representativeness.
+- [ ] Located divergence point via metrics, traces, logs, and config diffs, stating hypothesis refutation signals.
+- [ ] Before mitigation, verified owner, authority, guardrails, rollback path, and remaining group capacity.
+- [ ] Post-action, verified **both A and B** by end-to-end outcomes, backlog, and indeterminate transactions.
+- [ ] Documented inference limits, decisions, timeline, and improvements for postmortems/runbooks/drills.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-**Bài 1 — Nhóm đối chứng có thật sự tương đương?** Web checkout ở region A có lỗi 15%, mobile ở region B lỗi 1%. Có thể kết luận “web client gây lỗi” không?
+**Exercise 1 — Is the control truly equivalent?** Web checkout in region A has 15% errors; mobile in region B has 1% errors. Can we conclude "the web client causes the errors"?
 
-**Gợi ý:** Chưa. Hai nhóm khác cả kênh lẫn region, có thể khác payment provider, latency mạng và người dùng. Nên đối chiếu web/mobile trong cùng region hoặc cùng một kênh giữa hai vùng, thêm phân đoạn phương thức thanh toán và version nếu có.
+**Hint:** Not yet. The two groups differ in both channel and region, and may differ in payment provider, network latency, and user base. Compare web vs. mobile within the same region or the same channel across both regions, adding payment method and version segments if available.
 
-**Bài 2 — Nhóm stable bắt đầu chậm theo canary.** Sau rollout, A p95 tăng lên 7 giây, B tăng từ 0,9 lên 2,1 giây. Vì sao không nên xem B là “nhóm khỏe tuyệt đối”?
+**Exercise 2 — Stable starts slowing down alongside canary.** After rollout, A's p95 jumps to 7 s while B's rises from 0.9 to 2.1 s. Why should B not be treated as a "completely healthy group"?
 
-**Gợi ý:** Có thể cả hai cùng chịu tải từ DB/queue/provider; retry của A cũng có thể làm B chậm. Cần xem saturation/phụ thuộc chia sẻ, baseline B, negative control và nguồn đối chứng khác.
+**Hint:** Both may share load on a DB/queue/provider; A's retries can also slow B down. Inspect shared-dependency saturation, B's baseline, a negative control, and external comparison sources.
 
-**Bài 3 — So sánh trước–sau.** A có success 99% trước rollout và 90% sau rollout. B có 98% trước và 96% sau. Chênh lệch thay đổi A so với B là bao nhiêu?
+**Exercise 3 — Before–after comparison.** Cohort A goes from 99% success pre-rollout to 90% post-rollout. Cohort B goes from 98% to 96%. What is the difference-in-differences for A vs. B?
 
-**Gợi ý:** A giảm 9 điểm %, B giảm 2 điểm %, nên chênh lệch của các chênh lệch bằng **−7 điểm phần trăm**. Kết quả chỉ mang ý nghĩa nhân quả nếu các giả định về xu hướng, độ tương đương và spillover đủ hợp lý.
+**Hint:** A dropped 9 percentage points, B dropped 2 percentage points, so DiD equals **−7 percentage points**. This carries causal meaning only if parallel-trend, equivalence, and no-spillover assumptions are reasonable.
 
-**Bài 4 — Lỗi do đếm request.** Một người dùng retry checkout bốn lần, hệ thống ghi bốn HTTP 5xx. Nên đếm bốn người dùng thất bại hay một hành trình chưa hoàn tất?
+**Exercise 4 — Request-counting mistake.** One user retries checkout four times, generating four HTTP 5xx entries. Should this count as four failed users or one incomplete journey?
 
-**Gợi ý:** Tùy mục tiêu metric: HTTP request failure đếm bốn phản hồi, còn user journey failure nên gắn các attempts với một logical operation/người dùng hợp lệ. Cần định nghĩa rõ tử số/mẫu số và kiểm tra trạng thái nghiệp vụ cuối.
+**Hint:** Depends on metric purpose: HTTP request failure counts four responses, while user journey failure should tie attempts to one logical operation/valid user. Define numerator/denominator explicitly and check final business state.
 
-**Bài 5 — Giảm thiểu theo cohort.** A canary bị lỗi và nhóm B stable đang phục vụ 80% lưu lượng. Đội muốn lập tức chuyển toàn bộ A sang B. Cần xác minh gì?
+**Exercise 5 — Cohort-based mitigation.** Canary A is failing while stable B serves 80% of traffic. The team wants to shift all of A onto B immediately. What must be checked?
 
-**Gợi ý:** Capacity và saturation của B khi thêm tải, ảnh hưởng đến request đang xử lý, tính tương thích schema/message, idempotency, guardrails và quyền hạn thao tác. Theo dõi SLI của **cả A lẫn B** sau thay đổi.
+**Hint:** B's capacity and saturation under added load, impact on in-flight requests, schema/message compatibility, idempotency, guardrails, and operational authority. Monitor SLIs for **both A and B** after shifting.
 
-**Bài 6 — Đã khôi phục chưa?** Sau rollback, cả A và B có HTTP 5xx gần bằng 0 nhưng vài trăm giao dịch A vẫn `pending`. Có thể đóng incident?
+**Exercise 6 — Is it recovered?** After rollback, HTTP 5xx for both A and B is near 0, yet several hundred A transactions remain `pending`. Can the incident be closed?
 
-**Gợi ý:** Chưa đủ. Kiểm tra worker/queue, thời hạn nghiệp vụ, trạng thái giao dịch cuối, nguy cơ thanh toán trùng hoặc mất thông báo; xác nhận kết quả người dùng và các trường hợp tồn theo runbook trước khi công bố phục hồi hoàn toàn.
+**Hint:** Not enough yet. Inspect workers/queues, business deadlines, final transaction states, duplicate-payment risks, or lost notifications; verify user outcomes and backlogged items per runbook before declaring full recovery.
 
 ---
 
-**Ghi nhớ:** So sánh nhóm bị ảnh hưởng với nhóm hoạt động bình thường là một công cụ chẩn đoán mạnh khi **nhóm được định nghĩa độc lập với outcome, đủ tương đương và được đo cùng cách**. Hãy xem cả quy mô tác động, khác biệt trước–sau, điểm phân kỳ kỹ thuật và nguy cơ phụ thuộc dùng chung. Dùng kết quả để ưu tiên giảm thiểu an toàn trong Incident Command, xác nhận khôi phục theo hành trình người dùng và cải tiến hệ thống qua postmortem không đổ lỗi.
-
+**Remember:** Comparing an affected cohort against a healthy cohort is a powerful diagnostic tool when **cohorts are defined independently of outcome, sufficiently equivalent, and measured identically**. Examine impact scale, before–after differences, technical divergence points, and shared-dependency spillover risks. Use findings to prioritize safe mitigation in Incident Command, verify recovery by user journey, and improve systems through blameless postmortems.

@@ -1,14 +1,14 @@
-# Vai trò của module hỗ trợ tên tham số constructor
+# Role of the Module Supporting Constructor Parameter Names
 
-Jackson thường tạo JavaBean bằng constructor rỗng rồi gán các property qua setter hoặc field. Với lớp bất biến, cách này không phù hợp: các field thường là `final`, không có setter và object phải được khởi tạo đầy đủ ngay trong constructor.
+Jackson typically instantiates a JavaBean using a no-argument constructor and then assigns properties through setters or fields. For immutable classes, this approach is unsuitable: fields are usually `final`, there are no setters, and the object must be fully initialized directly in the constructor.
 
-Jackson có thể dùng constructor hoặc static factory method làm creator. Khi đó, mỗi tham số creator cần được liên kết với một property JSON. `@JsonProperty` cho phép khai báo tên tường minh; module `jackson-module-parameter-names` cho phép Jackson lấy tên tham số từ metadata mà Java compiler ghi vào bytecode.
+Jackson can use a constructor or a static factory method as a creator. Each creator parameter must then be linked to a JSON property. `@JsonProperty` allows declaring names explicitly; the `jackson-module-parameter-names` module enables Jackson to obtain parameter names from metadata that the Java compiler writes into bytecode.
 
-Module này giúp giảm annotation lặp lại trên constructor, nhưng chỉ hoạt động khi mã Java được biên dịch với tùy chọn `-parameters`. Nó không thể tự khôi phục tên tham số nếu metadata đó không tồn tại, và cũng không thay thế việc chỉ rõ creator khi lớp có nhiều constructor hoặc cách khởi tạo mơ hồ.
+This module reduces repetitive annotations on constructors, but it only works when Java code is compiled with the `-parameters` option. It cannot recover parameter names if that metadata does not exist, nor does it replace explicitly specifying the creator when a class has multiple constructors or ambiguous instantiation paths.
 
-## 1. Bài toán tên tham số khi deserialize
+## 1. The Parameter Name Problem During Deserialization
 
-Xét một lớp bất biến:
+Consider an immutable class:
 
 ~~~java
 public final class Customer {
@@ -30,7 +30,7 @@ public final class Customer {
 }
 ~~~
 
-JSON đầu vào:
+Input JSON:
 
 ~~~json
 {
@@ -39,9 +39,9 @@ JSON đầu vào:
 }
 ~~~
 
-Jackson cần biết JSON property `firstName` truyền vào tham số constructor nào và `age` truyền vào tham số nào.
+Jackson needs to know which constructor parameter receives the JSON property `firstName` and which receives `age`.
 
-Cách tường minh truyền thống là gắn `@JsonProperty` cho từng tham số:
+The traditional explicit approach is annotating each parameter with `@JsonProperty`:
 
 ~~~java
 @JsonCreator
@@ -53,11 +53,11 @@ public Customer(
 }
 ~~~
 
-Cách này rõ ràng và không phụ thuộc compiler flag. Nhưng với nhiều lớp bất biến, việc lặp lại annotation có thể làm constructor dài. `ParameterNamesModule` giúp Jackson đọc tên tham số từ metadata Java thay cho việc phải khai báo từng tên bằng annotation.
+This approach is explicit and does not depend on compiler flags. However, with many immutable classes, repeating annotations can make constructors verbose. `ParameterNamesModule` lets Jackson read parameter names from Java metadata instead of declaring every name with annotations.
 
-## 2. Tên tham số trong bytecode Java
+## 2. Parameter Names in Java Bytecode
 
-Từ Java 8, reflection API có thể đọc tên tham số thông qua `java.lang.reflect.Parameter`, nếu class được biên dịch với tùy chọn `-parameters`.
+Since Java 8, the reflection API can read parameter names through `java.lang.reflect.Parameter`, if the class was compiled with the `-parameters` option.
 
 ~~~java
 Constructor<?> constructor =
@@ -69,7 +69,7 @@ for (Parameter parameter : constructor.getParameters()) {
 }
 ~~~
 
-Khi biên dịch có `-parameters`, kết quả có thể là:
+When compiled with `-parameters`, the output can be:
 
 ~~~text
 firstName
@@ -78,32 +78,32 @@ age
 true
 ~~~
 
-Nếu không bật tùy chọn đó, bytecode thường không chứa tên tham số thực. Reflection có thể trả về các tên tổng quát như `arg0`, `arg1`, và `isNamePresent()` trả về `false`.
+Without enabling that option, bytecode usually does not contain actual parameter names. Reflection may return synthetic names like `arg0`, `arg1`, and `isNamePresent()` returns `false`.
 
-| Nguồn tên | Ví dụ | Có cần `-parameters`? |
+| Name Source | Example | Requires `-parameters`? |
 |---|---|---|
-| `@JsonProperty("firstName")` | Tên JSON khai báo trực tiếp | Không |
-| Metadata reflection của constructor | `firstName` | Có |
-| Tên biến trong source nhưng metadata không được lưu | Có thể chỉ còn `arg0` | Có, nếu muốn Jackson đọc tên thật |
+| `@JsonProperty("firstName")` | JSON name declared directly | No |
+| Constructor reflection metadata | `firstName` | Yes |
+| Variable name in source without saved metadata | May only retain `arg0` | Yes, if Jackson is expected to read the real name |
 
-Tùy chọn compiler là bước build-time. Đăng ký module ở runtime không thể tạo lại thông tin đã bị bỏ khỏi bytecode.
+The compiler option is a build-time step. Registering the module at runtime cannot reconstruct information already omitted from bytecode.
 
-## 3. ParameterNamesModule là gì?
+## 3. What Is ParameterNamesModule?
 
-`ParameterNamesModule` thuộc artifact `jackson-module-parameter-names`. Module bổ sung khả năng introspection tên tham số Java cho Jackson Databind.
+`ParameterNamesModule` belongs to the `jackson-module-parameter-names` artifact. The module adds Java parameter name introspection capability to Jackson Databind.
 
-Khi module được đăng ký, Jackson có thể dùng tên tham số mà reflection cung cấp làm tên property cho các tham số creator phù hợp. Nhờ đó, constructor có thể giữ mã Java tự nhiên mà không phải gắn `@JsonProperty` lên từng tham số.
+When the module is registered, Jackson can use parameter names provided by reflection as property names for eligible creator parameters. Consequently, constructors can keep natural Java code without attaching `@JsonProperty` to every parameter.
 
-Module không tự làm mọi constructor trở thành creator. Nó cung cấp tên property; việc chọn constructor hoặc factory method vẫn tuân theo quy tắc creator của Jackson và metadata trên lớp.
+The module does not automatically make every constructor a creator. It supplies property names; selecting the constructor or factory method still follows Jackson's creator rules and class metadata.
 
-Hai nhiệm vụ cần phân biệt:
+Two responsibilities must be distinguished:
 
-- `@JsonCreator`: chỉ ra constructor hoặc static factory method được dùng để tạo object.
-- `ParameterNamesModule`: giúp Jackson biết tên các tham số của creator từ bytecode.
+- `@JsonCreator`: indicates which constructor or static factory method is used to instantiate the object.
+- `ParameterNamesModule`: helps Jackson learn the names of the creator's parameters from bytecode.
 
-## 4. Thêm dependency
+## 4. Adding the Dependency
 
-Artifact cần dùng:
+Artifact to use:
 
 ~~~text
 com.fasterxml.jackson.module:jackson-module-parameter-names
@@ -135,11 +135,11 @@ dependencies {
 }
 ~~~
 
-Nên dùng cùng phiên bản Jackson cho Databind, Core và module. Nếu dự án quản lý Jackson bằng BOM hoặc dependency management của framework, hãy để dependency version được quản lý tập trung thay vì tự ghim một phiên bản module khác.
+Use the same Jackson version for Databind, Core, and the module. If the project manages Jackson with a BOM or framework dependency management, let dependency versions be managed centrally rather than pinning a different module version manually.
 
-## 5. Bật compiler option -parameters
+## 5. Enabling the -parameters Compiler Option
 
-Đây là điều kiện để module đọc được tên tham số thật từ reflection.
+This is a prerequisite for the module to read real parameter names via reflection.
 
 ### 5.1. Maven Compiler Plugin
 
@@ -153,7 +153,7 @@ Nên dùng cùng phiên bản Jackson cho Databind, Core và module. Nếu dự 
 </plugin>
 ~~~
 
-Cấu hình này yêu cầu compiler ghi metadata tên tham số vào bytecode.
+This configuration instructs the compiler to write parameter name metadata into bytecode.
 
 ### 5.2. Gradle Groovy DSL
 
@@ -171,13 +171,13 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Sau khi thay đổi compiler option, cần build lại các class liên quan. Chỉ thay cấu hình runtime hoặc thêm dependency module không làm thay đổi bytecode đã biên dịch trước đó.
+After changing the compiler option, the relevant classes must be rebuilt. Merely changing runtime configuration or adding the module dependency does not alter previously compiled bytecode.
 
-Nếu một thư viện bên ngoài đã được biên dịch mà không có metadata tham số, ứng dụng sử dụng thư viện đó không thể tự thêm tên tham số vào class của thư viện.
+If an external library was already compiled without parameter metadata, an application using that library cannot retroactively add parameter names to the library's classes.
 
-## 6. Đăng ký ParameterNamesModule với ObjectMapper
+## 6. Registering ParameterNamesModule with ObjectMapper
 
-Trong ứng dụng tự tạo mapper, có thể đăng ký module trực tiếp:
+In applications that construct mappers directly, you can register the module explicitly:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -189,20 +189,20 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Hoặc:
+Or:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
 mapper.registerModule(new ParameterNamesModule());
 ~~~
 
-Sau khi đăng ký, mapper có thể dùng parameter name metadata khi introspect constructor/factory method.
+Once registered, the mapper can use parameter name metadata when introspecting constructors/factory methods.
 
-Ví dụ này chỉ đăng ký module hỗ trợ tên tham số. Nếu DTO còn dùng `LocalDate`, `Optional` hoặc các kiểu đặc biệt khác, vẫn cần module tương ứng như `JavaTimeModule` hoặc `Jdk8Module` theo kiểu dữ liệu và phiên bản Jackson của dự án.
+This example only registers the parameter names support module. If DTOs also use `LocalDate`, `Optional`, or other special types, corresponding modules such as `JavaTimeModule` or `Jdk8Module` are still needed depending on your project's data types and Jackson version.
 
-## 7. Kết hợp @JsonCreator và ParameterNamesModule
+## 7. Combining @JsonCreator and ParameterNamesModule
 
-Đây là cách thường dùng cho lớp bất biến: đánh dấu constructor làm creator, còn tên tham số được module cung cấp.
+This is the common pattern for immutable classes: mark the constructor as the creator, while parameter names are supplied by the module.
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonCreator;
@@ -227,14 +227,14 @@ public final class Customer {
 }
 ~~~
 
-Không cần `@JsonProperty` trên từng tham số nếu:
+`@JsonProperty` is not needed on each parameter if:
 
-1. Constructor được chọn làm creator.
-2. Class được biên dịch với `-parameters`.
-3. Mapper đã đăng ký `ParameterNamesModule`.
-4. Tên JSON khớp với tên property mà Jackson nhận diện sau các quy tắc naming strategy.
+1. The constructor is selected as the creator.
+2. The class is compiled with `-parameters`.
+3. The mapper has `ParameterNamesModule` registered.
+4. JSON names match the property names Jackson resolves after naming strategy rules.
 
-Đọc JSON:
+Reading JSON:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -252,13 +252,13 @@ Customer customer = mapper.readValue(
 );
 ~~~
 
-Jackson dùng tên tham số `firstName` và `age` để ghép property JSON với constructor argument, sau đó gọi constructor để tạo object.
+Jackson uses the parameter names `firstName` and `age` to match JSON properties with constructor arguments, then invokes the constructor to create the object.
 
-Nếu thiếu một trong các điều kiện trên, kết quả có thể là lỗi mapping, không tìm được creator property hoặc không thể khởi tạo object tùy cấu hình và phiên bản.
+If any of the conditions above is missing, the result may be a mapping error, missing creator property, or failure to instantiate the object depending on configuration and version.
 
-## 8. Module không thay thế @JsonCreator
+## 8. The Module Does Not Replace @JsonCreator
 
-Một lớp có thể có nhiều constructor:
+A class may have multiple constructors:
 
 ~~~java
 public final class Customer {
@@ -276,9 +276,9 @@ public final class Customer {
 }
 ~~~
 
-Tên tham số có sẵn không nhất thiết đủ để Jackson biết constructor nào phải được dùng. Module chỉ bổ sung tên cho các tham số; nó không quyết định ý nghĩa nghiệp vụ của từng cách khởi tạo.
+Having parameter names available is not necessarily enough for Jackson to know which constructor to use. The module only supplies names for parameters; it does not decide the business meaning of each instantiation path.
 
-Hãy đánh dấu creator rõ ràng:
+Mark the creator explicitly:
 
 ~~~java
 @JsonCreator(mode = JsonCreator.Mode.PROPERTIES)
@@ -287,15 +287,15 @@ public Customer(String firstName, int age) {
 }
 ~~~
 
-Nếu có nhiều creator được đánh dấu hoặc nhiều constructor có thể được suy luận, Jackson có thể báo lỗi creator mơ hồ hoặc không thể chọn cách tạo object. Giữ một creator phù hợp cho mỗi kiểu dữ liệu và kiểm tra rõ các factory method.
+If multiple creators are annotated or multiple constructors can be inferred, Jackson may report an ambiguous creator error or fail to pick a way to construct the object. Keep a suitable single creator per data type and check factory methods carefully.
 
-## 9. Property-based và delegating creator với constructor một tham số
+## 9. Property-Based and Delegating Creators with Single-Parameter Constructors
 
-Constructor chỉ có một tham số có thể mang hai ý nghĩa khác nhau.
+A constructor with only one parameter can carry two different meanings.
 
-### 9.1. Property-based creator
+### 9.1. Property-Based Creator
 
-Muốn nhận một JSON object có property tên `customerId`:
+To receive a JSON object with a property named `customerId`:
 
 ~~~java
 @JsonCreator(mode = JsonCreator.Mode.PROPERTIES)
@@ -312,11 +312,11 @@ JSON:
 }
 ~~~
 
-Tên tham số có thể được lấy từ `-parameters` thông qua module.
+The parameter name can be obtained from `-parameters` through the module.
 
-### 9.2. Delegating creator
+### 9.2. Delegating Creator
 
-Muốn nhận trực tiếp một JSON string:
+To receive a JSON string directly:
 
 ~~~java
 @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
@@ -331,13 +331,13 @@ JSON:
 "cus-42"
 ~~~
 
-Trong trường hợp delegating, toàn bộ JSON value được chuyển vào tham số creator. Tên tham số không được dùng để tìm một property trong object.
+In the delegating case, the entire JSON value is passed to the creator parameter. The parameter name is not used to look up a property inside an object.
 
-Với constructor một tham số, nên khai báo `JsonCreator.Mode.PROPERTIES` hoặc `DELEGATING` rõ ràng theo hình dạng JSON mà API yêu cầu. Không dựa vào suy luận mặc định khi hai cách hiểu có thể khác nhau.
+For single-parameter constructors, explicitly declare `JsonCreator.Mode.PROPERTIES` or `DELEGATING` according to the JSON shape required by the API. Do not rely on default inference when the two interpretations can differ.
 
-## 10. Dùng tên JSON khác tên tham số Java
+## 10. Using JSON Names Different from Java Parameter Names
 
-Tên tham số lấy từ bytecode thường là tên Java. Nhưng API có thể dùng một tên khác, ví dụ snake_case.
+Parameter names obtained from bytecode are typically Java names. However, an API may use another naming convention, such as snake_case.
 
 Java:
 
@@ -357,7 +357,7 @@ JSON:
 }
 ~~~
 
-Nếu mapper sử dụng naming strategy phù hợp, Jackson có thể chuyển tên property theo quy tắc đó:
+If the mapper uses a matching naming strategy, Jackson can translate property names according to that rule:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -366,7 +366,7 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Nếu wire name cần cố định hoặc không theo một quy tắc chuyển đổi chung, dùng `@JsonProperty` tường minh:
+If wire names must stay fixed or do not follow a general conversion rule, use explicit `@JsonProperty`:
 
 ~~~java
 @JsonCreator(mode = JsonCreator.Mode.PROPERTIES)
@@ -377,9 +377,9 @@ public Customer(
 }
 ~~~
 
-`@JsonProperty` có thể ghi đè tên suy luận cho tham số tương ứng. Đây là lựa chọn phù hợp khi tên JSON là một phần ổn định của hợp đồng API và cần được nhìn thấy trực tiếp trong source code.
+`@JsonProperty` can override the inferred name for the corresponding parameter. This is the right choice when the JSON name is a stable part of the API contract and should be visible directly in source code.
 
-Có thể dùng `@JsonAlias` nếu cần chấp nhận thêm tên cũ khi deserialize:
+`@JsonAlias` can be used if additional legacy names need to be accepted during deserialization:
 
 ~~~java
 @JsonCreator(mode = JsonCreator.Mode.PROPERTIES)
@@ -393,11 +393,11 @@ public Customer(
 }
 ~~~
 
-Alias hỗ trợ đọc các tên đầu vào khác nhau; tên chuẩn dùng cho serialization vẫn được điều khiển bởi property metadata.
+Aliases support reading varied input names; the canonical name used for serialization is still controlled by property metadata.
 
-## 11. Dùng ParameterNamesModule với static factory method
+## 11. Using ParameterNamesModule with Static Factory Methods
 
-Creator có thể là static factory method, không chỉ constructor.
+A creator can be a static factory method, not only a constructor.
 
 ~~~java
 public final class Customer {
@@ -428,45 +428,45 @@ public final class Customer {
 }
 ~~~
 
-Nếu factory method được biên dịch với `-parameters` và module được đăng ký, Jackson có thể lấy tên tham số của method để ánh xạ các property.
+If the factory method is compiled with `-parameters` and the module is registered, Jackson can obtain the method's parameter names to map properties.
 
-Factory method hữu ích khi cần kiểm tra dữ liệu, chuẩn hóa giá trị hoặc kiểm soát constructor private. Dù dùng constructor hay factory, tên tham số vẫn phải có sẵn hoặc được khai báo bằng `@JsonProperty`.
+Factory methods are useful when input validation, value normalization, or private constructor encapsulation is needed. Whether using a constructor or a factory, parameter names must still be present or declared via `@JsonProperty`.
 
-## 12. Vai trò của ParameterNamesModule trong hệ thống module Jackson
+## 12. Role of ParameterNamesModule in the Jackson Module System
 
-Jackson Databind có cơ chế module để mở rộng introspection, serializer, deserializer và các quy tắc ánh xạ.
+Jackson Databind provides a module mechanism to extend introspection, serializers, deserializers, and mapping rules.
 
-`ParameterNamesModule` bổ sung một annotation introspector có thể tìm tên tham số từ reflection. Khi mapper xây dựng metadata cho creator, thông tin đó được dùng cùng các annotation và quy tắc khác của Jackson.
+`ParameterNamesModule` adds an annotation introspector that can look up parameter names via reflection. When the mapper builds metadata for a creator, that information is used alongside other Jackson annotations and rules.
 
-Các nguồn thông tin có thể tham gia xác định creator property gồm:
+Sources of information that can participate in determining creator properties include:
 
-- `@JsonProperty`: tên được khai báo tường minh.
-- `ParameterNamesModule`: tên tham số từ metadata reflection.
-- Các annotation hoặc metadata khác mà Jackson hỗ trợ.
-- Naming strategy của mapper.
-- Cấu hình creator discovery và visibility.
+- `@JsonProperty`: explicitly declared name.
+- `ParameterNamesModule`: parameter name from reflection metadata.
+- Other annotations or metadata supported by Jackson.
+- The mapper's naming strategy.
+- Creator discovery and visibility settings.
 
-Nếu có nhiều nguồn cùng cung cấp thông tin, metadata tường minh thường nên được ưu tiên để hợp đồng JSON dễ hiểu và ổn định. Tránh dựa vào tên suy luận cho những field có tên wire khác tên Java hoặc có yêu cầu tương thích đặc biệt.
+If multiple sources provide information, explicit metadata should generally be preferred so the JSON contract remains easy to understand and stable. Avoid relying on inferred names for fields whose wire names differ from Java names or have special compatibility requirements.
 
-Module hỗ trợ parameter names không phải mix-in. Mix-in dùng để bổ sung annotation cho một kiểu mà không sửa source class; ParameterNamesModule đọc metadata tên tham số đã có trong bytecode. Hai cơ chế có thể được dùng cùng nhau nếu dự án cần, nhưng giải quyết hai vấn đề khác nhau.
+The parameter names module is not a mix-in. Mix-ins add annotations to a type without editing the source class; `ParameterNamesModule` reads parameter name metadata already present in bytecode. Both mechanisms can be used together if needed, but they solve two different problems.
 
-## 13. Tùy chọn creator binding của module
+## 13. Creator Binding Options of the Module
 
-`ParameterNamesModule` có constructor cho phép truyền `JsonCreator.Mode`:
+`ParameterNamesModule` has a constructor accepting a `JsonCreator.Mode`:
 
 ~~~java
 new ParameterNamesModule(JsonCreator.Mode.PROPERTIES)
 ~~~
 
-Tùy chọn này cho phép cấu hình mode creator mặc định khi module cung cấp metadata tham số. Nó có thể hữu ích nếu dự án muốn diễn giải creator parameters theo hướng property-based một cách nhất quán.
+This option allows configuring the default creator mode when the module supplies parameter metadata. It can be useful if a project wants to interpret creator parameters as property-based consistently.
 
-Tuy nhiên, với creator một tham số, việc phân biệt object property-based và scalar delegating ảnh hưởng trực tiếp đến hình dạng JSON. Khai báo `@JsonCreator(mode = ...)` ngay trên creator là cách rõ ràng nhất khi từng lớp có ý nghĩa khác nhau.
+However, for single-parameter creators, distinguishing property-based objects from delegating scalars directly impacts the JSON shape. Declaring `@JsonCreator(mode = ...)` right on the creator is the clearest approach when individual classes have different semantics.
 
-Không nên đổi mode toàn module mà không kiểm tra các kiểu hiện có, đặc biệt khi mapper dùng chung cho nhiều DTO hoặc thư viện.
+Do not change the module-wide mode without testing existing types, especially when the mapper is shared across multiple DTOs or libraries.
 
-## 14. Kiểm tra bytecode có tên tham số hay chưa
+## 14. Verifying Whether Bytecode Contains Parameter Names
 
-Có thể xác nhận bằng reflection thay vì chỉ đoán từ source code:
+You can verify via reflection instead of guessing from source code:
 
 ~~~java
 import java.lang.reflect.Constructor;
@@ -486,18 +486,18 @@ for (Parameter parameter : constructor.getParameters()) {
 }
 ~~~
 
-Nếu `isNamePresent()` trả về false:
+If `isNamePresent()` returns false:
 
-- Kiểm tra compiler option `-parameters`.
-- Xác nhận class được build lại sau khi thay đổi cấu hình.
-- Kiểm tra class đang chạy có đúng artifact mới hay không.
-- Nếu class đến từ dependency bên ngoài, kiểm tra cách dependency đó được biên dịch.
+- Check the `-parameters` compiler option.
+- Confirm the class was rebuilt after changing the configuration.
+- Verify the running class comes from the updated artifact.
+- If the class comes from an external dependency, check how that dependency was compiled.
 
-Reflection check này xác nhận metadata của class. Nó chưa chứng minh Jackson đã đăng ký module hoặc chọn đúng constructor; cần kiểm thử deserialize qua mapper thật.
+This reflection check verifies class metadata. It does not prove Jackson registered the module or selected the right constructor; deserialization must be tested through the actual mapper.
 
-## 15. Kiểm thử constructor parameter names
+## 15. Testing Constructor Parameter Names
 
-Ví dụ JUnit:
+JUnit example:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -532,56 +532,55 @@ class CustomerParameterNamesTest {
 }
 ~~~
 
-Test cần chạy trên class được biên dịch với `-parameters`. Nếu test chỉ chạy trong IDE với compiler setting khác Maven/Gradle, kết quả có thể không giống pipeline CI.
+Tests must run against classes compiled with `-parameters`. If tests only run in an IDE whose compiler settings differ from Maven/Gradle, results may not match the CI pipeline.
 
-Nên kiểm tra cả:
+Also verify:
 
-- Constructor được đánh dấu `@JsonCreator`.
-- Tên tham số có trong bytecode.
-- Module được đăng ký trên đúng ObjectMapper.
-- Tên property JSON đúng với tên được suy luận hoặc naming strategy.
-- Property thiếu hoặc sai kiểu tạo ra lỗi phù hợp.
-- Serialization output có tên property đúng theo hợp đồng.
+- The constructor is annotated with `@JsonCreator`.
+- Parameter names are present in bytecode.
+- The module is registered on the right `ObjectMapper`.
+- JSON property names match inferred names or the naming strategy.
+- Missing or wrong-typed properties produce appropriate errors.
+- Serialization output has property names matching the contract.
 
-## 16. Khi nào nên dùng ParameterNamesModule?
+## 16. When Should You Use ParameterNamesModule?
 
-| Tình huống | Lựa chọn phù hợp |
+| Situation | Appropriate Choice |
 |---|---|
-| Nhiều lớp bất biến có constructor rõ ràng | ParameterNamesModule + `-parameters` |
-| Một constructor cần tên JSON khác tên Java | `@JsonProperty` tường minh |
-| Có nhiều constructor hoặc factory method | Đánh dấu creator rõ bằng `@JsonCreator` |
-| Constructor một tham số có thể là scalar hoặc object | Chỉ rõ `PROPERTIES` hoặc `DELEGATING` |
-| Không kiểm soát được cách dependency được biên dịch | Dùng `@JsonProperty` hoặc DTO adapter |
-| Dùng Java record với Jackson hỗ trợ record | Thường dùng hỗ trợ record tích hợp; không cần module chỉ để lấy component name |
-| Cần thêm annotation cho class thư viện | Cân nhắc mix-in; đây là nhu cầu khác với parameter-name module |
+| Many immutable classes with clear constructors | `ParameterNamesModule` + `-parameters` |
+| A constructor needing JSON names different from Java names | Explicit `@JsonProperty` |
+| Multiple constructors or factory methods | Mark the creator explicitly with `@JsonCreator` |
+| Single-parameter constructor that could be scalar or object | Explicitly specify `PROPERTIES` or `DELEGATING` |
+| No control over how a dependency is compiled | Use `@JsonProperty` or a DTO adapter |
+| Using Java records with record-supporting Jackson | Typically use built-in record support; module is not needed just for component names |
+| Needing to add annotations to a library class | Consider mix-ins; this is a different need from the parameter-name module |
 
-Java record có metadata component riêng và các phiên bản Jackson hiện đại hỗ trợ canonical constructor của record trực tiếp. Không nên xem `ParameterNamesModule` là điều kiện bắt buộc để deserialize record; kiểm tra phiên bản Jackson nếu dự án dùng record.
+Java records have dedicated component metadata, and modern Jackson versions support canonical record constructors directly. Do not treat `ParameterNamesModule` as a strict prerequisite for deserializing records; check your Jackson version if your project uses records.
 
-## 17. Các lỗi thường gặp
+## 17. Common Mistakes
 
-**Chỉ thêm dependency mà quên đăng ký module.** Với mapper tự tạo, dependency trên classpath không đảm bảo mapper đó sử dụng module. Đăng ký module rõ ràng hoặc xác nhận framework đã cấu hình nó.
+**Adding only the dependency and forgetting to register the module.** With manually created mappers, having the dependency on the classpath does not guarantee the mapper uses the module. Register the module explicitly or verify the framework configured it.
 
-**Đăng ký module nhưng quên -parameters.** Module không thể đọc tên thật nếu compiler không ghi metadata. Kiểm tra `Parameter.isNamePresent()`.
+**Registering the module but forgetting -parameters.** The module cannot read real names if the compiler did not emit metadata. Check `Parameter.isNamePresent()`.
 
-**Đánh dấu @JsonCreator nhưng không có tên property.** Jackson biết constructor được chọn nhưng vẫn cần tên tham số hoặc `@JsonProperty` để ghép dữ liệu.
+**Annotating @JsonCreator without property names.** Jackson knows which constructor is selected, yet still needs parameter names or `@JsonProperty` to bind data.
 
-**Cho rằng module tự chọn đúng constructor.** Module cung cấp tên; nó không thay thế creator selection. Dùng `@JsonCreator` khi cần chỉ định rõ.
+**Assuming the module automatically picks the right constructor.** The module provides names; it does not replace creator selection. Use `@JsonCreator` when explicit selection is needed.
 
-**Dùng tên tham số làm wire contract mà không kiểm soát build.** Nếu class được build bởi nhiều pipeline hoặc dependency ngoài, metadata có thể không nhất quán. Dùng `@JsonProperty` cho tên JSON cần ổn định tuyệt đối.
+**Using parameter names as a wire contract without controlling the build.** If classes are built by multiple pipelines or external dependencies, metadata can be inconsistent. Use `@JsonProperty` for JSON names requiring strict stability.
 
-**Nhầm ParameterNamesModule với mix-in.** Một module đọc metadata reflection; mix-in bổ sung annotation từ bên ngoài class. Chọn cơ chế theo vấn đề thực tế.
+**Confusing ParameterNamesModule with mix-ins.** One module reads reflection metadata; mix-ins add annotations from outside the class. Choose the mechanism matching the actual problem.
 
-**Không kiểm thử mapper production.** Mapper riêng trong test có thể đăng ký module khác với mapper của ứng dụng. Kiểm thử cấu hình thực tế được dùng ở runtime.
+**Not testing the production mapper.** A custom mapper in tests may register different modules than the application's mapper. Test the actual configuration used at runtime.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-- `ParameterNamesModule` giúp Jackson lấy tên tham số constructor/static factory từ Java reflection.
-- Cần dependency `jackson-module-parameter-names`, đăng ký module và biên dịch class với `-parameters`.
-- Module cung cấp tên creator property; `@JsonCreator` vẫn xác định constructor hoặc factory method được dùng.
-- `@JsonProperty` vẫn cần thiết khi wire name khác tên Java hoặc cần hợp đồng JSON tường minh.
-- Không có `-parameters`, reflection thường chỉ thấy tên tổng quát như `arg0`; module không thể khôi phục tên source.
-- Với constructor một tham số, xác định rõ `PROPERTIES` hay `DELEGATING`.
-- Tên tham số là metadata build-time; phải build lại class sau khi bật compiler option.
-- Giữ phiên bản module tương thích với Jackson Core/Databind và kiểm thử mapper thực tế.
-- Java record được Jackson hiện đại hỗ trợ theo cơ chế riêng; module này không phải điều kiện bắt buộc cho canonical record constructor.
-
+- `ParameterNamesModule` helps Jackson obtain constructor/static factory parameter names from Java reflection.
+- Requires the `jackson-module-parameter-names` dependency, module registration, and compiling classes with `-parameters`.
+- The module provides creator property names; `@JsonCreator` still identifies the constructor or factory method to use.
+- `@JsonProperty` remains necessary when wire names differ from Java names or an explicit JSON contract is needed.
+- Without `-parameters`, reflection typically sees only synthetic names like `arg0`; the module cannot recover source names.
+- For single-parameter constructors, explicitly specify `PROPERTIES` or `DELEGATING`.
+- Parameter names are build-time metadata; classes must be rebuilt after enabling the compiler option.
+- Keep module versions compatible with Jackson Core/Databind and test the actual mapper.
+- Java records are supported via dedicated mechanisms in modern Jackson; this module is not a mandatory requirement for canonical record constructors.

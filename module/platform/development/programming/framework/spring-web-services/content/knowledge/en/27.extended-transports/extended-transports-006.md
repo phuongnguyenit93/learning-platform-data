@@ -1,35 +1,35 @@
-# Xác nhận JMS, giao dịch cục bộ và giới hạn đối với nghiệp vụ từ xa
+# JMS Acknowledgements, Local Transactions, and Limits on Remote Business Operations
 
-## 1. Vì sao JMS acknowledgement không đồng nghĩa nghiệp vụ đã hoàn tất?
+## 1. Why Does a JMS Acknowledgement Not Mean Business Completion?
 
-Trong module **SPRING_WEB_SERVICES**, các dịch vụ SOAP được xây dựng theo hướng contract-first với XSD/WSDL, JAXB/OXM, Spring-WS endpoint/client, SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích. Khi xử lý cần chạy nền hoặc kết nối nhiều hệ thống, ứng dụng có thể dùng **JMS (Java Message Service)** làm transport bất đồng bộ.
+In the **SPRING_WEB_SERVICES** module, SOAP services are built contract-first with XSD/WSDL, JAXB/OXM, Spring-WS endpoints/clients, SOAP Faults, interceptors, XML security, WS-Security, certificates, and compatibility testing. When processing must run in the background or connect multiple systems, applications may use **JMS (Java Message Service)** as an asynchronous transport.
 
-Cần phân biệt năm loại xác nhận:
+Five types of confirmation must be distinguished:
 
-- **JMS acknowledgement**: consumer acknowledge message cho provider theo acknowledgement mode/session.
-- **JMS transaction commit**: commit các send/receive operations thuộc JMS session transaction.
-- **Database commit**: transaction cục bộ của database đã commit.
-- **SOAP/HTTP response**: caller nhận phản hồi protocol/transport.
-- **Business confirmation**: hệ thống nghiệp vụ ghi nhận hành động đã hoàn tất theo hợp đồng.
+- **JMS acknowledgement**: consumer acknowledges a message to the provider per acknowledgement mode/session.
+- **JMS transaction commit**: commits send/receive operations belonging to a JMS session transaction.
+- **Database commit**: the database's local transaction committed.
+- **SOAP/HTTP response**: caller receives a protocol/transport response.
+- **Business confirmation**: the business system records that the action completed per contract.
 
-JMS ACK không tự chứng minh database transaction đã commit; DB commit không tự chứng minh message đã được acknowledge. HTTP 200/202 hoặc SOAP response cũng có thể chỉ xác nhận tiếp nhận, chưa phải kết quả nghiệp vụ cuối cùng.
+A JMS ACK does not prove a database transaction committed; a DB commit does not prove a message was acknowledged. HTTP 200/202 or a SOAP response may also only confirm acceptance, not final business completion.
 
-Bài thuộc chương **Truyền tải mở rộng**, tập trung vào **“Xác nhận JMS, giao dịch cục bộ và giới hạn đối với nghiệp vụ từ xa”**.
+This lesson belongs to the **Extended Transports** chapter, focusing on **“JMS Acknowledgements, Local Transactions, and Limits on Remote Business Operations”**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-1. Phân biệt JMS acknowledgement, JMS transaction, database commit và business confirmation.
-2. Hiểu acknowledgement modes và tác động khi consumer lỗi.
-3. Phân biệt local JMS transaction với local DB transaction.
-4. Đánh giá XA/JTA và giới hạn distributed transaction.
-5. Thiết kế Outbox/Inbox, idempotency, retry và reconciliation.
-6. Phân biệt at-most-once, at-least-once và exactly-once.
-7. Phân biệt SOAP over HTTP, SOAP over JMS và business callback.
-8. Kiểm thử rollback, duplicate, crash window và partner failures.
+1. Distinguish JMS acknowledgement, JMS transaction, database commit, and business confirmation.
+2. Understand acknowledgement modes and their impact when a consumer fails.
+3. Distinguish local JMS transactions from local DB transactions.
+4. Evaluate XA/JTA and the limits of distributed transactions.
+5. Design Outbox/Inbox, idempotency, retries, and reconciliation.
+6. Distinguish at-most-once, at-least-once, and exactly-once.
+7. Distinguish SOAP over HTTP, SOAP over JMS, and business callbacks.
+8. Test rollbacks, duplicates, crash windows, and partner failures.
 
-## 2. Các tầng xác nhận trong workflow SOAP/JMS
+## 2. Confirmation Layers in a SOAP/JMS Workflow
 
-Giả sử ứng dụng A nhận lệnh SubmitOrder, lưu đơn vào database và phát JMS event cho hệ thống B xử lý.
+Suppose application A receives a `SubmitOrder` command, saves the order in a database, and emits a JMS event for system B to process.
 
 ~~~mermaid
 sequenceDiagram
@@ -51,20 +51,20 @@ sequenceDiagram
     B-->>A: Business completion event
 ~~~
 
-Sơ đồ mô tả các transaction boundaries độc lập; không hàm ý DB và broker tự động cùng transaction.
+The diagram depicts independent transaction boundaries; it does not imply DB and broker share a single transaction automatically.
 
-| Sự kiện | Điều được xác nhận | Chưa chứng minh |
+| Event | What is confirmed | What is NOT proven |
 |---|---|---|
-| Producer send thành công | Provider nhận send operation | Consumer đã xử lý |
-| Consumer ACK/commit | Message được acknowledge theo JMS semantics | Business effect từ xa đã hoàn tất |
-| DB commit | DB transaction đã commit | JMS transaction đã commit |
-| HTTP 202 | Request được chấp nhận xử lý | Job đã thành công |
-| SOAP Accepted | Service xác nhận tiếp nhận | Partner workflow đã hoàn tất |
-| Completion event | Producer tuyên bố business completion | Mọi downstream đã hoàn tất |
+| Producer send succeeds | Provider accepted the send operation | Consumer processed it |
+| Consumer ACK/commit | Message acknowledged per JMS semantics | Remote business effect completed |
+| DB commit | DB transaction committed | JMS transaction committed |
+| HTTP 202 | Request accepted for processing | Job succeeded |
+| SOAP Accepted | Service confirmed receipt | Partner workflow completed |
+| Completion event | Producer declared business completion | Every downstream system finished |
 
-### 2.1. Đặt tên trạng thái chính xác
+### 2.1. Accurate State Naming
 
-Không gộp mọi thứ vào một cờ success. Một lifecycle có thể gồm:
+Do not collapse everything into a single `success` flag. A lifecycle might look like:
 
 ~~~text
 RECEIVED -> VALIDATED -> PERSISTED -> PUBLISHED
@@ -72,34 +72,34 @@ RECEIVED -> VALIDATED -> PERSISTED -> PUBLISHED
          -> COMPLETED / FAILED / UNKNOWN
 ~~~
 
-Contract cần định nghĩa ý nghĩa từng state. PUBLISHED không đồng nghĩa COMPLETED.
+The contract must define each state's meaning. `PUBLISHED` does not mean `COMPLETED`.
 
-## 3. JMS acknowledgement modes
+## 3. JMS Acknowledgement Modes
 
-JMS consumer nhận message qua MessageConsumer, listener hoặc Spring listener container. Provider coi message đã consume/acknowledged dựa trên acknowledgement mode, session transaction và provider/container behavior.
+A JMS consumer receives messages through a `MessageConsumer`, listener, or Spring listener container. The provider considers a message consumed/acknowledged based on the acknowledgement mode, session transaction, and provider/container behavior.
 
-| Mode | Hành vi tổng quát | Ghi chú |
+| Mode | General behavior | Notes |
 |---|---|---|
-| AUTO_ACKNOWLEDGE | Session tự acknowledge theo JMS API ở ranh giới receive/listener tương ứng | Không đồng nghĩa DB commit |
-| CLIENT_ACKNOWLEDGE | Client gọi Message.acknowledge(); semantics thường áp dụng các messages đã nhận trong session | Có thể ACK nhiều messages |
-| DUPS_OK_ACKNOWLEDGE | Provider được phép trì hoãn ACK, chấp nhận duplicate | Consumer phải idempotent |
-| Transacted session | ACK consume gắn với Session.commit(); rollback bằng Session.rollback() | Local JMS transaction |
+| `AUTO_ACKNOWLEDGE` | Session auto-acknowledges per JMS API at receive/listener boundaries | Does not equal DB commit |
+| `CLIENT_ACKNOWLEDGE` | Client calls `Message.acknowledge()`; semantics usually apply to all messages received in the session | Can ACK multiple messages |
+| `DUPS_OK_ACKNOWLEDGE` | Provider may defer ACKs, accepting duplicates | Consumer must be idempotent |
+| Transacted session | Consume ACK ties to `Session.commit()`; rollback via `Session.rollback()` | Local JMS transaction |
 
-### 3.1. AUTO_ACKNOWLEDGE
+### 3.1. `AUTO_ACKNOWLEDGE`
 
-Với synchronous receive, ACK gắn với việc receive trả message theo JMS API. Với listener, provider/container xử lý ACK theo semantics listener/session. Không suy rằng ACK chỉ diễn ra sau DB commit nếu database sử dụng transaction manager độc lập.
+With synchronous receive, ACK is tied to `receive` returning the message per JMS API. With listeners, the provider/container handles ACK per listener/session semantics. Never assume ACK happens only after DB commit when the database uses an independent transaction manager.
 
-### 3.2. CLIENT_ACKNOWLEDGE
+### 3.2. `CLIENT_ACKNOWLEDGE`
 
 ~~~java
 message.acknowledge();
 ~~~
 
-Trong CLIENT_ACKNOWLEDGE, acknowledgement thường áp dụng cho **tất cả messages đã consume bởi session hiện tại**, không chỉ message đang gọi. Điều này có thể gây bất ngờ khi session được chia sẻ hoặc listener xử lý batch. Không ACK ngay sau deserialize nếu business work chưa qua điểm an toàn.
+In `CLIENT_ACKNOWLEDGE`, acknowledgement generally applies to **all messages consumed by the current session**, not solely the message invoking it. This can surprise teams when sessions are shared or listeners batch-process. Never ACK immediately after deserialization before business work passes a safe checkpoint.
 
-### 3.3. DUPS_OK_ACKNOWLEDGE
+### 3.3. `DUPS_OK_ACKNOWLEDGE`
 
-Provider có thể batch hoặc trì hoãn ACK. Message có thể được redeliver khi lỗi. Consumer phải chấp nhận xử lý lặp, không giả định mỗi event chỉ tới đúng một lần.
+The provider may batch or defer ACKs. Messages may be redelivered on failure. Consumers must tolerate repeat processing and never assume each event arrives strictly once.
 
 ### 3.4. Transacted JMS Session
 
@@ -113,9 +113,9 @@ Session session = connection.createSession(
 session.commit();
 ~~~
 
-Commit/rollback tác động các JMS operations thuộc session transaction. DB transaction không tự tham gia vì cùng method gọi repository. Trong Spring, container thường quản lý session transaction; không trộn commit thủ công với quản lý session của container.
+Commit/rollback affects JMS operations within that session transaction. A DB transaction does not automatically join just because the same method calls a repository. In Spring, the container typically manages session transactions; never mix manual commits with container-managed sessions.
 
-## 4. JMS ACK không phải database transaction
+## 4. JMS ACK Is Not a Database Transaction
 
 ~~~java
 @JmsListener(destination = "orders.in")
@@ -128,18 +128,18 @@ public void consume(OrderMessage message) {
 }
 ~~~
 
-Nếu acknowledgement độc lập với DB commit, process có thể crash sau ACK nhưng trước DB commit. Message có thể không được redeliver dù business state chưa được ghi. Thứ tự thực tế phụ thuộc container/transaction wiring; không suy atomicity chỉ vì dùng @JmsListener.
+If acknowledgement is independent of DB commit, the process may crash after ACK but before DB commit. The message may never be redelivered even though business state was not saved. Exact ordering depends on container/transaction wiring; never assume atomicity solely from `@JmsListener`.
 
-### 4.1. Transaction managers trong Spring
+### 4.1. Transaction Managers in Spring
 
-- JmsTransactionManager: local transaction cho JMS ConnectionFactory.
-- DataSourceTransactionManager/JdbcTransactionManager: local transaction cho DataSource.
-- JpaTransactionManager: transaction cho persistence unit.
-- JtaTransactionManager: phối hợp global transaction khi resources hỗ trợ enlistment.
+- `JmsTransactionManager`: local transaction for a JMS `ConnectionFactory`.
+- `DataSourceTransactionManager`/`JdbcTransactionManager`: local transaction for a `DataSource`.
+- `JpaTransactionManager`: transaction for a persistence unit.
+- `JtaTransactionManager`: coordinates global transactions when resources support enlistment.
 
-Một method có @Transactional phải xác định manager nào được chọn, resources nào được enlist và listener container có tham gia cùng transaction không. Annotation không tự biến hai local resources thành distributed transaction.
+Any method with `@Transactional` must clarify which manager is chosen, which resources are enlisted, and whether the listener container participates in that same transaction. An annotation does not turn two local resources into a distributed transaction.
 
-### 4.2. Một @Transactional vẫn có thể không atomic
+### 4.2. A Single `@Transactional` Can Still Be Non-Atomic
 
 ~~~java
 @Transactional
@@ -150,9 +150,9 @@ public void consume(OrderMessage message) {
 }
 ~~~
 
-Đây là anti-pattern nếu cho rằng annotation tự bao trùm database, broker và remote SOAP call. Transaction manager có thể chỉ quản lý DB; listener container có session riêng; remote SOAP call không tự là XA resource; partner có thể đã commit side effect dù DB local rollback.
+This is an anti-pattern if you assume the annotation covers database, broker, and remote SOAP call together. The transaction manager might manage only the DB; the listener container has its own session; a remote SOAP call is not an XA resource; the partner may commit a side effect even if the local DB rolls back.
 
-## 5. Local JMS transaction và local DB transaction
+## 5. Local JMS Transactions and Local DB Transactions
 
 ~~~mermaid
 flowchart TD
@@ -160,43 +160,43 @@ flowchart TD
     A --> C["Local DB transaction"]
     B --> D["Broker ACK at JMS commit"]
     C --> E["Database rows commit"]
-    D -. "Không atomic với" .- E
+    D -. "Not atomic with" .- E
 ~~~
 
-Hai transaction managers có thể cùng hoạt động trong một call stack nhưng vẫn commit/rollback độc lập nếu không có distributed transaction coordination.
+Two transaction managers can operate in the same call stack yet still commit/roll back independently without distributed transaction coordination.
 
-### 5.1. JMS commit trước DB commit
+### 5.1. JMS Commit Before DB Commit
 
 ~~~text
 Receive -> JMS commit / ACK -> DB write -> DB commit fails
 ~~~
 
-Message có thể đã bị tiêu thụ trong khi DB chưa ghi business state.
+The message may be consumed while the DB never records the business state.
 
-### 5.2. DB commit trước JMS commit
+### 5.2. DB Commit Before JMS Commit
 
 ~~~text
 Receive -> DB write -> DB commit -> JMS commit fails
 ~~~
 
-Broker có thể redeliver message dù DB effect đã tồn tại. Consumer cần deduplication và idempotency.
+The broker may redeliver the message even though the DB effect already exists. Consumers need deduplication and idempotency.
 
-### 5.3. Crash windows
+### 5.3. Crash Windows
 
-| Failure point | DB | JMS | Rủi ro |
+| Failure point | DB | JMS | Risk |
 |---|---|---|---|
-| Trước DB write | Chưa commit | Chưa commit | Redelivery retry |
-| Sau DB commit, trước JMS commit | Đã commit | Rollback/unknown | Duplicate |
-| Sau JMS commit, trước DB commit | Tùy wiring | Đã commit | Message mất khi DB chưa đổi |
-| Sau cả hai commit | Đã commit | Đã commit | Remote workflow vẫn có thể pending |
+| Before DB write | Uncommitted | Uncommitted | Redelivery retry |
+| After DB commit, before JMS commit | Committed | Rollback/unknown | Duplicate |
+| After JMS commit, before DB commit | Depends on wiring | Committed | Message lost while DB unchanged |
+| After both commit | Committed | Committed | Remote workflow may still be pending |
 
-Không thể khắc phục crash windows bằng cách gọi hai lệnh commit sát nhau.
+Crash windows cannot be eliminated simply by calling two commits back-to-back.
 
-## 6. Spring JMS listener và transaction configuration
+## 6. Spring JMS Listeners and Transaction Configuration
 
-Behavior phụ thuộc DefaultMessageListenerContainer/SimpleMessageListenerContainer, session transaction/ack mode, transaction manager, provider và Spring version.
+Behavior depends on `DefaultMessageListenerContainer`/`SimpleMessageListenerContainer`, session transaction/ack mode, transaction manager, provider, and Spring version.
 
-Ví dụ local JMS manager:
+Example local JMS manager:
 
 ~~~java
 @Bean
@@ -206,15 +206,15 @@ public JmsTransactionManager jmsTransactionManager(
 }
 ~~~
 
-Khi dùng @Transactional("jmsTransactionManager"), hãy xác minh listener invocation thực sự tham gia transaction đó. Annotation không tự cấu hình transacted session nếu listener factory chưa đặt đúng.
+When using `@Transactional("jmsTransactionManager")`, verify the listener invocation actually participates in that transaction. The annotation does not configure a transacted session automatically if the listener factory is misconfigured.
 
-- Local JMS transaction: broker có thể rollback consume khi listener ném exception; DB changes không tự rollback nếu dùng manager khác.
-- Local DB transaction: DB commit SQL atomically trong phạm vi DB, nhưng không tự rollback broker ACK.
-- Hai @Transactional methods dùng DB và JMS managers vẫn là hai local scopes nếu không có global coordinator.
+- Local JMS transaction: broker can roll back consumption when the listener throws; DB changes do not roll back automatically if managed separately.
+- Local DB transaction: DB commits SQL atomically within DB scope, but does not automatically roll back broker ACK.
+- Two `@Transactional` methods using DB and JMS managers remain two local scopes without a global coordinator.
 
-## 7. XA/JTA: khi nào dùng distributed transaction?
+## 7. XA/JTA: When to Use Distributed Transactions?
 
-XA là protocol để coordinator điều phối resource managers hỗ trợ XA. JTA cung cấp Java transaction APIs; JTA manager có thể phối hợp database và JMS provider nếu resource adapters hỗ trợ và được cấu hình đúng.
+XA is a protocol for a coordinator to orchestrate XA-capable resource managers. JTA supplies Java transaction APIs; a JTA manager can coordinate a database and a JMS provider if resource adapters support it and are configured properly.
 
 ~~~mermaid
 sequenceDiagram
@@ -234,27 +234,27 @@ sequenceDiagram
     TM->>MQ: Commit
 ~~~
 
-Đây là two-phase commit ở mức khái niệm; coordinator/providers quản lý protocol, recovery, in-doubt và heuristic outcomes.
+This illustrates conceptual two-phase commit; the coordinator/providers manage protocol mechanics, recovery, in-doubt states, and heuristic outcomes.
 
-### 7.1. XA giúp gì?
+### 7.1. What Does XA Help With?
 
-Nếu DB và broker cùng tham gia global transaction, coordinator phối hợp commit/rollback các enlisted resources. Điều này giảm crash window giữa DB state và broker delivery trong phạm vi đó.
+When DB and broker join a global transaction, the coordinator aligns commit/rollback across enlisted resources. This narrows the crash window between DB state and broker delivery within that scope.
 
-### 7.2. XA không bao trùm SOAP server từ xa
+### 7.2. XA Does Not Cover Remote SOAP Servers
 
-HTTP SOAP call thông thường không phải XA resource của JTA transaction local. Coordinator không thể tự rollback business action B đã commit khi DB A thất bại.
+An ordinary HTTP SOAP call is not an XA resource in a local JTA transaction. The coordinator cannot automatically roll back a business action B already committed when A's DB fails.
 
-### 7.3. Chi phí và giới hạn
+### 7.3. Costs and Limitations
 
-Cần đánh giá XA support, resource adapters, JTA coordinator, recovery logs, timeout, lock duration, in-doubt transactions, heuristic outcomes, throughput và vận hành. XA chỉ phù hợp khi atomicity giữa các enlisted resources thực sự cần thiết.
+Evaluate XA support, resource adapters, JTA coordinator, recovery logs, timeouts, lock duration, in-doubt transactions, heuristic outcomes, throughput, and operations. XA is justified only when atomicity across enlisted resources is genuinely required.
 
-### 7.4. XA không đồng nghĩa exactly-once business
+### 7.4. XA Does Not Equal Exactly-Once Business Execution
 
-XA chỉ phối hợp resources đã enlist; external APIs, consumer side effects và callback retries vẫn cần idempotency.
+XA coordinates only enlisted resources; external APIs, consumer side effects, and callback retries still require idempotency.
 
-## 8. Giới hạn khi gọi SOAP business operation từ xa
+## 8. Limits When Calling Remote SOAP Business Operations
 
-Giả sử A mở DB transaction và gọi ChargePayment trên B:
+Suppose A starts a DB transaction and calls `ChargePayment` on B:
 
 ~~~text
 A: BEGIN DB transaction
@@ -265,19 +265,19 @@ A: DB commit fails
 A: local rollback
 ~~~
 
-A rollback database của mình nhưng không thể rollback payment B đã commit bằng local JDBC transaction. Gửi lại request có thể charge lần hai; response mất khiến caller không rõ outcome.
+A rolls back its own database, but cannot roll back the payment B already committed using a local JDBC transaction. Resending the request can double-charge; a lost response leaves the caller uncertain of the outcome.
 
-### 8.1. Timeout không chứng minh partner chưa thực hiện
+### 8.1. A Timeout Does Not Prove the Partner Did Not Execute
 
-Request có thể chưa rời client, đã tới B nhưng chưa xử lý, đã commit nhưng response mất, hoặc được B queue. Không suy timeout là business failure. Dùng correlation/idempotency key và status query/reconciliation.
+The request might not have left the client, might have reached B without processing, might have committed with a lost response, or might be queued at B. Never infer timeout as business failure. Use correlation/idempotency keys and status queries/reconciliation.
 
-### 8.2. HTTP status không thay business status
+### 8.2. HTTP Status Does Not Replace Business Status
 
-HTTP 200 biểu thị trao đổi protocol; business semantics nằm trong SOAP response. HTTP 202 thường xác nhận tiếp nhận, không bảo đảm job hoàn tất. SOAP body có thể công bố Accepted, Processing, Completed, Rejected theo contract.
+HTTP 200 indicates protocol exchange; business semantics live in the SOAP response. HTTP 202 usually confirms receipt, not job completion. The SOAP body may report `Accepted`, `Processing`, `Completed`, or `Rejected` per contract.
 
 ## 9. Transactional Outbox
 
-Khi command cần cập nhật DB và phát message, **Transactional Outbox** ghi business state và publish intent trong cùng DB transaction.
+When a command must update the DB and emit a message, **Transactional Outbox** writes business state and publish intent within the same DB transaction.
 
 ~~~mermaid
 flowchart TD
@@ -292,7 +292,7 @@ flowchart TD
     H --> I["Consumer idempotently processes"]
 ~~~
 
-### 9.1. Producer transaction
+### 9.1. Producer Transaction
 
 ~~~java
 @Transactional("dbTransactionManager")
@@ -314,23 +314,23 @@ public SubmitOrderResult submit(SubmitOrderRequest request) {
 }
 ~~~
 
-Đây là skeleton; serialization/schema versioning/validation cần hoàn thiện. Order và OutboxEvent cùng commit/rollback trong **một DB transaction**.
+This is a skeleton; serialization, schema versioning, and validation need completion. `Order` and `OutboxEvent` commit/roll back together in **one DB transaction**.
 
-### 9.2. Outbox relay
+### 9.2. Outbox Relay
 
 ~~~text
 read pending row -> send JMS -> broker accepts -> mark published
 ~~~
 
-Relay có thể crash sau khi broker nhận message nhưng trước khi đánh dấu row. Lần sau có thể publish duplicate; event cần stable ID và consumer idempotent.
+The relay may crash after the broker accepts the message but before marking the row published. The next run may publish a duplicate; events require stable IDs and idempotent consumers.
 
-### 9.3. Outbox không phải XA
+### 9.3. Outbox Is Not XA
 
-Outbox dùng một DB local transaction cho business state và publish intent, rồi relay sang broker. Nó không tạo atomic commit DB/JMS; nó cung cấp recovery/retry và chấp nhận duplicate có kiểm soát.
+Outbox uses a single local DB transaction for business state and publish intent, then relays to the broker. It does not create an atomic DB/JMS commit; it provides recovery/retry while accepting controlled duplicates.
 
-## 10. Inbox và idempotent consumer
+## 10. Inbox and Idempotent Consumers
 
-**Inbox** ghi nhận event identity cùng business effect trong DB transaction:
+**Inbox** records the event identity alongside the business effect inside a DB transaction:
 
 ~~~mermaid
 flowchart TD
@@ -356,19 +356,19 @@ public void apply(OrderSubmitted event) {
 }
 ~~~
 
-Đây chỉ là DB logic. Listener container/transaction boundary phải bảo đảm message không ACK trước DB commit; có thể dùng XA hoặc phối hợp local JMS rollback với DB idempotency.
+This is strictly DB logic. Listener container/transaction boundaries must ensure messages are not ACKed before DB commit; use XA or combine local JMS rollback with DB idempotency.
 
-Inbox cần unique constraint trên event ID để tránh race khi nhiều consumers đồng thời. JMSMessageID không luôn là business idempotency key: caller retry có thể tạo message ID khác cho cùng command.
+Inbox needs a unique constraint on `eventId` to prevent races across concurrent consumers. `JMSMessageID` is not always a business idempotency key: caller retries can generate a different message ID for the same command.
 
-## 11. Delivery semantics
+## 11. Delivery Semantics
 
-| Semantics | Ý nghĩa | Hệ quả |
+| Semantics | Meaning | Consequence |
 |---|---|---|
-| At-most-once | Giao tối đa một lần; có thể mất khi lỗi | Không redelivery |
-| At-least-once | Retry/redelivery theo policy | Có thể duplicate |
-| Exactly-once | Chỉ có nghĩa trong phạm vi resources/side effects được định nghĩa | Không mặc định áp dụng toàn hệ thống |
+| At-most-once | Delivered at most once; may be lost on failure | No redelivery |
+| At-least-once | Retried/redelivered per policy | Duplicates possible |
+| Exactly-once | Meaningful only within defined resources/side effects | Not automatically system-wide |
 
-At-least-once cùng idempotent consumer là mô hình phổ biến:
+At-least-once paired with an idempotent consumer is a common pattern:
 
 ~~~text
 Event E-100 delivered
@@ -380,50 +380,50 @@ Event E-100 delivered
   -> acknowledge again
 ~~~
 
-JMSMessageID/JMSRedelivered hữu ích cho monitoring nhưng không thay business idempotency store. Broker có thể hỗ trợ transactions/duplicate detection, song side effects ngoài broker vẫn có thể lặp.
+`JMSMessageID`/`JMSRedelivered` help monitoring but do not replace a business idempotency store. Brokers may support transactions or duplicate detection, yet side effects outside the broker can still repeat.
 
-## 12. Retry, redelivery và dead-letter queue
+## 12. Retries, Redelivery, and Dead-Letter Queues
 
-| Lỗi | Cách xử lý |
+| Failure | Handling |
 |---|---|
-| DB transient outage | Rollback/retry có backoff |
-| Partner timeout, outcome chưa rõ | Reconcile bằng idempotency/status; không retry side effect mù |
-| SOAP validation Fault | Không retry payload sai |
-| WS-Security trust failure | Quarantine/alert, sửa trust |
-| Business rejection | Ghi rejected, không retry nếu permanent |
-| Schema không hỗ trợ | Manual intervention hoặc upgrade contract |
-| Serialization bug | DLQ, sửa consumer/payload mapping |
+| Transient DB outage | Rollback/retry with backoff |
+| Partner timeout, outcome unknown | Reconcile via idempotency/status; never blindly retry side effects |
+| SOAP validation Fault | Do not retry invalid payload |
+| WS-Security trust failure | Quarantine/alert, fix trust |
+| Business rejection | Record rejected; do not retry if permanent |
+| Unsupported schema | Manual intervention or contract upgrade |
+| Serialization bug | DLQ, fix consumer/payload mapping |
 
-### 12.1. Exponential backoff
+### 12.1. Exponential Backoff
 
 ~~~text
 delay = min(maxDelay, baseDelay * 2^attempt) + jitter
 ~~~
 
-Đặt max attempts, retry window và concurrency limits để tránh retry storm. Không giữ JMS transaction lâu trong vòng lặp retry vô hạn.
+Set max attempts, retry windows, and concurrency limits to avoid retry storms. Never hold a JMS transaction open across an unbounded retry loop.
 
-### 12.2. Provider-specific behavior
+### 12.2. Provider-Specific Behavior
 
-Số lần thử, delay, delivery count và DLQ routing khác giữa providers. Kiểm tra broker thật thay vì suy defaults từ JMS API chung.
+Attempt counts, delays, delivery counts, and DLQ routing differ across providers. Test against the actual broker rather than assuming defaults from the generic JMS API.
 
-### 12.3. DLQ phải có quy trình
+### 12.3. DLQs Require Operational Procedures
 
-1. Alert khi DLQ có message.
-2. Phân loại lỗi kỹ thuật/nghiệp vụ/contract/security.
-3. Kiểm tra payload theo quyền.
-4. Sửa nguyên nhân trước replay.
-5. Replay có audit và idempotency.
-6. Giữ event/correlation identity cần thiết.
+1. Alert when messages enter the DLQ.
+2. Classify technical, business, contract, or security errors.
+3. Inspect payloads according to access controls.
+4. Fix the root cause before replaying.
+5. Replay with auditing and idempotency.
+6. Preserve necessary event/correlation identities.
 
-Poison message không nên bị rollback vô hạn làm nghẽn consumer.
+Poison messages should not roll back indefinitely and starve consumers.
 
-## 13. SOAP over JMS và JMS event payload
+## 13. SOAP over JMS vs. JMS Event Payloads
 
-**SOAP over JMS** giữ SOAP Envelope/Header/Body và dùng JMS làm transport theo binding phù hợp. **JMS event payload** có thể là JSON/Avro/DTO được publish sau khi SOAP ingress chuyển thành domain event; payload đó không nhất thiết là SOAP Envelope.
+**SOAP over JMS** retains the SOAP Envelope/Header/Body and uses JMS as the transport under a fitting binding. A **JMS event payload** might be JSON/Avro/DTO published after SOAP ingress translates it into a domain event; that payload is not necessarily a SOAP Envelope.
 
-JMS acknowledgement vẫn xác nhận delivery semantics, không phải business confirmation. Một SOAP/JMS response có thể chỉ xác nhận protocol exchange; event Completed chỉ có ý nghĩa nếu được phát sau khi business result được commit theo contract.
+JMS acknowledgement still confirms delivery semantics, not business confirmation. A SOAP/JMS response may confirm only a protocol exchange; a `Completed` event is meaningful only if emitted after the business result commits per contract.
 
-### 13.1. SOAP over HTTP kết hợp JMS async
+### 13.1. SOAP over HTTP Combined with Async JMS
 
 ~~~mermaid
 flowchart LR
@@ -439,11 +439,11 @@ flowchart LR
     A -->|"Status query / callback"| B
 ~~~
 
-HTTP 202 chỉ xác nhận tiếp nhận; caller cần status endpoint/callback để nhận kết quả cuối.
+HTTP 202 confirms receipt only; callers need a status endpoint or callback to receive the final result.
 
-## 14. Business confirmation cho asynchronous SOAP
+## 14. Business Confirmation for Asynchronous SOAP
 
-Contract nên tách acceptance response khỏi completion notification.
+The contract should separate acceptance responses from completion notifications.
 
 ~~~xml
 <ord:SubmitOrderResponse xmlns:ord="urn:example:orders:v1">
@@ -452,33 +452,33 @@ Contract nên tách acceptance response khỏi completion notification.
 </ord:SubmitOrderResponse>
 ~~~
 
-requestId cần duy nhất trong phạm vi contract; status query cần authorization và retention policy.
+`requestId` must be unique within contract scope; status queries require authorization and retention policies.
 
-### 14.1. Các pattern trả kết quả
+### 14.1. Result-Delivery Patterns
 
-| Pattern | Mô tả | Trade-off |
+| Pattern | Description | Trade-off |
 |---|---|---|
-| Status polling | Client hỏi theo request ID | Dễ triển khai, tạo polling load |
-| SOAP callback | Service gọi endpoint client | Cần listener, security, correlation, retries |
-| Completion event | Publish JMS/event | Decoupled, cần Inbox/dedup |
-| Long polling | Giữ request chờ | Connection/thread/timeouts |
-| Synchronous response | Chờ business hoàn tất | Phù hợp operation ngắn |
+| Status polling | Client polls by request ID | Easy to build, adds polling load |
+| SOAP callback | Service calls client endpoint | Needs listener, security, correlation, retries |
+| Completion event | Publish JMS/event | Decoupled, needs Inbox/dedup |
+| Long polling | Holds request waiting | Connection/thread/timeout pressure |
+| Synchronous response | Waits for business completion | Suits short operations |
 
-### 14.2. Business states
+### 14.2. Business States
 
-- RECEIVED: application nhận request.
-- ACCEPTED: validate/authorize và persist xong.
-- QUEUED: event đã publish theo policy.
-- PROCESSING: worker đang xử lý.
-- COMPLETED: business outcome commit và được ghi nhận.
-- REJECTED/FAILED: kết thúc thất bại.
-- UNKNOWN: chưa xác định outcome, cần reconciliation.
+- `RECEIVED`: application received the request.
+- `ACCEPTED`: validated/authorized and persisted.
+- `QUEUED`: event published per policy.
+- `PROCESSING`: worker is executing.
+- `COMPLETED`: business outcome committed and recorded.
+- `REJECTED`/`FAILED`: terminal failure.
+- `UNKNOWN`: outcome undetermined, requires reconciliation.
 
-Giữ correlation ID qua SOAP ingress, DB, Outbox, JMS properties/payload, partner SOAP call và completion event. Không dùng JMSMessageID làm correlation nghiệp vụ duy nhất.
+Propagate correlation IDs across SOAP ingress, DB, Outbox, JMS properties/payloads, partner SOAP calls, and completion events. Never use `JMSMessageID` as the sole business correlation.
 
-## 15. Saga và compensating transaction
+## 15. Sagas and Compensating Transactions
 
-Khi workflow gồm nhiều service độc lập, local transactions không thể rollback toàn hệ thống. **Saga** chia workflow thành local transactions và compensation actions:
+When a workflow spans multiple independent services, local transactions cannot roll back the entire system. A **Saga** breaks the workflow into local transactions and compensating actions:
 
 ~~~mermaid
 flowchart TD
@@ -492,15 +492,15 @@ flowchart TD
     G --> H["Mark order failed"]
 ~~~
 
-Saga không phải DB rollback toàn cục. Compensation là business action mới (refund/release/cancel) và chính nó cũng có thể fail/retry.
+A Saga is not a global DB rollback. Compensation is a new business action (refund/release/cancel) that can itself fail and require retries.
 
-Nếu A không biết B đã charge hay chưa, không tự động charge lại hoặc refund trước khi reconcile. Query partner theo idempotency key/reference.
+If A does not know whether B charged payment, never automatically re-charge or refund before reconciling. Query the partner using the idempotency key/reference.
 
-Saga phù hợp workflow qua SOAP services không tham gia transaction chung hoặc chấp nhận intermediate states. XA phù hợp hơn cho enlisted resources có coordinator/recovery.
+Sagas suit workflows across SOAP services that do not share transactions or can tolerate intermediate states. XA suits enlisted resources with a coordinator and recovery logs.
 
-## 16. Ordering, duplicate và concurrency
+## 16. Ordering, Duplicates, and Concurrency
 
-Ordering phụ thuộc broker, grouping, consumer concurrency và redelivery. Nếu events cùng aggregate phải theo thứ tự, route/group theo aggregate key nếu provider hỗ trợ hoặc serialize xử lý theo key.
+Ordering depends on the broker, grouping, consumer concurrency, and redelivery. If events for the same aggregate must stay ordered, route/group by aggregate key if supported by the provider or serialize processing by key.
 
 ~~~json
 {
@@ -511,15 +511,15 @@ Ordering phụ thuộc broker, grouping, consumer concurrency và redelivery. N�
 }
 ~~~
 
-Consumer kiểm tra aggregate version để phát hiện gap/out-of-order. JSON trên là payload event minh họa, không phải SOAP Envelope.
+Consumers check `aggregateVersion` to detect gaps or out-of-order arrivals. The JSON above is an illustrative event payload, not a SOAP Envelope.
 
-Unique inbox constraints, optimistic locking và idempotent commands giúp xử lý duplicate/concurrency. Không chỉ giữ trạng thái dedup trong memory vì restart sẽ làm mất.
+Unique inbox constraints, optimistic locking, and idempotent commands handle duplicates and concurrency. Never store deduplication state solely in memory since restarts wipe it.
 
-## 17. Spring-WS và Spring JMS: ranh giới thành phần
+## 17. Spring-WS and Spring JMS: Component Boundaries
 
-Một ứng dụng có thể gồm MessageDispatcherServlet/@Endpoint nhận SOAP, WebServiceTemplate gọi partner SOAP, JmsTemplate publish, @JmsListener consume, DB/JMS/JTA transaction managers, Outbox relay, Inbox repository và status/callback endpoints.
+An application may combine `MessageDispatcherServlet`/`@Endpoint` for inbound SOAP, `WebServiceTemplate` for outbound partner SOAP, `JmsTemplate` for publishing, `@JmsListener` for consuming, DB/JMS/JTA transaction managers, Outbox relays, Inbox repositories, and status/callback endpoints.
 
-### 17.1. Listener factory với local JMS manager
+### 17.1. Listener Factory with Local JMS Manager
 
 ~~~java
 @Bean
@@ -538,9 +538,9 @@ public DefaultJmsListenerContainerFactory ordersListenerFactory(
 }
 ~~~
 
-Đây là cấu hình minh họa local JMS transaction. Provider/version có thể cần acknowledgement/session/exception settings cụ thể. Nó chưa làm DB transaction atomic với JMS.
+This illustrates local JMS transaction configuration. Specific providers/versions may need tailored acknowledgement/session/exception settings. It does not make DB transactions atomic with JMS.
 
-### 17.2. Listener method
+### 17.2. Listener Method
 
 ~~~java
 @JmsListener(
@@ -552,9 +552,9 @@ public void receive(OrderSubmitted event) {
 }
 ~~~
 
-Với container-managed transacted session, exception propagation quyết định commit/rollback. Không gọi acknowledge hoặc tự commit session nếu container quản lý session.
+With a container-managed transacted session, exception propagation drives commit/rollback. Never call `acknowledge` or manually commit the session when the container owns the session.
 
-### 17.3. SOAP endpoint trả trạng thái đã persist
+### 17.3. SOAP Endpoint Returning Persisted Status
 
 ~~~java
 @Endpoint
@@ -578,31 +578,31 @@ public class SubmitOrderEndpoint {
 }
 ~~~
 
-service.accept() nên validate, authorize, lưu business state và outbox trong DB transaction. Relay publish sau commit. Response nói ACCEPTED/request ID, không nói COMPLETED khi worker chưa xong.
+`service.accept()` should validate, authorize, persist business state and outbox in a DB transaction. The relay publishes after commit. The response returns `ACCEPTED`/request ID, never `COMPLETED` while the worker has not finished.
 
-## 18. SOAP Fault và lỗi bất đồng bộ
+## 18. SOAP Faults and Asynchronous Errors
 
-Lỗi trước acceptance có thể trả SOAP Fault đồng bộ: XML/XSD invalid, WS-Security failure, authorization denied, request ID conflict hoặc DB không persist được.
+Pre-acceptance errors can return synchronous SOAP Faults: invalid XML/XSD, WS-Security failure, authorization denial, request ID conflict, or DB persistence failure.
 
-Sau acceptance, business failure thường không thể trả bằng HTTP response ban đầu vì response đã kết thúc. Cần status update, callback Fault/event hoặc status query.
+Post-acceptance, business failures usually cannot return on the original HTTP response because it already closed. Use status updates, Fault/event callbacks, or status queries.
 
-Callback SOAP phải được bảo vệ bằng TLS/WS-Security theo policy, xác minh signer, Action, QName, correlation và idempotency. Callback gửi lại phải an toàn; HTTP callback ACK không thay business completion record.
+SOAP callbacks must be secured with TLS/WS-Security per policy, verifying signer, `Action`, QName, correlation, and idempotency. Resent callbacks must be safe; an HTTP callback ACK does not replace a business completion record.
 
-## 19. Monitoring và vận hành
+## 19. Monitoring and Operations
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Queue depth/oldest message age | Backlog và độ trễ |
-| Consumer delivery/ACK rate | Throughput |
-| Redelivery count | Mức retry/lỗi |
-| DLQ count | Messages không xử lý bình thường |
-| Outbox pending age | Event chờ publish |
-| Inbox duplicate count | Tần suất duplicate |
-| Business completion latency | Acceptance đến kết quả |
-| UNKNOWN/reconciliation count | Outcome chưa xác định |
-| Partner SOAP timeout/Fault | Tình trạng partner |
+| Queue depth / oldest message age | Backlog and lag |
+| Consumer delivery / ACK rate | Throughput |
+| Redelivery count | Retry/error level |
+| DLQ count | Messages failing normal processing |
+| Outbox pending age | Events awaiting publish |
+| Inbox duplicate count | Duplicate frequency |
+| Business completion latency | Acceptance to final result |
+| UNKNOWN / reconciliation count | Undetermined outcomes |
+| Partner SOAP timeout / Fault | Partner health |
 
-Tách transport success khỏi business success:
+Separate transport success from business success:
 
 ~~~text
 jms_publish_result = accepted
@@ -610,55 +610,55 @@ jms_consumer_result = acknowledged
 business_operation_state = processing
 ~~~
 
-Giữ correlation ID end-to-end và propagate trace context theo policy. Không log raw SOAP/JMS payload, WS-Security tokens, credentials hoặc dữ liệu cá nhân.
+Preserve correlation IDs end-to-end and propagate trace contexts per policy. Never log raw SOAP/JMS payloads, WS-Security tokens, credentials, or personal data.
 
-## 20. Kiểm thử transaction boundaries và crash windows
+## 20. Testing Transaction Boundaries and Crash Windows
 
-Integration tests nên dùng broker/DB thật hoặc Testcontainers/provider phù hợp. Các ca:
+Integration tests should use a real broker/DB or appropriate Testcontainers/providers. Cases:
 
-1. Listener xử lý thành công, DB và JMS commit.
-2. DB fail trước commit → JMS rollback/redelivery theo policy.
-3. DB commit thành công nhưng JMS commit fail → Inbox nhận diện duplicate.
-4. Relay publish thành công nhưng crash trước mark-published → duplicate không lặp side effect.
-5. Broker unavailable → relay retry.
-6. Partner commit nhưng SOAP response timeout → UNKNOWN/reconciliation, không charge lại mù.
-7. Consumer crash sau DB commit trước ACK → redelivery idempotent.
-8. Poison message vượt retry limit → DLQ/alert.
-9. Duplicate event ID → không áp business effect lần hai.
-10. Cùng business idempotency key nhưng JMS ID khác → không chạy command lần hai.
-11. Event sai thứ tự → version/gap policy phát hiện.
-12. Callback/completion event gửi hai lần → Inbox xử lý.
-13. XA coordinator restart với prepared transaction → recovery đúng.
-14. SOAP Fault trước acceptance khác async failure sau acceptance.
-15. Status API trả đúng state sau restart/reconciliation.
+1. Listener succeeds; DB and JMS commit.
+2. DB fails before commit → JMS rolls back/redelivers per policy.
+3. DB commits, JMS commit fails → Inbox catches duplicate.
+4. Relay publishes successfully, crashes before marking published → duplicate causes no repeat side effect.
+5. Broker unavailable → relay retries.
+6. Partner commits, SOAP response times out → `UNKNOWN`/reconciliation, no blind re-charge.
+7. Consumer crashes after DB commit before ACK → idempotent redelivery.
+8. Poison message exceeds retry limit → DLQ/alert.
+9. Duplicate event ID → no second business effect applied.
+10. Same business idempotency key with different JMS ID → command does not run twice.
+11. Out-of-order event → version/gap policy detects it.
+12. Callback/completion event delivered twice → Inbox handles it.
+13. XA coordinator restarts with prepared transaction → proper recovery.
+14. Pre-acceptance SOAP Fault differs from post-acceptance async failure.
+15. Status API returns accurate state after restart/reconciliation.
 
-### 20.1. DB failure test
+### 20.1. DB Failure Test
 
-Assert DB/Inbox rows rollback, JMS receive transaction rollback nếu transacted, message được redeliver theo broker policy và không có side effect ngoài transaction.
+Assert DB/Inbox rows roll back, the JMS receive transaction rolls back if transacted, the message redelivers per broker policy, and no side effects leak outside the transaction.
 
-### 20.2. DB commit nhưng ACK thất bại
+### 20.2. DB Commit with Failed ACK
 
-Redelivery không được tạo side effect lần hai. Kiểm unique constraint, Inbox và business state cuối.
+Redelivery must not create a second side effect. Verify unique constraints, Inbox entries, and final business state.
 
-### 20.3. Partner timeout sau commit
+### 20.3. Partner Timeout After Commit
 
-Fake partner commit side effect nhưng không trả response. Consumer giữ UNKNOWN/reconciliation, query bằng idempotency key và không gửi command tạo side effect lần hai.
+A fake partner commits the side effect without returning a response. The consumer holds `UNKNOWN`/reconciliation, queries by idempotency key, and never sends a second side-effecting command.
 
-## 21. Chọn transaction pattern
+## 21. Choosing a Transaction Pattern
 
-| Pattern | Atomicity | Duplicate/loss handling | Khi phù hợp |
+| Pattern | Atomicity | Duplicate/loss handling | When appropriate |
 |---|---|---|---|
-| Local JMS transaction | JMS session resources | Redelivery theo broker | JMS send/receive |
-| Local DB transaction | DB resources | Không tự phối hợp broker | Persist business state |
-| XA/JTA | XA resources được enlist | Coordinator/recovery; vẫn cần business idempotency | Atomicity DB + JMS |
-| Outbox + relay | Business state + publish intent atomic trong DB | Relay có thể duplicate | Async integration |
-| Inbox + idempotent consumer | Inbox identity + DB effect atomic trong DB | JMS ACK riêng theo wiring | At-least-once consumers |
-| Saga | Không atomic toàn workflow; compensation | Retry/reconciliation từng bước | Nhiều remote services |
-| Synchronous SOAP | Request/response trong timeout window | Timeout ambiguity | Operation ngắn |
+| Local JMS transaction | JMS session resources | Redelivery per broker | JMS send/receive |
+| Local DB transaction | DB resources | Does not coordinate broker | Persisting business state |
+| XA/JTA | Enlisted XA resources | Coordinator/recovery; still needs business idempotency | DB + JMS atomicity |
+| Outbox + relay | Business state + publish intent atomic in DB | Relay may duplicate | Async integration |
+| Inbox + idempotent consumer | Inbox identity + DB effect atomic in DB | Separate JMS ACK per wiring | At-least-once consumers |
+| Saga | Not globally atomic; uses compensation | Step-by-step retry/reconciliation | Multiple remote services |
+| Synchronous SOAP | Request/response within timeout window | Timeout ambiguity | Short operations |
 
-Chọn theo consistency, throughput, partner capability, failure handling và vận hành.
+Choose based on consistency, throughput, partner capabilities, failure handling, and operational complexity.
 
-## 22. Bài thực hành: SubmitOrder qua SOAP, JMS và partner SOAP
+## 22. Practice Lab: `SubmitOrder` Across SOAP, JMS, and Partner SOAP
 
 ~~~text
 SOAP client
@@ -672,82 +672,81 @@ SOAP client
   -> Completion event/status
 ~~~
 
-### Nhiệm vụ
+### Tasks
 
-1. Thiết kế XSD/WSDL cho SubmitOrder request và acceptance response.
-2. Acceptance response có request ID và status ACCEPTED.
-3. Tạo Order và Outbox event trong cùng DB transaction.
-4. Relay publish JMS event có stable event ID/correlation ID.
-5. Cấu hình listener container và transaction semantics rõ ràng.
-6. Tạo Inbox table với unique constraint theo event ID.
-7. Xây consumer idempotent.
-8. Gọi partner SOAP bằng WebServiceTemplate và idempotency key nếu partner hỗ trợ.
-9. Phân biệt timeout, business rejection và completion.
-10. Cung cấp status endpoint hoặc SOAP query operation.
-11. Cấu hình retry/backoff/DLQ theo failure categories.
-12. Mô phỏng crash tại các commit boundaries.
-13. Test duplicate JMS message và duplicate business command.
-14. Test partner commit nhưng response bị mất.
-15. Test compensation khi một bước workflow thất bại.
-16. Theo dõi queue age, outbox pending, redelivery, DLQ và completion latency.
-17. Ghi API/event nào xác nhận accepted và API/event nào xác nhận completed.
+1. Design XSD/WSDL for the `SubmitOrder` request and acceptance response.
+2. Acceptance response includes a request ID and status `ACCEPTED`.
+3. Create the `Order` and `Outbox` event in the same DB transaction.
+4. Have the relay publish a JMS event with a stable event ID/correlation ID.
+5. Configure the listener container and explicit transaction semantics.
+6. Create an `Inbox` table with a unique constraint on event ID.
+7. Build an idempotent consumer.
+8. Call the partner SOAP service via `WebServiceTemplate` with an idempotency key if supported.
+9. Distinguish timeouts, business rejections, and completions.
+10. Expose a status endpoint or SOAP query operation.
+11. Configure retry/backoff/DLQ per failure category.
+12. Simulate crashes at commit boundaries.
+13. Test duplicate JMS messages and duplicate business commands.
+14. Test partner commit with lost response.
+15. Test compensation when a workflow step fails.
+16. Monitor queue age, pending outbox rows, redeliveries, DLQ depth, and completion latency.
+17. Document which API/event confirms `accepted` and which confirms `completed`.
 
-**Tiêu chí đạt:** JMS ACK không bị hiểu là business completion; producer không mất command khi DB commit; duplicate không lặp side effect; remote timeout được reconcile; transaction boundaries quan sát được.
+**Acceptance criteria:** JMS ACK is never mistaken for business completion; producers never lose commands upon DB commit; duplicates never repeat side effects; remote timeouts reconcile properly; transaction boundaries are observable.
 
-### 22.1. Câu hỏi tình huống
+### 22.1. Scenario Questions
 
-**A:** Listener ghi DB thành công nhưng process chết trước JMS commit. Message được redeliver. Inbox làm gì để không cập nhật nghiệp vụ lần hai?
+**A:** A listener writes to the DB successfully, then the process dies before JMS commit. The message redelivers. What does the Inbox do to avoid updating business state twice?
 
-**B:** A commit Outbox và trả ACCEPTED. Worker gọi B; B commit payment nhưng response timeout. A nên làm gì trước retry?
+**B:** A commits Outbox and returns `ACCEPTED`. A worker calls B; B commits payment, but the response times out. What must A do before retrying?
 
-**C:** JTA transaction DB/JMS commit thành công nhưng downstream SOAP partner chưa xử lý event. Vì sao chưa thể tuyên bố business operation completed?
+**C:** A JTA DB/JMS transaction commits successfully, yet the downstream SOAP partner has not processed the event. Why can the business operation not be declared completed yet?
 
-## 23. Checklist trước khi triển khai
+## 23. Pre-Deployment Checklist
 
-- [ ] Định nghĩa riêng JMS ACK, JMS commit, DB commit và business confirmation.
-- [ ] Chọn acknowledgement mode/session transaction phù hợp.
-- [ ] Xác định transaction manager của listener container.
-- [ ] Không giả định @Transactional bao trùm DB, JMS và remote SOAP.
-- [ ] Tài liệu hóa local boundaries và crash windows.
-- [ ] Chỉ dùng XA khi resources hỗ trợ/enlist và có recovery plan.
-- [ ] Outbox lưu business state và publish intent trong cùng DB transaction.
-- [ ] Inbox có unique constraint và consumer idempotent.
-- [ ] Có stable event ID, correlation ID và business idempotency key.
-- [ ] Retry có backoff/jitter, max attempts và phân loại lỗi.
-- [ ] Có DLQ, alert, audit và replay process.
-- [ ] Không retry side-effecting SOAP call mù quáng sau timeout.
-- [ ] Có UNKNOWN/reconciliation và status query/callback.
-- [ ] SOAP acceptance không tuyên bố completed sớm.
-- [ ] Event schema/WSDL contracts có versioning.
-- [ ] Callback/TLS/WS-Security được xác thực.
-- [ ] Có integration tests cho DB failure, JMS rollback, duplicate và crash windows.
-- [ ] Test partner commit nhưng response mất và compensation failure.
-- [ ] Monitoring tách transport metrics khỏi business completion.
-- [ ] Logs không chứa secrets/raw payload nhạy cảm.
+- [ ] Define JMS ACK, JMS commit, DB commit, and business confirmation separately.
+- [ ] Pick appropriate acknowledgement modes/session transactions.
+- [ ] Identify the listener container's transaction manager.
+- [ ] Never assume `@Transactional` covers DB, JMS, and remote SOAP.
+- [ ] Document local boundaries and crash windows.
+- [ ] Use XA only when resources support enlistment and a recovery plan exists.
+- [ ] Outbox persists business state and publish intent in the same DB transaction.
+- [ ] Inbox enforces a unique constraint and consumer is idempotent.
+- [ ] Use stable event IDs, correlation IDs, and business idempotency keys.
+- [ ] Retries have backoff/jitter, max attempts, and error classification.
+- [ ] DLQ, alerts, audits, and replay procedures exist.
+- [ ] Never blindly retry side-effecting SOAP calls after timeouts.
+- [ ] Support `UNKNOWN`/reconciliation and status queries/callbacks.
+- [ ] SOAP acceptance never reports `completed` prematurely.
+- [ ] Event schemas/WSDL contracts are versioned.
+- [ ] Callbacks/TLS/WS-Security are authenticated.
+- [ ] Integration tests cover DB failure, JMS rollback, duplicates, and crash windows.
+- [ ] Test partner commit with lost response and compensation failures.
+- [ ] Monitoring separates transport metrics from business completion.
+- [ ] Logs contain no secrets or sensitive raw payloads.
 
-## 24. Ghi nhớ
+## 24. Key Takeaways
 
-- **JMS ACK xác nhận message theo broker/session semantics**, không tự xác nhận DB commit hay nghiệp vụ từ xa.
-- **Local JMS transaction và local DB transaction độc lập** nếu không được phối hợp.
-- **XA/JTA chỉ điều phối resources được enlist**, không tự bao trùm HTTP SOAP partners.
-- **Remote SOAP side effect không thể rollback bằng local transaction**; timeout tạo outcome chưa chắc chắn.
-- **Outbox** làm business state và publish intent atomic trong DB; relay có thể gửi duplicate.
-- **Inbox/idempotency** ngăn duplicate delivery/command gây side effect lần hai.
-- **At-least-once + idempotent processing + reconciliation** thực tế hơn exactly-once toàn hệ thống.
-- **Retry/DLQ** cần backoff, alert và replay có audit.
-- **HTTP 202/SOAP Accepted** là acceptance; business completion cần state/event/callback.
-- **Saga/compensation** xử lý workflow nhiều services; compensation là business action mới, không phải rollback toàn cục.
+- **JMS ACK confirms a message under broker/session semantics**, not DB commits or remote business completion.
+- **Local JMS transactions and local DB transactions are independent** unless coordinated.
+- **XA/JTA coordinates only enlisted resources**, never remote HTTP SOAP partners automatically.
+- **Remote SOAP side effects cannot be rolled back by local transactions**; timeouts yield uncertain outcomes.
+- **Outbox** makes business state and publish intent atomic in the DB; the relay may still send duplicates.
+- **Inbox/idempotency** prevents duplicate deliveries/commands from repeating side effects.
+- **At-least-once + idempotent processing + reconciliation** is more realistic than system-wide exactly-once.
+- **Retry/DLQ** requires backoff, alerting, and audited replays.
+- **HTTP 202 / SOAP Accepted** means acceptance; business completion requires state/events/callbacks.
+- **Saga/compensation** handles multi-service workflows; compensation is a new business action, not a global rollback.
 
-**Câu hỏi tự kiểm tra:** Spring-WS endpoint ghi Order và Outbox trong DB transaction rồi trả SOAP ACCEPTED. Relay gửi JMS event; consumer gọi partner SOAP ChargePayment. Partner đã charge và commit nhưng response timeout. Consumer rollback JMS session khiến event redeliver. Hãy giải thích vì sao JMS rollback không rollback charge của partner, thiết kế idempotency/reconciliation tránh charge lần hai, phân biệt ACK/DB commit/business completed và nêu vai trò Outbox/Inbox hoặc Saga.
+**Self-check question:** A Spring-WS endpoint writes `Order` and `Outbox` in a DB transaction and returns SOAP `ACCEPTED`. A relay sends a JMS event; a consumer calls partner SOAP `ChargePayment`. The partner charges and commits, but the response times out. The consumer rolls back the JMS session, causing the event to redeliver. Explain why the JMS rollback does not roll back the partner's charge, design idempotency/reconciliation to avoid charging twice, distinguish ACK / DB commit / business completion, and explain the role of Outbox/Inbox or Saga.
 
-## 25. Tài liệu tham khảo để đối chiếu
+## 25. References for Cross-Checking
 
-- Jakarta Messaging API/specification: acknowledgement modes, transacted sessions và delivery semantics.
-- Spring Framework reference: transaction management và transaction manager selection.
-- Spring Framework reference: JMS listener containers, JmsTemplate và listener transaction behavior.
-- Spring Boot reference: JMS auto-configuration và listener factory.
-- Spring Web Services reference: WebServiceTemplate, SOAP transports và interceptors.
-- Broker/database provider documentation: XA support, JTA enlistment, redelivery, DLQ và recovery.
+- Jakarta Messaging API/specification: acknowledgement modes, transacted sessions, and delivery semantics.
+- Spring Framework reference: transaction management and transaction manager selection.
+- Spring Framework reference: JMS listener containers, `JmsTemplate`, and listener transaction behavior.
+- Spring Boot reference: JMS auto-configuration and listener factories.
+- Spring Web Services reference: `WebServiceTemplate`, SOAP transports, and interceptors.
+- Broker/database provider documentation: XA support, JTA enlistment, redelivery, DLQ, and recovery.
 
-Defaults/property names có thể thay đổi giữa Spring, Jakarta Messaging provider và broker versions. Đối chiếu dependency đã pin và chạy integration tests trên broker/database thực tế; không suy behavior production chỉ từ in-memory mock.
-
+Defaults and property names can change across Spring, Jakarta Messaging provider, and broker versions. Cross-check pinned dependencies and run integration tests against real brokers and databases; never infer production behavior solely from in-memory mocks.

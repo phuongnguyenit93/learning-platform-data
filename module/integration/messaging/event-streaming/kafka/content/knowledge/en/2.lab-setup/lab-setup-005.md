@@ -1,109 +1,109 @@
-# Cấu hình listeners, advertised.listeners và kết nối trong Docker
+# Configuring `listeners`, `advertised.listeners`, and Docker Connectivity
 
-## Môi trường thực hành
+## Practice Environment
 
-Kafka có thể chạy ổn định trong Docker nhưng ứng dụng vẫn không kết nối được nếu broker quảng bá địa chỉ không thể truy cập từ mạng của ứng dụng. Tình huống thường gặp là broker khởi động thành công, client kết nối được đến địa chỉ bootstrap, sau đó nhận metadata chứa `localhost:9092` hoặc tên container không phân giải được và liên tục timeout.
+Kafka can run stably inside Docker while applications still fail to connect if the broker advertises an address unreachable from the application's network. A common scenario is that the broker starts successfully, the client connects to the bootstrap address, then receives metadata containing `localhost:9092` or an unresolvable container name and repeatedly times out.
 
-Bài thực hành này tập trung vào cách Kafka mở cổng nhận kết nối, cách broker công bố địa chỉ cho client và cách chọn địa chỉ đúng khi ứng dụng chạy trên máy host hoặc trong Docker Compose. Ví dụ sử dụng một broker Kafka chạy KRaft để cấu hình gọn và dễ thử nghiệm. Các nguyên tắc về listener cũng áp dụng cho cụm nhiều broker.
+This lab focuses on how Kafka opens ports to accept connections, how the broker publishes addresses to clients, and how to pick the right address when applications run on the host machine or inside Docker Compose. The example uses a single Kafka broker running KRaft so the configuration stays concise and easy to test. The same listener principles also apply to multi-broker clusters.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt `listeners`, `advertised.listeners` và `bootstrap.servers`.
-- Giải thích vì sao địa chỉ `localhost` có ý nghĩa khác nhau giữa máy host và container.
-- Cấu hình listener nội bộ, listener bên ngoài và listener controller cho Kafka KRaft.
-- Kết nối ứng dụng Spring Kafka theo đúng mạng đang chạy.
-- Kiểm tra metadata và xử lý các lỗi thường gặp khi Kafka chạy trong Docker.
+- Distinguish `listeners`, `advertised.listeners`, and `bootstrap.servers`.
+- Explain why `localhost` has different meanings between the host machine and containers.
+- Configure internal, external, and controller listeners for Kafka KRaft.
+- Connect Spring Kafka applications according to the network where they run.
+- Inspect metadata and troubleshoot common issues when running Kafka in Docker.
 
-## 1. Ba địa chỉ cần phân biệt
+## 1. Three Addresses to Distinguish
 
-Khi client kết nối Kafka, có ba cấu hình thường bị nhầm lẫn. Chúng có liên quan nhưng đảm nhiệm các vai trò khác nhau.
+When clients connect to Kafka, three settings are frequently confused. They are related, yet serve distinct responsibilities.
 
-### 1.1. `listeners`: địa chỉ Kafka bind để nhận kết nối
+### 1.1. `listeners`: Addresses Kafka Binds to Accept Connections
 
-`listeners` quy định các socket mà tiến trình broker mở bên trong môi trường đang chạy. Một listener có dạng:
+`listeners` specifies the sockets that the broker process opens inside its runtime environment. A listener has the format:
 
 ```text
-<TÊN_LISTENER>://<ĐỊA_CHỈ_BIND>:<CỔNG>
+<LISTENER_NAME>://<BIND_ADDRESS>:<PORT>
 ```
 
-Ví dụ:
+Example:
 
 ```properties
 listeners=INTERNAL://0.0.0.0:9092,EXTERNAL://0.0.0.0:29092,CONTROLLER://0.0.0.0:9093
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `INTERNAL` nhận kết nối ứng dụng trong Docker network tại cổng `9092`.
-- `EXTERNAL` nhận kết nối từ máy host qua cổng `29092`.
-- `CONTROLLER` phục vụ giao tiếp điều khiển của KRaft tại cổng `9093`.
-- `0.0.0.0` yêu cầu tiến trình bind trên tất cả interface mạng bên trong container.
+- `INTERNAL` accepts application connections within the Docker network on port `9092`.
+- `EXTERNAL` accepts connections from the host machine via port `29092`.
+- `CONTROLLER` serves KRaft control communication on port `9093`.
+- `0.0.0.0` instructs the process to bind on all network interfaces inside the container.
 
-Tên `INTERNAL`, `EXTERNAL` và `CONTROLLER` là tên listener do cấu hình đặt ra. Kafka ánh xạ từng tên sang giao thức bằng `listener.security.protocol.map`. Không dùng `0.0.0.0` làm địa chỉ client kết nối: đây là địa chỉ bind, không phải địa chỉ đích có thể quảng bá cho client.
+The names `INTERNAL`, `EXTERNAL`, and `CONTROLLER` are user-defined listener names. Kafka maps each name to a security protocol via `listener.security.protocol.map`. Never use `0.0.0.0` as the address clients connect to: it is a bind address, not a target address that can be advertised to clients.
 
-### 1.2. `advertised.listeners`: địa chỉ Kafka công bố cho client
+### 1.2. `advertised.listeners`: Addresses Kafka Publishes to Clients
 
-Sau khi client kết nối đến một broker, Kafka trả metadata mô tả các broker và endpoint mà client cần sử dụng. `advertised.listeners` quy định các địa chỉ được công bố trong metadata đó.
+After a client connects to a broker, Kafka returns metadata describing the brokers and endpoints the client needs to use. `advertised.listeners` specifies the addresses published in that metadata.
 
-Ví dụ:
+Example:
 
 ```properties
 advertised.listeners=INTERNAL://kafka:9092,EXTERNAL://localhost:29092
 ```
 
-Địa chỉ `kafka:9092` có thể được container khác trong cùng Docker network phân giải qua DNS của Docker. Địa chỉ `localhost:29092` dành cho ứng dụng chạy trực tiếp trên máy host.
+The address `kafka:9092` can be resolved by other containers on the same Docker network via Docker DNS. The address `localhost:29092` is intended for applications running directly on the host machine.
 
-Đây là điểm quan trọng nhất khi cấu hình Kafka trong Docker: địa chỉ bootstrap chỉ giúp client bắt đầu phiên kết nối. Sau đó client dùng metadata do broker trả về để giao tiếp với broker. Nếu metadata chứa địa chỉ không thể truy cập từ mạng của client, client vẫn có thể báo lỗi dù bước kết nối bootstrap ban đầu thành công.
+This is the most important point when configuring Kafka in Docker: the bootstrap address only helps the client initiate the connection session. Afterwards, the client uses the metadata returned by the broker to communicate with brokers. If the metadata contains an address unreachable from the client's network, the client can still fail even though the initial bootstrap connection succeeded.
 
-Không quảng bá `localhost` cho ứng dụng chạy ở container khác. Trong container ứng dụng, `localhost` trỏ về chính container ứng dụng, không trỏ về container Kafka. Tương tự, không quảng bá `kafka:9092` cho một ứng dụng chạy ngoài Docker nếu máy host không có DNS hoặc route để phân giải tên `kafka`.
+Do not advertise `localhost` to an application running in another container. Inside an application container, `localhost` points to the application container itself, not the Kafka container. Likewise, do not advertise `kafka:9092` to an application running outside Docker if the host machine has no DNS or route to resolve the name `kafka`.
 
-### 1.3. `bootstrap.servers`: địa chỉ khởi đầu của client
+### 1.3. `bootstrap.servers`: The Client's Starting Addresses
 
-`bootstrap.servers` là danh sách địa chỉ client dùng để bắt đầu kết nối và lấy metadata. Client không cần liệt kê mọi broker ở đây; Kafka sẽ cung cấp metadata để client tìm broker cần thiết.
+`bootstrap.servers` is the list of addresses a client uses to initiate a connection and fetch metadata. The client does not need to list every broker here; Kafka provides metadata so the client can locate the necessary brokers.
 
-Ví dụ cấu hình theo vị trí của ứng dụng:
+Example configurations by application location:
 
-| Vị trí ứng dụng | `bootstrap.servers` phù hợp | Lý do |
+| Application Location | Appropriate `bootstrap.servers` | Reason |
 |---|---|---|
-| Chạy trực tiếp trên máy host | `localhost:29092` | Đi qua cổng EXTERNAL đã publish từ Docker |
-| Chạy trong cùng Docker Compose network | `kafka:9092` | Dùng DNS service name và cổng INTERNAL |
-| Chạy trên máy khác trong mạng | `kafka-dev.example.local:29092` | Dùng hostname/IP mà máy client thực sự truy cập được; broker cũng phải quảng bá endpoint này |
+| Directly on the host machine | `localhost:29092` | Goes through the EXTERNAL port published from Docker |
+| Inside the same Docker Compose network | `kafka:9092` | Uses Docker DNS service name and INTERNAL port |
+| On another machine on the network | `kafka-dev.example.local:29092` | Uses a hostname/IP the client machine can reach; the broker must also advertise this endpoint |
 
-`bootstrap.servers` và `advertised.listeners` phải nhất quán với đường mạng mà client sử dụng. Chỉ thay địa chỉ bootstrap mà không sửa địa chỉ được quảng bá thường không giải quyết được lỗi metadata.
+`bootstrap.servers` and `advertised.listeners` must align with the network path the client uses. Changing only the bootstrap address without fixing the advertised address usually does not resolve metadata errors.
 
-## 2. Mô hình mạng khi Kafka chạy trong Docker
+## 2. Network Model When Kafka Runs in Docker
 
-Docker Compose tạo một network riêng cho các service. Các container trong cùng network có thể gọi nhau bằng tên service và cổng bên trong container. Máy host truy cập container thông qua cổng được publish.
+Docker Compose creates a dedicated network for services. Containers on the same network can call each other using service names and container ports. The host machine accesses containers through published ports.
 
 ```mermaid
 flowchart LR
-    subgraph HOST[Máy host]
-        APPH[Ứng dụng Spring Boot trên host]
-        PORT[Cổng host 29092]
+    subgraph HOST[Host machine]
+        APPH[Spring Boot app on host]
+        PORT[Host port 29092]
         APPH -->|localhost:29092| PORT
     end
 
     subgraph NET[Docker Compose network]
-        APPC[Ứng dụng trong container]
+        APPC[App in container]
         KAFKA[Kafka broker]
         APPC -->|kafka:9092| KAFKA
         PORT -->|container port 29092| KAFKA
     end
 
-    KAFKA -->|metadata INTERNAL: kafka:9092| APPC
-    KAFKA -->|metadata EXTERNAL: localhost:29092| APPH
+    KAFKA -->|INTERNAL metadata: kafka:9092| APPC
+    KAFKA -->|EXTERNAL metadata: localhost:29092| APPH
 ```
 
-Trong mô hình này, hai nhóm client dùng hai listener khác nhau:
+In this model, two client groups use two different listeners:
 
-- Client trong Compose dùng `INTERNAL`, kết nối đến `kafka:9092`.
-- Client trên host dùng `EXTERNAL`, kết nối đến `localhost:29092`.
+- Clients inside Compose use `INTERNAL`, connecting to `kafka:9092`.
+- Clients on the host use `EXTERNAL`, connecting to `localhost:29092`.
 
-Docker publish cổng theo cú pháp `HOST_PORT:CONTAINER_PORT`. Vì vậy `29092:29092` chuyển kết nối đến cổng `29092` bên trong container Kafka. Việc publish cổng không tự thay đổi `advertised.listeners`; hai phần này phải được cấu hình đồng bộ.
+Docker publishes ports using `HOST_PORT:CONTAINER_PORT` syntax. Thus `29092:29092` forwards connections to port `29092` inside the Kafka container. Publishing a port does not automatically change `advertised.listeners`; both settings must be configured in sync.
 
-## 3. Tạo Kafka KRaft bằng Docker Compose
+## 3. Creating Kafka KRaft with Docker Compose
 
-Tạo file `compose.yaml` trong thư mục thực hành:
+Create `compose.yaml` in the practice directory:
 
 ```yaml
 services:
@@ -114,12 +114,12 @@ services:
     ports:
       - "29092:29092"
     environment:
-      # Một node đảm nhiệm cả broker và controller cho môi trường lab.
+      # One node serves both broker and controller roles for the lab environment.
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
 
-      # INTERNAL dành cho container; EXTERNAL dành cho máy host.
-      # CONTROLLER chỉ dùng cho quorum KRaft.
+      # INTERNAL is for containers; EXTERNAL is for the host machine.
+      # CONTROLLER is used only for the KRaft quorum.
       KAFKA_LISTENERS: INTERNAL://0.0.0.0:9092,EXTERNAL://0.0.0.0:29092,CONTROLLER://0.0.0.0:9093
       KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:29092
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
@@ -128,7 +128,7 @@ services:
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
 
-      # Các replication factor bằng 1 phù hợp với cụm lab chỉ có một broker.
+      # Replication factors of 1 suit a lab cluster with a single broker.
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
@@ -136,7 +136,7 @@ services:
       KAFKA_NUM_PARTITIONS: 3
 ```
 
-Khởi động broker:
+Start the broker:
 
 ```bash
 docker compose up -d
@@ -144,39 +144,39 @@ docker compose ps
 docker compose logs -f kafka
 ```
 
-Đợi log cho biết broker đã khởi động và sẵn sàng nhận kết nối. Có thể xem cấu hình Compose sau khi Docker nội suy biến bằng lệnh:
+Wait until the logs indicate the broker has started and is ready to accept connections. You can view the Compose configuration after Docker variable interpolation with:
 
 ```bash
 docker compose config
 ```
 
-### 3.1. Đọc các cấu hình quan trọng
+### 3.1. Reading Key Settings
 
-| Cấu hình | Ý nghĩa trong bài lab |
+| Configuration | Meaning in Lab |
 |---|---|
-| `KAFKA_LISTENERS` | Mở ba listener tại các cổng `9092`, `29092` và `9093` bên trong container |
-| `KAFKA_ADVERTISED_LISTENERS` | Công bố `kafka:9092` cho container và `localhost:29092` cho host |
-| `KAFKA_LISTENER_SECURITY_PROTOCOL_MAP` | Ánh xạ ba tên listener sang `PLAINTEXT` |
-| `KAFKA_INTER_BROKER_LISTENER_NAME` | Chọn listener `INTERNAL` cho giao tiếp broker-to-broker |
-| `KAFKA_CONTROLLER_LISTENER_NAMES` | Chỉ định listener `CONTROLLER` cho KRaft |
-| `KAFKA_CONTROLLER_QUORUM_VOTERS` | Khai báo node controller có ID `1` tại `kafka:9093` |
-| `ports` | Publish listener EXTERNAL từ container ra máy host |
+| `KAFKA_LISTENERS` | Opens three listeners on ports `9092`, `29092`, and `9093` inside the container |
+| `KAFKA_ADVERTISED_LISTENERS` | Publishes `kafka:9092` for containers and `localhost:29092` for the host |
+| `KAFKA_LISTENER_SECURITY_PROTOCOL_MAP` | Maps all three listener names to `PLAINTEXT` |
+| `KAFKA_INTER_BROKER_LISTENER_NAME` | Selects the `INTERNAL` listener for broker-to-broker communication |
+| `KAFKA_CONTROLLER_LISTENER_NAMES` | Designates the `CONTROLLER` listener for KRaft |
+| `KAFKA_CONTROLLER_QUORUM_VOTERS` | Declares controller node ID `1` at `kafka:9093` |
+| `ports` | Publishes the EXTERNAL listener from the container to the host machine |
 
-`CONTROLLER` không nằm trong `advertised.listeners` vì đây là endpoint dành cho giao tiếp điều khiển của cụm. Client producer và consumer kết nối qua listener broker như `INTERNAL` hoặc `EXTERNAL`.
+`CONTROLLER` does not appear in `advertised.listeners` because it is an endpoint for cluster control communication. Producer and consumer clients connect via broker listeners such as `INTERNAL` or `EXTERNAL`.
 
-Ví dụ chỉ có một broker nên các replication factor của internal topic được đặt bằng `1`. Cấu hình này không đại diện cho mức chịu lỗi của môi trường production. Khi triển khai nhiều broker, cần điều chỉnh replication factor, `min.insync.replicas`, quorum controller và địa chỉ quảng bá cho từng broker theo topology thực tế.
+Because the example has only one broker, internal topic replication factors are set to `1`. This configuration does not represent production fault tolerance. When deploying multiple brokers, adjust replication factors, `min.insync.replicas`, the controller quorum, and advertised addresses for each broker according to the actual topology.
 
-### 3.2. Vì sao chỉ publish cổng 29092?
+### 3.2. Why Only Publish Port 29092?
 
-Ứng dụng khác trong Compose gọi trực tiếp `kafka:9092` qua Docker network, không cần đi vòng qua cổng host. Chỉ listener `EXTERNAL` cần được publish để máy host truy cập. Listener controller `9093` không cần mở ra máy host trong bài lab một node.
+Other applications in Compose call `kafka:9092` directly over the Docker network without routing through a host port. Only the `EXTERNAL` listener needs to be published for host-machine access. The controller listener `9093` does not need to be exposed to the host in a single-node lab.
 
-Nếu muốn ứng dụng trên host truy cập bằng cổng `9092`, có thể đổi đồng bộ cả ba phần: cổng bind EXTERNAL, cổng được quảng bá và mapping Docker. Không đổi riêng một phần vì client có thể kết nối đến cổng không tồn tại hoặc nhận metadata sai.
+If you want host applications to connect on port `9092`, change all three parts consistently: the EXTERNAL bind port, the advertised port, and the Docker port mapping. Do not change only one part, or clients may connect to a nonexistent port or receive mismatched metadata.
 
-## 4. Kết nối từ các vị trí khác nhau
+## 4. Connecting from Different Locations
 
-### 4.1. Ứng dụng chạy trên máy host
+### 4.1. Application Running on the Host Machine
 
-Ứng dụng chạy trực tiếp trên máy phát triển cần dùng listener EXTERNAL:
+An application running directly on the development machine must use the EXTERNAL listener:
 
 ```yaml
 spring:
@@ -184,17 +184,17 @@ spring:
     bootstrap-servers: localhost:29092
 ```
 
-Có thể đặt cấu hình tương đương bằng biến môi trường:
+The equivalent setting can be supplied via an environment variable:
 
 ```text
 SPRING_KAFKA_BOOTSTRAP_SERVERS=localhost:29092
 ```
 
-Ở đây, `localhost` là máy đang chạy Spring Boot. Kết nối đi qua cổng `29092` mà Compose publish đến container Kafka.
+Here, `localhost` is the machine running Spring Boot. Traffic goes through port `29092`, which Compose publishes to the Kafka container.
 
-### 4.2. Ứng dụng chạy trong cùng Docker Compose network
+### 4.2. Application Running on the Same Docker Compose Network
 
-Khi service Spring Boot cũng được khai báo trong cùng Compose project hoặc được gắn vào cùng Docker network, dùng tên service `kafka` và cổng nội bộ `9092`:
+When the Spring Boot service is also declared in the same Compose project or attached to the same Docker network, use the service name `kafka` and internal port `9092`:
 
 ```yaml
 spring:
@@ -202,13 +202,13 @@ spring:
     bootstrap-servers: kafka:9092
 ```
 
-Hoặc:
+Or:
 
 ```text
 SPRING_KAFKA_BOOTSTRAP_SERVERS=kafka:9092
 ```
 
-Ví dụ service ứng dụng trong Compose:
+Example application service in Compose:
 
 ```yaml
 services:
@@ -220,25 +220,25 @@ services:
       - kafka
 ```
 
-`depends_on` giúp Compose khởi chạy service Kafka trước service ứng dụng, nhưng không tự bảo đảm broker đã sẵn sàng nhận kết nối. Ứng dụng vẫn cần cơ chế retry kết nối khi khởi động; trong môi trường cần kiểm soát readiness chặt chẽ, hãy bổ sung healthcheck và điều kiện phụ thuộc phù hợp với phiên bản Docker Compose đang sử dụng.
+`depends_on` makes Compose start the Kafka service before the application service, but it does not guarantee the broker is ready to accept connections. Applications still need startup connection retry logic; in environments requiring strict readiness control, add a healthcheck and dependency conditions appropriate for your Docker Compose version.
 
-### 4.3. Ứng dụng chạy trên máy khác
+### 4.3. Application Running on Another Machine
 
-Nếu client nằm trên máy khác, `localhost` sẽ trỏ về máy client đó. Hãy chọn hostname hoặc IP của máy chạy Docker mà client có thể truy cập, ví dụ:
+If the client resides on another machine, `localhost` points to that client machine. Choose a hostname or IP of the Docker host reachable by the client, for example:
 
 ```properties
 advertised.listeners=INTERNAL://kafka:9092,EXTERNAL://kafka-dev.example.local:29092
 ```
 
-Đồng thời publish cổng `29092` trên máy Docker, cấu hình DNS hoặc hosts phù hợp, và cho phép lưu lượng qua firewall. Tên `kafka-dev.example.local` chỉ là ví dụ; phải thay bằng hostname/IP thực tế trong môi trường của bạn.
+Also publish port `29092` on the Docker host, configure DNS or hosts entries appropriately, and allow traffic through the firewall. The name `kafka-dev.example.local` is an example only; replace it with the actual hostname/IP in your environment.
 
-Nếu cùng một broker phục vụ nhiều mạng client, hãy xác định endpoint mà từng nhóm client có thể truy cập và cấu hình listener riêng tương ứng. Đừng quảng bá một hostname chỉ phân giải được trong Docker cho client bên ngoài Docker.
+If the same broker serves multiple client networks, identify the endpoint reachable by each client group and configure corresponding dedicated listeners. Never advertise a hostname that only resolves inside Docker to clients outside Docker.
 
-## 5. Kiểm thử kết nối và metadata
+## 5. Testing Connectivity and Metadata
 
-### 5.1. Kiểm tra listener bên trong Docker
+### 5.1. Testing the Listener Inside Docker
 
-Tạo topic bằng Kafka CLI chạy trong container:
+Create a topic using the Kafka CLI inside the container:
 
 ```bash
 docker compose exec kafka /opt/kafka/bin/kafka-topics.sh \
@@ -249,7 +249,7 @@ docker compose exec kafka /opt/kafka/bin/kafka-topics.sh \
   --replication-factor 1
 ```
 
-Liệt kê topic:
+List topics:
 
 ```bash
 docker compose exec kafka /opt/kafka/bin/kafka-topics.sh \
@@ -257,7 +257,7 @@ docker compose exec kafka /opt/kafka/bin/kafka-topics.sh \
   --list
 ```
 
-Gửi một vài sự kiện:
+Send a few events:
 
 ```bash
 docker compose exec -it kafka /opt/kafka/bin/kafka-console-producer.sh \
@@ -265,7 +265,7 @@ docker compose exec -it kafka /opt/kafka/bin/kafka-console-producer.sh \
   --topic demo.events
 ```
 
-Nhập từng dòng rồi nhấn Enter để gửi. Mở terminal khác và đọc sự kiện:
+Type lines and press Enter to send. Open another terminal and read events:
 
 ```bash
 docker compose exec -it kafka /opt/kafka/bin/kafka-console-consumer.sh \
@@ -274,98 +274,98 @@ docker compose exec -it kafka /opt/kafka/bin/kafka-console-consumer.sh \
   --from-beginning
 ```
 
-Các lệnh trên dùng listener INTERNAL. Chúng xác minh rằng broker hoạt động trong Docker network và topic có thể được tạo, đọc, ghi.
+These commands use the INTERNAL listener. They verify that the broker works on the Docker network and that topics can be created, written, and read.
 
-### 5.2. Kiểm tra listener từ máy host
+### 5.2. Testing the Listener from the Host Machine
 
-Nếu máy host đã cài Kafka CLI, chạy:
+If the host machine has the Kafka CLI installed, run:
 
 ```bash
 kafka-topics.sh --bootstrap-server localhost:29092 --list
 ```
 
-Hoặc dùng `kcat` nếu công cụ này đã được cài:
+Or use `kcat` if installed:
 
 ```bash
 kcat -b localhost:29092 -L
 ```
 
-Metadata trả về cần chứa endpoint có thể truy cập từ máy host, trong ví dụ là `localhost:29092`. Nếu metadata trả về `kafka:9092`, client trên host có thể không phân giải được tên service Docker. Nếu metadata trả về `localhost:9092` nhưng chỉ cổng `29092` được publish, client sẽ kết nối sai cổng.
+The returned metadata must contain an endpoint reachable from the host machine—in this example, `localhost:29092`. If metadata returns `kafka:9092`, a host client may be unable to resolve the Docker service name. If metadata returns `localhost:9092` while only port `29092` is published, the client will connect to the wrong port.
 
-### 5.3. Đọc kết quả theo từng bước
+### 5.3. Inspecting Results Step by Step
 
-Khi kiểm tra, hãy tách quá trình thành ba bước:
+When testing, separate the process into three steps:
 
-1. **Bootstrap:** client có mở được TCP connection đến `bootstrap.servers` hay không?
-2. **Metadata:** broker quảng bá hostname và port nào cho client?
-3. **Giao tiếp broker:** client có truy cập được endpoint trong metadata để gửi, nhận hoặc lấy thông tin partition hay không?
+1. **Bootstrap:** Can the client open a TCP connection to `bootstrap.servers`?
+2. **Metadata:** What hostname and port does the broker advertise to the client?
+3. **Broker communication:** Can the client reach the endpoint in the metadata to produce, consume, or retrieve partition information?
 
-Nếu bootstrap thành công nhưng producer hoặc consumer timeout sau đó, hãy kiểm tra metadata trước khi thay đổi timeout hoặc retry của ứng dụng.
+If bootstrap succeeds but the producer or consumer times out afterwards, inspect metadata before changing application timeouts or retries.
 
-## 6. Các lỗi thường gặp và cách xử lý
+## 6. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | Investigation Steps |
 |---|---|---|
-| `Connection to node -1 could not be established` | Sai bootstrap host/port, broker chưa sẵn sàng hoặc cổng chưa được publish | Kiểm tra `docker compose ps`, log broker, mapping `ports` và `bootstrap.servers` |
-| Ứng dụng trong container gọi `localhost:29092` nhưng thất bại | `localhost` trỏ về container ứng dụng | Dùng `kafka:9092` nếu hai service cùng Docker network |
-| Ứng dụng trên host gọi `kafka:9092` nhưng không phân giải được tên | Tên service chỉ có trong DNS của Docker network | Dùng `localhost:29092` hoặc hostname/IP có thể truy cập từ host |
-| Bootstrap thành công nhưng produce/consume timeout | Broker trả metadata có endpoint không thể truy cập từ client | Kiểm tra `advertised.listeners` và metadata bằng `kcat -L` hoặc Kafka CLI |
-| `advertised.listeners` chứa `0.0.0.0` | Dùng địa chỉ bind làm địa chỉ công bố | Đặt hostname/IP có thể định tuyến từ phía client |
-| Client gọi sai cổng sau khi Docker đã publish cổng | Nhầm `HOST_PORT` với `CONTAINER_PORT` hoặc quảng bá không khớp listener | Đối chiếu `listeners`, `advertised.listeners` và `ports` |
-| Broker không khởi động do cấu hình listener | Tên listener chưa có trong protocol map, trùng cổng hoặc cấu hình KRaft không nhất quán | Đối chiếu tên trong `listeners`, `listener.security.protocol.map`, controller và inter-broker listener |
-| Container ứng dụng không phân giải được `kafka` | Hai container không ở cùng Docker network hoặc service name khác | Kiểm tra network của Compose và tên service thực tế |
+| `Connection to node -1 could not be established` | Wrong bootstrap host/port, broker not ready, or port not published | Check `docker compose ps`, broker logs, `ports` mapping, and `bootstrap.servers` |
+| Containerized app calls `localhost:29092` and fails | `localhost` points to the app container | Use `kafka:9092` if both services share the Docker network |
+| Host app calls `kafka:9092` and fails to resolve name | Service name exists only in Docker network DNS | Use `localhost:29092` or a hostname/IP reachable from the host |
+| Bootstrap succeeds but produce/consume times out | Broker returns metadata containing an endpoint unreachable from the client | Inspect `advertised.listeners` and metadata using `kcat -L` or the Kafka CLI |
+| `advertised.listeners` contains `0.0.0.0` | Bind address used as published address | Specify a hostname/IP routable from the client |
+| Client hits the wrong port after Docker publishes a port | Confused `HOST_PORT` with `CONTAINER_PORT` or advertised address mismatches listener | Cross-check `listeners`, `advertised.listeners`, and `ports` |
+| Broker fails to start due to listener config | Listener name missing from protocol map, duplicate ports, or inconsistent KRaft config | Cross-check names in `listeners`, `listener.security.protocol.map`, controller, and inter-broker listener |
+| App container cannot resolve `kafka` | Containers are not on the same Docker network or service name differs | Check the Compose network and actual service name |
 
-Một lỗi phổ biến là chỉ sửa `bootstrap.servers`. Ví dụ client được cấu hình `localhost:29092`, nhưng broker vẫn quảng bá `localhost:9092`. Client có thể vào được bootstrap listener rồi thất bại khi chuyển sang endpoint trong metadata. Hãy kiểm tra cả địa chỉ client khởi đầu lẫn địa chỉ broker công bố.
+A common mistake is fixing only `bootstrap.servers`. For example, the client is configured with `localhost:29092`, yet the broker still advertises `localhost:9092`. The client reaches the bootstrap listener and then fails when switching to the endpoint in metadata. Always check both the client's starting address and the broker's advertised addresses.
 
-## 7. Bài tập thực hành
+## 7. Hands-On Exercises
 
-### Bài 1: Xác nhận hai đường kết nối
+### Exercise 1: Confirm Both Connection Paths
 
-1. Khởi động Kafka bằng Compose.
-2. Tạo topic `demo.events` bằng listener INTERNAL.
-3. Đọc topic bằng Kafka CLI từ container.
-4. Đọc danh sách topic từ máy host qua `localhost:29092`.
-5. Ghi lại hostname và port xuất hiện trong metadata của mỗi đường kết nối.
+1. Start Kafka using Compose.
+2. Create topic `demo.events` using the INTERNAL listener.
+3. Read the topic with the Kafka CLI from inside the container.
+4. List topics from the host machine via `localhost:29092`.
+5. Record the hostname and port appearing in metadata for each connection path.
 
-**Kết quả mong đợi:** cả hai đường kết nối hoạt động; client trong Docker sử dụng `kafka:9092`, client trên host sử dụng `localhost:29092`.
+**Expected result:** both connection paths work; clients inside Docker use `kafka:9092`, and clients on the host use `localhost:29092`.
 
-### Bài 2: Tạo lỗi advertised listener
+### Exercise 2: Reproduce an Advertised Listener Error
 
-1. Tạm đổi EXTERNAL listener thành `EXTERNAL://kafka:9092` trong `advertised.listeners`.
-2. Khởi động lại broker và thử kết nối từ máy host.
-3. Quan sát lỗi hoặc endpoint trong metadata.
-4. Khôi phục `EXTERNAL://localhost:29092` và thử lại.
+1. Temporarily change the EXTERNAL listener to `EXTERNAL://kafka:9092` in `advertised.listeners`.
+2. Restart the broker and try connecting from the host machine.
+3. Observe the error or endpoint in metadata.
+4. Restore `EXTERNAL://localhost:29092` and retry.
 
-**Câu hỏi:** vì sao client có thể kết nối đến bootstrap address nhưng vẫn thất bại khi làm việc với broker? Hãy giải thích vai trò của metadata trong quá trình này.
+**Question:** why can a client connect to the bootstrap address yet still fail when interacting with the broker? Explain the role of metadata in this process.
 
-### Bài 3: Kết nối Spring Kafka
+### Exercise 3: Connect Spring Kafka
 
-1. Chạy ứng dụng Spring Boot trực tiếp trên máy host với `spring.kafka.bootstrap-servers=localhost:29092`.
-2. Chuyển ứng dụng vào Docker Compose network và đổi thành `kafka:9092`.
-3. Gửi và nhận một sự kiện ở cả hai cách triển khai.
-4. Ghi lại cấu hình cần thay đổi khi chuyển vị trí chạy ứng dụng.
+1. Run a Spring Boot application directly on the host machine with `spring.kafka.bootstrap-servers=localhost:29092`.
+2. Move the application into the Docker Compose network and change it to `kafka:9092`.
+3. Send and receive an event in both deployment modes.
+4. Record the configurations that must change when moving where the application runs.
 
-**Kết quả mong đợi:** ứng dụng dùng endpoint có thể truy cập từ network namespace của chính nó; broker quảng bá endpoint tương ứng cho client.
+**Expected result:** the application uses an endpoint reachable from its own network namespace; the broker advertises the corresponding endpoint to the client.
 
-## 8. Nguyên tắc khi chuyển sang môi trường nhiều broker hoặc production
+## 8. Principles When Moving to Multi-Broker or Production Environments
 
-- Mỗi broker cần quảng bá địa chỉ riêng có thể truy cập từ các client liên quan. Kiểm tra metadata của từng broker, không chỉ broker bootstrap.
-- Các broker phải giao tiếp với nhau qua listener được chọn bởi `inter.broker.listener.name`; endpoint này cần phân giải và định tuyến được giữa các broker.
-- Controller listener của KRaft phục vụ quorum controller. Giữ listener này tách biệt khỏi endpoint producer/consumer và chỉ mở trong mạng điều khiển cần thiết.
-- Cấu hình listener phải phù hợp với topology thực tế: Docker bridge, Kubernetes, máy ảo, mạng nội bộ hoặc kết nối từ xa.
-- `PLAINTEXT` phù hợp cho bài lab cô lập. Khi kết nối qua mạng dùng chung hoặc môi trường production, cần cấu hình xác thực và mã hóa như SASL/SSL hoặc SSL, quản lý chứng thư/secret và giới hạn firewall.
-- Không publish cổng controller hoặc broker ra Internet chỉ để khắc phục lỗi kết nối. Hãy xác định đúng client network và công bố endpoint phù hợp.
-- Dùng hostname ổn định thay cho IP thay đổi khi có DNS phù hợp; bảo đảm hostname trong metadata phân giải được từ mọi client cần sử dụng listener đó.
+- Each broker must advertise its own address reachable by relevant clients. Verify metadata for every broker, not just the bootstrap broker.
+- Brokers must communicate with each other via the listener selected by `inter.broker.listener.name`; this endpoint must resolve and route between brokers.
+- The KRaft controller listener serves the controller quorum. Keep this listener isolated from producer/consumer endpoints and expose it only within the required control network.
+- Listener configuration must match the actual topology: Docker bridge, Kubernetes, VMs, internal networks, or remote connections.
+- `PLAINTEXT` is suitable for isolated labs. When connecting across shared networks or production environments, configure authentication and encryption such as SASL/SSL or SSL, manage certificates/secrets, and restrict firewalls.
+- Do not publish controller or broker ports to the Internet just to work around connection errors. Identify the proper client network and advertise appropriate endpoints.
+- Prefer stable hostnames over changing IPs when appropriate DNS exists; ensure hostnames in metadata resolve from every client that needs to use that listener.
 
-## 9. Tự đánh giá
+## 9. Self-Assessment
 
-Trước khi kết thúc bài thực hành, hãy tự trả lời:
+Before finishing the lab, answer for yourself:
 
-1. `listeners` khác `advertised.listeners` ở điểm nào?
-2. Vì sao `localhost` trong container ứng dụng không phải là container Kafka?
-3. Client dùng `bootstrap.servers` để làm gì sau khi kết nối lần đầu?
-4. Trong Compose mẫu, vì sao ứng dụng trong container dùng `kafka:9092`, còn ứng dụng trên host dùng `localhost:29092`?
-5. Khi bootstrap thành công nhưng producer timeout, bạn sẽ kiểm tra thông tin nào trong metadata?
-6. Listener `CONTROLLER` có vai trò gì trong Kafka KRaft và vì sao không dùng nó làm listener cho producer/consumer?
+1. How does `listeners` differ from `advertised.listeners`?
+2. Why is `localhost` inside an application container not the Kafka container?
+3. What does a client use `bootstrap.servers` for after making the initial connection?
+4. In the sample Compose file, why do containerized apps use `kafka:9092` while host apps use `localhost:29092`?
+5. When bootstrap succeeds but the producer times out, what information in metadata will you inspect?
+6. What role does the `CONTROLLER` listener play in Kafka KRaft, and why is it not used as a listener for producers/consumers?
 
-Nếu giải thích được đường đi từ bootstrap, nhận metadata đến kết nối broker theo từng network, bạn đã nắm được nền tảng quan trọng để cấu hình Kafka trong Docker và mở rộng sang cụm nhiều broker.
+If you can trace the path from bootstrap to receiving metadata and connecting to brokers per network, you have mastered a critical foundation for configuring Kafka in Docker and scaling to multi-broker clusters.

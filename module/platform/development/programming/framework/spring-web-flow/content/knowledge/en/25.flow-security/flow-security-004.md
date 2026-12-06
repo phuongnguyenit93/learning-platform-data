@@ -1,62 +1,62 @@
-# Gắn SecurityFlowExecutionListener vào FlowExecutor
+# Attaching SecurityFlowExecutionListener to FlowExecutor
 
-> **Chương:** Bảo vệ flow  
+> **Chapter:** Flow Security  
 > **Module:** SPRING_WEB_FLOW  
-> **Mục tiêu:** Cấu hình `SecurityFlowExecutionListener` để Spring Web Flow thực thi ràng buộc bảo mật được khai báo trên flow/state; phân biệt xác thực HTTP với kiểm tra quyền khi chạy flow; phối hợp Spring Security, Spring MVC, form binding, session, transaction và kiểm thử các tình huống truy cập trái phép.
+> **Objective:** Configure `SecurityFlowExecutionListener` so Spring Web Flow enforces security constraints declared on flows/states; distinguish HTTP authentication from permission checks during flow execution; coordinate Spring Security, Spring MVC, form binding, sessions, transactions, and test unauthorized access scenarios.
 
-## 1. Bài toán: URL đã được bảo vệ, vì sao flow vẫn cần bảo vệ?
+## 1. The Problem: Why Does a Flow Still Need Protection If the URL Is Protected?
 
-Một ứng dụng quản lý đặt lịch dùng Spring Web Flow để xây dựng hành trình:
+A booking management application uses Spring Web Flow to build a journey:
 
 ~~~text
 chooseSlot → contact → review → submitBooking → completed
                     ↘ cancel → cancelled
 ~~~
 
-Ứng dụng yêu cầu:
+The application requires:
 
-- Chỉ người dùng đã đăng nhập và có quyền `ROLE_CUSTOMER` mới thực hiện flow đặt lịch.
-- Một flow quản trị riêng chỉ dành cho `ROLE_SUPPORT`.
-- Khi người dùng mất quyền giữa hai HTTP request, thao tác tiếp theo không được tự động vượt qua kiểm tra.
-- Dù client tự gửi event `confirm` hoặc dùng execution key cũ, service không được tạo booking trái phép.
+- Only logged-in users with `ROLE_CUSTOMER` may execute the booking flow.
+- A separate admin flow is restricted to `ROLE_SUPPORT`.
+- When a user loses permissions between two HTTP requests, the next operation must not automatically bypass checks.
+- Even if the client fabricates a `confirm` event or reuses an old execution key, the service must never create an unauthorized booking.
 
-Spring Security có thể bảo vệ request HTTP theo URL. Tuy nhiên, Spring Web Flow còn mang một **máy trạng thái** riêng gồm flow execution, view-state, event, transition và subflow. Một endpoint flow có thể phục vụ nhiều state; chỉ so khớp URL thường **không mô tả hết quyền dành cho từng state**.
+Spring Security can protect HTTP requests by URL. However, Spring Web Flow also carries its own **state machine** comprising flow executions, view-states, events, transitions, and subflows. A single flow endpoint can serve many states; URL matching alone usually **cannot express permissions for individual states**.
 
-**`SecurityFlowExecutionListener`** là điểm tích hợp giữa hệ thống quyền của Spring Security và **vòng đời thực thi flow** của Spring Web Flow. Khi được đăng ký đúng, listener hỗ trợ thực thi metadata bảo mật khai báo bằng `<secured>` tại các vị trí được phiên bản Web Flow hỗ trợ, chẳng hạn flow và state.
+**`SecurityFlowExecutionListener`** is the integration point between Spring Security's authorization system and Spring Web Flow's **flow execution lifecycle**. When properly registered, the listener helps enforce security metadata declared via `<secured>` at points supported by the Web Flow version, such as flows and states.
 
-Nhưng cần phân định trách nhiệm ngay từ đầu:
+However, responsibilities must be separated from the start:
 
-| Tầng | Bảo vệ điều gì? | Ví dụ |
+| Layer | What Does It Protect? | Example |
 | --- | --- | --- |
-| Spring Security filter chain | HTTP request, authentication, session, CSRF | Yêu cầu đăng nhập trước khi truy cập `/booking` |
-| `SecurityFlowExecutionListener` | Metadata quyền trên flow/state trong Web Flow | Không cho người thiếu `ROLE_CUSTOMER` vào flow đặt lịch |
-| Flow definition | Đường đi hợp lệ giữa state và event | `confirm` chỉ có transition từ `review` |
-| Domain service | Quyền trên đối tượng, điều kiện nghiệp vụ, transaction | Không đặt lịch thay người khác; kiểm tra slot còn trống |
-| Database | Bất biến bền vững và chống ghi trùng | Unique constraint, optimistic locking/idempotency |
+| Spring Security filter chain | HTTP requests, authentication, session, CSRF | Require login before accessing `/booking` |
+| `SecurityFlowExecutionListener` | Permission metadata on flows/states in Web Flow | Prevent users lacking `ROLE_CUSTOMER` from entering the booking flow |
+| Flow definition | Valid paths between states and events | `confirm` only has a transition from `review` |
+| Domain service | Object-level permissions, business conditions, transactions | Prevent booking on someone else's behalf; verify slot availability |
+| Database | Durable invariants and duplicate-write prevention | Unique constraints, optimistic locking/idempotency |
 
-Không tầng nào tự thay thế hoàn toàn tầng khác. **Gắn listener là một lớp thực thi chính sách của Web Flow**, không phải thao tác bật tất cả tính năng bảo mật chỉ bằng một bean.
+No single layer completely replaces the others. **Attaching the listener is one policy enforcement layer of Web Flow**, not a single bean that enables all security features at once.
 
-## 2. SecurityFlowExecutionListener là gì?
+## 2. What Is SecurityFlowExecutionListener?
 
-Trong các phiên bản Spring Web Flow hỗ trợ tích hợp Spring Security truyền thống, class thường được sử dụng là:
+In Spring Web Flow versions supporting traditional Spring Security integration, the class commonly used is:
 
 ~~~java
 org.springframework.webflow.security.SecurityFlowExecutionListener
 ~~~
 
-Nó là một listener của **flow execution**. Thay vì tự tạo booking, ghi database hay quyết định view đích, nó tham gia kiểm tra các ràng buộc bảo mật khi framework thực thi flow/state theo hợp đồng của phiên bản đang dùng.
+It is a **flow execution** listener. Rather than creating bookings, writing to the database, or deciding target views itself, it participates in checking security constraints when the framework executes flows/states according to the contract of the version in use.
 
-Những khái niệm liên quan:
+Related concepts:
 
-- **`FlowExecutor`:** đầu mối khởi tạo và tiếp tục flow execution.
-- **`FlowExecutionListener`:** cơ chế nhận callback về lifecycle của execution.
-- **`SecurityFlowExecutionListener`:** listener chuyên trách việc tích hợp kiểm tra quyền từ metadata `<secured>`.
-- **`<secured>`:** thành phần XML khai báo những authority/role cần có đối với flow hoặc state.
-- **Spring Security `Authentication`:** thông tin principal và các granted authority của người dùng hiện hành.
+- **`FlowExecutor`:** central entry point for launching and resuming flow executions.
+- **`FlowExecutionListener`:** mechanism for receiving callbacks about an execution's lifecycle.
+- **`SecurityFlowExecutionListener`:** specialized listener integrating permission checks from `<secured>` metadata.
+- **`<secured>`:** XML element declaring the authorities/roles required for a flow or state.
+- **Spring Security `Authentication`:** the principal and granted authorities of the current user.
 
-### 2.1. Listener không phải một action-state
+### 2.1. The Listener Is Not an `action-state`
 
-Một action trong flow có thể tạo event:
+An action inside a flow can produce events:
 
 ~~~xml
 <action-state id="submitBooking">
@@ -66,30 +66,30 @@ Một action trong flow có thể tạo event:
 </action-state>
 ~~~
 
-Listener bảo mật không trả event `booked`, `slotUnavailable` hay `accessDenied` để flow tự điều hướng theo cùng cách. Khi kiểm tra quyền không đạt, nó can thiệp theo cơ chế bảo mật/exception handling tương ứng, **không có nghĩa `<transition on="error">` tự bắt được lỗi phân quyền**.
+The security listener does not return events like `booked`, `slotUnavailable`, or `accessDenied` for the flow to navigate in the same way. When permission checks fail, it intervenes via the corresponding security/exception handling mechanism; **a `<transition on="error">` does not automatically catch authorization errors**.
 
-**Action giải quyết nghiệp vụ; listener bảo mật thực thi metadata truy cập.** Hai cơ chế có thể cùng có mặt trong một request nhưng không nên tráo vai trò.
+**Actions handle business logic; the security listener enforces access metadata.** Both mechanisms may run within the same request, but their roles must not be confused.
 
-## 3. Điều kiện trước khi cấu hình listener
+## 3. Prerequisites Before Configuring the Listener
 
-Để cấu hình có ý nghĩa, ứng dụng cần:
+For the configuration to be meaningful, the application needs:
 
-1. Tích hợp Spring Web Flow với Spring MVC hoặc môi trường web có cơ chế khởi tạo/tiếp tục flow.
-2. Có `FlowRegistry` đăng ký các flow definition.
-3. Có `FlowExecutor` tham chiếu đúng registry.
-4. Có Spring Security hoạt động trên các request flow tương ứng.
-5. Có người dùng/principal với granted authority thực tế, ví dụ `ROLE_CUSTOMER`.
-6. Dùng tổ hợp phiên bản **Spring Web Flow và Spring Security tương thích**.
+1. Spring Web Flow integrated with Spring MVC or a web environment capable of launching/resuming flows.
+2. A `FlowRegistry` registering the flow definitions.
+3. A `FlowExecutor` referencing the right registry.
+4. Spring Security active on the corresponding flow requests.
+5. Users/principals with real granted authorities, such as `ROLE_CUSTOMER`.
+6. A compatible combination of **Spring Web Flow and Spring Security** versions.
 
-**Quan trọng về phiên bản:** các ví dụ XML bên dưới minh họa cơ chế thường gặp ở Spring Web Flow 2.x. Phiên bản Spring Framework/Spring Security mới có thể có khác biệt API, package, namespace hoặc mức tương thích. Trước khi đưa lên production, kiểm tra class `SecurityFlowExecutionListener`, schema XSD, dependency và cách đăng ký listener đúng với phiên bản thực tế của ứng dụng; không giả định mọi phiên bản Spring Boot tự cấu hình sẵn listener này.
+**Important note on versions:** the XML examples below illustrate mechanisms common in Spring Web Flow 2.x. Newer Spring Framework/Spring Security versions may differ in APIs, packages, namespaces, or compatibility. Before deploying to production, verify the `SecurityFlowExecutionListener` class, XSD schemas, dependencies, and listener registration syntax against your application's actual versions; do not assume every Spring Boot setup auto-configures this listener.
 
-### 3.1. FlowExecutor và FlowRegistry là các thành phần khác nhau
+### 3.1. FlowExecutor and FlowRegistry Are Separate Components
 
-`FlowRegistry` trả lời câu hỏi: “Flow ID nào tương ứng với flow definition nào?”
+`FlowRegistry` answers the question: "Which flow ID corresponds to which flow definition?"
 
-`FlowExecutor` trả lời câu hỏi: “Khởi động/tiếp tục một execution, nhận event và chuyển trạng thái như thế nào?”
+`FlowExecutor` answers the question: "How is an execution started/resumed, how are events received, and how are state transitions performed?"
 
-Listener phải được nối vào **executor đang thực sự xử lý HTTP request**, không chỉ đăng ký bean rồi để đó.
+The listener must be attached to the **executor actually handling HTTP requests**, not merely declared as an unused bean.
 
 ~~~mermaid
 flowchart TD
@@ -98,40 +98,40 @@ flowchart TD
     M --> E["FlowExecutor"]
     E --> R["FlowRegistry"]
     E --> L["SecurityFlowExecutionListener"]
-    L --> S["Authentication / authorities từ Spring Security"]
-    R --> X["booking-flow.xml có secured metadata"]
-    E --> A["Action và transition của flow"]
+    L --> S["Authentication / authorities from Spring Security"]
+    R --> X["booking-flow.xml with secured metadata"]
+    E --> A["Flow actions and transitions"]
     A --> D["Domain service"]
 ~~~
 
-Sơ đồ cho thấy cơ chế quyền ở mức Web Flow và service tồn tại **song song**, không phải một bước thay thế toàn bộ các bước còn lại.
+The diagram shows that Web Flow-level and service-level authorization mechanisms exist **in parallel**, rather than one step replacing all others.
 
-## 4. Bước 1: tạo Spring bean cho SecurityFlowExecutionListener
+## 4. Step 1: Create a Spring Bean for SecurityFlowExecutionListener
 
-Trong cấu hình Spring XML, có thể khai báo bean:
+In Spring XML configuration, you can declare the bean:
 
 ~~~xml
 <bean id="securityFlowExecutionListener"
       class="org.springframework.webflow.security.SecurityFlowExecutionListener"/>
 ~~~
 
-Về bản chất:
+Essentially:
 
-- `id` là tên để cấu hình executor tham chiếu.
-- `class` là implementation listener của Web Flow.
-- Bean được tạo bởi Spring container và phải nằm trong context mà cấu hình executor có thể nhìn thấy.
+- `id` is the name referenced by the executor configuration.
+- `class` is Web Flow's listener implementation.
+- The bean is created by the Spring container and must reside in a context visible to the executor configuration.
 
-**Chỉ khai báo bean chưa đủ:** Spring không thể suy rằng mọi bean implement listener đều phải được gắn vào FlowExecutor. Ta cần bước đăng ký rõ ràng.
+**Declaring the bean alone is not enough:** Spring cannot infer that every bean implementing a listener interface should be attached to `FlowExecutor`. An explicit registration step is required.
 
-### 4.1. Dependency phải tương thích
+### 4.1. Dependencies Must Be Compatible
 
-Không nên tự nghĩ rằng chỉ có dependency `spring-security-web` là đủ. Cần xác định module Spring Web Flow chứa lớp security listener và các dependency liên quan của **phiên bản đang sử dụng**.
+Do not assume `spring-security-web` alone is sufficient. Identify the Spring Web Flow module containing the security listener class and related dependencies for **the version you are using**.
 
-Nếu IDE báo không tìm thấy `org.springframework.webflow.security.SecurityFlowExecutionListener`, hãy kiểm tra dependency/version đúng thay vì tạo một class trùng tên để che lỗi. Bài này tập trung vào cấu hình và kiến trúc; việc chọn version cụ thể phải theo build hiện tại của dự án.
+If your IDE reports that `org.springframework.webflow.security.SecurityFlowExecutionListener` cannot be found, verify your dependencies/versions rather than creating a dummy class with the same name to mask the error. This lesson focuses on configuration and architecture; exact version selection must match your project's current build.
 
-## 5. Bước 2: gắn listener vào đúng FlowExecutor
+## 5. Step 2: Attach the Listener to the Right FlowExecutor
 
-Một cấu hình điển hình với namespace `webflow`:
+A typical configuration using the `webflow` namespace:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -144,7 +144,7 @@ Một cấu hình điển hình với namespace `webflow`:
            http://www.springframework.org/schema/webflow-config
            http://www.springframework.org/schema/webflow-config/spring-webflow-config.xsd">
 
-    <!-- Ví dụ giả định bean flowRegistry đã được cấu hình ở nơi khác. -->
+    <!-- Example assumes bean flowRegistry is already configured elsewhere. -->
     <bean id="securityFlowExecutionListener"
           class="org.springframework.webflow.security.SecurityFlowExecutionListener"/>
 
@@ -157,33 +157,33 @@ Một cấu hình điển hình với namespace `webflow`:
 </beans>
 ~~~
 
-Ba điểm phải kiểm tra:
+Three things to verify:
 
-1. `ref="securityFlowExecutionListener"` trùng tên bean đã tạo.
-2. `flow-registry="flowRegistry"` trỏ đến registry thực tế.
-3. `flowExecutor` là **chính executor mà Spring MVC FlowHandlerAdapter đang sử dụng**.
+1. `ref="securityFlowExecutionListener"` matches the declared bean name.
+2. `flow-registry="flowRegistry"` points to the actual registry.
+3. `flowExecutor` is **the exact executor used by Spring MVC's `FlowHandlerAdapter`**.
 
-Nếu có nhiều executor trong ứng dụng, đăng ký listener vào một executor không tự bảo vệ những flow do executor khác xử lý.
+If the application has multiple executors, registering the listener on one executor does not automatically protect flows handled by other executors.
 
-### 5.1. Sai lầm: chỉ tạo bean nhưng quên đăng ký
+### 5.1. Mistake: Creating the Bean but Forgetting to Register It
 
 ~~~xml
-<!-- Chưa đủ để kích hoạt callback của Web Flow. -->
+<!-- Not enough to activate Web Flow callbacks. -->
 <bean id="securityFlowExecutionListener"
       class="org.springframework.webflow.security.SecurityFlowExecutionListener"/>
 ~~~
 
-Bean trên có thể được Spring khởi tạo bình thường, ứng dụng không báo lỗi cấu hình, nhưng nếu listener chưa được kết nối với executor, metadata `<secured>` có thể **không được thực thi theo ý định**.
+Spring can instantiate this bean normally and the application starts without configuration errors, yet if the listener is not wired into the executor, `<secured>` metadata may **never be enforced as intended**.
 
-**Hãy kiểm thử bằng một tài khoản thiếu quyền** chứ không chỉ xác nhận Spring context startup thành công.
+**Test with an unauthorized account** rather than merely verifying that the Spring context starts cleanly.
 
-### 5.2. Nếu dự án dùng cấu hình Java
+### 5.2. If the Project Uses Java Configuration
 
-Không nên tự suy ra rằng annotation `@Component` là đủ. Với cấu hình programmatic, cần dùng API tạo FlowExecutor/listener loader được **phiên bản Web Flow** cung cấp. Dù cấu hình bằng XML hay Java, mục tiêu kiểm thử phải giống nhau: executor xử lý request có listener bảo mật được đăng ký và nhận các callback tương ứng.
+Do not assume `@Component` alone suffices. With programmatic configuration, use the `FlowExecutor`/listener loader APIs provided by **your Web Flow version**. Whether configured in XML or Java, the verification goal is identical: the executor handling requests has the security listener registered and receives the corresponding callbacks.
 
-## 6. Bước 3: khai báo metadata <secured> trong flow
+## 6. Step 3: Declare `<secured>` Metadata in the Flow
 
-Listener cần một **chính sách** để kiểm tra. Một ví dụ đặt lịch cho khách hàng:
+The listener needs a **policy** to evaluate. An appointment booking example for customers:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -194,7 +194,7 @@ Listener cần một **chính sách** để kiểm tra. Một ví dụ đặt l�
           http://www.springframework.org/schema/webflow/spring-webflow.xsd"
       start-state="chooseSlot">
 
-    <!-- Yêu cầu authority đối với flow đặt lịch. -->
+    <!-- Require authority for the booking flow. -->
     <secured attributes="ROLE_CUSTOMER"/>
 
     <var name="booking" class="com.example.booking.BookingDraft"/>
@@ -224,32 +224,32 @@ Listener cần một **chính sách** để kiểm tra. Một ví dụ đặt l�
 </flow>
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `<secured attributes="ROLE_CUSTOMER"/>` là **metadata quyền của flow**, không phải nút điều hướng.
-- `<view-state>` nhận dữ liệu và điều phối event qua transition.
-- `<action-state>` gọi service sau khi người dùng xác nhận.
-- Listener đã đăng ký tại executor thực thi việc kiểm tra quyền theo lifecycle/hợp đồng của phiên bản Web Flow.
+- `<secured attributes="ROLE_CUSTOMER"/>` is **flow permission metadata**, not a navigation button.
+- `<view-state>` accepts input and routes events through transitions.
+- `<action-state>` invokes the service after user confirmation.
+- The listener registered on the executor enforces permission checks according to the Web Flow version's lifecycle/contract.
 
-**Không dùng việc tồn tại một event `confirm` làm bằng chứng người dùng có quyền đặt lịch.** Client có thể tự tạo request event; service vẫn phải kiểm tra authentication, quyền trên tài nguyên và các bất biến nghiệp vụ.
+**Do not treat the existence of a `confirm` event as proof that the user is authorized to book.** Clients can craft event requests manually; the service must still verify authentication, resource permissions, and business invariants.
 
-### 6.1. Authority phải khớp dữ liệu Spring Security
+### 6.1. Authorities Must Match Spring Security Data
 
-Trong ví dụ, `ROLE_CUSTOMER` được hiểu là **granted authority** mà người dùng cần có theo chính sách cấu hình. Hãy xác minh authentication thực sự có authority đó.
+In the example, `ROLE_CUSTOMER` represents the **granted authority** required by the configured policy. Verify that authentication genuinely carries that authority.
 
-Không nhầm:
+Do not confuse:
 
 ~~~text
-Tên hiển thị của vai trò: "Khách hàng"
-Authority trong Spring Security: "ROLE_CUSTOMER"
-Metadata Web Flow: attributes="ROLE_CUSTOMER"
+Role display name: "Customer"
+Authority in Spring Security: "ROLE_CUSTOMER"
+Web Flow metadata: attributes="ROLE_CUSTOMER"
 ~~~
 
-Đừng trông đợi listener tự dịch tên tiếng Việt hoặc tự thêm prefix `ROLE_` trong mọi cấu hình. Một số cách viết `hasRole("CUSTOMER")` trong Spring Security có quy tắc prefix riêng; metadata `<secured attributes="...">` không nhất thiết dùng cùng cú pháp SpEL `hasRole`. Kiểm tra đúng cơ chế authorization của bộ phiên bản đang chạy.
+Do not expect the listener to translate localized role names or automatically prepend `ROLE_` in every configuration. Methods like `hasRole("CUSTOMER")` in Spring Security have their own prefixing rules; `<secured attributes="...">` metadata does not necessarily use the same SpEL `hasRole` syntax. Check the exact authorization mechanism of your running version stack.
 
-## 7. Bảo vệ state riêng lẻ
+## 7. Protecting Individual States
 
-Có những flow chỉ yêu cầu quyền ở một bước nhạy cảm, hoặc yêu cầu quyền bổ sung cho một số state. Ví dụ một flow nội bộ cho đội hỗ trợ:
+Some flows only require permissions at a sensitive step, or require additional permissions for certain states. Example of an internal flow for the support team:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -272,121 +272,121 @@ Có những flow chỉ yêu cầu quyền ở một bước nhạy cảm, hoặc
 </flow>
 ~~~
 
-Ví dụ minh họa metadata bảo mật ở **state**. Nếu toàn bộ flow thuộc quyền `ROLE_SUPPORT`, khai báo ở cấp **flow** thường dễ kiểm toán hơn. Không nên chỉ bảo vệ một state trong khi những state khác của cùng flow vẫn có thể hiển thị dữ liệu nhạy cảm.
+This example illustrates security metadata on a **state**. If the entire flow belongs to `ROLE_SUPPORT`, declaring it at the **flow** level is usually easier to audit. Do not protect only one state while other states in the same flow can still expose sensitive data.
 
-### 7.1. Flow-level và state-level kết hợp ra sao?
+### 7.1. How Do Flow-Level and State-Level Rules Combine?
 
-Nếu vừa khai báo metadata ở flow, vừa khai báo ở một state, cần biết **chính sách quyền nào đang được kiểm tra tại mỗi mốc** và cách framework kết hợp chúng. Không nên tự giả định role ở state sẽ “ghi đè” toàn bộ role ở flow, hoặc ngược lại, khi chưa xác minh phiên bản.
+If metadata is declared on both the flow and a state, you must know **which permission policy is checked at each milestone** and how the framework combines them. Do not assume a state role "overrides" the entire flow role, or vice versa, without verifying your version.
 
-Một hướng rõ ràng:
+A clear approach:
 
-- Flow khách hàng: yêu cầu `ROLE_CUSTOMER` cho toàn bộ hành trình.
-- Flow hỗ trợ: yêu cầu `ROLE_SUPPORT` cho toàn bộ hành trình.
-- Các thao tác cần quyền chi tiết theo booking ID: **service** kiểm tra quyền đối tượng ở thời điểm đọc/ghi.
+- Customer flow: requires `ROLE_CUSTOMER` for the entire journey.
+- Support flow: requires `ROLE_SUPPORT` for the entire journey.
+- Operations requiring fine-grained permission by booking ID: the **service** checks object-level permissions at read/write time.
 
-Nếu cần một state chỉ cho quản trị viên, hãy mô hình hóa policy đó và test cả **trường hợp người dùng có role flow nhưng thiếu role state**.
+If a state is restricted to administrators only, model that policy explicitly and test the case where **a user has the flow role but lacks the state role**.
 
-## 8. SecurityFlowExecutionListener kiểm tra ở thời điểm nào?
+## 8. When Does SecurityFlowExecutionListener Perform Checks?
 
-Listener hoạt động qua vòng đời flow execution, không phải sau mỗi dòng Java trong service. Những điểm kiểm tra liên quan metadata flow/state thường gắn với mốc bắt đầu flow session và việc vào state theo callback contract.
+The listener operates through the flow execution lifecycle, not after every Java line in a service. Checks related to flow/state metadata typically align with flow session startup and state entry according to the callback contract.
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant B as Trình duyệt
+    actor U as User
+    participant B as Browser
     participant SEC as Spring Security
     participant MVC as Spring MVC
     participant FE as FlowExecutor
     participant L as SecurityFlowExecutionListener
     participant S as BookingService
 
-    U->>B: Mở /booking
+    U->>B: Open /booking
     B->>SEC: GET /booking
-    SEC->>SEC: Xác thực / kiểm tra HTTP
-    SEC->>MVC: Chuyển request hợp lệ
+    SEC->>SEC: Authenticate / HTTP checks
+    SEC->>MVC: Forward valid request
     MVC->>FE: start booking flow
-    FE->>L: Lifecycle callback theo API
-    L->>SEC: Kiểm tra Authentication / authorities
-    SEC-->>L: Có ROLE_CUSTOMER
+    FE->>L: Lifecycle callback per API
+    L->>SEC: Check Authentication / authorities
+    SEC-->>L: Has ROLE_CUSTOMER
     FE-->>B: Render chooseSlot
 
-    U->>B: Nhấn Confirm ở review
+    U->>B: Click Confirm on review
     B->>SEC: POST event=confirm + execution key + CSRF
-    SEC->>MVC: Request hợp lệ
+    SEC->>MVC: Valid request
     MVC->>FE: resume execution
-    FE->>L: Lifecycle callback nếu phát sinh
-    FE->>S: Gọi action/service nghiệp vụ
-    S->>S: Kiểm tra lại quyền và điều kiện
-    S-->>FE: Kết quả nghiệp vụ
-    FE-->>B: View/redirect theo transition
+    FE->>L: Lifecycle callback if triggered
+    FE->>S: Call business action/service
+    S->>S: Re-check permissions and conditions
+    S-->>FE: Business result
+    FE-->>B: View/redirect per transition
 ~~~
 
-Sơ đồ thể hiện **các lớp trách nhiệm**, không cam kết thứ tự từng callback trong một phiên bản cụ thể. Để biết chính xác listener kiểm tra flow/state ở thời điểm nào, cần đối chiếu API của thư viện và viết integration test với cấu hình thật.
+The diagram illustrates **layers of responsibility**; it does not guarantee exact callback ordering in a specific version. To know precisely when the listener checks flows/states, consult your library's API and write integration tests with your real configuration.
 
-### 8.1. Không suy ra listener kiểm tra lại mọi service invocation
+### 8.1. Do Not Assume the Listener Re-Checks Every Service Invocation
 
-Một flow có thể đứng ở `review` vài phút. Trong thời gian đó, quyền người dùng bị thu hồi hoặc session thay đổi. Nếu request sau tiếp tục execution tại state đã được vào trước đó, đừng suy rằng mọi callback vào state sẽ chắc chắn chạy lại **trước mọi action ghi**.
+A flow can sit at `review` for several minutes. Meanwhile, user permissions may be revoked or the session may change. If a subsequent request resumes the execution at an already-entered state, do not assume every state-entry callback will automatically re-run **before every write action**.
 
-Vì vậy, ở `BookingService.reserveOnce(...)` phải có kiểm tra quyền hiện tại và quyền trên booking/slot, độc lập với việc listener đã cho vào flow trước đó.
+Therefore, `BookingService.reserveOnce(...)` must check current permissions and booking/slot ownership independently of whether the listener allowed entering the flow earlier.
 
-**Listener là kiểm soát điều hướng ở tầng flow; service bảo vệ các thao tác có tác dụng bền vững.**
+**The listener is navigation control at the flow layer; the service protects operations with durable side effects.**
 
-## 9. Kết nối với Spring Security filter chain và Spring MVC
+## 9. Connecting with the Spring Security Filter Chain and Spring MVC
 
-Cấu hình listener **không tự bật authentication**. Spring Security cần được tích hợp vào HTTP layer để xử lý login, session, SecurityContext, CSRF và các rule request.
+Configuring the listener **does not automatically enable authentication**. Spring Security must be integrated at the HTTP layer to handle login, sessions, `SecurityContext`, CSRF, and request rules.
 
-Một biểu đồ trách nhiệm:
+A responsibility breakdown:
 
 ~~~text
 HTTP request
   -> Spring Security filter chain
-       -> xác thực (Authentication)
-       -> kiểm tra CSRF với request cần bảo vệ
-       -> kiểm soát truy cập endpoint
+       -> Authentication
+       -> CSRF check for protected requests
+       -> Endpoint access control
   -> Spring MVC / FlowHandlerMapping, FlowHandlerAdapter
   -> FlowExecutor
-       -> SecurityFlowExecutionListener kiểm tra metadata flow/state
+       -> SecurityFlowExecutionListener checks flow/state metadata
        -> flow execution / state / event / transition
   -> Action
-       -> Domain service kiểm tra quyền đối tượng và transaction
+       -> Domain service checks object permissions and transaction
 ~~~
 
-Ví dụ policy mong muốn, viết dưới dạng **pseudocode cấu hình** để tránh phụ thuộc DSL của một phiên bản Spring Security:
+An example desired policy, written as **configuration pseudocode** to avoid tying to a single Spring Security version's DSL:
 
 ~~~text
-permit GET /login và static resources
+permit GET /login and static resources
 require authenticated for /booking/**
 require ROLE_SUPPORT for /support/**
 enable CSRF protection for form POST
 configure login/session/exception handling
 ~~~
 
-Đây chưa phải mã cấu hình security có thể dán vào dự án. Quy tắc path phải khớp **endpoint thực tế của FlowHandlerMapping**, không nhất thiết trùng với tên thư mục chứa XML flow.
+This is not copy-paste security configuration code for a project. Path rules must match **actual `FlowHandlerMapping` endpoints**, which do not necessarily match the folder name containing the flow XML.
 
-### 9.1. Vì sao bảo vệ URL thôi chưa đủ?
+### 9.1. Why Protecting Only the URL Is Insufficient
 
-Giả sử `/booking` là một URL duy nhất cho cả `chooseSlot`, `review` và `submitBooking`. Một URL rule có thể yêu cầu người dùng đăng nhập, nhưng không diễn đạt rằng một state quản trị nào đó cần authority bổ sung.
+Suppose `/booking` is a single URL for `chooseSlot`, `review`, and `submitBooking`. A URL rule can require the user to be logged in, yet cannot express that a certain administrative state requires an additional authority.
 
-Metadata `<secured>` và listener giúp kiểm tra **đơn vị flow/state**. Nhưng việc truy cập một tài nguyên cụ thể, chẳng hạn “khách A có được xem booking số 42 hay không”, cần kiểm tra tại **service** hoặc policy domain với ID và principal thực tế.
+`<secured>` metadata and the listener check **flow/state units**. However, accessing a specific resource—such as "is customer A allowed to view booking #42?"—must be verified in the **service** or domain policy using the actual ID and principal.
 
-## 10. Khi không có quyền, hệ thống phải phản hồi thế nào?
+## 10. How Should the System Respond When Permissions Are Missing?
 
-Các tình huống cần phân biệt:
+Scenarios to distinguish:
 
-| Tình huống | Cách hiểu | Phản hồi mục tiêu |
+| Scenario | Interpretation | Target Response |
 | --- | --- | --- |
-| Chưa đăng nhập truy cập flow yêu cầu role | Authentication chưa có hoặc không hợp lệ | Chuyển sang login theo chính sách filter/entry point |
-| Đã đăng nhập nhưng thiếu `ROLE_CUSTOMER` | Không đủ authority cho flow | Từ chối truy cập; thông báo quyền phù hợp |
-| Có quyền flow nhưng không có quyền trên booking ID | Từ chối ở service/policy | Không để lộ dữ liệu hoặc thực hiện thay đổi |
-| CSRF token thiếu/sai trên POST | Request không qua được CSRF filter | Từ chối request trước hoặc ở HTTP layer |
-| Execution key hết hạn | Lỗi vòng đời execution, không nhất thiết lỗi role | Thông báo không thể tiếp tục, hướng dẫn bắt đầu lại |
-| Session bị logout giữa chừng | Authentication thay đổi | Yêu cầu xác thực lại, không tiếp tục tác vụ ghi tùy tiện |
+| Unauthenticated user accesses role-restricted flow | Authentication missing or invalid | Redirect to login per filter/entry point policy |
+| Logged in but missing `ROLE_CUSTOMER` | Insufficient authority for flow | Deny access; show appropriate permission message |
+| Has flow permission but lacks permission on booking ID | Denied at service/policy | Do not leak data or perform changes |
+| Missing/invalid CSRF token on POST | Request fails CSRF filter | Reject request before or at HTTP layer |
+| Expired execution key | Execution lifecycle error, not necessarily role error | Inform user cannot continue, guide to restart |
+| Session logged out mid-flow | Authentication changed | Require re-authentication, do not arbitrarily continue write task |
 
-**Đừng cố định mọi trường hợp thành HTTP 401 hoặc 403** mà không kiểm tra integration. Hệ thống Spring Security và handler có thể redirect login, trả 401/403 hoặc đưa tới trang lỗi tùy kiểu request, exception handling và cấu hình.
+**Do not hardcode every case as HTTP 401 or 403** without verifying integration behavior. Spring Security and handlers may redirect to login, return 401/403, or route to an error page depending on request type, exception handling, and configuration.
 
-### 10.1. Không biến access denied thành outcome nghiệp vụ
+### 10.1. Do Not Turn Access Denied into a Business Outcome
 
-Đây là một anti-pattern:
+This is an anti-pattern:
 
 ~~~java
 try {
@@ -397,13 +397,13 @@ try {
 }
 ~~~
 
-Nếu `reserveOnce` ném exception vì thiếu quyền, service hỏng hoặc bug, action sẽ nói dối rằng slot hết chỗ. Đặc biệt, **không bắt exception bảo mật rồi phát event `success` hoặc `retry`**.
+If `reserveOnce` throws an exception due to missing permissions, a broken service, or a bug, the action falsely claims the slot is unavailable. In particular, **never catch security exceptions and emit `success` or `retry`**.
 
-Thay vào đó, service nên trả outcome nghiệp vụ khi thực sự kiểm tra được điều kiện (như `SLOT_UNAVAILABLE`). Lỗi security và lỗi kỹ thuật đi theo cơ chế xử lý thích hợp, với log không lộ dữ liệu nhạy cảm.
+Instead, the service should return business outcomes only when conditions are genuinely evaluated (such as `SLOT_UNAVAILABLE`). Security and technical errors follow dedicated handling mechanisms, with logs that do not expose sensitive data.
 
-## 11. Sự khác biệt giữa <secured> và event/transition
+## 11. Difference Between `<secured>` and Events/Transitions
 
-Spring Web Flow vẫn cần định nghĩa đường đi:
+Spring Web Flow still requires defining navigation paths:
 
 ~~~xml
 <view-state id="review" view="booking/review">
@@ -412,67 +412,67 @@ Spring Web Flow vẫn cần định nghĩa đường đi:
 </view-state>
 ~~~
 
-Metadata:
+The metadata:
 
 ~~~xml
 <secured attributes="ROLE_CUSTOMER"/>
 ~~~
 
-không tự:
+does not by itself:
 
-- Tạo nút Submit.
-- Khai báo transition cho event `confirm`.
-- Validate form hoặc bind giá trị `slotId`.
-- Chống CSRF trên POST.
-- Kiểm tra slot còn trống.
-- Bảo đảm booking chỉ được tạo một lần.
+- Render the Submit button.
+- Declare the transition for the `confirm` event.
+- Validate the form or bind `slotId`.
+- Protect POST requests against CSRF.
+- Check whether the slot is still available.
+- Guarantee the booking is created only once.
 
-**Security metadata quyết định ai được phép vào phần được bảo vệ; flow definition quyết định đường điều hướng; service quyết định một lệnh ghi có hợp lệ và an toàn hay không.**
+**Security metadata determines who may enter the protected unit; the flow definition determines navigation paths; the service determines whether a write command is valid and safe.**
 
-### 11.1. Event từ client không đáng tin
+### 11.1. Client Events Are Untrusted
 
-Người dùng có thể sửa `_eventId=confirm` trong HTTP request. Nếu flow đang ở `chooseSlot` và không có transition `confirm`, request không nên tự đi thẳng tới action `submitBooking`.
+Users can tamper with `_eventId=confirm` in HTTP requests. If the flow is in `chooseSlot` and lacks a `confirm` transition, the request should not jump straight to `submitBooking`.
 
-Nhưng dù luồng điều hướng chặn được event sai, một request hợp lệ từ `review` vẫn cần được service kiểm tra quyền và điều kiện nghiệp vụ. Bảo vệ bằng flow không phải cơ chế chống giả mạo event theo nghĩa mã hóa.
+Yet even if navigation rules block invalid events, a valid request from `review` still needs the service to verify permissions and business conditions. Flow-level protection is not a cryptographic anti-tampering mechanism for events.
 
-## 12. Session, execution key và snapshot cũ
+## 12. Sessions, Execution Keys, and Stale Snapshots
 
-Một flow execution có thể tạm dừng giữa các HTTP request. Trình duyệt giữ execution key do Web Flow cấp để tiếp tục. Tùy repository, người dùng có thể Back/Forward về trang cũ hoặc gửi lại form chứa snapshot trước đó.
+A flow execution pauses between HTTP requests. The browser holds the execution key issued by Web Flow to resume. Depending on the repository, users may use Back/Forward to visit an old page or resubmit a form from a prior snapshot.
 
 ~~~mermaid
 flowchart TD
-    A["Đăng nhập, bắt đầu flow"] --> B["Snapshot: chooseSlot"]
+    A["Login, start flow"] --> B["Snapshot: chooseSlot"]
     B --> C["Snapshot: review"]
-    C --> D["Logout hoặc quyền bị thu hồi"]
-    D --> E["Browser Back: trang cũ vẫn hiện"]
-    E --> F["POST confirm với execution key cũ"]
-    F --> G["Spring Security kiểm tra request/session"]
-    G --> H["Web Flow khôi phục execution nếu còn hợp lệ"]
-    H --> I["Listener kiểm tra metadata ở mốc phù hợp"]
-    I --> J["Service kiểm tra lại quyền trước ghi"]
+    C --> D["Logout or role revoked"]
+    D --> E["Browser Back: old page still shown"]
+    E --> F["POST confirm with old execution key"]
+    F --> G["Spring Security checks request/session"]
+    G --> H["Web Flow restores execution if still valid"]
+    H --> I["Listener checks metadata at applicable milestone"]
+    I --> J["Service re-checks permission before writing"]
 ~~~
 
-Một trang cũ hiển thị trên browser **không chứng minh quyền vẫn còn hiệu lực**. Browser cache có thể hiển thị HTML mà không gửi request đến server; khi submit mới phải thực hiện kiểm tra hiện hành.
+An old page displayed in the browser **does not prove permissions are still valid**. Browser cache can display HTML without hitting the server; upon submission, current checks must run.
 
-### 12.1. Execution key không phải quyền truy cập
+### 12.1. An Execution Key Is Not an Access Token
 
-Không coi execution key là bearer token đủ để gọi service, cũng không dùng nó như bằng chứng ownership đối với booking. Một người có được execution key vẫn không tự động có quyền đọc hoặc sửa tài nguyên nghiệp vụ.
+Do not treat an execution key as a bearer token sufficient to call services, nor use it as proof of booking ownership. Someone possessing an execution key does not automatically gain permission to read or modify business resources.
 
-Nên bảo vệ:
+You should protect:
 
-- Authentication và session còn hiệu lực.
-- CSRF cho request thay đổi trạng thái.
-- Metadata flow/state nếu dùng.
-- Quyền trên ID tài nguyên ở service.
-- Idempotency của lệnh ghi.
+- Active authentication and session validity.
+- CSRF on state-changing requests.
+- Flow/state metadata where used.
+- Resource ID permissions in the service.
+- Idempotency of write commands.
 
-### 12.2. Không mở transaction xuyên nhiều request
+### 12.2. Do Not Hold a Database Transaction Across Multiple Requests
 
-Người dùng có thể dừng ở màn hình review nhiều phút. Không mở một transaction database từ `chooseSlot` rồi giữ đến `completed`. Chỉ mở transaction ngắn ở service khi thực hiện nghiệp vụ, và kiểm tra quyền ở thời điểm đó.
+Users may pause on the review screen for minutes. Never open a database transaction at `chooseSlot` and keep it open until `completed`. Only open short transactions in the service when performing business work, and verify permissions at that moment.
 
-## 13. Subflow và quyền truy cập
+## 13. Subflows and Access Control
 
-Flow đặt lịch có thể gọi subflow `verifyContact`:
+The booking flow can invoke a `verifyContact` subflow:
 
 ~~~xml
 <subflow-state id="verifyContact" subflow="verifyContact">
@@ -482,35 +482,35 @@ Flow đặt lịch có thể gọi subflow `verifyContact`:
 </subflow-state>
 ~~~
 
-Flow con có vòng đời session riêng trong conversation và có thể có metadata `<secured>`. Cần kiểm tra:
+The subflow has its own session lifecycle within the conversation and can carry its own `<secured>` metadata. Check:
 
-1. Flow cha có yêu cầu role phù hợp không?
-2. Flow con có metadata quyền độc lập hoặc bổ sung không?
-3. Listener đã đăng ký với executor xử lý cả flow cha/con chưa?
-4. Khi flow con kết thúc, flow cha có kiểm tra lại điều kiện nhạy cảm trước khi ghi không?
+1. Does the parent flow require an appropriate role?
+2. Does the subflow have independent or additional permission metadata?
+3. Is the listener registered on the executor handling both parent and subflows?
+4. When the subflow ends, does the parent flow re-check sensitive conditions before writing?
 
-**Đừng cho rằng quyền của flow cha tự thay thế mọi quyền ở flow con hoặc ngược lại**. Nếu subflow được dùng lại trong nhiều quy trình, hãy xác định hợp đồng và quyền của nó một cách tường minh.
+**Do not assume parent flow permissions automatically replace subflow permissions, or vice versa.** If a subflow is reused across multiple workflows, define its contract and permissions explicitly.
 
-### 13.1. Kết quả verified không thay thế authorization
+### 13.1. A `verified` Result Does Not Replace Authorization
 
-Flow con xác minh số điện thoại có thể trả outcome `verified`, nhưng điều đó không chứng minh người dùng có quyền tạo booking cho một khách hàng khác. Phân biệt:
+A phone-verification subflow may return outcome `verified`, yet that does not prove the user has permission to create a booking for another customer. Distinguish:
 
-- **Xác minh liên hệ:** mã OTP đúng.
-- **Xác thực danh tính:** principal được Spring Security xác lập.
-- **Phân quyền:** principal được phép tạo/sửa booking đang yêu cầu.
+- **Contact verification:** OTP code matched.
+- **Identity authentication:** principal established by Spring Security.
+- **Authorization:** principal is allowed to create/edit the requested booking.
 
-Một outcome của subflow chỉ giải quyết chính vấn đề nó được thiết kế để kiểm tra.
+A subflow outcome only resolves the specific concern it was designed to verify.
 
-## 14. Quyền trên đối tượng nghiệp vụ: vì sao listener không đủ?
+## 14. Business Object Permissions: Why the Listener Is Not Enough
 
-Giả sử cả An và Bình đều có `ROLE_CUSTOMER`. An đoán được ID lịch của Bình và gửi một request sửa lịch.
+Suppose both An and Binh hold `ROLE_CUSTOMER`. An guesses Binh's appointment ID and sends a request to reschedule it.
 
-Listener có thể xác nhận An là customer, nhưng không thể suy ra An sở hữu booking của Bình chỉ từ metadata `ROLE_CUSTOMER`.
+The listener can confirm An is a customer, but cannot infer whether An owns Binh's booking solely from `ROLE_CUSTOMER` metadata.
 
-Service cần kiểm tra quyền dựa trên principal và tài nguyên:
+The service must enforce permissions based on principal and resource:
 
 ~~~java
-// Ví dụ phương thức nghiệp vụ; các kiểu là của ứng dụng.
+// Example business method; types are application-defined.
 @Transactional
 public BookingResult changeSlot(
         String bookingId, String newSlotId, String currentUserId) {
@@ -522,23 +522,23 @@ public BookingResult changeSlot(
         throw new AccessDeniedException("Not allowed");
     }
 
-    // Kiểm tra slot, trạng thái booking, ràng buộc phiên bản/transaction.
-    // Chỉ thay đổi tài nguyên sau khi quyền được xác minh.
+    // Check slot, booking status, version/transaction constraints.
+    // Modify the resource only after permission is verified.
     return bookingDomainService.changeSlot(booking, newSlotId);
 }
 ~~~
 
-Đoạn code **minh họa về ranh giới kiểm tra quyền**, không phải implementation đầy đủ. Các class `Booking`, repository, exception và service là của ứng dụng. Cần nhập đúng `AccessDeniedException` theo phiên bản Spring Security dùng; cũng phải quyết định cách xác định `currentUserId` an toàn từ security principal **phía server**, không tin một hidden field `ownerId` do browser gửi.
+This snippet **illustrates the authorization boundary**, not a complete implementation. `Booking`, repositories, exceptions, and services belong to the application. Import the right `AccessDeniedException` for your Spring Security version; also determine how to resolve `currentUserId` securely from the **server-side** security principal rather than trusting a browser-submitted `ownerId` hidden field.
 
-### 14.1. Dùng method security khi phù hợp
+### 14.1. Using Method Security When Appropriate
 
-Một lựa chọn khác là bảo vệ service bằng cơ chế method security tương thích phiên bản Spring Security, ví dụ `@PreAuthorize` khi dự án đã bật method security và có policy phù hợp.
+Another option is protecting services with a method security mechanism compatible with your Spring Security version, such as `@PreAuthorize` when method security is enabled and appropriate policies exist.
 
-Nhưng annotation chỉ có tác dụng nếu được Spring cấu hình đúng, method được gọi qua proxy/interceptor phù hợp và kiểm tra resource-level thực sự có hiệu lực. Việc bật listener Web Flow **không tự bật method security**.
+However, annotations only work if configured properly in Spring, methods are called through the right proxy/interceptor, and resource-level checks are genuinely enforced. Enabling the Web Flow listener **does not automatically enable method security**.
 
-## 15. Đăng ký nhiều listener vào cùng executor
+## 15. Registering Multiple Listeners on the Same Executor
 
-Ứng dụng có thể cần cả bảo mật lẫn quan sát:
+An application may need both security and observability:
 
 ~~~xml
 <webflow:flow-executor id="flowExecutor"
@@ -550,47 +550,47 @@ Nhưng annotation chỉ có tác dụng nếu được Spring cấu hình đúng
 </webflow:flow-executor>
 ~~~
 
-`flowMetricsListener` là listener quan sát được ứng dụng tự tạo. Nó có thể đo số lần vào state, lỗi hoặc thời gian flow, nhưng không nên tự sửa authority, gọi service ghi hoặc quyết định outcome của action.
+`flowMetricsListener` is an application-created observability listener. It can count state entries, errors, or flow duration, but should not alter authorities, call write services, or decide action outcomes.
 
-### 15.1. Không dựa vào thứ tự listener để bảo vệ transaction
+### 15.1. Do Not Rely on Listener Ordering to Protect Transactions
 
-Nếu một metrics listener ghi log rồi security listener từ chối, log vẫn có thể ghi nhận mốc callback. Điều đó không phải lỗi security. Ngược lại, không nên thiết kế một nghiệp vụ “chạy listener A trước listener B thì mới được ghi database”.
+If a metrics listener logs first and the security listener denies afterward, logs may still record the callback milestone. That is not a security flaw. Conversely, never design business logic such that "listener A must run before listener B in order to allow database writes."
 
-Thứ tự callback và thứ tự listener phụ thuộc contract/implementation của phiên bản Web Flow; bất biến nghiệp vụ phải nằm trong flow action/service/security boundary rõ ràng.
+Callback ordering and listener ordering depend on the Web Flow version's contract/implementation; business invariants must live in clear flow action/service/security boundaries.
 
-### 15.2. Listener bị lỗi phải được kiểm thử
+### 15.2. Failing Listeners Must Be Tested
 
-Nếu listener metrics ném exception hoặc kết nối metrics backend bị gián đoạn, flow có thể bị ảnh hưởng. Nên thiết kế listener quan sát không quan trọng sao cho lỗi phụ trợ không gây mất khả năng phục vụ, theo chính sách vận hành. **Không được làm yếu security listener chỉ để “tránh lỗi”**.
+If a metrics listener throws an exception or the metrics backend disconnects, the flow can be disrupted. Non-critical observability listeners should be designed so auxiliary failures do not break availability, per operational policy. **Never weaken the security listener just to "avoid errors."**
 
-## 16. Ma trận kiểm thử quyền của flow
+## 16. Flow Permission Test Matrix
 
-Hãy dùng ít nhất bốn principal:
+Use at least four principals:
 
-- `anonymous`: chưa đăng nhập.
-- `customer`: có `ROLE_CUSTOMER`.
-- `support`: có `ROLE_SUPPORT`.
-- `other`: đăng nhập nhưng không có authority nào trong hai role trên.
+- `anonymous`: unauthenticated.
+- `customer`: holds `ROLE_CUSTOMER`.
+- `support`: holds `ROLE_SUPPORT`.
+- `other`: logged in, holding neither of the two roles above.
 
-Đối với flow khách hàng có `<secured attributes="ROLE_CUSTOMER"/>`:
+For the customer flow with `<secured attributes="ROLE_CUSTOMER"/>`:
 
-| Người dùng | Bắt đầu booking flow | Mong đợi |
+| User | Start Booking Flow | Expected Result |
 | --- | --- | --- |
-| Anonymous | GET `/booking` | Bị yêu cầu đăng nhập hoặc từ chối theo HTTP security |
-| Customer | GET `/booking` | Được vào `chooseSlot` |
-| Support-only | GET `/booking` | Bị từ chối nếu không có `ROLE_CUSTOMER` |
-| Other | GET `/booking` | Bị từ chối |
+| Anonymous | GET `/booking` | Prompted for login or denied per HTTP security |
+| Customer | GET `/booking` | Allowed to enter `chooseSlot` |
+| Support-only | GET `/booking` | Denied if lacking `ROLE_CUSTOMER` |
+| Other | GET `/booking` | Denied |
 
-Đối với flow hỗ trợ có `ROLE_SUPPORT`, phải kiểm tra **support được phép** và **customer không được phép**.
+For the support flow with `ROLE_SUPPORT`, test both **support allowed** and **customer denied**.
 
-### 16.1. Test listener đã thực sự được gắn
+### 16.1. Test That the Listener Is Actually Attached
 
-Không chỉ test:
+Do not only test:
 
 ~~~text
 Spring context starts successfully
 ~~~
 
-Mà phải test:
+Instead, test:
 
 ~~~text
 Given a flow with secured ROLE_CUSTOMER
@@ -600,11 +600,11 @@ Then access is denied by the configured integration
 And the protected view/action is not executed
 ~~~
 
-**Pseudocode trên mô tả kết quả**, không phải API Java chạy nguyên văn. Dùng test infrastructure của Web Flow, context bảo mật và servlet integration tương ứng phiên bản.
+**The pseudocode above describes expected outcomes**, not verbatim runnable Java APIs. Use the Web Flow test infrastructure, security context, and servlet integration matching your version.
 
-Nếu test thiếu quyền vẫn vào được flow, kiểm tra wiring listener, flow registry, metadata `<secured>` và Spring Security Authentication; đừng vội chỉ chỉnh URL matcher.
+If an unauthorized test user can still enter the flow, inspect listener wiring, flow registry, `<secured>` metadata, and Spring Security `Authentication`; do not jump to tweaking URL matchers alone.
 
-### 16.2. Test riêng việc vào state được bảo vệ
+### 16.2. Separately Test Entering Protected States
 
 ~~~text
 Given a flow with a protected support state
@@ -614,90 +614,90 @@ Then state access is denied
 And no business action requiring support privilege occurs
 ~~~
 
-Đồng thời test account có quyền thực sự vào state được. Nếu chỉ test từ chối, cấu hình quá chặt khiến mọi người đều bị từ chối cũng có thể lọt qua.
+Also test an authorized account actually entering the state. If you only test denials, an overly strict configuration that denies everyone might pass unnoticed.
 
-## 17. Kiểm thử session, CSRF và request cũ
+## 17. Testing Sessions, CSRF, and Stale Requests
 
-Phải kiểm thử ngoài “đúng role khi bắt đầu”.
+You must test beyond "right role at startup."
 
-| Kịch bản | Điều cần kiểm tra |
+| Scenario | What to Verify |
 | --- | --- |
-| Form POST thiếu/sai CSRF token | Bị từ chối theo chính sách Spring Security |
-| Đã vào flow rồi logout | Request tiếp theo không thực thi thao tác ghi trái phép |
-| Role bị thu hồi giữa hai bước | Service kiểm tra quyền mới nhất tại thời điểm ghi |
-| Browser Back hiển thị trang cache | UI cũ có thể hiện; server vẫn kiểm tra hiện hành khi submit |
-| Execution key hết hạn | Không tự sinh execution mới rồi bỏ qua bước bảo mật |
-| Hai tab cùng execution key | Không cho bypass quyền hoặc tạo booking trùng |
-| Người dùng sửa hidden field `ownerId` | Không đổi được chủ sở hữu trên service |
-| `_eventId=confirm` gửi ở state sai | Không đi thẳng tới action ghi |
-| Request submit lặp sau timeout | Service idempotent, tối đa một booking cho một ý định |
-| Flow cha gọi subflow bảo vệ riêng | Metadata của flow con được thực thi đúng |
+| Form POST missing/wrong CSRF token | Rejected per Spring Security policy |
+| Entered flow then logged out | Next request executes no unauthorized writes |
+| Role revoked between steps | Service checks latest permissions at write time |
+| Browser Back shows cached page | Old UI may appear; server still enforces current checks on submit |
+| Expired execution key | Does not silently spawn a new execution bypassing security steps |
+| Two tabs sharing execution key | Cannot bypass permissions or create duplicate bookings |
+| User alters hidden `ownerId` field | Cannot change owner in the service |
+| `_eventId=confirm` sent in wrong state | Does not jump directly to write action |
+| Duplicate submit after timeout | Service is idempotent, at most one booking per intent |
+| Parent flow calls separately protected subflow | Subflow metadata is properly enforced |
 
-### 17.1. Phân biệt kiểm thử flow và kiểm thử service
+### 17.1. Distinguish Flow Tests from Service Tests
 
-**Flow/security integration test** xác minh listener chặn đúng các flow/state khi principal không đủ quyền.
+**Flow/security integration tests** verify the listener properly blocks flows/states when the principal lacks authority.
 
-**Service integration test** xác minh một khách hàng không thể sửa booking người khác dù cùng `ROLE_CUSTOMER`, và không thể ghi trùng khi request bị gửi lại.
+**Service integration tests** verify one customer cannot modify another's booking even when both have `ROLE_CUSTOMER`, and cannot create duplicates on retries.
 
-Hai bộ test cần thiết vì listener không biết toàn bộ điều kiện nghiệp vụ trên từng booking ID.
+Both suites are necessary because the listener does not know all business conditions on individual booking IDs.
 
-### 17.2. Cẩn thận với test không đi qua servlet filter
+### 17.2. Beware of Tests Bypassing Servlet Filters
 
-Một unit/flow test gọi `FlowExecutor` trực tiếp có thể bỏ qua Spring Security filter chain. Khi đó CSRF, redirect login, session policy hoặc request matcher không được kiểm tra như trong browser thật.
+A unit/flow test invoking `FlowExecutor` directly may bypass the Spring Security filter chain. In that case, CSRF, login redirects, session policies, or request matchers are not exercised as in a real browser.
 
-Vì vậy cần thêm **MVC/browser integration test** để xác minh authentication, CSRF và phản hồi HTTP trong môi trường gần production.
+Therefore, add **MVC/browser integration tests** to verify authentication, CSRF, and HTTP responses in a production-like setup.
 
-## 18. Chẩn đoán lỗi cấu hình thường gặp
+## 18. Diagnosing Common Configuration Errors
 
-### 18.1. Bean listener tồn tại nhưng người thiếu quyền vẫn vào flow
+### 18.1. Listener Bean Exists but Unauthorized Users Still Enter the Flow
 
-Kiểm tra:
+Check:
 
-1. Listener đã nằm trong `<flow-execution-listeners>` của **executor đúng** chưa?
-2. Spring MVC FlowHandlerAdapter có dùng executor đó không?
-3. Flow XML đã khai báo `<secured>` ở đúng vị trí và đúng namespace/schema chưa?
-4. `attributes` có khớp granted authority của người dùng không?
-5. Ứng dụng có thực sự dùng Spring Security authentication trong request không?
-6. Có flow definition khác cùng tên nhưng được registry nạp vào không?
+1. Is the listener inside `<flow-execution-listeners>` of the **right executor**?
+2. Is Spring MVC's `FlowHandlerAdapter` using that executor?
+3. Is `<secured>` declared in the right place with the right namespace/schema in the flow XML?
+4. Do `attributes` match the user's granted authorities?
+5. Is the application actually populating Spring Security authentication on requests?
+6. Is another flow definition with the same name being loaded by the registry?
 
-### 18.2. Mọi người đều bị từ chối
+### 18.2. Everyone Is Denied
 
-Nguyên nhân thường là role không khớp (ví dụ có `CUSTOMER` nhưng metadata đòi `ROLE_CUSTOMER`), SecurityContext không được thiết lập, hoặc test không tạo authentication đúng.
+Common causes include mismatched role names (e.g., user has `CUSTOMER` while metadata expects `ROLE_CUSTOMER`), an unset `SecurityContext`, or tests not populating authentication properly.
 
-Không sửa bằng cách bỏ listener hoặc đổi `<secured>` thành rỗng. Hãy đối chiếu authority và chính sách.
+Do not fix this by removing the listener or clearing `<secured>`. Reconcile authorities and policies instead.
 
-### 18.3. Không tìm thấy class listener hoặc XSD không hợp lệ
+### 18.3. Listener Class Not Found or Invalid XSD
 
-Có thể do dependency chưa chứa integration cần thiết, phiên bản Web Flow không tương thích với Spring Security đang dùng, hoặc cấu hình namespace không đúng. Cần kiểm tra dependency tree/version và tài liệu tương ứng, **không** dùng ví dụ XML 2.x làm bảo đảm mọi tổ hợp hiện đại hoạt động nguyên văn.
+This may mean dependencies lack the required integration artifact, the Web Flow version is incompatible with Spring Security, or namespace configuration is incorrect. Check your dependency tree/versions and official documentation rather than treating 2.x XML examples as guaranteed to work verbatim in every modern combination.
 
-### 18.4. Login redirect lặp
+### 18.4. Login Redirect Loop
 
-Kiểm tra URL login có được permit không, session/cookie có giữ authentication không, có phân biệt login thành công nhưng thiếu authority hay không, và endpoint flow có đang bị matcher sai không.
+Check whether the login URL is permitted, whether sessions/cookies preserve authentication, whether login succeeds but lacks required authorities, and whether the flow endpoint is caught by an incorrect matcher.
 
-### 18.5. Access denied bị render thành lỗi nghiệp vụ
+### 18.5. Access Denied Rendered as a Business Error
 
-Nếu action bắt mọi exception rồi trả `slotUnavailable`, người dùng sẽ nhận thông báo sai. Phân loại riêng exception bảo mật, lỗi kỹ thuật và kết quả nghiệp vụ.
+If an action catches all exceptions and returns `slotUnavailable`, users receive misleading errors. Separate security exceptions, technical errors, and business outcomes.
 
-## 19. Checklist triển khai an toàn
+## 19. Secure Deployment Checklist
 
-Trước khi bàn giao flow cho nhóm kiểm thử, cần xác nhận:
+Before handing a flow over to QA, verify:
 
-1. Spring Security bảo vệ request HTTP theo endpoint đúng và CSRF được cấu hình.
-2. `FlowExecutor` đang được MVC sử dụng đã đăng ký `SecurityFlowExecutionListener`.
-3. Các flow/state nhạy cảm có `<secured>` đúng role/authority.
-4. Có test chứng minh principal thiếu quyền bị từ chối, và principal đủ quyền được phép.
-5. Có test riêng cho state được bảo vệ, kể cả đường đi qua subflow.
-6. Có quy tắc xử lý authentication/logout/session hết hạn rõ ràng.
-7. Service kiểm tra ownership và quyền tại thời điểm đọc/ghi.
-8. Không tin event, form field, execution key hoặc URL từ client.
-9. Thao tác ghi có transaction/idempotency, không trùng khi retry.
-10. Log không chứa token, session, execution key hay dữ liệu cá nhân nhạy cảm không cần thiết.
-11. Phiên bản Spring Web Flow và Spring Security tương thích, cấu hình listener khớp API/schema.
-12. Đã test cả flow-level, service-level và HTTP/browser-level.
+1. Spring Security protects HTTP requests on the right endpoints and CSRF is configured.
+2. The `FlowExecutor` used by MVC has `SecurityFlowExecutionListener` registered.
+3. Sensitive flows/states declare `<secured>` with the proper roles/authorities.
+4. Tests prove unauthorized principals are denied and authorized principals are allowed.
+5. Separate tests cover protected states, including paths through subflows.
+6. Explicit rules handle authentication, logout, and expired sessions.
+7. Services verify ownership and permissions at read/write time.
+8. Client-sent events, form fields, execution keys, and URLs are never trusted blindly.
+9. Write operations have transactions/idempotency to prevent duplicates on retries.
+10. Logs exclude tokens, sessions, execution keys, and unnecessary sensitive personal data.
+11. Spring Web Flow and Spring Security versions are compatible, and listener config matches APIs/schemas.
+12. Flow-level, service-level, and HTTP/browser-level tests all pass.
 
-## 20. Bài thực hành: bảo vệ flow đặt lịch và flow hỗ trợ
+## 20. Hands-On Exercise: Protecting Booking and Support Flows
 
-Thiết kế hai flow:
+Design two flows:
 
 **`customerBooking`**
 
@@ -713,45 +713,45 @@ chooseSlot → review → submitBooking → completed
 searchBooking → inspectBooking → finished
 ~~~
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Cấu hình `SecurityFlowExecutionListener` thành Spring bean và đăng ký vào `FlowExecutor` qua `<webflow:flow-execution-listeners>`.
-2. Đặt `<secured attributes="ROLE_CUSTOMER"/>` cho `customerBooking` và `<secured attributes="ROLE_SUPPORT"/>` cho `supportBookingReview`.
-3. Đảm bảo Spring MVC request đi qua Spring Security filter chain và sử dụng đúng executor.
-4. Viết policy HTTP giả định: login được permit; hai endpoint flow yêu cầu authentication; form POST bảo vệ CSRF.
-5. Tạo bốn test principal `anonymous`, `customer`, `support` và `other`; kiểm tra cả cho phép lẫn từ chối.
-6. Mô phỏng khách hàng tự thay `bookingId` trong form để sửa lịch người khác; thêm kiểm tra quyền ở domain service.
-7. Mô phỏng logout sau khi vào `review` rồi POST confirm từ trang cũ; bảo đảm không tạo booking trái phép.
-8. Mô phỏng gửi hai POST confirm cùng request ID; database chỉ có một booking.
-9. Mô phỏng flow cha gọi một subflow cần quyền đặc biệt; kiểm tra listener/metadata thực sự có tác dụng.
-10. Ghi lại luồng kiểm soát ở cả ba tầng: HTTP filter, Web Flow listener, domain service.
+1. Configure `SecurityFlowExecutionListener` as a Spring bean and register it in `FlowExecutor` via `<webflow:flow-execution-listeners>`.
+2. Set `<secured attributes="ROLE_CUSTOMER"/>` on `customerBooking` and `<secured attributes="ROLE_SUPPORT"/>` on `supportBookingReview`.
+3. Ensure Spring MVC requests pass through the Spring Security filter chain and use the right executor.
+4. Write an illustrative HTTP policy: permit login; require authentication on both flow endpoints; enforce CSRF on form POSTs.
+5. Create four test principals: `anonymous`, `customer`, `support`, and `other`; test both allowances and denials.
+6. Simulate a customer altering `bookingId` in the form to modify someone else's appointment; add permission checks in the domain service.
+7. Simulate logging out after entering `review`, then sending a POST confirm from the stale page; ensure no unauthorized booking is created.
+8. Simulate sending two confirm POSTs with the same request ID; the database must contain at most one booking.
+9. Simulate a parent flow calling a subflow requiring special permission; verify listener/metadata enforcement works.
+10. Document the control flow across all three layers: HTTP filter, Web Flow listener, and domain service.
 
-**Bảng mong đợi tối thiểu:**
+**Minimum expected table:**
 
-| Tài khoản | customerBooking | supportBookingReview |
+| Account | customerBooking | supportBookingReview |
 | --- | --- | --- |
-| Anonymous | Từ chối / login | Từ chối / login |
-| Customer | Cho phép | Từ chối |
-| Support-only | Từ chối | Cho phép |
-| Other | Từ chối | Từ chối |
+| Anonymous | Denied / login | Denied / login |
+| Customer | Allowed | Denied |
+| Support-only | Denied | Allowed |
+| Other | Denied | Denied |
 
-Nếu `ROLE_SUPPORT` cũng được cấp `ROLE_CUSTOMER` trong chính sách thực tế, hãy điều chỉnh test theo danh sách authority được cấp, không giả định các role luôn loại trừ lẫn nhau.
+If `ROLE_SUPPORT` also grants `ROLE_CUSTOMER` in your real policy, adjust tests to match granted authorities rather than assuming roles are always mutually exclusive.
 
-**Tiêu chí đạt:** không chỉ bean listener tồn tại; quyền phải được kiểm tra thật qua executor, metadata state/flow được thực thi, và các thao tác ghi vẫn được service bảo vệ khi client gửi request cũ hoặc giả mạo dữ liệu.
+**Pass criteria:** not just that the listener bean exists; permissions must be enforced at runtime through the executor, flow/state metadata must take effect, and write operations must remain protected by services when clients send stale requests or forged data.
 
-## 21. Tổng kết và câu hỏi ôn tập
+## 21. Summary and Review Questions
 
-Để tích hợp bảo mật ở mức Spring Web Flow, cần **tạo bean `SecurityFlowExecutionListener`, đăng ký nó trong `FlowExecutor` đang chạy và khai báo metadata `<secured>` ở flow/state phù hợp**. Spring Security tiếp tục chịu trách nhiệm authentication và CSRF ở HTTP layer; action/transition điều phối nghiệp vụ; domain service kiểm tra ownership, quyền, transaction và idempotency trước thao tác ghi.
+To integrate security at the Spring Web Flow level, **create a `SecurityFlowExecutionListener` bean, register it in the active `FlowExecutor`, and declare `<secured>` metadata on appropriate flows/states**. Spring Security remains responsible for authentication and CSRF at the HTTP layer; actions/transitions orchestrate navigation; domain services verify ownership, permissions, transactions, and idempotency before writes.
 
-Một flow có `<secured>` nhưng chưa gắn listener đúng **không phải bằng chứng hệ thống đã được bảo vệ**. Một listener hoạt động cũng không cho phép bỏ kiểm tra quyền tại service. Cách xác nhận đáng tin là test cả **người được phép** và **người bị từ chối**, cùng các request cũ, session hết hạn và thao tác gửi lặp.
+A flow with `<secured>` that lacks a properly wired listener **is not proof that the system is protected**. An active listener also does not eliminate service-layer permission checks. Reliable verification comes from testing both **authorized** and **denied** users, along with stale requests, expired sessions, and duplicate submissions.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Vì sao tạo bean `SecurityFlowExecutionListener` chưa đủ để bảo vệ flow?
-2. Listener phải được đăng ký vào thành phần nào của Spring Web Flow?
-3. `<secured attributes="ROLE_CUSTOMER"/>` khác gì với transition `on="confirm"`?
-4. Tại sao một khách hàng có `ROLE_CUSTOMER` vẫn không đương nhiên được sửa booking của khách hàng khác?
-5. Nếu role bị thu hồi khi người dùng đã đứng ở `review`, service cần làm gì khi họ nhấn Confirm?
-6. Vì sao không dùng execution key làm bằng chứng authentication hoặc idempotency key?
-7. Test gọi `FlowExecutor` trực tiếp đã đủ chứng minh CSRF và redirect login hoạt động đúng chưa?
-8. Nếu listener đã đăng ký nhưng principal thiếu quyền vẫn vào flow được, bạn sẽ kiểm tra những thành phần nào trước?
+1. Why is creating a `SecurityFlowExecutionListener` bean alone insufficient to protect a flow?
+2. Which Spring Web Flow component must the listener be registered on?
+3. How does `<secured attributes="ROLE_CUSTOMER"/>` differ from a `transition on="confirm"`?
+4. Why is a customer holding `ROLE_CUSTOMER` still not automatically allowed to edit another customer's booking?
+5. If a role is revoked while a user is already on `review`, what must the service do when they click Confirm?
+6. Why shouldn't an execution key be used as proof of authentication or as an idempotency key?
+7. Are tests invoking `FlowExecutor` directly sufficient to prove CSRF and login redirects work properly?
+8. If the listener is registered yet an unauthorized principal can still enter the flow, which components would you inspect first?

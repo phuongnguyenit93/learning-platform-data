@@ -1,299 +1,299 @@
-# Viết bước kiểm tra với tín hiệu đầu vào và kết quả mong đợi
+# Writing Verification Steps with Input Signals and Expected Outputs
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Viết một bước kiểm tra runbook đủ rõ để người trực biết kiểm tra điều gì, ở phạm vi nào, dùng tín hiệu nào và đọc kết quả ra sao.
-- Xác định input signal cùng nguồn, đơn vị, time window, freshness, scope và điều kiện dữ liệu hợp lệ.
-- Viết expected output có ngưỡng, trạng thái, tolerance và điều kiện PASS/FAIL/UNKNOWN.
-- Phân biệt kết quả lệnh chạy thành công với trạng thái dịch vụ thực sự đạt yêu cầu.
-- Thiết kế nhánh xử lý an toàn khi kết quả đúng, sai, thiếu dữ liệu, mâu thuẫn hoặc vượt ngưỡng.
-- Đưa precondition, permission, safety guard, stop condition, evidence và owner vào từng bước có rủi ro.
-- Sắp xếp các check theo thứ tự từ xác minh phạm vi, quan sát tín hiệu, kiểm tra dependency/data đến xác nhận mitigation hoặc recovery.
-- Kiểm thử runbook bằng tabletop/game day và cải tiến sau incident trong **DEVOPS_INCIDENT_MANAGEMENT**.
+- Write a runbook verification step clear enough for the on-call responder to know what to check, in what scope, using which signal, and how to interpret the result.
+- Define the input signal along with source, unit, time window, freshness, scope, and data validity conditions.
+- Write expected output with thresholds, states, tolerances, and PASS/FAIL/UNKNOWN conditions.
+- Distinguish a command succeeding from the service state actually meeting requirements.
+- Design safe handling branches when results are valid, invalid, missing, conflicting, or over threshold.
+- Include preconditions, permissions, safety guards, stop conditions, evidence, and owners in each risky step.
+- Order checks from scope verification, signal observation, and dependency/data checks to mitigation or recovery confirmation.
+- Test runbooks using tabletop/game days and improve them after incidents in **DEVOPS_INCIDENT_MANAGEMENT**.
 
-## 1. Vì sao một bước kiểm tra phải có tín hiệu đầu vào và kết quả mong đợi?
+## 1. Why must a verification step have an input signal and expected output?
 
-Một runbook ghi “kiểm tra database”, “xem queue” hoặc “xác nhận dịch vụ khỏe” chưa đủ để người trực hành động nhất quán. Hai kỹ sư có thể mở hai dashboard khác nhau, chọn hai khoảng thời gian khác nhau và đưa ra hai kết luận trái ngược. Một người có thể thấy metric màu xanh rồi tiếp tục recovery, trong khi metric thực tế không có traffic hoặc exporter đã ngừng gửi dữ liệu.
+A runbook saying “check database”, “inspect queue”, or “confirm service is healthy” is not enough for responders to act consistently. Two engineers could open two different dashboards, select two different time ranges, and reach opposite conclusions. One might see a green metric and proceed with recovery, while in reality the metric has no traffic or the exporter has stopped sending data.
 
-Một bước kiểm tra tốt phải nối được ba phần:
+A good verification step must connect three parts:
 
-1. **Input signal:** bằng chứng nào cần quan sát, đến từ đâu và có hợp lệ không?
-2. **Expected output:** kết quả nào được xem là bình thường, bất thường, chưa đủ dữ liệu hoặc nguy hiểm?
-3. **Next action:** mỗi loại kết quả dẫn tới hành động, người chịu trách nhiệm và điểm dừng nào?
+1. **Input signal:** what evidence should be observed, where does it come from, and is it valid?
+2. **Expected output:** what result is considered normal, abnormal, insufficient data, or dangerous?
+3. **Next action:** which action, responsible person, and stop point does each result type lead to?
 
-Trong **DEVOPS_INCIDENT_MANAGEMENT**, runbook được dùng dưới áp lực thời gian, có thể bởi người không trực tiếp xây dựng dịch vụ. Vì vậy, bước kiểm tra phải giảm việc suy đoán và giúp người trực tái tạo được kết luận.
+In **DEVOPS_INCIDENT_MANAGEMENT**, runbooks are used under time pressure, possibly by someone who did not directly build the service. Therefore, verification steps must reduce guesswork and help the responder produce reproducible conclusions.
 
-Ví dụ chưa đủ:
+Insufficient example:
 
-> Kiểm tra DB pool. Nếu ổn thì tiếp tục.
+> Check DB pool. If okay, continue.
 
-Ví dụ có thể thực hiện:
+Actionable example:
 
-> Trong 5 phút gần nhất, xem db_pool_wait_seconds p95 theo pool của checkout ở region A. Nguồn phải cập nhật trong 2 phút gần nhất và có ít nhất 100 observations. PASS nếu p95 dưới 50 ms và active connections còn dưới 80% giới hạn. HOLD nếu thiếu mẫu hoặc metric stale. FAIL nếu p95 từ 50 ms trở lên trong hai cửa sổ liên tiếp. STOP recovery ngay nếu vượt hard cap 100 ms hoặc checkout error rate vượt hard-stop threshold. Ghi timestamp, dashboard link và người xác minh.
+> Over the last 5 minutes, inspect `db_pool_wait_seconds` p95 for the checkout pool in region A. The source must have updated within the last 2 minutes and have at least 100 observations. PASS if p95 is under 50 ms and active connections remain under 80% of the limit. HOLD if samples are insufficient or metrics are stale. FAIL if p95 is 50 ms or higher in two consecutive windows. STOP recovery immediately if exceeding the 100 ms hard cap or if checkout error rate exceeds the hard-stop threshold. Record timestamp, dashboard link, and verifier.
 
-Các ngưỡng trên chỉ là ví dụ đào tạo; production phải lấy từ SLO, capacity test và policy của service.
+The thresholds above are training examples; production must pull from the service's SLOs, capacity tests, and policy.
 
-> **Nguyên tắc:** Không viết “kiểm tra X”. Hãy viết “quan sát tín hiệu Y trong scope Z; dữ liệu hợp lệ khi A; PASS khi B; nếu C thì HOLD/STOP và thực hiện hành động D”.
+> **Principle:** Do not write “check X”. Write “observe signal Y in scope Z; data is valid when A; PASS when B; if C then HOLD/STOP and perform action D”.
 
-### 1.1. Check step, action step và decision step
+### 1.1. Check steps, action steps, and decision steps
 
-| Loại bước | Mục đích | Ví dụ |
+| Step type | Purpose | Example |
 | --- | --- | --- |
-| **Check** | Thu thập và diễn giải bằng chứng | Đọc p99 latency của route checkout trong 5 phút |
-| **Action** | Thay đổi trạng thái có kiểm soát | Pause replay lane theo lệnh IC |
-| **Decision** | Chọn nhánh theo kết quả | Nếu queue age vượt ngưỡng thì giữ worker cap |
-| **Verification** | Xác nhận action có hiệu lực | Kiểm tra worker thực tế đã nhận concurrency mới |
+| **Check** | Collect and interpret evidence | Read p99 latency of checkout route over 5 minutes |
+| **Action** | Change state in a controlled manner | Pause replay lane per IC instruction |
+| **Decision** | Choose branch based on results | If queue age exceeds threshold, keep worker cap |
+| **Verification** | Confirm the action took effect | Check that workers actually received the new concurrency |
 
-Một command trả exit code 0 chỉ chứng minh command hoàn tất theo cách công cụ báo cáo. Nó không chứng minh mọi instance đã nhận config, queue đã dừng, payment đã đối soát hoặc người dùng đã hết lỗi.
+A command returning exit code 0 only proves the command completed as reported by the tool. It does not prove every instance received the config, the queue stopped, payments reconciled, or users stopped seeing errors.
 
-### 1.2. Runbook phải giúp người trực trả lời
+### 1.2. A runbook must help the responder answer
 
-- Tôi đang kiểm tra service, region, route hay cohort nào?
-- Tín hiệu này đo cái gì và đơn vị là gì?
-- Dữ liệu mới tới mức nào?
-- Cần bao nhiêu mẫu hoặc bao nhiêu cửa sổ?
-- Kết quả nào là PASS, FAIL, UNKNOWN hoặc INVALID?
-- Kết quả nào cần dừng ngay?
-- Tôi được phép thực hiện hành động nào?
-- Ai cần được gọi khi kết quả ngoài dự kiến?
-- Bằng chứng nào phải lưu để người khác xác minh?
+- Which service, region, route, or cohort am I checking?
+- What does this signal measure and what is its unit?
+- How fresh is the data?
+- How many samples or windows are needed?
+- What result is PASS, FAIL, UNKNOWN, or INVALID?
+- What result requires stopping immediately?
+- Which actions am I authorized to perform?
+- Who needs to be paged when results are unexpected?
+- What evidence must be saved for others to verify?
 
-## 2. Cấu trúc chuẩn của một check step
+## 2. Standard structure of a check step
 
-Một bước kiểm tra có thể dùng cấu trúc sau:
+A verification step can use the following structure:
 
-| Thành phần | Nội dung cần ghi |
+| Component | Content to record |
 | --- | --- |
-| Step ID/title | Mã và tên hành động dễ tìm |
-| Purpose | Câu hỏi mà bước này cần trả lời |
-| Scope | Service, environment, region, route, cohort, queue hoặc version |
-| Preconditions | Điều kiện trước khi chạy |
-| Input signal | Metric, log, event, state hoặc business outcome |
-| Source | Dashboard, query, API, audit store hoặc người xác nhận |
-| Window/freshness | Khoảng đo và tuổi dữ liệu tối đa |
-| Sample/denominator | Số quan sát tối thiểu và đơn vị đếm |
-| Procedure | Các thao tác/command/query cụ thể |
-| Expected output | Giá trị, trạng thái, range hoặc invariant mong đợi |
+| Step ID/title | Easy-to-find code and action name |
+| Purpose | The question this step needs to answer |
+| Scope | Service, environment, region, route, cohort, queue, or version |
+| Preconditions | Conditions before running |
+| Input signal | Metric, log, event, state, or business outcome |
+| Source | Dashboard, query, API, audit store, or confirming person |
+| Window/freshness | Measurement interval and maximum data age |
+| Sample/denominator | Minimum observations and counting unit |
+| Procedure | Specific operations/commands/queries |
+| Expected output | Expected value, state, range, or invariant |
 | Decision branches | PASS, FAIL, HOLD, UNKNOWN, INVALID |
-| Safety/stop | Điều kiện dừng và hành động không được làm |
-| Evidence | Timestamp, output, query version, link và người thực hiện |
-| Owner/escalation | Người chịu trách nhiệm và đường gọi hỗ trợ |
+| Safety/stop | Stop conditions and prohibited actions |
+| Evidence | Timestamp, output, query version, link, and executor |
+| Owner/escalation | Accountable person and support escalation route |
 
-Không phải bước nào cũng cần mọi trường ở mức chi tiết như nhau. Một bước đọc dashboard đơn giản có thể gọn; một bước thay đổi routing, database hoặc payment state phải có precondition, approval, safety và verification đầy đủ.
+Not every step needs every field at the same level of detail. A simple dashboard read can be concise; a step changing routing, databases, or payment states must have complete preconditions, approvals, safety, and verification.
 
-### 2.1. Purpose phải là câu hỏi có thể trả lời
+### 2.1. Purpose must be an answerable question
 
-Tốt:
-- “Xác nhận 5xx của checkout tại region A có vượt ngưỡng incident không.”
-- “Xác định queue oldest age có tăng dù worker đã pause hay không.”
-- “Kiểm tra mọi worker thuộc scope đã áp dụng concurrency cap.”
-- “Đối chiếu các payment operation UNKNOWN với provider ledger.”
+Good:
+- “Confirm whether checkout 5xx in region A exceeds the incident threshold.”
+- “Determine whether queue oldest age is increasing despite workers being paused.”
+- “Check whether all workers in scope have applied the concurrency cap.”
+- “Reconcile UNKNOWN payment operations against the provider ledger.”
 
-Chưa tốt:
-- “Kiểm tra checkout.”
-- “Xem database.”
-- “Đảm bảo mọi thứ ổn.”
+Weak:
+- “Check checkout.”
+- “Look at database.”
+- “Make sure everything is fine.”
 
-Một purpose rõ giúp người trực biết tại sao bước này tồn tại và không bị lạc vào dashboard không liên quan.
+A clear purpose tells the responder why the step exists and keeps them from getting lost in unrelated dashboards.
 
-### 2.2. Scope phải đủ cụ thể
+### 2.2. Scope must be specific enough
 
-Ghi tối thiểu:
-- Environment: production, staging hoặc sandbox.
+Record at minimum:
+- Environment: production, staging, or sandbox.
 - Service/component.
 - Region/zone/cluster.
-- Route, queue, job class hoặc dependency.
-- Version/config/feature cohort nếu có rollout.
-- Time range và timezone.
+- Route, queue, job class, or dependency.
+- Version/config/feature cohort if a rollout is active.
+- Time range and timezone.
 
-Không kiểm tra metric toàn cầu rồi kết luận một region đã an toàn nếu lỗi chỉ xảy ra trong một region. Không dùng staging để khẳng định production đã phục hồi.
+Do not check a global metric and conclude a region is safe if the failure is isolated to one region. Do not use staging to claim production has recovered.
 
-### 2.3. Preconditions phải nêu điều kiện an toàn
+### 2.3. Preconditions must state safety requirements
 
-Ví dụ:
-- Chỉ chạy query read-only.
-- Xác minh đang ở đúng environment và account.
-- Có Incident Commander hoặc người phê duyệt trước khi thay đổi.
-- Không chạy replay khi còn payment UNKNOWN.
-- Đã ghi baseline và mitigation state.
-- Có rollback/stop path và executor sẵn sàng.
+Examples:
+- Run read-only queries only.
+- Verify correct environment and account.
+- Obtain Incident Commander or approver authorization before making changes.
+- Do not run replay while UNKNOWN payments remain.
+- Record baseline and mitigation state.
+- Have rollback/stop path and executor ready.
 
-Nếu precondition chưa đạt, kết quả là BLOCKED/HOLD; không tự bỏ qua để tiếp tục.
+If preconditions are not met, the result is BLOCKED/HOLD; do not skip them to continue.
 
-## 3. Chọn input signal đúng
+## 3. Selecting the right input signal
 
-### 3.1. Nhóm tín hiệu thường dùng
+### 3.1. Commonly used signal groups
 
-| Nhóm | Ví dụ tín hiệu | Câu hỏi |
+| Group | Example signals | Question |
 | --- | --- | --- |
-| User-facing | 5xx, timeout, p95/p99, success SLI | Người dùng có hoàn thành journey không? |
-| Capacity | CPU, memory, GC, DB pool wait, thread saturation | Còn headroom không? |
-| Dependency | Provider 429/5xx, latency, circuit breaker | Phụ thuộc bên ngoài có ổn không? |
-| Queue/workload | Depth, oldest age, consumer lag, retry rate | Công việc có được xử lý đúng hạn không? |
-| Data correctness | Duplicate, mismatch, UNKNOWN, checksum | Kết quả nghiệp vụ có đúng không? |
-| Deployment/config | Version distribution, config generation, flag state | Thay đổi đã áp dụng ở đâu? |
-| Telemetry health | Scrape freshness, exporter heartbeat, missing series | Có đủ dữ liệu để kết luận không? |
-| Business | Payment final state, order transition, settlement | Outcome cuối đã được xác nhận chưa? |
+| User-facing | 5xx, timeout, p95/p99, success SLI | Are users completing the journey? |
+| Capacity | CPU, memory, GC, DB pool wait, thread saturation | Is there headroom remaining? |
+| Dependency | Provider 429/5xx, latency, circuit breaker | Are external dependencies healthy? |
+| Queue/workload | Depth, oldest age, consumer lag, retry rate | Is work being processed on time? |
+| Data correctness | Duplicate, mismatch, UNKNOWN, checksum | Are business outcomes accurate? |
+| Deployment/config | Version distribution, config generation, flag state | Where has the change applied? |
+| Telemetry health | Scrape freshness, exporter heartbeat, missing series | Is there enough data to conclude? |
+| Business | Payment final state, order transition, settlement | Are final outcomes confirmed? |
 
-Một check có thể cần nhiều tín hiệu bổ sung. Ví dụ checkout latency bình thường nhưng payment final state còn UNKNOWN; chỉ kiểm tra latency là chưa đủ để kết luận correctness.
+A check may need multiple complementary signals. For instance, checkout latency might be normal while final payment states remain UNKNOWN; checking latency alone is insufficient to conclude correctness.
 
-### 3.2. Tín hiệu phải có đơn vị và semantics
+### 3.2. Signals must have units and semantics
 
-Ghi rõ:
-- Counter, gauge, histogram, event hay state.
-- Đơn vị: requests/s, milliseconds, seconds, bytes, operations, jobs.
-- Numerator và denominator.
-- Event time hay ingest time.
-- Đếm attempts hay logical operations.
-- Metric có bao gồm retry, synthetic traffic hoặc rejected requests không?
+Specify clearly:
+- Counter, gauge, histogram, event, or state.
+- Units: requests/s, milliseconds, seconds, bytes, operations, jobs.
+- Numerator and denominator.
+- Event time vs. ingest time.
+- Counting attempts vs. logical operations.
+- Whether the metric includes retries, synthetic traffic, or rejected requests.
 
-Không dùng hai metric có semantics khác nhau trong cùng một phép chia. Không gọi attempt count là customer count.
+Do not use two metrics with different semantics in the same ratio. Do not call an attempt count a customer count.
 
-### 3.3. Nguồn tín hiệu và quyền hạn
+### 3.3. Signal sources and authority
 
-Ví dụ:
-- Prometheus/Grafana cho service metrics.
-- Logs/traces có quyền truy cập cho request investigation.
-- Queue console/API cho backlog và consumer state.
-- Deployment/control plane cho desired config.
-- Process/runtime metrics cho effective config.
-- Provider ledger hoặc operation ledger cho final financial outcome.
-- Audit store cho data/security evidence.
+Examples:
+- Prometheus/Grafana for service metrics.
+- Access-controlled logs/traces for request investigation.
+- Queue console/API for backlog and consumer state.
+- Deployment/control plane for desired config.
+- Process/runtime metrics for effective config.
+- Provider ledger or operation ledger for final financial outcomes.
+- Audit store for data/security evidence.
 
-Ghi nguồn nào là authoritative cho từng loại kết luận. Control plane có thể nói config đã được yêu cầu; process-level metric mới cho biết config đã thực sự có hiệu lực.
+Note which source is authoritative for each type of conclusion. The control plane may say a config was requested; process-level metrics show whether the config actually took effect.
 
-### 3.4. Freshness và coverage
+### 3.4. Freshness and coverage
 
-Một tín hiệu chỉ có giá trị nếu dữ liệu đủ mới và bao phủ đúng scope:
-- Scrape interval và scrape lag.
+A signal is only valid if data is fresh enough and covers the right scope:
+- Scrape interval and scrape lag.
 - Ingest/processing delay.
-- Missing series hoặc exporter heartbeat.
+- Missing series or exporter heartbeat.
 - Sampling rate.
 - Region/instance coverage.
-- Counter reset.
-- Retention và watermark.
+- Counter resets.
+- Retention and watermarks.
 
-Nếu dashboard không có dữ liệu, không tự coi giá trị là zero. Phân biệt:
-- **FRESH:** dữ liệu trong freshness limit.
-- **STALE:** dữ liệu cũ hơn giới hạn.
-- **MISSING:** không có series/event.
-- **PARTIAL:** chỉ một phần scope có dữ liệu.
-- **INVALID:** schema, unit hoặc filter sai.
+If a dashboard has no data, do not assume the value is zero. Distinguish:
+- **FRESH:** data within freshness limit.
+- **STALE:** data older than limit.
+- **MISSING:** no series/events present.
+- **PARTIAL:** only part of the scope has data.
+- **INVALID:** wrong schema, unit, or filter.
 
-### 3.5. Đặt sample floor
+### 3.5. Setting a sample floor
 
-Một tỷ lệ trên 8 requests không có cùng độ tin cậy với tỷ lệ trên 8.000 requests. Bước kiểm tra nên ghi:
-- Sample tối thiểu.
+A percentage over 8 requests does not carry the same confidence as a percentage over 8,000 requests. The verification step should state:
+- Minimum sample size.
 - Denominator.
-- Số cửa sổ liên tiếp.
-- Cohort nào cần đủ mẫu.
-- Cách xử lý low-volume service.
+- Number of consecutive windows.
+- Which cohorts require sufficient samples.
+- How to handle low-volume services.
 
-Nếu sample chưa đủ, kết quả là INSUFFICIENT_SAMPLE/HOLD. Có thể dùng synthetic checks hoặc kiểm thử có kiểm soát nếu được policy cho phép; không tự tạo tải production để đủ mẫu.
+If samples are insufficient, the result is INSUFFICIENT_SAMPLE/HOLD. Synthetic checks or controlled testing may be used if policy permits; do not generate synthetic production load just to hit sample counts.
 
-## 4. Viết expected output có thể kiểm chứng
+## 4. Writing verifiable expected outputs
 
-### 4.1. Expected output không chỉ là “OK”
+### 4.1. Expected output is not just “OK”
 
-Một expected output tốt nêu:
-- Metric/state mong đợi.
-- Ngưỡng hoặc invariant.
-- Scope và cửa sổ.
-- Số mẫu.
+A good expected output states:
+- Expected metric/state.
+- Threshold or invariant.
+- Scope and window.
+- Sample size.
 - Freshness.
-- Điều kiện business/correctness nếu liên quan.
+- Business/correctness conditions if relevant.
 
-Ví dụ:
-- PASS: checkout 5xx dưới 1% trong hai cửa sổ 5 phút, mỗi cửa sổ có ít nhất 500 eligible requests, telemetry mới trong 2 phút.
-- FAIL: checkout 5xx từ 1% trở lên trong hai cửa sổ đủ mẫu.
-- STOP: duplicate capture được xác nhận ở bất kỳ thời điểm nào.
-- HOLD: sample dưới 500 hoặc cohort chưa mature.
-- INVALID: numerator/denominator dùng hai cohort khác nhau.
+Examples:
+- PASS: checkout 5xx below 1% across two 5-minute windows, each with at least 500 eligible requests, telemetry fresh within 2 minutes.
+- FAIL: checkout 5xx at 1% or higher across two windows with sufficient samples.
+- STOP: duplicate capture confirmed at any time.
+- HOLD: sample below 500 or cohort not yet mature.
+- INVALID: numerator/denominator use two different cohorts.
 
-Ngưỡng phải có nguồn từ service SLO/runbook owner, không sao chép ví dụ này sang production.
+Thresholds must come from the service SLO/runbook owner; do not copy these examples into production.
 
-### 4.2. Phân biệt PASS, FAIL, HOLD, UNKNOWN và INVALID
+### 4.2. Distinguishing PASS, FAIL, HOLD, UNKNOWN, and INVALID
 
-| Kết quả | Ý nghĩa | Hành động |
+| Result | Meaning | Action |
 | --- | --- | --- |
-| **PASS** | Dữ liệu hợp lệ, đủ mẫu, trong ngưỡng | Tiếp tục bước kế tiếp nếu các gate khác cũng PASS |
-| **FAIL** | Dữ liệu hợp lệ, đủ mẫu và vi phạm tiêu chí | Theo nhánh xử lý/mitigation đã định |
-| **HOLD** | Chưa đủ điều kiện hoặc còn outcome pending | Chờ, thu thêm evidence hoặc gọi owner |
-| **UNKNOWN** | Không thể xác định trạng thái từ bằng chứng hiện có | Giữ an toàn, điều tra nguồn authoritative |
-| **INVALID** | Dữ liệu/query/scope không đúng semantics | Sửa nguồn/query; không dùng kết quả để quyết định |
+| **PASS** | Valid data, sufficient sample, within threshold | Proceed to next step if other gates also PASS |
+| **FAIL** | Valid data, sufficient sample, violates criteria | Follow defined handling/mitigation branch |
+| **HOLD** | Conditions not yet met or outcomes pending | Wait, gather more evidence, or page owner |
+| **UNKNOWN** | Cannot determine state from available evidence | Stay safe, query authoritative source |
+| **INVALID** | Data/query/scope has wrong semantics | Fix source/query; do not use result for decisions |
 
-Không ép UNKNOWN thành PASS/FAIL. Thiếu dữ liệu là một kết quả cần xử lý.
+Do not force UNKNOWN into PASS/FAIL. Missing data is an actionable result.
 
-### 4.3. Ngưỡng, tolerance và hysteresis
+### 4.3. Thresholds, tolerance, and hysteresis
 
-Ghi:
-- Hard threshold tức thời.
-- Statistical threshold qua nhiều cửa sổ.
-- Tolerance cho dao động đo lường.
-- Hysteresis để tránh flapping.
-- Cooldown sau thay đổi.
-- Điều kiện reset/exit.
+Record:
+- Immediate hard thresholds.
+- Statistical thresholds across multiple windows.
+- Tolerance for measurement jitter.
+- Hysteresis to prevent flapping.
+- Cooldown after changes.
+- Reset/exit conditions.
 
-Hard safety signals như duplicate payment, wrong-tenant access hoặc data corruption không được chờ nhiều cửa sổ. Hysteresis chỉ phù hợp với metric có nhiễu và có thể đánh giá theo thời gian.
+Hard safety signals such as duplicate payments, wrong-tenant access, or data corruption must not wait for multiple windows. Hysteresis is only appropriate for noisy metrics that can be evaluated over time.
 
-### 4.4. Expected output phải phản ánh mục đích nghiệp vụ
+### 4.4. Expected output must reflect business intent
 
-Ví dụ một API trả HTTP 200 chưa chứng minh payment đã capture. Nếu mục đích của bước là xác nhận thanh toán, expected output phải lấy từ provider/ledger state theo operation ID, không chỉ từ HTTP response.
+For example, an API returning HTTP 200 does not prove a payment was captured. If the step's purpose is to confirm payment, expected output must come from provider/ledger state by operation ID, not just the HTTP response.
 
-Một queue depth giảm cũng chưa chứng minh công việc thành công; có thể message bị dead-letter hoặc bị mất. Cần kiểm tra completion, retry, DLQ và business outcome.
+A decreasing queue depth also does not prove work succeeded; messages might be dead-lettered or dropped. You must check completion, retries, DLQ, and business outcomes.
 
-## 5. Thiết kế nhánh quyết định và next action
+## 5. Designing decision branches and next actions
 
-### 5.1. Mỗi kết quả phải dẫn tới một hành động
+### 5.1. Every result must lead to an action
 
 | Result | Next action | Owner |
 | --- | --- | --- |
-| PASS | Ghi evidence và tiếp tục step tiếp theo | Người trực |
-| FAIL | Kích hoạt mitigation/escalation theo runbook | IC/technical lead |
-| HOLD | Chờ sample, propagation hoặc maturity; đặt review time | Signal/business owner |
-| UNKNOWN | Dừng quyết định phụ thuộc kết quả; truy vấn nguồn authoritative | Domain owner |
-| INVALID | Sửa query/scope/schema và chạy lại an toàn | Signal owner |
-| STOP | Ngừng recovery/action có rủi ro, bảo vệ trạng thái | IC/executor |
+| PASS | Record evidence and proceed to next step | On-call responder |
+| FAIL | Activate mitigation/escalation per runbook | IC/technical lead |
+| HOLD | Wait for sample, propagation, or maturity; set review time | Signal/business owner |
+| UNKNOWN | Halt decisions depending on this result; query authoritative source | Domain owner |
+| INVALID | Fix query/scope/schema and re-run safely | Signal owner |
+| STOP | Halt risky recovery/action, protect state | IC/executor |
 
-Đừng ghi “nếu fail thì xử lý”. Nêu hành động, người thực hiện, điều kiện và bước xác minh.
+Do not write “if fail, handle it”. Specify the action, executor, conditions, and verification step.
 
-### 5.2. Dùng decision table
+### 5.2. Using a decision table
 
-Một decision table giúp tránh câu điều kiện mơ hồ:
+A decision table avoids vague conditional phrasing:
 
-| DB pool wait p95 | Checkout 5xx | Telemetry | Kết quả |
+| DB pool wait p95 | Checkout 5xx | Telemetry | Result |
 | --- | --- | --- | --- |
-| Dưới 50 ms | Dưới 1% và đủ mẫu | Fresh, full scope | PASS |
-| Từ 50 ms trong 2 cửa sổ | Bất kỳ | Fresh | FAIL: giữ/khôi phục worker cap |
-| Trên hard cap 100 ms | Bất kỳ | Fresh hoặc corroborated | STOP ngay |
-| Bất kỳ | Bất kỳ | Stale/Missing | HOLD; không mở rộng recovery |
-| Dưới ngưỡng | Chưa đủ sample | Fresh | HOLD |
+| Under 50 ms | Under 1% with sufficient sample | Fresh, full scope | PASS |
+| 50 ms or more in 2 windows | Any | Fresh | FAIL: keep/restore worker cap |
+| Above 100 ms hard cap | Any | Fresh or corroborated | STOP immediately |
+| Any | Any | Stale/Missing | HOLD; do not expand recovery |
+| Below threshold | Insufficient sample | Fresh | HOLD |
 
-Các ngưỡng chỉ là ví dụ; hard stop phải dựa trên capacity/safety policy thật.
+Thresholds are examples only; hard stops must be based on real capacity/safety policy.
 
-### 5.3. Đặt thứ tự check theo dependency
+### 5.3. Ordering checks by dependency
 
-Thường nên:
-1. Xác minh incident ID, environment, scope và thời gian.
-2. Kiểm tra telemetry health/freshness.
-3. Kiểm tra user-facing signals và impact.
-4. Kiểm tra capacity/dependency/queue.
-5. Kiểm tra data/business correctness.
-6. Kiểm tra mitigation/recovery action đã có hiệu lực.
-7. Chốt decision, owner và evidence.
+Typically, you should:
+1. Verify incident ID, environment, scope, and time.
+2. Check telemetry health/freshness.
+3. Check user-facing signals and impact.
+4. Check capacity/dependencies/queues.
+5. Check data/business correctness.
+6. Verify mitigation/recovery actions took effect.
+7. Lock in decision, owner, and evidence.
 
-Thứ tự có thể thay đổi theo incident. Nếu có hard safety signal, xử lý ngay; không chờ chạy hết checklist.
+Order may change by incident. If a hard safety signal appears, handle it immediately; do not wait to finish the checklist.
 
-### 5.4. Không biến runbook thành chuỗi mù quáng
+### 5.4. Do not turn a runbook into a blind sequence
 
-Mỗi bước phải có quyền dừng:
-- Nếu scope không đúng, dừng.
-- Nếu telemetry invalid, không suy diễn.
-- Nếu hard safety trigger xuất hiện, dừng recovery.
-- Nếu command có side effect ngoài dự kiến, ngừng và báo IC.
-- Nếu kết quả mâu thuẫn, giữ trạng thái an toàn và gọi domain owner.
+Every step must include the right to stop:
+- If scope is wrong, stop.
+- If telemetry is invalid, do not infer.
+- If a hard safety trigger appears, halt recovery.
+- If a command has unexpected side effects, stop and notify the IC.
+- If results conflict, hold safe state and call the domain owner.
 
 ```mermaid
 flowchart TD
@@ -313,36 +313,36 @@ flowchart TD
     J --> K
 ```
 
-## 6. Viết procedure và command an toàn
+## 6. Writing safe procedures and commands
 
-### 6.1. Command phải có context
+### 6.1. Commands must have context
 
-Trước command:
-- Environment/account/cluster rõ.
-- Namespace/project/region rõ.
-- Read-only hay mutating được ghi.
-- Permission cần thiết.
+Before a command:
+- Environment/account/cluster clear.
+- Namespace/project/region clear.
+- Read-only vs. mutating labeled.
+- Required permissions.
 - Time range/filter/limit.
-- Cách xác minh output.
-- Cách dừng nếu sai scope.
+- How to verify output.
+- How to stop if scope is wrong.
 
-Ví dụ chỉ đọc Kubernetes:
+Read-only Kubernetes example:
 
 ```bash
 kubectl --context prod-region-a -n checkout get pods -l app=checkout-api -o wide
 ```
 
 Expected output:
-- Chỉ liệt kê pod thuộc checkout-api ở production region A.
-- Pod count và READY count phù hợp desired replicas.
-- Không có pod ở trạng thái CrashLoopBackOff/Pending kéo dài.
-- Image/version đúng với rollout đang điều tra.
+- Lists only pods belonging to checkout-api in production region A.
+- Pod count and READY count match desired replicas.
+- No pods stuck in prolonged CrashLoopBackOff/Pending.
+- Image/version matches the rollout under investigation.
 
-Không dùng kubectl delete, scale, rollout undo trong một check step. Đó là action step riêng, cần approval, scope, safety và verification.
+Do not use `kubectl delete`, `scale`, or `rollout undo` inside a check step. Those are separate action steps requiring approval, scope, safety, and verification.
 
-### 6.2. Query nên bounded và read-only
+### 6.2. Queries should be bounded and read-only
 
-Ví dụ SQL minh họa:
+Illustrative SQL example:
 
 ```sql
 SELECT
@@ -356,216 +356,216 @@ GROUP BY status;
 ```
 
 Expected output:
-- Chỉ đọc một time range và region đã xác định.
-- Trả số logical operations theo final status.
-- UNKNOWN/PENDING được giữ thành nhóm riêng.
-- Query chạy trên read replica/warehouse được duyệt nếu primary đang chịu tải.
+- Reads only a defined time range and region.
+- Returns logical operation counts by final status.
+- Keeps UNKNOWN/PENDING in separate groups.
+- Query runs on an approved read replica/warehouse if primary is under load.
 
-Không dùng SELECT * hoặc truy vấn không giới hạn trên bảng lớn trong incident.
+Do not use `SELECT *` or unbounded queries on large tables during an incident.
 
-### 6.3. Ghi output có thể tái lập
+### 6.3. Recording reproducible outputs
 
-Lưu:
-- Command/query và version.
-- Parameters/filters đã dùng.
+Save:
+- Command/query and version.
+- Parameters/filters used.
 - Timestamp/timezone.
-- Source và scope.
+- Source and scope.
 - Output count/state.
-- Người thực hiện.
-- Incident ID và step ID.
+- Executor.
+- Incident ID and step ID.
 
-Không dán secrets, token hoặc PII vào incident record rộng. Dùng evidence link có phân quyền.
+Do not paste secrets, tokens, or PII into broad incident records. Use access-controlled evidence links.
 
-## 7. Các bước kiểm tra theo lớp hệ thống
+## 7. Verification steps by system layer
 
-### 7.1. Xác minh service và request path
+### 7.1. Verifying service and request path
 
 **Input signals**
 - Request count, 5xx/timeout ratio.
 - p95/p99 latency.
-- Synthetic probe hoặc user journey check.
+- Synthetic probe or user journey check.
 - Region/route/version distribution.
 
 **Expected output**
-- Metric fresh và đủ sample.
-- Cohort/scope khớp incident.
-- Error rate/latency nằm trong SLO hoặc ngưỡng đã ghi.
-- Rejected/deferred requests được đo riêng.
+- Metrics fresh and sufficient sample.
+- Cohort/scope matches incident.
+- Error rate/latency within SLO or documented threshold.
+- Rejected/deferred requests measured separately.
 
-**Nhánh**
-- PASS: tiếp tục kiểm tra dependency và business outcomes.
-- FAIL: xác định route/cohort, gọi technical lead và áp dụng mitigation đã duyệt.
-- HOLD: low traffic hoặc chưa đủ sample.
-- INVALID: dashboard filter không khớp scope.
+**Branches**
+- PASS: continue checking dependencies and business outcomes.
+- FAIL: identify route/cohort, call technical lead, and apply approved mitigation.
+- HOLD: low traffic or insufficient sample.
+- INVALID: dashboard filter does not match scope.
 
-### 7.2. Xác minh capacity
+### 7.2. Verifying capacity
 
 **Input signals**
 - CPU/memory/GC.
 - DB pool active/wait.
 - Thread/worker saturation.
-- File descriptors/network connection.
-- Autoscaling desired vs actual.
+- File descriptors/network connections.
+- Autoscaling desired vs. actual.
 
 **Expected output**
-- Headroom còn trên guardrail.
-- Không có xu hướng saturation.
-- Desired và actual replicas/concurrency hội tụ.
-- Không có resource leak tăng theo thời gian.
+- Headroom remains above guardrail.
+- No saturation trend.
+- Desired and actual replicas/concurrency converge.
+- No resource leak growing over time.
 
-Nếu capacity vượt hard limit, dừng recovery/ramp theo policy trước khi chờ user SLI xấu.
+If capacity exceeds hard limits, stop recovery/ramp per policy before waiting for user SLIs to degrade.
 
-### 7.3. Xác minh dependency
+### 7.3. Verifying dependencies
 
 **Input signals**
-- Dependency latency/error/429.
+- Dependency latency/errors/429.
 - Quota remaining/Retry-After.
 - Circuit breaker state.
 - DNS/TLS/connectivity.
-- Provider status hoặc contract-specific response.
+- Provider status or contract-specific response.
 
 **Expected output**
-- Dependency trong quota và timeout budget.
-- Retry amplification không tăng.
-- Circuit breaker state phù hợp.
-- Fallback có semantics và capacity đã xác minh.
+- Dependency within quota and timeout budget.
+- Retry amplification not increasing.
+- Circuit breaker state appropriate.
+- Fallback has verified semantics and capacity.
 
-Không kết luận dependency khỏe chỉ vì một health endpoint trả 200; health endpoint có thể không kiểm tra quota, write path hoặc business operation.
+Do not conclude a dependency is healthy just because a health endpoint returns 200; a health endpoint may not test quota, write paths, or business operations.
 
-### 7.4. Xác minh queue và worker
+### 7.4. Verifying queues and workers
 
 **Input signals**
-- Queue depth và oldest age.
+- Queue depth and oldest age.
 - Consumer lag/in-flight.
-- Completion, retry, DLQ.
-- Worker effective concurrency và lease/fencing state.
+- Completion, retries, DLQ.
+- Worker effective concurrency and lease/fencing state.
 
 **Expected output**
-- Queue age nằm trong deadline.
-- Completion rate phù hợp arrival rate.
-- Không có poison message hoặc DLQ tăng bất thường.
-- Worker đã nhận config và không còn stale worker ghi ngoài lease.
+- Queue age within deadline.
+- Completion rate matches arrival rate.
+- No poison messages or unusual DLQ growth.
+- Workers received config and no stale workers write outside leases.
 
-Queue depth giảm không đủ; phải kiểm tra completed outcomes và DLQ.
+Queue depth dropping is not enough; completed outcomes and DLQ must be checked.
 
-### 7.5. Xác minh data/business correctness
+### 7.5. Verifying data/business correctness
 
 **Input signals**
 - Operation ledger.
 - Provider final status.
-- Reconciliation mismatch.
-- Duplicate side effect.
+- Reconciliation mismatches.
+- Duplicate side effects.
 - Order/inventory/payment state transitions.
 
 **Expected output**
-- Mọi operation trong scope có disposition hoặc được giữ UNKNOWN/PENDING với owner.
-- Không có duplicate/incorrect side effect mới.
-- State transition hợp lệ.
-- Reconciliation coverage đủ cho quyết định cần đưa ra.
+- Every operation in scope has a disposition or is held UNKNOWN/PENDING with an owner.
+- No new duplicate/incorrect side effects.
+- Valid state transitions.
+- Reconciliation coverage sufficient for the decision being made.
 
-Hard correctness breach phải kích hoạt safety procedure ngay.
+Hard correctness breaches must trigger safety procedures immediately.
 
-### 7.6. Xác minh deployment/configuration
+### 7.6. Verifying deployment/configuration
 
 **Input signals**
 - Desired config generation.
-- Effective config theo process/instance.
+- Effective config per process/instance.
 - Version distribution.
 - Feature flag state.
-- Traffic split và rollout status.
+- Traffic split and rollout status.
 
 **Expected output**
-- Actual state hội tụ trong scope.
-- Không có instance chạy version/config ngoài dự kiến.
-- Traffic split đúng với canary plan.
-- T_effective được ghi riêng với T_apply.
+- Actual state converges within scope.
+- No instances running unexpected versions/configs.
+- Traffic split matches canary plan.
+- `T_effective` recorded separately from `T_apply`.
 
-Control plane accepted không đồng nghĩa process đã nhận config.
+Control plane accepted does not mean processes have received the config.
 
-## 8. Case study giả định: runbook kiểm tra checkout suy giảm
+## 8. Hypothetical case study: runbook checking checkout degradation
 
-> **Service, số liệu, ngưỡng và thời gian dưới đây là giả định đào tạo.** Không dùng trực tiếp làm SLO hay production thresholds.
+> **The service, figures, thresholds, and timings below are training assumptions.** Do not use them directly as SLOs or production thresholds.
 
-### 8.1. Bối cảnh
+### 8.1. Context
 
-Checkout API tại region A tăng 5xx và latency trong lúc worker reconciliation chạy. IC cần runbook giúp người trực xác định scope, kiểm tra tín hiệu và quyết định giữ mitigation.
+Checkout API in region A sees rising 5xx and latency while reconciliation workers are running. The IC needs a runbook to help the responder verify scope, inspect signals, and decide whether to hold mitigation.
 
-Giả định ngưỡng đào tạo:
-- Checkout 5xx: dưới 1% trong cửa sổ 5 phút và tối thiểu 500 requests.
-- Checkout p99: dưới 700 ms.
-- DB pool wait p95: dưới 50 ms; hard stop ở 100 ms.
-- Queue oldest age: dưới 120 giây.
-- Telemetry freshness: không quá 2 phút.
-- Duplicate payment: hard stop ngay nếu xác nhận.
+Training threshold assumptions:
+- Checkout 5xx: under 1% in a 5-minute window and minimum 500 requests.
+- Checkout p99: under 700 ms.
+- DB pool wait p95: under 50 ms; hard stop at 100 ms.
+- Queue oldest age: under 120 seconds.
+- Telemetry freshness: no older than 2 minutes.
+- Duplicate payments: immediate hard stop if confirmed.
 
-### 8.2. Check sequence và kết quả
+### 8.2. Check sequence and results
 
 | Step | Input signal / procedure | Expected output | Observed result | Decision |
 | --- | --- | --- | --- | --- |
-| C-01 Scope | Incident ID, service, region, route, environment | Production, checkout, region A, payment route | Khớp incident | PASS |
-| C-02 Telemetry | Scrape freshness, target health, sample count | Fresh ≤2 phút, đủ 500 requests | Fresh 30 giây, 5.000 requests | PASS |
-| C-03 User impact | 5xx/eligible requests, p99 trong 5 phút | 5xx <1%, p99 <700 ms | 410/5.000 = 8,2%; p99 1.800 ms | FAIL |
-| C-04 Capacity | DB pool wait p95, active/limit | p95 <50 ms, headroom đủ | 92 ms, tăng trong hai cửa sổ | FAIL |
-| C-05 Queue | Oldest age, completion, DLQ | Age <120 giây, DLQ ổn | 210 giây, DLQ không tăng | FAIL: backlog |
-| C-06 Dependency | Provider 429/latency/Retry-After | Trong budget | 429 tăng; cần provider SME xác minh | HOLD |
-| C-07 Mitigation | Effective worker concurrency, replay state | Cap đã áp dụng; replay pause | Worker còn 80, replay đang chạy | FAIL |
-| C-08 Safety | Duplicate/mismatch trong operation ledger | Không có hard correctness issue | Chưa phát hiện duplicate; 18 operations UNKNOWN | HOLD cho outcome |
-| C-09 Recheck | Sau khi mitigation effective, chạy lại C-03–C-08 | SLI/capacity/queue đạt; outcomes được phân loại | Service signals cải thiện; UNKNOWN còn owner | HOLD recovery completion |
+| C-01 Scope | Incident ID, service, region, route, environment | Production, checkout, region A, payment route | Matches incident | PASS |
+| C-02 Telemetry | Scrape freshness, target health, sample count | Fresh ≤2 min, at least 500 requests | Fresh 30 sec, 5,000 requests | PASS |
+| C-03 User impact | 5xx/eligible requests, p99 over 5 min | 5xx <1%, p99 <700 ms | 410/5,000 = 8.2%; p99 1,800 ms | FAIL |
+| C-04 Capacity | DB pool wait p95, active/limit | p95 <50 ms, sufficient headroom | 92 ms, rising over two windows | FAIL |
+| C-05 Queue | Oldest age, completion, DLQ | Age <120 sec, DLQ stable | 210 sec, DLQ flat | FAIL: backlog |
+| C-06 Dependency | Provider 429/latency/Retry-After | Within budget | 429s rising; needs provider SME check | HOLD |
+| C-07 Mitigation | Effective worker concurrency, replay state | Cap applied; replay paused | Workers still 80, replay running | FAIL |
+| C-08 Safety | Duplicate/mismatch in operation ledger | No hard correctness issue | No duplicates detected; 18 operations UNKNOWN | HOLD for outcome |
+| C-09 Recheck | After mitigation effective, re-run C-03–C-08 | SLI/capacity/queue pass; outcomes classified | Service signals improved; UNKNOWN has owner | HOLD recovery completion |
 
-Tính user impact:
+Calculating user impact:
 
 ```text
 5xx ratio = 410 / 5,000 * 100 = 8.2%
 ```
 
-Người trực không được kết luận “payment thất bại 410 giao dịch” từ metric 5xx. Đây là failed HTTP requests; logical operation final state cần ledger/provider reconciliation.
+The responder must not conclude “410 payment transactions failed” from the 5xx metric. Those are failed HTTP requests; logical operation final state requires ledger/provider reconciliation.
 
-### 8.3. Action sau check
+### 8.3. Action after checks
 
-IC chỉ định Operations giảm worker concurrency từ 80 xuống 20 và pause replay lane theo action runbook riêng. Sau action, executor ghi T_apply; signal owner xác minh:
-- Effective concurrency trên mọi worker thuộc scope là 20.
-- Replay lane ở trạng thái PAUSED.
-- Không có worker cũ tiếp tục xử lý ngoài lease.
-- DB pool wait p95 giảm dưới 50 ms.
-- Checkout 5xx và p99 trở về ngưỡng trong cửa sổ đủ mẫu.
-- Queue age bắt đầu giảm; DLQ không tăng bất thường.
-- 18 UNKNOWN có Payment Operations owner và next review.
+The IC assigns Operations to reduce worker concurrency from 80 to 20 and pause the replay lane using a separate action runbook. After the action, the executor records `T_apply`; the signal owner verifies:
+- Effective concurrency across all workers in scope is 20.
+- Replay lane is in PAUSED state.
+- No old workers continue processing outside leases.
+- DB pool wait p95 drops below 50 ms.
+- Checkout 5xx and p99 return within threshold in a window with sufficient samples.
+- Queue age begins decreasing; DLQ does not grow abnormally.
+- The 18 UNKNOWNs have a Payment Operations owner and next review.
 
-Nếu control plane báo concurrency 20 nhưng process metrics vẫn 80, action chưa effective. Không đánh dấu PASS.
+If the control plane reports concurrency 20 while process metrics still show 80, the action is not yet effective. Do not mark PASS.
 
-### 8.4. Ví dụ kết quả sau mitigation
+### 8.4. Example results after mitigation
 
-Giả định cửa sổ 5 phút sau khi config hội tụ:
-- 4.000 eligible checkout requests.
+Assume a 5-minute window after config converges:
+- 4,000 eligible checkout requests.
 - 20 HTTP 5xx.
 - p99 = 620 ms.
 - DB pool wait p95 = 34 ms.
-- Queue oldest age = 105 giây và giảm.
+- Queue oldest age = 105 seconds and falling.
 - Replay lane PAUSED.
-- Worker effective concurrency = 20 trên toàn scope.
-- 18 payment operations vẫn UNKNOWN, chưa được coi là success/failure.
+- Worker effective concurrency = 20 across whole scope.
+- 18 payment operations remain UNKNOWN, not yet counted as success/failure.
 
-Tính:
+Calculation:
 
 ```text
 5xx ratio = 20 / 4,000 * 100 = 0.5%
 ```
 
-Service signals PASS theo ngưỡng giả định, nhưng business reconciliation vẫn HOLD. IC có thể ghi service mitigated/monitoring trong scope; không tuyên bố payment outcomes đã hoàn tất.
+Service signals PASS against assumed thresholds, but business reconciliation remains HOLD. The IC can record service mitigated/monitoring in scope; do not declare payment outcomes completed.
 
-### 8.5. Điều gì làm ví dụ này hữu ích?
+### 8.5. What makes this example useful?
 
-- Mỗi check có input signal và expected output cụ thể.
-- Telemetry health được kiểm tra trước khi tin metric.
-- Request-level impact không bị nhầm với transaction outcome.
-- Desired config được phân biệt với effective config.
-- PASS của service signals không tự động đóng business correctness.
-- UNKNOWN có owner và next review.
-- Action và verification được tách thành hai bước.
+- Each check has specific input signals and expected outputs.
+- Telemetry health is checked before trusting metrics.
+- Request-level impact is not confused with transaction outcomes.
+- Desired config is distinguished from effective config.
+- Service signal PASS does not automatically close business correctness.
+- UNKNOWNs have an owner and next review.
+- Action and verification are separated into two steps.
 
-## 9. Mẫu check step có thể sao chép
+## 9. Copyable check step templates
 
-### 9.1. Mẫu văn bản
+### 9.1. Text template
 
 ```text
 STEP ID / TITLE:
@@ -592,7 +592,7 @@ EVIDENCE TO RECORD:
 OWNER / ESCALATION:
 ```
 
-### 9.2. Mẫu YAML
+### 9.2. YAML template
 
 ```yaml
 step_id: "C-DB-01"
@@ -636,7 +636,7 @@ owner: "database on-call"
 escalation: "incident-commander"
 ```
 
-### 9.3. Mẫu ghi evidence
+### 9.3. Evidence recording template
 
 ```text
 Incident ID:
@@ -653,303 +653,302 @@ Owner / next review:
 Evidence link:
 ```
 
-## 10. Viết expected output cho các tình huống khó
+## 10. Writing expected outputs for difficult situations
 
-### 10.1. Telemetry thiếu hoặc stale
+### 10.1. Missing or stale telemetry
 
-Không viết: “Nếu không thấy alert thì PASS.”
+Do not write: “If no alerts appear, PASS.”
 
-Viết:
-- PASS chỉ khi target health, scrape freshness và sample đủ.
-- HOLD nếu series stale/missing hoặc coverage partial.
-- Kiểm tra exporter heartbeat, synthetic probe và nguồn độc lập.
-- Không chuyển missing thành zero.
+Write:
+- PASS only when target health, scrape freshness, and sample size are sufficient.
+- HOLD if series are stale/missing or coverage is partial.
+- Check exporter heartbeat, synthetic probes, and independent sources.
+- Do not turn missing into zero.
 
-### 10.2. Không đủ traffic
+### 10.2. Insufficient traffic
 
-Nếu service ít traffic:
-- Ghi min sample và khoảng quan sát.
-- Dùng synthetic journey theo policy.
-- Có thể kéo dài cửa sổ.
-- Không dùng percentile trên vài observations để kết luận.
-- Ghi rõ cohort chưa được kiểm chứng.
+If the service has low traffic:
+- Record minimum sample and observation interval.
+- Use synthetic journeys per policy.
+- Extend the window if appropriate.
+- Do not use percentiles over a few observations to reach conclusions.
+- Clearly note unverified cohorts.
 
-### 10.3. Outcome trễ
+### 10.3. Delayed outcomes
 
-Nếu business deadline là 10 phút và ingest lag là 2 phút:
-- Cohort chỉ mature sau deadline cộng lag.
-- PENDING không được tính PASS.
-- Tách service-level gate và business-level gate.
-- Giao owner xử lý các operation còn UNKNOWN.
+If the business deadline is 10 minutes and ingest lag is 2 minutes:
+- The cohort only matures after deadline plus lag.
+- PENDING does not count as PASS.
+- Separate service-level gates and business-level gates.
+- Assign an owner to handle operations remaining UNKNOWN.
 
-### 10.4. Kết quả mâu thuẫn
+### 10.4. Conflicting results
 
-Ví dụ:
-- Dashboard cho thấy queue depth giảm.
-- DLQ tăng.
-- Completion rate không tăng.
+Example:
+- Dashboard shows queue depth decreasing.
+- DLQ increases.
+- Completion rate does not rise.
 
-Không chọn tín hiệu xanh đơn lẻ. Check step phải yêu cầu đối chiếu arrival, completion, DLQ và business outcome. Kết quả có thể là UNKNOWN/FAIL tùy semantics.
+Do not cherry-pick a single green signal. The check step must require reconciling arrivals, completions, DLQ, and business outcomes. The result may be UNKNOWN/FAIL depending on semantics.
 
-### 10.5. Tín hiệu hard safety
+### 10.5. Hard safety signals
 
-Nếu có duplicate payment, wrong-tenant access hoặc corruption:
-- Dừng ngay action/recovery có nguy cơ.
-- Bảo toàn evidence.
-- Kích hoạt safety/security/payment procedure.
-- Không chờ đủ sample hoặc hết cửa sổ.
-- Chỉ tiếp tục khi owner có thẩm quyền cho phép.
+If there are duplicate payments, wrong-tenant access, or corruption:
+- Immediately stop risky actions/recovery.
+- Preserve evidence.
+- Activate safety/security/payment procedures.
+- Do not wait for sufficient samples or window completion.
+- Continue only when an authorized owner approves.
 
-## 11. Anti-pattern khi viết bước kiểm tra
+## 11. Anti-patterns when writing verification steps
 
-| Anti-pattern | Rủi ro | Cách sửa |
+| Anti-pattern | Risk | Fix |
 | --- | --- | --- |
-| “Check service health” | Không có scope/criteria | Ghi endpoint, region, signal, freshness và expected output |
-| “Metric xanh là OK” | Có thể là no traffic/no data | Check sample, denominator, heartbeat |
-| “Command exit 0 là thành công” | Desired state chưa effective | Xác minh runtime/process/business state |
-| Ngưỡng không có đơn vị | So sánh sai | Ghi ms, %, count, seconds hoặc bytes |
-| Không có time window | Kết quả khó tái lập | Ghi range và timezone |
-| Không có nhánh UNKNOWN | Buộc người trực đoán | Thêm HOLD/UNKNOWN và owner |
-| Không có stop condition | Tiếp tục khi nguy hiểm | Tách hard safety gate |
-| Query không giới hạn | Tăng tải database | Bounded time range, limit, read replica |
-| Metric attempts gọi là transactions | Báo cáo impact sai | Dùng đúng unit và dedup key |
-| Không ghi evidence | Không audit được | Lưu timestamp, query, output, executor |
-| Expected output “no errors” | Không định nghĩa nguồn/coverage | Ghi event type, scope, threshold và sample |
-| Check/action trộn lẫn | Thay đổi ngoài ý muốn | Tách read-only check và mutating action |
+| “Check service health” | No scope/criteria | Specify endpoint, region, signal, freshness, and expected output |
+| “Green metric is OK” | May be no traffic/no data | Check sample, denominator, heartbeat |
+| “Command exit 0 is success” | Desired state not yet effective | Verify runtime/process/business state |
+| Thresholds without units | Wrong comparison | State ms, %, count, seconds, or bytes |
+| No time window | Results hard to reproduce | State range and timezone |
+| No UNKNOWN branch | Forces responders to guess | Add HOLD/UNKNOWN and owner |
+| No stop condition | Continuing when dangerous | Separate hard safety gate |
+| Unbounded query | Increases database load | Bounded time range, limit, read replica |
+| Calling attempts “transactions” | Misreporting impact | Use accurate unit and dedup key |
+| Not recording evidence | Cannot be audited | Save timestamp, query, output, executor |
+| Expected output “no errors” | Undefined source/coverage | Specify event type, scope, threshold, and sample |
+| Mixing checks and actions | Unintended changes | Separate read-only checks from mutating actions |
 
-## 12. Tổ chức thứ tự runbook và handoff
+## 12. Organizing runbook sequence and handoff
 
-### 12.1. Nhóm bước theo phase
+### 12.1. Grouping steps by phase
 
-Một runbook incident có thể chia:
-- **Orient:** xác nhận incident, scope, severity, owner.
-- **Observe:** kiểm tra telemetry, user impact và capacity.
-- **Diagnose:** kiểm tra dependency, queue, deployment và data.
-- **Mitigate:** thực hiện action đã được duyệt.
-- **Verify:** kiểm tra effective state và outcomes.
-- **Handoff/close:** giao residual, owner, next review và re-escalation.
+An incident runbook can be divided into:
+- **Orient:** confirm incident, scope, severity, owner.
+- **Observe:** check telemetry, user impact, and capacity.
+- **Diagnose:** check dependencies, queues, deployments, and data.
+- **Mitigate:** execute approved actions.
+- **Verify:** check effective state and outcomes.
+- **Handoff/close:** hand over residuals, owner, next review, and re-escalation.
 
-Mỗi phase cần điều kiện vào/ra. Không chuyển sang Mitigate chỉ vì một dashboard đỏ; cần đủ scope, safety và decision authority.
+Each phase needs entry/exit criteria. Do not move to Mitigate just because one dashboard is red; sufficient scope, safety, and decision authority are required.
 
-### 12.2. Không lặp lại các check tốn kém
+### 12.2. Do not repeat expensive checks
 
-- Dùng một snapshot timestamp cho nhóm query có cùng time window.
-- Ghi output để bước sau dùng lại nếu dữ liệu vẫn fresh.
-- Re-run khi có thay đổi state hoặc freshness hết hạn.
-- Không chạy cùng query nặng từ nhiều người.
-- Chỉ định một signal owner tổng hợp kết quả.
+- Use a single snapshot timestamp for a group of queries sharing the same time window.
+- Record outputs for subsequent steps to reuse while data remains fresh.
+- Re-run when state changes or freshness expires.
+- Do not have multiple people run the same heavy query.
+- Designate one signal owner to aggregate results.
 
-### 12.3. Handoff giữa người trực
+### 12.3. Handoff between on-call responders
 
-Bàn giao cần:
-- Các step đã PASS/FAIL/HOLD/UNKNOWN.
-- Scope/time window và snapshot timestamp.
-- Action đã thực hiện và T_effective.
-- Các check chưa chạy và lý do.
-- Residual/UNKNOWN, owner và deadline.
+Handoff requires:
+- Steps marked PASS/FAIL/HOLD/UNKNOWN.
+- Scope/time window and snapshot timestamp.
+- Actions executed and `T_effective`.
+- Checks not yet run and reasons.
+- Residuals/UNKNOWNs, owner, and deadline.
 - Hard stop/rollback criteria.
-- Next review time và channel.
+- Next review time and channel.
 - Evidence links.
 
-Người nhận phải có thể tiếp tục từ kết quả đã ghi, không cần chạy lại toàn bộ hoặc đoán người trước đã kiểm tra gì.
+The incoming responder must be able to continue from recorded results without re-running everything or guessing what the previous person checked.
 
-## 13. Kiểm thử và bảo trì runbook
+## 13. Testing and maintaining runbooks
 
-### 13.1. Kiểm thử nội dung
+### 13.1. Testing content
 
-Với mỗi step, hỏi:
-- Người mới trực có hiểu mục đích không?
-- Scope có loại trừ nhầm production/region không?
-- Input signal có nguồn và semantics?
-- Query có bounded/read-only?
-- Expected output có ngưỡng, đơn vị và sample?
-- Có đủ nhánh PASS/FAIL/HOLD/UNKNOWN/INVALID?
-- Safety/stop condition có rõ?
-- Owner/escalation có hoạt động?
-- Evidence có tái lập được?
+For each step, ask:
+- Does a new on-call responder understand the purpose?
+- Does scope accidentally exclude production/regions?
+- Does the input signal have source and semantics?
+- Is the query bounded/read-only?
+- Does expected output have thresholds, units, and samples?
+- Are PASS/FAIL/HOLD/UNKNOWN/INVALID branches complete?
+- Are safety/stop conditions clear?
+- Do owners/escalations work?
+- Is evidence reproducible?
 
 ### 13.2. Game day
 
-Trong staging/sandbox:
-1. Làm metric stale để kiểm tra HOLD.
-2. Tạo low-volume cohort để kiểm tra sample floor.
-3. Tạo lỗi chỉ ở một region để kiểm tra scope.
-4. Cho command thành công nhưng config chưa propagation.
-5. Làm queue depth giảm trong khi DLQ tăng.
-6. Đưa payment outcome thành UNKNOWN.
-7. Tạo hard safety event để kiểm tra stop condition.
-8. Yêu cầu người trực đi theo runbook và ghi evidence.
-9. Đổi ca giữa chừng để kiểm tra handoff.
-10. Ghi bước nào gây nhầm lẫn và cập nhật runbook.
+In staging/sandbox:
+1. Make metrics stale to test HOLD.
+2. Create a low-volume cohort to test sample floor.
+3. Induce an error in only one region to test scope.
+4. Have a command succeed while config has not propagated.
+5. Make queue depth drop while DLQ increases.
+6. Set a payment outcome to UNKNOWN.
+7. Trigger a hard safety event to test stop conditions.
+8. Have responders follow the runbook and record evidence.
+9. Switch shifts mid-way to test handoff.
+10. Record confusing steps and update the runbook.
 
-Không inject lỗi hoặc tạo side effect trên production nếu chưa có authorization, scope, stop conditions và rollback được duyệt.
+Do not inject failures or create side effects in production without approved authorization, scope, stop conditions, and rollback.
 
-### 13.3. Quản lý version và owner
+### 13.3. Managing version and owner
 
-Mỗi runbook nên có:
+Each runbook should have:
 - Service owner.
 - Technical reviewer.
 - Incident process owner.
-- Version và ngày review.
+- Version and review date.
 - Preconditions/environment.
-- Link dashboard/query đã duyệt.
-- Dependency/contact path.
-- Change history và lý do cập nhật.
+- Links to approved dashboards/queries.
+- Dependency/contact paths.
+- Change history and update rationale.
 
-Sau incident, cập nhật step đã gây chậm trễ, kết luận sai hoặc thiếu bằng chứng. Không sửa ngưỡng production chỉ từ một incident mà không review SLO/capacity.
+After an incident, update steps that caused delays, wrong conclusions, or missing evidence. Do not alter production thresholds from a single incident without reviewing SLOs/capacity.
 
-## 14. Postmortem và cải tiến bước kiểm tra
+## 14. Postmortem and improving verification steps
 
-### 14.1. Câu hỏi hồi cứu
+### 14.1. Retrospective questions
 
-- Step nào không có input signal rõ?
-- Nguồn dữ liệu có stale/missing hoặc sai scope?
-- Người trực có nhầm attempts, operations, transactions hoặc customers?
-- Expected output có ngưỡng, unit, sample và time window?
-- Có command thành công nhưng trạng thái thực tế chưa effective?
-- Nhánh UNKNOWN/HOLD có được định nghĩa?
-- Có hard safety trigger bị chờ theo statistical window?
-- Query có gây tải thêm lên hệ thống?
-- Evidence có đủ để người khác tái lập?
-- Owner/escalation có phản hồi đúng lúc?
-- Handoff có giữ trạng thái từng step?
-- Runbook có lỗi do giả định kiến thức ngầm?
+- Which step lacked a clear input signal?
+- Were data sources stale/missing or wrong scope?
+- Did responders confuse attempts, operations, transactions, or customers?
+- Did expected outputs include thresholds, units, samples, and time windows?
+- Did a command succeed while actual state was not yet effective?
+- Were UNKNOWN/HOLD branches defined?
+- Was a hard safety trigger delayed for statistical windows?
+- Did a query add load to the system?
+- Was evidence sufficient for someone else to reproduce?
+- Did owners/escalations respond on time?
+- Did handoffs preserve step-by-step state?
+- Did the runbook fail due to implicit knowledge assumptions?
 
-Không kết luận “người trực không đọc kỹ”. Tìm hiểu liệu cấu trúc, tín hiệu, quyền truy cập, tooling và decision path có hỗ trợ người trực làm đúng dưới áp lực hay không.
+Do not conclude “the responder did not read carefully”. Investigate whether structure, signals, access, tooling, and decision paths supported doing the right thing under pressure.
 
-### 14.2. Hành động cải tiến có thể kiểm định
+### 14.2. Verifiable improvement actions
 
-| Phát hiện | Cải tiến | Cách xác minh |
+| Finding | Improvement | Verification method |
 | --- | --- | --- |
-| Không rõ metric scope | Bắt buộc service/region/route filters | Tabletop lỗi một region |
-| Dashboard stale bị coi là zero | Thêm freshness/heartbeat gate | Tắt exporter trong sandbox |
-| Không đủ sample vẫn PASS | Định nghĩa sample floor | Test low-volume traffic |
-| Desired config bị nhầm effective | Thêm runtime config verification | Delay propagation |
-| Queue depth giảm nhưng DLQ tăng | Kiểm tra completion và DLQ cùng nhau | Inject poison message |
-| UNKNOWN bị tính là failure/success | Outcome state model và owner | Simulate lost provider response |
-| Query gây tải primary DB | Read replica, bounded query, limit | Query review/load test |
-| Không có stop branch | Thêm hard safety gate | Inject duplicate/corruption |
-| Không lưu evidence | Evidence fields và timestamp | Handoff exercise |
-| Runbook không dùng được khi đổi ca | Test handoff với người chưa tham gia | Blind runbook walkthrough |
+| Unclear metric scope | Require service/region/route filters | Tabletop with single-region failure |
+| Stale dashboard treated as zero | Add freshness/heartbeat gate | Turn off exporter in sandbox |
+| Insufficient sample still PASS | Define sample floor | Test low-volume traffic |
+| Desired config confused with effective | Add runtime config verification | Delay propagation |
+| Queue depth drops while DLQ rises | Check completion and DLQ together | Inject poison message |
+| UNKNOWN counted as failure/success | Outcome state model and owner | Simulate lost provider response |
+| Query loads primary DB | Read replica, bounded query, limit | Query review/load test |
+| Missing stop branch | Add hard safety gate | Inject duplicate/corruption |
+| Evidence not saved | Evidence fields and timestamp | Handoff exercise |
+| Runbook unusable across shift change | Test handoff with uninvolved person | Blind runbook walkthrough |
 
-## 15. Checklist viết một check step
+## 15. Checklist for writing a check step
 
-- [ ] Step có ID và purpose dạng câu hỏi có thể trả lời.
-- [ ] Scope gồm environment, service, region, route/cohort.
-- [ ] Preconditions và quyền thực hiện rõ.
-- [ ] Input signal có unit, semantics, source và owner.
-- [ ] Time window, timezone và freshness limit được ghi.
-- [ ] Sample/denominator và cohort được xác định.
-- [ ] Query/command bounded, read-only nếu chỉ là check.
-- [ ] Expected output có giá trị/ngưỡng/invariant.
-- [ ] PASS, FAIL, HOLD, UNKNOWN và INVALID được phân biệt.
-- [ ] Hard safety trigger có nhánh STOP tức thời.
-- [ ] Mỗi kết quả có next action và owner.
-- [ ] Action step tách khỏi check step.
-- [ ] Verification đo effective state, không chỉ command response.
-- [ ] Evidence có timestamp, query version, scope và output.
-- [ ] Có escalation path và next review.
-- [ ] Step đã được kiểm thử bằng tabletop/game day.
+- [ ] Step has an ID and an answerable question as its purpose.
+- [ ] Scope includes environment, service, region, route/cohort.
+- [ ] Preconditions and execution permissions are clear.
+- [ ] Input signal specifies unit, semantics, source, and owner.
+- [ ] Time window, timezone, and freshness limit are recorded.
+- [ ] Sample/denominator and cohort are defined.
+- [ ] Query/command is bounded, and read-only if purely a check.
+- [ ] Expected output has values/thresholds/invariants.
+- [ ] PASS, FAIL, HOLD, UNKNOWN, and INVALID are distinguished.
+- [ ] Hard safety triggers have an immediate STOP branch.
+- [ ] Every result has a next action and owner.
+- [ ] Action steps are separated from check steps.
+- [ ] Verification measures effective state, not just command response.
+- [ ] Evidence has timestamp, query version, scope, and output.
+- [ ] Escalation path and next review exist.
+- [ ] Step has been tested via tabletop/game day.
 
-## 16. Bài tập tự kiểm tra và gợi ý đáp án
+## 16. Self-check exercises and suggested answers
 
-**Bài 1 – Step mơ hồ.** “Kiểm tra database và xác nhận ổn” thiếu gì?
+**Exercise 1 – Vague step.** What is “Check database and confirm stable” missing?
 
-**Gợi ý:** Purpose, scope, input signal/source/unit/window/freshness/sample, expected output, decision branches, safety, evidence và owner.
+**Hint:** Purpose, scope, input signal/source/unit/window/freshness/sample, expected output, decision branches, safety, evidence, and owner.
 
-**Bài 2 – Metric stale.** Dashboard hiển thị 0 errors nhưng scrape timestamp cách đây 12 phút, freshness limit 2 phút. Kết quả?
+**Exercise 2 – Stale metric.** Dashboard displays 0 errors, but scrape timestamp is 12 minutes ago, freshness limit 2 minutes. Result?
 
-**Gợi ý:** STALE/HOLD, không PASS. Kiểm tra exporter/heartbeat hoặc nguồn độc lập.
+**Hint:** STALE/HOLD, not PASS. Check exporter/heartbeat or an independent source.
 
-**Bài 3 – Low sample.** Có 12 requests trong cửa sổ, p99 dưới ngưỡng. Có thể PASS?
+**Exercise 3 – Low sample.** 12 requests in the window, p99 is below threshold. Can it PASS?
 
-**Gợi ý:** Chỉ khi sample floor đã định cho phép và có phương pháp phù hợp; nếu yêu cầu 500 thì HOLD/INSUFFICIENT_SAMPLE.
+**Hint:** Only if the defined sample floor permits and an appropriate method exists; if 500 is required, then HOLD/INSUFFICIENT_SAMPLE.
 
-**Bài 4 – Denominator.** Có 410 5xx trên 5.000 eligible requests. Tỷ lệ?
+**Exercise 4 – Denominator.** There are 410 5xx out of 5,000 eligible requests. Rate?
 
-**Gợi ý:** 410/5.000 × 100 = **8,2%**.
+**Hint:** 410/5,000 × 100 = **8.2%**.
 
-**Bài 5 – Attempts vs operations.** Một logical operation có ba attempts. Một metric gateway đếm gì?
+**Exercise 5 – Attempts vs. operations.** One logical operation has three attempts. What does a gateway metric count?
 
-**Gợi ý:** Nếu metric đếm request attempts thì ghi ba attempts; không diễn giải thành ba logical operations.
+**Hint:** If the metric counts request attempts, record three attempts; do not interpret them as three logical operations.
 
-**Bài 6 – Command exit code.** Lệnh update config trả exit code 0 nhưng process metrics vẫn là giá trị cũ. Kết quả?
+**Exercise 6 – Command exit code.** A config update command returns exit code 0, but process metrics still show the old value. Result?
 
-**Gợi ý:** Action chưa effective. Verification FAIL/HOLD; kiểm tra propagation và runtime state.
+**Hint:** Action not yet effective. Verification FAIL/HOLD; check propagation and runtime state.
 
-**Bài 7 – Queue depth.** Queue depth giảm 1.000 xuống 100 nhưng DLQ tăng 0 lên 900. Có PASS?
+**Exercise 7 – Queue depth.** Queue depth drops from 1,000 to 100, while DLQ increases from 0 to 900. Does it PASS?
 
-**Gợi ý:** Không. Có thể message bị dead-letter; kiểm tra completion, DLQ và business outcomes.
+**Hint:** No. Messages may have been dead-lettered; check completions, DLQ, and business outcomes.
 
-**Bài 8 – DB pool.** p95 wait 92 ms, ngưỡng PASS dưới 50 ms và hard stop 100 ms. Kết quả?
+**Exercise 8 – DB pool.** p95 wait is 92 ms, PASS threshold under 50 ms, and hard stop 100 ms. Result?
 
-**Gợi ý:** FAIL nếu đủ hai cửa sổ hợp lệ; chưa tới hard stop 100 ms. Giữ/áp dụng mitigation theo nhánh đã duyệt.
+**Hint:** FAIL if across two valid windows; has not reached the 100 ms hard stop. Hold/apply mitigation per approved branch.
 
-**Bài 9 – Hard safety.** Phát hiện duplicate payment đã xác nhận. Có đợi hai cửa sổ?
+**Exercise 9 – Hard safety.** A confirmed duplicate payment is detected. Wait for two windows?
 
-**Gợi ý:** Không. STOP ngay và kích hoạt payment/data safety procedure.
+**Hint:** No. STOP immediately and activate the payment/data safety procedure.
 
-**Bài 10 – UNKNOWN.** Provider không trả final state cho 18 operations. Có tính 18 là failure?
+**Exercise 10 – UNKNOWN.** Provider has not returned final state for 18 operations. Count the 18 as failures?
 
-**Gợi ý:** Không. Ghi UNKNOWN, giao owner và next review; không dùng làm PASS hoặc confirmed failure.
+**Hint:** No. Record UNKNOWN, assign owner and next review; do not use as PASS or confirmed failure.
 
-**Bài 11 – Scope.** Incident chỉ ở region A nhưng query bỏ filter region. Có dùng kết quả?
+**Exercise 11 – Scope.** Incident is only in region A, but the query omits the region filter. Use the result?
 
-**Gợi ý:** INVALID. Chạy lại query đúng scope trước khi quyết định.
+**Hint:** INVALID. Re-run the query with the right scope before deciding.
 
-**Bài 12 – Unit.** Metric ghi db_pool_wait_seconds nhưng người viết so với ngưỡng 50 milliseconds mà không đổi đơn vị. Rủi ro?
+**Exercise 12 – Unit.** Metric records `db_pool_wait_seconds`, but the author compares against a 50-millisecond threshold without converting units. Risk?
 
-**Gợi ý:** Sai hệ số 1.000. Ghi đơn vị rõ và chuẩn hóa 50 ms = 0,050 s.
+**Hint:** Off by a factor of 1,000. State units clearly and normalize 50 ms = 0.050 s.
 
-**Bài 13 – Telemetry partial.** 8/10 instances có metrics, hai instance mất series. Kết luận?
+**Exercise 13 – Partial telemetry.** 8/10 instances have metrics; two instances are missing series. Conclusion?
 
-**Gợi ý:** PARTIAL/HOLD cho toàn scope; xác minh hai instance hoặc giới hạn kết luận cho phần coverage đã có.
+**Hint:** PARTIAL/HOLD for whole scope; verify the two instances or limit conclusions to the covered portion.
 
-**Bài 14 – Dependency health.** Health endpoint trả 200 nhưng provider 429 vượt quota. Có PASS dependency?
+**Exercise 14 – Dependency health.** Health endpoint returns 200, but provider 429s exceed quota. Does dependency PASS?
 
-**Gợi ý:** Không. Health endpoint không đại diện quota/write path; kiểm tra business/dependency signals.
+**Hint:** No. Health endpoint does not represent quota/write paths; check business/dependency signals.
 
-**Bài 15 – Query cost.** Một query không time filter scan toàn bảng production trong incident. Nên sửa?
+**Exercise 15 – Query cost.** A query without a time filter scans an entire production table during an incident. How to fix?
 
-**Gợi ý:** Dùng bounded time range, partition, limit/read replica hoặc warehouse được duyệt; đánh giá query cost trước.
+**Hint:** Use bounded time range, partitions, limit/read replica, or an approved warehouse; assess query cost first.
 
-**Bài 16 – Expected output.** “Không có lỗi” có đủ làm expected output?
+**Exercise 16 – Expected output.** Is “No errors” sufficient as expected output?
 
-**Gợi ý:** Không. Nêu error class, scope, time window, threshold, sample và freshness.
+**Hint:** No. Specify error class, scope, time window, threshold, sample, and freshness.
 
-**Bài 17 – Hysteresis.** p99 dao động quanh ngưỡng 500 ms. Có thể áp dụng gì?
+**Exercise 17 – Hysteresis.** p99 fluctuates around the 500 ms threshold. What can be applied?
 
-**Gợi ý:** Ngưỡng vào/ra khác nhau, consecutive windows và cooldown cho metric nhiễu; không áp dụng để trì hoãn hard safety stop.
+**Hint:** Separate entry/exit thresholds, consecutive windows, and cooldown for noisy metrics; do not apply to delay hard safety stops.
 
-**Bài 18 – Business outcome.** API trả 200 nhưng payment ledger chưa có final state. Bước xác nhận payment có PASS?
+**Exercise 18 – Business outcome.** API returns 200, but the payment ledger has no final state. Does the payment verification step PASS?
 
-**Gợi ý:** Không. HTTP success không chứng minh capture; cần provider/ledger reconciliation.
+**Hint:** No. HTTP success does not prove capture; provider/ledger reconciliation is required.
 
-**Bài 19 – Precondition.** Runbook yêu cầu pause replay nhưng chưa có IC approval. Người trực nên làm gì?
+**Exercise 19 – Precondition.** Runbook requires pausing replay, but IC approval is not yet obtained. What should the responder do?
 
-**Gợi ý:** HOLD, liên hệ IC/authorized owner; chỉ thực hiện tự động nếu policy đã phê duyệt trước.
+**Hint:** HOLD, contact IC/authorized owner; only execute automatically if pre-approved by policy.
 
-**Bài 20 – Evidence.** Một người ghi “DB ổn lúc 10:00”. Cần bổ sung gì?
+**Exercise 20 – Evidence.** Someone writes “DB fine at 10:00”. What needs to be added?
 
-**Gợi ý:** Metric/query, scope, window, sample, freshness, output, timezone, executor và evidence link.
+**Hint:** Metric/query, scope, window, sample, freshness, output, timezone, executor, and evidence link.
 
-**Bài 21 – Handoff.** Có ba step PASS, một FAIL và hai UNKNOWN. Handoff ghi thế nào?
+**Exercise 21 – Handoff.** Three steps PASS, one FAIL, and two UNKNOWN. How to write the handoff?
 
-**Gợi ý:** Liệt kê từng Step ID/result, scope/time, evidence, action/owner, unknown owner/next review và stop conditions.
+**Hint:** List each Step ID/result, scope/time, evidence, action/owner, unknown owner/next review, and stop conditions.
 
-**Bài 22 – Runtime config.** Control plane hiển thị concurrency 20 nhưng một worker vẫn chạy 80. Kết quả?
+**Exercise 22 – Runtime config.** Control plane shows concurrency 20, while one worker still runs 80. Result?
 
-**Gợi ý:** FAIL/partial convergence; không đánh dấu mitigation effective toàn scope. Isolate/đưa instance lệch về safe state theo runbook.
+**Hint:** FAIL/partial convergence; do not mark mitigation effective across whole scope. Isolate/bring the drifting instance to a safe state per runbook.
 
-**Bài 23 – Telemetry zero.** Query increase(errors_total[5m]) trả 0 nhưng request count cũng 0. Có chứng minh không lỗi?
+**Exercise 23 – Zero telemetry.** Query `increase(errors_total[5m])` returns 0, but request count is also 0. Does this prove zero errors?
 
-**Gợi ý:** Không. Không có cơ hội quan sát; kiểm tra traffic/synthetic/coverage và ghi INSUFFICIENT_SAMPLE.
+**Hint:** No. There is no opportunity to observe; check traffic/synthetics/coverage and record INSUFFICIENT_SAMPLE.
 
-**Bài 24 – Viết check step.** Hãy viết một bước kiểm tra checkout 5xx với threshold 1% và minimum 500 requests.
+**Exercise 24 – Write a check step.** Write a check step for checkout 5xx with a 1% threshold and minimum 500 requests.
 
-**Gợi ý:** “Trong production region A, đọc increase(checkout_requests_total[5m]) và increase(checkout_requests_5xx_total[5m]) từ dashboard đã duyệt. Xác minh dữ liệu mới trong 2 phút, cùng route/cohort và denominator ít nhất 500 requests. PASS nếu 5xx ratio dưới 1%; FAIL nếu từ 1% trở lên trong hai cửa sổ đủ mẫu; HOLD nếu sample thiếu hoặc telemetry stale; STOP nếu hard safety signal xuất hiện. Ghi timestamp, scope, numerator/denominator, query link và báo IC theo nhánh tương ứng.”
+**Hint:** “In production region A, read `increase(checkout_requests_total[5m])` and `increase(checkout_requests_5xx_total[5m])` from the approved dashboard. Verify data is fresh within 2 minutes, matches route/cohort, and denominator is at least 500 requests. PASS if 5xx ratio is under 1%; FAIL if 1% or higher in two sufficient-sample windows; HOLD if sample insufficient or telemetry stale; STOP if a hard safety signal appears. Record timestamp, scope, numerator/denominator, query link, and report to the IC per the corresponding branch.”
 
 ---
 
-**Ghi nhớ:** **Viết bước kiểm tra với tín hiệu đầu vào và kết quả mong đợi** là biến kinh nghiệm vận hành thành quyết định có thể lặp lại. Mỗi bước phải có purpose, scope, precondition, input signal/source/freshness/sample, procedure, expected output, nhánh PASS/FAIL/HOLD/UNKNOWN/INVALID, safety, next action, evidence và owner. Kiểm tra command response riêng với effective state; không coi no-data là zero, queue giảm là job thành công hoặc HTTP 200 là business outcome. Khi thiếu bằng chứng, giữ trạng thái an toàn, ghi UNKNOWN và giao người xác minh thay vì bắt người trực đoán.
-
+**Takeaway:** **Writing verification steps with input signals and expected outputs** turns operational experience into repeatable decisions. Every step must have a purpose, scope, preconditions, input signal/source/freshness/sample, procedure, expected output, PASS/FAIL/HOLD/UNKNOWN/INVALID branches, safety, next action, evidence, and owner. Verify command responses separately from effective state; do not treat no-data as zero, falling queue depth as job success, or HTTP 200 as business outcome. When evidence is lacking, hold a safe state, record UNKNOWN, and assign someone to verify instead of forcing responders to guess.

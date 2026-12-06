@@ -1,14 +1,14 @@
-# Kiểm thử HTTP để xác minh cấu hình thực tế đã được áp dụng
+# HTTP Testing to Verify Actual Configuration Is Applied
 
-Một ObjectMapper được cấu hình đúng trong unit test chưa chứng minh rằng ứng dụng Spring đang dùng chính cấu hình đó khi nhận và trả HTTP. Trong Spring MVC, JSON request/response thường đi qua HttpMessageConverter được chọn bởi DispatcherServlet và handler adapter. Trong Spring WebFlux, JSON đi qua encoder/decoder của codec stack. Bean ObjectMapper được inject trong service có thể khác mapper được converter hoặc codec sử dụng.
+An `ObjectMapper` configured properly in a unit test does not prove that the Spring application uses that exact configuration when receiving and returning HTTP traffic. In Spring MVC, JSON requests/responses typically pass through an `HttpMessageConverter` selected by `DispatcherServlet` and the handler adapter. In Spring WebFlux, JSON passes through encoders/decoders in the codec stack. The `ObjectMapper` bean injected into a service can differ from the mapper used by the converter or codec.
 
-Vì vậy, muốn xác minh cấu hình Jackson thực tế, hãy gửi request HTTP qua Spring test infrastructure và kiểm tra cả JSON response lẫn kết quả binding từ JSON request. Test cần đi qua controller, content negotiation và converter/codec của ứng dụng. Khi có thể, dùng full application context để giữ nguyên cấu hình production.
+Therefore, to verify real Jackson configuration, send HTTP requests through Spring's test infrastructure and inspect both the JSON response and the binding result of the JSON request. Tests must traverse the controller, content negotiation, and the application's converter/codec. Whenever possible, use the full application context so production configuration stays intact.
 
-Bài này dùng Spring Boot, Spring MVC và Jackson 2 làm ví dụ chính; phần cuối có hướng tương ứng cho WebFlux. Tên lớp hoặc package có thể thay đổi khi project chuyển sang major version khác của Spring/Jackson, nên hãy dùng API đúng với version đang có trong dependency tree.
+This lesson uses Spring Boot, Spring MVC, and Jackson 2 as its primary examples, with a corresponding section for WebFlux near the end. Class or package names may change when a project moves to another major version of Spring or Jackson, so use the APIs matching your actual dependency tree.
 
-## 1. Vì sao test ObjectMapper riêng chưa đủ?
+## 1. Why Testing ObjectMapper Alone Is Insufficient
 
-Ví dụ unit test sau chỉ kiểm tra mapper được tạo trực tiếp:
+The following unit test checks only a mapper created directly:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -18,17 +18,17 @@ ObjectMapper mapper = JsonMapper.builder()
 String json = mapper.writeValueAsString(value);
 ~~~
 
-Nó không chứng minh rằng:
+It does not prove that:
 
-- Spring Boot đã nạp cấu hình từ application.yml hoặc application.properties.
-- Jackson customizer hoặc module bean đã được đăng ký.
-- MVC converter đang dùng mapper mong đợi.
-- Endpoint thực sự chọn converter JSON cho Content-Type và Accept.
-- Request body được deserialize bằng cùng quy tắc mà unit test vừa kiểm tra.
-- Một converter khác có thứ tự ưu tiên cao hơn không xử lý request trước.
-- Profile hoặc test configuration không ghi đè cấu hình production.
+- Spring Boot loaded properties from `application.yml` or `application.properties`.
+- Jackson customizers or module beans were registered.
+- The MVC converter uses the expected mapper.
+- The endpoint actually picks the JSON converter for `Content-Type` and `Accept`.
+- Request bodies deserialize using the exact same rules tested in the unit test.
+- Another converter with higher precedence did not intercept the request first.
+- Profiles or test configurations did not override production settings.
 
-HTTP integration test kiểm tra toàn bộ đường đi quan trọng hơn:
+HTTP integration tests exercise the full critical path:
 
 ~~~text
 HTTP request JSON
@@ -37,7 +37,7 @@ HTTP request JSON
 DispatcherServlet / HandlerAdapter
        |
        v
-HttpMessageConverter được chọn
+Selected HttpMessageConverter
        |
        v
 Jackson ObjectMapper
@@ -58,13 +58,13 @@ HttpMessageConverter
 HTTP response JSON
 ~~~
 
-Nếu dùng WebFlux, đường đi tương ứng sử dụng WebHandler và codec reader/writer thay cho MVC HttpMessageConverter.
+With WebFlux, the corresponding path runs through `WebHandler` and codec readers/writers instead of MVC `HttpMessageConverter`s.
 
-## 2. Cấu hình Spring Boot cần kiểm tra
+## 2. Spring Boot Configuration to Verify
 
-Ví dụ ứng dụng cần snake_case, hỗ trợ Java time và bỏ qua property null khi serialize.
+Suppose the application needs `snake_case`, Java Time support, and omitting null properties when serializing.
 
-Có thể cấu hình bằng application.yml:
+Configured via `application.yml`:
 
 ~~~yaml
 spring:
@@ -77,7 +77,7 @@ spring:
       adjust-dates-to-context-time-zone: false
 ~~~
 
-Hoặc dùng Java configuration:
+Or via Java configuration:
 
 ~~~java
 @Configuration
@@ -99,13 +99,13 @@ public class JacksonConfiguration {
 }
 ~~~
 
-Spring Boot thường tự đăng ký các Jackson Module bean và các module được nhận diện trên classpath theo cơ chế auto-configuration. Nếu ứng dụng tự khai báo ObjectMapper hoặc converter riêng, hành vi có thể thay đổi. Hãy xác định cấu hình thực tế của project trước khi viết expected JSON.
+Spring Boot normally registers Jackson `Module` beans and classpath-detected modules automatically via auto-configuration. If the application declares custom `ObjectMapper` or converter beans, behavior can change. Verify your project's actual configuration before writing expected JSON.
 
-Không nên vừa cấu hình cùng một feature trong YAML, customizer, ObjectMapper bean và converter bean nếu không có lý do rõ ràng. Nhiều nguồn cấu hình khiến test khó xác định nguồn nào quyết định kết quả cuối cùng.
+Avoid configuring the exact same feature simultaneously in YAML, customizers, `ObjectMapper` beans, and converter beans without a clear reason. Multiple configuration sources make it hard for tests to pinpoint which source determined the final behavior.
 
-## 3. Tạo DTO có các thuộc tính dễ nhận diện
+## 3. Creating DTOs with Easily Distinguishable Properties
 
-Dùng DTO có tên Java khác tên JSON để kiểm tra naming strategy. Thêm một property null và một giá trị ngày giờ để kiểm tra nhiều quy tắc trong cùng HTTP contract.
+Use DTOs whose Java names differ from JSON names to verify naming strategies. Include a nullable property and a date/time value to verify multiple rules within one HTTP contract.
 
 ~~~java
 public record CustomerResponse(
@@ -125,9 +125,9 @@ public record CreateCustomerRequest(
 ) {}
 ~~~
 
-Với snake_case, các property dự kiến là customer_id, display_name và created_at. Nếu NON_NULL đang có hiệu lực, nickname có giá trị null sẽ không xuất hiện trong response.
+With `snake_case`, expected properties are `customer_id`, `display_name`, and `created_at`. If `NON_NULL` is active, a `null` `nickname` will be absent from the response.
 
-Một controller ví dụ:
+Example controller:
 
 ~~~java
 @RestController
@@ -157,11 +157,11 @@ public class CustomerController {
 }
 ~~~
 
-Service có thể là service thật trong integration test hoặc mock trong MVC slice test. Nếu mục tiêu là kiểm tra Jackson HTTP binding, mock service là đủ; nếu mục tiêu còn bao gồm persistence hoặc business flow, dùng integration context và dependency phù hợp.
+The service can be the real implementation in full integration tests or mocked in MVC-focused tests. If the goal is verifying Jackson HTTP binding, mocking the service suffices; if the goal also covers persistence or business flows, use the integration context and backing dependencies.
 
-## 4. Dùng @SpringBootTest và MockMvc để kiểm tra MVC converter
+## 4. Using @SpringBootTest and MockMvc to Verify the MVC Converter
 
-Với Spring MVC, một lựa chọn mạnh là full application context cùng MockMvc:
+For Spring MVC, a strong option is combining the full application context with `MockMvc`:
 
 ~~~java
 @SpringBootTest
@@ -203,9 +203,9 @@ class CustomerHttpJacksonTest {
 }
 ~~~
 
-Test này đi qua Spring MVC request handling và response conversion. Nó xác minh JSON mà HTTP client thực sự nhận được, thay vì chỉ serialize DTO bằng một mapper được tạo riêng trong test.
+This test passes through Spring MVC request handling and response conversion. It verifies the JSON that an HTTP client actually receives, rather than serializing the DTO with a mapper instantiated inside the test.
 
-Các static import thường dùng:
+Common static imports:
 
 ~~~java
 import static org.mockito.BDDMockito.given;
@@ -213,11 +213,11 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 ~~~
 
-Nếu Spring Boot version đang dùng không còn cung cấp annotation mock bean cũ, dùng cơ chế mock bean tương ứng của version đó hoặc khai báo test configuration thay thế service bean.
+If your Spring Boot version no longer provides the older mock-bean annotation, use that version's corresponding mock-bean mechanism or a test configuration substituting the service bean.
 
-## 5. Kiểm tra deserialize từ HTTP request
+## 5. Verifying Deserialization from HTTP Requests
 
-Chỉ test GET response là chưa đủ. Cấu hình naming strategy, custom deserializer, enum handling hoặc date format cũng ảnh hưởng chiều request binding.
+Testing only GET responses is insufficient. Naming strategies, custom deserializers, enum handling, and date formats also govern request binding.
 
 ~~~java
 @Test
@@ -262,9 +262,9 @@ void deserializesRequestBodyUsingConfiguredJacksonRules() throws Exception {
 }
 ~~~
 
-Điểm quan trọng là request JSON dùng display_name và created_at, không phải tên Java camelCase. Nếu Jackson naming strategy không được áp dụng trong converter, Spring có thể trả HTTP 400 do không bind được property hoặc service nhận giá trị null.
+Crucially, the request JSON uses `display_name` and `created_at`, not camelCase Java names. If the Jackson naming strategy was not applied to the converter, Spring may return HTTP 400 due to failed binding or pass `null` to the service.
 
-Static import bổ sung:
+Additional static imports:
 
 ~~~java
 import static org.mockito.ArgumentMatchers.any;
@@ -273,20 +273,20 @@ import static org.mockito.Mockito.verify;
 import org.mockito.ArgumentCaptor;
 ~~~
 
-Với record hoặc DTO có creator bắt buộc, missing field có thể làm binding thất bại tùy feature và kiểu tham số. Hãy thiết kế test theo contract cụ thể.
+For records or DTOs with required creators, missing fields can cause binding failures depending on features and parameter types. Design tests according to the specific contract.
 
-## 6. Test JSON contract thay vì phụ thuộc thứ tự property
+## 6. Testing JSON Contracts Without Depending on Property Order
 
-JSON object về mặt contract không yêu cầu thứ tự property. Thông thường nên dùng jsonPath để kiểm tra field, value, null/missing và type.
+By contract, JSON objects do not enforce property ordering. Normally use `jsonPath` to verify fields, values, null/missing states, and types.
 
-Ví dụ:
+Example:
 
 ~~~java
 .andExpect(jsonPath("$.customer_id").value(42))
 .andExpect(jsonPath("$.nickname").doesNotExist())
 ~~~
 
-Chỉ so sánh toàn bộ JSON string khi thứ tự hoặc lexical representation thực sự là một phần contract, ví dụ chữ ký số hoặc một consumer không chuẩn phụ thuộc thứ tự. Trong trường hợp thông thường, so sánh cây JSON:
+Compare full JSON strings only when key order or lexical representation is genuinely part of the contract—such as digital signatures or non-compliant legacy consumers. In typical cases, compare JSON trees:
 
 ~~~java
 MvcResult result = mockMvc.perform(get("/api/customers/42")
@@ -303,21 +303,21 @@ assertEquals("Nguyen An", actual.path("display_name").asText());
 assertFalse(actual.has("nickname"));
 ~~~
 
-Nếu muốn phân biệt missing với explicit null, hãy assert cả hai trạng thái:
+If you want to distinguish missing from explicit `null`, assert both conditions:
 
 ~~~java
 assertFalse(actual.has("nickname")); // missing
 
-// Nếu contract yêu cầu property hiện diện với null:
+// If the contract requires the property present with null:
 // assertTrue(actual.has("nickname"));
 // assertTrue(actual.get("nickname").isNull());
 ~~~
 
-ObjectMapper inject vào test ở đây chỉ được dùng để parse response cho assertion. Chính response body đã được tạo bởi HTTP converter.
+The `ObjectMapper` injected into the test here is used solely to parse the response for assertions. The response body itself was produced by the HTTP converter.
 
-## 7. Xác minh mapper bean và MVC converter
+## 7. Verifying the Mapper Bean and MVC Converters
 
-Có thể inject mapper và handler adapter để quan sát cấu hình Spring đang tạo:
+You can inject the mapper and handler adapter to inspect what Spring configured:
 
 ~~~java
 @Autowired
@@ -338,7 +338,7 @@ void mvcHasJacksonJsonConverter() {
 }
 ~~~
 
-Có thể kiểm tra converter hỗ trợ application/json:
+You can verify that the converter supports `application/json`:
 
 ~~~java
 @Test
@@ -356,27 +356,27 @@ void jacksonConverterSupportsApplicationJson() {
 }
 ~~~
 
-Nếu ứng dụng có nhiều Jackson converter, chỉ kiểm tra tồn tại chưa chứng minh converter cụ thể được chọn cho endpoint. Converter order, supported media types, target class và request Content-Type đều ảnh hưởng lựa chọn.
+If the application has multiple Jackson converters, verifying existence alone does not prove which converter handles the endpoint. Converter order, supported media types, target class, and request `Content-Type` all affect selection.
 
-Một số ứng dụng có thể cố ý sử dụng mapper riêng cho một converter. Vì vậy, đừng luôn assert rằng mọi converter phải dùng cùng một instance với ObjectMapper bean. Hãy kiểm tra cấu hình theo thiết kế thực tế và dùng HTTP contract test để xác nhận hành vi cuối cùng.
+Some applications intentionally attach a distinct mapper to a specific converter. Therefore, do not always assert that every converter holds the exact same instance as the `ObjectMapper` bean. Verify against your intended design and use HTTP contract tests to confirm end-to-end behavior.
 
-Có thể xem mapper của từng converter để debug:
+You can inspect each converter's mapper when debugging:
 
 ~~~java
 for (HttpMessageConverter<?> converter :
         handlerAdapter.getMessageConverters()) {
     if (converter instanceof MappingJackson2HttpMessageConverter jackson) {
         ObjectMapper converterMapper = jackson.getObjectMapper();
-        // Kiểm tra feature/module liên quan khi cần.
+        // Inspect relevant features/modules when needed.
     }
 }
 ~~~
 
-Không nên dùng kiểm tra nội bộ converter làm test duy nhất. Một converter tồn tại và có feature đúng vẫn có thể không được chọn cho request đang test.
+Do not rely solely on inspecting converter internals. A converter can exist and hold the right features yet still not be picked for the tested request.
 
-## 8. Khi nào dùng @WebMvcTest?
+## 8. When to Use @WebMvcTest?
 
-@WebMvcTest tạo test slice cho tầng MVC. Nó chỉ nạp một phần application context và thường phù hợp để test controller, binding và response serialization nhanh.
+`@WebMvcTest` creates a test slice for the MVC layer. It loads only part of the application context and is well-suited for fast tests of controllers, binding, and response serialization.
 
 ~~~java
 @WebMvcTest(CustomerController.class)
@@ -391,18 +391,18 @@ class CustomerControllerSliceTest {
 }
 ~~~
 
-Nếu JacksonConfiguration không được import hoặc không thuộc slice được nạp, test có thể chạy bằng cấu hình mặc định và cho kết quả khác production. Vì vậy:
+If `JacksonConfiguration` is not imported or falls outside the scanned slice, the test may run with default settings and produce results different from production. Therefore:
 
-- Dùng @WebMvcTest cho controller-focused tests.
-- Import rõ cấu hình Jackson cần thiết nếu slice không tự nạp.
-- Dùng @SpringBootTest khi cần xác minh auto-configuration, property file, profile và toàn bộ cấu hình ứng dụng.
-- Không coi một slice test là bằng chứng đầy đủ rằng production context đang dùng cùng mapper.
+- Use `@WebMvcTest` for controller-focused tests.
+- Explicitly `@Import` required Jackson configuration if the slice does not load it.
+- Use `@SpringBootTest` when verifying auto-configuration, property files, profiles, and full application setup.
+- Never treat a slice test as complete proof that the production context uses the same mapper.
 
-Một chiến lược thực tế là có nhiều test nhanh với @WebMvcTest và ít nhất một nhóm integration test chạy full context để khóa cấu hình HTTP thực tế.
+A practical strategy is having many fast `@WebMvcTest` suites alongside at least one full-context integration suite locking down actual HTTP configuration.
 
-## 9. Kiểm tra cấu hình từ application.yml
+## 9. Verifying Configuration from application.yml
 
-Nếu cấu hình Jackson nằm trong YAML, test phải load đúng profile và property source. Ví dụ:
+When Jackson configuration lives in YAML, tests must load the right profiles and property sources. Example:
 
 ~~~yaml
 spring:
@@ -423,23 +423,23 @@ class JacksonApplicationConfigurationTest {
 }
 ~~~
 
-Kiểm tra file application-test.yml có thể ghi đè property. Test properties trong annotation, environment variable của CI hoặc test configuration cũng có thể ghi đè YAML.
+Check whether `application-test.yml` overrides properties. Inline test properties in annotations, CI environment variables, or test configurations can also override YAML.
 
-Khi một test không phản ánh cấu hình production, kiểm tra:
+When a test does not reflect production settings, check:
 
 1. Active profiles.
 2. Property source precedence.
-3. Bean ObjectMapper tùy chỉnh.
-4. Jackson2ObjectMapperBuilderCustomizer.
-5. Module beans.
-6. Custom HttpMessageConverters.
+3. Custom `ObjectMapper` beans.
+4. `Jackson2ObjectMapperBuilderCustomizer`.
+5. `Module` beans.
+6. Custom `HttpMessageConverter`s.
 7. Test slice exclusions/imports.
 
-Không thêm một cấu hình test mới chỉ để làm test pass nếu nó vô tình khác production. Mục tiêu là xác minh cấu hình ứng dụng thực sự cần triển khai.
+Never add a new test-only configuration just to make a test pass if it diverges from production. The goal is verifying the configuration the application actually deploys.
 
-## 10. Kiểm tra custom serializer/deserializer qua endpoint
+## 10. Verifying Custom Serializers/Deserializers Through Endpoints
 
-Giả sử ứng dụng có kiểu Money và custom serializer ghi thành object:
+Suppose the application defines `Money` with a custom serializer writing an object:
 
 ~~~java
 public record Money(String currency, BigDecimal amount) {}
@@ -467,7 +467,7 @@ public class MoneySerializer extends StdSerializer<Money> {
 }
 ~~~
 
-Đăng ký qua module bean:
+Registered via a `Module` bean:
 
 ~~~java
 @Bean
@@ -479,7 +479,7 @@ Module moneyModule() {
 }
 ~~~
 
-Endpoint trả DTO có Money:
+Endpoint returning a DTO containing `Money`:
 
 ~~~java
 public record InvoiceResponse(String invoiceId, Money total) {}
@@ -495,11 +495,11 @@ mockMvc.perform(get("/api/invoices/INV-1")
         .andExpect(jsonPath("$.total.amount").value(125000));
 ~~~
 
-Test này chứng minh module ảnh hưởng tới response thực tế. Nên có test POST/PUT tương ứng để xác minh custom deserializer được dùng khi nhận request.
+This test proves the module affects actual responses. Include matching POST/PUT tests to verify the custom deserializer runs on incoming requests.
 
-## 11. Kiểm tra Java Time qua HTTP
+## 11. Verifying Java Time Over HTTP
 
-Unit test JavaTimeModule không xác nhận converter production đã đăng ký module. Tạo endpoint trả về Instant/OffsetDateTime và kiểm tra HTTP body:
+Unit tests for `JavaTimeModule` do not prove the production converter registered the module. Create an endpoint returning `Instant`/`OffsetDateTime` and inspect the HTTP body:
 
 ~~~java
 public record EventResponse(
@@ -518,13 +518,13 @@ mockMvc.perform(get("/api/events/evt-1")
                 .value("2026-11-12T10:30:00.123456789Z"));
 ~~~
 
-Nếu endpoint nhận request chứa timestamp, gửi JSON fixture độc lập và capture giá trị Java được truyền vào service. Assert Instant hoặc OffsetDateTime theo contract, không chỉ assert status 200.
+If an endpoint accepts timestamps in requests, send an independent JSON fixture and capture the Java value passed to the service. Assert `Instant` or `OffsetDateTime` per contract, not just status 200.
 
-Nếu ứng dụng cần giữ offset, hãy assert offset. Nếu chỉ cần thời điểm tuyệt đối, assert Instant. Nếu cần region ZoneId, JSON phải mang đủ thông tin và test phải xác nhận ZoneId sau deserialize.
+If the application must preserve offsets, assert the offset. If only the absolute instant matters, assert `Instant`. If a region `ZoneId` is required, the JSON must carry enough information and tests must verify the resulting `ZoneId` after deserialization.
 
-## 12. Kiểm tra content negotiation và media type
+## 12. Verifying Content Negotiation and Media Types
 
-Spring chọn converter dựa trên kiểu dữ liệu, Content-Type, Accept và cấu hình endpoint.
+Spring selects converters based on data types, `Content-Type`, `Accept`, and endpoint mappings.
 
 Response:
 
@@ -547,34 +547,34 @@ mockMvc.perform(post("/api/customers")
         .andExpect(status().isOk());
 ~~~
 
-Test thêm các trường hợp:
+Also test:
 
-- Content-Type không hỗ trợ.
-- Accept không tương thích với produces.
-- Body trống.
-- JSON sai cú pháp.
-- JSON có field sai kiểu.
-- JSON thiếu property bắt buộc.
-- Request có charset nếu endpoint hỗ trợ.
+- Unsupported `Content-Type`.
+- `Accept` incompatible with `produces`.
+- Empty body.
+- Malformed JSON syntax.
+- JSON with wrong field types.
+- JSON missing required properties.
+- Requests specifying a charset if supported by the endpoint.
 
-Không phải lỗi nào cũng là lỗi Jackson. Ví dụ 406 thường liên quan response content negotiation; 415 liên quan request media type không được hỗ trợ; 400 có thể là parse/binding/validation error.
+Not every error is a Jackson error. For instance, `406` relates to response content negotiation; `415` relates to unsupported request media types; `400` can represent parse, binding, or validation errors.
 
-## 13. Phân biệt parse error, binding error và validation error
+## 13. Distinguishing Parse Errors, Binding Errors, and Validation Errors
 
-Một HTTP test nên xác nhận ứng dụng phản hồi có chủ đích với từng loại input:
+HTTP tests should verify that the application responds intentionally to each input failure:
 
-| Tình huống | Vấn đề | Kết quả thường gặp |
+| Scenario | Issue | Typical Outcome |
 |---|---|---|
-| JSON sai cú pháp | Parser không đọc được | 400 Bad Request |
-| JSON hợp lệ nhưng field sai kiểu | Jackson không bind được | 400 Bad Request |
-| Creator/target type không hợp lệ | Cấu hình model/deserializer sai | Thường 400 hoặc lỗi server tùy exception handling |
-| Bean Validation thất bại | Object bind được nhưng vi phạm constraint | 400 hoặc status theo API contract |
-| Content-Type không hỗ trợ | Không có converter phù hợp | 415 Unsupported Media Type |
-| Accept không phù hợp | Không có representation được chọn | 406 Not Acceptable |
+| Malformed JSON syntax | Parser cannot read it | `400 Bad Request` |
+| Valid JSON with wrong field type | Jackson cannot bind | `400 Bad Request` |
+| Invalid creator/target type | Misconfigured model/deserializer | Usually `400` or server error depending on exception handling |
+| Bean Validation fails | Object binds yet violates constraints | `400` or contract status |
+| Unsupported `Content-Type` | No matching converter | `415 Unsupported Media Type` |
+| Incompatible `Accept` | No selectable representation | `406 Not Acceptable` |
 
-Nếu lỗi creator là do bug cấu hình server, không nên biến nó thành lỗi client một cách mù quáng. Exception handler cần phân loại đúng nguyên nhân. Test HTTP nên khóa status và error response theo contract ứng dụng.
+If a creator error is caused by a server misconfiguration, do not blindly convert it into a client error. Exception handlers must classify causes accurately. HTTP tests should lock down statuses and error responses per the application contract.
 
-Ví dụ JSON sai cú pháp:
+Malformed JSON syntax example:
 
 ~~~java
 mockMvc.perform(post("/api/customers")
@@ -583,7 +583,7 @@ mockMvc.perform(post("/api/customers")
         .andExpect(status().isBadRequest());
 ~~~
 
-Ví dụ field sai kiểu:
+Wrong field type example:
 
 ~~~java
 String invalidType = """
@@ -594,11 +594,11 @@ String invalidType = """
         """;
 ~~~
 
-Expected status phụ thuộc kiểu DTO, deserializer và error handling; test cần dùng đúng contract của ứng dụng.
+Expected status depends on DTO types, deserializers, and error handling; write tests against your application's actual contract.
 
-## 14. Kiểm tra enum và unknown properties
+## 14. Verifying Enums and Unknown Properties
 
-Nếu ứng dụng có enum:
+If the application defines an enum:
 
 ~~~java
 public enum OrderStatus {
@@ -606,9 +606,9 @@ public enum OrderStatus {
 }
 ~~~
 
-HTTP test nên xác nhận cả giá trị hợp lệ và giá trị không hợp lệ. Cấu hình READ_UNKNOWN_ENUM_VALUES_AS_NULL hoặc READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE có thể thay đổi hành vi.
+HTTP tests should cover both valid and invalid values. Settings like `READ_UNKNOWN_ENUM_VALUES_AS_NULL` or `READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE` alter behavior.
 
-Tương tự, FAIL_ON_UNKNOWN_PROPERTIES quyết định field lạ có bị từ chối không:
+Similarly, `FAIL_ON_UNKNOWN_PROPERTIES` determines whether extra fields are rejected:
 
 ~~~java
 String payloadWithExtraField = """
@@ -620,37 +620,37 @@ String payloadWithExtraField = """
         """;
 ~~~
 
-Nếu API strict, assert lỗi theo contract. Nếu API forward-compatible và bỏ qua field lạ, assert request vẫn được bind và field không được chuyển vào domain ngoài ý muốn.
+If the API is strict, assert the contract error. If the API is forward-compatible and ignores unknown fields, assert the request still binds and the extra field does not leak into the domain unexpectedly.
 
-Đừng chỉ kiểm tra ObjectMapper feature trực tiếp. Hãy gửi payload qua endpoint để xác nhận converter đang dùng cùng hành vi.
+Do not inspect the `ObjectMapper` feature directly alone. Send payloads through the endpoint to confirm the converter enforces the same behavior.
 
-## 15. Kiểm tra null, missing và inclusion qua HTTP
+## 15. Verifying Null, Missing, and Inclusion Over HTTP
 
-Ví dụ response có nickname null. Nếu NON_NULL đang bật, property không xuất hiện:
+Suppose a response has a null `nickname`. With `NON_NULL` enabled, the property is omitted:
 
 ~~~java
 .andExpect(jsonPath("$.nickname").doesNotExist());
 ~~~
 
-Nếu contract yêu cầu explicit null:
+If the contract requires explicit `null`:
 
 ~~~java
 .andExpect(jsonPath("$.nickname").value(nullValue()));
 ~~~
 
-Với request PATCH, cần phân biệt field missing và explicit null. DTO đơn giản có thể làm mất presence. Hãy test bằng JsonNode hoặc tri-state model nếu API có semantics:
+For PATCH requests, distinguish missing fields from explicit `null`. Plain DTOs can lose presence information. Test with `JsonNode` or a tri-state model if the API defines these semantics:
 
-- Missing: giữ giá trị cũ.
-- Null: xóa giá trị.
-- Value: thay thế giá trị.
+- Missing: keep existing value.
+- Null: clear value.
+- Value: replace value.
 
-HTTP integration test là nơi phù hợp để xác minh semantics này vì request body được parser thật xử lý và controller nhận đúng representation.
+HTTP integration tests are ideal for verifying these semantics because the real parser processes the request body and passes the representation to the controller.
 
-## 16. Test converter thực tế khi có nhiều converter
+## 16. Testing the Active Converter When Multiple Converters Exist
 
-Một ứng dụng có thể đăng ký converter cho JSON, XML, String, byte array hoặc định dạng riêng. Thứ tự và supported media types ảnh hưởng converter được chọn.
+An application may register converters for JSON, XML, String, byte arrays, or custom formats. Ordering and supported media types determine which converter is selected.
 
-Có thể inspect danh sách converter:
+You can inspect the converter list:
 
 ~~~java
 @Autowired
@@ -667,15 +667,15 @@ void listsConfiguredMessageConverters() {
 }
 ~~~
 
-Nếu ứng dụng có custom converter, hãy xác minh converter đó có được đặt trước hoặc sau converter Jackson theo chủ đích. Một test response từ endpoint có Content-Type cụ thể sẽ xác nhận đường đi được chọn tốt hơn chỉ inspect danh sách.
+If the application has custom converters, verify they are positioned before or after Jackson converters as intended. Testing an endpoint response with a specific `Content-Type` verifies actual selection better than inspecting the list alone.
 
-Không nên thêm converter tùy chỉnh chỉ để test có thể tìm thấy nó. Kiểm tra cấu hình ứng dụng đang dùng và xác nhận bằng request thực.
+Never add a test-only converter just so tests can find one. Test the application's real configuration and verify with real requests.
 
-## 17. Kiểm thử WebFlux bằng WebTestClient
+## 17. Testing WebFlux with WebTestClient
 
-Với Spring WebFlux, JSON thường được xử lý bởi HttpMessageReader/Writer và codec, không phải MVC MappingJackson2HttpMessageConverter.
+In Spring WebFlux, JSON is normally handled by `HttpMessageReader`/`Writer` and codecs rather than MVC `MappingJackson2HttpMessageConverter`.
 
-Ví dụ dùng WebTestClient với full context:
+Example using `WebTestClient` with the full context:
 
 ~~~java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -702,26 +702,26 @@ class CustomerWebFluxJacksonTest {
 }
 ~~~
 
-Cấu hình codec có thể được tùy chỉnh qua WebFluxConfigurer hoặc ServerCodecConfigurer. Nếu cần xác minh behavior, gửi request/response qua WebTestClient và kiểm tra JSON contract.
+Codecs can be customized via `WebFluxConfigurer` or `ServerCodecConfigurer`. To verify behavior, send requests/responses through `WebTestClient` and assert the JSON contract.
 
-Không dùng test MVC converter để kết luận WebFlux codec đã được cấu hình. Hai stack có hạ tầng khác nhau dù cùng dùng Jackson.
+Do not use MVC converter tests to conclude WebFlux codecs are configured. The two stacks use separate infrastructure even though both rely on Jackson.
 
-## 18. MockMvc, WebTestClient và real HTTP khác nhau thế nào?
+## 18. How MockMvc, WebTestClient, and Real HTTP Differ
 
-| Công cụ | Đường đi được kiểm tra | Phù hợp |
+| Tool | Execution Path Tested | Best For |
 |---|---|---|
-| MockMvc với web application context | DispatcherServlet, controller, MVC converters và filter được cấu hình | Spring MVC integration test nhanh |
-| WebTestClient bindToApplicationContext | WebFlux application pipeline trong test context | WebFlux integration test |
-| WebTestClient/RestAssured qua RANDOM_PORT | HTTP server thực, socket và server stack | Kiểm tra end-to-end HTTP gần runtime |
-| Test ObjectMapper trực tiếp | Mapper API riêng lẻ | Unit test serializer/deserializer, không xác minh HTTP integration |
+| `MockMvc` with web application context | `DispatcherServlet`, controllers, MVC converters, and configured filters | Fast Spring MVC integration tests |
+| `WebTestClient` `bindToApplicationContext` | WebFlux application pipeline in test context | WebFlux integration tests |
+| `WebTestClient`/RestAssured over `RANDOM_PORT` | Real HTTP server, sockets, and server stack | End-to-end HTTP checks close to runtime |
+| Testing `ObjectMapper` directly | Mapper API in isolation | Serializer/deserializer unit tests; does not verify HTTP integration |
 
-MockMvc không mở network socket thật, nhưng nó vẫn chạy request qua MVC infrastructure. Nếu cần xác minh embedded server, port, filter chain hoặc cấu hình container, dùng RANDOM_PORT và client HTTP.
+`MockMvc` does not open a real network socket, yet it still runs requests through MVC infrastructure. When you need to verify the embedded server, port binding, filter chains, or container settings, use `RANDOM_PORT` with an HTTP client.
 
-Không cần dùng real server cho mọi test. Chọn công cụ theo lớp hành vi muốn khóa.
+You do not need a real server for every test. Pick the tool matching the behavior layer you want to lock down.
 
-## 19. Dùng @JsonTest cho serializer-focused test, không thay HTTP test
+## 19. Using @JsonTest for Serializer-Focused Tests, Not as a Replacement for HTTP Tests
 
-Spring Boot có thể cung cấp @JsonTest để kiểm tra JSON serialization/deserialization trong slice test:
+Spring Boot provides `@JsonTest` to test JSON serialization/deserialization in a test slice:
 
 ~~~java
 @JsonTest
@@ -745,27 +745,27 @@ class CustomerJsonTest {
 }
 ~~~
 
-@JsonTest hữu ích để test DTO, annotation, serializer/deserializer và cấu hình JSON slice. Nó không chứng minh MVC converter hoặc WebFlux codec của endpoint đang dùng cùng cấu hình. Giữ cả serializer-focused tests và HTTP integration tests nếu contract HTTP quan trọng.
+`@JsonTest` is helpful for testing DTOs, annotations, serializers/deserializers, and JSON slice configuration. It does not prove an endpoint's MVC converter or WebFlux codec uses the same configuration. Keep both serializer-focused tests and HTTP integration tests when HTTP contracts matter.
 
-## 20. Tránh kiểm tra cấu hình sai context
+## 20. Avoiding Testing Configuration with the Wrong Context
 
-Các nguyên nhân phổ biến khiến HTTP test pass nhưng production khác:
+Common reasons HTTP tests pass while production differs:
 
-- Dùng @WebMvcTest mà quên import customizer/configuration.
-- Test profile có application-test.yml khác production.
-- Test khai báo @TestConfiguration tạo mapper mới.
-- Có nhiều ObjectMapper bean và @Primary không như dự kiến.
-- Custom converter dùng mapper riêng.
-- WebFlux và MVC cùng tồn tại, test nhầm stack.
-- Test dùng standaloneSetup thay vì application context.
-- Test chỉ gọi controller method trực tiếp.
-- JSON fixture trong test được tạo bằng cùng mapper nên writer và reader cùng che giấu một contract sai.
+- Using `@WebMvcTest` and forgetting to import customizers/configurations.
+- Test profile `application-test.yml` differing from production.
+- Tests declaring `@TestConfiguration` that creates a new mapper.
+- Multiple `ObjectMapper` beans with unexpected `@Primary` resolution.
+- Custom converters holding their own mappers.
+- WebFlux and MVC both on the classpath, testing the wrong stack.
+- Tests using `standaloneSetup` instead of an application context.
+- Tests invoking controller methods directly.
+- Test JSON fixtures generated with the same mapper under test, letting writer and reader mask a broken contract together.
 
-Để giảm rủi ro, dùng fixture JSON literal độc lập cho request. Với response, assert field và format mà client bên ngoài nhìn thấy. Nếu cần test compatibility, dùng fixture được lưu theo version contract thay vì serialize input bằng mapper đang kiểm tra.
+To reduce these risks, use independent literal JSON fixtures for requests. For responses, assert fields and formats as an external client observes them. For compatibility tests, store versioned fixtures rather than serializing inputs with the mapper under test.
 
-## 21. Kiểm tra mapper bean là một test bổ sung
+## 21. Verifying the Mapper Bean as a Supplemental Test
 
-Có thể inject ObjectMapper để kiểm tra feature và module đã được cấu hình:
+You can inject `ObjectMapper` to check configured features and modules:
 
 ~~~java
 @SpringBootTest
@@ -793,21 +793,21 @@ class JacksonBeanConfigurationTest {
 }
 ~~~
 
-Đây là test cấu hình bean, hữu ích để chỉ ra nguyên nhân khi HTTP contract test thất bại. Nhưng nó không thay thế HTTP test vì converter/codec có thể dùng mapper khác.
+This tests bean configuration and helps diagnose why an HTTP contract test fails. Still, it cannot replace HTTP tests because converters/codecs may hold a different mapper.
 
-Một số customizer hoặc builder có thể tạo mapper có behavior tương đương nhưng object identity khác. Assert behavior thường bền vững hơn assert cùng instance, trừ khi thiết kế ứng dụng yêu cầu chia sẻ đúng một mapper.
+Some customizers or builders may produce mappers with equivalent behavior but different object identities. Asserting behavior is usually more resilient than asserting identical object references, unless the design strictly requires sharing a single mapper instance.
 
-## 22. Kiểm tra cấu hình nhiều ObjectMapper theo media type
+## 22. Verifying Multiple ObjectMapper Configurations by Media Type
 
-Nếu ứng dụng cố ý dùng mapper riêng cho từng converter, hãy test từng endpoint/media type tương ứng. Ví dụ endpoint JSON public dùng snake_case, endpoint nội bộ dùng một converter khác. Không ép mọi converter phải có cùng naming strategy nếu đó là chủ đích.
+If the application intentionally uses distinct mappers across converters, test each corresponding endpoint and media type—for instance, public JSON endpoints using `snake_case` while internal endpoints use another converter. Do not force every converter to share one naming strategy if separation is intentional.
 
-Tuy nhiên, nhiều mapper làm tăng độ phức tạp. Hãy ghi rõ endpoint nào dùng converter nào, vì sao cần khác biệt và test contract riêng cho từng đường đi.
+However, multiple mappers increase complexity. Document which endpoint uses which converter, why the difference exists, and test each path's contract separately.
 
-Nếu chỉ cần khác biệt theo type/property, cân nhắc mix-in, annotation hoặc ObjectWriter/ObjectReader phù hợp thay vì tạo nhiều converter toàn cục.
+When differences apply only to specific types or properties, consider mix-ins, annotations, or `ObjectWriter`/`ObjectReader` instead of adding multiple global converters.
 
-## 23. Kiểm tra request body có charset và dữ liệu Unicode
+## 23. Testing Request Bodies with Charsets and Unicode Data
 
-HTTP JSON thường dùng UTF-8. Test nên có dữ liệu Unicode để phát hiện encode/decode sai:
+HTTP JSON normally uses UTF-8. Tests should include Unicode characters to catch encoding/decoding bugs:
 
 ~~~java
 String requestJson = """
@@ -824,11 +824,11 @@ mockMvc.perform(post("/api/customers")
         .andExpect(status().isOk());
 ~~~
 
-Kiểm tra giá trị Java mà service nhận, không chỉ status. Nếu ứng dụng xử lý ký tự ngoài ASCII, test response body cũng nên xác nhận chúng được giữ nguyên.
+Check the actual Java string received by the service, not only the HTTP status. If the application handles non-ASCII characters, response body tests should also verify they are preserved intact.
 
-## 24. Kiểm tra lỗi và error response do Jackson binding
+## 24. Testing Jackson Binding Errors and Error Responses
 
-Ứng dụng có thể chuẩn hóa lỗi bằng @ControllerAdvice:
+Applications can standardize errors with `@ControllerAdvice`:
 
 ~~~java
 @RestControllerAdvice
@@ -855,13 +855,13 @@ mockMvc.perform(post("/api/customers")
         .andExpect(jsonPath("$.code").value("INVALID_JSON"));
 ~~~
 
-Không trả stack trace, tên class nội bộ hoặc toàn bộ payload nhạy cảm cho client. Log server có thể giữ exception cause và correlation ID theo chính sách bảo mật.
+Never return stack traces, internal class names, or sensitive raw payloads to clients. Server logs can retain exception causes and correlation IDs per security policy.
 
-Nếu exception do lỗi cấu hình server như thiếu deserializer cho một kiểu bắt buộc, hãy phân loại phù hợp; không nên luôn trả cùng một mã “invalid client JSON” nếu client không thể sửa vấn đề.
+If an exception stems from server misconfiguration—such as a missing deserializer for a required type—classify it appropriately; do not always return an `"invalid client JSON"` code when the client cannot fix the issue.
 
-## 25. Test thực tế qua port ngẫu nhiên
+## 25. Real HTTP Tests Over a Random Port
 
-Khi cần kiểm tra embedded server, dùng RANDOM_PORT:
+When you need to test the embedded server, use `RANDOM_PORT`:
 
 ~~~java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -886,105 +886,105 @@ class CustomerRealHttpTest {
 }
 ~~~
 
-Ví dụ này dùng RestClient của Spring Framework ở các version có API đó. Với version cũ hơn, dùng TestRestTemplate, WebTestClient hoặc HTTP client hiện có trong project.
+This example uses Spring Framework's `RestClient` on versions providing that API. On older versions, use `TestRestTemplate`, `WebTestClient`, or the project's existing HTTP client.
 
-Để test mạnh hơn, parse response bằng JsonNode và assert field/type/value. Không chỉ kiểm tra body contains một chuỗi nếu có thể kiểm tra cấu trúc JSON.
+For stronger assertions, parse the response with `JsonNode` and assert fields, types, and values. Avoid checking only `body.contains(...)` when full JSON structure can be verified.
 
-RANDOM_PORT tốn thời gian hơn MockMvc nhưng kiểm tra thêm server startup, port binding và HTTP stack thực tế.
+`RANDOM_PORT` is slower than `MockMvc` yet additionally exercises server startup, port binding, and the real HTTP stack.
 
-## 26. Một test matrix hữu ích cho cấu hình Jackson HTTP
+## 26. A Useful Test Matrix for HTTP Jackson Configuration
 
-| Cấu hình cần xác minh | Request test | Response test |
+| Configuration to Verify | Request Test | Response Test |
 |---|---|---|
-| Naming strategy | Gửi snake_case, kiểm tra DTO/service nhận đúng | Kiểm tra property xuất snake_case |
-| JavaTimeModule | Gửi ISO timestamp | Kiểm tra ISO timestamp output |
-| Offset/timezone | Gửi offset khác UTC | Assert instant và offset theo contract |
-| Inclusion null | Gửi explicit null nếu được hỗ trợ | Kiểm tra field null bị bỏ hay giữ |
-| Unknown properties | Gửi field lạ | Assert accept/reject theo policy |
-| Enum policy | Gửi enum hợp lệ/không hợp lệ | Kiểm tra representation enum |
-| Custom serializer | Không áp dụng trực tiếp | Kiểm tra output shape |
-| Custom deserializer | Kiểm tra service nhận domain value đúng | Không áp dụng trực tiếp |
-| Polymorphic typing | Gửi discriminator hợp lệ và lạ | Kiểm tra type metadata nếu contract yêu cầu |
-| Content negotiation | Content-Type/Accept khác nhau | Kiểm tra status và response media type |
-| Validation | Gửi payload bind được nhưng sai constraint | Kiểm tra status/error body |
+| Naming strategy | Send `snake_case`, verify DTO/service receives values | Verify properties emit in `snake_case` |
+| `JavaTimeModule` | Send ISO timestamp | Verify ISO timestamp output |
+| Offset/timezone | Send non-UTC offset | Assert `Instant` and offset per contract |
+| Null inclusion | Send explicit `null` if supported | Check whether null fields are omitted or kept |
+| Unknown properties | Send unknown fields | Assert accept/reject per policy |
+| Enum policy | Send valid and invalid enums | Verify enum representation |
+| Custom serializer | Not directly applicable | Verify output shape |
+| Custom deserializer | Verify service receives expected domain value | Not directly applicable |
+| Polymorphic typing | Send valid and unknown discriminators | Verify type metadata if required by contract |
+| Content negotiation | Vary `Content-Type` and `Accept` | Verify status and response media type |
+| Validation | Send bindable payload failing constraints | Verify status and error body |
 
-Không nhất thiết gộp mọi cấu hình vào một test. Tách test theo hành vi giúp khi lỗi xuất hiện có thể xác định feature nào bị mất.
+You do not need to cram every configuration into one test. Separating tests by behavior makes it clear which feature broke when a failure occurs.
 
-## 27. Quy trình điều tra khi HTTP test không dùng cấu hình mong đợi
+## 27. Investigation Workflow When HTTP Tests Do Not Use Expected Configuration
 
-Khi test cho kết quả khác unit test mapper:
+When HTTP tests behave differently from mapper unit tests:
 
-1. Xác nhận test đang chạy MVC hay WebFlux.
-2. Xác nhận request có Content-Type application/json và Accept phù hợp.
-3. Kiểm tra endpoint consumes/produces.
-4. Xem converter/codec được đăng ký trong context.
-5. Kiểm tra converter order và mapper được converter sử dụng.
-6. Kiểm tra ObjectMapper bean, customizer và module beans.
-7. Kiểm tra active profile và property source.
-8. Kiểm tra test slice có loại bỏ config nào không.
-9. Dùng JSON fixture độc lập để tránh writer/reader cùng che giấu lỗi.
-10. Kiểm tra exception cause và HTTP error handler.
+1. Confirm whether the test runs MVC or WebFlux.
+2. Confirm the request has `Content-Type: application/json` and an appropriate `Accept`.
+3. Check endpoint `consumes`/`produces`.
+4. Inspect converters/codecs registered in the context.
+5. Inspect converter ordering and which mapper each converter uses.
+6. Inspect the `ObjectMapper` bean, customizers, and module beans.
+7. Check active profiles and property source precedence.
+8. Check whether a test slice excluded required configurations.
+9. Use independent JSON fixtures so writer and reader do not hide bugs together.
+10. Inspect exception causes and HTTP error handlers.
 
-Nếu converter riêng được cấu hình, sửa đúng bean/configuration đang được dùng. Đừng thêm customizer thứ hai mà không xác định precedence, vì có thể chỉ che vấn đề trong test.
+If a custom converter is configured, fix the exact bean/configuration in use. Never add a second customizer without understanding precedence, as it may merely mask the problem inside tests.
 
-## 28. Những cách test dễ tạo cảm giác an toàn giả
+## 28. Testing Habits That Create a False Sense of Security
 
-### Chỉ serialize bằng mapper tự tạo
+### Serializing only with a self-created mapper
 
-Test không đi qua Spring và không xác minh HTTP converter.
+The test bypasses Spring completely and never verifies HTTP converters.
 
-### Chỉ assert mapper bean có feature
+### Asserting only features on the mapper bean
 
-Converter có thể dùng mapper khác.
+Converters may be holding a different mapper.
 
-### Chỉ test GET
+### Testing only GET endpoints
 
-Response serialization có thể đúng trong khi request deserialization sai.
+Response serialization can pass while request deserialization is broken.
 
-### Chỉ dùng @WebMvcTest
+### Using only @WebMvcTest
 
-Slice có thể bỏ qua cấu hình auto-configuration hoặc bean production cần thiết.
+Slices can omit production auto-configuration or required beans.
 
-### Tạo request JSON bằng chính ObjectMapper đang test
+### Generating request JSON with the same ObjectMapper under test
 
-Nếu writer và reader cùng hiểu sai format theo một cách nhất quán, round-trip vẫn pass. Dùng JSON literal hoặc fixture từ contract độc lập.
+If writer and reader both misinterpret a format consistently, round-trip tests still pass. Use literal JSON or independent contract fixtures.
 
-### Chỉ assert status 200
+### Asserting only status 200
 
-Endpoint có thể trả JSON với property name, date format hoặc null policy sai mà status vẫn 200.
+An endpoint can return wrong property names, date formats, or null policies while still returning 200.
 
-### Chỉ inspect converter list
+### Inspecting only the converter list
 
-Converter tồn tại không chứng minh nó được chọn cho request cụ thể.
+A converter's presence does not prove Spring picks it for a given request.
 
-## 29. Gợi ý cấu trúc test suite
+## 29. Suggested Test Suite Structure
 
-Một project Spring MVC có thể chia test thành ba lớp:
+A Spring MVC project can structure tests into three layers:
 
 ~~~text
 Jackson unit tests
-  - serializer/deserializer riêng
-  - annotation, module, precision và edge cases
+  - individual serializers/deserializers
+  - annotations, modules, precision, and edge cases
 
 MVC slice tests
   - @WebMvcTest
-  - request binding và response JSON của từng controller
-  - import Jackson config cần thiết
+  - per-controller request binding and response JSON
+  - import required Jackson configuration
 
 Full application HTTP tests
   - @SpringBootTest + @AutoConfigureMockMvc
-  - application.yml/profile/customizer/module/converter thật
-  - một số endpoint đại diện cho contract quan trọng
+  - real application.yml / profiles / customizers / modules / converters
+  - representative endpoints covering critical contracts
 ~~~
 
-Nếu ứng dụng dùng WebFlux, thay lớp MVC test bằng WebTestClient và kiểm tra codec stack. Nếu có yêu cầu embedded server, bổ sung một số test RANDOM_PORT thay vì chạy real server cho mọi trường hợp.
+If the application uses WebFlux, replace the MVC layer with `WebTestClient` and verify the codec stack. When embedded server verification is required, add selective `RANDOM_PORT` tests rather than booting a real server for every case.
 
-Cách chia này giữ test nhanh ở tầng nhỏ và vẫn có bằng chứng rằng cấu hình được triển khai thực sự đi qua HTTP pipeline.
+This layered structure keeps feedback fast in lower layers while still proving the deployed configuration actually works end-to-end across the HTTP pipeline.
 
-## 30. Ghi nhớ
+## 30. Key Takeaways
 
-Muốn xác minh cấu hình Jackson trong Spring đã được áp dụng, hãy kiểm tra JSON qua endpoint HTTP. Với Spring MVC, request/response đi qua HttpMessageConverter; với WebFlux, đi qua codec encoder/decoder. ObjectMapper bean test riêng chỉ là kiểm tra bổ sung vì converter/codec có thể dùng mapper khác.
+To verify that Jackson configuration in Spring is actually applied, test JSON through HTTP endpoints. In Spring MVC, requests and responses flow through `HttpMessageConverter`; in WebFlux, they flow through codec encoders/decoders. Testing the `ObjectMapper` bean alone is only supplemental because converters/codecs may use different mappers.
 
-Dùng @SpringBootTest cùng MockMvc để kiểm tra full MVC context; dùng @WebMvcTest cho controller slice khi import đầy đủ config; dùng WebTestClient cho WebFlux và RANDOM_PORT khi cần embedded server. Test cả request deserialization lẫn response serialization, Content-Type/Accept, naming strategy, Java time, null inclusion, custom module và lỗi binding.
+Use `@SpringBootTest` with `MockMvc` to verify the full MVC context; use `@WebMvcTest` for controller slices with all required config imported; use `WebTestClient` for WebFlux and `RANDOM_PORT` when an embedded server is needed. Test both request deserialization and response serialization, `Content-Type`/`Accept`, naming strategies, Java Time, null inclusion, custom modules, and binding errors.
 
-Dùng JSON fixture độc lập, assert field/value/type theo contract và kiểm tra converter/codec khi cần điều tra. Không dựa riêng vào mapper bean, converter list, status 200 hoặc round-trip bằng cùng một mapper. Một HTTP contract test tốt chứng minh client thực sự gửi được JSON mà ứng dụng hiểu và nhận được JSON mà API cam kết.
+Use independent JSON fixtures, assert fields/values/types against the contract, and inspect converters/codecs when diagnosing issues. Never rely solely on mapper beans, converter lists, status 200, or round-trips using the same mapper. Strong HTTP contract tests prove clients can send JSON the application understands and receive the JSON the API promises.

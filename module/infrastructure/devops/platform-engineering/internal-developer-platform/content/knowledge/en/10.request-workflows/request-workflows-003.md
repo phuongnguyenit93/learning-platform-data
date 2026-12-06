@@ -1,135 +1,135 @@
-# Kiểm tra quyền và chính sách trước khi tạo công việc
+# Checking Permissions and Policies Before Creating a Job
 
-Trong **Internal Developer Platform (IDP)**, một yêu cầu tự phục vụ thường kích hoạt một **công việc (job/workflow execution)** có khả năng tạo repository, cấp database, thay đổi quyền hoặc triển khai ứng dụng. Công việc đó có thể chạy bằng danh tính kỹ thuật của nền tảng, vốn có quyền hạ tầng rộng hơn người gửi yêu cầu. Vì vậy, hệ thống phải **kiểm tra quyền và chính sách trước khi tạo công việc có thể thực thi**.
+In an **Internal Developer Platform (IDP)**, a self-service request typically triggers a **job (job/workflow execution)** capable of creating repositories, provisioning databases, changing permissions, or deploying applications. That job often runs under a platform technical identity with broader infrastructure privileges than the requester. Therefore, the system must **verify permissions and policies before creating an executable job**.
 
-Trong chương **Quy trình yêu cầu**, bước kiểm tra này là điểm nối giữa **service catalog** (chủ sở hữu, phạm vi dịch vụ), **template** (cấu hình chuẩn), **self-service API** (tiếp nhận yêu cầu), **policy/guardrail** (điều kiện được phép) và hệ thống điều phối. Mục tiêu là để lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua **golden path** mà vẫn bảo đảm danh tính, chi phí, bảo mật và khả năng truy vết.
+In the **Request Workflows** chapter, this verification step bridges the **service catalog** (owners, service scope), **templates** (standard configurations), **self-service API** (request intake), **policies/guardrails** (permitted conditions), and the orchestrator. The goal is to let developers create services, provision resources, and deploy along a **golden path** while safeguarding identity, cost, security, and traceability.
 
-Bài viết làm rõ thứ tự kiểm tra, cách phân biệt request với executable job, mẫu API và chính sách, xử lý phê duyệt, lỗi cạnh tranh và những ca kiểm thử cần có. Các ví dụ là **thiết kế minh họa**, không phải cấu hình chính thức cho một công cụ IDP.
+This article clarifies the order of checks, how to separate requests from executable jobs, API and policy patterns, approval handling, race conditions, and essential test cases. Examples are **illustrative designs**, not official configurations for any specific IDP product.
 
-## 1. Vì sao cần cổng kiểm tra trước khi tạo job?
+## 1. Why Is a Pre-Job Gate Needed?
 
-Giả sử portal có nút “Cấp PostgreSQL”. Người dùng chọn `serviceId=billing-api` và môi trường `staging`. Nếu API đưa payload vào queue trước khi xác định ai có quyền gọi và cấu hình nào được phép, worker có thể:
+Suppose the portal has a "Provision PostgreSQL" button. A user selects `serviceId=billing-api` and environment `staging`. If the API enqueues the payload before verifying who is authorized to call it and which configurations are allowed, a worker could:
 
-- Cấp database cho một dịch vụ mà người gửi không sở hữu.
-- Chạy trong production dù người gửi chỉ được quyền thao tác ở dev.
-- Tạo database public khi chính sách yêu cầu private.
-- Tạo nhiều tài nguyên trùng sau khi client retry.
-- Dùng quá quota hoặc để tài nguyên không gắn owner.
+- Provision a database for a service the requester does not own.
+- Run against production even though the requester only has permissions in dev.
+- Create a public database when policy mandates private.
+- Create duplicate resources after client retries.
+- Exceed quota or leave resources without an assigned owner.
 
-Một **admission gate** quyết định liệu một yêu cầu có đủ điều kiện trở thành công việc hay chưa. Điểm kiểm tra này phải nằm ở hệ thống phía server, trên đường đi chung của portal, CLI và API.
+An **admission gate** decides whether a request qualifies to become a job. This checkpoint must reside on the server side, along the shared path of the portal, CLI, and API.
 
-**Ba đối tượng cần phân biệt:**
+**Three distinct objects to separate:**
 
-| Đối tượng | Ý nghĩa | Khi nào được tạo? |
+| Object | Meaning | When Created? |
 |---|---|---|
-| **Request record** | Nội dung yêu cầu, người gửi, trạng thái và lý do | Có thể có khi yêu cầu chờ phê duyệt |
-| **Approval record** | Bằng chứng người có thẩm quyền chấp thuận một nội dung cụ thể | Khi chính sách yêu cầu người duyệt |
-| **Executable job** | Công việc mà worker có thể nhận và gây thay đổi tài nguyên thật | Chỉ sau khi admission và mọi approval cần thiết đã hợp lệ |
+| **Request record** | Request content, requester, status, and reason | Can exist while awaiting approval |
+| **Approval record** | Evidence that an authorized person approved specific content | When policy requires an approver |
+| **Executable job** | Work that a worker can claim to mutate real resources | Only after admission and all required approvals are valid |
 
-Với `PENDING_APPROVAL`, có thể lưu request và gửi thông báo phê duyệt, nhưng **không tạo job cấp phát**. Nếu cần workflow xử lý thông báo, workflow này phải được tách khỏi quyền thay đổi hạ tầng.
+For `PENDING_APPROVAL`, the system can save the request and send approval notifications, but **must not create a provisioning job**. If a notification workflow is needed, it must be isolated from infrastructure-mutation privileges.
 
-## 2. Phân biệt các loại kiểm tra
+## 2. Distinguishing Types of Checks
 
-“Kiểm tra quyền và chính sách” không phải một phép so sánh duy nhất.
+"Checking permissions and policies" is not a single comparison.
 
-| Lớp | Câu hỏi | Nguồn dữ liệu | Tình huống minh họa |
+| Layer | Question | Data Source | Illustrative Scenario |
 |---|---|---|---|
-| **Authentication** | Ai đang gửi yêu cầu? | IdP, token/session, workload identity | Token của nhân viên hoặc pipeline còn hợp lệ |
-| **Authorization** | Người đó được làm gì trên tài nguyên nào? | IAM, RBAC/ABAC, service catalog | Có quyền tạo DB cho `billing-api` trên dev |
-| **Input validation** | Payload có đúng hợp đồng không? | Schema/version của action | `plan` thuộc `small` hoặc `medium` |
-| **Precondition** | Trạng thái hiện tại cho phép thực hiện không? | Inventory, quota, trạng thái dịch vụ | Chưa trùng tên và còn quota |
-| **Policy/guardrail** | Cấu hình có tuân thủ giới hạn tổ chức không? | Policy engine, baseline bảo mật/chi phí | Database phải private |
-| **Approval** | Trường hợp cần phán đoán đã được người có thẩm quyền duyệt chưa? | Approval service và bằng chứng | Budget owner duyệt gói lớn |
+| **Authentication** | Who is sending the request? | IdP, token/session, workload identity | Employee or pipeline token is valid |
+| **Authorization** | What can they do on which resource? | IAM, RBAC/ABAC, service catalog | Permitted to create a DB for `billing-api` in dev |
+| **Input validation** | Does the payload match the contract? | Action schema/version | `plan` is `small` or `medium` |
+| **Precondition** | Does current state permit execution? | Inventory, quota, service status | Name is not taken and quota remains |
+| **Policy/guardrail** | Does configuration comply with org boundaries? | Policy engine, security/cost baseline | Database must be private |
+| **Approval** | Have judgment-required cases been signed off by an authority? | Approval service and evidence | Budget owner approves the large plan |
 
-**Có quyền không đồng nghĩa được chọn mọi cấu hình.** Một người có quyền tạo DB trong dev vẫn có thể bị cấm tạo DB public. Ngược lại, một payload tuân thủ tất cả điều kiện bảo mật vẫn không hợp lệ nếu người gửi không có quyền với dịch vụ.
+**Having permission does not mean any configuration is allowed.** Someone permitted to create a DB in dev can still be barred from creating a public DB. Conversely, a payload satisfying every security rule is still invalid if the requester lacks permission on the service.
 
-### 2.1. Phân quyền phải có đối tượng và ngữ cảnh
+### 2.1. Authorization Must Include Target and Context
 
-Một chính sách quyền đủ chặt thường có bốn phần:
+A robust permission policy typically has four parts:
 
-- **Subject:** người hoặc workload đã xác thực, nhóm, vai trò, tenant.
-- **Action:** hành động như `database.create`, `deployment.promote`, `namespace.delete`.
-- **Resource:** service/project, môi trường, cluster hoặc tài nguyên đích.
-- **Context:** loại dữ liệu, thời điểm, mức độ quan trọng, yêu cầu hiện tại.
+- **Subject:** authenticated human or workload, group, role, tenant.
+- **Action:** actions like `database.create`, `deployment.promote`, `namespace.delete`.
+- **Resource:** target service/project, environment, cluster, or resource.
+- **Context:** data class, time, criticality, current request attributes.
 
-Ví dụ: “Thành viên được ủy quyền của `billing-api` được tạo database gói chuẩn ở `dev`, nhưng không được thay đổi quyền IAM production”. Một role toàn cục `developer` không chứng minh người dùng có quyền trên mọi service.
+For example: "Authorized members of `billing-api` may create standard-plan databases in `dev`, but may not alter production IAM permissions." A global `developer` role does not prove a user has rights over every service.
 
-**Không tin** các trường do client tự khai như `isAdmin`, `ownerTeam`, `approved`, `estimatedCost`, `quotaRemaining`. Các thuộc tính này phải lấy từ nguồn được quản trị.
+**Never trust** client-asserted fields like `isAdmin`, `ownerTeam`, `approved`, `estimatedCost`, or `quotaRemaining`. These attributes must come from governed sources.
 
-### 2.2. Chính sách cần trả quyết định rõ ràng
+### 2.2. Policies Must Return Explicit Decisions
 
-| Quyết định | Ý nghĩa | Hành động của API |
+| Decision | Meaning | API Action |
 |---|---|---|
-| `ALLOW_AUTO` | Đủ quyền, đầu vào và guardrail hợp lệ, không cần duyệt riêng | Tiếp tục kiểm tra cạnh tranh, ghi job |
-| `REQUIRE_APPROVAL` | Được phép xin duyệt nhưng chưa đủ bằng chứng để thực thi | Ghi request đang chờ, chưa tạo executable job |
-| `DENY` | Thiếu quyền hoặc vi phạm điều kiện bắt buộc | Từ chối, ghi reason code và audit thích hợp |
-| `INDETERMINATE` / lỗi đánh giá | Thiếu dữ liệu đáng tin hoặc nguồn chính sách lỗi | Không phát hành job; trả lỗi/trạng thái có thể thử lại |
+| `ALLOW_AUTO` | Permissions, inputs, and guardrails pass; no separate approval needed | Proceed to concurrency checks and write job |
+| `REQUIRE_APPROVAL` | Eligible to request approval, but lacks execution evidence yet | Save pending request; do not create executable job |
+| `DENY` | Missing permissions or violates mandatory conditions | Reject, record reason code and proper audit |
+| `INDETERMINATE` / eval error | Missing trusted data or policy source unavailable | Do not issue job; return retryable error/status |
 
-Quy tắc ưu tiên là **`DENY` thắng `REQUIRE_APPROVAL`, và chỉ `ALLOW_AUTO` mới đi thẳng đến cấp phép job**. Không dùng phê duyệt như một cách bỏ qua hard guardrail. Ngoại lệ bảo mật, nếu được tổ chức cho phép, phải có quy trình riêng, phạm vi và thời hạn riêng.
+The precedence rule is **`DENY` overrides `REQUIRE_APPROVAL`, and only `ALLOW_AUTO` proceeds directly to job issuance**. Never use approvals as a way to bypass hard guardrails. Security exceptions, if allowed by the organization, must follow a separate process with explicit scope and expiration.
 
-## 3. Trình tự xử lý tại cổng tiếp nhận
+## 3. Processing Sequence at the Admission Gate
 
 ~~~mermaid
 flowchart TD
-    A["Portal / CLI / API: gửi request"] --> B["Xác thực danh tính"]
-    B -->|Không hợp lệ| E1["401: từ chối"]
-    B -->|Hợp lệ| C["Chuẩn hóa payload và kiểm tra schema"]
-    C -->|Sai input| E2["400 / 422: lỗi đầu vào"]
-    C -->|Hợp lệ| D["Lấy ownership, IAM, quota, policy từ nguồn tin cậy"]
-    D -->|Nguồn lỗi| E3["503: chưa thể quyết định"]
-    D -->|Đủ dữ liệu| F["Authorize action + resource + context"]
-    F -->|Thiếu quyền| E4["403: từ chối"]
-    F -->|Có quyền| G["Đánh giá hard guardrail và điều kiện phê duyệt"]
-    G -->|DENY| E5["403 / 422: từ chối theo chính sách"]
-    G -->|REQUIRE_APPROVAL| H["Lưu request PENDING_APPROVAL"]
-    H --> I["Chờ duyệt và kiểm tra lại"]
-    I -->|Không còn hợp lệ| E6["Từ chối, hết hạn hoặc yêu cầu duyệt lại"]
-    I -->|Đủ điều kiện| J["Admission cấp phép thực thi"]
+    A["Portal / CLI / API: submit request"] --> B["Authenticate identity"]
+    B -->|Invalid| E1["401: reject"]
+    B -->|Valid| C["Normalize payload and validate schema"]
+    C -->|Bad input| E2["400 / 422: input error"]
+    C -->|Valid| D["Load ownership, IAM, quota, policy from trusted sources"]
+    D -->|Source error| E3["503: unable to decide"]
+    D -->|Data complete| F["Authorize action + resource + context"]
+    F -->|Unauthorized| E4["403: reject"]
+    F -->|Authorized| G["Evaluate hard guardrails and approval rules"]
+    G -->|DENY| E5["403 / 422: policy denial"]
+    G -->|REQUIRE_APPROVAL| H["Save request PENDING_APPROVAL"]
+    H --> I["Await approval and re-evaluate"]
+    I -->|No longer valid| E6["Reject, expire, or require re-approval"]
+    I -->|Conditions met| J["Admission grants execution"]
     G -->|ALLOW_AUTO| J
     J --> K["Idempotency, quota reservation, uniqueness"]
-    K -->|Không đạt| E7["409 / 429 hoặc lỗi phù hợp"]
-    K -->|Đạt| L["Ghi job bền vững + outbox event"]
-    L --> M["Worker chạy template"]
-    M --> N["Xác minh postconditions, cập nhật catalog/audit"]
+    K -->|Unmet| E7["409 / 429 or appropriate error"]
+    K -->|Passed| L["Persist durable job + outbox event"]
+    L --> M["Worker runs template"]
+    M --> N["Verify postconditions, update catalog/audit"]
 ~~~
 
-Thứ tự cụ thể có thể tối ưu theo hệ thống, nhưng invariant quan trọng là: **không được tạo executable job hay phát message khiến worker cấp phát trước khi yêu cầu được chấp thuận đầy đủ**. Form frontend có thể chạy preflight để báo sớm, nhưng backend vẫn phải kiểm tra lại toàn bộ vì CLI và request trực tiếp có thể bỏ qua form.
+The exact order may be tuned per system, but the key invariant is: **never create an executable job or emit a message causing a worker to provision before the request is fully authorized**. Frontend forms may run preflight checks for early feedback, but the backend must re-run all checks since CLIs and direct requests can bypass forms.
 
-### 3.1. Bước 1 — Xác thực người hoặc workload gọi
+### 3.1. Step 1 — Authenticate the Calling User or Workload
 
-Máy chủ xác minh token/session, issuer, audience, thời hạn, tenant và phạm vi cần thiết. Với CI/CD, cần xác định workload tương ứng repository/service nào và được triển khai đến môi trường nào. Không cho mọi tài khoản tự động hóa dùng quyền quản trị mặc định.
+The server validates the token/session, issuer, audience, expiration, tenant, and required scopes. For CI/CD, identify which repository/service the workload corresponds to and which environments it may deploy to. Never give every automation account broad admin rights by default.
 
-Nếu không xác thực được, trả lỗi phù hợp và không tạo job. Ghi dấu vết an ninh ở mức thích hợp nhưng không lưu access token vào log.
+If authentication fails, return an appropriate error without creating a job. Log security events appropriately without writing access tokens to logs.
 
-### 3.2. Bước 2 — Chuẩn hóa đầu vào
+### 3.2. Step 2 — Normalize Inputs
 
-Một hợp đồng action có phiên bản nên mô tả:
+A versioned action contract should specify:
 
-| Trường | Ràng buộc minh họa | Mục đích |
+| Field | Illustrative Constraint | Purpose |
 |---|---|---|
-| `serviceId` | Bắt buộc, ID tồn tại trong catalog và thuộc phạm vi được phép | Xác định đối tượng |
-| `environment` | Thuộc danh sách môi trường hỗ trợ cho action | Tránh nhầm cluster |
-| `resourceName` | Định dạng hợp lệ, duy nhất trong phạm vi | Tránh trùng tên |
-| `plan` | `small` hoặc `medium`, mặc định an toàn | Chuẩn hóa cấu hình |
-| `networkMode` | `private` theo baseline | Hạn chế bề mặt tấn công |
-| `retentionDays` | Số nguyên trong giới hạn cho phép | Dọn dẹp tài nguyên |
-| `idempotencyKey` | Định dạng/độ dài hợp lệ, có phạm vi lưu khóa | Chống tạo trùng khi retry |
+| `serviceId` | Required; ID exists in catalog and within allowed scope | Identifies the target |
+| `environment` | Member of supported environments for the action | Prevents targeting the wrong cluster |
+| `resourceName` | Valid format, unique within scope | Prevents naming collisions |
+| `plan` | `small` or `medium`, safe default | Standardizes configuration |
+| `networkMode` | `private` per baseline | Limits attack surface |
+| `retentionDays` | Integer within permitted bounds | Resource cleanup |
+| `idempotencyKey` | Valid format/length, scoped key storage | Prevents duplicates on retry |
 
-Validation kiểm tra kiểu, thiếu trường, tập giá trị, ràng buộc liên trường và phiên bản schema. Nhưng giá trị đúng cú pháp như `environment=production` có thể vẫn bị **authorization hoặc policy** từ chối với một action chỉ cho `dev/staging`.
+Validation checks types, missing fields, allowed values, cross-field rules, and schema version. However, a syntactically valid value like `environment=production` can still be rejected by **authorization or policy** on an action restricted to `dev/staging`.
 
-### 3.3. Bước 3 — Nạp ngữ cảnh đáng tin
+### 3.3. Step 3 — Load Trusted Context
 
-- **Service catalog:** service có tồn tại, còn hoạt động, owner/team, độ quan trọng, môi trường hỗ trợ.
-- **IAM/IdP:** nhóm và quyền thực tế của actor đối với resource đã chọn.
-- **Policy engine:** version, hard guardrail, ngưỡng phê duyệt.
-- **Quota/budget:** hạn mức, lượng sử dụng, reservation, dự toán chi phí có nguồn đáng tin.
-- **Template registry:** golden path và các phiên bản đã được duyệt.
+- **Service catalog:** whether the service exists, is active, owner/team, criticality, supported environments.
+- **IAM/IdP:** actual groups and permissions of the actor on the chosen resource.
+- **Policy engine:** version, hard guardrails, approval thresholds.
+- **Quota/budget:** limits, current usage, reservations, cost estimates from a trusted source.
+- **Template registry:** golden paths and approved versions.
 
-Nếu một nguồn dữ liệu thiết yếu không khả dụng, **không mặc định thành được phép**. Hệ thống cần phân biệt lỗi tạm thời `POLICY_UNAVAILABLE` với lỗi xác định `NOT_AUTHORIZED`. Cache quyền/policy phải có giới hạn độ mới, cơ chế vô hiệu hóa hoặc kiểm tra lại khi quyền bị thu hồi.
+If an essential data source is unavailable, **do not default to allow**. Distinguish transient `POLICY_UNAVAILABLE` errors from deterministic `NOT_AUTHORIZED` denials. Permission/policy caches must have freshness limits, invalidation mechanisms, or re-checks when permissions are revoked.
 
-### 3.4. Bước 4 — Phân quyền theo action, service và môi trường
+### 3.4. Step 4 — Authorize by Action, Service, and Environment
 
-Một truy vấn quyền minh họa:
+An illustrative permission query:
 
 ~~~text
 canPerform(
@@ -144,31 +144,31 @@ canPerform(
 )
 ~~~
 
-Máy chủ lấy `verifiedTenant` từ danh tính đáng tin; không dùng `tenantId` trong request làm bằng chứng rằng actor thuộc tenant đó. Tương tự, `serviceId` là **đối tượng cần xét quyền**, không phải chứng cứ có quyền.
+The server takes `verifiedTenant` from the trusted identity; it does not use a `tenantId` in the request as proof the actor belongs to that tenant. Likewise, `serviceId` is the **target being evaluated**, not proof of permission.
 
-Khi actor không có quyền, không nên trả toàn bộ thông tin nhạy cảm về resource. Tùy chính sách bảo mật, hệ thống có thể che giấu sự tồn tại của service. Audit nội bộ vẫn phải ghi được lý do thật và có quyền truy cập phù hợp.
+When the actor lacks permission, avoid returning full sensitive details about the resource. Depending on security policy, the system may mask the service's existence. Internal audits must still record the true reason with appropriate access controls.
 
-### 3.5. Bước 5 — Đánh giá chính sách và tiền điều kiện
+### 3.5. Step 5 — Evaluate Policies and Preconditions
 
-Ví dụ với hành động tạo PostgreSQL:
+Example for provisioning PostgreSQL:
 
-| Kiểm tra | Kết quả minh họa |
+| Check | Illustrative Result |
 |---|---|
-| Owner hợp lệ, `dev/small`, private, quota đủ | `ALLOW_AUTO` |
-| Owner hợp lệ, `staging/medium`, vượt ngưỡng chi phí tự động nhưng được phép xin duyệt | `REQUIRE_APPROVAL` |
-| Cấu hình database public bị policy cấm | `DENY` |
-| Người gửi không được quản lý service | `DENY` |
-| Production chưa được hỗ trợ trong action này | `DENY` và gợi ý golden path production |
-| Policy service không phản hồi | `INDETERMINATE`, dừng phát hành job |
+| Valid owner, `dev/small`, private, quota sufficient | `ALLOW_AUTO` |
+| Valid owner, `staging/medium`, exceeds auto-cost threshold but eligible for approval | `REQUIRE_APPROVAL` |
+| Public database config forbidden by policy | `DENY` |
+| Requester does not manage the service | `DENY` |
+| Production not yet supported by this action | `DENY` and suggest production golden path |
+| Policy service unresponsive | `INDETERMINATE`, halt job issuance |
 
-Dùng ngưỡng phê duyệt chỉ cho loại rủi ro đã được phép xét duyệt, chẳng hạn chi phí hoặc thay đổi được quy trình chấp nhận. Điều kiện không thể ngoại lệ bằng approval phải được chặn.
+Use approval thresholds only for risk types eligible for review, such as cost or process-approved changes. Conditions that cannot be waived via approval must be blocked outright.
 
-## 4. Khai báo chính sách kiểm tra trước khi tạo job
+## 4. Declaring Pre-Job Policies
 
-Một bản đặc tả khái niệm có thể được mô tả như sau.
+A conceptual specification can be described as follows.
 
 ~~~yaml
-# Ví dụ mang tính giải thích, không phải schema thực thi của công cụ cụ thể.
+# Explanatory example, not an executable schema for a specific tool.
 action:
   id: database.postgresql.provision
   version: 1
@@ -227,13 +227,13 @@ audit:
     - jobId
 ~~~
 
-Các giá trị `caller.canManage` và `quotaAvailable` là **biến khái niệm**. Trong triển khai thật, phải ánh xạ chúng tới dữ liệu IAM, catalog và quota đáng tin. Không cho client cung cấp trực tiếp những giá trị đó hoặc tự xác nhận `approved=true`.
+Values like `caller.canManage` and `quotaAvailable` are **conceptual variables**. In real implementations, map them to trusted IAM, catalog, and quota data. Never let clients supply those values directly or self-assert `approved=true`.
 
-## 5. Khi nào tạo request, khi nào tạo executable job?
+## 5. When to Create a Request vs. When to Create an Executable Job?
 
-Nhiều API hoạt động bất đồng bộ, nên **nhận yêu cầu** và **tạo tài nguyên** là hai mốc khác nhau.
+Many APIs operate asynchronously, making **accepting a request** and **creating a resource** two separate milestones.
 
-### 5.1. Yêu cầu được phép tự động
+### 5.1. Auto-Allowed Request
 
 ~~~http
 POST /v1/actions/database.postgresql.provision/requests
@@ -250,7 +250,7 @@ Content-Type: application/json
 }
 ~~~
 
-Sau khi API đã xác thực, phân quyền, đánh giá policy, giữ quota theo quy tắc và ghi job bền vững, có thể phản hồi:
+After the API authenticates, authorizes, evaluates policy, reserves quota per rules, and durably writes the job, it can respond:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -268,11 +268,11 @@ Content-Type: application/json
 }
 ~~~
 
-`202 Accepted` xác nhận đã tiếp nhận để xử lý, **không bảo đảm PostgreSQL đã sẵn sàng**. Chỉ chuyển `SUCCEEDED` khi postconditions đã đạt: database sẵn sàng, owner và network policy đúng, catalog đã cập nhật và tham chiếu credential an toàn.
+`202 Accepted` confirms intake for processing, **not that PostgreSQL is ready**. Only transition to `SUCCEEDED` once postconditions pass: database ready, owner and network policy correct, catalog updated, and credential references secured.
 
-### 5.2. Yêu cầu cần phê duyệt
+### 5.2. Request Requiring Approval
 
-Với `staging/medium`, có thể trả:
+For `staging/medium`, it may return:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -291,9 +291,9 @@ Content-Type: application/json
 }
 ~~~
 
-Yêu cầu được lưu nhưng **chưa có executable job**. Sau khi nhận approval, hệ thống phải đối chiếu người duyệt, request digest, phạm vi, thời hạn, policy và điều kiện còn hiệu lực trước khi tạo job. Nếu quyền người gửi bị rút trong thời gian chờ, approval trước đó không được dùng để vượt qua việc mất quyền.
+The request is saved, **with no executable job yet**. After receiving approval, the system must verify the approver, request digest, scope, expiration, policy, and current conditions before creating the job. If the requester's permissions are revoked while waiting, a prior approval must not bypass the loss of permissions.
 
-### 5.3. Yêu cầu bị từ chối
+### 5.3. Rejected Request
 
 ~~~http
 HTTP/1.1 403 Forbidden
@@ -302,89 +302,89 @@ Content-Type: application/json
 {
   "error": {
     "code": "NETWORK_MODE_FORBIDDEN",
-    "message": "Hành động này chỉ cho phép kết nối database private.",
+    "message": "This action only permits private database connections.",
     "correlationId": "corr_8192"
   }
 }
 ~~~
 
-Nếu `public` đã bị loại ngay ở tầng schema, API có thể trả `422` thay vì `403`. Mã HTTP là lựa chọn thiết kế cần nhất quán; điều kiện cốt lõi là **không phát sinh job cấp phát** khi yêu cầu bị từ chối.
+If `public` is already rejected at the schema layer, the API can return `422` instead of `403`. HTTP status codes are a design choice requiring consistency; the core rule is **never emitting a provisioning job** when a request is rejected.
 
-| Tình huống | HTTP minh họa | Tạo executable job? |
+| Scenario | Illustrative HTTP | Executable Job Created? |
 |---|---|---|
-| Không xác thực được | `401 Unauthorized` | Không |
-| Không có quyền đối với service | `403 Forbidden` | Không |
-| Input sai schema | `400 Bad Request` hoặc `422 Unprocessable Content` | Không |
-| Vi phạm policy | `403` hoặc `422` theo hợp đồng | Không |
-| Cùng idempotency key nhưng payload khác | `409 Conflict` | Không tạo job mới |
-| Vượt rate limit | `429 Too Many Requests` | Không |
-| Policy/IAM phụ thuộc lỗi tạm thời | `503 Service Unavailable` | Không |
-| Đủ điều kiện, còn chờ phê duyệt | `202 Accepted` và `PENDING_APPROVAL` | Không |
-| Đủ điều kiện chạy, job lưu thành công | `202 Accepted` và `QUEUED` | Có |
+| Unauthenticated | `401 Unauthorized` | No |
+| Lacks permission for service | `403 Forbidden` | No |
+| Input fails schema | `400 Bad Request` or `422 Unprocessable Content` | No |
+| Policy violation | `403` or `422` per contract | No |
+| Same idempotency key, different payload | `409 Conflict` | No new job created |
+| Exceeds rate limit | `429 Too Many Requests` | No |
+| Policy/IAM dependency transient error | `503 Service Unavailable` | No |
+| Eligible, awaiting approval | `202 Accepted` and `PENDING_APPROVAL` | No |
+| Eligible to run, job persisted | `202 Accepted` and `QUEUED` | Yes |
 
-Không nên báo `403` khi policy engine tạm thời không khả dụng, vì người dùng sẽ hiểu nhầm thành thiếu quyền.
+Do not return `403` when the policy engine is temporarily unavailable, as users will mistake it for missing permissions.
 
-## 6. Chống race condition giữa kiểm tra và cấp phát
+## 6. Preventing Race Conditions Between Checks and Provisioning
 
-Một nguy cơ lớn là **time-of-check to time-of-use (TOCTOU)**: người dùng có quyền tại lúc gửi request, nhưng bị thu hồi trước khi worker thực thi; hoặc quota còn đủ tại lúc đọc nhưng đã được request khác sử dụng.
+A major risk is **time-of-check to time-of-use (TOCTOU)**: a user holds permissions at request submission, which are revoked before the worker executes; or quota was sufficient when read, but consumed by another request.
 
-| Điểm kiểm tra | Nhiệm vụ | Giới hạn |
+| Checkpoint | Responsibility | Limitation |
 |---|---|---|
-| **Preflight** trước khi gửi | Giúp form báo lỗi/ảnh hưởng sớm | Không phải phê chuẩn cuối |
-| **Admission** trước khi tạo job | Quyết định quyền, policy, quota, approval, idempotency | Cần đồng bộ với bước ghi job |
-| **Execution boundary** trước tác động nhạy cảm | Xem lại các điều kiện động và hiệu lực admission | Cần tránh worker thực thi bằng quyền không còn hợp lệ |
+| **Preflight** before submission | Helps forms show errors/impacts early | Not final authorization |
+| **Admission** before creating job | Decides permissions, policy, quota, approval, idempotency | Must synchronize with job persistence |
+| **Execution boundary** before sensitive side effects | Re-checks dynamic conditions and admission validity | Prevents workers from acting under stale permissions |
 
-Chỉ “kiểm tra lại hai lần” không thể bảo đảm quota không vượt nếu hai request chạy đồng thời. Với tài nguyên dùng chung, cần **reservation, unique constraint, lock hoặc cập nhật nguyên tử** tại nguồn sở hữu trạng thái.
+Merely "checking twice" cannot guarantee quota isn't exceeded when two requests run concurrently. For shared resources, use **reservations, unique constraints, locks, or atomic updates** at the authoritative state store.
 
-### 6.1. Idempotency: retry không tạo thêm tài nguyên
+### 6.1. Idempotency: Retries Do Not Create Extra Resources
 
-Client có thể retry vì timeout dù server đã ghi job. Một thiết kế tốt cần:
+Clients may retry due to timeouts even after the server persisted the job. A sound design must:
 
-1. Nhận `Idempotency-Key` trong phạm vi rõ ràng, ví dụ tenant + actor + action.
-2. Ràng buộc khóa với digest của payload chuẩn hóa.
-3. Nếu cùng khóa và cùng payload, trả lại cùng request/job và trạng thái hiện có.
-4. Nếu cùng khóa nhưng payload khác, trả xung đột.
-5. Dùng unique constraint hoặc giao dịch để hai request đồng thời không cùng vượt qua bước tìm khóa.
+1. Accept `Idempotency-Key` within a clear scope, e.g., tenant + actor + action.
+2. Bind the key to a digest of the normalized payload.
+3. If same key and same payload, return the existing request/job and its current state.
+4. If same key but different payload, return conflict.
+5. Use a unique constraint or transaction so two concurrent requests cannot both pass the lookup step.
 
-**Thời hạn lưu khóa** phải được công bố. Idempotency ở API chưa đủ nếu worker hoặc provider cấp phát có thể xử lý event trùng; những bước gây tác động cũng cần cơ chế chống tạo trùng.
+**Key retention duration** must be published. API-level idempotency is insufficient if workers or provisioning providers can process duplicate events; mutating steps also need duplicate protection.
 
-### 6.2. Ghi job và gửi queue an toàn
+### 6.2. Safely Persisting Jobs and Enqueueing Messages
 
-Tránh hai tình huống: đã ghi `QUEUED` nhưng chưa phát được message, hoặc đã phát message nhưng job chưa được lưu đúng.
+Avoid two failure modes: recording `QUEUED` without publishing the message, or publishing the message without persisting the job.
 
-**Transactional outbox** là một lựa chọn: cùng một giao dịch cơ sở dữ liệu lưu job record và outbox event, sau commit mới phát sự kiện. Worker có thể nhận event lặp nên phải xử lý idempotent. Nếu quota ở dịch vụ độc lập, không thể tuyên bố có giao dịch nguyên tử xuyên hệ thống chỉ nhờ outbox; cần reservation/lease và cơ chế bù trừ khi ghi job thất bại.
+**Transactional outbox** is one option: persist the job record and outbox event in the same database transaction, publishing the event only after commit. Workers may receive duplicate events and must handle them idempotently. If quota lives in an external service, an outbox alone does not provide cross-system atomicity; use leases/reservations and compensation if job persistence fails.
 
-### 6.3. Quyền và policy có thể thay đổi sau admission
+### 6.3. Permissions and Policies Can Change After Admission
 
-Với request chờ phê duyệt hoặc job chờ trong queue lâu:
+For requests awaiting approval or jobs waiting long in a queue:
 
-- Kiểm tra lại quyền của actor đối với service và môi trường.
-- Xác minh phê duyệt khớp request bất biến, không hết hạn và đúng approver.
-- Áp dụng quy tắc chuyển phiên bản policy đã được công bố.
-- Kiểm tra lại quota, trạng thái tài nguyên và giới hạn quan trọng ngay trước khi cấp phát.
-- Không cho callback duyệt đến trễ làm sống lại request đã hủy/hết hạn.
+- Re-check the actor's permissions for the service and environment.
+- Verify the approval matches the immutable request, is unexpired, and comes from the right approver.
+- Apply published policy version transition rules.
+- Re-check quota, resource state, and critical limits right before provisioning.
+- Never allow late approval callbacks to revive a cancelled or expired request.
 
-Với job đang chạy nhiều bước, cần xác định những **ranh giới nhạy cảm** phải tái kiểm tra và cách xử lý khi điều kiện thay đổi giữa chừng. Không tuyên bố có thể hoàn tác an toàn nếu tài nguyên đã được tạo một phần; phải ghi trạng thái cleanup cụ thể.
+For multi-step jobs, define **sensitive boundaries** requiring re-verification and how to handle mid-flight condition changes. Do not claim safe rollback if resources were partially created; record specific cleanup status instead.
 
-## 7. Worker phải xác minh ngữ cảnh admission
+## 7. Workers Must Verify Admission Context
 
-Admission gate hữu ích nhưng không nên là lớp phòng vệ duy nhất. Worker thường được cấp quyền thực thi trên cloud/cluster nên cần tránh trở thành **confused deputy**.
+An admission gate is valuable, but should not be the sole defense. Workers typically hold execution privileges on clouds/clusters and must avoid becoming a **confused deputy**.
 
-Một job an toàn thường mang:
+A safe job typically carries:
 
-- `requestId`, `jobId`, `actionId`, phiên bản action/template.
-- Actor, tenant, service/resource và các thông số đã chuẩn hóa.
-- `policyVersion`, kết quả admission, thời gian, mã lý do, approval reference/digest nếu có.
-- Quota reservation ID, idempotency key hoặc định danh ổn định tương đương.
-- Correlation ID cho API, worker log, trace và audit.
+- `requestId`, `jobId`, `actionId`, action/template version.
+- Actor, tenant, service/resource, and normalized parameters.
+- `policyVersion`, admission result, timestamp, reason codes, approval reference/digest if applicable.
+- Quota reservation ID, idempotency key, or equivalent stable identifier.
+- Correlation ID for API, worker logs, traces, and audit.
 
-Worker phải xác nhận job đến từ **kênh đáng tin** và có record admission hợp lệ, không tin message tùy ý do bên ngoài gửi trực tiếp. Danh tính kỹ thuật của worker nên có **quyền tối thiểu và phạm vi hẹp** theo action/môi trường. Tránh để mọi workflow sử dụng một token quản trị chung cho toàn bộ hạ tầng.
+Workers must verify the job originates from a **trusted channel** and has a valid admission record, never trusting arbitrary externally sent messages. A worker's technical identity should follow **least privilege and narrow scope** per action/environment. Avoid letting all workflows share one global admin token across all infrastructure.
 
-Nếu cần secret, worker nhận **tham chiếu** và lấy secret bằng quyền phù hợp; không ghi giá trị bí mật trong job payload, queue, log hay API response.
+If secrets are needed, the worker receives a **reference** and retrieves the secret using appropriate permissions; never place secret values in job payloads, queues, logs, or API responses.
 
-## 8. Pseudocode admission gate
+## 8. Admission Gate Pseudocode
 
-Pseudocode dưới đây mô tả trách nhiệm logic. Các hàm giao dịch, lưu request và quota reservation cần được hiện thực theo công nghệ cụ thể.
+The pseudocode below outlines logical responsibilities. Transaction handling, request storage, and quota reservations must be implemented according to the chosen technology.
 
 ~~~text
 submitRequest(httpRequest):
@@ -435,87 +435,87 @@ submitRequest(httpRequest):
     return accepted(job.request, "QUEUED")
 ~~~
 
-Để production-ready, hàm lưu request/job phải xử lý **race condition** giữa tìm khóa idempotency và chèn dữ liệu bằng unique constraint hoặc giao dịch tương ứng. Nếu reservation thành công mà ghi job thất bại, phải có cơ chế hoàn trả/bù trừ. Pseudocode cũng chưa thể hiện nhánh sau approval: tại đó cần **đánh giá lại toàn bộ điều kiện bắt buộc và bằng chứng phê duyệt** trước khi chạy tiếp.
+To be production-ready, request/job persistence must guard against **race conditions** between looking up the idempotency key and inserting the record using unique constraints or transactions. If reservation succeeds but job persistence fails, there must be a release/compensation mechanism. The pseudocode also omits the post-approval branch, where **all mandatory conditions and approval evidence must be re-evaluated** before proceeding.
 
-## 9. Trải nghiệm lập trình viên khi bị từ chối
+## 9. Developer Experience When Rejected
 
-Một IDP là **sản phẩm nội bộ**. Admission cần đủ chặt nhưng phản hồi phải giúp người dùng tự xử lý.
+An IDP is an **internal product**. Admission must be strict, yet feedback should help users resolve issues themselves.
 
-**Trước khi gửi**, form có thể gọi API preflight để hiển thị quyền, cấu hình chuẩn, hạn mức còn dùng được và lý do cần phê duyệt. Preflight nên công bố rằng kết quả có thể thay đổi khi request được gửi thật.
+**Before submission**, forms can call a preflight API to show permissions, standard configs, available quota, and approval requirements. Preflight should clarify that results may change by the time the real request is submitted.
 
-**Khi từ chối**, trả mã lỗi ổn định và hướng giải quyết phù hợp. Ví dụ:
+**When rejected**, return stable error codes and actionable guidance. For example:
 
-- `NOT_AUTHORIZED`: kiểm tra owner/quyền của dịch vụ hoặc sử dụng kênh yêu cầu quyền.
-- `QUOTA_INSUFFICIENT`: chọn gói nhỏ hơn, đợi thu hồi hoặc theo đúng quy trình xin tăng quota nếu có.
-- `NETWORK_MODE_FORBIDDEN`: chọn private endpoint theo template.
-- `POLICY_UNAVAILABLE`: có thể thử lại sau; cung cấp correlation ID để báo đội nền tảng nếu lặp lại.
+- `NOT_AUTHORIZED`: check service owner/permissions or use the access-request channel.
+- `QUOTA_INSUFFICIENT`: pick a smaller plan, wait for reclamation, or follow the quota increase process if available.
+- `NETWORK_MODE_FORBIDDEN`: select private endpoint per template.
+- `POLICY_UNAVAILABLE`: retry later; provide a correlation ID to report to the platform team if persistent.
 
-**Khi chờ duyệt**, hiển thị loại phê duyệt, vai trò người duyệt, trạng thái, thời hạn và khả năng hủy. Không đưa nội dung nhạy cảm hoặc chi tiết tài nguyên mà người xem không có quyền truy cập vào thông báo.
+**While awaiting approval**, display the approval type, approver role, status, deadline, and cancellation option. Do not include sensitive details or resource information the viewer is unauthorized to access in notifications.
 
-**Khi được phép chạy**, trả mã request và đường dẫn theo dõi; sau khi job hoàn thành, cung cấp tài nguyên trong service catalog, owner, cách sử dụng và điều kiện thu hồi.
+**When permitted to run**, return the request ID and tracking URL; after job completion, provide the resource link in the service catalog, owner, usage instructions, and reclamation conditions.
 
-## 10. Audit và đo lường chất lượng cổng kiểm tra
+## 10. Auditing and Measuring Gate Quality
 
-Cần ghi lại vì sao một công việc được phát hành hoặc bị chặn:
+Record why a job was issued or blocked:
 
-| Dữ liệu audit | Ví dụ | Tác dụng |
+| Audit Data | Example | Purpose |
 |---|---|---|
-| Danh tính và đối tượng | Actor, tenant, service, môi trường | Xác định trách nhiệm |
-| Nội dung được duyệt | Action/version, request digest, template | Biết chính xác cấu hình đã xét |
-| Chính sách | Policy version, decision, reason codes | Tái dựng quyết định |
-| Phê duyệt | Approval ID, approver, timestamp, thời hạn | Chứng minh thẩm quyền |
-| Thực thi | Job ID, reservation ID, trạng thái, postconditions | Liên kết quyết định với tác động thật |
-| Truy vết | Correlation ID, mốc thời gian | Điều tra sự cố và hỗ trợ |
+| Identity and target | Actor, tenant, service, environment | Establishes accountability |
+| Approved content | Action/version, request digest, template | Knows exact configuration evaluated |
+| Policy | Policy version, decision, reason codes | Reconstructs the decision |
+| Approval | Approval ID, approver, timestamp, expiration | Proves authority |
+| Execution | Job ID, reservation ID, state, postconditions | Links decision to real side effects |
+| Traceability | Correlation ID, timestamps | Incident investigation and support |
 
-Không log token, password, giá trị secret hay toàn bộ payload chưa lọc. Hạn chế quyền đọc audit và bảo vệ lịch sử thay đổi.
+Never log tokens, passwords, secret values, or unfiltered full payloads. Restrict audit read access and protect change history.
 
-Các chỉ số giúp đội nền tảng cải thiện golden path gồm **thời gian admission p50/p95**, tỷ lệ `ALLOW_AUTO`/`REQUIRE_APPROVAL`/`DENY`, nguyên nhân bị chặn, tỷ lệ `INDETERMINATE`, số job bị ngăn tạo trùng, số lần tranh quota, thời gian chờ phê duyệt và số sự cố do quyền/policy thay đổi sau khi queue. Đánh giá số liệu cùng phản hồi người dùng để phân biệt một guardrail cần thiết với một rào cản trải nghiệm không chủ đích.
+Metrics helping the platform team improve golden paths include **admission latency p50/p95**, `ALLOW_AUTO`/`REQUIRE_APPROVAL`/`DENY` ratios, block reasons, `INDETERMINATE` rate, prevented duplicate jobs, quota contention rate, approval wait times, and incidents caused by permission/policy changes post-enqueue. Evaluate metrics alongside user feedback to distinguish necessary guardrails from unintended UX friction.
 
-## 11. Kiểm thử những ranh giới quan trọng
+## 11. Testing Critical Boundaries
 
-Tiêu chí chấp nhận cốt lõi: **request chưa đủ điều kiện không được tạo executable job hay tác động hạ tầng**.
+Core acceptance criterion: **ineligible requests must never create an executable job or infrastructure side effect**.
 
-| Tình huống | Mong đợi | Điều cần xác minh |
+| Scenario | Expected | What to Verify |
 |---|---|---|
-| Token không hợp lệ | `401` | Không có job/outbox cấp phát |
-| Actor có role developer nhưng không có quyền với service | `403` | Không phát job, audit đúng đối tượng |
-| Owner hợp lệ, `dev/small`, đủ quota | `ALLOW_AUTO` | Có đúng một job và record admission |
-| `staging/medium` cần duyệt | `PENDING_APPROVAL` | Có request record nhưng job cấp phát chưa tồn tại |
-| Duyệt bởi người không có thẩm quyền | Bác bỏ approval | Không tạo job |
-| Approval hết hạn hoặc payload thay đổi | Từ chối/duyệt lại | Không dùng bằng chứng cũ để chạy |
-| Quyền actor bị rút trong lúc chờ | Chặn khi kiểm tra lại | Không cấp vượt quyền còn hiệu lực |
-| Cấu hình public database bị cấm | `DENY` | Không phát job kể cả có người muốn duyệt |
-| Hai request cùng tên tài nguyên | Xử lý xung đột/trùng | Không có hai tài nguyên cùng định danh |
-| Hai request tranh quota cuối cùng | Reservation nhất quán | Tổng quota cấp không vượt giới hạn |
-| Cùng idempotency key và payload | Cùng request/job | Không queue trùng |
-| Cùng key nhưng payload khác | `409` | Không tạo job khác |
-| Policy engine mất kết nối | `503` | Không mặc định `ALLOW_AUTO` |
-| Worker nhận event lặp | Thực thi idempotent | Không cấp tài nguyên trùng |
-| Job đã enqueue nhưng tài nguyên/quyền thay đổi | Recheck tại boundary nhạy cảm | Không thực hiện hành động không còn hợp lệ |
+| Invalid token | `401` | No provisioning job/outbox |
+| Actor has developer role but lacks service permissions | `403` | No job emitted, accurate target in audit |
+| Valid owner, `dev/small`, sufficient quota | `ALLOW_AUTO` | Exactly one job and admission record |
+| `staging/medium` requiring approval | `PENDING_APPROVAL` | Request record exists, no executable job yet |
+| Approved by unauthorized person | Reject approval | No job created |
+| Approval expired or payload altered | Reject / re-approve | Stale evidence not used to run |
+| Actor permissions revoked while waiting | Blocked on re-check | Does not provision beyond active permissions |
+| Forbidden public database config | `DENY` | No job emitted even if someone tries to approve |
+| Two requests with same resource name | Conflict/duplicate handled | No two resources share the same identifier |
+| Two requests competing for last quota | Consistent reservation | Total provisioned quota stays within limit |
+| Same idempotency key and payload | Same request/job | No duplicate queue entries |
+| Same key, different payload | `409` | No second job created |
+| Policy engine disconnected | `503` | Does not default to `ALLOW_AUTO` |
+| Worker receives duplicate event | Idempotent execution | No duplicate resource provisioned |
+| Enqueued job with changed resource/permissions | Re-check at sensitive boundary | Does not execute invalid actions |
 
-Khi kiểm thử tích hợp, phải xác minh trạng thái **job store, outbox/queue và tài nguyên thật**, không chỉ mã HTTP. Một API trả `403` nhưng đã lỡ phát sự kiện cấp phát vẫn là lỗi bảo mật và vận hành.
+In integration tests, verify the state of the **job store, outbox/queue, and actual resources**, not just HTTP status codes. An API returning `403` while accidentally publishing a provisioning event is still a security and operational bug.
 
-## 12. Áp dụng cho các thao tác khác của IDP
+## 12. Applying to Other IDP Operations
 
-Cùng cơ chế admission phục vụ nhiều golden path, nhưng từng hành động cần bộ điều kiện phù hợp:
+The same admission mechanism serves multiple golden paths, though each action needs appropriate conditions:
 
-- **Tạo service từ template:** phân quyền tạo repository/namespace, kiểm tra tên, chủ sở hữu, template và cấu hình mặc định.
-- **Cấp namespace:** phân quyền service/project, quota CPU/RAM, giới hạn network và TTL.
-- **Tạo preview environment:** quyền repository/PR, dữ liệu thử nghiệm, secret không thuộc production, tự thu hồi đúng hạn.
-- **Triển khai ứng dụng:** quyền trên dịch vụ và môi trường, artifact tin cậy, chính sách release, điều kiện rollback/phê duyệt.
-- **Cấp quyền hoặc secret:** đúng owner, nguyên tắc quyền tối thiểu, phân loại dữ liệu, thời hạn và audit chi tiết.
+- **Create service from template:** repository/namespace creation rights, name checks, owner, template, and default settings.
+- **Provision namespace:** service/project rights, CPU/RAM quota, network limits, and TTL.
+- **Create preview environment:** repository/PR rights, test data, non-production secrets, timely auto-reclamation.
+- **Deploy application:** service and environment permissions, trusted artifacts, release policy, rollback/approval rules.
+- **Grant permissions or secrets:** right owner, least privilege, data classification, duration, and detailed audit.
 
-Service catalog cung cấp thông tin ownership; template và action schema giảm sai số; policy engine quyết định; workflow engine thực thi; audit và telemetry đo hiệu quả của nền tảng.
+The service catalog provides ownership; templates and action schemas reduce errors; the policy engine decides; the workflow engine executes; and audit and telemetry measure platform effectiveness.
 
-### Bài tập áp dụng
+### Applied Exercise
 
-Hãy thiết kế admission cho hành động **“Tạo namespace preview”** với các điều kiện: actor thuộc nhóm sở hữu service, quota còn ít nhất 2 vCPU và 4 GiB RAM, TTL tối đa 7 ngày, chỉ dùng network private.
+Design admission for **"Create preview namespace"** with the conditions: actor belongs to the service's owning team, quota has at least 2 vCPU and 4 GiB RAM available, max TTL is 7 days, private network only.
 
-1. Owner hợp lệ, private, TTL 2 ngày, quota đủ: **`ALLOW_AUTO`**.
-2. Owner hợp lệ nhưng muốn namespace public khi chính sách cấm: **`DENY`**.
-3. Người không có quyền với service gửi payload hợp lệ: **`DENY`**.
-4. Owner hợp lệ, các thông số đúng nhưng quota/policy service tạm thời không phản hồi: **dừng phát hành job, trả lỗi chưa thể xác định và hỗ trợ retry an toàn**.
+1. Valid owner, private, 2-day TTL, sufficient quota: **`ALLOW_AUTO`**.
+2. Valid owner requesting a public namespace when policy forbids it: **`DENY`**.
+3. User lacking service permissions submits a valid payload: **`DENY`**.
+4. Valid owner, valid inputs, but quota/policy service temporarily unresponsive: **halt job issuance, return indeterminate error, and support safe retry**.
 
-Thêm tình huống request được chấp nhận lúc 09:00 nhưng quyền actor bị thu hồi trước khi worker chạy lúc 09:10. Hãy nêu điểm kiểm tra lại, dữ liệu phải xác minh, trạng thái request nếu bị chặn và cách cleanup reservation đã giữ.
+Add a scenario where the request was accepted at 09:00, but the actor's permissions were revoked before the worker ran at 09:10. Identify the re-check point, data to verify, request state if blocked, and how to clean up the held reservation.
 
-Một IDP có self-service đáng tin cậy khi **quyền được xét theo đúng action và tài nguyên**, **chính sách dựa trên dữ liệu đáng tin**, và **chỉ công việc đã vượt admission gate mới được thực thi**. Thiết kế này cho phép lập trình viên dùng lộ trình chuẩn với ít chờ đợi, đồng thời giữ được guardrail, minh bạch và khả năng kiểm toán của nền tảng.
+An IDP provides trustworthy self-service when **permissions are checked against the exact action and resource**, **policies rely on trusted data**, and **only jobs that pass the admission gate execute**. This design lets developers follow golden paths with minimal waiting while preserving platform guardrails, transparency, and auditability.

@@ -1,19 +1,19 @@
-# Di chuyển with_* cũ sang loop với phép biến đổi dữ liệu phù hợp
+# Migrating Legacy `with_*` Loops to `loop` with Proper Data Transformations
 
-Trong những playbook Ansible viết từ lâu, bạn thường gặp các cú pháp `with_items`, `with_dict`, `with_nested`, `with_together`, `with_subelements` hoặc `with_fileglob`. Các cú pháp này thuộc họ **vòng lặp `with_*`**, gắn với những lookup plugin tương ứng. Ở cách viết playbook hiện đại, **`loop`** cùng các bộ lọc Jinja2 và hàm `query()` thường dễ đọc, dễ tái sử dụng và thể hiện cấu trúc dữ liệu rõ ràng hơn.
+In older Ansible playbooks, you frequently encounter syntax such as `with_items`, `with_dict`, `with_nested`, `with_together`, `with_subelements`, or `with_fileglob`. These belong to the **`with_*` loop** family, each tied to a corresponding lookup plugin. In modern playbooks, **`loop`** combined with Jinja2 filters and `query()` is clearer, easier to reuse, and makes data structures explicit.
 
-Tuy nhiên, việc di chuyển **không đơn giản là thay chữ `with_items` thành `loop`**. Một số vòng lặp cũ *tự làm phẳng danh sách*, *tạo tích Descartes*, *ghép các danh sách theo vị trí*, *tạo cặp cha–con* hoặc *đọc tệp ở control node*. Nếu bỏ qua phép biến đổi tương ứng, playbook có thể vẫn chạy nhưng chọn sai phần tử, áp dụng nhầm host hoặc tạo ra cấu hình khác trước.
+However, migrating is **not simply replacing `with_items` with `loop`**. Several legacy loops *automatically flatten lists*, *compute Cartesian products*, *pair lists by index*, *build parent–child pairs*, or *read files on the control node*. Skipping the matching transformation can leave the playbook running without errors while selecting wrong items, targeting the wrong hosts, or generating different configurations.
 
-Bài học thuộc chương **Điều kiện và vòng lặp** của module tự động hóa cấu hình hạ tầng bằng Ansible. Nội dung kết hợp inventory, playbook, module FQCN, biến và Jinja2 để giúp bạn chuyển đổi có kiểm chứng; các ví dụ minh họa bằng `ansible.builtin.debug` trước khi áp dụng cho những module thay đổi cấu hình, roles và hệ thống nhiều máy.
+This lesson belongs to the **Conditionals and Loops** chapter of the Ansible infrastructure configuration automation module. It integrates inventory, playbooks, module FQCNs, variables, and Jinja2 to guide verifiable migrations; examples use `ansible.builtin.debug` before applying changes to state-changing modules, roles, and multi-host environments.
 
-**Mục tiêu:** Nhận diện hành vi của từng `with_*` phổ biến, chọn đúng `loop` + `flatten`/`dict2items`/`product`/`subelements`/`zip`/`query`, bảo toàn cấu trúc `item`, xử lý `when`/`register`/`loop_control` và xây dựng kế hoạch chuyển đổi an toàn.
+**Objectives:** Identify the exact behavior of common `with_*` constructs, choose the right `loop` + `flatten`/`dict2items`/`product`/`subelements`/`zip`/`query` pattern, preserve `item` structure, handle `when`/`register`/`loop_control`, and establish a safe migration plan.
 
-## 1. Nguyên tắc cốt lõi: chuyển cả dữ liệu, không chỉ chuyển cú pháp
+## 1. Core Principle: Migrate the Data Transformation, Not Just the Keyword
 
-Với một task cũ:
+For an old task:
 
 ```yaml
-- name: In tung phan tu theo cach cu
+- name: Print each item using legacy syntax
   ansible.builtin.debug:
     msg: "{{ item }}"
   with_items:
@@ -21,10 +21,10 @@ Với một task cũ:
     - beta
 ```
 
-Bạn có thể viết:
+You can write:
 
 ```yaml
-- name: In tung phan tu bang loop
+- name: Print each item using loop
   ansible.builtin.debug:
     msg: "{{ item }}"
   loop:
@@ -32,49 +32,49 @@ Bạn có thể viết:
     - beta
 ```
 
-Trong ví dụ đơn giản, kết quả hai cách gần như tương đương: `item` lần lượt là `alpha` và `beta`. Nhưng nếu dữ liệu là **danh sách lồng nhau** hoặc cặp dữ liệu phức tạp, biểu thức sau `loop` phải tạo ra **đúng dãy phần tử** mà vòng lặp cũ đã cung cấp.
+In this simple case, both produce virtually identical outcomes: `item` is `alpha`, then `beta`. But when the data is a **nested list** or complex pairs, the expression under `loop` must emit the **exact sequence of elements** the legacy loop produced.
 
-Hãy xem việc migration theo bốn bước:
+Treat migration as a four-step workflow:
 
 ```text
-Cú pháp with_* cũ
+Legacy with_* syntax
          |
          v
-Xác định lookup/biến đổi ngầm và kiểu từng item
+Identify implicit lookup/transform and each item's type
          |
          v
-Tạo danh sách tương đương bằng Jinja2 hoặc query()
+Produce equivalent list with Jinja2 or query()
          |
          v
-Dùng loop + kiểm tra when, item, register, loop_control
+Use loop + verify when, item, register, loop_control
          |
          v
-So sánh số lần chạy và kết quả theo từng host trước khi áp dụng
+Compare execution count and per-host results before applying
 ```
 
-**Bảng định hướng nhanh:**
+**Quick Migration Reference:**
 
-| Cú pháp cũ | Cách thay thế thường dùng | Điểm phải kiểm tra |
+| Legacy Syntax | Common Replacement | Key Checkpoints |
 | --- | --- | --- |
-| `with_list` | `loop: "{{ my_list }}"` | Đầu vào thực sự là list |
-| `with_items` | `loop: "{{ my_items \| flatten(levels=1) }}"` | Giữ hành vi làm phẳng **một cấp** |
-| `with_flattened` | `loop: "{{ nested \| flatten }}"` | Có cần làm phẳng tất cả cấp không? |
-| `with_dict` | `loop: "{{ my_dict \| dict2items }}"` | `item.key`, `item.value` và thứ tự |
-| `with_nested`, `with_cartesian` | `loop: "{{ a \| product(b) \| list }}"` | Số lượng/tổ hợp và `item.0`, `item.1` |
-| `with_subelements` | `loop: "{{ parents \| subelements('children') }}"` | Các cặp cha–con và dữ liệu thiếu |
-| `with_indexed_items` | `loop` + `loop_control.index_var` | Vị trí phần tử, cấu trúc `item` |
-| `with_together` | `zip` hoặc `zip_longest` | Cách xử lý danh sách dài ngắn khác nhau |
-| `with_sequence` | `range(...)` hoặc `query('ansible.builtin.sequence', ...)` | Kiểu số/chuỗi và định dạng |
-| `with_fileglob` | `query('ansible.builtin.fileglob', pattern)` | File được tìm ở **control node** |
-| `with_inventory_hostnames` | `query('ansible.builtin.inventory_hostnames', pattern)` | Kết quả là tên inventory, không phải IP |
+| `with_list` | `loop: "{{ my_list }}"` | Input is genuinely a list |
+| `with_items` | `loop: "{{ my_items \| flatten(levels=1) }}"` | Preserves **one-level** flattening behavior |
+| `with_flattened` | `loop: "{{ nested \| flatten }}"` | Should all nesting levels be flattened? |
+| `with_dict` | `loop: "{{ my_dict \| dict2items }}"` | `item.key`, `item.value`, and ordering |
+| `with_nested`, `with_cartesian` | `loop: "{{ a \| product(b) \| list }}"` | Combination count and `item.0`, `item.1` |
+| `with_subelements` | `loop: "{{ parents \| subelements('children') }}"` | Parent–child pairs and missing keys |
+| `with_indexed_items` | `loop` + `loop_control.index_var` | Element index and `item` structure |
+| `with_together` | `zip` or `zip_longest` | Handling lists of unequal lengths |
+| `with_sequence` | `range(...)` or `query('ansible.builtin.sequence', ...)` | Integer vs. formatted string types |
+| `with_fileglob` | `query('ansible.builtin.fileglob', pattern)` | Files matched on **control node** |
+| `with_inventory_hostnames` | `query('ansible.builtin.inventory_hostnames', pattern)` | Returns inventory names, not IPs |
 
-Đây là **mẫu chuyển đổi**, không phải khẳng định mọi trường hợp đều đổi máy móc được. Với những lookup khác (ví dụ tìm file đầu tiên, dòng lệnh, lựa chọn ngẫu nhiên), hãy xem ý nghĩa của lookup và cân nhắc **bỏ vòng lặp** nếu tác vụ thực chất chỉ cần một giá trị.
+These are **migration patterns**, not a claim that every case can be converted mechanically. For other lookups (such as finding the first file, command output lines, or random selection), examine the lookup's intent and consider **removing the loop** if the task really only needs a single value.
 
-## 2. Điều kiện đầu vào của loop: một danh sách phần tử
+## 2. Input Requirement for `loop`: A List of Elements
 
-`loop` cần một **danh sách (list)** hoặc dữ liệu tuần tự phù hợp có thể được Ansible chuyển thành danh sách theo cơ chế của nó. Một chuỗi đơn lẻ, kể cả chuỗi chứa dấu phẩy, không được xem là danh sách phần tử đúng nghĩa.
+`loop` expects a **list** or suitable sequence that Ansible can iterate over. A plain string—even one containing commas—is not treated as a list of items.
 
-Ví dụ đúng:
+Correct example:
 
 ```yaml
 vars:
@@ -83,36 +83,36 @@ vars:
     - chronyd
 
 tasks:
-  - name: Xem tung ten dich vu
+  - name: Inspect each service name
     ansible.builtin.debug:
       msg: "{{ item }}"
     loop: "{{ service_names }}"
 ```
 
-Với `service_names: "nginx,chronyd"`, không nên mong `loop` tự tách thành hai dịch vụ. Hãy **sửa dữ liệu nguồn thành YAML list** hoặc dùng phép tách có chủ đích nếu định dạng nguồn thật sự là chuỗi phân tách.
+With `service_names: "nginx,chronyd"`, do not expect `loop` to split it into two services automatically. **Fix the source data into a YAML list** or split it intentionally if the source format truly is a delimited string.
 
-Ví dụ một biến có thể chứa nhiều phần tử do lookup trả về:
+Example where a variable holds multiple items returned by a lookup:
 
 ```yaml
-- name: Duyet cac ten host trong nhom web
+- name: Iterate hostnames in the web group
   ansible.builtin.debug:
     msg: "{{ item }}"
   loop: "{{ query('ansible.builtin.inventory_hostnames', 'web') }}"
 ```
 
-`query()` trả về danh sách, trong khi `lookup()` thường trả chuỗi theo mặc định; với lookup bạn có thể yêu cầu `wantlist=True`:
+`query()` always returns a list, whereas `lookup()` normally returns a string by default; with `lookup` you can request `wantlist=True`:
 
 ```yaml
 loop: "{{ lookup('ansible.builtin.inventory_hostnames', 'web', wantlist=True) }}"
 ```
 
-**Chú ý vị trí thực thi:** Các lookup plugin thường được đánh giá ở phía control node/Ansible Execution Environment. `loop` chạy task lần lượt trên từng phần tử **cho mỗi host đã được play chọn**. Hai cơ chế này khác nhau: lookup tạo danh sách, còn module thực thi với từng phần tử trên host thuộc play.
+**Note on execution location:** Lookup plugins are normally evaluated on the control node/Ansible Execution Environment. `loop` executes the task per item **for each host selected by the play**. These are two separate mechanisms: lookups build lists, whereas modules execute per item on target hosts in the play.
 
-## 3. with_items và with_flattened: giữ đúng mức làm phẳng
+## 3. `with_items` and `with_flattened`: Preserving the Right Flattening Depth
 
-### 3.1. with_items làm phẳng một cấp
+### 3.1. `with_items` Flattens One Level
 
-Giả sử dữ liệu:
+Suppose the data is:
 
 ```yaml
 vars:
@@ -121,42 +121,42 @@ vars:
     - [git]
 ```
 
-Cách cũ:
+Legacy style:
 
 ```yaml
-- name: In package theo with_items
+- name: Print packages using with_items
   ansible.builtin.debug:
     msg: "{{ item }}"
   with_items: "{{ package_sets }}"
 ```
 
-`with_items` có hành vi làm phẳng **một cấp** đối với danh sách lồng nhau. Dãy `item` theo ví dụ là `curl`, `jq`, `git`.
+`with_items` flattens **one level** of nested lists. In this example, the `item` sequence is `curl`, `jq`, `git`.
 
-Nếu chuyển thành:
+If you simply migrate it to:
 
 ```yaml
-- name: Loop truc tiep tren package_sets
+- name: Loop directly over package_sets
   ansible.builtin.debug:
     msg: "{{ item }}"
   loop: "{{ package_sets }}"
 ```
 
-thì `item` sẽ lần lượt là **`[curl, jq]`** và **`[git]`**, tức hai list chứ không phải ba chuỗi. Cách này có thể làm một module vốn chờ tên package đơn lẻ nhận sai kiểu dữ liệu.
+then `item` becomes **`[curl, jq]`** and **`[git]`**—two lists rather than three strings. This can pass the wrong data type to a module expecting a single package name.
 
-**Cách tương đương:**
+**Equivalent pattern:**
 
 ```yaml
-- name: In package sau khi flatten mot cap
+- name: Print packages after flattening one level
   ansible.builtin.debug:
     msg: "{{ item }}"
   loop: "{{ package_sets | flatten(levels=1) }}"
 ```
 
-Hãy kiểm tra **một cấp** thật sự là mức bạn muốn. Nếu dữ liệu có ba tầng lồng nhau, `flatten(levels=1)` chỉ loại bỏ một tầng, không làm phẳng toàn bộ.
+Confirm that **one level** is actually what you want. If data is nested three levels deep, `flatten(levels=1)` removes only one layer, not all of them.
 
-### 3.2. with_flattened làm phẳng sâu hơn
+### 3.2. `with_flattened` Flattens Deeper
 
-Ví dụ:
+Example:
 
 ```yaml
 vars:
@@ -165,53 +165,53 @@ vars:
     - [beta, [gamma, delta]]
 ```
 
-Cách cũ:
+Legacy style:
 
 ```yaml
-- name: In tung phan tu tu with_flattened
+- name: Print each item from with_flattened
   ansible.builtin.debug:
     msg: "{{ item }}"
   with_flattened: "{{ deep_items }}"
 ```
 
-Mẫu chuyển đổi:
+Migration pattern:
 
 ```yaml
-- name: In tung phan tu sau khi flatten day du
+- name: Print each item after full flatten
   ansible.builtin.debug:
     msg: "{{ item }}"
   loop: "{{ deep_items | flatten }}"
 ```
 
-Phép `flatten` không giới hạn cấp trong ví dụ sẽ tạo một dãy phẳng `alpha`, `beta`, `gamma`, `delta`.
+An unbounded `flatten` produces the flat sequence `alpha`, `beta`, `gamma`, `delta`.
 
-**Không chọn `flatten` chỉ vì task bị lỗi kiểu list.** Có những tác vụ cần giữ nguyên list lồng nhau (ví dụ list nhiều tập rule, nhiều cụm server). Hãy xác định chính xác dữ liệu mà module mong đợi.
+**Do not reach for `flatten` just because a task fails with a list type error.** Some tasks intentionally expect nested lists (e.g., lists of rule sets or server clusters). Verify the exact shape the module expects.
 
-### 3.3. with_list không tự làm phẳng kiểu with_items
+### 3.3. `with_list` Does Not Auto-Flatten Like `with_items`
 
-Với một list đã được thiết kế đúng, cách chuyển thường trực tiếp:
+For a properly structured list, migration is usually direct:
 
 ```yaml
-# Cu
-- name: Cu - with_list
+# Legacy
+- name: Legacy - with_list
   ansible.builtin.debug:
     var: item
   with_list: "{{ service_names }}"
 ```
 
 ```yaml
-# Moi
-- name: Moi - loop
+# Modern
+- name: Modern - loop
   ansible.builtin.debug:
     var: item
   loop: "{{ service_names }}"
 ```
 
-Khi thay `with_list`, không cần chèn `flatten` theo thói quen: hành vi dữ liệu mong muốn có thể là giữ nguyên từng phần tử của list.
+When replacing `with_list`, do not blindly insert `flatten`: the intended behavior may be preserving each list element intact.
 
-## 4. with_dict: chuyển dictionary thành danh sách cặp khóa–giá trị
+## 4. `with_dict`: Converting a Dictionary into Key–Value Pairs
 
-Giả sử cấu hình:
+Suppose the configuration is:
 
 ```yaml
 vars:
@@ -221,25 +221,25 @@ vars:
     admin: 9090
 ```
 
-Cú pháp cũ:
+Legacy syntax:
 
 ```yaml
-- name: Liet ke port bang with_dict
+- name: List ports using with_dict
   ansible.builtin.debug:
     msg: "{{ item.key }}={{ item.value }}"
   with_dict: "{{ app_ports }}"
 ```
 
-Mẫu mới:
+Modern pattern:
 
 ```yaml
-- name: Liet ke port bang loop
+- name: List ports using loop
   ansible.builtin.debug:
     msg: "{{ item.key }}={{ item.value }}"
   loop: "{{ app_ports | dict2items }}"
 ```
 
-Filter `dict2items` chuyển mapping thành list có dạng tương đương:
+The `dict2items` filter turns the mapping into an equivalent list:
 
 ```yaml
 - key: api
@@ -250,40 +250,40 @@ Filter `dict2items` chuyển mapping thành list có dạng tương đương:
   value: 9090
 ```
 
-Vì thế biểu thức `item.key` và `item.value` vẫn có ý nghĩa. Không thể đưa dictionary trực tiếp vào `loop` rồi kỳ vọng Ansible tự tạo các cặp như `with_dict`.
+Hence `item.key` and `item.value` continue to work. You cannot pass a dictionary directly to `loop` expecting Ansible to emit pairs as `with_dict` did.
 
-### 4.1. Đặt tên trường theo nghiệp vụ
+### 4.1. Naming Fields After Domain Concepts
 
-Bạn có thể thay `key` và `value` bằng tên rõ ràng hơn:
+You can replace `key` and `value` with clearer names:
 
 ```yaml
-- name: Xem tung cong cua ung dung
+- name: Inspect each application port
   ansible.builtin.debug:
     msg: "service={{ item.service }} port={{ item.port }}"
   loop: >-
     {{ app_ports | dict2items(key_name='service', value_name='port') }}
 ```
 
-Khi đổi tên trường, phải cập nhật tất cả các tham chiếu tới `item.key`/`item.value` trong task.
+When renaming fields, update every reference to `item.key`/`item.value` inside the task.
 
-### 4.2. Khi thứ tự là quan trọng
+### 4.2. When Order Matters
 
-Không nên dựa vào thứ tự dictionary vô tình có được trong một file YAML để quyết định thứ tự thay đổi dịch vụ. Nếu cần thực thi ổn định theo **tên khóa**, sắp xếp rõ ràng:
+Do not rely on incidental dictionary ordering in a YAML file to dictate service update order. If deterministic ordering by **key name** is needed, sort explicitly:
 
 ```yaml
-- name: Liet ke theo thu tu key
+- name: List sorted by key
   ansible.builtin.debug:
     msg: "{{ item.key }}={{ item.value }}"
   loop: "{{ app_ports | dict2items | sort(attribute='key') }}"
 ```
 
-Nếu nghiệp vụ yêu cầu thứ tự **phụ thuộc giữa các tác vụ** (ví dụ tạo user trước rồi mới tạo file), một danh sách có thứ tự hoặc nhiều task riêng thường rõ ràng hơn việc dùng dictionary và sắp xếp ngầm.
+If business rules require **execution dependencies between tasks** (e.g., create user before creating files), an ordered list or separate tasks are clearer than relying on a dictionary and implicit sorting.
 
-## 5. with_nested, with_cartesian và with_subelements
+## 5. `with_nested`, `with_cartesian`, and `with_subelements`
 
-### 5.1. with_nested tạo mọi tổ hợp
+### 5.1. `with_nested` Generates All Combinations
 
-Giả sử bạn cần tạo mọi cặp môi trường–vùng:
+Suppose you need every environment–region pair:
 
 ```yaml
 vars:
@@ -295,10 +295,10 @@ vars:
     - south
 ```
 
-Cách cũ:
+Legacy style:
 
 ```yaml
-- name: Cac cap moi truong va vung
+- name: Environment and region pairs
   ansible.builtin.debug:
     msg: "{{ item.0 }} / {{ item.1 }}"
   with_nested:
@@ -306,16 +306,16 @@ Cách cũ:
     - "{{ regions }}"
 ```
 
-Cách mới:
+Modern style:
 
 ```yaml
-- name: Cac cap bang product
+- name: Pairs via product
   ansible.builtin.debug:
     msg: "{{ item.0 }} / {{ item.1 }}"
   loop: "{{ environments | product(regions) | list }}"
 ```
 
-Kết quả là **bốn tổ hợp**, không phải hai cặp theo vị trí:
+The output has **four combinations**, not two positional pairs:
 
 ```text
 dev / north
@@ -324,19 +324,19 @@ prod / north
 prod / south
 ```
 
-Filter `product` thực hiện **tích Descartes**: mỗi phần tử của danh sách bên trái kết hợp với mỗi phần tử bên phải. `| list` làm rõ rằng `loop` nhận một list kết quả, không chỉ một iterator.
+The `product` filter computes the **Cartesian product**: every item from the left list paired with every item on the right. `| list` ensures `loop` receives a concrete list rather than just an iterator.
 
-`with_cartesian` cũng diễn đạt việc tạo các tổ hợp Cartesian; với ba danh sách, có thể dùng:
+`with_cartesian` likewise generates Cartesian combinations; for three lists, you can write:
 
 ```yaml
 loop: "{{ environments | product(regions, tiers) | list }}"
 ```
 
-Ví dụ trên giả định biến `tiers` đã được khai báo. Số tổ hợp tăng theo phép nhân số phần tử của các danh sách; hãy kiểm tra quy mô trước khi áp dụng các module có tác dụng phụ.
+This assumes `tiers` is declared. Combination count grows multiplicatively with list sizes; check scale before running state-changing modules.
 
-### 5.2. with_subelements tạo cặp cha–con
+### 5.2. `with_subelements` Builds Parent–Child Pairs
 
-Giả sử mỗi user có danh sách group riêng:
+Suppose each user has their own list of groups:
 
 ```yaml
 vars:
@@ -347,10 +347,10 @@ vars:
       groups: [operators]
 ```
 
-Cách cũ:
+Legacy style:
 
 ```yaml
-- name: Duyet user va tung group
+- name: Iterate user and each group
   ansible.builtin.debug:
     msg: "{{ item.0.name }} -> {{ item.1 }}"
   with_subelements:
@@ -358,16 +358,16 @@ Cách cũ:
     - groups
 ```
 
-Cách mới:
+Modern style:
 
 ```yaml
-- name: Duyet cap user-group
+- name: Iterate user-group pairs
   ansible.builtin.debug:
     msg: "{{ item.0.name }} -> {{ item.1 }}"
   loop: "{{ user_specs | subelements('groups') }}"
 ```
 
-Dữ liệu vòng lặp là các **cặp**: `item.0` chứa đối tượng user (cha), `item.1` chứa một group (con). Dãy trong ví dụ là:
+The loop yields **pairs**: `item.0` is the user object (parent), and `item.1` is one group (child). The sequence here is:
 
 ```text
 alice -> developers
@@ -375,26 +375,26 @@ alice -> monitoring
 bob   -> operators
 ```
 
-Nếu có đối tượng thiếu khóa `groups` và nghiệp vụ cho phép bỏ qua, có thể dùng tùy chọn được filter hỗ trợ:
+If an object may omit the `groups` key and skipping is allowed by policy, pass the supported filter option:
 
 ```yaml
 loop: "{{ user_specs | subelements('groups', skip_missing=True) }}"
 ```
 
-Đừng tự động bỏ qua mọi dữ liệu thiếu: nếu mỗi user **bắt buộc** có group, việc báo lỗi và sửa đầu vào sẽ an toàn hơn.
+Do not automatically ignore missing data everywhere: if every user **must** have groups, failing and fixing the input is safer.
 
-### 5.3. product và subelements không thay thế nhau
+### 5.3. `product` and `subelements` Are Not Interchangeable
 
-Nếu `user_specs` có hai user và danh sách group tổng toàn hệ thống là `[developers, operators]`, dùng `product` sẽ ghép **mọi** user với **mọi** group. Nhưng `subelements` chỉ tạo những cặp mà từng user đã khai báo trong dữ liệu của chính họ.
+If `user_specs` has two users and a global system list of groups is `[developers, operators]`, using `product` pairs **every** user with **every** group. By contrast, `subelements` only builds pairs explicitly listed inside each user's own data.
 
-Điểm khác này rất quan trọng với cấu hình quyền, tài khoản và access control: chuyển nhầm `with_subelements` sang `product` có thể cấp nhiều quyền hơn mong muốn.
+This distinction is critical for permissions, user accounts, and access control: accidentally replacing `with_subelements` with `product` can grant far more permissions than intended.
 
-## 6. with_indexed_items và loop_control: bảo toàn vị trí phần tử
+## 6. `with_indexed_items` and `loop_control`: Preserving Element Position
 
-`with_indexed_items` cung cấp cặp **chỉ số và giá trị**. Cách cũ thường truy cập `item.0` là chỉ số (từ 0), `item.1` là phần tử.
+`with_indexed_items` yields **index and value** pairs. Legacy code typically reads `item.0` as the 0-based index and `item.1` as the item.
 
 ```yaml
-- name: Cach cu voi with_indexed_items
+- name: Legacy style with with_indexed_items
   ansible.builtin.debug:
     msg: "index={{ item.0 }} value={{ item.1 }}"
   with_indexed_items:
@@ -402,10 +402,10 @@ Nếu `user_specs` có hai user và danh sách group tổng toàn hệ thống l
     - beta
 ```
 
-Cách mới nên dùng `loop_control.index_var`:
+Modern playbooks should use `loop_control.index_var`:
 
 ```yaml
-- name: Cach moi voi loop_control.index_var
+- name: Modern style with loop_control.index_var
   ansible.builtin.debug:
     msg: "index={{ idx }} value={{ item }}"
   loop:
@@ -415,25 +415,25 @@ Cách mới nên dùng `loop_control.index_var`:
     index_var: idx
 ```
 
-Khi chuyển đổi, cập nhật cả cách truy cập:
+During migration, update access expressions as well:
 
-| Cách cũ | Cách mới |
+| Legacy Style | Modern Style |
 | --- | --- |
 | `item.0` | `idx` |
 | `item.1` | `item` |
 | `with_indexed_items` | `loop` + `loop_control.index_var` |
 
-`idx` bắt đầu từ **0**. Nếu cần chỉ số bắt đầu từ **1**, bạn có thể dùng `idx + 1`.
+`idx` starts at **0**. If a 1-based index is needed, use `idx + 1`.
 
-Một lựa chọn khác là `loop_control.extended: true`, cho phép đọc thông tin như `ansible_loop.index` (bắt đầu từ 1), `ansible_loop.index0` (bắt đầu từ 0), `ansible_loop.first` và `ansible_loop.last`. Chỉ bật extended loop khi thực sự cần vì thông tin thêm có thể tăng chi phí bộ nhớ ở những vòng lặp lớn.
+Another option is `loop_control.extended: true`, providing `ansible_loop.index` (1-based), `ansible_loop.index0` (0-based), `ansible_loop.first`, and `ansible_loop.last`. Enable extended loops only when genuinely needed, as extra metadata increases memory usage on large loops.
 
-**Chú ý danh sách lồng nhau:** Nếu vòng lặp cũ dựa vào hành vi làm phẳng dữ liệu, phải kiểm tra và thêm `flatten(levels=1)` tương ứng **trước** khi áp dụng `index_var`; chỉ số sẽ thay đổi nếu số phần tử thay đổi.
+**Watch out for nested lists:** If the legacy loop relied on flattening behavior, verify and add the appropriate `flatten(levels=1)` **before** applying `index_var`; indices will shift if the element count changes.
 
-## 7. with_together, with_sequence và các trường hợp không giống nhau
+## 7. `with_together`, `with_sequence`, and Non-Identical Cases
 
-### 7.1. with_together: ghép theo vị trí, không phải tích Descartes
+### 7.1. `with_together`: Positional Pairing, Not Cartesian Product
 
-Giả sử:
+Suppose:
 
 ```yaml
 vars:
@@ -441,10 +441,10 @@ vars:
   server_ports: [8081, 8082]
 ```
 
-Cách cũ:
+Legacy style:
 
 ```yaml
-- name: Ghép ten va port theo vi tri
+- name: Pair names and ports by position
   ansible.builtin.debug:
     msg: "{{ item.0 }}:{{ item.1 }}"
   with_together:
@@ -452,111 +452,111 @@ Cách cũ:
     - "{{ server_ports }}"
 ```
 
-Cách mới khi **hai danh sách có cùng độ dài**:
+Modern style when **both lists have equal length**:
 
 ```yaml
-- name: Ghep danh sach theo chi so
+- name: Pair lists by index
   ansible.builtin.debug:
     msg: "{{ item.0 }}:{{ item.1 }}"
   loop: "{{ server_names | zip(server_ports) | list }}"
 ```
 
-Dữ liệu tạo ra gồm hai cặp: `web01:8081`, `web02:8082`. **Khác với `product`**, `zip` chỉ ghép phần tử theo cùng vị trí.
+Output has two pairs: `web01:8081`, `web02:8082`. **Unlike `product`**, `zip` pairs elements strictly by matching position.
 
-Nếu danh sách **khác độ dài**, `zip` thường dừng theo danh sách ngắn hơn, khiến phần tử còn lại bị bỏ. Trong khi đó, hành vi của `with_together` có thể giữ vị trí còn thiếu với giá trị đệm. Nếu cần bảo toàn tất cả vị trí, cân nhắc:
+If the lists have **unequal lengths**, `zip` stops at the shorter list, silently dropping trailing elements. Meanwhile, `with_together` preserves unmatched positions with padding. To retain every position, consider:
 
 ```yaml
 loop: "{{ server_names | zip_longest(server_ports, fillvalue='MISSING') | list }}"
 ```
 
-Nhưng đừng dùng placeholder rồi âm thầm cấu hình dịch vụ sai. Với các cặp hostname–port bắt buộc 1:1, **kiểm tra hai danh sách cùng độ dài** là cách an toàn hơn:
+However, never use a placeholder and silently misconfigure a service. For strict 1:1 hostname–port pairs, **assert equal lengths** upfront:
 
 ```yaml
-- name: Dam bao du port cho moi server
+- name: Ensure every server has a port
   ansible.builtin.assert:
     that:
       - server_names | length == server_ports | length
-    fail_msg: "Danh sach server va port phai cung do dai"
+    fail_msg: "Server and port lists must have the same length"
 ```
 
-### 7.2. with_sequence: chú ý kiểu và định dạng
+### 7.2. `with_sequence`: Mind Types and Formatting
 
-Cách cũ:
+Legacy style:
 
 ```yaml
-- name: In so thu tu
+- name: Print sequence numbers
   ansible.builtin.debug:
     msg: "index={{ item }}"
   with_sequence: start=1 end=3
 ```
 
-Cách chuyển thường dùng:
+Common replacement:
 
 ```yaml
-- name: In so bang range
+- name: Print numbers using range
   ansible.builtin.debug:
     msg: "index={{ item }}"
   loop: "{{ range(1, 4) | list }}"
 ```
 
-Jinja2 `range(1, 4)` tạo `1, 2, 3`, với **điểm cuối không bao gồm**. Các phần tử là số nguyên, trong khi lookup `sequence` có thể cung cấp các chuỗi đã định dạng. Nếu task cũ phụ thuộc chuỗi có số 0 đầu, hãy giữ định dạng bằng lookup:
+Jinja2 `range(1, 4)` yields `1, 2, 3`, with an **exclusive upper bound**. Elements are integers, whereas the `sequence` lookup can generate formatted strings. If the legacy task relies on zero-padded strings, preserve formatting via lookup:
 
 ```yaml
-- name: In ma duoc format thanh hai chu so
+- name: Print codes formatted as two digits
   ansible.builtin.debug:
     msg: "node-{{ item }}"
   loop: "{{ query('ansible.builtin.sequence', 'start=1 end=3 format=%02d') }}"
 ```
 
-Kết quả logic là `node-01`, `node-02`, `node-03`, không phải `node-1`... Chọn `range` khi cần số nguyên để tính toán; chọn `sequence` khi cần giữ cách tạo/định dạng chuỗi của lookup.
+The logical output is `node-01`, `node-02`, `node-03`, not `node-1`... Pick `range` when integers are needed for arithmetic; pick `sequence` when preserving the lookup's string generation/formatting.
 
-### 7.3. with_random_choice và lookup chỉ chọn một giá trị
+### 7.3. `with_random_choice` and Single-Value Lookups
 
-Một vòng lặp cũ với `with_random_choice` về bản chất **chọn ngẫu nhiên một phần tử**, không lặp qua toàn bộ danh sách. Nếu task chỉ cần một giá trị, có thể không cần `loop`:
+A legacy `with_random_choice` loop essentially **picks one random element**, rather than iterating over the entire list. If the task only needs one value, a `loop` is unnecessary:
 
 ```yaml
-- name: Chon mot phan tu cho lab
+- name: Pick one item for lab
   ansible.builtin.set_fact:
     chosen_color: "{{ ['red', 'blue', 'green'] | random }}"
 
-- name: In gia tri da chon
+- name: Print chosen value
   ansible.builtin.debug:
     var: chosen_color
 ```
 
-Kết quả sẽ không tất định. Tránh dùng lựa chọn ngẫu nhiên để quyết định máy production, quyền truy cập, thứ tự migration hoặc cấu hình quan trọng nếu không có yêu cầu nghiệp vụ và cơ chế kiểm soát rõ ràng.
+Outcomes are non-deterministic. Avoid random selection for production hosts, access permissions, migration ordering, or critical config unless explicitly required and controlled.
 
-## 8. Các with_* lấy dữ liệu từ lookup plugin
+## 8. `with_*` Constructs Driven by Lookup Plugins
 
-Không phải vòng lặp nào cũng bắt đầu từ YAML list có sẵn. Một số `with_*` lấy dữ liệu từ **lookup plugin**, ví dụ `fileglob`, `inventory_hostnames` hoặc `lines`.
+Not every loop starts from an in-memory YAML list. Several `with_*` constructs pull data from **lookup plugins**, such as `fileglob`, `inventory_hostnames`, or `lines`.
 
-### 8.1. with_fileglob: tìm file trên control node
+### 8.1. `with_fileglob`: Finding Files on the Control Node
 
-Cách cũ:
+Legacy style:
 
 ```yaml
-- name: In cac file config cua du an
+- name: Print project config files
   ansible.builtin.debug:
     msg: "{{ item }}"
   with_fileglob:
     - "files/*.conf"
 ```
 
-Cách mới:
+Modern style:
 
 ```yaml
-- name: In cac file config bang query
+- name: Print config files using query
   ansible.builtin.debug:
     msg: "{{ item }}"
   loop: "{{ query('ansible.builtin.fileglob', playbook_dir ~ '/files/*.conf') }}"
 ```
 
-`ansible.builtin.fileglob` tìm file **trên control node/Ansible Execution Environment**, không tìm file trên từng máy được quản lý qua SSH. Nó phù hợp để cung cấp `src` cho `ansible.builtin.copy` hoặc tìm template trong repository.
+`ansible.builtin.fileglob` searches **on the control node/Ansible Execution Environment**, not on remote managed nodes via SSH. It is useful for feeding `src` to `ansible.builtin.copy` or locating repository templates.
 
-Ví dụ sao chép nhiều file từ controller lên host:
+Example copying multiple files from controller to targets:
 
 ```yaml
-- name: Copy cac file config cua du an
+- name: Copy project config files
   ansible.builtin.copy:
     src: "{{ item }}"
     dest: "/tmp/{{ item | basename }}"
@@ -564,66 +564,66 @@ Ví dụ sao chép nhiều file từ controller lên host:
   loop: "{{ query('ansible.builtin.fileglob', playbook_dir ~ '/files/*.conf') }}"
 ```
 
-Nếu yêu cầu là liệt kê file **trên managed node**, `fileglob` không đúng công cụ. Với yêu cầu phù hợp, cân nhắc `ansible.builtin.find` (chạy trên managed node) rồi lặp qua `registered_result.files`.
+If the goal is listing files **on the managed node**, `fileglob` is the wrong tool. For that need, use `ansible.builtin.find` (which runs on the managed node) and loop over `registered_result.files`.
 
-### 8.2. with_inventory_hostnames: dùng query hoặc groups
+### 8.2. `with_inventory_hostnames`: Use `query` or `groups`
 
-Cách cũ:
+Legacy style:
 
 ```yaml
-- name: In ten host
+- name: Print hostnames
   ansible.builtin.debug:
     msg: "{{ item }}"
   with_inventory_hostnames: web
 ```
 
-Cách mới:
+Modern style:
 
 ```yaml
-- name: In ten host bang query
+- name: Print hostnames using query
   ansible.builtin.debug:
     msg: "{{ item }}"
   loop: "{{ query('ansible.builtin.inventory_hostnames', 'web') }}"
 ```
 
-Kết quả là **tên host trong inventory**, không tự động là địa chỉ IP `ansible_host`.
+The output consists of **inventory hostnames**, not automatically `ansible_host` IP addresses.
 
-Nếu bạn chỉ cần thành viên group đã biết, có thể sử dụng:
+If you only need members of a known group, you can write:
 
 ```yaml
 loop: "{{ groups['web'] | default([]) }}"
 ```
 
-Chọn một cách có ngữ nghĩa rõ ràng và tránh thao tác biến không cần thiết.
+Choose the form with the clearest semantics and avoid unnecessary variable manipulation.
 
-### 8.3. with_lines và chương trình trên controller
+### 8.3. `with_lines` and Programs on the Controller
 
-Lookup plugin `ansible.builtin.lines` có thể chạy chương trình/lệnh **trên controller** và trả các dòng cho vòng lặp. Khi chuyển `with_lines`, phải giữ ý thức về **vị trí thực thi lệnh** và rủi ro của chuỗi command, thay vì tưởng mỗi dòng được lấy bằng SSH từ managed node.
+The `ansible.builtin.lines` lookup plugin executes commands **on the controller** and feeds output lines to the loop. When migrating `with_lines`, stay mindful of **where the command runs** and command-injection risks, rather than assuming lines are fetched over SSH from managed nodes.
 
-Ví dụ chỉ minh họa cơ chế với một lệnh được kiểm soát:
+Example solely demonstrating the mechanism with a controlled command:
 
 ```yaml
-- name: Duyet cac dong do controller tao
+- name: Iterate lines generated by controller
   ansible.builtin.debug:
     msg: "{{ item }}"
   loop: "{{ query('ansible.builtin.lines', 'echo alpha; echo beta') }}"
 ```
 
-Không nối dữ liệu đầu vào không tin cậy vào chuỗi lệnh của lookup `lines` hoặc `pipe`. Nếu dữ liệu cần có trên host đích, sử dụng module thích hợp trên managed node thay vì chạy lệnh tại controller.
+Never concatenate untrusted input into command strings for `lines` or `pipe` lookups. If data resides on the target host, use an appropriate module on the managed node instead of running commands on the controller.
 
-### 8.4. Không phải lúc nào cũng cần giữ một vòng lặp
+### 8.4. You Do Not Always Need to Keep a Loop
 
-Ví dụ logic cũ có thể dùng `with_first_found` để chọn **một** file phù hợp. Thay vì ép sang `loop`, đôi khi bạn có thể dùng trực tiếp `lookup('ansible.builtin.first_found', ...)` trong tham số module và xử lý trường hợp không có file theo yêu cầu. Tương tự, `with_file` dùng để đọc nội dung một file có thể được thay bằng `lookup('ansible.builtin.file', ...)` và sử dụng ngay giá trị.
+Legacy code may use `with_first_found` to pick **one** matching file. Instead of forcing a `loop`, you can often pass `lookup('ansible.builtin.first_found', ...)` directly into a module parameter and handle missing-file cases as required. Similarly, `with_file` reading a single file's contents can be replaced with `lookup('ansible.builtin.file', ...)` used inline.
 
-**Quy tắc:** Hãy hỏi “task này thực sự cần **lặp nhiều lần**, hay chỉ cần **chọn một giá trị**?” trước khi quyết định cấu trúc mới.
+**Rule:** Ask "Does this task truly need to **loop multiple times**, or just **pick a single value**?" before choosing the new structure.
 
-## 9. Phép biến đổi Jinja2 giúp tạo danh sách chính xác
+## 9. Jinja2 Transformations for Accurate Lists
 
-Sức mạnh của `loop` là bạn có thể **chuẩn hóa dữ liệu trước**, dùng cùng một cách xử lý cho nhiều nguồn inventory, file biến và lookup.
+The strength of `loop` lies in **normalizing data upfront**, applying consistent logic across inventory sources, variable files, and lookups.
 
-### 9.1. Lọc dữ liệu trước khi lặp
+### 9.1. Filtering Data Before Looping
 
-Giả sử:
+Suppose:
 
 ```yaml
 vars:
@@ -639,19 +639,19 @@ vars:
       port: 9100
 ```
 
-Chỉ duyệt thành phần được bật:
+Iterate only over enabled components:
 
 ```yaml
-- name: In cong cac thanh phan enabled
+- name: Print ports of enabled components
   ansible.builtin.debug:
     msg: "{{ item.name }}:{{ item.port }}"
   loop: "{{ app_components | selectattr('enabled', 'equalto', true) | list }}"
 ```
 
-Nếu chỉ cần tên:
+If only names are needed:
 
 ```yaml
-- name: In ten thanh phan enabled
+- name: Print names of enabled components
   ansible.builtin.debug:
     msg: "{{ item }}"
   loop: >-
@@ -661,35 +661,35 @@ Nếu chỉ cần tên:
        | list }}
 ```
 
-Nên dùng `selectattr` để tạo rõ danh sách mong muốn khi việc lọc thuộc logic dữ liệu. Nếu điều kiện còn phụ thuộc kết quả runtime hoặc chính task đó, dùng `when` cho từng item cũng hợp lý.
+Use `selectattr` to construct the target list cleanly when filtering belongs to data logic. If conditions depend on runtime outcomes or task-specific context, per-item `when` is also reasonable.
 
-### 9.2. Làm rõ giá trị thiếu và dữ liệu rỗng
+### 9.2. Making Missing Values and Empty Data Explicit
 
-Khi dữ liệu là tùy chọn, có thể dùng:
+When data is optional, you can use:
 
 ```yaml
 loop: "{{ optional_items | default([]) }}"
 ```
 
-Nếu một biến **bắt buộc**, không nên mặc định thành list rỗng vì playbook sẽ không làm gì và có thể báo `ok` mặc dù thiếu cấu hình. Hãy kiểm tra trước:
+If a variable is **required**, do not default it to an empty list, because the playbook will do nothing and still report `ok` despite missing configuration. Validate beforehand:
 
 ```yaml
-- name: Kiem tra danh sach dau vao
+- name: Validate input list
   ansible.builtin.assert:
     that:
       - required_items is defined
       - required_items | length > 0
-    fail_msg: "required_items phai duoc khai bao va khong rong"
+    fail_msg: "required_items must be declared and non-empty"
 ```
 
-Khi dữ liệu đến từ `include_vars`, `group_vars` hoặc lookup plugin, hãy kiểm tra cả **kiểu dữ liệu** và **số phần tử** trước khi thao tác với các thành phần nhạy cảm như user, firewall hoặc quyền truy cập.
+When data originates from `include_vars`, `group_vars`, or lookup plugins, validate both **data type** and **element count** before touching sensitive resources like users, firewalls, or permissions.
 
-### 9.3. Dùng biến dẫn xuất để review dễ hơn
+### 9.3. Using Derived Variables for Easier Review
 
-Nếu phép biến đổi quá dài, có thể tính danh sách một lần bằng `ansible.builtin.set_fact`:
+If a transformation grows long, compute the list once with `ansible.builtin.set_fact`:
 
 ```yaml
-- name: Tao danh sach dich vu se xu ly
+- name: Build list of services to process
   ansible.builtin.set_fact:
     active_component_names: >-
       {{ app_components
@@ -697,19 +697,19 @@ Nếu phép biến đổi quá dài, có thể tính danh sách một lần bằ
          | map(attribute='name')
          | list }}
 
-- name: Bao cao tung dich vu
+- name: Report each service
   ansible.builtin.debug:
     msg: "{{ item }}"
   loop: "{{ active_component_names }}"
 ```
 
-Điều này đặc biệt hữu ích khi bạn cần **in danh sách dự kiến**, kiểm tra bằng `assert`, rồi mới truyền cho task quản lý trạng thái. Đừng lạm dụng `set_fact` nếu biểu thức đơn giản, vì nó tạo thêm biến runtime và có thể làm tăng sự phức tạp về độ ưu tiên biến.
+This is particularly useful when you want to **print the planned list**, validate it with `assert`, and only then pass it to state-managing tasks. Do not overuse `set_fact` for trivial expressions, as it adds runtime variables and variable-precedence complexity.
 
-## 10. Di chuyển when, register và loop_control đúng ngữ nghĩa
+## 10. Migrating `when`, `register`, and `loop_control` with Correct Semantics
 
-### 10.1. when được đánh giá cho mỗi phần tử
+### 10.1. `when` Evaluates per Item
 
-Ví dụ:
+Example:
 
 ```yaml
 vars:
@@ -720,21 +720,21 @@ vars:
       enabled: false
 
 tasks:
-  - name: Chi xu ly user enabled
+  - name: Process only enabled users
     ansible.builtin.debug:
       msg: "{{ item.name }}"
     loop: "{{ users }}"
     when: item.enabled | bool
 ```
 
-`when` được đánh giá theo **từng item**. Vì vậy `alice` được xử lý, `bob` bị bỏ qua (`skipped`); không phải cả task luôn được thực thi hoặc bị bỏ qua một lần duy nhất.
+`when` is evaluated **per item**. Thus `alice` runs and `bob` is `skipped`; the entire task does not run or skip wholesale.
 
-Trong `when:`, viết biểu thức trực tiếp, **không** bao quanh bằng `{{ ... }}`. Nếu `enabled` là tùy chọn, dùng cách kiểm tra rõ ràng như `item.enabled | default(false) | bool`. Nếu trường đó bắt buộc, hãy kiểm tra dữ liệu thay vì che lỗi bằng mặc định.
+In `when:`, write expressions directly **without** `{{ ... }}`. If `enabled` is optional, use explicit checks like `item.enabled | default(false) | bool`. If that field is mandatory, validate the data instead of hiding errors with a default.
 
-### 10.2. register trong task có loop
+### 10.2. `register` on a Looped Task
 
 ```yaml
-- name: Kiem tra tung file
+- name: Check each file
   ansible.builtin.stat:
     path: "{{ item }}"
   loop:
@@ -742,34 +742,34 @@ Trong `when:`, viết biểu thức trực tiếp, **không** bao quanh bằng `
     - /etc/hostname
   register: checked_files
 
-- name: In ket qua tung phan tu
+- name: Print per-item results
   ansible.builtin.debug:
     msg: "path={{ item.item }} exists={{ item.stat.exists | default(false) }}"
   loop: "{{ checked_files.results }}"
 ```
 
-Khi task có loop, biến `checked_files` thường có khóa **`results`** là danh sách kết quả từng item. Trong mỗi kết quả, `item.item` ở vòng lặp thứ hai là **giá trị phần tử của vòng lặp thứ nhất**, còn `item.stat` là dữ liệu module trả về.
+When a task has a loop, `checked_files` normally exposes a **`results`** key containing a list of per-item outcomes. Inside each result, `item.item` in the second loop is the **item value from the first loop**, while `item.stat` holds the module return data.
 
-Sau migration, hãy kiểm tra code đọc `registered_var.results`, đặc biệt nếu bạn thay đổi **cấu trúc `item`** (ví dụ từ `item.0`/`item.1` sang một dictionary từ `dict2items`, hoặc từ cặp chỉ số sang `index_var`). Cú pháp sau `register` không tự động được cập nhật.
+After migration, review all downstream code reading `registered_var.results`, especially if you changed **`item`'s structure** (e.g., from `item.0`/`item.1` to a `dict2items` dictionary, or from an index pair to `index_var`). Consumer expressions after `register` do not update automatically.
 
-### 10.3. Tên biến loop khi lồng include_tasks
+### 10.3. Loop Variable Names When Nesting `include_tasks`
 
-Khi một task gọi `include_tasks` trong loop, các task được include có thể có vòng lặp riêng. Nếu cả hai đều dùng biến mặc định `item`, dễ xảy ra va chạm tên.
+When a task calls `include_tasks` inside a loop, included tasks may contain their own loops. If both use the default variable `item`, name collisions occur.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```yaml
-- name: Chay nhom task cho tung service
+- name: Run task group for each service
   ansible.builtin.include_tasks: service_tasks.yml
   loop: "{{ service_names }}"
   loop_control:
     loop_var: service_item
 ```
 
-Bên trong `service_tasks.yml`, bạn có thể dùng `service_item` cho phần tử vòng ngoài và đặt `loop_var` khác cho vòng trong:
+Inside `service_tasks.yml`, reference `service_item` for the outer element and give the inner loop a different `loop_var`:
 
 ```yaml
-- name: In endpoint cua service
+- name: Print service endpoint
   ansible.builtin.debug:
     msg: "{{ service_item }} -> {{ endpoint_item }}"
   loop: "{{ endpoint_names }}"
@@ -777,14 +777,14 @@ Bên trong `service_tasks.yml`, bạn có thể dùng `service_item` cho phần 
     loop_var: endpoint_item
 ```
 
-Đây là **hai đoạn thuộc hai file minh họa**, không phải một file playbook chạy độc lập. Trong cấu trúc dự án thật, `service_tasks.yml` cần có mặt ở đường dẫn mà Ansible có thể tìm.
+These are **two snippets from two illustrative files**, not a single standalone playbook. In a real project structure, `service_tasks.yml` must exist in a path Ansible can resolve.
 
-### 10.4. label giúp đọc log nhưng không bảo vệ bí mật
+### 10.4. `label` Improves Log Readability Without Protecting Secrets
 
-Với item là dictionary lớn, output mặc định có thể rất dài:
+When items are large dictionaries, default output gets very verbose:
 
 ```yaml
-- name: In tung thanh phan
+- name: Print each component
   ansible.builtin.debug:
     msg: "port={{ item.port }}"
   loop: "{{ app_components }}"
@@ -792,13 +792,13 @@ Với item là dictionary lớn, output mặc định có thể rất dài:
     label: "{{ item.name }}"
 ```
 
-`label` chỉ rút gọn **nhãn item trong output vòng lặp**, không che giá trị nhạy cảm trong output module hoặc log. Với secrets, dùng chiến lược quản lý dữ liệu và `no_log: true` ở task cần thiết; tránh đưa bí mật vào log hoặc `debug`.
+`label` only shortens the **item label in loop output**; it does not redact sensitive values in module output or logs. For secrets, apply proper secret handling and `no_log: true` on relevant tasks; never put secrets into logs or `debug`.
 
-## 11. Bài lab hoàn chỉnh: so sánh dữ liệu trước và sau migration
+## 11. Complete Lab: Comparing Data Before and After Migration
 
-Lab sử dụng `localhost` và `ansible.builtin.debug`/`assert` để **không cần thay đổi hệ thống**. Bạn có thể dán nguyên playbook và chạy trên control node có Ansible.
+This lab uses `localhost` and `ansible.builtin.debug`/`assert` so it **makes no system changes**. You can paste the playbook as-is and run it on a control node with Ansible.
 
-### 11.1. Inventory và cấu trúc
+### 11.1. Inventory and Layout
 
 ```text
 ansible-loop-migration-lab/
@@ -813,11 +813,11 @@ File `inventory.ini`:
 localhost ansible_connection=local
 ```
 
-### 11.2. Playbook migrate.yml
+### 11.2. Playbook `migrate.yml`
 
 ```yaml
 ---
-- name: Kiem tra chuyen with_* sang loop
+- name: Verify migrating with_* to loop
   hosts: lab
   gather_facts: false
 
@@ -843,7 +843,7 @@ localhost ansible_connection=local
     server_ports: [8081, 8082]
 
   tasks:
-    - name: Kiem tra so phan tu mong doi
+    - name: Verify expected item counts
       ansible.builtin.assert:
         that:
           - "(package_sets | flatten(levels=1) | length) == 3"
@@ -851,7 +851,7 @@ localhost ansible_connection=local
           - "(environments | product(regions) | list | length) == 4"
           - "(user_specs | subelements('groups') | length) == 3"
           - "server_names | length == server_ports | length"
-        fail_msg: "Du lieu vong lap khong nhu mong doi"
+        fail_msg: "Loop data does not match expectations"
 
     - name: with_items -> flatten(levels=1)
       ansible.builtin.debug:
@@ -889,7 +889,7 @@ localhost ansible_connection=local
       loop_control:
         index_var: idx
 
-    - name: Xem tong quan truoc khi ap dung task thay doi
+    - name: Review summary before applying state-changing tasks
       ansible.builtin.debug:
         msg:
           packages: "{{ package_sets | flatten(levels=1) }}"
@@ -898,11 +898,11 @@ localhost ansible_connection=local
           user_group_count: "{{ user_specs | subelements('groups') | length }}"
 ```
 
-Các task chỉ in dữ liệu; không cài package, không sửa user, không đụng firewall. Vì vậy bạn có thể đối chiếu danh sách item một cách an toàn.
+These tasks only print data; they install no packages, modify no users, and touch no firewalls. You can safely cross-check item lists.
 
-### 11.3. Chạy thử
+### 11.3. Test Run
 
-Từ thư mục lab:
+From the lab directory:
 
 ```bash
 ansible --version
@@ -911,9 +911,9 @@ ansible-playbook -i inventory.ini migrate.yml --syntax-check
 ansible-playbook -i inventory.ini migrate.yml
 ```
 
-**Kết quả logic mong đợi:**
+**Expected Logical Output:**
 
-| Phép biến đổi | Số phần tử | Dữ liệu điển hình |
+| Transformation | Item Count | Typical Data |
 | --- | ---: | --- |
 | `flatten(levels=1)` | 3 | `curl`, `jq`, `git` |
 | `dict2items` | 2 | `api/8080`, `metrics/9100` |
@@ -922,105 +922,105 @@ ansible-playbook -i inventory.ini migrate.yml
 | `zip` | 2 | `web01/8081`, `web02/8082` |
 | `index_var` | 2 | `0/web01`, `1/web02` |
 
-Tập trung vào **số phần tử, kiểu item và dữ liệu kết quả**, không chỉ việc playbook báo `ok`. Bước `--syntax-check` không chứng minh mọi biểu thức với dữ liệu runtime đã đúng; phải chạy lab thực để xác nhận.
+Focus on **item counts, item types, and output values**, not merely whether the playbook reports `ok`. `--syntax-check` does not prove expressions against runtime data are valid; run the lab to verify.
 
-### 11.4. Thử một trường hợp cố ý sai
+### 11.4. Test an Intentional Failure Case
 
-Hãy đổi `server_ports: [8081, 8082]` thành `server_ports: [8081]`, rồi chạy lại. Task `assert` phải phát hiện hai danh sách khác độ dài **trước khi chạy task `zip`**. Đây là bài học quan trọng: một biểu thức Jinja2 có thể hợp lệ về cú pháp nhưng **mất dữ liệu nghiệp vụ** nếu bạn chọn phép biến đổi không phù hợp.
+Change `server_ports: [8081, 8082]` to `server_ports: [8081]`, then re-run. The `assert` task should catch the unequal list lengths **before the `zip` task runs**. This highlights an important lesson: a Jinja2 expression can be syntactically valid yet **silently drop business data** if you pick the wrong transformation.
 
-## 12. Chiến lược kiểm chứng khi di chuyển playbook đang vận hành
+## 12. Verification Strategy When Migrating Live Playbooks
 
-Đối với playbook đang dùng trong môi trường thật, không nên thay toàn bộ `with_*` rồi chạy ngay trên production. Tách công việc thành những thay đổi nhỏ có thể review và kiểm tra.
+For playbooks running in real environments, never replace every `with_*` at once and push straight to production. Break the work into small, reviewable, testable changes.
 
-### 12.1. Ghi nhận hành vi ban đầu
+### 12.1. Capture Baseline Behavior
 
-Trước khi sửa một task, xác định:
+Before editing a task, determine:
 
-- Kiểu dữ liệu đầu vào (list, list lồng nhau, dictionary, chuỗi, kết quả lookup).
-- **Số lần chạy** trước đây và cấu trúc mỗi `item`.
-- `when` kiểm tra điều kiện nào theo từng phần tử.
-- `register` được những task tiếp theo sử dụng như thế nào.
-- Module gọi có thay đổi trạng thái thật hay chỉ đọc dữ liệu.
-- Play chọn nhóm nào, có dùng `delegate_to`, `become` hoặc biến môi trường không.
+- Input data type (list, nested list, dictionary, string, lookup result).
+- Previous **execution count** and each `item`'s structure.
+- Which per-item conditions `when` evaluates.
+- How downstream tasks consume `register`.
+- Whether the module modifies real state or only reads data.
+- Which groups the play targets, and whether `delegate_to`, `become`, or environment variables are used.
 
-Nếu không chắc, tạo phiên bản thử chỉ dùng `ansible.builtin.debug` trên dữ liệu mẫu trước khi sửa task thật.
+If unsure, build a test copy using `ansible.builtin.debug` against sample data before editing the real task.
 
-### 12.2. Đặt phép biến đổi trong biểu thức rõ ràng
+### 12.2. Make Transformations Explicit in the Expression
 
-Ví dụ, viết:
+For instance, writing:
 
 ```yaml
 loop: "{{ package_sets | flatten(levels=1) }}"
 ```
 
-thể hiện chính xác ý định hơn là sửa nguồn dữ liệu theo cách khó giải thích chỉ để làm vòng lặp chạy được. Với tổ hợp hoặc cặp cha–con, giữ tên filter `product` hoặc `subelements` ngay tại nơi sinh danh sách để người review thấy được ý nghĩa.
+expresses intent far more clearly than altering source data in obscure ways just to make a loop run. For combinations or parent–child pairs, keep `product` or `subelements` right at the loop expression so reviewers see the semantics immediately.
 
-### 12.3. Kiểm tra từng môi trường và host được chọn
+### 12.3. Verify per Environment and Selected Hosts
 
-Trước khi chạy:
+Before running:
 
 ```bash
 ansible-playbook -i inventories/dev/hosts.yml site.yml --syntax-check
 ansible-playbook -i inventories/dev/hosts.yml site.yml --list-hosts
 ```
 
-Sau đó, với module thay đổi trạng thái có hỗ trợ check/diff:
+Then, for state-changing modules supporting check/diff:
 
 ```bash
 ansible-playbook -i inventories/dev/hosts.yml site.yml \
   --limit web01 --check --diff
 ```
 
-Các đường dẫn và host ở đây minh họa một cấu trúc dự án, **không phải file phải tồn tại trong lab ở mục 11**. `--check` không mô phỏng được mọi module; `--diff` không bảo đảm có nội dung khác biệt cho mọi task. Dữ liệu nhạy cảm có thể lộ qua diff hoặc output nếu không được bảo vệ.
+The paths and hosts here illustrate a project structure, **not files required in Section 11's lab**. `--check` does not simulate every module; `--diff` does not guarantee diff output for every task. Sensitive data can be exposed via diff or output if unprotected.
 
-Đối với cấu hình quan trọng, hãy thử trên host lab, xác minh trạng thái sau thực thi, rồi mới mở rộng phạm vi. Trong các hệ thống sử dụng roles, collections và Vault, kiểm tra cả khả năng nạp dữ liệu bí mật, độ ưu tiên biến và phiên bản collections trong môi trường thực thi.
+For critical configs, test on a lab host, verify state after execution, and only then expand scope. In setups using roles, collections, and Vault, also check secret loading, variable precedence, and collection versions in the execution environment.
 
-## 13. Những lỗi phổ biến khi migration
+## 13. Common Migration Pitfalls
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `Invalid data passed to 'loop', it requires a list` | `lookup()` trả chuỗi hoặc biến đầu vào không phải list | Dùng `query()`, `wantlist=True` hoặc chuẩn hóa dữ liệu nguồn |
-| Trước có 3 item, sau chỉ còn 2 item | `with_items` tự làm phẳng một cấp nhưng `loop` giữ list lồng nhau | Dùng `flatten(levels=1)`; xác minh dãy phần tử |
-| Module nhận một list thay vì một chuỗi | Thiếu phép `flatten` phù hợp | Kiểm tra kiểu của `item` bằng `debug` |
-| `item.key` hoặc `item.value` undefined | Dictionary chưa được chuyển thành cặp | Dùng `dict2items` hoặc cập nhật tên trường theo output thực |
-| Tạo quá nhiều tổ hợp | Dùng `product` khi nghiệp vụ cần `zip` hoặc `subelements` | Phân biệt tích Descartes, ghép theo vị trí và cặp cha–con |
-| Bị mất server/port cuối | Dùng `zip` với hai list khác độ dài | Kiểm tra độ dài hoặc dùng `zip_longest` với quy tắc xử lý rõ ràng |
-| Chỉ số thay đổi sau migration | `index_var` đi cùng danh sách đã thay số phần tử hoặc dùng chỉ số khác gốc | So sánh index 0-based/1-based, kiểm tra flatten |
-| Fileglob không thấy file trên host | Lookup `fileglob` chạy trên controller, không phải managed node | Dùng `ansible.builtin.find` khi cần file ở managed node |
-| `when` báo field không tồn tại | Cấu trúc `item` đã đổi sau filter | Xem output `debug`, sửa biểu thức `item.*` |
-| Task downstream đọc register sai | `results[*].item` thay đổi cấu trúc | Kiểm tra từng kết quả và cập nhật consumer |
-| Nested loops dùng sai item | Vòng ngoài và trong cùng tên biến `item` | Đặt `loop_control.loop_var` khác nhau |
-| Dòng log dài hoặc lộ bí mật | Item là dictionary lớn, hoặc output chứa secret | Dùng `label` để dễ đọc và `no_log` để bảo vệ dữ liệu khi phù hợp |
-| `--syntax-check` đạt nhưng cấu hình khác trước | Biểu thức hợp lệ nhưng dãy item hoặc thứ tự khác | So sánh dữ liệu và hành vi trên lab, không chỉ kiểm tra YAML |
+| `Invalid data passed to 'loop', it requires a list` | `lookup()` returned a string or input is not a list | Use `query()`, `wantlist=True`, or normalize source data |
+| Previously 3 items, now only 2 items | `with_items` flattened one level, whereas `loop` kept nested lists | Apply `flatten(levels=1)`; verify item sequence |
+| Module receives a list instead of a string | Missing appropriate `flatten` | Inspect `item` type with `debug` |
+| `item.key` or `item.value` undefined | Dictionary was not converted into pairs | Use `dict2items` or update field names to match actual output |
+| Too many combinations generated | Used `product` when logic needed `zip` or `subelements` | Distinguish Cartesian product, positional zip, and parent–child pairs |
+| Trailing server/port dropped | Used `zip` on lists of different lengths | Check lengths or use `zip_longest` with clear handling rules |
+| Indices shifted after migration | `index_var` ran on list with changed length or base offset | Compare 0-based/1-based indices, verify flattening |
+| `fileglob` finds no files on target host | `fileglob` lookup runs on controller, not managed node | Use `ansible.builtin.find` for files on managed nodes |
+| `when` reports missing field | `item` structure changed after filter | Inspect `debug` output and update `item.*` expressions |
+| Downstream task misreads `register` | `results[*].item` structure changed | Inspect each result and update consumers |
+| Nested loops use wrong item | Outer and inner loops share variable name `item` | Assign distinct `loop_control.loop_var` names |
+| Verbose logs or leaked secrets | Item is a large dict or output contains secrets | Use `label` for readability and `no_log` for sensitive tasks |
+| `--syntax-check` passes yet config differs | Valid syntax but different item sequence or order | Compare data and behavior in lab, not just YAML syntax |
 
-Một quy trình chẩn đoán thực tế:
+A practical diagnostic workflow:
 
 ```text
-Phát hiện khác biệt sau migration
+Discrepancy detected after migration
         |
         v
-In input và danh sách đã biến đổi (không có secret)
+Print input and transformed list (without secrets)
         |
         v
-So sánh số phần tử và cấu trúc item
+Compare item count and item structure
         |
         v
-Kiểm tra when, loop_control, register
+Check when, loop_control, register
         |
         v
-Kiểm tra module và nơi nó thực thi
+Check module and execution host
         |
         v
-Chạy thử trên host giới hạn / kiểm tra thay đổi
+Test on limited host / inspect changes
 ```
 
-Một task mới chạy không lỗi **không đảm bảo tương đương về ngữ nghĩa** với task cũ. Đây là rủi ro lớn nhất của việc chuyển đổi tự động hàng loạt.
+A migrated task running without errors **does not guarantee semantic equivalence** with the legacy task. That is the single biggest risk of automated bulk conversions.
 
-## 14. Bài tập tự đánh giá
+## 14. Self-Assessment Exercises
 
-### Bài 1 — Danh sách lồng nhau
+### Exercise 1 — Nested Lists
 
-Cho:
+Given:
 
 ```yaml
 vars:
@@ -1029,13 +1029,13 @@ vars:
     - [c.txt]
 ```
 
-Task cũ dùng `with_items: "{{ groups_of_files }}"` và in `item`. **Hỏi:** dùng `loop` với biểu thức nào để vẫn thu được 3 tên file?
+The legacy task used `with_items: "{{ groups_of_files }}"` and printed `item`. **Question:** Which `loop` expression still produces 3 filenames?
 
-**Đáp án:** `loop: "{{ groups_of_files | flatten(levels=1) }}"`.
+**Answer:** `loop: "{{ groups_of_files | flatten(levels=1) }}"`.
 
-### Bài 2 — Map và tên biến
+### Exercise 2 — Mappings and Variable Names
 
-Cho:
+Given:
 
 ```yaml
 vars:
@@ -1044,43 +1044,43 @@ vars:
     bob: operator
 ```
 
-**Hỏi:** dùng phép biến đổi nào để vẫn truy cập `item.key`, `item.value` như `with_dict`?
+**Question:** Which transformation preserves `item.key` and `item.value` access just like `with_dict`?
 
-**Đáp án:**
+**Answer:**
 
 ```yaml
 loop: "{{ accounts | dict2items }}"
 ```
 
-Kết quả là hai dictionary với khóa `key` và `value`.
+This yields two dictionaries with `key` and `value` keys.
 
-### Bài 3 — Product hay zip?
+### Exercise 3 — `product` or `zip`?
 
-Cho `environments=[dev, prod]` và `regions=[north, south]`. Cần triển khai ứng dụng vào **mọi tổ hợp** môi trường–vùng.
+Given `environments=[dev, prod]` and `regions=[north, south]`. You need to deploy the application to **every combination** of environment and region.
 
-**Đáp án:** dùng `environments | product(regions) | list`, tạo **4** tổ hợp. `zip` chỉ tạo **2** cặp theo vị trí và không đáp ứng yêu cầu.
+**Answer:** Use `environments | product(regions) | list`, generating **4** combinations. `zip` only creates **2** positional pairs and does not meet the requirement.
 
-### Bài 4 — Phép ghép cha–con
+### Exercise 4 — Parent–Child Pairing
 
-Mỗi user có danh sách group riêng. Bạn chỉ muốn xử lý đúng những group đã gắn với user đó, không ghép chéo mọi user với mọi group.
+Each user has their own list of groups. You only want to process the groups assigned to that user, without cross-pairing every user with every group.
 
-**Đáp án:** dùng `user_specs | subelements('groups')` thay vì `product`.
+**Answer:** Use `user_specs | subelements('groups')` instead of `product`.
 
-### Bài 5 — Chỉ số
+### Exercise 5 — Indices
 
-Cách cũ sử dụng `with_indexed_items` và in `item.0` cho vị trí đầu tiên. Cách mới dùng `loop_control.index_var: idx`.
+Legacy code used `with_indexed_items` and printed `item.0` for the first position. Modern code uses `loop_control.index_var: idx`.
 
-**Đáp án:** in `idx`; giá trị đầu tiên là **0**. Nếu cần nhãn thứ tự bắt đầu từ 1, dùng `idx + 1`.
+**Answer:** Print `idx`; the first value is **0**. If a 1-based label is needed, use `idx + 1`.
 
-### Bài 6 — Đường dẫn file ở đâu?
+### Exercise 6 — Where Are File Paths Resolved?
 
-Task cũ dùng `with_fileglob: 'files/*.conf'` khi chạy play trên `web01` và `web02`.
+A legacy task used `with_fileglob: 'files/*.conf'` in a play targeting `web01` and `web02`.
 
-**Đáp án:** plugin tìm file trên **control node/EE** trong ngữ cảnh đường tìm kiếm của Ansible. Mẫu mới thường là `loop: "{{ query('ansible.builtin.fileglob', playbook_dir ~ '/files/*.conf') }}"`. Nó không quét thư mục `files` trên mỗi máy web.
+**Answer:** The plugin searches for files on the **control node/EE** within Ansible's search paths. A modern equivalent is typically `loop: "{{ query('ansible.builtin.fileglob', playbook_dir ~ '/files/*.conf') }}"`. It does not scan the `files` directory on each web server.
 
-### Bài 7 — Bộ lọc theo điều kiện
+### Exercise 7 — Conditional Filtering
 
-Cho danh sách:
+Given:
 
 ```yaml
 app_components:
@@ -1089,9 +1089,9 @@ app_components:
   - {name: metrics, enabled: true}
 ```
 
-Hãy tạo list tên thành phần được bật.
+Create a list of enabled component names.
 
-**Một lời giải:**
+**One solution:**
 
 ```yaml
 loop: >-
@@ -1101,23 +1101,22 @@ loop: >-
      | list }}
 ```
 
-Dãy `item` là `api`, `metrics`. Nếu task thao tác cấu hình thật, kiểm tra cách khai báo `enabled` để không nhầm chuỗi `"false"` với boolean `false`.
+The `item` sequence is `api`, `metrics`. If the task modifies real configs, verify how `enabled` is declared so string `"false"` is not confused with boolean `false`.
 
-## 15. Checklist trước khi chấp nhận thay đổi
+## 15. Pre-Acceptance Checklist
 
-- [ ] Đã xác định hành vi thực tế của `with_*` cũ, không chỉ tên cú pháp.
-- [ ] `loop` nhận danh sách có đúng **số phần tử, kiểu dữ liệu, thứ tự và cấu trúc item** cần thiết.
-- [ ] `with_items` được kiểm tra về `flatten(levels=1)`; `with_flattened` về `flatten`.
-- [ ] `with_dict` dùng `dict2items` và các tham chiếu `item.key`/`item.value` vẫn đúng.
-- [ ] Phân biệt `product` với `zip` và `subelements`; kiểm tra nguy cơ tạo tổ hợp ngoài ý muốn.
-- [ ] Nếu dùng `zip`, xác minh độ dài các list hoặc có quy tắc rõ cho phần tử thiếu.
-- [ ] Với vòng lặp chỉ số, đã đối chiếu `index_var` và cơ số chỉ số.
-- [ ] Với lookup plugin, đã xác nhận dữ liệu đến từ control node/EE hay managed node và dùng `query()`/`wantlist=True` khi cần list.
-- [ ] Đã rà `when`, `register.results`, `item`, `loop_control.loop_var` và các task phụ thuộc.
-- [ ] Đã xem output có chứa thông tin nhạy cảm không; `label` không thay thế `no_log`.
-- [ ] Đã thử biến đổi trên dữ liệu mẫu bằng `debug` và `assert` trước khi dùng module thay đổi hạ tầng.
-- [ ] Đã kiểm tra `--syntax-check`, `--list-hosts`, phạm vi `--limit` và `--check --diff` với module có hỗ trợ.
-- [ ] Khi chạy thật, đã xác minh trên một host/lab rồi mới mở rộng triển khai qua inventory và roles.
+- [ ] Identified the actual behavior of the legacy `with_*` construct, not just its keyword name.
+- [ ] `loop` receives a list with the exact **item count, data types, order, and item structure** required.
+- [ ] `with_items` checked for `flatten(levels=1)`; `with_flattened` checked for `flatten`.
+- [ ] `with_dict` uses `dict2items` and `item.key`/`item.value` references remain accurate.
+- [ ] Distinguished `product` from `zip` and `subelements`; checked for unintended combinations.
+- [ ] When using `zip`, verified equal list lengths or defined explicit rules for missing elements.
+- [ ] For indexed loops, verified `index_var` and index base (0 vs. 1).
+- [ ] For lookup plugins, confirmed whether data comes from control node/EE or managed node, using `query()`/`wantlist=True` when a list is required.
+- [ ] Audited `when`, `register.results`, `item`, `loop_control.loop_var`, and dependent tasks.
+- [ ] Checked whether outputs contain sensitive data; `label` does not replace `no_log`.
+- [ ] Tested transformations on sample data with `debug` and `assert` before using infrastructure-changing modules.
+- [ ] Verified `--syntax-check`, `--list-hosts`, `--limit` scope, and `--check --diff` on supported modules.
+- [ ] For real runs, verified on a single host/lab before expanding rollout across inventory and roles.
 
-**Kết luận:** `loop` giúp vòng lặp Ansible tường minh hơn khi dữ liệu được chuẩn hóa bằng Jinja2 và `query()`. Nhưng một lần migration tốt phải **giữ nguyên ý nghĩa nghiệp vụ**: từ cách tạo `item`, điều kiện `when`, kết quả `register` đến số lượng thao tác và host được chọn. Khi chứng minh được sự tương đương trên dữ liệu thử nghiệm, bạn mới nên đưa cú pháp mới vào playbook cấu hình hạ tầng đang vận hành.
-
+**Conclusion:** `loop` makes Ansible iteration more explicit when data is normalized via Jinja2 and `query()`. Yet a sound migration must **preserve business semantics**: from how `item` is constructed, to `when` conditions, `register` results, execution counts, and targeted hosts. Only after proving equivalence on test data should the new syntax enter live infrastructure playbooks.

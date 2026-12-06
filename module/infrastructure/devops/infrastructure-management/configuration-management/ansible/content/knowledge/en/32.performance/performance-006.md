@@ -1,79 +1,79 @@
-# Giới hạn dữ liệu lookup, hostvars và xử lý Jinja lớn
+# Limiting Lookup Data, `hostvars`, and Heavy Jinja Processing
 
-Trong Ansible, biến Jinja2 và lookup giúp playbook linh hoạt: lấy file trên control node, chọn danh sách host từ inventory, kết hợp thông tin từ các nhóm và render cấu hình theo từng môi trường. Nhưng khi inventory tăng lên vài trăm hoặc vài nghìn máy, một biểu thức ngắn như **hostvars | to_nice_json** hoặc **lookup('file', 'big-data.json') | from_json** có thể khiến quá trình chạy chậm, tăng bộ nhớ trên control node và tạo log khổng lồ.
+In Ansible, Jinja2 variables and lookups give playbooks flexibility: reading files on the control node, selecting hosts from inventory, combining data across groups, and rendering per-environment configurations. Yet when an inventory scales to hundreds or thousands of machines, a short expression like **`hostvars | to_nice_json`** or **`lookup('file', 'big-data.json') | from_json`** can slow execution, spike memory on the control node, and bloat logs.
 
-Điểm quan trọng không phải chỉ là tăng **forks** hay mua thêm RAM. Phần lớn vấn đề xuất phát từ **đọc nhiều dữ liệu hơn mức cần thiết**, **tính lại cùng biểu thức trên từng host** và **lưu các kết quả trung gian lớn vào biến**.
+The crucial point is not merely raising **`forks`** or buying more RAM. Most issues stem from **reading more data than needed**, **recomputing the same expression on every host**, and **storing large intermediate structures in variables**.
 
-Bài học thuộc chương **Hiệu năng** trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE**. Chủ đề liên hệ inventory, kết nối, playbook, module, Jinja2, roles, collections, Vault và các bước kiểm tra trước khi áp dụng cấu hình để vận hành nhiều máy nhất quán.
+This lesson belongs to the **Performance** chapter of module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE**. It connects inventory, connections, playbooks, modules, Jinja2, roles, collections, Vault, and pre-change checks for consistent multi-host operations.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Xác định lookup, **hostvars**, facts, loop và template đang tiêu tốn tài nguyên ở đâu.
-2. Chọn đúng dữ liệu cần lấy và **giới hạn kích thước từ nguồn**, thay vì tải toàn bộ rồi mới lọc.
-3. Tránh duyệt tất cả hostvars hoặc parse JSON/YAML lớn lặp lại trên từng host.
-4. Thiết kế playbook đọc dữ liệu một lần theo phạm vi phù hợp, chia nhóm có kiểm soát và render Jinja2 với đầu vào nhỏ.
-5. Đo thời gian, bộ nhớ, số host và kết quả kiểm tra trước/sau tối ưu mà không làm lộ dữ liệu bí mật.
+1. Identify where lookups, **`hostvars`**, facts, loops, and templates are consuming resources.
+2. Select only needed data and **limit size at the source**, rather than loading everything before filtering.
+3. Avoid iterating over all `hostvars` or repeatedly parsing large JSON/YAML payloads on every host.
+4. Structure playbooks to read data once at the right scope, batch safely, and render Jinja2 with compact inputs.
+5. Measure duration, memory, host scope, and verification checks before and after optimizing without exposing secrets.
 
-## 1. Mô hình chi phí khi Ansible xử lý dữ liệu
+## 1. Cost Model for Ansible Data Processing
 
-Khi một playbook chạy, bạn cần phân biệt ba vị trí:
+When a playbook runs, distinguish three locations:
 
-| Vị trí | Công việc liên quan | Rủi ro hiệu năng |
+| Location | Related Work | Performance Risk |
 | --- | --- | --- |
-| **Control node / Execution Environment** | Phân tích inventory, resolve biến, chạy Jinja2, lookup, callback, lưu kết quả task | CPU/RAM tăng vì render dữ liệu hoặc giữ result quá lớn |
-| **Managed node** | Chạy module từ xa, thu facts, đọc file hoặc trả kết quả | I/O, CPU, bộ nhớ trên host và lượng dữ liệu truyền về |
-| **Mạng/API** | SSH/WinRM, lookup vào dịch vụ ngoài, cloud API | Độ trễ, rate limit, payload hoặc retry lớn |
+| **Control node / Execution Environment** | Parsing inventory, resolving variables, evaluating Jinja2, lookups, callbacks, storing task results | CPU/RAM spikes from rendering data or retaining huge results |
+| **Managed node** | Running remote modules, gathering facts, reading files, returning outputs | Host I/O, CPU, memory, and payload sizes sent back |
+| **Network/API** | SSH/WinRM transport, external service lookups, cloud APIs | Latency, rate limits, large payloads, or retries |
 
-Ví dụ với 500 host:
+Example across 500 hosts:
 
-- Mỗi host đọc một file JSON 10 MB ở control node và parse lại: khối lượng parse tiềm năng có thể tương đương nhiều gigabyte dữ liệu được xử lý qua các lần.
-- Mỗi host duyệt toàn bộ 500 hostvars: có thể có khoảng **500 × 500 = 250.000 lượt truy cập** vào dữ liệu của host khác.
-- Mỗi task đăng ký một response lớn rồi giữ trong **register**: RAM và callback output có thể tăng dù task không ghi thay đổi nào.
-- Mỗi host dùng **slurp** với file lớn: nội dung được chuyển thành chuỗi base64, làm tăng kích thước dữ liệu cần giữ và truyền.
+- Each host reads a 10 MB JSON file on the control node and re-parses it: cumulative parsing work can effectively amount to gigabytes processed across evaluations.
+- Each host iterates across all 500 `hostvars` entries: potentially **500 × 500 = 250,000 cross-host lookups**.
+- Each task registers a large response and retains it in **`register`**: RAM and callback output grow even when the task changes nothing.
+- Each host uses **`slurp`** on a large file: content is base64-encoded, inflating the payload held and transmitted.
 
-Các con số trên minh họa **khối lượng công việc logic**, không phải phép đo RAM thực tế: Ansible có cơ chế đánh giá biến, process và cache phụ thuộc phiên bản, plugin, strategy, forks và loại task. Vì vậy, nên **đo trước khi kết luận nguyên nhân**.
+These numbers illustrate **logical work volume**, not exact RAM measurements: Ansible's variable evaluation, worker processes, and caching depend on version, plugins, strategy, `forks`, and task types. Therefore, **measure before concluding the root cause**.
 
-### Một biểu thức Jinja ngắn vẫn có thể đắt
+### Even a Short Jinja Expression Can Be Expensive
 
 ~~~jinja2
 {{ hostvars | to_nice_json }}
 ~~~
 
-Biểu thức này cố biến tập biến của nhiều host thành chuỗi JSON lớn. Việc đọc/resolve biến có thể kéo theo dữ liệu facts, inventory và các nguồn biến liên quan; quá trình stringify tạo thêm chuỗi để giữ hoặc in. Nó còn có thể làm lộ token, password và dữ liệu nội bộ nếu xuất trong debug/log.
+This expression attempts to serialize variables across many hosts into a massive JSON string. Resolving variables can pull in facts, inventory data, and related variable sources; stringification allocates large strings to hold or print. It can also leak tokens, passwords, and internal metadata if emitted in debug/logs.
 
-**Không bao giờ dùng dump toàn bộ hostvars làm phương pháp chẩn đoán mặc định trên production.** Thay vào đó, chọn một số trường không nhạy cảm và đúng host cần kiểm tra.
+**Never dump full `hostvars` as a default troubleshooting technique in production.** Instead, select specific non-sensitive fields and only the hosts under investigation.
 
-## 2. Lookup chạy ở đâu và vì sao dữ liệu có thể bị nạp lặp
+## 2. Where Lookups Execute and Why Data Can Be Loaded Repeatedly
 
-**Lookup plugins** của Ansible thường được thực thi **ở phía control node** trong quá trình đánh giá template/biến. Chẳng hạn:
+Ansible **lookup plugins** normally execute **on the control node** during template/variable evaluation. For example:
 
 ~~~yaml
-- name: Đọc một file cục bộ bằng lookup
+- name: Read a local file using lookup
   ansible.builtin.debug:
     msg: "{{ lookup('ansible.builtin.file', 'data/sample.txt') }}"
 ~~~
 
-**ansible.builtin.file** lấy nội dung file ở môi trường chạy Ansible, **không phải file cùng đường dẫn trên managed node**. Nếu task trên được chạy cho hàng trăm host, biểu thức có thể được đánh giá trong từng ngữ cảnh host/task.
+**`ansible.builtin.file`** reads a file from the Ansible controller environment, **not a file at that path on the managed node**. When that task runs across hundreds of hosts, the expression may be evaluated within each host/task context.
 
-Hành vi thực tế phụ thuộc cách biến được tham chiếu, tính lazy evaluation, lookup plugin và cache. Do đó, **không giả định chỉ khai báo một biến trong vars sẽ tự khiến lookup được tính đúng một lần**.
+Exact evaluation behavior depends on how variables are referenced, lazy evaluation, the lookup plugin, and caching. Thus, **never assume declaring a variable under `vars` automatically guarantees a lookup runs only once**.
 
-### Các lookup thường gặp
+### Common Lookups
 
-| Lookup/query | Dữ liệu nhận về | Điều cần chú ý |
+| Lookup/Query | Data Returned | What to Watch Out For |
 | --- | --- | --- |
-| **ansible.builtin.file** | Nội dung một file local | File lớn sẽ thành chuỗi trong template/biến |
-| **ansible.builtin.fileglob** | Danh sách file khớp pattern local | Pattern rộng có thể tạo danh sách rất dài |
-| **ansible.builtin.env** | Giá trị biến môi trường của controller | Không dùng debug để in secret |
-| **ansible.builtin.template** | Chuỗi đã render từ template local | Render nội dung lớn trong biểu thức có thể tạo chuỗi lớn |
-| Plugin API bên ngoài | Response từ dịch vụ ngoài | Rate limit, cache, phân trang, thời gian chờ |
-| **query(...)** | Kết quả dạng list theo giao diện query | List vẫn có thể rất lớn nếu nguồn không được giới hạn |
+| **`ansible.builtin.file`** | Contents of a local file | Large files become huge strings in templates/vars |
+| **`ansible.builtin.fileglob`** | List of local files matching a pattern | Broad globs can produce massive lists |
+| **`ansible.builtin.env`** | Controller environment variable value | Never print secrets with `debug` |
+| **`ansible.builtin.template`** | String rendered from a local template | Rendering huge text inside expressions allocates large strings |
+| External API plugins | Responses from external services | Rate limits, caching, pagination, timeouts |
+| **`query(...)`** | List output via the query interface | Lists can still be huge if the source is unbounded |
 
-**lookup** thường trả chuỗi theo giao diện của plugin; **query** phù hợp khi cần list, tương đương việc gọi lookup với **wantlist=True** trong nhiều trường hợp. Sự khác biệt kiểu trả về **không làm lượng dữ liệu tự giảm**.
+**`lookup`** normally returns a string per plugin semantics; **`query`** is used when a list is required, equivalent to calling `lookup` with **`wantlist=True`** in many cases. Changing the return type **does not shrink the underlying data volume**.
 
-### Ví dụ tránh pattern quá rộng
+### Example: Avoiding Overly Broad Globs
 
 ~~~yaml
-- name: Liệt kê chỉ file YAML của một nhóm nhỏ
+- name: List only YAML files for a small approved group
   ansible.builtin.debug:
     msg: >-
       {{
@@ -84,50 +84,50 @@ Hành vi thực tế phụ thuộc cách biến được tham chiếu, tính laz
       }}
 ~~~
 
-Ví dụ chỉ in **số lượng file khớp** để tránh log tên tất cả file. Tuy nhiên, bản thân fileglob vẫn phải tìm các file phù hợp; **| length** chỉ giảm output, **không biến một tìm kiếm rộng thành tìm kiếm rẻ**.
+This prints only the **count of matching files** to avoid logging every filename. However, `fileglob` still scans and collects all matching paths first; **`| length`** only shrinks output, **not the search cost**.
 
-Đối với hàng triệu entry, ưu tiên danh mục đã lọc hoặc nguồn có **phân trang và giới hạn thực**, thay vì mở rộng glob rồi cắt list tại bước cuối.
+For millions of entries, use a pre-filtered index or a source with **real pagination and limits**, rather than globbing everything and slicing the list at the end.
 
-## 3. Giới hạn dữ liệu ngay ở nguồn thay vì chỉ cắt ở Jinja
+## 3. Filter Data at the Source Instead of Slicing in Jinja
 
-Có hai cách rất khác nhau:
+Compare two very different approaches:
 
 ~~~jinja2
-{# Cách 1: lấy toàn bộ rồi cắt 100 bản ghi #}
+{# Approach 1: fetch everything, then slice the first 100 records #}
 {{ big_result[:100] }}
 ~~~
 
 ~~~text
-Cách 2: yêu cầu chính nguồn dữ liệu trả tối đa 100 bản ghi
-- API: đặt page_size/limit theo khả năng của API
-- Database: lọc/giới hạn tại truy vấn đã được kiểm soát
-- Inventory: chọn nhóm host thực sự cần thiết
-- File: chuẩn bị file subset trước khi đưa vào playbook
+Approach 2: ask the data source itself to return at most 100 records
+- API: set page_size/limit supported by the API
+- Database: filter/limit in a controlled query
+- Inventory: target only the required host group
+- File: prepare a subset file before passing to the playbook
 ~~~
 
-**Cách 1** có thể giảm chi phí của những bước xử lý tiếp theo, nhưng **không giảm dữ liệu đã được lookup nạp vào bộ nhớ**. **Cách 2** mới có khả năng giảm payload, I/O, parse và số phần tử truyền giữa các bước.
+**Approach 1** may lighten downstream steps, yet **does nothing to shrink what the lookup already loaded into memory**. **Approach 2** reduces payload size, I/O, parsing, and elements flowing between steps.
 
-| Mục tiêu | Cách yếu | Cách ưu tiên |
+| Goal | Weak Approach | Preferred Approach |
 | --- | --- | --- |
-| Lấy 20 host canary | Duyệt toàn bộ hostvars rồi chọn 20 | Truy cập trực tiếp **groups['canary']** |
-| 100 dòng từ API lớn | Nhận toàn bộ JSON rồi **[:100]** | Dùng API filter/page size/cursor |
-| Một tập cấu hình cho vùng A | Parse file toàn doanh nghiệp trên mỗi host | Chuẩn bị dataset theo vùng ở nguồn |
-| Kiểm tra file lớn | **lookup('file')** rồi đếm ký tự | Dùng **stat** kiểm tra kích thước trước |
-| Cần metadata của file remote | **slurp** toàn bộ file | **ansible.builtin.stat** |
-| Cần lưu một file remote làm bằng chứng | **slurp** rồi giữ base64 trong register | Cân nhắc **ansible.builtin.fetch** về nơi lưu được bảo vệ |
+| Pick 20 canary hosts | Iterate all `hostvars` then take 20 | Access **`groups['canary']`** directly |
+| Get 100 rows from a large API | Fetch full JSON then slice **`[:100]`** | Use API filters, `page_size`, or cursors |
+| Config subset for region A | Parse enterprise-wide file on every host | Generate per-region datasets at the source |
+| Check a large file | **`lookup('file')`** then count characters | Use **`stat`** to check size first |
+| Need remote file metadata | **`slurp`** the entire file | **`ansible.builtin.stat`** |
+| Archive a remote file as evidence | **`slurp`** and hold base64 in `register` | Consider **`ansible.builtin.fetch`** to protected storage |
 
-### Vấn đề về kiểu dữ liệu và số lượng
+### Data Types and Cardinality
 
-Khi dùng filter **selectattr**, **map**, **rejectattr**, **sort**, **unique**, **list**, **from_json**, **from_yaml** hoặc **to_nice_json**, cần biết các bước nào tạo ra list/chuỗi mới và số phần tử đi qua chúng. **| list** thường là bước materialize toàn bộ iterator đã lọc; **| sort** cần đủ dữ liệu để sắp xếp.
+When chaining filters such as **`selectattr`**, **`map`**, **`rejectattr`**, **`sort`**, **`unique`**, **`list`**, **`from_json`**, **`from_yaml`**, or **`to_nice_json`**, understand which steps materialize new lists or strings and how many elements pass through them. **`| list`** typically materializes the full filtered iterator; **`| sort`** requires buffering items to sort.
 
-Không phải lúc nào filter cũng nguy hiểm. Với 10–50 item, biểu thức rõ ràng còn tốt hơn một công cụ tiền xử lý phức tạp. Hãy tối ưu theo **quy mô và phép đo**.
+Filters are not inherently bad. For 10–50 items, clear Jinja expressions beat complex preprocessors. Optimize based on **scale and measurement**.
 
-## 4. Hostvars: dùng theo phạm vi, không dump cả inventory
+## 4. `hostvars`: Scope Access Carefully—Never Dump the Whole Inventory
 
-**hostvars** cho phép truy cập các biến của host khác theo tên từ inventory:
+**`hostvars`** lets you read another inventory host's variables by name:
 
 ~~~yaml
-- name: In địa chỉ quản trị của một host cụ thể
+- name: Print management address of one specific host
   ansible.builtin.debug:
     msg: >-
       {{
@@ -137,12 +137,12 @@ Không phải lúc nào filter cũng nguy hiểm. Với 10–50 item, biểu th�
       }}
 ~~~
 
-Phép truy cập trực tiếp **một host/một key** khác hoàn toàn với duyệt/serialize toàn bộ hostvars. Những khóa khác có thể chứa facts, output đã đăng ký hoặc dữ liệu nhạy cảm.
+Reading **one host and one key** directly is completely different from iterating or serializing all `hostvars`. Other keys may hold full facts, registered outputs, or sensitive data.
 
-### Anti-pattern: vòng lặp toàn bộ host cho mỗi host
+### Anti-Pattern: Looping Over All Hosts on Every Host
 
 ~~~yaml
-- name: KHÔNG khuyến nghị trên inventory lớn
+- name: NOT recommended on large inventories
   ansible.builtin.debug:
     msg: >-
       {{
@@ -152,13 +152,13 @@ Phép truy cập trực tiếp **một host/một key** khác hoàn toàn với 
       }}
 ~~~
 
-Nếu task chạy trên toàn bộ 500 host, mỗi host có thể xây lại danh sách dài 500 phần tử. Ngoài tốn công và output, biểu thức giả định **mọi host có ansible_host**; nếu một host dùng **inventory_hostname** làm đích kết nối, biểu thức có thể lỗi do thiếu key.
+If this task runs across 500 hosts, every host rebuilds a 500-element list. Beyond wasted work and noisy output, it assumes **every host defines `ansible_host`**; if any host connects via `inventory_hostname` alone, the expression can fail with missing-key errors.
 
-### Tốt hơn: chọn nhóm cần thiết và chỉ key được dùng
+### Better: Target the Required Group and Only Used Keys
 
 ~~~yaml
-# inventory có nhóm app_canary gồm một số host nhỏ
-- name: Xem địa chỉ của các host canary
+# Inventory defines a small app_canary group
+- name: Show addresses of canary hosts
   ansible.builtin.debug:
     msg: >-
       {{
@@ -169,17 +169,17 @@ Nếu task chạy trên toàn bộ 500 host, mỗi host có thể xây lại dan
     label: "{{ item }}"
 ~~~
 
-Task này vẫn chạy theo mỗi host của play nếu không giới hạn phạm vi. Nếu chỉ cần in **một báo cáo**, hãy đưa nó vào một play riêng với **hosts: localhost** hoặc một bước controller-side phù hợp.
+This task still runs for every host in the play unless scoped. If you only want **one summary report**, move it to a dedicated play with **`hosts: localhost`** or an appropriate controller-side step.
 
 ~~~yaml
 ---
-- name: Tạo báo cáo canary một lần ở control node
+- name: Generate canary report once on the control node
   hosts: localhost
   connection: local
   gather_facts: false
 
   tasks:
-    - name: Liệt kê địa chỉ canary trong inventory
+    - name: List canary addresses from inventory
       ansible.builtin.debug:
         msg: >-
           {{
@@ -190,29 +190,29 @@ Task này vẫn chạy theo mỗi host của play nếu không giới hạn ph�
         label: "{{ item }}"
 ~~~
 
-**hosts: localhost** đảm bảo vòng lặp chỉ được thực hiện trong play một-host, không bị lặp trên mỗi managed host. Nếu muốn truy cập hostvars của các host inventory trong play này, cần chạy với đúng inventory:
+**`hosts: localhost`** ensures the loop runs inside a single-host play rather than repeating for every managed host. To inspect inventory `hostvars` from this play, pass the target inventory:
 
 ~~~bash
 ansible-playbook -i inventories/prod/hosts.yml report-canary.yml
 ~~~
 
-**Đừng sử dụng ví dụ này để in mật khẩu, toàn bộ hostvars hoặc facts có dữ liệu cá nhân.**
+**Never use this pattern to print passwords, full `hostvars`, or facts containing personal data.**
 
-## 5. Quy tắc đánh giá độ phức tạp của Jinja khi lặp host
+## 5. Rule of Thumb for Jinja Complexity Across Hosts
 
-Một cách hình dung:
+Think of the workload as:
 
-- **H**: số host đang chạy play.
-- **N**: số host được duyệt để tổng hợp.
-- **M**: số mục trong một file/API response hoặc list.
-- **C**: chi phí render/parse mỗi mục.
+- **H**: number of hosts executing the play.
+- **N**: number of hosts iterated for aggregation.
+- **M**: number of items in a file/API response or list.
+- **C**: render/parse cost per item.
 
-Nếu mỗi host chạy phép xử lý trên **toàn bộ N host** và **M item**, khối lượng công việc có thể gần **H × N × M × C**. Nếu biểu thức còn gọi API lookup trong vòng lặp, chi phí mạng/rate limit có thể nhân lên tương ứng.
+If every host runs logic over **all N hosts** and **M items**, total work approaches **H × N × M × C**. If the expression also calls an API lookup inside the loop, network/rate-limit impact scales alongside it.
 
-Ví dụ không nên dùng cho template lớn:
+Avoid patterns like this in large templates:
 
 ~~~jinja2
-{# Trên mỗi host của nhóm app, lại duyệt mọi host #}
+{# On every host in app, iterate through all hosts again #}
 {% for host in groups['all'] %}
   {% for key, value in hostvars[host].items() %}
     # {{ host }}:{{ key }}={{ value }}
@@ -220,29 +220,29 @@ Ví dụ không nên dùng cho template lớn:
 {% endfor %}
 ~~~
 
-Đoạn trên còn có nguy cơ **rò bí mật**. Chỉ cần một template cấu hình của mỗi host, việc serialize toàn bộ inventory nhiều lần là không cần thiết.
+This also risks **leaking secrets**. When rendering one host's config file, serializing the entire inventory repeatedly is unnecessary.
 
-### Ưu tiên dữ liệu nhỏ, đúng cấp
+### Keep Data Small and at the Right Level
 
-1. **Một host:** dùng biến của chính host, không thông qua hostvars nếu không cần.
-2. **Một nhóm:** dùng **groups.get('app_canary', [])** hay nhóm theo region/role.
-3. **Một báo cáo toàn hệ thống:** chạy trên controller trong play riêng, không lặp lại theo tất cả host.
-4. **Dữ liệu dùng chung:** chuẩn bị một lần cho từng môi trường/nhóm và đưa vào task render dưới dạng list đã giới hạn.
-5. **Dữ liệu cực lớn:** xử lý bằng hệ thống chuyên dụng hoặc API có filter/pagination, trả về manifest/summary đủ dùng.
+1. **Single host:** reference the host's own variables directly without going through `hostvars`.
+2. **Single group:** use **`groups.get('app_canary', [])`** or region/role groups.
+3. **System-wide report:** run on the controller in a dedicated play, not across all hosts.
+4. **Shared data:** prepare once per environment/group and pass a bounded list into rendering tasks.
+5. **Very large datasets:** process via dedicated tooling or filtered/paginated APIs returning a compact manifest/summary.
 
-Tránh cấu trúc **loop trong loop qua tất cả host** nếu chỉ cần mỗi host nhìn thấy vài upstream hoặc một vài thuộc tính cấu hình.
+Avoid **nested loops across all hosts** when each host only needs a handful of upstreams or config attributes.
 
-## 6. Ví dụ an toàn: kiểm tra kích thước trước khi parse JSON
+## 6. Safe Pattern: Check File Size Before Parsing JSON
 
-Giả sử nhóm vận hành cung cấp file nhỏ **data/approved-backends.json** chứa danh sách backend đã được phê duyệt. Chỉ 50 backend trở xuống được phép đi vào template. Mục tiêu là:
+Suppose operations supplies a small **`data/approved-backends.json`** file containing approved backends, and at most 50 backends are allowed in the template. Goals:
 
-- Đọc **metadata file** trước khi đọc nội dung.
-- Từ chối file vượt ngưỡng thay vì nạp vào bộ nhớ vô điều kiện.
-- Parse ở một play chạy trên **localhost**, không phải lặp lại theo host đích.
-- Kiểm tra số lượng item và schema cơ bản.
-- Chỉ sau đó mới render cấu hình lên managed host.
+- Read **file metadata** before reading contents.
+- Reject oversized files instead of loading them unconditionally into memory.
+- Parse once in a **`localhost`** play rather than repeating per managed host.
+- Validate item count and basic schema.
+- Only then render configs onto managed hosts.
 
-Cấu trúc ví dụ:
+Example layout:
 
 ~~~text
 ansible-performance-lab/
@@ -257,7 +257,7 @@ ansible-performance-lab/
     └── deploy-backends.yml
 ~~~
 
-**data/approved-backends.json**:
+**`data/approved-backends.json`**:
 
 ~~~json
 [
@@ -266,9 +266,9 @@ ansible-performance-lab/
 ]
 ~~~
 
-Các địa chỉ **192.0.2.x** chỉ là ví dụ tài liệu.
+The **`192.0.2.x`** addresses are documentation examples only.
 
-**inventories/lab/hosts.yml**:
+**`inventories/lab/hosts.yml`**:
 
 ~~~yaml
 ---
@@ -281,11 +281,11 @@ all:
           ansible_user: deploy
 ~~~
 
-**playbooks/deploy-backends.yml**, gồm hai play:
+**`playbooks/deploy-backends.yml`**, structured as two plays:
 
 ~~~yaml
 ---
-- name: Preflight dữ liệu ở control node
+- name: Preflight data on the control node
   hosts: localhost
   connection: local
   gather_facts: false
@@ -296,14 +296,14 @@ all:
     max_backends: 50
 
   tasks:
-    - name: Xác nhận file là file thường và lấy kích thước
+    - name: Confirm regular file and inspect size
       ansible.builtin.stat:
         path: "{{ approved_path }}"
         follow: false
         get_checksum: false
       register: approved_file
 
-    - name: Giới hạn file trước khi lookup
+    - name: Enforce file size limit before lookup
       ansible.builtin.assert:
         that:
           - approved_file.stat.exists
@@ -311,9 +311,9 @@ all:
           - approved_file.stat.size > 0
           - approved_file.stat.size <= max_file_bytes
         fail_msg: >-
-          File approved-backends không tồn tại hoặc quá kích thước cho phép.
+          approved-backends file is missing or exceeds maximum allowed size.
 
-    - name: Đọc và parse JSON một lần trong play localhost
+    - name: Read and parse JSON once in localhost play
       ansible.builtin.set_fact:
         approved_backends: >-
           {{
@@ -321,7 +321,7 @@ all:
             | from_json
           }}
 
-    - name: Xác nhận dữ liệu là list với số phần tử có giới hạn
+    - name: Verify data is a bounded list
       ansible.builtin.assert:
         that:
           - approved_backends is sequence
@@ -329,9 +329,9 @@ all:
           - approved_backends is not mapping
           - approved_backends | length > 0
           - approved_backends | length <= max_backends
-        fail_msg: Danh sách backend không đạt schema/giới hạn.
+        fail_msg: Backend list failed schema/size constraints.
 
-    - name: Kiểm tra schema từng backend
+    - name: Validate each backend's schema
       ansible.builtin.assert:
         that:
           - item is mapping
@@ -347,19 +347,19 @@ all:
       loop_control:
         label: "{{ item.name | default('invalid') }}"
 
-- name: Render file cấu hình trên host ứng dụng
+- name: Render config file on application hosts
   hosts: app
   become: true
   gather_facts: false
 
   tasks:
-    - name: Xác nhận dữ liệu đã qua preflight
+    - name: Confirm data passed preflight
       ansible.builtin.assert:
         that:
           - hostvars['localhost'].approved_backends is defined
           - hostvars['localhost'].approved_backends | length > 0
 
-    - name: Tạo thư mục cấu hình
+    - name: Create configuration directory
       ansible.builtin.file:
         path: /etc/example-app
         state: directory
@@ -367,7 +367,7 @@ all:
         group: root
         mode: '0755'
 
-    - name: Render file với list backend đã được kiểm tra
+    - name: Render file with validated backend list
       ansible.builtin.template:
         src: ../templates/backends.conf.j2
         dest: /etc/example-app/backends.conf
@@ -379,7 +379,7 @@ all:
         backends: "{{ hostvars['localhost'].approved_backends }}"
 ~~~
 
-**templates/backends.conf.j2**:
+**`templates/backends.conf.j2`**:
 
 ~~~jinja2
 # Managed by Ansible; do not edit by hand.
@@ -388,99 +388,99 @@ backend {{ backend.name }} {{ backend.address }}:{{ backend.port }}
 {% endfor %}
 ~~~
 
-Đây là định dạng cấu hình **giả định của example-app**, không phải syntax chuẩn của Nginx, HAProxy hoặc ứng dụng cụ thể nào. Thay bằng định dạng và lệnh **validate** thật khi áp dụng. Ví dụ **/usr/bin/test -s** chỉ chứng minh file tạm không rỗng, **không chứng minh tính đúng của cấu hình ứng dụng**.
+This is a **hypothetical config format for `example-app`**, not valid Nginx, HAProxy, or any real product syntax. Substitute your real format and **`validate`** command when applying. For instance, **`/usr/bin/test -s`** only checks that the temp file is non-empty; **it does not validate application syntax**.
 
-### Điểm giới hạn của mẫu
+### Limitations of This Pattern
 
-- **stat** kiểm tra kích thước **trước** lookup, nên không nạp file quá ngưỡng trong quy trình thông thường. Tuy nhiên, nếu actor khác có thể sửa file giữa hai task (TOCTOU), kích thước có thể thay đổi: hãy dùng nguồn file/checkout bất biến có phân quyền phù hợp.
-- Play đầu chạy **localhost** để parse **một lần theo lượt playbook**, không lặp lại cho từng host managed; biến **approved_backends** được đưa vào hostvars của localhost.
-- Play sau chỉ tham chiếu **một list nhỏ**. Nó vẫn render config trên mỗi host, đúng khi mỗi host cần file riêng.
-- Giới hạn số item là **50** và kích thước file là **256 KiB** chỉ là **ngưỡng ví dụ**, không phải giới hạn mặc định của Ansible.
-- Không đặt bí mật vào dữ liệu backends để rồi in trong debug; bảo vệ file trên control node và giới hạn quyền truy cập.
-- Ví dụ giả định đã chuẩn bị quyền SSH/become, thư mục project, phần mềm phù hợp và file JSON. Không chạy trên production nếu chưa có phê duyệt.
+- **`stat`** checks size **before** `lookup`, preventing oversized loads under normal conditions. However, if another actor can modify the file between the two tasks (TOCTOU), the size could change: use immutable checkouts/artifacts with strict permissions.
+- The first play runs on **`localhost`** to parse **once per playbook run**, not once per managed host; **`approved_backends`** is stored in `localhost`'s `hostvars`.
+- The second play references only **one small list**. It still renders the config on each host, as expected when each host needs its own file.
+- The **50**-item and **256 KiB** limits are **example thresholds**, not built-in Ansible defaults.
+- Never include secrets in backend data that might be printed in debug output; protect controller files and restrict access.
+- The example assumes SSH/`become` permissions, project directories, target software, and the JSON file exist. Never run in production without approval.
 
-### Tại sao dùng hai play chứ không run_once trên mọi host?
+### Why Use Two Plays Instead of `run_once` Across All Hosts?
 
-**run_once** chỉ thực thi task trên một host trong phạm vi batch đang xử lý. Khi dùng **serial**, task gắn **run_once** có thể được chạy **một lần cho mỗi batch**, không phải chắc chắn một lần trên toàn workflow. Ngoài ra, copy biến từ **run_once/set_fact** sang các host khác phải tính đến quy tắc biến và strategy.
+**`run_once`** only executes on one host within the active batch. Under **`serial`**, a task marked **`run_once`** can execute **once per batch**, rather than strictly once across the whole workflow. Sharing variables from **`run_once`/`set_fact`** to other hosts also depends on variable precedence and strategy rules.
 
-Một **play localhost riêng** khiến ý định “tiền xử lý một lần ở control node” rõ ràng và dễ kiểm tra hơn. Khi dữ liệu dùng chung quá lớn, ngay cả cách này cũng không nên dùng **set_fact** để giữ toàn bộ tập dữ liệu: cần lọc/rút gọn từ nguồn trước.
+A **separate `localhost` play** makes the intent "preprocess once on the control node" explicit and easier to audit. Even then, if shared data is huge, avoid holding the entire raw dataset in **`set_fact`**; filter/trim it at the source first.
 
-## 7. Jinja lớn: tối ưu dữ liệu đầu vào trước khi tối ưu cú pháp
+## 7. Large Jinja Templates: Optimize Input Data Before Tweaking Syntax
 
-Giả sử một template Jinja2 dài hàng nghìn dòng và chứa vòng lặp qua toàn bộ inventory để tạo cấu hình backend. Các nguồn tiêu tốn tài nguyên có thể gồm:
+Suppose a Jinja2 template is thousands of lines long and loops over the full inventory to build a backend configuration. Resource hogs often include:
 
-- Nhiều vòng lặp lồng nhau.
-- Gọi lookup/parse file ở bên trong loop.
-- Dùng **hostvars[hostname]** liên tục để lấy dữ liệu đã có sẵn trong biến hiện tại.
-- **sort/unique/groupby** cùng tập dữ liệu lặp lại.
-- Dựng chuỗi dài bằng các phép biến đổi trung gian rồi nhét vào **set_fact**.
-- Render cùng một khối cấu hình hệt nhau trên hàng trăm host dù có thể chuẩn bị đầu vào chung.
+- Deeply nested loops.
+- Calling `lookup`/file parsing inside a loop.
+- Repeated **`hostvars[hostname]`** lookups for values already available locally.
+- Re-running **`sort`/`unique`/`groupby`** on the same dataset repeatedly.
+- Building huge strings through intermediate transformations stored in **`set_fact`**.
+- Rendering the exact same massive block on hundreds of hosts when a shared input could be prepared once.
 
-### Anti-pattern: lookup bên trong vòng lặp
+### Anti-Pattern: Lookup Inside a Loop
 
 ~~~jinja2
-{# Không khuyến nghị: mỗi vòng có thể lại lookup/parse cùng một file #}
+{# Not recommended: each iteration may re-lookup/parse the same file #}
 {% for hostname in groups['app'] %}
 {% set payload = lookup('ansible.builtin.file', 'data/all.json') | from_json %}
 server {{ hostname }} {{ payload[hostname].address }};
 {% endfor %}
 ~~~
 
-Cách tốt hơn là **đọc một lần ở play tiền xử lý**, giới hạn dữ liệu và đưa phần nhỏ cần thiết vào template:
+A cleaner design **reads once in a preprocessing play**, bounds the data, and passes only the small slice into the template:
 
 ~~~jinja2
-{# backends là list nhỏ, đã qua preflight ở play khác #}
+{# backends is a compact list preflighted in an earlier play #}
 {% for backend in backends %}
 server {{ backend.name }} {{ backend.address }}:{{ backend.port }};
 {% endfor %}
 ~~~
 
-### Tránh truy cập hostvars khi đã có biến local
+### Avoid `hostvars` When a Local Variable Suffices
 
-Nếu template chạy trên từng host và chỉ cần cổng của chính host:
+If a template runs per host and only needs that host's port:
 
 ~~~jinja2
 listen {{ app_bind_port }}
 ~~~
 
-thường đơn giản hơn:
+is simpler than:
 
 ~~~jinja2
 listen {{ hostvars[inventory_hostname].app_bind_port }}
 ~~~
 
-Cả hai có thể cho cùng một giá trị khi biến đã được nạp, nhưng cách thứ nhất ít phụ thuộc vào cơ chế truy cập liên host và dễ test hơn.
+Both can produce the same value once variables are loaded, but the first avoids cross-host lookup indirection and is easier to test.
 
-### Với dữ liệu tập trung, rút gọn theo khu vực
+### Slice Centralized Data by Region or Scope
 
-Thay vì một template chứa tất cả máy chủ của mọi vùng, chuẩn bị dữ liệu theo **region**, **site** hoặc **environment** rồi truyền vào đúng nhóm host. Chú ý hai chiều:
+Instead of one template containing every host in every region, prepare inputs per **region**, **site**, or **environment** and feed them to the matching host group. Watch both sides:
 
-- **Input nhỏ hơn** giúp giảm render time và độ phức tạp.
-- **Định nghĩa nhóm chính xác** giúp tránh bỏ sót backend quan trọng hoặc tạo cấu hình không đồng nhất giữa các host cần cùng trạng thái.
+- **Smaller inputs** cut render time and complexity.
+- **Accurate group definitions** ensure critical backends are never omitted and peers stay consistent.
 
-Một sự tối ưu chỉ chấp nhận được khi **file cấu hình render ra vẫn đúng nghiệp vụ**. Hãy diff output đã được lọc secrets hoặc kiểm tra checksum/baseline khi thay đổi cách tính dữ liệu.
+An optimization is acceptable only when the **rendered config remains functionally identical**. Diff outputs (with secrets masked) or verify checksums/baselines whenever altering how template inputs are computed.
 
-## 8. Giới hạn gather_facts, register và set_fact
+## 8. Bounding `gather_facts`, `register`, and `set_fact`
 
-### Facts: chỉ thu khi có mục đích
+### Facts: Gather Only with Clear Purpose
 
-Theo mặc định, một play có thể thu thập facts trước khi chạy task. Với hàng trăm host, việc này tạo thêm kết nối, thời gian và dữ liệu:
+By default, a play gathers facts before running tasks. Across hundreds of hosts, this adds connections, time, and memory:
 
 ~~~yaml
-- name: Play không cần facts OS
+- name: Play that does not need OS facts
   hosts: app
   gather_facts: false
   tasks:
-    - name: Kiểm tra một biến inventory
+    - name: Validate an inventory variable
       ansible.builtin.assert:
         that:
           - app_environment is defined
 ~~~
 
-Nếu chỉ cần một số thông tin, có thể gọi **ansible.builtin.setup** với subset phù hợp trên hệ điều hành được hỗ trợ:
+When only specific facts are needed, invoke **`ansible.builtin.setup`** with a targeted subset on supported OSes:
 
 ~~~yaml
-- name: Thu facts network cần thiết
+- name: Gather required network facts
   ansible.builtin.setup:
     gather_subset:
       - '!all'
@@ -489,57 +489,57 @@ Nếu chỉ cần một số thông tin, có thể gọi **ansible.builtin.setup
   when: need_network_facts | default(false) | bool
 ~~~
 
-Danh sách subset và khả năng hỗ trợ phụ thuộc platform/phiên bản Ansible; không xem ví dụ này là lựa chọn chung cho network devices hay Windows. Thiết bị mạng thường dùng module facts của collection tương ứng, không phải **setup** như Linux.
+Subset names and support depend on platform and Ansible version; do not treat this as a universal pattern for network devices or Windows. Network devices normally use collection-specific fact modules rather than Linux **`setup`**.
 
-**Fact cache** có thể giảm lần thu facts lặp lại giữa các run khi được cấu hình, nhưng facts cũ có thể khiến cấu hình sai hoặc bỏ sót drift. Phải có TTL/chính sách invalidation và biết rõ task nào cần dữ liệu thời gian thực.
+**Fact caching** can eliminate repeated discovery across runs when configured, yet stale facts can cause misconfigurations or hide drift. Pair it with TTL/invalidation policies and know which tasks demand live data.
 
-### Register giữ dữ liệu kết quả
+### `register` Retains Full Task Payloads
 
-Ví dụ dễ làm tăng bộ nhớ:
+Example prone to memory bloat:
 
 ~~~yaml
-- name: Ví dụ KHÔNG khuyến nghị với tập lớn
+- name: NOT recommended for large files
   ansible.builtin.command: cat /var/log/example-app/huge.log
   register: giant_log
   changed_when: false
 ~~~
 
-Khi thực thi, stdout có thể được tải từ managed node về control node và giữ trong biến result, sau đó còn có thể xuất trong callback output. Không sử dụng cách này để lấy log lớn. Với dữ liệu cần lưu, cân nhắc các công cụ log shipping hoặc **ansible.builtin.fetch** vào kho có quyền phù hợp; muốn kiểm tra dung lượng thì dùng **stat** trước.
+During execution, `stdout` is sent back from the managed node to the control node, held in the registered variable, and potentially emitted in callback logs. Never pull huge logs this way. Use proper log shipping or **`ansible.builtin.fetch`** to restricted storage when archiving is truly needed; check file size first with **`stat`**.
 
-**no_log: true** giúp hạn chế lộ output nhạy cảm trong log, **không biến một kết quả lớn thành kết quả nhỏ trong bộ nhớ**. **loop_control.label** giảm độ dài tên item khi hiển thị, nhưng **không giảm kích thước list loop**.
+**`no_log: true`** masks sensitive output in logs, **it does not shrink the payload held in memory**. Similarly, **`loop_control.label`** shortens displayed item labels, **not the size of the loop list**.
 
-### Set_fact đúng nhiệm vụ
+### Use `set_fact` Purposefully
 
-**ansible.builtin.set_fact** hữu ích để giữ một kết quả cần dùng ở các task sau. Nhưng tránh:
+**`ansible.builtin.set_fact`** is helpful for retaining a value needed by later tasks, yet avoid:
 
 ~~~yaml
-- name: Không khuyến nghị nếu mỗi host lưu cả inventory
+- name: Not recommended if every host stores the full inventory
   ansible.builtin.set_fact:
     entire_inventory_snapshot: "{{ hostvars | to_nice_json }}"
 ~~~
 
-Nó có thể làm tăng bộ nhớ theo số host và làm rò secrets qua kết quả biến. Nếu cần report, tạo một báo cáo nhỏ trên localhost, chỉ với các trường được chọn. Nếu cần cacheable facts, phải đánh giá cả chi phí lưu cache, TTL và rủi ro dữ liệu nhạy cảm tồn tại sau lượt chạy.
+This multiplies memory with host count and risks leaking secrets in variable dumps. When reporting is needed, build a small summary on `localhost` with selected fields only. If using cacheable facts, evaluate cache storage cost, TTL, and sensitive-data persistence risks.
 
-## 9. Phân biệt slurp, fetch và stat khi làm việc với file
+## 9. Choosing Between `slurp`, `fetch`, and `stat` for Files
 
-Ba module có mục tiêu khác nhau:
+These three modules serve distinct goals:
 
-| Module | Đầu ra | Khi nên dùng |
+| Module | Output | When to Use |
 | --- | --- | --- |
-| **ansible.builtin.stat** | Metadata: tồn tại, loại, mode, size, checksum nếu yêu cầu | Kiểm tra nhanh thuộc tính file |
-| **ansible.builtin.slurp** | Nội dung file remote dưới dạng base64 trong kết quả module | File nhỏ và thật sự cần xử lý nội dung trong play |
-| **ansible.builtin.fetch** | Tải file remote về control node | Lưu file/bằng chứng khi cần truy xuất nội dung |
+| **`ansible.builtin.stat`** | Metadata: existence, type, mode, size, optional checksum | Fast checks of file attributes |
+| **`ansible.builtin.slurp`** | Remote file contents base64-encoded in module result | Small files whose contents must be processed in-play |
+| **`ansible.builtin.fetch`** | Downloads remote file to the control node | Collecting files/evidence when raw contents must be saved |
 
-Ví dụ chỉ cần biết file có tồn tại và kích thước:
+Example when only existence and size matter:
 
 ~~~yaml
-- name: Đọc metadata file trên managed node
+- name: Read file metadata on managed node
   ansible.builtin.stat:
     path: /etc/example-app/app.conf
     get_checksum: false
   register: app_config_meta
 
-- name: Kiểm tra file cấu hình hợp lệ
+- name: Verify configuration file is valid
   ansible.builtin.assert:
     that:
       - app_config_meta.stat.exists
@@ -547,34 +547,34 @@ Ví dụ chỉ cần biết file có tồn tại và kích thước:
       - app_config_meta.stat.size > 0
 ~~~
 
-Với file có secret, không cần đưa nội dung về controller nếu chỉ muốn biết nó tồn tại và đúng quyền.
+For files containing secrets, avoid pulling file contents back to the controller when verifying existence and permissions is sufficient.
 
-### Vì sao slurp tốn bộ nhớ?
+### Why Is `slurp` Memory-Heavy?
 
-**slurp** trả nội dung dạng base64. Base64 làm payload lớn hơn dữ liệu nhị phân ban đầu, và hệ thống còn có thể giữ nhiều bản sao tạm để giải mã, biểu diễn JSON hoặc xử lý biến. Các yêu cầu bộ nhớ thực tế phụ thuộc module và phiên bản, nhưng chắc chắn **không nên dùng slurp để đọc một file 500 MB chỉ nhằm đếm số dòng**.
+**`slurp`** returns contents base64-encoded. Base64 expands payload size over raw binary, and runtime structures may keep temporary copies for JSON encoding, decoding, and variable storage. Exact memory overhead depends on module and version, yet you should **never `slurp` a 500 MB file just to count lines**.
 
-Nếu cần lưu file lớn, dùng **fetch** khi phù hợp, kèm chính sách nơi lưu, dung lượng và quyền bảo mật. Một số tùy chọn/checksum của fetch có thể làm phát sinh thêm I/O hoặc truyền dữ liệu; vẫn cần đo trên môi trường thực. Với file thực sự khổng lồ, công cụ truyền file chuyên biệt hoặc lưu trữ đối tượng có thể phù hợp hơn.
+When large files must be retrieved, consider **`fetch`** with strict destination policies, disk limits, and permissions. Certain `fetch` options/checksums still incur I/O or transfer cost; measure in your environment. For truly massive files, dedicated file-transfer tools or object storage are far better suited.
 
-## 10. Tối ưu loop và payload API mà không làm mất tính đúng
+## 10. Optimizing Loops and API Payloads Without Losing Correctness
 
-Một loop có 10.000 phần tử không tự biến thành nhẹ chỉ vì số lượng task Ansible ít. Khi loop có **register**, kết quả có thể chứa danh sách **results** tương ứng với từng phần tử; callback cũng cần xử lý nhiều event.
+A 10,000-element loop does not become lightweight merely because the playbook contains few tasks. When a looped task uses **`register`**, the result can retain a **`results`** entry for all 10,000 items, and callbacks process thousands of events.
 
-### Giảm loop từ đầu vào
+### Filter Loop Inputs Early
 
-Thay vì:
+Instead of:
 
 ~~~yaml
-- name: Duyệt tất cả ứng dụng rồi kiểm tra tên
+- name: Loop over all apps then filter by when
   ansible.builtin.debug:
     msg: "{{ item.name }}"
   loop: "{{ all_applications }}"
   when: item.environment == 'staging'
 ~~~
 
-bạn có thể lọc trước:
+you can pre-filter:
 
 ~~~yaml
-- name: Chỉ duyệt ứng dụng staging
+- name: Loop only over staging apps
   ansible.builtin.debug:
     msg: "{{ item.name }}"
   loop: >-
@@ -585,51 +585,51 @@ bạn có thể lọc trước:
     }}
 ~~~
 
-Cách thứ hai giảm số lượt task/module của vòng lặp nếu danh sách ban đầu đã tồn tại, nhưng **vẫn phải duyệt all_applications để lọc**. Với một API hàng triệu bản ghi, nên đưa điều kiện environment vào **API query** và dùng phân trang để không tải toàn bộ về.
+The second form cuts task/module iterations once `all_applications` is already in memory, yet **still scans all of `all_applications` to filter**. For an API with millions of records, push the environment filter into the **API query** and paginate so you never download the whole dataset.
 
-### Batching và tác động thật
+### Batching and What It Actually Changes
 
-Filter **batch(n)** có thể chia một list thành các nhóm nhỏ cho bước tiếp theo:
+The **`batch(n)`** filter splits a list into smaller chunks for downstream steps:
 
 ~~~jinja2
 {{ selected_items | batch(25) | list }}
 ~~~
 
-Nó hữu ích để tổ chức xử lý theo đợt, nhưng **không đồng nghĩa giảm dung lượng list gốc đã tồn tại**. Muốn giảm peak memory của một tập rất lớn, phải hạn chế kích thước dữ liệu từng lần đọc, xử lý từng trang từ nguồn hoặc thiết kế cơ chế streaming/chunk ngoài một Jinja expression khổng lồ.
+It helps structure chunked processing, yet **does not reduce the memory of an already-loaded full list**. To lower peak memory on massive datasets, limit read size per request, process page by page from the source, or stream/chunk outside one giant Jinja expression.
 
-Đối với nhiều managed hosts, các tham số:
+Across managed hosts, scheduling parameters control concurrency:
 
-- **serial** giới hạn số host được xử lý theo batch của play.
-- **forks** ảnh hưởng mức song song của worker connections/tasks.
-- **throttle** có thể giới hạn số host chạy đồng thời một task cụ thể.
-- **loop_control.pause** có thể giảm tốc độ gửi request từ một loop khi cần tôn trọng API rate limit.
+- **`serial`** caps hosts per play batch.
+- **`forks`** sets parallel worker processes/connections.
+- **`throttle`** caps concurrent hosts executing a specific task.
+- **`loop_control.pause`** adds pauses between loop iterations to respect API rate limits.
 
-Các tham số này điều khiển **lập lịch và mức đồng thời**, không sửa được một biểu thức Jinja đánh giá 10 MB dữ liệu mỗi host. Tăng forks quá cao còn có thể tăng CPU/RAM trên control node hoặc vượt giới hạn kết nối/API.
+These parameters control **scheduling and concurrency**, not the algorithmic cost of evaluating a 10 MB Jinja expression per host. Raising `forks` too high can also spike controller CPU/RAM or hit connection/API limits.
 
-## 11. Đo trước và sau: không tối ưu theo cảm tính
+## 11. Measure Before and After: Do Not Optimize Blindly
 
-Thực hành tối ưu nên bắt đầu bằng **một đường cơ sở (baseline)**. Với cùng revision, inventory, dữ liệu đầu vào và môi trường:
+Optimization should begin with a **baseline** using the exact same revision, inventory, inputs, and environment:
 
-1. Chọn tập host đại diện hoặc lab canary.
-2. Ghi version **ansible-core**, collection, Python và Execution Environment.
-3. Đo tổng thời gian, peak resident memory ở control node khi có công cụ phù hợp và số task/host.
-4. Quan sát task hoặc template nào tốn thời gian, callback output và số request API.
-5. Chỉ thay một nhóm yếu tố mỗi lượt: giới hạn lookup, giảm hostvars, rút gọn facts, batch, hoặc điều chỉnh forks.
-6. Chạy lại cùng điều kiện đủ số lần để tránh nhận nhầm khác biệt do cache/network.
-7. Xác minh cấu hình render ra và kết quả nghiệp vụ **không thay đổi ngoài dự kiến**.
+1. Select a representative host group or lab canary.
+2. Record versions of **`ansible-core`**, collections, Python, and Execution Environment.
+3. Measure total runtime, controller peak resident memory (with suitable tooling), and task/host counts.
+4. Identify slow tasks or templates, callback volume, and API request counts.
+5. Change one category of factor per round: limit lookups, trim `hostvars`, shrink facts, batch, or adjust `forks`.
+6. Repeat enough times under identical conditions to rule out caching/network jitter.
+7. Confirm rendered configs and functional outcomes **did not change unexpectedly**.
 
-### Ví dụ đo trên Linux với GNU time
+### Example Measurement on Linux with GNU `time`
 
 ~~~bash
-# Chạy trên môi trường lab hoặc canary có quyền phù hợp
+# Run in an authorized lab or canary environment
 /usr/bin/time -v \
   ansible-playbook -i inventories/lab/hosts.yml \
   playbooks/deploy-backends.yml
 ~~~
 
-GNU **time -v** thường báo **Elapsed wall clock time** và **Maximum resident set size** của tiến trình được đo. Một hệ thống Ansible có nhiều process con, container, callback hoặc helper có thể cần phương pháp đo bổ sung để nắm **toàn bộ mức dùng tài nguyên**; không giả định chỉ số từ một process đã bao phủ mọi container/worker.
+GNU **`time -v`** typically reports **Elapsed wall clock time** and **Maximum resident set size** for the measured process. Because Ansible can spawn child workers, containers, callbacks, or helpers, additional tooling is often needed to capture **total resource usage**; never assume one parent process's RSS covers all child forks or containers.
 
-Nếu dùng **ansible.posix.profile_tasks** hoặc plugin đo task tương đương, hãy kiểm tra collection và plugin đã được cài, sau đó cấu hình callback theo phiên bản của hệ thống. Ví dụ trên shell Linux:
+If using **`ansible.posix.profile_tasks`** or a similar task-timing plugin, verify the collection and plugin are installed and configured for your version. Example in a Linux shell:
 
 ~~~bash
 ANSIBLE_CALLBACKS_ENABLED=ansible.posix.profile_tasks \
@@ -637,38 +637,38 @@ ANSIBLE_CALLBACKS_ENABLED=ansible.posix.profile_tasks \
   playbooks/deploy-backends.yml
 ~~~
 
-Nếu callback không có mặt, phải cài/cho phép theo chính sách chứ không tự cho rằng câu lệnh sẽ hoạt động trên mọi runner. Chế độ verbose **-vvv** có thể giúp điều tra nhưng cũng làm tăng output/log, và có nguy cơ lộ thông tin cần che; không dùng làm cấu hình đo mặc định khi cần so sánh hiệu năng.
+If the callback is absent, install/enable it per policy rather than assuming the command works on every runner. Verbose **`-vvv`** helps debug, yet inflates output/logs and risks exposing sensitive values; never use it as a default benchmarking setting.
 
-### Bảng kết quả đo mẫu
+### Sample Measurement Table
 
-| Chỉ số | Trước | Sau | Cách diễn giải |
+| Metric | Before | After | Interpretation |
 | --- | ---: | ---: | --- |
-| Số host trong play | 200 | 200 | Giữ phạm vi tương đương |
-| JSON được parse tại controller | Mỗi host một lần | Một play localhost | Giảm công việc lặp |
-| Số backend thực sự dùng | 20 | 20 | Đầu ra nghiệp vụ không đổi |
-| Tổng thời gian | Cần đo | Cần đo | Không tự bịa số cải thiện |
-| Peak memory | Cần đo | Cần đo | Phụ thuộc runner/process và dữ liệu |
-| Số host FAIL | 0 kỳ vọng | 0 kỳ vọng | Bắt buộc giữ chất lượng |
-| Checksum/verification cấu hình | Baseline | So sánh | Kiểm tra equivalence hoặc thay đổi được duyệt |
+| Hosts in play | 200 | 200 | Keep scope identical |
+| JSON parsed on controller | Once per host | Single `localhost` play | Eliminates redundant parsing |
+| Active backends used | 20 | 20 | Business output unchanged |
+| Total duration | Measure | Measure | Never fabricate speedup numbers |
+| Peak memory | Measure | Measure | Depends on runner/processes and data |
+| Failed hosts | 0 expected | 0 expected | Quality must hold |
+| Config checksum/verification | Baseline | Compare | Verify equivalence or approved changes |
 
-**Không đặt mục tiêu giảm thời gian bằng mọi giá.** Một bản tối ưu bỏ qua kiểm tra schema, bảo mật, idempotency hoặc hậu kiểm có thể nhanh hơn nhưng sai.
+**Never chase shorter runtime at all costs.** An optimization that skips schema validation, security checks, idempotency, or post-checks may run faster while breaking production.
 
-## 12. Giảm callback output và rủi ro lộ dữ liệu
+## 12. Cutting Callback Output and Data Exposure Risk
 
-Output nhiều cũng là chi phí: terminal/CI logs, lưu trữ job events của AWX/Controller và hệ thống thu thập log có thể tốn thời gian/không gian đĩa.
+Verbose output also carries cost: terminal/CI logs, AWX/Controller job event persistence, and log pipelines consume time and storage.
 
-Một task debug toàn bộ dữ liệu:
+Dumping everything with `debug`:
 
 ~~~yaml
-- name: KHÔNG in toàn bộ hostvars
+- name: Do NOT print full hostvars
   ansible.builtin.debug:
     var: hostvars
 ~~~
 
-vừa tăng output vừa tiềm ẩn lộ credentials, cấu trúc nội bộ, token và kết quả task nhạy cảm. Thay bằng:
+bloats logs and risks exposing credentials, internal topology, tokens, and sensitive task outputs. Replace with:
 
 ~~~yaml
-- name: Báo một số trường không nhạy cảm
+- name: Report only non-sensitive fields
   ansible.builtin.debug:
     msg:
       host: "{{ inventory_hostname }}"
@@ -676,127 +676,127 @@ vừa tăng output vừa tiềm ẩn lộ credentials, cấu trúc nội bộ, t
       backend_count: "{{ hostvars['localhost'].approved_backends | default([]) | length }}"
 ~~~
 
-Nếu áp dụng cho nhiều host, kết quả vẫn có nhiều dòng; chỉ in những thông tin cần dùng để điều tra. Khi cần báo cáo một lần cho cả run, đưa vào play localhost hoặc dùng artifact được thiết kế có giới hạn.
+Across many hosts, even this prints one line per host; emit only what is needed for diagnosis. For a single run-level summary, place it in the `localhost` play or a bounded artifact.
 
-### no_log bảo vệ log nhưng không giảm payload
+### `no_log` Protects Logs, Not Payload Size
 
 ~~~yaml
-- name: Task xử lý dữ liệu nhạy cảm
+- name: Task handling sensitive data
   ansible.builtin.set_fact:
     secret_value: "{{ vault_secret_value }}"
   no_log: true
 ~~~
 
-Không nên coi ví dụ này là tối ưu: **no_log** che kết quả task, nhưng biến secret vẫn tồn tại trong ngữ cảnh thực thi. Nên tránh tạo bản sao secret lớn hoặc ghép nó vào một cấu trúc **set_fact** không cần thiết. Khi render file chứa password, dùng **no_log: true**, quyền file phù hợp và kiểm soát diff/artifacts.
+Do not treat this as a performance optimization: **`no_log`** suppresses log output, yet the secret variable remains in execution memory. Avoid duplicating large secrets or embedding them in unnecessary **`set_fact`** structures. When rendering files containing passwords, use **`no_log: true`**, strict file permissions, and diff/artifact controls.
 
-### Bảo vệ thông tin trong phép đo
+### Protecting Sensitive Data in Benchmark Reports
 
-Để đo hiệu năng, không cần lưu toàn bộ JSON dữ liệu vận hành. Báo cáo nên giữ **kích thước, số lượng, thời gian, host scope, commit và trạng thái**, chứ không giữ plaintext chứa bí mật. Logs và artifact cần quyền truy cập, retention phù hợp với môi trường.
+Performance reports do not need full operational JSON payloads. Keep **sizes, counts, timings, host scope, commits, and status**, not plaintext secrets. Enforce proper access controls and retention on logs and artifacts.
 
-## 13. Những trường hợp vẫn nên giữ xử lý Jinja lớn
+## 13. When Heavy Jinja Processing Is Still Justified
 
-Không phải mọi trường hợp dùng Jinja trên dữ liệu lớn đều sai. Ví dụ:
+Not every large Jinja workload is a mistake. Examples:
 
-- Cần tạo một cấu hình tổng hợp duy nhất cho máy load balancer từ hàng nghìn backend.
-- Cần kiểm tra sự đồng nhất của toàn bộ inventory theo một baseline.
-- Cần xuất một manifest tập trung cho hệ thống audit.
+- Generating a single consolidated load-balancer configuration across thousands of backends.
+- Auditing consistency across an entire inventory against a baseline.
+- Exporting a centralized manifest for compliance auditing.
 
-Trong các trường hợp này, nên xác định **có thật sự cần toàn bộ dữ liệu** và **điểm thực thi duy nhất**:
+In these cases, confirm **you genuinely need the full dataset** and establish a **single execution point**:
 
-1. Gom dữ liệu trong **một job/controller-side** thay vì chạy lại trên mọi host.
-2. Chuẩn bị danh sách đã kiểm tra ở nguồn với thứ tự ổn định.
-3. Dùng các công cụ xử lý dữ liệu chuyên biệt nếu kích thước lớn vượt khả năng mong đợi của playbook/Jinja.
-4. Nếu dữ liệu chứa secrets, không serialize thẳng sang báo cáo.
-5. Kiểm thử thời gian, peak memory, idempotency, nội dung file và phương án rollback trước khi triển khai.
+1. Aggregate data in **one controller-side job/play** rather than repeating across every host.
+2. Prepare validated, deterministically ordered lists at the source.
+3. Offload to specialized data-processing tools if scale exceeds practical playbook/Jinja limits.
+4. Never serialize secrets straight into reports.
+5. Test duration, peak memory, idempotency, generated outputs, and rollback before deploying.
 
-Một cấu hình lớn có thể cần nhiều thời gian để render, nhưng vẫn chấp nhận được nếu được thực hiện một lần, đúng nguồn, có tài nguyên dự phòng, có timeout và bằng chứng kiểm tra. Mục tiêu là **giảm công việc thừa**, không phải loại bỏ mọi tác vụ nặng một cách mù quáng.
+A large configuration may legitimately take longer to render and still be acceptable when executed once from a clean source with headroom, timeouts, and verification evidence. The goal is **cutting wasted work**, not blindly banning heavy tasks.
 
-## 14. Tích hợp kiểm soát hiệu năng vào CI/CD và AWX/Controller
+## 14. Integrating Performance Controls into CI/CD and AWX/Controller
 
-Đối với repository Ansible có pipeline:
+For Ansible repositories with CI pipelines:
 
 ~~~mermaid
 flowchart TD
-    A[PR đổi lookup, template hoặc inventory] --> B[Kiểm tra cú pháp/lint]
-    B --> C[Test schema và ngưỡng dữ liệu]
-    C --> D[Render thử với inventory mẫu lớn]
-    D --> E[Đo thời gian, bộ nhớ và kiểm tra output]
-    E --> F{Kết quả và giới hạn đạt?}
-    F -- Không --> G[Sửa logic hoặc nguồn dữ liệu]
-    F -- Có --> H[Review, merge]
-    H --> I[Canary staging/production]
-    I --> J[Hậu kiểm cấu hình và dịch vụ]
-    J --> K[Ghi bằng chứng và mở rộng theo đợt]
+    A[PR changes lookup, template, or inventory] --> B[Syntax and lint checks]
+    B --> C[Schema and data-threshold tests]
+    C --> D[Dry-render against large sample inventory]
+    D --> E[Measure time, memory, and inspect output]
+    E --> F{Results and limits pass?}
+    F -- No --> G[Fix logic or data source]
+    F -- Yes --> H[Review and merge]
+    H --> I[Canary in staging/production]
+    I --> J[Post-check configs and services]
+    J --> K[Record evidence and roll out in waves]
 ~~~
 
-Các giới hạn có thể được quy định thành **hợp đồng dữ liệu**:
+Limits can be enforced as **data contracts**:
 
-| Hạng mục | Ví dụ chính sách | Ý nghĩa |
+| Item | Example Policy | Meaning |
 | --- | --- | --- |
-| Dữ liệu JSON lookup | Không quá 256 KiB theo từng tệp đã duyệt | Giữ parse ở mức dự kiến |
-| Số backend mỗi config | Không quá 50 trong lab | Ngăn cấu hình phình ra ngoài thiết kế |
-| Nhóm host được tổng hợp | Chỉ nhóm được phê duyệt | Tránh scan cả inventory |
-| Thời gian render | Đo trên runner chuẩn và đặt ngưỡng | Phát hiện regression |
-| Kết quả task | Không register/log payload lớn không cần | Tránh tăng RAM và log |
-| Facts | Tắt khi không dùng; chỉ thu subset cần thiết | Giảm overhead |
-| Vòng đời test | Canary, hậu kiểm và cleanup | Đảm bảo tối ưu không phá hệ thống |
+| Lookup JSON size | Max 256 KiB per approved file | Keeps parsing predictable |
+| Backends per config | Max 50 in lab | Prevents unbounded config growth |
+| Aggregated host group | Approved group only | Prevents scanning entire inventory |
+| Render time | Measured on standard runner with budget | Catches regressions |
+| Task results | Do not register/log large payloads needlessly | Limits RAM and log growth |
+| Facts | Disable when unused; gather only needed subsets | Cuts overhead |
+| Test lifecycle | Canary, post-checks, and cleanup | Ensures optimizations do not break systems |
 
-Các ngưỡng **256 KiB** và **50** chỉ dành cho bài lab, không phải hạn mức Ansible. Với production, dùng số liệu thực tế và nhu cầu nghiệp vụ để xác định budget. Một giới hạn quá thấp có thể chặn nhu cầu hợp lệ; một giới hạn quá cao không có cảnh báo có thể che hiệu năng xuống cấp.
+Thresholds like **256 KiB** and **50** are lab examples, not Ansible limits. Base production budgets on real metrics and business requirements. Overly tight caps block valid work; overly loose caps without alerts let performance quietly degrade.
 
-Với **AWX/Controller**, nên quan sát riêng thời gian chờ job được xếp lịch, thời gian khởi động Execution Environment, thời gian kết nối host và thời gian chạy các task. Đừng quy toàn bộ thời gian từ lúc bấm Launch đến lúc job hoàn thành cho Jinja: lịch queue hoặc tải runner có thể là nguyên nhân.
+In **AWX/Controller**, track job queue wait time, Execution Environment startup, host connection setup, and task runtime separately. Do not blame Jinja for total Launch-to-Finish latency when queue backlogs or runner contention caused the wait.
 
-## 15. Lỗi thường gặp và cách xử lý
+## 15. Common Errors and Fixes
 
-| Triệu chứng | Nguyên nhân có thể | Cách khắc phục |
+| Symptom | Possible Cause | Fix |
 | --- | --- | --- |
-| CPU controller cao khi render | Jinja loop lồng nhiều vòng, parse file lặp | Giới hạn input và tính dữ liệu chung trước |
-| RAM tăng bất thường khi debug | Dump hostvars, register output lớn | Chỉ lấy trường cần, không serialize toàn bộ |
-| Dùng **| length** mà vẫn chậm | Lookup/fileglob vẫn lấy đủ dữ liệu để đếm | Giới hạn nguồn, filter server-side |
-| Jinja **| list** tạo bộ nhớ lớn | Materialize iterator trên tập rất nhiều item | Thu hẹp dữ liệu trước khi list |
-| Mỗi host phải đợi API giống nhau | Lookup API lặp lại theo host | Một bước controller-side hoặc cache có TTL phù hợp |
-| Ansible slurp làm RAM tăng | File remote trả base64 | Dùng stat/fetch hoặc xử lý log chuyên dụng |
-| Template kết quả khác nhau khi tối ưu | Thứ tự dữ liệu, filter, group membership đổi | Test output, checksum và review diff |
-| **run_once** chạy lại trong serial | run_once có phạm vi batch | Tách play localhost cho dữ liệu dùng chung |
-| **gather_facts** chậm hàng loạt | Thu cả facts không được dùng | gather_facts false hoặc subset phù hợp |
-| Tăng **forks** làm chậm hơn | Quá nhiều process/kết nối/API request | Đo điểm tối ưu, dùng serial/throttle |
-| Output CI quá lớn | Loop debug, callback verbose, failed result lớn | Giảm log theo trường, bảo vệ secrets |
-| Fact cache cho kết quả sai | Dữ liệu stale vượt TTL | Cache invalidation và chọn đọc trực tiếp khi cần |
-| Check mode PASS nhưng deploy lỗi | Test không dùng cùng dữ liệu/nguồn hay side effect | Hậu kiểm canary thực tế, không phụ thuộc check mode |
-| Controller job chậm nhưng Ansible task nhanh | Queue, EE startup, worker capacity | Đo riêng từng giai đoạn |
-| Biến **undefined** khi map hostvars | Không phải host nào cũng có key | Dùng default hoặc assert schema theo nhóm |
-| Tối ưu làm mất bảo mật | Ghi dữ liệu nhạy cảm vào cache/report để tái sử dụng | Phân loại dữ liệu, Vault, no_log, quyền lưu trữ |
+| High controller CPU during render | Nested Jinja loops, repeated file parsing | Limit inputs and precompute shared data once |
+| Unusual RAM spikes during debug | Dumping `hostvars`, registering huge outputs | Select only needed fields; never serialize everything |
+| Still slow despite **`\| length`** | `lookup`/`fileglob` still fetches everything before counting | Filter at source or server-side |
+| Jinja **`\| list`** allocates huge memory | Materializing iterators over massive item sets | Narrow data before converting to list |
+| Every host waits on the same API | Per-host API lookup | Run once controller-side or cache with suitable TTL |
+| Ansible `slurp` spikes RAM | Remote file returned as base64 | Use `stat`/`fetch` or dedicated log shipping |
+| Template output changes after optimizing | Data order, filtering, or group membership shifted | Test output, checksums, and review diffs |
+| **`run_once`** runs multiple times under `serial` | `run_once` is scoped per batch | Move shared work into a `localhost` play |
+| **`gather_facts`** slow across fleet | Gathering unused facts | Use `gather_facts: false` or targeted subset |
+| Raising **`forks`** slows runs down | Too many concurrent processes/connections/API calls | Measure inflection point; tune `serial`/`throttle` |
+| Oversized CI logs | Looped debug, verbose callbacks, huge failed results | Log selected fields; protect secrets |
+| Fact cache yields wrong results | Stale data beyond TTL | Invalidate cache and query live when needed |
+| Check mode passes yet deploy fails | Tests used mismatched data/sources or skipped side effects | Validate with real canary post-checks, not check mode alone |
+| Controller job slow while Ansible tasks are fast | Queueing, EE startup, worker capacity | Measure each phase independently |
+| **`undefined`** variable mapping `hostvars` | Not every host defines the key | Use `default` or assert per-group schemas |
+| Optimization compromises security | Caching/logging sensitive data in plaintext for reuse | Classify data, use Vault, `no_log`, strict storage ACLs |
 
-## 16. Bài tập thực hành
+## 16. Hands-On Exercises
 
-**Bài 1 — Ước lượng chi phí.** Một play chạy trên 800 host; trên mỗi host, template duyệt **groups['all']** và parse lại file JSON 5 MB. Hãy tính số lượt duyệt host và parse tiềm năng. Nêu vì sao con số logic chưa đủ để suy trực tiếp ra peak RAM.
+**Exercise 1 — Estimate cost.** A play runs on 800 hosts; on each host, a template iterates over **`groups['all']`** and re-parses a 5 MB JSON file. Estimate the potential number of host iterations and file parses, and explain why logical counts alone do not directly equal peak RAM.
 
-**Bài 2 — Chọn nơi lọc.** Một API trả 300.000 bản ghi nhưng chỉ 100 bản thuộc region đang triển khai. So sánh filter ở API với lọc sau khi đã đưa toàn bộ JSON vào Jinja. Phác thảo API request hoặc quy trình phân trang theo khả năng dịch vụ.
+**Exercise 2 — Choose where to filter.** An API returns 300,000 records, only 100 of which belong to the target deployment region. Compare filtering at the API versus filtering after loading the full JSON into Jinja. Sketch an API query or pagination flow matching service capabilities.
 
-**Bài 3 — Kiểm soát file lookup.** Viết preflight dùng **stat**, **assert** và **lookup('file') | from_json** để không parse file vượt 1 MiB. Giải thích giới hạn TOCTOU giữa stat và lookup.
+**Exercise 3 — Guard file lookups.** Write a preflight using **`stat`**, **`assert`**, and **`lookup('file') | from_json`** to reject files over 1 MiB. Explain the TOCTOU limitation between `stat` and `lookup`.
 
-**Bài 4 — Hostvars.** Thay một task **debug: var=hostvars** bằng báo cáo chỉ in tên host, môi trường và địa chỉ quản trị của các host canary. Giải thích cách tránh lặp báo cáo trên mỗi host bằng play localhost.
+**Exercise 4 — `hostvars`.** Replace a **`debug: var=hostvars`** task with a report printing only hostname, environment, and management IP for canary hosts. Explain how to avoid repeating the report per host using a `localhost` play.
 
-**Bài 5 — run_once và serial.** Một play dùng **serial: 20** trên 200 host và task **run_once** để gọi API dữ liệu chung. Dự đoán số lần task có thể chạy và đề xuất cách tổ chức job để chỉ gọi API một lần theo toàn lượt.
+**Exercise 5 — `run_once` and `serial`.** A play uses **`serial: 20`** across 200 hosts with a **`run_once`** task calling a global data API. Predict how many times the task may run and propose how to structure the job so the API is called once per run.
 
-**Bài 6 — Template lớn.** Một Jinja loop gọi **lookup('file') | from_json** ở bên trong vòng lặp 1.000 lần. Viết lại thành mô hình preflight parse một lần, giới hạn input và truyền list cần thiết vào template.
+**Exercise 6 — Large template.** A Jinja loop calls **`lookup('file') | from_json`** inside a 1,000-iteration loop. Rewrite it using the preflight parse-once pattern, bounded inputs, and passing a compact list into the template.
 
-**Bài 7 — Slurp hay fetch?** Cần lấy file log 200 MB trên managed node để điều tra nhưng không xử lý nội dung trong play. So sánh **slurp**, **fetch**, **stat** và giải pháp log shipping theo chi phí bộ nhớ, truyền dữ liệu và bảo mật.
+**Exercise 7 — `slurp` or `fetch`?** You need to retrieve a 200 MB log file from a managed node for investigation without parsing it inside the play. Compare **`slurp`**, **`fetch`**, **`stat`**, and log shipping in terms of memory, transfer cost, and security.
 
-**Bài 8 — Đo.** Thiết kế benchmark gồm 3 lần chạy trước/sau với cùng inventory, EE image, tập dữ liệu và forks. Nêu chỉ số cần ghi cùng các kiểm tra không được bỏ qua để bảo đảm output đúng.
+**Exercise 8 — Benchmark design.** Design a benchmark with 3 before/after runs holding inventory, EE image, dataset, and `forks` constant. List the metrics to capture and the correctness checks that must not be skipped.
 
-**Bài 9 — Register trong loop.** Một task chạy 50.000 item và register toàn bộ result. Đề xuất cách rút gọn dữ liệu từ nguồn, chia xử lý có kiểm soát, và vì sao **no_log: true** không tự giảm dung lượng biến register.
+**Exercise 9 — `register` in loops.** A task loops over 50,000 items and registers the entire result. Propose how to trim data at the source, batch safely, and explain why **`no_log: true`** does not shrink the registered variable's size.
 
-**Bài 10 — Hiệu năng và an toàn.** Một thành viên đề xuất cache toàn bộ hostvars gồm secrets vào file plaintext để tăng tốc. Hãy đánh giá rủi ro và thiết kế cách cache chỉ metadata cần thiết, có TTL, quyền truy cập và cơ chế kiểm tra drift.
+**Exercise 10 — Performance and security.** A teammate proposes caching all `hostvars`—including secrets—into a plaintext file to speed up runs. Assess the risks and design an approach caching only needed non-secret metadata with TTL, ACLs, and drift checks.
 
-## 17. Ghi nhớ khi tối ưu Ansible và Jinja
+## 17. Key Takeaways for Optimizing Ansible and Jinja
 
-- **Giới hạn dữ liệu từ nguồn trước khi parse**. Cắt list sau khi lookup không hoàn tác chi phí tải dữ liệu.
-- **Đọc hostvars theo host/nhóm và key cần dùng**, không serialize toàn bộ inventory trên mỗi host.
-- **Đưa xử lý chung sang play localhost** khi thật sự chỉ cần chạy một lần; chú ý **run_once** có thể lặp theo **serial batch**.
-- **Truyền list nhỏ đã được kiểm tra vào template**; tránh lookup/parse JSON lặp trong vòng Jinja và vòng task.
-- **Tắt gather_facts khi không cần, tránh register/slurp kết quả lớn và giảm callback output**. **no_log** bảo vệ log nhưng không thay đổi kích thước payload.
-- **forks, serial, throttle và batch** kiểm soát mức đồng thời, không tự sửa thuật toán xử lý dữ liệu.
-- **Đo trước/sau trên cùng điều kiện**, ghi thời gian, bộ nhớ, số request, host scope và kết quả sau triển khai; không giả định tối ưu có hiệu quả nếu chưa đo.
-- **Giữ kiểm tra bảo mật, idempotency và hậu kiểm**: một playbook nhanh nhưng tạo cấu hình sai hoặc làm lộ secrets không phải cải tiến.
+- **Limit data at the source before parsing.** Slicing a list after `lookup` does not undo the cost of loading it.
+- **Read `hostvars` by specific host/group and key**, never serializing the entire inventory on every host.
+- **Move shared processing to a `localhost` play** when it truly needs to run once; remember **`run_once`** can repeat per **`serial` batch**.
+- **Pass validated, compact lists into templates**; avoid repeated `lookup`/JSON parsing inside Jinja loops or task loops.
+- **Disable `gather_facts` when unused, avoid `register`/`slurp` on huge payloads, and trim callback output.** **`no_log`** protects logs but does not shrink payload size.
+- **`forks`, `serial`, `throttle`, and `batch` control concurrency**, not poor data-processing algorithms.
+- **Measure before and after under identical conditions**, tracking time, memory, request counts, host scope, and post-deployment outputs; never assume an optimization worked without measuring.
+- **Preserve security checks, idempotency, and post-checks**: a faster playbook that writes bad configs or leaks secrets is not an improvement.
 
-Quản lý đúng phạm vi lookup, hostvars và dữ liệu Jinja giúp Ansible xử lý nhiều máy nhất quán hơn, ít lãng phí CPU/RAM trên control node và dễ dự đoán chi phí khi quy mô hạ tầng tăng. Hiệu năng bền vững đến từ **đầu vào vừa đủ, xử lý đúng nơi, dữ liệu có giới hạn và kết quả đã được kiểm chứng**.
+Managing lookups, `hostvars`, and Jinja data boundaries keeps multi-host Ansible runs consistent, cuts wasted CPU/RAM on the control node, and makes scaling predictable as infrastructure grows. Sustainable performance comes from **right-sized inputs, executing in the right place, bounded data, and verified outcomes**.

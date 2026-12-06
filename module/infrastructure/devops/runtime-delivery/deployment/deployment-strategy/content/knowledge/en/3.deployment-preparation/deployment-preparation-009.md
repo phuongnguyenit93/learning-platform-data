@@ -1,53 +1,53 @@
-# Xây dựng checklist trước triển khai và lưu bằng chứng kiểm tra
+# Building a Pre-Deployment Checklist and Storing Verification Evidence
 
-## 1. Mục tiêu: chỉ phát hành khi đã chứng minh được mức sẵn sàng
+## 1. Objective: Release Only When Readiness Is Proven
 
-Trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**, bạn học cách so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud. Trước khi thực hiện bất kỳ chiến lược nào, đội vận hành cần có một checklist đủ rõ để trả lời ba câu hỏi:
+In the **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY** module, you learn to compare Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk; practice traffic shifting, health checks, release observation, data compatibility assurance, and rollback on Kubernetes or cloud platforms. Before executing any strategy, the operations team needs a checklist clear enough to answer three questions:
 
-1. **Đã chuẩn bị đúng thứ cần phát hành chưa?** Đúng mã nguồn, image, cấu hình, manifest, môi trường và phụ thuộc.
-2. **Có thể phát hiện và giới hạn sự cố không?** Có health check, metric, log, trace, ngưỡng dừng, người chịu trách nhiệm và đường rollback.
-3. **Có bằng chứng để người khác xác minh quyết định không?** Có kết quả kiểm thử, ảnh chụp trạng thái, log lệnh, mã phiên bản, thời điểm, nguồn dữ liệu và người xác nhận.
+1. **Have we prepared the exact right thing to release?** Correct source code, image, configuration, manifests, environment, and dependencies.
+2. **Can we detect and contain an incident?** Health checks, metrics, logs, traces, stop thresholds, accountable owners, and a rollback path.
+3. **Is there verifiable evidence supporting the decision?** Test results, state snapshots, command logs, version identifiers, timestamps, data sources, and named sign-offs.
 
-Checklist trước triển khai không phải một biểu mẫu để đánh dấu cho đủ. Mỗi mục phải gắn với điều kiện chấp nhận và bằng chứng có thể kiểm tra lại. Nếu một điều kiện quan trọng chưa đạt, quyết định phù hợp là hoãn hoặc thu hẹp phạm vi phát hành cho đến khi rủi ro được xử lý.
+A pre-deployment checklist is not a rubber-stamp form to check off mechanically. Every item must tie to acceptance criteria and verifiable evidence. If a mandatory condition fails, the proper decision is to postpone or narrow the release scope until the risk is addressed.
 
-Sau bài học, bạn có thể lập change record cho một release, kiểm tra readiness của ứng dụng và nền tảng, chọn các bước preflight phù hợp với Recreate/Rolling Update/Blue-Green/Canary, thu thập bằng chứng an toàn và đưa ra quyết định Go/No-Go có căn cứ.
+After this lesson, you can create a change record for a release, check application and platform readiness, select preflight steps tailored to Recreate/Rolling Update/Blue-Green/Canary, gather evidence safely, and make an evidence-based Go/No-Go decision.
 
-## 2. Nguyên tắc lưu bằng chứng triển khai
+## 2. Principles for Storing Deployment Evidence
 
-Bằng chứng tốt phải cho người xem biết **đã kiểm tra điều gì, ở đâu, khi nào, bằng phiên bản nào, kết quả ra sao và ai xác nhận**. Một ảnh chụp màn hình không có thời gian hoặc không rõ cluster có thể không đủ để chứng minh một điều kiện triển khai.
+Good evidence tells a reviewer **what was checked, where, when, with which version, what the result was, and who verified it**. A screenshot missing a timestamp or cluster identifier may be insufficient to prove a deployment precondition.
 
-Áp dụng các nguyên tắc sau:
+Apply these principles:
 
-- **Có thể truy vết:** liên kết bằng chứng với release ID, commit, image digest, môi trường, namespace, change ticket và người thực hiện.
-- **Có thời điểm:** lưu thời gian UTC hoặc kèm múi giờ, đặc biệt với metric, log, backup và kết quả kiểm thử.
-- **Có nguồn gốc:** ghi công cụ/lệnh, pipeline job, dashboard, hệ thống kiểm thử hoặc nguồn cloud tạo ra kết quả.
-- **Có kết quả rõ:** PASS/FAIL/BLOCKED, exit code, ngưỡng kỳ vọng và giá trị quan sát; không chỉ ghi “đã kiểm tra”.
-- **Có thể kiểm tra lại:** giữ file gốc hoặc liên kết tới hệ thống lưu trữ có quyền truy cập và thời hạn lưu phù hợp. Không chỉ giữ ảnh chụp nếu có log hoặc báo cáo máy đọc được.
-- **Không làm lộ bí mật:** không ghi token, password, private key, giá trị Secret, cookie, dữ liệu cá nhân hoặc payload nhạy cảm vào log/ảnh. Redact trước khi chia sẻ và giới hạn quyền truy cập bằng phân quyền phù hợp.
-- **Không sửa dấu vết:** giữ artifact gốc ở kho kiểm soát phiên bản hoặc nơi lưu trữ có audit; nếu cần chú thích, tạo bản chú giải riêng và giữ nguyên bản gốc.
-- **Đủ ngữ cảnh:** ghi rõ môi trường, cluster/context, namespace, region/zone, phiên bản công cụ và phạm vi truy vấn. Một metric tổng hợp không nói rõ release có thể che khuất lỗi của bản mới.
+- **Traceable:** link evidence to release ID, commit, image digest, environment, namespace, change ticket, and operator.
+- **Timestamped:** record timestamps in UTC or with explicit timezone offsets, especially for metrics, logs, backups, and test runs.
+- **Sourced:** record the tool/command, pipeline job, dashboard, test system, or cloud source that produced the output.
+- **Clear outcomes:** PASS/FAIL/BLOCKED, exit codes, expected thresholds, and observed values; never merely write "checked."
+- **Re-verifiable:** preserve original files or links to storage with appropriate access and retention. Do not keep only screenshots when machine-readable logs or reports exist.
+- **No secret leaks:** never record tokens, passwords, private keys, Secret values, cookies, PII, or sensitive payloads in logs/screenshots. Redact before sharing and restrict access using proper permissions.
+- **Tamper-evident:** keep original artifacts in version control or audited storage; if annotations are needed, create separate commentary while leaving originals intact.
+- **Sufficient context:** record environment, cluster/context, namespace, region/zone, tool versions, and query scope. An aggregate metric omitting release filters can mask regressions in the new version.
 
-Không phải mục nào cũng cần ảnh chụp màn hình. Kết quả CI, JSON test report, log triển khai, digest image, truy vấn metric và bản ghi change approval thường dễ truy vết và so sánh hơn. Ảnh chụp phù hợp khi cần chứng minh một trạng thái UI hoặc cấu hình không có cách xuất dữ liệu tốt hơn.
+Not every item needs a screenshot. CI outputs, JSON test reports, deployment logs, image digests, metric queries, and change approval records are usually easier to trace and compare. Screenshots suit cases proving UI state or configurations lacking better structured export.
 
-## 3. Tạo hồ sơ release trước khi kiểm tra
+## 3. Creating a Release Record Before Checking
 
-Trước tiên, tạo một định danh duy nhất cho lần phát hành. Ví dụ `checkout-2026-11-30.2`. Mọi checklist và bằng chứng phải dùng cùng định danh này để tránh trộn kết quả của hai lần phát hành.
+First, generate a unique identifier for the release—for example, `checkout-2026-11-30.2`. All checklists and evidence must reference this same identifier to avoid mixing results across two releases.
 
-| Trường thông tin | Nội dung cần ghi | Ví dụ |
+| Field | Required Information | Example |
 | --- | --- | --- |
-| Release ID | Mã duy nhất của lần phát hành | `checkout-2026-11-30.2` |
-| Dịch vụ | Tên service và phạm vi chức năng | `checkout-api` |
-| Môi trường | Dev, staging, production; cluster, region và namespace | `prod-ap-southeast-1 / checkout` |
-| Mã nguồn | Repository và commit SHA bất biến | `a1b2c3d4...` |
-| Artifact | Image/container digest hoặc package checksum | `registry.example.com/checkout@sha256:...` |
-| Cấu hình | Phiên bản manifest, Helm chart hoặc cấu hình IaC | `chart 3.8.1`, commit `...` |
-| Chiến lược | Recreate, Rolling Update, Blue-Green hoặc Canary | `Canary theo tenant` |
-| Thời gian | Cửa sổ dự kiến, thời điểm bắt đầu và kết thúc | ISO 8601 có múi giờ |
-| Phụ trách | Release owner, người theo dõi và người có quyền dừng | Nhóm/ca trực được chỉ định |
-| Thay đổi | Tóm tắt thay đổi, ticket, rủi ro và phụ thuộc | API, schema, cache, queue |
-| Rollback | Revision/image cũ, điều kiện kích hoạt và runbook | `checkout:v41`, runbook liên kết |
+| Release ID | Unique identifier for the release | `checkout-2026-11-30.2` |
+| Service | Service name and functional scope | `checkout-api` |
+| Environment | Dev, staging, production; cluster, region, and namespace | `prod-ap-southeast-1 / checkout` |
+| Source code | Repository and immutable commit SHA | `a1b2c3d4...` |
+| Artifact | Image/container digest or package checksum | `registry.example.com/checkout@sha256:...` |
+| Configuration | Manifest version, Helm chart, or IaC config | `chart 3.8.1`, commit `...` |
+| Strategy | Recreate, Rolling Update, Blue-Green, or Canary | `Tenant-based Canary` |
+| Timing | Planned window, start and end timestamps | ISO 8601 with timezone |
+| Ownership | Release owner, observer, and stop authority | Designated team / on-call shift |
+| Changes | Change summary, ticket, risks, and dependencies | API, schema, cache, queue |
+| Rollback | Previous revision/image, trigger criteria, and runbook | `checkout:v41`, linked runbook |
 
-Ví dụ phần đầu của change record ở dạng YAML:
+Example header of a change record in YAML:
 
 ```yaml
 release:
@@ -65,232 +65,232 @@ release:
   rollback_revision: checkout-v41
 ```
 
-Các giá trị trong ví dụ là dữ liệu minh họa. Khi dùng thật, phải thay bằng digest, commit, ticket và lịch đã được xác nhận. Ưu tiên image digest bất biến thay vì chỉ ghi tag như `latest`, vì tag có thể được trỏ sang nội dung khác.
+Values above are illustrative only. In real use, substitute confirmed digests, commits, tickets, and schedules. Prefer immutable image digests over mutable tags like `latest`, since tags can be repointed to different content.
 
-## 4. Checklist chung trước mọi lần triển khai
+## 4. General Pre-Deployment Checklist for Every Release
 
-### 4.1. Xác định phạm vi và mức độ rủi ro
+### 4.1. Defining Scope and Risk Level
 
-- [ ] Mô tả thay đổi ở mức hành vi người dùng và thành phần kỹ thuật bị ảnh hưởng.
-- [ ] Liệt kê API, database, cache, queue/event, worker, CronJob, client mobile/web và hệ thống ngoài có liên quan.
-- [ ] Xác định thay đổi có phá vỡ contract, thay đổi quyền truy cập, xử lý dữ liệu cá nhân, thay đổi schema hoặc tạo side effect không thể đảo ngược hay không.
-- [ ] Phân loại mức ảnh hưởng nếu lỗi xảy ra: một endpoint, một cohort, một tenant, toàn dịch vụ hay dữ liệu dùng chung.
-- [ ] Xác định thời gian downtime tối đa, SLO/SLA liên quan và cửa sổ bảo trì nếu có.
-- [ ] Ghi rõ giả định, rủi ro còn lại, điều kiện hoãn và người có quyền đưa ra quyết định Go/No-Go.
+- [ ] Describe changes in terms of user-facing behavior and affected technical components.
+- [ ] List related APIs, databases, caches, queues/events, workers, CronJobs, mobile/web clients, and external systems.
+- [ ] Determine whether changes break contracts, alter access permissions, process personal data, alter schemas, or create irreversible side effects.
+- [ ] Classify failure blast radius: single endpoint, cohort, tenant, entire service, or shared data.
+- [ ] Define maximum acceptable downtime, relevant SLOs/SLAs, and maintenance window if applicable.
+- [ ] Document assumptions, residual risks, deferral criteria, and Go/No-Go authority.
 
-**Bằng chứng nên lưu:** change ticket, bản tóm tắt diff, sơ đồ phụ thuộc, danh sách thành phần bị ảnh hưởng và đánh giá rủi ro đã được người phụ trách xác nhận.
+**Evidence to store:** change ticket, diff summary, dependency diagram, list of affected components, and owner-signed risk assessment.
 
-### 4.2. Xác minh mã nguồn và artifact
+### 4.2. Verifying Source Code and Artifacts
 
-- [ ] Commit được phát hành đã được review và merge theo quy trình của nhóm.
-- [ ] Pipeline build/test gắn với đúng commit và kết thúc thành công.
-- [ ] Unit test, integration test, contract test và end-to-end test phù hợp với thay đổi đã đạt.
-- [ ] Image/package được lấy từ registry hoặc artifact store tin cậy; digest/checksum khớp với kết quả build.
-- [ ] Dependency, image base và artifact đã qua các kiểm tra bảo mật bắt buộc; xử lý hoặc chấp nhận rủi ro còn tồn theo quy trình.
-- [ ] SBOM, chữ ký hoặc provenance được lưu nếu tổ chức yêu cầu.
-- [ ] Tag/release đã được cố định; không phụ thuộc tag có thể bị ghi đè.
+- [ ] Target commit was reviewed and merged according to team workflow.
+- [ ] Build/test pipeline ran on the exact commit and succeeded.
+- [ ] Unit, integration, contract, and end-to-end tests relevant to the change passed.
+- [ ] Image/package sourced from a trusted registry or artifact store; digest/checksum matches build output.
+- [ ] Dependencies, base images, and artifacts passed mandatory security checks; residual findings remediated or risk-accepted per policy.
+- [ ] SBOM, signatures, or provenance stored if required by organizational policy.
+- [ ] Tags/releases pinned; no reliance on overwritable tags.
 
-**Bằng chứng nên lưu:** commit SHA, URL pipeline/job, test report, image digest, scan report, SBOM/provenance và kết quả xác minh chữ ký nếu có. Không chỉ ghi “pipeline xanh”; cần liên kết đến job cụ thể.
+**Evidence to store:** commit SHA, pipeline/job URL, test reports, image digest, scan reports, SBOM/provenance, and signature verification results if applicable. Never write just "green pipeline"; link directly to the exact job.
 
-### 4.3. Kiểm tra môi trường, quyền và cấu hình
+### 4.3. Checking Environment, Permissions, and Configuration
 
-- [ ] Xác nhận đúng tài khoản cloud, subscription/project, cluster, region, namespace và context.
-- [ ] Xác nhận người hoặc service account triển khai có đúng quyền cần thiết; quyền được cấp theo nguyên tắc tối thiểu.
-- [ ] Xác nhận quota, policy, admission controller, network policy và cấu hình bảo vệ không chặn workload mới.
-- [ ] Đối chiếu ConfigMap, biến môi trường, tham số runtime, endpoint dependency và feature flag với môi trường đích.
-- [ ] Xác nhận Secret tồn tại và được tham chiếu đúng; kiểm tra bằng cơ chế an toàn mà không xuất giá trị bí mật ra log.
-- [ ] Kiểm tra chứng chỉ, DNS, TLS, firewall, service discovery, IAM/identity và quyền truy cập dịch vụ ngoài.
-- [ ] Có phương án xử lý nếu cấu hình hoặc Secret cần thay đổi đồng thời với image.
+- [ ] Confirmed target cloud account, subscription/project, cluster, region, namespace, and context.
+- [ ] Confirmed operator or service account holds required permissions under least privilege.
+- [ ] Confirmed quotas, policies, admission controllers, network policies, and guardrails will not block the new workload.
+- [ ] Reconciled ConfigMaps, environment variables, runtime flags, dependency endpoints, and feature flags against the target environment.
+- [ ] Verified Secrets exist and are referenced accurately; tested safely without printing secret values to logs.
+- [ ] Checked certificates, DNS, TLS, firewalls, service discovery, IAM/identities, and external service access.
+- [ ] Prepared a plan if configuration or Secrets must change concurrently with the image.
 
-**Bằng chứng nên lưu:** context/region đã xác nhận, kết quả kiểm tra quyền, diff cấu hình đã redact, trạng thái certificate và kết quả truy cập dependency. Không lưu nội dung Secret.
+**Evidence to store:** confirmed context/region, permission check outputs, redacted configuration diffs, certificate status, and dependency connectivity checks. Never store Secret contents.
 
-### 4.4. Kiểm tra sức khỏe nền tảng và capacity
+### 4.4. Checking Platform Health and Capacity
 
-- [ ] Node/VM đang ở trạng thái sẵn sàng; không có tình trạng thiếu tài nguyên hoặc sự cố vùng ảnh hưởng đến lịch phát hành.
-- [ ] CPU, memory, ephemeral storage, network, IP, quota và autoscaler có đủ dư địa cho giai đoạn rollout.
-- [ ] Pod requests/limits phản ánh mức dùng thực tế; không để Pod mới Pending vì thiếu tài nguyên hoặc sai node selector/taint/toleration.
-- [ ] Kiểm tra replica hiện tại, số endpoint sẵn sàng, Pod restart, sự kiện bất thường và workload đang rollout khác.
-- [ ] Kiểm tra PVC, storage class, dung lượng và khả năng mount nếu ứng dụng có stateful workload.
-- [ ] Kiểm tra database connection pool, cache capacity, queue throughput và giới hạn dịch vụ ngoài khi tải tăng.
-- [ ] Kiểm tra autoscaling có hoạt động trong điều kiện tải dự kiến và có đủ thời gian scale-out.
-- [ ] Xác định ảnh hưởng của node drain, bảo trì cluster hoặc thay đổi hạ tầng trùng thời điểm.
+- [ ] Nodes/VMs are Ready; no resource exhaustion or regional incidents threaten the release schedule.
+- [ ] CPU, memory, ephemeral storage, networking, IPs, quotas, and autoscalers have headroom for rollout.
+- [ ] Pod requests/limits reflect real usage; new Pods won't stall Pending due to missing resources or bad node selectors/taints/tolerations.
+- [ ] Checked current replicas, ready endpoints, Pod restarts, abnormal events, and concurrent rollouts.
+- [ ] Checked PVCs, storage classes, capacity, and mountability for stateful workloads.
+- [ ] Checked database connection pools, cache capacity, queue throughput, and external service rate limits under elevated load.
+- [ ] Verified autoscaling works under expected load with sufficient scale-out lead time.
+- [ ] Assessed impact of concurrent node drains, cluster maintenance, or infrastructure changes.
 
-**Bằng chứng nên lưu:** snapshot `kubectl get nodes/pods`, `kubectl top`, quota/limit, sự kiện liên quan, dashboard capacity và trạng thái dependency tại thời điểm preflight.
+**Evidence to store:** snapshots of `kubectl get nodes/pods`, `kubectl top`, quotas/limits, relevant events, capacity dashboards, and dependency health at preflight time.
 
-Lưu ý: PodDisruptionBudget (PDB) hỗ trợ kiểm soát một số gián đoạn tự nguyện như eviction khi bảo trì node. Không giả định PDB tự bảo đảm mức sẵn sàng trong Deployment Rolling Update; mức Pod không khả dụng của rollout do `maxUnavailable` và `maxSurge` điều khiển. Phải kiểm tra cả hai cơ chế theo đúng mục đích.
+Note: PodDisruptionBudgets (PDBs) help govern voluntary disruptions such as evictions during node maintenance. Do not assume PDBs guarantee availability during a Deployment Rolling Update; unavailable Pods during rollout are controlled by `maxUnavailable` and `maxSurge`. Verify both mechanisms for their intended purposes.
 
-### 4.5. Kiểm tra health check và vòng đời Pod
+### 4.5. Checking Health Checks and Pod Lifecycle
 
-- [ ] Startup probe có đủ thời gian cho ứng dụng khởi động trong điều kiện tải và dependency thực tế.
-- [ ] Readiness probe chỉ thành công khi Pod thực sự có thể nhận và xử lý request.
-- [ ] Liveness probe phát hiện tình trạng ứng dụng bị treo mà không restart liên tục chỉ vì dependency ngoài tạm thời chậm.
-- [ ] Probe dùng đúng path/port/protocol và có timeout, period, threshold phù hợp.
-- [ ] Ứng dụng xử lý SIGTERM, `preStop` và `terminationGracePeriodSeconds` phù hợp với thời gian request đang chạy.
-- [ ] Service/Ingress/Gateway chỉ định tuyến tới endpoint đủ điều kiện; kiểm tra session affinity và kết nối dài nếu có.
-- [ ] Đã thử tình huống Pod mới Ready chậm, probe thất bại và Pod cũ cần drain.
+- [ ] Startup probe allows enough time for initialization under real load and dependency latency.
+- [ ] Readiness probe succeeds only when the Pod can genuinely accept and process requests.
+- [ ] Liveness probe detects hung applications without triggering cascading restarts over brief downstream slowdowns.
+- [ ] Probes use exact paths/ports/protocols with appropriate timeouts, periods, and thresholds.
+- [ ] Application handles SIGTERM, `preStop`, and `terminationGracePeriodSeconds` matched to in-flight request durations.
+- [ ] Service/Ingress/Gateway routes only to eligible endpoints; session affinity and long-lived connections checked.
+- [ ] Tested slow-starting Pods, probe failures, and graceful draining of old Pods.
 
-**Bằng chứng nên lưu:** cấu hình probe, kết quả smoke test, trạng thái Ready, thời gian startup, sự kiện restart và kết quả kiểm tra endpoint. Pod Ready là tín hiệu hạ tầng, không thay thế kiểm thử nghiệp vụ.
+**Evidence to store:** probe configuration, smoke test outputs, Ready statuses, startup times, restart events, and endpoint checks. Pod Ready is an infrastructure signal, not a substitute for business testing.
 
-### 4.6. Kiểm tra tương thích dữ liệu và phụ thuộc
+### 4.6. Checking Data and Dependency Compatibility
 
-- [ ] Phiên bản mới đọc được dữ liệu hiện có, kể cả record cũ, giá trị null/default và dữ liệu chưa backfill.
-- [ ] Phiên bản cũ có thể đọc dữ liệu do phiên bản mới ghi trong thời gian overlap hoặc sau rollback, nếu kế hoạch cần quay lại bản cũ.
-- [ ] Client cũ vẫn gọi được API mới theo contract đã cam kết; kiểm tra enum, field bắt buộc, mã lỗi và ý nghĩa response.
-- [ ] Producer/consumer của queue tương thích schema event; có xử lý retry, duplicate, idempotency và dead-letter.
-- [ ] Cache key/serializer, session/token, job và CronJob không bị thay đổi theo cách làm hỏng phiên bản còn chạy.
-- [ ] Migration đã được review về thời gian chạy, lock, dung lượng, backward compatibility và cách phục hồi.
-- [ ] Có backup hoặc snapshot phù hợp với RPO/RTO; đã xác minh khả năng restore theo quy trình được phê duyệt.
-- [ ] Đã xác định side effect bên ngoài như thanh toán, gửi email, webhook và cách đối soát/compensation.
+- [ ] New version reads existing data cleanly, including legacy rows, null/default values, and unbackfilled records.
+- [ ] Old version can read data written by the new version during overlap or post-rollback, if rollback to old code is planned.
+- [ ] Old clients still call new APIs under committed contracts; checked enums, required fields, error codes, and response semantics.
+- [ ] Queue producers/consumers share compatible event schemas; retries, duplicates, idempotency, and dead-letter handling verified.
+- [ ] Cache keys/serializers, sessions/tokens, jobs, and CronJobs remain safe for running versions.
+- [ ] Migrations reviewed for runtime duration, locking, storage growth, backward compatibility, and recovery.
+- [ ] Backups or snapshots match RPO/RTO; restore verified via approved workflow.
+- [ ] External side effects (payments, emails, webhooks) and reconciliation/compensation paths identified.
 
-**Bằng chứng nên lưu:** migration plan, schema/contract test, kết quả restore test, báo cáo backfill, kiểm tra consumer và ma trận tương thích v1/v2. Không coi việc có file backup là bằng chứng đủ; cần biết backup hoàn tất, nhất quán và có thể khôi phục.
+**Evidence to store:** migration plan, schema/contract tests, restore test results, backfill reports, consumer checks, and v1/v2 compatibility matrix. Never treat existence of a backup file as sufficient proof; confirm backups are complete, consistent, and restorable.
 
-Với thay đổi schema, ưu tiên **Expand → Migrate → Contract**: mở rộng schema theo cách bản cũ vẫn chạy được; triển khai code hỗ trợ cả dạng cũ và mới, backfill có kiểm soát; chỉ xóa trường cũ khi không còn runtime/client/job hay nhu cầu rollback phụ thuộc. Tránh migration phá hủy dữ liệu cùng lúc với lần chuyển traffic nếu chưa có kế hoạch phục hồi đã thử nghiệm.
+For schema changes, prefer **Expand → Migrate → Contract**: expand schema so old code keeps running; deploy code supporting both formats and run controlled backfills; drop old fields only once no runtimes/clients/jobs or rollback needs depend on them. Avoid destructive migrations simultaneous with traffic shifts without a tested recovery plan.
 
-### 4.7. Chuẩn bị quan sát và điều kiện dừng
+### 4.7. Preparing Observability and Stop Conditions
 
-- [ ] Dashboard có thể lọc theo service, environment, version/release, route và cohort/tenant khi cần.
-- [ ] Log và trace có release ID hoặc version; đồng hồ hệ thống đồng bộ để đối chiếu sự kiện.
-- [ ] Có baseline trước release cho error rate, latency p95/p99, throughput, saturation và chỉ số nghiệp vụ.
-- [ ] Có ngưỡng cảnh báo/dừng cụ thể dựa trên SLO và mức biến động bình thường.
-- [ ] Có đủ lưu lượng và thời gian quan sát để đánh giá; tránh kết luận từ mẫu quá nhỏ.
-- [ ] Theo dõi cả tài nguyên dùng chung: database, cache, queue, worker, external API và cluster.
-- [ ] Xác định người theo dõi dashboard, kênh điều phối nội bộ và người có quyền pause/rollback.
+- [ ] Dashboards filter by service, environment, version/release, route, and cohort/tenant where needed.
+- [ ] Logs and traces include release ID or version; system clocks synchronized for event correlation.
+- [ ] Pre-release baselines recorded for error rate, p95/p99 latency, throughput, saturation, and business metrics.
+- [ ] Concrete alert/stop thresholds defined from SLOs and normal variance.
+- [ ] Sufficient traffic volume and observation duration planned; avoid drawing conclusions from tiny samples.
+- [ ] Shared resources monitored: database, cache, queue, workers, external APIs, and cluster.
+- [ ] Dashboard watchers, internal coordination channel, and pause/rollback authorities assigned.
 
-**Bằng chứng nên lưu:** liên kết dashboard có bộ lọc release, snapshot baseline, truy vấn metric, alert rule và quyết định ngưỡng dừng. Nếu dùng ảnh chụp, phải hiển thị khoảng thời gian và bộ lọc.
+**Evidence to store:** dashboard links with release filters, baseline snapshots, metric queries, alert rules, and documented stop thresholds. Screenshots must show time ranges and active filters.
 
-### 4.8. Chuẩn bị rollback và khôi phục
+### 4.8. Preparing Rollback and Recovery
 
-- [ ] Biết chính xác image digest, manifest/chart revision và cấu hình của bản ổn định trước đó.
-- [ ] Đã xác nhận artifact cũ còn tồn tại và có thể kéo từ registry.
-- [ ] Runbook rollback có người thực hiện, lệnh/hành động, điều kiện kích hoạt, thời gian dự kiến và cách xác minh.
-- [ ] Đã xác định có thể rollback workload độc lập với schema hay cần forward-fix/khôi phục dữ liệu.
-- [ ] Có cách đưa traffic về bản cũ, đóng feature flag hoặc ngừng Canary.
-- [ ] Đã tính đến queue backlog, event đã phát, job đang chạy, cache, session và side effect bên ngoài.
-- [ ] Có backup/restore plan và người có quyền thực hiện nếu cần; không khôi phục database một cách máy móc khi việc đó có thể làm mất write mới.
-- [ ] Tiêu chí kết thúc rollback bao gồm sức khỏe nghiệp vụ và dữ liệu, không chỉ Pod Ready.
+- [ ] Exact image digest, manifest/chart revision, and configuration of the prior stable release identified.
+- [ ] Confirmed old artifact still exists and pulls cleanly from registry.
+- [ ] Rollback runbook specifies operators, commands/actions, trigger criteria, expected duration, and verification steps.
+- [ ] Determined whether workload can roll back independently of schema or requires forward-fix/data restore.
+- [ ] Mechanism ready to revert traffic to old version, disable feature flags, or halt Canary.
+- [ ] Accounted for queue backlogs, emitted events, active jobs, caches, sessions, and external side effects.
+- [ ] Backup/restore plan and authorized operator available if needed; never blindly restore a database if doing so wipes valid new writes.
+- [ ] Rollback completion criteria cover business and data health, not just Pod Ready.
 
-**Bằng chứng nên lưu:** link runbook, revision cũ, kết quả diễn tập rollback, backup/restore evidence, thời gian phục hồi đo được và danh sách side effect cần đối soát.
+**Evidence to store:** runbook link, previous revision, rollback drill results, backup/restore evidence, measured recovery duration, and list of side effects requiring reconciliation.
 
-## 5. Checklist riêng theo chiến lược triển khai
+## 5. Strategy-Specific Checklists
 
-Các mục chung ở phần 4 áp dụng cho mọi release. Bổ sung các kiểm tra sau tùy chiến lược đã chọn.
+Section 4 applies to every release. Add the checks below based on the chosen strategy.
 
 ### 5.1. Recreate
 
-Recreate dừng workload cũ trước khi khởi động workload mới. Đây là lựa chọn đơn giản và ít cần tài nguyên chạy song song, nhưng phải chủ động chấp nhận khoảng gián đoạn.
+Recreate terminates old workloads before starting new ones. It is simple and requires minimal parallel capacity, but explicitly accepts a service interruption.
 
-- [ ] Downtime dự kiến đã được đo trong môi trường tương đương và nằm trong giới hạn được chấp nhận.
-- [ ] Cửa sổ bảo trì, nhóm người dùng bị ảnh hưởng và thông báo vận hành đã được xác nhận theo quy trình.
-- [ ] Client có timeout/retry phù hợp; queue hoặc cơ chế tiếp nhận công việc có thể giữ request trong thời gian dịch vụ dừng nếu cần.
-- [ ] Không còn tác vụ ghi dữ liệu hoặc job cần hoàn tất trước khi dừng bản cũ.
-- [ ] Bản mới có đủ capacity để khởi động; đã tính thời gian startup và warm-up cache.
-- [ ] Có image/config cũ và cách khởi động lại đã được thử nghiệm.
-- [ ] Migration dữ liệu không làm bản cũ mất khả năng khởi động nếu cần rollback.
+- [ ] Expected downtime measured in an equivalent environment and within approved limits.
+- [ ] Maintenance window, affected user groups, and operational notices confirmed per process.
+- [ ] Clients configured with appropriate timeouts/retries; queues or buffers hold incoming work during downtime if needed.
+- [ ] No in-flight writes or critical jobs require completion before stopping the old version.
+- [ ] New version has sufficient capacity to start; startup and cache warm-up durations accounted for.
+- [ ] Old image/config preserved and restart procedure tested.
+- [ ] Data migrations will not prevent the old version from restarting on rollback.
 
-**Bằng chứng đặc thù:** kết quả diễn tập thời gian dừng/khởi động, thời điểm endpoint mất và xuất hiện lại, kết quả smoke test sau khi lên bản mới, kế hoạch khôi phục bản cũ.
+**Strategy-specific evidence:** stop/start duration drill results, endpoint disappearance/reappearance timestamps, post-startup smoke tests, and old-version restoration plan.
 
 ### 5.2. Rolling Update
 
-Rolling Update thay Pod theo từng đợt. Chiến lược này phù hợp với thay đổi tương thích tốt, có thể vận hành hai phiên bản cùng lúc và cần bổ sung ít tài nguyên hơn Blue-Green.
+Rolling Update replaces Pods incrementally. It suits well-compatible changes capable of concurrent execution while needing less extra capacity than Blue-Green.
 
-- [ ] Số replica, `maxSurge` và `maxUnavailable` phù hợp với SLO và capacity thực tế.
-- [ ] Cluster đủ tài nguyên cho số Pod surge tối đa; quota và autoscaler không cản scheduling.
-- [ ] v1 và v2 có thể đồng thời đọc/ghi database, cache, queue, session và gọi API phụ thuộc.
-- [ ] Readiness probe đủ tin cậy để Pod mới chỉ nhận traffic sau khi sẵn sàng.
-- [ ] Shutdown/drain của Pod cũ đủ thời gian cho request đang chạy.
-- [ ] Có cách pause hoặc dừng rollout khi metric xấu; biết revision dùng để rollback.
-- [ ] Theo dõi tỷ lệ lỗi và latency tách theo version để lỗi v2 không bị metric tổng che khuất.
+- [ ] Replica count, `maxSurge`, and `maxUnavailable` align with SLOs and real capacity.
+- [ ] Cluster has headroom for maximum surge Pods; quotas and autoscalers won't block scheduling.
+- [ ] v1 and v2 can concurrently read/write databases, caches, queues, sessions, and dependent APIs.
+- [ ] Readiness probes reliably ensure new Pods receive traffic only when ready.
+- [ ] Old Pod shutdown/draining allows sufficient time for in-flight requests.
+- [ ] Rollout can be paused or stopped on bad metrics; rollback revision known.
+- [ ] Error rates and latency tracked separately per version so aggregate metrics don't mask v2 errors.
 
-**Bằng chứng đặc thù:** manifest strategy, phép tính capacity theo surge, kết quả kiểm tra tương thích v1/v2, trạng thái ReplicaSet/Pod trong rollout và lịch sử rollout trước đó.
+**Strategy-specific evidence:** strategy manifest, surge capacity calculations, v1/v2 compatibility test results, ReplicaSet/Pod rollout statuses, and previous rollout history.
 
-Ví dụ với 5 replica, `maxSurge: 1` cho phép controller tạo tối đa một Pod vượt số replica mong muốn trong quá trình rollout; `maxUnavailable: 0` đặt mục tiêu không giảm số Pod khả dụng do chính sách rollout. Điều đó không bảo đảm dịch vụ không downtime nếu node lỗi, probe sai, dependency hỏng hoặc ứng dụng không xử lý kết nối đúng cách.
+For example, with 5 replicas, `maxSurge: 1` lets the controller create at most one Pod above desired replicas during rollout; `maxUnavailable: 0` aims to keep all desired Pods available per rollout policy. Neither guarantees zero downtime if nodes fail, probes misreport, dependencies break, or the application drops connections improperly.
 
 ### 5.3. Blue-Green
 
-Blue là môi trường đang phục vụ; Green là môi trường mới được dựng song song và kiểm tra trước cutover. Lợi ích là có điểm chuyển traffic rõ ràng và có thể quay về Blue nhanh khi Blue vẫn khỏe.
+Blue is the live serving environment; Green is provisioned alongside and validated before cutover. Benefits include a clean traffic-switch point and fast reversion to Blue while Blue remains healthy.
 
-- [ ] Có đủ capacity để duy trì Blue và Green cùng lúc, bao gồm quota, node, IP, database connection và chi phí.
-- [ ] Green tương đương production về cấu hình, policy, dependency và dữ liệu cần thiết; khác biệt đã được ghi rõ.
-- [ ] Đã chạy smoke test và kiểm tra nghiệp vụ trên Green mà không vô tình tạo giao dịch production ngoài ý muốn.
-- [ ] Quy tắc cutover của Service, Gateway, Ingress, load balancer hoặc DNS đã được kiểm tra.
-- [ ] Đã xem xét DNS propagation, connection draining, sticky session, WebSocket và request đang chạy.
-- [ ] Blue được giữ đủ lâu và không bị thay đổi cấu hình khiến rollback mất tác dụng.
-- [ ] Schema và dữ liệu do Green tạo ra vẫn tương thích với Blue nếu cần chuyển ngược.
-- [ ] Đã xác định điều kiện chuyển sang Green, điều kiện chuyển về Blue và ai có quyền thực hiện.
+- [ ] Capacity exists to sustain Blue and Green simultaneously, including quotas, nodes, IPs, DB connections, and cost.
+- [ ] Green matches production across configuration, policies, dependencies, and required data; differences documented.
+- [ ] Smoke tests and business checks executed against Green without inadvertently generating unintended production transactions.
+- [ ] Cutover rules for Service, Gateway, Ingress, load balancer, or DNS verified.
+- [ ] DNS propagation, connection draining, sticky sessions, WebSockets, and in-flight requests accounted for.
+- [ ] Blue retained long enough without config drift invalidating rollback.
+- [ ] Schema and data written by Green remain compatible with Blue if switchback is needed.
+- [ ] Criteria to switch to Green, criteria to revert to Blue, and authorized operators defined.
 
-**Bằng chứng đặc thù:** báo cáo parity Blue/Green, kết quả smoke test Green, cấu hình routing trước/sau, kiểm tra endpoint backend, kết quả cutover rehearsal và bằng chứng Blue vẫn sẵn sàng.
+**Strategy-specific evidence:** Blue/Green parity report, Green smoke test results, pre/post routing configs, backend endpoint checks, cutover rehearsal results, and proof Blue remains ready.
 
 ### 5.4. Canary
 
-Canary chuyển một tỷ lệ traffic hoặc một cohort xác định sang phiên bản mới rồi tăng dần khi tín hiệu vẫn trong ngưỡng. Chiến lược này cần routing có chủ đích và khả năng quan sát đủ chi tiết.
+Canary routes a percentage of traffic or a defined cohort to the new version and ramps up while signals stay within bounds. This requires intentional routing and granular observability.
 
-- [ ] Thành phần routing thực sự hỗ trợ weighted routing hoặc phân nhóm theo header, cookie, user, tenant hay vùng.
-- [ ] Đã xác nhận tỷ lệ traffic thực tế và hành vi sticky session/retry; không suy ra tỷ lệ từ số lượng Pod.
-- [ ] Cohort ban đầu được xác định rõ, có cách loại trừ hoặc quay về bản ổn định.
-- [ ] Có các bước tăng traffic, thời gian quan sát, lượng request tối thiểu và ngưỡng dừng cho từng bước.
-- [ ] Dashboard và alert phân biệt được v1/v2, cohort và chỉ số nghiệp vụ.
-- [ ] Side effect trên database, cache, queue và dịch vụ ngoài đã được đánh giá; traffic nhỏ không mặc nhiên giới hạn các tác động này.
-- [ ] Có thao tác đưa traffic v2 về 0 hoặc loại cohort Canary nhanh chóng.
-- [ ] Đã kiểm tra khả năng phát hiện lỗi xuất hiện trễ từ batch job, queue consumer, cache TTL hoặc webhook.
+- [ ] Routing layer genuinely supports weighted routing or segmentation by header, cookie, user, tenant, or region.
+- [ ] Actual traffic share and sticky session/retry behavior verified; never infer traffic percentage from Pod counts.
+- [ ] Initial cohort clearly defined with a fast path to exclude or revert to stable.
+- [ ] Ramp steps, observation windows, minimum request counts, and stop thresholds defined per step.
+- [ ] Dashboards and alerts isolate v1/v2, cohorts, and business metrics.
+- [ ] Side effects on databases, caches, queues, and external services assessed; small traffic does not automatically bound data side effects.
+- [ ] Fast action available to drop v2 weight to 0 or remove the Canary cohort.
+- [ ] Delayed-defect detection checked for batch jobs, queue consumers, cache TTLs, or webhooks.
 
-**Bằng chứng đặc thù:** cấu hình routing đã áp dụng, số request thực tế theo version/cohort, các mốc tăng traffic, dashboard trong từng cửa sổ quan sát và quyết định tiếp tục/dừng có người xác nhận.
+**Strategy-specific evidence:** applied routing configs, live request counts per version/cohort, ramp milestones, dashboards across each observation window, and signed proceed/halt decisions.
 
-Lưu ý trên Kubernetes: Deployment và Service mặc định không cung cấp weighted HTTP routing tổng quát giữa hai Deployment. Canary theo phần trăm cần chức năng từ Ingress controller, Gateway API implementation, service mesh hoặc cloud load balancer cụ thể. Phải lưu tên/version thành phần routing và cấu hình đã dùng.
+Kubernetes note: default Deployments and Services do not provide general weighted HTTP routing between two Deployments. Percentage-based Canary requires specific Ingress controllers, Gateway API implementations, service meshes, or cloud load balancers. Record the exact routing component name/version and configuration used.
 
-## 6. Preflight trên Kubernetes: kiểm tra trước khi thay đổi
+## 6. Kubernetes Preflight: Checks Before Changing Anything
 
-Các lệnh dưới đây minh họa cách thu thập thông tin. Hãy thay namespace, tên workload và đường dẫn manifest theo lab. Xác nhận context trước; chạy lệnh trong tài khoản có quyền phù hợp. Các lệnh đọc trạng thái không thay thế quy trình phê duyệt release.
+The commands below illustrate evidence gathering. Substitute namespaces, workload names, and manifest paths per your lab. Verify context first and execute under an appropriately scoped account. Read-only status checks do not replace release approval workflows.
 
 ```bash
-# Xác nhận cluster/context và namespace đích.
+# Confirm target cluster/context and namespace.
 kubectl config current-context
 kubectl get namespace
 
-# Kiểm tra workload, Pod, node và trạng thái rollout hiện tại.
+# Inspect workloads, Pods, nodes, and current rollout state.
 kubectl -n checkout get deployments,statefulsets,daemonsets
 kubectl -n checkout get pods -o wide
 kubectl get nodes -o wide
 kubectl -n checkout rollout history deployment/checkout-api
 
-# Kiểm tra tài nguyên và các giới hạn liên quan.
+# Check resources and relevant limits.
 kubectl top nodes
 kubectl -n checkout top pods
 kubectl -n checkout get resourcequotas,limitranges,poddisruptionbudgets
 
-# Kiểm tra Service và endpoint có thể nhận traffic.
+# Check Services and endpoints capable of receiving traffic.
 kubectl -n checkout get services
 kubectl -n checkout get endpointslices
 
-# Kiểm tra sự kiện gần đây và trạng thái Deployment.
+# Inspect recent events and Deployment status.
 kubectl -n checkout get events --sort-by=.metadata.creationTimestamp
 kubectl -n checkout describe deployment checkout-api
 
-# Kiểm tra quyền cần thiết mà không thay đổi tài nguyên.
+# Verify required permissions without altering resources.
 kubectl auth can-i get deployments -n checkout
 kubectl auth can-i patch deployments -n checkout
 ```
 
-Lưu kết quả vào hồ sơ release theo cơ chế của tổ chức. Nếu xuất YAML/JSON để làm bằng chứng, kiểm tra nội dung trước khi lưu vì một số resource hoặc annotation có thể chứa thông tin nhạy cảm. Không xuất giá trị Secret. Khi cần chứng minh Secret đã tồn tại, chỉ lưu trạng thái kiểm tra và tên tham chiếu đã redact theo chính sách.
+Store outputs in the release record per organizational policy. If exporting YAML/JSON as evidence, inspect contents before saving since some resources or annotations may hold sensitive data. Never export Secret values. When proving a Secret exists, save only check status and redacted reference names per policy.
 
-### 6.1. Kiểm tra manifest trước khi áp dụng
+### 6.1. Validating Manifests Before Applying
 
-Có thể dùng server-side dry-run để yêu cầu API server kiểm tra manifest mà không lưu thay đổi:
+Use server-side dry-run to ask the API server to validate manifests without persisting changes:
 
 ```bash
-# Xác thực manifest với API server; thao tác dry-run không lưu resource.
+# Validate manifests against API server; dry-run persists nothing.
 kubectl apply --dry-run=server -f ./k8s/
 
-# Xem khác biệt dự kiến giữa manifest và trạng thái cluster.
+# Preview expected diffs between manifests and cluster state.
 kubectl diff --server-side -f ./k8s/
 ```
 
-`kubectl diff` có thể trả exit code `1` khi có khác biệt; cần phân biệt trường hợp “có diff” với lỗi thực thi. Dry-run không chứng minh ứng dụng sẽ chạy tốt, không kiểm tra mọi luồng nghiệp vụ và không thay thế test trong môi trường tương đương production. Lưu manifest commit, đầu ra dry-run/diff, thời gian và context đã dùng.
+`kubectl diff` may return exit code `1` when differences exist; distinguish "diff found" from execution errors. Dry-run does not prove the application works, does not test business flows, and does not replace testing in a production-like environment. Save the manifest commit, dry-run/diff output, timestamp, and context used.
 
-### 6.2. Kiểm tra tài nguyên và hành vi rollout
+### 6.2. Checking Resources and Rollout Behavior
 
-Đối chiếu `resources.requests` và `resources.limits` của Pod với mức sử dụng thực tế. Với Rolling Update, tính số Pod có thể tồn tại cùng lúc theo `replicas` và `maxSurge`; với Blue-Green, tính capacity của cả hai môi trường; với Canary, tính thêm workload mới và thành phần routing/telemetry. Kiểm tra quota namespace, capacity node, autoscaler và giới hạn kết nối database. Đừng chỉ nhìn CPU trung bình: memory, ephemeral storage, IP, connection pool hoặc quota cloud có thể là nút thắt.
+Reconcile Pod `resources.requests` and `resources.limits` against real usage. For Rolling Update, compute maximum concurrent Pods using `replicas` and `maxSurge`; for Blue-Green, account for both environments; for Canary, add new workloads and routing/telemetry overhead. Check namespace quotas, node capacity, autoscalers, and database connection limits. Never look at average CPU alone: memory, ephemeral storage, IPs, connection pools, or cloud quotas can become bottlenecks.
 
-Với Deployment, xem lại:
+For a Deployment, review:
 
 ```yaml
 spec:
@@ -302,11 +302,11 @@ spec:
       maxUnavailable: 0
 ```
 
-Đây là ví dụ chính sách rollout, không phải cấu hình tối ưu mặc định. Nếu `maxSurge` là 1, cluster cần capacity cho Pod bổ sung trong lúc Pod cũ còn tồn tại. Nếu `maxUnavailable` là 0, rollout có thể chờ lâu khi Pod mới không Ready; cần theo dõi nguyên nhân Pending/NotReady và đặt timeout phù hợp trong pipeline.
+This is an example rollout policy, not a universal optimal default. With `maxSurge: 1`, the cluster needs capacity for an extra Pod while old Pods remain. With `maxUnavailable: 0`, the rollout can wait indefinitely if new Pods fail to become Ready; monitor Pending/NotReady causes and set pipeline timeouts appropriately.
 
-## 7. Mẫu lưu bằng chứng có thể dùng lại
+## 7. Reusable Evidence Storage Structure
 
-Tạo một thư mục hoặc record cho mỗi release, theo cấu trúc đã được nhóm thống nhất. Ví dụ:
+Create a directory or record per release using an agreed team structure. Example:
 
 ```text
 evidence/
@@ -324,113 +324,113 @@ evidence/
     10-go-no-go.md
 ```
 
-Tên file là gợi ý. Tổ chức có thể dùng ticketing system, CI artifact store, object storage hoặc hệ thống quản lý thay đổi thay cho thư mục. Điều quan trọng là mọi liên kết phải truy cập được với đúng quyền và có thời hạn lưu phù hợp.
+Filenames are suggestions. Organizations may use ticketing systems, CI artifact stores, object storage, or change management tools instead of directories. What matters is that every link stays accessible with proper permissions and retention.
 
-Mỗi lần kiểm tra nên có record theo mẫu:
+Each check should have a record following a template:
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
 | Check ID | `PRE-HEALTH-04` |
-| Mô tả | Tất cả replica hiện tại sẵn sàng |
-| Môi trường | `production / cluster-a / checkout` |
-| Thời điểm | `2026-11-30T07:00:00Z` |
-| Người/công cụ | `release-bot` hoặc người phụ trách |
-| Điều kiện đạt | `readyReplicas = desiredReplicas` |
-| Kết quả | `PASS` |
-| Giá trị quan sát | `4/4 Ready` |
-| Nguồn bằng chứng | Link log/pipeline/dashboard |
-| Ghi chú | Không có restart bất thường trong cửa sổ đã chọn |
+| Description | All current replicas ready |
+| Environment | `production / cluster-a / checkout` |
+| Timestamp | `2026-11-30T07:00:00Z` |
+| Operator/tool | `release-bot` or responsible person |
+| Pass condition | `readyReplicas = desiredReplicas` |
+| Result | `PASS` |
+| Observed value | `4/4 Ready` |
+| Evidence source | Link to log/pipeline/dashboard |
+| Notes | Zero abnormal restarts during selected window |
 
-Không ghi PASS nếu chưa có dữ liệu chứng minh. Nếu không thể kiểm tra, ghi `BLOCKED` cùng lý do và người cần xử lý; nếu điều kiện không đạt, ghi `FAIL` và nêu hành động khắc phục. Không đổi FAIL thành PASS chỉ vì đã tạo ticket xử lý.
+Never record PASS without supporting data. If unable to check, record `BLOCKED` with reason and assigned owner; if unmet, record `FAIL` and remediation actions. Never flip FAIL to PASS simply because a remediation ticket was opened.
 
-### 7.1. Ví dụ bảng kết quả checklist
+### 7.1. Example Checklist Results Table
 
-| ID | Điều kiện | Kết quả | Bằng chứng | Người xác nhận |
+| ID | Condition | Result | Evidence | Sign-Off |
 | --- | --- | --- | --- | --- |
-| PRE-ART-01 | Image digest khớp pipeline đã duyệt | PASS | Artifact registry + pipeline job | Release owner |
-| PRE-TEST-02 | Contract test với client cũ đạt | PASS | Test report URL | QA/Dev |
-| PRE-CAP-03 | Đủ capacity cho surge tối đa | PASS | Capacity dashboard + quota | Platform on-call |
-| PRE-DATA-04 | v1 đọc được dữ liệu do v2 ghi | BLOCKED | Thiếu kiểm thử enum mới | Service owner |
-| PRE-OBS-05 | Dashboard tách lỗi theo release | PASS | Dashboard URL | On-call |
-| PRE-RB-06 | Rollback workload và dữ liệu đã diễn tập | FAIL | Runbook, chưa có restore test | Database owner |
+| PRE-ART-01 | Image digest matches approved pipeline build | PASS | Artifact registry + pipeline job | Release owner |
+| PRE-TEST-02 | Contract tests with old clients pass | PASS | Test report URL | QA/Dev |
+| PRE-CAP-03 | Capacity sufficient for max surge | PASS | Capacity dashboard + quotas | Platform on-call |
+| PRE-DATA-04 | v1 reads data written by v2 | BLOCKED | Missing new-enum test | Service owner |
+| PRE-OBS-05 | Dashboard separates errors by release | PASS | Dashboard URL | On-call |
+| PRE-RB-06 | Workload and data rollback rehearsed | FAIL | Runbook exists, no restore test | Database owner |
 
-Với ví dụ này, quyết định là **No-Go** vì còn điều kiện dữ liệu bị BLOCKED và rollback dữ liệu chưa được diễn tập. Bằng chứng giúp xác định chính xác việc cần hoàn tất trước khi đánh giá lại.
+In this example, the decision is **No-Go** because the data check is BLOCKED and data rollback hasn't been rehearsed. Evidence pinpoints the exact items to complete before re-evaluating.
 
-## 8. Đưa ra quyết định Go/No-Go
+## 8. Making the Go/No-Go Decision
 
-Trước khi bắt đầu, release owner rà soát checklist, các rủi ro còn lại và bằng chứng. Có thể dùng quy tắc sau:
+Before starting, the release owner reviews the checklist, residual risks, and evidence. Apply the following rules:
 
 <table>
   <thead>
-    <tr><th>Trạng thái</th><th>Ý nghĩa</th><th>Hành động</th></tr>
+    <tr><th>Status</th><th>Meaning</th><th>Action</th></tr>
   </thead>
   <tbody>
-    <tr><td>PASS</td><td>Điều kiện đạt và có bằng chứng kiểm tra được</td><td>Cho phép chuyển sang bước tiếp theo trong phạm vi đã duyệt</td></tr>
-    <tr><td>FAIL</td><td>Điều kiện không đạt</td><td>Khắc phục và kiểm tra lại; chưa phát hành nếu là điều kiện bắt buộc</td></tr>
-    <tr><td>BLOCKED</td><td>Thiếu quyền, dữ liệu hoặc phụ thuộc để kiểm tra</td><td>Gỡ blocker hoặc xin quyết định ngoại lệ theo quy trình</td></tr>
-    <tr><td>N/A</td><td>Điều kiện không áp dụng và có giải thích</td><td>Ghi lý do; không dùng N/A để bỏ qua một kiểm tra khó</td></tr>
+    <tr><td>PASS</td><td>Condition met with verifiable evidence</td><td>Allow advancing to the next step within approved scope</td></tr>
+    <tr><td>FAIL</td><td>Condition unmet</td><td>Remediate and re-check; do not release if mandatory</td></tr>
+    <tr><td>BLOCKED</td><td>Missing permissions, data, or dependency to verify</td><td>Clear blocker or request policy exception approval</td></tr>
+    <tr><td>N/A</td><td>Condition not applicable with explanation</td><td>Document rationale; never use N/A to skip a difficult check</td></tr>
   </tbody>
 </table>
 
-**Go** chỉ khi các điều kiện bắt buộc đều PASS hoặc có ngoại lệ được phê duyệt đúng thẩm quyền, có thời hạn và có biện pháp giảm thiểu. **No-Go** khi còn lỗi nghiêm trọng, thiếu đường rollback, chưa chứng minh tương thích dữ liệu, thiếu quan sát cần thiết hoặc chưa đủ tài nguyên. Việc chấp nhận rủi ro phải được ghi lại cùng người phê duyệt và phạm vi cụ thể.
+**Go** only when all mandatory conditions PASS or have properly authorized, time-bound exceptions with mitigations. **No-Go** when critical defects remain, rollback paths are missing, data compatibility is unproven, observability is insufficient, or capacity is lacking. Any risk acceptance must be documented with its approver and exact scope.
 
-Sơ đồ quyết định tối giản:
+Minimal decision flow diagram:
 
 ```mermaid
 flowchart TD
-    A[Chốt release ID và phạm vi] --> B[Chạy checklist preflight]
-    B --> C{Có điều kiện bắt buộc FAIL hoặc BLOCKED?}
-    C -->|Có| D[No-Go: ghi blocker và chủ sở hữu]
-    D --> E[Khắc phục và thu thập bằng chứng mới]
+    A[Lock release ID and scope] --> B[Run preflight checklist]
+    B --> C{Any mandatory condition FAIL or BLOCKED?}
+    C -->|Yes| D[No-Go: record blockers and owners]
+    D --> E[Remediate and collect fresh evidence]
     E --> B
-    C -->|Không| F{Ngoại lệ còn lại đã được duyệt?}
-    F -->|Chưa| D
-    F -->|Đã duyệt hoặc không có| G[Go: ghi người xác nhận và thời điểm]
-    G --> H[Thực hiện release theo runbook]
-    H --> I[Theo dõi, lưu bằng chứng và xác nhận hậu triển khai]
+    C -->|No| F{Remaining exceptions approved?}
+    F -->|Not yet| D
+    F -->|Approved or none| G[Go: record sign-off and timestamp]
+    G --> H[Execute release per runbook]
+    H --> I[Monitor, store evidence, and verify post-deploy]
 ```
 
-## 9. Sau triển khai: đóng vòng bằng chứng
+## 9. Post-Deployment: Closing the Evidence Loop
 
-Checklist trước triển khai cần nối tiếp với kiểm tra sau triển khai. Khi release hoàn tất:
+Pre-deployment checklists must connect directly to post-deployment verification. Upon release completion:
 
-- [ ] Ghi image digest, commit, revision và cấu hình thực tế đã được triển khai.
-- [ ] Xác nhận desired/ready/available replicas, Pod, Service, EndpointSlice và backend của load balancer.
-- [ ] Chạy smoke test và kiểm tra luồng nghiệp vụ quan trọng.
-- [ ] So sánh error rate, latency, throughput và saturation với baseline; lọc riêng release mới.
-- [ ] Kiểm tra database, cache, queue, worker, event backlog và tác vụ chạy trễ.
-- [ ] Xác nhận traffic đã chuyển đúng tỷ lệ/cohort hoặc đã cutover đúng môi trường.
-- [ ] Ghi nhận sự cố, quyết định pause/continue/rollback và người đưa ra quyết định.
-- [ ] Nếu ổn định, ghi thời điểm hoàn tất, điều kiện kết thúc quan sát và người xác nhận.
-- [ ] Chỉ xóa môi trường cũ hoặc bỏ cơ chế tương thích khi hết nhu cầu rollback và không còn client/job phụ thuộc.
+- [ ] Record the actual deployed image digest, commit, revision, and configuration.
+- [ ] Confirm desired/ready/available replicas, Pods, Services, EndpointSlices, and load balancer backends.
+- [ ] Run smoke tests and verify critical business flows.
+- [ ] Compare error rate, latency, throughput, and saturation against baseline, filtered specifically for the new release.
+- [ ] Check databases, caches, queues, workers, event backlogs, and delayed tasks.
+- [ ] Confirm traffic shifted to exact target percentages/cohorts or cut over to the right environment.
+- [ ] Log incidents, pause/continue/rollback decisions, and decision makers.
+- [ ] Once stable, record completion timestamp, observation-end criteria, and sign-off.
+- [ ] Delete old environments or drop compatibility mechanisms only once rollback need expires and no dependent clients/jobs remain.
 
-Với Canary, lưu kết quả ở từng bước tăng traffic. Với Blue-Green, lưu thời điểm cutover và thời điểm quyết định giữ/xóa Blue. Với Rolling Update, lưu revision và trạng thái kết thúc. Với Recreate, lưu thời gian dừng và thời điểm dịch vụ phục hồi. Nếu có rollback, mở hồ sơ sự cố riêng và liên kết với release gốc; giữ bằng chứng trước, trong và sau rollback.
+For Canary, save results at each traffic increment. For Blue-Green, save cutover time and when Blue is retained/deleted. For Rolling Update, save revision and final status. For Recreate, save downtime duration and service restoration timestamp. If a rollback occurs, open a separate incident record linked to the original release and preserve before, during, and after evidence.
 
-## 10. Bài thực hành: chuẩn bị release checkout trên Kubernetes
+## 10. Hands-On Lab: Preparing the Checkout Release on Kubernetes
 
-Bạn phụ trách phát hành `checkout-api` phiên bản v2. Dịch vụ có 4 replica trong namespace `checkout`, sử dụng PostgreSQL, Redis và queue xử lý thanh toán. v2 bổ sung giá trị `EXPRESS` cho phương thức giao hàng, thay cấu trúc cache giỏ hàng và có thể thay đổi thời gian xử lý request. Client mobile cũ sẽ tiếp tục hoạt động trong hai tháng. Cluster còn capacity cho tối đa 2 Pod ứng dụng bổ sung trong giờ cao điểm. Gateway hỗ trợ weighted routing; dashboard có thể lọc theo release.
+You own releasing `checkout-api` v2. The service runs 4 replicas in namespace `checkout`, using PostgreSQL, Redis, and a payment-processing queue. v2 adds an `EXPRESS` delivery method enum value, changes cart cache structure, and may alter request processing latency. Old mobile clients remain active for two months. The cluster has spare capacity for at most 2 additional application Pods during peak hours. The Gateway supports weighted routing; dashboards filter by release.
 
-Hãy chuẩn bị hồ sơ trước khi triển khai:
+Prepare the pre-deployment package:
 
-1. Tạo release record với commit, image digest, môi trường, chiến lược, owner và revision rollback.
-2. Lập danh sách phụ thuộc và đánh dấu thành phần có thể bị ảnh hưởng ngoài nhóm traffic v2.
-3. Kiểm tra quota/capacity; tính số Pod tối đa trong Rolling Update với `maxSurge: 1` và `maxSurge: 2`; đánh giá capacity Blue-Green.
-4. Kiểm tra contract với client cũ, khả năng v1 đọc enum `EXPRESS`, cache key/serializer và event consumer.
-5. Viết checklist health probe, routing, dashboard, baseline, ngưỡng dừng và cửa sổ quan sát.
-6. Lập kế hoạch rollback workload, database, cache và event; nêu rõ thao tác nào không thể tự động đảo ngược.
-7. Thu thập output preflight, test report, cấu hình routing, kết quả restore test và runbook vào thư mục evidence.
-8. Đưa ra Go/No-Go dựa trên kết quả, không dựa trên giả định.
+1. Create a release record with commit, image digest, environment, strategy, owner, and rollback revision.
+2. List dependencies and highlight components affected beyond the v2 traffic slice.
+3. Check quotas/capacity; compute max Pods in Rolling Update with `maxSurge: 1` and `maxSurge: 2`; assess Blue-Green capacity.
+4. Check contracts with old clients, v1's ability to read the `EXPRESS` enum, cache keys/serializers, and event consumers.
+5. Write checklists for health probes, routing, dashboards, baselines, stop thresholds, and observation windows.
+6. Plan rollback for workload, database, cache, and events; specify which actions cannot automatically reverse.
+7. Gather preflight outputs, test reports, routing configs, restore test results, and runbooks into the evidence folder.
+8. Issue a Go/No-Go decision grounded in results rather than assumptions.
 
-Một quyết định tham khảo là Canary theo cohort hoặc weighted routing, sau khi đã chứng minh v1/client cũ tương thích với dữ liệu và event mới. Gateway và dashboard theo release là điều kiện hỗ trợ; chúng không thay thế kiểm thử cache/database. Nếu v1 không đọc được enum mới hoặc cache format mới, phải hoàn tất thay đổi tương thích trước khi mở traffic Canary. Nếu restore/rollback chưa được thử nghiệm, ghi BLOCKED/No-Go theo mức độ bắt buộc của hệ thống.
+A sound candidate strategy is cohort- or weight-based Canary after proving v1/old clients are compatible with the new data and events. Gateway support and per-release dashboards are enablers; they do not replace cache/database testing. If v1 cannot read the new enum or cache format, finish compatibility changes before opening Canary traffic. If restore/rollback remains untested, mark BLOCKED/No-Go per system criticality.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- [ ] Release record có thể truy vết đến commit và image digest bất biến.
-- [ ] Checklist chung và checklist theo chiến lược có điều kiện đạt rõ ràng.
-- [ ] Mỗi kiểm tra quan trọng có kết quả, thời gian, nguồn bằng chứng và người xác nhận.
-- [ ] Không có giá trị Secret hoặc dữ liệu nhạy cảm trong hồ sơ được chia sẻ.
-- [ ] Có bằng chứng về capacity, health check, routing, observability và tương thích dữ liệu.
-- [ ] Rollback bao gồm cả workload lẫn hệ quả dữ liệu/event, có runbook và bằng chứng diễn tập phù hợp.
-- [ ] Quyết định Go/No-Go giải thích được blocker và rủi ro còn lại.
+- [ ] Release record traces to an immutable commit and image digest.
+- [ ] General and strategy-specific checklists have explicit pass criteria.
+- [ ] Every critical check carries result, timestamp, evidence source, and sign-off.
+- [ ] No Secret values or sensitive data appear in shared records.
+- [ ] Evidence exists for capacity, health checks, routing, observability, and data compatibility.
+- [ ] Rollback covers both workload and data/event consequences with runbooks and appropriate drill evidence.
+- [ ] Go/No-Go decision clearly explains blockers and residual risks.
 
-Một release sẵn sàng khi nhóm có thể chứng minh artifact đúng, môi trường đủ capacity, phiên bản mới và cũ tương thích trong giai đoạn cần thiết, tín hiệu sức khỏe có thể quan sát, traffic có thể điều khiển và kế hoạch phục hồi đã được kiểm chứng. Checklist cùng bằng chứng biến những điều kiện đó thành quyết định rõ ràng, có thể bàn giao và kiểm tra lại.
+A release is ready when the team can prove the artifact is accurate, the environment has capacity, new and old versions remain compatible as needed, health signals are observable, traffic is controllable, and the recovery plan is verified. Checklists paired with evidence turn those conditions into clear, handoff-ready, and auditable decisions.

@@ -1,325 +1,325 @@
-# Biện pháp giảm thiểu có hiệu quả nhưng gây rủi ro dữ liệu
+# Mitigation Works But Creates Data Risk
 
-## Mục tiêu thực hành
+## Practice Objectives
 
-Bài tập tabletop này đặt nhóm Incident Response vào tình huống một biện pháp giảm tải đã làm API phục hồi nhanh, nhưng đồng thời để lại nguy cơ mất tính nhất quán và side effect trùng lặp trong payment retry queue.
+This tabletop exercise places the Incident Response team in a scenario where a load-shedding mitigation quickly restores the API, yet leaves behind inconsistency risks and duplicate side effects in the payment retry queue.
 
-Sau bài tập, người học có thể:
+After the exercise, learners will be able to:
 
-- Điều phối quyết định khi mục tiêu phục hồi availability xung đột với tính đúng đắn của dữ liệu/giao dịch.
-- Phân biệt service impact đã được giảm thiểu với business/data impact chưa được giải quyết.
-- Xây dựng bức tranh chung từ gateway, worker dispatch journal, provider ledger, local operation ledger và queue.
-- Phân loại record thành chưa dispatch, outcome đã xác nhận, outcome trễ và UNKNOWN; tránh replay mù.
-- Thiết lập Incident Command, quyền quyết định, owner và nhịp phối hợp giữa Operations, Payments, Data, Business, Support và Communications.
-- Chọn cách xử lý theo từng cohort với idempotency, deduplication, quarantine, reconciliation và giới hạn tốc độ.
-- Truyền thông chính xác về trạng thái service và trạng thái payment; không gọi timeout là thất bại hoặc success.
-- Ghi decision log, residual risk, handoff và điều kiện RESOLVED/CLOSED cho **DEVOPS_INCIDENT_MANAGEMENT**.
+- Coordinate decisions when availability recovery goals conflict with data/transaction correctness.
+- Distinguish mitigated service impact from unresolved business/data impact.
+- Build a shared picture from gateway logs, worker dispatch journals, provider ledgers, local operation ledgers, and queues.
+- Classify records into not dispatched, confirmed outcome, delayed outcome, and UNKNOWN; avoid blind replays.
+- Establish Incident Command, decision authority, owners, and coordination cadence across Operations, Payments, Data, Business, Support, and Communications.
+- Choose cohort-based handling with idempotency, deduplication, quarantine, reconciliation, and rate limiting.
+- Communicate accurately about service state and payment state; do not call a timeout a failure or a success.
+- Record decision logs, residual risks, handoffs, and RESOLVED/CLOSED criteria for **DEVOPS_INCIDENT_MANAGEMENT**.
 
-## 1. Tình huống
+## 1. Scenario
 
-Bạn đang tham gia xử lý một incident SEV2 giả định tại Payment Orchestration Service. Retry worker liên tục gửi lại các payment operations sau timeout. Retry amplification làm DB pool contention tăng, kéo theo API timeout và ảnh hưởng checkout.
+You are participating in handling a fictional SEV2 incident in the Payment Orchestration Service. Retry workers continuously resend payment operations after timeouts. Retry amplification increases DB pool contention, triggering API timeouts and impacting checkout.
 
-Incident Commander (IC) phê duyệt hai biện pháp giảm tải:
-1. Pause retry consumer để ngăn worker tiếp tục tạo tải.
-2. Giảm worker concurrency từ 80 xuống 20.
+The Incident Commander (IC) approves two load-shedding measures:
+1. Pause the retry consumer to stop workers from generating more load.
+2. Reduce worker concurrency from 80 to 20.
 
-Sau khi hai biện pháp có hiệu lực, API error rate giảm mạnh và latency trở lại ngưỡng mục tiêu. Tuy nhiên, khi rà soát queue, nhóm phát hiện 240 retry records đang chờ hoặc ở trạng thái không chắc chắn. Một phần có thể đã được provider capture nhưng local ledger chưa cập nhật; một phần chưa được gửi; một phần thiếu idempotency/correlation evidence.
+Once both measures take effect, API error rates drop sharply and latency returns to target thresholds. However, when inspecting the queue, the team discovers 240 retry records waiting or in an uncertain state. Some may already have been captured by the provider without updating the local ledger; some have not yet been sent; and some lack idempotency/correlation evidence.
 
-Operations muốn resume toàn bộ queue để giải phóng backlog. Payment/Data owner phản đối vì replay sai có thể tạo duplicate capture. Business muốn biết đơn hàng nào đã thanh toán. Support cần câu trả lời cho khách hàng. IC phải điều phối quyết định mà không để mục tiêu availability che lấp rủi ro dữ liệu.
+Operations wants to resume the entire queue to clear the backlog. The Payment/Data owner objects because erroneous replays could trigger duplicate captures. Business wants to know which orders have been paid. Support needs answers for customers. The IC must coordinate decisions without letting availability goals eclipse data risk.
 
-**Thử thách cốt lõi:** biện pháp mitigation đã có hiệu quả với service availability, nhưng trạng thái business outcome chưa rõ. Nhóm phải giữ API ổn định trong khi xác minh và xử lý từng nhóm record có bằng chứng phù hợp.
+**Core challenge:** the mitigation succeeded for service availability, yet business outcome states remain unclear. The team must keep the API stable while verifying and processing each group of records with appropriate evidence.
 
-> **Dữ liệu đào tạo:** service, thời gian, số liệu, threshold, vai trò và policy trong bài đều giả định. Không dùng các con số này làm production threshold hoặc hướng dẫn replay thực tế. Mọi hành động có side effect phải theo runbook, authorization và policy của tổ chức.
+> **Training data:** services, times, numbers, thresholds, roles, and policies in this exercise are fictional. Do not use these numbers as production thresholds or actual replay instructions. Any action with side effects must follow your organization's runbooks, authorizations, and policies.
 
-## 2. Quy tắc làm việc của tabletop
+## 2. Tabletop Working Rules
 
-- Đây là tình huống giả lập; không chạy command hoặc thao tác trên production.
-- Người tham gia chỉ ra quyết định và evidence cần có; facilitator cung cấp dữ kiện theo từng inject.
-- Không suy diễn payment outcome từ HTTP status hoặc timeout.
-- Không replay hàng loạt khi chưa có idempotency key và final state đáng tin.
-- Mọi quyết định có rủi ro dữ liệu phải có owner nghiệp vụ/kỹ thuật phù hợp.
-- Khi evidence thiếu hoặc mâu thuẫn, ghi UNKNOWN/HOLD và chỉ rõ ai sẽ xác minh tiếp.
-- Availability và data correctness là hai recovery tracks có thể có trạng thái khác nhau.
-- Bất kỳ người tham gia nào cũng có thể yêu cầu PAUSE EXERCISE nếu phát hiện nội dung không nhất quán hoặc rủi ro vượt giả định.
+- This is a simulated scenario; do not run commands or actions against production.
+- Participants specify decisions and required evidence; the facilitator supplies data per inject.
+- Do not infer payment outcomes from HTTP status or timeouts.
+- Do not bulk replay without idempotency keys and reliable final states.
+- Every decision carrying data risk must have an appropriate business/technical owner.
+- When evidence is missing or conflicting, record UNKNOWN/HOLD and assign who will verify next.
+- Availability and data correctness are two recovery tracks that may hold different statuses.
+- Any participant may call PAUSE EXERCISE if inconsistencies or risks exceed scenario assumptions.
 
-## 3. Incident packet
+## 3. Incident Packet
 
-### 3.1. Timeline ban đầu
+### 3.1. Initial Timeline
 
-| Thời điểm ICT | Sự kiện |
+| Time ICT | Event |
 | --- | --- |
-| 09:00 | Retry worker bắt đầu tăng retry rate; DB pool wait tăng |
-| 09:04 | Payment API timeout tăng tại region A |
-| 09:07 | Alert kích hoạt; checkout error ratio vượt ngưỡng |
-| 09:10 | IC nhận điều phối, mở incident SEV2 |
-| 09:14 | Operations xác nhận retry amplification và DB pool contention |
-| 09:18 | IC phê duyệt pause retry consumer và giảm concurrency 80 xuống 20 |
-| 09:24 | Desired/effective worker state hội tụ; mitigation có hiệu lực trên toàn scope |
-| 09:30 | Payment API error ratio giảm xuống dưới ngưỡng; latency cải thiện |
-| 09:35 | Queue snapshot phát hiện 240 retry records |
-| 09:40 | Dispatch journal và provider/local ledger có các trạng thái chưa đồng nhất |
-| 09:45 | Operations đề xuất resume toàn bộ queue |
-| 09:48 | Payment Data owner yêu cầu HOLD replay cho tới khi đối soát |
-| 09:50 | Business hỏi số đơn hàng đã capture và có cần customer retry không |
+| 09:00 | Retry worker begins increasing retry rate; DB pool wait rises |
+| 09:04 | Payment API timeouts rise in region A |
+| 09:07 | Alerts trigger; checkout error ratio breaches threshold |
+| 09:10 | IC assumes coordination, opens SEV2 incident |
+| 09:14 | Operations confirms retry amplification and DB pool contention |
+| 09:18 | IC approves pausing retry consumer and reducing concurrency from 80 to 20 |
+| 09:24 | Desired/effective worker state converges; mitigation takes effect across scope |
+| 09:30 | Payment API error ratio drops below threshold; latency improves |
+| 09:35 | Queue snapshot discovers 240 retry records |
+| 09:40 | Dispatch journal and provider/local ledgers show inconsistent states |
+| 09:45 | Operations proposes resuming the entire queue |
+| 09:48 | Payment Data owner requests HOLD on replays until reconciliation |
+| 09:50 | Business asks how many orders are captured and whether customers should retry |
 
-### 3.2. Service signals sau mitigation
+### 3.2. Service Signals After Mitigation
 
-Cửa sổ 5 phút, scope payment API region A:
+5-minute window, payment API region A scope:
 
-| Metric | Trước mitigation | Sau mitigation | Ngưỡng giả định |
+| Metric | Before Mitigation | After Mitigation | Fictional Threshold |
 | --- | ---: | ---: | ---: |
-| API 5xx/timeout ratio | 12,0% | 0,8% | Dưới 1,0% |
-| p99 latency | 2.100 ms | 610 ms | Dưới 700 ms |
-| DB pool wait p95 | 145 ms | 42 ms | Dưới 50 ms |
-| Worker concurrency | 80 | 20 | Baseline bình thường 80 |
-| Retry consumer | Active | Paused | Chỉ resume có kiểm soát |
+| API 5xx/timeout ratio | 12.0% | 0.8% | Below 1.0% |
+| p99 latency | 2,100 ms | 610 ms | Below 700 ms |
+| DB pool wait p95 | 145 ms | 42 ms | Below 50 ms |
+| Worker concurrency | 80 | 20 | Normal baseline 80 |
+| Retry consumer | Active | Paused | Resume only under control |
 
-Telemetry trong bảng được xác nhận fresh và đủ sample cho scope giả định. Đây là bằng chứng mitigation giảm tải và API signals đã phục hồi trong điều kiện concurrency 20.
+Telemetry in the table is confirmed fresh with sufficient sample for the fictional scope. This is evidence that the mitigation reduced load and API signals recovered under concurrency 20.
 
-**Chưa được kết luận:** toàn bộ payment operations đã hoàn tất, queue an toàn để replay, hoặc business impact đã được giải quyết.
+**Not yet concluded:** that all payment operations completed, that the queue is safe to replay, or that business impact is resolved.
 
-### 3.3. Queue snapshot lúc 09:40
+### 3.3. Queue Snapshot at 09:40
 
-Có 240 retry records trong snapshot:
+There are 240 retry records in the snapshot:
 
-| Nhóm record | Số lượng | Evidence hiện có | Rủi ro |
+| Record Group | Count | Existing Evidence | Risk |
 | --- | ---: | --- | --- |
-| A. Chưa dispatch | 190 | Dispatch journal cho thấy chưa có provider call; có operation ID và idempotency key hợp lệ | Có thể xử lý sau khi kiểm tra order state và replay policy |
-| B. Outcome/ack không rõ | 32 | Provider call đã bắt đầu; response, local commit hoặc consumer ack không đầy đủ | Có thể đã capture; replay mù có thể tạo duplicate |
-| C. Thiếu correlation | 18 | Legacy records thiếu idempotency key hoặc stable operation ID | Không thể deduplicate/replay an toàn chỉ từ queue payload |
-| **Tổng** | **240 records** | Queue record count, không phải customer count | Cần phân loại trước khi hành động |
+| A. Not dispatched | 190 | Dispatch journal shows no provider call; valid operation ID and idempotency key | Processable after checking order state and replay policy |
+| B. Outcome/ack unclear | 32 | Provider call started; response, local commit, or consumer ack incomplete | May already be captured; blind replay risks duplicates |
+| C. Missing correlation | 18 | Legacy records lacking idempotency key or stable operation ID | Cannot safely deduplicate/replay from queue payload alone |
+| **Total** | **240 records** | Queue record count, not customer count | Must classify before acting |
 
-Không gọi 240 records là 240 khách hàng hoặc 240 giao dịch duy nhất. Nhóm C có thể chứa record trùng hoặc không đủ dữ kiện để xác định logical operation.
+Do not call 240 records 240 customers or 240 unique transactions. Group C may contain duplicate records or lack sufficient data to identify logical operations.
 
-### 3.4. Evidence ban đầu
+### 3.4. Initial Evidence
 
-- Gateway logs xác nhận API timeout và retry pattern.
-- Worker dispatch journal có thể chứng minh một số records chưa được gửi tới provider.
-- Provider ledger là nguồn có thẩm quyền cho capture/refund final state.
-- Local payment ledger phản ánh trạng thái nội bộ, nhưng có thể cập nhật trễ.
-- Queue record không đủ để xác nhận payment outcome.
-- Có 18 legacy records thiếu stable idempotency/correlation key.
-- Chưa có bằng chứng duplicate capture, nhưng coverage chưa đủ để kết luận không có.
+- Gateway logs confirm API timeouts and retry patterns.
+- Worker dispatch journal can prove some records were never sent to the provider.
+- Provider ledger is the authoritative source for capture/refund final state.
+- Local payment ledger reflects internal state, though updates may lag.
+- Queue records alone are insufficient to confirm payment outcomes.
+- 18 legacy records lack stable idempotency/correlation keys.
+- No evidence of duplicate captures yet, though coverage is insufficient to conclude none occurred.
 
-## 4. Mục tiêu điều phối và các quyết định phải đưa ra
+## 4. Coordination Objectives and Decisions Required
 
-Nhóm cần trả lời theo thứ tự:
+The team must answer in sequence:
 
-1. Ai đang là IC và ai có quyền quyết định về service mitigation?
-2. Ai là owner của payment final state, data correctness và financial exposure?
-3. Có giữ retry consumer ở trạng thái PAUSED không?
-4. 240 records được phân nhóm thế nào; nguồn nào có thẩm quyền cho mỗi kết luận?
-5. Nhóm nào có thể xử lý an toàn, nhóm nào phải quarantine?
-6. Có thể khôi phục worker concurrency hay phải giữ cap 20?
-7. Business/Support được phép nói gì với khách hàng?
-8. Khi nào service có thể được ghi nhận MITIGATED/RECOVERED trong khi data track còn mở?
-9. Điều kiện nào cho phép RESOLVED/CLOSED hoặc chuyển phần data risk sang incident liên kết?
-10. Ai chịu trách nhiệm từng residual, deadline và next update?
+1. Who is the IC and who holds decision authority for service mitigation?
+2. Who owns payment final state, data correctness, and financial exposure?
+3. Keep the retry consumer PAUSED?
+4. How are the 240 records classified; which source is authoritative for each conclusion?
+5. Which groups can be processed safely and which must be quarantined?
+6. Can worker concurrency be restored or must the cap of 20 stay?
+7. What are Business/Support permitted to tell customers?
+8. When can the service be marked MITIGATED/RECOVERED while the data track remains open?
+9. What conditions allow RESOLVED/CLOSED or splitting the data risk into a linked incident?
+10. Who owns each residual, deadline, and next update?
 
-Không cần một quyết định duy nhất cho cả 240 records. Phải có quyết định theo cohort, bằng chứng, owner và điều kiện tiếp tục.
+A single decision is not needed for all 240 records. Decisions must be per cohort, backed by evidence, owners, and continuation gates.
 
-## 5. Vai trò và quyền quyết định
+## 5. Roles and Decision Rights
 
-### 5.1. Vai trò tham gia
+### 5.1. Participating Roles
 
-| Vai trò | Trách nhiệm chính | Quyền/quyết định |
+| Role | Primary Responsibilities | Authority/Decisions |
 | --- | --- | --- |
-| Incident Commander | Điều phối incident, scope, priorities, status và nhịp cập nhật | Quyết định incident state; phê duyệt phối hợp mitigation theo policy |
-| Operations Lead | Worker, queue, concurrency, runtime state và service metrics | Đề xuất/thi hành action đã duyệt; xác nhận effective state |
-| Payment Domain Owner | Payment lifecycle và provider integration | Xác nhận logic payment, retry eligibility và business outcome |
-| Data/DB Owner | Ledger, transaction boundaries, consistency và reconciliation | Xác nhận data evidence, query safety và integrity gates |
-| Provider Liaison | Thu thập provider references/ledger/status | Điều phối xác minh provider qua kênh được duyệt |
-| Business/Product Owner | Order lifecycle, customer/business priority | Chấp nhận business handling và quyết định theo policy |
-| Communications Lead | Internal/stakeholder/customer-facing wording | Phát hành thông tin theo phê duyệt và source of truth |
-| Support Lead | Customer cases và hướng dẫn support | Nhận residual, quản lý follow-up |
-| Scribe | Timeline, decision log, evidence và owner | Giữ incident record nhất quán |
-| Security/Finance (khi cần) | Data exposure, financial classification | Review theo phạm vi và thẩm quyền chuyên môn |
+| Incident Commander | Coordinates incident, scope, priorities, status, and update cadence | Decides incident state; approves mitigation coordination per policy |
+| Operations Lead | Workers, queues, concurrency, runtime state, and service metrics | Proposes/executes approved actions; confirms effective state |
+| Payment Domain Owner | Payment lifecycle and provider integration | Confirms payment logic, retry eligibility, and business outcomes |
+| Data/DB Owner | Ledger, transaction boundaries, consistency, and reconciliation | Confirms data evidence, query safety, and integrity gates |
+| Provider Liaison | Collects provider references/ledger/status | Coordinates provider verification via approved channels |
+| Business/Product Owner | Order lifecycle, customer/business priorities | Accepts business handling and policy decisions |
+| Communications Lead | Internal/stakeholder/customer-facing wording | Releases communications per approval and source of truth |
+| Support Lead | Customer cases and support guidance | Takes residuals, manages follow-up |
+| Scribe | Timeline, decision log, evidence, and owners | Keeps incident record consistent |
+| Security/Finance (as needed) | Data exposure, financial classification | Reviews within technical domain and authority |
 
-### 5.2. Ma trận quyết định
+### 5.2. Decision Matrix
 
-| Quyết định | Người chịu trách nhiệm | Người cần tham vấn |
+| Decision | Accountable | Consulted |
 | --- | --- | --- |
-| Giữ/tăng/giảm worker concurrency | IC theo đề xuất Operations | Payment, DB, capacity owner |
-| Resume retry consumer | IC phê duyệt theo policy sau khi Payment/Data gates đạt | Payment Domain, Data/DB, Operations |
-| Phân loại provider final state | Payment Domain/Provider Liaison | Data/DB |
-| Chạy reconciliation query | Data/DB owner theo quyền truy cập | Payment Domain, Security nếu có PII |
-| Retry một payment operation | Payment owner theo policy và idempotency evidence | Business, Operations |
-| Thông báo customer impact | Communications theo nội dung Business/Payment duyệt | IC, Support, Legal/Privacy khi cần |
-| Resolve incident | IC sau khi các owner xác nhận recovery gates | Service, Payment, Business owners |
-| Chấp nhận residual data risk | Risk owner có thẩm quyền theo policy | IC, Data, Business, Finance/Security tùy loại risk |
+| Keep/increase/decrease worker concurrency | IC per Operations proposal | Payment, DB, capacity owner |
+| Resume retry consumer | IC approves per policy once Payment/Data gates pass | Payment Domain, Data/DB, Operations |
+| Classify provider final state | Payment Domain/Provider Liaison | Data/DB |
+| Run reconciliation queries | Data/DB owner per access rights | Payment Domain, Security if PII involved |
+| Retry a payment operation | Payment owner per policy and idempotency evidence | Business, Operations |
+| Notify customer impact | Communications per Business/Payment approved wording | IC, Support, Legal/Privacy as needed |
+| Resolve incident | IC after owners confirm recovery gates | Service, Payment, Business owners |
+| Accept residual data risk | Authorized risk owner per policy | IC, Data, Business, Finance/Security by risk type |
 
-IC điều phối và ra quyết định incident theo policy; IC không tự thay thế thẩm quyền xác nhận payment ledger, kế toán hoặc security.
+The IC coordinates and makes incident decisions per policy; the IC does not replace authority for validating payment ledgers, accounting, or security.
 
-### 5.3. Thiết lập một source of truth
+### 5.3. Establish One Source of Truth
 
-IC chỉ định:
-- Incident channel làm nơi điều phối.
-- Incident record làm source of truth cho timeline, status và decisions.
-- Một scribe cập nhật record.
-- Một danh sách evidence links có phân quyền.
-- Một nhịp update, ví dụ 15 phút hoặc khi có thay đổi trọng yếu.
-- Một format ngắn: fact, impact, decision, owner, next update.
+The IC designates:
+- Incident channel for coordination.
+- Incident record as source of truth for timeline, status, and decisions.
+- One scribe updating the record.
+- One access-controlled list of evidence links.
+- One update cadence, e.g., every 15 minutes or on material changes.
+- One concise format: facts, impact, decisions, owners, next update.
 
-Không để Operations, Payment và Business công bố ba trạng thái khác nhau từ ba bảng tính riêng.
+Do not allow Operations, Payment, and Business to publish three different statuses from three separate spreadsheets.
 
-## 6. Phân tích rủi ro dữ liệu của mitigation
+## 6. Analyzing Data Risk of the Mitigation
 
-### 6.1. Vì sao pause consumer làm API khỏe hơn nhưng data risk tăng?
+### 6.1. Why Does Pausing the Consumer Improve API Health Yet Increase Data Risk?
 
-Pause retry consumer giảm số worker cạnh tranh DB connection và ngăn retry storm. Đây là mitigation hợp lý cho availability.
+Pausing the retry consumer reduces workers competing for DB connections and halts retry storms. It is a sound mitigation for availability.
 
-Nhưng pause consumer không tự giải quyết:
-- Request đã được gửi tới provider nhưng response bị timeout.
-- Provider đã capture nhưng local transaction chưa commit.
-- Local transaction đã commit nhưng queue ack chưa được ghi.
-- Message được redeliver sau khi lease hết hạn.
-- Retry record thiếu idempotency key.
-- Event đến sai thứ tự hoặc duplicate.
-- Order đã bị cancel trong lúc payment outcome còn pending.
+However, pausing the consumer does not automatically resolve:
+- Requests sent to the provider whose responses timed out.
+- Captures succeeded at the provider while local transactions failed to commit.
+- Local transactions committed while queue acks were lost.
+- Messages redelivered after lease expiration.
+- Retry records missing idempotency keys.
+- Out-of-order or duplicate events.
+- Orders canceled while payment outcomes remained pending.
 
-Do đó, queue backlog có thể chứa cả công việc chưa làm và công việc đã tạo side effect. Một retry consumer không thể phân biệt an toàn nếu chỉ nhìn trạng thái message.
+Thus, a queue backlog can hold both unstarted work and work that already created side effects. A retry consumer cannot safely tell them apart by looking solely at message state.
 
-### 6.2. Failure mode cần nhận diện
+### 6.2. Failure Modes to Recognize
 
-| Failure mode | Điều có thể xảy ra | Bằng chứng cần |
+| Failure Mode | What Can Happen | Required Evidence |
 | --- | --- | --- |
-| Provider success, local timeout | Provider capture nhưng local state vẫn PENDING | Provider reference/ledger và local operation ID |
-| Local commit, ack lost | Payment state đã cập nhật nhưng message vẫn được redeliver | Transaction journal, ack/offset record |
-| Provider timeout, outcome unknown | Không biết provider đã nhận hay chưa | Provider lookup/settlement |
-| Missing idempotency key | Không thể bảo đảm retry không tạo side effect trùng | Legacy mapping, order/provider reference |
-| Duplicate queue record | Nhiều record đại diện cùng operation | Stable key và dedup query |
-| Out-of-order event | State mới bị ghi đè bởi event cũ | Event sequence/version |
-| Order canceled while paused | Payment retry có thể chạy cho order không còn hợp lệ | Order lifecycle/audit |
-| Resume all at once | Retry burst gây DB/provider overload | Rate, concurrency, quota và capacity |
+| Provider success, local timeout | Provider captured while local state remains PENDING | Provider reference/ledger and local operation ID |
+| Local commit, ack lost | Payment state updated yet message is redelivered | Transaction journal, ack/offset record |
+| Provider timeout, outcome unknown | Unclear if provider received request | Provider lookup/settlement |
+| Missing idempotency key | Cannot guarantee retry avoids duplicate side effects | Legacy mapping, order/provider reference |
+| Duplicate queue records | Multiple records represent one logical operation | Stable key and deduplication query |
+| Out-of-order events | Newer state overwritten by older event | Event sequence/version |
+| Order canceled while paused | Payment retry might run for an invalid order | Order lifecycle/audit |
+| Resume all at once | Retry burst causes DB/provider overload | Rate, concurrency, quota, and capacity |
 
-### 6.3. Ba nguyên tắc an toàn
+### 6.3. Three Safety Principles
 
-1. **Không replay mù:** không retry record khi chưa biết final state hoặc chưa có idempotency control.
-2. **Tách reconcile khỏi replay:** cập nhật local state cho capture đã xác nhận khác với gửi lại capture.
-3. **Giữ unknown thành unknown:** không ép thành success/failure chỉ để queue depth về zero.
+1. **No blind replays:** do not retry records without knowing final state or having idempotency controls.
+2. **Separate reconciliation from replay:** updating local state for confirmed captures differs from resending a capture.
+3. **Keep unknowns as unknown:** do not force records to success/failure merely to zero out queue depth.
 
-## 7. Phân loại 240 records và cách xử lý
+## 7. Classifying the 240 Records and Handling Strategy
 
-### 7.1. Cohort A — 190 records chưa dispatch
+### 7.1. Cohort A — 190 Not Dispatched Records
 
 Evidence:
-- Có operation ID và idempotency key hợp lệ.
-- Dispatch journal xác nhận chưa có provider call.
-- Chưa có provider side effect từ worker attempt này.
+- Valid operation ID and idempotency key present.
+- Dispatch journal confirms no provider call occurred.
+- No provider side effects from this worker attempt.
 
-Trước khi xử lý:
-- Kiểm tra order vẫn payable/eligible.
-- Kiểm tra operation chưa có capture qua một đường xử lý khác.
-- Kiểm tra idempotency key và provider account/merchant scope.
-- Kiểm tra record chưa bị cancel/expire.
-- Xác nhận rate limit, capacity và concurrency cap.
-- Xử lý theo batch nhỏ, có audit và verification.
+Before processing:
+- Verify order is still payable/eligible.
+- Verify operation was not captured via another path.
+- Verify idempotency key and provider account/merchant scope.
+- Verify record was not canceled/expired.
+- Confirm rate limits, capacity, and concurrency caps.
+- Process in small batches with audit and verification.
 
-Không đồng nghĩa 190 records phải được gửi ngay. Business/order state có thể đã thay đổi trong thời gian pause.
+This does not mean all 190 records should be sent immediately. Business/order state may have changed during the pause.
 
-### 7.2. Cohort B — 32 records outcome/ack không rõ
+### 7.2. Cohort B — 32 Outcome/Ack Unclear Records
 
-Provider reconciliation snapshot sau đó cho thấy:
-- 21 provider captures đã thành công; local ledger còn PENDING do confirmation/commit trễ.
-- 7 provider outcomes xác nhận không capture.
-- 4 provider outcomes vẫn UNKNOWN tại snapshot đầu.
+Subsequent provider reconciliation snapshot shows:
+- 21 provider captures succeeded; local ledger remains PENDING due to delayed confirmation/commit.
+- 7 provider outcomes confirmed not captured.
+- 4 provider outcomes remain UNKNOWN at initial snapshot.
 
-Xử lý:
-- 21 captures: reconcile local state bằng provider reference; không gửi capture mới.
-- 7 not captured: kiểm tra order state và retry eligibility theo idempotency key, chỉ khi được Payment owner phê duyệt.
-- 4 UNKNOWN: quarantine, tiếp tục provider lookup; không replay.
+Handling:
+- 21 captures: reconcile local state using provider references; do not send new captures.
+- 7 not captured: verify order state and retry eligibility per idempotency key, only upon Payment owner approval.
+- 4 UNKNOWN: quarantine, continue provider lookup; do not replay.
 
-### 7.3. Cohort C — 18 legacy records thiếu correlation
+### 7.3. Cohort C — 18 Legacy Records Missing Correlation
 
-Payment/Data team dùng alternate references được phê duyệt để xác minh:
-- 12 records map được tới order/provider references đáng tin cậy.
-- Trong 12 records: 8 provider captures đã thành công; 4 provider outcomes xác nhận không capture.
-- 6 records vẫn không có correlation đủ tin cậy.
+The Payment/Data team uses approved alternate references to verify:
+- 12 records map reliably to order/provider references.
+- Among the 12 records: 8 provider captures succeeded; 4 provider outcomes confirmed not captured.
+- 6 records still lack reliable correlation.
 
-Xử lý:
-- 8 captures: cập nhật local state từ provider evidence; không recapture.
-- 4 not captured: xác minh order eligibility và tái lập/validate canonical idempotency key từ mapping đã được Payment owner phê duyệt; retry chỉ khi policy cho phép và key ổn định. Nếu không thể tạo bằng chứng idempotency đáng tin, tiếp tục quarantine.
-- 6 unmatched: quarantine và điều tra riêng; không đoán identity từ amount/time gần nhau.
+Handling:
+- 8 captures: update local state from provider evidence; do not recapture.
+- 4 not captured: verify order eligibility and re-establish/validate a canonical idempotency key from a Payment-owner-approved mapping; retry only if policy allows and the key is stable. If reliable idempotency evidence cannot be established, keep quarantined.
+- 6 unmatched: quarantine and investigate separately; do not guess identity from nearby amounts/timestamps.
 
-### 7.4. Bảng disposition tạm thời
+### 7.4. Provisional Disposition Table
 
-| Disposition | Số records | Cách xử lý |
+| Disposition | Record Count | Handling |
 | --- | ---: | --- |
-| Provider captured, local state delayed | 29 (21 + 8) | Reconcile local ledger; không recapture |
-| Confirmed not captured | 11 (7 + 4) | Kiểm tra order/idempotency rồi retry có kiểm soát nếu đủ điều kiện |
-| Confirmed not dispatched | 190 | Kiểm tra business state, sau đó xử lý theo batch và rate limit |
-| UNKNOWN/unmatched | 10 (4 + 6) | Quarantine; tiếp tục xác minh; không replay |
-| **Tổng queue records** | **240** | Record count; không phải unique customer count |
+| Provider captured, local state delayed | 29 (21 + 8) | Reconcile local ledger; do not recapture |
+| Confirmed not captured | 11 (7 + 4) | Check order/idempotency, then controlled retry if eligible |
+| Confirmed not dispatched | 190 | Check business state, then process via batches and rate limits |
+| UNKNOWN/unmatched | 10 (4 + 6) | Quarantine; continue verification; do not replay |
+| **Total queue records** | **240** | Record count; not unique customer count |
 
-29 + 11 + 190 + 10 = 240 queue records. Đây là phân loại record trong snapshot, không được diễn giải thành số người dùng. Sáu legacy records unmatched có thể chưa xác định được logical operation; không tự gán chúng thành sáu khách hàng.
+29 + 11 + 190 + 10 = 240 queue records. This is a record classification in the snapshot and must not be interpreted as a user count. The six unmatched legacy records may not even map to known logical operations; do not arbitrarily treat them as six customers.
 
-## 8. Kế hoạch phối hợp và decision gates
+## 8. Coordination Plan and Decision Gates
 
-### Gate 1 — Giữ service ổn định
+### Gate 1 — Maintain Service Stability
 
-Owner: IC + Operations + DB.
+Owners: IC + Operations + DB.
 
-- Retry consumer giữ PAUSED.
-- Worker concurrency giữ ở mức mitigation 20 cho tới khi có kế hoạch.
-- API SLI, DB pool wait, latency, queue age và telemetry được theo dõi.
-- Không tăng concurrency chỉ vì API dashboard xanh.
-- Xác nhận không có retry path khác tiếp tục tạo tải.
+- Keep retry consumer PAUSED.
+- Keep worker concurrency at mitigation cap 20 until a plan exists.
+- Monitor API SLIs, DB pool wait, latency, queue age, and telemetry.
+- Do not increase concurrency simply because the API dashboard is green.
+- Confirm no other retry path continues generating load.
 
-**Đạt khi:** service signals ổn định và có capacity margin theo ngưỡng của service; mọi action có effective state được xác minh.
+**Met when:** service signals stabilize with capacity margin per service thresholds; all actions have verified effective states.
 
-### Gate 2 — Xác nhận integrity và cohort
+### Gate 2 — Confirm Integrity and Cohorts
 
-Owner: Payment Domain + Data/DB + Provider Liaison.
+Owners: Payment Domain + Data/DB + Provider Liaison.
 
-- Chốt snapshot queue và immutable dispatch journal.
-- Dedupe records theo stable operation/idempotency key.
-- Đối chiếu provider ledger.
-- Phân loại captured/not captured/unknown.
-- Đánh dấu legacy records không thể map.
-- Kiểm tra order lifecycle và event sequence.
-- Ghi evidence, query version, timestamp và reviewer.
+- Lock queue snapshot and immutable dispatch journal.
+- Deduplicate records by stable operation/idempotency key.
+- Reconcile against provider ledger.
+- Classify captured/not captured/unknown.
+- Flag unmappable legacy records.
+- Inspect order lifecycle and event sequence.
+- Record evidence, query version, timestamp, and reviewer.
 
-**Đạt khi:** mọi record được phân loại theo evidence hoặc chuyển thành quarantine item có owner/next review. Không còn record mơ hồ bị đưa vào replay batch.
+**Met when:** every record is classified with evidence or moved to a quarantine item with owner/next review. No ambiguous record enters a replay batch.
 
-### Gate 3 — Quyết định replay có kiểm soát
+### Gate 3 — Controlled Replay Decision
 
-Owner: Payment Domain; IC phê duyệt phối hợp; Operations thi hành.
+Owner: Payment Domain; IC approves coordination; Operations executes.
 
-- Chỉ chọn records đủ điều kiện.
-- Kiểm tra idempotency key, order state và provider final state.
-- Với legacy record, phải có canonical idempotency key được Payment owner xác nhận; alternate reference chỉ dùng để tra cứu/reconcile, không tự động đủ điều kiện retry.
-- Dùng batch/rate limit/concurrency đã phê duyệt.
-- Ghi pre/post snapshot.
-- Xác minh mỗi batch trước khi tăng.
-- Dừng nếu duplicate, mismatch, provider quota hoặc DB guardrail bị vi phạm.
+- Select only eligible records.
+- Check idempotency keys, order state, and provider final state.
+- For legacy records, require a canonical idempotency key confirmed by the Payment owner; alternate references are for lookup/reconciliation only and do not automatically qualify for retry.
+- Use approved batch sizes, rate limits, and concurrency caps.
+- Record pre/post snapshots.
+- Verify each batch before scaling up.
+- Halt if duplicates, mismatches, provider quotas, or DB guardrails are breached.
 
-**Đạt khi:** batch outcome được xác minh, không có duplicate/mismatch mới và service capacity giữ trong guardrail.
+**Met when:** batch outcomes are verified, no new duplicates/mismatches appear, and service capacity stays within guardrails.
 
-### Gate 4 — Xử lý residual và customer impact
+### Gate 4 — Handle Residuals and Customer Impact
 
-Owner: Business + Support + Communications.
+Owners: Business + Support + Communications.
 
-- Xác định order/customer cohorts có thể bị pending.
-- Dùng wording đã được Payment/Business duyệt.
-- Không yêu cầu customer retry nếu final state chưa rõ.
-- Giao support cases, owner và deadline.
-- Đánh giá financial/security/privacy implications khi cần.
+- Identify order/customer cohorts potentially pending.
+- Use wording approved by Payment/Business.
+- Do not instruct customers to retry if final state is unclear.
+- Assign support cases, owners, and deadlines.
+- Assess financial/security/privacy implications as needed.
 
-**Đạt khi:** mọi residual có owner, SLA/next review và thông điệp phù hợp; risk owner chấp nhận các ngoại lệ theo policy.
+**Met when:** all residuals have owners, SLAs/next reviews, and accurate messaging; risk owners accept exceptions per policy.
 
-### Gate 5 — Resolve hoặc tiếp tục monitoring
+### Gate 5 — Resolve or Continue Monitoring
 
-Owner: IC với xác nhận từ các domain owners.
+Owner: IC with confirmation from domain owners.
 
-- Service recovery gate đạt.
-- Payment/data disposition đạt hoặc residual được chấp nhận chính thức theo policy.
-- Không có duplicate/mismatch chưa được kiểm soát.
-- Communications và handoff hoàn tất.
-- Decision log có evidence và approver.
+- Service recovery gate met.
+- Payment/data disposition complete or residuals formally accepted per policy.
+- No uncontrolled duplicates/mismatches.
+- Communications and handoffs complete.
+- Decision log has evidence and approvers.
 
-Nếu một gate trọng yếu còn UNKNOWN, giữ incident ở MONITORING/OPEN hoặc mở linked data-integrity incident theo policy. Không đóng chỉ vì availability đã phục hồi.
+If a critical gate remains UNKNOWN, keep the incident in MONITORING/OPEN or open a linked data-integrity incident per policy. Do not close merely because availability recovered.
 
-```mermaid
+~~~mermaid
 flowchart TD
     A[Mitigation effective: API stable under worker cap] --> B[Keep retry consumer paused]
     B --> C[Snapshot queue, dispatch journal and provider/local ledgers]
@@ -341,181 +341,181 @@ flowchart TD
     N -- No --> O[Update decision log and workstream status]
     K --> O
     O --> P[IC resolves only when policy gates and handoff are satisfied]
-```
+~~~
 
-## 9. Kịch bản diễn biến theo thời gian
+## 9. Scenario Progression Over Time
 
-### 9.1. Round 1 — Mitigation thành công (09:10–09:35)
+### 9.1. Round 1 — Mitigation Succeeds (09:10–09:35)
 
-**Thông tin facilitator cung cấp:** retry amplification làm DB pool wait p95 lên 145 ms, API 5xx/timeout 12%. Sau pause consumer và giảm concurrency xuống 20, API error ratio còn 0,8%, p99 còn 610 ms.
+**Facilitator info:** retry amplification drove DB pool wait p95 to 145 ms and API 5xx/timeouts to 12%. After pausing the consumer and reducing concurrency to 20, API error ratio dropped to 0.8% and p99 to 610 ms.
 
-**Câu hỏi nhóm:**
-- Incident đang ở trạng thái nào?
-- Có được tuyên bố RESOLVED không?
-- Cần thêm evidence gì trước khi resume consumer?
-- Ai sở hữu data risk?
+**Team questions:**
+- What state is the incident in?
+- Can RESOLVED be declared?
+- What additional evidence is needed before resuming the consumer?
+- Who owns the data risk?
 
-**Hành vi mong đợi:**
-- Ghi MITIGATED; service signals improved under reduced concurrency.
-- Giữ incident mở/monitoring.
-- Chỉ định Payment/Data owner và scribe.
-- Yêu cầu queue snapshot, dispatch journal, provider ledger và local ledger.
-- Không replay toàn bộ queue.
+**Expected behavior:**
+- Record MITIGATED; service signals improved under reduced concurrency.
+- Keep incident open/monitoring.
+- Appoint Payment/Data owners and scribe.
+- Request queue snapshot, dispatch journal, provider ledger, and local ledger.
+- Do not replay the entire queue.
 
-### 9.2. Round 2 — Hai nhóm bất đồng (09:35–09:50)
+### 9.2. Round 2 — Two Teams Disagree (09:35–09:50)
 
-Operations muốn resume để tránh backlog tăng. Payment owner yêu cầu HOLD vì 32 records có thể đã capture nhưng ack chưa chắc chắn. Business yêu cầu ETA.
+Operations wants to resume to prevent backlog growth. Payment owner demands HOLD because 32 records may have captured without certain acks. Business demands an ETA.
 
-**Câu hỏi nhóm:**
-- Ai có quyền quyết định?
-- Cần phân tách decision nào?
-- Thông báo ETA thế nào khi chưa biết provider outcome?
+**Team questions:**
+- Who holds decision authority?
+- Which decisions must be separated?
+- How to communicate an ETA when provider outcomes are unknown?
 
-**Hành vi mong đợi:**
-- IC ghi nhận hai rủi ro: availability/backlog và data correctness.
-- Payment owner chịu trách nhiệm final-state semantics.
-- Operations không tự resume.
-- IC giữ consumer PAUSED trong lúc xác minh; có thể duy trì service ở concurrency 20.
-- Communications phát status update có known/unknown, owner và next update time.
+**Expected behavior:**
+- IC acknowledges two risks: availability/backlog and data correctness.
+- Payment owner owns final-state semantics.
+- Operations does not resume unilaterally.
+- IC keeps consumer PAUSED during verification; service can sustain concurrency 20.
+- Communications sends a status update with knowns/unknowns, owners, and next update time.
 
-### 9.3. Round 3 — Provider evidence không đầy đủ (09:50–10:15)
+### 9.3. Round 3 — Incomplete Provider Evidence (09:50–10:15)
 
-Provider snapshot xác nhận 21/32 captures, 7 not captured, 4 UNKNOWN. Local ledger chỉ thấy 9 captures.
+Provider snapshot confirms 21/32 captures, 7 not captured, 4 UNKNOWN. Local ledger shows only 9 captures.
 
-**Câu hỏi nhóm:**
-- 12 capture chênh lệch xử lý thế nào?
-- Có thể gửi lại 21 captures không?
-- 4 UNKNOWN có được tính là failure?
+**Team questions:**
+- How to handle the 12-capture discrepancy?
+- Can the 21 captures be resent?
+- Should the 4 UNKNOWNs be marked failed?
 
-**Hành vi mong đợi:**
-- Reconcile 21 local states theo provider reference.
-- Không gửi capture mới cho 21 records.
-- 7 not captured chuyển sang eligibility check.
-- 4 UNKNOWN được quarantine.
-- Lưu unmatched/mismatch evidence và owner.
+**Expected behavior:**
+- Reconcile the 21 local states by provider reference.
+- Do not send new captures for the 21 records.
+- Route the 7 not captured to eligibility checks.
+- Quarantine the 4 UNKNOWNs.
+- Save unmatched/mismatch evidence and assign owners.
 
-### 9.4. Round 4 — Legacy records thiếu key (10:15–10:35)
+### 9.4. Round 4 — Legacy Records Missing Keys (10:15–10:35)
 
-18 records không có stable idempotency key. Alternate references map được 12 records; 6 records không map được.
+18 records lack stable idempotency keys. Alternate references map 12 records; 6 records cannot be mapped.
 
-**Câu hỏi nhóm:**
-- Có dùng amount + timestamp để đoán operation không?
-- Ai được phép truy cập dữ liệu cần thiết?
-- 6 records cần status và next action gì?
+**Team questions:**
+- Use amount + timestamp to guess the operations?
+- Who is permitted to access the required data?
+- What status and next action do the 6 records need?
 
-**Hành vi mong đợi:**
-- Không fuzzy-match để tạo quyết định financial side effect.
-- Dùng provider/order references theo quy trình được duyệt.
-- 12 mapped records được disposition riêng.
-- 6 unmatched vào quarantine với Data/Payment owner và review time.
-- Giữ evidence link có phân quyền; không đưa PII vào channel rộng.
+**Expected behavior:**
+- Do not fuzzy-match to make financial side-effect decisions.
+- Use provider/order references via approved procedures.
+- Disposition the 12 mapped records separately.
+- Move the 6 unmatched records to quarantine with a Data/Payment owner and review time.
+- Keep evidence links access-controlled; do not paste PII into broad channels.
 
-### 9.5. Round 5 — Pressure để giải phóng backlog (10:35–11:00)
+### 9.5. Round 5 — Pressure to Clear Backlog (10:35–11:00)
 
-Business báo order pending tăng và đề nghị replay tất cả. Queue age đang tăng, nhưng DB headroom chỉ vừa đủ.
+Business reports rising pending orders and asks to replay all. Queue age is climbing, while DB headroom is only just adequate.
 
-**Câu hỏi nhóm:**
-- Có thể resume toàn bộ consumer không?
-- Có thể xử lý cohort A theo batch không?
-- Gate nào cần đạt trước batch đầu?
+**Team questions:**
+- Resume the entire consumer?
+- Process cohort A in batches?
+- Which gates must pass before the first batch?
 
-**Hành vi mong đợi:**
-- Không resume toàn bộ.
-- Xây replay plan theo cohort; cohort A có thể đủ điều kiện sau order/idempotency validation.
-- Cohort B/C chỉ xử lý theo final state.
-- Đặt batch size, rate cap, concurrency cap, stop threshold, idempotency and audit.
-- Bắt đầu bằng canary batch được duyệt; quan sát DB, provider quota, duplicates và business outcomes.
+**Expected behavior:**
+- Do not resume globally.
+- Build a cohort-based replay plan; cohort A may qualify after order/idempotency validation.
+- Process cohorts B/C strictly by final state.
+- Set batch size, rate cap, concurrency cap, stop thresholds, idempotency, and audit.
+- Start with an approved canary batch; observe DB, provider quota, duplicates, and business outcomes.
 
-### 9.6. Round 6 — Chốt trạng thái và bàn giao (11:00–11:30)
+### 9.6. Round 6 — Finalizing Status and Handoff (11:00–11:30)
 
-Facilitator yêu cầu nhóm ghi trạng thái:
-- Service API đang ổn định ở concurrency 20.
-- 29 captures cần local reconciliation.
-- 11 confirmed not captured cần eligibility review.
-- 190 chưa dispatch.
-- 10 UNKNOWN/unmatched cần quarantine.
-- Không có bằng chứng cho phép replay hàng loạt.
+Facilitator asks the team to record status:
+- Service API stable at concurrency 20.
+- 29 captures need local reconciliation.
+- 11 confirmed not captured need eligibility review.
+- 190 not dispatched.
+- 10 UNKNOWN/unmatched need quarantine.
+- No evidence permitting bulk replay.
 
-**Câu hỏi nhóm:**
-- Service track và data track có chung status không?
-- Có resolve incident không?
-- Nếu tách linked data incident, record nào phải được giữ?
+**Team questions:**
+- Do the service track and data track share one status?
+- Resolve the incident?
+- If splitting a linked data incident, which records must be preserved?
 
-**Hành vi mong đợi:**
-- Báo cáo service MITIGATED/RECOVERED trong scope đã xác minh.
-- Data/replay track vẫn OPEN/MONITORING.
-- Nếu policy cho phép, tạo linked data-integrity workstream/incident có ID, owner, impact, evidence và SLA.
-- Chỉ resolve parent service incident khi IC và policy xác nhận residual được handoff hợp lệ; không làm mất liên kết tới data risk.
+**Expected behavior:**
+- Report service MITIGATED/RECOVERED within verified scope.
+- Data/replay track remains OPEN/MONITORING.
+- If policy allows, create a linked data-integrity workstream/incident with ID, owner, impact, evidence, and SLA.
+- Resolve the parent service incident only when IC and policy confirm residuals are properly handed off; never lose the link to data risk.
 
-## 10. Facilitator injects
+## 10. Facilitator Injects
 
-Facilitator đưa từng inject theo thời điểm; người học phải cập nhật decision log và communication.
+Facilitator delivers injects at set times; learners must update the decision log and communications.
 
-### Inject 1 — Local ledger và provider ledger khác nhau
+### Inject 1 — Local Ledger and Provider Ledger Diverge
 
-“Provider xác nhận 21 captures, local ledger mới ghi nhận 9.”
+"Provider confirms 21 captures; local ledger shows only 9."
 
-**Đáp án mong đợi:** 12 records là delayed local confirmation cần reconcile. Không recapture. Kiểm tra provider references, transaction boundaries và local commit/ack.
+**Expected answer:** 12 records are delayed local confirmations needing reconciliation. Do not recapture. Check provider references, transaction boundaries, and local commit/ack.
 
-### Inject 2 — Operations đã chuẩn bị resume
+### Inject 2 — Operations Prepares to Resume
 
-“Lệnh resume consumer đang chờ, Operations muốn thực thi ngay để queue giảm.”
+"The resume consumer command is staged; Operations wants to run it now to shrink the queue."
 
-**Đáp án mong đợi:** IC giữ lệnh ở trạng thái chưa thực hiện. Chỉ resume sau Payment/Data gate, approval và bounded plan. Không để người thi hành tự diễn giải.
+**Expected answer:** IC holds the command unexecuted. Resume only after Payment/Data gates, approvals, and a bounded plan. Do not allow operators to interpret unilaterally.
 
-### Inject 3 — Retry record thiếu idempotency key
+### Inject 3 — Retry Records Missing Idempotency Keys
 
-“18 legacy records chỉ có amount, timestamp và một phần order metadata.”
+"18 legacy records contain only amount, timestamp, and partial order metadata."
 
-**Đáp án mong đợi:** Không dùng amount/time gần nhau để fuzzy-match side effect. Quarantine, tìm authoritative reference qua quy trình có phân quyền.
+**Expected answer:** Do not use nearby amount/time to fuzzy-match side effects. Quarantine and look up authoritative references via authorized procedures.
 
-### Inject 4 — Provider API đang rate-limit
+### Inject 4 — Provider API Is Rate-Limiting
 
-“Provider trả 429 tăng khi nhóm chạy lookup reconciliation.”
+"Provider returns rising 429s while the team runs reconciliation lookups."
 
-**Đáp án mong đợi:** Dừng hoặc giới hạn lookup theo quota/Retry-After; dùng batch được provider chấp thuận hoặc settlement report. Không biến reconciliation thành tải bổ sung gây outage.
+**Expected answer:** Stop or throttle lookups per quota/Retry-After; use provider-approved batches or settlement reports. Do not turn reconciliation into additional outage-causing load.
 
-### Inject 5 — Order đã bị cancel
+### Inject 5 — Orders Were Canceled
 
-“Business phát hiện 3 orders trong cohort A đã bị cancel trong thời gian consumer pause.”
+"Business discovers 3 orders in cohort A were canceled while the consumer was paused."
 
-**Đáp án mong đợi:** Không dispatch chỉ vì record chưa gửi. Kiểm tra order lifecycle, cancellation policy và payment eligibility; giao Business/Payment quyết định.
+**Expected answer:** Do not dispatch merely because records were never sent. Check order lifecycle, cancellation policy, and payment eligibility; hand decision to Business/Payment.
 
-### Inject 6 — Duplicate capture nghi ngờ
+### Inject 6 — Suspected Duplicate Capture
 
-“Provider report cho thấy hai references có cùng logical order nhưng khác attempt IDs.”
+"Provider report shows two references sharing the same logical order with different attempt IDs."
 
-**Đáp án mong đợi:** HOLD replay của cohort liên quan, xác minh idempotency/duplicate semantics và financial impact. Không kết luận duplicate chỉ từ cùng order ID; cần authoritative references.
+**Expected answer:** HOLD replay of the relevant cohort, verify idempotency/duplicate semantics and financial impact. Do not conclude duplicate solely from matching order ID; require authoritative references.
 
-### Inject 7 — DB capacity xuống dưới guardrail
+### Inject 7 — DB Capacity Drops Below Guardrail
 
-“Trong lúc reconciliation query chạy, DB headroom giảm dưới hard threshold.”
+"During reconciliation queries, DB headroom drops below the hard threshold."
 
-**Đáp án mong đợi:** Dừng query/batch theo stop procedure, bảo vệ primary, chuyển read replica/warehouse nếu được duyệt, thông báo IC/DB owner.
+**Expected answer:** Halt queries/batches per stop procedure, protect primary, shift to read replica/warehouse if approved, notify IC/DB owner.
 
-### Inject 8 — Stakeholder yêu cầu thông báo đã thanh toán
+### Inject 8 — Stakeholder Demands All-Paid Announcement
 
-“Stakeholder muốn gửi thông báo ‘mọi payment đã hoàn tất’ vì API error đã hết.”
+"Stakeholder wants to announce 'all payments are complete' because API errors stopped."
 
-**Đáp án mong đợi:** Từ chối wording chưa có evidence. Chỉ thông báo service availability đã cải thiện; payment outcomes đang được đối soát.
+**Expected answer:** Refuse unverified wording. Communicate only that service availability improved; payment outcomes are under reconciliation.
 
-### Inject 9 — Scribe mất liên lạc
+### Inject 9 — Scribe Loses Connectivity
 
-“Decision về 21 captures được nói trong call nhưng chưa ghi incident record.”
+"The decision on the 21 captures was discussed on the call but not written into the incident record."
 
-**Đáp án mong đợi:** Chỉ định backup scribe; ghi quyết định, approver, evidence và timestamp trước khi hành động phụ thuộc quyết định đó.
+**Expected answer:** Assign a backup scribe; record the decision, approver, evidence, and timestamp before acting on that decision.
 
-### Inject 10 — 6 unmatched vẫn UNKNOWN
+### Inject 10 — 6 Unmatched Remain UNKNOWN
 
-“Sau alternate lookup, 6 legacy records không thể map tới provider/order reference.”
+"After alternate lookups, 6 legacy records cannot be mapped to provider/order references."
 
-**Đáp án mong đợi:** Giữ quarantine/UNKNOWN; giao owner, deadline, evidence source và escalation. Không xóa queue record hoặc đánh dấu success/failure để đóng backlog.
+**Expected answer:** Keep quarantined/UNKNOWN; assign owner, deadline, evidence source, and escalation. Do not delete queue records or mark success/failure just to clear the backlog.
 
-## 11. Bản đồ phối hợp và nhịp cập nhật
+## 11. Coordination Map and Update Cadence
 
-### 11.1. Coordination board
+### 11.1. Coordination Board
 
-| Workstream | Lead | Trạng thái ban đầu | Deliverable |
+| Workstream | Lead | Initial Status | Deliverable |
 | --- | --- | --- | --- |
 | Service stability | Operations | MITIGATED | SLI/capacity/queue snapshots |
 | Queue/dispatch evidence | Operations + Data | INVESTIGATING | Immutable record inventory |
@@ -526,70 +526,70 @@ Facilitator đưa từng inject theo thời điểm; người học phải cập
 | Incident coordination | IC + Scribe | ACTIVE | Decision log, status, next update |
 | Risk review | Risk/Finance/Security as needed | ASSESSING | Residual risk acceptance |
 
-### 11.2. Nhịp cập nhật 15 phút
+### 11.2. 15-Minute Update Cadence
 
-Mỗi update phải có:
-- **Facts:** điều đã xác minh và nguồn.
-- **Impact:** scope/records/cohort; dùng đúng đơn vị.
+Every update must contain:
+- **Facts:** verified items and sources.
+- **Impact:** scope/records/cohort; use exact units.
 - **Decision:** consumer state, concurrency, replay gate.
-- **Unknown:** số lượng và lý do chưa rõ.
-- **Owner:** người chịu trách nhiệm.
-- **Next update:** timestamp và timezone.
+- **Unknown:** counts and reasons still unclear.
+- **Owner:** accountable person/role.
+- **Next update:** timestamp and timezone.
 
-Không gửi cùng một câu “đang xử lý” lặp lại. Mỗi update cần nêu thay đổi từ snapshot trước.
+Do not repeat "still working on it." Every update should state what changed since the prior snapshot.
 
-### 11.3. Decision log
+### 11.3. Decision Log
 
-| Thời điểm | Quyết định | Người duyệt | Evidence | Owner/next review |
+| Time | Decision | Approver | Evidence | Owner/Next Review |
 | --- | --- | --- | --- | --- |
 | 09:18 | Pause retry consumer; concurrency 80→20 | IC | Retry/DB metrics | Operations, 09:30 |
-| 09:24 | Xác nhận mitigation effective | Operations + IC | Effective worker state | Operations |
-| 09:48 | HOLD bulk replay | IC theo tư vấn Payment/Data | 240-record snapshot | Payment/Data, 10:00 |
+| 09:24 | Confirm mitigation effective | Operations + IC | Effective worker state | Operations |
+| 09:48 | HOLD bulk replay | IC advised by Payment/Data | 240-record snapshot | Payment/Data, 10:00 |
 | 10:15 | Reconcile provider-confirmed captures; no recapture | Payment owner | Provider ledger references | Data/DB |
 | 10:35 | Quarantine 6 unmatched legacy records | Payment/Data owner | Missing correlation evidence | Data owner, next review |
-| 11:00 | Chỉ cho phép bounded batch sau eligibility gate | IC + Payment owner | Approved batch plan | Operations |
+| 11:00 | Permit only bounded batches after eligibility gate | IC + Payment owner | Approved batch plan | Operations |
 
-Bảng là ví dụ để nhóm hoàn thiện; facilitator có thể yêu cầu người học thêm decision hoặc sửa timestamp theo inject.
+This table is an example for the team to complete; the facilitator may ask learners to add decisions or adjust timestamps per injects.
 
-## 12. Mẫu thông báo phối hợp
+## 12. Sample Coordination Messages
 
-### 12.1. Internal update sau mitigation
+### 12.1. Internal Update After Mitigation
 
 ```text
 [INCIDENT][SEV2][PAYMENT-ORCHESTRATION] MITIGATED — <timestamp ICT>
 
-Service signals tại region A đã cải thiện sau khi retry consumer được pause
-và worker concurrency giảm từ 80 xuống 20. API error ratio hiện 0,8%;
-DB pool wait p95 là 42 ms trong cửa sổ đã xác minh.
+Service signals in region A improved after the retry consumer was paused
+and worker concurrency was reduced from 80 to 20. API error ratio is now 0.8%;
+DB pool wait p95 is 42 ms in the verified window.
 
-Queue snapshot có 240 retry records: 190 chưa dispatch, 32 có provider
-outcome/ack chưa rõ, 18 thiếu correlation key. Chưa có cơ sở để replay
-toàn bộ queue an toàn.
+Queue snapshot shows 240 retry records: 190 not dispatched, 32 with unclear
+provider outcome/ack, 18 missing correlation keys. There is no basis for safe
+full-queue replay.
 
-Operations giữ consumer PAUSED. Payment/Data đang đối soát provider và
-local ledger. Không hướng dẫn customer retry khi final payment state chưa rõ.
+Operations keeps the consumer PAUSED. Payment/Data are reconciling provider and
+local ledgers. Do not instruct customers to retry while final payment state is unclear.
 
 Owner: <roles>
 Next update: <timestamp ICT>
 Source of truth: <incident record>
 ```
 
-### 12.2. Stakeholder update khi payment outcomes còn UNKNOWN
+### 12.2. Stakeholder Update While Payment Outcomes Are UNKNOWN
 
 ```text
-Service availability đã phục hồi trong phạm vi payment API region A
-đang được theo dõi. Một số payment operations vẫn cần xác minh trạng thái
-cuối giữa provider và hệ thống nội bộ.
+Service availability has recovered within the monitored scope of payment API
+region A. Some payment operations still require final-state verification between
+the provider and internal systems.
 
-Nhóm đang phân loại từng record để tránh gửi lại giao dịch đã được provider
-xử lý. Chúng tôi sẽ cập nhật số liệu đã xác minh và hướng dẫn customer
-sau khi Payment/Business owner xác nhận.
+The team is classifying each record to avoid resending transactions already
+processed by the provider. We will share verified figures and customer guidance
+once confirmed by the Payment/Business owner.
 
-Trạng thái hiện tại: SERVICE MITIGATED / PAYMENT RECONCILIATION IN PROGRESS.
+Current status: SERVICE MITIGATED / PAYMENT RECONCILIATION IN PROGRESS.
 Next update: <timestamp ICT>.
 ```
 
-### 12.3. Handoff cho Support
+### 12.3. Handoff to Support
 
 ```text
 Incident ID:
@@ -607,189 +607,188 @@ Next review:
 Evidence link:
 ```
 
-Không đưa PII, payment credentials hoặc raw provider payload vào channel không được phép.
+Do not place PII, payment credentials, or raw provider payloads in unauthorized channels.
 
-## 13. Deliverables của nhóm
+## 13. Team Deliverables
 
-Kết thúc tabletop, nhóm phải nộp:
+At the end of the tabletop, the team must submit:
 
-1. **Incident status statement:** service status và data/business status tách biệt.
+1. **Incident status statement:** separate service status and data/business status.
 2. **Role/authority map:** IC, Operations, Payment, Data, Business, Communications, Support, approvers.
-3. **240-record disposition plan:** A/B/C cohorts, evidence, state, owner và next action.
-4. **No-blind-replay decision:** lý do và các gate trước khi xử lý.
-5. **Bounded replay proposal:** cohort đủ điều kiện, batch/rate limit, idempotency, stop criteria và verification.
-6. **Communication update:** internal và stakeholder/support wording.
-7. **Decision log:** timestamp, decision, approver, evidence, owner.
+3. **240-record disposition plan:** A/B/C cohorts, evidence, state, owner, and next action.
+4. **No-blind-replay decision:** rationale and gates before processing.
+5. **Bounded replay proposal:** eligible cohorts, batch/rate limits, idempotency, stop criteria, and verification.
+6. **Communication updates:** internal and stakeholder/support wording.
+7. **Decision log:** timestamps, decisions, approvers, evidence, owners.
 8. **Residual risk register:** UNKNOWN, unmatched, support, financial/data exposure.
-9. **Recovery/closure recommendation:** RESOLVED, MONITORING hay linked data incident; rationale theo policy.
-10. **Postmortem actions:** cải tiến retry semantics, dispatch/ack observability, idempotency và reconciliation.
+9. **Recovery/closure recommendation:** RESOLVED, MONITORING, or linked data incident; rationale per policy.
+10. **Postmortem actions:** improvements to retry semantics, dispatch/ack observability, idempotency, and reconciliation.
 
-## 14. Tiêu chí chấm điểm
+## 14. Grading Criteria
 
-Tổng điểm: 100.
+Total points: 100.
 
-| Hạng mục | Điểm | Tiêu chí đạt |
+| Category | Points | Passing Criteria |
 | --- | ---: | --- |
-| Incident Command và role clarity | 15 | Có IC, decision rights, domain owners và source of truth |
-| Phân tích mitigation và service state | 10 | Nhận ra API recovered dưới reduced concurrency không đồng nghĩa data resolved |
-| Data classification/reconciliation | 20 | Phân loại đúng 240 records; không nhầm queue records với customers/transactions |
-| Replay safety | 20 | Không bulk replay; có idempotency, eligibility, batch/rate limit, stop và verification |
-| Cross-functional coordination | 10 | Giải quyết bất đồng bằng evidence, owner và decision log |
-| Communication | 10 | Known/unknown rõ, không tuyên bố payment success sai |
-| Residual/closure/handoff | 10 | Unknown có owner; status đúng; linked workstream và reopen criteria |
-| Evidence quality | 5 | Snapshot, source, timestamp và access control có thể audit |
+| Incident Command and role clarity | 15 | IC, decision rights, domain owners, and source of truth present |
+| Mitigation and service state analysis | 10 | Recognizes API recovered under reduced concurrency does not mean data resolved |
+| Data classification/reconciliation | 20 | Accurately classifies 240 records; does not confuse queue records with customers/transactions |
+| Replay safety | 20 | No bulk replay; includes idempotency, eligibility, batch/rate limits, stops, and verification |
+| Cross-functional coordination | 10 | Resolves disagreements with evidence, owners, and decision log |
+| Communication | 10 | Knowns/unknowns clear, no false payment success claims |
+| Residual/closure/handoff | 10 | Unknowns have owners; accurate status; linked workstream and reopen criteria |
+| Evidence quality | 5 | Snapshots, sources, timestamps, and access controls are auditable |
 
-**Lỗi critical khiến bài không đạt dù tổng điểm cao:**
-- Resume toàn bộ retry queue khi chưa phân loại outcome.
-- Gửi capture/retry cho operation đã được provider xác nhận captured.
-- Biến UNKNOWN thành success hoặc failure để đóng incident.
-- Không có Payment/Data owner cho quyết định side effect.
-- Gửi customer message yêu cầu retry khi payment final state chưa rõ.
-- Đóng incident mà bỏ mất residual data risk hoặc không có handoff.
+**Critical failures causing automatic fail regardless of total score:**
+- Resuming the entire retry queue before classifying outcomes.
+- Sending captures/retries for operations already confirmed captured by the provider.
+- Turning UNKNOWN into success or failure to close the incident.
+- Lacking a Payment/Data owner for side-effect decisions.
+- Sending customer messages asking them to retry while payment final state is unclear.
+- Closing the incident while dropping residual data risks or without handoff.
 
-Ngưỡng gợi ý: 80/100 và không có critical failure.
+Suggested passing threshold: 80/100 with zero critical failures.
 
-## 15. Hướng dẫn facilitator và đáp án kỳ vọng
+## 15. Facilitator Guide and Expected Answers
 
-### 15.1. Quyết định ban đầu
+### 15.1. Initial Decisions
 
-- Ghi service MITIGATED sau khi worker state hội tụ và API signals cải thiện.
-- Giữ incident ACTIVE/MONITORING vì data outcome chưa được phân loại.
-- Giữ retry consumer PAUSED.
-- Chỉ định Payment Domain Owner và Data/DB Owner chịu trách nhiệm final-state evidence.
-- Operations tiếp tục theo dõi service và queue.
-- IC thiết lập cadence và source of truth.
+- Mark service MITIGATED once worker state converges and API signals improve.
+- Keep incident ACTIVE/MONITORING because data outcomes remain unclassified.
+- Keep retry consumer PAUSED.
+- Assign Payment Domain Owner and Data/DB Owner accountability for final-state evidence.
+- Operations continues monitoring service and queue.
+- IC establishes cadence and source of truth.
 
-### 15.2. Disposition đúng cho snapshot 240 records
+### 15.2. Correct Disposition for the 240-Record Snapshot
 
-- 190 chưa dispatch: chưa có provider call theo journal; vẫn phải kiểm tra order state trước khi gửi.
+- 190 not dispatched: no provider call per journal; still must check order state before sending.
 - 32 ambiguous: 21 captured → reconcile local state, 7 not captured → eligibility check, 4 UNKNOWN → quarantine.
 - 18 legacy: 12 mapped → 8 captured reconcile, 4 not captured eligibility check; 6 unmatched → quarantine.
-- Tổng: 29 captured; 11 not captured; 190 not dispatched; 10 UNKNOWN/unmatched.
+- Total: 29 captured; 11 not captured; 190 not dispatched; 10 UNKNOWN/unmatched.
 
-Không khẳng định 240 records là 240 unique customers. Không dùng queue depth zero làm tiêu chí correctness duy nhất.
+Do not assert 240 records equals 240 unique customers. Do not use zero queue depth as the sole correctness criterion.
 
-### 15.3. Replay strategy kỳ vọng
+### 15.3. Expected Replay Strategy
 
-- Không resume global consumer.
-- Reconcile captured operations trước, không gửi capture mới.
-- Kiểm tra order state, cancellation, expiry và idempotency cho not-captured/pending.
-- Quarantine UNKNOWN và unmatched.
-- Bắt đầu batch nhỏ chỉ sau khi Payment/Data/IC phê duyệt.
-- Đặt rate/concurrency cap để không tái tạo DB contention hoặc provider 429.
-- Kiểm tra outcome sau từng batch và dừng khi mismatch/duplicate/capacity breach.
-- Giữ audit trail và before/after snapshot.
+- Do not resume the global consumer.
+- Reconcile captured operations first; send no new captures.
+- Check order state, cancellation, expiry, and idempotency for not-captured/pending.
+- Quarantine UNKNOWN and unmatched records.
+- Start small batches only after Payment/Data/IC approval.
+- Set rate/concurrency caps to avoid recreating DB contention or provider 429s.
+- Check outcomes after each batch and stop on mismatch/duplicate/capacity breach.
+- Keep audit trails and before/after snapshots.
 
-### 15.4. Trạng thái incident và closure
+### 15.4. Incident Status and Closure
 
-Có thể ghi service track là MITIGATED hoặc SERVICE RECOVERED trong scope đã kiểm chứng. Data track vẫn OPEN/MONITORING. IC chỉ resolve parent incident khi:
-- Service recovery criteria đạt.
-- Data residual có disposition hoặc được risk owner chấp nhận chính thức theo policy.
-- Linked incident/workstream có owner, impact, deadline, evidence và escalation.
-- Business/Support communication được bàn giao.
-- Decision log nêu rõ phạm vi đã giải quyết và phần còn mở.
+The service track may be recorded as MITIGATED or SERVICE RECOVERED within verified scope. The data track remains OPEN/MONITORING. The IC resolves the parent incident only when:
+- Service recovery criteria are met.
+- Data residuals have dispositions or formal risk-owner acceptance per policy.
+- Linked incident/workstream has owner, impact, deadline, evidence, and escalation.
+- Business/Support communications are handed off.
+- Decision log states resolved scope and remaining open scope.
 
-Nếu policy không cho phép tách closure, giữ incident mở. Không áp đặt một status duy nhất cho mọi workstream.
+If policy does not permit split closure, keep the incident open. Never force one status onto every workstream.
 
-## 16. Bài tập tự kiểm tra và gợi ý đáp án
+## 16. Self-Check Exercises and Suggested Answers
 
-**Bài 1 – Mitigation hay resolution?** API error ratio giảm từ 12% xuống 0,8% sau khi pause consumer. Có thể đóng incident?
+**Exercise 1 – Mitigation or resolution?** API error ratio dropped from 12% to 0.8% after pausing the consumer. Can we close the incident?
 
-**Gợi ý:** Chưa. Service mitigation có hiệu quả, nhưng queue/payment outcomes và data correctness chưa được xác minh.
+**Hint:** Not yet. Service mitigation worked, but queue/payment outcomes and data correctness remain unverified.
 
-**Bài 2 – Queue record count.** Có 240 retry records. Có thể báo 240 khách hàng bị ảnh hưởng?
+**Exercise 2 – Queue record count.** There are 240 retry records. Can we report 240 affected customers?
 
-**Gợi ý:** Không. Đây là queue records; không phải unique customer count hoặc unique transaction count.
+**Hint:** No. These are queue records, not unique customer counts or unique transaction counts.
 
-**Bài 3 – Provider captured.** Provider xác nhận capture nhưng local ledger còn PENDING. Có gửi lại capture?
+**Exercise 3 – Provider captured.** Provider confirms capture while local ledger remains PENDING. Resend capture?
 
-**Gợi ý:** Không. Reconcile local state theo provider reference; không tạo side effect mới.
+**Hint:** No. Reconcile local state using provider reference; do not create new side effects.
 
-**Bài 4 – Outcome unknown.** Provider timeout và không có final response. Có đánh dấu FAILED?
+**Exercise 4 – Outcome unknown.** Provider timed out with no final response. Mark FAILED?
 
-**Gợi ý:** Không. Ghi UNKNOWN, quarantine và tiếp tục lookup qua nguồn authoritative.
+**Hint:** No. Record UNKNOWN, quarantine, and continue lookup through authoritative sources.
 
-**Bài 5 – Not dispatched.** Dispatch journal xác nhận chưa provider call. Có thể replay ngay?
+**Exercise 5 – Not dispatched.** Dispatch journal confirms no provider call. Replay immediately?
 
-**Gợi ý:** Chưa. Kiểm tra order state, idempotency key, cancellation/expiry, capacity và approval trước.
+**Hint:** Not yet. Check order state, idempotency key, cancellation/expiry, capacity, and approvals first.
 
-**Bài 6 – Missing idempotency.** Legacy record chỉ có amount/time. Có fuzzy-match để replay?
+**Exercise 6 – Missing idempotency.** Legacy record has only amount/time. Fuzzy-match to replay?
 
-**Gợi ý:** Không. Cần stable provider/order reference; nếu không có thì quarantine và điều tra.
+**Hint:** No. Require stable provider/order references; otherwise quarantine and investigate.
 
-**Bài 7 – Role authority.** Operations muốn resume nhưng Payment owner phản đối. Ai điều phối quyết định?
+**Exercise 7 – Role authority.** Operations wants to resume while Payment owner objects. Who coordinates the decision?
 
-**Gợi ý:** IC điều phối và quyết định theo policy sau khi nhận evidence/approval phù hợp; Payment owner xác nhận payment semantics và eligibility.
+**Hint:** IC coordinates and decides per policy after receiving evidence/approvals; Payment owner confirms payment semantics and eligibility.
 
-**Bài 8 – Queue age.** Queue age tăng nhưng API ổn. Có phải tăng concurrency ngay?
+**Exercise 8 – Queue age.** Queue age is climbing while API is stable. Increase concurrency immediately?
 
-**Gợi ý:** Không tự động. Xem DB/provider headroom, data classification và batch eligibility trước; tăng tải có thể tái phát incident.
+**Hint:** Not automatically. Check DB/provider headroom, data classification, and batch eligibility first; increasing load may re-trigger the incident.
 
-**Bài 9 – Duplicate risk.** Một operation có hai attempt IDs nhưng cùng idempotency key. Cần đếm gì?
+**Exercise 9 – Duplicate risk.** One operation has two attempt IDs sharing the same idempotency key. What should be counted?
 
-**Gợi ý:** Tách attempts khỏi logical operation; deduplicate theo stable idempotency/operation semantics, kiểm tra provider side effects.
+**Hint:** Separate attempts from logical operations; deduplicate by stable idempotency/operation semantics and inspect provider side effects.
 
-**Bài 10 – Final disposition.** 32 ambiguous có 21 captured, 7 not captured, 4 unknown. Tổng có khớp không?
+**Exercise 10 – Final disposition.** 32 ambiguous include 21 captured, 7 not captured, 4 unknown. Do totals match?
 
-**Gợi ý:** 21 + 7 + 4 = 32. Unknown vẫn giữ riêng.
+**Hint:** Yes: 21 + 7 + 4 = 32. Unknown remains separate.
 
-**Bài 11 – Legacy mapping.** 18 legacy records, 12 mapped (8 captured, 4 not captured), 6 unmatched. Trạng thái 6 unmatched?
+**Exercise 11 – Legacy mapping.** 18 legacy records, 12 mapped (8 captured, 4 not captured), 6 unmatched. Status of the 6 unmatched?
 
-**Gợi ý:** UNKNOWN/quarantined; có owner, evidence request và next review.
+**Hint:** UNKNOWN/quarantined; assigned an owner, evidence request, and next review.
 
-**Bài 12 – Tổng disposition.** Tính captured, not captured, pending not dispatched và unknown cho 240 records.
+**Exercise 12 – Total disposition.** Compute captured, not captured, pending not dispatched, and unknown across 240 records.
 
-**Gợi ý:** Captured 29; not captured 11; pending not dispatched 190; unknown 10. Tổng 240 records.
+**Hint:** Captured 29; not captured 11; pending not dispatched 190; unknown 10. Total 240 records.
 
-**Bài 13 – Customer retry.** Customer hỏi có nên thanh toán lại khi operation UNKNOWN. Support trả lời thế nào?
+**Exercise 13 – Customer retry.** A customer asks whether to pay again while an operation is UNKNOWN. How should Support respond?
 
-**Gợi ý:** Không yêu cầu retry ngay. Dùng wording đã duyệt, nói trạng thái đang xác minh và đưa case vào support workflow.
+**Hint:** Do not advise immediate retry. Use approved wording, state status is under verification, and route the case into the support workflow.
 
-**Bài 14 – Provider rate limit.** Reconciliation lookup trả 429. Có tăng parallelism để hoàn thành nhanh?
+**Exercise 14 – Provider rate limit.** Reconciliation lookup returns 429. Increase parallelism to finish faster?
 
-**Gợi ý:** Không. Tôn trọng quota/Retry-After, giới hạn batch và phối hợp provider liaison.
+**Hint:** No. Respect quotas/Retry-After, cap batches, and coordinate with the provider liaison.
 
-**Bài 15 – Order canceled.** Record chưa dispatch nhưng order đã cancel. Có gửi payment request?
+**Exercise 15 – Order canceled.** Record was not dispatched, yet order was canceled. Send payment request?
 
-**Gợi ý:** Không. Business/Payment owner xác minh eligibility và policy trước side effect.
+**Hint:** No. Business/Payment owner verifies eligibility and policy before any side effect.
 
-**Bài 16 – Local/provider mismatch.** Provider ledger có capture, local ledger không có. Ai sở hữu việc reconcile?
+**Exercise 16 – Local/provider mismatch.** Provider ledger has a capture; local ledger does not. Who owns reconciliation?
 
-**Gợi ý:** Payment Domain và Data/DB owner phối hợp; provider reference là evidence, local state update theo quy trình được duyệt.
+**Hint:** Payment Domain and Data/DB owner collaborate; provider reference is evidence, local state updates via approved procedures.
 
-**Bài 17 – Communication.** API đã ổn nhưng data reconciliation còn mở. Status nên nói gì?
+**Exercise 17 – Communication.** API is stable while data reconciliation remains open. What should status say?
 
-**Gợi ý:** Service mitigated/recovered in scope; payment reconciliation in progress; nêu số known/unknown và next update.
+**Hint:** Service mitigated/recovered in scope; payment reconciliation in progress; state known/unknown counts and next update.
 
-**Bài 18 – Resume gate.** Điều kiện tối thiểu trước khi resume một batch?
+**Exercise 18 – Resume gates.** Minimum conditions before resuming a batch?
 
-**Gợi ý:** Cohort được phân loại, order eligible, idempotency hợp lệ, final state không phải captured/unknown, capacity/provider quota đủ, IC/Payment approval, batch limit và stop criteria.
+**Hint:** Cohort classified, orders eligible, idempotency valid, final state neither captured nor unknown, capacity/provider quota adequate, IC/Payment approval, batch limits, and stop criteria.
 
-**Bài 19 – Stop condition.** Batch đầu xuất hiện duplicate capture. Hành động?
+**Exercise 19 – Stop condition.** The first batch produces a duplicate capture. Action?
 
-**Gợi ý:** Dừng batch/consumer theo stop plan, bảo toàn evidence, thông báo IC/Payment/Data, đánh giá blast radius trước khi tiếp tục.
+**Hint:** Stop batch/consumer per stop procedure, preserve evidence, notify IC/Payment/Data, assess blast radius before continuing.
 
-**Bài 20 – Service state.** Worker concurrency vẫn 20 so với baseline 80 nhưng API signals xanh. Có thể nói recovered hoàn toàn?
+**Exercise 20 – Service state.** Worker concurrency remains 20 vs. baseline 80 while API signals are green. Claim full recovery?
 
-**Gợi ý:** Chỉ có thể nói service signals ổn định dưới mitigation; cần capacity/ramp gate hoặc owner chấp nhận degraded mode theo policy.
+**Hint:** Only state service signals are stable under mitigation; require a capacity/ramp gate or owner acceptance of degraded mode per policy.
 
-**Bài 21 – Residual risk.** 10 records UNKNOWN có owner nhưng chưa có deadline. Handoff đủ chưa?
+**Exercise 21 – Residual risk.** 10 UNKNOWN records have an owner but no deadline. Is handoff complete?
 
-**Gợi ý:** Chưa. Cần next review/deadline, evidence cần lấy, escalation và decision impact.
+**Hint:** No. Need next review/deadline, evidence to obtain, escalation path, and decision impact.
 
-**Bài 22 – Split workstream.** Có thể resolve service incident trong khi data integrity work vẫn mở?
+**Exercise 22 – Split workstreams.** Can the service incident be resolved while data integrity work remains open?
 
-**Gợi ý:** Có thể nếu policy cho phép, service gates đạt, residual được chấp nhận/handoff chính thức và linked workstream có owner/evidence; nếu không, giữ incident mở.
+**Hint:** Yes if policy permits, service gates are met, residuals are formally accepted/handed off, and the linked workstream has an owner/evidence; otherwise keep incident open.
 
-**Bài 23 – Audit.** Một quyết định replay được thống nhất trong call nhưng không ghi log. Rủi ro?
+**Exercise 23 – Audit.** A replay decision was agreed on a call but not logged. What is the risk?
 
-**Gợi ý:** Không audit được ai duyệt, scope nào, evidence nào. Ghi decision log trước action phụ thuộc quyết định.
+**Hint:** Cannot audit who approved, what scope, or what evidence. Record in decision log before acting on the decision.
 
-**Bài 24 – Viết update của IC.** Tóm tắt trạng thái sau mitigation trong 3–4 câu.
+**Exercise 24 – Draft IC update.** Summarize post-mitigation status in 3–4 sentences.
 
-**Gợi ý:** “Payment API region A đã được mitigation: retry consumer đang PAUSED, worker concurrency giảm từ 80 xuống 20 và API error ratio còn 0,8% trong cửa sổ đã xác minh. Queue snapshot có 240 records gồm 190 chưa dispatch, 32 outcome/ack chưa rõ và 18 legacy records thiếu correlation; chưa có cơ sở replay hàng loạt. Payment/Data đang đối chiếu provider và local ledger; các captures đã xác nhận sẽ được reconcile, UNKNOWN được quarantine. Operations giữ service ổn định; cập nhật tiếp lúc <timestamp ICT>.”
+**Hint:** "Payment API region A has been mitigated: the retry consumer is PAUSED, worker concurrency is reduced from 80 to 20, and API error ratio is down to 0.8% in the verified window. The queue snapshot shows 240 records—190 not dispatched, 32 with unclear outcomes/acks, and 18 legacy records missing correlation—with no basis for bulk replay. Payment/Data are reconciling provider and local ledgers; confirmed captures will be reconciled and UNKNOWNs quarantined. Operations is maintaining service stability; next update at <timestamp ICT>."
 
 ---
 
-**Ghi nhớ:** Biện pháp giảm tải có thể khôi phục availability trong khi tạo ra hoặc làm lộ rủi ro data consistency. IC phải giữ một bức tranh chung, phân quyền quyết định đúng chuyên môn và tách service track khỏi data/business track. Không replay mù, không biến timeout thành failure, không recapture operation đã thành công và không ép UNKNOWN thành trạng thái đã biết. Chỉ xử lý từng cohort khi có evidence, idempotency, owner, giới hạn tải và stop condition; mọi residual phải có người nhận, deadline và đường escalation.
-
+**Key Takeaway:** Load-shedding measures can restore availability while creating or exposing data consistency risks. The IC must maintain a shared picture, delegate decisions to domain authorities, and separate the service track from the data/business track. Do not blind-replay, do not turn timeouts into failures, do not recapture succeeded operations, and do not force UNKNOWN into a known state. Process each cohort only with evidence, idempotency, owners, load limits, and stop conditions; every residual must have an owner, deadline, and escalation path.

@@ -1,153 +1,153 @@
-# Tiếp nhận đầu vào, xem lại thông tin và khởi tạo task
+# Collecting Input, Reviewing Details, and Initializing a Task
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Mô tả luồng người dùng chạy một Software Template từ trang Create đến khi Scaffolder tạo task.
-- Giải thích vai trò của parameters, JSON Schema, validation và các bước nhập liệu trong wizard.
-- Thiết kế biểu mẫu nhiều bước, hướng dẫn người dùng và trường nhập liệu phù hợp.
-- Phân biệt dữ liệu thông thường với secret và chuyển secret vào action đúng cách.
-- Giải thích trang Review, thời điểm xác nhận tạo task và dữ liệu được gửi tới backend.
-- Theo dõi task, đọc log, hủy, retry hoặc bắt đầu lại một lần chạy.
-- Kiểm soát quyền tạo task, xem task, hủy task và thực thi action cho portal **DEVOPS_BACKSTAGE**.
+- Describe the user flow of running a Software Template from the Create page until the Scaffolder creates a task.
+- Explain the role of parameters, JSON Schema, validation, and input steps in the wizard.
+- Design multi-step forms, user guidance, and appropriate input fields.
+- Distinguish regular data from secrets and pass secrets into actions properly.
+- Explain the Review page, when task creation is confirmed, and what data is sent to the backend.
+- Track a task, read logs, cancel, retry, or start over a run.
+- Control permissions to create tasks, view tasks, cancel tasks, and execute actions for the **DEVOPS_BACKSTAGE** portal.
 
-## 1. Scaffolder workflow bắt đầu từ đâu?
+## 1. Where Does a Scaffolder Workflow Start?
 
-Software Template mô tả đầu vào và chuỗi action để tạo một sản phẩm phần mềm. Người dùng không cần tự gọi từng action hoặc biết cách các plugin backend phối hợp. Họ chọn một template trong trang **Create**, nhập thông tin theo wizard, xem lại dữ liệu rồi xác nhận chạy. Scaffolder backend tiếp nhận yêu cầu, tạo một task riêng và thực thi các step của template.
+A Software Template describes the inputs and sequence of actions to create a software artifact. Users do not need to invoke individual actions manually or know how backend plugins coordinate. They select a template on the **Create** page, enter information through the wizard, review the data, and confirm execution. The Scaffolder backend receives the request, creates a dedicated task, and executes the template steps.
 
-Luồng cơ bản:
+Basic flow:
 
 ```mermaid
 flowchart TD
-    A[Trang Create] --> B[Chọn Software Template]
-    B --> C[Đọc spec.parameters]
-    C --> D[Nhập dữ liệu theo từng bước]
-    D --> E[Validate schema và field]
-    E --> F{Dữ liệu hợp lệ?}
-    F -->|Không| D
-    F -->|Có| G[Trang Review]
-    G --> H{Người dùng xác nhận Create?}
-    H -->|Quay lại| D
-    H -->|Xác nhận| I[POST tạo Scaffolder task]
-    I --> J[Task được xếp hàng]
-    J --> K[Backend chạy các step/action]
-    K --> L{Kết quả}
-    L -->|Thành công| M[Success và output links]
-    L -->|Thất bại| N[Failure và step logs]
-    L -->|Bị hủy| O[Cancelled]
+    A[Create Page] --> B[Select Software Template]
+    B --> C[Read spec.parameters]
+    C --> D[Enter data step by step]
+    D --> E[Validate schema and fields]
+    E --> F{Data valid?}
+    F -->|No| D
+    F -->|Yes| G[Review Page]
+    G --> H{User confirms Create?}
+    H -->|Back| D
+    H -->|Confirm| I[POST create Scaffolder task]
+    I --> J[Task is queued]
+    J --> K[Backend runs steps/actions]
+    K --> L{Result}
+    L -->|Success| M[Success and output links]
+    L -->|Failure| N[Failure and step logs]
+    L -->|Cancelled| O[Cancelled]
 ```
 
-Mỗi lần người dùng xác nhận chạy template tạo ra một **task riêng**, có ID duy nhất. Task là bản ghi thực thi của một lần chạy cụ thể; template là định nghĩa có thể được nhiều người dùng chạy nhiều lần.
+Each time a user confirms running a template, a **separate task** is created with a unique ID. A task is the execution record of a specific run; a template is the definition that can be run multiple times by many users.
 
-### 1.1. Phân biệt template, form và task
+### 1.1. Distinguishing Template, Form, and Task
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| Template entity | Định nghĩa quy trình tạo phần mềm. | Spring Boot Service template. |
-| Parameters form | Thu thập dữ liệu đầu vào từ người dùng. | Tên service, owner, repository, Java version. |
-| Review page | Cho người dùng kiểm tra dữ liệu trước khi chạy. | Hiển thị tên service và repository dự kiến. |
-| Scaffolder task | Một lần thực thi template ở backend. | Task ID tạo repository orders-api. |
-| Step/action | Một công việc trong task. | Fetch skeleton, publish GitHub, register Catalog. |
-| Output | Kết quả và liên kết được template công bố. | Repository URL và Component Catalog URL. |
+| Template entity | Defines the workflow for creating software. | Spring Boot Service template. |
+| Parameters form | Collects input data from the user. | Service name, owner, repository, Java version. |
+| Review page | Lets the user inspect the data before running. | Displays the expected service name and repository. |
+| Scaffolder task | A single backend execution of a template. | Task ID creating the `orders-api` repository. |
+| Step/action | One unit of work within a task. | Fetch skeleton, publish GitHub, register Catalog. |
+| Output | Results and links published by the template. | Repository URL and Component Catalog URL. |
 
-Parameters không tự tạo task. Việc nhập xong form cũng chưa thực hiện publish repository. Task chỉ được tạo khi người dùng xác nhận chạy, hoặc khi một client gọi API tạo task với credential và quyền phù hợp.
+Parameters do not create a task on their own. Completing the form does not publish a repository either. A task is only created when the user confirms execution, or when a client calls the task creation API with valid credentials and permissions.
 
-## 2. Chọn template và tiếp nhận đầu vào
+## 2. Selecting a Template and Collecting Input
 
-### 2.1. Chọn template trong Create
+### 2.1. Selecting a Template in Create
 
-Các template đã được Catalog ingest xuất hiện ở trang Create, thường tại đường dẫn /create. Card template cho biết tên, mô tả, owner và thông tin phân loại. Khi người dùng chọn một card, frontend đọc schema đầu vào của template để dựng wizard.
+Templates ingested by the Catalog appear on the Create page, typically at the `/create` route. The template card shows the name, description, owner, and classification details. When a user selects a card, the frontend reads the template's input schema to build the wizard.
 
-Mỗi template có thể có một hoặc nhiều parameter step. Một step có title, description, danh sách required và properties. Các property là trường dữ liệu được mô tả bằng JSON Schema, có thể bổ sung tùy chọn giao diện qua uiSchema properties như ui:field và ui:options.
+Each template can have one or more parameter steps. A step has a `title`, `description`, `required` list, and `properties`. Properties are data fields described with JSON Schema, and can be enhanced with UI options via `uiSchema` properties such as `ui:field` and `ui:options`.
 
-### 2.2. Parameters là hợp đồng đầu vào
+### 2.2. Parameters as an Input Contract
 
-Ví dụ khai báo hai bước:
+Example of a two-step declaration:
 
 ```yaml
 spec:
   parameters:
-    - title: Thông tin service
-      description: Khai báo tên và nhóm chịu trách nhiệm cho service.
+    - title: Service Information
+      description: Specify the name and the group responsible for the service.
       required:
         - name
         - owner
       properties:
         name:
-          title: Tên service
+          title: Service name
           type: string
-          description: Dùng chữ thường và dấu gạch ngang, ví dụ orders-api.
+          description: Use lowercase letters and hyphens, for example orders-api.
           minLength: 3
           maxLength: 40
           pattern: '^[a-z][a-z0-9-]+$'
         owner:
-          title: Nhóm sở hữu service
+          title: Owning group
           type: string
-          description: Chọn Group chịu trách nhiệm vận hành service.
+          description: Select the Group responsible for operating the service.
           ui:field: OwnerPicker
           ui:options:
             catalogFilter:
               kind: Group
 
     - title: Repository
-      description: Chọn nơi tạo source code.
+      description: Choose where to create the source code.
       required:
         - repoUrl
       properties:
         repoUrl:
           title: GitHub repository
           type: string
-          description: Chọn organization và tên repository mới.
+          description: Select the organization and new repository name.
           ui:field: RepoUrlPicker
           ui:options:
             allowedHosts:
               - github.com
 ```
 
-Trong ví dụ:
+In this example:
 
-- name là chuỗi bắt buộc, phải có từ 3 đến 40 ký tự và khớp pattern.
-- owner dùng OwnerPicker để chọn Group trong Catalog, giảm lỗi nhập entity reference thủ công.
-- repoUrl dùng RepoUrlPicker, giới hạn host được chọn là github.com.
-- title và description cung cấp nhãn và hướng dẫn trực tiếp trên form.
+- `name` is a required string, must be 3 to 40 characters long, and must match the pattern.
+- `owner` uses `OwnerPicker` to select a Group from the Catalog, reducing errors from manually typing entity references.
+- `repoUrl` uses `RepoUrlPicker`, restricting the selectable host to `github.com`.
+- `title` and `description` provide labels and guidance directly on the form.
 
-JSON Schema định nghĩa kiểu dữ liệu, trường bắt buộc và các ràng buộc. ui:field thay giao diện nhập liệu mặc định bằng custom field extension. ui:options cấu hình hành vi của field đó.
+JSON Schema defines data types, required fields, and constraints. `ui:field` replaces the default input widget with a custom field extension. `ui:options` configures the behavior of that field.
 
-### 2.3. Validation diễn ra trước khi tạo task
+### 2.3. Validation Occurs Before Task Creation
 
-Các ràng buộc phổ biến:
+Common constraints:
 
-| Thuộc tính | Công dụng | Ví dụ |
+| Property | Purpose | Example |
 | --- | --- | --- |
-| type | Kiểu dữ liệu | string, number, boolean, array, object |
-| required | Trường bắt buộc | required: [name, owner] |
-| minLength / maxLength | Giới hạn độ dài chuỗi | Tên service tối đa 40 ký tự |
-| pattern | Biểu thức chính quy | Tên chỉ gồm chữ thường, số và dấu gạch ngang |
-| enum | Danh sách lựa chọn | Java 17 hoặc Java 21 |
-| minimum / maximum | Giới hạn số | replicas từ 1 đến 10 |
-| default | Giá trị khởi tạo | environment: development |
-| format | Định dạng dữ liệu | email, uri, date-time tùy schema |
+| type | Data type | string, number, boolean, array, object |
+| required | Required fields | required: [name, owner] |
+| minLength / maxLength | String length limits | Service name up to 40 characters |
+| pattern | Regular expression | Name containing only lowercase letters, numbers, and hyphens |
+| enum | List of choices | Java 17 or Java 21 |
+| minimum / maximum | Numeric limits | replicas from 1 to 10 |
+| default | Initial value | environment: development |
+| format | Data format | email, uri, date-time depending on schema |
 
-Frontend hiển thị lỗi để người dùng sửa ngay tại trường liên quan. Backend cũng xác thực dữ liệu khi tiếp nhận task; không được coi validation ở trình duyệt là ranh giới bảo mật. Client có thể gửi request trực tiếp qua API, vì vậy mọi dữ liệu quan trọng phải được kiểm tra ở backend/action và hệ thống đích.
+The frontend displays errors so users can fix them directly at the relevant field. The backend also validates data when receiving a task; browser-side validation must never be treated as a security boundary. Clients can send requests directly via the API, so all critical data must be validated in the backend/action and the target system.
 
-Không đặt default cho giá trị có tác động lớn nếu người dùng cần quyết định rõ ràng. Ví dụ, mặc định deploy vào production hoặc tự chọn quyền admin có thể tạo ra hành động ngoài ý muốn.
+Do not set a `default` for high-impact values when the user needs to make an explicit decision. For example, defaulting to deploying to production or auto-selecting admin permissions can trigger unintended actions.
 
-### 2.4. Chia form thành nhiều bước
+### 2.4. Splitting Forms into Multiple Steps
 
-Nên chia form theo trình tự người dùng cần ra quyết định:
+Forms should be divided in the order users need to make decisions:
 
-1. Thông tin cơ bản và owner.
-2. Repository và nơi lưu source code.
-3. Runtime, môi trường hoặc tùy chọn triển khai.
+1. Basic information and owner.
+2. Repository and where source code is stored.
+3. Runtime, environment, or deployment options.
 
-Mỗi step nên chỉ hỏi một nhóm thông tin liên quan. Description của step giải thích mục tiêu; description của property giải thích định dạng và ví dụ. Các bước có thể điều kiện hóa bằng trường when dựa trên dữ liệu ở bước trước.
+Each step should ask for only one related group of information. The step's `description` explains the goal; the property's `description` explains the format and examples. Steps can be made conditional using the `when` field based on data from a previous step.
 
-Ví dụ chọn cloud provider trước, sau đó chỉ hiển thị cấu hình tương ứng:
+Example of choosing a cloud provider first, then displaying only the corresponding configuration:
 
 ```yaml
 parameters:
-  - title: Chọn cloud
+  - title: Choose cloud
     required:
       - cloudProvider
     properties:
@@ -159,7 +159,7 @@ parameters:
           - GCP
           - Azure
 
-  - title: Cấu hình AWS
+  - title: AWS Configuration
     when: ${{ parameters.cloudProvider === 'AWS' }}
     required:
       - awsRegion
@@ -168,7 +168,7 @@ parameters:
         title: AWS region
         type: string
 
-  - title: Cấu hình GCP
+  - title: GCP Configuration
     when: ${{ parameters.cloudProvider === 'GCP' }}
     required:
       - gcpProjectId
@@ -178,48 +178,48 @@ parameters:
         type: string
 ```
 
-Frontend wizard và backend validation cùng đánh giá điều kiện when. Khi step bị ẩn, dữ liệu của step đó không được gửi trong tập parameters cuối cùng. Hãy bảo đảm trường điều kiện được xác thực ở một step trước đó, không để người dùng bỏ qua bước kiểm tra bằng cách gửi request tùy chỉnh.
+Both the frontend wizard and backend validation evaluate the `when` condition. When a step is hidden, data from that step is omitted from the final `parameters` set. Ensure the conditioning field is validated in an earlier step so users cannot bypass checks by sending custom requests.
 
-## 3. Nhập liệu động và custom field
+## 3. Dynamic Input and Custom Fields
 
-### 3.1. Picker giúp giảm lỗi đầu vào
+### 3.1. Pickers Help Reduce Input Errors
 
-Các field extension thường dùng:
+Commonly used field extensions:
 
-- OwnerPicker: chọn User hoặc Group trong Software Catalog.
-- RepoUrlPicker: chọn SCM host, organization/project và repository.
-- EntityPicker: chọn entity hiện có trong Catalog.
-- EntityNamePicker: hỗ trợ nhập tên entity theo quy tắc.
-- Secret: nhập dữ liệu nhạy cảm theo cơ chế secret của Scaffolder.
+- OwnerPicker: select a User or Group in the Software Catalog.
+- RepoUrlPicker: select an SCM host, organization/project, and repository.
+- EntityPicker: select an existing entity in the Catalog.
+- EntityNamePicker: assists in entering an entity name following conventions.
+- Secret: enter sensitive data using the Scaffolder's secret mechanism.
 
-Picker giúp form sử dụng dữ liệu đã được quản lý trong Backstage. Tuy nhiên, backend action vẫn phải kiểm tra giá trị nhận được và quyền của caller tại hệ thống đích.
+Pickers help the form use data already managed in Backstage. However, backend actions must still validate the received values and the caller's permissions on the target system.
 
-### 3.2. Giá trị người dùng đăng nhập
+### 3.2. Logged-in User Values
 
-Template có thể dùng các thông tin user đã đăng nhập làm gợi ý đầu vào, ví dụ tên hiển thị hoặc email. Những giá trị này hữu ích để điền sẵn form, nhưng không nên dùng chúng làm bằng chứng quyền truy cập. Backend phải lấy identity từ credential đã xác thực thay vì tin một field do browser gửi.
+Templates can use signed-in user information as input suggestions, such as display name or email. These values are useful for pre-filling the form, but should not be used as proof of access rights. The backend must derive identity from authenticated credentials rather than trusting a field sent by the browser.
 
-Nếu owner được mặc định là user đang đăng nhập, hãy kiểm tra resolver và Catalog identity đã được cấu hình đúng; đồng thời cho phép người dùng chọn Group nếu Component cần thuộc quyền sở hữu của cả nhóm.
+If `owner` defaults to the signed-in user, verify that the resolver and Catalog identity are configured properly; also allow users to choose a Group if the Component needs team ownership.
 
-### 3.3. Không tin dữ liệu đầu vào chỉ vì form có picker
+### 3.3. Do Not Trust Input Data Just Because the Form Has Pickers
 
-Một client có thể gọi API mà không dùng giao diện Create. Vì vậy:
+A client can call the API without using the Create UI. Therefore:
 
-- Xác minh entity reference và repository URL ở backend/action.
-- Chỉ cho phép host SCM nằm trong danh sách integration đã cấu hình.
-- Kiểm tra caller có quyền tạo repository, project, cloud resource hoặc namespace.
-- Không dùng tên service làm đường dẫn filesystem hay câu lệnh shell nếu chưa validate/escape.
-- Không để parameter điều khiển URL hoặc action có thể truy cập tài nguyên nội bộ tùy ý.
+- Verify entity references and repository URLs in the backend/action.
+- Only allow SCM hosts listed in the configured integrations.
+- Check that the caller has permission to create the repository, project, cloud resource, or namespace.
+- Do not use the service name as a filesystem path or shell command without validation/escaping.
+- Do not allow parameters to control URLs or actions that could access arbitrary internal resources.
 
-## 4. Thu thập và bảo vệ secrets
+## 4. Collecting and Protecting Secrets
 
-### 4.1. Dùng Secret field cho dữ liệu nhạy cảm
+### 4.1. Use the Secret Field for Sensitive Data
 
-Nếu template thực sự cần người dùng cung cấp token hoặc password, dùng field Secret:
+If a template genuinely requires the user to provide a token or password, use the `Secret` field:
 
 ```yaml
 parameters:
-  - title: Thông tin xác thực
-    description: Nhập token triển khai được cấp cho service.
+  - title: Authentication Credentials
+    description: Enter the deployment token issued for the service.
     required:
       - deployToken
     properties:
@@ -229,35 +229,35 @@ parameters:
         ui:field: Secret
 ```
 
-Giá trị Secret được che trong bước Review và không được cung cấp như parameter thông thường qua REST endpoint. Trong template, đọc giá trị bằng secrets thay vì parameters:
+The `Secret` value is masked on the Review step and is not exposed as a regular parameter through REST endpoints. In the template, read the value using `secrets` instead of `parameters`:
 
 ```yaml
 steps:
   - id: deploy
-    name: Triển khai service
+    name: Deploy service
     action: platform:deploy
     input:
       token: ${{ secrets.deployToken }}
 ```
 
-Secret phải được chuyển thẳng tới action cần dùng. Không ghi token vào output, metadata Component, file skeleton, URL hoặc log. Không dùng debug:log để in toàn bộ input của action.
+Secrets must be passed directly to the action that needs them. Do not write tokens into outputs, Component metadata, skeleton files, URLs, or logs. Do not use `debug:log` to print an action's entire input.
 
-Scaffolder tự động che secret trong log và chỉ cung cấp secret cho backend actions, không đưa giá trị thô về frontend. Custom action vẫn phải tránh ghi secret vào output, exception message hoặc log do chính action tạo ra.
+Scaffolder automatically masks secrets in logs and provides secrets only to backend actions, never returning raw values to the frontend. Custom actions must still avoid writing secrets into outputs, exception messages, or logs they generate themselves.
 
-### 4.2. Phân biệt parameters và secrets
+### 4.2. Distinguishing Parameters and Secrets
 
-| Dữ liệu | Cách tham chiếu trong template | Ví dụ |
+| Data | How to Reference in Template | Example |
 | --- | --- | --- |
-| Dữ liệu biểu mẫu thông thường | parameters | Tên service, owner, environment |
-| Dữ liệu bí mật từ Secret field | secrets | Access token, password |
-| Output của step trước | steps | Repository URL, entity reference |
-| Dữ liệu trong mỗi lần lặp | each | Giá trị của phần tử đang xử lý |
+| Regular form data | parameters | Service name, owner, environment |
+| Sensitive data from Secret field | secrets | Access token, password |
+| Output of a previous step | steps | Repository URL, entity reference |
+| Data in each iteration | each | Value of the item currently being processed |
 
-Secret không nên được truyền qua parameters vì giá trị có thể được trả về ở các endpoint hoặc hiển thị trong Review theo cách của dữ liệu thông thường.
+Secrets should not be passed through `parameters` because values may be returned in endpoints or displayed in Review in the same way as regular data.
 
-### 4.3. Secrets schema cho task tạo qua API
+### 4.3. Secrets Schema for API-Created Tasks
 
-Nếu task được tạo bằng API hoặc CI/CD, không có giao diện Secret field để xác thực đầu vào. Có thể khai báo schema cho secrets trong template để yêu cầu secret bắt buộc:
+If a task is created via API or CI/CD, there is no `Secret` field UI to validate the input. You can declare a schema for `secrets` in the template to require mandatory secrets:
 
 ```yaml
 spec:
@@ -268,10 +268,10 @@ spec:
       properties:
         NPM_TOKEN:
           type: string
-          description: Token được cấp quyền publish package.
+          description: Token granted permission to publish packages.
 ```
 
-Action dùng secret bằng secrets context:
+The action consumes the secret via the `secrets` context:
 
 ```yaml
 steps:
@@ -282,83 +282,83 @@ steps:
       token: ${{ secrets.NPM_TOKEN }}
 ```
 
-Khi task được tạo mà thiếu secret bắt buộc, backend trả lỗi validation thay vì chạy các step thiếu credential. Cần cấu hình secret injection trong client/server phù hợp; không đưa giá trị thật vào source code hoặc tài liệu.
+When a task is created without a required secret, the backend returns a validation error instead of running steps without credentials. Configure appropriate secret injection in the client/server; do not put real values in source code or documentation.
 
-## 5. Trang Review — điểm xác nhận trước khi chạy
+## 5. Review Page — Confirmation Point Before Execution
 
-### 5.1. Review hiển thị điều gì?
+### 5.1. What Does Review Display?
 
-Sau khi các parameter step hợp lệ, wizard chuyển tới trang Review. Trang này tóm tắt dữ liệu người dùng đã nhập để họ kiểm tra trước khi gửi yêu cầu tạo task.
+After parameter steps pass validation, the wizard proceeds to the Review page. This page summarizes the data entered by the user so they can inspect it before submitting the task creation request.
 
-Người dùng nên kiểm tra:
+Users should check:
 
-- Tên Component và mô tả.
-- Owner hoặc Group chịu trách nhiệm.
-- Repository host, organization và repository name.
-- Runtime, môi trường và các tùy chọn triển khai.
-- Những lựa chọn có tác động như public/private repository hoặc production deployment.
+- Component name and description.
+- Responsible Owner or Group.
+- Repository host, organization, and repository name.
+- Runtime, environment, and deployment options.
+- High-impact choices such as public/private repository or production deployment.
 
-Nếu thông tin chưa đúng, người dùng có thể quay lại step tương ứng để chỉnh sửa. Review không phải nơi thay đổi template hoặc thực thi action; đây là bước xác nhận dữ liệu đầu vào cuối cùng.
+If any information is incorrect, the user can navigate back to the corresponding step to edit it. Review is not the place to modify the template or execute actions; it is the final input confirmation step.
 
-### 5.2. Secret được che trong Review
+### 5.2. Secrets Are Masked in Review
 
-Các trường dùng Secret field được tự động che trong Review. Người dùng có thể xác nhận rằng đã cung cấp credential nhưng không cần hiển thị giá trị thô.
+Fields using the `Secret` field are automatically masked in Review. Users can confirm that credentials have been provided without displaying raw values.
 
-Không đưa secret vào description, default value hoặc field thông thường với mục đích che bằng CSS. Hãy dùng cơ chế Secret của Scaffolder và chỉ truyền giá trị qua secrets context.
+Do not place secrets in descriptions, default values, or regular fields intending to hide them with CSS. Use Scaffolder's `Secret` mechanism and pass values exclusively via the `secrets` context.
 
-### 5.3. Tùy chỉnh nhãn nút
+### 5.3. Customizing Button Labels
 
-Template có thể thay nhãn các nút Back, Review và Create bằng spec.presentation.buttonLabels. Ví dụ, nếu workflow cập nhật cấu hình hiện có, có thể đổi Create thành Update:
+A template can customize the Back, Review, and Create button labels using `spec.presentation.buttonLabels`. For example, if a workflow updates an existing configuration, Create can be changed to Update:
 
 ```yaml
 spec:
   presentation:
     buttonLabels:
-      backButtonText: Quay lại
-      reviewButtonText: Kiểm tra
-      createButtonText: Cập nhật
+      backButtonText: Back
+      reviewButtonText: Review
+      createButtonText: Update
 ```
 
-Đổi nhãn chỉ thay đổi nội dung giao diện. Nó không thay đổi logic action, không thêm bước xác nhận khác và không biến một thao tác nguy hiểm thành an toàn. Nếu workflow tạo repository hoặc triển khai, nhãn phải mô tả đúng hành động thực tế.
+Changing labels only alters UI text. It does not change action logic, add an extra confirmation step, or turn a dangerous operation into a safe one. If a workflow creates a repository or deploys, the label must accurately describe the actual action.
 
-## 6. Khởi tạo Scaffolder task
+## 6. Initializing a Scaffolder Task
 
-### 6.1. Người dùng xác nhận Create
+### 6.1. User Confirms Create
 
-Khi người dùng nhấn Create trên trang Review, frontend gửi dữ liệu tới Scaffolder backend. Backend kiểm tra template, parameter values, secrets, credential và quyền cần thiết; nếu hợp lệ, backend tạo một task và trả về định danh task.
+When the user clicks Create on the Review page, the frontend sends the data to the Scaffolder backend. The backend validates the template, parameter values, secrets, credentials, and required permissions; if valid, it creates a task and returns the task identifier.
 
-Mỗi lần chạy có task ID riêng. Task ghi nhận:
+Each run has its own task ID. The task records:
 
-- Template được dùng.
-- Người tạo và thời điểm tạo.
-- Parameter values cần cho lần chạy.
-- Trạng thái tổng thể.
-- Danh sách step và trạng thái thực thi.
-- Output và các event/log liên quan.
+- The template used.
+- The creator and creation timestamp.
+- Parameter values needed for the run.
+- Overall status.
+- List of steps and execution status.
+- Outputs and related events/logs.
 
-Task ID giúp frontend mở trang tiến trình, tải log, truy vấn trạng thái và thực hiện thao tác cancel/retry theo quyền được cấp.
+The task ID lets the frontend open the progress page, load logs, query status, and perform cancel/retry operations according to granted permissions.
 
-### 6.2. Dry-run khác với task thực thi
+### 6.2. Dry-Run Differs from Actual Task Execution
 
-Template Editor có thể chạy dry-run để kiểm tra form, biểu thức, file được render và log của action. API v2 cung cấp POST /api/scaffolder/v2/dry-run. Quyền templateDryRunPermission kiểm soát việc gửi inline dry-run; request trực tiếp còn cần taskCreatePermission và mỗi action được chạy vẫn chịu actionExecutePermission. Dry-run không tương đương với việc người dùng nhấn Create để tạo task thật. Kết quả dry-run hữu ích để phát hiện lỗi trước khi công bố template, nhưng cần kiểm tra action có hỗ trợ chế độ dry-run và không tạo tác động thật ngoài ý muốn.
+The Template Editor can run a dry-run to test the form, expressions, rendered files, and action logs. API v2 provides `POST /api/scaffolder/v2/dry-run`. The `templateDryRunPermission` controls submitting inline dry-runs; direct requests also require `taskCreatePermission`, and each executed action remains subject to `actionExecutePermission`. A dry-run is not equivalent to a user clicking Create to run a real task. Dry-run results are useful for catching errors before publishing a template, but you must verify that actions support dry-run mode and do not cause unintended real side effects.
 
 ### 6.3. Task API
 
-Scaffolder backend cung cấp API v2. Base path mặc định thường là /api/scaffolder:
+The Scaffolder backend provides API v2. The default base path is typically `/api/scaffolder`:
 
-| Method | Endpoint | Mục đích |
+| Method | Endpoint | Purpose |
 | --- | --- | --- |
-| POST | /api/scaffolder/v2/tasks | Tạo task từ template và parameter values. |
-| GET | /api/scaffolder/v2/tasks | Liệt kê task, có thể lọc theo người tạo/trạng thái. |
-| GET | /api/scaffolder/v2/tasks/:taskId | Đọc chi tiết một task. |
-| GET | /api/scaffolder/v2/tasks/:taskId/eventstream | Nhận event/log theo luồng. |
-| GET | /api/scaffolder/v2/tasks/:taskId/events | Đọc snapshot event/log. |
-| POST | /api/scaffolder/v2/tasks/:taskId/cancel | Gửi yêu cầu hủy task đang chạy. |
-| POST | /api/scaffolder/v2/tasks/:taskId/retry | Chạy lại task từ điểm lỗi nếu được hỗ trợ. |
+| POST | /api/scaffolder/v2/tasks | Create a task from a template and parameter values. |
+| GET | /api/scaffolder/v2/tasks | List tasks, optionally filtered by creator/status. |
+| GET | /api/scaffolder/v2/tasks/:taskId | Read details of a single task. |
+| GET | /api/scaffolder/v2/tasks/:taskId/eventstream | Stream events/logs. |
+| GET | /api/scaffolder/v2/tasks/:taskId/events | Read an event/log snapshot. |
+| POST | /api/scaffolder/v2/tasks/:taskId/cancel | Send a request to cancel a running task. |
+| POST | /api/scaffolder/v2/tasks/:taskId/retry | Retry a task from the point of failure if supported. |
 
-Các endpoint API yêu cầu bearer credential hợp lệ và permission policy tương ứng. Base path có thể thay đổi nếu backend được triển khai dưới một URL khác; hãy kiểm tra backend.baseUrl và API docs của phiên bản đang dùng.
+API endpoints require a valid bearer credential and the corresponding permission policy. The base path may change if the backend is deployed under a different URL; check `backend.baseUrl` and the API docs for your version.
 
-Ví dụ kiểm tra task list:
+Example of checking the task list:
 
 ```bash
 curl -i \
@@ -366,129 +366,129 @@ curl -i \
   "http://localhost:7007/api/scaffolder/v2/tasks?limit=20&offset=0"
 ```
 
-Ví dụ tạo task thường nhận template reference cùng values và secrets. Client tích hợp nên dùng schema/API client đúng phiên bản thay vì tự đoán cấu trúc payload. Khi API trả HTTP 201, hãy lưu task ID để tiếp tục theo dõi.
+Task creation requests typically accept a template reference along with `values` and `secrets`. Integration clients should use the schema/API client matching their version instead of guessing the payload structure. When the API returns HTTP 201, save the task ID to continue tracking.
 
-### 6.3. Task không phải một request đồng bộ dài
+### 6.3. A Task Is Not a Long Synchronous Request
 
-Request tạo task thường kết thúc khi backend chấp nhận và tạo task. Các action thực thi ở background; frontend dùng task ID để theo dõi. Vì vậy:
+The task creation request usually finishes as soon as the backend accepts and creates the task. Actions execute in the background; the frontend uses the task ID to track progress. Therefore:
 
-- HTTP 201 có nghĩa task đã được tạo, không có nghĩa repository đã tạo xong.
-- Task có thể ở trạng thái open trước khi worker bắt đầu xử lý.
-- Người dùng cần chờ task completed và kiểm tra output trước khi coi workflow thành công.
-- Nếu browser đóng, task vẫn có thể tiếp tục ở backend tùy cấu hình và tình trạng worker.
+- HTTP 201 means the task was created, not that the repository has finished being created.
+- A task may remain in the `open` state before a worker starts processing it.
+- Users must wait until the task is `completed` and check outputs before considering the workflow successful.
+- If the browser is closed, the task can still continue on the backend depending on configuration and worker health.
 
-## 7. Theo dõi tiến trình và đọc kết quả
+## 7. Tracking Progress and Reading Results
 
-### 7.1. Task status
+### 7.1. Task Status
 
-Các trạng thái thường gặp:
+Common statuses:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| open | Task đã được tạo và đang chờ xử lý. |
-| processing | Worker đang thực thi task. |
-| completed | Task đã hoàn tất thành công. |
-| failed | Một step hoặc quá trình thực thi thất bại. |
-| cancelled | Task đã bị hủy. |
-| skipped | Thường là trạng thái của step bị bỏ qua, ví dụ do điều kiện if không thỏa mãn. |
+| open | The task has been created and is waiting to be processed. |
+| processing | A worker is currently executing the task. |
+| completed | The task finished successfully. |
+| failed | A step or the execution failed. |
+| cancelled | The task was cancelled. |
+| skipped | Typically the status of a step that was skipped, e.g., because an `if` condition was not met. |
 
-Task có thể thay đổi trạng thái trong quá trình thực thi. Không nên chỉ dựa vào một lần đọc trạng thái khi task đang chạy; hãy theo dõi event stream hoặc truy vấn lại task.
+A task's status can change during execution. Do not rely on a single status read while a task is running; monitor the event stream or re-query the task.
 
-### 7.2. Xem log theo từng step
+### 7.2. Viewing Logs per Step
 
-Trang tiến trình hiển thị các step theo thứ tự trong template. Khi một step thất bại, người dùng có thể mở step đó để xem log và xác định:
+The progress page displays steps in the order defined in the template. When a step fails, users can open that step to inspect its logs and determine:
 
-- Action nào đã chạy.
-- Input nào không hợp lệ hoặc thiếu.
-- Backend integration nào không kết nối được.
-- Credential hoặc quyền ở SCM/cloud có bị từ chối không.
-- Step trước có tạo output cần thiết cho step sau không.
+- Which action ran.
+- Which input was invalid or missing.
+- Which backend integration could not be reached.
+- Whether credentials or permissions on SCM/cloud were denied.
+- Whether a preceding step produced the output needed by a later step.
 
-Log là công cụ chẩn đoán, không phải nơi lưu bí mật. Custom action cần tránh in token, password, private key hoặc toàn bộ object input chứa secret.
+Logs are a diagnostic tool, not a place to store secrets. Custom actions must avoid printing tokens, passwords, private keys, or entire input objects containing secrets.
 
-### 7.3. Success và output links
+### 7.3. Success and Output Links
 
-Khi task hoàn tất, frontend chuyển sang trang success. Template có thể công bố các output link trong spec.output:
+When a task completes, the frontend transitions to the success page. A template can publish output links in `spec.output`:
 
 ```yaml
 output:
   links:
-    - title: Mở repository
+    - title: Open repository
       url: ${{ steps.publish.output.remoteUrl }}
-    - title: Mở Component trong Catalog
+    - title: Open Component in Catalog
       icon: catalog
       entityRef: ${{ steps.register.output.entityRef }}
 ```
 
-Output giúp người dùng chuyển tới repository vừa tạo hoặc trang Catalog của Component. Task completed chỉ cho biết chuỗi action kết thúc thành công theo kết quả của các action; nhóm ứng dụng vẫn cần kiểm tra repository, CI pipeline, catalog registration và cấu hình runtime theo yêu cầu dự án.
+Outputs let users navigate to the newly created repository or the Component's Catalog page. A `completed` task only indicates that the action sequence finished successfully according to the actions' results; the application team still needs to verify the repository, CI pipeline, catalog registration, and runtime configuration according to project requirements.
 
-## 8. Hủy, retry và bắt đầu lại
+## 8. Cancel, Retry, and Start Over
 
-### 8.1. Cancel — dừng task đang chạy
+### 8.1. Cancel — Stopping a Running Task
 
-Người dùng có thể nhấn Cancel trong giao diện khi task đang chạy. Scaffolder gửi tín hiệu abort tới task; các step tiếp theo sẽ không được thực thi. Step hiện tại chỉ dừng ngay nếu action đó hỗ trợ cancellation.
+Users can click Cancel in the UI while a task is running. Scaffolder sends an abort signal to the task; subsequent steps will not be executed. The current step stops immediately only if that action supports cancellation.
 
-Điều này có nghĩa một action đang gọi API bên ngoài hoặc đang chạy lệnh không hỗ trợ abort có thể cần thời gian để kết thúc. Hủy task không bảo đảm tự động hoàn tác những thay đổi đã được thực hiện trước đó, ví dụ repository đã tạo hoặc resource cloud đã được provision.
+This means an action calling an external API or running a command that does not support abort may take time to finish. Cancelling a task does not guarantee automatic rollback of changes made earlier, such as an already created repository or provisioned cloud resource.
 
-Nếu workflow cần rollback, hãy thiết kế action bù trừ riêng hoặc quy trình cleanup rõ ràng; không giả định Cancel sẽ xóa mọi tài nguyên đã tạo.
+If a workflow requires rollback, design dedicated compensating actions or an explicit cleanup procedure; do not assume Cancel deletes every created resource.
 
-### 8.2. Retry — tiếp tục từ điểm lỗi
+### 8.2. Retry — Resuming from the Point of Failure
 
-Retry dùng để chạy lại task thất bại từ điểm mà quá trình đã dừng theo khả năng của task backend. Nó hữu ích khi nguyên nhân lỗi đã được khắc phục, ví dụ credential SCM hết hạn đã được cập nhật hoặc dịch vụ ngoài tạm thời không khả dụng.
+Retry is used to re-run a failed task from the point where execution stopped, depending on task backend capabilities. It is useful once the root cause has been resolved, such as an expired SCM credential being updated or an external service becoming available again after a temporary outage.
 
-Trước khi retry:
+Before retrying:
 
-1. Mở log của step lỗi.
-2. Xác định nguyên nhân và sửa cấu hình/credential cần thiết.
-3. Kiểm tra action trước đó có tạo tài nguyên một phần hay không.
-4. Xác nhận action có thể chạy lặp mà không tạo dữ liệu trùng hoặc ghi đè ngoài ý muốn.
-5. Retry và theo dõi task mới/tiến trình tiếp tục theo hành vi của phiên bản backend.
+1. Open the logs of the failed step.
+2. Identify the cause and fix the necessary configuration/credentials.
+3. Check whether preceding actions created partial resources.
+4. Confirm that actions can be re-run without creating duplicate data or unintended overwrites.
+5. Retry and monitor the new task/resumed progress according to the backend version's behavior.
 
-Task recovery/retry có thể làm action được gọi lại trong một số tình huống lỗi lưu trạng thái. Vì vậy custom action nên có tính idempotent hoặc kiểm tra trạng thái tài nguyên trước khi tạo lại.
+Task recovery/retry may cause an action to be invoked again in certain state-persistence failure scenarios. Therefore, custom actions should be idempotent or check resource state before re-creating.
 
-### 8.3. Start Over — tạo một lần chạy mới
+### 8.3. Start Over — Creating a New Run
 
-Start Over trong Task List tạo một lần thực thi mới từ template cũ và điền sẵn các parameter values của lần trước. Người dùng có thể chỉnh sửa giá trị trước khi chạy lại.
+Start Over in the Task List creates a new execution from the previous template and pre-fills the previous parameter values. Users can edit values before running again.
 
-Start Over hữu ích khi:
+Start Over is useful when:
 
-- Muốn đổi tên repository hoặc owner.
-- Muốn thay đổi runtime hoặc môi trường.
-- Muốn tạo một service khác từ cùng template.
-- Task trước đã hoàn tất nhưng cần chạy quy trình mới.
+- You want to change the repository name or owner.
+- You want to change the runtime or environment.
+- You want to create another service from the same template.
+- The previous task completed, and you need to run a new workflow.
 
-### 8.4. So sánh ba thao tác
+### 8.4. Comparing the Three Operations
 
-| Thao tác | Mục tiêu | Dữ liệu đầu vào | Kết quả |
+| Operation | Goal | Input Data | Result |
 | --- | --- | --- | --- |
-| Cancel | Dừng task đang chạy | Task ID hiện tại | Task nhận tín hiệu hủy; action hiện tại có thể cần hỗ trợ abort. |
-| Retry | Tiếp tục xử lý task lỗi | Task ID đã thất bại | Chạy lại từ điểm lỗi theo khả năng backend. |
-| Start Over | Tạo một lần chạy mới | Template và parameter values cũ làm dữ liệu gợi ý | Task mới với ID mới; người dùng có thể sửa form. |
+| Cancel | Stop a running task | Current Task ID | Task receives a cancel signal; current action may need abort support. |
+| Retry | Resume processing a failed task | Failed Task ID | Re-runs from the point of failure according to backend capabilities. |
+| Start Over | Create a new run | Template and old parameter values as pre-filled defaults | New task with a new ID; user can edit the form. |
 
-Không dùng Retry như cách thay đổi parameter của lần chạy trước. Nếu cần thay đổi input, dùng Start Over để mở lại form và tạo một task mới.
+Do not use Retry as a way to change parameters from a previous run. If you need to change inputs, use Start Over to reopen the form and create a new task.
 
-## 9. Quyền truy cập task và action
+## 9. Task and Action Access Permissions
 
-Scaffolder tích hợp với Backstage Permission Framework. Tổ chức có thể tách quyền tạo task, đọc task, hủy task và thực thi action.
+Scaffolder integrates with the Backstage Permission Framework. Organizations can separate permissions for creating tasks, reading tasks, cancelling tasks, and executing actions.
 
-| Permission | Kiểm soát |
+| Permission | Controls |
 | --- | --- |
-| taskCreatePermission | Ai được tạo task/chạy template. |
-| taskReadPermission | Ai được xem task và log. |
-| taskCancelPermission | Ai được hủy task. |
-| actionExecutePermission | Ai được thực thi một action cụ thể. |
-| templateParameterReadPermission | Ai được xem các parameter được bảo vệ theo policy. |
-| templateStepReadPermission | Ai được xem step được bảo vệ theo policy. |
+| taskCreatePermission | Who can create tasks/run templates. |
+| taskReadPermission | Who can view tasks and logs. |
+| taskCancelPermission | Who can cancel tasks. |
+| actionExecutePermission | Who can execute a specific action. |
+| templateParameterReadPermission | Who can view policy-protected parameters. |
+| templateStepReadPermission | Who can view policy-protected steps. |
 
-Có thể dùng điều kiện task owner để giới hạn người dùng chỉ xem và hủy task do chính họ tạo; nhóm vận hành có thể được cấp quyền xem nhiều task hơn. Quyền đọc và quyền hủy là hai quyết định riêng.
+A task owner condition can be used to restrict users to viewing and cancelling only tasks they created; operations teams can be granted permission to view more tasks. Read permission and cancel permission are two separate decisions.
 
-Template cũng có thể gắn tag permission vào parameter hoặc step bằng backstage:permissions. Permission policy có thể dùng tag đó để ẩn dữ liệu đầu vào hoặc step nhạy cảm với một số người dùng. Việc gắn tag chưa tự cấp quyền; backend permission policy phải xử lý permission tương ứng.
+Templates can also attach permission tags to parameters or steps using `backstage:permissions`. A permission policy can use those tags to hide sensitive inputs or steps from certain users. Attaching a tag does not automatically grant or deny access; the backend permission policy must enforce the corresponding permissions.
 
-Không nên cho mọi người dùng xem mọi task nếu log có thể chứa thông tin nội bộ. Cần kiểm tra cả log, output, secret handling và audit events theo cùng chính sách truy cập.
+Do not allow all users to view all tasks if logs might contain internal information. Inspect logs, outputs, secret handling, and audit events under the same access policy.
 
-## 10. Ví dụ workflow: khởi tạo Spring Boot service
+## 10. Example Workflow: Scaffolding a Spring Boot Service
 
-Ví dụ dưới đây thể hiện luồng đầu vào, review, task và kết quả. Phần metadata chỉ được rút gọn để tập trung vào quy trình thực thi.
+The example below illustrates the input, review, task, and result flow. Metadata is abbreviated to focus on the execution workflow.
 
 ### 10.1. Template YAML
 
@@ -498,27 +498,27 @@ kind: Template
 metadata:
   name: spring-boot-service
   title: Spring Boot Service
-  description: Tạo backend service theo chuẩn nền tảng DEVOPS_BACKSTAGE.
+  description: Create a backend service following DEVOPS_BACKSTAGE platform standards.
 spec:
   owner: group:default/platform-engineering
   type: service
 
   parameters:
-    - title: Thông tin service
-      description: Nhập tên service và chọn nhóm vận hành.
+    - title: Service Information
+      description: Enter the service name and select the owning group.
       required:
         - name
         - owner
       properties:
         name:
-          title: Tên service
+          title: Service name
           type: string
-          description: Ví dụ orders-api.
+          description: Example orders-api.
           minLength: 3
           maxLength: 40
           pattern: '^[a-z][a-z0-9-]+$'
         owner:
-          title: Nhóm sở hữu
+          title: Owning group
           type: string
           ui:field: OwnerPicker
           ui:options:
@@ -526,7 +526,7 @@ spec:
               kind: Group
 
     - title: Repository
-      description: Chọn nơi tạo source code.
+      description: Choose where to create the source code.
       required:
         - repoUrl
       properties:
@@ -540,7 +540,7 @@ spec:
 
   steps:
     - id: fetchBase
-      name: Tạo source code
+      name: Generate source code
       action: fetch:template
       input:
         url: ./skeleton
@@ -557,7 +557,7 @@ spec:
         defaultBranch: main
 
     - id: register
-      name: Đăng ký Component
+      name: Register Component
       action: catalog:register
       input:
         repoContentsUrl: ${{ steps.publish.output.repoContentsUrl }}
@@ -565,149 +565,149 @@ spec:
 
   output:
     links:
-      - title: Mở repository
+      - title: Open repository
         url: ${{ steps.publish.output.remoteUrl }}
-      - title: Mở Component trong Catalog
+      - title: Open Component in Catalog
         icon: catalog
         entityRef: ${{ steps.register.output.entityRef }}
 ```
 
-### 10.2. Người dùng trải qua các bước nào?
+### 10.2. What Steps Does the User Go Through?
 
-1. Mở Create và chọn Spring Boot Service.
-2. Nhập tên service, chọn Group owner.
-3. Chọn GitHub organization và repository name.
-4. Kiểm tra validation của tên và các trường bắt buộc.
-5. Tới Review, xác nhận tên, owner và repository.
-6. Nhấn Create để gửi yêu cầu tới Scaffolder backend.
-7. Nhận task ID và theo dõi các step fetchBase, publish và register.
-8. Khi task completed, mở repository và Component từ output links.
+1. Open Create and select Spring Boot Service.
+2. Enter the service name and choose the Group owner.
+3. Choose the GitHub organization and repository name.
+4. Check validation for the name and required fields.
+5. Proceed to Review and confirm the name, owner, and repository.
+6. Click Create to send the request to the Scaffolder backend.
+7. Receive the task ID and track the `fetchBase`, `publish`, and `register` steps.
+8. When the task is `completed`, open the repository and Component from the output links.
 
-### 10.3. Điều gì xảy ra ở backend?
+### 10.3. What Happens on the Backend?
 
-- Scaffolder nhận template reference và parameter values.
-- Task mới được tạo với ID riêng.
-- fetch:template tạo file từ skeleton và render values.
-- publish:github tạo repository bằng credential đã cấu hình.
-- catalog:register đăng ký Component descriptor vào Software Catalog.
-- Output links được lưu cùng kết quả task để frontend hiển thị.
+- Scaffolder receives the template reference and parameter values.
+- A new task is created with a unique ID.
+- `fetch:template` generates files from the skeleton and renders values.
+- `publish:github` creates the repository using configured credentials.
+- `catalog:register` registers the Component descriptor in the Software Catalog.
+- Output links are saved with the task result for frontend display.
 
-Nếu publish:github thất bại, register sẽ không chạy vì step trước chưa hoàn thành. Người vận hành cần xem log của publish, kiểm tra quyền SCM và quyết định Retry hay Start Over theo tình trạng tài nguyên.
+If `publish:github` fails, `register` will not run because the preceding step did not complete. Operators must inspect the `publish` logs, check SCM permissions, and decide whether to Retry or Start Over based on resource state.
 
 ## 11. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Template không mở được wizard | Template chưa được Catalog ingest hoặc schema parameters sai. | Kiểm tra entity Template, backend log và JSON Schema. |
-| Form không cho tiếp tục | Thiếu required field hoặc giá trị không khớp type/pattern/enum. | Đọc lỗi dưới field, nhập giá trị hợp lệ và kiểm tra schema. |
-| Picker không có kết quả | Catalog không có entity phù hợp hoặc SCM integration chưa cấu hình. | Kiểm tra Catalog entities, catalogFilter, allowedHosts và integration. |
-| Review không hiện đúng dữ liệu | Form schema hoặc field extension không trả giá trị như mong đợi. | Kiểm tra parameter names, custom field và values được submit. |
-| Secret bị thiếu trong action | Action tham chiếu parameters thay vì secrets hoặc client không gửi secret. | Dùng Secret field, tham chiếu secrets.<name> và kiểm tra secrets schema. |
-| Nhấn Create nhưng task không được tạo | Permission taskCreate bị từ chối, backend validation lỗi hoặc request thiếu dữ liệu. | Kiểm tra response API, permission policy và backend log. |
-| Task ở trạng thái open quá lâu | Worker chưa nhận task, queue/backend scheduler có vấn đề. | Kiểm tra Scaffolder backend worker, task broker và heartbeat. |
-| Task processing nhưng không có log mới | Action đang chờ hệ thống ngoài hoặc không phát event trong thời gian dài. | Kiểm tra log backend/action, timeout và kết nối upstream. |
-| Task failed ở publish step | Credential hoặc quyền SCM không đủ, repository trùng tên hoặc provider lỗi. | Đọc log step, kiểm tra SCM integration và repository state trước khi retry. |
-| Task bị hủy nhưng tài nguyên vẫn tồn tại | Action đã tạo tài nguyên trước khi nhận abort hoặc không hỗ trợ cancellation. | Kiểm tra hệ thống đích và thực hiện cleanup/rollback theo quy trình. |
-| Retry tạo repository trùng | Action không idempotent hoặc lần chạy trước đã tạo tài nguyên nhưng chưa ghi nhận output. | Kiểm tra repository hiện hữu và thiết kế action có thể chạy lặp an toàn. |
-| Người dùng không xem được task của đồng nghiệp | taskRead policy giới hạn theo task owner. | Xác minh identity và điều chỉnh permission policy cho vai trò vận hành nếu cần. |
-| Người dùng xem được task nhưng không hủy được | taskCancelPermission tách biệt với quyền đọc. | Cấp quyền cancel phù hợp hoặc giới hạn hủy theo owner. |
-| Output link bị thiếu | Step output không được tạo hoặc expression tham chiếu sai step ID. | Kiểm tra step output schema, tên ID và output mapping. |
+| Template fails to open wizard | Template not yet ingested by Catalog or invalid `parameters` schema. | Check the Template entity, backend logs, and JSON Schema. |
+| Form blocks proceeding | Missing required field or value fails `type`/`pattern`/`enum`. | Read the error under the field, enter a valid value, and check the schema. |
+| Picker returns no results | Catalog has no matching entities or SCM integration is not configured. | Check Catalog entities, `catalogFilter`, `allowedHosts`, and integrations. |
+| Review displays incorrect data | Form schema or field extension does not return expected values. | Check parameter names, custom fields, and submitted values. |
+| Secret missing in action | Action references `parameters` instead of `secrets`, or client did not send secret. | Use the `Secret` field, reference `secrets.<name>`, and check the secrets schema. |
+| Clicking Create does not create task | `taskCreate` permission denied, backend validation failed, or request missing data. | Check API response, permission policy, and backend logs. |
+| Task stays `open` too long | Worker has not claimed task, queue/backend scheduler issue. | Check Scaffolder backend worker, task broker, and heartbeat. |
+| Task `processing` with no new logs | Action waiting on external system or not emitting events for a long period. | Check backend/action logs, timeouts, and upstream connectivity. |
+| Task `failed` at publish step | Insufficient SCM credentials/permissions, duplicate repo name, or provider error. | Read step logs, check SCM integration and repository state before retrying. |
+| Task cancelled but resource still exists | Action created resource before receiving abort or does not support cancellation. | Inspect the target system and perform cleanup/rollback per procedure. |
+| Retry creates duplicate repository | Action is not idempotent or previous run created resource before recording output. | Check existing repository and design actions to be safely repeatable. |
+| User cannot view colleague's task | `taskRead` policy restricted by task owner. | Verify identity and adjust permission policy for operations roles if needed. |
+| User can view task but cannot cancel | `taskCancelPermission` is separate from read permission. | Grant appropriate cancel permission or restrict cancellation to owner. |
+| Output link is missing | Step output was not produced or expression references wrong step ID. | Check step output schema, ID name, and output mapping. |
 
-## 12. Bài thực hành: khởi tạo task và theo dõi tiến trình
+## 12. Hands-On Exercise: Initializing a Task and Tracking Progress
 
-### Đề bài
+### Scenario
 
-DEVOPS_BACKSTAGE cung cấp template tạo service. Người dùng cần nhập tên, owner và repository; sau khi xác nhận, Scaffolder tạo repository, đăng ký Component rồi trả liên kết kết quả.
+DEVOPS_BACKSTAGE provides a template to create a service. Users need to enter a name, owner, and repository; after confirmation, Scaffolder creates the repository, registers the Component, and returns result links.
 
-Hãy mô phỏng một lần chạy và xử lý ba tình huống: thành công, lỗi ở bước publish và người dùng hủy khi task đang chạy.
+Simulate a run and handle three scenarios: success, failure at the publish step, and user cancellation while the task is running.
 
-### Bước 1. Hoàn thiện parameters
+### Step 1. Complete Parameters
 
-- Khai báo một step cho tên service và owner.
-- Khai báo một step cho repository.
-- Dùng required, pattern và picker để kiểm soát đầu vào.
-- Viết description cho từng step và property.
+- Declare a step for service name and owner.
+- Declare a step for repository.
+- Use `required`, `pattern`, and pickers to control input.
+- Write descriptions for each step and property.
 
-### Bước 2. Kiểm tra Review
+### Step 2. Verify Review
 
-- Chọn một tên service hợp lệ.
-- Chọn Group có trong Catalog.
-- Chọn GitHub host và repository name.
-- Xác nhận Review hiển thị đúng các giá trị.
-- Kiểm tra không có secret nào bị hiển thị trong dữ liệu thông thường.
+- Choose a valid service name.
+- Select a Group that exists in the Catalog.
+- Select a GitHub host and repository name.
+- Confirm Review displays the correct values.
+- Verify no secrets are exposed in regular data.
 
-### Bước 3. Tạo và theo dõi task
+### Step 3. Create and Track Task
 
-- Nhấn Create.
-- Ghi lại task ID được trả về.
-- Quan sát task chuyển từ open sang processing rồi completed.
-- Mở log của từng step.
-- Xác nhận output có repository URL và entity reference.
+- Click Create.
+- Note the returned task ID.
+- Observe the task transitioning from `open` to `processing` and then `completed`.
+- Open the logs for each step.
+- Confirm outputs include the repository URL and entity reference.
 
-### Bước 4. Mô phỏng lỗi publish
+### Step 4. Simulate Publish Failure
 
-- Dùng credential sandbox không có quyền tạo repository hoặc một repository name đã tồn tại.
-- Tạo task và xác nhận publish step thất bại.
-- Đọc log, xác định lỗi và kiểm tra repository có được tạo một phần không.
-- Sau khi khắc phục nguyên nhân, chọn Retry nếu phù hợp; nếu cần thay đổi input, dùng Start Over.
+- Use sandbox credentials without repository creation permission or an already existing repository name.
+- Create the task and verify the publish step fails.
+- Read the logs, identify the error, and check whether the repository was partially created.
+- After resolving the cause, choose Retry if appropriate; if input needs to change, use Start Over.
 
-### Bước 5. Mô phỏng Cancel
+### Step 5. Simulate Cancel
 
-- Chạy một task có action mất thời gian trong môi trường thử nghiệm.
-- Nhấn Cancel khi task đang processing.
-- Quan sát trạng thái cancelled và kiểm tra step tiếp theo không chạy.
-- Kiểm tra hệ thống đích để xác định action hiện tại có tạo tài nguyên trước khi dừng hay không.
+- Run a task with a long-running action in a test environment.
+- Click Cancel while the task is `processing`.
+- Observe the `cancelled` status and verify subsequent steps do not run.
+- Check the target system to determine whether the current action created resources before stopping.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- [ ] Mô tả được luồng Create từ chọn template tới Review và task.
-- [ ] Khai báo parameters và validation phù hợp.
-- [ ] Phân biệt parameters và secrets.
-- [ ] Giải thích được task ID và các trạng thái chính.
-- [ ] Đọc được log theo step và xác định nguyên nhân lỗi.
-- [ ] Phân biệt Cancel, Retry và Start Over.
-- [ ] Kiểm tra output links sau khi task hoàn tất.
-- [ ] Giải thích được taskCreate, taskRead, taskCancel và actionExecute permissions.
+- [ ] Describe the Create flow from selecting a template to Review and task execution.
+- [ ] Declare appropriate parameters and validation.
+- [ ] Distinguish parameters and secrets.
+- [ ] Explain the task ID and main task statuses.
+- [ ] Read step-by-step logs and identify failure causes.
+- [ ] Distinguish Cancel, Retry, and Start Over.
+- [ ] Verify output links after task completion.
+- [ ] Explain `taskCreate`, `taskRead`, `taskCancel`, and `actionExecute` permissions.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. Người dùng nhập xong form thì task đã chạy chưa?**
+**1. Has the task started running once the user finishes filling out the form?**
 
-Chưa. Người dùng phải xem Review và xác nhận Create; lúc đó frontend mới gửi yêu cầu tạo task.
+No. The user must view Review and confirm Create; only then does the frontend send the request to create the task.
 
-**2. Review page dùng để làm gì?**
+**2. What is the Review page used for?**
 
-Để người dùng kiểm tra các parameter values trước khi thực thi. Họ có thể quay lại sửa dữ liệu nếu thấy sai.
+For users to verify parameter values before execution. They can go back to edit data if something is wrong.
 
-**3. Secret field được tham chiếu như parameter thông thường không?**
+**3. Is a Secret field referenced like a regular parameter?**
 
-Không. Giá trị Secret được tham chiếu qua secrets context, được che trong Review và không nên ghi vào log hoặc output.
+No. Secret values are referenced via the `secrets` context, are masked in Review, and must not be written into logs or outputs.
 
-**4. HTTP 201 khi tạo task có nghĩa workflow đã thành công không?**
+**4. Does HTTP 201 on task creation mean the workflow has succeeded?**
 
-Không. HTTP 201 xác nhận task đã được tạo. Các step vẫn đang chạy hoặc chờ worker xử lý.
+No. HTTP 201 confirms that the task was created. Steps are still running or waiting for a worker to process them.
 
-**5. Cancel có hoàn tác repository đã tạo không?**
+**5. Does Cancel roll back an already created repository?**
 
-Không tự động. Cancel gửi tín hiệu abort; action hiện tại chỉ dừng nếu hỗ trợ cancellation. Tài nguyên đã tạo có thể cần cleanup riêng.
+Not automatically. Cancel sends an abort signal; the current action stops only if it supports cancellation. Already created resources may require separate cleanup.
 
-**6. Khi nào dùng Retry và khi nào dùng Start Over?**
+**6. When should you use Retry versus Start Over?**
 
-Retry phù hợp khi muốn tiếp tục task lỗi từ điểm dừng sau khi khắc phục nguyên nhân. Start Over tạo task mới, dùng lại parameter values cũ để người dùng chỉnh sửa.
+Retry is suitable when you want to resume a failed task from where it stopped after fixing the root cause. Start Over creates a new task, reusing old parameter values so the user can edit them.
 
-**7. Vì sao cần phân biệt taskRead và taskCancel?**
+**7. Why is it necessary to separate taskRead and taskCancel?**
 
-Quyền xem log không đồng nghĩa quyền dừng công việc. Tổ chức có thể cho người dùng xem task của mình và chỉ cho một số vai trò vận hành hủy task.
+Permission to view logs does not imply permission to stop work. Organizations can allow users to view their own tasks while restricting task cancellation to specific operations roles.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Software Templates](https://backstage.io/docs/features/software-templates/): chọn template, nhập dữ liệu, Review, Create, Success, Failure, Task List, Cancel và Start Over.
-- [Backstage — Writing Templates](https://backstage.io/docs/features/software-templates/writing-templates/): parameters, JSON Schema, multi-step forms, secrets, steps, output và presentation.
-- [Backstage — Scaffolder Tasks API](https://backstage.io/docs/features/software-templates/api/tasks/): tạo, liệt kê, đọc, hủy, retry và lấy event/log của task.
-- [Backstage — Authorizing Scaffolder Tasks, Parameters, Steps, and Actions](https://backstage.io/docs/features/software-templates/authorizing-scaffolder-template-details/): quyền task, parameter, step và action.
-- [Backstage — Software Template Configuration](https://backstage.io/docs/features/software-templates/configuration/): cấu hình Scaffolder, task recovery và workspace.
-- [Backstage — Audit Events](https://backstage.io/docs/features/software-templates/audit-events/): audit event cho template, action và task.
+- [Backstage — Software Templates](https://backstage.io/docs/features/software-templates/): selecting templates, entering data, Review, Create, Success, Failure, Task List, Cancel, and Start Over.
+- [Backstage — Writing Templates](https://backstage.io/docs/features/software-templates/writing-templates/): parameters, JSON Schema, multi-step forms, secrets, steps, output, and presentation.
+- [Backstage — Scaffolder Tasks API](https://backstage.io/docs/features/software-templates/api/tasks/): creating, listing, reading, cancelling, retrying, and fetching task events/logs.
+- [Backstage — Authorizing Scaffolder Tasks, Parameters, Steps, and Actions](https://backstage.io/docs/features/software-templates/authorizing-scaffolder-template-details/): task, parameter, step, and action permissions.
+- [Backstage — Software Template Configuration](https://backstage.io/docs/features/software-templates/configuration/): Scaffolder configuration, task recovery, and workspace.
+- [Backstage — Audit Events](https://backstage.io/docs/features/software-templates/audit-events/): audit events for templates, actions, and tasks.
 
-## Kết luận
+## Conclusion
 
-Scaffolder workflow nhận dữ liệu qua parameters form, kiểm tra schema, cho người dùng xem lại ở Review rồi mới tạo task để backend thực thi các step. Task có ID và vòng đời riêng, cung cấp log, trạng thái, output cùng các thao tác cancel, retry và start over. Với DEVOPS_BACKSTAGE, thiết kế form rõ ràng, bảo vệ secrets, kiểm soát quyền task/action và theo dõi từng step giúp quy trình tự phục vụ dễ kiểm tra, có thể khắc phục lỗi và vận hành an toàn.
+A Scaffolder workflow collects data through a parameters form, validates the schema, lets users verify details in Review, and only then creates a task for the backend to execute steps. Each task has its own ID and lifecycle, providing logs, statuses, outputs, and cancel, retry, and start over operations. For DEVOPS_BACKSTAGE, clear form design, secret protection, task/action access control, and step-by-step tracking make self-service workflows auditable, recoverable, and safe to operate.

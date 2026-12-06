@@ -1,14 +1,14 @@
-# Đọc cấu trúc tổng quát lồng nhiều cấp
+# Reading Multi-Level Nested Generic Structures
 
-Trong nhiều hệ thống, JSON không có một cấu trúc cố định chỉ gồm vài property đơn giản. Một tài liệu có thể chứa object bên trong object, array chứa object, object chứa array, hoặc nhiều lớp collection lồng nhau. Có khi ứng dụng chỉ biết một phần schema; có khi cần đọc payload động từ API đối tác, cấu hình hoặc message queue.
+In many systems, JSON does not have a fixed structure consisting of just a few simple properties. A document may contain objects inside objects, arrays containing objects, objects containing arrays, or multiple layers of nested collections. Sometimes an application only knows part of the schema; other times it must read dynamic payloads from partner APIs, configuration, or message queues.
 
-Jackson hỗ trợ các tình huống đó bằng nhiều cách: ánh xạ vào DTO/record có kiểu rõ ràng, dùng các kiểu generic như Map và List, giữ thông tin kiểu bằng TypeReference hoặc JavaType, hoặc đọc cây JSON bằng JsonNode.
+Jackson supports those situations in several ways: mapping into strongly typed DTOs/records, using generic types like Map and List, preserving type information with TypeReference or JavaType, or reading the JSON tree with JsonNode.
 
-Bài học này tập trung vào việc đọc **cấu trúc tổng quát lồng nhiều cấp**: cách mô tả kiểu đích, cách giữ generic type ở runtime, cách truy cập dữ liệu sâu và cách chọn giữa mô hình tổng quát với mô hình có kiểu cụ thể.
+This lesson focuses on reading **multi-level nested generic structures**: how to describe target types, how to preserve generic types at runtime, how to access deeply nested data, and how to choose between generic models and concrete typed models.
 
-## 1. Nhận diện cấu trúc lồng nhiều cấp
+## 1. Recognizing Multi-Level Nested Structures
 
-Xét một tài liệu JSON mô tả các phòng ban, thành viên, kỹ năng và metadata:
+Consider a JSON document describing departments, members, skills, and metadata:
 
 ```json
 {
@@ -50,50 +50,50 @@ Xét một tài liệu JSON mô tả các phòng ban, thành viên, kỹ năng v
 }
 ```
 
-Cấu trúc trên có nhiều lớp:
+The structure above has multiple layers:
 
-- Root là object.
-- `departments` là array.
-- Mỗi phần tử của `departments` là object.
-- `members` là array object nằm trong từng department.
-- `skills` là array string nằm trong từng member.
-- `budgets` là object chứa các number.
-- `metadata` là object chứa cả scalar, array và object lồng nhau.
+- The root is an object.
+- `departments` is an array.
+- Each element of `departments` is an object.
+- `members` is an array of objects inside each department.
+- `skills` is an array of strings inside each member.
+- `budgets` is an object containing numbers.
+- `metadata` is an object containing scalars, an array, and a nested object.
 
-Để đọc đúng tài liệu, cần mô tả chính xác từng lớp. Chỉ khai báo root là `Map` hoặc `Object` không có nghĩa là chương trình tự biết kiểu cụ thể của tất cả phần tử con.
+To read the document properly, each layer must be accurately described. Simply declaring the root as `Map` or `Object` does not mean the program automatically knows the concrete type of every child element.
 
-### 1.1. Bản đồ kiểu dữ liệu
+### 1.1. Data Type Map
 
-Có thể biểu diễn một phần cấu trúc bằng các kiểu Java như sau:
+Parts of the structure can be represented using Java types as follows:
 
-| Vị trí JSON | Kiểu Java có thể dùng |
+| JSON Location | Usable Java Type |
 | --- | --- |
-| Root object | `Map<String, Object>` hoặc DTO |
-| `departments` | `List<Map<String, Object>>` hoặc `List<DepartmentDto>` |
-| `members` | `List<Map<String, Object>>` hoặc `List<MemberDto>` |
+| Root object | `Map<String, Object>` or DTO |
+| `departments` | `List<Map<String, Object>>` or `List<DepartmentDto>` |
+| `members` | `List<Map<String, Object>>` or `List<MemberDto>` |
 | `skills` | `List<String>` |
-| `budgets` | `Map<String, Integer>` hoặc `Map<String, BigDecimal>` |
+| `budgets` | `Map<String, Integer>` or `Map<String, BigDecimal>` |
 | `metadata.flags` | `Map<String, Boolean>` |
 | `metadata.tags` | `List<String>` |
 
-Mỗi lớp collection cần giữ thông tin kiểu phần tử. Ví dụ, `List` không cho biết phần tử là object, string hay number. `Map` cũng cần biết kiểu key và value nếu muốn ánh xạ có kiểu rõ ràng.
+Each collection layer needs to preserve element type information. For example, `List` alone does not indicate whether elements are objects, strings, or numbers. `Map` also needs key and value types if strongly typed mapping is desired.
 
-## 2. Đọc cấu trúc tổng quát vào Map và List
+## 2. Reading Generic Structures into Map and List
 
-Khi schema thay đổi hoặc ứng dụng chỉ cần một phần dữ liệu, có thể dùng cấu trúc tổng quát:
+When the schema changes or the application only needs part of the data, generic structures can be used:
 
 - JSON object → `Map`.
 - JSON array → `List`.
 - JSON string → `String`.
 - JSON boolean → `Boolean`.
-- JSON number → một kiểu số phù hợp.
+- JSON number → an appropriate numeric type.
 - JSON null → Java `null`.
 
-Đây là cơ chế **untyped deserialization** của Jackson. Kiểu Java con được chọn dựa trên token JSON và cấu hình của mapper, thay vì dựa trên DTO khai báo trước.
+This is Jackson's **untyped deserialization** mechanism. Child Java types are chosen based on JSON tokens and mapper configuration rather than pre-declared DTOs.
 
-### 2.1. Đọc root object thành Map
+### 2.1. Reading the Root Object into a Map
 
-Dùng `TypeReference` để khai báo kiểu generic:
+Use `TypeReference` to declare the generic type:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -104,9 +104,9 @@ Map<String, Object> document = mapper.readValue(
 );
 ```
 
-Root object được ánh xạ thành Map. Property `organization` có thể là String; `departments` là List; `metadata` là Map lồng nhau.
+The root object is mapped into a Map. The `organization` property can be a String; `departments` is a List; `metadata` is a nested Map.
 
-Có thể lấy dữ liệu ở cấp đầu:
+You can retrieve top-level data:
 
 ```java
 String organization = (String) document.get("organization");
@@ -115,11 +115,11 @@ Object rawDepartments = document.get("departments");
 Object rawMetadata = document.get("metadata");
 ```
 
-Vì value có kiểu `Object`, việc ép kiểu cần dựa trên schema hoặc kiểm tra kiểu thực tế. Không nên ép kiểu một cách mù quáng nếu JSON đến từ nguồn không đáng tin cậy hoặc schema có thể thay đổi.
+Because the values are typed as `Object`, casting should be based on the schema or runtime type checks. Do not cast blindly if the JSON comes from an untrusted source or if the schema can change.
 
-### 2.2. Truy cập array object bên trong Map
+### 2.2. Accessing Arrays of Objects Inside a Map
 
-Với cấu trúc đã biết, có thể kiểm tra và ép kiểu:
+With a known structure, you can check and cast:
 
 ```java
 Object rawDepartments = document.get("departments");
@@ -141,13 +141,13 @@ if (rawDepartments instanceof List<?> departments) {
 }
 ```
 
-Dùng wildcard `?` ở bước kiểm tra giúp compiler không giả định key/value đã có kiểu cụ thể. Sau khi kiểm tra, chương trình mới đọc và xác thực từng giá trị.
+Using the `?` wildcard during checks keeps the compiler from assuming keys/values already have concrete types. After checking, the program reads and validates each value.
 
-Đối với JSON object được đọc vào Map, key mặc định là String vì tên property trong JSON object luôn là chuỗi. Value có thể là scalar, Map, List hoặc null.
+For a JSON object read into a Map, keys default to String because property names in JSON objects are always strings. Values can be scalars, Maps, Lists, or null.
 
-### 2.3. Truy cập nhiều cấp
+### 2.3. Accessing Multiple Levels
 
-Ví dụ lấy danh sách kỹ năng của thành viên đầu tiên trong phòng ban đầu tiên:
+Example retrieving the skills list of the first member in the first department:
 
 ```java
 List<?> departments = (List<?>) document.get("departments");
@@ -161,25 +161,25 @@ Map<?, ?> firstMember = (Map<?, ?>) members.get(0);
 List<?> skills = (List<?>) firstMember.get("skills");
 ```
 
-Đoạn code minh họa đường đi qua các lớp, nhưng mỗi cast đều giả định payload có đúng cấu trúc và không rỗng. Trong ứng dụng thật, hãy kiểm tra:
+The code demonstrates traversing through layers, but every cast assumes the payload has the exact structure and is non-empty. In a real application, check:
 
-- Property có tồn tại không?
-- Giá trị có phải null không?
-- Giá trị có đúng loại Map/List không?
-- Array/List có phần tử ở chỉ số cần truy cập không?
-- Phần tử có đúng shape mong đợi không?
+- Does the property exist?
+- Is the value null?
+- Is the value the right Map/List kind?
+- Does the Array/List have an element at the accessed index?
+- Does the element match the expected shape?
 
-Một chuỗi cast dài dễ gây `NullPointerException` hoặc `ClassCastException` khi schema thay đổi. Khi phải duyệt dữ liệu động nhiều cấp, hãy cân nhắc helper method có kiểm tra kiểu, hoặc dùng JsonNode.
+A long chain of casts easily causes `NullPointerException` or `ClassCastException` when the schema changes. When traversing multi-level dynamic data, consider type-checking helper methods or using JsonNode.
 
-## 3. Giữ generic type bằng TypeReference
+## 3. Preserving Generic Types with TypeReference
 
-Java sử dụng **type erasure**: thông tin generic của nhiều kiểu như `List<MemberDto>` bị xóa khỏi đối tượng Class ở runtime. Vì vậy, `List.class` không thể truyền cho Jackson thông tin rằng phần tử bên trong là `MemberDto`.
+Java uses **type erasure**: generic information for types such as `List<MemberDto>` is erased from the Class object at runtime. Therefore, `List.class` cannot tell Jackson that the elements inside are `MemberDto`.
 
-`TypeReference<T>` giải quyết vấn đề bằng cách giữ thông tin kiểu generic trong một anonymous subclass.
+`TypeReference<T>` solves this by preserving generic type information inside an anonymous subclass.
 
-### 3.1. Generic lồng nhau một cấp
+### 3.1. Single-Level Nested Generics
 
-Ví dụ JSON là array các product:
+Example where the JSON is an array of products:
 
 ```json
 [
@@ -188,7 +188,7 @@ Ví dụ JSON là array các product:
 ]
 ```
 
-Khai báo:
+Declaration:
 
 ```java
 public record ProductDto(long id, String name) {}
@@ -199,11 +199,11 @@ List<ProductDto> products = mapper.readValue(
 );
 ```
 
-Jackson nhận được cả kiểu collection lẫn kiểu phần tử. Mỗi object trong array được tạo thành một `ProductDto`.
+Jackson receives both the collection type and the element type. Each object in the array is instantiated as a `ProductDto`.
 
-### 3.2. Generic lồng nhiều cấp
+### 3.2. Multi-Level Nested Generics
 
-Có thể khai báo trực tiếp những cấu trúc phức tạp:
+Complex structures can be declared directly:
 
 ```java
 Map<String, List<ProductDto>> productsByCategory =
@@ -213,7 +213,7 @@ Map<String, List<ProductDto>> productsByCategory =
     );
 ```
 
-Hoặc:
+Or:
 
 ```java
 List<Map<String, List<Integer>>> scores =
@@ -223,17 +223,17 @@ List<Map<String, List<Integer>>> scores =
     );
 ```
 
-Đọc cách diễn giải kiểu từ trong ra ngoài:
+Read the type interpretation from the inside out:
 
-- `Integer` là kiểu phần tử trong List sâu nhất.
-- `List<Integer>` là value của Map.
-- `Map<String, List<Integer>>` là phần tử của List ngoài cùng.
+- `Integer` is the element type in the deepest List.
+- `List<Integer>` is the value of the Map.
+- `Map<String, List<Integer>>` is the element of the outermost List.
 
-Cách đặt tên biến và xuống dòng rõ ràng giúp tránh nhầm thứ tự các generic khi cấu trúc có ba hoặc bốn cấp.
+Clear variable naming and line breaks help avoid mixing up generic argument ordering when a structure has three or four levels.
 
-### 3.3. Ánh xạ cấu trúc ví dụ thành Map tổng quát
+### 3.3. Mapping the Example Structure to a Generic Map
 
-Với tài liệu organization ở đầu bài, có thể đọc toàn bộ thành:
+For the organization document at the start of the lesson, you can read the whole document as:
 
 ```java
 Map<String, Object> document = mapper.readValue(
@@ -242,9 +242,9 @@ Map<String, Object> document = mapper.readValue(
 );
 ```
 
-Sau đó, các phần tử bên trong vẫn là kiểu untyped. Nếu cần đọc đúng kiểu lồng nhau, có thể mô tả toàn bộ cấu trúc bằng DTO hoặc dùng generic cụ thể cho các phần đã biết.
+Afterward, the inner elements remain untyped. If you need strongly typed nested reading, you can model the entire structure with DTOs or use concrete generics for the known parts.
 
-Ví dụ chỉ lấy phần budgets với kiểu rõ ràng:
+For example, reading just the budgets part with explicit types:
 
 ```java
 Map<String, Integer> budgets = mapper.readValue(
@@ -253,11 +253,11 @@ Map<String, Integer> budgets = mapper.readValue(
 );
 ```
 
-Nếu giá trị ngân sách có phần thập phân hoặc cần chính xác cao, đổi value type thành `BigDecimal`.
+If budget values have decimal parts or require high precision, change the value type to `BigDecimal`.
 
-### 3.4. Generic wrapper chứa kiểu generic khác
+### 3.4. Generic Wrapper Containing Another Generic Type
 
-API thường bọc dữ liệu trong một response envelope:
+APIs often wrap data in a response envelope:
 
 ```java
 public record ApiResponse<T>(
@@ -267,7 +267,7 @@ public record ApiResponse<T>(
 ) {}
 ```
 
-Nếu `data` là một danh sách product, kiểu đầy đủ là `ApiResponse<List<ProductDto>>`:
+If `data` is a list of products, the full type is `ApiResponse<List<ProductDto>>`:
 
 ```java
 ApiResponse<List<ProductDto>> response = mapper.readValue(
@@ -276,15 +276,15 @@ ApiResponse<List<ProductDto>> response = mapper.readValue(
 );
 ```
 
-Không nên truyền `ApiResponse.class` rồi cast `data` sang List sau đó. Khi type parameter bị mất, Jackson phải dùng kiểu untyped cho phần data.
+Do not pass `ApiResponse.class` and cast `data` to List afterward. When the type parameter is lost, Jackson has to use untyped representations for the data portion.
 
-Đây là một trong những trường hợp TypeReference hữu ích nhất: generic wrapper, generic data và collection lồng nhau có thể được mô tả trong một kiểu đầy đủ.
+This is one of the cases where TypeReference is most useful: generic wrappers, generic data, and nested collections can all be described in one complete type.
 
-## 4. Dựng kiểu lồng nhau bằng JavaType
+## 4. Building Nested Types with JavaType
 
-`TypeReference` tiện khi kiểu đích được biết tại thời điểm viết code. Khi kiểu cần được tạo động từ các class hoặc tham số cấu hình, hãy dùng `JavaType` và `TypeFactory`.
+`TypeReference` is convenient when the target type is known at coding time. When the type needs to be created dynamically from classes or configuration parameters, use `JavaType` and `TypeFactory`.
 
-### 4.1. Tạo collection type
+### 4.1. Creating a Collection Type
 
 ```java
 TypeFactory typeFactory = mapper.getTypeFactory();
@@ -295,15 +295,15 @@ JavaType productListType = typeFactory.constructCollectionType(
 );
 ```
 
-Sau đó truyền JavaType vào `readValue`:
+Then pass the JavaType to `readValue`:
 
 ```java
 List<ProductDto> products = mapper.readValue(json, productListType);
 ```
 
-### 4.2. Tạo Map chứa List
+### 4.2. Creating a Map Containing a List
 
-Ví dụ kiểu cần đọc là `Map<String, List<ProductDto>>`:
+For example, the target type is `Map<String, List<ProductDto>>`:
 
 ```java
 JavaType productListType = typeFactory.constructCollectionType(
@@ -321,11 +321,11 @@ Map<String, List<ProductDto>> result =
     mapper.readValue(json, productsByCategoryType);
 ```
 
-`constructMapType` nhận kiểu key và value dưới dạng JavaType, nên có thể ghép các type đã tạo ở bước trước.
+`constructMapType` accepts key and value types as JavaType instances, allowing previously created types to be composed.
 
-### 4.3. Tạo generic wrapper
+### 4.3. Creating a Generic Wrapper
 
-Với `ApiResponse<T>`, có thể tạo kiểu tham số hóa:
+With `ApiResponse<T>`, you can create a parametric type:
 
 ```java
 JavaType productListType = typeFactory.constructCollectionType(
@@ -341,25 +341,25 @@ JavaType responseType = typeFactory.constructParametricType(
 ApiResponse<?> response = mapper.readValue(json, responseType);
 ```
 
-Khi cần kiểu tường minh ở compile time, TypeReference dễ đọc hơn. JavaType phù hợp khi kiểu được xác định tại runtime, ví dụ framework nhận một class và cần bọc nó trong List hoặc ApiResponse.
+When an explicit compile-time type is needed, TypeReference is more readable. JavaType is suitable when the type is determined at runtime, such as a framework receiving a class and needing to wrap it in a List or ApiResponse.
 
-### 4.4. So sánh TypeReference và JavaType
+### 4.4. Comparing TypeReference and JavaType
 
-| Tiêu chí | TypeReference | JavaType |
+| Criterion | TypeReference | JavaType |
 | --- | --- | --- |
-| Cách khai báo | Anonymous subclass giữ generic signature | Tạo bằng TypeFactory |
-| Kiểu lồng nhau viết trực tiếp | Rất thuận tiện | Cần ghép từng type |
-| Xây dựng kiểu động | Hạn chế hơn | Phù hợp |
-| Dùng trong code ứng dụng | Rõ ràng khi kiểu đã biết | Tốt cho helper/framework tổng quát |
-| Giữ generic | Có | Có |
+| Declaration | Anonymous subclass retaining generic signature | Created via TypeFactory |
+| Writing nested types directly | Very convenient | Requires composing each type |
+| Dynamic type construction | More limited | Suitable |
+| Use in application code | Clear when types are already known | Good for generic helpers/frameworks |
+| Preserves generics | Yes | Yes |
 
-Không cần chuyển mọi khai báo sang JavaType. Chọn cách diễn đạt rõ nhất cho tình huống: kiểu cố định thì TypeReference thường ngắn gọn; kiểu động thì JavaType linh hoạt hơn.
+There is no need to convert every declaration to JavaType. Choose the clearest expression for the situation: for fixed types, TypeReference is usually shorter; for dynamic types, JavaType is more flexible.
 
-## 5. Dùng DTO lồng nhau khi schema đã ổn định
+## 5. Using Nested DTOs When the Schema Is Stable
 
-Map tổng quát hữu ích với dữ liệu động, nhưng không phải lúc nào cũng là lựa chọn tốt nhất. Nếu schema đã biết và được kiểm soát, DTO/record lồng nhau giúp code an toàn kiểu hơn.
+Generic maps are useful for dynamic data, but not always the best choice. If the schema is known and controlled, nested DTOs/records make code more type-safe.
 
-Với JSON organization ở đầu bài, có thể mô hình hóa:
+With the organization JSON from the beginning of the lesson, you can model:
 
 ```java
 public record MemberDto(
@@ -387,7 +387,7 @@ public record OrganizationDto(
 ) {}
 ```
 
-Đọc:
+Reading:
 
 ```java
 OrganizationDto organization = mapper.readValue(
@@ -396,7 +396,7 @@ OrganizationDto organization = mapper.readValue(
 );
 ```
 
-Jackson đi theo cấu trúc DTO từ root xuống các component lồng nhau. Mỗi cấp có kiểu cụ thể, vì vậy compiler và IDE hỗ trợ tốt hơn khi truy cập:
+Jackson follows the DTO structure from the root down into nested components. Each level has a concrete type, giving better compiler and IDE support when accessing fields:
 
 ```java
 String firstDepartmentName =
@@ -410,20 +410,20 @@ String firstMemberName =
         .name();
 ```
 
-Đoạn truy cập vẫn cần kiểm tra List rỗng hoặc null nếu hợp đồng cho phép các trường hợp đó. Kiểu tường minh không tự bảo đảm payload đã hợp lệ về nghiệp vụ.
+Access code still needs to check for empty or null Lists if the contract allows those cases. Explicit types do not by themselves guarantee the payload is business-valid.
 
-### 5.1. Khi nào dùng DTO, khi nào dùng Map?
+### 5.1. When to Use DTOs vs. Maps?
 
-| Tình huống | Lựa chọn phù hợp |
+| Scenario | Suitable Choice |
 | --- | --- |
-| Schema ổn định, ứng dụng sở hữu hợp đồng | DTO/record |
-| Cần truy cập nhiều property sâu với kiểu rõ ràng | DTO/record lồng nhau |
-| Một phần payload động, một phần đã biết | DTO kết hợp Map hoặc JsonNode |
-| Cấu hình do người dùng mở rộng tùy ý | Map hoặc JsonNode |
-| Chỉ cần đọc vài nhánh trong payload không ổn định | JsonNode |
-| Xử lý dữ liệu lớn theo từng token | Streaming API |
+| Stable schema, contract owned by application | DTO/record |
+| Need to access many deep properties with clear types | Nested DTO/record |
+| Part of payload is dynamic, part is known | DTO combined with Map or JsonNode |
+| User-extensible arbitrary configuration | Map or JsonNode |
+| Need to read only a few branches in an unstable payload | JsonNode |
+| Processing large data token by token | Streaming API |
 
-Một mô hình kết hợp thường hợp lý:
+A hybrid model often makes sense:
 
 ```java
 public record PartnerMessage(
@@ -434,21 +434,21 @@ public record PartnerMessage(
 ) {}
 ```
 
-Các field envelope được định kiểu rõ ràng, còn payload giữ dạng tree để xử lý theo event type.
+Envelope fields are strongly typed, while payload is kept as a tree for processing according to event type.
 
-## 6. Đọc cấu trúc động bằng JsonNode
+## 6. Reading Dynamic Structures with JsonNode
 
-`JsonNode` là lựa chọn tốt khi schema chưa biết đầy đủ hoặc cần kiểm tra dữ liệu ở nhiều cấp trước khi quyết định cách bind.
+`JsonNode` is a good option when the schema is not fully known or data needs to be inspected at multiple levels before deciding how to bind.
 
-### 6.1. Đọc cây JSON
+### 6.1. Reading a JSON Tree
 
 ```java
 JsonNode root = mapper.readTree(json);
 ```
 
-Với JSON object, root là ObjectNode; với array, root là ArrayNode. Các giá trị bên trong được biểu diễn bằng node tương ứng.
+For a JSON object, root is an ObjectNode; for an array, root is an ArrayNode. Inner values are represented by their corresponding node types.
 
-Có thể đi sâu bằng `path`:
+You can navigate deeply with `path`:
 
 ```java
 JsonNode firstSkill = root
@@ -462,11 +462,11 @@ JsonNode firstSkill = root
 String skill = firstSkill.asText(null);
 ```
 
-`path` trả về MissingNode khi đường dẫn không tồn tại, nhờ đó chuỗi truy cập không lập tức phát sinh NullPointerException. Tuy vậy, phải kiểm tra MissingNode và NullNode nếu hai tình huống mang ý nghĩa khác nhau.
+`path` returns a MissingNode when a path does not exist, so chained accesses do not immediately throw NullPointerException. Still, check MissingNode and NullNode if the two cases have different meanings.
 
-### 6.2. Phân biệt missing và null ở mọi cấp
+### 6.2. Distinguishing Missing and Null at Every Level
 
-Giả sử JSON có thể có hoặc không có metadata:
+Suppose JSON may or may not have metadata:
 
 ```json
 {
@@ -474,31 +474,31 @@ Giả sử JSON có thể có hoặc không có metadata:
 }
 ```
 
-Và một payload khác không có property metadata:
+And another payload lacks the metadata property:
 
 ```json
 {}
 ```
 
-Có thể phân biệt:
+You can distinguish them:
 
 ```java
 JsonNode metadata = root.path("metadata");
 
 if (metadata.isMissingNode()) {
-    // Property không xuất hiện trong JSON.
+    // Property does not appear in JSON.
 } else if (metadata.isNull()) {
-    // Property xuất hiện nhưng có giá trị null.
+    // Property appears but has value null.
 } else if (metadata.isObject()) {
-    // Property là object.
+    // Property is an object.
 }
 ```
 
-Không nên chỉ gọi `asText`, `asInt` hoặc `asBoolean` rồi coi giá trị mặc định là bằng chứng property hợp lệ. Các method chuyển đổi có thể trả về giá trị mặc định khi node không phù hợp.
+Do not simply call `asText`, `asInt`, or `asBoolean` and treat the default return value as proof of a valid property. Conversion methods may return default values when the node is unsuitable.
 
-### 6.3. Duyệt object và array tổng quát
+### 6.3. Traversing Generic Objects and Arrays
 
-Duyệt các field của object:
+Traversing object fields:
 
 ```java
 JsonNode metadata = root.path("metadata");
@@ -518,7 +518,7 @@ if (metadata.isObject()) {
 }
 ```
 
-Duyệt phần tử array:
+Traversing array elements:
 
 ```java
 JsonNode departments = root.path("departments");
@@ -531,28 +531,28 @@ if (departments.isArray()) {
 }
 ```
 
-Tree model cho phép kiểm tra kiểu node ở từng cấp trước khi truy cập sâu. Điều này đặc biệt hữu ích khi dữ liệu có thể bị thiếu, null hoặc có cấu trúc thay đổi giữa các phiên bản.
+The tree model lets you check node types at each level before accessing deeper fields. This is especially useful when data can be missing, null, or vary in structure across versions.
 
-### 6.4. Dùng JSON Pointer để truy cập sâu
+### 6.4. Using JSON Pointer for Deep Access
 
-Khi đã biết đường dẫn, có thể dùng JSON Pointer:
+When the path is known, you can use JSON Pointer:
 
 ```java
 JsonNode node = root.at("/departments/0/members/1/name");
 ```
 
-Pointer bắt đầu bằng dấu slash. Mỗi đoạn là tên property hoặc chỉ số array. Một số ký tự trong tên property cần escape:
+The pointer starts with a slash. Each segment is a property name or array index. Certain characters in property names must be escaped:
 
-- `~1` biểu diễn dấu slash `/`.
-- `~0` biểu diễn dấu ngã `~`.
+- `~1` represents a slash `/`.
+- `~0` represents a tilde `~`.
 
-Nếu đường dẫn không tồn tại, `at` trả về MissingNode. Hãy kiểm tra `isMissingNode()` trước khi chuyển node sang kiểu Java.
+If the path does not exist, `at` returns MissingNode. Check `isMissingNode()` before converting the node to a Java type.
 
-## 7. Chuyển đổi giữa tree, Map và DTO
+## 7. Converting Between Tree, Map, and DTO
 
-Một quy trình phổ biến là đọc dữ liệu tổng quát trước, sau đó chuyển một nhánh đã nhận diện sang DTO.
+A common workflow is reading data generically first, then converting a recognized branch into a DTO.
 
-### 7.1. Tree node sang DTO
+### 7.1. Tree Node to DTO
 
 ```java
 JsonNode departmentNode = root.path("departments").path(0);
@@ -565,9 +565,9 @@ if (departmentNode.isObject()) {
 }
 ```
 
-`treeToValue` chuyển một node thành kiểu Java cụ thể. Hãy kiểm tra root shape trước để tránh bind một array hoặc scalar vào DTO không phù hợp.
+`treeToValue` converts a node into a concrete Java type. Check the root shape first to avoid binding an array or scalar into an incompatible DTO.
 
-### 7.2. Map sang DTO
+### 7.2. Map to DTO
 
 ```java
 Map<String, Object> rawData = mapper.readValue(
@@ -581,13 +581,13 @@ OrganizationDto organization = mapper.convertValue(
 );
 ```
 
-`convertValue` hữu ích khi dữ liệu đã nằm trong bộ nhớ và cần chuyển sang kiểu đích. Nó dùng cơ chế databind, không yêu cầu ứng dụng tự serialize ra JSON text rồi đọc lại.
+`convertValue` is useful when data is already in memory and needs to be converted to a target type. It uses the databind mechanism without requiring the application to serialize to JSON text and read back.
 
-Tuy nhiên, `convertValue` không thay thế validation. Nếu cấu trúc Map có kiểu sai hoặc thiếu field bắt buộc, thao tác vẫn có thể thất bại hoặc tạo giá trị mặc định tùy kiểu và cấu hình.
+However, `convertValue` does not replace validation. If the Map structure has incorrect types or missing required fields, the operation can still fail or produce default values depending on the type and configuration.
 
-### 7.3. DTO sang tree hoặc Map
+### 7.3. DTO to Tree or Map
 
-Chiều ngược lại:
+In the reverse direction:
 
 ```java
 JsonNode tree = mapper.valueToTree(organization);
@@ -598,17 +598,17 @@ Map<String, Object> generic = mapper.convertValue(
 );
 ```
 
-Dùng `valueToTree` khi muốn thao tác trên JSON tree. Dùng `convertValue` khi cần một biểu diễn Java tổng quát như Map/List.
+Use `valueToTree` when you want to manipulate the JSON tree. Use `convertValue` when you need a generic Java representation such as Map/List.
 
-## 8. Kiểu số và key trong cấu trúc tổng quát
+## 8. Numeric Types and Keys in Generic Structures
 
-Khi đọc vào `Object`, Map hoặc List không định kiểu, Jackson phải chọn kiểu Java cho các scalar.
+When reading into `Object`, untyped Map, or untyped List, Jackson must choose Java types for scalars.
 
-### 8.1. Kiểu số mặc định
+### 8.1. Default Numeric Types
 
-Thông thường, số nguyên được ánh xạ vào kiểu nhỏ nhất có thể chứa giá trị, như Integer, Long hoặc BigInteger; số thập phân thường được ánh xạ thành Double.
+Typically, integers are mapped to the smallest type that can hold the value, such as Integer, Long, or BigInteger; decimal numbers are usually mapped to Double.
 
-Nếu cần kiểm soát, có thể dùng các feature:
+If control is needed, you can use these features:
 
 ```java
 ObjectMapper mapper = JsonMapper.builder()
@@ -617,18 +617,18 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ```
 
-- `USE_BIG_DECIMAL_FOR_FLOATS` yêu cầu dùng BigDecimal cho floating-point number trong ngữ cảnh untyped.
-- `USE_BIG_INTEGER_FOR_INTS` yêu cầu dùng BigInteger cho integer trong ngữ cảnh untyped.
+- `USE_BIG_DECIMAL_FOR_FLOATS` requests using BigDecimal for floating-point numbers in untyped contexts.
+- `USE_BIG_INTEGER_FOR_INTS` requests using BigInteger for integers in untyped contexts.
 
-Các feature này ảnh hưởng đến cách biểu diễn số khi Jackson chưa có kiểu đích cụ thể. Nếu DTO khai báo property là Long hoặc BigDecimal, kiểu property vẫn là căn cứ chính để mapping.
+These features affect how numbers are represented when Jackson does not yet have a concrete target type. If a DTO declares a property as Long or BigDecimal, the property type remains the primary basis for mapping.
 
-Với dữ liệu tiền tệ hoặc số có độ chính xác cao, nên khai báo kiểu cụ thể thay vì phụ thuộc kiểu số mặc định của Map.
+For monetary data or high-precision numbers, declare concrete types instead of relying on a Map's default numeric types.
 
-### 8.2. Key của JSON object
+### 8.2. JSON Object Keys
 
-Tên property trong JSON object luôn là chuỗi. Vì vậy, khi đọc vào `Map<String, Object>`, key là String.
+Property names in JSON objects are always strings. Therefore, when reading into `Map<String, Object>`, keys are Strings.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -637,7 +637,7 @@ Ví dụ:
 }
 ```
 
-Có thể yêu cầu Jackson ánh xạ key sang kiểu khác:
+You can ask Jackson to map keys to another type:
 
 ```java
 Map<Long, String> usersById = mapper.readValue(
@@ -646,9 +646,9 @@ Map<Long, String> usersById = mapper.readValue(
 );
 ```
 
-Jackson dùng key deserializer để chuyển tên property dạng text thành kiểu key được khai báo. Nếu key không thể chuyển sang kiểu đích, mapping sẽ thất bại.
+Jackson uses a key deserializer to convert text property names into the declared key type. If a key cannot be converted to the target type, mapping will fail.
 
-Với key là object phức tạp hoặc quy tắc biểu diễn đặc biệt, cần custom key serializer/deserializer hoặc đổi JSON thành array các entry:
+For complex object keys or custom representation rules, a custom key serializer/deserializer is needed, or change the JSON into an array of entries:
 
 ```json
 [
@@ -656,11 +656,11 @@ Với key là object phức tạp hoặc quy tắc biểu diễn đặc biệt, 
 ]
 ```
 
-JSON object không phải cấu trúc phù hợp để biểu diễn key có nhiều thuộc tính nếu không có một quy ước chuyển đổi rõ ràng.
+A JSON object is not a suitable structure for representing multi-attribute keys without a clear conversion convention.
 
-## 9. Đọc cấu trúc lồng nhau từ InputStream và ghi ra OutputStream
+## 9. Reading Nested Structures from InputStream and Writing to OutputStream
 
-Với file hoặc HTTP body lớn, có thể đọc từ InputStream thay vì nạp toàn bộ thành String:
+For large files or HTTP bodies, you can read from an InputStream instead of loading everything into a String:
 
 ```java
 try (InputStream input = Files.newInputStream(path)) {
@@ -671,7 +671,7 @@ try (InputStream input = Files.newInputStream(path)) {
 }
 ```
 
-Ghi trực tiếp ra OutputStream:
+Write directly to an OutputStream:
 
 ```java
 try (OutputStream output = Files.newOutputStream(path)) {
@@ -679,69 +679,69 @@ try (OutputStream output = Files.newOutputStream(path)) {
 }
 ```
 
-Dùng stream tránh phải tạo thêm một chuỗi JSON lớn trong ứng dụng. Tuy nhiên, nếu đọc thành Map/List hoặc DTO toàn bộ, cấu trúc đối tượng vẫn được giữ trong bộ nhớ. InputStream không tự biến data binding thành streaming token processing.
+Using streams avoids creating another large JSON string in the application. However, if you read the whole payload into a Map/List or DTO, the entire object graph is still held in memory. InputStream does not automatically turn data binding into streaming token processing.
 
-Nếu cần xử lý tài liệu rất lớn mà không giữ toàn bộ object graph, hãy cân nhắc JsonParser/JsonGenerator và xử lý từng phần tử một. Chọn cách đọc dựa trên kích thước dữ liệu, khả năng truy cập ngẫu nhiên và yêu cầu xử lý.
+If you need to process very large documents without holding the whole object graph, consider JsonParser/JsonGenerator and process elements one by one. Choose the reading approach based on data size, random-access needs, and processing requirements.
 
-## 10. Những lỗi thường gặp với cấu trúc lồng nhiều cấp
+## 10. Common Mistakes with Multi-Level Nested Structures
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Lấy phần tử sâu bị ClassCastException | Cast nhầm Map, List hoặc kiểu scalar | Kiểm tra kiểu từng cấp trước khi cast |
-| NullPointerException khi truy cập property | Property thiếu hoặc có giá trị null | Phân biệt missing/null và kiểm tra trước khi dùng |
-| Phần tử array thành Map thay vì DTO | Dùng raw List hoặc Object | Khai báo TypeReference/JavaType đầy đủ |
-| Generic wrapper có data thành Map/List untyped | Chỉ truyền ApiResponse.class | Truyền ApiResponse<T> đầy đủ bằng TypeReference hoặc JavaType |
-| Number không đúng kiểu mong đợi | Untyped mapping chọn kiểu số theo mặc định | Khai báo kiểu cụ thể hoặc bật feature số phù hợp |
-| Map key không chuyển được | Tên property không parse được sang kiểu key | Kiểm tra key type hoặc cung cấp key deserializer |
-| Node truy cập sâu trả về giá trị mặc định | Dùng asText/asInt mà không kiểm tra node | Kiểm tra isMissingNode/isNull và loại node |
-| Payload có schema mới gây lỗi | DTO chặt không có field mới hoặc không cho unknown | Quyết định rõ bỏ qua unknown hay cập nhật DTO |
-| JSON rất lớn gây áp lực bộ nhớ | Bind toàn bộ thành Map/List/DTO graph | Dùng streaming để xử lý từng phần |
+| Deep element access throws ClassCastException | Wrong cast to Map, List, or scalar type | Check types at each level before casting |
+| NullPointerException when accessing a property | Property is missing or null | Distinguish missing/null and check before using |
+| Array elements become Map instead of DTO | Used raw List or Object | Declare full TypeReference/JavaType |
+| Generic wrapper has untyped Map/List for data | Passed only ApiResponse.class | Pass full ApiResponse<T> via TypeReference or JavaType |
+| Number has unexpected type | Untyped mapping chose default numeric type | Declare concrete types or enable appropriate numeric features |
+| Map key fails to convert | Property name cannot parse into key type | Check key type or provide a key deserializer |
+| Deep node access returns default value | Used asText/asInt without checking node | Check isMissingNode/isNull and node kind |
+| Payload with new schema fails | Strict DTO lacks new fields or disallows unknown properties | Explicitly decide whether to ignore unknown fields or update DTO |
+| Very large JSON causes memory pressure | Bound entire payload into Map/List/DTO graph | Use streaming to process incrementally |
 
-Khi debug, xác định chính xác đường dẫn property gây lỗi. Nếu exception có path reference, dùng nó để tìm cấp object/array nơi kiểu dữ liệu không khớp. Đừng chỉ nhìn dòng cuối của stack trace rồi sửa bằng cách cast sang Object.
+When debugging, identify the exact property path causing the error. If the exception has a path reference, use it to locate the object/array level where the data type mismatches. Do not just look at the last line of the stack trace and "fix" it by casting to Object.
 
-## 11. Quy trình chọn mô hình đọc dữ liệu
+## 11. Workflow for Choosing a Data Reading Model
 
-Có thể dùng quy trình sau:
+You can use the following workflow:
 
-1. **Schema cố định và được ứng dụng sở hữu?** Dùng DTO/record lồng nhau.
-2. **Schema tổng quát nhưng kiểu generic đã biết?** Dùng TypeReference hoặc JavaType.
-3. **Schema có phần động và cần kiểm tra nhiều cấp?** Dùng JsonNode.
-4. **Chỉ cần dữ liệu tổng quát dạng Map/List?** Dùng Map<String, Object> hoặc Object với kiểm tra kiểu rõ ràng.
-5. **Kiểu cần xây dựng tại runtime?** Dùng TypeFactory để tạo JavaType.
-6. **Dữ liệu lớn và cần xử lý tuần tự?** Dùng streaming parser/generator hoặc MappingIterator phù hợp.
+1. **Fixed schema owned by the application?** Use nested DTOs/records.
+2. **Generic schema with known generic types?** Use TypeReference or JavaType.
+3. **Schema with dynamic parts needing multi-level checks?** Use JsonNode.
+4. **Only need generic Map/List data?** Use Map<String, Object> or Object with explicit type checks.
+5. **Types need to be built at runtime?** Use TypeFactory to create JavaType.
+6. **Large data needing sequential processing?** Use streaming parser/generator or an appropriate MappingIterator.
 
-Đừng chọn Map chỉ vì JSON có nhiều cấp. Nếu schema đã ổn định, DTO lồng nhau giúp giảm ép kiểu, làm rõ hợp đồng và phát hiện lỗi sớm hơn.
+Do not choose Map simply because the JSON has many levels. If the schema is stable, nested DTOs reduce casting, clarify the contract, and catch errors earlier.
 
-## 12. Bài thực hành tổng hợp
+## 12. Hands-On Practice Exercise
 
-Dùng JSON organization ở đầu bài để thực hành:
+Use the organization JSON at the start of the lesson to practice:
 
-1. Đọc toàn bộ tài liệu thành Map<String, Object>.
-2. Truy cập departments và members, kiểm tra kiểu từng cấp trước khi cast.
-3. Đọc riêng departments thành List<DepartmentDto> bằng TypeReference.
-4. Khai báo OrganizationDto, DepartmentDto và MemberDto dạng record rồi bind toàn bộ JSON.
-5. Tạo kiểu Map<String, List<MemberDto>> bằng TypeReference.
-6. Tạo cùng kiểu bằng JavaType và TypeFactory.
-7. Đọc root thành JsonNode; kiểm tra object, array, null và field bị thiếu.
-8. Dùng JSON Pointer để lấy kỹ năng của thành viên thứ hai.
-9. Chuyển một department node thành DepartmentDto bằng treeToValue.
-10. Thử một key không chuyển được sang Long trong Map<Long, String>.
-11. Thử số nguyên lớn và số thập phân với các feature untyped number.
-12. Ghi kết quả ra OutputStream và so sánh với writeValueAsString.
+1. Read the entire document into Map<String, Object>.
+2. Access departments and members, checking types at each level before casting.
+3. Read only departments into List<DepartmentDto> using TypeReference.
+4. Declare OrganizationDto, DepartmentDto, and MemberDto as records and bind the entire JSON.
+5. Create the type Map<String, List<MemberDto>> using TypeReference.
+6. Create the same type using JavaType and TypeFactory.
+7. Read the root into JsonNode; check for objects, arrays, null, and missing fields.
+8. Use JSON Pointer to get the skills of the second member.
+9. Convert a department node into DepartmentDto using treeToValue.
+10. Test a key that cannot convert to Long in Map<Long, String>.
+11. Test large integers and decimals with untyped number features.
+12. Write the result to an OutputStream and compare with writeValueAsString.
 
-Bài thực hành hoàn thành khi có thể giải thích cách Jackson biểu diễn từng cấp JSON, chỉ ra generic type của từng collection và chọn được mô hình phù hợp giữa DTO, Map/List, JsonNode và streaming.
+The exercise is complete when you can explain how Jackson represents each JSON level, identify the generic type of each collection, and choose the right model among DTO, Map/List, JsonNode, and streaming.
 
-## 13. Nguyên tắc ghi nhớ
+## 13. Key Takeaways
 
-- Cấu trúc JSON lồng nhau cần kiểu Java mô tả đúng từng cấp object, array và scalar.
-- Map/List tổng quát dùng Object cho value/phần tử khi chưa biết schema, vì vậy cần kiểm tra kiểu trước khi cast.
-- TypeReference giữ generic signature ở runtime cho kiểu lồng nhau đã biết.
-- JavaType và TypeFactory phù hợp khi cần dựng kiểu generic động.
-- DTO/record lồng nhau là lựa chọn rõ ràng khi schema ổn định.
-- JsonNode hỗ trợ duyệt, kiểm tra và chuyển đổi cấu trúc động nhiều cấp.
-- MissingNode khác NullNode; property không có khác property có giá trị null.
-- Untyped number và Map key chịu quy tắc chuyển đổi riêng; khai báo kiểu cụ thể khi cần chính xác.
-- Đọc từ InputStream không đồng nghĩa với xử lý streaming token nếu vẫn bind toàn bộ object graph.
-- Với dữ liệu rất lớn, cân nhắc parser/generator hoặc iterator để xử lý tuần tự.
+- Nested JSON structures require Java types that accurately describe every level of objects, arrays, and scalars.
+- Generic Maps/Lists use Object for values/elements when the schema is unknown, so type checks are required before casting.
+- TypeReference preserves generic signatures at runtime for known nested types.
+- JavaType and TypeFactory are suitable when dynamic generic types need to be built.
+- Nested DTOs/records are the clearest choice when the schema is stable.
+- JsonNode supports traversing, inspecting, and converting multi-level dynamic structures.
+- MissingNode differs from NullNode; an absent property differs from a property with value null.
+- Untyped numbers and Map keys follow specific conversion rules; declare concrete types when precision is needed.
+- Reading from InputStream does not equate to streaming token processing if the entire object graph is still bound.
+- For very large data, consider parser/generator or iterators for sequential processing.
 
-Khi đọc cấu trúc tổng quát lồng nhiều cấp, hãy mô tả kiểu từ trong ra ngoài, giữ đầy đủ generic type và kiểm tra từng cấp trước khi truy cập hoặc chuyển đổi dữ liệu.
+When reading multi-level nested generic structures, describe types from the inside out, preserve complete generic types, and verify each level before accessing or converting data.

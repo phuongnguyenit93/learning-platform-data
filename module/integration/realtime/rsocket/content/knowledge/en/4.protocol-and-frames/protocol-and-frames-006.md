@@ -1,58 +1,58 @@
-# REQUEST_N và CANCEL trong điều khiển luồng tương tác
+# REQUEST_N and CANCEL in Interaction Flow Control
 
-## Bối cảnh: một stream cần cơ chế điều khiển vòng đời
+## Context: Streams Need Lifecycle Control Mechanisms
 
-RSocket hỗ trợ giao tiếp bất đồng bộ giữa client và server qua TCP hoặc WebSocket. Một tương tác có thể chỉ trao đổi một request-response, hoặc có thể duy trì một luồng payload trong thời gian dài như telemetry, trạng thái thiết bị, giá thị trường hay lệnh điều khiển realtime.
+RSocket supports asynchronous communication between client and server over TCP or WebSocket. An interaction might exchange just one request-response, or maintain a long-lived stream of payloads such as telemetry, device status, market prices, or realtime control commands.
 
-Với luồng dữ liệu, bên phát cần biết bên nhận còn muốn nhận bao nhiêu payload. Nếu cứ gửi liên tục khi bên nhận chưa xử lý kịp, dữ liệu có thể tích tụ trong bộ nhớ và làm tăng độ trễ. Bên nhận cũng cần cách kết thúc một tương tác khi người dùng rời màn hình, hủy thao tác hoặc không còn cần dữ liệu.
+With data streams, the producer needs to know how many more payloads the receiver wants. If it keeps sending continuously while the receiver cannot keep up, data can pile up in memory and increase latency. The receiver also needs a way to terminate an interaction when the user leaves a screen, cancels an operation, or no longer needs data.
 
-RSocket giải quyết hai nhu cầu điều khiển quan trọng ở cấp giao thức:
+RSocket addresses these two core control needs at the protocol level:
 
-- **REQUEST_N** cho biết bên nhận muốn nhận thêm bao nhiêu payload từ peer trên một stream.
-- **CANCEL** cho biết requester muốn hủy toàn bộ tương tác đang diễn ra trên stream đó.
+- **REQUEST_N** indicates how many additional payloads the receiver wants from the peer on a stream.
+- **CANCEL** indicates the requester wants to cancel the entire ongoing interaction on that stream.
 
-Hai frame này có vai trò khác nhau. REQUEST_N điều chỉnh nhu cầu dữ liệu trong khi stream còn hoạt động; CANCEL kết thúc tương tác. Hiểu đúng chúng giúp xây dựng RSocket client/server có khả năng điều tiết tải, dừng công việc đúng lúc và quản lý tài nguyên khi số lượng stream tăng.
+These two frames play different roles. REQUEST_N adjusts data demand while the stream is active; CANCEL ends the interaction. Understanding them properly helps you build RSocket clients and servers capable of load throttling, stopping work on time, and managing resources as stream counts grow.
 
-## 1. Frame và stream trong RSocket
+## 1. Frames and Streams in RSocket
 
-Mỗi tương tác RSocket được nhận diện bằng một **stream ID**. Các frame thuộc cùng một tương tác mang cùng stream ID để hai phía biết payload hoặc tín hiệu điều khiển đang nói đến stream nào.
+Each RSocket interaction is identified by a **stream ID**. Frames belonging to the same interaction carry the same stream ID so both sides know which stream a payload or control signal refers to.
 
-Một kết nối RSocket có thể đồng thời mang nhiều stream. Vì thế, hủy một stream không đồng nghĩa đóng toàn bộ kết nối TCP hoặc WebSocket. Những stream khác trên cùng kết nối vẫn có thể tiếp tục hoạt động.
+One RSocket connection can carry multiple streams simultaneously. Therefore, canceling one stream does not mean closing the entire TCP or WebSocket connection. Other streams on the same connection can keep running.
 
-Một frame RSocket thường có header chứa stream ID, loại frame và flags; phần nội dung sau header phụ thuộc loại frame. Trong nhóm frame được dùng để điều khiển stream:
+An RSocket frame typically has a header containing stream ID, frame type, and flags; the content after the header depends on the frame type. In the group of frames used to control streams:
 
-| Frame | Frame type ID | Nội dung chính | Ý nghĩa |
+| Frame | Frame type ID | Core content | Meaning |
 |---|---:|---|---|
-| REQUEST_N | **0x08** | Stream ID và số lượng N | Yêu cầu peer gửi thêm N payload |
-| CANCEL | **0x09** | Stream ID | Hủy tương tác trên stream được chỉ định |
-| PAYLOAD | **0x0A** | Data và/hoặc metadata, kèm flags NEXT/COMPLETE | Mang dữ liệu hoặc tín hiệu hoàn tất một hướng |
+| REQUEST_N | **0x08** | Stream ID and quantity N | Requests the peer to send N more payloads |
+| CANCEL | **0x09** | Stream ID | Cancels the interaction on the specified stream |
+| PAYLOAD | **0x0A** | Data and/or metadata, with NEXT/COMPLETE flags | Carries data or a signal completing one direction |
 
-REQUEST_N và CANCEL là frame điều khiển, không phải payload nghiệp vụ. Chúng không mang một Reading, DeviceCommand hay đối tượng DTO của ứng dụng. REQUEST_N mang số lượng nhu cầu; CANCEL chỉ cần xác định stream cần hủy.
+REQUEST_N and CANCEL are control frames, not business payloads. They do not carry a Reading, DeviceCommand, or application DTO object. REQUEST_N carries a demand quantity; CANCEL only needs to identify the stream to cancel.
 
-Trong PAYLOAD, flag NEXT cho biết frame mang payload dữ liệu; flag COMPLETE cho biết phía gửi đã kết thúc việc phát dữ liệu trên hướng đó. COMPLETE là flag của PAYLOAD, không phải một frame độc lập. Với request-channel, một phía có thể gửi PAYLOAD kèm COMPLETE để đóng hướng gửi của mình trong khi vẫn tiếp tục nhận dữ liệu từ peer.
+In PAYLOAD, the NEXT flag indicates the frame carries a data payload; the COMPLETE flag indicates the sender has finished emitting data in that direction. COMPLETE is a flag on PAYLOAD, not an independent frame. With request-channel, one side can send PAYLOAD with COMPLETE to close its sending direction while continuing to receive data from the peer.
 
-### REQUEST_N có cấu trúc gì?
+### What Is the Structure of REQUEST_N?
 
-Về mặt logic, REQUEST_N chứa:
+Logically, REQUEST_N contains:
 
-- Stream ID: stream mà bên nhận muốn điều tiết.
-- Request N: số lượng payload bổ sung mà bên gửi frame sẵn sàng tiếp nhận.
+- Stream ID: the stream the receiver wants to throttle.
+- Request N: the number of additional payloads the frame sender is ready to accept.
 
-Trường Request N là số nguyên dương 31-bit theo định dạng giao thức. Giá trị N phải lớn hơn 0. Một frame REQUEST_N cấp thêm N quyền gửi, không thay thế tổng nhu cầu đã cấp trước đó.
+The Request N field is a 31-bit positive integer in the protocol format. N must be greater than 0. One REQUEST_N frame grants N additional sending credits; it does not replace total previously granted demand.
 
-Mỗi PAYLOAD mang NEXT được gửi theo hướng được cấp nhu cầu sẽ tiêu thụ một đơn vị credit. Một PAYLOAD có thể chứa data, metadata hoặc cả hai; dù có nhiều trường nội dung, nó vẫn là một payload frame và tiêu thụ một đơn vị nhu cầu.
+Each PAYLOAD with NEXT sent in the demand-granted direction consumes one credit unit. A PAYLOAD may contain data, metadata, or both; regardless of multiple content fields, it is still one payload frame and consumes one demand unit.
 
-### CANCEL có cấu trúc gì?
+### What Is the Structure of CANCEL?
 
-CANCEL chỉ cần Stream ID. Khi requester gửi frame này, nó thông báo rằng không còn muốn duy trì tương tác trên stream đó. Peer phải dừng việc phát dữ liệu của tương tác và hủy công việc upstream tương ứng nếu có thể.
+CANCEL only requires Stream ID. When the requester sends this frame, it notifies the peer that it no longer wants to maintain the interaction on that stream. The peer must stop emitting data for the interaction and cancel corresponding upstream work if possible.
 
-CANCEL không phải một payload rỗng, không phải một giá trị lỗi và cũng không phải tín hiệu hoàn tất bình thường. Nó là tín hiệu hủy tương tác.
+CANCEL is not an empty payload, not an error value, and not a normal completion signal. It is an interaction-cancellation signal.
 
-## 2. REQUEST_N điều tiết số payload được gửi
+## 2. REQUEST_N Throttles the Number of Payloads Sent
 
-Trong giao tiếp streaming, bên nhận không nhất thiết xử lý được dữ liệu nhanh bằng tốc độ bên phát tạo ra dữ liệu. REQUEST_N cho phép bên nhận cấp credit theo khả năng tiêu thụ.
+In streaming communication, the receiver may not process data as fast as the producer generates it. REQUEST_N lets the receiver grant credits according to its consumption capacity.
 
-Giả sử client theo dõi cảm biến. Ban đầu client chỉ sẵn sàng xử lý hai payload. Server gửi tối đa hai payload theo nhu cầu ban đầu. Sau khi xử lý xong và có thêm khả năng tiếp nhận, client gửi REQUEST_N với N bằng 3 để yêu cầu thêm ba payload.
+Suppose a client monitors a sensor. Initially the client is only ready to process two payloads. The server sends at most two payloads per the initial demand. Once processing completes and capacity becomes available, the client sends REQUEST_N with N equal to 3 to request three more payloads.
 
 ~~~mermaid
 sequenceDiagram
@@ -61,55 +61,55 @@ sequenceDiagram
     C->>S: REQUEST_STREAM(streamId=1, initialN=2)
     S-->>C: PAYLOAD Reading 1
     S-->>C: PAYLOAD Reading 2
-    Note over C: Đã dùng hết 2 credit
+    Note over C: Consumed all 2 credits
     C->>S: REQUEST_N(streamId=1, N=3)
     S-->>C: PAYLOAD Reading 3
     S-->>C: PAYLOAD Reading 4
     S-->>C: PAYLOAD Reading 5
-    Note over C: Đã dùng hết 3 credit mới
+    Note over C: Consumed all 3 new credits
     C->>S: CANCEL(streamId=1)
 ~~~
 
-Luồng trên cho thấy ba điểm:
+The flow above highlights three points:
 
-1. Client cấp nhu cầu ban đầu ngay trong frame mở đầu REQUEST_STREAM thông qua initialN.
-2. Mỗi payload server gửi làm giảm credit còn lại của server đối với stream đó.
-3. Khi muốn nhận thêm, client gửi REQUEST_N để cấp thêm credit.
+1. The client grants initial demand directly in the opening REQUEST_STREAM frame via initialN.
+2. Each payload sent by the server reduces the server's remaining credit for that stream.
+3. When wanting more items, the client sends REQUEST_N to grant additional credit.
 
-initialN là nhu cầu ban đầu được mang trong REQUEST_STREAM hoặc REQUEST_CHANNEL. REQUEST_N được dùng để cấp thêm nhu cầu sau khi tương tác đã được mở.
+initialN is the initial demand carried in REQUEST_STREAM or REQUEST_CHANNEL. REQUEST_N is used to grant additional demand after the interaction has been opened.
 
-### Credit được tính theo payload frame
+### Credit Is Counted by Payload Frame
 
-REQUEST_N đếm số PAYLOAD frame, không đếm số byte, số trường metadata hay số giây. Ví dụ, một PAYLOAD có data 10 byte và metadata 2 KB vẫn tiêu thụ một credit. Vì vậy, điều tiết theo số frame không thay thế giới hạn kích thước payload.
+REQUEST_N counts PAYLOAD frames, not bytes, metadata fields, or seconds. For example, a PAYLOAD with 10 bytes of data and 2 KB of metadata still consumes one credit. Therefore, throttling by frame count does not replace payload size limits.
 
-Nếu mỗi payload có kích thước rất lớn, bên nhận vẫn có thể tiêu thụ nhiều bộ nhớ dù số credit nhỏ. Ứng dụng cần kết hợp flow control với giới hạn payload, buffer và tốc độ xử lý.
+If each payload is very large, the receiver can still consume significant memory even with a small credit count. Applications must combine flow control with limits on payload size, buffers, and processing rate.
 
-### REQUEST_N là nhu cầu bổ sung
+### REQUEST_N Is Additive Demand
 
-Giả sử client đã cấp 10 credit và server đã gửi 4 payload. Nếu client gửi REQUEST_N với N bằng 5, tổng credit khả dụng tăng thêm 5. Server lúc này có thể gửi tối đa 11 payload nữa trước khi cần thêm nhu cầu.
+Suppose the client has granted 10 credits and the server has sent 4 payloads. If the client sends REQUEST_N with N equal to 5, total available credit increases by 5. The server can now send up to 11 more payloads before needing additional demand.
 
-Không nên hiểu REQUEST_N(5) là đặt tổng nhu cầu của stream thành 5. Nó cộng thêm năm payload vào nhu cầu đã cấp trước đó.
+Do not interpret REQUEST_N(5) as setting total stream demand to 5. It adds five payloads to the previously granted demand.
 
-### Điều gì xảy ra khi chưa có credit?
+### What Happens When No Credit Remains?
 
-Với stream có flow control, bên phát phải tôn trọng nhu cầu do peer cấp. Khi đã sử dụng hết credit, bên phát phải chờ thêm REQUEST_N trước khi gửi PAYLOAD tiếp theo trên hướng đó.
+On a flow-controlled stream, the sender must respect peer-granted demand. Once credits are exhausted, the sender must wait for another REQUEST_N before sending the next PAYLOAD in that direction.
 
-Đây là cơ chế phối hợp tốc độ phát và tốc độ tiêu thụ. Nó giúp hạn chế việc một producer nhanh đẩy vô hạn dữ liệu sang consumer chậm. Tuy nhiên, nếu ứng dụng đã tạo một hàng đợi không giới hạn ở phía producer, dữ liệu vẫn có thể tích tụ trước khi đi vào lớp giao thức.
+This coordinates production and consumption rates. It helps prevent a fast producer from pushing unbounded data to a slow consumer. However, if the application already maintains an unbounded queue on the producer side, data can still build up before reaching the protocol layer.
 
-## 3. REQUEST_N trong các interaction model
+## 3. REQUEST_N Across Interaction Models
 
-REQUEST_N có ý nghĩa rõ nhất với các tương tác có thể phát nhiều payload theo thời gian. Không phải interaction model nào cũng cần cấp credit bổ sung.
+REQUEST_N is most meaningful for interactions that can emit multiple payloads over time. Not every interaction model needs additional credit grants.
 
-| Interaction model | Cách mở tương tác | REQUEST_N có vai trò gì? |
+| Interaction model | How interaction opens | Role of REQUEST_N |
 |---|---|---|
-| Request-response | REQUEST_RESPONSE | Một response đơn lẻ; không cần cấp thêm nhu cầu |
-| Fire-and-forget | REQUEST_FNF | Không có response stream; không dùng REQUEST_N cho response |
-| Request-stream | REQUEST_STREAM kèm initialN | Requester cấp nhu cầu cho các payload server gửi về |
-| Request-channel | REQUEST_CHANNEL kèm initialN và payload đầu tiên | Hai hướng có nhu cầu độc lập; mỗi bên có thể cấp thêm credit cho payload từ peer |
+| Request-response | REQUEST_RESPONSE | Single response; no extra demand grants needed |
+| Fire-and-forget | REQUEST_FNF | No response stream; REQUEST_N is not used for responses |
+| Request-stream | REQUEST_STREAM with initialN | Requester grants demand for payloads returned by the server |
+| Request-channel | REQUEST_CHANNEL with initialN and first payload | Both directions have independent demand; each side can grant extra credit for payloads from the peer |
 
-### Request-stream: requester điều tiết luồng response
+### Request-stream: Requester Throttles the Response Stream
 
-Trong request-stream, requester gửi một request mở đầu và cho biết số payload response ban đầu mà nó muốn nhận. Sau đó requester có thể gửi REQUEST_N nhiều lần để cấp thêm nhu cầu.
+In request-stream, the requester sends an opening request stating how many initial response payloads it wants to receive. Thereafter, the requester can send REQUEST_N multiple times to grant additional demand.
 
 ~~~text
 Requester                         Responder
@@ -133,13 +133,13 @@ Requester                         Responder
     |<---------------------------------|
 ~~~
 
-Requester là bên quyết định khi nào cần thêm response. Responder phải theo dõi nhu cầu hiện tại của stream và chỉ gửi payload trong giới hạn đó.
+The requester decides when it needs more responses. The responder must track the stream's current demand and only send payloads within that limit.
 
-### Request-channel: hai hướng có credit riêng
+### Request-channel: Two Directions Have Separate Credits
 
-Request-channel cho phép cả hai phía gửi nhiều payload. Vì mỗi phía vừa có thể là producer vừa có thể là consumer, nhu cầu của hai hướng cần được điều khiển độc lập.
+Request-channel allows both sides to send multiple payloads. Because each side can be both producer and consumer, demand in the two directions must be controlled independently.
 
-Khi mở channel, requester gửi frame REQUEST_CHANNEL gồm payload mở đầu và initialN, thể hiện nhu cầu ban đầu đối với các response từ responder. Nếu responder cần nhận thêm command từ requester, responder gửi REQUEST_N theo chiều ngược lại. Sau đó requester cũng có thể gửi REQUEST_N để yêu cầu thêm response từ responder.
+When opening a channel, the requester sends a REQUEST_CHANNEL frame containing the opening payload and initialN, expressing initial demand for responses from the responder. If the responder needs more commands from the requester, the responder sends REQUEST_N in the reverse direction. Later, the requester can also send REQUEST_N to ask for more responses from the responder.
 
 ~~~mermaid
 sequenceDiagram
@@ -158,24 +158,24 @@ sequenceDiagram
     C->>S: CANCEL
 ~~~
 
-Có thể hình dung hai hướng như hai luồng dữ liệu riêng:
+You can think of the two directions as two distinct data flows:
 
-- Client → Server: server cấp nhu cầu bằng REQUEST_N để nhận thêm command.
-- Server → Client: client cấp nhu cầu bằng initialN hoặc REQUEST_N để nhận thêm event.
+- Client → Server: server grants demand with REQUEST_N to receive more commands.
+- Server → Client: client grants demand with initialN or REQUEST_N to receive more events.
 
-Payload mở đầu được mang trực tiếp trong REQUEST_CHANNEL. Các payload tiếp theo ở mỗi hướng phải tuân theo nhu cầu mà peer cấp cho hướng đó.
+The opening payload is carried directly inside REQUEST_CHANNEL. Subsequent payloads in each direction must obey the demand granted by the peer for that direction.
 
-### Vì sao request-response và fire-and-forget không cần REQUEST_N?
+### Why Request-Response and Fire-and-Forget Do Not Need REQUEST_N
 
-Request-response có một request và một response nghiệp vụ. Fire-and-forget gửi một request mà không mở response stream. Hai mô hình này không có một chuỗi PAYLOAD response cần điều tiết bằng credit như request-stream hoặc request-channel.
+Request-response has one request and one business response. Fire-and-forget sends a request without opening a response stream. Neither model has a sequence of response PAYLOADs requiring credit-based throttling like request-stream or request-channel.
 
-Nếu nghiệp vụ cần nhận nhiều kết quả theo thời gian, hãy chọn request-stream hoặc request-channel thay vì cố dùng request-response lặp lại.
+If a business use case needs multiple results over time, choose request-stream or request-channel instead of trying to repeat request-response.
 
-## 4. CANCEL kết thúc một tương tác
+## 4. CANCEL Terminates an Interaction
 
-Một stream có thể không bao giờ tự hoàn tất, ví dụ luồng telemetry của một thiết bị đang hoạt động. Khi client rời trang dashboard hoặc người dùng nhấn nút dừng theo dõi, việc tiếp tục phát dữ liệu sẽ lãng phí tài nguyên.
+A stream may never complete on its own, such as telemetry from an active device. When the client leaves a dashboard page or the user clicks stop monitoring, continuing to emit data wastes resources.
 
-Requester có thể gửi CANCEL để hủy tương tác trên stream tương ứng.
+The requester can send CANCEL to cancel the interaction on the corresponding stream.
 
 ~~~mermaid
 sequenceDiagram
@@ -185,56 +185,56 @@ sequenceDiagram
     S-->>C: PAYLOAD Reading 1
     S-->>C: PAYLOAD Reading 2
     S-->>C: PAYLOAD Reading 3
-    Note over C: Người dùng rời dashboard
+    Note over C: User leaves dashboard
     C->>S: CANCEL(streamId)
-    Note over S: Hủy subscription và dừng nguồn dữ liệu nếu có thể
+    Note over S: Cancel subscription and stop data source if possible
 ~~~
 
-CANCEL có những đặc điểm quan trọng:
+CANCEL has important characteristics:
 
-- Hủy tương tác được nhận diện bởi stream ID trong frame.
-- Không đóng kết nối RSocket đang mang stream đó.
-- Không hủy các stream khác trên cùng kết nối.
-- Không hoàn tác những payload đã được xử lý hoặc tác dụng phụ đã xảy ra.
-- Cần được truyền tới publisher hoặc tài nguyên upstream để công việc thực sự dừng.
+- Cancels the interaction identified by the stream ID in the frame.
+- Does not close the RSocket connection carrying that stream.
+- Does not cancel other streams on the same connection.
+- Does not undo already-processed payloads or side effects that have occurred.
+- Must be propagated to the upstream publisher or resource so work actually stops.
 
-Việc hủy là bất đồng bộ. Một payload có thể đã được gửi hoặc đang trên đường truyền khi CANCEL được xử lý. Vì vậy, ứng dụng không nên xem CANCEL như một giao dịch rollback hoặc bảo đảm rằng không còn bất kỳ tác dụng phụ nào đã bắt đầu.
+Cancellation is asynchronous. A payload may already have been sent or be in flight when CANCEL is processed. Therefore, applications should not treat CANCEL as a transactional rollback or a guarantee that no side effect has started.
 
-### CANCEL khác COMPLETE và ERROR
+### CANCEL Differs from COMPLETE and ERROR
 
-Ba tín hiệu này có ngữ nghĩa khác nhau:
+These three signals have distinct semantics:
 
-| Tín hiệu | Ý nghĩa | Tình huống |
+| Signal | Meaning | Situation |
 |---|---|---|
-| CANCEL | Requester không muốn tiếp tục tương tác | Người dùng dừng theo dõi |
-| COMPLETE | Một phía kết thúc việc gửi payload bình thường | Server đã gửi xong dữ liệu |
-| ERROR | Tương tác kết thúc do lỗi | Không thể đọc dữ liệu hoặc xử lý command |
+| CANCEL | Requester does not want to continue the interaction | User stops watching |
+| COMPLETE | One side finishes sending payloads normally | Server finished sending all data |
+| ERROR | Interaction terminates due to an error | Unable to read data or process command |
 
-Trong request-channel, COMPLETE có thể kết thúc hướng gửi payload của một phía trong khi phía còn lại vẫn tiếp tục gửi dữ liệu. Đây là cách đóng một chiều của channel. CANCEL hủy toàn bộ tương tác theo stream.
+In request-channel, COMPLETE can finish one side's payload-sending direction while the other side continues sending data. That is how one direction of a channel closes. CANCEL cancels the entire stream interaction.
 
-Không dùng CANCEL để biểu diễn “không còn dữ liệu”. Nếu stream đã gửi xong, hãy hoàn tất bình thường. Nếu có lỗi, hãy phát lỗi phù hợp để peer có thể phân biệt nguyên nhân.
+Do not use CANCEL to represent "no more data". If the stream finished sending, complete normally. If an error occurred, emit an appropriate error so the peer can distinguish the cause.
 
-### CANCEL không phải cách dừng fire-and-forget
+### CANCEL Is Not a Way to Stop Fire-and-Forget
 
-Fire-and-forget không duy trì một response stream để requester tiếp tục điều khiển bằng CANCEL. Khi payload đã được gửi đi, requester không thể dùng CANCEL để thu hồi công việc nghiệp vụ đã bắt đầu ở server.
+Fire-and-forget does not maintain a response stream for the requester to control via CANCEL. Once the payload has been sent, the requester cannot use CANCEL to revoke business work already started on the server.
 
-Nếu cần khả năng theo dõi hoặc dừng một công việc dài, hãy thiết kế tương tác có phản hồi, chẳng hạn request-response trả về operation ID kết hợp với một route điều khiển riêng, hoặc dùng request-stream/request-channel phù hợp.
+If you need the ability to track or stop a long-running job, design a response-bearing interaction—such as request-response returning an operation ID paired with a separate control route—or use request-stream/request-channel as appropriate.
 
-## 5. Vòng đời của một stream có REQUEST_N và CANCEL
+## 5. Lifecycle of a Stream with REQUEST_N and CANCEL
 
-Một request-stream thường trải qua các giai đoạn sau:
+A request-stream typically goes through the following stages:
 
-1. **Mở stream:** requester gửi REQUEST_STREAM cùng request payload và initialN.
-2. **Phát dữ liệu:** responder gửi PAYLOAD theo số credit hiện có.
-3. **Cấp thêm nhu cầu:** requester gửi REQUEST_N khi có khả năng nhận thêm.
-4. **Tiếp tục hoặc kết thúc:** responder tiếp tục phát, hoàn tất bình thường hoặc gửi lỗi.
-5. **Hủy:** requester gửi CANCEL nếu không còn cần tương tác.
+1. **Open stream:** requester sends REQUEST_STREAM with request payload and initialN.
+2. **Emit data:** responder sends PAYLOADs according to available credits.
+3. **Grant more demand:** requester sends REQUEST_N when able to receive more.
+4. **Continue or finish:** responder keeps emitting, completes normally, or sends an error.
+5. **Cancel:** requester sends CANCEL if the interaction is no longer needed.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Open: REQUEST_STREAM
-    Open --> Sending: nhận nhu cầu ban đầu
-    Sending --> Waiting: hết credit
+    Open --> Sending: receive initial demand
+    Sending --> Waiting: credits exhausted
     Waiting --> Sending: REQUEST_N
     Sending --> Completed: COMPLETE
     Sending --> Failed: ERROR
@@ -248,39 +248,39 @@ stateDiagram-v2
     Cancelled --> [*]
 ~~~
 
-Sơ đồ mô tả vòng đời khái quát. Một tương tác thực tế có thể kết thúc ngay sau khi mở do lỗi, hoặc hoàn tất trước khi cần REQUEST_N bổ sung.
+The diagram describes the general lifecycle. In practice, an interaction may end immediately after opening due to an error, or complete before additional REQUEST_N frames are needed.
 
-### Trạng thái nhu cầu của bên phát
+### Sender's Demand State
 
-Để hiểu flow control, hãy xem bên phát duy trì một lượng credit cho hướng gửi dữ liệu:
+To understand flow control, think of the sender as maintaining a credit count for its outbound direction:
 
-- Khi nhận initialN, bên phát có nhu cầu ban đầu để gửi.
-- Mỗi PAYLOAD được gửi đi tiêu thụ một credit.
-- Khi nhận REQUEST_N(N), bên phát cộng thêm N credit.
-- Khi credit bằng 0, bên phát phải chờ thêm nhu cầu.
-- Khi stream bị hủy hoặc kết thúc, bên phát dừng phát payload cho stream đó.
+- Upon receiving initialN, the sender has initial demand to send.
+- Each sent PAYLOAD consumes one credit.
+- Upon receiving REQUEST_N(N), the sender adds N credits.
+- When credit reaches 0, the sender must wait for more demand.
+- When the stream is canceled or ends, the sender stops emitting payloads for that stream.
 
-Credit là trạng thái của từng stream và từng hướng dữ liệu. Không nên dùng một bộ đếm toàn cục cho mọi stream trên kết nối.
+Credit is per-stream and per-direction state. Never use a single global counter across all streams on a connection.
 
-### Tương tác giữa flow control và cancellation
+### Interplay Between Flow Control and Cancellation
 
-REQUEST_N và CANCEL bổ sung cho nhau. REQUEST_N giúp một stream tiếp tục chạy theo nhịp consumer; CANCEL giúp kết thúc stream khi consumer không còn nhu cầu.
+REQUEST_N and CANCEL complement each other. REQUEST_N keeps a stream running at the consumer's pace; CANCEL terminates the stream when the consumer has no further interest.
 
-Nếu client chậm, nó có thể tạm thời không cấp thêm credit. Nếu client không còn quan tâm đến dữ liệu, nó hủy stream. Việc không cấp thêm credit chỉ làm bên phát chờ; nó không tự giải phóng mọi tài nguyên liên quan đến stream. Khi đã quyết định dừng hẳn, cần hủy subscription hoặc gửi CANCEL để vòng đời được kết thúc.
+If a client is slow, it can temporarily withhold extra credit. If the client no longer cares about the data, it cancels the stream. Simply withholding credit only pauses the sender; it does not automatically release all stream-associated resources. When deciding to stop permanently, cancel the subscription or send CANCEL so the lifecycle terminates.
 
-## 6. Ánh xạ REQUEST_N và CANCEL vào Reactor
+## 6. Mapping REQUEST_N and CANCEL to Reactor
 
-Trong ứng dụng Spring RSocket, lập trình viên thường thao tác với Mono, Flux và Subscription thay vì tự tạo frame REQUEST_N hoặc CANCEL. RSocket runtime chuyển các tín hiệu nhu cầu và hủy của Reactive Streams thành frame giao thức tương ứng.
+In Spring RSocket applications, developers normally work with Mono, Flux, and Subscription rather than manually constructing REQUEST_N or CANCEL frames. The RSocket runtime translates Reactive Streams demand and cancel signals into the corresponding protocol frames.
 
-### Consumer yêu cầu dữ liệu qua Subscription
+### Consumers Request Data via Subscription
 
-Trong Reactive Streams, subscriber gọi request(n) để thể hiện số phần tử muốn nhận. Khi dữ liệu được tiêu thụ và cần thêm, subscriber có thể yêu cầu thêm phần tử. Trên RSocket, nhu cầu này được chuyển thành initialN khi mở stream hoặc REQUEST_N trong quá trình tương tác.
+In Reactive Streams, a subscriber calls request(n) to express how many items it wants to receive. As data is consumed and more is needed, the subscriber can request additional items. Over RSocket, this demand translates into initialN on stream open or REQUEST_N during the interaction.
 
-Không cần tự gửi REQUEST_N trong controller Spring thông thường. Hãy để runtime quản lý demand thông qua publisher/subscriber và chọn toán tử phù hợp với nhịp tiêu thụ.
+You do not need to send REQUEST_N manually in ordinary Spring controllers. Let the runtime manage demand through publishers/subscribers and select operators suited to the consumption rate.
 
-### Hủy bằng Disposable
+### Canceling with Disposable
 
-Ví dụ client đăng ký nhận dữ liệu:
+Example of a client subscribing to receive data:
 
 ~~~java
 Flux<Reading> readings = requester
@@ -293,15 +293,15 @@ Disposable subscription = readings.subscribe(
     error -> showConnectionError(error)
 );
 
-// Khi người dùng rời dashboard:
+// When the user leaves the dashboard:
 subscription.dispose();
 ~~~
 
-Khi dispose subscription, Reactor gửi tín hiệu cancel upstream. Với một request-stream RSocket, runtime sử dụng tín hiệu này để hủy stream, thường bằng frame CANCEL. Publisher phía server nhận cancellation và cần dừng nguồn dữ liệu tương ứng.
+When the subscription is disposed, Reactor sends an upstream cancel signal. For an RSocket request-stream, the runtime uses this signal to cancel the stream, typically via a CANCEL frame. The server-side publisher receives the cancellation and must stop the underlying data source.
 
-### Hủy tự động bằng take
+### Automatic Cancellation with take
 
-Nếu client chỉ cần một số lượng hữu hạn response, toán tử take có thể tự hủy upstream sau khi nhận đủ phần tử:
+If the client only needs a finite number of responses, the take operator automatically cancels upstream once enough items are received:
 
 ~~~java
 Flux<Reading> firstTenReadings = requester
@@ -311,9 +311,9 @@ Flux<Reading> firstTenReadings = requester
     .take(10);
 ~~~
 
-Khi đã nhận đủ 10 phần tử, take hoàn tất luồng downstream và hủy subscription upstream. Với stream RSocket, tín hiệu hủy được runtime chuyển thành CANCEL. Cách này hữu ích cho truy vấn lấy một phần dữ liệu từ một stream dài.
+Once 10 items have arrived, take completes the downstream flow and cancels the upstream subscription. On an RSocket stream, the cancel signal is translated by the runtime into CANCEL. This is useful for querying a subset of items from a long stream.
 
-### Quan sát cancellation ở server
+### Observing Cancellation on the Server
 
 ~~~java
 @MessageMapping("sensor.readings")
@@ -330,13 +330,13 @@ Flux<Reading> readings(SensorQuery query) {
 }
 ~~~
 
-doOnCancel cho phép quan sát tín hiệu hủy; doFinally chạy khi publisher kết thúc bằng complete, error hoặc cancel. Nếu nguồn dữ liệu giữ socket, cursor, subscription tới message broker hoặc tài nguyên khác, service cần giải phóng chúng khi cancellation được truyền tới.
+doOnCancel lets you observe cancellation signals; doFinally runs when the publisher terminates by complete, error, or cancel. If the data source holds sockets, cursors, message broker subscriptions, or other resources, the service must release them when cancellation propagates.
 
-Không phải nguồn dữ liệu nào cũng dừng tức thì. Một lời gọi blocking có thể không phản ứng với cancellation; khi tích hợp nguồn blocking, cần thiết kế timeout, cơ chế interrupt hoặc API dừng riêng phù hợp.
+Not every data source stops instantaneously. A blocking call may not react to cancellation; when integrating blocking sources, design timeouts, interrupt mechanisms, or an appropriate explicit stop API.
 
-## 7. Áp dụng trong request-channel
+## 7. Applying This in Request-Channel
 
-Request-channel có hai hướng dữ liệu nên cần chú ý cả demand lẫn cancellation. Ví dụ client gửi command và nhận event:
+Request-channel has two data directions, so both demand and cancellation need attention. Example of a client sending commands and receiving events:
 
 ~~~java
 Flux<DeviceCommand> commands = commandSource();
@@ -347,14 +347,14 @@ Flux<DeviceEvent> events = requester
     .retrieveFlux(DeviceEvent.class);
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- Client phát command qua publisher commands.
-- Server có thể cấp demand để nhận thêm command từ client.
-- Client nhận event qua events và demand của client điều tiết số response server gửi.
-- Khi subscription events bị hủy, toàn bộ tương tác channel được hủy; client không tiếp tục gửi command cho stream đó.
+- The client emits commands through the commands publisher.
+- The server can grant demand to receive more commands from the client.
+- The client receives events via events, and client demand throttles how many responses the server sends.
+- When the events subscription is canceled, the entire channel interaction is canceled; the client stops sending commands for that stream.
 
-Phía server có thể xử lý tuần tự các command để bảo toàn thứ tự:
+On the server side, commands can be processed sequentially to preserve order:
 
 ~~~java
 @MessageMapping("device.control")
@@ -364,27 +364,27 @@ Flux<DeviceEvent> control(Flux<DeviceCommand> commands) {
 }
 ~~~
 
-Nếu command được xử lý đồng thời bằng flatMap, event có thể được phát theo thứ tự hoàn tất của các thao tác con. Chọn toán tử theo yêu cầu thứ tự của nghiệp vụ.
+If commands were processed concurrently with flatMap, events could be emitted in the completion order of inner operations. Choose the operator based on business ordering requirements.
 
-Với channel, đừng nhầm việc một phía hoàn tất gửi dữ liệu với việc toàn bộ tương tác đã kết thúc. Nếu client gửi hết command và hoàn tất publisher đầu vào, server vẫn có thể gửi các event còn lại. Khi client hủy subscription nhận event, tương tác channel mới bị hủy toàn bộ.
+With channels, do not confuse one side finishing its data emission with the whole interaction ending. If the client sends all commands and completes its input publisher, the server can still emit remaining events. Only when the client cancels the event-receiving subscription is the entire channel interaction canceled.
 
-## 8. Những lỗi thiết kế thường gặp
+## 8. Common Design Mistakes
 
-| Cách làm | Hệ quả | Cách xử lý |
+| Practice | Consequence | Fix |
 |---|---|---|
-| Xem REQUEST_N là tổng số payload được phép gửi | Bên phát tính sai credit còn lại | Coi mỗi REQUEST_N là nhu cầu bổ sung |
-| Gửi payload khi đã hết credit | Vi phạm flow control của stream | Chờ peer cấp thêm demand |
-| Dùng chung credit cho mọi stream | Một stream ảnh hưởng sai đến stream khác | Theo dõi demand theo stream và hướng |
-| Nghĩ REQUEST_N giới hạn byte | Payload lớn vẫn có thể gây áp lực bộ nhớ | Giới hạn kích thước payload riêng |
-| Không hủy stream khi client rời màn hình | Server tiếp tục tạo dữ liệu và giữ tài nguyên | Propagate cancellation hoặc dispose subscription |
-| Coi CANCEL là rollback | Tác dụng phụ đã thực hiện vẫn có thể tồn tại | Thiết kế command idempotent và cơ chế bù trừ nếu nghiệp vụ cần |
-| Coi COMPLETE và CANCEL giống nhau | Mất ngữ nghĩa hoàn tất bình thường và hủy | Dùng COMPLETE để kết thúc hướng gửi bình thường, CANCEL để hủy tương tác |
-| Dùng CANCEL cho fire-and-forget | Không thể thu hồi công việc đã gửi | Dùng mô hình có vòng đời và khả năng điều khiển phù hợp |
-| Giả định request-channel chỉ có một chiều demand | Một hướng có thể gửi quá nhanh | Quản lý demand độc lập ở cả hai hướng |
-| Chỉ hủy ở client mà không giải phóng nguồn server | Tài nguyên upstream có thể còn hoạt động | Quan sát doOnCancel/doFinally và đóng tài nguyên đúng cách |
+| Treating REQUEST_N as total payloads allowed | Sender miscalculates remaining credits | Treat each REQUEST_N as additive demand |
+| Sending payloads after credits run out | Violates stream flow control | Wait for the peer to grant more demand |
+| Sharing credit across all streams | One stream wrongly affects other streams | Track demand per stream and per direction |
+| Thinking REQUEST_N bounds bytes | Large payloads can still cause memory pressure | Bound payload sizes separately |
+| Not canceling streams when clients leave screens | Server keeps generating data and holding resources | Propagate cancellation or dispose subscriptions |
+| Treating CANCEL as rollback | Already-executed side effects may still exist | Design idempotent commands and compensating mechanisms if business logic requires |
+| Treating COMPLETE and CANCEL as identical | Loses distinction between normal completion and cancellation | Use COMPLETE to end a sending direction normally, CANCEL to abort the interaction |
+| Using CANCEL for fire-and-forget | Cannot revoke already-dispatched work | Use a model with appropriate lifecycle and control capabilities |
+| Assuming request-channel has one-way demand | One direction can send too fast | Manage demand independently in both directions |
+| Canceling only on the client without freeing server sources | Upstream resources may stay active | Observe doOnCancel/doFinally and close resources properly |
 
-## Kết luận
+## Conclusion
 
-REQUEST_N và CANCEL là hai frame điều khiển quan trọng của RSocket. REQUEST_N cấp thêm nhu cầu nhận payload theo từng stream; mỗi payload được gửi sẽ tiêu thụ một credit. CANCEL cho phép requester kết thúc tương tác khi không còn cần dữ liệu, đồng thời yêu cầu peer dừng công việc liên quan.
+REQUEST_N and CANCEL are two vital control frames in RSocket. REQUEST_N grants additional demand to receive payloads per stream; each sent payload consumes one credit. CANCEL lets the requester end an interaction when data is no longer needed, instructing the peer to stop related work.
 
-Trong request-stream, requester điều tiết response bằng initialN và REQUEST_N. Trong request-channel, mỗi hướng có demand riêng vì cả client và server đều có thể phát payload. Khi dùng Reactor và Spring, các tín hiệu request(n) và cancel thường được runtime ánh xạ thành frame giao thức. Thiết kế đúng vòng đời publisher, backpressure và cancellation sẽ giúp ứng dụng realtime sử dụng tài nguyên hợp lý và phản ứng tốt khi client thay đổi nhu cầu.
+In request-stream, the requester regulates responses using initialN and REQUEST_N. In request-channel, each direction has separate demand because both client and server can emit payloads. When using Reactor and Spring, request(n) and cancel signals are typically mapped by the runtime into protocol frames. Properly designing publisher lifecycles, backpressure, and cancellation helps realtime applications use resources responsibly and respond cleanly when client demand changes.

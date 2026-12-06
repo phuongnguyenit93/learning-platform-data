@@ -1,17 +1,17 @@
-# Fan-out, tổng hợp kết quả và kiểm soát thiếu phản hồi
+# Fan-Out, Result Aggregation, and Handling Missing Responses
 
-> **Chương:** Mẫu tích hợp  
-> **Phạm vi:** Apache ActiveMQ Classic hoặc ActiveMQ Artemis, Java JMS và một nơi lưu trạng thái tổng hợp bền vững. Trọng tâm là mẫu **Scatter–Gather**: phát một yêu cầu tới nhiều tác vụ độc lập, ghép phản hồi, chốt kết quả khi đủ hoặc hết hạn. Ví dụ dùng ba worker `pricing`, `inventory`, `risk` và PostgreSQL cho trạng thái coordinator.
+> **Chapter:** Integration Patterns  
+> **Scope:** Apache ActiveMQ Classic or ActiveMQ Artemis, Java JMS, and persistent aggregation state storage. Focuses on the **Scatter–Gather** pattern: fanning out one request to multiple independent tasks, correlating replies, and finalizing results when all arrive or the deadline expires. Examples use three workers (`pricing`, `inventory`, `risk`) and PostgreSQL for coordinator state.
 
-## 1. Bài toán: một yêu cầu cần ba kết quả, nhưng không thể chờ mãi
+## 1. The problem: one request needs three results, but cannot wait forever
 
-API `CheckoutQuote` cần đồng thời:
+The `CheckoutQuote` API concurrently needs:
 
-- `pricing` tính giá cuối cùng;
-- `inventory` xác nhận tồn kho;
-- `risk` đánh giá rủi ro giao dịch.
+- `pricing` to calculate the final price;
+- `inventory` to confirm stock availability;
+- `risk` to evaluate transaction risk.
 
-Mỗi service có thể xử lý với thời gian khác nhau, bị restart hoặc phản hồi hai lần. API đặt deadline 2 giây. Nếu đến hạn chỉ nhận được hai phản hồi, hệ thống cần trả kết quả **thiếu dữ liệu có chủ đích**, thay vì chặn vô hạn hoặc tự coi nhánh chưa trả lời là thành công.
+Each service can take a different amount of time, restart, or reply twice. The API sets a 2-second deadline. If only two replies arrive by the deadline, the system must return an **explicitly partial** result rather than blocking forever or assuming the missing branch succeeded.
 
 ```mermaid
 flowchart LR
@@ -26,28 +26,28 @@ flowchart LR
     A --> RES["Final result / event<br/>COMPLETE or TIMED_OUT"]
 ```
 
-Đây là **fan-out → gather**, không phải “gửi cùng một message vào queue có ba consumer”:
+This is **fan-out → gather**, not "sending one message to a queue with three consumers":
 
-- **Queue có ba consumer cạnh tranh:** mỗi message thông thường đến **một** consumer; đây là phân chia công việc, **không** bảo đảm cả ba nghiệp vụ cùng nhận.
-- **Ba queue theo nhiệm vụ:** coordinator gửi ba message vật lý tới ba destination; mỗi đội worker xử lý đúng chức năng.
-- **Topic có ba subscription riêng:** cũng có thể fan-out một message tới ba subscription, nhưng phải cấu hình subscription bền vững nếu các service cần nhận khi offline. Mỗi subscription có backlog riêng.
+- **One queue with three competing consumers:** each message normally goes to **one** consumer; that distributes work, and does **not** ensure all three services receive it.
+- **Three task-specific queues:** the coordinator sends three physical messages to three destinations; each worker team handles its own function.
+- **Topic with three separate subscriptions:** can also fan out one message to three subscriptions, but requires durable subscriptions if services must receive while offline. Each subscription keeps its own backlog.
 
-Trong ví dụ, **ba queue riêng** giúp diễn đạt chính xác tập phản hồi được kỳ vọng và tách quyền truy cập theo nhiệm vụ.
+In the example, **three separate queues** explicitly express the expected responder set and isolate permissions per task.
 
-### 1.1. Điều phối phải trả lời được bốn câu hỏi
+### 1.1. Coordination must answer four questions
 
-1. **Đợi ai?** Tập responder cố định của request: `{pricing, inventory, risk}`.
-2. **Ghép về đâu?** `requestId` ổn định và `JMSCorrelationID` trên request/reply.
-3. **Khi nào chốt?** Đủ tất cả phản hồi hợp lệ **hoặc** chạm deadline.
-4. **Thiếu thì sao?** Trả `missingResponders` rõ ràng và outcome `TIMED_OUT`; không đoán giá trị của nhánh thiếu.
+1. **Wait for whom?** The request's fixed responder set: `{pricing, inventory, risk}`.
+2. **Correlate where?** Stable `requestId` and `JMSCorrelationID` on requests and replies.
+3. **When to finalize?** All valid replies received **or** deadline reached.
+4. **What if something is missing?** Return explicit `missingResponders` and outcome `TIMED_OUT`; never fabricate a value for the missing branch.
 
-Một message trả về lỗi nghiệp vụ vẫn là **một phản hồi**. Đừng đánh đồng “đã trả lời” với “thành công”.
+A message returning a business error is still **a reply**. Do not equate "replied" with "succeeded".
 
-## 2. Hợp đồng message: identity, correlation, responder và deadline
+## 2. Message contract: identity, correlation, responder, and deadline
 
-### 2.1. Contract request
+### 2.1. Request contract
 
-Mỗi lệnh tới một worker có các trường ví dụ:
+Each command sent to a worker has example fields:
 
 ```json
 {
@@ -59,22 +59,22 @@ Mỗi lệnh tới một worker có các trường ví dụ:
 }
 ```
 
-Các JMS header/property nên đi kèm:
+Recommended JMS headers/properties:
 
-| Trường | Ví dụ | Tác dụng |
+| Field | Example | Purpose |
 |---|---|---|
-| `JMSCorrelationID` | `11111111-1111-1111-1111-111111111111` | Nối các request/reply cùng một đợt fan-out |
-| `JMSReplyTo` | Queue `fanout.replies` | Destination cho worker gửi phản hồi |
-| Property `responderId` | `pricing` | Xác định nhánh được yêu cầu; thuộc hợp đồng ứng dụng |
-| Property `schemaVersion` | `1` | Kiểm tra version contract |
-| Property `deadlineEpochMs` | Epoch milliseconds | Gợi ý để worker bỏ qua việc quá hạn; **DB deadline là nguồn quyết định chốt** |
-| Body | JSON như trên | Dữ liệu nghiệp vụ cần xử lý |
+| `JMSCorrelationID` | `11111111-1111-1111-1111-111111111111` | Links requests/replies of the same fan-out batch |
+| `JMSReplyTo` | Queue `fanout.replies` | Destination where workers send replies |
+| Property `responderId` | `pricing` | Identifies the target branch; part of application contract |
+| Property `schemaVersion` | `1` | Contract version check |
+| Property `deadlineEpochMs` | Epoch milliseconds | Hint for workers to skip overdue work; **DB deadline is the final authority** |
+| Body | JSON as above | Business data to process |
 
-`JMSCorrelationID` và `JMSReplyTo` là **JMS headers**. `responderId`/`schemaVersion` là **application properties**, không phải JMS headers chuẩn. `JMSMessageID` do provider cấp khi gửi, **không** nên dùng làm business `requestId`: producer retry có thể tạo message vật lý mới với ID khác.
+`JMSCorrelationID` and `JMSReplyTo` are **JMS headers**. `responderId`/`schemaVersion` are **application properties**, not standard JMS headers. `JMSMessageID` is assigned by the provider on send and should **not** be used as the business `requestId`: producer retries can create new physical messages with different IDs.
 
-`deadlineEpochMs` phải được diễn giải theo contract (UTC epoch milliseconds). Worker có thể kiểm tra deadline để tiết kiệm tài nguyên, nhưng không được dùng đồng hồ máy worker làm trọng tài duy nhất cho việc chốt kết quả.
+`deadlineEpochMs` must be interpreted per contract (UTC epoch milliseconds). Workers may inspect the deadline to save resources, but must not treat worker-machine clocks as the sole arbiter for finalization.
 
-### 2.2. Contract reply
+### 2.2. Reply contract
 
 ```json
 {
@@ -89,25 +89,25 @@ Các JMS header/property nên đi kèm:
 }
 ```
 
-Reply cần giữ **cùng `JMSCorrelationID`** với request; property `responderId` phải cho biết worker nào trả lời. Có thể có `replyEventId` ổn định qua retry, nhưng khóa logic của **một slot phản hồi** trong bài này là:
+Replies must preserve the **same `JMSCorrelationID`** as the request; the `responderId` property must identify which worker replied. A `replyEventId` stable across retries can be included, but the logical key of **one reply slot** in this lesson is:
 
 ```text
 (requestId, responderId)
 ```
 
-Vì yêu cầu chỉ cần **một kết quả cuối cho mỗi nhánh**, khóa trên ngăn một worker làm tăng bộ đếm hoàn tất hai lần. Nếu nghiệp vụ muốn nhiều phiên bản phản hồi của cùng worker, phải định nghĩa rõ `attempt/version` và luật chọn bản thắng; không vô tình ghi đè bản đầu.
+Because the request needs only **one final result per branch**, that key prevents a single worker from incrementing the completion counter twice. If the business requires multiple reply revisions from the same worker, explicitly define `attempt/version` and a winning-version rule; never overwrite the first copy accidentally.
 
-**Không tự tin tưởng mọi responderId do message khai báo.** Aggregator phải đối chiếu với tập nhánh đã đăng ký và quyền publish của client; người gửi bất kỳ không được tự thêm một phản hồi “risk=SUCCESS”.
+**Do not blindly trust any `responderId` declared in a message.** The aggregator must verify it against the registered expected set and client publish permissions; an arbitrary sender must not be allowed to inject a fake `"risk=SUCCESS"` reply.
 
-### 2.3. Vì sao reply queue bền vững thường tốt hơn temporary queue?
+### 2.3. Why a durable reply queue is usually better than a temporary queue
 
-`JMSReplyTo` có thể trỏ tới `TemporaryQueue` cho RPC ngắn, nhưng temporary destination có vòng đời gắn với connection sở hữu. Nếu coordinator chết/restart, temporary queue có thể biến mất, khiến kết quả trả chậm không còn đích hợp lệ.
+`JMSReplyTo` can point to a `TemporaryQueue` for short RPCs, but a temporary destination's lifecycle is tied to its owning connection. If the coordinator dies/restarts, the temporary queue can vanish, leaving slower replies with no valid destination.
 
-Với aggregate chờ vài giây/phút và cần sống qua restart, ưu tiên một **reply queue thường được provision rõ ràng**, ví dụ `fanout.replies`. Nhiều aggregator instance có thể cạnh tranh consume queue đó, nhưng dùng **cùng PostgreSQL** để đồng bộ state. Reply queue phải có ACL, TTL/retention và dung lượng phù hợp.
+For aggregations waiting seconds or minutes that must survive restarts, prefer an **explicitly provisioned standard reply queue**, such as `fanout.replies`. Multiple aggregator instances can compete on that queue while sharing **the same PostgreSQL database** for state synchronization. The reply queue needs proper ACLs, TTL/retention, and capacity.
 
-## 3. State machine: hoàn tất, kết quả lỗi và thiếu phản hồi
+## 3. State machine: completion, error results, and missing responses
 
-Ta chọn **ALL-RESPONSES** cho bài thực hành: chốt sớm chỉ khi đã nhận phản hồi từ mọi nhánh; nếu quá hạn thì chốt với những gì đã có.
+We choose **ALL-RESPONSES** for the hands-on exercise: finalize early only when every branch has replied; if the deadline elapses, finalize with what has arrived.
 
 ```mermaid
 stateDiagram-v2
@@ -119,15 +119,15 @@ stateDiagram-v2
     FINALIZED --> [*]
 ```
 
-`state=FINALIZED` là **trạng thái kết thúc không đổi**. Tính chất kết quả lưu riêng:
+`state=FINALIZED` is an **immutable terminal state**. Outcome nature is stored separately:
 
-| `outcome` | Điều kiện | Ý nghĩa |
+| `outcome` | Condition | Meaning |
 |---|---|---|
-| `ALL_SUCCEEDED` | Đủ phản hồi, tất cả `SUCCESS` | Tất cả nhánh đã hoàn thành thành công |
-| `COMPLETED_WITH_ERRORS` | Đủ phản hồi nhưng có một hoặc nhiều `ERROR` | Không thiếu phản hồi, nhưng nghiệp vụ thất bại một phần |
-| `TIMED_OUT` | Đến deadline khi vẫn thiếu ít nhất một phản hồi | Chốt kết quả một phần; công khai danh sách thiếu |
+| `ALL_SUCCEEDED` | All replied, all `SUCCESS` | Every branch completed successfully |
+| `COMPLETED_WITH_ERRORS` | All replied, one or more `ERROR` | No missing responses, but partial business failure |
+| `TIMED_OUT` | Deadline reached while at least one reply still missing | Finalized partial result; explicitly lists missing responders |
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -142,35 +142,35 @@ Ví dụ:
 }
 ```
 
-**Không dùng số phản hồi thô để quyết định xong.** Nếu pricing gửi ba reply do mạng retry, ba message không thể thay thế phản hồi của inventory và risk.
+**Never use raw reply count to decide completion.** If pricing sends three replies due to network retries, three messages cannot substitute for inventory and risk responses.
 
-### 3.1. Định nghĩa deadline phải có nguồn thời gian và điểm quyết định
+### 3.1. Deadline definition requires a time source and decision point
 
-Ví dụ `deadlineAt = createdAt + 2 seconds` được ghi vào PostgreSQL dạng `TIMESTAMPTZ`. Trong thiết kế này, một reply chỉ được **nhận vào tập kết quả** nếu aggregator lấy được khóa transaction của request và kiểm tra **đồng hồ database** thấy chưa đến hạn. Đây là **deadline theo thời điểm xử lý tại aggregator**, không phải theo thời gian worker khẳng định đã gửi.
+For example, `deadlineAt = createdAt + 2 seconds` is stored in PostgreSQL as `TIMESTAMPTZ`. In this design, a reply is **accepted into the result set** only if the aggregator acquires the request's transaction lock and checks the **database clock** showing the deadline has not passed. This is a **deadline measured at aggregator processing time**, not when the worker claims to have sent it.
 
-Hệ quả: reply có thể được gửi trước deadline nhưng do backlog/network, đến DB sau deadline và bị coi là **late**. Đó là chính sách nhất quán; nếu SLA muốn đánh giá theo thời điểm broker nhận, cần thiết kế bằng chứng timestamp đáng tin cậy, không lấy timestamp tự khai của worker làm mặc định.
+Consequence: a reply might be sent before the deadline yet reach the DB after the deadline due to backlog/network and be treated as **late**. That is a consistent policy; if an SLA must be judged by broker-receipt time, design trustworthy timestamp evidence rather than trusting worker-reported timestamps by default.
 
-### 3.2. Chính sách khác ALL-RESPONSES
+### 3.2. Policies other than ALL-RESPONSES
 
-| Chính sách | Khi nào chốt sớm? | Điểm cần lưu ý |
+| Policy | When to finalize early? | Things to watch |
 |---|---|---|
-| **All** | Nhận đủ tất cả nhánh | Dễ lý giải; nhánh chậm ảnh hưởng latency |
-| **Quorum** | Đủ `k` phản hồi **hợp lệ theo tiêu chí** | Phải nói rõ `k` success hay `k` phản hồi bất kể lỗi |
-| **First-success** | Phản hồi thành công đầu tiên | Không đồng nghĩa chờ toàn bộ để tổng hợp |
-| **Best-effort until deadline** | Chỉ chốt khi đến deadline | Luôn tận dụng khoảng thời gian cho phản hồi đến sau |
+| **All** | All branches received | Easy to reason about; slowest branch dictates latency |
+| **Quorum** | `k` replies **valid per criteria** | Must specify whether `k` means `k` successes or `k` replies regardless of error |
+| **First-success** | First successful reply | Does not mean waiting for all branches to aggregate |
+| **Best-effort until deadline** | Finalize only at deadline | Always uses the full window for late-arriving replies |
 
-Với giá bán/tồn kho/risk, **quorum 2/3 không nhất thiết an toàn**: thiếu risk có thể không cho phép checkout. Chọn chính sách theo quy tắc nghiệp vụ, không chỉ theo mong muốn giảm latency.
+For pricing/inventory/risk, **a 2/3 quorum is not necessarily safe**: missing risk may disallow checkout. Choose the policy from business rules, not merely to reduce latency.
 
-## 4. Lưu state bền vững trong PostgreSQL
+## 4. Persisting state reliably in PostgreSQL
 
-Không nên giữ tổng hợp chỉ trong một `ConcurrentHashMap<UUID, List<Reply>>`:
+Do not hold aggregation state only in an in-memory `ConcurrentHashMap<UUID, List<Reply>>`:
 
-- Process restart làm mất danh sách expected và reply đã nhận.
-- Nhiều aggregator instance không chia sẻ state.
-- Không có lock đủ mạnh để giải quyết cuộc đua **reply cuối vs timeout**.
-- Không có bản ghi cuối cùng đáng tin cậy cho API polling/redrive.
+- Process restarts lose expected responders and received replies.
+- Multiple aggregator instances do not share state.
+- There is no strong lock to resolve the **last reply vs. timeout** race.
+- There is no reliable final record for API polling/redrive.
 
-Đề xuất schema tối giản:
+Minimal schema proposal:
 
 ```sql
 CREATE TABLE fanout_jobs (
@@ -228,11 +228,11 @@ CREATE INDEX idx_integration_outbox_unpublished
     WHERE published_at IS NULL;
 ```
 
-### 4.1. Tại sao có hai bảng `expected` và `replies`?
+### 4.1. Why have both `expected` and `replies` tables?
 
-- `fanout_expected` là **bản hợp đồng đã chốt**: aggregator biết đang đợi những responder nào.
-- `fanout_replies` chỉ có một hàng cho mỗi `(requestId, responderId)`.
-- Danh sách thiếu được tính bằng **hiệu hai tập**, không từ “3 trừ tổng message đã receive”.
+- `fanout_expected` is the **locked-in contract**: the aggregator knows which responders it is waiting for.
+- `fanout_replies` holds at most one row per `(requestId, responderId)`.
+- Missing responders are computed by **set difference**, not `"3 minus total messages received"`.
 
 ```sql
 SELECT e.responder_id
@@ -245,39 +245,39 @@ WHERE e.request_id = ?
 ORDER BY e.responder_id;
 ```
 
-Ràng buộc khóa ngoại bảo vệ khỏi việc lưu một responder không có trong expected set. Tuy nhiên, ứng dụng vẫn nên kiểm tra đầu vào sớm để đưa phản hồi không hợp lệ vào quarantine thay vì retry vô hạn.
+The foreign-key constraint prevents saving a responder outside the expected set. Still, the application should validate input early to route invalid replies to quarantine instead of retrying endlessly.
 
-### 4.2. Vì sao reply_event_id và unique key là hai vấn đề khác?
+### 4.2. Why `reply_event_id` and the unique key solve different problems
 
-`reply_event_id` hữu ích để truy vết **bản reply vật lý/logic** và producer retry. Nhưng business slot duy nhất là responder của request. Do đó `PRIMARY KEY(request_id, responder_id)` mới là bộ phân xử **một nhánh chỉ được tính một lần**.
+`reply_event_id` is useful for tracing **physical/logical reply messages** and producer retries. However, the unique business slot is one responder per request. Thus `PRIMARY KEY(request_id, responder_id)` is what enforces **one branch counted at most once**.
 
-Nếu hai reply có cùng slot nhưng payload khác, không được lặng lẽ dùng `ON CONFLICT DO NOTHING` rồi coi như là duplicate an toàn. Phải so sánh `result_status` và `payload_json` đã chuẩn hóa, ghi nhận vi phạm contract và có chính sách xử lý. `JSONB` hỗ trợ so sánh ý nghĩa JSON object ở mức PostgreSQL, nhưng không thay việc chuẩn hóa schema nghiệp vụ.
+If two replies share the same slot with different payloads, never silently use `ON CONFLICT DO NOTHING` and assume a harmless duplicate. Compare `result_status` and normalized `payload_json`, record a contract violation, and apply a handling policy. `JSONB` compares JSON objects semantically at the PostgreSQL level, though it does not replace business schema normalization.
 
-## 5. Khởi tạo aggregate và fan-out: không để “job tồn tại nhưng request không gửi”
+## 5. Initializing the aggregate and fan-out: avoid "job exists but requests never sent"
 
-Một bài toán đặc biệt nguy hiểm là coordinator ghi DB thành công nhưng crash **trước khi gửi đủ ba JMS request**.
+A particularly dangerous bug occurs when the coordinator commits the DB record and then crashes **before sending all three JMS requests**.
 
-**Cách chưa an toàn:**
+**Unsafe approach:**
 
 ```text
 INSERT fanout_jobs(requestId)
 COMMIT DB
 send pricing request -> OK
 send inventory request -> crash
-send risk request -> chưa chạy
+send risk request -> never ran
 ```
 
-Job sẽ đợi hai nhánh **chưa từng được phát yêu cầu**, cuối cùng chỉ có timeout. Hệ thống có thể retry riêng nhưng khó biết request nào đã được gửi.
+The job will wait for two branches that **were never asked**, eventually timing out. The system could retry separately, yet it is hard to know which requests were already sent.
 
-### 5.1. Outbox cho các tác vụ fan-out
+### 5.1. Outbox for fan-out tasks
 
-Trong **một DB transaction**, ghi:
+Within **one DB transaction**, insert:
 
-1. `fanout_jobs` với deadline.
-2. Ba hàng `fanout_expected` cho pricing, inventory, risk.
-3. Ba hàng `integration_outbox`, mỗi hàng chứa destination và JSON request của một nhánh.
+1. `fanout_jobs` with the deadline.
+2. Three `fanout_expected` rows for pricing, inventory, risk.
+3. Three `integration_outbox` rows, each holding a destination and one branch's JSON request.
 
-Ví dụ khung SQL:
+Example SQL structure:
 
 ```sql
 BEGIN;
@@ -290,7 +290,7 @@ VALUES (?, 'pricing'),
        (?, 'inventory'),
        (?, 'risk');
 
--- 3 bản ghi outbox; payload là JSON request đã chuẩn hóa.
+-- 3 outbox records; payload is normalized JSON request.
 INSERT INTO integration_outbox
     (dedupe_key, destination, event_type, payload_json)
 VALUES
@@ -301,7 +301,7 @@ VALUES
 COMMIT;
 ```
 
-Ở đây các dấu `?` là JDBC parameters; ba `dedupe_key` phải khác nhau, ví dụ:
+Here `?` are JDBC parameters; the three `dedupe_key` values must be distinct, for example:
 
 ```text
 fanout:11111111-1111-1111-1111-111111111111:dispatch:pricing
@@ -309,21 +309,21 @@ fanout:11111111-1111-1111-1111-111111111111:dispatch:inventory
 fanout:11111111-1111-1111-1111-111111111111:dispatch:risk
 ```
 
-**Lưu ý về deadline ngắn:** với SLO chỉ 2 giây, thời gian chờ outbox relay cũng tiêu tốn deadline. Nếu cần phân biệt thời gian nhận request và thời gian thật sự dispatch, lưu thêm `dispatchAt`/hạn riêng từng nhánh và chọn policy rõ ràng.
+**Note on short deadlines:** with a 2-second SLO, outbox relay latency consumes part of the deadline. If you need to separate request acceptance time from actual dispatch time, store `dispatchAt`/per-branch deadlines and define an explicit policy.
 
-Một outbox publisher nền sẽ gửi message persistent tới destination tương ứng, sau khi broker chấp nhận mới đánh dấu `published_at`. Nếu crash sau JMS send nhưng trước khi cập nhật outbox, message có thể được phát **lặp**. Đây là mô hình **at-least-once publication**, yêu cầu worker và aggregator có idempotency.
+A background outbox publisher sends persistent messages to each destination and marks `published_at` after broker acceptance. If a crash occurs after JMS send but before updating the outbox, messages may be published **more than once**. This is **at-least-once publication**, requiring idempotency in workers and the aggregator.
 
-Không cần giả vờ rằng transaction PostgreSQL của outbox và JMS commit là một XA transaction.
+Do not pretend that the outbox PostgreSQL transaction and the JMS commit form an XA transaction.
 
-### 5.2. Cách đơn giản hơn cho demo cùng một broker
+### 5.2. Simpler approach for a single-broker demo
 
-Nếu không cần database outbox trong bài thử nghiệm, có thể gửi ba message trong **một JMS transacted Session**: hoặc commit cả ba, hoặc rollback nhóm send trong JMS. Cách này **không** làm atomic với việc tạo `fanout_jobs` trong PostgreSQL; chỉ dùng để học/đo JMS fan-out trước khi triển khai outbox đầy đủ.
+If you do not need a database outbox in an exploratory test, you can send all three messages in **one JMS transacted Session**: either all three commit, or the JMS send batch rolls back. This approach is **not** atomic with creating `fanout_jobs` in PostgreSQL; use it only to learn/measure JMS fan-out before implementing the full outbox.
 
-## 6. Java JMS: gửi một đợt fan-out ba queue
+## 6. Java JMS: sending a three-queue fan-out batch
 
-Ví dụ API `jakarta.jms`, phù hợp Spring Boot 3.x với Artemis Jakarta client. Nếu dùng ActiveMQ Classic, cần đúng Jakarta-compatible client và OpenWire transport tương ứng; không trộn `javax.jms` và `jakarta.jms`.
+The `jakarta.jms` API example suits Spring Boot 3.x with the Artemis Jakarta client. If using ActiveMQ Classic, use a Jakarta-compatible client and matching OpenWire transport; do not mix `javax.jms` and `jakarta.jms`.
 
-### 6.1. Đoạn Java gửi ba yêu cầu qua một transacted Session
+### 6.1. Java snippet sending three requests in one transacted Session
 
 ```java
 import jakarta.jms.Connection;
@@ -391,10 +391,10 @@ public final class FanoutPublisher {
                                 request,
                                 DeliveryMode.PERSISTENT,
                                 4,
-                                0L); // Không dùng TTL làm deadline tổng hợp.
+                                0L); // Do not use TTL as aggregation deadline.
                     }
 
-                    session.commit(); // Cùng JMS transaction.
+                    session.commit(); // Same JMS transaction.
                 } catch (JMSException | RuntimeException error) {
                     try {
                         session.rollback();
@@ -415,15 +415,15 @@ public final class FanoutPublisher {
 }
 ```
 
-**Giới hạn code:** đây là **producer helper có thể tích hợp trong app**, chưa bao gồm khởi tạo job DB hoặc relay outbox. `Map.of` không cam kết thứ tự iteration; không cần thứ tự vì **ba tác vụ độc lập**, và coordinator ghép kết quả bằng `responderId` chứ không bằng thứ tự request gửi.
+**Code limitations:** this is an **in-app producer helper**, excluding DB job creation or outbox relaying. `Map.of` does not guarantee iteration order; order is unnecessary because the **three tasks are independent**, and the coordinator correlates results by `responderId` rather than send order.
 
-`timeToLive=0` nghĩa là không đặt JMS expiration tự động cho request; thời hạn nghiệp vụ được quản lý bằng `deadlineAt` trong DB. Có thể chọn TTL phù hợp để giảm công việc quá hạn, nhưng nếu message hết hạn trước khi worker xử lý, aggregator vẫn phải **chốt thiếu** chính xác.
+`timeToLive=0` means no automatic JMS expiration is set on requests; the business deadline is managed by `deadlineAt` in the DB. You can set an appropriate TTL to shed overdue work, yet if a message expires before a worker processes it, the aggregator must still **finalize with missing responders** accurately.
 
-Các tên queue phải được provision và cấp quyền tương ứng trong production. Với Artemis, kiểm tra queue ANYCAST/binding và security roles; với Classic, kiểm tra authorization và destination policy.
+All queue names must be provisioned and authorized in production. On Artemis, verify ANYCAST queues/bindings and security roles; on Classic, verify authorization and destination policies.
 
-### 6.2. Gửi một message topic thay vì ba queue: khi nào hợp lý?
+### 6.2. Sending one topic message instead of three queues: when does it make sense?
 
-Nếu nhiều service đều cần **cùng một body sự kiện**, một topic `checkout.quote.requested` có thể fan-out tới ba **subscription riêng biệt**:
+If multiple services all need **the exact same event body**, a topic `checkout.quote.requested` can fan out to three **distinct subscriptions**:
 
 ```text
 Topic checkout.quote.requested
@@ -432,18 +432,18 @@ Topic checkout.quote.requested
   └─ risk-subscription      -> Risk
 ```
 
-Điểm khác:
+Key differences:
 
-- Topic non-durable không bảo đảm backlog cho subscriber offline.
-- Durable subscriptions cần danh tính ổn định và cấu hình tương ứng với client/broker, không thể coi như ba consumer cạnh tranh trên **một** durable subscription.
-- Với Artemis MULTICAST, mỗi subscription tương ứng một queue/binding; với Classic, dùng semantics JMS Topic/durable subscription.
-- Coordinator vẫn phải biết **tập expected responders**; chỉ gửi vào topic **không** cho biết chính xác ai đã subscribe tại thời điểm đó.
+- Non-durable topics do not retain backlogs for offline subscribers.
+- Durable subscriptions need stable identities and client/broker configuration; they cannot be treated as three competing consumers on **one** unshared durable subscription.
+- With Artemis MULTICAST, each subscription maps to a queue/binding; with Classic, standard JMS Topic/durable subscription semantics apply.
+- The coordinator still needs to know the **expected responder set**; simply sending to a topic does **not** tell you who was subscribed at that moment.
 
-Khi ba service có body lệnh/ACL/schema khác nhau, **ba queue tường minh** thường đơn giản hơn.
+When the three services have different command bodies, ACLs, or schemas, **three explicit queues** are usually simpler.
 
-## 7. Worker trả lời đúng correlation và destination
+## 7. Worker replying with the right correlation and destination
 
-Worker nhận từ queue riêng, tính toán rồi gửi reply tới `JMSReplyTo`. Nếu cả receive và reply send ở **cùng một broker và cùng JMS transacted Session**, có thể commit hai thao tác JMS cùng lúc.
+A worker receives from its own queue, computes a result, and sends a reply to `JMSReplyTo`. If both receive and reply send occur on **the same broker and the same JMS transacted Session**, both JMS operations can commit together.
 
 ```java
 import jakarta.jms.*;
@@ -484,7 +484,7 @@ public final class PricingWorkerOnce {
                         }
 
                         // Production: parse/validate request body,
-                        // tính pricing thật và kiểm tra replyTo ACL.
+                        // compute real pricing, and verify replyTo ACL.
                         TextMessage reply = session.createTextMessage(
                             "{\"resultStatus\":\"SUCCESS\","
                             + "\"totalMinor\":129900,"
@@ -528,53 +528,53 @@ public final class PricingWorkerOnce {
 }
 ```
 
-Các worker `inventory` và `risk` có cấu trúc tương tự nhưng destination/responderId và payload khác nhau.
+The `inventory` and `risk` workers follow the same structure with different destinations, `responderId` values, and payloads.
 
-**Những giới hạn phải hiểu:**
+**Limitations you must understand:**
 
-1. `replyEventId` trong ví dụ được tạo **ổn định** từ `requestId + responderId`; không sinh ID ngẫu nhiên mới mỗi lần cùng request được giao lại.
-2. Đây là transaction **JMS local**: không bao trùm database/HTTP mà pricing worker có thể gọi. Nếu worker đã trừ hàng trong DB rồi crash trước JMS commit, cần idempotency ở nghiệp vụ worker.
-3. `JMSReplyTo` nên được kiểm tra/allowlist theo địa chỉ reply queue đã thiết kế; không cho message không tin cậy tùy ý khiến worker gửi ra một destination khác.
-4. Các reply có thể **đến sai thứ tự**, không sao: coordinator không lấy “reply thứ hai = inventory” mà lấy `responderId`.
-5. `IllegalArgumentException` cho message sai contract sẽ gây rollback; production phải có chính sách retry có giới hạn/quarantine, không tạo poison loop vô hạn.
+1. `replyEventId` in the example is constructed **deterministically** from `requestId + responderId`; never generate a fresh random ID each time the same request is redelivered.
+2. This is a **local JMS transaction**: it does not cover databases or HTTP calls the pricing worker might make. If a worker deducts stock in a DB and crashes before JMS commit, worker business logic needs idempotency.
+3. `JMSReplyTo` should be validated/allowlisted against the designed reply queue; never let untrusted messages direct the worker to send to arbitrary destinations.
+4. Replies may **arrive out of order**, which is fine: the coordinator does not assume "second reply = inventory"—it reads `responderId`.
+5. `IllegalArgumentException` on malformed messages triggers rollback; production needs bounded retries/quarantine to avoid an infinite poison loop.
 
-## 8. Aggregator: ghép phản hồi bằng transaction và unique constraint
+## 8. Aggregator: correlating replies with transactions and unique constraints
 
-Bây giờ có ba worker gửi về **cùng queue** `fanout.replies`. Hai instance aggregator có thể nhận các reply của cùng request gần như đồng thời. Phải bảo đảm:
+Now all three workers send to **the same queue** `fanout.replies`. Two aggregator instances may receive replies for the same request almost simultaneously. We must guarantee:
 
-- Một slot `(requestId,responderId)` được tính **tối đa một lần**.
-- Một job chỉ chốt **một lần**, khi đủ phản hồi hoặc hết hạn.
-- Không có kết quả “đã FINALIZED nhưng final event chưa được ghi” trong database.
-- Nếu DB commit nhưng JMS ACK thất bại, reply được giao lại **không tạo kết quả chốt thứ hai**.
+- Each `(requestId,responderId)` slot is counted **at most once**.
+- Each job finalizes **only once**, when all replies arrive or the deadline expires.
+- There is never a state in the database where the job is "FINALIZED without the final event recorded".
+- If DB commit succeeds but JMS ACK fails, redelivering the reply **does not produce a second finalization**.
 
-### 8.1. Thuật toán trong một DB transaction
+### 8.1. Algorithm inside a single DB transaction
 
 ```text
 BEGIN
   SELECT fanout_jobs WHERE request_id = ? FOR UPDATE
 
-  Nếu không tồn tại:
+  If not found:
     reject/quarantine unknown requestId
-  Nếu state = FINALIZED:
-    ghi nhận duplicate/late (nếu cần), không thay đổi kết quả
-  Nếu deadline đã tới theo database clock:
-    finalize TIMED_OUT với reply đang có
-  Ngược lại:
-    kiểm tra responderId thuộc fanout_expected
+  If state = FINALIZED:
+    record duplicate/late (if needed), do not alter outcome
+  If deadline elapsed per database clock:
+    finalize TIMED_OUT with existing replies
+  Else:
+    verify responderId belongs to fanout_expected
     INSERT fanout_replies ON CONFLICT DO NOTHING
-    nếu trùng: so sánh payload với reply đã lưu
-    nếu mọi responder đều đã trả lời:
-      finalize ALL_SUCCEEDED hoặc COMPLETED_WITH_ERRORS
-      INSERT final event vào integration_outbox
+    if duplicate: compare payload against stored reply
+    if all responders have replied:
+      finalize ALL_SUCCEEDED or COMPLETED_WITH_ERRORS
+      INSERT final event into integration_outbox
 COMMIT DB
-Sau khi commit thành công: JMS ACK/commit reply
+After successful commit: JMS ACK/commit reply
 ```
 
-**Nơi quyết định duy nhất** là transaction giữ row lock trên `fanout_jobs`. Khi reply cuối và timeout scanner chạy đồng thời, cả hai phải tranh chấp **cùng row lock**, không tự cập nhật độc lập.
+**The single decision point** is the transaction holding the row lock on `fanout_jobs`. When the final reply and the timeout scanner run concurrently, both contend on **the same row lock** rather than updating independently.
 
-### 8.2. SQL upsert một phản hồi
+### 8.2. SQL upserting a reply
 
-Trong transaction đã khóa job:
+Inside the transaction holding the job lock:
 
 ```sql
 INSERT INTO fanout_replies
@@ -584,13 +584,13 @@ VALUES (?, ?, ?, ?, CAST(? AS jsonb))
 ON CONFLICT (request_id, responder_id) DO NOTHING;
 ```
 
-Kiểm tra `executeUpdate()`:
+Check `executeUpdate()`:
 
-- `1`: một response slot mới được chấp nhận.
-- `0`: slot đã có; truy vấn row cũ để đối chiếu `result_status` và `payload_json`. Nếu khác, ghi nhận **conflicting duplicate**, không tự ghi đè.
-- Vi phạm FK vì responder không thuộc expected set: **không** được tính là thành công; đưa về chính sách xử lý malformed/unauthorized reply.
+- `1`: a new response slot was accepted.
+- `0`: slot already existed; query the existing row to compare `result_status` and `payload_json`. If different, record a **conflicting duplicate** and do not overwrite automatically.
+- FK violation because responder is not in the expected set: **must not** be counted as success; route to malformed/unauthorized reply handling.
 
-Đếm đủ nhánh **theo expected set**:
+Count completed branches **against the expected set**:
 
 ```sql
 SELECT
@@ -602,7 +602,7 @@ SELECT
     WHERE r.request_id = ?) AS received_count;
 ```
 
-Vì bảng replies có FK và khóa duy nhất, `received_count` không thể lớn hơn `expected_count` nếu data integrity được duy trì. Khi hai số bằng nhau, tất cả nhánh đã **trả lời**; outcome còn phụ thuộc có `ERROR` hay không:
+Because `fanout_replies` has an FK and unique primary key, `received_count` cannot exceed `expected_count` while data integrity holds. When the two counts match, every branch has **replied**; outcome still depends on whether any `ERROR` exists:
 
 ```sql
 SELECT COUNT(*) AS error_count
@@ -611,7 +611,7 @@ WHERE request_id = ?
   AND result_status = 'ERROR';
 ```
 
-### 8.3. Chốt và ghi final event **cùng DB transaction**
+### 8.3. Finalize and write the final event in the **same DB transaction**
 
 ```sql
 UPDATE fanout_jobs
@@ -622,7 +622,7 @@ WHERE request_id = ?
   AND state = 'PENDING';
 ```
 
-Ngay sau UPDATE trong **cùng transaction**, ghi:
+Immediately after the UPDATE in the **same transaction**, write:
 
 ```sql
 INSERT INTO integration_outbox
@@ -633,19 +633,19 @@ VALUES
 ON CONFLICT (dedupe_key) DO NOTHING;
 ```
 
-`dedupe_key` có thể là:
+`dedupe_key` can be:
 
 ```text
 fanout:11111111-1111-1111-1111-111111111111:final
 ```
 
-`payload_json` phải là **snapshot cuối** gồm outcome, từng reply đã nhận và `missingResponders`; xây dựng snapshot từ dữ liệu trong transaction vừa khóa. Khi DB commit, **status FINALIZED và outbox final event cùng tồn tại**. Relay có thể gửi final event nhiều lần nếu crash tại ranh giới publish/mark, nên downstream cũng cần idempotency theo requestId.
+`payload_json` must be the **final snapshot** containing the outcome, each received reply, and `missingResponders`, built from the data inside the locked transaction. When the DB commits, **FINALIZED status and the outbox final event coexist**. The relay can still send the final event more than once if it crashes at the publish/mark boundary, so downstream also needs idempotency by `requestId`.
 
-## 9. Spring Boot 3.x: listener ACK sau khi trạng thái DB commit
+## 9. Spring Boot 3.x: listener ACKs after DB state commits
 
-### 9.1. Dependency và cấu hình cơ bản
+### 9.1. Dependencies and baseline configuration
 
-Sử dụng Spring Boot dependency management:
+Using Spring Boot dependency management:
 
 ```xml
 <dependencies>
@@ -681,9 +681,9 @@ fanout:
   timeout-scan-ms: 1000
 ```
 
-Đây là cấu hình **Artemis native**. Nếu dùng Classic, đổi starter/provider/properties cho Classic; không dùng chung URI hay client mà không kiểm tra protocol. Các queue cần được provision trong broker, ACL phù hợp.
+This is **Artemis native** configuration. If using Classic, switch starter/provider/properties to Classic; never reuse URIs or clients without checking protocol compatibility. Queues must be provisioned on the broker with appropriate ACLs.
 
-### 9.2. Listener factory dùng JMS local transaction
+### 9.2. Listener factory using a local JMS transaction
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -713,9 +713,9 @@ public class AggregateJmsConfiguration {
 }
 ```
 
-Đây là **JMS transaction** của listener: khi callback thành công, container commit/ACK; khi exception thoát ra, container rollback, broker có thể redeliver.
+This is the listener's **JMS transaction**: when the callback returns normally, the container commits/ACKs; when an exception escapes, the container rolls back so the broker can redeliver.
 
-### 9.3. Listener chỉ trích xuất metadata, giao DB cho service riêng
+### 9.3. Listener extracts metadata only and delegates DB work to a separate service
 
 ```java
 import jakarta.jms.JMSException;
@@ -757,13 +757,13 @@ public class FanoutReplyListener {
                 resultStatus,
                 message.getText());
 
-        // Service này cần transaction DB RIÊNG, commit
-        // trước khi callback return để container ACK JMS.
+        // This service needs its OWN DB transaction, committed
+        // before callback returns so the container ACKs JMS.
         service.acceptReply(reply);
     }
 }
 
-// Ví dụ DTO Java 17:
+// Java 17 DTO example:
 record FanoutReply(
     UUID requestId,
     String responderId,
@@ -773,11 +773,11 @@ record FanoutReply(
 ) {}
 ```
 
-Nếu dữ liệu đến dưới dạng `BytesMessage`/AMQP mapping khác, phải có decoder phù hợp, không ép kiểu `TextMessage` mù quáng. Metadata không hợp lệ cần đường quarantine và retry giới hạn; throw liên tục trên poison message không phải giải pháp cuối.
+If messages arrive as `BytesMessage` or another AMQP mapping, add a proper decoder instead of blindly casting to `TextMessage`. Invalid metadata needs a quarantine path and bounded retries; throwing infinitely on poison messages is not a complete solution.
 
-### 9.4. Logic DB transaction trong service
+### 9.4. DB transaction logic in the service
 
-Đoạn dưới minh họa **phần cốt lõi**; các hàm `assertExpected`, `verifyDuplicate`, `finalizeLocked` và `rejectUnexpectedReply` là logic ứng dụng phải triển khai theo SQL tại mục 8, không phải Spring API có sẵn:
+The snippet below illustrates the **core logic**; `assertExpected`, `verifyDuplicate`, `finalizeLocked`, and `rejectUnexpectedReply` are application methods you must implement per the SQL in section 8, not built-in Spring APIs:
 
 ```java
 import java.time.OffsetDateTime;
@@ -794,7 +794,7 @@ public class FanoutAggregationService {
         this.jdbc = jdbc;
     }
 
-    @Transactional // DB manager, không phải JMS manager.
+    @Transactional // DB manager, not JMS manager.
     public void acceptReply(FanoutReply reply) {
         JobState job = jdbc.queryForObject(
             "SELECT state, deadline_at FROM fanout_jobs "
@@ -808,9 +808,9 @@ public class FanoutAggregationService {
             throw new IllegalStateException("Unknown requestId");
         }
 
-        // Row lock đã được giữ trong DB transaction.
+        // Row lock is held inside the DB transaction.
         if (!"PENDING".equals(job.state())) {
-            // Late/duplicate: ghi metric/audit riêng nếu cần.
+            // Late/duplicate: record separate metric/audit if needed.
             return;
         }
 
@@ -838,7 +838,7 @@ public class FanoutAggregationService {
             reply.jsonBody());
 
         if (inserted == 0) {
-            verifyDuplicate(reply); // Không tính thêm.
+            verifyDuplicate(reply); // Do not count again.
         }
 
         long expected = jdbc.queryForObject(
@@ -864,8 +864,8 @@ public class FanoutAggregationService {
     private record JobState(
         String state, OffsetDateTime deadlineAt) {}
 
-    // Các method dưới đây là hợp đồng cần hiện thực dựa vào
-    // SQL mục 8; không phải API có sẵn của Spring/JMS.
+    // The methods below are contracts to implement based on
+    // section 8 SQL; not built-in Spring/JMS APIs.
     private void assertExpected(UUID id, String responder) {
         throw new UnsupportedOperationException("Implement expected check");
     }
@@ -878,23 +878,23 @@ public class FanoutAggregationService {
 }
 ```
 
-**Lưu ý chủ đích của ví dụ:** Đây là **skeleton thuật toán**, không phải lớp runnable hoàn chỉnh. Ba hàm cuối bắt buộc được hiện thực trước khi triển khai. `@Transactional` ở đây phải gắn với **database transaction manager**. Nếu dự án có cả `JmsTransactionManager` và DB manager, chỉ định rõ `@Transactional(transactionManager="businessDbTransactionManager")` và đảm bảo tên manager đó thật sự quản lý `DataSource` đang dùng.
+**Intentional caveat of the example:** this is an **algorithm skeleton**, not a complete runnable class. The last three methods must be implemented before deployment. `@Transactional` here must bind to the **database transaction manager**. If the project has both a `JmsTransactionManager` and a DB manager, specify `@Transactional(transactionManager="businessDbTransactionManager")` and confirm that manager actually governs the `DataSource` in use.
 
-Điểm quan trọng không thể bỏ qua:
+Key points that must not be missed:
 
-- Spring gọi `acceptReply` **qua bean proxy**, nên DB transaction commit/rollback trước khi method quay lại listener.
-- Khi DB commit thành công, listener trả về và container JMS mới commit ACK.
-- Crash **sau DB commit, trước JMS ACK** có thể redeliver; unique key và job state giúp bỏ qua.
-- `finalizeLocked` phải cập nhật `fanout_jobs` và ghi `integration_outbox` **cùng DB transaction**, không gọi JMS send trực tiếp trong lúc giữ row lock.
-- Nếu reply đã final, service return an toàn và listener ACK; nếu dữ liệu reply khác payload đã ghi hoặc không hợp lệ, phải có quy trình audit/quarantine phù hợp.
+- Spring invokes `acceptReply` **through a bean proxy**, so the DB transaction commits/rolls back before returning to the listener.
+- Only after the DB commits does the listener return and the JMS container commit the ACK.
+- A crash **after DB commit and before JMS ACK** can trigger redelivery; unique keys and job state safely ignore it.
+- `finalizeLocked` must update `fanout_jobs` and insert into `integration_outbox` **in the same DB transaction**, without calling JMS send directly while holding the row lock.
+- If the job is already finalized, the service returns cleanly and the listener ACKs; if reply data conflicts with the stored payload or is invalid, apply appropriate auditing/quarantine.
 
-## 10. Timeout scanner: chốt được cả khi không có reply nào
+## 10. Timeout scanner: finalizing even when zero replies arrive
 
-Một hệ thống chỉ kiểm tra deadline **khi nhận reply** sẽ có lỗ hổng: nếu **không worker nào trả lời**, không callback nào chạy để chốt job. Vì thế phải có scanner/timer độc lập với luồng reply.
+A system that checks deadlines **only when a reply arrives** has a flaw: if **no worker replies**, no callback ever runs to finalize the job. Therefore, a scanner/timer independent of the reply flow is required.
 
-### 10.1. SQL chọn job hết hạn có khóa
+### 10.1. SQL selecting expired jobs with locking
 
-Trong PostgreSQL, để nhiều scanner instance không xử lý trùng:
+In PostgreSQL, so multiple scanner instances do not process the same jobs twice:
 
 ```sql
 BEGIN;
@@ -907,150 +907,150 @@ ORDER BY deadline_at
 LIMIT 100
 FOR UPDATE SKIP LOCKED;
 
--- Với mỗi request_id đã khóa:
+-- For each locked request_id:
 -- UPDATE fanout_jobs -> FINALIZED / TIMED_OUT
 -- INSERT integration_outbox -> FanoutFinalized
--- (tạo snapshot kết quả từ expected/replies)
+-- (build result snapshot from expected/replies)
 COMMIT;
 ```
 
-`FOR UPDATE SKIP LOCKED` giúp scanner bỏ qua job hiện đang bị transaction khác khóa, thay vì tất cả scanner phải chờ cùng một row. Cần giới hạn batch/transaction duration để không giữ khóa quá lâu.
+`FOR UPDATE SKIP LOCKED` lets a scanner skip jobs currently locked by another transaction instead of all scanners piling up on the same row. Limit batch size and transaction duration so locks are not held too long.
 
-Có thể triển khai với Spring `@Scheduled` và `TransactionTemplate` trên **DB manager**; lần quét mỗi giây chỉ là tham số vận hành. Với deadline 2 giây, polling mỗi giây có thể thêm khoảng trễ chốt sau deadline; nếu SLA rất chặt, phải đánh giá độ trễ scheduler, queue và database.
+This can be implemented with Spring `@Scheduled` and `TransactionTemplate` on the **DB manager**; a 1-second scan interval is only an operational parameter. With a 2-second deadline, polling every second can add up to 1s post-deadline latency; if SLAs are tight, evaluate scheduler, queue, and database latencies.
 
-### 10.2. Cuộc đua reply cuối và timeout
+### 10.2. Race between the last reply and timeout
 
 ```text
-T1: Reply risk tới đúng gần deadline
-T2: Timeout scanner thấy job sắp quá hạn
+T1: Risk reply arrives right near the deadline
+T2: Timeout scanner sees job nearly overdue
 
-Cả hai muốn SELECT fanout_jobs ... FOR UPDATE.
+Both request SELECT fanout_jobs ... FOR UPDATE.
 
-Nếu T1 lấy lock trước deadline:
-  T1 insert risk, đủ 3 replies, FINALIZED/ALL_SUCCEEDED.
-  T2 đọc lại state FINALIZED -> không được timeout nữa.
+If T1 acquires lock before deadline:
+  T1 inserts risk, reaches 3 replies, FINALIZED/ALL_SUCCEEDED.
+  T2 reads FINALIZED state -> cannot time it out anymore.
 
-Nếu T2 lấy lock khi deadline đã tới:
-  T2 FINALIZED/TIMED_OUT với missing risk.
-  T1 tới sau -> late reply, không được sửa kết quả đã chốt.
+If T2 acquires lock after deadline has passed:
+  T2 sets FINALIZED/TIMED_OUT with missing risk.
+  T1 arrives later -> late reply, cannot alter finalized result.
 ```
 
-Điểm **linearization** là quyết định trong DB transaction dưới khóa của cùng `request_id`. Kết quả không phụ thuộc thứ tự thread in log hay vào tính may rủi của `ConcurrentHashMap`.
+The **linearization point** is the decision inside the DB transaction holding the lock on the same `request_id`. The outcome never depends on thread log order or the luck of a `ConcurrentHashMap`.
 
-**Không dùng cùng lúc** một timer trong từng JVM và một timeout scanner DB mà không có cùng transaction/lock: hai bên có thể cùng phát final event trái ngược.
+**Never combine** per-JVM in-memory timers with a DB timeout scanner lacking shared locking/transactions: both sides could emit conflicting final events.
 
-### 10.3. Reply đến sau deadline xử lý thế nào?
+### 10.3. How should replies arriving after the deadline be handled?
 
-Với kết quả cuối **immutable**, có ba hướng:
+With an **immutable** final result, there are three options:
 
-- **ACK và ghi metric/audit late reply:** không thay đổi `fanout_jobs` đã final.
-- **Lưu `late_replies` riêng** nếu cần phân tích chậm trễ, bảo đảm không vô tình trở thành một expected reply đúng hạn.
-- **Phát event correction mới** chỉ khi nghiệp vụ có thiết kế rõ revision/version của kết quả. Đây là luồng mới, **không** sửa lén final event đã phát.
+- **ACK and record a late-reply metric/audit:** do not modify the finalized `fanout_jobs` row.
+- **Store in a separate `late_replies` table** if latency diagnostics are needed, ensuring it cannot accidentally count as an on-time expected reply.
+- **Emit a new correction event** only if the business domain explicitly models result revisions/versions. That is a new flow, **never** a silent overwrite of the already published final event.
 
-Nếu API trả `202 Accepted` kèm `requestId` và cho phép polling, trạng thái `FINALIZED` cần nhất quán bất kể instance phục vụ polling nào.
+If an API returns `202 Accepted` with `requestId` and supports polling, `FINALIZED` status must remain consistent regardless of which instance serves the poll.
 
-## 11. Vận hành: timeout không có nghĩa worker đã ngừng chạy
+## 11. Operations: timeout does not mean workers stopped running
 
-Sau khi coordinator chốt TIMED_OUT, các worker có thể vẫn đang xử lý message đã nhận. Không có lệnh JMS chuẩn nào bảo đảm **hủy tác vụ đang chạy trên tất cả worker** chỉ bằng cách đổi trạng thái aggregate.
+After the coordinator finalizes `TIMED_OUT`, workers may still be processing received messages. There is no standard JMS command that **cancels in-flight work across all workers** merely by updating aggregate state.
 
-- Nếu có yêu cầu hủy, gửi **cancellation command** riêng tới mỗi worker, nhưng coi đó là **best-effort**; worker phải kiểm tra trạng thái trước side effect.
-- Nếu payload đại diện cho hành động không thể đảo ngược (charge tiền, giữ kho), không được “coi như hủy” khi timeout; cần trạng thái nghiệp vụ và compensation rõ ràng.
-- TTL hoặc broker message expiry không thu hồi được một công việc đã bắt đầu xử lý.
-- Hết deadline không đồng nghĩa các worker thất bại: chỉ có nghĩa coordinator **chưa nhận được phản hồi được chấp nhận trong hạn**.
+- If cancellation is required, send a dedicated **cancellation command** to each worker, treating it as **best-effort**; workers must check status before side effects.
+- If the payload triggers irreversible actions (charging money, reserving stock), never "assume canceled" on timeout; use explicit business states and compensation.
+- TTL or broker message expiry cannot recall work that has already started processing.
+- Reaching the deadline does not mean workers failed: it only means the coordinator **did not receive accepted replies in time**.
 
-### 11.1. Trả HTTP thế nào?
+### 11.1. How should HTTP respond?
 
-Với deadline 2 giây và khả năng partial result, hai kiểu API thường dùng:
+With a 2-second deadline and possible partial results, two API styles are common:
 
-| Kiểu | Ưu điểm | Điểm cần quyết định |
+| Style | Advantage | Must decide |
 |---|---|---|
-| `POST /checkout-quotes` trả `202` + `requestId` | Không giữ HTTP thread trong khi broker/worker chạy | Cần `GET /checkout-quotes/{id}` hoặc event/callback báo final |
-| HTTP đợi tối đa một deadline rồi trả kết quả | Tích hợp tiện cho caller đồng bộ | Caller timeout phải bao phủ overhead; cần quy định partial result và retry |
+| `POST /checkout-quotes` returns `202` + `requestId` | Does not tie up HTTP threads while broker/workers run | Requires `GET /checkout-quotes/{id}` or event/callback for final result |
+| HTTP waits up to a deadline then returns result | Convenient integration for synchronous callers | Caller timeout must cover overhead; specify partial result and retry rules |
 
-Khi caller retry `POST` do HTTP timeout, dùng **idempotency key của yêu cầu gốc** để không sinh **fan-out job mới** cho cùng một thao tác business. `requestId` được tái sử dụng, không cấp ngẫu nhiên mới mỗi lần retry.
+When a caller retries `POST` due to HTTP timeout, use the **original request's idempotency key** to avoid spawning a **new fan-out job** for the same business operation. `requestId` is reused, not randomly regenerated on each retry.
 
-### 11.2. Metric quan trọng
+### 11.2. Key metrics
 
-| Metric | Câu hỏi vận hành |
+| Metric | Operational question |
 |---|---|
-| `fanout_jobs_pending` | Bao nhiêu request vẫn đang đợi? |
-| `fanout_completion_latency` | Mất bao lâu từ tạo job đến finalized? |
-| `fanout_timeout_total` | Tỷ lệ chốt vì thiếu phản hồi? |
-| `fanout_missing_responder_total{responder}` | Nhánh nào thường xuyên vắng mặt? |
-| `fanout_reply_duplicate_total` | Worker/client retry có làm gửi trùng không? |
-| `fanout_reply_late_total` | Reply nào vượt deadline hoặc đến sau final? |
-| `fanout_reply_conflict_total` | Cùng slot nhưng payload khác có xuất hiện không? |
-| `fanout_outbox_pending_age` | Relay gửi request/final event có bị nghẽn không? |
-| `fanout_replies_queue_depth` | Aggregator có kịp consume reply không? |
+| `fanout_jobs_pending` | How many requests are still waiting? |
+| `fanout_completion_latency` | How long from job creation to finalized? |
+| `fanout_timeout_total` | Rate of finalizations due to missing replies? |
+| `fanout_missing_responder_total{responder}` | Which branch is missing most often? |
+| `fanout_reply_duplicate_total` | Are worker/client retries causing duplicate replies? |
+| `fanout_reply_late_total` | Which replies pass the deadline or arrive after finalization? |
+| `fanout_reply_conflict_total` | Are differing payloads appearing for the same slot? |
+| `fanout_outbox_pending_age` | Is the request/final-event outbox relay falling behind? |
+| `fanout_replies_queue_depth` | Is the aggregator keeping up with reply consumption? |
 
-Không log toàn bộ payload chứa dữ liệu nhạy cảm; log `requestId`, `responderId`, thời điểm chốt, outcome và độ trễ đủ để điều tra.
+Do not log full payloads containing sensitive data; logging `requestId`, `responderId`, finalization timestamp, outcome, and latency is sufficient for investigation.
 
-## 12. Các lỗi phổ biến và cách tránh
+## 12. Common pitfalls and how to avoid them
 
-| Lỗi | Hậu quả | Cách sửa |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Gửi một message vào queue có ba competing consumers | Chỉ một worker xử lý, không phải ba nhánh | Ba queue hoặc topic với ba subscription độc lập |
-| Lấy `JMSMessageID` làm requestId lâu dài | Retry tạo ID mới, replies khó ghép | Business requestId ổn định + `JMSCorrelationID` |
-| Dùng reply thứ 1/2/3 thay vì responderId | Reply lệch thứ tự -> ghép sai nội dung | Khóa theo `(requestId,responderId)` |
-| Chỉ đếm tổng số reply | Một responder duplicate lấp chỗ nhánh thiếu | Unique constraint và expected set |
-| Lưu aggregate in-memory | Restart mất state, nhiều instance race | PostgreSQL state + row lock |
-| Không có timeout scanner riêng | Không reply nào -> job chờ mãi | Timer/sweeper có DB transaction |
-| Timeout và reply callback chốt độc lập | Hai kết quả cuối trái ngược | Cùng lock trên row job, finalization idempotent |
-| Đưa kết quả một phần nhưng giấu missing | Caller coi dữ liệu chưa biết là thành công | Outcome + missingResponders tường minh |
-| Sửa final result khi late reply tới | Caller đã xử lý event cũ; mất tính nhất quán | Immutable final hoặc correction event có version |
-| Tạo job DB trước rồi gửi từng JMS request không outbox | Crash gây thiếu nhánh vì chưa dispatch | Outbox + at-least-once relay |
-| ACK reply trước DB commit | Crash làm mất phản hồi khỏi aggregator | DB commit trước JMS ACK |
-| Gọi remote API trong transaction đang giữ row lock | Lock contention, backlog, timeout | Validate ngoài transaction; DB transaction ngắn |
-| Đồng nhất JMS transaction với database transaction | Crash giữa hai commit tạo duplicate | Inbox/idempotency và outbox |
-| Dùng TemporaryQueue cho job dài hạn | Coordinator restart làm mất reply destination | Reply queue bền vững được provision |
-| Dùng quorum tùy tiện cho nhánh risk | Thiếu đánh giá bắt buộc mà vẫn checkout | Chính sách dựa trên điều kiện nghiệp vụ |
+| Sending one message to a queue with three competing consumers | Only one worker processes it, not three branches | Three queues or a topic with three independent subscriptions |
+| Using `JMSMessageID` as long-lived `requestId` | Retries create new IDs, breaking reply correlation | Stable business `requestId` + `JMSCorrelationID` |
+| Matching by 1st/2nd/3rd reply instead of `responderId` | Out-of-order replies misattribute content | Key by `(requestId,responderId)` |
+| Counting only total replies | One responder duplicating fills in for a missing branch | Unique constraint and expected set |
+| Storing aggregate state in memory | Restarts lose state; multiple instances race | PostgreSQL state + row lock |
+| No independent timeout scanner | Zero replies → job waits forever | Timer/sweeper with DB transaction |
+| Timeout and reply callback finalize independently | Two conflicting final results | Same lock on job row, idempotent finalization |
+| Returning partial result while hiding missing responders | Caller treats unknown data as success | Explicit `outcome` + `missingResponders` |
+| Editing final result when late reply arrives | Caller already acted on old event; inconsistency | Immutable final or versioned correction event |
+| Creating DB job then sending JMS requests without outbox | Crash leaves branches undispatched | Outbox + at-least-once relay |
+| ACKing reply before DB commit | Crash loses the reply from the aggregator | DB commit before JMS ACK |
+| Calling remote APIs inside a transaction holding row locks | Lock contention, backlogs, timeouts | Validate outside transaction; keep DB transactions short |
+| Equating JMS transaction with database transaction | Crash between the two commits causes duplicates | Inbox/idempotency and outbox |
+| Using `TemporaryQueue` for long-lived jobs | Coordinator restart loses the reply destination | Provisioned durable reply queue |
+| Using an arbitrary quorum for the risk branch | Checkout proceeds without mandatory risk check | Policy grounded in business rules |
 
-## 13. Ma trận kiểm thử bắt buộc
+## 13. Mandatory test matrix
 
-| Ca | Kịch bản | Kết quả cần kiểm chứng |
+| Case | Scenario | Verification required |
 |---|---|---|
-| **Đủ ba, đúng hạn** | Pricing, inventory, risk đều trả SUCCESS | Một `ALL_SUCCEEDED`, không có missing |
-| **Đủ ba, một ERROR** | Risk trả `ERROR` trước deadline | `COMPLETED_WITH_ERRORS`, không coi risk là missing |
-| **Thiếu một** | Risk không phản hồi | `TIMED_OUT`, `missingResponders=["risk"]` |
-| **Không ai phản hồi** | Cả ba worker down | Scanner vẫn chốt TIMED_OUT; không cần callback |
-| **Duplicate** | Pricing reply ba lần giống nhau | Vẫn một response slot, không chốt nhầm |
-| **Conflicting duplicate** | Pricing gửi hai body khác nhau cùng requestId | Cảnh báo/quarantine, không tự overwrite |
-| **Reply sai requestId** | Correlation không có trong DB | Không ghép vào job khác, xử lý unknown reply |
-| **Reply sai responder** | Responder không nằm trong expected | Không đếm, reject/quarantine |
-| **Out-of-order** | Risk về trước pricing | Ghép đúng theo responderId |
-| **Crash aggregator trước DB commit** | Transaction rollback, JMS chưa ACK | Redelivery và xử lý lại, không mất reply |
-| **Crash sau DB commit trước JMS ACK** | Reply bị redeliver | Unique/state chặn double count/final event |
-| **Reply cuối đua timeout** | Hai transaction ở gần deadline | Duy nhất một outcome final |
-| **Nhiều aggregator instances** | 4 consumer cùng reply queue | Cùng DB lock/unique, không tạo nhiều final |
-| **Outbox relay crash** | JMS send xong, chưa mark published | Có thể gửi trùng, nhưng worker/aggregator idempotent |
-| **Late reply** | Risk về sau FINALIZED | Không sửa final; metric/audit late tăng |
-| **Restart coordinator** | Restart lúc PENDING | Reload trạng thái DB, scanner tiếp tục chốt |
+| **All three, on time** | Pricing, inventory, risk all return SUCCESS | One `ALL_SUCCEEDED`, empty missing list |
+| **All three, one ERROR** | Risk returns `ERROR` before deadline | `COMPLETED_WITH_ERRORS`; risk is not listed as missing |
+| **One missing** | Risk does not reply | `TIMED_OUT`, `missingResponders=["risk"]` |
+| **No replies** | All three workers down | Scanner still finalizes `TIMED_OUT`; no callback needed |
+| **Duplicate** | Pricing replies three identical times | Still one response slot; no premature finalization |
+| **Conflicting duplicate** | Pricing sends two different bodies for same `requestId` | Alert/quarantine; no silent overwrite |
+| **Reply wrong `requestId`** | Correlation absent from DB | Not merged into another job; handled as unknown reply |
+| **Reply wrong responder** | Responder not in expected set | Not counted; rejected/quarantined |
+| **Out-of-order** | Risk arrives before pricing | Matched correctly by `responderId` |
+| **Aggregator crash before DB commit** | Transaction rolls back, JMS unACKed | Redelivery and reprocessing; reply not lost |
+| **Crash after DB commit before JMS ACK** | Reply redelivered | Unique key/state prevents double counting or second final event |
+| **Last reply races timeout** | Two transactions near deadline | Exactly one final outcome |
+| **Multiple aggregator instances** | 4 consumers on same reply queue | Shared DB lock/unique key; no multiple finals |
+| **Outbox relay crash** | JMS send done, not marked published | Duplicate possible, yet workers/aggregator are idempotent |
+| **Late reply** | Risk arrives after FINALIZED | Final unmodified; late metric/audit increments |
+| **Coordinator restart** | Restart while PENDING | Reloads DB state; scanner still finalizes |
 
-Khi test concurrency, chạy **nhiều process/Session độc lập**; không dùng nhiều thread chung một JMS Session rồi nhầm lỗi thread safety thành lỗi aggregation.
+When testing concurrency, run **multiple independent processes/Sessions**; do not share one JMS Session across threads and mistake thread-safety bugs for aggregation bugs.
 
-## 14. Bài tập vận dụng
+## 14. Applied exercises
 
-1. Một queue `checkout.requests` có ba consumer khác nhau. Vì sao chúng **không** tự thực hiện fan-out ba nhánh?
-2. Pricing gửi ba bản reply với cùng requestId. Nếu aggregator dùng `count++` cho mỗi message, điều gì có thể xảy ra? Nêu unique key cần dùng.
-3. Inventory trả `ERROR`, risk không trả lời. Outcome nào nên xuất hiện khi deadline đến? Phân biệt `ERROR` với `missingResponders`.
-4. Coordinator tạo DB job nhưng chết sau khi gửi pricing, trước inventory. Bạn thiết kế outbox như thế nào để không bỏ sót dispatch?
-5. Vì sao `JMSReplyTo=TemporaryQueue` có thể không phù hợp với aggregate sống qua coordinator restart?
-6. Reply cuối và timeout scanner cùng quyết định chốt. Viết thứ tự lock/transaction cần có để chỉ một outcome được commit.
-7. DB đã commit reply risk cuối cùng nhưng JMS ACK thất bại. Lần redelivery có thể tạo final event thứ hai không nếu thiết kế đúng? Vì sao?
-8. Với chính sách `quorum=2`, hai reply `SUCCESS` nhưng nhánh risk chưa trả lời, hệ thống thanh toán có được hoàn tất ngay không? Trả lời theo yêu cầu domain thay vì chỉ đếm.
-9. Khi timeout, worker pricing vẫn gọi API bên ngoài. Coordinator có thể hủy tác dụng phụ đó chỉ bằng xóa message trong broker không?
-10. Thiết kế endpoint polling trả `PENDING` hoặc `FINALIZED` và hợp đồng JSON có `outcome`, `received`, `missingResponders`; giải thích cách giữ response bất biến sau final.
+1. A `checkout.requests` queue has three different consumers. Why do they **not** automatically perform a three-branch fan-out?
+2. Pricing sends three reply copies with the same `requestId`. If the aggregator uses `count++` per message, what can happen? State the unique key required.
+3. Inventory returns `ERROR`, risk does not respond. What outcome should appear at the deadline? Distinguish `ERROR` from `missingResponders`.
+4. The coordinator creates the DB job then crashes after sending pricing and before inventory. How do you design the outbox so dispatches are never missed?
+5. Why may `JMSReplyTo=TemporaryQueue` be unsuitable for aggregates that must survive coordinator restarts?
+6. The last reply and the timeout scanner both try to finalize. Write the lock/transaction order required so only one outcome commits.
+7. The DB commits the final risk reply, yet JMS ACK fails. Can redelivery create a second final event if designed properly? Why or why not?
+8. With `quorum=2`, two replies are `SUCCESS` while risk has not answered yet; should payment complete immediately? Answer from domain requirements rather than counting alone.
+9. After timeout, the pricing worker is still calling an external API. Can the coordinator cancel that side effect simply by deleting the message in the broker?
+10. Design a polling endpoint returning `PENDING` or `FINALIZED` and a JSON contract with `outcome`, `received`, and `missingResponders`; explain how to keep the response immutable after finalization.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [Enterprise Integration Patterns — Scatter-Gather](https://www.enterpriseintegrationpatterns.com/patterns/messaging/BroadcastAggregate.html): fan-out và tổng hợp nhiều phản hồi.
-- [Enterprise Integration Patterns — Aggregator](https://www.enterpriseintegrationpatterns.com/patterns/messaging/Aggregator.html): correlation, completeness condition và aggregation algorithm.
-- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/): `JMSCorrelationID`, `JMSReplyTo`, Queue/Topic, session transaction.
-- [Spring Framework — JMS](https://docs.spring.io/spring-framework/reference/integration/jms.html): listener container và `JmsTemplate`.
-- [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): `SELECT ... FOR UPDATE` và row lock.
-- [PostgreSQL — INSERT / ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html): unique keys và xử lý duplicate.
-- [PostgreSQL — SELECT / SKIP LOCKED](https://www.postgresql.org/docs/current/sql-select.html): scanner đồng thời với `FOR UPDATE SKIP LOCKED`.
-- [ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): ANYCAST/MULTICAST và queue/subscription.
-- [ActiveMQ Classic — JMS](https://activemq.apache.org/components/classic/documentation/jms): API JMS và broker.
+- [Enterprise Integration Patterns — Scatter-Gather](https://www.enterpriseintegrationpatterns.com/patterns/messaging/BroadcastAggregate.html): fan-out and aggregating multiple replies.
+- [Enterprise Integration Patterns — Aggregator](https://www.enterpriseintegrationpatterns.com/patterns/messaging/Aggregator.html): correlation, completeness conditions, and aggregation algorithms.
+- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/): `JMSCorrelationID`, `JMSReplyTo`, Queue/Topic, session transactions.
+- [Spring Framework — JMS](https://docs.spring.io/spring-framework/reference/integration/jms.html): listener containers and `JmsTemplate`.
+- [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): `SELECT ... FOR UPDATE` and row locks.
+- [PostgreSQL — INSERT / ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html): unique keys and duplicate handling.
+- [PostgreSQL — SELECT / SKIP LOCKED](https://www.postgresql.org/docs/current/sql-select.html): concurrent scanners with `FOR UPDATE SKIP LOCKED`.
+- [ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): ANYCAST/MULTICAST and queues/subscriptions.
+- [ActiveMQ Classic — JMS](https://activemq.apache.org/components/classic/documentation/jms): JMS API and broker.
 
-**Kết luận:** Fan-out đáng tin cậy cần **tập nhánh dự kiến được lưu bền vững**, **requestId ổn định và correlation chính xác**, **một reply slot duy nhất cho mỗi responder**, **deadline có nguồn thời gian rõ ràng** và **một transaction chốt kết quả duy nhất**. Khi thiếu phản hồi, trả kết quả một phần với `missingResponders` thay vì chờ vô hạn; khi reply đến muộn hoặc bị phát lại, không thay đổi final đã công bố. Outbox cho dispatch/final event và idempotency ở các worker là phần bổ sung quan trọng để mẫu Scatter–Gather chịu được crash giữa DB và JMS.
+**Conclusion:** Reliable fan-out requires **a durably stored expected branch set**, **a stable `requestId` and accurate correlation**, **a single reply slot per responder**, **a deadline with an authoritative time source**, and **a single transaction that finalizes the outcome**. When responses are missing, return a partial result with `missingResponders` instead of waiting indefinitely; when replies arrive late or are redelivered, never mutate the published final state. Outbox publishing for dispatches/final events and idempotent workers complete the Scatter–Gather pattern so it survives crashes between the DB and JMS.

@@ -1,48 +1,48 @@
-# STOMP, MQTT và giới hạn ánh xạ ngữ nghĩa theo giao thức
+# STOMP, MQTT, and Protocol Semantic Mapping Limits
 
-> **Chương:** Giao thức kết nối  
-> **Phạm vi:** ActiveMQ Classic và ActiveMQ Artemis khi nhận kết nối **STOMP** và **MQTT**, với trọng tâm là **ngữ nghĩa giao message**, quy tắc định tuyến và giới hạn chuyển đổi giữa hai giao thức hoặc sang JMS. Ví dụ minh họa sử dụng **STOMP 1.2** và **MQTT 3.1.1**; các phiên bản MQTT/STOMP khác phải được đối chiếu riêng theo broker đang triển khai.
+> **Chapter:** Connection Protocols  
+> **Scope:** ActiveMQ Classic and ActiveMQ Artemis accepting **STOMP** and **MQTT** connections, focusing on **message delivery semantics**, routing rules, and conversion limits between the two protocols or to JMS. Illustrative examples use **STOMP 1.2** and **MQTT 3.1.1**; other MQTT/STOMP versions must be checked separately against the deployed broker.
 
-## 1. Bài toán: cùng một broker, các client có thực sự giao tiếp tương đương?
+## 1. The Problem: Same Broker, Do Clients Really Communicate Equivalently?
 
-Một hệ thống thu dữ liệu thiết bị có ba nhóm client:
+A device telemetry system has three client groups:
 
-- Thiết bị cảm biến gửi trạng thái qua **MQTT**, ví dụ `factory/line-1/sensor-7/state`.
-- Dashboard hoặc dịch vụ trung gian gửi/nhận lệnh qua **STOMP**, ví dụ destination `/topic/factory.alerts`.
-- Dịch vụ Java xử lý nghiệp vụ sử dụng **JMS** để ghi dữ liệu và xác nhận các công việc cần độ tin cậy cao.
+- Sensor devices publishing status over **MQTT**, e.g., `factory/line-1/sensor-7/state`.
+- A dashboard or middleware service sending/receiving commands over **STOMP**, e.g., destination `/topic/factory.alerts`.
+- A Java business service using **JMS** to persist data and confirm high-reliability jobs.
 
-ActiveMQ Classic và Artemis có thể tiếp nhận nhiều giao thức, nhưng **chấp nhận kết nối nhiều giao thức không đồng nghĩa mọi ngữ nghĩa đều ánh xạ 1–1**. MQTT có QoS, session, retained message, Last Will; STOMP có ACK/NACK, receipt và giao dịch STOMP; JMS có Session, message headers/properties, queue/topic, acknowledgment và local transaction. Broker phải dịch **destination**, **header**, **kiểu dữ liệu**, **cách xác nhận**, **trạng thái subscription** và **chính sách lưu giữ** theo khả năng của từng giao thức.
+ActiveMQ Classic and Artemis can accept multiple protocols, yet **accepting multiple protocols does not mean all semantics map 1–1**. MQTT has QoS, sessions, retained messages, and Last Will; STOMP has ACK/NACK, receipts, and STOMP transactions; JMS has `Session`, message headers/properties, queues/topics, acknowledgments, and local transactions. The broker must translate **destinations**, **headers**, **data types**, **acknowledgment mechanisms**, **subscription state**, and **retention policies** within each protocol's capabilities.
 
 ```mermaid
 flowchart LR
-    M["Thiết bị MQTT<br/>topic + QoS + session"] -->|"MQTT"| B[("ActiveMQ broker")]
-    S["Client STOMP<br/>destination + ACK + receipt"] <-->|"STOMP"| B
-    J["Ứng dụng Java<br/>JMS queue/topic + transaction"] <-->|"JMS client/protocol"| B
+    M["MQTT device<br/>topic + QoS + session"] -->|"MQTT"| B[("ActiveMQ broker")]
+    S["STOMP client<br/>destination + ACK + receipt"] <-->|"STOMP"| B
+    J["Java application<br/>JMS queue/topic + transaction"] <-->|"JMS client/protocol"| B
     B --> Q["Destination / address / queue"]
     B --> T["Subscription / topic routing"]
 ```
 
-Mục tiêu của bài là phân biệt **điều giao thức thực sự bảo đảm** với **điều ứng dụng mong muốn**, rồi thiết kế và kiểm thử các điểm chuyển tiếp. Bài không lặp lại hướng dẫn cài JDK, Docker hay khái niệm queue/topic cơ bản.
+The goal of this lesson is to separate **what the protocol actually guarantees** from **what the application expects**, and then design and test the bridge points. It does not repeat JDK/Docker installation instructions or basic queue/topic concepts.
 
-Sau bài này, bạn có thể đọc frame STOMP, giải thích packet và QoS MQTT, cấu hình listener STOMP/MQTT của Classic và Artemis, xây dựng phép thử gửi/nhận, và lập bảng kiểm tra các tính chất bị mất hoặc biến đổi khi bắc cầu giao thức.
+After this lesson, you can read STOMP frames, explain MQTT packets and QoS, configure STOMP/MQTT listeners on Classic and Artemis, build send/receive tests, and create a checklist of properties lost or transformed across protocol bridges.
 
-## 2. Phân biệt giao thức trên dây, API và mô hình broker
+## 2. Distinguishing Wire Protocols, APIs, and Broker Models
 
-Ba tầng thường bị nhầm:
+Three frequently confused layers:
 
-| Tầng | Ví dụ | Tầng này mô tả điều gì? |
+| Layer | Examples | What Does This Layer Describe? |
 |---|---|---|
-| **Wire protocol** | STOMP 1.2, MQTT 3.1.1, AMQP 1.0, OpenWire, Artemis Core | Cách client và broker trao đổi byte, packet/frame, xác thực và tín hiệu điều khiển. |
-| **Client API** | JMS/Jakarta Messaging, thư viện MQTT Paho, STOMP library | Phương thức lập trình: `send`, `publish`, `subscribe`, `receive`, `acknowledge`… |
-| **Broker routing/storage** | Classic destination queue/topic; Artemis address + ANYCAST/MULTICAST queues | Nơi message được lưu, ánh xạ tên, phân phối tới nhóm consumer và áp policy. |
+| **Wire protocol** | STOMP 1.2, MQTT 3.1.1, AMQP 1.0, OpenWire, Artemis Core | How client and broker exchange bytes, packets/frames, auth, and control signals. |
+| **Client API** | JMS/Jakarta Messaging, Eclipse Paho MQTT library, STOMP libraries | Programming methods: `send`, `publish`, `subscribe`, `receive`, `acknowledge`… |
+| **Broker routing/storage** | Classic queue/topic destinations; Artemis addresses + ANYCAST/MULTICAST queues | Where messages are stored, how names map, how consumers receive them, and which policies apply. |
 
-**JMS là API**, không phải một định dạng packet mạng bắt buộc. Một ứng dụng Java dùng JMS có thể kết nối bằng client triển khai riêng của broker. STOMP và MQTT là **wire protocol**; chúng có client ở nhiều ngôn ngữ và không cần JMS API. Khi nói “chuyển MQTT sang JMS”, cần xác định đang chuyển **đích đến**, **payload** và **ngữ nghĩa tiêu thụ** ở đâu trong broker/application.
+**JMS is an API**, not a mandatory network packet format. A Java application using JMS can connect using the broker's own client implementation. STOMP and MQTT are **wire protocols**; they have clients across many languages and do not require the JMS API. When people say "bridge MQTT to JMS", you must clarify where **destinations**, **payloads**, and **consumption semantics** are being translated—in the broker or in an application adapter.
 
-### 2.1 Vì sao không nên nói “cả hai đều có topic nên tương đương”?
+### 2.1 Why You Shouldn't Say "Both Have Topics, So They're Equivalent"
 
-MQTT định nghĩa **topic name** và **topic filter** với ký tự phân cấp `/` và wildcard `+`, `#`. STOMP chỉ truyền một **chuỗi destination**, cú pháp và ý nghĩa như `/queue/orders` hoặc `/topic/events` do broker quy định. JMS có destination kiểu `Queue` hoặc `Topic` nhưng không chuẩn hóa quy tắc đổi tên MQTT `plant/a/temp` thành JMS `plant.a.temp`.
+MQTT defines **topic names** and **topic filters** using `/` hierarchy separators and `+`, `#` wildcards. STOMP only passes a **`destination` string**, whose syntax and meaning such as `/queue/orders` or `/topic/events` are defined by the broker. JMS has `Queue` and `Topic` destinations, but standardizes no rule converting MQTT `plant/a/temp` into JMS `plant.a.temp`.
 
-Chẳng hạn:
+For example:
 
 ```text
 MQTT PUBLISH topic:       plant/line1/temperature
@@ -51,11 +51,11 @@ STOMP SEND destination:   /topic/plant.line1.temperature
 JMS Topic:                plant.line1.temperature
 ```
 
-**Không thể kết luận** ba chuỗi trên đang chỉ cùng một destination nếu chưa kiểm chứng bộ **protocol converter**, tên address/destination, wildcard syntax và cấu hình broker. Ứng dụng có thể tự quy định convention đặt tên, hoặc dùng bridge/adapter chuyên dụng để ánh xạ tường minh.
+**You cannot conclude** these three strings refer to the same destination without verifying the **protocol converter**, address/destination names, wildcard syntax, and broker config. Applications can establish a naming convention or use an explicit bridge/adapter to perform the mapping cleanly.
 
-## 3. STOMP 1.2: frame, destination và cơ chế xác nhận
+## 3. STOMP 1.2: Frames, Destinations, and Acknowledgment Mechanisms
 
-**STOMP (Simple/Streaming Text Oriented Messaging Protocol)** dùng frame văn bản với dòng lệnh, header và body. Một frame điển hình:
+**STOMP (Simple/Streaming Text Oriented Messaging Protocol)** uses text frames consisting of a command line, headers, and a body. A typical frame:
 
 ```text
 COMMAND
@@ -65,11 +65,11 @@ header-2:value-2
 body<NUL>
 ```
 
-Phần `<NUL>` biểu diễn **byte `0x00`**, không phải sáu ký tự văn bản. Sau dòng header rỗng là body; nếu có `content-length` thì độ dài được tính **theo byte**, rất quan trọng với UTF-8 và body chứa byte `0x00`. Ở STOMP 1.1/1.2, một số ký tự đặc biệt trong header được escape theo quy tắc protocol; không ghép header từ dữ liệu người dùng mà bỏ qua escape.
+`<NUL>` represents a **`0x00` byte**, not six literal characters. After a blank line separating headers comes the body; if `content-length` is present, length is counted **in bytes**, which matters for UTF-8 and bodies containing `0x00` bytes. In STOMP 1.1/1.2, certain special characters in headers are escaped per protocol rules; never assemble headers from untrusted user input without escaping.
 
-### 3.1 Kết nối và gửi message
+### 3.1 Connecting and Sending Messages
 
-Client STOMP 1.2 có thể bắt đầu bằng:
+A STOMP 1.2 client can start with:
 
 ```text
 CONNECT
@@ -82,9 +82,9 @@ heart-beat:10000,10000
 <NUL>
 ```
 
-Broker trả lời `CONNECTED` nếu chấp nhận kết nối, hoặc `ERROR` khi gặp lỗi tương ứng. `host` là header bắt buộc trong STOMP 1.1/1.2; việc broker có sử dụng virtual host hay không là câu chuyện cấu hình riêng. Ví dụ này minh họa credential lab, **không** an toàn khi gửi thẳng qua mạng công cộng không có TLS.
+The broker replies with `CONNECTED` if accepted, or `ERROR` on relevant failures. `host` is a required header in STOMP 1.1/1.2; whether the broker uses virtual hosts depends on its configuration. This example shows lab credentials and is **unsafe** over public networks without TLS.
 
-Producer gửi vào một queue theo convention của **ActiveMQ Classic**:
+A producer sends to a queue using **ActiveMQ Classic's** convention:
 
 ```text
 SEND
@@ -95,11 +95,11 @@ receipt:send-001
 create-order:ORD-101<NUL>
 ```
 
-`/queue/...` là **quy ước destination của Classic STOMP**, không được STOMP chuẩn hóa cho mọi provider. Header `receipt` yêu cầu broker hồi đáp `RECEIPT` khi broker xử lý frame liên quan; nó **không khẳng định đã có consumer xử lý nghiệp vụ hoặc database đã commit**. Cũng không nên suy từ một `RECEIPT` ra cam kết an toàn dữ liệu sau mất điện trong mọi cấu hình persistence/failover.
+`/queue/...` is **Classic STOMP's destination convention**, not standardized by STOMP across all providers. The `receipt` header requests a `RECEIPT` reply once the broker processes the frame; it **does not confirm a consumer completed business processing or committed a database**. Nor should a single `RECEIPT` be read as a durability guarantee across power loss under every persistence/failover setting.
 
-### 3.2 Subscribe và ACK ở phiên bản 1.2
+### 3.2 Subscribing and ACKing in Version 1.2
 
-Consumer đăng ký:
+A consumer subscribes:
 
 ```text
 SUBSCRIBE
@@ -110,7 +110,7 @@ ack:client-individual
 <NUL>
 ```
 
-Broker phân phối một message có thể trông như sau:
+The broker delivers a message looking like:
 
 ```text
 MESSAGE
@@ -123,7 +123,7 @@ content-type:text/plain
 create-order:ORD-101<NUL>
 ```
 
-Với **STOMP 1.2**, client ACK bằng giá trị của **header `ack` trong frame MESSAGE**:
+In **STOMP 1.2**, the client ACKs using the value of the **`ack` header in the `MESSAGE` frame**:
 
 ```text
 ACK
@@ -132,19 +132,19 @@ id:ack-token-456
 <NUL>
 ```
 
-**Không nhầm** `MESSAGE message-id` với **`ACK id`**. Tài liệu và client của STOMP 1.0/1.1 có thể biểu diễn khác; đừng chép lệnh ACK từ phiên bản cũ sang STOMP 1.2 mà không kiểm tra header/phiên bản đã thương lượng.
+**Do not confuse** `MESSAGE message-id` with **`ACK id`**. Older STOMP 1.0/1.1 docs and clients differ; never copy ACK formats from older versions without checking negotiated headers/versions.
 
-| `ack` khi SUBSCRIBE | Cơ chế | Hệ quả cần lưu ý |
+| `ack` on SUBSCRIBE | Mechanism | Operational Consequence |
 |---|---|---|
-| `auto` | Broker không chờ ACK riêng cho từng message ở tầng STOMP. | Không phù hợp khi ứng dụng cần tự xác nhận sau khi xử lý nghiệp vụ. |
-| `client` | ACK **cumulative** trong phạm vi subscription theo ngữ nghĩa STOMP. | Một ACK có thể bao gồm các message giao trước đó; xử lý không theo thứ tự dễ gây sai giả định. |
-| `client-individual` | ACK riêng cho một message. | Phù hợp xử lý độc lập, nhưng vẫn phải chống trùng khi message giao lại. |
+| `auto` | Broker does not wait for per-message ACKs at the STOMP layer. | Unsuitable when the app must confirm only after business processing succeeds. |
+| `client` | **Cumulative** ACK within the subscription per STOMP semantics. | One ACK can cover earlier delivered messages; out-of-order processing causes wrong assumptions. |
+| `client-individual` | Individual ACK per message. | Suitable for independent processing, though deduplication is still needed on redelivery. |
 
-Nếu không xử lý được, STOMP 1.1/1.2 hỗ trợ `NACK`. **NACK không đồng nghĩa broker sẽ retry vô hạn hoặc lập tức đưa vào DLQ**; cách giao lại, delay và DLQ chịu ảnh hưởng của ActiveMQ broker và policy đang chạy. Để kiểm soát kết quả, cần kiểm thử các tình huống disconnect, rollback/transaction và message độc trên chính broker.
+If processing fails, STOMP 1.1/1.2 supports `NACK`. **`NACK` does not mean the broker will retry forever or immediately move to a DLQ**; redelivery, delays, and DLQs depend on the ActiveMQ broker and active policies. Verify outcomes by testing disconnects, rollbacks/transactions, and poison messages directly on the broker.
 
-### 3.3 STOMP transaction và receipt có giới hạn gì?
+### 3.3 What Are the Limits of STOMP Transactions and Receipts?
 
-STOMP cho phép:
+STOMP supports:
 
 ```text
 BEGIN
@@ -153,7 +153,7 @@ transaction:tx-1
 <NUL>
 ```
 
-Sau đó các frame `SEND` hoặc `ACK` có thể mang `transaction:tx-1`; `COMMIT` hoặc `ABORT` kết thúc transaction. Ví dụ gửi message trong giao dịch:
+Subsequent `SEND` or `ACK` frames can carry `transaction:tx-1`; `COMMIT` or `ABORT` ends the transaction. Example sending within a transaction:
 
 ```text
 SEND
@@ -171,15 +171,15 @@ receipt:commit-1
 <NUL>
 ```
 
-Đây là **transaction trong kết nối STOMP được broker hỗ trợ**, không phải XA hay một giao dịch tự động bao gồm PostgreSQL, REST API hoặc consumer viết bằng MQTT. Receipt của `COMMIT` xác nhận thao tác broker theo protocol; không chứng minh rằng dịch vụ downstream đã hoàn tất tác vụ.
+This is a **broker-supported transaction within the STOMP connection**, not XA and not an atomic transaction spanning PostgreSQL, REST APIs, or MQTT consumers. A receipt for `COMMIT` confirms the broker's protocol operation; it does not prove downstream services completed their tasks.
 
-**Heartbeat** trong STOMP là trao đổi nhịp sống được thương lượng bằng `heart-beat:cx,cy` và phía broker; nó giúp nhận biết kết nối chết sớm hơn trong điều kiện thích hợp. Không dùng heartbeat như ACK cho message. Bản lab đơn giản có thể tắt heartbeat `0,0`, nhưng triển khai thực cần chọn timeout phù hợp với mạng/chi phí reconnect.
+**Heartbeat** in STOMP is a liveness exchange negotiated via `heart-beat:cx,cy` with the broker; it helps detect dead connections sooner under suitable conditions. Do not treat heartbeats as message ACKs. Simple labs can disable heartbeats with `0,0`, while real deployments should choose timeouts balancing network stability and reconnect overhead.
 
-## 4. MQTT 3.1.1: QoS, session, retained message và Will
+## 4. MQTT 3.1.1: QoS, Sessions, Retained Messages, and Will
 
-**MQTT** phổ biến ở thiết bị IoT hoặc client mạng không ổn định. MQTT dùng **topic name** khi publish và **topic filter** khi subscribe; một client có thể subscribe nhiều filter và nhận message có topic name phù hợp.
+**MQTT** is widely used on IoT devices and clients on unstable networks. MQTT uses a **topic name** when publishing and a **topic filter** when subscribing; a client can subscribe to multiple filters and receive matching messages.
 
-Ví dụ:
+Examples:
 
 ```text
 PUBLISH topic:           factory/line1/sensor7/state
@@ -187,134 +187,134 @@ SUBSCRIBE filter:        factory/+/sensor7/state
 SUBSCRIBE filter:        factory/#
 ```
 
-`+` khớp một cấp của đường topic, `#` khớp nhiều cấp và phải nằm ở cuối topic filter theo quy tắc MQTT. Ký tự `+`/`#` là wildcard của **subscription filter**; publisher không gửi đến wildcard thay cho một topic name cụ thể. Topic MQTT phân biệt chữ hoa/chữ thường và dấu `/`.
+`+` matches a single topic level, while `#` matches multiple levels and must appear at the end of a topic filter per MQTT rules. `+`/`#` are wildcards for **subscription filters**; publishers never publish to wildcards instead of a concrete topic name. MQTT topics are case-sensitive and delimited by `/`.
 
-### 4.1 QoS là bảo đảm giao message ở protocol, không phải business transaction
+### 4.1 QoS Is a Protocol Delivery Guarantee, Not a Business Transaction
 
-| MQTT QoS | Trao đổi ở protocol | Ngữ nghĩa chính | Giới hạn nghiệp vụ |
+| MQTT QoS | Protocol Exchange | Core Semantics | Business Limit |
 |---|---|---|---|
-| **0 — At most once** | PUBLISH, không có ACK bắt buộc ở protocol | Có thể mất message khi lỗi; ít overhead. | Không phù hợp với công việc bắt buộc có bằng chứng giao. |
-| **1 — At least once** | PUBLISH → PUBACK | Client/broker có thể phát lại nếu không chắc lần trước đã hoàn tất. | Có thể có **duplicate**; consumer phải idempotent khi cần. |
-| **2 — Exactly once (protocol flow)** | PUBLISH → PUBREC → PUBREL → PUBCOMP | Handshake tránh việc một lần giao QoS 2 bị xử lý lặp ở phạm vi giao thức/phiên tương ứng. | **Không đảm bảo một lần cập nhật database** hay ngữ nghĩa exactly-once qua bridge, JMS hoặc ứng dụng khác. |
+| **0 — At most once** | PUBLISH, no mandatory protocol ACK | Messages can be lost on failure; minimal overhead. | Unsuitable for tasks requiring proof of delivery. |
+| **1 — At least once** | PUBLISH → PUBACK | Client/broker can resend if unsure the previous attempt completed. | **Duplicates** can happen; consumers must be idempotent when needed. |
+| **2 — Exactly once (protocol flow)** | PUBLISH → PUBREC → PUBREL → PUBCOMP | Handshake avoids processing a single QoS 2 delivery twice within that protocol/session exchange. | **Does not guarantee a single DB update** or exactly-once semantics across bridges, JMS, or other apps. |
 
-QoS được xác định theo **từng chặng truyền**: publisher → broker và broker → subscriber. Subscription có mức QoS yêu cầu; mức giao đến subscriber do thỏa thuận/quy tắc protocol và khả năng broker quyết định, không thể chỉ nhìn QoS của publisher rồi suy ra cùng bảo đảm ở mọi consumer phía sau.
+QoS applies **per hop**: publisher → broker and broker → subscriber. A subscription requests a maximum QoS; the actual delivery QoS is decided by protocol rules and broker capabilities, so you cannot look only at the publisher's QoS and assume the same guarantee for downstream consumers.
 
-Kịch bản dễ gặp: publisher gửi `eventId=E7` ở QoS 1, broker đã nhận nhưng PUBACK bị mất; publisher gửi lại. Nếu consumer STOMP/JMS ghi nghiệp vụ khi nhận từng lần mà không dùng `eventId` chống trùng, cơ chế MQTT QoS 1 **không** bảo vệ dữ liệu khỏi cập nhật kép.
+A common scenario: a publisher sends `eventId=E7` at QoS 1; the broker receives it, `PUBACK` is lost, and the publisher resends. If a STOMP/JMS consumer writes business state on every arrival without deduplicating by `eventId`, MQTT QoS 1 **does not** protect data from double updates.
 
-### 4.2 Clean Session và client ID (MQTT 3.1.1)
+### 4.2 Clean Session and Client ID (MQTT 3.1.1)
 
-Trong MQTT 3.1.1, **Client Identifier** xác định phiên MQTT; cờ **Clean Session** quyết định việc broker có cố giữ trạng thái phiên hay không:
+In MQTT 3.1.1, the **Client Identifier** identifies the MQTT session, and the **Clean Session** flag decides whether the broker attempts to preserve session state:
 
-- `cleanSession=true`: phiên bắt đầu sạch, không kỳ vọng giữ subscription và backlog của phiên cũ khi client ngắt.
-- `cleanSession=false`: broker có thể duy trì subscription và các trạng thái giao QoS phù hợp, nhận và lưu message offline thuộc phạm vi được hỗ trợ và cấu hình, với điều kiện **client ID ổn định** và session đã được tạo.
-- Hai kết nối đồng thời dùng cùng client ID có thể khiến broker ngắt kết nối trước đó; không dùng client ID chung cho một đội thiết bị độc lập.
+- `cleanSession=true`: starts a clean session; previous subscriptions and backlogs are not expected to persist after disconnect.
+- `cleanSession=false`: the broker can preserve subscriptions and eligible QoS delivery state, buffering offline messages within supported limits and configuration, provided the **client ID is stable** and the session already existed.
+- Two concurrent connections using the same client ID can cause the broker to disconnect the earlier one; never share one client ID across a fleet of independent devices.
 
-Đừng hiểu `cleanSession=false` là “lưu tất cả message vô hạn”. Khả năng nhận khi reconnect phụ thuộc đã subscribe trước đó hay chưa, QoS, session store, giới hạn tài nguyên, expiration nếu áp dụng và hành vi cụ thể của broker/phiên bản. Với **MQTT 5**, `Clean Start` và `Session Expiry Interval` thay đổi cách diễn đạt; không coi chúng giống hệt một boolean Clean Session của 3.1.1.
+Do not read `cleanSession=false` as "store every message forever." What arrives on reconnect depends on prior subscriptions, QoS, session store, resource limits, expiration if applied, and the exact broker/version behavior. In **MQTT 5**, `Clean Start` and `Session Expiry Interval` change how this is expressed; do not treat them as identical to MQTT 3.1.1's single Clean Session boolean.
 
-### 4.3 Retained message hoàn toàn khác backlog offline
+### 4.3 Retained Messages Are Completely Different from Offline Backlogs
 
-Publisher có thể đặt cờ **RETAIN** cho một MQTT PUBLISH. Broker duy trì message retained gần nhất **theo topic** và có thể gửi đến client **mới subscribe** filter tương ứng. Một bản publish retained mới cho cùng topic thay thế retained cũ. Với MQTT 3.1.1, publish retained có payload độ dài **0** thường dùng để xóa retained message của topic.
+A publisher can set the **RETAIN** flag on an MQTT PUBLISH. The broker retains the latest retained message **per topic** and can deliver it to **newly subscribing** clients matching the filter. A new retained publish on the same topic replaces the previous retained message. In MQTT 3.1.1, publishing a retained message with a **0-byte** payload normally clears the topic's retained message.
 
 ```mermaid
 sequenceDiagram
     participant P as MQTT publisher
     participant B as Broker
-    participant S as MQTT subscriber mới
+    participant S as New MQTT subscriber
     P->>B: PUBLISH device/7/state = ON, RETAIN=1
-    Note over B: Giữ retained state cho topic
+    Note over B: Keep retained state for topic
     S->>B: SUBSCRIBE device/+/state
     B-->>S: Retained state device/7/state = ON
     P->>B: PUBLISH device/7/state = OFF, RETAIN=1
-    B-->>S: Message mới khi S đang online
+    B-->>S: New message while S is online
 ```
 
-**Retained không phải lịch sử:** broker thường giữ giá trị retained **cuối** của mỗi topic, không giữ mọi lần thay đổi. **Retained không phải persistent session:** một client mới vẫn có thể nhận retained snapshot mà chưa từng tạo session trước đó; một offline persistent session có thể nhận backlog QoS phù hợp ngoài retained message.
+**Retained is not history:** the broker typically holds only the **latest** retained value per topic, not every historical change. **Retained is not a persistent session:** a brand-new client can still receive the retained snapshot without an existing session, whereas an offline persistent session receives eligible QoS backlog beyond retained messages.
 
-Khi message MQTT được chuyển sang STOMP/JMS, đừng mặc định cờ retained trở thành header JMS/STOMP chuẩn, hoặc một message STOMP gửi vào cùng topic sẽ tự cập nhật retained store. Cách broker ánh xạ tính năng riêng này cần kiểm tra trên phiên bản cụ thể.
+When MQTT messages cross into STOMP/JMS, do not assume the retained flag turns into a standard JMS/STOMP header, or that a STOMP message sent to the same topic updates the retained store. Check how your specific broker version maps this feature.
 
 ### 4.4 Last Will and Testament (Will)
 
-Client MQTT có thể cấu hình **Will** tại CONNECT: topic, payload, QoS và có thể cờ retained. Broker công bố Will khi phát hiện kết nối bị mất **không theo đường ngắt kết nối bình thường** theo điều kiện protocol, ví dụ thiết bị tắt nguồn hoặc mạng rớt. DISCONNECT bình thường không phải tín hiệu để broker phát Will.
+An MQTT client can specify a **Will** during CONNECT: topic, payload, QoS, and optional retain flag. The broker publishes the Will when it detects the connection ended **abnormally** under protocol conditions, such as power loss or network drop. A normal `DISCONNECT` does not trigger the Will.
 
-Ví dụ ứng dụng giám sát dùng `device/7/availability = offline` làm Will và publish `online` retained sau khi kết nối. Khi thiết bị mất kết nối đột ngột, broker có thể phát `offline`. Độ trễ phụ thuộc keepalive và việc broker phát hiện mất kết nối; đây **không phải đồng hồ phát hiện sự cố tức thời**. Bên nhận phải chịu được trạng thái cập nhật chậm, trùng và trường hợp reconnect nhanh.
+For example, a monitoring app sets `device/7/availability = offline` as its Will and publishes `online` retained after connecting. When the device drops unexpectedly, the broker can publish `offline`. Latency depends on keepalive and broker disconnect detection; this is **not an instant failure detector**. Receivers must tolerate delayed updates, duplicates, and rapid reconnects.
 
-## 5. Cấu hình listener STOMP/MQTT trên Classic và Artemis
+## 5. Configuring STOMP/MQTT Listeners on Classic and Artemis
 
-Hai broker có lớp cấu hình riêng. Các đoạn dưới đây là **snippet dành cho môi trường lab**, cần đặt vào đúng phần tử có sẵn trong cấu hình bản phát hành đang sử dụng. Không thay thế nguyên file cấu hình và không mở listener plaintext ra Internet.
+The two brokers use distinct configuration layouts. The snippets below are **lab snippets** to place inside the appropriate existing elements of your deployed release. Do not replace the entire config file and never expose plaintext listeners to the Internet.
 
-### 5.1 ActiveMQ Classic: transport connectors
+### 5.1 ActiveMQ Classic: Transport Connectors
 
-Trong broker Classic, cấu hình listener thường nằm trong `<transportConnectors>` của `activemq.xml`:
+In Classic, listener configuration typically lives inside `<transportConnectors>` of `activemq.xml`:
 
 ```xml
-<!-- Các connector trong cấu hình broker Classic 5.x -->
+<!-- Connectors in Classic 5.x broker configuration -->
 <transportConnectors>
     <transportConnector name="stomp" uri="stomp://0.0.0.0:61613"/>
     <transportConnector name="mqtt" uri="mqtt://0.0.0.0:1883"/>
 </transportConnectors>
 ```
 
-- `61613` là cổng STOMP TCP minh họa; `1883` là cổng MQTT TCP phổ biến.
-- `0.0.0.0` làm broker lắng nghe trên nhiều interface; trong Docker cần publish host port có kiểm soát, chẳng hạn chỉ bind `127.0.0.1` ở máy phát triển. Trên server production, giới hạn mạng và dùng TLS.
-- Nếu Classic đã có các connector khác như OpenWire, **thêm hai connector vào danh sách hiện có**, không xóa cấu hình transport đang phục vụ các ứng dụng khác.
-- Địa chỉ `stomp://` và `mqtt://` là scheme giao thức của **Classic**; cơ chế hỗ trợ SSL/TLS, auth và transport options cần đọc theo đúng bản Classic, không suy từ chuỗi URI minh họa.
+- `61613` is the illustrative STOMP TCP port; `1883` is the standard MQTT TCP port.
+- `0.0.0.0` listens on all interfaces; in Docker, publish host ports carefully, such as binding only `127.0.0.1` on a dev machine. On production servers, restrict network access and use TLS.
+- If Classic already has other connectors like OpenWire, **append these two to the existing list** rather than deleting transports serving other apps.
+- `stomp://` and `mqtt://` are **Classic** protocol schemes; SSL/TLS, auth, and transport options must be checked against your exact Classic version rather than inferred from illustrative URIs.
 
-**Destination của Classic STOMP:** convention thường là `/queue/<name>` và `/topic/<name>`. Một frame `SEND destination:/queue/lab.protocol.orders` nhắm vào **queue**, còn `/topic/lab.protocol.events` nhắm vào **topic**. Tên topic MQTT và cách converter của Classic biểu diễn destination nội bộ phải được **kiểm tra thực nghiệm**, nhất là dấu `/`, `.`, filter wildcard và bridge tới JMS.
+**Classic STOMP destinations:** the usual convention is `/queue/<name>` and `/topic/<name>`. A `SEND destination:/queue/lab.protocol.orders` targets a **queue**, while `/topic/lab.protocol.events` targets a **topic**. MQTT topic names and how Classic's converter represents internal destinations must be **verified experimentally**, especially around `/`, `.`, wildcard filters, and JMS bridges.
 
-### 5.2 ActiveMQ Artemis: protocol acceptors
+### 5.2 ActiveMQ Artemis: Protocol Acceptors
 
-Với Artemis, một cấu hình `broker.xml` minh họa:
+For Artemis, an illustrative `broker.xml` snippet:
 
 ```xml
-<!-- Các acceptor trong phần <acceptors> đang tồn tại của Artemis -->
+<!-- Acceptors inside Artemis's existing <acceptors> section -->
 <acceptor name="stomp-lab">tcp://0.0.0.0:61613?protocols=STOMP</acceptor>
 <acceptor name="mqtt-lab">tcp://0.0.0.0:1883?protocols=MQTT</acceptor>
 ```
 
-Đây là **nội dung của phần `<acceptors>`**, không phải một file XML hoàn chỉnh. Artemis hỗ trợ mô hình **address** + **queue** và routing type ANYCAST/MULTICAST; STOMP/MQTT client giao tiếp qua các lớp chuyển đổi đến mô hình đó. **Không gắn nhãn JMS Queue, MQTT topic và STOMP destination là một loại đối tượng duy nhất**; khi test phải xem address, queue, filter/routing và plugin protocol manager đã tạo gì.
+This is **content for `<acceptors>`**, not a complete XML file. Artemis uses the **address** + **queue** model with ANYCAST/MULTICAST routing; STOMP/MQTT clients talk through protocol adapters mapped onto that model. **Do not label a JMS Queue, MQTT topic, and STOMP destination as the exact same kind of object**; when testing, inspect what addresses, queues, filters/routing, and protocol managers created.
 
-Tùy phiên bản, một cổng Artemis có thể hỗ trợ nhiều protocol theo cấu hình `protocols`. Ví dụ dùng **cổng riêng** giúp debug dễ hơn. Cấu hình auto-create address/queue, quyền truy cập, wildcard routing và mặc định MQTT phải kiểm tra trong môi trường đang triển khai.
+Depending on version, one Artemis port can accept multiple protocols via `protocols`. Using **separate ports** makes debugging clearer in examples. Auto-creation of addresses/queues, permissions, wildcard routing, and MQTT defaults must be verified in your deployed environment.
 
-### 5.3 Kiểm chứng listener trước khi so sánh ngữ nghĩa
+### 5.3 Verifying Listeners Before Comparing Semantics
 
-Không có listener thì mọi phép thử cross-protocol đều thất bại ở tầng kết nối. Trình tự kiểm tra:
+Without working listeners, every cross-protocol test fails at the connection layer. Verification order:
 
-1. Broker khởi động thành công sau khi thêm connector/acceptor; không có lỗi XML hoặc trùng cổng.
-2. Cổng TCP `61613` và `1883` có listener; kết nối tới đúng host/port từ nơi chạy client.
-3. Client vượt qua authentication và được phép send/subscribe đến destination tương ứng.
-4. STOMP thương lượng được version; MQTT CONNECT nhận CONNACK với kết quả chấp nhận.
-5. Quan sát được destination/address, consumer/session và message metrics tại console/management API của broker.
+1. Broker starts cleanly after adding connectors/acceptors with no XML errors or port conflicts.
+2. TCP ports `61613` and `1883` are listening and reachable from where clients run.
+3. Clients pass authentication and have send/subscribe permissions for target destinations.
+4. STOMP negotiates its version; MQTT CONNECT receives an accepted CONNACK.
+5. Destinations/addresses, consumers/sessions, and message metrics are visible in the broker console/management API.
 
-Nếu chạy broker trong container, `localhost` của máy host và `localhost` trong container **không phải cùng namespace mạng**. Host phải dùng cổng đã được publish; container khác cùng network thường phải gọi theo DNS service/container thay vì `localhost`.
+If running the broker in a container, host `localhost` and container `localhost` are **not in the same network namespace**. Clients on the host must use published ports; other containers on the same Docker network usually connect via service/container DNS instead of `localhost`.
 
-## 6. Bảng giới hạn ánh xạ ngữ nghĩa giữa STOMP, MQTT và JMS
+## 6. Semantic Mapping Limits Table: STOMP, MQTT, and JMS
 
-Đây là phần quan trọng nhất khi tích hợp hai loại client trên cùng broker.
+This is the most critical reference when integrating different protocol clients on the same broker.
 
-| Tính chất | STOMP 1.2 | MQTT 3.1.1 | JMS / broker | Rủi ro nếu coi là tương đương |
+| Property | STOMP 1.2 | MQTT 3.1.1 | JMS / Broker | Risk If Treated as Equivalent |
 |---|---|---|---|---|
-| **Destination** | Header chuỗi `destination`; quy ước do broker định nghĩa. | Topic name/filter phân cấp bằng `/`. | JMS Queue/Topic; Artemis address/queue và routing. | Sai tên/routing: không ai nhận, hoặc nhiều consumer đều nhận thay vì chia việc. |
-| **Phân phối queue** | Classic convention `/queue/X`. | Subscribe thường là pub/sub theo topic. | Competing consumers trên một queue. | MQTT topic subscriber thông thường **không mặc nhiên** là worker chia tải của JMS queue. |
-| **Xác nhận** | `ACK`/`NACK`, có mode auto/client/client-individual. | QoS 0/1/2, handshake packet. | JMS acknowledgment hoặc transacted session. | MQTT PUBACK không chứng minh consumer STOMP đã ACK; STOMP ACK không đồng nghĩa commit DB. |
-| **Giao dịch** | BEGIN/COMMIT/ABORT cho hoạt động STOMP được hỗ trợ. | MQTT 3.1.1 không có transaction bao nhiều PUBLISH theo kiểu STOMP. | JMS session transaction, có thể có XA ở cấu hình riêng. | Không suy từ QoS 2 ra rollback atomic cho nhiều message hoặc database. |
-| **Offline session** | Durable subscription bằng extension broker khi hỗ trợ. | Client ID + Clean Session false + state/QoS phù hợp. | Durable JMS topic subscription. | Khác danh tính, phạm vi backlog và lifecycle; không chuyển trạng thái bền vững 1–1. |
-| **Retained / last value** | Không có retained message chuẩn STOMP. | Retained message theo topic. | Header/store riêng của broker hoặc ứng dụng. | Gửi STOMP không tự biến thành retained MQTT; MQTT retained không phải lịch sử JMS. |
-| **Last Will** | Không có Will tương đương trong STOMP core. | Will cấu hình lúc CONNECT. | Có thể dùng nghiệp vụ phát status riêng. | Không giả định STOMP disconnect sinh ra MQTT Will. |
-| **Wildcard** | Không được STOMP chuẩn hóa; broker có destination pattern riêng. | `+` một cấp, `#` nhiều cấp. | Classic wildcard `*`/`>`; Artemis wildcard config. | Filter `a/+/b` không chuyển thành `a.*.b` chỉ bằng thay chuỗi nếu không có mapping rõ. |
-| **Headers/properties** | Header dạng text, escape/encoding theo STOMP. | Payload bytes, MQTT 3.1.1 không có generic application header set như JMS. | JMS headers và typed properties. | Mất kiểu dữ liệu, priority, correlation ID, selector hoặc metadata khi đổi protocol. |
-| **TTL/expiration** | Không có một TTL tương đương chung cho mọi broker; có thể dùng header extension. | MQTT 3.1.1 không có Message Expiry Interval chuẩn như MQTT 5. | JMS expiration và broker policy. | TTL không được giữ nguyên qua chuyển đổi nếu không có hợp đồng và converter cụ thể. |
-| **Ordering** | Phụ thuộc dispatch, subscription, transaction và ACK. | Có quy tắc ordering theo QoS/luồng nhưng chịu retry và session. | Phụ thuộc producer/consumer, redelivery, priority, prefetch. | Không coi thứ tự xử lý cuối cùng là giống nhau qua nhiều giao thức/worker. |
-| **Encoding payload** | Text/binary qua body, `content-type` tùy client. | Payload bytes; app tự định nghĩa JSON, Protobuf, v.v. | TextMessage/BytesMessage/MapMessage… | Byte array chưa chắc giải mã thành JMS TextMessage hoặc text UTF-8 một cách nhất quán. |
+| **Destination** | `destination` string header; broker-defined convention. | Hierarchical `/` topic names/filters. | JMS Queue/Topic; Artemis address/queue and routing. | Wrong name/routing: nobody receives, or every consumer gets copies instead of load-sharing. |
+| **Queue distribution** | Classic `/queue/X` convention. | Subscriptions normally behave as topic pub/sub. | Competing consumers on a queue. | Standard MQTT topic subscribers **do not automatically** share work like a JMS queue. |
+| **Acknowledgment** | `ACK`/`NACK` with `auto`/`client`/`client-individual`. | QoS 0/1/2 packet handshakes. | JMS acknowledgment or transacted sessions. | MQTT PUBACK does not prove STOMP consumer ACKed; STOMP ACK does not mean DB committed. |
+| **Transactions** | `BEGIN`/`COMMIT`/`ABORT` for supported STOMP ops. | MQTT 3.1.1 has no multi-PUBLISH transaction like STOMP. | JMS session transactions, optional XA in specific setups. | Do not infer multi-message or DB atomic rollback from QoS 2. |
+| **Offline sessions** | Durable subscriptions via broker extensions where supported. | Client ID + `cleanSession=false` + compatible state/QoS. | Durable JMS topic subscriptions. | Different identities, backlog scopes, and lifecycles; not a 1–1 state transfer. |
+| **Retained / last value** | No standard STOMP retained message concept. | Per-topic retained message. | Broker- or app-specific store/headers. | STOMP sends do not automatically become MQTT retained; MQTT retained is not JMS history. |
+| **Last Will** | No equivalent in core STOMP. | Will configured at CONNECT. | Custom business status events can be used. | Do not assume STOMP disconnects emit an MQTT Will. |
+| **Wildcards** | Not standardized by STOMP; broker-specific destination patterns. | `+` single-level, `#` multi-level. | Classic `*`/`>` wildcards; Artemis wildcard config. | Filter `a/+/b` does not become `a.*.b` merely by string substitution without explicit mapping. |
+| **Headers/properties** | Text headers with STOMP escaping/encoding. | Byte payload; MQTT 3.1.1 lacks generic app header sets like JMS. | JMS headers and typed properties. | Lost data types, priority, correlation IDs, selectors, or metadata across protocols. |
+| **TTL/expiration** | No universal TTL across brokers; extension headers possible. | MQTT 3.1.1 lacks standard Message Expiry Interval (added in MQTT 5). | JMS expiration and broker policies. | TTL is not preserved across conversions without an explicit contract and converter. |
+| **Ordering** | Depends on dispatch, subscriptions, transactions, and ACKs. | Has QoS/flow ordering rules, affected by retries and sessions. | Depends on producer/consumer, redelivery, priority, prefetch. | Do not assume end-to-end processing order holds across protocols/workers. |
+| **Payload encoding** | Text/binary body with optional `content-type`. | Byte payload; app defines JSON, Protobuf, etc. | `TextMessage`/`BytesMessage`/`MapMessage`… | Byte arrays may not decode cleanly into `TextMessage` or consistent UTF-8 text. |
 
-**Nguyên tắc thiết kế:** mỗi khi đi qua protocol converter hoặc bridge, hãy liệt kê **cái được giữ**, **cái bị biến đổi**, **cái bị loại**, và **cái phải thiết kế thêm trong ứng dụng**. Không phê duyệt tích hợp chỉ bằng bài test “message đến được consumer”.
+**Design principle:** whenever crossing a protocol converter or bridge, list **what is preserved**, **what is transformed**, **what is dropped**, and **what the application must add**. Never approve an integration based only on a "message reached the consumer" test.
 
-### 6.1 Queue, MQTT topic và shared subscription
+### 6.1 Queues, MQTT Topics, and Shared Subscriptions
 
-Ví dụ nghiệp vụ: 10 worker cần chia 1.000 job. Với Classic JMS queue hoặc STOMP destination `/queue/jobs`, nhiều consumer trên **cùng queue** cạnh tranh nhận. Với MQTT 3.1.1, nếu 10 client subscribe **cùng topic filter**, về bản chất mỗi subscription có thể nhận bản sao message phù hợp: **không tự chia 1.000 job cho 10 người**.
+Business case: 10 workers need to split 1,000 jobs. With a Classic JMS queue or STOMP destination `/queue/jobs`, multiple consumers on the **same queue** compete for messages. In MQTT 3.1.1, if 10 clients subscribe to the **same topic filter**, each subscription normally receives a copy of matching messages: **it does not automatically distribute 1,000 jobs across 10 workers**.
 
-Một số broker hỗ trợ **shared subscription** bằng cú pháp mở rộng hoặc MQTT 5, nhưng mức hỗ trợ và hành vi với MQTT 3.1.1 **không thể mặc định**. Nếu muốn dùng MQTT làm job dispatch, phải xác nhận broker/version có cơ chế shared subscription phù hợp hoặc tạo adapter nhận MQTT rồi enqueue vào queue nghiệp vụ; đừng dựa vào topic thường để tạo competing consumers.
+Some brokers support **shared subscriptions** via extension syntax or MQTT 5, though support and behavior in MQTT 3.1.1 **cannot be assumed**. To use MQTT for job dispatch, verify whether your broker/version supports shared subscriptions properly or introduce an adapter that consumes MQTT and enqueues onto a business queue; do not rely on regular topics for competing consumers.
 
-### 6.2 ACK STOMP không tương ứng với QoS 1/2 MQTT
+### 6.2 STOMP ACK Does Not Correspond to MQTT QoS 1/2
 
 ```mermaid
 flowchart LR
@@ -322,29 +322,29 @@ flowchart LR
     B -->|"PUBACK"| A
     B -->|"MESSAGE"| C["STOMP consumer<br/>client-individual"]
     C -->|"ACK"| B
-    C -->|"Ghi database"| D[("DB")]
+    C -->|"Write database"| D[("DB")]
 ```
 
-**PUBACK** chứng tỏ một chặng MQTT đã được xác nhận theo QoS; **STOMP ACK** liên quan một message được giao đến consumer STOMP. Hai thời điểm này có thể cách nhau rất lâu, và lỗi database có thể xảy ra sau một trong hai mốc. Để có nghiệp vụ **at-least-once + idempotency**, cần định danh message/event ổn định, transaction database và cơ chế xác nhận message đúng thời điểm.
+**PUBACK** confirms one MQTT hop per QoS; **STOMP ACK** applies to a message delivered to the STOMP consumer. Those two moments can be far apart, and a database failure can happen around either one. For **at-least-once + idempotency**, you need a stable message/event identifier, database transactions, and properly timed message acknowledgment.
 
-Nếu hai message cùng `eventId` đi tới STOMP consumer sau producer retry, ACK trên cả hai lần nhận **không biến chúng thành một lần ghi DB**. Ràng buộc unique theo `eventId` trong transaction nghiệp vụ vẫn là cách bảo vệ cần thiết.
+If two messages with the same `eventId` arrive at a STOMP consumer after a producer retry, ACKing both deliveries **does not turn them into a single DB write**. A unique constraint on `eventId` inside the business transaction remains essential protection.
 
-### 6.3 Retained, durable và recovery cache là ba cơ chế khác
+### 6.3 Retained, Durable, and Recovery Cache Are Three Separate Mechanisms
 
-Giả sử client đến muộn cần biết thiết bị `sensor7` đang `ON`:
+Suppose a late-joining client needs to know `sensor7` is `ON`:
 
-1. **MQTT retained:** có thể cấp ngay message retained mới nhất của **đúng topic**, nếu broker đã lưu và client subscribe phù hợp.
-2. **MQTT persistent session:** có thể giao các message QoS phù hợp tồn trong **session đã tạo trước khi offline**; không có nghĩa tự tìm lịch sử từ khi chưa đăng ký.
-3. **STOMP/JMS durable topic subscription:** backlog gắn với **subscription có danh tính và vòng đời riêng**.
-4. **Classic retroactive subscription recovery:** extension riêng cho subscriber đến muộn nhận một cửa sổ replay do broker policy giữ; không giống retained store MQTT.
+1. **MQTT retained:** can immediately deliver the latest retained message for **that exact topic**, if saved by the broker and matched by the subscription.
+2. **MQTT persistent session:** can deliver eligible QoS messages queued for an **already-established session while offline**; it does not retroactively gather history from before the client ever subscribed.
+3. **STOMP/JMS durable topic subscription:** backlog tied to a **named subscription with its own identity and lifecycle**.
+4. **Classic retroactive subscription recovery:** a Classic-specific extension giving late subscribers a replay window retained by broker policy; unlike MQTT retained storage.
 
-Không gọi cả bốn là “message retention” rồi giả định giống nhau. Từng cơ chế có **điểm bắt đầu lưu**, **phạm vi theo topic hay subscription**, **điều kiện tồn tại qua restart** và **chính sách loại bỏ** khác nhau.
+Do not lump all four together as "message retention" and assume identical semantics. Each differs in **when storage starts**, **topic vs. subscription scope**, **restart survival conditions**, and **eviction policies**.
 
-**Ví dụ durable STOMP riêng của Classic:** trên kết nối `STOMP` (header `CONNECT`), client có thể gửi `client-id:dashboard-7`; khi `SUBSCRIBE` topic, dùng thêm `activemq.subscriptionName:status-sub`. Broker Classic dùng danh tính này để quản lý durable subscription theo extension của nó. Khi reconnect cần giữ ổn định client ID, subscription name và topic; `activemq.subscriptionName` **không phải header chuẩn chung của mọi STOMP broker**, đồng thời không đồng nghĩa với MQTT `cleanSession=false`. Khi thử nghiệm, hãy kiểm tra số durable subscribers và backlog thực tế bằng công cụ quản trị của Classic.
+**Classic-specific STOMP durable example:** on a `STOMP` connection (`CONNECT` headers), a client can send `client-id:dashboard-7`; when sending `SUBSCRIBE` to a topic, it adds `activemq.subscriptionName:status-sub`. Classic uses this identity to manage a durable subscription via its extension. On reconnect, keep client ID, subscription name, and topic identical; `activemq.subscriptionName` is **not a standard header across all STOMP brokers**, nor is it equivalent to MQTT `cleanSession=false`. During testing, inspect durable subscriber counts and actual backlogs in Classic's management tools.
 
-### 6.4 Headers, trace và message identity
+### 6.4 Headers, Tracing, and Message Identity
 
-Trong một thiết kế nhiều giao thức, nên định nghĩa **envelope nghiệp vụ trong payload**, không chỉ dựa vào header của một protocol:
+In a multi-protocol design, define a **business envelope inside the payload** instead of relying solely on one protocol's headers:
 
 ```json
 {
@@ -357,13 +357,13 @@ Trong một thiết kế nhiều giao thức, nên định nghĩa **envelope ngh
 }
 ```
 
-Kèm theo quy ước: UTF-8 JSON, thời gian UTC ISO-8601, `eventId` giữ nguyên qua retry, rule de-duplication và cách cập nhật schema. MQTT 3.1.1 không có generic typed properties như JMS; nếu dùng duy nhất JMSCorrelationID hay STOMP header `correlation-id`, client MQTT có thể không nhận metadata đó theo ý định. Thực hiện **integration contract test** để xác định mã hóa payload và metadata nào có thể phục hồi sau converter.
+Pair this with clear conventions: UTF-8 JSON, ISO-8601 UTC timestamps, `eventId` preserved across retries, deduplication rules, and schema evolution rules. MQTT 3.1.1 has no generic typed properties like JMS; relying exclusively on `JMSCorrelationID` or a STOMP `correlation-id` header means MQTT clients may not receive that metadata as expected. Run **integration contract tests** to verify payload encoding and which metadata survives conversion.
 
-## 7. Thực hành 1 — kiểm tra STOMP 1.2 bằng Java Socket
+## 7. Lab 1 — Inspecting STOMP 1.2 Using a Java Socket
 
-Mục đích là **quan sát frame STOMP và ACK token thật**, không phụ thuộc vào API JMS. Dùng JDK 17, broker Classic có STOMP listener TCP `127.0.0.1:61613` và tài khoản lab `labuser/labpass123` (đổi theo môi trường của bạn). Nếu dùng Artemis, xác nhận acceptor STOMP và destination routing phù hợp trước khi chạy thử; `/queue/...` trong mã là convention nhắm vào **Classic**.
+The goal is to **observe real STOMP frames and ACK tokens** without relying on the JMS API. Uses JDK 17, a Classic broker with a STOMP TCP listener at `127.0.0.1:61613`, and lab credentials `labuser/labpass123` (adjust for your environment). If using Artemis, verify its STOMP acceptor and destination routing before running; `/queue/...` in the code targets **Classic's** convention.
 
-Tạo file **`StompProbe.java`**:
+Create **`StompProbe.java`**:
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -387,7 +387,7 @@ public final class StompProbe {
             InputStream input = socket.getInputStream();
             OutputStream output = socket.getOutputStream();
 
-            // Chỉ dùng trong lab qua TCP nội bộ. Trên mạng thật dùng TLS.
+            // For local TCP lab only. Use TLS on real networks.
             writeFrame(output, "CONNECT\n"
                     + "accept-version:1.2\n"
                     + "host:localhost\n"
@@ -455,7 +455,7 @@ public final class StompProbe {
     private static void writeFrame(OutputStream out, String frame)
             throws Exception {
         out.write(frame.getBytes(StandardCharsets.UTF_8));
-        out.write(0); // Terminator NUL của STOMP.
+        out.write(0); // STOMP NUL terminator.
         out.flush();
     }
 
@@ -465,7 +465,7 @@ public final class StompProbe {
         do {
             c = in.read();
             if (c < 0) throw new EOFException("Connection closed");
-        } while (c == '\n' || c == '\r'); // Bỏ qua heartbeat đầu frame.
+        } while (c == '\n' || c == '\r'); // Skip leading heartbeat bytes.
         buffer.write(c);
         while ((c = in.read()) >= 0) {
             if (c == 0) {
@@ -493,89 +493,89 @@ public final class StompProbe {
 }
 ```
 
-Chạy tại thư mục chứa file:
+Run from the directory containing the file:
 
 ```bash
 javac StompProbe.java
 java StompProbe
 ```
 
-Kết quả kỳ vọng là chương trình in `STOMP session established`, `MESSAGE body`, hai `RECEIPT` cho gửi và ACK, rồi `SEND, MESSAGE, ACK confirmed`. Vòng nhận **không giả định thứ tự** frame `MESSAGE` và `RECEIPT`, vì broker có thể dispatch message và xử lý receipt theo lịch khác nhau.
+Expected output prints `STOMP session established`, `MESSAGE body`, two `RECEIPT`s for send and ACK, and `SEND, MESSAGE, ACK confirmed`. The receive loop **makes no assumption about the order** of `MESSAGE` and `RECEIPT` frames, because the broker may dispatch messages and emit receipts on different schedules.
 
-**Giới hạn của probe:** đây là parser tối giản cho **body văn bản không chứa byte NUL** để người học nhìn rõ frame. Nó không hỗ trợ đầy đủ quy tắc `content-length`, escape header, heartbeat, reconnect hoặc TLS; không dùng làm STOMP client production. Với payload nhị phân hoặc text có byte `0x00`, phải đọc chính xác số byte theo `content-length` trước khi xử lý NUL kết thúc frame.
+**Probe limitations:** this is a minimal parser for **text bodies containing no NUL bytes** so learners can clearly see the frames. It does not handle full `content-length` framing, header escaping, heartbeats, reconnects, or TLS; do not use it as a production STOMP client. For binary payloads or text containing `0x00` bytes, you must read the exact byte count given by `content-length` before consuming the trailing NUL frame terminator.
 
-Nếu bị `Connection refused`, kiểm tra listener `61613`; nếu nhận frame `ERROR`, xem authentication, quyền subscribe/send và convention destination; nếu timeout, kiểm tra version STOMP, broker log và message routing.
+If you get `Connection refused`, check listener `61613`; if you receive an `ERROR` frame, check authentication, send/subscribe permissions, and destination conventions; if it times out, check the STOMP version, broker logs, and message routing.
 
-## 8. Thực hành 2 — MQTT QoS, retained và persistent session
+## 8. Lab 2 — MQTT QoS, Retained, and Persistent Sessions
 
-Thực hành dùng **mosquitto-clients** (`mosquitto_pub`, `mosquitto_sub`) kết nối vào listener MQTT `127.0.0.1:1883` của Classic hoặc Artemis. Cài client theo hệ điều hành; đây chỉ là công cụ thử **MQTT protocol**, không bắt buộc triển khai thêm Mosquitto broker riêng khi đang muốn kiểm chứng ActiveMQ. Thay user/password theo cấu hình broker lab.
+This lab uses **mosquitto-clients** (`mosquitto_pub`, `mosquitto_sub`) connecting to the MQTT listener `127.0.0.1:1883` on Classic or Artemis. Install the client package for your OS; this is only a test tool for the **MQTT protocol**, with no need to deploy a separate Mosquitto broker when testing ActiveMQ. Adjust user/password to match your lab broker.
 
-### 8.1 MQTT QoS 1 và topic filter
+### 8.1 MQTT QoS 1 and Topic Filters
 
-Mở terminal A trước:
+Open Terminal A first:
 
 ```bash
 mosquitto_sub -h 127.0.0.1 -p 1883 -u labuser -P labpass123 \
   -t 'lab/devices/+/state' -q 1 -v
 ```
 
-Terminal B phát message:
+Terminal B publishes a message:
 
 ```bash
 mosquitto_pub -h 127.0.0.1 -p 1883 -u labuser -P labpass123 \
   -t 'lab/devices/sensor7/state' -q 1 -m 'ON'
 ```
 
-Terminal A thường in `lab/devices/sensor7/state ON`. Đây là **test pub/sub MQTT**, không tự chứng minh topic này tương ứng với STOMP `/topic/lab.devices.sensor7.state`. Để kiểm tra cross-protocol, phải xem destination/address được broker tạo và lập phép thử mapping tường minh.
+Terminal A usually prints `lab/devices/sensor7/state ON`. This is an **MQTT pub/sub test** and does not automatically prove this topic maps to STOMP `/topic/lab.devices.sensor7.state`. To test cross-protocol routing, inspect the destinations/addresses created by the broker and design an explicit mapping test.
 
-### 8.2 Retained message với subscriber đến sau
+### 8.2 Retained Messages with a Late Subscriber
 
-Gửi một retained message:
+Publish a retained message:
 
 ```bash
 mosquitto_pub -h 127.0.0.1 -p 1883 -u labuser -P labpass123 \
   -t 'lab/devices/sensor7/state' -q 1 -r -m 'READY'
 ```
 
-Sau khi producer kết thúc, mở một subscriber **mới**:
+After the producer finishes, start a **new** subscriber:
 
 ```bash
 mosquitto_sub -h 127.0.0.1 -p 1883 -u labuser -P labpass123 \
   -t 'lab/devices/sensor7/state' -q 1 -v -C 1
 ```
 
-Trong cấu hình broker có hỗ trợ retained store như kỳ vọng, subscriber mới có thể nhận ngay `READY` dù không hiện diện lúc publisher gửi. `-r` đặt retained flag ở publisher, `-C 1` giúp subscriber tự thoát sau một message, còn `-v` in topic kèm payload.
+In a broker setup supporting retained storage as expected, the new subscriber can immediately receive `READY` even though it was not online during publishing. `-r` sets the retained flag on the publisher, `-C 1` exits after one message, and `-v` prints the topic alongside the payload.
 
-Để **xóa retained value của riêng topic lab**:
+To **clear the retained value on your lab topic only**:
 
 ```bash
 mosquitto_pub -h 127.0.0.1 -p 1883 -u labuser -P labpass123 \
   -t 'lab/devices/sensor7/state' -q 1 -r -n
 ```
 
-`-n` gửi payload rỗng. Chỉ chạy lệnh xóa trên topic lab do bạn quản lý. Nếu broker không trả kết quả mong đợi, kiểm tra phiên bản/feature retained của ActiveMQ, authorization, topic mapping và trạng thái persistence thay vì mặc định lỗi nằm ở CLI.
+`-n` sends an empty payload. Only run this clear command on lab topics you own. If the broker does not behave as expected, check ActiveMQ's version/retained support, authorization, topic mapping, and persistence state rather than blaming the CLI immediately.
 
-### 8.3 Session bền qua disconnect trong MQTT 3.1.1
+### 8.3 Persistent Sessions Across Disconnects in MQTT 3.1.1
 
-Đặt client ID ổn định, subscribe với **Clean Session false** theo tùy chọn `-c` của mosquitto client:
+Set a stable client ID and subscribe with **Clean Session false** via the mosquitto `-c` flag:
 
 ```bash
 mosquitto_sub -h 127.0.0.1 -p 1883 -u labuser -P labpass123 \
   -c -i lab-stable-subscriber-7 -q 1 -t 'lab/offline/jobs/#' -v
 ```
 
-Sau khi nhận SUBACK và subscription đã được tạo, ngắt client bằng cách kết thúc lệnh. Khi client offline, gửi vài message QoS 1:
+After receiving SUBACK and confirming the subscription exists, stop the client command. While the client is offline, send QoS 1 messages:
 
 ```bash
 mosquitto_pub -h 127.0.0.1 -p 1883 -u labuser -P labpass123 \
   -t 'lab/offline/jobs/a' -q 1 -m 'job-A'
 ```
 
-Kết nối lại với **cùng `-c -i lab-stable-subscriber-7`** và cùng topic filter. Nếu broker còn giữ session/subscription và message chưa bị loại theo chính sách, client có thể nhận message gửi trong lúc offline. Kết quả phụ thuộc persistence, QoS, giới hạn broker và cách tool xử lý SUBSCRIBE khi reconnect; đó là **session-state test**, không phải retained-message test. Không chạy hai client cùng ID đồng thời.
+Reconnect with the **exact same `-c -i lab-stable-subscriber-7`** and topic filter. If the broker still holds the session/subscription and the message was not expired/evicted by policy, the client can receive messages sent while offline. Results depend on persistence, QoS, broker limits, and how the tool handles `SUBSCRIBE` upon reconnect; this is a **session-state test**, not a retained-message test. Never run two clients with the same ID concurrently.
 
-### 8.4 Java MQTT publisher bằng Eclipse Paho
+### 8.4 Java MQTT Publisher with Eclipse Paho
 
-Nếu ứng dụng Java cần nói MQTT trực tiếp, dùng **MQTT client library** thay vì `javax.jms`/`jakarta.jms`. Ví dụ Gradle dependency cho MQTT 3.1.1:
+If a Java application needs to speak MQTT directly, use an **MQTT client library** instead of `javax.jms`/`jakarta.jms`. Example Gradle dependency for MQTT 3.1.1:
 
 ```groovy
 dependencies {
@@ -583,7 +583,7 @@ dependencies {
 }
 ```
 
-Một phương thức Java đơn giản gửi retained status QoS 1:
+A simple Java main method publishing a QoS 1 retained status:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -618,30 +618,30 @@ public final class MqttStatusPublisher {
 }
 ```
 
-Mã này dùng credential **lab** để dễ đối chiếu CLI. Trong production, lấy secret từ cấu hình an toàn và dùng TLS; quản lý reconnect, publish completion, timeout và client ID theo vòng đời ứng dụng. Phiên bản thư viện là mốc minh họa, cần được rà soát tương thích/bảo mật trước triển khai.
+This code uses **lab** credentials for easy alignment with the CLI examples. In production, load secrets securely and enable TLS; manage reconnects, publish completion, timeouts, and client IDs over the application lifecycle. Library versions are illustrative and must be reviewed for compatibility and security before deployment.
 
-## 9. Kiểm thử tích hợp chéo giao thức: cần chứng minh những gì?
+## 9. Cross-Protocol Integration Testing: What Must Be Proven?
 
-Để đánh giá broker hoặc bridge trước khi kết nối hệ thống thật, tạo một **ma trận kiểm thử**, ghi rõ bản ActiveMQ Classic/Artemis, STOMP/MQTT version, địa chỉ listener, cấu hình converter, destination mapping và message properties.
+To evaluate a broker or bridge before connecting real systems, build a **test matrix** recording the ActiveMQ Classic/Artemis version, STOMP/MQTT versions, listener addresses, converter settings, destination mappings, and message properties.
 
-| Test | Phép thử | Kết quả phải ghi nhận |
+| Test | Experiment | Result to Record |
 |---|---|---|
-| P1 — STOMP basic | STOMP SEND vào Classic `/queue/lab.protocol.orders`; STOMP SUBSCRIBE cùng queue. | Frame MESSAGE, ACK token và receipt có hoạt động đúng STOMP 1.2 không? |
-| P2 — MQTT basic | MQTT PUBLISH `lab/devices/sensor7/state`; subscribe filter `lab/devices/+/state`. | Topic/filter match, QoS, payload bytes và metadata nào xuất hiện? |
-| P3 — MQTT → JMS/STOMP | Gửi payload có `eventId` bằng MQTT, nhận qua consumer khác nếu broker hỗ trợ mapping. | Message đến destination nào? Body type, encoding, headers, delivery mode, duplicates ra sao? |
-| P4 — STOMP/JMS → MQTT | Gửi message sang destination được map đến MQTT topic. | Có đến MQTT subscriber không? QoS được chọn thế nào? Có được giữ retained không? |
-| P5 — ACK vs QoS | Ngắt STOMP consumer trước ACK, hoặc mất PUBACK QoS 1 ở MQTT. | Message có thể giao lại ở đâu? `eventId` có giữ nguyên sau retry? |
-| P6 — offline semantics | Ngắt MQTT persistent subscriber, durable JMS subscriber và non-durable STOMP subscriber. | Broker giữ state/backlog cho đối tượng nào và theo policy nào? |
-| P7 — retained | MQTT retained publish, subscribe mới; so với STOMP/JMS subscriber mới. | Retained có hiện qua giao thức kia không? Nếu có, mapping có ổn định qua restart không? |
-| P8 — TTL/priority | Gửi từ JMS có expiration/priority, nhận qua MQTT/STOMP. | Trường nào được giữ, mất hay thay đổi theo converter? |
-| P9 — wildcard và ACL | Subscribe filter rộng như `lab/#`; đối chiếu với quyền topic/queue. | Broker có giới hạn quyền đúng theo destination/address sau mapping không? |
-| P10 — load/failover | Ngắt mạng hoặc restart broker khi có inflight QoS 1/2, STOMP ACK và backlog. | Trùng, mất, delay, reorder, session recovery và nguồn dữ liệu chuẩn được xử lý thế nào? |
+| P1 — STOMP basic | STOMP `SEND` to Classic `/queue/lab.protocol.orders`; STOMP `SUBSCRIBE` to the same queue. | Do `MESSAGE` frames, ACK tokens, and receipts work per STOMP 1.2? |
+| P2 — MQTT basic | MQTT `PUBLISH` `lab/devices/sensor7/state`; subscribe filter `lab/devices/+/state`. | Do topic/filter matching, QoS, byte payloads, and metadata appear? |
+| P3 — MQTT → JMS/STOMP | Send payload with `eventId` via MQTT, receive via another consumer if the broker supports mapping. | Which destination does the message reach? What are body type, encoding, headers, delivery mode, and duplicates? |
+| P4 — STOMP/JMS → MQTT | Send message to a destination mapped to an MQTT topic. | Does it reach MQTT subscribers? How is QoS chosen? Is retained preserved? |
+| P5 — ACK vs. QoS | Kill STOMP consumer before ACK, or drop MQTT QoS 1 PUBACK. | Where can messages be redelivered? Is `eventId` preserved across retries? |
+| P6 — offline semantics | Disconnect MQTT persistent subscriber, durable JMS subscriber, and non-durable STOMP subscriber. | For whom does the broker retain state/backlog, and under what policy? |
+| P7 — retained | MQTT retained publish, new subscribe; compare with new STOMP/JMS subscribers. | Does retained appear across the other protocol? If so, does mapping survive restarts? |
+| P8 — TTL/priority | Send from JMS with expiration/priority, receive via MQTT/STOMP. | Which fields are kept, lost, or altered by the converter? |
+| P9 — wildcards and ACL | Subscribe broad filter like `lab/#`; compare against topic/queue permissions. | Does the broker enforce permissions accurately on mapped destinations/addresses? |
+| P10 — load/failover | Drop network or restart broker with in-flight QoS 1/2, STOMP ACKs, and backlog. | How are duplicates, loss, delay, reordering, session recovery, and source of truth handled? |
 
-**Không coi P3/P4 là bắt buộc phải PASS bằng mọi cách**. Có những cặp giao thức/destination không được hỗ trợ chuyển đổi tự động, hoặc cần cấu hình bridge chuyên biệt. Kết luận hợp lệ cũng có thể là “không hỗ trợ mapping trực tiếp; phải dùng adapter chuyển đổi có kiểm soát”.
+**Do not treat P3/P4 as mandatory passes at all costs.** Some protocol/destination pairs lack automatic conversion or require specialized bridge configuration. A completely valid conclusion can be "direct mapping unsupported; use a controlled conversion adapter."
 
-### 9.1 Một hợp đồng tích hợp an toàn hơn giả định converter tự hiểu
+### 9.1 An Explicit Integration Contract Is Safer Than Assuming Auto-Conversion
 
-Đối với một luồng IoT cần xử lý nghiệp vụ bằng JMS:
+For an IoT pipeline requiring business processing via JMS:
 
 ```mermaid
 flowchart LR
@@ -652,56 +652,56 @@ flowchart LR
     W --> DB[("Database")]
 ```
 
-Adapter có trách nhiệm rõ ràng: kiểm tra topic filter và quyền, giải mã payload, gắn `eventId` và `schemaVersion`, chọn queue đích, quyết định xử lý duplicate, retry, DLQ và đo độ trễ. Khi producer chỉ phát fire-and-forget, cần xác định thời điểm adapter ACK phía MQTT, cách bảo đảm không mất message giữa **nhận MQTT** và **ghi JMS queue**, cũng như cơ chế khôi phục khi broker/adapter crash. Nếu không có transaction xuyên hai chặng, dùng outbox/inbox, idempotency và at-least-once với contract rõ ràng thay vì tuyên bố exactly-once.
+The adapter holds clear responsibilities: validating topic filters and permissions, decoding payloads, attaching `eventId` and `schemaVersion`, selecting the target queue, and handling duplicates, retries, DLQ, and latency metrics. When producers only fire-and-forget, determine when the adapter ACKs the MQTT hop, how messages are protected between **MQTT receive** and **JMS queue enqueue**, and how crashes of the broker/adapter recover. Without a cross-hop atomic transaction, use outbox/inbox, idempotency, and explicit at-least-once contracts rather than claiming exactly-once.
 
-## 10. Bảo mật và vận hành khi mở nhiều protocol listener
+## 10. Security and Operations When Exposing Multiple Protocol Listeners
 
-STOMP và MQTT thêm các **bề mặt kết nối** cho broker. Một listener mới có thể tạo lỗ hổng nếu trước đây chỉ cho JMS nội bộ truy cập:
+STOMP and MQTT add extra **connection surfaces** to a broker. A new listener can introduce vulnerabilities if previously only internal JMS clients had access:
 
-1. **Transport security:** TCP plaintext `61613` và `1883` chỉ phù hợp lab mạng tin cậy. Production dùng TLS và xác thực server; có thể áp mutual TLS khi môi trường yêu cầu. MQTT over TLS thường dùng port `8883` theo convention, nhưng port thực tế do cấu hình broker quyết định.
-2. **Authentication/authorization:** xác thực user/device và phân quyền destination/address sau khi converter ánh xạ. Kiểm thử quyền subscribe wildcard rộng, không chỉ quyền publish topic đơn lẻ.
-3. **Resource limits:** giới hạn số connection, frame/message size, session backlog, queue/address memory, timeout và nhịp reconnect; một client MQTT session lâu ngày hoặc STOMP subscriber chậm có thể gây áp lực lớn.
-4. **Observability:** log client ID/user, protocol, listener, destination sau chuyển đổi, `eventId`, publish/consume latency, unacked/inflight, redelivery/DLQ, retained/session count khi broker cung cấp metric.
-5. **Upgrade/migration:** khi thay đổi phiên bản Classic/Artemis hoặc MQTT 3.1.1 → MQTT 5, chạy lại ma trận P1–P10 vì hỗ trợ property, wildcard, routing và persistence có thể thay đổi.
+1. **Transport security:** plaintext TCP `61613` and `1883` are only suitable for trusted lab networks. Production requires TLS and server verification, and mutual TLS when environments demand it. MQTT over TLS commonly uses port `8883` by convention, though actual ports are determined by broker config.
+2. **Authentication/authorization:** authenticate users/devices and authorize post-conversion destinations/addresses. Test broad wildcard subscribe permissions, not just single-topic publish rights.
+3. **Resource limits:** cap connection counts, frame/message sizes, session backlogs, queue/address memory, timeouts, and reconnect rates; long-lived MQTT sessions or slow STOMP subscribers can create heavy pressure.
+4. **Observability:** log client ID/user, protocol, listener, mapped destination, `eventId`, publish/consume latency, unacked/in-flight counts, redelivery/DLQ, and retained/session counts when exposed by broker metrics.
+5. **Upgrades/migrations:** when changing Classic/Artemis versions or moving MQTT 3.1.1 → MQTT 5, re-run the P1–P10 matrix because property, wildcard, routing, and persistence behavior can change.
 
-**Tránh trộn lẫn security identity:** MQTT `Client Identifier` định danh session, không tự là user đủ quyền; STOMP `login` là thông tin xác thực, không tự tạo durable subscription; JMS `clientID` phục vụ subscription/lifecycle. Cách broker gắn danh tính này với security role phải được kiểm tra.
+**Avoid conflating security identities:** MQTT `Client Identifier` identifies a session, not an authorized user; STOMP `login` provides authentication credentials, not automatic durable subscription identity; JMS `clientID` governs subscription/lifecycle. Verify how the broker binds these identities to security roles.
 
-### 10.1 Các triệu chứng dễ bị chẩn đoán sai
+### 10.1 Commonly Misdiagnosed Symptoms
 
-| Triệu chứng | Hướng xác minh |
+| Symptom | Where to Verify |
 |---|---|
-| TCP kết nối được nhưng STOMP không nhận CONNECTED | Kiểm tra STOMP version, `host`, credential, frame NUL, broker log và TLS/plaintext có khớp không. |
-| MQTT CONNECT thành công nhưng không nhận publish | Kiểm tra topic name/filter, QoS, subscription state, ACL, retained và cách ánh xạ vào broker. |
-| Message STOMP vào queue nhưng MQTT subscriber không nhận | Kiểm tra MQTT topic **không phải JMS queue**, converter/routing và có adapter hoặc shared-subscription phù hợp hay chưa. |
-| MQTT QoS 1 bị xử lý trùng trong database | Bổ sung `eventId` và idempotency nghiệp vụ; kiểm tra retry, ACK của các chặng và thời điểm commit DB. |
-| MQTT retained có trên MQTT nhưng STOMP mới subscribe không thấy | Đây có thể là giới hạn mapping retained; không suy STOMP có retained semantics. |
-| Đổi client ID làm “mất” offline backlog MQTT | Persistent session gắn với ID cũ; kiểm tra Clean Session và session store trước khi kết luận broker mất dữ liệu. |
-| Consumer STOMP ACK bằng message-id nhưng broker báo lỗi | STOMP 1.2 dùng `ACK id` từ `MESSAGE ack`; đối chiếu negotiated version. |
-| Broker đầy memory sau hàng nghìn thiết bị mất kết nối | Kiểm tra persistent sessions/subscription backlog, inflight, quota, expiry, reconnect storm và producer flow control. |
+| TCP connects, but STOMP never receives `CONNECTED` | Check STOMP version, `host`, credentials, frame NUL terminator, broker logs, and TLS/plaintext match. |
+| MQTT `CONNECT` succeeds, but publishes are not received | Check topic name/filter, QoS, subscription state, ACLs, retained flag, and broker mapping. |
+| STOMP message enters a queue, yet MQTT subscriber gets nothing | Verify an MQTT topic is **not a JMS queue**; check converter/routing and whether an adapter or shared subscription is needed. |
+| MQTT QoS 1 message processed twice in database | Add `eventId` and business idempotency; check retries, hop ACKs, and DB commit timing. |
+| MQTT retained visible in MQTT, missing for new STOMP subscriber | Likely a retained mapping limit; do not assume STOMP shares retained semantics. |
+| Changing client ID "loses" MQTT offline backlog | Persistent session is tied to the old ID; check Clean Session and session store before assuming broker data loss. |
+| STOMP consumer ACKs using `message-id` and broker errors | STOMP 1.2 uses `ACK id` from `MESSAGE ack`; check negotiated version. |
+| Broker runs out of memory after thousands of devices disconnect | Check persistent sessions/subscription backlogs, in-flight counts, quotas, expiry, reconnect storms, and producer flow control. |
 
-## 11. Quy tắc chọn giao thức theo nhu cầu
+## 11. Protocol Selection Rules by Requirement
 
-| Trường hợp | Lựa chọn đáng cân nhắc | Điều cần kiểm chứng |
+| Scenario | Candidate Choice | What Must Be Verified |
 |---|---|---|
-| Cảm biến gửi telemetry nhỏ qua mạng bất ổn | MQTT QoS 0/1 tùy mức chấp nhận mất và trùng | Session, retained/Will, auth device, quota và idempotency. |
-| Dashboard cần trạng thái thiết bị gần nhất | MQTT retained theo topic hoặc snapshot service | Retained store và timestamp/version để tránh trạng thái cũ. |
-| Ứng dụng đa ngôn ngữ muốn text-based messaging dễ quan sát | STOMP | Header, destination broker-specific, receipt, ACK và TLS. |
-| Nhiều worker xử lý **một job một lần nghiệp vụ** | JMS/STOMP queue + idempotent worker | Queue routing, transaction/ACK, redelivery, DLQ. |
-| Consumer Java cần local JMS transaction và typed properties | JMS client phù hợp Classic/Artemis | Namespace `javax.jms`/`jakarta.jms`, provider behavior. |
-| Cần chuyển MQTT sự kiện thành công việc nghiệp vụ | Adapter có contract + queue | Mapping topic, payload, event ID, ACK boundary, retry và crash consistency. |
-| Cần lịch sử dài có replay theo offset/timestamp | Event store/log hoặc database thích hợp | Độ bền, retention, dữ liệu chuẩn và giao thức truy cập. |
+| Sensors sending small telemetry over flaky networks | MQTT QoS 0/1 based on loss vs. duplicate tolerance | Sessions, retained/Will, device auth, quotas, and idempotency. |
+| Dashboard needing latest device state | MQTT retained per topic or a snapshot service | Retained store and timestamps/versions to prevent stale state. |
+| Multi-language apps wanting human-readable text messaging | STOMP | Headers, broker-specific destinations, receipts, ACKs, and TLS. |
+| Multiple workers processing **each job once in business terms** | JMS/STOMP queue + idempotent workers | Queue routing, transactions/ACKs, redelivery, DLQ. |
+| Java consumer needing local JMS transactions and typed properties | Classic/Artemis matching JMS client | `javax.jms`/`jakarta.jms` namespace, provider behavior. |
+| Turning MQTT events into business jobs | Contracted adapter + queue | Topic mapping, payload, event ID, ACK boundaries, retries, crash consistency. |
+| Long retention with replay by offset/timestamp | Suitable event store/log or database | Durability, retention, canonical data format, and access protocol. |
 
-Đừng chọn giao thức chỉ vì “broker hỗ trợ”. Hãy chọn **kiểu client**, **bảo đảm cần thiết** và **khả năng broker thực sự cung cấp**, rồi kiểm chứng trên đúng phiên bản và topology sẽ vận hành.
+Do not choose a protocol just because "the broker supports it." Choose based on **client capabilities**, **required guarantees**, and **what the broker genuinely delivers**, then verify on the exact version and topology you will operate.
 
-## 12. Câu hỏi tự kiểm tra và bài tập
+## 12. Self-Check Questions and Exercises
 
-1. Một STOMP consumer gửi `ACK id=...`, trong khi MQTT publisher trước đó đã nhận PUBACK. Hai ACK này chứng minh điều gì, và điều gì vẫn chưa được bảo đảm về việc ghi database?
-2. Tại sao hai client MQTT 3.1.1 subscribe cùng `factory/#` không tự tạo thành hai competing consumers của một JMS queue?
-3. Một MQTT retained message mang trạng thái `ON`. Sau đó một STOMP producer gửi `OFF` vào một destination có tên “na ná” topic MQTT. Có đủ cơ sở kết luận retained value thành `OFF` không?
-4. So sánh `ack:client` và `ack:client-individual` trong STOMP 1.2; tại sao không nên ACK bằng `message-id`?
-5. Một client MQTT reconnect với client ID mới và `cleanSession=false`. Nó có tự lấy backlog của client ID cũ không?
-6. Nêu một tình huống MQTT QoS 2 vẫn dẫn đến **hai tác động nghiệp vụ** ở hệ thống downstream nếu không có idempotency.
-7. Bạn sẽ kiểm thử những gì trước khi chấp nhận một mapping từ `factory/line1/temperature` (MQTT) sang JMS Topic hoặc STOMP destination?
-8. Vì sao chỉ mở TCP 61613/1883 thành công chưa đủ để công bố tích hợp production sẵn sàng?
+1. A STOMP consumer sends `ACK id=...`, while the upstream MQTT publisher earlier received `PUBACK`. What do these two ACKs prove, and what still remains unconfirmed regarding the database write?
+2. Why do two MQTT 3.1.1 clients subscribing to the same `factory/#` filter not automatically act as two competing consumers on a JMS queue?
+3. An MQTT retained message holds `ON`. Later, a STOMP producer sends `OFF` to a destination with a "similar-looking" name. Is that sufficient reason to assume the retained value changed to `OFF`?
+4. Compare `ack:client` and `ack:client-individual` in STOMP 1.2; why should you not ACK using `message-id`?
+5. An MQTT client reconnects with a new client ID and `cleanSession=false`. Will it automatically pick up the backlog of the old client ID?
+6. Give a scenario where MQTT QoS 2 still results in **two business side effects** in a downstream system lacking idempotency.
+7. What would you test before accepting a mapping from `factory/line1/temperature` (MQTT) to a JMS Topic or STOMP destination?
+8. Why is merely opening TCP 61613/1883 insufficient to declare a production integration ready?
 
-**Kết luận:** STOMP và MQTT đưa message tới ActiveMQ bằng hai mô hình packet/frame khác nhau. **STOMP ACK/NACK, receipt và transaction**; **MQTT QoS, persistent session, retained message và Will**; cùng **JMS acknowledgment/transaction** không phải các khái niệm đổi tên là tương đương. Với ActiveMQ Classic hoặc Artemis, cần xác nhận chính xác destination/address mapping, vòng đời subscription, chính sách lưu giữ và những metadata còn tồn tại sau chuyển đổi. Một tích hợp đáng tin cậy dựa vào **contract được kiểm thử**, **event ID/idempotency**, **ACK đúng ranh giới** và **quan sát từng chặng**, không chỉ vào việc hai client có thể kết nối tới cùng broker.
+**Conclusion:** STOMP and MQTT deliver messages to ActiveMQ using two distinct packet/frame models. **STOMP ACK/NACK, receipts, and transactions**; **MQTT QoS, persistent sessions, retained messages, and Will**; and **JMS acknowledgments/transactions** are not interchangeable concepts with different names. With ActiveMQ Classic or Artemis, you must verify exact destination/address mappings, subscription lifecycles, retention policies, and which metadata survives translation. A reliable integration rests on **tested contracts**, **event IDs/idempotency**, **boundary-aware ACKs**, and **hop-by-hop observability**, not merely on two clients connecting to the same broker.

@@ -1,12 +1,12 @@
-# Query cache khác với lưu toàn bộ đồ thị thực thể trong Hibernate
+# Query Cache Differs from Caching an Entire Entity Graph in Hibernate
 
-Một câu truy vấn Hibernate có thể trả về danh sách `Product`, mỗi sản phẩm tham chiếu `Category`, có nhiều `Review` và có thêm `Supplier`. Khi bật **query cache**, nhiều người dễ suy luận rằng: “Hibernate đã cache truy vấn lấy sản phẩm, vậy lần sau mọi thông tin của sản phẩm, category, reviews và supplier đều có sẵn trong bộ nhớ đệm.”
+A Hibernate query may return a list of `Product` entities, where each product references a `Category`, has many `Review` items, and links to a `Supplier`. When **query cache** is enabled, many developers infer: "Hibernate cached the query fetching products, so next time all details of the products, categories, reviews, and suppliers are already in the cache."
 
-Suy luận đó **không đúng**.
+That inference **is wrong**.
 
-**Query cache lưu kết quả của một lần thực thi truy vấn theo một cache key**. Tùy phiên bản và cấu hình, kết quả được lưu có thể gồm **identifier của entity/collection** hoặc **trạng thái đầy đủ của những entity/collection đã được truy vấn fetch**. Nhưng nó **không tự duyệt và sao chép toàn bộ object graph** từ root entity qua mọi association, đặc biệt là những quan hệ `LAZY` chưa được tải.
+**The query cache stores the result of a query execution under a cache key.** Depending on version and configuration, the stored result can consist of **entity/collection identifiers** or **the full state of entities/collections actually fetched by that query**. However, it **does not traverse and copy the entire object graph** from the root entity across all associations—especially unloaded `LAZY` relationships.
 
-Ví dụ:
+For example:
 
 ```java
 List<Product> products = session.createSelectionQuery(
@@ -27,7 +27,7 @@ for (Product product : products) {
 }
 ```
 
-Lần chạy tiếp theo có thể **hit query cache**, không phải chạy lại SQL lọc sản phẩm. Nhưng nếu code sau đó gọi:
+The next run can **hit the query cache**, skipping the SQL query that filters products. Yet if the code subsequently calls:
 
 ```java
 for (Product product : products) {
@@ -36,60 +36,60 @@ for (Product product : products) {
 }
 ```
 
-thì Hibernate **vẫn có thể cần SELECT bổ sung** để khởi tạo `category` hoặc `reviews` nếu chúng chưa được fetch và không có trong những cache có thể phục vụ việc tải đó.
+Hibernate **may still need extra SELECTs** to initialize `category` or `reviews` if they were not fetched and are absent from caches that can serve those loads.
 
-Bài học giải thích mối quan hệ giữa **persistence context (first-level cache)**, **second-level cache của entity/collection**, **query results cache**, cách Hibernate 6.x thay đổi định dạng lưu kết quả, cơ chế kiểm tra dữ liệu cũ (*staleness*), và cách đo hiệu quả thật thay vì chỉ nhìn một chỉ số “query cache hit”.
+This lesson explains the relationship between **persistence context (first-level cache)**, **second-level entity/collection cache**, and **query results cache**, how Hibernate 6.x changed result storage layouts, staleness checking mechanisms, and how to measure real effectiveness instead of looking at a single "query cache hit" counter.
 
 ---
 
-## 1. Ba loại cache thường bị nhầm với nhau
+## 1. Three cache types often confused with one another
 
-Trong Hibernate, nên phân biệt ít nhất ba tầng:
+In Hibernate, distinguish at least three layers:
 
-1. **First-level cache (L1)**: persistence context của từng `Session`/`EntityManager`.
-2. **Second-level cache (L2)**: vùng cache trạng thái entity/collection được chia sẻ ở phạm vi `SessionFactory` theo cấu hình provider.
-3. **Query cache**: vùng cache kết quả truy vấn cho các query được đánh dấu cacheable.
+1. **First-level cache (L1)**: the persistence context of an individual `Session`/`EntityManager`.
+2. **Second-level cache (L2)**: an entity/collection state cache shared across `SessionFactory` scope per provider configuration.
+3. **Query cache**: a cache storing query results for queries explicitly marked cacheable.
 
-Ngoài ra, ứng dụng có thể có **application cache** như Redis cache DTO hoặc HTTP response cache; đó lại là một tầng khác, không tự đồng nghĩa với Hibernate query cache.
+Additionally, an application may have an **application cache** like a Redis DTO cache or HTTP response cache; that is a separate layer and not equivalent to Hibernate's query cache.
 
 ```mermaid
 flowchart TD
-    A["Application: chạy HQL / Criteria"] --> B["Persistence Context - L1"]
-    A --> C{"Query cache có hợp lệ?"}
+    A["Application: runs HQL / Criteria"] --> B["Persistence Context - L1"]
+    A --> C{"Is query cache valid?"}
     C -- "Hit" --> D["Cached query result / row data"]
-    C -- "Miss hoặc stale" --> E["Thực thi SQL query ở DB"]
-    E --> F["Lưu kết quả vào query region"]
+    C -- "Miss or stale" --> E["Execute SQL query on DB"]
+    E --> F["Store result in query region"]
     F --> D
-    D --> G{"Cần materialize entity / association?"}
+    D --> G{"Need to materialize entity / association?"}
     G --> B
     G --> H["Entity / Collection L2 cache"]
     H --> I{"L2 hit?"}
-    I -- "Có" --> J["Hydrate entity / collection"]
-    I -- "Không" --> K["SELECT bổ sung từ database"]
+    I -- "Yes" --> J["Hydrate entity / collection"]
+    I -- "No" --> K["Additional SELECT from database"]
     K --> J
     J --> B
 ```
 
-Sơ đồ là **mô hình khái niệm**, không phải từng bước bắt buộc của mọi query: trình tự nội bộ phụ thuộc cache layout, association fetch plan, trạng thái L1, second-level cache và phiên bản Hibernate. Đặc biệt, khi query cache dùng layout `FULL`, một số dữ liệu entity/collection đã fetch có thể được materialize trực tiếp từ query cache mà không cần truy cập L2 hay DB để lấy chính các trường đó.
+This diagram is a **conceptual model**, not a mandatory step-by-step sequence for every query: internal execution depends on cache layout, association fetch plan, L1 state, second-level cache, and Hibernate version. Notably, when the query cache uses the `FULL` layout, fetched entity/collection data can be materialized directly from the query cache without consulting L2 or the DB for those fields.
 
-### 1.1. Bảng so sánh nhanh
+### 1.1. Quick comparison table
 
-| Khía cạnh | L1 / persistence context | L2 entity/collection cache | Query cache |
+| Aspect | L1 / persistence context | L2 entity/collection cache | Query cache |
 |---|---|---|---|
-| Phạm vi | Một `Session`/`EntityManager` | Nhiều sessions dùng cùng `SessionFactory` | Nhiều query executions theo region |
-| Đơn vị chính | Managed entity instance + trạng thái | Entity ID hoặc collection role + owner key | Query key và kết quả tương ứng |
-| Kích hoạt | Mặc định | Cần provider + mapping/chính sách phù hợp | Cần bật query cache và opt-in query |
-| Cùng query nhiều lần | Có thể tái sử dụng managed instances | Có thể phục vụ entity/collection data | Có thể bỏ chạy lại SQL query gốc |
-| Tự cache mọi quan hệ LAZY? | Không | Không | Không |
-| Dirty checking | Có với managed entities | Không phải nơi dirty checking | Không phải nơi dirty checking |
-| Thời hạn sống | Trong vòng đời persistence context | Theo cache policy/region | Theo validity, timestamps và region policy |
-| Dữ liệu được chia sẻ giữa transactions | Không trực tiếp | Có, theo consistency strategy | Có, theo query cache policy |
+| Scope | One `Session`/`EntityManager` | Multiple sessions sharing a `SessionFactory` | Multiple query executions per region |
+| Primary unit | Managed entity instance + state | Entity ID or collection role + owner key | Query key and corresponding result |
+| Activation | Default | Needs provider + eligible mapping/policy | Requires enabling query cache and opt-in per query |
+| Repeating same query | Can reuse managed instances | Can serve entity/collection data | Can skip re-running original SQL query |
+| Auto-caches all LAZY relations? | No | No | No |
+| Dirty checking | Yes, for managed entities | Not where dirty checking happens | Not where dirty checking happens |
+| Lifetime | Persistence context lifecycle | Per cache policy/region | Per validity, timestamps, and region policy |
+| Data shared across transactions | Not directly | Yes, per consistency strategy | Yes, per query cache policy |
 
-**Điểm cần nhớ:** query cache là cơ chế tối ưu **việc thực thi truy vấn**, không phải tính năng lưu bất kỳ object graph nào thành một snapshot bất biến có thể sử dụng hoàn toàn offline.
+**Key point:** the query cache optimizes **query execution**; it is not a feature that freezes any arbitrary object graph into an immutable offline snapshot.
 
-## 2. Dữ liệu ví dụ: Product, Category, Review, Supplier
+## 2. Example model: Product, Category, Review, Supplier
 
-Giả sử một catalog có mô hình:
+Suppose a catalog has the following model:
 
 ```mermaid
 classDiagram
@@ -119,7 +119,7 @@ classDiagram
     Product "1" --> "0..*" Review
 ```
 
-Mapping giản lược:
+Simplified mapping:
 
 ```java
 import jakarta.persistence.*;
@@ -194,9 +194,9 @@ public class Review {
 }
 ```
 
-Mỗi public class/enum thực tế cần file riêng; imports, setters và business methods được lược bớt. Các association `LAZY` được khai rõ để nhấn mạnh rằng **lấy Product không có nghĩa đã lấy Category, Supplier và Reviews**.
+Each public class/enum belongs in its own file in practice; imports, setters, and business methods are omitted. `LAZY` associations are explicitly declared to emphasize that **fetching `Product` does not mean `Category`, `Supplier`, and `Reviews` were fetched**.
 
-Một query chỉ chọn products:
+A query selecting only products:
 
 ```java
 select p
@@ -205,13 +205,13 @@ where p.active = true
 order by p.id
 ```
 
-không chứa chỉ thị `JOIN FETCH`. Tùy cấu hình và query plan, Hibernate có thể materialize Product và để các association ở trạng thái chưa khởi tạo.
+contains no `JOIN FETCH` clause. Depending on configuration and query plan, Hibernate can materialize `Product` while leaving associations uninitialized.
 
-## 3. Query cache thực sự cache cái gì?
+## 3. What does the query cache actually store?
 
-Trước tiên, query cache cần biết **đầu vào của query** và **kết quả đã trả**.
+First, the query cache needs **query inputs** and **returned results**.
 
-Một cache key mang tính khái niệm có thể gồm:
+A conceptual cache key may include:
 
 ```text
 Query / SQL plan:
@@ -229,19 +229,19 @@ Other execution context:
     relevant filters / tenant / query options
 ```
 
-Các thành phần cụ thể của internal query key thay đổi theo Hibernate version. Không dùng danh sách minh họa này để tự viết logic cache key thay thế Hibernate.
+Exact internal query key components vary across Hibernate versions. Do not use this illustrative list to write custom cache key logic replacing Hibernate.
 
-Kết quả được lưu có thể là:
+The stored result can be:
 
-- Các giá trị scalar/tuple đã chọn.
-- Các giá trị của một projection được Hibernate hỗ trợ cache.
-- Với entity/collection results: **ID hoặc dữ liệu đã fetch**, phụ thuộc query cache layout và Hibernate release.
+- Selected scalar/tuple values.
+- Values of a projection supported for caching by Hibernate.
+- For entity/collection results: **IDs or fetched data**, depending on the query cache layout and Hibernate release.
 
-Điểm quan trọng nhất là **query cache lưu những gì truy vấn đã xác định là kết quả/fetched data**, không tự truy cập các getter của mọi association LAZY để mở rộng thành toàn bộ graph.
+The crucial rule is that **the query cache stores what the query defined as its result/fetched data**, without walking every `LAZY` association getter to expand it into an entire graph.
 
-### 3.1. Cache query và cache entity là hai bước khác nhau
+### 3.1. Caching the query and caching the entity are two separate steps
 
-Một truy vấn:
+A query:
 
 ```java
 select p
@@ -249,45 +249,45 @@ from Product p
 where p.active = true
 ```
 
-trả danh sách các entity Product phù hợp. Cache query cần giúp Hibernate không chạy lại truy vấn lọc đó. Khi materialize Product từ cached result, Hibernate có thể:
+returns matching `Product` entities. Caching the query helps Hibernate avoid re-running that filter query. When materializing `Product` from a cached result, Hibernate can:
 
-- Tái sử dụng instance đã có trong L1.
-- Đọc trạng thái entity từ L2 nếu layout/reference phù hợp.
-- Khôi phục dữ liệu Product đã có trong query result `FULL`.
-- Đọc database theo ID nếu cache chỉ có ID mà state không nằm trong L1/L2.
+- Reuse an instance already in L1.
+- Read entity state from L2 if the layout/reference applies.
+- Restore `Product` data already contained in a `FULL` query result.
+- Read the database by ID if the cache holds only IDs and state is absent from L1/L2.
 
-Cùng lúc, `product.getReviews()` vẫn có thể là collection lazy chưa khởi tạo.
+At the same time, `product.getReviews()` can remain an uninitialized lazy collection.
 
-### 3.2. Cache một danh sách ID không phải cache toàn bộ danh sách đối tượng
+### 3.2. Caching a list of IDs is not caching a full list of objects
 
-Hãy tưởng tượng query cache chứa:
+Imagine the query cache holds:
 
 ```text
 Query key: active=true, page=0, size=3
 Result references: [Product#10, Product#20, Product#30]
 ```
 
-Đây là ví dụ của dạng `SHALLOW`. Thông tin trên giúp biết **ba sản phẩm nào đã match query**, nhưng chưa cung cấp name/price/category/review text nếu dữ liệu đó chưa có ở cache tương ứng.
+This is an example of the `SHALLOW` format. It tells Hibernate **which three products matched the query**, without providing their names, prices, categories, or review text unless those details exist in their respective caches.
 
-Hibernate cần bước **materialization** để trả các `Product` Java objects. Ở một phiên bản/layout `FULL`, một phần hoặc toàn bộ state của các kết quả đã fetch có thể được lưu chung trong query region, nhưng vẫn không tự mở rộng mọi lazy association.
+Hibernate needs a **materialization** step to return `Product` Java objects. In a `FULL` layout version, part or all of the state of fetched results can be stored inside the query region itself, yet it still does not automatically expand every lazy association.
 
-## 4. Điểm rất quan trọng: query cache layout thay đổi giữa Hibernate 5 và 6
+## 4. Crucial point: query cache layout changed between Hibernate 5 and 6
 
-Không nên dạy một quy tắc tuyệt đối rằng “Hibernate query cache chỉ chứa entity IDs”. Điều này **đã thay đổi giữa các release**.
+Do not teach an absolute rule that "Hibernate query cache only stores entity IDs". That **changed across releases**.
 
-Theo Hibernate ORM 6.5 Migration Guide:
+Per the Hibernate ORM 6.5 Migration Guide:
 
-| Hibernate release | Query cache layout cho entity/collection | Hệ quả |
+| Hibernate release | Query cache layout for entities/collections | Consequence |
 |---|---|---|
-| Hibernate 5.x và cũ hơn | Thường theo cách `SHALLOW` | Query results dùng các identifiers; trạng thái entity lấy từ L1/L2/DB |
-| Hibernate 6.0–6.4 | Chuyển sang cách lưu `FULL` cho fetched entity/collection data | Có thể rematerialize join-fetched data từ query cache nhưng tốn memory hơn |
-| Hibernate 6.5+ | Có cơ chế cấu hình `AUTO`, `FULL`, `SHALLOW`, `SHALLOW_WITH_DISCRIMINATOR` | Chọn trade-off theo L2 cacheability và đặc tính workload |
+| Hibernate 5.x and earlier | Generally `SHALLOW` style | Query results use identifiers; entity state comes from L1/L2/DB |
+| Hibernate 6.0–6.4 | Switched to `FULL` storage for fetched entity/collection data | Can re-materialize join-fetched data from query cache at higher memory cost |
+| Hibernate 6.5+ | Configurable `AUTO`, `FULL`, `SHALLOW`, `SHALLOW_WITH_DISCRIMINATOR` | Pick trade-offs based on L2 cacheability and workload traits |
 
-### 4.1. FULL nghĩa là gì?
+### 4.1. What does `FULL` mean?
 
-`FULL` có nghĩa query cache lưu **full state của entity hoặc collection được fetch trong query result** theo cấu trúc mà Hibernate cần để rematerialize dữ liệu đó.
+`FULL` means the query cache stores **the full state of entities or collections fetched in the query result** in the structure Hibernate needs to re-materialize them.
 
-Ví dụ:
+Example:
 
 ```java
 select p
@@ -296,72 +296,72 @@ join fetch p.category
 where p.active = true
 ```
 
-Trong layout `FULL`, những dữ liệu Product và Category **đã được fetch bởi query** có thể nằm trong kết quả cached, giúp Hibernate tránh đọc lại phần dữ liệu đó từ database khi cache hit hợp lệ.
+Under `FULL`, the `Product` and `Category` data **fetched by the query** can reside in the cached result, helping Hibernate avoid re-reading that data from the database on a valid cache hit.
 
-Nhưng:
+However:
 
 ```java
 p.getReviews()
 p.getSupplier()
 ```
 
-không được bảo đảm đã tải chỉ vì query cache là `FULL`. Nếu query không fetch Reviews hoặc Supplier và mapping vẫn LAZY, chúng không tự trở thành một phần của “toàn bộ graph” được lưu.
+are not guaranteed to be loaded merely because the query cache is `FULL`. If the query did not fetch `Reviews` or `Supplier` and the mapping remains `LAZY`, they do not automatically join the stored "whole graph".
 
-**FULL là layout của fetched query result, không phải lệnh `deepCloneEntireObjectGraph()`.**
+**`FULL` is a layout for fetched query results, not a `deepCloneEntireObjectGraph()` directive.**
 
-### 4.2. SHALLOW nghĩa là gì?
+### 4.2. What does `SHALLOW` mean?
 
-`SHALLOW` lưu identifier của entity hoặc owner key của collection, cùng metadata cần thiết trong những trường hợp phù hợp. Hibernate sau đó tìm trạng thái đối tượng trong L1/L2 hoặc đọc database.
+`SHALLOW` stores the entity identifier or collection owner key, along with necessary metadata where applicable. Hibernate then looks up object state in L1/L2 or reads from the database.
 
-Ưu điểm:
+Advantages:
 
-- Query region thường nhỏ hơn.
-- Ít lặp dữ liệu giữa query region và L2 entity/collection regions.
-- Phù hợp khi entity/collection có xác suất L2 cache hit rất cao.
+- Smaller query region footprint.
+- Less duplication of data between the query region and L2 entity/collection regions.
+- Fits well when entity/collection L2 cache hit rates are very high.
 
-Nhược điểm:
+Disadvantages:
 
-- Khi L2 thiếu entry hoặc entity không được cache, query hit có thể kéo theo nhiều SELECT theo ID.
-- Có thể gặp hiện tượng **query cache hit nhưng tổng số DB SELECT vẫn cao**.
+- When L2 lacks entries or entities are uncached, a query hit can trigger many SELECTs by ID.
+- Can exhibit **query cache hits yet high total DB SELECT counts**.
 
-### 4.3. SHALLOW_WITH_DISCRIMINATOR
+### 4.3. `SHALLOW_WITH_DISCRIMINATOR`
 
-Ở các query đa hình (*polymorphic queries*), việc biết entity ID mà thiếu subtype/discriminator có thể khiến ORM phải truy vấn thêm để xác định class/entity phù hợp.
+For polymorphic queries, knowing an entity ID without its subtype/discriminator may force the ORM to query extra tables to determine the proper class/entity.
 
-`SHALLOW_WITH_DISCRIMINATOR` lưu identifier kèm discriminator khi cần, giúp giảm một số truy vấn xác định subtype. Nó không có nghĩa cache toàn bộ inherited graph.
+`SHALLOW_WITH_DISCRIMINATOR` stores the identifier along with the discriminator where needed, avoiding expensive subtype resolution queries on L2 misses. It does not mean caching the entire inherited graph.
 
-### 4.4. AUTO từ Hibernate 6.5
+### 4.4. `AUTO` since Hibernate 6.5
 
-Từ Hibernate ORM 6.5, setting:
+From Hibernate ORM 6.5 onward, the setting:
 
 ```properties
 hibernate.cache.query_cache_layout=AUTO
 ```
 
-lựa chọn layout:
+selects the layout:
 
-- `SHALLOW` cho entity/collection được cấu hình second-level-cacheable.
-- `FULL` cho entity/collection không được second-level-cacheable.
+- `SHALLOW` for entities/collections configured as second-level-cacheable.
+- `FULL` for entities/collections not second-level-cacheable.
 
-Đây là heuristic: khi entity có L2 cache, query result chỉ cần giữ ID và tận dụng cache đó; khi không có L2 cache, lưu full fetched state có thể tránh phải đọc lại entity theo ID.
+This is a heuristic: when an entity has L2 caching, the query result only needs to keep IDs and leverage L2; without L2 caching, storing full fetched state avoids re-loading entities by ID.
 
-Có thể chỉ định:
+You can specify explicitly:
 
 ```properties
 hibernate.cache.query_cache_layout=FULL
 ```
 
-hoặc:
+or:
 
 ```properties
 hibernate.cache.query_cache_layout=SHALLOW
 ```
 
-Không dùng setting này trên Hibernate 6.4 hoặc cũ hơn nếu release đó chưa hỗ trợ. Ngay cả trên 6.5+, cấu hình phải tương thích với provider và đặc điểm cache hit thực tế.
+Do not use this setting on Hibernate 6.4 or earlier if that release does not support it. Even on 6.5+, the configuration must align with your provider and real cache hit patterns.
 
-### 4.5. @QueryCacheLayout theo entity/collection
+### 4.5. `@QueryCacheLayout` per entity/collection
 
-Từ Hibernate 6.5 có annotation Hibernate-specific:
+Starting in Hibernate 6.5, there is a Hibernate-specific annotation:
 
 ```java
 import org.hibernate.annotations.CacheLayout;
@@ -375,33 +375,33 @@ public class Product {
 }
 ```
 
-Nó có thể được áp dụng ở class hoặc persistent collection attribute theo API tương ứng để điều chỉnh layout cho những đối tượng được lưu vào query cache.
+It can be applied on a class or persistent collection attribute per the API to adjust the layout used when stored in the query cache.
 
-**Quan trọng:** `@QueryCacheLayout` chỉ chọn *cách biểu diễn kết quả của entity/collection trong query cache*. Nó không tự bật `hibernate.cache.use_query_cache`, không tự làm một query `cacheable`, không tự bật L2 cache cho entity và không quyết định toàn bộ fetch plan.
+**Important:** `@QueryCacheLayout` only chooses *how an entity/collection is represented in the query cache*. It does not enable `hibernate.cache.use_query_cache`, does not make any query `cacheable`, does not enable L2 caching for the entity, and does not govern the fetch plan.
 
-### 4.6. Kết luận về layout
+### 4.6. Summary on layout
 
-Một phát biểu đúng cho mọi trường hợp là:
+A statement true across all versions:
 
-> **Query cache không đồng nghĩa lưu toàn bộ object graph.** Nó cache kết quả theo query plan/fetch plan; cách lưu entity/collection data có thể là FULL hoặc SHALLOW tùy Hibernate version và cấu hình.
+> **Query caching does not mean caching an entire object graph.** It caches results according to the query plan/fetch plan; entity/collection data representation can be `FULL` or `SHALLOW` depending on Hibernate version and configuration.
 
-Vì vậy, khi gỡ lỗi hoặc tối ưu cache, cần biết chính xác phiên bản Hibernate trước khi kết luận một query hit có cần SELECT entity theo ID hay không.
+Therefore, when debugging or tuning caches, know your exact Hibernate version before concluding whether a query hit triggers entity SELECTs by ID.
 
-## 5. Bật query cache: phải cấu hình và đánh dấu query
+## 5. Enabling query cache: configure and mark queries
 
-Query cache không được bật toàn cục mặc định. Cấu hình cơ bản:
+The query cache is not enabled globally by default. Basic configuration:
 
 ```properties
 hibernate.cache.use_query_cache=true
 ```
 
-Trong Spring Boot:
+In Spring Boot:
 
 ```properties
 spring.jpa.properties.hibernate.cache.use_query_cache=true
 ```
 
-Cần một Hibernate cache region provider tương thích. Ví dụ nếu dùng Hibernate JCache integration thì cấu hình thêm dependency `hibernate-jcache` và một provider JCache thực tế, rồi chỉ định region factory theo version:
+You need a compatible Hibernate cache region provider. For example, with Hibernate JCache integration, add the `hibernate-jcache` dependency and an actual JCache provider, then specify the region factory for your version:
 
 ```properties
 spring.jpa.properties.hibernate.cache.region.factory_class=org.hibernate.cache.jcache.internal.JCacheRegionFactory
@@ -409,11 +409,11 @@ spring.jpa.properties.hibernate.cache.use_second_level_cache=true
 spring.jpa.properties.hibernate.cache.use_query_cache=true
 ```
 
-Đây là **cấu hình minh họa**, chưa đầy đủ provider-specific caches, TTL/eviction, dependency versions và chiến lược consistency. Không dùng trong production nếu chưa cấu hình các regions theo chính sách dữ liệu và đo hiệu quả.
+This is an **illustrative configuration**, incomplete without provider-specific caches, TTL/eviction, dependency versions, and consistency strategy. Do not deploy to production without configuring regions per data policy and measuring impact.
 
-### 5.1. Bật toàn cục không làm mọi query được cache
+### 5.1. Global enablement does not cache every query
 
-`hibernate.cache.use_query_cache=true` mới bật cơ sở hạ tầng. Mỗi query muốn sử dụng query cache cần opt-in.
+`hibernate.cache.use_query_cache=true` only activates the infrastructure. Each query intending to use the query cache must opt in.
 
 Hibernate native:
 
@@ -432,7 +432,7 @@ List<Product> result = session.createSelectionQuery(
     .getResultList();
 ```
 
-Có thể đặt region:
+You can specify a region:
 
 ```java
 List<Product> result = session.createSelectionQuery(
@@ -445,11 +445,11 @@ List<Product> result = session.createSelectionQuery(
     .getResultList();
 ```
 
-Query không gọi `setCacheable(true)` không được tự đưa vào query cache chỉ vì `@Cacheable` có trên Product.
+A query that does not call `setCacheable(true)` is not automatically placed into the query cache simply because `Product` has `@Cacheable`.
 
 ### 5.2. JPA query hint
 
-Dùng `EntityManager`:
+Using `EntityManager`:
 
 ```java
 List<Product> result = entityManager.createQuery(
@@ -466,11 +466,11 @@ List<Product> result = entityManager.createQuery(
     .getResultList();
 ```
 
-Hint `org.hibernate.cacheable` là **Hibernate-specific**, không phải standard JPA query hint. Với API có `HibernateHints.HINT_CACHEABLE` trong release tương ứng, dùng constant giúp tránh gõ sai literal.
+The `org.hibernate.cacheable` hint is **Hibernate-specific**, not a standard JPA query hint. When `HibernateHints.HINT_CACHEABLE` is available in your release, using the constant prevents typos.
 
 ### 5.3. Spring Data JPA query hints
 
-Ví dụ:
+Example:
 
 ```java
 @Query("""
@@ -488,13 +488,13 @@ Ví dụ:
 List<Product> findActiveProductsCached();
 ```
 
-Đây là ví dụ Spring Data JPA + Hibernate, yêu cầu import `org.springframework.data.jpa.repository.Query`, `QueryHints` và `jakarta.persistence.QueryHint`. Tùy repository infrastructure, transaction/cache mode vẫn có thể tác động đến việc đọc/ghi cache. Không nhầm Spring Cache `@Cacheable` với JPA `@Cacheable` hoặc Hibernate query hint.
+This is a Spring Data JPA + Hibernate example requiring imports for `org.springframework.data.jpa.repository.Query`, `QueryHints`, and `jakarta.persistence.QueryHint`. Depending on repository infrastructure, transaction/cache modes can still affect cache reads/writes. Do not confuse Spring Cache `@Cacheable` with JPA `@Cacheable` or Hibernate query hints.
 
-## 6. L2 entity cache: lưu dữ liệu theo entity identity
+## 6. L2 entity cache: storing data by entity identity
 
-Second-level entity cache lưu trạng thái entity theo khóa định danh, không theo câu query gốc.
+The second-level entity cache stores entity state by identifier key, not by the original query.
 
-Ví dụ:
+Example:
 
 ```java
 import jakarta.persistence.Cacheable;
@@ -517,46 +517,46 @@ public class Product {
 }
 ```
 
-Ở một provider và cache configuration phù hợp, entity Product ID 10 có thể có cache entry tương ứng với persistent state của Product#10. Truy cập `session.find(Product.class, 10L)` trong Session mới có thể lấy state từ L2 thay vì DB.
+With a suitable provider and cache config, entity `Product` ID 10 can have a cache entry matching `Product#10`'s persistent state. Calling `session.find(Product.class, 10L)` in a new Session can obtain state from L2 rather than the DB.
 
-`@Cacheable` của Jakarta Persistence đánh dấu entity cacheability; `@Cache` của Hibernate chỉ định usage strategy/region. Chi tiết cấu hình có thể khác theo shared-cache-mode và Hibernate/cache provider version.
+Jakarta Persistence `@Cacheable` marks entity cacheability; Hibernate `@Cache` specifies usage strategy and region. Configuration details can differ based on `shared-cache-mode` and Hibernate/cache provider versions.
 
-### 6.1. Entity cache không cache toàn bộ associations
+### 6.1. Entity cache does not cache all associations
 
-Product có:
+`Product` has:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
 private Category category;
 ```
 
-Entry L2 của Product có thể chứa khóa liên kết/giá trị ánh xạ cần thiết, nhưng **không có nghĩa toàn bộ Category entity state được nhét vào entry Product**. Category thường được materialize như một entity khác bằng identity riêng, qua L1/L2/DB.
+`Product`'s L2 entry can store the association key/mapping value needed, yet **that does not mean the entire `Category` entity state is embedded inside `Product`'s entry**. `Category` is generally materialized as a separate entity with its own identity via L1/L2/DB.
 
-Nếu Category cũng cacheable, có thể có một entry L2 riêng cho `Category#5`. Nếu chưa cache, truy cập `category.getName()` có thể phát SELECT.
+If `Category` is also cacheable, there can be a separate L2 entry for `Category#5`. If uncached, accessing `category.getName()` may emit a SELECT.
 
-### 6.2. Chọn concurrency strategy theo dữ liệu
+### 6.2. Choose concurrency strategy according to data
 
-Một vài lựa chọn Hibernate:
+Some Hibernate options:
 
-- `READ_ONLY`: phù hợp với dữ liệu thực sự bất biến hoặc không được cập nhật qua ORM.
-- `READ_WRITE`: phù hợp với dữ liệu mutable cần chiến lược cache consistency của provider.
-- `NONSTRICT_READ_WRITE`: cân nhắc khi chấp nhận cửa sổ dữ liệu cũ và yêu cầu cập nhật thấp.
-- `TRANSACTIONAL`: cần provider và môi trường hỗ trợ thích hợp.
+- `READ_ONLY`: suitable for truly immutable data or data never updated through the ORM.
+- `READ_WRITE`: suitable for mutable data needing the provider's cache consistency strategy.
+- `NONSTRICT_READ_WRITE`: consider when a stale data window is tolerated and updates are infrequent.
+- `TRANSACTIONAL`: requires a suitable supporting provider and environment.
 
-Không chọn `READ_ONLY` cho Product đang cập nhật thường xuyên chỉ để benchmark cache hit đẹp. Cache consistency là quyết định nghiệp vụ, không chỉ hiệu năng.
+Do not pick `READ_ONLY` for a frequently updated `Product` just to score pretty cache hit benchmarks. Cache consistency is a business decision, not just performance.
 
-## 7. L2 collection cache khác entity cache và query cache
+## 7. L2 collection cache differs from entity cache and query cache
 
-Một `Product` có collection reviews:
+A `Product` has a `reviews` collection:
 
 ```java
 @OneToMany(mappedBy = "product", fetch = FetchType.LAZY)
 private List<Review> reviews = new ArrayList<>();
 ```
 
-Collection `reviews` có một **collection role** ví dụ `Product.reviews` và một **owner key** là Product ID. Hibernate có thể cache dữ liệu collection role theo owner ID nếu mapping và provider hỗ trợ.
+The `reviews` collection has a **collection role** such as `Product.reviews` and an **owner key** which is the Product ID. Hibernate can cache collection role data by owner ID if supported by the mapping and provider.
 
-Để cache collection:
+To cache the collection:
 
 ```java
 @OneToMany(mappedBy = "product", fetch = FetchType.LAZY)
@@ -567,20 +567,20 @@ Collection `reviews` có một **collection role** ví dụ `Product.reviews` v�
 private List<Review> reviews = new ArrayList<>();
 ```
 
-Với collection entity elements, collection cache thường lưu thông tin membership/element identifiers của collection, **không tự đồng nghĩa cache toàn bộ persistent state của mọi Review entity**. Nếu Review được truy cập để đọc rating/text và entry Review không có trong L1/L2, Hibernate vẫn có thể phải SELECT từng Review hoặc theo batch plan.
+For entity-element collections, the collection cache usually stores collection membership/element identifiers, **not the full persistent state of every `Review` entity**. If `Review` is accessed to read rating/text and the `Review` entry is absent from L1/L2, Hibernate may still have to SELECT each `Review` or use a batch plan.
 
-### 7.1. Collection cache có mục tiêu khác query cache
+### 7.1. Collection cache serves a different goal than query cache
 
-- Query cache: “Danh sách Product IDs/rows thỏa truy vấn active=true là gì?”
-- Collection cache: “Product#10 có những Review identifiers nào?”
-- Entity cache: “Review#101 có state gì?”
-- L1: “Trong Session này, Review#101 đang là object managed nào?”
+- Query cache: "What is the list of Product IDs/rows matching `active=true`?"
+- Collection cache: "Which Review identifiers belong to `Product#10`?"
+- Entity cache: "What state does `Review#101` have?"
+- L1: "In this Session, which managed object represents `Review#101`?"
 
-Bốn câu hỏi khác nhau, nên kết hợp cache regions phải theo dữ liệu thực sự được yêu cầu.
+These are four distinct questions, so combining cache regions must follow what data is actually requested.
 
-### 7.2. Dùng collection cache không nhất thiết loại N+1
+### 7.2. Collection caching does not automatically eliminate N+1
 
-Giả sử query trả 50 products. Màn hình gọi:
+Suppose a query returns 50 products. A screen runs:
 
 ```java
 for (Product product : products) {
@@ -590,26 +590,26 @@ for (Product product : products) {
 }
 ```
 
-Nếu collection cache misses và Review entity cache misses, Hibernate có thể tạo nhiều SELECT. Cấu hình `@BatchSize` hoặc `FetchMode.SUBSELECT` cho collections, dùng query fetch plan có kiểm soát hoặc DTO projection khi chỉ cần số lượng/rating tổng hợp.
+If the collection cache misses and the `Review` entity cache misses, Hibernate can emit many SELECTs. Configure `@BatchSize` or `FetchMode.SUBSELECT` for collections, use controlled query fetch plans, or use a DTO projection when only counts or aggregated ratings are needed.
 
-Query cache của Product không tự sửa mô hình N+1 này.
+Caching the `Product` query does not fix this N+1 pattern on its own.
 
-## 8. Ba tình huống: cùng một cache hit, SQL khác nhau
+## 8. Three scenarios: same cache hit, different SQL
 
-Hãy giả sử truy vấn Product cacheable đã chạy ít nhất một lần, và query result entry còn hợp lệ.
+Suppose the cacheable `Product` query already ran at least once, and the query result entry is still valid.
 
-### 8.1. Trường hợp A — SHALLOW, không có L2 entry
+### 8.1. Case A — `SHALLOW`, no L2 entries
 
-Query cache chứa references:
+The query cache holds references:
 
 ```text
 Active Product query result:
 [Product#10, Product#20, Product#30]
 ```
 
-Ở lần request tiếp theo, Hibernate tìm thấy danh sách IDs trong query cache và **không cần chạy lại SQL `where active = true`**. Nhưng các Product objects chưa có trong L1, và L2 không chứa state tương ứng.
+On the next request, Hibernate finds the ID list in the query cache and **avoids re-running the SQL `where active = true`**. However, the `Product` objects are not yet in L1, and L2 holds no corresponding state.
 
-Hibernate có thể cần:
+Hibernate may need:
 
 ```sql
 SELECT ... FROM products WHERE id = 10;
@@ -617,27 +617,27 @@ SELECT ... FROM products WHERE id = 20;
 SELECT ... FROM products WHERE id = 30;
 ```
 
-Thực tế có thể batch load hoặc tối ưu theo plan/version, nhưng bài học là **query cache hit không đồng nghĩa zero SQL statements**.
+In practice it may batch-load or optimize per plan/version, yet the lesson is that **a query cache hit does not guarantee zero SQL statements**.
 
-Nếu trước đó SQL gốc chỉ là một câu query trả ba rows, mà kết quả shallow lại dẫn tới nhiều SELECT theo ID, tổng hiệu năng có thể **tệ hơn không cache query**.
+If the original SQL was a single query returning three rows, and the shallow result triggers multiple SELECTs by ID, total performance can be **worse than not caching the query**.
 
-### 8.2. Trường hợp B — SHALLOW kết hợp L2 entity cache
+### 8.2. Case B — `SHALLOW` combined with L2 entity cache
 
-Giả sử cache result vẫn chứa `[Product#10, Product#20, Product#30]`, và L2 có state Product#10/#20/#30.
+Suppose the cache result still holds `[Product#10, Product#20, Product#30]`, and L2 holds state for `Product#10`/`#20`/`#30`.
 
-Khi query hit:
+On query hit:
 
-1. Query cache trả danh sách identities.
-2. Hibernate tìm entities trong L1 hoặc L2.
-3. L2 hits cung cấp Product state.
-4. Không cần chạy lại root query.
-5. Association `category`/`reviews` vẫn tải theo fetch plan khi được dùng.
+1. Query cache returns the list of identities.
+2. Hibernate looks up entities in L1 or L2.
+3. L2 hits supply `Product` state.
+4. No need to re-run the root query.
+5. `category`/`reviews` associations still load per fetch plan when accessed.
 
-Đây là tình huống mà shallow layout có thể hoạt động hiệu quả: query result entry nhỏ, entity cache có hit rate cao, association requests được tối ưu riêng.
+This is where the shallow layout works well: small query result entries, high entity cache hit rate, and association requests optimized independently.
 
-### 8.3. Trường hợp C — FULL có dữ liệu đã fetch
+### 8.3. Case C — `FULL` with fetched data
 
-Giả sử query:
+Suppose the query is:
 
 ```java
 select p
@@ -647,25 +647,25 @@ where p.active = true
 order by p.id
 ```
 
-và query cache layout là `FULL` cho những entity/collection được fetch.
+and the query cache layout is `FULL` for fetched entities/collections.
 
-Ở lần cache hit phù hợp, Hibernate có thể materialize Product và Category đã fetch từ query result data mà không query lại phần đó.
+On a valid cache hit, Hibernate can materialize the fetched `Product` and `Category` from query result data without re-querying those parts.
 
-Nhưng:
+However:
 
-- `p.reviews` vẫn có thể LAZY và chưa được tải.
-- `p.supplier` vẫn có thể LAZY và chưa được tải.
-- Các association tiếp theo của Category (ví dụ parentCategory) cũng chưa chắc có.
-- Query có thể chứa dữ liệu lặp của Category khi nhiều products cùng category.
-- Dung lượng cached result có thể tăng đáng kể.
+- `p.reviews` can still be `LAZY` and unloaded.
+- `p.supplier` can still be `LAZY` and unloaded.
+- Further associations on `Category` (e.g., `parentCategory`) are also not guaranteed present.
+- The cached result may duplicate `Category` data when multiple products share the same category.
+- Cached result size can grow substantially.
 
-**FULL giải quyết nhu cầu khôi phục những gì query đã fetch, chứ không làm graph vô hạn trở thành một snapshot trong cache.**
+**`FULL` restores what the query fetched; it does not turn an unbounded graph into a cached snapshot.**
 
-## 9. Query cache không thay thế fetch plan
+## 9. Query cache does not replace fetch plans
 
-Một fetch plan quyết định **association nào được tải**, query cache quyết định **có thể dùng lại kết quả query đó hay không**. Đây là hai trục tối ưu độc lập.
+A fetch plan decides **which associations are loaded**; the query cache decides **whether that query result can be reused**. These are two independent optimization axes.
 
-### 9.1. JOIN FETCH
+### 9.1. `JOIN FETCH`
 
 ```java
 List<Product> products = session.createSelectionQuery(
@@ -682,9 +682,9 @@ List<Product> products = session.createSelectionQuery(
     .getResultList();
 ```
 
-Query trên yêu cầu Category được fetch. Nhưng Reviews vẫn chưa được yêu cầu. Query cache có thể lưu data của fetched result theo layout hiện hành, không được tự hiểu “fetch thêm reviews”.
+This query asks to fetch `Category`. `Reviews` were not requested. The query cache stores data for the fetched result per the active layout; it does not implicitly "fetch reviews too".
 
-### 9.2. EntityGraph
+### 9.2. `EntityGraph`
 
 ```java
 EntityGraph<Product> graph =
@@ -701,25 +701,25 @@ List<Product> products = entityManager.createQuery(
     .getResultList();
 ```
 
-`EntityGraph` chỉ định fetch requirements của query. Dùng graph vẫn không đảm bảo query cache lưu mọi association chưa có trong graph. Hibernate có thể chọn SQL JOIN hoặc SELECT phụ theo plan/metadata, không nhất thiết luôn một SQL.
+`EntityGraph` specifies fetch requirements for the query. Using a graph still does not guarantee the query cache stores any association omitted from the graph. Hibernate may choose SQL JOINs or secondary SELECTs per plan/metadata rather than always emitting a single SQL statement.
 
-### 9.3. Lazy loading và ranh giới Session
+### 9.3. Lazy loading and Session boundaries
 
 ```java
 List<Product> products = productService.findActiveProducts();
-// Session/EntityManager đã đóng
+// Session/EntityManager is now closed
 
 String categoryName =
     products.get(0).getCategory().getName();
 ```
 
-Nếu Category chưa được khởi tạo, truy cập có thể ném `LazyInitializationException`. **Query cache không giữ một Session mở, không attach detached entities và không làm lazy loading hoạt động ngoài persistence context**.
+If `Category` was not initialized, accessing it can throw `LazyInitializationException`. **The query cache does not keep a Session open, re-attach detached entities, or make lazy loading work outside a persistence context**.
 
-Giải pháp là chọn fetch plan phù hợp trong transaction rồi map DTO cần thiết, không bật query cache như một cách “chữa” LazyInitializationException.
+The fix is choosing an appropriate fetch plan inside the transaction and mapping needed DTOs, not turning on query cache as a "cure" for `LazyInitializationException`.
 
-### 9.4. DTO projection thường tốt hơn khi chỉ cần vài cột
+### 9.4. DTO projections are often better when only a few columns are needed
 
-Nếu màn hình danh sách chỉ cần ID, tên và category name:
+If a list screen only needs ID, name, and category name:
 
 ```java
 public record ProductRow(
@@ -746,13 +746,13 @@ List<ProductRow> rows = entityManager.createQuery(
     .getResultList();
 ```
 
-Query chỉ chọn các fields cần thiết. Query cache với scalar/DTO projection có thể lưu result values phù hợp theo khả năng version/provider, nhưng **DTO không phải entity managed**, không có dirty checking và không có `getReviews()` lazy association.
+The query selects only the needed fields. Query caching with scalar/DTO projections can store result values per version/provider capability, yet **a DTO is not a managed entity**, has no dirty checking, and has no `getReviews()` lazy association.
 
-Đây là một ranh giới quan trọng: cache dữ liệu đọc phẳng cho UI thường đơn giản hơn cache cả entity graph nếu không cần thao tác domain trên entities.
+This is a key boundary: caching flat read data for UIs is usually simpler than caching an entire entity graph when domain operations on entities are unnecessary.
 
-## 10. Query key: cùng HQL nhưng khác tham số là kết quả khác
+## 10. Query keys: same HQL with different parameters yields different results
 
-Hãy xét:
+Consider:
 
 ```java
 List<Product> active = session.createSelectionQuery(
@@ -772,41 +772,41 @@ List<Product> inactive = session.createSelectionQuery(
     .getResultList();
 ```
 
-Hai query có cùng HQL text nhưng tham số khác nhau, nên không thể dùng cùng cached result entry như thể hai tập sản phẩm bằng nhau.
+Both queries share the same HQL text yet bind different parameters, so they cannot share the same cached result entry as if both sets of products were identical.
 
-Tương tự:
+Similarly:
 
-- `categoryId=5` khác `categoryId=8`.
-- `page=0, size=20` khác `page=1, size=20`.
-- Sort theo `price asc` khác `createdAt desc`.
-- Enabled filters/multi-tenancy có thể làm kết quả khác nhau và cần được tính đúng trong cơ chế cache của Hibernate.
+- `categoryId=5` differs from `categoryId=8`.
+- `page=0, size=20` differs from `page=1, size=20`.
+- Sorting by `price asc` differs from `createdAt desc`.
+- Enabled filters/multi-tenancy can alter results and must be factored into Hibernate's caching mechanism.
 
-### 10.1. Nhiều biến thể filter làm giảm hit ratio
+### 10.1. Many filter variations lower the hit ratio
 
-Một trang tìm kiếm có 20 filter tùy chọn, nhập keyword tự do, khoảng giá tùy ý và nhiều cách sort có thể tạo lượng lớn query keys. Mỗi tổ hợp xuất hiện một lần rồi hết hạn thì query cache chỉ tăng footprint mà ít đem lại hit.
+A search page with 20 optional filters, free-text keywords, arbitrary price ranges, and multiple sort orders can generate huge numbers of query keys. If each combination appears once and expires, the query cache only bloats memory with few hits.
 
-Query cache thường phù hợp hơn với truy vấn có **parameters ổn định, ít biến thể, chạy lặp thường xuyên và bảng ít thay đổi**.
+Query caching generally suits queries with **stable parameters, low variation, frequent repetition, and rarely changing tables**.
 
-### 10.2. Pagination vẫn có thể tạo nhiều entries
+### 10.2. Pagination still creates many entries
 
-`setFirstResult(0).setMaxResults(20)` và `setFirstResult(20).setMaxResults(20)` là hai row selections khác nhau. Dữ liệu cache cho trang đầu không tự chứa mọi trang.
+`setFirstResult(0).setMaxResults(20)` and `setFirstResult(20).setMaxResults(20)` are two distinct row selections. Caching page one does not automatically hold every page.
 
-Nếu nhiều người dùng cùng xem trang đầu của danh mục ổn định, query caching có thể đáng thử. Nếu mỗi người truy vấn một trang sâu với filter riêng, hit ratio thấp và vùng cache phình nhanh.
+If many users view the first page of a stable catalog, query caching may be worth testing. If each user queries deep pages with personalized filters, hit ratios drop and the cache region balloons.
 
-### 10.3. Không xây cache key bằng tay để vượt qua Hibernate
+### 10.3. Do not hand-craft cache keys to bypass Hibernate
 
-Không cố ép hai queries có input khác nhau về cùng key để tăng hit: trả nhầm kết quả có thể gây lỗi nghiệp vụ, rò thông tin tenant hoặc bypass filter quyền truy cập.
+Never force two queries with different inputs onto the same key to inflate hits: returning wrong results causes business defects, tenant leaks, or bypassed access-control filters.
 
-Các chính sách multi-tenancy, access control và filters phải được kiểm tra ở tầng ứng dụng và ORM, không suy đoán rằng cache region mặc định sẽ cô lập mọi ngữ cảnh tự chế.
+Multi-tenancy, access control, and filter policies must be enforced at the application and ORM layers; never assume a default cache region isolates arbitrary custom contexts.
 
-## 11. Cache regions: query results và update timestamps
+## 11. Cache regions: query results and update timestamps
 
-Hibernate query cache thường sử dụng hai loại region có vai trò khác nhau:
+Hibernate's query cache typically uses two region types with distinct roles:
 
-- `default-query-results-region`: lưu kết quả query mặc định nếu không chỉ định named region khác.
-- `default-update-timestamps-region`: lưu logical timestamps cho các bảng/query spaces được cập nhật, giúp xác định cached query result còn hợp lệ hay đã stale.
+- `default-query-results-region`: stores default query results unless a named region is specified.
+- `default-update-timestamps-region`: stores logical timestamps for updated tables/query spaces to determine whether cached query results remain valid or are stale.
 
-Một query có thể chọn custom region:
+A query can pick a custom region:
 
 ```java
 session.createSelectionQuery(
@@ -818,13 +818,13 @@ session.createSelectionQuery(
     .getResultList();
 ```
 
-Region `catalog.active-products` có thể có TTL/size policy khác một query report khác. **Tách region không tự thay đổi cách invalidation theo dữ liệu**; nó là cách tổ chức/lập chính sách cache entries.
+Region `catalog.active-products` can have a different TTL/size policy than a reporting query. **Separating regions does not change data-based invalidation rules**; it organizes and applies policies to cache entries.
 
-### 11.1. Logical timestamp, không phải đồng hồ hệ thống thông thường
+### 11.1. Logical timestamps, not ordinary wall clocks
 
-Khi cached query result được tạo, Hibernate ghi một giá trị logic tương ứng thời điểm kết quả hợp lệ. Nếu một bảng liên quan được cập nhật thông qua các thao tác Hibernate được đồng bộ đúng, update timestamps region ghi nhận bảng đó có thay đổi.
+When a cached query result is created, Hibernate records a logical value representing when the result became valid. When a relevant table is modified via properly synchronized Hibernate operations, the update timestamps region records that the table changed.
 
-Khi đọc query cache, Hibernate so sánh tuổi của result với timestamps của các **query spaces** liên quan. Nếu result quá cũ, ORM bỏ kết quả cached và thực thi query lại.
+When reading the query cache, Hibernate compares the result's age against the timestamps of the involved **query spaces**. If the result is too old, the ORM discards the cached result and re-executes the query.
 
 ```mermaid
 sequenceDiagram
@@ -832,38 +832,38 @@ sequenceDiagram
     participant QC as Query result region
     participant TS as Update timestamps region
     participant DB
-    App->>QC: Tìm kết quả Product active=true
+    App->>QC: Find result for Product active=true
     QC-->>App: Cached result + timestamp
-    App->>TS: Kiểm tra tables liên quan
-    TS-->>App: Products table đã đổi?
-    alt Cached result vẫn hợp lệ
-        App->>App: Materialize results theo layout/L1/L2
+    App->>TS: Check involved tables
+    TS-->>App: Has products table changed?
+    alt Cached result still valid
+        App->>App: Materialize results per layout/L1/L2
     else Cached result stale
         App->>DB: SELECT products...
-        DB-->>App: Kết quả mới
-        App->>QC: Put cached result mới
+        DB-->>App: Fresh result
+        App->>QC: Put new cached result
     end
 ```
 
-### 11.2. Tại sao một update không liên quan cũng có thể invalidate query?
+### 11.2. Why can an unrelated update invalidate a query?
 
-Giả sử cached query `where active=true`. Ứng dụng cập nhật giá của một Product đang inactive. Vì update tác động bảng `products` — một query space liên quan — cached query result có thể bị xem là stale **dù tập active products không thay đổi**.
+Suppose a cached query uses `where active=true`. The application updates the price of an *inactive* `Product`. Because the update touches the `products` table—an involved query space—the cached query result can be deemed stale **even though the set of active products did not change**.
 
-Cơ chế invalidation này dựa trên **tables/query spaces**, không cố suy luận chính xác predicate của mọi cached query. Do đó, bảng ghi rất thường xuyên làm query cache hit rate thấp hơn kỳ vọng.
+This invalidation mechanism operates on **tables/query spaces**, rather than proving whether every SQL predicate matches or excludes each update. Consequently, high-write tables produce lower query cache hit rates than expected.
 
-### 11.3. Update timestamps region rất quan trọng
+### 11.3. The update timestamps region is critical
 
-Không cấu hình update timestamps region bị expire/evict trước các query result regions còn sống. Nếu các timestamp cần thiết bị mất, hệ thống có thể không xác định đúng staleness theo contract mong đợi.
+Never configure the update timestamps region to expire or be evicted before live query result regions. If required timestamps disappear, the system may fail to evaluate staleness according to its expected contract.
 
-Tài liệu Hibernate khuyến nghị **không dùng time-based expiration hoặc size-based eviction cho update timestamps region**, và không dùng LRU cho region này.
+Hibernate documentation recommends **not using time-based expiration or size-based eviction on the update timestamps region**, and not using LRU on this region.
 
-Nếu provider buộc có expiration, tuổi dữ liệu timestamps phải dài hơn các query regions tương ứng; cách an toàn hơn là cấu hình region timestamps tồn tại ổn định theo hướng dẫn provider/Hibernate release.
+If a provider mandates expiration, the timestamps lifetime must exceed that of all corresponding query regions; safer still is configuring the timestamps region to persist stably per provider/Hibernate release guidance.
 
-## 12. Invalidation và thay đổi dữ liệu từ bên ngoài Hibernate
+## 12. Invalidation and data modifications outside Hibernate
 
-Một điểm quan trọng của mọi cache: **cache chỉ đúng khi cơ chế invalidation biết dữ liệu nguồn đã đổi**.
+A fundamental rule of any cache: **a cache is only accurate if the invalidation mechanism knows when source data changed**.
 
-### 12.1. Thay đổi do Hibernate quản lý
+### 12.1. Hibernate-managed changes
 
 ```java
 @Transactional
@@ -873,65 +873,65 @@ public void deactivateProduct(Long id) {
 }
 ```
 
-Khi flush/commit cập nhật `products`, Hibernate có thông tin về bảng bị tác động và có thể cập nhật cơ chế timestamps/invalidation theo mapping/cache configuration.
+When flush/commit updates `products`, Hibernate knows which table was modified and can update timestamps/invalidation tracking per mapping/cache config.
 
-Lần sau, cached query `active=true` có thể được phát hiện stale và chạy lại.
+On the next run, the cached `active=true` query is detected as stale and re-executed.
 
-### 12.2. Native SQL trực tiếp
+### 12.2. Direct native SQL
 
 ```sql
 UPDATE products SET active = false WHERE id = 10;
 ```
 
-Nếu native SQL chạy thông qua Hibernate, việc đồng bộ query spaces/cache invalidation phụ thuộc cách Hibernate được thông báo về affected tables và query type. Không được tự giả định mọi native SQL fragment đều khai được chính xác dependency.
+If native SQL runs through Hibernate, query-space/cache invalidation synchronization depends on how Hibernate is informed of affected tables and query types. Never assume Hibernate infers dependencies accurately from every native SQL fragment.
 
-Với các APIs hỗ trợ, có thể khai synchronized entity/query spaces cho native queries. Cần dùng đúng method Hibernate version hiện tại và kiểm thử hiệu lực invalidation.
+On supported APIs, you can declare synchronized entity/query spaces for native queries. Use the exact methods for your Hibernate version and test invalidation effectiveness.
 
-### 12.3. SQL từ ứng dụng khác hoặc batch jobs riêng
+### 12.3. SQL from external applications or separate batch jobs
 
-Nếu một service khác, ETL job, migration script hoặc database admin update `products` bên ngoài Hibernate, Hibernate query cache **không tự nhận event** chỉ vì database đã commit.
+If another service, ETL job, migration script, or database admin updates `products` outside Hibernate, Hibernate's query cache **does not receive an automatic event** just because the database committed.
 
-Hậu quả có thể là query cache hoặc L2 entity cache cung cấp dữ liệu cũ cho tới khi expiration/eviction hoặc một cơ chế đồng bộ ngoài ORM diễn ra.
+Consequently, the query cache or L2 entity cache may serve stale data until expiration/eviction or an out-of-ORM sync occurs.
 
-Các lựa chọn thiết kế:
+Design options:
 
-- Chỉ cache dữ liệu ít thay đổi hoặc chấp nhận độ trễ cập nhật.
-- Dùng region TTL phù hợp với SLA dữ liệu.
-- Chủ động evict/invalidate sau external writes thông qua integration/CDC/event.
-- Bypass cache cho các use cases cần dữ liệu mới nhất.
-- Thiết kế ownership dữ liệu rõ ràng giữa các services.
-- Theo dõi cache staleness trong integration tests.
+- Only cache rarely changing data or tolerate update lag.
+- Use region TTLs aligned with the data SLA.
+- Actively evict/invalidate after external writes via integration/CDC/events.
+- Bypass caching for use cases needing strictly latest data.
+- Define clear data ownership between services.
+- Verify cache staleness in integration tests.
 
-**Đừng tuyên bố query cache có tính nhất quán mạnh với mọi external writer.** Cache consistency cần được thiết kế, không tự phát sinh từ `setCacheable(true)`.
+**Never claim the query cache provides strong consistency with arbitrary external writers.** Cache consistency must be engineered; it does not spring from `setCacheable(true)`.
 
-## 13. Query cache không phải ảnh chụp transaction nhất quán của toàn graph
+## 13. Query cache is not a transactionally consistent snapshot of the whole graph
 
-Một object graph có thể bao gồm Product → Category → Reviews → Authors → Profiles. Các thành phần đó có thể được tải ở **những thời điểm khác nhau** và theo nhiều query/cache entries khác nhau.
+An object graph can span `Product → Category → Reviews → Authors → Profiles`. Those pieces may be loaded at **different times** via different queries and cache entries.
 
-Ví dụ:
+For example:
 
-1. Query trả Product được cache tại thời điểm A.
-2. Product Category được tải lazy ở thời điểm B.
-3. Reviews collection được tải ở thời điểm C.
-4. Review Author được tải ở thời điểm D.
+1. The query returning `Product` was cached at time A.
+2. `Product.category` is lazy-loaded at time B.
+3. The `Reviews` collection is loaded at time C.
+4. `Review.author` is loaded at time D.
 
-Cache một query ở bước 1 không bảo đảm tất cả dữ liệu ở B/C/D xuất phát từ cùng database snapshot. Transaction isolation, refresh rules, L1/L2 cache consistency và thời gian ghi từ transaction khác đều ảnh hưởng kết quả.
+Caching the query in step 1 does not guarantee all data in B/C/D originates from the same database snapshot. Transaction isolation, refresh rules, L1/L2 consistency, and concurrent writes all influence the outcome.
 
-### 13.1. Session state ưu tiên quan trọng
+### 13.1. Session state takes precedence
 
-Nếu Product#10 đã managed trong persistence context, Hibernate có thể tiếp tục trả **instance hiện tại** của Product#10. Nó không có nghĩa mỗi lần query cache hit sẽ áp state cached lên object managed và ghi đè mọi field.
+If `Product#10` is already managed in the persistence context, Hibernate may continue returning the **existing instance** of `Product#10`. A query cache hit does not mean Hibernate blindly overwrites every field on the managed object with cached state.
 
-Tương tự, thay đổi pending trong Session chưa flush có thể tương tác với query flush mode và kết quả query. **Query cache không thay thế logic transaction/flush/refresh.**
+Likewise, unflushed pending changes in the Session interact with query flush modes and query results. **The query cache does not replace transaction/flush/refresh logic.**
 
-### 13.2. Query cache không phải công cụ cho read-your-writes ở mọi bối cảnh
+### 13.2. Query cache is not a read-your-writes tool in every context
 
-Nếu một transaction vừa cập nhật Product, query sau đó phải tuân theo transactional visibility/flush rules. ORM có thể flush trước khi chạy query theo flush mode và query spaces, nhưng cache không phải một bản sao transaction-managed có thể bỏ qua tất cả cơ chế đó.
+If a transaction just updated `Product`, subsequent queries must respect transactional visibility/flush rules. The ORM can flush before executing queries per flush mode and query spaces, yet the cache is not a transaction-managed copy that bypasses all those rules.
 
-Đối với workflow cần đảm bảo đọc trạng thái vừa ghi, thiết kế transaction và dùng managed entities là ưu tiên; không dùng query cache như nguồn dữ liệu có thẩm quyền.
+For workflows requiring guaranteed reads of just-written state, rely on proper transaction design and managed entities—not the query cache as an authoritative source.
 
-## 14. Query result cache có thể chứa scalars và projections
+## 14. Query result cache can store scalars and projections
 
-Không phải mọi cached query result đều là danh sách entity.
+Not every cached query result is an entity list.
 
 ### 14.1. Scalar
 
@@ -950,9 +950,9 @@ List<String> names = session.createSelectionQuery(
     .getResultList();
 ```
 
-Kết quả là những `String` values. Ở dạng này, query cache có thể lưu các values được chọn; không cần materialize managed Product chỉ để trả `name`.
+The results are `String` values. In this form, the query cache can store selected values; there is no need to materialize managed `Product` entities just to return `name`.
 
-Đổi tên Product ở database khiến cached names cần được invalidated theo query-space/version behavior. Không có entity graph nào tự được tải chỉ vì kết quả chứa tên sản phẩm.
+Renaming a `Product` in the database causes cached names to invalidate per query-space/version behavior. No entity graph is automatically loaded just because results contain product names.
 
 ### 14.2. Count/aggregate
 
@@ -969,7 +969,7 @@ Long activeCount = session.createSelectionQuery(
     .getSingleResult();
 ```
 
-Một cached count là kết quả aggregate, không phải một collection ẩn của Product. Nếu bảng products thay đổi thường xuyên, cached count có thể bị invalidated thường xuyên, làm lợi ích cache thấp.
+A cached count is an aggregate result, not a hidden collection of `Product` entities. If the `products` table changes frequently, the cached count will invalidate frequently, yielding poor cache efficiency.
 
 ### 14.3. DTO projection
 
@@ -995,13 +995,13 @@ List<ProductCard> cards = session.createSelectionQuery(
     .getResultList();
 ```
 
-Khả năng cache và cách khôi phục constructor projections phụ thuộc Hibernate version và result mapping. Nếu supported, cached result đại diện cho các values cần tạo DTO, không phải các Product/Category managed entities với toàn bộ associations.
+Caching capability and reconstruction of constructor projections depend on Hibernate version and result mapping. When supported, cached results represent the values needed to instantiate DTOs, not managed `Product`/`Category` entities with full associations.
 
-Đối với API list/search, projection có thể giúp giảm hydration/GC overhead hơn so với tối ưu query cache cho một entity graph lớn.
+For list/search APIs, projections often cut hydration/GC overhead more effectively than tuning a query cache for a huge entity graph.
 
-## 15. Cacheable query với JOIN FETCH collection
+## 15. Cacheable queries with `JOIN FETCH` collections
 
-Một query:
+A query:
 
 ```java
 List<Product> products = session.createSelectionQuery(
@@ -1017,21 +1017,21 @@ List<Product> products = session.createSelectionQuery(
     .getResultList();
 ```
 
-có những đặc điểm quan trọng:
+has important characteristics:
 
-- SQL JOIN có thể trả nhiều hàng cho cùng Product vì một Product có nhiều Reviews.
-- Hibernate 6 xử lý duplicate root entity results do collection fetch join ở mức kết quả Java.
-- Layout `FULL` có thể lưu fetched query rows/state cần để khôi phục Product và Reviews theo semantics của query.
-- Layout `SHALLOW` có thể cần tra L2 collection/entity caches hoặc DB để khởi tạo fetched data, nhưng query result vẫn phải tôn trọng yêu cầu JOIN FETCH.
-- Product → Supplier hoặc Review → Author chưa được fetch thì không mặc nhiên được cache cùng.
+- SQL JOIN can return multiple rows for the same `Product` because one `Product` has multiple `Reviews`.
+- Hibernate 6 deduplicates root entity results caused by collection fetch joins at the Java result level.
+- The `FULL` layout can store fetched query rows/state needed to restore `Product` and `Reviews` per query semantics.
+- The `SHALLOW` layout may need to consult L2 collection/entity caches or the DB to initialize fetched data, while still honoring the `JOIN FETCH` contract.
+- Unfetched paths like `Product → Supplier` or `Review → Author` are not automatically cached alongside.
 
-### 15.1. FULL và row multiplication
+### 15.1. `FULL` and row multiplication
 
-Một Product có 500 Reviews tạo ra nhiều rows SQL chứa Product columns lặp lại. FULL query cache có thể tốn bộ nhớ lớn hơn SHALLOW, nhất là nhiều fetched associations và large result sets.
+A `Product` with 500 `Reviews` yields many SQL rows repeating `Product` columns. A `FULL` query cache can consume significantly more memory than `SHALLOW`, especially with multiple fetched associations and large result sets.
 
-Nếu join hai collections, số hàng có thể tăng theo tích cardinalities, và Hibernate có thể gặp `MultipleBagFetchException` khi fetch nhiều bag collections đồng thời. Query cache **không chữa** row multiplication.
+Joining two collections multiplies row counts by the product of cardinalities, and Hibernate can throw `MultipleBagFetchException` when fetching multiple bag collections concurrently. The query cache **does not cure** row multiplication.
 
-### 15.2. Pagination collection fetch join
+### 15.2. Paginating collection fetch joins
 
 ```java
 session.createSelectionQuery(
@@ -1049,22 +1049,22 @@ session.createSelectionQuery(
     .getResultList();
 ```
 
-Đây là mẫu query nguy hiểm cho phân trang root: SQL join nhân hàng, Hibernate có thể phải phân trang trong memory hoặc ném lỗi nếu cấu hình fail-on-pagination-over-collection-fetch được bật.
+This is a dangerous pattern for root pagination: SQL joins multiply rows, forcing Hibernate to paginate in memory or throw an error if `fail_on_pagination_over_collection_fetch` is enabled.
 
-Cache query không tự biến 20 joined rows thành 20 distinct Products có Reviews đầy đủ.
+Query caching does not magically convert 20 joined rows into 20 distinct Products with complete Reviews.
 
-Thay vào đó:
+Instead:
 
-1. Query page Product IDs có order ổn định.
-2. Fetch Product và associations cho đúng IDs đó.
-3. Sắp lại theo ID list ban đầu nếu cần.
-4. Dùng batch fetching/subselect cho các collections khác.
+1. Query a page of Product IDs with deterministic ordering.
+2. Fetch Products and associations for those exact IDs.
+3. Reorder per the original ID list if needed.
+4. Use batch fetching/subselect for remaining collections.
 
-Không dùng cache để che lỗi fetch plan.
+Do not use caching to mask broken fetch plans.
 
-## 16. Query cache hit không có nghĩa hết N+1 queries
+## 16. A query cache hit does not mean zero N+1 queries
 
-Một ví dụ:
+Example:
 
 ```java
 List<Product> products = cachedActiveProducts();
@@ -1076,11 +1076,11 @@ for (Product product : products) {
 }
 ```
 
-Nếu Product roots đến từ query cache nhưng Category references là lazy proxies, mỗi Category ID chưa có trong L1/L2 có thể tạo SELECT. Khi 100 products tham chiếu 100 categories khác nhau, tổng số SELECT có thể rất lớn.
+If root `Product` entities come from the query cache while `Category` references remain lazy proxies, each `Category` ID absent from L1/L2 can trigger a SELECT. When 100 products reference 100 distinct categories, total SELECTs can soar.
 
 ### 16.1. Batch fetching
 
-Có thể cấu hình batch trên Category:
+Batching can be configured on `Category`:
 
 ```java
 @Entity
@@ -1092,17 +1092,17 @@ public class Category {
 }
 ```
 
-Hoặc:
+Or globally:
 
 ```properties
 hibernate.default_batch_fetch_size=20
 ```
 
-Hibernate có thể gom việc khởi tạo nhiều proxies/collections vào những SELECT có `IN (...)` thay vì từng query. Cấu hình này liên quan **SELECT lazy fetching**, không phải JDBC DML `hibernate.jdbc.batch_size`.
+Hibernate can group initialization of multiple proxies/collections into `IN (...)` SELECTs instead of individual queries. This setting governs **SELECT lazy fetching**, not JDBC DML `hibernate.jdbc.batch_size`.
 
-### 16.2. JOIN FETCH to-one
+### 16.2. `JOIN FETCH` to-one
 
-Nếu màn hình luôn cần Category, có thể dùng:
+If a screen always needs `Category`, use:
 
 ```java
 select p
@@ -1111,11 +1111,11 @@ join fetch p.category
 where p.active = true
 ```
 
-và cache query đó khi phù hợp. Việc tải Category cùng query là **fetch-plan decision**; query cache chỉ giúp sử dụng lại dữ liệu kết quả theo layout/version.
+and cache that query when appropriate. Loading `Category` within the query is a **fetch-plan decision**; the query cache merely helps reuse result data according to layout/version.
 
-### 16.3. Aggregate thay vì tải collection
+### 16.3. Aggregates instead of loading collections
 
-Nếu chỉ hiển thị `reviewCount`, đừng tải 1.000 Review entities mỗi Product chỉ để gọi `size()`. Dùng aggregate query/DTO:
+If only displaying `reviewCount`, do not load 1,000 `Review` entities per `Product` just to call `size()`. Use an aggregate query/DTO:
 
 ```java
 select p.id, count(r.id)
@@ -1124,77 +1124,77 @@ left join p.reviews r
 group by p.id
 ```
 
-Sau đó cân nhắc cache kết quả aggregate nếu bảng reviews đủ ổn định và queries được lặp lại nhiều. Một bảng reviews cập nhật liên tục có thể làm aggregate query cache kém hiệu quả do invalidation.
+Then consider caching the aggregate result if the `reviews` table is fairly stable and the query repeats heavily. A continuously updated `reviews` table makes aggregate query caching ineffective due to invalidation.
 
-## 17. Vì sao query cache đôi khi làm hệ thống chậm hơn?
+## 17. Why can the query cache sometimes make a system slower?
 
-Query cache có chi phí:
+Query caching carries costs:
 
-- Lookup cache key.
-- Serialize/deserialize cached result.
-- Lưu timestamp và kiểm tra các query spaces.
-- Memory của query regions.
-- Network round-trips tới cache provider phân tán (nếu có).
+- Cache key lookups.
+- Serializing/deserializing cached results.
+- Storing timestamps and checking query spaces.
+- Memory consumed by query regions.
+- Network round-trips to distributed cache providers (if used).
 - GC/eviction overhead.
-- Invalidation và cache repopulation khi dữ liệu thay đổi.
-- Materialization entities/collections từ IDs hoặc cached full state.
+- Invalidation and cache repopulation on data changes.
+- Materializing entities/collections from IDs or cached full state.
 
-### 17.1. Query ít lặp lại
+### 17.1. Rarely repeated queries
 
-Một search theo keyword tự do có hàng nghìn parameter combinations: mỗi request có thể là một cache miss và thêm overhead ghi cache entry chẳng bao giờ đọc lại.
+Free-text keyword search has thousands of parameter combinations: each request becomes a cache miss plus the overhead of writing a cache entry never read again.
 
-### 17.2. Bảng ghi thường xuyên
+### 17.2. Frequently written tables
 
-Một report dùng bảng orders được update liên tục có thể invalidated ngay sau khi cache được tạo. Query cache miss rate cao khiến overhead lớn hơn lợi ích.
+A report querying a continuously updated `orders` table gets invalidated right after caching. High query cache miss rates make overhead outweigh benefits.
 
-### 17.3. SHALLOW nhưng L2 miss cao
+### 17.3. `SHALLOW` with high L2 misses
 
-Query cache hit trả IDs, sau đó mỗi entity vẫn cần SELECT vì L2 không có state. Đây là trường hợp quan trọng nhất khi tối ưu: **tăng query-cache hit ratio mà không giảm database work**.
+A query cache hit returns IDs, then every entity still needs a SELECT because L2 lacks state. This is the classic optimization trap: **raising query-cache hit ratio without reducing database work**.
 
-### 17.4. FULL với graph fetched lớn
+### 17.4. `FULL` with large fetched graphs
 
-Query cache FULL có thể tiêu tốn nhiều memory do fetched rows/state lớn. Nếu cache backend phân tán, mỗi cache hit còn cần tải payload lớn qua network. Có thể chi phí cao hơn chạy query đơn giản có index tốt trên database.
+A `FULL` query cache consumes heavy memory from large fetched rows/state. With a distributed cache backend, every hit also pulls a large payload over the network—potentially costing more than running a simple well-indexed DB query.
 
-### 17.5. Thiếu region TTL/chính sách eviction
+### 17.5. Missing region TTL/eviction policies
 
-Một catalog query ổn định nhưng cache quá nhiều pages/filter combinations có thể chiếm bộ nhớ và đẩy các entries hữu ích ra khỏi cache. Cần định nghĩa giới hạn theo use case, đo hit ratio và quan sát eviction.
+A stable catalog query caching too many pages/filter combinations can consume memory and evict actually useful entries. Define bounds per use case, measure hit ratios, and monitor evictions.
 
-## 18. Cấu hình query cache layout có chủ đích
+## 18. Deliberately configuring query cache layout
 
-Từ Hibernate 6.5:
+Since Hibernate 6.5:
 
 ```properties
-# Heuristic theo L2 cacheability
+# Heuristic based on L2 cacheability
 hibernate.cache.query_cache_layout=AUTO
 ```
 
-Nếu chọn `FULL`:
+If choosing `FULL`:
 
 ```properties
 hibernate.cache.query_cache_layout=FULL
 ```
 
-Điều này có thể giảm SELECT materialization trong một số queries, nhưng tăng query region size.
+This can reduce materialization SELECTs in certain queries while increasing query region size.
 
-Nếu chọn `SHALLOW`:
+If choosing `SHALLOW`:
 
 ```properties
 hibernate.cache.query_cache_layout=SHALLOW
 ```
 
-Cách này có thể hợp lý khi entities và collections liên quan được L2 cache tốt, nhưng cần kiểm chứng không làm phát thêm nhiều SELECT theo ID.
+This makes sense when related entities and collections have strong L2 caching, though verify it does not trigger excessive SELECTs by ID.
 
-Nếu cần kiểm soát polymorphic query:
+For polymorphic queries:
 
 ```properties
 hibernate.cache.query_cache_layout=SHALLOW_WITH_DISCRIMINATOR
 ```
 
-Giá trị này hữu ích trong một số truy vấn inheritance khi cần discriminator, nhưng không thay thế entity cache. Không dùng chỉ vì tên nghe “nâng cao” hơn.
+This helps in inheritance queries needing discriminators, without replacing entity caching. Do not pick it simply because its name sounds more "advanced".
 
-### 18.1. Cân nhắc theo từng entity/collection
+### 18.1. Per-entity/collection considerations
 
-Hibernate 6.5+ có `@QueryCacheLayout` để khai layout riêng cho entity hoặc collection attribute được đưa vào query cache:
+Hibernate 6.5+ provides `@QueryCacheLayout` to declare a custom layout for an entity or collection attribute stored in the query cache:
 
 ```java
 @Entity
@@ -1209,42 +1209,42 @@ public class Product {
 }
 ```
 
-Đoạn ví dụ giải thích cơ chế annotation, không phải khuyến nghị sử dụng FULL cho mọi Product và SHALLOW cho mọi Reviews. Chọn theo hit rate, data size, quan hệ có được L2-cacheable không và query fetch plan.
+This snippet illustrates the annotation mechanism, not a recommendation to set `FULL` on every `Product` and `SHALLOW` on every `Reviews`. Choose based on hit rate, data size, L2 cacheability, and query fetch plan.
 
-### 18.2. Version matrix ngắn
+### 18.2. Brief version matrix
 
-| Version | Lựa chọn cần hiểu |
+| Version | Key behavior to know |
 |---|---|
-| 5.x | Query cache shallow-style theo model cũ |
-| 6.0–6.4 | FULL-style query cache, có thể chứa fetched state |
-| 6.5+ | Có `hibernate.cache.query_cache_layout` và `@QueryCacheLayout` |
-| 6.5+ mặc định | `AUTO` chọn SHALLOW cho L2-cacheable, FULL cho phần không L2-cacheable |
+| 5.x | Traditional shallow-style query cache |
+| 6.0–6.4 | Full-style query cache, capable of storing fetched state |
+| 6.5+ | Provides `hibernate.cache.query_cache_layout` and `@QueryCacheLayout` |
+| 6.5+ default | `AUTO` chooses `SHALLOW` for L2-cacheable, `FULL` for non-L2-cacheable |
 
-Khi nâng Hibernate, một ứng dụng có thể đổi hành vi memory và số DB SELECT dù code HQL không đổi. Đặc biệt khi chuyển 6.4 → 6.5, cần đo query cache payload, L2 hit rate và số SQL statements.
+Upgrading Hibernate can alter memory consumption and DB SELECT counts even with zero changes to HQL code. Especially when moving from 6.4 → 6.5, measure query cache payload, L2 hit rate, and SQL statement counts.
 
-## 19. Cache consistency và bảo mật dữ liệu
+## 19. Cache consistency and data security
 
-### 19.1. Dữ liệu nhạy cảm và multi-tenancy
+### 19.1. Sensitive data and multi-tenancy
 
-Query result có thể bao gồm các fields nhạy cảm. Nếu cache backend dùng chung nhiều tenants/environments, cần bảo đảm Hibernate multi-tenant identifiers, cache region configuration và application access controls đúng.
+Query results may contain sensitive fields. If a cache backend is shared across tenants/environments, ensure Hibernate multi-tenant identifiers, cache region config, and application access controls are sound.
 
-Không tự triển khai query key thiếu tenant/user context. Không cache những query phụ thuộc quyền truy cập thay đổi theo người dùng mà không kiểm soát cách quyền/filter ảnh hưởng đến key và invalidation.
+Never construct custom query keys omitting tenant/user context. Never cache queries dependent on per-user permissions without controlling how permissions/filters affect keys and invalidation.
 
-### 19.2. Cache không tự mã hóa dữ liệu
+### 19.2. Caching does not automatically encrypt data
 
-Việc dữ liệu được lưu vào L2 hoặc query cache không bảo đảm provider tự mã hóa/ẩn dữ liệu nhạy cảm. Cần đánh giá access control của cache backend, network transport, persistence-to-disk, backups, log trace và retention.
+Storing data in L2 or the query cache does not guarantee the provider encrypts or masks sensitive fields. Evaluate cache backend access controls, network transport, disk persistence, backups, log traces, and retention.
 
-### 19.3. READ_WRITE không đảm bảo mọi external write đồng bộ
+### 19.3. `READ_WRITE` does not sync external writes automatically
 
-Ngay cả L2 cache dùng `READ_WRITE`, một DB update từ service khác có thể bỏ qua thông báo tới cache. Cần chính sách TTL/eviction hoặc một cơ chế message/CDC invalidation phù hợp nếu nhiều writers cùng sở hữu dữ liệu.
+Even when L2 uses `READ_WRITE`, a DB update from another service bypasses cache notifications. You need TTL/eviction policies or a message/CDC invalidation mechanism if multiple writers own the data.
 
-### 19.4. Long-running transaction và cache visibility
+### 19.4. Long-running transactions and cache visibility
 
-Một transaction có snapshot/isolation riêng. Query cache không nên được coi là công cụ giúp transaction này thấy commit mới từ transaction khác trái với isolation semantics. Đồng thời, stale reads vẫn có thể xảy ra nếu invalidation policy không đồng bộ với external writers.
+A transaction has its own snapshot/isolation. The query cache must not be treated as a tool to let one transaction see fresh commits from another in violation of isolation semantics. Conversely, stale reads remain possible if invalidation is out of sync with external writers.
 
-## 20. Quan sát query cache bằng Hibernate statistics
+## 20. Observing the query cache via Hibernate statistics
 
-Bật statistics trong môi trường phát triển/thử nghiệm:
+Enable statistics in development/testing:
 
 ```properties
 hibernate.generate_statistics=true
@@ -1287,11 +1287,11 @@ System.out.println("L2 misses: " + l2Misses);
 System.out.println("Prepared statements: " + preparedStatements);
 ```
 
-Một số metrics/counters có thể khác theo Hibernate release, và `Statistics` là số liệu cấp `SessionFactory`, có thể chịu tác động của requests khác chạy song song. Với integration tests, cần cô lập môi trường và reset/đo delta phù hợp.
+Certain metrics/counters vary by Hibernate release, and `Statistics` are `SessionFactory`-scoped, reflecting concurrent requests. In integration tests, isolate the workload and reset/measure deltas appropriately.
 
-### 20.1. Vì sao chỉ đo queryHits là chưa đủ?
+### 20.1. Why measuring `queryHits` alone is not enough
 
-Giả sử:
+Suppose:
 
 ```text
 Query cache hits: 100
@@ -1300,39 +1300,39 @@ Second-level cache misses: 300
 Additional SQL SELECT by id: many
 ```
 
-Query cache hit rate cao, nhưng database vẫn làm nhiều việc. Ngược lại, layout FULL có thể giảm các SELECT nhưng tăng memory và traffic tới distributed cache.
+The query cache hit rate is high, yet the database still does heavy work. Conversely, `FULL` layout may cut SELECTs while inflating memory and distributed cache network traffic.
 
-Bộ chỉ số thực sự nên theo dõi gồm:
+The metric set to actually track includes:
 
 - Query cache hit/miss/put counts.
 - L2 entity cache hit/miss counts.
-- Collection cache hit/miss counts nếu áp dụng.
-- Tổng SQL statements, số rows returned, latency.
+- Collection cache hit/miss counts if applicable.
+- Total SQL statements, rows returned, latency.
 - Query cache region size/memory/evictions.
 - DB CPU, index reads, network overhead.
 - End-to-end request latency.
 
 ### 20.2. SQL logging
 
-Với Hibernate 6:
+With Hibernate 6:
 
 ```properties
 logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ```
 
-Bind tracing có thể ghi dữ liệu cá nhân/secrets; chỉ bật có kiểm soát. SQL log không nhất thiết thể hiện chính xác số JDBC rows hay bytes. Dùng datasource proxy/DB metrics nếu cần quan sát sâu.
+Bind tracing can log personal data/secrets; enable only under tight control. SQL logs do not necessarily show exact JDBC row or byte counts. Use a datasource proxy or DB metrics for deeper inspection.
 
-## 21. Integration test: query hit nhưng graph chưa tải
+## 21. Integration test: query hits yet graph remains unloaded
 
-Một test thiết kế tốt cần chạy ở **hai persistence contexts khác nhau**. Nếu chạy cùng `EntityManager`, L1 có thể che mọi SQL và khiến ta lầm tưởng query cache đang làm việc hiệu quả.
+A well-designed test must run across **two separate persistence contexts**. Running inside the same `EntityManager` lets L1 hide all SQL and fools you into thinking the query cache is working effectively.
 
-Ví dụ pseudo-integration test với Hibernate Session:
+Pseudo-integration test example using Hibernate `Session`:
 
 ```java
 @Test
 void queryCacheDoesNotAutomaticallyFetchReviews() {
-    // Fixture Product có Category và Reviews đã được commit.
+    // Fixture Product with Category and Reviews already committed.
 
     try (Session session = sessionFactory.openSession()) {
         Transaction tx = session.beginTransaction();
@@ -1360,14 +1360,14 @@ void queryCacheDoesNotAutomaticallyFetchReviews() {
 
         Product product = products.get(0);
 
-        // Query hit có thể xảy ra ở đây.
-        // Nhưng reviews không nhất thiết được khởi tạo.
+        // A query hit can happen here.
+        // Yet reviews are not necessarily initialized.
         boolean initialized =
             Hibernate.isInitialized(product.getReviews());
 
         System.out.println(initialized);
 
-        // Truy cập sau đây có thể tạo SELECT bổ sung.
+        // Accessing it here may trigger an extra SELECT.
         int reviewCount = product.getReviews().size();
 
         tx.commit();
@@ -1375,172 +1375,172 @@ void queryCacheDoesNotAutomaticallyFetchReviews() {
 }
 ```
 
-Đoạn test là skeleton: fixtures, cache provider, data seeding và initial state phải được cấu hình trước. `Hibernate.isInitialized` không phải chứng cứ duy nhất về query-cache hit; phải kết hợp statistics.
+This test is a skeleton: fixtures, cache provider, data seeding, and initial state must be configured beforehand. `Hibernate.isInitialized` alone does not prove a query-cache hit; combine it with statistics.
 
-### 21.1. Tránh kết luận sai do L1 cache
+### 21.1. Avoid false conclusions caused by L1 cache
 
-Nếu lần một và lần hai chạy cùng Session:
+If both calls run in the same Session:
 
 ```java
 List<Product> a = queryActive(session);
 List<Product> b = queryActive(session);
 ```
 
-Hibernate có thể tái sử dụng managed instances từ L1. Điều này **không chứng minh** rằng query cache trả đầy đủ state trong mọi Session khác.
+Hibernate can reuse managed instances from L1. This **does not prove** that the query cache returns full state in other Sessions.
 
-### 21.2. Tránh kết luận sai do L2 warm cache
+### 21.2. Avoid false conclusions caused by a warm L2 cache
 
-Nếu entity Product, Category và Reviews đã được đọc gần đây, L2 có thể có entries. Một query cache hit kết hợp L2 hits có thể không cần SQL; trong môi trường cold cache, cùng query có thể cần SELECT theo ID.
+If `Product`, `Category`, and `Reviews` were read recently, L2 may already hold entries. A query cache hit combined with L2 hits might emit zero SQL; on a cold cache, the same query might need SELECTs by ID.
 
-Nên benchmark cả:
+Benchmark all of:
 
 - Cold query cache, cold L2.
 - Warm query cache, cold L2.
 - Warm query cache, warm L2.
 - Warm query cache, L2 eviction/miss.
-- Sau update invalidate query space.
+- Post-update query-space invalidation.
 
-Đây là các trường hợp khác nhau và giúp tách lợi ích của từng cache.
+These are distinct cases that isolate the benefit of each cache layer.
 
-### 21.3. Kiểm tra layout FULL và SHALLOW
+### 21.3. Comparing `FULL` and `SHALLOW` layouts
 
-Với Hibernate 6.5+:
+With Hibernate 6.5+:
 
-1. Dùng query có một to-one `JOIN FETCH`.
-2. Bật `FULL`, thực thi hai Sessions liên tiếp, đo SQL và memory.
-3. Đổi sang `SHALLOW` với L2 enabled, đo lại.
-4. Evict L2 entries có kiểm soát, giữ query results cache, đo SELECT bổ sung.
-5. Đổi sang `AUTO`, đo trên mapping cacheable và không cacheable.
+1. Use a query with a to-one `JOIN FETCH`.
+2. Enable `FULL`, run two consecutive Sessions, measure SQL and memory.
+3. Switch to `SHALLOW` with L2 enabled, measure again.
+4. Evict L2 entries intentionally while keeping the query result cache, and measure extra SELECTs.
+5. Switch to `AUTO`, measuring on both cacheable and non-cacheable mappings.
 
-Không thể so sánh công bằng nếu thay đổi đồng thời fixture, query shape, TTL, provider hay DB load.
+Comparisons are invalid if you simultaneously change fixtures, query shapes, TTLs, providers, or DB load.
 
-## 22. Khi nào query cache đáng dùng?
+## 22. When is the query cache worth using?
 
-| Tình huống | Query cache có đáng cân nhắc? | Vì sao |
+| Situation | Worth considering query cache? | Why |
 |---|---|---|
-| Danh mục dữ liệu tương đối tĩnh, nhiều requests cùng filter | Có | Query key lặp lại, ít invalidation |
-| Lookup nhóm danh mục theo trạng thái cố định | Có | Tập kết quả nhỏ, hot query |
-| Trang đầu của catalog ít thay đổi | Có thể | Nhiều người xem cùng query và page |
-| Số liệu thống kê chỉ thay đổi theo batch hằng ngày | Có thể | Aggregate tốn chi phí, có chu kỳ cập nhật rõ |
-| Search keyword tự do hàng trăm nghìn biến thể | Thường không | Hit ratio thấp, nhiều cache keys |
-| Bảng events/orders cập nhật liên tục | Thường không | Query-space invalidation thường xuyên |
-| Query trả hàng trăm nghìn entity + nhiều collections | Thận trọng | FULL payload/hydration, L2 miss và memory lớn |
-| Dữ liệu yêu cầu thấy external changes tức thì | Thận trọng/không | Cần invalidation đa writer đáng tin cậy |
-| API chỉ cần vài scalar fields | Cân nhắc projection trước | Ít data cần hydrate; query cache chỉ có ích nếu lặp lại |
-| N+1 do truy cập Reviews | Không phải giải pháp chính | Cần fetch plan, batching hoặc aggregate query |
+| Relatively static catalog, many requests sharing filters | Yes | Repeated query keys, rare invalidation |
+| Lookup of category groups by fixed status | Yes | Small result set, hot query |
+| First page of a rarely changing catalog | Possibly | Many users run the exact same query and page |
+| Summary stats updated by a daily batch job | Possibly | Expensive aggregate with a clear refresh cycle |
+| Free-text keyword search with hundreds of thousands of variants | Usually no | Low hit ratio, massive key count |
+| Continuously updated events/orders tables | Usually no | Frequent query-space invalidation |
+| Query returning hundreds of thousands of entities + collections | Caution | `FULL` payload/hydration, L2 misses, high memory |
+| Data requiring immediate visibility of external changes | Caution/no | Needs reliable multi-writer invalidation |
+| API needing only a few scalar fields | Consider projection first | Less data to hydrate; query cache helps only if repeated |
+| N+1 caused by accessing `Reviews` | Not the primary fix | Needs fetch plan, batching, or aggregate query |
 
-### 22.1. Kiểm tra chi phí trước
+### 22.1. Check costs first
 
-Nếu một SQL query có index tốt, trả 10 rows trong thời gian rất ngắn, query cache có thể không đáng overhead. Ngược lại, một aggregate phức tạp lặp lại hàng nghìn lần mỗi phút trên dữ liệu ít thay đổi có thể hưởng lợi.
+If a well-indexed SQL query returns 10 rows in a tiny fraction of a millisecond, query caching may not justify its overhead. Conversely, a complex aggregate repeated thousands of times per minute over rarely changing data can benefit.
 
-Cần đo:
+Measure:
 
 \[
-\text{Lợi ích ròng}
+\text{Net benefit}
 =
-\text{chi phí DB tránh được}
+\text{DB cost avoided}
 -
-\text{chi phí cache lookup, materialization, invalidation}
+\text{cache lookup, materialization, invalidation cost}
 \]
 
-Đây là mô hình định tính, không phải công thức benchmark đầy đủ. Với cache phân tán, network latency/cache serialization có thể chiếm tỷ trọng lớn.
+This is a qualitative model, not a complete benchmark formula. With distributed caches, network latency/serialization can dominate.
 
-## 23. Những cách hiểu sai thường gặp
+## 23. Common misconceptions
 
-### 23.1. “Query cache lưu toàn bộ entity graph”
+### 23.1. "The query cache stores the entire entity graph"
 
-Sai. Nó lưu **query results và fetched data theo layout**; không tự traverse tất cả lazy associations.
+False. It stores **query results and fetched data per layout**; it never automatically traverses all lazy associations.
 
-### 23.2. “Query cache luôn chỉ lưu IDs”
+### 23.2. "The query cache always stores only IDs"
 
-Sai với Hibernate 6.0–6.4 và các cấu hình `FULL` của Hibernate 6.5+. Cần xem phiên bản/layout.
+False for Hibernate 6.0–6.4 and `FULL` configurations in Hibernate 6.5+. Check your version and layout.
 
-### 23.3. “Query cache hit nghĩa là không còn SELECT nào”
+### 23.3. "A query cache hit means zero remaining SELECTs"
 
-Sai. Có thể cần SELECT để materialize shallow IDs, L2 misses hoặc khởi tạo lazy associations không nằm trong fetch plan.
+False. SELECTs may still run to materialize shallow IDs, handle L2 misses, or initialize lazy associations omitted from the fetch plan.
 
-### 23.4. “@Cacheable trên Product làm mọi HQL query Product được cache”
+### 23.4. "`@Cacheable` on Product caches every HQL query on Product"
 
-Sai. Entity cacheability và query cacheability là hai chính sách khác nhau. Query cần `setCacheable(true)` hoặc hint tương ứng.
+False. Entity cacheability and query cacheability are two separate policies. Queries need `setCacheable(true)` or the corresponding hint.
 
-### 23.5. “Bật use_query_cache tự động cache mọi query”
+### 23.5. "Enabling `use_query_cache` automatically caches all queries"
 
-Sai. Tính năng phải được bật và từng query phải được chọn cacheable.
+False. The feature must be enabled and each query must be marked cacheable.
 
-### 23.6. “Entity cache của Product chứa luôn Category và Reviews”
+### 23.6. "Product's entity cache automatically includes Category and Reviews"
 
-Sai. Association thường cần entry/cache riêng. Collection cache membership khác cache state của từng Review.
+False. Associations typically need separate entries/caches. Collection membership caching differs from caching each Review's entity state.
 
-### 23.7. “FULL nghĩa là materialize toàn bộ các lazy relationships”
+### 23.7. "`FULL` materializes all lazy relationships"
 
-Sai. FULL liên quan full state của **fetched** entities/collections, không ép những association chưa được query fetch.
+False. `FULL` applies to the full state of **fetched** entities/collections, not associations the query never fetched.
 
-### 23.8. “Query cache giải quyết N+1”
+### 23.8. "Query caching solves N+1"
 
-Sai. N+1 có thể tiếp tục khi truy cập lazy associations hoặc khi shallow cache có L2 misses.
+False. N+1 can persist when accessing lazy associations or when shallow caches experience L2 misses.
 
-### 23.9. “Evict một query region là đủ để sửa mọi stale entity”
+### 23.9. "Evicting one query region fixes all stale entities"
 
-Không chắc. Query results và entity/collection L2 caches có lifecycle/regions riêng. Cần xác định vùng dữ liệu nào stale và invalidation nào cần thiết.
+Not guaranteed. Query results and entity/collection L2 caches have separate lifecycles/regions. Identify which data areas are stale and what invalidation is required.
 
-### 23.10. “Timestamps region cũng được TTL ngắn như query region”
+### 23.10. "The timestamps region can also take a short TTL like query regions"
 
-Rất nguy hiểm. Hibernate khuyến nghị timestamps region không expire/evict; nếu cache provider áp TTL/eviction không hợp lý, staleness checking có thể bị ảnh hưởng.
+Very dangerous. Hibernate recommends never expiring/evicting the timestamps region; if a cache provider applies an inappropriate TTL/eviction policy, staleness checking can break.
 
-### 23.11. “Hibernate biết mọi thay đổi từ SQL bên ngoài”
+### 23.11. "Hibernate knows every change from external SQL"
 
-Không tự động. External writers phải có chính sách thông báo/eviction hoặc chấp nhận staleness.
+Not automatically. External writers need notification/eviction policies or accepted staleness.
 
-### 23.12. “Query cache luôn tăng throughput”
+### 23.12. "Query caching always boosts throughput"
 
-Không. Hit ratio thấp, writes nhiều, FULL results lớn hoặc SHALLOW L2 misses cao có thể làm performance tệ hơn.
+False. Low hit ratios, heavy writes, huge `FULL` results, or high `SHALLOW` L2 misses can degrade performance.
 
-## 24. Quy trình thiết kế cache cho một API đọc
+## 24. Designing caching for a read API
 
-Giả sử endpoint `GET /products?active=true` đang chậm.
+Suppose `GET /products?active=true` is slow.
 
-**Bước 1 — Xác định dữ liệu cần trả.** Nếu chỉ cần ID, tên và category name, ưu tiên DTO projection thay vì hydrate toàn graph.
+**Step 1 — Define the returned data.** If only ID, name, and category name are needed, prefer a DTO projection instead of hydrating the whole graph.
 
-**Bước 2 — Xem SQL và số rows.** Nếu N+1 do Category, sửa fetch plan trước. Nếu query chính chậm vì thiếu index, xử lý query/index trước.
+**Step 2 — Inspect SQL and row counts.** If N+1 occurs on `Category`, fix the fetch plan first. If the main query is slow due to a missing index, fix the query/index first.
 
-**Bước 3 — Đánh giá tính ổn định.** Query params có lặp lại không? Bảng products cập nhật bao lâu một lần? Có external writers không?
+**Step 3 — Assess stability.** Do query parameters repeat? How often does the `products` table update? Are there external writers?
 
-**Bước 4 — Chọn L2 policy.** Product/Category có nên cache theo ID không? Reviews có vòng đời và tần suất ghi thế nào?
+**Step 4 — Choose L2 policy.** Should `Product`/`Category` be cached by ID? What are the lifecycle and write frequency of `Reviews`?
 
-**Bước 5 — Chọn query cache.** Nếu result lặp lại đủ nhiều, bật query cache và mark query cacheable. Đặt named region khi cần TTL riêng.
+**Step 5 — Choose query cache.** If results repeat often enough, enable query caching and mark the query cacheable. Assign a named region when a custom TTL is needed.
 
-**Bước 6 — Chọn layout theo version.** Hibernate 6.5+ có AUTO/FULL/SHALLOW; đo memory, L2 hits và SQL materialization.
+**Step 6 — Choose layout per version.** Hibernate 6.5+ provides `AUTO`/`FULL`/`SHALLOW`; measure memory, L2 hits, and materialization SQL.
 
-**Bước 7 — Bảo đảm invalidation.** Timestamps region ổn định; external writes có eviction/TTL strategy.
+**Step 7 — Ensure invalidation.** Keep the timestamps region stable; ensure external writes have eviction/TTL strategies.
 
-**Bước 8 — Test trong Sessions khác nhau.** Một test dùng cùng Session dễ bị L1 che đi chi phí tải data.
+**Step 8 — Test across separate Sessions.** Tests inside a single Session let L1 mask data-loading costs.
 
-**Bước 9 — Benchmark end-to-end.** So sánh latency, cache hits, SQL statements, memory, data correctness.
+**Step 9 — Benchmark end-to-end.** Compare latency, cache hits, SQL statements, memory, and data correctness.
 
-**Bước 10 — Theo dõi production.** Hit ratio không phải KPI duy nhất; kiểm tra stale responses và cache/provider resource usage.
+**Step 10 — Monitor production.** Hit ratio is not the only KPI; watch stale responses and cache/provider resource usage.
 
-## 25. Kết luận
+## 25. Conclusion
 
-**Hibernate query cache và lưu toàn bộ đồ thị thực thể là hai ý tưởng khác nhau.** Query cache tối ưu việc **dùng lại kết quả của một truy vấn**. Persistence context quản lý entity instances đang sống trong Session; second-level entity/collection caches lưu dữ liệu theo identity hoặc collection owner/role; các lazy associations vẫn được tải theo fetch plan và trạng thái cache riêng.
+**Hibernate query caching and caching an entire entity graph are two very different concepts.** Query caching optimizes **reusing the result of a query**. The persistence context manages live entity instances in a Session; second-level entity/collection caches store data by identity or collection owner/role; lazy associations are still loaded per their fetch plans and individual cache states.
 
-Đặc biệt, không thể phát biểu query cache chỉ lưu ID trên mọi phiên bản:
+Specifically, you cannot claim the query cache stores only IDs across all versions:
 
-- Hibernate 5.x dùng cách lưu shallow-style cho entity/collection results.
-- Hibernate 6.0–6.4 chuyển sang lưu full fetched state trong query cache.
-- Từ Hibernate 6.5 có `AUTO`, `FULL`, `SHALLOW` và `SHALLOW_WITH_DISCRIMINATOR`; `AUTO` dựa vào khả năng L2 cache của entity/collection.
+- Hibernate 5.x uses a shallow-style representation for entity/collection results.
+- Hibernate 6.0–6.4 shifted to storing full fetched state in the query cache.
+- Hibernate 6.5+ provides `AUTO`, `FULL`, `SHALLOW`, and `SHALLOW_WITH_DISCRIMINATOR`; `AUTO` bases its choice on entity/collection L2 cacheability.
 
-Nhưng ngay cả `FULL` cũng chỉ có nghĩa dữ liệu **đã được fetch bởi query** có thể được lưu đầy đủ cho những result objects đó. Nó **không tự tải toàn bộ Category → ParentCategory → Supplier → Reviews → ReviewAuthor...** hay bảo đảm mọi graph node được đồng bộ theo cùng database snapshot.
+Yet even `FULL` only means data **fetched by the query** can be stored in full for those result objects. It **does not automatically load the entire `Category → ParentCategory → Supplier → Reviews → ReviewAuthor...` chain** or guarantee all graph nodes reflect the exact same database snapshot.
 
-Hãy bắt đầu từ truy vấn và fetch plan đúng, cấu hình L2 và query cache theo dữ liệu thật, kiểm soát invalidation/update timestamps, sau đó **đo cả query-cache hits lẫn SQL/materialization costs**. Khi hiểu ba tầng cache khác nhau, ứng dụng tránh được cả N+1 bị che bởi cache hit và tình trạng cache đầy mà DB vẫn phải làm nhiều việc.
+Start with sound queries and fetch plans, configure L2 and query caches around real data characteristics, manage invalidation/update timestamps carefully, and **measure both query-cache hits and SQL/materialization costs**. Understanding these three distinct cache layers prevents both N+1 bugs masked by cache hits and bloated caches that still leave the DB doing heavy work.
 
-### Tài liệu tham khảo
+### References
 
-- [Hibernate ORM 6.5 Migration Guide — Configurable Query Cache Layout](https://docs.hibernate.org/orm/6.5/migration-guide/) — mốc chuyển shallow → full và khả năng chọn AUTO/FULL/SHALLOW từ 6.5.
+- [Hibernate ORM 6.5 Migration Guide — Configurable Query Cache Layout](https://docs.hibernate.org/orm/6.5/migration-guide/) — transition from shallow → full and configurable `AUTO`/`FULL`/`SHALLOW` in 6.5+.
 - [Hibernate ORM 6.6 User Guide — Caching](https://docs.hibernate.org/orm/6.6/userguide/html_single/) — L1/L2, query result regions, timestamps region, query cache layout.
-- [Hibernate ORM 6.6 Introduction — Caching query result sets](https://docs.hibernate.org/orm/6.6/introduction/html_single/) — bật query cache, `setCacheable(true)` và query regions.
+- [Hibernate ORM 6.6 Introduction — Caching query result sets](https://docs.hibernate.org/orm/6.6/introduction/html_single/) — enabling query cache, `setCacheable(true)`, and query regions.
 - [Hibernate ORM 6.6 Javadocs — CacheLayout](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/annotations/CacheLayout.html) — `AUTO`, `FULL`, `SHALLOW`, `SHALLOW_WITH_DISCRIMINATOR`.
-- [Hibernate ORM 6.6 Javadocs — QueryCacheLayout](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/annotations/QueryCacheLayout.html) — cấu hình layout trên entity/collection.
-- [Hibernate ORM 6.6 Javadocs — Statistics](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/stat/Statistics.html) — query cache và second-level cache metrics.
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — persistence context, entity lifecycle, cacheability và query hints.
+- [Hibernate ORM 6.6 Javadocs — QueryCacheLayout](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/annotations/QueryCacheLayout.html) — per-entity/collection layout configuration.
+- [Hibernate ORM 6.6 Javadocs — Statistics](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/stat/Statistics.html) — query cache and second-level cache metrics.
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — persistence context, entity lifecycle, cacheability, and query hints.
 
-Các API và cache layout thay đổi theo Hibernate version, provider, Dialect và concurrency strategy. Trước khi thay đổi cấu hình production, hãy đối chiếu tài liệu đúng **artifact version** thực tế và kiểm chứng trên DB/cache provider đang triển khai.
+APIs and cache layouts vary by Hibernate version, provider, Dialect, and concurrency strategy. Before changing production settings, verify documentation for your exact **artifact version** and test on your target DB and cache provider.

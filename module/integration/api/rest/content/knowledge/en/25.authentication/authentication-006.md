@@ -1,8 +1,8 @@
-# Kiểm tra chữ ký, thuật toán, issuer, audience và thời hạn JWT
+# Validating JWT Signature, Algorithm, Issuer, Audience, and Expiration
 
-## 1. JWT hợp lệ về cú pháp chưa chắc được phép truy cập API
+## 1. A Syntactically Valid JWT Is Not Automatically Allowed to Access an API
 
-Một ứng dụng bán hàng có **Orders API** nhận access token do hệ thống định danh phát hành. Client gọi **GET /orders/{id}** với header **Authorization: Bearer ...**. API đọc được JSON payload bên trong JWT:
+An e-commerce application has an **Orders API** receiving access tokens issued by an identity system. Clients call **GET /orders/{id}** with an **Authorization: Bearer ...** header. The API reads the JSON payload inside the JWT:
 
 ~~~json
 {
@@ -17,120 +17,120 @@ Một ứng dụng bán hàng có **Orders API** nhận access token do hệ th�
 }
 ~~~
 
-Các giá trị là **dữ liệu minh họa**, không phải token đã ký. Việc nhìn thấy **sub, scope, tenant_id** không đủ để kết luận request đã được xác thực. Kẻ tấn công có thể tự tạo chuỗi JWT có cùng payload, thay audience của token cấp cho API khác, gửi token quá hạn hoặc cố ép server dùng một thuật toán không mong đợi.
+These values are **illustrative data**, not a signed token. Simply seeing **sub, scope, tenant_id** is not enough to conclude the request is authenticated. An attacker could forge a JWT string with the same payload, substitute the audience of a token issued for another API, send an expired token, or force the server to use an unexpected algorithm.
 
-Muốn tin JWT, **resource server** phải xác thực một chuỗi điều kiện: **chữ ký và thuật toán được cho phép; khóa thuộc issuer đã tin cậy; issuer đúng; audience chỉ ra API hiện tại; thời hạn còn hiệu lực**. Sau đó server mới kiểm tra **scope và quyền đối với resource cụ thể**. Chỉ kiểm chữ ký mà bỏ qua audience hoặc issuer vẫn có thể tạo lỗ hổng **token substitution**.
+To trust a JWT, the **resource server** must validate a chain of conditions: **signature and allowed algorithm; key belonging to a trusted issuer; matching issuer; audience targeting the current API; active validity window**. Only then does the server check **scopes and permissions on the specific resource**. Checking only the signature while skipping audience or issuer still leaves a **token substitution** vulnerability.
 
-Bài thuộc module **INTEGRATION_API_REST**: kết nối Bearer authentication, HTTP 401/403, Spring Security, phân quyền resource và kiểm thử. **Không tự viết JWT verifier**.
+This lesson belongs to module **INTEGRATION_API_REST**: connecting Bearer authentication, HTTP 401/403, Spring Security, resource authorization, and testing. **Do not write your own JWT verifier**.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Bạn có thể:
+You will be able to:
 
-1. Giải thích JWT/JWS, các trường **alg, kid, iss, aud, exp, nbf, iat** và giới hạn của chúng.
-2. Thiết kế **allowlist thuật toán**, lựa chọn khóa đúng issuer và bảo vệ endpoint JWKS.
-3. Phân biệt **signature verification, claim validation, authentication và authorization**.
-4. Cấu hình **NimbusJwtDecoder / Spring Security Resource Server** với issuer, audience và thời gian.
-5. Trả HTTP **401/403** phù hợp và không rò token, khóa hoặc thông tin người dùng.
-6. Kiểm thử token ký sai, sai audience/issuer, hết hạn, chưa có hiệu lực, sai quyền và key rotation.
+1. Explain JWT/JWS, the **alg, kid, iss, aud, exp, nbf, iat** fields, and their limitations.
+2. Design an **algorithm allowlist**, select keys for the right issuer, and protect the JWKS endpoint.
+3. Distinguish **signature verification, claim validation, authentication, and authorization**.
+4. Configure **NimbusJwtDecoder / Spring Security Resource Server** with issuer, audience, and timestamps.
+5. Return appropriate HTTP **401/403** responses without leaking tokens, keys, or user info.
+6. Test forged signatures, wrong audience/issuer, expired, not-yet-valid, missing permissions, and key rotation.
 
-## 2. JWT có gì bên trong và những gì không được tin?
+## 2. What Is Inside a JWT and What Must Not Be Trusted?
 
-JWT dạng compact JWS thường có ba đoạn Base64url, nối bằng dấu chấm:
+A compact JWS JWT typically has three Base64url segments joined by dots:
 
 ~~~text
 BASE64URL(header).BASE64URL(payload).BASE64URL(signature)
 ~~~
 
-Ví dụ header trước khi encode:
+Example header before encoding:
 
 ~~~json
 {"typ":"JWT","alg":"RS256","kid":"orders-key-2026-11"}
 ~~~
 
-- **header** chứa thông tin thuật toán và khóa được gợi ý để verify.
-- **payload** chứa claims. Với JWS thông thường, chúng **không được mã hóa**; ai có token đều có thể decode và xem nội dung.
-- **signature** bảo vệ tính toàn vẹn của header/payload với khóa được tin cậy **sau khi** hệ thống kiểm tra chữ ký theo thuật toán được phép.
+- **header** carries the algorithm and suggested key ID for verification.
+- **payload** holds claims. With standard JWS, they are **not encrypted**; anyone possessing the token can decode and view them.
+- **signature** protects header/payload integrity under a trusted key **after** the system checks the signature using an allowed algorithm.
 
-JWT cũng có dạng JWE mã hóa, nhưng **không mặc định mọi JWT đều được mã hóa**. Đối với một REST API chấp nhận access token dạng JWS, không bao giờ coi việc giải mã Base64url thành JSON là xác thực. **Đừng đưa mật khẩu, thông tin thẻ, bí mật nội bộ hoặc PII không cần thiết vào claims**.
+JWT also has an encrypted JWE form, so **do not assume every JWT is encrypted—nor that any JWT is encrypted by default**. For a REST API accepting JWS access tokens, never treat Base64url-decoding into JSON as authentication. **Never put passwords, card details, internal secrets, or unnecessary PII in claims**.
 
-### 2.1. Header do người gửi kiểm soát trước khi verify
+### 2.1. The Header Is Controlled by the Sender Before Verification
 
-Đối thủ có thể sửa header thành:
+An adversary can modify the header to:
 
 ~~~json
 {"alg":"none","kid":"some-key"}
 ~~~
 
-hoặc cố chuyển **RS256** thành **HS256**. Nếu server tùy tiện tin giá trị **alg** của token để quyết định thuật toán hoặc diễn giải cùng key material không đúng loại, rủi ro **algorithm/key confusion** xuất hiện.
+or try changing **RS256** to **HS256**. If the server blindly trusts the token's **alg** value to pick the algorithm or misinterprets key material of the wrong type, **algorithm/key confusion** occurs.
 
-**Quy tắc:** Cấu hình **thuật toán chấp nhận** ở resource server, không để token tự lựa chọn ngoài allowlist. Một hệ thống chỉ được thiết kế cho **RS256** phải từ chối **none, HS256, ES256** và các biến thể khác cho đến khi chúng được cho phép có chủ đích. **HS256** tự thân không “bị cấm” trong mọi hệ thống, nhưng đòi shared secret chất lượng cao, cơ chế phân phối/giữ bí mật khác với RSA public-key verification; không tráo hai mô hình.
+**Rule:** Configure **accepted algorithms** on the resource server; never let the token choose outside the allowlist. A system designed only for **RS256** must reject **none, HS256, ES256**, and any other variant unless intentionally enabled. **HS256** is not inherently "forbidden" everywhere, but it requires a high-quality shared secret and a different distribution/secrecy model than RSA public-key verification; never mix the two models.
 
-### 2.2. kid là chỉ dẫn chọn khóa, không phải chứng cứ tin cậy
+### 2.2. `kid` Is a Key Lookup Hint, Not Proof of Trust
 
-**kid** giúp tìm khóa phù hợp trong một tập khóa đã được hệ thống định cấu hình hoặc tải từ **JWKS** đáng tin. Nó không phải URL, không phải quyền thay đổi issuer, cũng không tự xác nhận chữ ký. Đừng nối **kid** vào đường dẫn filesystem, câu SQL hoặc URL theo giá trị tùy ý.
+**kid** helps locate the matching key in a set pre-configured on the system or fetched from a trusted **JWKS**. It is not a URL, not permission to switch issuers, and does not verify the signature by itself. Never concatenate **kid** into filesystem paths, SQL queries, or arbitrary URLs/network lookups.
 
-Một token có **jku, x5u** hoặc header khác gợi ý tải khóa từ mạng vẫn là **input chưa được tin**. Không tự chạy HTTP tới URL nằm trong JWT để lấy khóa rồi verify; đó là rủi ro **SSRF và attacker-controlled key**. Endpoint JWKS phải xuất phát từ **issuer discovery đã được tin cậy hoặc cấu hình cố định**, có TLS và chính sách mạng phù hợp.
+A token containing **jku, x5u**, or other headers hinting where to fetch keys over the network is **untrusted input**. Never perform HTTP requests to URLs embedded in a JWT to obtain verification keys; that opens **SSRF and attacker-controlled key** risks. The JWKS endpoint must come from **trusted issuer discovery or fixed configuration**, with TLS and proper network policies.
 
-### 2.3. Chữ ký đúng chưa chứng minh token dành cho API này
+### 2.3. A Valid Signature Does Not Prove the Token Is Meant for This API
 
-Giả sử cùng một identity provider ký cả token cho **orders-api** lẫn **billing-api**. Nếu Orders API chỉ verify chữ ký bằng public key của provider mà bỏ qua **aud**, nó có thể nhận nhầm một token cấp cho Billing API. Tương tự, nhiều tenant/realm có thể dùng các issuer khác nhau; dùng nhầm key hoặc chấp nhận issuer ngoài allowlist khiến ranh giới tin cậy bị phá.
+Suppose the same identity provider signs tokens for both **orders-api** and **billing-api**. If Orders API only verifies the signature with the provider's public key and skips **aud**, it could wrongly accept a token issued for Billing API. Likewise, multiple tenants/realms may use distinct issuers; using the wrong key or accepting an issuer outside the allowlist breaks trust boundaries.
 
-Chữ ký hợp lệ trả lời: “payload được ký bằng khóa tương ứng và chưa bị sửa”. Nó **không tự trả lời**: “issuer có được tin cho API này?”, “token còn hạn?”, “token có quyền đọc đơn này?”.
+A valid signature answers: "the payload was signed with the matching key and has not been altered." It **does not answer**: "is this issuer trusted for this API?", "is the token still unexpired?", or "does the token have permission to read this order?"
 
-## 3. Những điều kiện JWT phải thỏa trước khi tạo Authentication
+## 3. Conditions a JWT Must Satisfy Before Creating an `Authentication`
 
-| Điều kiện | Kiểm tra bắt buộc theo hợp đồng ví dụ | Rủi ro nếu bỏ qua |
+| Condition | Required Check Under Example Contract | Risk If Skipped |
 |---|---|---|
-| **alg và chữ ký** | Chỉ RS256; chữ ký khớp public key tin cậy | Token giả, thay payload, algorithm confusion |
-| **issuer (iss)** | Khớp **chính xác** issuer cấu hình | Nhận token từ hệ thống/realm không được phép |
-| **audience (aud)** | Chứa identifier **orders-api** được cấu hình | Dùng token dành cho API khác |
-| **expiration (exp)** | Bắt buộc, thời điểm hiện tại chưa vượt exp (theo clock skew được duyệt) | Token quá hạn vẫn dùng được |
-| **not before (nbf)** | Nếu có, chưa được sử dụng trước thời điểm nbf | Token chưa có hiệu lực được chấp nhận |
-| **issued at (iat)** | Nếu có, hợp lý theo clock/skew; chính sách có thể giới hạn tuổi token | Token có thời gian bất thường hoặc quá cũ |
-| **token profile/type** | Access token đúng profile mà resource server hỗ trợ | Nhận nhầm ID token hoặc token loại khác |
-| **scope/roles/permissions** | Đủ quyền cho endpoint và dữ liệu đích | Người dùng hợp lệ truy cập vượt quyền |
+| **alg and signature** | RS256 only; signature matches trusted public key | Forged tokens, altered payloads, algorithm confusion |
+| **issuer (iss)** | Matches the configured issuer **exactly** | Accepting tokens from unauthorized systems/realms |
+| **audience (aud)** | Contains configured identifier **orders-api** | Accepting tokens issued for another API |
+| **expiration (exp)** | Required; current time has not passed exp (within approved clock skew) | Expired tokens remain usable |
+| **not before (nbf)** | If present, not used before nbf | Not-yet-valid tokens get accepted |
+| **issued at (iat)** | If present, reasonable per clock/skew; policy may bound token age | Anomalous or overly old tokens |
+| **token profile/type** | Access token matches the profile supported by the resource server | Confusing ID tokens or other token types for access tokens |
+| **scope/roles/permissions** | Sufficient permissions for endpoint and target data | Authenticated users exceed authorized privileges |
 
-### 3.1. iss và aud: so khớp có chủ đích
+### 3.1. `iss` and `aud`: Intentional Exact Matching
 
-**iss** thường là URI issuer, ví dụ **https://auth.example.test/realms/shop**; API cần so với **giá trị cấu hình**, không chấp nhận mọi URI có cùng hostname hoặc tiền tố. Khác biệt ở realm/path/trailing slash có thể có ý nghĩa theo contract. **Không đoán issuer từ một claim chưa xác thực rồi tự tải JWKS từ đó**.
+**iss** is usually an issuer URI, e.g., **https://auth.example.test/realms/shop**; the API must compare against the **configured value**, never accepting every URI sharing a hostname or prefix. Differences in realm/path/trailing slash can be contractually significant. **Never guess the issuer from an unverified claim and fetch JWKS from it**.
 
-**aud** có thể là một string hoặc một danh sách string theo RFC 7519; Spring Security thường đưa ra danh sách audience qua **Jwt.getAudience()**. Kiểm **đối sánh phần tử chính xác**, không dùng contains substring để so **orders-api** với **orders-api-dev** hoặc **not-orders-api**. Token có audience đúng nhưng **scope không đủ** vẫn bị từ chối bởi authorization.
+**aud** may be a string or a list of strings per RFC 7519; Spring Security typically exposes the audience list via **Jwt.getAudience()**. Perform **exact element matching**, never substring matching that confuses **orders-api** with **orders-api-dev** or **not-orders-api**. A token with the right audience but **insufficient scope** is still rejected by authorization.
 
-### 3.2. exp, nbf, iat không có cùng ý nghĩa
+### 3.2. `exp`, `nbf`, and `iat` Have Different Meanings
 
-- **exp:** token hết hạn ở/qua thời điểm này. Trong JWT gốc, NumericDate là số giây tính từ epoch, **không phải milliseconds**. API nên **yêu cầu exp** cho access token theo chính sách.
-- **nbf:** thời điểm sớm nhất token có hiệu lực. Token đến từ tương lai hơn mức skew phải bị từ chối.
-- **iat:** thời điểm phát hành; **không thay exp**, và một iat cũ không tự khiến token hết hạn nếu API chưa có chính sách tuổi tối đa.
+- **exp:** token expires at/after this time. In JWT, NumericDate is seconds since epoch, **not milliseconds**. APIs should **require exp** for access tokens per policy.
+- **nbf:** earliest time the token is valid. Tokens from further in the future than allowed skew must be rejected.
+- **iat:** time issued; **does not replace exp**, and an older iat does not expire a token by itself unless a max-age policy is enforced.
 
-Clock giữa identity provider và API có thể lệch nhẹ. Validator có thể cho phép **leeway khoảng vài chục giây** theo chính sách; không mở quá lớn để “chữa” lỗi đồng hồ vì sẽ kéo dài thời gian chấp nhận token hết hạn/chưa có hiệu lực. Cần đồng bộ thời gian trên hệ thống và kiểm thử **đúng biên**.
+Clocks between the identity provider and API may drift slightly. Validators can allow a **leeway of a few tens of seconds** per policy; do not widen skew excessively to "fix" clock drift, as it extends acceptance of expired/not-yet-valid tokens. Synchronize system clocks and test **exact boundary values**.
 
-### 3.3. access token không phải ID token
+### 3.3. An Access Token Is Not an ID Token
 
-Trong OpenID Connect, **ID token** chủ yếu là bằng chứng đăng nhập dành cho **OIDC client**; **OAuth2 access token** dùng để gọi resource API. Một ID token có chữ ký hợp lệ của issuer chưa được phép dùng như access token tới Orders API. Resource server cần kiểm **audience, loại/profile và các chính sách access token**; nếu dùng **RFC 9068 JWT Access Token Profile**, có thể kiểm header **typ: at+jwt** hoặc giá trị tương đương theo profile.
+In OpenID Connect, an **ID token** is primarily proof of login for the **OIDC client**; an **OAuth2 access token** is for calling resource APIs. An ID token validly signed by the issuer must not be accepted as an access token by Orders API. The resource server must validate **audience, type/profile, and access-token policies**; when using **RFC 9068 JWT Access Token Profile**, check header **typ: at+jwt** or the profile's equivalent.
 
-**Không ép typ: at+jwt** lên mọi hệ thống nếu authorization server đang sử dụng một profile khác: phải xác định hợp đồng token thật, tránh vừa kiểm quá lỏng vừa từ chối toàn bộ token hợp lệ ngoài ý muốn. Khi chọn profile **at+jwt**, cần cấu hình cả **token type validation** của decoder theo phiên bản Spring Security đang dùng, không chỉ kiểm aud/scope. Ví dụ Spring bên dưới minh họa loại token có header **typ: JWT** theo cấu hình decoder mặc định. **Opaque token** không phải JWT; phải dùng introspection khi contract cấp loại đó.
+**Do not force typ: at+jwt** onto every system if your authorization server uses another profile: verify the real token contract to avoid being either too loose or rejecting valid tokens unexpectedly. When adopting **at+jwt**, configure **token type validation** on the decoder for your Spring Security version rather than checking only aud/scope. The Spring example below illustrates tokens with header **typ: JWT** under default decoder settings. **Opaque tokens** are not JWTs; use introspection when contracted.
 
-## 4. Chuỗi kiểm tra JWT và HTTP authentication
+## 4. JWT Verification and HTTP Authentication Flow
 
 ~~~mermaid
 flowchart TD
     A[HTTPS request + Authorization Bearer] --> B[Extract token]
-    B --> C[Decode cấu trúc trong giới hạn]
+    B --> C[Bounded structural decode]
     C --> D[Fixed issuer + alg allowlist + trusted JWKS]
-    D --> E{JWS signature hợp lệ?}
-    E -->|Không| X[401 invalid_token]
-    E -->|Có| F{iss, aud, exp, nbf, profile hợp lệ?}
-    F -->|Không| X
-    F -->|Có| G[Authenticated principal + authorities]
-    G --> H{Scope và resource permission?}
-    H -->|Không| Y[403 / hoặc 404 che giấu]
-    H -->|Có| I[Controller/Service xử lý]
+    D --> E{Valid JWS signature?}
+    E -->|No| X[401 invalid_token]
+    E -->|Yes| F{Valid iss, aud, exp, nbf, profile?}
+    F -->|No| X
+    F -->|Yes| G[Authenticated principal + authorities]
+    G --> H{Scope and resource permission?}
+    H -->|No| Y[403 / or hiding 404]
+    H -->|Yes| I[Controller/Service processing]
 ~~~
 
-**Đây là luồng logic**, không khẳng định tất cả framework kiểm theo đúng thứ tự vật lý. Authentication, authorization và application business checks có thể được triển khai ở các filter/layer khác nhau.
+**This is a logical flow**, not a guarantee that every framework checks steps in this exact physical order. Authentication, authorization, and application business checks may run across different filters/layers.
 
-### 4.1. Ví dụ HTTP Bearer
+### 4.1. HTTP Bearer Example
 
 ~~~http
 GET /orders/ord-101 HTTP/1.1
@@ -139,7 +139,7 @@ Authorization: Bearer <signed-access-token>
 Accept: application/json
 ~~~
 
-Khi token bị sửa chữ ký, quá hạn, sai issuer/audience:
+When the token has a tampered signature, is expired, or has wrong issuer/audience:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -147,7 +147,7 @@ WWW-Authenticate: Bearer error="invalid_token"
 Cache-Control: no-store
 ~~~
 
-Khi token hợp lệ nhưng thiếu **orders.read**:
+When the token is valid but lacks **orders.read**:
 
 ~~~http
 HTTP/1.1 403 Forbidden
@@ -155,13 +155,13 @@ WWW-Authenticate: Bearer error="insufficient_scope", scope="orders.read"
 Cache-Control: no-store
 ~~~
 
-Theo **RFC 6750**, **WWW-Authenticate** mang Bearer challenge/error khi phù hợp. Nếu không có token, challenge có thể chỉ là **Bearer** mà không có error chi tiết. Không bắt buộc mọi 401/403 có cùng JSON body, và không công khai lý do kỹ thuật nhạy cảm như key ID nội bộ, token thô hoặc stack trace. Nếu phân quyền ở mức resource phải **che giấu sự tồn tại**, API có thể trả **404** theo chính sách nhất quán.
+Under **RFC 6750**, **WWW-Authenticate** carries the Bearer challenge/error as appropriate. If no token was sent, the challenge may simply be **Bearer** without a detailed error. Not every 401/403 requires the exact same JSON body, and never expose sensitive technical details like internal key IDs, raw tokens, or stack traces. Where resource-level authorization must **hide existence**, the API may return **404** under a consistent policy.
 
-**Không nhầm authentication và authorization:** token được ký đúng và audience hợp lệ có thể xác thực principal, nhưng **orders.read** cũng không cho phép đọc **đơn của tenant khác**. Quyền theo resource/owner/tenant cần được kiểm tại service hoặc policy chuyên trách, kể cả khi filter đã yêu cầu scope.
+**Do not confuse authentication with authorization:** a validly signed token with matching audience authenticates a principal, yet **orders.read** still does not grant access to **another tenant's order**. Resource/owner/tenant permissions must be enforced in the service or dedicated policy layer even when the filter already requires scopes.
 
-## 5. Spring Security Resource Server: cấu hình decoder kiểm đúng cả JWT
+## 5. Spring Security Resource Server: Configuring a Decoder That Validates the Whole JWT
 
-Ví dụ dùng **Java 17+, Spring Boot 3, Spring Security 6** với dependencies **spring-boot-starter-security** và **spring-boot-starter-oauth2-resource-server** (kèm JWT/Jose support tương ứng). Orders API chỉ tin issuer cố định và **RS256**, yêu cầu audience **orders-api** và claim **exp**. Các URL/giá trị là giả; production phải nạp từ cấu hình bảo vệ, không lấy từ request.
+Examples use **Java 17+, Spring Boot 3, Spring Security 6** with **spring-boot-starter-security** and **spring-boot-starter-oauth2-resource-server** (plus matching JWT/JOSE support). Orders API trusts only a fixed issuer and **RS256**, requiring audience **orders-api** and claim **exp**. URLs/values are placeholders; production must load them from protected configuration, never from requests.
 
 ~~~java
 import java.util.List;
@@ -236,25 +236,25 @@ class ApiSecurityConfig {
 }
 ~~~
 
-**Những gì đoạn code bảo vệ:**
+**What this code protects:**
 
-1. **NimbusJwtDecoder** chọn và xác minh chữ ký JWS với khóa lấy từ **issuer metadata/JWKS tin cậy**, chỉ chấp nhận **RS256** theo cấu hình. Nếu khóa không tìm thấy hoặc chữ ký sai thì không tạo principal xác thực.
-2. **JwtValidators.createDefaultWithIssuer** kiểm issuer và các quy tắc thời gian mặc định của Spring Security, đặc biệt **exp/nbf khi hiện diện**. Validator riêng bắt buộc **exp** ngay cả khi token gửi thiếu claim đó.
-3. **audience** kiểm phần tử chính xác **orders-api**. Một token hợp lệ nhưng chỉ có **billing-api** sẽ bị từ chối.
-4. **SecurityFilterChain** yêu cầu **orders.read/orders.write** theo HTTP method. Theo mặc định, Spring Security ánh xạ **scope/scp** thành authorities có prefix **SCOPE_**; hãy kiểm đúng cách Authorization Server phát scope.
-5. **@EnableMethodSecurity** cho phép thêm kiểm tra authorization ở service bằng **@PreAuthorize** khi cần, nhưng không thay thế kiểm tenant/owner trong nghiệp vụ.
+1. **NimbusJwtDecoder** selects keys and verifies JWS signatures against **trusted issuer metadata/JWKS**, accepting only **RS256** as configured. If no key matches or the signature fails, no authenticated principal is created.
+2. **JwtValidators.createDefaultWithIssuer** validates the issuer and Spring Security's default timestamp rules, specifically **exp/nbf when present**. The custom validator makes **exp** mandatory even if a token omits that claim.
+3. **audience** checks for the exact element **orders-api**. A valid token containing only **billing-api** is rejected.
+4. **SecurityFilterChain** requires **orders.read/orders.write** by HTTP method. By default, Spring Security maps **scope/scp** into authorities prefixed with **SCOPE_**; verify how your Authorization Server formats scopes.
+5. **@EnableMethodSecurity** enables service-level authorization via **@PreAuthorize** when needed, though it does not replace business-layer tenant/owner checks.
 
-**Điểm cấu hình cần lưu ý:** **withIssuerLocation** dùng metadata discovery của issuer được cấu hình để xác định JWK Set URI; môi trường chạy cần kết nối được endpoint đó theo TLS/egress policy. Nếu không có discovery hoặc muốn tách startup khỏi metadata discovery, có thể cấu hình **JWKS URI đã được quản trị tin cậy** và vẫn phải thiết lập validator issuer/audience/time riêng. **Không chọn URI JWKS theo iss hoặc jku chưa xác thực trong mỗi request**.
+**Configuration notes:** **withIssuerLocation** uses metadata discovery of the configured issuer to locate the JWK Set URI; the runtime environment must reach that endpoint under TLS/egress policy. If discovery is unavailable or you want startup decoupled from metadata discovery, configure a **trusted managed JWKS URI** and still wire issuer/audience/time validators explicitly. **Never pick a JWKS URI from an unverified iss or jku per request**.
 
-**Về CSRF:** ví dụ dùng Bearer trong header với session stateless; nếu triển khai một API thật sự không dùng cookie/session để xác thực, có thể cấu hình vô hiệu CSRF cho đúng security chain sau khi review. **STATELESS không tự thay thế phân tích CSRF** khi hệ thống còn hỗ trợ cookie hoặc browser session ở endpoint khác. Không tắt CSRF cho toàn ứng dụng chỉ vì thêm JWT ở một nhóm API.
+**About CSRF:** the example uses Bearer headers with stateless sessions; if deploying an API that truly uses no cookies/sessions to authenticate, CSRF may be disabled on that specific chain after review. **STATELESS does not replace CSRF analysis** if other endpoints in the system still support cookies or browser sessions. Never disable CSRF application-wide just because JWT was added to one API group.
 
-### 5.1. Cấu hình thời gian chặt hơn theo hợp đồng token
+### 5.1. Stricter Time Policies per Token Contract
 
-Mặc định validator có thể cho phép **clock skew** hữu hạn. Nếu sản phẩm quy định khác, cấu hình **JwtTimestampValidator** với duration được duyệt và kiểm thử giá trị biên; không tăng skew tùy tiện. Nếu muốn cấm **iat nằm quá xa tương lai**, cấm token có tuổi phát hành quá dài hoặc giới hạn **exp - iat**, cần viết validator riêng có error code rõ, tính theo Instant và tránh làm hỏng token hợp lệ do sai đơn vị giây/millisecond.
+Default validators may allow finite **clock skew**. If product policy requires otherwise, configure **JwtTimestampValidator** with an approved duration and test boundary values; never widen skew arbitrarily. To reject **iat too far in the future**, cap issuance age, or bound **exp - iat**, write a custom validator with clear error codes, compute in `Instant`, and avoid breaking valid tokens due to seconds-vs-milliseconds confusion.
 
-Ví dụ quy tắc nghiệp vụ có thể là: **exp bắt buộc, iat bắt buộc, exp > iat, thời gian sống tối đa 15 phút**. Đó là chính sách access token cụ thể, **không phải mặc định của mọi JWT theo RFC 7519**. Chỉ áp dụng khi Authorization Server thực sự cam kết phát token theo cấu trúc này.
+An example business rule might be: **exp required, iat required, exp > iat, max lifetime 15 minutes**. That is a specific access-token policy, **not a default of all RFC 7519 JWTs**. Enforce it only when the Authorization Server actually commits to issuing tokens with that structure.
 
-### 5.2. Token ở request là Bearer, không phải password
+### 5.2. Request Tokens Are Bearer Secrets, Not Passwords
 
 ~~~http
 GET /orders/ord-101 HTTP/1.1
@@ -262,11 +262,11 @@ Authorization: Bearer <valid-jwt-access-token>
 Accept: application/json
 ~~~
 
-Không nhận JWT qua query như **?access_token=...** hoặc log raw Authorization header: URL có thể đi vào browser history, proxy và analytics. API cần bắt buộc **HTTPS** ở biên public; xác minh TLS cả đường tới issuer/JWKS, không dùng HTTP không mã hóa trong production.
+Never accept JWTs via query parameters like **?access_token=...** or log raw Authorization headers: URLs enter browser history, proxies, and analytics. The API must enforce **HTTPS** at the public edge and verify TLS to the issuer/JWKS as well—never run unencrypted HTTP in production.
 
-## 6. Từ token đã xác thực đến phân quyền theo từng resource
+## 6. From Verified Token to Per-Resource Authorization
 
-Khi decode thành công, Spring Security tạo **JwtAuthenticationToken** trong SecurityContext. Controller có thể nhận JWT đã xác thực bằng **@AuthenticationPrincipal**, nhưng **chỉ được xem các claims là dữ liệu được issuer phát cho token này**, không tự coi mọi claim là quyền truy cập mọi object.
+Once decoded successfully, Spring Security stores a **JwtAuthenticationToken** in the SecurityContext. Controllers can read the verified JWT via **@AuthenticationPrincipal**, yet **claims must be treated purely as issuer-asserted data for this token**, not automatic access to every object.
 
 ~~~java
 import org.springframework.http.CacheControl;
@@ -303,72 +303,72 @@ class OrderController {
 }
 ~~~
 
-**OrderService** là abstraction giả định. Nó phải kiểm tra **order thuộc tenant nào, subject hiện có membership/role gì, quyền đọc còn hiệu lực không** và chỉ trả những field được phép. Một tenant_id có trong access token không thay thế quy tắc domain nếu membership có thể bị thu hồi trước khi token hết hạn. Với API có nhiều nguồn tenant, cần xác định issuer, subject, tenant và service policy có cùng mô hình tin cậy.
+**OrderService** is a placeholder abstraction. It must check **which tenant owns the order, what membership/role the subject currently holds, whether read permission is still active**, and return only allowed fields. A `tenant_id` in an access token does not supersede domain rules if membership can be revoked before token expiry. In multi-tenant-source APIs, verify that issuer, subject, tenant, and service policy share a consistent trust model.
 
-### 6.1. Scope và object-level authorization là hai lớp khác nhau
+### 6.1. Scope and Object-Level Authorization Are Two Different Layers
 
-Một token có **scope: orders.read** có thể truy cập API đọc đơn, nhưng chỉ những order mà principal được phép xem. Trong REST:
+A token with **scope: orders.read** can call the order-reading API, but only for orders the principal is permitted to view. In REST:
 
-- **401**: không có access token hợp lệ / chữ ký, issuer, audience hoặc hạn dùng không đạt.
-- **403**: token hợp lệ nhưng thiếu scope hoặc không có quyền với resource.
-- **404**: có thể dùng để **che giấu sự tồn tại** theo chính sách, kể cả khi biết ID; phải nhất quán.
+- **401**: no valid access token / signature, issuer, audience, or validity window fails.
+- **403**: valid token lacking scope or lacking permission on the resource.
+- **404**: may be used to **hide existence** per policy, even when the ID is known; apply consistently.
 
-**Không trả 403 khi token chưa xác thực** chỉ vì auth header chứa chuỗi trông giống JWT. Ngược lại, API không nên trả **401** chỉ vì token hợp lệ thiếu một scope cần thiết; đó là lỗi authorization, thường là **403**.
+**Do not return 403 for an unauthenticated token** just because the auth header holds a JWT-like string. Conversely, do not return **401** simply because a valid token lacks a required scope; that is an authorization failure, typically **403**.
 
-### 6.2. Nguy cơ lấy sai token trong hệ thống nhiều dịch vụ
+### 6.2. Risk of Misusing Tokens Across Multiple Services
 
-Orders API gọi Billing API không nên tự động chuyển tiếp token frontend dành cho Orders nếu token đó có audience **orders-api**. Billing API phải kiểm **aud=billing-api** và token được cấp đúng scope; giải pháp phù hợp có thể là **OAuth2 token exchange**, service credential hoặc một luồng ủy quyền đã được thiết kế. Nếu mọi service chỉ verify chữ ký mà không kiểm audience, cả hệ thống dễ bị tấn công **cross-service token replay**.
+When Orders API calls Billing API, it should not blindly forward the frontend token issued for Orders if that token has audience **orders-api**. Billing API must require **aud=billing-api** and the proper scope; suitable approaches include **OAuth2 token exchange**, service credentials, or a designed delegation flow. If every service only checks signatures without checking audience, the entire system becomes vulnerable to **cross-service token replay**.
 
-## 7. JWKS, xoay khóa và nhiều issuer
+## 7. JWKS, Key Rotation, and Multiple Issuers
 
-**JWKS** chứa các public keys để resource server verify chữ ký; private signing key phải ở Authorization Server/KMS, không nằm trong Orders API. Đối với token có **kid**, chỉ tìm key **trong JWKS thuộc issuer được cấu hình tin cậy**. Chọn algorithm/key type theo allowlist, kiểm TLS và giới hạn network egress. Không truy cập một **jku/x5u/iss URL** tùy ý xuất hiện trong JWT chưa xác thực.
+**JWKS** holds public keys so resource servers can verify signatures; private signing keys belong in the Authorization Server/KMS, never in Orders API. For a token carrying **kid**, look up keys **only within the JWKS of the configured trusted issuer**. Enforce an algorithm/key-type allowlist, verify TLS, and restrict network egress. Never fetch an arbitrary **jku/x5u/iss URL** from an unverified JWT.
 
-**Rotation thông thường:**
+**Planned rotation:**
 
 ~~~text
-T0  JWKS có K1, issuer ký bằng K1
-T1  Công bố public key K2
-T2  Issuer ký token mới bằng K2
-T3  Duy trì K1 đủ lâu cho token cũ và cache/skew
-T4  Gỡ K1 khỏi JWKS
+T0  JWKS contains K1, issuer signs with K1
+T1  Publish public key K2
+T2  Issuer begins signing new tokens with K2
+T3  Keep K1 long enough for old tokens and cache/skew
+T4  Remove K1 from JWKS
 ~~~
 
-Giới hạn **JWKS cache và refresh rate**, tránh để hàng nghìn kid ngẫu nhiên gây flood tới identity provider. Unknown kid mà không verify được phải **fail closed**, không bỏ kiểm chữ ký. Khi signing key bị lộ, cần quy trình emergency rotation/revocation riêng; không chờ lịch xoay khóa thông thường.
+Bound **JWKS caching and refresh rates** so thousands of random `kid` values cannot flood the identity provider. Unverifiable unknown `kid`s must **fail closed**, never skip signature checks. If a signing key is compromised, follow an emergency rotation/revocation runbook rather than waiting for the normal schedule.
 
-**Nhiều issuer:** chỉ chấp nhận issuer trong **allowlist** với cấu hình decoder/JWKS/validation riêng. Giá trị iss chưa verify có thể dùng để tìm decoder **trong một tập đã tin**, nhưng không được phép chỉ định endpoint tin cậy mới theo input. Không trộn keysets rồi bỏ qua issuer: token từ realm khác không tự có quyền trong realm hiện tại.
+**Multiple issuers:** allowlist issuers with dedicated decoder/JWKS/validation configurations per issuer. An unverified `iss` value may select a decoder **from a pre-trusted set**, never specify a new trusted endpoint from input. Never merge keysets and ignore issuer checks: a token from another realm does not automatically gain rights in the current realm.
 
-**Replay và revoke:** JWT Bearer bị đánh cắp có thể dùng tới khi hết hạn nếu thiếu cơ chế khác. **jti** chỉ là định danh token, không tự thu hồi; có thể cần TTL ngắn, revocation list/introspection, mTLS hoặc DPoP khi hợp đồng hỗ trợ. Đăng xuất hoặc thu hồi membership không mặc định làm mọi JWT đã phát biến mất ngay.
+**Replay and revocation:** a stolen Bearer JWT remains usable until expiration without additional controls. **jti** is only a token ID and does not revoke tokens itself; use short TTLs, revocation lists/introspection, mTLS, or DPoP where contracted. Logging out or revoking membership does not automatically invalidate already-issued JWTs immediately.
 
-## 8. Ma trận kiểm thử: kiểm cả token đúng lẫn token bị giả mạo
+## 8. Test Matrix: Test Both Valid and Forged Tokens
 
-Một bộ kiểm thử JWT chỉ có “gửi token đúng → 200” chưa đủ. Cần tạo **signed JWT test fixtures** có thể thay đổi từng điều kiện riêng, không copy token production vào repository:
+A JWT test suite with only "send valid token → 200" is inadequate. Create **signed JWT test fixtures** able to vary each condition independently without ever copying production tokens into the repository:
 
-| Trường hợp | Thay đổi từ token hợp lệ | Kỳ vọng |
+| Case | Modification from Valid Token | Expected |
 |---|---|---|
-| T01 | RS256 ký bởi issuer tin cậy, đúng aud, còn hạn, đủ scope và quyền | **200** |
-| T02 | Thay một byte payload, giữ chữ ký cũ | **401**, không tạo Authentication |
-| T03 | Ký bằng private key không thuộc trusted JWKS | **401** |
-| T04 | Header **alg: none** hoặc HS256 trong hệ thống chỉ cho RS256 | **401** |
-| T05 | **iss** là realm khác, kể cả khi token có chữ ký hợp lệ của một nguồn nào đó | **401** |
-| T06 | **aud = billing-api**, thiếu **orders-api** | **401** |
-| T07 | **exp** đã qua (ngoài skew) hoặc thiếu exp | **401** |
-| T08 | **nbf** ở tương lai (ngoài skew) | **401** |
-| T09 | Token chưa xác thực / Authorization Bearer bị thiếu, sai cú pháp | **401** |
-| T10 | Token hợp lệ, thiếu **orders.read** | **403**, không đọc order |
-| T11 | Token hợp lệ, có scope nhưng order của tenant khác | **403/404** theo policy |
-| T12 | **kid** không có trong trusted JWKS, JWKS endpoint lỗi | **Không fail-open**; không nhận token chưa verify |
-| T13 | Rotation K1 → K2; token hợp lệ của từng khóa trong giai đoạn chuyển đổi | Chấp nhận đúng cửa sổ; xử lý cache/refresh |
-| T14 | ID token được gửi nhầm làm access token | **401** khi profile/audience không hợp lệ |
+| T01 | RS256 signed by trusted issuer, right aud, unexpired, sufficient scope and permissions | **200** |
+| T02 | Flip one byte of payload, keep old signature | **401**, no Authentication created |
+| T03 | Signed with a private key not in trusted JWKS | **401** |
+| T04 | Header **alg: none** or HS256 in an RS256-only system | **401** |
+| T05 | **iss** is another realm, even if validly signed by some source | **401** |
+| T06 | **aud = billing-api**, missing **orders-api** | **401** |
+| T07 | **exp** in the past (beyond skew) or missing exp | **401** |
+| T08 | **nbf** in the future (beyond skew) | **401** |
+| T09 | Unauthenticated / missing or malformed Authorization Bearer | **401** |
+| T10 | Valid token, missing **orders.read** | **403**, order not read |
+| T11 | Valid token, right scope, order belongs to another tenant | **403/404** per policy |
+| T12 | **kid** absent from trusted JWKS, JWKS endpoint failing | **Never fail-open**; reject unverified tokens |
+| T13 | Rotation K1 → K2; valid tokens from each key during transition | Accepted in valid window; cache/refresh handled |
+| T14 | ID token mistakenly sent as access token | **401** when profile/audience is invalid |
 
-Với **T05**, để kiểm riêng **issuer validator**, có thể tạo JWT được ký bằng key đã được decoder cấu hình nhưng mang claim iss sai; nếu ký bằng key lạ, test chỉ chứng minh **signature** đã bị từ chối. Tương tự, để kiểm audience/expiry, **giữ signature hợp lệ** và chỉ thay claim mong muốn. Mỗi test nên chỉ rõ **điều kiện nào** thực sự bị kiểm.
+For **T05**, to specifically test the **issuer validator**, sign a JWT with a key already trusted by the decoder but with the wrong `iss` claim; signing with an unknown key only tests **signature** rejection. Likewise, when testing audience/expiry, **keep the signature valid** and vary only the target claim. Every test should make clear **which condition** it is actually exercising.
 
-### 8.1. Thời gian là dữ liệu kiểm thử, không phải sleep()
+### 8.1. Time Is Test Data, Not `sleep()`
 
-Dùng các thời điểm có kiểm soát và test **trước/đúng/sau exp hoặc nbf**, kèm cấu hình clock skew. Khi cần test một validator tùy biến, cấp **Clock** có thể điều khiển thay vì phụ thuộc thời gian máy thật hoặc gọi Thread.sleep(). Kiểm trường hợp **exp trong giây**, JSON NumericDate và nhận dạng token thiếu exp. Không tăng skew để làm test qua khi clock hạ tầng bị sai.
+Use controlled timestamps and test **before/at/after exp or nbf** alongside configured clock skew. When testing custom validators, inject a controllable **Clock** instead of relying on wall-clock time or `Thread.sleep()`. Test **exp in seconds**, JSON NumericDate, and tokens missing exp. Never inflate clock skew just to make tests pass when infrastructure clocks drift.
 
-## 9. Test phân quyền bằng MockMvc, kiểm chữ ký bằng token ký thật
+## 9. Test Authorization with MockMvc, Verify Signatures with Real Signed Tokens
 
-Spring Security Test **jwt()** tạo principal giả để kiểm HTTP authorization, **không verify JWS/iss/aud/exp bằng JwtDecoder**. Ví dụ trong class có MockMvc và fixture **ord-101 thuộc shop-7**:
+Spring Security Test **jwt()** creates a mock principal to test HTTP authorization and **does not verify JWS/iss/aud/exp via JwtDecoder**. Example in a test class with MockMvc and an **ord-101 fixture belonging to shop-7**:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -396,47 +396,47 @@ void writeScopeAloneCannotRead() throws Exception {
 }
 ~~~
 
-Bổ sung imports JUnit, SimpleGrantedAuthority và fixture. Kiểm cả request **không có token → 401** và principal thuộc tenant khác → **403/404** không có body/ETag nhạy cảm.
+Add JUnit imports, SimpleGrantedAuthority, and fixtures. Also test requests **without a token → 401** and principals from another tenant → **403/404** without sensitive bodies/ETags.
 
-**Signature/claims integration test:** tạo RSA keypair **test-only**, xuất public key bằng JWKS test server (như WireMock), ký JWT bằng private key test và gửi request HTTP thật qua Bearer filter/decoder. Thử riêng: (1) token đúng → 200; (2) sửa payload sau ký hoặc dùng key lạ → 401; (3) ký hợp lệ nhưng **iss/aud** sai → 401; (4) **exp quá hạn/thiếu, nbf tương lai** → 401; (5) **alg none/không allowlist, kid lạ** → từ chối; (6) token đúng nhưng thiếu scope hoặc khác tenant → 403/404. Muốn kiểm đúng từng validator, phải **giữ chữ ký hợp lệ** ở test claim sai.
+**Signature/claims integration test:** generate **test-only** RSA keypairs, serve public keys via a test JWKS server (such as WireMock), sign JWTs with the test private key, and send real HTTP requests through the Bearer filter/decoder. Separately test: (1) valid token → 200; (2) payload tampered after signing or unknown key → 401; (3) valid signature but wrong **iss/aud** → 401; (4) **expired/missing exp, future nbf** → 401; (5) **alg none/non-allowlisted, unknown kid** → rejected; (6) valid token lacking scope or wrong tenant → 403/404. To verify each validator individually, **keep signatures valid** when testing invalid claims.
 
-Test rotation với K1/K2 và cache JWKS; xác minh status, **WWW-Authenticate**, không có business side effect và không log token. JWT object giả dùng trong unit test validator **không chứng minh chữ ký**. Không phụ thuộc identity provider production trong CI; localhost JWKS chỉ được phép ở môi trường test.
+Test rotation with K1/K2 and JWKS caching; verify status, **WWW-Authenticate**, no business side effects, and no token logging. Mock `Jwt` objects in validator unit tests **do not prove signature verification**. Never depend on a production identity provider in CI; localhost JWKS should only be allowed in test environments.
 
-## 10. Phản mẫu và theo dõi lỗi xác thực
+## 10. Anti-Patterns and Monitoring Authentication Errors
 
-| Phản mẫu | Hậu quả / cách sửa |
+| Anti-Pattern | Consequence / Fix |
 |---|---|
-| Tin payload sau Base64url decode | Chưa xác thực; dùng decoder kiểm chữ ký và claims |
-| Cho token tự chọn **alg, jku, JWKS URL** | Key confusion/SSRF; cấu hình thuật toán và key source cố định |
-| Chỉ verify chữ ký, bỏ qua **iss/aud/exp** | Token substitution/expired token; validate đủ |
-| Nhận ID token, bỏ token profile | Sai đối tượng nhận; định nghĩa access-token contract |
-| Scope đúng là cho đọc mọi ID | BOLA; kiểm quyền tenant/owner ở service |
-| 401/403 dùng thay nhau | Sai semantics; 401 xác thực, 403 thiếu quyền |
-| Log Authorization hoặc bỏ qua revocation | Rò Bearer/replay; redaction và TTL/revoke policy |
+| Trusting payload after Base64url decode | Unauthenticated; use a decoder verifying signature and claims |
+| Letting tokens choose **alg, jku, JWKS URL** | Key confusion/SSRF; fix algorithms and key sources in config |
+| Verifying signature only, skipping **iss/aud/exp** | Token substitution/expired tokens; validate all required claims |
+| Accepting ID tokens, ignoring token profile | Wrong audience; define an access-token contract |
+| Valid scope allows reading any ID | BOLA; enforce tenant/owner permissions in the service |
+| Using 401/403 interchangeably | Wrong semantics; 401 is authentication, 403 is authorization |
+| Logging Authorization or ignoring revocation | Bearer leakage/replay; use redaction and TTL/revocation policies |
 
-Giám sát **401/403 theo route template, lỗi tổng quát, JWKS refresh, clock skew và latency**; không đưa token, PII, raw subject/tenant vào metric labels. Khi lỗi tăng sau rotation, kiểm kid/cache, issuer/audience và thời gian trước khi nới lỏng chính sách.
+Monitor **401/403 by route template, general failure reasons, JWKS refreshes, clock skew, and latency**; never include tokens, PII, or raw subjects/tenants in metric labels. When errors spike after rotation, inspect kid/cache, issuer/audience, and clocks before relaxing any policy.
 
-## 11. Bài thực hành: bảo vệ Orders API
+## 11. Lab Exercise: Protecting the Orders API
 
-Issuer **https://auth.example.test/realms/shop** cấp RS256 JWT, audience **orders-api**, token sống tối đa 15 phút. **GET /orders/{id}** cần **orders.read**, **POST /orders** cần **orders.write**, **GET /actuator/health** công khai.
+Issuer **https://auth.example.test/realms/shop** issues RS256 JWTs with audience **orders-api** and a maximum token lifetime of 15 minutes. **GET /orders/{id}** requires **orders.read**, **POST /orders** requires **orders.write**, and **GET /actuator/health** is public.
 
-**Yêu cầu:** (1) cấu hình decoder allowlist RS256 + iss/aud/exp/nbf; (2) bảo vệ order của **shop-7** khỏi token hợp lệ của **shop-8**; (3) chọn status cho chữ ký/aud/exp sai, thiếu scope và khác tenant; (4) thiết kế ít nhất sáu test, ba test dùng **JWT ký thật**; (5) mô tả rotation K1/K2.
+**Requirements:** (1) configure a decoder allowlisting RS256 + iss/aud/exp/nbf; (2) protect orders of **shop-7** against valid tokens from **shop-8**; (3) choose status codes for bad signature/aud/exp, missing scope, and wrong tenant; (4) design at least six tests, with three using **real signed JWTs**; (5) describe K1/K2 rotation.
 
-**Gợi ý:** kiểm chữ ký và claims trước tạo Authentication; sau đó kiểm scope và quyền resource. Token sai → **401**; thiếu quyền → **403** hoặc **404 che giấu** theo chính sách. Dùng key test để kiểm signature, không dùng jwt() mock. Công bố K2 trước khi issuer dùng ký, giữ K1 đủ lâu khi bình thường; key compromise cần thu hồi nhanh.
+**Hints:** validate signature and claims before building Authentication; then verify scope and resource permissions. Invalid tokens → **401**; insufficient permissions → **403** or **hiding 404** per policy. Use test keys to verify signatures rather than `jwt()` mocks. Publish K2 before signing with it, and keep K1 long enough under normal rotation; key compromise requires rapid revocation.
 
-## 12. Checklist và tài liệu tham khảo
+## 12. Checklist and References
 
-- [ ] Chỉ nhận **alg được allowlist**, verify JWS bằng public key thuộc issuer được tin; không tin URL/key do token gợi ý.
-- [ ] Kiểm **issuer chính xác**, **audience đúng resource server**, exp bắt buộc, nbf và clock skew hợp lý.
-- [ ] Có chính sách cho **iat, token type/profile, thời hạn tối đa** nếu Authorization Server cam kết.
-- [ ] Không nhận OIDC ID token hoặc token của API khác thay access token dành cho Orders.
-- [ ] Cấu hình Spring **JwtDecoder + validators + SecurityFilterChain** đúng scope/HTTP method.
-- [ ] Sau xác thực phải kiểm **tenant, owner và quyền trên từng resource**; 401 khác 403.
-- [ ] JWKS cache/rotation/fail-closed, private key chỉ ở issuer/KMS, không tự tải key từ jku hoặc iss bất kỳ.
-- [ ] HTTP Bearer dùng HTTPS, không đưa token vào query/log; Problem Details và WWW-Authenticate an toàn.
-- [ ] Test token ký **thật** cho signature, issuer, aud, exp/nbf/alg; test MockMvc riêng cho authorization.
-- [ ] Theo dõi revocation/replay risk, đồng bộ clock và quan sát lỗi sau key rotation.
+- [ ] Accept only **allowlisted algs**, verify JWS with public keys from a trusted issuer; never follow token-suggested URLs/keys.
+- [ ] Validate **exact issuer**, **matching resource-server audience**, mandatory exp, nbf, and reasonable clock skew.
+- [ ] Enforce policies for **iat, token type/profile, and maximum lifetime** if committed by the Authorization Server.
+- [ ] Reject OIDC ID tokens or tokens from other APIs in place of Orders access tokens.
+- [ ] Configure Spring **JwtDecoder + validators + SecurityFilterChain** with matching scopes/HTTP methods.
+- [ ] After authentication, verify **tenant, owner, and per-resource permissions**; distinguish 401 from 403.
+- [ ] JWKS cache/rotation/fail-closed, private keys only at issuer/KMS, never fetch keys from arbitrary jku or iss.
+- [ ] HTTP Bearer over HTTPS, no tokens in queries/logs; safe Problem Details and WWW-Authenticate headers.
+- [ ] Test with **real** signed tokens for signature, issuer, aud, exp/nbf/alg; keep MockMvc tests separate for authorization.
+- [ ] Monitor revocation/replay risk, synchronize clocks, and observe errors after key rotation.
 
-Nguồn tham khảo: [RFC 7519 — JSON Web Token](https://www.rfc-editor.org/rfc/rfc7519); [RFC 7515 — JSON Web Signature](https://www.rfc-editor.org/rfc/rfc7515); [RFC 7517 — JSON Web Key](https://www.rfc-editor.org/rfc/rfc7517); [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725); [RFC 6750 — Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750); [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068); [Spring Security — OAuth2 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html).
+References: [RFC 7519 — JSON Web Token](https://www.rfc-editor.org/rfc/rfc7519); [RFC 7515 — JSON Web Signature](https://www.rfc-editor.org/rfc/rfc7515); [RFC 7517 — JSON Web Key](https://www.rfc-editor.org/rfc/rfc7517); [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725); [RFC 6750 — Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750); [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068); [Spring Security — OAuth2 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html).
 
-**Ghi nhớ:** JWT **chỉ đáng tin sau khi verify chữ ký bằng thuật toán/khóa được cho phép và validate issuer, audience, thời hạn, token type theo hợp đồng**. Sau bước đó, scope và authorization theo từng resource mới quyết định request có được phép hay không. **JWT đã ký không tự đồng nghĩa đủ quyền hoặc không thể bị replay.**
+**Takeaway:** A JWT is **trustworthy only after verifying its signature with an allowed algorithm/key and validating issuer, audience, expiration, and token type per contract**. After that, scope and per-resource authorization decide whether the request is permitted. **A signed JWT does not automatically imply sufficient permissions or immunity to replay.**

@@ -1,273 +1,273 @@
-# Đặt thứ tự migration so với chuyển lưu lượng ứng dụng
+# Ordering Migrations Relative to Application Traffic Shifting
 
-> **Phạm vi bài học:** Di chuyển cơ sở dữ liệu (Database Migrations) trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**. Bài học hướng dẫn phối hợp thời điểm thay đổi schema, chuyển đổi dữ liệu và chuyển traffic ứng dụng trong các chiến lược Rolling Update, Canary và Blue-Green. Trọng tâm là giữ phiên bản cũ và mới cùng hoạt động an toàn trong giai đoạn chuyển tiếp, xác minh dữ liệu trước khi đổi luồng đọc/ghi và chỉ loại bỏ schema cũ sau khi hết điều kiện rollback.
+> **Lesson Scope:** Database Migrations in the **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY** module. This lesson teaches how to coordinate schema changes, data transformations, and application traffic shifting across Rolling Update, Canary, and Blue-Green strategies. The focus is keeping old and new versions operating safely during transition, verifying data before switching read/write flows, and removing old schemas only after rollback conditions expire.
 
-## 1. Vì sao thứ tự migration và chuyển traffic quan trọng?
+## 1. Why Does the Order of Migrations and Traffic Shifting Matter?
 
-Một release thường thay đổi cả ứng dụng và cấu trúc dữ liệu. Ứng dụng mới có thể cần cột, bảng, index hoặc event format chưa tồn tại; trong khi ứng dụng cũ vẫn đang nhận request và tiếp tục đọc/ghi theo schema trước đó.
+A release often changes both the application and data structures. New applications may require columns, tables, indexes, or event formats that do not yet exist, while the old application still serves requests and reads/writes using the prior schema.
 
-Nếu chuyển traffic sang ứng dụng mới trước khi schema sẵn sàng, request có thể lỗi do thiếu cột hoặc constraint. Nếu chạy migration phá hủy quá sớm, phiên bản cũ có thể ngừng hoạt động và không còn khả năng rollback. Nếu backfill dữ liệu chưa hoàn tất nhưng ứng dụng mới đã đọc trường mới, người dùng có thể nhận giá trị null hoặc dữ liệu chưa đồng bộ.
+If traffic shifts to the new application before the schema is ready, requests can fail due to missing columns or constraints. If destructive migrations run too early, the old version can break and lose rollback capability. If data backfill is incomplete when the new application begins reading new fields, users may receive null values or unsynchronized data.
 
-Ví dụ checkout đổi cách lưu giá trị giá sản phẩm từ cột \`price\` sang cặp \`amount\` và \`currency\`:
+Example checkout migrating product price storage from column `price` to the pair `amount` and `currency`:
 
 ~~~text
-Trước release:
+Before release:
   App v1 ──read/write──> orders.price
 
-Giai đoạn mở rộng:
+Expand phase:
   App v1 ──read/write──> orders.price
   Schema: price + amount + currency
 
-Giai đoạn tương thích:
-  App v1 và v2 cùng hoạt động
-  App v2 đọc fallback price, ghi theo quy tắc chuyển tiếp
+Compatibility phase:
+  App v1 and v2 operate concurrently
+  App v2 fallback-reads price, writes per transition rules
   Backfill price -> amount/currency
 
-Giai đoạn chuyển đổi:
-  Traffic dần sang App v2
-  App v2 đọc amount/currency
-  Dữ liệu đã được kiểm chứng
+Transition phase:
+  Traffic shifts gradually to App v2
+  App v2 reads amount/currency
+  Data verified
 
-Giai đoạn contract:
-  Không còn App v1 hoặc consumer cũ
-  Hết rollback window
-  Mới cân nhắc xóa orders.price
+Contract phase:
+  No App v1 or old consumers remain
+  Rollback window closed
+  Consider dropping orders.price
 ~~~
 
-Migration phải được đặt đúng vị trí trong trình tự release. Nguyên tắc chung là:
+Migrations must sit at the right point in the release sequence. General principles:
 
-- **Mở rộng schema trước khi đưa traffic đến code cần schema mới.**
-- Giữ schema cũ trong khi phiên bản cũ còn có thể chạy hoặc rollback.
-- Backfill và xác minh dữ liệu trước khi chuyển nguồn đọc chính.
-- Chuyển traffic theo từng bước với health check và business guardrail.
-- Chỉ contract/drop cấu trúc cũ khi không còn consumer phụ thuộc và đã qua thời hạn rollback.
+- **Expand the schema before routing traffic to code requiring the new schema.**
+- Retain the old schema while older versions may still run or be rolled back to.
+- Backfill and verify data before switching the primary read source.
+- Shift traffic incrementally with health checks and business guardrails.
+- Contract/drop old structures only when no dependent consumers remain and the rollback window has passed.
 
-Đây là cách triển khai theo mô hình **Expand – Migrate – Contract**. Migration và traffic shift là hai tiến trình liên quan nhưng có gate riêng; không nên coi lệnh deploy thành công là bằng chứng dữ liệu đã sẵn sàng.
+This is the **Expand – Migrate – Contract** model. Migration and traffic shifting are coupled processes with distinct gates; a successful deploy command must not be treated as proof that data is ready.
 
-## 2. Phân biệt các loại thay đổi database
+## 2. Classifying Database Change Types
 
-Trước khi chọn thứ tự, phân loại migration theo tác động của nó.
+Before choosing an order, classify migrations by their impact.
 
-| Loại thay đổi | Ví dụ | Rủi ro với phiên bản cũ |
+| Change type | Examples | Risk to older versions |
 | --- | --- | --- |
-| Additive | Thêm cột nullable, bảng mới, index mới | Thường thấp nếu không làm thay đổi query cũ |
-| Backfill | Điền dữ liệu vào cột mới từ cột cũ | Có thể tăng tải DB hoặc tạo dữ liệu chưa nhất quán |
-| Constraint | Thêm unique, foreign key, NOT NULL | Có thể làm write cũ thất bại nếu dữ liệu/logic chưa đáp ứng |
-| Read/write switch | Chuyển ứng dụng sang cột hoặc bảng mới | Có thể gây lỗi nếu backfill chưa xong |
-| Rename/drop | Đổi tên hoặc xóa cột/bảng cũ | Cao; code cũ có thể không chạy |
-| Type/semantic change | Đổi đơn vị, encoding, trạng thái hoặc ý nghĩa field | Có thể parse được nhưng xử lý nghiệp vụ sai |
-| Index/partition change | Thêm index, đổi partition hoặc phân vùng | Có thể gây lock, tải I/O hoặc thay đổi hiệu năng |
-| Data transformation | Chuyển format, chuẩn hóa hoặc gộp record | Có thể khó đảo ngược nếu không giữ dữ liệu gốc |
+| Additive | Add nullable column, new table, new index | Usually low if existing queries are unaffected |
+| Backfill | Populate new columns from old columns | Can raise DB load or create inconsistent data |
+| Constraint | Add unique, foreign key, NOT NULL | Can break old writes if data/logic do not comply |
+| Read/write switch | Switch application to new columns or tables | Can cause errors if backfill is incomplete |
+| Rename/drop | Rename or drop old columns/tables | High; old code may fail to run |
+| Type/semantic change | Change units, encoding, statuses, or field meaning | Can parse successfully yet miscompute business logic |
+| Index/partition change | Add indexes, alter partitions or sharding | Can cause locks, I/O load, or performance shifts |
+| Data transformation | Convert formats, normalize, or merge records | Can be hard to reverse if raw data is not kept |
 
-Không phải migration additive nào cũng an toàn tuyệt đối. Một cột mới với default gây rewrite bảng trên một số hệ quản trị hoặc phiên bản; index build có thể làm tăng I/O; DDL có thể chờ lock và ảnh hưởng traffic. Cần kiểm tra engine, version, kích thước bảng và phương thức thực thi cụ thể.
+Not every additive migration is completely risk-free. A new column with a default can trigger a table rewrite on certain DBMSs or versions; index builds can spike I/O; DDL can wait on locks and impact traffic. Always check engine, version, table size, and execution specifics.
 
-## 3. Mô hình Expand – Migrate – Contract
+## 3. The Expand – Migrate – Contract Pattern
 
-### 3.1. Expand — mở rộng trước
+### 3.1. Expand — Widen First
 
-Thêm cấu trúc mới theo cách code cũ vẫn hoạt động. Trong giai đoạn này:
+Add new structures so existing code continues operating. In this phase:
 
-- Giữ nguyên cột/bảng/endpoint cũ.
-- Thêm cột mới nullable hoặc có default an toàn.
-- Thêm index theo phương thức ít ảnh hưởng phù hợp với database engine.
-- Không đổi ý nghĩa field cũ.
-- Chưa bật code phụ thuộc dữ liệu mới.
-- Xác nhận migration hoàn tất ở tất cả database/region liên quan.
+- Keep old columns/tables/endpoints intact.
+- Add new columns as nullable or with safe defaults.
+- Add indexes using low-impact methods suited to the database engine.
+- Do not change the meaning of old fields.
+- Keep code depending on new data turned off.
+- Confirm the migration completed across all relevant databases/regions.
 
-Mục tiêu là đưa schema đến trạng thái mà cả app v1 và app v2 đều có thể chạy.
+The goal is bringing the schema to a state where both app v1 and app v2 can run.
 
-### 3.2. Migrate — chuyển dữ liệu và hành vi
+### 3.2. Migrate — Transition Data and Behavior
 
-Sau khi schema mới tồn tại:
+Once the new schema exists:
 
-- Deploy ứng dụng tương thích với cả schema cũ và mới.
-- Backfill dữ liệu cũ theo batch.
-- Nếu cần, dual-write có transaction hoặc reconciliation.
-- Kiểm tra số lượng, null, duplicate, constraint và business invariant.
-- Chuyển read path sang trường mới sau khi đủ điều kiện.
-- Chuyển write path theo một nguồn dữ liệu chuẩn và có khả năng đối soát.
-- Dùng traffic shift/feature flag để mở rộng hành vi mới dần dần.
+- Deploy applications compatible with both old and new schemas.
+- Backfill historical data in batches.
+- If needed, dual-write with transactions or reconciliation.
+- Check counts, nulls, duplicates, constraints, and business invariants.
+- Switch the read path to new fields once criteria pass.
+- Switch the write path to a single canonical source with reconciliation capability.
+- Use traffic shifting/feature flags to expand new behavior gradually.
 
-Không chuyển read path chỉ vì migration job đã kết thúc. Phải kiểm tra dữ liệu thực sự đã được backfill, không còn lag hoặc lỗi và các consumer đều hiểu format mới.
+Do not switch the read path solely because the migration job finished. Verify that data is actually backfilled, no lag or errors remain, and consumers understand the new format.
 
-### 3.3. Contract — loại bỏ cấu trúc cũ sau cùng
+### 3.3. Contract — Remove Old Structures Last
 
-Chỉ thực hiện khi:
+Perform only when:
 
-- Mọi region, service, worker, report, ETL và admin tool đã ngừng sử dụng schema cũ.
-- Traffic đã chuyển hoàn toàn sang code tương thích.
-- Không còn job hoặc message cũ cần truy cập trường cũ.
-- Rollback window đã kết thúc hoặc rollback plan không còn phụ thuộc schema cũ.
-- Dữ liệu đã được đối soát và backup/restore plan được xác nhận.
-- Owner ứng dụng và dữ liệu phê duyệt.
+- All regions, services, workers, reports, ETLs, and admin tools have stopped using the old schema.
+- Traffic has moved completely to compatible code.
+- No pending jobs or messages need old fields.
+- The rollback window has closed or rollback plans no longer depend on the old schema.
+- Data is reconciled and backup/restore plans are confirmed.
+- Application and data owners approve.
 
-Contract có thể gồm drop cột, drop bảng, xóa decoder, bỏ dual-write hoặc xóa compatibility code. Đây thường là bước có rủi ro cao nhất và nên được phát hành riêng sau khi chuyển traffic ổn định.
+Contract may include dropping columns, dropping tables, removing decoders, disabling dual-writes, or deleting compatibility code. This is usually the highest-risk step and should ship separately once traffic shifts stabilize.
 
-## 4. Thứ tự migration so với chuyển traffic
+## 4. Ordering Migrations Relative to Traffic Shifting
 
-Một thứ tự tham khảo cho thay đổi schema:
+Reference sequence for schema changes:
 
 ~~~text
 1. Inventory
-   Liệt kê mọi app, worker, query, report và consumer dùng schema
+   List all apps, workers, queries, reports, and consumers using the schema
 
 2. Expand
-   Thêm schema mới, giữ cấu trúc cũ
+   Add new schema, retain old structures
 
 3. Verify schema
-   Kiểm tra migration state, lock, replication và capacity
+   Check migration state, locks, replication, and capacity
 
 4. Deploy compatible code
-   Code mới hiểu schema cũ và mới; feature mới vẫn OFF
+   New code understands old and new schemas; new features stay OFF
 
 5. Backfill / dual-write
-   Chuyển dữ liệu có checkpoint, idempotency và reconciliation
+   Migrate data with checkpoints, idempotency, and reconciliation
 
 6. Validate data
-   Đối soát số lượng, null, duplicate và business invariant
+   Reconcile counts, nulls, duplicates, and business invariants
 
 7. Shift traffic
-   Canary / Rolling / Blue-Green theo từng bước
+   Canary / Rolling / Blue-Green incrementally
 
 8. Observe
-   Theo dõi SLI, DB, dữ liệu, queue và business outcome
+   Monitor SLIs, DB, data, queues, and business outcomes
 
 9. End rollback window
-   Xác nhận không còn đường rollback cần schema cũ
+   Confirm no rollback path requires the old schema
 
 10. Contract
-    Drop cấu trúc cũ sau approval
+    Drop old structures after approval
 ~~~
 
-### 4.1. Khi nào migration phải chạy trước deploy?
+### 4.1. When Must Migrations Run Before Deployment?
 
-Migration cần chạy trước khi code mới được phép sử dụng cấu trúc đó. Ví dụ v2 query \`orders.currency\`; cột phải tồn tại trước khi bất kỳ request nào được route đến v2.
+Migrations must run before new code is allowed to access those structures. For example, v2 queries `orders.currency`; the column must exist before any request routes to v2.
 
-Nếu migration chỉ thêm một cột chưa được code nào dùng, có thể chạy trước một khoảng thời gian để quan sát lock, replication và hiệu năng. Điều này giúp tách rủi ro DDL khỏi rủi ro traffic shift.
+If a migration merely adds a column unused by any running code, it can run well ahead of time to observe locks, replication, and performance. This decouples DDL risk from traffic-shift risk.
 
-### 4.2. Khi nào có thể deploy code trước khi backfill xong?
+### 4.2. When Can Code Deploy Before Backfill Completes?
 
-Có thể deploy code tương thích trước khi backfill hoàn tất nếu:
+Compatible code can deploy before backfill finishes if:
 
-- Code đọc được cả dữ liệu cũ và mới.
-- Có fallback rõ ràng khi cột mới chưa có giá trị.
-- Code không ghi dữ liệu khiến v1 không hiểu.
-- Feature flag giữ nhánh mới chưa bật hoặc giới hạn cohort.
-- Có metric đo số record chưa migrate.
-- Read path mới chưa được bật cho đến khi backfill gate đạt.
+- The code reads both old and new data.
+- Clear fallbacks exist when the new column lacks values.
+- The code does not write data incomprehensible to v1.
+- Feature flags keep new branches off or scoped to cohorts.
+- Metrics track unmigrated record counts.
+- The new read path stays disabled until backfill gates pass.
 
-Đây là cách tách “deploy binary” khỏi “enable behavior”. Artifact v2 có thể chạy trong production nhưng chưa sử dụng logic/schema mới.
+This separates "deploying binaries" from "enabling behavior." Artifact v2 can run in production without activating the new logic/schema yet.
 
-### 4.3. Khi nào không được chuyển traffic?
+### 4.3. When Must Traffic NOT Be Shifted?
 
-Không chuyển traffic đến phiên bản mới nếu:
+Do not shift traffic to the new version if:
 
-- Migration expand chưa hoàn tất ở database mà instance mới sẽ dùng.
-- Schema replication tới read replica/region chưa đạt watermark cần thiết.
-- Backfill chưa đạt điều kiện mà code mới yêu cầu.
-- Consumer hoặc worker chưa hiểu format mới.
-- Dual-write đang có mismatch vượt ngưỡng.
-- Constraint mới có thể reject write hợp lệ từ code cũ.
-- Không có phương án rollback tương thích với state hiện tại.
+- Expand migration has not finished on databases the new instances hit.
+- Schema replication to read replicas/regions has not reached required watermarks.
+- Backfill has not met conditions required by the new code.
+- Consumers or workers do not yet understand the new format.
+- Dual-write mismatches exceed thresholds.
+- New constraints could reject valid writes from old code.
+- No rollback plan compatible with current state exists.
 
-Nếu chỉ một region đã có schema mới nhưng traffic có thể failover sang region khác chưa migrate, release chưa sẵn sàng cho failover đa vùng.
+If only one region has the new schema while traffic can fail over to an unmigrated region, the release is not multi-region failover ready.
 
-## 5. Lập compatibility window cho phiên bản cũ và mới
+## 5. Establishing a Compatibility Window for Old and New Versions
 
-Trong Rolling Update, Canary hoặc Blue-Green, hai phiên bản có thể cùng chạy. Schema cần hỗ trợ toàn bộ các phiên bản có thể nhận request hoặc xử lý background job trong thời gian này.
+During Rolling Update, Canary, or Blue-Green, two versions may run concurrently. The schema must support all versions able to handle requests or background jobs during this period.
 
-Ví dụ:
+Example:
 
-| Thành phần | Trạng thái | Schema yêu cầu |
+| Component | Status | Required schema |
 | --- | --- | --- |
-| App v1 đang phục vụ | Còn traffic | Đọc/ghi schema cũ |
-| App v2 Canary | Nhận một phần request | Đọc schema cũ và mới |
-| Worker v1 | Đang xử lý queue cũ | Đọc format cũ |
-| Worker v2 | Có thể nhận event mới | Đọc cả event cũ và mới |
-| Report/ETL | Chạy theo lịch | Không bị ảnh hưởng bởi cột mới |
-| Rollback v1 | Có thể cần khởi động lại | Schema vẫn giữ cấu trúc v1 cần |
+| Live App v1 | Serving traffic | Reads/writes old schema |
+| Canary App v2 | Receiving partial requests | Reads old and new schemas |
+| Worker v1 | Draining old queue | Reads old format |
+| Worker v2 | May receive new events | Reads both old and new events |
+| Reports/ETL | Scheduled runs | Unaffected by new columns |
+| Rollback v1 | May need restart | Schema still holds structures v1 requires |
 
-Compatibility window không chỉ tính thời gian hai Deployment cùng tồn tại. Nó còn bao gồm:
+The compatibility window is not just the time two Deployments overlap. It also covers:
 
-- Request đang xử lý và kết nối dài.
-- Queue backlog, retry và dead-letter.
-- Batch job, cron và báo cáo định kỳ.
+- In-flight requests and long-lived connections.
+- Queue backlogs, retries, and dead-letters.
+- Batch jobs, crons, and periodic reports.
 - Event retention/replay.
 - Read replica lag.
-- Session/cache/token còn hiệu lực.
-- Thời gian cần để dựng lại phiên bản cũ khi rollback.
+- Active sessions/caches/tokens.
+- Time needed to restore the old version on rollback.
 
-Đặt ngày hết hạn cho compatibility window và gán owner. Nếu không, schema cũ và dual-write có thể tồn tại vô thời hạn.
+Set an expiration date and owner for the compatibility window. Otherwise, old schemas and dual-writes can linger indefinitely.
 
-## 6. Điều chỉnh thứ tự theo từng chiến lược triển khai
+## 6. Tailoring Order to Each Deployment Strategy
 
 ### 6.1. Rolling Update
 
-Rolling Update thay Pod dần, nên v1 và v2 thường cùng truy cập một database trong thời gian rollout.
+Rolling Update swaps Pods incrementally, so v1 and v2 commonly access one database simultaneously during rollout.
 
-Thứ tự phù hợp:
+Appropriate sequence:
 
-1. Chạy migration expand.
-2. Xác nhận schema đã sẵn sàng.
-3. Deploy v2 có khả năng tương thích với schema cũ/mới.
-4. Giữ read/write behavior mới ở chế độ an toàn nếu cần.
-5. Chuyển Pod dần, kiểm tra readiness và business metric.
-6. Backfill/validate theo kế hoạch.
-7. Bật read path/write path mới.
-8. Đợi mọi Pod v1, worker cũ và job cũ được drain.
-9. Hết rollback window rồi mới contract.
+1. Run Expand migration.
+2. Confirm schema readiness.
+3. Deploy v2 compatible with old/new schemas.
+4. Keep new read/write behavior in safe mode if needed.
+5. Roll Pods gradually, checking readiness and business metrics.
+6. Backfill/validate per plan.
+7. Enable new read/write paths.
+8. Wait for all v1 Pods, old workers, and old jobs to drain.
+9. Contract only after the rollback window closes.
 
-Điểm quan trọng: trong Rolling Update, không thể giả định tất cả request lập tức đi đến v2 sau khi apply Deployment. Có thể có Pod v1 và v2 cùng phục vụ. Schema phải tương thích với cả hai.
+Key point: in Rolling Update, never assume all requests hit v2 immediately after applying the Deployment. v1 and v2 Pods can serve concurrently. The schema must support both.
 
-Nếu migration phá vỡ v1, Rolling Update có thể gây lỗi ngay khi Pod đầu tiên nhận traffic. Không dùng maxSurge/maxUnavailable để giải quyết lỗi tương thích schema.
+If a migration breaks v1, Rolling Update can fail as soon as the first Pod changes. Do not tweak `maxSurge`/`maxUnavailable` to work around schema incompatibility.
 
 ### 6.2. Canary
 
-Canary chỉ chuyển một tỷ lệ request sang v2 nhưng v1 vẫn tiếp tục xử lý phần còn lại. Vì vậy:
+Canary routes a percentage of requests to v2 while v1 handles the remainder. Therefore:
 
-- Schema expand phải hoàn tất trước khi v2 Canary dùng trường mới.
-- v1 phải tiếp tục chạy trên schema đã mở rộng.
-- Backfill cần đủ dữ liệu cho cohort Canary.
-- Metric phải phân tách theo version/cohort và database operation.
-- Nếu rollback Canary về v1, schema mới nên được giữ lại.
-- Không contract khi vẫn còn bất kỳ traffic hoặc consumer nào dùng schema cũ.
+- Schema expansion must finish before v2 Canary accesses new fields.
+- v1 must continue running against the expanded schema.
+- Backfill must cover sufficient data for the Canary cohort.
+- Metrics must split by version/cohort and database operations.
+- If rolling back Canary to v1, keep the new schema intact.
+- Do not contract while any traffic or consumer still uses the old schema.
 
-Canary traffic nhỏ không đồng nghĩa data risk nhỏ. Một request có thể tạo dữ liệu mà tất cả region/service khác phải đọc. Cần kiểm tra khả năng tương thích của dữ liệu v2 ghi ra với toàn bộ consumer v1.
+Small Canary traffic does not mean small data risk. A single request can create data read by every other region/service. Verify compatibility of v2-written data across all v1 consumers.
 
 ### 6.3. Blue-Green
 
-Blue và Green thường cùng tồn tại, có thể cùng kết nối database dùng chung. Thứ tự:
+Blue and Green often coexist and may connect to a shared database. Sequence:
 
-1. Expand schema trong khi Blue vẫn phục vụ.
-2. Kiểm tra Blue vẫn hoạt động với schema mới.
-3. Deploy Green với code tương thích.
-4. Kiểm tra Green qua preview/internal route.
-5. Backfill và validate dữ liệu cần cho Green.
-6. Chuyển traffic sang Green.
-7. Giữ Blue trong rollback retention window.
-8. Chỉ contract sau khi Blue không còn là đường rollback và không có consumer cũ.
+1. Expand the schema while Blue serves traffic.
+2. Confirm Blue keeps working on the new schema.
+3. Deploy Green with compatible code.
+4. Test Green via preview/internal routes.
+5. Backfill and validate data needed by Green.
+6. Switch traffic to Green.
+7. Keep Blue throughout the rollback retention window.
+8. Contract only after Blue is retired from rollback and no old consumers remain.
 
-Nếu Green ghi format mà Blue không đọc được, chuyển route về Blue có thể thất bại dù Blue vẫn Ready. Không được bật write format mới trước khi rollback compatibility được xác nhận hoặc owner đã chấp nhận forward-fix-only.
+If Green writes formats Blue cannot read, flipping routes back to Blue can fail even when Blue Pods are Ready. Never enable incompatible write formats before confirming rollback compatibility or owner acceptance of forward-fix-only recovery.
 
 ### 6.4. Recreate
 
-Recreate dừng phiên bản cũ trước khi tạo phiên bản mới, nhưng điều đó không làm migration phá hủy trở nên an toàn. Nếu migration thất bại sau khi v1 đã dừng, dịch vụ có thể downtime mà vẫn không thể chạy v2.
+Recreate stops the old version before creating the new one, yet that does not make breaking migrations safe. If a migration fails after v1 stops, the service suffers downtime while still unable to start v2.
 
-Trình tự:
+Sequence:
 
-- Backup/restore checkpoint và kiểm tra migration.
-- Expand schema trước khi dừng v1 nếu có thể.
-- Xác minh code v2 chạy trên schema mới.
-- Nếu cần downtime cho migration, thông báo maintenance và có thời hạn.
-- Chỉ chạy contract/drop khi đã có quyết định không cần rollback về v1.
+- Backup/restore checkpoint and test the migration.
+- Expand schema before stopping v1 when possible.
+- Verify v2 code runs against the new schema.
+- If downtime is needed for migration, announce bounded maintenance.
+- Run contract/drop only after deciding v1 rollback is no longer needed.
 
-Recreate làm giảm thời gian hai app version cùng phục vụ nhưng không loại bỏ nhu cầu tương thích dữ liệu và rollback.
+Recreate shortens the overlap of two serving app versions, yet does not remove the need for data compatibility and rollback readiness.
 
-## 7. Ví dụ Expand–Migrate–Contract với PostgreSQL
+## 7. Expand–Migrate–Contract Example with PostgreSQL
 
-Giả sử bảng \`orders\` đang lưu tổng tiền trong cột \`total_amount\` (đơn vị đồng). Phiên bản mới cần tách thành \`amount_minor\` và \`currency\`.
+Suppose `orders` stores totals in `total_amount` (in VND). The new version splits this into `amount_minor` and `currency`.
 
-### 7.1. Expand schema
+### 7.1. Expand Schema
 
 ~~~sql
 ALTER TABLE orders
@@ -275,33 +275,33 @@ ALTER TABLE orders
   ADD COLUMN currency CHAR(3);
 ~~~
 
-Giữ \`total_amount\` để ứng dụng v1 vẫn đọc/ghi. Cột mới ban đầu cho phép NULL để không buộc code cũ phải cung cấp giá trị ngay.
+Keep `total_amount` so v1 keeps reading/writing. New columns initially allow NULL so old code is not forced to populate them immediately.
 
-Với bảng lớn, đánh giá lock và thời gian thực thi DDL theo phiên bản PostgreSQL cụ thể. Thêm cột có thể cần lock metadata; không chạy migration nặng mà chưa kiểm tra lock timeout, transaction duration và tác động đến replication.
+For large tables, evaluate DDL locks and runtime on your exact PostgreSQL version. Adding columns can require metadata locks; never run heavy migrations without checking lock timeouts, transaction duration, and replication impact.
 
-### 7.2. Thêm index theo phương thức phù hợp
+### 7.2. Add Indexes Appropriately
 
-Ví dụ PostgreSQL hỗ trợ tạo index concurrent:
+PostgreSQL supports concurrent index creation:
 
 ~~~sql
 CREATE INDEX CONCURRENTLY idx_orders_currency
   ON orders (currency);
 ~~~
 
-\`CREATE INDEX CONCURRENTLY\` có các ràng buộc riêng và không chạy bên trong transaction block thông thường. Migration tool cần hỗ trợ cách thực thi phù hợp. Index concurrent vẫn tiêu tốn I/O và có thể để lại index invalid nếu thất bại; cần kiểm tra trạng thái trước khi retry.
+`CREATE INDEX CONCURRENTLY` has specific constraints and cannot run inside a standard transaction block. Migration tools must support proper execution. Concurrent indexing still consumes I/O and can leave an invalid index if interrupted; inspect status before retrying.
 
-Không thêm index chỉ vì cột mới vừa xuất hiện. Kiểm tra query plan và nhu cầu thực tế.
+Do not add indexes just because a new column appeared. Check query plans and actual needs.
 
-### 7.3. Deploy code tương thích
+### 7.3. Deploy Compatible Code
 
-Ứng dụng v2 có thể đọc:
+Application v2 can read:
 
-- \`amount_minor\` và \`currency\` khi hai trường đã được điền hợp lệ.
-- Fallback sang \`total_amount\` trong giai đoạn chuyển tiếp.
+- `amount_minor` and `currency` when both are validly populated.
+- Fallback to `total_amount` during transition.
 
-Khi ghi, cần chọn một nguồn dữ liệu chuẩn. Nếu tạm dual-write cả cột cũ và mới, nên thực hiện trong cùng transaction database và có metric phát hiện mismatch.
+On writes, select one canonical source of truth. If temporarily dual-writing both old and new columns, do so inside the same database transaction and emit mismatch metrics.
 
-Ví dụ logic minh họa:
+Illustrative logic:
 
 ~~~text
 read:
@@ -316,11 +316,11 @@ write:
   maintain legacy field only while old readers exist
 ~~~
 
-Không suy đoán currency từ giá trị số nếu dữ liệu cũ không lưu đủ thông tin. Cần xác định mapping theo nguồn dữ liệu hoặc business rule đã được owner xác nhận.
+Never guess currency from numeric values if old data lacks complete info. Define mappings from authoritative data sources or owner-approved business rules.
 
-### 7.4. Backfill theo batch
+### 7.4. Batched Backfill
 
-Ví dụ pseudo-SQL cho batch theo khóa:
+Conceptual SQL for key-range batching:
 
 ~~~sql
 UPDATE orders
@@ -331,76 +331,76 @@ WHERE id > :last_id
   AND amount_minor IS NULL;
 ~~~
 
-Đây là ví dụ chỉ phù hợp khi \`total_amount\` đã là đơn vị nhỏ nhất tương ứng và tất cả record trong phạm vi đều dùng VND. Nếu không, cần conversion rule theo currency, decimal scale và lịch sử dữ liệu.
+This example only applies when `total_amount` is already in minor units and all scoped records use VND. Otherwise, apply currency conversion rules, decimal scaling, and historical mappings.
 
-Backfill nên:
+Backfills should:
 
-- Chạy batch nhỏ, có checkpoint.
-- Có giới hạn tốc độ để tránh tăng latency production.
-- Có thể retry an toàn.
-- Không ghi đè dữ liệu mới đã được app cập nhật.
-- Ghi số record thành công/thất bại.
-- Đối soát count, null và tổng giá trị theo nhóm.
-- Theo dõi replication lag và lock.
+- Run in small, checkpointed batches.
+- Enforce rate limits to avoid raising production latency.
+- Be safe to retry.
+- Not overwrite newer data updated by the app.
+- Log success/failure counts.
+- Reconcile counts, nulls, and grouped value sums.
+- Monitor replication lag and locks.
 
-### 7.5. Validate trước khi đổi read path
+### 7.5. Validate Before Switching the Read Path
 
-Kiểm tra:
+Verify:
 
-- Số record cần migrate và số đã migrate.
-- Record còn NULL trong cột mới.
-- Currency hợp lệ và conversion đúng.
-- Tổng giá trị theo ngày/tenant/region.
-- Record được cập nhật đồng thời trong lúc backfill.
-- Query đọc mới có hiệu năng chấp nhận được.
-- Replica đã nhận dữ liệu mới.
-- Không có consumer/report nào bị ảnh hưởng.
+- Records needing migration vs already migrated.
+- Remaining NULLs in new columns.
+- Valid currencies and accurate conversions.
+- Value totals by day/tenant/region.
+- Records modified concurrently during backfill.
+- Acceptable performance of new read queries.
+- Replicas received the new data.
+- No consumers/reports impacted.
 
-Không chỉ dựa vào tỷ lệ backfill 100%; cần kiểm tra tính đúng đắn theo business invariant.
+Do not rely solely on 100% backfill percentage; verify correctness against business invariants.
 
-### 7.6. Chuyển read/write path
+### 7.6. Switch Read/Write Paths
 
-Sau khi validate đạt:
+Once validation passes:
 
-1. Bật read path mới cho Canary hoặc cohort nhỏ.
-2. So sánh kết quả với read path cũ trong thời gian giới hạn nếu an toàn.
-3. Mở rộng traffic.
-4. Chuyển toàn bộ writer sang format mới theo kế hoạch.
-5. Tiếp tục theo dõi mismatch và fallback rate.
-6. Chỉ dừng dual-write khi mọi consumer cũ đã ngừng đọc cột cũ.
+1. Enable the new read path for Canary or a small cohort.
+2. Compare outputs against the old read path briefly if safe.
+3. Expand traffic.
+4. Transition all writers to the new format per plan.
+5. Continue monitoring mismatches and fallback rates.
+6. Stop dual-writes only when all old consumers stop reading the old column.
 
 ### 7.7. Contract
 
-Sau khi hết rollback window và không còn code/consumer phụ thuộc \`total_amount\`, có thể lập migration riêng để drop cột cũ. Đây là một release khác, cần review và phê duyệt.
+After the rollback window closes and no code/consumers depend on `total_amount`, schedule a separate migration to drop the old column. This is a distinct release requiring review and approval.
 
 ~~~sql
 ALTER TABLE orders
   DROP COLUMN total_amount;
 ~~~
 
-Không chạy câu lệnh này trong cùng release với lần đầu bật read path mới. Nếu phát hiện lỗi sau khi drop, việc quay về app v1 có thể không còn khả thi nếu không có restore hoặc forward migration.
+Do not run this in the same release that first enables the new read path. If issues surface after dropping, reverting to v1 may be impossible without restores or forward migrations.
 
-## 8. Quản lý migration job và thứ tự thực thi
+## 8. Managing Migration Jobs and Execution Order
 
-### 8.1. Migration là một bước release có owner
+### 8.1. Migrations Are Release Steps with Owners
 
-Mỗi migration cần có:
+Each migration needs:
 
-- Migration ID/version duy nhất.
-- Owner và mục đích.
-- Database/cluster/region đích.
-- Precondition và postcondition.
-- Lock strategy và timeout.
-- Ước lượng thời gian/tài nguyên.
-- Kế hoạch retry và xử lý migration dở dang.
-- Backup/restore hoặc forward recovery plan.
-- Bằng chứng kiểm tra sau khi chạy.
+- Unique migration ID/version.
+- Owner and purpose.
+- Target database/cluster/region.
+- Preconditions and postconditions.
+- Lock strategy and timeouts.
+- Time/resource estimates.
+- Retry plan and partial-migration recovery.
+- Backup/restore or forward recovery plan.
+- Post-run verification evidence.
 
-Không để mọi replica ứng dụng tự chạy migration khi khởi động nếu chưa có cơ chế serialize/lock đáng tin cậy. Nhiều Pod cùng khởi chạy có thể cùng tranh lock hoặc thực thi migration đồng thời.
+Never let every app replica run migrations at startup without reliable serialization/locking. Multiple Pods starting together can contend for locks or execute migrations simultaneously.
 
-### 8.2. Migration job riêng
+### 8.2. Dedicated Migration Jobs
 
-Với Kubernetes, có thể chạy migration bằng Job hoặc pipeline task trước khi rollout ứng dụng cần schema mới:
+On Kubernetes, run migrations via a Job or pipeline task before rolling out apps requiring the new schema:
 
 ~~~yaml
 apiVersion: batch/v1
@@ -430,9 +430,9 @@ spec:
                   key: url
 ~~~
 
-Ví dụ minh họa. Secret, image, command và deadline cần thay theo môi trường thực tế. Không đưa credential thật vào manifest. Migration tool phải có migration ledger/locking và xử lý được khi Job bị restart sau khi DDL đã commit một phần.
+Illustrative example. Replace secrets, images, commands, and deadlines per your real environment. Never put real credentials in manifests. The migration tool must have a ledger/locking and handle Job restarts after partial DDL commits.
 
-### 8.3. Kiểm tra Job trước khi chuyển traffic
+### 8.3. Checking the Job Before Shifting Traffic
 
 ~~~bash
 kubectl -n production get job checkout-schema-expand
@@ -443,9 +443,9 @@ kubectl -n production logs job/checkout-schema-expand
 kubectl -n production get pods -l job-name=checkout-schema-expand
 ~~~
 
-Nếu Job timeout hoặc Failed, không tiếp tục rollout ứng dụng phụ thuộc schema mới. Kiểm tra migration ledger, database state và log để biết migration chưa chạy, chạy một phần hay đã hoàn tất nhưng client không nhận được kết quả.
+If the Job times out or fails, do not proceed with rolling out the app depending on the new schema. Inspect the migration ledger, database state, and logs to see whether the migration never ran, ran partially, or finished while the client missed the response.
 
-Sau khi migration expand được xác nhận hoàn tất, mới triển khai artifact tương thích:
+Only after the Expand migration is confirmed complete should you deploy the compatible artifact:
 
 ~~~bash
 kubectl -n production apply -f checkout-v2-compatible.yaml
@@ -453,313 +453,313 @@ kubectl -n production rollout status deployment/checkout --timeout=300s
 kubectl -n production get pods -l app=checkout -L version
 ~~~
 
-Với Rolling Update, Deployment sẽ thay Pod theo chiến lược đã cấu hình khi Pod mới đạt điều kiện. Với Canary hoặc Blue-Green, lệnh apply chỉ tạo/cập nhật candidate; traffic shift vẫn phải được điều khiển bởi Gateway, service mesh hoặc Service selector theo runbook riêng. Chỉ chuyển traffic sau khi candidate Ready và các gate schema/data đạt.
+With Rolling Update, Deployment replaces Pods per its configured strategy once new Pods pass conditions. With Canary or Blue-Green, applying only creates/updates the candidate; traffic shifting still relies on Gateway, service mesh, or Service selectors per separate runbooks. Shift traffic only after the candidate is Ready and schema/data gates pass.
 
-Không xóa Job/Pod lỗi trước khi lưu bằng chứng cần thiết. Retry chỉ sau khi xác nhận migration idempotent hoặc có recovery procedure.
+Do not delete failed Jobs/Pods before preserving necessary evidence. Retry only after confirming idempotency or following recovery procedures.
 
-### 8.4. Tránh chạy migration phá hủy trong startup hook
+### 8.4. Avoid Destructive Migrations in Startup Hooks
 
-Nếu mỗi Pod v2 tự chạy \`DROP COLUMN\` khi khởi động, Rolling Update có thể tạo nhiều lần chạy migration đồng thời và làm Pod khác đang chạy v1 lỗi. DDL phá hủy cần là bước release độc lập, có gate xác nhận không còn consumer cũ.
+If every v2 Pod runs `DROP COLUMN` at startup, Rolling Update can trigger concurrent runs and immediately break remaining v1 Pods. Destructive DDL must be an independent release step gated on zero remaining old consumers.
 
-## 9. Backfill và dual-write trong lúc traffic vẫn chạy
+## 9. Backfill and Dual-Write While Traffic Runs
 
-### 9.1. Backfill có thể tranh chấp với request mới
+### 9.1. Backfills Can Contend with New Requests
 
-Trong khi batch migration cập nhật record cũ, người dùng vẫn có thể thay đổi record đó. Ví dụ backfill đọc \`total_amount=100\`, sau đó request mới cập nhật giá thành 120, rồi backfill ghi đè \`amount_minor=100\`. Kết quả là hai cột lệch nhau.
+While batch migration updates old records, users continue modifying them. For instance, backfill reads `total_amount=100`, a new request updates price to `120`, and then backfill overwrites `amount_minor=100`. The two columns diverge.
 
-Các biện pháp:
+Safeguards:
 
-- Dùng điều kiện cập nhật chỉ khi trường đích còn NULL.
-- Dùng version/updated_at để phát hiện record thay đổi.
-- Chia batch theo primary key hoặc watermark.
-- Tạm khóa ghi cho phạm vi nhỏ nếu nghiệp vụ cho phép.
-- Dùng change data capture/outbox để áp dụng thay đổi phát sinh trong lúc backfill.
-- Chạy reconciliation sau backfill.
+- Conditional updates only when the target field is still NULL.
+- Use versions/`updated_at` to detect modified records.
+- Batch by primary key or watermark.
+- Briefly freeze writes on narrow scopes if business rules allow.
+- Use CDC/outbox to apply changes arriving during backfill.
+- Run reconciliation post-backfill.
 
-### 9.2. Dual-write cần một nguồn sự thật
+### 9.2. Dual-Write Requires a Single Source of Truth
 
-Dual-write thường được dùng trong giai đoạn chuyển tiếp nhưng dễ tạo inconsistency nếu không có transaction hoặc recovery.
+Dual-write is common during transitions, yet easily causes inconsistency without transactions or recovery.
 
-Một số nguyên tắc:
+Principles:
 
-- Nếu hai field cùng một database transaction, ghi trong cùng transaction.
-- Nếu ghi qua hai hệ thống, dùng outbox/CDC hoặc workflow có retry và reconciliation.
-- Định nghĩa field nào là canonical trong từng giai đoạn.
-- Ghi metric khi hai biểu diễn khác nhau.
-- Không để hai phiên bản cùng ghi hai nguồn dữ liệu độc lập mà không có conflict rule.
-- Xác định khi nào dừng dual-write và ai phê duyệt.
+- If both fields share one database transaction, write in the same transaction.
+- If writing across two systems, use outbox/CDC or workflows with retries and reconciliation.
+- Define which field is canonical in each phase.
+- Emit metrics whenever representations diverge.
+- Never allow two versions to write two independent stores without conflict rules.
+- Define when dual-write ends and who approves.
 
-### 9.3. Read shadow để so sánh
+### 9.3. Shadow Reads for Comparison
 
-Có thể đọc cả cũ và mới trong chế độ chỉ so sánh, nhưng chỉ trả kết quả từ nguồn chính. Cần bảo đảm:
+You can read both old and new in compare-only mode while returning responses exclusively from the primary source. Ensure:
 
-- Hai truy vấn không gây tải quá mức.
-- Cùng một snapshot hoặc biết rõ data drift.
-- Không để kết quả Shadow tạo side effect.
-- Diff theo business semantics, không chỉ byte-for-byte.
-- Có ngưỡng mismatch và quy trình dừng.
+- Both queries do not cause excessive load.
+- Same snapshot or known data drift boundaries.
+- Shadow outputs trigger no side effects.
+- Diffs compare business semantics, not just byte-for-byte equality.
+- Mismatch thresholds and stop procedures exist.
 
-Read shadow là công cụ xác minh, không thay thế data validation.
+Shadow reading is a verification tool, not a substitute for data validation.
 
-## 10. Đồng bộ schema và dữ liệu trong nhiều region
+## 10. Syncing Schemas and Data Across Multiple Regions
 
-Với database mỗi region hoặc replicated database, migration order phải gắn với replication topology.
+With per-region or replicated databases, migration order must match replication topology.
 
-### 10.1. Schema propagation
+### 10.1. Schema Propagation
 
-Trước khi chuyển traffic đến region B:
+Before shifting traffic to Region B:
 
-- Schema expand đã được áp dụng tại database mà B truy cập.
-- Replication/DDL propagation đã hoàn tất theo cơ chế nền tảng.
-- Read replica B đã nhận cột/index và dữ liệu cần thiết.
-- App B không chạy code yêu cầu schema chưa có.
-- Migration version được ghi nhận theo cluster/database.
+- Expand schema is applied to the database B accesses.
+- Replication/DDL propagation completed per platform mechanisms.
+- B's read replicas received needed columns/indexes and data.
+- App B does not run code requiring missing schemas.
+- Migration version recorded per cluster/database.
 
-Không giả định apply migration tại Region A sẽ tự động thay đổi schema ở mọi region. Điều này phụ thuộc database topology và cách nền tảng replicate DDL.
+Never assume applying a migration in Region A automatically updates schemas everywhere. This depends on database topology and how the platform replicates DDL.
 
-### 10.2. Data replication lag
+### 10.2. Data Replication Lag
 
-Backfill ở primary có thể tạo replication lag. Nếu Canary đọc từ replica, có thể thấy dữ liệu chưa migrate dù primary đã hoàn tất. Cần:
+Backfills on the primary can induce replication lag. If Canary reads from a replica, it may see unmigrated data even though the primary finished. You should:
 
-- Theo dõi replication lag/watermark.
-- Xác định read path có thể dùng primary tạm thời không.
-- Không chuyển traffic sang region chưa đạt data watermark.
-- Đặt timeout cho việc chờ replica bắt kịp.
-- Có fallback/hold khi lag vượt ngưỡng.
+- Monitor replication lag/watermarks.
+- Determine whether the read path can temporarily route to the primary.
+- Never shift traffic to regions behind the data watermark.
+- Set timeouts for waiting on replica catch-up.
+- Hold/fall back when lag exceeds thresholds.
 
-### 10.3. Migration ownership
+### 10.3. Migration Ownership
 
-Với shared database, thường cần một migration owner hoặc pipeline duy nhất để tránh nhiều region cùng chạy DDL. Với database độc lập từng region, mỗi migration cần trạng thái riêng theo region và một trình tự rollout rõ.
+With shared databases, use a single migration owner or pipeline to avoid multiple regions running DDL concurrently. With independent regional databases, track per-region migration status and follow a clear rollout sequence.
 
-Ghi nhận migration version ở tất cả database đích. Không dựa vào trạng thái của một cluster để kết luận toàn hệ thống đã sẵn sàng.
+Record migration versions on all target databases. Never rely on one cluster's state to declare the whole system ready.
 
-## 11. Rollback ứng dụng sau khi schema đã mở rộng
+## 11. Application Rollback After Schema Expansion
 
-Một lợi ích chính của Expand–Migrate–Contract là có thể rollback application mà không cần rollback schema ngay.
+A key benefit of Expand–Migrate–Contract is rolling back applications without immediately rolling back schemas.
 
-Ví dụ:
+Example:
 
-- Schema S2 đã thêm cột mới.
-- App v2 đang đọc/ghi S2.
-- Canary phát hiện lỗi.
-- Traffic quay về app v1.
-- Schema S2 vẫn tồn tại và app v1 tiếp tục dùng các cột cũ.
+- Schema S2 added new columns.
+- App v2 reads/writes S2.
+- Canary detects errors.
+- Traffic shifts back to app v1.
+- Schema S2 remains in place and app v1 keeps using old columns.
 
-Đây thường là đường rollback ít rủi ro hơn so với cố gắng đảo ngược DDL ngay lập tức.
+This is usually far lower risk than attempting immediate reverse DDL.
 
-### 11.1. Điều kiện rollback app
+### 11.1. Conditions for App Rollback
 
-Trước khi chuyển về v1, xác minh:
+Before reverting to v1, verify:
 
-- v1 đọc được schema hiện tại.
-- v2 không ghi dữ liệu mà v1 không hiểu.
-- Event/message mới có consumer v1 tương thích.
-- Cache/session/token không dùng format phá vỡ v1.
-- Không có migration phá hủy đã chạy.
-- Traffic route và connection draining có thể thực hiện.
+- v1 can read the current schema.
+- v2 has not written data v1 cannot understand.
+- New events/messages have compatible v1 consumers.
+- Caches/sessions/tokens do not use formats breaking v1.
+- No breaking/destructive migrations have run.
+- Traffic routing and connection draining can execute cleanly.
 
-### 11.2. Khi rollback app không đủ
+### 11.2. When App Rollback Is Not Enough
 
-Nếu v2 đã ghi dữ liệu sai hoặc phát side effect:
+If v2 wrote bad data or triggered side effects:
 
-- Tắt feature/producer gây lỗi để ngăn phát sinh thêm.
-- Giữ schema mở rộng.
-- Rollback app nếu code cũ tương thích.
-- Đối soát record/event/transaction bị ảnh hưởng.
-- Chạy data repair hoặc compensation đã được review.
-- Không tự động chạy down migration.
+- Disable the failing feature/producer to stop further damage.
+- Keep the expanded schema.
+- Roll back the app if old code is compatible.
+- Reconcile affected records/events/transactions.
+- Run reviewed data repairs or compensations.
+- Do not automatically run down migrations.
 
-### 11.3. Vì sao không nên rollback migration theo phản xạ?
+### 11.3. Why Avoid Reflexive Migration Rollbacks?
 
-Down migration có thể:
+Down migrations can:
 
-- Drop dữ liệu mới chưa được sao lưu.
-- Không thể khôi phục thông tin đã gộp hoặc chuyển đổi mất mát.
-- Phá code đang chạy ở region khác.
-- Làm consumer không đọc được event hoặc record đã phát sinh.
-- Giữ lock lâu và làm sự cố nghiêm trọng hơn.
+- Drop newly written, unbacked-up data.
+- Fail to restore information lost in merges or lossy transforms.
+- Break code running in other regions.
+- Leave consumers unable to read emitted events or records.
+- Hold long locks and worsen the incident.
 
-Ưu tiên giữ schema mở rộng, rollback app hoặc forward fix. Chỉ chạy reverse migration nếu nó được thiết kế, kiểm thử và phù hợp với trạng thái dữ liệu hiện tại.
+Prefer retaining the expanded schema, rolling back the app, or forward-fixing. Run reverse migrations only if designed, tested, and compatible with current data state.
 
-## 12. Điều kiện trước khi chuyển traffic và trước khi contract
+## 12. Gates Before Traffic Shifting and Before Contract
 
-### 12.1. Gate trước traffic shift
+### 12.1. Pre-Traffic-Shift Gates
 
-| Gate | Bằng chứng PASS | Nếu chưa đạt |
+| Gate | PASS evidence | If unmet |
 | --- | --- | --- |
-| Schema expand | Migration version đúng ở database đích | Không deploy code phụ thuộc |
-| Lock/DDL | Không còn migration đang chạy hoặc lock bất thường | HOLD và điều tra |
-| App compatibility | v1 và v2 chạy được trên schema hiện tại | Không mở traffic |
-| Backfill | Đạt tỷ lệ và invariant yêu cầu | Giữ read path cũ |
-| Replication | Replica/region đạt watermark | Không route tới region đó |
-| Consumer | Worker/report/ETL hiểu format mới | Chưa phát dữ liệu mới |
-| Feature flag | Nhánh mới đang ở trạng thái kiểm soát | Không enable |
-| Observability | Metric DB/app/data theo version sẵn sàng | Khôi phục telemetry |
-| Rollback | v1 đọc được state hoặc có forward recovery được duyệt | Không tăng traffic |
-| Approval | Owner release và data owner chấp thuận | Giữ trạng thái hiện tại |
+| Schema expand | Correct migration version on target databases | Do not deploy dependent code |
+| Lock/DDL | No running migrations or abnormal locks | HOLD and investigate |
+| App compatibility | v1 and v2 run on current schema | Do not open traffic |
+| Backfill | Meets required coverage and invariants | Keep old read path |
+| Replication | Replicas/regions at watermark | Do not route to lagging regions |
+| Consumers | Workers/reports/ETLs understand new format | Do not emit new data yet |
+| Feature flags | New branch under controlled state | Do not enable |
+| Observability | Per-version DB/app/data metrics ready | Restore telemetry |
+| Rollback | v1 reads state or approved forward recovery exists | Do not increase traffic |
+| Approval | Release and data owners approve | Hold current state |
 
-### 12.2. Gate trước contract
+### 12.2. Pre-Contract Gates
 
-- Không còn request tới phiên bản cũ.
-- Không còn Pod, worker, cron, report hoặc ETL dùng schema cũ.
-- Queue backlog/replay window không còn dữ liệu cần decoder/cột cũ.
-- Backfill và reconciliation hoàn tất.
-- Không còn fallback hoặc dual-write phụ thuộc trường cũ.
-- Rollback window đã kết thúc.
-- Backup/restore và retention được xác nhận.
-- Migration contract có owner và approval riêng.
+- No requests hit old versions.
+- No Pods, workers, crons, reports, or ETLs use the old schema.
+- Queue backlogs/replay windows hold no items requiring old decoders/columns.
+- Backfill and reconciliation complete.
+- No fallbacks or dual-writes depend on old fields.
+- Rollback window closed.
+- Backup/restore and retention confirmed.
+- Contract migration has a dedicated owner and approval.
 
-Contract không phải việc cleanup tự động chạy ngay sau khi traffic đạt 100%. Đây là một thay đổi riêng có thể ảnh hưởng nhiều consumer.
+Contract is not an automatic cleanup right at 100% traffic. It is a separate change impacting multiple consumers.
 
-## 13. Runbook phối hợp migration và traffic shift
+## 13. Runbook for Coordinating Migrations and Traffic Shifting
 
-### Trước release
+### Before Release
 
-1. Inventory tất cả app, worker, report, ETL và region dùng schema.
-2. Phân loại migration: expand, backfill, constraint, read/write switch hay contract.
-3. Tạo compatibility matrix cho version cũ/mới.
-4. Xác định migration owner, lock, timeout, retry và recovery.
-5. Chạy thử DDL trên dữ liệu/kích thước tương đương.
-6. Xác định backup, RPO/RTO và data validation.
-7. Chuẩn bị dashboard cho migration progress, DB load, lag và app version.
+1. Inventory all apps, workers, reports, ETLs, and regions using the schema.
+2. Classify migrations: expand, backfill, constraint, read/write switch, or contract.
+3. Create a compatibility matrix for old/new versions.
+4. Define migration owner, locks, timeouts, retries, and recovery.
+5. Test DDL on equivalent data/size.
+6. Define backups, RPO/RTO, and data validation.
+7. Prepare dashboards for migration progress, DB load, lag, and app versions.
 
-### Trong release
+### During Release
 
-1. Chạy migration expand bằng pipeline/Job có kiểm soát.
-2. Xác minh migration ledger và schema ở tất cả database đích.
-3. Deploy compatible code, giữ hành vi mới OFF.
-4. Chạy backfill theo batch và theo dõi tải.
-5. Đối soát dữ liệu, replica và consumer.
-6. Chuyển traffic Canary/Rolling/Blue-Green theo từng bước.
-7. Theo dõi SLI, DB error, mismatch, queue và business metric.
-8. Chỉ mở rộng khi gate đạt.
+1. Run Expand migration via controlled pipeline/Job.
+2. Verify migration ledger and schema across all target DBs.
+3. Deploy compatible code with new behavior OFF.
+4. Run batched backfill and monitor load.
+5. Reconcile data, replicas, and consumers.
+6. Shift traffic incrementally via Canary/Rolling/Blue-Green.
+7. Monitor SLIs, DB errors, mismatches, queues, and business metrics.
+8. Expand only as gates pass.
 
-### Khi phát hiện lỗi
+### When Errors Appear
 
-- Dừng traffic shift và không chạy contract.
-- Tắt feature flag hoặc producer mới nếu có thể.
-- Giữ schema mở rộng để bảo vệ code cũ.
-- Xác định migration đã chạy đến bước nào.
-- Kiểm tra lock, transaction, migration ledger và dữ liệu đã ghi.
-- Rollback application nếu tương thích.
-- Dùng forward fix hoặc data repair khi state đã thay đổi.
-- Chỉ rollback schema nếu có kế hoạch được kiểm chứng.
+- Halt traffic shifting and never run Contract.
+- Disable feature flags or new producers if possible.
+- Keep the expanded schema to protect old code.
+- Determine how far the migration progressed.
+- Check locks, transactions, migration ledger, and written data.
+- Roll back application if compatible.
+- Use forward fixes or data repairs if state changed.
+- Roll back schema only with a verified plan.
 
-### Sau release
+### After Release
 
-- Xác nhận mọi traffic/worker dùng phiên bản mục tiêu.
-- Theo dõi fallback, dual-write mismatch và legacy query.
-- Giữ schema cũ trong rollback window.
-- Lưu migration record, data validation, image digest và decision.
-- Chỉ contract sau khi mọi consumer cũ đã hết và owner phê duyệt.
+- Confirm all traffic/workers use the target version.
+- Monitor fallbacks, dual-write mismatches, and legacy queries.
+- Retain old schema throughout the rollback window.
+- Archive migration records, data validations, image digests, and decisions.
+- Contract only after all old consumers retire and owners approve.
 
-## 14. Sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Chuyển traffic trước khi expand schema | App mới query cột/bảng chưa tồn tại | Expand và verify trước traffic shift |
-| Drop cột ngay sau khi v2 lên 100% | Rollback v1 và worker cũ bị phá vỡ | Giữ compatibility window và contract riêng |
-| Chạy migration phá hủy cùng lúc deploy | Khó phân biệt lỗi DDL và lỗi app, rollback phức tạp | Tách migration expand/contract thành release step |
-| Chỉ kiểm tra schema ở primary | Region/replica đích chưa nhận schema hoặc dữ liệu | Kiểm tra từng database/region và watermark |
-| Backfill không có checkpoint | Job retry gây tải lớn hoặc ghi đè dữ liệu mới | Batch, checkpoint, idempotency và reconciliation |
-| Dual-write không có nguồn chuẩn | Hai cột/bảng lệch nhau | Transaction/outbox và mismatch metric |
-| Để app tự chạy DDL khi startup | Nhiều Pod tranh lock hoặc chạy migration đồng thời | Migration Job/pipeline có serialization |
-| Coi migration Job Complete là dữ liệu đúng | Schema đã đổi nhưng backfill/logic có thể sai | Validation theo business invariant |
-| Rollback cả schema theo phản xạ | Mất dữ liệu hoặc phá region khác | Giữ expand schema, rollback app trước |
-| Không giữ consumer cũ tương thích | Queue/replay hoặc report lỗi sau traffic shift | Inventory worker, ETL và retention |
-| Canary traffic nhỏ nên bỏ qua data risk | Một request có thể ghi dữ liệu dùng chung toàn hệ thống | Kiểm tra side effect và data compatibility |
-| Không có owner cho contract | Cột/flag cũ tồn tại vô thời hạn hoặc bị xóa sớm | Gán owner, deadline và approval |
+| Shifting traffic before expanding schema | New app queries nonexistent columns/tables | Expand and verify before traffic shift |
+| Dropping columns right when v2 hits 100% | Breaks v1 rollback and old workers | Keep compatibility window and separate Contract |
+| Running breaking migrations alongside deploy | Hard to separate DDL vs app errors; messy rollback | Split expand/contract into separate release steps |
+| Checking schema on primary only | Target regions/replicas lack schema or data | Verify every DB/region and watermark |
+| Backfilling without checkpoints | Job retries overload DB or overwrite newer data | Batch, checkpoint, idempotency, and reconciliation |
+| Dual-writing without canonical source | Two columns/tables drift | Transactions/outbox and mismatch metrics |
+| Letting app run DDL on startup | Multiple Pods contend for locks or double-migrate | Serialized migration Job/pipeline |
+| Treating Job Complete as valid data | Schema changed but backfill/logic may be wrong | Validate against business invariants |
+| Reflexively rolling back schema | Data loss or breaking other regions | Keep expanded schema, roll back app first |
+| Ignoring old consumer compatibility | Queues/replays or reports fail after traffic shift | Inventory workers, ETLs, and retention |
+| Ignoring data risk due to small Canary | One request writes shared global data | Check side effects and data compatibility |
+| No owner for Contract | Old columns/flags linger forever or drop early | Assign owner, deadline, and approvals |
 
-## 15. Bài thực hành: migration trước, traffic sau
+## 15. Lab: Migration First, Traffic Second
 
-### Mục tiêu
+### Objectives
 
-- Tạo schema mới trong khi app v1 vẫn phục vụ.
-- Deploy app v2 tương thích trước khi chuyển traffic.
-- Backfill và kiểm tra dữ liệu.
-- Thực hiện Canary hoặc Blue-Green trên schema expanded.
-- Mô phỏng rollback app nhưng giữ schema.
-- Chỉ contract khi đã qua rollback window trong lab.
+- Create new schema structures while app v1 still serves.
+- Deploy compatible app v2 before shifting traffic.
+- Backfill and verify data.
+- Run Canary or Blue-Green on the expanded schema.
+- Simulate app rollback while preserving the schema.
+- Contract only after the rollback window in the lab.
 
-### Điều kiện lab
+### Lab Prerequisites
 
-- Kubernetes cluster thử nghiệm hoặc namespace riêng.
+- Test Kubernetes cluster or dedicated namespace.
 - PostgreSQL sandbox.
-- Ứng dụng checkout v1/v2.
-- Migration tool có migration ledger.
-- Deployment v1 và v2, readiness probe và Service/Gateway.
-- Dashboard theo dõi DB connections, lock, replication lag, app version và business metric.
-- Không chạy migration phá hủy trên production.
+- Checkout v1/v2 applications.
+- Migration tool with a migration ledger.
+- Deployments v1 and v2, readiness probes, and Service/Gateway.
+- Dashboards tracking DB connections, locks, replication lag, app versions, and business metrics.
+- Never run destructive migrations on production.
 
-### Thực hành A — Expand trước khi deploy
+### Practice A — Expand Before Deploy
 
-1. Deploy checkout v1 và tạo dữ liệu mẫu.
-2. Ghi lại baseline query, latency và số record.
-3. Chạy migration expand thêm cột mới nhưng giữ cột cũ.
-4. Xác minh migration ledger, schema và app v1 vẫn hoạt động.
-5. Kiểm tra database lock và replication.
-6. Deploy checkout v2 với flag đọc format mới đang OFF.
-7. Xác nhận v2 vẫn phục vụ request bằng logic tương thích cũ.
+1. Deploy checkout v1 and generate sample data.
+2. Record baseline queries, latency, and record counts.
+3. Run Expand migration adding the new column while keeping the old column.
+4. Verify migration ledger, schema, and that app v1 still works.
+5. Inspect database locks and replication.
+6. Deploy checkout v2 with the new-format read flag OFF.
+7. Confirm v2 serves requests using legacy-compatible logic.
 
-### Thực hành B — Backfill và validate
+### Practice B — Backfill and Validate
 
-1. Chạy backfill theo batch nhỏ.
-2. Ghi checkpoint sau mỗi batch.
-3. Tạo cập nhật đồng thời trong lúc backfill.
-4. Xác minh điều kiện update không ghi đè giá trị mới.
-5. Đối soát null, count, duplicate và business invariant.
-6. Kiểm tra read replica đã nhận dữ liệu.
-7. Chỉ đánh dấu data gate PASS khi mọi kiểm tra đạt.
+1. Run backfill in small batches.
+2. Save checkpoints after each batch.
+3. Generate concurrent updates during backfill.
+4. Verify update conditions do not overwrite newer values.
+5. Reconcile nulls, counts, duplicates, and business invariants.
+6. Check read replicas received the data.
+7. Mark the data gate PASS only once all checks succeed.
 
-### Thực hành C — Traffic shift
+### Practice C — Traffic Shift
 
-1. Chuyển 5% traffic sang v2.
-2. Theo dõi error rate, latency, DB query và data mismatch theo version.
-3. Nếu đạt, tăng lên 20%, 50% rồi 100% theo gate.
-4. Mô phỏng lỗi ở v2 và dừng tăng traffic.
-5. Route về v1; xác nhận v1 chạy trên schema expanded.
-6. Kiểm tra dữ liệu v2 đã ghi vẫn đọc được bởi v1.
-7. Ghi lại thời gian rollback và các record cần đối soát.
+1. Shift 5% traffic to v2.
+2. Monitor error rates, latency, DB queries, and data mismatches by version.
+3. If passing, step up to 20%, 50%, then 100% per gates.
+4. Simulate an error in v2 and halt traffic expansion.
+5. Route back to v1; confirm v1 runs on the expanded schema.
+6. Verify data written by v2 remains readable by v1.
+7. Record rollback time and records needing reconciliation.
 
-### Thực hành D — Contract riêng
+### Practice D — Separate Contract
 
-1. Xác nhận không còn app/worker/report nào dùng cột cũ.
-2. Xác nhận queue/replay và rollback window đã hết theo lab policy.
-3. Lưu backup và migration record.
-4. Review migration drop column.
-5. Chạy contract trong lab.
-6. Xác minh app v2, query plan và business data.
-7. Ghi rõ sau contract, rollback về v1 cần phương án restore/forward recovery.
+1. Confirm no apps/workers/reports still use the old column.
+2. Confirm queue/replay and rollback windows ended per lab policy.
+3. Save backups and migration records.
+4. Review the drop-column migration.
+5. Run Contract in the lab.
+6. Verify app v2, query plans, and business data.
+7. Document that post-Contract rollback to v1 requires restore/forward recovery.
 
-### Nhật ký lab
+### Lab Log
 
-| Mốc | Schema | App traffic | Backfill | Gate | Quyết định |
+| Milestone | Schema | App traffic | Backfill | Gate | Decision |
 | --- | --- | --- | --- | --- | --- |
-| Baseline | S1 | v1 100% | Chưa chạy | Baseline pass | GO |
-| Expand | S2 (cũ + mới) | v1 100% | Chưa chạy | v1 tương thích | GO |
-| Compatible deploy | S2 | v1 + v2 flag OFF | Đang chạy | App compatibility | HOLD/GO |
-| Validate | S2 | v1 + v2 flag OFF | Đạt | Data/replica pass | GO |
-| Canary | S2 | v1 95%, v2 5% | Hoàn tất | SLI/business pass | Promote |
-| Full traffic | S2 | v2 100% | Đã đối soát | Rollback window | Observe |
-| Contract | S3 | v2 100% | Hoàn tất | Owner approval | Complete |
+| Baseline | S1 | v1 100% | Not run | Baseline pass | GO |
+| Expand | S2 (old + new) | v1 100% | Not run | v1 compatible | GO |
+| Compatible deploy | S2 | v1 + v2 flag OFF | Running | App compatibility | HOLD/GO |
+| Validate | S2 | v1 + v2 flag OFF | Passed | Data/replica pass | GO |
+| Canary | S2 | v1 95%, v2 5% | Complete | SLI/business pass | Promote |
+| Full traffic | S2 | v2 100% | Reconciled | Rollback window | Observe |
+| Contract | S3 | v2 100% | Complete | Owner approval | Complete |
 
-Các tỷ lệ và trạng thái trong bảng là ví dụ. Khi thực hành, ghi release ID, migration ID, image digest, timestamp và bằng chứng từng gate.
+Percentages and states in the table are examples. During practice, record release IDs, migration IDs, image digests, timestamps, and evidence for each gate.
 
-## 16. Tự kiểm tra kiến thức
+## 16. Knowledge Self-Check
 
-1. Vì sao migration expand thường phải chạy trước khi chuyển traffic sang code mới?
-2. Có thể deploy binary v2 trước khi backfill xong trong trường hợp nào?
-3. Trong Rolling Update, vì sao schema phải hỗ trợ cả v1 và v2?
-4. Vì sao Canary 5% vẫn có thể tạo data risk cho toàn hệ thống?
-5. Khi nào nên chuyển read path sang cột mới?
-6. Vì sao backfill cần checkpoint và idempotency?
-7. Dual-write có thể tạo inconsistency nào và cần kiểm soát ra sao?
-8. Vì sao không nên chạy drop column cùng release đầu tiên bật read path mới?
-9. Khi rollback app về v1, có nhất thiết phải rollback schema không?
-10. Những điều kiện nào cần đạt trước khi chạy contract migration?
+1. Why must Expand migrations generally run before shifting traffic to new code?
+2. Under what conditions can binary v2 deploy before backfill finishes?
+3. During Rolling Update, why must the schema support both v1 and v2?
+4. Why can a 5% Canary still create global data risk?
+5. When should the read path switch to the new column?
+6. Why do backfills need checkpoints and idempotency?
+7. What inconsistencies can dual-writes create and how should they be controlled?
+8. Why should `DROP COLUMN` not run in the first release enabling the new read path?
+9. When rolling back the app to v1, is rolling back the schema strictly necessary?
+10. What conditions must pass before running a Contract migration?
 
-**Gợi ý đối chiếu:** (1) code mới cần schema tồn tại trước khi request tới; (2) khi v2 hiểu cả dữ liệu cũ/mới, có fallback và chưa bật read path yêu cầu backfill hoàn tất; (3) hai phiên bản có thể cùng nhận traffic và worker cũ vẫn hoạt động; (4) record mới có thể được service/region khác đọc; (5) sau khi backfill, validation, replication và business invariant đạt; (6) để retry an toàn, không bỏ sót hoặc ghi đè cập nhật mới; (7) một write thành công còn write kia thất bại, cần transaction/outbox và reconciliation; (8) vì rollback v1 hoặc consumer cũ có thể còn cần cột; (9) không, thường giữ schema expanded nếu v1 tương thích; (10) không còn consumer cũ, hết rollback window, dữ liệu/queue đã đối soát, backup và owner approval.
+**Reference answers:** (1) new code needs the schema to exist before requests arrive; (2) when v2 understands both old/new data, has fallbacks, and has not enabled read paths requiring complete backfill; (3) both versions can receive traffic concurrently and old workers remain active; (4) new records may be read by other services/regions; (5) after backfill, validation, replication, and business invariants pass; (6) for safe retries without skipping or overwriting newer updates; (7) one write succeeds while the other fails, requiring transactions/outbox and reconciliation; (8) v1 rollback or old consumers may still need the column; (9) no, keep the expanded schema if v1 is compatible; (10) no old consumers remain, rollback window closed, data/queues reconciled, backups ready, and owner approval granted.
 
 ---
 
-**Nguyên tắc vận hành:** mở rộng schema trước khi chuyển traffic đến code mới; giữ phiên bản cũ hoạt động trong suốt compatibility window; backfill và xác minh dữ liệu trước khi chuyển read/write path; và chỉ contract khi không còn consumer cũ, không còn nhu cầu rollback về schema cũ và owner đã phê duyệt.
+**Operational principle:** expand the schema before shifting traffic to new code; keep old versions functional throughout the compatibility window; backfill and verify data before switching read/write paths; and contract only when no old consumers remain, no schema rollback need exists, and owners have approved.

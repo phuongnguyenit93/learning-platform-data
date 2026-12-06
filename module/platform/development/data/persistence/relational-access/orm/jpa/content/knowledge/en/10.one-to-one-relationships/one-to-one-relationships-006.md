@@ -1,18 +1,18 @@
-# Đánh giá việc tải quan hệ một-một theo chuẩn và provider trong JPA
+# Evaluating One-to-One Loading Behavior by Standard and Provider in JPA
 
-Trong **Jakarta Persistence API (JPA)**, quan hệ một-một (`@OneToOne`) biểu diễn việc một entity liên kết với tối đa một entity khác, và theo hướng ngược lại cũng chỉ liên kết với tối đa một entity. Các ví dụ phổ biến gồm tài khoản – hồ sơ, người dùng – cài đặt riêng, đơn hàng – hóa đơn, hoặc nhân viên – thẻ ra vào.
+In the **Jakarta Persistence API (JPA)**, a one-to-one relationship (`@OneToOne`) represents an entity associating with at most one other entity, and in the reverse direction also associating with at most one entity. Common examples include account–profile, user–preferences, order–invoice, or employee–access badge.
 
-Khi viết mapping, một câu hỏi rất thực tế là: **Khi tải entity chính, JPA có tải luôn entity liên kết không?** Câu trả lời phụ thuộc vào ba yếu tố:
+When writing mappings, a very practical question is: **When loading the main entity, does JPA immediately load the linked entity as well?** The answer depends on three factors:
 
-1. **Hợp đồng của chuẩn JPA**, đặc biệt `FetchType.EAGER` và `FetchType.LAZY`.
-2. **Cấu trúc ánh xạ quan hệ**, như phía sở hữu khóa ngoại, phía `mappedBy`, khóa ngoại nullable hay shared primary key.
-3. **Khả năng và cấu hình của persistence provider**, chẳng hạn Hibernate hoặc EclipseLink: proxy, bytecode enhancement, câu SQL được sinh, chiến lược batch và bộ đệm.
+1. **The JPA specification contract**, especially `FetchType.EAGER` and `FetchType.LAZY`.
+2. **The relationship mapping structure**, such as the foreign-key owning side, the `mappedBy` side, nullable foreign key, or shared primary key.
+3. **Persistence provider capabilities and configuration**, such as Hibernate or EclipseLink: proxies, bytecode enhancement, generated SQL, batching strategies, and caching.
 
-Bài này giải thích cách phân biệt những yếu tố trên, đọc đúng hành vi tải dữ liệu, đo số câu SQL và chủ động chọn `JOIN FETCH`, entity graph hoặc projection khi cần kiểm soát truy vấn. Không nên chỉ nhìn một annotation `fetch = LAZY` rồi kết luận rằng ứng dụng chắc chắn tiết kiệm được truy vấn.
+This article explains how to distinguish these factors, accurately interpret loading behavior, measure SQL query counts, and proactively choose `JOIN FETCH`, entity graphs, or projections when query control is needed. Do not look at a `fetch = LAZY` annotation alone and conclude the application is guaranteed to save queries.
 
-## 1. Mô hình minh họa: Account và AccountProfile
+## 1. Illustrative Model: Account and AccountProfile
 
-Giả sử mỗi tài khoản có **tối đa một** hồ sơ mở rộng. Một tài khoản có thể chưa tạo hồ sơ.
+Suppose each account has **at most one** extended profile. An account may not have created a profile yet.
 
 ```text
                        account
@@ -35,7 +35,7 @@ Giả sử mỗi tài khoản có **tối đa một** hồ sơ mở rộng. Mộ
                   +-----------------------+
 ```
 
-Một lược đồ SQL minh họa:
+An illustrative SQL schema:
 
 ```sql
 CREATE TABLE account (
@@ -53,9 +53,9 @@ CREATE TABLE account_profile (
 );
 ```
 
-Đây là DDL có tính minh họa; cách định nghĩa khóa tự sinh và một số kiểu SQL còn phụ thuộc database. Ràng buộc `UNIQUE` trên `account_id` bảo đảm **không có hai hồ sơ tham chiếu cùng một tài khoản**. `NOT NULL` ở bảng `account_profile` bảo đảm mỗi hồ sơ tham chiếu một tài khoản. Tuy nhiên, nó **không bảo đảm mỗi tài khoản đều phải có hồ sơ**; để bảo đảm điều đó phải có quy tắc nghiệp vụ và/hoặc thiết kế cơ sở dữ liệu phù hợp.
+This DDL is illustrative; auto-generated key syntax and specific SQL types depend on the database. The `UNIQUE` constraint on `account_id` ensures **no two profiles reference the same account**. `NOT NULL` on `account_profile` ensures every profile references an account. However, it **does not guarantee every account has a profile**; ensuring that requires appropriate business rules and/or database design.
 
-Trong Java, quan hệ có thể điều hướng từ cả hai bên:
+In Java, the relationship can be navigated from both sides:
 
 ```text
 Account
@@ -64,14 +64,14 @@ Account
                          account
 
 Account.profile  = inverse side
-Profile.account  = owning side, giữ FK account_id
+Profile.account  = owning side, holds account_id FK
 ```
 
-Việc xác định phía sở hữu quan trọng vì provider có thể biết hoặc chưa biết **ID của đối tượng liên kết** tại thời điểm tải một phía của quan hệ. Chính sự khác biệt đó thường ảnh hưởng khả năng lazy load một-một.
+Identifying the owning side matters because the provider may or may not already know the **ID of the linked object** at the time one side of the relationship is loaded. That exact difference frequently affects one-to-one lazy loading capability.
 
-## 2. Mapping hai chiều bằng `@OneToOne`
+## 2. Bidirectional Mapping Using `@OneToOne`
 
-### 2.1. Entity Account: phía nghịch đảo
+### 2.1. Account Entity: Inverse Side
 
 ```java
 package com.example.persistence;
@@ -107,7 +107,7 @@ public class Account {
 
     public Account(String username) {
         if (username == null || username.isBlank()) {
-            throw new IllegalArgumentException("Username không hợp lệ");
+            throw new IllegalArgumentException("Invalid username");
         }
         this.username = username;
     }
@@ -126,11 +126,11 @@ public class Account {
 
     public void attachProfile(AccountProfile newProfile) {
         if (newProfile == null) {
-            throw new IllegalArgumentException("Profile không được null");
+            throw new IllegalArgumentException("Profile cannot be null");
         }
         if (this.profile != null && this.profile != newProfile) {
             throw new IllegalStateException(
-                "Tài khoản đã có hồ sơ"
+                "Account already has a profile"
             );
         }
 
@@ -140,17 +140,17 @@ public class Account {
 }
 ```
 
-Từ phía `Account`:
+From the `Account` side:
 
-- `@OneToOne` khai báo liên kết một-một.
-- `mappedBy = "account"` trỏ tới **tên thuộc tính Java `account`** trong `AccountProfile`, không phải tên cột `account_id`.
-- `Account.profile` là phía **inverse/non-owning**.
-- `fetch = FetchType.LAZY` **yêu cầu theo hướng trì hoãn tải**; với JPA đây là gợi ý, không phải cam kết hiệu năng.
-- Không có `@JoinColumn` trên `Account.profile` vì FK do phía `AccountProfile.account` quản lý.
+- `@OneToOne` declares a one-to-one link.
+- `mappedBy = "account"` points to the **Java property name `account`** in `AccountProfile`, not the `account_id` column name.
+- `Account.profile` is the **inverse/non-owning** side.
+- `fetch = FetchType.LAZY` **requests deferred loading**; in JPA this is a hint, not a performance guarantee.
+- There is no `@JoinColumn` on `Account.profile` because the FK is managed by `AccountProfile.account`.
 
-Phương thức `attachProfile` là ví dụ đồng bộ hai phía khi tạo quan hệ. Trong ứng dụng thực tế cần thêm phương thức thay thế/gỡ liên kết nếu nghiệp vụ cho phép, với quy tắc rõ ràng về vòng đời hồ sơ cũ.
+The `attachProfile` method is an example of synchronizing both sides when creating the link. In a real application, add replacement/unlinking methods if the business allows them, with clear rules regarding the old profile's lifecycle.
 
-### 2.2. Entity AccountProfile: phía sở hữu
+### 2.2. AccountProfile Entity: Owning Side
 
 ```java
 package com.example.persistence;
@@ -192,7 +192,7 @@ public class AccountProfile {
 
     public AccountProfile(String displayName) {
         if (displayName == null || displayName.isBlank()) {
-            throw new IllegalArgumentException("Tên hiển thị rỗng");
+            throw new IllegalArgumentException("Display name is blank");
         }
         this.displayName = displayName;
     }
@@ -215,20 +215,20 @@ public class AccountProfile {
 }
 ```
 
-Từ phía `AccountProfile`:
+From the `AccountProfile` side:
 
-- `@JoinColumn(name = "account_id")` xác định cột FK trong bảng `account_profile`.
-- `@OneToOne` trên `account` là **owning side**, vì entity này quản lý FK.
-- `optional = false` tuyên bố mỗi hồ sơ phải có account.
-- `nullable = false` biểu đạt ràng buộc non-null của cột FK trong schema.
-- `unique = true` biểu đạt tính duy nhất của FK, giúp bảo đảm tính một-một.
-- `fetch = LAZY` chỉ ra mong muốn chưa tải ngay entity `Account` khi truy vấn `AccountProfile`.
+- `@JoinColumn(name = "account_id")` identifies the FK column in the `account_profile` table.
+- `@OneToOne` on `account` is the **owning side**, since this entity manages the FK.
+- `optional = false` declares that every profile must have an account.
+- `nullable = false` expresses the non-null constraint of the FK column in the schema.
+- `unique = true` expresses uniqueness of the FK, helping ensure one-to-one cardinality.
+- `fetch = LAZY` indicates the preference not to load the `Account` entity immediately when querying `AccountProfile`.
 
-Với field access như ví dụ, JPA quản lý các field. Code nghiệp vụ vẫn nên dùng phương thức có chủ đích để đồng bộ cả `Account.profile` và `AccountProfile.account`.
+With field access as in the example, JPA manages the fields directly. Business code should still use intentional methods to synchronize both `Account.profile` and `AccountProfile.account`.
 
-### 2.3. Đọc quan hệ ngược và thuận
+### 2.3. Reading the Reverse vs. Forward Relationship
 
-Hai thao tác trông đối xứng:
+Two operations that look symmetric:
 
 ```java
 Account account =
@@ -238,47 +238,47 @@ AccountProfile profile =
     entityManager.find(AccountProfile.class, 100L);
 ```
 
-Nhưng **khả năng lazy load của `account.getProfile()` có thể khác `profile.getAccount()`**, bởi FK chỉ được lưu ở một phía.
+Yet **the lazy loading behavior of `account.getProfile()` can differ from `profile.getAccount()`**, because the FK is stored on only one side.
 
-Ta sẽ phân tích lý do sau khi làm rõ hợp đồng JPA.
+We will analyze why after clarifying the JPA contract.
 
-## 3. Chuẩn JPA quy định gì về EAGER và LAZY?
+## 3. What Does the JPA Standard Specify for EAGER and LAZY?
 
-### 3.1. `@OneToOne` mặc định là EAGER
+### 3.1. `@OneToOne` Defaults to EAGER
 
-Trong JPA, thuộc tính `fetch` của `@OneToOne` có mặc định là:
+In JPA, the `fetch` attribute of `@OneToOne` defaults to:
 
 ```java
 @OneToOne(fetch = FetchType.EAGER)
 private AccountProfile profile;
 ```
 
-Viết:
+Writing:
 
 ```java
 @OneToOne
 private AccountProfile profile;
 ```
 
-tương đương với việc dùng **EAGER mặc định** đối với yêu cầu tải quan hệ.
+is equivalent to using **the default EAGER** fetch requirement for loading the relationship.
 
-Vì vậy, nếu entity có nhiều quan hệ một-một và chỉ ghi `@OneToOne`, tải entity chính có thể kéo theo nhiều entity liên kết ngay cả khi nghiệp vụ chưa cần sử dụng chúng.
+Therefore, if an entity has multiple one-to-one relationships annotated merely with `@OneToOne`, loading the main entity can pull in multiple linked entities even when business logic does not use them yet.
 
-### 3.2. EAGER là yêu cầu tải, không phải yêu cầu JOIN
+### 3.2. EAGER Is a Fetch Requirement, Not a JOIN Requirement
 
-Theo ngữ nghĩa JPA:
+According to JPA semantics:
 
-- **`FetchType.EAGER`:** provider phải nạp dữ liệu liên quan một cách eager theo hợp đồng fetch của mapping.
-- **`FetchType.LAZY`:** provider *được phép* trì hoãn lấy dữ liệu đến khi cần, nhưng không bắt buộc phải làm vậy.
+- **`FetchType.EAGER`:** the provider must load the related data eagerly per the mapping's fetch contract.
+- **`FetchType.LAZY`:** the provider *is permitted* to defer fetching the data until needed, though not required to do so.
 
-Một hiểu nhầm thường gặp:
+A common misconception:
 
-> “`EAGER` nghĩa là luôn có đúng một câu SQL dùng `JOIN`.”
+> "`EAGER` means there is always exactly one SQL query using `JOIN`."
 
-Không đúng. Provider có thể hoàn thành yêu cầu EAGER bằng:
+Incorrect. A provider can fulfill an EAGER requirement via:
 
 ```sql
--- Cách A: một câu SQL JOIN.
+-- Option A: one SQL JOIN query.
 SELECT a.id, a.username,
        p.id AS profile_id, p.display_name
 FROM account a
@@ -287,10 +287,10 @@ LEFT JOIN account_profile p
 WHERE a.id = ?;
 ```
 
-Hoặc:
+Or:
 
 ```sql
--- Cách B: nhiều câu SQL.
+-- Option B: multiple SQL queries.
 SELECT a.id, a.username
 FROM account a
 WHERE a.id = ?;
@@ -300,49 +300,49 @@ FROM account_profile p
 WHERE p.account_id = ?;
 ```
 
-Cả hai hướng đều có thể đáp ứng nhu cầu dữ liệu EAGER. Số câu lệnh, cách JOIN hay SELECT bổ sung là **chi tiết chiến lược của provider** và loại truy vấn được sử dụng.
+Both approaches can satisfy EAGER data requirements. Statement count and whether JOIN or secondary SELECT is used are **provider strategy details** and depend on the type of query executed.
 
-### 3.3. LAZY chỉ là gợi ý
+### 3.3. LAZY Is Only a Hint
 
-Khi viết:
+When writing:
 
 ```java
 @OneToOne(fetch = FetchType.LAZY)
 private AccountProfile profile;
 ```
 
-ứng dụng nói với JPA: “Tôi muốn chỉ tải quan hệ khi truy cập nó, nếu cơ chế của provider cho phép”.
+the application tells JPA: "I want to load this relationship only when it is accessed, if the provider's mechanisms permit."
 
-Nhưng chuẩn **không bảo đảm** rằng:
+However, the standard **does not guarantee** that:
 
-- Chắc chắn không có SQL liên quan khi tải entity cha.
-- Không có SELECT phụ để kiểm tra đối tượng liên kết có tồn tại hay không.
-- Getter `getProfile()` luôn có thể chạy sau khi persistence context đã đóng.
-- Tất cả provider dùng cùng số câu truy vấn.
-- Một phiên bản provider sẽ thực thi LAZY giống phiên bản khác.
+- Zero relationship-related SQL runs when loading the parent entity.
+- No secondary SELECT runs to check whether the linked object exists.
+- Calling `getProfile()` will always succeed after the persistence context closes.
+- Every provider executes the same number of queries.
+- One provider version implements LAZY identically to another version.
 
-Do đó, **annotation LAZY chưa phải bằng chứng rằng quan hệ được tải lazy**. Cần quan sát SQL thực tế trong cấu hình dự án.
+Consequently, **a LAZY annotation alone is not proof that a relationship is lazy-loaded**. You must observe actual SQL in your project's configuration.
 
-### 3.4. Bảng hợp đồng JPA và điều cần kiểm chứng
+### 3.4. Table of JPA Contract vs. What Must Be Verified
 
-| Cấu hình | Điều chuẩn diễn đạt | Điều phải đo/kiểm tra trong provider |
+| Configuration | What the Standard Expresses | What Must Be Measured/Checked in the Provider |
 |---|---|---|
-| `@OneToOne` không có `fetch` | EAGER mặc định | JOIN hay các SELECT riêng? |
-| `@OneToOne(fetch = EAGER)` | Yêu cầu tải eager | Có bao nhiêu statement, bao nhiêu cột? |
-| `@OneToOne(fetch = LAZY)` | Gợi ý trì hoãn | Provider có honor LAZY không? |
-| EAGER trên inverse side | Vẫn là EAGER theo mapping | Có SELECT kiểm tra tồn tại không? |
-| LAZY trên owning side | Gợi ý trì hoãn từ entity chứa FK | Có proxy/enhancement, có nạp sớm không? |
-| LAZY trên inverse side | Gợi ý trì hoãn từ entity không chứa FK | Provider có xác định được null/non-null mà không SELECT không? |
-| `optional = false` | Association phải hiện hữu theo mô hình | Có tối ưu truy vấn không? DB có thực sự bảo đảm tồn tại không? |
-| `@MapsId` | Identity dẫn xuất từ liên kết | Provider có tận dụng ID chung để tải lazy không? |
+| `@OneToOne` without `fetch` | Default EAGER | JOIN or separate SELECTs? |
+| `@OneToOne(fetch = EAGER)` | Eager load requirement | How many statements, how many columns? |
+| `@OneToOne(fetch = LAZY)` | Deferral hint | Does the provider honor LAZY? |
+| EAGER on inverse side | Still EAGER per mapping | Are there existence-check SELECTs? |
+| LAZY on owning side | Deferral hint from entity holding FK | Proxies/enhancement present, or loaded eagerly? |
+| LAZY on inverse side | Deferral hint from entity without FK | Can the provider tell null/non-null without a SELECT? |
+| `optional = false` | Association must exist per model | Does it optimize queries? Does DB guarantee existence? |
+| `@MapsId` | Identity derived from association | Does provider leverage shared ID for lazy loading? |
 
-Các hành vi bên phải **không thể suy ra chỉ bằng việc đọc một annotation**.
+The behaviors on the right **cannot be deduced merely by reading an annotation**.
 
-## 4. Vì sao phía sở hữu và phía `mappedBy` có thể tải khác nhau?
+## 4. Why Do the Owning Side and `mappedBy` Side Load Differently?
 
-### 4.1. Phía sở hữu có khóa ngoại trong hàng vừa đọc
+### 4.1. The Owning Side Has the Foreign Key in the Row Just Read
 
-Xét:
+Consider:
 
 ```text
 account_profile
@@ -353,16 +353,16 @@ account_profile
 +-----+------------+---------------+
 ```
 
-Khi provider đọc row này, nó đã biết:
+When the provider reads this row, it already knows:
 
 ```text
 AccountProfile.id = 100
 AccountProfile.account_id = 42
 ```
 
-Do vậy, nếu cấu hình và provider hỗ trợ, nó **có thể** tạo một proxy/đại diện trì hoãn cho `Account(id = 42)` mà chưa cần chạy truy vấn lấy đầy đủ row `account`.
+Therefore, if configuration and provider allow, it **can** create a deferred proxy/reference for `Account(id = 42)` without immediately querying the full `account` row.
 
-Một diễn biến khả dĩ:
+A possible flow:
 
 ```text
 find(AccountProfile, 100)
@@ -371,21 +371,21 @@ find(AccountProfile, 100)
 SELECT ... FROM account_profile WHERE id = 100
         |
         v
-Profile managed, biết account_id = 42
+Profile managed, knows account_id = 42
         |
         v
-profile.getAccount() -> reference đến Account(42)
+profile.getAccount() -> reference to Account(42)
         |
-        | Khi truy cập dữ liệu Account chưa có
+        | When unloaded Account data is accessed
         v
 SELECT ... FROM account WHERE id = 42
 ```
 
-Đây là khả năng thực thi tương đối thuận lợi cho **owning-side to-one lazy loading**. Tuy vậy, provider có thể phải nạp sớm vì thiếu proxy phù hợp, cấu hình enhancement hoặc các quy tắc fetch khác.
+This is a relatively favorable execution path for **owning-side to-one lazy loading**. Even so, the provider may have to load eagerly due to lack of suitable proxies, enhancement settings, or other fetch rules.
 
-### 4.2. Phía inverse không có FK ở row của nó
+### 4.2. The Inverse Side Has No FK in Its Row
 
-Khi provider đọc:
+When the provider reads:
 
 ```text
 account
@@ -396,12 +396,12 @@ account
 +----+-----------+
 ```
 
-chỉ từ row này, nó **chưa biết**:
+from this row alone, it **does not know**:
 
-- Có `AccountProfile` nào tham chiếu `Account(42)` hay không?
-- Nếu có, `AccountProfile.id` là giá trị nào?
+- Does any `AccountProfile` reference `Account(42)`?
+- If so, what is `AccountProfile.id`?
 
-Vì FK nằm ở bảng `account_profile`, provider có thể phải chạy một câu SQL để xác định:
+Because the FK sits in the `account_profile` table, the provider may have to run an SQL query to check:
 
 ```sql
 SELECT p.id, p.account_id
@@ -409,11 +409,11 @@ FROM account_profile p
 WHERE p.account_id = 42;
 ```
 
-Nếu tìm thấy kết quả, provider có thể khởi tạo reference thích hợp hoặc tải profile. Nếu không tìm thấy, property `Account.profile` phải thể hiện tình huống `null` theo ngữ nghĩa association optional.
+If a result is found, the provider can initialize an appropriate reference or load the profile. If not found, `Account.profile` must reflect `null` per optional association semantics.
 
-Đây là **vấn đề kiểm tra sự tồn tại** (*existence check*) của phía inverse.
+This is the **existence check problem** of the inverse side.
 
-Một kịch bản phổ biến:
+A common scenario:
 
 ```text
 find(Account, 42)
@@ -422,19 +422,19 @@ find(Account, 42)
 SELECT ... FROM account WHERE id = 42
        |
        v
-Provider cần biết profile có tồn tại?
+Provider needs to know if profile exists?
        |
        +-----> SELECT ... FROM account_profile WHERE account_id = 42
        |
        v
-Account.profile có thể = null hoặc tham chiếu đến profile
+Account.profile may be = null or reference the profile
 ```
 
-Ngay cả khi code chưa gọi `account.getProfile()`, câu SELECT kiểm tra có thể đã xảy ra. Điều này giải thích vì sao **LAZY ở phía `mappedBy` thường khó tối ưu hơn phía FK owner**, đặc biệt trong cấu trúc FK unique tách ID.
+Even before code calls `account.getProfile()`, the check SELECT may already have happened. This explains why **LAZY on the `mappedBy` side is often harder to optimize than on the FK owner side**, especially in a separate-ID unique FK structure.
 
-### 4.3. `optional = false` có giúp bỏ truy vấn kiểm tra không?
+### 4.3. Does `optional = false` Eliminate the Check Query?
 
-Ví dụ:
+For example:
 
 ```java
 @OneToOne(
@@ -445,106 +445,106 @@ Ví dụ:
 private AccountProfile profile;
 ```
 
-`optional = false` diễn đạt rằng **association được yêu cầu hiện hữu**. Một số provider hoặc cấu hình có thể tận dụng thông tin này để tránh một phần kiểm tra null, sử dụng proxy hoặc tối ưu chiến lược nạp.
+`optional = false` states that **the association is required to be present**. Some providers or configurations can exploit this information to skip part of null checking, use a proxy, or optimize fetch strategy.
 
-Nhưng cần phân biệt:
+However, distinguish carefully:
 
-1. `optional = false` là **thông tin mapping/hợp đồng mô hình**.
-2. Trong sơ đồ FK ở phía `account_profile`, ràng buộc FK và `NOT NULL` ở đó chỉ bảo đảm **mỗi profile có account**.
-3. Chúng **không bảo đảm mỗi account có profile**.
-4. Nếu thực tế có `Account` chưa có profile, khai báo `optional = false` ở phía inverse không còn phản ánh dữ liệu thật.
-5. Provider có thể hoặc không tận dụng khai báo này; không có cam kết một câu SQL hoặc zero extra SELECT theo JPA.
+1. `optional = false` is **mapping/model contract metadata**.
+2. In the schema with FK on `account_profile`, the FK and `NOT NULL` there only guarantee **every profile has an account**.
+3. They **do not guarantee every account has a profile**.
+4. If an `Account` without a profile exists in reality, declaring `optional = false` on the inverse side no longer reflects real data.
+5. Providers may or may not leverage this declaration; there is no JPA guarantee of single-query execution or zero extra SELECTs.
 
-Vì vậy, **đừng đổi `optional` sang false chỉ với mục đích “làm lazy nhanh hơn” khi quan hệ thật sự optional**. Đó là cách làm sai mô hình nghiệp vụ để đổi lấy một tối ưu không được bảo đảm.
+Therefore, **do not flip `optional` to false solely to "make lazy faster" when the relationship is genuinely optional**. That trades domain accuracy for an unguaranteed optimization.
 
-### 4.4. Có thể khắc phục bằng proxy không?
+### 4.4. Can Proxies Fix This?
 
-Proxy thường cần một identity để đại diện cho entity liên kết. Phía owner biết FK nên có một ứng viên ID của entity đích. Phía inverse với FK unique trong bảng đích lại không biết ngay primary key của profile, khiến việc tạo proxy khó hơn.
+A proxy typically needs an identity to represent the linked entity. The owner side knows the FK and thus has a candidate ID for the target entity. The inverse side with a unique FK in the target table does not immediately know the profile's primary key, making proxy creation harder.
 
-Provider có thể dùng:
+Providers may use:
 
-- Truy vấn kiểm tra tồn tại và tìm ID.
-- Bytecode enhancement để trì hoãn access ở mức attribute.
-- Lazy interception trên entity.
-- Một số chiến lược riêng cho shared primary key.
-- Kết hợp cache, join hoặc batch fetch.
+- An existence-check query that also retrieves the ID.
+- Bytecode enhancement to intercept access at the attribute level.
+- Lazy interception on entities.
+- Specialized strategies for shared primary keys.
+- Combinations of caching, joins, or batch fetching.
 
-Các giải pháp trên phụ thuộc provider/phiên bản/cấu hình. Không nên coi sự tồn tại của proxy trong một thử nghiệm đơn lẻ là chứng cứ cho mọi mapping một-một.
+These mechanisms depend on provider/version/configuration. Do not treat the presence of a proxy in one isolated test as proof for all one-to-one mappings.
 
-## 5. Hibernate, EclipseLink và giới hạn portable
+## 5. Hibernate, EclipseLink, and Portability Limits
 
-### 5.1. Hibernate: proxy và bytecode enhancement
+### 5.1. Hibernate: Proxies and Bytecode Enhancement
 
-Hibernate có thể hỗ trợ lazy loading bằng **proxy** hoặc **bytecode enhancement**. Hai cơ chế có vai trò khác nhau:
+Hibernate can support lazy loading via **proxies** or **bytecode enhancement**. The two mechanisms play different roles:
 
-- **Proxy:** một đối tượng đại diện cho entity liên kết, có thể được khởi tạo đầy đủ khi dữ liệu cần truy cập.
-- **Bytecode enhancement:** provider bổ sung cơ chế theo dõi/chặn truy cập bằng cách tăng cường bytecode class, cho phép một số hình thức lazy attribute loading mà proxy truyền thống khó thực hiện.
+- **Proxy:** a stand-in object for the linked entity that can be fully initialized when its data is accessed.
+- **Bytecode enhancement:** the provider adds access tracking/interception by enhancing entity class bytecode, enabling certain forms of lazy attribute loading that traditional proxies struggle with.
 
-Với `@OneToOne`, nhất là phía inverse, hành vi phụ thuộc nhiều vào:
+With `@OneToOne`, especially on the inverse side, behavior depends heavily on:
 
-- Phiên bản Hibernate.
-- Cách entity được tạo/tăng cường bytecode.
-- Chiều quan hệ, ID có chung nhau hay không.
-- `optional`, nullable của FK và tính chính xác của dữ liệu.
-- Fetch plan ở câu truy vấn.
-- Việc entity đích đã có trong persistence context hoặc cache.
-- Khả năng tạo proxy cho class đích.
+- Hibernate version.
+- How entities are instantiated or bytecode-enhanced.
+- Relationship direction and whether IDs are shared.
+- `optional`, FK nullability, and data integrity.
+- Query-level fetch plans.
+- Whether the target entity is already in the persistence context or cache.
+- Whether a proxy can be generated for the target class.
 
-Một số phiên bản và cách cấu hình Hibernate trong lịch sử cần thiết lập enhancement hoặc annotation riêng để đạt lazy loading tốt hơn cho một-một phía inverse. Không nên sao chép nguyên một mẹo riêng từ phiên bản khác mà không xác nhận với Hibernate version của dự án hiện tại.
+Some Hibernate versions and setups historically required enhancement settings or specific annotations to achieve better lazy loading for inverse one-to-ones. Do not blindly copy a trick from another version without verifying against your project's current Hibernate version.
 
-**Kết luận thực dụng:** Nếu đang dùng Hibernate, hãy xác nhận cấu hình bytecode enhancement và quan sát SQL khi load **cả phía owner lẫn phía inverse**. Chỉ nhìn `fetch = LAZY` chưa đủ.
+**Practical conclusion:** If using Hibernate, confirm bytecode enhancement settings and inspect SQL when loading **both the owner side and the inverse side**. Looking at `fetch = LAZY` alone is not enough.
 
-### 5.2. EclipseLink: weaving và indirection
+### 5.2. EclipseLink: Weaving and Indirection
 
-EclipseLink có cơ chế **weaving** và **indirection** để hỗ trợ deferred/lazy loading. Mức độ hoạt động của một-một cũng có thể phụ thuộc:
+EclipseLink has **weaving** and **indirection** mechanisms to support deferred/lazy loading. How well one-to-one behaves can depend on:
 
-- Weaving được bật ở thời gian build hay runtime.
-- Tương thích class loading/container.
-- Mapping và tùy chọn indirection cụ thể.
-- Khả năng xác định association tại thời điểm tải entity chính.
+- Whether weaving is enabled at build time or runtime.
+- Classloading/container compatibility.
+- Specific mappings and indirection options.
+- Whether the association can be resolved when loading the main entity.
 
-Như với Hibernate, **không suy ra mọi phía inverse đều lazy hoặc mọi default đều cùng số SQL**. Hãy xác nhận bằng SQL logging và thiết lập chính xác của EclipseLink được sử dụng.
+As with Hibernate, **do not assume every inverse side is lazy or every default emits the same SQL count**. Verify via SQL logging and the exact EclipseLink configuration in use.
 
-### 5.3. Vì sao không nên viết tài liệu kiểu “Hibernate luôn…”?
+### 5.3. Why Shouldn't Documentation Say "Hibernate Always..."?
 
-Ví dụ câu khẳng định:
+For instance, claiming:
 
-> “Hibernate sẽ luôn tải `@OneToOne(mappedBy = ...)` bằng một SELECT riêng.”
+> "Hibernate will always load `@OneToOne(mappedBy = ...)` using a separate SELECT."
 
-là khái quát quá mức. Cấu hình enhancement, shared primary key, phiên bản Hibernate, entity graph, JOIN FETCH, cache và trạng thái persistence context có thể làm kết quả khác.
+is overgeneralizing. Enhancement configuration, shared primary keys, Hibernate version, entity graphs, JOIN FETCH, caching, and persistence context state can change the outcome.
 
-Câu đúng hơn là: **“Với nhiều mapping một-một inverse dùng FK unique ở bảng con, provider có thể phải kiểm tra sự tồn tại bằng SELECT riêng; muốn biết chắc phải đo trong cấu hình cụ thể.”**
+A more accurate statement is: **"For many inverse one-to-one mappings using a unique FK in the child table, the provider may have to check existence with a separate SELECT; to be sure, measure in your exact configuration."**
 
-Chính sự phân biệt này là trọng tâm khi **đánh giá theo chuẩn và provider**.
+This exact distinction is central when **evaluating by standard and provider**.
 
-## 6. Ba kiểu lưu quan hệ một-một và ảnh hưởng tải dữ liệu
+## 6. Three Ways to Store One-to-One Relationships and Their Loading Impact
 
-Một-một có thể được ánh xạ theo nhiều cấu trúc quan hệ. Cùng dùng `@OneToOne` nhưng cơ hội trì hoãn tải sẽ khác nhau.
+A one-to-one can be mapped across several relational structures. Using the same `@OneToOne` annotation yields different opportunities to defer loading.
 
-### 6.1. Kiểu A: FK unique ở bảng phụ
+### 6.1. Pattern A: Unique FK in the Auxiliary Table
 
-Sơ đồ đang dùng:
+Our running schema:
 
 ```text
 account(id)
 account_profile(id, account_id UNIQUE FK)
 ```
 
-Ưu điểm:
+Advantages:
 
-- Hai entity có ID độc lập.
-- Có thể tạo account trước rồi tạo profile sau.
-- Có thể cho phép account không có profile.
+- Both entities have independent IDs.
+- Account can be created first, profile later.
+- Account is allowed to exist without a profile.
 
-Điểm cần đánh giá:
+Points to evaluate:
 
-- Từ profile tới account, FK có sẵn trong row profile.
-- Từ account tới profile, phải xác định profile có tồn tại và ID là gì.
-- Inverse LAZY có thể phát sinh SELECT kiểm tra hoặc tải sớm.
+- From profile to account, the FK is already inside the profile row.
+- From account to profile, the provider must determine whether a profile exists and what its ID is.
+- Inverse LAZY may trigger a check SELECT or eager loading.
 
-### 6.2. Kiểu B: shared primary key với `@MapsId`
+### 6.2. Pattern B: Shared Primary Key with `@MapsId`
 
-Có thể thiết kế profile có **ID chính bằng ID của account**:
+Profile can be designed so **its ID equals the account's ID**:
 
 ```text
 account
@@ -561,7 +561,7 @@ account_profile
 +--------------------+
 ```
 
-Một cách ánh xạ:
+One mapping approach:
 
 ```java
 @Entity
@@ -602,22 +602,22 @@ public class AccountProfile {
 }
 ```
 
-`@MapsId` nói rằng khóa chính của `AccountProfile` lấy từ association `account`. Cấu trúc này thường phù hợp với hồ sơ có vòng đời gắn chặt với account.
+`@MapsId` declares that `AccountProfile`'s primary key comes from the `account` association. This structure typically fits profiles whose lifecycle is tightly bound to the account.
 
-**Tác động với LAZY:** Khi tải `Account(id = 42)`, provider biết nếu profile tương ứng tồn tại thì ID của nó cũng là 42. Điều này có thể đơn giản hóa việc tạo reference đến entity liên kết. Nhưng **nếu profile là optional**, provider vẫn cần xử lý đúng trường hợp không có row profile. Biết **ID có thể có** không đồng nghĩa biết **row chắc chắn tồn tại**.
+**Impact on LAZY:** When loading `Account(id = 42)`, the provider knows that if a matching profile exists, its ID is also 42. That can simplify creating a reference to the linked entity. However, **if profile is optional**, the provider still needs to handle the case where no profile row exists. Knowing a **potential ID** is not the same as knowing **the row definitely exists**.
 
-Do đó shared primary key **có thể thuận lợi hơn cho một số chiến lược lazy**, nhưng không phải cam kết portable rằng sẽ không có extra SELECT. Hãy kiểm tra cả trường hợp có và không có profile.
+Thus, shared primary key **can be more favorable for certain lazy strategies**, yet it is not a portable guarantee of zero extra SELECTs. Test both with and without a profile.
 
-### 6.3. Kiểu C: FK ở bảng Account
+### 6.3. Pattern C: FK in the Account Table
 
-Ngược lại, có thể đặt FK trong bảng account:
+Conversely, the FK can be placed in the account table:
 
 ```text
 account(id, profile_id UNIQUE FK)
 account_profile(id)
 ```
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -635,26 +635,26 @@ public class Account {
 }
 ```
 
-Ở đây `Account.profile` là owning side. Ngay khi tải account, provider có thể đọc `profile_id` từ cùng row để biết target ID hoặc biết `null`. Điều này thuận lợi cho việc dùng proxy hoặc không cần truy vấn khi profile chưa tồn tại.
+Here `Account.profile` is the owning side. As soon as account is loaded, the provider can read `profile_id` from the same row to know the target ID or `null`. This favors proxies or avoiding extra queries when the profile does not exist.
 
-Nhưng đảo chiều FK là một **quyết định về thiết kế schema và nghiệp vụ**, không chỉ “mẹo tăng tốc”. Với database đã có dữ liệu, thay đổi chiều FK đòi hỏi migration, chuyển dữ liệu, unique constraint, xử lý null và cập nhật toàn bộ mapping.
+However, flipping the FK direction is a **schema and business design decision**, not just a "speedup trick." On a database with existing data, changing FK direction requires migrations, data backfill, unique constraints, null handling, and updating all mappings.
 
-### 6.4. Bảng so sánh ba cấu trúc
+### 6.4. Comparison Table of the Three Structures
 
-| Cấu trúc | Từ Account có biết target ID ngay không? | Cần lưu ý khi lazy |
+| Structure | Does Account Immediately Know Target ID? | Lazy Loading Caveats |
 |---|---|---|
-| FK unique ở `account_profile.account_id`, ID profile độc lập | Thường **không** | Inverse side có thể cần SELECT để biết tồn tại/ID |
-| Shared PK, `account_profile.id = account.id` | Biết **ID tiềm năng** | Vẫn cần xử lý trường hợp profile không tồn tại |
-| FK `account.profile_id` trên Account | **Có** nếu FK non-null; biết null nếu FK null | Dễ hình thành proxy/không truy vấn hơn trong một số provider |
-| Join table một-một | Chưa chắc, phải tìm row trong bảng nối | Có thể cần join/SELECT tùy mapping |
+| Unique FK on `account_profile.account_id`, independent profile ID | Usually **no** | Inverse side may need a SELECT to check existence/ID |
+| Shared PK, `account_profile.id = account.id` | Knows **potential ID** | Still must handle case where profile does not exist |
+| FK `account.profile_id` on Account | **Yes** if FK is non-null; knows null if FK is null | Easier to form proxy/skip query in some providers |
+| One-to-one join table | Uncertain; must look up row in join table | May need join/SELECT depending on mapping |
 
-Đây là phân tích khả năng cung cấp thông tin cho provider; **không phải bảng bảo đảm số câu SQL**.
+This analyzes what information is available to the provider; **it is not a guarantee table of SQL statement counts**.
 
-## 7. Đọc SQL để biết quan hệ đang được tải thế nào
+## 7. Reading SQL to Know How a Relationship Is Being Loaded
 
-### 7.1. Trường hợp một câu SQL
+### 7.1. Single SQL Query Case
 
-Một truy vấn tìm account có thể sinh:
+A query finding an account might emit:
 
 ```sql
 SELECT
@@ -669,16 +669,16 @@ LEFT JOIN account_profile p
 WHERE a.id = ?;
 ```
 
-Câu truy vấn này đưa cả account và profile vào một result set. Với profile optional, `LEFT JOIN` giữ account ngay cả khi profile không tồn tại.
+This query returns both account and profile in one result set. For an optional profile, `LEFT JOIN` keeps the account even when no profile exists.
 
-Điều này có thể xảy ra nếu:
+This can happen when:
 
-- Association EAGER và provider chọn join.
-- Query dùng `LEFT JOIN FETCH` tường minh.
-- Entity graph/fetch plan khiến provider chọn join.
-- Provider có chiến lược eager riêng.
+- The association is EAGER and the provider chooses a join.
+- The query uses an explicit `LEFT JOIN FETCH`.
+- An entity graph/fetch plan leads the provider to choose a join.
+- The provider uses its own eager strategy.
 
-### 7.2. Trường hợp hai câu SQL
+### 7.2. Two SQL Queries Case
 
 ```sql
 SELECT a.id, a.username
@@ -690,16 +690,16 @@ FROM account_profile p
 WHERE p.account_id = ?;
 ```
 
-Câu thứ hai có thể là:
+The second statement could be:
 
-- Phần hoàn tất một association EAGER.
-- Phần kiểm tra tồn tại trên inverse side.
-- Lần lazy-load khi code truy cập `getProfile()`.
-- Một truy vấn khác do fetch plan/provider thực hiện.
+- Completing an EAGER association.
+- An existence check on the inverse side.
+- Lazy loading when code accesses `getProfile()`.
+- Another query executed by a fetch plan/provider.
 
-**Chỉ nhìn thấy SELECT thứ hai không đủ kết luận lazy đã hoạt động hay thất bại.** Cần biết nó diễn ra **trước hay sau khi ứng dụng truy cập association**, và entity/persistence context đang ở trạng thái nào.
+**Merely seeing a second SELECT is not enough to conclude lazy loading worked or failed.** You need to know whether it ran **before or after the application accessed the association**, and what state the entity/persistence context is in.
 
-### 7.3. Trường hợp không có SELECT cho profile
+### 7.3. Zero SELECTs for Profile Case
 
 ```sql
 SELECT a.id, a.username
@@ -707,21 +707,21 @@ FROM account a
 WHERE a.id = ?;
 ```
 
-Nếu ứng dụng không đụng đến profile và không có truy vấn tiếp theo liên quan, đó là dấu hiệu provider có thể đang trì hoãn đúng nội dung cần tải. Nhưng để xác nhận:
+If the application never touches profile and no subsequent query runs, that indicates the provider may be deferring the needed load. To confirm:
 
-1. Tạo một persistence context mới.
-2. Kiểm tra profile có thực sự chưa nằm trong cache/context.
-3. Thử truy cập `getProfile()` và các thuộc tính của profile.
-4. Quan sát liệu SQL xuất hiện khi nào.
-5. Làm lại với trường hợp account có profile và account không có profile.
+1. Open a fresh persistence context.
+2. Verify profile is not already in cache/context.
+3. Access `getProfile()` and profile properties.
+4. Observe when SQL appears.
+5. Repeat with both an account that has a profile and an account without a profile.
 
-Đối với một reference/proxy, **gọi getter lấy reference** đôi khi không làm SQL; truy cập một thuộc tính chưa biết của entity đích mới khởi tạo proxy. Vì vậy cần thiết kế điểm truy cập trong thử nghiệm đủ rõ.
+With a reference/proxy, **calling the getter for the reference** sometimes emits no SQL; accessing an unloaded property of the target entity is what initializes the proxy. Design test access points clearly enough to distinguish these.
 
-## 8. N+1 với quan hệ một-một
+## 8. N+1 with One-to-One Relationships
 
-### 8.1. N+1 không chỉ xảy ra ở collection
+### 8.1. N+1 Does Not Happen Only with Collections
 
-Giả sử cần hiển thị 100 account:
+Suppose we need to display 100 accounts:
 
 ```java
 List<Account> accounts =
@@ -735,58 +735,58 @@ for (Account account : accounts) {
 }
 ```
 
-Với một số cấu hình tải một-một ở phía inverse, provider có thể sinh:
+With certain inverse one-to-one loading configurations, the provider may emit:
 
 ```text
-1 SELECT lấy 100 Account
-+ 100 SELECT tìm/tải AccountProfile theo account_id
-= khoảng 101 SELECT
+1 SELECT fetching 100 Accounts
++ 100 SELECTs finding/loading AccountProfile by account_id
+= roughly 101 SELECTs
 ```
 
-Ngay cả khi vòng lặp **chỉ đọc username**, sự cần thiết kiểm tra profile hoặc hoàn thành fetch EAGER có thể phát sinh truy vấn phụ, tùy mapping/provider. Nếu thuộc tính LAZY được thực thi thực sự và không ai truy cập profile, kết quả có thể chỉ là một truy vấn.
+Even when the loop **only reads username**, needing to check profile existence or fulfill EAGER fetching can trigger extra queries, depending on mapping/provider. If LAZY is genuinely honored and nobody accesses profile, the result can be just one query.
 
-Không nên xem con số 101 là quy luật cố định. Cache, join fetching, batch loading, shared key, enhancement và provider khác có thể thay đổi số câu SQL.
+Do not treat 101 as a fixed rule. Caching, join fetching, batch loading, shared keys, enhancement, and different providers can alter the SQL count.
 
-### 8.2. Vì sao số truy vấn quan trọng?
+### 8.2. Why Does Query Count Matter?
 
-Một câu query chạy nhanh trong môi trường development chưa chắc cho kết quả tốt khi có:
+A query that runs fast in development may perform poorly when facing:
 
-- 1.000 tài khoản thay vì 10.
-- Độ trễ giữa application server và database.
-- Nhiều người dùng đồng thời.
-- Profile có trường LOB hay quan hệ khác.
-- Áp lực connection pool và transaction.
-- Query timeout hoặc tải CPU database.
+- 1,000 accounts instead of 10.
+- Network latency between application server and database.
+- Many concurrent users.
+- Profiles with LOB fields or additional relationships.
+- Connection pool and transaction pressure.
+- Query timeouts or database CPU load.
 
-Ví dụ giả định, không phải benchmark đo được:
+Hypothetical example, not a measured benchmark:
 
 ```text
-Latency mạng trung bình cho mỗi round trip: 4 ms
+Average network latency per round trip: 4 ms
 
-1 SELECT + 100 SELECT phụ
-≈ 101 round trip * 4 ms
-≈ 404 ms chỉ riêng độ trễ mạng (chưa tính thực thi SQL)
+1 SELECT + 100 extra SELECTs
+≈ 101 round trips * 4 ms
+≈ 404 ms just in network latency (excluding SQL execution)
 
-1 SELECT có JOIN thích hợp
+1 SELECT with an appropriate JOIN
 ≈ 1 round trip * 4 ms
-≈ 4 ms phần round trip
+≈ 4 ms for round trip
 ```
 
-Đây chỉ là minh họa mức độ ảnh hưởng của round trip; join cũng có thể tốn CPU, I/O, tạo result set lớn hoặc không được optimizer xử lý tối ưu trong mọi trường hợp. Vì thế **giảm số SELECT thường có lợi nhưng vẫn cần đo thời gian và khối lượng dữ liệu thực tế**.
+This only illustrates the impact of round trips; joins can also consume CPU and I/O, produce wide result sets, or receive suboptimal plans from the optimizer in some cases. Therefore, **reducing SELECT count is often beneficial, yet actual runtime and data volume must still be measured**.
 
-### 8.3. EAGER không bảo vệ khỏi N+1
+### 8.3. EAGER Does Not Protect Against N+1
 
-Khi EAGER được đáp ứng bằng SELECT riêng sau truy vấn gốc, mỗi entity có thể kéo theo một truy vấn đến đối tượng liên kết. Vì vậy:
+When EAGER is satisfied using separate SELECTs after the root query, every entity can trigger an additional query for its linked object. Thus:
 
-> **EAGER nghĩa là yêu cầu dữ liệu được tải, không phải bảo đảm tránh N+1.**
+> **EAGER means data must be loaded, not a guarantee against N+1.**
 
-Muốn yêu cầu truy vấn lấy cả hai entity theo một hướng cụ thể, thường cần **query fetch plan** rõ ràng hơn.
+To request a query fetch both entities in a specific way, a more explicit **query fetch plan** is generally needed.
 
-## 9. Chủ động tải bằng JPQL JOIN FETCH
+## 9. Proactively Loading with JPQL JOIN FETCH
 
-### 9.1. Tải cả account và profile khi thật sự cần
+### 9.1. Loading Both Account and Profile When Truly Needed
 
-Ví dụ màn hình chi tiết tài khoản luôn hiển thị profile:
+For example, an account detail screen always displays the profile:
 
 ```java
 List<Account> accounts = entityManager.createQuery(
@@ -802,40 +802,40 @@ List<Account> accounts = entityManager.createQuery(
 .getResultList();
 ```
 
-`LEFT JOIN FETCH` yêu cầu JPA tải association `a.profile` cùng kết quả query. Nó hợp lý khi một số account có thể chưa có profile.
+`LEFT JOIN FETCH` instructs JPA to load the `a.profile` association along with the query result. It makes sense when some accounts might not have a profile yet.
 
-Cần phân biệt:
+Distinguish carefully:
 
-- `LEFT JOIN FETCH`: giữ account không có profile.
-- `JOIN FETCH` hoặc `INNER JOIN FETCH`: chỉ giữ account có profile theo điều kiện join.
-- `JOIN` thông thường không có `FETCH`: cho phép join để lọc/chọn dữ liệu, **không mặc nhiên** yêu cầu khởi tạo association trên entity trả về.
+- `LEFT JOIN FETCH`: preserves accounts without profiles.
+- `JOIN FETCH` or `INNER JOIN FETCH`: keeps only accounts that have profiles matching the join condition.
+- Plain `JOIN` without `FETCH`: allows joining to filter/select data, **without implicitly** requiring initialization of the association on returned entities.
 
-Ví dụ nguy hiểm nếu profile optional:
+Dangerous example when profile is optional:
 
 ```java
-// Account không có profile sẽ bị loại khỏi kết quả.
+// Accounts without a profile will be excluded from results.
 select a
 from Account a
 join fetch a.profile
 ```
 
-Nếu yêu cầu nghiệp vụ là “liệt kê tất cả account, kể cả account chưa có profile”, phải dùng `left join fetch` hoặc cách khác giữ row gốc.
+If the business requirement is "list all accounts, including accounts without profiles," you must use `left join fetch` or another approach that preserves root rows.
 
-### 9.2. Vì sao JOIN FETCH hiệu quả với một-một?
+### 9.2. Why Is JOIN FETCH Effective for One-to-One?
 
-Với một-một đúng nghĩa ở DB, mỗi account liên kết tối đa một profile. Một `LEFT JOIN` thường không nhân bản account thành nhiều row như fetch join collection một-nhiều, nên việc fetch join một-một thường dễ kiểm soát hơn về số row.
+With a true one-to-one in the DB, each account links to at most one profile. A `LEFT JOIN` does not multiply account rows like a one-to-many collection fetch join does, making one-to-one fetch joins easier to control in terms of row count.
 
-Tuy nhiên cần lưu ý:
+Still, note:
 
-- Database phải có ràng buộc uniqueness phù hợp; dữ liệu sai có thể làm kết quả bất ngờ.
-- Fetch join nhiều quan hệ khác nhau có thể mở rộng số cột, ảnh hưởng lượng dữ liệu truyền.
-- Một query có nhiều join có thể có kế hoạch thực thi tốn kém.
-- Nếu chỉ cần vài cột đơn giản, **DTO projection** có thể tốt hơn việc hydrate hai entity.
-- Không dùng fetch join như mặc định cho mọi use case chỉ vì muốn tránh N+1.
+- The database must enforce uniqueness properly; bad data can produce unexpected results.
+- Fetch-joining many different relationships widens columns, increasing data transferred.
+- A query with many joins can yield an expensive execution plan.
+- If only a few simple columns are needed, a **DTO projection** can outperform hydrating two entities.
+- Do not make fetch join the default for every use case solely to avoid N+1.
 
-### 9.3. Entity query và danh sách trả về
+### 9.3. Entity Queries and Returned Lists
 
-Một ví dụ truy vấn danh sách có phân trang:
+An example of a paginated list query:
 
 ```java
 List<Account> page = entityManager.createQuery(
@@ -852,11 +852,11 @@ List<Account> page = entityManager.createQuery(
 .getResultList();
 ```
 
-Với quan hệ một-một, thông thường không có sự nhân bản row lớn do collection fetch như một-nhiều. Dù vậy, cần xét các quan hệ fetch khác và SQL thực tế; không suy ra rằng mọi truy vấn có `JOIN FETCH` đều phân trang hiệu quả. Nếu thêm fetch join collection, provider có thể phải xử lý pagination đặc biệt hoặc có cảnh báo.
+With one-to-one relationships, there is normally no massive row multiplication from collection fetching as in one-to-many. Nevertheless, consider other fetched associations and actual SQL; do not assume every `JOIN FETCH` query paginates efficiently. If a collection fetch join is added, the provider may need special pagination handling or emit warnings.
 
-### 9.4. Nếu không cần profile, không fetch profile
+### 9.4. If Profile Is Not Needed, Do Not Fetch Profile
 
-Trường hợp trang danh sách chỉ hiển thị username:
+When a listing page only displays usernames:
 
 ```java
 select a
@@ -864,13 +864,13 @@ from Account a
 order by a.username
 ```
 
-Muốn tối ưu, cần bảo đảm các quan hệ không bị tải sớm không cần thiết. Có thể cân nhắc lazy mapping, entity graph phù hợp hoặc **trả DTO chỉ gồm các cột cần dùng**. Việc chủ động fetch profile trên mọi truy vấn danh sách đi ngược mục tiêu giảm I/O khi màn hình không sử dụng dữ liệu đó.
+To optimize, ensure relationships are not loaded eagerly when unneeded. Consider lazy mappings, appropriate entity graphs, or **returning a DTO containing only needed columns**. Proactively fetching profile on every list query runs counter to reducing I/O when the screen does not use that data.
 
-## 10. Entity graph: chỉ định fetch plan theo use case
+## 10. Entity Graphs: Specifying a Fetch Plan per Use Case
 
-JPA cung cấp **entity graph** để diễn đạt nhu cầu tải association mà không phải thay đổi mapping toàn cục.
+JPA provides **entity graphs** to express association loading needs without altering the global mapping.
 
-### 10.1. Khai báo named graph
+### 10.1. Declaring a Named Graph
 
 ```java
 import jakarta.persistence.Entity;
@@ -887,7 +887,7 @@ public class Account {
 }
 ```
 
-Ở truy vấn cần profile:
+In a query needing profile:
 
 ```java
 var graph = entityManager
@@ -902,36 +902,36 @@ List<Account> accounts = entityManager.createQuery(
 .getResultList();
 ```
 
-Graph diễn đạt yêu cầu tải `profile` cho query này. Nhưng nó **không bảo đảm** provider dùng một câu SQL với `JOIN`. Provider có thể lựa chọn cách tải hợp lệ với fetch graph và chiến lược nội bộ.
+The graph expresses the request to load `profile` for this query. However, it **does not guarantee** the provider uses a single SQL query with `JOIN`. The provider chooses a loading mechanism compliant with the fetch graph and its internal strategies.
 
-### 10.2. Phân biệt fetch graph và load graph
+### 10.2. Distinguishing Fetch Graph and Load Graph
 
-Hai hint thường dùng:
+Two commonly used hints:
 
-| Hint | Ngữ nghĩa chung |
+| Hint | General Semantics |
 |---|---|
-| `jakarta.persistence.fetchgraph` | Những attribute trong graph được xem là cần eager fetch; những attribute khác được xem theo lazy semantics của fetch graph, với ngoại lệ provider có thể lấy thêm state |
-| `jakarta.persistence.loadgraph` | Attribute trong graph được tải eager; những attribute không nằm trong graph giữ fetch policy theo mapping |
+| `jakarta.persistence.fetchgraph` | Attributes in the graph are treated as requiring eager fetch; other attributes follow fetchgraph lazy semantics, with the caveat that the provider may fetch extra state |
+| `jakarta.persistence.loadgraph` | Attributes in the graph are fetched eagerly; attributes not in the graph retain the mapping's fetch policy |
 
-Với `loadgraph`, một quan hệ `@OneToOne` khai báo EAGER mà không có trong graph vẫn có thể được tải theo mapping mặc định. Với `fetchgraph`, ý định có thể là không lấy các association ngoài graph ngay, nhưng **không được coi đây là bảo đảm SQL tối thiểu trong mọi provider**.
+With `loadgraph`, a `@OneToOne` declared EAGER and omitted from the graph can still be loaded per the default mapping. With `fetchgraph`, the intent may be not to fetch off-graph associations immediately, yet **this must not be taken as a minimum-SQL guarantee across every provider**.
 
-Nên dùng graph khi nhiều use case cần tập association khác nhau, muốn tách chiến lược tải khỏi entity mapping, và có nhu cầu thay đổi query fetch plan rõ ràng.
+Use graphs when multiple use cases require different sets of associations, when separating fetch strategy from entity mappings, and when explicit query-level fetch plan changes are needed.
 
-### 10.3. Fetch graph không sửa lỗi thiết kế quan hệ
+### 10.3. Fetch Graphs Do Not Fix Relationship Design Bugs
 
-Nếu JPA mapping nhầm chiều FK, thiếu `mappedBy`, thiếu unique constraint hoặc liên kết hai chiều không nhất quán, entity graph không tự sửa được. Nó chỉ điều chỉnh chiến lược **tải** một mô hình đã được ánh xạ.
+If the JPA mapping has the FK on the wrong side, lacks `mappedBy`, lacks a unique constraint, or has inconsistent bidirectional links, an entity graph cannot fix it. It only adjusts the **loading** strategy of an already mapped model.
 
-## 11. DTO projection khi chỉ cần vài cột
+## 11. DTO Projections When Only a Few Columns Are Needed
 
-Một màn hình báo cáo có thể chỉ cần:
+A report screen might only need:
 
-- ID tài khoản.
+- Account ID.
 - Username.
-- Tên hiển thị trong profile nếu có.
+- Display name from profile, if present.
 
-Không cần thiết phải tạo các managed entity `Account` và `AccountProfile` chỉ để trả ba trường.
+There is no need to instantiate managed `Account` and `AccountProfile` entities just to return three fields.
 
-### 11.1. DTO dạng record
+### 11.1. Record DTO
 
 ```java
 package com.example.api;
@@ -943,7 +943,7 @@ public record AccountSummary(
 ) { }
 ```
 
-### 11.2. Constructor projection
+### 11.2. Constructor Projection
 
 ```java
 List<AccountSummary> summaries =
@@ -962,97 +962,97 @@ List<AccountSummary> summaries =
     ).getResultList();
 ```
 
-`LEFT JOIN` giữ account chưa có profile; `displayName` có thể là `null` cho account đó.
+`LEFT JOIN` preserves accounts without a profile; `displayName` can be `null` for those accounts.
 
-Điểm khác biệt:
+Key differences:
 
-- Câu query chọn **dữ liệu cần thiết**, không bắt buộc hydrate toàn bộ entity.
-- `AccountSummary` là DTO Java, không được JPA quản lý dưới dạng entity.
-- Đổi trường DTO không kích hoạt dirty checking hay SQL update.
-- Truy vấn không cần lấy biography lớn hoặc các association khác khi chúng không được select.
+- The query selects **only needed data**, without requiring hydration of entire entities.
+- `AccountSummary` is a Java DTO, not managed as a JPA entity.
+- Modifying DTO fields does not trigger dirty checking or SQL updates.
+- The query avoids pulling large biographies or other associations when they are not selected.
 
-Đây thường là lựa chọn rõ nghĩa nhất cho API danh sách, báo cáo hoặc giao diện chỉ cần vài cột.
+This is often the clearest choice for listing APIs, reports, or views needing only a handful of columns.
 
-**Phân biệt `JOIN` và `JOIN FETCH`:** Constructor projection dùng `left join a.profile p` để tham chiếu trường của profile; nó **không cần** `fetch` vì kết quả cần trả là DTO, không phải entity graph có association được khởi tạo.
+**Distinguishing `JOIN` and `JOIN FETCH`:** Constructor projection uses `left join a.profile p` to reference profile fields; it **does not need** `fetch` because the returned result is a DTO, not an entity graph with initialized associations.
 
-## 12. Thử nghiệm tải dữ liệu đúng cách trong dự án
+## 12. Properly Testing Data Loading in a Project
 
-Để đánh giá `@OneToOne` theo provider, cần một phép thử có thể phân biệt **SQL xuất hiện khi tải entity** và **SQL chỉ xuất hiện khi truy cập association**.
+To evaluate `@OneToOne` under your provider, you need a test capable of distinguishing **SQL emitted when loading the entity** from **SQL emitted only when accessing the association**.
 
-### 12.1. Chuẩn bị hai tình huống dữ liệu
+### 12.1. Prepare Two Data Scenarios
 
-Tạo tối thiểu:
+Create at minimum:
 
 ```text
-Account #1: có AccountProfile
-Account #2: không có AccountProfile
+Account #1: has an AccountProfile
+Account #2: has no AccountProfile
 ```
 
-Ở mapping FK unique tách ID, hai tình huống này đặc biệt quan trọng vì phía inverse phải xử lý cả trường hợp liên kết tồn tại và `null`.
+In a separate-ID unique FK mapping, both scenarios are critical because the inverse side must handle both an existing link and `null`.
 
-Nếu mapping khai báo `optional = false` ở cả hai phía, dữ liệu phải thật sự tuân thủ quy tắc đó; không cố tạo dữ liệu sai chỉ để đo hiệu năng.
+If the mapping declares `optional = false` on both sides, data must actually follow that rule; do not fabricate invalid data just to benchmark performance.
 
-### 12.2. Đặt các điểm quan sát
+### 12.2. Place Observation Checkpoints
 
-Một phép thử theo ý tưởng:
+Conceptual test flow:
 
 ```java
 Account account = entityManager.find(Account.class, accountId);
 
-// Mốc A: kiểm tra các SQL đã chạy đến đây.
+// Checkpoint A: inspect SQL statements executed up to here.
 
-// Nếu provider có proxy/attribute lazy:
+// If the provider supports proxy/attribute laziness:
 AccountProfile profile = account.getProfile();
 
-// Mốc B: kiểm tra sau khi lấy reference.
+// Checkpoint B: inspect after obtaining the reference.
 if (profile != null) {
     String displayName = profile.getDisplayName();
 }
 
-// Mốc C: kiểm tra sau khi đọc dữ liệu của profile.
+// Checkpoint C: inspect after reading profile data.
 ```
 
-Ở từng mốc, ghi nhận **số và loại câu SQL**. Phải phân biệt:
+At each checkpoint, record the **count and type of SQL queries**. Distinguish:
 
-- `getProfile()` trả về proxy, chưa tải row.
-- `getProfile()` tự kích hoạt SELECT để xác định tồn tại.
-- `getDisplayName()` kích hoạt tải nội dung profile.
-- Provider đã tải profile ngay trong `find()`.
-- Truy vấn không phát SQL do entity đã có trong first-level cache.
+- `getProfile()` returned a proxy without loading the row yet.
+- `getProfile()` itself triggered a SELECT to verify existence.
+- `getDisplayName()` triggered loading the profile's contents.
+- The provider already loaded the profile during `find()`.
+- No SQL ran because the entity was already in the first-level cache.
 
-### 12.3. Tạo persistence context mới để tránh kết quả bị che
+### 12.3. Create a Fresh Persistence Context to Avoid Masked Results
 
-Nếu trước đó đã tải `AccountProfile` hoặc `Account` vào cùng persistence context, JPA có thể sử dụng entity đã managed. Khi đó phép đo có thể trả 0 truy vấn phụ không phải vì fetch tối ưu mà vì dữ liệu đã có sẵn.
+If `AccountProfile` or `Account` was previously loaded into the same persistence context, JPA can reuse the already managed entity. Then the measurement could show 0 extra queries not because fetching is optimized, but because the data was already cached.
 
-Trong môi trường kiểm thử, có thể dùng `EntityManager` mới cho từng kịch bản hoặc làm mới state theo cách phù hợp. Nếu dùng cache cấp hai, cần kiểm soát cache để phép đo phản ánh đúng mục tiêu.
+In tests, use a fresh `EntityManager` per scenario or clear state appropriately. If second-level caching is enabled, control the cache so measurements reflect the intended target.
 
-Không phải lúc nào cũng cần tắt cache trong production; mục đích ở đây là **đo một trạng thái đã biết**, không vô tình kết luận từ cache-hit.
+You do not always want caching disabled in production; the goal here is **measuring a known state**, rather than drawing conclusions from cache hits.
 
-### 12.4. Không đo sau khi transaction/context đã đóng nếu muốn quan sát lazy loading
+### 12.4. Do Not Measure After Transaction/Context Close When Observing Lazy Loading
 
-Nếu entity đã detached hoặc persistence context đóng trước khi truy cập association LAZY, provider có thể không thể tải dữ liệu và ném exception (ví dụ các ngoại lệ lazy initialization riêng của provider).
+If an entity is detached or the persistence context closes before a LAZY association is accessed, the provider may fail to load the data and throw an exception (such as provider-specific lazy initialization exceptions).
 
-Điều đó không chứng minh mapping sai. Nó chứng minh **dữ liệu cần lazy load không còn có ngữ cảnh persistence thích hợp**.
+That does not prove the mapping is wrong. It proves **the data needing lazy loading no longer has an active persistence context**.
 
-Hãy đo cả truy cập trong transaction/persistence context còn hoạt động và kiểm tra DTO được tạo trước khi trả về API.
+Measure access inside an active transaction/persistence context, and verify DTOs are constructed before returning from the API.
 
-### 12.5. Theo dõi query log của provider
+### 12.5. Inspect Provider Query Logs
 
-Với Hibernate, các kỹ thuật thường dùng gồm:
+With Hibernate, common techniques include:
 
-- Bật log SQL, ví dụ category `org.hibernate.SQL`.
-- Bật log bind parameter tương ứng với phiên bản Hibernate.
-- Bật Hibernate statistics, nếu cần đếm số prepare statement.
-- Dùng `StatementInspector` hoặc datasource-proxy/P6Spy khi dự án hỗ trợ.
-- Quan sát trace của một request cụ thể và transaction tương ứng.
+- Enabling SQL logging, e.g., the `org.hibernate.SQL` category.
+- Enabling bind parameter logging matching your Hibernate version.
+- Enabling Hibernate statistics if counting prepared statements.
+- Using `StatementInspector` or datasource-proxy/P6Spy if supported by the project.
+- Tracing a specific request and its corresponding transaction.
 
-Ví dụ cấu hình mang tính định hướng cho Hibernate:
+Indicative Hibernate configuration example:
 
 ```properties
 hibernate.generate_statistics=true
 ```
 
-Một đoạn đếm số statement qua API Hibernate (không thuộc JPA chuẩn):
+Counting statements via Hibernate API (not part of standard JPA):
 
 ```java
 org.hibernate.SessionFactory sessionFactory =
@@ -1063,21 +1063,21 @@ org.hibernate.SessionFactory sessionFactory =
 var stats = sessionFactory.getStatistics();
 long before = stats.getPrepareStatementCount();
 
-// Thực hiện thao tác JPA cần quan sát.
+// Perform the JPA operation being observed.
 
 long after = stats.getPrepareStatementCount();
 long preparedStatements = after - before;
 ```
 
-Ví dụ này phụ thuộc Hibernate. Nếu application chạy đồng thời nhiều request, thống kê toàn cục có thể bao gồm câu SQL của request khác. Để kiểm thử chính xác, cần cô lập workload hoặc quan sát SQL per transaction/request.
+This snippet depends on Hibernate. If the application handles multiple concurrent requests, global statistics can include SQL from other requests. For accurate testing, isolate the workload or observe SQL per transaction/request.
 
-Không đồng nhất **prepared statement count** với thời gian thực thi, số round trip mạng hoặc số dòng truy vấn trả về. Cần số liệu khác nếu muốn đánh giá toàn diện.
+Do not equate **prepared statement count** with execution time, network round trips, or rows returned. Additional metrics are needed for a complete evaluation.
 
-### 12.6. EclipseLink và provider khác
+### 12.6. EclipseLink and Other Providers
 
-Với EclipseLink, dùng cấu hình logging/query monitoring và thống kê tương ứng theo phiên bản, chú ý weaving có hoạt động thật không. Không dùng các API riêng của Hibernate để suy luận về hành vi EclipseLink.
+With EclipseLink, use version-appropriate logging/query monitoring and statistics, paying attention to whether weaving is truly active. Do not use Hibernate-specific APIs to infer EclipseLink behavior.
 
-Một kết quả so sánh có giá trị cần ghi rõ:
+A meaningful comparison record should note:
 
 ```text
 Provider:
@@ -1090,16 +1090,16 @@ optional:
 FetchType:
 Query (find/JPQL/fetch join/entity graph):
 Cache state:
-Số SELECT trước access:
-Số SELECT sau access:
-Dữ liệu có/không có profile:
+SELECTs before access:
+SELECTs after access:
+Data with/without profile:
 ```
 
-Nếu thiếu những thông tin này, hai kết quả khác nhau có thể cùng đúng trong hai môi trường khác nhau.
+Without these details, two seemingly contradictory results can both be valid in two different environments.
 
-## 13. Dùng `PersistenceUnitUtil.isLoaded` để quan sát trạng thái tải
+## 13. Using `PersistenceUnitUtil.isLoaded` to Observe Load State
 
-Jakarta Persistence có API kiểm tra trạng thái tải:
+Jakarta Persistence offers an API to check loading state:
 
 ```java
 var persistenceUtil =
@@ -1112,44 +1112,44 @@ boolean profileLoaded =
     persistenceUtil.isLoaded(account, "profile");
 ```
 
-API này giúp hỏi provider xem attribute `profile` được coi là loaded hay chưa. Có thể dùng để quan sát trước và sau khi truy cập association.
+This API lets you ask the provider whether the `profile` attribute is considered loaded. It can be used to observe state before and after accessing the association.
 
-Nhưng cũng cần lưu ý:
+Keep in mind:
 
-- Kết quả là trạng thái tải theo góc nhìn JPA/provider, không phải **số câu SQL**.
-- Một association có proxy có thể có nhiều mức “đã có reference” và “đã khởi tạo state đích”, tùy provider.
-- Một entity có thể đã loaded nhờ join, secondary select hoặc cache.
-- Không dùng `isLoaded` một mình để kết luận hiệu năng.
+- The result reflects load state from JPA/provider's perspective, not **SQL query count**.
+- A proxied association may distinguish "having a reference" from "target state initialized," depending on provider.
+- An entity may already be loaded via join, secondary select, or cache.
+- Do not rely on `isLoaded` alone to judge performance.
 
-Nên kết hợp **trạng thái tải + SQL log + dữ liệu truy cập thực tế**.
+Combine **load state + SQL logs + actual data access**.
 
-## 14. Khi nào cần batch loading hoặc provider-specific tuning?
+## 14. When Are Batch Loading or Provider-Specific Tuning Needed?
 
-Đối với màn hình có hàng trăm entity và association tải từng đối tượng, một số provider hỗ trợ **batch fetching** để nhóm nhiều lần tải association thành ít truy vấn hơn.
+For screens with hundreds of entities whose associations are loaded individually, some providers support **batch fetching** to group multiple association loads into fewer queries.
 
-Trong Hibernate, có các cơ chế như:
+In Hibernate, mechanisms include:
 
-- Batch fetching theo cấu hình provider.
-- `@BatchSize`, annotation riêng của Hibernate.
-- Các thiết lập kích thước batch mặc định.
-- Bytecode enhancement cho lazy attribute.
-- Fetch profile hoặc các tiện ích fetch plan khác của Hibernate.
+- Provider-configured batch fetching.
+- `@BatchSize`, a Hibernate-specific annotation.
+- Default batch fetch size settings.
+- Bytecode enhancement for lazy attributes.
+- Fetch profiles or other Hibernate fetch plan utilities.
 
-Tuy nhiên:
+However:
 
-1. Đây **không phải mọi API đều thuộc JPA chuẩn**.
-2. Không phải mọi mapping một-một, đặc biệt phía inverse, đều có hiệu quả batch giống nhau.
-3. Kích thước batch quá lớn cũng có thể gây truy vấn `IN` cồng kềnh hoặc tốn tài nguyên.
-4. Provider có thể thay đổi cách triển khai qua các phiên bản.
-5. Batch fetching thường giúp giảm N+1, nhưng không nhất thiết hiệu quả hơn một projection hoặc fetch join đúng use case.
+1. Not all of these **belong to standard JPA**.
+2. Not every one-to-one mapping, especially the inverse side, benefits equally from batching.
+3. Overly large batch sizes can produce bulky `IN` queries or waste resources.
+4. Providers can change implementation details across versions.
+5. Batch fetching helps mitigate N+1, yet is not necessarily better than a use-case-appropriate projection or fetch join.
 
-Nếu ứng dụng chủ yếu đọc danh sách metadata, DTO projection thường giải quyết nhu cầu rõ ràng hơn so với cố làm lazy từng association bằng nhiều tùy chọn riêng của provider.
+If the application primarily reads metadata lists, DTO projections usually solve the problem more cleanly than tuning lazy loading per association with provider-specific options.
 
-## 15. Tính nhất quán của quan hệ và tác động khi tải
+## 15. Relationship Consistency and Its Effect on Loading
 
-### 15.1. Owning side và inverse side ảnh hưởng việc ghi liên kết
+### 15.1. Owning Side and Inverse Side Affect Link Writes
 
-Trong ví dụ:
+In the example:
 
 ```java
 // Owning side.
@@ -1159,11 +1159,11 @@ profile.attachTo(account);
 account.attachProfile(profile);
 ```
 
-Nếu chỉ sửa `account.profile` nhưng quên `profile.account`, JPA có thể không ghi FK như mong muốn, vì `profile.account` quản lý liên kết SQL.
+If you only update `account.profile` and forget `profile.account`, JPA may not write the FK as intended, because `profile.account` manages the SQL link.
 
-Điều đó là **vấn đề cập nhật relationship**, khác với **vấn đề fetch plan**. Không nên gộp hai nguyên nhân thành một khi debug.
+That is a **relationship update issue**, distinct from a **fetch plan issue**. Do not conflate the two causes when debugging.
 
-### 15.2. Cascade không quyết định kiểu fetch
+### 15.2. Cascade Does Not Determine Fetch Type
 
 ```java
 @OneToOne(
@@ -1174,13 +1174,13 @@ Nếu chỉ sửa `account.profile` nhưng quên `profile.account`, JPA có th�
 private AccountProfile profile;
 ```
 
-- `cascade = ALL` ảnh hưởng việc truyền các thao tác lifecycle như persist/merge/remove.
-- `fetch = LAZY` diễn đạt mong muốn tải trì hoãn.
-- `mappedBy` đánh dấu inverse side.
+- `cascade = ALL` governs propagation of lifecycle operations like persist/merge/remove.
+- `fetch = LAZY` expresses deferred loading preference.
+- `mappedBy` marks the inverse side.
 
-Ba yếu tố **độc lập về mục đích**. Cascade ALL không biến inverse side thành owner, và cũng không tự biến LAZY thành EAGER.
+These three attributes are **independent in purpose**. Cascade ALL does not make the inverse side the owner, nor does it automatically turn LAZY into EAGER.
 
-### 15.3. Orphan removal không quyết định fetch
+### 15.3. Orphan Removal Does Not Determine Fetch
 
 ```java
 @OneToOne(
@@ -1190,9 +1190,9 @@ Ba yếu tố **độc lập về mục đích**. Cascade ALL không biến inve
 private AccountProfile profile;
 ```
 
-`orphanRemoval` biểu đạt quy tắc xóa entity phụ khi bị loại khỏi quan hệ sở hữu vòng đời, theo mapping và transaction. Nó **không bảo đảm** profile được tải lazily hay eagerly.
+`orphanRemoval` expresses the rule for deleting the child entity when detached from a lifecycle-owning relationship, per mapping and transaction. It **does not guarantee** the profile is loaded lazily or eagerly.
 
-### 15.4. `optional` và nullable phải phản ánh dữ liệu thật
+### 15.4. `optional` and Nullability Must Reflect Real Data
 
 ```java
 @OneToOne(optional = false)
@@ -1200,25 +1200,25 @@ private AccountProfile profile;
 private Account account;
 ```
 
-Ở phía owner `AccountProfile.account`, non-nullable FK có thể được bảo vệ bởi schema. Nhưng ở inverse `Account.profile`, không có cột FK tương ứng trong `account` để tự bảo đảm mỗi account phải có một profile. Điều này ảnh hưởng cả cách provider kiểm tra association lẫn thiết kế business invariant.
+On the owner `AccountProfile.account`, a non-nullable FK can be enforced by the schema. On the inverse `Account.profile`, however, there is no corresponding FK column in `account` to automatically enforce that every account has a profile. This affects both how the provider checks the association and how business invariants are designed.
 
-## 16. Không đẩy vấn đề lazy loading sang API serializer
+## 16. Do Not Push Lazy Loading Problems to the API Serializer
 
-Một endpoint trả thẳng entity:
+An endpoint returning an entity directly:
 
 ```java
 return entityManager.find(Account.class, id);
 ```
 
-có thể gây các vấn đề:
+can cause issues:
 
-- Serializer truy cập `getProfile()` và bất ngờ kích hoạt SQL.
-- Nếu context đã đóng và association còn lazy, có thể xảy ra lỗi lazy initialization.
-- Quan hệ hai chiều `Account.profile.account` có thể tạo vòng lặp serialization.
-- API vô tình công bố trường nội bộ trong profile.
-- Tải nhiều dữ liệu hơn hợp đồng trả về yêu cầu.
+- The serializer accesses `getProfile()` and unexpectedly triggers SQL.
+- If the context is closed and the association is still lazy, a lazy initialization error can occur.
+- Bidirectional `Account.profile.account` can cause infinite serialization loops.
+- The API accidentally leaks internal profile fields.
+- More data is loaded than the response contract requires.
 
-**DTO cho use case** thường rõ ràng hơn:
+**A use-case DTO** is usually much cleaner:
 
 ```java
 public record AccountDetailResponse(
@@ -1228,149 +1228,149 @@ public record AccountDetailResponse(
 ) { }
 ```
 
-Service query entity với fetch plan phù hợp hoặc dùng projection để tạo DTO trong transaction. Khi đó boundary API không phải tự quyết định lúc nào lazy association cần được tải.
+The service queries entities with an appropriate fetch plan or uses a projection to build the DTO within the transaction. The API boundary then does not have to decide when lazy associations should load.
 
-Một số dự án dùng “Open Session in View” hoặc cơ chế giữ persistence context mở suốt request để cho phép lazy loading trong serializer. Cách này có thể làm request hoàn thành, nhưng **không giải quyết tự động N+1 và khiến truy vấn có thể xảy ra ngoài vị trí service mong muốn**. Nên hiểu rõ trade-off thay vì coi đó là cách sửa mọi vấn đề lazy.
+Some projects use "Open Session in View" or keep the persistence context open across the entire request to allow lazy loading in serializers. This can make requests succeed, yet **it does not automatically solve N+1 and lets queries run outside intended service boundaries**. Understand the trade-offs rather than treating it as a cure-all for lazy loading issues.
 
-## 17. So sánh các chiến lược theo use case
+## 17. Comparing Strategies by Use Case
 
-| Tình huống | Hướng xử lý nên cân nhắc | Lý do |
+| Scenario | Approach to Consider | Reason |
 |---|---|---|
-| Trang danh sách chỉ cần ID và username | DTO projection chỉ chọn cột cần dùng | Tránh hydrate profile ngoài nhu cầu |
-| Trang chi tiết luôn cần profile | `LEFT JOIN FETCH` hoặc entity graph tải profile | Nhu cầu đọc rõ ràng; giảm truy vấn bất ngờ |
-| Account có thể không có profile | `LEFT JOIN` khi cần account và profile | Không làm mất account thiếu profile |
-| Profile có FK tới account, cần đọc account tùy lúc | `@OneToOne(fetch = LAZY)` phía owner, đo provider | FK sẵn có có thể giúp trì hoãn, nhưng không bảo đảm |
-| Account inverse `mappedBy` thường gây SELECT phụ | Đo SQL; cân nhắc projection, fetch join, shared key hoặc cấu hình enhancement | Giảm truy vấn bằng chiến lược phù hợp |
-| Quan hệ thực sự luôn tồn tại | Mapping `optional = false` phản ánh invariant thật | Có thể hỗ trợ tối ưu và thể hiện domain đúng |
-| Đã dùng Hibernate và muốn lazy inverse | Kiểm tra version + enhancement + SQL trace | Tính năng chi tiết là provider-specific |
-| Tải số lượng lớn entity cùng lúc | Phân trang; projection, fetch join một-một hoặc batch phù hợp | Tránh N+1 và tải dữ liệu không cần |
-| Dữ liệu chứa biography LOB lớn | Projection metadata, tách bảng/LOB khi cần | Giảm I/O và bộ nhớ |
-| Chuyển DB/provider | Đo lại trong môi trường đích | Cách join, cache và lazy khác nhau |
+| List page only needing ID and username | DTO projection selecting only needed columns | Avoids hydrating profiles unnecessarily |
+| Detail page always needing profile | `LEFT JOIN FETCH` or entity graph loading profile | Clear read need; avoids unexpected extra queries |
+| Account might lack a profile | `LEFT JOIN` when needing both account and profile | Prevents dropping accounts without profiles |
+| Profile has FK to account, account read occasionally | `@OneToOne(fetch = LAZY)` on owner side, measure provider | Available FK can help defer, though not guaranteed |
+| Inverse `mappedBy` Account frequently triggers extra SELECTs | Measure SQL; consider projection, fetch join, shared key, or enhancement config | Reduces queries via appropriate strategy |
+| Relationship genuinely always exists | `optional = false` mapping reflecting real invariant | May aid optimization and accurately express domain |
+| Using Hibernate and wanting inverse lazy | Check version + enhancement + SQL trace | Detailed behavior is provider-specific |
+| Loading large batches of entities | Pagination; projection, one-to-one fetch join, or fitting batching | Avoids N+1 and unnecessary data loading |
+| Data contains large LOB biography | Metadata projection, split table/LOB if needed | Reduces I/O and memory |
+| Switching DB/provider | Re-measure in target environment | Join, cache, and lazy behaviors vary |
 
-Không có một annotation có thể tối ưu tất cả truy vấn. Lựa chọn tốt phụ thuộc **mức độ cần dữ liệu, cấu trúc quan hệ và tải thực tế**.
+No single annotation optimizes all queries. The right choice depends on **how much data is needed, relationship structure, and actual workload**.
 
-## 18. Những nhầm lẫn phổ biến
+## 18. Common Misconceptions
 
-### 18.1. “`@OneToOne(fetch = LAZY)` luôn bảo đảm không SELECT phụ”
+### 18.1. "`@OneToOne(fetch = LAZY)` Always Guarantees No Extra SELECTs"
 
-**Sai.** LAZY là gợi ý. Provider có thể phải nạp sớm, đặc biệt ở phía inverse để xác định association tồn tại hay không.
+**False.** LAZY is a hint. The provider may still load eagerly, especially on the inverse side to determine whether the association exists.
 
-### 18.2. “`@OneToOne` mặc định LAZY vì chỉ có một phần tử”
+### 18.2. "`@OneToOne` Defaults to LAZY Because There Is Only One Element"
 
-**Sai.** `@OneToOne` mặc định `FetchType.EAGER` theo JPA. `@ManyToOne` cũng thường mặc định EAGER; collection `@OneToMany` và `@ManyToMany` có mặc định LAZY.
+**False.** `@OneToOne` defaults to `FetchType.EAGER` in JPA. `@ManyToOne` also typically defaults to EAGER; collections `@OneToMany` and `@ManyToMany` default to LAZY.
 
-### 18.3. “EAGER nghĩa là một query JOIN”
+### 18.3. "EAGER Means One JOIN Query"
 
-**Sai.** EAGER quy định yêu cầu dữ liệu được tải, còn provider có thể dùng JOIN hoặc các SELECT riêng. Vì vậy EAGER có thể vẫn gây N+1.
+**False.** EAGER specifies that data must be loaded, while the provider may use a JOIN or separate SELECTs. Thus EAGER can still cause N+1.
 
-### 18.4. “`mappedBy` khiến bên inverse không cần kiểm tra profile”
+### 18.4. "`mappedBy` Removes the Inverse Side's Need to Check Profile"
 
-**Sai.** `mappedBy` chỉ xác định phía sở hữu quan hệ. Với FK ở bảng đối diện, inverse side có thể chưa biết profile có tồn tại hay không và cần truy vấn.
+**False.** `mappedBy` only identifies the owning side of the relationship. With the FK in the opposite table, the inverse side may not know whether a profile exists and need to query.
 
-### 18.5. “`optional = false` tự tạo hàng liên kết trong DB”
+### 18.5. "`optional = false` Automatically Creates Missing Linked Rows in DB"
 
-**Sai.** `optional = false` là khai báo mapping. Nó không tự tạo profile thiếu, không tự bảo đảm mọi account có profile khi FK nằm ở bảng profile.
+**False.** `optional = false` is a mapping declaration. It does not create missing profiles and does not enforce that every account has a profile when the FK resides in the profile table.
 
-### 18.6. “`@JoinColumn(unique = true)` đủ để bảo đảm tải lazy”
+### 18.6. "`@JoinColumn(unique = true)` Is Enough to Guarantee Lazy Loading"
 
-**Sai.** Unique constraint bảo vệ tính một-một ở database; nó không tự tạo proxy, bytecode enhancement hay fetch plan.
+**False.** The unique constraint protects one-to-one cardinality in the database; it does not create proxies, bytecode enhancement, or fetch plans.
 
-### 18.7. “Bên owning và bên inverse luôn có cùng hiệu năng”
+### 18.7. "Owning Side and Inverse Side Always Have Identical Performance"
 
-**Sai.** Owning side thường có FK trong row đang đọc, còn inverse side có thể cần kiểm tra tồn tại và tìm ID liên kết. Tác động thực tế phải đo.
+**False.** The owning side usually has the FK inside the row being read, whereas the inverse side may need to check existence and discover the linked ID. Actual impact must be measured.
 
-### 18.8. “Shared primary key chắc chắn loại bỏ mọi SELECT phụ”
+### 18.8. "Shared Primary Key Definitely Eliminates All Extra SELECTs"
 
-**Sai.** Shared key giúp provider biết ID có thể có, nhưng vẫn còn câu hỏi association có thật sự tồn tại không. Sự tối ưu phụ thuộc mapping và provider.
+**False.** Shared keys tell the provider the potential ID, yet the question of whether the association row actually exists remains. Optimization depends on mapping and provider.
 
-### 18.9. “Chỉ cần bật bytecode enhancement là mọi mapping trở thành LAZY”
+### 18.9. "Just Enabling Bytecode Enhancement Makes Every Mapping LAZY"
 
-**Sai.** Enhancement mở ra khả năng trì hoãn ở một số trường hợp, nhưng không biến mọi mapping, mọi query hoặc mọi provider thành cùng hành vi. Cần kiểm tra version, cấu hình và SQL.
+**False.** Enhancement unlocks deferral in certain cases, but does not force every mapping, query, or provider into identical behavior. Verify version, config, and SQL.
 
-### 18.10. “`getProfile()` không phát SQL, vậy profile đã được tải sẵn”
+### 18.10. "`getProfile()` Emits No SQL, So Profile Is Already Loaded"
 
-**Sai.** Getter có thể trả proxy mà chưa lấy state. Hãy đọc một field chưa có của profile và kiểm tra SQL, đồng thời quan sát trạng thái tải.
+**False.** The getter may return an uninitialized proxy. Read an unloaded field of profile and inspect SQL alongside load state.
 
-### 18.11. “`PersistenceUnitUtil.isLoaded` đủ để đo hiệu năng”
+### 18.11. "`PersistenceUnitUtil.isLoaded` Is Sufficient to Measure Performance"
 
-**Sai.** Đây là API quan sát trạng thái tải theo JPA, không phải SQL profiler. Cần kết hợp log/tracing và thông tin cache/transaction.
+**False.** It is a JPA load-state inspection API, not an SQL profiler. Combine it with logs/tracing and cache/transaction details.
 
-### 18.12. “Fetch join luôn tốt hơn projection”
+### 18.12. "Fetch Join Is Always Better Than Projection"
 
-**Sai.** Fetch join nạp entity và state cần thiết. Nếu chỉ cần ba cột, projection có thể giảm dữ liệu và chi phí quản lý entity. Chọn theo use case.
+**False.** Fetch join hydrates entities and required state. If only three columns are needed, a projection reduces transferred data and entity management overhead. Choose per use case.
 
-### 18.13. “Đóng EntityManager rồi mới lấy lazy profile cũng bình thường”
+### 18.13. "Closing EntityManager Before Reading Lazy Profile Is Always Fine"
 
-**Không bảo đảm.** Với proxy/attribute chưa được khởi tạo, truy cập sau khi persistence context đóng có thể thất bại tùy provider. Dữ liệu cần trả nên được chuẩn bị khi còn ngữ cảnh thích hợp.
+**Not guaranteed.** For uninitialized proxies/attributes, accessing them after the persistence context closes can fail depending on provider. Prepare needed data while still in an appropriate context.
 
-### 18.14. “Cache-hit chứng minh mapping không có N+1”
+### 18.14. "A Cache Hit Proves the Mapping Has No N+1"
 
-**Sai.** First-level/second-level cache có thể che các truy vấn. Phép đo cần nêu rõ cache state; nên kiểm chứng cả lần đọc lạnh.
+**False.** First-level/second-level caches can mask queries. Measurements must state cache state; verify cold reads as well.
 
-### 18.15. “Không có profile thì `JOIN FETCH` và `LEFT JOIN FETCH` tương đương”
+### 18.15. "Without a Profile, `JOIN FETCH` and `LEFT JOIN FETCH` Are Equivalent"
 
-**Sai.** Inner join có thể loại account không có profile khỏi kết quả. Left join giữ lại account đó.
+**False.** Inner join can drop accounts without a profile from results. Left join preserves those accounts.
 
-## 19. Quy trình đánh giá thực tế
+## 19. Practical Evaluation Workflow
 
-Khi gặp một quan hệ một-một hoạt động chậm, hãy phân tích theo thứ tự:
+When encountering a slow one-to-one relationship, analyze in order:
 
-1. **Xác định nghiệp vụ:** account có bắt buộc có profile không? Có yêu cầu luôn đọc profile không?
-2. **Đọc mapping:** `@OneToOne` đặt ở đâu? Bên nào có `@JoinColumn` và bên nào có `mappedBy`?
-3. **Đọc schema:** FK nằm ở bảng nào? Có unique constraint không? FK nullable không? Có shared primary key không?
-4. **Kiểm tra fetch policy:** EAGER mặc định hay LAZY tường minh? Có entity graph/JOIN FETCH từ query không?
-5. **Ghi rõ provider:** tên, phiên bản, dialect, enhancement/weaving và cache.
-6. **Kiểm tra SQL với một entity:** số SELECT trước và sau khi truy cập association; thử cả có và không có target.
-7. **Kiểm tra SQL với một danh sách:** số SELECT tăng tuyến tính theo số account hay không?
-8. **Xác định nhu cầu dữ liệu:** chỉ metadata thì projection; cần entity liên kết thì fetch plan chủ động.
-9. **Đo lại sau khi thay đổi:** số statement, thời gian, rows/bytes trả về và bộ nhớ.
-10. **Ghi nhận kết quả theo môi trường:** tránh biến hành vi provider hiện tại thành quy tắc chung của JPA.
+1. **Clarify business rules:** must every account have a profile? Must profile always be read?
+2. **Read the mapping:** where is `@OneToOne` placed? Which side has `@JoinColumn` and which has `mappedBy`?
+3. **Read the schema:** which table holds the FK? Is there a unique constraint? Is the FK nullable? Is there a shared primary key?
+4. **Check fetch policy:** default EAGER or explicit LAZY? Is there a query-level entity graph/JOIN FETCH?
+5. **Document the provider:** name, version, dialect, enhancement/weaving, and cache.
+6. **Inspect SQL for a single entity:** SELECT count before and after accessing the association; test both with and without target.
+7. **Inspect SQL for a list:** does SELECT count grow linearly with the number of accounts?
+8. **Determine data needs:** metadata only → projection; linked entities needed → explicit fetch plan.
+9. **Re-measure after changes:** statement count, latency, rows/bytes returned, and memory.
+10. **Record findings per environment:** avoid turning current provider behavior into a universal JPA rule.
 
-Một bảng ghi kết quả minh họa:
+An illustrative measurement table:
 
-| Kịch bản | Có profile? | Mapping | Kỳ vọng cần kiểm chứng |
+| Scenario | Has Profile? | Mapping | Expectation to Verify |
 |---|---|---|---|
-| Tải Account, không gọi getter | Có | inverse LAZY | Có SELECT tìm profile ngay không? |
-| Tải Account, không gọi getter | Không | inverse LAZY | Có SELECT kiểm tra null không? |
-| Tải AccountProfile, chưa đọc Account | Có | owner LAZY | FK có đủ để trì hoãn không? |
-| Tải Account và gọi profile.displayName | Có | inverse LAZY | SQL xuất hiện ở bước nào? |
-| Query 100 Account | Trộn | inverse EAGER | Có N+1 không? |
-| Query 100 Account với `LEFT JOIN FETCH` | Trộn | fetch plan tường minh | Bao nhiêu SELECT và bao nhiêu row? |
-| Query 100 Account bằng DTO | Trộn | projection | Có chỉ lấy các cột cần thiết không? |
+| Load Account, do not call getter | Yes | inverse LAZY | Is a profile SELECT issued immediately? |
+| Load Account, do not call getter | No | inverse LAZY | Is a null-check SELECT issued? |
+| Load AccountProfile, do not read Account | Yes | owner LAZY | Is the FK enough to defer loading? |
+| Load Account and call profile.displayName | Yes | inverse LAZY | At which step does SQL appear? |
+| Query 100 Accounts | Mixed | inverse EAGER | Does N+1 occur? |
+| Query 100 Accounts with `LEFT JOIN FETCH` | Mixed | explicit fetch plan | How many SELECTs and rows? |
+| Query 100 Accounts via DTO | Mixed | projection | Are only needed columns fetched? |
 
-Mục tiêu là **đưa ra quyết định từ quan sát**, thay vì gán một kết quả chắc chắn cho mọi provider.
+The goal is **making decisions from observation**, rather than assuming one guaranteed outcome for every provider.
 
-## 20. Bài tập vận dụng
+## 20. Applied Exercises
 
-### Bài tập 1: Phân biệt chuẩn và provider
+### Exercise 1: Distinguishing Standard and Provider
 
 ```java
 @OneToOne(fetch = FetchType.LAZY)
 private AccountProfile profile;
 ```
 
-**Câu hỏi:** Có thể kết luận profile chắc chắn không được tải trong `entityManager.find(Account.class, id)` không?
+**Question:** Can you conclude profile is definitely not loaded during `entityManager.find(Account.class, id)`?
 
-**Gợi ý:** Không. `LAZY` là hint. Cần xem chiều liên kết, vị trí FK, provider và SQL thực tế.
+**Hint:** No. `LAZY` is a hint. Inspect relationship direction, FK placement, provider, and actual SQL.
 
-### Bài tập 2: Đọc cấu trúc FK
+### Exercise 2: Reading FK Structure
 
-Có:
+Given:
 
 ```sql
 account(id)
 account_profile(id, account_id UNIQUE REFERENCES account(id))
 ```
 
-`Account` có `@OneToOne(mappedBy = "account")`.
+`Account` has `@OneToOne(mappedBy = "account")`.
 
-**Câu hỏi:** Vì sao tải `Account` có thể phát sinh query bổ sung ngay cả khi profile được đánh dấu LAZY?
+**Question:** Why can loading `Account` trigger an extra query even when profile is marked LAZY?
 
-**Gợi ý:** Row `account` không chứa `profile.id` hoặc FK tới profile. Provider có thể phải kiểm tra bảng `account_profile` để biết association có tồn tại và ID profile là gì.
+**Hint:** The `account` row does not contain `profile.id` or an FK to profile. The provider may need to check `account_profile` to learn whether the association exists and what the profile's ID is.
 
-### Bài tập 3: Đọc log SQL
+### Exercise 3: Reading SQL Logs
 
-Cho log giả định:
+Given a hypothetical log:
 
 ```sql
 SELECT a.id, a.username FROM account a WHERE a.id = 42;
@@ -1378,63 +1378,63 @@ SELECT p.id, p.account_id, p.display_name
 FROM account_profile p WHERE p.account_id = 42;
 ```
 
-**Câu hỏi:** Chỉ từ log có thể kết luận đã có lazy loading không?
+**Question:** From the log alone, can you conclude lazy loading happened?
 
-**Gợi ý:** Chưa. Cần biết câu SELECT thứ hai xảy ra ngay trong `find()`, khi `getProfile()` được gọi, hay khi getter của profile được truy cập. Cũng cần xét EAGER và cache.
+**Hint:** Not yet. You need to know whether the second SELECT occurred immediately during `find()`, when `getProfile()` was called, or when a profile getter was accessed. Also consider EAGER and caching.
 
-### Bài tập 4: Chọn fetch join
+### Exercise 4: Choosing a Fetch Join
 
-Một số tài khoản chưa có profile, nhưng API cần trả danh sách **tất cả** tài khoản cùng tên hiển thị nếu có.
+Some accounts do not have profiles yet, while the API must return a list of **all** accounts along with display name if present.
 
-**Câu hỏi:** Chọn `join fetch` hay `left join fetch`?
+**Question:** Choose `join fetch` or `left join fetch`?
 
-**Gợi ý:** `left join fetch` nếu cần entity + association; hoặc dùng `LEFT JOIN` trong DTO projection nếu chỉ cần vài cột. `join fetch` dạng inner có thể loại account không có profile.
+**Hint:** `left join fetch` if entity + association is needed; or use `LEFT JOIN` in a DTO projection if only a few columns are needed. Inner `join fetch` may drop accounts lacking a profile.
 
-### Bài tập 5: Shared primary key
+### Exercise 5: Shared Primary Key
 
-`AccountProfile.id` vừa là PK vừa là FK tới `Account.id` với `@MapsId`.
+`AccountProfile.id` is both PK and FK to `Account.id` with `@MapsId`.
 
-**Câu hỏi:** Có thể kết luận inverse `Account.profile` lazy được trong mọi provider không?
+**Question:** Can you conclude inverse `Account.profile` is lazy across every provider?
 
-**Gợi ý:** Không. Shared PK cho biết ID mục tiêu có thể có nhưng không bảo đảm row profile tồn tại hoặc provider trì hoãn truy vấn kiểm tra.
+**Hint:** No. Shared PK reveals the potential target ID, yet does not guarantee a profile row exists or that every provider defers the existence query.
 
-### Bài tập 6: N+1 dù không đọc profile
+### Exercise 6: N+1 Despite Not Reading Profile
 
-Một API liệt kê 100 account chỉ trả username, nhưng SQL log có 101 SELECT.
+An API listing 100 accounts returns only usernames, yet SQL logs show 101 SELECTs.
 
-**Câu hỏi:** Hai nguyên nhân liên quan `@OneToOne` cần điều tra là gì?
+**Question:** What two `@OneToOne`-related causes should be investigated?
 
-**Gợi ý:** (1) Association còn EAGER và provider dùng secondary SELECT; (2) phía inverse LAZY nhưng provider kiểm tra tồn tại từng profile. Cần xác nhận với mapping và trace thực tế.
+**Hint:** (1) Association is still EAGER and the provider uses secondary SELECTs; (2) inverse side is LAZY yet the provider checks each profile's existence. Verify against the mapping and actual trace.
 
-### Bài tập 7: So sánh ba cách lấy dữ liệu
+### Exercise 7: Comparing Three Data-Fetching Approaches
 
-Trang danh sách cần `id`, `username`, `displayName`. Có ba cách:
+A list page needs `id`, `username`, and `displayName`. Three options:
 
-- `findAll` các Account rồi gọi `getProfile()`.
+- `findAll` Accounts then call `getProfile()`.
 - JPQL `LEFT JOIN FETCH` profile.
-- JPQL constructor projection sang `AccountSummary`.
+- JPQL constructor projection into `AccountSummary`.
 
-**Câu hỏi:** Cách nào thường rõ ý định nhất nếu client chỉ cần ba trường?
+**Question:** Which approach expresses intent most clearly if the client only needs three fields?
 
-**Gợi ý:** Projection trả DTO với đúng dữ liệu cần thiết. Fetch join phù hợp khi ứng dụng thực sự cần managed entity và association; cách đầu dễ tạo N+1 nếu thiếu fetch plan phù hợp.
+**Hint:** Projection returning a DTO with the exact data needed. Fetch join fits when the application genuinely needs managed entities and associations; the first option easily causes N+1 without a suitable fetch plan.
 
-### Bài tập 8: Đọc `optional = false`
+### Exercise 8: Reading `optional = false`
 
-Bảng `account_profile` có FK `account_id NOT NULL UNIQUE`. Developer thêm `optional = false` trên `Account.profile` để mong JPA không query kiểm tra.
+The `account_profile` table has FK `account_id NOT NULL UNIQUE`. A developer adds `optional = false` on `Account.profile` hoping JPA skips check queries.
 
-**Câu hỏi:** Khai báo này có chắc đúng nghiệp vụ không?
+**Question:** Is this declaration guaranteed to match business rules?
 
-**Gợi ý:** Chưa chắc. FK chỉ bảo đảm mỗi profile có account, không bảo đảm mỗi account có profile. Nếu account có thể thiếu profile, khai báo non-optional là sai mô hình.
+**Hint:** Not necessarily. The FK only ensures every profile has an account, not that every account has a profile. If accounts can lack profiles, declaring non-optional mismodels the domain.
 
-### Bài tập 9: Đánh giá phép đo
+### Exercise 9: Evaluating Measurements
 
-Phép đo không thấy SELECT cho profile khi gọi `find(Account.class, 42L)`, nhưng trước đó test đã tải profile trong cùng `EntityManager`.
+A measurement shows zero SELECTs for profile when calling `find(Account.class, 42L)`, but earlier in the same `EntityManager` the test had already loaded that profile.
 
-**Câu hỏi:** Có thể kết luận mapping đã tối ưu lazy không?
+**Question:** Can you conclude the mapping is lazy-optimized?
 
-**Gợi ý:** Không. First-level cache có thể che truy vấn. Dùng persistence context mới và nêu rõ cache state khi đo.
+**Hint:** No. The first-level cache may be masking the query. Use a fresh persistence context and note cache state when measuring.
 
-### Bài tập 10: Không nhầm ownership với fetch
+### Exercise 10: Do Not Confuse Ownership with Fetch
 
 ```java
 @OneToOne(
@@ -1445,21 +1445,21 @@ Phép đo không thấy SELECT cho profile khi gọi `find(Account.class, 42L)`,
 private AccountProfile profile;
 ```
 
-**Câu hỏi:** Attribute nào quyết định ownership, attribute nào quyết định nhu cầu tải, và cascade dùng để làm gì?
+**Question:** Which attribute determines ownership, which determines loading preference, and what is cascade for?
 
-**Gợi ý:** `mappedBy` xác định phía inverse; `fetch` mô tả chiến lược tải; `cascade` lan truyền thao tác persistence. Chúng độc lập về mục đích.
+**Hint:** `mappedBy` identifies the inverse side; `fetch` describes loading strategy; `cascade` propagates persistence operations. They have independent purposes.
 
-## 21. Những điểm cần ghi nhớ
+## 21. Key Takeaways
 
-- **`@OneToOne` mặc định EAGER** trong JPA. EAGER là yêu cầu nạp dữ liệu, không phải bảo đảm dùng một SQL JOIN.
-- **`FetchType.LAZY` là gợi ý.** Provider có thể tải sớm; không kết luận hiệu quả lazy chỉ từ annotation.
-- **Phía owner chứa FK** thường có thông tin target ID ngay khi đọc row; phía inverse `mappedBy` có thể cần thêm SELECT để biết target có tồn tại và ID là gì.
-- **Cấu trúc FK unique, shared primary key hoặc FK đảo chiều** ảnh hưởng khả năng lazy và SQL của provider, nhưng không thay đổi hợp đồng chuẩn về LAZY.
-- **Hibernate/EclipseLink có cơ chế proxy, enhancement/weaving** và các tối ưu riêng. Phải xem phiên bản và cấu hình thực tế.
-- **EAGER vẫn có thể gây N+1** nếu provider dùng secondary SELECT cho từng entity.
-- Khi cần cả entity và association, **`LEFT JOIN FETCH` hoặc entity graph** giúp diễn đạt fetch plan theo use case; chúng không mặc nhiên tạo cùng một SQL trong mọi provider.
-- Khi chỉ cần một số cột, **DTO projection** thường dễ giới hạn dữ liệu hơn việc tải đầy đủ entity graph.
-- **Đo trước khi kết luận:** quan sát SQL trong persistence context mới, với cả association tồn tại/không tồn tại, và theo dõi cache, số statement, dữ liệu chuyển qua mạng và thời gian thực thi.
-- **Ownership, cascade, orphan removal, fetch và transaction là những cơ chế khác nhau.** Đừng dùng một thuộc tính để suy luận hoặc thay thế chức năng của thuộc tính khác.
+- **`@OneToOne` defaults to EAGER** in JPA. EAGER is a data-loading requirement, not a guarantee of a single SQL JOIN.
+- **`FetchType.LAZY` is a hint.** Providers may still load eagerly; do not infer lazy effectiveness from the annotation alone.
+- **The FK-owning side** usually knows the target ID immediately upon reading its row; the inverse `mappedBy` side may need an extra SELECT to determine whether the target exists and what its ID is.
+- **Unique FK, shared primary key, or flipped FK structures** affect lazy feasibility and provider SQL, yet do not alter the standard contract for LAZY.
+- **Hibernate/EclipseLink have proxy, enhancement/weaving**, and provider-specific optimizations. Inspect the actual version and configuration.
+- **EAGER can still cause N+1** if the provider uses secondary SELECTs for each entity.
+- When both entity and association are needed, **`LEFT JOIN FETCH` or entity graphs** express per-use-case fetch plans; they do not inherently produce identical SQL across all providers.
+- When only a few columns are needed, **DTO projections** usually bound fetched data better than loading the full entity graph.
+- **Measure before concluding:** inspect SQL in a fresh persistence context, both with and without existing associations, tracking caching, statement counts, data transferred, and execution time.
+- **Ownership, cascade, orphan removal, fetch, and transactions are distinct mechanisms.** Do not use one attribute to infer or substitute for the behavior of another.
 
-Khi gặp một quan hệ `@OneToOne(fetch = LAZY)`, hãy bắt đầu bằng hai câu hỏi: **khóa ngoại nằm ở phía nào, và provider đang biết được điều gì về association tại thời điểm tải entity?** Sau đó dùng SQL log trong cấu hình thật để xác nhận. Cách tiếp cận này giúp đánh giá quan hệ một-một theo cả **hợp đồng JPA** lẫn **hành vi provider**, đồng thời chọn chiến lược tải dữ liệu phù hợp cho từng thao tác.
+Whenever encountering `@OneToOne(fetch = LAZY)`, start with two questions: **which side holds the foreign key, and what does the provider already know about the association when loading the entity?** Then inspect SQL logs in your actual configuration to confirm. This approach evaluates one-to-one relationships under both the **JPA contract** and **provider behavior**, while picking the right data-loading strategy for each operation.

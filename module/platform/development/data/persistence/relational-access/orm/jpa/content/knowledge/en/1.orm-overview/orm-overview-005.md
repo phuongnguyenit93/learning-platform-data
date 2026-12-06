@@ -1,14 +1,14 @@
-# Phân biệt JPA, Hibernate, JDBC và Spring Data JPA
+# Distinguishing JPA, Hibernate, JDBC, and Spring Data JPA
 
-Trong ứng dụng Java, cùng một thao tác như lưu một cuốn sách vào cơ sở dữ liệu quan hệ có thể được viết bằng JDBC, JPA, Hibernate hoặc Spring Data JPA. Bốn tên gọi này thường xuất hiện cùng nhau, nhưng **không nằm ở cùng một tầng trừu tượng**: JDBC là API làm việc với cơ sở dữ liệu bằng câu lệnh SQL; JPA (nay là Jakarta Persistence) là đặc tả chuẩn cho quản lý dữ liệu hướng đối tượng; Hibernate ORM là một triển khai ORM phổ biến, đồng thời là JPA provider; còn Spring Data JPA hỗ trợ xây dựng tầng repository trên JPA trong hệ sinh thái Spring.
+In a Java application, the same operation—such as saving a book to a relational database—can be written using JDBC, JPA, Hibernate, or Spring Data JPA. These four names frequently appear together, yet they **do not sit at the same abstraction layer**: JDBC is the API for interacting with a database via SQL statements; JPA (now Jakarta Persistence) is the standard specification for object-oriented data management; Hibernate ORM is a popular ORM implementation and also a JPA provider; and Spring Data JPA helps build the repository layer on top of JPA in the Spring ecosystem.
 
-Điều quan trọng là hiểu **ai định nghĩa hợp đồng, ai thực thi, ai rút gọn mã ứng dụng**, và lúc nào nhà phát triển phải chủ động viết SQL.
+What matters is understanding **who defines the contract, who executes it, who reduces application boilerplate**, and when developers must proactively write SQL.
 
-## 1. Trước hết: ORM giải quyết vấn đề gì?
+## 1. First: What Problem Does ORM Solve?
 
-Ứng dụng Java tổ chức dữ liệu dưới dạng đối tượng, trong khi cơ sở dữ liệu quan hệ lưu thông tin vào bảng, hàng, cột và liên kết bằng khóa ngoại. Sự khác nhau giữa hai mô hình này thường được gọi là *object–relational impedance mismatch*.
+Java applications organize data as objects, whereas relational databases store information in tables, rows, and columns linked by foreign keys. The difference between these two models is commonly called the *object–relational impedance mismatch*.
 
-Giả sử hệ thống quản lý sách có bảng:
+Suppose a book management system has a table:
 
 ~~~sql
 CREATE TABLE books (
@@ -17,33 +17,33 @@ CREATE TABLE books (
 );
 ~~~
 
-Trong Java, sách lại được biểu diễn bởi một lớp:
+In Java, a book is represented by a class:
 
 ~~~java
 public class Book {
     private Long id;
     private String title;
 
-    // Constructor, getter, setter...
+    // Constructor, getters, setters...
 }
 ~~~
 
-Khi không sử dụng ORM, lập trình viên phải viết mã chuyển từng cột từ `ResultSet` thành thuộc tính Java, và chuyển ngược thuộc tính thành tham số SQL khi ghi dữ liệu. ORM cho phép khai báo ánh xạ `Book ↔ books`, `id ↔ id`, `title ↔ title`, từ đó hỗ trợ truy vấn, ghi nhận thay đổi và quản lý vòng đời đối tượng.
+Without ORM, developers must write code converting each column from a `ResultSet` into Java attributes, and converting attributes back into SQL parameters when writing data. ORM lets you declare the mapping `Book ↔ books`, `id ↔ id`, `title ↔ title`, thereby supporting querying, change tracking, and object lifecycle management.
 
-Tuy nhiên, ORM **không xóa bỏ** kiến thức về SQL, khóa chính, khóa ngoại, chỉ mục, transaction hay cách cơ sở dữ liệu thực thi truy vấn. Nó chỉ cung cấp một tầng trừu tượng để xử lý nhiều công việc lặp lại.
+However, ORM **does not eliminate** the need to know SQL, primary keys, foreign keys, indexes, transactions, or how the database executes queries. It merely provides an abstraction layer to handle much of the repetitive work.
 
-## 2. Nhìn từ trên xuống: bốn công nghệ nằm ở đâu?
+## 2. Top-Down View: Where Do the Four Technologies Sit?
 
-Một cấu hình Spring Boot thông dụng có luồng gọi như sau:
+A common Spring Boot setup has the following call flow:
 
 ~~~text
-                  Mã nghiệp vụ Java
+                  Java Business Code
                          |
-               Spring Data JPA          (tùy chọn)
+               Spring Data JPA          (optional)
            Repository / JpaRepository
                          |
                 Jakarta Persistence
-              JPA API / EntityManager  (hợp đồng chuẩn)
+              JPA API / EntityManager  (standard contract)
                          |
                    Hibernate ORM
               JPA provider / ORM engine
@@ -51,29 +51,29 @@ Một cấu hình Spring Boot thông dụng có luồng gọi như sau:
                         JDBC
              Driver / Connection / SQL
                          |
-               Cơ sở dữ liệu quan hệ
+                Relational Database
 ~~~
 
-Có thể viết ứng dụng đi thẳng từ mã nghiệp vụ xuống `EntityManager` mà không dùng Spring Data JPA; gọi API `Session` riêng của Hibernate mà không đi qua API JPA; hoặc dùng JDBC trực tiếp, không cần ORM. Trong cấu hình ORM quan hệ phổ biến, Hibernate vẫn dùng JDBC và driver phù hợp ở tầng dưới để trao đổi với cơ sở dữ liệu.
+You can write an application going directly from business code to `EntityManager` without Spring Data JPA; call Hibernate's proprietary `Session` API without going through the JPA API; or use JDBC directly without ORM. In a typical relational ORM setup, Hibernate still uses JDBC and the appropriate driver underneath to communicate with the database.
 
-Bảng sau phân biệt các vai trò:
+The following table distinguishes their roles:
 
-| Công nghệ | Bản chất | API thường gặp | Công việc chính | Có tự triển khai ORM không? |
+| Technology | Nature | Common APIs | Primary Responsibility | Implements ORM Itself? |
 |---|---|---|---|---|
-| **JDBC** | API chuẩn của Java để truy cập dữ liệu quan hệ | `DataSource`, `Connection`, `PreparedStatement`, `ResultSet` | Gửi SQL, lấy kết quả, điều khiển transaction ở mức kết nối | Không |
-| **JPA / Jakarta Persistence** | Đặc tả và API chuẩn về persistence/ORM | `@Entity`, `EntityManager`, JPQL, Criteria API | Quy định cách ánh xạ entity, truy vấn và quản lý vòng đời entity | Không; cần provider thực thi |
-| **Hibernate ORM** | Framework ORM; một JPA provider | `Session`, `SessionFactory`; đồng thời hỗ trợ `EntityManager` | Ánh xạ và quản lý entity, tạo/thực thi SQL, dirty checking, cache... | Có |
-| **Spring Data JPA** | Thư viện thuộc Spring Data, xây dựng trên JPA | `Repository`, `JpaRepository`, `@Query` | Giảm mã repository, sinh truy vấn từ tên phương thức, hỗ trợ paging/sorting | Không; cần JPA provider |
+| **JDBC** | Standard Java API for relational data access | `DataSource`, `Connection`, `PreparedStatement`, `ResultSet` | Sends SQL, retrieves results, controls connection-level transactions | No |
+| **JPA / Jakarta Persistence** | Standard specification and API for persistence/ORM | `@Entity`, `EntityManager`, JPQL, Criteria API | Specifies how entities are mapped, queried, and lifecycle-managed | No; requires a provider to execute |
+| **Hibernate ORM** | ORM framework; a JPA provider | `Session`, `SessionFactory`; also supports `EntityManager` | Maps and manages entities, generates/executes SQL, dirty checking, caching... | Yes |
+| **Spring Data JPA** | Library in Spring Data built on JPA | `Repository`, `JpaRepository`, `@Query` | Reduces repository boilerplate, derives queries from method names, supports paging/sorting | No; requires a JPA provider |
 
-**JPA không đồng nghĩa với Hibernate.** JPA là hợp đồng chuẩn; Hibernate là một triển khai của hợp đồng đó. Những provider khác, chẳng hạn EclipseLink, cũng có thể triển khai JPA. **Spring Data JPA cũng không thay thế Hibernate**: nó thường sử dụng Hibernate ở dưới khi ứng dụng Spring Boot dùng cấu hình mặc định, nhưng có thể làm việc với provider JPA khác.
+**JPA is not synonymous with Hibernate.** JPA is the standard contract; Hibernate is one implementation of that contract. Other providers, such as EclipseLink, can also implement JPA. **Spring Data JPA does not replace Hibernate either**: it typically uses Hibernate underneath in default Spring Boot configurations, but can work with another JPA provider.
 
-> Về tên gọi: JPA vốn là viết tắt của *Java Persistence API*. Sau khi chuyển sang Jakarta EE, đặc tả chính thức mang tên **Jakarta Persistence**, nhưng cách gọi “JPA” vẫn rất phổ biến. Dự án hiện đại dùng package `jakarta.persistence.*`; mã và tài liệu cũ có thể dùng `javax.persistence.*`. Hai nhóm package thuộc những thế hệ API khác nhau, không thể tùy ý trộn chúng trong cùng một cấu hình.
+> On naming: JPA originally stood for *Java Persistence API*. After moving to Jakarta EE, the specification is officially named **Jakarta Persistence**, though calling it "JPA" remains very common. Modern projects use the `jakarta.persistence.*` package; older code and documentation may use `javax.persistence.*`. The two package groups belong to different API generations and cannot be mixed arbitrarily in the same configuration.
 
-## 3. JDBC: chủ động viết SQL và ánh xạ dữ liệu
+## 3. JDBC: Writing SQL and Mapping Data Explicitly
 
-JDBC là lựa chọn gần với cơ sở dữ liệu nhất trong bốn công nghệ. Ứng dụng chuẩn bị SQL, gắn tham số, thực thi, đọc kết quả và tự chuyển thành đối tượng phù hợp.
+JDBC is the closest option to the database among the four technologies. The application prepares SQL, binds parameters, executes it, reads results, and maps them into appropriate objects manually.
 
-Ví dụ đọc một sách theo `id`, giả sử `dataSource` đã được cấu hình và lớp `BookRow` là DTO:
+Example reading a book by `id`, assuming `dataSource` is configured and `BookRow` is a DTO:
 
 ~~~java
 public record BookRow(long id, String title) {}
@@ -98,20 +98,20 @@ public BookRow findBook(long id) throws SQLException {
 }
 ~~~
 
-Ở đây:
+Here:
 
-1. `DataSource` cung cấp một `Connection`; ứng dụng thực tế thường sử dụng connection pool.
-2. `PreparedStatement` truyền tham số bằng cơ chế binding, giúp tránh nối chuỗi giá trị người dùng trực tiếp vào SQL.
-3. `ResultSet` chứa các hàng kết quả; lập trình viên tự quyết định cách chuyển chúng sang đối tượng.
-4. `try-with-resources` đóng tài nguyên đúng cách; nếu `Connection` đến từ pool thì việc `close()` thường trả kết nối về pool.
+1. `DataSource` supplies a `Connection`; real applications typically use a connection pool.
+2. `PreparedStatement` passes parameters via binding, helping avoid concatenating user values directly into SQL.
+3. `ResultSet` holds result rows; the developer decides how to map them into objects.
+4. `try-with-resources` closes resources properly; if `Connection` comes from a pool, `close()` normally returns the connection to the pool.
 
-Nếu một thao tác cần nhiều câu SQL phải thành công hoặc thất bại cùng nhau, JDBC có thể điều khiển transaction ở mức kết nối:
+If an operation requires multiple SQL statements to succeed or fail together, JDBC can control transactions at the connection level:
 
 ~~~java
 try (Connection connection = dataSource.getConnection()) {
     connection.setAutoCommit(false);
     try {
-        // Thực thi nhiều INSERT / UPDATE bằng cùng connection.
+        // Execute multiple INSERT / UPDATE statements on the same connection.
         connection.commit();
     } catch (SQLException | RuntimeException ex) {
         connection.rollback();
@@ -120,19 +120,19 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ~~~
 
-JDBC **không mặc nhiên** tạo quan hệ giữa các đối tượng, không theo dõi thuộc tính nào đã đổi và không sinh các câu `INSERT`/`UPDATE` dựa trên entity. Đổi lại, lập trình viên kiểm soát trực tiếp câu SQL, rất phù hợp với những truy vấn đặc thù hoặc xử lý dữ liệu hàng loạt.
+JDBC **does not by default** build relationships between objects, track which attributes changed, or generate `INSERT`/`UPDATE` statements from entities. In return, the developer has direct control over SQL statements, making it well suited for specialized queries or bulk data processing.
 
-## 4. JPA: đặc tả chuẩn cho entity và persistence context
+## 4. JPA: Standard Specification for Entities and Persistence Context
 
-JPA định nghĩa *cách một ứng dụng Java nói chuyện với tầng persistence theo mô hình entity*. Các thành phần trung tâm bao gồm:
+JPA defines *how a Java application talks to the persistence layer using an entity model*. Core components include:
 
-- **Entity**: đối tượng được ánh xạ vào dữ liệu lưu trữ, thường khai báo bằng `@Entity`, `@Id`, `@Column` và các annotation quan hệ.
-- **EntityManager**: API chuẩn để `persist`, `find`, `remove`, `merge` và tạo truy vấn.
-- **Persistence context**: tập hợp các entity đang được quản lý trong một phạm vi nhất định. Với mỗi định danh entity, context quản lý một thể hiện đối tượng nhất quán.
-- **JPQL và Criteria API**: cách mô tả truy vấn dựa trên entity và thuộc tính Java, thay vì phụ thuộc hoàn toàn vào tên bảng/cột.
-- **Transaction và flush**: xác định ranh giới thay đổi và thời điểm đồng bộ trạng thái trong context xuống cơ sở dữ liệu.
+- **Entity**: an object mapped to persistent storage, typically declared with `@Entity`, `@Id`, `@Column`, and relationship annotations.
+- **EntityManager**: the standard API to `persist`, `find`, `remove`, `merge`, and create queries.
+- **Persistence context**: the set of managed entities within a given scope. For each entity identifier, the context manages a consistent object instance.
+- **JPQL and Criteria API**: ways to express queries based on Java entities and attributes rather than relying entirely on table/column names.
+- **Transaction and flush**: define mutation boundaries and when state in the context is synchronized to the database.
 
-### 4.1. Ánh xạ một entity
+### 4.1. Mapping an Entity
 
 ~~~java
 import jakarta.persistence.Entity;
@@ -152,7 +152,7 @@ public class Book {
     @Column(nullable = false, length = 255)
     private String title;
 
-    protected Book() {} // Constructor không tham số cho JPA
+    protected Book() {} // No-arg constructor for JPA
 
     public Book(String title) {
         this.title = title;
@@ -172,11 +172,11 @@ public class Book {
 }
 ~~~
 
-Đoạn entity này minh họa cách khai báo; cần bảng `books` có cơ chế sinh khóa chính tương thích với `GenerationType.IDENTITY` trong cơ sở dữ liệu đang dùng. Schema ban đầu ở mục 1 chỉ để mô tả cấu trúc, chưa thể hiện cú pháp tự sinh khóa riêng của một hệ quản trị.
+This entity snippet illustrates the declaration; the `books` table needs a primary key generation mechanism compatible with `GenerationType.IDENTITY` in the database in use. The initial schema in section 1 only illustrates structure and does not show database-specific auto-generation syntax.
 
-### 4.2. Làm việc qua EntityManager
+### 4.2. Working via EntityManager
 
-Ví dụ dưới đây dùng `EntityManager` theo chế độ *resource-local transaction* để làm rõ vai trò JPA. Trong ứng dụng Spring, transaction thường do `@Transactional` quản lý, không gọi `getTransaction()` trực tiếp như ở đây.
+The example below uses `EntityManager` in *resource-local transaction* mode to clarify JPA's role. In a Spring application, transactions are usually managed via `@Transactional` rather than calling `getTransaction()` directly as shown here.
 
 ~~~java
 EntityManager em = entityManagerFactory.createEntityManager();
@@ -187,11 +187,11 @@ try {
 
     Book book = em.find(Book.class, 10L);
     if (book == null) {
-        throw new IllegalArgumentException("Không tìm thấy sách");
+        throw new IllegalArgumentException("Book not found");
     }
 
     book.setTitle("Java Persistence");
-    // Chưa cần gọi phương thức update(...).
+    // No need to call an update(...) method.
 
     tx.commit();
 } catch (RuntimeException ex) {
@@ -204,11 +204,11 @@ try {
 }
 ~~~
 
-Khi `em.find(...)` trả về một entity đang được quản lý (*managed entity*), provider sẽ kiểm tra thay đổi của nó (*dirty checking*) và đồng bộ thành câu SQL phù hợp trong quá trình flush. Việc flush thường xảy ra trước hoặc khi commit, nhưng thời điểm thực hiện SQL còn phụ thuộc chiến lược flush, loại thao tác và provider. **Flush cũng không có nghĩa là commit**: SQL đã được gửi đi vẫn có thể bị rollback nếu transaction chưa commit.
+When `em.find(...)` returns a *managed entity*, the provider checks for modifications (*dirty checking*) and synchronizes them into appropriate SQL statements during flush. Flushing usually occurs before or at commit, though SQL execution timing also depends on flush strategy, operation type, and provider. **Flush does not mean commit either**: SQL already sent can still be rolled back if the transaction has not committed.
 
-Không phải entity nào cũng ở trạng thái managed. Một đối tượng vừa tạo bằng `new` là *new/transient*; sau `persist`, nó trở thành managed. Entity bị tách khỏi persistence context là *detached*; cần hiểu ngữ nghĩa của `merge` nếu muốn đồng bộ trạng thái từ một đối tượng detached. Một entity đã đánh dấu xóa nằm ở trạng thái *removed* trong context.
+Not every entity is managed. An object just created with `new` is *new/transient*; after `persist`, it becomes managed. An entity separated from the persistence context is *detached*; you must understand `merge` semantics to synchronize state from a detached object. An entity marked for deletion is in the *removed* state within the context.
 
-### 4.3. JPQL khác SQL như thế nào?
+### 4.3. How Does JPQL Differ from SQL?
 
 ~~~java
 List<Book> books = em.createQuery(
@@ -218,15 +218,15 @@ List<Book> books = em.createQuery(
     .getResultList();
 ~~~
 
-Trong JPQL, `Book` là **tên entity** và `b.title` là **thuộc tính Java**, thay vì tên bảng/cột như trong SQL. Provider dịch truy vấn phù hợp thành SQL. JPA cũng cho phép thực thi native SQL khi cần, nhưng câu truy vấn native phụ thuộc vào schema và có thể phụ thuộc cú pháp của cơ sở dữ liệu.
+In JPQL, `Book` is the **entity name** and `b.title` is the **Java attribute**, rather than table/column names as in SQL. The provider translates the query into appropriate SQL. JPA also allows executing native SQL when needed, though native queries depend on the schema and potentially database-specific syntax.
 
-JPA chuẩn hóa API, song **một API chuẩn không tự vận hành**. Ứng dụng cần Hibernate, EclipseLink hoặc provider tương đương để thực sự ánh xạ entity và làm việc với database.
+JPA standardizes the API, yet **a standard API does not run on its own**. An application needs Hibernate, EclipseLink, or an equivalent provider to actually map entities and interact with the database.
 
-## 5. Hibernate: bộ máy ORM triển khai JPA
+## 5. Hibernate: The ORM Engine Implementing JPA
 
-Hibernate ORM là framework thực hiện phần công việc nặng của ORM: đọc metadata ánh xạ, quản lý trạng thái entity, sinh SQL, thực hiện load/persist/update/delete, hỗ trợ lazy loading, cache và nhiều tối ưu hóa.
+Hibernate ORM is the framework that performs the heavy lifting of ORM: reading mapping metadata, managing entity state, generating SQL, performing load/persist/update/delete, supporting lazy loading, caching, and various optimizations.
 
-Khi dùng Hibernate như JPA provider, mã nghiệp vụ có thể chỉ import `jakarta.persistence.*`. Hibernate đứng sau `EntityManager` và cung cấp hành vi thực thi. Khi cần khả năng riêng của Hibernate, ứng dụng còn có thể dùng API native như `Session` và `SessionFactory`:
+When using Hibernate as a JPA provider, business code may import only `jakarta.persistence.*`. Hibernate sits behind `EntityManager` and supplies the runtime behavior. When Hibernate-specific capabilities are needed, an application can also use native APIs such as `Session` and `SessionFactory`:
 
 ~~~java
 try (Session session = sessionFactory.openSession()) {
@@ -234,7 +234,7 @@ try (Session session = sessionFactory.openSession()) {
     try {
         Book book = session.get(Book.class, 10L);
         if (book == null) {
-            throw new IllegalArgumentException("Không tìm thấy sách");
+            throw new IllegalArgumentException("Book not found");
         }
 
         book.setTitle("Hibernate ORM");
@@ -248,13 +248,13 @@ try (Session session = sessionFactory.openSession()) {
 }
 ~~~
 
-`Session` là API native của Hibernate; `EntityManager` là API chuẩn của JPA. Khi Hibernate làm provider, hai API có những khả năng tương ứng và có thể truy cập API Hibernate từ `EntityManager` bằng cơ chế `unwrap(...)` khi thực sự cần. Tuy nhiên, **viết code phụ thuộc vào Hibernate API làm giảm tính độc lập với provider**.
+`Session` is Hibernate's native API; `EntityManager` is JPA's standard API. When Hibernate is the provider, the two APIs offer corresponding capabilities, and the Hibernate API can be accessed from `EntityManager` via `unwrap(...)` when truly needed. However, **writing code coupled to Hibernate APIs reduces provider independence**.
 
-Hibernate không có nghĩa là “không bao giờ viết SQL”. Ứng dụng vẫn có thể dùng HQL, JPQL, native SQL và các công cụ truy vấn khác. Hibernate cũng không đảm bảo truy vấn nào được sinh ra cũng tối ưu: lập trình viên phải quan sát SQL thực tế, đánh giá số lượt truy vấn, chỉ mục và execution plan khi cần.
+Hibernate does not mean "never write SQL". Applications can still use HQL, JPQL, native SQL, and other query tools. Hibernate also does not guarantee every generated query is optimal: developers must inspect actual SQL, evaluate query counts, indexes, and execution plans when necessary.
 
-## 6. Spring Data JPA: giảm mã repository trong ứng dụng Spring
+## 6. Spring Data JPA: Reducing Repository Boilerplate in Spring Applications
 
-Khi chỉ dùng JPA, nhiều lớp DAO/repository thường lặp lại các thao tác như tìm theo khóa chính, lưu, xóa, phân trang và dựng truy vấn đơn giản. **Spring Data JPA** cung cấp mô hình khai báo interface repository và tạo phần triển khai cần thiết lúc runtime.
+When using JPA alone, many DAO/repository classes repeat operations such as finding by primary key, saving, deleting, pagination, and building simple queries. **Spring Data JPA** provides a model where you declare repository interfaces and it generates the required implementation at runtime.
 
 ~~~java
 import java.util.List;
@@ -265,9 +265,9 @@ public interface BookRepository extends JpaRepository<Book, Long> {
 }
 ~~~
 
-Không cần tự viết lớp triển khai cho `findById`, `findAll`, `save`, `deleteById` hay phương thức truy vấn dẫn xuất `findByTitleContainingIgnoreCase` ở trên. Spring Data JPA phân tích tên phương thức và phối hợp với JPA provider để thực hiện truy vấn.
+You do not need to write implementation classes for `findById`, `findAll`, `save`, `deleteById`, or the derived query method `findByTitleContainingIgnoreCase` above. Spring Data JPA parses the method name and works with the JPA provider to execute the query.
 
-Ví dụ service sử dụng repository:
+Example service using the repository:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -284,109 +284,109 @@ public class BookService {
     @Transactional
     public void rename(Long id, String newTitle) {
         Book book = books.findById(id)
-            .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy sách"));
+            .orElseThrow(() -> new IllegalArgumentException("Book not found"));
 
         book.setTitle(newTitle);
-        // Entity managed sẽ được đồng bộ khi transaction flush/commit.
+        // Managed entity will be synchronized when the transaction flushes/commits.
     }
 }
 ~~~
 
-Điểm khác biệt cần chú ý:
+Key distinctions to note:
 
-- `@Transactional` ở đây do **Spring Transaction Management** cung cấp; nó quản lý ranh giới transaction cho service. Annotation này không phải tính năng riêng của Spring Data JPA.
-- `JpaRepository.save(entity)` không có nghĩa chắc chắn sẽ thực thi `INSERT` ngay lập tức. Spring Data JPA xác định entity mới hay đã tồn tại để sử dụng thao tác JPA phù hợp; SQL có thể được trì hoãn đến flush, với những ngoại lệ tùy chiến lược sinh khóa và provider.
-- Khi truy vấn trở nên phức tạp, có thể dùng `@Query`, `Specification`, Criteria API, custom repository implementation hoặc native SQL. Spring Data JPA không cấm viết truy vấn thủ công.
+- `@Transactional` here is provided by **Spring Transaction Management**; it manages the transaction boundary for the service. This annotation is not an exclusive feature of Spring Data JPA.
+- `JpaRepository.save(entity)` does not guarantee an SQL `INSERT` executes immediately. Spring Data JPA determines whether an entity is new or existing to invoke the appropriate JPA operation; SQL may be deferred until flush, with exceptions depending on key generation strategy and provider.
+- When queries grow complex, you can use `@Query`, `Specification`, Criteria API, custom repository implementations, or native SQL. Spring Data JPA does not forbid writing manual queries.
 
-Trong một dự án Spring Boot thường gặp, dependency `spring-boot-starter-data-jpa` tập hợp Spring Data JPA và một JPA provider mặc định (thường là Hibernate), cùng các thành phần tích hợp cần thiết. Ứng dụng vẫn cần cấu hình kết nối và JDBC driver phù hợp với hệ quản trị cơ sở dữ liệu.
+In a typical Spring Boot project, the `spring-boot-starter-data-jpa` dependency bundles Spring Data JPA and a default JPA provider (usually Hibernate), along with required integration components. The application still needs connection settings and a JDBC driver matching the DBMS.
 
-**Không nhầm Spring Data JPA với Spring JDBC hoặc Spring Data JDBC:** Spring JDBC (ví dụ `JdbcTemplate`) giúp giảm mã xử lý JDBC; Spring Data JDBC có mô hình repository riêng nhưng không sử dụng JPA persistence context hay Hibernate theo cơ chế Spring Data JPA.
+**Do not confuse Spring Data JPA with Spring JDBC or Spring Data JDBC:** Spring JDBC (e.g., `JdbcTemplate`) reduces JDBC boilerplate; Spring Data JDBC has its own repository model and does not use JPA persistence contexts or Hibernate the way Spring Data JPA does.
 
-## 7. Cùng một chức năng, bốn cách nhìn
+## 7. Same Feature, Four Perspectives
 
-Yêu cầu: “Đổi tên sách có `id = 10`”.
+Requirement: "Rename the book with `id = 10`".
 
-| Cách tiếp cận | Nhà phát triển thường viết gì? | Ai quản lý chuyển đổi object ↔ SQL? |
+| Approach | What Does the Developer Typically Write? | Who Manages Object ↔ SQL Conversion? |
 |---|---|---|
-| JDBC | `UPDATE books SET title = ? WHERE id = ?`; gắn tham số, kiểm tra kết quả | Chính mã ứng dụng |
-| JPA | `em.find(Book.class, 10L)` rồi `book.setTitle(...)` trong transaction | JPA provider, ví dụ Hibernate |
-| Hibernate native | `session.get(Book.class, 10L)` rồi `book.setTitle(...)` trong transaction | Hibernate |
-| Spring Data JPA | `repository.findById(10L)` rồi thay đổi entity trong transaction | Spring Data JPA gọi JPA; provider thực thi ORM |
+| JDBC | `UPDATE books SET title = ? WHERE id = ?`; bind parameters, check affected rows | The application code itself |
+| JPA | `em.find(Book.class, 10L)` then `book.setTitle(...)` in a transaction | The JPA provider, e.g., Hibernate |
+| Hibernate native | `session.get(Book.class, 10L)` then `book.setTitle(...)` in a transaction | Hibernate |
+| Spring Data JPA | `repository.findById(10L)` then mutate the entity in a transaction | Spring Data JPA calls JPA; the provider executes ORM |
 
-Quan sát quan trọng: dùng Spring Data JPA **không loại bỏ** JPA và Hibernate ở các tầng bên dưới. Dùng JPA với Hibernate cũng thường **không loại bỏ** JDBC ở tầng truy cập cơ sở dữ liệu.
+Important observation: using Spring Data JPA **does not remove** JPA and Hibernate from the underlying layers. Using JPA with Hibernate also usually **does not remove** JDBC from the database access layer.
 
-### Transaction và thời điểm gửi SQL
+### Transactions and SQL Execution Timing
 
-Với JDBC trực tiếp, lập trình viên quyết định SQL và điều khiển transaction qua `Connection` (hoặc để framework quản lý). Với JPA/Hibernate, các thay đổi trên entity đang managed được theo dõi trong persistence context và thường được gửi xuống database khi flush. Spring Data JPA hỗ trợ gọi repository, còn việc quản lý transaction trong ứng dụng Spring thường do Spring Transaction Management đảm nhiệm.
+With direct JDBC, the developer chooses the SQL and controls transactions via `Connection` (or lets the framework manage them). With JPA/Hibernate, changes on managed entities are tracked in the persistence context and typically sent to the database on flush. Spring Data JPA assists repository calls, while transaction management in Spring applications is usually handled by Spring Transaction Management.
 
-Vì vậy, đừng đánh đồng các thao tác sau:
+Therefore, do not equate the following steps:
 
-- **Thay đổi thuộc tính Java**: dữ liệu trong bộ nhớ đã đổi.
-- **Flush**: ORM đồng bộ thay đổi thành các lệnh SQL gửi xuống database.
-- **Commit**: transaction được xác nhận thành công; trước commit có thể rollback.
+- **Mutating a Java attribute**: data in memory has changed.
+- **Flush**: the ORM synchronizes changes as SQL statements sent to the database.
+- **Commit**: the transaction is durably confirmed; before commit it can be rolled back.
 
-Một số thao tác `persist`/`save` có thể khiến SQL được thực hiện sớm hơn, đặc biệt khi cần lấy khóa chính từ database; không nên dựa vào giả định “mọi SQL chỉ chạy đúng lúc commit”.
+Certain `persist`/`save` calls can cause SQL to execute earlier, especially when a primary key must be obtained from the database; do not rely on the assumption that "all SQL runs strictly at commit time".
 
-## 8. Khi nào nên chọn công nghệ nào?
+## 8. When to Choose Which Technology?
 
-Đây không phải bốn lựa chọn loại trừ lẫn nhau. Bạn chọn **tầng API để viết mã**, rồi cấu hình những thành phần bên dưới cho phù hợp.
+These are not four mutually exclusive choices. You choose **which API layer to code against**, then configure the underlying components accordingly.
 
-| Bối cảnh | Hướng phù hợp | Lý do |
+| Context | Suitable Direction | Reason |
 |---|---|---|
-| Cần câu SQL đặc thù, sử dụng nhiều tính năng riêng của DBMS, hoặc muốn kiểm soát từng hàng kết quả | JDBC, thường qua Spring JDBC/JdbcTemplate nếu đang dùng Spring | SQL tường minh, dễ kiểm soát đường thực thi |
-| Ứng dụng không dùng Spring nhưng cần model entity và ORM chuẩn hóa | JPA với một provider như Hibernate | API chuẩn, có persistence context, quan hệ và dirty checking |
-| Cần chức năng chuyên biệt mà JPA chuẩn không cung cấp | Hibernate native API khi cần thiết | Truy cập trực tiếp các khả năng riêng của provider |
-| Ứng dụng Spring có CRUD, tìm kiếm và phân trang trên entity quan hệ | Spring Data JPA + JPA provider | Repository ngắn gọn, tích hợp tốt với Spring |
-| Truy vấn báo cáo phức tạp hoặc batch khối lượng lớn trong ứng dụng đang dùng JPA | Kết hợp JPA với native SQL/JDBC khi hợp lý | Giữ ORM cho nghiệp vụ chính và chủ động tối ưu các đường truy vấn quan trọng |
+| Need specialized SQL, heavy use of DBMS-specific features, or row-by-row control | JDBC, often via Spring JDBC/`JdbcTemplate` if using Spring | Explicit SQL, easy to control execution path |
+| Non-Spring application needing entity models and standardized ORM | JPA with a provider like Hibernate | Standard API with persistence context, relationships, and dirty checking |
+| Need specialized functionality not provided by standard JPA | Hibernate native API when necessary | Direct access to provider-specific capabilities |
+| Spring application with CRUD, search, and pagination over relational entities | Spring Data JPA + JPA provider | Concise repositories, strong Spring integration |
+| Complex reporting queries or high-volume batching inside a JPA app | Combine JPA with native SQL/JDBC where appropriate | Keep ORM for core domain logic and explicitly optimize critical query paths |
 
-Không có quy tắc “ORM luôn chậm hơn JDBC” hoặc “Spring Data JPA luôn nhanh hơn JPA”. Hiệu năng thực tế phụ thuộc số câu SQL, cách fetch dữ liệu, batch, index, kích thước transaction, connection pool và thiết kế truy vấn. Một câu SQL tốt có thể hiệu quả hơn nhiều lần truy cập entity; ngược lại, ORM được cấu hình đúng giúp giảm lỗi thủ công và hỗ trợ xây dựng nghiệp vụ phức tạp.
+There is no rule saying "ORM is always slower than JDBC" or "Spring Data JPA is always faster than JPA". Actual performance depends on SQL count, data fetching strategy, batching, indexes, transaction size, connection pool, and query design. A well-written SQL query can outperform multiple entity accesses; conversely, a properly configured ORM reduces manual bugs and supports building complex business logic.
 
-## 9. Các ngộ nhận dễ gặp khi đi làm
+## 9. Common Misconceptions in Production Work
 
-### “Cứ có `@Entity` là dùng JPA, không cần Hibernate nữa?”
+### "If there is `@Entity`, we're using JPA and don't need Hibernate anymore?"
 
-Không đúng. `@Entity` là metadata theo đặc tả JPA; cần JPA provider xử lý metadata và thực thi thao tác persistence. Provider thường được dự án Spring Boot sử dụng là Hibernate.
+Incorrect. `@Entity` is metadata per the JPA specification; a JPA provider is needed to process that metadata and execute persistence operations. The provider typically used by Spring Boot projects is Hibernate.
 
-### “Hibernate và JPA là hai công cụ cạnh tranh?”
+### "Are Hibernate and JPA competing tools?"
 
-Không hoàn toàn. Hibernate là một trong các triển khai JPA. Khi viết mã theo JPA API nhưng sử dụng Hibernate làm provider, bạn **đang dùng cả JPA lẫn Hibernate**, chỉ ở hai vai trò khác nhau.
+Not quite. Hibernate is one of the JPA implementations. When writing code against the JPA API while using Hibernate as the provider, you are **using both JPA and Hibernate**, just in two different roles.
 
-### “Spring Data JPA có thể hoạt động không có JPA provider?”
+### "Can Spring Data JPA run without a JPA provider?"
 
-Không. Spring Data JPA xây dựng tầng repository dựa trên JPA, nên vẫn cần một JPA provider thích hợp và cấu hình persistence.
+No. Spring Data JPA builds its repository layer on top of JPA, so it still needs an appropriate JPA provider and persistence configuration.
 
-### “Gọi `save()` thì lập tức có một SQL INSERT?”
+### "Does calling `save()` immediately execute an SQL INSERT?"
 
-Không nhất thiết. `save()` có thể tương ứng với `persist` hoặc `merge` tùy trạng thái entity. SQL có thể chạy khi flush hoặc sớm hơn tùy trường hợp; `saveAndFlush()` yêu cầu flush nhưng cũng không tương đương với commit transaction.
+Not necessarily. `save()` may correspond to `persist` or `merge` depending on entity state. SQL can run at flush or earlier depending on the case; `saveAndFlush()` triggers a flush, which is still not equivalent to committing the transaction.
 
-### “Dùng ORM thì không cần quan tâm N+1 query?”
+### "Using ORM means you don't need to worry about N+1 queries?"
 
-Ngược lại, ORM có thể khiến hiện tượng **N+1** khó nhận ra: truy vấn ban đầu lấy N entity, sau đó việc truy cập một quan hệ lazy tạo thêm N truy vấn. Cần cân nhắc fetch join, entity graph, batch fetching hoặc projection tùy yêu cầu. Lazy loading ngoài một persistence context/session khả dụng có thể gây lỗi ở Hibernate.
+On the contrary, ORM can make the **N+1** problem harder to spot: an initial query loads N entities, and accessing a lazy association then triggers N additional queries. Consider fetch joins, entity graphs, batch fetching, or projections as needed. Lazy loading outside an active persistence context/session can fail in Hibernate.
 
-### “Có JPA rồi thì để ORM tự tạo schema trên production?”
+### "With JPA, should ORM auto-generate the production schema?"
 
-ORM có thể hỗ trợ tạo/cập nhật schema trong môi trường phát triển, nhưng hệ thống production nên quản lý tiến hóa schema có kiểm soát bằng migration như Flyway hoặc Liquibase và kiểm tra trước khi triển khai. Các annotation ánh xạ không thay thế chiến lược migration.
+ORM can assist creating/updating schemas in development, but production systems should manage schema evolution in a controlled way using migrations such as Flyway or Liquibase and verify them before deployment. Mapping annotations do not replace a migration strategy.
 
-### “`@Query` luôn là SQL?”
+### "Is `@Query` always SQL?"
 
-Mặc định, truy vấn khai báo trong Spring Data JPA `@Query` là **JPQL**. Chỉ khi sử dụng chế độ native thích hợp (ví dụ `nativeQuery = true`) thì nội dung mới được hiểu là native SQL. Tên entity và thuộc tính của JPQL khác tên bảng/cột trong SQL.
+By default, queries declared in Spring Data JPA `@Query` are **JPQL**. Only when an explicit native mode is enabled (e.g., `nativeQuery = true`) is the content interpreted as native SQL. Entity and attribute names in JPQL differ from table and column names in SQL.
 
-## 10. Cách ghi nhớ khi đọc code một dự án thực tế
+## 10. How to Identify Layers When Reading a Real Project's Codebase
 
-Đọc các dấu hiệu sau để biết dự án đang dùng tầng nào:
+Look for these clues to tell which layer a project is using:
 
-| Nhìn thấy trong code | Điều đó thường cho biết |
+| Seen in Code | What It Usually Indicates |
 |---|---|
-| `DriverManager`, `DataSource`, `Connection`, `PreparedStatement`, `ResultSet` | Đang tương tác với JDBC |
-| `@Entity`, `@OneToMany`, `EntityManager`, `TypedQuery` | Đang dùng mô hình/API JPA |
-| `org.hibernate.Session`, `SessionFactory`, Hibernate-specific annotations | Đang dùng khả năng API riêng của Hibernate |
-| `JpaRepository<Book, Long>`, `findByTitle...`, `Pageable` | Đang dùng repository của Spring Data JPA |
-| `@Transactional` trên service Spring | Spring quản lý transaction; chưa đủ để kết luận dùng JDBC hay JPA |
+| `DriverManager`, `DataSource`, `Connection`, `PreparedStatement`, `ResultSet` | Interacting with JDBC |
+| `@Entity`, `@OneToMany`, `EntityManager`, `TypedQuery` | Using the JPA model/API |
+| `org.hibernate.Session`, `SessionFactory`, Hibernate-specific annotations | Using Hibernate's proprietary API capabilities |
+| `JpaRepository<Book, Long>`, `findByTitle...`, `Pageable` | Using Spring Data JPA repositories |
+| `@Transactional` on a Spring service | Spring manages transactions; not enough on its own to tell JDBC vs. JPA |
 
-Thử tự trả lời ba tình huống:
+Try answering three scenarios yourself:
 
-1. **Một service chỉ gọi `bookRepository.findById(id)`, nhưng log vẫn xuất hiện `SELECT ... FROM books`. Ai tạo truy vấn?** Spring Data JPA cung cấp lời gọi repository; JPA provider (thường Hibernate) xử lý truy vấn, và JDBC chuyển lệnh đến database.
-2. **Muốn dùng một câu lệnh SQL đặc biệt để cập nhật hàng loạt, liệu bắt buộc bỏ Spring Data JPA?** Không. Có thể dùng native query hoặc một thành phần JDBC riêng, miễn là xử lý transaction và trạng thái entity nhất quán.
-3. **Thay provider từ Hibernate sang EclipseLink mà vẫn giữ `JpaRepository` được không?** Về nguyên tắc có, vì Spring Data JPA dựa trên JPA. Tuy nhiên cần cấu hình và kiểm thử lại các điểm phụ thuộc provider, dialect, tính năng mở rộng và hành vi thực tế.
+1. **A service only calls `bookRepository.findById(id)`, yet `SELECT ... FROM books` appears in logs. Who generated the query?** Spring Data JPA provides the repository call; the JPA provider (usually Hibernate) handles the query, and JDBC sends the command to the database.
+2. **You want to run a special SQL statement for bulk updates—must you abandon Spring Data JPA?** No. You can use a native query or a separate JDBC component, provided transactions and entity states are kept consistent.
+3. **Can you swap the provider from Hibernate to EclipseLink while keeping `JpaRepository`?** In principle yes, because Spring Data JPA is built on JPA. However, you must reconfigure and retest provider-specific dependencies, dialects, extensions, and actual runtime behavior.
 
-Khi thiết kế tầng persistence cho một ứng dụng Java, hãy bắt đầu từ nhu cầu: cần kiểm soát SQL trực tiếp đến đâu, mô hình entity có phức tạp không, có dùng Spring không, và tác vụ nào cần tối ưu riêng. Từ đó xác định nên viết ở tầng JDBC, JPA, Hibernate API hay Spring Data JPA; các tầng còn lại có thể vẫn hiện diện trong cùng một ứng dụng.
+When designing the persistence layer for a Java application, start from requirements: how much direct SQL control is needed, how complex is the entity model, is Spring used, and which tasks need dedicated optimization. From there, decide whether to write code at the JDBC, JPA, Hibernate API, or Spring Data JPA layer; the other layers may still be present within the same application.

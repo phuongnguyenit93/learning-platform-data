@@ -1,311 +1,311 @@
-# Xác định sản phẩm đầu ra và trách nhiệm ở từng giai đoạn
+# Defining Deliverables and Accountability at Every Stage
 
-Khi checkout production không thể thanh toán, một đội phát hiện lỗi, một đội kiểm tra cổng thanh toán, một người rollback cấu hình, một người cập nhật khách hàng và một người chuẩn bị báo cáo hậu kiểm. Nếu không xác định **mỗi giai đoạn phải tạo ra kết quả gì và ai có quyền xác nhận**, các câu hỏi quan trọng sẽ không có lời đáp: “Ai thực sự nhận trách nhiệm điều phối?”, “Bằng chứng nào cho phép chuyển sang theo dõi?”, “Ai thông báo phục hồi?”, “Sau khi đóng, ai sửa runbook?”.
+When production checkout fails to process payments, one team detects the fault, another inspects the payment gateway, someone rolls back configuration, someone updates customers, and someone prepares the post-incident review. Without defining **what deliverable each stage must produce and who holds approval authority**, critical questions go unanswered: "Who actually owns coordination?", "What evidence permits moving to monitoring?", "Who announces recovery?", "After closure, who updates the runbook?"
 
-Ngược lại, nếu biến mỗi giai đoạn thành một biểu mẫu dài bắt buộc điền xong mới được ứng phó, đội trực có thể mất thời gian trong khi ảnh hưởng lan rộng. Thiết kế tốt phải cân bằng **đầu ra tối thiểu để ra quyết định an toàn** với **hồ sơ đầy đủ để học hỏi và bàn giao về sau**.
+Conversely, turning every stage into a long mandatory form that blocks action until completed wastes precious minutes while user impact spreads. Good design balances **minimum deliverables for safe decisions** against **sufficient documentation for future learning and handoffs**.
 
-Trong module **DEVOPS_INCIDENT_MANAGEMENT**, bài học thuộc chương **Vòng đời sự cố** và tập trung vào việc biến từng giai đoạn từ phát hiện, phân cấp mức độ ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp đến postmortem không đổ lỗi, cải tiến runbook và diễn tập thành **các sản phẩm đầu ra (deliverables), tiêu chí chấp nhận và trách nhiệm rõ ràng**.
+Within the **DEVOPS_INCIDENT_MANAGEMENT** module, this lesson belongs to the **Incident Lifecycle** chapter and focuses on converting every phase—from detection, impact severity triage, Incident Command organization, investigation, mitigation, and recovery verification, through emergency communication, blameless postmortems, runbook improvements, and drills—into **concrete deliverables, acceptance criteria, and clear accountability**.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you can:**
 
-1. Phân biệt **sản phẩm đầu ra**, **bằng chứng**, **quyết định**, **hành động** và **trạng thái** trong incident.
-2. Gắn từng giai đoạn với đầu ra tối thiểu, người thực hiện, người chịu trách nhiệm phê duyệt và người nhận bàn giao.
-3. Thiết kế ma trận **RACI** đủ rõ cho các vai trò Incident Commander, Technical Lead, Communications Lead, Scribe, on-call, service owner và người phụ trách hậu kiểm.
-4. Xác định **điều kiện hoàn tất giai đoạn (exit criteria/definition of done)** dựa trên tác động, không chỉ dựa trên việc đã thao tác công cụ.
-5. Duy trì một bộ hồ sơ có thể kiểm toán, tránh thất lạc việc tồn và cải tiến quy trình qua diễn tập.
+1. Distinguish **deliverables**, **evidence**, **decisions**, **activities**, and **states** during an incident.
+2. Pair every stage with its minimum deliverable, executor, approver, and handoff recipient.
+3. Design a clear **RACI** matrix covering Incident Commander, Technical Lead, Communications Lead, Scribe, on-call, service owner, and postmortem owner.
+4. Define **stage exit criteria (definition of done)** grounded in impact rather than merely running tool commands.
+5. Maintain an auditable record that prevents dropped follow-ups and strengthens processes through drills.
 
-## 1. Đầu ra là gì, và khác gì với hoạt động hay bằng chứng?
+## 1. What Is a Deliverable, and How Does It Differ from an Activity or Evidence?
 
-Trong quản lý incident, người trực thường nhắc “đang làm”, “đã xong” nhưng không nói rõ **xong việc gì và xong theo tiêu chuẩn nào**. Trước khi phân vai, cần phân biệt năm đối tượng:
+During incidents, responders often say "working on it" or "done" without specifying **what is finished and by what standard**. Before assigning roles, separate five concepts:
 
-| Khái niệm | Câu hỏi | Ví dụ với sự cố thanh toán |
+| Concept | Question | Checkout Incident Example |
 |---|---|---|
-| **Hoạt động (activity)** | Chúng ta đang làm gì? | Kiểm tra trace, chạy synthetic checkout, rollback feature flag. |
-| **Bằng chứng (evidence)** | Điều gì chứng minh hiện trạng/kết quả? | Biểu đồ tỷ lệ giao dịch thành công, log timeout, kết quả đối soát. |
-| **Quyết định (decision)** | Ai chọn hướng xử lý và dựa vào lý do gì? | IC quyết định SEV2 và phê duyệt chuyển sang Monitoring. |
-| **Đầu ra (deliverable)** | Sau một chặng, người tiếp theo nhận được thứ gì hữu ích? | Bản mô tả phạm vi sự cố, kế hoạch giảm thiểu, hồ sơ phục hồi có bằng chứng. |
-| **Trạng thái (state)** | Quy trình đang ở điểm kiểm soát nào? | DECLARED, RESPONDING, MONITORING, RESOLVED, CLOSED. |
+| **Activity** | What are we doing? | Inspecting traces, running synthetic checkout, rolling back a feature flag. |
+| **Evidence** | What proves current state or outcome? | Transaction success-rate chart, timeout logs, reconciliation results. |
+| **Decision** | Who chose the path forward and why? | IC set SEV2 and approved entering Monitoring. |
+| **Deliverable** | After a stage, what usable artifact does the next person receive? | Impact scope summary, mitigation plan, evidence-backed recovery record. |
+| **State** | Which process checkpoint are we at? | DECLARED, RESPONDING, MONITORING, RESOLVED, CLOSED. |
 
-**Đã thực hiện một hoạt động không đồng nghĩa đã đạt đầu ra.** Chạy rollback thành công là một hành động; đầu ra của chặng giảm thiểu là **tác động đã giảm được chứng minh** hoặc một quyết định rõ rằng biện pháp chưa hiệu quả và cần đổi hướng.
+**Completing an activity does not mean producing the deliverable.** Executing a successful rollback is an activity; the deliverable of mitigation is **verified impact reduction** or a clear decision that the measure failed and a new direction is needed.
 
-**Một tài liệu chỉ hữu dụng khi có người nhận và tiêu chí dùng được.** “Đã tạo ticket incident” chưa đủ nếu ticket không có ID, owner, phạm vi ảnh hưởng, trạng thái và bước tiếp theo. “Đã viết postmortem” chưa đủ nếu không có hành động có người phụ trách hoặc kết luận không dựa trên dữ liệu.
+**A document is useful only when it has a recipient and usability criteria.** "Created an incident ticket" falls short if the ticket lacks an ID, owner, impact scope, state, and next step. "Wrote a postmortem" falls short without assigned action items or data-backed conclusions.
 
-### Các lớp đầu ra nên tách biệt
+### Tiers of Deliverables to Keep Separate
 
-- **Đầu ra tức thời:** đủ để IC và người trực **hành động ở phút tiếp theo**; thường chỉ vài trường quan trọng.
-- **Đầu ra chuyển giao:** đủ để **người nhận ca hoặc nhóm khác** tiếp tục mà không hỏi lại toàn bộ.
-- **Đầu ra hậu kiểm:** đủ để **giải thích, học hỏi, thay đổi hệ thống và kiểm chứng hiệu quả**.
+- **Immediate deliverables:** sufficient for the IC and responders to **act in the next minute**; typically just a few critical fields.
+- **Handoff deliverables:** sufficient for **the incoming shift or another team** to continue without re-asking everything.
+- **Post-incident deliverables:** sufficient to **explain, learn, change the system, and verify effectiveness**.
 
-Không cần đợi đầu ra hậu kiểm mới được chuyển từ điều tra sang giảm thiểu. Ngược lại, không thể dùng một câu chat ngắn thay cho bằng chứng phục hồi nếu chưa kiểm tra tác động người dùng.
+You never wait for post-incident deliverables before moving from investigation to mitigation. Conversely, a brief chat message cannot substitute for recovery evidence without checking user impact.
 
-## 2. Bản đồ vòng đời và đầu ra chính
+## 2. Lifecycle Map and Primary Deliverables
 
-Một workflow tham khảo có thể được biểu diễn như sau. Trong thực tế các nhánh điều tra, giảm thiểu và truyền thông thường chạy **song song**, và có thể quay lại khi phát hiện thông tin mới hoặc lỗi tái phát.
+A reference workflow appears below. In reality, investigation, mitigation, and communication tracks run **in parallel**, and flows loop backward whenever new facts or recurrences emerge.
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện tín hiệu<br/>Bản ghi alert và tác động ban đầu"] --> B["Triage, phân cấp<br/>Phạm vi + severity tạm thời"]
-    B --> C{"Đủ điều kiện declare?"}
-    C -->|"Không"| X["Event được theo dõi<br/>Lý do và owner"]
-    C -->|"Có"| D["Declare & Incident Command<br/>ID + IC + kênh + nhịp cập nhật"]
-    D --> E["Điều tra<br/>Giả thuyết + evidence + quyết định"]
-    E --> F["Giảm thiểu<br/>Kế hoạch + hành động + kết quả đo"]
-    F --> G["Monitoring<br/>Kế hoạch kiểm tra + cửa sổ ổn định"]
-    G -->|"Tái phát / chưa đạt"| E
-    G -->|"Đạt recovery criteria"| H["Xác nhận phục hồi<br/>Bằng chứng + quyết định IC"]
-    H --> I["Đóng điều phối<br/>Truyền thông + handoff + owner"]
-    I --> J["Postmortem không đổ lỗi<br/>Phân tích + action items"]
-    J --> K["Cải tiến & diễn tập<br/>Thay đổi + kết quả kiểm chứng"]
+    A["Signal detection<br/>Alert record and initial impact"] --> B["Triage, classification<br/>Scope + provisional severity"]
+    B --> C{"Meets declare criteria?"}
+    C -->|"No"| X["Tracked event<br/>Reason and owner"]
+    C -->|"Yes"| D["Declare & Incident Command<br/>ID + IC + channel + update cadence"]
+    D --> E["Investigation<br/>Hypotheses + evidence + decisions"]
+    E --> F["Mitigation<br/>Plan + action + measured outcome"]
+    F --> G["Monitoring<br/>Check plan + stability window"]
+    G -->|"Recurrence / unmet"| E
+    G -->|"Recovery criteria met"| H["Confirm recovery<br/>Evidence + IC decision"]
+    H --> I["Close coordination<br/>Comms + handoff + owners"]
+    I --> J["Blameless postmortem<br/>Analysis + action items"]
+    J --> K["Improvement & drills<br/>Changes + verification results"]
     K --> A
 ~~~
 
-### Ma trận sản phẩm đầu ra theo giai đoạn
+### Stage-by-Stage Deliverable Matrix
 
-| Giai đoạn | Sản phẩm đầu ra tối thiểu | Ai chịu trách nhiệm quyết định/chấp nhận? | Ai tạo hoặc cung cấp bằng chứng? |
+| Stage | Minimum Deliverable | Accountable Decision Maker / Approver | Who Produces or Supplies Evidence? |
 |---|---|---|---|
-| **0. Phát hiện** | Alert/event hoặc báo cáo được xác nhận có dấu hiệu tác động, có nguồn và timestamp. | On-call phụ trách tiếp nhận. | Monitoring, support, người báo lỗi, đội quan sát. |
-| **1. Triage & phân cấp** | Phạm vi đã biết/chưa biết, ước lượng impact start, severity tạm thời, quyết định escalate/declare. | On-call có thẩm quyền theo runbook; IC khi đã nhận vai trò. | On-call, service owner, SME, support. |
-| **2. Declare & thiết lập chỉ huy** | Incident ID, IC, kênh điều phối, phân vai, mục tiêu, nhịp và mốc cập nhật. | IC. | On-call, điều phối viên, Scribe, Communications Lead. |
-| **3. Điều tra** | Danh sách giả thuyết có mức chắc chắn, evidence, câu hỏi mở và hướng kiểm tra tiếp. | Technical Lead về kỹ thuật; IC về ưu tiên xử lý. | SME, kỹ sư, observability, dependency owner. |
-| **4. Giảm thiểu** | Kế hoạch thay đổi an toàn, owner, đường lui, tiêu chí hiệu quả và kết quả sau can thiệp. | IC điều phối quyết định, người có thẩm quyền thay đổi phê duyệt theo chính sách. | Technical Lead, người thực hiện, service owner. |
-| **5. Monitoring** | Kế hoạch xác minh phục hồi: SLI, luồng nghiệp vụ, phân đoạn, dữ liệu, cửa sổ, owner. | IC xác nhận vào Monitoring; Technical Lead xác minh điều kiện kỹ thuật. | On-call, SME, chủ sở hữu dữ liệu/nghiệp vụ. |
-| **6. Recovery/Resolved** | Quyết định phục hồi có timestamp, phạm vi, bằng chứng và tồn đọng đã đánh giá. | IC hoặc người được ủy quyền. | Technical Lead, business/data owner, người theo dõi. |
-| **7. Closed/handoff** | Timeline, thông báo, rủi ro còn lại, ticket follow-up, người nhận và mốc hẹn. | IC/người được ủy quyền đóng. | Scribe, Communications Lead, các owner công việc. |
-| **8. Postmortem** | Báo cáo không đổ lỗi: tác động, timeline kiểm chứng, cơ chế, yếu tố góp phần, action items. | Postmortem owner/facilitator và bên phê duyệt theo policy. | IC, Tech Lead, Scribe, Communications, service owner. |
-| **9. Cải tiến & diễn tập** | Thay đổi đã triển khai, kiểm thử xác nhận và cập nhật runbook/monitoring. | Chủ sở hữu hành động hoặc service owner; người giám sát chương trình cải tiến theo dõi. | Kỹ sư phụ trách, SRE, QA, người điều phối diễn tập. |
+| **0. Detection** | Verified alert/event or report showing impact cues, with source and timestamp. | On-call owning intake. | Monitoring, support, reporters, observability team. |
+| **1. Triage & grading** | Known/unknown scope, estimated impact start, provisional severity, escalate/declare decision. | Authorized on-call per runbook; IC once assigned. | On-call, service owner, SME, support. |
+| **2. Declare & establish command** | Incident ID, IC, coordination channel, role assignments, goals, update cadence and next time. | IC. | On-call, coordinator, Scribe, Communications Lead. |
+| **3. Investigation** | Prioritized hypothesis list with confidence, evidence, open questions, next checks. | Technical Lead on tech; IC on response priority. | SMEs, engineers, observability, dependency owners. |
+| **4. Mitigation** | Safe change plan, owner, revert path, effectiveness criteria, and post-action measurement. | IC coordinates decision; change authority approves per policy. | Technical Lead, executor, service owner. |
+| **5. Monitoring** | Recovery verification plan: SLIs, business flows, segments, data, window, owner. | IC approves entering Monitoring; Technical Lead verifies tech conditions. | On-call, SME, data/business owners. |
+| **6. Recovery/Resolved** | Recovery decision with timestamp, scope, evidence, and evaluated backlog. | IC or authorized delegate. | Technical Lead, business/data owner, watcher. |
+| **7. Closed/handoff** | Timeline, notices, residual risks, follow-up tickets, recipients, and deadlines. | IC/authorized closer. | Scribe, Communications Lead, action owners. |
+| **8. Postmortem** | Blameless report: impact, reconciled timeline, mechanism, contributing factors, action items. | Postmortem owner/facilitator and approver per policy. | IC, Tech Lead, Scribe, Comms, service owner. |
+| **9. Improvement & drills** | Deployed changes, verification tests, and runbook/monitoring updates. | Action owner or service owner; improvement program lead tracks. | Responsible engineers, SRE, QA, drill coordinator. |
 
-Đây là **mẫu trách nhiệm gợi ý**, không phải tổ chức bắt buộc của mọi doanh nghiệp. Đội nhỏ có thể một người kiêm nhiều vai trò; đội lớn có thể phân người duyệt thay đổi, owner dữ liệu và nhóm truyền thông riêng. Tuy nhiên, **mỗi quyết định phải có một đầu mối chịu trách nhiệm rõ tại thời điểm thực hiện**.
+This is a **suggested responsibility model**, not a rigid org chart. Small teams may combine roles; large organizations may separate change approvers, data owners, and comms teams. Still, **every decision needs one clear accountable point at execution time**.
 
-## 3. Giai đoạn phát hiện: đầu ra là tín hiệu có thể triage
+## 3. Detection Stage: Deliverable Is a Triageable Signal
 
-### Đầu vào
+### Inputs
 
-- Alert từ SLI/SLO, ứng dụng, infrastructure hoặc dependency.
-- Synthetic test thất bại, phản ánh khách hàng, ticket support, báo cáo business owner.
-- Dữ liệu log/trace, số lượng giao dịch hoặc sai lệch dữ liệu được phát hiện qua đối soát.
+- Alerts from SLI/SLO, application, infrastructure, or dependencies.
+- Failed synthetic tests, customer reports, support tickets, business-owner flags.
+- Log/trace anomalies, transaction counts, or data discrepancies surfaced by reconciliation.
 
-### Sản phẩm đầu ra tối thiểu
+### Minimum Deliverable
 
-**Phiếu tín hiệu có thể hành động**, ngay cả khi chưa declare incident, cần gồm:
+An **actionable signal sheet**, even before declaring an incident, should include:
 
-1. **Dịch vụ/luồng nghiệp vụ** có khả năng bị ảnh hưởng.
-2. **Điều được quan sát** (ví dụ checkout success rate thấp); khác với giả thuyết nguyên nhân.
-3. **Thời điểm tín hiệu đầu tiên**, nguồn, link và múi giờ.
-4. **Phạm vi sơ bộ:** môi trường, vùng, tenant, loại giao dịch hoặc nhóm khách hàng.
-5. **Người nhận trách nhiệm triage**, thời hạn đánh giá lại hoặc escalation.
+1. **Potentially affected service/business flow**.
+2. **Observed symptom** (e.g., low checkout success rate)—distinct from causal hypotheses.
+3. **First signal timestamp**, source, link, and timezone.
+4. **Preliminary scope:** environment, region, tenant, transaction type, or user cohort.
+5. **Triage owner**, re-evaluation deadline, or escalation path.
 
-### Ai chịu trách nhiệm?
+### Who Is Accountable?
 
-Monitoring tạo alert; **on-call** hoặc người trực tiếp nhận chịu trách nhiệm xác minh/định tuyến tín hiệu. Nếu alert ảnh hưởng nhiều dịch vụ, có thể cần chỉ định người triage tạm thời trước khi IC được công bố.
+Monitoring emits the alert; **on-call** or direct intake owns validating/routing the signal. If an alert hits multiple services, an interim triage owner may be needed before an IC is appointed.
 
-### Tiêu chí kết thúc giai đoạn
+### Stage Exit Criteria
 
-- Có người nhận nhiệm vụ và nhận diện được tín hiệu cần đánh giá **hoặc** ghi lý do đó là nhiễu/false positive theo chính sách.
-- Có nguồn để truy ngược, không chỉ câu “monitoring đỏ”.
-- Đã định thời điểm và người thực hiện triage bước tiếp.
+- An owner took responsibility and identified a signal needing assessment **or** logged why it is noise/false positive per policy.
+- Traceable source links exist—never just "monitoring is red."
+- Next triage step has an explicit owner and time.
 
-**Không chờ xác nhận root cause mới bắt đầu triage.** Dữ liệu có thể chỉ ra rủi ro nghiêm trọng trước khi người dùng phản ánh; runbook phải quy định ngưỡng để xử lý trường hợp phòng ngừa.
+**Never wait for root-cause confirmation before starting triage.** Data can reveal severe risk prior to customer complaints; runbooks should specify thresholds for preventive handling.
 
-### Lỗi thường gặp
+### Common Mistakes
 
-Alert không có môi trường hoặc vùng, gửi sai người, link dashboard đã hết hạn hoặc chỉ đưa một giá trị CPU mà không có tác động nghiệp vụ. Sản phẩm đầu ra thiếu thông tin này khiến đội trực mất phút tìm hiểu thay vì đánh giá ảnh hưởng.
+Alerts missing environment or region, routed to the wrong team, carrying expired dashboard links, or reporting raw CPU without business impact. Missing fields waste precious minutes hunting context instead of sizing impact.
 
-## 4. Giai đoạn triage và phân cấp: đầu ra là quyết định có căn cứ
+## 4. Triage and Grading Stage: Deliverable Is an Evidence-Backed Decision
 
-### Cần xác định
+### What Must Be Determined
 
-Triage trả lời: **“Có incident cần kích hoạt không? Ai đang bị ảnh hưởng? Cần mức ứng phó nào?”**. Đội không phải giải thích hoàn toàn vì sao lỗi xảy ra mới được trả lời các câu hỏi này.
+Triage answers: **"Does an incident need activation? Who is impacted? What response level is required?"** Teams do not need a complete explanation of why the bug happened to answer these.
 
-### Sản phẩm đầu ra
+### Deliverables
 
-| Thành phần | Ví dụ |
+| Element | Example |
 |---|---|
-| **Impact statement** | “Khoảng 18% checkout tại vùng A thất bại; API lỗi tăng từ khoảng 09:02.” |
-| **Scope và uncertainty** | “Đã xác nhận vùng A; chưa rõ vùng B có ảnh hưởng không.” |
-| **Risk assessment** | “Có nguy cơ giao dịch bị treo; chưa có bằng chứng mất dữ liệu.” |
-| **Severity tạm thời** | “SEV2 theo tiêu chí ảnh hưởng của tổ chức, sẽ đánh giá lại khi có dữ liệu.” |
-| **Decision** | “Declare incident” hoặc “tiếp tục quan sát và đánh giá lại trong 5 phút”. |
-| **Handoff** | Tên người tiếp nhận IC hoặc escalation tới người có quyền declare. |
+| **Impact statement** | "~18% of checkouts in region A failing; API errors rose around 09:02." |
+| **Scope and uncertainty** | "Confirmed region A; unknown whether region B is affected." |
+| **Risk assessment** | "Risk of stuck transactions; no evidence yet of data loss." |
+| **Provisional severity** | "SEV2 per organizational impact criteria; will re-evaluate as data arrives." |
+| **Decision** | "Declare incident" or "keep watching and re-evaluate in 5 minutes." |
+| **Handoff** | Incoming IC name or escalation to someone authorized to declare. |
 
-Mốc ảnh hưởng bắt đầu (**impact_started_at**) có thể là ước lượng; mốc phát hiện (**detected_at**) và quyết định công bố (**declared_at**) phải được lưu riêng khi có. Đừng lấy giờ tạo ticket làm thay thế cho giờ người dùng bắt đầu bị ảnh hưởng.
+Impact start (`impact_started_at`) may be an estimate; detection (`detected_at`) and declaration (`declared_at`) must be stored separately when available. Never substitute ticket creation time for when users first felt impact.
 
-### Người chịu trách nhiệm
+### Accountable Owners
 
-**On-call có thẩm quyền triage/declare** đưa quyết định ban đầu theo runbook; nếu đã có IC, IC chịu trách nhiệm cập nhật severity và phạm vi. **Technical Lead/SME** cung cấp xác minh, **support/business owner** có thể bổ sung tác động của người dùng.
+**On-call authorized to triage/declare** makes the initial call per runbook; once assigned, the IC owns updating severity and scope. **Technical Lead/SME** supplies validation; **support/business owners** add user-impact context.
 
-### Exit criteria
+### Exit Criteria
 
-- Có **quyết định rõ**: declare/escalate, giữ event đang theo dõi hoặc loại false positive.
-- Có **người sở hữu quyết định**, timestamp, lý do và bước kế tiếp.
-- Nếu tác động nghiêm trọng, không trì hoãn kích hoạt Incident Command chỉ vì thiếu RCA.
+- **Explicit decision:** declare/escalate, retain as tracked event, or dismiss as false positive.
+- **Decision owner**, timestamp, rationale, and next step recorded.
+- Under severe impact, never delay activating Incident Command due to missing RCA.
 
-Triage có thể lặp khi thông tin mới đến; severity là **đánh giá động**, không phải lựa chọn bất biến lúc đầu.
+Triage repeats as fresh information arrives; severity is a **dynamic assessment**, not an immutable initial pick.
 
-## 5. Giai đoạn công bố và Incident Command: đầu ra là cơ chế phối hợp hoạt động được
+## 5. Declaration and Incident Command Stage: Deliverable Is a Working Coordination Setup
 
-“Đã tạo incident” chỉ có giá trị khi những người cần phối hợp biết **ai quyết, ai làm và cập nhật ở đâu**.
+"Ticket created" only matters when collaborators know **who decides, who executes, and where updates live**.
 
-### Bộ đầu ra tối thiểu khi declare
+### Minimum Declaration Deliverable Set
 
-- **Incident ID** và thời điểm công bố có múi giờ.
-- **Tác động và severity tạm thời**; phân biệt điều đã xác minh và chưa biết.
-- **Incident Commander (IC)** hoặc on-call tạm nhận vai trò, kèm đường escalation nếu không liên lạc được.
-- **Kênh điều phối chính** (incident bridge, chat channel hoặc công cụ tương đương).
-- **Technical Lead/owner kỹ thuật**, người xử lý luồng tác động chính.
-- **Communications Lead và Scribe** khi mức độ/nhân sự cho phép; đội nhỏ có thể ghi rõ ai kiêm nhiệm.
-- **Mục tiêu ưu tiên** (ví dụ giảm checkout failure, bảo vệ tính toàn vẹn giao dịch).
-- **Giờ cập nhật tiếp theo** cho đội và stakeholder; nguyên tắc gửi thông báo ban đầu.
+- **Incident ID** and declaration timestamp with timezone.
+- **Impact and provisional severity**; separate verified facts from unknowns.
+- **Incident Commander (IC)** or acting on-call owner, plus escalation path if unreachable.
+- **Primary coordination channel** (incident bridge, chat channel, or equivalent).
+- **Technical Lead/technical owner** handling the primary impact track.
+- **Communications Lead and Scribe** where severity/staffing permit; small teams note who wears multiple hats.
+- **Priority objective** (e.g., cut checkout failures, protect transaction integrity).
+- **Next update time** for responders and stakeholders; initial notice plan.
 
-### “Definition of ready” cho ứng phó
+### "Definition of Ready" for Response
 
-Ứng phó đã sẵn sàng khi có **một đầu mối điều phối**, người trực chủ chốt được nhận nhiệm vụ và những quyết định quan trọng có nơi ghi lại. Không đòi tất cả vai trò, giả thuyết và công cụ được hoàn thiện như một checklist hành chính trước khi bắt đầu giảm thiểu.
+Response is ready once **one coordination anchor exists**, key responders are engaged, and major decisions have a place to be logged. Never turn every role, hypothesis, and tool into a bureaucratic gate blocking mitigation.
 
-**IC có trách nhiệm điều phối, không phải tự sửa mọi dịch vụ.** Technical Lead chịu chất lượng phương án kỹ thuật; người có quyền thay đổi production chịu phê duyệt theo chính sách; Communications Lead chịu việc đưa thông tin tới đúng đối tượng.
+**The IC coordinates rather than fixing every service personally.** Technical Lead owns technical plan quality; production change approvers approve per policy; Communications Lead owns delivering accurate updates to the right audiences.
 
-### Mẫu “command card” đầu incident
+### Sample Initial "Command Card"
 
 ~~~yaml
 incident_id: INC-2026-081
-title: 'Checkout thất bại tại vùng A'
+title: 'Checkout failures in region A'
 service: checkout
 severity: SEV2
 workflow_state: RESPONDING
 declared_at: '2026-12-01T09:12:00+07:00'
-incident_commander: 'IC ca truc'
+incident_commander: 'On-call IC'
 technical_lead: 'Checkout TL'
-communications_owner: 'Comms ca truc'
+communications_owner: 'On-call Comms'
 scribe: 'Timeline keeper'
-impact: 'Khoảng 18% giao dịch checkout lỗi; ảnh hưởng từ 09:02 (ước lượng)'
+impact: '~18% checkout transactions failing; impact since ~09:02 (estimated)'
 known_unknowns:
-  - 'Chưa biết tác động tới tenant ít lưu lượng'
-  - 'Chưa xác nhận root cause'
+  - 'Impact on low-traffic tenants unknown'
+  - 'Root cause not yet confirmed'
 next_internal_update_at: '2026-12-01T09:20:00+07:00'
 next_stakeholder_update_at: '2026-12-01T09:25:00+07:00'
-bridge: 'Kênh điều phối INC-2026-081'
+bridge: 'Coordination channel INC-2026-081'
 ~~~
 
-Đây là **schema minh họa**, không phải định dạng chuẩn của sản phẩm quản lý incident nào. Trong hệ thống thật, không nên dùng tên cá nhân, đường dẫn và token nhạy cảm trong bản chia sẻ ngoài phạm vi được phép.
+This is an **illustrative schema**, not a standard format of any specific incident product. In real environments, omit personal names, sensitive URLs, and tokens from copies shared outside authorized circles.
 
-## 6. Giai đoạn điều tra: đầu ra là tri thức có mức chắc chắn và kế hoạch kiểm chứng
+## 6. Investigation Stage: Deliverable Is Confidence-Tagged Knowledge and a Verification Plan
 
-Điều tra diễn ra trước, trong và sau giảm thiểu. **Sản phẩm đầu ra của điều tra trực tiếp không nhất thiết là root cause hoàn chỉnh.**
+Investigation runs before, during, and after mitigation. **Live investigation's deliverable is rarely a finished root cause.**
 
-### Đầu ra bắt buộc về mặt vận hành
+### Mandatory Operational Deliverables
 
-1. **Danh sách giả thuyết ưu tiên**, có mức chắc chắn: nghi ngờ, đã khoanh vùng hoặc xác nhận.
-2. **Bằng chứng ủng hộ/phản bác**: log, trace, metric, thay đổi gần đây, kết quả kiểm thử.
-3. **Các câu hỏi chưa biết**, ai kiểm tra, khi nào báo lại.
-4. **Mô hình phạm vi tác động**: lỗi chỉ một vùng, một dependency, một phiên bản hay nhiều luồng.
-5. **Khuyến nghị phương án giảm thiểu an toàn**, dự kiến cách đo hiệu quả.
-6. **Sự kiện timeline** về nhận định và khi nhận định bị bác bỏ.
+1. **Prioritized hypothesis list**, tagged with certainty: suspected, localized, or confirmed.
+2. **Supporting/refuting evidence:** logs, traces, metrics, recent changes, test results.
+3. **Open unknown questions**, who is checking, and when they report back.
+4. **Impact scope model:** single region, dependency, version, or multiple flows.
+5. **Recommended safe mitigation option** with expected effectiveness measures.
+6. **Timeline events** capturing assessments and when hypotheses are disproven.
 
-### Ví dụ bảng giả thuyết
+### Example Hypothesis Board
 
-| Giả thuyết | Dữ liệu hiện có | Điều cần kiểm chứng | Owner | Tình trạng |
+| Hypothesis | Current Data | What Needs Verification | Owner | Status |
 |---|---|---|---|---|
-| Routing v2 gây timeout. | Lỗi tăng sau khi bật flag; trace nhiều timeout ở nhánh mới. | So sánh canary/routing cũ, kiểm tra lỗi các nhóm traffic. | TL checkout | **Suspected**, ưu tiên cao. |
-| Database bão hòa gây lỗi. | CPU DB tăng lúc lưu lượng cao. | Đối chiếu wait time, pool, đường request lỗi. | DB SME | **Chưa đủ bằng chứng**. |
-| Nhà cung cấp thanh toán gián đoạn. | Gateway trả timeout một số request. | Kiểm tra endpoint, status vendor và request trace. | Payment SME | Đang xác minh. |
+| Routing v2 causes timeouts. | Errors rose after flag enabled; traces show timeouts on new branch. | Compare canary/old routing; check errors across traffic cohorts. | Checkout TL | **Suspected**, high priority. |
+| Database saturation causes errors. | DB CPU climbed at peak traffic. | Check wait times, pool usage, failing request paths. | DB SME | **Insufficient evidence**. |
+| Payment provider outage. | Gateway timed out on some requests. | Check endpoints, vendor status, request traces. | Payment SME | Verifying. |
 
-Nếu có bằng chứng mới bác bỏ giả thuyết, cập nhật trạng thái và **giữ lịch sử quyết định**; không viết lại nhận định cũ thành một kết luận mà người trực lúc đó chưa thể biết.
+When new evidence refutes a hypothesis, update status while **keeping decision history**; never rewrite past assessments into conclusions responders could not have known then.
 
-### Phân vai
+### Role Split
 
-**Technical Lead** chịu trách nhiệm phối hợp điều tra kỹ thuật và đưa khuyến nghị đủ kiểm chứng; **IC** quyết định ưu tiên giữa điều tra và giảm tác động; **SME** kiểm tra các thành phần; **Scribe** ghi nhận các mốc quan trọng.
+**Technical Lead** coordinates technical investigation and provides verified recommendations; **IC** balances priorities between investigation and impact reduction; **SMEs** inspect components; **Scribe** records major milestones.
 
-### Exit criteria
+### Exit Criteria
 
-Không có yêu cầu phải “xác định root cause” trước khi chuyển sang giảm thiểu. Exit hợp lệ khi có **một hành động an toàn với điều kiện kiểm chứng rõ**, hoặc khi đã có thông tin đủ để tiếp tục theo một nhánh khác. Nếu chưa biết gì đáng tin cậy, đội vẫn phải nêu điều chưa biết và bước khám phá tiếp theo.
+There is no requirement to "identify root cause" before entering mitigation. Exit is valid once **a safe action with clear verification criteria** exists, or enough facts exist to pursue another track. If nothing reliable is known yet, still document unknowns and the next discovery step.
 
-## 7. Giai đoạn giảm thiểu: đầu ra là tác động giảm được xác minh
+## 7. Mitigation Stage: Deliverable Is Verified Impact Reduction
 
-Một kế hoạch có thể hợp lý nhưng hành động thất bại. Vì vậy đầu ra gồm **hai tầng**: **kế hoạch thực thi an toàn** và **bằng chứng kết quả sau thực thi**.
+A plan can be sound while execution fails. Therefore deliverables have **two layers**: a **safe execution plan** and **post-execution outcome evidence**.
 
-### 7.1. “Mitigation action card”
+### 7.1. "Mitigation Action Card"
 
-| Trường | Câu hỏi phải trả lời |
+| Field | Questions to Answer |
 |---|---|
-| **Hypothesis & goal** | Biện pháp giảm tác động nào, vì sao kỳ vọng hiệu quả? |
-| **Actor/approver** | Ai thực thi, ai phê duyệt theo quyền, IC có được thông báo? |
-| **Scope & risk** | Thay đổi vùng/tenant nào, có thể gây mất dữ liệu hay lỗi thứ cấp không? |
-| **Rollback/reversal** | Nếu tình hình xấu đi, đảo ngược bằng cách nào? |
-| **Success criteria** | SLI và nghiệp vụ nào chứng minh tác động giảm? |
-| **Verification owner & deadline** | Ai đo, vào thời điểm nào, kết quả được gửi ở đâu? |
-| **Fallback** | Nếu biện pháp thất bại, thử phương án nào hoặc escalate tới ai? |
+| **Hypothesis & goal** | Which impact-reduction step, and why is it expected to help? |
+| **Actor/approver** | Who executes, who approves per authority, is the IC notified? |
+| **Scope & risk** | Which regions/tenants change; risk of data loss or secondary faults? |
+| **Rollback/reversal** | If things worsen, how do we revert it? |
+| **Success criteria** | Which SLIs and business checks prove impact fell? |
+| **Verification owner & deadline** | Who measures, at what time, and where are results posted? |
+| **Fallback** | If this action fails, what next option or escalation applies? |
 
-### 7.2. Ví dụ hoàn chỉnh
+### 7.2. Complete Example
 
 ~~~text
 09:23 | ACTION_START
-Biện pháp: Tắt feature flag checkout-routing-v2 tại vùng A
-Owner thực hiện: On-call checkout
-Người điều phối quyết định: Incident Commander
-Giả thuyết: Nhánh v2 tăng timeout tới cổng thanh toán
-Rủi ro: Giao dịch đang xử lý dở có thể cần retry/đối soát
-Đường lui: Hoàn nguyên flag theo policy khi biện pháp gây lỗi thứ cấp
-Kỳ vọng: Error rate và timeout giảm; queue không tiếp tục tăng
-Kiểm chứng: Checkout TL tại 09:28, so success rate + E2E + queue lag
+Action: Disable feature flag checkout-routing-v2 in region A
+Executor owner: Checkout on-call
+Decision coordinator: Incident Commander
+Hypothesis: v2 branch increases timeouts to payment gateway
+Risk: In-flight transactions may require retry/reconciliation
+Revert path: Re-enable flag per policy if secondary faults appear
+Expectation: Error rate and timeouts drop; queue stops growing
+Verify: Checkout TL at 09:28, comparing success rate + E2E + queue lag
 
 09:28 | ACTION_RESULT
-Flag đã tắt; tỷ lệ lỗi giảm nhưng queue vẫn còn tăng
-Kết luận: Chưa đủ điều kiện Monitoring; tiếp tục giảm tác động queue
+Flag disabled; error rate dropped yet queue still growing
+Conclusion: Not ready for Monitoring; continue mitigating queue impact
 ~~~
 
-**Phân biệt rõ “action completed” và “impact mitigated”.** Flag đã tắt là bằng chứng thực thi; tỷ lệ lỗi người dùng được cải thiện là bằng chứng hiệu quả; backlog còn tăng là bằng chứng cần tiếp tục xử lý.
+**Keep "action completed" separate from "impact mitigated."** Flag disabled proves execution; improved user error rate proves partial effect; growing backlog proves work must continue.
 
-### Người chịu trách nhiệm và điều kiện ra
+### Accountability and Exit Conditions
 
-- **Technical Lead** chịu chất lượng biện pháp và chứng minh kết quả kỹ thuật.
-- **IC** quyết định có tiếp tục phương án, đổi hướng, escalate hoặc chuyển sang Monitoring; rủi ro cao cần phê duyệt chuyên trách theo policy.
-- **Scribe** lưu cả quyết định và kết quả; **Communications Lead** điều chỉnh thông điệp khi ảnh hưởng đổi.
+- **Technical Lead** owns plan quality and demonstrating technical outcomes.
+- **IC** decides whether to continue, pivot, escalate, or enter Monitoring; high-risk changes require specialized approval per policy.
+- **Scribe** records both decisions and outcomes; **Communications Lead** adjusts notices as impact shifts.
 
-Được chuyển sang Monitoring khi **ảnh hưởng chính đã được kiểm soát bằng bằng chứng**, rủi ro tức thời không còn lan rộng mất kiểm soát và có kế hoạch kiểm tra phục hồi đầy đủ. Nếu vẫn có tác động nghiêm trọng dù một metric đã xanh, **chưa được coi là kết thúc giảm thiểu**.
+Transitioning to Monitoring is permitted when **primary impact is controlled with evidence**, immediate risks are no longer escalating unchecked, and a complete recovery-check plan exists. If severe impact persists despite one green metric, **mitigation is not over**.
 
-## 8. Giai đoạn Monitoring: đầu ra là kế hoạch xác nhận phục hồi có người sở hữu
+## 8. Monitoring Stage: Deliverable Is an Owned Recovery Verification Plan
 
-Monitoring không phải “ngừng làm việc sau rollback”. Nó là **giai đoạn kiểm chứng** xem tác động có thực sự kết thúc bền vững không, đặc biệt khi triệu chứng có thể tái phát và các tác vụ nền hoạt động chậm.
+Monitoring is not "stopping work after rollback." It is the **verification stage** confirming impact ended sustainably, especially when symptoms can recur and background jobs move slowly.
 
-### Bộ đầu ra bắt buộc
+### Mandatory Deliverable Set
 
-| Nhóm | Sản phẩm cần có | Ví dụ |
+| Group | Required Artifact | Example |
 |---|---|---|
-| **Tiêu chí SLI** | Ngưỡng lỗi, thành công, latency, phạm vi kiểm tra. | Success rate ổn định theo phương thức thanh toán và vùng. |
-| **Luồng người dùng** | Kết quả end-to-end và synthetic, không chỉ health check. | Hoàn tất checkout, đơn được xác nhận đúng. |
-| **Hậu quả bất đồng bộ** | Queue, retry, dead-letter, backlog có số liệu và đánh giá. | Order-worker lag giảm, không còn đơn treo ngoài ngưỡng. |
-| **Tính toàn vẹn dữ liệu** | Kết quả đối soát, kiểm tra ghi trùng/mất dữ liệu. | Giao dịch được đối chiếu với đơn hàng. |
-| **Cửa sổ ổn định** | Khi nào bắt đầu, kéo dài bao lâu, tiêu chí reset khi tái phát. | Ví dụ 20 phút liên tục sau khi đủ điều kiện vào Monitoring. |
-| **Owner và nhịp kiểm tra** | Ai theo dõi, mốc cập nhật, khi nào gọi lại IC. | TL checkout kiểm tra 09:42, 09:52. |
-| **Kịch bản thất bại** | Khi tín hiệu xấu đi phải làm gì. | Quay RESPONDING, page đúng người, xét lại severity. |
+| **SLI criteria** | Error, success, latency thresholds, and inspection scope. | Success rate steady by payment method and region. |
+| **User flows** | End-to-end and synthetic results, not just health checks. | Checkout completes and orders confirm accurately. |
+| **Async fallout** | Quantified queue, retry, dead-letter, and backlog assessment. | Order-worker lag falling; no stuck orders beyond threshold. |
+| **Data integrity** | Reconciliation results, duplicate/dropped write checks. | Transactions reconcile with order records. |
+| **Stability window** | When it starts, duration, reset rule on recurrence. | E.g., 20 continuous minutes after meeting Monitoring entry criteria. |
+| **Owner & check cadence** | Who watches, update timestamps, when to re-engage IC. | Checkout TL checks at 09:42, 09:52. |
+| **Failure scenario** | What to do if signals degrade. | Return to RESPONDING, page right responders, revisit severity. |
 
-**Thời gian theo dõi là chính sách của dịch vụ**, không có ngưỡng chung “15 phút xanh là đủ”. Một hệ thống batch chạy theo giờ có thể cần quan sát qua một chu kỳ đại diện; hệ thống ít request cần synthetic test để tránh kết luận dựa trên mẫu quá nhỏ.
+**Observation duration is a service policy**, not a universal "15 minutes green is enough." An hourly batch system may require watching a full representative cycle; low-traffic systems need synthetic probes to avoid concluding from tiny samples.
 
-### Ai xác nhận?
+### Who Confirms?
 
-**IC** chịu trách nhiệm quyết định vào/ra Monitoring. **Technical Lead và người theo dõi được chỉ định** chịu kiểm tra từng tiêu chí; **business/data owner** xác nhận các hệ quả nghiệp vụ quan trọng theo chính sách.
+The **IC** owns transitions into and out of Monitoring. The **Technical Lead and designated watcher** check technical criteria; **business/data owners** sign off on critical business outcomes per policy.
 
-Nếu một nhóm khách hàng ít traffic vẫn lỗi, trung bình toàn hệ thống xanh **không cho phép kết luận phục hồi**. Người theo dõi cần ghi rõ những phân đoạn đã/ chưa kiểm tra.
+If one low-traffic user group keeps failing, a green global average **does not permit confirming recovery**. The watcher must note which segments were and were not checked.
 
-### Exit criteria
+### Exit Criteria
 
-- **MONITORING → RESOLVED:** đạt mọi tiêu chí phục hồi có liên quan, có bằng chứng và xác nhận của người được phân quyền.
-- **MONITORING → RESPONDING:** lỗi tái phát hoặc tác động còn đáng kể; ghi mốc, tăng cường điều phối và bắt đầu lại cửa sổ ổn định khi thích hợp.
-- **Tiếp tục MONITORING:** chưa đủ mẫu/cửa sổ; phải có owner và mốc kiểm tra tiếp, không để trạng thái treo không thời hạn.
+- **MONITORING → RESOLVED:** all relevant recovery criteria met, backed by evidence and authorized sign-off.
+- **MONITORING → RESPONDING:** fault recurs or significant impact persists; log timestamp, escalate coordination, reset stability window as appropriate.
+- **Stay in MONITORING:** insufficient sample/window; requires owner and next check time rather than drifting indefinitely.
 
-## 9. Giai đoạn xác nhận phục hồi: đầu ra là quyết định có bằng chứng và phạm vi
+## 9. Recovery Confirmation Stage: Deliverable Is an Evidence- and Scope-Backed Decision
 
-Đây là một **cổng kiểm soát quan trọng**, vì sau khi đánh RESOLVED các hệ thống có thể giảm paging, trạng thái công khai chuyển “đã phục hồi” và các nhóm chuẩn bị đóng điều phối.
+This is a **critical control gate**, because marking RESOLVED triggers systems to lower paging, flip public pages to "recovered," and prepare teams to close coordination.
 
-### Gói bằng chứng phục hồi (recovery evidence pack)
+### Recovery Evidence Pack
 
-1. **Mốc thời gian phục hồi** và quy ước gán mốc, kèm múi giờ.
-2. **Phạm vi đã được xác minh**: vùng, tenant, phiên bản, user journey và những giới hạn nếu có.
-3. **SLI/SLO thực tế** trong cửa sổ quan sát, có link và độ phân giải.
-4. **Kết quả nghiệp vụ đầu-cuối** và trạng thái dữ liệu/queue.
-5. **Xác nhận của Technical Lead** và bên nghiệp vụ/dữ liệu khi cần.
-6. **Quyết định của IC** với timestamp, người ra quyết định và rủi ro còn lại.
-7. **Tác động tồn đọng được đánh giá**: nếu còn việc khôi phục nào không cần điều phối khẩn cấp, phải có owner và lý do có thể bàn giao; không dùng “có ticket follow-up” để hợp thức hóa tác động nghiêm trọng vẫn tiếp diễn.
+1. **Recovery timestamp** and timestamping convention, with timezone.
+2. **Verified scope:** regions, tenants, versions, user journeys, and any caveats.
+3. **Actual SLIs/SLOs** during the observation window, with links and resolution.
+4. **End-to-end business results** and queue/data status.
+5. **Confirmation from Technical Lead** and business/data owners where required.
+6. **IC decision** with timestamp, decision maker, and residual risks.
+7. **Evaluated residual impact:** any non-emergency follow-up recovery needs an owner and justification for handoff; never use "a follow-up ticket exists" to excuse severe ongoing impact.
 
-### Mẫu quyết định phục hồi
+### Sample Recovery Decision
 
 ~~~yaml
 incident_id: INC-2026-081
@@ -315,252 +315,252 @@ transition:
   effective_at: '2026-12-01T09:52:00+07:00'
   decided_by: 'Incident Commander'
   technical_confirmation_by: 'Checkout Technical Lead'
-  impact_scope: 'Checkout vùng A, các phương thức thanh toán từng lỗi'
+  impact_scope: 'Region A checkout, previously failing payment methods'
   evidence:
-    - 'Checkout success rate và p95 ổn định qua cửa sổ quan sát'
-    - 'Synthetic checkout E2E thành công'
-    - 'Backlog giảm và dữ liệu đã đối soát đạt tiêu chí'
+    - 'Checkout success rate and p95 stable across observation window'
+    - 'Synthetic checkout E2E passed'
+    - 'Backlog drained and reconciled data met criteria'
   known_residual_risks:
-    - 'Root cause chi tiết sẽ được hoàn thiện trong postmortem'
-  next_step: 'Gửi thông báo phục hồi và bàn giao follow-up'
+    - 'Detailed root cause will be finalized in postmortem'
+  next_step: 'Send recovery notice and hand off follow-ups'
 ~~~
 
-Đây là **schema minh họa**, cần điều chỉnh theo quy trình thực tế. Không được dùng trạng thái “Resolved” để ám chỉ **root cause đã được sửa hoàn toàn** nếu chỉ có biện pháp giảm thiểu tạm thời được kiểm soát.
+This is an **illustrative schema** to adapt to real workflows. Never let "Resolved" imply **root cause is permanently fixed** when only a controlled temporary mitigation is in place.
 
-### Khi phục hồi thất bại
+### When Recovery Fails
 
-Nếu một nhóm khách hàng lại lỗi trước khi Closed, IC phải quay lại ứng phó theo policy, ghi lần tái phát và bằng chứng, đánh giá lại severity, cập nhật khách hàng nếu đã thông báo phục hồi. Một lần đã RESOLVED **không cho phép xóa dấu mốc phục hồi cũ**; event log cần phản ánh cả các lần hiệu chỉnh và mở lại.
+If a user cohort fails again before Closed, the IC returns to response per policy, records the recurrence and evidence, re-evaluates severity, and updates customers if recovery was already announced. Reaching RESOLVED once **must never erase the prior recovery milestone**; event logs preserve both corrections and reopens.
 
-## 10. Giai đoạn truyền thông: một workstream xuyên suốt, không phải bước cuối
+## 10. Communication Stage: A Continuous Workstream, Not a Final Step
 
-Truyền thông không chỉ xảy ra khi Closed. Nó là **đầu ra liên tục** từ khi xác nhận tác động đến khi phục hồi, và đôi khi còn sau khi đã đóng.
+Communication does not happen only at Closed. It is a **continuous deliverable** from confirmed impact through recovery, and sometimes post-closure.
 
-| Mốc | Đầu ra truyền thông | Trách nhiệm chính | Điều cần tránh |
+| Milestone | Communication Deliverable | Primary Owner | What to Avoid |
 |---|---|---|---|
-| **Declare** | Thông báo ban đầu: điều đã biết, ảnh hưởng, đang điều tra, khi nào cập nhật tiếp. | Communications Lead; IC xác nhận thông tin trong phạm vi policy. | Chờ có root cause mới báo hoặc khẳng định nguyên nhân khi chưa chắc. |
-| **Đổi severity/phạm vi** | Cập nhật đối tượng bị ảnh hưởng, hướng dẫn workaround và nhịp cập nhật. | Communications Lead, phối hợp IC và support. | Giữ thông báo cũ dù tác động lan rộng. |
-| **Mitigating** | Nêu hành động giảm tác động và kết quả đã quan sát được, tách với phần chưa xác minh. | Communications Lead dựa trên bằng chứng Tech Lead. | Nói “đã sửa xong” vì thao tác rollback hoàn tất. |
-| **Monitoring** | Nêu chỉ số đã cải thiện và đang xác minh độ ổn định/dữ liệu. | Communications Lead. | Nói “sự cố kết thúc” trước khi đạt recovery criteria. |
-| **Resolved** | Thông báo đã xác nhận phục hồi, thời điểm, phạm vi và lưu ý tồn đọng nếu có. | Communications Lead; IC xác nhận quyết định phục hồi. | Nhầm thời điểm gửi thông báo với thời điểm người dùng phục hồi. |
-| **Tái phát** | Sửa thông tin trước, nêu ảnh hưởng mới, hành động và mốc cập nhật kế tiếp. | Communications Lead theo chỉ đạo IC. | Giấu tình trạng xấu đi để giữ hình ảnh “đã phục hồi”. |
-| **Closed / hậu kiểm** | Thông báo đóng hoặc cập nhật kế hoạch hậu kiểm nếu chính sách yêu cầu. | IC/Comms/service owner. | Sao chép nguyên văn log nhạy cảm ra bên ngoài. |
+| **Declare** | Initial notice: known facts, impact, investigating, next update time. | Communications Lead; IC confirms info within policy. | Waiting for root cause or stating unproven causes. |
+| **Severity/scope change** | Update affected audiences, workaround guidance, and update cadence. | Communications Lead with IC and support. | Leaving stale notices up as impact expands. |
+| **Mitigating** | State mitigation action and observed effect, distinct from unverified parts. | Communications Lead using Tech Lead evidence. | Saying "fixed" solely because a rollback finished. |
+| **Monitoring** | State metrics improved and stability/data checks are underway. | Communications Lead. | Saying "incident over" before passing recovery criteria. |
+| **Resolved** | Confirm recovery, timestamp, scope, and residual notes if any. | Communications Lead; IC confirms recovery decision. | Confusing notice send time with user recovery time. |
+| **Recurrence** | Correct earlier info, state new impact, action, and next update time. | Communications Lead directed by IC. | Hiding degradation to protect a "recovered" image. |
+| **Closed / post-incident** | Closure notice or review schedule update if policy requires. | IC/Comms/service owner. | Copying raw sensitive logs externally. |
 
-### Sản phẩm đầu ra của một lần cập nhật
+### Deliverable of a Single Update
 
-Một mẫu ngắn:
+Short sample:
 
-> **09:32 – Đang theo dõi.** Tỷ lệ checkout lỗi tại vùng A đã giảm sau khi tắt tuyến định tuyến mới. Chúng tôi đang xác minh giao dịch đầu-cuối, queue và đối soát trước khi xác nhận phục hồi hoàn toàn. Cập nhật tiếp lúc 09:50.
+> **09:32 – Monitoring.** Region A checkout error rate dropped after disabling the new routing path. We are verifying end-to-end transactions, queues, and reconciliation before confirming full recovery. Next update at 09:50.
 
-Tài liệu cần lưu **ai đã duyệt, ai đã gửi, thời điểm gửi, kênh/nhóm nhận và phiên bản thông điệp**. Những mốc này khác với timestamp thay đổi trạng thái kỹ thuật.
+Records should save **who approved, who sent, send timestamp, target channels/audiences, and message version**. These timestamps differ from technical state transitions.
 
-Các bên nhận có thể gồm người dùng, support, đối tác, điều hành và nhóm phụ thuộc; **không phải tất cả cần cùng mức chi tiết**. Liên kết dữ liệu nhạy cảm chỉ nên đặt trong hệ thống có quyền truy cập phù hợp.
+Audiences may include users, support, partners, executives, and dependent teams; **not all require the same detail level**. Links to sensitive telemetry belong inside appropriately permissioned systems.
 
-## 11. Giai đoạn Closed và bàn giao: đầu ra là trách nhiệm không bị rơi
+## 11. Closure and Handoff Stage: Deliverable Is Zero Dropped Accountability
 
-Đóng điều phối có nghĩa **không còn cần cơ chế ứng phó khẩn cấp đang hoạt động**, không phải mọi công việc sửa lỗi dài hạn đã hoàn thành.
+Closing coordination means **active emergency coordination is no longer needed**, not that every long-term fix has shipped.
 
-### Checklist đóng điều phối
+### Closure Checklist
 
-- Quyết định RESOLVED đã có **bằng chứng và người duyệt**; không còn ảnh hưởng đáng kể chưa được quản lý.
-- Đã phát **thông báo phục hồi** tới những đối tượng đã nhận thông báo sự cố theo chính sách.
-- Timeline chứa mốc phát hiện, declare, hành động, hiệu quả, Monitoring và recovered.
-- Hành động giảm thiểu tạm thời, **rủi ro còn lại** và kế hoạch bỏ workaround đã được ghi rõ.
-- Mỗi việc tồn được chuyển thành **ticket hoặc bản ghi follow-up** có owner, mức ưu tiên, hạn và cách xác minh.
-- Có **người nhận trách nhiệm sau đóng**: ví dụ service owner theo dõi rủi ro và postmortem owner chủ trì review.
-- Có **kênh tái kích hoạt** nếu lỗi quay lại, tiêu chí reopen incident cũ hoặc tạo incident mới có liên kết theo policy.
-- Hồ sơ đã được kiểm tra quyền truy cập, tránh lộ dữ liệu khách hàng.
+- RESOLVED decision has **evidence and approver**; no unmanaged significant impact remains.
+- Sent **recovery notice** to recipients of earlier incident notices per policy.
+- Timeline includes detection, declaration, actions, outcomes, Monitoring, and recovered milestones.
+- Temporary mitigations, **residual risks**, and workaround removal plans are clearly documented.
+- Every open task converted into a **follow-up ticket/record** with owner, priority, due date, and verification method.
+- **Post-closure owners assigned:** e.g., service owner watches risks and postmortem owner leads review.
+- **Reactivation channel exists** if faults return, with rules for reopening vs. opening a linked incident per policy.
+- Record reviewed for access controls so customer data never leaks.
 
-### Handoff contract: người giao và người nhận phải biết gì?
+### Handoff Contract: What Must Outgoing and Incoming Owners Know?
 
-| Trường | Mẫu điền có giá trị |
+| Field | Meaningful Entry Example |
 |---|---|
-| **Người giao / người nhận** | IC ca ngày → on-call ca tối và service owner. |
-| **Trạng thái hiện tại** | RESOLVED từ 09:52; CLOSED lúc 10:03. |
-| **Tác động đã kết thúc** | Checkout vùng A đã đạt tiêu chí sau 20 phút ổn định. |
-| **Workaround còn tồn** | Routing v2 tiếp tục tắt; không bật lại trước khi hoàn thành test. |
-| **Rủi ro / dấu hiệu tái phát** | Timeout tăng hoặc queue lag tăng trên phương thức card. |
-| **Owner và việc tiếp** | Payment owner rà soát retry, SRE bổ sung alert, postmortem owner tổ chức review. |
-| **Mốc kiểm tra lại** | Ca sau xem dashboard theo runbook; action tickets có deadline riêng. |
-| **Đường liên hệ** | Nhóm trực checkout/payment và cơ chế paging nếu tái phát. |
+| **Outgoing / incoming** | Day-shift IC → night-shift on-call and service owner. |
+| **Current state** | RESOLVED since 09:52; CLOSED at 10:03. |
+| **Ended impact** | Region A checkout met criteria after 20 minutes of stability. |
+| **Active workaround** | Routing v2 remains off; do not re-enable before tests complete. |
+| **Risks / recurrence cues** | Rising timeouts or queue lag on card payment methods. |
+| **Owners and next work** | Payment owner reviews retries, SRE adds alerts, postmortem owner runs review. |
+| **Next check** | Next shift watches dashboard per runbook; action tickets carry separate due dates. |
+| **Contact path** | Checkout/payments on-call and paging policy upon recurrence. |
 
-Người nhận nên **xác nhận đã nhận**. Một tin nhắn “xong rồi nhé” không đủ để xác định ai giữ rủi ro và ai sẽ nhận alert sau khi cầu họp đóng.
+Incoming owners should **explicitly acknowledge receipt**. A casual "all set" message fails to clarify who holds risk and who gets paged if the bridge closes.
 
-## 12. Giai đoạn postmortem: đầu ra là hiểu biết có thể kiểm chứng
+## 12. Postmortem Stage: Deliverable Is Verifiable Understanding
 
-Postmortem không đổ lỗi trả lời không chỉ **“đã làm gì?”** mà còn **“điều kiện nào khiến tác động xảy ra và lan rộng; cần thay đổi hệ thống ra sao?”**.
+Blameless postmortems answer not only **"what happened?"** but also **"what conditions allowed impact to occur and spread, and how must the system change?"**
 
-### Sản phẩm đầu ra cần có
+### Required Deliverables
 
-| Phần | Nội dung chấp nhận được |
+| Section | Acceptable Content |
 |---|---|
-| **Tóm tắt và tác động** | Dịch vụ, người dùng, khoảng thời gian, mức ảnh hưởng, giới hạn đo lường. |
-| **Timeline đối chiếu** | Bằng chứng event time, thời điểm phát hiện/công bố, hành động, giảm thiểu, phục hồi; giải thích hiệu chỉnh. |
-| **Cơ chế và yếu tố góp phần** | Trigger, đường lỗi, dependency, retry, change guard, quan sát, phối hợp; phân biệt điều xác nhận và giả thuyết. |
-| **Đánh giá ứng phó** | Điều làm tốt, điểm gây chậm, quyết định dựa trên thông tin có lúc đó, hiệu quả mitigation. |
-| **Truyền thông và bàn giao** | Đúng nhịp, đúng phạm vi, nơi thiếu thông tin hoặc nhầm trạng thái. |
-| **Action items** | Biện pháp cụ thể có owner, ưu tiên, deadline và tiêu chí kiểm chứng. |
-| **Vấn đề chưa biết** | Nguồn còn thiếu, giới hạn telemetry, kết luận cần xác minh tiếp. |
-| **Review/phê duyệt** | Ai tham gia phản biện, ai duyệt phát hành, ai theo dõi tiến độ hành động. |
+| **Summary & impact** | Service, users, time range, severity, measurement limits. |
+| **Reconciled timeline** | Evidence-backed event times, detection/declaration, actions, mitigation, recovery; explain corrections. |
+| **Mechanism & contributing factors** | Trigger, failure path, dependencies, retries, change guards, observability, coordination; separate confirmed facts from hypotheses. |
+| **Response evaluation** | What went well, friction points, contextual decision review, mitigation effectiveness. |
+| **Communication & handoff** | Cadence accuracy, scope clarity, gaps or wrong labels. |
+| **Action items** | Concrete measures with owners, priorities, due dates, and verification criteria. |
+| **Open questions** | Missing sources, telemetry limits, conclusions needing further verification. |
+| **Review/approval** | Who reviewed, who approved publication, who tracks action progress. |
 
-**Không đổ lỗi** không có nghĩa không truy trách nhiệm công việc. Cần phân biệt rõ: **người chịu trách nhiệm hoàn thành hành động cải tiến** là owner cần thiết; **quy kết rằng một cá nhân đáng trách vì hậu quả phức tạp** thường làm bỏ qua yếu tố hệ thống như guard triển khai thiếu, alert kém, runbook mơ hồ hoặc quyền phê duyệt không rõ.
+**Blameless does not mean unaccountable.** Keep clear: **accountable owners completing improvement actions** are essential; **blaming an individual for complex systemic outcomes** obscures missing deployment guards, poor alerts, vague runbooks, or unclear approval chains.
 
-### Điều kiện hoàn thành
+### Completion Criteria
 
-Một bản báo cáo hậu kiểm được xem là đủ ở bước phát hành khi phạm vi và timeline có nguồn, phần bất định được công khai, kết luận không vượt bằng chứng và **mỗi thay đổi cần làm có owner và tiêu chí chấp nhận**. Không cần đợi toàn bộ action items hoàn thành để phát hành postmortem; cần có cơ chế theo dõi sau phát hành.
+A postmortem is ready to publish when scope and timeline are sourced, uncertainties are stated openly, conclusions stay within evidence, and **every required change has an owner and acceptance criteria**. You do not wait for every action item to finish before publishing; maintain post-publication tracking.
 
-## 13. Giai đoạn cải tiến runbook và diễn tập: đầu ra là thay đổi đã được kiểm chứng
+## 13. Runbook Improvement and Drills Stage: Deliverable Is a Verified Change
 
-Nếu postmortem chỉ kết luận “cần cải thiện monitoring”, tổ chức vẫn thiếu một sản phẩm có thể bàn giao. Hành động có giá trị phải xác định **thay đổi cụ thể, người phụ trách và bằng chứng hoàn tất**.
+If a postmortem concludes only "improve monitoring," the organization lacks a deliverable handoff. Meaningful actions define **concrete changes, owners, and completion proof**.
 
-| Khoảng trống phát hiện | Đầu ra cải tiến | Owner minh họa | Tiêu chí nghiệm thu |
+| Discovered Gap | Improvement Deliverable | Illustrative Owner | Acceptance Criteria |
 |---|---|---|---|
-| Alert phát quá muộn so với ảnh hưởng. | SLI hướng người dùng, alert mới và test dữ liệu đầu vào. | SRE/observability | Diễn tập checkout lỗi, alert tới on-call trong ngưỡng đã chọn. |
-| Người trực không biết ai được declare SEV2. | Runbook về ngưỡng declare, quyền IC và đường escalation. | Incident process owner | Game day on-call mới declare đúng, không phải chờ quản trị viên. |
-| Rollback hoàn tất nhưng queue vẫn tăng. | Checklist Monitoring có queue lag, retry và đối soát. | Service owner + data owner | Test API khỏe nhưng backlog xấu: không cho Resolved. |
-| Hai đội cùng tạo incident duplicate. | Màn hình tìm incident đang mở theo user journey và quy tắc merge. | Incident tooling owner | Diễn tập hai on-call, chỉ một canonical ID và IC. |
-| Status page báo phục hồi trước khi được IC xác nhận. | Workflow phê duyệt thông điệp phục hồi gắn event recovery. | Communications owner | Bài test không thể gửi “Resolved” khi thiếu bằng chứng/duyệt theo policy. |
-| Lỗi tái phát trong Monitoring. | Runbook reset cửa sổ, reopen và re-escalate. | Service owner | Diễn tập tái phát giữa cửa sổ; quay RESPONDING và cập nhật đúng đối tượng. |
-| Chuyển ca làm mất workaround quan trọng. | Mẫu handoff và nhắc người nhận xác nhận. | On-call program owner | Game day bàn giao, người nhận nêu đúng rủi ro và điểm liên hệ. |
+| Alert fired too late after impact. | User-facing SLI, new alert, and input-data tests. | SRE/observability | Checkout fault drill fires page within target threshold. |
+| On-call unsure who may declare SEV2. | Runbook covering declare thresholds, IC authority, and escalation. | Incident process owner | Game day: new on-call declares properly without waiting for admins. |
+| Rollback finished while queue kept rising. | Monitoring checklist adding queue lag, retries, and reconciliation. | Service owner + data owner | Test green API with bad backlog: blocks marking Resolved. |
+| Two teams opened duplicate incidents. | UI surfacing active incidents by user journey plus merge rules. | Incident tooling owner | Two-on-call drill yields one canonical ID and one IC. |
+| Status page announced recovery before IC sign-off. | Approval workflow tying recovery messages to recovery events. | Communications owner | Test blocks sending "Resolved" without evidence/approval per policy. |
+| Issue recurred during Monitoring. | Runbook covering window reset, reopen, and re-escalation. | Service owner | Mid-window recurrence drill returns to RESPONDING and updates audiences. |
+| Shift handoff lost active workaround. | Handoff template requiring recipient acknowledgment. | On-call program owner | Handoff game day: recipient accurately names risks and contact points. |
 
-### Mẫu action item có điều kiện nghiệm thu
+### Sample Action Item with Acceptance Criteria
 
 ~~~yaml
 action_id: ACT-081-03
 source_incident: INC-2026-081
-problem: 'Monitoring không kiểm tra backlog đủ rõ'
-deliverable: 'Bổ sung queue lag và đối soát vào recovery runbook'
+problem: 'Monitoring lacked clear backlog checks'
+deliverable: 'Add queue lag and reconciliation to recovery runbook'
 owner_team: 'Checkout SRE'
 priority: high
 due_at: '2026-12-15'
 acceptance_criteria:
-  - 'Checklist chứa nguồn dữ liệu và ngưỡng theo service policy'
-  - 'Game day API xanh nhưng backlog tăng phải chặn RESOLVED'
+  - 'Checklist lists data sources and thresholds per service policy'
+  - 'Game day with green API and rising backlog must block RESOLVED'
 verification_owner: 'Service owner'
 status: planned
 ~~~
 
-Đây là ví dụ thiết kế action item. Các ngày và vai trò là **minh họa**, không phải cam kết của một đội đang vận hành.
+This is an example action-item design. Dates and roles are **illustrative**, not operational commitments.
 
-### Theo dõi hiệu quả sau khi đóng task
+### Tracking Effectiveness After Task Closure
 
-“Đã sửa rule” chưa đủ: cần kiểm thử rule bắt đúng triệu chứng, không quá nhiễu, gửi đúng người và không suppress ảnh hưởng mới. “Đã cập nhật runbook” chưa đủ: trong diễn tập, người trực thực sự phải **tìm được và làm đúng** hướng dẫn khi thời gian gấp.
+"Rule fixed" is not enough: verify the rule catches real symptoms without excessive noise, routes to the right responder, and does not suppress new impacts. "Runbook updated" is not enough: during drills, on-call responders must actually **locate and execute** instructions under time pressure.
 
-**Sản phẩm cuối của chặng cải tiến là một thay đổi đã được kiểm chứng**, không chỉ tài liệu đánh dấu Done.
+**The final deliverable of improvement is a verified change**, not a ticket flipped to Done.
 
-## 14. Ma trận RACI: phân vai đúng mà không tạo hai người cùng “quyết định”
+## 14. RACI Matrix: Clarifying Roles Without Dual "Decision Makers"
 
-RACI là cách mô tả trách nhiệm:
+RACI describes accountability:
 
-- **R – Responsible:** trực tiếp thực hiện/cung cấp công việc.
-- **A – Accountable:** người chịu trách nhiệm cuối cùng cho việc chấp thuận kết quả/quyết định.
-- **C – Consulted:** cung cấp ý kiến/bằng chứng hai chiều trước quyết định.
-- **I – Informed:** cần nhận thông tin một chiều sau cập nhật.
+- **R – Responsible:** directly performs/delivers the work.
+- **A – Accountable:** holds final sign-off authority for the outcome/decision.
+- **C – Consulted:** provides two-way input/evidence before the decision.
+- **I – Informed:** receives one-way updates afterward.
 
-**Một hoạt động nên có một A rõ ràng**; có thể có nhiều R nếu cần. Đây là quy ước thiết kế công việc, **không đồng nghĩa phân trách nhiệm đạo đức khi lỗi xảy ra**. Cơ cấu công ty có thể yêu cầu nhiều cấp duyệt một thao tác nhạy cảm; khi đó cần mô tả **các quyết định khác nhau** (IC điều phối, change approver duyệt thay đổi, data owner duyệt rủi ro dữ liệu) thay vì gộp tất cả vào một ô A mơ hồ.
+**Each activity should have one clear A**; multiple R roles are fine if needed. This is a work-design convention, **not moral blame when failures happen**. Company structure may require multi-tier approval for sensitive steps; model **distinct decisions** (IC coordinates response, change approver approves production change, data owner approves data risk) rather than cramming everyone into an ambiguous A cell.
 
-### Ví dụ RACI theo quyết định/sản phẩm
+### Illustrative RACI by Decision / Deliverable
 
-| Hoạt động/đầu ra | On-call | IC | Technical Lead/SME | Communications | Scribe | Service / data owner | Postmortem owner |
+| Activity / Deliverable | On-call | IC | Technical Lead/SME | Communications | Scribe | Service / data owner | Postmortem owner |
 |---|---|---|---|---|---|---|---|
-| **Tiếp nhận và xác minh alert** | **A/R** | I | C | I | I | C | — |
-| **Triage/đề xuất severity** | **R** | **A** khi đã nhận vai trò; trước đó on-call A | C | I | I | C | — |
-| **Declare incident** | R | **A** (hoặc on-call tạm nhận IC) | C | I | R: ghi mốc | I | — |
-| **Thiết lập kênh, phân vai và nhịp cập nhật** | R | **A** | C | R cho nhịp truyền thông | R | I | — |
-| **Điều tra kỹ thuật và giả thuyết** | R | C | **A/R** | I | R: ghi kết quả | C | — |
-| **Quyết định hướng giảm thiểu** | R | **A** về điều phối | **R** về phương án và bằng chứng | I | R: ghi quyết định | C/duyệt thay đổi theo policy | — |
-| **Thực hiện thay đổi production** | R nếu được phân quyền | I/điều phối | R | I | R: ghi thao tác | **A về phê duyệt thay đổi** theo policy | — |
-| **Đề xuất và chứng minh vào Monitoring** | R | **A** quyết định state | **R** xác nhận kỹ thuật | I | R: ghi state | C về dữ liệu/nghiệp vụ | — |
-| **Xác nhận Resolved** | R: kiểm tra | **A** | **R**: evidence | R: chuẩn bị thông báo | R: ghi quyết định | C/xác nhận phạm vi nghiệp vụ | — |
-| **Cập nhật khách hàng/stakeholder** | I | C/duyệt thông tin theo policy | C | **A/R** trong phạm vi ủy quyền | R: ghi mốc gửi | C/I | — |
-| **Closed và handoff** | R | **A** | C | R về thông báo | **R** về timeline | R: nhận follow-up | I |
-| **Postmortem được phát hành** | C | C | **R** về kỹ thuật | C | R về nguồn timeline | C | **A/R** |
-| **Hoàn thành action item** | C | I | R nếu là owner | C nếu liên quan | I | **A** theo owner action | R: theo dõi tiến độ |
+| **Acknowledge and verify alert** | **A/R** | I | C | I | I | C | — |
+| **Triage/propose severity** | **R** | **A** once assigned; prior to that on-call A | C | I | I | C | — |
+| **Declare incident** | R | **A** (or acting IC on-call) | C | I | R: log time | I | — |
+| **Establish channel, roles, update cadence** | R | **A** | C | R for comms cadence | R | I | — |
+| **Technical investigation & hypotheses** | R | C | **A/R** | I | R: log outcomes | C | — |
+| **Decide mitigation direction** | R | **A** for coordination | **R** for options & evidence | I | R: log decision | C/approve change per policy | — |
+| **Execute production change** | R if authorized | I/coordinate | R | I | R: log action | **A for change approval** per policy | — |
+| **Propose & prove Monitoring entry** | R | **A** state decision | **R** technical verify | I | R: log state | C on data/business | — |
+| **Confirm Resolved** | R: check | **A** | **R**: evidence | R: draft notice | R: log decision | C/confirm business scope | — |
+| **Update customers/stakeholders** | I | C/approve info per policy | C | **A/R** within delegated scope | R: log send time | C/I | — |
+| **Closed and handoff** | R | **A** | C | R on notices | **R** on timeline | R: accept follow-ups | I |
+| **Publish postmortem** | C | C | **R** on tech | C | R on timeline source | C | **A/R** |
+| **Complete action items** | C | I | R if owner | C if relevant | I | **A** per action owner | R: track progress |
 
-Đây là bảng **minh họa các trách nhiệm có điều kiện**, không phải cấu trúc tổ chức áp đặt. Đặc biệt, dòng “tiếp nhận alert” có A là on-call trước khi IC tồn tại; dòng “triage severity” đổi sang A là IC **sau khi có người nhận vai trò**. Để triển khai RACI trong phần mềm, nên tách **hai giai đoạn trước/sau declare** thành hai dòng cụ thể để không có ô A có điều kiện gây nhầm.
+This table **illustrates conditional responsibilities**, not a mandatory org chart. Notably, "acknowledge alert" has on-call as A before an IC exists; "triage severity" shifts A to the IC **once someone assumes that role**. In software implementations, split **pre-declare and post-declare stages** into two separate rows to avoid conditional A cells.
 
-### Quy tắc phân vai dưới áp lực
+### Role-Assignment Rules Under Pressure
 
-1. **Phân người bằng tên vai trò và người/nhóm thực tế:** “Technical Lead checkout: đội X” rõ hơn “ai đó kiểm tra”.
-2. **Quyết định không được vô chủ**: nếu IC mất kết nối, runbook xác định ai tiếp nhận quyền tạm thời.
-3. **Có quyền từ chối thay đổi không an toàn**: người phụ trách chuyên môn hoặc change approver phải nói rõ khi guard dữ liệu chưa đạt.
-4. **Một người có thể kiêm nhiều vai trò** trong đội nhỏ, nhưng phải nêu rõ đang quyết định với tư cách nào.
-5. **Bàn giao vai trò là event độc lập** với trạng thái incident; không tạo nhãn workflow chỉ để phản ánh ca làm việc.
+1. **Assign by role title and actual person/team:** "Technical Lead checkout: Team X" beats "someone check."
+2. **Decisions never sit unowned:** if the IC disconnects, the runbook names who assumes interim authority.
+3. **Authority to veto unsafe changes:** domain leads or change approvers must speak up when data guards fail.
+4. **One person can hold multiple roles** in small teams, provided they state which hat they are acting under.
+5. **Role handoff is an independent event** from incident workflow state; never create workflow labels solely for shift rotations.
 
-## 15. Bảo đảm handoff giữa các chặng: không chuyển “trạng thái trống”
+## 15. Ensuring Stage Handoffs: Never Pass an "Empty State"
 
-Từ giai đoạn này sang giai đoạn khác, người nhận cần đủ thông tin để **tiếp tục mà không điều tra lại từ đầu**. Một mẫu “handoff contract” có thể dùng chung:
+Moving from one stage to the next, the incoming owner needs enough context to **continue without starting over**. A reusable "handoff contract":
 
 ~~~text
-Chặng hiện tại → chặng tiếp theo:
-1. State hiện tại / state đề xuất:
-2. Impact hiện tại và phạm vi đã xác minh:
-3. Bằng chứng đính kèm (kèm mốc thời gian):
-4. Điều chưa biết và rủi ro còn tồn:
-5. Quyết định / người duyệt / thời điểm có hiệu lực:
-6. Người nhận nhiệm vụ tiếp theo:
-7. Điều kiện để biết bước tiếp theo đã thành công:
-8. Hạn kiểm tra và kênh cập nhật:
-9. Phương án khi điều kiện thất bại:
+Current stage → next stage:
+1. Current state / proposed state:
+2. Current impact and verified scope:
+3. Attached evidence (with timestamps):
+4. Unknowns and residual risks:
+5. Decision / approver / effective timestamp:
+6. Next-task recipient:
+7. Criteria proving the next step succeeded:
+8. Check deadline and update channel:
+9. Fallback plan if criteria fail:
 ~~~
 
-### Ví dụ handoff giữa Mitigating và Monitoring
+### Example Handoff Between Mitigating and Monitoring
 
-> **09:32 — RESPONDING → MONITORING.** Rollback route v2 đã giảm checkout failure từ 18% về dưới ngưỡng của service policy. Order-worker queue bắt đầu giảm; chưa xác minh đầy đủ phân đoạn ít lưu lượng. IC phê duyệt vào Monitoring. Technical Lead checkout kiểm tra giao dịch E2E và queue mỗi 10 phút, data owner đối soát lúc 09:50. Nếu lỗi tăng lại hoặc queue tiếp tục phát triển, quay RESPONDING và page IC. Quyết định Resolved chỉ được xem xét sau cửa sổ ổn định đủ 20 phút cùng tất cả kiểm tra đã đạt.
+> **09:32 — RESPONDING → MONITORING.** Rolling back route v2 lowered checkout failures from 18% below service policy threshold. Order-worker queue started draining; low-traffic segments not yet fully verified. IC approved Monitoring. Checkout Technical Lead checks E2E transactions and queue every 10 minutes; data owner reconciles at 09:50. If errors spike back or queue grows again, return to RESPONDING and page IC. Resolved may be considered only after a full 20-minute stability window with all checks passing.
 
-Đây là một sản phẩm chuyển giao hữu ích vì nói rõ **người nhận, việc đang chờ, điều kiện pass/fail và đường quay lại**, không chỉ là câu “chúng ta đã Monitoring”.
+This is a useful handoff deliverable because it names **recipient, pending tasks, pass/fail criteria, and revert path**—not just "we're in Monitoring."
 
-### “Definition of done” nên gắn với ảnh hưởng
+### Anchor "Definition of Done" on Impact
 
-Không đặt:
+Avoid:
 
-> “Mitigating xong khi mọi lệnh đã chạy.”
+> "Mitigating is done when every command finished running."
 
-Nên đặt:
+Prefer:
 
-> “Mitigating đủ để chuyển Monitoring khi biện pháp đã làm giảm ảnh hưởng theo chỉ số hướng người dùng, hậu quả tồn đọng không còn mất kiểm soát, và kế hoạch xác minh tiếp theo có owner.”
+> "Mitigating suffices for Monitoring once the intervention has lowered user-facing impact metrics, remaining fallout is under control, and the next verification plan has an owner."
 
-Tương tự, “Monitoring xong” phải dựa trên **phục hồi được chứng minh**, không dựa trên việc đã trôi qua một khoảng thời gian bất kể dữ liệu.
+Similarly, "Monitoring done" requires **proven recovery**, not merely watching a clock run regardless of data.
 
-## 16. Tình huống xuyên suốt: xác định ai giao cái gì cho ai
+## 16. End-to-End Scenario: Who Hands What to Whom
 
-Giả định checkout vùng A gặp lỗi sau khi bật một đường định tuyến mới; mức lỗi cao nhất khoảng 18%. Đội đặt tiêu chí Monitoring **20 phút liên tục** và kiểm tra luồng thanh toán, queue cùng đối soát dữ liệu. Thời điểm và ngưỡng là **ví dụ học tập**, không phải policy phổ quát.
+Assume checkout in region A fails after enabling a new routing path; peak error rate hits ~18%. The team requires **20 continuous minutes** in Monitoring along with payment flow, queue, and reconciliation checks. Timestamps and thresholds are **educational examples**, not universal policies.
 
-| Thời điểm (UTC+07:00) | Điều xảy ra | Đầu ra và người nhận |
+| Time (UTC+07:00) | What Happens | Deliverable and Recipient |
 |---|---|---|
-| **09:02** | Checkout bắt đầu suy giảm theo truy vấn giao dịch sau điều tra. | **Impact marker** tạm ước lượng từ metrics; scribe cập nhật nguồn. |
-| **09:07** | Alert tỷ lệ checkout thành công phát. | Monitoring → **on-call:** alert ID, service, vùng, link và mốc phát. |
-| **09:09** | On-call xác minh khoảng 18% checkout lỗi và ảnh hưởng vùng A. | On-call → **IC tạm thời:** impact statement và đề xuất SEV2. |
-| **09:12** | IC declare incident, mở bridge và phân vai. | **Command card:** INC-2026-081, IC, TL, Comms, Scribe, next update. |
-| **09:17** | TL xem trace, nghi routing v2 gây timeout. | TL → **IC:** giả thuyết + nguồn + mức chắc chắn, không gán root cause sớm. |
-| **09:23** | IC duyệt tắt flag, on-call thực hiện có đường lui. | **Mitigation action card** với owner và điều kiện kiểm chứng. |
-| **09:28** | Tỷ lệ lỗi giảm nhưng queue còn tăng. | TL → **IC:** action result, **chưa đủ điều kiện chuyển**; team tiếp tục xử lý queue. |
-| **09:32** | Queue bắt đầu giảm; E2E checkout đạt, lỗi dưới ngưỡng. | IC → **Monitoring owner:** checklist, mốc bắt đầu và cửa sổ 20 phút. |
-| **09:42** | Kiểm tra giữa cửa sổ, chỉ số vẫn tốt; data owner tiếp tục đối soát. | Monitoring owner → **IC:** dữ liệu hiện tại và điều còn chờ. |
-| **09:52** | Đủ 20 phút ổn định, các phân đoạn, dữ liệu và queue đạt. | TL/data owner → **IC:** recovery evidence pack; IC xác nhận RESOLVED. |
-| **09:55** | Thông báo khách hàng đã xác nhận phục hồi. | IC → **Communications Lead:** nội dung phê duyệt, thời điểm và phạm vi. |
-| **10:03** | Đóng điều phối; flag v2 vẫn tắt đến khi kiểm thử. | IC → **service owner & postmortem owner:** handoff, rủi ro, action tickets. |
-| **Ngày làm việc tiếp theo** | Phân tích trace, hành vi retry và độ phủ canary. | **Postmortem owner:** bản review có nguồn và action items, không viết lại live log. |
-| **Sau cải tiến** | Cập nhật alert, thử lỗi dependency và runbook rollback. | **Action owners:** change/test evidence; service owner xác minh hiệu quả. |
+| **09:02** | Checkout begins degrading per post-investigation transaction queries. | Provisional **impact marker** estimated from metrics; Scribe updates source later. |
+| **09:07** | Checkout success-rate alert fires. | Monitoring → **on-call:** alert ID, service, region, link, firing timestamp. |
+| **09:09** | On-call verifies ~18% checkout errors impacting region A. | On-call → **acting IC:** impact statement and SEV2 proposal. |
+| **09:12** | IC declares incident, opens bridge, assigns roles. | **Command card:** INC-2026-081, IC, TL, Comms, Scribe, next update. |
+| **09:17** | TL reviews traces, suspects routing v2 causes timeouts. | TL → **IC:** hypothesis + source + certainty, no premature RCA. |
+| **09:23** | IC approves disabling flag; on-call executes with revert path. | **Mitigation action card** with owner and verification criteria. |
+| **09:28** | Error rate drops yet queue still climbs. | TL → **IC:** action result, **not ready to transition**; team continues queue mitigation. |
+| **09:32** | Queue begins draining; E2E checkout passes, errors below threshold. | IC → **Monitoring owner:** checklist, start timestamp, 20-minute window. |
+| **09:42** | Mid-window check stays healthy; data owner continues reconciling. | Monitoring owner → **IC:** current metrics and pending checks. |
+| **09:52** | Full 20 minutes stable; segments, data, and queue pass. | TL/data owner → **IC:** recovery evidence pack; IC confirms RESOLVED. |
+| **09:55** | Customers notified that recovery is confirmed. | IC → **Communications Lead:** approved summary, timestamp, and scope. |
+| **10:03** | Coordination closed; v2 flag stays off until tests complete. | IC → **service owner & postmortem owner:** handoff, risks, action tickets. |
+| **Next business day** | Traces, retry behavior, and canary coverage analyzed. | **Postmortem owner:** sourced review and action items, keeping live log intact. |
+| **Post-improvement** | Alerts updated, dependency faults and rollback runbook tested. | **Action owners:** change/test evidence; service owner verifies effectiveness. |
 
-### Kiểm tra các mốc
+### Checking Milestones
 
-Theo tình huống minh họa:
+Under the illustrative scenario:
 
-- **Detection delay:** 09:07 − 09:02 = **5 phút**.
-- **Declaration delay từ lúc phát hiện:** 09:12 − 09:07 = **5 phút**.
-- **Thời gian từ bắt đầu ảnh hưởng đến phục hồi xác nhận:** 09:52 − 09:02 = **50 phút**.
-- **Thời gian từ vào Monitoring tới Resolved:** 09:52 − 09:32 = **20 phút liên tục**.
-- **Thời gian từ Resolved tới Closed:** 10:03 − 09:52 = **11 phút**; **không tính thành downtime** nếu người dùng đã phục hồi đúng tại 09:52.
+- **Detection delay:** 09:07 − 09:02 = **5 minutes**.
+- **Declaration delay from detection:** 09:12 − 09:07 = **5 minutes**.
+- **Impact start to confirmed recovery:** 09:52 − 09:02 = **50 minutes**.
+- **Monitoring entry to Resolved:** 09:52 − 09:32 = **20 continuous minutes**.
+- **Resolved to Closed:** 10:03 − 09:52 = **11 minutes**; **not counted as downtime** if users recovered at 09:52.
 
-Một incident có thể còn action item mở nhiều ngày sau khi Closed. Thời gian xử lý follow-up **không cộng vào thời lượng ảnh hưởng người dùng** nếu dịch vụ đã ổn định theo bằng chứng.
+Action items may remain open days after Closed. Follow-up duration **does not add to user-impact duration** once the service is proven stable.
 
-### Điều gì nếu lỗi quay lại lúc 09:45?
+### What If Errors Returned at 09:45?
 
-Vì 09:45 nằm **trong cửa sổ Monitoring**, người theo dõi phải phát hiện, báo IC và chuyển lại ứng phó khi đủ tiêu chí; cửa sổ 09:32–09:52 **không còn hợp lệ**. Sản phẩm chuyển giao giai đoạn Monitoring phải nêu trước quy tắc reset và người gọi lại ứng phó. Nếu đã Resolved rồi mới tái phát, quy tắc reopen hoặc incident mới có liên kết phải được thực hiện theo policy, giữ toàn bộ event cũ.
+Because 09:45 falls **inside the Monitoring window**, the watcher must detect it, alert the IC, and return to active response per criteria; the 09:32–09:52 window becomes **invalid**. Monitoring handoffs must define reset rules and who re-triggers response upfront. If errors recur after Resolved, follow reopen or new-linked-incident policy while keeping all prior events.
 
-## 17. Hồ sơ tối thiểu để kiểm toán quyết định và sản phẩm đầu ra
+## 17. Minimum Record for Auditing Decisions and Deliverables
 
-Thay vì nhiều bảng tính và tin nhắn rời rạc, tổ chức có thể duy trì **một hồ sơ incident chuẩn** và các event liên quan. Các trường dưới đây là **mẫu tự thiết kế**, không phải schema có sẵn của phần mềm cụ thể.
+Instead of scattered spreadsheets and messages, maintain **one canonical incident record** and linked events. Fields below are a **custom illustrative model**, not a built-in schema of any specific software.
 
 ~~~yaml
 incident_id: INC-2026-081
@@ -570,7 +570,7 @@ workflow_state: RESOLVED
 impact:
   started_at: '2026-12-01T09:02:00+07:00'
   confidence: estimated
-  scope: 'Checkout vùng A, khoảng 18% giao dịch lỗi khi cao điểm'
+  scope: 'Region A checkout, ~18% failed transactions at peak'
 detect:
   at: '2026-12-01T09:07:00+07:00'
   source: 'Alert checkout success rate'
@@ -578,26 +578,26 @@ declaration:
   at: '2026-12-01T09:12:00+07:00'
   by: 'Incident Commander'
 roles:
-  incident_commander: 'IC ca truc'
+  incident_commander: 'On-call IC'
   technical_lead: 'Checkout TL'
-  communications: 'Comms ca truc'
+  communications: 'On-call Comms'
   scribe: 'Timeline keeper'
 deliverables:
   triage:
-    owner: 'On-call checkout'
+    owner: 'Checkout on-call'
     status: accepted
-    evidence: 'Dashboard impact và phân cấp SEV2'
+    evidence: 'Impact dashboard and SEV2 classification'
   mitigation:
     owner: 'Checkout TL'
     status: verified_partial
-    evidence: 'Rollback flag; tỷ lệ lỗi đã giảm'
+    evidence: 'Flag rollback; error rate dropped'
   recovery:
     owner: 'Incident Commander'
     status: accepted
     effective_at: '2026-12-01T09:52:00+07:00'
     evidence:
-      - 'SLI checkout và synthetic E2E đạt ngưỡng'
-      - 'Queue lag và đối soát dữ liệu đạt tiêu chí'
+      - 'Checkout SLI and synthetic E2E within threshold'
+      - 'Queue lag and data reconciliation met criteria'
   communications:
     owner: 'Communications Lead'
     status: pending_or_sent_per_actual_record
@@ -607,9 +607,9 @@ deliverables:
     due_at: '2026-12-03'
 ~~~
 
-Ví dụ phân biệt **đầu ra của mitigation đã được kiểm chứng một phần**, **đầu ra recovery được IC chấp thuận** và **đầu ra postmortem mới có owner/hạn**, dù cùng một incident đã được xác nhận phục hồi. Trong hệ thống thật nên dùng các trạng thái rõ enum, không trộn nhãn diễn giải tự do với trường máy tự động.
+Notice how the example separates **partially verified mitigation deliverables**, **IC-accepted recovery deliverables**, and **planned postmortem deliverables** within one recovered incident. In production tooling, enforce strict enums rather than mixing free-form prose with automated fields.
 
-### Mẫu event quyết định/bàn giao
+### Sample Decision / Handoff Event
 
 ~~~yaml
 event_id: evt-081-52
@@ -622,176 +622,176 @@ effective_at: '2026-12-01T09:52:00+07:00'
 recorded_at: '2026-12-01T09:52:07+07:00'
 decided_by: 'Incident Commander'
 evidence_owner: 'Checkout Technical Lead'
-reason: 'Đã đạt tiêu chí SLI, E2E, queue, đối soát và cửa sổ ổn định'
+reason: 'SLI, E2E, queue, reconciliation, and stability window criteria met'
 next_receiver: 'Communications Lead'
-next_deliverable: 'Thông báo phục hồi theo phạm vi đã xác minh'
+next_deliverable: 'Recovery notice matching verified scope'
 ~~~
 
-**Một bản ghi state hiện hành không thay thế được event log.** Nếu có tái phát, chuyển IC, sửa severity hoặc điều chỉnh mốc ảnh hưởng sau postmortem, cần giữ event trước/sau, actor, nguồn và lý do, không sửa lặng lẽ dữ liệu lịch sử.
+**A current-state field never replaces an event log.** Across recurrences, IC handoffs, severity shifts, or postmortem timestamp refinements, preserve prior/new values, actors, sources, and reasons without silent overwrites.
 
-### Phân biệt thời điểm nghiệp vụ và thời điểm ghi công cụ
+### Separating Business Time from Tool-Recording Time
 
-Một IC có thể quyết định chuyển trạng thái lúc 09:52 trong cuộc gọi nhưng bot ghi vào ticket lúc 09:52:07. **effective_at** mô tả lúc quyết định có hiệu lực, **recorded_at** mô tả lúc lưu; **impact_started_at** và **detected_at** là các mốc khác. Mọi timestamp nên có ngày, múi giờ và độ chính xác phù hợp nguồn.
+An IC may announce a transition on a call at 09:52 while a bot writes the ticket at 09:52:07. **effective_at** captures when the decision took effect; **recorded_at** captures when it was persisted; **impact_started_at** and **detected_at** are separate milestones. Every timestamp requires date, timezone, and source-appropriate precision.
 
-## 18. Ngoại lệ: không để quy trình sản phẩm đầu ra làm chậm ứng phó
+## 18. Exceptions: Never Let Deliverable Processes Slow Down Response
 
-### 18.1. False positive hoặc near miss
+### 18.1. False Positives or Near Misses
 
-Nếu alert không phản ánh incident cần declare, đầu ra triage vẫn phải có **kết luận và lý do**, người xác minh và hành động cải thiện alert nếu cần; không tạo postmortem dài giả tạo. Với near miss đáng học hỏi, có thể làm review ngắn và action item phòng ngừa theo policy.
+If an alert is not a declarable incident, the triage deliverable still needs a **conclusion, reason**, verifier, and alert-tuning action if warranted—without writing a bloated fake postmortem. Worthwhile near misses can trigger a lightweight review and preventive actions per policy.
 
-### 18.2. Sự cố nghiêm trọng cần declare trước khi đủ dữ liệu
+### 18.2. Severe Incidents Requiring Declaration Before Complete Data
 
-On-call có thể chỉ biết “nhiều giao dịch thất bại, nguy cơ sai dữ liệu” mà chưa có tỷ lệ chính xác. **Declare được phép với thông tin chưa đầy đủ**, ghi unknown/estimated và cập nhật sau; sản phẩm tối thiểu là người chịu trách nhiệm, phạm vi biết được, severity tạm thời và bước ứng phó tiếp.
+On-call may know only "many transactions failing, data risk possible" without exact percentages. **Declaring with incomplete data is allowed**: mark `unknown`/`estimated` and refine later; the minimum deliverable is an accountable owner, known scope, provisional severity, and next response step.
 
-### 18.3. Một người trực kiêm nhiều vai trò
+### 18.3. One On-Call Wearing Multiple Hats
 
-Nếu đội nhỏ chỉ có một on-call, RACI vẫn phải cho thấy **người đó đang kiêm IC, Technical Lead, Scribe và đầu mối truyền thông** hoặc khi nào cần escalate để tách nhiệm vụ. Hãy dùng template nhỏ, tự động hóa ghi timestamp; không bắt một người vừa thao tác khẩn cấp vừa điền biên bản nhiều trang.
+If a small team has one on-call engineer, RACI must still show **that person doubles as IC, Technical Lead, Scribe, and Comms** or when to escalate to split roles. Use lightweight templates and automated timestamping rather than forcing one responder to fill multi-page forms mid-crisis.
 
-### 18.4. Nhiều incident liên quan và secondary impact
+### 18.4. Related Incidents and Secondary Impacts
 
-Một lỗi thanh toán có thể kéo theo biên nhận không được phát hành. Nếu đây chỉ là cùng một đợt cần điều phối chung, dùng **workstream có owner** trong một incident. Nếu hậu quả có phạm vi, severity hoặc cách khôi phục riêng, có thể tạo **secondary incident có liên kết**. Mỗi incident cần **bằng chứng phục hồi và quyết định đóng riêng** theo phạm vi; không tự đóng secondary khi primary đã khỏe.
+A payment failure can stall receipt issuance. When belonging to one coordinated wave, use **owned workstreams** inside one incident. When fallout carries distinct scope, severity, or remediation, open a **linked secondary incident**. Each incident needs its own **recovery evidence and closure decision** per scope; never auto-close a secondary when the primary recovers.
 
-### 18.5. Công cụ quản lý incident không khả dụng
+### 18.5. Incident Tooling Outage
 
-Nếu hệ thống ticket/status page lỗi, IC vẫn điều phối qua kênh dự phòng được quy định. Scribe hoặc người được chỉ định ghi **event time, quyết định và owner** vào nơi an toàn; khi công cụ phục hồi, đồng bộ có kiểm toán, phân biệt thời điểm quyết định thực và thời điểm cập nhật hệ thống.
+If ticketing or status pages fail, the IC keeps coordinating via defined fallback channels. The Scribe or designee logs **event times, decisions, and owners** safely; once tooling returns, backfill with audit trails separating effective decision times from sync times.
 
-### 18.6. Mất telemetry hoặc dữ liệu không chắc chắn
+### 18.6. Lost Telemetry or Uncertain Data
 
-Một dashboard không có tín hiệu **không chứng minh dịch vụ khỏe**. Đầu ra Monitoring có thể là kết luận **chưa đủ bằng chứng**, cùng kế hoạch dùng synthetic check, log dependency hoặc xác minh nghiệp vụ độc lập. Không ép trạng thái RESOLVED chỉ để hoàn tất checklist.
+A blank dashboard **does not prove a service is healthy**. The Monitoring deliverable may conclude **insufficient evidence**, paired with a plan using synthetic checks, dependency logs, or independent business verification. Never force RESOLVED just to finish a checklist.
 
-### 18.7. Quy trình đặc biệt về bảo mật, dữ liệu hoặc an toàn
+### 18.7. Specialized Security, Data, or Safety Procedures
 
-Sự cố có nguy cơ lộ dữ liệu, gian lận thanh toán hoặc an toàn có thể cần thêm đầu ra pháp lý/forensics và người duyệt chuyên trách. Tuy vậy, các đầu ra nhạy cảm cần **phân quyền**, không đưa đầy đủ vào kênh công khai hay cản trở hành động bảo vệ người dùng ngay lập tức.
+Incidents risking data breaches, payment fraud, or physical safety may add legal/forensic deliverables and specialized approvers. Keep sensitive deliverables **access-controlled**, out of public channels, and never blocking immediate user-protection steps.
 
-## 19. Đo chất lượng đầu ra và trách nhiệm
+## 19. Measuring Deliverable and Accountability Quality
 
-**Không nên lấy số lượng tài liệu đã tạo làm thước đo thành công của incident management.** Mục tiêu là quyết định nhanh, đúng, có bằng chứng và được bàn giao mà không mất thông tin.
+**Never judge incident management success by how many documents were created.** The aim is fast, sound, evidence-backed decisions handed off without losing context.
 
-| Chỉ số hoặc tín hiệu | Cần quan sát | Cảnh báo khi diễn giải |
+| Metric or Signal | What to Watch | Interpretation Caveat |
 |---|---|---|
-| **Time to owner assigned** | Mất bao lâu để alert có người nhận triage và incident có IC? | Tính từ mốc nào cần quy ước rõ; không đánh giá cá nhân nếu paging gặp lỗi. |
-| **Declaration readiness** | Bao nhiêu incident có ID, IC, severity tạm, scope và nhịp cập nhật đúng lúc? | Không đòi điền đủ RCA trước khi declare. |
-| **Evidence-backed transitions** | Tỷ lệ chuyển Monitoring/Resolved có link SLI, nghiệp vụ và xác nhận. | “Có link dashboard” chưa chắc dữ liệu đại diện đúng tác động. |
-| **Open actions without owner** | Số hành động/hậu quả tồn thiếu chủ trách nhiệm. | Theo dõi cả owner dự phòng và deadline, không chỉ đếm task. |
-| **Communication timeliness** | Thời điểm gửi so với quyết định và chính sách nhịp cập nhật. | Không đánh đồng thông báo khách hàng với mốc ảnh hưởng kết thúc. |
-| **Handoff completeness** | Người nhận có trạng thái, rủi ro, owner và mốc kiểm tra lại? | Đếm số lần “handoff done” không chứng minh nội dung hữu ích. |
-| **Action item verified completion** | Bao nhiêu sửa đổi đã vượt test/diễn tập chấp nhận? | Done trên tracker không đồng nghĩa đã giảm rủi ro thật. |
-| **Repeat/regression incidents** | Sự cố cùng cơ chế có tái phát sau action item? | Cần phân nhóm theo phạm vi và bằng chứng; không gộp trùng mọi alert. |
+| **Time to owner assigned** | How fast an alert gets a triage owner and an incident gets an IC? | Define anchor timestamps clearly; never blame individuals if paging failed. |
+| **Declaration readiness** | Share of incidents promptly holding ID, IC, provisional severity, scope, and update cadence? | Never require full RCA before declaring. |
+| **Evidence-backed transitions** | Share of Monitoring/Resolved transitions with SLI, business checks, and sign-offs. | "Has a dashboard link" does not prove the data matched real impact. |
+| **Open actions without owner** | Residual tasks or fallout lacking accountable owners. | Track backup owners and deadlines, not just task counts. |
+| **Communication timeliness** | Send timestamps relative to decisions and update cadence policies. | Never equate customer notice time with user recovery time. |
+| **Handoff completeness** | Did the recipient receive state, risks, owners, and next check time? | Counting "handoff done" clicks does not prove usable content. |
+| **Action item verified completion** | How many changes passed verification tests/drills? | "Done" in a tracker does not prove risk actually dropped. |
+| **Repeat/regression incidents** | Did faults of the same mechanism recur after action items? | Group by scope and evidence; never merge unrelated alerts. |
 
-KPI như **MTTD, time to declare, time to mitigate, time to restore** chỉ có ý nghĩa khi các mốc và bộ mẫu được định nghĩa rõ. Đừng tự động gắn thời gian chậm cho một cá nhân: thiếu SLI, quyền hạn không rõ, runbook lỗi hoặc công cụ paging thất bại đều là những yếu tố hệ thống cần phân tích.
+KPIs such as **MTTD, time to declare, time to mitigate, and time to restore** mean something only when anchors and samples are explicit. Never pin slow times automatically on an individual: missing SLIs, unclear authority, faulty runbooks, or broken paging are systemic factors to investigate.
 
-## 20. Những sai lầm thường gặp và cách khắc phục
+## 20. Common Mistakes and How to Redesign Deliverables
 
-| Sai lầm | Hậu quả | Cách thiết kế lại đầu ra |
+| Mistake | Consequence | Deliverable Redesign |
 |---|---|---|
-| Giai đoạn phát hiện chỉ có thông báo “có alert đỏ”. | Không biết tác động, nguồn và người tiếp nhận. | Ghi alert ID, dịch vụ/vùng, timestamp, dấu hiệu tác động và on-call owner. |
-| Triage chờ có RCA mới declare. | Mất thời gian quý giá khi người dùng đang bị ảnh hưởng. | Quy định output tối thiểu và severity tạm; cho phép unknown. |
-| Có ticket nhưng không ai nhận vai trò IC. | Nhiều nhóm làm việc không thống nhất. | Command card có IC/đường fallback và next update. |
-| Điều tra chỉ ghi “đã xác định nguyên nhân” không có nguồn. | Dễ kết luận sai và khó thay giả thuyết. | Hypothesis board có confidence, evidence và owner kiểm tra. |
-| Xem hoàn thành rollback là hoàn thành mitigation. | Người dùng hoặc dữ liệu còn bị ảnh hưởng. | Đầu ra mitigation gồm **kết quả đo tác động**, không chỉ audit thao tác. |
-| Monitoring không có owner và cửa sổ. | Trạng thái treo, không ai phát hiện tái phát. | Monitoring plan có người theo dõi, ngưỡng, thời gian và cơ chế quay lại. |
-| IC đánh Resolved chỉ dựa vào một alert hết firing. | Bỏ sót queue, tenant ít traffic hoặc lỗi nghiệp vụ. | Recovery evidence pack đủ phạm vi, E2E và dữ liệu. |
-| Đóng khi chưa gửi thông báo phục hồi. | Stakeholder vẫn tưởng dịch vụ đang lỗi. | Checklist Closed kiểm tra phiên bản/thời điểm thông báo. |
-| Postmortem không có action owner. | Học hỏi chỉ nằm trên giấy, lỗi lặp lại. | Action item có owner, deadline, tiêu chí chấp nhận và verification. |
-| Một người vừa R vừa A nhưng không ghi ai duyệt. | Không tái dựng được trách nhiệm ra quyết định. | Ghi vai trò kiêm nhiệm, quyền hạn theo thời điểm và event duyệt. |
-| Mọi biểu mẫu phải hoàn thiện trước khi hành động. | Quan liêu, phản ứng chậm. | Phân loại đầu ra tức thời vs hậu kiểm; bổ sung sau có audit. |
-| Coi mọi đầu ra đã “Done” là hiệu quả. | Không phát hiện rule mới vẫn sai hoặc runbook không dùng được. | Kiểm thử có điều kiện nghiệm thu, game day và đo tác động thật. |
+| Detection outputs only "red alert fired." | Missing impact, source, and owner. | Require alert ID, service/region, timestamp, impact cue, and on-call owner. |
+| Triage waits for RCA before declaring. | Precious minutes lost while users suffer. | Define minimal output and provisional severity; allow unknowns. |
+| Ticket exists without anyone assuming IC. | Teams pull in conflicting directions. | Command card mandates IC/fallback and next update time. |
+| Investigation writes "cause found" without links. | Wrong conclusions and rigid hypotheses. | Hypothesis board with confidence, evidence, and verification owner. |
+| Treating rollback completion as mitigation done. | Users or data remain impacted. | Mitigation deliverable requires **measured impact outcome**, not just command audit. |
+| Monitoring has no owner or window. | Stagnant state; recurrences go unnoticed. | Monitoring plan assigns watcher, thresholds, window, and fallback path. |
+| IC marks Resolved because one alert cleared. | Misses queues, low-traffic tenants, or business bugs. | Recovery evidence pack covering scope, E2E, and data. |
+| Closing without sending recovery notice. | Stakeholders think the service is still down. | Closure checklist verifies notice version and send timestamp. |
+| Postmortem lacks action owners. | Learning stays on paper; faults repeat. | Action items carry owner, due date, acceptance criteria, and verification. |
+| One person is both R and A without documenting approval. | Decision accountability cannot be reconstructed. | Record combined hats, time-bound authority, and approval events. |
+| Every form blocks action until finished. | Bureaucracy slows emergency response. | Separate immediate vs. post-hoc deliverables; backfill with audit. |
+| Treating "Done" deliverables as effective. | Broken rules or unusable runbooks slip through. | Require acceptance testing, game days, and real impact measurement. |
 
-## 21. Checklist áp dụng cho một incident thực tế
+## 21. Practical Incident Checklist
 
-### Trước và ngay sau khi declare
+### Before and Immediately After Declaration
 
-- [ ] Alert có **nguồn, thời điểm, phạm vi, tác động và người nhận**.
-- [ ] Triage ghi **severity tạm thời, điều chưa biết, quyết định và lý do**.
-- [ ] Incident có **ID, IC, kênh điều phối, phân vai và next update**.
-- [ ] Có người giữ **live timeline** và nơi lưu bằng chứng có quyền truy cập phù hợp.
+- [ ] Alert includes **source, timestamp, scope, impact, and owner**.
+- [ ] Triage records **provisional severity, unknowns, decision, and reason**.
+- [ ] Incident holds **ID, IC, coordination channel, role assignments, and next update**.
+- [ ] Assigned a **live timeline** keeper and permissioned evidence store.
 
-### Trong điều tra và giảm thiểu
+### During Investigation and Mitigation
 
-- [ ] Giả thuyết có **bằng chứng, mức chắc chắn, owner kiểm tra và bước kế tiếp**.
-- [ ] Hành động production có **người thực hiện, quyền duyệt, phạm vi, rủi ro, đường lui**.
-- [ ] Kết quả được đo theo **tác động hướng người dùng và nghiệp vụ**, không chỉ thao tác thành công.
-- [ ] Khi đổi severity/state, đã ghi **ai quyết định, khi nào, dựa trên dữ liệu nào**.
-- [ ] Truyền thông cập nhật đúng **ảnh hưởng, điều đã biết/chưa biết và mốc tiếp theo**.
+- [ ] Hypotheses carry **evidence, confidence, verification owner, and next step**.
+- [ ] Production actions state **executor, approver, scope, risks, and revert path**.
+- [ ] Outcomes are measured by **user-facing and business impact**, not merely command exit codes.
+- [ ] On severity/state changes, recorded **who decided, when, and on what data**.
+- [ ] Notices accurately update **impact, knowns/unknowns, and next milestone**.
 
-### Monitoring và phục hồi
+### Monitoring and Recovery
 
-- [ ] Có **monitoring plan** và owner, kiểm tra đủ các phân đoạn từng bị ảnh hưởng.
-- [ ] Đã kiểm tra **SLI, E2E, queue, dữ liệu và cửa sổ ổn định** theo runbook.
-- [ ] Có **recovery evidence pack** và quyết định IC, không tuyên bố sớm.
-- [ ] Có **đường quay lại ứng phó** nếu lỗi tái phát.
+- [ ] Defined **monitoring plan** and owner checking all previously affected segments.
+- [ ] Verified **SLIs, E2E flows, queues, data, and stability window** per runbook.
+- [ ] Compiled **recovery evidence pack** and IC decision rather than declaring early.
+- [ ] Defined **return-to-response path** if errors recur.
 
-### Đóng và học hỏi
+### Closure and Learning
 
-- [ ] Thông báo phục hồi đã gửi theo policy; timestamp gửi được lưu riêng.
-- [ ] Timeline, rủi ro còn lại và workaround đã bàn giao cho **người nhận xác nhận**.
-- [ ] Follow-up và postmortem có **owner, hạn và tiêu chí kiểm chứng**.
-- [ ] Các hành động được đo hiệu quả qua test/diễn tập, không chỉ đổi trạng thái Done.
+- [ ] Recovery notice sent per policy; send timestamp saved separately.
+- [ ] Timeline, residual risks, and workarounds handed off to **an acknowledging recipient**.
+- [ ] Follow-ups and postmortem hold **owners, deadlines, and verification criteria**.
+- [ ] Changes verified via tests/drills rather than just flipping tracker status to Done.
 
-## 22. Bài tập tự luyện có đáp án
+## 22. Self-Practice Exercises with Answers
 
-### Bài 1 — Tài liệu có rồi, nhưng thiếu đầu ra
+### Exercise 1 — Documentation Exists, Deliverable Is Missing
 
-Đội on-call tạo ticket “checkout lỗi” lúc 10:05 và đánh SEV2. Ticket không ghi IC, phạm vi, kênh hoặc thời điểm cập nhật. Đã hoàn thành đầu ra declare chưa?
+On-call creates ticket "checkout broken" at 10:05 and tags SEV2. The ticket lacks IC, scope, channel, or update time. Is the declaration deliverable complete?
 
-**Đáp án:** **Chưa.** Có ID và severity nhưng thiếu cơ chế chỉ huy: người nhận IC, impact statement, nơi điều phối, người trực kỹ thuật và nhịp truyền thông. Cần bổ sung **command card tối thiểu** mà không dừng ứng phó để làm biểu mẫu dài.
+**Answer:** **No.** It has an ID and severity, yet lacks the command setup: assigned IC, impact statement, coordination place, technical responders, and comms cadence. Add a **minimal command card** without halting response for a long form.
 
-### Bài 2 — Ai chịu trách nhiệm khi giả thuyết còn chưa chắc?
+### Exercise 2 — Who Owns Uncertainty?
 
-Technical Lead nhận định “retry policy có thể gây timeout” dựa trên trace. IC đồng ý rollback sau khi xét rủi ro. Ai chịu trách nhiệm về giả thuyết kỹ thuật và ai chịu trách nhiệm quyết định điều phối?
+Technical Lead assesses "retry policy may be causing timeouts" from traces. IC approves rollback after checking risks. Who owns the technical hypothesis, and who owns the coordination decision?
 
-**Đáp án:** **Technical Lead/SME** chịu việc phân tích, nêu evidence và độ tin cậy; **IC** chịu điều phối lựa chọn hướng phản ứng, với phê duyệt thay đổi production chuyên trách nếu policy yêu cầu. Scribe ghi lại cả giả thuyết và quyết định. Không biến nhận định “có thể” thành RCA chắc chắn.
+**Answer:** **Technical Lead/SME** owns analysis, evidence, and confidence rating; **IC** owns coordinating the response choice, with specialized production-change approval if policy demands. Scribe records both hypothesis and decision. Never turn "may" into a certain RCA.
 
-### Bài 3 — Hành động hoàn tất nhưng chưa đạt đầu ra
+### Exercise 3 — Action Finished, Deliverable Unmet
 
-Rollback feature flag hoàn tất lúc 14:10; 5xx giảm nhưng queue giao dịch tăng, nhiều đơn chưa xác nhận. Có thể chuyển sang Monitoring và ghi mitigation hoàn thành?
+Feature-flag rollback completes at 14:10; 5xx drops while transaction queues keep climbing and orders stay unconfirmed. Can you enter Monitoring and mark mitigation complete?
 
-**Đáp án:** Không thể chỉ dựa vào lệnh rollback thành công. Cần đo **tác động thực tế**, phân tích queue và luồng nghiệp vụ. Nếu hậu quả còn mất kiểm soát, phải tiếp tục giảm thiểu. Chỉ khi các guard của Monitoring đạt và có người theo dõi/tiêu chí phục hồi, IC mới quyết định chuyển.
+**Answer:** You cannot rely solely on rollback completion. Measure **actual impact**, analyze queues and business flows. If fallout stays uncontrolled, continue mitigating. Only when Monitoring guards pass with a watcher and recovery criteria set can the IC decide to transition.
 
-### Bài 4 — Hai mốc “xong” khác nhau
+### Exercise 4 — Two Different "Done" Timestamps
 
-IC xác nhận Resolved lúc 11:00, Communications Lead gửi thông báo phục hồi lúc 11:04 và Closed lúc 11:15. Nên dùng mốc nào khi tính thời gian ảnh hưởng nếu bằng chứng cho thấy người dùng đã phục hồi lúc 11:00?
+IC confirms Resolved at 11:00, Communications Lead sends recovery notice at 11:04, and Closed occurs at 11:15. Which timestamp anchors impact duration if evidence confirms users recovered at 11:00?
 
-**Đáp án:** **11:00** là mốc recovery/impact end theo quy ước tình huống. **11:04** là mốc truyền thông; **11:15** là mốc đóng điều phối. Không cộng khoảng 11:00–11:15 vào downtime chỉ vì ticket vẫn mở.
+**Answer:** **11:00** is recovery/impact end under scenario rules. **11:04** is the communication milestone; **11:15** is coordination closure. Never add 11:00–11:15 to downtime merely because the ticket stayed open.
 
-### Bài 5 — Postmortem có nhiều nhận xét, nhưng không owner
+### Exercise 5 — Postmortem Full of Observations Without Owners
 
-Báo cáo hậu kiểm viết “cần có alert tốt hơn, runbook rõ hơn và đào tạo lại” nhưng không có người chịu trách nhiệm, thời hạn hay cách kiểm chứng. Đầu ra postmortem đủ chưa?
+A review writes "need better alerts, clearer runbooks, and retraining" with no owners, deadlines, or verification criteria. Is the postmortem deliverable complete?
 
-**Đáp án:** **Chưa đủ để tạo cải tiến có thể quản lý.** Cần chuyển nhận xét thành hành động cụ thể, ví dụ “thêm alert checkout success rate theo tenant, owner SRE, deadline…, game day phải phát hiện lỗi tenant trong ngưỡng định nghĩa”. Cũng cần nêu cơ chế và bằng chứng làm phát sinh hành động.
+**Answer:** **Insufficient to drive manageable improvement.** Convert observations into concrete actions—e.g., "add per-tenant checkout success-rate alert, owner SRE, due date..., game day must catch single-tenant failure within threshold." Also cite the mechanism and evidence motivating each action.
 
-### Bài 6 — RACI bị lẫn giữa điều phối và phê duyệt kỹ thuật
+### Exercise 6 — RACI Mixing Coordination with Technical Approval
 
-IC muốn rollback một database migration rủi ro cao. Chỉ cần IC tự duyệt và bắt DBA thực hiện vì IC là người Accountable cho incident?
+The IC wants to roll back a high-risk database migration. Can the IC self-approve and order the DBA to run it solely because the IC is Accountable for the incident?
 
-**Đáp án:** **Không.** IC Accountable cho **điều phối incident**, nhưng thay đổi rủi ro cao có thể có **người phê duyệt chuyên trách** theo chính sách database/data safety. Cần tách quyết định lựa chọn hướng ứng phó và quyết định cho phép thực hiện thay đổi; cả hai có actor, bằng chứng, phạm vi và kế hoạch hoàn nguyên.
+**Answer:** **No.** The IC is Accountable for **incident coordination**, whereas high-risk changes may carry a **dedicated approver** under database/data-safety policies. Separate choosing the response direction from authorizing execution; both need actor, evidence, scope, and revert plan.
 
-### Bài 7 — Monitoring không có người nhận
+### Exercise 7 — Monitoring Without an Owner
 
-Technical Lead rời cuộc gọi sau khi biểu đồ xanh; incident vẫn MONITORING nhưng không chỉ định ai xem queue hay khi nào xác nhận. Có thể coi giai đoạn đã được bàn giao không?
+Technical Lead drops off the call once charts turn green; the incident stays in MONITORING with nobody assigned to watch the queue or confirm later. Has the stage been handed off properly?
 
-**Đáp án:** **Không.** Handoff cần monitoring owner, dữ liệu phải xem, cửa sổ, mốc cập nhật và điều kiện quay lại ứng phó. Một dashboard xanh không tự nhận trách nhiệm.
+**Answer:** **No.** Handoff requires a monitoring owner, data to watch, window, update checkpoint, and conditions to re-engage response. A green dashboard does not take ownership by itself.
 
-### Bài 8 — Chuyển ca trong khi công cụ incident lỗi
+### Exercise 8 — Shift Handoff During Incident Tool Outage
 
-Kênh ticket ngừng hoạt động lúc 16:00, IC quyết định tắt flag lúc 16:05 qua cuộc gọi; công cụ chỉ ghi sau khi hồi phục lúc 16:12. Nên lưu thời điểm nào?
+The ticketing tool fails at 16:00; IC decides to disable a flag at 16:05 on the call; the tool only logs it after recovering at 16:12. Which timestamps should be stored?
 
-**Đáp án:** Lưu **effective_at=16:05** cho quyết định có hiệu lực và **recorded_at=16:12** cho thời điểm đồng bộ công cụ, kèm nguồn xác minh cuộc gọi/kênh dự phòng và người ghi. Người nhận ca cần được bàn giao rủi ro, trạng thái thay đổi và bước kiểm chứng.
+**Answer:** Store **effective_at=16:05** for when the decision took effect and **recorded_at=16:12** for tool sync time, citing call/fallback channel source and recorder. The incoming shift needs handoff of risks, change state, and verification steps.
 
-### Bài 9 — Parent đã khỏe, secondary vẫn lỗi
+### Exercise 9 — Parent Healthy, Secondary Still Failing
 
-Checkout và fulfillment có incident liên kết. Checkout Resolved nhưng biên nhận của những đơn đã thanh toán vẫn chưa phát hành. Có thể đóng cả hai chỉ vì parent checkout đã đạt tiêu chí?
+Checkout and fulfillment have linked incidents. Checkout hits Resolved while receipts for paid orders remain unissued. Can both close just because parent checkout passed criteria?
 
-**Đáp án:** **Không.** Secondary incident hoặc workstream còn ảnh hưởng có tiêu chí phục hồi và owner riêng. Phải xác minh phần fulfillment, đối soát dữ liệu và truyền thông đúng phạm vi; không tự inherit trạng thái Resolved từ parent.
+**Answer:** **No.** An affected secondary incident or workstream has its own recovery criteria and owner. Verify fulfillment, reconcile data, and communicate accurate scope; never inherit Resolved blindly from the parent.
 
-### Bài 10 — Tài liệu “Done” nhưng chưa thử hiệu quả
+### Exercise 10 — Document "Done" Without Testing Effectiveness
 
-Đội SRE thêm runbook cho sự cố queue nhưng chưa diễn tập; on-call mới không biết nơi tìm và cách áp dụng. Action item nên được coi hoàn thành chưa?
+SRE adds a queue-incident runbook without running a drill; new on-call responders cannot find or follow it. Should the action item count as complete?
 
-**Đáp án:** Nếu tiêu chí nghiệm thu yêu cầu on-call tìm và thực hiện được, **chưa**. Cần diễn tập tình huống đại diện, ghi kết quả, chỉnh hướng dẫn và có người xác minh. Mục tiêu của đầu ra là giảm rủi ro vận hành, không chỉ có một tệp Markdown mới.
+**Answer:** If acceptance criteria require on-call responders to find and apply it, **no**. Run a representative drill, record results, refine instructions, and get verification sign-off. The deliverable's goal is lowering operational risk, not merely adding a Markdown file.
 
-## 23. Kết luận
+## 23. Conclusion
 
-**Mỗi giai đoạn của vòng đời sự cố cần kết thúc bằng một kết quả có thể dùng để quyết định hoặc bàn giao, không phải chỉ bằng một trạng thái trên bảng.** Phát hiện tạo tín hiệu có nguồn; triage tạo đánh giá tác động và quyết định; Incident Command tạo cơ chế chỉ huy; điều tra tạo giả thuyết có bằng chứng; giảm thiểu tạo hành động an toàn với kết quả đo; Monitoring tạo bộ tiêu chí xác minh; Recovery tạo quyết định phục hồi; Closed tạo bàn giao rõ người nhận; postmortem tạo hiểu biết và action items; cải tiến tạo thay đổi đã được kiểm chứng.
+**Every stage of the incident lifecycle should end with a deliverable usable for decisions or handoffs, not merely a board status.** Detection produces a sourced signal; triage produces impact assessment and a decision; Incident Command produces a command setup; investigation produces evidence-backed hypotheses; mitigation produces safe action with measured outcomes; Monitoring produces verification criteria; Recovery produces an approved recovery decision; Closed produces an acknowledged handoff; postmortem produces understanding and action items; improvement produces verified changes.
 
-Ở mọi chặng, hãy hỏi bốn câu: **“Đầu ra nào?”, “Bằng chứng nào?”, “Ai chịu trách nhiệm quyết định?”, “Ai nhận và kiểm tra bước tiếp theo?”**. Khi bốn câu có câu trả lời ngắn, kiểm tra được và không làm chậm hành động khẩn cấp, đội vận hành sẽ điều phối tốt hơn, truyền thông chính xác hơn, phục hồi an toàn hơn và biến mỗi sự cố thành cơ hội cải tiến hệ thống.
+At every checkpoint, ask four questions: **"Which deliverable?", "Which evidence?", "Who holds decision accountability?", "Who receives and checks the next step?"** When all four have short, verifiable answers that never stall urgent action, operations teams coordinate better, communicate more accurately, recover more safely, and turn every incident into an opportunity to strengthen the system.

@@ -1,19 +1,19 @@
-# Khởi tạo parser từ nguồn byte và nguồn ký tự
+# Initializing a Parser from Byte and Character Sources
 
-Jackson Core cung cấp `JsonParser` để đọc JSON theo từng token. Trước khi parser có thể đọc token đầu tiên, ứng dụng cần cung cấp dữ liệu đầu vào. Dữ liệu đó có thể đến từ file, network stream, mảng byte, `Reader` hoặc một chuỗi Java.
+Jackson Core provides `JsonParser` to read JSON token by token. Before the parser can read the first token, the application must supply the input data. That data may come from a file, a network stream, a byte array, a `Reader`, or a Java string.
 
-Điểm cần phân biệt là **nguồn byte** và **nguồn ký tự**:
+The distinction to keep in mind is **byte sources** versus **character sources**:
 
-- Nguồn byte (`InputStream`, `byte[]`, `File`, `URL`) chứa các byte được mã hóa. Jackson cần xác định hoặc nhận biết encoding để giải mã JSON.
-- Nguồn ký tự (`Reader`, `char[]`, `String`) đã được giải mã thành ký tự Java. Việc chọn charset đã xảy ra trước khi parser nhận dữ liệu.
+- Byte sources (`InputStream`, `byte[]`, `File`, `URL`) contain encoded bytes. Jackson needs to determine or detect the encoding to decode the JSON.
+- Character sources (`Reader`, `char[]`, `String`) are already decoded into Java characters. Charset selection happened before the parser received the data.
 
-Chọn đúng overload của `JsonFactory.createParser()` giúp ứng dụng xử lý dữ liệu lớn theo luồng, giữ đúng encoding và quản lý vòng đời tài nguyên rõ ràng.
+Choosing the right `JsonFactory.createParser()` overload helps the application stream large data, preserve the correct encoding, and manage resource lifecycles clearly.
 
-## 1. JsonFactory và JsonParser
+## 1. JsonFactory and JsonParser
 
-`JsonFactory` là factory thuộc Jackson Core, chịu trách nhiệm tạo parser để đọc JSON và generator để ghi JSON. `JsonParser` đọc nguồn dữ liệu theo thứ tự và cung cấp các token như `START_OBJECT`, `FIELD_NAME`, `VALUE_STRING`, `VALUE_NUMBER_INT` và `END_OBJECT`.
+`JsonFactory` is the factory in Jackson Core responsible for creating parsers to read JSON and generators to write JSON. `JsonParser` reads the data source sequentially and provides tokens such as `START_OBJECT`, `FIELD_NAME`, `VALUE_STRING`, `VALUE_NUMBER_INT`, and `END_OBJECT`.
 
-Ví dụ khởi tạo parser từ chuỗi JSON:
+Example of initializing a parser from a JSON string:
 
 ```java
 JsonFactory factory = new JsonFactory();
@@ -26,27 +26,27 @@ try (JsonParser parser = factory.createParser("{\"id\":25,\"name\":\"An\"}")) {
 }
 ```
 
-Với ứng dụng đã dùng `ObjectMapper`, có thể lấy factory từ mapper:
+For applications already using `ObjectMapper`, you can obtain the factory from the mapper:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
 JsonFactory factory = mapper.getFactory();
 ```
 
-Đây thường là lựa chọn phù hợp khi muốn dùng cùng `JsonFactory` và các thiết lập parser mà mapper đang sử dụng. Hãy cấu hình factory trước khi chia sẻ nó cho các thành phần khác.
+This is usually the right choice when you want to use the same `JsonFactory` and parser settings that the mapper is using. Configure the factory before sharing it across components.
 
-### 1.1. Luồng xử lý tổng quát
+### 1.1. General Processing Flow
 
 ```text
-Nguồn dữ liệu
+Data source
    |
    +-- byte source: InputStream / byte[] / File
    |       |
-   |       +-- Jackson nhận diện hoặc xử lý encoding
+   |       +-- Jackson detects or handles encoding
    |
    +-- character source: Reader / char[] / String
            |
-           +-- ký tự đã được giải mã trước đó
+           +-- characters already decoded beforehand
    |
    v
 JsonFactory.createParser(...)
@@ -55,32 +55,32 @@ JsonFactory.createParser(...)
 JsonParser
    |
    +-- nextToken()
-   +-- đọc tên field và giá trị
-   +-- skipChildren() khi cần bỏ qua cấu trúc lồng nhau
+   +-- read field names and values
+   +-- skipChildren() when skipping nested structures
    |
    v
-Đóng parser và giải phóng tài nguyên
+Close parser and release resources
 ```
 
-Parser không cần biết dữ liệu đến từ file hay network. Sau khi được tạo, cách đọc token về cơ bản giống nhau; điểm khác biệt nằm ở overload tạo parser, encoding và quyền sở hữu nguồn dữ liệu.
+The parser does not need to know whether the data came from a file or the network. Once created, token-reading code is essentially the same; the differences lie in the parser-creation overload, encoding, and data source ownership.
 
-## 2. Tạo parser từ nguồn byte
+## 2. Creating a Parser from Byte Sources
 
-Nguồn byte phù hợp khi đọc file, HTTP body, message queue hoặc dữ liệu nhị phân nhận từ hệ thống khác. Các API thường dùng gồm:
+Byte sources are suitable when reading files, HTTP bodies, message queues, or binary data received from another system. Common APIs include:
 
-| Nguồn | Overload |
+| Source | Overload |
 |---|---|
-| Luồng byte | `createParser(InputStream)` |
+| Byte stream | `createParser(InputStream)` |
 | File | `createParser(File)` |
 | URL | `createParser(URL)` |
-| Mảng byte | `createParser(byte[])` |
-| Một vùng trong mảng byte | `createParser(byte[], offset, length)` |
+| Byte array | `createParser(byte[])` |
+| Region in byte array | `createParser(byte[], offset, length)` |
 
-Với nguồn byte, Jackson có thể nhận diện encoding JSON từ byte đầu vào. Jackson Core hỗ trợ nhận diện các encoding Unicode thường dùng như UTF-8, UTF-16 và UTF-32. Đối với trao đổi JSON giữa các hệ thống, UTF-8 là lựa chọn phổ biến và được khuyến nghị trong thực tế.
+For byte sources, Jackson can detect the JSON encoding from the leading input bytes. Jackson Core supports detecting common Unicode encodings such as UTF-8, UTF-16, and UTF-32. For JSON exchange between systems, UTF-8 is the standard and recommended choice in practice.
 
-### 2.1. Tạo parser từ InputStream
+### 2.1. Creating a Parser from InputStream
 
-Ví dụ đọc JSON từ file thông qua `InputStream`:
+Example reading JSON from a file through an `InputStream`:
 
 ```java
 Path path = Path.of("data/users.json");
@@ -100,134 +100,134 @@ try (InputStream input = Files.newInputStream(path);
 }
 ```
 
-`createParser(input)` nhận byte stream trực tiếp. Jackson đọc dữ liệu từ stream và chuyển thành token khi chương trình gọi `nextToken()`. Không cần tự đọc toàn bộ file thành một `String` trước.
+`createParser(input)` accepts the byte stream directly. Jackson reads data from the stream and converts it into tokens as the program calls `nextToken()`. There is no need to read the entire file into a `String` first.
 
-Trong ví dụ, cả `InputStream` và `JsonParser` đều nằm trong `try-with-resources`. Parser mặc định có thể tự đóng source khi đóng parser; đóng thêm stream ở scope bên ngoài là an toàn với các stream chuẩn của Java. Quyền sở hữu source và cấu hình auto-close được giải thích ở phần quản lý tài nguyên.
+In the example, both `InputStream` and `JsonParser` are inside `try-with-resources`. By default, the parser may close the source automatically when the parser is closed; closing the stream again in the outer scope is safe for standard Java streams. Source ownership and auto-close configuration are explained in the resource management section.
 
-### 2.2. Tạo parser trực tiếp từ File
+### 2.2. Creating a Parser Directly from File
 
-Nếu dữ liệu nằm trong file, có thể truyền `File`:
+If the data resides in a file, you can pass a `File`:
 
 ```java
 File file = Path.of("data/orders.json").toFile();
 
 try (JsonParser parser = factory.createParser(file)) {
     while (parser.nextToken() != null) {
-        // Xử lý token
+        // Process tokens
     }
 }
 ```
 
-Overload nhận `File` giúp code ngắn gọn vì Jackson tự mở nguồn byte. Khi parser đóng, tài nguyên do factory mở được đóng theo chính sách auto-close mặc định.
+The `File` overload keeps the code concise because Jackson opens the byte source itself. When the parser closes, the resource opened by the factory is closed according to the default auto-close policy.
 
-Không nhầm overload này với `createParser(String)`. `File` biểu diễn file cần đọc; `String` biểu diễn nội dung JSON nằm trong bộ nhớ.
+Do not confuse this overload with `createParser(String)`. `File` represents a file to read; `String` represents JSON content in memory.
 
-### 2.3. Tạo parser từ byte array
+### 2.3. Creating a Parser from a Byte Array
 
-Nếu dữ liệu đã nằm trong `byte[]`, có thể tạo parser trực tiếp:
+If the data is already in a `byte[]`, you can create a parser directly:
 
 ```java
 byte[] jsonBytes = Files.readAllBytes(Path.of("data/user.json"));
 
 try (JsonParser parser = factory.createParser(jsonBytes)) {
     while (parser.nextToken() != null) {
-        // Xử lý token
+        // Process tokens
     }
 }
 ```
 
-Jackson nhận diện encoding từ byte array theo nội dung. Overload có `offset` và `length` cho phép chỉ parse một vùng của mảng:
+Jackson detects the encoding from the byte array based on its content. The overload taking `offset` and `length` lets you parse only a slice of the array:
 
 ```java
 try (JsonParser parser = factory.createParser(
         jsonBytes,
         startOffset,
         jsonLength)) {
-    // Đọc JSON trong vùng đã chọn
+    // Read JSON within the selected region
 }
 ```
 
-Các giá trị `startOffset` và `jsonLength` phải nằm trong giới hạn mảng và xác định chính xác một tài liệu JSON hợp lệ. Cách này hữu ích khi một giao thức đã đóng khung dữ liệu trong buffer lớn.
+The `startOffset` and `jsonLength` values must stay within the array bounds and delimit a valid JSON document. This is useful when a protocol frames data inside a larger buffer.
 
-Lưu ý: `byte[]` đã chứa toàn bộ dữ liệu trong heap. Parser vẫn đọc token tuần tự, nhưng việc nạp toàn bộ file vào mảng không phải streaming từ nguồn ngoài. Với file lớn hoặc HTTP body dài, ưu tiên `InputStream`.
+Note: `byte[]` already holds all data on the heap. The parser still reads tokens sequentially, but loading an entire file into an array is not streaming from an external source. For large files or long HTTP bodies, prefer `InputStream`.
 
-### 2.4. Tạo parser từ URL
+### 2.4. Creating a Parser from a URL
 
-Jackson có overload nhận `URL`:
+Jackson provides an overload taking a `URL`:
 
 ```java
 URL url = URI.create("https://example.com/data.json").toURL();
 
 try (JsonParser parser = factory.createParser(url)) {
     while (parser.nextToken() != null) {
-        // Xử lý token
+        // Process tokens
     }
 }
 ```
 
-Overload này để factory mở nguồn từ URL. Trong ứng dụng production, nếu cần cấu hình timeout, authentication, header, proxy hoặc retry, thường nên tự tạo `URLConnection`/HTTP client, lấy `InputStream` từ response rồi truyền stream vào parser. Cách đó giúp ứng dụng kiểm soát kết nối và vòng đời HTTP rõ ràng.
+This overload lets the factory open the source from the URL. In production applications, if you need to configure timeouts, authentication, headers, proxies, or retries, you should typically create a `URLConnection`/HTTP client yourself, obtain the `InputStream` from the response, and pass the stream to the parser. That approach gives the application explicit control over connections and the HTTP lifecycle.
 
-Không dùng `URL` parser như một thay thế đầy đủ cho HTTP client. Việc tạo parser không tự cung cấp chính sách timeout, xác thực hoặc retry phù hợp cho ứng dụng.
+Do not use the `URL` parser as a full substitute for an HTTP client. Creating a parser does not provide appropriate timeout, authentication, or retry policies for an application.
 
-## 3. Encoding của nguồn byte
+## 3. Encoding of Byte Sources
 
-Byte stream chứa byte, không chứa khái niệm ký tự Java. Trước khi diễn giải văn bản, cần biết byte được mã hóa theo charset nào.
+A byte stream contains bytes, not Java characters. Before interpreting text, it is necessary to know which charset encoded the bytes.
 
-Với nguồn byte, Jackson có cơ chế nhận diện encoding Unicode của JSON dựa trên byte đầu vào. Điều này giúp parser đọc được các tài liệu được mã hóa UTF-8, UTF-16 hoặc UTF-32 trong những dạng được hỗ trợ.
+For byte sources, Jackson has a mechanism to detect the Unicode encoding of JSON from the leading input bytes. This lets the parser read documents encoded in UTF-8, UTF-16, or UTF-32 in supported forms.
 
-Ví dụ, nếu file được ghi bằng UTF-8:
+For example, if a file is written in UTF-8:
 
 ```java
 try (InputStream input = Files.newInputStream(Path.of("data.json"));
      JsonParser parser = factory.createParser(input)) {
-    // Jackson xử lý byte input và encoding
+    // Jackson handles byte input and encoding
 }
 ```
 
-Không cần tự chuyển byte sang `String` chỉ để chỉ định UTF-8. Truyền byte stream trực tiếp cho parser giúp Jackson xử lý việc giải mã và đọc theo luồng.
+You do not need to convert bytes to a `String` manually just to specify UTF-8. Passing the byte stream directly to the parser lets Jackson handle decoding and streaming reads.
 
-### 3.1. BOM và encoding detection
+### 3.1. BOM and Encoding Detection
 
-Một số tài liệu văn bản bắt đầu bằng BOM (Byte Order Mark), có thể giúp xác định encoding hoặc byte order. Jackson có thể xử lý BOM được hỗ trợ khi đọc byte source. Tuy nhiên, không nên dùng BOM như cách duy nhất để xác định charset cho mọi giao thức hoặc mọi nguồn dữ liệu.
+Some text documents start with a BOM (Byte Order Mark), which can help identify the encoding or byte order. Jackson can handle supported BOMs when reading byte sources. However, do not rely on a BOM as the sole way to determine charset across all protocols or data sources.
 
-Đối với API JSON, hãy thống nhất UTF-8 ở hai đầu giao tiếp. Nếu hệ thống nguồn có charset khác, cần biết rõ encoding theo hợp đồng hoặc metadata của nguồn.
+For JSON APIs, standardize on UTF-8 at both ends of communication. If a source system uses a different charset, know the encoding explicitly via the source's contract or metadata.
 
-### 3.2. Tránh tự chuyển byte thành String không rõ charset
+### 3.2. Avoid Converting Bytes to String Without an Explicit Charset
 
-Không nên viết:
+Avoid writing:
 
 ```java
 String json = new String(bytes);
 JsonParser parser = factory.createParser(json);
 ```
 
-Constructor `new String(bytes)` dùng charset mặc định của JVM, có thể khác môi trường chạy. Nếu bắt buộc phải chuyển byte thành chuỗi trước, chỉ định charset rõ ràng:
+The `new String(bytes)` constructor uses the JVM's default charset, which can vary across runtime environments. If you must convert bytes to a string first, specify the charset explicitly:
 
 ```java
 String json = new String(bytes, StandardCharsets.UTF_8);
 try (JsonParser parser = factory.createParser(json)) {
-    // Đọc nội dung
+    // Read content
 }
 ```
 
-Tuy nhiên, nếu mục tiêu là đọc JSON từ byte source, truyền `byte[]` hoặc `InputStream` trực tiếp thường tốt hơn. Nó tránh một bản sao chuỗi lớn và giữ khả năng xử lý encoding của parser.
+However, if the goal is to read JSON from a byte source, passing `byte[]` or `InputStream` directly is usually better. It avoids creating a large string copy and preserves the parser's encoding handling.
 
-## 4. Tạo parser từ nguồn ký tự
+## 4. Creating a Parser from Character Sources
 
-Nguồn ký tự đã được giải mã thành các ký tự Java trước khi Jackson nhận dữ liệu. Các overload thường dùng:
+Character sources have already been decoded into Java characters before Jackson receives the data. Common overloads:
 
-| Nguồn | Overload |
+| Source | Overload |
 |---|---|
 | Reader | `createParser(Reader)` |
 | String | `createParser(String)` |
-| Mảng ký tự | `createParser(char[])` |
-| Một vùng trong mảng ký tự | `createParser(char[], offset, length)` |
+| Character array | `createParser(char[])` |
+| Region in character array | `createParser(char[], offset, length)` |
 
-Với các nguồn này, Jackson không còn lựa chọn charset cho byte gốc. Nếu dữ liệu ban đầu đến từ file hoặc network, ứng dụng chịu trách nhiệm giải mã byte thành ký tự trước khi tạo `Reader`.
+With these sources, Jackson can no longer choose the charset for the original bytes. If the data originally came from a file or the network, the application is responsible for decoding bytes to characters before creating the `Reader`.
 
-### 4.1. Tạo parser từ Reader
+### 4.1. Creating a Parser from Reader
 
-Ví dụ đọc file văn bản UTF-8 qua `Reader`:
+Example reading a UTF-8 text file via a `Reader`:
 
 ```java
 Path path = Path.of("data/users.json");
@@ -244,13 +244,13 @@ try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8);
 }
 ```
 
-`Files.newBufferedReader(path, StandardCharsets.UTF_8)` đã giải mã byte của file thành ký tự. `JsonParser` chỉ nhận các ký tự từ `Reader`, vì vậy encoding cần được chọn chính xác ở bước mở reader.
+`Files.newBufferedReader(path, StandardCharsets.UTF_8)` has already decoded the file's bytes into characters. `JsonParser` only receives characters from the `Reader`, so the encoding must be chosen accurately when opening the reader.
 
-`Reader` hữu ích khi ứng dụng đã có nguồn ký tự, chẳng hạn `StringReader`, reader từ thư viện khác hoặc luồng văn bản đã được giải mã.
+`Reader` is useful when the application already has a character source, such as a `StringReader`, a reader from another library, or an already-decoded text stream.
 
-### 4.2. Tạo parser từ String
+### 4.2. Creating a Parser from String
 
-Nếu JSON đã là một chuỗi Java:
+If the JSON is already a Java string:
 
 ```java
 String json = """
@@ -262,65 +262,65 @@ String json = """
 
 try (JsonParser parser = factory.createParser(json)) {
     while (parser.nextToken() != null) {
-        // Xử lý token
+        // Process tokens
     }
 }
 ```
 
-`createParser(String)` parse nội dung chuỗi. Nó không mở file có tên bằng chuỗi đó và cũng không diễn giải chuỗi như URL.
+`createParser(String)` parses the string's content. It does not open a file named by that string, nor does it interpret the string as a URL.
 
-Đây là điểm rất dễ nhầm:
+This is a very easy mistake to make:
 
 ```java
 factory.createParser("data/users.json");
 ```
 
-Đoạn trên yêu cầu Jackson parse chính các ký tự `data/users.json` như nội dung JSON; nó không đọc file. Để đọc file, truyền `File`, `Path` thông qua `InputStream`, hoặc `Reader`.
+The snippet above tells Jackson to parse the literal characters `data/users.json` as JSON content; it does not read a file. To read a file, pass a `File`, a `Path` via `InputStream`, or a `Reader`.
 
-### 4.3. Tạo parser từ char array
+### 4.3. Creating a Parser from a Char Array
 
-Nếu dữ liệu đã có trong `char[]`, có thể truyền trực tiếp:
+If the data is already in a `char[]`, you can pass it directly:
 
 ```java
 char[] jsonChars = json.toCharArray();
 
 try (JsonParser parser = factory.createParser(jsonChars)) {
     while (parser.nextToken() != null) {
-        // Xử lý token
+        // Process tokens
     }
 }
 ```
 
-Có thể chỉ parse một đoạn:
+You can also parse only a slice:
 
 ```java
 try (JsonParser parser = factory.createParser(
         jsonChars,
         start,
         length)) {
-    // Đọc vùng ký tự được chọn
+    // Read the selected character region
 }
 ```
 
-Offset và length phải hợp lệ, đồng thời vùng được chọn phải chứa một tài liệu JSON hoàn chỉnh. `char[]` có thể hữu ích khi một thành phần upstream đã xử lý văn bản và giữ dữ liệu dưới dạng mảng ký tự.
+The offset and length must be valid, and the selected region must contain a complete JSON document. `char[]` can be useful when an upstream component has already processed text and holds the data as a character array.
 
-## 5. Chọn InputStream hay Reader?
+## 5. Choosing InputStream or Reader?
 
-Hai cách đều tạo được parser và đọc token, nhưng khác nhau ở nơi xử lý encoding.
+Both approaches create a parser and read tokens, but they differ in where encoding is handled.
 
-| Tiêu chí | InputStream | Reader |
+| Criterion | InputStream | Reader |
 |---|---|---|
-| Dữ liệu đầu vào | Byte | Ký tự Java |
-| Encoding | Jackson xử lý encoding của byte source | Thành phần tạo Reader đã chọn charset và giải mã |
-| Phù hợp | File/network/body/message dạng byte | Nguồn văn bản đã giải mã hoặc cần charset cụ thể ở tầng ứng dụng |
-| Streaming | Có, đọc tăng dần từ stream | Có, đọc tăng dần từ reader |
-| Rủi ro chính | Encoding hoặc byte source không đúng | Reader được tạo với charset sai hoặc dữ liệu đã bị giải mã sai |
+| Input data | Bytes | Java characters |
+| Encoding | Jackson handles encoding of the byte source | The component creating the Reader already chose the charset and decoded it |
+| Best suited for | Byte-based files/network/bodies/messages | Already-decoded text sources or when an application-level charset is required |
+| Streaming | Yes, reads incrementally from the stream | Yes, reads incrementally from the reader |
+| Main risk | Incorrect encoding or byte source | Reader created with the wrong charset or data already decoded incorrectly |
 
-Nếu có byte source và muốn Jackson tự xử lý encoding được hỗ trợ, dùng `InputStream`. Nếu ứng dụng đã có một `Reader` với charset được xác định từ giao thức hoặc cấu hình, dùng `Reader`.
+If you have a byte source and want Jackson to handle supported encodings automatically, use `InputStream`. If the application already has a `Reader` with a charset determined by a protocol or configuration, use `Reader`.
 
-### 5.1. Khi cần charset được chỉ định bởi ứng dụng
+### 5.1. When an Application-Specified Charset Is Required
 
-Đôi khi giao thức hoặc file legacy quy định charset rõ ràng. Khi đó, tạo `Reader` với charset được chỉ định:
+Sometimes a protocol or legacy file specifies an explicit charset. In that case, create a `Reader` with the designated charset:
 
 ```java
 Charset charset = StandardCharsets.UTF_8;
@@ -328,13 +328,13 @@ Charset charset = StandardCharsets.UTF_8;
 try (InputStream input = Files.newInputStream(path);
      Reader reader = new InputStreamReader(input, charset);
      JsonParser parser = factory.createParser(reader)) {
-    // Đọc token
+    // Read tokens
 }
 ```
 
-Ở đây, `InputStreamReader` chịu trách nhiệm chuyển byte thành ký tự theo UTF-8. Parser không thể tự phát hiện lại charset gốc vì nó chỉ nhận ký tự.
+Here, `InputStreamReader` is responsible for converting bytes to characters using UTF-8. The parser cannot re-detect the original charset because it only receives characters.
 
-Nếu dữ liệu không được phép thay thế byte lỗi bằng ký tự replacement, có thể cấu hình `CharsetDecoder` để báo lỗi:
+If the data is not allowed to replace malformed bytes with replacement characters, you can configure a `CharsetDecoder` to report errors:
 
 ```java
 CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
@@ -344,40 +344,40 @@ CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
 try (InputStream input = Files.newInputStream(path);
      Reader reader = new InputStreamReader(input, decoder);
      JsonParser parser = factory.createParser(reader)) {
-    // Dữ liệu sai encoding sẽ được báo lỗi khi giải mã
+    // Invalidly encoded data will be reported as an error during decoding
 }
 ```
 
-Cách này phù hợp khi dữ liệu cần được xác thực nghiêm ngặt theo charset đã thỏa thuận.
+This approach fits when data must be strictly validated against an agreed-upon charset.
 
-## 6. Quản lý vòng đời parser và nguồn dữ liệu
+## 6. Managing the Lifecycle of Parser and Data Source
 
-`JsonParser` triển khai `Closeable`. Sau khi đọc xong hoặc khi xảy ra lỗi, hãy đóng parser để giải phóng buffer và các tài nguyên nội bộ.
+`JsonParser` implements `Closeable`. After reading completes or when an error occurs, close the parser to release internal buffers and resources.
 
 ```java
 try (JsonParser parser = factory.createParser(input)) {
-    // Đọc JSON
+    // Read JSON
 }
 ```
 
-Jackson có feature `StreamReadFeature.AUTO_CLOSE_SOURCE`. Feature này được bật mặc định trong cấu hình thông thường; khi parser đóng, source có thể được đóng cùng. Source có thể là `InputStream` hoặc `Reader` được truyền vào parser.
+Jackson provides `StreamReadFeature.AUTO_CLOSE_SOURCE`. This feature is enabled by default in standard configurations; when the parser closes, the source may be closed along with it. The source can be an `InputStream` or `Reader` passed into the parser.
 
-### 6.1. Khi parser sở hữu source
+### 6.1. When the Parser Owns the Source
 
-Nếu ứng dụng tạo stream chỉ để parser sử dụng, để auto-close mặc định là hợp lý:
+If the application creates a stream solely for the parser to use, leaving auto-close at its default is reasonable:
 
 ```java
 try (JsonParser parser = factory.createParser(
         Files.newInputStream(Path.of("data.json")))) {
-    // Đọc JSON
+    // Read JSON
 }
 ```
 
-Khi parser đóng, stream được factory/parser quản lý sẽ được đóng theo chính sách auto-close. Trong code thực tế, nếu cần bảo đảm stream được đóng cả khi quá trình tạo parser phát sinh lỗi, hãy quản lý stream bằng một `try-with-resources` bên ngoài.
+When the parser closes, the stream managed by the factory/parser will be closed according to the auto-close policy. In production code, if you need to guarantee the stream closes even if creating the parser throws an error, manage the stream in an outer `try-with-resources`.
 
-### 6.2. Khi source thuộc quyền quản lý của thành phần khác
+### 6.2. When the Source Is Managed by Another Component
 
-Nếu `InputStream` được truyền từ servlet container, framework, message consumer hoặc một thành phần khác và caller phải giữ quyền đóng source, có thể tắt auto-close trên factory:
+If an `InputStream` is passed from a servlet container, framework, message consumer, or another component and the caller must retain responsibility for closing the source, you can disable auto-close on the factory:
 
 ```java
 JsonFactory factory = JsonFactory.builder()
@@ -385,24 +385,24 @@ JsonFactory factory = JsonFactory.builder()
     .build();
 ```
 
-Khi đó, đóng parser vẫn giải phóng tài nguyên nội bộ của parser nhưng không tự đóng source. Thành phần sở hữu stream phải đóng nó đúng vòng đời.
+In that case, closing the parser still releases the parser's internal resources without closing the source automatically. The component owning the stream must close it at the proper point in its lifecycle.
 
-Feature được cấu hình trên factory và ảnh hưởng các parser tạo từ factory đó. Nếu ứng dụng có cả nguồn do parser sở hữu lẫn nguồn do framework sở hữu, cần tổ chức factory hoặc quản lý tài nguyên nhất quán để tránh đóng nhầm stream.
+The feature is configured on the factory and affects parsers created from that factory. If an application has both parser-owned sources and framework-owned sources, organize factories or resource management consistently to avoid closing the wrong stream.
 
-### 6.3. Đóng parser khác với đóng source
+### 6.3. Closing the Parser vs. Closing the Source
 
-Hãy phân biệt:
+Distinguish between:
 
-- Đóng parser: giải phóng tài nguyên nội bộ, buffer và trạng thái parser.
-- Đóng source: đóng `InputStream` hoặc `Reader` bên dưới.
+- Closing the parser: releases internal resources, buffers, and parser state.
+- Closing the source: closes the underlying `InputStream` or `Reader`.
 
-`AUTO_CLOSE_SOURCE` quyết định parser có đóng source cùng hay không. Dù source không thuộc quyền sở hữu của parser, ứng dụng vẫn nên đóng parser sau khi hoàn tất.
+`AUTO_CLOSE_SOURCE` decides whether the parser also closes the source. Even if the source is not owned by the parser, the application should still close the parser when done.
 
-## 7. Đọc token giống nhau với mọi loại nguồn
+## 7. Token Reading Is Identical Across All Source Types
 
-Sau khi tạo parser, code đọc token không phụ thuộc parser được tạo từ byte stream hay character reader.
+Once a parser is created, token-reading code does not depend on whether the parser was created from a byte stream or a character reader.
 
-Ví dụ đọc một object và lấy `id` cùng `name`:
+Example of reading an object and extracting `id` and `name`:
 
 ```java
 static void readUser(JsonParser parser) throws IOException {
@@ -442,7 +442,7 @@ static void readUser(JsonParser parser) throws IOException {
 }
 ```
 
-Có thể gọi cùng hàm này với parser từ `InputStream`:
+You can call this same method with a parser from an `InputStream`:
 
 ```java
 try (InputStream input = Files.newInputStream(path);
@@ -451,7 +451,7 @@ try (InputStream input = Files.newInputStream(path);
 }
 ```
 
-Hoặc từ `Reader`:
+Or from a `Reader`:
 
 ```java
 try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8);
@@ -460,13 +460,13 @@ try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8);
 }
 ```
 
-Điều này cho thấy source creation và token processing là hai trách nhiệm riêng. Có thể thay nguồn dữ liệu mà không phải viết lại logic xử lý token.
+This shows that source creation and token processing are two separate responsibilities. You can swap data sources without rewriting the token-processing logic.
 
-## 8. Kết hợp parser với ObjectMapper
+## 8. Combining a Parser with ObjectMapper
 
-`ObjectMapper` có thể đọc trực tiếp từ nhiều loại nguồn, nhưng đôi khi ứng dụng muốn tự tạo parser để kiểm soát luồng token rồi ánh xạ từng phần thành POJO.
+`ObjectMapper` can read directly from many source types, but sometimes an application wants to create the parser itself to control the token flow and then map individual parts into POJOs.
 
-Ví dụ, một file chứa array nhiều user:
+For example, a file containing an array of multiple users:
 
 ```json
 [
@@ -475,7 +475,7 @@ Ví dụ, một file chứa array nhiều user:
 ]
 ```
 
-Có thể đọc từng object từ byte stream:
+You can read each object from a byte stream:
 
 ```java
 try (InputStream input = Files.newInputStream(path);
@@ -492,75 +492,75 @@ try (InputStream input = Files.newInputStream(path);
 }
 ```
 
-Parser điều hướng đến từng phần tử; `ObjectMapper.readValue(parser, User.class)` đọc object hiện tại thành `User`. Đây là cách kết hợp streaming với data binding, phù hợp khi file có nhiều phần tử nhưng logic nghiệp vụ vẫn muốn làm việc với DTO có kiểu.
+The parser navigates to each element; `ObjectMapper.readValue(parser, User.class)` reads the current object into a `User`. This combines streaming with data binding, suited for files with many elements where business logic still wants to work with typed DTOs.
 
-Nếu parser đã được tạo từ `Reader`, phần ánh xạ object vẫn giống nhau. Chỉ thay cách tạo parser:
+If the parser was created from a `Reader`, the object-mapping logic remains the same. Only the parser creation changes:
 
 ```java
 try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8);
      JsonParser parser = mapper.getFactory().createParser(reader)) {
-    // Cùng logic đọc array và map từng object
+    // Same logic to read the array and map each object
 }
 ```
 
-## 9. Lựa chọn nguồn phù hợp theo tình huống
+## 9. Choosing the Right Source for Each Scenario
 
-| Tình huống | Nguồn nên dùng | Lý do |
+| Scenario | Recommended Source | Reason |
 |---|---|---|
-| Đọc file JSON lớn | `InputStream` hoặc `File` | Đọc tăng dần, không cần nạp toàn bộ nội dung vào String |
-| Đọc HTTP response body | `InputStream` | Giữ dữ liệu ở dạng byte và xử lý stream trực tiếp |
-| Nguồn đã có Reader | `Reader` | Không cần giải mã lại dữ liệu đã thành ký tự |
-| Charset được quy định rõ bởi ứng dụng | `InputStreamReader` với charset/decoder cụ thể | Chủ động kiểm soát quá trình byte-to-character |
-| JSON nhỏ đã nằm trong String | `String` | API ngắn gọn, không cần tạo stream trung gian |
-| Buffer đã có sẵn trong byte[] | `byte[]` | Không cần copy sang String; Jackson có thể xử lý encoding |
-| Một vùng trong buffer lớn | `byte[]`/`char[]` với offset và length | Chỉ parse phần dữ liệu đã được đóng khung |
-| File nhỏ đã đọc thành ký tự | `Reader` hoặc `String` | Dùng lại nguồn ký tự có sẵn |
+| Reading a large JSON file | `InputStream` or `File` | Reads incrementally without loading the entire content into a String |
+| Reading an HTTP response body | `InputStream` | Keeps data as bytes and processes the stream directly |
+| Source is already a Reader | `Reader` | Avoids re-decoding data that is already characters |
+| Charset explicitly mandated by the application | `InputStreamReader` with specific charset/decoder | Actively controls byte-to-character conversion |
+| Small JSON already in a String | `String` | Concise API without creating an intermediate stream |
+| Buffer already available in byte[] | `byte[]` | Avoids copying to String; Jackson can handle encoding |
+| A slice within a large buffer | `byte[]`/`char[]` with offset and length | Parses only the framed data segment |
+| Small file already read as characters | `Reader` or `String` | Reuses the existing character source |
 
-Nếu dữ liệu lớn, tránh `Files.readAllBytes()` hoặc `readString()` chỉ để tạo parser. Những API đó nạp toàn bộ nội dung vào bộ nhớ trước khi Jackson bắt đầu parse. Dùng `InputStream` hoặc `Reader` để tận dụng xử lý tăng dần.
+If data is large, avoid `Files.readAllBytes()` or `readString()` solely to create a parser. Those APIs load the entire content into memory before Jackson begins parsing. Use `InputStream` or `Reader` to take advantage of incremental processing.
 
-## 10. Những lỗi thường gặp
+## 10. Common Mistakes
 
-### Truyền đường dẫn file vào overload String
+### Passing a File Path to the String Overload
 
-`createParser("users.json")` parse chuỗi `users.json` như nội dung JSON. Muốn mở file, truyền `File`, `InputStream` hoặc `Reader`.
+`createParser("users.json")` parses the string `users.json` as JSON content. To open a file, pass a `File`, `InputStream`, or `Reader`.
 
-### Dùng charset mặc định của JVM
+### Relying on the JVM Default Charset
 
-`new String(bytes)` hoặc `new InputStreamReader(input)` không chỉ định charset có thể phụ thuộc môi trường. Dùng byte parser trực tiếp hoặc chỉ định charset rõ ràng.
+`new String(bytes)` or `new InputStreamReader(input)` without specifying a charset can be environment-dependent. Use a byte parser directly or specify the charset explicitly.
 
-### Chuyển toàn bộ InputStream thành String
+### Converting an Entire InputStream to a String
 
-Việc này tăng mức sử dụng bộ nhớ và tạo thêm bản sao dữ liệu. Với JSON lớn, truyền stream trực tiếp.
+This increases memory usage and creates an extra data copy. For large JSON, pass the stream directly.
 
-### Đóng source quá sớm
+### Closing the Source Too Early
 
-Không đóng `InputStream` hoặc `Reader` trước khi parser đọc xong. Nếu parser không sở hữu source, caller vẫn phải giữ source mở trong toàn bộ thời gian parser sử dụng nó.
+Do not close the `InputStream` or `Reader` before the parser finishes reading. If the parser does not own the source, the caller must keep the source open for the entire time the parser uses it.
 
-### Không đóng parser
+### Failing to Close the Parser
 
-Không đóng parser có thể giữ buffer hoặc tài nguyên bên dưới. Dùng `try-with-resources` cho parser.
+Leaving a parser unclosed can hold onto buffers or underlying resources. Use `try-with-resources` for the parser.
 
-### Tắt auto-close nhưng quên đóng stream
+### Disabling Auto-Close and Forgetting to Close the Stream
 
-Nếu `AUTO_CLOSE_SOURCE` bị tắt, parser không còn đóng source thay ứng dụng. Caller phải quản lý vòng đời `InputStream` hoặc `Reader`.
+If `AUTO_CLOSE_SOURCE` is disabled, the parser no longer closes the source on the application's behalf. The caller must manage the lifecycle of the `InputStream` or `Reader`.
 
-### Dùng Reader nhưng cho rằng Jackson sẽ tự phát hiện charset gốc
+### Using Reader While Expecting Jackson to Detect the Original Charset
 
-Reader chỉ cung cấp ký tự. Nếu byte đã được giải mã sai trước đó, parser không thể khôi phục encoding ban đầu. Hãy xác định charset ở nơi tạo Reader.
+A Reader only supplies characters. If bytes were decoded incorrectly beforehand, the parser cannot recover the original encoding. Specify the charset where the Reader is created.
 
-## 11. Checklist khi khởi tạo parser
+## 11. Checklist When Initializing a Parser
 
-1. Xác định dữ liệu đang có dưới dạng byte hay ký tự.
-2. Nếu là byte, chọn `InputStream`, `File`, `URL` hoặc `byte[]` phù hợp; ưu tiên stream cho dữ liệu lớn.
-3. Nếu là ký tự, chọn `Reader`, `String` hoặc `char[]`.
-4. Xác định encoding của nguồn. Với byte source, dùng khả năng nhận diện encoding của Jackson hoặc cung cấp Reader với charset rõ ràng.
-5. Không nhầm `createParser(String)` với mở file hoặc URL.
-6. Dùng `try-with-resources` để đóng parser.
-7. Xác định ai sở hữu `InputStream`/`Reader` và chính sách `AUTO_CLOSE_SOURCE`.
-8. Đọc token tuần tự; dùng `skipChildren()` khi bỏ qua object hoặc array lồng nhau.
-9. Với dữ liệu lớn, tránh nạp toàn bộ byte hoặc ký tự vào mảng/chuỗi trước khi parse.
-10. Khi kết hợp với `ObjectMapper`, dùng factory từ mapper đang cấu hình nếu cần giữ các thiết lập thống nhất.
+1. Determine whether the data is available as bytes or characters.
+2. If bytes, choose `InputStream`, `File`, `URL`, or `byte[]` as appropriate; prefer streams for large data.
+3. If characters, choose `Reader`, `String`, or `char[]`.
+4. Determine the source's encoding. For byte sources, rely on Jackson's encoding detection or provide a Reader with an explicit charset.
+5. Do not confuse `createParser(String)` with opening a file or URL.
+6. Use `try-with-resources` to close the parser.
+7. Clarify who owns the `InputStream`/`Reader` and set the `AUTO_CLOSE_SOURCE` policy accordingly.
+8. Read tokens sequentially; use `skipChildren()` when skipping nested objects or arrays.
+9. For large data, avoid loading all bytes or characters into arrays/strings before parsing.
+10. When combining with `ObjectMapper`, obtain the factory from the configured mapper if consistent settings are required.
 
-## Kết luận
+## Conclusion
 
-`JsonFactory.createParser()` nhận nhiều loại nguồn để Jackson đọc JSON theo token. Nguồn byte như `InputStream`, `File` và `byte[]` giữ dữ liệu ở dạng byte để Jackson xử lý encoding; nguồn ký tự như `Reader`, `String` và `char[]` đã được giải mã trước khi parser nhận dữ liệu. Hãy chọn nguồn phù hợp với dữ liệu hiện có, chỉ định charset rõ ràng khi tạo Reader, dùng stream cho dữ liệu lớn và quản lý `JsonParser` cùng source theo đúng quyền sở hữu. Sau khi parser được tạo, logic đọc token có thể dùng chung cho mọi loại nguồn.
+`JsonFactory.createParser()` accepts multiple source types so Jackson can read JSON token by token. Byte sources such as `InputStream`, `File`, and `byte[]` keep data as bytes for Jackson to handle encoding; character sources such as `Reader`, `String`, and `char[]` are already decoded before the parser receives them. Choose the source matching your available data, specify an explicit charset when creating a Reader, use streams for large data, and manage `JsonParser` and its source according to ownership. Once the parser is created, the token-reading logic can be shared across all source types.

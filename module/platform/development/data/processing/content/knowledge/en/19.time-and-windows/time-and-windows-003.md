@@ -1,101 +1,101 @@
-# Cửa sổ cố định không chồng lấn (tumbling window)
+# Fixed Non-Overlapping Windows (Tumbling Window)
 
-> **Chương:** Thời gian và cửa sổ  
-> **Module:** `DATA_PROCESSING` — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections và Stream API; phân biệt batch, streaming và xử lý phân tán, đồng thời quản lý trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Time and Windows  
+> **Module:** `DATA_PROCESSING` — Designing data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation with Java Collections and Stream API; distinguishing batch, streaming, and distributed processing while managing state, time windows, backpressure, failures, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **tumbling window** là các khoảng thời gian liên tiếp, cùng độ dài, không chồng lấn; phân biệt với sliding window và session window.
-2. Gán một sự kiện vào đúng một cửa sổ dựa trên **event time**, ranh giới `[start, end)`, độ dài và mốc căn chỉnh (*alignment origin*).
-3. Phân biệt event time, ingestion time và processing time, hiểu tại sao thứ tự sự kiện đến có thể khác thứ tự thời gian nghiệp vụ.
-4. Viết Java 17 dùng `Instant`, `Math.floorDiv`, `BigDecimal` và Java Collections để nhóm, cộng tiền và đếm các giao dịch trong cửa sổ 5 phút.
-5. Phân biệt **kết quả tính trên một batch đã đầy đủ** với kết quả streaming có **watermark**, late events, thời hạn giữ state và chính sách phát lại/cập nhật.
-6. Thiết kế partial aggregation và merge qua nhiều chunk/partition, kiểm soát dedup, thay đổi bản ghi, thời gian hiệu lực, bộ nhớ và backpressure.
-7. Kiểm chứng dữ liệu ở ranh giới cửa sổ, độ đầy đủ, số bản ghi, kết quả tổng hợp và tính xác định khi chạy lại.
+1. Explain a **tumbling window** as contiguous, equal-length, non-overlapping time intervals; distinguish it from sliding windows and session windows.
+2. Assign an event to exactly one window based on **event time**, `[start, end)` boundaries, duration, and *alignment origin*.
+3. Distinguish event time, ingestion time, and processing time, and understand why event arrival order can differ from business time order.
+4. Write Java 17 code using `Instant`, `Math.floorDiv`, `BigDecimal`, and Java Collections to group, sum amounts, and count transactions in 5-minute windows.
+5. Distinguish **results computed over a complete batch** from streaming results involving **watermarks**, late events, state retention, and re-emission/update policies.
+6. Design partial aggregation and merging across chunks/partitions while controlling deduplication, record updates, effective time, memory, and backpressure.
+7. Verify data at window boundaries, completeness, record counts, aggregated totals, and determinism on replay.
 
-## 2. Vì sao cần nhóm dữ liệu theo cửa sổ thời gian?
+## 2. Why Group Data by Time Windows?
 
-Giả sử hệ thống nhận liên tục giao dịch thanh toán và cần thống kê **tổng tiền giao dịch đã thanh toán của từng khách hàng trong mỗi 5 phút**. Nếu chỉ nhóm theo `customerId`, dữ liệu của cả ngày hoặc toàn bộ lịch sử bị cộng chung. Nếu chỉ nhóm theo một ngày, ta không quan sát được biến động ở quy mô vài phút.
+Suppose a system continuously receives payment transactions and needs to compute **the total paid amount per customer every 5 minutes**. Grouping only by `customerId` merges data across the entire day or entire history. Grouping only by day prevents observing fluctuations at a multi-minute granularity.
 
-**Cửa sổ thời gian** biến một dòng sự kiện dài thành những tập con có phạm vi thời gian xác định. Với tumbling window 5 phút căn chỉnh theo mốc 10:00:
+**Time windows** turn a long stream of events into subsets with well-defined time scopes. For 5-minute tumbling windows aligned to 10:00:
 
 ```text
-Thời gian UTC →
+UTC Time →
 10:00             10:05             10:10             10:15
   |-----------------|-----------------|-----------------|
   [10:00, 10:05)   [10:05, 10:10)   [10:10, 10:15)
          W0                W1                W2
 ```
 
-Mỗi sự kiện hợp lệ được gán vào **đúng một** cửa sổ theo timestamp dùng để phân cửa sổ. Không có hai cửa sổ cùng chứa một timestamp và cũng không có khoảng trống giữa các cửa sổ liên tiếp.
+Each valid event is assigned to **exactly one** window according to the windowing timestamp. No two windows contain the same timestamp, and there are no gaps between consecutive windows.
 
-Một bản ghi có thời gian **10:04:59.999** thuộc `W0`; bản ghi đúng **10:05:00.000** thuộc `W1`. Ranh giới ở 10:05 được tính vào cửa sổ mới.
+A record at **10:04:59.999** belongs to `W0`; a record at exact **10:05:00.000** belongs to `W1`. The boundary at 10:05 counts toward the new window.
 
-Đối với bài toán doanh thu, kết quả thường là:
+For revenue reporting, the output typically takes the form:
 
 ```text
 (windowStart, windowEnd, customerId)
     → (sumAmount, transactionCount)
 ```
 
-Tumbling window chỉ định **phạm vi thời gian**. Phép tổng hợp (`SUM`, `COUNT`, `MIN`, top K...), khóa nhóm (`customerId`, vùng...), điều kiện lọc (`PAID`) và cách công bố kết quả vẫn phải được định nghĩa riêng.
+A tumbling window specifies only **the time range**. The aggregation (`SUM`, `COUNT`, `MIN`, top-K...), grouping keys (`customerId`, region...), filter conditions (`PAID`), and publication mode must still be defined separately.
 
-## 3. Ba loại thời gian không được đánh đồng
+## 3. Three Kinds of Time That Must Not Be Equated
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Event time** | Thời điểm hành động nghiệp vụ thực sự diễn ra, ghi trong event | Khoản thanh toán xảy ra lúc 10:03 |
-| **Ingestion time** | Thời điểm hệ thống nhận hoặc đưa event vào nguồn xử lý | Broker nhận event lúc 10:06 |
-| **Processing time** | Thời điểm worker đang xử lý event | Task xử lý event lúc 10:08 |
+| **Event time** | When the business action actually occurred, recorded in the event | Payment occurred at 10:03 |
+| **Ingestion time** | When the system received or ingested the event into the source | Broker received event at 10:06 |
+| **Processing time** | When a worker is processing the event | Task processed event at 10:08 |
 
-Một sự kiện có thể xảy ra lúc 10:03, đến broker lúc 10:06 và được xử lý lúc 10:08. Nếu báo cáo cần **doanh thu theo lúc thanh toán**, hãy nhóm theo event time; nếu cần **số message hệ thống xử lý theo phút**, processing-time window có thể phù hợp hơn.
+An event can occur at 10:03, reach the broker at 10:06, and be processed at 10:08. If a report requires **revenue by payment time**, group by event time; if it requires **messages processed by the system per minute**, a processing-time window may be more appropriate.
 
-**Không có quy tắc tự nhiên rằng “event đến sau sẽ thuộc cửa sổ sau”.** Điều đó chỉ đúng nếu hợp đồng chủ động chọn thời gian nhận/xử lý làm timestamp. Với event-time window, event đến lúc 10:08 nhưng có `eventTime=10:03` vẫn thuộc `[10:00,10:05)`; hệ thống phải giải quyết việc nó đến muộn.
+**There is no natural rule that "later-arriving events belong to later windows."** That holds only when a contract intentionally chooses receipt/processing time as the windowing timestamp. Under event-time windows, an event arriving at 10:08 with `eventTime=10:03` still belongs to `[10:00,10:05)`; the system must handle its late arrival.
 
-### Chọn timestamp như một phần hợp đồng
+### Choosing a Timestamp as Part of the Contract
 
-- Event timestamp có tồn tại không, có offset/zone rõ ràng không?
-- Đồng hồ nguồn có đáng tin không? Nếu thiết bị đặt thời gian tương lai, cần chính sách validation.
-- Độ chính xác là giây, mili giây hay nano giây?
-- Event time có thể bị sửa ở revision mới không?
-- Báo cáo có cần lặp lại chính xác khi replay hoặc thay đổi tốc độ xử lý không?
+- Does the event timestamp exist, and does it have an unambiguous offset/zone?
+- Is the source clock trustworthy? If a device sets a future timestamp, a validation policy is needed.
+- Is precision in seconds, milliseconds, or nanoseconds?
+- Can event time be modified in a new revision?
+- Must reports reproduce identically on replay or when processing speed changes?
 
-**Ví dụ:** hai lần chạy cùng dữ liệu nhưng dùng `Instant.now()` tại lúc xử lý để gán cửa sổ có thể cho kết quả khác. Nếu mục tiêu là báo cáo nghiệp vụ tái lập được, hãy lấy event time từ dữ liệu nguồn đã kiểm chứng và dùng cùng một quy tắc gán cửa sổ.
+**Example:** two runs over the same data that call `Instant.now()` at processing time to assign windows can yield different outputs. If the goal is a reproducible business report, extract event time from validated source data and apply the exact same windowing rule.
 
-## 4. Định nghĩa toán học của tumbling window
+## 4. Mathematical Definition of a Tumbling Window
 
-Gọi:
+Let:
 
-- `D`: độ dài cửa sổ cố định, ví dụ `D=5 phút=300 giây`.
-- `O`: mốc căn chỉnh (*origin*), ví dụ `1970-01-01T00:00:00Z`.
-- `t`: timestamp của sự kiện trên cùng trục thời gian.
+- `D`: fixed window duration, e.g. `D=5 minutes=300 seconds`.
+- `O`: alignment *origin*, e.g. `1970-01-01T00:00:00Z`.
+- `t`: event timestamp on the same time axis.
 
-Chỉ số cửa sổ:
+Window index:
 
 \[
 k=\left\lfloor\frac{t-O}{D}\right\rfloor.
 \]
 
-Ranh giới:
+Boundaries:
 
 \[
 \mathrm{start}(t)=O+kD,\qquad
 \mathrm{end}(t)=\mathrm{start}(t)+D.
 \]
 
-Sự kiện thuộc khoảng **nửa mở**:
+The event belongs to the **half-open** interval:
 
 \[
 t\in[\mathrm{start}(t),\,\mathrm{end}(t)).
 \]
 
-Dùng phép **floor** chứ không phải làm tròn tới gần nhất. Nếu lập chỉ số bằng phép chia số nguyên cắt về 0 với thời điểm **trước epoch**, các timestamp âm có thể bị gán sang cửa sổ sai; Java có `Math.floorDiv` để xử lý đúng trường hợp này.
+Use **floor**, not round-to-nearest. Computing the index with integer division truncating toward zero for **pre-epoch** timestamps can assign negative timestamps to the wrong window; Java provides `Math.floorDiv` to handle this properly.
 
-Ví dụ mốc căn chỉnh UTC và `D=300 giây`:
+Example with UTC epoch alignment and `D=300 seconds`:
 
-| Event time (UTC) | Cửa sổ được gán |
+| Event time (UTC) | Assigned window |
 |---|---|
 | `2026-11-29T09:59:59.999Z` | `[09:55,10:00)` |
 | `2026-11-29T10:00:00Z` | `[10:00,10:05)` |
@@ -104,44 +104,44 @@ Ví dụ mốc căn chỉnh UTC và `D=300 giây`:
 | `2026-11-29T10:09:59.999Z` | `[10:05,10:10)` |
 | `2026-11-29T10:10:00Z` | `[10:10,10:15)` |
 
-### Độ dài và mốc căn chỉnh đều quan trọng
+### Both Duration and Alignment Origin Matter
 
-Hai hệ thống cùng dùng cửa sổ “5 phút” nhưng có origin khác nhau có thể cho kết quả khác:
+Two systems both using "5-minute windows" with different origins can produce different results:
 
 ```text
 Origin 10:00: [10:00,10:05), [10:05,10:10), ...
 Origin 10:02: [10:02,10:07), [10:07,10:12), ...
 ```
 
-Để đối soát, cần thống nhất **độ dài, origin, timezone/kiểu thời gian và độ chính xác timestamp**. Không chỉ ghi `windowSize=5m` rồi mặc định mọi engine sẽ tự căn cửa sổ giống nhau.
+To reconcile, agree on **duration, origin, timezone/time type, and timestamp precision**. Do not write `windowSize=5m` and assume every engine aligns windows identically.
 
-## 5. Phân biệt tumbling, sliding và session window
+## 5. Distinguishing Tumbling, Sliding, and Session Windows
 
-| Loại | Quy tắc | Một event thuộc bao nhiêu cửa sổ? | Tình huống thường gặp |
+| Type | Rule | How many windows does an event belong to? | Typical use cases |
 |---|---|---|---|
-| **Tumbling** | Các khoảng cố định liên tiếp, không chồng | **Một** theo timestamp hợp lệ | Doanh thu từng 5 phút, lượng event từng giờ |
-| **Sliding/Hopping** | Cửa sổ dài `D`, nhảy mỗi `H`, thường `H < D` | Có thể **nhiều** | Tổng 1 giờ cập nhật mỗi 5 phút |
-| **Session** | Gom theo hoạt động, tách khi khoảng im lặng quá ngưỡng | Phụ thuộc session và khóa | Phiên truy cập, chuỗi thao tác người dùng |
+| **Tumbling** | Contiguous, non-overlapping fixed intervals | **One** per valid timestamp | Revenue per 5 minutes, hourly event volume |
+| **Sliding/Hopping** | Window size `D`, step `H`, usually `H < D` | Potentially **multiple** | 1-hour total updated every 5 minutes |
+| **Session** | Grouped by activity, split when inactivity exceeds gap | Depends on session and key | User visits, action sequences |
 
-Ví dụ `D=10 phút` và bước nhảy `H=5 phút` tạo cửa sổ chồng lấn. Một giao dịch lúc 10:07 có thể thuộc cả `[10:00,10:10)` và `[10:05,10:15)`. Với **tumbling 5 phút**, cùng giao dịch chỉ được gán vào một khoảng 5 phút.
+For example, `D=10 minutes` and hop `H=5 minutes` create overlapping windows. A transaction at 10:07 falls into both `[10:00,10:10)` and `[10:05,10:15)`. With **5-minute tumbling**, the same transaction is assigned to only one 5-minute interval.
 
-**Không nhầm “không chồng lấn cửa sổ” với “không có bản ghi trùng”.** Nếu cùng `eventId` được nguồn phát hai lần, cả hai lần vẫn có thể cùng đi vào một cửa sổ và làm `COUNT/SUM` tăng gấp đôi nếu pipeline không có dedup phù hợp.
+**Do not confuse "non-overlapping windows" with "no duplicate records."** If the same `eventId` is emitted twice by the source, both deliveries can still enter the same window and double `COUNT/SUM` unless the pipeline deduplicates appropriately.
 
-## 6. Bài toán doanh thu mẫu có sự kiện đến sai thứ tự
+## 6. Sample Revenue Problem with Out-of-Order Events
 
-Hợp đồng minh họa:
+Illustrative contract:
 
-- Nguồn có bảy **event** và `eventId` duy nhất trên toàn tập.
-- Mỗi event có `customerId`, `status`, `amountUsd` và `eventTime`.
-- Chỉ tính giao dịch trạng thái `PAID`, sau khi kiểm tra dữ liệu.
-- Số tiền là `BigDecimal` USD, không âm và có **đúng hai chữ số thập phân**.
-- Cửa sổ 5 phút, căn theo epoch UTC; khóa nhóm `(windowStart, customerId)`.
-- `COUNT` đếm số **payment event PAID hợp lệ**, không đếm số bản ghi chưa được xác thực hay số lần retry.
-- Một bản ghi đến muộn trong **batch hữu hạn đã đầy đủ** vẫn được phân cửa sổ theo event time, không theo vị trí nguồn.
+- The source contains seven **events** with unique `eventId` across the set.
+- Each event has `customerId`, `status`, `amountUsd`, and `eventTime`.
+- Only `PAID` transactions are counted, after data validation.
+- Amounts are non-negative `BigDecimal` USD with **exactly two decimal places**.
+- 5-minute windows, UTC-epoch aligned; grouping key `(windowStart, customerId)`.
+- `COUNT` counts **valid PAID payment events**, not unvalidated records or retries.
+- A late-arriving record in a **complete finite batch** is still windowed by event time, not by its position in the source.
 
-Input theo **thứ tự nhận vào** (cố tình không sắp theo thời gian):
+Input in **arrival order** (deliberately not ordered by time):
 
-| Thứ tự nhận | eventId | customerId | status | USD | Event time UTC |
+| Arrival order | eventId | customerId | status | USD | Event time UTC |
 |---:|---|---|---|---:|---|
 | 1 | `e-04` | `c-01` | PAID | 40.00 | 10:05:00 |
 | 2 | `e-01` | `c-01` | PAID | 10.00 | 09:59:59.999 |
@@ -151,9 +151,9 @@ Input theo **thứ tự nhận vào** (cố tình không sắp theo thời gian)
 | 6 | `e-02` | `c-01` | PAID | 20.00 | 10:00:00 |
 | 7 | `e-07` | `c-01` | PAID | 5.00 | 10:09:59 |
 
-Tất cả timestamp trên cùng ngày **2026-11-29 UTC**. Sự kiện `e-04` đến trước `e-03` dù event time muộn hơn. Sự kiện `e-06` thuộc khoảng 10:00–10:05 về thời gian, nhưng **không góp doanh thu** vì `PENDING`.
+All timestamps are on **2026-11-29 UTC**. Event `e-04` arrives before `e-03` despite a later event time. Event `e-06` falls in 10:00–10:05 temporally, but **contributes no revenue** because its status is `PENDING`.
 
-Kết quả đúng:
+Correct output:
 
 | windowStart UTC | windowEnd UTC | customerId | sumUsd | count |
 |---|---|---|---:|---:|
@@ -162,11 +162,11 @@ Kết quả đúng:
 | 10:00 | 10:05 | `c-02` | 15.00 | 1 |
 | 10:05 | 10:10 | `c-01` | 45.00 | 2 |
 
-Đối soát: `7 bản ghi đọc = 6 PAID + 1 PENDING`; tổng số bản ghi qua các nhóm `1+2+1+2=6`; tổng USD `10+50+15+45=120.00`.
+Reconciliation: `7 records read = 6 PAID + 1 PENDING`; total records across groups `1+2+1+2=6`; total USD `10+50+15+45=120.00`.
 
-## 7. Java 17 hoàn chỉnh: gán cửa sổ và tổng hợp
+## 7. Complete Java 17: Window Assignment and Aggregation
 
-Chương trình dưới đây tính kết quả bằng một lượt trên toàn tập, rồi chia đầu vào thành hai chunk để tính **partial aggregate** và merge. Hai cách phải trả ra đúng cùng bảng. Tạo file `TumblingWindowExample.java` và chạy bằng Java 17.
+The program below computes the result in a single pass over the full set, then splits the input into two chunks to compute **partial aggregates** and merge them. Both approaches must produce the exact same table. Create `TumblingWindowExample.java` and run with Java 17.
 
 ```java
 import java.math.BigDecimal;
@@ -232,7 +232,7 @@ public class TumblingWindowExample {
     }
 
     static Instant windowStart(Instant eventTime) {
-        // Lấy floor theo giây UTC, đúng cả khi t trước epoch.
+        // Floor by UTC seconds, accurate even when t is pre-epoch.
         long epochSeconds = eventTime.getEpochSecond();
         long startSeconds =
             Math.floorDiv(epochSeconds, WINDOW_SECONDS) * WINDOW_SECONDS;
@@ -243,7 +243,7 @@ public class TumblingWindowExample {
             Iterable<Payment> source) {
         Map<WindowKey, Stats> result = new HashMap<>();
         for (Payment p : source) {
-            validate(p); // Kiểm tra mọi bản ghi trước khi lọc.
+            validate(p); // Validate every record before filtering.
             if (p.status() != Status.PAID) {
                 continue;
             }
@@ -279,7 +279,7 @@ public class TumblingWindowExample {
     }
 
     public static void main(String[] args) {
-        // Thứ tự nhận không phải thứ tự eventTime.
+        // Arrival order is not eventTime order.
         List<Payment> input = List.of(
             payment("e-04", "c-01", Status.PAID, "40.00",
                 "2026-11-29T10:05:00Z"),
@@ -328,7 +328,7 @@ public class TumblingWindowExample {
 }
 ```
 
-Đầu ra dự kiến:
+Expected output:
 
 ```text
 2026-11-29T09:55:00Z|2026-11-29T10:00:00Z|c-01|10.00|1
@@ -338,25 +338,25 @@ public class TumblingWindowExample {
 Reconciled=true
 ```
 
-### Điểm quan trọng trong chương trình
+### Key Points in the Program
 
-1. `Instant` biểu diễn thời điểm tuyệt đối; `getEpochSecond()` và `Math.floorDiv` tạo bucket căn theo epoch UTC. Với cửa sổ 300 giây, việc dùng phần giây đã lấy floor vẫn giữ đúng bucket cho timestamp có nano giây.
-2. `WindowKey(start, customerId)` xác định đủ **cửa sổ** và **khách hàng**. Nếu bỏ `start`, dữ liệu nhiều cửa sổ bị cộng chung; nếu bỏ `customerId`, các khách bị gộp sai.
-3. `validate` chạy trước `filter(PAID)`. Bản ghi `PENDING` sai schema vẫn là bản ghi lỗi, không được âm thầm bỏ qua nếu hợp đồng yêu cầu kiểm tra toàn bộ input.
-4. `Map.merge` cập nhật `Stats(sum,count)` của từng khóa. `BigDecimal` cộng số tiền thập phân chính xác; `Math.addExact` giúp phát hiện count tràn `long`.
-5. `TreeMap` chỉ dùng khi xuất để có thứ tự hàng ổn định. `HashMap` không bảo đảm thứ tự duyệt, nhưng thứ tự duyệt không là phần ngữ nghĩa của `SUM/COUNT`.
-6. Hai partition không chia theo thời gian: cùng một `WindowKey` có thể xuất hiện trong cả hai. Bước `merge` cộng partial theo **cùng** khóa để có kết quả toàn cục.
-7. Phép đối chiếu so cả hai cách tính với **đáp án độc lập** và kiểm tra số event `PAID`. Hai cách tính dùng cùng hàm sai vẫn có thể trùng nhau; đáp án tính tay là kiểm tra bổ sung.
+1. `Instant` represents an absolute instant; `getEpochSecond()` and `Math.floorDiv` create UTC-epoch-aligned buckets. With a 300-second window, using the floored seconds preserves the correct bucket for timestamps with nanoseconds.
+2. `WindowKey(start, customerId)` identifies both the **window** and the **customer**. Omitting `start` mixes data across windows; omitting `customerId` merges different customers erroneously.
+3. `validate` runs before `filter(PAID)`. A `PENDING` record violating the schema is still an invalid record and must not be silently skipped if the contract requires validating the entire input.
+4. `Map.merge` updates `Stats(sum,count)` per key. `BigDecimal` adds decimal amounts accurately; `Math.addExact` detects `long` count overflow.
+5. `TreeMap` is only used during output for stable row ordering. `HashMap` does not guarantee iteration order, yet iteration order is not part of `SUM/COUNT` semantics.
+6. The two partitions are not split by time: the same `WindowKey` can appear in both. The `merge` step adds partials under the **same** key to produce the global result.
+7. Verification compares both computations against an **independent expected answer** and checks the `PAID` event count. Two computations using the same buggy function could still match each other; a hand-calculated reference serves as an additional check.
 
-**Giới hạn của ví dụ:** đây là một batch hữu hạn đã có đủ dữ liệu, chưa có watermark, state TTL, dedup, correction, checkpoint hoặc side output sự kiện đến muộn. Nó mô phỏng **phép gán cửa sổ và tổng hợp theo event time**, không giả vờ là một streaming engine hoàn chỉnh.
+**Example limitations:** this is a complete, finite batch without watermarks, state TTL, deduplication, corrections, checkpoints, or a late-event side output. It illustrates **event-time window assignment and aggregation**, not a full streaming engine.
 
-## 8. Stream API: stateful aggregation và lựa chọn collector
+## 8. Stream API: Stateful Aggregation and Collector Choice
 
-Trong Java Stream API, dữ liệu hữu hạn có thể được nhóm trực tiếp theo khóa cửa sổ:
+With the Java Stream API, finite data can be grouped directly by window key:
 
 ```java
-// Đặt trong cùng class với WindowKey, Stats, Payment,
-// windowStart() và validate() ở ví dụ trên.
+// Placed in the same class as WindowKey, Stats, Payment,
+// windowStart(), and validate() from the example above.
 Map<WindowKey, Stats> grouped = input.stream()
     .map(p -> {
         validate(p);
@@ -371,38 +371,38 @@ Map<WindowKey, Stats> grouped = input.stream()
     ));
 ```
 
-Đoạn này gọi `validate` trong bước `map` vì việc xử lý yêu cầu kiểm tra từng hàng; có thể tách validation thành một stage rõ hơn trong ứng dụng thực, đặc biệt khi cần route bản ghi sai sang quarantine thay vì fail cả batch.
+This snippet calls `validate` inside `map` because processing requires checking every row; in real applications, validation can be separated into a distinct stage, especially when invalid records must be routed to quarantine rather than failing the whole batch.
 
-### `groupingBy` và `toMap`
+### `groupingBy` vs. `toMap`
 
-- `Collectors.groupingBy` tạo các nhóm theo khóa; nếu downstream collector chứa `List` của toàn bộ event, bộ nhớ có thể lớn.
-- `Collectors.toMap` với hàm merge `Stats::merge` trực tiếp duy trì trạng thái `(sum,count)` theo khóa, thường phù hợp hơn khi chỉ cần các số liệu tổng hợp.
-- `Stream.sorted` theo event time **không bắt buộc** cho SUM/COUNT trên batch nếu mỗi bản ghi đã có timestamp và phép tổng hợp không phụ thuộc thứ tự; sắp xếp toàn bộ có thể gây chi phí bộ nhớ lớn.
-- `parallelStream()` có thể thực hiện reduction trên nhiều phần nhưng **không tự cung cấp** watermark, event-time timers, retry hay checkpoint. Tránh dùng `forEach` sửa một `HashMap` dùng chung.
+- `Collectors.groupingBy` creates groups per key; if the downstream collector retains a `List` of all events, memory usage can become large.
+- `Collectors.toMap` with merge function `Stats::merge` directly maintains `(sum,count)` state per key, which is usually better when only summary metrics are needed.
+- `Stream.sorted` by event time is **not required** for SUM/COUNT in batch if each record already carries a timestamp and the aggregation is order-independent; sorting the whole dataset can incur high memory cost.
+- `parallelStream()` can reduce across parts, yet **does not automatically provide** watermarks, event-time timers, retries, or checkpoints. Avoid mutating a shared `HashMap` inside `forEach`.
 
-Ngay cả khi chỉ tạo `Stats` theo từng event, map kết quả vẫn giữ trạng thái theo số khóa `(windowStart,customerId)` phân biệt. Với nguồn vô hạn, phải dùng chiến lược quản lý state và thời gian đóng cửa sổ; `collect(toMap)` trên stream không kết thúc không thể trả kết quả cuối.
+Even when retaining only `Stats` per event, the result map still holds state proportional to the number of distinct `(windowStart,customerId)` keys. For unbounded sources, you must use a state-management and window-closing strategy; `collect(toMap)` on an infinite stream can never return a final result.
 
-## 9. Tumbling window trong batch hữu hạn
+## 9. Tumbling Windows in Finite Batch
 
-Một batch đã cố định phạm vi và đọc đủ mọi event cần tính có thể:
+A batch with a fixed scope that has read all relevant events can:
 
-1. Parse timestamp cùng schema đã công bố.
-2. Chuẩn hóa khóa, kiểm tra số tiền và dedup nếu được yêu cầu.
-3. Lọc tập ứng viên, gán `windowStart` theo công thức cố định.
-4. Tính `SUM/COUNT` theo `(windowStart,customerId)`.
-5. Xuất tất cả nhóm sau khi xử lý xong, đối soát theo input và số liệu kỳ.
+1. Parse timestamps using the published schema.
+2. Normalize keys, validate amounts, and deduplicate if required.
+3. Filter candidate records and assign `windowStart` via the fixed formula.
+4. Compute `SUM/COUNT` by `(windowStart,customerId)`.
+5. Emit all groups after processing completes, reconciling against inputs and period metrics.
 
-Nếu nguồn rất lớn, không cần nạp toàn bộ `List` vào RAM. Có thể đọc theo dòng/lô, cập nhật map theo khóa; nếu số khóa quá lớn, dùng partial aggregation, hash partition/spill hoặc cơ sở dữ liệu. Tính theo dòng giúp giảm bộ nhớ **đọc**, nhưng map nhóm vẫn có thể tăng theo số cửa sổ/khóa.
+If the source is very large, you do not need to load the entire `List` into RAM. You can stream records row-by-row or chunk-by-chunk, updating the keyed map; if key cardinality is huge, use partial aggregation, hash partitioning/spill, or a database. Streaming row-by-row reduces **input** memory, yet the group map can still grow with the number of windows and keys.
 
-### Batch nhận bản ghi đến sai thứ tự
+### Batches Receiving Out-of-Order Records
 
-Giả sử trong file event lúc 10:05 đứng trước event lúc 10:04. Phép nhóm event time vẫn đúng vì gán bucket theo timestamp của **từng** record. Tuy nhiên nếu job chỉ đọc một phần nguồn (ví dụ thiếu file đến trễ), không thể nói báo cáo đầy đủ chỉ vì từng record được gán đúng bucket.
+Suppose within a file an event at 10:05 precedes an event at 10:04. Event-time grouping remains accurate because buckets are assigned from **each** record's timestamp. However, if a job reads only part of the source (e.g., missing a delayed file), you cannot claim the report is complete merely because each record landed in the right bucket.
 
-Với job chạy lại theo ngày, cần định nghĩa **snapshot/range dữ liệu**, quy tắc late/backfill và version báo cáo để kỳ cũ được điều chỉnh có kiểm soát.
+For daily re-runs, define **data snapshots/ranges**, late/backfill rules, and report versions so prior periods are adjusted under controlled governance.
 
-## 10. Streaming: cửa sổ chưa kết thúc chỉ có kết quả tạm
+## 10. Streaming: Unclosed Windows Hold Only Provisional Results
 
-Một stream vô hạn không có trạng thái “đọc hết mọi sự kiện” ở quy mô toàn hệ thống. Tại mỗi thời điểm xử lý, state có thể chứa tổng **tạm thời** cho một cửa sổ:
+An unbounded stream has no global "all events read" state. At any point during processing, state holds **provisional** totals for a window:
 
 ```text
 Keyed state:
@@ -413,44 +413,44 @@ On valid PAID event:
   state[(start, customerId)] += (amountUsd, 1)
 ```
 
-Nhưng cần thêm các quyết định:
+Additional decisions are needed:
 
-- **Khi nào phát số liệu?** Có thể phát mỗi event, mỗi vài giây, khi watermark đi qua end, hoặc chỉ khi cửa sổ được coi là hoàn tất.
-- **Đầu ra là snapshot hay delta?** Cùng một cửa sổ phát nhiều lần có thể cần `UPSERT`, `UPDATE_BEFORE/AFTER` hoặc retraction, không phải append các tổng rồi cộng lại.
-- **Nếu event đến muộn?** Cập nhật cửa sổ đã phát hay chuyển event vào side output?
-- **Khi nào xóa state?** Phải cân bằng khả năng sửa cửa sổ cũ với bộ nhớ và thời gian lưu.
+- **When to emit metrics?** On every event, every few seconds, when the watermark crosses end, or only when the window is considered complete.
+- **Is output a snapshot or a delta?** Emitting the same window multiple times may require `UPSERT`, `UPDATE_BEFORE/AFTER`, or retraction, rather than appending totals and summing them.
+- **What if an event arrives late?** Update the already-emitted window or route the event to a side output?
+- **When to purge state?** Must balance the ability to correct old windows against memory and retention limits.
 
 ```mermaid
 flowchart TD
-    A[(Event stream)] --> B["Parse + validate + dedup nếu cần"]
-    B --> C["Gán tumbling window theo eventTime"]
-    C --> D{"Window còn được cập nhật?"}
-    D -->|Có| E["Cập nhật keyed state: sum, count"]
-    D -->|Đã đóng| L[(Late / reconciliation sink)]
-    E --> F{"Trigger/Watermark"}
-    F -->|Chưa đến| G["Giữ state"]
-    F -->|Đến mốc phát| H["Emit snapshot/version"]
+    A[(Event stream)] --> B["Parse + validate + dedup if needed"]
+    B --> C["Assign tumbling window by eventTime"]
+    C --> D{"Window still updatable?"}
+    D -->|Yes| E["Update keyed state: sum, count"]
+    D -->|Closed| L[(Late / reconciliation sink)]
+    E --> F{"Trigger / Watermark"}
+    F -->|Not reached| G["Retain state"]
+    F -->|Emit threshold reached| H["Emit snapshot/version"]
     H --> I[(Upsert/Changelog sink)]
-    F -->|Đủ điều kiện dọn| J["Cleanup theo policy"]
+    F -->|Eligible for cleanup| J["Cleanup per policy"]
 ```
 
-Streaming engine thường quản lý keyed state, timer, watermark và checkpoint; code Java Collections ở mục 7 **không thay thế** các thành phần đó.
+Streaming engines typically manage keyed state, timers, watermarks, and checkpoints; the Java Collections code in Section 7 **does not replace** those components.
 
-## 11. Watermark và thời điểm đóng cửa sổ
+## 11. Watermarks and Window Closing Time
 
-**Watermark** là thông tin thể hiện tiến độ của **event time** mà hệ thống đang quan sát; nó giúp suy luận khi nào ít khả năng còn event có timestamp cũ. Nó **không phải** processing-time clock và cũng không phải bằng chứng tuyệt đối rằng mọi event cũ đã đến.
+A **watermark** communicates the progress of **event time** observed by the system; it helps infer when older timestamps are unlikely to still arrive. It is **not** a processing-time clock and not absolute proof that every older event has arrived.
 
-Xét cửa sổ `[10:00,10:05)`, độ trễ chấp nhận sau mốc kết thúc là **2 phút** trong một chính sách minh họa:
+Consider window `[10:00,10:05)` with an allowed lateness of **2 minutes** past the end under an illustrative policy:
 
-| Watermark hiện tại | Cách hiểu theo chính sách minh họa |
+| Current watermark | Interpretation under illustrative policy |
 |---|---|
-| `10:04:30` | Chưa qua window end 10:05; tiếp tục tích lũy |
-| `10:05:00` | Có thể phát kết quả on-time cho cửa sổ đã kết thúc |
-| `10:06:00` | Có thể nhận event trễ thuộc cửa sổ nếu policy vẫn cho phép; phát bản cập nhật |
-| `10:07:00` | Đến ngưỡng `end + allowedLateness`; cửa sổ có thể được dọn/chốt |
-| `10:08:00` | Event thuộc cửa sổ cũ đến lúc này phải đi theo chính sách quá hạn |
+| `10:04:30` | Before window end 10:05; continue accumulating |
+| `10:05:00` | Can emit on-time result for the ended window |
+| `10:06:00` | Can accept late events for the window if policy permits; emit update |
+| `10:07:00` | Reached `end + allowedLateness`; window can be cleaned up/finalized |
+| `10:08:00` | Events for the old window arriving now follow the overdue policy |
 
-Mô hình đơn giản:
+Simple model:
 
 ```text
 windowEnd = 10:05:00
@@ -459,126 +459,126 @@ emit on-time when watermark >= windowEnd
 close/cleanup when watermark >= windowEnd + allowedLateness
 ```
 
-**Đây là một chính sách mẫu**, không phải hợp đồng mặc định giống nhau của mọi framework. Một số engine có trigger lặp, ngữ nghĩa lateness hoặc chính sách cleanup khác; khi triển khai phải kiểm tra API/version của engine đang dùng.
+**This is a sample policy**, not a universal default contract across all frameworks. Some engines differ in repeated triggers, lateness semantics, or cleanup behavior; verify the API/version of your actual engine before implementing.
 
-### Arrival time khác watermark
+### Arrival Time Differs from Watermark
 
-Một event đến lúc đồng hồ hệ thống 10:08 **chưa đủ để kết luận** nó quá hạn. Cần xem watermark của luồng, cửa sổ áp dụng và chính sách lateness. Ngược lại, watermark có thể tiến nhanh hơn thời gian sự kiện của một số nguồn; cần cấu hình trễ phù hợp và quan sát late-event rate thực tế.
+An event arriving at system clock 10:08 **is not enough to conclude** it is overdue. You must check the stream's watermark, applicable window, and lateness policy. Conversely, the watermark can advance ahead of some sources' event time; configure appropriate bounds and observe the actual late-event rate.
 
-Watermark nên **không đi lùi** khi nhìn theo tiến độ do engine quản lý. Trong luồng nhiều partition, nếu một partition chậm hoặc im lặng, chính sách hợp nhất watermark/idle partition ảnh hưởng lúc cửa sổ được phát. Không tự lấy timestamp lớn nhất của một worker làm watermark toàn cụm nếu chưa có giao thức và chính sách phù hợp.
+Watermarks should **not move backward** when viewed via engine-managed progress. In multi-partition streams, slow or idle partitions affect watermark merging and when windows emit. Never take the highest timestamp from one worker as the cluster-wide watermark without an appropriate protocol and policy.
 
-## 12. Dữ liệu đến muộn: bỏ, cập nhật hay đối soát?
+## 12. Late Data: Drop, Update, or Reconcile?
 
-Giả sử cửa sổ `[10:00,10:05)` của `c-01` đã được phát thành `sum=50.00,count=2`. Sau đó một payment hợp lệ `20.00` có event time 10:04 đến muộn nhưng vẫn trong độ trễ được chấp nhận.
+Suppose window `[10:00,10:05)` for `c-01` was emitted as `sum=50.00,count=2`. Later, a valid payment of `20.00` with event time 10:04 arrives late, yet within allowed lateness.
 
-**Nếu nghiệp vụ cho phép cập nhật:** tổng mới phải là `70.00,count=3`. Sink có thể nhận:
+**If business rules permit updates:** the new total must be `70.00,count=3`. The sink might receive:
 
 ```text
 UPSERT key=(windowStart=10:00, customerId=c-01)
        value=(sum=70.00, count=3, resultVersion=2)
 ```
 
-Nếu consumer đọc hai snapshot `50` và `70` rồi **cộng cả hai**, nó sẽ tạo doanh thu sai `120`. Vì thế phải xác định rõ output là **bảng trạng thái hiện hành**, **changelog** hay **delta**.
+If a consumer reads both snapshots `50` and `70` and **adds them together**, it produces an erroneous revenue of `120`. Hence you must define whether output is a **current-state table**, **changelog**, or **delta**.
 
-Các chính sách hợp lệ tùy mục tiêu:
+Valid policies depending on the goal:
 
-| Chính sách late event | Ý nghĩa | Đánh đổi |
+| Late-event policy | Meaning | Trade-offs |
 |---|---|---|
-| **Drop có đo đếm** | Không cập nhật kỳ cũ sau một ngưỡng | Đơn giản, nhưng báo cáo có thể thiếu |
-| **Side output / quarantine** | Lưu event quá hạn để đối soát hoặc backfill | Cần quy trình bù và phát hành phiên bản mới |
-| **Update/retraction** | Sửa kết quả cửa sổ đã phát theo version | Sink/consumer phải chấp nhận thay đổi |
-| **Chờ lâu hơn mới chốt** | Tăng độ đầy đủ trước khi phát cuối | Tăng latency và dung lượng state |
-| **Reopen kỳ đã khóa** | Tính lại và công bố correction | Phức tạp vận hành, audit và phân phối lại |
+| **Drop with counting** | Stop updating old periods past a threshold | Simple, but reports can undercount |
+| **Side output / quarantine** | Store overdue events for reconciliation or backfill | Needs compensation workflow and new version publishing |
+| **Update/retraction** | Revise emitted window results with versions | Sink/consumers must handle mutations |
+| **Wait longer before finalizing** | Improve completeness before final emission | Increases latency and state volume |
+| **Reopen closed period** | Recompute and publish a correction | Operational, audit, and redistribution complexity |
 
-Không dùng một con số `allowedLateness` tùy tiện chỉ để giảm RAM nếu hệ thống cần đảm bảo nhận đủ giao dịch; nó là một cam kết **độ đầy đủ so với độ trễ**, có ảnh hưởng trực tiếp số liệu.
+Do not pick an arbitrary `allowedLateness` just to reduce RAM if the system needs to capture all transactions; it is a **completeness-vs-latency** commitment that directly affects numbers.
 
-## 13. Dữ liệu trùng và nguồn có cập nhật
+## 13. Duplicates and Mutable Sources
 
-Tumbling window không phải bộ khử trùng lặp. Nếu `eventId=e-02` bị phát hai lần với cùng amount/time, phép cộng naive sẽ tính hai lần trong cùng cửa sổ. Cần quyết định **đơn vị duy nhất**: message ID, payment ID, transaction version hay một khóa kết hợp.
+A tumbling window is not a deduplicator. If `eventId=e-02` is emitted twice with the same amount and time, naive addition counts it twice in the same window. You must decide the **unit of uniqueness**: message ID, payment ID, transaction version, or a composite key.
 
-### Dedup ở phạm vi nào?
+### At What Scope Should Deduplication Happen?
 
-- **Trong một cửa sổ:** `(windowStart,eventId)` có thể đủ khi nguồn bảo đảm cùng event ID không bao giờ đổi event time.
-- **Toàn phạm vi giao dịch:** theo `paymentId` nếu bản ghi có thể chuyển cửa sổ do correction; chỉ dedup riêng từng cửa sổ có thể không chặn được cùng payment ở hai cửa sổ.
-- **Trong thời hạn nhớ có giới hạn:** TTL phải bao trùm replay horizon theo hợp đồng; hết TTL có thể làm bản sao cũ được chấp nhận lại.
+- **Within one window:** `(windowStart,eventId)` may suffice when the source guarantees the same event ID never changes its event time.
+- **Across the transaction scope:** by `paymentId` if records can move across windows due to corrections; per-window dedup alone cannot prevent the same payment appearing in two windows.
+- **Within a bounded retention horizon:** TTL must cover the contracted replay horizon; expiring TTL early can let old duplicates be accepted again.
 
-### Sửa timestamp hoặc số tiền
+### Modifying Timestamp or Amount
 
-Nếu một payment đã đóng góp `(100.00,1)` vào `[10:00,10:05)` rồi revision mới xác định payment đó thực ra thuộc `[10:05,10:10)` với `amount=90.00`, cần:
+If a payment contributed `(100.00,1)` to `[10:00,10:05)` and a new revision determines the payment actually belongs to `[10:05,10:10)` with `amount=90.00`, you must do:
 
 ```text
 Old window [10:00,10:05): -(100.00, 1)
 New window [10:05,10:10): +(90.00, 1)
 ```
 
-Chỉ thêm bản mới vào cửa sổ mới sẽ **nhân đôi** giao dịch. Để làm đúng, cần current-row state theo ID, before/after image hoặc cơ chế recompute/backfill. Nếu cửa sổ cũ đã bị dọn vì TTL, phải áp chính sách điều chỉnh kỳ cũ thay vì tự sửa một phía.
+Simply adding the new record to the new window **double-counts** the transaction. Doing this properly requires per-ID current-row state, before/after images, or recomputation/backfill. If the old window was already purged by TTL, apply the historical-period adjustment policy instead of mutating one side only.
 
-Trong hệ thống chỉ xử lý **append-only events bất biến**, có thể không cần retraction cho mỗi event; nhưng với CDC/UPSERT/DELETE, việc giữ state bản ghi hiện hành và version là bắt buộc nếu báo cáo phải phản ánh trạng thái mới nhất.
+In strictly **immutable append-only event** systems, per-event retraction may not be needed; however, with CDC/UPSERT/DELETE, keeping current record state and versions is mandatory if reports must reflect the latest state.
 
-## 14. Tổng hợp theo khóa cùng cửa sổ: groupBy, join và filter
+## 14. Keyed Aggregation Within a Window: groupBy, Join, and Filter
 
-Một tumbling window có thể chứa nhiều nhóm theo khóa. Chẳng hạn thống kê `SUM(amount)` theo `(windowStart,region)` cần biết `region` từ đơn hàng hoặc từ bảng khách hàng đã join.
+A tumbling window can contain multiple keyed groups. For instance, computing `SUM(amount)` by `(windowStart,region)` requires knowing `region` from the order or from a joined customer table.
 
-Pipeline điển hình:
+Typical pipeline:
 
 ```text
-Source → Parse/Validate → Chuẩn hóa khóa + timestamp
-       → Dedup (nếu cần) → Filter PAID
-       → Join/enrich region theo snapshot hoặc as-of (nếu cần)
-       → Gán tumbling window
+Source → Parse/Validate → Normalize keys + timestamp
+       → Dedup (if needed) → Filter PAID
+       → Join/enrich region by snapshot or as-of (if needed)
+       → Assign tumbling window
        → groupBy(windowStart, region)
        → sum/count → finalize → sink
 ```
 
-**Không được tự đổi thứ tự stage nếu làm sai tập bản ghi hoặc khóa nhóm.** Một bộ lọc `status=PAID` độc lập region có thể áp trước enrich nếu vẫn bảo toàn các sink/audit khác. Nhưng nếu filter dựa vào `customerTier` lấy từ join, nó cần dữ liệu tham chiếu trước.
+**Do not arbitrarily reorder stages if doing so changes the record set or grouping keys.** A `status=PAID` filter independent of `region` can precede enrichment if other sinks/audits are preserved. However, if filtering depends on `customerTier` obtained from a join, reference enrichment must come first.
 
-### Khi join thay đổi theo thời gian
+### When Joined Data Changes Over Time
 
-Khách `c-01` chuyển từ `SILVER` sang `GOLD` lúc 10:05. Báo cáo “tier tại thời điểm giao dịch” và “tier hiện tại” là hai hợp đồng khác nhau. Tra cứu duy nhất current profile khi tính lại cửa sổ 10:00 có thể di chuyển doanh thu lịch sử từ SILVER sang GOLD một cách sai lệch. Cần version/snapshot hoặc temporal/as-of join khi hợp đồng yêu cầu lịch sử.
+Customer `c-01` upgrades from `SILVER` to `GOLD` at 10:05. Reports for "tier at transaction time" vs. "current tier" are two different contracts. Looking up only the current profile when recomputing the 10:00 window can wrongly shift historical revenue from SILVER to GOLD. Use versions/snapshots or temporal/as-of joins when the contract demands historical accuracy.
 
-### Cardinality của join
+### Join Cardinality
 
-Một payment join với hai hồ sơ thỏa điều kiện có thể tạo **hai hàng**. Nếu cộng trực tiếp, tiền bị nhân đôi. Cần xác định quy tắc chọn đúng một hồ sơ hiệu lực, hoặc công nhận join một-nhiều và thiết kế phép tổng hợp tương ứng; tumbling window không khắc phục lỗi cardinality.
+A payment joining against two qualifying profiles can produce **two rows**. Summing directly doubles the money. Define rules to pick exactly one effective profile, or acknowledge a one-to-many join and design the aggregation accordingly; tumbling windows do not fix cardinality bugs.
 
-### Empty windows
+### Empty Windows
 
-`groupBy` chỉ tạo nhóm có ít nhất một bản ghi đóng góp. Nếu cần hiển thị các khung thời gian **không có giao dịch** với `sum=0,count=0`, phải tạo một tập cửa sổ theo lịch báo cáo rồi **left join** số liệu lên đó. Không được coi “không thấy nhóm” là một lỗi đọc source nếu hợp đồng chỉ xuất nhóm có dữ liệu.
+`groupBy` creates groups only where at least one contributing record exists. If time slots **with zero transactions** must appear as `sum=0,count=0`, generate a reporting calendar of windows and **left join** metrics onto it. Do not treat "missing group" as a source read error if the contract only outputs populated groups.
 
-## 15. Partial aggregation và xử lý phân tán
+## 15. Partial Aggregation and Distributed Processing
 
-Một nguồn được chia thành nhiều chunk/partition có thể tổng hợp cục bộ rồi hợp nhất:
+A source split across chunks/partitions can be locally aggregated and then merged:
 
 ```mermaid
 flowchart LR
-    P1[(Partition A)] --> A["Local aggregate theo window + customer"]
-    P2[(Partition B)] --> B["Local aggregate theo window + customer"]
-    P3[(Partition C)] --> C["Local aggregate theo window + customer"]
-    A --> M["Merge partial cùng WindowKey"]
+    P1[(Partition A)] --> A["Local aggregate by window + customer"]
+    P2[(Partition B)] --> B["Local aggregate by window + customer"]
+    P3[(Partition C)] --> C["Local aggregate by window + customer"]
+    A --> M["Merge partials sharing WindowKey"]
     B --> M
     C --> M
     M --> F["Finalize + version"]
     F --> S[(Sink)]
 ```
 
-Với `Stats(sum,count)`, phép merge:
+For `Stats(sum,count)`, the merge operation:
 
 \[
 (s_1,c_1)\oplus(s_2,c_2)=(s_1+s_2,c_1+c_2)
 \]
 
-có tính kết hợp/giao hoán đối với số học chính xác khi các đóng góp không chồng lặp và không tràn count. Vì vậy **hai partition có cùng khóa cửa sổ** vẫn có thể tính song song; không cần bắt buộc đưa cả cửa sổ về một worker từ đầu nếu đã có bước merge đúng.
+is associative and commutative under exact arithmetic when contributions do not overlap and counts do not overflow. Therefore, **two partitions sharing the same window key** can still compute in parallel; you do not have to route the whole window to a single worker upfront as long as the merge step is correct.
 
-### Ba điều kiện thường bị quên
+### Three Frequently Forgotten Conditions
 
-1. **Cùng window definition:** mọi worker cùng `D`, origin, event-time interpretation và timezone/normalization. Nếu worker A căn 10:00 còn B căn 10:02, cùng giao dịch bị phân về nhóm không tương thích.
-2. **Cùng eligibility:** các worker đều validate, dedup và lọc `PAID` theo cùng quy tắc. Một worker khác schema hoặc trạng thái lỗi sẽ tạo tổng sai.
-3. **Không merge lặp:** task retry có thể gửi lại partial cũ. `SUM` không idempotent; phải chọn một partial có hiệu lực cho mỗi `(jobId,partitionId,batchId,attempt)` hoặc dùng transaction/checkpoint/idempotency rõ.
+1. **Identical window definition:** all workers share the same `D`, origin, event-time interpretation, and timezone/normalization. If worker A aligns to 10:00 and worker B aligns to 10:02, the same transaction lands in incompatible buckets.
+2. **Identical eligibility:** all workers validate, deduplicate, and filter `PAID` by the exact same rules. One worker with a mismatched schema or error state corrupts the total.
+3. **No duplicate merges:** task retries can resubmit an old partial. `SUM` is not idempotent; you must accept one effective partial per `(jobId,partitionId,batchId,attempt)` or use explicit transactions/checkpoints/idempotency.
 
-Đối với `AVG`, partial phải giữ `(sum,count)` rồi mới chia; không cộng các average đã làm tròn. `COUNT(DISTINCT id)` không thể cộng số distinct mỗi partition nếu ID xuất hiện ở nhiều nơi. Với cửa sổ có update/retraction, state và giao thức merge cần hỗ trợ điều chỉnh âm hoặc rebuild nhóm.
+For `AVG`, partials must carry `(sum,count)` before dividing; never add rounded averages. `COUNT(DISTINCT id)` cannot sum per-partition distinct counts if IDs span partitions. For windows with updates/retractions, state and merge protocols must support negative adjustments or group rebuilds.
 
-## 16. SQL: nhóm theo cửa sổ 5 phút
+## 16. SQL: Grouping by 5-Minute Windows
 
-Trong PostgreSQL 14 trở lên, hàm `date_bin` có thể gán timestamp vào cửa sổ đều theo origin. Ví dụ một bảng `payments` có `event_time` kiểu `timestamptz` và `amount_usd` kiểu `numeric`:
+In PostgreSQL 14 and later, `date_bin` assigns timestamps to uniform windows from an origin. Consider a `payments` table with `event_time` of type `timestamptz` and `amount_usd` of type `numeric`:
 
 ```sql
 WITH bucketed AS (
@@ -604,18 +604,18 @@ GROUP BY window_start, customer_id
 ORDER BY window_start, customer_id;
 ```
 
-Điều kiện:
+Conditions:
 
-- `status` và `amount_usd` đã được validate theo hợp đồng, `event_time` chứa thời điểm có timezone.
-- Bảng đầu vào đại diện đúng các payment/event có hiệu lực, không chứa bản sao retry chưa khử trùng.
-- Dùng **cùng origin UTC** như Java; timezone của client chỉ ảnh hưởng cách hiển thị `timestamptz`, không nên đổi instant.
-- `COUNT(*)` đếm mọi hàng trong tập sau lọc. Nếu `amount_usd` có `NULL`, `SUM` và `COUNT(*)` có cách xử lý khác nhau; cần quyết định có reject hay dùng `COUNT(amount_usd)`.
+- `status` and `amount_usd` have been validated per contract, and `event_time` stores timezone-aware instants.
+- The input table represents valid effective payments/events without un-deduplicated retry copies.
+- Uses **the same UTC origin** as Java; the client session timezone affects only `timestamptz` formatting, not the underlying instant.
+- `COUNT(*)` counts every row after filtering. If `amount_usd` can be `NULL`, `SUM` and `COUNT(*)` behave differently; decide whether to reject nulls or use `COUNT(amount_usd)`.
 
-Đây là **truy vấn batch trên snapshot dữ liệu**, không tự giải quyết watermark, late-event cleanup hoặc changelog. Hệ quản trị khác có cú pháp bucket khác; tránh sao chép hàm `date_bin` mà không xác nhận phiên bản và kiểu dữ liệu của DB.
+This is a **batch query over a data snapshot**, not a solution for watermarks, late-event cleanup, or changelogs. Other database engines have different bucketing syntax; avoid copying `date_bin` without checking DB version and column types.
 
-## 17. Timezone, ngày lịch và ranh giới DST
+## 17. Timezones, Calendar Days, and DST Boundaries
 
-Tumbling 5 phút trong ví dụ là khoảng thời gian có **độ dài tuyệt đối 300 giây**, căn theo epoch UTC. Để hiển thị bằng giờ Việt Nam:
+The 5-minute tumbling window in the example has a **fixed absolute length of 300 seconds**, aligned to the UTC epoch. To display in Vietnam time:
 
 ```java
 import java.time.ZoneId;
@@ -627,120 +627,120 @@ System.out.println(start.atZone(zone));
 // 2026-11-29T17:00+07:00[Asia/Ho_Chi_Minh]
 ```
 
-**Chuyển timezone để hiển thị** khác **thay mốc căn chỉnh cửa sổ**. Khi tính lịch báo cáo theo giờ địa phương, origin/offset cần được thiết kế nhất quán với mục tiêu.
+**Converting timezone for display** differs from **changing the window alignment origin**. When building reporting schedules in local time, design origin and offsets consistently with the goal.
 
-### Cửa sổ “một ngày địa phương” không phải lúc nào cũng 86.400 giây
+### A "Local Day" Window Is Not Always 86,400 Seconds
 
-Nếu yêu cầu mỗi cửa sổ là **một ngày lịch trong một ZoneId có daylight saving time (DST)**, ngày chuyển giờ có thể dài 23 hoặc 25 giờ. Không chia epoch thành các khoảng cố định 86.400 giây rồi gọi đó là “một ngày địa phương” ở mọi khu vực.
+If each window must be **one calendar day in a `ZoneId` observing Daylight Saving Time (DST)**, transition days can be 23 or 25 hours long. Never divide epoch seconds into fixed 86,400-second buckets and call that "one local day" everywhere.
 
-Đối với **calendar tumbling windows** theo ngày:
+For daily **calendar tumbling windows**:
 
 ```text
 windowStart = LocalDate.atStartOfDay(zone).toInstant()
 windowEnd   = LocalDate.plusDays(1).atStartOfDay(zone).toInstant()
 ```
 
-Cần xác định ngày từ `eventTime.atZone(zone).toLocalDate()`, và quy tắc timezone lịch sử của hệ thống. `Asia/Ho_Chi_Minh` không phải ví dụ về DST hiện tại, nhưng bài toán thiết kế phải đúng khi mở rộng sang các zone có DST.
+Determine the date via `eventTime.atZone(zone).toLocalDate()` and the system's historical timezone rules. `Asia/Ho_Chi_Minh` does not currently observe DST, yet designs must stay valid when extended to DST zones.
 
-### Timezone mặc định của máy không được làm đổi dữ liệu
+### Machine Default Timezone Must Not Alter Data
 
-Không dùng `ZoneId.systemDefault()` nếu báo cáo đã chốt zone nghiệp vụ. Hai worker ở hai máy có timezone mặc định khác nhau có thể gán cùng event sang hai ngày khác nhau, nhất là khi dùng cửa sổ theo ngày/giờ địa phương.
+Never rely on `ZoneId.systemDefault()` once a report specifies a business zone. Two workers on machines with different default timezones can assign the same event to two different days, especially with local-day/hour windows.
 
-## 18. Trạng thái, giới hạn bộ nhớ và backpressure
+## 18. State, Memory Bounds, and Backpressure
 
-Một cửa sổ 5 phút không có nghĩa hệ thống luôn chỉ giữ đúng một cửa sổ. Với event-time và lateness, đồng thời có thể cần giữ:
+A 5-minute window does not mean the system keeps only one window at a time. With event time and lateness, it may simultaneously hold:
 
-- Các cửa sổ đang nhận event mới.
-- Các cửa sổ đã phát kết quả on-time nhưng còn chấp nhận late events.
-- State theo **mỗi khóa** `customerId`, không chỉ một tổng chung.
-- Metadata dedup/version và các bảng lookup nếu có.
+- Windows currently receiving new events.
+- Windows that have emitted on-time results yet remain open for late events.
+- State per `customerId` **key**, not just one global sum.
+- Deduplication/version metadata and lookup tables if used.
 
-Về mức độ tăng trưởng, state cơ bản cho aggregate khoảng:
+Regarding growth, basic aggregation state scales roughly as:
 
 \[
-O(\text{số cặp }(\text{windowStart},\text{customerId})\text{ còn hoạt động}).
+O(\text{number of active }(\text{windowStart},\text{customerId})\text{ pairs}).
 \]
 
-Nếu có một triệu khách hàng phân biệt và cần giữ 12 cửa sổ, số entry có thể rất lớn dù mỗi entry chỉ chứa `(sum,count)`. TTL, hạn mức state, disk-backed state/spill và backpressure cần được thiết kế theo dữ liệu thực.
+With one million distinct customers and 12 retained windows, entry count can become huge even if each entry holds only `(sum,count)`. TTL, state quotas, disk-backed state/spill, and backpressure must be sized to real data.
 
-### Mẹo kiểm soát tài nguyên
+### Resource Control Tips
 
-| Tài nguyên | Biện pháp |
+| Resource | Measure |
 |---|---|
-| Số window active | Watermark, allowed lateness, cleanup timer và chính sách khóa sổ |
-| Số khóa trong window | Đo cardinality, chọn aggregation state tối thiểu, cân nhắc state store |
-| Memory/heap | Không `collect(toList())` vô hạn; giới hạn buffer và queue |
-| CPU | Partial aggregation, phép cập nhật `O(1)` trung bình theo key, tránh sort toàn bộ |
-| Sink writes | Batch/upsert/changelog có giới hạn, không phát snapshot mỗi event nếu không cần |
-| Backpressure | Giảm tốc upstream khi state/sink/queue bão hòa, không tạo pending vô hạn |
-| Partition skew | Theo dõi khóa nóng, partition strategy và khả năng merge nhiều cấp |
-| Checkpoint | Đo thời gian/số byte state; không giữ metadata hết hạn nếu không cần |
+| Active windows | Watermark, allowed lateness, cleanup timers, and period-closing policy |
+| Keys per window | Measure cardinality, choose minimal aggregation state, consider state store |
+| Memory/heap | Avoid unbounded `collect(toList())`; bound buffers and queues |
+| CPU | Partial aggregation, `O(1)` amortized per-key updates, avoid full sorts |
+| Sink writes | Bounded batches/upserts/changelogs; avoid emitting snapshot per event unless needed |
+| Backpressure | Slow down upstream when state/sink/queues saturate; avoid unbounded pending work |
+| Partition skew | Monitor hot keys, partitioning strategies, and multi-level merges |
+| Checkpoints | Measure state bytes/duration; expire unneeded metadata |
 
-**Lọc dữ liệu sai hoặc xóa state quá sớm không phải tối ưu hiệu năng hợp lệ** nếu làm thay đổi cam kết về độ đầy đủ của báo cáo.
+**Dropping valid data or evicting state too early is not a valid performance optimization** if it breaks the report's completeness commitment.
 
-## 19. Chất lượng dữ liệu, lỗi và khôi phục
+## 19. Data Quality, Failures, and Recovery
 
-Những lỗi thường gặp:
+Common failure modes:
 
-| Tình huống | Sai lệch có thể xảy ra | Quy tắc xử lý |
+| Situation | Potential distortion | Handling rule |
 |---|---|---|
-| Timestamp thiếu `Z` hoặc offset | Gán sai cửa sổ do timezone ngầm định | Parse theo schema rõ; reject/quarantine khi không xác định |
-| Timestamp ngoài miền cho phép | Tạo window quá xa quá khứ/tương lai, giữ state vô hạn | Quy định khoảng giá trị hợp lệ và side output |
-| Dòng sai amount/status | Làm tổng hoặc count không đúng | Validate trước filter và aggregate |
-| Bản sao `eventId` | `COUNT/SUM` bị nhân đôi | Dedup theo ID/version, phạm vi và TTL đúng |
-| Cửa sổ bị định nghĩa `[start,end]` | Event tại ranh giới bị đếm hai lần | Dùng khoảng `[start,end)` |
-| Hai worker dùng origin khác | Một event thuộc hai khóa window khác nhau | Cố định window spec/version toàn job |
-| Watermark tiến quá sớm | Event hợp lệ bị coi late và loại | Đo late-rate, cấu hình độ trễ, side output |
-| Bản sửa đổi eventTime | Giữ đóng góp ở cửa sổ cũ | Retract old key, add new key |
-| Sink append nhiều snapshot | Consumer cộng trùng snapshot | Upsert/changelog có version |
-| Task retry sau checkpoint lỗi | Partial bị cộng nhiều lần | Idempotent merge/commit, attempt ID |
-| State bị xóa trước khi sửa đến | Không thể rút đóng góp cũ | TTL/replay horizon hoặc backfill |
-| Không có input event trong window | Không xuất hàng 0 dù consumer mong đợi | Tạo lịch window rồi left join theo contract |
+| Timestamp missing `Z` or offset | Wrong window due to implicit timezone | Parse against explicit schema; reject/quarantine when indeterminate |
+| Timestamp out of allowed range | Creates windows far in past/future; unbounded state | Define valid range and side output |
+| Bad amount/status row | Corrupts sum or count | Validate before filtering and aggregating |
+| Duplicate `eventId` | `COUNT/SUM` doubled | Deduplicate by ID/version with proper scope and TTL |
+| Window defined as `[start,end]` | Boundary events counted twice | Use `[start,end)` |
+| Two workers use different origins | One event maps to two different window keys | Pin window spec/version job-wide |
+| Watermark advances too early | Valid events marked late and dropped | Measure late rate, tune bound, use side output |
+| Revision alters `eventTime` | Retains contribution in old window | Retract old key, add new key |
+| Sink appends multiple snapshots | Consumers double-count snapshots | Versioned upsert/changelog |
+| Task retries after failed checkpoint | Partial added multiple times | Idempotent merge/commit, attempt ID |
+| State evicted before correction arrives | Cannot retract old contribution | TTL/replay horizon or backfill |
+| No input events in a window | No zero row emitted even if consumer expects it | Generate window calendar and left-join per contract |
 
-### Khôi phục không chỉ là khôi phục `Map`
+### Recovery Is More Than Restoring a `Map`
 
-Đối với streaming, cần trạng thái nhóm, dedup/version, watermark/timers, tiến độ đọc và trạng thái sink nhất quán. Nếu sink đã nhận tổng `50` nhưng worker lỗi trước checkpoint, replay có thể cập nhật lại. Một output snapshot theo `(windowStart,customerId)` với version/idempotency thường an toàn hơn việc cộng delta không có khóa giao dịch.
+For streaming, group state, dedup/versions, watermarks/timers, read progress, and sink state must all remain consistent. If a sink received `sum=50` before a worker crashed prior to checkpointing, replay may re-emit it. An output snapshot keyed by `(windowStart,customerId)` with versioning/idempotency is generally safer than appending unkeyed transactional deltas.
 
-Với batch, khi viết kết quả theo kỳ, có thể ghi staging theo `jobId` và chỉ publish khi mọi partition hoàn tất, các số liệu đối soát khớp. Không coi một phần kết quả của cửa sổ là **final** chỉ vì worker đã kết thúc một chunk.
+In batch, when writing period outputs, write to staging by `jobId` and publish only after all partitions finish and reconciliation checks match. Do not treat a window's partial output as **final** merely because a worker finished one chunk.
 
-## 20. Kiểm chứng tính đúng của tumbling window
+## 20. Verifying Tumbling Window Correctness
 
-### Bất biến cốt lõi
+### Core Invariants
 
-1. Với timestamp hợp lệ `t`, luôn có đúng một cửa sổ `W` sao cho `W.start <= t < W.end`.
-2. `W.end - W.start = D` đối với tumbling window **theo thời lượng cố định**.
-3. Hai cửa sổ liên tiếp có `end(W_i) = start(W_{i+1})`, không chồng lấn và không có khoảng trống.
-4. Mọi record hợp lệ và đủ điều kiện được gán vào đúng một nhóm `(windowStart,key)` khi không có dedup/update phức tạp.
-5. Tổng `group.count` bằng số event đủ điều kiện trong input sau validation/dedup.
-6. Tổng `group.sum` bằng tổng amount của tất cả event đóng góp, không nhân đôi và không bỏ sót.
-7. Cùng snapshot, cùng origin/zone/filter, kết quả phải như nhau khi đổi thứ tự input hoặc chia partition, với phép tổng hợp giao hoán như `SUM/COUNT` chính xác.
-8. Nếu có update/retract, state hiện hành phải bằng phép **rebuild từ các bản ghi hiện hành**, không chỉ bằng tổng mọi message CDC từng đến.
+1. For any valid timestamp `t`, there exists exactly one window `W` such that `W.start <= t < W.end`.
+2. `W.end - W.start = D` for **fixed-duration** tumbling windows.
+3. Two consecutive windows satisfy `end(W_i) = start(W_{i+1})`, with no overlaps and no gaps.
+4. Every valid eligible record is assigned to exactly one `(windowStart,key)` group when no complex dedup/updates apply.
+5. Sum of `group.count` equals the number of eligible input events after validation/deduplication.
+6. Sum of `group.sum` equals the sum of amounts of all contributing events, with no duplicates or omissions.
+7. Given the same snapshot, origin/zone/filter, results must remain identical when reordering inputs or changing partitioning, for commutative exact aggregations like `SUM/COUNT`.
+8. When updates/retractions occur, current state must equal a **rebuild from the current records**, not simply the sum of every CDC message ever received.
 
-### Các trường hợp kiểm thử nên có
+### Recommended Test Cases
 
-| Ca | Dữ liệu | Kỳ vọng |
+| Case | Data | Expected |
 |---|---|---|
-| Đúng `start` | `10:00:00.000` | Thuộc `[10:00,10:05)` |
-| Ngay trước `end` | `10:04:59.999` | Vẫn thuộc cửa sổ đầu |
-| Đúng `end` | `10:05:00.000` | Thuộc cửa sổ tiếp theo |
-| Trước epoch | `1969-12-31T23:59:59Z` | `Math.floorDiv` gán `[23:55,00:00)` |
-| Input rỗng | `[]` | Map rỗng; không có nhóm giả |
-| Một khách có event ở nhiều window | `10:04` và `10:05` | Hai nhóm theo thời gian, không cộng chung |
-| Hai khách cùng window | `c-01`, `c-02` | Hai nhóm, không gộp sai khóa |
-| Event arrival không theo event time | `10:05` đến trước `10:03` | Kết quả batch vẫn theo event time |
-| Event `PENDING` | Timestamp hợp lệ, amount lớn | Không góp `SUM/COUNT PAID` |
-| Status hoặc amount sai | `null`, precision/scale sai | Theo hợp đồng: reject/quarantine |
-| Cùng event ID phát lại | Cùng timestamp/payload | Chỉ đếm một lần khi yêu cầu dedup |
-| Event trễ trước khi cleanup | Window đã phát on-time | Update/retraction theo policy |
-| Event trễ sau cleanup | Window đã khóa | Side output/backfill/drop có metric |
-| Revision đổi eventTime | Chuyển từ 10:04 sang 10:06 | Trừ old window, cộng new window |
-| Đổi chunk/partition | Cùng dataset, nhiều cách chia | Partial + merge bằng direct |
-| Đổi timezone mặc định worker | Máy UTC/VN | Kết quả không đổi nếu rule cố định |
-| Replay sau lỗi sink/checkpoint | Cùng window snapshot phát lại | Không cộng trùng kết quả |
+| Exact `start` | `10:00:00.000` | Belongs to `[10:00,10:05)` |
+| Just before `end` | `10:04:59.999` | Still in first window |
+| Exact `end` | `10:05:00.000` | Belongs to next window |
+| Pre-epoch | `1969-12-31T23:59:59Z` | `Math.floorDiv` assigns `[23:55,00:00)` |
+| Empty input | `[]` | Empty map; no phantom groups |
+| One customer across windows | `10:04` and `10:05` | Two temporal groups, not summed together |
+| Two customers in same window | `c-01`, `c-02` | Two groups, keys not merged |
+| Arrival order != event time | `10:05` arrives before `10:03` | Batch result still follows event time |
+| `PENDING` event | Valid timestamp, large amount | Contributes nothing to `PAID SUM/COUNT` |
+| Invalid status or amount | `null`, wrong precision/scale | Rejected/quarantined per contract |
+| Replayed event ID | Same timestamp/payload | Counted once when dedup required |
+| Late event before cleanup | Window emitted on-time | Update/retraction per policy |
+| Late event after cleanup | Window finalized | Side output/backfill/drop with metrics |
+| Revision shifts `eventTime` | Moves from 10:04 to 10:06 | Subtract from old window, add to new window |
+| Different chunks/partitions | Same dataset, varied splits | Partial + merge equals direct |
+| Different worker default timezone | UTC vs VN host | Result unchanged if rules are pinned |
+| Replay after sink/checkpoint error | Same window snapshot re-emitted | Results not double-counted |
 
-### Kiểm thử nhiều cấu hình thay vì một ví dụ
+### Testing Across Multiple Configurations Instead of One Example
 
-Tạo bộ event có timestamp quanh nhiều ranh giới, kể cả trước epoch. Với cùng `D` và origin, thử:
+Generate events with timestamps around multiple boundaries, including pre-epoch. With the same `D` and origin, verify:
 
 ```text
 direct(allEvents)
@@ -748,43 +748,43 @@ direct(allEvents)
 merge(partial(chunk1), partial(chunk2), ..., partial(chunkN))
 ```
 
-trên nhiều cách chia chunk và thứ tự hoàn thành khác nhau. Khi tất cả event là append-only và amount kiểu `BigDecimal` chính xác, bất biến nên đúng. Nếu thuật toán dùng “giữ event đến đầu tiên” hoặc tính theo processing time, phải điều chỉnh tính chất kiểm thử vì thứ tự xử lý có thể có ý nghĩa.
+across varied chunk splits and completion orders. When all events are append-only and amounts use exact `BigDecimal`, this invariant should hold. If an algorithm uses "keep first arriving event" or processing time, adjust the test property because processing order becomes meaningful.
 
-**Không chỉ so tổng USD toàn cục.** Hai cửa sổ có thể cùng sai ngược chiều khiến tổng chung vẫn đúng. Phải so theo **windowStart, windowEnd, customerId, SUM, COUNT**, cộng với số event rejected/late/duplicate.
+**Do not check only global USD total.** Two windows can have opposite errors that cancel out in the grand total. Compare by **windowStart, windowEnd, customerId, SUM, COUNT**, plus rejected/late/duplicate event counts.
 
-## 21. Quy trình thiết kế một pipeline tumbling window
+## 21. Step-by-Step Design Process for a Tumbling Window Pipeline
 
-1. **Xác định mục tiêu:** thống kê theo thời điểm nghiệp vụ, theo thời điểm nhận hay thời điểm xử lý?
-2. **Chốt window spec:** độ dài `D`, origin/alignment, timezone hoặc calendar semantics, khoảng nửa mở và version của quy tắc.
-3. **Chốt khóa và tập ứng viên:** loại sự kiện, khóa ID/dedup, status filter, dữ liệu tham chiếu và cardinality join.
-4. **Chọn state:** `(sum,count)` hoặc cấu trúc khác; xác định khi nào cần danh sách event/version để xử lý correction.
-5. **Chọn chiến lược công bố:** phát on-time, late updates, final-only, output snapshot/changelog và khóa/phiên bản sink.
-6. **Thiết kế watermark:** điều kiện tiến độ, idle partition, allowed lateness, cleanup/TTL, side output/backfill.
-7. **Chọn mức song song:** partial theo `(window,key)`, merge toàn cục, keyed owner khi state cần cập nhật và checkpoint.
-8. **Đặt tài nguyên:** giới hạn memory/state/queue, backpressure, rate limit, spill khi cần và thời gian lưu.
-9. **Xác lập đối soát:** số event đã đọc, hợp lệ, bị loại, trùng, quá hạn, nhóm và số liệu; thử ranh giới cửa sổ.
-10. **Thử replay và sửa dữ liệu:** cập nhật event time/amount, retry/duplicate, checkpoint và công bố lại phiên bản kết quả.
+1. **Define the goal:** aggregate by business occurrence time, receipt time, or processing time?
+2. **Lock down the window spec:** duration `D`, origin/alignment, timezone or calendar semantics, half-open intervals, and rule version.
+3. **Lock down keys and candidate set:** event types, ID/dedup key, status filters, reference data, and join cardinality.
+4. **Choose state:** `(sum,count)` or another structure; decide when event lists/versions are needed for corrections.
+5. **Choose publication strategy:** on-time emission, late updates, final-only, output snapshot/changelog, and sink keys/versions.
+6. **Design watermarks:** progress rules, idle partitions, allowed lateness, cleanup/TTL, side outputs/backfills.
+7. **Choose parallelism:** partials by `(window,key)`, global merge, keyed ownership when state is mutable, and checkpoints.
+8. **Size resources:** limits for memory/state/queues, backpressure, rate limits, disk spill if needed, and retention periods.
+9. **Establish reconciliation:** events read, valid, rejected, duplicated, overdue, groups, and metrics; test window boundaries.
+10. **Test replay and corrections:** event-time/amount updates, retries/duplicates, checkpoints, and republishing result versions.
 
-Kết quả thiết kế nên có một **window specification**, sơ đồ pipeline, schema state/sink, bảng chính sách late events và một bộ test ranh giới đủ để các worker và các lần chạy dùng đúng cùng một định nghĩa cửa sổ.
+Design artifacts should include a **window specification**, pipeline diagram, state/sink schemas, late-event policy table, and a boundary test suite ensuring all workers and runs share the exact same window definition.
 
-## 22. Bài tập vận dụng
+## 22. Practice Exercises
 
-**Bài 1 — Gán cửa sổ.** Cửa sổ 5 phút căn theo 10:00 UTC. Hãy phân bucket cho các timestamp `09:59:59.999`, `10:00:00`, `10:04:59.999`, `10:05:00`, `10:09:59` và `10:10:00`. Giải thích vì sao không dùng khoảng đóng `[start,end]` cho cả hai phía.
+**Exercise 1 — Window assignment.** Five-minute windows aligned to 10:00 UTC. Bucket these timestamps: `09:59:59.999`, `10:00:00`, `10:04:59.999`, `10:05:00`, `10:09:59`, and `10:10:00`. Explain why closed intervals `[start,end]` are not used on both ends.
 
-**Bài 2 — Java 17.** Thay `WINDOW_SECONDS=300` bằng 900 giây, tính lại đáp án của `TumblingWindowExample`. Tạo thêm event `2026-11-29T09:45:00Z` và kiểm tra cách gán bucket. So giữa direct aggregate và merge từ ba chunk.
+**Exercise 2 — Java 17.** Change `WINDOW_SECONDS=300` to 900 seconds and recompute the answer for `TumblingWindowExample`. Add an event at `2026-11-29T09:45:00Z` and check its bucketing. Compare direct aggregation with merging three chunks.
 
-**Bài 3 — Lọc và dedup.** Có ba message cùng `eventId=e-01` được phát lại trong các lần retry nhưng chỉ một payment thật, đồng thời một message `PENDING` có amount không hợp lệ. Thiết kế thứ tự validation, dedup và filter để vừa không đếm tiền trùng vừa không che lỗi nguồn.
+**Exercise 3 — Filtering and deduplication.** Three messages with `eventId=e-01` are redelivered across retries for a single real payment, alongside a `PENDING` message with an invalid amount. Design the ordering of validation, deduplication, and filtering so that money is not double-counted and source errors are not hidden.
 
-**Bài 4 — Watermark.** Với cửa sổ `[10:00,10:05)` và `allowedLateness=2 phút`, hãy mô tả phản ứng khi watermark lần lượt là 10:04, 10:05:30, 10:06:59 và 10:07:00. Nếu event time 10:04 đến sau mốc cuối, sink cần xử lý thế nào theo một trong các policy đã chọn?
+**Exercise 4 — Watermark.** For window `[10:00,10:05)` and `allowedLateness=2 minutes`, describe behavior when the watermark is `10:04`, `10:05:30`, `10:06:59`, and `10:07:00`. If an event at 10:04 arrives past the final boundary, how should the sink handle it under one of the chosen policies?
 
-**Bài 5 — Cập nhật event time.** Payment `p-01` đã được tính ở 10:04 với amount 100.00; revision mới xác định event time 10:05:01 và amount 90.00. Hãy nêu mọi delta theo `(windowStart,customerId)`, yêu cầu before image/version và cách xử lý nếu cửa sổ cũ đã bị dọn.
+**Exercise 5 — Event-time update.** Payment `p-01` was counted at 10:04 with amount 100.00; a new revision sets event time to 10:05:01 and amount to 90.00. List every delta by `(windowStart,customerId)`, before-image/version requirements, and how to handle it if the old window was already cleaned up.
 
-**Bài 6 — Phân tán và tài nguyên.** Ba worker nhận các sự kiện của cùng một khách nhưng ở nhiều partition. Hãy thiết kế local aggregation, merge theo window key, chống partial retry và watermark toàn cụm. Tính số state key tối đa có thể gặp nếu có 100.000 khách và giữ đồng thời 10 cửa sổ.
+**Exercise 6 — Distributed processing and resources.** Three workers receive events for the same customer across multiple partitions. Design local aggregation, merging by window key, protection against duplicate partial retries, and cluster-wide watermarks. Compute the maximum number of state keys with 100,000 customers and 10 simultaneously retained windows.
 
-**Bài 7 — SQL và timezone.** Viết truy vấn cho cửa sổ 15 phút theo `event_time` kiểu `timestamptz`, rồi xuất nhãn thời gian `Asia/Ho_Chi_Minh`. Giải thích vì sao một ngày lịch trong một vùng có DST không nên mặc nhiên được tính bằng 86.400 giây.
+**Exercise 7 — SQL and timezone.** Write a query for 15-minute windows by `event_time` of type `timestamptz`, outputting labels in `Asia/Ho_Chi_Minh`. Explain why a calendar day in a DST zone should not be assumed equal to 86,400 seconds.
 
-**Bài 8 — Kiểm chứng cuối kỳ.** Một batch đọc 1.000 dòng, gồm 900 `PAID`, 80 `PENDING` và 20 bản lỗi validation. Sau dedup, còn 890 sự kiện `PAID` duy nhất. Hãy viết phương trình đối soát qua validation/dedup/filter và phân biệt số event đọc, số payment được đếm và số nhóm/window xuất ra.
+**Exercise 8 — End-of-period verification.** A batch reads 1,000 rows: 900 `PAID`, 80 `PENDING`, and 20 validation errors. After deduplication, 890 unique `PAID` events remain. Write the reconciliation equations across validation/dedup/filtering and distinguish events read, payments counted, and window/groups emitted.
 
-### Ghi nhớ
+### Takeaway
 
-**Tumbling window chia trục thời gian thành các khoảng cố định, không chồng lấn và gán mỗi event vào đúng một cửa sổ theo timestamp đã chọn.** Muốn có kết quả đúng, phải thống nhất `[start,end)`, độ dài, origin, event time/processing time, khóa nhóm và quy tắc dedup. Trong batch có thể đối soát với phép tính toàn nguồn; trong streaming còn cần watermark, chính sách dữ liệu đến muộn, state TTL, retraction, checkpoint và sink có version. Khi chạy song song hoặc phân tán, chỉ merge các partial có cùng định nghĩa cửa sổ và cùng khóa, đồng thời bảo vệ kết quả khỏi replay và đếm trùng.
+**Tumbling windows divide the time axis into fixed, non-overlapping intervals and assign each event to exactly one window according to the chosen timestamp.** Correct results require agreement on `[start,end)`, duration, origin, event time vs. processing time, grouping keys, and deduplication rules. In batch, results can be reconciled against full-source computations; streaming additionally requires watermarks, late-event policies, state TTL, retractions, checkpoints, and versioned sinks. When running in parallel or distributed mode, merge only partials sharing the same window definition and keys, while protecting outputs from replays and double-counting.

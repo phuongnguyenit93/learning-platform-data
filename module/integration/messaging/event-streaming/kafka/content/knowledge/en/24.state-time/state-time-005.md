@@ -1,73 +1,73 @@
-# TimestampExtractor và dữ liệu có timestamp không hợp lệ
+# TimestampExtractor and Data with Invalid Timestamps
 
-Trong module **KAFKA**, người học xây dựng hệ thống event streaming với Apache Kafka, hiểu topic, partition, offset, producer, consumer group, replication và KRaft; triển khai luồng sự kiện Java/Spring Kafka, xử lý retry, ordering và giao dịch; tích hợp Kafka Connect/Streams rồi giám sát, tối ưu và phục hồi cụm. Bài học này giải thích cách Kafka Streams chọn timestamp cho record bằng **TimestampExtractor**, cách xử lý timestamp thiếu hoặc sai, và ảnh hưởng của quyết định đó đến event-time processing, window, join và stateful aggregation.
+In the **KAFKA** module, learners build event streaming systems with Apache Kafka, understanding topics, partitions, offsets, producers, consumer groups, replication, and KRaft; implement Java/Spring Kafka event streams, handling retries, ordering, and transactions; and integrate Kafka Connect/Streams before monitoring, tuning, and recovering clusters. This lesson explains how Kafka Streams selects record timestamps using **TimestampExtractor**, how to handle missing or invalid timestamps, and how that decision impacts event-time processing, windows, joins, and stateful aggregations.
 
-Kafka Streams dùng timestamp của record để xác định thời gian xử lý trong topology. Nếu timestamp không hợp lệ, ứng dụng có thể dừng, bỏ qua record hoặc áp dụng fallback. Quyết định này ảnh hưởng trực tiếp đến kết quả nghiệp vụ: timestamp sai đơn vị có thể làm event rơi vào window sai, còn timestamp tương lai có thể đẩy stream-time tiến quá xa và khiến event đến muộn bị xem là quá hạn.
+Kafka Streams uses record timestamps to determine processing time within a topology. If a timestamp is invalid, the application can halt, skip the record, or apply a fallback. This choice directly affects business outcomes: a timestamp with the wrong unit can place events into the wrong window, while a future timestamp can advance stream-time too far and cause valid late-arriving events to be treated as expired.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt event time, ingestion time và processing time.
-- Giải thích timestamp có sẵn trong Kafka record và cách broker gán timestamp.
-- Mô tả vai trò và chữ ký của TimestampExtractor.
-- Hiểu ý nghĩa tham số partitionTime.
-- Chọn extractor mặc định hoặc extractor tùy chỉnh.
-- Phân loại timestamp thiếu, âm, sai định dạng, sai đơn vị và nằm ngoài miền hợp lệ.
-- Chọn chính sách fail, skip hoặc fallback có kiểm soát.
-- Viết custom TimestampExtractor đọc eventTime từ payload.
-- Cấu hình extractor ở cấp Kafka Streams application hoặc từng source.
-- Giải thích timestamp ảnh hưởng đến stream-time, window, grace period và late event.
-- Kiểm thử timestamp hợp lệ, không hợp lệ và out-of-order bằng TopologyTestDriver.
-- Giám sát tỷ lệ record bị bỏ qua, timestamp skew và lỗi xử lý thời gian.
+- Distinguish between event time, ingestion time, and processing time.
+- Explain built-in Kafka record timestamps and how brokers assign timestamps.
+- Describe the role and method signature of `TimestampExtractor`.
+- Understand the meaning of the `partitionTime` parameter.
+- Choose between default extractors and custom extractors.
+- Classify missing, negative, malformed, wrong-unit, and out-of-range timestamps.
+- Select a controlled fail, skip, or fallback policy.
+- Write a custom `TimestampExtractor` reading `eventTime` from payloads.
+- Configure extractors at the Kafka Streams application level or per source.
+- Explain how timestamps impact stream-time, windows, grace periods, and late events.
+- Test valid, invalid, and out-of-order timestamps using `TopologyTestDriver`.
+- Monitor skipped record rates, timestamp skew, and time-processing errors.
 
-## 2. Timestamp trong Kafka record
+## 2. Timestamps in Kafka Records
 
-Mỗi Kafka record có thể chứa timestamp bên cạnh key, value, headers, topic, partition và offset. Producer có thể cung cấp timestamp khi tạo record; broker cũng có thể ghi đè timestamp theo cấu hình timestamp type.
+Every Kafka record can carry a timestamp alongside its key, value, headers, topic, partition, and offset. Producers can supply a timestamp when creating a record; brokers can also overwrite the timestamp based on the timestamp type configuration.
 
-Hai loại timestamp phổ biến:
+Two common timestamp types:
 
-- **CreateTime:** thời điểm do producer cung cấp hoặc client gán khi tạo record.
-- **LogAppendTime:** thời điểm broker ghi record vào log.
+- **CreateTime:** the timestamp supplied by the producer or assigned by the client when creating the record.
+- **LogAppendTime:** the timestamp assigned by the broker when appending the record to the log.
 
-Cấu hình message.timestamp.type ở topic hoặc log.message.timestamp.type ở broker, tùy cách cấu hình và phiên bản, quyết định timestamp được lưu theo CreateTime hay LogAppendTime.
+The `message.timestamp.type` topic config or `log.message.timestamp.type` broker config, depending on configuration and version, determines whether timestamps are stored as `CreateTime` or `LogAppendTime`.
 
 ### 2.1. CreateTime
 
-Với CreateTime, timestamp thường phản ánh thời điểm event xảy ra hoặc thời điểm producer tạo record.
+With `CreateTime`, the timestamp typically reflects when the event occurred or when the producer created the record.
 
 ~~~text
-Event xảy ra tại 10:00:00.000
-Producer xử lý event tại 10:00:00.150
-Producer gửi record đến Kafka
-Record timestamp = 10:00:00.000 nếu producer đặt event time
+Event occurred at 10:00:00.000
+Producer processed event at 10:00:00.150
+Producer sent record to Kafka
+Record timestamp = 10:00:00.000 if producer sets event time
 ~~~
 
-CreateTime phù hợp khi hệ thống cần phân tích theo thời điểm nghiệp vụ thực sự xảy ra. Tuy nhiên, đồng hồ máy producer có thể lệch, dữ liệu có thể được replay hoặc event có thể đến trễ.
+`CreateTime` is suitable when the system needs analysis by actual business occurrence time. However, producer clocks can drift, data can be replayed, or events can arrive late.
 
 ### 2.2. LogAppendTime
 
-Với LogAppendTime, broker gán timestamp khi append record vào log.
+With `LogAppendTime`, the broker assigns the timestamp when appending the record to the log.
 
 ~~~text
-Event xảy ra tại 10:00:00.000
-Producer gửi record tại 10:00:02.000
-Broker append record tại 10:00:02.030
+Event occurred at 10:00:00.000
+Producer sent record at 10:00:02.000
+Broker appended record at 10:00:02.030
 Record timestamp = 10:00:02.030
 ~~~
 
-LogAppendTime hữu ích khi cần thời điểm Kafka tiếp nhận record. Nó không đại diện chính xác cho thời điểm event xảy ra trong hệ thống nguồn.
+`LogAppendTime` is useful when you need the time Kafka ingested the record. It does not accurately represent when the event happened in the source system.
 
-### 2.3. Timestamp không phải offset
+### 2.3. A Timestamp Is Not an Offset
 
-Offset là vị trí record trong một partition. Timestamp là thông tin thời gian gắn với record.
+An offset is a record's position within a partition. A timestamp is time metadata attached to a record.
 
-- Offset tăng theo thứ tự append trong một partition.
-- Timestamp có thể tăng, đứng yên hoặc giảm giữa các record.
-- Hai record ở hai partition khác nhau không có một thứ tự offset chung.
-- Timestamp không bảo đảm thứ tự toàn cục giữa các partition.
+- Offsets increase monotonically in append order within a partition.
+- Timestamps can increase, stay constant, or decrease across records.
+- Two records in different partitions share no global offset ordering.
+- Timestamps do not guarantee global ordering across partitions.
 
-Ví dụ:
+Example:
 
 | Partition | Offset | Timestamp |
 |---|---:|---|
@@ -75,43 +75,43 @@ Ví dụ:
 | orders-0 | 101 | 10:00:03 |
 | orders-1 | 50 | 10:00:04 |
 
-Offset 101 đến sau offset 100 trong log, nhưng timestamp của nó lại sớm hơn. Đây có thể là event đến muộn hoặc đồng hồ nguồn lệch.
+Offset 101 appears after offset 100 in the log, yet its timestamp is earlier. This could be a late-arriving event or skewed source clock.
 
-## 3. Event time, ingestion time và processing time
+## 3. Event Time, Ingestion Time, and Processing Time
 
-Trong hệ thống streaming, cần phân biệt ba khái niệm thời gian:
+In streaming systems, distinguish three time concepts:
 
-| Loại thời gian | Ý nghĩa | Ví dụ |
+| Time Type | Meaning | Example |
 |---|---|---|
-| Event time | Thời điểm nghiệp vụ hoặc sự kiện thực sự xảy ra | Người dùng thanh toán lúc 10:00 |
-| Ingestion time | Thời điểm record được tiếp nhận vào Kafka hoặc hệ thống streaming | Broker append lúc 10:00:02 |
-| Processing time | Thời điểm ứng dụng thực hiện xử lý record | Kafka Streams xử lý lúc 10:00:03 |
+| Event time | When the business action or event actually happened | User paid at 10:00 |
+| Ingestion time | When the record was ingested into Kafka or the streaming system | Broker appended at 10:00:02 |
+| Processing time | When the application actually processed the record | Kafka Streams processed at 10:00:03 |
 
-Không có một loại timestamp đúng cho mọi bài toán.
+No single timestamp type fits every problem.
 
-- Báo cáo doanh thu theo thời điểm thanh toán thường cần event time.
-- Đo độ trễ từ producer đến Kafka thường cần ingestion time.
-- Đo thời gian CPU hoặc latency xử lý trong ứng dụng cần processing time.
+- Revenue reports by payment time typically require event time.
+- Measuring producer-to-Kafka latency typically requires ingestion time.
+- Measuring CPU time or application processing latency requires processing time.
 
-Nếu dùng ingestion time để tính doanh thu theo giờ nghiệp vụ, event gửi trễ có thể bị tính vào sai giờ. Nếu dùng event time để đo latency hệ thống, đồng hồ nguồn lệch có thể làm số liệu sai.
+Using ingestion time for hourly business revenue can place delayed events into the wrong hour. Using event time to measure system latency can distort metrics if source clocks are skewed.
 
-### 3.1. Event time trong Kafka Streams
+### 3.1. Event Time in Kafka Streams
 
-Kafka Streams sử dụng timestamp được cung cấp bởi TimestampExtractor làm timestamp của record trong topology. Timestamp này được dùng bởi các phép toán dựa trên thời gian như windowed aggregation, stream-stream join và một số xử lý stateful.
+Kafka Streams uses the timestamp provided by `TimestampExtractor` as the record's timestamp inside the topology. This timestamp is used by time-based operations such as windowed aggregations, stream-stream joins, and certain stateful processors.
 
-TimestampExtractor không tự sắp xếp lại record theo event time. Nó chỉ xác định timestamp mà record mang vào topology. Record vẫn được đọc theo thứ tự log của partition.
+`TimestampExtractor` does not reorder records by event time. It only determines the timestamp a record carries into the topology. Records are still read in partition log order.
 
-### 3.2. Processing time
+### 3.2. Processing Time
 
-Nếu nghiệp vụ cần xử lý theo đồng hồ hiện tại của ứng dụng, có thể dùng WallclockTimestampExtractor hoặc chủ động lấy system clock trong processor. Đây là lựa chọn khác với event time.
+If business logic requires processing by the application's current clock, you can use `WallclockTimestampExtractor` or explicitly read the system clock inside a processor. This is a different choice from event time.
 
-Không thay event time bằng processing time chỉ để tránh timestamp lỗi nếu kết quả nghiệp vụ cần phản ánh thời điểm event xảy ra. Việc đổi time semantics có thể làm thay đổi window, join và aggregation.
+Do not swap event time for processing time merely to avoid bad timestamps if business results must reflect when events occurred. Changing time semantics alters windows, joins, and aggregations.
 
-## 4. TimestampExtractor là gì?
+## 4. What Is `TimestampExtractor`?
 
-TimestampExtractor là interface của Kafka Streams dùng để lấy timestamp cho mỗi record đầu vào.
+`TimestampExtractor` is a Kafka Streams interface used to extract a timestamp for each input record.
 
-Chữ ký phương thức:
+Method signature:
 
 ~~~java
 long extract(
@@ -120,97 +120,97 @@ long extract(
 );
 ~~~
 
-Hai tham số:
+Two parameters:
 
-- record: Kafka record sau khi được consumer đọc và deserialize theo cấu hình source.
-- partitionTime: mốc thời gian Kafka Streams đang duy trì cho partition hiện tại; có thể là giá trị âm nếu chưa có record hợp lệ được xử lý.
+- `record`: the Kafka record after being read and deserialized by the consumer per source configuration.
+- `partitionTime`: the time marker Kafka Streams maintains for the current partition; it can be negative if no valid record has been processed yet.
 
-Giá trị trả về là timestamp theo milliseconds kể từ Unix epoch.
+The return value is a timestamp in milliseconds since the Unix epoch.
 
-### 4.1. TimestampExtractor quyết định điều gì?
+### 4.1. What Does `TimestampExtractor` Decide?
 
-Extractor có thể:
+An extractor can:
 
-1. Dùng timestamp có sẵn trong Kafka record.
-2. Lấy event time từ payload.
-3. Đọc timestamp từ header nếu ứng dụng tự quy ước.
-4. Dùng partitionTime khi timestamp record không hợp lệ.
-5. Trả về giá trị âm để bỏ qua record.
-6. Ném exception nếu record vi phạm chính sách dữ liệu.
+1. Use the existing Kafka record timestamp.
+2. Extract event time from the payload.
+3. Read a timestamp from headers if the application establishes a convention.
+4. Use `partitionTime` when the record timestamp is invalid.
+5. Return a negative value to skip the record.
+6. Throw an exception if the record violates data policy.
 
-Extractor không:
+An extractor does not:
 
-- Sắp xếp record theo timestamp.
-- Sửa timestamp đã lưu trong Kafka log.
-- Tự đưa record lỗi sang dead-letter topic.
-- Đồng bộ đồng hồ giữa producer và broker.
-- Bảo đảm event time hợp lệ về mặt nghiệp vụ nếu dữ liệu nguồn đã sai.
+- Sort records by timestamp.
+- Modify timestamps already stored in the Kafka log.
+- Automatically send invalid records to a dead-letter topic.
+- Synchronize clocks between producers and brokers.
+- Guarantee business-valid event time if source data is already wrong.
 
-### 4.2. partitionTime có ý nghĩa gì?
+### 4.2. What Does `partitionTime` Mean?
 
-partitionTime là mốc thời gian đã quan sát mà Kafka Streams duy trì cho cùng partition. Extractor có thể dùng nó để:
+`partitionTime` is the observed timestamp marker that Kafka Streams maintains for the same partition. An extractor can use it to:
 
-- Fallback khi timestamp hiện tại bị thiếu.
-- Phát hiện timestamp giảm bất thường.
-- Kiểm tra timestamp có vượt giới hạn lateness của nghiệp vụ hay không.
-- Giữ một quy tắc thời gian không giảm trong partition nếu nghiệp vụ yêu cầu.
+- Fall back when the current timestamp is missing.
+- Detect abnormal timestamp regressions.
+- Check whether a timestamp exceeds business lateness limits.
+- Enforce a non-decreasing time rule per partition if required by business logic.
 
-Không được hiểu partitionTime là timestamp lớn nhất của toàn bộ topic hoặc toàn bộ application. Nó không tạo ra một đồng hồ toàn cục giữa các partition. Tùy phiên bản và cách triển khai, đây là partition time/high-watermark đã quan sát, không nên dùng như một cam kết rằng timestamp của record ngay trước đó luôn bằng giá trị này.
+Do not interpret `partitionTime` as the maximum timestamp across the entire topic or entire application. It does not establish a global clock across partitions. Depending on version and implementation, it is the observed partition time/high-watermark and should not be assumed to always equal the immediately preceding record's timestamp.
 
-## 5. Extractor mặc định và các chính sách có sẵn
+## 5. Default Extractor and Built-In Policies
 
-Nếu không cấu hình extractor khác, Kafka Streams dùng FailOnInvalidTimestamp làm timestamp extractor mặc định trong các phiên bản phổ biến.
+If no other extractor is configured, Kafka Streams uses `FailOnInvalidTimestamp` as the default timestamp extractor in common versions.
 
-Extractor mặc định sử dụng timestamp của Kafka record. Nếu timestamp âm hoặc không hợp lệ theo điều kiện của extractor, nó ném StreamsException.
+The default extractor uses the Kafka record's timestamp. If the timestamp is negative or invalid per the extractor's conditions, it throws a `StreamsException`.
 
-Một số extractor có sẵn trong Kafka Streams:
+Built-in extractors in Kafka Streams:
 
-| Extractor | Hành vi |
+| Extractor | Behavior |
 |---|---|
-| FailOnInvalidTimestamp | Dừng xử lý bằng exception khi record có timestamp không hợp lệ. |
-| LogAndSkipOnInvalidTimestamp | Ghi log và bỏ qua record có timestamp không hợp lệ. |
-| UsePartitionTimeOnInvalidTimestamp | Dùng partitionTime làm timestamp thay thế khi timestamp record không hợp lệ. |
-| WallclockTimestampExtractor | Dùng thời gian đồng hồ của máy xử lý thay cho timestamp trong record. |
+| `FailOnInvalidTimestamp` | Halts processing with an exception when a record has an invalid timestamp. |
+| `LogAndSkipOnInvalidTimestamp` | Logs and skips records with invalid timestamps. |
+| `UsePartitionTimeOnInvalidTimestamp` | Uses `partitionTime` as a fallback timestamp when the record timestamp is invalid. |
+| `WallclockTimestampExtractor` | Uses the processing machine's wall-clock time instead of the record timestamp. |
 
-Kiểm tra API của phiên bản Kafka Streams đang dùng để xác nhận class và hành vi chi tiết, đặc biệt trường hợp partitionTime chưa có giá trị ở record đầu tiên.
+Check the API of your Kafka Streams version to confirm exact classes and details, especially when `partitionTime` is not yet set on the first record.
 
-### 5.1. FailOnInvalidTimestamp
+### 5.1. `FailOnInvalidTimestamp`
 
-Phù hợp khi timestamp là dữ liệu bắt buộc và không được phép suy đoán.
+Suitable when timestamps are mandatory and guessing is unacceptable.
 
-Ưu điểm:
+Advantages:
 
-- Phát hiện dữ liệu sai sớm.
-- Không âm thầm làm thay đổi time semantics.
-- Phù hợp với pipeline có hợp đồng dữ liệu chặt chẽ.
+- Detects bad data early.
+- Does not silently alter time semantics.
+- Fits pipelines with strict data contracts.
 
-Hạn chế:
+Limitations:
 
-- Một record lỗi có thể làm stream thread gặp exception.
-- Nếu không có chính sách xử lý lỗi phù hợp, ứng dụng có thể dừng hoặc liên tục phục hồi rồi gặp lại record lỗi.
-- Cần có quy trình sửa dữ liệu hoặc xử lý record lỗi trước khi replay.
+- One bad record can cause a stream thread to throw an exception.
+- Without a proper error-handling policy, the application may halt or repeatedly recover and hit the same bad record.
+- Requires a data remediation or bad-record handling procedure before replay.
 
-### 5.2. LogAndSkipOnInvalidTimestamp
+### 5.2. `LogAndSkipOnInvalidTimestamp`
 
-Phù hợp khi record timestamp lỗi có thể bị loại bỏ và hệ thống chấp nhận mất record đó khỏi kết quả topology.
+Suitable when records with invalid timestamps can be discarded and the system accepts losing those records from topology outputs.
 
-Ưu điểm:
+Advantages:
 
-- Record lỗi không chặn các record tiếp theo.
-- Có log để điều tra.
-- Dễ bảo vệ topology khỏi dữ liệu timestamp âm.
+- Bad records do not block subsequent records.
+- Produces logs for investigation.
+- Easily protects the topology from negative timestamps.
 
-Hạn chế:
+Limitations:
 
-- Record bị bỏ qua không tự động xuất hiện trong DLT.
-- Nếu không có metric hoặc alert, tỷ lệ mất record có thể bị bỏ sót.
-- Không phù hợp nếu mọi event đều phải được kiểm toán hoặc xử lý.
+- Skipped records do not automatically land in a DLT.
+- Without metrics or alerts, record loss rates can go unnoticed.
+- Unsuitable if every event must be audited or processed.
 
-### 5.3. UsePartitionTimeOnInvalidTimestamp
+### 5.3. `UsePartitionTimeOnInvalidTimestamp`
 
-Phù hợp khi ứng dụng chấp nhận dùng thời gian record trước đó trong cùng partition làm fallback.
+Suitable when the application accepts using the previous record's time in the same partition as a fallback.
 
-Ví dụ:
+Example:
 
 ~~~text
 Partition orders-0:
@@ -222,74 +222,74 @@ Fallback:
   record 101 timestamp = 10:00:00
 ~~~
 
-Cách này giữ được record trong topology nhưng timestamp thay thế không còn là event time thật. Nó có thể làm thay đổi window assignment và thứ tự thời gian tương đối.
+This keeps the record in the topology, but the substitute timestamp is no longer true event time. It can alter window assignment and relative temporal ordering.
 
-Nếu partitionTime chưa có giá trị hợp lệ, hãy xác định rõ fallback tiếp theo là fail hay skip. Không tự giả định một timestamp 0 hoặc thời gian hiện tại nếu chưa có quyết định nghiệp vụ.
+If `partitionTime` does not yet have a valid value, explicitly define whether the secondary fallback is to fail or skip. Do not assume timestamp `0` or current time without a business decision.
 
-### 5.4. WallclockTimestampExtractor
+### 5.4. `WallclockTimestampExtractor`
 
-Extractor này dùng đồng hồ hệ thống tại thời điểm xử lý. Nó có thể hữu ích cho bài toán processing-time, nhưng không phù hợp nếu cần event-time semantics.
+This extractor uses the system clock at processing time. It is useful for processing-time workloads, but unsuitable when event-time semantics are required.
 
-Ví dụ một event xảy ra lúc 09:00 nhưng chỉ đến Kafka lúc 09:10. Với wall-clock extractor, event sẽ được gán thời điểm khoảng 09:10 khi xử lý, không còn đại diện thời điểm nghiệp vụ 09:00.
+For example, an event occurred at 09:00 but reached Kafka at 09:10. With the wall-clock extractor, the event gets assigned roughly 09:10 upon processing, no longer representing the 09:00 business time.
 
-## 6. Những dạng timestamp không hợp lệ
+## 6. Forms of Invalid Timestamps
 
-Timestamp lỗi không chỉ là timestamp âm. Trong hệ thống thực tế, cần phân loại nhiều tình huống.
+Bad timestamps are not limited to negative numbers. In real systems, multiple scenarios must be classified.
 
-| Dạng lỗi | Ví dụ | Rủi ro |
+| Error Type | Example | Risk |
 |---|---|---|
-| Thiếu timestamp | JSON không có eventTime | Extractor không có event time để dùng. |
-| Null | eventTime là null | Không thể chuyển thành thời điểm. |
-| Timestamp âm | -1 | Kafka Streams xem là timestamp không hợp lệ. |
-| Sai định dạng | eventTime là yesterday | Không parse được thời gian. |
-| Sai đơn vị | Epoch seconds bị hiểu là milliseconds | Event rơi vào thời điểm năm 1970. |
-| Sai timezone | Thời gian local bị hiểu như UTC | Event lệch nhiều giờ. |
-| Timestamp tương lai | Thời điểm lớn hơn hiện tại nhiều ngày | Stream-time có thể nhảy xa và làm event khác bị xem là quá muộn. |
-| Timestamp quá cũ | Event hợp lệ từ đợt replay lịch sử | Có thể nằm ngoài retention hoặc grace của window. |
-| Tràn số | Chuyển đổi epoch sang milliseconds vượt long | Có thể gây exception hoặc thời gian sai. |
-| Đồng hồ producer lệch | Producer nhanh/chậm vài phút | Window và join cho kết quả không nhất quán. |
+| Missing timestamp | JSON lacks `eventTime` | Extractor has no event time to use. |
+| Null | `eventTime` is null | Cannot convert to an instant. |
+| Negative timestamp | `-1` | Kafka Streams treats it as an invalid timestamp. |
+| Malformed format | `eventTime` is `"yesterday"` | Cannot parse time. |
+| Wrong unit | Epoch seconds interpreted as milliseconds | Event lands in the year 1970. |
+| Wrong timezone | Local time interpreted as UTC | Event shifts by several hours. |
+| Future timestamp | Time many days ahead of now | Stream-time can jump forward and mark other events as too late. |
+| Overly old timestamp | Valid event from historical replay | May fall outside window retention or grace. |
+| Numeric overflow | Converting epoch to milliseconds overflows `long` | May cause exceptions or corrupted time. |
+| Producer clock skew | Producer fast/slow by minutes | Windows and joins produce inconsistent results. |
 
-Không phải mọi timestamp cũ đều là lỗi. Dữ liệu lịch sử được replay có thể có event time cách xa hiện tại nhưng vẫn hoàn toàn hợp lệ. Cần phân biệt timestamp không hợp lệ về cấu trúc với timestamp đến trễ theo chính sách nghiệp vụ.
+Not every old timestamp is an error. Replayed historical data may carry event times far in the past while still being completely valid. Distinguish structurally invalid timestamps from late-arriving timestamps governed by business policy.
 
-## 7. Chọn chính sách xử lý timestamp lỗi
+## 7. Choosing an Invalid Timestamp Policy
 
-Trước khi viết extractor, hãy xác định ứng dụng sẽ làm gì khi timestamp không hợp lệ.
+Before writing an extractor, define what the application should do when a timestamp is invalid.
 
-| Chính sách | Khi nào dùng | Hệ quả |
+| Policy | When to Use | Consequence |
 |---|---|---|
-| Fail fast | Timestamp là bắt buộc, sai timestamp là lỗi dữ liệu nghiêm trọng | Dừng xử lý để tránh kết quả sai |
-| Skip | Record lỗi có thể loại bỏ theo nghiệp vụ | Mất record khỏi topology, cần metric/audit |
-| Fallback broker timestamp | Event time lỗi nhưng ingestion time có thể thay thế | Đổi semantics từ event time sang ingestion time cho record đó |
-| Fallback partitionTime | Chấp nhận thời gian của record trước cùng partition | Giữ record nhưng thời điểm không còn chính xác |
-| Quarantine/DLT | Cần giữ record lỗi để điều tra và sửa | Phải có luồng riêng trước hoặc ngoài extractor |
-| Normalize at ingestion | Có thể sửa timestamp ngay khi nhận dữ liệu | Giảm lỗi cho các consumer phía sau |
+| Fail fast | Timestamp is mandatory; bad timestamp is a critical data error | Stops processing to avoid wrong results |
+| Skip | Invalid records can be dropped per business rules | Loses records from topology; needs metrics/auditing |
+| Fallback to broker timestamp | Event time is bad, but ingestion time is an acceptable substitute | Shifts semantics from event time to ingestion time for that record |
+| Fallback to `partitionTime` | Time of prior record in the same partition is acceptable | Keeps record, though timestamp is no longer exact |
+| Quarantine/DLT | Must preserve invalid records for investigation and remediation | Requires a separate stream prior to or outside the extractor |
+| Normalize at ingestion | Timestamps can be repaired upon data intake | Reduces errors for downstream consumers |
 
-### 7.1. Không fallback âm thầm
+### 7.1. Never Fall Back Silently
 
-Nếu event time sai và extractor tự chuyển sang record timestamp, cần:
+If event time is invalid and the extractor switches to the record timestamp, you must:
 
-- Ghi log có rate limit.
-- Tăng metric records_timestamp_fallback_total.
-- Ghi rõ fallback policy trong tài liệu vận hành.
-- Giữ event ID để có thể truy vết.
-- Theo dõi tỷ lệ fallback theo source và producer version.
+- Log with rate limiting.
+- Increment a `records_timestamp_fallback_total` metric.
+- Document the fallback policy in operations runbooks.
+- Preserve event IDs for traceability.
+- Monitor fallback rates by source and producer version.
 
-Không trộn event time và ingestion time mà không đánh dấu. Một dashboard có thể trông vẫn hợp lý nhưng kết quả window đã thay đổi.
+Never mix event time and ingestion time unmarked. A dashboard might still look plausible while window results have shifted.
 
-### 7.2. Khi nào nên đưa record vào DLT?
+### 7.2. When Should Records Go to a DLT?
 
-TimestampExtractor chỉ trả timestamp hoặc báo lỗi; nó không có API để phát record sang topic khác. Nếu cần giữ record lỗi trong DLT, nên xử lý trước khi Kafka Streams nhận dữ liệu:
+`TimestampExtractor` only returns a timestamp or throws an error; it has no API to forward records to another topic. If invalid records must be preserved in a DLT, handle them before Kafka Streams ingests the data:
 
-1. Validate timestamp ở producer hoặc ingestion service.
-2. Nếu hợp lệ, ghi vào topic chuẩn.
-3. Nếu không hợp lệ, ghi vào quarantine topic kèm error code và payload gốc.
-4. Kafka Streams chỉ đọc topic đã được kiểm tra hoặc có extractor phù hợp.
+1. Validate timestamps at the producer or ingestion service.
+2. If valid, write to the standard topic.
+3. If invalid, write to a quarantine topic with an error code and original payload.
+4. Kafka Streams reads only the validated topic or uses a suitable extractor.
 
-Một lựa chọn khác là xây dựng topology/processor chuyên xử lý dữ liệu thô trước các phép toán event-time, nhưng cần lưu ý extractor vẫn được gọi ở đầu vào. Không thể trông chờ một processor phía sau bắt record mà extractor đã làm skip.
+Another option is building a dedicated topology/processor to clean raw data ahead of event-time operations, keeping in mind that the extractor is still invoked at the source. You cannot expect a downstream processor to catch records that an extractor already skipped.
 
-## 8. Viết custom TimestampExtractor
+## 8. Writing a Custom `TimestampExtractor`
 
-Giả sử event order có payload JSON:
+Suppose an order event has a JSON payload:
 
 ~~~json
 {
@@ -300,9 +300,9 @@ Giả sử event order có payload JSON:
 }
 ~~~
 
-Ứng dụng muốn dùng eventTime làm event time. Nếu field thiếu hoặc không parse được, ví dụ này fallback sang Kafka record timestamp khi timestamp đó hợp lệ. Nếu cả hai đều không hợp lệ, extractor trả về -1 để Kafka Streams bỏ qua record.
+The application wants to use `eventTime` as event time. If the field is missing or unparseable, this example falls back to the Kafka record timestamp when valid. If both are invalid, the extractor returns `-1` so Kafka Streams skips the record.
 
-Ví dụ minh họa dùng Jackson để parse JSON:
+Illustrative example using Jackson to parse JSON:
 
 ~~~java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -332,11 +332,11 @@ public class OrderEventTimestampExtractor
         long kafkaTimestamp = record.timestamp();
 
         if (isValid(kafkaTimestamp)) {
-            // Fallback này đổi semantics sang ingestion/record time.
+            // This fallback changes semantics to ingestion/record time.
             return kafkaTimestamp;
         }
 
-        // Timestamp âm khiến record bị bỏ qua trong Kafka Streams.
+        // Negative timestamp causes Kafka Streams to skip the record.
         return -1L;
     }
 
@@ -362,7 +362,7 @@ public class OrderEventTimestampExtractor
             }
 
         } catch (Exception exception) {
-            // Production nên ghi metric/log có rate limit tại đây.
+            // Production code should record a rate-limited log/metric here.
             return -1L;
         }
 
@@ -375,11 +375,11 @@ public class OrderEventTimestampExtractor
 }
 ~~~
 
-Ví dụ này chấp nhận eventTime dạng epoch milliseconds hoặc chuỗi ISO-8601 UTC như 2026-11-20T10:15:30Z. Nếu hệ thống dùng định dạng khác, hãy định nghĩa parser rõ ràng thay vì đoán theo giá trị.
+This example accepts `eventTime` as epoch milliseconds or an ISO-8601 UTC string such as `2026-11-20T10:15:30Z`. If your system uses other formats, define an explicit parser rather than guessing from values.
 
-### 8.1. Kiểm tra timestamp tương lai
+### 8.1. Checking Future Timestamps
 
-Có thể bổ sung giới hạn timestamp tương lai:
+You can add a future timestamp limit:
 
 ~~~java
 private static final long MAX_FUTURE_SKEW_MS =
@@ -397,13 +397,13 @@ private boolean isValid(long timestamp) {
 }
 ~~~
 
-Giới hạn này chỉ là ví dụ. Chọn skew theo đồng bộ NTP, độ trễ mạng, thời gian xử lý upstream và yêu cầu replay.
+This limit is only an example. Choose skew bounds based on NTP sync, network delay, upstream processing time, and replay requirements.
 
-Không áp dụng giới hạn không được cũ hơn hiện tại X phút nếu ứng dụng cần replay dữ liệu lịch sử. Timestamp cũ có thể hợp lệ; late-event policy nên được xử lý ở tầng window/grace thay vì đánh đồng với timestamp sai.
+Do not enforce a rule rejecting timestamps older than X minutes from now if the application must replay historical data. Old timestamps can be valid; late-event policies belong at the window/grace layer rather than being conflated with invalid timestamps.
 
-### 8.2. Không dùng fallback nếu event time là bắt buộc
+### 8.2. Avoid Fallback When Event Time Is Mandatory
 
-Nếu nghiệp vụ yêu cầu mọi record phải có event time chuẩn, hãy bỏ fallback sang record timestamp:
+If business rules require every record to carry a valid event time, omit the fallback to the record timestamp:
 
 ~~~java
 @Override
@@ -428,13 +428,13 @@ public long extract(
 }
 ~~~
 
-Cách fail-fast cần đi cùng exception handling, alert và quy trình quarantine/replay. Nếu không, một record lỗi có thể khiến ứng dụng phục hồi rồi gặp lại cùng record và lặp lỗi.
+The fail-fast approach requires exception handling, alerts, and a quarantine/replay workflow. Otherwise, one bad record can cause the application to recover and repeatedly hit the same record in an error loop.
 
-## 9. Cấu hình TimestampExtractor
+## 9. Configuring `TimestampExtractor`
 
-Có hai cách phổ biến để cấu hình extractor.
+There are two common ways to configure an extractor.
 
-### 9.1. Cấu hình mặc định cho toàn application
+### 9.1. Application-Wide Default Configuration
 
 ~~~java
 Properties properties = new Properties();
@@ -453,9 +453,9 @@ properties.put(
 );
 ~~~
 
-Cấu hình này áp dụng extractor mặc định cho source nodes không chỉ định extractor riêng.
+This configuration applies the default extractor to source nodes that do not specify their own extractor.
 
-### 9.2. Cấu hình riêng cho một source
+### 9.2. Per-Source Configuration
 
 ~~~java
 Consumed<String, String> consumed =
@@ -468,62 +468,62 @@ KStream<String, String> orders =
     builder.stream("orders", consumed);
 ~~~
 
-Cách này hữu ích khi cùng topology đọc nhiều topic có định dạng timestamp khác nhau.
+This is useful when the same topology reads multiple topics with different timestamp formats.
 
-Ví dụ:
+For example:
 
-- orders dùng eventTime trong JSON.
-- audit dùng timestamp Kafka record.
-- metrics dùng epoch milliseconds trong value.
+- `orders` uses `eventTime` in JSON.
+- `audit` uses the Kafka record timestamp.
+- `metrics` uses epoch milliseconds in the value.
 
-Không nên dùng một extractor giả định cùng cấu trúc payload cho mọi source nếu dữ liệu không có cùng hợp đồng.
+Do not use a single extractor assuming identical payload structure across all sources if data does not share a contract.
 
-## 10. Chuẩn hóa đơn vị và timezone
+## 10. Standardizing Units and Timezones
 
-Đây là nguồn lỗi rất phổ biến khi tích hợp nhiều producer.
+This is a very common source of bugs when integrating multiple producers.
 
-### 10.1. Epoch seconds và epoch milliseconds
+### 10.1. Epoch Seconds vs. Epoch Milliseconds
 
-Unix epoch seconds có giá trị khoảng 10 chữ số ở thời điểm hiện tại. Epoch milliseconds có khoảng 13 chữ số.
+Unix epoch seconds currently have roughly 10 digits. Epoch milliseconds have roughly 13 digits.
 
-Ví dụ:
+Example:
 
 ~~~text
 Epoch seconds:      1795169730
 Epoch milliseconds: 1795169730000
 ~~~
 
-Nếu giá trị seconds bị hiểu là milliseconds, timestamp sẽ nằm gần năm 1970. Ngược lại, nếu milliseconds bị nhân thêm 1000, giá trị có thể vượt phạm vi hợp lệ.
+If a seconds value is interpreted as milliseconds, the timestamp lands near 1970. Conversely, if milliseconds are multiplied by 1000 again, the value can exceed valid bounds.
 
-Hãy quy định rõ:
+Establish clear standards:
 
-- Tên field có đơn vị, ví dụ eventTimeMs.
-- Schema quy định kiểu và đơn vị.
-- Producer và consumer dùng cùng chuẩn.
-- Validation từ chối giá trị không đúng phạm vi.
+- Include units in field names, such as `eventTimeMs`.
+- Specify type and unit in schemas.
+- Producers and consumers use the same standard.
+- Validation rejects out-of-range values.
 
-Không tự động suy luận đơn vị chỉ từ số chữ số trong production. Có thể tồn tại dữ liệu lịch sử, timestamp nhỏ hoặc format khác làm quy tắc suy luận sai.
+Do not automatically infer units solely from digit count in production. Historical data, small timestamps, or different formats can break heuristic inference.
 
-### 10.2. ISO-8601 và UTC
+### 10.2. ISO-8601 and UTC
 
-Nên truyền timestamp dạng ISO-8601 có timezone rõ ràng:
+Transmit timestamps as ISO-8601 strings with explicit timezones:
 
 ~~~text
 2026-11-20T10:15:30Z
 2026-11-20T17:15:30+07:00
 ~~~
 
-Hai chuỗi trên biểu diễn cùng thời điểm nếu offset tương ứng.
+The two strings above represent the same instant given their corresponding offsets.
 
-Tránh chuỗi local không có timezone:
+Avoid local strings without timezone information:
 
 ~~~text
 2026-11-20 10:15:30
 ~~~
 
-Không thể xác định duy nhất instant nếu không biết timezone của nguồn.
+A unique instant cannot be determined without knowing the source's timezone.
 
-Trong Java:
+In Java:
 
 ~~~java
 long timestamp = Instant.parse(
@@ -531,24 +531,24 @@ long timestamp = Instant.parse(
 ).toEpochMilli();
 ~~~
 
-Nếu nguồn gửi LocalDateTime, cần biết ZoneId đã được thống nhất trước khi chuyển thành Instant. Không mặc định timezone của JVM là timezone nghiệp vụ.
+If a source sends `LocalDateTime`, a pre-agreed `ZoneId` is required before converting to `Instant`. Do not assume the JVM timezone is the business timezone.
 
-## 11. Timestamp lỗi và event đến muộn
+## 11. Invalid Timestamps and Late-Arriving Events
 
-TimestampExtractor chọn timestamp, còn Kafka Streams dùng timestamp đó trong các phép toán event-time. Một record có timestamp hợp lệ vẫn có thể đến muộn.
+`TimestampExtractor` selects the timestamp, while Kafka Streams uses that timestamp in event-time operations. A record with a valid timestamp can still arrive late.
 
-Phân biệt:
+Distinguish:
 
-- **Invalid timestamp:** không thể diễn giải hoặc vi phạm hợp đồng timestamp.
-- **Out-of-order event:** timestamp nhỏ hơn event đã xử lý trước đó nhưng vẫn hợp lệ.
-- **Late event:** event đến sau khi stream-time đã tiến xa; với windowed operation, nó có thể đến sau thời điểm window được chấp nhận.
-- **Future event:** timestamp hợp lệ về cấu trúc nhưng nằm quá xa trong tương lai theo chính sách nguồn.
+- **Invalid timestamp:** cannot be interpreted or violates the timestamp contract.
+- **Out-of-order event:** timestamp is smaller than an already-processed event, yet still valid.
+- **Late event:** event arriving after stream-time has advanced; in windowed operations, it may arrive after the window acceptance deadline.
+- **Future event:** structurally valid timestamp placed too far in the future per source policy.
 
-Không nên skip mọi record có timestamp nhỏ hơn partitionTime. Điều đó sẽ loại bỏ event đến muộn hợp lệ.
+Do not skip every record whose timestamp is lower than `partitionTime`. Doing so would discard valid late-arriving events.
 
-### 11.1. Out-of-order không đồng nghĩa invalid
+### 11.1. Out-of-Order Does Not Mean Invalid
 
-Ví dụ cùng partition:
+Example within the same partition:
 
 ~~~text
 offset 100: eventTime 10:00:05
@@ -556,30 +556,30 @@ offset 101: eventTime 10:00:02
 offset 102: eventTime 10:00:07
 ~~~
 
-Record offset 101 có timestamp thấp hơn offset 100. Nó vẫn có thể là event hợp lệ được gửi trễ.
+Record at offset 101 has a lower timestamp than offset 100. It may still be a valid event delivered late.
 
-Nếu extractor ép timestamp không giảm bằng cách luôn thay timestamp nhỏ hơn partitionTime, ứng dụng sẽ làm thay đổi event time thật. Chỉ làm điều này nếu nghiệp vụ định nghĩa timestamp phải đơn điệu theo partition.
+If an extractor forces non-decreasing timestamps by always replacing smaller timestamps with `partitionTime`, the application alters true event time. Only do this if business logic defines timestamps as monotonic per partition.
 
-### 11.2. Stream-time và window
+### 11.2. Stream-Time and Windows
 
-Kafka Streams dùng timestamp của record để tiến triển stream-time trong task. Với windowed aggregation, stream-time giúp xác định window nào còn nhận record và window nào đã đóng theo grace period.
+Kafka Streams uses record timestamps to advance stream-time per task. In windowed aggregations, stream-time determines which windows still accept records and which have closed per the grace period.
 
-Ví dụ window 5 phút, grace 1 phút:
+Example 5-minute window, 1-minute grace:
 
 ~~~text
 Window: 10:00 - 10:05
-Grace:  1 phút
+Grace:  1 minute
 
-Event trong window:
-  eventTime = 10:04:50 -> thuộc window
+Event in window:
+  eventTime = 10:04:50 -> belongs to window
 
-Event đến sau khi stream-time vượt end + grace:
-  eventTime = 10:04:50 -> có thể bị drop vì window đã đóng
+Event arriving after stream-time exceeds end + grace:
+  eventTime = 10:04:50 -> may be dropped because window closed
 ~~~
 
-Grace period cho phép dữ liệu đến trễ trong một khoảng thời gian. Nó không sửa timestamp và cũng không bảo đảm mọi event đến muộn đều được chấp nhận.
+The grace period accommodates delayed data for a window of time. It does not repair timestamps, nor does it guarantee all late events will be accepted.
 
-Ví dụ API hiện đại:
+Modern API example:
 
 ~~~java
 TimeWindows windows =
@@ -589,50 +589,50 @@ TimeWindows windows =
     );
 ~~~
 
-Tên API có thể khác ở các phiên bản cũ. Chọn grace theo phân bố lateness thực tế, không chỉ theo cảm tính.
+API names may differ in older versions. Choose grace based on actual lateness distributions rather than intuition.
 
-### 11.3. Timestamp tương lai có thể đẩy stream-time đi quá xa
+### 11.3. Future Timestamps Can Push Stream-Time Too Far
 
-Giả sử một record lỗi mang timestamp 2099 trong khi các event còn lại thuộc năm 2026. Record tương lai có thể làm stream-time tăng mạnh. Khi đó, window cũ có thể đóng sớm và event hợp lệ đến sau bị xem là quá muộn.
+Suppose a corrupted record carries a timestamp in 2099 while all remaining events belong to 2026. The future record can push stream-time sharply upward. Older windows can then close prematurely, causing subsequent valid events to be treated as too late.
 
-Vì vậy, cần kiểm tra timestamp tương lai ngay tại ingestion hoặc extractor nếu nguồn có thể phát timestamp sai. Giới hạn tương lai nên dựa trên clock synchronization và hợp đồng dữ liệu.
+Therefore, validate future timestamps at ingestion or in the extractor if sources can emit bad timestamps. Future limits should align with clock synchronization and data contracts.
 
-## 12. TimestampExtractor và join
+## 12. `TimestampExtractor` and Joins
 
-Timestamp cũng ảnh hưởng đến join, đặc biệt là KStream-KStream join dùng time window.
+Timestamps also affect joins, especially KStream-KStream joins using time windows.
 
-Với stream-stream join:
+In stream-stream joins:
 
-- Hai record phải có key phù hợp.
-- Timestamp xác định quan hệ thời gian giữa hai record.
-- Join window quy định khoảng cách thời gian cho phép.
-- Grace period cho phép record đến trễ trong giới hạn.
-- Timestamp sai có thể khiến cặp record đáng lẽ match không còn nằm trong cửa sổ.
+- Both records must have matching keys.
+- Timestamps determine the temporal relationship between the two records.
+- The join window specifies the allowed time difference.
+- The grace period permits delayed records within bounds.
+- Incorrect timestamps can prevent matching record pairs from falling inside the window.
 
-KStream-KTable join và KStream-GlobalKTable join không dùng time window theo cách stream-stream join, nhưng timestamp vẫn có thể ảnh hưởng đến các phép toán downstream hoặc logic event-time khác trong topology.
+KStream-KTable joins and KStream-GlobalKTable joins do not use time windows the way stream-stream joins do, yet timestamps can still affect downstream operators or other event-time logic in the topology.
 
-Nếu join không tạo output, cần kiểm tra cả key, partitioning, timestamp, window size, grace và tiến độ cập nhật state.
+If a join produces no output, check keys, partitioning, timestamps, window size, grace, and state update progress.
 
-## 13. Kiểm thử TimestampExtractor
+## 13. Testing `TimestampExtractor`
 
-Không nên chỉ test record timestamp hợp lệ. Hãy kiểm thử các trường hợp biên:
+Do not test only valid record timestamps. Test edge cases:
 
-| Trường hợp | Input | Kết quả mong đợi |
+| Case | Input | Expected Outcome |
 |---|---|---|
-| ISO-8601 hợp lệ | 2026-11-20T10:15:30Z | Chuyển thành epoch milliseconds đúng |
-| Epoch milliseconds | 1795169730000 | Giữ nguyên nếu nằm trong miền hợp lệ |
-| Thiếu eventTime | Không có field | Fallback hoặc skip/fail theo policy |
-| Null | eventTime null | Xử lý theo policy |
-| Chuỗi sai định dạng | eventTime tomorrow | Skip hoặc fail; không crash ngoài kiểm soát |
-| Timestamp âm | -1 | Invalid |
-| Sai đơn vị | Epoch seconds đưa vào field milliseconds | Bị validation phát hiện |
-| Timestamp tương lai | Năm 2099 | Từ chối nếu vượt future-skew policy |
-| Event đến muộn | Timestamp thấp hơn partitionTime | Chấp nhận nếu event time hợp lệ |
-| Partition chưa có record trước | partitionTime âm | Dùng chính sách first-record rõ ràng |
+| Valid ISO-8601 | `2026-11-20T10:15:30Z` | Converts to exact epoch milliseconds |
+| Epoch milliseconds | `1795169730000` | Preserved if within valid range |
+| Missing `eventTime` | Field absent | Fallback, skip, or fail per policy |
+| Null | `eventTime` null | Handled per policy |
+| Malformed string | `eventTime` `"tomorrow"` | Skip or fail; no uncontrolled crash |
+| Negative timestamp | `-1` | Invalid |
+| Wrong unit | Epoch seconds passed in milliseconds field | Caught by validation |
+| Future timestamp | Year 2099 | Rejected if exceeding future-skew policy |
+| Late-arriving event | Timestamp lower than `partitionTime` | Accepted if event time is valid |
+| First record in partition | Negative `partitionTime` | Applies explicit first-record policy |
 
-### 13.1. Unit test cho extractor
+### 13.1. Unit Tests for the Extractor
 
-Ví dụ kiểm thử logic parse timestamp nên tách thành hàm thuần để dễ test:
+Timestamp parsing logic should be isolated into a pure function for easy testing:
 
 ~~~java
 @Test
@@ -659,11 +659,11 @@ void rejectsNegativeEpoch() {
 }
 ~~~
 
-Nếu custom extractor phụ thuộc system clock để kiểm tra future skew, hãy inject Clock để test ổn định thay vì gọi System.currentTimeMillis() trực tiếp trong mọi nhánh.
+If a custom extractor relies on the system clock for future-skew checks, inject a `Clock` for deterministic tests rather than calling `System.currentTimeMillis()` directly in every branch.
 
-### 13.2. TopologyTestDriver
+### 13.2. `TopologyTestDriver`
 
-TopologyTestDriver cho phép kiểm thử cách timestamp ảnh hưởng đến topology mà không cần broker thật cho các test logic cơ bản.
+`TopologyTestDriver` lets you test how timestamps affect a topology without needing a real broker for basic logic tests.
 
 ~~~java
 Properties properties = new Properties();
@@ -694,80 +694,80 @@ try (TopologyTestDriver driver =
 }
 ~~~
 
-TestInputTopic có thể cung cấp timestamp riêng cho record. Cần kiểm tra output, window assignment và state sau khi đưa record theo thứ tự thời gian mong muốn.
+`TestInputTopic` can supply explicit timestamps for records. Verify outputs, window assignments, and state after piping records in the desired chronological order.
 
-TopologyTestDriver không mô phỏng đầy đủ broker timestamp policy, clock skew của nhiều host, network delay hoặc rebalance production. Những trường hợp đó cần integration test với Kafka cluster.
+`TopologyTestDriver` does not simulate full broker timestamp policies, multi-host clock skew, network delays, or production rebalances. Those scenarios require integration tests with a Kafka cluster.
 
-## 14. Monitoring timestamp quality
+## 14. Monitoring Timestamp Quality
 
-Theo dõi timestamp quality như một phần của data quality.
+Treat timestamp quality as part of data quality monitoring.
 
-Các metric nên có:
+Recommended metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| records_timestamp_invalid_total | Số record có timestamp không hợp lệ |
-| records_timestamp_fallback_total | Số record dùng fallback timestamp |
-| records_timestamp_skipped_total | Số record bị skip |
-| records_timestamp_future_total | Số record có timestamp vượt ngưỡng tương lai |
-| records_timestamp_past_total | Số record quá cũ theo policy nếu có |
-| event_time_lag_ms | Chênh lệch giữa processing/ingestion time và event time |
-| partition_timestamp_regression_total | Số lần timestamp giảm trong cùng partition |
-| window_late_record_drop_total | Số record bị loại khỏi window vì đến quá muộn |
+| `records_timestamp_invalid_total` | Count of records with invalid timestamps |
+| `records_timestamp_fallback_total` | Count of records using a fallback timestamp |
+| `records_timestamp_skipped_total` | Count of skipped records |
+| `records_timestamp_future_total` | Count of records exceeding the future threshold |
+| `records_timestamp_past_total` | Count of records older than policy limits, if applicable |
+| `event_time_lag_ms` | Difference between processing/ingestion time and event time |
+| `partition_timestamp_regression_total` | Count of timestamp regressions within the same partition |
+| `window_late_record_drop_total` | Count of records dropped from windows for arriving too late |
 
-Không phải metric nào cũng có sẵn tự động trong Kafka Streams. Có thể cần instrument extractor, processor hoặc ingestion layer để ghi nhận.
+Not all of these metrics exist automatically in Kafka Streams. You may need to instrument the extractor, processor, or ingestion layer to emit them.
 
-### 14.1. Log đủ thông tin để điều tra
+### 14.1. Log Sufficient Details for Investigation
 
-Khi timestamp lỗi, log nên có:
+When a timestamp is invalid, logs should include:
 
 - Topic.
 - Partition.
 - Offset.
-- Event ID nếu có.
+- Event ID, if available.
 - Producer/source identifier.
-- Timestamp raw.
-- Timestamp Kafka record.
-- Loại lỗi hoặc policy được áp dụng.
-- Connector/producer version nếu có.
+- Raw timestamp.
+- Kafka record timestamp.
+- Error type or applied policy.
+- Connector/producer version, if available.
 
-Không log toàn bộ payload nếu dữ liệu có thông tin cá nhân hoặc bí mật. Dùng event ID và metadata đủ để truy vết.
+Do not log full payloads if data contains PII or secrets. Use event IDs and metadata sufficient for tracing.
 
-### 14.2. Alert theo tỷ lệ, không chỉ số lượng
+### 14.2. Alert on Ratios, Not Just Counts
 
-Một topic có hàng tỷ record có thể có vài timestamp lỗi mỗi phút mà tỷ lệ rất nhỏ. Một topic nhỏ có 100 timestamp lỗi trong một phút có thể là sự cố nghiêm trọng.
+A topic with billions of records might see several invalid timestamps per minute at a tiny ratio. A low-volume topic with 100 invalid timestamps in a minute could indicate a major incident.
 
-Theo dõi cả:
+Track:
 
-- Số lượng lỗi.
-- Tỷ lệ lỗi trên tổng record.
-- Tốc độ tăng lỗi.
-- Phân bố lỗi theo producer/source.
-- Số record bị fallback hoặc skip.
+- Error counts.
+- Error rate as a percentage of total records.
+- Error rate growth.
+- Error breakdown by producer/source.
+- Counts of fallback or skipped records.
 - Event-time lag p95/p99.
 
-## 15. Vận hành và phục hồi khi gặp timestamp lỗi
+## 15. Operations and Recovery for Bad Timestamps
 
-Nếu ứng dụng dừng hoặc bỏ qua record vì timestamp không hợp lệ, cần quy trình xử lý có thể lặp lại.
+If an application halts or skips records due to invalid timestamps, you need a repeatable remediation workflow:
 
-1. Xác định topic, partition, offset và event ID.
-2. Xác định producer/source đã tạo record.
-3. Kiểm tra raw payload và Kafka record timestamp.
-4. Phân loại lỗi: thiếu field, sai format, sai đơn vị, clock skew hay timestamp tương lai.
-5. Xác định record đã bị fail, skip hay fallback.
-6. Sửa hợp đồng dữ liệu hoặc extractor.
-7. Nếu cần replay, xác định offset và phạm vi dữ liệu.
-8. Tránh tạo duplicate side effect khi replay.
-9. Kiểm tra lại window/aggregation sau khi dữ liệu được phát lại.
-10. Ghi nhận metric và nguyên nhân gốc.
+1. Identify topic, partition, offset, and event ID.
+2. Identify the producer/source that generated the record.
+3. Inspect the raw payload and Kafka record timestamp.
+4. Classify the error: missing field, wrong format, wrong unit, clock skew, or future timestamp.
+5. Determine whether the record failed, was skipped, or fell back.
+6. Fix the data contract or extractor.
+7. If replay is needed, determine the offsets and data scope.
+8. Prevent duplicate side effects during replay.
+9. Verify windows/aggregations after data is replayed.
+10. Record metrics and root cause.
 
-Nếu record đã bị skip, việc đổi extractor không tự động đưa record đó trở lại topology. Cần replay từ nguồn hoặc từ một topic quarantine đã lưu record gốc.
+If records were skipped, changing the extractor does not automatically bring those records back into the topology. You must replay from the source or from a quarantine topic holding the original records.
 
-Nếu record được fallback sang broker timestamp, dữ liệu output đã có thể mang semantics khác. Replay sau khi sửa extractor có thể tạo kết quả khác; cần quyết định có rebuild state hay phát correction event.
+If records fell back to the broker timestamp, emitted outputs may carry different semantics. Replaying after fixing the extractor can yield different results; decide whether to rebuild state or emit correction events.
 
-## 16. Ví dụ topology event-time
+## 16. Event-Time Topology Example
 
-Ví dụ đơn giản đọc order event, dùng custom extractor và aggregate số event theo cửa sổ 5 phút.
+Simple example reading order events, using a custom extractor, and aggregating event counts in 5-minute windows.
 
 ~~~java
 import org.apache.kafka.common.serialization.Serdes;
@@ -855,152 +855,151 @@ public class OrderEventTimeApplication {
 }
 ~~~
 
-Đây là khung minh họa. Trong project thật, cần import Produced và WindowedSerdes, chọn key aggregation phù hợp với nghiệp vụ, khai báo schema rõ ràng và kiểm tra API theo phiên bản Kafka Streams. Nếu dùng groupBy() để đổi key, topology có thể tạo repartition topic trước khi aggregate.
+This is an illustrative skeleton. In a real project, ensure `Produced` and `WindowedSerdes` are imported, select aggregation keys appropriate to business logic, declare explicit schemas, and verify APIs for your Kafka Streams version. If using `groupBy()` to change keys, the topology may create a repartition topic before aggregating.
 
 ## 17. Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| StreamsException báo invalid timestamp | Extractor mặc định gặp timestamp âm hoặc không hợp lệ | Kiểm tra Kafka record timestamp và chọn fail/skip/fallback policy |
-| Record bị skip nhưng không thấy output | Extractor trả timestamp âm hoặc LogAndSkipOnInvalidTimestamp bỏ record | Kiểm tra log/metric và replay nếu record cần được xử lý |
-| Event rơi vào năm 1970 | Epoch seconds bị hiểu là milliseconds | Chuẩn hóa đơn vị timestamp ở producer/schema |
-| Window đóng quá sớm | Một record có timestamp tương lai làm stream-time nhảy xa | Kiểm tra future timestamp và giới hạn skew |
-| Window không nhận event đến trễ | Event đến sau end + grace | Điều chỉnh grace theo lateness distribution hoặc xử lý late data riêng |
-| Join không tạo output | Timestamp không nằm trong join window hoặc key không khớp | Kiểm tra timestamp, window, grace, key và partitioning |
-| Timestamp tăng/giảm bất thường | Producer clock lệch hoặc event đến không theo thứ tự | Đo clock skew và phân biệt out-of-order hợp lệ |
-| Extractor parse JSON lỗi | Payload sai schema hoặc value không phải String | Kiểm tra Serde, schema version và raw payload |
-| Replay tạo kết quả khác | Extractor hoặc fallback policy đã thay đổi | Lập kế hoạch rebuild/correction và chống duplicate |
-| Nhiều record dùng broker timestamp | EventTime thiếu hoặc không parse được | Theo dõi fallback rate và sửa producer contract |
-| Record đầu tiên partition bị skip | Fallback partitionTime chưa có giá trị | Định nghĩa policy riêng cho first record |
-| Dữ liệu lịch sử bị loại | Extractor dùng giới hạn tuổi không phù hợp | Phân biệt replay hợp lệ với timestamp lỗi |
+| `StreamsException` reporting invalid timestamp | Default extractor encountered negative or invalid timestamp | Inspect Kafka record timestamp and pick fail/skip/fallback policy |
+| Record skipped with no output | Extractor returned negative timestamp or `LogAndSkipOnInvalidTimestamp` dropped record | Check logs/metrics and replay if the record must be processed |
+| Events land in year 1970 | Epoch seconds interpreted as milliseconds | Standardize timestamp units in producer/schema |
+| Windows close too early | A record with a future timestamp jumped stream-time ahead | Inspect future timestamps and enforce skew bounds |
+| Windows reject late events | Events arrive after `end + grace` | Adjust grace per lateness distribution or handle late data separately |
+| Join produces no output | Timestamps outside join window or keys do not match | Check timestamps, window, grace, keys, and partitioning |
+| Timestamps jump forward/backward abnormally | Producer clock skew or out-of-order delivery | Measure clock skew and distinguish valid out-of-order records |
+| Extractor fails parsing JSON | Payload violates schema or value is not `String` | Verify Serdes, schema versions, and raw payloads |
+| Replay produces different results | Extractor or fallback policy changed | Plan state rebuild/correction and deduplication |
+| Many records use broker timestamp | `eventTime` missing or unparseable | Monitor fallback rate and fix producer contract |
+| First partition record skipped | Fallback `partitionTime` has no value yet | Define an explicit first-record policy |
+| Historical data dropped | Extractor applies inappropriate age limit | Distinguish valid replays from invalid timestamps |
 
-## 18. Checklist thiết kế production
+## 18. Production Design Checklist
 
-Trước khi triển khai TimestampExtractor, hãy xác nhận:
+Before deploying a `TimestampExtractor`, confirm:
 
-1. Đã xác định nghiệp vụ cần event time, ingestion time hay processing time chưa?
-2. Producer có thống nhất timestamp format và timezone không?
-3. Đơn vị timestamp là epoch milliseconds hay ISO-8601?
-4. Kafka topic đang dùng CreateTime hay LogAppendTime?
-5. Extractor mặc định có phù hợp với chất lượng timestamp nguồn không?
-6. Chính sách invalid timestamp là fail, skip hay fallback?
-7. Fallback có làm trộn event time và ingestion time không?
-8. Record bị skip có cần quarantine hoặc replay không?
-9. partitionTime được dùng đúng phạm vi partition chưa?
-10. Có chấp nhận event timestamp out-of-order không?
-11. Future skew có ngưỡng và metric không?
-12. Window grace có dựa trên phân bố late-event thực tế không?
-13. Có kiểm thử timestamp âm, null, sai format, sai đơn vị và tương lai không?
-14. Có kiểm thử event đến muộn và record đầu tiên của partition không?
-15. Có metric cho invalid, fallback, skip và event-time lag không?
-16. Có quy trình replay hoặc rebuild state khi sửa extractor không?
-17. Có tránh log payload nhạy cảm khi điều tra không?
+1. Have you determined whether business logic needs event time, ingestion time, or processing time?
+2. Do producers agree on timestamp format and timezone?
+3. Are timestamp units epoch milliseconds or ISO-8601?
+4. Does the Kafka topic use `CreateTime` or `LogAppendTime`?
+5. Is the default extractor sufficient for source timestamp quality?
+6. Is the invalid timestamp policy fail, skip, or fallback?
+7. Does fallback mix event time and ingestion time?
+8. Do skipped records require quarantine or replay?
+9. Is `partitionTime` used strictly within partition scope?
+10. Are out-of-order event timestamps accepted?
+11. Does future skew have thresholds and metrics?
+12. Is window grace based on actual late-event distributions?
+13. Have negative, null, malformed, wrong-unit, and future timestamps been tested?
+14. Have late-arriving events and first-record-in-partition cases been tested?
+15. Do metrics track invalid, fallback, skipped, and event-time lag?
+16. Is there a replay or state rebuild procedure when changing extractors?
+17. Is logging sensitive payloads avoided during investigations?
 
-## 19. Bài tập thực hành
+## 19. Hands-On Exercises
 
-### Bài 1: Quan sát Kafka record timestamp
+### Exercise 1: Observing Kafka Record Timestamps
 
-1. Tạo topic orders-time-lab.
-2. Gửi record với timestamp do producer cung cấp.
-3. Đọc metadata record và in timestamp.
-4. Cấu hình topic dùng CreateTime rồi thử lại.
-5. Cấu hình môi trường lab dùng LogAppendTime nếu broker cho phép.
-6. So sánh timestamp producer và timestamp broker lưu.
+1. Create topic `orders-time-lab`.
+2. Send records with producer-supplied timestamps.
+3. Read record metadata and print timestamps.
+4. Configure the topic with `CreateTime` and retry.
+5. Configure the lab environment with `LogAppendTime` if the broker permits.
+6. Compare producer timestamps against broker-stored timestamps.
 
-### Bài 2: Dùng extractor mặc định
+### Exercise 2: Using the Default Extractor
 
-1. Tạo Kafka Streams application đọc topic có timestamp hợp lệ.
-2. Không cấu hình custom extractor.
-3. Xác nhận topology dùng record timestamp.
-4. Tạo record không có timestamp hợp lệ bằng test input.
-5. Quan sát FailOnInvalidTimestamp và error behavior.
+1. Create a Kafka Streams application reading a topic with valid timestamps.
+2. Do not configure a custom extractor.
+3. Verify the topology uses record timestamps.
+4. Inject a record without a valid timestamp via test input.
+5. Observe `FailOnInvalidTimestamp` and its error behavior.
 
-### Bài 3: So sánh fail và skip
+### Exercise 3: Comparing Fail and Skip
 
-1. Chạy topology với FailOnInvalidTimestamp.
-2. Gửi một record hợp lệ và một record lỗi.
-3. Quan sát ứng dụng và log.
-4. Đổi sang LogAndSkipOnInvalidTimestamp.
-5. Gửi lại cùng dữ liệu trong topic lab.
-6. So sánh record output và metric cần có.
+1. Run the topology with `FailOnInvalidTimestamp`.
+2. Send one valid record and one invalid record.
+3. Observe the application and logs.
+4. Switch to `LogAndSkipOnInvalidTimestamp`.
+5. Resend the same data in the lab topic.
+6. Compare output records and needed metrics.
 
-### Bài 4: Custom event-time extractor
+### Exercise 4: Custom Event-Time Extractor
 
-1. Tạo payload có eventTime dạng ISO-8601.
-2. Viết OrderEventTimestampExtractor.
-3. Gửi record có eventTime hợp lệ, thiếu field và sai định dạng.
-4. Thử fallback sang Kafka record timestamp.
-5. Kiểm tra event-time lag và fallback counter.
-6. Bỏ fallback để thử fail/skip policy.
+1. Create payloads containing ISO-8601 `eventTime`.
+2. Implement `OrderEventTimestampExtractor`.
+3. Send records with valid `eventTime`, missing field, and invalid format.
+4. Test falling back to the Kafka record timestamp.
+5. Check event-time lag and fallback counters.
+6. Remove fallback to test fail/skip policies.
 
-### Bài 5: Out-of-order và grace period
+### Exercise 5: Out-of-Order and Grace Periods
 
-1. Tạo window 5 phút với grace 1 phút.
-2. Gửi event timestamp 10:00:10.
-3. Gửi event timestamp 10:00:05 sau đó.
-4. Gửi record làm stream-time vượt end + grace.
-5. Gửi lại event thuộc window cũ.
-6. Quan sát record nào được chấp nhận hoặc bị drop.
+1. Create a 5-minute window with a 1-minute grace period.
+2. Send an event with timestamp 10:00:10.
+3. Send an event with timestamp 10:00:05 afterward.
+4. Send a record advancing stream-time past `end + grace`.
+5. Resend an event belonging to the old window.
+6. Observe which records are accepted or dropped.
 
-### Bài 6: Timestamp tương lai
+### Exercise 6: Future Timestamps
 
-1. Gửi một record có timestamp cách hiện tại nhiều năm.
-2. Quan sát stream-time và window behavior trong môi trường lab.
-3. Bổ sung future-skew validation.
-4. Gửi lại record và xác nhận policy fail/skip/fallback.
-5. Đánh giá ảnh hưởng nếu record tương lai đã được xử lý trước đó.
+1. Send a record with a timestamp many years in the future.
+2. Observe stream-time and window behavior in the lab environment.
+3. Add future-skew validation.
+4. Resend the record and confirm the fail/skip/fallback policy.
+5. Evaluate impact if a future record had already been processed earlier.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. Event time khác ingestion time và processing time như thế nào?
-2. CreateTime và LogAppendTime khác nhau ở đâu?
-3. Offset có thể dùng thay timestamp không?
-4. TimestampExtractor có chữ ký phương thức nào?
-5. partitionTime biểu diễn thời gian của record nào?
-6. FailOnInvalidTimestamp xử lý timestamp âm ra sao?
-7. LogAndSkipOnInvalidTimestamp phù hợp khi nào?
-8. UsePartitionTimeOnInvalidTimestamp có rủi ro gì?
-9. Vì sao WallclockTimestampExtractor không phù hợp cho event-time analytics?
-10. Timestamp thiếu và timestamp cũ có luôn là lỗi không?
-11. Epoch seconds bị hiểu là milliseconds gây ra hiện tượng gì?
-12. Vì sao cần timezone rõ ràng trong payload?
-13. TimestampExtractor có thể tự gửi record lỗi sang DLT không?
-14. Out-of-order event khác invalid timestamp như thế nào?
-15. Stream-time ảnh hưởng window ra sao?
-16. Grace period giúp xử lý late event như thế nào?
-17. Một record timestamp tương lai có thể ảnh hưởng các record khác ra sao?
-18. Vì sao không nên ép timestamp luôn tăng theo partition nếu nghiệp vụ cho phép event đến muộn?
-19. Cần metric nào để theo dõi chất lượng timestamp?
-20. Khi thay extractor và replay dữ liệu, cần lưu ý điều gì?
+1. How does event time differ from ingestion time and processing time?
+2. How do `CreateTime` and `LogAppendTime` differ?
+3. Can offsets be used instead of timestamps?
+4. What is the method signature of `TimestampExtractor`?
+5. Which record's time does `partitionTime` represent?
+6. How does `FailOnInvalidTimestamp` handle negative timestamps?
+7. When is `LogAndSkipOnInvalidTimestamp` appropriate?
+8. What risks come with `UsePartitionTimeOnInvalidTimestamp`?
+9. Why is `WallclockTimestampExtractor` unsuitable for event-time analytics?
+10. Are missing timestamps and old timestamps always errors?
+11. What happens when epoch seconds are interpreted as milliseconds?
+12. Why is an explicit timezone needed in payloads?
+13. Can `TimestampExtractor` send invalid records directly to a DLT?
+14. How do out-of-order events differ from invalid timestamps?
+15. How does stream-time affect windows?
+16. How does a grace period help handle late events?
+17. How can one record with a future timestamp affect other records?
+18. Why should you not force timestamps to always increase per partition if business logic allows late events?
+19. Which metrics are needed to monitor timestamp quality?
+20. What should be kept in mind when changing extractors and replaying data?
 
-## Kết luận
+## Conclusion
 
-TimestampExtractor quyết định timestamp mà Kafka Streams sử dụng cho record trong topology. Timestamp có thể lấy từ Kafka record, payload, header hoặc đồng hồ xử lý tùy semantics. Event time phù hợp với phân tích theo thời điểm nghiệp vụ; ingestion time phản ánh thời điểm tiếp nhận; processing time phản ánh thời điểm ứng dụng thực hiện xử lý.
+`TimestampExtractor` determines the timestamp Kafka Streams uses for records inside a topology. Timestamps can come from Kafka records, payloads, headers, or the processing clock depending on semantics. Event time fits analysis by business occurrence time; ingestion time reflects intake time; processing time reflects when the application processes records.
 
-Khi timestamp không hợp lệ, cần chọn chính sách rõ ràng: fail để bảo vệ tính đúng đắn, skip khi nghiệp vụ cho phép loại bỏ, hoặc fallback khi chấp nhận thay đổi time semantics. TimestampExtractor không tự đưa record lỗi sang DLT và không sắp xếp record theo event time.
+When timestamps are invalid, choose a clear policy: fail to protect correctness, skip when business rules allow discarding, or fall back when accepting a shift in time semantics. `TimestampExtractor` does not automatically route bad records to a DLT and does not sort records by event time.
 
-Timestamp hợp lệ vẫn có thể out-of-order hoặc đến muộn. Stream-time, window và grace period quyết định record muộn còn được chấp nhận hay không. Timestamp tương lai có thể làm stream-time nhảy xa, vì vậy cần kiểm tra clock skew, đơn vị, timezone và giới hạn tương lai. Hãy kiểm thử các trường hợp biên, đo tỷ lệ invalid/fallback/skip và chuẩn bị quy trình replay trước khi triển khai production.
+Valid timestamps can still arrive out-of-order or late. Stream-time, windows, and grace periods determine whether late records are still accepted. Future timestamps can push stream-time far ahead, so enforce clock skew, unit, timezone, and future-bound checks. Test edge cases, measure invalid/fallback/skip rates, and prepare replay procedures before going to production.
 
-## Thuật ngữ cần nhớ
+## Key Terms to Remember
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Timestamp | Thời điểm gắn với Kafka record, thường tính bằng milliseconds từ Unix epoch. |
-| CreateTime | Timestamp do producer/client cung cấp hoặc gán khi tạo record. |
-| LogAppendTime | Timestamp do broker gán khi append record vào log. |
-| Event time | Thời điểm nghiệp vụ hoặc sự kiện thực sự xảy ra. |
-| Ingestion time | Thời điểm dữ liệu được tiếp nhận vào Kafka/hệ thống streaming. |
-| Processing time | Thời điểm ứng dụng thực hiện xử lý record. |
-| TimestampExtractor | Interface chọn timestamp cho record đầu vào Kafka Streams. |
-| partitionTime | Timestamp của record trước đó đã xử lý trong cùng partition. |
-| FailOnInvalidTimestamp | Extractor báo lỗi khi Kafka record có timestamp không hợp lệ. |
-| LogAndSkipOnInvalidTimestamp | Extractor ghi log và bỏ qua record có timestamp không hợp lệ. |
-| UsePartitionTimeOnInvalidTimestamp | Extractor dùng partitionTime khi record timestamp không hợp lệ. |
-| WallclockTimestampExtractor | Extractor dùng đồng hồ hệ thống tại thời điểm xử lý. |
-| Stream-time | Khái niệm thời gian tiến triển trong Kafka Streams dựa trên timestamp record. |
-| Out-of-order event | Event có timestamp không theo thứ tự tăng dần khi được xử lý. |
-| Late event | Event đến sau tiến độ thời gian của topology hoặc sau giới hạn window/grace. |
-| Grace period | Khoảng thời gian bổ sung cho phép window nhận event đến muộn. |
-| Tombstone | Record có key và value null dùng để xóa key trong changelog table. |
-| Timestamp skew | Độ lệch timestamp giữa nguồn, broker và hệ thống xử lý. |
-
+| Timestamp | Time attached to a Kafka record, typically in milliseconds since the Unix epoch. |
+| `CreateTime` | Timestamp supplied or assigned by the producer/client when creating a record. |
+| `LogAppendTime` | Timestamp assigned by the broker when appending a record to the log. |
+| Event time | Time when the business action or event actually occurred. |
+| Ingestion time | Time when data was ingested into Kafka or the streaming system. |
+| Processing time | Time when the application actually processes the record. |
+| `TimestampExtractor` | Interface that selects timestamps for input records in Kafka Streams. |
+| `partitionTime` | Timestamp marker maintained from previously processed records in the same partition. |
+| `FailOnInvalidTimestamp` | Extractor that throws an error when a Kafka record has an invalid timestamp. |
+| `LogAndSkipOnInvalidTimestamp` | Extractor that logs and skips records with invalid timestamps. |
+| `UsePartitionTimeOnInvalidTimestamp` | Extractor that uses `partitionTime` when a record timestamp is invalid. |
+| `WallclockTimestampExtractor` | Extractor that uses the system clock at processing time. |
+| Stream-time | Time progression concept in Kafka Streams driven by record timestamps. |
+| Out-of-order event | Event whose timestamp is not in monotonically increasing order when processed. |
+| Late event | Event arriving after topology time progression or past window/grace limits. |
+| Grace period | Extra time window allowing late-arriving events to update a window. |
+| Tombstone | Record with a key and `null` value used to delete a key in a changelog table. |
+| Timestamp skew | Timestamp offset/drift between sources, brokers, and processing systems. |

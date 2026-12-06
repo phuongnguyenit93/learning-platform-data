@@ -1,8 +1,8 @@
-# Chuyển DTO bên trong ranh giới phù hợp để kiểm soát truy vấn với Spring và Hibernate
+# Mapping DTOs Inside the Right Boundary to Control Queries with Spring and Hibernate
 
-## 1. Bài toán: một mapper DTO có thể vô tình quyết định số câu SQL
+## 1. The Problem: A DTO Mapper Can Accidentally Decide SQL Query Counts
 
-Một ứng dụng Spring Boot dùng Spring Data JPA thường có ba lớp quen thuộc:
+A Spring Boot application using Spring Data JPA typically has three familiar layers:
 
 ```text
 HTTP Controller  ->  Application Service  ->  Repository / EntityManager
@@ -10,7 +10,7 @@ HTTP Controller  ->  Application Service  ->  Repository / EntityManager
   JSON response          Transaction               Hibernate Session
 ```
 
-Giả sử endpoint trả danh sách đơn hàng. Một lập trình viên có thể viết:
+Suppose an endpoint returns a list of orders. A developer might write:
 
 ```java
 @GetMapping("/orders")
@@ -24,39 +24,39 @@ public List<OrderDto> listOrders() {
 }
 ```
 
-Nhìn từ Java, đây chỉ là phép chuyển object sang DTO. Nhưng nếu `order.customer` là association `LAZY`, dòng `getCustomer().getName()` có thể:
+Looking only at Java, this appears to be a plain object-to-DTO transformation. Yet if `order.customer` is a `LAZY` association, `getCustomer().getName()` can:
 
-- Kích hoạt thêm một câu `SELECT` cho từng đơn hàng.
-- Ném `LazyInitializationException` khi persistence context đã đóng.
-- Hoạt động được lúc thử nghiệm nhờ Open Session in View (OSIV) nhưng thực thi nhiều truy vấn ngoài transaction ứng dụng.
-- Thay đổi kết quả hoặc số query khi object graph, cache, pagination và cách repository fetch data thay đổi.
+- Trigger an extra `SELECT` per order.
+- Throw `LazyInitializationException` once the persistence context closes.
+- Appear to work during testing thanks to Open Session in View (OSIV) while executing many queries outside application transactions.
+- Vary in query counts or results when object graphs, caches, pagination, or repository fetch strategies change.
 
-Vấn đề nằm ở **ranh giới nơi dữ liệu được tải và nơi DTO được tạo**. DTO mapping không chỉ là chuyện tổ chức code: nó có thể xác định những association nào bị truy cập, lúc nào SQL chạy, ở transaction nào và có bị N+1 hay không.
+The root issue lies in **the boundary where data is loaded and where DTOs are constructed**. DTO mapping is not just code organization: it can dictate which associations get touched, when SQL runs, inside which transaction, and whether N+1 happens.
 
-**Nguyên tắc trọng tâm:** đối với dữ liệu được lấy qua ORM, hãy thực hiện những thao tác cần truy cập entity/lazy association **bên trong một ranh giới truy vấn hoặc transaction đã được thiết kế**, và trả ra DTO hoàn chỉnh trước khi rời ranh giới đó. Với read model cố định, có thể để Hibernate tạo DTO trực tiếp từ query, nhờ vậy thậm chí không cần hydrate entity graph.
+**Core principle:** for data loaded via ORM, perform operations that access entities or lazy associations **inside an intentionally designed query or transaction boundary**, and return complete DTOs before leaving that boundary. For fixed read models, let Hibernate construct DTOs directly from the query so no entity graph even needs hydration.
 
-Bài học tập trung vào Spring + Hibernate/Jakarta Persistence, không yêu cầu phải dùng một framework mapping DTO cụ thể.
+This lesson focuses on Spring + Hibernate/Jakarta Persistence and does not require any specific DTO mapping framework.
 
-### 1.1. Các câu hỏi cần trả lời trước khi viết mapper
+### 1.1. Questions to Answer Before Writing a Mapper
 
-1. Endpoint trả **entity**, **DTO phẳng**, hay DTO chứa **collection lồng nhau**?
-2. Những field nào là scalar của root entity, field nào nằm trên association?
-3. Mapper chạy **trong** hay **ngoài** Spring `@Transactional`?
-4. Hibernate phải thực thi bao nhiêu query để tạo response với 1, 10, 100 hoặc 1.000 records?
-5. Có dùng `Pageable` và JOIN collection không?
-6. Cấu hình `spring.jpa.open-in-view` đang bật hay tắt?
-7. Sau khi service trả kết quả, có ai còn truy cập Hibernate proxy hoặc persistent collection không?
-8. Những dữ liệu cần bảo vệ (tenant, ownership, permission) đã được lọc ngay trong query chưa?
+1. Does the endpoint return **entities**, **flat DTOs**, or DTOs with **nested collections**?
+2. Which fields are scalars on the root entity, and which sit on associations?
+3. Does the mapper run **inside** or **outside** Spring `@Transactional`?
+4. How many queries must Hibernate execute to build the response for 1, 10, 100, or 1,000 records?
+5. Are `Pageable` and collection `JOIN`s combined?
+6. Is `spring.jpa.open-in-view` enabled or disabled?
+7. After the service returns, does anything still access Hibernate proxies or persistent collections?
+8. Is protected data (tenant, ownership, permissions) already filtered inside the query?
 
-Mục tiêu không phải bắt mọi mapper nằm trong một service khổng lồ, mà là đặt **ranh giới quản lý truy vấn** ở nơi có thể đo và tối ưu một cách chủ động.
+The goal is not forcing every mapper into one giant service, but placing **query management boundaries** where they can be measured and optimized deliberately.
 
-## 2. Ba loại “ranh giới” dễ bị nhầm
+## 2. Three Easily Confused "Boundaries"
 
-### 2.1. Ranh giới HTTP
+### 2.1. HTTP Boundary
 
-Controller nhận request và trả response. JSON serializer có thể chạy sau khi controller nhận giá trị trả về và có thể chạm getter của object đó.
+The controller receives requests and returns responses. JSON serializers can run after the controller returns a value and invoke getters on that object.
 
-Nếu controller trả entity thẳng:
+If a controller returns an entity directly:
 
 ```java
 @GetMapping("/{id}")
@@ -65,11 +65,11 @@ public PurchaseOrder getOrder(@PathVariable Long id) {
 }
 ```
 
-Jackson có thể duyệt `order.getCustomer()`, `order.getLines()` hoặc một association sâu khác. Query bị kích hoạt trong quá trình serialize, vượt ra ngoài nơi repository/service có thể kiểm soát rõ ràng.
+Jackson may traverse `order.getCustomer()`, `order.getLines()`, or deeper associations. Queries get triggered during serialization, beyond where repositories/services clearly control them.
 
-### 2.2. Ranh giới transaction của Spring
+### 2.2. Spring Transaction Boundary
 
-`@Transactional` thường được áp qua Spring proxy. Khi gọi public method được proxy quản lý, Spring mở/ghép transaction trước khi method thực thi và hoàn thành transaction khi method trả về hoặc ném lỗi phù hợp.
+`@Transactional` is normally applied via a Spring proxy. Calling a proxied public method lets Spring open/join a transaction beforehand and complete it when the method returns or throws appropriately.
 
 ```java
 @Service
@@ -77,31 +77,31 @@ public class OrderQueryService {
 
     @Transactional(readOnly = true)
     public OrderDetailDto getOrder(Long id) {
-        // Các truy cập cần database nên được hoàn tất trong method này.
+        // Operations needing database access should finish inside this method.
     }
 }
 ```
 
-Bên trong transaction, `EntityManager` được gắn với transaction bởi Spring và Hibernate có thể tải lazy associations. Tuy nhiên `@Transactional` không tự ngăn N+1: nó chỉ tạo một ngữ cảnh để truy vấn hoạt động, không quyết định fetch plan.
+Inside the transaction, Spring binds `EntityManager` to the transaction so Hibernate can load lazy associations. However, `@Transactional` does not automatically prevent N+1: it creates a context where queries can run, without defining the fetch plan.
 
-### 2.3. Ranh giới persistence context / Hibernate Session
+### 2.3. Persistence Context / Hibernate Session Boundary
 
-Một `Session` giữ những entity managed và proxy/lazy collection tương ứng. Nó thường được gắn với transaction nhưng **vòng đời Session và vòng đời transaction không luôn trùng hoàn toàn**.
+A `Session` holds managed entities and their proxies/lazy collections. It is normally tied to a transaction, yet **Session lifetime and transaction lifetime do not always coincide completely**.
 
-Ví dụ OSIV có thể duy trì EntityManager trong toàn bộ web request ngay cả khi service transaction đã kết thúc. Khi đó một lazy getter vẫn có thể thực hiện SQL tại controller hoặc trong JSON serialization.
+For instance, OSIV can keep the `EntityManager` open across the whole web request even after the service transaction ended. A lazy getter can still run SQL inside the controller or during JSON serialization.
 
-Do đó:
+Therefore:
 
-- **Có Session mở** không đồng nghĩa **còn transaction nghiệp vụ**.
-- **Không có LazyInitializationException** không đồng nghĩa truy vấn hiệu quả.
-- **Đang trong transaction** không đồng nghĩa Hibernate tự fetch đúng association.
-- **Đã chuyển sang DTO** không bảo đảm không còn proxy nếu DTO giữ tham chiếu entity.
+- **An open Session** does not mean **a business transaction is still active**.
+- **No `LazyInitializationException`** does not mean queries are efficient.
+- **Being inside a transaction** does not mean Hibernate fetches the right associations automatically.
+- **Already mapped to a DTO** does not guarantee zero proxies if the DTO holds entity references.
 
-## 3. Hai lỗi trái ngược khi map DTO sai ranh giới
+## 3. Two Opposite Failures When Mapping DTOs at the Wrong Boundary
 
 ### 3.1. LazyInitializationException
 
-Một repository tải danh sách root entities:
+A repository loads a list of root entities:
 
 ```java
 List<PurchaseOrder> findByStatus(OrderStatus status);
@@ -116,7 +116,7 @@ public List<PurchaseOrder> findOrders(OrderStatus status) {
 }
 ```
 
-Controller nhận entity list rồi chuyển DTO:
+Controller receives the entity list and maps DTOs:
 
 ```java
 List<OrderSummaryDto> rows = orderService.findOrders(status)
@@ -128,40 +128,40 @@ List<OrderSummaryDto> rows = orderService.findOrders(status)
         .toList();
 ```
 
-Nếu `customer` chưa được fetch và Session đã đóng, khi gọi `getName()` Hibernate không còn context để khởi tạo proxy, dẫn tới `org.hibernate.LazyInitializationException`.
+If `customer` was not fetched and the `Session` has closed, calling `getName()` leaves Hibernate with no context to initialize the proxy, throwing `org.hibernate.LazyInitializationException`.
 
-Không nên “chữa” bằng cách chuyển tất cả quan hệ thành `FetchType.EAGER`. Điều đó có thể khiến những use case khác tải dư dữ liệu hoặc tạo nhiều truy vấn không mong muốn.
+Never "fix" this by changing every relationship to `FetchType.EAGER`. That forces unrelated use cases to load extra data or generate unwanted queries.
 
-### 3.2. N+1 khi OSIV đang bật
+### 3.2. N+1 When OSIV Is Enabled
 
-Nếu OSIV giữ Session mở qua controller/serializer, code trên có thể chạy mà không báo lỗi, nhưng tạo:
+If OSIV keeps the `Session` open through the controller/serializer, the code above runs without errors, yet produces:
 
 ```text
-1 SELECT danh sách Order
-+ N SELECT tải Customer của từng Order chưa có trong persistence context/cache
-= 1 + N queries, trong điều kiện worst case
+1 SELECT for Order list
++ N SELECTs loading Customer for each Order not in persistence context/cache
+= 1 + N queries, in the worst case
 ```
 
-Trong một số dataset, nhiều order dùng chung Customer hoặc cache hit làm số truy vấn thấp hơn N; nhưng phụ thuộc dữ liệu/cache không phải một fetch strategy đáng tin cho hiệu năng.
+In some datasets, shared `Customer`s or cache hits lower the query count below N; relying on data skew or caching is not a dependable fetch strategy for performance.
 
-Vấn đề N+1 có thể không lộ trên môi trường development chỉ có vài records, nhưng tăng mạnh ở production.
+N+1 problems often stay hidden in development with just a few records, then explode in production.
 
-### 3.3. OSIV chỉ chuyển thời điểm lỗi, không sửa thiết kế
+### 3.3. OSIV Only Delays Errors; It Does Not Fix Design
 
-OSIV giúp xử lý lazy access trong web layer ở một số cấu hình, nhưng có đánh đổi:
+OSIV lets lazy access work in the web layer under some configs, with trade-offs:
 
-- Query có thể chạy sau khi application service transaction kết thúc.
-- Controller/serializer quyết định ngầm khi nào database được truy cập.
-- N+1 dễ bị che giấu.
-- Thời gian giữ persistence context/connection handling có thể chịu ảnh hưởng.
-- Dữ liệu được đọc trong nhiều transaction/snapshot khác nhau tùy tình huống.
-- Trả entity qua HTTP có thể lộ trường không dự định hoặc tạo vòng tham chiếu khi serialize quan hệ hai chiều.
+- Queries can run after the application service transaction finishes.
+- Controllers/serializers implicitly decide when the database is queried.
+- N+1 becomes easy to miss.
+- Persistence context/connection handling duration can suffer.
+- Data may be read across different transactions/snapshots depending on scenario.
+- Returning entities over HTTP risks exposing unintended fields or causing cycles on bidirectional relations.
 
-Với ứng dụng muốn kiểm soát query tại service/repository, thường cân nhắc **tắt OSIV**, nhưng tắt là quyết định kiến trúc và cần cập nhật mọi endpoint còn phụ thuộc lazy access ngoài service.
+For applications wanting tight query control in services/repositories, **disabling OSIV** is often worth considering—though turning it off is an architectural decision requiring updating every endpoint that still relies on out-of-service lazy access.
 
-## 4. Cấu hình Spring Boot để làm lộ ranh giới truy vấn
+## 4. Configuring Spring Boot to Expose Query Boundaries
 
-Trong `application.yml`:
+In `application.yml`:
 
 ```yaml
 spring:
@@ -174,7 +174,7 @@ spring:
           fail_on_pagination_over_collection_fetch: true
 ```
 
-Hoặc `application.properties`:
+Or `application.properties`:
 
 ```properties
 spring.jpa.open-in-view=false
@@ -182,28 +182,28 @@ spring.jpa.properties.hibernate.generate_statistics=true
 spring.jpa.properties.hibernate.query.fail_on_pagination_over_collection_fetch=true
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `spring.jpa.open-in-view=false`: không duy trì EntityManager theo web request chỉ để serializer chạm lazy association sau service.
-- `hibernate.generate_statistics=true`: bật thống kê Hibernate hữu ích khi đo truy vấn trong test/dev.
-- `hibernate.query.fail_on_pagination_over_collection_fetch=true`: trong những phiên bản hỗ trợ, cho phép fail rõ khi cố phân trang trên query có fetch collection gây nguy cơ in-memory pagination.
+- `spring.jpa.open-in-view=false`: stops keeping `EntityManager` open per web request just so serializers can touch lazy associations after the service.
+- `hibernate.generate_statistics=true`: enables Hibernate statistics useful for measuring queries in test/dev.
+- `hibernate.query.fail_on_pagination_over_collection_fetch=true`: in supporting versions, fails fast when attempting pagination on queries with collection fetches that risk in-memory pagination.
 
-Không cần bật statistics vĩnh viễn cho mọi hệ thống production vì có overhead; dùng theo mục đích đo và cấu hình vận hành.
+Do not leave statistics enabled permanently in every production environment due to overhead; apply per measurement and operational configuration.
 
-### 4.1. Logging SQL trong test/dev
+### 4.1. Logging SQL in Test/Dev
 
 ```properties
 logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ```
 
-Hibernate 6 dùng logging category cho bind parameters như `org.hibernate.orm.jdbc.bind`. Chỉ bật bind logging ở môi trường an toàn vì nó có thể ghi PII, token, thông tin khách hàng hoặc nội dung giao dịch.
+Hibernate 6 uses logging categories like `org.hibernate.orm.jdbc.bind` for bind parameters. Enable bind logging only in secure environments because it can log PII, tokens, customer details, or transaction payloads.
 
-**Không suy luận số round-trips chỉ bằng đếm SQL line** khi có cache/batching. Với read queries, kết hợp statement statistics và datasource/JDBC instrumentation khi cần.
+**Do not estimate round-trips solely by counting SQL lines** when caching/batching is active. For read queries, combine statement statistics and datasource/JDBC instrumentation when needed.
 
-## 5. Mô hình minh họa: Order — Customer — OrderLine — Product
+## 5. Illustrative Model: Order — Customer — OrderLine — Product
 
-Ta dùng mô hình đơn hàng trong một ứng dụng Spring Boot 3 với Jakarta Persistence và Hibernate.
+We use an order model in a Spring Boot 3 app with Jakarta Persistence and Hibernate.
 
 ```mermaid
 erDiagram
@@ -234,7 +234,7 @@ erDiagram
     }
 ```
 
-Ví dụ entity (lược bỏ accessor và constructor không liên quan):
+Example entities (unrelated accessors and constructors omitted):
 
 ```java
 import jakarta.persistence.*;
@@ -343,19 +343,19 @@ public class Product {
 }
 ```
 
-Trong mô hình:
+In this model:
 
-- `PurchaseOrder.customer` là to-one LAZY.
-- `PurchaseOrder.lines` là to-many LAZY (mặc định cho `@OneToMany`).
-- `OrderLine.product` là to-one LAZY.
-- `order.getCustomer().getName()` hoặc `line.getProduct().getName()` có thể kích hoạt SQL.
-- Đọc collection `order.getLines()` có thể kích hoạt SQL riêng nếu chưa khởi tạo.
+- `PurchaseOrder.customer` is to-one `LAZY`.
+- `PurchaseOrder.lines` is to-many `LAZY` (default for `@OneToMany`).
+- `OrderLine.product` is to-one `LAZY`.
+- `order.getCustomer().getName()` or `line.getProduct().getName()` can trigger SQL.
+- Reading collection `order.getLines()` can trigger separate SQL if uninitialized.
 
-Đây là mapping minh họa; trong code production cần thêm constructor phù hợp, validation, versioning, cascade policy, equals/hashCode và giới hạn tenant/authorization.
+These mappings are illustrative; production code needs proper constructors, validation, versioning, cascade policies, `equals`/`hashCode`, and tenant/authorization restrictions.
 
-## 6. Thiết kế DTO theo shape thực sự cần
+## 6. Designing DTOs Around the Actually Needed Shape
 
-Trang danh sách thường chỉ cần dữ liệu phẳng:
+List pages normally need flat data:
 
 ```java
 package com.example.orders.api;
@@ -371,7 +371,7 @@ public record OrderListRowDto(
 ) {}
 ```
 
-Trang chi tiết cần nested collection:
+Detail pages need nested collections:
 
 ```java
 package com.example.orders.api;
@@ -397,21 +397,21 @@ public record OrderDetailDto(
 ) {}
 ```
 
-Các DTO này chỉ có primitive/value-like fields, `String`, `BigDecimal`, `Instant` và list của DTO khác; **không giữ Entity, Hibernate proxy, PersistentCollection hay EntityManager**.
+These DTOs contain only primitive/value-like fields, `String`, `BigDecimal`, `Instant`, and lists of other DTOs; **they hold no Entity, Hibernate proxy, PersistentCollection, or EntityManager**.
 
-Một Java record bất biến phù hợp với read model, dù `List` bản thân có thể mutable nếu caller giữ một mutable list. Có thể dùng `List.copyOf` hoặc builder defensive copy nếu cần contract immutability sâu hơn; `Stream.toList()` trong Java hiện đại trả danh sách unmodifiable.
+Immutable Java records suit read models well, though a `List` itself could be mutable if the caller passes a mutable list. You can use `List.copyOf` or defensive builder copies if deeper immutability contracts are needed; `Stream.toList()` in modern Java returns an unmodifiable list.
 
-### 6.1. Không thiết kế DTO theo mọi quan hệ của entity
+### 6.1. Do Not Design DTOs Mirroring Every Entity Relationship
 
-Nếu `OrderDetailDto` chứa toàn bộ `Customer` entity, toàn bộ `Product` entity và recursive `OrderLine.order`, response sẽ vô tình mirror ORM graph. Điều này làm serializer chạm lazy fields, tăng response size và nguy cơ vòng lặp.
+If `OrderDetailDto` embeds the whole `Customer` entity, the whole `Product` entity, and recursive `OrderLine.order`, the response mirrors the ORM graph. Serializers touch lazy fields, response sizes bloat, and cycles threaten.
 
-Thiết kế DTO từ **use case đọc**: client thực sự cần những trường nào? Trường nhạy cảm nào phải loại? Trường tính toán nào nên tính ở database hoặc service?
+Design DTOs from **the read use case**: which fields does the client genuinely need? Which sensitive fields must be excluded? Which computed values belong in the database or service?
 
-### 6.2. DTO là hợp đồng đầu ra, không phải entity managed
+### 6.2. DTOs Are Output Contracts, Not Managed Entities
 
-`OrderDetailDto` không được Hibernate dirty-check và không có persistence lifecycle. Sửa object DTO không tự UPDATE database. Khi cần thay đổi dữ liệu, service tải/mutate managed entity trong transaction riêng, kiểm soát validation/authorization rồi tạo response DTO sau khi xử lý xong.
+`OrderDetailDto` is not dirty-checked by Hibernate and has no persistence lifecycle. Modifying a DTO never automatically `UPDATE`s the database. When data changes are needed, the service loads/mutates managed entities inside a write transaction, enforces validation/authorization, and constructs a response DTO afterward.
 
-## 7. Anti-pattern: trả entity từ service rồi mới map tại controller
+## 7. Anti-Pattern: Returning Entities from Service and Mapping in Controller
 
 Repository:
 
@@ -475,22 +475,22 @@ public class OrderController {
 }
 ```
 
-**Vấn đề:** service `findOrder` đã trả về; transaction có thể đã đóng. Mapper truy cập `customer`, `lines`, `product` sau boundary. Khi OSIV tắt, điều này dễ ném LazyInitializationException. Khi OSIV bật, nó có thể chạy nhiều SELECT không được dự tính.
+**Problem:** `service.findOrder` already returned; its transaction has closed. The mapper touches `customer`, `lines`, and `product` past the boundary. With OSIV off, this throws `LazyInitializationException`. With OSIV on, it executes unexpected `SELECT`s.
 
-Dù controller được thêm `@Transactional` và tình cờ hoạt động, vẫn nên để application service hoặc chuyên biệt read service làm chủ logic tải và tạo DTO thay vì mở rộng transaction tới HTTP/serialization layer.
+Even if `@Transactional` is added to the controller and happens to work, letting an application service or dedicated read service own fetching and DTO construction is better than stretching transactions to HTTP/serialization layers.
 
-## 8. Phương án A: map DTO ngay bên trong transactional read service
+## 8. Option A: Map DTOs Directly Inside the Transactional Read Service
 
-Dữ liệu chi tiết có collection thường phù hợp với phương án:
+Detail payloads with collections usually fit this approach:
 
-1. Query order header cùng Customer (to-one).
-2. Query toàn bộ OrderLine cùng Product (to-one) bằng một truy vấn.
-3. Tạo DTO từ những object đã được tải ở trong `@Transactional(readOnly = true)`.
-4. Trả DTO hoàn chỉnh cho controller; serializer không cần Session.
+1. Query order header along with `Customer` (to-one).
+2. Query all `OrderLine`s along with `Product` (to-one) in one query.
+3. Construct DTOs from the loaded objects inside `@Transactional(readOnly = true)`.
+4. Return the complete DTO to the controller; the serializer needs no `Session`.
 
-Đây là dạng **fetch intentionally, then map within boundary**.
+This is **fetch intentionally, then map within boundary**.
 
-### 8.1. Repository lấy header cùng Customer
+### 8.1. Repository Querying Header with Customer
 
 ```java
 package com.example.orders.persistence;
@@ -516,9 +516,9 @@ public interface PurchaseOrderRepository
 }
 ```
 
-`join fetch o.customer` lấy Customer cùng Order trong query này. Vì `customer` là to-one không nullable trong ví dụ, INNER JOIN là phù hợp. Nếu association nullable nhưng vẫn muốn giữ order, cân nhắc `left join fetch`.
+`join fetch o.customer` loads `Customer` together with `Order` in this query. Since `customer` is non-nullable to-one in the example, `INNER JOIN` fits. If the association is nullable yet the order should still be returned, consider `left join fetch`.
 
-### 8.2. Repository lấy lines cùng Product
+### 8.2. Repository Querying Lines with Product
 
 ```java
 package com.example.orders.persistence;
@@ -545,9 +545,9 @@ public interface OrderLineRepository
 }
 ```
 
-Query này lấy các OrderLine cùng Product trong một lần truy vấn có JOIN to-one. Trường `l.order.id` trong predicate có thể được Hibernate biểu diễn qua FK mà không cần khởi tạo Order cho từng line.
+This query loads `OrderLine`s with their `Product`s in a single query via a to-one `JOIN`. `l.order.id` in the predicate can be translated by Hibernate via the FK column without initializing `Order` for every line.
 
-### 8.3. Service tạo DTO trước khi transaction kết thúc
+### 8.3. Service Builds DTO Before Transaction Ends
 
 ```java
 package com.example.orders.application;
@@ -601,17 +601,17 @@ public class OrderQueryService {
 }
 ```
 
-`OrderNotFoundException` là runtime exception của ứng dụng (hoặc thay bằng cách báo 404 được project dùng). Các class repository/entity/DTO là những class minh họa ở các phần trước.
+`OrderNotFoundException` is an application runtime exception (or replaced with your project's 404 mechanism). Repository/entity/DTO classes match the illustrative classes from earlier sections.
 
-**Điều quan trọng:**
+**Key points:**
 
-- Toàn bộ truy cập getter có khả năng đụng lazy association xảy ra **trong một method transactional**.
-- Fetch plan được xác định trong repositories, không để mapper “may rủi” chạy query.
-- Các DTO đã chứa scalar values sau khi service trả về.
-- Với mapping minh họa, việc lấy một order header cùng customer và một list lines cùng product thường có thể hoàn thành bằng **hai SELECT chính**, không tăng tuyến tính theo số line.
-- Con số hai là mục tiêu của đường truy vấn này, không phải cam kết mọi hệ thống chỉ có hai SQL: filters, inheritance, secondary tables, callbacks, caching, dialect và các mapping khác có thể tạo thêm hoạt động.
+- All getter accesses that could hit lazy associations occur **inside one transactional method**.
+- The fetch plan is defined in repositories rather than leaving the mapper to trigger SQL by chance.
+- Returned DTOs hold scalar values by the time the service returns.
+- With the illustrative mapping, fetching an order header with customer and a list of lines with products can typically finish in **two primary SELECTs**, not scaling linearly with line count.
+- The number two is the target of this query path, not a promise every system executes only two SQL statements: filters, inheritance, secondary tables, callbacks, caching, dialects, and other mappings can add activity.
 
-### 8.4. Controller trở nên mỏng và độc lập Hibernate
+### 8.4. Controller Becomes Thin and Hibernate-Independent
 
 ```java
 @RestController
@@ -631,11 +631,11 @@ public class OrderController {
 }
 ```
 
-Controller không biết `EntityManager`, không cần unwrap `Session` và không gọi lazy getter. JSON serializer chỉ xử lý DTO đã hoàn chỉnh.
+The controller knows nothing about `EntityManager`, never unwraps `Session`, and invokes no lazy getters. The JSON serializer processes only the finished DTO.
 
-### 8.5. “Map trong transaction” không có nghĩa cứ stream entity là tốt
+### 8.5. "Mapping Inside a Transaction" Does Not Make Any Entity Streaming Safe
 
-Nếu bỏ `findByOrderIdWithProduct` và dùng:
+If you omit `findByOrderIdWithProduct` and instead write:
 
 ```java
 order.getLines().stream()
@@ -643,13 +643,13 @@ order.getLines().stream()
     .toList();
 ```
 
-mà không fetch Product, service vẫn chạy bên trong transaction nhưng có thể tạo N+1. Transaction đảm bảo khả năng truy cập dữ liệu; **fetch plan mới kiểm soát số truy vấn**.
+without fetching `Product`, the service runs inside the transaction yet still triggers N+1. Transactions enable data access; **fetch plans control query counts**.
 
-Nên coi DTO mapper là một phần của *query plan design*: mapper đọc field nào thì repository phải biết cần cung cấp field ấy theo cách nào.
+Treat the DTO mapper as part of *query plan design*: whichever fields the mapper reads, the repository must know how to supply.
 
-## 9. Phương án B: tạo DTO trực tiếp trong HQL/JPQL
+## 9. Option B: Construct DTOs Directly in HQL/JPQL
 
-Đối với trang danh sách phẳng, không nhất thiết tải entity rồi map. Hibernate/JPA có constructor expression:
+For flat list pages, loading entities only to map them is unnecessary. Hibernate/JPA offers constructor expressions:
 
 ```hql
 select new com.example.orders.api.OrderListRowDto(
@@ -666,9 +666,9 @@ group by o.id, o.orderNumber, o.createdAt, c.name
 order by o.createdAt desc, o.id desc
 ```
 
-Query select đúng dữ liệu needed và tạo DTO; không phải trả managed entity để mapper truy cập lazy association.
+The query selects only needed data and builds DTOs; no managed entity graph is returned for a mapper to traverse lazily.
 
-### 9.1. Spring Data JPA repository với Page<DTO>
+### 9.1. Spring Data JPA Repository with Page<DTO>
 
 ```java
 package com.example.orders.persistence;
@@ -714,11 +714,11 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Ở đây data query tạo một nhóm trên mỗi Order vì `group by` bao gồm identity root; `count(l.id)` cho ra số line (0 với order không có line nhờ left join). Count query đếm số order thỏa điều kiện thời gian, phản ánh số hàng logic của data query trong giả định Customer là bắt buộc và không có filter khác trên line.
+Here the data query forms one group per `Order` since `group by` includes the root identity; `count(l.id)` yields the line count (0 for orders with no lines via `left join`). The count query counts orders matching the time filter, matching the data query's logical row count assuming `Customer` is mandatory and no extra filters apply to lines.
 
-Nếu bổ sung filter theo child association hoặc HAVING, **phải thiết kế lại count query** để đếm đúng số group/order thỏa filter. Không mặc định đổi SELECT sang `count(o.id)` sẽ đúng trong mọi query.
+If filters on child associations or `HAVING` clauses are added, **redesign the count query** to count qualifying groups/orders accurately. Never assume `select count(o.id)` fits every query.
 
-### 9.2. Service chỉ điều phối và trả Page DTO
+### 9.2. Service Simply Coordinates and Returns Page DTO
 
 ```java
 @Service
@@ -738,33 +738,33 @@ public class OrderQueryService {
 }
 ```
 
-Trong trường hợp này, **ranh giới chuyển DTO nằm ngay tại JPQL query trong repository**. Service vẫn là ranh giới application transaction/use case, nhưng nó không cần map entity thành DTO.
+Here, **the DTO conversion boundary sits right inside the repository JPQL query**. The service remains the application transaction/use-case boundary, without having to map entities to DTOs.
 
-### 9.3. Nếu không cần total count, cân nhắc Slice
+### 9.3. If Total Count Is Unneeded, Consider Slice
 
-`Page<T>` có thể thực thi count query để biết `totalElements`. Nếu UI chỉ cần “còn trang tiếp không?”, `Slice<T>` có thể phù hợp hơn và giúp tránh count ở một số use case.
+`Page<T>` typically executes a count query to compute `totalElements`. If the UI only asks "is there a next page?", `Slice<T>` may fit better and avoid count overhead in some use cases.
 
 ```java
 Slice<OrderListRowDto> findRecentRows(
         Instant fromTime, Pageable pageable);
 ```
 
-Phải thiết kế `@Query` và sort phù hợp với repository method. Không tự coi `Slice` là bảo đảm chỉ một SQL trong mọi cấu hình; hãy đo SQL thực tế.
+Design `@Query` and sorting to match the repository method. Do not assume `Slice` guarantees a single SQL statement in every setup; measure actual SQL.
 
-### 9.4. Constructor DTO không tự tạo nested collection
+### 9.4. Constructor DTOs Do Not Automatically Build Nested Collections
 
-Một `select new OrderDetailDto(o.id, o.lines)` không tự biến `PersistentCollection<OrderLine>` thành `List<OrderLineDto>`. DTO chứa entity/collection từ Hibernate vẫn có thể gây lazy access về sau.
+`select new OrderDetailDto(o.id, o.lines)` does not turn a `PersistentCollection<OrderLine>` into `List<OrderLineDto>`. A DTO holding Hibernate entities/collections can still trigger lazy access later.
 
-Với nested DTO, có thể dùng:
+For nested DTOs, consider:
 
-- Query header + query lines rồi group/map trong service.
-- Hai (hoặc vài) constructor projections rồi compose DTO.
-- Những kỹ thuật mapping/aggregation đặc thù database nếu có cơ sở.
-- Entity graph/fetch join có kiểm soát rồi map trong transaction với data size phù hợp.
+- Query header + query lines then group/map in the service.
+- Two (or a few) constructor projections composed into a DTO.
+- Database-specific aggregation/mapping techniques if justified.
+- Controlled entity graph/fetch join mapped inside the transaction when data size fits.
 
-## 10. Phương án C: dùng @EntityGraph để kiểm soát fetch plan
+## 10. Option C: Using @EntityGraph to Control Fetch Plans
 
-Spring Data JPA hỗ trợ `@EntityGraph` cho repository methods:
+Spring Data JPA supports `@EntityGraph` on repository methods:
 
 ```java
 import org.springframework.data.jpa.repository.EntityGraph;
@@ -777,79 +777,77 @@ public interface PurchaseOrderRepository
 }
 ```
 
-EntityGraph mô tả những association cần tải cho use case mà không nhất thiết viết HQL `join fetch` thủ công. Nó đặc biệt hữu ích cho các association to-one và những truy vấn tìm entity có fetch shape ổn định.
+`EntityGraph` specifies associations to fetch for a use case without manually writing HQL `join fetch`. It is particularly handy for to-one associations and entity lookup queries with stable fetch shapes.
 
-### 10.1. EntityGraph không thay đổi ranh giới transaction
+### 10.1. EntityGraph Does Not Change Transaction Boundaries
 
-Nếu service vẫn trả entity và controller map sau đó, một graph chỉ fetch Customer không đảm bảo `lines` hay `line.product` đã được load. Đừng coi EntityGraph là lý do để trả raw entities ra ngoài service.
+If the service still returns the entity and the controller maps later, a graph fetching only `Customer` does not ensure `lines` or `line.product` are loaded. Do not use `EntityGraph` as an excuse to return raw entities outside services.
 
-### 10.2. Không dùng graph collection lớn với pagination bừa bãi
+### 10.2. Do Not Pair Large Collection Graphs with Pagination Blindly
 
-Graph có `lines` hoặc `lines.product` có thể tạo JOIN collection hoặc chiến lược SQL khác theo provider. Khi kết hợp pagination, phải kiểm tra Hibernate có giới hạn trên database hay phải xử lý in-memory.
+A graph containing `lines` or `lines.product` can produce collection `JOIN`s or provider-specific SQL strategies. When combined with pagination, check whether Hibernate limits on the database or falls back to in-memory pagination.
 
-Đối với trang danh sách đơn hàng, ưu tiên DTO projection không load collection, hoặc page root IDs trước rồi lấy details của tập IDs.
+For order list pages, prefer DTO projections without loading collections, or page root IDs first and load details for those IDs.
 
-### 10.3. HQL fetch join và EntityGraph là hai cách khác nhau
+### 10.3. HQL Fetch Join and EntityGraph Are Two Different Mechanisms
 
-- `join fetch`: khai báo fetch trong truy vấn cụ thể.
-- `@EntityGraph`: khai báo graph thuộc tính cần fetch cho repository operation.
+- `join fetch`: declares fetching inside a specific query.
+- `@EntityGraph`: declares an attribute graph to fetch for a repository operation.
 
-Không bật mọi association lên EAGER chỉ để một màn hình detail chạy được. Fetch plan nên gắn với **read use case**, tránh biến mapping toàn cục thành chính sách của một endpoint.
+Never switch all associations to `EAGER` just to make one detail screen work. Bind fetch plans to **read use cases**, avoiding turning one endpoint's needs into global mapping policy.
 
-## 11. So sánh các vị trí chuyển DTO
+## 11. Comparing DTO Conversion Locations
 
-| Vị trí chuyển | Ví dụ | Lợi thế | Rủi ro |
+| Conversion Location | Example | Advantage | Risk |
 |---|---|---|---|
-| Controller, ngoài transaction | `service.findEntities().stream().map(...)` | Code ngắn ban đầu | Lazy exception, OSIV N+1, SQL ngoài service |
-| JSON serializer tự duyệt entity | Trả `PurchaseOrder` trực tiếp | Ít DTO classes | Fetch ngầm, vòng lặp, lộ dữ liệu, N+1 |
-| Service trong `@Transactional`, không fetch plan | `order.getLines().stream()` | Không lỗi lazy trong transaction | Vẫn N+1, quá nhiều SQL |
-| Service trong transaction + fetch plan | Query header + lines rồi map | Kiểm soát query/DTO nested | Cần thiết kế queries theo shape |
-| Repository JPQL `select new` | `Page<OrderListRowDto>` | Ít cột, không hydrate full entity | Constructor/COUNT/GROUP BY phải khớp |
-| Criteria `cb.construct` hoặc Tuple | Dynamic filters/read models | Linh hoạt với query động | Dễ phức tạp type/alias |
-| Cache read model riêng | Materialized/report view | Phục vụ báo cáo lớn | Consistency/cập nhật riêng |
-| HTTP mapper nhận entity detached | Mapper thuần sau transaction | Có thể test không cần DB | Chỉ an toàn nếu toàn bộ data đã được fetch và mapper không chạm lazy |
+| Controller, outside transaction | `service.findEntities().stream().map(...)` | Short initial code | Lazy exceptions, OSIV N+1, SQL outside service |
+| JSON serializer traversing entity | Return `PurchaseOrder` directly | Fewer DTO classes | Hidden fetches, cycles, data leaks, N+1 |
+| Service in `@Transactional`, no fetch plan | `order.getLines().stream()` | No lazy error inside TX | Still N+1, too many SQL queries |
+| Service in transaction + fetch plan | Query header + lines then map | Controlled queries / nested DTO | Requires shaping queries intentionally |
+| Repository JPQL `select new` | `Page<OrderListRowDto>` | Fewer columns, no full entity hydration | Constructor/`COUNT`/`GROUP BY` must align |
+| Criteria `cb.construct` or `Tuple` | Dynamic filters/read models | Flexible for dynamic queries | Type/alias complexity |
+| Separate cached read model | Materialized/report view | Serves large reports | Separate consistency/update logic |
+| HTTP mapper receiving detached entity | Pure mapper post-transaction | Testable without DB | Safe only if all data fetched and mapper touches zero lazy fields |
 
-Một mapper đặt ngoài service **không phải luôn sai** nếu nhận input là một read model đã hoàn chỉnh hoặc một cấu trúc không còn proxy. Điều quan trọng là **nơi quyết định truy vấn**: đừng để mapper ở tầng presentation tự phát sinh SQL.
+A mapper outside the service **is not always wrong** if it takes an already-complete read model or proxy-free structure as input. What matters is **where queries are decided**: never let presentation-layer mappers emit SQL.
 
-## 12. Query budget: biến ý định thành ràng buộc đo được
+## 12. Query Budget: Turning Intent into a Measurable Constraint
 
-Thay vì “cố tránh N+1”, mỗi use case có thể có query budget định tính:
+Rather than vaguely "avoiding N+1," each use case can have a qualitative query budget:
 
-| Use case | Shape kết quả | Query strategy đề xuất | Mục tiêu SQL để thử đo |
+| Use Case | Result Shape | Recommended Query Strategy | SQL Target to Measure |
 |---|---|---|---|
-| Lấy order ID, number | DTO phẳng | Constructor projection | Một data SELECT |
-| Danh sách paged order + customer name + line count | Page DTO | Aggregate projection + count | Data query + có thể count query |
-| Order detail với N lines và Product | Nested DTO | Header to-one fetch + lines to-one fetch | Số SELECT không tăng tuyến tính theo N |
-| Danh sách 100 orders kèm lines | Page parent + nested lines | Page IDs/headers, query lines IN IDs, group | Một số cố định query mỗi page |
-| Trả report aggregate | DTO kết quả tổng hợp | GROUP BY projection | Query tổng hợp theo nhóm |
-| Update order status | Managed entity | Find + update + mapper cần thiết | Đo theo write path/flush |
+| Fetch order ID, number | Flat DTO | Constructor projection | One data `SELECT` |
+| Paged order list + customer name + line count | Page DTO | Aggregate projection + count | Data query + optional count query |
+| Order detail with N lines and `Product` | Nested DTO | Header to-one fetch + lines to-one fetch | `SELECT` count does not grow linearly with N |
+| List of 100 orders with lines | Parent page + nested lines | Page IDs/headers, query lines `IN` IDs, group | Fixed number of queries per page |
+| Return aggregate report | Aggregate DTO | `GROUP BY` projection | Grouped aggregate query |
+| Update order status | Managed entity | Find + update + needed mapper | Measure write path/flush |
 
-“Query budget” là mục tiêu phải xác nhận bằng SQL/Statistics ở version/dialect thực tế, không phải ràng buộc tự động của Hibernate.
+A "query budget" is a target verified with SQL/Statistics on your real version and dialect, not an automatic constraint enforced by Hibernate.
 
-### 12.1. N+1 có thể nằm nhiều tầng
+### 12.1. N+1 Can Span Multiple Levels
 
-Ví dụ:
+Example:
 
 ```text
 Order list (1 query)
-  -> Order.customer cho N orders (tối đa N queries)
-  -> Order.lines cho N orders (tối đa N queries)
-  -> Line.product cho M lines (tối đa M queries)
+  -> Order.customer for N orders (up to N queries)
+  -> Order.lines for N orders (up to N queries)
+  -> Line.product for M lines (up to M queries)
 ```
 
-Tổng truy vấn có thể tăng theo số order và line. Một `@Transactional` bao quanh mapper khiến tất cả truy vấn này chạy hợp lệ, nhưng không làm chúng biến mất.
+Total queries can grow with both orders and lines. Wrapping the mapper in `@Transactional` makes all those queries run without errors, yet does not make them go away.
 
-### 12.2. Không dựa vào cache để che N+1
+### 12.2. Do Not Rely on Caches to Hide N+1
 
-L2 cache có thể giảm số SELECT trong lần chạy nóng, song kết quả thay đổi khi data mới, cache eviction hoặc instance mới. Query plan cần đo trong điều kiện cold cache và số record thực tế.
+An L2 cache can cut `SELECT` counts on warm runs, yet query counts spike on new data, cache eviction, or fresh instances. Measure query plans under cold-cache conditions and realistic record counts.
 
-Nếu tính năng chỉ chạy nhanh khi cache đã ấm, cần ghi nhận đó là dependency hiệu năng, không coi là fetch plan ổn định.
+If a feature is only fast with a warm cache, document that performance dependency instead of treating it as a stable fetch plan.
 
+## 13. Nested DTOs for an Entire Page: Use a Two-Phase Strategy
 
-
-## 13. Nested DTO cho cả một trang: dùng chiến lược hai pha
-
-Giả sử API cần 20 orders một trang, mỗi order có nhiều lines. Cách sai thường gặp:
+Suppose an API needs 20 orders per page, each having multiple lines. A common mistake:
 
 ```java
 @Query("""
@@ -860,9 +858,9 @@ Giả sử API cần 20 orders một trang, mỗi order có nhiều lines. Cách
 Page<PurchaseOrder> findPageWithLines(Pageable pageable);
 ```
 
-Một Order có 30 lines xuất hiện 30 row ở SQL join result. Database limit 20 rows lúc này có thể cắt ngang một Order hoặc chỉ trả vài Orders, nên Hibernate có thể áp pagination trong memory hoặc cảnh báo/fail. Thêm `distinct` không tự giải quyết cardinality ở DB result set khi fetch collection.
+An `Order` with 30 lines produces 30 rows in the SQL join result. A database limit of 20 rows can split an `Order` in half or return only a few `Order`s, causing Hibernate to paginate in memory or warn/fail. Adding `distinct` does not resolve DB result-set cardinality during collection fetches.
 
-### 13.1. Pha 1: phân trang root IDs
+### 13.1. Phase 1: Paginate Root IDs
 
 ```java
 @Query("""
@@ -877,11 +875,11 @@ Page<Long> findPageIds(
 );
 ```
 
-Page dựa trên root orders, không nhân dòng theo lines.
+Paging runs over root orders without row multiplication from lines.
 
-### 13.2. Pha 2: lấy headers và lines cho tập IDs
+### 13.2. Phase 2: Fetch Headers and Lines for That Set of IDs
 
-Repository ví dụ:
+Example repository:
 
 ```java
 @Query("""
@@ -906,7 +904,7 @@ List<OrderLine> findLinesWithProductForOrders(
 );
 ```
 
-Trong service:
+Inside the service:
 
 ```java
 @Transactional(readOnly = true)
@@ -974,7 +972,7 @@ public Page<OrderDetailDto> listDetails(
 }
 ```
 
-Đây là mẫu minh họa cho một read service (các repository/entity/DTO đã được khai báo ở phần trước; import `Map`, `List`, `LinkedHashMap`, `Collectors`, `Function`, `PageImpl` ... khi triển khai). Để gọn hơn với trang rỗng, implementation thực tế nên trả:
+This illustrates a read service (repositories/entities/DTOs were declared earlier; import `Map`, `List`, `LinkedHashMap`, `Collectors`, `Function`, `PageImpl`, etc. when implementing). More cleanly for empty pages, real implementations should return:
 
 ```java
 if (ids.isEmpty()) {
@@ -984,27 +982,27 @@ if (ids.isEmpty()) {
 }
 ```
 
-Việc trả page rỗng trực tiếp rõ hơn đoạn mapper không bao giờ được gọi phía trên. Cốt lõi không đổi: **chỉ truy vấn pha 2 khi danh sách IDs không rỗng**.
+Returning an empty page directly is clearer than the unreached throwing mapper above. The core rule stays the same: **only run phase 2 queries when the ID list is non-empty**.
 
-### 13.3. Vì sao cần phục hồi thứ tự từ ids?
+### 13.3. Why Restore Order from ids?
 
-`where o.id in :orderIds` không bảo đảm SQL trả rows theo thứ tự danh sách bind. Pha 1 đã chọn thứ tự page; vì vậy `ids.stream()` ở pha assembly giúp trả đúng thứ tự trang.
+`where o.id in :orderIds` does not guarantee SQL returns rows in the bound list order. Phase 1 already determined page ordering; iterating `ids.stream()` during assembly preserves exact page order.
 
-### 13.4. Vì sao map theo FK khác với duyệt lazy collection?
+### 13.4. Why Does Mapping by FK Differ from Traversing a Lazy Collection?
 
-`line.getOrder().getId()` thường có thể đọc identity của owning association mà không tải toàn bộ Order, nhưng hành vi cụ thể phụ thuộc Hibernate mapping/proxy/enhancement. Nếu muốn hoàn toàn tránh proxy access trong mapper, query line có thể trả scalar `orderId` bằng DTO projection thay vì entity `OrderLine`.
+`line.getOrder().getId()` can typically read the owning association's identity without loading the entire `Order`, though exact behavior depends on Hibernate mapping/proxies/enhancement. To eliminate proxy access in the mapper completely, the line query can return scalar `orderId` via a DTO projection instead of the `OrderLine` entity.
 
-### 13.5. Khi tập IDs rỗng
+### 13.5. When the ID Set Is Empty
 
-Không bind `IN :ids` với list rỗng rồi phụ thuộc provider/dialect. Short-circuit sớm và trả page rỗng.
+Never bind an empty list to `IN :ids` and rely on provider/dialect handling. Short-circuit early and return an empty page.
 
-### 13.6. Consistency khi pha 1 và pha 2 là hai SELECT
+### 13.6. Consistency When Phase 1 and Phase 2 Are Separate SELECTs
 
-Nếu order bị xóa hoặc thay đổi giữa các truy vấn, page IDs và header/lines có thể lệch. Một transaction read-only không tự bảo đảm snapshot isolation mạnh trên mọi database. Nếu use case yêu cầu consistent snapshot, phải xem transaction isolation, read replica và chiến lược locking phù hợp.
+If an order is deleted or modified between queries, page IDs and headers/lines can diverge. A read-only transaction does not automatically guarantee strict snapshot isolation across all databases. When a use case requires a consistent snapshot, examine transaction isolation, read replicas, and locking strategies.
 
-## 14. Fetch join collection khi nào vẫn hợp lý?
+## 14. When Is Collection Fetch Join Still Reasonable?
 
-Không phải mọi collection fetch join đều sai. Ví dụ lấy chi tiết **một order theo ID** với số lines hợp lý:
+Not every collection fetch join is wrong. For example, loading details for **a single order by ID** with a reasonable number of lines:
 
 ```hql
 select distinct o
@@ -1013,25 +1011,25 @@ left join fetch o.lines
 where o.id = :id
 ```
 
-có thể phù hợp nếu kết quả nhỏ và cần collection ngay. Tuy nhiên:
+can fit well if results are small and the collection is needed immediately. However:
 
-- SQL có thể lặp lại cột Order theo mỗi Line.
-- Kết hợp nhiều bag collections có thể gây `MultipleBagFetchException` hoặc Cartesian explosion.
-- Thêm nested `line.product` fetch làm row rộng hơn.
-- Không áp cùng cách đó cho page root entities với `setMaxResults` mà không kiểm tra SQL pagination.
-- Với một order có hàng chục nghìn lines, nên phân trang lines riêng thay vì tải hết.
+- SQL repeats `Order` columns for every `Line`.
+- Combining multiple bag collections can trigger `MultipleBagFetchException` or Cartesian explosion.
+- Adding nested `line.product` fetches widens rows further.
+- Do not apply the same query to a paginated root list with `setMaxResults` without checking SQL pagination.
+- For an order with tens of thousands of lines, paginate lines separately instead of loading all of them.
 
-Hibernate 6 có cơ chế deduplication một số entity results cho fetch join, nhưng **không làm chi phí hàng SQL join biến mất**.
+Hibernate 6 deduplicates certain entity results for fetch joins, yet **does not eliminate the SQL join row cost**.
 
-### 14.1. Entity graph lớn không thay thế thiết kế read model
+### 14.1. Large Entity Graphs Do Not Replace Read-Model Design
 
-Một graph tải `customer`, `lines`, `lines.product` cho mọi Order có thể trở thành “load everything” và gây pressure lên memory/network. Ưu tiên chọn dữ liệu theo màn hình.
+A graph loading `customer`, `lines`, and `lines.product` for every `Order` can turn into "load everything," pressuring memory and network. Prefer selecting data per screen.
 
-## 15. Hibernate batch fetching như một lựa chọn khác
+## 15. Hibernate Batch Fetching as Another Option
 
-Nếu nhiều proxy LAZY chưa được fetch, Hibernate có thể batch các load với `@BatchSize` hoặc `hibernate.default_batch_fetch_size`.
+When many `LAZY` proxies remain unfetched, Hibernate can batch loads with `@BatchSize` or `hibernate.default_batch_fetch_size`.
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -1041,45 +1039,45 @@ public class Product {
 }
 ```
 
-hoặc:
+or:
 
 ```properties
 spring.jpa.properties.hibernate.default_batch_fetch_size=32
 ```
 
-Thay vì mỗi Product proxy cần một SELECT, Hibernate có thể tải một nhóm keys trong một query `IN` theo khả năng dialect/provider. Điều này giúp giảm N+1 khi truy cập nhiều to-one proxies hoặc collections ở những mapping phù hợp.
+Instead of one `SELECT` per `Product` proxy, Hibernate loads a batch of keys in an `IN` query per dialect/provider capability. This mitigates N+1 when traversing multiple to-one proxies or collections under suitable mappings.
 
-**Batch fetching không đồng nghĩa JDBC INSERT batching**. Đây là tối ưu cho dữ liệu đọc. Nó cũng không bảo đảm mỗi màn hình có đúng một query, và không thay yêu cầu map DTO bên trong ranh giới có kiểm soát.
+**Batch fetching is not JDBC INSERT batching.** This is a read optimization. It neither guarantees one query per screen nor removes the requirement to map DTOs inside a controlled boundary.
 
-### 15.1. Khi nên dùng batch fetch?
+### 15.1. When Should Batch Fetching Be Used?
 
-- Có nhiều association LAZY cần tải theo nhóm.
-- Việc viết projection hoặc fetch join riêng cho mọi use case không thuận tiện.
-- Số lượng entities/collections đọc đủ lớn để hưởng lợi.
-- Query count và memory sau khi bật đã được đo.
+- Many `LAZY` associations must be loaded in groups.
+- Writing dedicated projections or fetch joins for every use case is impractical.
+- Enough entities/collections are read to benefit.
+- Query counts and memory are measured after enabling it.
 
-Không bật batch size cực lớn toàn cục mà không đo, vì số bind parameters và SQL size tăng, đặc biệt trên database có giới hạn `IN`.
+Do not set a massive global batch size without measuring, as bind parameter counts and SQL size increase—especially on databases with `IN`-clause limits.
 
-## 16. Constructor projection so với map entity: lựa chọn theo shape
+## 16. Constructor Projections vs Entity Fetching + Mapping: Choosing by Shape
 
-| Đặc điểm | HQL `select new` DTO | Fetch entity rồi map trong service |
+| Aspect | HQL `select new` DTO | Fetch Entity Then Map in Service |
 |---|---|---|
-| Trả scalar/field phẳng | Rất phù hợp | Thường dư state |
-| Trả aggregate `count/sum` | Phù hợp | Có thể N+1 nếu đếm collection |
-| Nested DTO collection | Không tự dựng collection | Có thể compose sau khi fetch đúng |
-| Entity trong persistence context | Không cần cho DTO thuần | Có entity managed |
-| Số field select | Chính xác theo projection | Thường toàn bộ mapped state của entity được load |
-| Dependency với constructor | Có, thứ tự/type phải khớp | Mapper phụ thuộc getters |
-| LazyInitializationException sau service | Không với scalar DTO thuần | Không nếu DTO hoàn chỉnh trước khi return |
-| N+1 | Có thể tránh với SQL chọn đúng | Cần fetch plan/batch/projection rõ |
-| Update entity | Không phù hợp làm write model | Phù hợp với managed state |
-| Dynamic filters | Có thể kết hợp Criteria | Có thể kết hợp EntityGraph/specification |
+| Flat scalars/fields | Ideal | Often loads excess state |
+| Aggregates `count`/`sum` | Fits well | Risks N+1 if counting collections |
+| Nested DTO collections | Does not auto-build collections | Can compose after proper fetching |
+| Entities in persistence context | Unneeded for pure DTOs | Holds managed entities |
+| Selected columns | Exact projection columns | Typically loads full mapped entity state |
+| Constructor coupling | Yes, order/types must match | Mapper depends on getters |
+| `LazyInitializationException` post-service | No for pure scalar DTOs | No if DTO completed before return |
+| N+1 | Avoidable with right SQL | Requires explicit fetch plan/batch/projection |
+| Entity updates | Unsuitable as write model | Fits managed state |
+| Dynamic filters | Combinable with Criteria | Combinable with `EntityGraph`/specifications |
 
-Với **REST list/search**, ưu tiên cân nhắc projection ngay ở repository. Với **detail/nested response**, dùng read service trong transaction để tổ chức một số query có kiểm soát và map thành DTO.
+For **REST lists/searches**, consider repository-level projections first. For **detail/nested responses**, use a transactional read service orchestrating controlled queries and mapping to DTOs.
 
-## 17. Mapping DTO bằng MapStruct hoặc mapper tự viết
+## 17. Mapping DTOs with MapStruct or Hand-Written Mappers
 
-Một mapper thuần có thể đặt ở module application/API:
+A pure mapper can live in the application/API module:
 
 ```java
 public final class OrderDtoMapper {
@@ -1098,7 +1096,7 @@ public final class OrderDtoMapper {
 }
 ```
 
-Nếu dùng MapStruct:
+With MapStruct:
 
 ```java
 @Mapper(componentModel = "spring")
@@ -1108,21 +1106,21 @@ public interface OrderMapper {
 }
 ```
 
-MapStruct tạo Java code gọi getters. **Nó không tự quyết định fetch plan và không tự chặn N+1/LazyInitializationException**. Nếu getter truy cập `customer.name` và association chưa được fetch, mapper có thể kích hoạt SQL giống mapper viết tay.
+MapStruct generates Java code calling getters. **It neither defines fetch plans nor prevents N+1/`LazyInitializationException`.** If a getter accesses `customer.name` and the association is unfetched, the generated mapper triggers SQL just like a hand-written one.
 
-### 17.1. Ranh giới trách nhiệm nên rõ
+### 17.1. Clear Boundary of Responsibilities
 
-- Repository/read DAO: quyết định SQL, fetch graph hoặc projection.
-- Transactional service: điều phối use case, authorization, compose kết quả, transaction boundary.
-- Mapper: chuyển những giá trị đã được tải thành DTO, hạn chế side effects.
-- Controller: validate request, gọi service và trả HTTP response.
-- Serializer: chuyển DTO sang JSON, **không cần chạm Session**.
+- Repository/read DAO: decides SQL, fetch graph, or projection.
+- Transactional service: coordinates use case, authorization, result composition, transaction boundary.
+- Mapper: converts already-loaded values into DTOs, minimizing side effects.
+- Controller: validates requests, invokes service, returns HTTP response.
+- Serializer: converts DTOs to JSON, **never needing a Session**.
 
-Không nhất thiết tách mỗi bước thành một class. Điều quan trọng là không để mapper hoặc serializer phát SQL mà người thiết kế query không kiểm soát.
+You do not have to split every step into a separate class. What matters is preventing mappers or serializers from emitting SQL uncontrolled by the query designer.
 
-### 17.2. Mapper có thể chứa phép tính nhưng cần chủ ý
+### 17.2. Mappers Can Contain Calculations Deliberately
 
-Ví dụ:
+Example:
 
 ```java
 BigDecimal lineTotal =
@@ -1130,9 +1128,9 @@ BigDecimal lineTotal =
             .multiply(BigDecimal.valueOf(line.getQuantity()));
 ```
 
-Tính toán scalar này không chạm database và an toàn khi các input đã có. Nếu tính “tổng giá trị đơn hàng” bằng cách lazy-load toàn bộ lines cho mỗi order trên list screen, nó trở thành vấn đề truy vấn. Với list tổng hợp, SQL `sum(...)` hoặc read model chuyên biệt có thể hiệu quả hơn.
+This scalar computation does not touch the database and is safe when inputs are already present. Computing "order total" by lazy-loading all lines for every order on a list screen becomes a query problem. For list summaries, SQL `sum(...)` or a dedicated read model is far more efficient.
 
-## 18. @Transactional(readOnly = true): có ích nhưng không phải phép màu
+## 18. @Transactional(readOnly = true): Helpful, Not Magic
 
 Spring annotation:
 
@@ -1143,17 +1141,17 @@ public OrderDetailDto getDetail(Long id) {
 }
 ```
 
-có thể tạo transaction và truyền read-only hints xuống Hibernate/JDBC; tùy Spring/Hibernate version, nó có thể điều chỉnh flush behavior hoặc tối ưu dirty checking. Tuy nhiên:
+can start a transaction and pass read-only hints to Hibernate/JDBC; depending on Spring/Hibernate version, it can adjust flush behavior or optimize dirty checking. However, it:
 
-- Không bảo đảm database từ chối mọi UPDATE.
-- Không bảo đảm snapshot hoàn toàn nhất quán qua nhiều SELECT trên mọi isolation.
-- Không tự fetch mọi LAZY association.
-- Không tự xóa N+1.
-- Không cho phép bạn truy cập lazy proxy sau khi transaction/persistence context đã kết thúc.
+- Does not guarantee the database rejects all `UPDATE`s.
+- Does not guarantee a consistent snapshot across multiple `SELECT`s under every isolation level.
+- Does not automatically fetch `LAZY` associations.
+- Does not eliminate N+1.
+- Does not allow accessing lazy proxies after the transaction/persistence context closes.
 
-Nếu service là một **read use case**, `readOnly = true` giúp diễn đạt ý định. Việc đúng số query vẫn phụ thuộc fetch plan và mapping.
+When a service is a **read use case**, `readOnly = true` communicates intent. Getting the right query count still depends on fetch plans and mapping.
 
-### 18.1. Annotation đặt ở đúng entry point do Spring proxy gọi
+### 18.1. Place Annotation on the Entry Point Invoked via Spring Proxy
 
 ```java
 @Service
@@ -1170,33 +1168,33 @@ public class QueryService {
 }
 ```
 
-Nếu `externalCall` được gọi từ bean khác và sau đó gọi `this.internalRead`, lời gọi self-invocation thông thường **không đi qua Spring proxy**, nên annotation trên `internalRead` có thể không được áp theo proxy mode.
+If `externalCall` is invoked from another bean and then calls `this.internalRead`, normal self-invocation **bypasses the Spring proxy**, so the annotation on `internalRead` may not apply in proxy mode.
 
-Tốt hơn là đặt transaction ở public service entry point được gọi xuyên qua Spring bean proxy hoặc tách transactional component có lý do rõ ràng.
+Prefer placing transactions on public service entry points invoked through Spring bean proxies, or extract transactional components where justified.
 
-### 18.2. private method @Transactional cũng không phải entry point proxy
+### 18.2. Private @Transactional Methods Are Also Not Proxy Entry Points
 
-`@Transactional` trên private method trong cấu hình Spring proxy thông thường không tạo transaction khi method đó được gọi trực tiếp. Không dựa vào annotation ở vị trí không được intercept.
+`@Transactional` on a private method in normal Spring proxy setups does not create a transaction when called directly. Never rely on annotations placed where interception does not occur.
 
-### 18.3. Không chạy IO mạng lâu trong read transaction nếu không cần
+### 18.3. Avoid Long Network I/O Inside Read Transactions Unless Necessary
 
-Nếu đang tải database rồi gọi API bên ngoài:
+If loading from the database and then calling an external API:
 
 ```text
 DB transaction opened
     -> SELECT orders
-    -> HTTP call service khác (2 giây)
+    -> HTTP call to another service (2 seconds)
     -> map DTO
 DB transaction closed
 ```
 
-Transaction tồn tại trong lúc HTTP chờ, có thể kéo dài thời gian giữ resource. Nếu DTO đã đủ dữ liệu sau bước SELECT, tạo DTO rồi kết thúc transaction trước khi gọi API ngoài nếu business consistency cho phép.
+The transaction stays open during the HTTP wait, holding resources longer. If DTO data is complete right after the `SELECT`, construct the DTO and close the transaction before calling external APIs when business consistency permits.
 
-Nếu cần phối hợp nhiều nguồn dữ liệu, hãy thiết kế orchestration và consistency contract riêng, không kéo dài DB transaction chỉ để tiện mapper.
+When coordinating multiple data sources, design dedicated orchestration and consistency contracts rather than stretching a DB transaction for mapper convenience.
 
-## 19. @Async và ranh giới thread
+## 19. @Async and Thread Boundaries
 
-Persistence context không nên được chia sẻ tùy tiện giữa threads. Một lỗi phổ biến:
+Persistence contexts should not be shared arbitrarily across threads. A common mistake:
 
 ```java
 @Transactional(readOnly = true)
@@ -1204,24 +1202,24 @@ public void scheduleExport(Long orderId) {
     PurchaseOrder order = orders.findById(orderId).orElseThrow();
 
     CompletableFuture.runAsync(() -> {
-        // Có thể chạy ở thread khác sau khi Session đóng.
+        // May run on another thread after Session closes.
         String customer = order.getCustomer().getName();
     });
 }
 ```
 
-Lazy proxy ở thread khác không có bảo đảm session/transaction thích hợp; dùng managed entity qua thread boundary cũng không an toàn.
+Lazy proxies on another thread lack valid session/transaction guarantees; passing managed entities across thread boundaries is unsafe.
 
-### 19.1. Truyền ID hoặc DTO snapshot
+### 19.1. Pass IDs or DTO Snapshots
 
-Lựa chọn 1: tạo DTO hoàn chỉnh trong transaction rồi truyền DTO immutable cho job.
+Option 1: build the complete DTO inside the transaction and pass the immutable DTO to the job.
 
 ```java
 OrderDetailDto dto = queryService.getDetail(orderId);
 exportExecutor.submit(() -> export(dto));
 ```
 
-Lựa chọn 2: truyền chỉ `orderId`, job mở transaction mới khi cần load lại trạng thái mới:
+Option 2: pass only `orderId`, and let the job open a fresh transaction when reloading current state:
 
 ```java
 @Async
@@ -1232,54 +1230,54 @@ public void exportOrder(Long orderId) {
 }
 ```
 
-Ví dụ thứ hai cần kiểm soát việc gọi service qua Spring proxy, transaction boundaries và thời gian export. Thông thường nên **đọc DTO trong một transactional method ngắn, kết thúc transaction, rồi làm IO export** để tránh giữ database transaction trong lúc ghi file/network.
+The second example requires ensuring calls go through Spring proxies, clear transaction boundaries, and bounded export durations. Usually it is best to **read the DTO in a short transactional method, end the transaction, and then perform export I/O** so database transactions are not held during file/network writes.
 
-### 19.2. Snapshot hay load-lại?
+### 19.2. Snapshot vs Reload?
 
-- **DTO snapshot**: kết quả phản ánh thời điểm request/event được tạo; phù hợp audit/export có tính lịch sử nếu field đã đầy đủ.
-- **Chỉ truyền ID**: worker đọc state mới nhất khi xử lý; phù hợp tác vụ “lấy trạng thái hiện tại”.
-- **Entity managed/proxy**: không phải payload thích hợp qua queue/thread/HTTP.
+- **DTO snapshot**: reflects state at the time the request/event was created; fits historical audits/exports when fields are complete.
+- **Pass ID only**: worker reads the latest state when executing; fits "process current state" tasks.
+- **Managed entity/proxy**: unsuitable payload across queues/threads/HTTP.
 
-Nên chọn theo semantics nghiệp vụ, không phải để né LazyInitializationException.
+Choose based on business semantics, not just to dodge `LazyInitializationException`.
 
-## 20. DTO mapping sau một write transaction
+## 20. DTO Mapping After a Write Transaction
 
-Không chỉ read endpoints mới có vấn đề. Sau khi tạo Order hoặc cập nhật trạng thái, service có thể muốn trả response:
+Read endpoints are not the only place this matters. After creating an `Order` or updating status, a service may want to return a response:
 
 ```java
 @Transactional
 public OrderDetailDto createOrder(CreateOrderCommand command) {
     PurchaseOrder order = new PurchaseOrder(...);
-    // Thiết lập liên kết, validate, persist...
+    // Set associations, validate, persist...
     entityManager.persist(order);
 
-    // Cần chắc chắn dữ liệu cho DTO đã sẵn sàng:
+    // Ensure DTO data is ready:
     // entity fields, generated IDs, computed columns, associations.
     return mapper.toDetailDto(order);
 }
 ```
 
-Những điểm cần chú ý:
+Points to watch:
 
-- Generated ID có thể biết trước INSERT với sequence hoặc chỉ biết sau INSERT với identity, tùy Hibernate generator.
-- Giá trị do database trigger/default/generated column tạo có thể chưa cập nhật trong Java object cho tới flush/refresh phù hợp.
-- Mapping một collection LAZY chưa đầy đủ trong transaction vẫn có thể chạy thêm nhiều SQL.
-- Sau khi viết, mapping DTO từ entity managed có thể phản ánh in-memory state chưa commit; nếu commit thất bại, response chưa được gửi thành công theo flow proxy transaction thông thường, nhưng side effects ra ngoài DB trước commit vẫn cần tránh.
-- Validation và authorization nên được xử lý trước write, không dựa vào DTO mapper để sửa domain state.
+- Generated IDs may be known before `INSERT` with sequences or only after `INSERT` with identity, depending on the Hibernate generator.
+- Values populated by DB triggers/defaults/generated columns may not be reflected in the Java object until appropriate `flush`/`refresh`.
+- Mapping an insufficiently loaded `LAZY` collection inside the transaction can still issue many SQL statements.
+- After writing, mapping a DTO from a managed entity reflects uncommitted in-memory state; if commit fails, normal proxy transaction flows prevent returning success, yet non-DB side effects before commit must still be avoided.
+- Validation and authorization belong before writes; never rely on DTO mappers to enforce domain state.
 
-### 20.1. Tránh query lặp chỉ để lấy response
+### 20.1. Avoid Redundant Queries Just to Build a Response
 
-Nếu create command đã có toàn bộ dữ liệu cần trả, có thể tạo DTO từ state đã biết trong transaction mà không load lại toàn bộ graph. Nếu cần computed DB values, cân nhắc `flush`/`refresh` có mục đích. Không gọi refresh trên mọi entity theo thói quen.
+If the create command already holds all data needed for the response, build the DTO from known in-transaction state without reloading the whole graph. If DB-computed values are needed, use targeted `flush`/`refresh`. Never call `refresh` on every entity out of habit.
 
-### 20.2. Transaction event và AFTER_COMMIT
+### 20.2. Transaction Events and AFTER_COMMIT
 
-`@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)` chạy sau commit; listener không nên giả định có thể lazy-load mọi association từ entity/proxy nằm trong event. Event payload nên là ID hoặc DTO snapshot đã chuẩn bị, và nếu cần đọc database trong listener, nên mở transaction mới rõ ràng.
+`@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)` runs after commit; listeners should not assume they can lazy-load arbitrary associations from an entity/proxy carried in the event. Event payloads should carry IDs or pre-built DTO snapshots, and if a listener needs DB reads, it should open a clear new transaction.
 
-## 21. Streaming và lazy result boundaries
+## 21. Streaming and Lazy Result Boundaries
 
-Spring Data JPA có thể trả `Stream<T>` từ repository; một số provider thực thi theo cursor/streaming. Nếu service trả thẳng Stream cho controller, transaction/EntityManager có thể đóng trước khi stream được duyệt.
+Spring Data JPA can return `Stream<T>` from repositories; some providers back streams with cursors/streaming. If a service returns a `Stream` straight to a controller, the transaction/`EntityManager` may close before the stream is consumed.
 
-Ví dụ rủi ro:
+Risky example:
 
 ```java
 @Transactional(readOnly = true)
@@ -1288,7 +1286,7 @@ public Stream<OrderListRowDto> streamRows() {
 }
 ```
 
-Caller duyệt Stream sau khi service trả về thì tài nguyên JDBC/persistence có thể không còn hợp lệ. Nên **tiêu thụ stream trong ranh giới transaction** và đóng stream đúng cách:
+If the caller consumes the `Stream` after the service returns, JDBC/persistence resources may no longer be valid. Instead, **consume the stream within the transaction boundary** and close it properly:
 
 ```java
 @Transactional(readOnly = true)
@@ -1300,17 +1298,17 @@ public void exportRows(Consumer<OrderListRowDto> sink) {
 }
 ```
 
-Nhưng callback `sink` không nên làm IO ngoài chậm hoặc gọi lại database tùy tiện trong transaction. Với export lớn, cân nhắc phân trang/chunking và xử lý kết quả ngoài transaction theo lô.
+Still, the `sink` callback should not perform slow external I/O or arbitrary DB calls inside the transaction. For large exports, consider paginated/chunked queries and processing results outside transactions in batches.
 
-### 21.1. Page.map có thể map trong transaction hoặc ngoài transaction
+### 21.1. Page.map Can Execute Inside or Outside a Transaction
 
-`Page<T>.map(converter)` chỉ chạy tại thời điểm method được gọi. Nếu `Page<PurchaseOrder>` được trả khỏi service và controller mới gọi `page.map(mapper)`, mapper có thể nằm ngoài transaction.
+`Page<T>.map(converter)` executes immediately when called. If `Page<PurchaseOrder>` is returned from the service and the controller calls `page.map(mapper)`, the mapper runs outside the transaction.
 
-Đặt `page.map(...)` ngay trong method transactional nếu mapper cần entity getters, hoặc tốt hơn dùng `Page<DTO>` trực tiếp từ repository cho read model cố định.
+Invoke `page.map(...)` inside the transactional method if the mapper needs entity getters, or better yet, query `Page<DTO>` directly from the repository for fixed read models.
 
-## 22. Projection interface trong Spring Data JPA
+## 22. Interface Projections in Spring Data JPA
 
-Ngoài constructor DTO, Spring Data JPA hỗ trợ interface projection:
+Besides constructor DTOs, Spring Data JPA supports interface projections:
 
 ```java
 public interface OrderRowView {
@@ -1320,7 +1318,7 @@ public interface OrderRowView {
 }
 ```
 
-Query ví dụ:
+Example query:
 
 ```java
 @Query("""
@@ -1334,46 +1332,46 @@ Query ví dụ:
 Optional<OrderRowView> findView(@Param("id") Long id);
 ```
 
-Projection interface có thể được Spring Data tạo proxy để đọc các alias/scalar values. Đây là một lựa chọn tiện với response phẳng.
+Spring Data can create a proxy implementing the projection interface to read aliases/scalar values. This is convenient for flat responses.
 
-Tuy nhiên:
+However:
 
-- Interface-based projections có rules về alias/property resolution theo Spring Data version; dùng query rõ ràng và integration test.
-- Nested interface projection qua association không đồng nghĩa query chỉ select vài cột hoặc không join nhiều tables.
-- Open projection dùng SpEL có thể truy cập nhiều thuộc tính và khó tối ưu hơn closed projection.
-- Trả thẳng một projection proxy khỏi service cần xác định nó chỉ chứa scalar values đã materialized; nếu dựa vào nested lazy entity, boundary problem vẫn còn.
+- Interface-based projections have Spring Data version-specific rules for aliases/property resolution; write explicit queries and integration tests.
+- Nested interface projections across associations do not mean the query selects only a few columns or avoids multi-table joins.
+- Open projections using SpEL can access multiple attributes and are harder to optimize than closed projections.
+- Returning a projection proxy from a service requires ensuring it holds only materialized scalars; if it relies on nested lazy entities, the boundary problem remains.
 
-Với API lâu dài và contract phức tạp, Java record/class constructor DTO thường dễ hiểu hơn.
+For long-lived APIs and complex contracts, Java record/class constructor DTOs are usually easier to reason about.
 
-## 23. Kiểm soát phân trang, ORDER BY và tập dữ liệu
+## 23. Controlling Pagination, ORDER BY, and Datasets
 
-### 23.1. ORDER BY có thứ tự ổn định
+### 23.1. Deterministic ORDER BY
 
-Khi có nhiều orders cùng `createdAt`, chỉ sắp xếp theo timestamp có thể tạo thứ tự không xác định giữa các trang. Nên có tie-breaker duy nhất:
+When multiple orders share `createdAt`, sorting by timestamp alone produces nondeterministic order across pages. Include a unique tie-breaker:
 
 ```hql
 order by o.createdAt desc, o.id desc
 ```
 
-Cách này giảm nguy cơ duplicate/missing giữa các lần page trong cùng snapshot; dữ liệu mới được thêm giữa các request vẫn có thể khiến offset pagination dịch chuyển.
+This prevents duplicates/omissions across pages within a snapshot; newly inserted rows between requests can still shift offset pagination.
 
-### 23.2. Count query phải có cùng nghĩa dữ liệu
+### 23.2. Count Queries Must Match Data Semantics
 
-Khi data query dùng LEFT JOIN, filter, GROUP BY hoặc HAVING, count không được “tự chế” thiếu điều kiện. Đếm **số root/group rows hợp lệ** mà page đang trình bày.
+When a data query uses `LEFT JOIN`, filters, `GROUP BY`, or `HAVING`, the count query must not invent simplified predicates omitting conditions. Count **the valid root/group rows** represented by the page.
 
-### 23.3. Tránh OFFSET quá lớn nếu workload lớn
+### 23.3. Avoid Huge OFFSETs on Heavy Workloads
 
-Với dataset lớn và truy cập trang sâu, keyset/seek pagination có thể hiệu quả hơn offset, theo khóa sort nhất quán như `(createdAt, id)`. DTO cần cung cấp cursor fields hoặc cursor token được thiết kế an toàn. Đây là quyết định API, không chỉ quyết định Hibernate.
+For large datasets and deep pagination, keyset/seek pagination is often faster than offset pagination using a consistent sort key such as `(createdAt, id)`. DTOs should supply cursor fields or securely designed cursor tokens. This is an API design decision, not solely a Hibernate decision.
 
-### 23.4. Một trang API không nhất thiết là một SQL SELECT
+### 23.4. One API Page Need Not Be One SQL SELECT
 
-`Page<DTO>` thường bao gồm data query và count query; detail page có thể gồm header + lines. Mục tiêu là **số query có kiểm soát và phù hợp shape**, không phải ép mọi use case vào một JOIN khổng lồ.
+`Page<DTO>` normally runs a data query plus a count query; a detail page can run header + lines queries. The goal is **controlled query counts fitting the shape**, not cramming every use case into one massive `JOIN`.
 
-## 24. Bảo mật và multi-tenant filtering phải nằm trong truy vấn
+## 24. Security and Multi-Tenant Filtering Belong Inside Queries
 
-Ví dụ endpoint `GET /orders/{id}` không thể chỉ nhận id rồi load, map DTO và hi vọng serializer ẩn field nhạy cảm. Application service cần kiểm tra quyền đọc.
+An endpoint `GET /orders/{id}` cannot just take an ID, load, map a DTO, and hope a serializer hides sensitive fields. The application service must enforce read authorization.
 
-Có thể đưa tenant/ownership ngay trong repository:
+You can embed tenant/ownership checks directly in repository queries:
 
 ```java
 @Query("""
@@ -1388,9 +1386,9 @@ Optional<PurchaseOrder> findHeaderForTenant(
 );
 ```
 
-Điều kiện này giả định entity PurchaseOrder thực tế có property `tenantId`; nếu không, phải mapping hoặc áp chính sách authorization khác phù hợp. Không thêm query filter tên property không tồn tại.
+This assumes `PurchaseOrder` actually maps a `tenantId` property; otherwise map it or apply an appropriate authorization policy. Never add query filters referencing nonexistent properties.
 
-Query lines cũng cần theo cùng scope/ownership:
+Line queries must share the same scope/ownership:
 
 ```hql
 select l
@@ -1400,74 +1398,72 @@ where l.order.id = :orderId
   and l.order.tenantId = :tenantId
 ```
 
-Tránh tình huống header đã được lọc theo tenant nhưng truy vấn lines là một API công khai có thể gọi trực tiếp với orderId của tenant khác.
+Avoid the flaw where headers filter by tenant yet the lines query is a public API callable directly with another tenant's `orderId`.
 
-### 24.1. DTO giảm nguy cơ lộ field, nhưng không thay authorization
+### 24.1. DTOs Reduce Field Exposure, Not Replace Authorization
 
-DTO có thể bỏ giá vốn, internal notes, token hoặc PII không cần thiết. Nhưng DTO mapping không phải bộ kiểm soát quyền; các WHERE clauses và service rules vẫn là nguồn xác nhận request có quyền xem row đó.
+DTOs strip cost prices, internal notes, tokens, or unneeded PII. Yet DTO mapping is not an access-control barrier; `WHERE` clauses and service rules remain responsible for verifying the caller can read that row.
 
-### 24.2. Không dùng OSIV để lách thiếu quyền
+### 24.2. Never Use OSIV to Bypass Missing Authorization
 
-Nếu serializer truy cập association có dữ liệu từ nhiều quyền truy cập khác nhau, hệ thống có thể phát SQL mà không có authorization filter ở đúng use case. Chủ động thiết kế projection/fetch queries làm rõ dữ liệu được phép lấy.
+If a serializer accesses associations containing data from varied permission scopes, SQL may fire without the use case's authorization filters. Deliberately designed projections/fetch queries clarify exactly what data may be retrieved.
 
+## 25. Database Isolation and Consistency of Multi-Query DTOs
 
+An `OrderDetailDto` assembled from:
 
-## 25. Database isolation và consistency của một DTO ghép từ nhiều query
+1. `SELECT` order header/customer.
+2. `SELECT` order lines/product.
 
-Một `OrderDetailDto` được tạo từ:
+If another transaction updates the order/lines between those two `SELECT`s, the two parts of the DTO can reflect **different points in time**, depending on isolation level and replication. `@Transactional(readOnly=true)` groups calls in one Spring transaction, yet does not guarantee a unified snapshot across all databases.
 
-1. SELECT order header/customer.
-2. SELECT order lines/product.
+For example, under `READ COMMITTED`, each statement sees a fresher snapshot, so the header may be "older" while lines have changed. When business rules demand a tighter snapshot (financial reports, audits), consider:
 
-Nếu transaction khác cập nhật order/lines giữa hai SELECT, hai phần DTO có thể phản ánh **hai thời điểm khác nhau**, tùy isolation level và replication. `@Transactional(readOnly=true)` giúp nhóm lời gọi trong một transaction Spring nhưng không tự bảo đảm snapshot đồng nhất theo mọi database.
+- Isolation levels such as `REPEATABLE READ`/`SNAPSHOT` per database.
+- Reading from primary vs. replica.
+- Optimistic version checks or version tokens.
+- Locking and throughput trade-offs.
+- An appropriate SQL projection or materialized read model if logic permits.
 
-Ví dụ trong READ COMMITTED, mỗi statement có thể nhìn một snapshot mới hơn, nên header có thể “cũ” còn lines đã đổi. Nếu business yêu cầu một snapshot chặt hơn (báo cáo tài chính, kiểm toán), cần xem:
+Do not stretch transactions casually assuming consistency follows automatically. Correctness depends on isolation and the data model.
 
-- Isolation như REPEATABLE READ/SNAPSHOT theo database.
-- Cách đọc từ primary hay replica.
-- Optimistic version check hoặc version tokens.
-- Locking và throughput trade-off.
-- Dùng một SQL projection phù hợp hoặc read model materialized nếu logic cho phép.
+## 26. Special Lazy Accesses: Proxy IDs, toString, and JSON
 
-Đừng kéo dài transaction tùy tiện để tin nó sẽ tự nhất quán. Tính đúng phụ thuộc isolation và data model.
+### 26.1. Reading IDs May Skip Loading Entities; Other Properties Load Them
 
-## 26. Lazy access đặc thù: proxy ID, toString và JSON
+In many Hibernate proxy cases, calling `line.getProduct().getId()` retrieves the identifier without a full `Product` `SELECT`. Calling `getName()`, however, requires `Product` state and triggers a `SELECT`. Exact behavior depends on proxy/enhancement and mappings.
 
-### 26.1. Lấy ID có thể không tải entity, lấy property khác có thể tải
+Never build a query budget on an unmeasured proxy "trick." When an ID is needed in a read projection, select the FK/path directly in HQL.
 
-Trong nhiều Hibernate proxy cases, gọi `line.getProduct().getId()` có thể lấy identifier mà không SELECT đầy đủ Product. Nhưng gọi `getName()` cần state Product, có thể SELECT. Hành vi còn phụ thuộc proxy/enhancement và mapping.
+### 26.2. toString/Logging Can Trigger Queries
 
-Không thiết kế query budget dựa trên một “mẹo” proxy không được đo. Khi cần ID trong read projection, select FK/path phù hợp ngay từ HQL.
-
-### 26.2. toString/logging có thể tạo truy vấn
-
-Một Lombok `@ToString` trên entity có lazy relationships có thể gây SQL khi log entity hoặc tạo recursion:
+A Lombok `@ToString` on an entity with lazy relationships can emit SQL when logging the entity or cause recursion:
 
 ```java
 log.debug("order={}", order);
 ```
 
-Nếu `toString()` duyệt `lines`/`customer`, dòng log có thể kích hoạt nhiều queries. Tránh tự động include associations trong `toString`/`equals`/`hashCode`.
+If `toString()` traverses `lines`/`customer`, that log line can fire multiple queries. Avoid auto-including associations in `toString`/`equals`/`hashCode`.
 
-### 26.3. Jackson annotations không phải fetch strategy
+### 26.3. Jackson Annotations Are Not a Fetch Strategy
 
-Các annotation như `@JsonIgnore`, `@JsonManagedReference` hoặc Hibernate Jackson module có thể ảnh hưởng serialization, nhưng không thay thế một DTO contract hoặc kế hoạch truy vấn. Có thể chúng chỉ ngăn một số field bị duyệt, chứ không giải quyết mọi vấn đề lifecycle và performance.
+Annotations like `@JsonIgnore`, `@JsonManagedReference`, or Hibernate Jackson modules influence serialization, yet do not replace DTO contracts or query plans. At best they skip certain fields rather than fixing lifecycle and performance issues.
 
-## 27. Kiểm thử integration để chứng minh mapper không phát N+1
+## 27. Integration Tests to Prove Mappers Do Not Cause N+1
 
-Unit test mock repository thường không tái hiện SQL/lazy behavior. Cần ít nhất một số **integration tests** với Hibernate thực và database test phù hợp.
+Unit tests mocking repositories do not reproduce SQL or lazy loading behavior. Write at least a few **integration tests** against real Hibernate and a suitable test database.
 
-### 27.1. Thiết lập scenario
+### 27.1. Scenario Setup
 
-- Seed vài Orders với Customer và 1, 10, 100 OrderLines.
-- Tắt OSIV trong profile test.
-- Chạy qua Spring bean proxy của service.
-- Tách transaction setup/seed khỏi phần đo truy vấn.
-- Clear persistence context để không nhận dữ liệu đã prefetch từ test setup.
-- Bật Hibernate Statistics hoặc dùng datasource proxy.
-- Xác nhận kết quả DTO đầy đủ.
+- Seed several `Order`s with `Customer` and 1, 10, 100 `OrderLine`s.
+- Disable OSIV in the test profile.
+- Call through the service's Spring bean proxy.
+- Separate setup/seed transactions from query measurement.
+- Clear the persistence context so prefetched setup data is not reused.
+- Enable Hibernate `Statistics` or use a datasource proxy.
+- Assert the returned DTO is complete.
 
-### 27.2. Ví dụ đo số prepared statements
+### 27.2. Example Measuring Prepared Statements
 
 ```java
 @SpringBootTest(properties = {
@@ -1501,223 +1497,223 @@ class OrderQueryServiceIT {
 }
 ```
 
-`seedOrderWithLinesInCommittedTransaction` là fixture helper giả định, cần implement để thực hiện seed/commit tách khỏi measurement. `getPrepareStatementCount()` đo prepared statements của SessionFactory, không phải tổng số network round-trips; threshold 3 chỉ minh họa mục tiêu hai truy vấn chính cộng một khoảng overhead tùy stack.
+`seedOrderWithLinesInCommittedTransaction` is an assumed fixture helper that must commit seed data separately from measurement. `getPrepareStatementCount()` measures `SessionFactory` prepared statements, not total network round-trips; the threshold `3` illustrates two main queries plus minor stack overhead.
 
-**Cần cô lập test:** Statistics cấp SessionFactory có thể bị request/tests khác làm nhiễu, và caching có thể làm statement count giảm. Không dùng con số này như SLA tuyệt đối trong test chạy song song.
+**Isolate tests:** `SessionFactory`-level statistics can be skewed by concurrent requests/tests, and caching can lower statement counts. Do not treat this counter as an absolute SLA under parallel test execution.
 
-### 27.3. Test từ HTTP/controller để bắt lazy access ngoài transaction
+### 27.3. Test Through HTTP/Controller to Catch Out-of-Transaction Lazy Access
 
-Gọi `MockMvc` hoặc REST integration test thực tế với `spring.jpa.open-in-view=false`, không thêm `@Transactional` lên test method một cách vô tình để giữ Session mở bao trùm toàn bộ request xử lý.
+Invoke `MockMvc` or a real REST integration test with `spring.jpa.open-in-view=false`, without accidentally annotating the test method with `@Transactional` which would keep a `Session` open across the whole request.
 
-Xác nhận endpoint trả JSON DTO đầy đủ. Nếu controller vẫn map entity sau service, test này có thể bắt LazyInitializationException mà service-only unit test bỏ qua.
+Verify the endpoint returns complete JSON DTOs. If a controller still maps entities post-service, this test catches `LazyInitializationException` that service-only unit tests miss.
 
-### 27.4. Test tăng cardinality
+### 27.4. Test Increasing Cardinality
 
-Chạy hai dataset:
+Run two datasets:
 
-- 1 order có 1 line.
-- 1 order có 100 lines.
+- 1 order with 1 line.
+- 1 order with 100 lines.
 
-Nếu số SELECT tăng gần tuyến tính theo số line, khả năng có N+1. Nếu số SELECT giữ quanh hai query chính, fetch plan phù hợp với shape đã thiết kế.
+If `SELECT` counts scale nearly linearly with line count, N+1 is likely present. If `SELECT` counts stay around two primary queries, the fetch plan matches the designed shape.
 
-Số câu query còn phụ thuộc product reuse/L2 cache, vì vậy cold cache và fixture có unique Products giúp test nêu bật vấn đề.
+Query counts also depend on product reuse and L2 caches, so cold caches and fixtures with unique `Product`s highlight problems clearly.
 
-### 27.5. Test pagination với collection
+### 27.5. Test Pagination with Collections
 
-Bật cấu hình fail-on-pagination-over-collection-fetch để test phát hiện query fetch join to-many kết hợp Pageable. Kiểm tra page trả đúng số parent, không cắt ngang collection và không bị duplicates.
+Enable `fail_on_pagination_over_collection_fetch` so tests catch `Pageable` queries combined with to-many fetch joins. Verify pages return the right number of parents without truncated collections or duplicates.
 
-### 27.6. Test không trả Hibernate proxies
+### 27.6. Test That No Hibernate Proxies Are Returned
 
-Serialization test nhận `OrderDetailDto` từ service rồi serialize **sau khi method đã kết thúc transaction**. Nếu DTO chỉ giữ strings/numbers/records, serialization phải không cần DB query. Có thể đo statement count trước và sau serialize để phát hiện lazy access bị rò ra.
+A serialization test takes `OrderDetailDto` from the service and serializes it **after the method's transaction has closed**. If the DTO holds only strings/numbers/records, serialization needs zero DB queries. Measure statement counts before and after serialization to detect leaked lazy accesses.
 
-## 28. Quan sát production và điều tra query count
+## 28. Production Observability and Query Count Investigation
 
-Khi latency tăng, phân biệt các nhóm vấn đề:
+When latency rises, distinguish these problem categories:
 
-1. **Nhiều SELECT:** mapper đang chạm lazy association; count tăng theo số rows.
-2. **Một SELECT rất lớn:** fetch join nhiều collections tạo Cartesian product hoặc row quá rộng.
-3. **Một SELECT chậm:** thiếu index, filter/sort không tối ưu, database plan kém.
-4. **Count query đắt:** Spring Data Page cần total, query GROUP BY/filter phức tạp.
-5. **Read transaction quá dài:** external IO, mapper nặng, stream chậm.
-6. **Cache-dependent performance:** môi trường cold cache chậm hơn nhiều so với warm.
-7. **Replica lag/isolation:** DTO ghép nhiều query thấy dữ liệu không cùng snapshot.
-8. **Blocking thread/connection pressure:** ORM JDBC là blocking; cần điều phối thread/connection pool phù hợp.
+1. **Many SELECTs:** mapper touches lazy associations; counts grow with row counts.
+2. **One huge SELECT:** fetch joining multiple collections creates a Cartesian product or overly wide rows.
+3. **One slow SELECT:** missing indexes, unoptimized filters/sorts, poor database plans.
+4. **Expensive count query:** Spring Data `Page` needing totals with complex `GROUP BY`/filters.
+5. **Overly long read transaction:** external I/O, heavy mapping, slow streaming.
+6. **Cache-dependent performance:** cold caches much slower than warm runs.
+7. **Replica lag/isolation:** multi-query DTOs observing inconsistent snapshots.
+8. **Blocking thread/connection pressure:** ORM JDBC is blocking; size thread and connection pools together.
 
-Có thể kết hợp:
+Combine:
 
-- Hibernate Statistics.
-- SQL logging ở môi trường an toàn.
-- Datasource proxy hoặc JDBC tracing.
-- Spring observation/metrics/tracing.
-- Database slow query logs và execution plans.
-- Chỉ số response size, time-to-first-byte, số rows, queue/connection pool.
+- Hibernate `Statistics`.
+- SQL logging in safe environments.
+- Datasource proxies or JDBC tracing.
+- Spring observability/metrics/tracing.
+- Database slow query logs and execution plans.
+- Response sizes, time-to-first-byte, row counts, and queue/connection pool metrics.
 
-Không chỉ tối ưu dựa trên số SQL; một query join khổng lồ đôi khi tệ hơn vài query nhỏ. Mục tiêu là throughput, latency, memory và correctness được đo trên workload thực.
+Do not optimize solely by SQL count; one giant join query can be worse than a few small queries. Aim for throughput, latency, memory, and correctness measured on real workloads.
 
-## 29. Các lỗi thường gặp và cách xử lý
+## 29. Common Errors and Fixes
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible Cause | Fix |
 |---|---|---|
-| `LazyInitializationException` trong controller | Mapper gọi lazy getter sau service transaction | Trả DTO hoàn chỉnh từ read service/projection |
-| Endpoint chạy khi OSIV bật nhưng chậm | SQL phát trong mapper/serialization | Tắt OSIV có kế hoạch, thiết kế fetch plan |
-| Đã có `@Transactional` nhưng vẫn N+1 | Fetch plan chưa phù hợp | Join to-one, query riêng to-many, projection/batch fetch |
-| `@EntityGraph` vẫn kéo rất nhiều dữ liệu | Graph fetch nhiều associations | Thu hẹp graph theo use case |
-| Pageable + collection fetch warning/failure | Join nhân parent rows | Page parent IDs trước, load children riêng |
-| DTO chứa entity nên serializer gọi DB | DTO chưa phải scalar snapshot thuần | Thay entity reference bằng field/DTO phù hợp |
-| Page content đúng nhưng total sai | Count query không cùng filter/group semantics | Viết count query tường minh |
-| MapStruct không tránh Lazy exception | Generated mapper vẫn gọi lazy getter | Fetch đúng dữ liệu, map trong boundary |
-| Interface projection vẫn phát JOIN không mong muốn | Nested/open projection | Kiểm tra SQL, dùng constructor projection khi cần |
-| Private/self-invoked `@Transactional` không hoạt động | Không đi qua Spring proxy | Đặt transaction ở proxied public entry point |
-| `@Async` nhận entity rồi lỗi lazy | Chuyển entity sang thread khác | Truyền DTO snapshot/ID, transaction mới phù hợp |
-| `Page.map` ở controller gây lazy | Converter chạy sau service transaction | Map trong service hoặc query trả Page DTO |
-| Query count đẹp trong test nhưng production N+1 | Test giữ Session/cache/transaction quá rộng | Test cold cache, OSIV off, seed realistic |
-| DTO ghép header và lines không nhất quán | Nhiều SELECT với isolation chưa phù hợp | Xác định snapshot requirements và isolation |
-| Lộ dữ liệu tenant | Query chỉ lọc ID, thiếu ownership | Filter/authorize ở repository/service |
-| Memory tăng khi fetch hàng vạn children | Tải graph quá rộng | Paginate children, batch/chunk/read model |
-| ReadOnly transaction nhưng code vẫn ghi | `readOnly` là hint, không cơ chế quyền tuyệt đối | Phân tách read/write path và kiểm tra DB policy |
-| JSON response lớn/chậm | DTO mirror toàn bộ entity graph | Thiết kế DTO cho màn hình/use case |
-| Nhiều query đột ngột sau cache eviction | Fetch plan dựa vào cache hit | Đo cold cache, sửa query strategy |
+| `LazyInitializationException` in controller | Mapper invokes lazy getter post-service transaction | Return complete DTO from read service/projection |
+| Endpoint works with OSIV on yet is slow | SQL runs in mapper/serialization | Plan disabling OSIV, design fetch plans |
+| Still N+1 despite `@Transactional` | Missing fetch plan | Join to-one, separate to-many query, projection/batch fetch |
+| `@EntityGraph` pulls excessive data | Graph fetches too many associations | Narrow graph to the use case |
+| `Pageable` + collection fetch warning/error | Join multiplies parent rows | Page parent IDs first, load children separately |
+| DTO holds entity so serializer hits DB | DTO is not a pure scalar snapshot | Replace entity references with scalar fields/DTOs |
+| Page content right yet wrong total | Count query lacks matching filter/group semantics | Write explicit count query |
+| MapStruct fails to avoid lazy exception | Generated mapper still calls lazy getters | Fetch required data, map inside boundary |
+| Interface projection still emits unwanted `JOIN` | Nested/open projection | Inspect SQL, use constructor projection when needed |
+| Private/self-invoked `@Transactional` doesn't work | Bypasses Spring proxy | Place transaction on proxied public entry point |
+| `@Async` receives entity and hits lazy error | Entity passed across threads | Pass DTO snapshot/ID, open new transaction |
+| `Page.map` in controller triggers lazy load | Converter runs post-service transaction | Map in service or query `Page<DTO>` directly |
+| Query counts look clean in test yet N+1 in prod | Test keeps Session/cache/transaction too broad | Test cold cache, OSIV off, realistic seeds |
+| DTO mixes inconsistent header and lines | Multiple `SELECT`s under unsuitable isolation | Define snapshot requirements and isolation |
+| Tenant data leak | Query filters only by ID, missing ownership | Filter/authorize in repository/service |
+| Memory spike fetching tens of thousands of children | Over-broad graph fetch | Paginate children, batch/chunk/read model |
+| `readOnly` transaction yet code writes | `readOnly` is a hint, not an absolute permission lock | Separate read/write paths and check DB policies |
+| Huge/slow JSON response | DTO mirrors full entity graph | Tailor DTO to screen/use case |
+| Sudden query spike after cache eviction | Fetch plan relied on cache hits | Measure cold cache, fix query strategy |
 
-## 30. Quy trình thiết kế một endpoint đọc bằng Spring + Hibernate
+## 30. Workflow for Designing a Read Endpoint with Spring + Hibernate
 
-### Bước 1: định nghĩa response shape
+### Step 1: Define the Response Shape
 
-Ví dụ: “Một order detail có id, number, customer name và tất cả lines gồm sku, quantity, unitPrice.” Không mặc định lấy toàn bộ entity graph.
+For example: "An order detail has `id`, `number`, `customerName`, and all lines with `sku`, `quantity`, and `unitPrice`." Do not fetch the entire entity graph by default.
 
-### Bước 2: xác định những trường nào đến từ association
+### Step 2: Identify Fields Coming from Associations
 
-Đánh dấu `order.customer.name`, `order.lines`, `line.product.sku` là field có thể đụng lazy loading.
+Flag `order.customer.name`, `order.lines`, and `line.product.sku` as fields capable of triggering lazy loads.
 
-### Bước 3: xác định ranh giới application transaction
+### Step 3: Define the Application Transaction Boundary
 
-Public read service được Spring gọi qua proxy:
+Public read service called via Spring proxy:
 
 ```java
 @Transactional(readOnly = true)
 public OrderDetailDto getDetail(Long id) { ... }
 ```
 
-### Bước 4: chọn chiến lược truy vấn
+### Step 4: Choose the Query Strategy
 
-- Scalar DTO phẳng: JPQL constructor projection/Criteria.
-- Detail gồm nested collection nhỏ: query header+children, hoặc fetch join có kiểm soát.
-- Page parent với children: page root IDs trước rồi bulk load children.
-- Báo cáo tổng hợp: aggregate projection.
-- Entity cần update: managed entity trong write service.
+- Flat scalar DTO: JPQL constructor projection/Criteria.
+- Detail with small nested collections: query header + children, or controlled fetch join.
+- Parent page with children: page root IDs first, then bulk load children.
+- Summary reports: aggregate projections.
+- Entity needing updates: managed entity inside write service.
 
-### Bước 5: map thành DTO trước khi return
+### Step 5: Map to DTO Before Returning
 
-Không trả Hibernate proxies và persistent collections cho controller/serializer. Mapper nên không còn cần gọi database nếu fetch plan đã chuẩn bị đủ input.
+Never return Hibernate proxies or persistent collections to controllers/serializers. Mappers should need zero database calls once the fetch plan supplies complete inputs.
 
-### Bước 6: tắt OSIV trong môi trường kiểm thử
+### Step 6: Disable OSIV in Test Environments
 
-Đảm bảo endpoint vẫn chạy đúng khi persistence context không kéo dài tới JSON serialization.
+Verify endpoints work cleanly when the persistence context does not extend into JSON serialization.
 
-### Bước 7: kiểm thử số query và pagination
+### Step 7: Test Query Counts and Pagination
 
-So query count trên 1/10/100 child rows. Test count query, ordered page, null associations, quyền truy cập và serialization sau transaction.
+Compare query counts across 1/10/100 child rows. Test count queries, deterministic page ordering, null associations, access permissions, and post-transaction serialization.
 
-### Bước 8: quan sát production
+### Step 8: Observe Production
 
-Theo dõi SQL, response size, p95 latency, DB CPU/locks, query count và connection pool. Điều chỉnh fetch plan dựa trên chứng cứ, không dựa vào cảm giác “mapper rất đơn giản”.
+Monitor SQL, response size, p95 latency, DB CPU/locks, query counts, and connection pools. Tune fetch plans based on evidence rather than assuming "the mapper is simple."
 
-## 31. Bài tập thực hành
+## 31. Practice Exercises
 
-**Bài 1 — Lazy exception.** Tạo repository tải Order không fetch Customer, service trả entity, controller mới gọi `getCustomer().getName()`. Tắt OSIV và quan sát lỗi.
+**Exercise 1 — Lazy exception.** Build a repository loading `Order` without fetching `Customer`, have the service return the entity, and let the controller call `getCustomer().getName()`. Disable OSIV and observe the error.
 
-**Bài 2 — OSIV N+1.** Bật OSIV trong môi trường test, tải 100 Orders và map customer name ở controller. Đo số SELECT, sau đó tắt OSIV và chuyển mapping vào service.
+**Exercise 2 — OSIV N+1.** Enable OSIV in a test environment, load 100 `Order`s, and map customer names in the controller. Measure `SELECT` count, then disable OSIV and move mapping into the service.
 
-**Bài 3 — To-one fetch.** Viết query `join fetch o.customer`, map Order header thành DTO trong `@Transactional(readOnly=true)`. Đo query count.
+**Exercise 3 — To-one fetch.** Write a `join fetch o.customer` query and map the order header to a DTO inside `@Transactional(readOnly=true)`. Measure query count.
 
-**Bài 4 — Detail 50 lines.** Dùng hai query header+lines/product để tạo DTO chi tiết. Xác minh query count không tăng tuyến tính theo số lines.
+**Exercise 4 — 50-line detail.** Use two queries (header + lines/product) to build a detail DTO. Verify query counts do not scale linearly with line count.
 
-**Bài 5 — Constructor projection.** Tạo `OrderListRowDto` record và JPQL `select new` lấy order number, customer name và count lines.
+**Exercise 5 — Constructor projection.** Create an `OrderListRowDto` record and a JPQL `select new` fetching order number, customer name, and line count.
 
-**Bài 6 — Page và count.** Thêm `Pageable` vào list DTO, viết count query đúng. Tạo orders có cùng timestamp và bảo đảm ORDER BY có id tie-breaker.
+**Exercise 6 — Page and count.** Add `Pageable` to the list DTO and write an accurate count query. Seed orders sharing identical timestamps and ensure `ORDER BY` has an `id` tie-breaker.
 
-**Bài 7 — Collection fetch paging.** Tạo query `left join fetch o.lines` trả Page<Order>; bật fail-on-pagination-over-collection-fetch và quan sát lỗi. Thay bằng page IDs + bulk lines.
+**Exercise 7 — Collection fetch paging.** Write a `left join fetch o.lines` query returning `Page<Order>`; enable `fail_on_pagination_over_collection_fetch` and observe the failure. Replace with page IDs + bulk lines.
 
-**Bài 8 — EntityGraph.** Dùng `@EntityGraph(attributePaths={"customer"})` và so SQL với HQL fetch join to-one.
+**Exercise 8 — EntityGraph.** Use `@EntityGraph(attributePaths={"customer"})` and compare SQL with an HQL to-one fetch join.
 
-**Bài 9 — Batch fetching.** Bật `hibernate.default_batch_fetch_size`, so số SELECT cho 100 lazy Product proxies với cấu hình trước đó.
+**Exercise 9 — Batch fetching.** Enable `hibernate.default_batch_fetch_size` and compare `SELECT` counts for 100 lazy `Product` proxies against the previous setup.
 
-**Bài 10 — MapStruct.** Viết mapper cho `customer.name` rồi chứng minh annotation mapping không tự giảm N+1 nếu fetch plan thiếu.
+**Exercise 10 — MapStruct.** Write a mapper for `customer.name` and demonstrate that annotation mapping does not prevent N+1 when the fetch plan is missing.
 
-**Bài 11 — Async.** Truyền detached Order sang async worker và quan sát lỗi/điều kiện race. Sửa bằng chỉ truyền ID hoặc DTO snapshot.
+**Exercise 11 — Async.** Pass a detached `Order` to an async worker and observe errors/race conditions. Fix by passing only the ID or a DTO snapshot.
 
-**Bài 12 — Interface projection.** Dùng Spring Data interface với alias rõ; so với constructor DTO về type safety và SQL.
+**Exercise 12 — Interface projection.** Use a Spring Data interface with explicit aliases; compare with constructor DTOs on type safety and SQL.
 
-**Bài 13 — Query count integration.** Viết test Spring Boot với OSIV off, Statistics on, seed dữ liệu đã commit, assert DTO và số prepared statements dưới ngưỡng hợp lý.
+**Exercise 13 — Query count integration.** Write a Spring Boot test with OSIV off, Statistics on, committed seed data, asserting both DTO contents and prepared statements below a reasonable threshold.
 
-**Bài 14 — Authorization.** Thêm tenantId/ownerId vào query order detail và query lines. Viết test không thể lấy order của tenant khác.
+**Exercise 14 — Authorization.** Add `tenantId`/`ownerId` to order detail and lines queries. Write a test proving another tenant's order cannot be retrieved.
 
-**Bài 15 — Consistency.** Cho transaction khác chèn line giữa hai SELECT của một detail service; phân tích kết quả dưới READ COMMITTED và một isolation level mạnh hơn.
+**Exercise 15 — Consistency.** Have another transaction insert a line between two `SELECT`s of a detail service; analyze results under `READ COMMITTED` vs. a stronger isolation level.
 
-## 32. Câu hỏi tự kiểm tra
+## 32. Self-Check Questions
 
-**1. Vì sao map DTO ở controller có thể phát SQL?**
+**1. Why can mapping DTOs in a controller emit SQL?**
 
-Vì mapper đọc getters của lazy associations khi entity vẫn gắn với Session (ví dụ OSIV), hoặc ném LazyInitializationException nếu Session đã đóng.
+Because mappers read getters of lazy associations while the entity remains attached to an open `Session` (e.g., OSIV), or throw `LazyInitializationException` if the `Session` has closed.
 
-**2. @Transactional có tự sửa N+1 không?**
+**2. Does @Transactional automatically fix N+1?**
 
-Không. Transaction làm truy cập lazy khả thi, còn fetch plan/query design quyết định số SELECT.
+No. Transactions allow lazy access to run, while fetch plans/query design govern `SELECT` counts.
 
-**3. Tắt OSIV có làm Hibernate không còn hoạt động không?**
+**3. Does disabling OSIV stop Hibernate from working?**
 
-Không. Hibernate vẫn hoạt động trong transaction/repository boundaries. Tắt OSIV làm lộ những nơi code trước đây dựa vào Session ở web layer.
+No. Hibernate continues working within transaction/repository boundaries. Disabling OSIV exposes places where code previously relied on a `Session` in the web layer.
 
-**4. Khi nào dùng constructor DTO projection?**
+**4. When should constructor DTO projections be used?**
 
-Khi kết quả có shape phẳng hoặc aggregate cố định và không cần hydrate entity graph.
+When results have a flat or fixed aggregate shape and hydrating an entity graph is unnecessary.
 
-**5. Vì sao DTO nested list không dễ làm với một `select new`?**
+**5. Why aren't nested DTO lists easy with a single `select new`?**
 
-Constructor expression thường tạo DTO trên mỗi SQL row; nó không tự gom nhiều rows thành một nested child collection.
+Constructor expressions construct one DTO per SQL row; they do not automatically aggregate multiple rows into a nested child collection.
 
-**6. Tại sao collection fetch join và Pageable nguy hiểm?**
+**6. Why are collection fetch joins paired with Pageable dangerous?**
 
-JOIN nhân một parent thành nhiều SQL rows, làm database row LIMIT không tương đương với số parent cần phân trang.
+`JOIN`s multiply one parent across multiple SQL rows, causing database row `LIMIT`s not to align with the parent page count.
 
-**7. MapStruct có tự quyết định fetch plan không?**
+**7. Does MapStruct automatically determine fetch plans?**
 
-Không. Generated mapper gọi getters; Hibernate lazy behavior vẫn giống như mapper viết tay.
+No. Generated mappers invoke getters; Hibernate lazy behavior remains identical to hand-written mappers.
 
-**8. Page.map nên gọi ở đâu nếu input là entity?**
+**8. Where should Page.map be called if the input is an entity?**
 
-Trong service transactional nếu mapper cần lazy fields; tốt hơn là query Page<DTO> khi có thể.
+Inside a transactional service if the mapper needs lazy fields; better yet, query `Page<DTO>` directly when possible.
 
-**9. Tại sao `@Transactional(readOnly=true)` không đủ đảm bảo snapshot?**
+**9. Why isn't `@Transactional(readOnly=true)` enough to guarantee a snapshot?**
 
-Vì consistency giữa nhiều SELECT còn phụ thuộc isolation, DB và replica behavior.
+Because consistency across multiple `SELECT`s also depends on isolation level, DB behavior, and replica routing.
 
-**10. Có nên truyền entity sang `@Async` không?**
+**10. Should entities be passed to `@Async`?**
 
-Không nên. Dùng ID để load trong transaction mới hoặc DTO snapshot đã materialized.
+No. Pass an ID to load in a fresh transaction or pass a materialized DTO snapshot.
 
-**11. Query budget có phải mục tiêu bắt buộc một SQL duy nhất không?**
+**11. Does a query budget mandate exactly one SQL statement?**
 
-Không. Vài query hợp lý thường tốt hơn một query join quá rộng hoặc N+1 tuyến tính.
+No. A few well-structured queries are often better than one overly wide join or linear N+1.
 
-**12. Vì sao DTO không thay thế authorization?**
+**12. Why don't DTOs replace authorization?**
 
-DTO chỉ mô tả field trả về; quyền xem dữ liệu phải được kiểm soát trong query/service.
+DTOs only define returned fields; data visibility permissions must be enforced in queries/services.
 
-## 33. Ghi nhớ
+## 33. Key Takeaways
 
-- **Chuyển DTO tại ranh giới phù hợp** nghĩa là hoàn tất mọi dữ liệu cần thiết trong transactional query/service boundary và chỉ trả read model đã materialize ra controller.
-- `LazyInitializationException` cho biết access tới lazy association sau khi Session không còn khả dụng; OSIV có thể che lỗi nhưng làm truy vấn phát sinh ở web layer.
-- `@Transactional(readOnly=true)` giúp xác định đơn vị đọc; **không tự giải quyết N+1** và không bảo đảm database snapshot theo mọi isolation.
-- Đối với DTO phẳng, **constructor projection** hoặc projection có kiểu từ repository thường là cách rõ và hiệu quả.
-- Đối với DTO lồng nhau, **tải theo fetch plan rõ ràng rồi map trong service**; tránh per-row lazy access và kiểm thử query count.
-- `join fetch` hoặc `@EntityGraph` hữu ích cho association to-one; với **to-many + pagination**, ưu tiên page root IDs rồi bulk load children.
-- Mapper viết tay và MapStruct đều gọi getters; chúng không tự tạo fetch plan. `Page.map` chạy tại nơi được gọi, không mặc định nằm trong transaction.
-- Tắt `spring.jpa.open-in-view` trong test là cách tốt để phát hiện phụ thuộc sai ranh giới; kiểm soát bằng integration tests, SQL logs và Hibernate Statistics.
-- Đừng truyền managed entity/proxy sang controller serialization, async workers, message queue hoặc luồng khác khi cần dữ liệu hoàn chỉnh.
-- DTO thuần giảm coupling với Hibernate, giúp tránh truy vấn trong JSON serialization và tạo hợp đồng API rõ.
-- Kiểm soát query count phải gắn với correctness: authorization, pagination, nullability, transaction isolation và kích thước dữ liệu thực tế.
+- **Mapping DTOs at the right boundary** means completing all needed data access inside a transactional query/service boundary and returning only materialized read models to the controller.
+- `LazyInitializationException` signals access to a lazy association after the `Session` is gone; OSIV masks that error while letting queries run in the web layer.
+- `@Transactional(readOnly=true)` marks a read unit; **it does not solve N+1** and does not guarantee database snapshots across all isolation levels.
+- For flat DTOs, **constructor projections** or typed repository projections are usually clear and efficient.
+- For nested DTOs, **load with an explicit fetch plan and map inside the service**; avoid per-row lazy accesses and test query counts.
+- `join fetch` or `@EntityGraph` work well for to-one associations; for **to-many + pagination**, prefer paging root IDs first and bulk-loading children.
+- Both hand-written mappers and MapStruct call getters; neither builds fetch plans. `Page.map` executes wherever called, not inside a transaction by default.
+- Disabling `spring.jpa.open-in-view` in tests is a great way to catch boundary leaks; verify with integration tests, SQL logs, and Hibernate `Statistics`.
+- Never pass managed entities/proxies to controller serialization, async workers, message queues, or other threads expecting complete data.
+- Pure DTOs reduce Hibernate coupling, prevent queries during JSON serialization, and establish explicit API contracts.
+- Query count control must go hand in hand with correctness: authorization, pagination, nullability, transaction isolation, and realistic data volumes.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Framework Reference — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html)
 - [Spring Data JPA Reference — Projections](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html)
@@ -1727,4 +1723,3 @@ DTO chỉ mô tả field trả về; quyền xem dữ liệu phải được ki�
 - [Hibernate ORM 6.6 User Guide — Querying](https://docs.jboss.org/hibernate/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#hql)
 - [Hibernate ORM 6.6 — HQL Query Language](https://docs.jboss.org/hibernate/orm/6.6/querylanguage/html_single/Hibernate_Query_Language.html)
 - [Jakarta Persistence 3.1 Specification](https://jakarta.ee/specifications/persistence/3.1/jakarta-persistence-spec-3.1)
-

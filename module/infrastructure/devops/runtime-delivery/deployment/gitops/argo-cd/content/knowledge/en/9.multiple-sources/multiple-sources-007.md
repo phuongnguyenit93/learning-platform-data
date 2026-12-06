@@ -1,45 +1,45 @@
-# Lựa chọn multi-source, ApplicationSet hoặc App of Apps theo quan hệ ứng dụng
+# Choosing Multi-Source, ApplicationSet, or App of Apps by Application Relationship
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể chọn mô hình theo quan hệ thực tế: nhiều đầu vào tạo một ứng dụng, nhiều Application được sinh từ mẫu/dữ liệu, hoặc một Application cha quản lý khai báo các Application con. Bạn cũng sẽ đánh giá quyền, vòng đời, phạm vi đồng bộ và tác động khi xóa thành phần.
+After this lesson, you will be able to select a pattern based on actual relationships: multiple inputs forming one application, multiple Applications generated from templates/data, or a parent Application managing declarations of child Applications. You will also evaluate permissions, lifecycles, sync scope, and component deletion impact.
 
-Bài thuộc chương **Nhiều nguồn** của module `DEVOPS_ARGO_CD`. Ba mô hình có thể kết hợp, nhưng chúng giải quyết những lớp khác nhau. Điểm bắt đầu là xác định đối tượng cần quản lý, không phải chọn cách viết YAML ngắn nhất.
+This lesson belongs to the **Multiple Sources** chapter of the `DEVOPS_ARGO_CD` module. The three patterns can be combined, yet they address different layers. The starting point is identifying what needs to be managed, not choosing the shortest YAML.
 
-## 1. Hỏi về quan hệ trước khi chọn công cụ
+## 1. Ask about relationships before choosing a tool
 
-Một yêu cầu có thể nghe giống nhau: “Quản lý catalog cho nhiều môi trường cùng các thành phần đi kèm”. Cần làm rõ bằng dữ kiện thiết kế:
+A requirement can sound deceptively similar: "Manage catalog across multiple environments along with supporting components." Clarify with design facts:
 
-- Có một ứng dụng cần chart và values từ hai nguồn không?
-- Có nhiều bản cài tương tự nhau, mỗi bản cần Application riêng không?
-- Có một tập Application cần được khai báo và bootstrap từ một điểm không?
-- Các thành phần có cùng chủ sở hữu, quyền, destination và chu kỳ phát hành không?
-- Khi một phần thay đổi hoặc bị xóa, phần nào khác được phép thay đổi theo?
+- Is there one application needing a chart and values from two sources?
+- Are there multiple similar installations, each needing its own Application?
+- Is there a set of Applications that need to be declared and bootstrapped from one place?
+- Do the components share owners, permissions, destination, and release cadence?
+- When one part changes or is deleted, which other parts are allowed to change with it?
 
-Ví dụ chart catalog và values production là hai đầu vào của một bản cài. Catalog production và catalog staging thường cần Application riêng. Catalog, hệ thống quan sát và ingress có thể là ba ứng dụng có vòng đời khác nhau dù cùng một cluster.
+For example, the `catalog` chart and production values are two inputs to one installation. Production `catalog` and staging `catalog` usually need separate Applications. `catalog`, observability, and ingress may be three applications with distinct lifecycles even on the same cluster.
 
-## 2. So sánh ba mô hình ở đúng lớp
+## 2. Compare the three patterns at the right layer
 
-| Mô hình | Thứ được kết hợp/sinh ra | Đơn vị vận hành chính | Trường hợp điển hình |
+| Pattern | What is combined/generated? | Primary operational unit | Typical use case |
 | --- | --- | --- | --- |
-| Multi-source Application | Nhiều nguồn tạo desired của một Application | Một Application với tập tài nguyên tổng hợp | Chart bên ngoài và values trong Git |
-| ApplicationSet | Mẫu và dữ liệu sinh nhiều Application | Từng Application được sinh | Cùng dịch vụ trên nhiều môi trường/cluster |
-| App of Apps | Application cha quản lý manifest Application con | Cha quản lý khai báo; con quản lý workload | Tập Application bootstrap được khai báo tập trung |
+| Multi-source Application | Multiple sources form desired state of one Application | One Application with a combined resource set | External chart and values in Git |
+| ApplicationSet | Templates and data generate multiple Applications | Each generated Application | Same service across multiple environments/clusters |
+| App of Apps | Parent Application manages child Application manifests | Parent manages declarations; children manage workloads | Set of bootstrap Applications declared centrally |
 
-Một Application nhiều nguồn không tự tạo các Application con. ApplicationSet không trực tiếp thay application-controller để triển khai Pod. App of Apps không tự biến mọi ứng dụng con thành một lần rollout nguyên tử.
+A multi-source Application does not create child Applications. ApplicationSet does not replace `application-controller` to deploy Pods directly. App of Apps does not turn all child applications into a single atomic rollout.
 
-Tách các lớp này giúp xác định đúng nơi sửa cấu hình, nơi đọc lỗi và quyền cần cấp.
+Separating these layers clarifies where to edit configuration, where to inspect errors, and which permissions to grant.
 
-## 3. Multi-source: một ứng dụng cần nhiều đầu vào liên quan
+## 3. Multi-source: one application needing multiple related inputs
 
 ```mermaid
 flowchart LR
     C[Chart catalog] --> A[Application catalog-prod]
-    V[Values production trong Git] --> A
-    A --> W[Tập tài nguyên catalog ở destination]
+    V[Production values in Git] --> A
+    A --> W[Catalog resource set at destination]
 ```
 
-Ví dụ cấu trúc nguồn:
+Example source structure:
 
 ```yaml
 sources:
@@ -54,42 +54,42 @@ sources:
     ref: values
 ```
 
-Các URL/chart/version là minh họa, phải thay bằng nguồn thật. Ở đây, nguồn Git chỉ cung cấp values nếu không có path sinh resource. Application vẫn có project, destination và syncPolicy của nó.
+URLs/charts/versions are illustrative and must be replaced with real sources. Here, the Git source only supplies values if it has no resource-generating `path`. The Application retains its own project, destination, and `syncPolicy`.
 
-Multi-source phù hợp khi những đầu vào cùng xác định desired của một đơn vị triển khai. Tài liệu Argo CD cảnh báo không dùng nó như cách gom tùy ý các ứng dụng không liên quan. [Multiple Sources](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
+Multi-source fits when inputs together define the desired state of a single deployment unit. Argo CD documentation warns against using it to arbitrarily bundle unrelated applications. [Multiple Sources](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
 
-Nếu mỗi thành phần cần quyền, lịch phát hành hoặc destination độc lập, việc nhét thêm nguồn vào cùng Application có thể làm phạm vi thay đổi và điều tra khó rõ ràng.
+If each component needs independent permissions, release schedules, or destinations, stuffing more sources into the same Application can obscure change scope and troubleshooting.
 
-## 4. Giới hạn cần chấp nhận khi dùng multi-source
+## 4. Constraints to accept when using multi-source
 
-Mỗi source có revision riêng; một lần triển khai là một tổ hợp đầu vào. Nâng chart nhưng không đổi values khác với đổi values khi chart giữ nguyên.
+Each source has its own revision; a deployment is a combination of inputs. Upgrading the chart without changing values differs from changing values while keeping the chart fixed.
 
-Các source sinh manifest riêng rồi được kết hợp. Không mặc định chúng tạo một filesystem chung hoặc patch chéo repository. Nếu sinh trùng group/kind/name/namespace, nguồn sau được ưu tiên và có RepeatedResourceWarning; đó không phải cơ chế merge từng field.
+Sources generate manifests separately and are then combined. Do not assume they form a shared filesystem or patch across repositories. If they emit the same group/kind/name/namespace, the later source takes precedence with `RepeatedResourceWarning`; that is not a field-by-field merge mechanism.
 
-Một Application có policy/lịch sử/quan sát chung cho tập tài nguyên. Nếu một nguồn không đọc hoặc render được, cần xử lý lỗi đó trước khi tin rằng desired tổng hợp mới đã đầy đủ.
+One Application shares policy/history/observability across its resource set. If one source fails to read or render, resolve that error before trusting that the new combined desired state is complete.
 
-Quy tắc quyết định thực tế: giữ multi-source cho những đầu vào gắn với cùng một ý định triển khai; ghi nhận các revision đã được kiểm tra cùng nhau và review manifest cuối.
+Practical decision rule: reserve multi-source for inputs tied to the same deployment intent; record revisions tested together and review final manifests.
 
-## 5. ApplicationSet: một quy tắc tạo nhiều Application
+## 5. ApplicationSet: one rule generating multiple Applications
 
 ```mermaid
 flowchart TD
-    G[Dữ liệu môi trường hoặc cluster] --> S[ApplicationSet template]
+    G[Environment or cluster data] --> S[ApplicationSet template]
     S --> A1[Application catalog-lab]
     S --> A2[Application catalog-staging]
-    A1 --> W1[Tài nguyên lab]
-    A2 --> W2[Tài nguyên staging]
+    A1 --> W1[Lab resources]
+    A2 --> W2[Staging resources]
 ```
 
-ApplicationSet controller tạo/cập nhật các đối tượng Application từ generator và template. Application-controller tiếp tục quản lý workload của từng Application. [Generating Applications](https://argo-cd.readthedocs.io/en/stable/user-guide/application-set/).
+The ApplicationSet controller creates/updates Application objects from generators and a template. `application-controller` continues managing each Application's workloads. [Generating Applications](https://argo-cd.readthedocs.io/en/stable/user-guide/application-set/).
 
-Mô hình này phù hợp khi các Application có cấu trúc lặp: cùng dịch vụ ở nhiều cluster, một tập thư mục ứng dụng, hoặc môi trường phát sinh từ dữ liệu được kiểm soát. Generator quyết định có những bản nào; template quyết định mỗi bản được khai báo ra sao.
+This pattern fits when Applications share a repetitive structure: the same service across multiple clusters, a set of application directories, or environments generated from controlled data. The generator determines which instances exist; the template determines how each instance is declared.
 
-Sửa Application con trực tiếp có thể bị ApplicationSet đưa trở về template/dữ liệu. Muốn thay đổi bền vững, cần xác định nơi sở hữu giá trị.
+Editing a child Application directly can be reverted by ApplicationSet back to the template/data. For durable changes, identify where the value is owned.
 
-## 6. ApplicationSet minh họa hai môi trường thử nghiệm
+## 6. ApplicationSet illustrating two test environments
 
-Giả định repository thật có overlay lab và staging, namespace đích được chuẩn bị và project cho phép cả hai:
+Assuming a real repository has `lab` and `staging` overlays, target namespaces are prepared, and the project permits both:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -122,32 +122,32 @@ spec:
         namespace: '{{.namespace}}'
 ```
 
-Ví dụ này sinh hai Application trên cluster cục bộ tương ứng với cài đặt, không tự đăng ký cluster mới. Với nhiều cluster, cần dữ liệu/generator và credential cluster được chuẩn bị phù hợp. [List Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-List/).
+This example generates two Applications on the local cluster corresponding to the installation; it does not register new clusters automatically. For multiple clusters, prepare appropriate generator data and cluster credentials. [List Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-List/).
 
-ApplicationSet vẫn có thể tạo các Application dù template chưa bật automated sync cho workload. Cần phân biệt policy điều khiển sửa/xóa Application với syncPolicy bên trong template.spec điều khiển workload. [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
+ApplicationSet can still generate Applications even when the template has not enabled automated sync for workloads. Distinguish the policy controlling Application modification/deletion from `syncPolicy` inside `template.spec` controlling workloads. [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
 
-Đừng áp dụng nguyên URL ví dụ hoặc dùng hai môi trường thử nghiệm này làm thiết kế production chưa review. Mục tiêu ở đây là đọc được hai lớp điều khiển.
+Do not apply example URLs verbatim or use these two test environments as an unreviewed production design. The goal here is reading the two control layers.
 
-## 7. App of Apps: Application cha quản lý khai báo Application con
+## 7. App of Apps: parent Application managing child Application declarations
 
 ```mermaid
 flowchart TD
-    R[Git chứa manifest các Application con] --> P[Application cha bootstrap]
-    P --> A[Đối tượng Application catalog-lab]
-    P --> B[Đối tượng Application observability-lab]
-    A --> W1[Workload catalog]
-    B --> W2[Workload observability]
+    R[Git containing child Application manifests] --> P[Parent Application bootstrap]
+    P --> A[Application object catalog-lab]
+    P --> B[Application object observability-lab]
+    A --> W1[Catalog workloads]
+    B --> W2[Observability workloads]
 ```
 
-Với App of Apps, tài nguyên do Application cha sinh/quản lý là các đối tượng Application. Sau khi được tạo, mỗi Application con có source, destination và policy để quản lý tài nguyên của mình.
+With App of Apps, the resources generated/managed by the parent Application are Application objects. Once created, each child Application has its own source, destination, and policy to manage its resources.
 
-Nguồn cha có thể là YAML thuần, Helm hoặc Kustomize theo thiết kế. Không bắt buộc tạo một chart chỉ để dùng pattern này.
+The parent source can be plain YAML, Helm, or Kustomize by design. Creating a Helm chart is not mandatory just to use this pattern.
 
-Đây là một lựa chọn cho việc khai báo một tập Application có cấu hình riêng. Hướng dẫn bootstrap hiện tại của Argo CD khuyến nghị xem ApplicationSet/cluster generator cho nhiều tình huống phổ biến, đồng thời trình bày App of Apps như lựa chọn thay thế. [Cluster Bootstrapping](https://argo-cd.readthedocs.io/en/stable/operator-manual/cluster-bootstrapping/).
+This is an option for declaring a set of Applications with distinct configurations. Current Argo CD bootstrapping guidance recommends evaluating ApplicationSet/cluster generators for many common scenarios while presenting App of Apps as an alternative. [Cluster Bootstrapping](https://argo-cd.readthedocs.io/en/stable/operator-manual/cluster-bootstrapping/).
 
-## 8. App of Apps minh họa bằng manifest thuần
+## 8. App of Apps illustrated with plain manifests
 
-Repository bootstrap có thể chứa:
+The bootstrap repository might contain:
 
 ```text
 bootstrap/applications/lab/
@@ -155,7 +155,7 @@ bootstrap/applications/lab/
 └── observability.yaml
 ```
 
-Application cha:
+Parent Application:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -175,7 +175,7 @@ spec:
     namespace: argocd
 ```
 
-Một file con `catalog.yaml` có thể là:
+A child file `catalog.yaml` could be:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -194,105 +194,105 @@ spec:
     namespace: catalog-lab
 ```
 
-File observability cần là Application riêng trỏ tới nguồn/đích thật của thành phần đó, không sao chép nguyên catalog rồi để trùng tên/tài nguyên.
+The observability file must be a separate Application pointing to that component's real source/destination—not a copy of catalog leaving duplicate names/resources.
 
-Cha triển khai đối tượng Application vào nơi Argo CD quản lý; con triển khai workload tới destination của con. Ví dụ chưa bật auto-sync hoặc gắn finalizer để tránh che ý nghĩa bằng mặc định vòng đời được copy thiếu hiểu biết. Trước khi dùng thực tế vẫn cần thiết kế policy và quyền đầy đủ.
+The parent deploys Application objects into where Argo CD manages them; children deploy workloads to each child's destination. The example omits auto-sync or finalizers to avoid obscuring intent with lifecycle defaults copied without understanding. Full policies and permissions still need to be designed before real use.
 
-## 9. App of Apps có ranh giới quyền quản trị
+## 9. App of Apps carries administrative permission boundaries
 
-Khả năng tạo/sửa Application có thể cho phép chọn project và destination có quyền mạnh. Tài liệu bootstrap gọi App of Apps là công cụ dành cho quản trị viên, yêu cầu quyền ghi/review repository cha được kiểm soát và đặc biệt chú ý field project. [App of Apps và quyền quản trị](https://argo-cd.readthedocs.io/en/stable/operator-manual/cluster-bootstrapping/#app-of-apps-pattern-alternative).
+The ability to create/modify Applications can allow choosing powerful projects and destinations. The bootstrapping documentation describes App of Apps as an administrator tool requiring controlled write/review access on the parent repository and particular attention to the `project` field. [App of Apps and admin permissions](https://argo-cd.readthedocs.io/en/stable/operator-manual/cluster-bootstrapping/#app-of-apps-pattern-alternative).
 
-Vì vậy, chọn pattern này là quyết định về quyền, không chỉ về bố cục thư mục. Người có thể sửa file con trong repo cha có thể tác động khai báo Application; phải giới hạn phạm vi phù hợp với mô hình tổ chức.
+Therefore, choosing this pattern is a permissions decision, not just a directory layout choice. Anyone who can edit child files in the parent repo can influence Application declarations; scope must be restricted to fit the organizational model.
 
-ApplicationSet cũng cần kiểm soát dữ liệu generator và template. Nếu người không phù hợp được thay những giá trị quyết định project, source hoặc destination, một generator thuận tiện có thể mở rộng phạm vi ngoài dự định. [ApplicationSet Security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/).
+ApplicationSet also requires controlling generator data and templates. If unauthorized users can alter values determining `project`, `source`, or `destination`, a convenient generator can unintentionally expand scope. [ApplicationSet Security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/).
 
-Với cả hai, hãy hỏi ai được đổi dữ liệu đầu vào, thay đổi nào cần review và kết quả sinh Application bị giới hạn bằng quyền nào.
+For both, ask who can modify input data, which changes require review, and what permissions bound the resulting Applications.
 
-## 10. Hai vòng đối soát cần được quan sát riêng
+## 10. Two reconciliation loops must be observed separately
 
-| Mô hình | Vòng quản lý khai báo | Vòng quản lý workload |
+| Pattern | Declaration management loop | Workload management loop |
 | --- | --- | --- |
-| Multi-source | Application đã khai báo nhận nhiều nguồn | Cùng Application đối soát tập resource |
-| ApplicationSet | Controller sinh/cập nhật Application | Mỗi Application đối soát resource của nó |
-| App of Apps | Application cha đối soát các Application con | Mỗi Application con đối soát workload |
+| Multi-source | Declared Application receives multiple sources | Same Application reconciles resource set |
+| ApplicationSet | Controller generates/updates Applications | Each Application reconciles its resources |
+| App of Apps | Parent Application reconciles child Applications | Each child Application reconciles workloads |
 
-Cha Synced có thể chỉ chứng minh các Application con đã được khai báo đúng. Nó không tự chứng minh mọi workload con Healthy hoặc đạt kiểm tra chức năng. Tương tự, ApplicationSet sinh đủ số Application chưa chứng minh chúng đều render/sync thành công.
+A `Synced` parent may only prove the child Applications were declared properly. It does not prove all child workloads are `Healthy` or pass functional checks. Likewise, an ApplicationSet generating the expected number of Applications does not prove they all rendered/synced successfully.
 
-Khi điều tra, lần theo chuỗi: dữ liệu sinh/kê khai → Application cụ thể → source/render → operation → live workload. Dừng ở lớp đầu tiên sẽ bỏ sót lỗi thực tế ở lớp sau.
+When investigating, trace the chain: generator/declaration data → specific Application → source/render → operation → live workload. Stopping at the first layer misses actual failures in later layers.
 
-## 11. Thứ tự danh sách không thay cho orchestration
+## 11. List order does not substitute for orchestration
 
-Multi-source không có nghĩa sync xong nguồn thứ nhất rồi mới tới nguồn thứ hai. Generator list của ApplicationSet cũng không tự tạo một thứ tự rollout theo dòng YAML.
+Multi-source does not mean finishing sync on the first source before moving to the second. Nor does an ApplicationSet list generator create a YAML-line rollout order.
 
-App of Apps có thể kết hợp cơ chế sync/health phù hợp, nhưng không mặc định rằng thứ tự file hay một nhãn trên Application con bảo đảm dependency nghiệp vụ đã sẵn sàng. Cần kiểm tra health assessment và cơ chế điều phối của phiên bản/cài đặt thực tế.
+App of Apps can be paired with appropriate sync/health mechanisms, yet do not assume file order or a label on a child Application guarantees business dependencies are ready. Check health assessments and orchestration features of your actual version/installation.
 
-Nếu ứng dụng phụ thuộc CRD/controller, database migration hoặc dịch vụ nền, thiết kế điều kiện sẵn sàng, thứ tự và cách thất bại rõ ràng. Không coi bất kỳ pattern nào là một giao dịch nguyên tử cho mọi workload/dữ liệu.
+If an application depends on CRDs/controllers, database migrations, or backing services, design explicit readiness conditions, ordering, and failure handling. Do not treat any pattern as an atomic transaction across all workloads/data.
 
-Một nhu cầu triển khai tuần tự mạnh có thể cần tính năng điều phối được hỗ trợ riêng, cùng kiểm chứng; việc đổi multi-source sang App of Apps không tự giải quyết toàn bộ dependency.
+Strong sequential deployment needs may require dedicated supported orchestration features and verification; switching from multi-source to App of Apps does not automatically solve all dependencies.
 
-## 12. Đánh giá xóa ở cả cấp khai báo và workload
+## 12. Evaluate deletion at both declaration and workload levels
 
-| Thay đổi | Điều cần kiểm tra |
+| Change | What to check |
 | --- | --- |
-| Bỏ một source khỏi multi-source | Resource nào mất khỏi desired và policy prune |
-| Bỏ phần tử generator | Application nào không còn được sinh; policy controller |
-| Xóa ApplicationSet | OwnerReferences, Application con và finalizer workload |
-| Bỏ file Application con khỏi repo cha | Parent prune có xóa đối tượng con không? |
-| Xóa Application con | Finalizer và policy đối với resource của con |
+| Remove a source from multi-source | Which resources drop from desired state and prune policy |
+| Remove a generator element | Which Application stops being generated; controller policy |
+| Delete ApplicationSet | `ownerReferences`, child Applications, and workload finalizers |
+| Remove child Application file from parent repo | Does parent prune delete the child object? |
+| Delete child Application | Finalizers and deletion policy on child's resources |
 
-Với ApplicationSet, ownerReferences và resource finalizer tham gia các lớp vòng đời khác nhau. Tùy chọn giữ workload khi xóa không đồng nghĩa giữ nguyên các đối tượng Application; cần đọc đúng chính sách và trạng thái hiện có. [Application Pruning & Resource Deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/).
+With ApplicationSet, `ownerReferences` and resource finalizers participate in different lifecycle layers. Choosing to retain workloads on deletion does not mean retaining the Application objects; read the active policy and current state carefully. [Application Pruning & Resource Deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/).
 
-Với App of Apps, parent có thể xóa đối tượng Application con theo prune, rồi finalizer của con có thể tiếp tục tác động workload. Không copy finalizer/auto-prune từ ví dụ mà bỏ qua hiệu ứng dây chuyền.
+With App of Apps, the parent can delete a child Application object via prune, and the child's finalizer can then cascade to workloads. Do not copy finalizers/auto-prune from examples while ignoring cascading effects.
 
-Khi chuyển mô hình, kiểm tra ownership và retention trước. Không xóa controller/cha cũ rồi hy vọng mô hình mới sẽ tự nhận tài nguyên an toàn.
+When migrating between patterns, check ownership and retention first. Do not delete the old controller/parent hoping the new pattern will safely adopt resources on its own.
 
-## 13. Ba mô hình có thể kết hợp khi mỗi lớp rõ trách nhiệm
+## 13. The three patterns can combine when each layer has clear responsibilities
 
-Ví dụ hợp lý:
+A sensible example:
 
 ```text
-ApplicationSet theo dữ liệu cluster
-    → tạo Application catalog cho mỗi cluster
-        → mỗi Application dùng multi-source chart + values
+ApplicationSet over cluster data
+    → generates catalog Application per cluster
+        → each Application uses multi-source chart + values
 ```
 
-Hoặc một nguồn bootstrap quản lý khai báo ApplicationSet; ApplicationSet tiếp tục sinh các Application theo dữ liệu. Mỗi lớp cần có nguồn sở hữu, quyền và vòng đời được ghi nhận.
+Or a bootstrap source manages the ApplicationSet declaration; the ApplicationSet in turn generates Applications from data. Each layer must have documented ownership, permissions, and lifecycle.
 
-Điều cần tránh là hai cơ chế cùng quản lý một đối tượng Application, chẳng hạn vừa để ApplicationSet sinh catalog-lab vừa để parent App of Apps khai báo lại cùng đối tượng đó. Chúng có thể ghi đè ý định của nhau.
+What to avoid is having two mechanisms manage the same Application object—for example, both letting an ApplicationSet generate `catalog-lab` and letting a parent App of Apps declare that same object. They can overwrite each other's intent.
 
-Tương tự, các Application riêng vẫn không nên tranh cùng một workload resource. Tách số Application chưa đủ; cần kiểm tra định danh tài nguyên cấp namespace và cấp cluster mà từng Application sinh.
+Similarly, separate Applications must still avoid contending for the same workload resource. Separating Application counts is not enough; check the namespaced and cluster-scoped resource identities emitted by each Application.
 
-Chỉ thêm lớp khi nó giải quyết một quan hệ cụ thể. Nhiều tầng cha/template hơn đồng nghĩa cần lần theo nhiều nguồn hơn khi điều tra hoặc khôi phục.
+Add a layer only when it solves a concrete relationship. More parent/template layers mean tracing more sources during incident investigation or recovery.
 
-## 14. Chọn mô hình qua các tình huống cụ thể
+## 14. Choose patterns across concrete scenarios
 
-| Tình huống | Lựa chọn cần ưu tiên xem xét | Lý do |
+| Scenario | Pattern to consider first | Rationale |
 | --- | --- | --- |
-| Một bản catalog dùng chart ngoài và values Git | Multi-source | Nhiều đầu vào cho cùng desired của một Application |
-| Cùng catalog trên nhiều cluster cùng mẫu | ApplicationSet | Sinh Application từ dữ liệu/generator |
-| Nhiều môi trường cùng cấu trúc nhưng revision khác | ApplicationSet với dữ liệu kiểm soát | Giữ đơn vị sync riêng cho từng môi trường |
-| Tập Application bootstrap có khai báo riêng | ApplicationSet hoặc App of Apps theo thiết kế | Cần quản lý khai báo ở cấp Application |
-| Ba dịch vụ độc lập khác team/quyền | Các Application riêng | Ranh giới vận hành/quyền cần độc lập |
-| Một chart cần chỉnh vài field môi trường | Values/overlay/patch phù hợp | Có thể chưa cần thêm nhiều nguồn hoặc lớp cha |
+| One `catalog` instance using external chart and Git values | Multi-source | Multiple inputs for the same desired state of one Application |
+| Same `catalog` across multiple clusters from one template | ApplicationSet | Generates Applications from data/generators |
+| Multiple environments with identical structure but different revisions | ApplicationSet with controlled data | Keeps an independent sync unit per environment |
+| Set of bootstrap Applications with distinct declarations | ApplicationSet or App of Apps per design | Needs declaration management at the Application level |
+| Three independent services with different teams/permissions | Separate Applications | Operational/permission boundaries must remain independent |
+| One chart needing a few environment field tweaks | Appropriate values/overlay/patch | May not need multiple sources or parent layers |
 
-Đây là gợi ý dựa trên quan hệ, không phải luật rằng mỗi tình huống chỉ có một cấu hình hợp lệ. Cần chứng minh nơi sở hữu cấu hình, phạm vi tác động, kiểm soát quyền và cách quan sát.
+These are relationship-based guidelines, not a rule that each scenario has only one valid configuration. You must substantiate configuration ownership, blast radius, access control, and observability.
 
-Khi số nguồn trong một Application tăng dài hoặc mọi thay đổi phải qua cùng policy dù thành phần độc lập, hãy xem lại ranh giới ứng dụng trước khi thêm workaround.
+When the source list in one Application grows long or every change must pass the same policy despite independent components, revisit the application boundary before adding workarounds.
 
-## 15. Thực hành quyết định và kiểm tra kết quả khai báo
+## 15. Practice choosing and inspecting declarative results
 
-Không cần triển khai cả ba mô hình để hoàn thành bài. Với một hệ thống lab, viết mapping dự kiến:
+You do not need to deploy all three patterns to complete this lesson. For a lab system, write out the expected mapping:
 
 ```text
-Đầu vào nào?       Chart, values, manifest, dữ liệu cluster/môi trường
-Tạo bao nhiêu App? Tên và destination của từng Application
-Ai sở hữu spec?    File Application, template ApplicationSet hay repo cha
-Ai được sửa?       Quyền nguồn, project và dữ liệu generator
-Đổi/xóa gì?        Phạm vi Application và workload liên quan
-Quan sát ở đâu?    Controller/parent, Application con và live resource
+Which inputs?         Charts, values, manifests, cluster/environment data
+How many Apps?        Name and destination of each Application
+Who owns the spec?    Application file, ApplicationSet template, or parent repo
+Who can edit?         Source, project, and generator data permissions
+What changes/deletes? Application scope and related workloads
+Where to observe?     Controller/parent, child Applications, and live resources
 ```
 
-Nếu có môi trường được phép quan sát, dùng các lệnh đọc và thay context/namespace theo cài đặt thật:
+If you have an environment you are permitted to inspect, use read-only commands substituting your real context/namespace:
 
 ```bash
 kubectl --context management-cluster -n argocd get applicationsets
@@ -300,20 +300,20 @@ kubectl --context management-cluster -n argocd get applications
 argocd app get catalog-lab --refresh
 ```
 
-Với ApplicationSet, xem Application thực sự sinh ra có đúng tên, source, destination và policy không. Với App of Apps, đọc manifest của cha để xác nhận nó đang sinh các Application, rồi đọc trạng thái con riêng. Với multi-source, đọc toàn bộ source revisions và manifest tổng hợp.
+For ApplicationSet, check whether the generated Applications have the right names, sources, destinations, and policies. For App of Apps, inspect the parent manifests to confirm it emits the Applications, then inspect each child's status separately. For multi-source, inspect all source revisions and combined manifests.
 
-Kết quả mong đợi là giải thích được chuỗi quản lý; không cần sửa live hoặc xóa một thành phần để thử hiệu ứng cascade.
+The expected outcome is being able to explain the management chain; you do not need to modify live resources or delete a component just to test cascading effects.
 
-## 16. Tự kiểm tra
+## 16. Self-check
 
-Một đội muốn triển khai catalog trên 20 cluster, mỗi cluster có values riêng. Họ định đưa 20 nguồn vào một Application, sau đó thêm ba dịch vụ nền độc lập vào cùng danh sách để bootstrap. Họ cũng muốn xóa một phần tử là xóa đúng workload liên quan và chờ tất cả thành phần sẵn sàng theo thứ tự YAML.
+A team wants to deploy `catalog` across 20 clusters, each with its own values. They plan to put 20 sources into one Application, then add three independent backing services into the same list for bootstrapping. They also want deleting one entry to delete the corresponding workloads and wait for all components to become ready in YAML order.
 
-Hãy đề xuất lại:
+Propose a better design:
 
-1. Đâu là đơn vị Application phù hợp và mỗi bản cần những đầu vào nào?
-2. Generator/template giúp phần lặp ra sao?
-3. Những dịch vụ nền có cần Application/quyền/vòng đời riêng không?
-4. Có cần lớp bootstrap nào, ai được quản lý lớp đó?
-5. Phải thiết kế những gì ngoài pattern để xử lý thứ tự và vòng đời xóa?
+1. What is the right Application unit, and which inputs does each instance need?
+2. How do generators/templates handle the repetitive part?
+3. Do the backing services need separate Applications, permissions, and lifecycles?
+4. Is a bootstrap layer needed, and who should manage that layer?
+5. What must be designed outside the pattern to handle ordering and deletion lifecycles?
 
-Hoàn thành bài khi bạn chọn mô hình bằng **quan hệ đầu vào, số Application và quyền/vòng đời cần quản lý**, đồng thời chỉ rõ nơi quan sát từng vòng đối soát. Cấu trúc GitOps khi đó phản ánh hệ thống thực tế và có thể vận hành khi thay đổi hoặc xảy ra sự cố.
+You complete this lesson when you choose patterns by **input relationships, Application cardinality, and permissions/lifecycles to manage**, while identifying where to inspect each reconciliation loop. Your GitOps structure then reflects the real system and remains operable during changes or incidents.

@@ -1,115 +1,115 @@
-# Phân biệt lỗi DNS, TLS, kết nối và phản hồi lỗi HTTP
+# Distinguishing DNS, TLS, Connection, and HTTP Error Responses
 
-“Gọi API thất bại” chưa phải mô tả đủ để sửa lỗi. Không phân giải được hostname, không mở được kết nối, không xác minh được chứng thư và nhận được `403 Forbidden` là những tình huống khác nhau. Chúng cần bằng chứng, cách xử lý và chính sách retry khác nhau.
+"The API call failed" is not specific enough to fix a bug. Failing to resolve a hostname, failing to open a connection, failing to verify a certificate, and receiving `403 Forbidden` are different situations. They require different evidence, handling, and retry policies.
 
-Trong chương **Nền tảng HTTP** của module **INTEGRATION_API_REST**, bài học này xây dựng cách phân loại lỗi theo giai đoạn và theo chặng giao tiếp. Bạn sẽ liên hệ các lỗi với hợp đồng REST, gateway, xác thực, idempotency, kiểm thử và cách bắt lỗi trong Java/Spring hoặc công nghệ tương đương.
+In the **HTTP Foundations** chapter of the **INTEGRATION_API_REST** module, this lesson builds a fault-classification framework by phase and by communication hop. You will relate failures to REST contracts, gateways, authentication, idempotency, testing, and error handling in Java/Spring or equivalent technologies.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt lỗi DNS, lỗi thiết lập hoặc duy trì kết nối, lỗi TLS và response HTTP báo lỗi.
-- Giải thích vì sao timeout phía client không tự trở thành HTTP `504`.
-- Nhận biết sự khác nhau giữa điều client quan sát và nguyên nhân ở phía gateway/upstream.
-- Đọc exception, exit code và mã trạng thái mà không trộn chúng thành một loại.
-- Chọn bước chẩn đoán, thông tin log và cách retry phù hợp với khả năng request đã được thực hiện.
+- Distinguish DNS errors, connection setup/maintenance errors, TLS errors, and HTTP error responses.
+- Explain why a client-side timeout does not automatically become HTTP `504`.
+- Recognize differences between what a client observes and root causes at the gateway/upstream.
+- Read exceptions, exit codes, and status codes without conflating them into one category.
+- Choose diagnostic steps, logging fields, and retry strategies matching the likelihood that a request executed.
 
-## 2. Một lần gọi HTTPS diễn ra qua những giai đoạn nào?
+## 2. What Phases Does an HTTPS Call Pass Through?
 
-### 2.1. Mô hình đơn giản cho kết nối mới dùng TCP
+### 2.1. Simple Model for a Fresh TCP Connection
 
-Với HTTPS qua HTTP/1.1 hoặc HTTP/2 trên một kết nối TCP mới, có thể hình dung:
+For HTTPS over HTTP/1.1 or HTTP/2 on a fresh TCP connection, picture:
 
 ~~~mermaid
 flowchart LR
-    A[Đọc URI và cấu hình] --> B[Phân giải hostname]
-    B --> C[Thiết lập TCP]
-    C --> D[Thương lượng TLS]
-    D --> E[Gửi HTTP request]
-    E --> F[Nhận response header]
-    F --> G[Đọc content]
-    G --> H[Giải mã và xử lý dữ liệu]
+    A[Read URI and config] --> B[Resolve hostname]
+    B --> C[Establish TCP]
+    C --> D[Negotiate TLS]
+    D --> E[Send HTTP request]
+    E --> F[Receive response headers]
+    F --> G[Read content]
+    G --> H[Decode and process data]
 ~~~
 
-Ví dụ URI:
+Example URI:
 
 ~~~text
 https://api.example.test:443/orders/ord-1042
-        └─ hostname ──┘       └─ đường dẫn ─┘
+        └─ hostname ──┘       └──── path ────┘
 ~~~
 
-Hostname, cổng, giao thức và đường dẫn đóng vai trò khác nhau. DNS không tìm đơn hàng theo đường dẫn; TLS không quyết định người dùng có quyền hủy đơn; HTTP `404` không đồng nghĩa DNS không tìm thấy hostname.
+Hostname, port, protocol, and path serve distinct roles. DNS does not look up orders by path; TLS does not decide whether a user may cancel an order; HTTP `404` does not mean DNS failed to find the hostname.
 
-Mô hình trên phục vụ định vị lỗi, không phải mọi request đều thực hiện lại toàn bộ các bước:
+This model helps localize faults, even though not every request runs all steps from scratch:
 
-- DNS có thể dùng cache hoặc cơ chế phân giải khác.
-- Client có thể tái sử dụng kết nối đã mở.
-- Proxy có thể thay đổi nơi thực hiện DNS hoặc tạo thêm bước thiết lập tunnel.
-- HTTP/3 dùng QUIC; không áp nguyên chuỗi “TCP rồi TLS” cho mọi phiên bản HTTP.
-- Chuyển hướng có thể dẫn tới hostname khác và một chuỗi trao đổi mới.
+- DNS may use caches or other resolution mechanisms.
+- Clients may reuse already-open connections.
+- Proxies may change where DNS runs or add a tunnel setup step.
+- HTTP/3 uses QUIC; do not apply "TCP then TLS" literally to every HTTP version.
+- Redirects can lead to another hostname and a fresh exchange sequence.
 
-### 2.2. Bằng chứng ở giai đoạn sau không chứng minh toàn bộ hệ thống hoạt động
+### 2.2. Evidence at a Later Phase Does Not Prove the Entire System Is Healthy
 
-Đọc được response HTTP thực từ một peer HTTPS cho thấy chặng với peer đó đã hoạt động đủ để trao đổi HTTP. Điều đó không chứng minh dịch vụ nghiệp vụ phía sau gateway khỏe mạnh, cũng không chứng minh request vừa thực hiện một truy vấn DNS mới.
+Reading a real HTTP response from an HTTPS peer shows the hop to that peer functioned well enough to exchange HTTP. It does not prove the business service behind a gateway is healthy, nor that the request just performed a fresh DNS lookup.
 
-Ngược lại, không nhận được response hoàn chỉnh không đủ để kết luận request chưa tới server. Lỗi có thể xảy ra sau khi server đã xử lý nhưng trước khi client đọc được kết quả.
+Conversely, failing to receive a complete response is not proof the request never reached the server. Failures can happen after the server processed the call yet before the client read the outcome.
 
-## 3. Lỗi DNS: chưa tìm được địa chỉ cần dùng
+## 3. DNS Errors: Unable to Locate the Target Address
 
-### 3.1. DNS trả lời câu hỏi nào?
+### 3.1. What Question Does DNS Answer?
 
-DNS tham gia chuyển tên như `api.example.test` thành thông tin địa chỉ cần cho việc kết nối. Trong một môi trường thực tế, quá trình phân giải còn chịu ảnh hưởng của resolver, cache, cấu hình mạng, VPN, file hosts và service discovery.
+DNS helps translate names like `api.example.test` into address information needed to connect. In real environments, resolution is also affected by resolvers, caches, network config, VPNs, hosts files, and service discovery.
 
-Những tình huống cần phân biệt:
+Cases to distinguish:
 
-| Hiện tượng | Ý nghĩa định hướng | Chưa thể kết luận |
+| Symptom | Diagnostic Lead | Cannot Yet Conclude |
 |---|---|---|
-| Tên không tồn tại theo kết quả phân giải | Có thể sai hostname hoặc thiếu bản ghi trong vùng đang hỏi | Toàn bộ dịch vụ đã bị xóa |
-| Resolver trả lỗi xử lý | Hệ thống phân giải gặp vấn đề hoặc không hoàn tất được truy vấn | API đang trả HTTP 500 |
-| Không nhận trả lời trước timeout | Có thể lỗi đường tới resolver, resolver chậm hoặc cấu hình sai | Hostname chắc chắn không tồn tại |
-| Trả địa chỉ không mong đợi | Có thể cache cũ, split DNS, cấu hình hoặc đích đã đổi | Lỗi luôn xuất hiện dưới dạng DNS exception |
+| Name does not exist per resolution result | Possible typo in hostname or missing record in queried zone | Entire service was deleted |
+| Resolver returns a processing failure | Resolution system has an issue or could not finish query | API is returning HTTP 500 |
+| No reply before timeout | Possible path issue to resolver, slow resolver, or misconfiguration | Hostname definitely does not exist |
+| Returns unexpected address | Possible stale cache, split DNS, misconfig, or target changed | Error always surfaces as a DNS exception |
 
-Một bản ghi DNS sai nhưng vẫn trả được địa chỉ có thể dẫn tới lỗi kết nối, chứng thư không khớp hoặc HTTP `404` ở một dịch vụ khác. Vì vậy, chỉ nhìn tên exception không đủ để xác nhận cấu hình DNS đúng.
+A wrong DNS record that still returns an IP can produce connection errors, certificate mismatches, or HTTP `404` from a different service. Looking solely at exception class names does not prove DNS configuration is right.
 
-### 3.2. Biểu hiện ở client
+### 3.2. Client-Side Symptoms
 
-Ví dụ thông báo có thể gặp:
+Common messages you may encounter:
 
 ~~~text
 Could not resolve host
 UnknownHostException
-UnresolvedAddressException trong chuỗi nguyên nhân
+UnresolvedAddressException in the cause chain
 ~~~
 
-Tên exception và cách bọc nguyên nhân phụ thuộc thư viện, JDK và đường gọi. Một exception ngoài cùng mang tên kết nối vẫn có thể chứa nguyên nhân địa chỉ chưa phân giải ở bên trong.
+Exact exception names and wrapping depend on library, JDK, and call path. An outer exception named after connection failure can still wrap an unresolved-address root cause inside.
 
-Nếu chính client không phân giải được đích cần kết nối và chưa có trao đổi HTTP tương ứng, nó không nhận được một HTTP status do đích đó trả. Không tự ghi “DNS trả 404”; lỗi tên miền và response `404 Not Found` thuộc hai lớp khác nhau.
+If the client itself cannot resolve the target and no HTTP exchange occurred, it never received an HTTP status from that target. Never record "DNS returned 404"; domain name failures and `404 Not Found` responses belong to different layers.
 
-### 3.3. Chẩn đoán đúng môi trường
+### 3.3. Diagnosing the Exact Environment
 
-Hãy so sánh:
+Compare:
 
-- Hostname thực trong URI sau khi áp cấu hình.
-- Kết quả phân giải từ chính máy, container hoặc pod đang lỗi.
-- Resolver đang dùng, VPN và mạng mà tiến trình truy cập.
-- Tập địa chỉ IPv4/IPv6 và địa chỉ client đã thử.
-- Cache của hệ điều hành, runtime và thành phần discovery nếu có.
+- The actual hostname in the URI after configuration is applied.
+- Resolution output from the exact machine, container, or pod experiencing the failure.
+- Which resolver, VPN, and network the process uses.
+- IPv4/IPv6 address sets and which address the client tried.
+- OS, runtime, and discovery caches if present.
 
-Kết quả phân giải thành công trên laptop chưa chứng minh một container hoặc gateway có cùng kết quả. Không sửa URL thành một IP tùy ý rồi kết luận DNS đã được xử lý, vì việc đó còn có thể thay đổi TLS và định tuyến.
+Successful resolution on a laptop does not prove a container or gateway resolves the same way. Never swap a URL to an arbitrary IP and claim DNS is solved, as doing so alters TLS verification and routing too.
 
-## 4. Lỗi kết nối: không thiết lập được hoặc không giữ được đường trao đổi
+## 4. Connection Errors: Cannot Establish or Maintain the Channel
 
-### 4.1. Connection refused và connect timeout
+### 4.1. Connection Refused and Connect Timeout
 
-**Connection refused** thường cho thấy một thành phần trên đường kết nối chủ động từ chối. Ví dụ, không có tiến trình lắng nghe tại cổng được gọi hoặc chính sách mạng trả từ chối.
+**Connection refused** typically means an element on the connection path actively rejected the attempt—for instance, no process listening on that port or a network policy returning a refusal.
 
-**Connect timeout** cho thấy việc thiết lập kết nối không hoàn tất trong ngân sách thời gian của client. Có thể liên quan firewall bỏ gói, định tuyến, địa chỉ không tới được, tải hệ thống hoặc vấn đề mạng khác.
+**Connect timeout** means connection setup did not finish within the client's time budget. This may involve firewall packet drops, routing, unreachable addresses, load, or other network issues.
 
-Hai thông báo này không chỉ ra duy nhất một nguyên nhân. “Timeout chắc chắn do server xử lý chậm” là kết luận vượt quá bằng chứng nếu TCP còn chưa được thiết lập.
+Neither message points to a single cause. "Timeout definitely means the server is slow" goes beyond the evidence if TCP has not even been established.
 
-### 4.2. Reset, EOF và mất kết nối giữa chừng
+### 4.2. Reset, EOF, and Mid-Stream Drops
 
-Kết nối có thể bị ngắt sau khi đã thiết lập:
+A connection can break after being established:
 
 ~~~text
 Connection reset
@@ -117,53 +117,53 @@ Unexpected EOF
 Connection closed before response completed
 ~~~
 
-Cần hỏi lỗi xuất hiện:
+Ask when the error occurred:
 
-1. Trước khi gửi request?
-2. Trong lúc gửi header/body?
-3. Sau khi gửi xong nhưng chưa nhận response header?
-4. Sau khi nhận status nhưng đang đọc content?
+1. Before sending the request?
+2. While sending headers/body?
+3. After finishing sending, before receiving response headers?
+4. After receiving status, while reading content?
 
-Một reset sau khi gửi request có thể để lại **kết quả nghiệp vụ chưa biết**. Server có thể chưa thực hiện, đang thực hiện hoặc đã hoàn tất. Exception kết nối không tự mang câu trả lời về giao dịch.
+A reset after sending the request can leave an **unknown business outcome**. The server might not have executed it, might be executing it, or might have finished. Connection exceptions carry no answer about transaction status.
 
-### 4.3. Không phải mọi thời gian chờ đều là connect timeout
+### 4.3. Not Every Wait Is a Connect Timeout
 
-Client có thể chờ lấy connection từ pool, chờ phản hồi, chờ byte tiếp theo hoặc chờ hoàn tất một deadline ứng dụng. Những timeout này có ý nghĩa khác nhau.
+A client can wait to acquire a connection from a pool, wait for a response, wait for the next byte, or wait against an overall application deadline. These timeouts mean different things.
 
-Nếu pool đã cạn nhưng mạng bình thường, tăng connect timeout không giải quyết nguyên nhân. Nếu response body bị ngắt, đổi DNS cũng chưa có cơ sở. Đặt tên metric và log theo giai đoạn thực sự quan sát được.
+If the pool is exhausted while the network is healthy, increasing connect timeout fixes nothing. If the response body gets cut off, changing DNS has no basis. Name metrics and logs after the exact phase observed.
 
-## 5. Lỗi TLS: không thiết lập hoặc duy trì được kênh bảo mật phù hợp
+## 5. TLS Errors: Cannot Establish or Maintain a Proper Secure Channel
 
-### 5.1. Những nguyên nhân thường gặp
+### 5.1. Common Causes
 
-| Nhóm vấn đề | Ví dụ |
+| Issue Group | Examples |
 |---|---|
-| Tin cậy chứng thư | Client không xây dựng được chuỗi tới CA mà truststore tin cậy |
-| Thời hạn | Chứng thư hết hạn hoặc chưa có hiệu lực theo thời gian kiểm tra |
-| Danh tính đích | Hostname trong URI không khớp danh tính được chứng thư xác nhận |
-| Thương lượng | Các bên không tìm được cấu hình TLS/giao thức ứng dụng phù hợp |
-| Xác thực hai chiều | Server yêu cầu chứng thư client nhưng client thiếu hoặc không đáp ứng chính sách |
-| Thiết bị trung gian | Proxy hoặc thiết bị kiểm tra TLS đưa vào một chuỗi chứng thư khác |
+| Certificate trust | Client cannot build a chain to a CA trusted by its truststore |
+| Validity period | Certificate expired or not yet valid against the verification clock |
+| Target identity | URI hostname does not match identities certified in the certificate |
+| Negotiation | Sides fail to agree on compatible TLS/application-protocol parameters |
+| Mutual auth | Server requires a client certificate, yet client lacks one or fails policy |
+| Middlebox | Proxy or TLS-inspection device injects a different certificate chain |
 
-Biểu hiện có thể là `SSLHandshakeException`, thông báo kiểm tra đường dẫn chứng thư, hostname mismatch hoặc TLS alert. TLS có hệ thống alert riêng; các giá trị như `handshake_failure`, `certificate_expired`, `unknown_ca` không phải HTTP status. [RFC 8446 về TLS alert](https://www.rfc-editor.org/rfc/rfc8446.html#section-6).
+Symptoms include `SSLHandshakeException`, certificate path-building failures, hostname mismatches, or TLS alerts. TLS has its own alert system; codes like `handshake_failure`, `certificate_expired`, or `unknown_ca` are not HTTP statuses. [RFC 8446 on TLS alerts](https://www.rfc-editor.org/rfc/rfc8446.html#section-6).
 
-### 5.2. Kết nối TCP thành công chưa chứng minh TLS thành công
+### 5.2. TCP Success Does Not Prove TLS Success
 
-Một cổng 443 có thể chấp nhận TCP nhưng gửi chứng thư sai, yêu cầu mTLS chưa được cấu hình hoặc thậm chí không phục vụ TLS như client mong đợi.
+Port 443 may accept TCP yet present the wrong certificate, require unconfigured mTLS, or not even speak TLS as expected.
 
-Tương tự, bắt tay TLS thành công chỉ xác nhận các điều kiện TLS tương ứng. Nó không cấp quyền đọc mọi tài nguyên. Một request sau đó vẫn có thể nhận `401` hoặc `403` ở tầng HTTP.
+Likewise, a successful TLS handshake only confirms the corresponding TLS conditions. It grants no permission to read arbitrary resources. A subsequent request can still receive `401` or `403` at the HTTP layer.
 
-### 5.3. Sửa theo danh tính và nguồn tin cậy
+### 5.3. Fix Identity and Trust Sources Properly
 
-Các điểm kiểm tra gồm hostname, SNI theo cách client gửi, chuỗi chứng thư server cung cấp, truststore thực được tiến trình dùng, thời gian hệ thống và cấu hình mTLS.
+Check hostname, SNI sent by the client, the certificate chain served by the server, the truststore actually used by the process, system time, and mTLS config.
 
-Giữ cơ chế xác minh chứng thư trong luồng tích hợp. Tắt kiểm tra xác minh làm mất một phần bảo đảm danh tính và có thể che khuất nguyên nhân cấu hình. Đổi URI từ hostname sang IP cũng có thể tạo lỗi hostname mới, ngay cả khi IP đúng.
+Keep certificate verification enabled in integration paths. Disabling verification weakens identity guarantees and masks configuration bugs. Changing a URI from hostname to IP can also introduce a new hostname error even when the IP is right.
 
-Nếu bắt tay TLS của chính chặng đó thất bại trước khi trao đổi HTTP, không có response JSON chuẩn nào từ ứng dụng ở phía bên kia chặng đó để client đọc. Một gateway đã hoàn tất TLS với client vẫn có thể tạo response HTTP riêng cho lỗi TLS ở chặng upstream; đây là trường hợp khác.
+If the TLS handshake on that hop fails before HTTP exchange begins, no standard JSON error response from the application on the other side exists for the client to read. A gateway that finished TLS with the client can still synthesize an HTTP response for an upstream TLS failure; that is a separate case.
 
-## 6. Phản hồi lỗi HTTP: đã có thông điệp HTTP để diễn giải
+## 6. HTTP Error Responses: An HTTP Message Exists to Interpret
 
-### 6.1. Một response 503 là thông tin khác với exception timeout
+### 6.1. A 503 Response Is Information, Not a Timeout Exception
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -177,76 +177,76 @@ Retry-After: 30
 }
 ~~~
 
-Ở đây có status `503`, header và body theo hợp đồng JSON minh họa. Client cần xử lý response thay vì báo chung “không kết nối được”.
+Here there is status `503`, headers, and a body matching an illustrative JSON contract. Clients should handle the response rather than reporting a generic "could not connect."
 
-`Retry-After: 30` gợi ý khoảng chờ tính bằng giây trong ví dụ. Việc retry còn phụ thuộc thao tác, khả năng chống lặp và deadline của bên gọi; không tự động gửi lại mọi request chỉ vì có header này.
+`Retry-After: 30` suggests a wait in seconds in this example. Whether to retry still depends on operation semantics, deduplication capability, and caller deadline; never automatically retry every request solely because this header appeared.
 
-### 6.2. Một số mã cần phân biệt
+### 6.2. Key Status Codes to Distinguish
 
-| Status | Ý nghĩa cần nhận diện | Hướng xử lý ban đầu |
-|---|---|---|
-| `400` | Request có vấn đề theo ngữ nghĩa kiểm tra của server | Kiểm tra cấu trúc và hợp đồng |
-| `401` | Cần thông tin xác thực hợp lệ cho tài nguyên | Kiểm tra cơ chế xác thực và challenge |
-| `403` | Server từ chối thực hiện | Kiểm tra quyền và chính sách |
-| `404` | Không tìm thấy hoặc không công bố tài nguyên theo ngữ nghĩa response | Kiểm tra URI, định tuyến và quyền liên quan |
-| `409` | Xung đột với trạng thái hiện tại | Đọc dữ liệu lỗi và trạng thái mới |
-| `500` | Điều kiện không mong đợi ngăn server hoàn tất request | Đối chiếu log và mã liên kết |
-| `502` | Gateway/proxy gặp phản hồi upstream không hợp lệ | Kiểm tra chặng gateway–upstream |
-| `503` | Server tạm chưa phục vụ được, chẳng hạn quá tải hoặc bảo trì | Xem chính sách phục hồi và retry |
-| `504` | Gateway/proxy không nhận phản hồi upstream kịp thời | Kiểm tra thời gian chờ và xử lý upstream |
+| Status | Meaning to Recognize | Initial Investigation Lead |
+| --- | --- | --- |
+| `400` | Request has an issue per server validation semantics | Check structure and contract |
+| `401` | Valid authentication credentials required for the resource | Check auth scheme and challenge |
+| `403` | Server refuses to fulfill the request | Check permissions and policy |
+| `404` | Resource not found or not exposed per response semantics | Check URI, routing, and related access rules |
+| `409` | Conflict with current state | Read error details and current state |
+| `500` | Unexpected condition prevented completing the request | Correlate logs and request/correlation IDs |
+| `502` | Gateway/proxy received an invalid upstream response | Inspect gateway–upstream hop |
+| `503` | Server temporarily unable to serve, e.g., overload or maintenance | Check recovery and retry policies |
+| `504` | Gateway/proxy did not receive a timely upstream response | Inspect upstream latency and timeouts |
 
-Các mã 5xx có ngữ nghĩa cụ thể; đặc biệt, `504` là response do thành phần đóng vai gateway/proxy tạo khi chờ upstream, không phải tên chung cho mọi timeout. [RFC 9110, mục 15.6](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.6).
+`5xx` codes have specific semantics; in particular, `504` is a response generated by a gateway/proxy waiting on upstream, not a generic label for every timeout. [RFC 9110, Section 15.6](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.6).
 
-### 6.3. Exception của framework vẫn có thể chứa response HTTP
+### 6.3. Framework Exceptions Can Still Hold HTTP Responses
 
-Một số thư viện Java/Spring biểu diễn response 4xx/5xx bằng exception. Nếu exception giữ status, header và body thì vẫn có phản hồi HTTP, dù API lập trình sử dụng nhánh `catch`.
+Some Java/Spring libraries represent `4xx`/`5xx` responses as exceptions. If an exception carries status, headers, and body, an HTTP response still exists even though code handles it in a `catch` block.
 
-Ngược lại, exception I/O có thể không có status nào. Không lấy sự tồn tại của exception làm tiêu chí duy nhất để phân biệt HTTP error và lỗi truyền thông.
+By contrast, I/O exceptions may have no status at all. Never use the mere presence of an exception as the sole criterion to distinguish HTTP errors from transport errors.
 
-Body lỗi cũng không chắc là JSON. Gateway có thể trả HTML hoặc text. Kiểm tra `Content-Type`, giới hạn dữ liệu đọc và hợp đồng trước khi đưa body vào JSON parser.
+Error bodies are not guaranteed to be JSON either. Gateways can return HTML or plain text. Check `Content-Type`, read size limits, and contract before passing bytes to a JSON parser.
 
-### 6.4. Có status chưa chắc đã đọc xong response
+### 6.4. Having a Status Does Not Guarantee Complete Response Reading
 
-Có thể nhận `200 OK` rồi kết nối bị ngắt giữa body, hoặc đã nhận `503` nhưng không đọc được hết nội dung lỗi. Ghi lại riêng:
+You can receive `200 OK` and then lose the connection mid-body, or receive `503` without reading the full error payload. Track separately:
 
-- Có nhận được status không?
-- Body đã hoàn tất chưa?
-- Dữ liệu đã giải mã và kiểm tra hợp đồng chưa?
+- Was a status received?
+- Did the body complete?
+- Was the payload decoded and validated against the contract?
 
-Một trường `success=true` chỉ dựa vào việc thấy 200 có thể che mất response bị cắt.
+Logging `success=true` solely from seeing `200` can hide truncated responses.
 
-## 7. Nhìn theo từng chặng: client thấy HTTP, upstream lại lỗi mạng
+## 7. Looking Hop by Hop: Client Sees HTTP While Upstream Fails at Network Level
 
-### 7.1. Hai cuộc trao đổi khác nhau
+### 7.1. Two Separate Exchanges
 
 ~~~mermaid
 flowchart LR
-    C[Client] -->|HTTPS thành công| G[Gateway]
-    G -->|DNS, kết nối hoặc TLS gặp lỗi| U[Dịch vụ upstream]
-    G -->|Response HTTP do gateway tạo| C
+    C[Client] -->|HTTPS succeeds| G[Gateway]
+    G -->|DNS, connection, or TLS fails| U[Upstream service]
+    G -->|HTTP response generated by gateway| C
 ~~~
 
-Client có thể nhận `502` hoặc một response khác theo chính sách gateway, trong khi gateway ghi nhận không phân giải được tên upstream.
+The client may receive `502` or another gateway-policy response while the gateway logs a DNS resolution failure for upstream.
 
-Cần phân biệt:
+Separate the perspectives:
 
-| Góc nhìn | Điều được quan sát |
+| Perspective | What Was Observed |
 |---|---|
-| Client | Đã nhận HTTP response từ gateway |
-| Gateway khi gọi upstream | Có thể gặp lỗi DNS/TLS/kết nối và chưa nhận response từ upstream |
-| Dịch vụ nghiệp vụ | Có thể chưa nhận request, hoặc nhận ở một lần thử khác |
+| Client | Received an HTTP response from the gateway |
+| Gateway calling upstream | May have hit a DNS/TLS/connection failure with no upstream response |
+| Business service | May never have received the request, or received it on another attempt |
 
-Không có quy tắc phổ quát “mọi lỗi DNS upstream luôn phải ánh xạ thành 502”. Cách ánh xạ phụ thuộc vai trò, sản phẩm gateway và hợp đồng vận hành. Giữ nguyên nhân chi tiết trong telemetry nội bộ và đọc status theo chặng mà nó được trả.
+There is no universal rule that "every upstream DNS error always maps to 502." Mapping depends on role, gateway product, and operational contract. Record specific root causes in internal telemetry and interpret statuses per the hop that emitted them.
 
-### 7.2. Header Server không đủ xác định nguồn
+### 7.2. The Server Header Is Not Enough to Identify the Source
 
-Header hoặc trang lỗi có thể gợi ý response được tạo bởi proxy, WAF hoặc ứng dụng, nhưng không phải bằng chứng tuyệt đối. Cần kết hợp access log, trace và mã request tại các điểm quan sát.
+Headers or error pages can suggest whether a response came from a proxy, WAF, or application, yet are not absolute proof. Combine access logs, traces, and request IDs across observation points.
 
-Nếu gateway trả lỗi trước khi gọi ứng dụng, việc không thấy log controller là có thể hiểu được. Nếu logging lấy mẫu hoặc lỗi ghi log, thiếu log cũng chưa chứng minh request chưa tới. Kết luận cần dựa trên nhiều dấu hiệu phù hợp.
+If a gateway rejects before calling the app, finding no controller logs makes sense. If logging is sampled or fails to flush, missing logs alone do not prove the request never arrived. Conclusions require corroborating signals.
 
-### 7.3. Không làm mất phân loại khi trả lỗi ra ngoài
+### 7.3. Do Not Lose Classification When Emitting Outbound Failures
 
-Một backend gọi hệ thống khác có thể chọn trả response HTTP cho client của nó. Nó nên giữ riêng trong log:
+A backend calling another service may choose to return an HTTP response to its own client. Keep separate fields in its logs:
 
 ~~~text
 outbound_failure_category=TLS
@@ -255,70 +255,70 @@ inbound_http_status=502
 response_source=this_service
 ~~~
 
-Ví dụ này mô tả chính sách của một dịch vụ, không khẳng định mọi dịch vụ phải dùng 502 cho tình huống đó. `outbound_http_status=null` ngăn hiểu lầm rằng upstream đã trả một status mà nó chưa từng gửi.
+This example depicts one service's policy, not a mandate that every service return 502 for that situation. `outbound_http_status=null` prevents falsely implying upstream returned a status it never sent.
 
-## 8. Timeout không phải một nguyên nhân duy nhất
+## 8. Timeout Is Not a Single Cause
 
-### 8.1. Đọc tên timer trước khi xử lý
+### 8.1. Read Timer Names Before Tuning
 
-| Timer | Điều có thể đang chờ |
+| Timer | What Might Be Waiting |
 |---|---|
-| DNS timeout | Kết quả phân giải |
-| Pool acquisition timeout | Quyền sử dụng một connection hoặc tài nguyên client |
-| Connect timeout | Thiết lập kết nối theo định nghĩa của thư viện |
-| TLS handshake timeout | Hoàn tất thương lượng bảo mật nếu stack có timer riêng |
-| Response/read timeout | Header, byte hoặc hoạt động đọc theo định nghĩa client |
-| Deadline của nghiệp vụ | Toàn bộ thời gian được phép cho thao tác ở một ranh giới |
+| DNS timeout | Resolution result |
+| Pool acquisition timeout | Permission to lease a connection or client resource |
+| Connect timeout | Connection establishment as defined by the library |
+| TLS handshake timeout | Completion of security negotiation if stack has a dedicated timer |
+| Response/read timeout | Headers, bytes, or read operations per client definition |
+| Business deadline | Total allowed time for an operation across a boundary |
 
-Tên và phạm vi timer không đồng nhất giữa các thư viện. Một số thành phần gộp nhiều giai đoạn vào cùng ngân sách. Không suy ra phạm vi chỉ từ một tên cấu hình gần giống.
+Timer names and scopes vary across libraries. Some components fold multiple phases into one budget. Never infer scope solely from a familiar-sounding setting name.
 
-### 8.2. Cùng một hệ thống có thể tạo hai quan sát khác nhau
+### 8.2. The Same System Can Produce Two Different Observations
 
-Giả sử gateway chờ upstream tối đa 5 giây:
+Suppose a gateway waits for upstream up to 5 seconds:
 
-- Nếu client chờ đủ lâu, nó có thể nhận response `504` do gateway tạo.
-- Nếu client hết deadline sau 2 giây, nó có thể nhận exception timeout của chính client trước khi gateway trả response.
+- If the client waits long enough, it can receive `504` generated by the gateway.
+- If the client hits its own 2-second deadline, it raises a client-side timeout exception before the gateway replies.
 
-Trường hợp thứ hai không được ghi thành “đã nhận HTTP 504” nếu client chưa đọc status đó. Có thể gateway tạo 504 sau khi client đã bỏ cuộc, nhưng đó là quan sát ở gateway.
+The second case must not be logged as "received HTTP 504" if the client never read that status. The gateway might still log returning 504 after the client gave up, which is a gateway-side observation.
 
-### 8.3. Timeout sau khi gửi có thể để lại kết quả chưa biết
+### 8.3. Post-Send Timeouts Can Leave Unknown Outcomes
 
-Với `POST /orders`, tình huống có thể là:
+For `POST /orders`, the sequence can be:
 
 ~~~text
-Client gửi request
-Server tạo đơn và commit dữ liệu
-Đường trả response gặp lỗi hoặc client hết thời gian chờ
-Client không biết mã đơn vừa tạo
+Client sends request
+Server creates order and commits data
+Response path fails or client times out
+Client does not know the created order ID
 ~~~
 
-Tự động gửi lại POST có thể tạo hai đơn. API cần hợp đồng idempotency, mã thao tác để truy vấn kết quả hoặc quy trình đối soát phù hợp. Timeout không hoàn tác giao dịch đã commit.
+Automatically resending POST can create two orders. APIs need idempotency contracts, operation IDs for lookup, or reconciliation workflows. Timeouts do not roll back committed transactions.
 
-Đừng dùng câu “client không nhận response” để chứng minh “server chưa thực hiện”. Phân loại giai đoạn lỗi giúp quyết định, nhưng không thay thế bảo đảm nghiệp vụ đầu cuối.
+Never cite "client received no response" as proof that "server did not execute." Phase classification guides decisions, yet does not replace end-to-end business guarantees.
 
-## 9. Bộ công cụ chẩn đoán theo lớp
+## 9. Layered Diagnostic Toolkit
 
-Các lệnh dưới đây là ví dụ học tập trên Windows. `api.example.test` là hostname minh họa; khi áp dụng, thay bằng đích và môi trường đã được phép kiểm tra.
+Commands below are study examples on Windows. `api.example.test` is an illustrative hostname; replace with a target and environment you are authorized to test.
 
-### 9.1. Kiểm tra phân giải
+### 9.1. Checking Name Resolution
 
 ~~~powershell
 Resolve-DnsName -Name api.example.test
 ~~~
 
-Lệnh giúp kiểm tra kết quả phân giải tại môi trường chạy nó. Nó không kiểm tra endpoint, chứng thư hoặc quyền HTTP. [Tài liệu Resolve-DnsName của Microsoft](https://learn.microsoft.com/en-us/powershell/module/dnsclient/resolve-dnsname).
+This checks resolution from the environment running the command. It does not check the endpoint, certificates, or HTTP permissions. [Microsoft Resolve-DnsName documentation](https://learn.microsoft.com/en-us/powershell/module/dnsclient/resolve-dnsname).
 
-Nếu ứng dụng dùng proxy hoặc resolver riêng, kết quả của công cụ hệ điều hành có thể chưa phản ánh đầy đủ đường ứng dụng đi.
+If your application uses a proxy or custom resolver, OS tool output may not reflect the application's actual path.
 
-### 9.2. Kiểm tra khả năng thiết lập TCP
+### 9.2. Checking TCP Reachability
 
 ~~~powershell
 Test-NetConnection -ComputerName api.example.test -Port 443
 ~~~
 
-Kết quả TCP thành công chỉ có giá trị với phép kiểm tra TCP đó. Nó không xác nhận TLS, HTTP, mTLS hay luồng QUIC của HTTP/3. Nếu có nhiều địa chỉ, xem địa chỉ thực được kiểm tra.
+A successful TCP result applies only to that TCP check. It does not verify TLS, HTTP, mTLS, or HTTP/3 QUIC flows. When multiple addresses exist, note which address was actually tested.
 
-### 9.3. Quan sát curl và các mốc thời gian
+### 9.3. Inspecting curl and Timing Milestones
 
 ~~~powershell
 $curlArgs = @(
@@ -335,46 +335,46 @@ $curlExitCode = $LASTEXITCODE
 "curl_exit=$curlExitCode"
 ~~~
 
-Dùng `curl.exe` để gọi chương trình curl trên Windows. Ví dụ bỏ body vào thiết bị NUL và không đính kèm thông tin xác thực. Khi dùng verbose với request thật, kiểm soát việc lưu và chia sẻ credential/header nhạy cảm.
+Use `curl.exe` to invoke curl on Windows. The example discards the body to `NUL` and includes no credentials. When running verbose against real requests, guard against storing or sharing sensitive credentials/headers.
 
-Các mốc timing là thời gian tích lũy từ đầu phép chuyển giao tới mốc tương ứng, không phải những khoảng độc lập để cộng lại. Reuse kết nối, proxy hoặc chuyển hướng có thể làm cách diễn giải phức tạp hơn. `time_starttransfer` không chỉ là thời gian xử lý nghiệp vụ của server. [curl manual về write-out và timing](https://curl.se/docs/manpage.html#-w).
+Timing milestones are cumulative from transfer start to each milestone—not independent durations to sum together. Connection reuse, proxies, or redirects complicate interpretation. `time_starttransfer` is not purely server business processing time. [curl manual on write-out and timing](https://curl.se/docs/manpage.html#-w).
 
-### 9.4. Phân biệt exit code và HTTP status
+### 9.4. Distinguishing Exit Codes from HTTP Statuses
 
-| Kết quả curl | Định hướng |
+| curl Result | Lead |
 |---|---|
-| Exit code `6` | Không phân giải được host |
-| Exit code `7` | Không kết nối được tới đích cần gọi |
-| Exit code `28` | Đạt điều kiện timeout của phép chuyển giao |
-| Exit code `35` | Có vấn đề trong TLS handshake |
-| Exit code `60` | Xác minh chứng thư peer thất bại |
-| HTTP `503` | Một response HTTP đã được quan sát; xem thêm tình trạng hoàn tất chuyển giao |
+| Exit code `6` | Could not resolve host |
+| Exit code `7` | Failed to connect to target |
+| Exit code `28` | Transfer hit timeout condition |
+| Exit code `35` | Problem during TLS handshake |
+| Exit code `60` | Peer certificate verification failed |
+| HTTP `503` | An HTTP response was observed; also check transfer completion |
 
-Đây là mã công cụ, không phải mã trạng thái HTTP. Đặc biệt, exit code 28 không tự xác định timeout thuộc DNS, kết nối hay chờ response. [Danh mục lỗi chính thức của libcurl](https://curl.se/libcurl/c/libcurl-errors.html).
+These are tool codes, not HTTP status codes. Specifically, exit code 28 does not by itself tell whether timeout occurred in DNS, connect, or waiting for response. [Official libcurl error codes](https://curl.se/libcurl/c/libcurl-errors.html).
 
-`http_code=000` không phải status hợp lệ do server gửi; đó là giá trị hiển thị khi công cụ không có response code tương ứng để báo. Nó không chỉ ra riêng một loại lỗi.
+`http_code=000` is not a valid server status; it is displayed when the tool has no HTTP response code to report. It does not pinpoint a single failure type on its own.
 
-Mặc định, curl có thể kết thúc thành công về chuyển giao dù nhận HTTP 4xx/5xx. Tùy chọn như `--fail` thay đổi cách trả exit code; vì vậy phải xem cả tùy chọn, exit code và HTTP status. [curl manual về --fail](https://curl.se/docs/manpage.html#-f).
+By default, curl can finish transfer cleanly even on HTTP 4xx/5xx. Options like `--fail` change exit code behavior; always inspect options, exit code, and HTTP status together. [curl manual on --fail](https://curl.se/docs/manpage.html#-f).
 
-### 9.5. Thử một địa chỉ đã biết mà giữ hostname TLS
+### 9.5. Testing a Known IP While Preserving TLS Hostname
 
-Trong phép kiểm tra có kiểm soát, có thể dùng:
+In controlled tests, you can use:
 
 ~~~powershell
 curl.exe --verbose --connect-timeout 3 --max-time 8 --resolve api.example.test:443:203.0.113.10 https://api.example.test/health
 ~~~
 
-Địa chỉ trên chỉ để minh họa. `--resolve` cung cấp địa chỉ cho cặp host/cổng, trong khi hostname của URL vẫn được dùng cho các xử lý tương ứng như danh tính đích. Cách này giúp tách một giả thuyết phân giải khỏi các lớp tiếp theo; nó không sửa DNS của ứng dụng. Nếu có proxy, phải kiểm tra bên nào thực hiện phân giải đích. [curl manual về --resolve](https://curl.se/docs/manpage.html#--resolve).
+The IP above is illustrative. `--resolve` supplies an address for the host/port pair while keeping the URL's hostname for identity checks and headers. This isolates resolution hypotheses from subsequent layers without altering application DNS. With proxies, check which side resolves the target. [curl manual on --resolve](https://curl.se/docs/manpage.html#--resolve).
 
-Không chỉ đổi URL thành IP rồi xem việc chứng thư không khớp là bằng chứng API hỏng.
+Never change a URL directly to an IP and cite the resulting certificate mismatch as proof the API is broken.
 
-## 10. Phân biệt trong Java với JDK HttpClient
+## 10. Distinguishing Failures in Java with JDK HttpClient
 
-### 10.1. Response lỗi vẫn là HttpResponse
+### 10.1. Error Responses Are Still HttpResponse Objects
 
-JDK `HttpClient` trả status qua `HttpResponse`; response 4xx/5xx không tự trở thành exception I/O chỉ vì mã trạng thái. Lỗi gửi/nhận và việc body được xử lý ra sao còn phụ thuộc lời gọi cùng `BodyHandler`. [Tài liệu JDK HttpClient](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html).
+JDK `HttpClient` surfaces statuses via `HttpResponse`; `4xx`/`5xx` responses do not automatically raise I/O exceptions solely from status codes. Send/receive errors and body handling also depend on the call and `BodyHandler`. [JDK HttpClient documentation](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html).
 
-Ví dụ Java sau chỉ minh họa nhánh quan sát. Nó bỏ body để tập trung vào status và exception, không phải một client nghiệp vụ hoàn chỉnh:
+This Java snippet illustrates observation branches only. It discards bodies to focus on status and exceptions, and is not a complete business client:
 
 ~~~java
 import java.io.IOException;
@@ -458,46 +458,46 @@ public class HttpFailureDemo {
 }
 ~~~
 
-`HttpConnectTimeoutException` được bắt trước `HttpTimeoutException` vì nó là kiểu chuyên biệt. Hàm `classify` dùng dấu hiệu trong chuỗi nguyên nhân, không tuyên bố đã tìm ra nguyên nhân vận hành cuối cùng.
+`HttpConnectTimeoutException` is caught before `HttpTimeoutException` because it is a more specific subtype. `classify` inspects clues in the cause chain rather than claiming a definitive operational root cause.
 
-Ví dụ dùng hostname giả và không chạy như một phép kiểm tra dịch vụ thực. Khi áp dụng vào ứng dụng, nên tái sử dụng client phù hợp vòng đời ứng dụng và xây dựng telemetry, giới hạn thời gian cùng xử lý body theo yêu cầu thực tế.
+The example uses a placeholder hostname and does not run against a live service. In real applications, reuse client instances appropriately across the app lifecycle and add proper telemetry, time budgets, and body handling.
 
-### 10.2. Hai timeout có phạm vi khác nhau
+### 10.2. Two Timeouts with Different Scopes
 
-Connect timeout của JDK áp dụng khi cần tạo kết nối mới; nếu tái sử dụng kết nối thì cấu hình này không có tác dụng cho lần đó. [JDK HttpClient.Builder.connectTimeout](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.Builder.html#connectTimeout(java.time.Duration)).
+JDK's connect timeout applies when establishing a new connection; if an existing connection is reused, that setting does not apply to that call. [JDK HttpClient.Builder.connectTimeout](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.Builder.html#connectTimeout(java.time.Duration)).
 
-Timeout ở `HttpRequest` là cấu hình chờ response của request theo hành vi JDK. Không suy nó là read timeout giống hệt mọi thư viện khác, hoặc tự coi nó là deadline cho mọi công việc ứng dụng sau khi nhận response. [JDK HttpRequest.Builder.timeout](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html#timeout(java.time.Duration)).
+Timeout on `HttpRequest` configures waiting for the request's response per JDK behavior. Do not assume it works identically to read timeouts in every other library, or treat it as a deadline for all application work after receiving the response. [JDK HttpRequest.Builder.timeout](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html#timeout(java.time.Duration)).
 
-Khi dùng body dạng streaming, cần kiểm tra riêng thời hạn và cách hủy việc đọc body. Một timeout cấu hình ở builder không thay thế thiết kế ngân sách thời gian của toàn bộ luồng nghiệp vụ.
+When streaming bodies, explicitly check body-read deadlines and cancellation. A builder-level timeout does not replace an end-to-end time budget across the full business workflow.
 
-### 10.3. Với Spring hoặc client khác
+### 10.3. With Spring or Other Clients
 
-Bắt đầu từ hai câu hỏi:
+Start with two questions:
 
-1. Exception có chứa response HTTP thực với status/header không?
-2. Nếu không, exception và chuỗi nguyên nhân cho biết giai đoạn nào?
+1. Does the exception contain an actual HTTP response with status and headers?
+2. If not, which phase do the exception and its cause chain indicate?
 
-Adapter nên giữ hai nhóm thông tin riêng: lỗi truyền thông của lần gọi outbound và response được dịch vụ hiện tại tạo ra cho client của nó. Không biến mọi exception thành một nhãn “upstream trả 500” nếu upstream chưa trả status nào.
+Adapters should keep two sets of information distinct: the outbound communication failure and the HTTP response emitted by the current service to its own caller. Never turn every exception into "upstream returned 500" when upstream returned no status at all.
 
-## 11. Retry theo ngữ nghĩa và bằng chứng
+## 11. Retrying Based on Semantics and Evidence
 
-| Tình huống | Cân nhắc xử lý |
+| Situation | Handling Considerations |
 |---|---|
-| Hostname cấu hình sai | Sửa cấu hình; lặp nhanh không làm tên đúng |
-| Chứng thư không hợp lệ | Sửa danh tính/chuỗi tin cậy/thời gian/cấu hình liên quan |
-| Kết nối lỗi tạm thời khi đọc GET | Có thể retry có giới hạn nếu hợp đồng và tải cho phép |
-| Nhận 401/403 | Xử lý xác thực/quyền; không gửi lặp nguyên request vô hạn |
-| Nhận 503/504 | Đánh giá khả năng phục hồi, Retry-After nếu có, deadline và tác dụng phụ |
-| POST timeout sau khi gửi | Xác định kết quả bằng cơ chế idempotency hoặc đối soát trước khi gây lặp |
-| Body nhận thiếu | Không dùng như response đầy đủ; xem hợp đồng khôi phục của thao tác |
+| Misconfigured hostname | Fix config; rapid retries will not fix a wrong name |
+| Invalid certificate | Fix identity/trust chain/clock/related configuration |
+| Transient connection error on GET | Bounded retries may be appropriate if contract and load allow |
+| Received 401/403 | Handle auth/permissions; do not retry the exact request endlessly |
+| Received 503/504 | Evaluate recoverability, Retry-After if present, deadline, and side effects |
+| POST timed out after sending | Determine outcome via idempotency or reconciliation before risking duplicates |
+| Incomplete body received | Do not treat as a full response; consult operation recovery contract |
 
-Retry nên có số lần giới hạn, khoảng chờ tăng phù hợp, phân tán thời điểm thử lại và tổng ngân sách. Nhiều tầng cùng retry có thể nhân tải: client thử ba lần, gateway thử ba lần và backend thử ba lần không chỉ tạo ba lần gọi cuối.
+Retries should have capped attempts, appropriate backoff, jitter, and an overall budget. Retrying across multiple layers multiplies load: 3 client attempts × 3 gateway attempts × 3 backend attempts does not equal 3 total calls.
 
-Không đặt chính sách chỉ từ con số 5xx hoặc tên exception. Một response lỗi có thể xảy ra sau một phần tác dụng nghiệp vụ; bảo đảm an toàn cần gắn với thao tác cụ thể.
+Never base retry policies solely on "5xx" or an exception class name. An error response can follow partial business side effects; safety must tie to the specific operation.
 
-## 12. Ghi log và metric để không mất bằng chứng
+## 12. Logging and Metrics Without Losing Evidence
 
-Một log lỗi truyền thông có thể có:
+A transport-failure log entry might look like:
 
 ~~~text
 operation=createOrder
@@ -510,7 +510,7 @@ elapsed_ms=183
 request_id=client-rq-57
 ~~~
 
-Một log response HTTP có thể là:
+An HTTP-response log entry might look like:
 
 ~~~text
 operation=getOrder
@@ -522,75 +522,75 @@ elapsed_ms=842
 request_id=rq-29
 ~~~
 
-Tên field là quy ước minh họa. Điểm chính là không điền status giả để che chỗ chưa có status, và không dùng nhãn “body hoàn tất” nếu tầng quan sát chưa biết.
+Field names are illustrative conventions. The key is never filling in fake statuses where none exist, and never marking `body_complete=true` unless the observing layer verified it.
 
-Nên lưu các thông tin cần thiết như môi trường, đích logic, chặng gọi, loại lỗi, thời gian, số lần thử, phiên bản cấu hình liên quan và mã liên kết. Một request ID do client tự tạo giúp đối chiếu, nhưng không chứng minh server đã nhận.
+Record essential details such as environment, logical target, call hop, error category, duration, attempt count, relevant config version, and correlation ID. A client-generated request ID aids correlation, though it does not prove the server received the request.
 
-Metric nên phân nhóm lỗi với số lượng nhãn kiểm soát được. Không dùng từng request ID, full URL có định danh hay toàn bộ exception message làm nhãn metric. Khi cần tương quan thời gian, lưu mốc chuẩn để đối chiếu và dùng đồng hồ đo khoảng thời gian phù hợp trong tiến trình.
+Metrics should group failures with bounded cardinality. Never put individual request IDs, full URLs with entity IDs, or full exception messages into metric labels. For cross-component timing correlation, log wall-clock timestamps and use monotonic timers inside a process for elapsed durations.
 
-Thông tin xác thực, khóa, cookie và body nhạy cảm không cần xuất hiện chỉ để phân loại DNS/TLS/kết nối. Chia sẻ bằng chứng đã chọn lọc theo vấn đề đang điều tra.
+Credentials, keys, cookies, and sensitive bodies never need to be logged merely to distinguish DNS/TLS/connection issues. Share sanitized evidence scoped to the problem under investigation.
 
-## 13. Những tình huống giống lỗi mạng nhưng cần tách riêng
+## 13. Situations That Resemble Network Errors but Must Be Separated
 
-### 13.1. Trình duyệt chặn do CORS
+### 13.1. Browser Blocked by CORS
 
-JavaScript có thể không đọc được response do chính sách CORS dù một trao đổi mạng đã diễn ra. Một lỗi hiển thị trong ứng dụng web không tự chứng minh DNS hoặc TLS thất bại.
+JavaScript may be blocked from reading a response due to CORS policy even though a network exchange succeeded. An error shown in a web app does not prove DNS or TLS failed.
 
-Cần xem thông báo trình duyệt, preflight và request thực. Đặc biệt, việc JavaScript không đọc được kết quả không bảo đảm thao tác có tác dụng phụ chưa xảy ra.
+Inspect browser console messages, preflight, and the actual request. In particular, JavaScript being unable to read the result does not guarantee side effects did not occur.
 
-### 13.2. HTTP thành công nhưng dữ liệu sai hợp đồng
+### 13.2. HTTP Succeeded, but Data Violated Contract
 
-Response `200` có thể chứa HTML của trang đăng nhập, JSON sai schema hoặc dữ liệu nghiệp vụ ngoài mong đợi. Đây là vấn đề xác thực/định tuyến/hợp đồng tùy bằng chứng, không tự là DNS error.
+A `200` response may contain a login HTML page, schema-invalid JSON, or unexpected business data. Depending on evidence, that is an auth, routing, or contract issue—not a DNS error.
 
-Tách các trạng thái “nhận HTTP”, “đọc đủ body”, “parse được” và “nghiệp vụ đạt yêu cầu” giúp kiểm thử chính xác hơn.
+Separating states—"HTTP received," "full body read," "parsed," and "business-valid"—makes tests far more precise.
 
-### 13.3. Lỗi cấu hình trước khi gọi mạng
+### 13.3. Configuration Errors Before Any Network Call
 
-URI sai cú pháp, thiếu cấu hình hoặc yêu cầu bị circuit breaker từ chối ngay tại client có thể xảy ra trước khi có DNS hay kết nối. Đừng gán chúng thành lỗi server chỉ vì người dùng bấm nút gọi API.
+Malformed URIs, missing configuration, or requests rejected locally by a circuit breaker fail before DNS or connection setup. Do not blame the server just because a user clicked a button to call an API.
 
-## 14. Bài tập phân loại
+## 14. Classification Exercises
 
-Với mỗi tình huống, hãy nêu lớp lỗi quan sát được, điều chưa biết và bước kiểm tra tiếp theo.
+For each scenario, identify the observed failure layer, what remains unknown, and the next diagnostic step.
 
-### A. Client báo UnknownHostException
+### A. Client Reports UnknownHostException
 
-Không có status HTTP. Đây là dấu hiệu phân giải/địa chỉ ở client. Kiểm tra hostname, resolver và môi trường thực của tiến trình. Chưa kết luận dịch vụ nghiệp vụ bị sập.
+No HTTP status exists. This points to client-side name resolution/addressing. Check hostname, resolver, and the failing process's actual environment. Do not conclude the business service is down.
 
-### B. TCP 443 thành công nhưng chứng thư không khớp hostname
+### B. TCP 443 Succeeds, but Certificate Does Not Match Hostname
 
-Đường TCP kiểm tra được, nhưng xác minh danh tính TLS thất bại. Kiểm tra URI, chứng thư, SNI và điểm TLS termination; thành công của TCP không bác bỏ lỗi TLS.
+TCP reachability passed, while TLS identity verification failed. Check URI, certificate, SNI, and TLS termination point; TCP success does not disprove a TLS failure.
 
-### C. Client nhận HTTP 502, gateway ghi DNS upstream lỗi
+### C. Client Receives HTTP 502; Gateway Logs Upstream DNS Failure
 
-Client quan sát response HTTP từ gateway. Gateway quan sát lỗi phân giải ở chặng khác. Giữ hai thông tin cùng lúc thay vì chọn một nhãn và bỏ thông tin còn lại.
+The client observed an HTTP response from the gateway. The gateway observed a resolution failure on another hop. Preserve both facts rather than picking one label and discarding the other.
 
-### D. Client timeout sau 2 giây, gateway trả 504 ở giây thứ 5
+### D. Client Times Out at 2 Seconds; Gateway Emits 504 at 5 Seconds
 
-Client không được báo đã nhận 504 nếu không đọc status đó. Đối chiếu log theo chặng và thời gian; điều chỉnh ngân sách cần tính cả thời gian phản hồi và mục tiêu nghiệp vụ.
+The client must not report receiving 504 if it never read that status. Correlate logs by hop and timestamp; tuning budgets must account for both response times and business targets.
 
-### E. POST tạo đơn bị reset trước khi client nhận mã đơn
+### E. Order Creation POST Resets Before Client Receives Order ID
 
-Kết quả nghiệp vụ chưa biết. Dùng cơ chế idempotency hoặc truy vấn/đối soát kết quả; không tạo request mới một cách mù quáng.
+The business outcome is unknown. Use idempotency or query/reconcile status; never blindly submit a fresh request.
 
-### F. curl nhận 404 nhưng exit code bằng 0
+### F. curl Receives 404 with Exit Code 0
 
-Có thể là hành vi mặc định của công cụ nếu chuyển giao hoàn tất. Đọc HTTP status và tùy chọn curl; exit code 0 không chứng minh nghiệp vụ thành công.
+That can be curl's default behavior when the transfer completed. Read both HTTP status and curl flags; exit code 0 does not prove business success.
 
-### G. Java nhận 200 rồi đọc body bị lỗi
+### G. Java Receives 200 and Fails While Reading Body
 
-Đã có bằng chứng về response header, nhưng chưa có response content hoàn chỉnh. Ghi cả status đã thấy và lỗi đọc; không dùng body thiếu như dữ liệu hợp lệ.
+Evidence shows response headers arrived, yet response content is incomplete. Log both the observed status and the read failure; never treat an incomplete body as valid data.
 
-## 15. Checklist trước khi kết luận
+## 15. Pre-Conclusion Checklist
 
-- [ ] Đã phân biệt URI/cấu hình sai với lỗi trong quá trình truyền thông.
-- [ ] Đã biết có response HTTP thực hay chỉ có exception ở client.
-- [ ] Đã xác định chặng đang nói tới: client–gateway hay gateway–upstream.
-- [ ] Đã xem exception gốc, status và mức hoàn tất body.
-- [ ] Đã kiểm tra từ đúng môi trường mạng của tiến trình lỗi.
-- [ ] Đã đọc đúng phạm vi timeout thay vì gọi mọi timeout là 504.
-- [ ] Đã tách lỗi TLS khỏi xác thực/phân quyền HTTP.
-- [ ] Đã đánh giá khả năng request có tác dụng phụ trước khi retry.
-- [ ] Đã giữ riêng mã lỗi công cụ, nhãn nội bộ và HTTP status.
-- [ ] Đã ghi đủ bằng chứng để đối chiếu mà không lộ dữ liệu nhạy cảm.
+- [ ] Distinguished bad URI/config from failures during transport.
+- [ ] Confirmed whether a real HTTP response arrived or only a client exception occurred.
+- [ ] Identified which hop is under discussion: client–gateway or gateway–upstream.
+- [ ] Checked root-cause exception, status code, and body completeness.
+- [ ] Tested from the actual network environment of the failing process.
+- [ ] Read exact timeout scope instead of calling every timeout a 504.
+- [ ] Separated TLS failures from HTTP authentication/authorization.
+- [ ] Evaluated possible side effects before retrying.
+- [ ] Kept tool exit codes, internal labels, and HTTP status codes distinct.
+- [ ] Recorded sufficient correlation evidence without leaking sensitive data.
 
-Câu hỏi hữu ích khi gặp sự cố là: tiến trình nào quan sát lỗi, trên chặng nào, đã đi tới giai đoạn nào và bằng chứng nào cho biết điều đó? Trả lời được các câu hỏi này giúp chọn đúng nơi sửa, giữ đúng hợp đồng lỗi và bảo vệ nghiệp vụ khi kết quả của một lần gọi chưa rõ.
+A helpful question during incidents is: which process observed the failure, on which hop, how far did it get, and what evidence proves it? Answering those questions guides you to the right fix, preserves error contracts, and protects business integrity when a call's outcome is uncertain.

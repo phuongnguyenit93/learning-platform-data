@@ -1,91 +1,91 @@
-# Vai trò của @MappedTypes và @MappedJdbcTypes
+# Role of @MappedTypes and @MappedJdbcTypes
 
-Một TypeHandler viết đúng cách chuyển đổi dữ liệu vẫn có thể không được MyBatis chọn nếu phạm vi đăng ký không phù hợp. Hai annotation `@MappedTypes` và `@MappedJdbcTypes` giúp mô tả những kiểu mà handler được đăng ký để xử lý.
+A TypeHandler with correct data conversion logic may still not be selected by MyBatis if its registration scope does not match. The two annotations `@MappedTypes` and `@MappedJdbcTypes` describe which types a handler is registered to handle.
 
-Chúng là metadata cho registry của MyBatis. Chúng không tự quét classpath, không sửa schema và không thay thế phần code đọc hoặc ghi JDBC bên trong handler.
+They serve as metadata for MyBatis's registry. They do not scan the classpath automatically, alter the database schema, or replace the JDBC read/write code inside the handler.
 
-Trong chương **TypeHandler** của module **MYBATIS**, hiểu hai annotation này giúp ánh xạ tham số và kết quả nhất quán, đồng thời tránh việc một handler vô tình áp dụng quá rộng hoặc không được chọn ở đường đọc.
+In the **TypeHandler** chapter of the **MYBATIS** module, understanding these two annotations helps map parameters and results consistently while preventing a handler from applying too broadly or being skipped on the read path.
 
-## 1. Registry liên kết những thông tin nào?
+## 1. What Information Does the Registry Link?
 
-Ở mức khái niệm, có thể hình dung TypeHandlerRegistry lưu các liên kết:
+Conceptually, `TypeHandlerRegistry` stores associations of the form:
 
 ```text
-(kiểu Java, JDBC type) -> TypeHandler
+(Java type, JDBC type) -> TypeHandler
 ```
 
-Ví dụ:
+For example:
 
 ```text
 (CustomerCode, VARCHAR) -> CustomerCodeTypeHandler
-(CustomerCode, không chỉ định JDBC type) -> CustomerCodeTypeHandler
+(CustomerCode, unspecified JDBC type) -> CustomerCodeTypeHandler
 ```
 
-Khi dựng một ánh xạ tham số hoặc kết quả, MyBatis dùng thông tin kiểu tại vị trí đó để tìm handler phù hợp.
+When building a parameter or result mapping, MyBatis uses the type information at that location to locate the matching handler.
 
-Thông tin đầu vào không phải lúc nào cũng đầy đủ. Một resultMap có thể biết thuộc tính là `CustomerCode` nhưng chưa khai báo JDBC type. Đây là một lý do quan trọng để hiểu cách đăng ký khi JDBC type không được chỉ định.
+Input metadata is not always complete. A `resultMap` may know a property is `CustomerCode` without declaring a JDBC type. This is a primary reason to understand registration when the JDBC type is left unspecified.
 
-Registry thuộc về một `Configuration`. Nếu ứng dụng có nhiều cấu hình hoặc SqlSessionFactory, cần xác nhận handler được đăng ký trong cấu hình thực sự sử dụng statement.
+The registry belongs to a `Configuration`. If an application has multiple configurations or `SqlSessionFactory` instances, confirm the handler is registered in the configuration actually running the statement.
 
-## 2. @MappedTypes mô tả kiểu Java
+## 2. @MappedTypes Describes Java Types
 
-Ví dụ:
+Example:
 
 ```java
 @MappedTypes(CustomerCode.class)
 public class CustomerCodeTypeHandler
         extends BaseTypeHandler<CustomerCode> {
-    // Các phương thức chuyển đổi.
+    // Conversion methods.
 }
 ```
 
-Annotation thuộc package:
+The annotation resides in package:
 
 ```java
 org.apache.ibatis.type.MappedTypes
 ```
 
-Nó cho MyBatis biết rằng khi đăng ký lớp handler qua cơ chế đọc metadata tương ứng, handler này phục vụ kiểu Java `CustomerCode`.
+It tells MyBatis that when registering the handler class via the corresponding metadata-reading mechanism, this handler serves the Java type `CustomerCode`.
 
-Nó không chỉ định:
+It does not specify:
 
-- Tên bảng.
-- Tên cột.
-- Tên thuộc tính của một JavaBean.
-- Tên tham số `@Param`.
-- Một resultMap cụ thể.
+- Table names.
+- Column names.
+- JavaBean property names.
+- `@Param` parameter names.
+- A specific `resultMap`.
 
-Ví dụ `@MappedTypes(CustomerCode.class)` không có nghĩa “chỉ dùng cho cột customer_code”. Nếu nhiều thuộc tính cùng có kiểu CustomerCode, chúng có thể cùng nằm trong phạm vi đăng ký.
+For instance, `@MappedTypes(CustomerCode.class)` does not mean "only use for column `customer_code`." If multiple properties share the `CustomerCode` type, they all fall within the registration scope.
 
-### Có thể suy ra kiểu từ generic
+### Type inference from generics
 
-Một lớp kế thừa rõ ràng:
+A clear subclass declaration:
 
 ```java
 BaseTypeHandler<CustomerCode>
 ```
 
-đã cung cấp thông tin kiểu mà MyBatis có thể dùng trong những đường đăng ký phù hợp.
+already supplies type information MyBatis can use on suitable registration paths.
 
-Vì vậy, `@MappedTypes` không bắt buộc cho mọi handler. Nó hữu ích khi muốn metadata rõ ràng hoặc khi cách tổ chức lớp làm việc suy luận kiểu khó hơn.
+Thus, `@MappedTypes` is not mandatory for every handler. It is helpful when wanting explicit metadata or when class structure makes type inference harder.
 
-Không nên dùng raw type rồi giả định MyBatis luôn biết enum hoặc value object đích là gì.
+Avoid raw types and assuming MyBatis always knows the target enum or value object.
 
-### Nhiều Java type
+### Multiple Java types
 
-Giá trị annotation có thể mô tả nhiều lớp Java. Tuy nhiên, handler phải thực sự có khả năng xử lý những kiểu đó.
+The annotation value can list multiple Java classes. However, the handler must genuinely be able to handle all of those types.
 
-Không liệt kê nhiều enum hoặc nhiều kiểu không tương thích chỉ để “chắc chắn được quét”. Metadata không làm một phép ép kiểu không hợp lệ trở nên an toàn.
+Do not list multiple enums or incompatible types just to "make sure it gets scanned." Metadata does not make an invalid cast safe.
 
-## 3. @MappedJdbcTypes mô tả kiểu JDBC
+## 3. @MappedJdbcTypes Describes JDBC Types
 
-Ví dụ:
+Example:
 
 ```java
 @MappedJdbcTypes(JdbcType.VARCHAR)
 ```
 
-hoặc:
+or:
 
 ```java
 @MappedJdbcTypes({
@@ -94,37 +94,37 @@ hoặc:
 })
 ```
 
-Annotation thuộc package:
+The annotation resides in package:
 
 ```java
 org.apache.ibatis.type.MappedJdbcTypes
 ```
 
-Nó mô tả những JDBC type được dùng khi đăng ký handler cho kiểu Java tương ứng.
+It describes the JDBC types used when registering the handler for the corresponding Java type.
 
-Một kiểu Java có thể có nhiều biểu diễn lưu trữ. Chẳng hạn, một enum có cột lưu mã chuỗi và một cột lưu mã số. JDBC type có thể là một phần thông tin giúp phân biệt các handler.
+One Java type can have multiple storage representations. For example, an enum might have one column storing string codes and another storing integer codes. JDBC type can help distinguish the handlers.
 
-Tuy nhiên, annotation này không phải một bộ kiểm tra schema:
+However, this annotation is not a schema validator:
 
-- Không tạo hoặc sửa cột.
-- Không thêm CAST vào SQL.
-- Không tự đổi `setString` thành `setInt`.
-- Không kiểm tra chiều dài cột.
-- Không tự xác thực dữ liệu nghiệp vụ.
+- It does not create or alter columns.
+- It does not add `CAST` to SQL.
+- It does not change `setString` into `setInt`.
+- It does not check column length.
+- It does not validate business data.
 
-Nếu handler gọi `ps.setString(...)`, đó vẫn là thao tác JDBC mà code handler thực hiện. Metadata đăng ký và thuật toán chuyển đổi phải phù hợp nhau.
+If the handler calls `ps.setString(...)`, that remains the JDBC operation executed by the handler's code. Registration metadata and conversion logic must match.
 
-### Không phải danh sách cấm tuyệt đối tại runtime
+### Not a strict runtime blocklist
 
-Việc handler đăng ký cho VARCHAR không nên được hiểu là “nó tuyệt đối không bao giờ có thể được chọn khi JDBC type khác hoặc không được chỉ định”.
+Registering a handler for `VARCHAR` should not be taken to mean "it can never be chosen when the JDBC type differs or is unspecified."
 
-Registry còn có những quy tắc lựa chọn và dự phòng. Mapping cũng có thể chỉ định trực tiếp lớp handler.
+The registry also applies selection and fallback rules, and mappings can specify the handler class directly.
 
-Vì vậy, hãy coi annotation là metadata đăng ký, không phải một cơ chế cưỡng chế rằng handler chỉ có thể được sử dụng với đúng loại cột đã liệt kê.
+Therefore, treat the annotation as registration metadata rather than an enforcement gate restricting the handler strictly to the listed column types.
 
-## 4. includeNullJdbcType nghĩa là gì?
+## 4. What Does includeNullJdbcType Mean?
 
-Ví dụ:
+Example:
 
 ```java
 @MappedJdbcTypes(
@@ -133,48 +133,48 @@ Ví dụ:
 )
 ```
 
-Ngoài liên kết cho VARCHAR, MyBatis còn đăng ký handler cho trường hợp **không chỉ định JDBC type** ở khóa tra cứu.
+In addition to the `VARCHAR` association, MyBatis registers the handler for the case where **no JDBC type is specified** in the lookup key.
 
-Có thể hình dung:
+Conceptually:
 
 ```text
 (CustomerCode, VARCHAR) -> handler
 (CustomerCode, null)    -> handler
 ```
 
-`null` ở đây là “không có JDBC type trong metadata tra cứu”. Nó khác với giá trị SQL NULL.
+`null` here means "no JDBC type in the lookup metadata." It differs from a SQL NULL value.
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| `includeNullJdbcType=true` | Đăng ký thêm khi khóa JDBC type của việc lựa chọn handler là null. |
-| Tham số Java `null` | Dữ liệu đầu vào không có giá trị. |
-| SQL NULL | Giá trị null trong cơ sở dữ liệu. |
-| `JdbcType.NULL` | Một hằng trong hệ thống JDBC type, không phải khóa Java null. |
-| `jdbcTypeForNull` | Cấu hình liên quan tới JDBC type dùng để bind tham số null khi thiếu khai báo phù hợp. |
+| `includeNullJdbcType=true` | Also register when the JDBC type key for handler selection is null. |
+| Java `null` parameter | Input data with no value. |
+| SQL NULL | Null value in the database. |
+| `JdbcType.NULL` | A constant in the JDBC type enum, not a Java null key. |
+| `jdbcTypeForNull` | Setting specifying the JDBC type used to bind null parameters when no matching declaration exists. |
 
-Không nên dùng những khái niệm này thay cho nhau.
+Do not use these concepts interchangeably.
 
-### Không tự thay đổi cách xử lý giá trị null
+### Does not alter null-value handling
 
-`includeNullJdbcType=true` không:
+`includeNullJdbcType=true` does not:
 
-- Cho phép một cột NOT NULL nhận SQL NULL.
-- Đổi Java null thành chuỗi rỗng.
-- Tạo giá trị mặc định.
-- Yêu cầu handler trả null ở chiều đọc.
-- Thay thế kiểm tra null của getter JDBC.
+- Allow a `NOT NULL` column to receive SQL NULL.
+- Convert Java `null` to an empty string.
+- Generate default values.
+- Require the handler to return `null` on read.
+- Replace null checks on JDBC getters.
 
-Handler và cấu hình ánh xạ vẫn phải xử lý dữ liệu null theo hợp đồng riêng.
+The handler and mapping configuration must still handle null data according to their own contract.
 
-### Giá trị mặc định
+### Default value
 
-`includeNullJdbcType` mặc định là false. Điều đó không có nghĩa mọi resultMap thiếu JDBC type chắc chắn không dùng được handler; còn có các quy tắc dự phòng trong registry.
+`includeNullJdbcType` defaults to `false`. That does not mean every `resultMap` omitting a JDBC type will certainly fail to use the handler; registry fallback rules still exist.
 
-Khai báo true giúp thể hiện rõ chủ định rằng handler cũng là lựa chọn phù hợp cho kiểu Java khi JDBC type chưa được nêu.
+Declaring `true` makes explicit the intent that the handler is also an appropriate match for the Java type when JDBC type is unspecified.
 
-## 5. Tại sao đường đọc thường làm lộ khác biệt?
+## 5. Why Does the Read Path Often Expose Differences?
 
-Xét resultMap:
+Consider the `resultMap`:
 
 ```xml
 <result property="code"
@@ -182,18 +182,18 @@ Xét resultMap:
         javaType="com.example.customer.CustomerCode"/>
 ```
 
-Nó biết kiểu Java nhưng không có `jdbcType` tường minh.
+It knows the Java type but has no explicit `jdbcType`.
 
-Trong quá trình xây dựng ánh xạ, MyBatis có thể cần tìm handler với thông tin tương ứng:
+While constructing the mapping, MyBatis may need to look up a handler using:
 
 ```text
 Java type = CustomerCode
-JDBC type = không chỉ định
+JDBC type = unspecified
 ```
 
-Nếu registry có liên kết cho khóa đó nhờ `includeNullJdbcType=true`, ý định lựa chọn rõ ràng hơn.
+If the registry holds an entry for that key thanks to `includeNullJdbcType=true`, selection intent is clearer.
 
-Một cách khác là khai báo JDBC type phù hợp:
+Another approach is declaring the matching JDBC type:
 
 ```xml
 <result property="code"
@@ -202,37 +202,37 @@ Một cách khác là khai báo JDBC type phù hợp:
         jdbcType="VARCHAR"/>
 ```
 
-Hoặc chỉ định handler tường minh tại result mapping.
+Or specifying the handler explicitly on the result mapping.
 
-Không nên suy luận rằng vì cột thực tế trong bảng là VARCHAR nên mọi bước xây dựng resultMap đều đã có thông tin VARCHAR giống nhau. Phải xem metadata mà đường ánh xạ đang dùng có gì.
+Do not assume that because the physical table column is `VARCHAR`, every step of `resultMap` construction already holds identical `VARCHAR` metadata. Inspect what metadata the mapping path actually uses.
 
-## 6. Quy tắc dự phòng khi không tìm được cặp chính xác
+## 6. Fallback Rules When No Exact Pair Exists
 
-Ở mức khái niệm, khi tra handler cho một kiểu Java và JDBC type, registry có thể:
+Conceptually, when looking up a handler for a Java type and JDBC type, the registry may:
 
-1. Tìm liên kết phù hợp với JDBC type yêu cầu.
-2. Tìm liên kết cho trường hợp không chỉ định JDBC type.
-3. Trong những trường hợp có một loại handler duy nhất phù hợp trong tập đăng ký, sử dụng lựa chọn đó.
+1. Search for an entry matching the requested JDBC type.
+2. Search for an entry for unspecified JDBC type.
+3. In cases where only one handler type exists in the registered set for that Java type, pick that option.
 
-Đây là lý do một handler chỉ khai báo VARCHAR vẫn có thể được chọn ở một số resultMap không khai báo JDBC type.
+This is why a handler annotated only for `VARCHAR` may still get selected in some `resultMap`s that omit JDBC type.
 
-Cũng cần nhớ rằng registry có thể đã có handler mặc định hoặc handler khác được đăng ký trước đó. Không nên suy luận từ một annotation riêng lẻ mà bỏ qua trạng thái cấu hình cuối cùng.
+Also remember the registry may already hold built-in defaults or previously registered handlers. Do not infer behavior from one isolated annotation without considering the final configuration state.
 
-Ví dụ khái niệm:
+Conceptual examples:
 
-| Liên kết đã đăng ký cho T | Truy vấn không có JDBC type | Điều cần lưu ý |
+| Registered Entries for T | Query Without JDBC Type | Point to Note |
 | --- | --- | --- |
-| Chỉ một loại handler cho VARCHAR | Có thể dùng quy tắc lựa chọn duy nhất. | Không dựa vào đó như hợp đồng cho mọi cấu hình. |
-| Có handler tại khóa JDBC type null | Ưu tiên liên kết phù hợp này theo quy tắc tra cứu. | Có thể khác handler của VARCHAR. |
-| Nhiều handler khác nhau, thiếu khóa null | Có thể không có một lựa chọn duy nhất. | Cần metadata hoặc handler tường minh. |
+| Only one handler type for `VARCHAR` | May use the single-choice rule. | Do not rely on this as a contract across every config. |
+| Handler exists at null JDBC type key | Prefers this matching entry per lookup rules. | May differ from the `VARCHAR` handler. |
+| Multiple distinct handlers, missing null key | May lack a single unique selection. | Requires explicit metadata or explicit handler. |
 
-Đừng ghi nhớ quy tắc đơn giản như “false luôn lỗi, true luôn đúng”. Cần biết handler nào đã được đăng ký và statement có cấu hình riêng hay không.
+Avoid memorizing a simplistic rule like "false always fails, true always works." Know which handlers are registered and whether statements carry local config.
 
-## 7. Ví dụ hoàn chỉnh với một value object
+## 7. Complete Example with a Value Object
 
-Giả sử `CustomerCode` được lưu trong cột VARCHAR.
+Suppose `CustomerCode` is stored in a `VARCHAR` column.
 
-### Kiểu Java
+### Java type
 
 ```java
 package com.example.customer;
@@ -256,9 +256,9 @@ public final class CustomerCode {
 }
 ```
 
-Ví dụ chỉ minh họa hợp đồng nền; các giới hạn độ dài hoặc định dạng theo miền dữ liệu cần được bổ sung nếu nghiệp vụ yêu cầu.
+The example illustrates only the baseline contract; domain length limits or format checks must be added if business rules require them.
 
-### Handler có metadata
+### Handler with metadata
 
 ```java
 package com.example.persistence.type;
@@ -334,13 +334,13 @@ public final class CustomerCodeTypeHandler
 }
 ```
 
-Hai annotation mô tả phạm vi đăng ký. Các phương thức mới là nơi thực hiện chuyển đổi.
+The two annotations describe registration scope. The methods are what execute the conversion.
 
-## 8. Annotation không tự làm handler được phát hiện
+## 8. Annotations Do Not Automatically Discover Handlers
 
-Lớp handler có annotation nhưng không được đăng ký thì registry không tự biết rằng nó phải tìm lớp đó ở đâu.
+An annotated handler class that is never registered leaves the registry unaware of where to look for it.
 
-Có thể đăng ký bằng cấu hình package:
+You can register via package configuration:
 
 ```xml
 <typeHandlers>
@@ -348,7 +348,7 @@ Có thể đăng ký bằng cấu hình package:
 </typeHandlers>
 ```
 
-Hoặc đăng ký một lớp:
+Or register a single class:
 
 ```xml
 <typeHandlers>
@@ -357,20 +357,20 @@ Hoặc đăng ký một lớp:
 </typeHandlers>
 ```
 
-Hoặc qua Java:
+Or via Java:
 
 ```java
 configuration.getTypeHandlerRegistry()
     .register(CustomerCodeTypeHandler.class);
 ```
 
-Trong các đường đăng ký thích hợp này, MyBatis đọc metadata của handler để tạo các liên kết tương ứng.
+Through these appropriate registration paths, MyBatis reads the handler's metadata to build the corresponding entries.
 
-Với Spring hoặc Spring Boot, cần dùng cơ chế đăng ký hoặc quét handler của cấu hình tích hợp đang áp dụng. Quét interface Mapper và quét TypeHandler là những việc khác nhau.
+With Spring or Spring Boot, use the active integration configuration's registration or handler-scanning mechanism. Scanning Mapper interfaces and scanning TypeHandlers are separate steps.
 
-Một bean tồn tại trong container hoặc một file class tồn tại trên classpath không tự chứng minh handler đã có trong TypeHandlerRegistry.
+A bean existing in the container or a `.class` file existing on the classpath does not by itself prove the handler is inside `TypeHandlerRegistry`.
 
-## 9. Sử dụng handler qua registry
+## 9. Using the Handler Through the Registry
 
 Mapper:
 
@@ -385,7 +385,7 @@ public interface CustomerMapper {
 }
 ```
 
-`CustomerRecord` có thuộc tính `Long id` và `CustomerCode code`.
+`CustomerRecord` has properties `Long id` and `CustomerCode code`.
 
 ```xml
 <mapper namespace="com.example.customer.CustomerMapper">
@@ -417,15 +417,15 @@ public interface CustomerMapper {
 </mapper>
 ```
 
-Ở tham số, JDBC type được khai báo là VARCHAR. Ở resultMap, không khai báo JDBC type. Với registry đã đăng ký như ví dụ, cả hai đường có liên kết phù hợp với cùng handler.
+On the parameter, JDBC type is declared as `VARCHAR`. In `resultMap`, JDBC type is omitted. With the registry configured as in the example, both paths resolve entries matching the same handler.
 
-Khai báo Java type ở ví dụ giúp làm rõ thông tin tra cứu; trong nhiều mapping, MyBatis còn có thể suy ra nó từ kiểu thuộc tính hoặc metadata phù hợp.
+Declaring the Java type in the example clarifies lookup information; in many mappings, MyBatis can also infer it from the property type or relevant metadata.
 
-Mục tiêu không phải thêm annotation cho đủ bộ, mà là bảo đảm registry và statement có thông tin đúng để chọn cùng quy tắc lưu trữ.
+The goal is not adding annotations for completeness' sake, but ensuring the registry and statements carry the right info to pick the same storage rule.
 
-## 10. Cấu hình tường minh có vai trò riêng
+## 10. Explicit Configuration Has Its Own Role
 
-Một mapping có thể chọn lớp handler trực tiếp:
+A mapping can select the handler class directly:
 
 ```xml
 <result property="code"
@@ -433,15 +433,15 @@ Một mapping có thể chọn lớp handler trực tiếp:
         typeHandler="com.example.persistence.type.CustomerCodeTypeHandler"/>
 ```
 
-Hoặc ở tham số:
+Or on a parameter:
 
 ```xml
 #{code,jdbcType=VARCHAR,typeHandler=com.example.persistence.type.CustomerCodeTypeHandler}
 ```
 
-Đây là chỉ định tại vị trí ánh xạ. Không nên xem annotation trên handler là một bộ lọc tự động ngăn chỉ định tường minh sử dụng lớp đó.
+This is a point-of-mapping specification. Do not view annotations on the handler as an automatic filter blocking explicit assignments from using that class.
 
-Tương tự, một đường đăng ký cung cấp trực tiếp Java type và JDBC type có thể tạo liên kết theo các giá trị được cung cấp:
+Similarly, a registration call supplying Java type and JDBC type directly creates the association for the provided values:
 
 ```java
 configuration.getTypeHandlerRegistry().register(
@@ -451,63 +451,63 @@ configuration.getTypeHandlerRegistry().register(
 );
 ```
 
-Không có một quy tắc đơn giản rằng annotation luôn thắng hoặc XML luôn thắng trong mọi tình huống. Cần phân biệt:
+There is no simplistic rule that annotations always win or XML always wins in every scenario. Distinguish:
 
-- Cách registry được đăng ký.
-- Những liên kết cuối cùng trong registry.
-- Mapping có chỉ định handler trực tiếp hay không.
+- How the registry was populated.
+- The final entries present in the registry.
+- Whether the mapping specifies a handler directly.
 
-Tránh cấu hình cùng một hợp đồng ở nhiều nơi với các giá trị mâu thuẫn rồi phụ thuộc vào thứ tự nạp để chọn kết quả.
+Avoid configuring the same contract in multiple places with conflicting values and then relying on load order to pick the winner.
 
-## 11. Phạm vi đăng ký quá rộng
+## 11. Overly Broad Registration Scope
 
-Giả sử một handler biến chuỗi mã khách hàng thành một biểu diễn đặc biệt và khai báo:
+Suppose a handler converts customer code strings into a special representation and declares:
 
 ```java
 @MappedTypes(String.class)
 ```
 
-Nếu được đăng ký rộng, nó có thể ảnh hưởng nhiều tham số và cột String không phải mã khách hàng.
+If registered broadly, it can affect many `String` parameters and columns that are not customer codes.
 
-Vấn đề tương tự xảy ra khi cố đăng ký một handler riêng cho mọi Enum hoặc một collection tổng quát mà không có thông tin kiểu phần tử phù hợp.
+The same issue occurs when trying to register a custom handler for every `Enum` or a generic collection without concrete element-type information.
 
-Một value object như `CustomerCode` giúp biểu diễn một hợp đồng riêng bằng kiểu Java riêng. Registry có thể khoanh phạm vi mà không cần suy đoán từ tên cột.
+A value object like `CustomerCode` expresses a distinct contract via a distinct Java type. The registry can narrow scope without guessing from column names.
 
-Nếu cùng kiểu Java có nhiều hợp đồng lưu trữ, cân nhắc:
+If the same Java type has multiple storage contracts, consider:
 
-- Chỉ định handler tường minh cho từng mapping.
-- Tách kiểu miền dữ liệu nếu ý nghĩa khác nhau.
-- Giữ cấu hình registry hẹp và dễ quan sát.
+- Specifying handlers explicitly per mapping.
+- Separating domain types if their meanings differ.
+- Keeping registry configuration narrow and inspectable.
 
-Không dùng annotation như cách “bắt tất cả” rồi xử lý tùy tiện theo dữ liệu nhận được.
+Do not use annotations as a "catch-all" and branch arbitrarily on incoming data values.
 
-## 12. Nhiều handler và xung đột đăng ký
+## 12. Multiple Handlers and Registration Conflicts
 
-Có thể tồn tại:
+You can have:
 
 ```text
 CustomerCode + VARCHAR -> HandlerA
 CustomerCode + INTEGER -> HandlerB
 ```
 
-Khi JDBC type được cung cấp rõ, registry có thêm thông tin để lựa chọn.
+When JDBC type is supplied clearly, the registry has additional info to select.
 
-Khi không có JDBC type, cần một hợp đồng mặc định hoặc một chỉ định rõ tại mapping. Đừng kỳ vọng MyBatis đọc giá trị cột rồi tự đoán chính sách nghiệp vụ nào phù hợp.
+When JDBC type is absent, you need a default contract or an explicit mapping specification. Never expect MyBatis to inspect column values and guess which business policy applies.
 
-Nếu hai handler cùng đăng ký một khóa, kết quả cấu hình có thể bị thay đổi theo quá trình đăng ký. Không nên coi thứ tự quét package là cơ chế ưu tiên nghiệp vụ.
+If two handlers register the same key, configuration outcomes can vary with registration order. Package scan order must never be treated as a business priority mechanism.
 
-Các dấu hiệu cần rà soát:
+Signs requiring review:
 
-- Vừa cấu hình package scan vừa đăng ký thủ công nhiều lớp.
-- Nhiều module cùng đăng ký handler cho một Java type phổ biến.
-- Một handler thêm `includeNullJdbcType=true` và thay đổi lựa chọn mặc định.
-- Mapping dựa vào quy tắc handler duy nhất trước đây, nhưng nay có thêm handler khác.
+- Mixing package scanning with multiple manual class registrations.
+- Multiple modules registering handlers for a common Java type.
+- A handler adding `includeNullJdbcType=true` and shifting default selection.
+- A mapping previously relying on the single-handler rule when a second handler is later added.
 
-Việc thêm một handler mới có thể làm statement cũ đổi cách lựa chọn dù statement đó không được sửa.
+Adding a new handler can alter how an untouched legacy statement selects handlers.
 
-## 13. Kiểm chứng registry sau khi cấu hình hoàn tất
+## 13. Verifying the Registry After Configuration Completes
 
-Có thể quan sát lựa chọn theo từng khóa:
+You can inspect selection per key:
 
 ```java
 TypeHandlerRegistry registry =
@@ -526,37 +526,37 @@ TypeHandler<CustomerCode> unspecifiedJdbcHandler =
     );
 ```
 
-Cần kiểm tra kết quả có tồn tại và có đúng lớp mong đợi trong cấu hình thực tế của ứng dụng.
+Verify that results exist and match the expected classes in the application's actual configuration.
 
-Tuy nhiên, registry đúng chưa chứng minh statement đang dùng handler đó. Mapping có thể chỉ định một handler khác hoặc cung cấp Java type không giống dự kiến.
+However, a correct registry does not prove statements are using that handler. A mapping could specify a different handler or supply an unexpected Java type.
 
-Nên kiểm chứng thêm:
+Also verify:
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to Confirm |
 | --- | --- |
-| Ghi giá trị không null | Đúng setter JDBC và biểu diễn lưu trữ. |
-| Ghi null nếu hợp đồng cho phép | JDBC type dùng để đặt SQL NULL phù hợp. |
-| ResultMap không có jdbcType | Chọn đúng handler theo chủ định. |
-| ResultMap có jdbcType | Chọn đúng liên kết tương ứng. |
-| Mapping có typeHandler tường minh | Quy tắc tại vị trí được áp dụng đúng. |
-| Có handler thứ hai cho cùng kiểu Java | Không làm đường cũ đổi ngoài dự kiến. |
-| Nhiều Configuration | Mỗi cấu hình cần dùng đều có đăng ký đúng. |
+| Write non-null value | Correct JDBC setter and storage representation. |
+| Write null if contract permits | Appropriate JDBC type used to set SQL NULL. |
+| `resultMap` without `jdbcType` | Selects the intended handler. |
+| `resultMap` with `jdbcType` | Selects the matching entry. |
+| Mapping with explicit `typeHandler` | Per-site rule applies accurately. |
+| Second handler added for same Java type | Existing paths do not shift unexpectedly. |
+| Multiple `Configuration`s | Every configuration requiring it has proper registration. |
 
-Với chiều đọc, dùng dữ liệu đã biết trong cơ sở dữ liệu. Với chiều ghi, kiểm tra biểu diễn cột độc lập với chính handler để tránh một round trip sai ở cả hai chiều vẫn trông đúng.
+For reads, use known database data. For writes, verify column representations independently of the handler itself so a symmetric bug across both directions does not look correct.
 
-## 14. Chẩn đoán theo triệu chứng
+## 14. Diagnosing by Symptom
 
-| Triệu chứng | Hướng kiểm tra |
+| Symptom | Where to Inspect |
 | --- | --- |
-| Có annotation nhưng handler không chạy | Lớp có được đăng ký trong registry không. |
-| Ghi đúng, đọc sai | ResultMap đang tra với Java type và JDBC type nào. |
-| Thêm includeNullJdbcType không sửa được lỗi NULL | Có đang nhầm metadata lựa chọn với dữ liệu SQL NULL không. |
-| Thêm handler mới làm mapping cũ đổi hành vi | Khóa đăng ký, lựa chọn mặc định và quy tắc dự phòng. |
-| Handler áp dụng cho cột không liên quan | Phạm vi Java type quá rộng. |
-| Một SqlSessionFactory đúng, factory khác sai | Cấu hình đăng ký của từng Configuration. |
-| Annotation ghi VARCHAR nhưng handler gọi setter khác | Code chuyển đổi không khớp metadata. |
-| Mapping tường minh vẫn dùng một handler ngoài annotation mong đợi | Kiểm tra chỉ định typeHandler tại vị trí đó. |
+| Annotated yet handler does not run | Whether the class is registered in the registry. |
+| Writes right, reads wrong | Which Java type and JDBC type `resultMap` queries with. |
+| Adding `includeNullJdbcType` does not fix NULL error | Confusing selection metadata with SQL NULL data. |
+| Adding new handler changes old mapping behavior | Registration keys, default selection, and fallback rules. |
+| Handler applies to unrelated columns | Java type scope too broad. |
+| One `SqlSessionFactory` works, another fails | Registration config per `Configuration`. |
+| Annotation says `VARCHAR` yet handler calls another setter | Conversion code disagrees with metadata. |
+| Explicit mapping still uses a handler different from annotation expectations | Check `typeHandler` specified right at that site. |
 
-`@MappedTypes` trả lời handler được đăng ký cho kiểu Java nào. `@MappedJdbcTypes` bổ sung phạm vi JDBC type và lựa chọn khi không chỉ định JDBC type. Việc phát hiện lớp, đăng ký registry và chọn handler trong từng mapping vẫn cần được cấu hình và kiểm chứng.
+`@MappedTypes` answers which Java types the handler registers for. `@MappedJdbcTypes` adds JDBC type scope and selection when JDBC type is unspecified. Class discovery, registry registration, and per-mapping handler selection still require explicit configuration and verification.
 
-Giữ ba việc đó rõ ràng giúp metadata phản ánh đúng hợp đồng lưu trữ, thay vì trở thành những annotation được thêm theo thử nghiệm cho đến khi một truy vấn tình cờ chạy được.
+Keeping those three pieces clear ensures metadata reflects the real storage contract rather than becoming annotations added by trial and error until a query happens to run.

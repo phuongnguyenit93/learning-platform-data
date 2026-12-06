@@ -1,55 +1,55 @@
-# Truyền biến, vòng lặp và điều kiện vào nội dung được tái sử dụng
+# Passing Variables, Loops, and Conditionals into Reusable Content
 
-Trong Ansible, một nhóm tác vụ thường phải chạy trên nhiều máy, nhiều dịch vụ hoặc nhiều môi trường với cấu hình khác nhau. Nếu sao chép cùng các tác vụ vào từng playbook, việc sửa lỗi và bảo trì sẽ khó kiểm soát. Cách làm hiệu quả hơn là **tách tác vụ hoặc role dùng chung**, sau đó truyền dữ liệu và quyết định khi nào chúng được thực thi.
+In Ansible, a group of tasks often needs to run across multiple machines, services, or environments with different configurations. Copying the same tasks into every playbook makes bug fixes and maintenance hard to control. A more effective approach is to **extract shared tasks or roles**, then pass data into them and decide when they execute.
 
-Bài học thuộc chương **Tái sử dụng**, tập trung vào ba kỹ thuật kết hợp với nhau:
+This lesson belongs to the **Reusable Content** chapter, focusing on three techniques that work together:
 
-- **Truyền biến:** tham số hóa nội dung dùng chung bằng `vars`, biến mặc định của role và biểu thức Jinja2.
-- **Vòng lặp:** dùng một tệp tác vụ hoặc role cho từng phần tử của danh sách.
-- **Điều kiện:** chỉ gọi hoặc chỉ thực thi những tác vụ phù hợp với inventory, môi trường và trạng thái thực tế.
+- **Passing variables:** parameterizing shared content with `vars`, role defaults, and Jinja2 expressions.
+- **Loops:** applying a task file or role to each element of a list.
+- **Conditionals:** invoking or executing only the tasks matching the inventory, environment, and actual state.
 
-Sau bài học, bạn có thể thiết kế nội dung Ansible tái sử dụng được, phân biệt cách hoạt động của `import_*` và `include_*`, tránh xung đột biến vòng lặp, và kiểm tra thay đổi trước khi áp dụng lên nhiều máy.
+After this lesson, you will be able to design reusable Ansible content, distinguish how `import_*` and `include_*` behave, avoid loop variable collisions, and preview changes before applying them across multiple machines.
 
-## 1. Chọn đúng cơ chế tái sử dụng
+## 1. Choosing the Right Reuse Mechanism
 
-Ansible cung cấp hai nhóm cơ chế: **nhập tĩnh (static import)** khi phân tích playbook và **bao gồm động (dynamic include)** khi thực thi.
+Ansible provides two mechanism groups: **static imports** when parsing the playbook and **dynamic includes** during execution.
 
-| Cơ chế | Thời điểm xử lý | Truyền `vars` | `loop` trên lời gọi | Ý nghĩa của `when` trên lời gọi |
+| Mechanism | When Processed | Pass `vars` | `loop` on the Call | Meaning of `when` on the Call |
 | --- | --- | --- | --- | --- |
-| `ansible.builtin.import_tasks` | Khi phân tích playbook | Có | Không | Điều kiện được áp lên từng tác vụ đã nhập |
-| `ansible.builtin.include_tasks` | Khi chạy đến lời gọi | Có | Có | Quyết định có tải tệp tác vụ tại thời điểm đó hay không |
-| `ansible.builtin.import_role` | Khi phân tích playbook | Có | Không | Điều kiện được áp lên các tác vụ của role |
-| `ansible.builtin.include_role` | Khi chạy đến lời gọi | Có | Có | Quyết định có gọi role tại thời điểm đó hay không |
+| `ansible.builtin.import_tasks` | When parsing the playbook | Yes | No | Condition is applied to each imported task |
+| `ansible.builtin.include_tasks` | When execution reaches the call | Yes | Yes | Decides whether to load the task file at that point |
+| `ansible.builtin.import_role` | When parsing the playbook | Yes | No | Condition is applied to the role's tasks |
+| `ansible.builtin.include_role` | When execution reaches the call | Yes | Yes | Decides whether to invoke the role at that point |
 
-Phân biệt trên cũng áp dụng khi nội dung được đóng gói trong `roles/` hay cài dưới dạng collection. Tên module dạng FQCN như `ansible.builtin.include_tasks` giúp playbook dễ đọc và giảm nhầm lẫn với các module trùng tên.
+This distinction also applies whether content is packaged in `roles/` or installed as a collection. Fully qualified collection names (FQCNs) such as `ansible.builtin.include_tasks` keep playbooks readable and reduce confusion with modules sharing similar names.
 
-**Quy tắc chọn nhanh:**
+**Quick selection rules:**
 
-1. Chọn `import_tasks` hoặc `import_role` khi biết trước nội dung cần chạy, muốn mở rộng danh sách tác vụ từ lúc phân tích playbook và không cần lặp lời gọi.
-2. Chọn `include_tasks` hoặc `include_role` khi muốn chạy lại nội dung cho từng phần tử, chọn tệp động theo biến tại thời điểm chạy, hoặc chỉ quyết định có nạp nội dung khi thỏa điều kiện.
-3. Nếu chỉ muốn lặp **một tác vụ**, đặt `loop` trực tiếp lên tác vụ đó. Chỉ dùng include động khi cần lặp **cả nhóm tác vụ** hoặc role.
+1. Choose `import_tasks` or `import_role` when the content to run is known upfront, you want the task list expanded at parse time, and you do not need to loop the call.
+2. Choose `include_tasks` or `include_role` when you want to repeat content per item, pick a file dynamically from runtime variables, or decide whether to load content only when a condition holds.
+3. If you only need to loop **a single task**, put `loop` directly on that task. Only use a dynamic include when you need to loop **an entire group of tasks** or a role.
 
-Lưu ý: Các tác vụ con của dynamic include không hiện đầy đủ trong kết quả liệt kê tác vụ trước khi chạy, vì chúng chỉ được nạp lúc thực thi.
+Note: Child tasks of a dynamic include do not appear completely in pre-run task listings because they are loaded only at execution time.
 
-## 2. Truyền biến vào tệp tác vụ dùng chung
+## 2. Passing Variables into Shared Task Files
 
-Giả sử nhiều dịch vụ cần cùng một bước kiểm tra cổng cấu hình. Ta tách phần dùng chung thành `tasks/show_service.yml` và truyền giá trị ở lời gọi.
+Suppose multiple services require the same configuration port check. We extract the shared logic into `tasks/show_service.yml` and pass values at the call site.
 
 **`site.yml`**
 
 ```yaml
-- name: Truyền tham số cho tác vụ dùng chung
+- name: Pass parameters to shared tasks
   hosts: localhost
   gather_facts: false
 
   tasks:
-    - name: Kiểm tra thông số API
+    - name: Check API parameters
       ansible.builtin.import_tasks: tasks/show_service.yml
       vars:
         service_name: api
         service_port: 8080
 
-    - name: Kiểm tra thông số dashboard
+    - name: Check dashboard parameters
       ansible.builtin.import_tasks: tasks/show_service.yml
       vars:
         service_name: dashboard
@@ -59,27 +59,27 @@ Giả sử nhiều dịch vụ cần cùng một bước kiểm tra cổng cấu
 **`tasks/show_service.yml`**
 
 ```yaml
-- name: Hiển thị cấu hình dịch vụ
+- name: Display service configuration
   ansible.builtin.debug:
-    msg: "Dịch vụ {{ service_name }} sử dụng cổng {{ service_port }}"
+    msg: "Service {{ service_name }} uses port {{ service_port }}"
 ```
 
-Hai lời gọi cùng sử dụng một tệp nhưng nhận dữ liệu khác nhau. Trong thực tế, các biến này có thể được dùng bởi `ansible.builtin.template`, `ansible.builtin.package` hoặc các module quản lý service để tạo cấu hình nhất quán trên nhiều host.
+Both calls use the same file while receiving different data. In practice, these variables can be consumed by `ansible.builtin.template`, `ansible.builtin.package`, or service management modules to produce consistent configuration across hosts.
 
-Các điểm cần chú ý:
+Points to note:
 
-- `vars` đặt cùng cấp với `ansible.builtin.import_tasks` hoặc `ansible.builtin.include_tasks`, **không** đặt thụt vào bên trong tham số `file`.
-- Khi cả giá trị YAML là biểu thức Jinja2, viết `"{{ some_variable }}"` trong dấu nháy để YAML phân tích đúng.
-- Biến được cung cấp qua `vars` của lời gọi là dữ liệu đầu vào cho nội dung được tái sử dụng. Hãy đặt tên có ý nghĩa, ví dụ `service_port` thay vì `port`, và ghi rõ biến nào bắt buộc.
-- Nếu biến tùy chọn, dùng `default` khi cần: `{{ service_port | default(80) }}`. Không sử dụng mặc định tùy tiện cho dữ liệu cần được xác nhận, như mật khẩu, địa chỉ máy chủ hoặc cổng triển khai bắt buộc.
+- `vars` is placed at the same indentation level as `ansible.builtin.import_tasks` or `ansible.builtin.include_tasks`, **not** indented under the `file` parameter.
+- When an entire YAML value is a Jinja2 expression, wrap `"{{ some_variable }}"` in quotes so YAML parses it properly.
+- Variables supplied via `vars` on the call serve as input parameters to the reusable content. Use meaningful names, such as `service_port` instead of `port`, and document which variables are required.
+- For optional variables, use `default` when appropriate: `{{ service_port | default(80) }}`. Do not supply arbitrary defaults for data that must be verified, such as passwords, hostnames, or mandatory deployment ports.
 
-Có thể thay `import_tasks` bằng `include_tasks` trong ví dụ trên; kết quả `debug` tương tự, nhưng thời điểm nạp tệp và cách áp dụng điều kiện sẽ khác.
+You can swap `import_tasks` for `include_tasks` in the example above; the `debug` output is similar, though file loading timing and conditional behavior differ.
 
-## 3. Lặp toàn bộ nhóm tác vụ bằng `include_tasks`
+## 3. Looping an Entire Task Group with `include_tasks`
 
-`loop` không dùng trực tiếp trên `import_tasks`. Để lặp nhiều bước cho từng dịch vụ, hãy đặt vòng lặp lên `include_tasks`; mỗi lượt sẽ thực thi nội dung tệp với biến vòng lặp tương ứng.
+`loop` cannot be used directly on `import_tasks`. To repeat multiple steps for each service, place the loop on `include_tasks`; each iteration executes the file's contents with the corresponding loop variable.
 
-Ví dụ dưới đây **chạy được trên máy cục bộ** và chỉ in thông tin, chưa chỉnh sửa hệ thống. Cấu trúc giả định:
+The example below **runs locally** and only prints information without modifying the system. Assumed layout:
 
 ```text
 demo/
@@ -91,7 +91,7 @@ demo/
 **`site.yml`**
 
 ```yaml
-- name: Lặp nhóm tác vụ cho từng ứng dụng
+- name: Loop a task group for each application
   hosts: localhost
   gather_facts: false
 
@@ -115,7 +115,7 @@ demo/
           - portal-01
 
   tasks:
-    - name: Xử lý ứng dụng đã bật
+    - name: Process enabled applications
       ansible.builtin.include_tasks:
         file: tasks/describe_application.yml
       loop: "{{ applications }}"
@@ -131,112 +131,112 @@ demo/
 **`tasks/describe_application.yml`**
 
 ```yaml
-- name: Thông báo cấu hình ứng dụng
+- name: Announce application configuration
   ansible.builtin.debug:
-    msg: "{{ application_name }} lắng nghe trên cổng {{ application_port }}"
+    msg: "{{ application_name }} listens on port {{ application_port }}"
 
-- name: Liệt kê backend của ứng dụng
+- name: List application backends
   ansible.builtin.debug:
-    msg: "{{ application_name }} sử dụng backend {{ backend_host }}"
+    msg: "{{ application_name }} uses backend {{ backend_host }}"
   loop: "{{ app.backends | default([]) }}"
   loop_control:
     loop_var: backend_host
     label: "{{ backend_host }}"
 ```
 
-Chạy từ thư mục `demo/`:
+Run from the `demo/` directory:
 
 ```bash
 ansible-playbook -i localhost, -c local site.yml
 ```
 
-Diễn biến mong đợi:
+Expected flow:
 
-1. `loop` lấy từng phần tử của `applications` và gán cho biến `app`.
-2. `when` được kiểm tra **cho mỗi phần tử của vòng lặp tại lời gọi include**. `api` và `portal` được nạp; `worker` bị bỏ qua vì `enabled: false`.
-3. Lời gọi truyền `application_name` và `application_port` cho tệp tác vụ dùng chung. Hai tác vụ trong tệp chạy cho mỗi ứng dụng đã bật.
-4. Vòng lặp phía trong sử dụng `backend_host` để in từng backend của ứng dụng hiện tại.
+1. `loop` takes each element from `applications` and assigns it to `app`.
+2. `when` is evaluated **for each loop item at the include call**. `api` and `portal` are loaded; `worker` is skipped because `enabled: false`.
+3. The call passes `application_name` and `application_port` to the shared task file. Both tasks inside run for each enabled application.
+4. The inner loop uses `backend_host` to print each backend of the current application.
 
-Kết quả về mặt nội dung là thông báo ứng dụng `api` ở cổng `8080` cùng hai backend, rồi `portal` ở cổng `3000` cùng một backend; không có tác vụ con nào được thực thi cho `worker`.
+The resulting output reports `api` on port `8080` with two backends, then `portal` on port `3000` with one backend; no child tasks execute for `worker`.
 
-### Tại sao nên dùng `loop_control.loop_var`?
+### Why Use `loop_control.loop_var`?
 
-Nếu không khai báo `loop_var`, Ansible mặc định dùng biến `item`. Khi tệp được include có một vòng lặp khác cũng dùng `item`, các vòng lặp lồng nhau có thể xung đột hoặc làm việc tham chiếu biến trở nên mơ hồ.
+Without declaring `loop_var`, Ansible defaults to `item`. When an included file contains another loop that also uses `item`, nested loops can collide or make variable references ambiguous.
 
-Dùng tên khác nhau cho từng cấp:
+Use distinct names at each level:
 
 ```yaml
-# Vòng lặp bên ngoài
+# Outer loop
 loop_control:
   loop_var: app
 
-# Vòng lặp bên trong tệp được include
+# Inner loop inside the included file
 loop_control:
   loop_var: backend_host
 ```
 
-Tùy chọn `label` chỉ làm ngắn thông tin hiển thị cho từng lượt lặp, **không** ẩn dữ liệu nhạy cảm. Với mật khẩu hoặc token, lưu trong Ansible Vault và cân nhắc `no_log: true` ở tác vụ xử lý bí mật.
+The `label` option only shortens the displayed output per iteration; it does **not** mask sensitive data. For passwords or tokens, store them in Ansible Vault and consider `no_log: true` on tasks handling secrets.
 
-## 4. Điều kiện `when`: khác biệt quan trọng giữa import và include
+## 4. `when` Conditionals: Crucial Difference Between Import and Include
 
-`when` nhận biểu thức điều kiện trực tiếp, **không cần bao bằng `{{ }}`**.
+`when` accepts conditional expressions directly and **does not need `{{ }}` wrappers**.
 
-### 4.1. Điều kiện trên dynamic include
+### 4.1. Conditionals on Dynamic Includes
 
 ```yaml
-- name: Nạp tác vụ cấu hình khi tính năng được bật
+- name: Load configuration tasks when feature is enabled
   ansible.builtin.include_tasks:
     file: tasks/configure_feature.yml
   when: feature_enabled | default(false) | bool
 ```
 
-Ansible kiểm tra `feature_enabled` tại lúc chạy tới `include_tasks`. Nếu điều kiện sai, tệp không được nạp trong lượt đó. Nếu điều kiện đúng, các tác vụ trong tệp được nạp và thực thi theo điều kiện riêng của chúng; `when` ở lời gọi include **không tự động được sao chép** lên từng tác vụ con.
+Ansible evaluates `feature_enabled` at runtime when reaching `include_tasks`. If the condition is false, the file is not loaded on that run. If true, the tasks in the file are loaded and run under their own conditions; `when` on the include call is **not automatically copied** onto each child task.
 
-Điều này hữu ích khi bạn muốn quyết định **có gọi cả quy trình hay không**, ví dụ chỉ triển khai TLS cho môi trường được khai báo có chứng chỉ.
+This is useful when deciding **whether to run an entire workflow**, such as deploying TLS only for environments declared to have certificates.
 
-### 4.2. Điều kiện trên static import
+### 4.2. Conditionals on Static Imports
 
 ```yaml
-- name: Nhập các bước cấu hình tính năng
+- name: Import feature configuration steps
   ansible.builtin.import_tasks: tasks/configure_feature.yml
   when: feature_enabled | default(false) | bool
 ```
 
-Với `import_tasks`, Ansible mở rộng nội dung tệp khi phân tích playbook và gắn điều kiện vào **từng tác vụ được nhập**. Điều kiện được đánh giá khi từng tác vụ đến lượt chạy.
+With `import_tasks`, Ansible expands the file contents when parsing the playbook and attaches the condition to **each imported task**. The condition is evaluated as each task's turn to execute arrives.
 
-Khác biệt sẽ thấy rõ nếu một tác vụ trong tệp thay đổi biến dùng làm điều kiện:
+The difference becomes clear if a task inside the file modifies the variable used in the condition:
 
 **`tasks/enable_feature.yml`**
 
 ```yaml
-- name: Bật trạng thái tính năng
+- name: Enable feature state
   ansible.builtin.set_fact:
     feature_enabled: true
 
-- name: Xác nhận hoàn tất
+- name: Confirm completion
   ansible.builtin.debug:
-    msg: "Đã xử lý tính năng"
+    msg: "Feature processed"
 ```
 
-Giả sử `feature_enabled` ban đầu là `false`:
+Suppose `feature_enabled` starts as `false`:
 
 ```yaml
-- name: Nhập tĩnh khi tính năng chưa bật
+- name: Statically import when feature is not yet enabled
   ansible.builtin.import_tasks: tasks/enable_feature.yml
   when: not (feature_enabled | bool)
 ```
 
-Tác vụ `set_fact` chạy trước và đặt `feature_enabled: true`. Đến tác vụ `debug`, điều kiện nhập tĩnh được đánh giá lại và trở thành sai, nên `debug` bị bỏ qua.
+The `set_fact` task runs first and sets `feature_enabled: true`. When reaching the `debug` task, the statically imported condition is re-evaluated and becomes false, so `debug` is skipped.
 
-Nếu thay `import_tasks` bằng `include_tasks` với cùng `when`, điều kiện chỉ quyết định việc nạp tệp; sau khi được nạp, cả `set_fact` lẫn `debug` trong ví dụ sẽ chạy. Vì vậy, **không được giả định import và include tương đương khi có `when`**.
+If you replace `import_tasks` with `include_tasks` using the same `when`, the condition only governs loading the file; once loaded, both `set_fact` and `debug` run in this example. Therefore, **never assume import and include behave identically when `when` is present**.
 
-Với `import_role` và `include_role`, nguyên tắc về điều kiện ở lời gọi cũng tương ứng: import áp điều kiện xuống tác vụ của role, include quyết định việc gọi role.
+For `import_role` and `include_role`, the same call-site conditional principle applies: import propagates the condition onto the role's tasks, whereas include decides whether to invoke the role.
 
-## 5. Truyền biến và lặp một role
+## 5. Passing Variables and Looping a Role
 
-Khi nhóm tác vụ có cấu trúc lớn, nhiều tệp `tasks`, `templates`, `handlers` hoặc `defaults`, nên đóng gói thành **role** thay vì tạo một tệp tác vụ khổng lồ. Role có thể được gọi nhiều lần với bộ tham số khác nhau.
+When a task group grows large with multiple `tasks`, `templates`, `handlers`, or `defaults` files, package it as a **role** rather than creating a massive task file. A role can be called multiple times with different parameter sets.
 
-Ví dụ cấu trúc role tối giản:
+Minimal role structure example:
 
 ```text
 roles/
@@ -257,28 +257,28 @@ configured_app_port: 80
 **`roles/configure_app/tasks/main.yml`**
 
 ```yaml
-- name: Kiểm tra dữ liệu đầu vào của role
+- name: Validate role input data
   ansible.builtin.assert:
     that:
       - configured_app_name is defined
       - configured_app_name | length > 0
       - configured_app_port | int > 0
-    fail_msg: "Thiếu tên ứng dụng hoặc cổng không hợp lệ"
+    fail_msg: "Missing application name or invalid port"
 
-- name: Minh họa cấu hình ứng dụng
+- name: Illustrate application configuration
   ansible.builtin.debug:
-    msg: "Cấu hình {{ configured_app_name }} trên cổng {{ configured_app_port }}"
+    msg: "Configure {{ configured_app_name }} on port {{ configured_app_port }}"
 ```
 
-**`deploy.yml`** (giả sử biến `applications` đã được khai báo trong play hoặc inventory):
+**`deploy.yml`** (assuming `applications` is already declared in the play or inventory):
 
 ```yaml
-- name: Gọi lại role cho các ứng dụng được bật
+- name: Call role again for enabled applications
   hosts: web
   become: true
 
   tasks:
-    - name: Cấu hình từng ứng dụng
+    - name: Configure each application
       ansible.builtin.include_role:
         name: configure_app
       loop: "{{ applications }}"
@@ -291,12 +291,12 @@ configured_app_port: 80
         configured_app_port: "{{ app.port | default(80) }}"
 ```
 
-`defaults/main.yml` xác định giá trị mặc định của role; tham số truyền bằng `vars` tại lời gọi có thể ghi đè giá trị mặc định này. Tệp `tasks/main.yml` tự kiểm tra đầu vào bắt buộc bằng `assert` để lỗi xuất hiện sớm và dễ hiểu.
+`defaults/main.yml` defines the role's defaults; parameters passed via `vars` at the call site override those defaults. `tasks/main.yml` validates required inputs itself with `assert` so errors surface early and clearly.
 
-Nếu chỉ cần dùng role một lần với nội dung đã biết trước, bạn cũng có thể dùng:
+If you only need to use a role once with known content, you can also use:
 
 ```yaml
-- name: Nhập role cấu hình chung
+- name: Import shared configuration role
   ansible.builtin.import_role:
     name: configure_app
   vars:
@@ -304,13 +304,13 @@ Nếu chỉ cần dùng role một lần với nội dung đã biết trước, 
     configured_app_port: 8080
 ```
 
-Không đặt `loop` lên `import_role`. Khi cần lặp toàn bộ role, hãy dùng `include_role` như ví dụ trên.
+Do not place `loop` on `import_role`. When you need to loop over an entire role, use `include_role` as shown above.
 
-**Về phạm vi biến:** biến nhận qua `vars` tại lời gọi có thể ảnh hưởng đến các tác vụ bên trong tệp hoặc role. Tuy nhiên, các quy tắc ưu tiên biến của Ansible còn phụ thuộc nơi khai báo (inventory, play, role defaults, extra vars, …). Trong một nội dung tái sử dụng, hãy có hợp đồng tham số rõ ràng, dùng tên biến nhất quán và tránh phụ thuộc vào việc vô tình trùng tên với biến ở nơi gọi.
+**Regarding variable scope:** variables received via `vars` at the call site can affect tasks inside the file or role. However, Ansible's variable precedence rules also depend on where variables are declared (inventory, play, role defaults, extra vars, etc.). In reusable content, maintain a clear parameter contract, use consistent variable names, and avoid relying on accidental name matches with caller variables.
 
-## 6. Ghép biến, vòng lặp và điều kiện trong cấu hình hạ tầng thực tế
+## 6. Combining Variables, Loops, and Conditionals in Real Infrastructure Configuration
 
-Khi quản lý hạ tầng nhiều máy, dữ liệu có thể lấy từ inventory hoặc `group_vars` và được truyền cho nhóm tác vụ chung. Chẳng hạn:
+When managing multi-host infrastructure, data can come from inventory or `group_vars` and be passed to a shared task group. For instance:
 
 ```yaml
 # group_vars/web.yml
@@ -325,12 +325,12 @@ web_services:
 
 ```yaml
 # playbook.yml
-- name: Cấu hình các dịch vụ web trên nhóm máy đích
+- name: Configure web services on target host group
   hosts: web
   become: true
 
   tasks:
-    - name: Áp cấu hình cho dịch vụ được chọn
+    - name: Apply configuration for selected services
       ansible.builtin.include_tasks:
         file: tasks/configure_web_service.yml
       loop: "{{ web_services | default([]) }}"
@@ -345,14 +345,14 @@ web_services:
 
 ```yaml
 # tasks/configure_web_service.yml
-- name: Kiểm tra cổng trước khi tạo cấu hình
+- name: Validate port before generating configuration
   ansible.builtin.assert:
     that:
       - config_port | int >= 1
       - config_port | int <= 65535
-    fail_msg: "Cổng {{ config_port }} không hợp lệ"
+    fail_msg: "Port {{ config_port }} is invalid"
 
-- name: Tạo tệp cấu hình cho dịch vụ
+- name: Create service configuration file
   ansible.builtin.template:
     src: templates/web-service.conf.j2
     dest: "/etc/example-services/{{ config_name }}.conf"
@@ -367,16 +367,16 @@ service_name = {{ config_name }}
 listen_port = {{ config_port }}
 ```
 
-Ví dụ giả định các host thuộc nhóm `web`, đường dẫn `/etc/example-services/` và chương trình đọc tệp cấu hình đã tồn tại. Trong dự án thật, cần bảo đảm thư mục đích tồn tại (ví dụ qua `ansible.builtin.file`) và khai báo handler nếu dịch vụ phải được reload sau khi tệp đổi. Mục đích ở đây là minh họa: **inventory cung cấp danh sách; `loop` chọn từng dịch vụ; `when` lọc dịch vụ; `vars` biến mỗi lượt thành tham số cho tệp chung; Jinja2 tạo cấu hình phù hợp.**
+This example assumes hosts belong to the `web` group and that `/etc/example-services/` and the program reading the configuration already exist. In a real project, ensure the destination directory exists (e.g., via `ansible.builtin.file`) and declare a handler if the service must reload when files change. The goal here is to illustrate: **inventory provides the list; `loop` selects each service; `when` filters services; `vars` turns each iteration into parameters for the shared file; Jinja2 renders the appropriate configuration.**
 
-Lối thiết kế này tránh nhân bản playbook cho từng host. Khi số lượng host tăng lên, Ansible vẫn thực thi logic nhất quán theo inventory, quyền kết nối và biến của từng nhóm máy.
+This design avoids duplicating playbooks per host. As the host count grows, Ansible continues executing consistent logic according to inventory, connection settings, and per-group variables.
 
-## 7. Lưu ý khi gắn tags, debug và kiểm tra thay đổi
+## 7. Notes on Tags, Debugging, and Previewing Changes
 
-- **Tags và include động:** tag đặt trên `include_tasks` chỉ gắn với tác vụ include. Nếu muốn tag áp lên các tác vụ con, dùng `apply` đồng thời tag cho lời gọi include để chúng được chọn khi chạy `--tags`:
+- **Tags and dynamic includes:** a tag placed on `include_tasks` only attaches to the include task itself. If you want tags to apply to child tasks, use `apply` while also tagging the include call so it gets selected when running `--tags`:
 
   ```yaml
-  - name: Chạy nhóm tác vụ cấu hình
+  - name: Run configuration task group
     ansible.builtin.include_tasks:
       file: tasks/configure_feature.yml
       apply:
@@ -384,12 +384,12 @@ Lối thiết kế này tránh nhân bản playbook cho từng host. Khi số l�
     tags: configure
   ```
 
-- **Báo cáo kết quả:** `register` trên include ghi kết quả của tác vụ include, không thay cho kết quả của từng module bên trong. Nếu cần phân tích kết quả `template` hoặc `command`, đăng ký biến tại chính tác vụ đó trong tệp được include.
-- **Dữ liệu nhạy cảm:** dùng Ansible Vault để bảo vệ biến bí mật và `no_log: true` với tác vụ có thể in giá trị nhạy cảm. `loop_control.label` không phải cơ chế bảo mật.
-- **Đường dẫn tệp động:** `include_tasks` có thể chọn tệp tại thời điểm chạy, còn `import_tasks` cần xác định nội dung khi phân tích playbook. Đừng dùng dữ liệu chỉ xuất hiện sau khi chạy một tác vụ trước đó để quyết định đường dẫn nhập tĩnh.
-- **Kiểm tra trước khi áp dụng:** kết hợp `--syntax-check`, `--check` và `--diff`. Dynamic include có thể không được kiểm tra hết trong bước phân tích tĩnh; cần chạy thử trên inventory an toàn và nhớ rằng khả năng check mode còn phụ thuộc module.
+- **Result reporting:** `register` on an include records the result of the include task, not the result of individual modules inside. If you need to inspect `template` or `command` results, register a variable on that specific task inside the included file.
+- **Sensitive data:** use Ansible Vault to protect secret variables and `no_log: true` on tasks that might print sensitive values. `loop_control.label` is not a security mechanism.
+- **Dynamic file paths:** `include_tasks` can choose files at runtime, whereas `import_tasks` must determine content when parsing the playbook. Do not use data created by an earlier task to determine a static import path.
+- **Verify before applying:** combine `--syntax-check`, `--check`, and `--diff`. Dynamic includes may not be fully checked during static analysis; test against a safe inventory and remember that check-mode support depends on the module.
 
-Ví dụ lệnh kiểm tra cho playbook triển khai thực tế:
+Example verification commands for a real deployment playbook:
 
 ```bash
 ansible-playbook -i inventory.ini playbook.yml --syntax-check
@@ -397,33 +397,33 @@ ansible-playbook -i inventory.ini playbook.yml --check --diff
 ansible-playbook -i inventory.ini playbook.yml --limit staging
 ```
 
-Lệnh cuối là lệnh **chạy thật** trên nhóm `staging`, chỉ thực hiện khi đã xác nhận inventory, quyền truy cập, thay đổi dự kiến và quy trình triển khai của tổ chức.
+The last command is a **real execution** against the `staging` group and should only be run after confirming inventory, access permissions, expected changes, and your organization's deployment procedure.
 
-## 8. Những lỗi thường gặp
+## 8. Common Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Báo lỗi khi đặt `loop` trên `import_tasks` hoặc `import_role` | Static import không hỗ trợ lặp lời gọi | Đổi sang `include_tasks` hoặc `include_role` |
-| Tác vụ con không chạy như mong đợi với `when` | Nhầm điều kiện sao chép vào từng task của import với điều kiện tại lời gọi include | Xác định muốn lọc cả quy trình hay lọc từng task; đặt điều kiện đúng chỗ |
-| Biến `item` thay đổi bất ngờ trong vòng lặp lồng nhau | Hai cấp vòng lặp dùng cùng tên mặc định | Đặt `loop_control.loop_var` riêng cho từng cấp |
-| Lỗi `'variable' is undefined` | Tệp hoặc role dùng biến chưa truyền/không có mặc định | Kiểm tra hợp đồng biến, bổ sung `vars` hoặc dùng `assert` |
-| Một role chạy đúng ở môi trường này nhưng sai ở môi trường khác | Giá trị biến chịu ảnh hưởng của inventory và độ ưu tiên biến | Kiểm tra nguồn biến, dùng tên rõ nghĩa và `ansible-inventory --host <host>` khi điều tra |
-| Dùng `--tags` nhưng tác vụ trong include không chạy | Tag chỉ gắn với lời gọi include | Dùng `apply.tags` hoặc gắn tag tại các tác vụ con |
+| Error when placing `loop` on `import_tasks` or `import_role` | Static imports do not support looping the call | Switch to `include_tasks` or `include_role` |
+| Child tasks do not run as expected with `when` | Confusing conditions copied to each task in an import vs. call-level conditions on an include | Decide whether to filter the entire workflow or individual tasks; place the condition accordingly |
+| `item` changes unexpectedly in nested loops | Two loop levels share the default variable name | Set distinct `loop_control.loop_var` names for each level |
+| `'variable' is undefined` error | File or role uses an unpassed variable with no default | Check the variable contract, supply `vars`, or validate with `assert` |
+| Role works in one environment but fails in another | Variable value is affected by inventory and variable precedence | Inspect variable sources, use descriptive names, and run `ansible-inventory --host <host>` when investigating |
+| Using `--tags` skips tasks inside an include | Tag was only attached to the include call | Use `apply.tags` or tag the child tasks directly |
 
-## 9. Bài tập thực hành
+## 9. Hands-On Exercises
 
-1. **Tham số hóa:** Tạo tệp `tasks/announce.yml` nhận `deployment_env` và `service_name`; gọi lại hai lần cho môi trường `dev` và `staging`. Xác nhận thông báo thay đổi theo biến truyền vào.
-2. **Lặp có điều kiện:** Tạo danh sách ba dịch vụ, trong đó một dịch vụ có `enabled: false`. Dùng `include_tasks`, `loop_control.loop_var` và `when` để chỉ xử lý hai dịch vụ còn lại.
-3. **Lặp lồng nhau:** Mỗi dịch vụ có danh sách endpoint. Trong tệp được include, lặp danh sách endpoint bằng một tên biến khác. Xác nhận tên dịch vụ bên ngoài vẫn chính xác.
-4. **So sánh import/include:** Tạo tệp gồm một `set_fact` thay đổi biến điều kiện và một `debug` phía sau. Chạy hai phiên bản `import_tasks` và `include_tasks` với điều kiện ở lời gọi; giải thích vì sao kết quả khác.
-5. **Vận hành an toàn:** Đổi ví dụ `debug` thành `template` tạo tệp cấu hình trên máy thử nghiệm. Chạy `--syntax-check` và `--check --diff`, sau đó mới quyết định chạy thật.
+1. **Parameterization:** Create `tasks/announce.yml` accepting `deployment_env` and `service_name`; call it twice for `dev` and `staging`. Confirm the output changes with the passed variables.
+2. **Conditional looping:** Create a list of three services where one has `enabled: false`. Use `include_tasks`, `loop_control.loop_var`, and `when` to process only the remaining two services.
+3. **Nested loops:** Give each service a list of endpoints. Inside the included file, loop over the endpoint list using a different variable name. Confirm the outer service name stays accurate.
+4. **Comparing import/include:** Create a file containing a `set_fact` that alters a conditional variable followed by a `debug` task. Run both `import_tasks` and `include_tasks` versions with a call-site condition; explain why the results differ.
+5. **Safe operation:** Change the `debug` example to `template` creating a config file on a test machine. Run `--syntax-check` and `--check --diff` before deciding to run for real.
 
-**Tiêu chí tự kiểm tra:** Bạn xác định được thời điểm nạp nội dung, biết biến nào là đầu vào của tệp/role, giải thích được vì sao `worker` bị bỏ qua trong ví dụ, không dùng `item` lẫn lộn giữa các vòng lặp và phân biệt đúng điều kiện của import với include.
+**Self-check criteria:** you can identify when content is loaded, know which variables are inputs to a file/role, explain why `worker` is skipped in the example, avoid mixing up `item` across loops, and accurately distinguish import vs. include conditionals.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **`vars`** biến nội dung tái sử dụng thành những tác vụ hoặc role có tham số.
-- **`include_tasks` / `include_role` + `loop`** giúp gọi lại *cả nhóm công việc* cho nhiều đối tượng.
-- **`when` trên include** quyết định có nạp nội dung; **`when` trên import** được áp lên từng tác vụ đã nhập.
-- **`loop_control.loop_var`** giúp dữ liệu trong vòng lặp lồng nhau rõ ràng và tránh xung đột.
-- **Inventory, Vault, check mode và diff** giúp đưa các mẫu tái sử dụng vào vận hành hạ tầng nhiều máy một cách nhất quán và có kiểm soát.
+- **`vars`** turns reusable content into parameterized tasks or roles.
+- **`include_tasks` / `include_role` + `loop`** lets you invoke an *entire group of tasks* across multiple objects.
+- **`when` on include** decides whether to load content; **`when` on import** is applied to each imported task.
+- **`loop_control.loop_var`** keeps data clear in nested loops and prevents collisions.
+- **Inventory, Vault, check mode, and diff** help bring reusable patterns into multi-host infrastructure operations consistently and safely.

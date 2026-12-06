@@ -1,97 +1,97 @@
-# Ring queue, last-value queue và non-destructive queue: mục đích và giới hạn
+# Ring queues, last-value queues, and non-destructive queues: purpose and limits
 
-> **Chương:** Định tuyến Artemis  
-> **Phạm vi:** Apache ActiveMQ **Artemis**, tập trung vào hành vi giữ, thay thế và tiêu thụ message **bên trong queue**. Ví dụ sử dụng broker Artemis với một address `ANYCAST` cho mỗi queue và Java/Jakarta Messaging client. Những thuộc tính này không phải cú pháp cấu hình của ActiveMQ Classic.
+> **Chapter:** Artemis Routing  
+> **Scope:** Apache ActiveMQ **Artemis**, focusing on message retention, replacement, and consumption behavior **inside a queue**. Examples use an Artemis broker with one `ANYCAST` address per queue and a Java/Jakarta Messaging client. These attributes are not ActiveMQ Classic configuration syntax.
 
-Trong Artemis, sau khi broker đã định tuyến một message vào một queue, ba cấu hình **`ring-size`**, **`last-value-key`** và **`non-destructive`** quyết định điều gì xảy ra với những message đang nằm trong queue:
+In Artemis, after the broker routes a message into a queue, three settings—**`ring-size`**, **`last-value-key`**, and **`non-destructive`**—determine what happens to messages sitting inside that queue:
 
-- **Ring queue:** chỉ giữ một cửa sổ các message mới hơn; khi vượt giới hạn số lượng, message cũ có thể bị loại.
-- **Last-value queue (LVQ):** giữ phiên bản mới nhất cho **mỗi khóa**; các phiên bản cũ cùng khóa đang chờ có thể bị thay thế.
-- **Non-destructive queue:** việc consumer nhận/acknowledge message không tự xóa message khỏi queue; message có thể được đọc lại khi còn được giữ.
+- **Ring queue:** retains only a window of newer messages; when the count limit is exceeded, older messages can be evicted.
+- **Last-value queue (LVQ):** keeps the latest version **per key**; older pending versions sharing the same key can be replaced.
+- **Non-destructive queue:** a consumer receiving/acknowledging a message does not delete it from the queue; the message can be read again while retained.
 
-Đây là ba cơ chế có **mục tiêu khác nhau**. Ring và LVQ chủ động đánh đổi dữ liệu cũ để ưu tiên dữ liệu mới. Non-destructive thay đổi quy tắc xóa message khi tiêu thụ. Cả ba đều cần xem xét kỹ nếu nghiệp vụ yêu cầu xử lý **từng message đúng đủ**.
+These three mechanisms serve **different goals**. Ring and LVQ intentionally trade away old data to prioritize fresh data. Non-destructive changes message deletion rules on consumption. All three require careful scrutiny if business logic demands processing **every message exactly and completely**.
 
-## 1. Một ví dụ làm rõ sự khác biệt
+## 1. An example clarifying the differences
 
-Giả sử broker nhận sáu giá trị nhiệt độ của cùng thiết bị `sensor-17`:
+Suppose the broker receives six temperature readings from the same device `sensor-17`:
 
 ```text
-Thời gian:    t1   t2   t3   t4   t5   t6
-Nhiệt độ:     21   22   23   24   25   26
+Time:         t1   t2   t3   t4   t5   t6
+Temperature:  21   22   23   24   25   26
 ```
 
-Trong điều kiện minh họa **không có consumer**, không có TTL/expiry, queue rỗng ban đầu và mọi message đã vào queue:
+Under illustrative conditions with **no consumers**, no TTL/expiry, an initially empty queue, and all messages already enqueued:
 
-| Kiểu queue | Quy tắc giữ | Dữ liệu mong đợi còn chờ |
+| Queue type | Retention rule | Expected messages remaining |
 |---|---|---|
-| Queue thông thường | Giữ các message chưa được tiêu thụ theo chính sách chung. | `21, 22, 23, 24, 25, 26` |
-| Ring, `ring-size=3` | Khi cần chỗ cho message mới, loại message cũ nhất trong phần có thể loại. | `24, 25, 26` |
-| LVQ, khóa `sensorId=sensor-17` | Các giá trị có cùng khóa thay thế phiên bản cũ chưa được giao/xử lý. | `26` |
-| Non-destructive | Consumer có nhận và ack thì thông điệp vẫn nằm lại. | Trước khi đọc: cả sáu; sau một lượt đọc/ack, các message được giữ lại nếu không có cơ chế loại bỏ khác. |
+| Regular queue | Retains unconsumed messages per general policy. | `21, 22, 23, 24, 25, 26` |
+| Ring, `ring-size=3` | When space is needed for new messages, evicts oldest evictable messages. | `24, 25, 26` |
+| LVQ, key `sensorId=sensor-17` | New values with the same key replace older undelivered/unprocessed versions. | `26` |
+| Non-destructive | Even after a consumer receives and acks, messages remain. | Before reading: all six; after one read/ack pass, messages stay retained unless removed by another mechanism. |
 
-Đối với ring và LVQ, bảng mô tả trạng thái ổn định của một bài test đơn giản, **không phải cam kết rằng số message trong mọi thời điểm và mọi trạng thái in-flight/paging luôn đúng bằng con số đó**. Message đã được giao cho consumer, message đang trong transaction và chính sách broker có thể ảnh hưởng quan sát thực tế.
+For ring and LVQ, the table describes steady state in a simple test, **not a guarantee that queue depth in all live in-flight/paging states always equals those exact numbers**. Messages currently delivered to consumers, messages in transactions, and broker policies can affect live observations.
 
 ```mermaid
 flowchart TD
-    P["Producer: giá trị mới"] --> A["Artemis address<br/>ANYCAST"]
-    A --> D{"Cấu hình queue?"}
-    D -->|"ring-size"| R["Giữ cửa sổ N message mới<br/>có thể loại message cũ"]
-    D -->|"last-value-key"| L["Giữ phiên bản mới nhất<br/>theo từng khóa"]
-    D -->|"non-destructive"| N["Ack không xóa message<br/>giữ lại để đọc tiếp"]
+    P["Producer: new value"] --> A["Artemis address<br/>ANYCAST"]
+    A --> D{"Queue configuration?"}
+    D -->|"ring-size"| R["Keep window of N newest messages<br/>may evict older ones"]
+    D -->|"last-value-key"| L["Keep latest version<br/>per key"]
+    D -->|"non-destructive"| N["Ack does not delete message<br/>kept for further reads"]
     R --> C["Consumer / QueueBrowser"]
     L --> C
     N --> C
 ```
 
-Điểm cần nhớ ở tầng routing: **`ANYCAST`/`MULTICAST` quyết định queue nào nhận bản sao của message; ba thuộc tính trên quyết định hành vi của *từng queue sau khi đã nhận*.** Một address `MULTICAST` có thể định tuyến đến nhiều queue khác nhau, mỗi queue áp dụng chính sách riêng. Trong lab này dùng `ANYCAST` để kết quả dễ kiểm chứng.
+Point to remember at the routing layer: **`ANYCAST`/`MULTICAST` decides which queues receive a copy of a message; the three attributes above govern *each queue's internal behavior after receiving*.** A `MULTICAST` address can route to multiple queues, each applying its own policy. This lab uses `ANYCAST` to keep verification straightforward.
 
-## 2. Ring queue: cửa sổ message gần đây nhất
+## 2. Ring queue: window of most recent messages
 
-### 2.1. Cơ chế
+### 2.1. Mechanism
 
-Thuộc tính `ring-size` đặt số lượng message được giữ theo cơ chế vòng. Ví dụ `ring-size="3"` cho queue `lab.telemetry.recent`: mỗi khi có message mới và queue phải nhường chỗ, broker có thể loại bỏ message cũ nhất để ưu tiên các message mới. Giá trị `-1` thường biểu thị **không giới hạn theo ring-size**; nên xác minh cách cấu hình mặc định của phiên bản Artemis đang chạy.
+The `ring-size` attribute sets the number of messages retained in circular fashion. For instance, `ring-size="3"` on `lab.telemetry.recent`: whenever a new message arrives and the queue must make room, the broker can drop the oldest message in favor of newer ones. A value of `-1` normally means **no ring-size cap**; verify the default configuration of your running Artemis release.
 
-Ring queue phù hợp với những dữ liệu chỉ cần **cửa sổ gần đây**, không cần xử lý đầy đủ lịch sử:
+Ring queues suit data where only a **recent window** matters, without needing full history processed:
 
-- Các thông báo hoạt động gần đây trong giao diện vận hành.
-- Bản ghi telemetry lấy mẫu để debug nhanh.
-- Danh sách vài sự kiện cuối cùng phục vụ màn hình trạng thái.
-- Kho lưu ngắn hạn nhằm trả lời “N sự kiện gần đây nhất là gì?”.
+- Recent activity feeds in an operations dashboard.
+- Sampled telemetry records for quick debugging.
+- A list of the last few events for a status screen.
+- Short-term storage answering "what were the last N events?".
 
-**Không phù hợp** cho queue lệnh thanh toán, tạo hóa đơn, xuất kho hoặc những công việc cần mỗi message phải được xử lý một lần về mặt nghiệp vụ. Message cũ bị ring loại để nhường chỗ không có nghĩa consumer đã xử lý thành công.
+**Unsuitable** for payment command queues, invoicing, inventory fulfillment, or any workload where every message must be processed once by business logic. An old message evicted by a ring to make room does not mean a consumer successfully processed it.
 
-### 2.2. Ring không phải backpressure và không phải DLQ
+### 2.2. Ring is neither backpressure nor DLQ
 
-Ba cơ chế rất dễ bị nhầm:
+Three mechanisms that are easily confused:
 
-| Cơ chế | Lý do message biến mất/chuyển đi | Ý nghĩa |
+| Mechanism | Why a message disappears/moves | Meaning |
 |---|---|---|
-| **Ring eviction** | Đưa message mới vào cửa sổ đã đạt giới hạn. | Chủ động bỏ dữ liệu cũ để giữ dữ liệu mới. |
-| **Expiry/TTL** | Message hết thời gian hợp lệ. | Message không còn dùng được theo hạn sử dụng; có thể route tới expiry address. |
-| **Redelivery/DLQ** | Xử lý không thành công đủ số lần hoặc khớp chính sách lỗi. | Cách ly một message gây lỗi để xem xét/tái xử lý. |
+| **Ring eviction** | New message arrives when the bounded window is full. | Deliberately drops old data to keep fresh data. |
+| **Expiry/TTL** | Message lifetime expired. | Message is no longer valid by age; may route to expiry address. |
+| **Redelivery/DLQ** | Processing failed enough times or hit error policy. | Isolates a failing message for review/reprocessing. |
 
-Ring **không bảo đảm** message bị loại sẽ đến DLQ, bởi đây không phải kết quả “giao nhận thất bại” theo nghĩa thông thường. Nếu hệ thống cần khả năng kiểm toán các message bị loại, phải thiết kế cơ chế ghi nhận riêng, thay vì trông chờ DLQ mặc định.
+A ring **does not guarantee** evicted messages go to DLQ, because eviction is not a normal "delivery failure". If auditing evicted messages is required, design an explicit recording mechanism rather than expecting default DLQ behavior.
 
-`ring-size` giới hạn theo **số message**, không phải dung lượng byte hay thời gian. Một ring có 1.000 message lớn vẫn có thể chiếm nhiều bộ nhớ và đĩa; tiếp tục áp dụng giới hạn tài nguyên, paging và expiry phù hợp.
+`ring-size` bounds by **message count**, not byte size or time. A ring of 1,000 large messages can still consume substantial memory and disk; continue applying resource limits, paging, and expiry appropriately.
 
-### 2.3. Giới hạn quan sát khi có consumer đồng thời
+### 2.3. Observation limits with concurrent consumers
 
-Trong mô hình đơn giản không consumer, gửi 1…6 rồi browse ring-size=3 thường thấy 4…6. Nhưng trong hệ thống có consumer:
+In a simple zero-consumer setup, sending 1…6 and browsing with `ring-size=3` typically shows 4…6. Yet in a system with active consumers:
 
-- Message **đang được giao** hoặc nằm trong transaction có thể không thể bị loại như một message pending thông thường.
-- Một số message cũ có thể đã được consumer nhận trước khi bản mới đến; ring không “thu hồi” tác dụng phụ mà consumer đã thực hiện.
-- Consumer chậm có thể bỏ lỡ các message khi tốc độ ghi vượt khả năng đọc; đây là hành vi chủ đích của ring, không phải lỗi thiếu ack.
-- Số đếm ở console có thể bao gồm hoặc tách riêng **pending**, **delivering** và **scheduled** tùy cách metric hiển thị.
+- Messages **currently being delivered** or inside transactions may not be evictable like ordinary pending messages.
+- Some older messages may already have reached a consumer before newer ones arrived; the ring cannot "undo" side effects a consumer already executed.
+- Slow consumers can miss messages when write rates outpace reads; that is intended ring behavior, not missing acks.
+- Console counts may include or separate **pending**, **delivering**, and **scheduled** depending on metric display.
 
-Do đó, **không dùng ring-size như một hợp đồng chính xác về số message chưa xử lý ở mọi thời điểm**. Nó là chính sách giữ cửa sổ dữ liệu.
+Therefore, **do not treat `ring-size` as an exact contract on unprocessed count at every instant**. It is a data-window retention policy.
 
-## 3. Last-value queue: giữ trạng thái mới nhất theo khóa
+## 3. Last-value queue: keeping the latest state per key
 
-### 3.1. Cơ chế thay thế
+### 3.1. Replacement mechanism
 
-Một LVQ dựa trên thuộc tính cấu hình `last-value-key`. Ví dụ queue `lab.prices.latest` được cấu hình `last-value-key="symbol"`. Producer gửi message có property `symbol`:
+An LVQ relies on the configuration attribute `last-value-key`. Suppose queue `lab.prices.latest` is configured with `last-value-key="symbol"`. A producer sends messages carrying property `symbol`:
 
-| Thứ tự gửi | `symbol` | `price` | Trạng thái LVQ khi chưa có consumer |
+| Send order | `symbol` | `price` | LVQ state with no consumers |
 |---|---|---|---|
 | 1 | `AAPL` | `190.0` | AAPL=190.0 |
 | 2 | `MSFT` | `420.0` | AAPL=190.0, MSFT=420.0 |
@@ -99,9 +99,9 @@ Một LVQ dựa trên thuộc tính cấu hình `last-value-key`. Ví dụ queue
 | 4 | `NVDA` | `115.0` | AAPL=191.5, MSFT=420.0, NVDA=115.0 |
 | 5 | `MSFT` | `421.0` | AAPL=191.5, MSFT=421.0, NVDA=115.0 |
 
-Đối với mỗi khóa được chọn, broker ưu tiên giữ **phiên bản mới nhất** trong phần message thích hợp để thay thế. Khi queue chưa có consumer, thông thường chỉ còn một message mỗi khóa ở thời điểm ổn định. Đây là **compaction theo khóa ở tầng queue**, không phải group-by, tính tổng hay lưu lịch sử giá.
+For each selected key, the broker keeps **the latest version** among eligible replaceable messages. With no consumers attached, steady state normally holds one message per key. This is **key-based compaction at the queue level**, not group-by aggregation, summing, or price history storage.
 
-Property chỉ đóng vai trò khóa khi **message thực sự mang đúng tên property mà queue cấu hình**, ví dụ:
+A property acts as the key only when **the message actually carries the exact property name configured on the queue**, for example:
 
 ```java
 TextMessage value = session.createTextMessage("price=191.5");
@@ -109,13 +109,13 @@ value.setStringProperty("symbol", "AAPL");
 producer.send(value);
 ```
 
-Nếu cấu hình đợi `symbol` nhưng producer chỉ đặt `assetId`, broker không tự đoán hai property tương đương. Message **không có property khóa** sẽ không tham gia thay thế theo khóa đó và có thể tiếp tục xếp hàng theo quy tắc thông thường.
+If configuration expects `symbol` yet the producer sets `assetId`, the broker will not guess they mean the same thing. Messages **missing the key property** do not participate in key-based replacement and can queue up under normal rules.
 
-### 3.2. LVQ không bảo đảm consumer chỉ thấy giá trị cuối cùng
+### 3.2. LVQ does not guarantee consumers see only the final value
 
-Giả sử consumer A đã nhận `AAPL=190.0` và đang cập nhật cache. Trong lúc đó, publisher gửi `AAPL=191.5`. LVQ có thể loại bản cũ **còn pending**, nhưng không thể hoàn tác việc ứng dụng A đã nhận và đang xử lý giá trị 190.0. Khi nhiều consumer đồng thời, phiên bản cũ và mới còn có thể được xử lý trùng thời gian.
+Suppose consumer A already received `AAPL=190.0` and is updating a cache. Meanwhile, a publisher sends `AAPL=191.5`. LVQ can discard the old **pending** copy, yet cannot undo application A having already received and started processing 190.0. With multiple concurrent consumers, old and new versions can even be processed overlapping in time.
 
-Nếu ứng dụng cần “trạng thái không được đi lùi”, bổ sung **sequence/version** theo entity:
+If an application needs "state never moves backward", attach a per-entity **sequence/version**:
 
 ```json
 {
@@ -126,90 +126,90 @@ Nếu ứng dụng cần “trạng thái không được đi lùi”, bổ sung
 }
 ```
 
-Consumer chỉ cập nhật trạng thái nếu `version` mới lớn hơn phiên bản đã lưu. Điều này đặc biệt quan trọng khi có nhiều producer, reconnect, redelivery hoặc đồng hồ không đồng bộ. `last-value-key` **không xác minh tính đơn điệu của giá trị nghiệp vụ**; broker thường coi message đến sau là phiên bản mới hơn, dù nội dung có timestamp/version cũ hơn.
+Consumers update state only when the new `version` is greater than the stored version. This is critical when there are multiple producers, reconnects, redeliveries, or unsynchronized clocks. `last-value-key` **does not enforce business monotonicity**; the broker generally treats the later-arriving message as newer even if its payload carries an older timestamp or version.
 
-### 3.3. Khi nào nên và không nên dùng LVQ?
+### 3.3. When should and shouldn't LVQ be used?
 
-**Phù hợp:** Giá hiện tại theo `symbol`, cấu hình mới nhất theo `deviceId`, nhiệt độ mới nhất theo `sensorId`, vị trí mới nhất của xe theo `vehicleId` — tức là consumer chỉ cần *current state*.
+**Good fit:** Current stock price by `symbol`, latest configuration by `deviceId`, latest temperature by `sensorId`, latest vehicle location by `vehicleId` — i.e., consumers only need *current state*.
 
-**Không phù hợp:** Dòng giao dịch cần tính tiền, sự kiện kiểm toán, các bước chuyển trạng thái phải thực thi đủ và theo thứ tự, hay một pipeline mà mỗi bản cập nhật đều tạo side effect. Nếu bỏ phiên bản trung gian gây mất nghiệp vụ, LVQ là sai lựa chọn.
+**Poor fit:** Financial transaction streams requiring billing, audit events, state transitions that must execute completely in order, or pipelines where every update triggers side effects. If skipping an intermediate version loses business integrity, LVQ is the wrong tool.
 
-LVQ chỉ giữ bản mới nhất **trong hàng đợi tương ứng**; nếu một address multicast có nhiều subscription queue, mỗi queue có quy tắc riêng. Nó không bảo đảm toàn hệ thống có đúng một snapshot duy nhất, cũng không tự đồng bộ state với database bên ngoài.
+LVQ retains only the latest copy **within that specific queue**; if a multicast address feeds multiple subscription queues, each queue enforces its own rules. It does not guarantee a single global snapshot system-wide, nor synchronize state with external databases.
 
-## 4. Non-destructive queue: đọc không xóa khi ack
+## 4. Non-destructive queue: reading without deleting on ack
 
-### 4.1. Khác biệt ở bước xác nhận
+### 4.1. Difference at the acknowledgment step
 
-Trong queue thông thường, một consumer nhận message rồi ack/commit thành công thì reference của message có thể được loại khỏi queue. Với `non-destructive="true"`, **acknowledgment không khiến message biến mất chỉ vì đã được consumer đọc**. Điều này cho phép dữ liệu được giữ lại để các lượt đọc hoặc consumer khác tiếp cận.
+In a regular queue, once a consumer receives and successfully acks/commits a message, the message reference can be removed from the queue. With `non-destructive="true"`, **acknowledgment does not delete the message merely because a consumer read it**. Data stays retained for subsequent reads or other consumers to access.
 
 ```mermaid
 sequenceDiagram
     participant P as Producer
-    participant Q as Queue non-destructive
+    participant Q as Non-destructive queue
     participant C1 as Consumer A
     participant C2 as Consumer B
     P->>Q: send M1
     Q->>C1: deliver M1
     C1-->>Q: acknowledge M1
-    Note over Q: M1 vẫn được giữ
-    C2->>Q: tạo consumer / đọc
-    Q->>C2: có thể deliver M1
-    Note over Q: Vòng đời retention được policy khác quyết định
+    Note over Q: M1 remains retained
+    C2->>Q: create consumer / read
+    Q->>C2: can deliver M1
+    Note over Q: Retention lifecycle governed by other policies
 ```
 
-Việc giữ message **không đồng nghĩa** cùng một consumer đang kết nối sẽ liên tục bị gửi lặp M1 không ngừng. Broker quản lý trạng thái phân phối/cursor của consumer; một consumer mới hoặc lượt đọc mới có thể nhìn lại các message đang được giữ. Không nên giả định “mỗi consumer nhận đúng một lần” nếu chưa kiểm tra hành vi của đúng kiểu client, filter và phiên bản broker.
+Retaining messages **does not mean** the same connected consumer gets stuck receiving M1 in an infinite loop. The broker manages consumer delivery/cursor state; a new consumer or a fresh read pass can view retained messages again. Do not assume "every consumer gets exactly one pass" without checking behavior for your exact client type, filters, and broker version.
 
-**Mục đích thực tế:**
+**Practical uses:**
 
-- Tạo tập message làm **snapshot đọc lại** cho consumer mới.
-- Duy trì cấu hình gần nhất trong queue để service mới khởi động có thể nhận ngay.
-- Kết hợp với LVQ hoặc ring nhằm giữ **một số lượng hữu hạn trạng thái/sự kiện gần đây** để đọc lại.
+- Maintaining a set of messages as a **replayable snapshot** for newly starting consumers.
+- Holding the latest configuration in a queue so newly booted services receive it immediately.
+- Combining with LVQ or ring to keep **a bounded number of recent states/events** available to reread.
 
-### 4.2. Non-destructive không phải topic hay event log
+### 4.2. Non-destructive is not a topic or an event log
 
-Non-destructive chỉ thay đổi **hành vi xóa message của một queue**. Nó không tự:
+Non-destructive changes only **a single queue's message-deletion behavior**. It does not:
 
-- Biến address `ANYCAST` thành `MULTICAST`.
-- Tạo những durable subscription riêng biệt cho từng dịch vụ.
-- Cung cấp offset, partition hay công cụ replay theo khoảng thời gian như một hệ thống event streaming.
-- Bảo đảm toàn bộ consumer đều thấy chính xác cùng tập message dưới mọi cạnh tranh, selector và trạng thái reconnect.
+- Turn an `ANYCAST` address into `MULTICAST`.
+- Create isolated durable subscriptions per service.
+- Provide offsets, partitions, or time-range replay tools like an event streaming platform.
+- Guarantee all consumers see the exact same message set across arbitrary contention, selectors, and reconnect states.
 
-Khi cần fan-out ổn định với backlog/ack độc lập cho Billing và Audit, mô hình chuẩn vẫn là **multicast address với các queue/subscription riêng**. Non-destructive queue có thể hữu ích cho mô hình đọc lại snapshot, nhưng không thay thế ranh giới sở hữu backlog độc lập của hai dịch vụ.
+When you need reliable fan-out with independent backlogs/acks for Billing and Audit, the standard model remains a **multicast address with separate queues/subscriptions**. Non-destructive queues can serve snapshot-rereading patterns, yet do not replace independent backlog ownership between two services.
 
-### 4.3. Giới hạn lưu trữ
+### 4.3. Storage limits
 
-Trong non-destructive queue thuần túy, ack **không giải phóng message reference** theo cách queue thông thường làm. Nếu producer tiếp tục gửi và không có cơ chế loại bỏ, backlog có thể lớn dần, kéo theo tăng dung lượng journal/page store, bộ nhớ, thời gian browse và chi phí phục hồi.
+In a pure non-destructive queue, acking **never frees message references** the way a regular queue does. If producers keep sending without an eviction mechanism, backlog grows unboundedly, increasing journal/page-store footprint, memory, browse time, and recovery cost.
 
-Cần thiết kế chính sách giữ dữ liệu: **ring-size**, **last-value-key**, TTL/expiry, thao tác dọn dữ liệu có kiểm soát hoặc cách bố trí khác theo nhu cầu. Nếu dùng non-destructive cho hàng đợi lệnh cần xử lý xong và biến mất, việc giữ lại có thể làm khó xác định “pending work” và gây đọc lại ngoài ý muốn.
+Design an explicit retention policy: **ring-size**, **last-value-key**, TTL/expiry, controlled cleanup jobs, or another suitable arrangement. Using non-destructive on a command queue whose items should disappear once done obscures "pending work" and risks unintended re-reads.
 
-## 5. So sánh trực tiếp và kết hợp các thuộc tính
+## 5. Direct comparison and combining attributes
 
-| Thuộc tính | Ring queue | Last-value queue | Non-destructive queue |
+| Attribute | Ring queue | Last-value queue | Non-destructive queue |
 |---|---|---|---|
-| Câu hỏi giải quyết | Cần giữ **N message gần đây nhất**? | Cần giữ **phiên bản mới nhất theo khóa**? | Có cần **đọc lại sau khi đã ack**? |
-| Cấu hình trọng tâm | `ring-size="N"` | `last-value-key="propertyName"` | `non-destructive="true"` |
-| Điều kiện loại message | Khi vòng đầy và message mới cần được giữ. | Khi có phiên bản mới hơn cùng khóa, đối với message có thể thay thế. | Ack **không** loại message; cần cơ chế khác để xóa. |
-| Kiểm soát dung lượng | Theo số message trong cửa sổ, có ngoại lệ in-flight. | Theo số khóa đang được giữ **cộng message không có khóa và các trạng thái đặc biệt**. | Không tự giới hạn số lượng. |
-| Phù hợp | Recent activity, telemetry window. | Trạng thái hiện tại theo device/symbol. | Snapshot cho consumer mới, dữ liệu cần đọc lại. |
-| Rủi ro chính | Mất công việc chưa xử lý khi bị loại do ring. | Mất các bản cập nhật trung gian; race với consumer. | Backlog tăng, consumer đọc lại dữ liệu cũ. |
+| Problem solved | Need to keep the **N most recent messages**? | Need to keep the **latest version per key**? | Need to **reread after ack**? |
+| Core configuration | `ring-size="N"` | `last-value-key="propertyName"` | `non-destructive="true"` |
+| Eviction condition | When the ring is full and a new message needs space. | When a newer version with the same key arrives, for replaceable messages. | Ack **does not** remove messages; another mechanism is needed to delete. |
+| Capacity bound | By message count in the window, with in-flight exceptions. | By number of retained keys **plus keyless messages and special states**. | Does not bound count by itself. |
+| Best fit | Recent activity, telemetry windows. | Current state per device/symbol. | Snapshots for new consumers, rereadable reference data. |
+| Primary risk | Losing unprocessed work evicted by the ring. | Losing intermediate updates; races with active consumers. | Unbounded backlog growth, consumers re-reading stale data. |
 
-### Kết hợp với nhau như thế nào?
+### How can they be combined?
 
-1. **Ring + non-destructive:** Giữ tối đa một cửa sổ message mới hơn và cho nhiều lượt đọc lại cửa sổ đó. Thích hợp màn hình “20 hoạt động gần đây”. Tuy vậy việc giữ số lượng trong thời điểm có in-flight/paging và việc các client nhận được bao nhiêu cần được kiểm tra thực tế.
-2. **LVQ + non-destructive:** Tạo một bộ **current state theo khóa**. Consumer mới có thể đọc giá trị mới nhất của các khóa còn được giữ; một consumer đã ack không làm xóa giá trị đó. Đây là trường hợp kết hợp đặc biệt hữu ích.
-3. **Ring + LVQ:** Áp đồng thời giới hạn cửa sổ và thay thế theo khóa; có thể hữu ích khi muốn một số trạng thái mới nhất nhưng giới hạn số khóa/message. Cần nhớ ring có thể loại **cả giá trị cuối cùng của một khóa ít cập nhật** khi có các khóa khác liên tục xuất hiện.
-4. **Cả ba:** Có thể là lựa chọn chủ đích cho một snapshot ngắn hạn, nhưng mỗi quy tắc loại bỏ sẽ ảnh hưởng dữ liệu được phép giữ; đừng mặc định “last value của tất cả khóa” còn mãi nếu ring-size nhỏ hơn số khóa.
+1. **Ring + non-destructive:** Keeps up to a window of newer messages and allows multiple read passes over that window. Suits "last 20 activities" panels. Still, test live counts under in-flight/paging states and check how many messages clients actually receive.
+2. **LVQ + non-destructive:** Builds a **keyed current-state store**. New consumers can read the latest value for every retained key; one consumer acking does not wipe that value. This is a particularly useful combination.
+3. **Ring + LVQ:** Enforces both a window cap and per-key replacement; helpful when keeping latest states while capping total keys/messages. Remember a ring can evict **even the last value of an infrequently updated key** if other keys keep arriving.
+4. **All three:** Possible intentionally for a short-lived snapshot, yet each eviction rule constrains what stays; never assume "last value for all keys" remains forever if `ring-size` is smaller than the key count.
 
-**Nguyên tắc chọn:** Đầu tiên xác định dữ liệu nào **được phép mất**; tiếp theo xác định dữ liệu nào **cần đọc lại**; cuối cùng mới chọn cấu hình queue. Đối với command queue xử lý tiền/đơn hàng, thường tránh cả ring và LVQ nếu mọi message đều có side effect phải thực hiện.
+**Selection principle:** First decide which data **is allowed to be lost**; next decide which data **needs to be reread**; only then choose queue configuration. For command queues handling money or orders, typically avoid both ring and LVQ if every message carries a mandatory side effect.
 
-## 6. Cấu hình Artemis broker: bốn queue để quan sát riêng từng hành vi
+## 6. Artemis broker configuration: four queues to isolate each behavior
 
-Ví dụ dành cho **một Artemis broker instance đã tạo và đang chạy được**. Với bản cài đặt Artemis thông thường, tệp cấu hình runtime là `<instance>/etc/broker.xml`. Xác minh đúng instance và đường dẫn trước khi sửa; **đây không phải `conf/activemq.xml` của Classic**.
+Examples target **a created and running Artemis broker instance**. In standard Artemis installations, the runtime config file is `<instance>/etc/broker.xml`. Verify the exact instance and path before editing; **this is not Classic's `conf/activemq.xml`**.
 
-Trong `broker.xml`, tìm phần tử `<addresses>` thuộc cấu hình core của broker và **thêm các address dưới đây vào bên trong nó**. Không tạo thêm một `<addresses>` trùng cấp và không sao chép lại toàn bộ cấu trúc `<configuration>` chỉ để thêm snippet:
+In `broker.xml`, locate `<addresses>` inside the broker's core configuration and **add the addresses below inside it**. Do not create a duplicate `<addresses>` block and do not copy the whole `<configuration>` tree just to add a snippet:
 
 ```xml
-<!-- Ví dụ các phần tử con đặt trong <addresses> của broker.xml -->
+<!-- Example child elements placed inside <addresses> of broker.xml -->
 <address name="lab.telemetry.recent">
    <anycast>
       <queue name="lab.telemetry.recent"
@@ -234,7 +234,7 @@ Trong `broker.xml`, tìm phần tử `<addresses>` thuộc cấu hình core củ
    </anycast>
 </address>
 
-<!-- Một ví dụ kết hợp: trạng thái mới nhất vẫn đọc lại được -->
+<!-- Combined example: latest state remains rereadable -->
 <address name="lab.state.snapshot">
    <anycast>
       <queue name="lab.state.snapshot"
@@ -245,42 +245,42 @@ Trong `broker.xml`, tìm phần tử `<addresses>` thuộc cấu hình core củ
 </address>
 ```
 
-**Lưu ý về cấu hình:**
+**Configuration notes:**
 
-- `durable="true"` ở đây là thuộc tính **queue binding**. Nó không biến message gửi ở mode `NON_PERSISTENT` thành persistent, và cũng không có nghĩa message sẽ giữ mãi sau TTL/expiry.
-- `ring-size`, `last-value-key` và `non-destructive` được áp dụng ở **cấp queue**, không phải property tùy chọn mà producer JMS có thể bật cho toàn broker.
-- `ANYCAST` làm bài lab đơn giản: mỗi address có một queue tương ứng. Trong mô hình `MULTICAST`, phải xét queue nào đã được tạo và gắn với address; policy vẫn thuộc từng queue.
-- Những queue này được khai báo **tĩnh** để tránh việc auto-create tạo queue thường trước khi cấu hình đặc biệt có hiệu lực. Nếu queue cùng tên đã tồn tại với thuộc tính khác, chỉ sửa XML có thể chưa biến ngay runtime queue cũ thành queue mong muốn; kiểm tra binding thực tế trên console/management.
-- Sau khi sửa `broker.xml`, dừng và khởi động lại **instance lab** bằng cách được hỗ trợ trong môi trường đó; đừng giả định tất cả thuộc tính queue sẽ được hot-reload. Nếu startup lỗi, kiểm tra log và phiên bản cấu hình XML của broker hiện tại.
+- `durable="true"` here is a **queue binding** attribute. It does not turn `NON_PERSISTENT` messages into persistent ones, nor keep messages forever past TTL/expiry.
+- `ring-size`, `last-value-key`, and `non-destructive` apply at the **queue level**, not as optional properties a JMS producer can toggle broker-wide.
+- `ANYCAST` keeps the lab simple: each address has one matching queue. Under `MULTICAST`, consider which queues are created and bound to the address; policies still belong to each queue.
+- These queues are declared **statically** to prevent auto-create from spawning regular queues before special settings apply. If a queue with the same name already exists with different attributes, editing XML alone may not convert the live queue immediately; check actual bindings in console/management.
+- After editing `broker.xml`, stop and restart **the lab instance** using the environment's supported workflow; do not assume all queue attributes hot-reload. If startup fails, inspect logs and your broker's XML schema version.
 
-### 6.1. Khi không muốn khai báo từng queue tĩnh
+### 6.1. When you prefer not to declare every queue statically
 
-Artemis còn hỗ trợ một số giá trị mặc định ở `<address-settings>` cho queue được tạo sau đó, chẳng hạn `default-ring-size`, `default-last-value-key` và `default-non-destructive` (theo khả năng của phiên bản broker). Tuy nhiên **giá trị mặc định của address-setting** khác với **thuộc tính hiệu lực của một queue đã tồn tại**; việc đổi default không bảo đảm queue cũ được chuyển kiểu.
+Artemis also supports defaults in `<address-settings>` for subsequently created queues, such as `default-ring-size`, `default-last-value-key`, and `default-non-destructive` (depending on broker version). However, **address-setting defaults** differ from **effective runtime attributes of an existing queue**; changing defaults does not guarantee existing queues convert modes.
 
-Trong một lab cần kết quả có thể tái lập, khai báo từng queue như ví dụ và kiểm tra các thuộc tính tại runtime dễ kiểm soát hơn dùng một pattern wildcard rộng áp lên nhiều destination khác nhau.
+In a lab requiring reproducible results, declaring each queue explicitly as shown and inspecting runtime attributes is easier to control than applying a broad wildcard pattern across multiple destinations.
 
-### 6.2. Tránh trộn các phép thử
+### 6.2. Avoid mixing experiments
 
-Mỗi queue trong ví dụ có một mục tiêu quan sát:
+Each queue in the example has a focused observation goal:
 
-| Queue | Cấu hình đặc thù | Điều cần quan sát |
+| Queue | Special configuration | What to observe |
 |---|---|---|
-| `lab.telemetry.recent` | `ring-size=3` | Sau sáu lần gửi không consumer, còn cửa sổ ba message gần đây. |
-| `lab.prices.latest` | `last-value-key=symbol` | Hai bản giá cùng `symbol` được thu gọn về bản mới hơn. |
-| `lab.audit.replay` | `non-destructive=true` | Message vừa được consumer ack vẫn có thể được browse/đọc lại. |
-| `lab.state.snapshot` | `last-value-key=symbol` và `non-destructive=true` | Giá trị mới nhất của mỗi symbol được giữ để consumer mới đọc. |
+| `lab.telemetry.recent` | `ring-size=3` | After six sends with no consumers, a window of three recent messages remains. |
+| `lab.prices.latest` | `last-value-key=symbol` | Two price updates with the same `symbol` collapse to the newer one. |
+| `lab.audit.replay` | `non-destructive=true` | A message just acked by a consumer can still be browsed/reread. |
+| `lab.state.snapshot` | `last-value-key=symbol` and `non-destructive=true` | Latest value per symbol stays available for new consumers to read. |
 
-Tên queue trong bài được chọn riêng cho môi trường học tập. Không áp trực tiếp các cơ chế loại bỏ dữ liệu vào queue nghiệp vụ hiện hữu; việc đổi loại queue có thể ảnh hưởng các message đã được lưu trước đó.
+Queue names here are chosen strictly for learning environments. Never apply data-eviction mechanisms directly to existing business queues; changing queue modes can affect previously stored messages.
 
-## 7. Java/JMS: gửi message và quan sát trạng thái queue mà không làm biến dạng kết quả
+## 7. Java/JMS: sending messages and inspecting queue state without distorting results
 
-Để minh họa đúng Artemis hiện đại, dùng **Jakarta Messaging** với artifact `artemis-jakarta-client`; ví dụ minh họa một release **Artemis 2.38.0**, JDK 17 và Maven 3.x. Trên triển khai thật, chọn client cùng nhánh tương thích với broker và kiểm tra yêu cầu Java của đúng release. Với Artemis client dùng `javax.jms` đời cũ, dependency và toàn bộ import phải đồng bộ sang namespace đó.
+To illustrate modern Artemis accurately, use **Jakarta Messaging** with artifact `artemis-jakarta-client`; the example illustrates an **Artemis 2.38.0** release, JDK 17, and Maven 3.x. In real deployments, select a client line compatible with your broker and check Java requirements for that release. For older Artemis clients using `javax.jms`, align both dependency and all imports to that namespace.
 
-Sử dụng JMS `QueueBrowser` để xem message **không consume/ack**. Điều này quan trọng: nếu thử `ring-size` bằng cách chạy một consumer bình thường, chính consumer sẽ xóa message khỏi queue và làm sai phép đo.
+Use JMS `QueueBrowser` to inspect messages **without consuming/acking**. This matters: testing `ring-size` with a normal consumer would remove messages from the queue and skew measurements.
 
 ### 7.1. Maven
 
-Một `pom.xml` tối thiểu:
+Minimal `pom.xml`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -322,9 +322,9 @@ Một `pom.xml` tối thiểu:
 </project>
 ```
 
-Tạo file `src/main/java/lab/ArtemisQueueModesLab.java`. Chương trình gồm những lệnh con rõ ràng để không vô tình ack dữ liệu trong lúc quan sát ring hoặc LVQ. User/password có thể được lấy từ biến môi trường khi broker bật bảo mật; không hardcode credential.
+Create `src/main/java/lab/ArtemisQueueModesLab.java`. The program provides explicit subcommands so data is not accidentally acked while inspecting ring or LVQ. Username/password can be supplied via environment variables when broker security is enabled; never hardcode credentials.
 
-### 7.2. Chương trình Java
+### 7.2. Java program
 
 ```java
 package lab;
@@ -353,7 +353,7 @@ public final class ArtemisQueueModesLab {
     public static void main(String[] args) throws Exception {
         if (args.length != 1) {
             throw new IllegalArgumentException(
-                "Chọn send-ring | send-lvq | send-nd | send-snapshot "
+                "Choose send-ring | send-lvq | send-nd | send-snapshot "
                 + "| browse-ring | browse-lvq | browse-nd "
                 + "| browse-snapshot | ack-nd");
         }
@@ -376,8 +376,8 @@ public final class ArtemisQueueModesLab {
             Session session = connection.createSession(
                     false, Session.CLIENT_ACKNOWLEDGE);
             try {
-                // Khởi động cả khi dùng QueueBrowser để bảo đảm
-                // connection sẵn sàng cho luồng quan sát/nhận.
+                // Start even for QueueBrowser so connection is ready
+                // for observation/receiving flows.
                 connection.start();
                 String command = args[0];
                 switch (command) {
@@ -410,7 +410,7 @@ public final class ArtemisQueueModesLab {
                         break;
                     default:
                         throw new IllegalArgumentException(
-                            "Chế độ không hợp lệ: " + command);
+                            "Invalid mode: " + command);
                 }
             } finally {
                 session.close();
@@ -459,7 +459,7 @@ public final class ArtemisQueueModesLab {
             String symbol, double price) throws JMSException {
         TextMessage message = session.createTextMessage(
                 symbol + "=" + price);
-        // Phải khớp last-value-key="symbol" trong broker.xml.
+        // Must match last-value-key="symbol" in broker.xml.
         message.setStringProperty("symbol", symbol);
         producer.send(message);
         System.out.println("SENT " + message.getText());
@@ -514,7 +514,7 @@ public final class ArtemisQueueModesLab {
             Message message = consumer.receive(5000);
             if (message == null) {
                 throw new IllegalStateException(
-                        "Queue rỗng hoặc chưa nhận được message");
+                        "Queue empty or message not received");
             }
             consumedId = message.getJMSMessageID();
             String body = message instanceof TextMessage
@@ -528,7 +528,7 @@ public final class ArtemisQueueModesLab {
             consumer.close();
         }
 
-        // Sau ack, kiểm tra message có còn trong queue không.
+        // After ack, verify whether the message remains in the queue.
         QueueBrowser browser = session.createBrowser(queue);
         boolean retained = false;
         try {
@@ -548,37 +548,37 @@ public final class ArtemisQueueModesLab {
 }
 ```
 
-**Những điểm kỹ thuật cần đọc từ mã:**
+**Technical details to note in the code:**
 
-- Factory là **`org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory`**, khác factory của Classic; package JMS là **`jakarta.jms`** phù hợp dependency minh họa.
-- `Session.createQueue(name)` tạo đối tượng destination phía client; nó **không dùng để bật ring/LVQ/non-destructive**. Các thuộc tính đã được khai báo ở broker.
-- `message.setStringProperty("symbol", symbol)` là phần thiết yếu của phép thử LVQ; nếu thiếu, broker không có khóa thay thế tương ứng.
-- `DeliveryMode.PERSISTENT` được dùng nhất quán để không trộn phép thử về queue type với phép thử mất message khi broker crash. Mode này không ngăn broker loại message theo chính sách ring/LVQ.
-- `QueueBrowser` duyệt các message quan sát được mà không thực hiện ack. Việc duyệt không bảo đảm một snapshot bất biến nếu có gửi/nhận đồng thời; nó cũng không tự biến queue thông thường thành non-destructive.
-- `ack-nd` nhận và ack **một** message bằng `CLIENT_ACKNOWLEDGE` rồi tìm lại **đúng `JMSMessageID`** qua browser. Thí nghiệm cụ thể hơn việc chỉ nhìn “queue count” có thể bị ảnh hưởng bởi dữ liệu từ những lần chạy trước.
-- Chương trình không được thiết kế cho throughput test, HA benchmark hay kiểm thử race với hàng trăm consumer; những kết luận của lab áp dụng khi broker không có tác vụ khác can thiệp.
+- Factory is **`org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory`**, distinct from Classic's factory; the JMS package is **`jakarta.jms`** matching the illustrative dependency.
+- `Session.createQueue(name)` creates a client-side destination object; it **does not enable ring/LVQ/non-destructive**. Those attributes are declared on the broker.
+- `message.setStringProperty("symbol", symbol)` is essential for the LVQ test; without it, the broker has no replacement key.
+- `DeliveryMode.PERSISTENT` is used consistently so queue-type tests are not mixed with crash-loss tests. This mode does not prevent the broker from evicting/replacing messages under ring/LVQ policies.
+- `QueueBrowser` iterates over observable messages without acking. Browsing does not guarantee an immutable snapshot under concurrent sends/receives, nor does it make a regular queue non-destructive.
+- `ack-nd` receives and acks **one** message with `CLIENT_ACKNOWLEDGE` and then searches for **that exact `JMSMessageID`** via the browser. That experiment is sharper than checking total "queue count", which could be skewed by earlier test runs.
+- The program is not built for throughput tests, HA benchmarks, or multi-hundred-consumer race testing; lab conclusions assume no outside workload is interfering on the broker.
 
-## 8. Chạy ba phép thử và giải thích kết quả
+## 8. Running the three tests and explaining results
 
-Mỗi lệnh dưới đây chạy từ thư mục Maven chứa `pom.xml`, với Artemis broker đã nạp cấu hình ở mục 6. Dấu nháy kép quanh tham số `-D` giúp dùng được trên PowerShell; cú pháp này cũng chạy được trong Bash.
+Run each command below from the Maven directory containing `pom.xml`, with the Artemis broker having loaded Section 6's configuration. Double quotes around `-D` arguments make it work in PowerShell as well as Bash.
 
-**Điều kiện trước khi thử:** Dùng các queue dành riêng cho lab, không có consumer khác đang tranh nhận, không đặt TTL ngắn và không có job quản trị dọn message. Nếu queue đã có dữ liệu từ lần thử trước, hãy dùng console/management để **kiểm tra rồi làm sạch đúng queue lab mà bạn sở hữu**, hoặc chọn tên lab mới và cập nhật đồng bộ broker/client. Đừng purge destination dùng chung.
+**Preconditions before testing:** Use dedicated lab queues with no competing consumers, no short TTLs, and no scheduled cleanup jobs. If a queue holds leftover data from previous attempts, use the console/management to **inspect and clean only the lab queues you own**, or pick fresh lab names and update broker/client in sync. Never purge shared destinations.
 
-### 8.1. Phép thử ring: gửi 6, giữ cửa sổ 3
+### 8.1. Ring test: send 6, keep window of 3
 
-Gửi:
+Send:
 
 ```bash
 mvn -q compile exec:java "-Dexec.mainClass=lab.ArtemisQueueModesLab" "-Dexec.args=send-ring"
 ```
 
-Kiểm tra queue bằng browser:
+Inspect the queue via browser:
 
 ```bash
 mvn -q compile exec:java "-Dexec.mainClass=lab.ArtemisQueueModesLab" "-Dexec.args=browse-ring"
 ```
 
-Kết quả đầu ra kỳ vọng ở bài lab rỗng ban đầu, không consumer:
+Expected output starting from an empty queue with no consumers:
 
 ```text
 SENT ring #1
@@ -592,13 +592,13 @@ SENT ring #6
 BROWSED lab.telemetry.recent: 3
 ```
 
-**Giải thích:** `#1`–`#3` bị loại khỏi cửa sổ khi các message mới đến. `DeliveryMode.PERSISTENT` không ngăn việc broker loại message theo `ring-size`, vì đây là **chính sách giữ có chủ đích**. Nếu vẫn thấy nhiều hơn ba message, hãy kiểm tra queue runtime có `ring-size=3` thật không, có dữ liệu in-flight/scheduled không và hành vi cụ thể của phiên bản broker. Nếu chỉ thấy một hoặc hai, kiểm tra consumer khác, expiry, selector hoặc code gửi.
+**Explanation:** `#1`–`#3` were evicted from the window as newer messages arrived. `DeliveryMode.PERSISTENT` does not stop the broker from evicting messages per `ring-size`, because that is an **intentional retention policy**. If more than three messages still appear, check whether the runtime queue truly has `ring-size=3`, whether messages are in-flight/scheduled, and exact broker version behavior. If only one or two appear, check for other consumers, expiry, selectors, or sending code.
 
-**Phép thử phản chứng:** Nếu gửi cả sáu message đến một **queue thường** không có ring và không consumer, thường còn cả sáu. Sự khác biệt do thuộc tính queue, không do phương thức `producer.send()`.
+**Control check:** If you send all six messages to a **regular queue** without ring and with no consumers, all six usually remain. The difference comes from queue attributes, not from `producer.send()`.
 
-### 8.2. Phép thử LVQ: hai mã chứng khoán cập nhật nhiều lần
+### 8.2. LVQ test: two stock tickers updated multiple times
 
-Gửi theo thứ tự:
+Send in sequence:
 
 ```bash
 mvn -q compile exec:java "-Dexec.mainClass=lab.ArtemisQueueModesLab" "-Dexec.args=send-lvq"
@@ -610,7 +610,7 @@ Browse:
 mvn -q compile exec:java "-Dexec.mainClass=lab.ArtemisQueueModesLab" "-Dexec.args=browse-lvq"
 ```
 
-Khi queue ban đầu rỗng và chưa có consumer, trạng thái mong đợi là **ba giá trị**:
+Starting from an empty queue with no consumers, the expected steady state is **three entries**:
 
 ```text
 AAPL=191.5 | symbol=AAPL
@@ -618,38 +618,38 @@ MSFT=421.0 | symbol=MSFT
 NVDA=115.0 | symbol=NVDA
 ```
 
-Thứ tự hiển thị ở browser có thể khác bảng trên: đừng giả định LVQ vẫn giữ vị trí của message đầu tiên có cùng khóa trong mọi trường hợp. Ý nghĩa quan trọng là **AAPL=190.0** và **MSFT=420.0** không còn là các bản pending cần quan sát ở điều kiện thử, vì đã có bản mới hơn cùng property `symbol`.
+Browser display order may differ from the table above: do not assume an LVQ always preserves the original queue position of the first message for a key in all cases. The key result is that **AAPL=190.0** and **MSFT=420.0** are no longer pending under test conditions because newer updates carrying the same `symbol` property replaced them.
 
-Nếu thấy đủ năm message, kiểm tra:
+If all five messages appear, check:
 
-1. Queue runtime có thật sự mang thuộc tính `last-value-key="symbol"` hay bị auto-create như queue thường?
-2. Producer có đặt **String property** `symbol` vào từng message hay chỉ nhúng mã chứng khoán trong body?
-3. Có đang browse một queue khác với queue được cấu hình, hoặc queue có nhiều message không mang property khóa từ lần thử trước?
-4. Có message cũ đang delivering/in-flight hoặc tác động giao nhận đồng thời không?
+1. Does the runtime queue actually have `last-value-key="symbol"`, or was it auto-created as a regular queue?
+2. Did the producer set the **String property** `symbol` on every message, or only embed the ticker inside the body?
+3. Are you browsing a different queue than configured, or does the queue hold keyless leftovers from an earlier run?
+4. Are old messages delivering/in-flight or undergoing concurrent delivery?
 
-**Phép thử bổ sung để hiểu ranh giới:** Gửi hai message có body `AAPL=100` và `AAPL=101` **nhưng không có property `symbol`**. Chúng không được gộp theo khóa `AAPL` chỉ vì body giống cấu trúc giá. LVQ không parse body.
+**Follow-up boundary test:** Send two messages with bodies `AAPL=100` and `AAPL=101` **without the `symbol` property**. They are not compacted under key `AAPL` just because the body looks like a price record. LVQ does not parse bodies.
 
-### 8.3. Phép thử non-destructive: ack rồi kiểm tra message vẫn tồn tại
+### 8.3. Non-destructive test: ack then verify message remains
 
-Gửi ba message vào queue non-destructive:
+Send three messages to the non-destructive queue:
 
 ```bash
 mvn -q compile exec:java "-Dexec.mainClass=lab.ArtemisQueueModesLab" "-Dexec.args=send-nd"
 ```
 
-Xem trạng thái trước ack:
+View state before ack:
 
 ```bash
 mvn -q compile exec:java "-Dexec.mainClass=lab.ArtemisQueueModesLab" "-Dexec.args=browse-nd"
 ```
 
-Sau đó nhận và ack **một** message:
+Then receive and ack **one** message:
 
 ```bash
 mvn -q compile exec:java "-Dexec.mainClass=lab.ArtemisQueueModesLab" "-Dexec.args=ack-nd"
 ```
 
-Kết quả minh họa:
+Illustrative output:
 
 ```text
 RECEIVED: audit-sample-1 | id=ID:...
@@ -657,219 +657,219 @@ ACKED message ID:...
 RETAINED_AFTER_ACK=true
 ```
 
-Chạy `browse-nd` lần nữa. Message vừa ack vẫn có thể được liệt kê vì `non-destructive=true`. Mã demo đối chiếu **`JMSMessageID`**, tránh kết luận dựa trên việc có một message khác cùng body.
+Run `browse-nd` again. The newly acked message still appears because `non-destructive=true`. The demo compares **`JMSMessageID`** to avoid false positives from another message with identical body text.
 
-Để thấy rõ khác biệt, thử thao tác tương tự trên **queue thông thường** được sở hữu trong lab: sau ack hợp lệ, message đã tiêu thụ thường không còn được browse. Nếu ở queue non-destructive mà `RETAINED_AFTER_ACK=false`, hãy kiểm tra queue runtime, chính sách expiry/ring, message bị quản trị xóa, hoặc kết nối nhầm broker. Phép thử này chỉ có ý nghĩa khi không có cơ chế xóa khác chạy đồng thời.
+To see the contrast clearly, repeat the same steps on an owned **regular queue** in the lab: after a valid ack, the consumed message normally disappears from browse output. If `RETAINED_AFTER_ACK=false` on the non-destructive queue, check runtime queue attributes, expiry/ring policies, admin deletion, or whether you connected to the wrong broker. This test is valid only when no concurrent deletion mechanism is running.
 
-### 8.4. Phép thử LVQ + non-destructive: snapshot cho service mới
+### 8.4. LVQ + non-destructive test: snapshot for new services
 
-Sử dụng queue `lab.state.snapshot` với cả hai thuộc tính:
+Use queue `lab.state.snapshot` carrying both attributes:
 
 ```bash
 mvn -q compile exec:java "-Dexec.mainClass=lab.ArtemisQueueModesLab" "-Dexec.args=send-snapshot"
 mvn -q compile exec:java "-Dexec.mainClass=lab.ArtemisQueueModesLab" "-Dexec.args=browse-snapshot"
 ```
 
-Kết quả ổn định mong đợi là giá trị mới nhất của ba `symbol`. Nếu một service mới kết nối để đọc snapshot hiện có, broker có thể giao các message đang được giữ ngay cả khi những consumer trước đã đọc chúng. Việc thực hiện bằng `QueueBrowser` trong ví dụ **không chứng minh riêng thuộc tính non-destructive**, bởi browser không xóa message trên mọi queue; thuộc tính này đã được kiểm chứng riêng bằng `ack-nd`.
+Expected steady state is the latest value for each of the three `symbol` keys. When a new service connects to read the current snapshot, the broker can deliver retained messages even if previous consumers already read them. Using `QueueBrowser` in the snippet **does not by itself prove non-destructiveness**, because browsers never delete messages on any queue; non-destructiveness was proved separately by `ack-nd`.
 
-Để làm phép thử mạnh hơn, mở rộng code theo mẫu `acknowledgeOneNonDestructive` cho `lab.state.snapshot`, ack một bản ghi và browse lại **cùng message ID**. Đồng thời cập nhật tiếp `AAPL` với giá trị mới để quan sát LVQ có thể thay thế bản cũ, dù bản đó từng được consumer ack. Đây là điểm khác biệt giữa “ack không xóa” và “message bất tử”: **bản mới cùng khóa vẫn có thể thay thế bản cũ**.
+For a stronger test, extend the code following `acknowledgeOneNonDestructive` for `lab.state.snapshot`, ack one record, and browse again for **the same message ID**. Then publish a newer update for `AAPL` to observe that LVQ can replace the old copy even after a consumer acked it. This highlights the difference between "ack doesn't delete" and "immortal message": **a newer update with the same key can still supersede the old one**.
 
-## 9. Khi nào dùng từng cơ chế trong một thiết kế thực tế?
+## 9. When to use each mechanism in real designs?
 
-### 9.1. Dòng telemetry có giá trị liên tục
+### 9.1. Continuous telemetry streams
 
-Một nhà máy có 5.000 sensor, mỗi sensor gửi nhiều bản đo trong một phút. Dashboard chỉ cần nhiệt độ **hiện tại**:
+A factory has 5,000 sensors, each reporting multiple readings per minute. A dashboard only needs the **current** temperature:
 
-- Chọn **LVQ** với `last-value-key="sensorId"` nếu yêu cầu là một trạng thái gần nhất cho mỗi sensor.
-- Chọn thêm **non-destructive** nếu mỗi dashboard mới mở cần lấy lại snapshot đang có thay vì đợi sensor gửi lần nữa.
-- Nếu thêm `ring-size=1000` trong khi có 5.000 sensor, **không thể bảo đảm** có trạng thái cuối cùng của mọi sensor; các khóa ít cập nhật có thể bị evict. Đây là một quyết định retention, phải được chủ sản phẩm chấp nhận.
-- Nếu cần biểu đồ **lịch sử 24 giờ** hoặc phân tích xu hướng, dùng hệ thống lưu chuỗi thời gian phù hợp; LVQ không thay thế kho lịch sử.
+- Choose **LVQ** with `last-value-key="sensorId"` when the requirement is one latest state per sensor.
+- Add **non-destructive** if every newly opened dashboard needs to pull the current snapshot immediately instead of waiting for sensors to report again.
+- Adding `ring-size=1000` with 5,000 sensors **cannot guarantee** keeping the latest state for every sensor; infrequently updated keys can be evicted. That is a retention trade-off the product owner must approve.
+- If **24-hour historical charts** or trend analysis are required, use a proper time-series store; LVQ does not replace a history database.
 
-### 9.2. Hoạt động gần đây của một ứng dụng
+### 9.2. Recent application activity
 
-Một UI vận hành cần hiển thị 30 lệnh điều khiển mới nhất, không cần xử lý lại:
+An operations UI displays the 30 most recent control commands without reprocessing them:
 
-- **Ring queue, `ring-size=30`** là một cơ chế giữ cửa sổ ngắn.
-- Có thể kết hợp **non-destructive** để người vận hành mở tab mới vẫn xem các message còn giữ.
-- Để giữ **cửa sổ theo thời gian 15 phút** thay vì đúng 30 message, cần dùng TTL/expiry hoặc store khác; ring-size chỉ nói về **số lượng**.
-- Nếu sự kiện có yêu cầu kiểm toán, ghi **một nhánh audit riêng** được lưu đầy đủ; đừng dựa vào ring để chứng minh mọi hành động đã được ghi nhận.
+- **Ring queue, `ring-size=30`** provides a short bounded window.
+- Combine with **non-destructive** so operators opening a new tab can view retained messages.
+- To retain a **15-minute time window** instead of an exact 30-message count, use TTL/expiry or another store; `ring-size` tracks only **count**.
+- If events have audit requirements, write to **a separate fully retained audit branch**; never rely on a ring to prove every action was recorded.
 
-### 9.3. Hàng đợi điều khiển thiết bị
+### 9.3. Device control queues
 
-Giả sử ứng dụng gửi lệnh `setFanSpeed(10%)`, tiếp theo `setFanSpeed(20%)`, rồi `setFanSpeed(30%)`. Nếu thiết bị chỉ cần **trạng thái mục tiêu hiện tại**, LVQ với khóa `deviceId` có thể giảm các lần áp dụng trạng thái trung gian.
+Suppose an app sends `setFanSpeed(10%)`, then `setFanSpeed(20%)`, then `setFanSpeed(30%)`. If the device only needs **the current target state**, LVQ keyed by `deviceId` can skip redundant intermediate state applications.
 
-Nhưng nếu lệnh là `openValve()`, `flushPipeline()` rồi `closeValve()` và **cả ba bước bắt buộc xảy ra**, LVQ sẽ gây nguy hiểm vì có thể bỏ qua lệnh trung gian. Cùng từ “command” nhưng điều quyết định là **các cập nhật có thể thay thế nhau về mặt nghiệp vụ hay không**.
+However, if the commands are `openValve()`, `flushPipeline()`, and `closeValve()` and **all three steps must execute**, LVQ is dangerous because it may drop intermediate commands. Both use the word "command", yet the deciding factor is **whether updates are semantically replaceable**.
 
-### 9.4. Sự kiện thanh toán và audit
+### 9.4. Payment events and audit
 
-Luồng payment có yêu cầu mỗi lệnh đều phải được xử lý, retry và kiểm toán:
+A payment stream requires every command to be processed, retried, and audited:
 
-- Queue thực thi lệnh: **queue thường**, persistent delivery, ack/transaction, idempotency và DLQ.
-- Nhánh giám sát realtime: có thể dùng **ring** để hiển thị sự kiện gần đây.
-- Nhánh hiển thị số dư mới nhất: có thể dùng **LVQ** theo `accountId`.
-- Nhánh audit: cần **log/sự kiện đầy đủ** có retention rõ ràng, không dùng ring/LVQ để cắt bỏ sự kiện bắt buộc.
+- Command execution queue: **regular queue**, persistent delivery, ack/transactions, idempotency, and DLQ.
+- Real-time monitoring branch: can use **ring** to show recent events.
+- Latest-balance display branch: can use **LVQ** keyed by `accountId`.
+- Audit branch: requires **complete event logs** with explicit retention—never use ring or LVQ to drop mandatory events.
 
-Ví dụ này cho thấy ba loại queue Artemis là **các mô hình đọc dữ liệu khác nhau**; không nên cố dùng một queue duy nhất để đồng thời giải quyết xử lý lệnh, cache trạng thái và kiểm toán.
+This example illustrates that Artemis's three queue modes represent **different data-consumption patterns**; never try to use a single queue for command execution, state caching, and auditing all at once.
 
-## 10. Trường hợp kết hợp với routing MULTICAST
+## 10. Combining with MULTICAST routing
 
-Ba thuộc tính queue vẫn áp dụng khi queue gắn với một address **MULTICAST**. Điểm này quan trọng khi một publisher phát event cho nhiều mục đích khác nhau: **mỗi subscription queue có thể có chính sách giữ riêng**.
+The three queue attributes still apply when queues are attached to a **MULTICAST** address. This is valuable when one publisher emits events for multiple purposes: **each subscription queue can have its own retention policy**.
 
-Ví dụ cấu hình minh họa **thay thế riêng một đoạn address** của hệ thống, không phải phần bổ sung vào bốn queue lab ở mục 6:
+Illustrative configuration snippet **replacing a specific address section** of a system, not appended to the four lab queues in Section 6:
 
 ```xml
 <address name="prices.updates">
   <multicast>
-    <!-- Cache trạng thái gần nhất; có thể đọc lại sau ack -->
+    <!-- Cache latest state; rereadable after ack -->
     <queue name="prices.snapshot"
            durable="true"
            last-value-key="symbol"
            non-destructive="true"/>
 
-    <!-- Luồng sự kiện đầy đủ của dịch vụ audit -->
+    <!-- Complete event stream for the audit service -->
     <queue name="prices.audit"
            durable="true"/>
   </multicast>
 </address>
 ```
 
-Một message gửi đến `prices.updates` theo routing MULTICAST có thể được định tuyến thành **bản sao vào mỗi queue multicast phù hợp**:
+A message sent to `prices.updates` with MULTICAST routing can be routed as **a copy into each matching multicast queue**:
 
-- `prices.snapshot` giữ current value theo `symbol` và cho phép đọc lại message còn giữ.
-- `prices.audit` là queue thường; nếu consumer offline, các message phù hợp có thể tích backlog cho đến khi được xử lý/ack, tùy persistence, TTL, chính sách và dung lượng.
+- `prices.snapshot` keeps the current value per `symbol` and allows rereading retained messages.
+- `prices.audit` is a regular queue; when its consumer is offline, matching messages accumulate backlog until processed/acked, subject to persistence, TTL, policies, and capacity.
 
-Đây là cách kết hợp **routing fan-out** với **chính sách retention độc lập**. Không có lý do để bật LVQ trên queue audit nếu yêu cầu audit phải thấy mọi bản cập nhật.
+This combines **fan-out routing** with **independent retention policies**. There is no reason to turn on LVQ on the audit queue if auditing requires seeing every update.
 
-**Đừng nhầm:** `non-destructive` trên `prices.snapshot` không có nghĩa Artemis tự tạo thêm bản sao vào `prices.audit`. Việc tạo nhiều bản sao ở đây do **MULTICAST routing và hai queue binding**; non-destructive chỉ ảnh hưởng bước giữ/xóa message trong một queue.
+**Do not confuse:** `non-destructive` on `prices.snapshot` does not cause Artemis to copy messages into `prices.audit`. Multiple copies here come from **MULTICAST routing and two queue bindings**; non-destructive affects only message retention/deletion inside a single queue.
 
-## 11. Kiểm chứng từ console/management và xử lý sự cố
+## 11. Verifying from console/management and troubleshooting
 
-Đối với các queue đặc thù, nhìn mỗi **message count** không đủ. Cần biết một message còn **pending**, đang **delivering**, đã bị thay thế/evict hay đã được ack mà vẫn tồn tại do non-destructive.
+For specialized queues, looking solely at **message count** is insufficient. You need to know whether a message is **pending**, **delivering**, replaced/evicted, or already acked while retained due to non-destructive mode.
 
-### 11.1. Những dữ kiện nên đối chiếu
+### 11.1. Facts to reconcile
 
-| Dữ kiện | Lý do cần xem | Đặc biệt hữu ích với |
+| Fact | Why check it | Especially useful for |
 |---|---|---|
-| **Tên address, routing type, queue name** | Xác minh message thực sự đi tới queue đang quan sát, không phải queue khác do auto-create. | Cả ba. |
-| **Thuộc tính runtime `ring-size`** | Xác nhận broker đang dùng giới hạn mong muốn. | Ring. |
-| **Thuộc tính runtime `last-value-key`** | Xác nhận tên property mà queue dùng để so sánh khóa. | LVQ. |
-| **Thuộc tính runtime `non-destructive`** | Xác nhận ack được cấu hình không loại message. | Non-destructive. |
-| **Message count / delivering count** | Phân biệt dữ liệu đang giữ với dữ liệu đã giao cho consumer hoặc đang trong transaction. | Ring và LVQ có consumer đồng thời. |
-| **Message properties và ID** | Biết message có `symbol` đúng kiểu, phân biệt hai bản cùng nội dung. | LVQ và thí nghiệm ack non-destructive. |
-| **Expiry/TTL, DLQ, paging, address full policy** | Tránh kết luận một queue type làm mất dữ liệu khi thực tế là policy khác. | Cả ba. |
-| **Log broker và lỗi storage** | Xác định queue có được khởi tạo theo XML mới và store còn hoạt động. | Cả ba, nhất là sau restart. |
+| **Address name, routing type, queue name** | Confirm messages actually reach the observed queue, not an auto-created one | All three. |
+| **Runtime `ring-size` attribute** | Verify the broker enforces the intended limit | Ring. |
+| **Runtime `last-value-key` attribute** | Verify the property name used for key comparison | LVQ. |
+| **Runtime `non-destructive` attribute** | Verify acks are configured not to remove messages | Non-destructive. |
+| **Message count / delivering count** | Separate retained messages from messages handed to consumers or in transactions | Ring and LVQ with concurrent consumers. |
+| **Message properties and ID** | Verify `symbol` has the right type and distinguish two copies with equal content | LVQ and non-destructive ack tests. |
+| **Expiry/TTL, DLQ, paging, address full policy** | Avoid blaming a queue mode for data loss caused by another policy | All three. |
+| **Broker logs and storage errors** | Confirm queue initialized from new XML and store is healthy | All three, especially after restarts. |
 
-**Cách kiểm tra có thể lặp lại:**
+**Repeatable verification steps:**
 
-1. Ghi nhận tên broker instance và địa chỉ kết nối Java client.
-2. Xem queue runtime trên Artemis console/management để xác nhận thuộc tính thật, không chỉ snippet trong file `broker.xml`.
-3. Chạy **một** producer, giữ các consumer khác offline; browse queue sau khi gửi.
-4. Khi kiểm thử non-destructive, so sánh `JMSMessageID` trước/ sau ack, không chỉ count tổng.
-5. Với ring và LVQ có consumer, kiểm tra thêm delivering/in-flight rồi mới diễn giải queue count.
+1. Record the broker instance name and Java client connection URL.
+2. Check runtime queue attributes in the Artemis console/management rather than trusting `broker.xml` snippets alone.
+3. Run **one** producer with other consumers offline; browse the queue after sending.
+4. When testing non-destructive mode, compare `JMSMessageID` before and after ack, not just total count.
+5. For ring and LVQ with active consumers, inspect delivering/in-flight counts before interpreting queue depth.
 
-**Thận trọng với browser:** JMS `QueueBrowser` không hứa tạo một snapshot bất biến trong lúc người khác đang gửi/nhận. Nếu có concurrency, enumeration có thể cho thấy một trạng thái thay đổi giữa các lần đọc. Lab tạm ngừng producer/consumer trước khi browse chính là để hạn chế sai lệch đó.
+**Caution with browsers:** JMS `QueueBrowser` does not promise an immutable snapshot while others are sending/receiving. Under concurrency, enumeration may reflect state changing mid-read. The lab pauses producers/consumers before browsing specifically to minimize this skew.
 
-### 11.2. Dấu hiệu lỗi và nguyên nhân thường gặp
+### 11.2. Common error symptoms and causes
 
-| Triệu chứng | Kiểm tra trước |
+| Symptom | Check first |
 |---|---|
-| Gửi sáu message nhưng ring còn đủ sáu | Queue thực tế chưa bật `ring-size`; sai instance; queue do auto-create tạo trước config; đang browse sai queue; có message in-flight không? |
-| Ring xóa cả message chưa được xử lý | Đó có thể chính là hành vi eviction của ring; kiểm tra yêu cầu nghiệp vụ có cho phép bỏ các bản cũ không. |
-| LVQ không gộp các message cùng symbol | `last-value-key` của queue có khớp tên **message property** và giá trị không? Có message không mang property không? |
-| LVQ vẫn xuất hiện hai phiên bản cùng khóa khi consumer chạy | Có bản cũ đã delivering/in-flight và bản mới đến sau không? Có nhiều consumer/transaction không? |
-| LVQ cập nhật giá từ 191.5 về 190.0 | Producer đến sau có gửi giá trị nghiệp vụ cũ hơn không? Cần version check ở consumer/database, không chỉ dựa vào arrival order. |
-| Đã ack nhưng message non-destructive vẫn có trong queue | **Hành vi đúng** nếu `non-destructive=true` và không có policy khác loại message. |
-| Non-destructive tăng message count mãi | Ack không xóa; cần retention bằng ring, LVQ, expiry hoặc cơ chế làm sạch được thiết kế. |
-| Consumer mới không đọc được dữ liệu “đã giữ” | Kiểm tra message đã bị ring/LVQ/TTL thay thế, selector, quyền, routing, queue binding và hành vi phân phối/cursor của client. |
-| Đổi `broker.xml` nhưng queue vẫn như cũ | Đúng instance chưa? Queue đã tồn tại từ trước không? Thuộc tính có cần recreate/redeploy hoặc restart không? |
-| Message biến mất sau broker failure | Kiểm tra persistence broker, `JMSDeliveryMode`, durable queue, TTL, journal và lỗi storage; queue mode không thay cho persistence. |
+| Sent six messages yet ring still holds all six | Runtime queue lacks `ring-size`; wrong instance; queue auto-created prior to config; browsing wrong queue; in-flight messages? |
+| Ring deleted unprocessed messages | That may be intended ring eviction; verify whether business rules allow dropping old messages. |
+| LVQ fails to compact messages with same symbol | Does queue `last-value-key` match the **message property** name and value? Are some messages missing the property? |
+| LVQ still shows two versions of same key when consumer runs | Was the older copy delivering/in-flight when the new one arrived? Are multiple consumers/transactions active? |
+| LVQ updated price from 191.5 back to 190.0 | Did a slower producer deliver an older business value later? Consumer/DB version checks are needed, not just arrival order. |
+| Acked yet message stays in non-destructive queue | **Expected behavior** when `non-destructive=true` and no other policy removes it. |
+| Non-destructive message count grows forever | Ack does not delete; retention via ring, LVQ, expiry, or explicit cleanup is required. |
+| New consumer fails to read "retained" data | Check whether messages were replaced/evicted/expired, selectors, permissions, bindings, and client cursor/delivery behavior. |
+| Edited `broker.xml` yet queue behaves unchanged | Right instance? Did queue pre-exist? Does attribute require recreate/redeploy or restart? |
+| Messages lost after broker failure | Check broker persistence, `JMSDeliveryMode`, durable queue, TTL, journal, and storage errors; queue modes do not replace persistence. |
 
-Không nên “sửa cho count giảm” bằng cách purge một queue non-destructive khi chưa xác định nó được dùng như snapshot cho các service mới; xóa hàng loạt có thể làm mất dữ liệu mà producer chưa phát lại.
+Never "fix a rising count" by purging a non-destructive queue before verifying whether new services rely on it as a snapshot; bulk deletion can wipe state that producers have not republished.
 
-## 12. Những giới hạn thiết kế cần đánh giá trước khi dùng production
+## 12. Design limitations to evaluate before production
 
-### 12.1. Độ bền của message không bảo vệ message khỏi policy loại bỏ
+### 12.1. Message durability does not shield messages from eviction policies
 
-Trong tất cả các ví dụ Java, producer đặt `DeliveryMode.PERSISTENT`. Điều đó giúp cung cấp yêu cầu lưu bền theo ngữ nghĩa JMS khi broker có persistence thích hợp. Nhưng **persistent không vô hiệu hóa ring eviction, LVQ replacement, TTL hay thao tác purge**. Nếu dùng một queue ring cho lệnh bắt buộc xử lý, message persistent vẫn có thể bị bỏ trước khi xử lý.
+Throughout the Java examples, the producer sets `DeliveryMode.PERSISTENT`. That requests durable storage per JMS semantics when broker persistence is enabled. However, **persistent does not disable ring eviction, LVQ replacement, TTL, or purge operations**. If a ring queue is used for mandatory commands, persistent messages can still be dropped before processing.
 
-Ngược lại, `non-destructive=true` không tự biến message `NON_PERSISTENT` thành có khả năng phục hồi đáng tin cậy sau broker crash. **Retention khi broker đang sống** và **durability qua failure** là hai yêu cầu khác nhau.
+Conversely, `non-destructive=true` does not make `NON_PERSISTENT` messages reliably recoverable across a broker crash. **Retention while the broker is live** and **durability across failures** are two separate requirements.
 
-### 12.2. Ring giới hạn số lượng, không giới hạn ý nghĩa nghiệp vụ
+### 12.2. Ring bounds message count, not business semantics
 
-Với `ring-size=100`, producer có thể gửi 100 message từ cùng một sensor, đẩy các giá trị cuối của 99 sensor khác ra khỏi cửa sổ. Ring không hiểu khóa hay ưu tiên nghiệp vụ trừ khi có thêm thiết kế khác. Nếu cần “mỗi sensor một giá trị”, dùng LVQ phù hợp hơn; nếu cần “100 event cuối toàn hệ thống”, ring phù hợp hơn.
+With `ring-size=100`, one noisy producer could send 100 messages from a single sensor, pushing out the last values of 99 other sensors. A ring does not understand keys or business priority unless paired with additional design. For "one value per sensor", LVQ fits better; for "last 100 system-wide events", a ring fits better.
 
-Ngoài ra, ring-size không đặt giới hạn byte. Broker còn cần chính sách tài nguyên/paging/đĩa, theo dõi kích thước message và tốc độ gửi thực tế.
+Additionally, `ring-size` imposes no byte-size limit. The broker still needs resource/paging/disk policies, monitoring of payload sizes, and real send rates.
 
-### 12.3. LVQ là tối ưu dữ liệu đầu vào, không phải khóa đồng bộ
+### 12.3. LVQ is an ingress optimization, not a synchronization lock
 
-Khi có nhiều producer, message đến broker sau chưa chắc mang trạng thái nghiệp vụ mới hơn. Một publisher chậm hoặc retry muộn có thể đẩy giá trị cũ vào LVQ sau một bản mới. Nếu “không được đi lùi” là ràng buộc:
+With multiple producers, a message arriving later at the broker is not guaranteed to carry a newer business state. A slow publisher or late retry can push an older value into LVQ after a newer one. If "never go backward" is a constraint:
 
-- Gắn `sequence` hoặc `version` tăng theo từng entity.
-- Thiết kế nguồn phát có thứ tự nhất quán hoặc kiểm tra version ở consumer/cache/database.
-- Cho phép consumer bỏ qua update có version không mới hơn; xử lý redelivery idempotent.
+- Attach a monotonically increasing `sequence` or `version` per entity.
+- Design ordered emitters or enforce version checks at the consumer/cache/database.
+- Allow consumers to ignore non-newer versions and handle redeliveries idempotently.
 
-LVQ giúp **giảm số bản pending theo khóa**, nhưng không thay được optimistic locking, compare-and-set hay cơ chế phân xử phiên bản của dữ liệu nghiệp vụ.
+LVQ helps **reduce pending duplicates per key**, yet cannot replace optimistic locking, compare-and-set, or business-data version arbitration.
 
-### 12.4. Non-destructive cần quy tắc chấm dứt vòng đời
+### 12.4. Non-destructive queues need lifecycle termination rules
 
-Vì ack không tự xóa, phải trả lời:
+Because ack does not delete, you must answer:
 
-1. Message được giữ **trong bao lâu** hoặc đến khi điều kiện gì xảy ra?
-2. Ai có quyền xóa hoặc cập nhật snapshot?
-3. Consumer mới có cần đọc toàn bộ backlog hay chỉ một tập trạng thái?
-4. Khi dữ liệu nhạy cảm không còn cần thiết, cơ chế expiry/purge nào bảo đảm không giữ quá hạn?
-5. Việc bảo trì, backup, restore và restart ảnh hưởng đến thời gian browser đọc lại ra sao?
+1. **How long** or until what condition are messages retained?
+2. Who is authorized to delete or update snapshots?
+3. Do new consumers need the entire backlog or only a set of states?
+4. When sensitive data is no longer needed, what expiry/purge mechanism ensures it is not kept past policy?
+5. How do maintenance, backup, restore, and restarts affect browser/reread times?
 
-Nếu không trả lời được, queue non-destructive có thể trở thành kho dữ liệu tăng trưởng vô hạn mà team vận hành khó kiểm soát. Với dữ liệu lịch sử dài hạn cần truy vấn theo thời gian, database/event store chuyên dụng thường phù hợp hơn.
+Without clear answers, a non-destructive queue can become an unbounded data store that operations struggles to control. For long-term historical data requiring time-based queries, a dedicated database or event store is usually more appropriate.
 
-### 12.5. Cẩn thận khi thay đổi cấu hình của queue đang có dữ liệu
+### 12.5. Be careful changing settings on a queue holding live data
 
-Thay đổi `ring-size` nhỏ hơn backlog hiện hữu, thêm `last-value-key`, bật non-destructive hoặc đổi kiểu routing trên một queue đang hoạt động có thể làm biến đổi hành vi dữ liệu và cần quy trình chuyển đổi. Nên:
+Shrinking `ring-size` below existing backlog, adding `last-value-key`, toggling non-destructive, or changing routing types on a live queue can alter data behavior and requires a migration plan:
 
-1. Kiểm tra thuộc tính runtime cùng message count/delivering count.
-2. Định nghĩa rõ message nào được phép loại và message nào phải chuyển đi trước.
-3. Kiểm thử trên một broker instance tách biệt với dữ liệu mô phỏng thực tế.
-4. Triển khai theo cách được Artemis phiên bản đó hỗ trợ; không giả định mọi field trong XML có thể đổi động mà không restart/recreate.
-5. Quan sát queue/consumer sau thay đổi và giữ phương án phục hồi phù hợp.
+1. Inspect runtime attributes alongside message count and delivering count.
+2. Explicitly define which messages may be dropped and which must be drained first.
+3. Test on an isolated broker instance with realistic simulated data.
+4. Roll out using procedures supported by your Artemis version; never assume every XML field updates dynamically without restart/recreation.
+5. Monitor queue/consumer behavior afterward and keep a recovery path.
 
-Đặc biệt, việc **xóa queue rồi tạo lại** để áp config mới có thể xóa backlog. Đây không phải thao tác chỉnh cấu hình vô hại.
+In particular, **deleting and recreating a queue** to apply new config can wipe its backlog. That is never a harmless config tweak.
 
-## 13. Câu hỏi kiểm tra theo tình huống
+## 13. Scenario check questions
 
-**1. Đơn hàng cần xử lý đủ mọi bước, nhưng đội vận hành muốn “giảm backlog” bằng `ring-size=1000`. Có hợp lý không?**
+**1. Orders must execute every step completely, yet ops wants to "reduce backlog" with `ring-size=1000`. Does this make sense?**
 
-Không, nếu các bước đều bắt buộc. Khi có message thứ 1001 trong điều kiện vòng đầy, message cũ có thể bị loại dù chưa được xử lý. Nên giải quyết tải bằng scaling consumer, backpressure, quota, paging, retry/DLQ hoặc thay đổi kiến trúc; ring chỉ phù hợp khi được phép mất các bản cũ.
+No, if all steps are mandatory. When message 1,001 arrives on a full ring, an older unprocessed message can be evicted. Address load via scaling consumers, backpressure, quotas, paging, retry/DLQ, or architectural changes; rings fit only when dropping old records is acceptable.
 
-**2. Queue giá cổ phiếu có `last-value-key=symbol`. Producer gửi body `{"symbol":"AAPL","price":191.5}` nhưng không đặt JMS property `symbol`. Có tự gộp được không?**
+**2. A stock-price queue has `last-value-key=symbol`. Producer sends body `{"symbol":"AAPL","price":191.5}` without setting JMS property `symbol`. Will it compact automatically?**
 
-Không. Broker không mặc định trích xuất khóa từ JSON body. Cần gắn JMS property `symbol` (hoặc cơ chế property thích hợp của API đang dùng) theo cấu hình queue.
+No. The broker does not extract keys from JSON bodies by default. You must set JMS property `symbol` (or the equivalent property mechanism in your API) matching queue config.
 
-**3. Hai message AAPL v1 và v2 cùng gửi vào LVQ. Consumer A đang xử lý v1 trong khi v2 đến. LVQ có bảo đảm database chỉ được ghi v2?**
+**3. Two messages AAPL v1 and v2 are sent to an LVQ. Consumer A is processing v1 when v2 arrives. Does LVQ guarantee the database only ends up with v2?**
 
-Không. v1 có thể đã được consumer nhận và đang gây side effect. Cần kiểm tra version tại nơi cập nhật trạng thái để không ghi đè dữ liệu mới bằng dữ liệu cũ.
+No. v1 may already have been delivered to the consumer and be causing side effects. Enforce version checks where state is updated so stale data cannot overwrite newer data.
 
-**4. Với non-destructive, consumer gọi `acknowledge()` thành công và console vẫn hiển thị message. Có phải JMS ack thất bại?**
+**4. In non-destructive mode, a consumer calls `acknowledge()` successfully yet the console still shows the message. Did the JMS ack fail?**
 
-Không nhất thiết. Ack hoàn tất ở tầng giao nhận, nhưng `non-destructive=true` chủ đích giữ reference. Kiểm tra queue config và `JMSMessageID` trước/sau ack.
+Not necessarily. The ack succeeded at the delivery layer, while `non-destructive=true` intentionally retains the reference. Check queue configuration and `JMSMessageID` before/after ack.
 
-**5. Có 5.000 device, LVQ giữ latest theo `deviceId`. Thêm ring-size=500 để giảm tài nguyên. Hệ thống có còn bảo đảm snapshot cho mọi device không?**
+**5. With 5,000 devices, an LVQ keeps latest state by `deviceId`. Adding `ring-size=500` to save resources—does the system still guarantee a snapshot for every device?**
 
-Không. Ring có thể đẩy bản cuối của những device ít cập nhật ra khỏi queue. Muốn snapshot đủ 5.000 device, phải thiết kế retention đủ và cân nhắc store trạng thái chuyên dụng.
+No. The ring can evict the last value of less-active devices. To guarantee snapshots for all 5,000 devices, provision sufficient retention and consider a dedicated state store.
 
-**6. Producer multicast một event vào hai queue: `audit.full` là queue thường và `dashboard.recent` là ring. Event bị đẩy khỏi ring thì có đồng thời biến mất khỏi audit không?**
+**6. Producer multicasts an event to two queues: `audit.full` (regular) and `dashboard.recent` (ring). When the ring evicts an event, does it vanish from audit too?**
 
-Không tự động. Hai queue có các message reference và chính sách giữ riêng. Event có thể bị loại khỏi ring nhưng vẫn nằm chờ audit nếu chưa ack, chưa hết hạn và không có policy khác xóa.
+Not automatically. The two queues have separate message references and retention policies. An event can be evicted from the ring while staying queued for audit if unacked, unexpired, and untouched by other deletion policies.
 
-**7. `QueueBrowser` thấy message sau khi consumer bình thường đã ack. Điều này chứng minh queue non-destructive chứ?**
+**7. `QueueBrowser` sees a message after a normal consumer acked. Does that prove the queue is non-destructive?**
 
-Chưa đủ nếu không đối chiếu **cùng `JMSMessageID`** và loại trừ producer gửi message tương tự, khác queue, race hoặc transaction chưa commit. Cần kiểm tra thuộc tính queue runtime và lặp lại phép thử cô lập như mục 8.3.
+Not by itself without matching **the exact `JMSMessageID`** and ruling out producers sending similar messages, a different queue, races, or uncommitted transactions. Check runtime queue attributes and repeat the isolated test from Section 8.3.
 
-## 14. Tổng kết lựa chọn
+## 14. Selection summary
 
-Đối với Artemis:
+For Artemis:
 
-- **Ring queue** trả lời “giữ **bao nhiêu** message gần đây?” và có thể bỏ message cũ chưa tiêu thụ khi cần chỗ.
-- **Last-value queue** trả lời “giữ **giá trị nào** cho mỗi khóa?” và có thể thay thế phiên bản đang pending khi bản mới cùng khóa đến.
-- **Non-destructive queue** trả lời “sau khi đã **đọc/ack**, message còn được giữ không?” và cần có cơ chế retention để tránh tích lũy vô hạn.
+- **Ring queue** answers "keep **how many** recent messages?" and can evict unconsumed older messages to make room.
+- **Last-value queue** answers "keep **which value** per key?" and can replace a pending older copy when a newer copy with the same key arrives.
+- **Non-destructive queue** answers "after **reading/acking**, is the message kept?" and requires an explicit retention mechanism to prevent unbounded growth.
 
-Ba thuộc tính nằm trên **queue của Artemis**, độc lập với lựa chọn **ANYCAST/MULTICAST** ở address và độc lập với delivery mode của producer. Chọn chúng theo đặc tính nghiệp vụ của dữ liệu: **cửa sổ sự kiện**, **trạng thái mới nhất** hay **snapshot có thể đọc lại**. Khi cần xử lý đầy đủ từng công việc hoặc lưu lịch sử kiểm toán, dùng queue/retention phù hợp thay vì áp một trong ba cơ chế loại bỏ bản cũ chỉ để giảm backlog.
+All three attributes belong on an **Artemis queue**, independent of **ANYCAST/MULTICAST** routing at the address and independent of producer delivery modes. Choose them based on the data's business semantics: **event window**, **latest state**, or **rereadable snapshot**. When every job must be processed completely or full audit history is needed, use appropriate queues and retention policies instead of applying an eviction mode merely to shrink backlog.

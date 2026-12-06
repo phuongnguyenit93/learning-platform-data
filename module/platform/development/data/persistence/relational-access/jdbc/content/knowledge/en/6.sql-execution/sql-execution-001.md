@@ -1,12 +1,12 @@
-# Vai trò và trường hợp sử dụng `Statement` trong JDBC
+# Role and Use Cases of `Statement` in JDBC
 
-## 1. `Statement` là gì?
+## 1. What Is `Statement`?
 
-Trong Java Database Connectivity (JDBC), `java.sql.Statement` là giao diện dùng để gửi **một câu lệnh SQL dạng chuỗi** từ ứng dụng Java đến hệ quản trị cơ sở dữ liệu quan hệ và nhận kết quả thực thi. Đối tượng `Statement` được tạo từ một `java.sql.Connection`, nên nó sử dụng chính phiên kết nối và ngữ cảnh giao dịch của `Connection` đó.
+In Java Database Connectivity (JDBC), `java.sql.Statement` is the interface used to send **a string-based SQL statement** from a Java application to a relational database management system and receive execution results. A `Statement` object is created from a `java.sql.Connection`, so it uses that `Connection`'s session and transaction context.
 
-Khi làm việc với cơ sở dữ liệu quan hệ, ứng dụng thường cần đọc bản ghi, cập nhật dữ liệu hoặc thay đổi cấu trúc bảng. `Statement` cung cấp một API chung để thực hiện các thao tác này mà không phải tự xây dựng giao thức trao đổi với từng hệ quản trị cơ sở dữ liệu. Driver JDBC chịu trách nhiệm truyền yêu cầu, nhận phản hồi và chuyển đổi kết quả về các kiểu JDBC tương ứng.
+When working with a relational database, an application often needs to read records, update data, or modify table structures. `Statement` provides a common API to perform these operations without having to build a communication protocol for each database management system. The JDBC driver is responsible for transmitting requests, receiving responses, and converting results to the corresponding JDBC types.
 
-Ví dụ tối giản:
+Minimal example:
 
 ```java
 try (Statement statement = connection.createStatement();
@@ -21,59 +21,59 @@ try (Statement statement = connection.createStatement();
 }
 ```
 
-Trong ví dụ, `connection` là một `Connection` đã mở hợp lệ; bảng `employees` có các cột `id` và `full_name`. Mã Java gửi chuỗi SQL cố định, duyệt từng hàng do truy vấn trả về, rồi tự động đóng `ResultSet` và `Statement` bằng `try-with-resources`.
+In this example, `connection` is a valid open `Connection`; the `employees` table has the columns `id` and `full_name`. The Java code sends a fixed SQL string, iterates through each row returned by the query, and then automatically closes `ResultSet` and `Statement` via `try-with-resources`.
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng Java] --> B[Connection]
+    A[Java Application] --> B[Connection]
     B --> C[createStatement]
     C --> D[Statement]
-    D --> E[Driver JDBC]
-    E --> F[Cơ sở dữ liệu quan hệ]
+    D --> E[JDBC Driver]
+    E --> F[Relational Database]
     F --> E
-    E --> G[ResultSet hoặc số hàng ảnh hưởng]
+    E --> G[ResultSet or affected row count]
     G --> A
 ```
 
-**Đặc điểm quyết định:** `Statement` thực thi SQL dưới dạng văn bản nguyên vẹn; nó **không có API gắn tham số** như `setString(...)` hoặc `setLong(...)`. Vì vậy, `Statement` phù hợp nhất với SQL **cố định, do chương trình kiểm soát**. Khi câu lệnh chứa giá trị thay đổi từ người dùng, HTTP request, tập tin hoặc hệ thống bên ngoài, thông thường phải chọn `PreparedStatement`.
+**Defining characteristic:** `Statement` executes SQL as verbatim text; it **has no parameter-binding API** such as `setString(...)` or `setLong(...)`. Therefore, `Statement` is best suited for **static SQL controlled by the program**. When a statement contains variable values from users, HTTP requests, files, or external systems, `PreparedStatement` should typically be chosen.
 
-## 2. Vị trí của `Statement` trong API JDBC
+## 2. Position of `Statement` in the JDBC API
 
-Các đối tượng chính phối hợp với nhau theo trình tự sau:
+The main objects work together in the following sequence:
 
-1. `Connection` đại diện cho kết nối đến cơ sở dữ liệu và quản lý giao dịch.
-2. `Connection.createStatement()` tạo một `Statement` thuộc kết nối đó.
-3. `Statement` thực thi SQL thông qua `executeQuery`, `executeUpdate` hoặc `execute`.
-4. Với truy vấn trả về bảng kết quả, ứng dụng đọc dữ liệu từ `ResultSet`.
-5. Ứng dụng đóng tài nguyên và `Connection` khi hoàn tất công việc.
+1. `Connection` represents the connection to the database and manages transactions.
+2. `Connection.createStatement()` creates a `Statement` belonging to that connection.
+3. `Statement` executes SQL through `executeQuery`, `executeUpdate`, or `execute`.
+4. For queries that return a result table, the application reads data from `ResultSet`.
+5. The application closes resources and `Connection` when finished.
 
-Ba giao diện thường gặp có mục đích khác nhau:
+Three common interfaces serve different purposes:
 
-| Giao diện | Cách cung cấp SQL | Trường hợp phù hợp |
+| Interface | How SQL Is Provided | Suitable Use Cases |
 | --- | --- | --- |
-| `Statement` | Truyền trực tiếp chuỗi SQL hoàn chỉnh tại lúc thực thi | SQL tĩnh, thao tác quản trị có câu lệnh đáng tin cậy, ví dụ minh họa JDBC |
-| `PreparedStatement` | Chuẩn bị SQL với dấu `?`, sau đó gắn **giá trị** bằng các phương thức `setXxx` | Truy vấn có dữ liệu đầu vào thay đổi, thao tác CRUD của ứng dụng, chạy lặp lại cùng cấu trúc SQL |
-| `CallableStatement` | Gọi stored procedure/function theo cú pháp JDBC và hỗ trợ tham số vào/ra | Thực thi thủ tục lưu trữ khi cơ sở dữ liệu và driver hỗ trợ |
+| `Statement` | Passes the complete SQL string directly at execution time | Static SQL, administrative operations with trusted statements, JDBC illustrative examples |
+| `PreparedStatement` | Prepares SQL with `?` placeholders, then binds **values** using `setXxx` methods | Queries with variable input data, application CRUD operations, repeated execution of the same SQL structure |
+| `CallableStatement` | Calls stored procedures/functions using JDBC syntax and supports input/output parameters | Executing stored procedures when supported by the database and driver |
 
-`PreparedStatement` kế thừa `Statement`, nhưng bổ sung khả năng gắn tham số và API cho SQL đã được chuẩn bị. Cả hai đều có thể thực thi các truy vấn SQL hợp lệ; lựa chọn chủ yếu phụ thuộc vào **nguồn và tính biến đổi của câu SQL**, chứ không đơn thuần dựa vào việc câu lệnh là `SELECT` hay `UPDATE`.
+`PreparedStatement` extends `Statement`, adding parameter-binding capabilities and an API for prepared SQL. Both can execute valid SQL queries; the choice depends primarily on the **origin and variability of the SQL statement**, rather than simply whether the statement is `SELECT` or `UPDATE`.
 
-## 3. Các phương thức thực thi SQL quan trọng
+## 3. Important SQL Execution Methods
 
-| Phương thức | Kết quả Java | Cách dùng điển hình |
+| Method | Java Return Type | Typical Usage |
 | --- | --- | --- |
-| `executeQuery(String sql)` | `ResultSet` | `SELECT` trả về một tập kết quả |
-| `executeUpdate(String sql)` | `int` | `INSERT`, `UPDATE`, `DELETE` trả về số hàng chịu tác động; lệnh DDL được hỗ trợ thường trả về `0` |
-| `execute(String sql)` | `boolean` | SQL mà loại kết quả có thể chưa biết trước; `true` khi kết quả đầu tiên là `ResultSet`, `false` nếu không phải |
-| `executeBatch()` | `int[]` | Thực thi lô các lệnh đã đăng ký bằng `addBatch` |
-| `executeLargeUpdate(String sql)` | `long` | Lệnh cập nhật có số hàng ảnh hưởng có thể vượt giới hạn `int`, nếu driver hỗ trợ |
+| `executeQuery(String sql)` | `ResultSet` | `SELECT` returning a single result set |
+| `executeUpdate(String sql)` | `int` | `INSERT`, `UPDATE`, `DELETE` returning the number of affected rows; supported DDL statements typically return `0` |
+| `execute(String sql)` | `boolean` | SQL whose result type may not be known in advance; `true` when the first result is a `ResultSet`, `false` otherwise |
+| `executeBatch()` | `int[]` | Executes a batch of statements registered via `addBatch` |
+| `executeLargeUpdate(String sql)` | `long` | Update statements whose affected row count may exceed the `int` limit, if supported by the driver |
 
-`execute()` **không** trả về `true` để biểu thị SQL chạy thành công. Giá trị `boolean` chỉ cho biết loại **kết quả đầu tiên**. Nếu `false`, có thể đọc `getUpdateCount()` để lấy số hàng cập nhật; `-1` cho biết không có số đếm cập nhật hiện tại. Với một số lệnh hoặc thủ tục tạo nhiều kết quả, `getMoreResults()` cho phép chuyển sang kết quả tiếp theo.
+`execute()` does **not** return `true` to indicate that SQL ran successfully. The `boolean` value only indicates the type of the **first result**. If `false`, `getUpdateCount()` can be read to obtain the update count; `-1` indicates there is no current update count. For certain statements or procedures that produce multiple results, `getMoreResults()` moves to the next result.
 
-Chọn đúng phương thức ngay từ đầu giúp mã rõ ràng: dùng `executeQuery` khi biết câu SQL trả về `ResultSet`, `executeUpdate` khi cần số hàng bị ảnh hưởng và `execute` khi thực sự phải xử lý các loại kết quả khác nhau.
+Choosing the right method from the start keeps code clear: use `executeQuery` when you know the SQL returns a `ResultSet`, `executeUpdate` when you need the affected row count, and `execute` when you genuinely have to handle different result types.
 
-## 4. Trường hợp 1: Đọc dữ liệu bằng SQL cố định
+## 4. Case 1: Reading Data with Static SQL
 
-Một ứng dụng nội bộ có thể cần đọc danh sách nhân viên đang hoạt động theo một quy tắc cố định, không nhận giá trị lọc từ bên ngoài:
+An internal application might need to read the list of active employees according to a fixed rule without taking filter values from outside:
 
 ```java
 import java.sql.Connection;
@@ -105,31 +105,31 @@ public class EmployeeReader {
 }
 ```
 
-Ở đây:
+Here:
 
-- Câu SQL do lập trình viên định nghĩa và không ghép thêm dữ liệu động.
-- `executeQuery` trả về một `ResultSet`; `next()` di chuyển con trỏ qua các hàng.
-- `getLong` và `getString` lấy giá trị theo **nhãn cột** (`id`, `full_name`, `department`).
-- `try-with-resources` giải phóng tài nguyên ngay cả khi việc đọc dữ liệu phát sinh `SQLException`.
+- The SQL statement is defined by the developer and does not concatenate dynamic data.
+- `executeQuery` returns a `ResultSet`; `next()` moves the cursor through the rows.
+- `getLong` and `getString` retrieve values by **column label** (`id`, `full_name`, `department`).
+- `try-with-resources` releases resources even if reading data throws a `SQLException`.
 
-SQL cụ thể cần tương thích với hệ quản trị đang sử dụng. Ví dụ, cách biểu diễn giá trị boolean, giới hạn số hàng hoặc cú pháp phân trang có thể khác giữa các hệ cơ sở dữ liệu.
+The specific SQL must be compatible with the database management system in use. For example, how boolean values are represented, row limits, or pagination syntax may differ across database systems.
 
-**Khi nên dùng:** truy vấn báo cáo tĩnh, kiểm tra nhanh cơ sở dữ liệu, tác vụ quản trị có câu SQL được xác định sẵn. Nếu `department` được chọn từ giao diện hoặc API, nên chuyển sang `PreparedStatement` để truyền giá trị lọc.
+**When to use:** static reporting queries, quick database checks, administrative tasks with predefined SQL. If `department` is selected from a UI or API, switch to `PreparedStatement` to pass the filter value.
 
-## 5. Trường hợp 2: Thay đổi dữ liệu và kiểm tra số hàng ảnh hưởng
+## 5. Case 2: Modifying Data and Checking the Affected Row Count
 
-`executeUpdate` phù hợp với các lệnh DML như `INSERT`, `UPDATE`, `DELETE`. Giá trị trả về cho biết số hàng mà cơ sở dữ liệu báo đã chịu tác động:
+`executeUpdate` is suitable for DML statements such as `INSERT`, `UPDATE`, and `DELETE`. The return value indicates the number of rows the database reports as affected:
 
 ```java
 String sql = "UPDATE employees SET active = FALSE WHERE id = 10";
 
 try (Statement statement = connection.createStatement()) {
     int affectedRows = statement.executeUpdate(sql);
-    System.out.println("Số hàng bị ảnh hưởng: " + affectedRows);
+    System.out.println("Affected rows: " + affectedRows);
 }
 ```
 
-Trong đoạn mã này, giá trị `10` là một phần của câu SQL **cố định** để minh họa cách dùng API. Nếu mã thực tế cần cập nhật nhân viên theo một `id` nhận được lúc chạy, nên thay bằng:
+In this snippet, the value `10` is part of a **fixed** SQL statement to illustrate API usage. If real-world code needs to update an employee by an `id` received at runtime, replace it with:
 
 ```java
 String sql = "UPDATE employees SET active = FALSE WHERE id = ?";
@@ -137,17 +137,17 @@ String sql = "UPDATE employees SET active = FALSE WHERE id = ?";
 try (PreparedStatement statement = connection.prepareStatement(sql)) {
     statement.setLong(1, employeeId);
     int affectedRows = statement.executeUpdate();
-    System.out.println("Số hàng bị ảnh hưởng: " + affectedRows);
+    System.out.println("Affected rows: " + affectedRows);
 }
 ```
 
-`PreparedStatement` ở ví dụ thứ hai đòi hỏi `import java.sql.PreparedStatement;` và biến `employeeId` là giá trị `long` có sẵn trong chương trình. Dấu `?` đại diện cho một **giá trị SQL**, được driver truyền qua cơ chế gắn tham số. Ví dụ này thể hiện ranh giới sử dụng an toàn giữa hai API.
+`PreparedStatement` in the second example requires `import java.sql.PreparedStatement;` and an `employeeId` variable of type `long` available in the program. The `?` placeholder represents an **SQL value**, passed by the driver through parameter binding. This example illustrates the safe boundary between the two APIs.
 
-Không nên suy ra `affectedRows == 0` luôn đồng nghĩa câu lệnh thất bại: có thể điều kiện `WHERE` không khớp bản ghi nào, hoặc cách đếm hàng của driver/hệ quản trị khác nhau trong một số tình huống. Kiểm tra kết quả theo quy tắc nghiệp vụ thực tế.
+Do not assume `affectedRows == 0` always means the statement failed: the `WHERE` condition may simply not have matched any records, or row counting behavior may differ across drivers/DBMSs in some situations. Check results according to actual business rules.
 
-## 6. Trường hợp 3: Thực thi DDL và tác vụ quản trị
+## 6. Case 3: Executing DDL and Administrative Tasks
 
-`Statement` thường tiện dụng trong công cụ phát triển, chương trình khởi tạo thử nghiệm hoặc script quản trị sử dụng những lệnh DDL cố định:
+`Statement` is often convenient in development tools, test initialization programs, or administrative scripts that use static DDL statements:
 
 ```java
 String createTable = """
@@ -159,17 +159,17 @@ String createTable = """
 
 try (Statement statement = connection.createStatement()) {
     statement.executeUpdate(createTable);
-    System.out.println("Đã gửi yêu cầu tạo bảng audit_events");
+    System.out.println("Sent request to create audit_events table");
 }
 ```
 
-DDL bao gồm các lệnh như `CREATE TABLE`, `ALTER TABLE`, `DROP TABLE`. Cú pháp và cách thực thi DDL phụ thuộc cơ sở dữ liệu: một số hệ quản trị tự commit khi chạy DDL, nên **không mặc định rằng có thể rollback DDL** chỉ vì đang dùng giao dịch JDBC. Đối với môi trường production, công cụ migration có quản lý phiên bản và lịch sử thay đổi thường phù hợp hơn các câu lệnh DDL viết rải rác trong ứng dụng.
+DDL includes statements such as `CREATE TABLE`, `ALTER TABLE`, and `DROP TABLE`. DDL syntax and execution semantics depend on the database: some DBMSs auto-commit when executing DDL, so **do not assume DDL can be rolled back** just because a JDBC transaction is active. For production environments, migration tools with versioning and change history are usually more appropriate than DDL statements scattered across the application.
 
-Trường hợp tốt cho `Statement` là **câu lệnh quản trị đã được kiểm soát**. Không nhận trực tiếp chuỗi SQL tùy ý từ request để chạy qua `Statement`, nhất là khi tài khoản kết nối có quyền thay đổi cấu trúc dữ liệu.
+A good use case for `Statement` is **controlled administrative statements**. Do not accept arbitrary SQL strings directly from requests to run through `Statement`, especially when the connection account has permissions to alter data structures.
 
-## 7. Trường hợp 4: Chạy nhiều lệnh SQL cố định theo batch
+## 7. Case 4: Running Multiple Static SQL Statements in a Batch
 
-Với nhiều câu lệnh DML độc lập đã được xác định sẵn, `addBatch` và `executeBatch` có thể giúp giảm số lần ứng dụng yêu cầu driver thực thi riêng lẻ:
+For multiple independent predefined DML statements, `addBatch` and `executeBatch` can help reduce the number of times the application asks the driver to execute individually:
 
 ```java
 import java.sql.Connection;
@@ -191,7 +191,7 @@ public class ConfigurationUpdater {
 
             int[] counts = statement.executeBatch();
             connection.commit();
-            System.out.println("Kết quả batch: " + Arrays.toString(counts));
+            System.out.println("Batch results: " + Arrays.toString(counts));
         } catch (SQLException error) {
             try {
                 connection.rollback();
@@ -206,40 +206,40 @@ public class ConfigurationUpdater {
 }
 ```
 
-Ví dụ giả định bảng `app_config` có các cột `config_key` và `enabled`, và phương thức được gọi trên kết nối mà nó có quyền quản lý giao dịch. Khi dùng trong ứng dụng thật, cần xác định rõ **thành phần nào sở hữu giao dịch** để tránh tự `commit` hoặc thay đổi `autoCommit` của giao dịch do một tầng khác quản lý.
+This example assumes the `app_config` table has columns `config_key` and `enabled`, and the method is called on a connection where it has authority to manage transactions. In a real application, clearly determine **which component owns the transaction** to avoid committing or changing `autoCommit` on a transaction managed by another layer.
 
-Một số điểm cần hiểu về batch:
+Several points to understand about batching:
 
-- `int[]` chứa kết quả từng lệnh; phần tử có thể là số hàng ảnh hưởng, `Statement.SUCCESS_NO_INFO` hoặc, tùy cách driver tiếp tục sau lỗi, `Statement.EXECUTE_FAILED`.
-- Batch không tự đảm bảo tính nguyên tử. Giao dịch và khả năng rollback tùy hệ quản trị, loại câu lệnh và cấu hình kết nối.
-- Nếu lỗi, JDBC có thể ném `BatchUpdateException`; thông tin đếm của những lệnh đã thực thi có thể lấy qua `getUpdateCounts()`.
-- Nếu thực hiện nhiều bản ghi cùng cấu trúc SQL nhưng **khác giá trị**, `PreparedStatement` kết hợp `addBatch()` thường là lựa chọn phù hợp hơn.
+- `int[]` holds the result of each statement; elements can be the affected row count, `Statement.SUCCESS_NO_INFO`, or, depending on how the driver continues after errors, `Statement.EXECUTE_FAILED`.
+- Batching does not automatically guarantee atomicity. Transactions and rollback capability depend on the DBMS, statement types, and connection configuration.
+- On error, JDBC may throw `BatchUpdateException`; counts for already-executed statements can be retrieved via `getUpdateCounts()`.
+- If executing many records with the same SQL structure but **different values**, `PreparedStatement` combined with `addBatch()` is usually the better choice.
 
-Không nên nhầm batch JDBC với việc nối hàng loạt câu SQL bằng dấu `;` rồi gọi `execute` một lần: khả năng chạy nhiều câu SQL trong cùng chuỗi thay đổi theo driver và cấu hình, không phải hành vi di động giữa mọi cơ sở dữ liệu.
+Do not confuse JDBC batching with concatenating a series of SQL statements separated by `;` and calling `execute` once: support for running multiple SQL statements in a single string varies by driver and configuration, and is not portable across all databases.
 
-## 8. Trường hợp 5: Xử lý SQL có loại kết quả chưa biết
+## 8. Case 5: Handling SQL with an Unknown Result Type
 
-Trong một tiện ích chạy câu lệnh SQL đáng tin cậy, chương trình có thể cần xử lý cả truy vấn trả về hàng lẫn lệnh cập nhật. Khi đó, `execute` cùng các hàm đọc kết quả sẽ linh hoạt hơn:
+In a utility that runs trusted SQL statements, the program may need to handle both queries that return rows and update statements. In that case, `execute` along with result-reading methods is more flexible:
 
 ```java
-// sql là chuỗi SQL được kiểm soát bởi chương trình hoặc quản trị viên được phép.
+// sql is an SQL string controlled by the program or an authorized administrator.
 try (Statement statement = connection.createStatement()) {
     boolean hasResultSet = statement.execute(sql);
 
     while (true) {
         if (hasResultSet) {
             try (ResultSet rows = statement.getResultSet()) {
-                // Đọc dữ liệu bằng ResultSetMetaData nếu cần xử lý cột động.
+                // Read data using ResultSetMetaData if dynamic columns need to be handled.
                 while (rows.next()) {
-                    // Xử lý từng hàng theo cấu trúc kết quả thực tế.
+                    // Process each row according to the actual result structure.
                 }
             }
         } else {
             int updateCount = statement.getUpdateCount();
             if (updateCount == -1) {
-                break; // Không còn kết quả.
+                break; // No more results.
             }
-            System.out.println("Số hàng cập nhật: " + updateCount);
+            System.out.println("Updated row count: " + updateCount);
         }
 
         hasResultSet = statement.getMoreResults();
@@ -247,16 +247,16 @@ try (Statement statement = connection.createStatement()) {
 }
 ```
 
-Đoạn mã dùng `getMoreResults` cho trường hợp driver trả về **nhiều kết quả**. Khả năng tạo nhiều kết quả phụ thuộc lệnh SQL, driver và hệ quản trị; với một `SELECT` tĩnh, `executeQuery` vẫn rõ ràng hơn. Ví dụ cần biến `sql` thuộc `String` và các import JDBC tương ứng.
+This snippet uses `getMoreResults` for cases where the driver returns **multiple results**. The ability to produce multiple results depends on the SQL statement, driver, and DBMS; for a static `SELECT`, `executeQuery` remains clearer. The example requires a `String` variable `sql` and the corresponding JDBC imports.
 
-**Không** hiểu “tiện ích chạy SQL” là cho mọi người dùng gửi SQL tự do: phải có cơ chế quyền truy cập, giới hạn lệnh và tài khoản cơ sở dữ liệu phù hợp với mục đích quản trị.
+Do **not** interpret "SQL execution utility" as letting any user submit arbitrary SQL: there must be access control, command restrictions, and a database account suited for administrative purposes.
 
-## 9. Ranh giới bảo mật: tránh ghép dữ liệu động vào SQL
+## 9. Security Boundary: Avoiding Concatenating Dynamic Data into SQL
 
-Rủi ro lớn nhất khi dùng `Statement` trong luồng ứng dụng là **SQL injection**. Ví dụ sau là cách viết **không an toàn** nếu `username` đến từ bên ngoài:
+The biggest risk when using `Statement` in application flows is **SQL injection**. The following example is **unsafe** if `username` comes from outside:
 
 ```java
-// KHÔNG sử dụng: đầu vào có thể làm thay đổi cú pháp SQL.
+// DO NOT use: input can alter the SQL syntax.
 String sql = "SELECT id FROM accounts WHERE username = '" + username + "'";
 try (Statement statement = connection.createStatement();
      ResultSet results = statement.executeQuery(sql)) {
@@ -264,7 +264,7 @@ try (Statement statement = connection.createStatement();
 }
 ```
 
-Việc bọc giá trị trong dấu nháy đơn không tự làm cho truy vấn an toàn. Giá trị có ký tự điều khiển cú pháp SQL có thể khiến câu lệnh bị hiểu theo cách khác với dự định. Cách xử lý đúng cho dữ liệu bên ngoài là gắn tham số:
+Wrapping a value in single quotes does not automatically make a query safe. Values containing SQL syntax-control characters can cause the statement to be interpreted differently than intended. The proper way to handle external data is parameter binding:
 
 ```java
 String sql = "SELECT id FROM accounts WHERE username = ?";
@@ -278,73 +278,73 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
 }
 ```
 
-Giá trị được truyền tách biệt với cấu trúc SQL, giúp driver xử lý đúng kiểu dữ liệu và tránh biến đầu vào thành cú pháp của câu lệnh. Khi chọn tên bảng, tên cột hoặc hướng sắp xếp động, dấu `?` **không thay thế được các định danh SQL**. Với các phần cấu trúc này, hãy chọn từ **danh sách giá trị cho phép do chương trình định nghĩa**, thay vì chèn trực tiếp chuỗi tùy ý từ người dùng.
+Values are passed separately from the SQL structure, allowing the driver to handle data types properly and preventing input from turning into statement syntax. When choosing a table name, column name, or sort direction dynamically, `?` **cannot replace SQL identifiers**. For these structural parts, select from a **program-defined allowlist of permitted values**, rather than inserting arbitrary user strings directly.
 
-Ngoài SQL injection, cần cấp quyền cơ sở dữ liệu tối thiểu cần thiết. Một tài khoản chỉ phục vụ truy vấn đọc thường không cần quyền `DROP TABLE` hoặc sửa schema.
+Beyond SQL injection, grant only the minimum database privileges required. An account used solely for read queries usually does not need `DROP TABLE` or schema modification privileges.
 
-## 10. Quản lý tài nguyên và các tùy chọn thực thi
+## 10. Resource Management and Execution Options
 
-`Statement`, `ResultSet` và `Connection` đều gắn với tài nguyên có vòng đời. Cách quản lý tài nguyên ảnh hưởng đến độ ổn định của ứng dụng khi chạy nhiều truy vấn:
+`Statement`, `ResultSet`, and `Connection` are all tied to lifecycle resources. How resources are managed affects application stability when running many queries:
 
-- **Đóng tài nguyên:** ưu tiên `try-with-resources`. Đóng `Statement` cũng đóng `ResultSet` hiện tại do nó tạo ra. Đóng `Connection` khi chủ sở hữu kết nối hoàn tất công việc; nếu ứng dụng dùng connection pool, thao tác `close()` thường trả kết nối cho pool.
-- **Không tái sử dụng đồng thời một `Statement`:** thực thi một SQL mới trên cùng `Statement` thường đóng `ResultSet` hiện tại theo hợp đồng JDBC. Nếu cần duyệt hai tập kết quả đồng thời, dùng hai `Statement` riêng.
-- **Không chia sẻ giữa nhiều luồng:** không dựa vào giả định `Statement` an toàn để cùng lúc sử dụng từ nhiều thread; mỗi thao tác nên có phạm vi sử dụng tài nguyên rõ ràng.
-- **Giao dịch thuộc `Connection`:** `commit`, `rollback` và `setAutoCommit` là thao tác trên `Connection`. `Statement` thực thi trong ngữ cảnh giao dịch của kết nối đã tạo ra nó.
+- **Closing resources:** prefer `try-with-resources`. Closing a `Statement` also closes the current `ResultSet` it created. Close the `Connection` when the connection owner finishes its work; if the application uses a connection pool, calling `close()` typically returns the connection to the pool.
+- **Do not concurrently reuse a single `Statement`:** executing a new SQL statement on the same `Statement` normally closes the current `ResultSet` per the JDBC contract. If you need to iterate through two result sets concurrently, use two separate `Statement` instances.
+- **Do not share across multiple threads:** do not rely on assuming `Statement` is safe for simultaneous use from multiple threads; each operation should have a clear resource usage scope.
+- **Transactions belong to `Connection`:** `commit`, `rollback`, and `setAutoCommit` are operations on `Connection`. `Statement` executes within the transaction context of the connection that created it.
 
-Một số tùy chọn hữu ích:
+Some useful options:
 
 ```java
 try (Statement statement = connection.createStatement()) {
-    statement.setQueryTimeout(15); // Yêu cầu giới hạn thực thi: 15 giây.
-    statement.setFetchSize(100);   // Gợi ý driver lấy dữ liệu theo lô.
-    statement.setMaxRows(500);     // Giới hạn số hàng ResultSet của Statement.
+    statement.setQueryTimeout(15); // Request execution limit: 15 seconds.
+    statement.setFetchSize(100);   // Hint driver to fetch data in batches.
+    statement.setMaxRows(500);     // Limit ResultSet row count of the Statement.
 
     try (ResultSet rows = statement.executeQuery(
             "SELECT id, full_name FROM employees ORDER BY id")) {
         while (rows.next()) {
-            // Xử lý kết quả.
+            // Process results.
         }
     }
 }
 ```
 
-`setFetchSize` là **gợi ý** cho driver, không bảo đảm mỗi lần truyền đúng 100 hàng. `setQueryTimeout` phụ thuộc khả năng thực thi của driver; không nên xem nó là một giới hạn thời gian tuyệt đối cho toàn bộ giao dịch. `setMaxRows` áp dụng cho số hàng trong `ResultSet` được tạo bởi `Statement`, không thay thế các quy tắc giới hạn dữ liệu ở tầng nghiệp vụ.
+`setFetchSize` is a **hint** to the driver, not a guarantee that exactly 100 rows are transferred each time. `setQueryTimeout` depends on the driver's ability to enforce it; it should not be treated as an absolute time limit for the entire transaction. `setMaxRows` applies to the row count in the `ResultSet` created by the `Statement` and does not replace business-layer data limit rules.
 
-JDBC còn cho phép tạo `Statement` với kiểu `ResultSet` và chế độ đồng thời, chẳng hạn:
+JDBC also allows creating a `Statement` with specific `ResultSet` type and concurrency modes, for example:
 
 ```java
 try (Statement statement = connection.createStatement(
         ResultSet.TYPE_FORWARD_ONLY,
         ResultSet.CONCUR_READ_ONLY)) {
-    // ResultSet tiến về phía trước, chỉ đọc.
+    // Forward-only, read-only ResultSet.
 }
 ```
 
-Khả năng cuộn con trỏ (`TYPE_SCROLL_*`), cập nhật qua `ResultSet` và các tùy chọn nâng cao khác phải được kiểm tra theo driver và cơ sở dữ liệu cụ thể.
+Cursor scrollability (`TYPE_SCROLL_*`), updates through `ResultSet`, and other advanced options must be verified against the specific driver and database.
 
-## 11. Những lỗi thường gặp
+## 11. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân hay gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Gọi `executeQuery` cho `UPDATE`/DDL | Chọn API không phù hợp với loại kết quả | Dùng `executeUpdate` nếu cần số hàng ảnh hưởng, hoặc `execute` khi loại kết quả không chắc chắn |
-| Gọi `executeUpdate` cho `SELECT` trả về hàng | Phương thức không phù hợp với truy vấn | Dùng `executeQuery` và xử lý `ResultSet` |
-| `ResultSet` bị đóng ngoài dự kiến | Thực thi SQL mới trên `Statement` đang được dùng để duyệt dữ liệu | Kết thúc đọc trước khi tái sử dụng hoặc tạo `Statement` khác |
-| Rò rỉ cursor/tài nguyên | Không đóng `ResultSet`, `Statement` hoặc kết nối | Dùng `try-with-resources`, xác định rõ ai sở hữu kết nối |
-| Truy vấn chạy sai khi đầu vào có ký tự đặc biệt | Ghép chuỗi dữ liệu đầu vào vào SQL | Dùng `PreparedStatement` với dấu `?` cho giá trị |
-| Batch trả số âm | Hệ thống báo trạng thái đặc biệt như `SUCCESS_NO_INFO` | Diễn giải các hằng JDBC, không coi mọi số âm là số hàng lỗi |
-| DDL khác nhau giữa các môi trường | Cú pháp, hỗ trợ giao dịch và tính năng khác theo DBMS | Kiểm tra dialect và driver của môi trường triển khai |
+| Calling `executeQuery` for `UPDATE`/DDL | Choosing an API mismatched with the result type | Use `executeUpdate` if you need affected row count, or `execute` when result type is uncertain |
+| Calling `executeUpdate` for a row-returning `SELECT` | Method mismatched with query | Use `executeQuery` and process `ResultSet` |
+| `ResultSet` closes unexpectedly | Executing a new SQL statement on a `Statement` currently being iterated | Finish reading before reusing or create another `Statement` |
+| Cursor/resource leak | Not closing `ResultSet`, `Statement`, or connection | Use `try-with-resources`, clearly define connection ownership |
+| Query misbehaves when input has special characters | Concatenating input data strings into SQL | Use `PreparedStatement` with `?` for values |
+| Batch returns negative numbers | System reporting special statuses like `SUCCESS_NO_INFO` | Interpret JDBC constants; do not treat every negative number as a failed row count |
+| DDL behaves differently across environments | Syntax, transaction support, and features differ by DBMS | Check the dialect and driver of the deployment environment |
 
-Khi gặp `SQLException`, hãy đọc `getMessage()`, `getSQLState()` và `getErrorCode()` để có thêm thông tin chẩn đoán. Mã lỗi và thông điệp cụ thể thường phụ thuộc driver hoặc cơ sở dữ liệu; không nên đoán nguyên nhân chỉ từ loại exception.
+When encountering a `SQLException`, read `getMessage()`, `getSQLState()`, and `getErrorCode()` for additional diagnostic information. Specific error codes and messages often depend on the driver or database; do not guess the cause solely from the exception type.
 
-## 12. Quy tắc lựa chọn trong dự án thực tế
+## 12. Selection Rules in Real-World Projects
 
-| Tình huống | Lựa chọn gợi ý | Lý do |
+| Situation | Recommended Choice | Reason |
 | --- | --- | --- |
-| `SELECT` cố định trong công cụ kiểm tra dữ liệu | `Statement` | SQL hoàn chỉnh do mã nguồn kiểm soát, dùng ít thao tác |
-| `CREATE TABLE` trong chương trình thử nghiệm hoặc script quản trị có kiểm soát | `Statement` | Phù hợp với DDL cố định |
-| Tìm khách hàng theo email từ HTTP request | `PreparedStatement` | Email là dữ liệu động, cần gắn tham số |
-| Cập nhật nhiều nhân viên, mỗi người có `id` khác nhau | `PreparedStatement` + batch | Một cấu trúc SQL, nhiều bộ giá trị động |
-| Gọi stored procedure có tham số OUT | `CallableStatement` | Hỗ trợ giao tiếp theo hợp đồng thủ tục lưu trữ |
-| Chọn tên cột sắp xếp theo yêu cầu giao diện | SQL cấu trúc theo allowlist; tham số hóa các giá trị còn lại | Dấu `?` không thể thay thế tên cột hoặc từ khóa SQL |
+| Static `SELECT` in a data inspection tool | `Statement` | Complete SQL controlled by source code, minimal boilerplate |
+| `CREATE TABLE` in a prototype program or controlled admin script | `Statement` | Suitable for static DDL |
+| Finding a customer by email from an HTTP request | `PreparedStatement` | Email is dynamic data, requires parameter binding |
+| Updating many employees, each with a different `id` | `PreparedStatement` + batch | One SQL structure, multiple sets of dynamic values |
+| Calling a stored procedure with OUT parameters | `CallableStatement` | Supports communicating via stored procedure contract |
+| Choosing a sort column based on UI request | Allowlist-structured SQL; parameterize remaining values | `?` cannot replace column names or SQL keywords |
 
-**Nguyên tắc cần nhớ:** `Statement` là công cụ JDBC trực tiếp để thực thi **câu SQL hoàn chỉnh, đáng tin cậy** và nhận `ResultSet` hoặc số hàng ảnh hưởng. Nó rất hữu ích khi học JDBC, chạy SQL cố định và thực hiện công việc quản trị có kiểm soát. Đối với phần lớn truy vấn nghiệp vụ có dữ liệu biến đổi, `PreparedStatement` là lựa chọn an toàn và dễ bảo trì hơn.
+**Rule to remember:** `Statement` is the direct JDBC tool for executing **complete, trusted SQL statements** and receiving a `ResultSet` or affected row count. It is very useful when learning JDBC, running static SQL, and performing controlled administrative work. For most business queries with variable data, `PreparedStatement` is the safer and more maintainable choice.

@@ -1,18 +1,18 @@
-# Gia nhập giao dịch JTA bằng joinTransaction khi phù hợp trong JPA
+# Joining a JTA Transaction with joinTransaction When Appropriate in JPA
 
-Trong Jakarta Persistence (JPA), việc một `EntityManager` đang tồn tại **không đồng nghĩa** nó đã tham gia vào giao dịch JTA hiện hành. Điều này đặc biệt quan trọng khi một persistence context được tạo **trước khi transaction bắt đầu**, hoặc được cấu hình **không đồng bộ với giao dịch** (*unsynchronized persistence context*).
+In Jakarta Persistence (JPA), an existing `EntityManager` **does not imply** it has already joined the current JTA transaction. This is especially important when a persistence context is created **before a transaction starts**, or is configured as **unsynchronized with transactions** (*unsynchronized persistence context*).
 
-Phương thức `EntityManager.joinTransaction()` cho phép yêu cầu một **JTA entity manager** liên kết persistence context của nó với **JTA transaction đang hoạt động**. Từ đó, các thay đổi đang được quản lý có thể được đồng bộ với database như một phần của transaction đó.
+The `EntityManager.joinTransaction()` method lets an application request that a **JTA entity manager** associate its persistence context with the **currently active JTA transaction**. From then on, managed changes can be synchronized to the database as part of that transaction.
 
-Bài học giải thích **khi nào cần, khi nào không cần và khi nào không nên gọi `joinTransaction()`**, cùng các quy tắc về `SynchronizationType.SYNCHRONIZED`, `UNSYNCHRONIZED`, `isJoinedToTransaction()`, `flush()` và `commit`. Trọng tâm là **gia nhập giao dịch JTA**, không phải tự tạo transaction mới hay thay thế transaction manager.
+This lesson explains **when to call, when not to need, and when not to call `joinTransaction()`**, along with rules regarding `SynchronizationType.SYNCHRONIZED`, `UNSYNCHRONIZED`, `isJoinedToTransaction()`, `flush()`, and `commit`. The focus is **joining a JTA transaction**, not creating a new transaction or replacing the transaction manager.
 
-## 1. Ba trạng thái không nên đánh đồng
+## 1. Three States That Must Not Be Equated
 
-Khi viết code persistence, cần phân biệt ba câu hỏi:
+When writing persistence code, distinguish three questions:
 
-1. **Đã có JTA transaction hoạt động hay chưa?** Transaction thường được tạo và kết thúc bởi container hoặc transaction manager.
-2. **`EntityManager` có persistence context để quản lý entity hay chưa?** Persistence context chứa các entity managed và thông tin thay đổi đang chờ.
-3. **Persistence context đó đã gia nhập JTA transaction hiện hành hay chưa?** Đây là điều `joinTransaction()` và `isJoinedToTransaction()` giải quyết.
+1. **Is there an active JTA transaction yet?** Transactions are usually created and ended by the container or transaction manager.
+2. **Does `EntityManager` have a persistence context managing entities?** The persistence context holds managed entities and pending change info.
+3. **Has that persistence context joined the current JTA transaction?** This is what `joinTransaction()` and `isJoinedToTransaction()` address.
 
 ~~~text
                   JTA transaction manager
@@ -20,45 +20,45 @@ Khi viết code persistence, cần phân biệt ba câu hỏi:
                             |
                  Current JTA transaction
                             |
-                (có thể tồn tại độc lập)
+              (can exist independently)
                             |
            EntityManager / persistence context
                 /                      \
-        Chưa join transaction      Đã join transaction
-        --------------------       --------------------
-        Có thể giữ managed data    Có thể flush các thay đổi
-        Không đồng bộ tự động      thuộc transaction này
-        theo transaction đó        khi flush/commit phù hợp
+      Not yet joined tx             Joined tx
+      -----------------             ---------
+      Can hold managed data         Can flush changes
+      Does not auto-sync            belonging to this tx
+      with that transaction         on appropriate flush/commit
                 \                      /
                  \-- joinTransaction()/
 ~~~
 
-**`joinTransaction()` không tạo JTA transaction.** Nó chỉ có ý nghĩa khi đã có **transaction để tham gia**.
+**`joinTransaction()` does not create a JTA transaction.** It only makes sense when a **transaction already exists to join**.
 
-Ví dụ nhận định cần tránh:
+Misconception to avoid:
 
 ~~~java
-em.joinTransaction(); // Không tương đương với begin().
+em.joinTransaction(); // Not equivalent to begin().
 em.persist(order);
-em.flush();           // Không tương đương commit().
+em.flush();           // Not equivalent to commit().
 ~~~
 
-Một transaction manager vẫn phải chịu trách nhiệm điều phối việc begin/commit/rollback của JTA transaction.
+A transaction manager must still be responsible for coordinating begin/commit/rollback of the JTA transaction.
 
-## 2. JTA khác RESOURCE_LOCAL ở điểm nào?
+## 2. How Does JTA Differ from RESOURCE_LOCAL?
 
-Trong JPA có hai mô hình quản lý transaction thường gặp.
+In JPA there are two common transaction management models.
 
-| Đặc điểm | `RESOURCE_LOCAL` | `JTA` |
+| Feature | `RESOURCE_LOCAL` | `JTA` |
 | --- | --- | --- |
-| Ai quản lý giao dịch? | Ứng dụng qua `EntityTransaction` | JTA transaction manager/container/framework |
-| Cách bắt đầu thường thấy | `em.getTransaction().begin()` | `@Transactional`, EJB transaction attribute hoặc `UserTransaction.begin()` |
-| Cách commit | `em.getTransaction().commit()` | Transaction manager hoặc `UserTransaction.commit()` |
-| `joinTransaction()` | Không phải cách quản lý resource-local | Dùng khi cần gia nhập một JTA transaction đang hoạt động |
-| Cần nắm trạng thái tham gia? | Dựa vào `EntityTransaction` phù hợp | `em.isJoinedToTransaction()` |
-| Khả năng phối hợp nhiều tài nguyên | Theo giới hạn giao dịch cục bộ | JTA có thể phối hợp các resource theo khả năng hệ thống |
+| Who manages the transaction? | Application via `EntityTransaction` | JTA transaction manager / container / framework |
+| Typical way to start | `em.getTransaction().begin()` | `@Transactional`, EJB transaction attribute, or `UserTransaction.begin()` |
+| How to commit | `em.getTransaction().commit()` | Transaction manager or `UserTransaction.commit()` |
+| `joinTransaction()` | Not how resource-local is managed | Used when needing to join an active JTA transaction |
+| Checking participation status? | Rely on `EntityTransaction` appropriately | `em.isJoinedToTransaction()` |
+| Multi-resource coordination capability | Limited to local transaction scope | JTA can coordinate resources per system capability |
 
-Ví dụ resource-local:
+Resource-local example:
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -77,21 +77,21 @@ try {
 }
 ~~~
 
-Đây là luồng `RESOURCE_LOCAL`, **không phải ví dụ sử dụng `joinTransaction()`**.
+This is a `RESOURCE_LOCAL` flow, **not an example of using `joinTransaction()`**.
 
-Với JTA entity manager, không dùng `em.getTransaction().begin()` hoặc `em.getTransaction().commit()` để điều khiển transaction. Trên JTA entity manager, `getTransaction()` không phải API điều phối transaction phù hợp; sử dụng nó cho mục đích này có thể dẫn tới `IllegalStateException`.
+With a JTA entity manager, do not use `em.getTransaction().begin()` or `em.getTransaction().commit()` to control transactions. On a JTA entity manager, `getTransaction()` is not the appropriate transaction coordination API; using it for this purpose can cause `IllegalStateException`.
 
-### 2.1. JTA entity manager không đồng nghĩa luôn cần join thủ công
+### 2.1. A JTA Entity Manager Does Not Always Need Manual Joining
 
-Khi dùng container-managed `EntityManager` mặc định **synchronized** trong transaction đã được container tạo, provider/container thường tự liên kết persistence context vào JTA transaction. Trong trường hợp đó, gọi `joinTransaction()` thủ công thường **không cần thiết**.
+When using a default **synchronized** container-managed `EntityManager` inside a container-created transaction, the provider/container normally associates the persistence context with the JTA transaction automatically. In that case, calling `joinTransaction()` manually is usually **unnecessary**.
 
-Ngược lại, khi dùng **unsynchronized persistence context** hoặc **JTA application-managed entity manager được tạo trước khi có transaction**, việc explicit join có thể là bước cần thiết.
+Conversely, when using an **unsynchronized persistence context** or a **JTA application-managed entity manager created before a transaction exists**, explicit joining can be a required step.
 
-Vì thế phải quyết định dựa trên **kiểu persistence context, cấu hình synchronization và thời điểm tạo/nhập transaction**, chứ không dùng công thức “JTA thì luôn gọi joinTransaction trước persist”.
+Therefore, decide based on **persistence context type, synchronization configuration, and transaction creation/entry timing**, rather than following a habit of "JTA means always calling joinTransaction before persist."
 
-## 3. API chuẩn: joinTransaction và isJoinedToTransaction
+## 3. Standard APIs: joinTransaction and isJoinedToTransaction
 
-`EntityManager` cung cấp:
+`EntityManager` provides:
 
 ~~~java
 void joinTransaction();
@@ -99,7 +99,7 @@ void joinTransaction();
 boolean isJoinedToTransaction();
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 if (!em.isJoinedToTransaction()) {
@@ -107,75 +107,75 @@ if (!em.isJoinedToTransaction()) {
 }
 ~~~
 
-Điều kiện này chỉ có ý nghĩa khi **JTA transaction đã hoạt động** và `em` là JTA entity manager phù hợp. `isJoinedToTransaction() == false` không có nghĩa gọi `joinTransaction()` chắc chắn thành công, vì có thể **chưa có transaction hiện hành**.
+This condition is meaningful only when a **JTA transaction is already active** and `em` is a suitable JTA entity manager. `isJoinedToTransaction() == false` does not mean calling `joinTransaction()` is guaranteed to succeed, because **no active transaction may exist yet**.
 
-### 3.1. joinTransaction thực sự làm gì?
+### 3.1. What Does joinTransaction Actually Do?
 
-Với JTA entity manager có persistence context chưa tham gia transaction, lời gọi:
+For a JTA entity manager whose persistence context has not yet joined a transaction, the call:
 
 ~~~java
 em.joinTransaction();
 ~~~
 
-yêu cầu context tham gia **JTA transaction hiện hành**. Sau khi tham gia, các thay đổi entity managed có thể được đồng bộ qua `flush()` và trong quá trình hoàn tất transaction, theo hợp đồng JPA và cấu hình fetch/flush tương ứng.
+requests that the context join the **current JTA transaction**. After joining, managed entity changes can be synchronized via `flush()` and during transaction completion, per the JPA contract and corresponding fetch/flush configuration.
 
-Các đặc điểm cần nhớ:
+Points to remember:
 
-- Không tạo transaction mới.
-- Không commit hoặc rollback transaction.
-- Không tự tải tất cả lazy collection.
-- Không tự sinh ra các câu `INSERT` cho object chưa được `persist`.
-- Không chuyển một entity detached thành managed.
-- Không tự sửa quan hệ JPA bị khai báo sai.
-- Có thể được gọi trên một entity manager đã tham gia transaction, nhưng thường không cần gọi lặp.
+- Does not create a new transaction.
+- Does not commit or roll back the transaction.
+- Does not automatically load all lazy collections.
+- Does not automatically generate `INSERT`s for objects not yet `persist`ed.
+- Does not convert a detached entity into managed.
+- Does not automatically fix misconfigured JPA relationships.
+- May be called on an entity manager already joined to the transaction, though repeating calls is usually unnecessary.
 
-### 3.2. isJoinedToTransaction dùng để làm gì?
+### 3.2. What Is isJoinedToTransaction Used For?
 
 ~~~java
 boolean joined = em.isJoinedToTransaction();
 ~~~
 
-Nó trả lời liệu entity manager **đang tham gia JTA transaction hiện hành** hay không. Đây không phải:
+It answers whether the entity manager **is currently participating in the active JTA transaction**. It is not:
 
-- Kiểm tra một transaction đã commit.
-- Kiểm tra DB hiện có bao nhiêu row.
-- Kiểm tra entity có được managed hay không.
-- Kiểm tra SQL `INSERT` đã được thực thi hay chưa.
-- Kiểm tra mọi thay đổi đều đã flush.
-- Thay thế cho `EntityManager.contains(entity)`.
+- A check that a transaction committed.
+- A check of how many rows exist in the DB.
+- A check of whether an entity is managed.
+- A check of whether SQL `INSERT` has executed.
+- A check that all changes have been flushed.
+- A replacement for `EntityManager.contains(entity)`.
 
-Bảng đối chiếu:
+Comparison table:
 
-| Câu hỏi | API/cơ chế phù hợp |
+| Question | Appropriate API / Mechanism |
 | --- | --- |
-| Entity manager đã join JTA transaction hiện hành chưa? | `em.isJoinedToTransaction()` |
-| Yêu cầu JTA EM tham gia transaction hiện hành? | `em.joinTransaction()` |
-| Entity có managed trong EM này không? | `em.contains(entity)` |
-| Đồng bộ pending changes thành SQL trong transaction? | `em.flush()` |
-| Commit hoặc rollback JTA transaction? | JTA transaction manager/container/`UserTransaction` |
-| Có JTA transaction active hay không? | Transaction manager/JTA context, không suy từ việc có EM |
-| Entity có thuộc tính LAZY đã tải chưa? | `PersistenceUnitUtil.isLoaded(...)` |
+| Has entity manager joined current JTA transaction? | `em.isJoinedToTransaction()` |
+| Request JTA EM to join current transaction? | `em.joinTransaction()` |
+| Is entity managed in this EM? | `em.contains(entity)` |
+| Synchronize pending changes as SQL in transaction? | `em.flush()` |
+| Commit or roll back JTA transaction? | JTA transaction manager / container / `UserTransaction` |
+| Is a JTA transaction active? | Transaction manager / JTA context, not inferred from having an EM |
+| Is a LAZY entity attribute loaded? | `PersistenceUnitUtil.isLoaded(...)` |
 
-### 3.3. Nếu không có JTA transaction?
+### 3.3. What If There Is No JTA Transaction?
 
-Nếu `joinTransaction()` được gọi khi **không có JTA transaction để gia nhập**, JPA có thể báo `TransactionRequiredException` theo hợp đồng của phương thức.
+If `joinTransaction()` is called when **there is no JTA transaction to join**, JPA may throw `TransactionRequiredException` per the method's contract.
 
 ~~~java
-// Không tạo transaction trước đó.
-em.joinTransaction(); // Không dùng lời gọi này như "begin transaction".
+// No transaction created beforehand.
+em.joinTransaction(); // Do not use this call as "begin transaction".
 ~~~
 
-Cách xử lý đúng là **mở transaction bằng transaction manager**, hoặc chuyển lời gọi sang phương thức/service đang chạy trong một transaction thích hợp. Không xử lý bằng cách gọi `em.joinTransaction()` liên tục cho tới khi thành công.
+The proper fix is to **open a transaction via the transaction manager**, or move the call into a method/service already running inside an appropriate transaction. Do not handle it by calling `em.joinTransaction()` repeatedly until it succeeds.
 
-## 4. SYNCHRONIZED và UNSYNCHRONIZED: lựa chọn quyết định
+## 4. SYNCHRONIZED and UNSYNCHRONIZED: The Deciding Choice
 
-Từ JPA 2.1, `SynchronizationType` cho phép phân biệt hai kiểu đồng bộ của persistence context với JTA transaction.
+Since JPA 2.1, `SynchronizationType` distinguishes two modes of persistence context synchronization with JTA transactions.
 
 ~~~java
 import jakarta.persistence.SynchronizationType;
 ~~~
 
-### 4.1. SYNCHRONIZED: trường hợp thông thường
+### 4.1. SYNCHRONIZED: The Normal Case
 
 ~~~java
 @PersistenceContext(
@@ -185,9 +185,9 @@ import jakarta.persistence.SynchronizationType;
 private EntityManager em;
 ~~~
 
-`SYNCHRONIZED` là cấu hình thông thường/mặc định. Khi persistence context gắn với transaction thích hợp, provider/container đồng bộ nó với transaction theo quy tắc JPA.
+`SYNCHRONIZED` is the standard/default setting. When the persistence context attaches to an appropriate transaction, the provider/container synchronizes it with the transaction per JPA rules.
 
-Ở ứng dụng Jakarta EE dùng container-managed transaction:
+In a Jakarta EE application using container-managed transactions:
 
 ~~~java
 import jakarta.ejb.Stateless;
@@ -204,26 +204,26 @@ public class OrderService {
 
     @TransactionAttribute(TransactionAttributeType.REQUIRED)
     public void createOrder(String code) {
-        // Container cung cấp transaction phù hợp.
+        // Container provides an appropriate transaction.
         em.persist(new PurchaseOrder(code));
 
-        // Thường không cần:
+        // Usually unnecessary:
         // em.joinTransaction();
     }
 }
 ~~~
 
-Ở đây:
+Here:
 
-- Transaction `REQUIRED` thường được container mở hoặc sử dụng transaction đang có.
-- Context được đồng bộ với transaction theo cơ chế container-managed mặc định.
-- `em.persist(...)` quản lý entity mới.
-- Khi method hoàn tất thành công theo quy tắc EJB, container điều phối commit.
-- Không cần `EntityTransaction.commit()` trong method.
+- A `REQUIRED` transaction is normally opened by the container or reuses an existing one.
+- The context synchronizes with the transaction under default container-managed mechanisms.
+- `em.persist(...)` manages the new entity.
+- When the method completes cleanly per EJB rules, the container coordinates commit.
+- No `EntityTransaction.commit()` is needed inside the method.
 
-Điều cần đánh giá không phải “tôi đã gọi joinTransaction chưa”, mà là “entity manager và transaction manager có đang cấu hình phù hợp, và transaction nào đang chứa thao tác persistence?”.
+What needs evaluating is not "have I called joinTransaction yet?", but "are the entity manager and transaction manager properly configured, and which transaction wraps the persistence operation?"
 
-### 4.2. UNSYNCHRONIZED: không tự tham gia transaction
+### 4.2. UNSYNCHRONIZED: Does Not Automatically Join Transactions
 
 ~~~java
 @PersistenceContext(
@@ -233,24 +233,24 @@ public class OrderService {
 private EntityManager em;
 ~~~
 
-Với `UNSYNCHRONIZED`, persistence context không tự động đồng bộ với JTA transaction hiện hành theo cách của synchronized context. Ứng dụng phải **yêu cầu gia nhập một cách tường minh** vào transaction khi muốn các thay đổi của context được ghi như một phần của giao dịch đó.
+With `UNSYNCHRONIZED`, the persistence context does not automatically synchronize with the current JTA transaction the way a synchronized context does. The application must **explicitly request joining** the transaction when it wants the context's changes written as part of that transaction.
 
 ~~~java
 em.joinTransaction();
 ~~~
 
-Sau khi join, có thể gọi `flush` khi transaction còn hợp lệ hoặc để quy trình giao dịch thực hiện đồng bộ phù hợp.
+After joining, you can call `flush` while the transaction remains valid or let the transaction lifecycle synchronize appropriately.
 
-| Cấu hình | Tham gia JTA transaction | Khi nào thường dùng |
+| Configuration | Joins JTA Transaction | When Commonly Used |
 | --- | --- | --- |
-| `SYNCHRONIZED` | Tự động theo quy tắc JPA/container trong ngữ cảnh phù hợp | Service CRUD thông thường |
-| `UNSYNCHRONIZED` | Không tự động; cần explicit `joinTransaction()` khi muốn ghi | Quy trình giữ trạng thái qua nhiều bước hoặc chủ động chọn thời điểm đồng bộ |
+| `SYNCHRONIZED` | Automatic per JPA/container rules in proper context | Standard CRUD services |
+| `UNSYNCHRONIZED` | Not automatic; requires explicit `joinTransaction()` when ready to write | Multi-step state-holding flows or actively choosing sync timing |
 
-**UNSYNCHRONIZED không có nghĩa “database tự đồng bộ khi có commit”.** Nếu context chưa join transaction, không nên kỳ vọng pending changes của nó được flush chỉ vì một transaction bên ngoài được commit.
+**UNSYNCHRONIZED does not mean "the database auto-syncs on commit."** If a context has not joined the transaction, do not expect its pending changes to flush just because an external transaction commits.
 
-## 5. Ví dụ chính: JTA UNSYNCHRONIZED và explicit joinTransaction
+## 5. Main Example: JTA UNSYNCHRONIZED and Explicit joinTransaction
 
-Giả sử entity `PurchaseOrder`:
+Suppose a `PurchaseOrder` entity:
 
 ~~~java
 package com.example.shop.domain;
@@ -297,7 +297,7 @@ public class PurchaseOrder {
 }
 ~~~
 
-Trong Jakarta EE EJB, inject `EntityManager` theo chế độ unsynchronized:
+In a Jakarta EE EJB, inject `EntityManager` in unsynchronized mode:
 
 ~~~java
 package com.example.shop.application;
@@ -321,79 +321,79 @@ public class ExplicitJoinOrderService {
 
     @TransactionAttribute(TransactionAttributeType.REQUIRED)
     public Long createOrder(String code) {
-        // EJB container đã tạo hoặc tham gia một JTA transaction.
-        // UNSYNCHRONIZED cần được yêu cầu join rõ ràng.
+        // EJB container has started or joined a JTA transaction.
+        // UNSYNCHRONIZED requires an explicit join request.
         em.joinTransaction();
 
         PurchaseOrder order = new PurchaseOrder(code);
         em.persist(order);
 
-        // Flush tùy chọn: chỉ cần khi có lý do kiểm tra SQL sớm.
+        // Optional flush: only needed if there is a reason to check SQL early.
         em.flush();
 
         return order.getId();
-        // Container commit sau khi method kết thúc hợp lệ.
+        // Container commits after method completes validly.
     }
 }
 ~~~
 
-Các mốc thực hiện:
+Execution milestones:
 
-1. Container bắt đầu hoặc tiếp nhận transaction cho `createOrder`.
-2. Entity manager chưa tự join vì `SynchronizationType.UNSYNCHRONIZED`.
-3. `em.joinTransaction()` liên kết persistence context với transaction hiện hành.
-4. `persist` đưa entity mới vào trạng thái managed.
-5. `flush` (nếu gọi) đồng bộ thay đổi thành SQL **trong transaction**, không commit.
-6. Khi phương thức hoàn tất, container quyết định commit/rollback theo quy tắc transaction.
+1. Container starts or joins a transaction for `createOrder`.
+2. The entity manager has not auto-joined due to `SynchronizationType.UNSYNCHRONIZED`.
+3. `em.joinTransaction()` associates the persistence context with the active transaction.
+4. `persist` puts the new entity into managed state.
+5. `flush` (if called) synchronizes changes into SQL **within the transaction**, without committing.
+6. When the method finishes, the container decides commit/rollback per transaction rules.
 
-Dòng `em.joinTransaction()` nằm **bên trong** phương thức có transaction active. Nếu gọi nó trong một phương thức không có transaction, việc gia nhập không có đích và có thể phát sinh `TransactionRequiredException`.
+The `em.joinTransaction()` call sits **inside** a method with an active transaction. If called inside a method without a transaction, joining has no target and can throw `TransactionRequiredException`.
 
-### 5.1. Thứ tự join và persist có bắt buộc như nhau không?
+### 5.1. Is the Order of Join and Persist Always Fixed?
 
-Trong ví dụ chính, ta **join trước khi persist** để minh họa luồng ghi dễ hiểu. Tuy nhiên, mục đích của unsynchronized persistence context là cho phép giữ một số thay đổi trạng thái **chưa tham gia transaction** để chờ thời điểm đồng bộ thích hợp.
+In the main example, we **join before persisting** to illustrate an easy-to-follow write flow. However, the purpose of an unsynchronized persistence context is to allow holding certain state changes **outside transaction participation** until the right moment to synchronize.
 
-Một luồng concept có thể là:
+A conceptual flow could be:
 
 ~~~text
-Tạo / thao tác managed entities trong unsynchronized context
+Create / manipulate managed entities in unsynchronized context
                     |
-                    | Chưa tự đồng bộ xuống DB
+                    | Not yet auto-synced to DB
                     v
-       Có JTA transaction phù hợp
+       Suitable JTA transaction active
                     |
                     | em.joinTransaction()
                     v
-        Context được tham gia transaction
+        Context joins the transaction
                     |
-                    | em.flush() hoặc flush khi commit
+                    | em.flush() or flush at commit
                     v
-           SQL trong JTA transaction
+           SQL inside JTA transaction
                     |
                     v
-             Commit / rollback
+              Commit / rollback
 ~~~
 
-Không suy diễn rằng bất cứ hoạt động ghi nào ngoài transaction cũng phù hợp trong mọi loại persistence context. Những thao tác được phép, thời gian sống entity và cách duy trì context phụ thuộc **transaction-scoped hay extended**, kiểu đồng bộ và quy tắc JPA. Ví dụ ở mục tiếp theo làm rõ trường hợp extended context.
+Do not extrapolate that any write operation outside a transaction fits every kind of persistence context. Allowed operations, entity lifetimes, and context retention depend on **transaction-scoped vs extended**, synchronization type, and JPA rules. The example in the next section clarifies the extended context case.
 
-## 6. Extended persistence context: giữ trạng thái qua nhiều bước
+## 6. Extended Persistence Context: Holding State Across Multiple Steps
 
-Một ví dụ điển hình cho explicit join là **extended persistence context** trong một stateful session bean. Context extended có thể sống qua nhiều lần gọi business method thay vì kết thúc cùng một transaction ngắn.
+A classic use case for explicit join is an **extended persistence context** inside a stateful session bean. An extended context can live across multiple business method calls instead of ending with one short transaction.
 
-Giả sử người dùng tạo bản nháp cấu hình đơn hàng qua nhiều màn hình; chưa muốn ghi database cho tới khi nhấn “Xác nhận”.
+Suppose a user builds an order configuration draft across multiple screens and does not want to write to the database until clicking "Confirm."
 
 ~~~text
-Bước 1: tạo bản nháp         Không JTA transaction
+Step 1: create draft         No JTA transaction
              |
-Bước 2: sửa chi tiết         Không JTA transaction
+Step 2: edit details         No JTA transaction
              |
-Bước 3: xác nhận             JTA transaction bắt đầu
+Step 3: confirm              JTA transaction starts
              |
              +-- joinTransaction()
              +-- flush
-             +-- commit do container thực hiện
+             +-- commit executed by container
 ~~~
 
-### 6.1. Bean với extended UNSYNCHRONIZED context
+### 6.1. Bean with Extended UNSYNCHRONIZED Context
 
 ~~~java
 package com.example.shop.application;
@@ -423,7 +423,7 @@ public class OrderDraftConversation {
     public void startDraft(String code) {
         draft = new PurchaseOrder(code);
         em.persist(draft);
-        // Giữ entity trong extended context; chưa join JTA transaction.
+        // Keep entity in extended context; not joined to JTA tx yet.
     }
 
     @TransactionAttribute(TransactionAttributeType.NOT_SUPPORTED)
@@ -432,7 +432,7 @@ public class OrderDraftConversation {
             throw new IllegalStateException("Draft not started");
         }
         draft.confirm();
-        // Sửa managed entity trong extended context.
+        // Edit managed entity inside extended context.
     }
 
     @TransactionAttribute(TransactionAttributeType.REQUIRED)
@@ -445,58 +445,58 @@ public class OrderDraftConversation {
         em.flush();
 
         return draft.getId();
-        // Transaction do container commit khi hoàn tất.
+        // Container commits transaction upon completion.
     }
 }
 ~~~
 
-Ví dụ này minh họa ý tưởng **tạo và cập nhật trạng thái trong extended unsynchronized context trước khi join**. Việc thực hiện ngoài transaction phù hợp với mô hình unsynchronized extended persistence context, nhưng cần hiểu các giới hạn:
+This example illustrates the idea of **creating and updating state inside an extended unsynchronized context before joining**. Performing these outside a transaction fits the unsynchronized extended persistence context model, yet you must understand the limits:
 
-- **Không gọi `flush()` trước khi context tham gia một transaction thích hợp.**
-- Những thay đổi chưa join/flush **chưa phải dữ liệu đã commit**.
-- `@GeneratedValue` và cách cấp ID có thể khiến việc nhận ID xảy ra ở các mốc khác nhau tùy generator/provider.
-- Stateful bean có vòng đời, concurrency và cơ chế hủy riêng; không nên dùng dài hạn vô hạn hoặc chia sẻ giữa nhiều người dùng.
-- Nếu người dùng bỏ bản nháp, cần có chính sách kết thúc cuộc hội thoại và giải phóng context, không chỉ quên tham chiếu `draft`.
+- **Do not call `flush()` before the context has joined a suitable transaction.**
+- Unjoined/unflushed changes **are not committed data**.
+- `@GeneratedValue` and ID allocation strategies may cause ID assignment to happen at different milestones depending on generator/provider.
+- Stateful beans have their own lifecycle, concurrency, and destruction rules; do not keep them alive indefinitely or share them across users.
+- If the user discards the draft, you need a policy to terminate the conversation and release the context, rather than merely dropping the `draft` reference.
 
-**Đặc biệt quan trọng:** nếu một extended context đã join một transaction và transaction đó commit, không nên giả định nó trở lại trạng thái unsynchronized như lúc mới tạo. Khi thiết kế nhiều transaction tiếp nối, phải tuân theo quy tắc synchronization và vòng đời của context; có thể cần tạo context mới cho một chu kỳ làm việc mới. Không dùng ví dụ này như cơ chế “điều khiển đóng/mở tự do” một context đang sống qua nhiều transaction.
+**Especially important:** once an extended context has joined a transaction and that transaction commits, do not assume it reverts to being unsynchronized as when freshly created. When designing multiple sequential transactions, follow context synchronization and lifecycle rules; you may need a fresh context for a new work cycle. Never treat this example as a mechanism to "freely toggle on/off" a context living across transactions.
 
-### 6.2. Khi nào extended context không phải lựa chọn tốt?
+### 6.2. When Is an Extended Context Not a Good Choice?
 
-Không phải cứ có nhiều bước UI là phải giữ một `EntityManager` qua nhiều request. Các hạn chế:
+Having multiple UI steps does not automatically mean you must hold an `EntityManager` across requests. Drawbacks:
 
-- Context giữ nhiều managed entity có thể tăng sử dụng bộ nhớ.
-- Dữ liệu được giữ lâu có thể lỗi thời so với database.
-- Người dùng có thể bỏ thao tác, làm bản nháp không được giải phóng kịp.
-- Cạnh tranh cập nhật vẫn cần optimistic locking hoặc kiểm tra phiên bản.
-- Stateless REST service và môi trường scale-out thường dễ kiểm soát hơn với DTO/bản nháp tách riêng.
+- A context holding many managed entities can increase memory consumption.
+- Data held for a long time can become stale relative to the database.
+- Users may abandon operations, leaving drafts unreleased.
+- Update contention still requires optimistic locking or version checks.
+- Stateless REST services and scale-out environments are usually easier to control with separate DTOs/drafts.
 
-Nhiều hệ thống chọn **DTO draft + transaction ngắn ở bước cuối**, hoặc lưu bản nháp riêng như một trạng thái nghiệp vụ. Extended unsynchronized context là công cụ đặc biệt, không phải mặc định cho mọi workflow.
+Many systems choose **draft DTOs + a short transaction at the final step**, or store drafts explicitly as a business status. Extended unsynchronized context is a specialized tool, not the default for every workflow.
 
-## 7. JTA application-managed EntityManager tạo ngoài transaction
+## 7. JTA Application-Managed EntityManager Created Outside a Transaction
 
-Không chỉ container-managed entity manager mới có thể cần `joinTransaction()`. Một `EntityManager` được tạo bằng `EntityManagerFactory` cho một **JTA persistence unit** có thể được tạo **khi chưa có JTA transaction**.
+Container-managed entity managers are not the only ones that may need `joinTransaction()`. An `EntityManager` created via `EntityManagerFactory` for a **JTA persistence unit** can be created **when no JTA transaction exists yet**.
 
-Ví dụ tình huống:
+Example scenario:
 
 ~~~text
-T0: emf.createEntityManager()      (chưa có JTA transaction)
+T0: emf.createEntityManager()      (no JTA transaction yet)
     |
-T1: một service bắt đầu JTA transaction
+T1: a service starts a JTA transaction
     |
-T2: sử dụng EntityManager đã tạo từ T0
+T2: use the EntityManager created at T0
     |
-    +-- joinTransaction() nếu context chưa tham gia
+    +-- joinTransaction() if context has not joined
     |
-T3: persist/flush trong transaction
+T3: persist/flush inside transaction
     |
-T4: transaction manager commit
+T4: transaction manager commits
 ~~~
 
-Các bước này chỉ an toàn khi entity manager được sử dụng đúng phạm vi, **không chia sẻ giữa các thread**, và transaction JTA thực sự active ở thời điểm join.
+These steps are safe only when the entity manager is used in the proper scope, **not shared across threads**, and a JTA transaction is actually active at join time.
 
-### 7.1. Tạo JTA EntityManager với SynchronizationType
+### 7.1. Creating a JTA EntityManager with SynchronizationType
 
-Ở JPA 2.1+ (Jakarta Persistence 3.x), có overload cho việc tạo application-managed entity manager:
+In JPA 2.1+ (Jakarta Persistence 3.x), there is an overload for creating an application-managed entity manager:
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -508,10 +508,10 @@ EntityManager em = emf.createEntityManager(
 );
 ~~~
 
-Cách này cho biết rõ context không tự đồng bộ với JTA transaction. Khi transaction được mở bởi JTA manager:
+This explicitly states the context does not auto-sync with JTA transactions. When a transaction is opened by the JTA manager:
 
 ~~~java
-// Pseudocode cho phần đã nằm trong JTA transaction hoạt động:
+// Pseudocode for code already inside an active JTA transaction:
 if (!em.isJoinedToTransaction()) {
     em.joinTransaction();
 }
@@ -520,21 +520,21 @@ em.persist(new PurchaseOrder("PO-1002"));
 em.flush();
 ~~~
 
-Đoạn này không tự mở transaction; phần code điều phối JTA không được thể hiện. Không gọi trong service không có transaction rồi cho rằng `joinTransaction` sẽ tạo transaction.
+This snippet does not open a transaction itself; JTA coordination code is omitted. Do not call it inside a non-transactional service thinking `joinTransaction` will start a transaction.
 
-Đối với application-managed entity manager, ứng dụng cũng có trách nhiệm gọi `em.close()` khi hoàn tất vòng đời của nó. Không lấy một entity manager application-managed rồi giữ ở singleton cho nhiều request/thread để tiết kiệm khởi tạo: `EntityManager` không được thiết kế để dùng đồng thời giữa các thread.
+For an application-managed entity manager, the application is also responsible for calling `em.close()` when its lifecycle completes. Do not create one application-managed entity manager and keep it in a singleton across requests/threads to save initialization cost: `EntityManager` is not designed for concurrent use across threads.
 
-### 7.2. Trường hợp synchronized EntityManager tạo ngoài transaction
+### 7.2. Synchronized EntityManager Created Outside a Transaction
 
-Một JTA application-managed `EntityManager` mặc định synchronized được tạo ngoài transaction không nhất thiết đã được gắn với **một JTA transaction chưa tồn tại**. Khi sau đó một transaction trở nên active, `joinTransaction()` có thể được dùng để yêu cầu entity manager đó gia nhập transaction hiện hành.
+A default synchronized JTA application-managed `EntityManager` created outside a transaction is not yet bound to **a JTA transaction that did not exist yet**. Later when a transaction becomes active, `joinTransaction()` can be used to request that entity manager to join the current transaction.
 
-Điều khác với container-managed synchronized context tạo/sử dụng trong transaction là **thời điểm và cơ chế enlistment**. Không dựa hoàn toàn vào annotation hoặc chữ “synchronized” để bỏ qua nhu cầu kiểm tra tham gia giao dịch của một application-managed entity manager đã tồn tại qua các ranh giới khác nhau.
+What differs from a container-managed synchronized context created/used inside a transaction is **enlistment timing and mechanism**. Never rely blindly on annotations or the word "synchronized" to skip checking transaction participation for an application-managed entity manager surviving across boundaries.
 
-## 8. @Transactional của Spring và Jakarta EE: khi nào không cần join thủ công?
+## 8. Spring and Jakarta EE `@Transactional`: When Is Manual Joining Unnecessary?
 
-### 8.1. Spring Data JPA CRUD thông thường
+### 8.1. Standard Spring Data JPA CRUD
 
-Trong ứng dụng Spring Boot dùng JPA và transaction manager được cấu hình phù hợp:
+In a Spring Boot application using JPA and a properly configured transaction manager:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -557,18 +557,18 @@ public class OrderApplicationService {
 }
 ~~~
 
-Ở code thường ngày như trên, transaction manager và repository/entity manager tích hợp đã đảm nhận việc tham gia transaction thích hợp. **Không cần thêm `joinTransaction()`** chỉ vì đây là JPA.
+In everyday code like above, the transaction manager and repository/entity manager integration already handle proper transaction participation. **There is no need to add `joinTransaction()`** just because it is JPA.
 
-Lưu ý:
+Notes:
 
-- `@Transactional` của Spring là API framework và có thể làm việc với `JpaTransactionManager` (resource-local theo mô hình phù hợp) hoặc `JtaTransactionManager` (JTA).
-- Không thể suy luận việc một method có `@Transactional` tức là đang dùng JTA; phải xem transaction manager/persistence unit thực tế.
-- `repository.save(...)` không đồng nghĩa transaction đã commit ngay tại dòng đó; commit thường xảy ra khi interceptor transaction kết thúc method hợp lệ.
-- Nếu đang dùng Spring và một custom JTA application-managed/unsynchronized entity manager nằm ngoài cơ chế tích hợp thông thường, có thể vẫn cần explicit join — dựa vào ngữ cảnh thật, không theo thói quen.
+- Spring's `@Transactional` is a framework API and can work with `JpaTransactionManager` (resource-local per appropriate model) or `JtaTransactionManager` (JTA).
+- You cannot infer that a `@Transactional` method uses JTA; check the actual transaction manager/persistence unit.
+- `repository.save(...)` does not mean the transaction committed immediately on that line; commit usually happens when the transaction interceptor finishes the method cleanly.
+- If using Spring alongside a custom JTA application-managed/unsynchronized entity manager outside normal integration, explicit joining may still be needed — decide from the real context, not habit.
 
 ### 8.2. Jakarta EE/CDI @Transactional
 
-Trong Jakarta EE:
+In Jakarta EE:
 
 ~~~java
 import jakarta.inject.Inject;
@@ -588,9 +588,9 @@ public class OrderFacade {
 }
 ~~~
 
-Ở đây, `@Transactional` thuộc `jakarta.transaction`, cung cấp ranh giới giao dịch qua cơ chế container. Với injected synchronized entity manager trong mô hình thông thường, provider/container xử lý sự tham gia vào transaction.
+Here, `@Transactional` belongs to `jakarta.transaction`, providing transaction boundaries through container mechanisms. With an injected synchronized entity manager in the standard model, the provider/container handles transaction participation.
 
-Nếu dùng:
+If using:
 
 ~~~java
 @PersistenceContext(
@@ -600,17 +600,17 @@ Nếu dùng:
 private EntityManager em;
 ~~~
 
-thì phải chủ động xem xét explicit `joinTransaction()` **bên trong transaction** trước khi muốn các thay đổi được đồng bộ. Điều đó không có nghĩa mọi method chỉ đọc cũng cần join, hoặc cứ inject unsynchronized là phải join ngay tại constructor.
+you must actively evaluate explicit `joinTransaction()` **inside a transaction** before wanting changes synchronized. That does not mean every read-only method also needs to join, or that injecting unsynchronized requires joining right in the constructor.
 
-### 8.3. @Transactional không bảo đảm transaction nếu gọi sai đường
+### 8.3. @Transactional Does Not Guarantee a Transaction If Called the Wrong Way
 
-Với Spring dùng proxy interception thông thường, một method `@Transactional` được gọi bằng `this.someMethod()` từ chính instance có thể không đi qua proxy, khiến transaction không được tạo như kỳ vọng.
+With Spring using standard proxy interception, a `@Transactional` method called via `this.someMethod()` on the same instance may bypass the proxy, preventing a transaction from starting as expected.
 
-Khi gặp `TransactionRequiredException` ở `joinTransaction()`, cần kiểm tra **transaction thực sự active hay không**, không chỉ nhìn thấy một annotation `@Transactional` trong mã nguồn.
+When encountering `TransactionRequiredException` at `joinTransaction()`, check **whether a transaction is truly active**, rather than just seeing a `@Transactional` annotation in source code.
 
-## 9. Cấu hình persistence unit JTA
+## 9. JTA Persistence Unit Configuration
 
-Một persistence unit dùng JTA thường khai báo transaction type và JTA datasource phù hợp:
+A JTA persistence unit typically declares its transaction type and an appropriate JTA datasource:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -626,21 +626,21 @@ Một persistence unit dùng JTA thường khai báo transaction type và JTA da
 </persistence>
 ~~~
 
-Đây là cấu hình minh họa cho Jakarta Persistence 3.1 trong môi trường có datasource JTA được container cung cấp. Tên JNDI và setup tài nguyên thật tùy server.
+This is an illustrative configuration for Jakarta Persistence 3.1 in an environment with a container-provided JTA datasource. Actual JNDI names and resource setups depend on the server.
 
-Cần phân biệt:
+Distinguish:
 
-- `transaction-type="JTA"`: persistence unit tham gia quản lý transaction theo JTA.
-- `jta-data-source`: tài nguyên kết nối có khả năng tham gia transaction JTA theo cấu hình.
-- `@PersistenceContext` hoặc `emf.createEntityManager(...)`: quyết định cách tạo và quản lý entity manager/persistence context.
-- `SynchronizationType`: quyết định sự đồng bộ tự động hay cần explicit join.
-- `joinTransaction()`: thao tác gia nhập **transaction hiện hành**, không thay thế các phần cấu hình trên.
+- `transaction-type="JTA"`: the persistence unit participates in JTA transaction management.
+- `jta-data-source`: the connection resource capable of participating in JTA transactions per configuration.
+- `@PersistenceContext` or `emf.createEntityManager(...)`: determines how entity managers/persistence contexts are created and managed.
+- `SynchronizationType`: determines automatic synchronization vs requiring explicit join.
+- `joinTransaction()`: operation joining the **current active transaction**; does not replace the configurations above.
 
-Nếu dữ liệu được tạo trong một persistence unit `RESOURCE_LOCAL` nhưng code lại giả định có thể dùng `joinTransaction()` thay cho `EntityTransaction.begin()`, đó là dấu hiệu nhầm lẫn giữa hai mô hình. Không sửa bằng cách thêm `joinTransaction()` vào mọi repository; cần chọn đúng transaction strategy.
+If data is set up in a `RESOURCE_LOCAL` persistence unit yet code assumes it can call `joinTransaction()` instead of `EntityTransaction.begin()`, that indicates confusion between the two models. Do not fix it by sprinkling `joinTransaction()` into every repository; pick the right transaction strategy.
 
-## 10. joinTransaction, persist, flush và commit khác nhau thế nào?
+## 10. How Do joinTransaction, persist, flush, and commit Differ?
 
-Đây là sơ đồ then chốt:
+Here is the core diagram:
 
 ~~~text
 JTA transaction manager:
@@ -648,7 +648,7 @@ JTA transaction manager:
         |
         v
 Persistence context (UNSYNCHRONIZED):
-    [chưa joined]
+    [not yet joined]
         |
         | EntityManager.joinTransaction()
         v
@@ -656,32 +656,32 @@ Persistence context (UNSYNCHRONIZED):
         |
         | EntityManager.persist(newEntity)
         v
-    [entity được quản lý, pending changes]
+    [entity managed, pending changes]
         |
         | EntityManager.flush()
         v
-    [INSERT / UPDATE / DELETE trong JTA transaction]
+    [INSERT / UPDATE / DELETE in JTA transaction]
         |
         | JTA transaction manager COMMIT
         v
-    [các thay đổi đã commit nếu thành công]
+    [changes committed if successful]
 ~~~
 
-Bảng đối chiếu:
+Comparison table:
 
-| Hoạt động | Tác động | Có mở transaction? | Có commit? |
+| Operation | Effect | Opens Transaction? | Commits? |
 | --- | --- | --- | --- |
-| `joinTransaction()` | Liên kết context với JTA transaction active | Không | Không |
-| `persist(entity)` | Đưa entity mới vào managed state | Không | Không |
-| `flush()` | Đồng bộ pending changes thành SQL | Không | Không |
-| JTA `commit` | Hoàn tất transaction qua manager/container | Transaction đã được mở từ trước | **Có** |
-| JTA `rollback` | Hủy những thay đổi chưa commit thuộc transaction | Không | Không; kết thúc theo rollback |
+| `joinTransaction()` | Links context to active JTA transaction | No | No |
+| `persist(entity)` | Puts new entity into managed state | No | No |
+| `flush()` | Synchronizes pending changes to SQL | No | No |
+| JTA `commit` | Completes transaction via manager/container | Transaction already opened earlier | **Yes** |
+| JTA `rollback` | Discards uncommitted changes in transaction | No | No; ends with rollback |
 
-Một transaction có thể bao gồm nhiều thao tác JPA và nhiều resource; `joinTransaction` chỉ xử lý **mối liên hệ của persistence context với transaction hiện tại**.
+One transaction can contain multiple JPA operations and multiple resources; `joinTransaction` only handles **the link between the persistence context and the current transaction**.
 
-### 10.1. Nếu đã join, gọi flush có được không?
+### 10.1. Once Joined, Can You Call flush?
 
-Khi JTA transaction active và context đã joined, `em.flush()` có thể đồng bộ thay đổi pending phù hợp, ví dụ để phát hiện constraint sớm:
+When a JTA transaction is active and the context has joined, `em.flush()` can synchronize pending changes appropriately, e.g., to detect constraint errors early:
 
 ~~~java
 em.joinTransaction();
@@ -689,37 +689,37 @@ em.persist(new PurchaseOrder("PO-1003"));
 em.flush();
 ~~~
 
-`flush()` không bảo đảm commit sẽ thành công: có thể còn deferred constraints hoặc lỗi transaction về sau. Nó cũng không tự sinh transaction nếu chưa có.
+`flush()` does not guarantee commit will succeed: deferred constraints or later transaction errors may still exist. Nor does it create a transaction if none exists.
 
-### 10.2. Nếu chưa join, có flush được không?
+### 10.2. If Not Yet Joined, Can You Flush?
 
-Với unsynchronized context chưa joined, **không được sử dụng `flush()` như cách tự gia nhập transaction**. JPA có thể ném `TransactionRequiredException` nếu context không tham gia transaction hợp lệ.
+With an unjoined unsynchronized context, **never use `flush()` as a way to auto-join a transaction**. JPA may throw `TransactionRequiredException` if the context is not participating in a valid transaction.
 
 ~~~java
-// Trong UNSYNCHRONIZED context nhưng chưa join:
-em.flush(); // Không phải cách thay thế em.joinTransaction().
+// Inside an UNSYNCHRONIZED context not yet joined:
+em.flush(); // Not a substitute for em.joinTransaction().
 ~~~
 
-Cần có JTA transaction active rồi gọi explicit join trước khi yêu cầu flush.
+You must have an active JTA transaction and then call explicit join before requesting a flush.
 
-### 10.3. Commit JTA có tự flush một unsynchronized context chưa joined?
+### 10.3. Does JTA Commit Auto-Flush an Unjoined Unsynchronized Context?
 
-Không nên kỳ vọng. Nếu context chưa gia nhập JTA transaction, những thay đổi đang chờ trong đó **không được tự động đồng bộ như một phần của transaction** chỉ vì transaction manager commit.
+Do not expect it to. If a context has not joined the JTA transaction, pending changes inside it **are not automatically synchronized as part of the transaction** just because the transaction manager commits.
 
-Đây là lý do `UNSYNCHRONIZED` có ý nghĩa: ứng dụng kiểm soát thời điểm context tham gia transaction. Nhưng quyền kiểm soát đó đi kèm trách nhiệm gọi `joinTransaction()` ở thời điểm nghiệp vụ cần lưu thay đổi.
+This is why `UNSYNCHRONIZED` matters: the application controls when the context participates in the transaction. Yet that control comes with the responsibility of calling `joinTransaction()` when business logic needs changes saved.
 
-## 11. Lưu ý về truy vấn trước khi gia nhập transaction
+## 11. Notes on Querying Before Joining a Transaction
 
-Một unsynchronized persistence context có thể chứa các entity managed, trong khi những thay đổi của chúng chưa được gửi xuống DB. Nếu thực hiện JPQL trước `joinTransaction()`, không được mặc định kết quả truy vấn database phản ánh toàn bộ thay đổi pending của context.
+An unsynchronized persistence context can hold managed entities whose changes have not yet been sent to the DB. If executing JPQL before `joinTransaction()`, do not assume database query results reflect all pending context changes.
 
-Ví dụ:
+Example:
 
 ~~~java
-// Bối cảnh: extended unsynchronized context đang giữ một bản nháp.
+// Context: extended unsynchronized context holding a draft.
 em.persist(new PurchaseOrder("DRAFT-001"));
 
-// Một truy vấn COUNT ở thời điểm này không phải bằng chứng
-// bản nháp đã được flush/commit.
+// A COUNT query at this point is not proof
+// the draft has been flushed/committed.
 Long count = em.createQuery(
     """
     SELECT COUNT(o)
@@ -732,53 +732,53 @@ Long count = em.createQuery(
 .getSingleResult();
 ~~~
 
-Nếu nghiệp vụ cần query nhìn thấy các thay đổi pending như một phần giao dịch, hãy có JTA transaction phù hợp, join context rồi áp dụng cơ chế flush/fetch nhất quán. Đừng dùng kết quả COUNT trước khi join như bằng chứng đơn hàng đã được lưu.
+An entity managed in the context may be retrieved by identity lookup from the context, while a `COUNT` query executes against the DB where the pending INSERT does not yet exist. If business logic requires queries to see pending changes as part of a transaction, have a proper JTA transaction, join the context, and apply consistent flush/fetch mechanisms. Never use a pre-join COUNT result as proof an order was saved.
 
-Ngược lại, gọi `joinTransaction()` không có nghĩa tự động tải mọi quan hệ LAZY hoặc refresh mọi entity. Trạng thái managed và trạng thái load của từng thuộc tính vẫn là các vấn đề riêng.
+Conversely, calling `joinTransaction()` does not automatically load all LAZY relationships or refresh every entity. Managed state and per-attribute loading state remain separate concerns.
 
-## 12. EntityManager tham gia transaction nhưng entity đã detached
+## 12. EntityManager Joined the Transaction, Yet the Entity Is Detached
 
-Một nhầm lẫn phổ biến:
+A common mistake:
 
 ~~~java
-// Entity đã detached vì được tạo từ EM khác hoặc context cũ.
+// Entity is detached because it came from another EM or old context.
 PurchaseOrder detached = previouslyLoadedOrder;
 
 em.joinTransaction();
 
-// Không có nghĩa detached lập tức trở thành managed:
+// Does not mean detached immediately becomes managed:
 boolean managed = em.contains(detached);
 ~~~
 
-`joinTransaction` điều chỉnh **persistence context và JTA transaction**, không điều chỉnh lifecycle của một object detached bất kỳ.
+`joinTransaction` adjusts the **persistence context and JTA transaction**, not the lifecycle of an arbitrary detached object.
 
-Muốn cập nhật detached state theo cách phù hợp:
+To update detached state properly:
 
 ~~~java
 PurchaseOrder managed = em.merge(detached);
 managed.confirm();
 ~~~
 
-`merge` trả về managed instance; không nên tự khẳng định biến `detached` cũ đã trở thành managed. Việc merge có thể phát sinh SQL theo ngữ nghĩa provider, và các xung đột phiên bản phải được xử lý qua transaction.
+`merge` returns a managed instance; do not assume the old `detached` variable itself became managed. Merging may emit SQL depending on provider semantics, and version conflicts must be handled via the transaction.
 
-### 12.1. Persistence context không phải chính transaction
+### 12.1. The Persistence Context Is Not the Transaction Itself
 
-Một extended persistence context có thể sống **qua nhiều transaction**. Ngược lại, transaction-scoped context thường gắn với một transaction cụ thể.
+An extended persistence context can live **across multiple transactions**. Conversely, a transaction-scoped context is usually tied to a specific transaction.
 
-| Khái niệm | Phạm vi |
+| Concept | Scope |
 | --- | --- |
 | Entity instance | Java object |
-| Persistence context | Tập entity managed và trạng thái ORM theo một phạm vi |
-| EntityManager | API truy cập/quản lý persistence context |
-| JTA transaction | Ranh giới atomicity của các thao tác tài nguyên |
-| `joinTransaction()` | Kết nối persistence context với transaction active |
-| `commit` | Hoàn tất transaction ở transaction manager |
+| Persistence context | Set of managed entities and ORM state per scope |
+| EntityManager | API accessing/managing the persistence context |
+| JTA transaction | Atomicity boundary of resource operations |
+| `joinTransaction()` | Connects persistence context to active transaction |
+| `commit` | Completes transaction in transaction manager |
 
-Không gọi `joinTransaction()` chỉ vì một managed entity có `id != null`. Entity có ID không đồng nghĩa database đã commit, càng không chứng minh context đang joined.
+Do not call `joinTransaction()` merely because a managed entity has `id != null`. An entity having an ID does not mean the database committed, much less prove the context is joined.
 
-## 13. Thời điểm join và thời điểm cấp ID
+## 13. Join Timing and ID Allocation Timing
 
-Chiến lược sinh khóa có ảnh hưởng đến SQL thực thi trước hoặc sau khi gia nhập JTA transaction.
+Key generation strategies affect whether SQL runs before or after joining a JTA transaction.
 
 ### 13.1. Sequence
 
@@ -788,7 +788,7 @@ Chiến lược sinh khóa có ảnh hưởng đến SQL thực thi trước ho�
 private Long id;
 ~~~
 
-Provider có thể lấy giá trị sequence khi chuẩn bị lưu entity. Giá trị ID xuất hiện không chứng minh `INSERT` đã được flush hoặc transaction đã commit.
+The provider may fetch sequence values while preparing to persist the entity. An appearing ID value does not prove `INSERT` was flushed or the transaction committed.
 
 ### 13.2. Identity
 
@@ -798,52 +798,52 @@ Provider có thể lấy giá trị sequence khi chuẩn bị lưu entity. Giá 
 private Long id;
 ~~~
 
-Với `IDENTITY`, database thường cấp ID ở `INSERT`. Khi entity manager chưa joined và chưa có transaction để ghi, hành vi cấp ID có thể phải chờ tới thời điểm đủ điều kiện thực thi SQL. Không thiết kế workflow unsynchronized dựa vào việc `id` chắc chắn có ngay sau `persist` với mọi generator.
+With `IDENTITY`, the database usually assigns the ID at `INSERT`. When the entity manager is unjoined and has no transaction to write in, ID assignment may have to wait until SQL execution conditions are met. Never design unsynchronized workflows around `id` definitely existing right after `persist` for every generator.
 
-### 13.3. Assigned ID/UUID
+### 13.3. Assigned ID / UUID
 
-Nếu ứng dụng tạo UUID trước:
+If the application generates a UUID upfront:
 
 ~~~java
 UUID id = UUID.randomUUID();
 PurchaseOrder order = new PurchaseOrder(id, "DRAFT-002");
 ~~~
 
-thì entity có định danh trước khi gia nhập transaction. Tuy nhiên ID được cấp trước **không có nghĩa bản ghi tồn tại trong DB**. Đây là lựa chọn có thể hữu ích cho workflow bản nháp, nhưng vẫn phải thiết kế đúng chiến lược persist/merge và xử lý va chạm khóa.
+then the entity has an identifier before joining a transaction. However, a pre-assigned ID **does not mean the record exists in the DB**. This can be a useful option for draft workflows, yet still requires proper persist/merge strategies and key collision handling.
 
-**Nguyên tắc:** `joinTransaction()` không phải “lấy ID” và cũng không phải “cam kết đã có ID trong database”.
+**Rule:** `joinTransaction()` is neither "fetch ID" nor "confirm ID exists in database."
 
-## 14. Quan hệ giữa joinTransaction và rollback
+## 14. Relationship Between joinTransaction and Rollback
 
-Giả sử một unsynchronized context được join và flush trong JTA transaction:
+Suppose an unsynchronized context joins and flushes inside a JTA transaction:
 
 ~~~java
 em.joinTransaction();
 em.persist(new PurchaseOrder("PO-1004"));
 em.flush();
 
-// Sau đó transaction manager quyết định ROLLBACK.
+// Later the transaction manager decides to ROLLBACK.
 ~~~
 
-SQL đã chạy nhưng chưa commit có thể bị database rollback cùng transaction. Điều này cho thấy:
+SQL that ran yet remained uncommitted can be rolled back by the database with the transaction. This shows:
 
-- `joinTransaction` không đảm bảo dữ liệu được commit.
-- `flush` cũng không đảm bảo dữ liệu được commit.
-- `rollback` hủy các thay đổi transactional chưa commit.
-- Giá trị sequence đã cấp có thể không được thu hồi.
-- Những external side effect (email, HTTP request) ngoài transaction không tự rollback.
+- `joinTransaction` does not guarantee data is committed.
+- `flush` also does not guarantee data is committed.
+- `rollback` discards uncommitted transactional changes.
+- Allocated sequence values may not be reclaimed.
+- External side effects (emails, HTTP requests) outside the transaction do not auto-rollback.
 
-Sau lỗi khiến transaction rollback-only, không nên tiếp tục flush một cách tùy tiện trên cùng transaction. Cần để transaction manager rollback và quản lý lại trạng thái persistence context đúng theo mô hình ứng dụng.
+After an error causes a transaction to become rollback-only, do not keep arbitrarily flushing on the same transaction. Let the transaction manager roll back and handle persistence context state according to the application model.
 
-### 14.1. Extended context sau rollback
+### 14.1. Extended Context After Rollback
 
-Một extended context có thể vẫn tồn tại sau một transaction bị rollback, nhưng trạng thái các managed entity và sự phù hợp để dùng tiếp không thể xem như thể transaction chưa từng xảy ra. Tùy môi trường, các thay đổi đang giữ có thể không tương ứng với DB sau rollback.
+An extended context may remain alive after a transaction rolls back, yet the state of managed entities and suitability for further use cannot be treated as though the transaction never happened. Depending on the environment, retained edits may no longer match the DB after rollback.
 
-Nếu workflow cần tiếp tục, phải xác định quy tắc làm mới/loại bỏ bản nháp, xử lý phiên bản và vòng đời context. Không suy rằng “rollback đã hủy SQL nên mọi object trong extended context tự trở lại giá trị trước khi sửa”.
+If the workflow must continue, define rules for refreshing/discarding drafts, handling versions, and context lifecycles. Do not assume "rollback cancelled SQL so every object in the extended context automatically reverted to pre-edit values."
 
-## 15. Giao dịch nhiều resource và JTA
+## 15. Multi-Resource Transactions and JTA
 
-Một lợi ích của JTA là một transaction manager có thể điều phối các tài nguyên tham gia giao dịch theo khả năng môi trường. Ví dụ:
+One benefit of JTA is that a transaction manager can coordinate multiple participating resources according to environment capabilities. Example:
 
 ~~~text
              JTA Transaction
@@ -857,28 +857,28 @@ Một lợi ích của JTA là một transaction manager có thể điều phố
              commit / rollback
 ~~~
 
-Nếu có hai JTA entity managers thuộc hai persistence units, chúng cần được tích hợp đúng với JTA transaction manager và tài nguyên được hỗ trợ. `joinTransaction()` có thể là một bước cần thiết cho entity manager chưa tham gia transaction, nhưng **không tự biến các kết nối thông thường thành XA resource**.
+If you have two JTA entity managers belonging to two persistence units, they must be properly integrated with the JTA transaction manager and supported resources. `joinTransaction()` can be a required step for an entity manager that has not joined the transaction yet, **but it does not turn ordinary connections into XA resources automatically**.
 
-JTA còn phải chịu các điều kiện:
+JTA is also subject to conditions:
 
-- Datasource/driver có khả năng enlistment phù hợp.
-- Transaction manager và cấu hình resource đúng.
-- Provider kết nối entity managers vào transaction đúng cách.
-- Các lỗi prepare/commit hoặc heuristic outcome được xử lý phù hợp nếu sử dụng cơ chế phối hợp phân tán.
+- Datasource/driver supports appropriate enlistment.
+- Transaction manager and resource configurations are correct.
+- Provider connects entity managers to transactions properly.
+- Prepare/commit failures or heuristic outcomes are properly handled if using distributed coordination.
 
-Do đó, không nên nghĩ chỉ cần gọi `joinTransaction()` trên hai entity manager là có giao dịch phân tán atomic tuyệt đối. Nó giải quyết **khâu tham gia transaction của persistence context**, không thay thế năng lực của hạ tầng JTA.
+Therefore, do not think merely calling `joinTransaction()` on two entity managers yields an unconditionally atomic distributed transaction. It handles **persistence context transaction participation**, not replacing JTA infrastructure capabilities.
 
-## 16. EntityManager không thread-safe; tránh dùng lại tùy tiện
+## 16. EntityManager Is Not Thread-Safe; Avoid Arbitrary Reuse
 
-Một entity manager không được dùng chung đồng thời giữa nhiều thread. Trong ứng dụng web, tuyệt đối không giữ một application-managed `EntityManager` như trường singleton rồi gọi `joinTransaction()` cho nhiều request khác nhau.
+An entity manager must not be used concurrently across multiple threads. In web applications, never hold an application-managed `EntityManager` in a singleton field and call `joinTransaction()` across different requests.
 
-Ví dụ ý tưởng sai:
+Incorrect idea example:
 
 ~~~java
 @ApplicationScoped
 public class WrongSharedManager {
 
-    private EntityManager sharedEm; // Không chia sẻ EM giữa request/thread.
+    private EntityManager sharedEm; // Never share EM across requests/threads.
 
     public void handleRequest() {
         sharedEm.joinTransaction();
@@ -887,93 +887,93 @@ public class WrongSharedManager {
 }
 ~~~
 
-Thay vào đó:
+Instead:
 
-- Dùng container-managed `@PersistenceContext` theo cách container hỗ trợ, hoặc
-- Tạo application-managed `EntityManager` theo phạm vi một thao tác/transaction, đóng khi hoàn tất, hoặc
-- Dùng extended context theo đúng vòng đời của một conversation/session khi có lý do nghiệp vụ rõ.
+- Use container-managed `@PersistenceContext` as supported by the container, or
+- Create an application-managed `EntityManager` scoped to a single operation/transaction and close it when done, or
+- Use an extended context following the exact lifecycle of one conversation/session when there is a clear business reason.
 
-Có được reference tới `EntityManagerFactory` để tạo nhiều EM là chuyện khác: factory được thiết kế để tái sử dụng, còn mỗi `EntityManager` phải được sử dụng đúng ranh giới và thread.
+Holding a reference to `EntityManagerFactory` to create multiple EMs is different: the factory is designed for reuse, whereas each `EntityManager` must be used within proper boundaries and threads.
 
-## 17. Các lỗi thường gặp và nguyên nhân
+## 17. Common Errors and Causes
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Remedy |
 | --- | --- | --- |
-| `joinTransaction()` ném `TransactionRequiredException` | Không có JTA transaction active khi gọi | Tạo transaction bằng container/transaction manager trước; không dùng join như begin |
-| `flush()` báo chưa có transaction | Context chưa joined hoặc không có transaction | Kiểm tra JTA active và `isJoinedToTransaction()` |
-| Commit nhưng dữ liệu của unsynchronized context không được ghi | Context chưa join transaction | Explicit join tại thời điểm ghi trước flush/commit |
-| Dùng `getTransaction().begin()` trên JTA EM | Nhầm JTA với RESOURCE_LOCAL | Để JTA manager/container điều phối transaction |
-| Gọi join trong mọi repository method | Không hiểu context synchronized đã auto join | Chỉ gọi khi thực sự cần, đặc biệt unsynchronized/context tạo ngoài transaction |
-| `isJoinedToTransaction() == false` rồi join vẫn lỗi | Không có transaction hiện hành hoặc context không phù hợp | Kiểm tra transaction manager và ranh giới method |
-| Có `@Transactional` nhưng không có transaction khi chạy | Cấu hình/proxy/transaction manager chưa thực sự kích hoạt | Kiểm tra cơ chế interception, datasource và context |
-| Entity detached vẫn không update sau join | Join không làm detached entity thành managed | Dùng `find`/`merge` hoặc thiết kế lại lifecycle |
-| `persist` có ID nhưng row chưa có trong DB | ID sinh trước INSERT/flush/commit | Không dùng ID làm bằng chứng đã commit |
-| `flush` chạy nhưng sau đó không thấy dữ liệu | Transaction rollback | Kiểm tra outcome commit và rollback-only |
-| Extended context giữ dữ liệu cũ | Context sống lâu qua nhiều transaction | Thiết kế refresh/concurrency và vòng đời context |
-| SQL trước join không thấy pending changes | Context chưa synchronized với transaction | Join/flush trong transaction hoặc dùng fetch plan phù hợp |
-| Dùng `joinTransaction` để giải quyết N+1 | Nhầm transaction enlistment với lazy loading | Thiết kế fetch join, entity graph, batch fetch |
-| Dùng cùng EM trên nhiều thread | EntityManager không thread-safe | Tạo context đúng phạm vi hoặc container-managed |
-| JTA nhiều DB không atomic như mong đợi | Hạ tầng resource/transaction manager không hỗ trợ đúng | Kiểm tra XA/enlistment và cấu hình phân tán |
+| `joinTransaction()` throws `TransactionRequiredException` | No active JTA transaction when called | Start transaction via container/transaction manager first; do not use join as begin |
+| `flush()` reports no transaction | Context unjoined or no transaction exists | Check JTA active and `isJoinedToTransaction()` |
+| Committed yet unsynchronized context data not written | Context did not join transaction | Explicit join at write time before flush/commit |
+| Calling `getTransaction().begin()` on JTA EM | Confusing JTA with RESOURCE_LOCAL | Let JTA manager/container coordinate transaction |
+| Calling join in every repository method | Misunderstanding that synchronized contexts auto-join | Call only when truly needed, especially unsynchronized/pre-tx contexts |
+| `isJoinedToTransaction() == false` then join still fails | No active transaction or unsuitable context | Check transaction manager and method boundary |
+| `@Transactional` present yet no transaction at runtime | Config/proxy/transaction manager not actually active | Check interception mechanism, datasource, and context |
+| Detached entity still not updated after join | Join does not turn detached entity into managed | Use `find`/`merge` or redesign lifecycle |
+| `persist` has ID yet row missing in DB | ID generated prior to INSERT/flush/commit | Do not treat ID as proof of commit |
+| `flush` ran yet data missing afterwards | Transaction rolled back | Inspect commit outcome and rollback-only |
+| Extended context holds stale data | Context lived across many transactions | Design refresh/concurrency and context lifecycle |
+| SQL before join misses pending changes | Context not synchronized with transaction | Join/flush in transaction or use appropriate fetch plan |
+| Using `joinTransaction` to solve N+1 | Confusing transaction enlistment with lazy loading | Design fetch joins, entity graphs, batch fetching |
+| Using same EM across threads | EntityManager is not thread-safe | Scope contexts properly or use container-managed |
+| Multi-DB JTA not atomic as expected | Resource/tx manager infrastructure lacks proper support | Verify XA/enlistment and distributed configuration |
 
-## 18. Chẩn đoán bằng các câu hỏi có thứ tự
+## 18. Diagnosing with Ordered Questions
 
-Khi gặp lỗi về `joinTransaction` hoặc flush, cần trả lời các câu hỏi sau trước khi thay annotation:
+When hitting errors with `joinTransaction` or flush, answer these questions before tweaking annotations:
 
-1. Persistence unit đang dùng `transaction-type="JTA"` hay `RESOURCE_LOCAL`?
-2. `EntityManager` được container inject hay do `EntityManagerFactory` tạo?
-3. Persistence context là `TRANSACTION` hay `EXTENDED`?
-4. Synchronization mode là `SYNCHRONIZED` hay `UNSYNCHRONIZED`?
-5. Tại thời điểm gọi `joinTransaction()` có **JTA transaction active** thật không?
-6. `em.isJoinedToTransaction()` trả gì trong đúng method/context đó?
-7. Việc cần làm là **persist**, **flush**, **query**, hay **commit**? Có đang lẫn trách nhiệm không?
-8. Transaction manager có đặt giao dịch thành rollback-only sau lỗi trước đó không?
-9. Entity đang managed hay detached?
-10. SQL log cho thấy các thay đổi được đồng bộ lúc nào và transaction kết thúc thế nào?
+1. Is the persistence unit using `transaction-type="JTA"` or `RESOURCE_LOCAL`?
+2. Is `EntityManager` container-injected or created via `EntityManagerFactory`?
+3. Is the persistence context `TRANSACTION` or `EXTENDED`?
+4. Is the synchronization mode `SYNCHRONIZED` or `UNSYNCHRONIZED`?
+5. At the moment `joinTransaction()` is called, is a **JTA transaction truly active**?
+6. What does `em.isJoinedToTransaction()` return inside that exact method/context?
+7. Is the needed action **persist**, **flush**, **query**, or **commit**? Are responsibilities mixed up?
+8. Did the transaction manager mark the transaction rollback-only after an earlier error?
+9. Is the entity managed or detached?
+10. Do SQL logs show when changes synchronize and how the transaction ends?
 
-Sơ đồ quyết định:
+Decision diagram:
 
 ~~~text
-                Cần ghi thay đổi bằng JPA?
+                Need to write changes via JPA?
                             |
                             v
-                Persistence unit kiểu gì?
+                What type is the persistence unit?
                      /              \
              RESOURCE_LOCAL          JTA
                  |                    |
                  v                    v
       EntityTransaction        JTA transaction active?
       begin / commit              /          \
-                                Không          Có
+                                 No          Yes
                                   |            |
                                   v            v
-                         Tạo transaction   EM đã joined?
-                         bằng manager       /      \
-                                         Có         Không
-                                          |           |
-                                          v           v
-                                      persist/     Context có cần
-                                      flush        explicit join?
-                                                  /          \
-                                               Không          Có
-                                                 |             |
-                                                 v             v
-                                           Auto join theo  joinTransaction()
-                                           cấu hình        |
-                                                 \         /
-                                                  \       /
-                                                   v     v
+                         Start transaction   EM already joined?
+                         via manager          /      \
+                                           Yes        No
+                                            |          |
+                                            v          v
+                                        persist/   Does context need
+                                        flush      explicit join?
+                                                    /          \
+                                                  No          Yes
+                                                   |            |
+                                                   v            v
+                                             Auto-join per   joinTransaction()
+                                             config          |
+                                                   \        /
+                                                    \      /
+                                                     v    v
                                                     persist/
-                                                    flush
+                                                     flush
                                                        |
                                                        v
-                                             JTA manager commit
+                                              JTA manager commit
 ~~~
 
-Không dùng sơ đồ này để “join cho chắc” ngay cả khi không có transaction. **Transaction phải tồn tại trước; join chỉ là bước tham gia khi cần.**
+Never use this diagram to "join just in case" when no transaction exists. **The transaction must exist first; joining is only the participation step when needed.**
 
-## 19. Thực hành: chọn phương án phù hợp
+## 19. Practice: Choosing the Right Approach
 
-### Bài 1. @PersistenceContext mặc định trong EJB
+### Exercise 1. Default @PersistenceContext in EJB
 
 ~~~java
 @Stateless
@@ -988,11 +988,11 @@ public class PaymentService {
 }
 ~~~
 
-**Hỏi:** Có bắt buộc gọi `em.joinTransaction()` không?
+**Question:** Is calling `em.joinTransaction()` mandatory?
 
-**Đáp án:** Không trong cấu hình container-managed synchronized thông thường. Context tham gia transaction theo cơ chế container/JPA. Chỉ thêm explicit join khi có lý do cụ thể, không làm như một thủ tục bắt buộc của mọi service.
+**Answer:** No, in a typical container-managed synchronized configuration. The context joins the transaction via container/JPA mechanisms. Add explicit join only with a specific reason, not as mandatory boilerplate in every service.
 
-### Bài 2. UNSYNCHRONIZED trong JTA transaction
+### Exercise 2. UNSYNCHRONIZED Inside a JTA Transaction
 
 ~~~java
 @PersistenceContext(
@@ -1007,11 +1007,11 @@ public void save(String code) {
 }
 ~~~
 
-**Hỏi:** Thiếu thao tác nào?
+**Question:** Which operation is missing?
 
-**Đáp án:** Nếu context chưa joined, cần `em.joinTransaction()` sau khi transaction active, trước khi muốn flush. Có thể đặt join trước `persist` để làm rõ luồng ghi.
+**Answer:** If the context has not joined yet, `em.joinTransaction()` is needed once the transaction is active, before flushing. Join can be placed before `persist` to make the write flow explicit.
 
-### Bài 3. Gọi join mà không có transaction
+### Exercise 3. Calling join Without a Transaction
 
 ~~~java
 @TransactionAttribute(TransactionAttributeType.NOT_SUPPORTED)
@@ -1020,11 +1020,11 @@ public void preview() {
 }
 ~~~
 
-**Hỏi:** Vì sao có thể bị lỗi?
+**Question:** Why can this fail?
 
-**Đáp án:** `NOT_SUPPORTED` không thực thi method trong JTA transaction; `joinTransaction` không có transaction để tham gia. Không gọi join ở đây; mở transaction ở bước thực sự cần ghi.
+**Answer:** `NOT_SUPPORTED` runs the method outside any JTA transaction; `joinTransaction` has no transaction to join. Do not call join here; open a transaction in the step that actually needs to write.
 
-### Bài 4. Kiểm tra trạng thái
+### Exercise 4. Checking Status
 
 ~~~java
 if (!em.isJoinedToTransaction()) {
@@ -1032,49 +1032,49 @@ if (!em.isJoinedToTransaction()) {
 }
 ~~~
 
-**Hỏi:** Có phải đây là logic luôn an toàn không?
+**Question:** Is this logic always safe?
 
-**Đáp án:** Chưa đủ. `isJoinedToTransaction() == false` có thể do **không có transaction active**. Phải biết transaction manager thực sự đã mở giao dịch thích hợp trước khi join.
+**Answer:** Not enough. `isJoinedToTransaction() == false` can happen because **no transaction is active**. You must know the transaction manager actually opened a suitable transaction before joining.
 
-### Bài 5. Gọi flush nhưng chưa join
+### Exercise 5. Calling flush Before Joining
 
-Một unsynchronized context giữ đơn hàng nháp, service vào transaction và gọi `em.flush()` mà không join.
+An unsynchronized context holds a draft order; a service enters a transaction and calls `em.flush()` without joining.
 
-**Đáp án:** Flush không thay thế join. Cần explicit `joinTransaction()` khi transaction active, rồi mới flush nếu muốn đồng bộ pending changes.
+**Answer:** Flush does not replace join. Explicitly call `joinTransaction()` while a transaction is active before flushing if you want pending changes synchronized.
 
-### Bài 6. Một entity detached trước khi join
+### Exercise 6. A Detached Entity Before Joining
 
-Một entity được tải trong EM cũ đã đóng. Service tạo EM mới, gọi `joinTransaction()`, rồi sửa trực tiếp object detached.
+An entity was loaded in an old closed EM. A service creates a new EM, calls `joinTransaction()`, and then modifies the detached object directly.
 
-**Đáp án:** Join chỉ tác động đến context mới. Muốn thay đổi được theo dõi, cần nạp lại managed entity hoặc `merge` theo ngữ nghĩa JPA, không giả định object detached được tự attach.
+**Answer:** Join only affects the new context. For edits to be tracked, reload the managed entity or `merge` per JPA semantics; never assume detached objects auto-attach.
 
-### Bài 7. Dữ liệu sau rollback
+### Exercise 7. Data After Rollback
 
-Sau khi `joinTransaction` và `flush` thành công, business method ném exception khiến JTA rollback.
+After `joinTransaction` and `flush` succeed, the business method throws an exception causing JTA rollback.
 
-**Đáp án:** Những thay đổi SQL chưa commit bị rollback. `joinTransaction` và `flush` không có vai trò commit, nên không thể xem flush thành công là xác nhận lưu bền vững.
+**Answer:** Uncommitted SQL changes are rolled back. `joinTransaction` and `flush` do not commit, so a successful flush cannot be treated as durable persistence confirmation.
 
-### Bài 8. App-managed EM tạo trước transaction
+### Exercise 8. App-Managed EM Created Before Transaction
 
-`EntityManager` được tạo từ `EntityManagerFactory` trước khi transaction bắt đầu. Sau đó service vào một JTA transaction active và muốn ghi bằng EM này.
+An `EntityManager` is created from `EntityManagerFactory` before a transaction starts. Later, the service enters an active JTA transaction and wants to write using this EM.
 
-**Đáp án:** Cần kiểm tra việc EM đã tham gia transaction hay chưa. Nếu chưa, `joinTransaction()` là API JPA để yêu cầu gia nhập; dùng EM đúng phạm vi, không chia sẻ nhiều thread, và đóng application-managed EM khi xong.
+**Answer:** Check whether the EM has joined the transaction yet. If not, `joinTransaction()` is the JPA API to request joining; use the EM within its proper scope, do not share across threads, and close the application-managed EM when done.
 
-### Bài 9. Spring @Transactional có đồng nghĩa JTA?
+### Exercise 9. Does Spring @Transactional Mean JTA?
 
-**Đáp án:** Không. Spring có thể dùng nhiều transaction manager. `joinTransaction()` là vấn đề của **JTA entity manager**, không phải một lời gọi bắt buộc chỉ vì method có `@Transactional`.
+**Answer:** No. Spring can use different transaction managers. `joinTransaction()` is a concern of **JTA entity managers**, not a mandatory call just because a method has `@Transactional`.
 
-### Bài 10. Hai persistence units
+### Exercise 10. Two Persistence Units
 
-Service đang dùng hai EM thuộc hai JTA persistence units, gọi `joinTransaction()` trên cả hai rồi cho rằng giao dịch đa DB sẽ luôn atomic.
+A service uses two EMs from two JTA persistence units, calls `joinTransaction()` on both, and assumes multi-DB transactions will always be atomic.
 
-**Đáp án:** Không đủ. Khả năng phối hợp nhiều resource phụ thuộc transaction manager, driver, datasource và cấu hình JTA/XA. `joinTransaction()` chỉ yêu cầu tham gia transaction đang có.
+**Answer:** Insufficient. Multi-resource coordination depends on the transaction manager, drivers, datasources, and JTA/XA configuration. `joinTransaction()` only requests joining an existing transaction.
 
-## 20. Khuyến nghị thiết kế
+## 20. Design Recommendations
 
-### 20.1. Trường hợp nên để container/framework tự quản lý
+### 20.1. When to Let the Container/Framework Manage Automatically
 
-Phần lớn service CRUD có thể sử dụng:
+Most CRUD services can use:
 
 ~~~java
 @Transactional
@@ -1083,31 +1083,31 @@ public void create(String code) {
 }
 ~~~
 
-với transaction manager và injected entity manager phù hợp. Nếu context synchronized và được tích hợp đúng, không nên thêm `joinTransaction()` chỉ để “bảo đảm đã lưu”.
+with an appropriate transaction manager and injected entity manager. When the context is synchronized and properly integrated, avoid adding `joinTransaction()` just to "make sure it saves."
 
-### 20.2. Trường hợp nên cân nhắc explicit join
+### 20.2. When to Consider Explicit Join
 
-- `@PersistenceContext(synchronization = UNSYNCHRONIZED)`: muốn context tham gia transaction tại một bước cụ thể.
-- Extended unsynchronized persistence context: giữ state qua các bước rồi chỉ join khi quyết định lưu.
-- JTA application-managed `EntityManager`: được tạo trước transaction, sau đó cần sử dụng trong JTA transaction active.
-- Một quy trình đặc biệt có nhiều persistence contexts và transaction boundaries rõ ràng, cần kiểm soát tham gia giao dịch theo hợp đồng provider/JPA.
+- `@PersistenceContext(synchronization = UNSYNCHRONIZED)`: wanting the context to join a transaction at a specific step.
+- Extended unsynchronized persistence context: holding state across steps and joining only when deciding to save.
+- JTA application-managed `EntityManager`: created before a transaction and later used inside an active JTA transaction.
+- Specialized workflows with multiple persistence contexts and explicit transaction boundaries requiring controlled participation per provider/JPA contracts.
 
-### 20.3. Trường hợp không nên dùng joinTransaction như giải pháp
+### 20.3. When Not to Use joinTransaction as a Solution
 
-- Cần mở transaction mới: dùng transaction manager, không phải join.
-- Cần commit: dùng JTA manager/container, không phải join.
-- Cần đồng bộ SQL: dùng flush **sau khi đã tham gia transaction hợp lệ**.
-- Cần attach detached entity: dùng find/merge thích hợp.
-- Cần load lazy associations: dùng fetch join, entity graph hoặc query phù hợp.
-- Cần giải quyết lỗi khóa ngoại: sửa object graph/mapping hoặc trình tự nghiệp vụ.
-- Đang dùng RESOURCE_LOCAL: dùng `EntityTransaction`, không lấy joinTransaction làm thay thế.
+- Need to open a new transaction: use the transaction manager, not join.
+- Need to commit: use the JTA manager/container, not join.
+- Need to synchronize SQL: use flush **after already joining a valid transaction**.
+- Need to attach a detached entity: use find/merge appropriately.
+- Need to load lazy associations: use fetch joins, entity graphs, or suitable queries.
+- Need to fix foreign key errors: fix the object graph/mappings or business sequence.
+- Using RESOURCE_LOCAL: use `EntityTransaction`, never `joinTransaction` as a substitute.
 
-## 21. Kết luận
+## 21. Conclusion
 
-Có thể hiểu chính xác `joinTransaction()` theo một câu:
+`joinTransaction()` can be summarized accurately in one sentence:
 
-> **`EntityManager.joinTransaction()` yêu cầu một JTA persistence context tham gia JTA transaction đang hoạt động; nó không bắt đầu transaction và không commit dữ liệu.**
+> **`EntityManager.joinTransaction()` requests that a JTA persistence context join an active JTA transaction; it neither starts a transaction nor commits data.**
 
-Khi dùng **synchronized container-managed context** trong service giao dịch thông thường, container/provider thường đảm nhận việc tham gia tự động. Khi dùng **unsynchronized context** hoặc **application-managed JTA entity manager tạo ngoài transaction**, explicit join có thể là bước thiết yếu để các thay đổi đang chờ được đồng bộ đúng giao dịch.
+When using a **synchronized container-managed context** in ordinary transactional services, the container/provider typically handles joining automatically. When using an **unsynchronized context** or an **application-managed JTA entity manager created outside a transaction**, explicit joining can be essential so pending changes synchronize into the right transaction.
 
-Luôn tách rõ ba trách nhiệm: **transaction manager mở và kết thúc JTA transaction; entity manager duy trì persistence context; `joinTransaction` kết nối chúng khi cần**. Sau đó mới dùng `persist`, dirty checking và `flush` để đồng bộ dữ liệu, và chỉ xem quá trình lưu hoàn tất khi transaction được commit thành công.
+Always keep the three responsibilities clear: **the transaction manager opens and ends the JTA transaction; the entity manager maintains the persistence context; `joinTransaction` links them when needed**. Only then should you use `persist`, dirty checking, and `flush` to synchronize data—and only consider persistence complete once the transaction commits successfully.

@@ -1,24 +1,24 @@
-# Sử dụng command với argv, creates và removes trong Ansible
+# Using `command` with `argv`, `creates`, and `removes` in Ansible
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích cách module `ansible.builtin.command` chạy chương trình trên managed node và khác `ansible.builtin.shell` như thế nào.
-- Dùng `argv` để truyền chương trình và từng tham số riêng biệt, xử lý đường dẫn có khoảng trắng mà không tự ghép chuỗi shell.
-- Dùng `creates` và `removes` để đặt điều kiện thực thi theo sự tồn tại của đường dẫn trên máy đích.
-- Kết hợp `chdir`, `stdin`, `register`, `changed_when` và `failed_when` để quản lý kết quả và mã thoát.
-- Hiểu giới hạn của check mode, xác minh đường dẫn và thử nghiệm lệnh trên các hệ điều hành phù hợp.
-- Biết khi nào nên thay command bằng module chuyên biệt để cấu hình có thể lặp lại và dễ bảo trì.
+- Explain how `ansible.builtin.command` executes programs on a managed node and how it differs from `ansible.builtin.shell`.
+- Use `argv` to pass a program and individual arguments separately, handling paths with spaces without manually assembling shell strings.
+- Use `creates` and `removes` to condition execution on path existence on the target host.
+- Combine `chdir`, `stdin`, `register`, `changed_when`, and `failed_when` to manage outputs and exit codes.
+- Understand check mode limitations, verify paths, and test commands on appropriate operating systems.
+- Know when to replace `command` with dedicated modules for repeatable, maintainable configuration.
 
-## 1. Vì sao cần command trong Ansible?
+## 1. Why Is `command` Needed in Ansible?
 
-Ansible có module chuyên biệt để quản lý package, file, user, group và service. Nhưng trong vận hành hệ điều hành, đôi khi vẫn cần gọi một công cụ sẵn có trên máy đích: kiểm tra kernel, xác minh cấu hình bằng CLI của ứng dụng, chạy tiện ích quản trị hoặc gọi một chương trình nội bộ.
+Ansible provides dedicated modules to manage packages, files, users, groups, and services. Yet in OS operations, you sometimes need to invoke an existing tool on the target host: checking the kernel, validating configuration via an application's CLI, running an administrative utility, or calling an internal binary.
 
-`ansible.builtin.command` cho phép thực thi một chương trình trên **managed node** với các tham số chỉ định. Ví dụ:
+`ansible.builtin.command` executes a program on the **managed node** with specified arguments. Example:
 
 ```yaml
-- name: Đọc phiên bản kernel
+- name: Read kernel version
   ansible.builtin.command:
     argv:
       - /usr/bin/uname
@@ -26,27 +26,27 @@ Ansible có module chuyên biệt để quản lý package, file, user, group v�
   changed_when: false
 ```
 
-Lệnh trên chạy trên máy đích, không phải control node. Nếu play chọn nhiều host, Ansible thực thi task trên từng host theo strategy và mức song song đang cấu hình.
+The command runs on the target host, not the control node. When a play targets multiple hosts, Ansible executes the task across hosts according to the active strategy and concurrency settings.
 
-Điểm quan trọng: `command` **không chạy qua shell**. Nó gọi chương trình và chuyển các đối số tới chương trình đó. Vì vậy, module không diễn giải pipeline `cmd1 | cmd2`, chuyển hướng `> file`, nối lệnh `cmd1 && cmd2`, shell variable expansion `$HOME` hay command substitution `$(...)`. Shell glob như `*.log` cũng không tự được mở rộng.
+Crucially, `command` **does not run through a shell**. It invokes the program and passes arguments directly to it. Consequently, the module does not interpret pipelines `cmd1 | cmd2`, redirections `> file`, command chaining `cmd1 && cmd2`, shell variable expansion `$HOME`, or command substitution `$(...)`. Shell globs such as `*.log` are not expanded automatically either.
 
-Nếu cần cú pháp shell, cân nhắc `ansible.builtin.shell`. Nếu mục tiêu là quản lý package, file hoặc service, ưu tiên module tương ứng vì module thường hiểu trạng thái mong muốn tốt hơn một lệnh tùy ý.
+If you need shell syntax, consider `ansible.builtin.shell`. If your goal is managing packages, files, or services, prefer the corresponding dedicated module because it understands desired state far better than an arbitrary command.
 
-## 2. Cú pháp cơ bản và argv
+## 2. Basic Syntax and `argv`
 
-Module có thể nhận lệnh dưới dạng chuỗi qua tham số `cmd`:
+The module can accept a command string via `cmd`:
 
 ```yaml
-- name: Xem kernel release
+- name: Check kernel release
   ansible.builtin.command:
     cmd: uname -r
   changed_when: false
 ```
 
-Hoặc danh sách chương trình và đối số qua `argv`:
+Or a list of program and arguments via `argv`:
 
 ```yaml
-- name: Xem kernel release bằng argv
+- name: Check kernel release using argv
   ansible.builtin.command:
     argv:
       - uname
@@ -54,41 +54,41 @@ Hoặc danh sách chương trình và đối số qua `argv`:
   changed_when: false
 ```
 
-Với `argv`, phần tử đầu tiên là chương trình; các phần tử còn lại là đối số theo đúng thứ tự. Mỗi phần tử được chuyển riêng, không phải tự tách một chuỗi bằng khoảng trắng.
+With `argv`, the first element is the program; the remaining elements are arguments in order. Each element is passed separately rather than splitting a single string on whitespace.
 
-### 2.1. Các tham số thường dùng
+### 2.1. Commonly Used Parameters
 
-| Tham số | Ý nghĩa | Lưu ý |
+| Parameter | Meaning | Notes |
 | --- | --- | --- |
-| `cmd` | Chuỗi lệnh cần thực thi | Có thể dùng dạng free-form; cần cẩn thận với quoting |
-| `argv` | Danh sách chương trình và đối số | Rõ ràng khi tham số có khoảng trắng hoặc đến từ biến |
-| `chdir` | Đổi working directory trước khi chạy | Thư mục trên managed node |
-| `creates` | Điều kiện chạy khi đường dẫn/glob chưa tồn tại | Có kết quả khớp thì bỏ qua task |
-| `removes` | Điều kiện chạy khi đường dẫn/glob tồn tại | Không có kết quả khớp thì bỏ qua task |
-| `stdin` | Nội dung gửi vào standard input | Tránh đưa bí mật nếu output/log có thể làm lộ |
-| `stdin_add_newline` | Thêm newline vào cuối stdin | Mặc định true |
-| `strip_empty_ends` | Loại dòng rỗng cuối stdout/stderr | Mặc định true trong các phiên bản hỗ trợ |
-| `expand_argument_vars` | Mở rộng một số biến môi trường theo cơ chế Python trong từng đối số | Có từ ansible-core 2.16; không phải shell expansion |
+| `cmd` | Command string to execute | Can also be used free-form; requires careful quoting |
+| `argv` | List of program and arguments | Clearer when arguments contain spaces or come from variables |
+| `chdir` | Change working directory before running | Path on the managed node |
+| `creates` | Run only if path/glob does not exist | Skips task if a match exists |
+| `removes` | Run only if path/glob exists | Skips task if no match exists |
+| `stdin` | Content sent to standard input | Avoid passing secrets if logs/outputs might expose them |
+| `stdin_add_newline` | Append a newline to `stdin` | Defaults to `true` |
+| `strip_empty_ends` | Strip trailing blank lines from stdout/stderr | Defaults to `true` in supported versions |
+| `expand_argument_vars` | Expand certain environment variables via Python in each argument | Available since `ansible-core` 2.16; not full shell expansion |
 
-Không dùng `cmd` và `argv` đồng thời trong một task. Nếu dùng tham số mới như `expand_argument_vars`, cần xác nhận phiên bản `ansible-core` trên control node có hỗ trợ.
+Do not combine `cmd` and `argv` in the same task. When using newer parameters such as `expand_argument_vars`, confirm your control node's `ansible-core` version supports them.
 
-### 2.2. Đường dẫn có khoảng trắng
+### 2.2. Paths Containing Spaces
 
-Giả sử cần đọc file `/var/lib/my app/state.json`.
+Suppose you need to read `/var/lib/my app/state.json`.
 
-Với chuỗi lệnh, người viết phải tự xử lý dấu nháy:
+With a command string, you must manage quoting yourself:
 
 ```yaml
-- name: Đọc file có khoảng trắng
+- name: Read file with spaces
   ansible.builtin.command:
     cmd: "cat '/var/lib/my app/state.json'"
   changed_when: false
 ```
 
-Với `argv`, đường dẫn là một phần tử riêng:
+With `argv`, the path is a single list element:
 
 ```yaml
-- name: Đọc file có khoảng trắng bằng argv
+- name: Read file with spaces using argv
   ansible.builtin.command:
     argv:
       - /usr/bin/cat
@@ -96,43 +96,43 @@ Với `argv`, đường dẫn là một phần tử riêng:
   changed_when: false
 ```
 
-Khoảng trắng bên trong phần tử không bị tách thành các đối số khác nhau. Cách này thường dễ review hơn khi giá trị đến từ inventory hoặc biến Jinja2.
+Whitespace inside an element is not split into separate arguments. This form is also easier to review when values come from inventory or Jinja2 variables.
 
-Tuy vậy, `argv` **không xác thực dữ liệu**. Nếu biến đường dẫn do người dùng cung cấp, hãy kiểm tra kiểu, thư mục cho phép và phạm vi bằng `assert` trước khi truyền cho chương trình.
+Still, `argv` **does not validate input data**. If a path variable comes from user input, verify type, allowed directories, and scope with `assert` before passing it to any program.
 
-### 2.3. Đối số bắt đầu bằng dấu gạch ngang
+### 2.3. Arguments Starting with a Hyphen
 
-Chương trình đích có thể hiểu một giá trị bắt đầu bằng `-` là option. `argv` chỉ bảo toàn ranh giới đối số, không thay đổi quy tắc phân tích option của chương trình. Nếu tiện ích hỗ trợ dấu kết thúc option `--`, hãy dùng nó phù hợp với cú pháp của tiện ích; cũng có thể dùng option như `grep -e` để nói rõ giá trị tiếp theo là pattern. Luôn đọc tài liệu chương trình và xác thực input.
+The target program may interpret a value beginning with `-` as an option flag. `argv` preserves argument boundaries, not the target program's option parsing rules. If the utility supports an end-of-options marker `--`, use it per the tool's syntax; or use explicit flags such as `grep -e` to mark the next value as a pattern. Always consult the program's manual and validate inputs.
 
-## 3. Phân biệt command với shell
+## 3. Distinguishing `command` from `shell`
 
-| Nhu cầu | Lựa chọn thường phù hợp | Giải thích |
+| Need | Usually appropriate choice | Explanation |
 | --- | --- | --- |
-| Chạy `uname -r` hoặc `python3 --version` | `command` | Chương trình đơn, tham số rõ ràng |
-| Chạy pipeline `journalctl ... \| grep ...` | `shell` hoặc module chuyên biệt | Cần shell diễn giải pipe |
-| Chuyển hướng `program > output.txt` | `copy`/`template` hoặc `shell` | `command` không xử lý redirection |
-| Quản lý package | `apt`/`dnf`/`package` | Có trạng thái package và kết quả cấu trúc |
-| Quản lý service | `service`/`systemd_service` | Hiểu trạng thái started/stopped/enabled |
-| Tạo hoặc sửa file | `file`/`copy`/`template` | Có thể khai báo metadata và trạng thái đích |
+| Run `uname -r` or `python3 --version` | `command` | Single program, explicit arguments |
+| Run pipeline `journalctl ... \| grep ...` | `shell` or dedicated module | Requires shell to wire the pipe |
+| Redirect `program > output.txt` | `copy`/`template` or `shell` | `command` does not handle redirection |
+| Manage packages | `apt`/`dnf`/`package` | Aware of package state and structured output |
+| Manage services | `service`/`systemd_service` | Aware of `started`/`stopped`/`enabled` states |
+| Create or edit files | `file`/`copy`/`template` | Declares metadata and target state |
 
-Ví dụ sau **không** tạo file như shell:
+The following example does **not** create a file as a shell would:
 
 ```yaml
-- name: Ví dụ không thực hiện redirection
+- name: Example that does not perform redirection
   ansible.builtin.command:
     cmd: echo hello > /tmp/hello.txt
 ```
 
-Module có thể truyền ký hiệu `>` như một đối số cho chương trình `echo`; không có shell tạo file. Dùng `copy` khi nội dung cố định, `template` khi cần biến, hoặc `shell` nếu thật sự cần chuyển hướng.
+The module passes `>` literally as an argument to `echo`; no shell creates the file. Use `copy` for static content, `template` when variables are needed, or `shell` if redirection is genuinely required.
 
-`command` là lựa chọn mặc định tốt hơn `shell` cho lệnh đơn giản vì tránh diễn giải shell không cần thiết. Khi phải dùng shell, đừng ghép trực tiếp chuỗi từ dữ liệu không đáng tin cậy; ưu tiên module có tham số cấu trúc.
+`command` is a safer default than `shell` for simple invocations because it avoids unnecessary shell interpretation. When `shell` is required, never concatenate untrusted strings directly; prefer modules with structured parameters.
 
-## 4. Dùng argv với biến và đường dẫn
+## 4. Using `argv` with Variables and Paths
 
-Ví dụ kiểm tra file cấu hình theo đường dẫn trong inventory:
+Example checking whether a config file exists based on an inventory variable:
 
 ```yaml
-- name: Kiểm tra file cấu hình có tồn tại không
+- name: Check whether configuration file exists
   ansible.builtin.command:
     argv:
       - /usr/bin/test
@@ -142,42 +142,42 @@ Ví dụ kiểm tra file cấu hình theo đường dẫn trong inventory:
   changed_when: false
   failed_when: false
 
-- name: Xác nhận file cấu hình tồn tại
+- name: Confirm configuration file exists
   ansible.builtin.assert:
     that:
       - config_file_test.rc == 0
-    fail_msg: "Không tìm thấy file cấu hình hợp lệ"
+    fail_msg: "Valid configuration file not found"
 ```
 
-`test -f` trả `rc=0` nếu đường dẫn là file thường; mã khác 0 biểu thị điều kiện không đạt hoặc không kiểm tra được. `failed_when: false` giữ result để task assert phía sau đánh giá. Không nên dùng nó nếu không có nhánh kiểm soát lỗi tiếp theo.
+`test -f` returns `rc=0` if the path is a regular file; non-zero indicates the condition is false or could not be checked. `failed_when: false` preserves the result for the subsequent `assert` task to evaluate. Avoid setting `failed_when: false` unless a follow-up check handles errors explicitly.
 
-Nếu task assert chỉ cần phân biệt file tồn tại và không tồn tại, module `ansible.builtin.stat` thường phù hợp hơn command:
+If the assertion only needs to verify file existence, `ansible.builtin.stat` is usually preferable to `command`:
 
 ```yaml
-- name: Đọc metadata file cấu hình
+- name: Read configuration file metadata
   ansible.builtin.stat:
     path: "{{ app_config_path }}"
   register: config_stat
 
-- name: Yêu cầu file cấu hình tồn tại
+- name: Require configuration file to exist
   ansible.builtin.assert:
     that:
       - config_stat.stat.exists
       - config_stat.stat.isreg
 ```
 
-Đây là ví dụ về cách ưu tiên module chuyên biệt cho trạng thái file, thay vì gọi chương trình hệ điều hành.
+This illustrates preferring a specialized state module over invoking an OS binary.
 
-## 5. creates và removes
+## 5. `creates` and `removes`
 
-Một lệnh tự thân có thể không idempotent. Ví dụ, chạy lại lệnh cài đặt hoặc giải nén có thể ghi đè file hoặc tạo thay đổi không cần thiết. `creates` và `removes` cho phép đặt điều kiện chạy dựa trên sự tồn tại của đường dẫn trên **managed node**.
+An arbitrary command may not be inherently idempotent. Re-running an install or extraction command might overwrite files or trigger unwanted work. `creates` and `removes` guard execution based on path existence on the **managed node**.
 
-### 5.1. creates — chỉ chạy khi đường dẫn chưa tồn tại
+### 5.1. `creates` — Run Only When the Path Does Not Exist
 
-`creates` nói với Ansible: chạy command khi file/đường dẫn hoặc glob chưa có kết quả khớp; nếu đã có, bỏ qua.
+`creates` tells Ansible: execute the command when the file/path or glob has no match; if it already exists, skip the task.
 
 ```yaml
-- name: Tạo chỉ mục ứng dụng nếu chưa có
+- name: Build application index if absent
   ansible.builtin.command:
     argv:
       - /usr/local/bin/myappctl
@@ -187,12 +187,12 @@ Một lệnh tự thân có thể không idempotent. Ví dụ, chạy lại lệ
     creates: /var/lib/myapp/index.db
 ```
 
-Lần đầu nếu `index.db` chưa tồn tại, lệnh chạy. Khi file đã tồn tại, lệnh bị bỏ qua. Nhưng nếu file tồn tại mà rỗng hoặc bị hỏng, `creates` vẫn xem điều kiện là đã thỏa. Nó không kiểm tra nội dung, checksum hay phiên bản.
+On the first run, if `index.db` does not exist, the command runs. Once the file exists, the command is skipped. However, if the file exists yet is empty or corrupted, `creates` still treats the condition as satisfied. It does not inspect content, checksums, or versions.
 
-Một cách khác là tạo marker:
+Another pattern uses a marker file:
 
 ```yaml
-- name: Cài release khi chưa có marker hoàn tất
+- name: Install release when completion marker is absent
   ansible.builtin.command:
     argv:
       - /usr/local/sbin/install-myapp-release
@@ -203,14 +203,14 @@ Một cách khác là tạo marker:
     creates: /opt/myapp/.release-installed
 ```
 
-Script phải chỉ tạo marker **sau khi** cài đặt và xác minh thành công. Nếu marker được tạo sớm rồi script lỗi, lần chạy tiếp theo sẽ bị bỏ qua dù hệ thống chưa hoàn chỉnh. Lệnh `tar` đơn giản thường không tự tạo marker này; đừng dùng marker không bao giờ được tạo vì command sẽ chạy lại mỗi lần.
+The script must create the marker **only after** installation and verification succeed. If the marker is created early and the script later fails, subsequent runs will skip the task even though the system is incomplete. Simple commands like `tar` do not create such markers automatically; never specify a marker that is never created, or the command will re-run every time.
 
-### 5.2. removes — chỉ chạy khi đường dẫn tồn tại
+### 5.2. `removes` — Run Only When the Path Exists
 
-`removes` quy định lệnh chỉ chạy khi đường dẫn/glob đã có kết quả khớp:
+`removes` specifies that the command should run only when the path/glob matches:
 
 ```yaml
-- name: Dọn thư mục build tạm khi nó còn tồn tại
+- name: Clean temporary build directory while it exists
   ansible.builtin.command:
     argv:
       - /usr/local/sbin/remove-build-temporary
@@ -219,14 +219,14 @@ Script phải chỉ tạo marker **sau khi** cài đặt và xác minh thành c�
     removes: /var/tmp/myapp-build
 ```
 
-Nếu `/var/tmp/myapp-build` không tồn tại, task được bỏ qua. Nếu tồn tại, script chạy. Chương trình phải giới hạn phạm vi xóa và xác thực đường dẫn; không truyền đường dẫn do người dùng điều khiển mà chưa kiểm tra.
+If `/var/tmp/myapp-build` does not exist, the task is skipped. If it exists, the script runs. The program must restrict deletion scope and validate paths; never pass unvalidated user-controlled paths.
 
-### 5.3. Kết hợp creates và removes
+### 5.3. Combining `creates` and `removes`
 
-Có thể dùng cả hai điều kiện:
+Both conditions can be combined:
 
 ```yaml
-- name: Chạy migration khi marker cũ còn và marker mới chưa có
+- name: Run migration when old marker exists and new marker is absent
   ansible.builtin.command:
     argv:
       - /usr/local/bin/migrate-state
@@ -236,30 +236,30 @@ Có thể dùng cả hai điều kiện:
     removes: /var/lib/myapp/migration-v1.pending
 ```
 
-Về mặt nghiệp vụ, task cần chạy khi marker mới chưa tồn tại và marker cũ vẫn còn. Nếu `creates` đã khớp thì task được bỏ qua; `removes` bổ sung điều kiện đường dẫn cũ phải hiện diện. Hãy thiết kế hai điều kiện nhất quán, không xem chúng như cơ chế kiểm tra trạng thái ứng dụng hoàn chỉnh.
+Semantically, the task runs only when the new marker does not yet exist and the old marker is still present. If `creates` matches, the task is skipped; `removes` adds the requirement that the old path be present. Keep both conditions consistent and do not treat them as a complete application state check.
 
-### 5.4. Glob patterns
+### 5.4. Glob Patterns
 
-`creates` và `removes` hỗ trợ glob pattern. Ví dụ:
+`creates` and `removes` support glob patterns. Example:
 
 ```yaml
-- name: Dọn cache khi còn build cũ
+- name: Clean cache when old builds remain
   ansible.builtin.command:
     argv:
       - /usr/local/bin/cleanup-old-builds
     removes: /var/cache/myapp/build-*
 ```
 
-Giới hạn glob ở thư mục và tên file dự kiến. Pattern quá rộng như `/var/*` hoặc `/tmp/*` có thể khiến task chạy vì file không liên quan.
+Scope globs to expected directories and filenames. Overly broad patterns like `/var/*` or `/tmp/*` can trigger the task due to unrelated files.
 
-## 6. chdir và stdin
+## 6. `chdir` and `stdin`
 
-### 6.1. Chọn thư mục làm việc
+### 6.1. Choosing a Working Directory
 
-`chdir` thay đổi working directory trước khi thực thi:
+`chdir` changes the working directory before execution:
 
 ```yaml
-- name: Kiểm tra cấu hình trong thư mục ứng dụng
+- name: Validate configuration inside application directory
   ansible.builtin.command:
     argv:
       - /usr/local/bin/myappctl
@@ -270,14 +270,14 @@ Giới hạn glob ở thư mục và tên file dự kiến. Pattern quá rộng 
   changed_when: false
 ```
 
-`chdir` là đường dẫn trên managed node, không phải thư mục chứa playbook ở control node. Nếu thư mục không tồn tại hoặc user không có quyền traverse, task có thể thất bại. Hãy tạo và xác minh thư mục trước.
+`chdir` is a path on the managed node, not the playbook directory on the control node. If the directory does not exist or the user lacks traverse permissions, the task fails. Create and verify the directory beforehand.
 
-### 6.2. Gửi dữ liệu qua stdin
+### 6.2. Passing Data via `stdin`
 
-Một số chương trình nhận dữ liệu từ standard input. Có thể khai báo:
+Some programs read data from standard input. You can specify:
 
 ```yaml
-- name: Gửi nội dung kiểm thử không nhạy cảm cho công cụ
+- name: Send non-sensitive test input to tool
   ansible.builtin.command:
     argv:
       - /usr/local/bin/myappctl
@@ -287,26 +287,26 @@ Một số chương trình nhận dữ liệu từ standard input. Có thể kha
   changed_when: false
 ```
 
-`stdin` phù hợp với dữ liệu nhỏ, không nhạy cảm mà chương trình có hợp đồng nhận rõ ràng. Không mặc định truyền password/token qua stdin là an toàn tuyệt đối: chương trình có thể ghi lại input, đưa nó vào output hoặc lưu vào file. Ưu tiên cơ chế secret chuyên biệt và giới hạn log.
+`stdin` works well for small, non-sensitive inputs with a well-defined contract. Do not assume passing passwords/tokens via `stdin` is inherently safe: a program might log its input, echo it to output, or write it to disk. Prefer dedicated secret mechanisms and restrict logs.
 
-## 7. register, rc và trạng thái changed
+## 7. `register`, `rc`, and `changed` Status
 
-Kết quả của command thường chứa:
+Command results typically include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `rc` | Mã thoát của chương trình; theo quy ước phổ biến `0` là thành công |
-| `stdout` | Nội dung standard output |
-| `stderr` | Nội dung standard error |
-| `cmd` | Lệnh/đối số Ansible ghi nhận |
-| `start`, `end`, `delta` | Thông tin thời gian khi được cung cấp |
-| `changed` | Ansible đánh giá task có thay đổi |
-| `failed`, `skipped` | Trạng thái thất bại hoặc bị bỏ qua |
+| `rc` | Program exit code; by convention `0` indicates success |
+| `stdout` | Standard output content |
+| `stderr` | Standard error content |
+| `cmd` | Command/arguments recorded by Ansible |
+| `start`, `end`, `delta` | Timing fields when provided |
+| `changed` | Whether Ansible marks the task as changed |
+| `failed`, `skipped` | Failed or skipped status |
 
-### 7.1. Lệnh chỉ đọc: changed_when: false
+### 7.1. Read-Only Commands: `changed_when: false`
 
 ```yaml
-- name: Đọc phiên bản kernel
+- name: Read kernel version
   ansible.builtin.command:
     argv:
       - /usr/bin/uname
@@ -314,17 +314,17 @@ Kết quả của command thường chứa:
   register: kernel_result
   changed_when: false
 
-- name: Hiển thị kernel của host
+- name: Display host kernel
   ansible.builtin.debug:
-    msg: "{{ inventory_hostname }} đang chạy kernel {{ kernel_result.stdout }}"
+    msg: "{{ inventory_hostname }} is running kernel {{ kernel_result.stdout }}"
 ```
 
-Lệnh chỉ đọc không làm thay đổi hệ thống, vì vậy khai báo `changed_when: false` để output không báo thay đổi chỉ vì đã gọi chương trình. Đây là cách mô tả ngữ nghĩa task, không thay đổi chương trình.
+Read-only commands do not modify the system, so `changed_when: false` prevents output from reporting changes merely for querying a binary. This declares task semantics rather than altering the program.
 
-### 7.2. Command có thay đổi: changed_when theo output
+### 7.2. Commands That Change State: `changed_when` from Output
 
 ```yaml
-- name: Đồng bộ chỉ mục ứng dụng
+- name: Sync application index
   ansible.builtin.command:
     argv:
       - /usr/local/bin/myappctl
@@ -333,14 +333,14 @@ Lệnh chỉ đọc không làm thay đổi hệ thống, vì vậy khai báo `c
   changed_when: refresh_result.rc == 0 and 'updated' in refresh_result.stdout
 ```
 
-Điều kiện này giả định công cụ trả chuỗi `updated` theo hợp đồng ổn định. Nếu output thay đổi theo phiên bản hoặc ngôn ngữ, điều kiện có thể đánh giá sai. Hãy kiểm thử và dựa vào kết quả có ý nghĩa; không đặt `changed_when: true` cho mọi command chỉ để tô trạng thái changed.
+This condition assumes the tool emits `updated` as a stable output contract. If output varies across versions or locales, the check may misjudge. Test thoroughly and rely on meaningful signals; never put `changed_when: true` on every command just to colorize output.
 
-### 7.3. Mã thoát khác 0 không phải lúc nào cũng là lỗi nghiệp vụ
+### 7.3. Non-Zero Exit Codes Are Not Always Business Errors
 
-Ví dụ kiểm tra tiến trình bằng `pgrep` trên Linux:
+For example, checking a process with `pgrep` on Linux:
 
 ```yaml
-- name: Kiểm tra tiến trình demo
+- name: Check demo process
   ansible.builtin.command:
     argv:
       - /usr/bin/pgrep
@@ -350,50 +350,50 @@ Ví dụ kiểm tra tiến trình bằng `pgrep` trên Linux:
   changed_when: false
   failed_when: false
 
-- name: Diễn giải kết quả
+- name: Interpret result
   ansible.builtin.debug:
     msg: >-
       {% if process_probe.rc == 0 %}
-      Tiến trình myapp đang tồn tại
+      Process myapp is running
       {% elif process_probe.rc == 1 %}
-      Không tìm thấy tiến trình myapp
+      Process myapp not found
       {% else %}
-      Không thể kiểm tra tiến trình, rc={{ process_probe.rc }}
+      Unable to check process, rc={{ process_probe.rc }}
       {% endif %}
 ```
 
-Trên Linux, `pgrep` thường trả `rc=0` khi tìm thấy, `rc=1` khi không tìm thấy và mã khác cho lỗi. Cần kiểm tra tài liệu của hệ điều hành mục tiêu. `failed_when: false` giữ result để đọc; nó không biến mọi mã thoát thành thành công về mặt nghiệp vụ. Nếu trạng thái bắt buộc phải có, thêm `assert` hoặc `fail` để chặn rollout.
+On Linux, `pgrep` typically returns `rc=0` when matched, `rc=1` when not found, and other codes on errors. Check the target OS manual. `failed_when: false` keeps the result for inspection; it does not turn every exit code into operational success. If the process is required, add `assert` or `fail` to halt rollout.
 
-## 8. Tính lặp lại và giới hạn của creates/removes
+## 8. Repeatability and Limitations of `creates`/`removes`
 
-`creates` và `removes` hỗ trợ idempotence ở mức **điều kiện tồn tại đường dẫn**. Chúng không chứng minh file có nội dung đúng, đúng phiên bản hay ứng dụng đã sẵn sàng.
+`creates` and `removes` provide idempotence strictly at the level of **path existence**. They do not prove a file has valid contents, the right version, or that the application is ready.
 
-Ví dụ `creates: /var/lib/myapp/index.db` sẽ bỏ qua lệnh nếu file đã tồn tại, ngay cả khi nội dung database không hợp lệ. Với yêu cầu chặt hơn, kiểm tra checksum, phiên bản, schema hoặc trạng thái ứng dụng sau command. Nếu có module chuyên biệt quản lý trạng thái đó, ưu tiên dùng module.
+For example, `creates: /var/lib/myapp/index.db` skips the command if the file exists, even if the database file is corrupt. For stronger guarantees, verify checksums, versions, schemas, or application health after running the command. Whenever a specialized module manages that state, use the module instead.
 
-Một lệnh có thể thay đổi nhiều tài nguyên nhưng chỉ có một marker. Marker phải biểu diễn chính xác điều kiện hoàn tất; nếu không, lần chạy sau có thể bỏ qua một trạng thái dang dở. Chỉ đặt marker sau khi chương trình đã xác minh bước cài/di chuyển thành công.
+A command may modify multiple resources while relying on a single marker. That marker must accurately represent completion; otherwise subsequent runs could skip an incomplete state. Write the marker only after the program confirms installation or migration succeeded.
 
-## 9. Check mode và giới hạn mô phỏng
+## 9. Check Mode and Simulation Limitations
 
-`ansible-playbook --check` yêu cầu Ansible mô phỏng thay đổi. `command` chỉ hỗ trợ một phần check mode qua `creates` và `removes`:
+`ansible-playbook --check` asks Ansible to simulate changes. `command` supports check mode only partially via `creates` and `removes`:
 
-- Không khai báo hai điều kiện này: command thường bị bỏ qua vì Ansible không thể biết tác dụng phụ nếu không chạy chương trình.
-- Có điều kiện: Ansible có thể dự đoán task có chạy hay bỏ qua dựa trên filesystem.
-- Check mode **không chạy chương trình thật** để xác nhận rc, stdout, dữ liệu được tạo hay tác dụng phụ.
+- Without these conditions, `command` is usually skipped in check mode because Ansible cannot know side effects without running the binary.
+- With these conditions, Ansible can predict whether the task would run or skip based on the filesystem.
+- Check mode **does not run the real program** to verify `rc`, `stdout`, created data, or side effects.
 
-Ví dụ:
+Example:
 
 ```bash
 ansible-playbook -i inventories/dev/hosts.yml \
   playbooks/prepare.yml --check --diff
 ```
 
-Nếu task đọc `uname -r` không có điều kiện, nó có thể bị skip trong check mode. Nếu task dùng `creates`, Ansible có thể đánh giá marker đã tồn tại hay chưa, nhưng không thực hiện lệnh cài đặt. Vì vậy, task sau phụ thuộc output của command có thể không có result như khi chạy thật.
+If a task reading `uname -r` has no guard, it may be skipped in check mode. If a task uses `creates`, Ansible evaluates whether the marker exists, without executing the install command. Consequently, downstream tasks referencing the command's output may lack the values produced during a real run.
 
-Không coi check mode là sandbox. Trước thay đổi quan trọng, kết hợp `--syntax-check`, `--list-hosts`, check mode khi được hỗ trợ, thử trên staging và xác minh kết quả chạy thật.
+Do not treat check mode as a sandbox. Before critical changes, combine `--syntax-check`, `--list-hosts`, check mode where supported, staging runs, and post-execution verification.
 
-## 10. Thực hành: chuẩn bị thư mục ứng dụng trên hai máy Linux
+## 10. Practice: Preparing an Application Directory on Two Linux Hosts
 
-### 10.1. Cấu trúc dự án
+### 10.1. Project Layout
 
 ```text
 ansible-command-demo/
@@ -404,7 +404,7 @@ ansible-command-demo/
     └── prepare.yml
 ```
 
-Tệp `inventories/dev/hosts.yml`:
+File `inventories/dev/hosts.yml`:
 
 ```yaml
 ---
@@ -420,15 +420,15 @@ all:
           ansible_user: deploy
 ```
 
-Các IP trên thuộc dải dùng cho tài liệu; hãy thay bằng máy Linux thử nghiệm có SSH, tài khoản hợp lệ và Python tương thích.
+These IPs are from the documentation range; replace them with test Linux hosts that have SSH, valid accounts, and compatible Python.
 
 ### 10.2. Playbook
 
-Tạo `playbooks/prepare.yml`:
+Create `playbooks/prepare.yml`:
 
 ```yaml
 ---
-- name: Kiểm tra công cụ và chuẩn bị ứng dụng demo
+- name: Check tools and prepare demo application
   hosts: app
   gather_facts: true
   become: true
@@ -438,7 +438,7 @@ Tạo `playbooks/prepare.yml`:
     app_marker: /opt/command-demo/.prepared
 
   tasks:
-    - name: Đọc phiên bản kernel
+    - name: Read kernel version
       ansible.builtin.command:
         argv:
           - /usr/bin/uname
@@ -446,11 +446,11 @@ Tạo `playbooks/prepare.yml`:
       register: kernel_result
       changed_when: false
 
-    - name: Hiển thị kernel đang dùng
+    - name: Display active kernel
       ansible.builtin.debug:
         msg: "{{ inventory_hostname }}: {{ kernel_result.stdout }}"
 
-    - name: Tạo thư mục ứng dụng
+    - name: Create application directory
       ansible.builtin.file:
         path: "{{ app_dir }}"
         state: directory
@@ -458,81 +458,81 @@ Tạo `playbooks/prepare.yml`:
         group: root
         mode: "0755"
 
-    - name: Tạo marker lần chuẩn bị đầu tiên
+    - name: Create initial preparation marker
       ansible.builtin.command:
         argv:
           - /usr/bin/touch
           - "{{ app_marker }}"
         creates: "{{ app_marker }}"
 
-    - name: Kiểm tra marker đã tồn tại
+    - name: Check that marker exists
       ansible.builtin.stat:
         path: "{{ app_marker }}"
       register: marker_stat
 
-    - name: Xác nhận marker đã được tạo
+    - name: Confirm marker was created
       ansible.builtin.assert:
         that:
           - marker_stat.stat.exists
           - marker_stat.stat.isreg
 ```
 
-Task `touch` chỉ chạy khi marker chưa có. Dùng module `ansible.builtin.file` với `state: touch` cũng là lựa chọn chuyên biệt hơn nếu mục tiêu chỉ là bảo đảm một file rỗng tồn tại. Ví dụ gọi command để minh họa `argv`/`creates`.
+The `touch` task runs only when the marker is absent. Using `ansible.builtin.file` with `state: touch` is a more specialized option if the sole goal is ensuring an empty file exists. Here `command` is used to illustrate `argv`/`creates`.
 
-### 10.3. Kiểm tra và chạy
+### 10.3. Verification and Execution
 
-Từ thư mục gốc dự án:
+From the project root:
 
 ```bash
-# Xem nhóm và máy đích.
+# View groups and target hosts.
 ansible-inventory -i inventories/dev/hosts.yml --graph
 
-# Kiểm tra cú pháp.
+# Syntax check.
 ansible-playbook -i inventories/dev/hosts.yml \
   playbooks/prepare.yml --syntax-check
 
-# Xem host được chọn.
+# Preview targeted hosts.
 ansible-playbook -i inventories/dev/hosts.yml \
   playbooks/prepare.yml --list-hosts
 
-# Mô phỏng trên một máy.
+# Simulate on one machine.
 ansible-playbook -i inventories/dev/hosts.yml \
   playbooks/prepare.yml --limit app-dev-01 --check --diff
 
-# Chạy thật trên host thử nghiệm.
+# Execute on test host.
 ansible-playbook -i inventories/dev/hosts.yml \
   playbooks/prepare.yml --limit app-dev-01
 
-# Chạy lại để quan sát command được bỏ qua khi marker tồn tại.
+# Re-run to observe command skipped once marker exists.
 ansible-playbook -i inventories/dev/hosts.yml \
   playbooks/prepare.yml --limit app-dev-01
 ```
 
-Lần đầu, `touch` có thể báo changed và marker xuất hiện. Lần chạy sau, `creates` thấy marker tồn tại nên bỏ qua command. `file` quản lý thư mục theo trạng thái; `stat`/`assert` xác nhận marker. Nếu người khác xóa marker nhưng thư mục vẫn còn, command chạy lại. Đây là hợp đồng của marker, không phải xác nhận toàn bộ ứng dụng đã sẵn sàng.
+On the first run, `touch` reports `changed` and the marker appears. On the second run, `creates` sees the marker exists and skips the command. `file` manages the directory declaratively; `stat`/`assert` confirm the marker. If someone deletes the marker while the directory remains, the command runs again. That reflects the marker's contract, not confirmation that the whole application is ready.
 
-### 10.4. Mở rộng có kiểm soát
+### 10.4. Controlled Expansion
 
-Sau khi xác minh host đầu tiên:
+After verifying the first host:
 
 ```bash
 ansible-playbook -i inventories/dev/hosts.yml \
   playbooks/prepare.yml --limit app
 ```
 
-Khi triển khai production, dùng inventory production riêng, xem `--list-hosts`, giới hạn canary hoặc nhóm nhỏ và xác minh hậu điều kiện. Marker không thay thế health check hay xác minh chức năng ứng dụng.
+For production, use a separate production inventory, inspect `--list-hosts`, restrict to a canary or small group, and verify postconditions. A marker never replaces health checks or functional verification.
 
-## 11. Khả năng tương thích hệ điều hành và bảo mật
+## 11. Operating System Compatibility and Security
 
-Các executable như `/usr/bin/uname`, `/usr/bin/test`, `/usr/bin/stat` hoặc `/usr/bin/touch` có thể ở đường dẫn khác tùy distribution/image. Tùy chọn của GNU `stat` trên Linux không hoàn toàn giống BSD/macOS. Xác nhận đường dẫn và cú pháp trên hệ điều hành thật, hoặc dùng module Ansible portable hơn.
+Executables such as `/usr/bin/uname`, `/usr/bin/test`, `/usr/bin/stat`, or `/usr/bin/touch` may live at different paths depending on the distribution or image. GNU `stat` options on Linux differ from BSD/macOS. Verify paths and flags on the real OS, or prefer more portable Ansible modules.
 
-Không mặc định lệnh Linux chạy được trên Windows. Với Windows, cân nhắc `ansible.windows.win_command`, `win_shell` hoặc module quản lý Windows chuyên dụng; cơ chế kết nối/runtime khác với ví dụ SSH/Linux trong bài.
+Do not assume Linux commands work on Windows. For Windows, consider `ansible.windows.win_command`, `win_shell`, or dedicated Windows modules; connection and runtime mechanics differ from the SSH/Linux examples here.
 
-`argv` tránh shell diễn giải metacharacters nhưng không loại bỏ rủi ro từ chương trình đích. Hãy xác thực biến đầu vào, giới hạn đường dẫn, sử dụng dấu kết thúc option `--` khi chương trình hỗ trợ và không ghép dữ liệu không tin cậy thành chuỗi lệnh.
+`argv` avoids shell metacharacter interpretation, yet does not eliminate risks in the target binary itself. Validate input variables, constrain paths, use `--` end-of-options where supported, and never concatenate untrusted data into command strings.
 
-Không đưa token/password vào argv: danh sách argument có thể quan sát qua process inspection hoặc log. `stdin` cũng không tự bảo đảm an toàn nếu chương trình ghi input ra log. Dùng Vault/secret manager, quyền `become` tối thiểu, hạn chế output và bảo vệ log. Biến môi trường có thể khai báo bằng keyword `environment` của task:
+Never pass tokens or passwords in `argv`: argument lists can be visible via process inspection or logs. Nor is `stdin` automatically safe if the program logs its input. Use Vault/secret managers, minimal `become` rights, restricted output, and protected logs. Environment variables can be set via the task `environment` keyword:
 
 ```yaml
-- name: Gọi công cụ với biến môi trường không nhạy cảm
+- name: Invoke tool with non-sensitive environment variable
   ansible.builtin.command:
     argv:
       - /usr/local/bin/myappctl
@@ -542,45 +542,45 @@ Không đưa token/password vào argv: danh sách argument có thể quan sát q
   changed_when: false
 ```
 
-Biến môi trường này được đặt cho tiến trình trên managed node. Không dùng cách này cho secret nếu process hoặc công cụ có khả năng làm lộ giá trị.
+This environment variable is set for the process on the managed node. Do not use this mechanism for secrets if the process or tool might leak environment values.
 
-## 12. Lỗi thường gặp
+## 12. Common Errors
 
-| Triệu chứng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Không tìm thấy executable | Chương trình chưa cài hoặc sai đường dẫn | Kiểm tra package, PATH và đường dẫn trên host |
-| Đối số có khoảng trắng bị tách | Chuỗi cmd được ghép/quote sai | Chuyển sang argv, mỗi đối số là một phần tử |
-| Pipeline không chạy | command không qua shell | Dùng module chuyên biệt hoặc shell khi cần pipe |
-| `> file` không tạo file | Không có shell xử lý redirection | Dùng copy/template hoặc shell có chủ đích |
-| Command chạy lại mỗi lần | Không có guard, trạng thái hoặc changed semantics phù hợp | Dùng module chuyên biệt, creates/removes hoặc changed_when chính xác |
-| Task bị skip ngoài dự kiến | creates đã tồn tại hoặc removes không tồn tại | Kiểm tra đường dẫn/glob trên managed node |
-| Marker tồn tại nhưng trạng thái sai | Guard chỉ kiểm tra existence | Thêm checksum, validator hoặc kiểm tra ứng dụng |
-| Mã thoát khác 0 | Chương trình báo lỗi hoặc trạng thái đặc biệt | Đọc rc/stdout/stderr, xử lý theo tài liệu chương trình |
-| Check mode bỏ qua task | Không có creates/removes hoặc không đủ dữ liệu dự đoán | Hiểu giới hạn mô phỏng, thử thật trên staging |
-| chdir thất bại | Thư mục không tồn tại hoặc thiếu quyền | Tạo và xác minh thư mục trước task |
-| Chạy khác giữa Ubuntu và RHEL/BSD | Đường dẫn hoặc option khác nhau | Rẽ nhánh theo facts hoặc dùng module portable |
-| Secret xuất hiện trong log | Đưa secret vào argv/output | Dùng secret manager và hạn chế log |
+| Executable not found | Binary not installed or wrong path | Check package, `PATH`, and path on host |
+| Argument with spaces split | Command string concatenated/quoted poorly | Switch to `argv`, one list element per argument |
+| Pipeline does not run | `command` does not run via shell | Use a dedicated module or `shell` when pipes are required |
+| `> file` does not create file | No shell handles redirection | Use `copy`/`template` or intentional `shell` |
+| Command runs on every execution | Missing guard, state, or `changed` semantics | Use dedicated module, `creates`/`removes`, or accurate `changed_when` |
+| Task skipped unexpectedly | `creates` path exists or `removes` path missing | Inspect path/glob on managed node |
+| Marker exists yet state is broken | Guard checks existence only | Add checksums, validators, or application checks |
+| Non-zero exit code | Program errored or returned status code | Inspect `rc`/`stdout`/`stderr`, handle per tool documentation |
+| Check mode skips task | Missing `creates`/`removes` or insufficient data to predict | Understand simulation limits; run real test in staging |
+| `chdir` fails | Directory missing or lacks permissions | Create and verify directory beforehand |
+| Runs on Ubuntu but fails on RHEL/BSD | Paths or flags differ | Branch by facts or use portable modules |
+| Secrets appear in logs | Secrets passed in `argv`/output | Use secret managers and restrict logging |
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-**Bài 1 — command và shell.** Vì sao `command` không thực thi `echo hello > /tmp/hello.txt` như shell? Hãy viết lại bằng `copy` hoặc nêu trường hợp hợp lý để dùng `shell`.
+**Exercise 1 — `command` vs. `shell`.** Why does `command` not execute `echo hello > /tmp/hello.txt` the way a shell does? Rewrite it with `copy` or state a valid reason to use `shell`.
 
-**Bài 2 — argv và khoảng trắng.** Viết task dùng `argv` để gọi `/usr/bin/cat` đọc `/var/lib/my app/state.json`. Giải thích vì sao đường dẫn là một phần tử trong danh sách.
+**Exercise 2 — `argv` and whitespace.** Write a task using `argv` to call `/usr/bin/cat` on `/var/lib/my app/state.json`. Explain why the path is a single list element.
 
-**Bài 3 — creates.** Một lệnh cài release chỉ chạy khi `/opt/myapp/.release-installed` chưa tồn tại. Viết task có `creates` và giải thích vì sao marker chỉ nên được tạo sau khi cài thành công.
+**Exercise 3 — `creates`.** A release install command should only run when `/opt/myapp/.release-installed` does not exist. Write a task with `creates` and explain why the marker must only be written after installation succeeds.
 
-**Bài 4 — removes.** Script dọn dữ liệu tạm chỉ chạy khi `/var/tmp/myapp-build` tồn tại. Viết task với `removes` và nêu rủi ro nếu đường dẫn lấy từ dữ liệu không xác thực.
+**Exercise 4 — `removes`.** A temporary cleanup script should only run when `/var/tmp/myapp-build` exists. Write a task with `removes` and describe the risk if the path comes from unvalidated input.
 
-**Bài 5 — register và rc.** Task command có `failed_when: false` và trả `rc=2`. Vì sao task vẫn có thể không bị đánh dấu failed? Viết `assert` để chặn bước sau khi mã thoát khác 0.
+**Exercise 5 — `register` and `rc`.** A command task has `failed_when: false` and returns `rc=2`. Why might the task still not be marked failed? Write an `assert` to stop subsequent steps on non-zero exit codes.
 
-**Bài 6 — check mode.** Vì sao `uname -r` không có `creates`/`removes` có thể bị bỏ qua trong `--check`? Điều gì khác nếu command có marker `creates`?
+**Exercise 6 — check mode.** Why might `uname -r` without `creates`/`removes` be skipped during `--check`? What differs if the command has a `creates` marker?
 
-**Bài 7 — tính lặp lại.** `creates` thấy marker tồn tại và bỏ qua lệnh, nhưng file output bị hỏng. Hãy đề xuất cách kiểm tra checksum, phiên bản hoặc validator.
+**Exercise 7 — repeatability.** `creates` sees the marker exists and skips the command, yet the output file is corrupt. Propose ways to check checksums, versions, or validators.
 
-**Bài 8 — tính portable.** Một lệnh `/usr/bin/stat --format` chạy trên Ubuntu nhưng thất bại trên BSD. Bạn sẽ xử lý khác biệt hệ điều hành thế nào? Vì sao module `stat` của Ansible có thể phù hợp hơn?
+**Exercise 8 — portability.** A `/usr/bin/stat --format` command works on Ubuntu but fails on BSD. How would you handle OS differences? Why might Ansible's `stat` module fit better?
 
-**Gợi ý đối chiếu:** (1) command không gọi shell nên `>` chỉ là đối số; dùng copy nếu nội dung cố định. (2) toàn bộ đường dẫn có khoảng trắng là một phần tử argv. (3) creates kiểm tra marker vắng mặt; script chỉ đánh dấu sau khi hoàn tất. (4) removes chạy khi đường dẫn tồn tại; xác thực path và giới hạn phạm vi xóa. (5) failed_when:false tắt quy tắc lỗi mặc định; assert kiểm tra `rc == 0`. (6) check mode không chạy lệnh chưa biết tác động; marker cho phép dự đoán dựa filesystem nhưng không thực thi chương trình. (7) kiểm tra nội dung/checksum/ứng dụng, không chỉ existence. (8) dùng facts để rẽ nhánh nếu cần lệnh OS-specific, hoặc dùng module portable.
+**Reference hints:** (1) `command` does not invoke a shell so `>` is just an argument; use `copy` for static content. (2) the entire path with spaces is one `argv` element. (3) `creates` checks that the marker is absent; the script only writes it upon completion. (4) `removes` runs when the path exists; validate paths and constrain deletion scope. (5) `failed_when: false` disables default failure detection; `assert` checks `rc == 0`. (6) check mode skips commands with unknown side effects; a marker enables filesystem-based prediction without executing the binary. (7) verify content/checksums/application state, not existence alone. (8) branch on facts if an OS-specific binary is needed, or use a portable module.
 
-## Tổng kết
+## Summary
 
-`ansible.builtin.command` phù hợp khi cần gọi một chương trình có sẵn trên managed node và không cần shell diễn giải chuỗi lệnh. `argv` truyền chương trình và tham số thành các phần tử riêng; `creates` và `removes` giới hạn việc thực thi dựa trên sự tồn tại của đường dẫn; `chdir` xác định thư mục làm việc; `register` và `changed_when`/`failed_when` giúp diễn giải kết quả. Các cơ chế này hỗ trợ tính lặp lại nhưng không thay thế module chuyên biệt hoặc xác minh nội dung, phiên bản và hậu điều kiện ứng dụng. Khi kết hợp inventory đúng, rẽ nhánh theo facts, kiểm tra trước thay đổi và triển khai có giới hạn, command là công cụ bổ trợ hữu ích trong quản lý cấu hình Ansible trên nhiều hệ điều hành.
+`ansible.builtin.command` is ideal when calling an existing binary on a managed node without needing shell string interpretation. `argv` passes the program and arguments as distinct elements; `creates` and `removes` gate execution on path existence; `chdir` sets the working directory; `register` alongside `changed_when`/`failed_when` interprets outcomes. These mechanisms aid repeatability but do not replace specialized modules or verifying content, versions, and application postconditions. Combined with accurate inventories, fact-based branching, pre-run checks, and scoped rollouts, `command` is a valuable supporting tool in multi-OS Ansible configuration management.

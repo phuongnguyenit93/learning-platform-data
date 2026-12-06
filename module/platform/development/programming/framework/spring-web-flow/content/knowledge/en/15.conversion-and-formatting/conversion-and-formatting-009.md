@@ -1,25 +1,25 @@
-# Thông báo lỗi khi dữ liệu không thể chuyển đổi
+# Error Reporting When Data Cannot Be Converted
 
-Trong chương **Chuyển đổi và định dạng**, bài này hướng dẫn cách xử lý khi Spring Web Flow nhận dữ liệu từ form nhưng không thể chuyển dữ liệu đó sang kiểu của model. Ví dụ, người dùng nhập `31/02/2026` vào trường ngày, nhập `abc` vào trường số tiền hoặc dùng định dạng ngày khác với định dạng ứng dụng đang chờ. Mục tiêu là giữ người dùng ở đúng bước, chỉ rõ trường bị lỗi, hiển thị thông báo dễ hiểu và cho phép họ sửa dữ liệu.
+Within the **Conversion and Formatting** chapter, this lesson shows how to handle situations where Spring Web Flow receives form input that cannot be converted into the model's target type. For instance, a user enters `31/02/2026` in a date field, types `abc` in a monetary field, or supplies a date format different from what the application expects. The goal is to keep the user on the right step, highlight the exact failing field, display an understandable error message, and let them correct the data.
 
-Spring Web Flow quản lý state, event và transition của quy trình nhiều bước; Spring Binding và Spring ConversionService đảm nhiệm việc gắn dữ liệu request vào model và chuyển đổi kiểu. Khi binding thất bại, flow cần xử lý thông báo ở view state hiện tại thay vì tiếp tục với model chưa hợp lệ. Đây là một phần quan trọng khi tích hợp Spring MVC, form binding và validation trong module `SPRING_WEB_FLOW`.
+Spring Web Flow manages states, events, and transitions of multi-step workflows; Spring Binding and Spring's ConversionService handle mapping request data onto the model and converting types. When binding fails, the flow must handle error messaging on the current view state rather than advancing with an invalid model. This is a key piece of integrating Spring MVC, form binding, and validation in the `SPRING_WEB_FLOW` module.
 
-## 1. Phân biệt lỗi chuyển đổi với lỗi validation
+## 1. Distinguishing Conversion Errors from Validation Errors
 
-Hai nhóm lỗi thường xuất hiện gần nhau nhưng có nguyên nhân khác nhau:
+Two error groups appear close together yet stem from different causes:
 
-| Loại lỗi | Ví dụ | Thời điểm phát hiện |
+| Error type | Example | When detected |
 | --- | --- | --- |
-| Lỗi chuyển đổi (conversion/binding) | Chuỗi `abc` không chuyển được thành `BigDecimal`; `31/02/2026` không phải ngày hợp lệ. | Khi dữ liệu request được bind vào thuộc tính model. |
-| Lỗi validation | Ngày `15/12/2026` chuyển đổi thành `LocalDate` thành công nhưng nằm ngoài thời hạn đặt. | Sau khi dữ liệu đã được chuyển thành kiểu phù hợp và được kiểm tra quy tắc. |
+| Conversion/binding error | String `abc` cannot convert to `BigDecimal`; `31/02/2026` is not a valid date. | When binding request data onto model properties. |
+| Validation error | Date `15/12/2026` converts cleanly to `LocalDate` but falls outside the booking window. | After data has been converted to the target type and checked against rules. |
 
-Ví dụ, thuộc tính `amount` có kiểu `BigDecimal`. Nếu request gửi `"abc"`, ConversionService không thể tạo số và phát sinh lỗi binding. Nếu request gửi `"125000"` và chuyển đổi thành công, nhưng số tiền nhỏ hơn mức tối thiểu của nghiệp vụ, đó là lỗi validation.
+For example, property `amount` has type `BigDecimal`. If the request sends `"abc"`, ConversionService cannot build a number and raises a binding error. If the request sends `"125000"` and converts successfully, yet the amount is below the business minimum, that is a validation error.
 
-Không nên gộp hai nhóm thành một thông báo chung. Lỗi chuyển đổi cần giải thích định dạng mong đợi; lỗi validation cần giải thích quy tắc nghiệp vụ. Khi phân loại đúng, người dùng biết phải sửa cách nhập hay thay đổi giá trị.
+Never collapse both categories into a single generic message. Conversion errors need to explain the expected format; validation errors need to explain the business rule. Proper classification tells the user whether to fix their input syntax or adjust the value.
 
-## 2. Khai báo model và binder trong view state
+## 2. Declaring the Model and Binder in a View State
 
-Giả sử flow đặt lịch có model `Booking` với hai thuộc tính `startDate` kiểu `LocalDate` và `amount` kiểu `BigDecimal`:
+Suppose a booking flow has a `Booking` model with two properties: `startDate` of type `LocalDate` and `amount` of type `BigDecimal`:
 
 ```java
 import java.math.BigDecimal;
@@ -47,7 +47,7 @@ public class Booking {
 }
 ```
 
-Khai báo model và chỉ định các thuộc tính được phép bind trong flow:
+Declare the model and specify which properties are permitted to bind inside the flow:
 
 ```xml
 <var name="booking" class="com.example.booking.Booking" />
@@ -64,43 +64,43 @@ Khai báo model và chỉ định các thuộc tính được phép bind trong f
 <view-state id="reviewBooking" view="booking/review" />
 ```
 
-Binder xác định những thuộc tính mà form được phép cập nhật và có thể đánh dấu trường bắt buộc. Khi người dùng gửi event `submit`, Web Flow bind các request parameter vào model. Nếu một giá trị không thể chuyển đổi, binding error được ghi nhận và view state có thể được render lại để người dùng sửa; flow không nên đi tiếp đến bước review với dữ liệu chưa bind hợp lệ.
+The binder identifies which properties the form may update and can mark fields as required. When the user triggers the `submit` event, Web Flow binds request parameters onto the model. If any value fails to convert, a binding error is recorded and the view state can re-render for the user to correct; the flow must not advance to the review step with unbound invalid data.
 
-Giới hạn danh sách thuộc tính trong binder còn giúp tránh mass assignment vào các trường nội bộ như `status`, `ownerId` hoặc `approved`. Chỉ mở binding cho dữ liệu thực sự do người dùng được phép cung cấp.
+Restricting the property list in the binder also prevents mass assignment onto internal fields like `status`, `ownerId`, or `approved`. Open binding only for data users are genuinely permitted to provide.
 
-## 3. Hiển thị lỗi ngay tại trường nhập liệu
+## 3. Displaying Errors Directly Next to Input Fields
 
-Trong JSP, Spring Form tag liên kết với model attribute và render lỗi theo đường dẫn thuộc tính:
+In JSP, Spring Form tags bind to the model attribute and render errors by property path:
 
 ```jsp
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
 
 <form:form method="post" modelAttribute="booking">
     <div>
-        <label for="startDate">Ngày bắt đầu (dd/MM/yyyy)</label>
+        <label for="startDate">Start date (dd/MM/yyyy)</label>
         <form:input path="startDate" id="startDate" />
         <form:errors path="startDate" cssClass="field-error" />
     </div>
 
     <div>
-        <label for="amount">Số tiền</label>
+        <label for="amount">Amount</label>
         <form:input path="amount" id="amount" />
         <form:errors path="amount" cssClass="field-error" />
     </div>
 
     <form:errors path="*" cssClass="form-error" />
     <input type="hidden" name="_flowExecutionKey" value="${flowExecutionKey}" />
-    <button type="submit" name="_eventId_submit" value="true">Tiếp tục</button>
+    <button type="submit" name="_eventId_submit" value="true">Continue</button>
 </form:form>
 ```
 
-`form:errors` với `path="startDate"` hiển thị lỗi gắn với trường ngày; `path="amount"` hiển thị lỗi của trường số tiền. `path="*"` có thể dùng để hiển thị các lỗi tổng quát của form. Không chỉ tô viền đỏ mà không có nội dung giải thích; thông báo cần nói định dạng nào được chấp nhận.
+`form:errors` with `path="startDate"` renders errors attached to the date field; `path="amount"` renders errors for the amount field. `path="*"` can display overall form-level errors. Never highlight a border red without an explanatory message; the message must state which format is accepted.
 
-Khi render lại view sau binding error, cần giữ lại dữ liệu người dùng đã nhập nếu có thể. Với trường ngày không chuyển đổi được, model không có một `LocalDate` hợp lệ để hiển thị lại qua `form:input`; tùy cơ chế binding/view, cần kiểm tra rằng giá trị request gốc và thông báo lỗi vẫn được giữ trong binding result để người dùng thấy nội dung đã nhập và sửa trực tiếp.
+When re-rendering the view after a binding error, preserve what the user typed whenever possible. For an unconvertible date field, the model holds no valid `LocalDate` to display back through `form:input`; depending on your binding/view setup, verify that the original request value and error message remain in the binding result so users see their input and can edit it directly.
 
-## 4. Cấu hình ConversionService cho flow
+## 4. Configuring ConversionService for the Flow
 
-Spring ConversionService cung cấp các converter và formatter dùng để chuyển đổi giá trị giữa chuỗi request và kiểu Java. Có thể đăng ký một `FormattingConversionServiceFactoryBean` rồi liên kết nó với flow builder services:
+Spring ConversionService supplies converters and formatters to convert values between request strings and Java types. You can register a `FormattingConversionServiceFactoryBean` and wire it into flow builder services:
 
 ```xml
 <bean id="conversionService"
@@ -122,13 +122,13 @@ Spring ConversionService cung cấp các converter và formatter dùng để chu
 </webflow:flow-registry>
 ```
 
-Registry dùng flow builder services để tạo flow. Khi cấu hình view factory hoặc validator riêng, có thể khai báo chúng cùng `flow-builder-services` theo phiên bản schema của dự án. Bảo đảm flow registry thực sự tham chiếu builder services có ConversionService mà ứng dụng vừa cấu hình; tạo bean nhưng không kết nối vào registry sẽ không thay đổi quá trình binding.
+The registry uses flow builder services to build flows. When configuring a custom view factory or validator, declare them on `flow-builder-services` per your project's schema version. Ensure the flow registry actually references the builder services carrying your configured ConversionService; defining a bean without wiring it into the registry changes nothing at binding time.
 
-Trong dự án Spring MVC, có thể dùng chung quy ước chuyển đổi giữa form MVC và flow nếu hai bên được cấu hình với cùng ConversionService. Việc dùng chung giúp ngày, số tiền và enum được đọc theo cùng quy tắc ở các màn hình thông thường lẫn các bước trong flow.
+In a Spring MVC project, MVC forms and flows can share conversion conventions if both are configured with the same ConversionService. Sharing ensures dates, monetary amounts, and enums follow identical rules on standard screens and across flow steps.
 
-## 5. Dùng annotation định dạng cho model
+## 5. Using Formatting Annotations on the Model
 
-Với các kiểu phổ biến, annotation của Spring có thể mô tả định dạng trực tiếp trên thuộc tính:
+For common types, Spring annotations can declare formatting directly on properties:
 
 ```java
 import java.math.BigDecimal;
@@ -148,13 +148,13 @@ public class Booking {
 }
 ```
 
-`@DateTimeFormat` cho biết định dạng chuỗi ngày cần parse và định dạng khi in. `@NumberFormat` mô tả cách parse/in số. Những annotation này cần được hỗ trợ bởi FormattingConversionService đang được sử dụng trong flow.
+`@DateTimeFormat` specifies the date string format for parsing and printing. `@NumberFormat` specifies number parsing/printing. These annotations must be supported by the `FormattingConversionService` active in the flow.
 
-Pattern `dd/MM/yyyy` là định dạng cố định. Nếu ứng dụng cần định dạng thay đổi theo locale, có thể dùng formatter dựa trên `Locale` thay vì khóa cứng pattern. Ngoài ra, trường HTML `input type="date"` thường gửi giá trị theo định dạng ISO `yyyy-MM-dd`; nếu dùng kiểu input này, converter phải chấp nhận định dạng ISO thay vì mong đợi `dd/MM/yyyy` từ trình duyệt.
+Pattern `dd/MM/yyyy` is a fixed format. If the application requires locale-sensitive formats, use a `Locale`-based formatter instead of hardcoding a pattern. Additionally, HTML `<input type="date">` fields typically submit values in ISO `yyyy-MM-dd`; when using that input type, converters must accept ISO rather than expecting `dd/MM/yyyy` from browsers.
 
-## 6. Viết Formatter để kiểm soát parse và print
+## 6. Writing a Formatter to Control Parse and Print
 
-Khi định dạng mặc định không đáp ứng yêu cầu, viết một `Formatter<T>`. Formatter có hai nhiệm vụ: `parse` chuyển chuỗi người dùng nhập thành object; `print` chuyển object thành chuỗi để hiển thị.
+When default formatting falls short, implement a `Formatter<T>`. A formatter has two jobs: `parse` turns user-entered strings into objects; `print` turns objects into strings for display.
 
 ```java
 import java.text.ParseException;
@@ -176,7 +176,7 @@ public class LocalDateFormatter implements Formatter<LocalDate> {
             return LocalDate.parse(text, formatter);
         } catch (DateTimeParseException ex) {
             ParseException parseException = new ParseException(
-                    "Ngày không đúng định dạng theo ngôn ngữ đang chọn.",
+                    "Date does not match the format for the selected language.",
                     Math.max(ex.getErrorIndex(), 0));
             parseException.initCause(ex);
             throw parseException;
@@ -192,36 +192,36 @@ public class LocalDateFormatter implements Formatter<LocalDate> {
 }
 ```
 
-Formatter nhận `Locale` nên có thể parse/print theo ngôn ngữ hiện tại. Khi parse thất bại, nó ném `ParseException` với nguyên nhân gốc được giữ lại; ConversionService dùng lỗi này để tạo binding error. Không trả về một ngày mặc định khi parse sai, vì như vậy người dùng có thể vô tình xác nhận một ngày khác với nội dung đã nhập.
+`Formatter` receives `Locale`, enabling parsing and printing in the active language. When parsing fails, it throws `ParseException` with the underlying cause preserved; ConversionService uses this failure to produce a binding error. Never return a fallback date when parsing fails, or the user might inadvertently confirm a different date from what they typed.
 
-Nếu chỉ cần chuyển đổi một kiểu sang kiểu khác mà không cần định dạng theo locale, có thể đăng ký `Converter<S,T>`. Converter nên báo lỗi rõ ràng khi đầu vào không hợp lệ. Dùng Formatter cho dữ liệu hiển thị/nhập liệu có quy tắc locale; dùng Converter cho chuyển đổi kiểu tổng quát.
+If you only need to convert one type to another without locale formatting, register a `Converter<S,T>`. Converters should throw clear exceptions on invalid input. Use `Formatter` for UI input/display governed by locale rules; use `Converter` for general-purpose type conversion.
 
-## 7. Viết thông báo lỗi dễ hiểu bằng MessageSource
+## 7. Writing Clear Error Messages with MessageSource
 
-Spring Binding tạo message code cho lỗi chuyển đổi. Các code thường được phân giải từ cụ thể đến tổng quát, dựa trên loại lỗi, tên object, tên field và kiểu đích. Ví dụ với model `booking`, field `startDate` có kiểu `LocalDate`, có thể khai báo các mức thông báo trong `messages.properties`:
-
-```properties
-typeMismatch.booking.startDate=Ngày bắt đầu phải theo định dạng dd/MM/yyyy.
-typeMismatch.startDate=Vui lòng nhập ngày hợp lệ theo định dạng dd/MM/yyyy.
-typeMismatch.java.time.LocalDate=Giá trị ngày không hợp lệ.
-typeMismatch=Giá trị nhập không đúng định dạng.
-```
-
-Với trường `amount`:
+Spring Binding generates message codes for conversion failures. Codes are typically resolved from most specific to most general based on error type, object name, field name, and target type. For example, on model `booking`, field `startDate` of type `LocalDate`, you can define message tiers in `messages.properties`:
 
 ```properties
-typeMismatch.booking.amount=Số tiền phải là một giá trị số hợp lệ.
+typeMismatch.booking.startDate=Start date must match dd/MM/yyyy format.
+typeMismatch.startDate=Please enter a valid date in dd/MM/yyyy format.
+typeMismatch.java.time.LocalDate=Invalid date value.
+typeMismatch=Entered value is not in the expected format.
 ```
 
-Các mã trên là ví dụ theo quy tắc message code phổ biến của Spring; object name, field name và target type thực tế phải khớp model và ConversionService của ứng dụng. Nếu thông báo không được hiển thị, hãy kiểm tra binding error code thực tế và cấu hình `MessageSource` mà MVC/Web Flow sử dụng. Đừng giả định mọi lỗi custom formatter đều có đúng một mã giống nhau ở mọi phiên bản.
+For the `amount` field:
 
-Thông báo tốt nên trả lời ba điều: trường nào có lỗi, định dạng mong đợi là gì và một ví dụ hợp lệ. Tránh hiển thị nguyên văn stack trace hoặc tên exception Java cho người dùng.
+```properties
+typeMismatch.booking.amount=Amount must be a valid numeric value.
+```
 
-## 8. Thêm lỗi nghiệp vụ sau khi chuyển đổi thành công
+These keys illustrate Spring's standard message code convention; actual object names, field names, and target types must match your model and ConversionService. If messages fail to render, inspect the exact binding error codes and the `MessageSource` configured for MVC/Web Flow. Never assume every custom formatter failure yields the exact same code across versions.
 
-ConversionService chỉ xác nhận có thể chuyển chuỗi sang kiểu Java. Nó không biết ngày đặt còn nằm trong thời hạn hay số tiền có đạt mức tối thiểu hay không. Sau binding, validator nghiệp vụ cần kiểm tra các quy tắc đó.
+A good message answers three things: which field failed, what format is expected, and a valid example. Avoid showing raw stack traces or Java exception class names to users.
 
-Ví dụ một validator thêm lỗi vào `MessageContext`:
+## 8. Adding Business Errors After Successful Conversion
+
+ConversionService only verifies that a string can convert to a Java type. It does not know whether the booking date falls within an allowed window or whether the amount meets a minimum threshold. After binding, a business validator must check those rules.
+
+Example validator adding errors to `MessageContext`:
 
 ```java
 import java.time.LocalDate;
@@ -237,20 +237,20 @@ public class BookingValidator {
                     .error()
                     .source("startDate")
                     .code("booking.startDate.past")
-                    .defaultText("Ngày bắt đầu phải từ hôm nay trở đi.")
+                    .defaultText("Start date must be today or later.")
                     .build());
         }
     }
 }
 ```
 
-Thông báo này là lỗi nghiệp vụ trên một `LocalDate` đã được chuyển đổi thành công. Nó khác với lỗi `typeMismatch` khi chuỗi ngày không parse được. Flow có thể gọi validator ở bước submit theo cách cấu hình validator của dự án; chỉ cho phép transition sang bước tiếp theo khi không còn lỗi. Nếu dùng validation tích hợp của view state, hãy cấu hình validator theo flow builder services và tuân theo quy ước validation của phiên bản đang chạy.
+This message is a business error on a `LocalDate` that already converted cleanly. It differs from a `typeMismatch` error when a date string fails to parse. The flow can invoke the validator on submit per your project's validator configuration, allowing transitions to the next step only when no errors remain. If using built-in view-state validation, configure the validator on flow builder services and follow your running version's validation conventions.
 
-Với quy tắc cần kiểm tra lại ngay trước thao tác xác nhận như còn chỗ, giá hiện tại hoặc quyền đặt, service nghiệp vụ vẫn phải kiểm tra lần nữa. Validation của form không thay thế kiểm tra ở ranh giới lưu dữ liệu.
+For rules that must be re-checked right before confirmation—such as availability, current pricing, or booking permissions—the business service must still verify them again. Form validation never replaces checks at the persistence boundary.
 
-## 9. Xử lý lỗi chuyển đổi trong hành trình nhiều bước
+## 9. Handling Conversion Errors in a Multi-Step Journey
 
-Một flow nhập thông tin đặt lịch có thể được mô hình hóa như sau:
+A booking entry flow can be modeled as follows:
 
 ```xml
 <view-state id="editBooking" view="booking/edit" model="booking">
@@ -268,54 +268,54 @@ Một flow nhập thông tin đặt lịch có thể được mô hình hóa nh�
 <end-state id="complete" view="booking/complete" />
 ```
 
-Luồng xử lý thông thường:
+Typical processing flow:
 
-1. Người dùng mở `editBooking`; Web Flow cung cấp model `booking` cho view.
-2. Người dùng gửi event `submit` cùng các request parameter.
-3. Binder chuyển `startDate` thành `LocalDate` và `amount` thành `BigDecimal`.
-4. Nếu conversion thành công, các bước validation được thực hiện theo cấu hình và flow có thể chuyển đến `reviewBooking`.
-5. Nếu conversion thất bại, lỗi được gắn với field trong message context/binding result; view nhập liệu được hiển thị lại để người dùng sửa.
-6. Sau khi người dùng sửa và gửi lại, flow tiếp tục khi dữ liệu có thể bind và vượt qua validation.
+1. User opens `editBooking`; Web Flow exposes the `booking` model to the view.
+2. User triggers the `submit` event with request parameters.
+3. Binder converts `startDate` to `LocalDate` and `amount` to `BigDecimal`.
+4. If conversion succeeds, configured validation runs and the flow can transition to `reviewBooking`.
+5. If conversion fails, errors attach to the fields in message context/binding result; the entry view re-renders so the user can fix them.
+6. After the user corrects and resubmits, the flow proceeds once data binds and passes validation.
 
-Nếu ứng dụng cần nhánh riêng cho lỗi nghiệp vụ, hãy dùng validator hoặc service trả kết quả có tên rõ ràng. Không nên dùng một transition `error` chung để xử lý mọi lỗi chuyển đổi nếu framework đã giữ người dùng ở view state và gắn lỗi cho đúng field.
+If the application needs a dedicated branch for business failures, use a validator or a service returning named outcomes. Never add a generic `error` transition for conversion failures when the framework already keeps the user on the view state and binds errors to the right fields.
 
-## 10. Kiểm thử conversion và thông báo
+## 10. Testing Conversion and Error Messages
 
-Kiểm thử nên xác nhận cả quá trình parse, thông báo và hành vi của flow:
+Tests should verify parsing, error messages, and flow behavior:
 
-| Lớp kiểm thử | Trường hợp | Kết quả cần xác nhận |
+| Test layer | Case | Expected outcome |
 | --- | --- | --- |
-| Formatter unit test | Ngày hợp lệ theo locale | Parse ra đúng `LocalDate`; print cho ra chuỗi theo locale. |
-| Formatter unit test | Ngày sai định dạng hoặc không tồn tại | Ném `ParseException`; không trả về ngày mặc định. |
-| ConversionService test | Chuỗi số hợp lệ và không hợp lệ | Chuyển đổi đúng hoặc phát sinh conversion failure. |
-| Flow execution test | Gửi ngày sai qua view state | Flow giữ người dùng ở view nhập liệu và có field error. |
-| Flow execution test | Gửi ngày hợp lệ nhưng vi phạm nghiệp vụ | Conversion thành công, validator tạo lỗi nghiệp vụ riêng. |
-| MVC integration test | Render lại form sau lỗi | Thông báo đúng field, đúng ngôn ngữ và dữ liệu người dùng có thể sửa. |
+| Formatter unit test | Valid date for locale | Parses into exact `LocalDate`; `print` produces locale-formatted string. |
+| Formatter unit test | Malformed or non-existent date | Throws `ParseException`; never returns a fallback date. |
+| ConversionService test | Valid and invalid numeric strings | Converts properly or raises conversion failure. |
+| Flow execution test | Submit invalid date to view state | Flow keeps user on entry view with field error. |
+| Flow execution test | Submit valid date violating business rule | Conversion succeeds; validator creates a separate business error. |
+| MVC integration test | Re-render form after error | Error appears on right field, right language, and user can edit input. |
 
-Một flow execution test có thể khởi chạy flow bằng `MockExternalContext`, đặt request parameter sai rồi resume execution. Xác nhận state vẫn là `editBooking`, message context có error và state `reviewBooking` chưa được kích hoạt. Tiếp đó gửi dữ liệu hợp lệ và xác nhận flow chuyển tiếp bình thường.
+A flow execution test can launch the flow with `MockExternalContext`, supply invalid request parameters, and resume execution. Assert the state remains `editBooking`, the message context contains errors, and `reviewBooking` has not been entered. Then submit valid inputs and confirm the flow advances normally.
 
-Với thông báo theo locale, chạy ít nhất hai test locale được ứng dụng hỗ trợ. Đừng chỉ kiểm tra rằng có một message; hãy xác nhận nội dung thông báo và định dạng chuỗi mà người dùng cần nhập. Trong MVC integration test, kiểm tra view thực tế vì message code có thể được tạo đúng nhưng `MessageSource` hoặc tag hiển thị lỗi chưa được cấu hình.
+For localized messages, run tests under at least two locales supported by the app. Do not merely assert that some message exists; assert the message text and expected input format shown to users. In MVC integration tests, inspect the actual rendered view, since message codes might be emitted properly while `MessageSource` or error tags are misconfigured.
 
-## 11. Lỗi thường gặp và cách khắc phục
+## 11. Common Issues and Fixes
 
-- **Ngày nhập theo `dd/MM/yyyy` nhưng converter chờ ISO:** đồng bộ pattern giữa Formatter, annotation và hướng dẫn trên form; kiểm tra thêm nếu dùng `input type="date"`.
-- **Số tiền dùng dấu phẩy nhưng parser hiểu dấu chấm:** cấu hình locale và NumberFormatter thống nhất; không tự thay dấu phân cách bằng phép thay chuỗi tùy tiện.
-- **Đã tạo Formatter nhưng flow vẫn dùng converter mặc định:** kiểm tra `conversion-service` được gắn vào `flow-builder-services` của registry đang chạy.
-- **Thông báo lỗi chỉ hiện ở đầu form:** dùng `form:errors` với đúng field path và có thể thêm vùng tổng hợp lỗi.
-- **Thông báo chỉ hiện mã `typeMismatch`:** cấu hình MessageSource với code phù hợp và xác nhận object name/field name thực tế.
-- **Flow vẫn đi tiếp khi dữ liệu không bind được:** kiểm tra cách view state nhận event, binder và validator; không bỏ qua binding errors trong custom action.
-- **Lỗi conversion bị hiển thị như lỗi nghiệp vụ:** tách message code và quy tắc validation; giải thích định dạng mong đợi riêng.
-- **Parse sai nhưng hệ thống tự điền giá trị mặc định:** loại bỏ fallback che lỗi; chỉ dùng mặc định khi nghiệp vụ xác định trường đó là tùy chọn.
+- **Date entered as `dd/MM/yyyy` while converter expects ISO:** align patterns across Formatter, annotations, and form instructions; double-check if using `input type="date"`.
+- **Amounts use commas while parser expects dots:** configure locale and NumberFormatter consistently; never rewrite separators with ad-hoc string replacements.
+- **Created a Formatter yet flow still uses default converter:** verify `conversion-service` attached to `flow-builder-services` on the active flow registry.
+- **Errors only show at top of form:** use `form:errors` with the exact field path alongside an optional summary area.
+- **UI displays raw `typeMismatch` code:** configure `MessageSource` with matching keys and verify actual object/field names.
+- **Flow advances even when data fails to bind:** check how the view state handles events, binders, and validators; never ignore binding errors in custom actions.
+- **Conversion errors look like business errors:** separate message codes from validation rules; explain the expected format distinctly.
+- **Parse fails yet system populates a default value:** remove error-masking fallbacks; use defaults only when business rules explicitly define a field as optional.
 
-## 12. Checklist trước khi hoàn tất form
+## 12. Checklist Before Finalizing a Form
 
-- Model có kiểu dữ liệu phù hợp với giá trị nghiệp vụ, chẳng hạn `LocalDate` và `BigDecimal`.
-- Binder chỉ cho phép các thuộc tính người dùng được cập nhật.
-- ConversionService/Formatter được đăng ký và thực sự gắn với flow registry.
-- Định dạng hiển thị, định dạng parse và locale trên giao diện thống nhất.
-- Lỗi conversion được gắn với đúng field và có thông báo dễ hiểu.
-- Lỗi validation được phân biệt với lỗi conversion.
-- Flow không chuyển sang bước tiếp theo khi dữ liệu bind hoặc validation thất bại.
-- Unit test, flow execution test và MVC integration test bao phủ cả dữ liệu hợp lệ lẫn sai.
+- Model uses proper Java types matching domain values, such as `LocalDate` and `BigDecimal`.
+- Binder permits only the properties users are allowed to update.
+- ConversionService/Formatter is registered and genuinely wired to the flow registry.
+- Display format, parse format, and UI locale align consistently.
+- Conversion errors attach to the right field with understandable messages.
+- Validation errors are clearly separated from conversion errors.
+- Flow never transitions forward when binding or validation fails.
+- Unit tests, flow execution tests, and MVC integration tests cover both valid and invalid inputs.
 
-Khi các điều kiện này được đáp ứng, người dùng có thể sửa dữ liệu ngay tại bước nhập liệu, còn flow chỉ chuyển tiếp khi model có kiểu dữ liệu hợp lệ và đáp ứng quy tắc nghiệp vụ. Việc định dạng và thông báo lỗi nhất quán cũng giúp các form trong Spring MVC và Spring Web Flow có cùng trải nghiệm.
+When all these checks hold, users can correct mistakes directly on the entry step, while the flow advances only when the model holds valid typed values satisfying business rules. Consistent formatting and error reporting also ensure Spring MVC forms and Spring Web Flow journeys deliver a unified experience.

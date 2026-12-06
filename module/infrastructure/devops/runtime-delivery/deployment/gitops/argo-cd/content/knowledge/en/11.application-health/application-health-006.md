@@ -1,84 +1,84 @@
-# Bổ sung health assessment cho custom resource khi cần
+# Adding Health Assessments for Custom Resources When Needed
 
-Custom resource có thể được đồng bộ thành công nhưng Argo CD vẫn thiếu thông tin để biết operator đã hoàn thành công việc hay chưa. Một đối tượng đã tồn tại trong Kubernetes chưa đủ chứng minh cơ sở dữ liệu đã nhận kết nối, bản phát hành đã sẵn sàng hoặc chứng chỉ đã được cấp. Custom health assessment chuyển tín hiệu do controller công bố thành trạng thái có ý nghĩa trong Argo CD.
+A Custom Resource can sync successfully while Argo CD still lacks information on whether the operator has finished its work. An object existing in Kubernetes does not prove a database accepts connections, a release is ready, or a certificate has been issued. Custom health assessments translate controller-published signals into meaningful Argo CD statuses.
 
-Mục tiêu là xây dựng phép đánh giá có thể giải thích và kiểm chứng. Khi trả về `Healthy`, người vận hành phải chỉ ra được bằng chứng trong đối tượng đang đọc. Khi dữ liệu chưa đủ hoặc còn thuộc lần cấu hình trước, kết quả phải thể hiện đang chờ. Một script luôn trả về `Healthy` làm giao diện đẹp hơn nhưng loại bỏ thông tin cần thiết cho vận hành.
+The goal is building an explainable, verifiable evaluation. When returning `Healthy`, an operator must be able to point to evidence inside the inspected object. When data is insufficient or still belongs to a prior configuration, the outcome must reflect waiting. A script that always returns `Healthy` makes the UI prettier while stripping away essential operational signals.
 
-## 1. Xác định có cần viết health check riêng không
+## 1. Decide whether a custom health check is actually needed
 
-Trước khi thêm cấu hình, ghi nhận phiên bản Argo CD, phiên bản CRD, phiên bản operator và group/kind chính xác của resource. Kiểm tra health check đã được cung cấp trong phiên bản Argo CD đang dùng. Một script trong nhánh phát triển của dự án chưa chứng minh bản cài đặt hiện tại đã có cùng hành vi.
+Before adding configuration, record your Argo CD version, CRD version, operator version, and the resource's exact group/kind. Check health checks already bundled in your Argo CD version. A script on the project's development branch does not prove your current installation shares that behavior.
 
-Các tình huống phù hợp để bổ sung hoặc điều chỉnh đánh giá gồm:
+Situations suited for adding or adjusting an assessment include:
 
-- CR chưa có health check và nhóm cần dùng trạng thái của nó để theo dõi việc triển khai.
-- Health check hiện tại đọc trường status đã thay đổi sau khi operator nâng cấp.
-- Phép đánh giá đang nhận trạng thái cũ là đã sẵn sàng, dù controller chưa xử lý spec mới.
-- Operator có trạng thái tạm dừng hoặc lỗi kết thúc nhưng giao diện chưa thể hiện được sự khác biệt.
+- The CR has no health check yet and the team needs its status to track deployments.
+- The existing health check reads status fields that changed after an operator upgrade.
+- The current evaluation treats an old state as ready even though the controller has not processed the new spec.
+- The operator exposes paused or terminal failure states that the UI fails to distinguish.
 
-Nếu resource đang `Progressing` vì operator mất quyền truy cập, không tạo được Pod hoặc không kết nối được dịch vụ ngoài, sửa health check không giải quyết nguyên nhân đó. Trước hết phải xác định script đọc sai tín hiệu hay controller thực sự chưa đạt điều kiện mong muốn.
+If a resource is `Progressing` because the operator lost permissions, cannot create Pods, or cannot reach an external service, editing the health check will not solve that cause. First distinguish whether the script misreads signals or the controller genuinely has not met desired conditions.
 
-Tài liệu Argo CD khuyến nghị đọc tài liệu hoặc mã controller vì các CRD không có một định dạng status chung. Đánh giá sức khỏe của resource cũng chỉ có đối tượng đó làm đầu vào; controller phải phản ánh tình trạng tài nguyên con vào status nếu muốn dùng tín hiệu ấy. [Resource Health của Argo CD](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/)
+Argo CD documentation advises reading controller docs or code because CRDs have no single universal status schema. A resource's health assessment also receives only that object as input; the controller must reflect child resource state in status if those signals are to be used. [Argo CD Resource Health](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/)
 
-## 2. Hiểu đường đi của thông tin
+## 2. Understand the flow of information
 
-Có thể hình dung quá trình như sau:
+You can picture the flow as:
 
 ~~~text
-Git: spec mong muốn
+Git: desired spec
         |
         v
-Argo CD đồng bộ CustomResource
+Argo CD syncs CustomResource
         |
         v
-Operator xử lý spec và cập nhật status
+Operator processes spec and updates status
         |
         v
-Health script đọc obj của CustomResource
+Health script inspects CustomResource obj
         |
         v
-Trạng thái resource trong Argo CD
+Resource status in Argo CD
         |
         v
-Đánh giá Application cùng các resource liên quan
+Application evaluated alongside related resources
 ~~~
 
-Có ba trách nhiệm khác nhau:
+There are three distinct responsibilities:
 
-| Thành phần | Trách nhiệm cần giữ rõ |
+| Component | Responsibility to keep clear |
 | --- | --- |
-| Argo CD sync | Đưa cấu hình mong muốn tới Kubernetes |
-| Operator | Thực hiện công việc của CR và công bố kết quả |
-| Health assessment | Diễn giải bằng chứng controller đã công bố |
+| Argo CD sync | Delivers desired configuration to Kubernetes |
+| Operator | Executes CR work and publishes results |
+| Health assessment | Interprets evidence published by the controller |
 
-Script không cài operator, không tạo CRD, không gọi Helm để hoàn thành một thao tác còn thiếu và không cập nhật status thay cho controller. Nếu status không chứa thông tin về việc nhận lưu lượng, script cũng không thể suy ra điều đó chỉ từ tên resource.
+The script does not install operators, create CRDs, invoke Helm to finish missing work, or update status on the controller's behalf. If status lacks traffic-readiness info, the script cannot deduce it from the resource name alone.
 
-Kubernetes cho phép mở rộng API bằng custom resource; khi kết hợp với custom controller, chúng tạo ra API khai báo để controller đưa hệ thống về trạng thái mong muốn. Vì thế, cần tìm hiểu cả CRD lẫn hành vi controller, không chỉ nhìn schema của một đối tượng. [Custom Resources của Kubernetes](https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/custom-resources/)
+Kubernetes supports extending the API with custom resources; paired with custom controllers, they form declarative APIs where controllers reconcile systems toward desired state. Therefore, examine both the CRD schema and controller behavior, not just a single object's schema. [Kubernetes Custom Resources](https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/custom-resources/)
 
-## 3. Viết hợp đồng status trước khi viết Lua
+## 3. Write the status contract before writing Lua
 
-Lấy vài bản chụp thực tế của CR: vừa tạo, đang xử lý, đã sẵn sàng, lỗi cấu hình, lỗi tạm thời, tạm dừng và thay đổi spec sau khi từng sẵn sàng. Giữ nguyên toàn bộ status khi phân tích. Không chỉ giữ lại condition `Ready=True` vì phần bị bỏ có thể chứa tín hiệu đang phát hành hoặc lỗi có mức ưu tiên cao hơn.
+Capture real snapshots of the CR: freshly created, reconciling, ready, configuration error, transient error, suspended, and spec updated after previously being ready. Keep the entire status intact during analysis. Do not keep only `Ready=True`, as omitted fields may hold higher-priority rollout or failure signals.
 
-Với mỗi trường được sử dụng, trả lời các câu hỏi sau:
+For each field used, answer:
 
-| Câu hỏi | Ý nghĩa đối với phép đánh giá |
+| Question | Implication for evaluation |
 | --- | --- |
-| Ai ghi trường này? | Biết controller nào chịu trách nhiệm và cần xem log ở đâu |
-| Khi nào trường được cập nhật? | Phân biệt đã tiếp nhận yêu cầu với đã hoàn thành |
-| Trường có thể vắng mặt không? | Xác định kết quả khi CR vừa tạo hoặc operator chưa chạy |
-| Tín hiệu thuộc generation nào? | Tránh dùng kết quả của spec trước |
-| `False` biểu thị đang chờ hay thất bại? | Không biến mọi giai đoạn bình thường thành `Degraded` |
-| Có thể có nhiều condition cùng lúc không? | Cần thứ tự ưu tiên rõ ràng, không phụ thuộc thứ tự danh sách |
-| Tạm dừng được xác nhận bằng spec hay status? | Phân biệt yêu cầu tạm dừng với controller đã thực hiện |
+| Who writes this field? | Identifies the responsible controller and where to read logs |
+| When is the field updated? | Distinguishes request intake from completion |
+| Can the field be absent? | Defines outcome when CR is brand new or controller hasn't run |
+| Which generation does the signal belong to? | Avoids reusing results from a previous spec |
+| Does `False` mean waiting or failed? | Prevents turning normal progress phases into `Degraded` |
+| Can multiple conditions coexist? | Requires explicit precedence independent of list order |
+| Is suspension confirmed in spec or status? | Separates a suspend request from controller execution |
 
-`Ready`, `Available`, `Synced`, `Reconciling` và `Failed` không có một cách ghép chung áp dụng cho mọi operator. Chẳng hạn, condition mang tên `Synced` có thể chỉ nói controller đã gửi cấu hình tới hệ thống ngoài; nó chưa chắc xác nhận hệ thống đó phục vụ được người dùng.
+`Ready`, `Available`, `Synced`, `Reconciling`, and `Failed` do not share one universal composition across all operators. For example, a `Synced` condition might only mean the controller pushed config to an external system; it does not necessarily confirm that system serves users.
 
-Một kết luận hữu ích thường có dạng: “Với operator phiên bản này, Ready=True chỉ được ghi khi các kiểm tra A và B hoàn tất; condition có observedGeneration để xác định spec đã được đánh giá”. Từ đó mới viết quy tắc ánh xạ sang health.
+A useful contract statement looks like: "For this operator version, `Ready=True` is only written once checks A and B complete; the condition carries `observedGeneration` indicating the evaluated spec." From there, write the health mapping rules.
 
-## 4. Phân biệt generation với thông tin thời gian
+## 4. Distinguish generation from timestamps
 
-`metadata.generation` gắn với thế hệ cấu hình của đối tượng theo cách API đó quản lý. `observedGeneration` do controller công bố cho biết thế hệ mà kết quả đánh giá dựa vào, nếu controller thực hiện hợp đồng này.
+`metadata.generation` tracks the object's configuration generation per API rules. `observedGeneration` published by the controller indicates which generation an evaluation reflects, if the controller implements this contract.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 metadata:
@@ -91,32 +91,32 @@ status:
       observedGeneration: 7
 ~~~
 
-CR từng sẵn sàng ở generation 7. Spec hiện đã chuyển sang generation 8. Tín hiệu ở trên chưa chứng minh generation 8 sẵn sàng; một phép đánh giá phù hợp phải chờ controller cập nhật kết quả mới.
+The CR was previously ready at generation 7. Spec has now moved to generation 8. The signal above does not prove generation 8 is ready; a proper evaluation must wait for the controller to publish updated results.
 
-Định nghĩa `metav1.Condition` của Kubernetes mô tả `observedGeneration` trên condition là generation mà condition được thiết lập dựa trên đó. Nếu giá trị nhỏ hơn generation hiện tại thì condition đã cũ so với cấu hình hiện tại. [Định nghĩa Condition trong Kubernetes apimachinery](https://github.com/kubernetes/apimachinery/blob/master/pkg/apis/meta/v1/types.go)
+Kubernetes' `metav1.Condition` definition describes `observedGeneration` on a condition as the generation that the condition was set based upon. If it is lower than current generation, the condition is stale relative to current config. [Condition definition in Kubernetes apimachinery](https://github.com/kubernetes/apimachinery/blob/master/pkg/apis/meta/v1/types.go)
 
-Không dùng `metadata.resourceVersion` để thay thế phép so sánh này. Việc status được cập nhật có thể làm resourceVersion đổi nhưng không tự chứng minh controller đã hoàn thành spec mới. `lastTransitionTime` cũng không phải mã phiên bản cấu hình: condition có thể giữ nguyên `True` qua nhiều lần đối soát và không đổi thời điểm chuyển trạng thái.
+Do not substitute `metadata.resourceVersion` for this comparison. Updating status can increment `resourceVersion` without proving the controller finished the new spec. `lastTransitionTime` is not a config version either: a condition can remain `True` across reconciliations without updating its transition timestamp.
 
-Chỉ yêu cầu observedGeneration nếu controller thực sự cung cấp và sử dụng đúng trường đó. Thêm một điều kiện bắt buộc vào script cho CRD không bao giờ ghi trường tương ứng sẽ khiến resource chờ vô hạn. Khi API không có cách nhận biết kết quả đã cũ, cần tìm tín hiệu tương đương được operator cam kết hoặc cải thiện status của operator.
+Only require `observedGeneration` if the controller actually populates and maintains that field. Enforcing a mandatory field check on a CRD that never writes it will stall the resource in waiting forever. When an API lacks a staleness indicator, identify equivalent controller commitments or improve the operator's status.
 
-## 5. Hợp đồng minh họa cho Delivery
+## 5. Illustrative contract for Delivery
 
-Phần tiếp theo dùng CR giả định `platform.example.com/Delivery` để trình bày thuật toán. Đây là mô hình phục vụ học tập, không phải một CRD có sẵn để cài bằng các ví dụ dưới đây.
+The sections below use a hypothetical CR `platform.example.com/Delivery` to explain the algorithm. This is a teaching model, not a pre-existing CRD you can install with these examples.
 
-Giả sử operator của nhóm công bố hợp đồng sau:
+Suppose the team's operator publishes this contract:
 
-- `status.observedGeneration` bắt buộc có sau khi operator bắt đầu đánh giá cấu hình.
-- Mỗi condition có `type`, `status` và `observedGeneration`; chỉ condition của generation hiện tại được dùng để kết luận.
-- Mỗi loại condition xuất hiện tối đa một lần.
-- `Ready=True` xác nhận các tiêu chí sẵn sàng của Delivery đã đạt.
-- `Failed=True` biểu thị lỗi kết thúc cần can thiệp; nó được ưu tiên cao hơn Ready.
-- `Suspended=True` xác nhận controller đã tạm dừng; nó được ưu tiên sau Failed.
-- `Ready=False` hoặc `Ready=Unknown`, khi không có Failed hay Suspended hiện hành, biểu thị chưa đủ điều kiện sẵn sàng.
-- Condition cũ có thể còn trong danh sách trong lúc controller cập nhật kết quả.
+- `status.observedGeneration` is required once the operator begins evaluating config.
+- Every condition has `type`, `status`, and `observedGeneration`; only conditions for the current generation are used for conclusions.
+- Each condition type appears at most once.
+- `Ready=True` confirms Delivery readiness criteria passed.
+- `Failed=True` indicates a terminal error requiring intervention; it takes precedence over Ready.
+- `Suspended=True` confirms the controller paused reconciliation; it takes precedence after Failed.
+- `Ready=False` or `Ready=Unknown`, absent current Failed or Suspended, indicates criteria are not yet met.
+- Old conditions may remain in the list while the controller updates results.
 
-Đây là lựa chọn cụ thể của ví dụ. Không sao chép những ý nghĩa này sang operator khác chỉ vì cùng dùng tên `Ready` hoặc `Failed`.
+These are choices specific to this example. Do not copy these semantics onto another operator solely because it also uses `Ready` or `Failed`.
 
-Một đối tượng đã sẵn sàng theo hợp đồng:
+An object ready per the contract:
 
 ~~~yaml
 apiVersion: platform.example.com/v1alpha1
@@ -138,28 +138,28 @@ status:
       lastTransitionTime: "2026-11-30T01:00:00Z"
 ~~~
 
-Các trường `status: "True"` trong condition là chuỗi. Chúng khác với boolean YAML `true`. Viết và kiểm thử với đúng kiểu dữ liệu mà API thực tế trả về.
+Condition `status: "True"` values are strings. They differ from YAML boolean `true`. Write and test against the exact data types the real API returns.
 
-## 6. Đặt thuật toán theo thứ tự ưu tiên
+## 6. Define the algorithm in priority order
 
-Trước khi xem cú pháp cấu hình, viết logic bằng ngôn ngữ tự nhiên:
+Before looking at config syntax, write the logic in plain language:
 
-1. Mặc định là `Progressing` vì chưa có bằng chứng sẵn sàng.
-2. Nếu thiếu metadata, generation hoặc status cần thiết, tiếp tục chờ với thông báo cụ thể.
-3. Nếu status chưa quan sát generation hiện tại, tiếp tục chờ.
-4. Lọc condition theo generation hiện tại.
-5. Nếu `Failed=True` hiện hành, trả `Degraded`.
-6. Nếu `Suspended=True` hiện hành, trả `Suspended`.
-7. Nếu `Ready=True` hiện hành, trả `Healthy`.
-8. Các trường hợp còn lại trả `Progressing` với thông điệp đang chờ.
+1. Default to `Progressing` since readiness evidence is not yet present.
+2. If required metadata, generation, or status is missing, keep waiting with a specific message.
+3. If status has not observed the current generation, keep waiting.
+4. Filter conditions to the current generation.
+5. If current `Failed=True`, return `Degraded`.
+6. If current `Suspended=True`, return `Suspended`.
+7. If current `Ready=True`, return `Healthy`.
+8. Otherwise return `Progressing` with a waiting message.
 
-Điểm quan trọng là đọc hết danh sách condition trước khi chọn kết luận. Nếu gặp Ready=True rồi trả Healthy ngay, script có thể bỏ qua Failed=True ở phần tử phía sau. Đổi thứ tự hai condition khi đó sẽ đổi sức khỏe của resource dù nội dung thực tế không đổi.
+Crucially, scan the full conditions list before choosing a conclusion. Returning Healthy immediately upon seeing `Ready=True` can miss `Failed=True` later in the array. Reordering two conditions would then flip resource health even though actual meaning did not change.
 
-Quy tắc ưu tiên phải phản ánh hợp đồng operator. Ví dụ này cố ý ưu tiên lỗi để không che một mâu thuẫn Ready=True và Failed=True. Với một API khác, condition lỗi cũ có thể được giữ lại theo thiết kế; cách xử lý khi ấy phải dựa vào generation, reason và tài liệu của API đó.
+Precedence rules must reflect the operator contract. This example intentionally prioritizes failure so conflicting `Ready=True` and `Failed=True` are never masked. For another API, an old failure condition might persist by design; handling must then rely on generation, reason, and that API's documentation.
 
-## 7. Cấu hình health check trong argocd-cm
+## 7. Configuring the health check in argocd-cm
 
-Argo CD hỗ trợ cấu hình health theo group/kind trong `argocd-cm`. Ví dụ dưới đây minh họa phần cấu hình cho Delivery, với namespace cài Argo CD là `argocd`:
+Argo CD supports configuring health per group/kind in `argocd-cm`. The example below illustrates configuring Delivery, assuming Argo CD is installed in namespace `argocd`:
 
 ~~~yaml
 apiVersion: v1
@@ -233,75 +233,75 @@ data:
     return hs
 ~~~
 
-`obj` là đối tượng resource mà Argo CD đưa vào script. Kết quả trả về là một bảng Lua có `status` và có thể có `message`. Ví dụ sử dụng bốn kết quả `Healthy`, `Progressing`, `Degraded` và `Suspended`; viết đúng chữ hoa, chữ thường. Không trả chuỗi đơn lẻ hoặc tên tự đặt như `Ready` thay cho kết quả health. Cơ chế thực thi Lua của Argo CD kiểm tra kiểu dữ liệu và mã trạng thái trả về. [Mã thực thi health Lua](https://github.com/argoproj/argo-cd/blob/master/util/lua/lua.go)
+`obj` is the resource object Argo CD passes into the script. The return value is a Lua table with `status` and an optional `message`. The example uses the four statuses `Healthy`, `Progressing`, `Degraded`, and `Suspended`; match exact casing. Do not return a bare string or custom names like `Ready` instead of a health status. Argo CD's Lua runner validates return types and status codes. [Argo CD Lua health execution](https://github.com/argoproj/argo-cd/blob/master/util/lua/lua.go)
 
-Script cố ý không đọc spec để tự nhận rằng thao tác đã hoàn tất. Một cờ yêu cầu tạm dừng trong spec chỉ thể hiện ý định; điều kiện Suspended của generation hiện hành mới là xác nhận theo hợp đồng của ví dụ.
+The script deliberately avoids reading spec to assume completion. A suspend flag in spec expresses intent; the current generation's `Suspended` condition confirms it under the example's contract.
 
-## 8. Hiểu phạm vi và cách đưa cấu hình vào hệ thống
+## 8. Understand scope and how configuration enters the system
 
-Trong key `resource.customizations.health.platform.example.com_Delivery`:
+In key `resource.customizations.health.platform.example.com_Delivery`:
 
-| Phần | Giá trị |
+| Part | Value |
 | --- | --- |
-| Tiền tố cấu hình | `resource.customizations.health.` |
+| Config prefix | `resource.customizations.health.` |
 | API group | `platform.example.com` |
-| Dấu ngăn cách | `_` |
-| Kind, giữ đúng chữ hoa | `Delivery` |
+| Separator | `_` |
+| Kind, exact casing preserved | `Delivery` |
 
-Key này không chứa API version `v1alpha1`, không chứa namespace workload và không giới hạn vào một Application cụ thể. Cần kiểm tra tác động tới những Delivery khác mà cùng Argo CD quản lý, kể cả các phiên bản API cùng group/kind.
+This key omits API version `v1alpha1`, omits workload namespace, and is not scoped to one specific Application. Assess its impact on all other `Delivery` objects managed by the same Argo CD instance, including other API versions of the same group/kind.
 
-Cấu hình là một mục trong ConfigMap hiện có. Không thay toàn bộ `argocd-cm` bằng ví dụ tối giản mà bỏ các mục SSO, URL hay các tùy chỉnh đang được sử dụng. Đưa key vào nguồn quản lý thật của bản cài đặt, chẳng hạn manifest Git hoặc cấu hình Helm tương ứng. Khi dùng operator quản lý Argo CD, kiểm tra giao diện cấu hình của operator để tránh bị đối soát ghi đè. Cấu trúc các key tùy chỉnh được minh họa trong [mẫu argocd-cm chính thức](https://github.com/argoproj/argo-cd/blob/master/docs/operator-manual/argocd-cm.yaml).
+The configuration is an entry in an existing ConfigMap. Do not overwrite all of `argocd-cm` with a minimal example and wipe out existing SSO, URL, or customization settings. Add the key in your installation's true source of truth, such as Git manifests or Helm config. When managing Argo CD with an operator, check the operator's configuration interface to avoid reconciliation overrides. Custom key structure is illustrated in [the official argocd-cm example](https://github.com/argoproj/argo-cd/blob/master/docs/operator-manual/argocd-cm.yaml).
 
-Một custom check có thể thay thế đánh giá được cung cấp sẵn cho resource tương ứng. Vì thế, trước khi thêm override cho một kind phổ biến, lưu lại hành vi hiện tại và lý do cần thay đổi. Dùng group/kind cụ thể giúp phạm vi dễ xem xét hơn một quy tắc khớp nhiều API khác nhau.
+A custom check can override the built-in evaluation for that resource. Therefore, before overriding a common kind, document current behavior and why changes are needed. Targeting a specific group/kind makes scope easier to review than a rule matching multiple APIs.
 
-Nếu cần wildcard, tra đúng cú pháp `resource.customizations` của phiên bản đang chạy. Không đặt dấu `*` trực tiếp vào kiểu key phẳng trên vì ConfigMap key không chấp nhận ký tự đó. Bài này chọn một group/kind cụ thể để tập trung vào ý nghĩa status. [Cú pháp cấu hình custom health](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/)
+If wildcards are needed, look up exact `resource.customizations` syntax for your running version. Do not put `*` directly into the flat key format above because ConfigMap keys disallow that character. This lesson picks a concrete group/kind to focus on status semantics. [Custom health config syntax](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/)
 
-## 9. Giữ script nhỏ và không phụ thuộc tác dụng ngoài
+## 9. Keep scripts small and free of external side effects
 
-Health assessment cần cho cùng kết quả khi được đưa cùng một đối tượng. Hạn chế thuật toán vào đọc dữ liệu và chọn trạng thái. Việc chờ đủ lâu, thử lại kết nối và xác nhận thao tác ngoài cluster thuộc trách nhiệm operator hoặc một bước kiểm thử vận hành riêng.
+A health assessment should produce the same output given the same object. Restrict logic to reading data and selecting status. Waiting long enough, retrying connections, and validating external cluster operations belong to the operator or a separate operational test step.
 
-Script minh họa không cần mở toàn bộ thư viện Lua tiêu chuẩn. Argo CD mặc định hạn chế chúng; chỉ bật `resource.customizations.useOpenLibs.<group>_<kind>` khi có nhu cầu cụ thể và hiểu phạm vi của thay đổi. [Cấu hình thư viện Lua](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/)
+The illustrative script does not require opening all Lua standard libraries. Argo CD restricts them by default; only enable `resource.customizations.useOpenLibs.<group>_<kind>` when you have a clear need and understand the scope of that change. [Lua library configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/)
 
-Các thực hành có ích khi triển khai:
+Helpful implementation practices:
 
-- Chọn một giá trị mặc định rõ ràng và có nhánh xử lý status chưa tồn tại.
-- Giữ vòng lặp và điều kiện dễ đọc; để người vận hành đối chiếu được với hợp đồng operator.
-- Không đưa bí mật từ status vào thông báo hiển thị.
-- Dùng message để cho biết đang chờ điều kiện nào hoặc controller đã báo lỗi gì.
-- Không dùng đồng hồ hiện tại để tự biến “chờ lâu” thành thành công.
-- Không suy ra Ready chỉ từ một endpoint, tên Service hay sự tồn tại của status.
+- Choose a clear default value and handle missing status cleanly.
+- Keep loops and conditionals readable so operators can match code against the operator contract.
+- Do not surface secrets from status inside displayed messages.
+- Use messages to state which condition is pending or what error the controller reported.
+- Do not read the system clock to turn "waited long enough" into success.
+- Do not infer Ready solely from an endpoint, Service name, or presence of status.
 
-Thông báo cần có giá trị chẩn đoán. “Waiting for current generation” dẫn người đọc tới chênh lệch generation; “All good” không giải thích bằng chứng nào đã được kiểm tra.
+Messages should carry diagnostic value. "Waiting for current generation" points readers to generation skew; "All good" gives no clue which evidence was checked.
 
-Đối tượng đang xóa còn chịu cách xử lý terminating của Argo CD theo phiên bản. Không hứa rằng kết quả trả từ nhánh Ready sẽ luôn hiện nguyên trạng trong giai đoạn xóa; kiểm tra thêm deletionTimestamp, finalizer và tài liệu của bản cài đặt khi điều tra tình huống đó.
+Objects being deleted are also subject to Argo CD's version-specific terminating behavior. Do not promise that a Ready branch return value will always appear unchanged during deletion; check `deletionTimestamp`, finalizers, and installation documentation when investigating those cases.
 
-## 10. Tạo ma trận kiểm thử trước khi tích hợp
+## 10. Build a test matrix before integration
 
-Một ca Healthy duy nhất không đủ kiểm chứng phép đánh giá. Sai lầm nguy hiểm thường nằm ở ca thiếu dữ liệu, dữ liệu cũ và condition mâu thuẫn.
+A single Healthy case is insufficient to validate an assessment. Dangerous bugs usually hide in missing data, stale data, and conflicting conditions.
 
-Với hợp đồng Delivery, ma trận tối thiểu gồm:
+For the Delivery contract, the minimum matrix includes:
 
-| Đầu vào | Kết quả mong đợi | Điều được kiểm chứng |
+| Input | Expected outcome | What is verified |
 | --- | --- | --- |
-| Không có status | `Progressing` | CR vừa tạo không bị nhận nhầm là đã sẵn sàng |
-| Không có observedGeneration | `Progressing` | Thiếu bằng chứng controller đã quan sát spec |
-| Status thuộc generation trước | `Progressing` | Không dùng kết quả cũ |
-| Status mới nhưng Ready thuộc generation trước | `Progressing` | Kiểm tra freshness ở cấp condition |
-| Ready=False hiện hành | `Progressing` | Giai đoạn bình thường không tự thành lỗi |
-| Ready=Unknown hiện hành | `Progressing` | Chưa đủ bằng chứng không phải thành công |
-| Ready=True hiện hành | `Healthy` | Nhánh sẵn sàng hoạt động |
-| Failed=True hiện hành | `Degraded` | Lỗi được thể hiện |
-| Ready=True và Failed=True hiện hành | `Degraded` | Lỗi được ưu tiên |
-| Đảo thứ tự hai condition trên | `Degraded` | Kết quả không lệ thuộc thứ tự danh sách |
-| Suspended=True hiện hành, không Failed | `Suspended` | Tạm dừng được phân biệt |
-| Failed cũ, Ready hiện hành | `Healthy` | Không giữ lỗi của spec trước theo hợp đồng giả định |
-| Danh sách conditions rỗng | `Progressing` | Mảng rỗng không làm script lỗi |
+| No status | `Progressing` | Newly created CR is not misclassified as ready |
+| No observedGeneration | `Progressing` | Missing evidence that controller observed spec |
+| Status from prior generation | `Progressing` | Stale results are not reused |
+| Fresh status but Ready from prior generation | `Progressing` | Freshness checked at condition level |
+| Current Ready=False | `Progressing` | Normal stage does not turn into an error |
+| Current Ready=Unknown | `Progressing` | Insufficient evidence is not success |
+| Current Ready=True | `Healthy` | Ready branch works |
+| Current Failed=True | `Degraded` | Error is surfaced |
+| Current Ready=True and Failed=True | `Degraded` | Error takes precedence |
+| Swap order of those two conditions | `Degraded` | Result does not depend on list order |
+| Current Suspended=True, no Failed | `Suspended` | Suspension is distinguished |
+| Old Failed, current Ready | `Healthy` | Prior spec failure is not retained per example contract |
+| Empty conditions list | `Progressing` | Empty array does not crash script |
 
-Nếu CRD cho phép condition trùng type, hợp đồng và script trên chưa đủ: phải quy định cách xử lý trùng, hoặc sửa schema/controller để bảo đảm tính duy nhất. Tương tự, nếu operator không có observedGeneration trên từng condition thì phải thiết kế lại nhánh freshness cho API ấy. Không xóa điều kiện kiểm tra chỉ để fixture chuyển sang màu xanh.
+If a CRD allows duplicate condition types, the contract and script above are insufficient: you must specify how duplicates are handled or fix the schema/controller to guarantee uniqueness. Likewise, if the operator omits `observedGeneration` on individual conditions, redesign freshness logic for that API. Never delete checks just to make fixtures pass.
 
-## 11. Một số fixture hoàn chỉnh
+## 11. Complete sample fixtures
 
-Các manifest trong phần này là dữ liệu đầu vào cho kiểm thử Lua. Không chạy `kubectl apply` với chúng: bài không cung cấp CRD hoặc operator Delivery, và status giả lập không thay thế kết quả do controller ghi.
+Manifests in this section are inputs for Lua testing. Do not run `kubectl apply` on them: this lesson provides no Delivery CRD or operator, and mocked status does not replace controller-written state.
 
 Fixture `testdata/no-status.yaml`:
 
@@ -316,7 +316,7 @@ spec:
   release: catalog-v2
 ~~~
 
-Kết quả mong đợi là `Progressing`, thông báo `Waiting for controller status`.
+Expected result is `Progressing`, message `Waiting for controller status`.
 
 Fixture `testdata/stale-ready.yaml`:
 
@@ -340,7 +340,7 @@ status:
       lastTransitionTime: "2026-11-30T01:00:00Z"
 ~~~
 
-Kết quả mong đợi là `Progressing`, thông báo `Waiting for current generation`. Đây là ca phát hiện lỗi khi script chỉ tìm Ready=True.
+Expected result is `Progressing`, message `Waiting for current generation`. This case catches scripts that only search for `Ready=True`.
 
 Fixture `testdata/healthy.yaml`:
 
@@ -364,7 +364,7 @@ status:
       lastTransitionTime: "2026-11-30T01:05:00Z"
 ~~~
 
-Kết quả mong đợi là `Healthy`, thông báo `Delivery checks passed`. Từ fixture này, tạo thêm bản có top-level observedGeneration bằng 2 nhưng condition observedGeneration bằng 1; kết quả phải trở về `Progressing`.
+Expected result is `Healthy`, message `Delivery checks passed`. From this fixture, create another variant with top-level `observedGeneration: 2` and condition `observedGeneration: 1`; the result must revert to `Progressing`.
 
 Fixture `testdata/failed-with-ready.yaml`:
 
@@ -394,13 +394,13 @@ status:
       lastTransitionTime: "2026-11-30T01:06:00Z"
 ~~~
 
-Kết quả mong đợi là `Degraded`, thông báo `External verification failed`. Đổi thứ tự hai condition và chạy lại để kiểm chứng quy tắc ưu tiên.
+Expected result is `Degraded`, message `External verification failed`. Reverse the two conditions' order and re-run to verify precedence rules.
 
-Với operator thật, fixture nên xuất phát từ đối tượng đã quan sát trong cluster thử nghiệm, được loại thông tin nhạy cảm, nhưng giữ đầy đủ status cần cho đánh giá. Các fixture giả định ở đây giải thích thuật toán; chúng không xác nhận hợp đồng của một sản phẩm khác.
+For real operators, fixtures should originate from objects observed in a test cluster, scrubbed of sensitive fields while keeping full status needed for evaluation. Hypothetical fixtures here illustrate the algorithm; they do not verify another product's contract.
 
-## 12. Chạy kiểm thử bằng cơ chế của Argo CD
+## 12. Running tests with Argo CD's mechanism
 
-Để đóng góp health check vào mã nguồn Argo CD hoặc kiểm chứng bằng bộ kiểm thử chính thức, tổ chức dữ liệu trong một checkout phù hợp phiên bản:
+To contribute a health check to Argo CD source or verify with the official suite, organize files in a version-matched checkout:
 
 ~~~text
 resource_customizations/
@@ -415,7 +415,7 @@ resource_customizations/
             └── failed-with-ready.yaml
 ~~~
 
-`health.lua` chứa phần Lua trong block cấu hình, bỏ thụt lề YAML và không kèm key ConfigMap. `health_test.yaml` cho bốn fixture trên:
+`health.lua` holds the Lua snippet from the config block without YAML indentation or ConfigMap keys. `health_test.yaml` for the four fixtures above:
 
 ~~~yaml
 tests:
@@ -440,32 +440,32 @@ tests:
       message: External verification failed
 ~~~
 
-Trong thư mục gốc checkout mã nguồn Argo CD, với môi trường phát triển đáp ứng yêu cầu của phiên bản đó, chạy:
+At the root of the Argo CD source checkout, with a dev environment meeting that version's requirements, run:
 
 ~~~shell
 go test -v ./util/lua/
 ~~~
 
-Đây là lệnh cho checkout mã nguồn Argo CD, không phải lệnh thực hiện trong repository chỉ chứa manifest ứng dụng. Tài liệu hướng dẫn cấu trúc fixture và lệnh kiểm thử này khi đóng góp custom health check. [Hướng dẫn đóng góp health check](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/)
+This command is for an Argo CD source checkout, not an application-manifests-only repo. Documentation details this fixture structure and test command for custom health check contributions. [Guide to contributing health checks](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/)
 
-Bổ sung các hàng còn lại của ma trận trước khi xem bộ kiểm thử đã đủ. Lưu kết quả thực chạy cùng phiên bản checkout. Chạy script bằng một Lua interpreter bất kỳ chỉ kiểm tra được một phần cú pháp; nó chưa chứng minh tương thích với môi trường thực thi, cách chuyển obj và kiểm tra kết quả của Argo CD.
+Add the remaining matrix rows before considering the test suite complete. Save actual test output alongside the checkout version. Running a script through a standalone Lua interpreter only checks partial syntax; it does not prove compatibility with Argo CD's runtime environment, `obj` marshaling, and output validation.
 
-Các ví dụ trong bài là hướng dẫn xây dựng bài thực hành, không phải báo cáo rằng một cluster hoặc bộ kiểm thử đã được chạy sẵn.
+Examples in this lesson are instructions for building lab exercises, not a report claiming any cluster or test suite has already been run.
 
-## 13. Kiểm chứng tích hợp với operator thật
+## 13. Integration verification with a real operator
 
-Sau khi thay group/kind và logic bằng hợp đồng của một CRD thật, thực hiện trong môi trường thử nghiệm có operator hoạt động:
+After replacing group/kind and logic with a real CRD's contract, execute in a test environment with a running operator:
 
-1. Ghi nhận phiên bản và lưu bản status của CR trước thay đổi.
-2. Kiểm tra Application thực sự quản lý CR đó và Argo CD đọc được resource.
-3. Đưa custom health vào nguồn cấu hình của Argo CD, kiểm tra key và nội dung đã xuất hiện trong ConfigMap hiệu lực.
-4. Yêu cầu Argo CD cập nhật trạng thái Application và xem health của chính CR.
-5. Đối chiếu health message với status, generation, condition và log operator.
-6. Tạo một thay đổi spec hợp lệ trong Git, quan sát khoảng chuyển tiếp trước khi operator cập nhật status.
-7. Thực hiện một ca lỗi có kiểm soát và một ca hồi phục theo hướng dẫn của operator.
-8. Kiểm tra ảnh hưởng tới Application và quy trình chờ triển khai của nhóm.
+1. Record versions and save the CR's status before making changes.
+2. Confirm the Application actually manages that CR and Argo CD can read the resource.
+3. Add the custom health rule to Argo CD's config source and verify the key and body appear in the effective ConfigMap.
+4. Refresh Application status in Argo CD and inspect the CR's own health.
+5. Cross-check the health message against status, generation, conditions, and operator logs.
+6. Make a valid spec change in Git and observe the transition window before the operator updates status.
+7. Run a controlled failure case and a recovery case per operator guidance.
+8. Check impact on the Application and the team's deployment wait workflow.
 
-Có thể lấy bằng chứng với lệnh đọc, thay resource, namespace và tên bằng giá trị thực:
+Gather evidence with read commands, substituting real resource, namespace, and name:
 
 ~~~shell
 kubectl -n delivery-lab get deliveries.platform.example.com catalog -o yaml
@@ -473,52 +473,52 @@ argocd app get catalog-delivery --refresh
 argocd app resources catalog-delivery
 ~~~
 
-Tên resource số nhiều phải lấy từ CRD/API thực tế; không suy ra bằng cách thêm `s` cho mọi kind. Tên Application cũng không nhất thiết giống tên CR.
+Take plural resource names from the actual CRD/API; do not guess by appending `s` to every kind. Application name does not have to match CR name either.
 
-Refresh yêu cầu cập nhật đánh giá, không tự tạo status cho operator. Nếu Application bật auto-sync, các thay đổi Git còn có thể kích hoạt đối soát theo chính sách đang dùng; vì vậy hãy ghi nhận cấu hình đồng bộ khi diễn giải diễn biến thực hành.
+Refresh triggers re-evaluation; it does not generate status for the operator. If auto-sync is enabled on the Application, Git edits may also trigger reconciliation per active policy; note sync settings when interpreting lab runs.
 
-Trong ca sửa spec, cần quan sát được trạng thái chờ thay vì tiếp tục Healthy dựa vào kết quả cũ. Sau khi controller cập nhật generation và Ready, kết quả mới chuyển Healthy. Việc này kiểm chứng đúng vấn đề mà kiểm tra freshness cần giải quyết.
+In the spec-edit test, you should observe a waiting state instead of staying Healthy on old results. Once the controller updates generation and Ready, the result transitions to Healthy. That verifies the exact problem freshness checks are meant to solve.
 
-## 14. Chẩn đoán các kết quả bất ngờ
+## 14. Diagnosing unexpected results
 
-| Hiện tượng | Bằng chứng cần đọc | Hướng xử lý |
+| Symptom | Evidence to read | Remediation direction |
 | --- | --- | --- |
-| Custom check dường như không chạy | Key ConfigMap, group/kind, cấu hình cài đặt hiệu lực | Sửa tên hoặc nguồn cấu hình đang ghi đè |
-| Chờ current generation mãi | Generation hiện tại, các observedGeneration, log operator | Xác minh controller có thực hiện hợp đồng đang giả định |
-| Ready=True nhưng vẫn Progressing | Generation của Ready, top-level observedGeneration, nhánh ưu tiên | Xác định tín hiệu cũ hay có điều kiện khác còn chặn |
-| CR vừa đổi spec vẫn Healthy | Fixture dữ liệu cũ và logic freshness | Sửa phép đánh giá hoặc hợp đồng status |
-| Xuất hiện lỗi Lua hoặc kết quả không hợp lệ | Cú pháp, bảng trả về, kiểu conditions, trạng thái hỗ trợ | Tái hiện với fixture đầy đủ trong harness |
-| CR Healthy nhưng dịch vụ chưa phục vụ | Nội dung Ready và tiêu chí operator thực sự kiểm tra | Bổ sung tín hiệu ở controller hoặc kiểm thử bên ngoài |
-| Tài nguyên con lỗi nhưng CR Healthy | Status của CR có phản ánh lỗi con không | Điều chỉnh operator hoặc cách đánh giá theo bằng chứng đã công bố |
-| Cấu hình vừa sửa tự mất | Nguồn Git, Helm hoặc operator quản lý Argo CD | Sửa nguồn có quyền đối soát cấu hình |
+| Custom check appears not to run | ConfigMap key, group/kind, effective install config | Fix key name or overriding config source |
+| Stuck waiting on current generation | Current generation, `observedGeneration` fields, operator logs | Verify whether controller implements assumed contract |
+| Ready=True yet still Progressing | Ready generation, top-level `observedGeneration`, precedence branch | Distinguish stale signal from another blocking condition |
+| CR stays Healthy right after spec edit | Stale data fixture and freshness logic | Fix assessment or status contract |
+| Lua error or invalid output appears | Syntax, return table, condition types, supported statuses | Reproduce with full fixture in test harness |
+| CR Healthy yet service not serving | Ready meaning and what operator actually checks | Add signals in controller or external checks |
+| Child resources fail while CR Healthy | Does CR status reflect child failure? | Adjust operator or evaluation per published evidence |
+| Edited configuration disappears | Git source, Helm, or Argo CD managing operator | Edit the authoritative config source |
 
-Không kết luận “Argo CD bỏ qua Pod lỗi” chỉ từ màu của CR. Health của CR không phải phép duyệt tùy ý mọi tài nguyên con. Nếu operator coi một Pod cũ thất bại là bình thường trong quá trình thay thế, Ready của CR có thể vẫn hợp lý; nếu Pod đang phục vụ bắt buộc bị lỗi mà status không phản ánh, đó là thiếu sót trong hợp đồng quan sát.
+Do not conclude "Argo CD ignores failing Pods" solely from CR color. CR health is not an arbitrary traversal over every child resource. If the operator considers an old failed Pod normal during replacement, CR Ready may still be valid; if an essential serving Pod fails and status omits it, that is a gap in the observability contract.
 
-Cũng cần xem trạng thái sync và kết quả operation riêng. Health check mô tả trạng thái sống theo quy tắc đã viết; nó không chứng minh manifest Git đã khớp, không thay thế diff và không bảo đảm operation gần nhất thành công.
+Also inspect sync status and operation outcomes separately. Health checks describe live state per written rules; they do not prove Git manifests match, replace diffing, or guarantee the latest operation succeeded.
 
-## 15. Quản lý thay đổi và hoàn tác
+## 15. Managing changes and rollback
 
-Lưu script, mô tả hợp đồng status, fixture và phiên bản operator tương ứng cùng nhau. Người xem thay đổi cần thấy vì sao một condition dẫn tới Degraded hoặc tại sao một trường bị bắt buộc, thay vì chỉ thấy một chuỗi Lua dài trong ConfigMap.
+Store the script, status contract description, fixtures, and matching operator version together. Reviewers should see why a condition yields Degraded or why a field is mandatory, rather than just a long Lua string in a ConfigMap.
 
-Trước nâng cấp operator, lấy mẫu status mới và chạy lại ma trận. Một thay đổi nhỏ như condition mới, kiểu generation khác hoặc Ready được giữ lại trong lúc cập nhật có thể làm phép đánh giá cũ sai. Trước nâng cấp Argo CD, kiểm tra health check đi kèm bản mới và xem override hiện tại còn cần thiết hay đang che mất cải tiến đã có.
+Before upgrading the operator, capture new status samples and rerun the matrix. Small shifts like a new condition, different generation style, or keeping Ready during updates can break old assessments. Before upgrading Argo CD, review bundled health checks in the new release to see whether your override is still needed or masks upstream improvements.
 
-Khi hoàn tác một custom check có vấn đề, đưa riêng key đã thêm về trạng thái trước thay đổi thông qua nguồn cấu hình được quản lý. Không xóa toàn bộ `argocd-cm`. Sau đó quan sát lại health resource, message và Application, vì bỏ override sẽ đưa resource về hành vi mặc định của phiên bản đang chạy.
+When rolling back a problematic custom check, revert only the added key through the managed config source. Do not delete the entire `argocd-cm`. Afterward, re-observe resource health, messages, and Application health, as removing an override returns the resource to the running version's default behavior.
 
-Nếu trước đó CR chưa có đánh giá, việc gỡ script không tự khôi phục một phép kiểm tra tương đương. Quy trình triển khai đang chờ health của CR cũng cần được xem lại. Ghi nhận rõ sự thay đổi để người trực vận hành hiểu vì sao trạng thái hoặc thời điểm chờ khác trước.
+If the CR previously had no assessment, removing the script will not restore an equivalent check. Deployment workflows waiting on that CR's health must also be reviewed. Clearly record the change so on-call operators understand why statuses or wait timings changed.
 
-## 16. Bài thực hành và tiêu chí hoàn thành
+## 16. Practice exercise and completion criteria
 
-Chọn một CRD thật trong môi trường thử nghiệm của nhóm và lập hồ sơ ngắn gồm group/kind, phiên bản operator, trường status cần đọc và ý nghĩa của từng condition. Nếu không có controller thật, chỉ thực hiện phần fixture với mô hình Delivery và ghi rõ giới hạn đó.
+Pick a real CRD in your team's test environment and write a brief profile listing group/kind, operator version, status fields to read, and meaning of each condition. If no real controller is available, run only the fixture portion using the Delivery model and explicitly state that limitation.
 
-Hoàn thành các sản phẩm sau:
+Deliver the following artifacts:
 
-- Một bảng ánh xạ trạng thái dựa trên tài liệu hoặc mã operator.
-- Một health script có nhánh thiếu status, nhánh dữ liệu cũ và thứ tự ưu tiên rõ ràng.
-- Fixture cho các ca Healthy, Progressing, Degraded và Suspended nếu API hỗ trợ.
-- Ca kiểm thử Ready=True thuộc generation cũ và ca đảo thứ tự condition.
-- Bằng chứng tích hợp cho một lần đổi spec, nếu có operator và cluster thử nghiệm.
-- Cách hoàn tác riêng cấu hình health đã bổ sung.
+- A status mapping table grounded in operator documentation or code.
+- A health script with missing-status handling, stale-data handling, and explicit precedence.
+- Fixtures for Healthy, Progressing, Degraded, and Suspended if supported by the API.
+- Test cases for `Ready=True` from an old generation and swapped condition order.
+- Integration evidence for a spec change, if an operator and test cluster are available.
+- Rollback steps specifically for the added health configuration.
 
-Tự kiểm tra bằng ba câu hỏi: “Thông tin nào cho phép trả Healthy?”, “Làm sao biết thông tin ấy thuộc spec hiện tại?” và “Điều gì xảy ra khi thông tin chưa tồn tại?”. Nếu một câu chưa có đáp án, phép đánh giá chưa đủ cơ sở để trở thành tín hiệu vận hành.
+Self-check with three questions: "What data permits returning Healthy?", "How do we know that data belongs to the current spec?", and "What happens when the data does not exist yet?" If any question lacks an answer, the evaluation is not grounded enough to serve as an operational signal.
 
-Custom health assessment hữu ích khi biến đúng hợp đồng status của controller thành kết quả mà nhóm có thể tin cậy. Giá trị của nó nằm ở khả năng nhận ra đang chờ, đang lỗi và đã sẵn sàng bằng dữ liệu cụ thể, cùng những giới hạn được hiểu rõ.
+Custom health assessments are valuable when they accurately turn a controller's status contract into signals a team can trust. Their worth lies in identifying waiting, failing, and ready states from concrete data with well-understood limits.

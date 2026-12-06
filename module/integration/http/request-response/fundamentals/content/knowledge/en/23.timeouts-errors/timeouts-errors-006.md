@@ -1,142 +1,142 @@
-# Phân biệt timeout phía gọi với mã trạng thái 408 hoặc 504
+# Distinguishing Caller Timeouts from 408 or 504 Status Codes
 
-Một HTTP client gọi `GET https://api.example.test/orders/42` và đặt **thời hạn 3 giây**. Khi quá hạn, client có thể nhận `HttpTimeoutException` (Java) hoặc lỗi hủy từ `fetch` (JavaScript), **dù chưa từng nhận một HTTP response**. Trong tình huống khác, client lại nhận được **một response thật** có status `408 Request Timeout` hoặc `504 Gateway Timeout`. Ba tín hiệu đều nói đến thời gian, nhưng **không cùng người phát hiện, không cùng giai đoạn và không chứng minh cùng một kết quả nghiệp vụ**.
+An HTTP client calls `GET https://api.example.test/orders/42` and sets a **3-second deadline**. On expiry, the client may receive `HttpTimeoutException` (Java) or an abort error from `fetch` (JavaScript), **even though it never received an HTTP response**. In other cases, the client receives a **real response** with status `408 Request Timeout` or `504 Gateway Timeout`. All three signals involve time, yet they **do not share the same detector, the same stage, or the same proof of business outcome**.
 
-Bài thuộc chương **Thời gian và lỗi** của module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Trong hành trình HTTP request–response qua URL, method, status code, headers, body, phiên bản giao thức và kết nối, chúng ta sẽ trả lời: **ai là bên hết thời gian chờ, bên đó đang chờ điều gì, đã có HTTP response chưa, và retry thế nào cho an toàn?** Bài có timeline, ví dụ raw HTTP, Java HttpClient, JavaScript Fetch, `curl` và các bài tập chẩn đoán.
+This lesson belongs to the **Timeouts and Errors** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. Across the HTTP request–response journey — URL, method, status code, headers, body, protocol versions, and connections — we will answer: **who timed out, what were they waiting for, was there an HTTP response yet, and how to retry safely?** The lesson includes timelines, raw HTTP examples, Java HttpClient, JavaScript Fetch, `curl`, and diagnostic exercises.
 
-## 1. Ba tình huống dùng cùng chữ “timeout” nhưng khác bản chất
+## 1. Three Situations Using the Word "Timeout" with Different Meanings
 
-| Hiện tượng | Ai phát hiện giới hạn? | Đang chờ gì? | Client có status HTTP không? |
+| Symptom | Who detects the limit? | What is it waiting for? | Does client get an HTTP status? |
 |---|---|---|---|
-| **Timeout phía gọi (caller/client timeout)** | HTTP client, browser hoặc ứng dụng gọi | Kết nối, response, body hoặc hoàn thành toàn thao tác theo deadline cục bộ | **Không nhất thiết**; có thể chưa nhận response, hoặc đã có headers nhưng body chưa hoàn chỉnh |
-| **`408 Request Timeout`** | HTTP server nhận request | **Request message chưa được nhận hoàn chỉnh** trong thời gian server sẵn sàng chờ | **Có, nếu response `408` thực sự tới client** |
-| **`504 Gateway Timeout`** | Server đang đóng vai trò **gateway/proxy** | **Response cần thiết từ upstream** chưa đến đúng hạn | **Có, nếu gateway gửi được response `504` tới client** |
+| **Caller/client timeout** | HTTP client, browser, or calling application | Connection, response, body, or whole operation per local deadline | **Not necessarily**; may have no response yet, or headers arrived with incomplete body |
+| **`408 Request Timeout`** | HTTP server receiving the request | **Request message not completely received** within the time server was prepared to wait | **Yes, if the `408` response actually reaches the client** |
+| **`504 Gateway Timeout`** | Server acting as **gateway/proxy** | **Required response from upstream** did not arrive in time | **Yes, if the gateway delivers the `504` response to the client** |
 
-Điểm phân biệt quan trọng:
+Key distinctions:
 
-- **Local timeout** là sự kiện trong quá trình thực thi ở phía gọi; nó **không tự có số status HTTP**.
-- **408** và **504** là **mã trạng thái của HTTP response** được gửi trên mạng, dù không phải lúc nào client cũng nhận được.
-- **408** nói về việc **bên nhận đang chờ request từ bên gửi**; **504** nói về việc **gateway đang chờ upstream trả lời**.
-- Cả ba **không chứng minh** request có hoặc không tạo tác dụng phụ trong ứng dụng, nhất là với `POST`.
+- A **local timeout** is an execution event on the caller side; it **does not inherently carry an HTTP status number**.
+- **`408`** and **`504`** are **HTTP response status codes** sent over the network, though the client does not always receive them.
+- **`408`** describes **the receiver waiting for a request from the sender**; **`504`** describes **the gateway waiting for an upstream reply**.
+- None of the three **proves** whether the request caused side effects in the application, especially for `POST`.
 
-### Câu hỏi đầu tiên khi đọc log
+### First Question When Reading Logs
 
 ```text
-Tôi có nhận HTTP response với status + headers hay không?
-    ├─ Có 408: server trả response vì chưa nhận request đủ hạn.
-    ├─ Có 504: gateway/proxy trả response vì upstream chậm.
-    ├─ Có status khác: đọc theo status thực tế.
-    └─ Không có response:
-         tra lỗi DNS/connect/TLS/read/overall timeout cục bộ,
-         stream reset và trạng thái kết nối.
+Did I receive an HTTP response with status + headers?
+    ├─ Got 408: server responded because it did not receive full request in time.
+    ├─ Got 504: gateway/proxy responded because upstream was slow.
+    ├─ Got another status: interpret according to the actual status.
+    └─ No response:
+         inspect local DNS/connect/TLS/read/overall timeout,
+         stream reset, and connection state.
 ```
 
-**Lưu ý:** nếu response headers `200` đã đến rồi body bị timeout, client *đã thấy một status*, nhưng body vẫn có thể không hoàn chỉnh. “Đã có HTTP status” khác “đã có kết quả dùng được”.
+**Note:** if `200` response headers arrived and then the body timed out, the client *saw a status*, yet the body may still be incomplete. "Received an HTTP status" differs from "received a usable result."
 
-## 2. Vị trí từng loại timeout trên đường đi request–response
+## 2. Where Each Timeout Sits on the Request–Response Path
 
-Một luồng thường gặp:
+A common flow:
 
 ```text
 Client / Browser
    │
-   │   (1) Gửi HTTP request
+   │   (1) Send HTTP request
    ▼
 Reverse proxy / API gateway
    │
-   │   (2) Chuyển request
+   │   (2) Forward request
    ▼
 Application server
    │
    ▼
-Database hoặc dịch vụ khác
+Database or other service
 ```
 
-Có ít nhất ba chiếc đồng hồ độc lập:
+There are at least three independent clocks:
 
-1. **Client deadline:** phía gọi chờ hoàn tất thao tác tới mốc do client đặt.
-2. **Server request-receive timeout:** bên nhận chờ client gửi đủ request line/headers/body.
-3. **Gateway upstream timeout:** gateway chờ dịch vụ phía sau đáp ứng một khoảng thời gian theo cấu hình của gateway.
+1. **Client deadline:** caller waits for operation completion until the client's cutoff.
+2. **Server request-receive timeout:** receiver waits for client to finish sending request line/headers/body.
+3. **Gateway upstream timeout:** gateway waits for downstream service response per gateway configuration.
 
-Nếu client đặt 3 giây, gateway đặt 5 giây, backend đặt 10 giây, **các đồng hồ không tự đồng bộ**. Một bên có thể đã dừng chờ trong khi các bên khác tiếp tục làm việc.
+If the client sets 3 seconds, gateway sets 5 seconds, and backend sets 10 seconds, **the clocks do not automatically synchronize**. One side may stop waiting while others continue working.
 
-### Sơ đồ quyết định
+### Decision Diagram
 
 ```mermaid
 flowchart TD
-    A["Request chậm hoặc lỗi"] --> B{"Client đã nhận HTTP status/headers?"}
-    B -->|Không| C["Phân loại lỗi phía gọi: DNS / connect / TLS / deadline / reset"]
-    B -->|Có| D{"Status HTTP nhận được?"}
-    D -->|408| E["Server chưa nhận request hoàn chỉnh đúng hạn"]
-    D -->|504| F["Gateway/proxy không nhận upstream response kịp"]
-    D -->|2xx, 3xx, 4xx, 5xx khác| G["Xử lý theo status và Content-Type thực tế"]
-    E --> H["Kiểm tra upload, request headers/body, framing, server receive logs"]
-    F --> I["Kiểm tra gateway upstream connect / TLS / headers / body / queue"]
-    C --> J["Kiểm tra client timing, exception và trace"]
-    G --> K["Kiểm tra body hoàn chỉnh, redirect, cache và nghiệp vụ"]
+    A["Slow or failing request"] --> B{"Did client receive HTTP status/headers?"}
+    B -->|No| C["Classify caller-side failure: DNS / connect / TLS / deadline / reset"]
+    B -->|Yes| D{"Received HTTP status?"}
+    D -->|408| E["Server did not receive complete request in time"]
+    D -->|504| F["Gateway/proxy did not get timely upstream response"]
+    D -->|Other 2xx, 3xx, 4xx, 5xx| G["Handle by actual status and Content-Type"]
+    E --> H["Check upload, request headers/body, framing, server receive logs"]
+    F --> I["Check gateway upstream connect / TLS / headers / body / queue"]
+    C --> J["Check client timing, exceptions, and trace"]
+    G --> K["Check body completeness, redirects, caching, and business state"]
 ```
 
-Sơ đồ là mô hình phân loại, không phải mô tả wire format. Với HTTP/2 và HTTP/3, nhiều stream chia sẻ connection và có framing riêng; nguyên tắc phân biệt **caller-local error** với **HTTP response status** vẫn giữ nguyên.
+This diagram is a classification model, not a wire-format specification. With HTTP/2 and HTTP/3, multiple streams share a connection and have distinct framing; the principle separating **caller-local errors** from **HTTP response statuses** stays the same.
 
-## 3. Timeout phía gọi: kết thúc chờ tại client
+## 3. Caller Timeout: Waiting Ends at the Client
 
-**Caller timeout** xảy ra khi **thành phần khởi tạo lời gọi** quyết định thời gian chờ đã hết theo một cấu hình/giới hạn cụ thể.
+A **caller timeout** occurs when the **component initiating the call** decides the wait period has expired under a specific limit/configuration.
 
-Ví dụ:
+Example:
 
 ```text
-t=0.000s   Client bắt đầu GET /orders/42
-t=0.120s   DNS, TCP và TLS hoàn tất
-t=0.180s   Request được gửi
-t=3.000s   Client deadline hết, dừng chờ
-t=3.700s   Backend có thể mới tạo được response
+t=0.000s   Client starts GET /orders/42
+t=0.120s   DNS, TCP, and TLS complete
+t=0.180s   Request sent
+t=3.000s   Client deadline expires, stops waiting
+t=3.700s   Backend may finally generate the response
 ```
 
-Ở `t=3s`, nếu chưa có response headers, client thường báo **timeout exception/abort**. Không có lý do để tự ghi `HTTP 408` hay `HTTP 504` trừ khi thực sự nhận response tương ứng.
+At `t=3s`, if no response headers have arrived, the client normally reports a **timeout exception/abort**. There is no justification for recording `HTTP 408` or `HTTP 504` unless that response was actually received.
 
-### Những timeout có thể xảy ra trong client
+### Timeouts That Can Occur Inside the Client
 
-| Loại | Ví dụ giai đoạn | Quan hệ với HTTP status |
+| Type | Example stage | Relationship to HTTP status |
 |---|---|---|
-| DNS lookup | Phân giải hostname quá lâu | Thường chưa có HTTP response |
-| Connect | TCP/QUIC connection không được thiết lập kịp | Thường chưa có HTTP response |
-| TLS handshake | Chưa thiết lập được kênh bảo mật đúng hạn | Thường chưa có HTTP response từ origin |
-| Request write | Upload bị kẹt khi gửi request body | Có thể chưa có response, outcome chưa chắc |
-| Response/header timeout | Chờ status/headers quá lâu | Có thể chưa nhận status |
-| Read/idle timeout | Response body bị ngắt quãng hoặc đứng im | Có thể **đã nhận status `200`** |
-| Overall operation deadline | Tổng thời gian qua nhiều bước/retry bị vượt | Có thể có hoặc không có status; phụ thuộc giai đoạn |
+| DNS lookup | Hostname resolution takes too long | Usually no HTTP response yet |
+| Connect | TCP/QUIC connection not established in time | Usually no HTTP response yet |
+| TLS handshake | Secure channel not established in time | Usually no HTTP response from origin |
+| Request write | Upload stalls while sending request body | May have no response, outcome uncertain |
+| Response/header timeout | Waiting too long for status/headers | Status may not have arrived yet |
+| Read/idle timeout | Response body stalled or silent | May **already have received status `200`** |
+| Overall operation deadline | Total duration across steps/retries exceeded | May or may not have status; depends on stage |
 
-**Không phải mọi client đều có từng setting riêng.** Tên `request timeout`, `read timeout` và `socket timeout` có phạm vi khác nhau theo thư viện/framework. Không suy từ một giá trị `timeout=3000` rằng nó chắc chắn áp dụng cho cả DNS, connect, TLS, đọc body, parse JSON và retry.
+**Not every client exposes every setting separately.** Names like `request timeout`, `read timeout`, and `socket timeout` vary in scope across libraries/frameworks. Never assume `timeout=3000` automatically covers DNS, connect, TLS, body reading, JSON parsing, and retries.
 
-### Timeout là kết quả quan sát, không phải rollback
+### Timeout Is an Observation, Not a Rollback
 
-Khi client đã gửi request tới server rồi hết hạn chờ, backend có thể:
+When a client sends a request to the server and then expires waiting, the backend may:
 
-- Chưa nhận đầy đủ request;
-- Đang xử lý hoặc bị xếp hàng;
-- Đã xử lý xong nhưng response chưa đến;
-- Đã **commit** vào cơ sở dữ liệu;
-- Đã tạo response nhưng connection bị đóng.
+- Not have received the full request yet;
+- Be processing or queued;
+- Have finished processing while the response never arrived;
+- Have **committed** to the database;
+- Have produced the response, only to find the connection closed.
 
-Vì vậy caller timeout chỉ chứng minh **caller không hoàn thành lời gọi đúng hạn**; không chứng minh server đã thất bại.
+Thus a caller timeout only proves **the caller did not finish the call in time**; it does not prove the server failed.
 
-## 4. HTTP `408 Request Timeout`: server chờ **request gửi tới mình**
+## 4. HTTP `408 Request Timeout`: Server Waiting for **an Incoming Request**
 
-Theo HTTP Semantics (RFC 9110), `408 Request Timeout` biểu thị server **không nhận được một request message hoàn chỉnh** trong khoảng thời gian nó sẵn sàng chờ.
+Per HTTP Semantics (RFC 9110), `408 Request Timeout` indicates the server **did not receive a complete request message** within the time it was prepared to wait.
 
-Một tình huống HTTP/1.1:
+An HTTP/1.1 scenario:
 
 ```text
 Client                              Server
   │ ───── POST /upload ───────────> │
-  │       Headers đến một phần      │
-  │       hoặc body gửi quá chậm    │
+  │       Partial headers arrive    │
+  │       or body sends too slowly  │
   │                                 │
-  │                   [server receive deadline hết]
+  │                   [server receive deadline expires]
   │ <──── 408 Request Timeout ───── │
 ```
 
-Ví dụ HTTP response minh họa:
+Illustrative HTTP response example:
 
 ```http
 HTTP/1.1 408 Request Timeout
@@ -145,48 +145,48 @@ Connection: close
 
 ```
 
-`Connection: close` trong ví dụ gắn với HTTP/1.1. Theo RFC 9110, server **nên** gửi tùy chọn đóng kết nối tương ứng khi trả 408 do quyết định không tiếp tục chờ request trên connection ấy. HTTP/2 và HTTP/3 không dùng hop-by-hop `Connection: close` theo cách HTTP/1.1.
+`Connection: close` here applies to HTTP/1.1. Per RFC 9110, a server **should** send the corresponding connection-close option when returning 408 because it decided not to keep waiting on that connection. HTTP/2 and HTTP/3 do not use hop-by-hop `Connection: close` the way HTTP/1.1 does.
 
-### Vì sao request có thể chưa hoàn chỉnh?
+### Why Might a Request Be Incomplete?
 
-- Client mở kết nối nhưng gửi request line/headers quá chậm.
-- Upload body bị dừng hoặc đứt giữa chừng.
-- Server có hạn mức đọc request headers/body và client không gửi đủ kịp.
-- Transport/network/gateway làm chậm việc chuyển request tới server.
+- The client opened a connection and sent request line/headers too slowly.
+- Body upload stalled or dropped mid-transfer.
+- The server enforces limits for reading request headers/body and the client did not send enough in time.
+- Transport/network/gateway delayed delivering the request to the server.
 
-Không phải mọi request gửi chậm đều tạo `408`. Server có thể **đóng connection/stream mà không gửi được response**; ứng dụng/framework/proxy có thể áp chính sách khác hoặc báo lỗi riêng.
+Not every slow request produces `408`. A server may **close the connection/stream without sending a response**; apps/frameworks/proxies may enforce other policies or report distinct errors.
 
-### `408` khác `404` và `400`
+### `408` vs. `404` and `400`
 
-| Status | Điểm phân biệt |
+| Status | Distinction |
 |---|---|
-| `400 Bad Request` | Request được coi là có vấn đề về cú pháp/điều kiện xử lý; không nhất thiết do chờ quá lâu |
-| `404 Not Found` | Server không tìm thấy hoặc không muốn tiết lộ tài nguyên được yêu cầu |
-| `408 Request Timeout` | Server chưa nhận đủ request message trong thời gian sẵn sàng chờ |
+| `400 Bad Request` | Request deemed problematic in syntax/processing conditions; not necessarily due to slowness |
+| `404 Not Found` | Server cannot find or refuses to disclose the requested resource |
+| `408 Request Timeout` | Server did not receive a complete request message within the time it was willing to wait |
 
-Với request HTTP chưa hoàn chỉnh, server **có thể chưa đọc đủ URL/headers/body** để xác định nghiệp vụ. Vì vậy `408` không thể hiểu là “server xử lý xong rồi thấy client phản hồi chậm”.
+With an incomplete HTTP request, the server **may not even have read enough URL/headers/body** to determine business intent. Therefore `408` must never be read as "the server finished processing and found the client slow to read."
 
-### Một ngoại lệ thú vị: connection nhàn rỗi trước request kế tiếp
+### An Interesting Exception: Idle Connection Before the Next Request
 
-Một số server HTTP/1.1 có thể phát `408` trên persistent connection đã mở nhưng **không nhận được request mới hoàn chỉnh** trong thời gian cho phép. Điều này vẫn liên quan **việc nhận request**, không phải kết quả truy vấn DB quá chậm.
+Some HTTP/1.1 servers may emit `408` on an already-open persistent connection when **no complete new request arrives** within the allowed window. That still concerns **receiving a request**, not a slow DB query result.
 
-## 5. HTTP `504 Gateway Timeout`: gateway chờ **upstream**
+## 5. HTTP `504 Gateway Timeout`: Gateway Waiting on **Upstream**
 
-Theo RFC 9110, `504 Gateway Timeout` biểu thị server **đang đóng vai trò gateway hoặc proxy** không nhận được một **response kịp thời** từ upstream mà nó cần để hoàn thành request.
+Per RFC 9110, `504 Gateway Timeout` indicates a server **acting as a gateway or proxy** did not receive a **timely response** from an upstream server it needed in order to complete the request.
 
-Ví dụ:
+Example:
 
 ```text
 Client                     Gateway                    Orders
   │ GET /orders/42 ───────> │                           │
   │                         │ GET /orders/42 ──────────> │
-  │                         │            [backend chậm] │
+  │                         │            [slow backend] │
   │                         │                           │
-  │                [gateway upstream wait hết]           │
+  │                [gateway upstream wait expires]       │
   │ <──── HTTP 504 ──────── │                           │
 ```
 
-Một response giả định từ gateway:
+A hypothetical gateway response:
 
 ```http
 HTTP/1.1 504 Gateway Timeout
@@ -200,80 +200,80 @@ Content-Type: application/problem+json
 }
 ```
 
-Đây là ví dụ Problem Details (RFC 9457), **không phải định dạng body bắt buộc** của `504`. Một CDN hoặc proxy có thể gửi HTML, plain text hoặc body trống. Client phải đọc `Content-Type` response thật trước khi parse.
+This is a Problem Details example (RFC 9457), **not a mandatory body format** for `504`. A CDN or proxy may send HTML, plain text, or an empty body. Clients must inspect the actual response `Content-Type` before parsing.
 
-### `504` có thể xuất phát từ đâu?
+### Where Can `504` Originate?
 
-Một gateway có thể đang chờ:
+A gateway may have been waiting on:
 
-- DNS/thiết lập kết nối tới upstream;
-- Bắt tay TLS với upstream;
-- Chuyển request tới upstream;
-- Response headers hoặc byte đầu;
-- Phần tiếp theo của response body nếu chưa chuyển kết quả cho client;
-- Một upstream proxy khác hoặc dịch vụ phụ thuộc.
+- DNS/connection setup to upstream;
+- TLS handshake with upstream;
+- Sending the request to upstream;
+- Response headers or first byte;
+- Continuation of the response body before sending the result to the client;
+- Another upstream proxy or dependent service.
 
-**Status 504 không tự xác định pha cụ thể.** Cần xem gateway error logs và metrics như `upstream_connect_time`, `upstream_header_time`, `upstream_response_time` tùy sản phẩm/cấu hình.
+**Status 504 alone does not identify the exact phase.** Inspect gateway error logs and metrics like `upstream_connect_time`, `upstream_header_time`, `upstream_response_time` depending on product/configuration.
 
-### Tại sao người dùng nhận `504` dù server xử lý xong sau đó?
+### Why Does the User Receive `504` Even If the Server Finishes Later?
 
-Gateway có hạn thời gian riêng. Nếu backend trả response **sau** khi gateway hết hạn, gateway có thể đã đóng upstream connection hoặc ngừng chờ. Backend có thể vẫn hoàn tất công việc; điều đó **không xóa** response 504 mà client đã nhận.
+The gateway has its own timer. If the backend responds **after** the gateway expires, the gateway may already have closed the upstream connection or stopped waiting. The backend may still finish its work; that **does not erase** the 504 response the client received.
 
-### `504` không phải thông báo phía client bị mất mạng
+### `504` Does Not Mean the Client Lost Its Network
 
-Để client nhận `504`, nó đã giao tiếp được qua HTTP với một thành phần trả response (thường là gateway/proxy). **Lỗi có thể ở hop phía sau**, không phải DNS hay TLS giữa client và gateway.
+For the client to receive `504`, it already communicated over HTTP with a component returning the response (typically a gateway/proxy). **The bottleneck may be on a downstream hop behind it**, not DNS or TLS between client and gateway.
 
-## 6. Hai timeline để phân biệt local timeout và `504`
+## 6. Two Timelines Distinguishing Local Timeout from `504`
 
-### Kịch bản A — Client hết hạn **trước** gateway
+### Scenario A — Client Expires **Before** Gateway
 
 ```text
 Client deadline:          3s
 Gateway upstream timeout: 5s
 Backend work:             6s
 
-t=0s  Client gửi GET qua gateway
-t=3s  Client hết hạn → exception/abort local
-t=5s  Gateway cũng có thể ngừng chờ upstream
-t=6s  Backend hoàn tất (nếu chưa được hủy)
+t=0s  Client sends GET through gateway
+t=3s  Client expires → local exception/abort
+t=5s  Gateway may also stop waiting on upstream
+t=6s  Backend completes (if not cancelled)
 ```
 
-Ở t=3s, client **chưa chắc đã thấy HTTP status nào**. Việc gateway định trả 504 tại t=5s không có nghĩa client nhận được 504 sau khi nó đã hủy.
+At t=3s, the client **likely saw no HTTP status**. That the gateway would have returned 504 at t=5s does not mean the client receives 504 after already cancelling.
 
-Khi gateway nhận tín hiệu client disconnect, nó có thể hủy upstream sớm; tùy kiến trúc, backend có thể dừng hoặc tiếp tục. Một số proxy ghi log client close bằng mã **499 phi chuẩn**; 499 không phải status do RFC 9110 định nghĩa.
+When the gateway detects the client disconnected, it may cancel upstream early; depending on architecture, the backend may stop or continue. Some proxies log client close with the **non-standard code 499**; 499 is not a status defined by RFC 9110.
 
-### Kịch bản B — Gateway hết hạn **trước** client
+### Scenario B — Gateway Expires **Before** Client
 
 ```text
 Client deadline:          8s
 Gateway upstream timeout: 2s
 Backend work:             6s
 
-t=0s  Client gửi GET qua gateway
-t=2s  Gateway không nhận upstream response kịp
-      → gửi HTTP/1.1 504 Gateway Timeout
-t≈2s  Client nhận status 504 + body lỗi (nếu truyền đủ)
-t=6s  Backend có thể hoàn tất hoặc bị hủy
+t=0s  Client sends GET through gateway
+t=2s  Gateway fails to get upstream response in time
+      → sends HTTP/1.1 504 Gateway Timeout
+t≈2s  Client receives status 504 + error body (if delivered fully)
+t=6s  Backend may complete or be cancelled
 ```
 
-Đây là **HTTP error response**, không phải Java `HttpTimeoutException` tự sinh ra. Phía gọi phải phân biệt **nhận status 504** với **hết thời hạn cục bộ**.
+This is an **HTTP error response**, not a self-generated Java `HttpTimeoutException`. The caller must distinguish **receiving status 504** from **expiring locally**.
 
-### Kịch bản C — Hai timeout gần như đồng thời
+### Scenario C — Both Timeouts Nearly Simultaneous
 
-Nếu client deadline và gateway timeout cùng 3 giây, kết quả là một **race** phụ thuộc network, scheduling, thứ tự xử lý và proxy:
+If client deadline and gateway timeout are both 3 seconds, the outcome is a **race** depending on network, scheduling, processing order, and proxy:
 
-- Client có thể nhận `504` trước khi local timer được thực thi;
-- Local timeout có thể hủy trước khi response `504` tới;
-- Client có thể đã nhận headers `504` nhưng chưa đọc hết body;
-- Logs giữa các tầng có thể ghi các sự kiện khác nhau.
+- The client may receive `504` before the local timer fires;
+- The local timeout may cancel before `504` arrives;
+- The client may receive `504` headers without finishing reading the body;
+- Logs across layers may record different events.
 
-Không được gán một quy tắc “3s của client = luôn 504” khi chưa có bằng chứng truyền tải.
+Never enforce a rule like "3s on client = always 504" without transport evidence.
 
-## 7. Timeout và status từ phía server khác gì nhau?
+## 7. How Do Server-Side Timeouts and Statuses Differ?
 
-Một application server có thể chờ database quá lâu và **tự quyết định** trả lỗi, nhưng lỗi đó không tự động là `504`.
+An application server may wait too long on a database and **explicitly choose** to return an error, yet that error is not automatically `504`.
 
-Ví dụ:
+Example:
 
 ```text
 Client → Gateway → Orders → Database
@@ -281,27 +281,27 @@ Client → Gateway → Orders → Database
                        └─ query timeout
 ```
 
-Nếu Orders bắt `SQLTimeoutException` rồi trả một HTTP response theo contract, status có thể là `500` hoặc `503` tùy ngữ cảnh/chính sách. Nếu gateway vẫn nhận response đó **đúng hạn**, nó có thể chuyển nguyên status sang client.
+If Orders catches `SQLTimeoutException` and returns an HTTP response per contract, the status may be `500` or `503` depending on context/policy. If the gateway receives that response **in time**, it can forward that exact status to the client.
 
-`504` dành cho thành phần thực hiện vai trò gateway/proxy **chờ upstream**. Một API backend trả `504` từ business code một cách tùy tiện có thể khiến việc chẩn đoán sai tầng, trừ khi bản thân backend đang đóng vai trò gateway với một upstream cụ thể.
+`504` is intended for a component acting as a gateway/proxy **waiting on upstream**. A backend API arbitrarily returning `504` from business code can mislead operators about which layer failed, unless that backend itself is acting as a gateway to a specific upstream.
 
-### So sánh nhóm mã thường gặp
+### Comparing Common Code Groups
 
-| Status | Nơi/điều kiện điển hình | Không nên hiểu nhầm |
+| Status | Typical source/condition | Must not be mistaken for |
 |---|---|---|
-| `408 Request Timeout` | Server chưa nhận đủ request kịp hạn | Client chờ response quá lâu |
-| `429 Too Many Requests` | Từ chối theo rate limit | DNS/connect timeout |
-| `500 Internal Server Error` | Lỗi server ngoài dự kiến | Tự bằng `504` |
-| `502 Bad Gateway` | Gateway nhận response không hợp lệ từ upstream | Mọi request chậm |
-| `503 Service Unavailable` | Server tạm không sẵn sàng, ví dụ quá tải/bảo trì | Luôn là upstream timeout |
-| `504 Gateway Timeout` | Gateway không nhận upstream response đúng hạn | Local client timeout |
-| **Local exception** | Không phải HTTP status | `408` hoặc `504` tự có |
+| `408 Request Timeout` | Server did not receive full request in time | Client waiting too long for response |
+| `429 Too Many Requests` | Rate-limit rejection | DNS/connect timeout |
+| `500 Internal Server Error` | Unexpected server error | Automatically equivalent to `504` |
+| `502 Bad Gateway` | Gateway received invalid response from upstream | Every slow request |
+| `503 Service Unavailable` | Server temporarily unavailable, e.g., overload/maintenance | Always upstream timeout |
+| `504 Gateway Timeout` | Gateway did not get timely upstream response | Local client timeout |
+| **Local exception** | Not an HTTP status | Inherent `408` or `504` |
 
-`Retry-After` có thể xuất hiện trong một số response như `503`, `429` theo semantics thích hợp. **Không tự cho rằng mọi `408`/`504` đều có `Retry-After`**, hoặc cùng một thời gian retry là an toàn với mọi method.
+`Retry-After` can appear in some responses such as `503` or `429` under appropriate semantics. **Do not assume every `408`/`504` carries `Retry-After`**, nor that a single retry interval is safe for all methods.
 
-## 8. Gửi request chậm và nhận response chậm là hai chiều ngược nhau
+## 8. Slow Request Send and Slow Response Read Are Opposite Directions
 
-HTTP trao đổi thông điệp theo hai chiều. Cùng chữ “timeout” nhưng ranh giới đợi khác nhau:
+HTTP exchanges messages in two directions. Same word "timeout", different waiting boundaries:
 
 ```text
         CLIENT                         GATEWAY/SERVER
@@ -310,11 +310,11 @@ HTTP trao đổi thông điệp theo hai chiều. Cùng chữ “timeout” như
            │<──────── response status/body ──────│
 ```
 
-- **Server chờ client gửi đủ request** → có thể `408`.
-- **Client chờ server/gateway gửi response** → có thể local timeout.
-- **Gateway chờ upstream server gửi response** → có thể `504`.
+- **Server waiting for client to finish request** → can produce `408`.
+- **Client waiting for server/gateway to send response** → can produce local timeout.
+- **Gateway waiting for upstream server to send response** → can produce `504`.
 
-Ví dụ upload:
+Upload example:
 
 ```http
 POST /upload HTTP/1.1
@@ -322,109 +322,109 @@ Host: files.example.test
 Content-Type: application/octet-stream
 Content-Length: 1048576
 
-[body upload bị gửi dở]
+[upload body sent halfway]
 ```
 
-Nếu server chỉ nhận một phần body rồi chờ quá hạn, **408** là một response có thể phù hợp. Nhưng nếu toàn bộ upload đã nhận đủ và backend mất 20 giây để xử lý file, `408` không phải mã chuẩn biểu thị “server xử lý request quá lâu”.
+If the server receives only part of the body and waits past its limit, **`408`** can be an appropriate response. However, if the entire upload arrived and the backend spends 20 seconds processing the file, `408` is not the standard code for "server took too long processing the request."
 
-### Proxy buffering làm giai đoạn bị chờ thay đổi
+### Proxy Buffering Shifts Which Hop Waits
 
-Một reverse proxy có thể buffer toàn request body trước khi gửi lên backend:
+A reverse proxy may buffer the entire request body before forwarding to the backend:
 
 ```text
-Client ─── upload chậm ──> Proxy ─── chưa gửi ──> Backend
+Client ─── slow upload ──> Proxy ─── not sent yet ──> Backend
 ```
 
-Nếu proxy hết thời gian chờ đọc client body, **proxy** có thể trả lỗi hoặc cắt kết nối; backend chưa chắc đã nhận request. Với buffering tắt, backend có thể đang nhận dữ liệu streaming.
+If the proxy times out reading the client body, the **proxy** may return an error or drop the connection; the backend may never have received the request. With buffering disabled, the backend may be receiving streaming data directly.
 
-Muốn xác định **ai** không nhận đủ request, phải đọc cấu hình và log tại đúng hop.
+To know **who** did not finish receiving the request, check config and logs at the right hop.
 
-## 9. Điều gì xảy ra khi response headers đã tới nhưng body còn thiếu?
+## 9. What Happens When Response Headers Arrive but Body Is Missing?
 
-Đây là trường hợp gây nhầm lẫn nhất khi chỉ log HTTP status:
+This is the most confusing case if you only log HTTP status:
 
 ```text
-t=0.0s  Client bắt đầu GET
-t=0.2s  Nhận HTTP/1.1 200 OK + response headers
-t=0.4s  Nhận một phần JSON body
-t=3.0s  Client read/overall timeout, body chưa hoàn tất
+t=0.0s  Client starts GET
+t=0.2s  Receives HTTP/1.1 200 OK + response headers
+t=0.4s  Receives part of JSON body
+t=3.0s  Client read/overall timeout, body incomplete
 ```
 
-Client đã **nhận HTTP 200**. Tuy nhiên API chưa cung cấp một JSON document đầy đủ, nên ứng dụng không thể tuyên bố thành công.
+The client **received HTTP 200**. Yet the API never delivered a complete JSON document, so the application cannot declare success.
 
-### Phân biệt status với sự hoàn chỉnh của thông điệp
+### Separating Status from Message Completeness
 
-- HTTP/1.1 `Content-Length`: cần nhận đủ số byte được khai báo (khi áp dụng).
-- HTTP/1.1 `Transfer-Encoding: chunked`: cần nhận framing và chunk kết thúc hợp lệ.
-- HTTP/2/HTTP/3: stream phải kết thúc đúng cách theo giao thức; stream reset có thể báo body không hoàn chỉnh.
-- `204 No Content`, `304 Not Modified` và response `HEAD`: theo ngữ nghĩa **không có body** để chờ parse.
+- HTTP/1.1 `Content-Length`: must receive the declared byte count (when applicable).
+- HTTP/1.1 `Transfer-Encoding: chunked`: must receive valid framing and terminating chunk.
+- HTTP/2/HTTP/3: stream must close cleanly per protocol; stream reset can indicate an incomplete body.
+- `204 No Content`, `304 Not Modified`, and `HEAD` responses: semantically have **no body** to wait to parse.
 
-Khi proxy **đã gửi status 200 và headers cho client**, nó **không thể thay status đó thành 504 trong cùng response** nếu upstream timeout sau đó. Kết quả quan sát có thể là stream error, connection reset, EOF thiếu hoặc JSON parse error.
+Once a proxy **has sent status 200 and headers to the client**, it **cannot change that status to 504 in the same response** if upstream later times out. Observed results may be a stream error, connection reset, premature EOF, or JSON parse error.
 
-### Có thể thấy `504` rồi body cũng bị cắt
+### You Can Even See `504` Followed by a Truncated Body
 
-Việc nhận status 504 **không đảm bảo body lỗi hoàn chỉnh**: nếu mạng đứt sau headers 504, client có thể nhận status 504 cộng lỗi đọc stream. Phân loại nên giữ cả **status đã biết** và **body completion outcome**.
+Receiving status 504 **does not guarantee a complete error body**: if the network drops after 504 headers, the client can see status 504 plus a stream read error. Classification should keep both the **known status** and the **body completion outcome**.
 
-## 10. Deadline toàn thao tác khác timeout từng giai đoạn
+## 10. Overall Operation Deadline Differs from Per-Stage Timeouts
 
-Một HTTP client thường có nhiều hạn mức:
+An HTTP client typically has multiple caps:
 
-| Timeout/deadline | Phạm vi thường gặp |
+| Timeout/deadline | Common scope |
 |---|---|
-| DNS timeout | Tra cứu hostname |
-| Connect timeout | Thiết lập connection mới |
-| TLS handshake timeout | Thiết lập kết nối bảo mật |
-| Write timeout | Gửi request body |
-| Response/header timeout | Chờ status/headers |
-| Read idle timeout | Chờ byte/tiến triển trên stream |
-| Per-attempt timeout | Một request attempt theo thư viện |
-| **Overall operation deadline** | Toàn thao tác logic, kể cả retry, redirect, body và parse |
+| DNS timeout | Hostname resolution |
+| Connect timeout | Establishing a new connection |
+| TLS handshake timeout | Establishing secure connection |
+| Write timeout | Sending request body |
+| Response/header timeout | Waiting for status/headers |
+| Read idle timeout | Waiting for bytes/progress on stream |
+| Per-attempt timeout | One request attempt per library |
+| **Overall operation deadline** | Whole logical operation including retries, redirects, body, and parsing |
 
-Trong một tiến trình, nên đo thời gian bằng **monotonic clock**, chẳng hạn Java `System.nanoTime()` hay JavaScript `performance.now()`:
+Within one process, measure time with a **monotonic clock**, such as Java `System.nanoTime()` or JavaScript `performance.now()`:
 
 ```text
 remaining = totalBudget - (monotonicNow - operationStart)
 nextTimeout = min(phaseCap, remaining - safetyMargin)
 
 if remaining <= 0 or nextTimeout <= 0:
-    không khởi động thêm công việc mới
+    do not start any new work
 ```
 
-Ví dụ một thao tác có **3.000 ms** nhưng attempt đầu đã dùng 2.000 ms và backoff 300 ms, attempt thứ hai chỉ còn **700 ms trước margin**. Không cấp lại 3.000 ms cho attempt mới.
+For example, if an operation has **3,000 ms** and the first attempt used 2,000 ms plus 300 ms backoff, the second attempt has only **700 ms remaining before margin**. Do not re-grant 3,000 ms for the new attempt.
 
-### Deadline không tự lan qua proxy/backend
+### Deadlines Do Not Automatically Propagate Across Proxies/Backends
 
-HTTP không có một header deadline phổ quát mà tất cả service/gateway bắt buộc thực thi. Hệ thống có thể thỏa thuận truyền remaining budget hoặc absolute deadline, nhưng phải giới hạn giá trị tin cậy và giảm ngân sách theo thời gian đã trôi qua.
+HTTP has no universal deadline header that every service/gateway is forced to obey. Systems can agree to pass remaining budget or absolute deadlines, but must bound trusted values and subtract elapsed time.
 
-Một browser abort ở t=3s **không tự thiết lập** timeout 3s cho DB query đang chạy ở backend. Cancellation lan truyền được hay không phụ thuộc framework, connection state và công việc cụ thể.
+A browser abort at t=3s **does not automatically set** a 3s timeout on a DB query running on the backend. Whether cancellation propagates depends on framework, connection state, and specific workload.
 
-## 11. Lỗi phát sinh trước response: DNS, connect và TLS không phải `408`/`504`
+## 11. Pre-Response Failures: DNS, Connect, and TLS Are Not `408`/`504`
 
-Khi client không thể bắt đầu giao tiếp HTTP, các lỗi có thể là:
+When a client cannot start HTTP communication, failures may be:
 
-| Giai đoạn | Biểu hiện | Điều không nên ghi |
+| Stage | Symptom | What not to record |
 |---|---|---|
-| DNS | `UnknownHostException`, NXDOMAIN, resolver timeout | “HTTP 404” hoặc “HTTP 408” nếu chưa có response |
-| TCP/QUIC connect | Connection refused, unreachable, connect timeout | “HTTP 504” nếu gateway không hề trả |
-| TLS | Certificate expired, hostname mismatch, handshake timeout | “HTTP 408” hoặc “HTTP 503” |
-| Upload/write | Broken pipe, reset, write timeout | Tự kết luận backend chưa nhận gì |
-| Chờ response | Request/read deadline exceeded | Tự dựng status 504 |
-| Đọc body | Truncated response, EOF/reset/idle timeout | Coi status 200 đã nhận là dữ liệu đầy đủ |
+| DNS | `UnknownHostException`, NXDOMAIN, resolver timeout | "HTTP 404" or "HTTP 408" if no response arrived |
+| TCP/QUIC connect | Connection refused, unreachable, connect timeout | "HTTP 504" if gateway never returned it |
+| TLS | Certificate expired, hostname mismatch, handshake timeout | "HTTP 408" or "HTTP 503" |
+| Upload/write | Broken pipe, reset, write timeout | Assuming backend received nothing |
+| Wait for response | Request/read deadline exceeded | Fabricating status 504 |
+| Body read | Truncated response, EOF/reset/idle timeout | Treating received status 200 as complete data |
 
-Một **TLS certificate error** không tự hết bằng cách tăng thời gian chờ, và không được dùng `--insecure` như cách sửa trong production. Một **DNS NXDOMAIN** không có nghĩa HTTP server trả `404`.
+A **TLS certificate error** will not go away by increasing wait time, and `--insecure` must not be used as a production fix. A **DNS NXDOMAIN** does not mean an HTTP server returned `404`.
 
-Lỗi ở **hop proxy → upstream** có thể được proxy biến thành response 5xx để gửi về client. Khi đó browser nhận HTTP 502/504 thật, dù lỗi gốc ở DNS/connect/TLS của upstream. Vì vậy phải xác định **hop và vai trò của thành phần tạo response**.
+An error on the **proxy → upstream hop** can be converted by the proxy into a 5xx response sent to the client. The browser then receives a real HTTP 502/504, even though the root cause was upstream DNS/connect/TLS. Always identify the **hop and role of the component generating the response**.
 
-## 12. Java 11+: `HttpTimeoutException` khác `HttpResponse.statusCode()`
+## 12. Java 11+: `HttpTimeoutException` Differs from `HttpResponse.statusCode()`
 
-Java `java.net.http.HttpClient` làm rõ ranh giới giữa **local exception** và **HTTP response**:
+Java `java.net.http.HttpClient` clarifies the boundary between **local exceptions** and **HTTP responses**:
 
-- `HttpClient.Builder.connectTimeout(Duration)` giới hạn việc thiết lập connection mới theo API.
-- `HttpRequest.Builder.timeout(Duration)` đặt timeout cho request theo semantics của Java HTTP Client.
-- `HttpConnectTimeoutException` là subclass của `HttpTimeoutException`, dùng để phân biệt lỗi kết nối với timeout request chung.
-- Khi nhận được một HTTP response hợp lệ `408` hoặc `504`, `send()` thông thường trả `HttpResponse`; **không tự ném `HttpTimeoutException` chỉ vì status nằm trong nhóm 4xx/5xx**.
+- `HttpClient.Builder.connectTimeout(Duration)` bounds new connection establishment per API.
+- `HttpRequest.Builder.timeout(Duration)` sets the request timeout per Java HTTP Client semantics.
+- `HttpConnectTimeoutException` is a subclass of `HttpTimeoutException`, distinguishing connect failures from general request timeouts.
+- When a valid `408` or `504` HTTP response arrives, `send()` normally returns `HttpResponse`; it **does not automatically throw `HttpTimeoutException`** solely because the status is 4xx/5xx.
 
-Ví dụ Java 17, dùng Java HttpClient và một endpoint minh họa:
+Java 17 example using Java HttpClient and an illustrative endpoint:
 
 ```java
 import java.io.IOException;
@@ -459,7 +459,7 @@ public class CallerTimeoutVersusHttpStatus {
                 HttpResponse.BodyHandlers.ofByteArray()
             );
 
-            // Có HTTP response: đọc status thật.
+            // HTTP response present: inspect actual status.
             int status = response.statusCode();
             System.out.println("HTTP status=" + status);
 
@@ -502,33 +502,33 @@ public class CallerTimeoutVersusHttpStatus {
 }
 ```
 
-Host `api.example.test` không phải endpoint thật để chạy trong ví dụ; thay bằng server thử nghiệm phù hợp.
+The host `api.example.test` is not a real endpoint to hit in this example; substitute an appropriate test server.
 
-### Vì sao phải tách exception khỏi status?
+### Why Separate Exceptions from Statuses?
 
-| Java quan sát | Diễn giải an toàn |
+| Java observation | Safe interpretation |
 |---|---|
-| `HttpConnectTimeoutException` | Kết nối mới không hoàn tất kịp theo API; chưa có bằng chứng origin trả HTTP status |
-| `HttpTimeoutException` | HTTP client không hoàn thành request đúng timeout đã đặt; không tự gắn `408`/`504` |
-| `response.statusCode()==408` | Đã nhận một response HTTP `408` |
-| `response.statusCode()==504` | Đã nhận một response HTTP `504` |
-| `IOException` sau khi đã nhận headers trong mô hình streaming | Có thể là lỗi body/transport; phải giữ thông tin status đã biết và mức độ hoàn chỉnh body |
-| `SSLHandshakeException` | Lỗi tầng TLS; không phải mã HTTP |
+| `HttpConnectTimeoutException` | New connection did not finish in time per API; no evidence origin returned an HTTP status |
+| `HttpTimeoutException` | HTTP client did not finish request within configured timeout; do not infer `408`/`504` |
+| `response.statusCode()==408` | Received an HTTP `408` response |
+| `response.statusCode()==504` | Received an HTTP `504` response |
+| `IOException` after headers in streaming mode | Likely body/transport error; preserve known status and body completeness state |
+| `SSLHandshakeException` | TLS-layer error; not an HTTP code |
 
-**Cần thận trọng với handler:** `BodyHandlers.ofByteArray()` thu body vào RAM và chỉ phù hợp với response nhỏ được giới hạn. Khi dùng `BodyHandlers.ofInputStream()`, `send()` có thể trả khi stream vẫn đang được đọc; phần đọc tiếp tục cần deadline và cơ chế cancellation phù hợp. Không tự khẳng định request timeout sẽ bảo đảm cả JSON parse/validation sau khi `send()` trả về.
+**Be cautious with handlers:** `BodyHandlers.ofByteArray()` pulls the body into RAM and only fits small bounded responses. With `BodyHandlers.ofInputStream()`, `send()` can return while the stream is still being read; continued reading needs proper deadlines and cancellation. Never assume request timeout covers JSON parsing/validation after `send()` returns.
 
-### HTTP status là dữ liệu, không phải Java exception mặc định
+### HTTP Statuses Are Data, Not Default Java Exceptions
 
-Ở một số thư viện khác, HTTP status 4xx/5xx có thể được chuyển thành exception theo chính sách (ví dụ helper `throwIfNot2xx`). Khi đó phải phân biệt:
+In some other libraries, 4xx/5xx statuses can be converted to exceptions by policy (e.g., a `throwIfNot2xx` helper). Even then, distinguish:
 
-- **Exception chứa một response status thật**;
-- **Exception transport/timeout không có HTTP response**.
+- **Exceptions carrying a real response status**;
+- **Transport/timeout exceptions with no HTTP response**.
 
-Không được nhìn chữ “Exception” rồi kết luận mọi lần exception đều không có status.
+Never look at the word "Exception" and conclude no status existed.
 
-## 13. JavaScript Fetch: status `408`/`504` vẫn là `Response`
+## 13. JavaScript Fetch: Status `408`/`504` Is Still a `Response`
 
-`fetch()` trong trình duyệt thường **resolve thành `Response` cho status 4xx/5xx**, nên client phải chủ động kiểm tra `response.ok` và `response.status`.
+`fetch()` in browsers normally **resolves to a `Response` for 4xx/5xx statuses**, so the client must explicitly inspect `response.ok` and `response.status`.
 
 ```javascript
 async function loadOrder() {
@@ -557,7 +557,7 @@ async function loadOrder() {
       throw new Error("HTTP " + response.status);
     }
 
-    // Nếu API có 204 thì phải xử lý riêng, không gọi json().
+    // If API returns 204, handle separately; do not call json().
     if (response.status === 204) {
       return null;
     }
@@ -581,18 +581,18 @@ async function loadOrder() {
 }
 ```
 
-### Phân biệt các nhánh lỗi
+### Distinguishing Error Branches
 
-- Nếu server/gateway trả `408`/`504` trước khi signal hết hạn, `fetch()` nhận `Response` với status đó; code chủ động ném `Error` mang mô tả HTTP.
-- Nếu signal hết hạn **trước khi nhận response** hoặc trong lúc đọc body, `fetch`/`response.json()` có thể reject với lỗi hủy/timeouts. **Không có một status `408`/`504` mới được tạo ra bởi `AbortSignal`.**
-- Nếu browser gặp DNS/TCP/TLS failure hoặc bị chặn bởi CORS, JavaScript có thể chỉ thấy lỗi dạng `TypeError`/network error, thiếu chi tiết tầng dưới. Cần dùng DevTools Network và log gateway.
-- Nếu status `200` đã nhận nhưng body bị hủy lúc đọc JSON, **local timeout vẫn có thể xảy ra sau khi đã có status**. Telemetry tốt nên ghi cả hai sự kiện.
+- If server/gateway returns `408`/`504` before signal expiry, `fetch()` receives a `Response` with that status; code explicitly throws an `Error` describing the HTTP response.
+- If the signal expires **before receiving a response** or during body reading, `fetch`/`response.json()` rejects with an abort/timeout error. **No new `408`/`504` status is created by `AbortSignal`.**
+- If the browser hits DNS/TCP/TLS failure or is blocked by CORS, JavaScript may only see a `TypeError`/network error lacking lower-layer details. Use DevTools Network and gateway logs.
+- If `200` arrived and the body aborts during JSON reading, **a local timeout can still occur after a status was seen**. Good telemetry records both facts.
 
-`AbortSignal.timeout` có hỗ trợ tùy runtime/browser và cơ chế thời gian của nó không phải bộ đếm real-time tuyệt đối trong mọi tình huống (tab bị tạm dừng hoặc main thread bận). Nó cũng không thể tự hủy một transaction phía server đã commit.
+`AbortSignal.timeout` support depends on runtime/browser, and its timing is not guaranteed hard real-time in every case (suspended tabs or busy main thread). Nor can it cancel an already-committed server transaction.
 
-### Không biến HTTP 504 thành “mất kết nối”
+### Do Not Turn HTTP 504 into "Disconnected"
 
-Một response `504` có status line, headers và có thể có body Problem Details. Đọc `Content-Type` response thực tế. Một gateway có thể trả HTML:
+A `504` response has a status line, headers, and possibly a Problem Details body. Read the actual response `Content-Type`. A gateway might return HTML:
 
 ```http
 HTTP/1.1 504 Gateway Timeout
@@ -601,13 +601,13 @@ Content-Type: text/html
 <html><body>Gateway Timeout</body></html>
 ```
 
-Gọi `response.json()` ngay sẽ tạo lỗi parse và che mất thông tin `504`. Hãy ưu tiên **status + media type** trước body decoder.
+Calling `response.json()` immediately causes a parse error and hides the `504`. Always check **status + media type** before a body decoder.
 
-## 14. `curl`: exit code 28 khác HTTP status `408`/`504`
+## 14. `curl`: Exit Code 28 Differs from HTTP Status `408`/`504`
 
-`curl` có **exit code của công cụ** và **HTTP response status** tách biệt.
+`curl` keeps **tool exit code** and **HTTP response status** separate.
 
-Ví dụ dùng Bash/POSIX:
+Example in Bash/POSIX:
 
 ```bash
 curl --silent --show-error \
@@ -618,17 +618,17 @@ curl --silent --show-error \
   'https://api.example.test/orders/42'
 ```
 
-`api.example.test` là địa chỉ minh họa, cần thay bằng endpoint thử nghiệm. `/dev/null` phù hợp Unix; trên Windows có thể dùng `NUL`. Biến `%{exitcode}` cần phiên bản curl hỗ trợ tùy chọn tương ứng.
+`api.example.test` is an illustrative address; replace it with a test endpoint. `/dev/null` fits Unix; on Windows use `NUL`. `%{exitcode}` requires a curl version supporting that variable.
 
-| Kết quả mẫu | Ý nghĩa |
+| Sample output | Meaning |
 |---|---|
-| `curl_exit=28 http=000` | Curl timeout trước khi có HTTP status phù hợp; `000` **không phải** status HTTP |
-| `curl_exit=0 http=408` | Có response HTTP `408`, transfer hoàn thành theo curl, nếu không bật fail-on-status |
-| `curl_exit=0 http=504` | Có response HTTP `504`, transfer hoàn thành theo curl, nếu không bật fail-on-status |
-| `curl_exit=22 http=504` | Có HTTP `504`; curl được yêu cầu fail on HTTP error qua tùy chọn tương ứng |
-| `curl_exit=28 http=200` | Có thể đã nhận status `200` rồi timeout khi truyền body; cần log số byte/framing |
+| `curl_exit=28 http=000` | Curl timed out before any applicable HTTP status; `000` is **not** an HTTP status |
+| `curl_exit=0 http=408` | HTTP `408` response received, transfer completed per curl when fail-on-status is off |
+| `curl_exit=0 http=504` | HTTP `504` response received, transfer completed per curl when fail-on-status is off |
+| `curl_exit=22 http=504` | HTTP `504` present; curl told to fail on HTTP error via corresponding flag |
+| `curl_exit=28 http=200` | Likely received status `200` then timed out transferring body; log bytes/framing |
 
-`curl` mặc định **không coi HTTP 4xx/5xx là exit code 22** chỉ vì status không thành công. Muốn lệnh trả nonzero khi nhận HTTP 4xx/5xx và vẫn giữ body lỗi, với phiên bản hỗ trợ dùng:
+By default, `curl` **does not treat HTTP 4xx/5xx as exit code 22** merely because the status is unsuccessful. To exit non-zero on HTTP 4xx/5xx while still keeping the error body, on supported versions use:
 
 ```bash
 curl --fail-with-body \
@@ -636,33 +636,33 @@ curl --fail-with-body \
   'https://api.example.test/orders/42'
 ```
 
-`--fail-with-body` biến nhiều HTTP 4xx/5xx thành exit code `22` theo semantics curl. **Điều đó không thay đổi HTTP status thực tế**, ví dụ 504 vẫn là 504. Nếu kết nối timeout trước response, việc bật tùy chọn này **không tự sinh response 504**.
+`--fail-with-body` turns many HTTP 4xx/5xx into exit code `22` per curl semantics. **That does not alter the actual HTTP status**, e.g., 504 stays 504. If a connection times out before a response, enabling this flag **does not synthesize a 504 response**.
 
-### Connect timeout, total transfer timeout và upstream timeout
+### Connect Timeout, Total Transfer Timeout, and Upstream Timeout
 
 ```bash
 curl --connect-timeout 0.8 --max-time 3 \
   'https://api.example.test/orders/42'
 ```
 
-- `--connect-timeout` giới hạn giai đoạn **thiết lập kết nối** theo ngữ nghĩa curl, có thể bao gồm DNS/TCP/TLS phù hợp với kết nối được dùng.
-- `--max-time` giới hạn **một transfer**; nó không đổi cấu hình timeout của gateway/server.
-- Nếu gateway có upstream timeout **2 giây**, client có thể nhận HTTP `504` trước khi chạm `--max-time 3`.
-- Nếu gateway chờ **10 giây** nhưng curl `--max-time 3`, curl có thể trả **exit 28** trước khi gateway kịp gửi `504`.
+- `--connect-timeout` limits the **connection establishment** phase per curl semantics, potentially covering DNS/TCP/TLS for the connection used.
+- `--max-time` limits **one transfer**; it does not change gateway/server timeouts.
+- If the gateway has a **2-second** upstream timeout, the client can receive HTTP `504` before hitting `--max-time 3`.
+- If the gateway waits **10 seconds** while curl uses `--max-time 3`, curl can return **exit 28** before the gateway ever sends `504`.
 
-### Các mốc `time_*` không được cộng trực tiếp
+### `time_*` Milestones Must Not Be Summed Directly
 
-`time_namelookup`, `time_connect`, `time_appconnect`, `time_starttransfer` và `time_total` là những **mốc tích lũy từ đầu transfer** theo semantics curl, không phải các khoảng độc lập. Khi phân tích DNS/TCP/TLS/TTFB, lấy chênh lệch giữa mốc phù hợp và xét connection reuse, proxy, redirect và HTTP version.
+`time_namelookup`, `time_connect`, `time_appconnect`, `time_starttransfer`, and `time_total` are **cumulative timestamps from transfer start** per curl semantics, not independent segments. When analyzing DNS/TCP/TLS/TTFB, take differences between suitable milestones while accounting for connection reuse, proxies, redirects, and HTTP version.
 
-## 15. Cách dựng môi trường test để nhìn thấy sự khác biệt
+## 15. Building a Test Environment to See the Difference
 
-Mục tiêu là quan sát **local timeout** và **HTTP status thực** trên một hệ thống mà bạn kiểm soát; không cố tình tạo tải lên dịch vụ production.
+The goal is to observe **local timeouts** and **real HTTP statuses** on a system you control; never deliberately load production services.
 
-### A. Server Java cố ý trả lời chậm: test local caller timeout
+### A. Deliberately Slow Java Server: Test Local Caller Timeout
 
-Java JDK cung cấp một HTTP server nhỏ trong module `jdk.httpserver`. Ví dụ Java 17 dưới đây trả response sau **2,5 giây** để caller có thể thử timeout 1 giây.
+The Java JDK includes a small HTTP server in module `jdk.httpserver`. The Java 17 example below responds after **2.5 seconds** so a caller can test a 1-second timeout.
 
-Lưu đoạn code thành `SlowDemo.java` ở môi trường học tập của bạn:
+Save as `SlowDemo.java` in your learning environment:
 
 ```java
 import com.sun.net.httpserver.HttpServer;
@@ -692,7 +692,7 @@ public class SlowDemo {
                 Thread.currentThread().interrupt();
                 exchange.close();
             } catch (java.io.IOException e) {
-                // Client có thể đã ngắt khi server trả chậm.
+                // Client may already have disconnected while server responded slowly.
                 System.err.println(
                     "Response write failed: " + e.getMessage()
                 );
@@ -705,13 +705,13 @@ public class SlowDemo {
 }
 ```
 
-Chạy trong môi trường phát triển có JDK 17+:
+Run in a development environment with JDK 17+:
 
 ```bash
 java --add-modules jdk.httpserver SlowDemo.java
 ```
 
-Tại terminal khác:
+In another terminal:
 
 ```bash
 curl --max-time 1 \
@@ -719,15 +719,15 @@ curl --max-time 1 \
   'http://127.0.0.1:8085/slow'
 ```
 
-Kỳ vọng trong điều kiện đơn giản: curl timeout cục bộ trước khi server gửi response headers, thường **exit 28** và không có HTTP status. Nếu đổi thành `--max-time 5`, server có thể trả `200` cùng JSON, vì 5 giây dài hơn thời gian xử lý dự kiến.
+Expected under simple conditions: curl times out locally before the server sends response headers, typically **exit 28** with no HTTP status. Changing to `--max-time 5` lets the server return `200` with JSON, since 5 seconds exceeds the expected processing time.
 
-**Điểm cần quan sát:** server không hề gửi HTTP 408 hoặc 504. Việc curl bỏ chờ sau 1 giây là **timeout phía gọi**.
+**Key observation:** the server never sent HTTP 408 or 504. Curl giving up after 1 second is a **caller-side timeout**.
 
-Mã server minh họa chưa có cơ chế shutdown điều khiển hoặc giới hạn concurrency production; chỉ sử dụng để học trên loopback và kết thúc tiến trình sau khi kiểm thử.
+This illustrative server lacks controlled shutdown or production concurrency limits; use it only for loopback learning and stop the process afterward.
 
-### B. Mock server trả status 408/504: chỉ test nhánh xử lý HTTP response
+### B. Mock Server Returning 408/504: Tests HTTP Response Handling Branch Only
 
-Để thử một client **phân biệt status**, có thể viết mock/test HTTP server được cấu hình **cố ý trả `408` hoặc `504`** ngay khi nhận request.
+To test a client **distinguishing statuses**, you can write a mock/test HTTP server configured to **intentionally return `408` or `504`** immediately upon receiving a request.
 
 ```http
 HTTP/1.1 408 Request Timeout
@@ -735,7 +735,7 @@ Content-Length: 0
 
 ```
 
-và:
+and:
 
 ```http
 HTTP/1.1 504 Gateway Timeout
@@ -743,41 +743,41 @@ Content-Length: 0
 
 ```
 
-Client sẽ thấy **status 408/504 thật** và `curl` có thể exit 0 nếu không bật fail-on-status. Nhưng **đây là response do mock tạo để thử nhánh xử lý**, không tái hiện nguyên nhân chuẩn của 408 (server nhận request chưa đầy đủ) hay 504 (gateway chờ upstream).
+The client will observe **real `408`/`504` statuses** and `curl` can exit 0 if fail-on-status is disabled. However, **this is a mock response to exercise handler branches**, not reproducing the standard causes of 408 (server receiving incomplete request) or 504 (gateway waiting on upstream).
 
-### C. Tái hiện 504 đúng vai trò gateway
+### C. Reproducing `504` in a True Gateway Role
 
-Một phép thử thực tế hơn cần:
+A more realistic test needs:
 
-1. Dựng **upstream test** cố tình trễ trước khi gửi response.
-2. Dựng **reverse proxy/gateway** trỏ vào upstream với upstream timeout ngắn.
-3. Đặt **client timeout dài hơn** upstream timeout của gateway.
-4. Gọi qua proxy và quan sát response `504` nếu đó là chính sách proxy.
-5. Đọc gateway error log để chứng minh chính gateway hết hạn chờ upstream.
+1. A **test upstream** that intentionally delays before sending a response.
+2. A **reverse proxy/gateway** pointing at the upstream with a short upstream timeout.
+3. A **client timeout longer than** the gateway's upstream timeout.
+4. Calling through the proxy and observing a `504` response if that matches proxy policy.
+5. Reading gateway error logs to confirm the gateway itself timed out waiting on upstream.
 
-Tùy sản phẩm, upstream failure có thể cho response `502`/`503`/`504` khác nhau, và có thể cắt connection thay vì gửi body lỗi; không mặc định mọi proxy sinh `504` trong mọi failure.
+Depending on the product, upstream failures can yield `502`/`503`/`504` differently and may drop connections instead of sending error bodies; do not assume every proxy generates `504` for every failure.
 
-### D. Tái hiện 408 đúng tình huống nhận request chậm
+### D. Reproducing `408` in a Slow-Request-Receive Scenario
 
-Cần server HTTP/test proxy thực thi timeout **nhận request headers/body**, rồi gửi **request chưa hoàn chỉnh** trong môi trường kiểm soát. Không dùng một route đã nhận đủ request và cố ý ngủ 3 giây để suy ra 408; trường hợp ấy là **server xử lý chậm**, không phải server chờ request chưa được nhận đủ.
+You need an HTTP server/test proxy enforcing a **request header/body receive timeout**, then send an **incomplete request** in a controlled environment. Do not use a route that already received the full request and sleeps 3 seconds to infer 408; that scenario is **slow server processing**, not a server waiting for an incomplete request.
 
-**Không chạy các thử nghiệm slow-request/slowloris hay cố tình giữ connection trên hệ thống không được phép.**
+**Never run slow-request/slowloris tests or intentionally hold connections against unauthorized systems.**
 
-## 16. NGINX/gateway: phân biệt timeout nhận client với đọc upstream
+## 16. NGINX/Gateway: Distinguishing Client-Receive Timeouts from Upstream Read Timeouts
 
-Một reverse proxy có thể có các hạn mức khác nhau ở hai chiều:
+A reverse proxy can apply different limits in each direction:
 
-| NGINX directive ví dụ | Phạm vi chính |
+| Example NGINX directive | Primary scope |
 |---|---|
-| `client_header_timeout` | Chờ client gửi request headers |
-| `client_body_timeout` | Chờ tiến triển đọc request body từ client |
-| `proxy_connect_timeout` | Kết nối tới upstream |
-| `proxy_send_timeout` | Gửi request tới upstream |
-| `proxy_read_timeout` | Đọc response từ upstream; thường đo **khoảng giữa hai lần đọc** |
-| `send_timeout` | Gửi response từ proxy tới downstream client |
-| `keepalive_timeout` | Connection nhàn rỗi giữa các request |
+| `client_header_timeout` | Waiting for client to send request headers |
+| `client_body_timeout` | Waiting for read progress on request body from client |
+| `proxy_connect_timeout` | Connecting to upstream |
+| `proxy_send_timeout` | Sending request to upstream |
+| `proxy_read_timeout` | Reading response from upstream; typically measures **gap between two reads** |
+| `send_timeout` | Sending response from proxy to downstream client |
+| `keepalive_timeout` | Idle connection between requests |
 
-Một cấu hình minh họa (không phải cấu hình khuyến nghị copy vào production):
+An illustrative configuration (not recommended to copy straight into production):
 
 ```nginx
 server {
@@ -796,98 +796,98 @@ server {
 }
 ```
 
-Nếu upstream không gửi response trong khoảng mà `proxy_read_timeout` cho phép, proxy có thể tạo **`504` nếu chưa gửi headers cho client**. Tuy nhiên **`proxy_read_timeout 2s` không phải deadline tổng 2 giây**: nếu upstream gửi byte đều đặn trước mỗi khoảng 2 giây, response có thể kéo dài hơn nhiều.
+If upstream does not send a response within the interval permitted by `proxy_read_timeout`, the proxy can generate **`504` if headers have not yet been sent to the client**. However, **`proxy_read_timeout 2s` is not a 2-second total deadline**: if upstream keeps sending bytes steadily before each 2-second gap expires, the response can drag on far longer.
 
-Nếu phía client gửi request headers/body quá chậm, nhóm **client header/body timeout** mới liên quan; không phải `proxy_read_timeout`. Tùy hoàn cảnh, proxy có thể trả `408` hoặc đóng kết nối; không được suy từ tên setting mà chắc chắn client sẽ nhận 408.
+If the client sends request headers/body too slowly, the **client header/body timeout** group applies instead, not `proxy_read_timeout`. Depending on circumstances, the proxy may return `408` or close the connection; never assume from setting names alone that the client will definitely receive 408.
 
-### Khi client đã đóng kết nối
+### When the Client Has Already Closed the Connection
 
-Một số cấu hình và tình huống NGINX ghi mã **499** trong access log khi client đóng kết nối trước khi response hoàn tất. `499` **không phải một status HTTP chuẩn** mà client bắt buộc có thể đọc. Nó có thể đi cùng client-side timeout, nhưng cần kiểm tra log nguyên nhân và request lifecycle thay vì mặc định mọi 499 đều do deadline.
+Some NGINX configurations and scenarios log **`499`** in access logs when the client closes the connection before the response finishes. `499` is **not a standard HTTP status** a client can rely on reading. It can accompany a client-side timeout, but check logs for cause and request lifecycle rather than assuming every 499 is a deadline hit.
 
-## 17. Retry sau local timeout, 408 hoặc 504: không có quy tắc “cứ retry”
+## 17. Retrying After Local Timeout, 408, or 504: No Rule Says "Just Retry"
 
-Cả ba tình huống có thể là tạm thời, nhưng **retry còn phụ thuộc method, idempotency, dữ liệu đã được xử lý và ngân sách thời gian**.
+All three situations can be transient, yet **retrying still depends on method, idempotency, already-processed data, and remaining time budget**.
 
-| Tín hiệu | Có thể retry không? | Rủi ro/điều kiện |
+| Signal | Safe to retry? | Risks/conditions |
 |---|---|---|
-| Local connect timeout trước khi gửi HTTP | Có thể, theo chính sách | Network/service tạm lỗi, còn budget |
-| Local response timeout sau `POST` | **Không retry mù** | Server có thể đã nhận và commit |
-| HTTP `408` | Có thể khi phù hợp RFC và request replay được | Connection mới, method/body/idempotency và giới hạn attempt |
-| HTTP `504` với `GET` | Có thể theo chính sách | Upstream có thể vẫn làm việc; retry/backoff/quota |
-| HTTP `504` với `POST /payments` | **Không retry mù** | Ambiguous outcome, nguy cơ trả tiền hai lần |
-| HTTP `400` vì JSON malformed | Thường không | Không sửa được bằng gửi lại cùng body |
-| HTTP `429`/`503` | Theo rate-limit/policy | `Retry-After` nếu có, budget và server load |
+| Local connect timeout before sending HTTP | Possibly, per policy | Transient network/service issue, budget remaining |
+| Local response timeout after `POST` | **Do not retry blindly** | Server may already have received and committed |
+| HTTP `408` | Possible when RFC-appropriate and request is replayable | New connection, method/body/idempotency, and attempt cap |
+| HTTP `504` on `GET` | Possibly per policy | Upstream may still be working; retry/backoff/quota |
+| HTTP `504` on `POST /payments` | **Do not retry blindly** | Ambiguous outcome, risk of double payment |
+| HTTP `400` from malformed JSON | Usually no | Resending identical body will not fix it |
+| HTTP `429`/`503` | Per rate-limit/policy | `Retry-After` if present, budget, and server load |
 
-### `408` và replay request
+### `408` and Request Replay
 
-RFC 9110 cho phép client có request đang chờ trong đường truyền xem xét **lặp lại request trên connection mới** khi nhận 408 theo điều kiện thích hợp. Nhưng đây **không phải mệnh lệnh retry vô điều kiện mọi method**.
+RFC 9110 allows a client whose request was in flight to consider **repeating the request on a new connection** upon receiving 408 under suitable conditions. However, this is **not an unconditional command to retry every method**.
 
-Cần kiểm tra:
+Check:
 
-- Request body có thể phát lại (*replayable*) không?
-- Method có semantics **safe/idempotent** không?
-- Bên nhận có thể đã thực thi tác dụng phụ nào chưa?
-- Có hợp đồng idempotency key hoặc cơ chế xác minh trạng thái không?
-- Còn overall deadline và retry quota không?
+- Is the request body *replayable*?
+- Does the method have **safe/idempotent** semantics?
+- Could the receiver already have executed side effects?
+- Is there an idempotency key contract or status verification mechanism?
+- Are overall deadline and retry quota still available?
 
-Với GET thường dễ retry hơn POST tạo resource. Với POST thanh toán, **idempotency key phải được server thực thi** hoặc cần đối soát kết quả trước khi phát lại.
+GET is generally easier to retry than a resource-creating POST. For payment POSTs, a **server-enforced idempotency key** or outcome reconciliation is needed before replaying.
 
-### `504` không chứng minh upstream chưa commit
+### `504` Does Not Prove Upstream Failed to Commit
 
-Ví dụ:
+Example:
 
 ```text
 Client ─ POST /payments ─> Gateway ─> Payment
                                    │
-                                   ├─ Payment đã commit
-                                   └─ Response trả về chậm/mất
+                                   ├─ Payment committed
+                                   └─ Response slow/lost
 
-Gateway hết upstream wait → HTTP 504
+Gateway upstream wait expires → HTTP 504
 ```
 
-Client nhận 504 nhưng payment có thể đã xảy ra. Nếu lập tức POST lại mà không đối soát, sẽ có nguy cơ giao dịch trùng.
+The client receives 504, yet the payment may already have occurred. Immediately issuing another POST without reconciling risks duplicate transactions.
 
-### Retry và backoff cũng tốn ngân sách
+### Retries and Backoff Also Consume Budget
 
 ```text
 Total budget: 3000 ms
-Attempt 1:   1700 ms (504 hoặc timeout)
+Attempt 1:   1700 ms (504 or timeout)
 Backoff:      200 ms
-Remaining:   1100 ms trước margin
-Attempt 2: không được tự cấp lại 3000 ms
+Remaining:   1100 ms before margin
+Attempt 2: must not be re-granted 3000 ms
 ```
 
-Đặt giới hạn số lần thử, **exponential backoff có jitter**, rate/concurrency limits và theo dõi retry across client/gateway/backend để tránh retry storm.
+Set max attempt caps, **exponential backoff with jitter**, rate/concurrency limits, and monitor retries across client/gateway/backend to prevent retry storms.
 
-## 18. HTTP/1.1, HTTP/2 và HTTP/3 không thay đổi ý nghĩa 408/504
+## 18. HTTP/1.1, HTTP/2, and HTTP/3 Do Not Change the Meaning of 408/504
 
-Phần framing và cách hủy luồng thay đổi theo HTTP version, nhưng ý nghĩa các status vẫn theo HTTP Semantics.
+Framing and stream cancellation mechanisms change across HTTP versions, while status semantics remain governed by HTTP Semantics.
 
 ### HTTP/1.1
 
-- HTTP request có request line, headers, body theo framing.
-- Connection persistent có thể tồn tại qua nhiều request.
-- Response 408 của server có thể kèm `Connection: close`.
-- Response body có thể dùng `Content-Length` hoặc `Transfer-Encoding: chunked`; client phải kiểm tra hoàn chỉnh.
+- HTTP requests have a request line, headers, and framed body.
+- Persistent connections can span multiple requests.
+- Server 408 responses may include `Connection: close`.
+- Response bodies can use `Content-Length` or `Transfer-Encoding: chunked`; clients must check completeness.
 
 ### HTTP/2
 
-- Nhiều stream được multiplex trên cùng connection.
-- Một stream bị reset **không tự là HTTP 504**.
-- Response 408/504 vẫn có thể được biểu diễn bằng status pseudo-header `:status` tương ứng nếu server thật sự trả response.
-- Không sử dụng HTTP/1.1 `Transfer-Encoding: chunked`.
+- Multiple streams are multiplexed over one connection.
+- A reset stream is **not automatically HTTP 504**.
+- 408/504 responses are still represented via the `:status` pseudo-header if the server actually returns a response.
+- HTTP/1.1 `Transfer-Encoding: chunked` is not used.
 
 ### HTTP/3
 
-- Chạy trên QUIC/UDP và TLS 1.3 tích hợp.
-- Stream/connection errors của QUIC không tự chuyển thành `408` hoặc `504` ở phía caller.
-- Status 408/504 vẫn có nghĩa HTTP, nhưng việc hoàn tất body tuân theo stream semantics HTTP/3.
+- Runs over QUIC/UDP with integrated TLS 1.3.
+- QUIC stream/connection errors do not automatically convert to caller-side `408` or `504`.
+- Statuses 408/504 keep their HTTP meanings, while body completion follows HTTP/3 stream semantics.
 
-**Không gán mã status HTTP** cho mọi TCP reset, HTTP/2 `RST_STREAM` hay QUIC stream reset. Đó là tín hiệu giao thức/transport khác và có thể xảy ra trước hoặc sau khi headers đã đến.
+**Never map TCP resets, HTTP/2 `RST_STREAM`, or QUIC stream resets to HTTP status codes.** Those are distinct protocol/transport signals and can occur either before or after headers arrive.
 
-## 19. Quan sát và tracing: tìm đúng bên sở hữu timeout
+## 19. Observability and Tracing: Finding Which Side Owned the Timeout
 
-Khi client báo lỗi, hãy thu thập **bằng chứng tại từng hop**:
+When a client reports an error, gather **evidence at every hop**:
 
 ```text
 operation=loadOrder
@@ -900,7 +900,7 @@ http_status=none
 trace_id=abc123
 ```
 
-Ví dụ khác khi gateway trả 504:
+Another example when the gateway returns 504:
 
 ```text
 client_result=http_response
@@ -912,164 +912,164 @@ gateway_error=upstream_timeout
 trace_id=xyz456
 ```
 
-Đây là schema log minh họa, không phải header HTTP. Một `http_status=none` nghĩa là **telemetry ở tầng đó chưa có response**; không phải status HTTP thực sự tên “none”.
+This is an illustrative log schema, not HTTP headers. `http_status=none` means **telemetry at that layer had no response**; not an actual HTTP status named "none".
 
-### Những field hữu ích
+### Useful Fields
 
-| Field | Giúp trả lời |
+| Field | Helps answer |
 |---|---|
-| `trace_id` / `request_id` | Gắn kết client, gateway, backend |
-| `caller_deadline_ms` / `remaining_ms` | Caller hết hạn lúc nào? |
-| `http_status` + `response_received` | Có HTTP response thật không? |
-| `failure_owner` | Client, gateway, backend hay DB? |
+| `trace_id` / `request_id` | Links client, gateway, backend |
+| `caller_deadline_ms` / `remaining_ms` | When did the caller expire? |
+| `http_status` + `response_received` | Was there an actual HTTP response? |
+| `failure_owner` | Client, gateway, backend, or DB? |
 | `failure_stage` | DNS, connect, TLS, request_body_read, upstream_wait, response_body |
-| `exception_class` / cause chain | Timeout cục bộ hay lỗi kết nối khác? |
-| `upstream_status` / gateway error log | Gateway có nhận response upstream không? |
-| `bytes_sent`, `bytes_received` | Request/response đã truyền bao nhiêu? |
-| `body_complete` | Nhận đủ body hay bị cắt? |
-| `attempt`, `retry_reason` | Có retry chồng tầng không? |
-| `http_version` | HTTP/1.1, HTTP/2 hay HTTP/3? |
+| `exception_class` / cause chain | Local timeout or another connection failure? |
+| `upstream_status` / gateway error log | Did gateway get an upstream response? |
+| `bytes_sent`, `bytes_received` | How much of request/response transferred? |
+| `body_complete` | Was full body received or truncated? |
+| `attempt`, `retry_reason` | Were retries stacked across layers? |
+| `http_version` | HTTP/1.1, HTTP/2, or HTTP/3? |
 
-**Không cộng các span lồng nhau** để tính tổng latency. Từ client tới gateway, gateway tới backend rồi DB query có thể nằm trong một timeline chung; cần waterfall/critical path, không tính trùng thời gian.
+**Do not sum nested spans** to calculate total latency. Client-to-gateway, gateway-to-backend, and DB query can all nest inside one shared timeline; use waterfalls/critical paths instead of double-counting time.
 
-### Tương quan thời gian giữa các máy
+### Correlating Time Across Machines
 
-Dùng `System.nanoTime()` để đo elapsed **trong cùng tiến trình**; không so sánh trực tiếp giá trị monotonic của hai máy. Khi dùng absolute deadline giữa hop, phải xét đồng hồ lệch và local max. Header deadline nội bộ chỉ có hiệu lực nếu ứng dụng thực sự **truyền và áp dụng** nó.
+Use `System.nanoTime()` to measure elapsed time **within one process**; never compare monotonic values across two machines directly. When using absolute deadlines across hops, account for clock skew and local max limits. An internal deadline header only takes effect if applications actually **propagate and enforce** it.
 
-## 20. Chẩn đoán nhanh: nhìn tín hiệu nào, hỏi ai?
+## 20. Quick Diagnosis: Which Signal to Look At, Whom to Ask
 
-| Người dùng báo | Bước đầu nên kiểm tra | Bên cần điều tra sâu |
+| User reports | First thing to check | Side to investigate deeply |
 |---|---|---|
-| “Java ném `HttpTimeoutException`” | Đã có response chưa? Connect/request/body timeout nào? | Client timing, proxy và backend trace |
-| “Browser hủy sau 3 giây” | `AbortSignal`, Fetch/Network, status có nhận chưa? | Browser + gateway |
-| “Nhận HTTP `408`” | Server/proxy có nhận đủ request headers/body không? | Phía nhận request |
-| “Nhận HTTP `504`” | Gateway timeout hop upstream nào? | Gateway + upstream |
-| “Nhận 502” | Upstream response/transport/protocol lỗi gì? | Gateway error log |
-| “GET nhận 200 nhưng JSON thiếu” | Framing/body đọc đủ chưa? | Client body, gateway streaming |
-| “POST timeout, server có record” | Tác dụng phụ đã commit? Retry trùng? | Backend nghiệp vụ/idempotency |
-| “Curl exit 28, http=000” | Có HTTP response hay chưa? | Curl timing + DNS/connect/TLS/response wait |
-| “Curl exit 0, http=504” | Gateway đã trả response 504 | Gateway/upstream logs |
-| “Proxy log 499” | Client đóng lúc nào, vì sao? | Proxy + client deadline |
+| "Java threw `HttpTimeoutException`" | Did any response arrive? Connect/request/body timeout? | Client timing, proxy, and backend traces |
+| "Browser cancelled after 3 seconds" | `AbortSignal`, Fetch/Network, was status received? | Browser + gateway |
+| "Received HTTP `408`" | Did server/proxy receive full request headers/body? | Request receiver side |
+| "Received HTTP `504`" | Which upstream hop did the gateway time out on? | Gateway + upstream |
+| "Received 502" | What upstream response/transport/protocol failed? | Gateway error logs |
+| "GET got 200 but JSON missing" | Was framing/body fully read? | Client body, gateway streaming |
+| "POST timed out, server has record" | Did side effects commit? Duplicate retry? | Backend business state/idempotency |
+| "Curl exit 28, http=000" | Was any HTTP response received? | Curl timing + DNS/connect/TLS/response wait |
+| "Curl exit 0, http=504" | Gateway returned a 504 response | Gateway/upstream logs |
+| "Proxy logged 499" | When and why did the client close? | Proxy + client deadline |
 
-### Quy trình 8 bước
+### 8-Step Procedure
 
-1. **Xác định method và URL:** `GET`, `POST`, upload hay stream; URL đã redirect chưa?
-2. **Có HTTP response thật không?** Status/headers đã tới chưa?
-3. **Nếu không có:** xem DNS/connect/TLS/write/read/overall timeout và exception/cause.
-4. **Nếu có `408`:** tập trung thời gian nhận request ở server/proxy, upload và framing.
-5. **Nếu có `504`:** tập trung gateway/proxy và upstream response timing, queue, connect, TLS.
-6. **Kiểm tra body completeness:** status thành công hoặc lỗi đều có thể bị cắt giữa chừng.
-7. **Xác định outcome nghiệp vụ:** đặc biệt với POST/PUT/DELETE, kiểm tra idempotency/commit.
-8. **Chỉnh đúng timeout theo pha và deadline chung**, không tăng tất cả giới hạn cùng lúc.
+1. **Identify method and URL:** `GET`, `POST`, upload, or stream; did URL redirect?
+2. **Was there a real HTTP response?** Did status/headers arrive?
+3. **If not:** inspect DNS/connect/TLS/write/read/overall timeouts and exceptions/causes.
+4. **If `408`:** focus on server/proxy request receive timing, upload, and framing.
+5. **If `504`:** focus on gateway/proxy and upstream response timing, queuing, connect, TLS.
+6. **Check body completeness:** both success and error responses can truncate mid-stream.
+7. **Determine business outcome:** especially for POST/PUT/DELETE, verify idempotency/commit state.
+8. **Tune the right per-phase timeout and shared deadline**, without raising all limits simultaneously.
 
-## 21. Những sai lầm thiết kế cần tránh
+## 21. Design Mistakes to Avoid
 
-| Sai lầm | Vì sao sai | Cách làm đúng |
+| Mistake | Why it is wrong | Right approach |
 |---|---|---|
-| Timeout phía gọi = HTTP 408 | 408 do server chưa nhận request hoàn chỉnh | Giữ local exception khác HTTP status |
-| Java `HttpTimeoutException` = HTTP 504 | 504 là response của gateway/proxy | Chỉ ghi 504 khi thật sự nhận response |
-| HTTP 504 nghĩa DNS của browser lỗi | Browser đã nhận response từ gateway | Điều tra upstream hop |
-| HTTP 408 nghĩa server xử lý DB quá lâu | 408 liên quan nhận request | Xem timeout nhận headers/body |
-| HTTP 504 bảo đảm POST chưa commit | Backend có thể đã commit nhưng trả muộn | Idempotency/đối soát |
-| Thấy `200` rồi coi response thành công | Body có thể bị cắt sau headers | Xác minh framing và parse |
-| Đặt mọi timer cùng 3 giây | Dễ race và thiếu margin, không chia sẻ deadline | Propagate remaining budget theo chính sách |
-| Reset deadline mỗi retry/redirect | Tổng thao tác vượt SLO | Dùng một deadline chung |
-| Curl exit code 28 thành HTTP 28 | Hai hệ thống mã khác nhau | Log exit code và http_code riêng |
-| Curl exit code 0 chắc là HTTP 200 | HTTP 408/504 có thể exit 0 mặc định | Kiểm tra status thực tế |
-| Parse body lỗi gateway như JSON mặc định | Proxy có thể trả HTML | Dựa vào `Content-Type` response |
-| Retry mọi 408/504 tức thì | Có thể tăng tải hoặc trùng thao tác | Backoff/jitter, idempotency, quota |
-| Coi abort là rollback | Backend có thể tiếp tục hoặc đã commit | Cancellation best effort + integrity |
-| Ghi 499 như status HTTP chuẩn | 499 thường là mã log NGINX phi chuẩn | Ghi rõ source của log |
-| Chỉ nhìn log client | Không thấy gateway/backend timeout origin | Trace nhiều hop và kiểm tra phase |
+| Caller timeout = HTTP 408 | 408 is server not receiving complete request | Keep local exceptions separate from HTTP statuses |
+| Java `HttpTimeoutException` = HTTP 504 | 504 is a gateway/proxy response | Log 504 only when response actually received |
+| HTTP 504 means browser DNS broke | Browser received response from gateway | Investigate upstream hop |
+| HTTP 408 means server DB query was slow | 408 relates to receiving the request | Check header/body receive timeouts |
+| HTTP 504 guarantees POST did not commit | Backend may have committed and responded late | Idempotency/reconciliation |
+| Seeing `200` and assuming response succeeded | Body can truncate after headers | Verify framing and parse |
+| Setting every timer to 3 seconds | Causes races, lacks margin, no shared budget | Propagate remaining budget per policy |
+| Resetting deadline on each retry/redirect | Total operation violates SLO | Use one shared deadline |
+| Curl exit code 28 turned into HTTP 28 | Two different numbering systems | Log exit code and `http_code` separately |
+| Curl exit code 0 assumed to be HTTP 200 | HTTP 408/504 can exit 0 by default | Check actual status |
+| Parsing gateway error body as JSON by default | Proxy may return HTML | Check response `Content-Type` |
+| Retrying every 408/504 immediately | Can increase load or duplicate work | Backoff/jitter, idempotency, quotas |
+| Treating abort as rollback | Backend may continue or have committed | Best-effort cancellation + integrity |
+| Recording 499 as standard HTTP status | 499 is a non-standard NGINX log code | Record the log source clearly |
+| Reading only client logs | Misses gateway/backend timeout origin | Multi-hop tracing and phase checks |
 
-## 22. Bài tập tự kiểm tra
+## 22. Self-Check Exercises
 
-**Câu 1.** Java HttpClient đặt timeout 2 giây rồi ném `HttpTimeoutException` trước khi có response. Có được ghi `HTTP 408` không?
+**Question 1.** Java HttpClient sets a 2-second timeout and throws `HttpTimeoutException` before any response arrives. Should `HTTP 408` be logged?
 
-**Đáp án:** Không. Đây là timeout phía gọi; không có bằng chứng server thực sự gửi response `408`.
+**Answer:** No. This is a caller-side timeout; there is no evidence the server actually sent a `408` response.
 
-**Câu 2.** Server chờ một client gửi đủ request headers nhưng client cứ gửi dở trong 15 giây. Status nào có thể phù hợp?
+**Question 2.** Server waits for a client to finish sending request headers while the client trickles partial data for 15 seconds. Which status may apply?
 
-**Đáp án:** `408 Request Timeout`, vì server chưa nhận request hoàn chỉnh trong thời gian sẵn sàng chờ. Server cũng có thể đóng kết nối mà không gửi response.
+**Answer:** `408 Request Timeout`, because the server did not receive the complete request within the time it was prepared to wait. The server might also close the connection without sending a response.
 
-**Câu 3.** Gateway gửi request tới upstream rồi chờ 2 giây không thấy response, trong khi client cho phép chờ 10 giây. Client có thể nhận gì?
+**Question 3.** Gateway sends a request to upstream and waits 2 seconds with no response, while the client allows 10 seconds. What can the client receive?
 
-**Đáp án:** `504 Gateway Timeout` nếu gateway thực sự tạo và gửi response `504` khi upstream timeout. Client không cần hết local deadline.
+**Answer:** `504 Gateway Timeout` if the gateway generates and delivers a `504` response upon upstream timeout. The client does not need to hit its local deadline.
 
-**Câu 4.** Gateway timeout 8 giây nhưng client chỉ chờ 2 giây. Có chắc client nhận `504` không?
+**Question 4.** Gateway timeout is 8 seconds, yet client only waits 2 seconds. Is the client guaranteed to receive `504`?
 
-**Đáp án:** Không. Client có thể hủy sau 2 giây, trước khi gateway chạm timeout 8 giây.
+**Answer:** No. The client can cancel after 2 seconds, before the gateway hits its 8-second timeout.
 
-**Câu 5.** Một client nhận status `200` sau 100 ms nhưng body bị ngắt ở 2 giây do read timeout. Kết quả là HTTP 408 hay 504?
+**Question 5.** A client receives status `200` after 100 ms, then the body drops at 2 seconds due to read timeout. Is the result HTTP 408 or 504?
 
-**Đáp án:** Không tự là một trong hai. Đã có status `200` nhưng body không hoàn chỉnh và có lỗi đọc/timeout cục bộ.
+**Answer:** Neither automatically. Status `200` already arrived, accompanied by an incomplete body and local read/timeout error.
 
-**Câu 6.** `curl --max-time 1` dừng request chậm với exit code 28 và http_code 000. `000` có phải status code HTTP do server trả không?
+**Question 6.** `curl --max-time 1` stops a slow request with exit code 28 and `http_code` 000. Is `000` an HTTP status code returned by the server?
 
-**Đáp án:** Không. `000` là cách curl biểu diễn không có HTTP status phù hợp; exit 28 là lỗi timeout của công cụ.
+**Answer:** No. `000` is how curl represents no applicable HTTP status; exit 28 is the tool's timeout error.
 
-**Câu 7.** `curl` nhận HTTP 504 nhưng không bật `--fail`. Exit code có thể là 0 không?
+**Question 7.** `curl` receives HTTP 504 without `--fail` enabled. Can its exit code be 0?
 
-**Đáp án:** Có. Curl có thể hoàn tất transfer HTTP và báo exit 0 dù status là 504; phải đọc `http_code` riêng.
+**Answer:** Yes. Curl can complete the HTTP transfer and exit 0 even when status is 504; check `http_code` separately.
 
-**Câu 8.** `fetch` nhận response `408`. Promise có tự reject chỉ vì status này không?
+**Question 8.** `fetch` receives a `408` response. Does the promise reject solely because of this status?
 
-**Đáp án:** Thường không. Fetch resolve `Response` với `status=408`; ứng dụng kiểm tra `response.ok`/`status` và quyết định xử lý.
+**Answer:** Usually no. Fetch resolves `Response` with `status=408`; the application checks `response.ok`/`status` and decides how to handle it.
 
-**Câu 9.** `AbortSignal.timeout(3000)` có làm server tự gửi `408` sau 3 giây không?
+**Question 9.** Does `AbortSignal.timeout(3000)` force the server to emit `408` after 3 seconds?
 
-**Đáp án:** Không. Signal là timeout/hủy ở phía gọi; không buộc server gửi status 408.
+**Answer:** No. The signal is caller-side timeout/cancellation; it does not force the server to send status 408.
 
-**Câu 10.** Có nên retry `POST /payments` ngay khi nhận `504` không?
+**Question 10.** Should you retry `POST /payments` immediately upon receiving `504`?
 
-**Đáp án:** Không tự động. Backend có thể đã commit. Cần idempotency key được server thực thi hoặc cách tra cứu/đối soát kết quả.
+**Answer:** Not automatically. The backend may have committed. You need a server-enforced idempotency key or status lookup/reconciliation.
 
-**Câu 11.** HTTP `408` khác HTTP `504` ở điểm gì?
+**Question 11.** How does HTTP `408` differ from HTTP `504`?
 
-**Đáp án:** `408`: bên nhận chưa nhận request hoàn chỉnh kịp hạn. `504`: gateway/proxy chưa nhận response cần thiết từ upstream kịp hạn.
+**Answer:** `408`: the receiver did not get a complete request in time. `504`: a gateway/proxy did not get a required upstream response in time.
 
-**Câu 12.** Browser nhận HTTP 504 từ CDN. Có thể kết luận DNS giữa browser và CDN bị lỗi không?
+**Question 12.** Browser receives HTTP 504 from a CDN. Can you conclude DNS between browser and CDN failed?
 
-**Đáp án:** Không. Browser đã nhận HTTP response. Lỗi có thể ở hop CDN/gateway → origin/upstream.
+**Answer:** No. The browser already received an HTTP response. Failure may be on the CDN/gateway → origin/upstream hop.
 
-**Câu 13.** NGINX log `499` có phải status HTTP chuẩn trả về cho browser không?
+**Question 13.** Is NGINX log `499` a standard HTTP status returned to browsers?
 
-**Đáp án:** Không. 499 là mã log phi chuẩn thường liên quan việc client đóng kết nối, không phải HTTP status chuẩn.
+**Answer:** No. 499 is a non-standard log code typically related to the client closing the connection, not a standard HTTP status.
 
-**Câu 14.** HTTP/2 stream bị reset trước khi nhận headers. Có tự chuyển thành HTTP 504 không?
+**Question 14.** An HTTP/2 stream is reset before headers arrive. Does that automatically become HTTP 504?
 
-**Đáp án:** Không. Stream reset là tín hiệu HTTP/2; chỉ có `504` khi một thành phần thực sự gửi response HTTP 504.
+**Answer:** No. Stream reset is an HTTP/2 signal; `504` exists only when a component actually sends an HTTP 504 response.
 
-**Câu 15.** Gateway có `proxy_read_timeout 2s` nhưng upstream cứ gửi 1 byte mỗi 1,5s. Có chắc tổng response xong trong 2s không?
+**Question 15.** Gateway has `proxy_read_timeout 2s`, yet upstream trickles 1 byte every 1.5s. Is the total response guaranteed to finish in 2s?
 
-**Đáp án:** Không. Read idle có thể reset mỗi khi nhận byte; cần tổng deadline hoặc progress/throughput policy với response hữu hạn.
+**Answer:** No. Read idle resets whenever bytes arrive; a total deadline or progress/throughput policy is needed for finite responses.
 
-**Câu 16.** Vì sao `504` không cho biết chắc timeout ở DNS, connect, TLS hay response headers của gateway?
+**Question 16.** Why does `504` not tell you whether the gateway timed out in DNS, connect, TLS, or response headers?
 
-**Đáp án:** Vì status chỉ mô tả gateway chưa có upstream response đúng hạn. Nguyên nhân cụ thể cần gateway error log/trace và cấu hình timeout.
+**Answer:** Because the status only indicates the gateway lacked a timely upstream response. Pinpointing the exact cause requires gateway error logs/traces and timeout configurations.
 
-**Câu 17.** Client có deadline tổng 3 giây, đã tốn 2,4 giây trước retry. Có thể cấp 3 giây mới cho attempt sau không?
+**Question 17.** Client has a 3-second overall deadline and already spent 2.4 seconds before a retry. Can it grant a fresh 3 seconds to the next attempt?
 
-**Đáp án:** Không. Chỉ còn khoảng 0,6 giây trước margin; backoff và attempt tiếp phải nằm trong deadline chung.
+**Answer:** No. Only ~0.6 seconds remain before margin; backoff and the next attempt must stay within the shared deadline.
 
-**Câu 18.** Nếu server trả `304 Not Modified` không có body JSON, có nên chờ tới read timeout rồi báo lỗi không?
+**Question 18.** If a server returns `304 Not Modified` with no JSON body, should the client wait until read timeout and report an error?
 
-**Đáp án:** Không. `304` không mang body mới theo HTTP semantics; cache/client sử dụng representation đã lưu nếu điều kiện cache hợp lệ.
+**Answer:** No. `304` carries no new body per HTTP semantics; the client/cache uses the stored representation when cache conditions are valid.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Timeout phía gọi là lỗi/cancellation cục bộ**, không tự có HTTP status. Nó có thể xảy ra trước khi nhận headers hoặc trong lúc đọc body.
-- **`408 Request Timeout`**: server chưa nhận đủ **request** trong thời gian chờ. **`504 Gateway Timeout`**: gateway/proxy chưa nhận được **upstream response** kịp thời.
-- **Có response `408`/`504` thật** nghĩa là client đã nhận một HTTP status; đừng đánh đồng với `HttpTimeoutException`, `AbortSignal` hay `curl exit 28`.
-- **Không nhận kết quả không đồng nghĩa server chưa xử lý**, đặc biệt với `POST`. Trước retry, kiểm tra idempotency, khả năng replay body và trạng thái nghiệp vụ.
-- Deadline toàn thao tác phải bao gồm connect, TLS, upload, chờ response, body, retry/redirect và phần parse cần thiết. Timeout ở các hop **không tự đồng bộ**.
-- Dựa trên **status, exception, stage, trace, body completeness và cấu hình gateway** để chẩn đoán; chỉ thay đổi timeout sau khi biết ai đang chờ điều gì.
+- **Caller timeout is a local error/cancellation**, carrying no automatic HTTP status. It can occur before headers arrive or while reading the body.
+- **`408 Request Timeout`:** server did not receive the complete **request** within its wait time. **`504 Gateway Timeout`:** gateway/proxy did not receive a timely **upstream response**.
+- **A real `408`/`504` response** means the client received an HTTP status; do not equate it with `HttpTimeoutException`, `AbortSignal`, or `curl exit 28`.
+- **Not receiving a result does not mean the server did nothing**, especially for `POST`. Before retrying, verify idempotency, body replayability, and business state.
+- Overall operation deadlines must cover connect, TLS, upload, response wait, body, retries/redirects, and required parsing. Timeouts across hops **do not synchronize automatically**.
+- Base diagnosis on **status, exception, stage, traces, body completeness, and gateway config**; adjust timeouts only after knowing who was waiting for what.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 9110 — HTTP Semantics: 408 Request Timeout, 504 Gateway Timeout và idempotency](https://www.rfc-editor.org/rfc/rfc9110.html)
-- [RFC 9112 — HTTP/1.1 message framing và connection management](https://www.rfc-editor.org/rfc/rfc9112.html)
-- [RFC 9113 — HTTP/2 stream framing và error handling](https://www.rfc-editor.org/rfc/rfc9113.html)
+- [RFC 9110 — HTTP Semantics: 408 Request Timeout, 504 Gateway Timeout, and idempotency](https://www.rfc-editor.org/rfc/rfc9110.html)
+- [RFC 9112 — HTTP/1.1 message framing and connection management](https://www.rfc-editor.org/rfc/rfc9112.html)
+- [RFC 9113 — HTTP/2 stream framing and error handling](https://www.rfc-editor.org/rfc/rfc9113.html)
 - [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html)
 - [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457.html)
 - [Java SE 17 — HttpClient](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpClient.html)

@@ -1,79 +1,79 @@
-# Luồng dữ liệu từ đầu vào qua phép biến đổi tới kết quả
+# Data flow from input through transformations to output
 
-> **Định hướng · DATA_PROCESSING** — Một pipeline xử lý dữ liệu nhận dữ liệu thô, kiểm tra và chuẩn hóa, lọc và biến đổi, kết hợp các nguồn, gom nhóm và tổng hợp để tạo ra kết quả có thể sử dụng và kiểm chứng. Trong Java, có thể bắt đầu bằng **Collections** và **Stream API**, rồi mở rộng tư duy sang xử lý **batch**, **streaming** và **phân tán**.
+> **Orientation · DATA_PROCESSING** — A data processing pipeline receives raw data, validates and normalizes it, filters and transforms it, combines sources, groups, and aggregates to produce usable and verifiable results. In Java, you can start with **Collections** and the **Stream API**, then extend your thinking to **batch**, **streaming**, and **distributed** processing.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Vẽ được đường đi của một bản ghi từ nguồn đến kết quả, chỉ rõ đầu vào, đầu ra và hợp đồng dữ liệu của từng bước.
-- Phân biệt **chuẩn hóa**, **kiểm tra hợp lệ**, **lọc**, **biến đổi**, **join**, **gom nhóm** và **tổng hợp**; nhận biết bước nào có thể làm mất hoặc nhân số bản ghi.
-- Xây dựng pipeline nhỏ bằng Java Collections và Stream API, đối chiếu kết quả với dữ liệu nguồn.
-- Nhận ra các vấn đề phát sinh khi chuyển từ xử lý batch sang streaming/phân tán: trạng thái, cửa sổ thời gian, dữ liệu đến muộn, điều tiết tải, lỗi và chạy lại.
+- Trace the path of a record from source to result, specifying the inputs, outputs, and data contract of each step.
+- Distinguish **normalization**, **validation**, **filtering**, **transformation**, **join**, **grouping**, and **aggregation**; identify which steps can reduce or multiply record counts.
+- Build a small pipeline with Java Collections and the Stream API, reconciling results against source data.
+- Recognize issues that arise when moving from batch to streaming/distributed processing: state, time windows, late-arriving data, backpressure, errors, and reruns.
 
-## 2. Một pipeline dữ liệu thực sự làm gì?
+## 2. What does a data pipeline actually do?
 
-Giả sử hệ thống bán hàng cần lập **doanh thu từ đơn đã thanh toán theo ngày và khu vực khách hàng**. Đơn hàng nằm ở một nguồn; thông tin khu vực khách hàng ở nguồn khác. Dữ liệu có thể bị nhập thừa khoảng trắng, sai kiểu tiền, có đơn bị hủy và có mã khách hàng chưa tồn tại.
+Suppose a sales system needs to produce **revenue from paid orders by date and customer region**. Orders reside in one source; customer region information resides in another. Data may have extra whitespace, invalid money formats, cancelled orders, and non-existent customer IDs.
 
-Kết quả mong muốn là mỗi dòng có dạng:
+The desired output has rows of the form:
 
-| Ngày | Khu vực | Số đơn đã thanh toán | Tổng doanh thu |
+| Date | Region | Paid orders | Total revenue |
 |---|---|---:|---:|
 | 2026-11-01 | Bắc | 1 | 250000 |
 | 2026-11-01 | Nam | 1 | 100000 |
 
-Để tạo được bảng này, không thể chỉ cộng toàn bộ cột số tiền. Ta phải hiểu và thực hiện các bước theo đúng thứ tự:
+To produce this table, you cannot simply sum the entire amount column. You must understand and execute the steps in the proper order:
 
 ```mermaid
 flowchart LR
-    I["Đầu vào: đơn hàng và khách hàng"] --> N["Chuẩn hóa kiểu dữ liệu, mã, thời gian"]
-    N --> V{"Dữ liệu hợp lệ?"}
-    V -- "Không" --> E["Ghi nhận bản ghi lỗi và lý do"]
-    V -- "Có" --> F["Lọc đơn đã thanh toán"]
-    F --> J["Join thông tin khu vực"]
-    J --> G["Gom nhóm theo ngày, khu vực"]
-    G --> A["Đếm đơn, cộng doanh thu"]
-    A --> O["Xuất kết quả và kiểm chứng"]
+    I["Inputs: orders and customers"] --> N["Normalize data types, IDs, dates"]
+    N --> V{"Valid data?"}
+    V -- "No" --> E["Log error record and reason"]
+    V -- "Yes" --> F["Filter paid orders"]
+    F --> J["Join region info"]
+    J --> G["Group by date, region"]
+    G --> A["Count orders, sum revenue"]
+    A --> O["Output results and verify"]
 ```
 
-**Pipeline** là chuỗi phép xử lý có quy tắc rõ ràng. Mỗi bước nhận dữ liệu theo một cấu trúc và chuyển tiếp dữ liệu theo cấu trúc khác. Một pipeline tốt cho phép trả lời hai câu hỏi: **“Kết quả này được tính như thế nào?”** và **“Bản ghi nào bị loại, vì lý do gì?”**
+A **pipeline** is a sequence of processing steps with explicit rules. Each step receives data in one structure and forwards data in another. A good pipeline lets you answer two questions: **"How was this result computed?"** and **"Which records were excluded, and why?"**
 
-### Hợp đồng đầu vào và đầu ra
+### Input and Output Contracts
 
-Trước khi viết code, cần mô tả dữ liệu tối thiểu:
+Before writing code, define the minimum data specification:
 
-| Nguồn / kết quả | Trường quan trọng | Ý nghĩa và ràng buộc |
+| Source / Output | Key fields | Meaning and constraints |
 |---|---|---|
-| `orders` (dữ liệu thô) | `orderId`, `customerId`, `amountText`, `status`, `dateText` | Mỗi đơn có mã, mã khách, số tiền dạng chuỗi, trạng thái và ngày |
-| `customers` | `customerId`, `region` | Tra cứu khu vực theo mã khách; mã khách phải duy nhất trong dữ liệu tham chiếu |
-| `cleanOrders` | `orderId`, `customerId`, `amount`, `status`, `day` | Mã được chuẩn hóa, `amount` là `BigDecimal`, `day` là `LocalDate` |
-| `report` | `day`, `region`, `orderCount`, `revenue` | Một dòng cho mỗi cặp `(day, region)`; doanh thu chỉ gồm đơn `PAID` hợp lệ |
+| `orders` (raw data) | `orderId`, `customerId`, `amountText`, `status`, `dateText` | Each order has an ID, customer ID, string-formatted amount, status, and date |
+| `customers` | `customerId`, `region` | Look up region by customer ID; customer ID must be unique in reference data |
+| `cleanOrders` | `orderId`, `customerId`, `amount`, `status`, `day` | Normalized IDs, `amount` as `BigDecimal`, `day` as `LocalDate` |
+| `report` | `day`, `region`, `orderCount`, `revenue` | One row per `(day, region)` pair; revenue includes only valid `PAID` orders |
 
-Quy tắc tính tổng phải được phát biểu chính xác: **doanh thu = tổng số tiền của các đơn đã thanh toán, hợp lệ, có thể gắn với một khu vực khách hàng**, trong phạm vi dữ liệu đầu vào đã chọn. Nếu nghiệp vụ muốn tính cả đơn thiếu khu vực, hợp đồng đầu ra phải nêu thêm nhóm `UNKNOWN` hoặc chính sách xử lý khác.
+The aggregation rule must be stated precisely: **revenue = sum of amounts of valid, paid orders that can be matched to a customer region**, within the selected input data scope. If the business wants to include orders missing a region, the output contract must specify an `UNKNOWN` group or another handling policy.
 
-## 3. Ý nghĩa của từng bước
+## 3. Meaning of Each Step
 
-| Bước | Ví dụ | Tác động đến số bản ghi | Điều cần kiểm soát |
+| Step | Example | Impact on record count | What to control |
 |---|---|---|---|
-| **Đọc (ingest)** | Đọc CSV, API, database hoặc message | Thường giữ số bản ghi; có thể đọc trùng | Điểm bắt đầu, phiên bản dữ liệu, nguồn và thời điểm đọc |
-| **Chuẩn hóa (normalize)** | `" c01 "` → `"C01"`, chuỗi ngày → `LocalDate` | Thường 1 → 1 nếu thành công | Quy tắc viết hoa, múi giờ, định dạng số và ngày |
-| **Kiểm tra (validate)** | Loại số tiền `"abc"` hoặc số tiền không dương | Có thể giảm | Không làm mất dấu bản ghi lỗi và nguyên nhân |
-| **Lọc (filter)** | Chỉ giữ `status == PAID` | Giảm hoặc giữ nguyên | Tiêu chí nghiệp vụ cần nhất quán |
-| **Biến đổi (map)** | Tạo đối tượng đơn hàng sạch; tính trường mới | Thường 1 → 1 | Kiểu dữ liệu và tính đúng của phép tính |
-| **Join** | Ghép đơn hàng với khu vực theo `customerId` | Có thể giảm, giữ hoặc tăng | Kiểu join, khóa trùng, khóa không khớp |
-| **Gom nhóm (group)** | Nhóm theo `(day, region)` | Nhiều dòng → các nhóm | Định nghĩa khóa nhóm, giá trị `null` |
-| **Tổng hợp (aggregate)** | `COUNT`, `SUM` | Một kết quả mỗi nhóm | Đếm bản ghi nào, độ chính xác của số tiền |
-| **Xuất (sink)** | Bảng báo cáo, file hoặc database | Phụ thuộc kiểu đầu ra | Ghi trùng, ghi thiếu, tái chạy, kiểm chứng |
+| **Ingest** | Read CSV, API, database, or message | Usually preserves record count; may read duplicates | Starting point, data version, source, and read timestamp |
+| **Normalize** | `" c01 "` → `"C01"`, date string → `LocalDate` | Usually 1 → 1 if successful | Case rules, time zone, number and date formats |
+| **Validate** | Reject amount `"abc"` or non-positive amounts | May decrease | Do not lose track of invalid records and reasons |
+| **Filter** | Keep only `status == PAID` | Decreases or stays the same | Business criteria must be consistent |
+| **Transform (map)** | Create clean order object; compute new fields | Usually 1 → 1 | Data types and calculation correctness |
+| **Join** | Match order with region by `customerId` | May decrease, stay the same, or increase | Join type, duplicate keys, unmatched keys |
+| **Group** | Group by `(day, region)` | Many rows → groups | Grouping key definition, `null` values |
+| **Aggregate** | `COUNT`, `SUM` | One result per group | Which records are counted, monetary precision |
+| **Sink** | Report table, file, or database | Depends on output type | Duplicate writes, missing writes, reruns, verification |
 
-Trong thực tế, các bước có thể được kết hợp để tối ưu hiệu năng. Tuy nhiên, khi mới thiết kế, hãy giữ ranh giới logic rõ ràng để dễ kiểm thử và giải thích kết quả.
+In practice, steps may be combined for performance optimization. However, during initial design, keep logical boundaries clear so results are easy to test and explain.
 
-### Chú ý đến phép join
+### Pay Attention to Joins
 
-Với **inner join**, một đơn có `customerId` không tồn tại trong bảng khách hàng sẽ biến mất khỏi kết quả. Với **left join**, đơn có thể được giữ lại với khu vực chưa xác định. Nếu bảng khách hàng chứa hai dòng cho cùng một mã, join một-nhiều có thể **nhân đôi số tiền** khi cộng doanh thu. Vì thế, phải quyết định trước: dữ liệu tham chiếu có duy nhất theo khóa không, xử lý khóa thiếu ra sao và số bản ghi sau join có hợp lý không.
+With an **inner join**, an order whose `customerId` does not exist in the customers table disappears from the result. With a **left join**, the order can be retained with an undetermined region. If the customers table contains two rows for the same ID, a one-to-many join can **double the amount** when summing revenue. Therefore, decide upfront: is the reference data unique by key, how are missing keys handled, and is the post-join record count reasonable?
 
-## 4. Thực hành: Java Collections và Stream API
+## 4. Practice: Java Collections and Stream API
 
-Ví dụ dưới đây chạy bằng **Java 17+**. Dữ liệu đặt trong `List`/`Map` để tập trung vào luồng xử lý; khi dùng database, file hoặc hệ thống sự kiện, các phép biến đổi vẫn cần có cùng ý nghĩa nghiệp vụ.
+The example below runs on **Java 17+**. Data is placed in `List`/`Map` to focus on the processing flow; when using databases, files, or event systems, the transformations must still preserve the same business semantics.
 
 ```java
 import java.math.BigDecimal;
@@ -129,25 +129,25 @@ public class DataFlowDemo {
             "C01", "Bắc", "C02", "Nam"
         );
 
-        // 1. Chuẩn hóa + kiểm tra hợp lệ. Optional.empty() là bản ghi bị loại.
+        // 1. Normalize + validate. Optional.empty() represents rejected records.
         List<Order> clean = raw.stream()
             .map(DataFlowDemo::normalizeAndValidate)
             .flatMap(Optional::stream)
             .toList();
 
-        // 2. Lọc đơn đã thanh toán.
+        // 2. Filter paid orders.
         List<Order> paid = clean.stream()
             .filter(o -> "PAID".equals(o.status()))
             .toList();
 
-        // 3. Inner join bằng khóa customerId.
+        // 3. Inner join using customerId key.
         List<EnrichedOrder> enriched = paid.stream()
             .flatMap(o -> Optional.ofNullable(regionByCustomer.get(o.customerId()))
                 .map(region -> new EnrichedOrder(o.day(), region, o.amount()))
                 .stream())
             .toList();
 
-        // 4. Gom nhóm theo ngày + khu vực và tổng hợp đếm đơn, doanh thu.
+        // 4. Group by date + region and aggregate order count and revenue.
         Map<GroupKey, Totals> report = enriched.stream().collect(
             Collectors.groupingBy(
                 o -> new GroupKey(o.day(), o.region()),
@@ -161,7 +161,7 @@ public class DataFlowDemo {
             )
         );
 
-        // 5. In thông tin đối soát và kết quả theo thứ tự ổn định.
+        // 5. Print reconciliation counts and results in deterministic order.
         System.out.printf("raw=%d clean=%d paid=%d joined=%d groups=%d%n",
             raw.size(), clean.size(), paid.size(), enriched.size(), report.size());
         report.entrySet().stream()
@@ -175,7 +175,7 @@ public class DataFlowDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 raw=5 clean=4 paid=3 joined=2 groups=2
@@ -183,113 +183,113 @@ raw=5 clean=4 paid=3 joined=2 groups=2
 2026-11-01 | Nam | 1 | 100000
 ```
 
-**Đọc kết quả theo từng tầng:**
+**Reading the output layer by layer:**
 
-1. `raw=5`: có năm đơn đầu vào.
-2. `clean=4`: `O-104` có `amountText="abc"`, không thể chuyển thành `BigDecimal` nên bị loại ở bước kiểm tra.
-3. `paid=3`: `O-103` có trạng thái `CANCELLED`, không thuộc doanh thu đã thanh toán.
-4. `joined=2`: `O-105` tham chiếu `C99`, không có trong `regionByCustomer`, nên không xuất hiện sau inner join.
-5. `groups=2`: hai đơn hợp lệ thuộc hai khu vực khác nhau, tạo hai nhóm báo cáo.
+1. `raw=5`: there are five input orders.
+2. `clean=4`: `O-104` has `amountText="abc"`, which cannot be parsed into `BigDecimal`, so it is rejected during validation.
+3. `paid=3`: `O-103` has status `CANCELLED`, which does not belong to paid revenue.
+4. `joined=2`: `O-105` references `C99`, which does not exist in `regionByCustomer`, so it does not appear after the inner join.
+5. `groups=2`: the two valid orders belong to two different regions, producing two report groups.
 
-Ta có thể đối soát theo số lượng: **5 đầu vào = 1 sai định dạng + 1 không đạt bộ lọc + 1 thiếu khóa join + 2 được tổng hợp**. Đây là một phép kiểm tra cơ bản nhưng rất có ích khi phân tích kết quả bất ngờ.
+We can reconcile by count: **5 inputs = 1 invalid format + 1 filtered out by business rule + 1 missing join key + 2 aggregated**. This is a basic check, yet very useful when analyzing unexpected results.
 
-> **Giới hạn cố ý của ví dụ:** `Optional.empty()` giúp ví dụ ngắn gọn nhưng làm mất **lý do lỗi**. Hệ thống thật cần lưu bản ghi bị loại cùng mã lỗi (`INVALID_AMOUNT`, `MISSING_CUSTOMER`, …), số lượng theo từng nguyên nhân và khả năng xử lý lại. Ví dụ cũng giả định `orderId` không trùng; khi có bản ghi lặp hoặc cập nhật, cần bổ sung chính sách khử trùng/chọn phiên bản trước khi tổng hợp.
+> **Intentional limitation of the example:** `Optional.empty()` keeps the example concise but loses the **error reason**. Real systems must store rejected records along with error codes (`INVALID_AMOUNT`, `MISSING_CUSTOMER`, …), counts per reason, and reprocessing capability. The example also assumes `orderId` is unique; when duplicate or updated records occur, a deduplication/version selection policy must be added before aggregation.
 
-### Vì sao dùng những API này?
+### Why Use These APIs?
 
-- `List` lưu tập bản ghi ở từng chặng; `Map` cung cấp phép tra cứu khách hàng theo khóa.
-- `stream().map(...)` biến đổi từng phần tử; `filter(...)` quyết định giữ phần tử nào; `flatMap(Optional::stream)` chỉ giữ kết quả có giá trị.
-- `groupingBy(...)` định nghĩa khóa nhóm; `reducing(...)` kết hợp hai đại lượng `count` và `revenue` trong cùng một phép tổng hợp.
-- `BigDecimal` giữ phép cộng tiền chính xác theo hệ thập phân; không dùng `double` cho số tiền cần đối soát.
-- `toList()` tạo danh sách kết quả không thể sửa trực tiếp trong Java 17. Mỗi chặng ở đây là một lần duyệt riêng để dễ kiểm tra; một pipeline sản xuất có thể kết hợp các chặng khi đã xác nhận đúng logic.
+- `List` stores the record set at each stage; `Map` provides customer lookup by key.
+- `stream().map(...)` transforms each element; `filter(...)` decides which elements to keep; `flatMap(Optional::stream)` retains only present results.
+- `groupingBy(...)` defines the grouping key; `reducing(...)` combines both `count` and `revenue` quantities in a single aggregation.
+- `BigDecimal` keeps monetary addition exact in base-10; never use `double` for amounts that must reconcile.
+- `toList()` creates an unmodifiable result list directly in Java 17. Each stage here is a separate pass for ease of inspection; a production pipeline may fuse stages once the logic is verified.
 
-**Lưu ý:** Stream API của Java mô tả thao tác trên dữ liệu trong một tiến trình. Từ khóa `stream()` **không có nghĩa** là hệ thống đang xử lý dòng sự kiện liên tục như Kafka Streams hoặc Flink.
+**Note:** Java's Stream API describes operations on data within a single process. The keyword `stream()` **does not mean** the system is processing a continuous event stream like Kafka Streams or Flink.
 
-## 5. Từ ví dụ trong bộ nhớ đến các kiểu xử lý dữ liệu
+## 5. From In-Memory Examples to Data Processing Models
 
-Cùng một công thức tính doanh thu có thể vận hành dưới ba mô hình:
+The same revenue formula can operate under three models:
 
-| Khía cạnh | Batch | Streaming | Xử lý phân tán |
+| Aspect | Batch | Streaming | Distributed processing |
 |---|---|---|---|
-| **Cách nhận dữ liệu** | Tập hữu hạn, chẳng hạn file đơn hàng cuối ngày | Sự kiện đến liên tục trong ngày | Dữ liệu được chia qua nhiều máy hoặc phân vùng; có thể là batch hay streaming |
-| **Thời điểm xuất kết quả** | Khi tác vụ hoàn tất | Liên tục hoặc theo cửa sổ | Phụ thuộc loại tác vụ và cơ chế phối hợp giữa các nút |
-| **Trạng thái cần giữ** | Có thể là danh sách/nhóm trong bộ nhớ của tác vụ | Tổng lũy kế, khóa nhóm, cửa sổ chưa đóng | Trạng thái chia theo khóa, cần checkpoint/khôi phục nếu có trạng thái lâu dài |
-| **Khó khăn nổi bật** | Dữ liệu lớn, tái chạy, thời gian hoàn thành | Dữ liệu đến trễ, đến sai thứ tự, điều tiết tải | Truyền dữ liệu qua mạng, lỗi máy, phân phối khóa không đều, tính nhất quán |
+| **How data is received** | Bounded set, e.g., end-of-day orders file | Events arriving continuously throughout the day | Data partitioned across multiple machines or partitions; can be batch or streaming |
+| **When results are output** | When the job completes | Continuously or by window | Depends on job type and coordination mechanism across nodes |
+| **State to maintain** | May be lists/groups in the job's memory | Running totals, grouping keys, open windows | Key-partitioned state, needing checkpoints/recovery for long-lived state |
+| **Key challenges** | Large data, reruns, completion time | Late-arriving data, out-of-order data, backpressure | Network data transfer, machine failures, data skew, consistency |
 
-**Batch**: Cuối ngày, đọc tất cả đơn có ngày giao dịch `2026-11-01`, tính một báo cáo và lưu kết quả. Nếu nguồn có thể thay đổi, cần xác định lần chạy sử dụng ảnh chụp dữ liệu nào.
+**Batch**: At the end of the day, read all orders with transaction date `2026-11-01`, compute a report, and store the result. If the source can mutate, specify which data snapshot the run uses.
 
-**Streaming**: Mỗi khi một đơn chuyển sang `PAID`, cập nhật tổng doanh thu. Phải quyết định điều gì xảy ra nếu sự kiện đến hai lần, bị hủy sau khi thanh toán, đến trễ hoặc thay đổi khu vực khách hàng.
+**Streaming**: Whenever an order transitions to `PAID`, update total revenue. You must decide what happens if an event arrives twice, is cancelled after payment, arrives late, or changes the customer's region.
 
-**Phân tán**: Khi dữ liệu vượt khả năng một máy, hệ thống có thể chia sự kiện theo khóa `(day, region)` để tổng hợp ở nhiều nút, rồi hợp nhất kết quả. Đổi lại, phải quan tâm đến trao đổi dữ liệu giữa các máy (*shuffle*), cân bằng phân vùng, trạng thái và khôi phục lỗi. **Phân tán là cách triển khai; nó không đối lập với batch hay streaming.**
+**Distributed**: When data exceeds a single machine's capacity, the system can partition events by key `(day, region)` to aggregate across multiple nodes, then merge results. In return, you must manage inter-machine data exchange (*shuffle*), partition balance, state, and failure recovery. **Distributed is a deployment/execution strategy; it is not opposed to batch or streaming.**
 
-### Trạng thái và cửa sổ thời gian trong streaming
+### State and Time Windows in Streaming
 
-Nếu luồng sự kiện không kết thúc, không thể đợi “toàn bộ dữ liệu” rồi mới `groupBy` như một danh sách hữu hạn. Hệ thống thường giữ **state** cho từng khóa và **window** cho khoảng thời gian tính toán:
+If an event stream never ends, you cannot wait for "all data" before running `groupBy` like a finite list. Systems typically maintain **state** per key and a **window** for the computation interval:
 
 ```text
-Sự kiện PAID ──> xác định khóa (khu vực) và thời gian sự kiện
-            └─> gán vào cửa sổ [10:00, 10:05)
-                └─> cập nhật {số đơn, tổng tiền}
-                    └─> phát kết quả khi cửa sổ đạt điều kiện công bố
+PAID event ──> determine key (region) and event time
+           └─> assign to window [10:00, 10:05)
+               └─> update {order count, total amount}
+                   └─> emit result when window meets emission condition
 ```
 
-- **Event time** là thời điểm sự kiện thực sự xảy ra trong nghiệp vụ; **processing time** là lúc hệ thống tiếp nhận/xử lý sự kiện. Hai thời điểm có thể khác nhau.
-- **Tumbling window** chia thời gian thành các đoạn không chồng lấn, ví dụ mỗi năm phút. **Sliding window** cho phép cửa sổ chồng lấn, ví dụ độ dài mười phút, trượt mỗi phút.
-- **Watermark** biểu thị tiến độ thời gian sự kiện mà hệ thống cho rằng đã đi qua. Sự kiện đến sau watermark/cửa sổ có thể bị loại, được cập nhật bù hoặc tạo bản sửa tùy chính sách.
-- State theo khóa/cửa sổ cần thời hạn lưu (TTL), checkpoint hoặc cơ chế khôi phục để tránh mất tổng hoặc tăng bộ nhớ vô hạn.
+- **Event time** is when the event actually occurred in the business domain; **processing time** is when the system receives/processes the event. The two timestamps can differ.
+- **Tumbling window** divides time into non-overlapping intervals, e.g., every five minutes. **Sliding window** allows overlapping windows, e.g., ten-minute duration sliding every minute.
+- **Watermark** represents the progress of event time that the system believes has passed. Events arriving after the watermark/window may be dropped, trigger compensating updates, or produce corrections depending on policy.
+- Per-key/window state needs a retention period (TTL), checkpoints, or recovery mechanisms to avoid losing totals or unbounded memory growth.
 
-Nếu bài toán chỉ yêu cầu báo cáo vào cuối ngày, batch có thể đơn giản hơn. Nếu cần theo dõi doanh thu gần như tức thời, streaming phù hợp hơn nhưng đòi hỏi quy tắc cập nhật và khôi phục rõ ràng.
+If the problem only requires an end-of-day report, batch can be simpler. If near-real-time revenue tracking is needed, streaming fits better, though it demands explicit update and recovery rules.
 
-## 6. Những quyết định kỹ thuật làm thay đổi kết quả
+## 6. Technical Decisions That Change Results
 
-### 6.1. Khóa định danh và dữ liệu trùng
+### 6.1. Identifying Keys and Duplicate Data
 
-Khi nguồn gửi lại cùng `orderId`, cộng tiền hai lần sẽ làm báo cáo sai. `distinct()` chỉ loại phần tử **bằng nhau theo toàn bộ giá trị**; hai phiên bản của cùng `orderId` có thể vẫn khác nhau. Cần quy định khóa nghiệp vụ, phiên bản hoặc thời gian cập nhật và cách xử lý bản ghi muộn. Với sự kiện sửa/hủy, nhiều hệ thống phải **thu hồi giá trị cũ** trước khi cộng giá trị mới.
+When a source resends the same `orderId`, adding the amount twice produces an inaccurate report. `distinct()` only removes elements **equal across all fields**; two versions of the same `orderId` may still differ. You must define the business key, version or update timestamp, and how late records are handled. For update/cancellation events, many systems must **retract the old value** before adding the new value.
 
-### 6.2. Định nghĩa thời gian
+### 6.2. Time Definition
 
-Ngày trong ví dụ là `LocalDate` đã có sẵn từ nguồn. Nếu nhận timestamp (`Instant`, `OffsetDateTime`), phải thống nhất **múi giờ nghiệp vụ** khi đổi thành ngày báo cáo. Cùng một thời điểm UTC có thể nằm ở hai ngày khác nhau tại hai khu vực. Đổi múi giờ không nhất quán làm sai khóa nhóm.
+The date in the example is a `LocalDate` already provided by the source. When receiving timestamps (`Instant`, `OffsetDateTime`), you must agree on the **business time zone** when converting to a report date. The same UTC instant can fall on two different dates in two regions. Inconsistent time zone conversion corrupts grouping keys.
 
-### 6.3. Trạng thái và khả năng chịu lỗi
+### 6.3. State and Fault Tolerance
 
-Một tác vụ có thể đọc thành công nhưng ghi kết quả thất bại; nếu chạy lại, dữ liệu đầu ra có thể bị nhân đôi. Thiết kế nên hướng đến **idempotency**: ghi lại cùng một báo cáo theo khóa `(ngày, khu vực, phiên bản xử lý)` không tạo thêm bản sao ngoài ý muốn. Trong streaming, cơ chế *at-least-once* có thể phát lại sự kiện; tuyên bố *exactly-once* chỉ có ý nghĩa khi xét đầy đủ nguồn, trạng thái và nơi ghi kết quả.
+A job may read successfully but fail while writing results; if rerun, output data could be duplicated. Designs should aim for **idempotency**: writing the same report for key `(date, region, processing version)` does not create unintended duplicate copies. In streaming, *at-least-once* delivery can replay events; an *exactly-once* claim is only meaningful when considering the source, state, and output sink end-to-end.
 
-### 6.4. Điều tiết tải và bộ nhớ
+### 6.4. Backpressure and Memory
 
-Nếu nguồn đẩy nhanh hơn tốc độ xử lý, hàng đợi và state sẽ phình to. **Backpressure** giúp hệ thống phát tín hiệu giảm tốc hoặc điều tiết lượng dữ liệu đang xử lý. Cần theo dõi độ trễ, kích thước hàng đợi, số khóa đang giữ và dung lượng trạng thái. Với `List` rất lớn, giữ mọi chặng trung gian trong bộ nhớ như ví dụ sẽ không phù hợp; cần xử lý theo lô nhỏ, truy vấn đẩy xuống nguồn hoặc dùng công cụ hỗ trợ phân vùng và state.
+If a source pushes faster than processing speed, queues and state will swell. **Backpressure** allows the system to signal upstream to slow down or regulate in-flight data volume. Monitor latency, queue size, active key count, and state size. For very large `List`s, holding every intermediate stage in memory like in the example is unsuitable; use chunked/streaming reads, pushdown queries at the source, or engines supporting partitioning and state.
 
-### 6.5. Lỗi cần được phân loại
+### 6.5. Errors Must Be Classified
 
-Không nên gom mọi sự cố thành “bản ghi lỗi”:
+Do not lump every failure into a single "error record" bucket:
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý thường gặp |
+| Error category | Example | Common handling approach |
 |---|---|---|
-| **Dữ liệu không hợp lệ** | Tiền `"abc"`, thiếu mã đơn | Ghi lý do vào luồng lỗi, thống kê, sửa nguồn |
-| **Thiếu dữ liệu tham chiếu** | `customerId=C99` không có trong bảng khách | Bổ sung tham chiếu, giữ nhóm `UNKNOWN` hoặc cách ly để xử lý lại |
-| **Lỗi tạm thời** | Database timeout, mạng chập chờn | Retry có giới hạn, backoff, tránh ghi trùng |
-| **Lỗi logic hoặc hợp đồng dữ liệu** | Sai khóa join, đổi schema ngoài dự kiến | Cảnh báo, dừng/điều tra, sửa phép xử lý hoặc schema |
+| **Invalid data** | Amount `"abc"`, missing order ID | Log reason to dead-letter/error stream, collect metrics, fix at source |
+| **Missing reference data** | `customerId=C99` missing in customer table | Backfill reference data, keep `UNKNOWN` group, or quarantine for reprocessing |
+| **Transient error** | Database timeout, flaky network | Bounded retry with backoff, avoid duplicate writes |
+| **Logic or data contract error** | Wrong join key, unexpected schema change | Alert, halt/investigate, fix processing logic or schema |
 
-## 7. Kiểm chứng kết quả từ đầu đến cuối
+## 7. End-to-End Result Verification
 
-Một pipeline “chạy không lỗi” vẫn có thể xuất kết quả sai. Hãy kiểm tra bằng cả số lượng bản ghi lẫn quy tắc nghiệp vụ:
+A pipeline that "runs without error" can still emit wrong results. Verify using both record counts and business rules:
 
-1. **Tại đầu vào:** số dòng, phạm vi thời gian, phiên bản nguồn, tỷ lệ thiếu trường và số ID trùng.
-2. **Sau chuẩn hóa/kiểm tra:** số dòng hợp lệ, số dòng lỗi theo từng mã nguyên nhân; kiểm tra định dạng thời gian và giá trị tiền.
-3. **Sau lọc:** mỗi dòng được giữ đều thỏa `status=PAID`; các trường hợp bị loại được thống kê.
-4. **Sau join:** đếm khóa không khớp, phát hiện nhân bản do bảng tra cứu có khóa trùng; so sánh doanh thu trước/sau join để hiểu chênh lệch.
-5. **Sau tổng hợp:** tổng `orderCount` của các nhóm bằng số đơn thực sự được đưa vào tổng hợp; tổng `revenue` bằng tổng tiền của đúng tập đơn ấy.
-6. **Tại đầu ra:** khóa báo cáo duy nhất, thứ tự không ảnh hưởng giá trị, và chạy lại cùng đầu vào/quy tắc tạo cùng kết quả.
+1. **At input:** row count, time range, source version, missing-field rate, and duplicate ID count.
+2. **After normalization/validation:** valid row count, invalid row count by reason code; check date formats and monetary values.
+3. **After filtering:** every retained row satisfies `status=PAID`; excluded cases are counted.
+4. **After join:** count unmatched keys, detect row multiplication from duplicate keys in the lookup table; compare pre-join and post-join revenue to explain differences.
+5. **After aggregation:** sum of `orderCount` across groups equals the number of orders actually aggregated; sum of `revenue` equals the sum of amounts for that exact set of orders.
+6. **At output:** unique report keys, order-independent values, and rerunning the same inputs/rules yields identical results.
 
-Với dữ liệu ví dụ: `sum(orderCount)=2`, `sum(revenue)=350000`, trong khi tổng tiền của **ba** đơn `PAID` hợp lệ trước join là `400000`. Chênh lệch `50000` đến từ `O-105` thiếu khách hàng tham chiếu; đây là dữ kiện cần giải thích, không phải sai số tính toán.
+With the sample data: `sum(orderCount)=2`, `sum(revenue)=350000`, whereas the total amount of the **three** valid `PAID` orders before joining is `400000`. The `50000` discrepancy comes from `O-105` missing a reference customer; this is a fact to explain, not a calculation bug.
 
-Để vận hành hệ thống, nên xuất các chỉ số như `input_count`, `invalid_count`, `filtered_count`, `unmatched_join_count`, `output_count`, `processing_latency`, `retry_count`; riêng streaming còn cần `event_lag`, `watermark_lag` và kích thước state. Gắn các chỉ số với **một lần chạy hoặc một khoảng thời gian cụ thể** để có thể đối soát.
+In operations, emit metrics such as `input_count`, `invalid_count`, `filtered_count`, `unmatched_join_count`, `output_count`, `processing_latency`, `retry_count`; for streaming, also track `event_lag`, `watermark_lag`, and state size. Tie metrics to a **specific run or time interval** for reconciliation.
 
-## 8. Tự kiểm tra cách hiểu
+## 8. Check Your Understanding
 
-1. Nếu bỏ bước chuẩn hóa `customerId`, đơn `" c01 "` có join được với khóa `"C01"` không? Điều đó ảnh hưởng doanh thu thế nào?
-2. Nếu bảng khách hàng có **hai** dòng `C01`, vì sao join có thể khiến doanh thu bị nhân đôi? Bạn sẽ kiểm tra điều kiện nào trước khi tổng hợp?
-3. Nếu một đơn `PAID` bị phát lại hai lần trong luồng streaming, bạn cần thêm trạng thái hoặc khóa gì để không đếm trùng?
-4. Một đơn xảy ra lúc `23:59` nhưng hệ thống nhận lúc `00:03` hôm sau nên thuộc ngày nào? Câu trả lời thay đổi ra sao khi chọn event time thay cho processing time?
-5. Nếu `raw=5` nhưng `joined=2`, những số liệu trung gian nào giúp phân biệt lỗi dữ liệu, lọc theo nghiệp vụ và thất bại của phép join?
+1. If you skip normalizing `customerId`, will order `" c01 "` join with key `"C01"`? How does that affect revenue?
+2. If the customer table has **two** rows for `C01`, why can the join cause revenue to double? What condition would you check before aggregating?
+3. If a `PAID` order is replayed twice in a streaming pipeline, what state or key do you need to avoid double-counting?
+4. An order occurs at `23:59` but is received by the system at `00:03` the next day—which date should it belong to? How does the answer change when choosing event time over processing time?
+5. If `raw=5` while `joined=2`, which intermediate metrics help distinguish data errors, business filtering, and join failures?
 
-**Điểm cần ghi nhớ:** Một luồng dữ liệu có thể xem như chuỗi **đầu vào → chuẩn hóa/kiểm tra → lọc/biến đổi → join → gom nhóm/tổng hợp → đầu ra**. Mỗi mũi tên là một nơi có thể thay đổi số lượng, cấu trúc hoặc ý nghĩa dữ liệu. Java Collections và Stream API giúp thực hành các phép biến đổi; để mở rộng sang batch, streaming và xử lý phân tán, phải giữ nguyên định nghĩa nghiệp vụ đồng thời bổ sung cơ chế quản lý thời gian, trạng thái, tải, lỗi và kiểm chứng.
+**Key takeaway:** A data flow can be viewed as **input → normalize/validate → filter/transform → join → group/aggregate → output**. Every arrow is a place where record count, structure, or data semantics can change. Java Collections and the Stream API help practice transformations; to scale to batch, streaming, and distributed processing, you must preserve business definitions while adding mechanisms to manage time, state, load, errors, and verification.

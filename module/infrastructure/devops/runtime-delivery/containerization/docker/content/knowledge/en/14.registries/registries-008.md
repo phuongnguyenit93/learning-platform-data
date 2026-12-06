@@ -1,29 +1,29 @@
-# Phân quyền đọc, ghi và phạm vi thông tin xác thực
+# Read, write permissions, and credential scopes
 
-## Mục tiêu và bối cảnh
+## Objectives and context
 
-Trong chương **Registry** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`, image không chỉ được build trên một máy: nó còn được gắn tag, push lên registry, kéo xuống máy triển khai và có thể trở thành artifact chính thức của một bản phát hành. Mỗi bước đó chạm tới **danh tính**, **quyền thao tác trên repository** và **phạm vi được phép sử dụng thông tin xác thực**.
+In the **Registry** chapter of module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`, an image is not only built on a single machine: it is also tagged, pushed to a registry, pulled onto deployment machines, and promoted as an official release artifact. Every one of those steps touches **identity**, **repository operation permissions**, and **the scope within which credentials are permitted to be used**.
 
-Vì Docker Engine, Dockerfile, BuildKit/Buildx và Compose thường xuất hiện trong cùng pipeline, một token dùng sai phạm vi có thể ảnh hưởng cả bảo mật chuỗi cung ứng: token triển khai chỉ cần pull nhưng lại được phép ghi đè image; token CI chỉ cần push vào một repository nhưng có quyền xóa nhiều dự án; hoặc credential có phạm vi phù hợp nhưng bị đưa vào Dockerfile và vô tình nằm trong image layers. Ngược lại, cấu hình quá hạn chế có thể khiến `docker pull`/`push` thất bại hoặc builder không lấy được base image.
+Because Docker Engine, Dockerfiles, BuildKit/Buildx, and Compose often participate in the same pipeline, an overly broad token can undermine supply chain security: a deployment token that only needs pull might be able to overwrite images; a CI token that only needs to push to one repository might be able to delete multiple projects; or an appropriately scoped credential might be passed into a Dockerfile and accidentally baked into image layers. Conversely, overly restrictive settings can break `docker pull`/`push` or stop a builder from fetching base images.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **authentication** (xác thực), **authorization** (phân quyền) và việc **lưu trữ/luân chuyển credential**.
-2. Đọc đúng image reference gồm registry host, namespace, repository, tag và digest; xác định phạm vi tài nguyên mà một thao tác pull/push cần truy cập.
-3. Giải thích mô hình quyền **read/pull**, **write/push**, **delete** và **admin/manage**; nhận biết rằng tên role và quyền cụ thể phụ thuộc sản phẩm registry.
-4. Hiểu cơ chế Registry HTTP API Bearer challenge với các thuộc tính `realm`, `service`, `scope`, ví dụ `repository:team/api:pull,push`.
-5. Dùng `docker login --password-stdin`, `docker logout`, `DOCKER_CONFIG` và credential helpers theo hướng hạn chế lộ secret.
-6. Thiết kế credential riêng cho workstation, build CI, publish pipeline, deploy host và các workload cần kéo image, kể cả Buildx và Kubernetes.
-7. Điều tra lỗi `401 Unauthorized`, `403 Forbidden`, `denied`, `insufficient_scope`, `404`, `429` mà không tùy tiện tăng quyền hoặc tắt TLS.
-8. Đề xuất chính sách least privilege, rotation, audit và quy trình xử lý khi credential hoặc artifact bị lộ.
+1. Distinguish **authentication**, **authorization**, and **credential storage/transport**.
+2. Read an image reference accurately—registry host, namespace, repository, tag, and digest—and identify the resource scope needed for a pull/push operation.
+3. Explain the **read/pull**, **write/push**, **delete**, and **admin/manage** permission model, recognizing that exact role names and capabilities vary by registry product.
+4. Understand the Registry HTTP API Bearer challenge with `realm`, `service`, and `scope` attributes, e.g., `repository:team/api:pull,push`.
+5. Use `docker login --password-stdin`, `docker logout`, `DOCKER_CONFIG`, and credential helpers in ways that minimize secret exposure.
+6. Design separate credentials for workstations, CI builds, release pipelines, deploy hosts, and image-pulling workloads, including Buildx and Kubernetes.
+7. Investigate `401 Unauthorized`, `403 Forbidden`, `denied`, `insufficient_scope`, `404`, and `429` errors without casually inflating permissions or disabling TLS.
+8. Propose least-privilege, rotation, audit, and incident-response procedures when credentials or artifacts are compromised.
 
-> **Nguyên tắc:** Một lần `docker login` thành công chỉ chứng minh registry chấp nhận phương thức xác thực tương ứng. Nó **không cấp quyền push, xóa hoặc quản trị mặc định**. Quyền thực tế phụ thuộc chính sách registry, repository, identity và token được cấp cho từng yêu cầu.
+> **Principle:** A successful `docker login` only proves the registry accepted the corresponding authentication method. It **does not grant push, delete, or admin permissions by default**. Actual permissions depend on registry policies, repositories, identities, and tokens issued for each request.
 
-## 1. Registry lưu trữ và phục vụ những đối tượng nào?
+## 1. Which objects does a registry store and serve?
 
-Một **container registry** lưu và phân phối image manifests, image indexes (nhiều kiến trúc), layer blobs và các artifact OCI khác nếu registry hỗ trợ. Người dùng thường tham chiếu image theo cấu trúc:
+A **container registry** stores and distributes image manifests, image indexes (multi-architecture), layer blobs, and other OCI artifacts if supported. Users typically reference images with the structure:
 
 ```text
 registry.example.com/team/payments-api:1.4.2
@@ -31,121 +31,121 @@ registry.example.com/team/payments-api:1.4.2
      registry host      repository       tag
 ```
 
-Trong đó `team/payments-api` là **repository path**, có thể gồm nhiều thành phần namespace; tag `1.4.2` là một tên tham chiếu tới manifest và có thể bị thay đổi nếu chính sách cho phép. Một tham chiếu theo digest có dạng:
+Here `team/payments-api` is the **repository path**, which may contain multiple namespace segments; tag `1.4.2` is a reference name pointing to a manifest that can be changed if policy permits. A digest reference takes the form:
 
 ```text
 registry.example.com/team/payments-api@sha256:<digest-hex>
 ```
 
-`<digest-hex>` là placeholder, không phải digest hợp lệ để pull nguyên văn. Digest định danh nội dung của manifest/index được tham chiếu; việc deploy theo digest giúp tránh rủi ro tag bị đổi sau khi kiểm thử, nhưng không thay thế xác minh nguồn gốc, chữ ký hoặc việc registry giữ artifact.
+`<digest-hex>` is a placeholder, not a valid digest to pull verbatim. A digest identifies the content of the referenced manifest/index; deploying by digest avoids tag-mutation risks after testing, though it does not replace source verification, signatures, or ensuring the registry retains the artifact.
 
-Ví dụ hai image:
+Consider two images:
 
 ```text
 registry.example.com/team/payments-api:1.4.2
 registry.example.com/team/orders-api:1.4.2
 ```
 
-Có thể cùng registry host nhưng thuộc **hai repository khác nhau**, vì thế một tài khoản được pull `team/payments-api` chưa chắc được pull `team/orders-api`.
+They may share the same registry host yet belong to **two different repositories**, so an account allowed to pull `team/payments-api` is not automatically allowed to pull `team/orders-api`.
 
-### 1.1. Registry host, repository và tag khác nhau về quyền
+### 1.1. Registry host, repository, and tag differ in permissions
 
-| Thành phần | Ví dụ | Ý nghĩa đối với cấp quyền |
+| Component | Example | Permission implication |
 | --- | --- | --- |
-| Registry host | `registry.example.com` | Nơi kết nối, TLS và cơ chế xác thực |
-| Namespace/project | `team` | Đơn vị tổ chức, có thể gắn chính sách RBAC |
-| Repository | `team/payments-api` | Tài nguyên thường được cấp quyền pull/push |
-| Tag | `1.4.2`, `stable` | Tên tham chiếu, có thể được bảo vệ theo rule riêng |
-| Digest | `sha256:...` | Nội dung chính xác của image/index |
-| OCI artifact | SBOM, signature, attestation | Có thể cần quyền đọc/ghi riêng hoặc cùng repository tùy registry |
+| Registry host | `registry.example.com` | Connection target, TLS, and authentication mechanism |
+| Namespace/project | `team` | Organizational unit, often attached to RBAC policies |
+| Repository | `team/payments-api` | Resource where pull/push permissions are typically granted |
+| Tag | `1.4.2`, `stable` | Reference name, optionally protected by dedicated rules |
+| Digest | `sha256:...` | Exact content of the image/index |
+| OCI artifact | SBOM, signature, attestation | May need separate read/write rights or share repository rights depending on registry |
 
-**Không có một mô hình quyền tag/namespace chung bắt buộc cho mọi registry.** Một số sản phẩm hỗ trợ role theo project, repository hoặc policy tag bất biến; sản phẩm khác có granular permissions khác. Cần đọc chính sách của registry đang vận hành.
+**There is no single mandatory tag/namespace permission model across all registries.** Some products support roles per project, per repository, or immutable-tag policies; others provide different granular permissions. Always consult the documentation of the registry you operate.
 
-### 1.2. Kéo image và push image không phải cùng một tác vụ
+### 1.2. Pulling and pushing are not the same operation
 
-Khi thực hiện:
+When running:
 
 ```bash
 docker pull registry.example.com/team/payments-api:1.4.2
 docker push registry.example.com/team/payments-api:1.4.2
 ```
 
-`pull` cần đọc manifest/index và layers được tham chiếu. `push` thường cần upload các blobs chưa có và ghi manifest/tag vào repository; build đa nền tảng còn có thể push OCI image index, manifests theo kiến trúc và metadata liên quan. Vì thế policy cần phân biệt quyền đọc và ghi; một token chỉ pull không thể được dùng thay cho token publish.
+`pull` needs to read the referenced manifest/index and layers. `push` typically needs to upload missing blobs and write manifests/tags to the repository; multi-platform builds may also push OCI image indexes, per-arch manifests, and related metadata. Therefore policies must separate read and write rights; a pull-only token cannot substitute for a publish token.
 
-## 2. Ba câu hỏi khác nhau: ai, được làm gì và ở đâu?
+## 2. Three distinct questions: who, what can they do, and where?
 
-### 2.1. Authentication: bạn là ai?
+### 2.1. Authentication: who are you?
 
-**Authentication** xác minh danh tính hoặc vật mang credential: tài khoản, token, service account, workload identity hoặc một cơ chế được registry hỗ trợ. Docker CLI có thể lấy thông tin đăng nhập từ credential store để tham gia handshake xác thực với registry.
+**Authentication** verifies an identity or credential bearer: an account, token, service account, workload identity, or another registry-supported mechanism. The Docker CLI retrieves credentials from a credential store to participate in the authentication handshake with the registry.
 
-Ví dụ `docker login registry.example.com` có thể thành công dù tài khoản chỉ có quyền **đọc một repository**. Một registry cũng có thể cho phép anonymous pull những image public mà không cần đăng nhập; quyền ghi thường cần identity được cấp.
+For example, `docker login registry.example.com` may succeed even if the account only has **read permission on a single repository**. A registry may also allow anonymous pulls for public images without logging in; write operations generally require an issued identity.
 
-### 2.2. Authorization: danh tính này được làm gì?
+### 2.2. Authorization: what can this identity do?
 
-**Authorization** quyết định hành động cụ thể có được phép trên tài nguyên cụ thể hay không. Registry có thể dùng RBAC, ACL, IAM policy, robot/service account hoặc chính sách theo project. Cần phân biệt các quyền sau:
+**Authorization** determines whether a specific action is permitted on a specific resource. Registries may use RBAC, ACLs, IAM policies, robot/service accounts, or project policies. Distinguish these logical permissions:
 
-| Quyền logic | Hoạt động ví dụ | Không được tự suy ra |
+| Logical permission | Example activities | Must not be assumed |
 | --- | --- | --- |
-| **Read / Pull** | Đọc manifest/index và blob, `docker pull` | Được ghi tag mới hoặc xóa image |
-| **Write / Push** | Upload layers/manifests, tạo/cập nhật tag | Được xóa repository hoặc quản lý user |
-| **Delete** | Xóa manifest/tag theo API hoặc công cụ được hỗ trợ | Được quản trị toàn registry |
-| **Admin / Manage** | Quản lý repository, policy, users, retention hoặc quyền | Chỉ có quyền push là đủ để làm các việc này |
+| **Read / Pull** | Read manifests/indexes and blobs, `docker pull` | Permitted to write new tags or delete images |
+| **Write / Push** | Upload layers/manifests, create/update tags | Permitted to delete repositories or manage users |
+| **Delete** | Delete manifests/tags via supported API or tool | Permitted to administer the entire registry |
+| **Admin / Manage** | Manage repositories, policies, users, retention, or permissions | That push access alone is enough for these tasks |
 
-Tên role như `reader`, `writer`, `maintainer`, `owner` hoặc `admin` **không đồng nhất giữa Docker Hub, GHCR, ECR, ACR, Harbor, Artifactory và các registry khác**. Ví dụ có registry gắn delete vào role write, có registry tách delete thành quyền riêng; có registry chặn ghi đè tag dù token có quyền push. Không áp một bảng role cố định cho tất cả.
+Role names such as `reader`, `writer`, `maintainer`, `owner`, or `admin` **are not uniform across Docker Hub, GHCR, ECR, ACR, Harbor, Artifactory, and other registries**. For instance, some registries bundle delete into the write role, others isolate delete as a separate permission, and others block tag overwrites even when a token has push access. Never apply a single fixed role table across all products.
 
-### 2.3. Credential scope: quyền áp dụng cho phạm vi nào, trong bao lâu?
+### 2.3. Credential scope: where do permissions apply, and for how long?
 
-Một **phạm vi thông tin xác thực** nên bao gồm:
+A well-defined **credential scope** should specify:
 
-1. **Registry/tenant:** credential được chấp nhận bởi dịch vụ nào?
-2. **Resource:** project, namespace, repository hoặc repository pattern nào?
-3. **Action:** pull, push, delete hay quản trị?
-4. **Identity/boundary:** người, robot account hay workload/pipeline nào được dùng?
-5. **Thời hạn và điều kiện:** token hết hạn khi nào, có ràng buộc IP/workload/environment hay không?
-6. **Khả năng thu hồi:** ai có thể revoke và kiểm tra audit logs?
+1. **Registry/tenant:** which service accepts the credential?
+2. **Resource:** which project, namespace, repository, or repository pattern?
+3. **Action:** pull, push, delete, or admin?
+4. **Identity/boundary:** which person, robot account, or workload/pipeline uses it?
+5. **Lifetime and conditions:** when does the token expire, and are there IP/workload/environment constraints?
+6. **Revocability:** who can revoke it and inspect audit logs?
 
-Đây là các **chiều của chính sách** cần thiết kế, không phải tất cả đều nằm trong một chuỗi `scope` theo giao thức OCI. Token server, IAM hoặc registry policy quyết định và thi hành những ràng buộc thực tế.
+These are **policy dimensions** to design, not all packed into a single OCI protocol `scope` string. The token server, IAM, or registry policy decides and enforces the actual constraints.
 
 ```mermaid
 flowchart LR
-    I["Identity<br/>CI release job"] --> P["Policy registry"]
+    I["Identity<br/>CI release job"] --> P["Registry policy"]
     Q["Request<br/>repository:team/api<br/>action: push"] --> P
-    P --> D{"Có đủ quyền<br/>trên resource?"}
-    D -- "Có" --> ALLOW["Cấp token/cho phép thao tác<br/>trong giới hạn được chấp nhận"]
-    D -- "Không" --> DENY["Từ chối hoặc chỉ cấp<br/>scope hẹp hơn"]
+    P --> D{"Sufficient rights<br/>on resource?"}
+    D -- "Yes" --> ALLOW["Issue token / allow operation<br/>within approved limits"]
+    D -- "No" --> DENY["Deny or grant only<br/>narrower scope"]
 ```
 
-Ví dụ **một thiết kế an toàn**:
+Example of **a secure design**:
 
 ```text
 Credential A (deployment):
   registry: registry.example.com
   repository: team/payments-api
   actions: pull
-  lifetime: ngắn / được xoay vòng
+  lifetime: short / rotated
 
 Credential B (release CI):
   registry: registry.example.com
   repository: team/payments-api
   actions: pull,push
-  lifetime: theo job hoặc TTL ngắn
+  lifetime: per-job or short TTL
 
 Credential C (registry operator):
-  scope: quản trị theo vai trò riêng
-  usage: vận hành có kiểm soát và audit
+  scope: role-based administration
+  usage: controlled and audited operations
 ```
 
-Không dùng credential C cho ứng dụng runtime chỉ cần pull. Cũng không cấp token của release pipeline cho mọi container trong production vì việc triển khai không cần quyền ghi tag.
+Never use Credential C for runtime applications that only need pull. Nor should you give release pipeline tokens to every production container, because deployments do not need tag-write access.
 
-## 3. Giao thức: Registry trả lời yêu cầu xác thực như thế nào?
+## 3. Protocol: how does a registry respond to an auth request?
 
-OCI Distribution / Docker Registry HTTP API thường dùng một **Bearer token authentication flow**. Quy trình tổng quát:
+OCI Distribution / Docker Registry HTTP API commonly uses a **Bearer token authentication flow**. General sequence:
 
-1. Docker client yêu cầu API của registry, ví dụ manifest của `team/payments-api`.
-2. Registry trả `401 Unauthorized` kèm header `WWW-Authenticate` nêu token service và scope yêu cầu, khi yêu cầu chưa có credential phù hợp.
-3. Client liên hệ **authentication/token service** ở `realm`, sử dụng credential danh tính nếu cần.
-4. Token service kiểm tra policy, trả token ngắn hạn chứa **quyền được chấp nhận**.
-5. Client gửi lại request tới registry bằng `Authorization: Bearer <token>`; registry kiểm tra tính hợp lệ/audience/expiration/scope.
+1. The Docker client calls a registry API endpoint, e.g., requesting the manifest for `team/payments-api`.
+2. The registry returns `401 Unauthorized` with a `WWW-Authenticate` header naming the token service and required scope when the request lacks valid credentials.
+3. The client contacts the **authentication/token service** at `realm`, presenting identity credentials if needed.
+4. The token service evaluates policy and returns a short-lived token containing **granted permissions**.
+5. The client retries the registry request with `Authorization: Bearer <token>`; the registry validates signature/audience/expiration/scope.
 
 ```mermaid
 sequenceDiagram
@@ -154,78 +154,78 @@ sequenceDiagram
     participant A as Auth/token service
     C->>R: GET /v2/team/payments-api/manifests/1.4.2
     R-->>C: 401 + WWW-Authenticate Bearer realm/service/scope
-    C->>A: Request token cho repository:team/payments-api:pull
-    A-->>C: Token có quyền được cấp
+    C->>A: Request token for repository:team/payments-api:pull
+    A-->>C: Token with granted permissions
     C->>R: GET manifest + Bearer token
-    R-->>C: 200 manifest, hoặc từ chối nếu thiếu quyền
+    R-->>C: 200 manifest, or deny if lacking permissions
 ```
 
-### 3.1. Đọc một Bearer challenge
+### 3.1. Reading a Bearer challenge
 
-Header minh họa:
+Illustrative header:
 
 ```http
 HTTP/1.1 401 Unauthorized
 WWW-Authenticate: Bearer realm="https://auth.registry.example.com/token",service="registry.example.com",scope="repository:team/payments-api:pull"
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Thuộc tính | Diễn giải |
+| Attribute | Interpretation |
 | --- | --- |
-| `Bearer` | Registry yêu cầu token dùng trong header Authorization |
-| `realm` | Endpoint của token service |
-| `service` | Audience/tên dịch vụ registry mà token dành cho |
-| `scope` | Resource và action mà request cần, ví dụ `repository:team/payments-api:pull` |
+| `Bearer` | Registry requires a token passed in the Authorization header |
+| `realm` | Token service endpoint |
+| `service` | Audience / registry service name the token is intended for |
+| `scope` | Resource and action needed by the request, e.g., `repository:team/payments-api:pull` |
 
-Với push, scope thường có thể yêu cầu dạng:
+For push, the requested scope often looks like:
 
 ```text
 repository:team/payments-api:pull,push
 ```
 
-**Đây là scope được yêu cầu, không phải lời khẳng định token đã có từng quyền đó.** Token server có thể chỉ cấp phần giao nhau giữa quyền yêu cầu và quyền danh tính thật sự có; registry sẽ từ chối thao tác đòi quyền còn thiếu. Một request tới `/v2/` ban đầu có thể trả challenge **chưa kèm scope**, rồi các request thao tác repository mới cần scope cụ thể.
+**This is the requested scope, not a guarantee the token received every one of those rights.** The token server may issue only the intersection of requested permissions and what the identity actually holds; the registry will reject operations lacking needed permissions. An initial `/v2/` request may return a challenge **without a scope**, with repository-specific scopes requested on subsequent repository calls.
 
-### 3.2. Đừng nhầm login thành công với được cấp toàn bộ scope
+### 3.2. Do not confuse login success with full scope grant
 
-Ví dụ:
+Example:
 
 ```text
 robot-deploy:
-  policy: pull trên team/payments-api
+  policy: pull on team/payments-api
 
 request:
   scope=repository:team/payments-api:pull,push
 
 effective privileges:
-  pull (push không được cấp)
+  pull (push not granted)
 ```
 
-Client vẫn có thể đăng nhập thành công hoặc nhận token hợp lệ **nhưng thao tác push sẽ bị từ chối**. Không nên chữa lỗi bằng cách biến deploy robot thành admin. Hãy kiểm tra action cần thiết, resource, token identity, policy và trạng thái repository.
+The client can still log in successfully or obtain a valid token, **yet push operations will be rejected**. Do not fix that by turning the deploy robot into an admin. Inspect the required action, resource, token identity, policy, and repository state.
 
-### 3.3. Giao thức và CLI không giống nhau ở mọi registry
+### 3.3. Protocol and CLI details vary across registries
 
-Các sản phẩm có thể sử dụng Bearer token service, Basic authentication, OAuth/OIDC, cloud IAM token exchange hoặc cơ chế riêng kết hợp. Docker CLI là client; điều kiện cấp quyền cuối cùng do registry và nhà cung cấp identity quyết định.
+Products may use Bearer token services, Basic authentication, OAuth/OIDC, cloud IAM token exchange, or custom combinations. The Docker CLI is a client; final authorization conditions are determined by the registry and identity provider.
 
-Một ứng dụng nhận `401` không tự chứng minh mật khẩu sai: credential có thể hết hạn, thiếu scope hoặc challenge/endpoint/TLS không đúng. `403` thường cho thấy request được hiểu nhưng không được cho phép, tuy nhiên **mã lỗi và thông báo khác nhau giữa sản phẩm**. Bảng chẩn đoán ở phần sau cần kết hợp với audit logs phía registry.
+Receiving `401` does not automatically prove a wrong password: the credential may be expired, lack scope, or hit the wrong challenge/endpoint/TLS config. `403` generally indicates the request was understood but disallowed, though **exact error codes and messages vary across products**. Combine the troubleshooting table below with registry-side audit logs.
 
-## 4. Docker CLI: đăng nhập an toàn và quản lý credential
+## 4. Docker CLI: secure login and credential management
 
-### 4.1. `docker login` sử dụng credential nào?
+### 4.1. Which credentials does `docker login` use?
 
-Đối với private registry:
+For a private registry:
 
 ```bash
 docker login registry.example.com
 ```
 
-Docker CLI yêu cầu xác thực theo quy trình mà registry hỗ trợ. Người dùng có thể nhập username và password/token tương ứng; với Docker Hub, phương thức đăng nhập tương tác có thể khác so với private registry (chẳng hạn device authorization). Trong môi trường CI/headless, nên dùng **token phù hợp và `--password-stdin`**.
+The Docker CLI authenticates using flows supported by the registry. Users can enter a username and matching password/token; for Docker Hub, interactive login may differ from private registries (e.g., device authorization). In CI/headless environments, use an **appropriate token and `--password-stdin`**.
 
-Ví dụ Bash, với biến môi trường được hệ thống secret manager/CI cung cấp:
+Bash example with environment variables supplied by a secret manager/CI:
 
 ```bash
-# REGISTRY_USER và REGISTRY_TOKEN phải được cấp từ hệ thống quản lý secret.
-# Không gán giá trị bí mật thực vào tài liệu hoặc source code.
+# REGISTRY_USER and REGISTRY_TOKEN must come from a secret management system.
+# Never put real secrets into docs or source code.
 set +x
 printf '%s' "$REGISTRY_TOKEN" |
   docker login registry.example.com \
@@ -233,42 +233,42 @@ printf '%s' "$REGISTRY_TOKEN" |
     --password-stdin
 ```
 
-**Không** đưa token vào `docker login -p <token>`: tham số command line có thể lộ qua shell history, process listing, log CI hoặc tooling thu thập lệnh. `--password-stdin` tránh đặt token trong tham số CLI; tuy nhiên biến môi trường/token trong memory hoặc log shell vẫn là dữ liệu nhạy cảm cần bảo vệ. Nếu CI hỗ trợ cung cấp secret dưới dạng file descriptor hoặc secret store, ưu tiên cơ chế đó và giới hạn phạm vi đọc.
+**Never** pass tokens via `docker login -p <token>`: command-line flags can leak via shell history, process listings, CI logs, or command-auditing tools. `--password-stdin` keeps tokens out of CLI flags; however, environment variables/tokens in memory or shell logs remain sensitive data to protect. Where CI supports supplying secrets via file descriptors or a native secret store, prefer those and limit read scope.
 
-`docker login` thành công không chứng minh tài khoản có quyền ghi tag. Sau login, `docker pull`/`push` được phân quyền theo **repository đang truy cập**; không có lệnh `docker login` tiêu chuẩn để “chọn `pull,push` cho cả registry” một cách độc lập với policy của nhà cung cấp.
+A successful `docker login` does not prove write permission for tags. Afterward, `docker pull`/`push` is authorized per **accessed repository**; there is no standard `docker login` flag to "select `pull,push` for the whole registry" independently of provider policy.
 
-### 4.2. Registry hostname phải được xác định chính xác
+### 4.2. Registry hostnames must be specified accurately
 
 ```bash
-# Hostname, có thể kèm port:
+# Hostname, optionally with port:
 docker login registry.example.com
 docker login registry.example.com:5000
 
-# Tránh dùng URL chứa protocol/path như đối tượng login private registry:
+# Avoid passing URLs with protocol/path as the private registry login target:
 # docker login https://registry.example.com/team
 ```
 
-Credential thường được tra theo registry server key, trong khi **repository path** nằm trong image reference. Nếu bạn login `registry.example.com` nhưng push `registry.internal.example.com/team/app`, CLI có thể xem chúng là **hai registry servers khác nhau**, kể cả khi proxy chuyển tới cùng backend. Cần thống nhất hostname, port, TLS certificate, DNS và cấu hình registry mirror/proxy.
+Credentials are typically looked up by registry server key, whereas the **repository path** sits inside the image reference. If you log in to `registry.example.com` yet push `registry.internal.example.com/team/app`, the CLI may treat them as **two different registry servers**, even if a proxy routes both to the same backend. Align hostnames, ports, TLS certificates, DNS, and registry mirror/proxy configs.
 
-Docker Hub dùng cách ánh xạ server/credential đặc thù; đừng suy diễn key lưu trong config của Docker Hub áp dụng nguyên xi cho mọi private registry.
+Docker Hub uses specialized server/credential key mappings; do not assume keys stored for Docker Hub apply verbatim to private registries.
 
-### 4.3. Docker lưu thông tin login ở đâu?
+### 4.3. Where does Docker store login info?
 
-Thông thường Docker CLI tìm cấu hình tại:
+Normally the Docker CLI looks for configuration at:
 
 ```text
 ~/.docker/config.json
 ```
 
-hoặc thư mục do `DOCKER_CONFIG`/`docker --config` chỉ định. Cách lưu phụ thuộc cấu hình:
+or a directory specified by `DOCKER_CONFIG` / `docker --config`. Storage behavior depends on configuration:
 
-| Cơ chế | Cách hoạt động | Rủi ro/lưu ý |
+| Mechanism | How it works | Risks/notes |
 | --- | --- | --- |
-| `credsStore` | Chọn một credential helper mặc định cho registry logins | Helper phải được cài/khởi tạo và bảo vệ bởi OS |
-| `credHelpers` | Chọn helper **theo registry hostname** | Key hostname và helper phải khớp chính xác |
-| `auths` trong `config.json` | Có thể chứa dữ liệu xác thực được mã hóa Base64 khi không có helper thích hợp | **Base64 không phải mã hóa bảo mật**; không commit file này |
+| `credsStore` | Selects a default credential helper for registry logins | Helper must be installed/initialized and OS-protected |
+| `credHelpers` | Selects a helper **per registry hostname** | Hostname keys and helpers must match accurately |
+| `auths` in `config.json` | May hold Base64-encoded auth data when no proper helper is configured | **Base64 is not security encryption**; never commit this file |
 
-Ví dụ **cấu hình minh họa** cho một helper đã được cài đúng:
+Illustrative **sample configuration** for a properly installed helper:
 
 ```json
 {
@@ -278,13 +278,13 @@ Ví dụ **cấu hình minh họa** cho một helper đã được cài đúng:
 }
 ```
 
-Ví dụ chỉ hoạt động nếu hệ thống đã có `docker-credential-pass` và backend `pass` được khởi tạo đúng. Trên Docker Desktop, credential store có thể dùng helper tích hợp khác. **Không dùng tên helper theo ví dụ một cách máy móc** nếu môi trường không có hoặc chính sách tổ chức sử dụng store khác.
+This only works if `docker-credential-pass` exists and the `pass` backend is initialized properly. On Docker Desktop, the credential store may use an integrated helper. **Do not blindly copy helper names from examples** if your environment lacks them or organizational policy uses another store.
 
-Không chia sẻ nội dung thật của `~/.docker/config.json`, file credentials trong helper hoặc output chứa token lên issue tracker/chat. Khi chẩn đoán, chỉ cần kiểm tra **có cấu hình helper hay không** theo cách không tiết lộ giá trị.
+Never share actual contents of `~/.docker/config.json`, credential helper files, or outputs containing tokens in issue trackers/chats. When diagnosing, check **whether a helper is configured** without exposing values.
 
-### 4.4. Cô lập credential cho từng CI job bằng `DOCKER_CONFIG`
+### 4.4. Isolating credentials per CI job with `DOCKER_CONFIG`
 
-Một cách đơn giản để tránh trộn credential của CI publish với credential của người dùng hoặc job khác là tạo thư mục cấu hình Docker tạm riêng:
+A straightforward way to avoid mixing CI publish credentials with user or other-job credentials is creating a dedicated temporary Docker config directory:
 
 ```bash
 #!/usr/bin/env bash
@@ -292,7 +292,7 @@ set -euo pipefail
 set +x
 umask 077
 
-# Các biến này do CI cung cấp bằng secret store.
+# These variables are supplied by CI via a secret store.
 : "${REGISTRY_USER:?missing registry user}"
 : "${REGISTRY_TOKEN:?missing registry token}"
 
@@ -301,7 +301,7 @@ export DOCKER_CONFIG="$ci_docker_config"
 
 cleanup() {
   docker logout registry.example.com >/dev/null 2>&1 || true
-  # Chỉ xóa đúng thư mục tạm do chính job này tạo, không phải ~/.docker.
+  # Delete only the temp directory created by this job, never ~/.docker.
   if [ -n "${ci_docker_config:-}" ] && [ -d "$ci_docker_config" ]; then
     rm -r -- "$ci_docker_config"
   fi
@@ -312,49 +312,49 @@ printf '%s' "$REGISTRY_TOKEN" |
   docker login registry.example.com \
     --username "$REGISTRY_USER" --password-stdin
 
-# Sau đây job sẽ thực hiện đúng những thao tác đã được cấp phép.
+# Next, the job executes only the operations it is authorized for.
 docker info --format '{{.ServerVersion}}'
 ```
 
-Đây là mẫu **shell Linux/Bash minh họa**, không thay thế tính năng quản lý secret và container sandbox của CI. `mktemp -d` phải tạo thư mục trên filesystem phù hợp; helper được cấu hình toàn cục có thể sử dụng store nằm ngoài `DOCKER_CONFIG`. Cleanup bằng `rm -r` không bảo đảm xóa vật lý dữ liệu khỏi mọi filesystem/snapshot; mục tiêu chính là không giữ credential trong workspace sau job. CI runner vẫn cần chính sách isolation, filesystem encryption và log retention.
+This is an **illustrative Linux/Bash shell template**, not a replacement for CI secret management and container sandboxing. `mktemp -d` must create a directory on an appropriate filesystem; globally configured helpers may still use stores outside `DOCKER_CONFIG`. Cleanup via `rm -r` does not guarantee physical erasure from all filesystems/snapshots; the primary aim is avoiding leaving credentials in the workspace post-job. CI runners still require isolation, filesystem encryption, and log retention policies.
 
-`docker logout` xóa thông tin xác thực cục bộ cho registry tương ứng theo cấu hình CLI/helper đang dùng; **nó không thu hồi một token đã bị lộ** ở phía nhà cung cấp. Khi token bị lộ phải revoke/rotate tại hệ thống cấp phát.
+`docker logout` removes local credentials for that registry under the active CLI/helper configuration; **it does not revoke a leaked token** on the provider side. Upon exposure, revoke/rotate at the issuing system.
 
-### 4.5. Không đưa credential vào Dockerfile hoặc image
+### 4.5. Never put credentials in a Dockerfile or image
 
 **Anti-pattern**:
 
 ```dockerfile
-# KHÔNG làm với token thực.
+# DO NOT do this with real tokens.
 ARG REGISTRY_TOKEN
 ENV REGISTRY_TOKEN=$REGISTRY_TOKEN
 RUN echo "$REGISTRY_TOKEN" > /tmp/registry-token
 ```
 
-Các giá trị `ARG`/`ENV`, build history, cache, build logs hoặc file được COPY có thể làm lộ secret. Xóa file ở layer sau không chắc loại bytes từ layer trước. Docker credential dành cho **kết nối registry** nên đi qua cơ chế xác thực của Docker client/BuildKit hoặc workload identity; secret cần dùng trong bước `RUN` nên đi qua **BuildKit secrets** với scope phù hợp, không qua image layers.
+`ARG`/`ENV` values, build history, caches, build logs, or `COPY`ed files can expose secrets. Deleting a file in a later layer does not reliably purge bytes from earlier layers. Docker credentials for **registry connections** should flow via Docker client/BuildKit auth mechanisms or workload identity; secrets needed inside `RUN` steps should use **BuildKit secrets** with appropriate scope, never image layers.
 
-## 5. Thiết kế quyền theo vai trò và vòng đời artifact
+## 5. Designing permissions by role and artifact lifecycle
 
-Một chính sách registry tốt bắt đầu từ **ai cần làm hành động nào trên repository nào**; rồi mới lựa chọn sản phẩm token/service account cụ thể.
+A strong registry policy starts with **who needs to perform which action on which repository**, and only then selects specific product tokens/service accounts.
 
-### 5.1. Ma trận phân quyền tham khảo
+### 5.1. Reference permission matrix
 
-| Danh tính | Repo hoặc phạm vi | Quyền tối thiểu thường cần | Không nên cấp chỉ vì tiện |
+| Identity | Repo or scope | Minimal permissions usually needed | Do not grant merely for convenience |
 | --- | --- | --- | --- |
-| Developer cá nhân | Repo dev/test của nhóm | Pull; push vào khu vực dev nếu công việc yêu cầu | Delete mọi repo; registry admin |
-| CI chạy unit/integration tests | Private base images, test dependencies | Pull | Push release; đổi tag production |
-| CI release pipeline | Repo output release và cache cần thiết | Pull base, push output trong repo/namespace được duyệt | Admin; delete; ghi lên repo không liên quan |
-| Docker host triển khai | Repo artifact đã phê duyệt | Pull | Push và delete |
-| Kubernetes workload image pull | Repo image cụ thể | Pull qua imagePullSecret/identity của node | Quyền push tới registry |
-| Scanner/SBOM job | Repo cần kiểm tra | Pull và đọc metadata/artifacts phù hợp | Quản lý permission hoặc xóa artifact |
-| Retention/cleanup job | Các repo đã giao | Delete theo policy đã phê duyệt nếu cần | Toàn quyền registry không giới hạn |
-| Registry operator | Tài nguyên quản trị được phân công | Quyền quản trị riêng, có MFA/audit khi hỗ trợ | Token admin dùng làm credential triển khai |
+| Individual developer | Team dev/test repos | Pull; push to dev area if required by work | Delete across all repos; registry admin |
+| CI running unit/integration tests | Private base images, test dependencies | Pull | Push releases; overwrite production tags |
+| CI release pipeline | Approved release output & cache repos | Pull base, push output to approved repos/namespaces | Admin; delete; write to unrelated repos |
+| Deployment Docker host | Approved artifact repos | Pull | Push and delete |
+| Kubernetes workload image pull | Specific image repos | Pull via `imagePullSecret`/node identity | Registry push rights |
+| Scanner/SBOM job | Repos needing inspection | Pull and read relevant metadata/artifacts | Manage permissions or delete artifacts |
+| Retention/cleanup job | Assigned repos | Delete per approved policy if required | Unrestricted registry-wide privileges |
+| Registry operator | Assigned admin resources | Dedicated admin rights, with MFA/audit when supported | Admin tokens reused as deployment credentials |
 
-Ma trận này mang tính **thiết kế logic**. Ví dụ một scanner có thể cần thêm quyền đọc metadata/artifact của nhà cung cấp; cache exporter có thể đòi push vào một repository cache riêng; việc xóa manifest/tag có chính sách khác nhau. Không gắn tên role cụ thể nếu chưa kiểm tra sản phẩm registry.
+This matrix is a **logical design**. For instance, a scanner may need extra provider metadata/artifact read permissions; a cache exporter may require pushing to a dedicated cache repository; manifest/tag deletion varies by policy. Never assign product-specific role names without checking the actual registry product.
 
-### 5.2. Tách dev, staging và production
+### 5.2. Separating dev, staging, and production
 
-Ví dụ tổ chức repository:
+Example repository layout:
 
 ```text
 registry.example.com/dev/payments-api
@@ -362,53 +362,53 @@ registry.example.com/staging/payments-api
 registry.example.com/prod/payments-api
 ```
 
-Một mô hình policy:
+One policy model:
 
-- Developer push vào `dev/*`, không trực tiếp push `prod/*`.
-- Release pipeline đã được phê duyệt push/copy digest sang `prod/payments-api` và phát hành metadata kiểm chứng.
-- Production nodes chỉ pull từ `prod/payments-api`, không có quyền tạo hoặc cập nhật tag.
-- Dịch vụ cleanup được cấp delete riêng, bảo vệ digest/tag đang được triển khai bằng retention và rollback policy.
+- Developers push to `dev/*`, never directly to `prod/*`.
+- Approved release pipelines push/copy digests to `prod/payments-api` and publish verification metadata.
+- Production nodes only pull from `prod/payments-api`, with no permission to create or update tags.
+- Cleanup services receive scoped delete permissions, protecting deployed digests/tags via retention and rollback policies.
 
-Cấu trúc namespace chỉ giúp diễn đạt ý định. **Phân cách thật sự phải được thực thi bằng ACL/IAM policy**; đặt tên `prod/` không tự tạo kiểm soát truy cập.
+Namespace structure merely expresses intent. **True isolation must be enforced via ACL/IAM policies**; naming something `prod/` creates no access control by itself.
 
-### 5.3. Tag và digest: quyền ghi ảnh hưởng tính toàn vẹn phát hành
+### 5.3. Tags and digests: write permissions affect release integrity
 
-Một người có quyền push lên repository có thể cập nhật tag nếu registry cho phép tag mutable. Vì vậy, tag `stable` hoặc `1.4.2` không phải luôn là bằng chứng bytes bất biến. Để giảm rủi ro:
+Anyone with push access to a repository can update a tag if the registry allows mutable tags. Hence tags like `stable` or `1.4.2` do not always guarantee immutable bytes. To reduce risk:
 
-1. Bật tag immutability/retention phù hợp nếu registry hỗ trợ.
-2. Lưu và triển khai theo **digest** của image/index đã được kiểm tra.
-3. Áp dụng chữ ký, provenance, SBOM và chính sách xác minh nguồn cung khi yêu cầu.
-4. Giới hạn người được ghi vào repo production; tách token release khỏi token deploy.
-5. Giám sát sự kiện push/delete/retag và lưu audit logs.
+1. Enable tag immutability/retention where supported by the registry.
+2. Record and deploy by **digest** of verified images/indexes.
+3. Enforce signatures, provenance, SBOMs, and supply-chain verification policies when required.
+4. Restrict who can write to production repos; separate release tokens from deploy tokens.
+5. Monitor push/delete/retag events and retain audit logs.
 
-**Lưu ý:** Digest giúp tham chiếu nội dung cụ thể nhưng không đảm bảo rằng artifact không thể bị registry xóa, cũng không chứng minh artifact an toàn nếu nguồn build đã bị xâm nhập.
+**Note:** Digests pin specific content references, yet do not guarantee the registry cannot delete the artifact, nor do they prove the artifact is safe if the build source was compromised.
 
-### 5.4. Token cá nhân, service account và token ngắn hạn
+### 5.4. Personal tokens, service accounts, and short-lived tokens
 
-| Loại credential | Khi phù hợp | Khuyến nghị |
+| Credential type | When appropriate | Recommendation |
 | --- | --- | --- |
-| User credential/PAT | Developer thao tác thủ công | Scope hẹp, MFA khi hỗ trợ, không chia sẻ giữa người dùng |
-| Robot/service-account token | Pipeline hoặc máy triển khai | Một identity cho mỗi workload/chức năng; owner và rotation rõ ràng |
-| Temporary token/workload identity | CI/CD hoặc cloud registry hỗ trợ federated auth | TTL ngắn, giới hạn repo/actions, không lưu secret tĩnh lâu dài |
-| Admin/root token | Bảo trì registry được duyệt | Dùng hiếm, kiểm toán, không gắn vào runtime |
+| User credential/PAT | Manual developer operations | Narrow scope, MFA when supported, never share between users |
+| Robot/service-account token | Pipelines or deployment hosts | One identity per workload/function; clear owner and rotation |
+| Temporary token/workload identity | CI/CD or cloud registries supporting federated auth | Short TTL, scoped to repos/actions, avoid long-lived static secrets |
+| Admin/root token | Approved registry maintenance | Rare use, audited, never attached to runtimes |
 
-Nếu nhà cung cấp hỗ trợ OIDC federation hoặc identity của nền tảng (ví dụ IAM role của CI runner), ưu tiên trao đổi danh tính để lấy credential **ngắn hạn** thay vì lưu mật khẩu dài hạn trong biến môi trường. Tên service và quyền cần cấu hình theo nhà cung cấp cụ thể, không có một lệnh `docker login` chung tự cấu hình federation cho mọi registry.
+If your provider supports OIDC federation or platform identity (such as a CI runner IAM role), prefer exchanging identity for **short-lived** credentials instead of storing long-lived passwords in environment variables. Service names and permissions depend on each provider; there is no single `docker login` command that configures federation across all registries.
 
-## 6. Kết nối registry credentials với BuildKit, Buildx và CI/CD
+## 6. Connecting registry credentials with BuildKit, Buildx, and CI/CD
 
-BuildKit có thể cần truy cập nhiều registry trong cùng một build:
+BuildKit may need access to multiple registries within a single build:
 
-- **Pull base image** từ `FROM registry.example.com/base/runtime:...`.
-- **Pull additional build contexts** hoặc dependency artifact nếu build được cấu hình như vậy.
-- **Push image** vào một repository release khi dùng `--push`.
-- **Push/pull remote build cache** khi cấu hình `--cache-to`/`--cache-from` dùng registry.
-- **Push attestation/SBOM/signature artifacts** nếu pipeline có bước tạo và xuất metadata liên quan.
+- **Pull base images** from `FROM registry.example.com/base/runtime:...`.
+- **Pull additional build contexts** or dependency artifacts if configured.
+- **Push images** to a release repository when using `--push`.
+- **Push/pull remote build cache** when configuring registry-backed `--cache-to`/`--cache-from`.
+- **Push attestation/SBOM/signature artifacts** if the pipeline generates and exports related metadata.
 
-Mỗi nhóm thao tác có thể cần quyền trên **repository khác nhau**. Một token có push trên `team/payments-api` không nhất thiết được pull `base/runtime` hoặc push cache vào `team/build-cache`.
+Each group of operations may require rights on **different repositories**. A token with push access to `team/payments-api` does not automatically allow pulling `base/runtime` or pushing cache to `team/build-cache`.
 
-### 6.1. Tách credential đọc base image và ghi release image
+### 6.1. Separating credentials for reading base images vs. writing release images
 
-Giả sử Dockerfile:
+Suppose a Dockerfile:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -417,28 +417,28 @@ COPY ./app /app
 CMD ["/app"]
 ```
 
-Ở đây `registry.example.com/base/runtime:1.0` là **image minh họa**, và `./app` phải tồn tại trong build context để ví dụ có thể build. CI cần tối thiểu:
+Here `registry.example.com/base/runtime:1.0` is an **illustrative image**, and `./app` must exist in the build context for the example to build. CI needs at minimum:
 
-| Repository | Action | Mục đích |
+| Repository | Action | Purpose |
 | --- | --- | --- |
-| `base/runtime` | pull | Tải base image trong `FROM` |
-| `team/payments-api` | push (và quyền đọc nếu quy trình yêu cầu) | Xuất image đã build |
-| `team/build-cache` | pull/push theo chức năng cache | Dùng registry-backed BuildKit cache |
+| `base/runtime` | pull | Fetch base image in `FROM` |
+| `team/payments-api` | push (and read if workflow requires) | Export built image |
+| `team/build-cache` | pull/push per cache usage | Use registry-backed BuildKit cache |
 
-Mẫu lệnh phát hành, sau khi **đã đăng nhập bằng credential CI phù hợp**:
+Release command template, after **logging in with appropriate CI credentials**:
 
 ```bash
-# Chỉ là mẫu: registry.example.com phải được thay bằng registry thật
-# có repo thử nghiệm và quyền push.
+# Template only: replace registry.example.com with a real registry
+# where a test repo and push permissions exist.
 docker buildx build \
   --platform linux/amd64,linux/arm64 \
   --tag registry.example.com/team/payments-api:1.4.2 \
   --push .
 ```
 
-`--push` yêu cầu registry chấp nhận việc ghi manifest/index và blobs; `linux/arm64` còn đòi builder có native worker, emulation hoặc cross-compilation hợp lệ. **Token push không giải quyết lỗi kiến trúc**; ngược lại builder có thể build thành công nhưng bước export bị registry từ chối vì thiếu quyền.
+`--push` requires the registry to accept writing manifests/indexes and blobs; `linux/arm64` also requires a builder with native workers, emulation, or valid cross-compilation. **A push token does not solve architecture errors**; conversely, a builder can build successfully yet have export rejected by the registry due to missing permissions.
 
-### 6.2. Quyền cho BuildKit cache cũng cần tính riêng
+### 6.2. Permissions for BuildKit cache must also be accounted for separately
 
 ```bash
 docker buildx build \
@@ -448,27 +448,27 @@ docker buildx build \
   --push .
 ```
 
-Đây là cú pháp minh họa, yêu cầu Buildx driver/exporter tương thích và quyền truy cập hai repository. `--cache-from` cần đọc cache; `--cache-to` cần ghi cache. Một số cache backends hoặc registry không hỗ trợ mọi chế độ, nên xác minh trên hạ tầng thật.
+This syntax is illustrative and requires a compatible Buildx driver/exporter and permissions on both repositories. `--cache-from` needs cache read; `--cache-to` needs cache write. Some cache backends or registries do not support all modes, so verify on actual infrastructure.
 
-Không đặt cache có chứa artifact chưa kiểm soát vào một repository public chỉ để tránh lỗi `denied`. Registry cache có thể lưu intermediate build outputs; đừng đưa secrets vào `RUN`/layer rồi tin rằng final image sạch đồng nghĩa cache an toàn.
+Never place caches containing unverified artifacts into a public repository just to bypass `denied` errors. Registry caches can store intermediate build outputs; never inject secrets into `RUN`/layers assuming a clean final image makes the cache safe.
 
-### 6.3. Builder ở xa có tự biết credential của workstation không?
+### 6.3. Do remote builders automatically inherit workstation credentials?
 
-**Không được giả định như vậy.** Với Buildx, registry credentials có thể được lấy từ Docker client config/credential helper và truyền tới BuildKit trong phiên build qua session xác thực, tùy driver, exporter và cấu hình backend. Nhưng một remote builder còn có chính sách mạng, CA trust, registry mirror, IAM/workload identity hoặc credential độc lập.
+**Never assume so.** With Buildx, registry credentials can be read from the Docker client config/credential helper and passed to BuildKit during the build session via auth forwarding, depending on driver, exporter, and backend config. However, a remote builder can also have separate network policies, CA trust, registry mirrors, IAM/workload identities, or credentials.
 
-Khi builder ở Kubernetes hay remote daemon, kiểm tra:
+When builders run in Kubernetes or on remote daemons, check:
 
-1. **Client** đang dùng credential nào, qua `DOCKER_CONFIG`/helper hoặc identity của CI?
-2. **Builder node** có truy cập DNS/TLS/registry endpoint không?
-3. **Base image repository** có cho phép pull bằng identity đó không?
-4. **Output/cache repository** có cho phép push với cùng hoặc identity riêng không?
-5. **Logs/build provenance** có vô tình tiết lộ thông tin xác thực không?
+1. Which credentials is the **client** using, via `DOCKER_CONFIG`/helper or CI identity?
+2. Can the **builder node** reach DNS/TLS/registry endpoints?
+3. Does the **base image repository** permit pulls by that identity?
+4. Does the **output/cache repository** permit pushes using the same or separate identity?
+5. Could **logs/build provenance** accidentally leak credentials?
 
-Không sao chép `~/.docker/config.json` từ laptop vào image/container BuildKit như giải pháp mặc định. Nếu hạ tầng cung cấp workload identity hoặc secret mount cho builder, dùng cơ chế có phạm vi và rotation rõ ràng.
+Never copy `~/.docker/config.json` from a laptop into a BuildKit image/container as a default workaround. If the infrastructure offers workload identity or secret mounts for the builder, use scoped mechanisms with clear rotation.
 
-### 6.4. Khác biệt giữa registry credentials và BuildKit secret mount
+### 6.4. Difference between registry credentials and BuildKit secret mounts
 
-`docker login` chủ yếu cung cấp thông tin xác thực để Docker client/BuildKit lấy hoặc xuất image/artifact qua registry. Còn `RUN --mount=type=secret` cấp một secret **cho một bước build cụ thể**:
+`docker login` primarily supplies credentials for the Docker client/BuildKit to fetch or export images/artifacts via registries. By contrast, `RUN --mount=type=secret` supplies a secret **to a specific build step**:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -477,13 +477,13 @@ RUN --mount=type=secret,id=package_token,required=true \
     sh -c 'test -r /run/secrets/package_token && echo token-available'
 ```
 
-Lệnh trên chỉ minh họa kiểm tra mount; phải cấp secret từ môi trường build và không in giá trị thật. Không trộn token kéo image từ registry với token truy cập private package repository nếu không có yêu cầu; tách secret theo backend và hành động làm giảm hậu quả khi bị lộ.
+This command only illustrates checking the mount; secrets must be supplied by the build environment and real values never printed. Do not mix image registry pull tokens with private package repository tokens unless required; separating secrets by backend and action limits blast radius upon exposure.
 
-## 7. Quyền registry trong Docker Compose và Kubernetes
+## 7. Registry permissions in Docker Compose and Kubernetes
 
-### 7.1. Docker Compose: Compose không cấp quyền từ Dockerfile
+### 7.1. Docker Compose: Compose does not inherit permissions from Dockerfile
 
-Ví dụ service:
+Example service:
 
 ```yaml
 services:
@@ -493,20 +493,20 @@ services:
     read_only: true
 ```
 
-Đây chỉ là mẫu cấu hình, image reference phải tồn tại và máy triển khai phải được cấp pull. Khi chạy:
+This is a config pattern only; the image reference must exist and the deploy machine must have pull access. When running:
 
 ```bash
 docker compose pull api
 docker compose up -d api
 ```
 
-Docker CLI/Compose cần credential để **pull** image private tại daemon đang được điều khiển. Quyền login của developer ở máy cá nhân không tự chuyển sang máy triển khai khác. Một file `compose.yaml` không nên nhúng username/password/token; cũng không nên thêm token vào `environment:` của service chỉ vì service cần được pull.
+Docker CLI/Compose needs credentials to **pull** private images on the targeted daemon. A developer's login on a personal machine does not transfer automatically to another deployment host. A `compose.yaml` file should never embed usernames/passwords/tokens, nor should tokens be added to a service's `environment:` just to pull its image.
 
-`read_only: true` là chính sách **root filesystem của container chạy**, không có quan hệ với quyền **pull-only** trên registry. Một container có rootfs read-only vẫn có thể được tạo từ image được kéo bằng token pull, và có thể ghi ra volume nếu mount cho phép.
+`read_only: true` sets a policy for the **running container's root filesystem**, unrelated to **pull-only** registry permissions. A container with a read-only rootfs can still be created from an image pulled with a pull token, and can still write to mounted volumes if permitted.
 
-### 7.2. Kubernetes: imagePullSecrets khác với quyền trong Pod
+### 7.2. Kubernetes: `imagePullSecrets` differ from in-Pod permissions
 
-Với Kubernetes, kubelet trên node cần quyền kéo image private; nó có thể dùng `imagePullSecrets`, cấu hình credential provider của kubelet hoặc cơ chế identity được nền tảng hỗ trợ. Ví dụ Pod spec:
+In Kubernetes, kubelet on each node needs permission to pull private images; it can use `imagePullSecrets`, kubelet credential provider configuration, or platform-supported identities. Example Pod spec:
 
 ```yaml
 apiVersion: v1
@@ -521,13 +521,13 @@ spec:
       image: registry.example.com/team/payments-api:1.4.2
 ```
 
-Secret `registry-pull` cần tồn tại trong namespace phù hợp và được tạo qua quy trình quản lý secret an toàn (chẳng hạn tích hợp secret manager/operator). **Không** chèn base64 token thật vào manifest Git repository. Tùy nền tảng, credential pull cũng có thể gắn với ServiceAccount hoặc identity của node.
+The `registry-pull` Secret must exist in the matching namespace and be provisioned via secure secret management (such as secret manager/operator integration). **Never** commit real Base64 tokens into Git manifest repositories. Depending on the platform, pull credentials can also be bound to a ServiceAccount or node identity.
 
-`imagePullSecrets` phục vụ **kéo image trước khi chạy container**. Nó không tự trao quyền push lên registry cho process bên trong Pod. Nếu Pod chạy một công cụ cần truy cập registry API khi runtime, đó là một nhu cầu riêng, cần credential/runtime identity riêng.
+`imagePullSecrets` exist for **pulling images before starting containers**. They do not grant registry push access to processes running inside the Pod. If a Pod runs tooling that needs runtime Registry API access, that is a separate requirement needing a dedicated runtime credential/identity.
 
-### 7.3. Registry pull auth và ứng dụng runtime credentials là hai lớp
+### 7.3. Registry pull auth and application runtime credentials are two layers
 
-Một service API có thể cần truy cập database và các API khác sau khi chạy. Credential DB thuộc phạm vi riêng, không dùng token registry để thay. Tách các danh tính:
+An API service may need access to databases and external APIs after starting. DB credentials belong to a separate layer—never reuse registry tokens for them. Separate identities:
 
 ```mermaid
 flowchart TB
@@ -539,19 +539,19 @@ flowchart TB
     SEC["Runtime secrets / workload identity"] --> APP
 ```
 
-Không bake registry credential, DB password hoặc token CI vào Docker image, vì image có thể được phân phối rộng hơn môi trường ban đầu.
+Never bake registry credentials, DB passwords, or CI tokens into Docker images, as images often spread beyond their initial build environment.
 
-## 8. Bài thực hành: xác minh quyền pull-only và push trong một repository test
+## 8. Hands-on: verifying pull-only and push permissions in a test repository
 
-**Điều kiện:** Có một registry thử nghiệm dùng HTTPS, một repository test **riêng** (không phải production), và hai identities/token **đã được admin tạo trước**: `reader` chỉ được pull, `writer` được push vào repository test. Các biến tên chỉ là placeholder, phải thay bằng thông tin an toàn của hạ tầng thật. Nếu không có registry hỗ trợ cấp các quyền này, hãy thực hiện phần **ma trận kiểm thử trên giấy**; không cần dựng registry không xác thực hoặc tự tăng quyền trên môi trường chung.
+**Prerequisites:** Access to an HTTPS test registry, a **dedicated** test repository (never production), and two **admin-pre-created** identities/tokens: `reader` (pull-only) and `writer` (push to the test repository). Variable names are placeholders to replace with safe values from real infrastructure. If you do not have a registry supporting these role scopes, work through the **test matrix on paper**; do not stand up an unauthenticated registry or escalate permissions on a shared environment.
 
-Không ghi token thật vào tài liệu, issue tracker, screenshot, `Dockerfile` hoặc shell history. Bài dùng một image public nhỏ để minh họa luồng phát hành; thao tác push chỉ được thực hiện trong repository đã được phép.
+Never record real tokens in documentation, issue trackers, screenshots, `Dockerfile`s, or shell history. This exercise uses a small public image to illustrate the release flow; pushes must target only authorized repositories.
 
-### Bước 1 — Xác định target và quyền đã được cấp
+### Step 1 — Define the target and granted permissions
 
 ```bash
-# Bash trên máy học, các giá trị dưới đây PHẢI được thay bằng
-# registry/repo test đã được quản trị viên cấp quyền.
+# Bash on learner machine; values below MUST be replaced with a
+# test registry/repo authorized by your administrator.
 REGISTRY=registry.example.com
 REPO=training/registry-permissions
 TAG="lab-$(date +%Y%m%d%H%M%S)-${RANDOM}"
@@ -559,27 +559,27 @@ IMAGE="$REGISTRY/$REPO:$TAG"
 
 docker context show
 docker version
-printf 'Image test: %s\n' "$IMAGE"
+printf 'Test image: %s\n' "$IMAGE"
 ```
 
-Trước khi push, xác nhận repository được tạo/quản lý theo chính sách test, và token reader/writer thực sự được scoped tới repository này. Không chạy với repo production hoặc tag `latest`/`stable` vốn có thể bị các hệ thống khác theo dõi.
+Before pushing, confirm the repository exists/is managed under test policies and that the reader/writer tokens are actually scoped to this repository. Never run against production repos or `latest`/`stable` tags that other systems might watch.
 
-### Bước 2 — Chuẩn bị image thử nghiệm mà không đưa secret vào image
+### Step 2 — Prepare a test image without baking secrets into it
 
 ```bash
-# Pull từ Docker Hub public nếu môi trường cho phép.
+# Pull from public Docker Hub if environment permits.
 docker pull alpine:3.22
 
-# Retag vào repository test; không làm thay đổi nội dung image.
+# Retag to the test repository; does not alter image contents.
 docker tag alpine:3.22 "$IMAGE"
 docker image inspect "$IMAGE" --format '{{.Id}}'
 ```
 
-Không cần Dockerfile chứa token. Lệnh `tag` chỉ đặt thêm reference local, chưa đẩy image lên registry.
+No Dockerfile with tokens is needed. `tag` only creates an extra local reference without pushing to the registry.
 
-### Bước 3 — Đăng nhập writer bằng Docker config riêng và push
+### Step 3 — Log in as writer using a separate Docker config and push
 
-Giả sử `WRITER_USER`/`WRITER_TOKEN` đã được cung cấp an toàn từ hệ thống secret management:
+Assuming `WRITER_USER`/`WRITER_TOKEN` are supplied securely by a secret management system:
 
 ```bash
 set +x
@@ -593,11 +593,11 @@ printf '%s' "$WRITER_TOKEN" |
 docker --config "$writer_cfg" push "$IMAGE"
 ```
 
-Push thành công chứng minh credential có khả năng ghi **đối với thao tác cụ thể trên repository test tại thời điểm kiểm tra**; nó không chứng minh được phép push repo khác, delete hay admin.
+A successful push proves the credential has write capability **for that specific operation on the test repository at check time**; it does not prove push rights to other repos, delete rights, or admin rights.
 
-### Bước 4 — Đăng nhập reader riêng và kiểm tra pull
+### Step 4 — Log in separately as reader and verify pull
 
-Với `READER_USER`/`READER_TOKEN` được cấp sẵn:
+With pre-supplied `READER_USER`/`READER_TOKEN`:
 
 ```bash
 reader_cfg="$(mktemp -d)"
@@ -605,82 +605,82 @@ printf '%s' "$READER_TOKEN" |
   docker --config "$reader_cfg" login "$REGISTRY" \
     --username "$READER_USER" --password-stdin
 
-# Xóa riêng local tag test để chắc chắn lệnh pull cần lấy từ registry.
+# Remove only the local test tag so pull must fetch from the registry.
 docker image rm "$IMAGE"
 docker --config "$reader_cfg" pull "$IMAGE"
 ```
 
-Kết quả mong đợi: reader pull thành công, không cần quyền push. Nếu image local vẫn được tham chiếu bởi container hoặc manifest khác, `docker image rm` có thể thất bại; hãy xử lý trong host thử nghiệm, **không** dùng `--force` chỉ để hoàn thành lab trên daemon dùng chung.
+Expected outcome: reader pulls successfully without needing push permission. If the local image is still referenced by containers or other manifests, `docker image rm` may fail; handle on a test host and **never** use `--force` just to finish a lab on a shared daemon.
 
-### Bước 5 — Thử phủ định quyền push một cách có kiểm soát
+### Step 5 — Controlled negative test of push permission
 
-Chỉ trong repository test được phép kiểm thử, tạo một tag canary riêng:
+Only within the authorized test repository, create a separate canary tag:
 
 ```bash
 DENY_TAG="${TAG}-reader-should-not-push"
 DENY_IMAGE="$REGISTRY/$REPO:$DENY_TAG"
 docker tag "$IMAGE" "$DENY_IMAGE"
 
-# Dự kiến lỗi denied/insufficient_scope với token read-only.
+# Expect denied/insufficient_scope error with read-only token.
 if docker --config "$reader_cfg" push "$DENY_IMAGE"; then
-  echo "CANH BAO: reader push duoc — phai kiem tra lai ACL/IAM"
+  echo "WARNING: reader could push — must re-check ACL/IAM"
 else
-  echo "PASS: reader khong duoc push vao repo test"
+  echo "PASS: reader cannot push to test repo"
 fi
 ```
 
-Nếu push **bất ngờ thành công**, không coi đó là kết quả đạt: policy reader có thể đã bị cấp quá rộng hoặc đang trỏ sai identity, thậm chí tag có thể đã được tạo ở repository test. Cần ghi nhận sự kiện, điều chỉnh quyền và dọn canary theo quy trình repository test. **Không chạy phép thử phủ định trên repo production.**
+If the push **unexpectedly succeeds**, do not treat that as passing: the reader policy may be overly broad or pointing to the wrong identity, and the canary tag may now exist in the test repository. Record the event, tighten permissions, and clean up the canary tag per test repository procedure. **Never run negative tests against production repositories.**
 
-Lưu ý: lỗi push cũng có thể do network, token hết hạn, tag policy hoặc giới hạn khác; chỉ kết luận “reader bị chặn do thiếu quyền” khi có thông tin từ server/audit logs hoặc policy được kiểm chứng.
+Note: push errors can also stem from network issues, expired tokens, tag policies, or other limits; only conclude "reader blocked due to insufficient permissions" when backed by server/audit logs or verified policy.
 
-### Bước 6 — Đối chiếu manifest và dọn credential test
+### Step 6 — Verify manifest and clean up test credentials
 
-Nếu repository test hỗ trợ API chuẩn và credential phù hợp, có thể kiểm tra manifest/index đã được push:
+If the test repository supports standard APIs and matching credentials, inspect the pushed manifest/index:
 
 ```bash
 docker --config "$reader_cfg" buildx imagetools inspect "$IMAGE"
 ```
 
-Sau lab:
+After the lab:
 
 ```bash
 docker --config "$reader_cfg" logout "$REGISTRY"
 docker --config "$writer_cfg" logout "$REGISTRY"
 
-# Chỉ xóa các config directories do chính lab tạo, nếu chắc chắn đúng path.
+# Delete only config directories created by the lab, once path is verified.
 if [ -n "${reader_cfg:-}" ] && [ -d "$reader_cfg" ]; then rm -r -- "$reader_cfg"; fi
 if [ -n "${writer_cfg:-}" ] && [ -d "$writer_cfg" ]; then rm -r -- "$writer_cfg"; fi
 
-# Dọn reference local do lab tạo, nếu không còn dùng.
+# Clean up local references created by the lab if no longer used.
 docker image rm "$DENY_IMAGE" "$IMAGE"
 ```
 
-Trước khi làm bài, đội quản trị nên có quy trình xóa tag test theo chính sách; xóa reference local **không xóa artifact đã push trên registry**. Nếu token đã được phát cho lab, có thể cần revoke/expire sau buổi học. Những thao tác cleanup trên không bảo đảm xóa an toàn mọi dấu vết credential từ shell/session/CI; ưu tiên token TTL ngắn và kiểm soát host.
+Before running this exercise, administrators should have a policy-compliant way to remove test tags; deleting local references **does not remove artifacts pushed to the registry**. If dedicated tokens were issued for the lab, revoke/expire them afterward. The cleanup steps above do not guarantee wiping every credential trace from shells/sessions/CI; prefer short-TTL tokens and hardened hosts.
 
-## 9. Phân tích lỗi đăng nhập, pull và push theo đúng ranh giới
+## 9. Analyzing login, pull, and push errors along proper boundaries
 
-Khi thao tác registry thất bại, cần phân biệt **tên image sai**, **registry không truy cập được**, **credential không hợp lệ**, **thiếu quyền** và **chính sách tag/repository**. Những lỗi này có cách xử lý rất khác nhau.
+When registry operations fail, distinguish **wrong image name**, **unreachable registry**, **invalid credentials**, **insufficient permissions**, and **tag/repository policies**. Each requires a very different fix.
 
-| Triệu chứng / thông báo | Những khả năng cần kiểm tra | Hướng điều tra |
+| Symptom / message | Possibilities to check | Investigation path |
 | --- | --- | --- |
-| `unauthorized: authentication required` | Chưa có credential phù hợp, token hết hạn, sai hostname hoặc repo private | Xác nhận host và identity; login qua stdin; kiểm tra policy pull |
-| `401 Unauthorized` | Bearer challenge bình thường hoặc xác thực chưa thành công | Đọc `WWW-Authenticate` không chứa secret; kiểm tra realm/service |
-| `403 Forbidden` | Identity không được phép thao tác; policy hoặc proxy chặn | Kiểm tra scope action/resource và audit logs |
-| `denied: requested access to the resource is denied` | Thiếu push/pull permission, repo sai hoặc chưa được tạo theo chính sách | So sánh image reference và repository ACL |
-| `insufficient_scope` | Token không có action/resource cần thiết | Xác định `repository:<path>:<action>` và effective rights |
-| `manifest unknown` / `404` | Tag/digest không tồn tại, sai repo/arch hoặc registry che sự tồn tại | Kiểm tra tag, manifest/index, repository và access |
-| `429 Too Many Requests` | Rate limit, quota hoặc chính sách registry | Kiểm tra quota/token, backoff và cache; không tăng quyền mù quáng |
-| `x509: certificate signed by unknown authority` | Registry certificate/CA trust chưa đúng | Thiết lập CA trust trên client/daemon/builder phù hợp |
-| `server gave HTTP response to HTTPS client` | Endpoint/proxy cấu hình HTTP trong khi client yêu cầu HTTPS | Kiểm tra URL, reverse proxy và TLS termination |
-| Login thành công nhưng push thất bại | Token chỉ pull hoặc policy chống ghi tag | Thử repo/tag test đã phê duyệt, xem server audit |
-| Pull được repo A nhưng không được repo B | ACL repository khác nhau | Kiểm tra identity và permission từng repo |
-| Build thành công nhưng `--push` fail | BuildKit có thể build nhưng exporter không được ghi | Kiểm tra output repo, cache repo, token expiration và mạng |
-| Worker pull private base fail trong Buildx | Builder/client auth session hoặc network/CA thiếu | Kiểm tra credentials của client và endpoint BuildKit |
-| CI pull được, production node không pull được | Credential của CI không được cấp cho deploy node/kubelet | Cấp identity pull-only riêng cho deployment |
-| Credential hoạt động ở laptop nhưng không ở server | Docker context, registry host, helper hoặc cấu hình khác | So sánh endpoint, `DOCKER_CONFIG`, repo scope và TLS |
-| Không xóa được tag/manifest | Role thiếu delete hoặc API/product không hỗ trợ | Xem chính sách delete/retention; không dùng quyền admin tùy tiện |
+| `unauthorized: authentication required` | Missing valid credential, expired token, wrong hostname, or private repo | Confirm host and identity; login via stdin; check pull policy |
+| `401 Unauthorized` | Normal Bearer challenge or failed authentication | Read `WWW-Authenticate` without secrets; inspect realm/service |
+| `403 Forbidden` | Identity disallowed; policy or proxy blocking | Inspect action/resource scopes and audit logs |
+| `denied: requested access to the resource is denied` | Missing push/pull permission, wrong repo, or repo not yet created per policy | Compare image reference and repository ACL |
+| `insufficient_scope` | Token lacks required action/resource | Identify `repository:<path>:<action>` and effective rights |
+| `manifest unknown` / `404` | Tag/digest missing, wrong repo/arch, or registry hides existence | Check tag, manifest/index, repository, and access |
+| `429 Too Many Requests` | Rate limit, quota, or registry policy | Check quota/token, backoff, and caching; do not blindly raise privileges |
+| `x509: certificate signed by unknown authority` | Registry certificate/CA trust misconfigured | Configure CA trust on appropriate client/daemon/builder |
+| `server gave HTTP response to HTTPS client` | Endpoint/proxy configured for HTTP while client expects HTTPS | Check URL, reverse proxy, and TLS termination |
+| Login succeeds yet push fails | Pull-only token or tag-overwrite protection policy | Test on approved test repo/tag, check server audit |
+| Can pull repo A yet not repo B | Different repository ACLs | Check identity and permissions per repo |
+| Build succeeds yet `--push` fails | BuildKit can build, exporter lacks write permission | Check output repo, cache repo, token expiration, and network |
+| Worker fails pulling private base in Buildx | Missing builder/client auth session or network/CA | Check client credentials and BuildKit endpoint |
+| CI pulls fine, production node cannot pull | CI credentials not provisioned to deploy node/kubelet | Provision separate pull-only identity for deployment |
+| Credentials work on laptop, fail on server | Different Docker context, registry host, helper, or config | Compare endpoints, `DOCKER_CONFIG`, repo scopes, and TLS |
+| Cannot delete tag/manifest | Role lacks delete or API/product unsupported | Check delete/retention policy; do not use admin casually |
 
-### 9.1. Dùng lệnh quan sát trước khi thay đổi quyền
+### 9.1. Using observation commands before altering permissions
 
 ```bash
 docker context show
@@ -688,93 +688,93 @@ docker version
 docker info --format '{{.Name}} / {{.ServerVersion}}'
 docker image ls
 
-# Với registry private và tag có thật (đã có quyền phù hợp):
+# With a private registry and real tag (given appropriate permissions):
 docker buildx imagetools inspect \
   registry.example.com/team/payments-api:1.4.2
 ```
 
-Các lệnh trên không chứng minh toàn bộ ACL nhưng xác định đang thao tác ở daemon nào và image reference nào. `imagetools inspect` truy vấn registry (cần kết nối và quyền đọc nếu private), không phải công cụ quản lý token.
+These commands do not prove the entire ACL, yet identify which daemon and image reference are active. `imagetools inspect` queries the registry (needing connectivity and read access if private), and is not a token management tool.
 
-Có thể quan sát Bearer challenge **mà không gửi credential**:
+You can observe a Bearer challenge **without sending credentials**:
 
 ```bash
-# Chỉ là mẫu trên một registry HTTPS test đã được phép truy vấn.
-# Không thêm header Authorization hoặc token vào lệnh này.
+# Template against an authorized HTTPS test registry.
+# Never add an Authorization header or real token to this command.
 curl -sS -D - -o /dev/null \
   -H 'Accept: application/vnd.oci.image.manifest.v1+json' \
   "https://registry.example.com/v2/team/payments-api/manifests/1.4.2"
 ```
 
-Với repository private, có thể thấy `401` và `WWW-Authenticate`. Với public repository, response có thể là `200`/`404` hoặc thông báo khác; đừng mặc định mọi registry sẽ gửi header giống ví dụ. **Không log request/response chứa Authorization hoặc token thực** khi bật debug HTTP.
+For private repositories, you may see `401` and `WWW-Authenticate`. For public repositories, responses may be `200`/`404` or something else; never assume every registry returns identical headers to the example. **Never log requests/responses containing real `Authorization` headers or tokens** when enabling HTTP debugging.
 
-### 9.2. Quy trình xác định nguyên nhân
+### 9.2. Root-cause determination workflow
 
 ```mermaid
 flowchart TD
-    A["Pull/push bị từ chối"] --> B["Xác nhận registry host,<br/>repo, tag/digest, Docker context"]
-    B --> C{"TLS/DNS/network<br/>ổn định?"}
-    C -- "Không" --> D["Sửa DNS, CA trust, proxy,<br/>endpoint — không tắt TLS"]
-    C -- "Có" --> E{"Danh tính/token<br/>hợp lệ?"}
-    E -- "Không" --> F["Kiểm tra helper, login,<br/>TTL, revoke/rotation"]
-    E -- "Có" --> G{"Action có được cấp<br/>trên repository này?"}
-    G -- "Không" --> H["Chỉnh policy theo least privilege,<br/>không cấp admin mặc định"]
-    G -- "Có" --> I["Kiểm tra tag immutability,<br/>quota, manifest, registry logs"]
-    D --> J["Chạy lại thử nghiệm tối thiểu<br/>trên repo test và ghi audit"]
+    A["Pull/push denied"] --> B["Confirm registry host,<br/>repo, tag/digest, Docker context"]
+    B --> C{"TLS/DNS/network<br/>healthy?"}
+    C -- "No" --> D["Fix DNS, CA trust, proxy,<br/>endpoint — never disable TLS"]
+    C -- "Yes" --> E{"Identity/token<br/>valid?"}
+    E -- "No" --> F["Check helper, login,<br/>TTL, revoke/rotation"]
+    E -- "Yes" --> G{"Action granted<br/>on this repository?"}
+    G -- "No" --> H["Adjust policy via least privilege,<br/>no default admin"]
+    G -- "Yes" --> I["Check tag immutability,<br/>quota, manifest, registry logs"]
+    D --> J["Re-run minimal test<br/>on test repo and record audit"]
     F --> J
     H --> J
     I --> J
 ```
 
-### 9.3. Vì sao không nên “chữa lỗi” bằng insecure registry?
+### 9.3. Why not "fix" errors using an insecure registry?
 
-Docker Engine có tùy chọn cấu hình **insecure registries** trong những môi trường hạn chế, nhưng dùng nó để bỏ qua xác minh TLS khiến client khó bảo vệ khỏi giả mạo endpoint hoặc đánh cắp thông tin xác thực khi truyền tải. Với registry nội bộ, ưu tiên triển khai HTTPS, CA trust và certificate chain đúng cho Docker daemon/client/builder.
+Docker Engine supports an **insecure registries** option for limited environments, yet using it to skip TLS verification leaves clients vulnerable to endpoint spoofing or credential theft in transit. For internal registries, prefer proper HTTPS, CA trust, and certificate chains for the Docker daemon/client/builder.
 
-Nếu lỗi chỉ xuất hiện ở Docker Desktop, remote BuildKit hoặc Kubernetes, certificate trust cần được kiểm tra **ở thành phần thực sự kết nối registry**, không chỉ trên shell của developer. Tắt TLS verification hoặc chuyển private registry sang HTTP không phải cách xử lý chuẩn cho pipeline production.
+If the error occurs only in Docker Desktop, remote BuildKit, or Kubernetes, check certificate trust **on the component actually connecting to the registry**, not only in a developer's shell. Disabling TLS verification or downgrading a private registry to HTTP is not a standard production fix.
 
-## 10. Ứng phó khi credential bị lộ hoặc image bị ghi đè
+## 10. Responding to leaked credentials or overwritten images
 
-Khi nghi ngờ PAT/robot token/CI secret bị lộ, `docker logout` chỉ giải quyết bản sao credential **trong môi trường CLI hiện tại**. Các bản sao trong log, screenshot, image layers, CI caches hoặc máy khác có thể còn.
+When a PAT/robot token/CI secret is suspected leaked, `docker logout` only clears the credential copy **in the current CLI environment**. Copies in logs, screenshots, image layers, CI caches, or other machines may remain.
 
-Một quy trình ứng phó có thể gồm:
+An incident response workflow can include:
 
-1. **Cô lập:** tạm dừng pipeline đang dùng credential bị nghi lộ và chặn thao tác ghi nguy hiểm nếu cần.
-2. **Revoke tại nguồn:** vô hiệu hóa token ở registry/identity provider; không chỉ logout.
-3. **Rotate:** tạo credential mới với scope nhỏ hơn, TTL ngắn; cập nhật secret store/CI/deploy theo thứ tự có kiểm soát.
-4. **Audit:** kiểm tra ai đã pull/push/delete, repository và mốc thời gian, tag/digest nào bị thay.
-5. **Xác minh artifact:** đối chiếu digest release đã phê duyệt, chữ ký/provenance và trạng thái host/node đang chạy.
-6. **Khôi phục:** phát hành lại image có nguồn gốc xác minh được nếu cần, bảo vệ tag hoặc pin digest trước khi rollout.
-7. **Ngăn lặp lại:** rà quyền, masking log, helper, secret scopes, approval gates và chính sách tag bất biến.
+1. **Isolate:** pause pipelines using the suspected leaked credential and block risky write operations if needed.
+2. **Revoke at source:** disable the token at the registry/identity provider—not just logout.
+3. **Rotate:** create new credentials with narrower scope and shorter TTL; update secret stores/CI/deployments in a controlled order.
+4. **Audit:** inspect who pulled/pushed/deleted, which repositories and timestamps, and which tags/digests changed.
+5. **Verify artifacts:** cross-check approved release digests, signatures/provenance, and running host/node states.
+6. **Recover:** republish images from verified sources if needed, protect tags, or pin digests prior to rollout.
+7. **Prevent recurrence:** review permissions, log masking, helpers, secret scopes, approval gates, and immutable tag policies.
 
-Không mặc định xóa tag sẽ xóa ngay mọi blob khỏi storage: các registry có cơ chế garbage collection/retention riêng. Khi điều tra tấn công chuỗi cung ứng, cần bảo toàn bằng chứng trước khi dọn artifact bị nghi ngờ.
+Do not assume deleting a tag immediately removes all blobs from storage: registries have their own garbage collection/retention mechanics. When investigating a supply-chain compromise, preserve evidence before cleaning up suspected artifacts.
 
-### 10.1. Phân loại mức độ ảnh hưởng theo scope
+### 10.1. Classifying impact by scope
 
-| Token bị lộ | Hậu quả có thể xảy ra | Phản ứng chính |
+| Leaked token | Potential impact | Primary response |
 | --- | --- | --- |
-| Pull-only một repository | Lộ image private/layers nếu attacker truy cập được | Revoke, đánh giá dữ liệu trong image, rà truy cập |
-| Push vào repo dev | Có thể thêm hoặc thay tag trong repo dev | Revoke, kiểm tra manifests/digests, ngăn tiêu thụ artifact không tin cậy |
-| Push vào repo production | Có thể chèn artifact không được duyệt vào luồng deploy | Cô lập phát hành, audit toàn diện, xác minh rollout/rollback |
-| Delete repository hoặc retention | Có thể mất khả năng pull hoặc rollback | Revoke, kiểm tra backup/replication và phục hồi |
-| Registry admin | Có thể thay đổi users/policy và mở rộng quyền | Xử lý sự cố mức hệ thống, điều tra thay đổi policy và mọi credential liên quan |
+| Pull-only for one repository | Exposes private images/layers if attacker gains access | Revoke, assess sensitive data inside images, audit access |
+| Push to dev repo | Can add or replace tags in dev repo | Revoke, inspect manifests/digests, prevent consuming untrusted artifacts |
+| Push to production repo | Can inject unapproved artifacts into deployment flow | Freeze releases, perform full audit, verify rollouts/rollbacks |
+| Delete repository or retention | Can break pull or rollback availability | Revoke, inspect backups/replication, and restore |
+| Registry admin | Can alter users/policies and escalate privileges | System-level incident response, investigate policy changes and all related credentials |
 
-Ngay cả token **chỉ pull** vẫn có rủi ro nếu image chứa mã độc quyền hoặc vô tình chứa secret trong layers. Scope hẹp giảm *blast radius*, không biến việc lộ credential thành vô hại.
+Even a **pull-only** token carries risk if images hold proprietary code or accidentally baked-in secrets. Narrow scope shrinks the *blast radius*; it does not render a credential leak harmless.
 
-## 11. Bài tập vận dụng
+## 11. Applied exercises
 
-### Bài tập A — Thiết kế quyền cho hệ thống hai môi trường
+### Exercise A — Designing permissions for a two-environment system
 
-Một đội có `registry.example.com/dev/billing` và `registry.example.com/prod/billing`. Developer build image thử; CI release phát hành bản đã duyệt; production nodes pull image để triển khai. Hãy đề xuất quyền cho từng identity:
+A team has `registry.example.com/dev/billing` and `registry.example.com/prod/billing`. Developers build test images; release CI publishes approved builds; production nodes pull images for deployment. Propose permissions for each identity:
 
-- Developer được pull base image và push vào repo dev.
-- CI release được pull base/repo dev phù hợp, push vào repo prod.
-- Production node chỉ pull từ repo prod.
-- Registry operator có quyền quản lý nhưng không dùng credential operator trong CI.
+- Developers can pull base images and push to the dev repo.
+- Release CI can pull appropriate base/dev repos and push to the prod repo.
+- Production nodes only pull from the prod repo.
+- Registry operators hold management rights, yet operator credentials are never used in CI.
 
-Giải thích vì sao nên dùng digest và bảo vệ các tag release quan trọng, ngay cả khi tài khoản CI có push.
+Explain why digests should be used and critical release tags protected, even though the CI account has push access.
 
-### Bài tập B — Phân biệt lỗi `docker login` và `docker push`
+### Exercise B — Distinguishing `docker login` vs. `docker push` errors
 
-Cho log giả định:
+Given hypothetical logs:
 
 ```text
 Login Succeeded
@@ -782,55 +782,55 @@ The push refers to repository [registry.example.com/team/orders-api]
 denied: requested access to the resource is denied
 ```
 
-Hãy nêu ít nhất bốn giả thuyết: credential chỉ pull, scope ghi ở repo khác, repo/tag bị policy chặn, hoặc hostname/namespace trong image reference khác dự định. Chỉ ra bằng chứng nào từ image reference, policy registry và audit logs giúp phân biệt chúng. Không đề xuất cấp quyền admin ngay lập tức.
+Propose at least four hypotheses: pull-only credential, write scope granted to another repo, repo/tag blocked by policy, or hostname/namespace in the image reference differs from intent. Identify what evidence from image references, registry policies, and audit logs distinguishes them. Do not propose granting admin permissions immediately.
 
-### Bài tập C — Đọc Bearer challenge
+### Exercise C — Reading a Bearer challenge
 
 ```http
 WWW-Authenticate: Bearer realm="https://auth.example.com/token",service="registry.example.com",scope="repository:team/app:pull,push"
 ```
 
-Hãy xác định token service, audience, tài nguyên và actions đang **được yêu cầu**. Nếu identity thực tế chỉ có `pull`, token có nhất thiết được cấp `push` không? Vì sao một pull có thể thành công nhưng push thất bại?
+Identify the token service, audience, resource, and actions **being requested**. If the actual identity only holds `pull`, will the token necessarily be granted `push`? Why might a pull succeed while a push fails?
 
-### Bài tập D — Credential scope của Buildx
+### Exercise D — Buildx credential scope
 
-Dockerfile kéo base image từ `base/runtime`. Job Buildx publish vào `prod/api` và export cache sang `cache/api`. Hãy liệt kê quyền logic tối thiểu trên từng repository, chọn cách cấp token ngắn hạn theo job, thiết kế `DOCKER_CONFIG` tạm và giải thích tại sao secret trong `RUN --mount=type=secret` không đồng nhất với registry authentication của Buildx.
+A Dockerfile pulls a base image from `base/runtime`. A Buildx job publishes to `prod/api` and exports cache to `cache/api`. List minimal logical permissions on each repository, design short-lived per-job token delivery, sketch a temporary `DOCKER_CONFIG`, and explain why a secret in `RUN --mount=type=secret` is not identical to Buildx registry authentication.
 
-### Bài tập E — Kubernetes pull-only
+### Exercise E — Kubernetes pull-only
 
-Pod tham chiếu `registry.example.com/prod/api@sha256:<digest>` nhưng xuất hiện `ImagePullBackOff`. Hãy phân biệt: secret không tồn tại trong namespace, identity thiếu pull, token hết hạn, repository/digest sai, DNS/TLS hoặc node không có network. Nêu lý do không nên dùng token có push để “cứu” mọi trường hợp.
+A Pod references `registry.example.com/prod/api@sha256:<digest>` yet enters `ImagePullBackOff`. Distinguish: Secret missing in namespace, identity lacking pull, expired token, wrong repository/digest, DNS/TLS, or node lacking network connectivity. Explain why you should not use a token with push access to "rescue" every situation.
 
-### Bảng tự đánh giá
+### Self-assessment rubric
 
-| Tiêu chí | Bằng chứng đạt |
+| Criterion | Evidence of mastery |
 | --- | --- |
-| Phân biệt authentication/authorization | Giải thích vì sao login thành công không bảo đảm push |
-| Đọc repository scope | Đọc đúng `repository:team/app:pull,push` |
-| Thiết kế least privilege | Có identity tách biệt cho build, release, deploy và admin |
-| Bảo vệ credential | Dùng `--password-stdin`, helper/DOCKER_CONFIG, không commit `config.json` |
-| Phân biệt môi trường | Không dùng credential workstation thay cho kubelet/production node |
-| Kiểm soát tag/digest | Biết mutable tags, digest và chính sách phát hành |
-| Xử lý lỗi | Phân biệt network/TLS, token, ACL và tag policy |
-| Khả năng ứng phó | Biết logout khác revoke, biết rotate/audit |
+| Distinguish authentication/authorization | Explain why login success does not guarantee push |
+| Read repository scopes | Accurately read `repository:team/app:pull,push` |
+| Design least privilege | Separate identities for build, release, deploy, and admin |
+| Protect credentials | Use `--password-stdin`, helpers/`DOCKER_CONFIG`, never commit `config.json` |
+| Separate environments | Never reuse workstation credentials on kubelet/production nodes |
+| Control tags/digests | Understand mutable tags, digests, and release policies |
+| Troubleshoot errors | Distinguish network/TLS, tokens, ACLs, and tag policies |
+| Incident response | Know logout differs from revoke, plus rotation/auditing |
 
-## 12. Những điều cần ghi nhớ
+## 12. Key takeaways
 
-**Xác thực** chứng minh identity; **phân quyền** quyết định pull/push/delete/admin trên tài nguyên cụ thể; **scope của credential** giới hạn những quyền đó theo registry, repository, action, thời hạn và điều kiện áp dụng. `docker login` không tự cấp quyền, cũng không bảo vệ token khỏi việc bị lưu hoặc lộ ở môi trường khác.
+**Authentication** proves identity; **authorization** governs pull/push/delete/admin on specific resources; **credential scope** bounds those permissions by registry, repository, action, lifetime, and conditions. `docker login` neither grants permissions by itself nor protects tokens from storage or leakage in other environments.
 
-Để xây dựng pipeline Docker đáng tin cậy, CI chỉ cần quyền đọc base image và ghi những repository release/cache đã được cấp; còn deployment nodes, Compose hosts hoặc kubelet thường chỉ cần pull. Không chuyển credential giữa các môi trường một cách tùy tiện. Dùng TLS, credential helpers hoặc cấu hình Docker cô lập, token thời hạn ngắn, chính sách tag/digest và audit logs để bảo vệ chuỗi cung ứng.
+To build reliable Docker pipelines, CI only needs read access to base images and write access to assigned release/cache repositories, whereas deployment nodes, Compose hosts, and kubelets usually only need pull. Never move credentials arbitrarily across environments. Use TLS, credential helpers or isolated Docker configs, short-lived tokens, tag/digest policies, and audit logs to protect the supply chain.
 
-Khi push/pull gặp lỗi, xác minh **đúng registry và repository, danh tính, action, hiệu lực token, TLS và trạng thái artifact** trước khi cấp thêm quyền. Phương pháp này vừa giải quyết sự cố có bằng chứng vừa tránh mở rộng phạm vi thiệt hại nếu credential bị lộ.
+When pull/push fails, verify **exact registry and repository, identity, action, token validity, TLS, and artifact state** before expanding permissions. This resolves incidents with evidence while avoiding widening damage if credentials are ever exposed.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs — `docker login`](https://docs.docker.com/reference/cli/docker/login/): cách đăng nhập, `--password-stdin`, credential store và Docker Hub.
-- [Docker Docs — `docker logout`](https://docs.docker.com/reference/cli/docker/logout/): xóa credential đăng nhập cục bộ.
-- [Docker Docs — `docker image pull`](https://docs.docker.com/reference/cli/docker/image/pull/) và [`docker image push`](https://docs.docker.com/reference/cli/docker/image/push/): pull/push image references và registry.
-- [Docker Docs — `docker buildx build`](https://docs.docker.com/reference/cli/docker/buildx/build/): exporter `--push`, cache-to/from, target platforms và BuildKit.
-- [Docker Docs — Build secrets](https://docs.docker.com/build/building/secrets/): phân biệt secret mounts ở build stage với credential trong image.
-- [Docker Docs — `docker buildx imagetools inspect`](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/): xác minh image index/manifests của image ở registry.
-- [Docker Distribution — Token authentication specification](https://distribution.github.io/distribution/spec/auth/token/): `WWW-Authenticate`, token service và repository scope.
-- [Docker Distribution — Registry HTTP API V2](https://distribution.github.io/distribution/spec/api/): giao thức truy cập manifests/blobs và mã lỗi.
-- [OCI Distribution Specification](https://github.com/opencontainers/distribution-spec/blob/main/spec.md): mô hình pull/push, artifact và chuẩn Distribution.
-- [Kubernetes — Pull an Image from a Private Registry](https://kubernetes.io/docs/tasks/configure-pod-container/pull-image-private-registry/): `imagePullSecrets`, private registries và credentials của kubelet.
-- [Docker Docs — Docker Engine security](https://docs.docker.com/engine/security/): quyền truy cập daemon, TLS và bảo vệ hạ tầng Docker.
+- [Docker Docs — `docker login`](https://docs.docker.com/reference/cli/docker/login/): logging in, `--password-stdin`, credential stores, and Docker Hub.
+- [Docker Docs — `docker logout`](https://docs.docker.com/reference/cli/docker/logout/): removing local login credentials.
+- [Docker Docs — `docker image pull`](https://docs.docker.com/reference/cli/docker/image/pull/) and [`docker image push`](https://docs.docker.com/reference/cli/docker/image/push/): pulling/pushing image references and registries.
+- [Docker Docs — `docker buildx build`](https://docs.docker.com/reference/cli/docker/buildx/build/): `--push` exporter, cache-to/from, target platforms, and BuildKit.
+- [Docker Docs — Build secrets](https://docs.docker.com/build/building/secrets/): distinguishing build-stage secret mounts from credentials inside images.
+- [Docker Docs — `docker buildx imagetools inspect`](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/): inspecting image indexes/manifests on registries.
+- [Docker Distribution — Token authentication specification](https://distribution.github.io/distribution/spec/auth/token/): `WWW-Authenticate`, token service, and repository scopes.
+- [Docker Distribution — Registry HTTP API V2](https://distribution.github.io/distribution/spec/api/): manifest/blob access protocol and error codes.
+- [OCI Distribution Specification](https://github.com/opencontainers/distribution-spec/blob/main/spec.md): pull/push model, artifacts, and Distribution standard.
+- [Kubernetes — Pull an Image from a Private Registry](https://kubernetes.io/docs/tasks/configure-pod-container/pull-image-private-registry/): `imagePullSecrets`, private registries, and kubelet credentials.
+- [Docker Docs — Docker Engine security](https://docs.docker.com/engine/security/): daemon access, TLS, and securing Docker infrastructure.

@@ -1,20 +1,20 @@
-# Tùy biến cách đọc khóa Map
+# Customizing How Map Keys Are Read
 
-Trong JSON, object được biểu diễn bằng các cặp tên thuộc tính và giá trị. Tên thuộc tính luôn là chuỗi, kể cả khi ứng dụng Java muốn dùng một kiểu khác làm khóa Map như `LocalDate`, `UUID`, enum hoặc một kiểu định danh tự tạo.
+In JSON, objects are represented as pairs of property names and values. Property names are always strings, even when a Java application wants to use another type as a Map key such as `LocalDate`, `UUID`, an enum, or a custom identifier type.
 
-Jackson có cơ chế riêng để chuyển tên field JSON thành khóa Java: `KeyDeserializer`. Cơ chế này khác với deserializer dùng để đọc value của Map. Khi cần hỗ trợ round-trip, tức đọc và ghi cùng một định dạng khóa, cần cấu hình thêm key serializer ở chiều xuất JSON.
+Jackson has a dedicated mechanism for converting JSON field names into Java keys: `KeyDeserializer`. This mechanism is distinct from the deserializer used to read Map values. When round-tripping is needed—meaning both reading and writing the same key format—you also need to configure a key serializer on the JSON output side.
 
-Bài học này trình bày cách viết `KeyDeserializer`, gắn nó vào một Map bằng annotation hoặc module, xử lý khóa sai định dạng và phối hợp với key serializer.
+This lesson covers how to write a `KeyDeserializer`, attach it to a Map via annotations or a module, handle malformed keys, and coordinate with a key serializer.
 
-## 1. Vì sao Map key cần deserializer riêng?
+## 1. Why Do Map Keys Need a Separate Deserializer?
 
-Giả sử Java có Map dùng ngày làm khóa:
+Suppose Java has a Map using dates as keys:
 
 ```java
 Map<LocalDate, BigDecimal> balances;
 ```
 
-Một JSON object không thể dùng trực tiếp một JSON number hoặc JSON object làm tên field. Các key của nó luôn là string:
+A JSON object cannot directly use a JSON number or JSON object as a field name. Its keys are always strings:
 
 ```json
 {
@@ -23,14 +23,14 @@ Một JSON object không thể dùng trực tiếp một JSON number hoặc JSON
 }
 ```
 
-Ứng dụng muốn chuyển các chuỗi `"12-11-2026"` và `"13-11-2026"` thành `LocalDate` để sử dụng làm khóa Map.
+The application wants to convert the strings `"12-11-2026"` and `"13-11-2026"` into `LocalDate` to use as Map keys.
 
-Jackson xử lý hai phần độc lập:
+Jackson handles the two parts independently:
 
-- **Key:** tên field JSON được chuyển thành kiểu khóa Java bằng key deserializer.
-- **Value:** giá trị JSON được chuyển thành kiểu value Java bằng value deserializer thông thường.
+- **Key:** the JSON field name is converted into the Java key type by a key deserializer.
+- **Value:** the JSON value is converted into the Java value type by a regular value deserializer.
 
-Sơ đồ:
+Diagram:
 
 ```text
 JSON object
@@ -58,17 +58,17 @@ JSON object
 Map<LocalDate, BigDecimal>
 ```
 
-Nếu không có custom key deserializer, Jackson dùng key deserializer mặc định tương ứng với kiểu khóa. Với `LocalDate`, module Java Time thường hỗ trợ định dạng ISO mặc định như `2026-11-12`; định dạng khác như `12-11-2026` cần quy tắc tùy biến.
+Without a custom key deserializer, Jackson uses the default key deserializer matching the key type. For `LocalDate`, the Java Time module typically supports the default ISO format such as `2026-11-12`; other formats like `12-11-2026` require custom rules.
 
-## 2. KeyDeserializer là gì?
+## 2. What Is KeyDeserializer?
 
-Trong Jackson Databind 2.x, `KeyDeserializer` nằm trong package:
+In Jackson Databind 2.x, `KeyDeserializer` resides in the package:
 
 ```java
 com.fasterxml.jackson.databind.KeyDeserializer
 ```
 
-Đây là abstract class có method chính:
+It is an abstract class with the primary method:
 
 ```java
 public abstract Object deserializeKey(
@@ -77,16 +77,16 @@ public abstract Object deserializeKey(
 ) throws IOException;
 ```
 
-Jackson gọi method này với tên field JSON dưới dạng String. Method trả về object sẽ được dùng làm key trong Map.
+Jackson calls this method with the JSON field name as a String. The method returns the object to be used as the key in the Map.
 
-Một key deserializer cần:
+A key deserializer needs to:
 
-1. Nhận chuỗi tên field.
-2. Kiểm tra định dạng.
-3. Chuyển chuỗi thành kiểu key Java.
-4. Báo lỗi mapping rõ ràng nếu chuỗi không hợp lệ.
+1. Receive the field name string.
+2. Validate its format.
+3. Convert the string into the Java key type.
+4. Report a clear mapping error if the string is invalid.
 
-Ví dụ tổng quát:
+General example:
 
 ```java
 public class CustomKeyDeserializer extends KeyDeserializer {
@@ -95,19 +95,19 @@ public class CustomKeyDeserializer extends KeyDeserializer {
             String key,
             DeserializationContext ctxt) throws IOException {
 
-        // Parse key thành kiểu Java cần dùng.
+        // Parse key into the required Java type.
         return parseKey(key);
     }
 }
 ```
 
-Khác với `JsonDeserializer<T>`, method này không nhận `JsonParser` làm tham số. Jackson đã đọc tên field JSON và truyền chuỗi key vào `deserializeKey()`. Vì vậy, không gọi `nextToken()` trong key deserializer để đọc value kế tiếp.
+Unlike `JsonDeserializer<T>`, this method does not receive a `JsonParser` parameter. Jackson has already read the JSON field name and passes the key string to `deserializeKey()`. Therefore, never call `nextToken()` inside a key deserializer to read the following value.
 
-## 3. Ví dụ: đọc khóa LocalDate theo định dạng dd-MM-yyyy
+## 3. Example: Reading LocalDate Keys in dd-MM-yyyy Format
 
-Giả sử API dùng ngày theo định dạng `dd-MM-yyyy`, trong khi Java sử dụng `LocalDate`.
+Suppose an API uses dates in `dd-MM-yyyy` format, while Java uses `LocalDate`.
 
-JSON đầu vào:
+Input JSON:
 
 ```json
 {
@@ -116,13 +116,13 @@ JSON đầu vào:
 }
 ```
 
-Kiểu đích:
+Target type:
 
 ```java
 Map<LocalDate, BigDecimal> balances;
 ```
 
-Viết key deserializer:
+Writing the key deserializer:
 
 ```java
 import com.fasterxml.jackson.databind.DeserializationContext;
@@ -158,18 +158,18 @@ public final class LocalDateKeyDeserializer extends KeyDeserializer {
 }
 ```
 
-Một số điểm đáng chú ý:
+Key points to note:
 
-- Formatter được tạo một lần dưới dạng `static final`; `DateTimeFormatter` là immutable và thread-safe.
-- Dùng `uuuu` để parse proleptic year với strict resolver. Với pattern strict, `yyyy` là year-of-era và có thể cần era; `uuuu` phù hợp hơn cho ví dụ này.
-- `ResolverStyle.STRICT` từ chối ngày không tồn tại như 31-02-2026.
-- `ctxt.weirdKey(...)` tạo lỗi mapping gắn với kiểu khóa và giá trị đầu vào.
+- The formatter is created once as `static final`; `DateTimeFormatter` is immutable and thread-safe.
+- Use `uuuu` to parse proleptic year with strict resolver. Under strict patterns, `yyyy` is year-of-era and may require an era; `uuuu` fits better for this example.
+- `ResolverStyle.STRICT` rejects nonexistent dates such as 31-02-2026.
+- `ctxt.weirdKey(...)` creates a mapping error tied to the key type and input value.
 
-Nếu muốn thông báo lỗi bằng tiếng Việt, có thể thay nội dung message. Không nên trả về null hoặc một ngày mặc định khi key sai định dạng, vì điều đó có thể làm nhiều entry bị nhập nhằng.
+If you want localized error messages, you can adjust the message text. Do not return null or a default date when a key is malformed, as that can cause multiple entries to collide ambiguously.
 
-## 4. Gắn key deserializer bằng @JsonDeserialize
+## 4. Attaching a Key Deserializer with @JsonDeserialize
 
-Nếu chỉ một property Map cần định dạng khóa riêng, dùng `@JsonDeserialize(keyUsing = ...)`:
+If only one Map property needs a custom key format, use `@JsonDeserialize(keyUsing = ...)`:
 
 ```java
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
@@ -192,7 +192,7 @@ public class DailyBalances {
 }
 ```
 
-Đọc JSON:
+Reading JSON:
 
 ```java
 ObjectMapper mapper = new ObjectMapper()
@@ -214,20 +214,20 @@ LocalDate date = LocalDate.of(2026, 11, 12);
 BigDecimal amount = result.getBalances().get(date);
 ```
 
-Kết quả:
+Result:
 
 ```text
 date   = 2026-11-12
 amount = 1250.00
 ```
 
-Annotation `keyUsing` chỉ áp dụng cho key của Map property đó. Nó không thay đổi cách deserialize value `BigDecimal`, cũng không ảnh hưởng đến các Map khác trong ứng dụng.
+The `keyUsing` annotation applies only to the keys of that Map property. It does not alter how `BigDecimal` values are deserialized, nor does it affect other Maps in the application.
 
-Nếu property có kiểu generic phức tạp, Jackson vẫn dùng generic type để xác định kiểu value và kiểu key; `keyUsing` chỉ thay thế cơ chế đọc key.
+If the property has a complex generic type, Jackson still uses the generic type to determine the value type and key type; `keyUsing` replaces only the key-reading mechanism.
 
-## 5. Đăng ký key deserializer bằng SimpleModule
+## 5. Registering a Key Deserializer with SimpleModule
 
-Khi nhiều Map trong ứng dụng cùng dùng một kiểu key và một quy tắc định dạng, có thể đăng ký deserializer theo kiểu khóa trong module:
+When multiple Maps across the application share the same key type and formatting rules, you can register the deserializer for the key type in a module:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -246,28 +246,28 @@ ObjectMapper mapper = new ObjectMapper()
     .registerModule(module);
 ```
 
-Sau khi đăng ký, các Map có key kiểu `LocalDate` có thể dùng key deserializer đã đăng ký.
+Once registered, Maps with `LocalDate` keys can use the registered key deserializer.
 
-Khác biệt giữa hai cách:
+Difference between the two approaches:
 
-| Cách | Phạm vi | Khi phù hợp |
+| Approach | Scope | When Appropriate |
 |---|---|---|
-| `@JsonDeserialize(keyUsing = ...)` | Một property Map | Chỉ một field có định dạng đặc biệt |
-| `SimpleModule.addKeyDeserializer(...)` | Các Map có kiểu key tương ứng dùng mapper/module | Quy tắc dùng chung trong ứng dụng |
+| `@JsonDeserialize(keyUsing = ...)` | One Map property | Only one field has a special format |
+| `SimpleModule.addKeyDeserializer(...)` | Maps with that key type using the mapper/module | Shared rule across the application |
 
-Nếu một kiểu key có nhiều định dạng theo từng API, annotation tại property giúp giới hạn ảnh hưởng. Nếu đăng ký global cho `LocalDate`, hãy cân nhắc các nơi khác đang kỳ vọng ISO mặc định. Với module Java Time và module tùy biến cùng đăng ký key handler cho một kiểu, thứ tự/ưu tiên module có thể ảnh hưởng kết quả; hãy xác nhận bằng test trên mapper thực tế.
+If a key type has multiple formats across different APIs, a property-level annotation keeps the impact localized. If registering globally for `LocalDate`, consider other places expecting default ISO format. When both the Java Time module and a custom module register key handlers for the same type, module registration order/precedence can affect the outcome; verify with a test on the actual mapper.
 
-## 6. Key deserializer và value deserializer không giống nhau
+## 6. Key Deserializers and Value Deserializers Are Different
 
-Annotation `@JsonDeserialize` có nhiều thuộc tính cho các vị trí khác nhau:
+The `@JsonDeserialize` annotation has multiple attributes for different positions:
 
-| Thuộc tính | Áp dụng cho | Ví dụ |
+| Attribute | Applies To | Example |
 |---|---|---|
-| `using` | Toàn bộ property | Custom deserializer cho cả Map |
-| `keyUsing` | Key của Map | Chuỗi field name thành LocalDate |
-| `contentUsing` | Value/phần tử bên trong container | JSON value thành kiểu tùy biến |
+| `using` | The entire property | Custom deserializer for the whole Map |
+| `keyUsing` | Map keys | Field name string to LocalDate |
+| `contentUsing` | Values/elements inside a container | JSON value to a custom type |
 
-Ví dụ Map có key là LocalDate và value là một kiểu Money tùy chỉnh:
+Example of a Map with `LocalDate` keys and a custom `Money` value type:
 
 ```java
 @JsonDeserialize(
@@ -277,26 +277,26 @@ Ví dụ Map có key là LocalDate và value là một kiểu Money tùy chỉnh
 private Map<LocalDate, Money> balances;
 ```
 
-Trong trường hợp này:
+In this case:
 
-- `LocalDateKeyDeserializer` đọc tên field như `12-11-2026`.
-- `MoneyDeserializer` đọc JSON value tương ứng.
-- Jackson kết hợp hai kết quả để tạo entry trong Map.
+- `LocalDateKeyDeserializer` reads field names such as `12-11-2026`.
+- `MoneyDeserializer` reads the corresponding JSON value.
+- Jackson combines both results to create entries in the Map.
 
-Nếu gắn custom deserializer vào `contentUsing` mà mục tiêu là chuyển tên field, Jackson sẽ không gọi nó cho key. Ngược lại, `keyUsing` không xử lý object/number nằm ở phía value.
+If you attach a custom deserializer to `contentUsing` when your goal is converting field names, Jackson will not invoke it for keys. Conversely, `keyUsing` does not process objects/numbers on the value side.
 
-## 7. Khóa Map là kiểu định danh, không phải JSON value tùy ý
+## 7. Map Keys Are Identifiers, Not Arbitrary JSON Values
 
-JSON object chỉ có field name dạng string. Do đó, custom key deserializer luôn nhận chuỗi, kể cả khi kiểu Java cuối cùng là:
+JSON objects only have string field names. Therefore, a custom key deserializer always receives a string, even when the final Java type is:
 
 - `UUID`
 - `LocalDate`
 - `YearMonth`
 - Enum
-- Một value object như `AccountKey`
-- Một mã nghiệp vụ hoặc composite key
+- A value object like `AccountKey`
+- A business code or composite key
 
-Ví dụ Map dùng UUID:
+Example Map using UUID:
 
 ```json
 {
@@ -306,25 +306,25 @@ Ví dụ Map dùng UUID:
 }
 ```
 
-Có thể chuyển key bằng:
+The key can be converted with:
 
 ```java
 UUID id = UUID.fromString(key);
 ```
 
-Jackson đã có hỗ trợ key deserializer cho nhiều kiểu phổ biến. Chỉ cần custom khi định dạng đầu vào khác quy ước mặc định, có alias, cần chuẩn hóa hoặc cần validation đặc thù.
+Jackson already includes key deserializers for many common types. Customization is only needed when the input format differs from standard conventions, has aliases, needs normalization, or requires custom validation.
 
-Với custom key type, nên thiết kế class bất biến và triển khai `equals()`/`hashCode()` ổn định. Map dựa vào hai method này để nhận diện key; nếu key thay đổi sau khi được đưa vào Map, việc tìm entry có thể không còn hoạt động đúng.
+For custom key types, design the class to be immutable and implement stable `equals()`/`hashCode()`. Maps rely on these two methods to identify keys; if a key mutates after being inserted into a Map, entry lookups may stop working properly.
 
-## 8. Ví dụ: khóa composite AccountKey
+## 8. Example: Composite AccountKey
 
-Một khóa Map có thể gồm nhiều thành phần, chẳng hạn tenant và account:
+A Map key can consist of multiple parts, such as tenant and account:
 
 ```text
 tenant-a:account-17
 ```
 
-Định nghĩa value object:
+Value object definition:
 
 ```java
 public record AccountKey(String tenant, String account) {
@@ -414,22 +414,22 @@ JSON:
 }
 ```
 
-Sau khi deserialize, key có cấu trúc riêng trong Java:
+After deserialization, keys have structured types in Java:
 
 ```java
 AccountKey key = new AccountKey("tenant-a", "account-17");
 BigDecimal balance = result.getBalances().get(key);
 ```
 
-Record tự sinh `equals()` và `hashCode()` dựa trên các component, nên hai AccountKey có cùng tenant/account có thể tra cứu cùng entry trong Map.
+A record automatically generates `equals()` and `hashCode()` from its components, so two AccountKeys with the same tenant/account look up the same entry in the Map.
 
-## 9. Cấu hình key serializer để round-trip
+## 9. Configuring a Key Serializer for Round-Tripping
 
-Key deserializer chỉ điều khiển chiều đọc JSON vào Java. Khi serialize Map, Jackson cần chuyển Java key trở lại tên field JSON.
+A key deserializer only controls reading JSON into Java. When serializing a Map, Jackson must convert Java keys back into JSON field names.
 
-Nếu chỉ custom deserializer, key serializer mặc định có thể phát ra định dạng khác với đầu vào. Ví dụ đọc `12-11-2026` thành LocalDate rồi ghi lại, key mặc định có thể thành `2026-11-12`.
+If you only customize the deserializer, the default key serializer may emit a different format from the input. For example, reading `12-11-2026` into LocalDate and writing it back out might emit `2026-11-12` by default.
 
-Để giữ cùng wire format, viết key serializer:
+To preserve the same wire format, write a key serializer:
 
 ```java
 import com.fasterxml.jackson.core.JsonGenerator;
@@ -456,9 +456,9 @@ public final class LocalDateKeySerializer extends JsonSerializer<LocalDate> {
 }
 ```
 
-Điểm quan trọng: key serializer phải ghi **field name** bằng `gen.writeFieldName(...)`. Không dùng `gen.writeString(...)`, vì Map key nằm ở vị trí tên thuộc tính của JSON object chứ không phải một JSON value độc lập.
+Crucial point: a key serializer must write a **field name** using `gen.writeFieldName(...)`. Do not use `gen.writeString(...)`, because a Map key sits in the property-name position of a JSON object rather than being a standalone JSON value.
 
-Gắn cả hai chiều:
+Attach both directions:
 
 ```java
 @JsonDeserialize(keyUsing = LocalDateKeyDeserializer.class)
@@ -466,7 +466,7 @@ Gắn cả hai chiều:
 private Map<LocalDate, BigDecimal> balances;
 ```
 
-Hoặc đăng ký cả hai trong module:
+Or register both in a module:
 
 ```java
 SimpleModule module = new SimpleModule();
@@ -482,7 +482,7 @@ module.addKeySerializer(
 );
 ```
 
-Sau đó, round-trip có thể giữ định dạng:
+Then round-tripping can preserve the format:
 
 ```json
 {
@@ -492,11 +492,11 @@ Sau đó, round-trip có thể giữ định dạng:
 }
 ```
 
-Key serializer và key deserializer là hai thành phần độc lập. Nếu API chỉ cần đọc dữ liệu legacy nhưng luôn muốn phát ra định dạng chuẩn mới, có thể custom deserializer mà giữ serializer mặc định. Hãy quyết định theo hợp đồng output.
+The key serializer and key deserializer are two independent components. If an API only needs to read legacy data while always emitting a new canonical format, you can customize the deserializer and keep the default serializer. Decide based on the output contract.
 
-## 10. Lỗi định dạng và thông báo mapping
+## 10. Format Errors and Mapping Messages
 
-Key không hợp lệ nên bị từ chối với thông báo có ngữ cảnh. Ví dụ:
+Invalid keys should be rejected with contextual messages. For example:
 
 ```json
 {
@@ -506,9 +506,9 @@ Key không hợp lệ nên bị từ chối với thông báo có ngữ cảnh. 
 }
 ```
 
-Ngày này không tồn tại. Deserializer nên ném lỗi mapping thay vì tự điều chỉnh thành một ngày khác.
+This date does not exist. The deserializer should throw a mapping error instead of silently adjusting it to another date.
 
-Mẫu xử lý:
+Handling pattern:
 
 ```java
 try {
@@ -522,20 +522,20 @@ try {
 }
 ```
 
-Jackson có thể bọc lỗi trong exception thuộc nhóm `JsonMappingException` và bổ sung path tới property Map. Ở tầng API, nên chuyển lỗi thành phản hồi validation phù hợp; không trả stack trace hoặc thông tin nội bộ cho client.
+Jackson can wrap the error in a `JsonMappingException` subclass and append the path to the Map property. At the API layer, translate the error into an appropriate validation response; do not return stack traces or internal details to the client.
 
-Không nên:
+Do not:
 
-- Trả null cho key sai định dạng.
-- Dùng ngày mặc định thay cho key không hợp lệ.
-- Bỏ qua entry lỗi nhưng vẫn báo request thành công nếu hợp đồng yêu cầu toàn bộ Map hợp lệ.
-- Catch mọi exception rồi ném một lỗi chung làm mất ngữ cảnh.
+- Return null for malformed keys.
+- Substitute a default date for an invalid key.
+- Skip invalid entries and report success if the contract requires the entire Map to be valid.
+- Catch all exceptions and throw a generic error that loses context.
 
-## 11. Chuẩn hóa key và nguy cơ trùng khóa
+## 11. Key Normalization and Key Collision Risk
 
-Hai chuỗi key khác nhau có thể trở thành cùng một Java key sau khi parse hoặc chuẩn hóa.
+Two different key strings can become the same Java key after parsing or normalization.
 
-Ví dụ, nếu deserializer chấp nhận cả chữ hoa và chữ thường cho một mã không phân biệt hoa thường:
+For example, if a deserializer accepts both uppercase and lowercase for a case-insensitive code:
 
 ```json
 {
@@ -544,37 +544,37 @@ Ví dụ, nếu deserializer chấp nhận cả chữ hoa và chữ thường ch
 }
 ```
 
-Cả hai có thể được chuẩn hóa thành cùng một key `AccountKey("acct-a")`. Map chỉ có một entry cho key đó; giá trị ghi sau có thể thay thế giá trị trước.
+Both may be normalized into the same key `AccountKey("acct-a")`. The Map holds only one entry for that key; the later value may overwrite the earlier one.
 
-Tương tự, nếu date deserializer chấp nhận nhiều định dạng, hai tên field khác nhau có thể cùng biểu diễn một ngày.
+Similarly, if a date deserializer accepts multiple formats, two different field names can represent the same date.
 
-Cần quyết định chính sách:
+A policy must be chosen:
 
-- Chỉ chấp nhận một dạng canonical duy nhất.
-- Từ chối key không canonical.
-- Phát hiện collision sau khi parse và báo lỗi nếu hai key cùng ánh xạ đến một Java key.
+- Accept only one canonical form.
+- Reject non-canonical keys.
+- Detect collisions after parsing and report an error if two keys map to the same Java key.
 
-Duplicate field detection của parser có thể phát hiện tên JSON trùng nguyên văn, nhưng không tự phát hiện hai chuỗi khác nhau được custom deserializer chuẩn hóa thành cùng một key Java. Nếu collision phải bị từ chối, có thể cần custom Map deserializer hoặc một bước kiểm tra riêng trước khi ghi entry vào Map.
+Parser-level duplicate field detection catches verbatim duplicate JSON names, but does not automatically detect two different strings normalized by a custom deserializer into the same Java key. If collisions must be rejected, a custom Map deserializer or an extra check before inserting entries into the Map may be necessary.
 
-## 12. Key deserializer không xử lý null Map key
+## 12. Key Deserializers Do Not Handle Null Map Keys
 
-Trong JSON object, field name luôn là string. JSON không có một tên field kiểu null. Do đó, `KeyDeserializer.deserializeKey(...)` không phải cơ chế để đọc một JSON null thành Map key.
+In a JSON object, field names are always strings. JSON has no null field name. Therefore, `KeyDeserializer.deserializeKey(...)` is not a mechanism for reading a JSON null into a Map key.
 
-Cần phân biệt:
+Distinguish between:
 
-- JSON value của một entry có thể là `null`.
-- Tên field/key của object vẫn là string.
-- Java Map có thể cho phép null key tùy implementation, nhưng JSON object không có cách biểu diễn null key trực tiếp theo cú pháp thông thường.
+- An entry's JSON value can be `null`.
+- An object's field/key name is still a string.
+- A Java Map may allow null keys depending on implementation, yet JSON objects have no direct syntactic representation for a null key in normal syntax.
 
-Ở chiều serialize, null Map key đi qua null key serializer riêng. Đây là cơ chế khác với key serializer thông thường được gắn bằng `@JsonSerialize(keyUsing = ...)`.
+On the serialization side, null Map keys go through a separate null key serializer. That is a different mechanism from the regular key serializer attached with `@JsonSerialize(keyUsing = ...)`.
 
-Nếu nghiệp vụ thật sự cần key có trạng thái null, hãy thay đổi schema, ví dụ biểu diễn Map thành array các object có trường `key` và `value`, hoặc dùng một cấu trúc dữ liệu khác có thể mô tả trạng thái đó rõ ràng.
+If business logic genuinely needs a key with a null state, change the schema—for instance, represent the Map as an array of objects with `key` and `value` fields, or use another data structure that represents that state clearly.
 
-## 13. Kiểm thử key deserializer
+## 13. Testing a Key Deserializer
 
-Nên kiểm tra cả key hợp lệ, key sai định dạng và round-trip nếu ứng dụng cần ghi lại cùng wire format.
+Test valid keys, malformed keys, and round-tripping if the application needs to emit the same wire format.
 
-Ví dụ JUnit:
+JUnit example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -645,33 +645,32 @@ class LocalDateMapKeyTest {
 }
 ```
 
-Test dùng cùng custom key deserializer đã đăng ký cho `LocalDate`. Nếu cần kiểm tra chính xác message, hãy đối chiếu với phiên bản Jackson của dự án; nội dung message có thể thay đổi giữa các phiên bản.
+The test uses the same custom key deserializer registered for `LocalDate`. If checking exact message text, verify against your project's Jackson version; message wording may vary across versions.
 
-## 14. Khi nào nên dùng custom key deserializer?
+## 14. When Should You Use a Custom Key Deserializer?
 
-| Tình huống | Cách xử lý |
+| Scenario | Approach |
 |---|---|
-| Key là String thông thường | Dùng key deserializer mặc định |
-| Key là UUID hoặc enum theo định dạng chuẩn | Kiểm tra hỗ trợ mặc định của Jackson trước |
-| Key LocalDate dùng format khác ISO | Custom `KeyDeserializer` |
-| Key là value object hoặc composite identifier | Custom `KeyDeserializer` |
-| Một property có format riêng | `@JsonDeserialize(keyUsing = ...)` |
-| Nhiều Map dùng chung quy tắc key | Đăng ký qua `SimpleModule.addKeyDeserializer` |
-| Cần phát ra cùng định dạng key khi serialize | Thêm key serializer tương ứng |
-| Cần xử lý key sai hoặc collision theo nghiệp vụ | Custom Map deserializer hoặc validation bổ sung |
+| Key is a regular String | Use default key deserializer |
+| Key is UUID or enum in standard format | Check Jackson's default support first |
+| LocalDate key using a non-ISO format | Custom `KeyDeserializer` |
+| Key is a value object or composite identifier | Custom `KeyDeserializer` |
+| One property has a custom format | `@JsonDeserialize(keyUsing = ...)` |
+| Multiple Maps share the same key rule | Register via `SimpleModule.addKeyDeserializer` |
+| Must emit the same key format when serializing | Add the corresponding key serializer |
+| Must handle invalid keys or collisions per business rules | Custom Map deserializer or additional validation |
 
-Không cần viết custom deserializer chỉ để chuyển một String key thành String. Dùng cơ chế mặc định nếu Jackson đã hỗ trợ đúng kiểu và format. Custom code nên được dành cho định dạng hoặc quy tắc thực sự đặc thù.
+Do not write a custom deserializer just to convert a String key into a String. Use default mechanisms whenever Jackson already supports the type and format. Custom code should be reserved for genuinely custom formats or rules.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-- Tên field JSON luôn là string; Jackson dùng `KeyDeserializer` để chuyển nó thành kiểu key Java.
-- `deserializeKey(String key, DeserializationContext ctxt)` nhận chuỗi tên field đã được parser giải mã.
-- Dùng `@JsonDeserialize(keyUsing = ...)` để cấu hình một property Map hoặc `SimpleModule.addKeyDeserializer` cho kiểu key dùng chung.
-- `keyUsing` xử lý Map key; `contentUsing` xử lý Map value/phần tử container; `using` có thể thay deserializer của toàn property.
-- Key deserializer không đọc value token và không gọi `nextToken()`.
-- Key serializer ở chiều ghi là thành phần riêng; dùng `gen.writeFieldName(...)` để ghi tên key.
-- Custom key deserializer không tự bảo đảm round-trip giữ cùng định dạng; cần key serializer nếu hợp đồng output yêu cầu.
-- Kiểm tra định dạng và từ chối key không hợp lệ; không thay bằng null hoặc giá trị mặc định.
-- Chú ý hai chuỗi key khác nhau có thể chuẩn hóa thành cùng một Java key và gây ghi đè trong Map.
-- Null Map key, null Map value và key serializer thông thường là ba tình huống khác nhau.
-
+- JSON field names are always strings; Jackson uses `KeyDeserializer` to convert them into Java key types.
+- `deserializeKey(String key, DeserializationContext ctxt)` receives the field name string already decoded by the parser.
+- Use `@JsonDeserialize(keyUsing = ...)` to configure a single Map property or `SimpleModule.addKeyDeserializer` for a shared key type.
+- `keyUsing` handles Map keys; `contentUsing` handles Map values/container elements; `using` can replace the deserializer for the entire property.
+- A key deserializer does not read value tokens and never calls `nextToken()`.
+- Key serializer on the write side is a separate component; use `gen.writeFieldName(...)` to write the key name.
+- A custom key deserializer does not automatically guarantee format-preserving round-trips; add a key serializer if the output contract requires it.
+- Validate formats and reject invalid keys; do not substitute null or default values.
+- Watch out for two distinct key strings normalizing into the same Java key and causing overwrites in the Map.
+- Null Map keys, null Map values, and regular key serializers are three separate scenarios.

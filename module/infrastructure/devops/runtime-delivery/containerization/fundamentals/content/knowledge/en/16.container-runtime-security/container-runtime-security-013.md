@@ -1,24 +1,24 @@
-# Giảm bề mặt tấn công từ cổng công bố, mạng và volume chia sẻ
+# Reducing the Attack Surface from Published Ports, Networks, and Shared Volumes
 
-Trong chương **Bảo mật runtime và giảm quyền của container**, bài học này trình bày cách thu hẹp những đường mà một container có thể dùng để giao tiếp với bên ngoài hoặc truy cập dữ liệu trên host. Ba vùng cần kiểm soát là cổng được publish, network mà service tham gia và volume/bind mount được gắn vào container.
+In the **Container Runtime Security and Privilege Reduction** chapter, this lesson explains how to narrow the paths a container can use to communicate externally or access data on the host. Three areas requiring control are published ports, the networks a service joins, and volumes/bind mounts attached to the container.
 
-Module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời phân biệt container với máy ảo. Người học thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Việc giới hạn cổng, mạng và dữ liệu mount giúp giảm khả năng truy cập trái phép, hạn chế lateral movement và giảm hậu quả khi một service bị xâm nhập.
+The **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, and distinguish containers from virtual machines. Learners practice building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle. Restricting ports, networks, and mounted data reduces unauthorized access, limits lateral movement, and reduces impact when a service is compromised.
 
-## 1. Bề mặt tấn công của một ứng dụng container
+## 1. Attack Surface of a Containerized Application
 
-Một container có thể có nhiều đường tương tác với hệ thống:
+A container can interact with the system through several channels:
 
-- Cổng ứng dụng được publish ra địa chỉ host, có thể truy cập từ LAN hoặc Internet.
-- Các container khác có thể kết nối đến service qua network chung.
-- Container có thể truy cập các file và thư mục được mount từ host hoặc volume dùng chung.
-- Container có thể truy cập Docker socket, thiết bị host hoặc những endpoint quản trị nếu chúng được mount/cấp quyền.
-- Ứng dụng có thể mở listener ngoài dự kiến hoặc kết nối ra ngoài đến dịch vụ khác.
+- Application ports published to host addresses, potentially reachable from the LAN or Internet.
+- Other containers connecting to the service across a shared network.
+- Files and directories mounted from the host or shared volumes.
+- The Docker socket, host devices, or administrative endpoints if mounted/granted.
+- Unexpected listeners opened by the application or outbound connections to other services.
 
-Mỗi đường truy cập bổ sung làm tăng bề mặt cần bảo vệ. Ví dụ, một database chỉ cần được API truy cập không nên publish cổng database ra toàn bộ host network; một container chỉ cần đọc cấu hình không nên nhận bind mount read-write đến cả thư mục dự án hoặc thư mục home của người vận hành.
+Every additional access path expands the surface requiring protection. For example, a database that only needs to be reached by an API should not publish its database port across the entire host network; a container that only needs to read configs should not receive a read-write bind mount to the entire project directory or an operator's home directory.
 
 ```mermaid
 flowchart TB
-    EXT[Client bên ngoài]
+    EXT[External client]
     HOST[Host firewall / published ports]
     FRONT[Frontend network]
     API[API container]
@@ -29,16 +29,16 @@ flowchart TB
     EXT --> HOST --> FRONT --> API
     API --> BACK --> DB
     DB --> VOL
-    API -. mount không cần thiết .-> SENSITIVE
+    API -. unnecessary mount .-> SENSITIVE
 ```
 
-Thiết kế an toàn thường chỉ mở đường truy cập thật sự cần thiết: client vào frontend, API vào backend, database chỉ nhận kết nối từ service được phép và dữ liệu được mount với quyền tối thiểu.
+A secure design opens only genuinely necessary paths: clients into `frontend`, API into `backend`, database accepting connections only from authorized services, and data mounted with minimal permissions.
 
-## 2. Publish port: chỉ mở cổng cần thiết
+## 2. Publishing Ports: Open Only Required Ports
 
-### 2.1. Phân biệt cổng container và cổng host
+### 2.1. Distinguishing Container Ports and Host Ports
 
-Ứng dụng bên trong container lắng nghe trên một cổng, ví dụ `8080`. Docker có thể publish cổng đó ra host:
+An application inside a container listens on a port, such as `8080`. Docker can publish that port to the host:
 
 ```bash
 docker run -d \
@@ -47,13 +47,13 @@ docker run -d \
   example/orders-api:1.0
 ```
 
-Cú pháp `HOST_PORT:CONTAINER_PORT` tạo ánh xạ từ cổng host 8080 đến cổng 8080 của container. Khi không chỉ định địa chỉ IP host, Docker thường publish trên mọi địa chỉ host phù hợp, bao gồm các interface mạng có thể truy cập từ bên ngoài.
+The `HOST_PORT:CONTAINER_PORT` syntax maps host port 8080 to container port 8080. When no host IP address is specified, Docker typically publishes on all applicable host addresses, including network interfaces reachable externally.
 
-Publish port không chỉ là khai báo cổng để tài liệu hóa. Nó tạo đường kết nối từ host đến container và có thể làm service tiếp cận được từ mạng mà host đang kết nối. Cần xác định ai thực sự cần truy cập cổng đó.
+Publishing a port is not merely documenting a port. It creates a connectivity path from the host to the container and can make the service reachable from networks the host is connected to. Determine who genuinely needs access to that port.
 
-### 2.2. Bind vào loopback khi chỉ cần truy cập từ host
+### 2.2. Bind to Loopback When Only Local Host Access Is Needed
 
-Nếu chỉ công cụ hoặc client chạy trên cùng host cần truy cập, bind cổng vào loopback:
+If only tools or clients running on the same host need access, bind the port to loopback:
 
 ```bash
 docker run -d \
@@ -62,13 +62,13 @@ docker run -d \
   example/orders-api:1.0
 ```
 
-Giờ cổng host chỉ được bind vào IPv4 loopback `127.0.0.1`. Client từ máy khác trong LAN không thể kết nối trực tiếp đến cổng đó qua địa chỉ LAN của host.
+Now the host port is bound only to IPv4 loopback `127.0.0.1`. Clients from other machines on the LAN cannot connect directly to that port via the host's LAN IP.
 
-Nếu host dùng IPv6, cần xem xét cấu hình bind IPv6 loopback tương ứng và kiểm tra socket/firewall thực tế. Không nên giả định cấu hình IPv4 loopback tự động mô tả mọi đường IPv6 trên tất cả nền tảng.
+If the host uses IPv6, review corresponding IPv6 loopback bind settings and inspect actual sockets/firewalls. Do not assume an IPv4 loopback setting automatically covers every IPv6 path across all platforms.
 
-### 2.3. Chỉ định địa chỉ interface cụ thể
+### 2.3. Specifying a Concrete Interface Address
 
-Có thể bind vào một địa chỉ IP host cụ thể:
+You can bind to a specific host IP address:
 
 ```bash
 docker run -d \
@@ -77,13 +77,13 @@ docker run -d \
   example/metrics:1.0
 ```
 
-Ví dụ dùng địa chỉ minh họa `192.0.2.10`. Trong môi trường thật, địa chỉ phải thuộc host và gắn với interface dự kiến. Cách này giúp giới hạn interface nhận kết nối, nhưng firewall vẫn cần kiểm soát nguồn truy cập.
+This example uses the illustrative address `192.0.2.10`. In a real environment, the address must belong to the host and match the intended interface. This limits which interface accepts connections, though a firewall is still needed to restrict source access.
 
-### 2.4. Không publish port nếu không cần
+### 2.4. Do Not Publish Ports If Unneeded
 
-Các container cùng tham gia user-defined network có thể giao tiếp qua địa chỉ service và cổng container. Database không cần publish cổng ra host chỉ để API trong network gọi được.
+Containers participating in the same user-defined network can communicate via service addresses and container ports. A database does not need its port published to the host just so an API on the same network can reach it.
 
-Ví dụ:
+Example:
 
 ```bash
 docker network create backend
@@ -92,13 +92,13 @@ docker run --rm --network backend alpine:3.21 \
   sh -c 'nc -z db 5432'
 ```
 
-Trong triển khai thực tế, API dùng hostname `db` và cổng `5432` trong network. Không cần `-p 5432:5432` nếu không có client bên ngoài cần truy cập database.
+In real deployments, the API uses hostname `db` and port `5432` inside the network. `-p 5432:5432` is unnecessary if no external client needs database access.
 
-### 2.5. `EXPOSE` và Compose `expose` không phải firewall
+### 2.5. `EXPOSE` and Compose `expose` Are Not Firewalls
 
-Dockerfile `EXPOSE` mô tả cổng mà ứng dụng dự kiến lắng nghe. Nó không tự publish cổng ra host.
+Dockerfile `EXPOSE` documents the port the application expects to listen on. It does not automatically publish the port to the host.
 
-Compose `expose` cũng không tạo host port mapping:
+Compose `expose` likewise creates no host port mapping:
 
 ```yaml
 services:
@@ -108,42 +108,42 @@ services:
       - "8080"
 ```
 
-Các service trên network phù hợp vẫn có thể kết nối đến cổng ứng dụng. `expose` không phải access control và không thay thế network segmentation hoặc firewall.
+Services on matching networks can still connect to the application port. `expose` is not an access control mechanism and does not replace network segmentation or firewalls.
 
-## 3. Hiểu tác động của host firewall và Docker networking
+## 3. Understanding Host Firewalls and Docker Networking
 
-Khi publish port, Docker có thể cấu hình NAT, proxy hoặc quy tắc firewall tùy nền tảng và backend. Trên Linux, Docker thường quản lý các rule iptables hoặc nftables liên quan đến bridge và port publishing. Cách xử lý gói có thể khác so với một process thông thường tự bind socket trên host.
+When publishing ports, Docker may configure NAT, proxies, or firewall rules depending on the platform and backend. On Linux, Docker typically manages `iptables` or `nftables` rules associated with bridges and port publishing. Packet processing may differ from a standard process binding a socket directly on the host.
 
-Các điểm cần nhớ:
+Points to remember:
 
-- Không giả định mọi rule firewall do người quản trị thêm đều được áp dụng theo cùng thứ tự với rule Docker tạo.
-- Không sửa trực tiếp các chain Docker quản lý nếu chưa hiểu cơ chế và quy trình persist của host.
-- Kiểm tra port publishing bằng `docker port`, `docker inspect`, socket/listener và firewall rules trên host.
-- Nếu cần giới hạn nguồn IP, cấu hình firewall ở lớp được Docker/network backend hỗ trợ và xác minh bằng kiểm thử từ máy nguồn thực tế.
-- Không dựa riêng vào việc ẩn port khỏi tài liệu hoặc bỏ `EXPOSE` để bảo vệ service.
+- Do not assume all administrator-added firewall rules evaluate in the same order as Docker-created rules.
+- Do not directly edit Docker-managed chains without understanding the mechanism and host persistence workflows.
+- Verify port publishing with `docker port`, `docker inspect`, socket/listener checks, and host firewall rules.
+- If source IP filtering is needed, configure the firewall at a layer supported by Docker/the network backend and verify by testing from actual source machines.
+- Do not rely solely on omitting ports from documentation or removing `EXPOSE` to protect a service.
 
-Ví dụ kiểm tra:
+Verification example:
 
 ```bash
 docker port orders-api
 docker inspect orders-api --format '{{json .NetworkSettings.Ports}}'
 ```
 
-Trên Linux host, có thể kiểm tra listener và rule bằng công cụ của distribution, chẳng hạn `ss`, `iptables` hoặc `nft`. Lệnh và output cụ thể phụ thuộc hệ thống firewall đang dùng.
+On a Linux host, check listeners and rules using distribution tools such as `ss`, `iptables`, or `nft`. Exact commands and output depend on the active firewall system.
 
-## 4. Phân đoạn network theo luồng giao tiếp
+## 4. Segmenting Networks by Communication Flow
 
-### 4.1. User-defined network tạo ranh giới kết nối
+### 4.1. User-Defined Networks Create Connectivity Boundaries
 
-Docker Compose thường tạo một network mặc định cho project. Các service cùng network có thể phân giải tên và kết nối đến nhau. Nếu mọi service đều nằm trên cùng một network, một service bị xâm nhập có thể có đường mạng đến nhiều service khác.
+Docker Compose typically creates a default network for a project. Services on the same network can resolve names and connect to one another. If every service resides on the same network, one compromised service has a network path to many others.
 
-Có thể chia ứng dụng thành các vùng:
+You can divide an application into zones:
 
-- `frontend`: nơi reverse proxy hoặc thành phần nhận traffic từ client.
-- `backend`: nơi API giao tiếp với database và cache.
-- `data`: network riêng cho các thành phần dữ liệu nếu cần tách tiếp.
+- `frontend`: where the reverse proxy or client-facing component receives traffic.
+- `backend`: where the API communicates with the database and cache.
+- `data`: a separate network for data components if further separation is needed.
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -173,31 +173,31 @@ networks:
     internal: true
 ```
 
-Proxy và API cùng tham gia `frontend`; API và database cùng tham gia `backend`. Database không tham gia frontend nên client ở frontend không có đường kết nối trực tiếp qua network đó đến database.
+`proxy` and `api` join `frontend`; `api` and `db` join `backend`. `db` does not join `frontend`, so a client on `frontend` has no direct path across that network to the database.
 
-### 4.2. Service đa network là điểm nối giữa các vùng
+### 4.2. Multi-Network Services Bridge Zones
 
-API tham gia cả frontend và backend nên có thể nhận kết nối từ proxy và kết nối đến database. Nếu API bị xâm nhập, attacker có thể sử dụng các đường kết nối mà API được phép dùng ở cả hai network. Vì vậy, cần giảm quyền của chính API, giới hạn cổng lắng nghe và chỉ cho phép các luồng cần thiết.
+`api` joins both `frontend` and `backend` so it can receive connections from `proxy` and connect to `db`. If `api` is compromised, an attacker can use the network paths `api` is allowed to use on both networks. Therefore, reduce privileges on `api` itself, restrict listening ports, and allow only required flows.
 
-Nếu một service không cần kết nối tới database, đừng thêm nó vào backend network. Nếu một worker chỉ cần queue và database, không cần đưa worker vào frontend network.
+If a service does not need to connect to the database, do not add it to the `backend` network. If a worker only needs a queue and database, do not put the worker on the `frontend` network.
 
-### 4.3. Network `internal`
+### 4.3. `internal` Networks
 
-`internal: true` tạo network cô lập với kết nối bên ngoài theo hành vi của Docker network driver. Thuộc tính này hữu ích cho vùng dữ liệu hoặc backend chỉ cần giao tiếp nội bộ.
+`internal: true` creates a network isolated from external connectivity according to Docker network driver behavior. This attribute is useful for data zones or backends requiring only internal communication.
 
-Tuy nhiên, `internal` không phải firewall policy đầy đủ và không thay thế kiểm soát truy cập ở ứng dụng/database. Nếu service cần đồng thời backend nội bộ và egress ra ngoài, cần thiết kế các network riêng và xác minh route thực tế. Không thêm network ngoài chỉ để tiện nếu service không có nhu cầu đó.
+However, `internal` is not a full firewall policy and does not replace access controls at the application/database layer. If a service needs both internal backend access and external egress, design separate networks and verify actual routes. Do not add an external network merely for convenience if the service does not need it.
 
-### 4.4. Network mặc định và external network
+### 4.4. Default Networks and External Networks
 
-Compose tạo network mặc định cho project nếu không khai báo network riêng. Điều này tiện cho ứng dụng nhỏ, nhưng với hệ thống cần phân đoạn rõ ràng, khai báo network tường minh sẽ giúp người đọc thấy service nào có thể giao tiếp.
+Compose creates a default network for a project if no custom networks are declared. This is convenient for small applications, but for systems needing clear segmentation, declaring networks explicitly makes it obvious to readers which services can communicate.
 
-External network có thể được nhiều Compose project dùng chung. Đây là ranh giới rộng hơn một project; chỉ kết nối service vào external network khi có nhu cầu rõ ràng và quản lý được các workload cùng tham gia.
+An `external` network can be shared across multiple Compose projects. This is a broader boundary than a single project; connect services to an external network only when clearly required and participating workloads are governed.
 
-## 5. Không dùng host network nếu không cần
+## 5. Avoid Host Networking Unless Required
 
-Với host network mode, container dùng network namespace của host thay vì một network namespace bridge riêng. Điều này làm giảm mức cô lập mạng và có thể khiến ứng dụng mở listener trực tiếp trên host network.
+With host network mode, the container uses the host's network namespace instead of an isolated bridge network namespace. This reduces network isolation and can cause the application to open listeners directly on the host network.
 
-Ví dụ Compose:
+Compose example:
 
 ```yaml
 services:
@@ -206,15 +206,15 @@ services:
     network_mode: host
 ```
 
-Trong chế độ này, `ports` mapping không có ý nghĩa theo cách bridge publishing thông thường. Ứng dụng phải tự chọn cổng host và có thể xung đột với process khác. Chỉ dùng host networking khi có yêu cầu kỹ thuật cụ thể, đã hiểu tác động và đã kiểm soát firewall/listener.
+In this mode, `ports` mappings do not operate as in standard bridge publishing. The application must pick host ports itself and may collide with other processes. Use host networking only with a specific technical requirement, after understanding the impact and controlling firewalls/listeners.
 
-## 6. Giảm rủi ro từ volume và bind mount chia sẻ
+## 6. Reducing Risks from Shared Volumes and Bind Mounts
 
-### 6.1. Mount đúng thư mục cần thiết
+### 6.1. Mount Only the Exact Directory Needed
 
-Bind mount cho container truy cập trực tiếp một đường dẫn host. Nếu mount cả thư mục home hoặc thư mục gốc của host, tiến trình container có thể tiếp cận nhiều file hơn yêu cầu.
+Bind mounts give containers direct access to a host path. Mounting an entire home directory or the host's root directory lets container processes reach far more files than required.
 
-Không nên:
+Avoid:
 
 ```bash
 docker run -d \
@@ -223,9 +223,9 @@ docker run -d \
   example/app:1.0
 ```
 
-Mount `/` làm lộ phần lớn filesystem host vào container. Một ứng dụng bị xâm nhập có thể đọc hoặc thay đổi file host trong phạm vi quyền mà mount và DAC/LSM cho phép.
+Mounting `/` exposes most of the host filesystem into the container. A compromised application can read or modify host files within permissions allowed by the mount and DAC/LSMs.
 
-Nên tạo thư mục chuyên biệt:
+Create a dedicated directory instead:
 
 ```bash
 sudo install -d -o 10001 -g 10001 -m 0750 /srv/orders/uploads
@@ -235,11 +235,11 @@ docker run -d \
   example/orders-api:1.0
 ```
 
-Chỉ thư mục upload được mount vào container. Owner, group và mode cần khớp với UID/GID mà ứng dụng sử dụng. Nếu ứng dụng chỉ đọc dữ liệu, dùng read-only mount.
+Only the uploads directory is mounted into the container. Owner, group, and mode must match the UID/GID used by the application. If the application only reads data, use a read-only mount.
 
-### 6.2. Dùng read-only mount cho dữ liệu chỉ cần đọc
+### 6.2. Use Read-Only Mounts for Read-Only Data
 
-Bind mount có thể được gắn read-only:
+Bind mounts can be attached read-only:
 
 ```bash
 docker run --rm \
@@ -247,7 +247,7 @@ docker run --rm \
   example/orders-api:1.0
 ```
 
-Trong Compose:
+In Compose:
 
 ```yaml
 services:
@@ -260,11 +260,11 @@ services:
         read_only: true
 ```
 
-Read-only mount ngăn container ghi qua mount đó, nhưng không ngăn đọc. Không mount secret vào container không cần secret; read-only không biến dữ liệu bí mật thành dữ liệu an toàn nếu service vẫn có quyền đọc.
+A read-only mount prevents the container from writing through that mount, but does not prevent reading. Do not mount secrets into containers that do not need them; read-only does not make confidential data safe if the service still has permission to read it.
 
-### 6.3. Named volume thay cho bind mount host rộng
+### 6.3. Named Volumes Instead of Broad Host Bind Mounts
 
-Named volume do Docker quản lý và thường phù hợp cho dữ liệu ứng dụng cần tồn tại qua việc recreate container:
+Named volumes are managed by Docker and generally suit application data that must survive container recreation:
 
 ```yaml
 services:
@@ -277,26 +277,26 @@ volumes:
   db-data:
 ```
 
-Named volume tách dữ liệu khỏi đường dẫn tùy ý trên host, nhưng không tự động tạo ranh giới quyền truy cập giữa mọi container. Nếu nhiều service cùng mount một volume read-write, mỗi service có thể đọc/ghi dữ liệu trong phạm vi quyền filesystem. Chỉ cấp volume cho service thực sự cần.
+Named volumes decouple data from arbitrary host paths, but do not automatically create access boundaries between containers. If multiple services mount the same volume read-write, each service can read/write data within filesystem permissions. Grant volumes only to services that truly need them.
 
-### 6.4. Không chia sẻ Docker socket
+### 6.4. Do Not Share the Docker Socket
 
-Docker socket như `/var/run/docker.sock` là một interface quản trị mạnh. Container có quyền truy cập socket có thể gửi lệnh đến Docker daemon; với daemon rootful, điều này thường tương đương khả năng yêu cầu daemon tạo container với quyền rất cao trên host.
+The Docker socket such as `/var/run/docker.sock` is a powerful administrative interface. A container with access to the socket can send commands to the Docker daemon; with a rootful daemon, this typically equals being able to ask the daemon to spawn containers with very high privileges on the host.
 
-Không mount Docker socket vào container chỉ để tiện triển khai hoặc giám sát. Nếu cần quản lý Docker từ container, dùng API proxy có kiểm soát quyền, socket proxy với allowlist endpoint, hoặc cơ chế triển khai bên ngoài container. Rootless daemon giảm phạm vi quyền của socket về tài khoản rootless nhưng quyền điều khiển daemon đó vẫn rất nhạy cảm.
+Do not mount the Docker socket into a container just for deployment or monitoring convenience. If managing Docker from a container is required, use an authorized API proxy, a socket proxy with an endpoint allowlist, or a deployment mechanism outside the container. A rootless daemon narrows socket privileges to the rootless account, yet control over that daemon remains highly sensitive.
 
-## 7. SELinux, AppArmor và quyền file
+## 7. SELinux, AppArmor, and File Permissions
 
-Volume mount chịu nhiều lớp kiểm soát:
+Volume mounts are subject to multiple control layers:
 
-- DAC: UID/GID, mode và ACL của file.
-- SELinux hoặc AppArmor: policy của host áp dụng cho tiến trình và file.
-- Read-only mount: giới hạn ghi qua mount.
-- User namespace mapping: thay đổi UID/GID mà host nhìn thấy.
+- DAC: file UID/GID, modes, and ACLs.
+- SELinux or AppArmor: host policies applied to processes and files.
+- Read-only mounts: restrict writes through the mount.
+- User namespace mapping: changes the UID/GID visible on the host.
 
-Nếu Docker host bật SELinux, bind mount có thể cần relabel phù hợp bằng tùy chọn `:z` hoặc `:Z` trên Linux Docker Engine hỗ trợ. `:z` dành cho dữ liệu chia sẻ giữa nhiều container; `:Z` dành cho dữ liệu riêng của một container. Relabel thay đổi label trên host nên chỉ áp dụng cho thư mục chuyên biệt.
+If the Docker host enables SELinux, bind mounts may need appropriate relabeling with `:z` or `:Z` on supported Linux Docker Engines. `:z` is for data shared among multiple containers; `:Z` is for data private to a single container. Relabeling alters labels on the host, so apply it only to dedicated directories.
 
-Ví dụ một thư mục cấu hình chỉ đọc, chia sẻ giữa service được phép:
+Example of a read-only config directory shared among permitted services:
 
 ```yaml
 services:
@@ -306,11 +306,11 @@ services:
       - ./shared-config:/app/config:ro,z
 ```
 
-Hỗ trợ và hành vi relabel phụ thuộc Docker Engine, host SELinux policy và Compose implementation. Không dùng `:z`/`:Z` như cách thay thế permission; cả DAC và MAC vẫn phải cho phép.
+Support and relabeling behavior depend on Docker Engine, host SELinux policy, and Compose implementation. Do not treat `:z`/`:Z` as a replacement for permissions; both DAC and MAC must still allow access.
 
-## 8. Kết hợp port, network và volume trong Compose
+## 8. Combining Ports, Networks, and Volumes in Compose
 
-Ví dụ dưới đây chỉ publish reverse proxy trên loopback host; API và database không publish cổng. API tham gia frontend/backend, database chỉ tham gia backend và dùng named volume riêng.
+The example below publishes only the reverse proxy on host loopback; API and database publish no ports. The API joins `frontend`/`backend`, while the database joins only `backend` and uses a dedicated named volume.
 
 ```yaml
 services:
@@ -371,107 +371,107 @@ secrets:
     file: ./secrets/db-password.txt
 ```
 
-Trong ví dụ:
+In this example:
 
-- Chỉ `proxy` publish cổng host, và cổng chỉ bind vào loopback.
-- `api` không publish port; proxy truy cập API qua frontend network.
-- `db` không tham gia frontend network và không publish port.
-- Backend network được đánh dấu internal.
-- File Nginx config được mount read-only.
-- Upload và database data dùng named volumes.
-- Secret database chỉ được cấp cho service database.
+- Only `proxy` publishes a host port, and it binds only to loopback.
+- `api` publishes no ports; `proxy` reaches the API across the `frontend` network.
+- `db` does not join `frontend` and publishes no ports.
+- The `backend` network is marked `internal`.
+- The Nginx config file is mounted read-only.
+- Uploads and database data use named volumes.
+- The database secret is provisioned only to the database service.
 
-Nếu proxy cần được truy cập từ máy khác, thay loopback bằng địa chỉ interface phù hợp và thiết lập firewall/ingress policy rõ ràng. Không mở cổng rộng hơn chỉ vì muốn kiểm tra nhanh.
+If the proxy must be reachable from other machines, replace loopback with an appropriate interface address and establish explicit firewall/ingress policies. Do not open ports wider simply for quick testing.
 
-Lưu ý: `depends_on` dạng ngắn kiểm soát thứ tự khởi động chứ không chứng minh API đã sẵn sàng. Trong môi trường thật, dùng healthcheck và retry ở ứng dụng theo nhu cầu. Ví dụ trên tập trung vào cấu trúc bảo mật mạng và storage; cần bổ sung healthcheck, cấu hình TLS, resource limits và non-root user theo yêu cầu triển khai.
+Note: short-form `depends_on` controls startup order rather than proving the API is ready. In real environments, use healthchecks and application-level retries as needed. The example focuses on network and storage security structure; add healthchecks, TLS settings, resource limits, and non-root users per deployment requirements.
 
-## 9. Threat model: nếu một service bị xâm nhập
+## 9. Threat Model: If a Service Is Compromised
 
-Hãy giả định một service có thể bị khai thác do lỗ hổng ứng dụng, dependency hoặc cấu hình. Sau đó xem attacker có thể đi đến đâu.
+Assume a service can be exploited due to an application, dependency, or configuration vulnerability. Then trace how far an attacker can move.
 
-| Cấu hình | Khả năng sau khi service bị xâm nhập | Cách giảm thiểu |
+| Configuration | Capabilities After Service Compromise | Mitigation |
 |---|---|---|
-| Publish database port ra mọi interface | Client ngoài host có thể thử kết nối trực tiếp database | Không publish nếu không cần; bind loopback hoặc giới hạn nguồn qua firewall |
-| Tất cả service cùng một network | Service bị xâm nhập có thể thử kết nối đến nhiều service khác | Chia frontend/backend/data networks theo luồng cần thiết |
-| Bind mount thư mục home read-write | Attacker có thể đọc hoặc sửa file mà user host cho phép | Không mount home; mount thư mục con chuyên biệt và read-only khi có thể |
-| Mount Docker socket | Attacker có thể điều khiển Docker daemon và yêu cầu tạo workload khác | Không mount socket; dùng API proxy/automation có quyền giới hạn |
-| Mọi service cùng mount volume read-write | Service bị xâm nhập có thể sửa dữ liệu chung | Chỉ cấp volume cho consumer cần thiết, dùng read-only cho consumer chỉ đọc |
-| Dùng host network | Service có thể mở listener trực tiếp trên host network | Dùng bridge network và publish cổng tối thiểu |
-| Mount cấu hình/secret rộng cho mọi service | Một service bị xâm nhập có thể lấy credential của service khác | Cấp secret theo service, giới hạn path và permission |
+| Database port published to all interfaces | External clients can attempt direct database connections | Do not publish unless needed; bind loopback or restrict sources via firewall |
+| All services on a single network | Compromised service can probe connections to many other services | Split `frontend`/`backend`/`data` networks per required flows |
+| Home directory bind-mounted read-write | Attacker can read or modify files permitted to the host user | Do not mount home; mount dedicated subdirectories read-only where possible |
+| Docker socket mounted | Attacker can control the Docker daemon and spawn other workloads | Do not mount socket; use privilege-restricted API proxies/automation |
+| Every service mounts shared volume read-write | Compromised service can tamper with shared data | Grant volumes only to needed consumers; use read-only for read consumers |
+| Host networking enabled | Service can open listeners directly on the host network | Use bridge networks and publish minimal ports |
+| Broad config/secret mounts across all services | One compromised service can steal credentials of other services | Provision secrets per service; restrict paths and permissions |
 
-Phân đoạn mạng và volume không ngăn được mọi cuộc tấn công. Chúng giới hạn những đường mà attacker có thể sử dụng sau khi đã chiếm được một thành phần.
+Network and volume segmentation do not prevent every attack. They constrain the paths an attacker can traverse after compromising one component.
 
-## 10. Kiểm tra cấu hình và quan sát runtime
+## 10. Inspecting Configuration and Observing Runtime
 
-Trước khi chạy Compose:
+Before running Compose:
 
 ```bash
 docker compose config
 docker compose config --services
 ```
 
-Kiểm tra service nào publish port:
+Check which services publish ports:
 
 ```bash
 docker compose ps
 docker port <container-name>
 ```
 
-Kiểm tra network membership:
+Check network membership:
 
 ```bash
 docker network ls
 docker network inspect <network-name>
 ```
 
-Kiểm tra mount của container:
+Check container mounts:
 
 ```bash
 docker inspect <container-name> --format '{{json .Mounts}}'
 ```
 
-Kiểm tra process user và capabilities khi cần:
+Check process user and capabilities when needed:
 
 ```bash
 docker exec <container-name> id
 docker exec <container-name> sh -c 'grep CapEff /proc/1/status'
 ```
 
-Tên container và network thực tế phụ thuộc Compose project name. Dùng `docker compose ps`, `docker network ls` và `docker inspect` để lấy tên đúng thay vì đoán.
+Actual container and network names depend on the Compose project name. Use `docker compose ps`, `docker network ls`, and `docker inspect` to obtain exact names rather than guessing.
 
-Output của `docker compose config` hoặc `docker inspect` có thể chứa environment values, mount paths hoặc thông tin nhạy cảm. Chỉ chia sẻ phần đã lọc và được phép công khai.
+Output from `docker compose config` or `docker inspect` can contain environment values, mount paths, or sensitive information. Share only filtered and authorized portions publicly.
 
-### 10.1. Kiểm tra từ bên ngoài
+### 10.1. Testing from Outside
 
-Thử kết nối port từ host và một máy khác trong mạng được phép để xác nhận bind address và firewall. Việc truy cập được từ localhost không chứng minh cổng đã được mở ra LAN; ngược lại, việc cổng không truy cập được từ LAN cũng không chứng minh service không có listener nội bộ.
+Test port connectivity from the host and another permitted machine on the network to confirm bind addresses and firewalls. Reachability from `localhost` does not prove a port is open to the LAN; conversely, failing from the LAN does not prove the service has no internal listener.
 
-Kiểm tra từ đúng network bằng container chẩn đoán để xác định service nội bộ có thể kết nối đến nhau hay không. Không dùng container chẩn đoán có quyền cao hoặc mount host rộng nếu không cần.
+Test from the right network using a diagnostic container to confirm whether internal services can connect to each other. Do not use diagnostic containers with elevated privileges or broad host mounts unnecessarily.
 
-## 11. Lỗi cấu hình thường gặp
+## 11. Common Configuration Errors
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Service chỉ cần local nhưng máy khác truy cập được | Port publish không chỉ định host IP, nên bind trên mọi interface | Bind vào `127.0.0.1` hoặc interface cụ thể và kiểm tra IPv6/firewall |
-| Database không publish nhưng API không kết nối được | Hai service không có network chung hoặc sai hostname/port | Kiểm tra network membership và dùng service name/alias |
-| Nghĩ `expose` chặn client khác | Nhầm metadata cổng với access control | Dùng network segmentation và firewall; `expose` không phải firewall |
-| Container đọc được file host ngoài dự kiến | Bind mount quá rộng hoặc mount read-write | Thu hẹp source path, dùng read-only và bỏ mount không cần |
-| API sửa được config host | Config mount đang read-write | Đặt `read_only: true` hoặc `:ro` |
-| Service bị xâm nhập có thể đọc dữ liệu service khác | Chia sẻ volume hoặc secret quá rộng | Cấp từng volume/secret theo service và quyền tối thiểu |
-| SELinux từ chối bind mount | Label file không phù hợp với container policy | Kiểm tra context và dùng relabel phù hợp trên thư mục chuyên biệt |
-| Port vẫn mở sau khi bỏ EXPOSE | Port publishing được cấu hình ở runtime/Compose | Kiểm tra `ports`, Docker inspect và listener thực tế |
-| Compose service dùng host network ngoài dự kiến | `network_mode: host` được khai báo hoặc override | Kiểm tra Compose model và loại bỏ host mode nếu không cần |
+| Service intended for local access only is reachable from other machines | Port published without host IP, binding all interfaces | Bind to `127.0.0.1` or specific interface and check IPv6/firewall |
+| Database not published, yet API cannot connect | Two services lack a shared network or wrong hostname/port | Check network membership and use service name/alias |
+| Thinking `expose` blocks other clients | Confusing port metadata with access control | Use network segmentation and firewalls; `expose` is not a firewall |
+| Container reads unexpected host files | Overly broad bind mount or read-write mount | Narrow source path, use read-only, and remove unneeded mounts |
+| API modifies host configs | Config mount is read-write | Set `read_only: true` or `:ro` |
+| Compromised service reads another service's data | Overly broad shared volume or secret | Provision volumes/secrets per service with minimal permissions |
+| SELinux denies bind mount | File label mismatches container policy | Check context and apply appropriate relabeling on dedicated directory |
+| Port stays open after removing `EXPOSE` | Port publishing configured in runtime/Compose | Check `ports`, Docker inspect, and actual listeners |
+| Compose service uses host network unexpectedly | `network_mode: host` declared or overridden | Inspect Compose model and remove host mode unless needed |
 
-## 12. Thực hành: thu hẹp cổng, network và volume
+## 12. Lab: Narrowing Ports, Networks, and Volumes
 
-### 12.1. Tạo cấu trúc thư mục lab
+### 12.1. Create the Lab Directory Structure
 
 ```bash
 mkdir -p lab/proxy lab/config lab/data
 ```
 
-Đặt file cấu hình reverse proxy không chứa secret trong `lab/proxy`. Dùng dữ liệu thử nghiệm trong `lab/data`.
+Place reverse proxy config files without secrets in `lab/proxy`. Use test data in `lab/data`.
 
-### 12.2. Khai báo Compose file
+### 12.2. Declare the Compose File
 
 ```yaml
 services:
@@ -512,7 +512,7 @@ volumes:
   app-data:
 ```
 
-### 12.3. Kiểm tra mô hình
+### 12.3. Verify the Model
 
 ```bash
 docker compose config
@@ -520,35 +520,35 @@ docker compose up -d
 docker compose ps
 ```
 
-Kiểm tra proxy chỉ publish trên loopback và app không publish host port. Xem network membership của từng service và xác nhận worker chỉ tham gia backend.
+Confirm `proxy` publishes only on loopback and `app` publishes no host ports. Inspect network membership of each service and confirm `worker` joins only `backend`.
 
-### 12.4. Dọn dẹp
+### 12.4. Clean Up
 
 ```bash
 docker compose down
 ```
 
-Lệnh này giữ named volume mặc định. Nếu muốn xóa dữ liệu lab, xác nhận đúng project và volume trước khi dùng `docker compose down -v`. Không dùng lệnh xóa volume cho dữ liệu cần giữ.
+This command preserves named volumes by default. If you want to delete lab data, confirm the exact project and volume before using `docker compose down -v`. Do not run volume-deletion commands on data you need to keep.
 
-## 13. Checklist giảm bề mặt tấn công
+## 13. Attack-Surface Reduction Checklist
 
-- Chỉ publish cổng mà client thực sự cần.
-- Bind vào loopback hoặc interface cụ thể khi không cần truy cập từ mọi mạng.
-- Dùng firewall/ingress policy để giới hạn nguồn truy cập; xác minh rule với Docker networking.
-- Không publish database, cache hoặc admin port nếu chỉ service nội bộ cần truy cập.
-- Chia network theo luồng frontend, backend và data.
-- Không dùng host network nếu không có yêu cầu đặc biệt.
-- Không xem `EXPOSE` hoặc Compose `expose` là cơ chế bảo vệ.
-- Mount đúng thư mục cần thiết; tránh mount `/`, home, SSH keys hoặc Docker socket.
-- Dùng read-only mount cho config và dữ liệu chỉ đọc.
-- Cấp named volume riêng cho service cần dữ liệu; tránh chia sẻ read-write rộng.
-- Cấp secret theo service và dùng file/secret provider phù hợp.
-- Kiểm tra UID/GID, DAC và SELinux/AppArmor khi bind mount.
-- Xác minh cấu hình thực tế bằng `docker compose config`, `docker inspect`, `docker port` và `docker network inspect`.
-- Định kỳ kiểm tra lại các port, network và mount sau mỗi thay đổi triển khai.
+- Publish only ports that clients genuinely require.
+- Bind to loopback or a specific interface when access from all networks is unnecessary.
+- Use firewall/ingress policies to limit source access; verify rules against Docker networking.
+- Do not publish database, cache, or admin ports if only internal services need access.
+- Segment networks along `frontend`, `backend`, and `data` flows.
+- Do not use host networking without a specialized requirement.
+- Do not treat `EXPOSE` or Compose `expose` as a protective mechanism.
+- Mount only required directories; avoid mounting `/`, home, SSH keys, or the Docker socket.
+- Use read-only mounts for configs and read-only data.
+- Provision separate named volumes per service needing data; avoid broad read-write sharing.
+- Provision secrets per service using appropriate file/secret providers.
+- Verify UID/GID, DAC, and SELinux/AppArmor when bind-mounting.
+- Verify actual configuration with `docker compose config`, `docker inspect`, `docker port`, and `docker network inspect`.
+- Periodically re-audit ports, networks, and mounts after every deployment change.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Giảm bề mặt tấn công của container bắt đầu bằng việc chỉ mở những cổng cần thiết, giới hạn địa chỉ host nhận kết nối, chia network theo luồng giao tiếp và cấp volume/mount theo quyền tối thiểu. Port publishing tạo đường từ host đến container; network membership quyết định service nào có thể giao tiếp; volume mount quyết định dữ liệu host hoặc dữ liệu bền vững nào được đưa vào container.
+Reducing container attack surface begins with opening only required ports, limiting which host addresses accept connections, segmenting networks by communication flows, and provisioning volumes/mounts under least privilege. Port publishing creates paths from the host to containers; network membership governs which services can communicate; volume mounts determine which host or persistent data enters the container.
 
-Kết hợp loopback binding, firewall, user-defined network segmentation, internal network, read-only bind mount, named volume riêng và kiểm soát secret giúp hạn chế lateral movement và truy cập dữ liệu ngoài ý muốn. Cần kiểm tra cấu hình runtime thực tế thay vì chỉ dựa vào Compose YAML, vì Docker Engine và host firewall quyết định cách các đường kết nối được triển khai trên hệ thống.
+Combining loopback binding, firewalls, user-defined network segmentation, internal networks, read-only bind mounts, dedicated named volumes, and secret controls limits lateral movement and unintended data access. Always verify actual runtime configurations rather than relying solely on Compose YAML, because Docker Engine and the host firewall govern how connectivity paths are implemented on the system.

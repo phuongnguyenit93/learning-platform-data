@@ -1,23 +1,23 @@
-# Lọc bằng filter và biến đổi bằng map
+# Filtering with filter and Transforming with map
 
-> **Java Stream · DATA_PROCESSING** — Khi xây dựng pipeline xử lý dữ liệu bằng Java Collections và Stream API, hai thao tác cơ bản là `filter` (chọn phần tử giữ lại) và `map` (biến đổi phần tử). Chúng cùng là phép toán trung gian (*intermediate operations*), nhưng có hợp đồng khác nhau về **kiểu dữ liệu, số lượng phần tử, thứ tự, tính lười và lỗi**. Hiểu đúng hai phép toán là nền tảng để chuẩn hóa, lọc, biến đổi, join, gom nhóm, tổng hợp và kiểm chứng kết quả; đồng thời tránh nhầm Java Stream trong một JVM với nền tảng batch/streaming/phân tán có checkpoint, watermark, retry và backpressure.
+> **Java Stream · DATA_PROCESSING** — When building data processing pipelines with Java Collections and the Stream API, two foundational operations are `filter` (selecting elements to keep) and `map` (transforming elements). Both are *intermediate operations*, yet they have different contracts regarding **data types, element counts, order, laziness, and errors**. Understanding both operations properly is the foundation for normalizing, filtering, transforming, joining, grouping, aggregating, and verifying results—while avoiding confusing in-JVM Java Streams with batch/streaming/distributed platforms that provide checkpoints, watermarks, retries, and backpressure.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích đúng chữ ký của `Stream.filter(Predicate)` và `Stream.map(Function)`.
-2. Phân biệt **chọn giữ/bỏ** với **biến đổi một–một**, hiểu tác động lên cardinality và kiểu dữ liệu.
-3. Sắp xếp `filter` và `map` theo ngữ nghĩa, đặc biệt khi chuẩn hóa dữ liệu trước khi lọc nghiệp vụ.
-4. Hiểu **lazy evaluation**, terminal operation, short-circuit và tính dùng một lần của Stream.
-5. Dùng `map` cho chuyển kiểu, chuẩn hóa, tạo record bất biến và enrich; tránh đánh mất lineage hoặc trả `null` mơ hồ.
-6. Tách dữ liệu sai thành một nhánh có `reason`, không lọc bỏ âm thầm dữ liệu cần đối soát.
-7. Dùng `mapToInt`/`mapToLong`, `Optional`, `flatMap` đúng trường hợp.
-8. Tránh sửa nguồn trong lambda, shared mutable state và side effects không kiểm soát khi dùng parallel stream.
-9. Viết ví dụ Java 17 từ dữ liệu thô tới báo cáo doanh thu theo ngày Việt Nam/khu vực.
-10. Liên hệ hai phép toán với batch, micro-batch, event-time window, CDC, state, retry, distributed dedup và công bố đầu ra.
+1. Explain the exact signatures of `Stream.filter(Predicate)` and `Stream.map(Function)`.
+2. Distinguish **selective keep/drop** from **one-to-one transformation**, understanding their impact on cardinality and data types.
+3. Order `filter` and `map` semantically, especially when normalizing data before business filtering.
+4. Understand **lazy evaluation**, terminal operations, short-circuiting, and single-use Streams.
+5. Use `map` for type conversion, normalization, creating immutable records, and enrichment; avoid losing lineage or returning ambiguous `null`s.
+6. Separate bad records into a branch carrying a `reason`, instead of silently filtering out data needed for reconciliation.
+7. Use `mapToInt`/`mapToLong`, `Optional`, and `flatMap` in the right scenarios.
+8. Avoid mutating sources inside lambdas, shared mutable state, and uncontrolled side effects when using parallel streams.
+9. Write a Java 17 example from raw data to a daily Vietnam/regional revenue report.
+10. Connect both operations to batch, micro-batch, event-time windows, CDC, state, retries, distributed dedup, and output publication.
 
-## 2. Nhận diện `filter` và `map` trong một ví dụ nhỏ
+## 2. Recognizing `filter` and `map` in a small example
 
 ```java
 List<String> statuses = List.of(
@@ -36,9 +36,9 @@ List<String> paid = statuses.stream()
 // [PAID, PAID]
 ```
 
-`map` biến mỗi chuỗi thành một chuỗi chuẩn hóa; số phần tử vẫn là bốn. `filter` chỉ giữ các phần tử thỏa điều kiện, nên sau bước này còn hai phần tử.
+`map` turns each string into a normalized string; the element count stays four. `filter` keeps only elements matching the condition, leaving two elements afterward.
 
-Về kiểu (rút gọn generic):
+In terms of types (simplified generics):
 
 ```java
 Stream<T> filter(Predicate<? super T> predicate);
@@ -48,19 +48,19 @@ Stream<T> filter(Predicate<? super T> predicate);
 );
 ```
 
-| Thuộc tính | `filter` | `map` |
+| Property | `filter` | `map` |
 |---|---|---|
-| Lambda nhận | Một `T` | Một `T` |
-| Lambda trả | `boolean` | Một `R` |
-| Đầu ra | `Stream<T>` | `Stream<R>` |
-| Số phần tử | Không tăng; có thể giảm | Một output trên mỗi input đã được xử lý bình thường |
-| Mục đích | Lựa chọn theo điều kiện | Chuẩn hóa, tính toán, chuyển kiểu, làm giàu |
-| Ví dụ | Giữ bản ghi `PAID` | `RawOrder → NormalizedOrder` |
-| Phân biệt với | `distinct` (loại trùng) | `flatMap` (một input → nhiều output) |
+| Lambda takes | One `T` | One `T` |
+| Lambda returns | `boolean` | One `R` |
+| Output | `Stream<T>` | `Stream<R>` |
+| Element count | Does not increase; may decrease | One output per normally processed input |
+| Purpose | Conditional selection | Normalization, calculation, type conversion, enrichment |
+| Example | Keep `PAID` records | `RawOrder → NormalizedOrder` |
+| Distinguish from | `distinct` (removes duplicates) | `flatMap` (one input → many outputs) |
 
-**Ghi nhớ:** `map` không tự xóa phần tử. Nếu mapper trả `null`, nó có thể tạo **phần tử null** trong stream; nếu mapper ném exception, traversal có thể dừng. Vì vậy câu “map luôn giữ cardinality” phải hiểu trong giả định hàm hoàn tất bình thường và terminal duyệt hết các phần tử đang xét.
+**Remember:** `map` never removes elements by itself. If the mapper returns `null`, it can introduce a **null element** into the stream; if the mapper throws an exception, traversal may halt. Thus "map preserves cardinality" holds under the assumption that the function completes normally and the terminal traverses all considered elements.
 
-### 2.1. `map` có thể thay kiểu
+### 2.1. `map` can change types
 
 ```java
 record Customer(String id, String region) {}
@@ -76,9 +76,9 @@ List<String> regions = customers.stream()
 // [Bắc, Nam]
 ```
 
-Sau bước map, kiểu đã từ `Customer` thành `String`. Bạn **mất thông tin customerId** nếu chỉ giữ `regions`; với dữ liệu cần audit, nên map sang record mới có đủ lineage thay vì bỏ các trường sẽ cần khi đối soát.
+After mapping, the type changed from `Customer` to `String`. You **lose `customerId`** if you keep only `regions`; for auditable data, map to a new record preserving enough lineage rather than discarding fields needed during reconciliation.
 
-### 2.2. `filter` không phải dedup
+### 2.2. `filter` is not dedup
 
 ```java
 List<String> events = List.of("E01", "E01", "E02");
@@ -88,11 +88,11 @@ List<String> kept = events.stream()
 // [E01, E01, E02]
 ```
 
-Bản E01 vẫn lặp. `distinct()` loại bản bằng nhau theo `equals`, nhưng dedup nghiệp vụ có thể cần `(sourceSystem,eventId)` và phát hiện **cùng eventId khác payload**. Không dùng `filter` hoặc `distinct` trên toàn object thay hợp đồng duplicate của nguồn.
+E01 is still duplicated. `distinct()` removes equal elements according to `equals`, but business dedup may require `(sourceSystem,eventId)` and detecting **same eventId with different payload**. Never substitute `filter` or whole-object `distinct` for the source's duplicate contract.
 
-## 3. `filter`: điều kiện boolean và những trường hợp dễ sai
+## 3. `filter`: boolean conditions and common mistakes
 
-`Predicate<T>` là một hàm quyết định phần tử có được giữ không:
+`Predicate<T>` is a function deciding whether an element is retained:
 
 ```java
 Predicate<Integer> positive = n -> n > 0;
@@ -104,7 +104,7 @@ List<Integer> accepted = values.stream()
 // [5, 10]
 ```
 
-Có thể ghép predicate:
+Predicates can be composed:
 
 ```java
 Predicate<Order> paid =
@@ -117,9 +117,9 @@ List<Order> billable = orders.stream()
     .toList();
 ```
 
-Các kiểu `Order`, `Status`, `orders` chỉ minh họa; ở phần thực hành sẽ có chương trình Java 17 độc lập.
+`Order`, `Status`, and `orders` are illustrative; a standalone Java 17 program appears in the practice section.
 
-### 3.1. Null và thứ tự kiểm tra
+### 3.1. Nulls and check ordering
 
 ```java
 List<String> raw = new ArrayList<>();
@@ -134,11 +134,11 @@ List<String> nonNull = raw.stream()
 // [A, B]
 ```
 
-`List.of` không cho phép phần tử null. Với collection có null, `map(String::strip)` **trước** khi lọc null có thể ném `NullPointerException`.
+`List.of` disallows null elements. On collections containing nulls, calling `map(String::strip)` **before** filtering nulls can throw `NullPointerException`.
 
-Tuy vậy, trong pipeline sản xuất, loại null không ghi reason có thể làm mất hồ sơ lỗi. Nếu cần kiểm toán, map input sang `Good/Bad` hoặc một outcome khác có mã `NULL_ROW`, rồi tách nhánh valid/error.
+Even so, in production pipelines, dropping nulls without recording a reason can lose error records. When auditability is needed, map inputs to `Good/Bad` or an outcome carrying a `NULL_ROW` code, then separate valid and error branches.
 
-### 3.2. `filter` có thể ghép điều kiện, nhưng không nên gộp mọi lỗi thành false
+### 3.2. `filter` can combine conditions, yet should not lump all failures into false
 
 ```java
 .filter(o ->
@@ -148,31 +148,31 @@ Tuy vậy, trong pipeline sản xuất, loại null không ghi reason có thể 
 )
 ```
 
-Đoạn trên dùng short-circuit để tránh dereference null. Nhưng `amount=null` là lỗi schema, còn `status=CANCELLED` là bản hợp lệ không thuộc KPI. Cả hai cùng bị loại bằng một predicate sẽ làm **mất lý do** và khiến người vận hành không biết dữ liệu kém chất lượng hay doanh thu không thuộc phạm vi.
+This snippet uses short-circuiting to avoid null dereferences. However, `amount=null` is a schema error, whereas `status=CANCELLED` is a valid record outside the KPI. Dropping both via one predicate **loses the reason** and prevents operators from distinguishing bad data quality from out-of-scope revenue.
 
-Nên phân loại:
+Classify explicitly instead:
 
-- `INVALID`: sai format/schema/time/amount, cần reason và quarantine.
-- `FILTERED`: hợp lệ nhưng không thuộc KPI, ví dụ CANCELLED.
-- `UNMATCHED`: thiếu dữ liệu tham chiếu, cần policy retry/defer/quarantine.
-- `DUPLICATE`: cùng event logic đã được xử lý; không tạo contribution mới.
-- `CONFLICT`: cùng ID nhưng payload khác; không chọn ngẫu nhiên.
+- `INVALID`: malformed format/schema/time/amount; needs a reason and quarantine.
+- `FILTERED`: valid but outside the KPI, such as CANCELLED.
+- `UNMATCHED`: missing reference data; needs a retry/defer/quarantine policy.
+- `DUPLICATE`: the same logical event already processed; generates no new contribution.
+- `CONFLICT`: same ID with different payload; never pick arbitrarily.
 
-### 3.3. `filter` không bảo đảm mọi lambda đều chạy
+### 3.3. `filter` does not guarantee every lambda runs
 
 ```java
 boolean anyLarge = List.of(1, 2, 100, 5)
     .stream()
     .filter(x -> x > 10)
     .anyMatch(x -> x > 50);
-// true; có thể dừng sau khi tìm được 100.
+// true; may stop after finding 100.
 ```
 
-Không đặt thao tác bắt buộc như ghi audit/ACK vào predicate rồi mong terminal `anyMatch` đã chạy qua tất cả input. Lập luận tương tự đúng với `findFirst`, `limit` và các phép toán short-circuit khác.
+Never place mandatory operations like audit logging or ACKs inside a predicate and assume a terminal `anyMatch` visited every input. The same applies to `findFirst`, `limit`, and other short-circuiting operations.
 
-## 4. `map`: biến đổi thuần và giữ rõ hợp đồng dữ liệu
+## 4. `map`: pure transformations and preserving clear data contracts
 
-Ví dụ chuyển chuỗi thành độ dài:
+Example transforming strings to lengths:
 
 ```java
 List<Integer> lengths = List.of("A", "JAVA", "DATA")
@@ -182,7 +182,7 @@ List<Integer> lengths = List.of("A", "JAVA", "DATA")
 // [1, 4, 4]
 ```
 
-Trong data processing:
+In data processing:
 
 ```text
 RawOrder
@@ -194,9 +194,9 @@ RawOrder
   → map(enrich)          → EnrichedOrder
 ```
 
-Tách `map(normalize)` và `map(parse)` giúp đo cả hai stage và viết unit test riêng.
+Separating `map(normalize)` and `map(parse)` allows instrumenting both stages and writing isolated unit tests.
 
-### 4.1. Một input không nhất thiết là một thành công
+### 4.1. One input is not necessarily one success
 
 ```java
 sealed interface ParseOutcome permits Good, Bad {}
@@ -205,7 +205,7 @@ record Bad(String eventId, String reason)
     implements ParseOutcome {}
 ```
 
-Mỗi input được map thành **đúng một outcome**. Lỗi không phải biến mất; nó trở thành một giá trị có loại và lý do, có thể lưu trong bảng data-quality.
+Each input maps to **exactly one outcome**. Failures do not vanish; they become typed values with reasons that can be stored in a data-quality table.
 
 ```java
 List<ParseOutcome> outcomes = raw.stream()
@@ -223,19 +223,19 @@ List<Order> good = outcomes.stream()
     .toList();
 ```
 
-### 4.2. Tại sao không nên map lỗi thành null?
+### 4.2. Why shouldn't errors be mapped to null?
 
 ```java
-// Thiết kế thiếu evidence nếu parseOrNull nuốt lỗi:
+// Design lacking evidence if parseOrNull swallows errors:
 List<Order> valid = raw.stream()
     .map(this::parseOrNull)
     .filter(Objects::nonNull)
     .toList();
 ```
 
-Khi amount `"bad"` bị loại, bạn không biết đã mất bao nhiêu bản ghi, nguồn nào, lý do nào; số doanh thu có thể trông bình thường. Tốt hơn là `Bad(eventId,reason)` và một side output/quarantine bền vững.
+When an amount `"bad"` is dropped, you lose track of how many records were lost, from which source, and why; revenue totals can look deceptively normal. Prefer `Bad(eventId,reason)` and a durable side output/quarantine.
 
-### 4.3. `mapToInt`, `mapToLong` và tiền tệ
+### 4.3. `mapToInt`, `mapToLong`, and currency
 
 ```java
 int total = List.of(2, 3, 5).stream()
@@ -244,7 +244,7 @@ int total = List.of(2, 3, 5).stream()
 // 10
 ```
 
-Các primitive streams giúp dùng `sum`/`average`/`max` mà tránh boxing không cần thiết. Nhưng `int`/`long` có thể overflow; các phép sum thông dụng không tự cảnh báo mọi trường hợp. Với doanh thu, dùng `BigDecimal` hoặc đơn vị tiền nhỏ nhất cùng chính sách overflow/rounding rõ ràng:
+Primitive streams enable `sum`/`average`/`max` while avoiding unnecessary boxing. However, `int`/`long` can overflow; standard `sum` methods do not warn automatically in all cases. For revenue, use `BigDecimal` or smallest currency minor units with explicit overflow/rounding policies:
 
 ```java
 BigDecimal total = orders.stream()
@@ -252,7 +252,7 @@ BigDecimal total = orders.stream()
     .reduce(BigDecimal.ZERO, BigDecimal::add);
 ```
 
-### 4.4. `map` khác `flatMap`
+### 4.4. `map` vs `flatMap`
 
 ```java
 List<List<String>> pages = List.of(
@@ -271,9 +271,9 @@ List<String> events = pages.stream()
 // [E01, E02, E03]
 ```
 
-Một page → một size là `map`; một page → nhiều events là `flatMap`. Với join 1:N, flatMap cần kiểm soát grain và fan-out, đặc biệt nếu bản ghi order chứa số tiền **của cả đơn** mà mỗi item sau join lại mang cùng số đó.
+One page → one size is `map`; one page → many events is `flatMap`. In 1:N joins, `flatMap` requires controlling grain and fan-out, especially if the order record carries the **order-level** total amount and each joined line inherits that same number.
 
-### 4.5. Map không nên làm mất lineage
+### 4.5. `map` should not erase lineage
 
 ```java
 record Contribution(
@@ -282,46 +282,46 @@ record Contribution(
 ) {}
 ```
 
-Bản ghi intermediate có ID giúp đối soát, replay và xử lý correction. Chỉ map `Order→BigDecimal` quá sớm có thể làm mất khả năng chứng minh bản nào đã được cộng vào nhóm nào.
+Intermediate records with IDs support reconciliation, replay, and handling corrections. Mapping `Order→BigDecimal` too early can destroy the ability to prove which records contributed to which group.
 
-## 5. Thứ tự `filter` và `map` có thể thay đổi kết quả
+## 5. Order of `filter` and `map` can change results
 
-Hai đoạn sau **không tương đương** nếu source chưa chuẩn hóa:
+The following two snippets are **not equivalent** if the source is unnormalized:
 
 ```java
-// Đúng khi dữ liệu có chữ thường/khoảng trắng:
+// Right when data has lowercase/whitespace:
 statuses.stream()
     .map(s -> s.strip().toUpperCase(Locale.ROOT))
     .filter("PAID"::equals)
     .toList();
 
-// Sai nếu cần nhận " paid ":
+// Wrong if " paid " must be accepted:
 statuses.stream()
     .filter("PAID"::equals)
     .map(s -> s.strip().toUpperCase(Locale.ROOT))
     .toList();
 ```
 
-### 5.1. Nên lọc trước hay biến đổi trước?
+### 5.1. Should you filter first or transform first?
 
-| Bối cảnh | Thứ tự phù hợp | Lý do |
+| Context | Appropriate order | Reason |
 |---|---|---|
-| Status cần trim/upper | `map(normalize) → filter(isPaid)` | Predicate dùng giá trị chuẩn |
-| Nguồn có loại hệ thống chắc chắn ngoài phạm vi | `filter(allowedSource) → map(expensiveEnrich)` | Không enrich bản chắc chắn không cần |
-| Parse có thể thất bại | `map(parseOutcome) → tách Good/Bad` | Giữ reason và đếm lỗi |
-| Quyết định dựa trên reference | `map(enrich) → filter(isEligible)` | Predicate cần dữ liệu join |
-| Một raw tạo nhiều items | `flatMap(items)` | Đây không còn là một-một |
-| Cần log mọi input | Ghi nhận ở một stage bền vững riêng | Không dựa vào short-circuit lambda |
+| Status needs trim/upper | `map(normalize) → filter(isPaid)` | Predicate relies on canonical value |
+| Source has system types definitely out of scope | `filter(allowedSource) → map(expensiveEnrich)` | Avoid enriching records certainly unneeded |
+| Parsing can fail | `map(parseOutcome) → split Good/Bad` | Preserve reason and count errors |
+| Decision relies on reference lookup | `map(enrich) → filter(isEligible)` | Predicate requires joined data |
+| One raw produces many items | `flatMap(items)` | No longer one-to-one |
+| Need to log every input | Record in a separate durable stage | Do not rely on short-circuit lambdas |
 
-Không di chuyển `filter` lên trước `map` chỉ vì nghĩ “lọc sớm luôn nhanh”: có thể **đổi semantics**. Muốn hoán đổi về toán học, phải chứng minh predicate mới `q` trên kết quả biến đổi `f` thỏa `q(f(x))=p(x)` cho mọi input hợp lệ, và không làm khác cách xử lý lỗi/side effect.
+Never move `filter` ahead of `map` just assuming "filtering early is always faster": it can **alter semantics**. To swap them mathematically, you must prove the new predicate `q` over transformed value `f` satisfies `q(f(x))=p(x)` for all valid inputs, and does not alter error handling or side effects.
 
-### 5.2. Tối ưu hóa có điều kiện
+### 5.2. Conditional optimization
 
-Filter một nguồn ngoài phạm vi trước HTTP enrich có thể tiết kiệm rất nhiều request. Ngược lại, filter raw `"paid"` trước normalize có thể làm mất doanh thu. Điều kiện tối ưu hóa phải được chứng minh bởi **hợp đồng dữ liệu và test**, không chỉ bởi profiler.
+Filtering out an out-of-scope source before HTTP enrichment can save huge numbers of requests. Conversely, filtering raw `"paid"` before normalization can silently lose revenue. Optimization conditions must be proven by **data contracts and tests**, not by a profiler alone.
 
-## 6. Lazy evaluation, terminal operation và single-use
+## 6. Lazy evaluation, terminal operations, and single-use
 
-`filter`/`map` thường chỉ xây mô tả pipeline. Terminal operation kích hoạt traversal:
+`filter`/`map` usually only build a pipeline description. A terminal operation triggers traversal:
 
 ```java
 List<String> data = List.of("a", "bb", "ccc");
@@ -330,37 +330,37 @@ Stream<Integer> pipeline = data.stream()
     .filter(s -> s.length() > 1)
     .map(String::length);
 
-// Chưa tiêu thụ data.
+// Data has not been consumed yet.
 List<Integer> lengths = pipeline.toList();
 // [2, 3]
 ```
 
-Một Stream chỉ được vận hành một lần:
+A Stream can be operated upon only once:
 
 ```java
 Stream<String> once = data.stream();
 long count = once.count();
 
-// once.toList(); // IllegalStateException: đã tiêu thụ stream.
+// once.toList(); // IllegalStateException: stream already consumed.
 ```
 
-Các terminal thường dùng:
+Common terminal operations:
 
-| Terminal | Kết quả | Khi dùng |
+| Terminal | Result | When used |
 |---|---|---|
-| `toList()` | `List<T>` không sửa được trong Java 17 | Tạo đầu ra của stage |
-| `count()` | `long` | Đếm kết quả cuối pipeline |
-| `anyMatch`/`allMatch` | `boolean` | Kiểm tra điều kiện; có thể short-circuit |
-| `findFirst()` | `Optional<T>` | Tìm một bản theo encounter order |
-| `collect(...)` | tùy Collector | Gom nhóm, toMap, joining |
-| `reduce(...)` | phần tử tổng hợp | Gộp bằng phép toán có hợp đồng |
-| `forEach(...)` | `void` | Tiêu thụ; không dùng shared mutable output thiếu đồng bộ |
+| `toList()` | Unmodifiable `List<T>` in Java 17 | Produces stage output |
+| `count()` | `long` | Counts final pipeline elements |
+| `anyMatch`/`allMatch` | `boolean` | Tests conditions; can short-circuit |
+| `findFirst()` | `Optional<T>` | Finds an element per encounter order |
+| `collect(...)` | depends on Collector | Grouping, toMap, joining |
+| `reduce(...)` | aggregated value | Folds using an operator with a defined contract |
+| `forEach(...)` | `void` | Consumes; never write unsynchronized shared mutable output |
 
-**Chú ý:** không đặt logic quan trọng trong `peek` rồi coi đó là stage bền vững; với một số nguồn và terminal, tối ưu hóa có thể làm trung gian không chạy theo cách bạn tưởng. Tương tự, `map` không hứa mọi input sẽ được truy cập khi terminal short-circuit.
+**Note:** do not place critical logic in `peek` and treat it as a durable stage; with certain sources and terminals, optimizations may keep intermediates from executing as you imagine. Similarly, `map` does not promise every input will be visited when a terminal short-circuits.
 
-### 6.1. `Stream.toList()` trong Java 17
+### 6.1. `Stream.toList()` in Java 17
 
-`Stream.toList()` trả danh sách **không hỗ trợ add/remove/set**. Nếu cần sửa cấu trúc để xử lý tiếp:
+`Stream.toList()` returns a list that **does not support add/remove/set**. If structural edits are needed downstream:
 
 ```java
 List<String> output = data.stream()
@@ -371,11 +371,11 @@ List<String> mutable = new ArrayList<>(output);
 mutable.add("new");
 ```
 
-`Collectors.toList()` không bảo đảm cụ thể kiểu list hay khả năng sửa. Khi cần `ArrayList`, dùng `collect(Collectors.toCollection(ArrayList::new))`.
+`Collectors.toList()` guarantees neither concrete list type nor mutability. When an `ArrayList` is needed, use `collect(Collectors.toCollection(ArrayList::new))`.
 
-## 7. Non-interference và hiệu ứng phụ
+## 7. Non-interference and side effects
 
-Một mapper an toàn là hàm có kết quả ổn định, không sửa source:
+A safe mapper is a deterministic function that does not mutate the source:
 
 ```java
 record Raw(String id, String status) {}
@@ -389,7 +389,7 @@ static Normalized normalize(Raw raw) {
 }
 ```
 
-Mã sai:
+Broken code:
 
 ```java
 List<String> ids = new ArrayList<>(
@@ -398,25 +398,25 @@ List<String> ids = new ArrayList<>(
 
 ids.stream()
     .filter(id -> {
-        ids.remove(id); // can thiệp collection đang duyệt.
+        ids.remove(id); // interferes with the collection being traversed.
         return true;
     })
     .toList();
 ```
 
-Với nguồn không được thiết kế cho thay đổi đồng thời, hành vi vi phạm non-interference, có thể ném `ConcurrentModificationException` hoặc cho kết quả không ổn định; **không được lấy sự vắng mặt của exception làm bằng chứng đúng**.
+On sources not designed for concurrent modification, this violates non-interference, potentially throwing `ConcurrentModificationException` or yielding unstable results; **never treat the absence of an exception as proof of correctness**.
 
-Đặc biệt sai khi chuyển sang parallel stream:
+Especially broken when switching to a parallel stream:
 
 ```java
 List<String> shared = new ArrayList<>();
 
 source.parallelStream()
     .map(this::normalize)
-    .forEach(shared::add); // ArrayList không thread-safe.
+    .forEach(shared::add); // ArrayList is not thread-safe.
 ```
 
-Hướng đúng là để terminal operation/collector điều phối kết quả, và lambda phải stateless/non-interfering:
+The right approach lets the terminal operation/collector coordinate results while keeping lambdas stateless/non-interfering:
 
 ```java
 List<NormalizedOrder> normalized = source.parallelStream()
@@ -424,25 +424,25 @@ List<NormalizedOrder> normalized = source.parallelStream()
     .toList();
 ```
 
-Chữ ký phương thức trong ví dụ là minh họa. `parallelStream` không tạo checkpoint, broker offset hay distributed state; nó chỉ là song song trong một JVM. Khi lambda gọi REST/DB, cần kiểm soát concurrency, timeout, retry budget, idempotency và side effects ở hệ thống ngoài.
+Method signatures in examples are illustrative. `parallelStream` creates neither checkpoints, broker offsets, nor distributed state; it is parallelism within one JVM. When lambdas call REST/DB, you must control concurrency, timeouts, retry budgets, idempotency, and external side effects.
 
-### 7.1. Encounter order và reproducibility
+### 7.1. Encounter order and reproducibility
 
-`List.stream()` có thứ tự gặp phần tử, còn duyệt `HashMap.entrySet()` thường không có thứ tự được đảm bảo. Khi tạo fingerprint/report cần sort theo `resultKey` chứ không dựa vào thứ tự của `HashMap`. `forEach` trên parallel stream cũng không đảm bảo thứ tự callback; `forEachOrdered` chỉ giải quyết thứ tự encounter khi có, không giải quyết shared state/transaction.
+`List.stream()` has encounter order, whereas iterating `HashMap.entrySet()` generally has no guaranteed order. When producing fingerprints/reports, sort by `resultKey` instead of relying on `HashMap` order. `forEach` on a parallel stream also does not guarantee callback order; `forEachOrdered` handles encounter order where present, but does not solve shared state or transactions.
 
-## 8. Parse bằng `map` rồi tách hai nhánh `filter`
+## 8. Parse with `map`, then split into two `filter` branches
 
-Một pipeline tài chính hoặc báo cáo không nên biến mọi lỗi parse thành `null` rồi bỏ qua:
+A financial or reporting pipeline should not convert all parse errors into `null` and skip them:
 
 ```java
-// Dễ làm mất thông tin lỗi:
+// Easily loses error information:
 List<Order> valid = raw.stream()
     .map(this::parseOrNull)
     .filter(Objects::nonNull)
     .toList();
 ```
 
-Đoạn này chỉ còn các bản thành công; `INVALID_AMOUNT`, `INVALID_TIME` hay thiếu ID biến mất nếu không có audit riêng. Dùng **outcome có kiểu**:
+This snippet retains only successful items; `INVALID_AMOUNT`, `INVALID_TIME`, or missing IDs vanish without a dedicated audit. Use a **typed outcome**:
 
 ```java
 sealed interface ParseOutcome permits Good, Bad {}
@@ -465,29 +465,29 @@ List<Order> valid = outcomes.stream()
     .toList();
 ```
 
-Một record đầu vào cho ra **một outcome**, nên có thể đối soát:
+One input record produces **one outcome**, allowing reconciliation:
 
 \[
 raw=good+bad.
 \]
 
-Nếu một record bị lỗi nhiều trường, hợp đồng phải xác định **một reason ưu tiên** hoặc tập reason cho cùng source record; không nên đếm một record thành nhiều raw records chỉ vì có nhiều validation errors.
+If one record has multiple invalid fields, the contract must specify **one prioritized reason** or a reason set for the same source record; never count one raw record multiple times just because it has multiple validation errors.
 
-### 8.1. Các nhánh sau parse
+### 8.1. Branches after parsing
 
-Sau khi lọc `Good`, ta còn cần:
+After filtering `Good`, we still need:
 
-- **Dedup** theo `(sourceSystem,eventId)` hoặc khóa nghiệp vụ đã thỏa thuận.
-- **Business filter**: ví dụ chỉ lấy trạng thái `PAID` cho KPI doanh thu thanh toán.
-- **Reference lookup**: khách chưa có khu vực là `UNMATCHED`, không mặc định `Nam` hoặc `Bắc`.
-- **Group** theo cửa sổ/ngày phù hợp `eventTime`.
-- **Aggregate** bằng `count`, `BigDecimal` và kiểm chứng group totals.
+- **Dedup** by `(sourceSystem,eventId)` or the agreed business key.
+- **Business filter**: e.g., keeping only `PAID` status for paid-revenue KPIs.
+- **Reference lookup**: customers lacking a region become `UNMATCHED`, never defaulted to `Nam` or `Bắc`.
+- **Group** by window/date matching `eventTime`.
+- **Aggregate** using `count`, `BigDecimal`, and verifying group totals.
 
-Không nhầm `filter` với tầng dedup; nếu hai worker đều nhận cùng eventId, một `filter(x -> x.status==PAID)` trên cả hai không làm event chỉ được tính một lần.
+Do not confuse `filter` with the dedup layer; if two workers receive the same `eventId`, running `filter(x -> x.status==PAID)` on both does not prevent the event from being counted twice.
 
-### 8.2. `Optional` cho lookup không thấy, nhưng không thay thế mọi mã lỗi
+### 8.2. `Optional` for missing lookups, without replacing all error codes
 
-Giả sử bảng tham chiếu:
+Suppose we have a reference table:
 
 ```java
 Map<String, String> regions = Map.of(
@@ -512,35 +512,35 @@ List<Enriched> included = lookedUp.stream()
     .toList();
 ```
 
-- `map` đầu vẫn là **một-một**: mỗi paid order tạo một `Optional`.
-- `filter(Optional::isEmpty)` xác định số lookup thiếu, có thể ghi reason/source ID.
-- `filter(Optional::isPresent)` chọn những lookup thành công.
-- `map(Optional::orElseThrow)` mở kết quả sang kiểu `Enriched`.
+- The first `map` remains **one-to-one**: each paid order produces one `Optional`.
+- `filter(Optional::isEmpty)` identifies missing lookups so reasons/source IDs can be recorded.
+- `filter(Optional::isPresent)` selects successful lookups.
+- `map(Optional::orElseThrow)` unwraps results to `Enriched`.
 
-**Giới hạn:** `Optional.empty` không phân biệt lỗi mạng khi gọi bảng khách với khách thật sự không tồn tại. Nếu lookup là RPC/DB và có timeout, hãy dùng result phân biệt `FOUND/NOT_FOUND/TRANSIENT_FAILURE/CONFLICT`; không âm thầm coi timeout là unmatched.
+**Limitation:** `Optional.empty` does not distinguish a network error querying the customer table from a genuinely nonexistent customer. If the lookup is an RPC/DB call subject to timeouts, use a result distinguishing `FOUND/NOT_FOUND/TRANSIENT_FAILURE/CONFLICT`; never silently treat timeouts as unmatched.
 
-### 8.3. Giữ version của reference
+### 8.3. Pinning reference versions
 
-Trong batch, nên chốt reference snapshot cho cả run. Nếu khách C01 đổi vùng trong khi worker đang map enrich, các phần của cùng report có thể dùng phiên bản khác nhau.
+In batch processing, freeze a reference snapshot for the entire run. If customer C01 changes region while a worker is mapping enrichments, parts of the same report could use different versions.
 
-Trong streaming có CDC và temporal join, phải xét thời gian hiệu lực bản tham chiếu: `validFrom <= eventTime < validTo` nếu hợp đồng yêu cầu, và xử lý tình huống nhiều bản hiệu lực chồng lấn. `Map.get` đơn giản không tự bảo đảm temporal correctness.
+In streaming with CDC and temporal joins, you must check the reference record's effective interval: `validFrom <= eventTime < validTo` if required by contract, and handle overlapping effective records. A simple `Map.get` does not ensure temporal correctness.
 
-## 9. Ví dụ Java 17: `map` chuẩn hóa, `filter` phân loại, `map` làm giàu
+## 9. Java 17 Example: `map` to normalize, `filter` to classify, `map` to enrich
 
-Bài thực hành này có dữ liệu thật trong `List`, không yêu cầu framework ngoài Java 17. Nó mô phỏng việc giữ nguyên nguồn và tạo các stage có thể đối soát.
+This hands-on exercise uses real data in a `List`, requiring no frameworks beyond Java 17. It models preserving the source and producing reconcilable stages.
 
-### 9.1. Hợp đồng và dữ liệu
+### 9.1. Contract and data
 
-- **14 bản ghi thô**; mỗi bản có eventId, customerId, status, số tiền VND và timestamp.
-- **2 bản không hợp lệ**: E04 có amount `"bad"`, E13 có thời điểm thiếu UTC offset.
-- **1 duplicate sau chuẩn hóa**: E02 được gửi lại với chữ thường và khoảng trắng, cùng toàn bộ payload nghiệp vụ.
-- **2 bản FILTERED**: E03 và E12 trạng thái CANCELLED, hợp lệ nhưng không thuộc KPI PAID.
-- **1 bản UNMATCHED**: E07 với customer C99 không có trong reference snapshot.
-- Còn **8 INCLUDED**, thuộc bốn nhóm `(businessDate,region)`; tổng **500.000 VND**.
-- Thời điểm nguồn dùng UTC/offset; ngày kinh doanh theo `Asia/Ho_Chi_Minh`, **không dùng thời điểm xử lý hiện tại**.
-- Mỗi PAID event là một giao dịch độc lập trong ví dụ. Khi input là bản cập nhật version của cùng một đơn, cần business version và retraction, không đơn thuần distinct eventId.
+- **14 raw records**; each has eventId, customerId, status, VND amount, and timestamp.
+- **2 invalid records**: E04 has amount `"bad"`, E13 has a timestamp missing a UTC offset.
+- **1 duplicate after normalization**: E02 resent in lowercase with whitespace and identical business payload.
+- **2 FILTERED records**: E03 and E12 have status CANCELLED—valid, yet outside the PAID KPI.
+- **1 UNMATCHED record**: E07 with customer C99 absent from the reference snapshot.
+- Remaining **8 INCLUDED**, belonging to four `(businessDate,region)` groups; total **500,000 VND**.
+- Source timestamps use UTC/offset; business date uses `Asia/Ho_Chi_Minh`, **never current processing time**.
+- Each PAID event is an independent transaction in this example. When inputs are version updates of the same order, business versions and retractions are needed rather than simply distinct eventId.
 
-| # | Event | Khách | Trạng thái | VND | Event time UTC | Kết quả |
+| # | Event | Customer | Status | VND | Event time UTC | Outcome |
 |---:|---|---|---|---:|---|---|
 | 1 | E01 | C01 | PAID | 100000 | 01/11 09:00 | 01/11 Bắc |
 | 2 | E02 | C02 | PAID | 80000 | 01/11 09:01 | 01/11 Nam |
@@ -557,7 +557,7 @@ Bài thực hành này có dữ liệu thật trong `List`, không yêu cầu fr
 | 13 | E12 | C02 | CANCELLED | 10000 | 01/11 09:10 | FILTERED |
 | 14 | E13 | C01 | PAID | 12000 | `2026-11-01T10:30:00` | INVALID_TIMESTAMP |
 
-### 9.2. Pipeline và sự thay đổi số lượng
+### 9.2. Pipeline and cardinality flow
 
 ```text
 source:                   14 RawEvent
@@ -587,9 +587,9 @@ source:                   14 RawEvent
                                              revenue=500000
 ```
 
-**Điểm học thuật:** các bước `map` giữ một outcome cho mỗi phần tử đầu vào (nếu hoàn tất bình thường); các bước `filter` giữ/bỏ theo predicate; bước **dedup** không được trộn lẫn với hai khái niệm đó.
+**Pedagogical point:** `map` steps preserve one outcome per input element (when completing normally); `filter` steps keep/drop by predicate; the **dedup** step must not be conflated with either concept.
 
-### 9.3. Chương trình Java 17 độc lập
+### 9.3. Standalone Java 17 program
 
 ```java
 import java.math.BigDecimal;
@@ -661,7 +661,7 @@ public class FilterMapDataPipelineDemo {
 
     static NormalizedEvent normalize(RawEvent raw) {
         // 1 RawEvent → 1 NormalizedEvent;
-        // source không bị sửa tại chỗ.
+        // source is not mutated in place.
         return new NormalizedEvent(
             upper(raw.eventId()),
             upper(raw.customerId()),
@@ -698,7 +698,7 @@ public class FilterMapDataPipelineDemo {
         }
 
         try {
-            // OffsetDateTime yêu cầu offset/tz trong chuỗi.
+            // OffsetDateTime requires an offset/tz in the string.
             Instant eventTime = OffsetDateTime.parse(
                 value.occurredAtText()
             ).toInstant();
@@ -754,12 +754,12 @@ public class FilterMapDataPipelineDemo {
                 "2026-11-01T10:30:00")
         );
 
-        // MAP 1→1: chuẩn hóa nhưng KHÔNG bỏ bản lỗi.
+        // MAP 1→1: normalize WITHOUT dropping error records.
         List<NormalizedEvent> normalized = source.stream()
             .map(FilterMapDataPipelineDemo::normalize)
             .toList();
 
-        // MAP 1→1: đổi sang outcome có kiểu.
+        // MAP 1→1: convert to typed outcome.
         List<ParseOutcome> outcomes = normalized.stream()
             .map(FilterMapDataPipelineDemo::parse)
             .toList();
@@ -774,8 +774,8 @@ public class FilterMapDataPipelineDemo {
             .map(p -> ((Accepted) p).event())
             .toList();
 
-        // Dedup xuyên source; thay đổi một MAP RIÊNG
-        // trong khi duyệt valid, không sửa chính valid.
+        // Cross-source dedup; mutate a SEPARATE MAP
+        // while iterating valid, never modifying valid itself.
         Map<String, Event> uniqueByEventId =
             new LinkedHashMap<>();
         int duplicates = 0;
@@ -798,13 +798,13 @@ public class FilterMapDataPipelineDemo {
         List<Event> unique =
             List.copyOf(uniqueByEventId.values());
 
-        // FILTER theo điều kiện nghiệp vụ đã parse.
+        // FILTER by parsed business condition.
         List<Event> paid = unique.stream()
             .filter(e -> e.status() == Status.PAID)
             .toList();
         int filtered = unique.size() - paid.size();
 
-        // MAP lookup: mỗi Order → một Optional.
+        // MAP lookup: each Order → one Optional.
         List<Optional<Enriched>> lookedUp = paid.stream()
             .map(e -> Optional.ofNullable(
                 REGIONS.get(e.customerId())
@@ -820,7 +820,7 @@ public class FilterMapDataPipelineDemo {
             .map(Optional::orElseThrow)
             .toList();
 
-        // Collector theo (ngày VN, vùng), sau filter/map.
+        // Collect by (VN date, region) after filter/map.
         Map<GroupKey, Totals> report =
             included.stream().collect(Collectors.toMap(
                 e -> new GroupKey(
@@ -890,7 +890,7 @@ public class FilterMapDataPipelineDemo {
                 "UNMATCHED " + e.eventId()
             ));
 
-        // Kiểm chứng tuyến tính theo từng nhánh phân loại.
+        // Linear verification across every classification branch.
         if (!oneToOneMaps
                 || source.size()
                     != valid.size() + invalid.size()
@@ -913,7 +913,7 @@ public class FilterMapDataPipelineDemo {
 }
 ```
 
-### 9.4. Kết quả dự kiến
+### 9.4. Expected output
 
 ```text
 source=14 normalized=14 outcomes=14 valid=12 invalid=2 duplicate=1 unique=11 filtered=2 paid=9 unmatched=1 included=8 groups=4
@@ -928,10 +928,10 @@ REJECT E13 INVALID_TIMESTAMP
 UNMATCHED E07
 ```
 
-### 9.5. Đối soát từng stage
+### 9.5. Stage-by-stage reconciliation
 
 ```text
-map(normalize) và map(parse):
+map(normalize) and map(parse):
   14 raw = 14 normalized = 14 outcomes
 
 Parse:
@@ -955,55 +955,55 @@ Report:
   SUM(group.revenue) = 500000 VND
 ```
 
-Ngày **01/11 theo `Asia/Ho_Chi_Minh`**:
+Date **01/11 in `Asia/Ho_Chi_Minh`**:
 
-- Bắc: E01 100.000 + E10 20.000 = **120.000** (2 bản).
-- Nam: E02 80.000 = **80.000** (1 bản).
+- Bắc: E01 100,000 + E10 20,000 = **120,000** (2 records).
+- Nam: E02 80,000 = **80,000** (1 record).
 
-Ngày **02/11**:
+Date **02/11**:
 
-- Bắc: E05 50.000 + E08 30.000 = **80.000** (2 bản).
-- Nam: E06 70.000 + E09 60.000 + E11 90.000 = **220.000** (3 bản).
+- Bắc: E05 50,000 + E08 30,000 = **80,000** (2 records).
+- Nam: E06 70,000 + E09 60,000 + E11 90,000 = **220,000** (3 records).
 
-E05 có UTC `2026-11-01T18:00:00Z`, tương ứng 01:00 ngày 02/11 ở Việt Nam, nên không thuộc nhóm ngày 01/11.
+E05 has UTC `2026-11-01T18:00:00Z`, which is 01:00 on 02/11 in Vietnam, so it does not belong to the 01/11 group.
 
-### 9.6. Giới hạn của mã minh họa
+### 9.6. Limitations of the illustrative code
 
-- Các source/collection đều nằm trong một JVM, không có broker, checkpoint, transaction sink hay phân tán thực.
-- `List.of` lưu source immutable về cấu trúc; các record/giá trị trong demo cũng bất biến, nhưng một list không sửa được không tạo deep immutability cho các kiểu phần tử mutable tùy ý.
-- Dedup bằng `LinkedHashMap` hoạt động trên một luồng và một source namespace. Nhiều worker cần partition theo eventId/global state/unique constraint; state phải bền vững qua retry.
-- Khi cùng eventId có payload khác, code báo `EVENT_ID_CONFLICT` chứ không tự chọn bản đến sau. Production cần định nghĩa business version khi đây là update hợp lệ.
-- Hai bản CANCELLED chỉ bị loại khỏi KPI PAID; không biểu diễn giao dịch refund, bút toán âm hoặc correction của một bản đã được công bố trước.
-- Thiếu C99 được đếm unmatched; production cần xác định có nên defer/retry/backfill theo reference snapshot.
-- Dùng `BigDecimal` và integer amount VND dương; currency conversion, rounding, overflow policy và trừ đóng góp cũ cần mô hình riêng.
-- Kết quả ở phần này là **expected output** của bài học, chưa chạy compile/QA chuyên môn theo STEP 4.
+- All sources/collections reside inside one JVM, without brokers, checkpoints, transactional sinks, or real distribution.
+- `List.of` stores a structurally immutable source; the records/values in the demo are also immutable, though an unmodifiable list does not confer deep immutability on arbitrary mutable element types.
+- Dedup with `LinkedHashMap` works on one thread and one source namespace. Multiple workers require partitioning by eventId / global state / unique constraints; state must survive retries.
+- When the same `eventId` has a different payload, the code throws `EVENT_ID_CONFLICT` rather than picking the later arrival. Production must define business versions when these are valid updates.
+- The two CANCELLED records are simply excluded from the PAID KPI; they do not represent refunds, negative entries, or corrections of a previously published record.
+- Missing C99 is counted as unmatched; production must decide whether to defer/retry/backfill against the reference snapshot.
+- Uses `BigDecimal` and positive integer VND amounts; currency conversion, rounding, overflow policies, and subtracting old contributions require separate modeling.
+- The output here is the lesson's **expected output**, not yet compiled/QA-checked per STEP 4.
 
-## 10. Hiệu năng, ordered streams và primitive streams
+## 10. Performance, Ordered Streams, and Primitive Streams
 
-### 10.1. Có nên đẩy `filter` lên đầu?
+### 10.1. Should `filter` be pushed to the front?
 
-Nếu chỉ 5% event thuộc đúng một nguồn, filter nhanh trước enrichment HTTP có thể giúp giảm request; nhưng chỉ khi predicate **không cần** giá trị sau normalize/enrich, và số event bị loại vẫn được ghi nhận theo hợp đồng.
+If only 5% of events belong to a target source, filtering early before HTTP enrichment can reduce requests—but only if the predicate **does not need** post-normalization/enrichment values, and dropped events are still accounted for per contract.
 
-Một tối ưu hợp lệ có điều kiện:
+A conditionally valid optimization:
 
 ```text
 source
-  → filter(sourceSystem thuộc phạm vi)
+  → filter(sourceSystem in scope)
   → map(parse/normalize)
   → map(expensiveEnrichment)
 ```
 
-Một tối ưu sai:
+An invalid optimization:
 
 ```text
-source có " paid "
-  → filter(rawStatus=="PAID")  ← loại sai
+source containing " paid "
+  → filter(rawStatus=="PAID")  ← drops erroneously
   → map(normalize)
 ```
 
 ### 10.2. Encounter order
 
-Nguồn `List` có encounter order; `filter` và `map` không tự đảo thứ tự trong ordered stream. Với `HashSet` hoặc `HashMap`, thứ tự đầu vào không được đảm bảo. Nếu cần một report snapshot/fingerprint ổn định, hãy sắp xếp theo key đã chốt:
+A `List` source has encounter order; `filter` and `map` do not reverse order in an ordered stream. With `HashSet` or `HashMap`, input order is not guaranteed. When a deterministic report snapshot/fingerprint is needed, sort by the chosen key:
 
 ```java
 List<String> keys = map.keySet().stream()
@@ -1011,11 +1011,11 @@ List<String> keys = map.keySet().stream()
     .toList();
 ```
 
-`parallelStream().forEach(...)` không đảm bảo thứ tự callback; `forEachOrdered` giữ encounter order khi tồn tại nhưng có thể tốn phối hợp và không chữa được lỗi data race trong lambda.
+`parallelStream().forEach(...)` does not guarantee callback order; `forEachOrdered` preserves encounter order when present, but can incur coordination overhead and does not fix data races inside lambdas.
 
-### 10.3. Primitive stream khi phù hợp
+### 10.3. Primitive streams when appropriate
 
-`mapToInt`/`mapToLong` tiết kiệm boxing và có các phép toán tổng hợp số nguyên:
+`mapToInt`/`mapToLong` save boxing and offer integer aggregation operations:
 
 ```java
 long totalItems = orders.stream()
@@ -1023,17 +1023,17 @@ long totalItems = orders.stream()
     .sum();
 ```
 
-Nhưng phải xác định overflow. Với tiền và các phép tính tài chính, `BigDecimal` hoặc integer minor units có xử lý overflow thường an toàn hơn `double`. Với `AVG` phân tán, phải gộp `(sum,count)`, không lấy trung bình các trung bình của các partition khác kích thước.
+However, overflow must be accounted for. For money and financial calculations, `BigDecimal` or integer minor units with overflow handling are usually safer than `double`. For distributed `AVG`, combine `(sum,count)` rather than averaging per-partition averages of different sizes.
 
-### 10.4. Stream không tự nhanh hơn vòng `for`
+### 10.4. Streams are not automatically faster than `for` loops
 
-Stream giúp biểu diễn data flow, nhưng với một số thuật toán cần trạng thái chi tiết, vòng `for` hoặc collector riêng có thể rõ và ít allocation hơn. Khi pipeline lớn, đo CPU, heap, GC, throughput, latency và error rate, so cùng nguồn/contract. Không benchmark bằng cách để version này bỏ invalid trong khi version kia phải giữ quarantine.
+Streams express data flow cleanly, yet for algorithms needing intricate state, a `for` loop or custom collector can be clearer and allocate less. On large pipelines, measure CPU, heap, GC, throughput, latency, and error rate under identical sources/contracts. Never benchmark by letting one version drop invalid records while the other must retain quarantine records.
 
-## 11. Kết nối với batch, micro-batch và hệ thống streaming
+## 11. Connecting to Batch, Micro-batch, and Streaming Systems
 
-### 11.1. Batch hữu hạn: Stream xử lý từng partition
+### 11.1. Finite batch: Streams process each partition
 
-Một batch có manifest gồm nhiều file hoặc partition có thể dùng:
+A batch with a manifest of multiple files or partitions can use:
 
 ```text
 Manifest S42
@@ -1048,67 +1048,67 @@ Manifest S42
           publish generation G17
 ```
 
-`filter`/`map` bên trong mỗi worker chỉ nói về **dòng phần tử của JVM đó**. Hệ thống batch còn phải bảo đảm:
+`filter`/`map` inside each worker describe only **that JVM's element flow**. The batch system must also ensure:
 
-- Mỗi logical partition có thể chạy nhiều **attempt** nhưng chỉ một partial được accept.
-- Input snapshot/manifest, schema và reference version được chốt.
-- Global dedup theo eventId/khóa nghiệp vụ trước khi cộng toàn cục.
-- Invalid/filtered/unmatched được đếm, không bị bỏ âm thầm.
-- Chỉ công bố generation khi đủ partition và các đẳng thức đối soát PASS.
+- Each logical partition may run multiple **attempts**, yet only one partial is accepted.
+- Input snapshot/manifest, schema, and reference versions are pinned.
+- Global dedup by eventId/business key runs before global summation.
+- Invalid/filtered/unmatched are counted, never silently dropped.
+- Generation publishes only when all partitions complete and reconciliation equations PASS.
 
-**Một stream lọc đúng ở P0 không ngăn E02 được tính lần nữa ở P1.**
+**A stream filtering properly on P0 does not stop E02 from being counted again on P1.**
 
-### 11.2. Micro-batch: một lời gọi filter/map không phải checkpoint
+### 11.2. Micro-batch: a filter/map call is not a checkpoint
 
-Ví dụ:
+Example:
 
 ```text
-Batch N đọc E01.
+Batch N reads E01.
 Stream.map(parse).filter(PAID).map(contribution).
-Sink đã cộng E01.
-Process crash trước khi source offset được commit.
-Batch N replay E01.
+Sink adds E01.
+Process crashes before source offset commits.
+Batch N replays E01.
 ```
 
-Lần xử lý lại có thể chạy cùng mapper/predicate hoàn toàn đúng mà sink vẫn cộng E01 hai lần nếu thiếu idempotency. Cần:
+Reprocessing runs the exact same mappers/predicates completely accurately, yet the sink still adds E01 twice without idempotency. You need:
 
-- Source position nhất quán với checkpoint state.
-- Seen-event ID hoặc ledger mutation được lưu bền vững.
-- Sink commit theo transaction/idempotency key có phạm vi rõ.
-- Retry budget và chính sách xử lý unknown commit.
-- Không ACK đầu vào trước khi kết quả hoặc trách nhiệm xuất bản đã được lưu bền vững.
+- Source position consistent with checkpoint state.
+- Durable seen-event IDs or ledger mutations.
+- Sink commits using clearly scoped transactions/idempotency keys.
+- Retry budgets and policies for unknown commit outcomes.
+- Never ACK inputs before results or publication responsibilities are durably saved.
 
-Stream API Java **không** cung cấp những bảo đảm này mặc định.
+The Java Stream API **does not** provide these guarantees by default.
 
-### 11.3. Streaming liên tục: event time và watermark
+### 11.3. Continuous streaming: event time and watermarks
 
-Một event có:
+An event has:
 
 ```text
 eventTime     = 2026-11-01T09:02:00Z
 processingTime= 2026-11-01T09:17:00Z
 ```
 
-Nếu báo cáo dùng cửa sổ event time `[09:00,09:05)`, event vẫn thuộc cửa sổ đó dù tới muộn. Việc nó có được cập nhật vào cửa sổ đã phát hay không phụ thuộc:
+If reporting uses event-time window `[09:00,09:05)`, the event still belongs to that window despite arriving late. Whether it updates an already-emitted window depends on:
 
-- Watermark theo các partition nguồn.
-- Allowed lateness và state TTL.
-- Policy `TOO_LATE`/side output.
-- Upsert/retraction/result version của cửa sổ.
-- Khả năng tái tính từ lịch sử khi đã evict state.
+- Watermarks across source partitions.
+- Allowed lateness and state TTL.
+- `TOO_LATE`/side output policy.
+- Window upserts/retractions/result versions.
+- Ability to recompute from history after state eviction.
 
-Không viết `filter(event -> event.occurredAt().isAfter(Instant.now().minus(...)))` khi business contract cần event-time windows: cùng bản ghi có thể bị giữ/bỏ khác nhau sau replay.
+Never write `filter(event -> event.occurredAt().isAfter(Instant.now().minus(...)))` when the business contract requires event-time windows: the same record could be kept or dropped differently on replay.
 
-### 11.4. CDC và dữ liệu update
+### 11.4. CDC and update data
 
-Với các bản:
+Given records:
 
 ```text
 Order O101/v1 amount=100000, region=Bắc
 Order O101/v2 amount=120000, region=Nam
 ```
 
-Nếu KPI cần **trạng thái hiện hành**, không được map cả hai thành contribution dương và cộng 220.000. Cần chọn business version hợp lệ hoặc tạo:
+If the KPI needs **current state**, do not map both to positive contributions totaling 220,000. Select the valid business version or emit:
 
 ```text
 retract old:
@@ -1118,39 +1118,39 @@ apply new:
   (windowNew,Nam)  +120000
 ```
 
-Định nghĩa này khác một ledger thanh toán/hoàn tiền mà mỗi event có ý nghĩa bút toán riêng. `filter`/`map` là công cụ thực hiện phép chuyển đổi, **không quyết định business contract thay bạn**.
+This definition differs from a payment/refund ledger where each event is its own journal entry. `filter`/`map` are tools to execute conversions, **they do not decide your business contract for you**.
 
-### 11.5. Phân tán: song song và consistency
+### 11.5. Distributed: parallelism and consistency
 
-Ở hệ thống nhiều worker:
+In multi-worker systems:
 
-- `parallelStream` chỉ chạy trong một JVM, không tạo distributed checkpoint.
-- `HashMap`/`HashSet` local không thấy state của worker khác.
-- Một source event có thể được replay sau node failure.
-- Reference snapshot có thể khác giữa worker nếu không được chốt.
-- Hai worker xử lý cùng logical task có thể đều ghi partial.
-- Map/filter đúng nhưng join 1:N sai grain vẫn có thể nhân doanh thu.
+- `parallelStream` runs only in one JVM and creates no distributed checkpoints.
+- Local `HashMap`/`HashSet` do not see other workers' state.
+- A source event may be replayed after a node failure.
+- Reference snapshots can diverge across workers unless pinned.
+- Two workers executing the same logical task may both write partials.
+- Right map/filter with wrong-grain 1:N joins can still multiply revenue.
 
-Cần phân phối theo key, commit partial có điều kiện, dedup/idempotency toàn cục, fencing writer cũ và đối soát report generation. Phép tổng hợp phải có partial state gộp được; `AVG` cần `sum/count`, còn `COUNT DISTINCT` cần cơ chế hợp nhất phù hợp, không cộng local distinct counts vô điều kiện.
+You need key-based distribution, conditional partial commits, global dedup/idempotency, fencing of stale writers, and report-generation reconciliation. Aggregations need mergeable partial state; `AVG` needs `sum/count`, and `COUNT DISTINCT` needs an appropriate merge mechanism rather than unconditionally summing local distinct counts.
 
-### 11.6. Backpressure và tải hệ thống
+### 11.6. Backpressure and system load
 
-Một pipeline dùng Stream API để đọc một `List` lớn có thể cần phân mảnh/chunk theo dung lượng. Streaming có nguồn đến liên tục cần điều tiết:
+A Stream pipeline reading a large `List` may need chunking by capacity. Continuous streaming sources require throttling:
 
-- Queue có capacity và giới hạn byte.
-- Concurrency/rate limit cho enrich REST/DB.
-- Timeout/deadline và retry có backoff + jitter.
-- Snapshot/checkpoint đủ bền trước ACK.
-- Theo dõi consumer lag, retention, outbox pending và watermark lag.
-- Không filter bỏ sự kiện chỉ để giảm backlog khi nghiệp vụ yêu cầu đủ dữ liệu.
+- Capacity-bounded and byte-bounded queues.
+- Concurrency/rate limits for REST/DB enrichment.
+- Timeouts/deadlines and retries with backoff + jitter.
+- Durable snapshots/checkpoints before ACK.
+- Monitoring consumer lag, retention, outbox pending, and watermark lag.
+- Never filter out events merely to reduce backlog when business requires full data.
 
-Nếu nguồn đến 5.000 event/s và sink xử lý 3.000 event/s trong 10 phút, backlog lý tưởng hóa tăng **1.200.000 event**. Java `filter` nhanh hơn không giúp nếu điểm nghẽn thật là sink; phải điều tiết toàn pipeline, không ACK mất dữ liệu.
+If source arrives at 5,000 events/s and sink handles 3,000 events/s over 10 minutes, an idealized backlog grows by **1,200,000 events**. Faster Java `filter` does not help if the real bottleneck is the sink; throttle the whole pipeline without ACKing lost data.
 
-## 12. Kiểm thử đúng ngữ nghĩa `filter`/`map`
+## 12. Testing `filter`/`map` Semantics Properly
 
-### 12.1. Bất biến ở cấp bản ghi
+### 12.1. Record-level invariants
 
-Với dữ liệu ví dụ:
+For the example dataset:
 
 ```text
 raw = normalized = outcomes = 14
@@ -1172,158 +1172,158 @@ SUM(report.count) = included = 8
 SUM(report.revenue) = 500000 VND
 ```
 
-Các nhánh là **loại trừ nhau theo thứ tự xử lý**. Nếu một sự kiện đóng góp vào nhiều sliding windows, hoặc join ra nhiều items, `SUM(group.count)=included` phải thay bằng số **contributions** theo grain đã định nghĩa. Không lấy một phương trình của ví dụ áp vào mọi bài toán dữ liệu.
+Branches are **mutually exclusive by processing order**. If an event contributes to multiple sliding windows, or joins into multiple line items, `SUM(group.count)=included` must be replaced by the count of **contributions** at the defined grain. Never blindly apply one example's equation to every data problem.
 
-### 12.2. Bảng tình huống kiểm thử
+### 12.2. Test scenario table
 
-| Test | Đầu vào/tác động | Kết quả đúng |
+| Test | Input/action | Expected result |
 |---|---|---|
-| `map` chuẩn hóa | `" paid "` | `PAID` |
-| Filter sau normalize | `" paid "` | Giữ đúng bản PAID |
-| Filter raw trước normalize | `" paid "` | Phát hiện bỏ sót; không coi pipeline tương đương |
-| Cardinality của map | 14 raw | 14 normalized và 14 outcomes |
-| Parse amount | E04 amount `"bad"` | `INVALID_AMOUNT` riêng |
-| Parse time | E13 không có offset | `INVALID_TIMESTAMP` riêng |
-| Duplicate event | E02 và `" e02 "` | Đếm 1 duplicate, chỉ cộng một lần |
-| Duplicate cùng ID khác amount | Thay payload E02 | CONFLICT, không âm thầm chọn bản cuối |
-| Business filter | E03/E12 CANCELLED | FILTERED, không INVALID |
-| Reference lookup | E07/C99 | UNMATCHED có policy |
-| Ngày UTC→VN | E05 18:00Z 01/11 | Nhóm ngày 02/11 |
-| Báo cáo theo nhóm | 4 groups | 8 events, 500.000 VND |
-| Input bất biến | Chạy toàn pipeline | Raw records không đổi |
-| Map short-circuit | Terminal `anyMatch` | Không mong mọi mapper được gọi |
-| Stream single-use | `count` rồi `toList` trên cùng stream | Không cho dùng lại |
-| Null input | Collection chứa null | Outcome NULL_ROW hoặc guard trước dereference |
-| Parallel lambda | Shared ArrayList trong `forEach` | Thiết kế phải được sửa, không tin kết quả |
-| Random input order | Shuffle event order | Tổng theo group vẫn bằng nhau nếu dedup conflict policy ổn định |
-| Reference snapshot đổi | C01 chuyển vùng | Bản report mới có contract/lineage |
-| Retry event | Source redeliver E01 | Không cộng hai lần ở sink |
-| One-to-many join | Một order nhiều items | Giữ grain chính xác |
-| Source thiếu partition | Manifest yêu cầu P2 nhưng thiếu | Không công bố FULL report |
-| Watermark/late event | Event cũ tới trễ | Theo allowed lateness/correction |
-| Sink timeout sau commit | Retry mutation | Idempotency key ngăn trùng |
+| `map` normalization | `" paid "` | `PAID` |
+| Filter after normalize | `" paid "` | Keeps PAID record accurately |
+| Filter raw before normalize | `" paid "` | Detects omission; pipelines are not equivalent |
+| Map cardinality | 14 raw | 14 normalized and 14 outcomes |
+| Parse amount | E04 amount `"bad"` | Separate `INVALID_AMOUNT` |
+| Parse time | E13 missing offset | Separate `INVALID_TIMESTAMP` |
+| Duplicate event | E02 and `" e02 "` | Counts 1 duplicate, sums once |
+| Duplicate same ID diff amount | Alter E02 payload | CONFLICT, does not silently pick last |
+| Business filter | E03/E12 CANCELLED | FILTERED, not INVALID |
+| Reference lookup | E07/C99 | UNMATCHED handled per policy |
+| UTC→VN date | E05 18:00Z 01/11 | Grouped under 02/11 |
+| Grouped report | 4 groups | 8 events, 500,000 VND |
+| Immutable input | Run full pipeline | Raw records unchanged |
+| Short-circuit map | Terminal `anyMatch` | Do not expect all mappers called |
+| Single-use stream | `count` then `toList` on same stream | Reuse prohibited |
+| Null input | Collection containing null | `NULL_ROW` outcome or guard before dereference |
+| Parallel lambda | Shared ArrayList in `forEach` | Design must be fixed; never trust output |
+| Random input order | Shuffle event order | Group totals remain equal under stable dedup conflict policy |
+| Changing ref snapshot | C01 switches region | New report carries contract/lineage |
+| Event retry | Source redelivers E01 | Not summed twice at sink |
+| One-to-many join | One order many items | Exact grain preserved |
+| Missing source partition | Manifest expects P2 but missing | Do not publish FULL report |
+| Watermark/late event | Old event arrives late | Handled per allowed lateness/correction |
+| Sink timeout after commit | Retry mutation | Idempotency key prevents duplication |
 
-### 12.3. Kiểm thử thuần và property tests
+### 12.3. Pure tests and property tests
 
-Với một hàm `normalize` thuần túy, cùng input phải có cùng output. Với một `filter` dựa trên status đã normalize, thứ tự dòng vào khác nhau không được làm đổi tập event được giữ. Với `map` 1→1 không ném lỗi và terminal duyệt hết, số outcome phải bằng số input.
+For a pure `normalize` function, equal inputs must yield equal outputs. For a `filter` based on normalized status, differing input row orders must not change the set of retained events. For a 1→1 `map` that does not throw and runs under a full-traversal terminal, output outcome count must equal input count.
 
-Các property quan trọng:
+Key properties:
 
-- **Purity:** mapper không sửa raw/source/reference.
-- **Idempotent normalization:** normalize(normalize(x)) giữ cùng giá trị nghiệp vụ khi kiểu/hợp đồng cho phép.
-- **Stage counts:** source = good+bad; unique+duplicate = valid.
-- **Dedup conflict:** cùng ID khác payload không tùy ý giữ first/last.
-- **Group invariant:** sum counts và sum amounts đúng tập included.
-- **Reproducibility:** cùng snapshot/algorithm/reference/timezone cho cùng group map, bất kể chia partition hợp lệ.
-- **Replay safety:** cùng source event bị phát lại không làm tăng đóng góp đã công bố nếu sink idempotent theo hợp đồng.
-- **Boundary time:** event sát ranh ngày/cửa sổ được gán theo ZoneId đã chốt.
+- **Purity:** mappers do not modify raw/source/reference data.
+- **Idempotent normalization:** `normalize(normalize(x))` preserves the same business value where types/contracts allow.
+- **Stage counts:** `source = good + bad`; `unique + duplicate = valid`.
+- **Dedup conflict:** same ID with different payload never arbitrarily keeps first/last.
+- **Group invariant:** sum counts and sum amounts match the included set.
+- **Reproducibility:** same snapshot/algorithm/reference/timezone gives the same group map regardless of valid partition splits.
+- **Replay safety:** replaying the same source event does not inflate published contributions when the sink is idempotent per contract.
+- **Boundary time:** events near day/window boundaries are assigned per pinned `ZoneId`.
 
-Một tập test nhỏ PASS không thay thế kiểm thử tải hoặc fault injection, nhất là khi chuyển từ JVM đơn luồng sang cluster.
+Passing a small test suite does not replace load testing or fault injection, especially when moving from a single-threaded JVM to a cluster.
 
-### 12.4. Chỉ số giám sát hữu ích
+### 12.4. Useful monitoring metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `raw_records_total` | Số bản nguồn được quan sát |
-| `normalized_records_total` | Số outcome sau chuẩn hóa |
-| `parsed_valid_total` | Số bản hợp lệ |
-| `parsed_invalid_total{reason}` | Số bản lỗi từng loại |
-| `duplicate_events_total` | Số bản trùng đã loại |
-| `event_id_conflict_total` | Số ID trùng payload khác |
-| `filtered_records_total{reason}` | Số bản hợp lệ không thuộc KPI |
-| `unmatched_reference_total` | Số bản thiếu tham chiếu |
-| `included_records_total` | Số bản đóng góp |
-| `report_group_count` | Số nhóm đầu ra |
-| `report_revenue_vnd` | Tổng doanh thu theo contract |
-| `reference_lookup_latency_ms` | Độ trễ enrich |
-| `consumer_lag`/`watermark_lag` | Độ trễ nguồn và event time |
-| `outbox_pending_count` | Output cần chuyển nhưng chưa commit |
-| `reconciliation_failed_total` | Đếm lần đối soát sai |
+| `raw_records_total` | Source records observed |
+| `normalized_records_total` | Outcomes after normalization |
+| `parsed_valid_total` | Valid parsed records |
+| `parsed_invalid_total{reason}` | Invalid records by reason |
+| `duplicate_events_total` | Duplicate records eliminated |
+| `event_id_conflict_total` | Same-ID payload conflicts |
+| `filtered_records_total{reason}` | Valid records outside KPI |
+| `unmatched_reference_total` | Records missing reference lookup |
+| `included_records_total` | Contributing records |
+| `report_group_count` | Output group count |
+| `report_revenue_vnd` | Total revenue per contract |
+| `reference_lookup_latency_ms` | Enrichment latency |
+| `consumer_lag`/`watermark_lag` | Source and event-time lag |
+| `outbox_pending_count` | Pending outputs not yet committed |
+| `reconciliation_failed_total` | Count of failed reconciliations |
 
-Tránh gắn `eventId`/`orderId` làm metric label vô hạn; log/trace dùng để truy vết từng bản với retention và quyền truy cập phù hợp.
+Avoid using unbounded `eventId`/`orderId` values as metric labels; use logs/traces for per-record tracing with proper retention and access controls.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-1. **“`filter` giống `map` vì đều dùng lambda.”** Filter quyết định giữ/bỏ, map tạo một giá trị mới.
-2. **“`map` tự bỏ null.”** Null có thể tiếp tục qua stream.
-3. **“`filter` tự loại trùng.”** Duplicate hợp điều kiện vẫn xuất hiện.
-4. **“Cứ filter càng sớm càng tốt.”** Filter trước normalize có thể bỏ sai.
-5. **“Parse lỗi chỉ cần trả null.”** Mất reason và source lineage.
-6. **“INVALID và CANCELLED đều là filtered.”** Hai nhánh có ý nghĩa khác.
-7. **“Thiếu reference nghĩa là khách không hợp lệ.”** Có thể do CDC/reference chưa cập nhật.
-8. **“`Optional.empty` cũng là DB timeout.”** Cần outcome phân biệt lỗi hạ tầng.
-9. **“`map` luôn chạy ngay.”** Intermediate operations lazy.
-10. **“Cùng Stream dùng nhiều terminal operations được.”** Stream tiêu thụ một lần.
-11. **“Terminal `anyMatch` đã duyệt mọi event.”** Có thể short-circuit.
-12. **“`peek` phù hợp để ACK/ghi audit bắt buộc.”** Không nên.
-13. **“Mapper sửa source không ảnh hưởng stream.”** Vi phạm non-interference.
-14. **“`parallelStream` cho phép shared `HashMap`, `ArrayList` tùy ý.”** Race và sai dữ liệu.
-15. **“`Stream.toList()` luôn mutable.”** Java 17 trả list không sửa được.
-16. **“`Collectors.toList()` luôn trả `ArrayList`.”** API không hứa loại cụ thể.
-17. **“`map` có thể flatten nested collection.”** Muốn nhiều output phải dùng `flatMap`.
-18. **“`Map.get` một lần là join lịch sử đúng.”** Temporal join cần reference version/time semantics.
-19. **“`map(Order::amount)` giữ mọi thông tin đối soát.”** Có thể mất ID, source position và group lineage.
-20. **“`double` luôn chính xác khi cộng tiền.”** Có rounding/thứ tự cộng.
-21. **“Một event có đúng một đóng góp trong mọi KPI.”** Sliding windows hoặc join nhiều dòng có thể khác.
-22. **“`distinct` local trên từng partition bằng dedup toàn job.”** Event có thể xuyên partition.
-23. **“Map/filter đúng là checkpoint/ACK đúng.”** Stream API không có source/sink transaction.
-24. **“Lọc CANCELLED đủ xử lý correction.”** Có thể cần retraction và business version.
-25. **“Event nhận muộn thì nhóm theo processing time.”** Phải theo hợp đồng event time.
-26. **“Kết quả tổng tiền đúng thì từng vùng/ngày đúng.”** Có thể sai phân nhóm.
-27. **“Đổi timezone chỉ đổi nhãn.”** Có thể thay cả group boundaries.
-28. **“Có lỗi sink thì retry với mutationId mới.”** Dễ nhân side effect.
-29. **“Không thấy CME nghĩa là parallel stream an toàn.”** Concurrency correctness cần bảo vệ khác.
-30. **“Khi tải cao cứ filter bỏ event để giảm lag.”** Có thể làm mất dữ liệu nghiệp vụ.
+1. **"`filter` is just like `map` because both take lambdas."** Filter decides keep/drop; map produces a new value.
+2. **"`map` drops nulls automatically."** Nulls can continue through the stream.
+3. **"`filter` automatically deduplicates."** Matching duplicates still appear.
+4. **"Always filter as early as possible."** Filtering before normalization can drop valid records wrongly.
+5. **"On parse error, just return null."** Loses reason and source lineage.
+6. **"INVALID and CANCELLED are both filtered."** The two branches have distinct meanings.
+7. **"Missing reference means invalid customer."** May simply be unpropagated CDC/reference updates.
+8. **"`Optional.empty` also covers DB timeouts."** You need outcomes distinguishing infrastructure errors.
+9. **"`map` always runs immediately."** Intermediate operations are lazy.
+10. **"The same Stream supports multiple terminal operations."** Streams are consumed once.
+11. **"Terminal `anyMatch` visited every event."** It can short-circuit.
+12. **"`peek` is suitable for ACKs or mandatory audit writes."** It is not.
+13. **"Mapper modifying source doesn't affect the stream."** Violates non-interference.
+14. **"`parallelStream` lets you share `HashMap`, `ArrayList` freely."** Causes races and data corruption.
+15. **"`Stream.toList()` is always mutable."** Java 17 returns an unmodifiable list.
+16. **"`Collectors.toList()` always returns `ArrayList`."** API does not guarantee a concrete type.
+17. **"`map` can flatten nested collections."** Producing multiple outputs requires `flatMap`.
+18. **"A single `Map.get` is a correct historical join."** Temporal joins require reference version/time semantics.
+19. **"`map(Order::amount)` preserves all reconciliation info."** It can lose IDs, source positions, and group lineage.
+20. **"`double` is always accurate for adding money."** Suffers from rounding and addition-order drift.
+21. **"One event produces exactly one contribution in every KPI."** Sliding windows or multi-line joins differ.
+22. **"Local `distinct` per partition equals job-wide dedup."** Events can span partitions.
+23. **"Correct map/filter means checkpoints/ACKs are right."** Stream API lacks source/sink transactions.
+24. **"Filtering CANCELLED suffices to handle corrections."** Retractions and business versions may be required.
+25. **"Group late-arriving events by processing time."** Must follow the event-time contract.
+26. **"If total revenue is right, each region/day is right."** Groupings can have offsetting errors.
+27. **"Changing timezone only changes labels."** It can shift group boundaries.
+28. **"On sink error, retry with a new mutationId."** Risks duplicating side effects.
+29. **"No CME observed means parallel stream is safe."** Concurrency correctness requires proper safeguards.
+30. **"Under high load, just filter out events to reduce lag."** Risks losing business data.
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercises
 
-1. Nêu chữ ký của `filter` và `map`; kiểu lambda khác nhau thế nào?
-2. Với `[" paid ", "PAID", "CANCELLED"]`, viết pipeline normalize rồi filter.
-3. Hoán đổi thứ tự ở câu 2; chỉ ra input nào bị mất.
-4. Với input 100 phần tử, `map` thuần 1→1 hoàn tất bình thường tạo bao nhiêu phần tử?
-5. Có thể dùng `filter` để biến một input thành ba output không? Phép nào phù hợp?
-6. Tại sao `map(x -> null)` không có nghĩa x bị loại?
-7. `filter(Objects::nonNull)` giúp tránh lỗi nào và có thể làm mất thông tin gì?
-8. Viết `Predicate<Integer>` giữ số dương chẵn bằng `and`.
-9. Dùng `map(String::length)` để đổi `Stream<String>` thành `Stream<Integer>`.
-10. Dùng `mapToInt(String::length).sum()` để tính tổng độ dài các chuỗi.
-11. Một stream chỉ có intermediate operations đã thực thi hàm normalize chưa?
-12. Vì sao không thể gọi `count` rồi `toList` trên cùng `Stream`?
-13. `findFirst` hoặc `anyMatch` ảnh hưởng thế nào đến side effects trong mapper?
-14. Thiết kế `Good/Bad` cho parse amount/time mà không trả null.
-15. Viết hai nhánh `filter` để tách các `ParseOutcome` thành good và rejected.
-16. Nếu E02 xuất hiện hai lần với cùng payload, filter status PAID có loại trùng không?
-17. Nếu E02 xuất hiện với amount khác, nên xử lý conflict thế nào?
-18. Thiết kế `map` enrichment trả `Optional<Enriched>` và đếm unmatched.
-19. `Optional.empty` có đủ phân biệt reference không tồn tại với DB timeout không?
-20. Với 14 raw của bảng, tính `valid,invalid,duplicate,unique,filtered,paid,unmatched,included`.
-21. Tính bốn nhóm doanh thu theo ngày Việt Nam từ tám event included.
-22. Giải thích E05 UTC 18:00 ngày 01/11 thuộc ngày nghiệp vụ nào.
-23. Nếu bỏ global dedup E02, tổng tiền sẽ tăng bao nhiêu?
-24. Nếu dùng `Stream.toList()` rồi `add` vào kết quả, điều gì xảy ra?
-25. Khi cần `ArrayList` mutable, dùng collector nào để yêu cầu rõ loại dữ liệu?
-26. Vì sao map sang `BigDecimal` quá sớm gây mất lineage?
-27. Nếu batch có nhiều partition và một partition retry, cơ chế nào ngăn cộng partial hai lần?
-28. Tại sao local `distinct` không đủ khi E02 có trong hai worker?
-29. Nếu reference C01 đổi vùng giữa batch, cách chốt phiên bản nào giúp giữ tính nhất quán?
-30. Một event `eventTime=09:02` được nhận `processingTime=09:17`; có nên dùng `Instant.now` để lọc không?
-31. Với một correction từ amount 100.000 thành 120.000, mô tả retraction trước khi apply.
-32. Thiết kế test chứng minh mapper không sửa source `List`.
-33. Thiết kế test xác nhận các nhánh parse/dedup/filter/join không làm mất bản ghi bất ngờ.
-34. Nếu muốn `parallelStream` cho enrichment, cần giới hạn và tính chất thread-safe nào?
-35. Trình bày ma trận quan sát các counter và kết quả group để quyết định GO/NO-GO trước publish.
+1. State the signatures of `filter` and `map`; how do their lambda types differ?
+2. Given `[" paid ", "PAID", "CANCELLED"]`, write a pipeline that normalizes and then filters.
+3. Swap the order in Question 2; identify which input is lost.
+4. Given 100 input elements, how many elements does a pure 1→1 `map` that finishes normally produce?
+5. Can `filter` turn one input into three outputs? Which operation fits?
+6. Why does `map(x -> null)` not mean `x` was removed?
+7. What error does `filter(Objects::nonNull)` prevent, and what information might it lose?
+8. Write a `Predicate<Integer>` keeping even positive integers using `and`.
+9. Use `map(String::length)` to convert `Stream<String>` to `Stream<Integer>`.
+10. Use `mapToInt(String::length).sum()` to compute total string length.
+11. Has a stream with only intermediate operations executed the normalize function yet?
+12. Why can't you call `count` and then `toList` on the same `Stream`?
+13. How do `findFirst` or `anyMatch` affect side effects inside a mapper?
+14. Design `Good/Bad` for parsing amount/time without returning null.
+15. Write two `filter` branches to split `ParseOutcome` into good and rejected.
+16. If E02 appears twice with the same payload, does filtering for status PAID remove the duplicate?
+17. If E02 appears with differing amounts, how should the conflict be handled?
+18. Design an enrichment `map` returning `Optional<Enriched>` and count unmatched items.
+19. Is `Optional.empty` sufficient to distinguish a missing reference from a DB timeout?
+20. From the 14 raw rows in the table, compute `valid,invalid,duplicate,unique,filtered,paid,unmatched,included`.
+21. Compute the four Vietnam-date revenue groups from the eight included events.
+22. Explain which business date E05 (UTC 18:00 on 01/11) belongs to.
+23. If global dedup of E02 were omitted, by how much would total revenue inflate?
+24. If you use `Stream.toList()` and then call `add` on the result, what happens?
+25. When a mutable `ArrayList` is needed, which collector explicitly requests that type?
+26. Why does mapping to `BigDecimal` too early lose lineage?
+27. If a batch has multiple partitions and one partition retries, what mechanism prevents adding its partial twice?
+28. Why is local `distinct` insufficient when E02 arrives in two workers?
+29. If reference C01 changes region mid-batch, how does pinning versions maintain consistency?
+30. An event with `eventTime=09:02` arrives at `processingTime=09:17`; should `Instant.now` be used to filter it?
+31. For a correction from amount 100,000 to 120,000, describe retracting before applying.
+32. Design a test proving the mapper does not modify the source `List`.
+33. Design a test verifying that parse/dedup/filter/join branches do not drop records unexpectedly.
+34. If using `parallelStream` for enrichment, what limits and thread-safety properties are required?
+35. Present an observability matrix of counters and group results to make a GO/NO-GO decision before publishing.
 
-## 15. Tổng kết
+## 15. Summary
 
-**`filter` trả lời “giữ phần tử nào?”, `map` trả lời “mỗi phần tử được chuyển thành gì?”.** Filter giữ kiểu phần tử và có thể giảm số lượng; map có thể đổi kiểu và tạo một kết quả cho mỗi input đã được xử lý bình thường. Cả hai là **lazy intermediate operations**, nên không đặt thao tác bắt buộc như ACK, audit, database write hay bộ đếm correctness thiếu kiểm soát vào side effects của lambda.
+**`filter` answers "which elements to keep?", `map` answers "what is each element transformed into?"** Filter preserves element type and may decrease count; map can change types and produces one result per normally processed input. Both are **lazy intermediate operations**, so never place mandatory actions like ACKs, audits, database writes, or unguarded correctness counters inside lambda side effects.
 
-Một pipeline có thể được mô tả:
+A pipeline can be structured as:
 
 ```text
 raw
   → map(normalize)
   → map(parse to Good/Bad)
-  → filter(Good) / giữ Bad ở quarantine
+  → filter(Good) / keep Bad in quarantine
   → map(extract Event)
   → dedup/conflict handling
   → filter(business policy)
@@ -1335,6 +1335,6 @@ raw
   → publish
 ```
 
-Đối với **DATA_PROCESSING**, dùng filter/map đúng nghĩa chưa phải toàn bộ bảo đảm kết quả. Pipeline còn phải xử lý **source snapshot/offset, event-time windows, state, retry, backpressure, idempotency và output version**, đặc biệt khi xử lý batch, streaming và phân tán. Hãy giữ nhánh lỗi và lineage, kiểm tra đẳng thức nguồn→kết quả, so từng nhóm trước khi công bố.
+For **DATA_PROCESSING**, using `filter`/`map` properly is not the entire guarantee of results. Pipelines must also handle **source snapshots/offsets, event-time windows, state, retries, backpressure, idempotency, and output versions**, especially in batch, streaming, and distributed contexts. Preserve error branches and lineage, check source→result invariants, and compare per group before publishing.
 
-**Ghi nhớ:** Chuẩn hóa trước khi lọc nếu predicate cần giá trị chuẩn; `map` không thay `filter`, `filter` không thay dedup, và Java Stream không thay transaction/checkpoint của engine. Chỉ coi kết quả đáng tin khi **dữ liệu được phân loại rõ ràng, mỗi contribution được tính đúng một lần theo hợp đồng, và báo cáo được đối soát nhất quán từ nguồn tới đầu ra**.
+**Remember:** Normalize before filtering if predicates depend on canonical values; `map` does not replace `filter`, `filter` does not replace dedup, and Java Streams do not replace engine transactions/checkpoints. Trust results only when **data is explicitly classified, each contribution is counted exactly once per contract, and reports reconcile consistently from source to output**.

@@ -1,108 +1,108 @@
-# Chọn bộ phiên bản tương thích giữa Java, Hibernate, Jakarta Persistence và JDBC driver
+# Choosing a Compatible Version Stack Across Java, Hibernate, Jakarta Persistence, and the JDBC Driver
 
-Trong một ứng dụng Java dùng Hibernate để lưu dữ liệu vào cơ sở dữ liệu quan hệ, việc chọn phiên bản không dừng ở câu hỏi “Hibernate bản mới nhất là bao nhiêu?”. Cần chọn **một bộ phiên bản hoạt động được cùng nhau**: Java runtime, Hibernate ORM, Jakarta Persistence API, JDBC driver và phiên bản database server. Nếu dự án sử dụng Spring Boot, Quarkus hoặc application server, nền tảng đó còn đặt thêm ràng buộc về dependency và vòng đời hỗ trợ.
+In a Java application using Hibernate to persist data into a relational database, choosing versions does not stop at asking "what is the latest Hibernate version?". You need to choose **a version stack that works together**: the Java runtime, Hibernate ORM, Jakarta Persistence API, JDBC driver, and database server version. If the project uses Spring Boot, Quarkus, or an application server, that platform also imposes additional dependency and support-lifecycle constraints.
 
-Bài học này giải thích cách xác định các ràng buộc, đọc ma trận tương thích, chọn bộ phiên bản phù hợp cho dự án mới hoặc dự án đang bảo trì, khai báo dependency bằng Gradle/Maven và nhận diện những lỗi phát sinh khi phối phiên bản sai.
+This lesson explains how to identify constraints, read compatibility matrices, choose an appropriate version stack for a new or maintained project, declare dependencies with Gradle/Maven, and recognize errors that arise when mixing incompatible versions.
 
-> **Phạm vi thời gian:** các phiên bản minh họa và trạng thái phát hành trong bài được đối chiếu với tài liệu nhà cung cấp vào **15/11/2026**. Các bản vá và chính sách hỗ trợ tiếp tục thay đổi; trước khi nâng cấp hoặc triển khai, hãy xác nhận lại trên trang phát hành chính thức. **Ví dụ dependency là cấu hình minh họa có phiên bản cố định, không phải lời khẳng định chúng luôn là bản mới nhất.**
+> **Time scope:** the illustrative versions and release statuses in this lesson were checked against vendor documentation on **2026-11-15**. Patches and support policies continue to change; before upgrading or deploying, re-verify on the official release pages. **Dependency examples are illustrative configurations with pinned versions, not a claim that they are always the latest releases.**
 
-## 1. Hiểu đúng vai trò của từng thành phần
+## 1. Understanding the Role of Each Component
 
-| Thành phần | Vai trò | Ràng buộc cần kiểm tra |
+| Component | Role | Constraints to Check |
 | --- | --- | --- |
-| **Java/JDK/JRE** | Chạy bytecode của ứng dụng và thư viện, cung cấp `java.sql`/`javax.sql` | Mức Java thấp nhất của thư viện, Java được kiểm thử/hỗ trợ, phiên bản dùng biên dịch và chạy |
-| **Hibernate ORM** | ORM provider quản lý entity, ánh xạ, SQL, persistence context | Hỗ trợ Java nào, triển khai phiên bản Jakarta Persistence nào, tương thích database/dialect và framework nào |
-| **Jakarta Persistence API** | Chuẩn API `jakarta.persistence.*` cho entity, `EntityManager`, JPQL... | Phiên bản đặc tả mà Hibernate provider triển khai, namespace API, yêu cầu của framework/application server |
-| **JDBC API** | API kết nối/query chuẩn thuộc JDK, ví dụ `Connection`, `PreparedStatement` | Mức JDBC do JDK cung cấp; các khả năng JDBC mà driver thực sự hỗ trợ |
-| **JDBC driver** | Triển khai kết nối tới một loại cơ sở dữ liệu nhất định | Java tối thiểu, database server được hỗ trợ, protocol, TLS/authentication, mức JDBC thực hiện |
-| **Database server** | Cơ sở dữ liệu thực sự lưu và truy vấn dữ liệu | Phiên bản server, kiểu dữ liệu, cú pháp SQL/dialect, tính năng driver và ORM hỗ trợ |
-| **Framework/container (nếu có)** | Quản lý dependency, datasource, transaction và tích hợp JPA | Phiên bản Hibernate/Jakarta Persistence do BOM hoặc runtime cung cấp |
+| **Java/JDK/JRE** | Runs application and library bytecode, provides `java.sql`/`javax.sql` | Minimum Java level of libraries, tested/supported Java versions, versions used to compile and run |
+| **Hibernate ORM** | ORM provider managing entities, mappings, SQL, persistence context | Which Java versions are supported, which Jakarta Persistence version is implemented, compatible databases/dialects and frameworks |
+| **Jakarta Persistence API** | Standard `jakarta.persistence.*` API for entities, `EntityManager`, JPQL, etc. | Specification version implemented by the Hibernate provider, API namespace, framework/application server requirements |
+| **JDBC API** | Standard connection/query API included in the JDK, e.g., `Connection`, `PreparedStatement` | JDBC level provided by the JDK; JDBC capabilities the driver actually supports |
+| **JDBC driver** | Connection implementation for a specific database type | Minimum Java, supported database servers, protocol, TLS/authentication, JDBC level implemented |
+| **Database server** | The database that actually stores and queries data | Server version, data types, SQL/dialect syntax, features supported by the driver and ORM |
+| **Framework/container (if any)** | Manages dependencies, datasource, transactions, and JPA integration | Hibernate/Jakarta Persistence versions provided by the BOM or runtime |
 
-Một luồng phổ biến:
+A typical flow:
 
 ```text
-Ứng dụng (biên dịch và chạy bằng Java đã chọn)
+Application (compiled and run with the chosen Java version)
   └─ Jakarta Persistence API
-      └─ Hibernate ORM (provider thực thi API)
-          └─ JDBC API của Java + JDBC driver của hãng CSDL
+      └─ Hibernate ORM (provider implementing the API)
+          └─ Java JDBC API + vendor JDBC driver
               └─ PostgreSQL / MySQL / Oracle / SQL Server / ...
 
-Nếu dùng Spring Boot:
-Ứng dụng → Spring Data JPA / EntityManager → Hibernate → JDBC driver → database
+If using Spring Boot:
+Application → Spring Data JPA / EntityManager → Hibernate → JDBC driver → database
                     ↑
-              Spring Boot BOM quản lý nhiều phiên bản phụ thuộc
+              Spring Boot BOM manages many dependency versions
 ```
 
-**Không được đánh đồng các số phiên bản**: Hibernate `7.x` không có nghĩa cần Jakarta Persistence `7.x`; Jakarta Persistence `3.2` không phải JDBC `3.2`; PostgreSQL JDBC driver `42.7.x` cũng không liên quan tới Hibernate `7.x` theo cách đánh số.
+**Do not equate version numbers**: Hibernate `7.x` does not mean you need Jakarta Persistence `7.x`; Jakarta Persistence `3.2` is not JDBC `3.2`; PostgreSQL JDBC driver `42.7.x` is also unrelated to Hibernate `7.x` in its numbering scheme.
 
-## 2. Tương thích là giao của nhiều điều kiện
+## 2. Compatibility Is the Intersection of Multiple Conditions
 
-Một bộ công nghệ chỉ có thể được chọn khi đồng thời thỏa mãn các điều kiện:
+A technology stack can only be chosen when all conditions are satisfied simultaneously:
 
 ```text
-Java runtime hỗ trợ Hibernate
+Java runtime supports Hibernate
             ∩
-Hibernate triển khai Jakarta Persistence API dự kiến
+Hibernate implements the target Jakarta Persistence API
             ∩
-JDBC driver chạy được trên Java runtime
+JDBC driver runs on the Java runtime
             ∩
-JDBC driver hỗ trợ database server
+JDBC driver supports the database server
             ∩
-Hibernate hỗ trợ dialect/version của database
+Hibernate supports the database dialect/version
             ∩
-Framework/container (nếu dùng) cho phép tổ hợp này
+Framework/container (if used) allows this combination
             =
-         Bộ phiên bản có thể sử dụng
+         Usable version stack
 ```
 
-Sau khi đáp ứng điều kiện kỹ thuật còn cần xem xét **trạng thái bảo trì**, bản vá bảo mật, lịch nâng cấp và khả năng chạy kiểm thử tích hợp. “Chương trình khởi động được” chưa chứng minh mọi tính năng, kiểu dữ liệu, transaction và migration đều tương thích.
+After satisfying the technical conditions, you must also consider **maintenance status**, security patches, upgrade schedules, and the ability to run integration tests. "The program starts up" does not prove that all features, data types, transactions, and migrations are compatible.
 
-### 2.1. Ba khái niệm dễ bị nhầm
+### 2.1. Three Easily Confused Concepts
 
-1. **Java tối thiểu để chạy:** thư viện được biên dịch cho một mức class-file nhất định. Java runtime cũ hơn không thể nạp các lớp đòi hỏi class-file mới.
-2. **Java được hỗ trợ/kiểm thử:** danh sách JDK mà nhà cung cấp công bố. Một JDK ngoài danh sách có thể chạy một số trường hợp nhưng chưa được bảo đảm trong ma trận công khai.
-3. **Java dùng để build chính Hibernate:** có thể khác Java runtime cần để chạy artifact đã phát hành. Đọc mục yêu cầu đối với **artifact/ứng dụng**, đừng nhầm với yêu cầu dành cho người đóng góp xây Hibernate từ mã nguồn.
+1. **Minimum Java to run:** libraries are compiled for a specific class-file level. An older Java runtime cannot load classes that require a newer class-file version.
+2. **Supported/tested Java:** the list of JDKs published by the vendor. A JDK outside the list may run some cases, but is not guaranteed in the public matrix.
+3. **Java used to build Hibernate itself:** may differ from the Java runtime needed to run the published artifact. Read the requirements section for **artifacts/applications**, and do not confuse it with requirements for contributors building Hibernate from source.
 
-Tương tự, **JDBC API level** và **phiên bản driver** là hai thông số khác nhau. Ví dụ, Java 21 có các JDBC API của JDK hiện đại, nhưng một driver công bố triển khai JDBC 4.2 có thể chưa cung cấp đầy đủ các lời gọi bổ sung của JDBC 4.3. Nó vẫn có thể chạy trên Java 21 nếu nhà cung cấp xác nhận hỗ trợ JDK này và ứng dụng chỉ dùng các khả năng được driver triển khai.
+Similarly, **JDBC API level** and **driver version** are two different parameters. For example, Java 21 includes the JDBC APIs of a modern JDK, but a driver declaring JDBC 4.2 compliance might not provide all additional calls from JDBC 4.3. It can still run on Java 21 if the vendor confirms support for that JDK and the application only uses capabilities implemented by the driver.
 
-## 3. Ma trận Java – Hibernate – Jakarta Persistence
+## 3. Java – Hibernate – Jakarta Persistence Matrix
 
-Hibernate công bố các phiên bản Java và Jakarta Persistence tương thích theo **dòng phát hành**. Bảng dưới đây dựa trên [Hibernate ORM releases](https://hibernate.org/orm/releases/) và trang từng dòng phát hành tại thời điểm 15/11/2026:
+Hibernate publishes compatible Java and Jakarta Persistence versions by **release series**. The table below is based on [Hibernate ORM releases](https://hibernate.org/orm/releases/) and individual release series pages as of 2026-11-15:
 
-| Dòng Hibernate ORM | Java được liệt kê trong ma trận chính thức | Jakarta Persistence | Trạng thái phát hành tại thời điểm đối chiếu |
+| Hibernate ORM Series | Java Listed in the Official Matrix | Jakarta Persistence | Release Status at Reference Date |
 | --- | --- | --- | --- |
 | **7.4** | 17, 21, 25, 26 | **3.2** | Latest stable |
 | **7.2** | 17, 21, 25 | **3.2** | Limited support |
-| **6.6** | 11, 17, 21; Java 25 từ 6.6.40+, Java 26 từ 6.6.49+ | **3.1** | Limited support |
-| **8.0** | Dòng phát triển, chưa chọn làm mặc định cho production | **4.0** | Development, không xem là dòng stable |
+| **6.6** | 11, 17, 21; Java 25 from 6.6.40+, Java 26 from 6.6.49+ | **3.1** | Limited support |
+| **8.0** | Development branch, not chosen as production default | **4.0** | Development, not considered a stable series |
 
-Nguồn trực tiếp: [Hibernate 7.4](https://hibernate.org/orm/releases/7.4/), [Hibernate 7.2](https://hibernate.org/orm/releases/7.2/), [Hibernate 6.6](https://hibernate.org/orm/releases/6.6/).
+Direct sources: [Hibernate 7.4](https://hibernate.org/orm/releases/7.4/), [Hibernate 7.2](https://hibernate.org/orm/releases/7.2/), [Hibernate 6.6](https://hibernate.org/orm/releases/6.6/).
 
-**Cách đọc đúng:**
+**How to read it correctly:**
 
-- Nếu tổ chức phải chạy **Java 11**, Hibernate ORM **6.6** là một nhánh được liệt kê hỗ trợ Java 11; không nên tự ghép Hibernate 7.4 vào Java 11.
-- Với **Java 17 hoặc Java 21** trong dự án mới, Hibernate **7.4 + Jakarta Persistence 3.2** là một lựa chọn nằm trong ma trận trên, nếu framework/container và database cũng phù hợp.
-- Với code và runtime đang ở **Hibernate 6.6 + Jakarta Persistence 3.1**, nâng lên Hibernate 7.x không chỉ là đổi một version: cần kiểm tra API, mapping, query và migration guide.
-- Nếu đang dùng Java 25/26, lưu ý điều kiện **bản vá tối thiểu trong dòng Hibernate 6.6**. Chỉ nhìn `6.6` mà bỏ qua `.40+` hoặc `.49+` dễ dẫn tới kết luận sai.
-- Một dòng phát hành có thể bị hạ mức hỗ trợ sau này. Ưu tiên chính sách bảo trì chính thức và đường nâng cấp đã được kiểm thử thay vì tự chọn phiên bản cao nhất.
+- If your organization must run **Java 11**, Hibernate ORM **6.6** is a branch listed as supporting Java 11; you should not arbitrarily pair Hibernate 7.4 with Java 11.
+- With **Java 17 or Java 21** in a new project, Hibernate **7.4 + Jakarta Persistence 3.2** is an option within the matrix above, provided the framework/container and database also align.
+- With code and runtime currently on **Hibernate 6.6 + Jakarta Persistence 3.1**, upgrading to Hibernate 7.x is not just changing one version: you need to check APIs, mappings, queries, and migration guides.
+- If using Java 25/26, note the **minimum patch requirement within the Hibernate 6.6 series**. Only looking at `6.6` while ignoring `.40+` or `.49+` easily leads to wrong conclusions.
+- A release series may be downgraded in support level later. Prioritize official maintenance policies and tested upgrade paths instead of blindly choosing the highest version.
 
-> Dữ liệu ma trận là **những phiên bản Java được nhà cung cấp nêu rõ**, không có nghĩa mọi số Java nằm giữa đều mặc nhiên nhận cùng mức hỗ trợ. Khi có nhu cầu dùng JDK khác, hãy đọc lại compatibility policy, release notes và kết quả kiểm thử hiện hành.
+> Matrix data lists **Java versions explicitly stated by the vendor**, which does not mean every Java number in between automatically receives the same level of support. When you need a different JDK, review the current compatibility policy, release notes, and test results.
 
-## 4. Chọn Jakarta Persistence theo Hibernate, không chọn độc lập
+## 4. Choose Jakarta Persistence Based on Hibernate, Not Independently
 
-Jakarta Persistence được cung cấp dưới dạng API artifact thường gặp:
+Jakarta Persistence is commonly provided as an API artifact:
 
 ```text
 jakarta.persistence:jakarta.persistence-api:<version>
 ```
 
-Hibernate ORM thường dùng dependency:
+Hibernate ORM typically uses the dependency:
 
 ```text
 org.hibernate.orm:hibernate-core:<version>
 ```
 
-Mỗi Hibernate provider triển khai một mức Jakarta Persistence cụ thể. Với các dòng đang minh họa:
+Each Hibernate provider implements a specific Jakarta Persistence level. For the illustrated series:
 
 ```text
 Hibernate ORM 6.6   → Jakarta Persistence 3.1
@@ -110,12 +110,12 @@ Hibernate ORM 7.2   → Jakarta Persistence 3.2
 Hibernate ORM 7.4   → Jakarta Persistence 3.2
 ```
 
-Không nên khai báo `jakarta.persistence-api:3.2` một cách độc lập rồi giữ Hibernate 6.6 chỉ vì muốn có “API mới nhất”: code có thể biên dịch khi thấy method mới nhưng provider 6.6 không cam kết triển khai hành vi Jakarta Persistence 3.2. Ngược lại, ép API 3.1 trong khi provider được xây cho 3.2 có thể thiếu interface/method mà provider kỳ vọng và gây lỗi khi khởi động hoặc gọi tính năng.
+Do not declare `jakarta.persistence-api:3.2` independently while keeping Hibernate 6.6 just to get "the newest API": code may compile when it sees new methods, but the 6.6 provider does not guarantee Jakarta Persistence 3.2 behavior. Conversely, forcing API 3.1 when the provider is built for 3.2 can omit interfaces/methods expected by the provider and cause errors at startup or when invoking features.
 
-Một lưu ý đặc biệt đối với hệ thống cũ: **`javax.persistence.*` và `jakarta.persistence.*` là hai namespace khác nhau**, không thể sửa bằng cách tăng version ngẫu nhiên. Jakarta Persistence 3.x dùng `jakarta.persistence.*`; nhiều ứng dụng dựa trên JPA 2.x dùng `javax.persistence.*`. Việc nâng Hibernate và Jakarta Persistence có thể cần thay import, cấu hình và dependency liên quan trong toàn bộ ứng dụng.
+A special note for legacy systems: **`javax.persistence.*` and `jakarta.persistence.*` are two different namespaces**, which cannot be fixed by bumping versions arbitrarily. Jakarta Persistence 3.x uses `jakarta.persistence.*`; many JPA 2.x-based applications use `javax.persistence.*`. Upgrading Hibernate and Jakarta Persistence may require updating imports, configurations, and related dependencies across the entire application.
 
 ```java
-// Entity theo Jakarta Persistence 3.x
+// Entity using Jakarta Persistence 3.x
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 
@@ -128,53 +128,53 @@ public class Product {
 }
 ```
 
-`java.sql.Connection` và `javax.sql.DataSource` **vẫn giữ package của Java/JDBC**, không đổi thành `jakarta.sql.*`.
+`java.sql.Connection` and `javax.sql.DataSource` **remain in the Java/JDBC packages** and do not change to `jakarta.sql.*`.
 
-## 5. Chọn JDBC driver: kiểm tra cả Java lẫn database server
+## 5. Choosing a JDBC Driver: Check Both Java and the Database Server
 
-Hibernate và Jakarta Persistence không thay thế JDBC driver. Mỗi DBMS có driver phù hợp với giao thức của nó. Khi lựa chọn, luôn tra **tài liệu driver của nhà cung cấp** theo ít nhất bốn chiều:
+Hibernate and Jakarta Persistence do not replace the JDBC driver. Each DBMS has a driver matching its protocol. When choosing one, always consult **the vendor's driver documentation** along at least four dimensions:
 
-1. **JDK runtime tối thiểu / JDK được kiểm thử.** Một driver biên dịch cho Java mới hơn runtime thực tế có thể gây `UnsupportedClassVersionError`.
-2. **Database server tương thích.** Driver mới có thể ngừng hỗ trợ giao thức hoặc server cũ; driver cũ có thể không hiểu authentication hay đặc tính của server mới.
-3. **Tính năng JDBC và vendor-specific.** Kiểm tra hỗ trợ `java.time`, generated keys, batch, transaction, kiểu JSON/ARRAY, streaming và timeout nếu ứng dụng cần.
-4. **TLS, authentication, chính sách vá lỗi.** Chọn release còn được bảo trì và đáp ứng hạ tầng bảo mật, tránh giữ driver cũ chỉ vì kết nối thử thành công.
+1. **Minimum / tested JDK runtime.** A driver compiled for a newer Java version than the actual runtime can cause `UnsupportedClassVersionError`.
+2. **Compatible database servers.** Newer drivers may drop support for older protocols or servers; older drivers may not understand authentication or features of newer servers.
+3. **JDBC and vendor-specific features.** Check support for `java.time`, generated keys, batching, transactions, JSON/ARRAY types, streaming, and timeouts if the application requires them.
+4. **TLS, authentication, patching policy.** Choose a release that is still maintained and meets security infrastructure requirements, avoiding keeping an old driver simply because a test connection succeeded.
 
-### 5.1. Ví dụ với PostgreSQL
+### 5.1. PostgreSQL Example
 
-Driver PostgreSQL phổ biến có coordinates:
+The common PostgreSQL driver has coordinates:
 
 ```text
 org.postgresql:postgresql:<version>
 ```
 
-Theo [trang tải pgJDBC](https://jdbc.postgresql.org/download/) tại thời điểm đối chiếu, bản **42.7.14** yêu cầu **Java 8 trở lên** và cung cấp biến thể JDBC 4.2 cho Java 8+. Tài liệu cũng lưu ý driver mới không còn bảo đảm hoạt động với các PostgreSQL server quá cũ; do đó phải xem cả version server, không chỉ JDK.
+According to the [pgJDBC download page](https://jdbc.postgresql.org/download/) at the reference date, version **42.7.14** requires **Java 8 or higher** and provides the JDBC 4.2 variant for Java 8+. The documentation also notes that newer drivers no longer guarantee compatibility with very old PostgreSQL servers; therefore, you must check the server version as well, not just the JDK.
 
-Một dự án Java 21 dùng Hibernate 7.4, Jakarta Persistence 3.2 và PostgreSQL có thể chọn `org.postgresql:postgresql:42.7.14`, rồi xác nhận phiên bản PostgreSQL server hiện có được pgJDBC và Hibernate hỗ trợ. **Số `42.7.14` là số phát hành của driver, không phải JDBC API 42.7.14.**
+A Java 21 project using Hibernate 7.4, Jakarta Persistence 3.2, and PostgreSQL can choose `org.postgresql:postgresql:42.7.14`, then verify that the existing PostgreSQL server version is supported by both pgJDBC and Hibernate. **The number `42.7.14` is the driver's release number, not JDBC API 42.7.14.**
 
-### 5.2. Ví dụ với MySQL
+### 5.2. MySQL Example
 
-Driver chính thức dùng coordinates:
+The official driver uses coordinates:
 
 ```text
 com.mysql:mysql-connector-j:<version>
 ```
 
-Theo [MySQL Connector/J compatibility guide](https://dev.mysql.com/doc/connector-j/en/connector-j-versions.html), tại thời điểm đối chiếu dòng Connector/J **26.10** công bố chạy trên **JRE 8+**, triển khai **JDBC 4.2** và hỗ trợ **MySQL Server 8.4+**. Đây là ví dụ rõ ràng rằng **phiên bản server quyết định lựa chọn driver**; không thể chỉ suy từ JDK rằng driver sẽ tương thích với mọi MySQL server cũ.
+According to the [MySQL Connector/J compatibility guide](https://dev.mysql.com/doc/connector-j/en/connector-j-versions.html), at the reference date the Connector/J **26.10** series states it runs on **JRE 8+**, implements **JDBC 4.2**, and supports **MySQL Server 8.4+**. This is a clear example that **the server version drives driver selection**; you cannot infer from the JDK alone that the driver will be compatible with any older MySQL server.
 
-### 5.3. Với Oracle Database hoặc SQL Server
+### 5.3. For Oracle Database or SQL Server
 
-- **Oracle JDBC:** ngoài version, nhà cung cấp thường có biến thể artifact theo mức JDK, ví dụ các tên `ojdbc...`; chọn theo bảng hỗ trợ Java–Oracle Database và hướng dẫn driver chính thức, kiểm tra xác thực/TLS.
-- **Microsoft SQL Server JDBC:** một số artifact có classifier hoặc cách phát hành chỉ rõ JRE mục tiêu; xem bảng tương thích giữa driver release, JDK và SQL Server/Azure SQL, đồng thời kiểm tra TLS/encryption.
+- **Oracle JDBC:** besides version, the vendor often publishes artifact variants per JDK level, such as `ojdbc...` names; choose according to the Java–Oracle Database support matrix and official driver guide, checking authentication/TLS.
+- **Microsoft SQL Server JDBC:** some artifacts have classifiers or release formats specifying the target JRE; check the compatibility table between driver release, JDK, and SQL Server/Azure SQL, while verifying TLS/encryption.
 
-Không áp dụng phiên bản PostgreSQL hoặc MySQL ở ví dụ trên cho các DBMS khác. Driver khác hãng không phải phần mềm thay thế ngang hàng cho nhau.
+Do not apply the PostgreSQL or MySQL versions in the examples above to other DBMSs. Drivers from different vendors are not drop-in equivalents for each other.
 
-## 6. Cân nhắc database dialect và schema
+## 6. Considering Database Dialect and Schema
 
-Tổ hợp “Java + Hibernate + Jakarta Persistence + driver” vẫn có thể không vận hành đúng khi **phiên bản database** nằm ngoài phạm vi được ORM hỗ trợ. Hibernate dùng thông tin dialect để sinh SQL, lựa chọn cú pháp phân trang, kiểu dữ liệu, identity/sequence, khóa và các biểu thức có tính đặc thù DBMS.
+A "Java + Hibernate + Jakarta Persistence + driver" combination can still fail to operate properly when the **database version** falls outside what the ORM supports. Hibernate uses dialect information to generate SQL and select pagination syntax, data types, identity/sequence handling, locking, and DBMS-specific expressions.
 
-Ví dụ, hai PostgreSQL server khác đời có thể khác khả năng hỗ trợ kiểu dữ liệu hoặc các chức năng SQL; một driver bắt tay kết nối thành công chưa đảm bảo mọi `DDL`, `INSERT`, `SELECT`, pagination và transaction do Hibernate tạo ra đều tương thích.
+For example, two PostgreSQL server generations may differ in supported data types or SQL features; a driver completing a connection handshake does not guarantee that every `DDL`, `INSERT`, `SELECT`, pagination, and transaction generated by Hibernate will be compatible.
 
-Khi xác định bộ phiên bản, ghi lại:
+When specifying a version stack, record:
 
 ```yaml
 runtimeJava: 21
@@ -182,59 +182,59 @@ hibernateOrm: 7.4.x
 jakartaPersistence: 3.2
 jdbcDriver: org.postgresql:postgresql:42.7.14
 database: PostgreSQL
-databaseServer: "phiên bản triển khai thực tế"
+databaseServer: "actual deployed version"
 platform: "Java SE / Spring Boot / Quarkus / Jakarta EE"
 ```
 
-Tập dữ liệu này thể hiện đầy đủ các điều kiện cần tra cứu. Không tự điền một phiên bản database chưa được xác nhận. Với hệ thống có nhiều môi trường, kiểm tra cả database staging, production, bản cloud managed và giới hạn nâng cấp của từng nơi.
+This dataset captures all conditions that need verification. Do not fill in an unverified database version. For multi-environment systems, check staging, production, cloud-managed database versions, and upgrade limits in each environment.
 
-## 7. Quy trình chọn phiên bản cho dự án mới
+## 7. Step-by-Step Process for Choosing Versions in a New Project
 
-### Bước 1 — Chốt Java runtime mục tiêu
+### Step 1 — Lock the Target Java Runtime
 
-Chọn JDK được tổ chức hỗ trợ và phù hợp môi trường triển khai, ví dụ **Java 21**. Phân biệt rõ `java -version` trên máy build, JDK được Gradle/Maven dùng để compile, và `java -version` trong Docker/server. Nếu môi trường chạy Java 17 nhưng code được biên dịch ra class-file Java 21, ứng dụng không khởi động được dù dependency Hibernate hoàn toàn tương thích Java 17.
+Choose a JDK supported by your organization and suitable for the deployment environment, e.g., **Java 21**. Clearly distinguish `java -version` on the build machine, the JDK used by Gradle/Maven to compile, and `java -version` in Docker/server. If the runtime runs Java 17 while code is compiled to Java 21 class files, the application will not start even if Hibernate dependencies are completely Java 17 compatible.
 
-Đặt Java toolchain hoặc `--release` để kiểm soát đầu ra biên dịch; không chỉ dựa vào phiên bản Java đang được cài trên laptop.
+Configure a Java toolchain or `--release` to control compilation output; do not rely solely on whichever Java version happens to be installed on a laptop.
 
-### Bước 2 — Kiểm tra framework/container trước khi chọn Hibernate
+### Step 2 — Check the Framework/Container Before Choosing Hibernate
 
-Nếu dùng **Spring Boot**, **Quarkus**, **WildFly** hoặc application server khác, mở bảng tương thích và dependency management của **đúng phiên bản framework**. Các nền tảng này thường kiểm thử một tập Hibernate/Jakarta Persistence cụ thể.
+If using **Spring Boot**, **Quarkus**, **WildFly**, or another application server, open the compatibility matrix and dependency management of **that exact framework version**. These platforms typically test a specific Hibernate/Jakarta Persistence set.
 
-Ví dụ ở thời điểm đối chiếu, bảng Hibernate cho thấy **Hibernate ORM 7.4** được liệt kê với **Spring Boot 4.1**; Hibernate **6.6** được liệt kê với **Spring Boot 3.4–3.5**. Điều này không có nghĩa nên đổi Hibernate của một dự án Boot 3.x sang 7.4 bằng một dòng dependency override. Với ứng dụng Spring Boot, thông thường hãy để **BOM/dependency management của Boot chọn phiên bản ORM** trước, rồi thay đổi có chủ đích khi có tài liệu tích hợp chứng minh phù hợp.
+For example, at the reference date, the Hibernate table shows **Hibernate ORM 7.4** listed with **Spring Boot 4.1**; Hibernate **6.6** is listed with **Spring Boot 3.4–3.5**. This does not mean you should swap Hibernate in a Boot 3.x project to 7.4 via a one-line dependency override. In a Spring Boot application, you normally let **Boot's BOM/dependency management select the ORM version** first, and only change it deliberately when integration documentation proves compatibility.
 
-### Bước 3 — Chọn dòng Hibernate được bảo trì phù hợp Java
+### Step 3 — Choose a Maintained Hibernate Series Matching Java
 
-Dùng [ma trận Hibernate ORM](https://hibernate.org/orm/releases/) để xác định dòng tương thích, xem chính sách maintenance và ghi nhận **phiên bản patch** cụ thể. Không chọn `7.+`, `latest.release`, `SNAPSHOT` hoặc version range động cho bản build cần tái hiện.
+Use the [Hibernate ORM matrix](https://hibernate.org/orm/releases/) to identify compatible series, check maintenance policies, and note a specific **patch version**. Do not choose `7.+`, `latest.release`, `SNAPSHOT`, or dynamic version ranges for builds that need to be reproducible.
 
-### Bước 4 — Lấy mức Jakarta Persistence từ ma trận Hibernate
+### Step 4 — Derive the Jakarta Persistence Level from the Hibernate Matrix
 
-Ví dụ đã chọn Hibernate 7.4 thì dùng API Jakarta Persistence **3.2**, thay vì tự nâng API độc lập. Nếu dùng dependency management của framework, để nó phối hợp API và provider; chỉ khai báo trực tiếp khi cần và tránh tạo phiên bản trùng.
+For example, if you chose Hibernate 7.4, use the Jakarta Persistence **3.2** API rather than upgrading the API independently. If using a framework's dependency management, let it align the API and provider; declare directly only when necessary and avoid duplicate versions.
 
-### Bước 5 — Chọn đúng JDBC driver cho database đang dùng
+### Step 5 — Choose the Right JDBC Driver for Your Database
 
-Tra tài liệu driver theo **Java runtime + database server version**. Kiểm tra cả các yêu cầu TLS/authentication và kiểu dữ liệu cụ thể, sau đó chọn bản vá được bảo trì. Không coi “Java 21 chạy được driver” là bằng chứng “driver hỗ trợ database của hệ thống”.
+Check driver documentation for **Java runtime + database server version**. Check TLS/authentication requirements and specific data types as well, then pick a maintained patch. Do not treat "Java 21 can load the driver" as proof that "the driver supports our database".
 
-### Bước 6 — Khóa dependency và ghi nhận bộ phiên bản
+### Step 6 — Pin Dependencies and Record the Version Stack
 
-Khai báo phiên bản cố định hoặc dùng BOM/version catalog/lockfile phù hợp, giữ dependency resolution nhất quán giữa môi trường CI và máy phát triển. Lưu lại Java runtime, phiên bản thực tế của Hibernate/API/driver, database và framework để việc debug sau này có đủ ngữ cảnh.
+Declare fixed versions or use an appropriate BOM/version catalog/lockfile to keep dependency resolution consistent between CI and developer machines. Record the Java runtime, actual Hibernate/API/driver versions, database, and framework so future debugging has full context.
 
-### Bước 7 — Xác nhận khả năng tích hợp thực tế
+### Step 7 — Verify Real Integration
 
-Sau khi hoàn thiện bộ phiên bản cho một dự án đang triển khai, cần xác nhận ứng dụng mở được kết nối, tạo được `EntityManagerFactory`, ánh xạ đúng entity, thực thi CRUD và các truy vấn nghiệp vụ có dùng kiểu dữ liệu/transaction đặc biệt. Nếu nâng cấp từ phiên bản cũ, sử dụng migration guide của **từng bước nhảy major/minor** thay vì chỉ kiểm tra việc biên dịch.
+After finalizing the version stack for an active project, verify that the application can open connections, create an `EntityManagerFactory`, map entities correctly, execute CRUD, and run business queries involving special data types/transactions. When upgrading from an older version, follow the migration guide for **each major/minor jump** rather than checking compilation alone.
 
-## 8. Ví dụ bộ phiên bản và cấu hình Gradle
+## 8. Example Version Stack and Gradle Configuration
 
-Giả sử xây dựng một ứng dụng Java SE truy cập PostgreSQL, không dùng Spring Boot. Một bộ phiên bản minh họa tại ngày đối chiếu:
+Suppose you are building a Java SE application accessing PostgreSQL without Spring Boot. An illustrative version stack at the reference date:
 
-| Thành phần | Lựa chọn minh họa | Cơ sở lựa chọn |
+| Component | Illustrative Choice | Rationale |
 | --- | --- | --- |
-| Java | **21** | Có trong Java support matrix của Hibernate 7.4 |
-| Hibernate ORM | **7.4.15.Final** | Bản vá ổn định thuộc dòng 7.4, được pin cụ thể để tái hiện build |
-| Jakarta Persistence | **3.2.0** | Cùng mức đặc tả mà Hibernate 7.4 triển khai |
-| pgJDBC | **42.7.14** | Driver dành cho PostgreSQL, hỗ trợ Java 8+ |
-| PostgreSQL server | Phiên bản hiện có, đã xác nhận hỗ trợ | Phải tra riêng compatibility của pgJDBC và Hibernate |
+| Java | **21** | Listed in Hibernate 7.4's Java support matrix |
+| Hibernate ORM | **7.4.15.Final** | Stable patch in the 7.4 series, pinned for reproducible builds |
+| Jakarta Persistence | **3.2.0** | Matches the specification level implemented by Hibernate 7.4 |
+| pgJDBC | **42.7.14** | Driver for PostgreSQL, supports Java 8+ |
+| PostgreSQL server | Existing version, verified supported | Must separately check pgJDBC and Hibernate compatibility |
 
-Ví dụ `build.gradle` dùng Gradle Groovy DSL:
+Example `build.gradle` using Gradle Groovy DSL:
 
 ```groovy
 plugins {
@@ -259,13 +259,13 @@ dependencies {
 }
 ```
 
-Ở ví dụ này, **API được khai báo riêng để nêu rõ hợp đồng lập trình**. Hibernate có thể đã kéo Jakarta Persistence API qua dependency bắc cầu, nên khi tích hợp vào dự án thực tế cần xem dependency tree để tránh các phiên bản trùng. JDBC driver được đặt `runtimeOnly` nếu mã ứng dụng không import trực tiếp lớp `org.postgresql.*`; mọi truy cập JDBC qua các API chuẩn có thể không cần driver ở compile classpath.
+In this example, **the API is declared explicitly to state the programming contract**. Hibernate may already pull in the Jakarta Persistence API transitively, so when integrating into a real project you should inspect the dependency tree to avoid duplicate versions. The JDBC driver is placed in `runtimeOnly` if application code does not directly import `org.postgresql.*` classes; all JDBC access through standard APIs does not need the driver on the compile classpath.
 
-Các bản Hibernate đang phát hành có thể nhận patch mới sau ngày đối chiếu. Muốn nâng patch `7.4.15.Final` lên một patch `7.4.x` mới hơn, xem release notes và kiểm thử hồi quy nhưng không tự động đổi major sang `8.x`.
+Active Hibernate releases may receive new patches after the reference date. To upgrade patch `7.4.15.Final` to a newer `7.4.x` patch, review the release notes and run regression tests without automatically jumping major versions to `8.x`.
 
-### 8.1. Cấu hình Maven tương ứng
+### 8.1. Equivalent Maven Configuration
 
-Nếu sử dụng Maven, cùng bộ phiên bản có thể biểu diễn bằng phần `properties` và `dependencies` của `pom.xml`:
+If using Maven, the same version stack can be expressed in the `properties` and `dependencies` sections of `pom.xml`:
 
 ```xml
 <properties>
@@ -295,9 +295,9 @@ Nếu sử dụng Maven, cùng bộ phiên bản có thể biểu diễn bằng 
 </dependencies>
 ```
 
-Đây là **đoạn cấu hình**, không phải toàn bộ `pom.xml`. Build Maven cũng cần plugin compiler/toolchain phù hợp để dùng JDK mục tiêu; thuộc tính `maven.compiler.release` kiểm soát mức Java của đầu ra khi Maven Compiler Plugin hỗ trợ nó.
+This is a **configuration snippet**, not a complete `pom.xml`. A Maven build also needs an appropriate compiler plugin/toolchain to use the target JDK; the `maven.compiler.release` property controls the output Java level when supported by the Maven Compiler Plugin.
 
-### 8.2. Khai báo entity bằng Jakarta Persistence API đã chọn
+### 8.2. Declaring an Entity with the Selected Jakarta Persistence API
 
 ```java
 import jakarta.persistence.Entity;
@@ -315,7 +315,7 @@ public class Book {
 
     private String title;
 
-    protected Book() {}  // JPA cần constructor không tham số
+    protected Book() {}  // JPA requires a no-arg constructor
 
     public Book(String title) {
         this.title = title;
@@ -326,17 +326,17 @@ public class Book {
 }
 ```
 
-Để chạy, ứng dụng còn cần `persistence.xml` hoặc cấu hình bootstrap tương đương, thông tin JDBC URL/credentials, một bảng `books` phù hợp và ranh giới transaction. Không nên đưa mật khẩu database thật vào mã nguồn hoặc artifact phát hành.
+To run, the application also needs `persistence.xml` or equivalent bootstrap configuration, JDBC URL/credentials, a matching `books` table, and transaction boundaries. Never put real database passwords into source code or release artifacts.
 
-## 9. Ví dụ cấu hình khi dùng Spring Boot
+## 9. Example Configuration When Using Spring Boot
 
-Trong Spring Boot, điểm bắt đầu thường là một **BOM/starter đã được kiểm thử**. Ví dụ ý tưởng sử dụng Gradle:
+In Spring Boot, the starting point is usually a **tested BOM/starter**. Conceptual example using Gradle:
 
 ```groovy
 plugins {
     id 'java'
-    id 'org.springframework.boot' version '<boot-version-phu-hop>'
-    id 'io.spring.dependency-management' version '<dependency-management-version-phu-hop>'
+    id 'org.springframework.boot' version '<appropriate-boot-version>'
+    id 'io.spring.dependency-management' version '<appropriate-dependency-management-version>'
 }
 
 dependencies {
@@ -345,99 +345,99 @@ dependencies {
 }
 ```
 
-Các placeholder trong ví dụ nhắc người học chọn phiên bản Boot/plugin từ tài liệu của chính dòng Boot đang dùng; đoạn trên không phải file build có thể chạy ngay. **Không cần tự thêm `hibernate-core` và `jakarta.persistence-api` với phiên bản tùy ý** khi starter/BOM đã quản lý chúng. Nếu có lý do phải override, đọc compatibility matrix của Spring Boot, Hibernate và release notes tương ứng.
+The placeholders in the example remind the learner to choose Boot/plugin versions from the documentation of the specific Boot line in use; the snippet above is not a runnable build file as-is. **Do not manually add `hibernate-core` and `jakarta.persistence-api` with arbitrary versions** when the starter/BOM already manages them. If there is a reason to override, read the compatibility matrices of Spring Boot, Hibernate, and the corresponding release notes.
 
-Cũng phải phân biệt **Hibernate ORM** và **Spring Data JPA**: Spring Data JPA là tầng repository; Hibernate ORM thường là provider xử lý mapping/SQL bên dưới. Nâng Spring Data JPA không tự động có nghĩa Hibernate đã hỗ trợ mọi Jakarta Persistence API mới.
+You must also distinguish **Hibernate ORM** from **Spring Data JPA**: Spring Data JPA is the repository layer; Hibernate ORM is typically the provider handling mapping/SQL underneath. Upgrading Spring Data JPA does not automatically mean Hibernate supports every new Jakarta Persistence API.
 
-## 10. Một số tổ hợp phiên bản: nên dùng, cần kiểm tra, tránh
+## 10. Some Version Combinations: Recommended, Needs Verification, Avoid
 
-| Tình huống | Nhận định | Lý do |
+| Scenario | Assessment | Reason |
 | --- | --- | --- |
-| Java 21 + Hibernate 7.4 + Jakarta Persistence 3.2 + pgJDBC 42.7.14 | **Có cơ sở tương thích** | Phù hợp các ma trận Java/JPA và driver đã dẫn; còn phải xác nhận PostgreSQL server và framework |
-| Java 11 + Hibernate 6.6 + Jakarta Persistence 3.1 + driver hỗ trợ Java 11 | **Có cơ sở tương thích, lưu ý bảo trì** | Hibernate 6.6 hỗ trợ Java 11 nhưng đang trong chế độ limited support tại ngày đối chiếu |
-| Java 11 + Hibernate 7.4 | **Không phù hợp ma trận** | Hibernate 7.4 công bố Java 17/21/25/26, không liệt kê Java 11 |
-| Java 21 + Hibernate 6.6 + API Jakarta Persistence 3.2 ép độc lập | **Không nên ghép tùy tiện** | Hibernate 6.6 triển khai Jakarta Persistence 3.1, không phải 3.2 |
-| Java 21 + Hibernate 7.4 + `javax.persistence` API 2.x | **Sai namespace/đời API** | Hibernate 7.x thuộc hệ `jakarta.persistence.*` |
-| Java 21 + Hibernate 7.4 + JDBC driver rất cũ | **Phải kiểm tra kỹ** | Có thể thiếu hỗ trợ DB server/TLS, lỗi authentication, kiểu dữ liệu hoặc đã hết bảo trì |
-| Spring Boot 3.x + ép Hibernate 7.4 mà không kiểm tra BOM | **Rủi ro tích hợp** | Tổ hợp Hibernate/Spring Boot cần dựa vào ma trận tích hợp, không chỉ Java và Jakarta Persistence |
+| Java 21 + Hibernate 7.4 + Jakarta Persistence 3.2 + pgJDBC 42.7.14 | **Well-founded compatibility** | Matches the cited Java/JPA and driver matrices; still need to verify PostgreSQL server and framework |
+| Java 11 + Hibernate 6.6 + Jakarta Persistence 3.1 + Java 11-compatible driver | **Well-founded compatibility, note maintenance** | Hibernate 6.6 supports Java 11 but is in limited support at the reference date |
+| Java 11 + Hibernate 7.4 | **Does not fit matrix** | Hibernate 7.4 publishes Java 17/21/25/26 and does not list Java 11 |
+| Java 21 + Hibernate 6.6 + independently forced Jakarta Persistence 3.2 API | **Do not mix arbitrarily** | Hibernate 6.6 implements Jakarta Persistence 3.1, not 3.2 |
+| Java 21 + Hibernate 7.4 + `javax.persistence` API 2.x | **Wrong namespace/API generation** | Hibernate 7.x belongs to the `jakarta.persistence.*` family |
+| Java 21 + Hibernate 7.4 + very old JDBC driver | **Must verify carefully** | May lack DB server/TLS support, fail authentication/data types, or be end-of-life |
+| Spring Boot 3.x + forced Hibernate 7.4 without checking BOM | **Integration risk** | Hibernate/Spring Boot combinations must rely on the integration matrix, not just Java and Jakarta Persistence |
 
-Bảng này chỉ là **đánh giá tương thích theo điều kiện đã biết**, không thay cho kết quả kiểm thử ứng dụng và không đảm bảo một hệ thống cụ thể sẽ hoạt động nếu phiên bản DBMS, schema hoặc hạ tầng khác với giả định.
+This table is only a **compatibility assessment under known conditions**; it does not replace application testing and does not guarantee a specific system will work if the DBMS version, schema, or infrastructure differs from assumptions.
 
-## 11. Khi nào xung đột phiên bản xuất hiện và nhận biết thế nào?
+## 11. When Do Version Conflicts Surface and How to Recognize Them?
 
 ### 11.1. `UnsupportedClassVersionError`
 
-Thông báo thường có dạng “class file version X, runtime chỉ nhận đến Y”. Nguyên nhân có thể là Hibernate/driver hoặc chính ứng dụng được biên dịch cho Java mới hơn runtime thực tế. Kiểm tra JDK chạy ứng dụng, Java toolchain, Docker base image và Java tối thiểu của mọi dependency liên quan.
+The message typically reads "class file version X, runtime only recognizes up to Y". The cause may be Hibernate/driver or the application itself compiled for a newer Java version than the actual runtime. Check the runtime JDK, Java toolchain, Docker base image, and minimum Java requirement of every related dependency.
 
 ### 11.2. `NoClassDefFoundError: jakarta/persistence/...`
 
-Có thể thiếu Jakarta Persistence API, dependency bị loại trừ, hoặc classpath đang dùng các JPA `javax.persistence.*` đời cũ. Kiểm tra runtime classpath và namespace, không chỉ sửa import một file.
+The Jakarta Persistence API may be missing, excluded from dependencies, or the classpath may be using legacy `javax.persistence.*` JPA classes. Inspect the runtime classpath and namespace rather than editing imports in a single file.
 
 ### 11.3. `NoSuchMethodError`, `AbstractMethodError`, `NoSuchFieldError`
 
-Thường gợi ý vấn đề **không khớp API nhị phân** giữa các JAR khi chạy, ví dụ Hibernate kỳ vọng một method từ dependency mới nhưng runtime nạp phiên bản cũ. Kiểm tra dependency tree, version resolution và JAR thực tế được đóng gói; nguyên nhân cụ thể phải xác nhận bằng stack trace.
+Usually indicates a **binary API mismatch** between JARs at runtime—for example, Hibernate expects a method from a newer dependency while the runtime loads an older version. Inspect the dependency tree, version resolution, and the actual packaged JARs; the exact cause must be confirmed from the stack trace.
 
-### 11.4. `ClassNotFoundException: org.postgresql.Driver` hoặc “No suitable driver”
+### 11.4. `ClassNotFoundException: org.postgresql.Driver` or "No suitable driver"
 
-Có thể thiếu JDBC driver trên runtime classpath, dùng sai JDBC URL hoặc driver không được nạp. Với PostgreSQL URL thường bắt đầu bằng `jdbc:postgresql://...`; với MySQL là `jdbc:mysql://...`. Kiểm tra cả driver dependency, cấu hình datasource và môi trường thực tế.
+The JDBC driver may be missing on the runtime classpath, the JDBC URL may be malformed, or the driver failed to load. For PostgreSQL, URLs typically begin with `jdbc:postgresql://...`; for MySQL, `jdbc:mysql://...`. Check the driver dependency, datasource configuration, and actual runtime environment.
 
-### 11.5. Lỗi xác thực, TLS, handshake hoặc SQL dialect
+### 11.5. Authentication, TLS, Handshake, or SQL Dialect Errors
 
-Khi ứng dụng đã load class nhưng không kết nối được, cần xem phiên bản server, chính sách xác thực/TLS, cấu hình kết nối, phiên bản driver và network. Nếu đã kết nối được nhưng truy vấn thất bại, kiểm tra SQL do Hibernate sinh, database dialect, schema và tính năng SQL mà server có thể hỗ trợ.
+When the application loads classes but cannot connect, check the server version, authentication/TLS policies, connection configuration, driver version, and network. If it connects but queries fail, inspect the SQL generated by Hibernate, the database dialect, the schema, and the SQL features supported by the server.
 
-### 11.6. “Chạy được trên máy em, lỗi khi deploy”
+### 11.6. "Works on My Machine, Fails on Deploy"
 
-Kiểm tra `java -version` ở môi trường chạy, base image, BOM/lockfile, cache dependency, app server có tự cung cấp JPA provider hay không, và có nhiều phiên bản Hibernate/Jakarta Persistence trên classpath hay không. Trên application server có thể xảy ra xung đột classloader nếu ứng dụng đóng gói thêm provider khác với provider do server cung cấp.
+Check `java -version` in the target runtime environment, base image, BOM/lockfile, dependency cache, whether an application server provides its own JPA provider, and whether multiple versions of Hibernate/Jakarta Persistence are on the classpath. On an application server, classloader conflicts can occur if the application bundles a different provider alongside the server-provided one.
 
-## 12. Kiểm tra dependency thực tế bằng công cụ build
+## 12. Inspecting Resolved Dependencies with Build Tools
 
-Để **xem** dự án đã resolve những JAR nào, thường dùng:
+To **inspect** which JARs the project actually resolved, you typically run:
 
 ```bash
-# Gradle: xem toàn bộ runtime classpath
+# Gradle: inspect the full runtime classpath
 ./gradlew dependencies --configuration runtimeClasspath
 
-# Gradle: tìm lý do phiên bản Hibernate được chọn
+# Gradle: find out why a specific Hibernate version was selected
 ./gradlew dependencyInsight --dependency hibernate-core --configuration runtimeClasspath
 
-# Maven: liệt kê dependency thực tế
+# Maven: list effective dependencies
 mvn dependency:tree
 
-# Maven: chỉ tập trung nhóm Hibernate và Jakarta Persistence
+# Maven: focus only on Hibernate and Jakarta Persistence
 mvn dependency:tree -Dincludes=org.hibernate.orm:hibernate-core,jakarta.persistence:jakarta.persistence-api
 ```
 
-Các lệnh ở đây là **minh họa cách kiểm tra trong dự án**, không phải thao tác đã chạy cho bài học. Đầu ra cần được đọc để xác định dependency nào khai báo phiên bản và có bản transitive nào bị override. Lỗi runtime còn có thể do server/container hoặc file JAR nằm ngoài kết quả cây dependency của module đang kiểm tra.
+These commands are **illustrations of how to inspect a project**, not commands executed for this lesson. Their output should be read to identify which dependency declares each version and whether any transitive dependency was overridden. Runtime errors can also stem from a server/container or JARs outside the dependency tree of the module being inspected.
 
-Các yếu tố cũng nên kiểm tra khi chạy thử một tổ hợp mới:
+Factors that should also be verified when testing a new combination:
 
-| Kiểm tra | Mục đích |
+| Check | Purpose |
 | --- | --- |
-| `java -version` ở build, test, production | Xác nhận JDK thực sự sử dụng |
-| Resolve `hibernate-core` và `jakarta.persistence-api` | Xác nhận cùng dòng đặc tả |
-| Resolve JDBC driver | Xác nhận artifact đúng loại database và version được chọn |
-| Boot provider/`EntityManagerFactory` | Xác nhận Hibernate khởi tạo được mapping và kết nối |
-| CRUD có transaction | Xác nhận đọc, ghi, rollback và sinh khóa hoạt động |
-| Query đặc thù và kiểu dữ liệu của hệ thống | Xác nhận dialect/driver phù hợp với database hiện có |
-| Migration schema | Xác nhận tương thích DDL/kiểu dữ liệu; dùng công cụ migration có quản lý cho production |
-| Integration test trên DBMS thật | Phát hiện khác biệt giữa DB test giả lập và database vận hành |
+| `java -version` across build, test, production | Confirm the JDK actually in use |
+| Resolve `hibernate-core` and `jakarta.persistence-api` | Confirm matching specification series |
+| Resolve JDBC driver | Confirm the right artifact for the database type and selected version |
+| Boot provider/`EntityManagerFactory` | Confirm Hibernate initializes mappings and connectivity |
+| Transactional CRUD | Confirm reads, writes, rollbacks, and key generation work |
+| Domain-specific queries and data types | Confirm dialect/driver match the existing database |
+| Schema migration | Confirm DDL/data type compatibility; use managed migration tools for production |
+| Integration tests on real DBMS | Catch differences between mocked test DBs and operational databases |
 
-## 13. Nâng cấp một hệ thống cũ an toàn hơn
+## 13. Upgrading a Legacy System More Safely
 
-Giả sử hệ thống đang chạy **Java 11 + Hibernate 6.6 + Jakarta Persistence 3.1**. Nếu muốn lên dòng Hibernate 7.4, cần lập kế hoạch cho nhiều thay đổi phối hợp:
+Suppose a system currently runs **Java 11 + Hibernate 6.6 + Jakarta Persistence 3.1**. To upgrade to the Hibernate 7.4 series, you need to plan multiple coordinated changes:
 
-1. **Khảo sát baseline:** ghi lại Java runtime, Spring Boot/framework (nếu có), Hibernate patch, Jakarta Persistence API, driver, phiên bản database server, thư viện tích hợp Hibernate khác như Search/Validator.
-2. **Chọn phiên bản đích:** ví dụ Java 21 + Hibernate 7.4 + Jakarta Persistence 3.2, đồng thời chọn Spring Boot/runtime phù hợp. Kiểm tra chính sách hỗ trợ trước khi quyết định.
-3. **Kiểm tra migration guides:** xét các thay đổi về API, entity mapping, HQL/JPQL, dialect, naming strategy, ID generation, schema validation và caching. Đừng coi cập nhật major là chỉ sửa artifact coordinates.
-4. **Đồng bộ dependency:** loại những override và API cũ không còn phù hợp; tránh để cả `javax.persistence-api` và `jakarta.persistence-api` xuất hiện do các thành phần tưởng như giống nhau nhưng khác namespace.
-5. **Cập nhật JDBC driver có chủ đích:** chọn theo JDK mới **và** database server thực tế, kể cả chuẩn TLS và authentication.
-6. **Kiểm thử end-to-end và đo SQL:** thực hiện migration có rollback plan, chạy test CRUD/transaction/query và so sánh log SQL, số query, thời gian phản hồi, hành vi lazy loading và optimistic locking.
+1. **Survey the baseline:** record the Java runtime, Spring Boot/framework (if any), Hibernate patch, Jakarta Persistence API, driver, database server version, and other Hibernate integration libraries such as Search/Validator.
+2. **Choose the target stack:** e.g., Java 21 + Hibernate 7.4 + Jakarta Persistence 3.2, along with a matching Spring Boot/runtime. Check support policies before committing.
+3. **Review migration guides:** check changes in APIs, entity mappings, HQL/JPQL, dialects, naming strategies, ID generation, schema validation, and caching. Do not treat a major upgrade as simply changing artifact coordinates.
+4. **Synchronize dependencies:** remove obsolete overrides and old APIs; avoid having both `javax.persistence-api` and `jakarta.persistence-api` appear because components look similar but use different namespaces.
+5. **Update the JDBC driver deliberately:** select based on the new JDK **and** actual database server, including TLS and authentication standards.
+6. **Run end-to-end tests and measure SQL:** execute migrations with a rollback plan, run CRUD/transaction/query tests, and compare SQL logs, query counts, response times, lazy loading behavior, and optimistic locking.
 
-Nếu tổ chức vẫn phải giữ Java 11, có thể buộc phải tiếp tục một dòng Hibernate hỗ trợ Java 11 trong giai đoạn chuyển tiếp, nhưng cần nhận thức rõ mức hỗ trợ/bảo trì tại thời điểm triển khai và kế hoạch nâng Java. Không nên nâng độc lập một thành phần để “được version mới” rồi bỏ qua các phụ thuộc khác.
+If an organization must remain on Java 11, it may have to continue on a Java 11-supported Hibernate line during the transition, while clearly recognizing the support/maintenance level at deployment time and maintaining a Java upgrade plan. Do not upgrade a single component independently just to "get a newer version" while ignoring other dependencies.
 
-## 14. Lưu hồ sơ quyết định phiên bản cho nhóm phát triển
+## 14. Documenting Version Decisions for the Development Team
 
-Một tài liệu ngắn đi cùng dự án giúp người khác hiểu tại sao chọn bộ phiên bản hiện tại:
+A short note kept alongside the project helps others understand why the current version stack was chosen:
 
 ```markdown
 ## Persistence stack decision
@@ -445,47 +445,47 @@ Một tài liệu ngắn đi cùng dự án giúp người khác hiểu tại sa
 - Runtime/compile target: Java 21
 - Hibernate ORM: 7.4.15.Final
 - Jakarta Persistence: 3.2.0
-- Database: PostgreSQL <server-version-da-xac-nhan>
+- Database: PostgreSQL <verified-server-version>
 - JDBC driver: org.postgresql:postgresql:42.7.14
-- Framework/platform: Java SE (không dùng BOM framework)
+- Framework/platform: Java SE (no framework BOM)
 - Source: Hibernate ORM 7.4 compatibility matrix,
   pgJDBC download/compatibility documentation
 - Decision date: 2026-11-15
-- Upgrade rule: cập nhật patch sau khi đọc release notes và chạy integration tests
+- Upgrade rule: apply patches after reading release notes and running integration tests
 ```
 
-Trong dự án thực, thay placeholder bằng phiên bản database đã xác nhận, lưu quyết định vào README/ADR hoặc version catalog, và cập nhật ngày kiểm tra khi thay đổi tổ hợp. Với dự án do framework quản lý dependency, ghi cả **phiên bản framework và BOM** để giải thích nguồn gốc các dependency đã resolve.
+In a real project, replace the placeholder with the verified database version, store the decision in a README/ADR or version catalog, and update the verification date whenever the stack changes. For projects whose dependencies are managed by a framework, also record the **framework and BOM versions** to explain the origin of resolved dependencies.
 
-## 15. Bài tập tình huống
+## 15. Scenario Exercises
 
-**Tình huống A.** Máy production chỉ có Java 11; nhóm muốn dùng Hibernate 7.4 và Jakarta Persistence 3.2 ngay mà không đổi runtime. Có phù hợp không?
+**Scenario A.** Production machines only have Java 11; the team wants to use Hibernate 7.4 and Jakarta Persistence 3.2 immediately without changing the runtime. Is this suitable?
 
-**Đáp án:** Không theo ma trận đang đối chiếu. Hibernate 7.4 liệt kê Java 17/21/25/26. Nhóm cần nâng Java runtime lên JDK được hỗ trợ, hoặc cân nhắc một dòng Hibernate hỗ trợ Java 11 cùng mức Jakarta Persistence tương ứng, đồng thời xét chính sách bảo trì.
+**Answer:** No, according to the referenced matrix. Hibernate 7.4 lists Java 17/21/25/26. The team needs to upgrade the Java runtime to a supported JDK, or consider a Hibernate series that supports Java 11 with its corresponding Jakarta Persistence level while reviewing maintenance policy.
 
-**Tình huống B.** Dự án dùng Java 21, Hibernate 6.6 và Jakarta Persistence 3.1. Lập trình viên tăng riêng Jakarta Persistence lên 3.2 để dùng một API mới. Có đủ không?
+**Scenario B.** A project uses Java 21, Hibernate 6.6, and Jakarta Persistence 3.1. A developer bumps Jakarta Persistence alone to 3.2 to use a new API. Is that sufficient?
 
-**Đáp án:** Không. Hibernate 6.6 được liệt kê triển khai Jakarta Persistence 3.1. Chỉ tăng API có nguy cơ thiếu khả năng thực thi hoặc không khớp classpath; nếu cần tính năng 3.2 phải đánh giá nâng provider và các thành phần phụ thuộc.
+**Answer:** No. Hibernate 6.6 is listed as implementing Jakarta Persistence 3.1. Raising only the API risks missing runtime implementations or classpath mismatches; if 3.2 features are needed, evaluate upgrading the provider and its dependent components.
 
-**Tình huống C.** Hibernate và Jakarta Persistence đã đúng ma trận, nhưng ứng dụng không kết nối được MySQL server cũ khi nâng driver. Lỗi xuất hiện ở tầng nào trước tiên?
+**Scenario C.** Hibernate and Jakarta Persistence match the matrix, but the application cannot connect to an older MySQL server after upgrading the driver. Which layer fails first?
 
-**Đáp án:** Cần kiểm tra tương thích giữa JDBC driver, database server và cơ chế kết nối/xác thực trước, cùng với cấu hình JDBC URL/TLS. Sự tương thích của Hibernate với Java không chứng minh JDBC driver hỗ trợ mọi phiên bản server.
+**Answer:** Check compatibility between the JDBC driver, database server, and connection/authentication mechanisms first, along with JDBC URL/TLS settings. Hibernate's compatibility with Java does not prove a JDBC driver supports every server version.
 
-**Tình huống D.** Một dự án Spring Boot khai báo starter JPA rồi tự ép `hibernate-core` sang bản major mới vì IDE gợi ý cập nhật. Nên làm gì?
+**Scenario D.** A Spring Boot project declares the JPA starter and manually forces `hibernate-core` to a new major version because the IDE suggested an update. What should you do?
 
-**Đáp án:** Trước hết tra BOM và ma trận tích hợp của đúng phiên bản Spring Boot. Nếu không có bằng chứng tương thích, ưu tiên nâng framework theo lộ trình được hỗ trợ hoặc giữ bản Hibernate do framework quản lý; kiểm thử tích hợp nếu bắt buộc phải override.
+**Answer:** First consult the BOM and integration matrix for the exact Spring Boot version. Unless compatibility is verified, prefer upgrading the framework along a supported path or keeping the Hibernate version managed by the framework; run integration tests if an override is truly mandatory.
 
-## 16. Tài liệu gốc nên tra khi chọn phiên bản
+## 16. Official References to Consult When Choosing Versions
 
-Các địa chỉ sau là nguồn kiểm tra chính thức; ưu tiên thông tin mới nhất tại thời điểm thực hiện dự án:
+The following links are official verification sources; prioritize the latest information at the time of project execution:
 
-- [Hibernate ORM — Releases & compatibility matrix](https://hibernate.org/orm/releases/): Java, Jakarta Persistence, Spring Boot/Quarkus và trạng thái phát hành của từng dòng.
-- [Hibernate ORM 7.4](https://hibernate.org/orm/releases/7.4/) và [Hibernate ORM 6.6](https://hibernate.org/orm/releases/6.6/): bảng tương thích chi tiết và liên kết tài liệu/migration.
-- [Hibernate ORM — Documentation](https://hibernate.org/orm/documentation/): user guide, migration guide, phiên bản và API liên quan.
-- [Jakarta Persistence specification](https://jakarta.ee/specifications/persistence/): phạm vi và phiên bản đặc tả/API.
-- [PostgreSQL JDBC Driver — Download & compatibility](https://jdbc.postgresql.org/download/): các bản driver và yêu cầu Java/database.
-- [MySQL Connector/J — Compatibility](https://dev.mysql.com/doc/connector-j/en/connector-j-versions.html): ràng buộc Connector/J với Java/JDBC/MySQL server.
-- [Spring Boot — Dependency Versions](https://docs.spring.io/spring-boot/appendix/dependency-versions/coordinates.html): dependency được BOM quản lý; phải chọn đúng tài liệu cho phiên bản Boot sử dụng.
+- [Hibernate ORM — Releases & compatibility matrix](https://hibernate.org/orm/releases/): Java, Jakarta Persistence, Spring Boot/Quarkus, and release status per series.
+- [Hibernate ORM 7.4](https://hibernate.org/orm/releases/7.4/) and [Hibernate ORM 6.6](https://hibernate.org/orm/releases/6.6/): detailed compatibility tables and documentation/migration links.
+- [Hibernate ORM — Documentation](https://hibernate.org/orm/documentation/): user guide, migration guide, related versions and APIs.
+- [Jakarta Persistence specification](https://jakarta.ee/specifications/persistence/): specification/API scope and versions.
+- [PostgreSQL JDBC Driver — Download & compatibility](https://jdbc.postgresql.org/download/): driver releases and Java/database requirements.
+- [MySQL Connector/J — Compatibility](https://dev.mysql.com/doc/connector-j/en/connector-j-versions.html): Connector/J constraints across Java/JDBC/MySQL server.
+- [Spring Boot — Dependency Versions](https://docs.spring.io/spring-boot/appendix/dependency-versions/coordinates.html): BOM-managed dependencies; make sure to select the documentation for the Boot version in use.
 
-## Kết luận
+## Conclusion
 
-Hãy chọn phiên bản **từ ngoài vào trong**: chốt Java runtime và framework, chọn dòng Hibernate được hỗ trợ, lấy đúng mức Jakarta Persistence mà Hibernate triển khai, rồi chọn JDBC driver theo **Java và database server thực tế**. Cuối cùng khóa dependency, đọc migration guide khi nâng cấp và xác minh qua bài kiểm tra tích hợp trên database thật. Không có một công thức “luôn dùng phiên bản lớn nhất” có thể thay thế việc đối chiếu cả bộ ràng buộc này.
+Choose versions **from the outside in**: lock the Java runtime and framework, pick a supported Hibernate series, take the exact Jakarta Persistence level Hibernate implements, and then select a JDBC driver based on **both Java and the actual database server**. Finally, pin dependencies, read migration guides when upgrading, and verify through integration tests against a real database. No "always use the largest version" rule of thumb can replace checking this full set of constraints.

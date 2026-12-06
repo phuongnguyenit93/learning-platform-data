@@ -1,88 +1,88 @@
-# Xử lý lỗi collection, FQCN và đường dẫn tìm kiếm trong Ansible
+# Fixing Collection, FQCN, and Search Path Errors in Ansible
 
-Một playbook Ansible có thể chạy tốt trên laptop nhưng thất bại trong CI hoặc AWX/Automation Controller với thông báo `couldn't resolve module/action`. Một role có thể tồn tại trong Git nhưng Ansible vẫn báo `the role was not found`. Hoặc collection đã được cài nhưng plugin vẫn không tải được vì đang chạy bằng một phiên bản `ansible-core`, một môi trường Python hoặc một **Execution Environment (EE)** khác.
+An Ansible playbook can run cleanly on a laptop yet fail in CI or AWX/Automation Controller with `couldn't resolve module/action`. A role can exist in Git yet Ansible reports `the role was not found`. Or a collection is installed, yet a plugin still fails to load because it runs under a different `ansible-core` version, Python environment, or **Execution Environment (EE)**.
 
-Những tình huống này có điểm chung: **tên mà playbook yêu cầu, mã plugin có thật và đường dẫn mà tiến trình Ansible đang tìm kiếm chưa khớp với nhau**. Sửa bằng cách cài lại mọi package ngẫu nhiên thường chỉ che lỗi ở một máy, khiến môi trường kế tiếp tiếp tục thất bại.
+These failures share a common root: **the name requested by the playbook, the actual plugin code, and the paths Ansible searches do not match**. Fixing them by blindly reinstalling random packages often hides the issue on one machine only for the next environment to fail.
 
-Bài học thuộc chương **Chẩn đoán** của mô-đun `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`. Chúng ta kết hợp kiến thức inventory, playbook, module, Jinja2, roles, collections, Vault và vận hành nhiều host để xây dựng quy trình xác định chính xác: **Ansible đang chạy ở đâu, tìm plugin ở đâu, tìm theo tên nào và vì sao không tải được mã đã tìm thấy**.
+This lesson belongs to the **Diagnostics** chapter of module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`. We combine inventory, playbooks, modules, Jinja2, roles, collections, Vault, and multi-host operations to build a workflow answering precisely: **where is Ansible running, where is it searching for plugins, which name is it looking up, and why did the discovered code fail to load?**
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt collection, role, module, action, lookup, filter, connection và inventory plugin.
-- Viết FQCN (*Fully Qualified Collection Name*) đúng dạng `namespace.collection.plugin`.
-- Đọc thông báo lỗi để phân biệt **không tìm được plugin**, **đường dẫn sai**, **phiên bản không tương thích** và **dependency runtime bị thiếu**.
-- Dùng `ansible --version`, `ansible-galaxy collection list`, `ansible-doc`, `ansible-config` và `--syntax-check` để thu thập bằng chứng.
-- Hiểu cấu trúc `ansible_collections/<namespace>/<collection>`, cấu hình `collections_path`, `ANSIBLE_COLLECTIONS_PATH` và `ansible.cfg`.
-- Khắc phục khác biệt giữa terminal cá nhân, virtual environment, CI runner và EE của AWX/Controller.
-- Chuẩn hóa dependencies và kiểm tra trước khi rollout mà không cài bừa hoặc sửa quyền hệ thống không cần thiết.
+- Distinguish collections, roles, modules, actions, lookups, filters, connection plugins, and inventory plugins.
+- Write valid FQCNs (*Fully Qualified Collection Names*) in `namespace.collection.plugin` form.
+- Read error messages to distinguish **plugin not found**, **wrong search path**, **version incompatibility**, and **missing runtime dependencies**.
+- Use `ansible --version`, `ansible-galaxy collection list`, `ansible-doc`, `ansible-config`, and `--syntax-check` to gather evidence.
+- Understand `ansible_collections/<namespace>/<collection>` layout, `collections_path`, `ANSIBLE_COLLECTIONS_PATH`, and `ansible.cfg`.
+- Resolve discrepancies between personal terminals, virtual environments, CI runners, and AWX/Controller EEs.
+- Standardize dependencies and verify prior to rollout without ad-hoc installs or loosening system permissions.
 
-## 1. Ba lớp cần tách khi chẩn đoán
+## 1. Three Layers to Separate During Diagnostics
 
-Trước khi chạy lệnh, xác định lỗi đang nằm ở lớp nào:
+Before running commands, identify which layer is failing:
 
-| Lớp | Câu hỏi | Ví dụ nguyên nhân |
+| Layer | Question | Example Causes |
 | --- | --- | --- |
-| **Định danh** | Tên trong playbook có đúng plugin type, namespace, collection và plugin không? | Gõ nhầm `community.general.ini_fle`; dùng tên role như module |
-| **Khám phá (discovery)** | Phiên Ansible hiện tại có nhìn thấy collection/role ở đường dẫn nó tìm kiếm không? | Collection cài cho user khác, `collections_path` sai, chạy trong EE khác |
-| **Nạp và thực thi (load/runtime)** | Tìm được mã rồi thì phiên bản, Python dependency, plugin redirect và API có tương thích không? | SDK chưa cài trong EE, collection đòi `ansible-core` mới hơn |
+| **Identification** | Are the plugin type, namespace, collection, and plugin name right in the playbook? | Typo `community.general.ini_fle`; invoking a role name like a module |
+| **Discovery** | Can the active Ansible process see the collection/role in its search paths? | Collection installed under another user, wrong `collections_path`, different EE |
+| **Load and Runtime** | Once found, are versions, Python dependencies, plugin redirects, and APIs compatible? | SDK missing in EE, collection requires newer `ansible-core` |
 
-Đây là ba bước khác nhau. Một collection xuất hiện trong danh sách cài đặt **chưa đủ** chứng minh module mà bạn gọi tồn tại trong phiên bản đó; một module tìm thấy qua `ansible-doc` **chưa đủ** chứng minh nó chạy được trên host với Python hoặc quyền phù hợp.
+These are three separate gates. Seeing a collection in an install list **does not prove** the module you call exists in that version; finding a module via `ansible-doc` **does not prove** it can run on a host with the available Python or permissions.
 
 ```mermaid
 flowchart TD
-    A["Playbook dùng tên plugin"] --> B{"Tên/FQCN và loại plugin đúng?"}
-    B -->|Không| N["Sửa namespace, collection, tên và plugin type"]
-    B -->|Có| C{"Collection/role được nhìn thấy?"}
-    C -->|Không| P["Kiểm tra cài đặt, path, config, EE"]
-    C -->|Có| D{"Nạp plugin và dependencies thành công?"}
-    D -->|Không| V["Kiểm tra version, redirect, Python/SDK"]
-    D -->|Có| E["Kiểm tra module args, host, quyền, mạng và trạng thái"]
+    A["Playbook references plugin name"] --> B{"Name/FQCN and plugin type valid?"}
+    B -->|No| N["Fix namespace, collection, name, and plugin type"]
+    B -->|Yes| C{"Collection/role visible?"}
+    C -->|No| P["Check install, path, config, EE"]
+    C -->|Yes| D{"Plugin and dependencies load?"}
+    D -->|No| V["Check version, redirects, Python/SDK"]
+    D -->|Yes| E["Check module args, host, permissions, network, state"]
 ```
 
-**Nguyên tắc:** lỗi “không tìm thấy module” không nên được xử lý bằng cách sửa quyền SSH trên managed host; lỗi “thiếu Python package ở controller” không tự biến mất khi cài cùng package lên host từ xa.
+**Principle:** "module not found" should never be treated by editing SSH permissions on a managed host; "controller missing Python package" will not vanish by installing that package on a remote target.
 
-## 2. Hiểu chính xác collection và FQCN
+## 2. Understanding Collections and FQCNs Accurately
 
-Collection là gói phân phối có thể chứa modules, roles, plugins, tài liệu và metadata. Tên collection có dạng **`namespace.collection`**; tên đầy đủ của module hoặc plugin trong collection thường là:
+A collection is a distribution bundle that can contain modules, roles, plugins, documentation, and metadata. A collection name takes the form **`namespace.collection`**; the full name of a module or plugin inside it is typically:
 
 ```text
 namespace.collection.plugin_name
 ```
 
-Ví dụ:
+Examples:
 
-| Thành phần | FQCN | Ghi chú |
+| Component | FQCN | Notes |
 | --- | --- | --- |
-| Module có sẵn trong Ansible | `ansible.builtin.copy` | Thuộc namespace `ansible.builtin` |
-| Module thuộc collection cộng đồng | `community.general.ini_file` | Cần collection `community.general` phù hợp |
-| Module của Cisco IOS | `cisco.ios.ios_command` | Cần `cisco.ios` và kết nối mạng phù hợp |
-| Lookup plugin có sẵn | `ansible.builtin.file` | Sử dụng trong `lookup(...)` |
-| Inventory plugin AWS | `amazon.aws.aws_ec2` | Dùng trong inventory source có `plugin:` |
-| Role thuộc collection | `acme.platform.web` | Đây là tên role, không mặc định là tên module |
+| Built-in Ansible module | `ansible.builtin.copy` | Part of the `ansible.builtin` namespace |
+| Community collection module | `community.general.ini_file` | Requires compatible `community.general` collection |
+| Cisco IOS module | `cisco.ios.ios_command` | Requires `cisco.ios` and suitable network connection |
+| Built-in lookup plugin | `ansible.builtin.file` | Used inside `lookup(...)` |
+| AWS inventory plugin | `amazon.aws.aws_ec2` | Used in inventory sources via `plugin:` |
+| Collection-packaged role | `acme.platform.web` | Role name, not a module by default |
 
-Tránh nhầm **`ansible.builtin`** với một collection bên ngoài cần cài riêng từ Galaxy. Các built-in plugins là thành phần đi cùng bản `ansible-core` được sử dụng; khả năng và phiên bản của chúng phụ thuộc bản `ansible-core`.
+Do not confuse **`ansible.builtin`** with an external collection installed separately from Galaxy. Built-in plugins ship with the active `ansible-core` release; their features and availability depend on `ansible-core` version.
 
-### 2.1. FQCN đúng không có nghĩa mọi nơi dùng cùng một cú pháp
+### 2.1. Valid FQCNs Do Not Share One Invocation Syntax Everywhere
 
-Trong danh sách task:
+In a task list:
 
 ```yaml
-- name: Đặt thuộc tính file
+- name: Set file attributes
   ansible.builtin.file:
     path: /tmp/example-app
     state: directory
     mode: "0755"
 ```
 
-Đây là **module/action ở vị trí task**. Còn một lookup được gọi trong biểu thức:
+This is a **module/action at task position**. By contrast, a lookup is invoked inside an expression:
 
 ```yaml
-- name: Đọc thông tin từ biến môi trường của controller
+- name: Read value from controller environment variable
   ansible.builtin.debug:
     msg: "{{ lookup('ansible.builtin.env', 'BUILD_LABEL', default='lab') }}"
 ```
 
-`ansible.builtin.env` là **lookup plugin**, không phải một module được gọi trực tiếp như `ansible.builtin.file`. Truy vấn tài liệu bằng đúng loại plugin để không nhầm lỗi “không tìm thấy” với “bạn đang hỏi sai loại”.
+`ansible.builtin.env` is a **lookup plugin**, not a module invoked directly like `ansible.builtin.file`. Query docs with the right plugin type so you do not mistake "asked for wrong type" for "missing."
 
 ```bash
 # Module
@@ -91,18 +91,18 @@ ansible-doc -t module ansible.builtin.file
 # Lookup
 ansible-doc -t lookup ansible.builtin.env
 
-# Các plugin type được bản Ansible hiện tại hỗ trợ
+# Plugin types supported by current Ansible version
 ansible-doc --help
 ```
 
-Một số plugin type hoặc tính năng của `ansible-doc` thay đổi theo bản Ansible; **bản đang chạy** là nguồn có thẩm quyền để xác nhận những lựa chọn được hỗ trợ.
+Some plugin types and `ansible-doc` options change across Ansible releases; **the running version** is authoritative for supported options.
 
-### 2.2. Ngắn tên module khi nào có thể gây mơ hồ?
+### 2.2. When Short Module Names Become Ambiguous
 
-Một playbook có thể dùng tên ngắn như `copy` hoặc `ini_file`, nhưng việc xác định module theo tên ngắn còn phụ thuộc không gian tìm kiếm, collections được khai báo và các loại redirect liên quan.
+A playbook can use short names like `copy` or `ini_file`, yet short-name resolution depends on search scope, declared `collections`, and redirects.
 
 ```yaml
-- name: Dễ đọc và rõ nguồn
+- name: Readable and unambiguous origin
   community.general.ini_file:
     path: /tmp/app.ini
     section: app
@@ -111,10 +111,10 @@ Một playbook có thể dùng tên ngắn như `copy` hoặc `ini_file`, nhưng
     mode: "0644"
 ```
 
-So với:
+Compare with:
 
 ```yaml
-- name: Phụ thuộc vào ngữ cảnh phân giải tên
+- name: Depends on name-resolution context
   ini_file:
     path: /tmp/app.ini
     section: app
@@ -122,13 +122,13 @@ So với:
     value: "true"
 ```
 
-Trong hai ví dụ, tên `ini_file` ở dạng ngắn chỉ hoạt động nếu ngữ cảnh phân giải của phiên Ansible dẫn đến plugin cần dùng. Với mã có thể tái sử dụng, **ưu tiên FQCN** để giảm mơ hồ và hỗ trợ review dependency.
+Short `ini_file` works only when the Ansible session's resolution context leads to the right plugin. In reusable code, **prefer FQCNs** to remove ambiguity and make dependency reviews clear.
 
-Tuy nhiên, **FQCN không tự cài collection** và không chứng minh mã của collection đáng tin; nó chỉ định rõ plugin mà mã yêu cầu.
+However, **an FQCN does not install a collection** or make its code trusted; it simply specifies the exact plugin requested.
 
-## 3. Bản đồ đường dẫn tìm kiếm
+## 3. Search Path Layout Map
 
-Collection được tổ chức theo cấu trúc quy ước:
+Collections follow a specific directory structure:
 
 ```text
 <collection-search-root>/
@@ -142,9 +142,9 @@ Collection được tổ chức theo cấu trúc quy ước:
             └── ...
 ```
 
-**Điểm dễ sai nhất:** `collections_path` hoặc `ANSIBLE_COLLECTIONS_PATH` cần trỏ đến **thư mục cha chứa `ansible_collections`**, không phải trực tiếp đến `ansible_collections/community/general` hay `plugins/modules`.
+**Most common mistake:** `collections_path` or `ANSIBLE_COLLECTIONS_PATH` must point to **the parent directory containing `ansible_collections`**, not directly into `ansible_collections/community/general` or `plugins/modules`.
 
-Ví dụ một dự án cài dependencies tại:
+For example, in a project storing dependencies at:
 
 ```text
 project/
@@ -158,23 +158,23 @@ project/
                 └── general/
 ```
 
-Đường dẫn search root là:
+The search root path is:
 
 ```text
 project/.ansible/collections
 ```
 
-chứ không phải:
+and **not**:
 
 ```text
 project/.ansible/collections/ansible_collections/community/general
 ```
 
-### 3.1. Nơi Ansible thường tìm collections
+### 3.1. Where Ansible Typically Searches for Collections
 
-Các vị trí thường dùng gồm đường dẫn dành cho collection trong home của user chạy Ansible và các đường dẫn system-wide theo cấu hình. Ngoài ra có thể có collection được đóng gói theo project hoặc EE. **Không nên dựa vào một danh sách đường dẫn mặc định cố định**: giá trị có thể khác giữa các bản `ansible-core`, môi trường container và cấu hình của tổ chức.
+Common locations include collection paths under the Ansible user's home directory and configured system-wide paths, plus project- or EE-bundled locations. **Do not rely on a fixed hardcoded default list**: paths vary by `ansible-core` version, container environment, and organizational config.
 
-Để xác định phiên đang chạy:
+Inspect your active session:
 
 ```bash
 ansible --version
@@ -183,57 +183,57 @@ ansible-config list
 ansible-galaxy collection list
 ```
 
-`ansible --version` cho biết bản Ansible, file cấu hình được dùng, module search path và các đường dẫn liên quan; không nên trích một dòng duy nhất rồi bỏ qua nguồn cấu hình.
+`ansible --version` prints the Ansible version, active config file, module search path, and related directories; never read just the first line and ignore the config source.
 
-`ansible-config dump --only-changed` hiển thị những cấu hình khác mặc định theo môi trường hiện tại; nếu không thấy đường dẫn bạn dự kiến, kiểm tra lại biến môi trường và file `ansible.cfg` đang được nạp. `ansible-config list` giúp xem tên setting được bản `ansible-core` hiện tại hỗ trợ.
+`ansible-config dump --only-changed` displays non-default settings for the current environment; if expected paths are missing, check environment variables and which `ansible.cfg` was loaded. `ansible-config list` lists setting names supported by your `ansible-core` release.
 
-### 3.2. `collections_path` và biến môi trường
+### 3.2. `collections_path` and Environment Variables
 
-Trong những bản `ansible-core` hiện đại, cấu hình collection search path thường xuất hiện với tên `collections_path` trong phần `[defaults]`, và biến môi trường tương ứng là `ANSIBLE_COLLECTIONS_PATH`. **Tên dạng số nhiều `ANSIBLE_COLLECTIONS_PATHS` đã xuất hiện ở các bản cũ và có thể bị deprecate/loại bỏ**; không sao chép cấu hình cũ mà không kiểm tra phiên bản.
+In modern `ansible-core` releases, the collection search path setting is `collections_path` under `[defaults]`, with corresponding environment variable `ANSIBLE_COLLECTIONS_PATH`. **The plural `ANSIBLE_COLLECTIONS_PATHS` appeared in older versions and may be deprecated or removed**; verify your version before copying old snippets.
 
-Ví dụ `ansible.cfg` đặt tại thư mục gốc dự án:
+Example `ansible.cfg` at project root:
 
 ```ini
 [defaults]
 collections_path = ./.ansible/collections
 ```
 
-Khi chạy trong môi trường shell Unix, có thể chỉ định tạm thời:
+In a Unix shell, you can set it temporarily for a run:
 
 ```bash
 ANSIBLE_COLLECTIONS_PATH="$PWD/.ansible/collections" \
   ansible-playbook -i inventory.ini site.yml --syntax-check
 ```
 
-Không đặt hai giá trị cấu hình khác nhau rồi ngạc nhiên vì Ansible chọn một cái: biến môi trường có thể ghi đè file config tùy theo hệ thống ưu tiên cấu hình. Nếu cần nhiều root, dùng cú pháp phân tách danh sách đường dẫn theo nền tảng (`:` trên Unix, thường `;` trên Windows) và xác nhận bằng `ansible-config dump` của phiên bản cụ thể.
+Do not define conflicting config values in two places and wonder why Ansible picks one: environment variables can override config files under config precedence. For multiple roots, use the platform's path-list separator (`:` on Unix, typically `;` on Windows) and verify with `ansible-config dump` for your version.
 
-Đường dẫn tương đối trong cấu hình được Ansible xử lý theo ngữ cảnh file cấu hình và version; muốn tránh nhầm ở CI, có thể dùng đường dẫn tuyệt đối hoặc kiểm tra effective config trước khi chạy. **Đừng thiết lập `ANSIBLE_COLLECTIONS_PATH` thành đường dẫn của gói `community.general`**; nó là đường dẫn gốc để trình tìm kiếm đi vào `ansible_collections/<namespace>/<collection>`.
+Relative paths in config resolve relative to the config file and version rules; in CI, prefer explicit absolute paths or check effective config before running. **Never point `ANSIBLE_COLLECTIONS_PATH` at the `community.general` package folder itself**; it is the search root above `ansible_collections/<namespace>/<collection>`.
 
-### 3.3. Tìm nhầm do chạy dưới user khác
+### 3.3. Discovery Failures Caused by Running as a Different User
 
-Ví dụ developer cài collection trong thư mục home cá nhân, nhưng CI job chạy bằng user `runner` hoặc AWX dùng EE container khác. `ansible-galaxy collection list` trên laptop sẽ thấy collection, còn job thực thi không thấy gì.
+For example, a developer installs a collection in their personal home directory, yet CI runs as `runner` or AWX uses an EE container. `ansible-galaxy collection list` finds it on the laptop, while the job finds nothing.
 
-Một số nguyên nhân:
+Typical causes:
 
-- Cài collection vào `~/.ansible/collections` của **user A**, chạy Ansible bằng **user B**.
-- Dùng `sudo ansible-playbook` trên controller khiến home/path và environment thay đổi. Không dùng `sudo` trên controller như cách sửa mặc định; với các task cần nâng quyền trên host, ưu tiên `become`.
-- Cài collection bên ngoài container, còn job chạy trong container không mount thư mục đó.
-- Tạo virtual environment Python mới nhưng vẫn gọi executable `ansible-playbook` từ bản cài đặt khác.
-- Working directory thay đổi làm Ansible chọn một `ansible.cfg` khác.
+- Collection installed under `~/.ansible/collections` of **user A**, while Ansible runs as **user B**.
+- Running `sudo ansible-playbook` on the controller, shifting home/paths and environment. Never use `sudo` on the controller as a default fix; use `become` for tasks needing privileges on target hosts.
+- Collection installed outside a container while the job runs inside a container without mounting that directory.
+- Creating a new Python virtual environment yet still invoking `ansible-playbook` from another installation.
+- Running from a different working directory that loads a different `ansible.cfg`.
 
-Đừng chữa triệu chứng bằng cách `chmod -R 777` hoặc cài lại toàn bộ dependencies bằng quyền root. Cần biết **chính xác danh tính và filesystem của tiến trình đang chạy**.
+Never treat symptoms with `chmod -R 777` or reinstalling everything as root. Verify **the exact user identity and filesystem seen by the running process**.
 
-## 4. Thứ tự kiểm tra khi gặp `couldn't resolve module/action`
+## 4. Check Sequence for `couldn't resolve module/action`
 
-Thông báo ví dụ:
+Example message:
 
 ```text
 ERROR! couldn't resolve module/action 'community.general.ini_file'
 ```
 
-Nó có thể do collection chưa cài, cài sai path, gõ tên sai, plugin bị thay đổi giữa các phiên bản hoặc ngữ cảnh chạy không đúng. Làm theo thứ tự dưới đây để thu hẹp nguyên nhân:
+This can mean the collection is uninstalled, installed at the wrong path, misspelled, altered across versions, or running in the wrong environment. Narrow it down in order:
 
-### Bước 1 — Xác định đúng phiên Ansible
+### Step 1 — Identify the Exact Ansible Runtime
 
 ```bash
 ansible --version
@@ -241,87 +241,87 @@ ansible-playbook --version
 ansible-galaxy --version
 ```
 
-Ghi nhận:
+Record:
 
-- Version `ansible-core`/Ansible package.
-- Executable và Python interpreter đang sử dụng.
-- `config file` nào đang được đọc.
-- Collection/module locations được hiển thị.
-- Có đang chạy trong virtual environment, container hoặc runner không.
+- `ansible-core` / Ansible package version.
+- Active executable and Python interpreter.
+- Which `config file` is being read.
+- Displayed collection/module locations.
+- Whether running inside a virtual environment, container, or runner.
 
-Nếu `ansible-playbook` thuộc một bản khác `ansible-galaxy` mà bạn vừa dùng để cài collection, việc cài đặt có thể đi sai môi trường. Gọi executable bằng đường dẫn hoặc sử dụng đúng virtual environment để hai thao tác nhất quán.
+If `ansible-playbook` belongs to a different installation than the `ansible-galaxy` used to install collections, installations land in the wrong environment. Invoke executables by explicit path or activate the exact virtual environment so both commands align.
 
-### Bước 2 — Xác minh tên collection/module
+### Step 2 — Verify the Collection/Module Name
 
 ```bash
 ansible-doc -t module community.general.ini_file
 ```
 
-Nếu tài liệu hiển thị đúng module, bước **phân giải tên** ít nhất hoạt động trong môi trường bạn đang kiểm tra. Nếu không, tiếp tục kiểm tra collection và đường dẫn.
+If docs display the module, **name resolution** works in the environment you are inspecting. If not, continue checking collection installation and paths.
 
-Để xác định `ini_file` là module, không phải role hoặc lookup, tra trang tài liệu module và chú ý tên FQCN; với module `ansible.builtin.copy` nên hỏi:
+To verify `ini_file` is a module rather than a role or lookup, check the module docs and FQCN; compare with built-in `ansible.builtin.copy`:
 
 ```bash
 ansible-doc -t module ansible.builtin.copy
 ```
 
-Nếu built-in hoạt động nhưng module community không, tập trung vào discovery/collection thay vì cài lại `ansible-core` ngay.
+If built-ins resolve while community modules do not, focus on collection discovery rather than reinstalling `ansible-core`.
 
-### Bước 3 — Collection có ở path hiện tại không?
+### Step 3 — Is the Collection Present in the Active Path?
 
 ```bash
 ansible-galaxy collection list
 
-# Giới hạn đến root mà dự án mong đợi
+# Scope to the project's expected root
 ansible-galaxy collection list -p ./.ansible/collections
 ```
 
-Nếu không xuất hiện `community.general` trong root được yêu cầu, cần cài vào đúng root hoặc điều chỉnh search path. Nếu có, xác minh **version thực tế** và module mà version đó cung cấp. Một số plugins có thể bị đổi tên, redirect hoặc loại bỏ khi nâng cấp.
+If `community.general` is missing from the required root, install it into the right root or fix the search path. If present, check its **actual version** and whether that version provides the module—plugins can be renamed, redirected, or removed across upgrades.
 
-**Lưu ý:** `collection list -p` kiểm tra nội dung trong một root chỉ định; nó không chứng minh `ansible-playbook` đang dùng cùng search path. Cần đối chiếu với `ansible --version` và effective config.
+**Note:** `collection list -p` inspects a specified root; it does not prove `ansible-playbook` uses that same search path. Cross-check with `ansible --version` and effective config.
 
-### Bước 4 — Kiểm tra config đang có hiệu lực
+### Step 4 — Inspect Effective Config
 
 ```bash
 ansible-config dump --only-changed
 ansible-config list
 ```
 
-Xem đường dẫn collection, plugin paths và file config được nạp. Nếu có `ANSIBLE_CONFIG`, giá trị này có thể chỉ định file config khác. Nếu đang chạy từ thư mục khác, Ansible có thể nạp config khác theo thứ tự tìm kiếm.
+Inspect collection paths, plugin paths, and loaded config file. If `ANSIBLE_CONFIG` is set, it may point to another config file. Running from another working directory can also select a different `ansible.cfg`.
 
-### Bước 5 — Kiểm tra khả năng phân tích playbook
+### Step 5 — Check Playbook Parsing
 
 ```bash
 ansible-playbook -i inventory.ini site.yml --syntax-check
 ansible-playbook -i inventory.ini site.yml --list-tasks
 ```
 
-`--syntax-check` có thể phát hiện lỗi tên module/role hoặc cú pháp mà không thực thi các thao tác cấu hình trên host. Tuy nhiên, nó vẫn cần **đúng môi trường và dependencies** cho những bước parse/load liên quan, không thay thế kiểm thử runtime. `--list-tasks` cho biết task tĩnh mà Ansible có thể liệt kê, không nhất thiết cho thấy mọi task chỉ được include động khi chạy.
+`--syntax-check` catches misspelled module/role names or syntax issues without executing host changes. However, it still needs **the right environment and dependencies** for parse/load steps and does not replace runtime tests. `--list-tasks` shows statically discoverable tasks, not necessarily dynamic runtime includes.
 
-### Bước 6 — Nếu tìm thấy module nhưng vẫn lỗi khi chạy
+### Step 6 — If the Module Resolves Yet Fails at Runtime
 
-Khi `ansible-doc` thành công và `--syntax-check` qua được nhưng runtime thất bại, hãy xem lỗi **thực sự**:
+When `ansible-doc` and `--syntax-check` succeed yet runtime fails, read **the actual runtime error**:
 
-- `No module named ...`: thiếu Python library tại nơi plugin/module chạy.
-- `unsupported parameter`: module đã được nhận diện nhưng tên/tham số không tương thích version.
-- `unreachable`: host/connection/auth/network, không phải search path module.
-- `permission denied`: quyền filesystem hoặc quyền tài nguyên liên quan.
-- Error về collection runtime metadata: có thể do version, redirect hoặc tính tương thích của collection/`ansible-core`.
+- `No module named ...`: missing Python library where the plugin/module runs.
+- `unsupported parameter`: module resolved, yet parameters mismatch the installed version.
+- `unreachable`: host/connection/auth/network issue, not module search path.
+- `permission denied`: filesystem or resource permissions.
+- Collection runtime metadata error: version, redirect, or compatibility mismatch between collection and `ansible-core`.
 
-Chẩn đoán tiếp theo phụ thuộc vào **lớp thực thi**, không mặc định là lỗi collection.
+Further diagnosis belongs to the **execution layer**, not collection discovery.
 
-## 5. `ansible.cfg` được tìm như thế nào?
+## 5. How `ansible.cfg` Is Located
 
-Việc cài collection đúng thư mục mà playbook vẫn không tìm thấy thường xuất phát từ file config không được nạp. Ansible có thứ tự tìm config nhất định, điển hình gồm:
+Installing a collection into the right directory yet still missing it often means the intended config file was never loaded. Ansible searches for config in a defined precedence order, typically:
 
-1. File được chỉ định bởi biến môi trường `ANSIBLE_CONFIG`.
-2. `ansible.cfg` trong current working directory nếu phù hợp với điều kiện bảo mật của Ansible.
-3. File cấu hình ở home user.
-4. File cấu hình hệ thống.
+1. File specified by `ANSIBLE_CONFIG`.
+2. `ansible.cfg` in the current working directory if it meets Ansible's security rules.
+3. User home config file.
+4. System config file.
 
-Chi tiết cần xác nhận với phiên bản Ansible hiện tại, vì Ansible có cơ chế **không tự nạp `ansible.cfg` từ current directory khi thư mục đó không an toàn theo chính sách của nó**. Không khắc phục bằng cách mở rộng quyền ghi thư mục; điều đó có thể cho người không tin cậy thay mã/plugin được nạp.
+Verify exact behavior for your Ansible version, as Ansible intentionally **ignores `ansible.cfg` in a current working directory deemed insecure (e.g., world-writable)**. Never fix that by opening directory write permissions, which would allow untrusted users to swap loaded code/plugins.
 
-Ví dụ dự án:
+Project layout example:
 
 ```text
 ansible-project/
@@ -334,33 +334,33 @@ ansible-project/
     └── collections/
 ```
 
-Chạy từ thư mục gốc:
+Run from project root:
 
 ```bash
 ansible --version
 ansible-config dump --only-changed
 ```
 
-Nếu `config file` trong kết quả **khác** `ansible-project/ansible.cfg`, cần tìm nguyên nhân thay vì sửa tiếp tệp mà Ansible không đọc.
+If `config file` in output **differs** from `ansible-project/ansible.cfg`, find out why rather than continuing to edit an ignored file.
 
-### Không nhầm collection path với role/module paths
+### Do Not Confuse Collection Paths with Role/Module Paths
 
-| Loại đường dẫn | Mục đích | Có thay thế collection path không? |
+| Path Setting | Purpose | Replaces Collection Path? |
 | --- | --- | --- |
-| `collections_path` / `ANSIBLE_COLLECTIONS_PATH` | Tìm collections theo `namespace.collection` | **Có**, đây là nơi cần cho collections |
-| `roles_path` / `ANSIBLE_ROLES_PATH` | Tìm standalone roles theo tên thường | **Không** thay collection search root |
-| `library` / `ANSIBLE_LIBRARY` | Tìm module plugin rời theo quy ước legacy | **Không** phải nơi cài nguyên collection |
-| `lookup_plugins`, `filter_plugins` và đường dẫn plugin tương ứng | Tìm plugin rời theo loại | **Không** thay bố cục collection chuẩn |
-| `ANSIBLE_CONFIG` | Chọn file config Ansible | Không phải đường dẫn collection |
-| `PYTHONPATH` | Tìm Python modules/packages | Không phải cấu trúc collection Galaxy |
+| `collections_path` / `ANSIBLE_COLLECTIONS_PATH` | Locate collections by `namespace.collection` | **Yes**, this is what collections use |
+| `roles_path` / `ANSIBLE_ROLES_PATH` | Locate standalone roles by plain name | **No**, does not replace collection search root |
+| `library` / `ANSIBLE_LIBRARY` | Locate loose legacy module plugins | **No**, not where full collections are installed |
+| `lookup_plugins`, `filter_plugins`, etc. | Locate standalone plugins by type | **No**, does not replace collection structure |
+| `ANSIBLE_CONFIG` | Select Ansible config file | Not a collection path |
+| `PYTHONPATH` | Locate Python modules/packages | Not Galaxy collection layout |
 
-Không cố sửa lỗi `community.general.ini_file` bằng cách đưa đường dẫn `.../community/general/plugins/modules` vào `ANSIBLE_ROLES_PATH` hoặc `PYTHONPATH`. Việc tìm collection và nạp các thư viện Python phụ thuộc là **hai cơ chế khác nhau**.
+Never try to fix `community.general.ini_file` by putting `.../community/general/plugins/modules` into `ANSIBLE_ROLES_PATH` or `PYTHONPATH`. Collection discovery and Python package imports are **two separate mechanisms**.
 
-## 6. Cài collection đúng chỗ, đúng version
+## 6. Installing Collections at the Right Place and Version
 
-Một dự án tái lập được nên khai báo dependency trong `collections/requirements.yml`, thay vì mỗi người tự chạy câu lệnh cài bản mới nhất.
+Reproducible projects declare dependencies in `collections/requirements.yml` instead of having everyone install "latest" manually.
 
-Ví dụ:
+Example:
 
 **`collections/requirements.yml`**
 
@@ -371,51 +371,51 @@ collections:
     version: "10.0.0"
 ```
 
-Phiên bản trên chỉ là **ví dụ về cách pin version**, không bảo đảm tương thích với mọi bản `ansible-core` hoặc mọi dự án. Khi làm thật, chọn phiên bản đã kiểm thử và được tổ chức cho phép, kiểm tra metadata hỗ trợ.
+This version is purely an **example of pinning**, not a guarantee of compatibility across all `ansible-core` versions or projects. In real projects, pick tested, approved versions and check compatibility metadata.
 
-Trên shell Unix từ gốc dự án:
+In a Unix shell from project root:
 
 ```bash
-# Cài vào root riêng của dự án
+# Install into the project's dedicated root
 ansible-galaxy collection install \
   -r collections/requirements.yml \
   -p ./.ansible/collections
 
-# Kiểm tra root và phiên bản đã cài
+# Inspect installed collections at that root
 ansible-galaxy collection list -p ./.ansible/collections
 
-# Chỉ định Ansible dùng chính root này
+# Point Ansible explicitly to this root
 ANSIBLE_COLLECTIONS_PATH="$PWD/.ansible/collections" \
   ansible-doc -t module community.general.ini_file
 ```
 
-Lệnh cài bằng `-p` sẽ tạo bố cục bên dưới root mà `ansible-galaxy` quản lý; đừng tự copy file `ini_file.py` sang `library/` rồi gọi đó là đã cài collection. Nếu cần dùng nhiều root, cấu hình một cách rõ ràng và kiểm chứng bằng lệnh `ansible-doc` trong **cùng môi trường**.
+Installing with `-p` builds the layout managed by `ansible-galaxy`; never manually copy `ini_file.py` into `library/` and treat the collection as installed. When using multiple roots, configure them explicitly and verify with `ansible-doc` in **the same environment**.
 
-### Cài được collection chưa chắc đã chạy được
+### Installed Does Not Automatically Mean Runnable
 
-Kết quả `ansible-galaxy collection list` cho biết tên và version xuất hiện trong bộ tìm kiếm hoặc root được chỉ định, nhưng không kiểm tra đủ mọi điều kiện:
+`ansible-galaxy collection list` shows names and versions found in search roots, yet does not verify every prerequisite:
 
-- Plugin có thực sự tồn tại trong phiên bản collection đó không?
-- `ansible-core` có đáp ứng phiên bản tối thiểu mà collection yêu cầu không?
-- Python libraries/SDK bên trong EE hoặc trên managed node có đầy đủ không?
-- Thiết bị, hệ điều hành, API và credentials có phù hợp không?
-- Job có đang dùng đúng bản EE/project vừa được kiểm tra không?
+- Does the plugin actually exist in that collection version?
+- Does `ansible-core` meet the collection's minimum version?
+- Are Python libraries/SDKs present inside the EE or on managed nodes?
+- Do target devices, OSes, APIs, and credentials align?
+- Is the job actually running the exact EE/project you just tested?
 
-Sau khi cài phải **xác nhận FQCN bằng `ansible-doc` và thử playbook nhỏ trong môi trường tương ứng**. Với production, pin cả `ansible-core` và EE để tránh sự thay đổi không chủ đích.
+After installing, **verify the FQCN with `ansible-doc` and run a small test playbook in the target environment**. For production, pin both `ansible-core` and EEs to avoid drift.
 
-## 7. Role thường và role nằm trong collection là hai cách tìm khác nhau
+## 7. Standalone Roles vs Collection-Packaged Roles
 
-Một lỗi thường gặp là:
+A common error is:
 
 ```text
 ERROR! the role 'baseline' was not found
 ```
 
-Không nên kết luận rằng `community.general` bị thiếu. Role có thể nằm trong thư mục standalone hoặc một collection khác.
+Do not immediately conclude `community.general` is missing. The role may be standalone or inside another collection.
 
-### 7.1. Standalone role
+### 7.1. Standalone Role
 
-Ví dụ:
+Example:
 
 ```text
 project/
@@ -425,20 +425,20 @@ project/
 └── site.yml
 ```
 
-Task:
+Invocation:
 
 ```yaml
-- name: Thiết lập cấu hình nền
+- name: Apply baseline configuration
   hosts: app
   roles:
     - baseline
 ```
 
-Ansible tìm `baseline` theo cơ chế role search path phù hợp. Nếu role nằm ngoài vị trí mặc định, có thể cần `roles_path` hoặc cài role qua `ansible-galaxy role install`. Cần kiểm tra `ansible.cfg`, working directory và đường dẫn thực tế.
+Ansible locates `baseline` via the role search path. If placed outside default paths, configure `roles_path` or install via `ansible-galaxy role install`. Check `ansible.cfg`, working directory, and actual paths.
 
-### 7.2. Role đóng gói trong collection
+### 7.2. Collection-Packaged Role
 
-Ví dụ:
+Example:
 
 ```text
 collections-root/
@@ -450,49 +450,49 @@ collections-root/
                     └── tasks/main.yml
 ```
 
-Lời gọi nên dùng:
+Proper invocation:
 
 ```yaml
-- name: Cấu hình từ collection role
+- name: Configure from collection role
   hosts: app
   roles:
     - acme.platform.baseline
 ```
 
-Muốn tìm role này, Ansible phải nhìn thấy collection `acme.platform` trong collection search root. **Không** dùng `ANSIBLE_ROLES_PATH` trỏ thẳng tới `acme/platform/roles` làm cách cài đặt chính của collection; cách đó tách role khỏi cấu trúc collection và có thể làm hỏng các tham chiếu FQCN hoặc phụ thuộc của nó.
+To resolve this role, Ansible must find collection `acme.platform` in a collection search root. **Do not** point `ANSIBLE_ROLES_PATH` directly at `acme/platform/roles` as the primary way of using collection roles; that breaks collection layout and can break internal FQCN references or dependencies.
 
-### 7.3. `include_role` và module/action không hoán đổi
+### 7.3. `include_role` and Modules/Actions Are Not Interchangeable
 
-Đúng:
+Valid:
 
 ```yaml
-- name: Gọi role trong collection
+- name: Invoke role inside collection
   ansible.builtin.include_role:
     name: acme.platform.baseline
 ```
 
-Không đúng nếu `baseline` thực chất là role:
+Invalid if `baseline` is actually a role:
 
 ```yaml
-# Sai ý nghĩa: chỉ hợp lệ nếu thật sự có module tên này
-- name: Gọi nhầm role như module
+# Wrong semantics: valid only if a module of this name actually exists
+- name: Mistakenly invoking a role like a module
   acme.platform.baseline:
     state: present
 ```
 
-Khi kiểm tra lỗi, luôn hỏi: **đây là role, module, lookup, filter hay inventory plugin?** Mỗi loại có cú pháp gọi và cách phân giải khác nhau.
+When debugging, always ask: **is this a role, module, lookup, filter, or inventory plugin?** Each type has its own invocation syntax and resolution path.
 
-### 7.4. Tác dụng và giới hạn của khóa `collections:`
+### 7.4. Purpose and Limits of the `collections:` Keyword
 
-Ansible cho phép khai báo danh sách collection liên quan trong một số ngữ cảnh play, ví dụ:
+Ansible allows declaring a collection search list in play contexts, e.g.:
 
 ```yaml
-- name: Play có ngữ cảnh tìm tên ngắn
+- name: Play with short-name search context
   hosts: app
   collections:
     - community.general
   tasks:
-    - name: Module dùng short name theo ngữ cảnh
+    - name: Module using short name via context
       ini_file:
         path: /tmp/app.ini
         section: app
@@ -500,111 +500,111 @@ Ansible cho phép khai báo danh sách collection liên quan trong một số ng
         value: "true"
 ```
 
-Đây là cách chỉ định **thứ tự/ngữ cảnh tìm tên ngắn**, không tự tải `community.general` và không phải cơ chế tải tất cả plugin bất kỳ. Trong code có thể tái sử dụng hoặc review bảo mật, thường **ưu tiên viết FQCN trong task**; nếu collection thiếu, tên ngắn vẫn không giúp được.
+This specifies **short-name search order**, does not auto-install `community.general`, and is not a general loader for arbitrary plugins. In reusable code or security-reviewed projects, **prefer explicit FQCNs in tasks**; if the collection is missing, short names will not save it.
 
-Lưu ý `collections` keyword trong play không tự động áp dụng theo mọi cách gọi role/kiểu plugin hoặc mọi phiên bản Ansible. Nếu một role nằm trong collection và định nghĩa riêng ngữ cảnh collection, nên xem tài liệu và dùng FQCN ở những chỗ cần rõ ràng.
+Note that play-level `collections` does not automatically apply across every role invocation, plugin type, or Ansible version. When a role inside a collection defines its own collection context, consult docs and use FQCNs wherever clarity matters.
 
-## 8. Khác biệt giữa không tìm được collection và thiếu Python dependency
+## 8. Difference Between Missing Collection and Missing Python Dependency
 
-Đây là một trong những nguồn nhầm lẫn thường xuyên nhất.
+This is one of the most frequent sources of confusion.
 
-### Tình huống A: không tìm thấy tên module
+### Case A: Module Name Cannot Be Resolved
 
 ```text
 ERROR! couldn't resolve module/action 'amazon.aws.ec2_instance_info'
 ```
 
-Cần kiểm tra collection `amazon.aws`, module có đúng FQCN không, cài ở đâu và path nào được nạp. **Chưa cần sửa boto3 trên managed host** nếu Ansible thậm chí không phân giải được tên module.
+Inspect the `amazon.aws` collection, verify the FQCN, where it is installed, and loaded paths. **Do not troubleshoot `boto3` on managed hosts** when Ansible cannot even resolve the module name.
 
-### Tình huống B: đã phân giải được module nhưng import SDK lỗi
+### Case B: Module Resolved Yet SDK Import Fails
 
 ```text
 Failed to import the required Python library (boto3 or botocore) ...
 ```
 
-Với module cloud, SDK thường cần ở **nơi Python thực thi module** (nhiều module cloud được chạy trên controller/EE khi `delegate_to: localhost`, nhưng không phải tất cả tự động làm như vậy). Cần xem thông báo lỗi và vị trí thực thi task để cài đúng dependency. Không suy luận rằng cài boto3 trên laptop sẽ sửa một job thực thi trong EE khác.
+For cloud modules, the SDK is typically needed **where Python executes the module** (many cloud tasks run on the controller/EE via `delegate_to: localhost`, though not all automatically do so). Read the error and task execution location before installing dependencies. Installing `boto3` on a laptop will not fix a job running inside another EE.
 
-Với module Linux thực thi qua SSH, dependency có thể cần trên **managed host** và Python interpreter được chọn bởi Ansible trên host đó. Với lookup/filter/action plugin, dependency thường cần trên **controller/EE**.
+For Linux modules run over SSH, dependencies may be needed on the **managed host** inside the Python interpreter Ansible selects there. For lookup/filter/action plugins, dependencies are typically needed on the **controller/EE**.
 
-| Thành phần | Thường hoạt động ở đâu? | Vấn đề thường gặp |
+| Component | Where It Typically Runs | Common Failure |
 | --- | --- | --- |
-| Lookup/filter plugin | Controller/Execution Environment | Thiếu thư viện Python trong EE |
-| Action plugin | Controller/Execution Environment | Plugin search path, API `ansible-core`, dependency |
-| Module Linux qua SSH | Managed host | Python/interpreter/library trên máy đích |
-| Module cloud với `delegate_to: localhost` | Controller/Execution Environment | Cloud SDK, credentials, network egress trong EE |
-| Network module/connection | Controller/EE trao đổi với thiết bị theo connection plugin | Driver/collections/network OS, thư viện liên quan |
+| Lookup/filter plugin | Controller / Execution Environment | Missing Python library in EE |
+| Action plugin | Controller / Execution Environment | Plugin search path, `ansible-core` API, dependencies |
+| Linux module over SSH | Managed host | Target Python/interpreter/library |
+| Cloud module with `delegate_to: localhost` | Controller / Execution Environment | Cloud SDK, credentials, network egress in EE |
+| Network module/connection | Controller/EE talking to device via connection plugin | Drivers/collections/network OS, related libraries |
 
-### Python interpreter cũng là một phần môi trường
+### Python Interpreter Is Part of the Environment Too
 
-Ví dụ khi Python package đã được cài nhưng plugin vẫn báo thiếu:
+When a Python package appears installed yet the plugin still reports it missing:
 
 ```bash
-# Kiểm tra Python hiện tại, nơi có thể khác Python của Ansible
+# Check active Python, which may differ from Ansible's Python
 python3 -c "import sys; print(sys.executable)"
 
-# Kiểm tra dependency trong đúng môi trường đang chạy plugin
+# Check dependency in the exact environment running the plugin
 python3 -c "import jmespath; print(jmespath.__version__)"
 ```
 
-Hai lệnh trên là ví dụ chẩn đoán **bên trong môi trường có vấn đề**. Việc kiểm tra từ một Python khác với Python của Ansible có thể cho kết luận sai. Không cài `pip` bừa vào system Python hoặc môi trường production đang chạy; nên cập nhật dependency manifest và rebuild EE/virtual environment sau khi xác minh nguyên nhân.
+These commands are diagnostic examples **inside the failing environment**. Checking from a different Python than Ansible's produces misleading conclusions. Never run `pip` ad hoc into system Python or live production environments; update dependency manifests and rebuild the EE/virtualenv once root cause is confirmed.
 
-### Version compatibility và plugin redirect
+### Version Compatibility and Plugin Redirects
 
-Collections có metadata về yêu cầu `ansible-core`; một số plugin có đường dẫn redirect hoặc đã bị đổi tên trong quá trình phát triển. Một tên module từng được tài liệu cũ nhắc tới có thể không tồn tại trong version mới.
+Collections declare metadata for `ansible-core` requirements; some plugins also have redirect paths or were renamed over time. A module name found in an older blog post may no longer exist in newer versions.
 
-Khi đó:
+When this happens:
 
-1. Ghi nhận chính xác version `ansible-core` và collection đang dùng.
-2. Xem tài liệu **đúng version collection**, không chỉ trang mới nhất.
-3. Kiểm tra module/plugin có còn tồn tại, đổi tên hoặc redirect không.
-4. Nâng/hạ dependency theo ma trận tương thích và kiểm thử trước khi đổi production.
-5. Pin versions trong `requirements.yml` và EE, tránh phụ thuộc vào `latest`.
+1. Record the exact `ansible-core` and collection versions in use.
+2. Consult docs for **that exact collection version**, not only `latest`.
+3. Check whether the module/plugin still exists, was renamed, or redirected.
+4. Upgrade/downgrade dependencies per compatibility matrix and test before touching production.
+5. Pin versions in `requirements.yml` and EEs instead of tracking `latest`.
 
-Không nên sửa lỗi không tương thích bằng cách tạo một module giả cùng tên hoặc copy một file Python ngoài cây collection để “cho Ansible thấy”, vì nó phá tính tái lập và có thể che lỗi plugin lâu dài.
+Never work around incompatibilities by creating dummy modules with the same name or copying Python files outside collection trees just to "make Ansible find it"—that breaks reproducibility and hides real plugin bugs.
 
-## 9. AWX/Automation Controller: local đúng, job vẫn thất bại
+## 9. AWX/Automation Controller: Works Locally Yet Fails in Jobs
 
-Trong AWX/Automation Controller, Job Template có thể chạy playbook trong **Execution Environment container image**. Source code Project, inventory và credentials được đưa vào job theo cơ chế của Controller. Collections/SDK mà job cần phải có **trong EE hoặc đường dẫn mà job thực sự được cấu hình sử dụng**.
+In AWX/Automation Controller, a Job Template typically runs playbooks inside an **Execution Environment container image**. Project source code, inventory, and credentials are injected by the Controller. Collections and SDKs required by the job must live **inside the EE or configured paths actually used by the job**.
 
 ```mermaid
 flowchart LR
-    LAP["Laptop: đã cài community.general"] --> WORK["Playbook trong Git"]
+    LAP["Laptop: community.general installed"] --> WORK["Playbook in Git"]
     WORK --> PROJ["AWX Project"]
     PROJ --> JOB["Job Template"]
     EE["EE image: ansible-core + collections + SDK"] --> JOB
     JOB --> HOST["Managed hosts"]
 ```
 
-Điểm quan trọng: collection có trên laptop **không được tự động sao chép** vào image của EE chỉ vì Project checkout cùng Git repository.
+Crucially, collections installed on a laptop **are not automatically copied** into an EE image just because the Project syncs the same Git repository.
 
-### Quy trình chẩn đoán job AWX
+### AWX Job Diagnostic Workflow
 
-1. Xác minh **Job Template** đang chọn Project, revision, Inventory và **Execution Environment** nào.
-2. Ghi lại version EE image/digest; đừng chỉ dựa vào tag `latest` có thể đã thay đổi.
-3. Kiểm tra dependencies đã được đưa vào EE khi build, gồm `ansible-core`, collections và thư viện Python/SDK.
-4. Xem Project Update có tải commit/branch mới không; nếu collection/requirements thay đổi nhưng EE không rebuild, job vẫn có thể thiếu code.
-5. Kiểm tra collection path và effective config **bên trong job/EE**, không chỉ trên máy chủ cài AWX.
-6. Thử `ansible-doc` hoặc một job chẩn đoán tối thiểu trong **cùng EE**, theo khả năng truy cập và chính sách của Controller.
-7. Nếu là Inventory Source dùng plugin cloud, kiểm tra **EE dành cho source sync**, có thể khác EE chạy Job Template.
-8. Ghi lại lỗi `couldn't resolve`, `No module named`, `unreachable` hoặc `unsupported parameters` để chọn lớp xử lý tiếp theo.
+1. Check which Project, revision, Inventory, and **Execution Environment** the **Job Template** selects.
+2. Record the exact EE image/digest rather than relying on a mutable `latest` tag.
+3. Verify which dependencies were baked into the EE at build time (`ansible-core`, collections, Python/SDK packages).
+4. Check whether Project Update pulled the latest commit/branch; if `requirements.yml` changed without rebuilding the EE, the job still lacks the code.
+5. Check collection paths and effective config **inside the job/EE**, not merely on the AWX host OS.
+6. Run `ansible-doc` or a minimal diagnostic job inside the **same EE** where Controller access/policy allows.
+7. For Inventory Sources using cloud plugins, inspect the **EE used for source sync**, which can differ from the Job Template's EE.
+8. Record whether the error is `couldn't resolve`, `No module named`, `unreachable`, or `unsupported parameters` to pick the right layer.
 
-Không cài collection trực tiếp bằng `pip`/`ansible-galaxy` vào container đang chạy rồi coi như đã sửa bền vững. Thay đổi có thể mất khi EE được thay bằng container khác. **Sửa dependency manifest, build và phát hành EE mới**, cập nhật Job Template/Inventory Source một cách có kiểm soát.
+Never `pip`/`ansible-galaxy` install collections directly into a running container and treat it as permanent. Changes vanish when containers are replaced. **Update dependency manifests, build and publish a new EE**, and update the Job Template/Inventory Source cleanly.
 
-### Hai EE có thể có trạng thái khác nhau
+### Two EEs Can Have Different States
 
-| Hoạt động | EE cần gì? | Lỗi mẫu |
+| Activity | What the EE Needs | Sample Failure |
 | --- | --- | --- |
-| Inventory Source đồng bộ EC2 | `amazon.aws` + SDK và credential cloud read-only | Sync báo không tìm được inventory plugin |
-| Job Template cấu hình Linux | Modules của role và các collection phụ thuộc | Playbook báo không tìm được `community.general.ini_file` |
-| Job Template cấu hình thiết bị mạng | `ansible.netcommon`, collection nền tảng, connection plugin | Không giải quyết được network module hoặc network OS |
+| Inventory Source syncing EC2 | `amazon.aws` + SDK + read-only cloud credential | Sync reports inventory plugin not found |
+| Job Template configuring Linux | Role modules and dependent collections | Playbook fails to resolve `community.general.ini_file` |
+| Job Template configuring network devices | `ansible.netcommon`, platform collection, connection plugin | Cannot resolve network module or network OS |
 
-Kết quả Project sync thành công **không chứng minh** cả Inventory Source EE và Job EE có đủ dependencies.
+A passing Project sync **does not prove** either the Inventory Source EE or Job EE has all required dependencies.
 
-## 10. Lab: tái hiện và sửa lỗi collection path
+## 10. Lab: Reproducing and Fixing a Collection Path Error
 
-Bài lab này chỉ viết một file INI trong thư mục làm việc riêng, không SSH, không dùng `become` và không chỉnh production. Nó phù hợp để thấy rõ đường dẫn tìm kiếm hơn là chỉ đọc định nghĩa.
+This lab writes a single INI file inside an isolated working directory—no SSH, no `become`, and no production edits. It demonstrates search paths concretely rather than purely in theory.
 
-### 10.1. Tạo cấu trúc
+### 10.1. Create the Structure
 
 ```text
 collection-path-lab/
@@ -614,7 +614,7 @@ collection-path-lab/
 ├── collections/
 │   └── requirements.yml
 └── .ansible/
-    └── collections/          # Sinh sau bước install
+    └── collections/          # Created after install step
 ```
 
 **`inventory.ini`**
@@ -645,7 +645,7 @@ collections:
 
 ```yaml
 ---
-- name: Thử gọi module từ community.general
+- name: Test invoking a module from community.general
   hosts: lab
   gather_facts: false
 
@@ -653,13 +653,13 @@ collections:
     output_dir: "{{ playbook_dir }}/.diag-work"
 
   tasks:
-    - name: Tạo thư mục kiểm tra
+    - name: Create check directory
       ansible.builtin.file:
         path: "{{ output_dir }}"
         state: directory
         mode: "0700"
 
-    - name: Ghi một giá trị INI bằng module ngoài ansible.builtin
+    - name: Write INI value using non-builtin module
       community.general.ini_file:
         path: "{{ output_dir }}/app.ini"
         section: app
@@ -667,12 +667,12 @@ collections:
         value: "true"
         mode: "0600"
 
-    - name: Xác minh file đã được tạo
+    - name: Verify file was created
       ansible.builtin.stat:
         path: "{{ output_dir }}/app.ini"
       register: ini_stat
 
-    - name: Yêu cầu file đúng quyền
+    - name: Assert proper file permissions
       ansible.builtin.assert:
         that:
           - ini_stat.stat.exists
@@ -680,71 +680,71 @@ collections:
           - ini_stat.stat.mode == '0600'
 ```
 
-Nếu phiên bản/module `ini_file` được dùng có hành vi khác, hãy kiểm tra tài liệu version đó. Đây là bài lab mô phỏng, không phải cam kết chạy được với mọi bản Ansible và OS.
+If your version of `ini_file` behaves slightly differently, check docs for that version. This is an illustrative lab, not a guarantee across every Ansible and OS release.
 
-### 10.2. Chẩn đoán trước và sau khi cài
+### 10.2. Diagnose Before and After Installing
 
-Chạy từ thư mục `collection-path-lab`:
+Run from `collection-path-lab`:
 
 ```bash
-# Xác nhận phiên Ansible và file config
+# Confirm Ansible version and config file
 ansible --version
 ansible-config dump --only-changed
 
-# Kiểm tra module trước khi cài; có thể đã có từ môi trường khác
+# Check module before install; may already exist from another environment
 ansible-doc -t module community.general.ini_file
 
-# Cài đúng root theo manifest
+# Install into dedicated project root from manifest
 ansible-galaxy collection install \
   -r collections/requirements.yml \
   -p ./.ansible/collections
 
-# Kiểm tra danh sách collection tại root này
+# Verify installed collection at this root
 ansible-galaxy collection list -p ./.ansible/collections
 
-# Kiểm tra khả năng phân giải và parse trong cùng môi trường
+# Test resolution and parsing in the same environment
 ansible-doc -t module community.general.ini_file
 ansible-playbook -i inventory.ini site.yml --syntax-check
 ansible-playbook -i inventory.ini site.yml --list-hosts
 
-# Chỉ chạy trên localhost được định nghĩa trong lab
+# Run strictly on localhost defined in lab
 ansible-playbook -i inventory.ini site.yml
 ```
 
-Kết quả mong đợi:
+Expected outcomes:
 
-- Trước khi cài có thể báo không tìm được module nếu không có `community.general` từ nguồn khác.
-- Sau khi cài đúng, `ansible-galaxy collection list -p` phải liệt kê collection.
-- `ansible-doc` phải phân giải được module.
-- `--syntax-check` và playbook phải đọc được task `community.general.ini_file`.
-- File `.diag-work/app.ini` được tạo trong thư mục bài lab với mode `0600`.
+- Before installing, the module may fail to resolve unless `community.general` exists in another active search path.
+- After installing properly, `ansible-galaxy collection list -p` lists the collection.
+- `ansible-doc` resolves the module.
+- `--syntax-check` and the playbook resolve `community.general.ini_file`.
+- `.diag-work/app.ini` is created inside the lab directory with mode `0600`.
 
-**Lưu ý:** bạn chỉ biết đã tái hiện lỗi “thiếu collection” nếu môi trường ban đầu thực sự chưa có plugin đó. Nếu máy đã cài `community.general` ở một root khác, bước trước install có thể thành công. Muốn kiểm thử cô lập, dùng virtual environment/EE test riêng và kiểm tra search path hiệu lực, không cố xóa collections toàn cục trên máy dùng chung.
+**Note:** You only truly reproduce a "missing collection" error if the baseline environment lacks the plugin. If the machine already has `community.general` in another root, the pre-install check may succeed. To test cleanly, use an isolated virtualenv or test EE and inspect effective search paths rather than deleting shared global collections.
 
-### 10.3. Bài tập lỗi đường dẫn
+### 10.3. Path Error Exercise
 
-Để hiểu nguyên nhân, so sánh bằng lời hai cấu hình sau (không cần chạy trên production):
+Compare these two configurations conceptually (without touching production):
 
 ```text
-ĐÚNG: collections_path = /workspace/lab/.ansible/collections
-      /workspace/lab/.ansible/collections/ansible_collections/community/general/
+RIGHT: collections_path = /workspace/lab/.ansible/collections
+       /workspace/lab/.ansible/collections/ansible_collections/community/general/
 
-SAI:  collections_path = /workspace/lab/.ansible/collections/ansible_collections/community/general
-      (đã trỏ vào chính thư mục collection, không phải root)
+WRONG: collections_path = /workspace/lab/.ansible/collections/ansible_collections/community/general
+       (points into the collection directory itself, not the search root)
 ```
 
-Nếu bạn vô tình đặt đường dẫn sai trong `ansible.cfg`, `ansible-doc` có thể không tìm thấy module. Khôi phục path cha đúng, chạy lại `ansible-config dump --only-changed`, `ansible-doc` và `--syntax-check`.
+If you accidentally set the wrong path in `ansible.cfg`, `ansible-doc` will fail to locate the module. Restore the parent root, re-run `ansible-config dump --only-changed`, `ansible-doc`, and `--syntax-check`.
 
-**Không cần xóa hoặc cài lại collection** nếu file đã nằm đúng cây thư mục và chỉ có biến cấu hình đang sai.
+**No need to delete or reinstall collections** when files already sit in the right tree and only the path setting was wrong.
 
-## 11. Case study: bốn lỗi có vẻ giống nhau nhưng cách xử lý khác nhau
+## 11. Case Studies: Four Similar-Looking Failures with Different Fixes
 
-### Case 1 — Gõ nhầm FQCN
+### Case 1 — Misspelled FQCN
 
-**Triệu chứng:**
+**Symptom:**
 
 ```yaml
-- name: Quản lý INI
+- name: Manage INI
   community.general.ini_fle:
     path: /tmp/demo.ini
     section: app
@@ -752,82 +752,82 @@ Nếu bạn vô tình đặt đường dẫn sai trong `ansible.cfg`, `ansible-d
     value: "true"
 ```
 
-Ansible báo không giải quyết được `community.general.ini_fle`. Collection có thể đã được cài đúng.
+Ansible reports it cannot resolve `community.general.ini_fle`, even when the collection is installed properly.
 
-**Chẩn đoán:** so sánh tên với tài liệu `ansible-doc -t module community.general.ini_file`. Tên module đúng là `ini_file`, không phải `ini_fle`.
+**Diagnosis:** Compare against `ansible-doc -t module community.general.ini_file`. The real module name is `ini_file`, not `ini_fle`.
 
-**Khắc phục:** sửa FQCN. Không thay đổi search path hoặc cài thêm collection nếu đã xác nhận đây là lỗi gõ.
+**Fix:** Fix the typo in the FQCN. Do not alter search paths or reinstall collections once confirmed to be a spelling mistake.
 
-### Case 2 — Cài đúng collection nhưng sai root
+### Case 2 — Right Collection Installed, Wrong Root
 
-**Triệu chứng:** `ansible-galaxy collection list -p /opt/ansible/collections` cho thấy collection, nhưng job không tìm thấy module.
+**Symptom:** `ansible-galaxy collection list -p /opt/ansible/collections` displays the collection, yet the job fails to find the module.
 
-**Chẩn đoán:** `ansible --version` và `ansible-config dump --only-changed` cho biết job đang tìm ở root khác; có thể là `~/.ansible/collections` của user CI hoặc một đường dẫn đã bị môi trường ghi đè.
+**Diagnosis:** `ansible --version` and `ansible-config dump --only-changed` show the job searches a different root—perhaps the CI user's `~/.ansible/collections` or an env-overridden path.
 
-**Khắc phục:** thiết lập collection search root để trỏ tới **thư mục cha của `ansible_collections`**, hoặc cài bằng manifest vào root mà job thực sự dùng. Không trỏ tới `plugins/modules`, không mở quyền toàn hệ thống.
+**Fix:** Configure the collection search root to point to **the parent of `ansible_collections`**, or install via manifest into the root the job actually searches. Never point to `plugins/modules` or open system-wide permissions.
 
-### Case 3 — Laptop chạy được, AWX job không chạy được
+### Case 3 — Laptop Passes, AWX Job Fails
 
-**Triệu chứng:** `ansible-doc -t module community.general.ini_file` thành công trên laptop, nhưng AWX Job Template báo không tìm thấy module.
+**Symptom:** `ansible-doc -t module community.general.ini_file` works on the laptop, yet the AWX Job Template fails to find the module.
 
-**Chẩn đoán:** laptop và EE không cùng môi trường. Xem digest EE, Job Template, dependencies cài trong EE, `ansible-core`/collection versions và cấu hình search path trong job.
+**Diagnosis:** Laptop and EE are separate environments. Inspect EE digest, Job Template, dependencies baked into the EE, `ansible-core`/collection versions, and job search paths.
 
-**Khắc phục:** thêm dependency vào quá trình build EE, phát hành EE image đã kiểm thử, gán lại vào Job Template hoặc source phù hợp. Không sửa bằng cách cài collection vào laptop lần nữa.
+**Fix:** Add the dependency to the EE build, release a tested EE image, and attach it to the Job Template or source. Do not try to fix it by installing the collection on your laptop again.
 
-### Case 4 — Plugin tìm được nhưng SDK thiếu
+### Case 4 — Plugin Found, Missing SDK
 
-**Triệu chứng:** `ansible-doc` và `--syntax-check` thành công, runtime báo thiếu `boto3`/`jmespath` hoặc Python dependency khác.
+**Symptom:** `ansible-doc` and `--syntax-check` pass, yet runtime reports missing `boto3`/`jmespath` or another Python dependency.
 
-**Chẩn đoán:** xác định plugin/module thật sự chạy trên controller hay managed node; tìm Python interpreter và environment nơi dependency cần được cài. Ví dụ một filter cần `jmespath` trong EE, một module remote có thể cần library trên host.
+**Diagnosis:** Determine whether the plugin/module runs on the controller or managed node, and locate the Python interpreter and environment where the dependency belongs. For example, a filter needs `jmespath` in the EE, whereas a remote module may need a library on the target host.
 
-**Khắc phục:** pin và cài thư viện cần thiết vào **đúng môi trường** bằng manifest/rebuild, thay vì cài `pip` thử ở một host không liên quan.
+**Fix:** Pin and install the required library into **the right environment** via manifest/rebuild instead of running test `pip` installs on unrelated hosts.
 
-## 12. Khi tên module có nhưng tham số không tương thích
+## 12. When Module Name Resolves Yet Parameters Are Incompatible
 
-Ví dụ một module được nạp thành công nhưng task báo:
+Suppose a module loads cleanly yet reports:
 
 ```text
 Unsupported parameters for (some.collection.module) module: ...
 ```
 
-Đây không phải lỗi discovery cơ bản. Nó cho biết Ansible đã xác định được module/action đủ để kiểm tra tham số, nhưng task truyền tham số không hợp đồng module ở phiên bản đang dùng.
+This is not a basic discovery failure. Ansible resolved the module/action far enough to validate arguments, and the task passed a parameter incompatible with the installed version.
 
-Hướng xử lý:
+Resolution steps:
 
-1. Ghi lại FQCN và version collection thực tế.
-2. Đọc `ansible-doc -t module <FQCN>` tại đúng môi trường job.
-3. Xem **options** được module hỗ trợ, kiểu dữ liệu, giá trị mặc định và behavior theo phiên bản.
-4. So sánh playbook với tài liệu đúng version; một blog cũ có thể dùng tham số đã đổi tên.
-5. Nếu dùng short name trước đó, chuyển sang FQCN để tránh vô tình phân giải sang module cùng tên ở collection khác.
-6. Kiểm tra bằng `--syntax-check`, rồi test an toàn trên host/fixture được phép.
+1. Record the FQCN and exact collection version.
+2. Run `ansible-doc -t module <FQCN>` inside the exact job environment.
+3. Inspect supported **options**, types, defaults, and version-specific behavior.
+4. Compare the playbook against docs for that exact version; older blog posts often use renamed options.
+5. If a short name was used before, switch to an FQCN to avoid resolving to a homonymous module in another collection.
+6. Verify with `--syntax-check`, then test safely against an authorized host or fixture.
 
-**Không sửa bằng cách bỏ qua lỗi tham số** hoặc cố truyền mọi giá trị trong `extra_vars` khi module không nhận chúng. Nếu cần hành vi khác, hãy dùng module đúng hoặc cập nhật playbook có kiểm thử.
+**Never work around this by ignoring parameter errors** or trying to force values via `extra_vars` when a module rejects them. Use the right module or update and test the playbook.
 
-## 13. Các lỗi đặc thù với lookup, filter và inventory plugin
+## 13. Specifics for Lookup, Filter, and Inventory Plugins
 
-### 13.1. Lookup/filter plugin không nằm ở plugin type `module`
+### 13.1. Lookup and Filter Plugins Are Not Under Plugin Type `module`
 
-Ví dụ lookup:
+Lookup example:
 
 ```yaml
-- name: Đọc file trên controller
+- name: Read file on controller
   ansible.builtin.debug:
     msg: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/data.txt') }}"
 ```
 
-Để kiểm tra:
+Check with:
 
 ```bash
 ansible-doc -t lookup ansible.builtin.file
 ```
 
-Truy vấn module `ansible.builtin.file` bằng `-t module` sẽ trả về tài liệu **module file**, một thành phần khác trùng phần tên cuối; điều đó không chứng minh lookup đang được dùng có vấn đề hay không.
+Querying `ansible.builtin.file` with `-t module` returns documentation for the **`file` module**, a completely different component sharing the final name segment; that does not tell you whether the lookup works.
 
-Với filter từ collection, hãy kiểm tra plugin type `filter` nếu bản `ansible-doc` hiện tại hỗ trợ và xác định các Python dependencies của filter.
+For collection filters, check plugin type `filter` if supported by your `ansible-doc` version and check the filter's Python dependencies.
 
-### 13.2. Inventory plugin không được gọi như module
+### 13.2. Inventory Plugins Are Not Invoked Like Modules
 
-File inventory động có thể dùng:
+A dynamic inventory file might use:
 
 ```yaml
 ---
@@ -838,166 +838,166 @@ filters:
   instance-state-name: running
 ```
 
-Đây là **inventory source**, không phải một task chạy `amazon.aws.aws_ec2:`. Chẩn đoán bằng:
+This is an **inventory source**, not a task calling `amazon.aws.aws_ec2:`. Diagnose using:
 
 ```bash
 ansible-doc -t inventory amazon.aws.aws_ec2
 ansible-inventory -i inventory.aws_ec2.yml --graph
 ```
 
-Tên file trong lệnh là ví dụ; khi thực hành, nó phải tồn tại và đúng tên/định dạng mà inventory plugin AWS chấp nhận. Cần cài collection `amazon.aws`, SDK phù hợp, quyền cloud read-only và network access. `ansible-inventory` lỗi có thể xuất phát từ credentials/API hoặc tên file/source config, không nhất thiết từ thiếu collection.
+The filename in the command is illustrative; in practice it must exist and match the naming/format required by the AWS inventory plugin. It also requires `amazon.aws`, matching SDKs, read-only cloud permissions, and network access. `ansible-inventory` failures can stem from credentials/API or source filenames rather than missing collections.
 
-### 13.3. Filter cần thư viện Python bên ngoài
+### 13.3. Filters Requiring External Python Libraries
 
-Một số filter có thể yêu cầu thư viện như `jmespath` trong Python của controller/EE. Đừng nhầm filter này với module remote. Khi nhận lỗi import, tìm dependency chính xác trong tài liệu plugin và kiểm tra trong **môi trường thực thi filter**.
+Some filters require libraries like `jmespath` in the controller/EE Python. Do not confuse these with remote target modules. On import errors, check the plugin docs for exact dependencies and inspect **the environment executing the filter**.
 
-Tương tự, một plugin cung cấp bởi `ansible.builtin` không tự bảo đảm tất cả thư viện Python ngoài `ansible-core` đã có sẵn nếu plugin yêu cầu phụ thuộc riêng.
+Likewise, a plugin under `ansible.builtin` does not guarantee all third-party Python libraries beyond `ansible-core` are installed if that plugin has optional external dependencies.
 
-## 14. Chẩn đoán có phương pháp: ghi lại bằng chứng tối thiểu
+## 14. Methodical Diagnostics: Capturing Minimal Evidence
 
-Khi gửi một bug report cho nhóm platform hoặc maintainer, tránh chỉ gửi ảnh một dòng `couldn't resolve`. Ghi lại những thông tin giúp tái hiện:
+When filing a bug report with a platform team or maintainer, avoid sending just a screenshot of one `couldn't resolve` line. Include details needed to reproduce:
 
-| Thông tin | Ví dụ hoặc cách lấy |
+| Information | Example or How to Retrieve |
 | --- | --- |
-| Job/environment | Laptop, CI runner, AWX EE name/digest |
+| Job / environment | Laptop, CI runner, AWX EE name/digest |
 | `ansible-core` version | `ansible --version` |
-| Config đang được nạp | Dòng `config file` từ `ansible --version` |
-| Collections paths | `ansible-config dump --only-changed` và config liên quan |
-| Collection/version thực tế | `ansible-galaxy collection list` |
-| Plugin FQCN và loại | `community.general.ini_file` / module |
-| Tài liệu có giải được không | `ansible-doc -t module community.general.ini_file` |
-| Bước thất bại | parse/syntax, collection discovery, import, thực thi remote |
-| Đường dẫn nguồn | Project root, `collections/requirements.yml`, CWD của job |
-| Kết quả thử tối thiểu | `--syntax-check` của playbook nhỏ |
+| Loaded config | `config file` line from `ansible --version` |
+| Collections paths | `ansible-config dump --only-changed` and relevant config |
+| Installed collections/versions | `ansible-galaxy collection list` |
+| Plugin FQCN and type | `community.general.ini_file` / module |
+| Whether docs resolve | `ansible-doc -t module community.general.ini_file` |
+| Failing stage | parse/syntax, collection discovery, import, remote execution |
+| Source paths | Project root, `collections/requirements.yml`, job CWD |
+| Minimal check result | `--syntax-check` on minimal playbook |
 
-Không gửi **Vault password, private SSH key, cloud token, nguyên file state hoặc inventory nhạy cảm** chỉ để chẩn đoán. Có thể thay hostname/IP bằng dữ liệu giả, ẩn token và chỉ chia sẻ cấu trúc đường dẫn cần thiết.
+Never send **Vault passwords, private SSH keys, cloud tokens, raw state files, or sensitive inventories** just for debugging. Replace hostnames/IPs with placeholders, redact tokens, and share only needed directory structures.
 
-### Bộ lệnh chẩn đoán ngắn
+### Concise Diagnostic Command Set
 
 ```bash
-# Chạy trong CHÍNH môi trường gặp lỗi
+# Run in the EXACT environment experiencing the error
 ansible --version
 ansible-config dump --only-changed
 ansible-galaxy collection list
 
-# Thay đúng FQCN và plugin type
+# Substitute the exact FQCN and plugin type
 ansible-doc -t module community.general.ini_file
 
-# Chạy với project/inventory đã xác định
+# Run with the specified project and inventory
 ansible-playbook -i inventory.ini site.yml --syntax-check
 ansible-playbook -i inventory.ini site.yml --list-hosts
 ```
 
-Trong CI/EE, các lệnh nên được thực thi bằng một **job chẩn đoán không làm thay đổi production**. Một số tổ chức không cho shell trực tiếp vào EE; khi đó dùng thông tin build EE, manifest, logs hoặc workflow chẩn đoán được cấp phép, không cố phá cơ chế cô lập.
+In CI/EE environments, run these via a **non-mutating diagnostic job**. Some organizations forbid interactive shells inside EEs; use EE build logs, manifests, job logs, or approved diagnostic workflows instead of bypassing isolation controls.
 
-## 15. Quy trình ra quyết định nhanh
+## 15. Quick Decision Flow
 
 ```mermaid
 flowchart TD
-    A["Lỗi plugin / collection / role"] --> B["Ghi FQCN, plugin type, ansible --version"]
-    B --> C{"ansible-doc nhận diện plugin?"}
-    C -->|Không| D["Kiểm tra tên + plugin type"]
-    D --> E{"Collection/role có trên đường tìm kiếm?"}
-    E -->|Không| F["Cài đúng dependency và sửa path"]
-    E -->|Có| G["Kiểm tra config, redirect và version"]
-    C -->|Có| H{"Lỗi lúc runtime/import?"}
-    H -->|Có| I["Kiểm tra SDK/Python/EE và nơi thực thi"]
-    H -->|Không| J["Kiểm tra args, inventory, kết nối và quyền"]
-    F --> K["Chạy lại ansible-doc + syntax-check"]
+    A["Plugin / collection / role error"] --> B["Record FQCN, plugin type, ansible --version"]
+    B --> C{"Does ansible-doc recognize plugin?"}
+    C -->|No| D["Check name + plugin type"]
+    D --> E{"Collection/role on search path?"}
+    E -->|No| F["Install right dependency and fix path"]
+    E -->|Yes| G["Check config, redirects, and version"]
+    C -->|Yes| H{"Runtime/import error?"}
+    H -->|Yes| I["Check SDK/Python/EE and execution location"]
+    H -->|No| J["Check args, inventory, connectivity, permissions"]
+    F --> K["Re-run ansible-doc + syntax-check"]
     G --> K
     I --> K
     J --> K
 ```
 
-Không phải mọi lỗi đều cần sửa bằng cách nâng version. Quy trình dựa vào **bằng chứng** giúp giới hạn thay đổi tới thành phần thật sự hỏng, tránh biến một lỗi đường dẫn thành nâng cấp cả controller và làm ảnh hưởng những playbook khác.
+Not every failure requires upgrading versions. An **evidence-based** workflow scopes fixes to what is actually broken, preventing a simple path mistake from turning into an unreviewed controller upgrade that breaks other playbooks.
 
-## 16. Những anti-pattern cần tránh
+## 16. Anti-Patterns to Avoid
 
-| Thói quen | Vì sao nguy hiểm hoặc không hiệu quả? | Cách làm đúng |
+| Habit | Why Risky or Ineffective | Right Practice |
 | --- | --- | --- |
-| Cứ lỗi là `ansible-galaxy collection install ...` mới nhất | Có thể tạo version khác và lặp lại ở CI | Pin dependency, xác định lỗi trước |
-| Cài collection bằng user khác rồi chạy qua CI | Job không thấy home/path đó | Cài trong root/EE được job dùng |
-| Trỏ `ANSIBLE_COLLECTIONS_PATH` vào `plugins/modules` | Sai cấu trúc collection | Trỏ tới cha của `ansible_collections` |
-| Đổi `ANSIBLE_ROLES_PATH` để sửa lỗi module collection | Hai cơ chế tìm kiếm khác nhau | Dùng collections path cho FQCN |
-| Coi `ansible-galaxy collection list` là test cuối | Plugin có thể thiếu hoặc không tương thích | Kết hợp `ansible-doc`, syntax, runtime test |
-| Tưởng `collections:` tự cài dependencies | Đây chỉ là ngữ cảnh tên | Cài/bundle collection qua manifest |
-| Cài SDK lên managed host khi lỗi lookup trong EE | Sai nơi Python chạy | Kiểm tra plugin execution context |
-| Sửa dependencies trong container AWX đang chạy | Thay đổi không bền vững, job khác vẫn lỗi | Rebuild và pin EE image |
-| Gọi role như module | Sai loại đối tượng | Dùng `roles:` hoặc `include_role` |
-| Chạy bằng tên ngắn mơ hồ | Có thể phân giải sai module | Dùng FQCN |
-| Thay `ansible.cfg` nhưng không kiểm tra file đang nạp | Cấu hình có thể bị bỏ qua | Xem `config file` và effective config |
-| Mở quyền root/777 để “thử chạy” | Tăng rủi ro bảo mật, không chữa root cause | Sửa path/owner/dependencies chính xác |
-| Chỉ chạy syntax check rồi khẳng định mọi thứ ổn | Không kiểm tra import/SDK/runtime/target | Thêm test phù hợp trong môi trường thật |
-| In toàn bộ `env` hoặc config chứa token | Có thể lộ secrets vào CI logs | Chỉ ghi chứng cứ không nhạy cảm |
+| Running `ansible-galaxy collection install ...` latest on any error | Introduces version drift and repeats failure in CI | Pin dependencies; diagnose first |
+| Installing collections as one user and running CI as another | Job cannot see the other user's home/paths | Install into root/EE used by the job |
+| Pointing `ANSIBLE_COLLECTIONS_PATH` at `plugins/modules` | Breaks collection directory structure | Point to parent of `ansible_collections` |
+| Changing `ANSIBLE_ROLES_PATH` to fix collection module errors | Two separate lookup mechanisms | Use collections path for FQCNs |
+| Treating `ansible-galaxy collection list` as final proof | Plugin may still be missing or incompatible | Combine `ansible-doc`, syntax, and runtime checks |
+| Thinking `collections:` auto-installs dependencies | It only defines short-name search scope | Install/bundle collections via manifest |
+| Installing SDK on managed host for EE lookup errors | Wrong Python execution location | Check plugin execution context |
+| Editing dependencies inside a live AWX container | Ephemeral change; other jobs fail | Rebuild and pin EE image |
+| Invoking a role like a module | Wrong object type | Use `roles:` or `include_role` |
+| Relying on ambiguous short names | Can resolve to wrong module | Use FQCNs |
+| Editing `ansible.cfg` without checking which file loaded | Edits may be ignored | Check `config file` and effective config |
+| Opening root/777 permissions "just to test" | Introduces security risks without fixing root cause | Fix exact paths/owners/dependencies |
+| Passing syntax check and declaring everything healthy | Ignores imports/SDKs/runtime/target state | Add appropriate runtime verification |
+| Printing entire `env` or config containing tokens | Leaks secrets to CI logs | Record only non-sensitive evidence |
 
-## 17. Bài tập tình huống
+## 17. Scenario Exercises
 
-**Tình huống 1.** `ansible-doc -t module ansible.builtin.copy` thành công, nhưng `community.general.ini_file` không được nhận diện. Bước tiếp theo nên kiểm tra gì?
+**Scenario 1.** `ansible-doc -t module ansible.builtin.copy` succeeds, yet `community.general.ini_file` is unrecognized. What should you check next?
 
-> **Gợi ý:** Ghi version Ansible, xem `community.general` đã được cài ở đâu với `ansible-galaxy collection list`, rồi so sánh root đó với `collections_path` trong effective config. Không mặc định lỗi SSH hoặc Python trên managed host.
+> **Hint:** Record the Ansible version, locate where `community.general` is installed via `ansible-galaxy collection list`, and compare that root against `collections_path` in effective config. Do not blame SSH or Python on the managed host yet.
 
-**Tình huống 2.** Collection nằm ở `/workspace/.ansible/collections/ansible_collections/community/general`. Bạn phải đặt `ANSIBLE_COLLECTIONS_PATH` thành gì?
+**Scenario 2.** A collection resides at `/workspace/.ansible/collections/ansible_collections/community/general`. What must `ANSIBLE_COLLECTIONS_PATH` be set to?
 
-> **Gợi ý:** `/workspace/.ansible/collections` — thư mục cha chứa `ansible_collections`, không phải thư mục collection `general`.
+> **Hint:** `/workspace/.ansible/collections` — the parent directory containing `ansible_collections`, not the `general` collection directory.
 
-**Tình huống 3.** Một role standalone `roles/baseline` bị lỗi “role not found”, nhưng nhóm lại thay `ANSIBLE_COLLECTIONS_PATH`. Vì sao cách này có thể sai?
+**Scenario 3.** A standalone role `roles/baseline` reports "role not found," and the team edits `ANSIBLE_COLLECTIONS_PATH`. Why is that likely wrong?
 
-> **Gợi ý:** Standalone role sử dụng role search path. Cần kiểm tra `roles_path`/project layout/working directory. Collection search root dùng cho role được đóng gói dưới `ansible_collections/<namespace>/<collection>/roles`.
+> **Hint:** Standalone roles use the role search path. Check `roles_path`, project layout, and working directory. Collection search roots apply to roles packaged under `ansible_collections/<namespace>/<collection>/roles`.
 
-**Tình huống 4.** Một playbook dùng `lookup('ansible.builtin.file', path)` nhưng người viết chạy `ansible-doc -t module ansible.builtin.file` để chẩn đoán. Tại sao kết quả không đủ?
+**Scenario 4.** A playbook uses `lookup('ansible.builtin.file', path)` yet someone runs `ansible-doc -t module ansible.builtin.file` to check it. Why is that insufficient?
 
-> **Gợi ý:** Module `file` và lookup `file` là hai plugin khác nhau. Cần dùng `ansible-doc -t lookup ansible.builtin.file`.
+> **Hint:** The `file` module and `file` lookup are two distinct plugins. Run `ansible-doc -t lookup ansible.builtin.file`.
 
-**Tình huống 5.** Developer có `community.general` trên laptop và đã commit `requirements.yml`, nhưng AWX báo không tìm thấy module. Cần kiểm tra gì?
+**Scenario 5.** A developer has `community.general` on their laptop and committed `requirements.yml`, yet AWX reports the module cannot be found. What should be inspected?
 
-> **Gợi ý:** Job chạy trong EE nào, EE có bundle collection đó hay không, version `ansible-core`, Project update và search path của job. Commit requirements không tự bảo đảm EE đã được build với dependency.
+> **Hint:** Which EE the job runs in, whether that EE bundles the collection, `ansible-core` version, Project update status, and job search paths. Committing requirements does not mean the EE was rebuilt with them.
 
-**Tình huống 6.** `ansible-doc` tìm được module cloud nhưng runtime báo thiếu boto3. Đây còn là lỗi phân giải FQCN không?
+**Scenario 6.** `ansible-doc` finds a cloud module yet runtime reports missing `boto3`. Is this still an FQCN resolution error?
 
-> **Gợi ý:** Không nhất thiết. Đây là lỗi dependency trong môi trường thực thi module. Xác định nó chạy ở controller/EE hay managed host và cài SDK đúng nơi theo manifest.
+> **Hint:** Not necessarily. This is a missing dependency in the module's execution environment. Determine whether it runs on the controller/EE or managed host and install the SDK in the proper manifest/environment.
 
-**Tình huống 7.** Team đã cài collection vào root đúng, nhưng `ansible --version` báo `config file` khác dự kiến. Bạn nên làm gì?
+**Scenario 7.** The team installed collections into the right root, yet `ansible --version` prints an unexpected `config file`. What should you do?
 
-> **Gợi ý:** Kiểm tra `ANSIBLE_CONFIG`, working directory, thứ tự tìm config và các setting hiệu lực; đừng tiếp tục sửa một `ansible.cfg` không được nạp.
+> **Hint:** Check `ANSIBLE_CONFIG`, working directory, config search precedence, and effective settings; stop editing an `ansible.cfg` that is not being loaded.
 
-**Tình huống 8.** Một task dùng `community.general.ini_file` báo `unsupported parameter` sau khi nâng collection. Sửa cách nào?
+**Scenario 8.** A task using `community.general.ini_file` reports `unsupported parameter` after a collection upgrade. How do you fix it?
 
-> **Gợi ý:** Xác minh version, đọc `ansible-doc` của module trong chính môi trường job và sửa tham số theo API mới hoặc pin lại version đã được kiểm thử. Không coi đây là lỗi path nếu module đã được phân giải.
+> **Hint:** Check the version, read `ansible-doc` for that module inside the exact job environment, and either update parameters to the new API or pin back to the tested version. Do not treat this as a search-path error once the module resolves.
 
-**Tình huống 9.** Project AWX dùng inventory plugin AWS; Job Template EE có `amazon.aws`, nhưng source sync vẫn báo không tìm thấy plugin. Vì sao?
+**Scenario 9.** An AWX Project uses the AWS inventory plugin; the Job Template EE has `amazon.aws`, yet inventory source sync reports the plugin is missing. Why?
 
-> **Gợi ý:** Inventory Source có thể dùng EE khác Job Template. Kiểm tra EE cho source sync, plugin, SDK và quyền cloud tương ứng.
+> **Hint:** Inventory Sources can use a different EE than the Job Template. Inspect the source-sync EE, plugin, SDK, and cloud permissions.
 
-**Tình huống 10.** Một đồng nghiệp muốn `chmod -R 777 ~/.ansible` để sửa lỗi permission khi cài collection. Bạn phản hồi thế nào?
+**Scenario 10.** A colleague suggests `chmod -R 777 ~/.ansible` to bypass permission errors when installing collections. How do you respond?
 
-> **Gợi ý:** Không mở quyền rộng như vậy. Xác định user thực thi, owner và root cài đặt mong muốn, sửa quyền tối thiểu hoặc cài vào workspace/EE phù hợp rồi kiểm tra lại.
+> **Hint:** Never open permissions that broadly. Identify the executing user, owner, and target install root, apply minimal permissions or install into an appropriate workspace/EE, and re-test.
 
-## 18. Checklist trước khi kết luận lỗi đã được sửa
+## 18. Checklist Before Concluding the Issue Is Resolved
 
-| Hạng mục | Tiêu chí đạt |
+| Item | Pass Criterion |
 | --- | --- |
-| FQCN | Đúng namespace, collection, tên plugin và plugin type |
-| Cài đặt | Collection/role có mặt ở đúng root/job |
-| Version | `ansible-core`, collection và SDK tương thích |
-| Cấu hình | `ansible.cfg` thực sự được nạp; effective path đúng |
-| Directory layout | Root chứa `ansible_collections`, không trỏ thẳng package |
-| CLI/CI/EE | Mọi môi trường cần chạy đều có cùng dependency contract |
-| `ansible-doc` | Phân giải được plugin trong môi trường đích |
-| `--syntax-check` | Parse playbook/role không còn lỗi resolution |
-| Runtime test | Task phù hợp chạy đạt trên test host, không chỉ parse |
-| Role/module API | Tham số và cách gọi đúng loại và phiên bản |
-| Bảo mật | Không mở rộng quyền không cần thiết, không lộ credentials |
-| Tái lập | Manifest và EE/build pipeline lưu đủ thông tin cần thiết |
+| FQCN | Correct namespace, collection, plugin name, and plugin type |
+| Installation | Collection/role present in the exact root/job |
+| Versions | `ansible-core`, collection, and SDKs compatible |
+| Configuration | Intended `ansible.cfg` actually loaded; effective paths right |
+| Directory Layout | Root contains `ansible_collections`, not pointing directly at a package |
+| CLI/CI/EE | Every target environment shares the same dependency contract |
+| `ansible-doc` | Resolves the plugin inside the target environment |
+| `--syntax-check` | Playbook/role parses with zero resolution errors |
+| Runtime Test | Task runs cleanly on a test host, beyond static parsing |
+| Role/Module API | Parameters and invocation match object type and version |
+| Security | No overly broad permissions; no exposed credentials |
+| Reproducibility | Manifest and EE/build pipeline capture all required pins |
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-1. **Bắt đầu bằng tên plugin và môi trường đang chạy.** FQCN sai, collection thiếu và import SDK lỗi là ba nguyên nhân khác nhau.
-2. **Collection search root là thư mục cha của `ansible_collections`.** Đây là nguyên nhân rất phổ biến khi cài bằng `-p` hoặc copy dependencies giữa môi trường.
-3. **`ansible.cfg` chỉ có tác dụng khi thật sự được nạp.** Dùng `ansible --version` và `ansible-config dump --only-changed` để xác minh.
-4. **FQCN làm rõ nguồn plugin, nhưng không cài hoặc kiểm duyệt collection.** Dùng manifest và pin version cho môi trường tái lập được.
-5. **Role và module dùng hai cách gọi khác nhau.** Đừng sửa lỗi role bằng module path, hoặc gọi collection role như một action plugin.
-6. **Phân biệt controller/EE với managed node.** Cài Python dependencies ở nơi code thực thi, không phải nơi thuận tiện nhất để chạy `pip`.
-7. **AWX/Controller chạy theo EE và Job Template của nó.** Điều chạy được trên laptop không tự bảo đảm chạy được trong image.
-8. **Chẩn đoán bằng bằng chứng, không bằng cài đặt thử ngẫu nhiên.** `ansible-doc` → collection paths → config → version/SDK → syntax/runtime test là chuỗi kiểm tra thực tế.
+1. **Start with plugin identity and active runtime.** Wrong FQCN, missing collection, and failed SDK import are three distinct failures.
+2. **The collection search root is the parent of `ansible_collections`.** This is one of the most common mistakes with `-p` installs or copying dependencies between environments.
+3. **`ansible.cfg` works only when actually loaded.** Verify with `ansible --version` and `ansible-config dump --only-changed`.
+4. **FQCNs clarify plugin origin, yet do not install or vet collections.** Use manifests and pinned versions for reproducible environments.
+5. **Roles and modules follow different invocation paths.** Never troubleshoot roles with module paths or invoke collection roles like action plugins.
+6. **Separate controller/EE from managed nodes.** Install Python dependencies where the code executes, not simply where running `pip` is easiest.
+7. **AWX/Controller runs inside its configured EE and Job Template.** Passing on a laptop does not guarantee passing inside the image.
+8. **Diagnose with evidence, not random installs.** `ansible-doc` → collection paths → config → versions/SDK → syntax/runtime tests form a reliable verification chain.
 
-Tài liệu tham khảo: [Ansible — Using collections](https://docs.ansible.com/ansible/latest/collections_guide/collections_using_playbooks.html), [Ansible — Installing collections](https://docs.ansible.com/ansible/latest/collections_guide/collections_installing.html), [Ansible Galaxy collection CLI](https://docs.ansible.com/ansible/latest/cli/ansible-galaxy.html), [Ansible — Configuration settings](https://docs.ansible.com/ansible/latest/reference_appendices/config.html), [Ansible — ansible-doc](https://docs.ansible.com/ansible/latest/cli/ansible-doc.html), [Ansible — Configuring Ansible](https://docs.ansible.com/ansible/latest/installation_guide/intro_configuration.html), [Ansible — Roles](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_reuse_roles.html).
+References: [Ansible — Using collections](https://docs.ansible.com/ansible/latest/collections_guide/collections_using_playbooks.html), [Ansible — Installing collections](https://docs.ansible.com/ansible/latest/collections_guide/collections_installing.html), [Ansible Galaxy collection CLI](https://docs.ansible.com/ansible/latest/cli/ansible-galaxy.html), [Ansible — Configuration settings](https://docs.ansible.com/ansible/latest/reference_appendices/config.html), [Ansible — ansible-doc](https://docs.ansible.com/ansible/latest/cli/ansible-doc.html), [Ansible — Configuring Ansible](https://docs.ansible.com/ansible/latest/installation_guide/intro_configuration.html), [Ansible — Roles](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_reuse_roles.html).

@@ -1,44 +1,44 @@
-# Giới hạn bỏ qua schema validation theo trường hợp đã xác minh
+# Limiting Schema Validation Bypass to Verified Cases
 
-`Validate=false` là ngoại lệ cho cách công cụ đồng bộ kiểm tra manifest, không phải cách yêu cầu Kubernetes chấp nhận mọi nội dung. Khi một lỗi schema xuất hiện, cần xác định đúng tầng báo lỗi và chứng minh vì sao bỏ bước kiểm tra tương ứng là phù hợp với resource đó.
+`Validate=false` is an exception for how the sync tool validates manifests, not a way to tell Kubernetes to accept arbitrary contents. When a schema error appears, you must identify the exact layer reporting the error and prove why skipping the corresponding check is appropriate for that resource.
 
-Một ngoại lệ có căn cứ thường gắn với API có dữ liệu mở hoặc một quy trình server-side apply quản lý một phần object đã tồn tại. Một lỗi gõ tên trường, sai kiểu dữ liệu, thiếu CRD hoặc bị admission từ chối cần cách xử lý khác. Bài này giúp giới hạn ngoại lệ và kiểm chứng kết quả bằng cả thông báo API lẫn object được trả về.
+A justified exception is typically tied to an API with open-ended data or a server-side apply workflow managing a partial existing object. A misspelled field name, wrong data type, missing CRD, or admission rejection requires a different fix. This lesson helps bound the exception and verify results using both API messages and returned objects.
 
-## 1. Nhận diện các tầng kiểm tra
+## 1. Identifying the Validation Layers
 
-Một manifest đi qua nhiều bước trước khi thành trạng thái sống:
+A manifest passes through multiple steps before becoming live state:
 
 ~~~text
 Git / Helm / Kustomize / plugin
                |
                v
-Đọc YAML/JSON và tạo manifest
+Parse YAML/JSON and render manifests
                |
                v
-Nhận diện API group, version, kind và discovery
+Resolve API group, version, kind, and discovery
                |
                v
-Kiểm tra schema theo cơ chế của công cụ
+Check schema according to tool mechanism
                |
                v
-Yêu cầu tới Kubernetes API
+Request to Kubernetes API
                |
                v
-Giải mã, validation, admission và quy tắc API
+Decoding, validation, admission, and API rules
                |
                v
-Lưu object, controller xử lý và cập nhật status
+Persist object, controller processes, and status updates
 ~~~
 
-Sơ đồ mô tả các trách nhiệm, không phải cam kết mọi phiên bản thực hiện đúng một thứ tự nội bộ như nhau. Đặc biệt, công cụ hiện đại có thể dùng kiểm tra field ở phía API server thay cho một phần kiểm tra cục bộ.
+The diagram illustrates responsibilities, not a guarantee that every version executes the exact same internal sequence. In particular, modern tools may use field validation on the API server side instead of part of local validation.
 
-`Validate=false` không sửa template Helm bị lỗi cú pháp, không tạo CRD còn thiếu, không cấp quyền API và không tắt controller admission của cluster.
+`Validate=false` does not fix syntax errors in Helm templates, create missing CRDs, grant API permissions, or disable cluster admission controllers.
 
-Muốn chọn đúng ngoại lệ, đọc đầy đủ lỗi: resource nào, trường nào, thông báo từ thành phần nào và bước nào chưa thực hiện được.
+To choose the right exception, read the full error: which resource, which field, the message from which component, and which step could not complete.
 
-## 2. Ý nghĩa của Validate=false trong Argo CD
+## 2. Meaning of `Validate=false` in Argo CD
 
-Ví dụ trên một resource:
+Example on a single resource:
 
 ~~~yaml
 metadata:
@@ -46,52 +46,52 @@ metadata:
     argocd.argoproj.io/sync-options: Validate=false
 ~~~
 
-Argo CD dùng option này để điều khiển validation trong đường đồng bộ tương ứng. Tài liệu mô tả nó với ngữ cảnh `kubectl apply --validate=false`, trong đó một số API có dữ liệu mở/RawExtension cần xử lý phù hợp. [Disable Kubectl Validation](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#disable-kubectl-validation)
+Argo CD uses this option to control validation in the corresponding sync path. Documentation describes it in the context of `kubectl apply --validate=false`, where certain APIs with open-ended data/`RawExtension` require appropriate handling. [Disable Kubectl Validation](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#disable-kubectl-validation)
 
-Không diễn giải rộng thành “bỏ mọi schema trên cluster”. Kubernetes vẫn có các yêu cầu bắt buộc về kiểu dữ liệu, tên, trạng thái cập nhật và admission.
+Do not broaden this into "disable all schema checks on the cluster." Kubernetes still enforces requirements on data types, names, update constraints, and admission.
 
-Cũng không khẳng định nó luôn chỉ tác động client-side validation trong mọi phiên bản. Kubectl mới có khả năng gửi lựa chọn field validation tới server; cách thực thi phụ thuộc phiên bản công cụ được tích hợp và server đích.
+Nor should you assert it always affects only client-side validation across all versions. Newer `kubectl` versions can send field validation choices to the server; exact execution depends on the bundled tool version and target server.
 
-Trong mã xử lý hiện tại của Argo CD, validation là một đầu vào cho thao tác apply/create và được tính từ cấu hình chung cùng annotation target. Các nhánh phương thức khác cần được kiểm tra riêng. [Mã xử lý validation của resource operations](https://github.com/argoproj/argo-cd/blob/master/gitops-engine/pkg/utils/kube/resource_ops.go)
+In Argo CD's current handling code, validation is an input to apply/create operations and is computed from the global configuration alongside the target annotation. Other method branches must be checked separately. [Validation handling code in resource operations](https://github.com/argoproj/argo-cd/blob/master/gitops-engine/pkg/utils/kube/resource_ops.go)
 
-## 3. Phân biệt strict, warn và ignore
+## 3. Distinguishing `strict`, `warn`, and `ignore`
 
-Kubernetes có cơ chế field validation cho trường không được nhận diện hoặc trường trùng lặp trong request. Các mức thường gặp:
+Kubernetes has a field validation mechanism for unrecognized or duplicate fields in a request. Common levels:
 
-| Mức | Cách hiểu với unknown/duplicate fields |
+| Level | How Unknown/Duplicate Fields Are Handled |
 | --- | --- |
-| Strict | Từ chối request khi phát hiện các trường tương ứng |
-| Warn | Có thể chấp nhận nhưng gửi cảnh báo |
-| Ignore | Có thể bỏ qua các trường đó mà không cảnh báo |
+| Strict | Rejects the request when such fields are detected |
+| Warn | May accept the request while returning warnings |
+| Ignore | May silently drop or ignore those fields without warning |
 
-Kubectl hiện chấp nhận `--validate=true` như strict và `--validate=false` như ignore. Ở các phiên bản cũ, cờ này có lịch sử gắn với kiểm tra cục bộ; không dùng cách mô tả cũ để suy ra toàn bộ hành vi hiện tại. [Kubernetes API Concepts: Field Validation](https://kubernetes.io/docs/reference/using-api/api-concepts/#validation-for-unrecognized-or-duplicate-fields)
+Modern `kubectl` accepts `--validate=true` as strict and `--validate=false` as ignore. In older versions, this flag was historically tied to local checking; do not use old descriptions to infer all current behavior. [Kubernetes API Concepts: Field Validation](https://kubernetes.io/docs/reference/using-api/api-concepts/#validation-for-unrecognized-or-duplicate-fields)
 
-Điều quan trọng là “chấp nhận request” không đồng nghĩa “mọi trường đã được lưu”. Nếu manifest có `datta` thay vì `data`, chế độ ignore có thể bỏ phần gõ sai. Người vận hành thấy lệnh không lỗi nhưng ConfigMap thiếu nội dung mong muốn.
+Crucially, "request accepted" does not mean "every field was persisted." If a manifest has `datta` instead of `data`, ignore mode can silently drop the misspelled part. The operator sees no command error, yet the ConfigMap lacks the intended contents.
 
-Sai kiểu của một trường đã biết lại là tình huống khác. API có thể từ chối, chẳng hạn gửi số vào chỗ bắt buộc chuỗi. Việc chọn ignore cho unknown fields không biến một giá trị sai kiểu thành hợp lệ.
+A wrong type on a known field is a different situation. The API can reject it, such as sending a number where a string is required. Choosing ignore for unknown fields does not make an invalid type valid.
 
-## 4. Những điều option này không bỏ qua
+## 4. What This Option Does Not Bypass
 
-| Lỗi hoặc điều kiện | Validate=false có phải cách giải quyết không? |
+| Error or Condition | Is `Validate=false` the Fix? |
 | --- | --- |
-| YAML không parse được | Không; sửa nguồn hoặc template |
-| Sai apiVersion/kind | Không tự cung cấp API còn thiếu |
-| CRD chưa được cài | Không tự tạo CRD |
-| Thiếu quyền create/patch/update | Không thay RBAC |
-| Sai kiểu dữ liệu của trường bắt buộc | API vẫn có thể từ chối |
-| Vi phạm trường immutable | Không cho phép sửa tùy ý |
-| Admission policy từ chối | Không vô hiệu hóa policy |
-| Quota không đủ | Không cấp thêm quota |
-| Image không tải được | Không sửa runtime |
-| Health check chưa có | Không tạo phép đánh giá sức khỏe |
+| Unparseable YAML | No; fix the source or template |
+| Wrong `apiVersion`/`kind` | Does not supply a missing API |
+| CRD not installed | Does not create the CRD |
+| Missing create/patch/update permissions | Does not replace RBAC |
+| Wrong data type on a required field | The API may still reject it |
+| Immutable field violation | Does not allow arbitrary edits |
+| Admission policy rejection | Does not disable the policy |
+| Insufficient quota | Does not grant additional quota |
+| Image cannot be pulled | Does not fix runtime |
+| Missing health check | Does not create a health assessment |
 
-Admission kiểm tra request theo chính sách cluster; nếu một thành phần admission từ chối, request không được chấp nhận chỉ nhờ client tắt validation. [Admission Control của Kubernetes](https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/)
+Admission inspects requests against cluster policies; if an admission component rejects a request, it will not be accepted merely because the client disabled validation. [Kubernetes Admission Control](https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/)
 
-Nếu lỗi thực sự là một rule của policy tổ chức, cần điều chỉnh manifest hoặc chính sách theo thẩm quyền phù hợp. Không dùng Validate=false như một cơ chế bỏ qua quy định ấy.
+If the error is genuinely an organization policy rule, adjust the manifest or policy through proper authority. Do not use `Validate=false` as a mechanism to bypass those rules.
 
-## 5. Đặt ngoại lệ ở resource đã xác minh
+## 5. Placing the Exception on a Verified Resource
 
-Ưu tiên annotation của resource cụ thể:
+Prefer a per-resource annotation:
 
 ~~~yaml
 apiVersion: example.platform.io/v1
@@ -106,25 +106,25 @@ spec:
     providerOption: example
 ~~~
 
-`PayloadEnvelope` là kind giả định để minh họa vị trí annotation. Nó không phải CRD được cung cấp trong bài và không thể apply nếu môi trường không có API tương ứng.
+`PayloadEnvelope` is a hypothetical kind to illustrate annotation placement. It is not a CRD provided in this lesson and cannot be applied if the environment lacks that API.
 
-Ngoại lệ nên có hồ sơ:
+An exception should have a record:
 
-| Mục | Nội dung cần biết |
+| Item | What Needs to Be Known |
 | --- | --- |
-| Resource | Group, version, kind, namespace và name |
-| Lỗi đã tái hiện | Trường và thông báo nguyên gốc |
-| Hợp đồng API | Schema/tài liệu controller cho phép dữ liệu gì |
-| Phiên bản | Argo CD, công cụ liên quan, Kubernetes và CRD |
-| Kết quả kiểm chứng | Server chấp nhận gì, thực lưu gì |
-| Phạm vi | Vì sao chỉ resource này cần ngoại lệ |
-| Cách thu hồi | Khi nào có thể bật kiểm tra lại |
+| Resource | Group, version, kind, namespace, and name |
+| Reproduced error | Field and verbatim original message |
+| API contract | What data the CRD schema/controller docs permit |
+| Versions | Argo CD, related tools, Kubernetes, and CRD |
+| Verification result | What the server accepts and actually persists |
+| Scope | Why only this resource needs the exception |
+| Revocation plan | When checks can be re-enabled |
 
-Không biến một lỗi trên một custom resource thành cấu hình bỏ validation cho cả Application chứa nhiều Deployment, Service và Secret chưa được đánh giá.
+Do not turn an error on one custom resource into a validation-bypass setting for an entire Application containing many unassessed Deployments, Services, and Secrets.
 
-## 6. Cấu hình cấp Application có phạm vi rộng hơn
+## 6. Application-Level Configuration Has Broader Scope
 
-Argo CD cũng có cấu hình sync options ở Application:
+Argo CD also supports sync options at the Application level:
 
 ~~~yaml
 spec:
@@ -133,40 +133,40 @@ spec:
       - Validate=false
 ~~~
 
-Khi chọn phạm vi này, phải đánh giá toàn bộ resource trong Application và những resource có thể được thêm về sau. Một option rộng tồn tại lâu dài dễ làm lỗi typo mới không được phát hiện ở tầng vốn đang có ích.
+When choosing this scope, you must evaluate every resource in the Application and any resources added later. A long-lived broad option makes it easy for new typos to go undetected at a layer where checks are actually valuable.
 
-Nếu mục tiêu chỉ là một CR, đặt tại resource thường dễ giải thích và thu hồi hơn. Đọc manifest render cuối để bảo đảm annotation nằm trên đúng object.
+If the target is only a single CR, placing it on the resource is usually easier to explain and revoke. Read the final rendered manifest to ensure the annotation lands on the right object.
 
-Không mặc định đặt `Validate=true` trên một resource sẽ phủ nhận mọi lựa chọn tắt ở cấp trên. Trong đường xử lý hiện tại, validation còn phụ thuộc giá trị chung; cách thu hồi rõ ràng là xóa ngoại lệ không cần thiết khỏi những cấp đang tắt nó.
+Do not assume setting `Validate=true` on a resource overrides every disable setting at a higher level. In the current processing path, validation also depends on the shared value; the cleanest revocation is removing the unnecessary exception from the levels disabling it.
 
-Với Helm/Kustomize, nguồn annotation có thể là chart template, values hoặc patch. Sửa đúng nguồn đó thay vì chỉ edit object live rồi để lần sync tiếp theo ghi lại.
+With Helm/Kustomize, the annotation source may be a chart template, values, or a patch. Edit that authoritative source instead of editing the live object only to have the next sync overwrite it.
 
-## 7. Phân biệt với SkipDryRunOnMissingResource
+## 7. Distinguishing from `SkipDryRunOnMissingResource`
 
-Hai option giải quyết vấn đề khác nhau:
+The two options solve different problems:
 
-| Option | Vấn đề được nhắm tới |
+| Option | Targeted Problem |
 | --- | --- |
-| `Validate=false` | Cách kiểm tra schema/field trong thao tác đồng bộ |
-| `SkipDryRunOnMissingResource=true` | Dry-run gặp loại resource chưa có trong discovery tại thời điểm tương ứng |
+| `Validate=false` | How schema/fields are validated during sync operations |
+| `SkipDryRunOnMissingResource=true` | Dry-run encountering a resource type not yet in discovery at that moment |
 
-Nếu CRD được áp dụng trong cùng lượt sync, Argo CD có xử lý để bỏ dry-run của custom resource tương ứng theo cơ chế được tài liệu mô tả. Nếu CRD được một controller khác tạo về sau, cần thiết kế phụ thuộc và thời điểm resource trở nên sẵn sàng. [Skip Dry Run for New Custom Resource Types](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#skip-dry-run-for-new-custom-resources-types)
+If the CRD is applied in the same sync run, Argo CD has logic to skip dry-run for the corresponding custom resource as documented. If the CRD is created later by another controller, you must design dependencies and readiness timing. [Skip Dry Run for New Custom Resource Types](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#skip-dry-run-for-new-custom-resources-types)
 
-Không thêm cả hai option theo thói quen khi gặp:
+Do not add both options out of habit when encountering:
 
 ~~~text
 the server could not find the requested resource
 ~~~
 
-Trước hết kiểm tra apiVersion/kind, CRD đã tồn tại chưa, version có served không và discovery có đọc được không. Nếu API không tồn tại ở lúc apply thật, bỏ dry-run hay validation cũng không tạo ra endpoint để lưu resource.
+First verify `apiVersion`/`kind`, whether the CRD exists, whether the version is served, and whether discovery can read it. If the API does not exist at real apply time, skipping dry-run or validation still will not create an endpoint to store the resource.
 
-Tương tự, lỗi OpenAPI không truy cập được có thể do kết nối, chứng thực hoặc phiên bản. Tắt kiểm tra mà không điều tra có thể che một vấn đề cần sửa.
+Similarly, an unreachable OpenAPI error may stem from connectivity, authentication, or version mismatch. Turning off checks without investigating can hide a real issue that needs fixing.
 
-## 8. Trường hợp dữ liệu mở và RawExtension
+## 8. Open-Ended Data and `RawExtension` Cases
 
-Một số API cho phép chứa cấu hình không có bộ trường cố định ở một nhánh cụ thể. Có thể gặp dữ liệu nhúng hoặc RawExtension. Cần đọc CRD/tài liệu API để biết chính xác nhánh nào mở và nhánh nào vẫn có schema.
+Some APIs allow configuration without a fixed set of fields under a specific branch. You may encounter embedded data or `RawExtension`. Read the CRD/API docs to know exactly which branch is open and which branches remain schema-bound.
 
-Ví dụ schema khái niệm:
+Conceptual schema example:
 
 ~~~yaml
 type: object
@@ -179,19 +179,19 @@ properties:
         x-kubernetes-preserve-unknown-fields: true
 ~~~
 
-Đây là phần schema minh họa, không phải một CRD hoàn chỉnh. Nó thể hiện payload có cách xử lý unknown fields riêng trong hợp đồng API.
+This is an illustrative schema fragment, not a complete CRD. It shows `payload` has specific unknown-field handling in the API contract.
 
-Việc API cho phép một vùng dữ liệu mở không tự chứng minh phải tắt validation. Với schema và công cụ tương thích, kiểm tra có thể hoạt động bình thường. Chỉ thêm ngoại lệ khi đã tái hiện sự không phù hợp giữa phép kiểm tra và dữ liệu mà API thực sự cho phép.
+That an API allows an open data region does not automatically prove validation must be disabled. With compatible schemas and tools, validation may work normally. Add an exception only after reproducing a mismatch between the check and data the API genuinely permits.
 
-Đừng cố tình làm schema sai để tạo ra nhu cầu Validate=false. Nếu CRD có schema lỗi, sửa hoặc nâng cấp CRD/controller có thể là cách giải quyết đúng hơn.
+Do not intentionally write invalid schemas to create a need for `Validate=false`. If a CRD has a buggy schema, fixing or upgrading the CRD/controller may be the proper solution.
 
-Kubernetes có cơ chế pruning và preserve-unknown-fields theo từng nhánh schema. Unknown fields có thể bị loại nếu không được giữ theo hợp đồng. [CustomResourceDefinitions: Controlling Pruning](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/#controlling-pruning)
+Kubernetes has pruning and `preserve-unknown-fields` mechanisms per schema branch. Unknown fields can be stripped if not preserved per the contract. [CustomResourceDefinitions: Controlling Pruning](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/#controlling-pruning)
 
-## 9. Trường hợp server-side apply với manifest một phần
+## 9. Server-Side Apply with Partial Manifests
 
-Tài liệu Argo CD đưa ra cách dùng server-side apply cho manifest một phần của object đã tồn tại, cùng Validate=false khi cần.
+Argo CD documentation mentions using server-side apply for a partial manifest of an existing object, paired with `Validate=false` when needed.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -205,75 +205,75 @@ spec:
   replicas: 3
 ~~~
 
-Đây không phải manifest đủ để tạo một Deployment mới từ đầu. Nó chỉ có ý nghĩa trong một quy trình đã thiết kế quản lý một phần object sống có sẵn, nơi các trường còn lại được cung cấp và duy trì đúng.
+This is not a complete manifest to create a new Deployment from scratch. It only makes sense in a workflow explicitly designed to manage a subset of an existing live object, where the remaining fields are supplied and maintained properly.
 
-Cần kiểm chứng:
+Verify:
 
-- Deployment đã tồn tại và có cấu hình đầy đủ.
-- Ai sở hữu replicas và những trường còn lại trong managedFields.
-- Field manager của lượt apply là gì.
-- Những trường bị bỏ khỏi manifest có bị xóa do quyền sở hữu trước đó không.
-- Client-side apply migration có tác động gì trong phiên bản đang chạy.
-- Có HPA hay controller khác quản lý replicas không.
+- The Deployment already exists with a complete configuration.
+- Who owns `replicas` and the remaining fields in `managedFields`.
+- What the field manager of this apply run is.
+- Whether fields omitted from the manifest could be deleted due to prior ownership.
+- What effect client-side apply migration has in the running version.
+- Whether HPA or another controller manages `replicas`.
 
-Không chuyển một manifest đầy đủ đang được cùng manager quản lý sang manifest chỉ còn replicas rồi mặc định các trường bị bỏ luôn được giữ. Server-side apply xét quyền sở hữu trường; lược bỏ trường có thể mang ý nghĩa thay đổi quản lý.
+Do not convert a full manifest previously managed by the same manager into a manifest containing only `replicas` and assume omitted fields are always preserved. Server-side apply tracks field ownership; omitting fields can signify removing them from management.
 
-Bỏ schema check không giải quyết xung đột thiết kế đó. Cặp option này cần được thử trên mô hình ownership đúng với môi trường. [Server-Side Apply trong Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#server-side-apply)
+Skipping schema checks does not resolve that design conflict. This option pair must be tested against an ownership model matching your environment. [Server-Side Apply in Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#server-side-apply)
 
-## 10. Đọc manifest cuối thay vì chỉ file nguồn
+## 10. Read the Final Manifest Instead of Only Source Files
 
-Trước khi kết luận cần ngoại lệ, lấy manifest được Argo CD sinh:
+Before concluding an exception is needed, fetch the manifests generated by Argo CD:
 
 ~~~shell
 argocd app manifests validation-lab --app-namespace argocd
 argocd app get validation-lab --app-namespace argocd -o yaml
 ~~~
 
-Nếu chọn một revision cụ thể, dùng cờ revision/source tương ứng để cùng đầu vào với operation đang điều tra.
+If checking a specific revision, pass the corresponding revision/source flags to match the inputs of the operation under investigation.
 
-Các lỗi thường bắt đầu từ render:
+Errors often originate during rendering:
 
-| Nguồn | Ví dụ |
+| Source | Example |
 | --- | --- |
-| Helm values | Số bị xuất vào trường chuỗi vì template không quote |
-| Kustomize patch | Ghi sai đường dẫn hoặc sai kiểu |
-| Ghép nhiều nguồn | Một object bị nguồn sau thay thế |
-| Plugin | Tạo apiVersion hoặc trường không phù hợp cluster |
-| Template ApplicationSet | Đưa chuỗi template vào boolean/object không đúng cách |
+| Helm values | Number emitted into a string field because the template lacks quotes |
+| Kustomize patch | Wrong path or wrong type written |
+| Multiple sources | One object overwritten by a subsequent source |
+| Plugin | Generates an `apiVersion` or field unsuitable for the cluster |
+| ApplicationSet template | Passes a template string into a boolean/object improperly |
 
-Sửa đầu vào hoặc cách render thường tốt hơn tắt kiểm tra đầu ra. Nếu API yêu cầu chuỗi mà thông tin nguồn là số, template cần tạo chuỗi đúng; không yêu cầu API thay đổi kiểu chỉ vì values ban đầu là numeric.
+Fixing the input or rendering logic is usually better than disabling output checks. If the API expects a string while the source input is numeric, the template should produce a valid string—do not ask the API to change types just because initial values were numeric.
 
-Đừng đưa manifest chứa Secret hoặc thông tin nhạy cảm vào log công khai trong quá trình chẩn đoán. Lưu đúng phần phục vụ xác định lỗi.
+Do not paste manifests containing Secrets or sensitive data into public logs during troubleshooting. Save only the parts needed to identify the error.
 
-## 11. Dùng server dry-run để kiểm chứng một giả thuyết
+## 11. Using Server Dry-Run to Test a Hypothesis
 
-Một phép kiểm tra hữu ích là gửi manifest tới đúng API server ở chế độ server dry-run:
+A useful test is sending the manifest to the exact API server in server dry-run mode:
 
 ~~~shell
 kubectl -n validation-lab apply --dry-run=server --validate=true -f candidate.yaml -o yaml
 kubectl -n validation-lab apply --dry-run=server --validate=false -f candidate.yaml -o yaml
 ~~~
 
-So sánh kết quả với cùng manifest, cluster và phương thức. Server dry-run đi qua các giai đoạn request tương ứng nhưng không lưu object theo cơ chế Kubernetes. [Kubernetes API Concepts: Dry-run](https://kubernetes.io/docs/reference/using-api/api-concepts/#dry-run)
+Compare results with the same manifest, cluster, and method. Server dry-run passes through corresponding request stages without persisting the object under Kubernetes' mechanism. [Kubernetes API Concepts: Dry-run](https://kubernetes.io/docs/reference/using-api/api-concepts/#dry-run)
 
-Dù vậy, một phép thử bằng kubectl cục bộ không tự chứng minh Argo CD có cùng:
+Even so, a local `kubectl` test does not automatically prove Argo CD shares the same:
 
-- Phiên bản thư viện/công cụ.
-- Service account và quyền.
+- Library/tool versions.
+- Service account and permissions.
 - Field manager.
-- Phương thức client/server-side apply.
-- Các lựa chọn migration và sync.
-- Nội dung manifest sau render.
+- Client/server-side apply method.
+- Migration and sync options.
+- Rendered manifest contents.
 
-Ghi lại các khác biệt khi dùng kết quả để điều tra. Nếu cần kết luận về Argo CD, phải kiểm chứng thêm operation trong môi trường lab tương ứng.
+Record those differences when using results for investigation. To draw conclusions about Argo CD, you must also test the operation in the corresponding lab environment.
 
-Không đồng nhất `argocd app sync --dry-run` với mọi chi tiết của `kubectl --dry-run=server`. Hai công cụ có đường xử lý riêng; đọc đúng semantics của phiên bản trước khi diễn giải.
+Do not equate `argocd app sync --dry-run` with every detail of `kubectl --dry-run=server`. The two tools have distinct processing paths; read the exact semantics for your version before interpreting.
 
-## 12. Chuẩn bị bài lab ba kết quả khác nhau
+## 12. Preparing a Lab with Three Distinct Outcomes
 
-Bài lab dùng namespace riêng `validation-lab` và ConfigMap. Namespace cần tồn tại trước khi thử server dry-run; dry-run của ConfigMap không tự tạo namespace đích.
+The lab uses a dedicated namespace `validation-lab` and ConfigMaps. The namespace must exist before testing server dry-run; a ConfigMap dry-run does not automatically create the destination namespace.
 
-Chuẩn bị các file thử ngoài thư mục nguồn mà Argo CD tự render:
+Prepare test files outside the source directory that Argo CD renders automatically:
 
 ~~~text
 lab-fixtures/
@@ -285,9 +285,9 @@ apps/validation-lab/
   configmap.yaml
 ~~~
 
-Không đưa file cố ý sai vào path ứng dụng ngoài bước thử đã định. Một directory source có thể đọc nhiều file YAML cùng lúc và làm kết quả không còn chỉ liên quan file đang nghiên cứu.
+Do not place intentionally invalid files inside the application path outside the planned test step. A directory source may read multiple YAML files at once, making results depend on more than the file under study.
 
-Ghi phiên bản:
+Record versions:
 
 ~~~shell
 argocd version
@@ -295,17 +295,17 @@ kubectl version -o yaml
 kubectl apply --help
 ~~~
 
-Giữ apply thông thường cho ca cơ bản, không thêm Replace, Force hoặc SkipDryRunOnMissingResource. Dùng một Application thủ công và không có CI khác gửi operation.
+Keep standard apply for the baseline cases without adding `Replace`, `Force`, or `SkipDryRunOnMissingResource`. Use a manual Application with no other CI sending operations.
 
-Mục tiêu:
+Goals:
 
-| Ca | Điều cần chứng minh |
+| Case | What to Prove |
 | --- | --- |
-| Manifest hợp lệ | Có thể kiểm tra với validation bật |
-| Sai kiểu trường đã biết | Tắt validation không bảo đảm request được chấp nhận |
-| Sai tên trường | Ignore có thể làm request qua nhưng bỏ trường mong muốn |
+| Valid manifest | Passes inspection with validation enabled |
+| Wrong type on known field | Disabling validation does not guarantee request acceptance |
+| Misspelled field name | Ignore may let the request succeed while dropping the intended field |
 
-## 13. Ca A: manifest hợp lệ không cần ngoại lệ
+## 13. Case A: Valid Manifest Needs No Exception
 
 File `valid-configmap.yaml`:
 
@@ -320,19 +320,19 @@ data:
   mode: lab
 ~~~
 
-Thực hiện:
+Run:
 
 ~~~shell
 kubectl apply --dry-run=server --validate=true -f ./lab-fixtures/valid-configmap.yaml -o yaml
 ~~~
 
-Kết quả mong đợi là server chấp nhận request thử và trả object có data tương ứng. Những trường metadata hoặc default có thể được thêm theo cách API xử lý.
+The expected outcome is that the server accepts the test request and returns an object with the corresponding `data`. Metadata fields or defaults may be added per API handling.
 
-Ca này xác nhận đường kết nối/quyền/phương thức đủ cho phép kiểm tra cơ bản. Nếu nó thất bại, xử lý lỗi trước khi so sánh Validate=false; lỗi namespace hoặc quyền sẽ làm mọi kết luận về schema thiếu cơ sở.
+This case confirms connectivity/permissions/method allow basic validation. If it fails, resolve the failure before comparing `Validate=false`; namespace or permission errors invalidate any conclusions about schema validation.
 
-Không cần thêm Validate=false vào manifest hợp lệ chỉ vì một resource khác trong dự án từng cần ngoại lệ.
+Do not add `Validate=false` to a valid manifest simply because another resource in the project once needed an exception.
 
-## 14. Ca B: sai kiểu vẫn bị từ chối
+## 14. Case B: Wrong Type Is Still Rejected
 
 File `invalid-type.yaml`:
 
@@ -346,28 +346,28 @@ data:
   attempts: 5
 ~~~
 
-`ConfigMap.data` yêu cầu giá trị chuỗi. Ở file này, `5` là số trong YAML, khác với `"5"`.
+`ConfigMap.data` requires string values. In this file, `5` is a YAML number, unlike `"5"`.
 
-Thử:
+Test:
 
 ~~~shell
 kubectl apply --dry-run=server --validate=false -f ./lab-fixtures/invalid-type.yaml -o yaml
 ~~~
 
-Kỳ vọng không được chấp nhận như một ConfigMap hợp lệ chỉ nhờ --validate=false. Đọc thông báo thực tế; cách báo lỗi có thể khác theo phiên bản và tầng giải mã/validation.
+Expect it is not accepted as a valid ConfigMap solely because of `--validate=false`. Read the actual message; error formatting may vary by version and decoding/validation layer.
 
-Ghi lại:
+Record:
 
 - Exit code.
-- Trường bị báo lỗi.
-- Thông báo cho thấy lỗi giải mã/kiểu dữ liệu hay lỗi khác.
-- Có object thử nào được lưu không.
+- Field flagged in the error.
+- Whether the message indicates a decoding/data-type error or another error.
+- Whether any test object was persisted.
 
-Server dry-run không lưu object. Nếu tên này đã tồn tại từ một lượt khác, phân biệt nó với đối tượng của lượt thử hiện tại thay vì dùng sự tồn tại của tên làm kết luận.
+Server dry-run does not save objects. If this name already existed from another run, distinguish it from the current test object instead of using name existence as a conclusion.
 
-Cách sửa là chuyển giá trị thành chuỗi theo ý nghĩa API và kiểm tra lại với validation bật. Không thêm force, replace hoặc ignore toàn bộ diff để che trường sai.
+The fix is converting the value to a string matching the API contract and re-testing with validation enabled. Do not add force, replace, or blanket diff ignores to mask a wrong field.
 
-## 15. Ca C: unknown field có thể bị bỏ âm thầm
+## 15. Case C: Unknown Fields Can Be Silently Dropped
 
 File `unknown-field.yaml`:
 
@@ -381,47 +381,47 @@ datta:
   expected: present
 ~~~
 
-`datta` là lỗi cố ý; trường đúng là `data`.
+`datta` is an intentional typo; the correct field is `data`.
 
-Thử strict:
+Test strict:
 
 ~~~shell
 kubectl apply --dry-run=server --validate=true -f ./lab-fixtures/unknown-field.yaml -o yaml
 ~~~
 
-Ở môi trường hỗ trợ strict field validation tương ứng, kỳ vọng nhận lỗi unknown field.
+In an environment supporting corresponding strict field validation, expect an unknown-field error.
 
-Thử ignore:
+Test ignore:
 
 ~~~shell
 kubectl apply --dry-run=server --validate=false -f ./lab-fixtures/unknown-field.yaml -o yaml
 ~~~
 
-Request có thể được chấp nhận nhưng không có dữ liệu ConfigMap như ý định. Phải đọc object trả về, đặc biệt `data` và trường gõ sai. Một annotation chứa bản ghi input không đồng nghĩa API đã lưu `datta` thành một trường có hiệu lực.
+The request may be accepted, yet lack the intended ConfigMap data. You must inspect the returned object—specifically `data` and the misspelled field. An annotation containing a copy of the input does not mean the API saved `datta` as an effective field.
 
-Có thể đọc kết quả có cấu trúc trong PowerShell:
+You can read structured output in PowerShell:
 
 ~~~powershell
 $previewRaw = kubectl apply --dry-run=server --validate=false -f ./lab-fixtures/unknown-field.yaml -o json
 $previewExitCode = $LASTEXITCODE
 
 if ($previewExitCode -ne 0) {
-    throw "Phep thu ignore khong thanh cong. Ma: $previewExitCode"
+    throw "Ignore test failed. Code: $previewExitCode"
 }
 
 $preview = ($previewRaw -join [Environment]::NewLine) | ConvertFrom-Json
 Write-Output "Object: $($preview.kind)/$($preview.metadata.name)"
-Write-Output 'Data ma API tra ve:'
+Write-Output 'Data returned by API:'
 $preview.data | ConvertTo-Json -Depth 10
 ~~~
 
-Kết quả thành công ở ca này minh họa điều bị mất khi bỏ strict check. Nó không phải lý do chấp nhận typo trong manifest thật.
+The successful exit in this case illustrates what is lost when skipping strict checks. It is not a reason to accept typos in real manifests.
 
-Sửa `datta` thành `data` và chạy lại strict. Mục tiêu cuối là manifest đúng, không phải có exit code 0 bằng mọi cách.
+Fix `datta` to `data` and re-run strict. The ultimate goal is a correct manifest, not getting exit code 0 at any cost.
 
-## 16. Kiểm chứng annotation trong Argo CD lab
+## 16. Verifying the Annotation in the Argo CD Lab
 
-Trong path `apps/validation-lab`, baseline hợp lệ:
+In path `apps/validation-lab`, valid baseline:
 
 ~~~yaml
 apiVersion: v1
@@ -434,9 +434,9 @@ data:
   release: A
 ~~~
 
-Đồng bộ baseline bằng Application đã cấu hình đúng nguồn và đích. Xác nhận live data trước khi tạo ca sai.
+Sync the baseline using the Application configured with the proper source and destination. Verify live data before introducing the invalid case.
 
-Sau đó, trong một revision lab riêng, thêm annotation và cố ý đổi attempts thành số:
+Then, in a separate lab revision, add the annotation and intentionally change `attempts` to a number:
 
 ~~~yaml
 apiVersion: v1
@@ -451,7 +451,7 @@ data:
   release: B
 ~~~
 
-Xem manifest render và thực hiện sync thật trong lab:
+Inspect rendered manifests and perform a real sync in the lab:
 
 ~~~shell
 argocd app manifests validation-lab --app-namespace argocd
@@ -460,15 +460,15 @@ argocd app get validation-lab --app-namespace argocd --show-operation -o yaml
 kubectl -n validation-lab get configmap validation-marker -o yaml
 ~~~
 
-Kiểm tra mã thoát từng lệnh. Kỳ vọng dữ liệu sai kiểu không trở thành ConfigMap hợp lệ chỉ vì annotation. Nếu Argo CD chặn ở bước so sánh/render trước apply, ghi đúng tầng đó; không nói API đã nhận request khi chưa có bằng chứng.
+Check the exit code of each command. Expect that wrong-typed data does not become a valid ConfigMap merely due to the annotation. If Argo CD blocks at the diff/render step before apply, record that exact layer; do not claim the API accepted the request without evidence.
 
-Phép thử server dry-run ở phần trước giúp xác định hợp đồng API, còn ca Argo CD xác định hành vi đường đồng bộ của bản cài đặt.
+The server dry-run test earlier identifies the API contract, while the Argo CD case determines the sync path behavior of your installation.
 
-Không suy ra mọi resource khác được rollback nếu operation này thất bại. Sync nhiều object không phải giao dịch nguyên tử; đọc từng resource chịu tác động.
+Do not assume other resources are rolled back if this operation fails. Multi-object sync is not an atomic transaction; inspect each affected resource.
 
-## 17. Sửa lỗi và thu hồi ngoại lệ không cần thiết
+## 17. Fixing the Error and Revoking the Unnecessary Exception
 
-Sửa nguồn thành:
+Fix the source to:
 
 ~~~yaml
 apiVersion: v1
@@ -481,87 +481,87 @@ data:
   release: B
 ~~~
 
-Không giữ Validate=false vì ConfigMap này không có lý do ngoại lệ đã xác minh. Commit/push bản sửa, đọc manifest và sync với cấu hình validation bình thường.
+Do not keep `Validate=false` because this ConfigMap has no verified exception reason. Commit/push the fix, inspect the manifest, and sync with normal validation configuration.
 
-Kiểm chứng:
+Verify:
 
-- Application không còn Validate=false cấp rộng.
-- Manifest resource không còn annotation tắt validation.
-- Operation dùng đúng revision đã sửa.
-- Live data có attempts là chuỗi và release B.
-- Không còn lỗi bị che bằng ignore rule khác.
+- The Application no longer has a broad `Validate=false`.
+- The resource manifest no longer has the validation-bypass annotation.
+- The operation uses the fixed revision.
+- Live data has `attempts` as a string and `release` as `B`.
+- No errors are hidden by other ignore rules.
 
-Nếu key sync-options còn những lựa chọn hợp lệ khác, chỉ bỏ phần Validate=false và giữ phần còn có chủ đích. Không xóa cả key mà không đọc nội dung.
+If the `sync-options` key contains other valid options, remove only `Validate=false` and preserve intentional options. Do not delete the entire key without reading its contents.
 
-Với một ngoại lệ thật cho CR, giữ nó tới khi đã sửa nguyên nhân hoặc xác minh bản công cụ/schema mới xử lý được. Sau đó thu hồi bằng một thay đổi có bằng chứng, không dựa riêng vào việc một operation gần đây Succeeded.
+For a genuine CR exception, retain it until the root cause is fixed or a newer tool/schema version is verified to handle it. Then revoke it with an evidenced change, rather than relying solely on a recent operation being `Succeeded`.
 
-## 18. Kiểm chứng ngoại lệ dương cho API thật
+## 18. Verifying a Positive Exception for a Real API
 
-Nếu nhóm có một resource thực sự cần Validate=false, xây ca kiểm chứng bằng hợp đồng của API đó:
+If a team has a resource that genuinely requires `Validate=false`, build a verification case from that API's contract:
 
-1. Lấy manifest tối thiểu nhưng đủ ý nghĩa, không chứa dữ liệu nhạy cảm.
-2. Ghi phiên bản CRD/controller cùng schema hiện hành.
-3. Tái hiện lỗi khi kiểm tra bình thường.
-4. Xác định lỗi nằm ở phép kiểm tra cần bỏ, không phải API không chấp nhận object.
-5. Thử đường API phù hợp, đọc object trả về để biết trường có được giữ.
-6. Thực hiện operation Argo CD trong môi trường thử nghiệm.
-7. Đọc lại object sống cùng status controller.
-8. Kiểm thử hành vi mà dữ liệu đó được kỳ vọng tạo ra.
-9. Giới hạn annotation vào resource đã kiểm chứng.
+1. Take a minimal yet meaningful manifest containing no sensitive data.
+2. Record the CRD/controller version and current schema.
+3. Reproduce the error under normal validation.
+4. Confirm the error stems from the check to bypass, not from the API rejecting the object.
+5. Test the appropriate API path and read the returned object to verify fields are preserved.
+6. Execute the Argo CD operation in a test environment.
+7. Re-read the live object alongside controller status.
+8. Test the behavior that data is expected to produce.
+9. Restrict the annotation to the verified resource.
 
-Không có một CRD thật như vậy thì không cần cài một sản phẩm cũ chỉ để tạo lỗi RawExtension giống một ví dụ lịch sử. Ba ca lab đã đủ để hiểu giới hạn; ca dương thực tế phải dựa trên API đang được sử dụng.
+Without such a real CRD, there is no need to install an old product just to recreate a `RawExtension` error like a historical example. The three lab cases suffice to understand the limits; real positive cases must be grounded in the APIs actually in use.
 
-Một ngoại lệ được chấp nhận cần chứng minh cả “kiểm tra mặc định đang không phù hợp” lẫn “dữ liệu vẫn hợp lệ và được API/controller hiểu đúng”. Chỉ một trong hai chưa đủ.
+An accepted exception must prove both "the default check is inappropriate here" and "the data remains valid and is properly understood by the API/controller." Either one alone is insufficient.
 
-## 19. Bổ sung kiểm tra đúng với ngoại lệ
+## 19. Supplementing Appropriate Checks Alongside an Exception
 
-Khi bỏ một lớp kiểm tra không phù hợp, vẫn cần giữ những kiểm tra có giá trị:
+When disabling an unsuitable check layer, still keep valuable checks in place:
 
-| Đối tượng kiểm tra | Cách đánh giá |
+| Check Target | Evaluation Method |
 | --- | --- |
-| YAML/JSON render | Parse được, đúng danh tính và đầu vào |
-| Schema CRD thực tế | Version phục vụ đúng, nhánh mở/đóng được hiểu |
-| Dữ liệu bắt buộc | Fixture hoặc kiểm tra theo hợp đồng API |
-| API server | Dry-run phù hợp, admission và validation |
-| Object sau lưu | Trường cần thiết còn tồn tại, không bị prune |
-| Controller | Conditions/status và log phản ánh xử lý đúng |
-| Hành vi ứng dụng | Kiểm thử kết quả thực tế khi cần |
+| YAML/JSON rendering | Parses cleanly, accurate identity and inputs |
+| Actual CRD schema | Correct served version, open/closed branches understood |
+| Required data | Fixtures or checks matching the API contract |
+| API server | Appropriate dry-run, admission, and validation |
+| Persisted object | Required fields remain present, not pruned |
+| Controller | Conditions/status and logs reflect proper processing |
+| Application behavior | Functional testing of actual outcomes when needed |
 
-Không viết một bộ kiểm tra chỉ xác nhận annotation có đúng chuỗi Validate=false. Điều quan trọng là dữ liệu nào được chấp nhận, dữ liệu sai nào vẫn bị phát hiện và trạng thái sau cùng có ý nghĩa gì.
+Do not write a test suite that merely asserts the annotation has the exact string `Validate=false`. What matters is which data is accepted, which invalid data is still caught, and what the final state means.
 
-Nếu dùng schema validator trong CI, chọn schema đúng phiên bản và cấu hình phạm vi mở đúng API. Một bộ schema cũ có thể tạo false positive; một cấu hình bỏ qua toàn bộ CR cũng có thể bỏ sót lỗi thật. Ghi nhận lựa chọn để người xem thay đổi hiểu được độ bao phủ.
+If using a schema validator in CI, pick the right versioned schemas and configure open scopes matching the API. Outdated schemas can cause false positives; skipping all CRs altogether can miss real bugs. Document choices so reviewers understand coverage.
 
-## 20. Chẩn đoán khi ngoại lệ không cho kết quả mong muốn
+## 20. Diagnosing When an Exception Does Not Give the Expected Result
 
-| Hiện tượng | Kiểm tra tiếp |
+| Symptom | Check Next |
 | --- | --- |
-| Annotation có nhưng vẫn lỗi YAML | Lỗi xảy ra trước bước validation của sync |
-| Báo kind/resource không tồn tại | CRD, served version, discovery và thứ tự phụ thuộc |
-| Vẫn lỗi sai kiểu | Hợp đồng trường của API, không phải chỉ unknown fields |
-| Admission vẫn từ chối | Rule và tài liệu policy tương ứng |
-| Lệnh thành công nhưng field mất | Unknown field/pruning, typo hoặc schema không giữ nhánh đó |
-| SSA partial xóa hoặc thiếu trường | Field ownership, manager, migration và object trước apply |
-| Chỉ một file đúng nhưng Argo CD vẫn lỗi | Manifest render cuối và các nguồn khác |
-| Gỡ annotation nhưng validation vẫn tắt | Option cấp Application/operation còn hiệu lực |
-| Apply qua kubectl được, Argo CD không | Quyền, phiên bản, manager, cách render và phương thức khác |
-| Sync thành công nhưng controller không xử lý | Status, hợp đồng CR và dữ liệu thực được lưu |
+| Annotation present yet YAML error remains | Error occurs before sync validation step |
+| Reports kind/resource does not exist | CRD, served version, discovery, and dependency order |
+| Still fails with type error | API field contract, not just unknown fields |
+| Admission still rejects | Corresponding policy rules and docs |
+| Command succeeds yet field disappears | Unknown field/pruning, typo, or schema not preserving that branch |
+| SSA partial deletes or misses fields | Field ownership, manager, migration, and pre-apply object |
+| Single file is valid yet Argo CD still errors | Final rendered manifest and other sources |
+| Removed annotation yet validation stays off | Application/operation-level options still effective |
+| `kubectl` apply works, Argo CD fails | Permissions, versions, manager, rendering, and different method |
+| Sync succeeds yet controller does not process | Status, CR contract, and actual persisted data |
 
-Không bật đồng thời Validate=false, SkipDryRunOnMissingResource, Force và Replace chỉ để làm mất thông báo. Mỗi lựa chọn cần lý do riêng; thay nhiều cơ chế cùng lúc làm khó xác định điều gì thực sự được sửa.
+Do not enable `Validate=false`, `SkipDryRunOnMissingResource`, `Force`, and `Replace` simultaneously just to make messages go away. Each choice needs its own reason; changing multiple mechanisms at once makes it hard to pinpoint what actually fixed the issue.
 
-Khi chưa xác định tầng lỗi, giữ thông báo nguyên gốc và giảm manifest tới ca tái hiện nhỏ. Sửa nguyên nhân cụ thể giúp giới hạn ngoại lệ rõ hơn một Application-wide switch.
+Before identifying the failing layer, preserve the original message and minimize the manifest to a small reproducer. Fixing the specific root cause keeps exceptions tighter than an Application-wide switch.
 
-## 21. Tiêu chí hoàn thành
+## 21. Completion Criteria
 
-Sau bài học, cần có:
+After this lesson, you should have:
 
-- Sơ đồ hoặc mô tả các tầng kiểm tra và vị trí ngoại lệ tác động.
-- Kết quả ca manifest hợp lệ với validation bật.
-- Kết quả ca sai kiểu dù đã chọn false.
-- Kết quả ca unknown field cùng object server trả về.
-- Bằng chứng annotation chỉ áp dụng cho phạm vi đã chọn trong Argo CD.
-- Bản sửa manifest và việc thu hồi ngoại lệ không cần thiết.
-- Hồ sơ hợp đồng API nếu vẫn phải giữ một ngoại lệ thực tế.
+- A diagram or description of validation layers and where the exception takes effect.
+- Results from the valid manifest case with validation enabled.
+- Results from the wrong-type case even with `false` selected.
+- Results from the unknown-field case alongside the object returned by the server.
+- Evidence that the annotation applies only to the selected scope in Argo CD.
+- The manifest fix and revocation of the unnecessary exception.
+- An API contract record if a real-world exception still must be retained.
 
-Tự kiểm tra bằng các câu hỏi: “Lỗi nào đang được bỏ qua?”, “API có thực lưu trường mình muốn không?”, “Nếu resource được tạo mới thay vì cập nhật thì manifest còn đủ không?” và “Tầng nào vẫn có quyền từ chối request?”.
+Self-check with these questions: "Which error is being skipped?", "Does the API actually store the field I want?", "If the resource is created fresh rather than updated, is the manifest still complete?", and "Which layers still retain authority to reject the request?".
 
-Bạn đã dùng Validate=false phù hợp khi chỉ ra được lý do, phạm vi, kiểm chứng dương/âm và cách thu hồi. Thành công của một lệnh là dữ liệu để phân tích; object cùng hành vi controller mới cho biết cấu hình có đạt ý định hay chưa.
+You have used `Validate=false` appropriately when you can explain the reason, scope, positive/negative verification, and revocation path. A command's success is data for analysis; the object and controller behavior are what tell you whether the configuration achieved intent.

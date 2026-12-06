@@ -1,103 +1,103 @@
-# Xử lý xung đột và chính sách phân giải của từng kho
+# Conflict Handling and Per-Store Resolution Policies
 
-## 1. Xung đột dữ liệu phân tán là gì?
+## 1. What Is a Distributed Data Conflict?
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java có thể lưu dữ liệu vào MongoDB (document), Redis (key-value), Cassandra (wide-column) và Neo4j (graph). Bốn kho cung cấp các mô hình truy cập, cơ chế nhân bản, giao dịch và cách xử lý cập nhật đồng thời khác nhau. Vì thế, **không thể lấy một chính sách phân giải xung đột duy nhất áp cho mọi kho**.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java applications may persist data in MongoDB (document), Redis (key-value), Cassandra (wide-column), and Neo4j (graph). These four stores provide different access models, replication mechanisms, transactions, and concurrent update handling. Hence, **you cannot apply a single conflict-resolution policy uniformly across every store**.
 
-Xét dịch vụ đặt hàng: hai request cùng đọc `available = 1` cho sản phẩm `p-42`, rồi đều muốn đặt một chiếc. Nếu cả hai cùng ghi `available = 0` mà không kiểm tra trạng thái đã đọc, hệ thống có thể xác nhận **hai đơn hàng cho một đơn vị tồn kho**. Kết quả cuối là 0 nghe có vẻ đúng nhưng **quyết định nghiệp vụ đã sai**.
+Consider an ordering service: two requests both read `available = 1` for product `p-42` and both attempt to reserve one unit. If both write `available = 0` without checking the previously read state, the system may confirm **two orders for one unit of inventory**. The final value 0 looks plausible, yet **the business decision was wrong**.
 
-Một ví dụ khác: hai thiết bị chỉnh sửa tên hiển thị của cùng người dùng khi bị mất kết nối. Khi đồng bộ lại, cần chọn giữa “bản sửa cuối”, “phiên bản cao hơn”, yêu cầu người dùng quyết định hoặc hợp nhất theo quy tắc nghiệp vụ. Tùy kho, việc ghi nhận hai phiên bản và giải quyết chúng xảy ra ở các lớp khác nhau.
+Another example: two devices edit the same user's display name while offline. Upon syncing, you must choose among “last edit”, “higher version”, prompting the user, or merging by business rules. Depending on the store, detecting two versions and resolving them occurs at different layers.
 
-### 1.1. Ba cấp độ xung đột cần tách biệt
+### 1.1. Three Levels of Conflict to Separate
 
-| Cấp độ | Ví dụ | Câu hỏi cần trả lời |
+| Level | Example | Question to Answer |
 |---|---|---|
-| **Tranh chấp ghi đồng thời** | Hai instance Java cùng cập nhật số dư/tồn kho | Làm sao ngăn lost update, ghi trùng hoặc phá bất biến? |
-| **Xung đột bản sao và thời gian** | Ghi đến replica khác nhau, cập nhật đến không cùng thứ tự | Kho quyết định giá trị quan sát được bằng timestamp, thứ tự commit hay cơ chế đồng thuận nào? |
-| **Xung đột nghiệp vụ/liên kho** | MongoDB đã ghi đơn, Redis còn cache cũ, Neo4j chưa nhận sự kiện | Nguồn dữ liệu nào có thẩm quyền, sự kiện được phát lại và hợp nhất thế nào? |
+| **Concurrent write contention** | Two Java instances update balance/inventory simultaneously | How do we prevent lost updates, duplicate writes, or broken invariants? |
+| **Replica and timing conflicts** | Writes reach different replicas; updates arrive out of order | Does the store decide observed values by timestamps, commit order, or consensus? |
+| **Business / cross-store conflicts** | MongoDB recorded the order, Redis holds stale cache, Neo4j has not received the event | Which source is authoritative, and how are events replayed and reconciled? |
 
-**Một ghi thành công không đồng nghĩa xung đột đã được phân giải đúng về mặt nghiệp vụ.** Database có thể lưu hợp lệ nhưng ứng dụng đã đưa ra hai quyết định trên cùng một lượng tài nguyên. Ngược lại, một lần ghi bị từ chối do revision không khớp là **tín hiệu hữu ích**, không phải lỗi cần retry mù.
+**A successful write does not mean a conflict was resolved correctly at the business level.** The database may commit cleanly while the application made two decisions over the same unit of resource. Conversely, a write rejected due to a revision mismatch is **a useful signal**, not an error to retry blindly.
 
-## 2. Ngôn ngữ chung để phân tích xung đột
+## 2. Shared Vocabulary for Analyzing Conflicts
 
-Trước khi chọn driver hoặc annotation Spring Data, cần thống nhất các khái niệm:
+Before choosing drivers or Spring Data annotations, align on these concepts:
 
-- **Lost update:** hai bên đọc cùng trạng thái, bên ghi sau vô tình ghi đè cập nhật của bên ghi trước.
-- **Write skew:** hai giao dịch đọc các trạng thái liên quan rồi thay đổi các bản ghi khác nhau, khiến một bất biến xuyên bản ghi bị vi phạm; không phải mọi cơ chế chống lost update đều loại được write skew.
-- **Duplicate effect:** timeout hoặc retry khiến một tác vụ có tác dụng phụ chạy hai lần.
-- **Stale read:** lần đọc nhìn thấy dữ liệu cũ hơn giá trị đã được ghi ở một nơi khác.
-- **Conflict detection:** phát hiện dữ liệu đã thay đổi bằng revision, điều kiện ghi, uniqueness constraint, lock, transaction conflict hoặc cơ chế đồng thuận.
-- **Conflict resolution:** quyết định giữ giá trị nào, gộp thế nào hoặc yêu cầu xử lý thủ công.
-- **Idempotency:** chạy lại cùng yêu cầu không tạo tác dụng nghiệp vụ mới sau lần thực hiện thành công đầu tiên.
+- **Lost update:** two parties read the same state, and the later writer inadvertently overwrites the earlier writer's change.
+- **Write skew:** two transactions read related state and modify different records, violating a cross-record invariant; not every anti-lost-update mechanism prevents write skew.
+- **Duplicate effect:** timeouts or retries cause an operation with side effects to execute twice.
+- **Stale read:** a read observes data older than a value already written elsewhere.
+- **Conflict detection:** detecting prior data modification via revisions, conditional writes, uniqueness constraints, locks, transaction conflicts, or consensus.
+- **Conflict resolution:** deciding which value to keep, how to merge, or escalating to manual handling.
+- **Idempotency:** re-running the same request produces no new business side effects after the first successful execution.
 
-### 2.1. Timeline của lost update
+### 2.1. Timeline of a Lost Update
 
 ```text
-Thời gian      Request A                       Request B
-T1             Đọc stock = 5
-T2                                             Đọc stock = 5
-T3             Tính stock = 4
-T4                                             Tính stock = 4
-T5             Ghi stock = 4
-T6                                             Ghi stock = 4
+Time           Request A                       Request B
+T1             Read stock = 5
+T2                                             Read stock = 5
+T3             Compute stock = 4
+T4                                             Compute stock = 4
+T5             Write stock = 4
+T6                                             Write stock = 4
 
-Kết quả: stock = 4 dù đã có hai yêu cầu trừ 1.
+Outcome: stock = 4 even though two requests decremented 1.
 ```
 
-Có thể giải quyết theo nhiều cách, tùy tính chất thao tác:
+Several solutions exist depending on the operation:
 
-1. **Lệnh cập nhật nguyên tử:** thực hiện giảm số lượng và kiểm tra không âm trong một lệnh hoặc một transaction phù hợp.
-2. **Optimistic concurrency control (OCC):** thêm điều kiện `revision = expectedRevision`, chỉ một writer thắng; bên còn lại đọc lại và quyết định.
-3. **Transaction/lock:** đảm bảo các thao tác đọc/ghi liên quan được đồng bộ trong phạm vi datastore.
-4. **Thiết kế dữ liệu tránh tranh chấp:** tách đối tượng nóng, dùng append-only event hoặc cơ chế cấp phát nguồn lực thích hợp.
+1. **Atomic update commands:** decrement quantity and check non-negativity inside one command or appropriate transaction.
+2. **Optimistic concurrency control (OCC):** add condition `revision = expectedRevision`; only one writer wins while the loser re-reads and decides.
+3. **Transactions/locks:** serialize related read/write operations within the datastore's scope.
+4. **Contention-avoiding data design:** split hot objects, use append-only events, or adopt suitable resource-allocation models.
 
-Lựa chọn không chỉ dựa trên “kho nào nhanh hơn”, mà dựa trên **bất biến phải bảo vệ**. Với bộ đếm số lượt xem, có thể chấp nhận một số sai lệch trong một mô hình đã được định nghĩa; với tiền hoặc tồn kho, không được mặc nhiên coi mất cập nhật là hợp lệ.
+Selection is driven not just by “which store is faster”, but by **which invariant must be protected**. For view counts, bounded discrepancies under a defined model may be acceptable; for money or inventory, lost updates must not be assumed acceptable.
 
-### 2.2. Revision, schema version và timestamp không thay nhau được
+### 2.2. Revision, Schema Version, and Timestamp Are Not Interchangeable
 
-| Trường | Vai trò | Có thể dùng như thế nào |
+| Field | Role | How It Can Be Used |
 |---|---|---|
-| `revision` | Phát hiện một aggregate đã thay đổi | Compare-and-set: chỉ ghi nếu revision bằng giá trị vừa đọc |
-| `schemaVersion` | Biết cấu trúc dữ liệu để giải mã | Chọn mapper v1/v2; không dùng thay OCC |
-| `updatedAt` | Thời gian ghi nhận cập nhật | Hiển thị, lọc, kiểm tra độ mới; không tự là khóa chống xung đột |
-| Request/event ID | Nhận diện một tác vụ nghiệp vụ | Deduplicate khi retry hoặc phát lại |
-| Log sequence/offset | Xác định vị trí trong một dòng sự kiện | Thứ tự xử lý theo partition/aggregate trong phạm vi được bảo đảm |
+| `revision` | Detects whether an aggregate changed | Compare-and-set: write only if revision matches the value read |
+| `schemaVersion` | Identifies data structure for decoding | Select v1/v2 mapper; never use in place of OCC |
+| `updatedAt` | Time the update was recorded | Display, filtering, freshness checks; not an automatic conflict lock |
+| Request/event ID | Identifies a business command/event | Deduplicate on retries or replays |
+| Log sequence/offset | Marks position in an event stream | Per-partition/aggregate processing order within guaranteed scope |
 
-Clock của hai máy có thể lệch; một timestamp “muộn hơn” chưa chắc đại diện cho quyết định nghiệp vụ đúng hơn. **Last-write-wins (LWW) là một chính sách**, không phải định nghĩa của dữ liệu nhất quán.
+Machine clocks can drift; a “later” timestamp does not necessarily represent the better business decision. **Last-write-wins (LWW) is a policy**, not the definition of consistent data.
 
-## 3. Quy trình chọn chính sách phân giải trước khi viết code
+## 3. Process for Choosing a Resolution Policy Before Writing Code
 
-Cần làm rõ năm câu hỏi:
+Clarify five questions:
 
-1. **Đối tượng nào được bảo vệ?** Một field, document, key, row/partition, node, relationship hay bất biến xuyên nhiều bản ghi?
-2. **Loại tranh chấp là gì?** Hai request đồng thời, replica lag, thao tác offline, retry do timeout hay cập nhật từ hai hệ thống?
-3. **Bảo đảm mong muốn là gì?** Không bán quá tồn kho, không ghi đè sửa đổi, có thể chấp nhận eventual consistency, hay cần quyền của một người sở hữu quyết định?
-4. **Điểm kiểm tra xung đột nằm ở đâu?** Filter update, CAS, transaction, constraint, queue, workflow hoặc logic nghiệp vụ?
-5. **Nếu xung đột xảy ra thì làm gì?** Từ chối với mã `409 CONFLICT`, đọc lại và thử, gộp field độc lập, giữ phiên bản cạnh tranh để hòa giải, hoặc gửi xử lý thủ công?
+1. **What object is protected?** A field, document, key, row/partition, node, relationship, or a multi-record invariant?
+2. **What kind of contention occurs?** Concurrent requests, replica lag, offline edits, timeout retries, or updates from two systems?
+3. **What guarantee is desired?** Prevent overselling, avoid overwriting edits, accept eventual consistency, or require an owner's decision?
+4. **Where does the conflict check happen?** Filter update, CAS, transaction, constraint, queue, workflow, or business logic?
+5. **What happens when a conflict occurs?** Reject with `409 CONFLICT`, re-read and retry, merge independent fields, retain competing versions for reconciliation, or escalate manually?
 
 ```mermaid
 flowchart TD
-    A[Nhận lệnh ghi] --> B{Bất biến nghiệp vụ?}
-    B -->|Một thực thể| C[Atomic update / CAS]
-    B -->|Nhiều thực thể cùng kho| D[Đánh giá transaction và isolation]
-    B -->|Nhiều kho| E[Chọn nguồn có thẩm quyền và workflow]
-    C --> F{Xung đột?}
+    A[Receive write command] --> B{Business invariant?}
+    B -->|Single entity| C[Atomic update / CAS]
+    B -->|Multiple entities in same store| D[Evaluate transactions and isolation]
+    B -->|Multiple stores| E[Choose authoritative source and workflow]
+    C --> F{Conflict?}
     D --> F
-    E --> G[Outbox, consumer idempotent, reconciliation]
-    F -->|Không| H[Trả kết quả thành công]
-    F -->|Có| I[Phân loại và áp dụng chính sách nghiệp vụ]
-    I --> J[Reject / retry có giới hạn / merge / manual review]
+    E --> G[Outbox, idempotent consumer, reconciliation]
+    F -->|No| H[Return success]
+    F -->|Yes| I[Classify and apply business policy]
+    I --> J[Reject / bounded retry / merge / manual review]
 ```
 
-Đây là sơ đồ quyết định nghiệp vụ, không hàm ý mọi kho hỗ trợ một transaction hoặc CAS có cùng ngữ nghĩa.
+This is a business decision flow; it does not imply every store supports transactions or CAS with identical semantics.
 
-## 4. MongoDB: cập nhật nguyên tử, điều kiện ghi và transaction
+## 4. MongoDB: Atomic Updates, Conditional Writes, and Transactions
 
-MongoDB ghi trên **primary** của replica set theo cơ chế nhân bản của MongoDB; các thao tác ghi trên một document có tính nguyên tử ở cấp document. MongoDB không đưa ra quy tắc chung kiểu “hai document đồng thời sẽ được tự gộp trường” cho mọi trường hợp. Nếu cả hai request cùng thực hiện phép **replace** theo bản đọc cũ, ứng dụng vẫn có thể gặp lost update.
+MongoDB writes on a replica set's **primary** under MongoDB replication mechanics; write operations on a single document are atomic at the document level. MongoDB does not provide a generic built-in rule like “two concurrent documents automatically merge fields” for all cases. If both requests perform full **replace** operations based on stale reads, the application can still suffer lost updates.
 
-### 4.1. Dùng filter để bảo vệ một bất biến
+### 4.1. Using Filters to Protect an Invariant
 
-Giả sử collection `inventory` chứa:
+Suppose collection `inventory` contains:
 
 ```json
 {
@@ -107,7 +107,7 @@ Giả sử collection `inventory` chứa:
 }
 ```
 
-Câu lệnh MongoDB sau chỉ giảm một đơn vị khi lượng còn lại đủ:
+This MongoDB command decrements one unit only when enough stock remains:
 
 ```javascript
 db.inventory.updateOne(
@@ -116,11 +116,11 @@ db.inventory.updateOne(
 );
 ```
 
-MongoDB kiểm tra điều kiện của lệnh update theo trạng thái document khi lệnh được áp dụng. Hai request cạnh tranh trên cùng document không thể **cùng** thành công khi cả hai đều cần điều kiện `available >= 1` nhưng chỉ còn một sản phẩm. Ứng dụng phải kiểm tra `matchedCount`: 1 là điều kiện khớp và thao tác đã được chấp nhận; 0 là không khớp hoặc document không tồn tại.
+MongoDB evaluates the update filter against the document state when the command is applied. Two competing requests on the same document cannot **both** succeed when each requires `available >= 1` and only one item remains. The application must inspect `matchedCount`: 1 means the condition matched and the update applied; 0 means no match or missing document.
 
-**Không tách thành “đọc available → tính available - 1 → ghi số mới”** nếu muốn dựa vào tính nguyên tử của điều kiện cập nhật.
+**Never split into “read available → compute available - 1 → write new number”** if you intend to rely on atomic conditional update semantics.
 
-### 4.2. Java Driver: atomic conditional update
+### 4.2. Java Driver: Atomic Conditional Update
 
 ```java
 import com.mongodb.client.MongoCollection;
@@ -144,13 +144,13 @@ final class InventoryWriter {
 }
 ```
 
-Đoạn mã minh họa một lệnh đơn trên document và giả định `available`/`revision` là giá trị số nguyên. Trong hệ thống thật, cần write concern thích hợp, phân biệt lỗi mạng với `matchedCount = 0`, kiểm tra quyền theo tenant và quản lý client.
+This snippet illustrates a single-document command assuming `available`/`revision` are integer fields. In real systems, configure suitable write concerns, distinguish network errors from `matchedCount = 0`, enforce tenant authorization, and manage clients properly.
 
-**Bẫy quan trọng:** nếu client bị timeout ngay sau khi lệnh thành công, nó có thể chưa nhận response. Tự gọi lại `$inc` **có thể trừ hai lần**. Tính atomic của một lệnh không đồng nghĩa tính idempotent của toàn bộ request. Khi nghiệp vụ phải chống tác dụng kép, cần request ID và cơ chế dedup ràng buộc với cập nhật kho trong phạm vi atomic/transaction thích hợp.
+**Critical trap:** if the client times out right after the command succeeds, it may miss the response. Blindly re-calling `$inc` **can decrement twice**. Atomicity of a single command does not equal idempotency of the overall request. When preventing double effects, pair a request ID and deduplication mechanism with the inventory update inside an appropriate atomic/transaction scope.
 
-### 4.3. Compare-and-set bằng revision
+### 4.3. Compare-and-Set via Revision
 
-Đối với cập nhật một giá trị không thể biểu diễn thành `$inc`, dùng revision:
+For updates that cannot be expressed as `$inc`, use a revision:
 
 ```javascript
 db.products.updateOne(
@@ -162,13 +162,13 @@ db.products.updateOne(
 );
 ```
 
-Nếu document đã lên revision 8, `matchedCount = 0`. Ứng dụng có thể trả `409 CONFLICT` với revision mới để người dùng xác nhận lại, hoặc tải bản mới rồi gộp các field độc lập theo một **chính sách nghiệp vụ rõ ràng**.
+If the document already moved to revision 8, `matchedCount = 0`. The application can return `409 CONFLICT` with the newer revision for user confirmation, or reload and merge independent fields under an **explicit business policy**.
 
-Spring Data MongoDB có cơ chế optimistic locking qua `@Version` cho những luồng lưu được hỗ trợ; muốn cơ chế này phát hiện lỗi đúng, phải kiểm tra quy tắc mapping, operation type, write concern và exception của phiên bản đang dùng. Một số bulk/native update có thể **không tự áp dụng** cùng quy tắc version nếu không thiết kế rõ.
+Spring Data MongoDB supports optimistic locking via `@Version` on supported save flows; to ensure it reliably catches conflicts, inspect mapping rules, operation types, write concerns, and exceptions for your version. Certain bulk or native updates may **not automatically enforce** the same version checks unless designed explicitly.
 
-### 4.4. Unique index và giao dịch nhiều document
+### 4.4. Unique Indexes and Multi-Document Transactions
 
-Nếu yêu cầu “mỗi user chỉ được dùng một mã khuyến mãi một lần”, cần một ràng buộc cấp database phù hợp, ví dụ unique compound index trên `(campaignId, userId)`:
+If the requirement is “each user can use a promo code only once”, enforce a database-level constraint such as a unique compound index on `(campaignId, userId)`:
 
 ```javascript
 db.coupon_uses.createIndex(
@@ -177,25 +177,25 @@ db.coupon_uses.createIndex(
 );
 ```
 
-Hai request insert cùng cặp khóa sẽ không cùng tạo được hai document hợp lệ; phía thua nhận lỗi duplicate key để phân loại. Kiểm tra cụ thể index và dữ liệu cũ trước khi áp dụng unique constraint.
+Two concurrent inserts with the same key pair cannot both create valid documents; the loser receives a duplicate key error to classify. Inspect existing indexes and legacy data before enforcing uniqueness constraints.
 
-Khi thao tác cần cập nhật **nhiều document/collection**, MongoDB có transaction phù hợp với topology và cấu hình được hỗ trợ. Code cần dùng session/transaction đúng cách, xử lý retry cho lỗi transaction/transient conflict, đồng thời tránh phát tác dụng phụ bên ngoài trong phần logic có thể được thử lại.
+When operations must update **multiple documents/collections**, MongoDB provides transactions on supported topologies and configurations. Use sessions/transactions properly, retry transient transaction conflict errors, and avoid external side effects inside logic blocks that may retry.
 
-Transaction đảm bảo theo phạm vi và isolation của MongoDB, **không tự rollback** thao tác Redis hoặc Neo4j bên ngoài. Khi commit gặp timeout hoặc trạng thái không chắc chắn, phải xử lý kết quả commit theo hướng dẫn driver, không tự tạo một giao dịch nghiệp vụ mới rồi lặp lại toàn bộ tác dụng phụ.
+Transactions uphold guarantees within MongoDB's scope and isolation; **they do not automatically roll back** external Redis or Neo4j operations. When commit encounters a timeout or uncertain outcome, follow driver guidance on unknown commit results rather than initiating a fresh business transaction and repeating all side effects.
 
-### 4.5. Replication và độ mới không phải conflict policy của field
+### 4.5. Replication and Freshness Are Not Field-Level Conflict Policies
 
-Read concern, write concern, read preference và session ảnh hưởng độ bền ghi/độ mới đọc. Ví dụ, đọc từ secondary có thể thấy dữ liệu cũ hơn primary. Đọc stale rồi gửi một lệnh replace không có điều kiện version có thể làm mất thay đổi mới; giải pháp là **bảo vệ ghi**, không chỉ tăng mức read concern.
+Read concern, write concern, read preference, and sessions affect write durability and read freshness. For example, reading from a secondary may return data older than the primary. Reading stale data and sending an unconditioned replace can drop newer edits; the fix is **protecting writes**, not merely raising read concern.
 
-Không gán cho MongoDB chính sách “timestamp lớn hơn luôn thắng” ở tầng ứng dụng chỉ vì database có oplog hoặc thứ tự ghi trên primary. Khi xảy ra failover, còn cần xem xét write concern và các trường hợp ghi chưa đủ độ bền có thể bị rollback. Chọn bảo đảm theo yêu cầu nghiệp vụ và thử trong topology thực.
+Do not invent an application policy claiming “higher timestamp always wins” simply because MongoDB has an oplog or primary write order. During failovers, consider write concern and potential rollbacks of insufficiently durable writes. Choose guarantees based on business needs and test on real topologies.
 
-## 5. Redis: lệnh nguyên tử, optimistic transaction và khóa có thời hạn
+## 5. Redis: Atomic Commands, Optimistic Transactions, and Timed Locks
 
-Redis xử lý các lệnh trên một server theo ngữ nghĩa nguyên tử của từng lệnh; các cấu trúc như String, Hash, Set và Sorted Set có thao tác cập nhật chuyên biệt. Đây là cơ chế rất hữu ích để tránh lost update của những **thao tác có thể diễn đạt bằng lệnh Redis**, nhưng không đồng nghĩa nhiều thao tác Java trên nhiều key/kho đều là một transaction có rollback.
+Redis executes commands on a single server with per-command atomic semantics; structures such as Strings, Hashes, Sets, and Sorted Sets offer specialized atomic updates. This helps avoid lost updates for **operations expressible as Redis commands**, yet it does not mean multiple Java operations across keys or stores form a rollback-capable transaction.
 
-### 5.1. Lệnh nguyên tử thay cho read–modify–write
+### 5.1. Atomic Commands Instead of Read–Modify–Write
 
-Với bộ đếm:
+For counters:
 
 ```text
 SET pageview:42 0
@@ -204,30 +204,30 @@ INCR pageview:42
 GET pageview:42
 ```
 
-Hai lệnh `INCR` làm bộ đếm tăng hai đơn vị, không có cửa sổ hai client cùng đọc 0 rồi cùng `SET 1`. Tuy nhiên **một request được retry hai lần có thể tăng hai lần**: `INCR` là thao tác atomic, không có tính idempotent theo request ID.
+Two `INCR` commands increment the counter by two without a race where both clients read 0 and `SET 1`. However, **one request retried twice can increment twice**: `INCR` is atomic, not idempotent by request ID.
 
-Với tồn kho, chỉ dùng `DECR` chưa ngăn giá trị âm. Có thể dùng Lua script hoặc Redis Function để **kiểm tra điều kiện rồi giảm trong cùng một thao tác phía server**:
+For inventory, `DECR` alone does not stop negative numbers. Use a Lua script or Redis Function to **check the condition and decrement within one server-side operation**:
 
 ```lua
--- KEYS[1]: khóa String lưu số lượng có thể đặt
+-- KEYS[1]: String key holding reservable quantity
 local available = tonumber(redis.call('GET', KEYS[1]))
 if available == nil then
-  return -2  -- dữ liệu không tồn tại hoặc không phải số hợp lệ
+  return -2  -- key missing or not a valid number
 end
 if available < 1 then
-  return 0   -- hết hàng
+  return 0   -- out of stock
 end
 redis.call('DECR', KEYS[1])
-return 1     -- đặt được một đơn vị
+return 1     -- reserved one unit
 ```
 
-Script phải được gọi với danh sách key hợp lệ, đặt giới hạn thời gian chạy và xử lý lỗi phù hợp. Trong Redis Cluster, các key của thao tác nhiều key phải đáp ứng ràng buộc hash slot tương ứng; không giả định Lua cho phép transaction tùy ý xuyên các shard.
+Invoke scripts with explicit key lists, execution timeouts, and error handling. In Redis Cluster, keys in multi-key operations must obey hash-slot constraints; never assume Lua provides arbitrary cross-shard transactions.
 
-**Chú ý:** script này chỉ bảo vệ **một lần thực thi**, chưa deduplicate **một lệnh nghiệp vụ bị gửi lại**. Nếu connection timeout sau khi script trả về nhưng trước khi client nhận response, chạy lại có thể giảm thêm một lần. Phải có request ID và cơ chế lưu trạng thái xử lý cùng phạm vi atomic khi yêu cầu chống lặp.
+**Caution:** this script protects **a single execution**, not deduplication of **a resent business command**. If the connection drops after the script returns yet before the client receives the reply, retrying can decrement again. Store a request ID and processing outcome within the same atomic scope when duplicate prevention is required.
 
-### 5.2. WATCH/MULTI/EXEC và CAS kiểu Redis
+### 5.2. `WATCH`/`MULTI`/`EXEC` and Redis-Style CAS
 
-Redis hỗ trợ cơ chế optimistic transaction: một client `WATCH` các key, đọc giá trị, rồi tạo giao dịch `MULTI`/`EXEC`. Nếu các key được theo dõi bị thay đổi trước lúc `EXEC`, Redis có thể hủy thực thi giao dịch, cho phép ứng dụng đọc lại và thử trong giới hạn.
+Redis supports optimistic transactions: a client `WATCH`es keys, reads values, and queues a `MULTI`/`EXEC` transaction. If watched keys change before `EXEC`, Redis aborts execution, allowing the application to re-read and retry within bounds.
 
 ```text
 Client A                   Client B
@@ -236,82 +236,82 @@ GET stock:p-42  => 5
                            DECR stock:p-42  => 4
 MULTI
 SET stock:p-42 4
-EXEC  => bị hủy do watched key đã thay đổi
+EXEC  => aborted because watched key changed
 ```
 
-Lưu ý các khác biệt quan trọng:
+Important differences to note:
 
-- `WATCH` được gắn với **connection cụ thể**; khi dùng Redis connection pool trong Java phải giữ đúng connection trong toàn bộ chu trình.
-- `MULTI/EXEC` nhóm các lệnh theo cơ chế Redis; **không có rollback kiểu SQL** cho các lệnh đã thực thi nếu một lệnh bên trong gặp lỗi runtime.
-- `WATCH` giúp phát hiện thay đổi theo key, **không diễn đạt được mọi bất biến nghiệp vụ** nếu dữ liệu liên quan ở nhiều kho.
-- Cập nhật cùng key với contention cao có thể khiến nhiều lần retry thất bại. Cần giới hạn retry, backoff và trả lỗi rõ ràng khi không thể hoàn tất.
+- `WATCH` binds to a **specific connection**; with Java Redis connection pools, retain the exact same connection through the whole cycle.
+- `MULTI/EXEC` batches commands per Redis semantics; **there is no SQL-style rollback** for already-executed commands if a command inside fails at runtime.
+- `WATCH` detects per-key changes, **not arbitrary multi-store business invariants**.
+- High contention on the same key causes repeated retries to fail. Bound retries, add backoff, and return clear errors when completion fails.
 
-### 5.3. SET NX và distributed lock: không phải thuốc chữa mọi xung đột
+### 5.3. `SET NX` and Distributed Locks: Not a Cure-All for Conflicts
 
-Redis có thể dùng `SET lockKey token NX PX ttlMillis` để yêu cầu quyền sở hữu một khóa trong thời hạn thuê:
+Redis can use `SET lockKey token NX PX ttlMillis` to request ownership of a key for a lease duration:
 
 ```text
 SET lock:product:p-42 random-owner-token NX PX 5000
 ```
 
-Một token ngẫu nhiên phân biệt owner; khi mở khóa, chỉ xóa nếu giá trị hiện tại vẫn bằng token đã cấp (thường bằng script/transaction nguyên tử), **không dùng `DEL lockKey` vô điều kiện**.
+A random token identifies the owner; on unlock, delete only if the current value still matches the issued token (typically via an atomic script/transaction), **never an unconditional `DEL lockKey`**.
 
-Nhưng lock có TTL tạo tình huống:
+However, TTL locks create a classic hazard:
 
-1. Client A lấy lock rồi bị pause lâu hơn 5 giây.
-2. Lock hết hạn; client B lấy được lock mới và cập nhật dữ liệu.
-3. A hoạt động lại và **vẫn thực hiện lệnh ghi cũ**, dù không còn sở hữu lock.
+1. Client A acquires the lock and pauses for longer than 5 seconds.
+2. The lock expires; client B acquires a new lock and updates the data.
+3. A resumes and **still executes its stale write**, despite no longer holding the lock.
 
-Vì vậy, ở hệ thống yêu cầu bất biến mạnh, cần đánh giá **fencing token tăng đơn điệu được phía tài nguyên đích kiểm tra**, hoặc dùng CAS/transaction ngay tại datastore có thẩm quyền. Lock chỉ ở Redis không tự tạo ra transaction phân tán với MongoDB, Cassandra hay Neo4j.
+Thus, for strong invariants, evaluate **monotonically increasing fencing tokens checked by the target resource**, or use CAS/transactions directly in the authoritative datastore. A Redis-only lock does not create distributed transactions across MongoDB, Cassandra, or Neo4j.
 
-### 5.4. Replication, failover và chính sách xử lý xung đột
+### 5.4. Replication, Failover, and Conflict Policies
 
-Với triển khai Redis primary/replica thông thường, replication có thể bất đồng bộ; một write được primary nhận chưa chắc đã được replica phản ánh ngay hoặc tồn tại sau mọi tình huống failover. Các cơ chế như `WAIT` có thể cải thiện bảo đảm replica xác nhận trong một số tình huống, nhưng **không biến Redis thành hệ thống giao dịch bền vững mạnh tương đương database khác trong mọi kịch bản**.
+In standard Redis primary/replica deployments, replication can be asynchronous; a write accepted by the primary is not guaranteed to appear immediately on replicas or survive all failovers. Mechanisms such as `WAIT` improve replica receipt guarantees in some scenarios, yet **they do not turn Redis into a strongly durable transactional database under every failure**.
 
-Trong một số sản phẩm/phiên bản Redis có **active-active/CRDT** hoặc khả năng multi-primary riêng, quy tắc hợp nhất dữ liệu còn phụ thuộc loại dữ liệu và sản phẩm. Không suy từ tính nguyên tử của lệnh Redis thông thường rằng mọi triển khai đa vùng đều dùng “last-write-wins” giống nhau.
+Some Redis editions/deployments support **active-active/CRDTs** or multi-primary capabilities where merge rules depend on data type and product behavior. Never generalize from ordinary Redis command atomicity that all multi-region setups apply identical “last-write-wins” rules.
 
-**Trường hợp phù hợp:** bộ đếm tốc độ cao, rate limiter, cache, trạng thái phiên ngắn hạn. Nếu Redis chỉ là cache của dữ liệu có thẩm quyền ở MongoDB, xung đột cache được xử lý bằng **invalidate/refresh theo version/TTL**; không để cache tự quyết định rằng một lệnh đặt hàng thành công.
+**Good fits:** high-throughput counters, rate limiters, caches, short-lived session state. When Redis caches authoritative MongoDB data, cache conflicts are handled via **version/TTL invalidation and refresh**; never let cache decide that an order succeeded.
 
-## 6. Cassandra: last-write-wins theo timestamp và lightweight transaction
+## 6. Cassandra: Timestamp-Based Last-Write-Wins and Lightweight Transactions
 
-Cassandra phân phối dữ liệu theo partition và nhân bản trên nhiều node. Với các **giá trị cột thông thường** ghi cạnh tranh, cơ chế hòa giải chủ yếu dựa trên **write timestamp** ở mức cell cùng các quy tắc xử lý giá trị/tombstone khi timestamp bằng nhau. Vì vậy Cassandra thường được mô tả là **last-write-wins (LWW) theo timestamp**, không phải “request đến node cuối cùng” hay “commit cuối theo đồng hồ toàn cục đáng tin cậy”.
+Cassandra distributes data by partition and replicates across nodes. For **standard column writes** under contention, reconciliation relies primarily on cell-level **write timestamps** plus value/tombstone tie-breakers when timestamps match. Hence Cassandra is commonly described as **timestamp-based last-write-wins (LWW)**, not “last request to reach a node” or “last commit on a reliable global clock”.
 
-### 6.1. LWW có thể đánh mất một cập nhật hợp lệ
+### 6.1. LWW Can Drop Valid Updates
 
-Ví dụ hai client cập nhật cùng trường `display_name` của một hàng:
+Suppose two clients update the same `display_name` column in a row:
 
 ```text
 Client A (timestamp 200): display_name = "An"
 Client B (timestamp 201): display_name = "Bình"
 
-Giá trị thắng trong hòa giải LWW: "Bình"
+Winner under LWW reconciliation: "Bình"
 ```
 
-Nhưng nếu đồng hồ của client B chạy nhanh, `timestamp 201` có thể không đồng nghĩa B đã sửa sau khi nhìn thấy cập nhật của A. Một write có timestamp bất thường trong tương lai còn có thể khiến các update với timestamp thấp hơn gặp khó khăn trong việc thay thế giá trị đó.
+If client B's clock ran fast, `timestamp 201` does not mean B edited after seeing A's update. A write with an anomalous future timestamp can also make subsequent updates with lower timestamps unable to overwrite that value.
 
-Điều cần hiểu:
+Key facts to understand:
 
-- Cassandra **không tự giữ lại cả hai phiên bản đồng thời để ứng dụng chọn** cho mọi field kiểu thường; theo chính sách của kho, một giá trị thắng trong quá trình hòa giải.
-- LWW ở **mức cell** nên các cột trong cùng row có thể mang nguồn cập nhật khác nhau nếu các writer ghi những tập cột không giống nhau.
-- Ghi `NULL`/xóa có thể tạo **tombstone**, tham gia quy tắc chống hồi sinh dữ liệu cũ; cấu hình TTL, compaction và repair ảnh hưởng chi phí và an toàn vận hành.
-- Một số kiểu dữ liệu có semantics khác, chẳng hạn **counter**, collection hoặc thao tác conditional; không áp quy tắc “cứ timestamp cao là cộng dồn đúng” cho mọi loại dữ liệu.
+- Cassandra **does not automatically keep both concurrent versions for the application to choose** on ordinary fields; under storage policy, one value wins reconciliation.
+- LWW operates at **cell granularity**, so columns within one row can reflect different writers if writers touch disjoint column subsets.
+- Writing `NULL`/deleting creates **tombstones** that participate in anti-resurrection rules; TTL, compaction, and repair settings affect cost and operational safety.
+- Some data types have different semantics—such as **counters**, collections, or conditional writes; never assume “higher timestamp accumulates properly” for every type.
 
-Nếu nghiệp vụ là “hai thiết bị cùng sửa một trường, phải phát hiện và yêu cầu hợp nhất”, chỉ dùng write thường với LWW là **không đủ**; cần cách ghi revision/operation log hoặc conditional update phù hợp.
+If the business rule requires “two devices editing the same field must detect the conflict and merge”, ordinary LWW writes are **insufficient**; record revisions/operation logs or use conditional updates.
 
-### 6.2. Consistency level không tự phân giải xung đột nghiệp vụ
+### 6.2. Consistency Levels Do Not Automatically Resolve Business Conflicts
 
-Trong replication factor `RF = 3`, cấu hình `QUORUM` cho read/write là cách lựa chọn mức số replica tham gia. Trong những giả định thích hợp, điều kiện giao nhau `R + W > RF` giúp đọc/ghi có khả năng quan sát các cập nhật đã được xác nhận với mức nhất quán yêu cầu. Tuy nhiên:
+With `RF = 3`, configuring `QUORUM` for reads and writes selects replica participation counts. Under proper assumptions, `R + W > RF` lets reads/writes observe acknowledged updates at the requested consistency level. However:
 
-- Không có nghĩa hai client đồng thời sửa cùng cột sẽ được database **cộng dồn** hoặc tự từ chối bên ghi sau.
-- Không loại bỏ vấn đề **timestamp tranh chấp**, clock skew, request timeout, repair hoặc ghi có tính idempotent kém.
-- Với multi-datacenter, phải phân biệt `QUORUM` toàn cụm và `LOCAL_QUORUM` theo datacenter, cùng cách định nghĩa replication.
-- Không thể kết luận mọi tình huống là linearizable chỉ từ việc chọn `QUORUM`.
+- It does not mean two clients modifying the same column concurrently will have changes **merged** or the later one rejected.
+- It does not eliminate **competing timestamps**, clock skew, request timeouts, repairs, or weak idempotency.
+- In multi-datacenter deployments, distinguish cluster-wide `QUORUM` from per-datacenter `LOCAL_QUORUM`, along with replication definitions.
+- You cannot conclude every scenario is linearizable merely by selecting `QUORUM`.
 
-Mức consistency giúp xác định số replica tham gia phản hồi; **điều kiện nghiệp vụ** “chỉ chuyển trạng thái từ PENDING sang APPROVED đúng một lần” cần thêm cơ chế khác.
+Consistency levels govern how many replicas participate; a **business rule** such as “transition PENDING to APPROVED at most once” needs another mechanism.
 
-### 6.3. Lightweight transaction (LWT): compare-and-set
+### 6.3. Lightweight Transactions (LWT): Compare-and-Set
 
-Cassandra hỗ trợ cập nhật có điều kiện theo cơ chế **lightweight transaction** (đồng thuận cho thao tác conditional). Ví dụ một bảng đơn giản:
+Cassandra supports conditional updates via **lightweight transactions** (consensus for conditional operations). Simple table example:
 
 ```sql
 CREATE TABLE order_state (
@@ -325,7 +325,7 @@ VALUES ('o-100', 'PENDING', 1)
 IF NOT EXISTS;
 ```
 
-Khi chuyển trạng thái với revision đã đọc:
+Transitioning state with the read revision:
 
 ```sql
 UPDATE order_state
@@ -334,11 +334,11 @@ WHERE order_id = 'o-100'
 IF revision = 1;
 ```
 
-Kết quả conditional write có thông tin như `[applied]`: `true` nếu điều kiện được chấp nhận, `false` nếu revision đã khác hoặc điều kiện không còn đúng. Ứng dụng phải đọc kết quả và phân biệt **xung đột hợp lệ** với lỗi kết nối/timeout không chắc chắn.
+The conditional write returns `[applied]`: `true` if the condition succeeded, `false` if revision changed or the condition no longer holds. The application must inspect the result and distinguish **valid conflicts** from uncertain connection/timeout errors.
 
-**Không dùng LWT mặc định cho mọi write:** nó có chi phí phối hợp cao hơn ghi thông thường. Dùng cho trường hợp thật sự cần CAS/bất biến, đặt giới hạn contention và theo dõi độ trễ. LWT bảo vệ phạm vi điều kiện trên partition liên quan theo semantics Cassandra; không tạo transaction ACID tổng quát trên mọi partition, bảng và datastore.
+**Do not default every write to LWT:** it carries higher coordination overhead than regular writes. Reserve it for invariants genuinely requiring CAS, bound contention, and monitor latency. LWT protects conditional checks within the relevant partition under Cassandra semantics; it does not create general ACID transactions across arbitrary partitions, tables, or datastores.
 
-### 6.4. Java Driver 4: đọc kết quả CAS
+### 6.4. Java Driver 4: Reading CAS Outcomes
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -369,23 +369,23 @@ final class OrderStateWriter {
 }
 ```
 
-Đây là ví dụ Java Driver 4 với kết quả điều kiện `[applied]`. Nó không tự phân biệt trường hợp bản ghi chưa có với revision đã thay đổi; nếu cần trả thông điệp nghiệp vụ chính xác, ứng dụng phải đọc/kiểm tra thêm theo chính sách.
+This Java Driver 4 example inspects `[applied]`. It does not distinguish a missing record from a changed revision; if exact business error messages are needed, read/inspect further per policy.
 
-Khi gặp timeout, **không giả định LWT đã thất bại**. Một lần conditional write có thể đã được chấp nhận nhưng response bị mất. Đọc lại trạng thái hoặc ghi nhận operation ID/idempotency trong mô hình dữ liệu cần thiết. Với cập nhật revision, retry lại bằng cùng `expectedRevision` thường không tạo lần chuyển thứ hai, nhưng phải hiểu bản ghi hiện tại đã được chuyển bởi chính request hay bởi request cạnh tranh khác.
+On timeout, **never assume the LWT failed**. A conditional write may have been accepted while the response was lost. Re-read state or persist operation IDs/idempotency in the data model. With revision updates, retrying the same `expectedRevision` generally avoids a second transition, yet you must tell whether the current state came from your request or a competing one.
 
-### 6.5. LWT, counter và yêu cầu giao dịch
+### 6.5. LWT, Counters, and Transaction Needs
 
-Không chọn Cassandra **counter** chỉ vì muốn “cộng số an toàn” trong mọi bối cảnh; đặc điểm retry, idempotency và giới hạn thao tác của counter khác cột số thông thường. Nếu một lần ghi counter thành công nhưng client không nhận response, thử lại có thể làm tăng hai lần.
+Do not pick Cassandra **counters** simply wanting “safe numeric addition” in every context; counter retry, idempotency, and operation limits differ from ordinary integer columns. If a counter write succeeds and the client misses the reply, retrying can increment twice.
 
-Đối với thay đổi có quan hệ nhiều hàng, có thể phải thiết kế dữ liệu theo aggregate/partition hoặc một workflow riêng. Batch của Cassandra không phải cơ chế transaction SQL tổng quát; đừng dùng batch để bảo đảm một bất biến xuyên nhiều partition mà không kiểm tra giới hạn thật.
+For changes spanning multiple rows, design around aggregates/partitions or dedicated workflows. Cassandra batches are not general SQL transaction mechanisms; never use batches to enforce multi-partition invariants without checking real limits.
 
-## 7. Neo4j: giao dịch graph, constraint và xung đột quan hệ
+## 7. Neo4j: Graph Transactions, Constraints, and Relationship Conflicts
 
-Neo4j cung cấp transaction cho các thay đổi node và relationship, sử dụng cơ chế khóa và phát hiện lỗi tranh chấp theo semantics của graph database. Nó phù hợp cho các bất biến có thể biểu diễn và kiểm tra **trong một phạm vi giao dịch graph**. Nhưng transaction không tự đảm bảo một quy tắc nghiệp vụ nếu ứng dụng không đặt điều kiện hoặc constraint phù hợp.
+Neo4j provides transactions over nodes and relationships using locking and conflict detection under graph database semantics. It fits invariants expressible and verifiable **within a single graph transaction scope**. However, transactions do not enforce business rules automatically unless the application adds proper conditions or constraints.
 
-### 7.1. Ràng buộc duy nhất là cách chống trùng thực thể
+### 7.1. Uniqueness Constraints Prevent Entity Duplicates
 
-Ví dụ mỗi `User` có ID nghiệp vụ duy nhất:
+For instance, each `User` has a unique business ID:
 
 ```cypher
 CREATE CONSTRAINT user_id_unique IF NOT EXISTS
@@ -393,9 +393,9 @@ FOR (u:User)
 REQUIRE u.id IS UNIQUE;
 ```
 
-Khi có hai request đồng thời tạo node với cùng `id`, constraint giúp ngăn tồn tại hai node vi phạm tính duy nhất. Thiết kế ID và ràng buộc tenant tùy miền dữ liệu; không chỉ thực hiện `MATCH` kiểm tra “chưa có” trong Java rồi `CREATE`, vì giữa hai lệnh có thể có một writer khác.
+When two concurrent requests create nodes with the same `id`, the constraint prevents duplicate nodes violating uniqueness. Design IDs and tenant scopes for your domain; never merely run `MATCH` to check “not found” in Java and then `CREATE`, because another writer can interleave between the two statements.
 
-Cypher có `MERGE` để tìm hoặc tạo một pattern:
+Cypher offers `MERGE` to match or create a pattern:
 
 ```cypher
 MERGE (u:User {id: $userId})
@@ -403,25 +403,25 @@ ON CREATE SET u.displayName = $displayName
 RETURN u.id AS id;
 ```
 
-`MERGE` là thao tác hữu ích khi cần idempotent theo pattern, nhưng **không thay thế constraint**. Đặc biệt với quan hệ, pattern phức tạp và concurrency, cần kiểm tra phạm vi lock, uniqueness và cách xử lý lỗi cạnh tranh; không coi `MERGE` là một “transaction phân tán không bao giờ tạo trùng” cho toàn bộ graph.
+`MERGE` is useful when pattern idempotency is needed, yet **it does not replace constraints**. Especially with relationships, complex patterns, and concurrency, inspect lock scope, uniqueness, and contention errors; never treat `MERGE` as a “never-duplicating distributed transaction” for the entire graph.
 
-### 7.2. Lost update đối với thuộc tính node
+### 7.2. Lost Updates on Node Properties
 
-Giả sử hai người cùng sửa `profile.bio`:
+Suppose two users edit `profile.bio` concurrently:
 
 ```text
-Request A đọc bio = "A" và quyết định đổi thành "B".
-Request B cũng đọc bio = "A" và quyết định đổi thành "C".
-Request A ghi "B"; Request B ghi "C".
+Request A reads bio = "A" and decides to change to "B".
+Request B also reads bio = "A" and decides to change to "C".
+Request A writes "B"; Request B writes "C".
 ```
 
-Nếu ứng dụng cho phép cả hai ghi không kiểm tra revision, cập nhật trước có thể bị thay thế. Một giao dịch tuần tự hóa thao tác ghi không có nghĩa nó tự phát hiện xung đột **ý định sửa dựa trên trạng thái cũ**. Có thể áp dụng:
+If the application permits both writes without checking revisions, the earlier update can be overwritten. A transaction serializing write execution does not automatically detect **conflicts in modification intent based on stale reads**. You can apply:
 
-- Thuộc tính `revision` và điều kiện `WHERE u.revision = $expectedRevision` trước khi cập nhật.
-- Một transaction Cypher có kiểm tra trạng thái, lock/isolation phù hợp và trả về số node cập nhật để xác định thành công.
-- Chính sách gộp field hoặc yêu cầu người dùng giải quyết nếu hai thao tác cùng sửa một field không thể hợp nhất.
+- A `revision` property checked via `WHERE u.revision = $expectedRevision` before updating.
+- A Cypher transaction checking state with appropriate locks/isolation and returning updated node counts to confirm success.
+- Field-level merge policies or prompting the user if two operations edited the same non-mergeable field.
 
-Ví dụ cập nhật có điều kiện:
+Conditional update example:
 
 ```cypher
 MATCH (u:User {id: $userId})
@@ -431,9 +431,9 @@ SET u.displayName = $newName,
 RETURN u.id AS id, u.revision AS revision;
 ```
 
-**Giới hạn rất quan trọng:** một mẫu đọc điều kiện rồi ghi trên graph phải được xem xét theo cơ chế lock/isolation thực tế của Neo4j. Nếu nhiều transaction cạnh tranh trên cùng node và việc kiểm tra revision được thực hiện trước khi có khóa ghi, có thể cần cấu trúc truy vấn/locking bổ sung để bảo đảm kiểm tra và thay đổi như một CAS thật sự. **Đừng chỉ thấy `WHERE revision = ...` rồi coi nó tương đương thao tác CAS nguyên tử của mọi backend**. Với bất biến quan trọng, dùng transaction/locking được kiểm chứng bằng concurrency test hoặc cơ chế đảm bảo riêng của driver/framework.
+**Very important caveat:** a conditional read-then-write pattern on a graph must be evaluated under Neo4j's actual locking and isolation mechanics. If concurrent transactions contend on the same node and the revision check occurs before a write lock is held, additional query structure or locking may be required to guarantee true CAS behavior. **Never look at `WHERE revision = ...` and equate it to atomic CAS across every backend**. For critical invariants, verify transactions/locking with concurrency tests or framework-supported mechanisms.
 
-### 7.3. Java Driver: managed transaction và retry
+### 7.3. Java Driver: Managed Transactions and Retries
 
 ```java
 import org.neo4j.driver.Driver;
@@ -455,68 +455,68 @@ final class Neo4jUserWriter {
 }
 ```
 
-Managed transaction callback có thể được driver thử lại cho những lỗi transient được nhận diện. Vì vậy không phát email, trừ tiền bằng hệ thống ngoài, hoặc publish event **trực tiếp trong callback** rồi kỳ vọng driver chỉ chạy callback đúng một lần. Nếu lỗi uniqueness hoặc business conflict xảy ra, không phải mọi lỗi đều nên retry; phân loại theo mã lỗi và mục tiêu nghiệp vụ.
+Managed transaction callbacks can be retried by the driver on recognized transient errors. Never send emails, charge external payment gateways, or publish events **directly inside the callback** expecting single execution. For uniqueness or business conflicts, not every error should retry; classify by error code and business goal.
 
-### 7.4. Xung đột tạo quan hệ
+### 7.4. Relationship Creation Conflicts
 
-Hai request cùng cố tạo `(a)-[:FOLLOWS]->(b)`. Nếu ứng dụng dùng `CREATE`, có thể tạo các relationship trùng về mặt nghiệp vụ. Có thể dùng `MERGE` cho pattern quan hệ đã định danh và thiết kế constraint/locking hoặc mô hình hóa **một quan hệ được phép duy nhất cho mỗi cặp**. Nếu quan hệ mang operation ID riêng, cần định nghĩa quy tắc idempotency rõ ràng; không suy ra mọi relationship trong Neo4j tự có uniqueness theo cặp node.
+Two requests concurrently try to create `(a)-[:FOLLOWS]->(b)`. If the application uses `CREATE`, business-duplicate relationships can appear. Use `MERGE` for identified relationship patterns and design constraints/locking or model **at most one allowed relationship per pair**. If relationships carry their own operation IDs, define explicit idempotency rules; never assume Neo4j relationships are automatically unique per node pair.
 
-Neo4j có cơ chế session/transaction và bookmark để phối hợp quan hệ nhân quả khi đọc/ghi trong cluster. Bookmark có thể giúp thực hiện yêu cầu đọc sau ghi trong phạm vi hỗ trợ, nhưng **không giải quyết xung đột nghiệp vụ xuyên MongoDB, Redis và Cassandra**.
+Neo4j provides session/transaction mechanisms and bookmarks for causal coordination across cluster reads and writes. Bookmarks help implement read-after-write within supported scope, yet **they do not resolve business conflicts across MongoDB, Redis, and Cassandra**.
 
-## 8. So sánh chính sách xung đột giữa bốn kho
+## 8. Comparing Conflict Policies Across Four Stores
 
-| Kho | Đơn vị bảo đảm đáng chú ý | Cơ chế phát hiện/chống xung đột | Giới hạn cần nhớ |
+| Store | Notable Guarantee Unit | Conflict Detection / Prevention Mechanisms | Limits to Remember |
 |---|---|---|---|
-| **MongoDB** | Atomic update trong một document; transaction nhiều document khi được hỗ trợ | Filter có điều kiện, `$inc`, revision/`@Version`, unique index, transaction | Timeout không chắc chắn; stale read và write concern; ngoài kho không tự rollback |
-| **Redis** | Atomic command và script/function trên server; optimistic transaction | `INCR`, Lua, `WATCH/MULTI/EXEC`, `SET NX` khi phù hợp | Retry có thể lặp tác dụng; lock TTL; replication/failover không mặc nhiên strong |
-| **Cassandra** | Ghi phân tán, hòa giải cột theo timestamp; LWT conditional | LWW cho write thường; `IF NOT EXISTS`, `IF revision = ...` cho CAS | Clock/timestamp, tombstone, LWT tốn chi phí, không phải ACID xuyên partition tùy ý |
-| **Neo4j** | Transaction trên graph, ràng buộc và lock theo dữ liệu graph | Unique constraint, transaction, điều kiện revision và mô hình hóa quan hệ | Graph contention, concurrency semantics, transaction retry callback và side effect ngoài kho |
+| **MongoDB** | Atomic single-document update; multi-document transactions where supported | Conditional filters, `$inc`, revision/`@Version`, unique indexes, transactions | Uncertain timeouts; stale reads and write concerns; external stores do not roll back |
+| **Redis** | Server-side atomic commands and scripts/functions; optimistic transactions | `INCR`, Lua, `WATCH/MULTI/EXEC`, `SET NX` where suitable | Retries can duplicate effects; lock TTLs; replication/failover not strong by default |
+| **Cassandra** | Distributed writes, cell-level timestamp reconciliation; conditional LWT | LWW for normal writes; `IF NOT EXISTS`, `IF revision = ...` for CAS | Clocks/timestamps, tombstones, LWT cost, not arbitrary cross-partition ACID |
+| **Neo4j** | Graph transactions, constraints, and graph-data locks | Unique constraints, transactions, revision checks, and relationship modeling | Graph contention, concurrency semantics, retried callbacks, and external side effects |
 
-**Không có một Spring Data annotation duy nhất để chuyển cùng một chính sách xung đột thành hành vi tương đương trên bốn backend.** Repository abstraction hỗ trợ tổ chức mã Java, nhưng phần lớn bảo đảm thật sự đến từ câu lệnh native, transaction manager, cấu trúc lưu trữ và topology của từng hệ.
+**No single Spring Data annotation translates an identical conflict policy into equivalent behavior across all four backends.** Repository abstractions organize Java code, while most real guarantees come from native statements, transaction managers, storage structures, and each system's topology.
 
-## 9. Quy tắc phân giải xung đột ở tầng nghiệp vụ
+## 9. Business-Layer Conflict Resolution Rules
 
-Ngay cả khi datastore có LWW, unique constraint hoặc CAS, ứng dụng vẫn phải xác định **cập nhật nào hợp lệ** và xử lý xung đột ra sao. Có một số nhóm chính sách:
+Even when a datastore provides LWW, unique constraints, or CAS, the application must still decide **which updates are valid** and how to handle conflicts. Common policy families include:
 
-### 9.1. Reject: không tự đoán ý định của người dùng
+### 9.1. Reject: Do Not Guess User Intent
 
-Với hồ sơ cá nhân, khi hai bên sửa cùng trường `displayName` từ revision 10, có thể:
+For user profiles, when two editors modify the same `displayName` starting from revision 10:
 
-1. Request A thành công, revision lên 11.
-2. Request B gửi `expectedRevision = 10` và nhận xung đột.
-3. API trả mã `409 CONFLICT` hoặc cách biểu diễn phù hợp hợp đồng HTTP.
-4. Client tải bản mới và hiển thị hai thay đổi để người dùng quyết định.
+1. Request A succeeds; revision becomes 11.
+2. Request B submits `expectedRevision = 10` and hits a conflict.
+3. API returns `409 CONFLICT` or the corresponding HTTP contract representation.
+4. Client reloads the newer version and shows both changes for the user to decide.
 
-Chính sách này bảo toàn ý định tốt hơn LWW khi một ghi đè có thể làm mất nội dung người dùng đã sửa. Nếu request B chỉ chỉnh field độc lập khác với A, một **field-level merge có kiểm tra** có thể hữu ích; nhưng phải chứng minh các field thực sự độc lập về nghiệp vụ.
+This preserves user intent better than LWW when an overwrite could destroy edits. If request B modified a different independent field from A, a **verified field-level merge** can help—provided you prove the fields are truly business-independent.
 
-### 9.2. Merge: chỉ hợp nhất khi có phép toán được định nghĩa
+### 9.2. Merge: Combine Only When a Well-Defined Operation Exists
 
-Một số dữ liệu dễ hợp nhất hơn:
+Some data types merge more naturally:
 
-| Dữ liệu | Chiến lược có thể dùng | Cảnh báo |
+| Data | Possible Strategy | Warning |
 |---|---|---|
-| Tập tag do nhiều người thêm | Hợp nhất theo set, với quy tắc thêm/xóa rõ ràng | Xóa và thêm cùng tag đồng thời đòi hỏi semantics của tập, không chỉ phép union |
-| Bộ đếm sự kiện | Tăng nguyên tử hoặc mô hình đếm phân tán thích hợp | Retry lặp tác dụng vẫn là vấn đề |
-| Nội dung văn bản | Giữ cả hai phiên bản hoặc dùng OT/CRDT phù hợp | Gộp string theo “bản mới nhất” có thể làm mất chỉnh sửa |
-| Địa chỉ giao hàng | Yêu cầu xác nhận hoặc dùng phiên bản của đơn hàng | Hai địa chỉ không thể tự hợp nhất bằng phép cộng |
-| Trạng thái thanh toán | Máy trạng thái có transition hợp lệ và nguồn có thẩm quyền | Không nhận LWW nếu nó cho phép chuyển từ PAID ngược về PENDING |
+| User-contributed tag set | Set merge with explicit add/remove rules | Concurrent add and remove of the same tag needs set semantics, not simple union |
+| Event counters | Atomic increments or suitable distributed counters | Retries duplicating effects remain a hazard |
+| Text content | Keep both versions or use suitable OT/CRDT | “Latest version wins” string overwrites can discard edits |
+| Shipping address | Require confirmation or bind to order version | Two addresses cannot meaningfully be “added” together |
+| Payment status | State machine with valid transitions and authoritative source | Reject LWW if it could regress PAID back to PENDING |
 
-Một chính sách merge tốt phải xác định tính **kết hợp**, **giao hoán** và **idempotent** trong những kịch bản phát lại mà hệ thống thực sự gặp. Một số CRDT có các tính chất hữu ích khi hợp nhất đa bản sao, nhưng **không phải mọi trường dữ liệu hoặc mọi Redis/Cassandra/MongoDB/Neo4j đều tự là CRDT**.
+A sound merge policy must define **associativity**, **commutativity**, and **idempotency** across the actual replay scenarios the system faces. Certain CRDTs offer useful convergence properties across replicas, yet **not every field or every Redis/Cassandra/MongoDB/Neo4j store is automatically a CRDT**.
 
-### 9.3. LWW: chỉ dùng khi chấp nhận được việc mất giá trị trước
+### 9.3. LWW: Use Only When Losing the Earlier Value Is Acceptable
 
-LWW có thể phù hợp với dữ liệu có thể thay thế, như thuộc tính “màu chủ đề đang chọn” nếu người dùng chấp nhận giá trị cuối theo một quy tắc. Nhưng LWW thường **không phù hợp** với:
+LWW can suit replaceable data, such as a “selected UI theme color” when users accept the final value under a clear rule. However, LWW is usually **unsuitable** for:
 
-- Trừ tồn kho dựa trên số lượng cũ.
-- Số dư và quyền lợi tài chính.
-- Chấp thuận quyền/đồng ý pháp lý khi phải giữ lịch sử quyết định.
-- Chuyển trạng thái có thứ tự bất biến, ví dụ `PAID` không được quay về `CREATED` tùy ý.
+- Inventory deductions based on stale counts.
+- Balances and financial entitlements.
+- Legal permissions/consents requiring decision history.
+- Ordered state transitions, e.g., `PAID` must never arbitrarily revert to `CREATED`.
 
-Nếu dùng LWW tại tầng nghiệp vụ, cần trả lời **thời điểm nào được coi là “last”** (timestamp của client, server, sequence của aggregate, thứ tự xử lý trong partition) và cách xử lý clock skew. Không chỉ viết “cập nhật mới nhất thắng” mà bỏ qua quy tắc xác định mới nhất.
+If using LWW at the business layer, clarify **what defines “last”** (client timestamp, server timestamp, aggregate sequence, partition processing order) and how clock skew is handled. Never simply write “latest update wins” without specifying how latest is determined.
 
-### 9.4. Máy trạng thái và bất biến
+### 9.4. State Machines and Invariants
 
-Ví dụ đơn hàng chỉ cho phép:
+For example, an order allows only:
 
 ```mermaid
 stateDiagram-v2
@@ -528,101 +528,101 @@ stateDiagram-v2
     REFUND_REQUESTED --> REFUNDED
 ```
 
-Một lệnh `CANCEL` gửi lại sau khi trạng thái đã `PAID` không thể được quyết định bằng “timestamp nào lớn hơn” nếu hợp đồng không cho phép chuyển `PAID → CANCELLED`. Kho dữ liệu có thể hỗ trợ CAS trên `status` hoặc `revision`; **quy tắc transition** thuộc về nghiệp vụ.
+A resent `CANCEL` arriving after state already reached `PAID` cannot be decided by “which timestamp is larger” when the contract forbids `PAID → CANCELLED`. The datastore can support CAS on `status` or `revision`; **transition rules** belong to business logic.
 
-Với các dòng sự kiện, nên phân biệt “nhận lại event cũ” với “có lệnh chuyển trạng thái mới”: cả hai có thể nhìn giống một thao tác ghi, nhưng xử lý khác nhau.
+For event streams, distinguish “redelivering an old event” from “issuing a new transition command”: both may look like write operations, yet they require different handling.
 
-## 10. Retry sau timeout và idempotency: phần thường bị bỏ quên
+## 10. Retries After Timeout and Idempotency: The Commonly Forgotten Piece
 
-Một request có thể gặp bốn tình huống:
+A request can hit four situations:
 
-| Tình huống | Server đã thực thi? | Client nhận được gì? | Cách xử lý |
+| Situation | Did Server Execute? | What Did Client Receive? | Handling |
 |---|---|---|---|
-| Lệnh bị từ chối trước khi ghi | Không | Lỗi xác định | Có thể sửa đầu vào hoặc báo xung đột |
-| Lệnh thành công, response đến đủ | Có | Thành công | Ghi nhận kết quả |
-| Lệnh thành công, response bị mất | Có | Timeout | **Không biết chắc**; phải kiểm tra/truy xuất kết quả trước khi thử lại thiếu kiểm soát |
-| Lệnh chưa thực hiện nhưng kết nối lỗi | Không | Timeout/lỗi mạng | Có thể retry nếu phương thức được thiết kế an toàn |
+| Rejected before write | No | Definite error | Fix input or report conflict |
+| Command succeeded, full response delivered | Yes | Success | Record outcome |
+| Command succeeded, response lost | Yes | Timeout | **Uncertain**; check/retrieve outcome before uncontrolled retries |
+| Command unexecuted due to connection error | No | Timeout/network error | Safe to retry if method is designed safely |
 
-Client thường không thể phân biệt hai hàng cuối **chỉ từ một timeout**. Vì thế, chính sách retry phải đi cùng tính idempotent của thao tác.
+Clients usually cannot distinguish the last two rows **from a timeout alone**. Hence, retry policies must pair with operation idempotency.
 
-### 10.1. Hai loại idempotency
+### 10.1. Two Kinds of Idempotency
 
-**Idempotent ở mức thao tác lưu trữ**: đặt một field về cùng một giá trị bằng `SET status = "APPROVED"` có thể cho giá trị cuối giống nhau sau khi gọi nhiều lần. Nhưng nó có thể làm mất kiểm tra revision hoặc ghi đè trạng thái mới nếu thiếu điều kiện.
+**Storage-operation idempotency:** setting a field to a constant value like `SET status = "APPROVED"` yields the same final value across repeated calls. Yet without conditions it can bypass revision checks or overwrite newer states.
 
-**Idempotent ở mức nghiệp vụ**: cùng `requestId` đặt hàng hai lần chỉ được tạo **một đơn, một lần trừ tồn kho và một bản ghi thanh toán**. Yêu cầu này có thể cần idempotency record, unique constraint, transaction hoặc state machine trong phạm vi datastore có thẩm quyền.
+**Business-level idempotency:** submitting the same `requestId` twice to place an order must create **only one order, one inventory deduction, and one payment record**. This often requires idempotency records, unique constraints, transactions, or a state machine within the authoritative datastore.
 
-Một hợp đồng HTTP có thể cho client cung cấp `Idempotency-Key`; backend gắn khóa với người gọi, loại thao tác và payload fingerprint. Nếu cùng khóa nhưng payload khác nhau, phải từ chối thay vì trả kết quả của một hành động không tương ứng.
+An HTTP contract may accept `Idempotency-Key` from clients; the backend binds the key to caller identity, operation type, and payload fingerprint. If the same key arrives with a different payload, reject it instead of returning the cached result of a different action.
 
-### 10.2. Luồng xử lý một request có request ID
+### 10.2. Processing Flow for a Request with a Request ID
 
 ```mermaid
 flowchart TD
-    A[Receive requestId + command] --> B{Đã xử lý requestId?}
-    B -->|Có| C[Trả lại kết quả đã lưu]
-    B -->|Không| D[Kiểm tra bất biến / revision]
-    D --> E{Điều kiện còn đúng?}
-    E -->|Không| F[Business conflict, không retry mù]
-    E -->|Có| G[Ghi mutation và idempotency record]
-    G --> H[Trả kết quả đã ghi]
+    A[Receive requestId + command] --> B{requestId already processed?}
+    B -->|Yes| C[Return stored outcome]
+    B -->|No| D[Check invariant / revision]
+    D --> E{Condition still valid?}
+    E -->|No| F[Business conflict, no blind retry]
+    E -->|Yes| G[Write mutation and idempotency record]
+    G --> H[Return written outcome]
 ```
 
-**Điểm thiết kế cốt lõi:** kiểm tra request ID và ghi business mutation phải được phối hợp **trong cùng ranh giới atomic khả thi**. Nếu kiểm tra ID trên Redis nhưng trừ tồn kho trên MongoDB không có cơ chế xử lý trạng thái trung gian, crash giữa hai lệnh vẫn có thể khiến request lặp hoặc bị coi sai là đã hoàn tất.
+**Core design rule:** checking the request ID and writing the business mutation must be coordinated **within the same atomic boundary where possible**. If request ID lookup hits Redis while inventory deduction hits MongoDB without intermediate-state coordination, a crash between the two commands can duplicate requests or falsely mark them complete.
 
-Một vài cách tùy kho:
+Store-specific approaches:
 
-- **MongoDB:** một document chứa trạng thái xử lý hoặc transaction nội bộ kết hợp bản ghi idempotency với business update; unique constraint trên request ID.
-- **Redis:** script/function kiểm tra dấu request rồi thực thi thay đổi trên key liên quan trong một thao tác nguyên tử, có chiến lược xử lý persistence và TTL.
-- **Cassandra:** conditional insert/update theo partition và mô hình khóa phù hợp; tránh kết luận một LWT ở bảng A tự bảo vệ một write ở bảng B không cùng phạm vi.
-- **Neo4j:** constraint cho request ID/entity và transaction graph chứa thay đổi liên quan; cân nhắc retry callback được driver chạy lại.
+- **MongoDB:** one document holding processing state or an internal transaction combining the idempotency record with the business update; unique constraint on request ID.
+- **Redis:** script/function checking the request marker and applying key updates in one atomic operation, with persistence and TTL planning.
+- **Cassandra:** conditional insert/update scoped to the partition and key design; avoid assuming an LWT on table A protects a write on table B outside that scope.
+- **Neo4j:** constraints for request ID/entity and a graph transaction covering the related changes; account for driver-retried callbacks.
 
-**Không đặt TTL quá ngắn** cho khóa idempotency khi nghiệp vụ cho phép retry hoặc event replay dài hơn TTL. Hết TTL có thể khiến một request cũ bị chấp nhận như mới. Với thanh toán hoặc lịch sử cần audit, nhiều hệ thống phải giữ dấu xử lý lâu dài hơn một cache.
+**Never set idempotency key TTLs too short** when business retries or event replays exceed that TTL. Expiry can cause an old request to be accepted as brand new. For payments or auditable histories, many systems retain processing markers much longer than a cache.
 
-### 10.3. Retry nào có thể thực hiện?
+### 10.3. Which Retries Are Safe?
 
-Phân biệt:
+Distinguish:
 
-| Lỗi hoặc kết quả | Retry tự động? | Lý do |
+| Error or Result | Automatic Retry? | Reason |
 |---|---|---|
-| CAS/`revision` không khớp | Thường **không** retry cùng nội dung ngay | Đây là xung đột ý định; cần đọc lại/định nghĩa merge |
-| Duplicate key đúng request ID | Truy vấn kết quả cũ và trả lại | Không tạo một operation mới |
-| Transient transaction conflict | Có thể retry trong giới hạn | Phải tránh side effects ngoài transaction và bảo đảm callback an toàn khi chạy lại |
-| Timeout của thao tác không idempotent | Chỉ sau khi có cơ chế kiểm tra/dedup | Không biết server đã thực hiện hay chưa |
-| Unavailable replica/network tạm thời | Retry có giới hạn, backoff/jitter | Phải xét SLA và loại command |
-| Sai schema, quyền, dữ liệu đầu vào | Không retry mù | Retry không sửa được nguyên nhân |
+| CAS/`revision` mismatch | Usually **do not** retry same payload right away | Indicates an intent conflict; re-read/apply merge policy |
+| Duplicate key for same request ID | Query prior outcome and return it | Do not create a new operation |
+| Transient transaction conflict | Bounded retries allowed | Avoid external side effects and ensure callbacks are safe to re-run |
+| Timeout on non-idempotent operation | Only after check/dedup mechanism | Unclear whether server already executed |
+| Transient unavailable replica/network | Bounded retry with backoff/jitter | Must weigh SLA and command type |
+| Schema, auth, or invalid input error | Never blindly retry | Retries cannot fix root cause |
 
-Không biến mọi `DataAccessException` hoặc driver timeout thành cùng một vòng `retryWhen`. Điều kiện retry của từng driver, mã lỗi và mức độ bền ghi phải được kiểm tra theo phiên bản/triển khai.
+Do not map every `DataAccessException` or driver timeout into one uniform `retryWhen` loop. Verify driver retry conditions, error codes, and write durability per version and deployment.
 
-## 11. Xung đột khi cùng dữ liệu xuất hiện ở nhiều kho
+## 11. Conflicts When the Same Data Appears Across Multiple Stores
 
-Kiến trúc ứng dụng Java thường có **một nơi ghi có thẩm quyền** và những nơi chứa **bản sao cho truy vấn**:
+Java application architectures often have **one authoritative write store** and other stores holding **query copies**:
 
-- MongoDB giữ thông tin sản phẩm/đơn hàng.
-- Redis cache tóm tắt sản phẩm.
-- Cassandra giữ sự kiện hoặc lịch sử theo khóa/partition.
-- Neo4j tạo read model về quan hệ/gợi ý.
+- MongoDB holds product/order state.
+- Redis caches product summaries.
+- Cassandra stores events or key/partition-scoped history.
+- Neo4j builds relationship/recommendation read models.
 
-Nếu MongoDB ghi thành công giá sản phẩm mới nhưng sự kiện cập nhật Redis thất bại, cache sẽ bị trễ. Đó là **xung đột về độ mới giữa các kho**, không phải hai bản ghi cùng hàng đang cạnh tranh trong MongoDB.
+If MongoDB writes a new product price successfully yet the Redis update event fails, the cache lags. That is a **cross-store freshness conflict**, not two concurrent writes competing on the same row in MongoDB.
 
-### 11.1. Chọn nguồn dữ liệu có thẩm quyền
+### 11.1. Choosing Authoritative Data Sources
 
-Không cho cả MongoDB, Redis và Neo4j đồng thời tự quyết định “giá chuẩn” rồi dùng “timestamp mới nhất” để hòa giải theo cảm tính. Quy định rõ:
+Do not let MongoDB, Redis, and Neo4j all independently decide “official price” and reconcile by guessing “latest timestamp”. Define clearly:
 
-| Dữ liệu | Nguồn có thẩm quyền (ví dụ) | Bản sao/dẫn xuất |
+| Data | Authoritative Source (Example) | Copies / Derivatives |
 |---|---|---|
-| Giá và tình trạng sản phẩm | Product aggregate ở MongoDB | Redis catalog cache |
-| Lịch sử click theo thiết bị | Bảng sự kiện Cassandra | Dashboard/aggregates |
-| Quan hệ theo dõi | Neo4j graph được cập nhật qua service sở hữu quan hệ | Cache hoặc recommendation index |
-| Trạng thái đặt hàng | Order aggregate trong transactional datastore đã chọn | Search/read model/notification |
+| Product price and status | Product aggregate in MongoDB | Redis catalog cache |
+| Per-device click history | Cassandra event table | Dashboards/aggregates |
+| Follow relationships | Neo4j graph updated by relationship-owning service | Caches or recommendation indexes |
+| Order status | Order aggregate in chosen transactional datastore | Search/read models/notifications |
 
-Các lựa chọn trên **chỉ là một kiến trúc minh họa**, không phải quy tắc MongoDB luôn đúng hơn Cassandra. Điều bắt buộc là mỗi nhóm dữ liệu có một hợp đồng quyền ghi và nguồn chuẩn, rồi các bản sao tuân theo nó.
+These choices are **merely an illustrative architecture**, not a rule that MongoDB is always right over Cassandra. What is mandatory is that each data group has one write-authority and canonical-source contract that copies follow.
 
-### 11.2. Outbox và consumer idempotent
+### 11.2. Outbox and Idempotent Consumers
 
-Một cách giải quyết cập nhật liên kho là ghi business mutation và một **outbox event** trong cùng transaction của kho có thẩm quyền (khi kho/thiết kế hỗ trợ), sau đó publisher chuyển event tới consumer:
+One cross-store update pattern writes the business mutation and an **outbox event** inside the authoritative store's transaction (when supported), after which a publisher forwards events to consumers:
 
 ```mermaid
 flowchart LR
-    A[Java command handler] --> B[Transaction nguồn chính]
+    A[Java command handler] --> B[Canonical source transaction]
     B --> C[(Aggregate + Outbox)]
     C --> D[Publisher / CDC]
     D --> E[Message broker]
@@ -631,39 +631,39 @@ flowchart LR
     E --> H[Cassandra event consumer]
 ```
 
-Consumer cần xử lý **at-least-once delivery**: cùng event có thể đến lại, đến chậm, hoặc bị redeliver sau khi consumer đã xử lý thành công nhưng chưa xác nhận với broker. Không thiết kế hệ thống dựa trên giả định mọi message chỉ được xử lý đúng một lần xuyên tất cả các kho.
+Consumers must handle **at-least-once delivery**: the same event may arrive again, arrive late, or be redelivered after the consumer succeeded but failed to ACK the broker. Never design around an assumption that every message executes exactly once across all stores.
 
-### 11.3. Phân giải sự kiện đến không đúng thứ tự
+### 11.3. Resolving Out-of-Order Events
 
-Ví dụ product `p-42` có revision nguồn:
+Suppose product `p-42` has source revisions:
 
 ```text
-Event E10: revision = 10, price = 1.000.000
-Event E11: revision = 11, price = 1.100.000
+Event E10: revision = 10, price = 1,000,000
+Event E11: revision = 11, price = 1,100,000
 
-Consumer nhận E11 trước, E10 sau.
+Consumer receives E11 first, E10 later.
 ```
 
-Nếu consumer đơn giản ghi “event đến sau cùng thắng”, Redis có thể bị ghi ngược về giá cũ. Cần chính sách:
+If the consumer simply applies “last arriving event wins”, Redis gets overwritten back to the old price. Enforce a policy:
 
-1. Ghi `lastAppliedRevision` cùng projection.
-2. Khi nhận event với revision **nhỏ hơn hoặc bằng** revision đang lưu, bỏ qua theo quy tắc đã định.
-3. Nếu event mới hơn, kiểm tra điều kiện cập nhật trong **cùng thao tác nguyên tử của projection** để tránh hai consumer cạnh tranh.
-4. Nếu business logic cần **xử lý mọi thay đổi** (ví dụ cộng delta), không thể chỉ nhảy từ revision 9 lên 11 rồi bỏ qua revision 10. Cần phát hiện khoảng trống, buffer/replay hoặc dựng lại từ snapshot nguồn.
+1. Store `lastAppliedRevision` alongside the projection.
+2. When an event arrives with revision **less than or equal to** the stored revision, ignore it per defined rule.
+3. If the event is newer, check and update within **the projection's own atomic operation** to prevent races between concurrent consumers.
+4. If business logic must **process every change** (e.g., adding deltas), you cannot jump from revision 9 to 11 and skip 10. Detect gaps, buffer/replay, or rebuild from source snapshots.
 
-Đối với projection dạng **full snapshot của một aggregate** (event chứa giá trị mới cuối cùng), có thể cho phép nhảy qua revision 10 để áp dụng 11 nếu hợp đồng cho phép. Đối với **delta event**, phải bảo đảm thứ tự và không mất bước chuyển.
+For projections holding **full aggregate snapshots** (events carry the final new values), skipping revision 10 to apply 11 may be valid if the contract allows. For **delta events**, preserve order and avoid missing transitions.
 
-### 11.4. So sánh version để cập nhật Redis cache
+### 11.4. Comparing Versions to Update Redis Cache
 
-Một ví dụ logic dùng Redis Hash chứa `revision` và `price`; code cần thực hiện **kiểm tra và ghi trong một Lua script/Function**:
+An example using a Redis Hash holding `revision` and `price`; code must **check and write inside one Lua script/Function**:
 
 ```lua
 -- KEYS[1]: product cache hash
--- ARGV[1]: revision nguồn, ARGV[2]: price nguồn
+-- ARGV[1]: source revision, ARGV[2]: source price
 local incoming = tonumber(ARGV[1])
 local current = tonumber(redis.call('HGET', KEYS[1], 'revision'))
 if current ~= nil and incoming <= current then
-  return 0 -- event trùng hoặc cũ; không ghi ngược
+  return 0 -- duplicate or stale event; do not regress
 end
 redis.call('HSET', KEYS[1],
            'revision', ARGV[1],
@@ -671,25 +671,25 @@ redis.call('HSET', KEYS[1],
 return 1
 ```
 
-Ví dụ giả định revision tăng đơn điệu trên **một aggregate do một nguồn có thẩm quyền** quản lý. Các giá trị revision được parse thành số Lua; với revision rất lớn cần chọn biểu diễn và so sánh tránh mất độ chính xác số nguyên trong môi trường Lua/Redis đang dùng. Quy tắc này không bảo vệ dữ liệu khác mà các event chưa gửi, và **không tự tạo một transaction** giữa Redis với nguồn phát sự kiện.
+This assumes monotonically increasing revisions on **one aggregate managed by a single authoritative source**. Revisions are parsed as Lua numbers; for very large revisions, choose representations and comparisons that avoid integer precision loss in your Lua/Redis runtime. This rule does not protect un-emitted events and **does not create a transaction** between Redis and the event source.
 
-Nếu cache có TTL, cần quyết định có gia hạn TTL khi event mới đến không; không cho cache cũ tự hồi sinh sau khi đã được invalidate mà không kiểm tra revision/độ mới. Một chiến lược đơn giản hơn là **xóa cache theo event** rồi tải lại từ nguồn chuẩn khi được yêu cầu.
+If the cache uses TTLs, decide whether new events extend TTL; never allow stale caches to resurrect after invalidation without checking revision/freshness. A simpler strategy is **deleting the cache entry on events** and reloading from the canonical source on demand.
 
-### 11.5. Xử lý xung đột liên kho bằng reconciliation
+### 11.5. Resolving Cross-Store Divergence via Reconciliation
 
-Không chỉ dựa vào event/retry tức thời. Cần cơ chế **reconciliation**:
+Do not rely solely on immediate events and retries. Build **reconciliation**:
 
-- Quét hoặc lấy mẫu các aggregate nguồn và projection; so sánh revision/hash dữ liệu đã chuẩn hóa.
-- Phát hiện projection bị thiếu, trễ hoặc lệch, rồi xây dựng lại theo quy tắc đã định.
-- Theo dõi tuổi của event chưa xử lý, khoảng cách revision, dead-letter queue và số lần retry.
-- Không cập nhật “bản sao mới hơn” bằng một snapshot nguồn cũ khi đang có event đồng thời; ghi theo điều kiện version.
-- Thiết kế tác vụ có giới hạn tốc độ và idempotent; tránh làm quá tải kho khi phục hồi sau outage.
+- Scan or sample source aggregates and projections; compare revisions or normalized hashes.
+- Detect missing, lagging, or diverged projections and rebuild them under defined rules.
+- Monitor age of unprocessed events, revision gaps, dead-letter queues, and retry counts.
+- Never overwrite a “newer copy” with an older source snapshot during concurrent events; write conditionally by version.
+- Rate-limit reconciliation jobs and make them idempotent to avoid overloading stores during post-outage recovery.
 
-Đây là một lựa chọn quan trọng trong kiến trúc eventual consistency: **khả năng khôi phục sai lệch** thường quan trọng không kém việc có publisher đáng tin cậy.
+This is a key trade-off in eventual consistency architectures: **the ability to heal divergence** is often just as important as reliable publishing.
 
-## 12. Khung thiết kế Java: tách xung đột nghiệp vụ khỏi lỗi hạ tầng
+## 12. Java Design Framework: Separating Business Conflicts from Infrastructure Errors
 
-Một adapter nên trả về kết quả đủ rõ để service phân biệt lệnh thành công, bất biến không còn đúng và trạng thái chưa xác định. Ví dụ:
+Adapters should return outcomes clear enough for services to distinguish succeeded commands, violated preconditions, and indeterminate states. Example:
 
 ```java
 sealed interface WriteOutcome
@@ -711,50 +711,50 @@ interface ProductCommandStore {
 }
 ```
 
-Đây là **thiết kế interface**, không phải implementation dùng chung cho tất cả driver. Ý nghĩa:
+This is an **interface design**, not a universal implementation across all drivers. Meaning:
 
-- `Applied`: lệnh được xác nhận thành công theo mức bảo đảm đã công bố.
-- `Conflict`: điều kiện nghiệp vụ hoặc revision không khớp; không retry tự động cùng payload.
-- `AlreadyApplied`: cùng operation ID đã được xử lý; trả lại kết quả thích hợp theo hợp đồng.
-- `UnknownOutcome`: response bị mất hoặc trạng thái commit chưa rõ; phải tra cứu/dedup trước khi quyết định thử lại.
+- `Applied`: command confirmed successful under published guarantees.
+- `Conflict`: business condition or revision mismatch; do not automatically retry the same payload.
+- `AlreadyApplied`: same operation ID was already processed; return the appropriate outcome per contract.
+- `UnknownOutcome`: response lost or commit state unclear; look up/deduplicate before deciding to retry.
 
-Không mặc định mọi datastore đều trả được `actualRevision` từ một lệnh CAS thất bại. Adapter có thể cần đọc lại bản ghi hoặc trả một mã xung đột không kèm revision. Tương tự, `UnknownOutcome` không phải kết luận “database lỗi và không ghi”; nó biểu diễn **thiếu bằng chứng về kết quả**.
+Do not assume every datastore returns `actualRevision` on a failed CAS command. An adapter may need to re-read or return a conflict code without the revision. Likewise, `UnknownOutcome` does not mean “database failed and did not write”; it represents **lack of evidence of the outcome**.
 
-Một service có thể ánh xạ thành HTTP:
+A service can map these to HTTP:
 
-| Kết quả | Hướng phản hồi |
+| Outcome | Response Guidance |
 |---|---|
-| Applied | 200/204 hoặc response chứa revision mới |
-| Conflict | 409, kèm thông tin an toàn để người dùng tải lại |
-| AlreadyApplied | Trả lại response của request gốc theo chính sách idempotency |
-| UnknownOutcome | Trạng thái đang xử lý/không chắc chắn hoặc lỗi retryable được phân loại; hướng dẫn kiểm tra operation ID |
+| Applied | 200/204 or response containing the new revision |
+| Conflict | 409, with safe details so the user can reload |
+| AlreadyApplied | Return the original request's response per idempotency policy |
+| UnknownOutcome | Processing/uncertain status or classified retryable error; instruct checking operation ID |
 
-Không nên lộ trực tiếp driver exception, topology nội bộ hoặc chi tiết khóa database trong HTTP response. Log nên chứa operation ID, mã lỗi và logical dependency name, tránh in credential hoặc payload nhạy cảm.
+Never leak raw driver exceptions, internal topology, or database lock details in HTTP responses. Logs should contain operation IDs, error codes, and logical dependency names while avoiding credentials or sensitive payloads.
 
-## 13. Kiểm thử xung đột có chủ đích
+## 13. Deliberate Conflict Testing
 
-Unit test với mock repository có thể kiểm tra phần mã Java rẽ nhánh theo `Conflict`, nhưng **không xác minh** tính nguyên tử hoặc ngữ nghĩa conflict của database thật. Hãy dùng integration test với các backend/driver tương ứng (có thể dùng Testcontainers nếu phù hợp) và tạo điều kiện cạnh tranh có kiểm soát.
+Unit tests with mock repositories verify Java branching on `Conflict`, yet **never verify** real database atomicity or conflict semantics. Use integration tests against real backends/drivers (e.g., Testcontainers when suitable) and create controlled contention.
 
-| Tình huống kiểm thử | Điều cần chứng minh |
+| Test Scenario | What Must Be Proven |
 |---|---|
-| Hai request giảm `available = 1` đồng thời trên MongoDB | Chỉ một cập nhật theo `available >= 1` thành công, số lượng không âm |
-| Hai writer dùng cùng `expectedRevision = 7` | Không cùng được chấp nhận như hai lần sửa revision 7 |
-| Timeout sau khi MongoDB đã xử lý `$inc` | Retry không trừ lần thứ hai nếu hợp đồng nghiệp vụ yêu cầu idempotency |
-| Redis script kiểm tra tồn kho | Không trả thành công hai lần khi chỉ còn một đơn vị |
-| Redis `WATCH` bị key khác ghi xen vào | Giao dịch bị hủy và caller phân loại đúng |
-| Redis lock hết hạn khi worker bị pause | Worker cũ không được phép ghi sau chủ lock mới nếu bất biến yêu cầu fencing |
-| Hai Cassandra write thường có timestamp khác nhau | Đánh giá giá trị thắng theo timestamp, không theo thứ tự response |
-| Cassandra LWT với hai request cùng revision | Chỉ một conditional transition được áp dụng |
-| Cassandra LWT timeout nhưng thực tế đã commit | Retry/kiểm tra trạng thái không ghi trùng tác dụng |
-| Hai Neo4j transaction tạo User cùng ID | Constraint ngăn trùng node theo ID |
-| Hai request tạo relationship hoặc đổi property | Không tạo dữ liệu trùng/đánh mất cập nhật trái chính sách; kiểm tra lock, constraint, revision |
-| Event revision 11 đến trước revision 10 | Projection không bị ghi ngược khi nhận event cũ |
-| Consumer xử lý một event hai lần | Không nhân đôi hiệu ứng nghiệp vụ |
-| Broker bị ngắt sau commit nguồn | Outbox còn event để publish lại; reconciliation khôi phục projection trễ |
+| Two concurrent requests decrement `available = 1` in MongoDB | At most one `available >= 1` update succeeds; count stays non-negative |
+| Two writers use the same `expectedRevision = 7` | Both are never accepted as two edits to revision 7 |
+| Timeout after MongoDB processed `$inc` | Retry does not decrement twice when business contract requires idempotency |
+| Redis script checking inventory | Never returns success twice when only one unit remains |
+| Redis `WATCH` interrupted by concurrent key write | Transaction aborts and caller classifies it accurately |
+| Redis lock expires while worker is paused | Stale worker cannot write after new lock owner if invariant requires fencing |
+| Two regular Cassandra writes with differing timestamps | Winning value follows timestamp, not response order |
+| Cassandra LWT with two requests on same revision | Only one conditional transition applies |
+| Cassandra LWT times out yet actually committed | Retry/status lookup avoids duplicate side effects |
+| Two Neo4j transactions creating User with same ID | Constraint prevents duplicate nodes by ID |
+| Two requests creating relationships or editing properties | Prevents duplicates/lost updates violating policy; check locks, constraints, revisions |
+| Event revision 11 arrives before revision 10 | Projection does not regress when receiving older event |
+| Consumer processes one event twice | Does not double business effects |
+| Broker disconnects after source commit | Outbox retains event to republish; reconciliation heals lagged projection |
 
-### 13.1. Một test cạnh tranh điển hình
+### 13.1. Typical Contention Test
 
-Giả sử 100 thread cùng gọi `reserveOne(productId)` cho một sản phẩm có `available = 7`. Kỳ vọng:
+Suppose 100 threads concurrently call `reserveOne(productId)` for a product with `available = 7`. Expectation:
 
 ```text
 Initial available = 7
@@ -765,116 +765,116 @@ Rejected by condition = 93
 Final available = 0
 ```
 
-Điều kiện áp dụng: mỗi request chỉ thực thi **một lần** và không có timeout/transport uncertainty làm lặp lời gọi; trong test cơ bản chỉ đo khả năng nguyên tử của conditional update. Nếu test thêm retry, cần operation ID và assertions về tác dụng đúng một lần ở tầng nghiệp vụ.
+Preconditions: each request executes **once** with no transport timeout retries; this baseline test measures only conditional-update atomicity. When adding retries, include operation IDs and assert single business-level execution.
 
-Test nên chạy nhiều vòng, thay đổi số connection và độ trễ, đồng thời chèn các tác vụ ghi/xóa cạnh tranh. Một lần test local PASS chưa chứng minh hành vi dưới failover, replica lag hoặc network partition. Trên môi trường có kiểm soát, có thể tạo lỗi mạng, restart node, tăng latency rồi xác minh bất biến và khả năng phục hồi.
+Run tests across multiple rounds, varying connection counts and latencies, while interleaving concurrent writes/deletes. A single passing local run proves nothing about failovers, replica lag, or network partitions. In controlled test environments, inject network faults, restart nodes, add latency, and verify invariants and recovery.
 
-### 13.2. Kiểm thử chính sách hòa giải sau khi nhận bản sao cũ
+### 13.2. Testing Reconciliation Policies After Receiving Stale Copies
 
-Thiết kế một sequence:
+Design a sequence:
 
 ```text
 Source aggregate revision = 20
 Projection revision = 18
 
-Consumer nhận event revision 20: projection trở thành 20.
-Consumer nhận lại event revision 19: projection phải giữ 20.
-Consumer nhận event revision 20 lần nữa: không tạo effect kép.
-Consumer nhận event revision 21: projection trở thành 21.
+Consumer receives event revision 20: projection becomes 20.
+Consumer receives event revision 19 late: projection stays 20.
+Consumer receives event revision 20 again: no duplicate effect.
+Consumer receives event revision 21: projection becomes 21.
 ```
 
-Với full-snapshot event, chính sách bỏ qua revision 19 có thể đúng. Với delta event kiểu `increment quantity by 1`, bỏ qua bước 19 có thể khiến tổng sai; test phải phát hiện và yêu cầu replay/rebuild. **Không sử dụng một quy tắc revision chung cho snapshot và delta mà không định nghĩa semantics.**
+For full-snapshot events, skipping revision 19 can be valid. For delta events such as `increment quantity by 1`, skipping step 19 produces wrong totals; tests must detect this and require replay/rebuild. **Never apply a generic revision rule to both snapshots and deltas without defining semantics.**
 
-### 13.3. Tiêu chí quan sát trong production
+### 13.3. Production Observability Criteria
 
-Những metrics có ý nghĩa:
+Meaningful metrics:
 
-- Tỉ lệ CAS thất bại, xung đột theo aggregate, p95/p99 của thao tác có điều kiện.
-- Số retry và phân loại nguyên nhân; tỉ lệ timeout có kết quả không xác định.
-- Số request deduplicate, idempotency key trùng với payload khác.
-- Độ trễ replication và chênh lệch revision giữa nguồn chính với projection.
-- Cassandra LWT contention/latency, timeout, tombstone và consistency-level failure.
-- Redis key hot spot, script latency, lock lease expiration và lệnh có thể bị replay.
-- Neo4j transient transaction errors, uniqueness violations, lock wait/deadlocks và retry.
-- Số event trễ/sai thứ tự, khoảng trống sequence, DLQ và reconciliation repairs.
+- CAS failure rate, per-aggregate conflicts, p95/p99 latency of conditional operations.
+- Retry counts and causes; rate of timeouts with indeterminate outcomes.
+- Deduplicated requests; idempotency keys colliding with different payloads.
+- Replication lag and revision gap between canonical source and projections.
+- Cassandra LWT contention/latency, timeouts, tombstones, and consistency-level failures.
+- Redis hot keys, script latency, lock lease expirations, and replayable commands.
+- Neo4j transient transaction errors, uniqueness violations, lock waits/deadlocks, and retries.
+- Late/out-of-order events, sequence gaps, DLQs, and reconciliation repairs.
 
-Không log toàn bộ payload tài chính hoặc dữ liệu cá nhân chỉ để điều tra conflict. Dùng ID nội bộ, logical dependency, revision, error code và trace/correlation ID theo chính sách bảo mật.
+Do not log full financial payloads or personal data merely to debug conflicts. Use internal IDs, logical dependencies, revisions, error codes, and trace/correlation IDs under security policies.
 
-## 14. Những sai lầm phổ biến
+## 14. Common Mistakes
 
-| Sai lầm | Vì sao sai? | Hướng sửa |
+| Mistake | Why Is It Wrong? | Fix |
 |---|---|---|
-| Tin rằng “MongoDB atomic” nghĩa là đọc–sửa–save tự an toàn | Atomic ở cấp thao tác không tự bảo vệ ý định dựa trên một bản đọc cũ | Conditional update, revision, unique index, transaction khi cần |
-| Dùng `$inc` rồi retry vô hạn sau timeout | Thao tác có thể đã thành công và bị lặp | Operation ID, idempotency, xác minh trạng thái |
-| Coi `SET NX` lock Redis là transaction trên nhiều kho | Lock hết hạn, worker cũ vẫn có thể ghi; thiếu ràng buộc tài nguyên đích | CAS/transaction tại nguồn, fencing khi cần |
-| Dùng Redis `WATCH` nhưng đổi connection giữa các lệnh | Trạng thái watch không còn gắn với transaction mong muốn | Pin connection và kiểm tra transaction result |
-| Nghĩ Cassandra QUORUM tự phát hiện mọi lost update | CL không thay thế CAS hoặc quy tắc nghiệp vụ | LWT hoặc thiết kế dữ liệu/operation phù hợp |
-| Nghĩ Cassandra “last” là request đến cuối | Hòa giải chủ yếu theo timestamp từng cell | Quản lý timestamp, clock skew, điều kiện ghi |
-| Dùng LWT cho mọi thao tác | Tăng chi phí phối hợp và contention không cần thiết | Chỉ dùng cho bất biến thật sự cần điều kiện |
-| Dùng Neo4j MERGE mà không có constraint | Có thể không bảo đảm uniqueness mong muốn khi concurrency | Unique constraints, transaction/locking, kiểm thử |
-| Retry managed transaction callback có side effect bên ngoài | Có thể gửi mail/event/thu tiền hai lần | Chỉ dùng thao tác giao dịch an toàn, outbox/event riêng |
-| Lấy sự kiện đến sau làm bản mới hơn | Event có thể trễ hoặc đến sai thứ tự | Per-aggregate revision và áp dụng có điều kiện |
-| Coi outbox đảm bảo exactly-once trên mọi hệ | Consumer có thể nhận/phát lại, projection chưa đồng bộ | Idempotent consumer, sequencing, reconciliation |
-| Dùng `schemaVersion` làm OCC revision | Version cấu trúc không phản ánh mỗi lần ghi | Tách `schemaVersion` và `revision` |
-| Chỉ kiểm tra kết quả cuối giống kỳ vọng | Hai tác dụng sai có thể ghi ra cùng giá trị cuối | Kiểm tra số lệnh được chấp nhận, lịch sử trạng thái và bất biến |
+| Believing “MongoDB atomic” means read–modify–save is safe | Operation-level atomicity does not protect intents built on stale reads | Conditional updates, revisions, unique indexes, transactions as needed |
+| Using `$inc` and retrying infinitely after timeouts | Operation may already have succeeded and repeated | Operation IDs, idempotency, status verification |
+| Treating Redis `SET NX` locks as multi-store transactions | Locks expire and stale workers still write; lacks target enforcement | CAS/transactions at source, fencing when required |
+| Using Redis `WATCH` while switching connections between commands | Watch state is no longer tied to the intended transaction | Pin connection and inspect transaction result |
+| Thinking Cassandra QUORUM catches all lost updates | CL does not replace CAS or business rules | LWT or suitable data/operation design |
+| Thinking Cassandra “last” means last arriving request | Reconciliation relies primarily on cell timestamps | Manage timestamps, clock skew, conditional writes |
+| Using LWT for every write | Adds unnecessary coordination cost and contention | Reserve for invariants truly needing conditions |
+| Using Neo4j MERGE without constraints | May not enforce uniqueness under concurrency | Unique constraints, transactions/locking, concurrency tests |
+| Retrying managed transaction callbacks with external side effects | Can send emails, publish events, or charge twice | Keep callbacks transaction-safe; use separate outbox/events |
+| Treating later-arriving events as newer versions | Events can lag or arrive out of order | Per-aggregate revisions and conditional application |
+| Assuming outbox gives exactly-once everywhere | Consumers can redeliver; projections lag | Idempotent consumers, sequencing, reconciliation |
+| Using `schemaVersion` as OCC revision | Structural version does not reflect every write | Separate `schemaVersion` from `revision` |
+| Checking only that final value matches expectation | Two bad effects can overwrite to the same final number | Verify accepted command counts, state history, and invariants |
 
-## 15. Bài tập và câu hỏi tự kiểm tra
+## 15. Exercises and Self-Check Questions
 
-### Bài tập 1 — MongoDB và Redis: hai yêu cầu giữ chỗ
+### Exercise 1 — MongoDB and Redis: Two Reservation Requests
 
-Một sản phẩm có `available = 1`; API đặt hàng dùng MongoDB làm nguồn tồn kho, Redis cache số lượng hiển thị. Có hai request `R1` và `R2` đến đồng thời.
+A product has `available = 1`; the ordering API uses MongoDB as inventory source and Redis caches display quantity. Two concurrent requests `R1` and `R2` arrive.
 
-1. Vẽ timeline nếu cả hai cùng đọc số lượng rồi `save` lại số mới.
-2. Viết MongoDB update có filter `available >= 1`; giải thích cách kiểm tra `matchedCount`.
-3. Nếu response của R1 bị mất, thiết kế cơ chế operation ID để R1 retry mà không trừ lần nữa.
-4. Redis cache được làm mới thế nào sau khi MongoDB đã commit? Nếu sự kiện invalidate cache bị mất, hệ thống khôi phục bằng cách nào?
-5. Nếu Redis được dùng làm lock bổ sung, nêu tình huống lock hết hạn rồi R1 vẫn ghi muộn, và giải pháp bảo vệ ở nguồn có thẩm quyền.
+1. Draw a timeline if both read quantity and `save` the new number.
+2. Write a MongoDB update filtering `available >= 1`; explain how to check `matchedCount`.
+3. If R1's response is lost, design an operation ID mechanism so R1 retries without decrementing twice.
+4. How is Redis cache refreshed after MongoDB commits? If the cache invalidation event is lost, how does the system recover?
+5. If Redis is also used as a lock, describe the scenario where the lock expires and R1 still writes late, plus the authoritative-source defense.
 
-### Bài tập 2 — Cassandra: timestamp và CAS
+### Exercise 2 — Cassandra: Timestamps and CAS
 
-Bảng `order_state(order_id PRIMARY KEY, status, revision)` bắt đầu ở trạng thái `PENDING, revision = 3`. Hai worker muốn chuyển sang `APPROVED` và `CANCELLED`.
+Table `order_state(order_id PRIMARY KEY, status, revision)` starts at `PENDING, revision = 3`. Two workers attempt transitions to `APPROVED` and `CANCELLED`.
 
-1. Nếu cả hai dùng update thường, mô tả vì sao LWW không tự đảm bảo transition hợp lệ.
-2. Viết hai lệnh `UPDATE ... IF revision = 3`, xử lý kết quả `[applied]`.
-3. Giải thích vì sao timeout của LWT không cho phép kết luận chắc chắn lệnh chưa thực thi.
-4. Nếu mọi write dùng `LOCAL_QUORUM`, liệu có thể bỏ LWT khi vẫn cần điều kiện “chỉ một transition từ revision 3” không?
-5. Đề xuất metric để nhận diện contention và hiệu năng suy giảm khi mọi worker cùng ghi một partition nóng.
+1. If both use regular updates, explain why LWW does not guarantee a valid transition.
+2. Write two `UPDATE ... IF revision = 3` statements and handle `[applied]`.
+3. Explain why an LWT timeout does not allow concluding the command never ran.
+4. If all writes use `LOCAL_QUORUM`, can we drop LWT while still enforcing “only one transition from revision 3”?
+5. Propose metrics to detect contention and performance degradation when workers hit one hot partition.
 
-### Bài tập 3 — Neo4j: quan hệ duy nhất và xung đột thuộc tính
+### Exercise 3 — Neo4j: Unique Relationships and Property Conflicts
 
-Ứng dụng có node `User`, quan hệ `FOLLOWS` và thuộc tính `displayName`.
+An app has `User` nodes, `FOLLOWS` relationships, and a `displayName` property.
 
-1. Tạo uniqueness constraint cho User ID.
-2. Phân biệt hậu quả của `CREATE` so với `MERGE` khi hai request cùng tạo quan hệ; nói rõ vì sao cần transaction/constraint phù hợp.
-3. Mô tả cách kiểm soát hai yêu cầu cùng sửa `displayName` dựa trên revision 5.
-4. Giải thích vì sao không nên publish event trong managed transaction callback có thể retry.
-5. Thiết kế test đồng thời và failover để bảo đảm graph không bị trùng hoặc mất dữ liệu.
+1. Create a uniqueness constraint for User ID.
+2. Contrast `CREATE` vs. `MERGE` when two requests concurrently create a relationship; explain why suitable transactions/constraints are still needed.
+3. Describe how to guard two concurrent edits to `displayName` starting from revision 5.
+4. Explain why events must not be published inside a retryable managed transaction callback.
+5. Design concurrency and failover tests to ensure the graph neither duplicates nor loses data.
 
-### Bài tập 4 — Đồng bộ liên kho
+### Exercise 4 — Cross-Store Synchronization
 
-Giả sử product `p-42` ở MongoDB có revision 12, Redis cache có revision 10; một event revision 12 đến trước event 11.
+Suppose product `p-42` is at revision 12 in MongoDB while Redis cache is at revision 10; event revision 12 arrives before event 11.
 
-1. Với **full-snapshot event**, định nghĩa quy tắc áp dụng revision và vẽ timeline.
-2. Với **delta event**, giải thích vì sao chỉ áp dụng revision 12 có thể sai và thiết kế cơ chế phát hiện khoảng trống.
-3. Đề xuất outbox + consumer idempotent + reconciliation cho trường hợp publisher ngừng hoạt động 10 phút.
-4. Nếu product bị xóa trong khi cache có TTL, định nghĩa tombstone/invalidate event và cách ngăn một event cũ tạo lại cache đã xóa.
-5. Mô tả cách chọn nguồn dữ liệu có thẩm quyền khi MongoDB và Neo4j cùng chứa thông tin sản phẩm nhưng phục vụ truy vấn khác nhau.
+1. For **full-snapshot events**, define the revision application rule and draw the timeline.
+2. For **delta events**, explain why applying only revision 12 can be wrong and design gap detection.
+3. Propose outbox + idempotent consumer + reconciliation for a 10-minute publisher outage.
+4. If a product is deleted while caches carry TTLs, define a tombstone/invalidation event and how to prevent old events from recreating deleted cache entries.
+5. Describe how to choose the authoritative source when both MongoDB and Neo4j hold product information serving different queries.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Lost update khác stale read và duplicate effect như thế nào?
-2. MongoDB có bảo đảm `find → tính toán → save` không mất cập nhật chỉ nhờ atomic update ở cấp document không?
-3. Vì sao atomic `INCR` của Redis vẫn có thể tăng hai lần khi request bị retry?
-4. `WATCH` và `MULTI/EXEC` khác transaction SQL có rollback ở điểm nào?
-5. Tại sao Redis lock TTL không đủ để bảo vệ một writer bị pause quá lâu?
-6. “Last” trong Cassandra LWW được quyết định chủ yếu bằng điều gì? Vì sao clock skew nguy hiểm?
-7. Khi nào nên dùng Cassandra LWT thay cho write thường?
-8. Vì sao Neo4j `MERGE` không thay thế hoàn toàn constraint và kiểm thử concurrency?
-9. Managed transaction callback được retry có ảnh hưởng gì đến side effects bên ngoài?
-10. Outbox giải quyết phần nào của dual-write, và tại sao vẫn cần consumer idempotent?
-11. Vì sao event revision 11 đến sau revision 12 không nên ghi ngược projection?
-12. Trường hợp nào phải xử lý đủ từng event theo thứ tự thay vì chỉ giữ snapshot revision cao nhất?
-13. Vì sao `UnknownOutcome` sau timeout phải khác `Conflict` do revision không khớp?
-14. Những loại dữ liệu nào phù hợp với LWW, những loại nào phải bảo vệ bằng state transition hoặc CAS?
+1. How does a lost update differ from a stale read and a duplicate effect?
+2. Does MongoDB guarantee `find → compute → save` never loses updates solely from document-level update atomicity?
+3. Why can Redis atomic `INCR` still increment twice when a request is retried?
+4. How do `WATCH` and `MULTI/EXEC` differ from rollback-capable SQL transactions?
+5. Why is a Redis lock TTL insufficient to protect against a long-paused writer?
+6. What primarily decides “last” in Cassandra LWW? Why is clock skew dangerous?
+7. When should Cassandra LWT be used instead of regular writes?
+8. Why does Neo4j `MERGE` not completely replace constraints and concurrency testing?
+9. How do retried managed transaction callbacks affect external side effects?
+10. Which part of dual-write does an outbox solve, and why are idempotent consumers still needed?
+11. Why must event revision 11 arriving after revision 12 not regress a projection?
+12. When must every event be processed in order rather than keeping only the highest snapshot revision?
+13. Why must `UnknownOutcome` after a timeout differ from `Conflict` on a revision mismatch?
+14. Which data types suit LWW, and which must be protected by state transitions or CAS?
 
-**Ghi nhớ:** Mỗi kho NoSQL có **đơn vị atomicity, cơ chế nhân bản, chính sách hòa giải và giới hạn transaction riêng**. MongoDB hỗ trợ update có điều kiện và versioning; Redis cung cấp atomic command/script và optimistic transaction; Cassandra hòa giải write thông thường chủ yếu bằng timestamp và dùng LWT cho điều kiện; Neo4j kết hợp graph transaction với constraint/lock. Với ứng dụng Java, cần tách xung đột kỹ thuật khỏi xung đột nghiệp vụ, định nghĩa trước chính sách reject/merge/retry, xây dựng idempotency cho timeout và dùng outbox cùng reconciliation khi có bản sao liên kho. **Không lấy một giá trị “cuối cùng” làm bằng chứng rằng mọi thao tác nghiệp vụ đã được xử lý chính xác.**
+**Key takeaway:** Each NoSQL store has **its own atomicity unit, replication mechanics, reconciliation policy, and transaction limits**. MongoDB supports conditional updates and versioning; Redis offers atomic commands/scripts and optimistic transactions; Cassandra reconciles normal writes primarily by timestamp and uses LWT for conditionals; Neo4j combines graph transactions with constraints/locks. For Java applications, separate technical conflicts from business conflicts, define reject/merge/retry policies upfront, build idempotency for timeouts, and combine outbox with reconciliation for cross-store copies. **Never treat a “final” stored value as proof that all business operations executed accurately.**

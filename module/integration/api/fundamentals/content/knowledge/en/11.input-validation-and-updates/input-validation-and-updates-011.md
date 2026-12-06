@@ -1,50 +1,50 @@
-# Hợp đồng cho upload, download và dữ liệu multipart
+# Contracts for Upload, Download, and Multipart Data
 
-## 1. File cũng là dữ liệu của hợp đồng API
+## 1. Files Are Also Data in the API Contract
 
-Một hệ thống tiếp nhận hồ sơ yêu cầu khách hàng gửi ảnh giấy tờ, một bản PDF và những trường mô tả như loại hồ sơ, ngày phát hành. Ở chiều ngược lại, hệ thống cho phép tải biên nhận hoặc báo cáo CSV. Nếu hợp đồng chỉ nói “gửi file bằng POST” và “GET trả file”, những câu hỏi thiết yếu vẫn chưa có lời giải:
+A case-intake system asks customers to upload photos of ID documents, a PDF file, and descriptive fields such as document type and issue date. In the other direction, the system lets users download receipts or CSV reports. If the contract says only “upload file with POST” and “GET returns file”, essential questions remain unanswered:
 
-- File được gửi dưới dạng **body nhị phân trực tiếp** hay **một phần của multipart**?
-- Phần mô tả là text, JSON hay một request riêng? Tên field nào là bắt buộc?
-- File tối đa bao nhiêu byte, thuộc định dạng nào, có cần mã băm và kiểm tra nội dung không?
-- Server đã **lưu tệp**, đã **quét an toàn**, hay đã **xử lý xong nghiệp vụ** khi trả `201`?
-- Nếu client mất response sau khi upload, có được gửi lại mà không tạo tệp trùng không?
-- Khi tải xuống, browser nên mở tệp hay lưu tệp? Có hỗ trợ tải tiếp bằng byte range không?
-- Ai được truy cập, URI có hết hạn không, và tệp có được cache ở CDN không?
+- Is the file sent as a **direct binary body** or **a part inside multipart**?
+- Is the descriptive metadata text, JSON, or a separate request? Which field names are required?
+- What is the maximum byte size, which formats are allowed, and are hashes and content checks required?
+- When returning `201`, has the server **stored the file**, **scanned it for safety**, or **finished business processing**?
+- If the client loses the response after uploading, can it resend without creating duplicate files?
+- On download, should browsers display the file inline or save it? Are byte-range resumes supported?
+- Who is authorized to access it, does the URI expire, and may CDNs cache the file?
 
-Đây là nội dung bài **Hợp đồng cho upload, download và dữ liệu multipart**, thuộc chương **Tiếp nhận đầu vào, kiểm tra hợp lệ và cập nhật** trong `INTEGRATION_API_FUNDAMENTALS`. Xây nền tảng thiết kế API như hợp đồng giao tiếp giữa các hệ thống đồng nghĩa với việc phải xác định **biểu diễn dữ liệu, phương thức HTTP, mã trạng thái, kiểm tra đầu vào, bảo mật, độ tin cậy, hiệu năng, phiên bản và khả năng tương thích** cả với dữ liệu không chỉ có JSON.
+This is the subject of **Contracts for Upload, Download, and Multipart Data**, in the **Input Handling, Validation, and Updates** chapter of `INTEGRATION_API_FUNDAMENTALS`. Building APIs as communication contracts between systems requires defining **data representations, HTTP methods, status codes, input validation, security, reliability, performance, versioning, and compatibility** even for non-JSON payloads.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `multipart/form-data`, upload body nhị phân và giao thức upload theo từng phần có thể tiếp tục.
-2. Đọc đúng `boundary`, `Content-Disposition`, `Content-Type` của từng part và metadata đi kèm.
-3. Viết hợp đồng/OpenAPI cho request có file và trường thông tin.
-4. Quy định validation, giới hạn tài nguyên, xử lý phần upload chưa hoàn tất và quét an toàn.
-5. Thiết kế download với `Content-Type`, `Content-Disposition`, `ETag`, `Range`, quyền truy cập và cache.
-6. Xử lý retry, idempotency, URL ký có hạn và tình huống mạng mất response.
+1. Distinguish `multipart/form-data`, direct binary body uploads, and resumable multi-part upload protocols.
+2. Correctly interpret `boundary`, `Content-Disposition`, per-part `Content-Type`, and accompanying metadata.
+3. Write API contracts/OpenAPI definitions for requests combining files and data fields.
+4. Specify validation, resource limits, cleanup of incomplete uploads, and safety scanning.
+5. Design downloads with `Content-Type`, `Content-Disposition`, `ETag`, `Range`, access control, and caching.
+6. Handle retries, idempotency, expiring signed URLs, and lost network responses.
 
-## 2. Chọn mô hình truyền file theo ngữ nghĩa thao tác
+## 2. Choose the File Transfer Model Based on Operation Semantics
 
-Không phải mọi “upload nhiều phần” đều là cùng một khái niệm. Trước khi viết endpoint, hãy chọn hình thức dữ liệu phù hợp.
+Not every “multipart upload” refers to the same concept. Before designing endpoints, pick the right data model.
 
-| Mô hình | Request minh họa | Khi phù hợp | Điều cần công bố |
+| Model | Illustrative request | When appropriate | What must be published |
 |---|---|---|---|
-| **Body nhị phân trực tiếp** | `PUT /v1/files/f_17` với `Content-Type: image/png` | Client đã biết tài nguyên đích; nội dung là một file | Kiểu nội dung, kích thước, validator, quyền, điều kiện ghi đè. |
-| **Multipart form-data** | `POST /v1/attachments` với `Content-Type: multipart/form-data; boundary=...` | Một request chứa file cùng nhiều trường, hoặc nhiều file | Tên part, số lượng part, MIME của từng part, schema metadata, tính nguyên tử. |
-| **JSON chứa tham chiếu file** | `POST /v1/documents` gửi `{"uploadId":"..."}` | File đã upload hoặc nằm trong kho riêng; bước nghiệp vụ sau chỉ tham chiếu | Ai sở hữu upload, TTL, trạng thái quét, quyền liên kết vào tài nguyên đích. |
-| **Upload từng phần có trạng thái** | `POST /v1/upload-sessions`, rồi `PUT /v1/upload-sessions/{id}/parts/{n}` | File lớn, mạng yếu, cần retry từng phần | Kích thước part, thứ tự, checksum, hoàn tất, session TTL và xử lý trùng. |
-| **Upload trực tiếp lên object storage** | API cấp thông tin upload, client chuyển bytes đến storage | Giảm băng thông/CPU qua application server | URL ký, phương thức/header bị ràng buộc, thời hạn, xác nhận và quét lại. |
-| **Download file** | `GET /v1/files/f_17/content` | Client cần bytes của file đã được phép công bố | MIME, tên gợi ý, phạm vi bytes, cache, version, quyền và cách xử lý lỗi. |
+| **Direct binary body** | `PUT /v1/files/f_17` with `Content-Type: image/png` | Client knows the target resource; payload is one file | Content type, size, validator, permissions, overwrite preconditions. |
+| **Multipart form-data** | `POST /v1/attachments` with `Content-Type: multipart/form-data; boundary=...` | One request carrying file(s) plus fields | Part names, part counts, per-part MIME, metadata schema, atomicity. |
+| **JSON with file reference** | `POST /v1/documents` sending `{"uploadId":"..."}` | File already uploaded or in a separate store; business step only links it | Upload ownership, TTL, scan status, permission to link to target resource. |
+| **Stateful chunked upload** | `POST /v1/upload-sessions`, then `PUT /v1/upload-sessions/{id}/parts/{n}` | Large files, flaky networks, per-part retry needed | Part size, order, checksums, completion, session TTL, duplicate handling. |
+| **Direct-to-object-storage upload** | API issues upload info; client sends bytes straight to storage | Offloads bandwidth/CPU from application server | Signed URL, bound method/headers, expiration, verification, scanning. |
+| **File download** | `GET /v1/files/f_17/content` | Client needs bytes of an authorized file | MIME, suggested filename, byte ranges, cache, version, authz, errors. |
 
-**Phân biệt quan trọng:** `multipart/form-data` là **media type của một thông điệp HTTP với các part**. “Multipart upload” của một dịch vụ object storage có thể là **giao thức lưu các đoạn byte qua nhiều request**. Hai khái niệm không tự tương thích và không thể dùng thay nhau nếu không có hợp đồng cụ thể.
+**Key distinction:** `multipart/form-data` is the **media type of a single HTTP message with parts**. “Multipart upload” in an object storage service may be a **protocol uploading byte chunks across multiple requests**. The two concepts are not automatically compatible and cannot be substituted without an explicit contract.
 
-Cũng không mặc định mọi file phải qua `POST multipart`. Nếu một API nhận đúng một file tại một URI đã định danh, `PUT` với binary body có thể đơn giản và dễ kiểm soát idempotency hơn.
+Nor must every file go through `POST multipart`. When an API receives a single file at an identified URI, `PUT` with a binary body can be simpler and easier to make idempotent.
 
-## 3. Cấu trúc multipart/form-data: một body, nhiều part
+## 3. Structure of multipart/form-data: One Body, Multiple Parts
 
-Theo RFC 7578, `multipart/form-data` dùng cú pháp multipart với **boundary** để phân tách các phần dữ liệu. `Content-Type` của request công bố boundary; mỗi part có header của riêng nó và body riêng.
+Per RFC 7578, `multipart/form-data` uses multipart syntax with a **boundary** separating data parts. Request `Content-Type` declares the boundary; each part has its own headers and body.
 
-Một request **minh họa** gửi PDF cùng dữ liệu mô tả:
+An **illustrative** request sending a PDF with descriptive metadata:
 
 ```http
 POST /v1/attachments HTTP/1.1
@@ -69,34 +69,34 @@ Content-Type: application/pdf
 --UploadBoundary7f2--
 ```
 
-Để dễ đọc, ví dụ không hiện rõ các ký tự CRLF dùng trong định dạng MIME thực tế, và `<binary PDF bytes>` chỉ là ký hiệu chỗ chứa bytes, **không phải dữ liệu PDF hợp lệ**. Một thư viện HTTP/browser sẽ mã hóa body và boundary theo quy tắc giao thức; không nên tự ghép request thô bằng phép nối chuỗi ở ứng dụng.
+For readability, this example omits the explicit CRLF line endings used in real MIME framing, and `<binary PDF bytes>` is merely a byte placeholder, **not valid PDF data**. An HTTP library or browser encodes boundaries and framing per protocol rules; never build raw multipart bodies via string concatenation in application code.
 
-### 3.1. Boundary là ranh giới giữa các part
+### 3.1. Boundary Separates Parts
 
-- Tham số `boundary=UploadBoundary7f2` ở `Content-Type` cho parser biết chuỗi đánh dấu các part.
-- Mỗi part mở đầu bằng `--UploadBoundary7f2`; dấu kết thúc multipart dùng `--UploadBoundary7f2--`.
-- Boundary phải phù hợp nội dung và không được xuất hiện như delimiter giả bên trong dữ liệu; thư viện multipart xử lý việc lựa chọn boundary.
-- Nếu client tự ghi `Content-Type: multipart/form-data` nhưng **không ghi boundary tương ứng với body**, server có thể không phân tích được.
+- The `boundary=UploadBoundary7f2` parameter in `Content-Type` tells the parser which delimiter separates parts.
+- Each part starts with `--UploadBoundary7f2`; the final terminator uses `--UploadBoundary7f2--`.
+- Boundaries must not collide with content inside part payloads; multipart libraries handle boundary selection.
+- If a client manually sets `Content-Type: multipart/form-data` **without the boundary matching the body**, the server will fail to parse it.
 
-**Với browser `FormData`:** thông thường để browser/fetch tự đặt `Content-Type` kèm boundary. Đừng ép thủ công header multipart không đầy đủ chỉ vì một endpoint nhận file.
+**With browser `FormData`:** normally let the browser/`fetch` set `Content-Type` with its boundary automatically. Never manually force an incomplete multipart header just because an endpoint accepts files.
 
-### 3.2. Content-Disposition mô tả từng part
+### 3.2. Content-Disposition Describes Each Part
 
-Mỗi part trong `multipart/form-data` cần trường `Content-Disposition: form-data` và tham số `name` tương ứng với tên form field. Ví dụ `name="file"` phải khớp tên được hợp đồng công bố; `filename="evidence.pdf"` là **tên file do client khai báo**, không phải chứng cứ file an toàn hoặc tồn tại.
+Each part in `multipart/form-data` needs `Content-Disposition: form-data` and a `name` parameter matching the published form field name. For example, `name="file"` must match the contract; `filename="evidence.pdf"` is **client-declared filename metadata**, not proof of file safety or existence.
 
-`filename` **có thể không xuất hiện** trong một số trường hợp. Đừng dựa vào sự có mặt của nó như điều kiện duy nhất để phân biệt file và text: server cần schema part, giới hạn và ngữ nghĩa đã thỏa thuận.
+`filename` **may be omitted** in some cases. Do not rely solely on its presence to distinguish files from text fields: the server needs part schemas, limits, and agreed semantics.
 
-Lưu ý về chuẩn: đối với **multipart/form-data**, RFC 7578 không cho dùng tham số `filename*` theo kiểu mở rộng của RFC 5987/8187. Cần xử lý encoding của tên file theo quy tắc multipart và hợp đồng với các client được hỗ trợ. Điều này **khác** với `filename*` trong **response header `Content-Disposition` khi download**, được thảo luận ở phần sau.
+Standard note: for **multipart/form-data**, RFC 7578 forbids using the RFC 5987/8187 `filename*` extended parameter syntax. Handle filename encoding per multipart rules and supported client conventions. This **differs** from `filename*` in the **download `Content-Disposition` response header**, discussed later.
 
-### 3.3. Mỗi part có thể có Content-Type riêng
+### 3.3. Each Part Can Have Its Own Content-Type
 
-Một part `metadata` ở ví dụ là JSON, nên có `Content-Type: application/json`. Part `file` được client khai là `application/pdf`. Một field text thường có thể ở dạng `text/plain` hoặc sử dụng kiểu mặc định được định nghĩa; **charset** của text cần rõ khi hỗ trợ nhiều ngôn ngữ.
+The `metadata` part in the example is JSON, so it carries `Content-Type: application/json`. The `file` part is declared by the client as `application/pdf`. Plain text fields may use `text/plain` or the defined default; text **charset** must be clear when supporting multiple languages.
 
-`Content-Type` của **toàn request** là `multipart/form-data`, còn `Content-Type` của **part** là định dạng dữ liệu bên trong part. Server không được chỉ nhìn request-level Content-Type rồi giả định mọi part là text hoặc mọi part là PDF.
+Request-level `Content-Type` is `multipart/form-data`, whereas **part-level** `Content-Type` describes the data inside that part. The server must not inspect only the request-level Content-Type and assume all parts are text or all parts are PDF.
 
-### 3.4. Các field trùng tên và nhiều file
+### 3.4. Repeated Field Names and Multiple Files
 
-Một form có thể gửi nhiều part cùng `name="files"`:
+A form may send multiple parts sharing `name="files"`:
 
 ```text
 Content-Disposition: form-data; name="files"; filename="front.jpg"
@@ -110,39 +110,39 @@ Content-Type: image/jpeg
 ...bytes...
 ```
 
-RFC 7578 cho phép nhiều file qua các part dùng cùng tên. API phải quy định **field được lặp bao nhiêu lần**, thứ tự có ý nghĩa không và cách map thành mảng; không mặc định parser nào cũng xử lý field lặp giống nhau.
+RFC 7578 allows multiple files via parts sharing the same name. The API must specify **how many times a field may repeat**, whether order matters, and how it maps to an array; never assume all parsers handle repeated fields identically.
 
-Với trường chỉ được xuất hiện một lần như `caseId`, hãy định nghĩa điều gì xảy ra nếu client gửi hai part `caseId` khác nhau: từ chối request mơ hồ thường an toàn hơn “lấy giá trị đầu/cuối” tùy thư viện.
+For single-valued fields like `caseId`, define what happens if a client sends two differing `caseId` parts: rejecting ambiguous requests is usually safer than letting libraries pick the first or last value.
 
-## 4. Định nghĩa ranh giới của các part trong hợp đồng
+## 4. Defining Part Boundaries in the Contract
 
-Một request multipart không tự cung cấp tất cả thông tin cần thiết cho validation. Hãy xây một **ma trận part**.
+A multipart request does not itself declare all validation rules. Build a **part matrix**.
 
-| Part | Bắt buộc? | Kiểu nội dung | Số lượng | Ý nghĩa/validation |
+| Part | Required? | Content type | Count | Meaning/validation |
 |---|---:|---|---:|---|
-| `file` | Có | `application/pdf` hoặc `image/jpeg`, `image/png` | 1 | Bytes tài liệu chính; giới hạn 10 MiB trong hợp đồng ví dụ. |
-| `documentType` | Có | Text UTF-8 | 1 | Enum `IDENTITY_PROOF`, `ADDRESS_PROOF`. |
-| `metadata` | Không | `application/json` | 0–1 | Object có `caseId` và mô tả; nếu có phải hợp lệ. |
-| `attachments` | Không | JPEG/PNG | 0–3 | Ảnh đính kèm; tổng byte của request vẫn bị giới hạn. |
+| `file` | Yes | `application/pdf` or `image/jpeg`, `image/png` | 1 | Main document bytes; 10 MiB cap in example contract. |
+| `documentType` | Yes | UTF-8 text | 1 | Enum `IDENTITY_PROOF`, `ADDRESS_PROOF`. |
+| `metadata` | No | `application/json` | 0–1 | Object with `caseId` and description; must be valid if present. |
+| `attachments` | No | JPEG/PNG | 0–3 | Supporting images; total request bytes still capped. |
 
-**Các ngưỡng ở bảng chỉ là giả định ví dụ**, cần xác nhận với yêu cầu sản phẩm và hạ tầng. “File tối đa 10 MiB” phải quy định chính xác `MiB = 1.048.576 byte`, đồng thời cân nhắc giới hạn request tổng vì multipart còn có boundary, header và các field phụ.
+**Thresholds in the table are illustrative assumptions**, to be confirmed against product and infrastructure requirements. “Max 10 MiB file” must specify exact `MiB = 1,048,576 bytes`, while also capping total request size since multipart adds boundaries, headers, and extra fields.
 
-Bản mô tả cần trả lời thêm:
+The specification must also answer:
 
-- Những part không nhận biết bị từ chối hay bỏ qua? Có cho client mở rộng trong tương lai không?
-- Part `metadata` có thể mang JSON `null` không? Nếu thiếu khác thế nào với `{}`?
-- Nếu gửi `file` rỗng (0 byte) thì chấp nhận hay từ chối?
-- Tên file chứa Unicode, dấu `/` hoặc `\` được xử lý thế nào?
-- Thứ tự các part có bị ràng buộc không? Thường không nên nếu không có lý do bắt buộc.
-- Toàn request phải thành công nguyên tử hay có thể chấp nhận từng file và trả kết quả riêng?
+- Are unrecognized parts rejected or ignored? Can clients send future extensions?
+- Can the `metadata` part carry JSON `null`? How does omitting it differ from `{}`?
+- Is an empty (0-byte) `file` accepted or rejected?
+- How are filenames with Unicode, `/`, or `\` handled?
+- Is part ordering constrained? Usually avoid requiring part order unless strictly necessary.
+- Must the whole request succeed atomically, or can individual files succeed with per-part results?
 
-Chú ý **tính nguyên tử nghiệp vụ**: HTTP không tự áp đặt rằng một request multipart chứa ba file phải được lưu hoặc từ chối cả ba. Nếu hợp đồng yêu cầu “tất cả hoặc không gì”, server phải thực thi bằng staging và commit/cleanup phù hợp. Nếu cho phép thành công từng file, phải thiết kế response liệt kê trạng thái cho từng phần một cách minh bạch, không trả `201` làm như tất cả đều thành công.
+Note **business atomicity**: HTTP does not automatically enforce all-or-nothing across three files in one multipart request. If the contract demands “all or nothing”, the server must stage and commit/clean up accordingly. If partial success is allowed, design a transparent per-part status response instead of returning `201` as if everything succeeded.
 
-## 5. Mô tả multipart trong OpenAPI
+## 5. Describing Multipart in OpenAPI
 
-OpenAPI cho phép mô tả `multipart/form-data` qua `requestBody.content`, schema của những part và `encoding` để công bố kiểu nội dung ở từng phần.
+OpenAPI describes `multipart/form-data` via `requestBody.content`, part schemas, and `encoding` to declare per-part content types.
 
-Ví dụ **OpenAPI 3.1 rút gọn**:
+Abbreviated **OpenAPI 3.1** example:
 
 ```yaml
 openapi: 3.1.0
@@ -152,7 +152,7 @@ info:
 paths:
   /v1/attachments:
     post:
-      summary: Upload tài liệu cho một hồ sơ
+      summary: Upload documents for a case
       requestBody:
         required: true
         content:
@@ -192,35 +192,35 @@ paths:
                 contentType: image/jpeg, image/png
       responses:
         "201":
-          description: Tài nguyên đính kèm đã được tạo
+          description: Attachment resource created
           headers:
             Location:
-              description: URI của tài nguyên đính kèm
+              description: URI of the created attachment resource
               schema:
                 type: string
         "400":
-          description: Cấu trúc multipart không hợp lệ
+          description: Invalid multipart structure
         "413":
-          description: Request vượt giới hạn kích thước
+          description: Request exceeds size limit
         "415":
-          description: Kiểu nội dung không được hỗ trợ
+          description: Unsupported media type
         "422":
-          description: Dữ liệu hiểu được nhưng không hợp lệ
+          description: Data understood yet invalid
 ```
 
-`format: binary` là quy ước OpenAPI phổ biến để mô tả dữ liệu file; việc mã hóa thực tế được quyết định bởi `multipart/form-data` cùng part và thư viện client. Chuỗi `contentType` chứa danh sách lựa chọn trong `encoding` ở ví dụ là cách mô tả các kiểu mà part có thể nhận theo OpenAPI.
+`format: binary` is the standard OpenAPI convention for file data; actual wire framing comes from `multipart/form-data` and client libraries. The comma-separated `contentType` list under `encoding` in this example shows how OpenAPI lists accepted types for a part.
 
-**OpenAPI không tự kiểm tra bytes độc hại, giới hạn kích thước toàn request hay quét virus.** Hợp đồng cần mô tả các yêu cầu đó bằng quy tắc bổ sung, middleware và validation phía server. Cũng cần kiểm thử client codegen đang dùng: không phải mọi công cụ đều xử lý metadata part JSON, Unicode filename hoặc part lặp tên giống nhau.
+**OpenAPI does not check for malicious bytes, enforce total request size limits, or scan for malware.** The contract must back these up with additional rules, middleware, and server-side validation. Also test your client codegen: tools vary in how they handle JSON metadata parts, Unicode filenames, and repeated part names.
 
-### 5.1. Cẩn thận khi đặt JSON trong multipart
+### 5.1. Watch Out When Placing JSON Inside Multipart
 
-Nếu `metadata` được công bố là một part `application/json`, server phải parse JSON và validate theo schema. Một form client gửi text field `metadata` chứa chuỗi `{"caseId":"case_42"}` nhưng mặc định part là text không nhất thiết được server hiểu như JSON. Hai bên phải thống nhất **part-level media type**.
+If `metadata` is published as an `application/json` part, the server must parse JSON and validate its schema. A form client sending a text field `metadata` containing string `{"caseId":"case_42"}` with a default text type will not automatically be parsed as JSON by every server. Both sides must agree on **part-level media types**.
 
-Với metadata đơn giản gồm vài chuỗi, có thể đặt mỗi field thành một part text. Với object lồng phức tạp, một part JSON hoặc bước POST JSON riêng thường rõ ràng hơn. Đừng trộn tùy tiện kiểu truyền chỉ vì framework cho phép tự ép kiểu.
+For simple metadata of a few strings, separate text parts work well. For deeply nested objects, a JSON part or a separate JSON POST step is usually clearer. Avoid mixing wire formats casually just because a framework auto-coerces.
 
-## 6. Upload đồng bộ: tạo tài nguyên và trả 201 Created
+## 6. Synchronous Upload: Creating the Resource and Returning 201 Created
 
-Giả sử server nhận, kiểm tra kích thước/kiểu, xác thực và lưu file vào kho cách ly trước khi công bố nội dung. Khi bản ghi **attachment resource** được tạo xong, API có thể trả:
+Suppose the server receives, checks size/type, authenticates, and stores the file in quarantine before publishing content. Once the **attachment resource** record is created, the API can return:
 
 ```http
 HTTP/1.1 201 Created
@@ -240,28 +240,28 @@ Cache-Control: private, no-store
 }
 ```
 
-Ở đây `201` nói rằng **tài nguyên attachment đã được tạo**, **không** khẳng định file đã được phép tải công khai hay đã qua bước kiểm tra an toàn. `status: PENDING_SCAN` phải có ngữ nghĩa riêng và đường theo dõi.
+Here `201` states that **the attachment resource was created**, **not** that the file is publicly downloadable or cleared by security scans. `status: PENDING_SCAN` must have its own documented semantics and tracking link.
 
-Client có thể `GET /v1/attachments/att_501` để đọc trạng thái; chỉ khi server công bố `READY` theo chính sách thì liên kết `content` mới xuất hiện hoặc trả nội dung tải được.
+The client can `GET /v1/attachments/att_501` to poll status; only when the server reports `READY` per policy does the `content` link appear or serve downloadable bytes.
 
-### 6.1. Location định danh tài nguyên mới
+### 6.1. `Location` Identifies the Newly Created Resource
 
-`Location` trên `201 Created` chỉ URI của tài nguyên chính được tạo. Nếu POST vào collection `/v1/attachments`, nên trả URI cụ thể `/v1/attachments/att_501`; không bắt client tự đoán vị trí bằng cách nối ID hoặc lưu URI kho nội bộ.
+`Location` on `201 Created` gives the URI of the main created resource. If POSTing to `/v1/attachments`, return `/v1/attachments/att_501`; never force clients to guess paths by concatenating IDs or expose internal storage bucket URIs.
 
-Đừng trả đường dẫn như `http://storage.internal/bucket/key` nếu client công khai chỉ có thể gọi `https://api.example.test`. Gateway phải tạo URL công khai đáng tin cậy hoặc dùng relative URI đúng; không lấy host không xác minh từ input client để ghép `Location`.
+Never return internal URLs like `http://storage.internal/bucket/key` when public clients can only reach `https://api.example.test`. The gateway must construct trusted public URLs or use valid relative URIs—never build `Location` from unverified client `Host` headers.
 
-### 6.2. Khi nào trả 200, 204 hoặc 201?
+### 6.2. When to Return 200, 204, or 201?
 
-- `POST` tạo attachment resource mới: `201` thường phù hợp.
-- `PUT` ghi mới tại URI đích và tài nguyên mới được tạo: `201` theo HTTP.
-- `PUT` thay thế trạng thái một tài nguyên đã tồn tại: `200` hoặc `204` thường phù hợp theo HTTP.
-- `202` nếu request **đã được tiếp nhận nhưng chưa hoàn tất** theo ý nghĩa của thao tác đã yêu cầu; cần cung cấp cách theo dõi kết quả.
+- `POST` creating a new attachment resource: `201` usually fits.
+- `PUT` writing to a target URI where no resource existed before: `201` per HTTP.
+- `PUT` replacing an existing resource's state: `200` or `204` usually fits per HTTP.
+- `202` if the request **was accepted yet not yet completed** per the requested operation's semantics; provide a way to track completion.
 
-Chọn theo **điều server có thể bảo đảm tại thời điểm trả response**, không chỉ vì đã bắt đầu nhận bytes.
+Choose based on **what the server can guarantee when returning the response**, not merely because bytes started arriving.
 
-## 7. Upload nhị phân trực tiếp: PUT tới URI đã định danh
+## 7. Direct Binary Upload: PUT to an Identified URI
 
-Khi chỉ gửi **một file** và client biết URI đích, có thể dùng PUT:
+When uploading **a single file** and the client knows the target URI, PUT can be used:
 
 ```http
 PUT /v1/files/file_901/content HTTP/1.1
@@ -273,33 +273,33 @@ If-None-Match: *
 <PNG binary bytes>
 ```
 
-`If-None-Match: *` là precondition có thể dùng để yêu cầu **chỉ tạo khi tài nguyên đích chưa có representation hiện tại**. Nếu điều kiện không thỏa, server có thể trả `412 Precondition Failed`. Phải phân biệt `/v1/files/file_901/content` với metadata `/v1/files/file_901` và nói rõ có cho phép tạo content riêng không.
+`If-None-Match: *` is a precondition requesting **create only if the target resource has no current representation**. If unsatisfied, the server returns `412 Precondition Failed`. Distinguish `/v1/files/file_901/content` from metadata `/v1/files/file_901` and clarify whether standalone content creation is allowed.
 
-PUT có ngữ nghĩa **idempotent** trong HTTP: nhiều request giống nhau tới cùng đích có cùng tác động dự định. Nhưng không suy ra có thể lặp PUT vô hạn mà không xem xét:
+PUT has **idempotent** semantics in HTTP: identical requests to the same target share the same intended effect. Still, do not assume PUT can be retried blindly without care:
 
-- Nếu request dùng `If-None-Match: *` và lần đầu đã tạo thành công, retry có thể nhận `412`. Điều đó **không tự chứng minh** lần đầu là request đã tạo; caller khác cũng có thể đã tạo tài nguyên.
-- Nếu PUT ghi đè file đã tồn tại, cần `If-Match` hoặc chính sách versioning để tránh mất cập nhật đồng thời.
-- Quét an toàn, sự kiện, log và downstream processing có thể có hiệu ứng phụ; backend phải thiết kế tránh xử lý lặp ngoài chủ đích.
-- Content-Type phải phản ánh dữ liệu được phép, không phải mọi byte tùy ý được đặt nhãn `image/png` đều được chấp nhận.
+- If using `If-None-Match: *` and the first call succeeded, a retry returns `412`. That **does not by itself prove** the first call created it; another caller might have created it first.
+- If PUT overwrites existing files, use `If-Match` or versioning policies to prevent concurrent lost updates.
+- Security scans, events, logs, and downstream pipelines can have side effects; backend logic must prevent unintended duplicate processing.
+- `Content-Type` must match allowed data; do not accept arbitrary bytes labeled `image/png`.
 
-### 7.1. Tính toàn vẹn và checksum
+### 7.1. Integrity and Checksums
 
-Nếu rủi ro file bị hỏng trên đường truyền hoặc khi lưu là đáng kể, API có thể công bố checksum/digest. Ví dụ `Content-Digest` theo RFC 9530 cho phép mô tả giá trị băm nội dung bằng cú pháp Structured Fields, và server có thể so sánh với bytes thực tế.
+When file corruption in transit or storage is a material risk, an API can publish checksums/digests. For instance, `Content-Digest` per RFC 9530 describes content hashes using Structured Fields syntax, which the server compares against actual received bytes.
 
-Một ví dụ **ký hiệu**, không phải header hoàn chỉnh sẵn dùng:
+A **conceptual** flow (not a ready-to-paste header):
 
 ```text
-Client tính SHA-256 trên đúng bytes sẽ gửi.
-Client đính kèm Content-Digest với giá trị băm Base64 theo RFC 9530.
-Server tính lại trên nội dung thực nhận và so sánh trước khi xác nhận.
-Nếu mismatch, từ chối và không công bố file.
+Client computes SHA-256 over the exact bytes to send.
+Client attaches Content-Digest with Base64 digest per RFC 9530.
+Server recomputes over received bytes and compares before confirming.
+If mismatch, reject and do not publish the file.
 ```
 
-**Checksum không chứng minh file an toàn** và không thay thế TLS hay xác thực. Hash trùng chỉ cho biết dữ liệu khớp theo thuật toán và phạm vi bytes đã định nghĩa. Với nén, biến đổi ảnh hoặc lưu định dạng khác, phải quy định hash trên **bytes upload** hay **bytes canonical sau biến đổi**.
+**Checksums do not prove a file is safe** and do not replace TLS or authentication. Matching hashes only verify byte integrity for the defined algorithm and scope. If files undergo compression, image transformation, or re-encoding, specify whether the hash applies to **uploaded bytes** or **post-transform canonical bytes**.
 
-## 8. 202 Accepted: bytes đã nhận nhưng quy trình chưa hoàn tất
+## 8. 202 Accepted: Bytes Received, Yet Processing Unfinished
 
-Một hệ thống có thể cần quét malware, bóc tách metadata, xử lý OCR hoặc tạo thumbnail trước khi tệp dùng được. Nếu API nhận một **yêu cầu xử lý tài liệu** nhưng chưa hoàn thành công việc được yêu cầu, `202 Accepted` có thể phù hợp:
+A system may need to scan for malware, extract metadata, run OCR, or generate thumbnails before the file is usable. When an API accepts a **document-processing request** without completing the requested work yet, `202 Accepted` may fit:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -314,9 +314,9 @@ Cache-Control: private, no-store
 }
 ```
 
-**Lưu ý:** `Location` trong phản hồi `202` được dùng làm **URI theo dõi theo quy ước API minh bạch**, không phải ngữ nghĩa phổ quát mặc định của RFC 9110 cho mọi response 202. Một API khác có thể đặt URI trạng thái trong body hoặc `Link`.
+**Note:** `Location` in `202` here serves as a **monitoring URI per explicit API convention**, not a universal default mandate of RFC 9110 for every 202 response. Another API might place the status URI in the body or a `Link` header.
 
-Khi client gọi `GET /v1/operations/op_811`:
+When the client calls `GET /v1/operations/op_811`:
 
 ```http
 HTTP/1.1 200 OK
@@ -330,7 +330,7 @@ Cache-Control: private, no-store
 }
 ```
 
-Khi xong:
+When finished:
 
 ```http
 HTTP/1.1 200 OK
@@ -344,51 +344,51 @@ Cache-Control: private, no-store
 }
 ```
 
-`200 OK` của GET trạng thái chỉ xác nhận **việc đọc operation thành công**; kết quả xử lý nằm ở `status`. `FAILED` có thể là trạng thái cuối được trả trong body `200` nếu API đọc trạng thái vẫn hoạt động bình thường.
+`200 OK` on GET status only confirms **reading the operation succeeded**; processing outcome lives inside `status`. `FAILED` can be a terminal status returned inside a `200` body if the status API itself works normally.
 
-### 8.1. Quarantine trước khi phát hành
+### 8.1. Quarantine Before Publishing
 
-Một quy trình upload an toàn thường gồm:
+A secure upload workflow typically includes:
 
 ```mermaid
 flowchart TD
-    A[Client gửi bytes và metadata] --> B[Gateway: xác thực, size/rate limits]
-    B --> C[Server parse multipart và validate schema]
-    C --> D[Stream đến vùng staging/quarantine]
-    D --> E[Kiểm tra signature, loại file, checksum]
-    E --> F[Quét và xử lý theo chính sách]
-    F --> G{Đạt kiểm tra?}
-    G -- Không --> H[REJECTED; từ chối công bố và dọn staging]
-    G -- Có --> I[Commit metadata và trạng thái READY]
-    I --> J[Cho phép download theo quyền]
+    A[Client sends bytes and metadata] --> B[Gateway: auth, size/rate limits]
+    B --> C[Server parses multipart and validates schema]
+    C --> D[Stream to staging/quarantine zone]
+    D --> E[Verify signature, file type, checksum]
+    E --> F[Scan and process per policy]
+    F --> G{Passed checks?}
+    G -- No --> H[REJECTED; refuse publication and clean staging]
+    G -- Yes --> I[Commit metadata and READY status]
+    I --> J[Allow authorized downloads]
 ```
 
-Sơ đồ tách **tiếp nhận bytes**, **xử lý an toàn** và **công bố tài nguyên**. Khi cần xử lý bất đồng bộ, API phải nói rõ trạng thái trung gian và thời gian lưu file staging. Nếu request bị ngắt giữa chừng, server cần cleanup phần upload dở, không để object chưa kiểm tra trở thành file công khai.
+This diagram separates **receiving bytes**, **safe processing**, and **publishing the resource**. For async processing, document intermediate states and staging retention windows. If a request disconnects mid-upload, the server must clean up partial uploads so unverified objects never become public.
 
-## 9. Kiểm tra hợp lệ cho file: không tin tên file và MIME do client khai
+## 9. Validating Files: Never Trust Client-Declared Filenames and MIME Types
 
-Một file upload là đầu vào **không tin cậy**, kể cả khi đến từ một client thuộc tổ chức. Parser, bộ giải nén, thư viện đọc ảnh/PDF, antivirus và pipeline OCR đều có thể gặp dữ liệu sai định dạng hoặc bị cố tình tạo để khai thác lỗi.
+Any uploaded file is **untrusted input**, even from an organizational client. Parsers, decompressors, image/PDF libraries, antivirus engines, and OCR pipelines can all encounter malformed or crafted exploit payloads.
 
-### 9.1. Các lớp validation
+### 9.1. Validation Layers
 
-| Lớp kiểm tra | Ví dụ | Vì sao cần |
+| Check layer | Example | Why needed |
 |---|---|---|
-| **Authentication/authorization** | Caller có quyền thêm tệp vào `case_42` không? | Ngăn ghi vào hồ sơ người khác. |
-| **Giới hạn HTTP** | Content length, tổng bytes stream, số header, thời gian upload | Chống quá tải và request kéo dài. |
-| **Cú pháp multipart** | Boundary hợp lệ, part header, part count, không có field mơ hồ | Tránh parser hiểu sai hoặc chấp nhận nội dung lạ. |
-| **Schema metadata** | `caseId` đúng kiểu, `documentType` trong enum | Giữ đúng hợp đồng nghiệp vụ. |
-| **Kích thước part** | File chính tối đa 10 MiB, số ảnh phụ tối đa 3 | Giới hạn RAM, disk và chi phí. |
-| **Kiểu file được phép** | Chỉ PDF, JPEG hoặc PNG tùy use case | Giảm bề mặt tấn công. |
-| **Dấu hiệu bytes/file structure** | Kiểm tra magic bytes, parser an toàn, nội dung thực | Chống đổi phần mở rộng hoặc MIME giả. |
-| **Quét an toàn** | Malware scan, chính sách đối với script/macro/active content | Ngăn công bố nội dung nguy hiểm. |
-| **Quy tắc nghiệp vụ** | Số giấy tờ, kích thước ảnh, số trang tối đa | Dữ liệu dùng được trong quy trình. |
-| **Vòng đời** | Staging → scanning → ready/rejected, TTL | Không công bố tệp chưa duyệt hoặc bỏ quên file dở. |
+| **Authentication/authorization** | May the caller add files to `case_42`? | Prevent writing into someone else's case. |
+| **HTTP limits** | Content length, total streamed bytes, header count, upload timeout | Defend against overload and slowloris uploads. |
+| **Multipart syntax** | Valid boundary, part headers, part counts, no ambiguous fields | Avoid parser confusion or smuggling. |
+| **Metadata schema** | Valid `caseId` type, `documentType` in enum | Enforce business contract. |
+| **Part sizes** | Main file max 10 MiB, max 3 supporting images | Bound RAM, disk, and cost. |
+| **Allowed file types** | Only PDF, JPEG, or PNG per use case | Reduce attack surface. |
+| **Byte signatures/structure** | Magic bytes, safe parsers, actual content inspection | Defeat spoofed extensions or fake MIME headers. |
+| **Safety scanning** | Malware scan, policies on scripts/macros/active content | Prevent publishing dangerous payloads. |
+| **Business rules** | Document numbers, image dimensions, max page counts | Ensure usable data for workflows. |
+| **Lifecycle** | Staging → scanning → ready/rejected, TTL | Never publish unvetted files or leak abandoned ones. |
 
-**Tên file, extension và Content-Type của part chỉ là dữ liệu do client khai.** Server phải tự thực hiện kiểm tra tương xứng rủi ro. Không chỉ kiểm tra extension `.pdf` rồi chấp nhận bytes bất kỳ. Cũng không chỉ kiểm tra vài magic bytes mà bỏ qua cấu trúc/độc tính của phần còn lại.
+**Filenames, extensions, and part `Content-Type` headers are merely client claims.** The server must inspect contents proportionally to risk. Never check only `.pdf` extensions and accept arbitrary bytes, nor check only a few magic bytes while ignoring dangerous structure in the rest of the file.
 
-### 9.2. Filename phải được xem là metadata không tin cậy
+### 9.2. Treat Filenames as Untrusted Metadata
 
-Client có thể gửi:
+Clients can send:
 
 ```text
 ../../admin.csv
@@ -398,53 +398,53 @@ evidence.pdf.exe
 report<script>.html
 ```
 
-Server nên lưu file bằng **storage key do server sinh**, ví dụ `att_501/blob`, không dùng trực tiếp `filename` của client làm path trên filesystem. Tên gốc nếu được lưu chỉ phục vụ hiển thị/tải xuống, sau khi đã giới hạn độ dài, chuẩn hóa theo chính sách và xử lý an toàn các ký tự nguy hiểm.
+The server should store files under a **server-generated storage key**, such as `att_501/blob`, never using the client's `filename` directly as a filesystem path. If retained, the original name serves only display/download purposes after length capping, normalization per policy, and stripping/escaping dangerous characters.
 
-Cần chống path traversal, ghi đè file, ký tự điều khiển, Unicode khó nhìn, tên thiết bị đặc biệt trên hệ điều hành và rò đường dẫn nội bộ. **Không được nối `filename` vào đường dẫn hệ thống rồi tin rằng đã an toàn vì dùng thư viện multipart.**
+Defend against path traversal, file overwrites, control characters, confusing Unicode, OS reserved device names, and leaking internal paths. **Never concatenate `filename` onto a system path and assume a multipart library made it safe.**
 
-### 9.3. Kiểm soát file nén và dữ liệu phức tạp
+### 9.3. Controlling Compressed Files and Complex Payloads
 
-Một tệp ZIP nhỏ có thể giải nén thành dung lượng rất lớn (*decompression bomb*); PDF/ảnh có thể chứa cấu trúc khiến parser tiêu thụ nhiều CPU/RAM. Khi xử lý:
+A tiny ZIP can decompress into massive output (*decompression bomb*); PDFs/images can contain structures triggering excessive CPU/RAM in parsers. When processing:
 
-- Giới hạn tổng bytes sau giải nén, số file con, độ sâu thư mục và thời gian CPU.
-- Dùng thư viện parser được cập nhật, chạy với quyền tối thiểu và cô lập khi thích hợp.
-- Không mở tệp đã upload bằng phần mềm hoặc dịch vụ có đặc quyền không cần thiết.
-- Nếu cho phép ZIP, xác thực lại đường dẫn entry bên trong, không ghi đè file ngoài thư mục đích.
-- Với CSV hoặc spreadsheet được xuất lại cho người dùng, cân nhắc nguy cơ **formula injection** nếu dữ liệu do người dùng cung cấp có thể được phần mềm bảng tính diễn giải thành công thức.
+- Cap total decompressed bytes, entry counts, directory depth, and CPU time.
+- Use up-to-date parsing libraries running with least privilege and sandboxing when appropriate.
+- Never open uploaded files with over-privileged software or services.
+- When accepting ZIPs, validate internal entry paths to prevent writing outside target directories (Zip Slip).
+- For CSVs or spreadsheets exported back to users, watch for **formula injection** if user-supplied values can be interpreted as formulas by spreadsheet apps.
 
-Các biện pháp cụ thể phụ thuộc loại nội dung; không có một bộ validation chung đủ cho mọi file.
+Exact controls depend on content type; no single validation routine covers all file formats.
 
-## 10. Giới hạn tài nguyên và lỗi khi upload
+## 10. Resource Limits and Errors During Uploads
 
-Không thể dựa hoàn toàn vào `Content-Length` do client gửi. Một số request có thể stream, truyền theo framing khác hoặc cố khai sai kích thước. Hệ thống cần **đếm bytes thực nhận** và áp giới hạn tại các tầng phù hợp.
+You cannot rely solely on client-supplied `Content-Length`. Requests may stream with chunked framing or lie about size. The system must **count actual received bytes** and enforce limits at appropriate tiers.
 
-### 10.1. Những giới hạn cần đưa vào hợp đồng
+### 10.1. Limits to Include in the Contract
 
-- Kích thước **mỗi file**, tổng kích thước **mỗi request**, số part, kích thước từng text field, độ dài filename.
-- Số upload đồng thời mỗi user/tenant, băng thông, thời gian nhận bytes, thời gian xử lý.
-- Ngưỡng quota lưu trữ và chính sách xóa tài nguyên dở/thất bại.
-- Định dạng hỗ trợ, số trang hoặc pixel tối đa nếu có pipeline xử lý.
-- Hành vi khi hết quota hoặc file bị từ chối sau khi bytes đã truyền xong.
+- **Per-file** size, **total per-request** size, part count, text field sizes, filename length.
+- Concurrent uploads per user/tenant, bandwidth, upload timeout, processing timeout.
+- Storage quotas and cleanup policies for abandoned/failed uploads.
+- Supported formats, max page counts, or max pixel dimensions if processed.
+- Behavior when quota runs out or a file is rejected after bytes finish uploading.
 
-### 10.2. Mã trạng thái thường gặp
+### 10.2. Common Status Codes
 
-| Status | Tình huống phù hợp | Ghi chú cho client |
+| Status | Appropriate situation | Guidance for client |
 |---|---|---|
-| `400 Bad Request` | Multipart sai cú pháp, thiếu boundary/part bắt buộc theo hợp đồng | Sửa cấu trúc request. |
-| `401 Unauthorized` | Chưa xác thực | Không retry bytes liên tục nếu chưa có credential hợp lệ. |
-| `403 Forbidden` | Không có quyền upload vào đối tượng đích | Đừng suy ra biết ID hồ sơ là có quyền ghi. |
-| `404 Not Found` | Resource cha không tồn tại/không công bố | Không tiết lộ tồn tại của dữ liệu ngoài quyền. |
-| `409 Conflict` | Trùng yêu cầu/đang xử lý/xung đột trạng thái nghiệp vụ | Kiểm tra tình huống, không retry mù. |
-| `412 Precondition Failed` | `If-Match` hoặc điều kiện HTTP không thỏa | Lấy lại trạng thái/validator. |
-| `413 Content Too Large` | Request vượt giới hạn kích thước server cho phép | Không tiếp tục upload cùng file nếu không đổi điều kiện. |
-| `415 Unsupported Media Type` | Request/part có định dạng không hỗ trợ theo hợp đồng | Chọn kiểu nội dung hợp lệ. |
-| `422 Unprocessable Content` | Đã parse được nhưng file/schema/ý nghĩa không đạt quy tắc | Sửa file hoặc metadata. |
-| `429 Too Many Requests` | Quá hạn mức upload | Backoff; tôn trọng `Retry-After` khi có. |
-| `500`/`503`/`504` | Lỗi máy chủ hoặc trung gian | Có thể chưa rõ file đã được ghi chưa; tra cứu trạng thái trước khi gửi lại. |
+| `400 Bad Request` | Malformed multipart syntax, missing boundary/required part per contract | Fix request structure. |
+| `401 Unauthorized` | Unauthenticated | Do not keep retrying bytes without valid credentials. |
+| `403 Forbidden` | Unauthorized to upload to target object | Knowing a case ID does not grant write access. |
+| `404 Not Found` | Parent resource missing/hidden | Do not disclose existence of unauthorized data. |
+| `409 Conflict` | Duplicate request/in-progress/business state conflict | Check situation; do not retry blindly. |
+| `412 Precondition Failed` | `If-Match` or HTTP precondition failed | Fetch latest state/validator. |
+| `413 Content Too Large` | Request exceeds server size limit | Do not retry same file unchanged. |
+| `415 Unsupported Media Type` | Request or part has unsupported format per contract | Send valid content type. |
+| `422 Unprocessable Content` | Parsed successfully yet file/schema/semantics violate rules | Fix file or metadata. |
+| `429 Too Many Requests` | Upload rate limit exceeded | Back off; respect `Retry-After` if present. |
+| `500`/`503`/`504` | Server or intermediary failure | Uncertain if file was saved; query status before resending. |
 
-Không có một chuẩn bắt buộc phải dùng `400` hay `422` cho mọi lỗi validation; **hợp đồng API phải chọn và công bố một chính sách nhất quán**.
+No standard mandates `400` vs. `422` for every validation failure; **the API contract must pick and publish a consistent policy**.
 
-Khi lỗi có body, có thể dùng `application/problem+json` (RFC 9457):
+When errors carry a body, `application/problem+json` (RFC 9457) can be used:
 
 ```http
 HTTP/1.1 413 Content Too Large
@@ -460,13 +460,13 @@ Cache-Control: no-store
 }
 ```
 
-`maxBytes` ở đây là **extension member do API định nghĩa**; RFC 9457 không bắt buộc field này. Nếu server phát hiện vượt ngưỡng trước khi đọc hết body, nó có thể ngừng nhận/đóng kết nối theo khả năng giao thức; client không nên mặc định sẽ luôn nhận được JSON lỗi đẹp sau mọi lần upload bị từ chối.
+`maxBytes` here is an **API-defined extension member**; RFC 9457 does not require it. If the server detects an exceeded threshold before finishing reading the body, it may abort/close the connection per protocol mechanics; clients should not assume every rejected upload yields a neat JSON error body.
 
-## 11. Download: một response phải mô tả đúng bytes và cách sử dụng
+## 11. Download: A Response Must Accurately Describe Bytes and Usage
 
-Khi client tải tệp, server thường trả nội dung với `GET`. Response cần cho biết **kiểu tệp**, cách browser nên xử lý và chính sách cache.
+When clients download files, the server usually returns content on `GET`. Responses should state **file type**, how browsers should handle it, and caching policy.
 
-Ví dụ tải CSV:
+Example CSV download:
 
 ```http
 GET /v1/reports/r_501/content HTTP/1.1
@@ -485,45 +485,45 @@ X-Content-Type-Options: nosniff
 <CSV bytes>
 ```
 
-Ở đây `<CSV bytes>` chỉ là minh họa. Với một file thực tế, server truyền bytes đúng kiểu và độ dài/framing; không thêm JSON bao quanh rồi vẫn để `Content-Type: text/csv`.
+`<CSV bytes>` is illustrative. For real files, stream bytes matching the declared type and length/framing; never wrap CSV inside JSON while still claiming `Content-Type: text/csv`.
 
-### 11.1. Content-Type là loại biểu diễn trả về
+### 11.1. Content-Type Is the Returned Representation Type
 
-`Content-Type: application/pdf`, `image/png`, `text/csv` hoặc `application/octet-stream` cho biết kiểu dữ liệu. Nếu server không biết loại thực tế, `application/octet-stream` có thể phù hợp để biểu diễn binary chung, nhưng **không biến bytes không an toàn thành an toàn**.
+`Content-Type: application/pdf`, `image/png`, `text/csv`, or `application/octet-stream` identifies the payload type. If the server does not know the exact type, `application/octet-stream` can represent generic binary data, yet **does not make unsafe bytes safe**.
 
-Khi hệ thống cho phép người dùng upload HTML/SVG và tải lại qua origin ứng dụng, có nguy cơ nội dung được trình duyệt thực thi trong bối cảnh bảo mật của site. Cần cân nhắc `attachment`, `nosniff`, origin riêng và chính sách nội dung phù hợp; không chỉ dựa vào extension.
+When systems let users upload HTML/SVG and serve them back on the application origin, browsers may execute scripts inside the site's security context. Consider `attachment`, `nosniff`, a separate sandboxed origin, and strict content policies rather than trusting extensions.
 
-### 11.2. Content-Disposition: inline hay attachment?
+### 11.2. Content-Disposition: Inline or Attachment?
 
-| Giá trị | Ý nghĩa thực tế thường gặp | Cần cân nhắc |
+| Value | Common practical meaning | Considerations |
 |---|---|---|
-| `Content-Disposition: inline` | Trình duyệt có thể hiển thị trực tiếp nếu hỗ trợ | Chỉ dùng với loại nội dung được phép và đã cân nhắc rủi ro active content. |
-| `Content-Disposition: attachment` | Gợi ý browser lưu/tải xuống thay vì hiển thị nội tuyến | Phù hợp với báo cáo, chứng từ hoặc file cần tải về. |
-| `filename="report.csv"` | Tên tệp gợi ý khi tải | Browser có thể thay đổi/sanitise; không ép ghi đè file của người dùng. |
-| `filename*=UTF-8''...` | Cung cấp tên quốc tế hóa theo cú pháp HTTP response phù hợp | Phân biệt với `filename*` **không được dùng** trong part của `multipart/form-data` theo RFC 7578. |
+| `Content-Disposition: inline` | Browser may display directly if supported | Use only for allowed content types after evaluating active-content risks. |
+| `Content-Disposition: attachment` | Suggests browser save/download instead of inline rendering | Appropriate for reports, documents, or downloadable files. |
+| `filename="report.csv"` | Suggested download filename | Browsers may alter/sanitize it; cannot force overwriting user files. |
+| `filename*=UTF-8''...` | Supplies internationalized filename per HTTP response syntax | Distinguish from `filename*` **disallowed** inside `multipart/form-data` parts per RFC 7578. |
 
-Ví dụ tải tên có dấu:
+Example downloading an accented filename:
 
 ```http
 Content-Disposition: attachment; filename="bao-cao.csv"; filename*=UTF-8''b%C3%A1o-c%C3%A1o.csv
 ```
 
-Theo RFC 6266, `filename` và `filename*` giúp server cung cấp tên fallback ASCII và tên được mã hóa khi client hỗ trợ. Client vẫn nên **xử lý an toàn tên file nhận được**, không tin đường dẫn hoặc ký tự điều khiển từ server hay dữ liệu người dùng đã upload.
+Per RFC 6266, `filename` and `filename*` let servers supply both an ASCII fallback and an encoded filename for supporting clients. Clients should still **handle received filenames safely**, never trusting paths or control characters from servers or user-uploaded metadata.
 
-### 11.3. Content-Length, HEAD và ETag
+### 11.3. Content-Length, HEAD, and ETag
 
-- `Content-Length` cho biết độ dài nội dung theo quy tắc HTTP, phải khớp bytes thực tế khi được dùng; tránh giữ độ dài cũ sau khi nén/chuyển đổi.
-- `HEAD` cho phép hỏi metadata tương ứng GET mà không trả body; thích hợp khi client muốn biết kiểu file, kích thước, validator trước khi tải.
-- `ETag` hoặc `Last-Modified` giúp kiểm tra phiên bản file. Nếu file có thể thay đổi, URI và validator phải được thiết kế để tránh tải lẫn hai phiên bản.
-- `Cache-Control` quyết định việc cache; file riêng tư thường cần `private` hoặc `no-store` theo mức nhạy cảm, không mặc định cache công khai.
+- `Content-Length` indicates payload length per HTTP rules and must match transmitted bytes when sent; avoid keeping an uncompressed length after compression/transformation.
+- `HEAD` queries GET-equivalent metadata without a body; handy when clients want file type, size, or validators before downloading.
+- `ETag` or `Last-Modified` enables version checks. If files can change, design URIs and validators so two versions are never spliced together.
+- `Cache-Control` governs caching; private files usually need `private` or `no-store` per sensitivity, never defaulting to public caching.
 
-Một response `HEAD` có thể công bố `Content-Length` phản ánh body của GET tương ứng mà nó sẽ gửi nếu phương thức là GET; **HEAD không có response body**.
+A `HEAD` response can include the `Content-Length` corresponding to the GET body it would have sent; **`HEAD` has no response body**.
 
-## 12. Download theo khoảng byte: Range, 206 và 416
+## 12. Byte-Range Downloads: Range, 206, and 416
 
-Với file lớn, client có thể muốn tiếp tục tải từ chỗ bị ngắt. HTTP hỗ trợ **range requests** khi server công bố và thực thi đúng.
+For large files, clients may want to resume interrupted downloads. HTTP supports **range requests** when advertised and implemented properly.
 
-Client yêu cầu 1 KiB đầu:
+Client requests the first 1 KiB:
 
 ```http
 GET /v1/files/f_17/content HTTP/1.1
@@ -532,7 +532,7 @@ Authorization: Bearer <access_token>
 Range: bytes=0-1023
 ```
 
-Nếu file được chọn có tổng độ dài **5000 byte** và server hỗ trợ byte ranges, response minh họa:
+If the selected file is **5000 bytes** long and the server supports byte ranges, illustrative response:
 
 ```http
 HTTP/1.1 206 Partial Content
@@ -546,11 +546,11 @@ Cache-Control: private, no-store
 <exactly 1024 bytes>
 ```
 
-`<exactly 1024 bytes>` là placeholder; response thực tế phải chứa chính xác 1024 byte. `Content-Range` cho biết **phạm vi bytes và tổng độ dài của biểu diễn đã chọn**. `206` không có nghĩa file lỗi hoặc upload chưa hoàn tất; nó nói rằng server trả một **phần nội dung được yêu cầu**.
+`<exactly 1024 bytes>` is a placeholder; actual responses must contain exact 1024 bytes. `Content-Range` reports **the byte range and total length of the selected representation**. `206` does not mean a broken file or incomplete upload; it states the server returned a **requested slice of the content**.
 
-### 12.1. Nếu phạm vi không thỏa
+### 12.1. When a Range Is Unsatisfiable
 
-Với file 5000 byte, request `Range: bytes=8000-9000` là không thỏa. Server có thể trả:
+For a 5000-byte file, `Range: bytes=8000-9000` is unsatisfiable. The server can return:
 
 ```http
 HTTP/1.1 416 Range Not Satisfiable
@@ -558,32 +558,32 @@ Content-Range: bytes */5000
 Cache-Control: private, no-store
 ```
 
-Không được trả `206` với phạm vi không tồn tại hoặc `Content-Length` không khớp body. Nếu server **bỏ qua Range**, một response `200 OK` với toàn bộ nội dung có thể phù hợp; client phải hiểu `200` lúc đó là bản đầy đủ và không nối bytes vào phần đã tải như thể đang nhận `206`.
+Never return `206` for a non-existent range or with a mismatched `Content-Length`. If the server **ignores `Range`**, returning `200 OK` with the full payload is valid; the client must recognize `200` as the complete file rather than appending bytes onto an earlier partial download as if it were `206`.
 
-### 12.2. If-Range và validator
+### 12.2. If-Range and Validators
 
-Nếu file có thể thay đổi giữa hai lần tải, client có thể dùng `If-Range` với **strong ETag** phù hợp để yêu cầu tiếp tục tải **chỉ khi biểu diễn vẫn cùng phiên bản**. Nếu điều kiện không thỏa, server gửi toàn bộ biểu diễn thay vì phần range theo quy tắc HTTP.
+If a file can mutate between downloads, clients can use `If-Range` with an appropriate **strong ETag** to resume **only if the representation is still the exact same version**. If the condition fails, the server returns the full representation instead of a range per HTTP rules.
 
-**Không ghép byte từ hai phiên bản file**: kết quả có thể bị hỏng mà checksum từng đoạn vẫn có vẻ hợp lệ. Một API tải file có phiên bản bất biến hoặc URL gắn checksum/version thường đơn giản hơn cho client xử lý resume.
+**Never stitch bytes from two different file versions**: the resulting file corrupts even if per-chunk checksums look fine. Immutable versioned file URLs or hash-addressed URLs simplify resume handling for clients.
 
-### 12.3. Nén và Range
+### 12.3. Compression and Ranges
 
-Byte range áp dụng lên **biểu diễn được chọn**, nên `Content-Encoding` (ví dụ gzip) ảnh hưởng đến các byte mà range đang đề cập. Nếu client cần resume trên bytes của tệp gốc, hai bên phải hiểu rõ representation và content negotiation; đừng tự cắt range theo file chưa nén rồi gửi header của biến thể nén. Test với `Accept-Encoding` và `Vary` khi CDN/proxy có thể biến đổi dữ liệu.
+Byte ranges apply to the **selected representation**, so `Content-Encoding` (e.g., gzip) affects which bytes ranges index into. If clients need resumes over original file bytes, both sides must understand representation and content negotiation; never slice ranges against an uncompressed file while sending headers for a compressed variant. Test `Accept-Encoding` and `Vary` when CDNs/proxies transform payloads.
 
-## 13. Upload file lớn: resumable và chunked upload theo hợp đồng
+## 13. Large File Uploads: Contracted Resumable and Chunked Uploads
 
-Với file hàng GiB hoặc mạng di động không ổn định, client không muốn gửi lại cả file từ đầu sau khi mất kết nối. Có thể thiết kế một **upload session** có trạng thái.
+For multi-GiB files or unstable mobile links, clients avoid re-uploading from byte zero after disconnects. You can design a stateful **upload session**.
 
-### 13.1. Một giao thức chia phần minh họa
+### 13.1. An Illustrative Chunked Protocol
 
-1. `POST /v1/upload-sessions` với metadata kích thước, content type và checksum tổng dự kiến; server tạo session.
-2. Server trả `201 Created` và `Location: /v1/upload-sessions/us_71`.
-3. Client gửi từng phần qua `PUT /v1/upload-sessions/us_71/parts/1`, `.../parts/2`. Mỗi part là body bytes trực tiếp; API quy định kích thước, thứ tự và checksum.
-4. Client `GET /v1/upload-sessions/us_71` để biết part đã ghi thành công, không đoán từ việc thiếu response.
-5. Client gửi `POST /v1/upload-sessions/us_71/completions` hoặc thao tác tương đương **được hợp đồng định nghĩa** để kết thúc.
-6. Server kiểm tra đầy đủ parts, tổng hash, quyền, quét file và tạo resource có thể truy cập khi sẵn sàng.
+1. `POST /v1/upload-sessions` with size, content type, and expected overall checksum; server creates a session.
+2. Server returns `201 Created` and `Location: /v1/upload-sessions/us_71`.
+3. Client uploads parts via `PUT /v1/upload-sessions/us_71/parts/1`, `.../parts/2`. Each part is a direct binary body; the API defines part sizes, ordering, and checksums.
+4. Client calls `GET /v1/upload-sessions/us_71` to see which parts succeeded, rather than guessing from missing responses.
+5. Client sends `POST /v1/upload-sessions/us_71/completions` or an equivalent **contract-defined action** to finalize.
+6. Server verifies all parts, overall hash, permissions, and scans the file before exposing the ready resource.
 
-Ví dụ tạo session:
+Example session creation:
 
 ```http
 POST /v1/upload-sessions HTTP/1.1
@@ -626,71 +626,71 @@ If-None-Match: *
 <binary part bytes>
 ```
 
-**Đây là giao thức ứng dụng minh họa, không phải chuẩn HTTP resumable upload phổ quát.** Đặc biệt, không mặc định gửi `Content-Range` trong request PUT để “nối vào file” nếu endpoint chưa công bố rõ cơ chế và không kiểm tra quy định HTTP; HTTP Range dùng chính cho GET chọn vùng bytes. Các giao thức upload tiếp tục khác có metadata riêng như offset, chunk ID, checksum và điều kiện xử lý trùng.
+**This is an illustrative application protocol, not a universal HTTP resumable upload standard.** In particular, do not assume sending `Content-Range` on PUT “appends to a file” unless the endpoint explicitly defines it and aligns with HTTP semantics; HTTP `Range` primarily serves GET byte selection. Other resumable protocols define their own metadata for offsets, chunk IDs, checksums, and duplicate rules.
 
-### 13.2. Khả năng idempotent ở cấp part
+### 13.2. Part-Level Idempotency
 
-Nếu `PUT /parts/1` được thiết kế là ghi **đúng part số 1** với checksum cố định, retry cùng bytes có thể an toàn. Nếu part đã tồn tại và request dùng `If-None-Match: *`, server có thể trả `412`; client cần đọc trạng thái part/hash để xác minh rằng **đúng nội dung** đã được ghi, chứ không coi mọi `412` là thành công.
+If `PUT /parts/1` is designed to write **specifically part 1** with a fixed checksum, retrying with identical bytes can be safe. If the part already exists and the request sends `If-None-Match: *`, the server returns `412`; the client should query part status/hash to verify **the right bytes** were saved rather than blindly treating every `412` as success.
 
-Với lệnh hoàn tất session, cần ngăn hai request đồng thời tạo hai attachment; có thể dùng idempotency key, transition trạng thái nguyên tử và uniqueness theo session. Nếu response hoàn tất bị mất, client hỏi session/result trước khi gửi hoàn tất lại.
+For session completion, prevent two concurrent completion calls from creating two attachments; use idempotency keys, atomic state transitions, and session-scoped uniqueness. If the completion response is lost, query the session/result before re-issuing completion.
 
-### 13.3. Chi phí và cleanup của session bỏ dở
+### 13.3. Cost and Cleanup of Abandoned Sessions
 
-Một session có thể không được hoàn tất vì client mất mạng hoặc người dùng bỏ thao tác. Server cần TTL, quota storage, job dọn rác, metric cho upload bỏ dở và quy tắc hủy session. Không giữ vô hạn hàng trăm part chưa xác minh vì chỉ tính quota với file “đã hoàn tất”.
+Sessions may never finish if clients drop offline or cancel. The server needs TTLs, storage quotas, garbage-collection jobs, abandoned-upload metrics, and session cancellation rules. Never retain hundreds of unverified parts indefinitely simply because quotas only count “completed” files.
 
-## 14. Direct-to-storage bằng URL ký: tách đường dữ liệu và đường kiểm soát
+## 14. Direct-to-Storage via Signed URLs: Separating Data Plane and Control Plane
 
-Với file lớn, một API có thể cấp cho client thông tin để upload thẳng đến object storage. Kiến trúc thường gồm:
+For large files, an API may grant clients credentials to upload straight to object storage. Typical architecture:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
-    participant A as API nghiệp vụ
+    participant A as Business API
     participant S as Object Storage
     participant W as Scan Worker
     C->>A: POST /upload-authorizations + metadata
-    A-->>C: URL ký có hạn + method/headers
-    C->>S: PUT bytes theo URL và điều kiện đã ký
-    S-->>C: Xác nhận nhận bytes
+    A-->>C: Expiring signed URL + method/headers
+    C->>S: PUT bytes using signed URL & conditions
+    S-->>C: Confirm bytes received
     C->>A: POST /uploads/{id}/completions
-    A->>S: Xác minh object, kích thước, checksum
-    A->>W: Yêu cầu quét và xác nhận metadata
-    W-->>A: Kết quả quét
-    A-->>C: Attachment READY / REJECTED qua status API
+    A->>S: Verify object, size, checksum
+    A->>W: Request scan & metadata verification
+    W-->>A: Scan result
+    A-->>C: Attachment READY / REJECTED via status API
 ```
 
-Bước xác minh server-side là quan trọng: **không tin hoàn toàn lời client nói “tôi đã upload xong”**. Phải xác nhận object thực sự tồn tại, thuộc đúng upload ID/tenant, kích thước và nội dung phù hợp với điều kiện đã cấp.
+Server-side verification is crucial: **never blindly trust a client claiming “I finished uploading”**. Verify the object actually exists, belongs to the right upload ID/tenant, and matches granted size and content rules.
 
-### Các điều khoản bảo mật của URL ký
+### Security Clauses for Signed URLs
 
-- URL chỉ có hiệu lực trong khoảng thời gian đủ ngắn theo rủi ro, phương thức và vị trí nhận bytes được giới hạn.
-- Nếu chữ ký ràng buộc `Content-Type`, checksum hoặc header khác, client phải gửi **đúng** những giá trị đã ký; thay đổi có thể khiến request bị từ chối.
-- Không chuyển URL ký vào log công khai, analytics, referrer hoặc tin nhắn không được bảo vệ; URL có thể đóng vai trò capability.
-- Quota, rate limit, quyền tạo upload và giới hạn kích thước cần được thực thi cả ở bước cấp quyền lẫn bước xác minh.
-- Object phải ở vùng private/quarantine trước khi kiểm tra; không để client quyết định vị trí public tùy ý.
-- Khi URL hết hạn, API cần có cơ chế cấp lại hoặc phục hồi session, không buộc tạo ý định nghiệp vụ mới không kiểm soát.
+- URLs remain valid only as long as risk warrants, restricting HTTP method and destination path.
+- If the signature binds `Content-Type`, checksum, or other headers, the client must send **those exact signed values**; altering them causes rejection.
+- Never leak signed URLs into public logs, analytics, referrers, or unprotected messages; the URL acts as a capability token.
+- Enforce quotas, rate limits, upload creation permissions, and size limits at both authorization and verification time.
+- Objects must land in private/quarantine buckets before inspection; never let clients pick arbitrary public locations.
+- When a URL expires, offer a way to reissue or resume the session rather than forcing uncontrolled duplicate business intents.
 
-**Một URL ký có hạn không thay thế toàn bộ authorization của ứng dụng.** Quyết định file được liên kết vào hồ sơ nào, ai được tải, khi nào có hiệu lực phải do service có thẩm quyền xác nhận.
+**An expiring signed URL does not replace application-level authorization.** Which case a file links to, who may download it, and when it takes effect must still be decided by the authoritative service.
 
-## 15. Download an toàn: phân quyền, cache, URL và chuyển hướng
+## 15. Secure Downloads: Authorization, Caching, URLs, and Redirects
 
-### 15.1. ID tài nguyên không phải bằng chứng quyền truy cập
+### 15.1. Resource IDs Are Not Proof of Access
 
-`GET /v1/attachments/att_501/content` phải kiểm tra người gọi có quyền xem đúng attachment/hồ sơ hay không. Không chỉ kiểm tra `att_501` tồn tại. Với file nhạy cảm, cần kiểm soát cả **response body, header, caching, logging và CDN**.
+`GET /v1/attachments/att_501/content` must verify the caller is authorized to view that attachment/case—not merely that `att_501` exists. For sensitive files, control **response body, headers, caching, logging, and CDNs**.
 
-### 15.2. Cache phải phù hợp độ nhạy dữ liệu
+### 15.2. Caching Must Match Data Sensitivity
 
-Một file ảnh công khai bất biến có thể dùng cache công khai với tên phiên bản và TTL dài; một tài liệu nhận dạng cá nhân có thể yêu cầu:
+An immutable public image can use public caching with versioned names and long TTLs; an identity document may require:
 
 ```http
 Cache-Control: private, no-store
 ```
 
-`private` không cho shared cache lưu, còn `no-store` yêu cầu không lưu response trong cache theo chính sách HTTP; hai chỉ thị không hoàn toàn đồng nghĩa. Nếu dùng CDN cho file cá nhân hóa, phải kiểm tra cookie, `Authorization`, token, cache key, `Vary` và giới hạn phạm vi. Một response cache nhầm tenant có thể gây rò rỉ dữ liệu nghiêm trọng.
+`private` forbids shared caches from storing it, while `no-store` forbids caching altogether per HTTP policy; the two directives are not identical. When serving personalized files via CDNs, verify cookies, `Authorization`, tokens, cache keys, `Vary`, and scoping. Cross-tenant cache pollution is a severe data leak.
 
-### 15.3. Redirect khi file nằm ở storage
+### 15.3. Redirects When Files Live in Storage
 
-API có thể trả redirect đến URL tải có hạn nếu hợp đồng cho phép:
+An API may redirect to an expiring download URL if permitted by contract:
 
 ```http
 HTTP/1.1 303 See Other
@@ -698,106 +698,106 @@ Location: https://downloads.example.test/objects/signed-file-url
 Cache-Control: no-store
 ```
 
-Đích `Location` ở đây là URL minh họa; trong thực tế nó có thể mang token ký và phải được bảo vệ. Client cần biết URL thuộc origin được phép, **không tự chuyển tiếp `Authorization` tới host khác**. Một số HTTP library theo redirect khác nhau; cần test chính sách redirect và credential.
+The `Location` target here is illustrative; in practice it may carry signed tokens and must be protected. Clients must ensure the URL belongs to an allowed origin and **never forward `Authorization` headers to different hosts**. HTTP libraries differ in redirect handling; test redirect and credential policies explicitly.
 
-`303 See Other` thích hợp khi muốn client lấy biểu diễn từ tài nguyên khác bằng GET. `307`/`308` có quy tắc giữ method khi redirect, nên không dùng bừa nếu việc phát lại POST/PUT sang đích mới có thể gây tác động hoặc lộ thông tin.
+`303 See Other` fits when directing clients to fetch another resource via GET. `307`/`308` preserve the original method on redirect, so avoid using them loosely if replaying POST/PUT to a new target could trigger side effects or leak data.
 
-### 15.4. Bảo vệ khỏi active content khi download
+### 15.4. Protecting Against Active Content on Download
 
-Nếu server trả file HTML/SVG hoặc loại có thể thực thi trên browser dưới cùng origin với ứng dụng, nội dung tải có thể mang rủi ro XSS/đọc tài nguyên theo phiên. Cần:
+If a server returns HTML/SVG or browser-executable types under the application's origin, downloaded content can introduce XSS/session-reading risks. You must:
 
-- Chính sách allowlist loại file và kiểm tra nội dung trước khi công bố.
-- Dùng `Content-Disposition: attachment` khi không muốn nội dung chạy trong browser.
-- Cân nhắc `X-Content-Type-Options: nosniff` và tách origin nội dung không tin cậy.
-- Không lấy `Content-Type` từ extension do người dùng gửi mà không xác minh.
-- Không để tên file và header bị chèn ký tự xuống dòng hoặc nội dung không hợp lệ.
+- Maintain an allowlist of file types and inspect content before publishing.
+- Use `Content-Disposition: attachment` when content must not execute inline in browsers.
+- Consider `X-Content-Type-Options: nosniff` and isolating untrusted content onto a separate origin.
+- Never derive `Content-Type` from unverified user-supplied extensions.
+- Prevent filenames and headers from allowing newline injection or invalid values.
 
-## 16. Timeout, retry và chống trùng khi upload/download
+## 16. Timeouts, Retries, and Deduplication in Upload/Download
 
-### 16.1. Khi upload không nhận response
+### 16.1. When Upload Receives No Response
 
-Client gửi `POST /v1/attachments`, server đã lưu và tạo resource `att_501`, nhưng response `201` bị mất. Từ phía client, timeout chỉ có nghĩa **không nhận được kết quả**, không chứng minh upload đã thất bại.
+A client sends `POST /v1/attachments`; the server stores it and creates `att_501`, yet the `201` response is lost. From the client's perspective, a timeout means only **no outcome was received**, not that the upload failed.
 
-Nếu client gửi lại một POST với key mới, hệ thống có thể tạo thêm attachment `att_502`. Với upload quan trọng, hợp đồng cần:
+If the client resends a POST with a fresh key, the system may create a duplicate `att_502`. For critical uploads, the contract needs:
 
-1. Client sinh `Idempotency-Key` ổn định trước lần gửi đầu và giữ nó khi retry cùng một ý định.
-2. Server ràng buộc key với tenant, endpoint/operation và metadata/nội dung có ý nghĩa, lưu kết quả bền vững.
-3. Hai request cùng key và cùng payload không tạo hai tài nguyên; nếu khác payload, trả lỗi xung đột theo chính sách.
-4. Có endpoint tra cứu theo upload/session/clientRequestId nếu response ban đầu mất.
-5. Quản lý thời hạn lưu key, điều kiện chống trùng đồng thời và trạng thái đang quét/đang xử lý.
-6. Nếu không biết chắc kết quả, client đối soát thay vì tạo lệnh mới một cách mù quáng.
+1. Clients generate a stable `Idempotency-Key` before the first attempt and reuse it across retries of the same intent.
+2. The server binds the key to tenant, endpoint/operation, and meaningful metadata/content, persisting results durably.
+3. Two requests with the same key and payload never create two resources; differing payloads return a conflict error per policy.
+4. A lookup endpoint by upload/session/clientRequestId exists if the initial response is lost.
+5. Manage key retention TTL, concurrent duplicate contention, and in-progress scan/processing states.
+6. When outcomes are uncertain, clients reconcile instead of blindly issuing new intents.
 
-**Idempotency-Key là hợp đồng ứng dụng nếu server hỗ trợ**, không phải tính năng tự động của HTTP POST hoặc `multipart/form-data`. Nếu byte stream lớn, server phải thiết kế cách so khớp payload bằng checksum/metadata và chống gửi hai lần song song; không nhất thiết giữ toàn bộ request body để so sánh.
+**`Idempotency-Key` is an application contract if supported by the server**, not an automatic feature of HTTP POST or `multipart/form-data`. For large byte streams, the server must match payloads via checksums/metadata and guard concurrent duplicates rather than necessarily buffering the entire request body for comparison.
 
-### 16.2. Retry download khác retry upload
+### 16.2. Download Retries Differ from Upload Retries
 
-GET là phương thức safe/idempotent theo HTTP nếu endpoint tuân thủ ngữ nghĩa đọc. Retry GET có thể phù hợp hơn, nhưng phải tính đến:
+GET is safe/idempotent in HTTP when the endpoint honors read semantics. Retrying GET is usually safer, yet still account for:
 
-- File có thay đổi phiên bản giữa lần tải đầu và lần retry không?
-- Phần bytes đã nhận có được xác minh trước khi nối tiếp không?
-- URL ký có hết hạn giữa chừng không?
-- Download có bị giới hạn tốc độ hoặc quota truy cập không?
-- Có thể tải qua một host mới mà không gửi nhầm token không?
+- Did the file version change between the initial fetch and retry?
+- Were already-received bytes verified before resuming?
+- Did a signed URL expire mid-transfer?
+- Is the download subject to rate limits or access quotas?
+- Might a redirect move to another host where tokens must not be forwarded?
 
-Với file nhỏ có URL ổn định, retry GET toàn bộ có thể đơn giản. Với file lớn, dùng `Range`/`If-Range` và validator mạnh nếu server hỗ trợ.
+For small files at stable URLs, retrying the full GET is simple. For large files, use `Range`/`If-Range` and strong validators if supported by the server.
 
-### 16.3. Gateway có thể timeout trước khi backend kết thúc
+### 16.3. Gateways Can Time Out Before the Backend Finishes
 
-Một proxy hoặc gateway trả `504 Gateway Timeout` khi upstream chậm không chứng minh file chưa được lưu. Cần bảo đảm gateway/service mesh không tự động retry POST upload tùy tiện. Nếu stream lớn bị ngắt ở một hop, backend có thể đã nhận phần lớn bytes; quy trình staging/cleanup và operation status phải xử lý trạng thái không chắc chắn.
+A proxy or gateway returning `504 Gateway Timeout` when upstream is slow does not prove the file was not saved. Ensure gateways and service meshes do not automatically retry POST uploads indiscriminately. If a large stream breaks mid-hop, the backend may have received most bytes; staging/cleanup and operation-status flows must handle uncertain states.
 
-## 17. Hiệu năng và quan sát vận hành
+## 17. Performance and Operational Observability
 
-Upload/download là những tác vụ tiêu thụ băng thông và tài nguyên đáng kể. Cần thiết kế đường đi dữ liệu để không làm chậm các API JSON thông thường.
+Upload/download operations consume substantial bandwidth and resources. Design data paths so they do not starve ordinary JSON APIs.
 
-| Khía cạnh | Giải pháp cần cân nhắc | Điều cần đo/kiểm thử |
+| Aspect | Solution to consider | What to measure/test |
 |---|---|---|
-| **Streaming** | Stream bytes đến staging thay vì giữ toàn bộ file trong RAM | Peak memory, backpressure, timeouts. |
-| **Giới hạn request** | Giới hạn từ gateway đến service và storage | `413`, quota, số part, request dở. |
-| **Quét/biến đổi** | Worker bất đồng bộ, hàng đợi có kiểm soát, quarantine | Độ trễ `PENDING_SCAN` → `READY`, tỷ lệ lỗi. |
-| **Resumable upload** | Session và part retry độc lập | Tỷ lệ hoàn tất, bytes gửi lại, TTL cleanup. |
-| **Download lớn** | Range, CDN có kiểm soát, URL có hạn | Throughput, 206/416, cache hit, độ mới. |
-| **Checksum** | Xác minh tính toàn vẹn ở ranh giới phù hợp | Mismatch, hash compute cost, corrupted files. |
-| **Bảo mật** | Storage private, authz theo attachment, scan, no-sniff | Truy cập cross-tenant, tệp độc hại, token leak. |
-| **Tracing/audit** | upload ID, attachment ID, operation ID và trace context | Nối được log client–gateway–service–storage. |
+| **Streaming** | Stream bytes to staging instead of buffering whole files in RAM | Peak memory, backpressure, timeouts. |
+| **Request limits** | Enforce limits from gateway down to service and storage | `413`, quotas, part counts, abandoned requests. |
+| **Scan/transform** | Async workers, bounded queues, quarantine | `PENDING_SCAN` → `READY` latency, failure rate. |
+| **Resumable upload** | Sessions and independent part retries | Completion rate, retried bytes, TTL cleanup. |
+| **Large downloads** | Range, controlled CDNs, expiring URLs | Throughput, 206/416, cache hits, freshness. |
+| **Checksums** | Verify integrity at appropriate boundaries | Mismatches, hashing CPU cost, corrupted files. |
+| **Security** | Private storage, per-attachment authz, scanning, no-sniff | Cross-tenant access, malicious files, token leaks. |
+| **Tracing/audit** | Upload ID, attachment ID, operation ID, trace context | Correlate logs across client–gateway–service–storage. |
 
-Trong log, không nên ghi nguyên file bytes, URL ký, token hoặc metadata nhạy cảm. Có thể ghi kích thước, MIME được xác minh, mã kết quả, ID tài nguyên, trạng thái scan, tenant đã ẩn danh theo policy, thời gian và lý do từ chối. Khi gửi event `AttachmentReady`, cần event ID/version để consumer xử lý trùng hoặc sai thứ tự.
+In logs, never record raw file bytes, signed URLs, tokens, or sensitive metadata. Log size, verified MIME, result codes, resource IDs, scan status, policy-compliant tenant identifiers, durations, and rejection reasons. When emitting events like `AttachmentReady`, include event ID/version so consumers handle duplicates or out-of-order delivery.
 
-Cũng cần xác định **chi phí lưu trữ** và vòng đời: file staging/quarantine giữ bao lâu, bản thumbnail có thể tái tạo không, data retention/erase có được kiểm soát theo chính sách, và cách xóa file liên quan khi tài nguyên nghiệp vụ bị xóa.
+Also define **storage cost** and lifecycle rules: how long staging/quarantine files remain, whether thumbnails can be regenerated, policy-governed data retention/erasure, and how linked files are deleted when parent business records are deleted.
 
-## 18. Kiểm thử hợp đồng end-to-end
+## 18. End-to-End Contract Testing
 
-Hãy kiểm thử **qua chính endpoint công khai** mà client sử dụng, gồm gateway, reverse proxy, CDN/storage nếu có. Không chỉ test parser multipart trong unit test.
+Test **through the actual public endpoint** used by clients—including gateway, reverse proxy, and CDN/storage if present—rather than unit-testing only the multipart parser.
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Multipart đúng boundary và đủ part bắt buộc | Server nhận và xác thực đúng field/file; trả status và resource theo hợp đồng. |
-| Thiếu boundary hoặc boundary không khớp body | Từ chối cú pháp; không tạo attachment READY. |
-| `documentType` thiếu, trùng hai lần hoặc ngoài enum | Trả lỗi validation nhất quán, không tùy ý chọn một giá trị. |
-| `metadata` là JSON part đúng schema | Parse được Unicode, kiểu trường, giới hạn và quyền. |
-| `metadata` gửi text thay vì JSON | Chấp nhận hoặc từ chối đúng theo hợp đồng, không tự ép kiểu tùy parser. |
-| Một part file rỗng hoặc sai extension | Validation theo loại file; không công bố tệp không hợp lệ. |
-| Extension là .pdf nhưng bytes không phải PDF | Không tin filename; kiểm tra nội dung thực tế. |
-| File vượt max nhưng không có `Content-Length` | Server vẫn giới hạn bytes thực nhận, cleanup đúng. |
-| Gửi quá nhiều part hoặc nhiều field trùng tên | Không gây resource exhaustion hoặc diễn giải mơ hồ. |
-| Filename chứa đường dẫn, ký tự điều khiển, Unicode | Không tạo path traversal/header injection; lưu và trả tên an toàn. |
-| Multipart có một file lỗi, một file hợp lệ | Hành vi all-or-nothing hoặc partial success đúng contract. |
-| Upload thành công nhưng scan chưa xong | Resource không thể download khi chưa READY; status phản ánh đúng. |
-| Scan thất bại hoặc worker restart | Trạng thái cuối/đối soát/cleanup đúng, không bỏ quên file công khai. |
-| POST commit xong nhưng response bị mất | Retry cùng key/tra cứu không tạo hai attachment. |
-| PUT có `If-None-Match: *` vào file đã tồn tại | Trả `412` theo precondition, không ghi đè. |
-| Hai upload session hoàn tất đồng thời | Không tạo hai kết quả từ cùng session; checksum và trạng thái đúng. |
-| GET file có `Content-Disposition` | Browser nhận tên hợp lệ, đúng MIME và bytes. |
-| HEAD file | Metadata nhất quán với GET, không có body. |
-| Range hợp lệ `bytes=0-1023` | `206`, `Content-Range` và length chính xác. |
-| Range vượt kích thước | `416` và Content-Range phù hợp nếu có, không đưa dữ liệu sai. |
-| Resume khi ETag thay đổi | Không ghép bytes của hai phiên bản. |
-| File cá nhân hóa và người khác tenant | Không tải/đọc metadata trái quyền, không rò từ shared cache. |
-| Redirect sang URL tải có hạn | Không gửi Authorization sang origin không được phép, TTL được tôn trọng. |
-| URL ký hết hạn sau khi upload xong | Có cơ chế xin URL hợp lệ hoặc tra cứu resource, không tạo upload trùng. |
+| Multipart with valid boundary and required parts | Server receives and validates fields/files; returns contract status and resource. |
+| Missing boundary or boundary mismatching body | Syntax rejected; no READY attachment created. |
+| `documentType` missing, duplicated twice, or out of enum | Consistent validation error; never arbitrarily picks one value. |
+| `metadata` is schema-valid JSON part | Parses Unicode, field types, bounds, and permissions. |
+| `metadata` sent as text instead of JSON | Accepted or rejected per contract, never coerced arbitrarily by parser. |
+| Empty file part or wrong extension | Validated per file type; invalid files never published. |
+| Extension `.pdf` yet bytes are not PDF | Does not trust filename; inspects actual content. |
+| File exceeds max without `Content-Length` | Server still bounds actual received bytes and cleans up properly. |
+| Too many parts or repeated field names | No resource exhaustion or ambiguous parsing. |
+| Filename with path traversal, control chars, Unicode | No path traversal/header injection; stored and returned safely. |
+| Multipart with one invalid file and one valid file | All-or-nothing or partial success matches contract. |
+| Upload succeeds yet scan unfinished | Resource cannot be downloaded before READY; status accurate. |
+| Scan fails or worker restarts | Final status/reconciliation/cleanup accurate; unvetted file never exposed. |
+| POST commits yet response lost | Retry with same key/lookup creates no duplicate attachment. |
+| PUT with `If-None-Match: *` on existing file | Returns `412` per precondition; no overwrite. |
+| Two upload sessions complete concurrently | Never creates two results from one session; checksums and status accurate. |
+| GET file with `Content-Disposition` | Browser receives safe name, accurate MIME, and bytes. |
+| HEAD file | Metadata matches GET without a response body. |
+| Valid range `bytes=0-1023` | Exact `206`, `Content-Range`, and length. |
+| Out-of-bounds range | `416` with appropriate Content-Range if provided; no bad data. |
+| Resume when ETag changes | Never splices bytes from two versions. |
+| Personalized file and another tenant | No unauthorized downloads/metadata reads; no shared-cache leaks. |
+| Redirect to expiring download URL | Never sends Authorization to disallowed origin; TTL honored. |
+| Signed URL expires after upload completes | Mechanism to request new URL or query resource without duplicate uploads. |
 
-### 18.1. Gửi multipart bằng curl
+### 18.1. Sending Multipart with curl
 
-Trong môi trường thử nghiệm có file `./evidence.pdf`, có thể gọi:
+In a test environment with `./evidence.pdf`, you can invoke:
 
 ```bash
 curl -i --max-time 60 \
@@ -808,9 +808,9 @@ curl -i --max-time 60 \
   'https://api.example.test/v1/attachments'
 ```
 
-`-F` tự tạo multipart body và boundary. Không tự đặt `Content-Type: multipart/form-data` thiếu boundary. Khi thao tác với file thật, tránh để token trong shell history, và sử dụng credential test an toàn.
+`-F` automatically generates the multipart body and boundary. Never manually set `Content-Type: multipart/form-data` without a boundary. When working with real files, avoid leaving tokens in shell history and use safe test credentials.
 
-### 18.2. Tải file và kiểm tra response
+### 18.2. Downloading Files and Inspecting Responses
 
 ```bash
 curl -i --max-time 30 \
@@ -818,7 +818,7 @@ curl -i --max-time 30 \
   'https://api.example.test/v1/attachments/att_501'
 ```
 
-Khi muốn lưu bytes **không trộn header vào file**:
+To save bytes **without mixing headers into the file**:
 
 ```bash
 curl --fail-with-body --location --max-time 60 \
@@ -827,9 +827,9 @@ curl --fail-with-body --location --max-time 60 \
   'https://api.example.test/v1/reports/r_501/content'
 ```
 
-Tùy công cụ và chính sách redirect, cần kiểm soát việc chuyển credential sang host khác. `--location` tự theo redirect nên chỉ dùng với những host đã được kiểm tra và không dựa vào URL do bên không tin cậy cung cấp. `example.test` chỉ là miền ví dụ, không phải API thật.
+Depending on tools and redirect policies, control forwarding credentials to other hosts. `--location` automatically follows redirects, so use it only against verified hosts and never on untrusted URLs. `example.test` is an illustrative domain, not a live API.
 
-Kiểm tra partial download:
+Test partial downloads:
 
 ```bash
 curl -i --max-time 30 \
@@ -837,68 +837,68 @@ curl -i --max-time 30 \
   'https://api.example.test/v1/files/f_17/content'
 ```
 
-Với binary response, dùng cách lưu header riêng và output riêng trong test thực tế để tránh nội dung nhị phân làm rối terminal.
+For binary responses, save headers and output separately in real tests to avoid binary payloads garbling your terminal.
 
-## 19. Bài tập tình huống: nền tảng tiếp nhận chứng từ
+## 19. Case Study: Document Intake Platform
 
-Một nền tảng kế toán có yêu cầu:
+An accounting platform has these requirements:
 
-- Người dùng gửi PDF hóa đơn (tối đa 20 MiB), mã doanh nghiệp và ghi chú.
-- Có thể gửi thêm hai ảnh JPEG chụp chứng từ.
-- Tệp phải được quét an toàn trước khi nhân viên kế toán tải xuống.
-- Khi nhận file, hệ thống tạo attachment ID và scan job. Scan có thể mất vài phút.
-- Client thường dùng mạng di động; mất response sau khi upload là tình huống thường gặp.
-- PDF sau khi sẵn sàng được tải qua URI ổn định với quyền theo tenant; báo cáo lớn hỗ trợ Range.
-- Thư viện client hiện định tự gửi `Content-Type: multipart/form-data` **không có boundary**.
-- Một thành viên đề nghị lưu file trực tiếp dưới tên `filename` và cho phép người dùng truy cập qua URL public.
+- Users submit an invoice PDF (max 20 MiB), company code, and notes.
+- Up to two JPEG photos of supporting vouchers may be attached.
+- Files must pass safety scanning before accountants can download them.
+- Upon receipt, the system creates an attachment ID and a scan job. Scanning can take several minutes.
+- Clients frequently use mobile networks; lost responses after upload are common.
+- Once ready, PDFs are downloaded via a stable URI with tenant-scoped permissions; large reports support Range.
+- The client library currently plans to send `Content-Type: multipart/form-data` **without a boundary**.
+- One team member proposes saving files directly under `filename` and exposing them via public URLs.
 
-### Câu hỏi
+### Questions
 
-1. Chọn mô hình upload nào cho PDF + metadata + ảnh phụ? Nêu tên part, media type và giới hạn.
-2. Vì sao request-level `multipart/form-data` cần boundary? Browser/curl nên xử lý thế nào?
-3. Khi server đã lưu attachment nhưng chưa scan, có thể trả `201` hay `202`? Phải làm rõ ý nghĩa gì?
-4. Nếu mất response `201` hoặc `202` sau khi server ghi dữ liệu, client cần cơ chế nào để không tạo file trùng?
-5. Vì sao không thể tin `filename`, extension và part-level `Content-Type`?
-6. Hãy thiết kế response download PDF với `Content-Type`, `Content-Disposition` và `Cache-Control` phù hợp.
-7. Với một file dài 5000 byte, request `Range: bytes=0-1023` thành công phải trả metadata nào? Khi file đã đổi phiên bản thì làm sao tránh ghép byte sai?
-8. Nếu bộ phận kế toán muốn tải qua URL ký có hạn, cần kiểm soát quyền, TTL và chuyển credential ra sao?
-9. Hãy nêu ít nhất năm contract tests ưu tiên cho tính đúng đắn và bảo mật.
+1. Which upload model fits PDF + metadata + supporting images? State part names, media types, and limits.
+2. Why does request-level `multipart/form-data` need a boundary? How should browsers/curl handle it?
+3. When the server has stored the attachment yet not finished scanning, can it return `201` or `202`? What must be clarified?
+4. If a `201` or `202` response is lost after the server persists data, what mechanism prevents clients from creating duplicate files?
+5. Why can you not trust `filename`, extensions, and part-level `Content-Type`?
+6. Design the PDF download response with appropriate `Content-Type`, `Content-Disposition`, and `Cache-Control`.
+7. For a 5000-byte file, what metadata must a successful `Range: bytes=0-1023` return? When the file version changes, how do you prevent splicing wrong bytes?
+8. If accounting staff download via expiring signed URLs, how must permissions, TTL, and credential forwarding be controlled?
+9. List at least five priority contract tests for correctness and security.
 
-### Gợi ý trả lời
+### Suggested Answers
 
-- **(1)** Có thể dùng `POST /v1/attachments` với `multipart/form-data`: part `file` là PDF bắt buộc, `companyCode` là text bắt buộc, `note` tùy chọn, `images` lặp 0–2 lần là JPEG. Quy định max per-file, tổng body, part count và validation.
-- **(2)** Boundary định ranh giới các part; để HTTP library/browser/curl tạo body và header tương ứng. Không gửi header multipart trống tham số.
-- **(3)** `201` phù hợp nếu **attachment resource đã tạo**, nhưng body phải ghi rõ `PENDING_SCAN` và chưa cho tải. `202` phù hợp nếu request được **tiếp nhận để xử lý và chưa hoàn thành**; location status là quy ước API phải được mô tả. Không dùng status như cam kết quét đã xong.
-- **(4)** Client sinh key/ID ý định ổn định, server chống trùng và có endpoint tra cứu resource/operation; timeout không tự chứng minh lệnh thất bại.
-- **(5)** Tên và MIME do client khai, có thể giả mạo hoặc chứa path traversal; lưu bằng storage key server cấp, kiểm tra bytes và quét an toàn.
-- **(6)** `Content-Type: application/pdf`, `Content-Disposition: attachment; filename="invoice.pdf"`, `Cache-Control: private, no-store` nếu tài liệu riêng; kiểm tra authz ở endpoint content.
-- **(7)** `206 Partial Content`, `Content-Range: bytes 0-1023/5000`, `Content-Length: 1024` và validator phù hợp; dùng `If-Range`/strong ETag khi resume.
-- **(8)** URL ký có thời gian sống ngắn, không log/đăng công khai, kiểm soát origin và credential; mỗi lần tải vẫn phải phù hợp chính sách ủy quyền/capability đã thiết kế.
-- **(9)** Test boundary lỗi, MIME giả, file quá lớn, tên traversal, response mất sau commit, scan fail, cross-tenant download, Range/ETag và cache riêng.
+- **(1)** Use `POST /v1/attachments` with `multipart/form-data`: required PDF part `file`, required text `companyCode`, optional `note`, and `images` repeated 0–2 times as JPEG. Specify max per-file size, total body size, part counts, and validation.
+- **(2)** The boundary marks part limits; let HTTP libraries/browsers/curl generate the body and matching header. Never send a multipart header lacking the boundary parameter.
+- **(3)** `201` fits if the **attachment resource was created**, provided the body states `PENDING_SCAN` and blocks downloads until ready. `202` fits if the request was **accepted for unfinished processing**; status location is an API convention to document. Never use either status to claim scanning already passed.
+- **(4)** Clients generate a stable intent key/ID, the server deduplicates, and a resource/operation lookup endpoint exists; timeouts never prove failure.
+- **(5)** Names and MIME are client-claimed, spoofable, and prone to path traversal; store under server-assigned storage keys, inspect bytes, and scan for safety.
+- **(6)** `Content-Type: application/pdf`, `Content-Disposition: attachment; filename="invoice.pdf"`, `Cache-Control: private, no-store` for private documents; enforce authorization on the content endpoint.
+- **(7)** `206 Partial Content`, `Content-Range: bytes 0-1023/5000`, `Content-Length: 1024`, and an appropriate validator; use `If-Range`/strong ETag on resume.
+- **(8)** Keep signed URLs short-lived, never log or post them publicly, enforce origin and credential hygiene; downloads must still align with authorization/capability policies.
+- **(9)** Test bad boundaries, spoofed MIME, oversized files, path-traversal filenames, lost response after commit, scan failures, cross-tenant downloads, Range/ETag, and private caching.
 
-**Bài tập mở rộng:** Thiết kế một flow upload session gồm 3 part, giả lập mất response ở part 2 và lúc hoàn tất. Viết lại hợp đồng sao cho client kiểm tra được part đã lưu, server không tạo hai attachment, và không có file nào ở trạng thái `READY` trước khi kiểm tra checksum và quét an toàn.
+**Extension exercise:** Design a 3-part upload session flow simulating lost responses on part 2 and on completion. Write the contract so the client can verify saved parts, the server never creates two attachments, and no file enters `READY` status before checksum verification and safety scanning complete.
 
-## 20. Checklist trước khi công bố hợp đồng
+## 20. Pre-Release Contract Checklist
 
-- [ ] Đã chọn rõ **binary body**, `multipart/form-data`, upload session hay direct-to-storage.
-- [ ] Với multipart, đã mô tả **boundary, tên part, MIME per-part, số lần lặp, thứ tự và JSON metadata**.
-- [ ] Đã xác định required/optional/null, enum, độ dài, số part và giới hạn bytes.
-- [ ] Server không tin `filename`, extension và MIME client; có kiểm tra bytes, parser và quét theo rủi ro.
-- [ ] File không an toàn hoặc upload dở không được công bố; có staging/quarantine và cleanup.
-- [ ] Đã định nghĩa rõ **tài nguyên nào đã tạo** khi trả `201` và **việc gì chưa xong** khi trả `202`.
-- [ ] Có `Location`/status URL, state machine và cách tra cứu kết quả sau timeout.
-- [ ] Retry có giới hạn; Idempotency-Key hoặc upload session tránh tạo tác động trùng.
-- [ ] Download có `Content-Type` chính xác, `Content-Disposition` phù hợp và xử lý filename an toàn.
-- [ ] Nếu hỗ trợ resume, `Range`, `206`, `416`, `ETag`/`If-Range` được kiểm thử đúng trên bytes của representation.
-- [ ] Có phân quyền theo tài nguyên và tenant, kiểm soát CDN/cache, URL ký và redirect.
-- [ ] Có quota, backpressure, timeout, cleanup TTL và quan sát vận hành.
-- [ ] OpenAPI, ví dụ client và contract tests đồng nhất; không chỉ test endpoint nội bộ.
-- [ ] Khả năng tương thích khi đổi tên part, media type, giới hạn file hoặc URL đã được hoạch định.
+- [ ] Clearly selected **binary body**, `multipart/form-data`, upload session, or direct-to-storage.
+- [ ] For multipart, documented **boundary, part names, per-part MIME, repetition counts, ordering, and JSON metadata**.
+- [ ] Defined required/optional/null, enums, lengths, part counts, and byte limits.
+- [ ] Server never trusts client `filename`, extensions, or MIME; inspects bytes, parsers, and scans proportionally to risk.
+- [ ] Unsafe or incomplete files are never exposed publicly; staging/quarantine and cleanup exist.
+- [ ] Explicitly defined **which resource is created** on `201` and **what remains pending** on `202`.
+- [ ] Provided `Location`/status URL, state machine, and post-timeout lookup mechanism.
+- [ ] Retries are bounded; Idempotency-Key or upload sessions prevent duplicate side effects.
+- [ ] Downloads return accurate `Content-Type`, appropriate `Content-Disposition`, and safe filename handling.
+- [ ] If supporting resume, `Range`, `206`, `416`, and `ETag`/`If-Range` are tested against exact representation bytes.
+- [ ] Per-resource and tenant authorization, CDN/cache controls, signed URLs, and redirects are enforced.
+- [ ] Quotas, backpressure, timeouts, TTL cleanup, and operational observability are in place.
+- [ ] OpenAPI specs, client examples, and contract tests align—not just internal endpoint tests.
+- [ ] Compatibility impact of changing part names, media types, file limits, or URLs is planned.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-**Hợp đồng file API không chỉ là “POST upload” và “GET download”.** Dữ liệu multipart có cấu trúc riêng gồm boundary, các part, `Content-Disposition` và media type của từng part. Upload binary trực tiếp, form-data và giao thức resumable là các lựa chọn khác nhau; cần chọn theo nhu cầu nghiệp vụ, kích thước file và điều kiện mạng.
+**A file API contract is much more than “POST upload” and “GET download”.** Multipart payloads have dedicated structure covering boundaries, parts, `Content-Disposition`, and per-part media types. Direct binary uploads, form-data, and resumable protocols serve different needs; choose based on business semantics, file size, and network reliability.
 
-Hệ thống phải bảo vệ ranh giới giữa **nhận bytes, kiểm tra nội dung, tạo resource và công bố file**. `201` và `202` có ý nghĩa khác nhau; khi mất response, client không được mặc định upload thất bại. Download cần bảo toàn bytes, tên file, MIME, quyền truy cập và chính sách cache; với file lớn, byte-range và validator giúp tải tiếp an toàn khi hợp đồng hỗ trợ. Một thiết kế đáng tin cậy phải được kiểm chứng qua **gateway, service, storage, scan worker và client thực tế**.
+Systems must guard the boundaries among **receiving bytes, inspecting content, creating resources, and publishing files**. `201` and `202` carry distinct meanings; on lost responses, clients must never assume an upload failed. Downloads must protect byte integrity, filenames, MIME types, access control, and caching policies; for large files, byte ranges and validators enable safe resumes when supported by the contract. A dependable design must be verified end-to-end across **gateways, services, storage, scan workers, and real clients**.
 
-**Tài liệu tham khảo:** [RFC 7578 — Returning Values from Forms: multipart/form-data](https://www.rfc-editor.org/rfc/rfc7578) (boundary, part, filename); [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) (method, status, Range, conditional requests); [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111); [RFC 6266 — Content-Disposition in HTTP](https://www.rfc-editor.org/rfc/rfc6266) (download filename); [RFC 8187 — Character Encoding and Language for HTTP Header Field Parameters](https://www.rfc-editor.org/rfc/rfc8187); [RFC 9530 — Digest Fields](https://www.rfc-editor.org/rfc/rfc9530) (kiểm tra toàn vẹn nội dung); [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457); [OpenAPI Specification](https://spec.openapis.org/oas/latest.html) (mô tả multipart); [OWASP File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html) (phòng vệ cho file upload).
+**References:** [RFC 7578 — Returning Values from Forms: multipart/form-data](https://www.rfc-editor.org/rfc/rfc7578) (boundaries, parts, filenames); [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) (methods, statuses, Range, conditional requests); [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111); [RFC 6266 — Content-Disposition in HTTP](https://www.rfc-editor.org/rfc/rfc6266) (download filenames); [RFC 8187 — Character Encoding and Language for HTTP Header Field Parameters](https://www.rfc-editor.org/rfc/rfc8187); [RFC 9530 — Digest Fields](https://www.rfc-editor.org/rfc/rfc9530) (content integrity verification); [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457); [OpenAPI Specification](https://spec.openapis.org/oas/latest.html) (describing multipart); [OWASP File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html) (file upload defenses).

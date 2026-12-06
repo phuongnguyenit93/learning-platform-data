@@ -1,14 +1,14 @@
-# Phân biệt định dạng ổn định và chuẩn hóa JSON dùng để ký hoặc băm
+# Distinguishing Deterministic Formatting from JSON Canonicalization for Signing or Hashing
 
-Khi serialize cùng một dữ liệu Java nhiều lần, ứng dụng đôi khi muốn nhận được cùng một chuỗi JSON hoặc cùng một dãy byte. Yêu cầu này thường xuất hiện khi tạo snapshot test, cache key, checksum, hash hoặc chữ ký số. Tuy nhiên, **serialize ổn định** và **canonicalize JSON** là hai khái niệm khác nhau.
+When serializing the same Java data multiple times, an application sometimes wants to obtain the exact same JSON string or byte sequence. This requirement often arises when generating snapshot tests, cache keys, checksums, hashes, or digital signatures. However, **deterministic serialization** and **JSON canonicalization** are two different concepts.
 
-Jackson có thể được cấu hình để tạo output có tính xác định trong một môi trường cụ thể: sắp xếp property, sắp xếp map key, cố định định dạng ngày giờ, quy định null, encoding và cách ghi số. Cách làm đó giúp giảm khác biệt không cần thiết giữa các lần serialize. Nhưng nó không tự động bảo đảm output tuân thủ một chuẩn canonical JSON dùng chung giữa các ngôn ngữ và thư viện.
+Jackson can be configured to produce deterministic output within a specific environment: sorting properties, sorting map keys, fixing date/time formats, defining null rules, encoding, and number formatting. That approach reduces unnecessary differences between serialization runs. However, it does not automatically guarantee that output complies with a canonical JSON standard shared across languages and libraries.
 
-Nếu byte JSON được dùng làm đầu vào cho chữ ký số hoặc hash theo ý nghĩa dữ liệu, cần một thuật toán canonicalization được đặc tả rõ, chẳng hạn **JSON Canonicalization Scheme (JCS), RFC 8785**. Không nên xem việc bật sort property trên `ObjectMapper` là đã có JCS.
+If JSON bytes are used as input to a digital signature or data-meaningful hash, a clearly specified canonicalization algorithm is required, such as **JSON Canonicalization Scheme (JCS), RFC 8785**. Enabling property sorting on `ObjectMapper` should not be mistaken for having JCS.
 
-## 1. Vì sao cùng dữ liệu có thể tạo ra nhiều chuỗi JSON?
+## 1. Why Can the Same Data Produce Multiple JSON Strings?
 
-JSON cho phép nhiều cách viết khác nhau cho cùng một cấu trúc dữ liệu. Ví dụ:
+JSON permits multiple ways of writing the same data structure. Example:
 
 ```json
 {"id":101,"name":"An","active":true}
@@ -22,44 +22,44 @@ JSON cho phép nhiều cách viết khác nhau cho cùng một cấu trúc dữ 
 }
 ```
 
-Hai tài liệu trên có cùng các field và giá trị, nhưng khác thứ tự property, khoảng trắng và xuống dòng. Nếu tính SHA-256 trực tiếp trên byte của từng chuỗi, kết quả hash sẽ khác nhau.
+Both documents have the same fields and values, yet differ in property order, whitespace, and newlines. Computing SHA-256 directly over the bytes of each string yields different hashes.
 
-Một số khác biệt khác cũng có thể làm thay đổi byte:
+Other differences can also alter the bytes:
 
-- Object property được ghi theo thứ tự khác nhau.
-- `Map` sử dụng thứ tự duyệt không ổn định, ví dụ `HashMap` sau khi thay đổi nội dung hoặc runtime.
-- `Set` được serialize thành array nhưng thứ tự phần tử không được xác định.
-- Một lần ghi dùng pretty printing, lần khác dùng compact JSON.
-- Giá trị ngày giờ phụ thuộc timezone, locale hoặc cấu hình timestamp.
-- Giá trị `null` được đưa vào một lần nhưng bị bỏ qua ở lần khác.
-- Số thập phân được ghi thành `1.0`, `1.00` hoặc dạng exponent khác.
-- Serializer tùy chỉnh phụ thuộc thời gian hiện tại, cấu hình máy hoặc thứ tự iteration.
-- Encoding và chính sách escape ký tự khác nhau.
+- Object properties are written in different orders.
+- A `Map` uses an unstable iteration order, such as `HashMap` across mutations or runtimes.
+- A `Set` is serialized as an array with unspecified element order.
+- One write uses pretty printing while another uses compact JSON.
+- Date/time values depend on timezone, locale, or timestamp configuration.
+- `null` values are included once and omitted another time.
+- Decimals are written as `1.0`, `1.00`, or different exponent forms.
+- Custom serializers depend on current time, machine configuration, or iteration order.
+- Encodings and character escaping policies differ.
 
-Vì vậy, muốn hash hoặc ký dữ liệu có ý nghĩa ổn định, trước tiên phải xác định byte nào thực sự thuộc về hợp đồng.
+Therefore, to hash or sign data with stable meaning, first define which bytes actually belong to the contract.
 
-## 2. Serialize ổn định là gì?
+## 2. What Is Deterministic Serialization?
 
-Serialize ổn định (deterministic serialization) là việc thiết lập một bộ quy tắc để cùng một object và cùng cấu hình tạo ra cùng một output trong phạm vi môi trường đã xác định.
+Deterministic serialization is establishing a set of rules so that the same object and configuration produce the same output within a defined environment.
 
-Ví dụ, một ứng dụng có thể quy định:
+For example, an application may specify:
 
-- Property của POJO được ghi theo thứ tự cố định.
-- Entry trong map được sắp xếp theo key.
-- Collection có thứ tự được giữ nguyên; `Set` phải được sắp xếp trước khi ghi.
-- JSON luôn compact, không có khoảng trắng định dạng.
-- Ngày giờ dùng một định dạng ISO-8601 và timezone được quy định rõ.
-- Chính sách ghi `null` nhất quán.
-- Số và kiểu dữ liệu được serialize bằng cùng serializer/version.
-- Byte đầu ra luôn dùng UTF-8.
+- POJO properties are written in a fixed order.
+- Map entries are sorted by key.
+- Ordered collections keep their order; `Set`s must be sorted before writing.
+- JSON is always compact, with no formatting whitespace.
+- Dates/times use a clearly specified ISO-8601 format and timezone.
+- Consistent `null` writing policy.
+- Numbers and types are serialized using the same serializer/version.
+- Output bytes always use UTF-8.
 
-Khi các yếu tố trên được kiểm soát, output Jackson có thể ổn định trong cùng một phiên bản ứng dụng, JDK, Jackson và cấu hình. Đây là điều hữu ích cho snapshot test, cache key nội bộ hoặc checksum của output đã được định nghĩa.
+When these factors are controlled, Jackson output can be stable within the same application version, JDK, Jackson version, and configuration. This is useful for snapshot tests, internal cache keys, or checksums of already defined output.
 
-Tuy nhiên, ổn định trong một ứng dụng không đồng nghĩa với canonical theo một chuẩn độc lập. Hai hệ thống dùng Jackson và một thư viện JSON khác vẫn có thể tạo byte khác nhau cho cùng JSON data model.
+However, stability within one application does not equal canonical compliance under an independent standard. Two systems using Jackson and another JSON library can still produce different bytes for the same JSON data model.
 
-## 3. Cấu hình Jackson để tạo output có tính xác định
+## 3. Configuring Jackson for Deterministic Output
 
-Jackson có một số feature giúp kiểm soát thứ tự và định dạng output. Ví dụ sau tạo mapper với property ordering, map ordering và JSON compact:
+Jackson has several features to control output ordering and formatting. The example below creates a mapper with property ordering, map ordering, and compact JSON:
 
 ```java
 import com.fasterxml.jackson.databind.MapperFeature;
@@ -77,19 +77,19 @@ ObjectMapper stableMapper = JsonMapper.builder()
         .build();
 ```
 
-Các cấu hình chính:
+Key settings:
 
-- `MapperFeature.SORT_PROPERTIES_ALPHABETICALLY`: sắp xếp property của POJO theo tên alphabet khi Jackson xây dựng thứ tự property.
-- `SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS`: yêu cầu serializer sắp xếp entry của map theo key.
-- `SerializationFeature.INDENT_OUTPUT`: tắt pretty printing để không thêm khoảng trắng định dạng.
-- `SerializationFeature.WRITE_DATES_AS_TIMESTAMPS`: tắt dạng timestamp số/mảng để dùng chuỗi ngày giờ của serializer Java Time.
-- `JavaTimeModule`: cung cấp hỗ trợ cho các kiểu `java.time` như `Instant`, `LocalDateTime` và `OffsetDateTime`.
+- `MapperFeature.SORT_PROPERTIES_ALPHABETICALLY`: sorts POJO properties alphabetically when Jackson builds property order.
+- `SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS`: instructs serializers to sort map entries by key.
+- `SerializationFeature.INDENT_OUTPUT`: disables pretty printing so no formatting whitespace is added.
+- `SerializationFeature.WRITE_DATES_AS_TIMESTAMPS`: disables numeric/array timestamps to use Java Time serializer date/time strings.
+- `JavaTimeModule`: provides support for `java.time` types such as `Instant`, `LocalDateTime`, and `OffsetDateTime`.
 
-Các feature này phải được cấu hình trước khi mapper được đưa vào sử dụng và giữ nhất quán giữa các nơi serialize.
+These features must be configured before the mapper is put into use and kept consistent across serialization sites.
 
-### 3.1. Sắp xếp property của POJO
+### 3.1. Sorting POJO Properties
 
-Có thể dùng `@JsonPropertyOrder` để khai báo thứ tự tường minh cho một DTO:
+You can use `@JsonPropertyOrder` to declare an explicit order for a DTO:
 
 ```java
 @JsonPropertyOrder({"id", "name", "createdAt"})
@@ -101,11 +101,11 @@ public record UserSnapshot(
 }
 ```
 
-Đây là lựa chọn phù hợp khi thứ tự output là một phần của format nội bộ hoặc fixture. Nếu dùng `SORT_PROPERTIES_ALPHABETICALLY`, thứ tự được xác định theo tên property. Nếu dùng `@JsonPropertyOrder`, thứ tự được khai báo theo contract của kiểu đó. Tránh để nhiều chính sách thứ tự mâu thuẫn mà không có lý do.
+This is a good choice when output order is part of an internal format or fixture. If using `SORT_PROPERTIES_ALPHABETICALLY`, order is determined by property name. If using `@JsonPropertyOrder`, order is declared per that type's contract. Avoid leaving conflicting ordering policies without reason.
 
-### 3.2. Sắp xếp map key
+### 3.2. Sorting Map Keys
 
-`HashMap` không phải lựa chọn tốt nếu output cần thứ tự ổn định. Có thể bật `ORDER_MAP_ENTRIES_BY_KEYS` hoặc dùng một map đã được sắp xếp:
+`HashMap` is not a good choice when output requires stable ordering. You can enable `ORDER_MAP_ENTRIES_BY_KEYS` or use a sorted map:
 
 ```java
 Map<String, Integer> counts = new TreeMap<>();
@@ -116,11 +116,11 @@ counts.put("closed", 2);
 String json = stableMapper.writeValueAsString(counts);
 ```
 
-Với key là `String`, thứ tự tự nhiên của `TreeMap` ổn định và dễ hiểu. Nếu map dùng key tùy chỉnh hoặc custom key serializer, cần định nghĩa thứ tự theo biểu diễn key của hợp đồng; đừng giả định mọi kiểu key đều có thể so sánh tự nhiên hoặc được sort theo đúng quy tắc canonical JSON.
+With `String` keys, `TreeMap`'s natural order is stable and easy to understand. If a map uses custom keys or a custom key serializer, define ordering according to the contract's key representation; do not assume every key type is naturally comparable or sorted according to canonical JSON rules.
 
-### 3.3. Sắp xếp collection không có thứ tự
+### 3.3. Sorting Unordered Collections
 
-JSON array luôn có thứ tự. Nếu serialize một `Set`, thứ tự iteration của Set có thể không ổn định. Hãy chuyển thành list và sắp xếp theo quy tắc nghiệp vụ trước khi serialize:
+JSON arrays are always ordered. If serializing a `Set`, the Set's iteration order may be unstable. Convert it to a list and sort by business rules before serializing:
 
 ```java
 List<String> sortedRoles = roles.stream()
@@ -130,49 +130,49 @@ List<String> sortedRoles = roles.stream()
 String json = stableMapper.writeValueAsString(sortedRoles);
 ```
 
-Không tự sắp xếp một list vốn mang thứ tự nghiệp vụ, vì việc đó có thể làm thay đổi ý nghĩa dữ liệu. Chỉ chuẩn hóa thứ tự khi contract xác định các phần tử là một tập hợp không có thứ tự.
+Do not arbitrarily sort a list that carries business order, as doing so changes data semantics. Normalize order only when the contract defines the elements as an unordered set.
 
-### 3.4. Cố định null, ngày giờ, số và serializer tùy chỉnh
+### 3.4. Fixing Nulls, Dates/Times, Numbers, and Custom Serializers
 
-Thứ tự property chưa đủ để bảo đảm output ổn định. Ứng dụng cần quyết định rõ:
+Property order alone is not enough to guarantee stable output. The application must decide explicitly:
 
-- Có ghi field null hay bỏ field null.
-- Ngày giờ dùng UTC, offset nguồn hay ZoneId khu vực.
-- Timestamp dùng giây, mili giây hay chuỗi ISO-8601.
-- `BigDecimal` giữ scale hay được chuẩn hóa theo một quy tắc riêng.
-- Custom serializer có phụ thuộc locale, timezone, đồng hồ hệ thống, environment variable hoặc iteration order không.
-- String có dùng cùng encoding và chính sách escape hay không.
+- Whether to write or omit null fields.
+- Whether dates/times use UTC, source offset, or a regional ZoneId.
+- Whether timestamps use seconds, milliseconds, or ISO-8601 strings.
+- Whether `BigDecimal` keeps its scale or is normalized under a dedicated rule.
+- Whether custom serializers depend on locale, timezone, system clock, environment variables, or iteration order.
+- Whether strings use the same encoding and escaping policy.
 
-Ví dụ, nếu contract yêu cầu mọi field null đều xuất hiện, có thể cấu hình inclusion phù hợp trước khi mapper được sử dụng:
+For instance, if the contract requires all null fields to appear, configure inclusion accordingly before using the mapper:
 
 ```java
 stableMapper.setSerializationInclusion(JsonInclude.Include.ALWAYS);
 ```
 
-Nếu contract yêu cầu bỏ null, dùng `NON_NULL` nhất quán thay vì để từng service tự chọn. Annotation `@JsonInclude` trên class/property có thể tạo override, nên cần bảo đảm các override đó là một phần của contract.
+If the contract requires omitting nulls, use `NON_NULL` consistently rather than letting each service choose on its own. `@JsonInclude` annotations on classes/properties can create overrides, so verify those overrides are part of the contract.
 
-Với ngày giờ, nên chọn kiểu biểu diễn phù hợp và cấu hình rõ timezone. Ví dụ `Instant` có thể được ghi dưới dạng UTC ISO string; `OffsetDateTime` có thể giữ offset; `ZonedDateTime` cần chính sách giữ hoặc bỏ ZoneId. Không dựa vào timezone mặc định của máy chạy.
+For dates and times, pick suitable representation types and configure timezone explicitly. For example, `Instant` can be written as a UTC ISO string; `OffsetDateTime` can keep its offset; `ZonedDateTime` needs a policy on retaining or dropping ZoneId. Never rely on the host machine's default timezone.
 
-Với custom serializer, tránh lấy `LocalDateTime.now()`, `Locale.getDefault()`, `ZoneId.systemDefault()` hoặc duyệt `HashSet` trực tiếp nếu những giá trị đó ảnh hưởng output. Nếu chúng là dữ liệu nghiệp vụ, hãy truyền chúng vào object và định dạng theo contract rõ ràng.
+In custom serializers, avoid calling `LocalDateTime.now()`, `Locale.getDefault()`, `ZoneId.systemDefault()`, or iterating a `HashSet` directly if those affect output. If they are business data, pass them into the object and format them per an explicit contract.
 
-## 4. Lấy byte output ổn định từ Jackson
+## 4. Obtaining Stable Byte Output from Jackson
 
-Hash và chữ ký số làm việc trên byte, không làm việc trực tiếp trên khái niệm object Java. Sau khi cấu hình mapper, hãy lấy byte output với encoding xác định:
+Hashes and digital signatures operate on bytes, not directly on Java object concepts. After configuring the mapper, obtain output bytes with an explicit encoding:
 
 ```java
 byte[] stableBytes = stableMapper.writeValueAsBytes(snapshot);
 ```
 
-`writeValueAsBytes(...)` tạo byte JSON UTF-8. Nếu dùng `writeValueAsString(...)`, cần encode chuỗi thành UTF-8 một cách tường minh trước khi hash:
+`writeValueAsBytes(...)` produces UTF-8 JSON bytes. If using `writeValueAsString(...)`, explicitly encode the string to UTF-8 before hashing:
 
 ```java
 byte[] stableBytes = stableMapper.writeValueAsString(snapshot)
         .getBytes(StandardCharsets.UTF_8);
 ```
 
-Không lấy `String.length()` làm số byte để hash hoặc ký. `String.length()` đếm UTF-16 code unit; số byte UTF-8 có thể khác, đặc biệt với ký tự ngoài ASCII.
+Never use `String.length()` as the byte count for hashing or signing. `String.length()` counts UTF-16 code units; the UTF-8 byte count can differ, especially for non-ASCII characters.
 
-Có thể kiểm tra tính lặp lại trong cùng môi trường bằng test:
+You can verify repeatability within the same environment with a test:
 
 ```java
 byte[] first = stableMapper.writeValueAsBytes(snapshot);
@@ -181,42 +181,42 @@ byte[] second = stableMapper.writeValueAsBytes(snapshot);
 assertArrayEquals(first, second);
 ```
 
-Test này xác nhận cùng object/configuration tạo cùng byte trong lần chạy đang kiểm tra. Nó không chứng minh output tuân thủ JCS hoặc giống byte do một ngôn ngữ khác tạo ra.
+This test confirms that the same object/configuration yields identical bytes in the test run. It does not prove the output complies with JCS or matches bytes generated by another language.
 
-## 5. Chuẩn hóa JSON (canonicalization) là gì?
+## 5. What Is JSON Canonicalization?
 
-Canonicalization là quá trình biến một JSON value thành một biểu diễn byte duy nhất theo một bộ quy tắc công khai. Mục tiêu là để các tài liệu có cùng JSON data model tạo ra cùng byte canonical, dù input ban đầu khác khoảng trắng hoặc thứ tự object property.
+Canonicalization is the process of transforming a JSON value into a single unique byte representation according to a published set of rules. The goal is for documents sharing the same JSON data model to produce the same canonical bytes, even if the original inputs differed in whitespace or object property ordering.
 
-Một chuẩn canonical JSON cần xác định ít nhất:
+A canonical JSON standard must specify at least:
 
-- Cách xử lý whitespace.
-- Thứ tự property trong object.
-- Cách escape string và mã hóa Unicode.
-- Cách biểu diễn number.
-- Cách xử lý duplicate property name và các dữ liệu không hợp lệ.
-- Encoding byte đầu ra.
+- How whitespace is handled.
+- Object property ordering.
+- String escaping and Unicode encoding.
+- Number representation.
+- Handling of duplicate property names and invalid data.
+- Output byte encoding.
 
-Nếu hai hệ thống tuân thủ cùng một chuẩn canonicalization, chúng có thể independently tạo ra cùng byte cho cùng JSON data model và dùng byte đó cho hash hoặc chữ ký số.
+If two systems adhere to the same canonicalization standard, they can independently produce identical bytes for the same JSON data model and use those bytes for hashes or digital signatures.
 
 ## 6. JSON Canonicalization Scheme (JCS), RFC 8785
 
-JCS được đặc tả trong RFC 8785. Đây là một chuẩn canonicalization JSON phổ biến, xác định cách tạo biểu diễn JSON ổn định dựa trên các ràng buộc I-JSON và quy tắc serialize tương thích ECMAScript.
+JCS is specified in RFC 8785. It is a widely used JSON canonicalization standard defining how to produce a stable JSON representation based on I-JSON constraints and ECMAScript-compatible serialization rules.
 
-Các đặc điểm chính của JCS:
+Key characteristics of JCS:
 
-1. Output không chứa whitespace định dạng không cần thiết.
-2. Tên property trong object được sắp xếp theo thứ tự từ điển dựa trên UTF-16 code units; đây không phải sort theo locale.
-3. String được escape theo quy tắc JSON/ECMAScript mà chuẩn quy định.
-4. Number được serialize theo quy tắc ECMAScript cho số IEEE-754 binary64.
-5. Array giữ nguyên thứ tự phần tử.
-6. JSON object không được có duplicate property names.
-7. Output là byte UTF-8.
+1. Output contains no unnecessary formatting whitespace.
+2. Property names in objects are sorted lexicographically by UTF-16 code units; this is not locale-based sorting.
+3. Strings are escaped according to the JSON/ECMAScript rules specified by the standard.
+4. Numbers are serialized according to ECMAScript rules for IEEE-754 binary64 numbers.
+5. Arrays preserve element order.
+6. JSON objects must not contain duplicate property names.
+7. Output is UTF-8 bytes.
 
-JCS không tự chuẩn hóa Unicode về NFC/NFD. Hai string nhìn giống nhau nhưng có chuỗi code point khác nhau vẫn có thể tạo byte canonical khác nhau. Nếu nghiệp vụ yêu cầu chuẩn hóa Unicode, phải định nghĩa và thực hiện bước đó như một phần của hợp đồng trước canonicalization; không tự ý normalize vì có thể thay đổi dữ liệu.
+JCS does not automatically normalize Unicode to NFC/NFD. Two strings that look identical yet have different code point sequences can still yield different canonical bytes. If business rules require Unicode normalization, define and perform that step as part of the contract before canonicalization; do not normalize arbitrarily as it can alter data.
 
-### 6.1. Ví dụ về thứ tự property và whitespace
+### 6.1. Example of Property Order and Whitespace
 
-Hai input:
+Two inputs:
 
 ```json
 {"b":2,"a":1}
@@ -229,64 +229,64 @@ Hai input:
 }
 ```
 
-được canonicalize theo JCS thành cùng một dạng:
+canonicalize under JCS to the same form:
 
 ```json
 {"a":1,"b":2}
 ```
 
-Whitespace bị loại bỏ và property được sắp xếp theo quy tắc của chuẩn. Nếu tính hash trên byte canonical, hai input này tạo cùng digest.
+Whitespace is stripped and properties are sorted by the standard's rules. Computing a hash over the canonical bytes yields the same digest for both inputs.
 
-### 6.2. Quy tắc number có ý nghĩa quan trọng
+### 6.2. Number Rules Matter Significantly
 
-JCS dùng quy tắc biểu diễn số tương thích ECMAScript/IEEE-754 binary64. Điều đó có nghĩa canonicalization không phải là một cơ chế giữ nguyên mọi dạng số thập phân tùy ý của Java.
+JCS uses ECMAScript/IEEE-754 binary64 number representation rules. That means canonicalization is not a mechanism for preserving arbitrary Java decimal formats.
 
-Ví dụ, `BigDecimal` có thể giữ scale và độ chính xác thập phân mà `double` không thể biểu diễn chính xác. Một số nguyên lớn hơn phạm vi biểu diễn chính xác của IEEE-754 binary64 cũng có thể bị làm tròn nếu chuyển qua kiểu số đó. Với mã định danh dài, số tài khoản hoặc decimal cần độ chính xác tuyệt đối, hãy cân nhắc biểu diễn theo string trong JSON contract nếu chuẩn/consumer yêu cầu JCS.
+For example, `BigDecimal` can preserve scale and decimal precision that `double` cannot represent accurately. Integers exceeding the exact precision range of IEEE-754 binary64 can also be rounded if converted through that numeric type. For long identifiers, account numbers, or decimals requiring exact precision, consider representing them as strings in the JSON contract if the standard/consumer requires JCS.
 
-Không nên chuyển `BigDecimal` thành `double` chỉ để “cho giống JCS” mà không xem xét mất chính xác. Cần xác định rõ kiểu dữ liệu JSON mà contract cho phép và giới hạn numeric trước khi canonicalize.
+Do not convert `BigDecimal` to `double` just "to look like JCS" without considering precision loss. Clearly define which JSON data types and numeric limits the contract permits before canonicalizing.
 
-### 6.3. Duplicate property name phải bị từ chối
+### 6.3. Duplicate Property Names Must Be Rejected
 
-JSON text có thể chứa duplicate field name về mặt parser permissive, ví dụ:
+JSON text can contain duplicate field names under permissive parsers, for example:
 
 ```json
 {"role":"user","role":"admin"}
 ```
 
-Các consumer khác nhau có thể giữ giá trị đầu, giữ giá trị cuối hoặc từ chối. Một canonicalizer không thể đưa ra kết quả liên hệ thống đáng tin cậy nếu đầu vào có ý nghĩa mơ hồ như vậy. JCS dựa trên ràng buộc không có duplicate property name; ứng dụng nên phát hiện và từ chối duplicate trước canonicalization.
+Different consumers may keep the first value, keep the last value, or reject it. A canonicalizer cannot produce reliable cross-system results if input has such ambiguous meaning. JCS relies on the constraint of no duplicate property names; applications should detect and reject duplicates before canonicalization.
 
-## 7. Vì sao sort property bằng Jackson chưa phải JCS?
+## 7. Why Jackson Property Sorting Is Not JCS
 
-Jackson có thể sắp xếp property và map key, nhưng JCS quy định nhiều điều hơn thứ tự field:
+Jackson can sort properties and map keys, but JCS specifies far more than field ordering:
 
-| Khía cạnh | Jackson deterministic config | JCS (RFC 8785) |
+| Aspect | Jackson Deterministic Config | JCS (RFC 8785) |
 |---|---|---|
-| POJO property order | Có thể sắp xếp alphabet hoặc dùng `@JsonPropertyOrder` | Bắt buộc sort theo quy tắc UTF-16 code units |
-| Map key | Có thể sort bằng `ORDER_MAP_ENTRIES_BY_KEYS` | Sort tên property theo quy tắc chuẩn |
-| Whitespace | Có thể tắt pretty printing | Quy định bỏ whitespace không cần thiết |
-| Number | Theo serializer và kiểu Java/Jackson | Theo ECMAScript number serialization, IEEE-754 binary64 |
-| String escaping | Theo Jackson generator/configuration | Theo quy tắc JCS/ECMAScript |
-| Duplicate property | Phụ thuộc parser/cấu hình và cách tạo object | Input canonicalization phải không có duplicate names |
-| Unicode normalization | Không phải mục tiêu tự động của mapper | JCS không thực hiện Unicode normalization |
-| Tính tương thích liên ngôn ngữ | Phụ thuộc implementation/version | Có quy tắc chuẩn độc lập implementation |
+| POJO property order | Can sort alphabetically or via `@JsonPropertyOrder` | Requires sorting by UTF-16 code units |
+| Map keys | Can sort via `ORDER_MAP_ENTRIES_BY_KEYS` | Sorts property names per standard rules |
+| Whitespace | Can disable pretty printing | Requires omitting unnecessary whitespace |
+| Numbers | Follows serializer and Java/Jackson type | Follows ECMAScript number serialization, IEEE-754 binary64 |
+| String escaping | Follows Jackson generator/configuration | Follows JCS/ECMAScript rules |
+| Duplicate properties | Depends on parser/settings and object construction | Canonicalization input must have no duplicate names |
+| Unicode normalization | Not an automatic mapper goal | JCS does not perform Unicode normalization |
+| Cross-language compatibility | Depends on implementation/version | Standard rules independent of implementation |
 
-Ngay cả khi một payload đơn giản tạo cùng output bằng Jackson và JCS, điều đó không chứng minh hai cách tương đương với mọi dữ liệu. Chênh lệch có thể xuất hiện ở số lớn, decimal, ký tự Unicode, custom serializer, key order hoặc date/time.
+Even if a simple payload produces the same output under Jackson and JCS, that does not prove equivalence for all data. Divergences can appear on large numbers, decimals, Unicode characters, custom serializers, key order, or dates/times.
 
-Vì vậy, nếu contract yêu cầu RFC 8785, hãy dùng implementation JCS đã được kiểm chứng. Có thể dùng Jackson để parse và xử lý DTO, nhưng bước tạo byte canonical phải tuân thủ chính xác RFC 8785.
+Therefore, if a contract requires RFC 8785, use a verified JCS implementation. Jackson can still handle parsing and DTO processing, while the step generating canonical bytes must strictly follow RFC 8785.
 
-## 8. Quy trình chuẩn để hash JSON theo ý nghĩa dữ liệu
+## 8. Standard Workflow for Hashing JSON by Data Meaning
 
-Nếu mục tiêu là coi hai JSON có cùng data model là cùng một nội dung, quy trình thường là:
+If the goal is to treat two JSON documents with the same data model as identical content, the workflow is typically:
 
 ```text
 JSON input bytes
        |
        v
-Parse và kiểm tra đầu vào
+Parse and validate input
        |
-       +--> Từ chối duplicate property names
-       +--> Kiểm tra Unicode và giới hạn number
-       +--> Kiểm tra schema/contract nếu cần
+       +--> Reject duplicate property names
+       +--> Check Unicode and number bounds
+       +--> Validate schema/contract if needed
        |
        v
 JCS canonicalization (RFC 8785)
@@ -295,13 +295,13 @@ JCS canonicalization (RFC 8785)
 Canonical UTF-8 bytes
        |
        v
-Cryptographic hash (ví dụ SHA-256)
+Cryptographic hash (e.g., SHA-256)
        |
        v
 Digest bytes / hex
 ```
 
-Ví dụ dưới đây dùng tên `jcsCanonicalizer` như một placeholder mô tả thư viện canonicalization. Đây **không phải API của Jackson**; cần thay bằng implementation RFC 8785 được project lựa chọn:
+The example below uses `jcsCanonicalizer` as a placeholder describing a canonicalization library. This is **not a Jackson API**; replace it with the RFC 8785 implementation chosen by your project:
 
 ```java
 byte[] canonicalBytes = jcsCanonicalizer.canonicalize(inputJsonBytes);
@@ -312,33 +312,33 @@ byte[] digest = MessageDigest.getInstance("SHA-256")
 String hexDigest = HexFormat.of().formatHex(digest);
 ```
 
-Không tính SHA-256 trực tiếp trên chuỗi JSON ban đầu nếu muốn bỏ qua khác biệt whitespace/property order. Hash phải được tính trên byte canonical do cùng một chuẩn tạo ra.
+Do not compute SHA-256 directly on the raw JSON string if you want to ignore whitespace/property-order differences. The hash must be computed over canonical bytes produced by the same standard.
 
-## 9. Quy trình ký số JSON
+## 9. Workflow for Digitally Signing JSON
 
-Ký số cũng cần một dãy byte đầu vào chính xác. Nếu bên gửi và bên nhận có thể nhận cùng JSON với whitespace hoặc property order khác nhau, hai bên phải canonicalize theo cùng chuẩn trước khi ký và xác minh.
+Digital signatures also require an exact input byte sequence. If sender and receiver may see the same JSON with different whitespace or property ordering, both sides must canonicalize under the same standard before signing and verifying.
 
-Luồng tổng quát:
+General flow:
 
 ```text
-Bên gửi                               Bên nhận
+Sender                                 Receiver
 ---------                              ---------
-JSON data                              JSON data nhận được
+JSON data                              Received JSON data
    |                                           |
    v                                           v
 JCS canonicalize                       JCS canonicalize
    |                                           |
    v                                           v
-Canonical bytes                         Canonical bytes
+Canonical bytes                        Canonical bytes
    |                                           |
    v                                           v
-Sign bằng private key                Verify bằng public key
+Sign with private key                  Verify with public key
    |                                           ^
    v                                           |
-Signature -------------------------------+    |
+Signature -------------------------------+     |
 ```
 
-Ví dụ với Ed25519:
+Example with Ed25519:
 
 ```java
 byte[] canonicalBytes = jcsCanonicalizer.canonicalize(inputJsonBytes);
@@ -349,7 +349,7 @@ signer.update(canonicalBytes);
 byte[] signatureBytes = signer.sign();
 ```
 
-Ở bên xác minh, parse và canonicalize JSON nhận được bằng cùng quy tắc, sau đó:
+On the verification side, parse and canonicalize the received JSON using the same rules, then:
 
 ```java
 byte[] receivedCanonicalBytes =
@@ -362,15 +362,15 @@ verifier.update(receivedCanonicalBytes);
 boolean valid = verifier.verify(signatureBytes);
 ```
 
-Nếu một bên dùng Jackson compact JSON còn bên kia dùng JCS, chữ ký sẽ không khớp. Cả hai bên phải dùng cùng thuật toán canonicalization, cùng quy tắc xử lý input và cùng byte encoding.
+If one side uses Jackson compact JSON while the other uses JCS, the signature will not match. Both sides must use the same canonicalization algorithm, the same input validation rules, and the same byte encoding.
 
-Chữ ký số còn cần quản lý private key, thuật toán, key rotation, danh tính người ký và metadata thuật toán. Canonicalization chỉ xác định byte được ký; nó không thay thế các yêu cầu bảo mật đó.
+Digital signatures also require managing private keys, algorithms, key rotation, signer identity, and algorithm metadata. Canonicalization only defines the signed bytes; it does not replace those security requirements.
 
-## 10. Một lựa chọn khác: ký chính xác byte JSON đã nhận
+## 10. Alternative Option: Signing the Exact Received JSON Bytes
 
-Không phải mọi hệ thống đều cần ký theo ý nghĩa data model. Một số hợp đồng muốn xác nhận **đúng byte đã được gửi**, bao gồm whitespace, thứ tự property và cách escape.
+Not every system needs to sign by data-model meaning. Some contracts want to verify **the exact bytes sent**, including whitespace, property order, and escaping.
 
-Trong trường hợp đó, có thể ký trực tiếp byte payload nhận được:
+In that case, sign the received payload bytes directly:
 
 ```java
 Signature signer = Signature.getInstance("Ed25519");
@@ -379,32 +379,32 @@ signer.update(originalPayloadBytes);
 byte[] signatureBytes = signer.sign();
 ```
 
-Khi xác minh, phải dùng chính xác byte tương ứng. Nếu gateway parse JSON rồi serialize lại, byte thay đổi và chữ ký sẽ không còn hợp lệ dù data model có thể giống nhau.
+When verifying, use the exact same bytes. If a gateway parses JSON and re-serializes it, the bytes change and the signature becomes invalid even though the data model may be identical.
 
-Hai mô hình khác nhau:
+The two models differ:
 
-| Mô hình | Byte được ký | Hành vi khi chỉ đổi whitespace/order |
+| Model | Signed Bytes | Behavior When Only Whitespace/Order Changes |
 |---|---|---|
-| Ký byte nguyên bản | Byte payload ban đầu | Chữ ký thay đổi/không xác minh được |
-| Ký JSON canonical | Byte canonical theo chuẩn | Chữ ký vẫn xác minh nếu data model canonical không đổi |
+| Sign original bytes | Original payload bytes | Signature changes / fails verification |
+| Sign canonical JSON | Standardized canonical bytes | Signature still verifies if canonical data model is unchanged |
 
-Hãy chọn một mô hình trong contract và truyền đạt rõ cho mọi bên tham gia. Không trộn hai mô hình trong cùng một luồng.
+Choose one model in the contract and communicate it clearly to all participants. Do not mix both models in the same flow.
 
-## 11. Kiểm tra đầu vào trước canonicalization
+## 11. Validating Input Before Canonicalization
 
-Canonicalization không phải validation nghiệp vụ. Trước khi tạo byte canonical, ứng dụng cần quyết định input nào được chấp nhận.
+Canonicalization is not business validation. Before generating canonical bytes, the application must decide which inputs are accepted.
 
-Các điểm thường cần kiểm tra:
+Common checks needed:
 
-- JSON có cú pháp hợp lệ và đúng một root value.
-- Không có duplicate property name.
-- Tên field và string có Unicode hợp lệ theo yêu cầu của chuẩn.
-- Number nằm trong miền mà canonicalizer/contract hỗ trợ.
-- Schema có đúng kiểu và field cần thiết.
-- Field nhạy cảm hoặc field chỉ server được phép đặt không bị người dùng tự cung cấp.
-- Các giá trị ngày giờ, tiền và identifier có biểu diễn được quy định rõ.
+- JSON is syntactically valid with exactly one root value.
+- No duplicate property names exist.
+- Field names and strings have valid Unicode per standard requirements.
+- Numbers are within the range supported by the canonicalizer/contract.
+- Schema has the right types and required fields.
+- Sensitive fields or server-only fields are not supplied by users.
+- Dates/times, money, and identifiers have clearly defined representations.
 
-Jackson có thể bật strict duplicate detection khi parse:
+Jackson can enable strict duplicate detection while parsing:
 
 ```java
 JsonFactory strictFactory = JsonFactory.builder()
@@ -417,55 +417,55 @@ ObjectMapper parserMapper = new ObjectMapper(strictFactory)
 JsonNode tree = parserMapper.readTree(inputJsonBytes);
 ```
 
-Đây là bước parse/kiểm tra đầu vào hữu ích. Nó không tự thực hiện JCS. Sau khi parse, vẫn cần canonicalizer tuân thủ RFC 8785 để tạo byte chuẩn.
+This is a useful parsing/validation step. It does not perform JCS itself. After parsing, an RFC 8785-compliant canonicalizer is still needed to produce canonical bytes.
 
-Nếu canonicalizer có parser/validator riêng và đã bảo đảm các ràng buộc cần thiết, hãy tuân theo API và giới hạn của implementation đó. Không parse permissive thành `JsonNode` rồi giả định duplicate key đã được phát hiện: với cấu hình mặc định, thông tin về duplicate có thể đã mất khi các field được đưa vào tree.
+If the canonicalizer has its own parser/validator that already enforces required constraints, follow that implementation's API and limits. Do not permissively parse into `JsonNode` and assume duplicate keys were caught: under default settings, duplicate information may already be lost when fields are inserted into the tree.
 
-## 12. Các vấn đề dữ liệu cần đặc biệt chú ý
+## 12. Data Edge Cases Requiring Special Attention
 
-### 12.1. BigDecimal và số có độ chính xác cao
+### 12.1. BigDecimal and High-Precision Numbers
 
-Java `BigDecimal` có thể giữ số chữ số thập phân và scale. JCS lại sử dụng mô hình số IEEE-754 binary64 và cách biểu diễn ECMAScript. Nếu dữ liệu cần độ chính xác decimal tuyệt đối, ví dụ số tiền, phải thống nhất cách biểu diễn trong schema. Có thể dùng chuỗi decimal với grammar được quy định nếu contract cần bảo toàn chính xác chữ số.
+Java `BigDecimal` preserves decimal digits and scale. JCS uses the IEEE-754 binary64 numeric model and ECMAScript representation. If data requires exact decimal precision, such as monetary amounts, agree on the representation in the schema. Decimal strings with a defined grammar can be used if the contract needs exact digit preservation.
 
-### 12.2. Số nguyên lớn và identifier
+### 12.2. Large Integers and Identifiers
 
-Các ID dài thường không nên được xem là đại lượng số cần tính toán. Nếu giá trị vượt miền số nguyên có thể biểu diễn chính xác theo binary64, hãy biểu diễn identifier thành JSON string trong contract. Điều này tránh việc canonicalizer hoặc consumer chuyển đổi số làm mất chữ số.
+Long IDs should generally not be treated as numeric quantities for arithmetic. If values exceed the exact integer range representable in binary64, represent identifiers as JSON strings in the contract. This avoids canonicalizers or consumers converting numbers and losing digits.
 
-### 12.3. Unicode và chuỗi nhìn giống nhau
+### 12.3. Unicode and Visually Identical Strings
 
-Ký tự có dấu có thể được biểu diễn bằng một code point dựng sẵn hoặc một chuỗi base character cộng combining mark. Chúng có thể hiển thị giống nhau nhưng byte khác nhau. JCS không tự normalize chúng về cùng một dạng. Nếu hệ thống cần coi hai cách viết là tương đương, hãy quy định Unicode normalization ở tầng nghiệp vụ và áp dụng nhất quán trước khi canonicalize.
+Accented characters can be represented as a single precomposed code point or as a base character plus combining marks. They may render identically yet have different bytes. JCS does not normalize them to one form. If the system needs to treat both spellings as equivalent, specify Unicode normalization at the business layer and apply it consistently before canonicalizing.
 
-### 12.4. Ngày giờ và múi giờ
+### 12.4. Dates/Times and Timezones
 
-JCS chỉ thấy ngày giờ là JSON string. Nó không hiểu `2026-11-12T09:30:00Z` và `2026-11-12T16:30:00+07:00` là cùng một instant. Nếu ứng dụng muốn hai giá trị đó được xem là tương đương khi hash, phải chuẩn hóa chúng về cùng biểu diễn theo schema trước canonicalization, ví dụ UTC ISO string. Nếu offset nguồn là dữ liệu cần giữ, không được tự ý chuẩn hóa.
+JCS sees dates/times only as JSON strings. It does not understand that `2026-11-12T09:30:00Z` and `2026-11-12T16:30:00+07:00` represent the same instant. If the application wants those values treated as equivalent when hashing, normalize them to the same schema representation before canonicalization, such as a UTC ISO string. If the source offset is data that must be preserved, do not normalize it away arbitrarily.
 
-### 12.5. Field bị bỏ qua hoặc giá trị mặc định
+### 12.5. Omitted Fields or Default Values
 
-Canonicalization không tự quyết định `null`, field vắng mặt và field có giá trị mặc định có ý nghĩa như nhau hay không. `{"enabled":false}`, `{"enabled":null}` và `{}` là ba cấu trúc JSON khác nhau. Hãy xác định contract trước khi hash hoặc ký.
+Canonicalization does not decide whether `null`, an absent field, and a field with a default value have the same meaning. `{"enabled":false}`, `{"enabled":null}`, and `{}` are three distinct JSON structures. Define the contract before hashing or signing.
 
-## 13. Vì sao không nên tự viết canonicalizer bằng vài feature Jackson?
+## 13. Why You Should Not Write a Custom Canonicalizer with a Few Jackson Features
 
-Một canonicalizer phải xử lý chính xác nhiều chi tiết nhỏ có thể ảnh hưởng chữ ký:
+A canonicalizer must handle many small details accurately that can affect signatures:
 
-- Thứ tự property theo đúng quy tắc chuẩn, không phụ thuộc locale.
-- Sắp xếp tên có ký tự ngoài ASCII theo UTF-16 code units.
-- Escape string và control character đúng quy tắc.
-- Number serialization nhất quán với IEEE-754/ECMAScript.
-- Xử lý `-0`, exponent và ranh giới số đúng chuẩn.
-- Từ chối duplicate property name và dữ liệu Unicode không hợp lệ.
-- Xuất UTF-8 chính xác.
+- Property order following exact standard rules, independent of locale.
+- Sorting names with non-ASCII characters by UTF-16 code units.
+- String escaping and control characters per standard rules.
+- Number serialization consistent with IEEE-754/ECMAScript.
+- Correct handling of `-0`, exponents, and numeric boundaries per standard.
+- Rejecting duplicate property names and invalid Unicode data.
+- Accurate UTF-8 output.
 
-Chỉ bật `SORT_PROPERTIES_ALPHABETICALLY`, `ORDER_MAP_ENTRIES_BY_KEYS` và tắt `INDENT_OUTPUT` chưa giải quyết đầy đủ các quy tắc trên. Tự triển khai một phần có thể tạo output trông hợp lý nhưng không tương thích với implementation khác, khiến chữ ký hợp lệ ở bên gửi nhưng thất bại ở bên nhận.
+Merely enabling `SORT_PROPERTIES_ALPHABETICALLY`, `ORDER_MAP_ENTRIES_BY_KEYS`, and disabling `INDENT_OUTPUT` does not cover these rules completely. Partial custom implementations can produce output that looks plausible yet is incompatible with other implementations, causing signatures to be valid on the sender yet fail on the receiver.
 
-Nếu contract yêu cầu RFC 8785, hãy chọn thư viện JCS có kiểm thử tương thích với RFC, pin version và dùng test vector của chuẩn. Jackson có thể tiếp tục đảm nhiệm Databind, DTO và validation; canonicalizer đảm nhiệm bước tạo byte chuẩn.
+If the contract requires RFC 8785, choose a JCS library tested for RFC compliance, pin its version, and run the standard's test vectors. Jackson can continue handling Databind, DTOs, and validation; the canonicalizer handles generating canonical bytes.
 
-## 14. Test tính ổn định và canonicalization
+## 14. Testing Stability and Canonicalization
 
-Nên tách test cho hai mục tiêu.
+Separate tests for the two goals.
 
-### 14.1. Test deterministic Jackson output
+### 14.1. Testing Deterministic Jackson Output
 
-Test này xác nhận cùng object và mapper tạo byte giống nhau:
+This test verifies that the same object and mapper produce identical bytes:
 
 ```java
 byte[] first = stableMapper.writeValueAsBytes(snapshot);
@@ -474,18 +474,18 @@ byte[] second = stableMapper.writeValueAsBytes(snapshot);
 assertArrayEquals(first, second);
 ```
 
-Nên bổ sung fixture có:
+Include fixtures with:
 
-- Map được chèn entry theo thứ tự khác nhau.
-- Set có thứ tự iteration khác nhau.
-- Null và field tùy chọn.
-- String có Unicode, dấu ngoặc kép và ký tự điều khiển.
-- Số nguyên lớn và decimal.
-- Ngày giờ có offset/zone.
+- Maps with entries inserted in different orders.
+- Sets with different iteration orders.
+- Nulls and optional fields.
+- Strings with Unicode, quotes, and control characters.
+- Large integers and decimals.
+- Dates/times with offsets/zones.
 
-### 14.2. Test JCS bằng test vector
+### 14.2. Testing JCS with Test Vectors
 
-Với canonicalizer, hãy kiểm tra input khác whitespace và property order tạo cùng canonical bytes:
+For a canonicalizer, verify that inputs differing in whitespace and property order yield identical canonical bytes:
 
 ```java
 byte[] first = jcsCanonicalizer.canonicalize(
@@ -499,26 +499,26 @@ byte[] second = jcsCanonicalizer.canonicalize(
 assertArrayEquals(first, second);
 ```
 
-Đây là ví dụ minh họa API placeholder của canonicalizer, không phải API Jackson. Trong project, thay bằng API thật của thư viện RFC 8785 và chạy đầy đủ test vector của thư viện/chuẩn.
+This illustrates a placeholder canonicalizer API, not a Jackson API. In your project, replace it with the real API of your RFC 8785 library and run the full test vectors of the library/standard.
 
-Ngoài ra, cần test các trường hợp phải bị từ chối: duplicate property, number vượt miền hỗ trợ, Unicode không hợp lệ, trailing token và dữ liệu sai schema.
+Additionally, test cases that must be rejected: duplicate properties, out-of-range numbers, invalid Unicode, trailing tokens, and schema violations.
 
-## 15. Bảng chọn cách tiếp cận
+## 15. Approach Selection Table
 
-| Mục đích | Cách làm phù hợp |
+| Purpose | Appropriate Approach |
 |---|---|
-| Snapshot test trong cùng project | Cấu hình Jackson deterministic và lưu ý version/configuration |
-| Cache key nội bộ từ DTO | Xác định contract byte, dùng serialization ổn định hoặc canonicalization nếu cần tương thích đa hệ thống |
-| Checksum byte file/payload | Hash trực tiếp byte nguyên bản |
-| Hash theo ý nghĩa JSON data model | Canonicalize bằng chuẩn như JCS rồi hash canonical bytes |
-| Chữ ký số cần bỏ qua whitespace/property order | Canonicalize theo chuẩn thống nhất rồi ký canonical bytes |
-| Chữ ký xác nhận chính xác request bytes | Ký và xác minh đúng byte payload nguyên bản |
-| Cần RFC 8785 | Dùng implementation JCS; không thay bằng sort property của Jackson |
+| Snapshot tests within the same project | Deterministic Jackson configuration, noting version/configuration |
+| Internal cache keys from DTOs | Define byte contract; use deterministic serialization, or canonicalization if cross-system compatibility is needed |
+| File/payload byte checksum | Hash original bytes directly |
+| Hashing by JSON data-model meaning | Canonicalize using a standard like JCS, then hash canonical bytes |
+| Digital signature ignoring whitespace/property order | Canonicalize using an agreed standard, then sign canonical bytes |
+| Signature verifying exact request bytes | Sign and verify exact original payload bytes |
+| RFC 8785 required | Use a JCS implementation; do not substitute Jackson property sorting |
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-Serialize ổn định là kiểm soát Jackson để cùng object/configuration tạo output nhất quán trong phạm vi runtime và version đã xác định. Có thể dùng property ordering, map ordering, thứ tự collection, compact output, null policy, date/time policy, number formatting và UTF-8 để giảm khác biệt.
+Deterministic serialization means configuring Jackson so the same object/configuration yields consistent output within a defined runtime and version. You can use property ordering, map ordering, collection ordering, compact output, null policies, date/time policies, number formatting, and UTF-8 to reduce differences.
 
-Canonicalization là chuẩn hóa JSON thành một biểu diễn byte duy nhất theo quy tắc công khai. Với JCS (RFC 8785), quy tắc bao gồm whitespace, property sorting theo UTF-16 code units, string escaping, number serialization theo ECMAScript/IEEE-754, duplicate-name constraints và UTF-8. Jackson sorting không tự tạo ra JCS.
+Canonicalization means normalizing JSON into a single unique byte representation under a published specification. For JCS (RFC 8785), rules cover whitespace, property sorting by UTF-16 code units, string escaping, ECMAScript/IEEE-754 number serialization, duplicate-name constraints, and UTF-8. Jackson sorting does not automatically produce JCS.
 
-Nếu hash hoặc ký theo byte nguyên bản, dùng đúng byte đã nhận và bảo đảm byte không bị serialize lại. Nếu hash hoặc ký theo ý nghĩa JSON, canonicalize bằng cùng một chuẩn ở cả bên tạo và bên xác minh, sau đó hash/ký chính canonical UTF-8 bytes. Luôn quy định rõ number precision, Unicode, ngày giờ, null và schema; không tự viết canonicalizer rút gọn cho dữ liệu bảo mật quan trọng.
+If hashing or signing original bytes, use the exact received bytes and ensure they are not re-serialized. If hashing or signing by JSON meaning, canonicalize using the same standard on both creator and verifier sides, then hash/sign the canonical UTF-8 bytes themselves. Always specify numeric precision, Unicode, dates/times, nulls, and schemas explicitly; never write a stripped-down canonicalizer for security-critical data.

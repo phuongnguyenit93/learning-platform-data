@@ -1,44 +1,44 @@
-# Lấy input khi khởi chạy flow từ tầng MVC trong Spring Web Flow
+# Receiving inputs when launching a flow from the MVC layer in Spring Web Flow
 
-## 1. Bài toán và mục tiêu học tập
+## 1. Problem statement and learning objectives
 
-Trong **Spring Web Flow (SWF)**, một hành trình web nhiều bước được mô hình hóa bằng `state`, `event`, `transition` và `subflow`. Khi bắt đầu một hành trình, flow thường cần dữ liệu để xác định đối tượng đang xử lý: mã khách sạn khi đặt phòng, mã hồ sơ khi xét duyệt hoặc mã đơn hàng khi mở quy trình hoàn trả.
+In **Spring Web Flow (SWF)**, a multi-step web journey is modeled with `state`, `event`, `transition`, and `subflow`. When a journey begins, the flow typically needs data identifying the target entity: a hotel ID when booking a room, an application ID when reviewing a request, or an order ID when opening a refund workflow.
 
-Ví dụ, người dùng đang xem chi tiết khách sạn trên trang Spring MVC và bấm **Đặt phòng**. Trang hiện tại biết `hotelId=42`; flow `booking` cần nhận giá trị này để tải thông tin khách sạn, khởi tạo dữ liệu và hiển thị bước nhập ngày nhận/trả phòng.
+For example, a user views hotel details on a Spring MVC page and clicks **Book now**. The current page knows `hotelId=42`; the `booking` flow needs this value to load hotel details, initialize state, and render the check-in/check-out date step.
 
-Đây là điểm nối giữa hai tầng:
+This is the bridge between two layers:
 
-- **Spring MVC** tiếp nhận HTTP request, xác định route, đọc request parameter, xác thực người dùng và quyết định khởi chạy flow nào.
-- **Spring Web Flow** tạo một flow execution mới, nhận tập input ban đầu, ánh xạ input theo flow definition rồi thực hiện state đầu tiên.
+- **Spring MVC** receives the HTTP request, resolves the route, reads request parameters, authenticates the user, and decides which flow to launch.
+- **Spring Web Flow** creates a new flow execution, receives the initial input set, maps inputs according to the flow definition, and runs the first state.
 
-Dữ liệu đầu vào lúc khởi chạy được truyền qua **execution input map**. Đây là hợp đồng giữa MVC và flow, không phải toàn bộ request parameter tự động được đưa vào flow.
+Startup inputs are passed through the **execution input map**. This is the contract between MVC and the flow; not every request parameter is automatically pushed into the flow.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt HTTP request parameter, MVC Model, flow input và dữ liệu trong `flowScope`.
-2. Khai báo input bằng phần tử `<input>` và xác định kiểu dữ liệu flow cần nhận.
-3. Dùng `FlowHandler.createExecutionInputMap(...)` để ánh xạ dữ liệu từ request MVC sang flow.
-4. Cấu hình `FlowHandlerMapping` và `FlowHandlerAdapter` để MVC khởi chạy flow.
-5. Phân biệt request khởi chạy execution mới với request tiếp tục execution hiện tại.
-6. Kiểm tra input thiếu, sai kiểu, trùng tham số, không có quyền và các tình huống bảo mật.
-7. Viết kiểm thử cho input mapping và toàn bộ đường đi từ MVC tới state đầu tiên.
+1. Distinguish HTTP request parameters, the MVC Model, flow inputs, and data in `flowScope`.
+2. Declare inputs using the `<input>` element and specify the types the flow expects.
+3. Use `FlowHandler.createExecutionInputMap(...)` to map data from an MVC request to a flow.
+4. Configure `FlowHandlerMapping` and `FlowHandlerAdapter` so MVC can launch flows.
+5. Distinguish a request that launches a new execution from a request that resumes an existing execution.
+6. Handle missing inputs, wrong types, duplicate parameters, unauthorized access, and security scenarios.
+7. Write tests for input mapping and the end-to-end path from MVC to the first state.
 
-## 2. Phân biệt các loại dữ liệu
+## 2. Distinguishing data categories
 
-Một HTTP request có thể chứa nhiều loại dữ liệu, nhưng mỗi loại có vòng đời và vai trò khác nhau.
+An HTTP request can carry many kinds of data, each with its own lifecycle and role.
 
-| Khái niệm | Nguồn tạo | Vòng đời | Vai trò |
+| Concept | Origin | Lifecycle | Role |
 |---|---|---|---|
-| **HTTP request parameter** | Query string hoặc form body | Một request | Nhận dữ liệu gửi từ trình duyệt, ví dụ `hotelId=42`. |
-| **Spring MVC Model** | Controller trả về `ModelAndView`/`Model` | Gắn với request và view MVC | Cung cấp dữ liệu cho template của controller. |
-| **Flow execution input** | MVC FlowHandler hoặc nơi gọi FlowExecutor | Lúc khởi chạy execution | Cung cấp dữ liệu ban đầu cho flow. |
-| **Flow input** | Phần tử `<input>` trong flow definition | Được ánh xạ khi flow bắt đầu | Khai báo tên, kiểu và điều kiện đầu vào của hành trình. |
-| **flowScope** | Web Flow execution | Suốt vòng đời execution | Giữ dữ liệu cần dùng qua nhiều state/request. |
-| **requestParameters** | Web Flow external context | Request hiện tại | Đọc tham số HTTP của request đang xử lý; không tự trở thành dữ liệu bền vững của flow. |
+| **HTTP request parameter** | Query string or form body | Single request | Receives browser-submitted data, e.g., `hotelId=42`. |
+| **Spring MVC Model** | Controller returns `ModelAndView`/`Model` | Tied to the MVC request and view | Supplies data to the controller's template. |
+| **Flow execution input** | MVC FlowHandler or FlowExecutor caller | At execution launch | Supplies initial data to the flow. |
+| **Flow input** | `<input>` element in the flow definition | Mapped when the flow starts | Declares names, types, and entry constraints of the journey. |
+| **flowScope** | Web Flow execution | Across the execution lifecycle | Retains data needed across multiple states/requests. |
+| **requestParameters** | Web Flow external context | Current request | Reads HTTP parameters of the active request; does not automatically persist across the flow. |
 
-**Thêm dữ liệu vào MVC Model không tự động tạo flow input.** Ví dụ `model.addAttribute("hotelId", 42L)` chỉ cung cấp dữ liệu cho view MVC. Khi redirect sang URL flow, FlowHandler vẫn cần một cơ chế rõ ràng để nhận và ánh xạ giá trị.
+**Adding attributes to the MVC Model does not automatically create flow inputs.** For example, `model.addAttribute("hotelId", 42L)` only supplies data to the MVC view. When redirecting to a flow URL, `FlowHandler` still needs an explicit mechanism to receive and map that value.
 
-Tương tự, request có `?hotelId=42` không có nghĩa Web Flow tự động lưu giá trị đó vào `flowScope.hotelId`. Cần ánh xạ qua execution input map hoặc cơ chế khởi chạy phù hợp.
+Likewise, a request with `?hotelId=42` does not mean Web Flow automatically saves that value into `flowScope.hotelId`. It must be mapped via the execution input map or an appropriate launch mechanism.
 
 ```mermaid
 flowchart LR
@@ -51,13 +51,13 @@ flowchart LR
     S --> A["on-start / first state"]
 ```
 
-Sơ đồ mô tả lần **khởi chạy mới**. Khi flow đã có execution key, request tiếp theo được dùng để tiếp tục execution; không tạo lại input ban đầu như một lần launch mới.
+The diagram depicts a **new launch**. Once a flow has an execution key, subsequent requests resume that execution; they do not rebuild initial inputs as a fresh launch.
 
-## 3. Khai báo input trong flow definition
+## 3. Declaring inputs in the flow definition
 
-### 3.1. Phần tử `<input>`
+### 3.1. The `<input>` element
 
-Flow khai báo dữ liệu cần nhận từ bên ngoài:
+A flow declares the data it expects from outside:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -84,18 +84,18 @@ Flow khai báo dữ liệu cần nhận từ bên ngoài:
 </flow>
 ```
 
-Trong ví dụ:
+In this example:
 
-- `name="hotelId"` là tên input mà flow yêu cầu.
-- `type="java.lang.Long"` khai báo kiểu dữ liệu mong muốn. Việc chuyển kiểu dựa trên conversion service của flow builder.
-- `required="true"` thể hiện input bắt buộc theo cấu hình flow.
-- `hotelId` có thể được sử dụng trong action của flow; kết quả tra cứu được đặt vào `flowScope.hotel` để các state sau sử dụng.
+- `name="hotelId"` is the input name required by the flow.
+- `type="java.lang.Long"` declares the desired data type. Conversion relies on the flow builder's conversion service.
+- `required="true"` indicates a mandatory input per flow configuration.
+- `hotelId` can be used in flow actions; the lookup result is placed in `flowScope.hotel` for subsequent states.
 
-Không khai báo input cho mọi request parameter. Chỉ khai báo giá trị là **đầu vào có ý nghĩa của hành trình**, chẳng hạn `hotelId`, `draftId`, `orderId` hoặc `campaignCode`. Các tham số giao diện như `submitButton`, `pageX` hoặc tracking parameter thường không nên trở thành input của flow.
+Do not declare inputs for every request parameter. Declare only values that are **meaningful inputs to the journey**, such as `hotelId`, `draftId`, `orderId`, or `campaignCode`. UI parameters such as `submitButton`, `pageX`, or tracking parameters generally should not become flow inputs.
 
-### 3.2. Input không đồng nghĩa với model form
+### 3.2. Inputs are not the same as a form model
 
-Flow input là dữ liệu ban đầu để khởi tạo hành trình. Model form là đối tượng mà một `view-state` dùng để bind dữ liệu người dùng.
+Flow input is initial data to start the journey. A form model is an object used by a `view-state` to bind user-submitted form fields.
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -126,50 +126,50 @@ Flow input là dữ liệu ban đầu để khởi tạo hành trình. Model for
 </flow>
 ```
 
-Ở đây:
+Here:
 
-- `hotelId` là **input lúc khởi chạy**.
-- `booking` là dữ liệu nghiệp vụ được tải/khởi tạo từ service.
-- `bookingForm` là model dành cho biểu mẫu nhập ngày.
-- Người dùng sửa `bookingForm` qua postback; dữ liệu được binding theo chính sách của `view-state`.
-- Flow input không tự động bind mọi field HTML vào model form.
+- `hotelId` is the **startup input**.
+- `booking` is business data loaded/initialized from the service.
+- `bookingForm` is the model for the date entry form.
+- The user edits `bookingForm` via postback; data is bound according to the `view-state`'s policy.
+- Flow input does not automatically bind every HTML field into the form model.
 
-Nếu cần dùng ID qua nhiều state, flow có thể tham chiếu input theo tên hoặc lưu một kết quả đã xử lý vào `flowScope`. Hãy gán rõ dữ liệu nghiệp vụ bằng action khi cần, thay vì dựa vào một request parameter chỉ tồn tại trong request đầu.
+If an ID is needed across multiple states, the flow can reference the input by name or store a processed result in `flowScope`. Explicitly assign business data via actions when needed instead of relying on a request parameter that exists only on the initial request.
 
-### 3.3. Kiểu dữ liệu và conversion
+### 3.3. Data types and conversion
 
-HTTP parameter thường là chuỗi. Khi handler đưa `"42"` vào map và flow khai báo input `hotelId` kiểu `Long`, Web Flow cần chuyển đổi giá trị. Nếu request gửi `hotelId=abc`, việc ánh xạ kiểu có thể thất bại trước khi state đầu tiên được xử lý.
+HTTP parameters are normally strings. When a handler puts `"42"` into the map and the flow declares input `hotelId` of type `Long`, Web Flow must convert the value. If the request sends `hotelId=abc`, type mapping can fail before the first state runs.
 
-Có hai cách phổ biến:
+Two common approaches:
 
-1. **Đưa chuỗi vào input map và để flow input/conversion service chuyển kiểu.** Cách này tận dụng conversion service đã cấu hình trong FlowBuilderServices.
-2. **Kiểm tra và chuyển kiểu trước ở MVC/FlowHandler.** Cách này giúp từ chối dữ liệu sai sớm và chủ động trả thông báo phù hợp.
+1. **Put the string into the input map and let flow input / the conversion service convert it.** This leverages the conversion service configured on `FlowBuilderServices`.
+2. **Validate and convert early in MVC/`FlowHandler`.** This rejects bad data early and lets you return a tailored message proactively.
 
-Chọn một hợp đồng rõ ràng. Không parse thủ công ở nhiều tầng với các quy tắc khác nhau mà không có test.
+Choose one clear contract. Do not parse manually across multiple layers with inconsistent rules and no tests.
 
-## 4. Nhận input từ Spring MVC bằng FlowHandler
+## 4. Receiving inputs from Spring MVC with FlowHandler
 
-### 4.1. FlowHandler là điểm mở rộng cho lần launch
+### 4.1. FlowHandler is the extension point for launch
 
-Trong tích hợp Spring MVC, `FlowHandlerAdapter` nhận request và dùng `FlowExecutor` để khởi chạy hoặc tiếp tục flow. `FlowHandler` là điểm mở rộng cho phép tùy chỉnh:
+In Spring MVC integration, `FlowHandlerAdapter` receives requests and uses `FlowExecutor` to launch or resume flows. `FlowHandler` is the extension point allowing you to customize:
 
-- Flow ID cần chạy theo request.
-- Execution input map khi **khởi chạy flow mới**.
-- Cách xử lý outcome khi flow kết thúc.
-- Cách xử lý exception của flow.
+- The flow ID to run for a request.
+- The execution input map when **launching a new flow**.
+- How outcomes are handled when the flow ends.
+- How flow exceptions are handled.
 
-Phương thức trọng tâm:
+Core method:
 
 ```java
 MutableAttributeMap<Object> createExecutionInputMap(
         HttpServletRequest request);
 ```
 
-FlowHandler đọc những tham số được cho phép từ request rồi đặt chúng vào `MutableAttributeMap`. Adapter dùng map này làm input khi launch execution.
+`FlowHandler` reads allowed parameters from the request and places them into a `MutableAttributeMap`. The adapter passes this map as input when launching the execution.
 
-### 4.2. Ví dụ FlowHandler cho booking
+### 4.2. Booking FlowHandler example
 
-Giả sử URL khởi chạy là:
+Suppose the launch URL is:
 
 ```text
 GET /booking?hotelId=42
@@ -199,7 +199,7 @@ public class BookingFlowHandler extends FlowHandler {
 
         MutableAttributeMap<Object> input = new LocalAttributeMap<>();
 
-        // Chỉ ánh xạ input flow đã công bố.
+        // Only map declared flow inputs.
         String hotelId = request.getParameter("hotelId");
         if (hotelId != null) {
             input.put("hotelId", hotelId);
@@ -210,19 +210,19 @@ public class BookingFlowHandler extends FlowHandler {
 }
 ```
 
-Đây là ví dụ cho stack hiện đại dùng Jakarta Servlet. Với Web Flow 2.x chạy trên Servlet đời cũ, import có thể là `javax.servlet.http.HttpServletRequest`; package và API phải khớp version đang dùng.
+This example targets modern stacks using Jakarta Servlet. On older Web Flow 2.x Servlet stacks, the import may be `javax.servlet.http.HttpServletRequest`; packages and APIs must match the version in use.
 
-Một số điểm cần chú ý:
+Key points to note:
 
-- `getFlowId(...)` trả flow ID trong registry. Nếu URL mapping mặc định đã xác định đúng flow, có thể dùng handler mặc định; override khi cần route tùy chỉnh.
-- `createExecutionInputMap(...)` chỉ đưa `hotelId` vào map. Các query parameter khác không tự động chuyển vào flow.
-- Giá trị trong ví dụ vẫn là String. Flow input `type="java.lang.Long"` và conversion service sẽ đảm nhiệm chuyển kiểu.
-- Nếu tham số không được gửi, map không có khóa `hotelId`; flow khai báo input bắt buộc không thể khởi chạy như một request hợp lệ.
-- Không đưa toàn bộ `request.getParameterMap()` vào map một cách mù quáng. Danh sách input phải được allowlist.
+- `getFlowId(...)` returns the flow ID in the registry. If default URL mapping already resolves the right flow, you can use the default handler; override it when custom routing is needed.
+- `createExecutionInputMap(...)` puts only `hotelId` into the map. Other query parameters are not automatically forwarded into the flow.
+- The value in this example is still a `String`. The flow input `type="java.lang.Long"` and conversion service handle type conversion.
+- If the parameter is not sent, the map lacks the `hotelId` key; a flow declaring a required input cannot start as a valid request.
+- Never blindly dump `request.getParameterMap()` into the map. The input list must be allowlisted.
 
-### 4.3. Đăng ký handler với FlowHandlerMapping
+### 4.3. Registering the handler with FlowHandlerMapping
 
-Ví dụ Spring XML rút gọn:
+Concise Spring XML example:
 
 ```xml
 <bean id="bookingFlowHandler"
@@ -243,13 +243,13 @@ Ví dụ Spring XML rút gọn:
 </bean>
 ```
 
-Đoạn này minh họa việc đăng ký handler tùy chỉnh cho flow ID `booking`. Application context đầy đủ còn cần namespace Spring beans/Web Flow và các bean `flowRegistry`, `flowExecutor` tương ứng.
+This snippet illustrates registering a custom handler for flow ID `booking`. A complete application context also requires the Spring beans/Web Flow namespaces and the corresponding `flowRegistry` and `flowExecutor` beans.
 
-`FlowHandlerMapping` chọn handler theo flow mapping; `FlowHandlerAdapter` xử lý request bằng executor. Cần bảo đảm thứ tự mapping không bị controller hoặc handler mapping khác bắt URL flow trước. Nếu request không tới FlowHandlerAdapter, `createExecutionInputMap(...)` sẽ không được gọi.
+`FlowHandlerMapping` selects the handler for the flow mapping; `FlowHandlerAdapter` processes the request using the executor. Ensure mapping order prevents another controller or handler mapping from intercepting the flow URL first. If the request never reaches `FlowHandlerAdapter`, `createExecutionInputMap(...)` will not be called.
 
-### 4.4. Kiểm tra input sớm tại biên MVC
+### 4.4. Validating inputs early at the MVC boundary
 
-Nếu muốn từ chối ID sai ngay ở FlowHandler, có thể parse trước:
+If you want to reject bad IDs right in `FlowHandler`, you can parse upfront:
 
 ```java
 @Override
@@ -258,14 +258,14 @@ public MutableAttributeMap<Object> createExecutionInputMap(
 
     String raw = request.getParameter("hotelId");
     if (raw == null || raw.isBlank()) {
-        throw new IllegalArgumentException("Thiếu hotelId");
+        throw new IllegalArgumentException("Missing hotelId");
     }
 
     final Long hotelId;
     try {
         hotelId = Long.valueOf(raw);
     } catch (NumberFormatException ex) {
-        throw new IllegalArgumentException("hotelId phải là số nguyên", ex);
+        throw new IllegalArgumentException("hotelId must be a whole number", ex);
     }
 
     MutableAttributeMap<Object> input = new LocalAttributeMap<>();
@@ -274,25 +274,25 @@ public MutableAttributeMap<Object> createExecutionInputMap(
 }
 ```
 
-Cách này truyền Long đã parse vào execution input map. Cần cấu hình exception resolver/handler phù hợp để trả thông báo thân thiện nếu input sai; không để `IllegalArgumentException` biến thành trang lỗi kỹ thuật không kiểm soát.
+This passes an already-parsed `Long` into the execution input map. Configure an appropriate exception resolver/handler to return a friendly message if input is invalid; do not let `IllegalArgumentException` become an uncontrolled technical error page.
 
-Nếu để flow input type/conversion service xử lý String → Long, hãy test trường hợp chuỗi sai và xác minh cách FlowHandlerAdapter/exception resolver của ứng dụng xử lý lỗi launch. Dù chọn cách nào, thông báo người dùng nên nói rõ dữ liệu cần sửa mà không lộ stack trace.
+If you let the flow input type / conversion service handle `String → Long`, test malformed strings and verify how your application's `FlowHandlerAdapter`/exception resolver handles launch errors. Either way, user-facing messages should explain what to fix without exposing stack traces.
 
-## 5. FlowHandlerAdapter phân biệt launch và resume
+## 5. How FlowHandlerAdapter distinguishes launch and resume
 
-Đây là khác biệt quan trọng nhất để hiểu vòng đời input.
+This is the single most important distinction for understanding input lifecycles.
 
-### 5.1. Request khởi chạy mới
+### 5.1. New launch request
 
-Một request tới URL flow chưa mang execution key hợp lệ được xem là yêu cầu khởi chạy flow. Adapter:
+A request to a flow URL without a valid execution key is treated as a flow launch request. The adapter:
 
-1. Xác định flow ID qua handler/mapping.
-2. Gọi `createExecutionInputMap(request)` để thu input ban đầu.
-3. Dùng FlowExecutor khởi chạy execution cho flow ID với input map.
-4. Flow input được ánh xạ và state đầu tiên bắt đầu chạy.
-5. Web Flow render view/redirect theo cấu hình handler.
+1. Resolves the flow ID via the handler/mapping.
+2. Calls `createExecutionInputMap(request)` to collect initial inputs.
+3. Uses `FlowExecutor` to launch an execution for that flow ID with the input map.
+4. Flow inputs are mapped and the first state starts running.
+5. Web Flow renders a view or issues a redirect per handler configuration.
 
-Ví dụ:
+Example:
 
 ```text
 GET /booking?hotelId=42
@@ -310,13 +310,13 @@ FlowExecutor.launchExecution(...)
 on-start → loadHotel → enterDates
 ```
 
-### 5.2. Request tiếp tục execution hiện tại
+### 5.2. Resume request for an existing execution
 
-Sau khi flow đã khởi chạy, response/URL chứa thông tin execution để request sau tiếp tục đúng hành trình. Khi người dùng bấm `next`, `back` hoặc `cancel`, adapter nhận diện execution hiện tại và **resume** execution đó.
+Once the flow has launched, the response/URL carries execution information so subsequent requests continue the same journey. When the user clicks `next`, `back`, or `cancel`, the adapter recognizes the active execution and **resumes** it.
 
-Request resume không phải lần launch mới; không nên kỳ vọng handler tạo lại input ban đầu. Thay đổi form trong request tiếp theo phải được nhận bằng binding/event của flow hoặc một cơ chế cập nhật dữ liệu rõ ràng.
+A resume request is not a new launch; do not expect the handler to recreate initial inputs. Form changes in subsequent requests must be received via flow binding/events or an explicit data-update mechanism.
 
-Ví dụ:
+Example:
 
 ```text
 POST /booking?execution=<execution-key>
@@ -325,7 +325,7 @@ POST /booking?execution=<execution-key>
     checkoutDate=2026-12-04
 
     ↓
-FlowHandlerAdapter nhận execution key
+FlowHandlerAdapter recognizes execution key
     ↓
 FlowExecutor.resumeExecution(...)
     ↓
@@ -334,25 +334,25 @@ view-state binding + validation
 transition next
 ```
 
-Giá trị execution key trong ví dụ chỉ là ký hiệu; Web Flow tạo key thực tế. Không hard-code key hoặc tự dựng URL resume bằng chuỗi cố định.
+The execution key in the example is purely symbolic; Web Flow generates real keys. Never hardcode keys or assemble resume URLs with static strings.
 
-### 5.3. Vì sao không dùng input map cho mọi lần POST?
+### 5.3. Why not use the input map on every POST?
 
-Nếu mỗi postback lại chạy logic launch, ứng dụng có thể tạo execution mới thay vì tiếp tục execution cũ. Hậu quả:
+If every postback ran launch logic again, the application could create a new execution instead of resuming the existing one. Consequences:
 
-- Dữ liệu `flowScope` của hành trình trước không còn là context đang xử lý.
-- Người dùng có thể vô tình tạo nhiều execution khi bấm submit lặp.
-- Back/Refresh có thể đi tới execution khác với mong đợi.
-- Input ban đầu có thể được đánh giá lại, làm thay đổi dữ liệu khởi tạo.
-- Kiểm thử khó phân biệt lỗi launch với lỗi resume.
+- `flowScope` data from the previous journey is no longer the active context.
+- Users may accidentally spawn multiple executions when clicking submit repeatedly.
+- Back/Refresh may land on an unexpected execution.
+- Initial inputs may be re-evaluated, overwriting startup state.
+- Tests struggle to separate launch bugs from resume bugs.
 
-Hãy dành **input map cho lần bắt đầu** và dùng **view-state binding/event** cho các bước form tiếp theo.
+Reserve the **input map for startup**, and use **view-state binding/events** for subsequent form steps.
 
-## 6. Khởi chạy flow từ MVC Controller
+## 6. Launching a flow from an MVC Controller
 
-Một controller MVC có thể là trang trung gian: nhận thao tác chọn khách sạn, kiểm tra tham số rồi chuyển hướng tới endpoint của flow. Cách đơn giản là để FlowHandlerMapping/FlowHandlerAdapter tiếp nhận request launch.
+An MVC controller can act as an entry page: receiving a hotel selection, validating parameters, and redirecting to the flow endpoint. The simplest approach is to let `FlowHandlerMapping`/`FlowHandlerAdapter` handle the launch request.
 
-### 6.1. Controller chuyển hướng tới flow URL
+### 6.1. Controller redirecting to a flow URL
 
 ```java
 @Controller
@@ -361,21 +361,21 @@ public class HotelController {
 
     @GetMapping("/{hotelId}/book")
     public String startBooking(@PathVariable Long hotelId) {
-        // Có thể kiểm tra hotel tồn tại/hiển thị được tại đây.
+        // Check whether the hotel exists / is visible here if desired.
         return "redirect:/booking?hotelId=" + hotelId;
     }
 }
 ```
 
-Khi trình duyệt theo redirect tới `/booking?hotelId=42`, `BookingFlowHandler` tạo input map và flow bắt đầu.
+When the browser follows the redirect to `/booking?hotelId=42`, `BookingFlowHandler` builds the input map and the flow starts.
 
-Cách này phù hợp khi URL chỉ chứa ID không nhạy cảm. Query string có thể xuất hiện trong browser history, proxy log, analytics và Referer header; không truyền mật khẩu, token, dữ liệu cá nhân hoặc nội dung biểu mẫu nhạy cảm qua query string.
+This fits when the URL contains only non-sensitive IDs. Query strings can appear in browser history, proxy logs, analytics, and `Referer` headers; never pass passwords, tokens, personal data, or sensitive form payloads in query strings.
 
-Nếu cần nhận dữ liệu nhạy cảm, dùng POST launch endpoint với CSRF protection và một cơ chế truyền dữ liệu có kiểm soát, chẳng hạn server-side one-time reference. Không chuyển bí mật sang GET chỉ để tiện tạo URL.
+If you need to pass sensitive data, use a POST launch endpoint with CSRF protection and a controlled transfer mechanism such as a server-side one-time reference. Never move secrets into GET parameters just for URL convenience.
 
-### 6.2. MVC Model không tự chuyển sang flow input
+### 6.2. The MVC Model does not automatically become flow input
 
-Ví dụ sau **không đủ** để cung cấp input cho flow:
+The following example is **not sufficient** to supply input to a flow:
 
 ```java
 @GetMapping("/start")
@@ -385,28 +385,28 @@ public String start(Model model) {
 }
 ```
 
-Khi redirect, Model thường không còn là model của view ban đầu. Dù có dùng flash attribute, FlowHandler vẫn cần được thiết kế để đọc và ánh xạ giá trị đó. Không coi MVC Model là input map tự động của FlowExecutor.
+Across a redirect, the original `Model` generally does not survive as the target view's model. Even if flash attributes are used, `FlowHandler` still needs to be designed to read and map that value. Do not treat the MVC `Model` as an automatic `FlowExecutor` input map.
 
-Nếu dùng flash attributes, hãy kiểm tra rõ cơ chế FlashMap, redirect behavior và cách FlowHandler lấy dữ liệu. Chỉ dùng khi có lý do; không biến flash storage thành kho input không có hợp đồng.
+If using flash attributes, verify `FlashMap` behavior, redirect semantics, and how `FlowHandler` retrieves the data. Use it only with a clear reason; do not turn flash storage into an uncontracted input bag.
 
-### 6.3. Khi nào controller gọi FlowExecutor trực tiếp?
+### 6.3. When does a controller call FlowExecutor directly?
 
-Tích hợp tiêu chuẩn thường dùng FlowHandlerAdapter. Ứng dụng có endpoint cần khởi chạy execution theo logic đặc biệt có thể gọi `FlowExecutor.launchExecution(...)` với flow ID, input map và ExternalContext phù hợp.
+Standard integration typically uses `FlowHandlerAdapter`. An application with an endpoint that must launch an execution with custom logic can call `FlowExecutor.launchExecution(...)` with the flow ID, input map, and an appropriate `ExternalContext`.
 
 ```java
 FlowExecutionResult result =
         flowExecutor.launchExecution("booking", input, externalContext);
 ```
 
-Đây là **mẫu API ở mức khái niệm**, không phải controller hoàn chỉnh. Trong MVC Servlet, cần tạo external context phù hợp với request/response/servlet context, xử lý kết quả/redirect và bảo toàn execution key theo đúng hợp đồng của version đang dùng. Nếu không có nhu cầu đặc biệt, FlowHandlerAdapter giúp tránh tự triển khai những chi tiết này.
+This is a **conceptual API snippet**, not a complete controller. In Servlet MVC, you must construct an `ExternalContext` matching the request/response/servlet context, handle outcomes/redirects, and preserve the execution key according to your version's contract. Unless you have specialized needs, `FlowHandlerAdapter` saves you from reimplementing those details.
 
-Không gọi `launchExecution(...)` mỗi lần form POST để thay cho resume. Endpoint phải phân biệt request đang bắt đầu hành trình mới hay tiếp tục execution đã có.
+Never call `launchExecution(...)` on every form POST in place of resume. Endpoints must distinguish requests starting a new journey from requests continuing an active execution.
 
-## 7. Ánh xạ nhiều input và dữ liệu từ request
+## 7. Mapping multiple inputs and request data
 
-### 7.1. Allowlist input
+### 7.1. Input allowlisting
 
-Giả sử flow cần `hotelId` và `promotionCode`:
+Suppose the flow needs `hotelId` and `promotionCode`:
 
 ```java
 @Override
@@ -449,30 +449,30 @@ Flow:
 </flow>
 ```
 
-`promotionCode` là input tùy chọn. Service cần xử lý `null`/chuỗi rỗng theo hợp đồng rõ ràng; không gọi tra cứu khi chưa có mã nếu service không hỗ trợ trường hợp đó.
+`promotionCode` is an optional input. The service must handle `null`/empty strings under an explicit contract; do not run a lookup without a code if the service does not support that case.
 
-### 7.2. Không đưa toàn bộ request parameter vào input map
+### 7.2. Do not dump all request parameters into the input map
 
-Cách sau không khuyến nghị:
+The following pattern is discouraged:
 
 ```java
-// Không khuyến nghị: nhận tất cả tham số client gửi
+// Not recommended: accepts every parameter sent by the client
 input.putAll(request.getParameterMap());
 ```
 
-Lý do:
+Reasons:
 
-- Client có thể thêm field không thuộc hợp đồng flow.
-- Nhiều giá trị cùng tên có thể được xử lý không như mong đợi.
-- Dữ liệu giao diện, tracking và CSRF có thể lọt vào flow input.
-- Dữ liệu không cần thiết có thể bị giữ lâu trong flow/session.
-- Thay đổi UI có thể vô tình thay đổi contract khởi chạy flow.
+- Clients can inject fields outside the flow contract.
+- Multi-valued parameters with the same name may behave unexpectedly.
+- UI, tracking, and CSRF parameters can leak into flow inputs.
+- Unneeded data may linger in flow/session storage.
+- UI changes can unintentionally alter the flow launch contract.
 
-Chỉ đưa các input được flow công bố và đã kiểm tra. Với parameter có thể lặp, ví dụ `role=user&role=admin`, dùng `getParameterValues()` khi cần phát hiện và từ chối nhiều giá trị thay vì vô tình lấy phần tử đầu.
+Pass only declared, validated inputs. For parameters that might repeat, such as `role=user&role=admin`, use `getParameterValues()` when you need to detect and reject multiple values rather than silently taking the first one.
 
-### 7.3. Dữ liệu nào nên lấy từ Principal thay vì request?
+### 7.3. Which data should come from Principal instead of the request?
 
-Không tin các tham số như:
+Never trust parameters such as:
 
 ```text
 userId=1001
@@ -481,55 +481,55 @@ tenantId=other-company
 approved=true
 ```
 
-Client có thể tự thay đổi chúng. Nếu flow cần danh tính, vai trò hoặc tenant hiện tại, lấy từ `Principal`/Spring Security context đã xác thực và kiểm tra quyền tại service. Không dùng `userId` gửi lên để quyết định người dùng có quyền xem booking hay không.
+Clients can modify them freely. If the flow needs the current user identity, roles, or tenant, obtain them from the authenticated `Principal` / Spring Security context and enforce authorization in the service. Never rely on a submitted `userId` to decide whether a user can view a booking.
 
-Handler có thể nhận principal từ request rồi đưa một định danh đã xác thực vào input nếu kiến trúc yêu cầu. Tuy nhiên service vẫn cần kiểm tra ownership khi đọc dữ liệu. Flow input không phải ranh giới bảo mật.
+The handler can obtain the principal from the request and place a verified identifier into input if the architecture calls for it. Even then, the service must check ownership when loading data. Flow input is not a security boundary.
 
-## 8. Chuyển kiểu, dữ liệu thiếu và lỗi khi launch
+## 8. Type conversion, missing data, and launch errors
 
-### 8.1. Flow input type
+### 8.1. Flow input types
 
 ```xml
 <input name="hotelId" type="java.lang.Long" required="true" />
 <input name="source" type="java.lang.String" required="false" />
 ```
 
-Nếu handler đưa chuỗi `"42"` vào map, conversion service có thể chuyển thành Long. Nếu request gửi `"hotel-42"`, conversion thất bại. Exception cụ thể và thời điểm phát sinh phụ thuộc builder/conversion configuration; cần kiểm tra log của version đang dùng.
+If the handler places `"42"` in the map, the conversion service can convert it to `Long`. If the request sends `"hotel-42"`, conversion fails. The exact exception and timing depend on builder/conversion configuration; check logs for your version.
 
-| Input | Vấn đề | Xử lý |
+| Input | Issue | Handling |
 |---|---|---|
-| Không gửi `hotelId` | Thiếu input bắt buộc | Kiểm tra ở biên MVC và flow contract. |
-| `hotelId=` | Chuỗi rỗng | Xác định empty được coi là missing hay invalid. |
-| `hotelId=abc` | Không chuyển được sang Long | Trả lỗi input rõ ràng; không khởi chạy với dữ liệu giả. |
-| `hotelId=0` hoặc số âm | Có thể parse nhưng sai nghiệp vụ | Service/validator kiểm tra tồn tại và quy tắc ID. |
-| `hotelId=42&hotelId=43` | Parameter trùng tên | Từ chối hoặc định nghĩa rõ cách xử lý nhiều giá trị. |
-| ID hợp lệ nhưng user không sở hữu | Vi phạm authorization | Service từ chối truy cập, không tiết lộ dữ liệu. |
+| `hotelId` omitted | Missing required input | Check at the MVC boundary and flow contract. |
+| `hotelId=` | Empty string | Define whether empty counts as missing or invalid. |
+| `hotelId=abc` | Cannot convert to Long | Return a clear input error; never launch with dummy data. |
+| `hotelId=0` or negative | Parses but business-invalid | Service/validator checks existence and ID rules. |
+| `hotelId=42&hotelId=43` | Duplicate parameter | Reject or define multi-value handling explicitly. |
+| Valid ID but user lacks ownership | Authorization violation | Service denies access without leaking data. |
 
-`required="true"` khai báo contract đầu vào nhưng không thay thế kiểm tra quyền hoặc tính tồn tại của tài nguyên. Với lỗi cần trả form MVC thân thiện, có thể kiểm tra sớm ở controller/handler trước khi gọi launch.
+`required="true"` declares the entry contract but does not replace authorization or resource existence checks. For errors that need to render a friendly MVC form, validate early in the controller/handler before calling launch.
 
-### 8.2. Phản hồi khi input không hợp lệ
+### 8.2. Responding when input is invalid
 
-Một quy trình rõ ràng:
+A clear process:
 
-1. Controller hoặc FlowHandler đọc đúng parameter đã allowlist.
-2. Kiểm tra thiếu/rỗng, định dạng và số lượng giá trị.
-3. Kiểm tra danh tính hiện tại; không tin role/user ID do client gửi.
-4. Chuyển kiểu hoặc đưa giá trị có kiểu vào map.
-5. Flow khai báo input tương ứng và bắt đầu execution.
-6. `on-start` gọi service kiểm tra tài nguyên và quyền truy cập.
-7. Nếu không hợp lệ, ứng dụng trả trang lỗi/redirect phù hợp qua exception handling hoặc luồng nghiệp vụ được thiết kế.
+1. Controller or `FlowHandler` reads only allowlisted parameters.
+2. Check presence/emptiness, format, and value multiplicity.
+3. Verify current identity; never trust client-supplied roles or user IDs.
+4. Convert types or put typed values into the map.
+5. Flow declares matching inputs and starts execution.
+6. `on-start` calls the service to verify resource existence and access permissions.
+7. If invalid, return an appropriate error page/redirect via exception handling or a designed business path.
 
-Không trả stack trace hoặc exception class cho người dùng. Log phía server cần giữ correlation ID, flow ID, input name và loại lỗi; không log token, session cookie hoặc dữ liệu cá nhân không cần thiết.
+Never return stack traces or exception class names to users. Server logs should record correlation ID, flow ID, input name, and error category; avoid logging tokens, session cookies, or unnecessary personal data.
 
-### 8.3. Không biến input map thành nơi thực thi nghiệp vụ
+### 8.3. Do not turn the input map into a business execution step
 
-`createExecutionInputMap(...)` nên tập trung vào **đọc, lọc và chuẩn hóa đầu vào**. Không đặt toàn bộ quy trình đặt phòng, tính phí, gửi email hoặc ghi database trong handler. Hãy để flow action/service xử lý nghiệp vụ sau khi input đã được xác định.
+`createExecutionInputMap(...)` should focus on **reading, filtering, and normalizing inputs**. Do not put booking creation, pricing, email sending, or database writes inside the handler. Let flow actions/services handle business logic after inputs are resolved.
 
-Cách này giúp test mapping độc lập, tái sử dụng flow từ nguồn khác và tránh request bị xử lý một phần trước khi flow execution thực sự được tạo.
+This keeps mapping independently testable, lets the flow be reused from other callers, and prevents partial business processing before a flow execution is even created.
 
-## 9. Input và subflow: hai hợp đồng khác nhau
+## 9. Input and subflows: two distinct contracts
 
-Flow khởi chạy từ MVC nhận input bên ngoài. Một subflow được gọi từ flow cha bằng `subflow-state` và nhận dữ liệu qua input mapping của parent:
+A flow launched from MVC receives external inputs. A subflow is called by a parent flow via `subflow-state` and receives data through the parent's input mapping:
 
 ```xml
 <subflow-state id="selectRoom" subflow="room-selection">
@@ -538,19 +538,19 @@ Flow khởi chạy từ MVC nhận input bên ngoài. Một subflow được g�
 </subflow-state>
 ```
 
-Ở đây:
+Here:
 
-- `hotelId` là input của subflow `room-selection`.
-- `flowScope.hotel.id` là expression lấy dữ liệu từ flow cha.
-- Đây không phải `createExecutionInputMap(...)` của MVC; subflow được khởi chạy trong khi flow cha đang chạy.
+- `hotelId` is the input of the `room-selection` subflow.
+- `flowScope.hotel.id` is an expression reading data from the parent flow.
+- This is not MVC's `createExecutionInputMap(...)`; the subflow is launched while the parent flow is running.
 
-Nếu flow con khai báo input tên `propertyId` mà parent truyền `hotelId`, cần mapping đúng tên; nếu không, flow con thiếu input. Khi debug, kiểm tra riêng hai ranh giới: **MVC → top-level flow** và **parent flow → subflow**.
+If the child flow declares an input named `propertyId` while the parent passes `hotelId`, map the right name; otherwise, the child flow is missing its input. When debugging, inspect the two boundaries separately: **MVC → top-level flow** and **parent flow → subflow**.
 
-Subflow cũng cần một contract nhỏ, rõ và có kiểu. Không truyền toàn bộ request parameter trực tiếp vào subflow như cách thay cho input mapping.
+A subflow also needs a small, clear, typed contract. Never pass the entire request parameter map directly into a subflow as a substitute for input mapping.
 
-## 10. Ví dụ cấu hình tích hợp Spring MVC
+## 10. Spring MVC integration configuration example
 
-### 10.1. Flow registry và executor
+### 10.1. Flow registry and executor
 
 ```xml
 <webflow:flow-registry id="flowRegistry">
@@ -563,9 +563,9 @@ Subflow cũng cần một contract nhỏ, rõ và có kiểu. Không truyền to
                        flow-registry="flowRegistry" />
 ```
 
-Đây là mảnh cấu hình; ứng dụng cần khai báo namespace, builder services, view resolver và bean nghiệp vụ.
+This is a configuration fragment; the application also needs namespaces, builder services, a view resolver, and business beans.
 
-### 10.2. Handler mapping và adapter
+### 10.2. Handler mapping and adapter
 
 ```xml
 <bean id="bookingFlowHandler"
@@ -586,9 +586,9 @@ Subflow cũng cần một contract nhỏ, rõ và có kiểu. Không truyền to
 </bean>
 ```
 
-Mapping URL cụ thể phụ thuộc FlowUrlHandler, servlet mapping và cấu hình MVC. URL `/booking` chỉ minh họa; cần xác minh đường dẫn thực tế trên ứng dụng.
+Exact URL mapping depends on `FlowUrlHandler`, servlet mappings, and MVC configuration. The `/booking` URL is illustrative; verify the actual route in your application.
 
-### 10.3. Flow definition nhận input
+### 10.3. Flow definition receiving inputs
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -619,13 +619,13 @@ Mapping URL cụ thể phụ thuộc FlowUrlHandler, servlet mapping và cấu h
 </flow>
 ```
 
-`hotelService.findBookableHotel(...)` phải kiểm tra khách sạn tồn tại và người dùng hiện tại được phép truy cập. Nếu trả `null`, flow cần xử lý rõ ràng, ví dụ chuyển tới state báo không tìm thấy hoặc ném exception nghiệp vụ được handler xử lý. Không để template dereference object null rồi mới phát hiện.
+`hotelService.findBookableHotel(...)` must verify that the hotel exists and the current user is permitted to access it. If it returns `null`, the flow must handle that explicitly, such as transitioning to a not-found state or throwing a business exception handled by the handler. Do not let templates dereference a null object before catching the error.
 
-## 11. Kiểm thử MVC-to-flow input
+## 11. Testing MVC-to-flow inputs
 
-Một test có ý nghĩa cần xác minh **map được tạo**, **flow nhận đúng kiểu** và **request tiếp theo resume đúng execution**.
+Meaningful tests should verify **the created map**, **that the flow receives the right type**, and **that subsequent requests resume the right execution**.
 
-### 11.1. Unit test cho FlowHandler
+### 11.1. Unit test for FlowHandler
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -653,140 +653,140 @@ class BookingFlowHandlerTest {
 }
 ```
 
-Test kiểm tra allowlist. Vì handler ví dụ truyền chuỗi, assertion xác nhận giá trị vẫn là `"42"`; flow input `type="java.lang.Long"` thực hiện conversion khi launch. Nếu handler được viết theo biến thể parse sớm, test phải assert `42L` thay vì String.
+This test verifies the allowlist. Because the example handler passes strings, the assertion checks the value is `"42"`; the flow input `type="java.lang.Long"` converts it at launch. If the handler uses the early-parse variant, the test should assert `42L` instead of a String.
 
-### 11.2. Integration test cho flow input
+### 11.2. Integration test for flow inputs
 
-Dùng test support phù hợp phiên bản Web Flow hoặc khởi chạy flow qua FlowExecutor trong test context:
+Using test support appropriate for your Web Flow version, or launching the flow via `FlowExecutor` in a test context:
 
-1. Tạo input map có `hotelId = 42L` hoặc chuỗi `"42"` tùy chiến lược conversion.
-2. Khởi chạy flow `booking`.
-3. Kiểm tra state đầu tiên là `enterDates` sau khi action `on-start` hoàn tất.
-4. Xác minh service được gọi với đúng ID và `flowScope.hotel` có dữ liệu mong đợi.
-5. Khởi chạy không có `hotelId`; kiểm tra flow từ chối input bắt buộc.
-6. Khởi chạy với `"abc"`; kiểm tra lỗi conversion được phân loại đúng.
-7. Gửi event `next` trên execution đang có; xác minh request resume không gọi lại logic tạo execution input như lần launch.
-8. Kiểm tra input map không nhận thêm `admin`, `role` hoặc `tenantId` do client tự gửi.
+1. Create an input map with `hotelId = 42L` or `"42"` depending on your conversion strategy.
+2. Launch the `booking` flow.
+3. Assert the first state is `enterDates` after `on-start` completes.
+4. Verify the service was called with the right ID and `flowScope.hotel` holds expected data.
+5. Launch without `hotelId`; assert the flow rejects the missing required input.
+6. Launch with `"abc"`; assert the conversion error is classified properly.
+7. Send event `next` on the active execution; verify the resume request does not re-run execution input creation as a new launch.
+8. Verify the input map does not accept `admin`, `role`, or `tenantId` injected by the client.
 
 ### 11.3. MVC web integration test
 
-Một test qua MockMvc hoặc test client tương đương cần:
+A test using `MockMvc` or an equivalent test client should:
 
-- Gọi đúng flow URL qua FlowHandlerMapping.
-- Truyền cùng HTTP session/cookie trong các request.
-- Kiểm tra handler được gọi ở lần launch và flow ID đúng.
-- Kiểm tra response redirect/render có execution key do Web Flow tạo.
-- Gửi POST tiếp theo với execution URL thực lấy từ response và event phù hợp.
-- Xác minh `createExecutionInputMap(...)` không bị dùng như cơ chế bind field của postback.
-- Kiểm tra CSRF/security khi endpoint launch là POST hoặc ứng dụng yêu cầu token.
+- Call the exact flow URL through `FlowHandlerMapping`.
+- Preserve the same HTTP session/cookies across requests.
+- Verify the handler is called on launch with the expected flow ID.
+- Verify the redirect/rendered response contains the Web Flow-generated execution key.
+- Send the subsequent POST using the real execution URL extracted from the response and the appropriate event.
+- Verify `createExecutionInputMap(...)` is not used as a postback field-binding mechanism.
+- Verify CSRF/security when the launch endpoint is POST or when the app requires tokens.
 
-Không tự tạo execution key cố định như `e1s1` trong test web. Lấy URL/key từ response để test phản ánh repository/handler của phiên bản đang chạy.
+Never hardcode an execution key like `e1s1` in web tests. Extract the URL/key from the response so tests reflect the running version's repository and handler.
 
-### 11.4. Ma trận test đầu vào
+### 11.4. Input test matrix
 
-| ID | Request launch | Kết quả cần chứng minh |
+| ID | Launch request | Expected verification |
 |---|---|---|
-| I01 | `hotelId=42` | Map có hotelId, flow nhận kiểu Long và vào state đầu tiên. |
-| I02 | Không có hotelId | Input bắt buộc bị từ chối theo contract. |
-| I03 | `hotelId=abc` | Conversion/validation launch thất bại có kiểm soát. |
-| I04 | `hotelId=` | Empty được phân loại rõ như missing hoặc invalid. |
-| I05 | `hotelId=42&hotelId=43` | Tham số trùng được xử lý theo chính sách. |
-| I06 | `hotelId=42&admin=true` | admin không được đưa vào input map. |
-| I07 | ID tồn tại nhưng user không có quyền | Service từ chối truy cập. |
-| I08 | Request POST launch có CSRF token sai | Security layer từ chối trước khi flow chạy. |
-| I09 | POST tiếp tục execution có event next | Resume execution hiện tại, không launch mới. |
-| I10 | Mở URL flow trong session khác | Tạo execution độc lập trong session mới. |
-| I11 | Flow hoàn tất rồi refresh URL cũ | Hành vi stale/ended execution theo chính sách ứng dụng. |
+| I01 | `hotelId=42` | Map contains `hotelId`, flow receives `Long` and enters first state. |
+| I02 | Missing `hotelId` | Required input is rejected per contract. |
+| I03 | `hotelId=abc` | Launch conversion/validation fails in a controlled way. |
+| I04 | `hotelId=` | Empty is cleanly classified as missing or invalid. |
+| I05 | `hotelId=42&hotelId=43` | Duplicate parameter handled per policy. |
+| I06 | `hotelId=42&admin=true` | `admin` is excluded from the input map. |
+| I07 | Valid ID but user lacks permission | Service denies access. |
+| I08 | POST launch with bad CSRF token | Security layer rejects before the flow runs. |
+| I09 | POST continuing execution with `next` event | Resumes current execution rather than launching a new one. |
+| I10 | Open flow URL in another session | Creates an independent execution in the new session. |
+| I11 | Flow completes then old URL refreshed | Stale/ended execution handled per application policy. |
 
-## 12. Lỗi thường gặp và cách chẩn đoán
+## 12. Common errors and troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Flow báo thiếu input dù URL có hotelId | FlowHandler không đưa tham số vào map hoặc mapping không được gọi | Đặt breakpoint/log tại createExecutionInputMap. |
-| createExecutionInputMap() không chạy | URL không được FlowHandlerMapping bắt hoặc request đang resume execution | Kiểm tra handler mapping, adapter và execution key. |
-| Flow ID không tìm thấy | getFlowId() trả ID không có trong FlowRegistry | Kiểm tra flow ID và registry mapping. |
-| hotelId là String thay vì Long | Flow input chưa khai báo type hoặc conversion service chưa đúng | Kiểm tra `<input type>` và FlowBuilderServices. |
-| Lỗi conversion lúc khởi chạy | Giá trị không đúng kiểu hoặc converter thiếu | Ghi input name/type và cause. |
-| Controller Model có giá trị nhưng flow không thấy | MVC Model không tự map sang execution input | Tạo FlowHandler input map hoặc cơ chế launch rõ ràng. |
-| Mỗi lần POST tạo flow mới | Request không mang execution key hoặc URL/action sai | Kiểm tra flow execution URL và adapter. |
-| Input bị ghi đè khi resume | Code tự launch lại hoặc dùng request parameter như nguồn dữ liệu lâu dài | Tách launch input và postback binding. |
-| Người dùng thay hotelId để xem khách sạn khác | Tin request parameter mà không kiểm tra quyền | Authorization tại service theo principal hiện tại. |
-| Input map có field không mong muốn | Sao chép toàn bộ parameter map | Dùng allowlist và test tham số giả mạo. |
-| Redirect làm mất dữ liệu | Mong MVC Model tồn tại qua redirect | Truyền flow input rõ ràng hoặc dùng flash có chủ đích. |
-| Request chạy nhầm controller | Handler mapping order hoặc URL mapping chồng lấn | Kiểm tra thứ tự HandlerMapping và servlet path. |
+| Flow reports missing input even though URL has `hotelId` | `FlowHandler` omitted parameter or mapping wasn't invoked | Set breakpoint/log in `createExecutionInputMap`. |
+| `createExecutionInputMap()` does not run | URL wasn't matched by `FlowHandlerMapping` or request is resuming an execution | Check handler mapping, adapter, and execution key. |
+| Flow ID not found | `getFlowId()` returns an ID missing from `FlowRegistry` | Check flow ID and registry mappings. |
+| `hotelId` is `String` instead of `Long` | Flow input lacks `type` or conversion service is misconfigured | Check `<input type>` and `FlowBuilderServices`. |
+| Conversion error on launch | Bad value or missing converter | Log input name/type and root cause. |
+| Controller Model has value but flow cannot see it | MVC Model does not map automatically to execution input | Build `FlowHandler` input map or explicit launch mechanism. |
+| Every POST starts a new flow | Request lacks execution key or form action URL is wrong | Check flow execution URL and adapter. |
+| Input gets overwritten on resume | Code relaunches or treats request parameter as durable state | Separate launch inputs from postback binding. |
+| User alters `hotelId` to view another hotel | Trusting request parameter without authorization check | Enforce authorization in service using current principal. |
+| Input map contains unexpected fields | Copying the entire parameter map | Use allowlisting and test forged parameters. |
+| Redirect loses data | Expecting MVC Model to survive redirect | Pass explicit flow input or use flash intentionally. |
+| Request hits wrong controller | Handler mapping order or overlapping URL mappings | Inspect `HandlerMapping` order and servlet paths. |
 
-Khi chẩn đoán, log hữu ích thường là flow ID, trạng thái launch/resume, tên input và kiểu dữ liệu. Không log toàn bộ request, cookie, session ID hoặc token bảo mật.
+When troubleshooting, useful log fields are flow ID, launch/resume mode, input name, and data type. Never log entire requests, cookies, session IDs, or security tokens.
 
-## 13. An toàn và thiết kế input contract
+## 13. Security and input contract design
 
-Flow input là dữ liệu do một tầng bên ngoài cung cấp. Dù request đến từ trang MVC cùng ứng dụng, vẫn cần coi các giá trị client gửi là không đáng tin.
+Flow input comes from an external layer. Even when requests originate from an MVC page in the same app, treat client-submitted values as untrusted.
 
-- **Không tin ID chỉ vì nó có kiểu Long.** `hotelId=42` parse thành công không chứng minh người dùng được phép xem khách sạn 42. Service cần kiểm tra quyền theo user/tenant đã xác thực.
-- **Không nhận role hoặc trạng thái phê duyệt từ request.** Các giá trị như `admin=true`, `approved=true`, `price=1` không nên trở thành input nếu không phải dữ liệu người dùng được phép nhập và có kiểm tra phía server.
-- **Không truyền dữ liệu nhạy cảm qua query string.** Query có thể xuất hiện trong browser history, proxy log, analytics và Referer header. Dùng POST/one-time server-side reference phù hợp, đồng thời bảo vệ CSRF.
-- **Giữ input map nhỏ.** Chỉ truyền dữ liệu cần cho bước đầu; tải phần còn lại qua service sau khi xác thực. Không giữ nguyên cả request parameter map trong `flowScope`.
-- **Không dùng input type để thay business validation.** Khai báo kiểu chỉ kiểm tra khả năng chuyển đổi. Ngày đặt, phòng còn trống, booking thuộc user và promotion còn hạn phải được kiểm tra ở service/validator.
-- **Không đưa object lớn hoặc tài nguyên mở vào input.** Flow execution có thể được giữ qua nhiều request/snapshot. Truyền ID hoặc DTO nhẹ thay vì Hibernate session, JDBC connection, stream hay toàn bộ object graph.
+- **Never trust an ID just because it parses as `Long`.** `hotelId=42` parsing cleanly does not prove the user can view hotel 42. The service must verify access against the authenticated user/tenant.
+- **Never accept roles or approval flags from the request.** Values like `admin=true`, `approved=true`, or `price=1` should never become inputs unless they are legitimate user inputs validated server-side.
+- **Never pass sensitive data in query strings.** Queries appear in browser history, proxy logs, analytics, and `Referer` headers. Use POST with a server-side one-time reference and CSRF protection.
+- **Keep the input map small.** Pass only what is needed to start; load the rest through services after authorization. Never keep the entire request parameter map in `flowScope`.
+- **Do not use input types in place of business validation.** Type declarations only verify convertibility. Booking dates, room availability, ownership, and promo expiration must be validated in services/validators.
+- **Do not place large objects or open resources in inputs.** Flow executions may be persisted across requests/snapshots. Pass IDs or lightweight DTOs rather than Hibernate sessions, JDBC connections, streams, or full entity graphs.
 
-## 14. Bài tập thực hành
+## 14. Practice exercise
 
-### Bối cảnh
+### Scenario
 
-Trang MVC hiển thị danh sách khách sạn. Người dùng chọn một khách sạn và bấm **Đặt phòng**. Flow `booking` cần nhận `hotelId`, `arrivalDate` và `source`.
+An MVC page lists hotels. The user picks a hotel and clicks **Book now**. The `booking` flow needs `hotelId`, `arrivalDate`, and `source`.
 
-### Yêu cầu
+### Requirements
 
-1. Khai báo flow input `hotelId` kiểu `Long`, `arrivalDate` kiểu `LocalDate` và `source` tùy chọn.
-2. Viết `BookingFlowHandler` lấy đúng ba parameter từ request; không copy `role`, `admin`, `price` hoặc toàn bộ parameter map.
-3. Cấu hình `FlowHandlerMapping` đăng ký handler `booking` và `FlowHandlerAdapter` dùng đúng `FlowExecutor`.
-4. Viết `on-start` gọi service tìm khách sạn và xác minh quyền; lưu kết quả vào `flowScope`.
-5. Tạo `view-state` nhập thông tin booking, dùng form binding cho các field người dùng được phép sửa.
-6. Viết MVC controller redirect tới URL launch chỉ với dữ liệu không nhạy cảm; giải thích vì sao MVC Model không tự thành flow input.
-7. Viết test cho hotelId hợp lệ, thiếu, sai kiểu, trùng parameter, ID không thuộc user và request có `admin=true`.
-8. Lấy execution URL từ response launch rồi POST event `next`; chứng minh đây là resume, không phải launch lại.
-9. Thử session khác và hai tab để xác định input map được tạo bao nhiêu lần.
+1. Declare flow inputs `hotelId` (`Long`), `arrivalDate` (`LocalDate`), and optional `source`.
+2. Write `BookingFlowHandler` reading only those three parameters from the request; do not copy `role`, `admin`, `price`, or the full parameter map.
+3. Configure `FlowHandlerMapping` registering the `booking` handler and `FlowHandlerAdapter` wired to `FlowExecutor`.
+4. Write `on-start` calling a service to load the hotel and check access permissions; store the result in `flowScope`.
+5. Create a `view-state` for entering booking details with form binding on user-editable fields.
+6. Write an MVC controller redirecting to the launch URL with non-sensitive data only; explain why the MVC `Model` does not automatically become flow input.
+7. Write tests for valid `hotelId`, missing, wrong type, duplicate parameter, unauthorized ID, and a request containing `admin=true`.
+8. Extract the execution URL from the launch response and POST event `next`; prove it is a resume rather than a relaunch.
+9. Test a second session and two tabs to observe how many times the input map is constructed.
 
-### Câu hỏi tự đánh giá
+### Self-check questions
 
-- Flow input khác `requestParameters` ở vòng đời nào?
-- Vì sao `model.addAttribute("hotelId", 42L)` không tự đưa giá trị vào flow?
-- `FlowHandler.createExecutionInputMap()` được dùng ở thời điểm nào?
-- Vì sao input map nên allowlist thay vì sao chép toàn bộ query/form parameters?
-- Khi nào nên chuyển kiểu trong FlowHandler, khi nào để flow input conversion service xử lý?
-- Tại sao một `hotelId` hợp lệ về cú pháp vẫn có thể bị service từ chối?
-- Khi nào dùng `FlowExecutor.launchExecution(...)` trực tiếp thay vì FlowHandlerAdapter?
-- Vì sao request tiếp tục execution không nên tạo lại input ban đầu?
+- How does a flow input differ in lifecycle from `requestParameters`?
+- Why does `model.addAttribute("hotelId", 42L)` not pass the value into the flow automatically?
+- When is `FlowHandler.createExecutionInputMap()` invoked?
+- Why should the input map use an allowlist instead of copying all query/form parameters?
+- When should conversion happen in `FlowHandler`, versus letting the flow input conversion service handle it?
+- Why might a syntactically valid `hotelId` still be rejected by the service?
+- When would you call `FlowExecutor.launchExecution(...)` directly instead of `FlowHandlerAdapter`?
+- Why should a resume request not rebuild initial inputs?
 
-Bài thực hành đạt yêu cầu khi theo dõi được chuỗi **HTTP request → FlowHandler → execution input map → flow input declaration → on-start/state đầu tiên**, đồng thời phân biệt chuỗi **execution URL → resume → binding/event → transition** ở request tiếp theo.
+The exercise succeeds when you can trace **HTTP request → FlowHandler → execution input map → flow input declaration → on-start/first state**, while distinguishing **execution URL → resume → binding/event → transition** on subsequent requests.
 
-## 15. Checklist trước khi đưa flow launch vào ứng dụng
+## 15. Pre-release checklist for launching flows from MVC
 
-| Kiểm tra | Kết quả cần có |
+| Check | Expected result |
 |---|---|
-| Flow ID được ánh xạ đúng | URL và FlowRegistry khớp |
-| Flow input được khai báo rõ | Tên, kiểu, required/optional |
-| Handler chỉ nhận input cho phép | Allowlist, không copy toàn bộ request |
-| Kiểu đầu vào nhất quán | Parse ở một tầng hoặc conversion được kiểm thử |
-| MVC Model không bị nhầm với flow input | Có mapping tường minh |
-| Launch và resume được phân biệt | Input map chỉ áp dụng khi khởi chạy |
-| Service kiểm tra quyền | ID không thay thế authorization |
-| Request nhạy cảm được bảo vệ | POST/CSRF và không lộ dữ liệu qua URL |
-| Input map gọn | Không giữ payload/file/object graph lớn |
-| Error path có chủ đích | Missing, malformed, unauthorized, expired execution |
-| Integration test có execution key thật | Lấy từ response, giữ session/cookie |
-| Flow nhiều tab được kiểm thử | Independent launch và shared execution URL |
+| Flow ID mapped accurately | URLs and `FlowRegistry` match |
+| Flow inputs declared explicitly | Names, types, required/optional |
+| Handler accepts only allowed inputs | Allowlist, never copies full request |
+| Input typing consistent | Parsed at one layer or tested conversion |
+| MVC Model not confused with flow input | Explicit mapping present |
+| Launch and resume separated | Input map applies only at launch |
+| Service enforces authorization | ID never replaces access checks |
+| Sensitive requests protected | POST/CSRF and no sensitive data in URLs |
+| Input map kept small | No large payloads/files/object graphs |
+| Error paths intentional | Missing, malformed, unauthorized, expired execution |
+| Integration tests use real execution keys | Extracted from response, session/cookies preserved |
+| Multi-tab behavior tested | Independent launches and shared execution URLs |
 
-## 16. Ghi nhớ và tài liệu tham khảo
+## 16. Summary and references
 
-Khi khởi chạy Spring Web Flow từ tầng MVC, hãy xem **execution input map** là hợp đồng dữ liệu đầu vào của hành trình. MVC/FlowHandler đọc và chọn dữ liệu từ request; FlowHandlerAdapter dùng FlowExecutor để launch execution; flow definition khai báo input bằng `<input>`; các action đầu tiên có thể tải dữ liệu và đặt kết quả vào `flowScope`.
+When launching Spring Web Flow from the MVC layer, treat the **execution input map** as the journey's input contract. MVC/`FlowHandler` reads and selects data from the request; `FlowHandlerAdapter` uses `FlowExecutor` to launch the execution; the flow definition declares inputs with `<input>`; and initial actions can load data into `flowScope`.
 
-Điều cần giữ rõ là **launch khác resume**. Input ban đầu được cung cấp khi tạo execution mới; request sau dùng execution key để tiếp tục flow, binding dữ liệu biểu mẫu và phát event. MVC Model không tự động trở thành flow input, và request parameter không tự động tồn tại xuyên nhiều state. Một input contract nhỏ, có kiểu, được allowlist và kiểm tra quyền tại service giúp flow dễ kiểm thử, an toàn và ổn định hơn.
+Keep one distinction crystal clear: **launch differs from resume**. Initial inputs are provided when creating a new execution; subsequent requests use the execution key to resume the flow, bind form data, and signal events. The MVC `Model` does not automatically become flow input, and request parameters do not automatically persist across states. A small, typed, allowlisted input contract backed by service-level authorization makes flows easier to test, more secure, and more reliable.
 
-### Tài liệu tham khảo
+### References
 
-1. [Spring Web Flow 3.0.x Reference — Spring MVC Integration](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/) — FlowHandler, FlowHandlerMapping, FlowHandlerAdapter và tùy chỉnh input map.
-2. [Spring Web Flow 4.0.x Reference — Spring MVC Integration](https://docs.spring.io/spring-webflow/docs/4.0.x/reference/) — tích hợp MVC và flow execution trong dòng 4.x.
-3. [Spring Web Flow 3.0.x Reference — Flow Input/Output](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/) — khai báo input, kiểu và mapping dữ liệu của flow.
-4. [Spring Web Flow API — FlowHandler](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/mvc/servlet/FlowHandler.html) — hợp đồng tùy chỉnh flow ID, execution input map, outcome và exception.
-5. [Spring Web Flow API — FlowExecutor](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/FlowExecutor.html) — khởi chạy và tiếp tục flow execution.
-6. [Spring Framework Reference — Web MVC](https://docs.spring.io/spring-framework/reference/web/webmvc.html) — request mapping, controller, model và servlet integration.
+1. [Spring Web Flow 3.0.x Reference — Spring MVC Integration](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/) — `FlowHandler`, `FlowHandlerMapping`, `FlowHandlerAdapter`, and customizing the input map.
+2. [Spring Web Flow 4.0.x Reference — Spring MVC Integration](https://docs.spring.io/spring-webflow/docs/4.0.x/reference/) — MVC integration and flow execution in the 4.x line.
+3. [Spring Web Flow 3.0.x Reference — Flow Input/Output](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/) — declaring flow inputs, types, and data mapping.
+4. [Spring Web Flow API — FlowHandler](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/mvc/servlet/FlowHandler.html) — contract for customizing flow ID, execution input map, outcome, and exceptions.
+5. [Spring Web Flow API — FlowExecutor](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/FlowExecutor.html) — launching and resuming flow executions.
+6. [Spring Framework Reference — Web MVC](https://docs.spring.io/spring-framework/reference/web/webmvc.html) — request mapping, controllers, models, and servlet integration.

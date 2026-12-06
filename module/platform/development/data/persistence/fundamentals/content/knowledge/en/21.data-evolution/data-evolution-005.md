@@ -1,50 +1,50 @@
-# Đặt ràng buộc mới khi dữ liệu cũ chưa đáp ứng
+# Adding New Constraints When Legacy Data Does Not Conform
 
-## 1. Một thay đổi schema đúng về nghiệp vụ vẫn có thể triển khai thất bại
+## 1. A Business-Valid Schema Change Can Still Fail to Deploy
 
-Ứng dụng Java từng cho phép đơn hàng không có khách hàng, giá trị âm do dữ liệu nhập thử và trạng thái tự do như `ARCHIVED`. Sau một thời gian vận hành, nhóm quyết định áp dụng quy tắc mới:
+A Java application once allowed orders without a customer, negative totals from test entries, and free-form statuses such as `ARCHIVED`. After operating for a while, the team decides to enforce new rules:
 
-- Mỗi đơn hàng phải có một khách hàng hợp lệ.
-- Tổng tiền không được âm và không được để trống.
-- Trạng thái chỉ thuộc tập `NEW`, `PAID`, `CANCELLED`.
-- Email của khách hàng, nếu được cung cấp, không được trùng sau khi chuẩn hóa theo quy tắc nghiệp vụ.
+- Every order must have a valid customer.
+- The total amount cannot be negative and cannot be null.
+- Status must belong only to the set `NEW`, `PAID`, `CANCELLED`.
+- Customer emails, when provided, must not duplicate after normalizing per business rules.
 
-Thiết kế ràng buộc trên bảng trống rất dễ. Khó khăn xuất hiện khi **bảng đang chứa dữ liệu lịch sử không đạt quy tắc** và ứng dụng vẫn liên tục đọc/ghi. Một lệnh `ALTER TABLE` có thể bị từ chối ngay do hàng cũ sai, khóa bảng lâu, làm phiên bản ứng dụng cũ ngừng ghi hoặc tạo ra khoảng thời gian hai bản triển khai hiểu dữ liệu khác nhau.
+Designing constraints on an empty table is easy. Difficulty arises when **the table already holds historical data violating the rules** and the application continuously reads/writes. An `ALTER TABLE` command may immediately fail on bad legacy rows, hold table locks long, break old application writes, or create a window where two deployments interpret data differently.
 
-Trong chương **Tiến hóa dữ liệu** của **DATA_PERSISTENCE_FUNDAMENTALS**, mục tiêu là học cách chuyển **một lược đồ có dữ liệu thực** sang **một tập bất biến mạnh hơn** mà vẫn bảo toàn dữ liệu, giao dịch và khả năng vận hành. Các ví dụ dùng PostgreSQL và Java/JDBC; cú pháp, khóa DDL và khả năng triển khai trực tuyến phải được đối chiếu với DBMS/phiên bản mục tiêu.
+In the **Data Evolution** chapter of **DATA_PERSISTENCE_FUNDAMENTALS**, the objective is learning how to transition **a schema with live data** to **a stronger set of invariants** while preserving data, transactions, and operability. Examples use PostgreSQL and Java/JDBC; syntax, DDL locks, and online execution capabilities must be checked against the target DBMS/version.
 
-> **Nguyên tắc:** Không coi việc thêm constraint là một thao tác đơn lẻ. Đây là **quá trình chuyển trạng thái dữ liệu và hợp đồng ghi** gồm kiểm kê, chặn lỗi mới, sửa dữ liệu cũ, xác minh rồi mới hoàn tất ràng buộc.
+> **Principle:** Never treat adding a constraint as an isolated single operation. It is a **process of transitioning data state and write contracts** comprising inventorying, blocking new errors, fixing legacy data, verifying, and only then finalizing the constraint.
 
-## 2. Constraint bảo vệ điều gì, và loại nào khó bổ sung?
+## 2. What Do Constraints Protect, and Which Are Hard to Add?
 
-| Loại ràng buộc | Ý nghĩa | Dữ liệu lịch sử thường gây trở ngại |
+| Constraint Type | Meaning | Legacy Data Commonly Causing Obstacles |
 | --- | --- | --- |
-| `NOT NULL` | Cột bắt buộc có giá trị | Các hàng có `NULL` |
-| `CHECK` | Biểu thức điều kiện dữ liệu phải thỏa | Giá trị âm, trạng thái không còn hợp lệ, quan hệ giữa nhiều cột sai |
-| `FOREIGN KEY` | Giá trị tham chiếu phải có bản ghi nguồn tương ứng, trừ trường hợp null được phép | **Orphan row**: mã khách hàng đã bị xóa hoặc chưa từng tồn tại |
-| `UNIQUE` / unique index | Khóa nghiệp vụ không được trùng trong phạm vi quy định | Email/số đơn hàng trùng, khác chữ hoa thường hoặc khoảng trắng |
-| `PRIMARY KEY` | Danh tính duy nhất và không null | ID trống hoặc trùng |
-| Exclusion constraint / các ràng buộc đặc thù | Ngăn một số quan hệ chồng lấn, ví dụ khung giờ đặt chỗ | Các khoảng thời gian đã chồng lấn nhau |
+| `NOT NULL` | Column requires a value | Rows containing `NULL` |
+| `CHECK` | Boolean expression data must satisfy | Negative amounts, obsolete statuses, invalid multi-column relationships |
+| `FOREIGN KEY` | Referenced value must have a matching parent record, unless null is permitted | **Orphan rows**: customer IDs already deleted or never existed |
+| `UNIQUE` / unique index | Business key must not duplicate within the defined scope | Duplicate emails/order numbers, differing only by casing or whitespace |
+| `PRIMARY KEY` | Unique and non-null identity | Missing or duplicate IDs |
+| Exclusion constraint / specialized constraints | Prevents certain overlapping relations, e.g., booking time slots | Already overlapping intervals |
 
-Không phải mọi constraint đều được tạo/kiểm chứng giống nhau. **PostgreSQL hỗ trợ `NOT VALID` đối với `CHECK` và `FOREIGN KEY`**, giúp thêm ràng buộc mà chưa quét để chứng minh toàn bộ dữ liệu cũ hợp lệ. Sau đó dùng `VALIDATE CONSTRAINT` để kiểm tra dữ liệu lịch sử. Không thể giả định `UNIQUE` hoặc `PRIMARY KEY` có thể được bổ sung bằng đúng cú pháp `NOT VALID` đó.
+Not all constraints are created and verified identically. **PostgreSQL supports `NOT VALID` for `CHECK` and `FOREIGN KEY`**, allowing a constraint to be added without scanning to prove all old data is valid upfront. Afterward, `VALIDATE CONSTRAINT` checks historical data. Do not assume `UNIQUE` or `PRIMARY KEY` can be added using the exact same `NOT VALID` syntax.
 
-Một điểm dễ nhầm là **logic ba giá trị của SQL**. Với:
+An easily overlooked pitfall is **SQL three-valued logic**. With:
 
 ```sql
 CHECK (total >= 0)
 ```
 
-giá trị `total = NULL` cho kết quả `UNKNOWN`, và `CHECK` của PostgreSQL không coi `UNKNOWN` là vi phạm. Nếu mục tiêu là **không null và không âm**, dùng `NOT NULL` kết hợp `CHECK (total >= 0)`, hoặc trong giai đoạn chuyển đổi có thể dùng:
+a value `total = NULL` evaluates to `UNKNOWN`, and PostgreSQL `CHECK` does not treat `UNKNOWN` as a violation. If the goal is **non-null and non-negative**, combine `NOT NULL` with `CHECK (total >= 0)`, or during transition use:
 
 ```sql
 CHECK (total IS NOT NULL AND total >= 0)
 ```
 
-Quy tắc dữ liệu phải được phát biểu chính xác, không chỉ viết một biểu thức trông có vẻ đúng.
+Data rules must be stated precisely, not just written as expressions that look right at a glance.
 
-## 3. Ví dụ xuyên suốt: bảng cũ đang chứa ba dạng dữ liệu sai
+## 3. Running Example: Legacy Table Containing Three Bad Data Patterns
 
-Đoạn SQL sau tạo một **bộ dữ liệu thử nghiệm** trên PostgreSQL. Tên bảng bắt đầu bằng `demo_` để tránh nhầm với dữ liệu sản xuất.
+The following SQL creates a **test dataset** on PostgreSQL. Table names start with `demo_` to avoid confusion with production data.
 
 ```sql
 CREATE TABLE demo_customers (
@@ -71,20 +71,20 @@ INSERT INTO demo_orders(id, customer_id, status, total) VALUES
     (104, 2,   'PAID',      30.00);
 ```
 
-Những vấn đề đang tồn tại:
+Existing problems:
 
-1. Đơn `102` tham chiếu `customer_id = 999`, nhưng khách `999` không tồn tại.
-2. Đơn `102` có trạng thái `ARCHIVED` ngoài tập mới và tổng tiền âm.
-3. Đơn `103` không có khách hàng và không có trạng thái.
-4. Hai email của khách `1` và `2` khác cách viết chữ hoa nhưng giống nhau khi so sánh `lower(email)`.
+1. Order `102` references `customer_id = 999`, yet customer `999` does not exist.
+2. Order `102` has status `ARCHIVED` outside the new set and a negative total.
+3. Order `103` has no customer and no status.
+4. Emails of customers `1` and `2` differ in letter casing yet match under `lower(email)`.
 
-Nếu thêm ngay một khóa ngoại thông thường, `NOT NULL`, `CHECK` hoặc unique index phù hợp, việc tạo constraint có thể thất bại vì **dữ liệu đang có**. Nếu vô tình chạy migration này trong lần khởi động service, cả bản triển khai có thể không hoạt động.
+If you immediately add a regular foreign key, `NOT NULL`, `CHECK`, or corresponding unique index, constraint creation will fail because of **existing data**. If this migration accidentally runs during service startup, the whole deployment may fail to start.
 
-## 4. Bước đầu tiên: kiểm kê bằng truy vấn có thể đo được
+## 4. First Step: Inventory Using Measurable Queries
 
-Trước khi sửa dữ liệu, phải biết có **bao nhiêu hàng sai**, chúng thuộc nhóm nào và có thể xác định nguyên nhân không. Đừng chỉ kiểm tra một vài hàng mẫu.
+Before fixing data, know **how many bad rows exist**, which categories they fall into, and whether their causes can be traced. Do not just inspect a few sample rows.
 
-### Hàng thiếu thông tin hoặc vi phạm điều kiện
+### Rows Missing Information or Violating Conditions
 
 ```sql
 SELECT id, customer_id, status, total
@@ -97,7 +97,7 @@ WHERE customer_id IS NULL
 ORDER BY id;
 ```
 
-### Hàng tham chiếu khách hàng không còn tồn tại
+### Rows Referencing Non-Existent Customers
 
 ```sql
 SELECT o.id, o.customer_id
@@ -109,9 +109,9 @@ WHERE o.customer_id IS NOT NULL
 ORDER BY o.id;
 ```
 
-`NULL` ở `customer_id` là lỗi thuộc chính sách bắt buộc có khách, còn một giá trị **không null nhưng không tìm được khách** là lỗi khóa ngoại. Cần đếm riêng hai tình trạng vì cách phục hồi có thể khác nhau.
+`NULL` in `customer_id` violates the mandatory-customer policy, whereas a **non-null value with no matching customer** violates the foreign key. Count both conditions separately because recovery methods may differ.
 
-### Email trùng theo chuẩn hóa được chọn
+### Duplicate Emails Under Chosen Normalization
 
 ```sql
 SELECT lower(btrim(email)) AS normalized_email,
@@ -125,39 +125,39 @@ HAVING COUNT(*) > 1
 ORDER BY duplicates DESC, normalized_email;
 ```
 
-Hàm `lower(btrim(email))` chỉ là **ví dụ quy tắc chuẩn hóa**, không phải thuật toán định danh email đúng cho mọi hệ thống. Quy tắc chữ hoa/thường, Unicode, khoảng trắng, collation và chính sách tài khoản phải được xác định theo nghiệp vụ trước khi hợp nhất hay loại trùng.
+The `lower(btrim(email))` function is only an **example normalization rule**, not the universally right email-identity algorithm for every system. Casing, Unicode, whitespace, collation, and account policies must be defined by business rules before merging or deduplicating.
 
-### Báo cáo trước migration
+### Pre-Migration Report
 
-Lưu lại số lượng hàng theo từng lỗi, tổng số hàng, những khóa đang bị ảnh hưởng và thời điểm đọc. Một số hàng có thể vi phạm **nhiều điều kiện đồng thời**, nên cộng số lỗi từng nhóm không nhất thiết bằng số hàng khác nhau cần sửa.
+Record row counts per error type, total rows, affected keys, and query timestamp. Some rows can violate **multiple rules simultaneously**, so summing counts across groups does not necessarily equal the distinct number of rows needing fixes.
 
-Nếu bảng đang nhận ghi, kết quả kiểm kê chỉ là một **ảnh chụp tại thời điểm truy vấn**. Các ghi mới sau đó có thể tạo thêm dữ liệu sai nếu chưa có cơ chế ngăn; vì vậy scan trước một lần chưa phải bằng chứng migration sẽ thành công khi triển khai thực tế.
+If the table is actively receiving writes, inventory results are only a **point-in-time snapshot**. Subsequent new writes can introduce more bad data unless blocked; therefore, a single pre-scan is not proof a migration will succeed during real deployment.
 
-## 5. Xác định chính sách xử lý dữ liệu cũ trước khi chạy UPDATE
+## 5. Define Legacy Data Remediation Policy Before Running `UPDATE`
 
-Không phải dữ liệu không hợp lệ nào cũng có một cách sửa đúng. Ví dụ đơn `102` tham chiếu khách `999` có thể là:
+Not all invalid data has a single right fix. For instance, order `102` referencing customer `999` could be:
 
-- Một lỗi nhập liệu có thông tin đối soát xác nhận khách đúng là `1`.
-- Một khách hàng đã bị xóa nhầm và cần phục hồi.
-- Một đơn hàng từ hệ thống cũ cần gắn với hồ sơ khách hàng đặc biệt theo quy định.
-- Một bản ghi thử không nên tồn tại trong môi trường production, nhưng chỉ được xóa theo quy trình đã phê duyệt.
+- A data-entry mistake whose reconciliation info confirms the right customer is `1`.
+- An accidentally deleted customer needing restoration.
+- An order from a legacy system needing attachment to a special customer record per policy.
+- A test record that should not exist in production, removable only through an approved procedure.
 
-**Không tự động gắn mọi orphan order vào một “khách mặc định”** để qua khóa ngoại nếu điều đó làm sai quyền sở hữu, hóa đơn hoặc lịch sử giao dịch. Tương tự, không tự đổi tổng tiền âm thành 0 cho dữ liệu tài chính thật mà chưa đối soát.
+**Never blindly attach every orphan order to a "default customer"** just to pass a foreign key if that corrupts ownership, invoices, or transaction history. Likewise, never blindly change negative totals to 0 on real financial data without reconciliation.
 
-Một bảng quyết định giúp tránh sửa bừa:
+A decision table prevents reckless fixes:
 
-| Lỗi cũ | Lựa chọn có thể hợp lệ | Điều phải phê duyệt/đối soát |
+| Legacy Error | Potentially Valid Options | What Requires Approval/Reconciliation |
 | --- | --- | --- |
-| `customer_id` không tồn tại | Khôi phục khách, remap theo dữ liệu nguồn, cách ly bản ghi | Quyền sở hữu và lịch sử nghiệp vụ |
-| `customer_id IS NULL` | Tìm khách từ order reference; bổ sung đúng mối liên hệ | Không suy đoán từ tên/email gần giống |
-| `status` không thuộc tập mới | Ánh xạ trạng thái cũ sang trạng thái mới hoặc bổ sung một trạng thái nghiệp vụ hợp lệ | Ý nghĩa của từng trạng thái trong workflow |
-| `total < 0` | Tách thành refund/credit, sửa lỗi nhập, giữ cấu trúc nghiệp vụ khác | Sổ cái, thuế, đối soát thanh toán |
-| Email trùng | Hợp nhất tài khoản có kiểm soát, chọn email liên hệ mới đã xác thực | Quyền truy cập và dữ liệu thuộc từng tài khoản |
+| Non-existent `customer_id` | Restore customer, remap from source data, quarantine record | Ownership and business history |
+| `customer_id IS NULL` | Trace customer from order reference; supply accurate link | Never guess from similar names/emails |
+| `status` outside new set | Map legacy status to new status or add a valid business status | Meaning of each status in workflow |
+| `total < 0` | Split into refund/credit, fix entry error, retain distinct business structure | Ledger, tax, payment reconciliation |
+| Duplicate emails | Controlled account merge, select verified new contact email | Access permissions and data belonging to each account |
 
-Với **bộ dữ liệu thử nghiệm duy nhất** ở phần 3, nếu đã xác minh được các quyết định sửa mẫu, có thể minh họa:
+For the **single test dataset** in section 3, assuming sample fix decisions were verified, we can illustrate:
 
 ```sql
--- CHỈ dùng cho dữ liệu demo sau khi đã xác minh cách sửa tương ứng.
+-- ONLY for demo data after verifying corresponding fixes.
 UPDATE demo_orders
 SET customer_id = 1, status = 'NEW', total = 0.00
 WHERE id = 102;
@@ -171,41 +171,41 @@ SET email = 'bob@example.com'
 WHERE id = 2;
 ```
 
-Đây **không phải script làm sạch production**. Trong dữ liệu thật, phải có mapping nguồn đáng tin cậy, bản ghi audit, số lượng cập nhật kỳ vọng, khả năng kiểm tra lại và kế hoạch phục hồi khi ánh xạ sai.
+This is **not a production cleanup script**. On real data, require reliable source mappings, audit logs, expected update counts, verification capability, and a recovery plan if mappings are wrong.
 
-## 6. Chiến lược expand → chặn ghi sai → backfill → validate → contract
+## 6. Strategy: Expand → Block Bad Writes → Backfill → Validate → Contract
 
-Một lộ trình nhiều giai đoạn giúp tránh dừng toàn bộ hệ thống:
+A multi-phase roadmap avoids halting the entire system:
 
 ```mermaid
 flowchart TD
-    A["Kiểm kê dữ liệu cũ, phân loại lỗi"] --> B["Thống nhất bất biến + kế hoạch rollback"]
-    B --> C["Deploy ứng dụng tương thích, chặn sinh lỗi mới"]
-    C --> D["Thêm CHECK / FK NOT VALID nếu phù hợp"]
-    D --> E["Backfill theo batch, audit và đối soát"]
-    E --> F["VALIDATE CONSTRAINT, tạo unique index"]
-    F --> G["Bật NOT NULL / các ràng buộc cuối"]
-    G --> H["Quan sát, loại bỏ đường ghi cũ, dọn cấu trúc tạm"]
+    A["Inventory old data, classify errors"] --> B["Agree on invariants + rollback plan"]
+    B --> C["Deploy compatible app, stop producing new errors"]
+    C --> D["Add CHECK / FK NOT VALID if suitable"]
+    D --> E["Batched backfill, audit and reconciliation"]
+    E --> F["VALIDATE CONSTRAINT, build unique index"]
+    F --> G["Enable NOT NULL / final constraints"]
+    G --> H["Observe, remove old write paths, clean temporary structures"]
 ```
 
-| Giai đoạn | Dữ liệu cũ | Ghi mới | Tiêu chí chuyển giai đoạn |
+| Phase | Legacy Data | New Writes | Stage-Transition Criterion |
 | --- | --- | --- | --- |
-| **Kiểm kê/thiết kế** | Có thể còn sai | Có thể còn sinh sai nếu không chặn | Có báo cáo phạm vi và chính sách xử lý |
-| **Expand** | Chưa được sửa hết | Ứng dụng mới chấp nhận schema trung gian | Có đường ghi phù hợp và phiên bản cũ còn tương thích |
-| **Chặn ghi sai** | Vẫn có hàng legacy sai | Constraint `NOT VALID` bắt đầu kiểm tra ghi mới, hoặc cơ chế ghi có thẩm quyền tương ứng | Lỗi mới không tiếp tục phát sinh |
-| **Backfill** | Được sửa theo batch | Ghi vẫn diễn ra theo quy tắc mới | Số vi phạm cũ giảm về 0 |
-| **Validate** | Được DB kiểm tra toàn bộ | Tiếp tục được ràng buộc kiểm tra | Validation/index build thành công |
-| **Contract** | Chỉ còn dữ liệu đúng | Các phiên bản ứng dụng đều hiểu hợp đồng mới | Có thể bật `NOT NULL`, thu gọn đường cũ |
+| **Inventory/design** | May still be invalid | May still create errors unless blocked | Scope report and remediation policy ready |
+| **Expand** | Not yet fully fixed | New app accepts intermediate schema | Suitable write path exists and old version stays compatible |
+| **Block bad writes** | Bad legacy rows still exist | `NOT VALID` constraint starts checking new writes, or authoritative write mechanism does | New errors stop occurring |
+| **Backfill** | Fixed in batches | Writes proceed under new rules | Legacy violation count drops to 0 |
+| **Validate** | Checked across whole DB | Continues being checked by constraints | Validation/index build succeeds |
+| **Contract** | Only valid data remains | All app versions understand new contract | `NOT NULL` can be enabled; old paths simplified |
 
-Thứ tự cụ thể có thể thay đổi. Ví dụ không phải mọi hệ thống chịu được áp ngay một `CHECK NOT VALID` nếu worker cũ vẫn thường xuyên **UPDATE lại các hàng legacy chưa sửa**: PostgreSQL sẽ kiểm tra constraint trên hàng đang được cập nhật và có thể từ chối, kể cả khi worker chỉ muốn đổi một cột khác. Vì thế phải thử tương thích ứng dụng cũ, chọn cách làm sạch hoặc chuyển đường ghi theo lộ trình phù hợp, thay vì áp dụng máy móc thứ tự.
+The exact order can vary. For example, not every system tolerates adding `CHECK NOT VALID` immediately if old workers frequently **UPDATE unfixed legacy rows**: PostgreSQL checks constraints on the updated row and may reject it even if the worker only intended to modify another column. Therefore test old-app compatibility and choose cleanup or write-path migration ordering thoughtfully rather than mechanically applying a fixed sequence.
 
-**Mục đích của `NOT VALID` không phải “cho phép mọi dữ liệu sai tiếp tục được ghi”.** Nó cho phép bỏ qua **quét kiểm chứng dữ liệu đang tồn tại tại lúc thêm constraint**, trong khi các INSERT/UPDATE mới chịu quy tắc constraint đó.
+**The purpose of `NOT VALID` is not "allowing all bad data to keep being written".** It allows skipping the **validation scan of existing data at constraint-creation time**, while new INSERTs/UPDATEs obey that constraint.
 
-## 7. Thêm CHECK với `NOT VALID` trên PostgreSQL
+## 7. Adding `CHECK` with `NOT VALID` in PostgreSQL
 
-Ta muốn mỗi hàng có tổng tiền không null, không âm; trạng thái hợp lệ và không null; khách hàng không null.
+We want every row to have non-null, non-negative totals; valid non-null statuses; and non-null customers.
 
-Trên bảng demo **chưa làm sạch**, có thể thêm các CHECK constraint:
+On the **uncleaned** demo table, add `CHECK` constraints:
 
 ```sql
 ALTER TABLE demo_orders
@@ -224,11 +224,11 @@ ADD CONSTRAINT ck_demo_orders_customer_present
 CHECK (customer_id IS NOT NULL) NOT VALID;
 ```
 
-Các hàng cũ 102 và 103 vẫn nằm trong bảng sau khi thêm constraint vì PostgreSQL **chưa kiểm chứng toàn bộ dữ liệu cũ**. Nhưng một `INSERT` hoặc `UPDATE` mới tạo hàng vi phạm sẽ bị DB từ chối. Nếu cập nhật một hàng legacy sai, hãy đảm bảo **hàng sau khi UPDATE thỏa mọi CHECK đang có**, hoặc cân nhắc thứ tự chuyển đổi trước khi triển khai constraint.
+Old rows 102 and 103 remain in the table after adding the constraints because PostgreSQL **has not verified all historical data yet**. However, any new `INSERT` or `UPDATE` producing a violating row is rejected by the DB. When updating a bad legacy row, ensure **the row after UPDATE satisfies every active CHECK**, or plan transition ordering before deploying constraints.
 
-### Validate sau khi dữ liệu đã được sửa
+### Validate After Data Is Fixed
 
-Sau khi backfill, chạy:
+After backfill, run:
 
 ```sql
 ALTER TABLE demo_orders VALIDATE CONSTRAINT ck_demo_orders_total_valid;
@@ -236,11 +236,11 @@ ALTER TABLE demo_orders VALIDATE CONSTRAINT ck_demo_orders_status_valid;
 ALTER TABLE demo_orders VALIDATE CONSTRAINT ck_demo_orders_customer_present;
 ```
 
-Nếu vẫn còn hàng sai, lệnh validate tương ứng **thất bại** và constraint vẫn chưa ở trạng thái validated. Phải sửa dữ liệu hoặc làm rõ chính sách; không “bỏ qua lỗi” rồi cho rằng bảng đã đạt hợp đồng mới.
+If any bad rows remain, the corresponding validate statement **fails** and the constraint stays unvalidated. Fix the data or clarify policy; never "ignore the error" and assume the table meets the new contract.
 
-Với PostgreSQL, validation của `CHECK` có thể cần quét bảng. Nó thường sử dụng chế độ khóa ít hạn chế hơn so với một số thao tác thay đổi cấu trúc trực tiếp và có thể cho phép ghi đồng thời, nhưng **không miễn phí hay không khóa hoàn toàn**. Tải I/O, CPU, lock wait và phiên bản PostgreSQL vẫn phải được khảo sát cho bảng lớn.
+In PostgreSQL, `CHECK` validation may scan the table. It usually uses a less restrictive lock mode than some direct structural changes and may allow concurrent writes, yet **it is neither free nor completely lockless**. I/O load, CPU, lock waits, and PostgreSQL version must still be assessed on large tables.
 
-### Kiểm tra trạng thái validation
+### Checking Validation Status
 
 ```sql
 SELECT conname, contype, convalidated
@@ -249,11 +249,11 @@ WHERE conrelid = 'demo_orders'::regclass
 ORDER BY conname;
 ```
 
-`convalidated = false` cho biết constraint chưa được xác minh trên toàn bộ dữ liệu lịch sử. Đừng dùng việc “constraint có tên trong catalog” làm bằng chứng tất cả hàng đã hợp lệ.
+`convalidated = false` indicates the constraint has not been verified across all historical data. Do not treat "the constraint name appears in the catalog" as proof every row is valid.
 
-## 8. Thêm FOREIGN KEY khi đang còn orphan row
+## 8. Adding `FOREIGN KEY` While Orphan Rows Exist
 
-Nếu chạy ngay:
+Running directly:
 
 ```sql
 ALTER TABLE demo_orders
@@ -262,7 +262,7 @@ FOREIGN KEY (customer_id)
 REFERENCES demo_customers(id);
 ```
 
-database sẽ phải kiểm tra dữ liệu cũ và phát hiện `customer_id = 999` không có bản ghi tham chiếu. Trên PostgreSQL có thể dùng:
+forces the database to check old data and hit `customer_id = 999` with no matching parent record. In PostgreSQL you can use:
 
 ```sql
 ALTER TABLE demo_orders
@@ -272,64 +272,64 @@ REFERENCES demo_customers(id)
 NOT VALID;
 ```
 
-Nhờ đó, việc thêm constraint **không bắt buộc xử lý xong tất cả orphan trong chính lệnh DDL**. Các thao tác ghi mới vẫn phải tuân thủ ràng buộc. Khi dữ liệu cũ đã được sửa:
+Thus adding the constraint **does not require resolving all orphans before the DDL statement**. New writes must still obey the constraint. Once old data is fixed:
 
 ```sql
 ALTER TABLE demo_orders
 VALIDATE CONSTRAINT fk_demo_orders_customer;
 ```
 
-Một khóa ngoại thông thường cho phép `NULL` ở cột tham chiếu nếu không có `NOT NULL` riêng. Vì vậy **validate FK thành công không chứng minh mọi đơn hàng có khách**; còn cần `CHECK (customer_id IS NOT NULL)` hoặc `NOT NULL`.
+A standard foreign key permits `NULL` in the referencing column unless a separate `NOT NULL` exists. Therefore **validating an FK does not prove every order has a customer**; `CHECK (customer_id IS NOT NULL)` or `NOT NULL` is still required.
 
-Lưu ý phía bảng tham chiếu: `demo_customers(id)` phải có khóa duy nhất/primary key thích hợp để FK tham chiếu. Ngược lại, PostgreSQL **không tự tạo index trên cột `demo_orders.customer_id` chỉ vì thêm FK**; với bảng lớn, index trên phía tham chiếu thường hữu ích cho join và thao tác cập nhật/xóa khách, nhưng cần đánh giá workload và chi phí ghi.
+Note on the referenced table: `demo_customers(id)` must have an appropriate unique/primary key for the FK to reference. Conversely, PostgreSQL **does not automatically create an index on `demo_orders.customer_id` just because an FK was added**; on large tables, an index on the referencing side is often helpful for joins and parent updates/deletes, though workload and write overhead must be evaluated.
 
-Ví dụ:
+Example:
 
 ```sql
--- PostgreSQL: chạy riêng ngoài transaction block tường minh.
+-- PostgreSQL: run separately outside an explicit transaction block.
 CREATE INDEX CONCURRENTLY ix_demo_orders_customer_id
 ON demo_orders(customer_id);
 ```
 
-Index không sửa được orphan. Nó chỉ giúp truy vấn và một số thao tác kiểm tra/duy trì quan hệ hiệu quả hơn.
+An index does not fix orphans. It only makes queries and certain relationship checks/maintenance more efficient.
 
-## 9. Bật NOT NULL khi bảng đã từng chứa NULL
+## 9. Enabling `NOT NULL` When the Table Previously Held `NULL`
 
-Việc chuyển thẳng:
+Switching directly:
 
 ```sql
 ALTER TABLE demo_orders
 ALTER COLUMN customer_id SET NOT NULL;
 ```
 
-sẽ thất bại nếu còn hàng null, và trên bảng lớn có thể yêu cầu kiểm tra dữ liệu cũng như lock DDL đáng kể.
+fails if null rows remain, and on large tables can require substantial data checks and DDL locks.
 
-Một lộ trình hợp lý trên PostgreSQL:
+A sensible path on PostgreSQL:
 
-1. Thống nhất quy tắc không null và sửa ứng dụng để không ghi null mới.
-2. Thêm `CHECK (customer_id IS NOT NULL) NOT VALID` để khóa đường ghi sai, sau khi đã đánh giá tương thích với UPDATE legacy.
-3. Backfill các hàng có null bằng dữ liệu **được xác minh**.
-4. Chạy `VALIDATE CONSTRAINT` với CHECK không null đó.
-5. Đổi cột sang `NOT NULL` khi môi trường phù hợp và giữ/loại CHECK tạm theo kế hoạch.
+1. Align on the non-null rule and update applications not to write new nulls.
+2. Add `CHECK (customer_id IS NOT NULL) NOT VALID` to block bad write paths, after assessing compatibility with legacy UPDATEs.
+3. Backfill null rows using **verified** data.
+4. Run `VALIDATE CONSTRAINT` for that non-null CHECK.
+5. Alter columns to `NOT NULL` at an appropriate time and keep/drop temporary CHECKs per plan.
 
 ```sql
--- Chỉ sau khi ck_demo_orders_customer_present đã được VALIDATE.
+-- Only after ck_demo_orders_customer_present is VALIDATEd.
 ALTER TABLE demo_orders ALTER COLUMN customer_id SET NOT NULL;
 ALTER TABLE demo_orders ALTER COLUMN status SET NOT NULL;
 ALTER TABLE demo_orders ALTER COLUMN total SET NOT NULL;
 ```
 
-Ba lệnh ví dụ dựa trên các CHECK đã được validate ở phần 7. Một số phiên bản PostgreSQL có thể dùng CHECK đã xác minh để tránh quét lại toàn bộ bảng khi `SET NOT NULL`, nhưng **DDL vẫn cần khóa thích hợp** và hành vi chính xác tùy phiên bản/biểu thức chứng minh. Đừng quảng bá mẹo này như cách “hoàn toàn không khóa bảng”.
+These three example commands rely on the CHECKs validated in section 7. Some PostgreSQL versions can use a validated CHECK to skip rescanning the entire table during `SET NOT NULL`, yet **DDL still acquires appropriate locks** and exact behavior depends on version/proof expressions. Do not promote this trick as "completely zero-lock".
 
-Sau khi cột đã có `NOT NULL`, có thể xem xét loại CHECK chỉ kiểm tra `IS NOT NULL` nếu không còn lý do giữ, nhưng **không xóa nhầm các điều kiện nghiệp vụ** như `total >= 0` hay tập trạng thái hợp lệ. Kiểm tra schema và bản migration trước khi drop.
+Once a column has `NOT NULL`, consider removing the `IS NOT NULL`-only CHECK if no reason remains to keep it, while **never accidentally deleting business rules** such as `total >= 0` or valid status sets. Inspect the schema and migration before dropping.
 
-## 10. UNIQUE là bài toán khác: phát hiện trùng và tạo index đồng thời
+## 10. `UNIQUE` Is a Different Problem: Detect Duplicates and Build Indexes Concurrently
 
-Khác `CHECK` và `FOREIGN KEY`, PostgreSQL không hỗ trợ chiến lược “thêm `UNIQUE NOT VALID` rồi validate” theo cách tương tự. Với bảng lớn cần tránh chặn ghi dài, một lựa chọn là **`CREATE UNIQUE INDEX CONCURRENTLY`** sau khi làm sạch dữ liệu và chặn phát sinh trùng mới.
+Unlike `CHECK` and `FOREIGN KEY`, PostgreSQL does not support an identical "add `UNIQUE NOT VALID` then validate" pattern. On large tables needing to avoid long write blocks, one option is **`CREATE UNIQUE INDEX CONCURRENTLY`** after cleaning data and blocking new duplicate generation.
 
-Ví dụ yêu cầu nghiệp vụ: email **nếu có và không rỗng** phải duy nhất theo `lower(btrim(email))` trong bảng demo.
+Business rule example: emails, **when present and non-empty**, must be unique by `lower(btrim(email))` in the demo table.
 
-### Kiểm tra trùng trước
+### Check Duplicates First
 
 ```sql
 SELECT lower(btrim(email)) AS normalized_email,
@@ -341,30 +341,30 @@ GROUP BY lower(btrim(email))
 HAVING COUNT(*) > 1;
 ```
 
-Nếu còn kết quả, cần giải quyết theo nghiệp vụ (chọn email đã xác minh, hợp nhất tài khoản có kiểm soát, v.v.). **Không tự động nối thêm hậu tố số** vào email thật chỉ để qua unique constraint; điều đó có thể làm sai danh tính, thông báo hoặc quyền truy cập.
+If results remain, resolve per business policy (keep verified email, controlled account merge, etc.). **Do not automatically append numeric suffixes** to real emails just to pass a unique constraint; that can corrupt identities, notifications, or access control.
 
-### Tạo unique index online ở PostgreSQL
+### Create a Unique Index Online in PostgreSQL
 
 ```sql
--- Chạy khi dữ liệu trùng đã được xử lý
--- và các đường ghi mới không còn được phép sinh trùng.
+-- Run once duplicate data is resolved
+-- and new write paths can no longer produce duplicates.
 CREATE UNIQUE INDEX CONCURRENTLY uq_demo_customers_email_normalized
 ON demo_customers (lower(btrim(email)))
 WHERE email IS NOT NULL
   AND btrim(email) <> '';
 ```
 
-Đây là **unique expression index có predicate**: nó chặn các email không rỗng có giá trị chuẩn hóa giống nhau; `NULL` và chuỗi toàn khoảng trắng **không nằm trong phạm vi uniqueness của index này**. Nếu email bắt buộc có giá trị hợp lệ, phải bổ sung quy tắc không null/không blank riêng.
+This is a **predicated unique expression index**: it blocks non-empty emails with matching normalized values; `NULL` and whitespace-only strings **are excluded from this index's uniqueness scope**. If email is required to be valid and non-null, add separate non-null/non-blank rules.
 
-Những giới hạn phải ghi nhớ:
+Constraints to remember:
 
-- `CREATE INDEX CONCURRENTLY` của PostgreSQL **không chạy bên trong explicit transaction block**. Công cụ migration phải cấu hình bước này ngoài transaction tương ứng.
-- Lệnh có thể mất thời gian, dùng nhiều tài nguyên và phải chờ một số transaction lâu; “CONCURRENTLY” **không có nghĩa không ảnh hưởng workload**.
-- Nếu có một ghi trùng mới xuất hiện trong lúc index được xây dựng, quá trình có thể thất bại. Cần ngăn phát sinh trùng từ các đường ghi có thẩm quyền, không chỉ chạy scan một lần trước đó.
-- Khi tạo unique index concurrently thất bại, PostgreSQL có thể để lại **index không hợp lệ**. Cần kiểm tra catalog và xử lý đúng trước khi retry; trong một số giai đoạn index đang xây có thể đã tham gia kiểm tra uniqueness.
-- Unique index trên biểu thức hoặc predicate như trên **không thể mặc nhiên biến thành table UNIQUE constraint bằng `ADD CONSTRAINT ... USING INDEX`**. Một index duy nhất vẫn có thể tự thực thi quy tắc dữ liệu được chọn; nếu bắt buộc cần table constraint theo cấu trúc khác, phải thiết kế cột/khóa thích hợp.
+- PostgreSQL's `CREATE INDEX CONCURRENTLY` **cannot run inside an explicit transaction block**. The migration tool must configure this step outside transactions.
+- The command can take time, consume significant resources, and wait on long transactions; "CONCURRENTLY" **does not mean zero workload impact**.
+- If a new duplicate write occurs while the index builds, the build can fail. Prevent duplicate creation across authoritative write paths rather than relying on a single prior scan.
+- When concurrent unique index creation fails, PostgreSQL may leave an **invalid index**. Inspect catalogs and clean up properly before retrying; during certain phases a building index may already participate in uniqueness checks.
+- An expression or partial unique index like the one above **cannot simply be turned into a table `UNIQUE` constraint via `ADD CONSTRAINT ... USING INDEX`**. A unique index can still enforce the chosen data rule on its own; if a table constraint is strictly required under another structure, design suitable columns/keys.
 
-Kiểm tra trạng thái index:
+Check index status:
 
 ```sql
 SELECT cls.relname AS index_name,
@@ -375,38 +375,38 @@ JOIN pg_class AS cls ON cls.oid = idx.indexrelid
 WHERE cls.relname = 'uq_demo_customers_email_normalized';
 ```
 
-Nếu index không hợp lệ, không coi migration thành công. Điều tra lỗi và cân nhắc quy trình `DROP INDEX CONCURRENTLY` rồi xây lại trong môi trường phù hợp; các bước này phải phối hợp với quy trình thay đổi và tránh để ứng dụng tưởng rằng uniqueness đã được bảo đảm trong lúc index chưa sẵn sàng.
+If the index is invalid, do not treat the migration as successful. Investigate the error and plan a `DROP INDEX CONCURRENTLY` and rebuild in an appropriate window; coordinate these steps with change management and prevent the app from assuming uniqueness is enforced while the index is unready.
 
-## 11. Chặn dữ liệu lỗi mới: phiên bản ứng dụng cũ là một phần của bài toán
+## 11. Blocking New Bad Data: Old App Versions Are Part of the Problem
 
-Giả sử service mới validate `status` thuộc `NEW/PAID/CANCELLED`, nhưng batch job cũ vẫn gửi `ARCHIVED`. Sau khi thêm CHECK, batch job cũ sẽ gặp lỗi constraint. Nếu job lại retry vô hạn, hệ thống có thể bị quá tải và trễ xử lý dữ liệu.
+Suppose the new service validates `status` in `NEW/PAID/CANCELLED`, yet an old batch job still sends `ARCHIVED`. After adding `CHECK`, the old batch job hits constraint errors. If the job retries infinitely, the system can overload and fall behind on processing.
 
-**Chỉ deploy validation trong một API mới là chưa đủ** nếu còn nhiều đường ghi:
+**Deploying validation in one new API alone is not enough** when multiple write paths exist:
 
-- REST API và các instance đang chạy rolling deploy.
-- Consumer message queue, scheduler, import CSV, tác vụ ETL.
-- Script vận hành và thao tác từ công cụ quản trị.
-- Stored procedure, trigger hoặc dịch vụ khác cùng ghi một bảng.
+- REST APIs and instances undergoing rolling deployment.
+- Message queue consumers, schedulers, CSV imports, ETL jobs.
+- Operational scripts and actions from admin tools.
+- Stored procedures, triggers, or other services writing to the same table.
 
-Trước khi bật constraint, cần lập danh sách **mọi writer** có thể bị ảnh hưởng. Trong quá trình deploy chồng lấp phiên bản, schema trung gian phải chấp nhận những ghi hợp lệ của cả phiên bản cũ và mới, hoặc phải có kế hoạch chuyển lưu lượng/feature flag/thoát phiên bản cũ rõ ràng.
+Before enabling constraints, inventory **every writer** that could be affected. During overlapping version deployments, the intermediate schema must accept valid writes from both old and new versions, or you must have a clear traffic-cutover/feature-flag/legacy-drain plan.
 
-| Rủi ro | Dấu hiệu khi triển khai | Biện pháp |
+| Risk | Deployment Symptom | Mitigation |
 | --- | --- | --- |
-| Writer cũ phát sinh trạng thái không hợp lệ | SQLSTATE `23514` tăng đột ngột | Deploy writer tương thích trước, giám sát lỗi theo service |
-| Job sửa trường khác trên hàng legacy sai | UPDATE bị CHECK NOT VALID từ chối | Làm sạch hàng trước, thay đổi đường ghi hoặc sắp lịch phù hợp |
-| Hai request cùng tạo email chuẩn hóa trùng | Unique index build thất bại hoặc một request bị từ chối | Điều phối danh tính tại nơi ghi và xử lý conflict đúng |
-| Rolling deploy đọc/ghi schema khác nhau | Lỗi thiếu cột, sai enum hoặc payload | Expand trước, hỗ trợ cả hai dạng trong thời gian chuyển đổi |
-| Backfill tranh chấp với giao dịch nghiệp vụ | Lock wait, deadlock hoặc dữ liệu bị ghi đè | Batch nhỏ, condition theo phiên bản, kiểm tra xung đột |
+| Old writer produces invalid status | Spike in SQLSTATE `23514` | Deploy compatible writers first; monitor errors per service |
+| Job edits another field on bad legacy row | `UPDATE` rejected by `CHECK NOT VALID` | Clean rows first, adjust write paths, or schedule appropriately |
+| Two requests concurrently create duplicate normalized emails | Unique index build fails or one request is rejected | Coordinate identity at write point and handle conflicts cleanly |
+| Rolling deploy reads/writes differing schemas | Missing-column, bad-enum, or payload errors | Expand first; support both forms during transition |
+| Backfill contends with business transactions | Lock waits, deadlocks, or overwritten data | Small batches, versioned conditions, conflict checks |
 
-**Ràng buộc database là lớp bảo vệ cuối**, nhưng cách triển khai hợp lệ không đồng nghĩa ngắt toàn bộ ghi ngay lập tức. Cần chọn thời điểm và hình thức bảo vệ để ứng dụng vẫn vận hành trong suốt migration.
+**Database constraints are the final line of defense**, yet proper rollout does not mean halting all writes instantly. Choose timing and enforcement mechanisms so the app keeps operating throughout the migration.
 
-## 12. Backfill theo batch: dữ liệu nhiều và vẫn có ghi đồng thời
+## 12. Batched Backfill: Large Datasets with Concurrent Writes
 
-Với bảng hàng triệu dòng, một transaction `UPDATE` tất cả hàng có thể giữ lock lâu, tạo lượng WAL lớn, gây áp lực replication, tăng bloat và khiến phục hồi khó khăn. Cần thiết kế **batch nhỏ, có checkpoint và có thể chạy lại an toàn**.
+On multi-million-row tables, a single `UPDATE` transaction touching all rows holds locks long, produces massive WAL, stresses replication, increases bloat, and complicates recovery. Design **small, checkpointed, safely rerunnable batches**.
 
-### Tách phát hiện khỏi quyết định sửa
+### Separate Detection from Fix Decisions
 
-Ví dụ truy vấn lấy một tập hàng legacy sai để **điều tra** và khóa khi xử lý:
+Example query fetching a batch of bad legacy rows to **investigate** and lock during processing:
 
 ```sql
 BEGIN;
@@ -429,18 +429,18 @@ ORDER BY o.id
 LIMIT 100
 FOR UPDATE SKIP LOCKED;
 
--- Tra quyết định sửa từ nguồn dữ liệu đáng tin cậy.
--- UPDATE từng hàng được xác minh trong chính transaction này.
+-- Look up fix decisions from a trusted data source.
+-- UPDATE each verified row inside this same transaction.
 COMMIT;
 ```
 
-`SKIP LOCKED` giúp các worker backfill song song tránh chờ các hàng đang bị worker khác khóa, nhưng trả về tập hàng **không phải ảnh chụp đầy đủ nhất quán của mọi dữ liệu sai**; đây là cơ chế lấy việc theo batch, không phải công cụ đếm chính xác tổng vi phạm. Phải lặp lại cho tới khi kết quả scan kiểm chứng cuối không còn lỗi.
+`SKIP LOCKED` helps parallel backfill workers avoid waiting on rows locked by other workers, yet returns a batch that is **not a complete consistent snapshot of all bad data**; it is a batch-claiming mechanism, not an accurate total violation counter. Repeat until final verification scans show zero remaining violations.
 
-Không được giữ transaction mở hàng phút trong khi chờ con người phê duyệt. Trên dữ liệu thật, nên chuẩn bị **bảng quyết định sửa đã được xác nhận** trước rồi backfill nhanh trong transaction. Hệ thống cần theo dõi mỗi batch: số hàng chọn, số hàng sửa, số hàng thất bại và lý do.
+Never hold a transaction open for minutes waiting for human approval. On real data, prepare a **confirmed remediation decision table** beforehand and execute fast batched backfills inside transactions. Track per batch: rows selected, rows updated, rows failed, and reasons.
 
-### Chỉ cập nhật khi trạng thái vẫn đúng
+### Update Only When State Still Matches
 
-Giả sử việc sửa một trạng thái cũ đã được phê duyệt:
+Suppose fixing one legacy status has been approved:
 
 ```sql
 UPDATE demo_orders
@@ -449,35 +449,35 @@ WHERE id = :order_id
   AND status = 'ARCHIVED';
 ```
 
-Điều kiện `AND status = 'ARCHIVED'` tránh ghi đè một trạng thái đã được ứng dụng khác sửa trong lúc batch đang chạy. Với dữ liệu thay đổi nhiều trường, có thể dùng `version`, so sánh trạng thái gốc hoặc khóa transaction để ngăn **lost update**. Ghi nhận số dòng thay đổi; `0` có thể có nghĩa dòng đã được sửa hoặc dữ liệu đầu vào không còn phù hợp, không nên retry vô hạn.
+The `AND status = 'ARCHIVED'` condition avoids overwriting a status already modified by another application while the batch ran. For multi-field updates, use `version`, compare original state, or lock within transactions to prevent **lost updates**. Record affected row counts; `0` may mean the row was already fixed or input no longer matches—do not retry infinitely.
 
-**Cảnh báo với CHECK NOT VALID:** nếu cùng hàng còn vi phạm một CHECK khác, một UPDATE chỉ đổi `status` vẫn có thể bị từ chối. Phải **sửa đủ các cột sai trong cùng một UPDATE** hoặc điều chỉnh lộ trình thêm constraint/backfill sao cho tương thích.
+**Warning with `CHECK NOT VALID`:** if the same row still violates another CHECK, an `UPDATE` fixing only `status` can still be rejected. **Fix all violating columns in the same UPDATE** or sequence constraint additions and backfills compatibly.
 
-### Tính idempotent của backfill
+### Idempotency of Backfills
 
-Batch chạy lại không được nhân đôi side effect. Ví dụ:
+Rerunning a batch must not duplicate side effects. For instance:
 
-- Không gửi email mỗi lần một hàng được kiểm lại.
-- Không tạo thêm đơn mới khi chỉ cần sửa quan hệ khách hàng.
-- Không chỉnh tổng tiền bằng phép cộng/trừ tích lũy mỗi lần retry.
-- Lưu audit mapping và mốc xử lý để kiểm chứng phiên bản cũ→mới.
+- Do not send emails every time a row is reprocessed.
+- Do not create extra orders when only fixing a customer link.
+- Do not adjust totals by additive increments on every retry.
+- Store mapping audits and processing checkpoints to verify old→new transitions.
 
-Đừng báo thành công chỉ vì mọi batch không ném lỗi. Cần **scan lại toàn bộ bất biến** hoặc yêu cầu DB validate constraint để chứng minh không còn vi phạm.
+Do not report success merely because all batches threw no errors. **Rescan all invariants** or have the DB validate constraints to prove zero violations remain.
 
-## 13. Tác động của DDL lên khóa và khả năng sẵn sàng
+## 13. DDL Impact on Locks and Availability
 
-Một kế hoạch “online migration” vẫn có thể làm nghẽn ứng dụng nếu DDL chờ khóa rồi chặn các request phía sau. Bảng sau tóm tắt xu hướng trong PostgreSQL; **mức khóa chính xác tùy lệnh và phiên bản**.
+An "online migration" plan can still stall an application if DDL waits on a lock and blocks subsequent requests behind it. The following table summarizes PostgreSQL tendencies; **exact lock levels depend on command and version**.
 
-| Thao tác | Nguy cơ vận hành | Cách giảm rủi ro |
+| Operation | Operational Risk | Mitigation |
 | --- | --- | --- |
-| `ADD CHECK ... NOT VALID` | Cần lock DDL trong lúc sửa metadata; có thể chờ transaction dài | Lệnh ngắn, lock timeout, khảo sát writer cũ |
-| `VALIDATE CONSTRAINT` | Quét dữ liệu; gây I/O, CPU, lock wait dù thường cho phép DML đồng thời | Chạy theo thời điểm phù hợp, giám sát tài nguyên |
-| `ALTER COLUMN SET NOT NULL` | Có thể quét bảng và cần lock mạnh; phụ thuộc CHECK đã chứng minh và phiên bản | Validate CHECK trước, đo trên dữ liệu gần production |
-| `CREATE UNIQUE INDEX CONCURRENTLY` | Quét nhiều lần, tranh chấp với ghi, có thể để lại index invalid | Kiểm tra trùng, giảm writer lỗi, theo dõi build |
-| Backfill nhiều hàng | WAL, bloat, replica lag, khóa hàng | Batch nhỏ, giới hạn tốc độ, checkpoint |
-| `DROP` cấu trúc cũ | Ảnh hưởng phiên bản ứng dụng đang chạy | Chỉ contract sau khi mọi reader/writer đã chuyển |
+| `ADD CHECK ... NOT VALID` | Needs DDL lock for metadata update; may wait behind long transactions | Short command, lock timeout, audit old writers |
+| `VALIDATE CONSTRAINT` | Scans data; causes I/O, CPU, lock waits even if concurrent DML usually proceeds | Schedule appropriately, monitor resources |
+| `ALTER COLUMN SET NOT NULL` | May scan table and acquire strong lock; depends on proven CHECK and version | Validate CHECK first, benchmark on production-like data |
+| `CREATE UNIQUE INDEX CONCURRENTLY` | Multiple scans, write contention, can leave invalid index | Check duplicates, eliminate bad writers, monitor build |
+| Multi-row backfill | WAL, bloat, replica lag, row locks | Small batches, rate limiting, checkpoints |
+| `DROP` old structures | Breaks running app versions | Contract only after all readers/writers switched |
 
-Ví dụ giới hạn thời gian chờ lock cho một bước DDL ngắn:
+Example lock wait timeout for a short DDL step:
 
 ```sql
 BEGIN;
@@ -490,13 +490,13 @@ CHECK (id > 0) NOT VALID;
 COMMIT;
 ```
 
-Đây là **một constraint minh họa riêng** về cách giới hạn lock wait. Nó không thay thế các constraint nghiệp vụ ở phần trước. Nếu không lấy được khóa trong thời gian quy định, lệnh thất bại và transaction phải rollback; công cụ triển khai nên báo lỗi rõ thay vì im lặng vượt qua.
+This is a **separate illustrative constraint** demonstrating how to bound lock waits. It does not replace the business constraints in earlier sections. If the lock is not acquired in time, the command fails and the transaction must roll back; deployment tooling should report clearly instead of silently continuing.
 
-Không dùng timeout quá ngắn một cách máy móc: lock timeout phải phù hợp với tải, mục tiêu dịch vụ và lịch triển khai. `statement_timeout`, thời gian chạy validation và lock timeout là các giới hạn khác nhau. Hãy giám sát active transaction, lock wait, tiến độ index build, throughput, WAL và replica lag trong lúc migration.
+Do not set overly short timeouts mechanically: lock timeout must match load, service objectives, and deployment schedules. `statement_timeout`, validation runtime, and lock timeout are distinct limits. Monitor active transactions, lock waits, index build progress, throughput, WAL, and replica lag during migrations.
 
-## 14. Lớp Java/JDBC khi constraint mới được áp dụng
+## 14. Java/JDBC Layer When New Constraints Take Effect
 
-Application validation giúp trả lỗi dễ hiểu, nhưng **không thay thế database constraint** khi có cạnh tranh hoặc đường ghi khác. Ví dụ repository ghi đơn hợp lệ vào schema mới:
+Application validation gives user-friendly errors, yet **never replaces database constraints** under concurrency or alternate write paths. Example repository inserting valid orders into the new schema:
 
 ```java
 import java.math.BigDecimal;
@@ -547,191 +547,191 @@ public final class OrderRepository {
 }
 ```
 
-Đoạn mã kiểm tra đầu vào trong Java, dùng `PreparedStatement` để bind giá trị và rollback khi lỗi. Nhưng nó vẫn có thể nhận lỗi từ DB:
+The snippet validates inputs in Java, binds values via `PreparedStatement`, and rolls back on failure. Still, it can receive DB errors:
 
-| SQLSTATE PostgreSQL | Tình huống | Quy tắc xử lý |
+| PostgreSQL SQLSTATE | Situation | Handling Rule |
 | --- | --- | --- |
-| `23502` | Vi phạm `NOT NULL` | Tìm đường ghi thiếu field; thường sửa input hoặc mã |
-| `23514` | Vi phạm `CHECK` | Xem tên constraint, đối chiếu bất biến nghiệp vụ |
-| `23503` | Vi phạm `FOREIGN KEY` | Khách chưa tồn tại, bị xóa cạnh tranh hoặc scope sai |
-| `23505` | Vi phạm `UNIQUE` | Phân biệt retry cùng ý định với xung đột business key |
-| `40001` | Serialization failure | Retry **toàn transaction**, đọc lại điều kiện |
-| `40P01` | Deadlock | Xử lý transaction bị chọn rollback, retry có giới hạn |
+| `23502` | `NOT NULL` violation | Find write path omitting field; usually fix input or code |
+| `23514` | `CHECK` violation | Inspect constraint name, cross-check business invariant |
+| `23503` | `FOREIGN KEY` violation | Parent missing, concurrently deleted, or wrong scope |
+| `23505` | `UNIQUE` violation | Distinguish same-intent retry from business key collision |
+| `40001` | Serialization failure | Retry **entire transaction**, re-read conditions |
+| `40P01` | Deadlock | Handle victim rollback, bounded retry |
 
-Một `23505` không đồng nghĩa “request đã thành công”. Đặc biệt khi áp unique email, cần biết **constraint/index nào từ chối**, liệu hai khách là cùng một người hay hai ý định khác nhau, rồi trả thông báo phù hợp. Đừng nuốt toàn bộ lỗi SQL để “mượt” quá trình rollout.
+A `23505` does not mean "the request succeeded". Especially with unique emails, identify **which constraint/index rejected it**, whether two customers are the same person or distinct intents, and return appropriate errors. Never swallow SQL errors to make a rollout look "smooth".
 
-Nếu kết nối mất **khi đang commit**, kết quả có thể chưa rõ từ phía caller; rollback trong `catch` không thể hoàn tác một commit đã hoàn thành. Các API tạo dữ liệu quan trọng nên có **operation ID ổn định**, unique business key và tra cứu/retry idempotent khi cần, thay vì gửi lệnh mới mù quáng.
+If the connection drops **during commit**, the outcome may be unknown to the caller; rolling back in `catch` cannot undo an already completed commit. Critical creation APIs should use **stable operation IDs**, unique business keys, and idempotent lookup/retry when needed rather than blindly issuing new writes.
 
-### Spring và ORM cần chú ý gì?
+### What Must Spring and ORMs Watch Out For?
 
-Nếu ứng dụng dùng JPA/Hibernate, validation có thể chạy ở tầng Java, còn kiểm tra constraint thật xảy ra tại **flush/commit**. Exception có thể được dịch thành `DataIntegrityViolationException` hoặc lớp khác tùy stack. Để chẩn đoán, cần truy tìm SQLSTATE/vendor code, tên constraint và transaction outcome, không chỉ bắt lỗi ngay sau `repository.save()`.
+With JPA/Hibernate, validation may run in Java while real constraint checks happen at **flush/commit**. Exceptions may be translated to `DataIntegrityViolationException` or another class depending on the stack. For diagnostics, inspect the SQLSTATE/vendor code, constraint name, and transaction outcome—do not only catch errors immediately around `repository.save()`.
 
-Rolling deploy còn phải kiểm tra version mapper/entity: một bản ứng dụng cũ gửi `NULL` hoặc trạng thái bỏ đi sẽ thất bại sau khi constraint có hiệu lực. Đây là tín hiệu ứng dụng không còn tương thích với schema, không phải lý do xóa constraint ngay khi thấy lỗi.
+Rolling deployments must also check mapper/entity versions: an old app version sending `NULL` or a retired status will fail once constraints take effect. That signals the app is no longer schema-compatible, not a reason to drop the constraint upon first error.
 
-## 15. Công cụ migration: làm rõ ranh giới transaction
+## 15. Migration Tools: Clarifying Transaction Boundaries
 
-Flyway, Liquibase hoặc công cụ tương đương giúp quản lý phiên bản schema và đảm bảo script đã được áp dụng theo thứ tự. Nhưng **không biến một lệnh DDL rủi ro thành an toàn chỉ nhờ đặt nó trong migration file**.
+Flyway, Liquibase, or equivalent tools manage schema versions and ensure scripts run in order. However, **placing a risky DDL command in a migration file does not make it safe**.
 
-Các bước nên được chia thành migration nhỏ có thể quan sát:
+Steps should be split into small, observable migrations:
 
 ```text
-V1__create_legacy_tables.sql              (đã tồn tại trong quá khứ)
-V2__add_check_and_fk_not_valid.sql         (bật kiểm tra ghi mới)
-V3__prepare_backfill_mapping.sql           (nếu cần bảng dữ liệu đối soát)
-Job: controlled-backfill                  (batch có checkpoint)
-V4__validate_existing_constraints.sql     (chỉ khi dữ liệu đạt)
+V1__create_legacy_tables.sql              (already existed historically)
+V2__add_check_and_fk_not_valid.sql         (enable checks on new writes)
+V3__prepare_backfill_mapping.sql           (if reconciliation data table needed)
+Job: controlled-backfill                  (checkpointed batch job)
+V4__validate_existing_constraints.sql     (only once data passes)
 V5__create_email_unique_index.sql          (non-transactional CONCURRENTLY)
-V6__set_required_columns_not_null.sql      (sau validate)
-V7__remove_deprecated_write_paths.sql      (sau khi app cũ đã dừng)
+V6__set_required_columns_not_null.sql      (after validation)
+V7__remove_deprecated_write_paths.sql      (after old apps have stopped)
 ```
 
-Đây là **ví dụ phân chia công việc**, không phải tên tệp bắt buộc. Với PostgreSQL:
+This is an **illustrative work breakdown**, not mandatory filenames. For PostgreSQL:
 
-- `CREATE INDEX CONCURRENTLY` không được đặt trong transaction block tường minh. Cần cấu hình tương ứng trong công cụ migration, chẳng hạn tách riêng migration không chạy trong transaction nếu công cụ/phiên bản hỗ trợ.
-- Một số thao tác DDL khác có thể rollback nếu transaction thất bại; đừng suy ra **mọi thao tác schema trên mọi DBMS** đều transactional.
-- Không để migration startup tự backfill hàng triệu bản ghi và giữ lock hàng giờ. Tách job có tốc độ/giám sát phù hợp khỏi startup path nếu cần.
-- Không sửa lại nội dung migration đã chạy trên môi trường khác; dùng migration mới để điều chỉnh theo quy trình kiểm soát phiên bản.
-- Ghi rõ bước nào **có thể rollback về schema cũ**, bước nào đã làm thay đổi dữ liệu nghiệp vụ khó hoàn tác và yêu cầu khôi phục từ bản backup.
+- `CREATE INDEX CONCURRENTLY` cannot run inside an explicit transaction block. Configure this accordingly in your migration tool, such as isolating non-transactional migrations if supported by the tool/version.
+- Some other DDL operations roll back if a transaction fails; never generalize that **all schema operations on every DBMS** are transactional.
+- Never let startup migrations backfill millions of rows and hold locks for hours. Separate rate-limited, monitored jobs from the startup path when needed.
+- Never edit migration contents already run in other environments; use new migrations to adjust under version control.
+- Document which steps **can roll back to the old schema** and which altered business data irreversibly and require backup restoration.
 
-Một migration thất bại giữa chừng, nhất là khi chạy ngoài transaction, phải được chẩn đoán ở trạng thái thực tế trước khi retry. Đừng giả định toàn bộ script luôn tự rollback sạch về trạng thái ban đầu.
+A migration failing midway, especially outside a transaction, must have its actual DB state diagnosed before retrying. Never assume the entire script always rolled back cleanly to the starting state.
 
-## 16. Phương án rollback và phục hồi không chỉ là `DROP CONSTRAINT`
+## 16. Rollback and Recovery Plans Are More Than `DROP CONSTRAINT`
 
-Nếu sau rollout ứng dụng báo hàng loạt lỗi vì writer cũ, lựa chọn có thể là:
+If widespread errors occur after rollout due to legacy writers, options include:
 
-1. Tạm dừng đường ghi cũ hoặc bật feature flag chặn giá trị sai.
-2. Chuyển về bản ứng dụng tương thích với constraint mới.
-3. Nếu thật sự cần nới quy tắc tạm thời, đánh giá hậu quả và áp dụng migration thay đổi constraint **có phê duyệt**, thay vì xóa vội ràng buộc.
-4. Đối soát các bản ghi được sửa: rollback schema **không tự khôi phục email, tổng tiền hay customer ID đã backfill**.
-5. Khi sai mapping dữ liệu, sử dụng audit/source of truth hoặc phương án phục hồi dữ liệu đã diễn tập.
+1. Pause legacy write paths or toggle a feature flag blocking invalid values.
+2. Switch to an app version compatible with the new constraints.
+3. If temporarily relaxing a rule is genuinely required, assess consequences and apply an **approved** constraint-altering migration rather than hastily dropping constraints.
+4. Reconcile modified records: schema rollback **does not restore backfilled emails, totals, or customer IDs**.
+5. When data mappings were wrong, use audits/sources of truth or rehearsed data recovery procedures.
 
-Một `DROP CONSTRAINT` có thể giúp ứng dụng cũ ghi tiếp nhưng cũng cho phép **dữ liệu sai mới** xuất hiện. Nếu đã thực hiện backfill làm thay đổi ý nghĩa của trạng thái hoặc quan hệ khách hàng, quay về code cũ có thể không còn hiểu dữ liệu mới. Do đó “rollback ứng dụng” và “rollback dữ liệu” là hai quyết định riêng.
+A `DROP CONSTRAINT` may let old apps write again, yet also permits **new bad data** to enter. If backfills altered status semantics or customer links, reverting to old code may misinterpret the new data. Hence "application rollback" and "data rollback" are distinct decisions.
 
-Trước khi triển khai, cần backup/PITR theo yêu cầu, kiểm tra quyền khôi phục, thời gian phục hồi và khả năng đối soát những ghi hợp lệ đã xảy ra **sau** thời điểm backup. Không tự restore toàn bộ production chỉ vì một constraint mới thất bại, vì làm như vậy có thể mất các giao dịch mới.
+Before deployment, ensure backups/PITR meet requirements, check restore permissions, restore duration, and reconciliation for valid writes occurring **after** the backup point. Never restore all of production solely because a new constraint failed, as doing so can lose recent transactions.
 
-## 17. Kiểm thử trên môi trường giống production
+## 17. Testing in a Production-Like Environment
 
-Một kiểm thử migration hữu ích không chỉ chạy script trên bảng trống. Cần tái hiện **dữ liệu xấu và các phiên bản writer đang tồn tại**.
+Useful migration tests do not merely run scripts on empty tables. Reproduce **dirty data and active writer versions**.
 
-### Kịch bản A — CHECK với dữ liệu legacy
+### Scenario A — `CHECK` with Legacy Data
 
-1. Khởi tạo `demo_orders` có hàng `102` âm, trạng thái `ARCHIVED`.
-2. Thêm `CHECK ... NOT VALID`, xác minh DDL thành công dù còn legacy sai.
-3. Thử `INSERT` mới với `total=-1`; phải bị từ chối.
-4. Thử UPDATE legacy chỉ sửa một cột không liên quan; xác minh tác động của constraint mới tới ghi cũ.
-5. Backfill hợp lệ, chạy `VALIDATE CONSTRAINT`; xác minh `convalidated=true`.
+1. Seed `demo_orders` with negative row `102` and status `ARCHIVED`.
+2. Add `CHECK ... NOT VALID`; verify DDL succeeds despite bad legacy rows.
+3. Attempt a new `INSERT` with `total=-1`; must be rejected.
+4. Attempt updating a legacy row touching only an unrelated column; verify how the new constraint impacts legacy writes.
+5. Perform valid backfill and run `VALIDATE CONSTRAINT`; verify `convalidated=true`.
 
-### Kịch bản B — Foreign key và null
+### Scenario B — Foreign Key and Nulls
 
-1. Đưa vào một orphan có `customer_id=999` và một order có `customer_id=NULL`.
-2. Thêm FK `NOT VALID`; kiểm tra INSERT tham chiếu khách không tồn tại bị từ chối.
-3. Sau khi sửa orphan, validate FK.
-4. Xác nhận order có null vẫn không bị FK bắt, và chỉ bị loại khi có CHECK/NOT NULL tương ứng.
+1. Insert an orphan with `customer_id=999` and an order with `customer_id=NULL`.
+2. Add FK `NOT VALID`; verify INSERT referencing a non-existent customer is rejected.
+3. After fixing the orphan, validate the FK.
+4. Confirm the null order is still allowed by FK alone and rejected only once corresponding CHECK/NOT NULL exists.
 
-### Kịch bản C — Unique email
+### Scenario C — Unique Email
 
-1. Đưa vào email trùng sau `lower(btrim(...))`.
-2. Chạy truy vấn kiểm tra; phải tìm thấy trùng.
-3. Trên môi trường thử nghiệm, cố build unique index để quan sát lỗi và kiểm tra trạng thái index còn lại.
-4. Xử lý dữ liệu demo theo mapping được xác minh, dọn index không hợp lệ theo quy trình, build lại.
-5. Gửi hai INSERT/UPDATE cạnh tranh tạo cùng email chuẩn hóa; chỉ một kết quả hợp lệ theo unique index.
+1. Insert duplicate emails under `lower(btrim(...))`.
+2. Run the check query; duplicates must be detected.
+3. In a test environment, attempt building the unique index to observe the failure and inspect remaining index state.
+4. Fix demo data via verified mappings, clean up the invalid index per procedure, and rebuild.
+5. Send two concurrent INSERT/UPDATE calls producing the same normalized email; only one succeeds under the unique index.
 
-### Kịch bản D — Backfill đang diễn ra cùng lưu lượng thật
+### Scenario D — Backfill Under Live Traffic
 
-1. Seed bảng lớn có tỷ lệ hàng sai, bật workload đọc/ghi của **cả phiên bản cũ và mới nếu có giai đoạn chồng lấp**.
-2. Chạy backfill theo batch với tốc độ giới hạn.
-3. Đo lock wait, latency p95/p99, WAL, replica lag, deadlock và connection pool.
-4. Thử crash worker giữa batch; khởi chạy lại và xác nhận idempotency.
-5. Sau khi job hoàn thành, scan lại bất biến và validate DB; không chỉ dựa vào số batch đã chạy.
+1. Seed a large table with a fraction of bad rows, enable read/write workloads of **both old and new versions if overlap exists**.
+2. Run batched backfill with rate limits.
+3. Measure lock wait, p95/p99 latency, WAL, replica lag, deadlocks, and connection pool usage.
+4. Crash a worker mid-batch; restart and verify idempotency.
+5. Once the job finishes, rescan invariants and validate DB constraints; do not rely solely on batch completion counts.
 
-### Kịch bản E — Rollback và xử lý lỗi ứng dụng
+### Scenario E — Rollback and Application Error Handling
 
-1. Kiểm tra JDBC/JPA ánh xạ đúng lỗi `23502/23503/23505/23514`.
-2. Nếu một transaction cập nhật nhiều bảng rồi vi phạm constraint, xác nhận **toàn bộ transaction rollback**.
-3. Xác nhận hệ thống không retry vô hạn một request sai dữ liệu.
-4. Thử rolling deploy với ứng dụng cũ để phát hiện writer không còn tương thích.
-5. Thực hành rollback schema có kiểm soát và đối soát dữ liệu đã sửa.
+1. Verify JDBC/JPA properly maps `23502/23503/23505/23514` errors.
+2. If a transaction updates multiple tables and hits a constraint violation, confirm **the entire transaction rolls back**.
+3. Confirm the system does not infinitely retry a malformed-data request.
+4. Test rolling deploy with old app versions to catch incompatible writers.
+5. Practice controlled schema rollback and reconciliation of modified data.
 
-Các bài test phải chạy với **DBMS/phiên bản mục tiêu**, không chỉ dựa vào database in-memory có cú pháp gần giống. Khóa và hành vi DDL online khác nhau giữa PostgreSQL, MySQL, SQL Server và các nền tảng quản lý dịch vụ.
+Tests must run against the **target DBMS/version**, not just an in-memory database with similar syntax. Locking and online DDL behavior vary across PostgreSQL, MySQL, SQL Server, and managed platforms.
 
-## 18. Quan sát trong và sau rollout
+## 18. Observing During and After Rollout
 
-Một dashboard migration nên theo dõi:
+A migration dashboard should track:
 
-| Chỉ số | Ý nghĩa | Dấu hiệu cần hành động |
+| Metric | Meaning | Action Trigger |
 | --- | --- | --- |
-| Số hàng vi phạm từng bất biến | Backfill có tiến tới hoàn tất không | Không giảm, tăng trở lại hoặc còn nhóm không có chính sách sửa |
-| `pg_constraint.convalidated` | Constraint đã kiểm tra dữ liệu cũ chưa | Constraint tồn tại nhưng chưa validated |
-| `pg_index.indisvalid` | Unique index có dùng được theo kế hoạch không | Index invalid sau build thất bại |
-| SQLSTATE `23502/23503/23505/23514` theo service | Writer nào còn gửi dữ liệu sai | Tăng đột biến sau khi bật constraint |
-| Lock wait, deadlock, DDL wait | Migration có ảnh hưởng availability không | DDL giữ/chờ khóa dài |
-| WAL throughput, replication lag | Backfill gây tải sao chép ra sao | Replica không bắt kịp hoặc lưu trữ tăng nhanh |
-| Batch size, batch latency, checkpoint | Job có tiến độ và khả năng resume không | Bị kẹt cùng một nhóm hàng hoặc retry vô hạn |
-| Mapping/audit reconciliation | Dữ liệu sau sửa có đúng nghiệp vụ không | Đơn đổi khách sai hoặc tổng tiền lệch sổ nguồn |
+| Violating rows per invariant | Is backfill progressing toward completion? | Not decreasing, increasing again, or lacking remediation policy |
+| `pg_constraint.convalidated` | Has the constraint checked old data? | Constraint exists yet stays unvalidated |
+| `pg_index.indisvalid` | Is the unique index usable as planned? | Index invalid after failed build |
+| SQLSTATE `23502/23503/23505/23514` by service | Which writer still sends bad data? | Sharp spike after enabling constraint |
+| Lock wait, deadlock, DDL wait | Is migration hurting availability? | DDL holding/waiting on long locks |
+| WAL throughput, replication lag | How much replication load does backfill cause? | Replicas falling behind or storage filling rapidly |
+| Batch size, batch latency, checkpoint | Is the job advancing and resumable? | Stuck on same group of rows or retrying infinitely |
+| Mapping/audit reconciliation | Is fixed data business-accurate? | Orders assigned to wrong customer or totals mismatch source ledger |
 
-**Thành công về mặt kỹ thuật** là constraint được validate hoặc unique index hợp lệ; **thành công về mặt nghiệp vụ** còn yêu cầu tất cả bản ghi đã được xử lý **đúng ý nghĩa**. Không đồng nhất hai kết quả này.
+**Technical success** is a validated constraint or valid unique index; **business success** also requires every record to have been handled **with accurate meaning**. Never equate the two.
 
-## 19. Những sai lầm thường gặp
+## 19. Common Mistakes
 
-1. **Chạy `ALTER COLUMN SET NOT NULL` ngay trên bảng còn null.** Lệnh sẽ thất bại và có thể ảnh hưởng availability nếu chờ/quét lâu.
-2. **Cho rằng `CHECK (x > 0)` tự cấm `NULL`.** Biểu thức CHECK nhận UNKNOWN không phải vi phạm.
-3. **Hiểu `NOT VALID` là cho phép ghi sai mới.** PostgreSQL vẫn kiểm tra các INSERT/UPDATE tiếp theo.
-4. **Chỉ sửa một trường trên hàng legacy vi phạm nhiều CHECK.** UPDATE có thể vẫn bị từ chối vì các trường khác chưa hợp lệ.
-5. **Dùng `NOT VALID` cho mọi constraint.** UNIQUE/PRIMARY KEY cần chiến lược khác; cú pháp không thể áp dụng máy móc.
-6. **Tạo unique index khi chưa loại trùng hoặc chưa chặn writer sinh trùng.** Build có thể thất bại, để lại index invalid.
-7. **Coi unique expression/partial index là table UNIQUE constraint bình thường.** Phạm vi áp dụng và khả năng gắn constraint có thể khác.
-8. **Tự gán khách hàng mặc định cho orphan.** Dữ liệu qua được FK nhưng sai quyền sở hữu và lịch sử.
-9. **Tự đổi tổng tiền âm thành 0.** Có thể xóa dấu vết refund, credit hoặc làm lệch số liệu tài chính.
-10. **Chỉ chạy migration trên database trống.** Không kiểm thử dữ liệu cũ hoặc tải production.
-11. **Không kiểm tra writer cũ trong rolling deploy.** Constraint mới khiến consumer hoặc batch job ngừng ghi.
-12. **Dồn toàn bộ backfill vào một transaction rất lớn.** Tăng lock, WAL, bloat, replica lag và khó khôi phục.
-13. **Coi `CREATE INDEX CONCURRENTLY` là không khóa/không ảnh hưởng.** Nó vẫn dùng tài nguyên, có lock và có trạng thái thất bại cần xử lý.
-14. **Coi validation xong là dữ liệu đã được sửa đúng nghiệp vụ.** Constraint chỉ chứng minh các điều kiện kỹ thuật.
-15. **Drop constraint để “rollback” và quên dữ liệu đã backfill.** Schema rollback không tự đảo ngược việc sửa hàng cũ.
+1. **Running `ALTER COLUMN SET NOT NULL` immediately on a table with nulls.** It will fail and can hurt availability if scanning/waiting long.
+2. **Assuming `CHECK (x > 0)` automatically forbids `NULL`.** `CHECK` expressions evaluating to UNKNOWN do not violate the constraint.
+3. **Thinking `NOT VALID` permits writing new bad data.** PostgreSQL still checks subsequent INSERTs/UPDATEs.
+4. **Fixing only one field on a legacy row violating multiple CHECKs.** The UPDATE may still be rejected because other fields remain invalid.
+5. **Using `NOT VALID` for every constraint.** `UNIQUE`/`PRIMARY KEY` need different strategies; syntax cannot be applied blindly.
+6. **Creating a unique index before deduplicating or blocking duplicate writers.** The build can fail, leaving an invalid index.
+7. **Treating a unique expression/partial index as a normal table `UNIQUE` constraint.** Scope and constraint attachment capabilities may differ.
+8. **Assigning a default customer to orphans automatically.** Data passes the FK yet corrupts ownership and history.
+9. **Changing negative totals to 0 automatically.** Can erase refunds/credits or skew financial figures.
+10. **Testing migrations only on empty databases.** Fails to test legacy data or production load.
+11. **Failing to check old writers in rolling deployments.** New constraints break consumers or batch jobs.
+12. **Putting the entire backfill in one huge transaction.** Increases locks, WAL, bloat, replica lag, and complicates recovery.
+13. **Treating `CREATE INDEX CONCURRENTLY` as lockless/impact-free.** It still consumes resources, acquires locks, and has failure states to handle.
+14. **Treating finished validation as proof data was fixed business-accurately.** Constraints only prove technical predicates.
+15. **Dropping constraints to "roll back" and forgetting backfilled data.** Schema rollback does not undo committed row fixes.
 
-## 20. Bài tập tự kiểm tra
+## 20. Self-Check Exercises
 
-**Câu 1.** Bảng `payments` đang có `amount = NULL` và `amount = -1`. Nhóm thêm `CHECK (amount >= 0)` rồi kết luận đã cấm cả null và âm. Kết luận đúng không?
+**Question 1.** Table `payments` has `amount = NULL` and `amount = -1`. The team adds `CHECK (amount >= 0)` and concludes both nulls and negatives are blocked. Is this conclusion right?
 
-**Câu 2.** Trên PostgreSQL, bảng `orders` có orphan row. Đội muốn chặn phát sinh orphan mới nhưng chưa sửa xong lịch sử. Có thể dùng cơ chế nào?
+**Question 2.** On PostgreSQL, `orders` has orphan rows. The team wants to block new orphans before historical cleanup finishes. What mechanism can help?
 
-**Câu 3.** Sau khi thêm `CHECK (total >= 0) NOT VALID`, một worker cập nhật trường `updated_at` trên hàng legacy còn `total=-5` và bị từ chối. Đây có phải lỗi database không tuân theo `NOT VALID`?
+**Question 3.** After adding `CHECK (total >= 0) NOT VALID`, a worker updates `updated_at` on a legacy row where `total=-5` and gets rejected. Is this a database bug ignoring `NOT VALID`?
 
-**Câu 4.** Một bảng có 50.000 email trùng sau chuẩn hóa. Có nên tạo `UNIQUE INDEX CONCURRENTLY` rồi mặc định hệ thống tự xóa các bản ghi thừa?
+**Question 4.** A table has 50,000 duplicate emails after normalization. Should you create `UNIQUE INDEX CONCURRENTLY` and assume the system automatically deletes extra rows?
 
-**Câu 5.** Vì sao cần kiểm tra toàn bộ writer chứ không chỉ triển khai validation ở API chính trước khi bật constraint?
+**Question 5.** Why must all writers be checked instead of deploying validation only in the main API before enabling constraints?
 
-**Câu 6.** `FOREIGN KEY` đã validate thành công nhưng vẫn có đơn không có khách. Điều này có thể xảy ra không, và cần thêm ràng buộc gì?
+**Question 6.** `FOREIGN KEY` validated successfully, yet orders without customers still exist. Is that possible, and what constraint is missing?
 
-**Câu 7.** Job backfill đã báo “100% batch processed”, nhưng truy vấn phát hiện lỗi vẫn trả nhiều hàng. Có thể đánh dấu migration hoàn tất chưa?
+**Question 7.** The backfill job reports "100% batches processed", yet violation-detection queries still return rows. Can the migration be marked complete?
 
-**Câu 8.** Unique index concurrently thất bại giữa chừng. Có được tiếp tục deploy và coi uniqueness đã được bảo đảm vì object index vẫn có tên không?
+**Question 8.** Concurrent unique index creation failed mid-run. Can deployment proceed assuming uniqueness is enforced since the index object exists by name?
 
-**Câu 9.** Một service Java đang retry vô hạn sau `23514` vì cho rằng đó là lỗi tạm thời. Chính sách retry nào phù hợp hơn?
+**Question 9.** A Java service retries infinitely after `23514`, treating it as transient. What retry policy is better?
 
-**Câu 10.** Một migration đã đổi `status='ARCHIVED'` thành `CANCELLED` theo mapping sai. Sau đó chạy `DROP CONSTRAINT` để rollback schema. Có tự khôi phục được trạng thái ban đầu của từng đơn không?
+**Question 10.** A migration changed `status='ARCHIVED'` to `CANCELLED` using a wrong mapping. Running `DROP CONSTRAINT` afterward rolls back the schema. Does this restore each order's original status?
 
-**Câu 11.** Vì sao validation CHECK/FOREIGN KEY và tạo unique index đều cần kiểm tra locking, WAL, replica lag khi bảng lớn?
+**Question 11.** Why do validating `CHECK`/`FOREIGN KEY` and creating a unique index all require checking locking, WAL, and replica lag on large tables?
 
-**Câu 12.** Sau khi bật ràng buộc mới, một consumer cũ chỉ còn chạy trên một pod vẫn ghi `NULL` vào cột `status`. Nên bỏ constraint hay xử lý vấn đề tương thích thế nào?
+**Question 12.** After enabling new constraints, an old consumer still running on one pod writes `NULL` into `status`. Should we drop the constraint or how should compatibility be handled?
 
-**Gợi ý trả lời:**
+**Suggested Answers:**
 
-1. **Không.** `CHECK (amount >= 0)` có thể cho phép `NULL`; phải bổ sung `NOT NULL` hoặc điều kiện `amount IS NOT NULL` rõ ràng.
-2. Thêm `FOREIGN KEY ... NOT VALID` rồi sửa orphan và chạy `VALIDATE CONSTRAINT` khi dữ liệu đạt, với điều kiện đã đánh giá tương thích các đường ghi.
-3. **Không.** `NOT VALID` bỏ qua việc scan hàng cũ khi thêm ràng buộc, nhưng UPDATE mới vẫn phải thỏa constraint; cần sửa đủ trường sai hoặc đổi lộ trình.
-4. **Không.** Phải xác minh danh tính và quyết định xử lý trùng theo nghiệp vụ; unique index không tự làm sạch dữ liệu cũ.
-5. Vì job, consumer, version cũ hoặc script có thể tiếp tục tạo dữ liệu sai và bị constraint từ chối.
-6. **Có.** FK cho phép null nếu cột tham chiếu chưa `NOT NULL`; cần CHECK không null/NOT NULL riêng.
-7. **Chưa.** Scan lại dữ liệu và DB validation phải PASS; checkpoint của job không thay thế chứng minh bất biến.
-8. **Không.** Kiểm tra `indisvalid`, nguyên nhân build thất bại, xử lý index chưa hợp lệ rồi build lại theo quy trình.
-9. `23514` thường là lỗi dữ liệu vi phạm CHECK, cần sửa input/quy tắc hoặc phân tích tên constraint, không retry vô hạn cùng payload.
-10. **Không.** DDL rollback không hoàn tác các UPDATE đã commit; cần audit/mapping nguồn hoặc phương án phục hồi và đối soát.
-11. Vì validation phải đọc/kiểm tra dữ liệu, index build cần quét và phối hợp với ghi, backfill tạo WAL; tất cả có thể tăng độ trễ và ảnh hưởng availability.
-12. Trước tiên xử lý/deploy lại writer cũ để tương thích. Nới constraint chỉ khi đã đánh giá hậu quả và có kế hoạch được phê duyệt.
+1. **No.** `CHECK (amount >= 0)` permits `NULL`; add explicit `NOT NULL` or `amount IS NOT NULL`.
+2. Add `FOREIGN KEY ... NOT VALID`, then fix orphans and run `VALIDATE CONSTRAINT` once data passes, provided write-path compatibility was assessed.
+3. **No.** `NOT VALID` skips scanning old rows when adding the constraint, yet new UPDATEs must still satisfy the constraint; fix all bad fields or adjust sequencing.
+4. **No.** Verify identities and resolve duplicates per business policy; unique indexes do not auto-clean old data.
+5. Because jobs, consumers, old versions, or scripts can keep generating bad data and get rejected by constraints.
+6. **Yes.** FKs permit nulls unless the referencing column is `NOT NULL`; a separate non-null CHECK/`NOT NULL` is needed.
+7. **Not yet.** Full data rescans and DB validation must PASS; job checkpoints do not replace invariant proof.
+8. **No.** Inspect `indisvalid`, diagnose build failure, clean up the invalid index, and rebuild per procedure.
+9. `23514` is typically a `CHECK` data error; fix input/rules or inspect constraint names rather than retrying the same payload infinitely.
+10. **No.** DDL rollback does not undo committed `UPDATE`s; source audits/mappings or recovery and reconciliation procedures are needed.
+11. Because validation must read/check data, index builds scan and coordinate with writes, and backfills produce WAL; all can raise latency and impact availability.
+12. First fix/redeploy the old writer to be compatible. Relax constraints only after assessing impact and following an approved plan.
 
-## Kết luận
+## Conclusion
 
-Thêm constraint khi dữ liệu lịch sử chưa đáp ứng là một **bài toán tiến hóa dữ liệu có trạng thái**, không chỉ là cú pháp `ALTER TABLE`. Với PostgreSQL, `CHECK` và `FOREIGN KEY NOT VALID` cho phép bắt đầu kiểm soát ghi mới trước khi kiểm chứng toàn bộ dữ liệu cũ; `VALIDATE CONSTRAINT` chứng minh dữ liệu lịch sử hợp lệ; `NOT NULL` và `UNIQUE` cần kế hoạch riêng theo điều kiện và khả năng online của từng thao tác.
+Adding constraints when historical data does not conform is a **stateful data evolution problem**, not just `ALTER TABLE` syntax. In PostgreSQL, `CHECK` and `FOREIGN KEY NOT VALID` let you start enforcing rules on new writes before verifying all historical data; `VALIDATE CONSTRAINT` proves historical data conforms; `NOT NULL` and `UNIQUE` require tailored plans matching each operation's conditions and online capabilities.
 
-Trong **DATA_PERSISTENCE_FUNDAMENTALS**, một lộ trình an toàn phải kết hợp **kiểm kê dữ liệu, quyết định backfill đúng nghiệp vụ, triển khai tương thích, ràng buộc ở database, transaction và retry chính xác, giám sát tải/khóa cùng kiểm thử phục hồi**. Không đánh đổi ý nghĩa của dữ liệu chỉ để có một schema “đẹp”; constraint có giá trị khi nó diễn đạt và bảo vệ được bất biến thật của ứng dụng trong cả trạng thái lịch sử lẫn các ghi tương lai.
+In **DATA_PERSISTENCE_FUNDAMENTALS**, a safe roadmap combines **data inventory, business-accurate backfill decisions, compatible deployments, database constraints, exact transactions and retries, load/lock monitoring, and recovery testing**. Never sacrifice data meaning merely for a "clean" schema; a constraint has value only when it accurately expresses and protects real application invariants across both historical state and future writes.

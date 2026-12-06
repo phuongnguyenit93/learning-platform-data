@@ -1,38 +1,38 @@
-# Kết hợp điều kiện AND, OR và NOT đúng ý nghĩa
+# Combining AND, OR, and NOT Conditions Meaningfully
 
-## 1. Vì sao một dấu ngoặc có thể làm sai cả pipeline?
+## 1. Why Can One Pair of Parentheses Break an Entire Pipeline?
 
-Trong **DATA_PROCESSING**, sau khi đọc và chuẩn hóa dữ liệu, pipeline thường phải **lọc** bản ghi đủ điều kiện, **định tuyến** chúng tới những nhánh xử lý khác nhau, rồi mới biến đổi, join, gom nhóm hoặc tổng hợp. Java Collections và Stream API hỗ trợ những thao tác này rất thuận tiện, nhưng kết quả chỉ đúng khi biểu thức điều kiện phản ánh chính xác quy tắc nghiệp vụ.
+In **DATA_PROCESSING**, after reading and normalizing data, a pipeline typically must **filter** eligible records, **route** them to different processing branches, and only then transform, join, group, or aggregate. Java Collections and the Stream API support these operations conveniently, but the result is only correct when the condition expression accurately reflects the business rule.
 
-Giả sử hệ thống giao hàng có yêu cầu:
+Suppose a delivery system has the requirement:
 
-> Đưa đơn đang hoạt động, thuộc khu vực nội địa, **có mức ưu tiên cao hoặc là khách VIP**, và **không bị nghi ngờ gian lận** vào luồng xử lý nhanh.
+> Route active orders belonging to a domestic region, **with high priority or a VIP customer**, and **not suspected of fraud**, into the fast-processing lane.
 
-Biểu thức sau dễ xuất hiện khi viết vội:
+The following expression easily appears when written hastily:
 
 ~~~java
 boolean fast = isVip || priority >= 8 && !suspectedFraud;
 ~~~
 
-Java ưu tiên `&&` trước `||`, vì vậy chương trình hiểu đây là:
+Java evaluates `&&` before `||`, so the program interprets this as:
 
 ~~~java
 boolean fast = isVip || (priority >= 8 && !suspectedFraud);
 ~~~
 
-Một đơn VIP bị đánh dấu nghi ngờ gian lận vẫn nhận `fast = true`. Trong khi đó, yêu cầu nghiệp vụ thực tế cần:
+A VIP order flagged for suspected fraud still gets `fast = true`. Meanwhile, the actual business requirement needs:
 
 ~~~java
 boolean fast = (isVip || priority >= 8) && !suspectedFraud;
 ~~~
 
-Đây là **lỗi ý nghĩa**, dù mã vẫn biên dịch và chạy bình thường. Trước khi triển khai, phải xác định từng điều kiện có nghĩa gì, các nhóm được kết hợp ra sao và trường hợp thiếu/không hợp lệ được xử lý thế nào.
+This is a **semantic bug**, even though the code compiles and runs normally. Before implementing, you must determine what each condition means, how groups are combined, and how missing/invalid cases are handled.
 
-Trong chương **Lọc và định tuyến**, mục tiêu của bài này là chuyển điều kiện nghiệp vụ thành biểu thức AND, OR, NOT có thể kiểm thử, rồi đưa chúng vào pipeline mà không làm rơi bản ghi hoặc định tuyến sai.
+Within the **Filtering and Routing** chapter, this lesson's goal is to translate business conditions into testable AND, OR, NOT expressions and integrate them into the pipeline without dropping records or misrouting them.
 
-## 2. Hiểu đúng ba phép toán logic
+## 2. Understanding the Three Logical Operators Properly
 
-Giả sử A và B là hai điều kiện đã được xác định, đều trả về kiểu `boolean` (chỉ có `true` hoặc `false`).
+Assume A and B are two well-defined conditions that both return `boolean` (only `true` or `false`).
 
 | A | B | A AND B (`A && B`) | A OR B (`A \|\| B`) | NOT A (`!A`) |
 | --- | --- | --- | --- | --- |
@@ -41,59 +41,59 @@ Giả sử A và B là hai điều kiện đã được xác định, đều tr�
 | true | false | false | true | false |
 | true | true | true | true | false |
 
-- **AND (`&&`)**: tất cả điều kiện bắt buộc phải đúng. Ví dụ đơn phải *đang hoạt động* **và** *có khu vực hợp lệ*.
-- **OR (`||`)**: ít nhất một điều kiện đúng. Ví dụ được ưu tiên nếu *VIP* **hoặc** *điểm ưu tiên từ 8 trở lên*. OR trong lập trình mặc định là **OR bao hàm**: cả hai điều kiện cùng đúng vẫn cho true.
-- **NOT (`!`)**: đảo kết quả của **một điều kiện đã được xác định**. Ví dụ `!suspectedFraud` là “không bị gắn cờ nghi ngờ gian lận” nếu `suspectedFraud` là boolean đáng tin cậy. Nó không tự chứng minh đơn an toàn khi dữ liệu nghi ngờ gian lận bị thiếu.
+- **AND (`&&`)**: all required conditions must be true. For example, the order must be *active* **and** *in a valid region*.
+- **OR (`||`)**: at least one condition is true. For example, prioritized if *VIP* **or** *priority score is 8 or higher*. OR in programming defaults to **inclusive OR**: both conditions being true still yields true.
+- **NOT (`!`)**: inverts the result of **a well-defined condition**. For example, `!suspectedFraud` means "not flagged for suspected fraud" when `suspectedFraud` is a reliable boolean. It does not prove an order is safe when fraud suspicion data is missing.
 
-Câu “chọn khách VIP **hoặc** khách ưu tiên cao” đôi khi được người viết yêu cầu hiểu theo nghĩa “chỉ một trong hai”. Đó là **XOR**, khác OR bao hàm. Với boolean, XOR được biểu diễn bằng `A ^ B` hoặc `A != B`, nhưng chỉ dùng khi nghiệp vụ thực sự yêu cầu **đúng một** điều kiện.
+The phrase "select VIP customers **or** high-priority customers" is sometimes meant by requirement authors as "only one of the two". That is **XOR**, different from inclusive OR. For booleans, XOR is expressed with `A ^ B` or `A != B`, but only use it when the business truly requires **exactly one** condition to hold.
 
-### 2.1. Chuyển lời nói thành nhóm điều kiện
+### 2.1. Translating Prose into Condition Groups
 
-Cần phân biệt các phát biểu:
+Distinguish these statements:
 
-| Yêu cầu | Biểu thức | Điểm cần chú ý |
+| Requirement | Expression | Key Point |
 | --- | --- | --- |
-| Có A và B | `A && B` | Cả hai là bắt buộc |
-| Có A hoặc B | `A \|\| B` | Cả hai cùng đúng vẫn được chấp nhận |
-| Không có A | `!A` | A phải có ngữ nghĩa boolean xác định |
-| A, đồng thời có B hoặc C | `A && (B \|\| C)` | A bắt buộc cho cả nhánh B và C |
-| A hoặc B, nhưng không có C | `(A \|\| B) && !C` | C chặn **cả** A lẫn B |
-| Không có cả A lẫn B | `!A && !B` | Tương đương `!(A \|\| B)` |
-| Không đồng thời có A và B | `!(A && B)` | Vẫn có thể có riêng A hoặc riêng B |
+| Has A and B | `A && B` | Both are mandatory |
+| Has A or B | `A \|\| B` | Both true is still accepted |
+| Does not have A | `!A` | A must have well-defined boolean semantics |
+| A, along with either B or C | `A && (B \|\| C)` | A is required for both branch B and branch C |
+| A or B, but not C | `(A \|\| B) && !C` | C blocks **both** A and B |
+| Neither A nor B | `!A && !B` | Equivalent to `!(A \|\| B)` |
+| Not both A and B simultaneously | `!(A && B)` | Can still have A alone or B alone |
 
-Khi một yêu cầu dùng từ “**và**”, “**hoặc**”, “**ngoại trừ**”, “**miễn là**”, “**nếu**”, “**trừ khi**”, người triển khai nên xác nhận **phạm vi** của từng mệnh đề, tránh ghép toán tử theo cảm giác.
+When a requirement uses "**and**", "**or**", "**except**", "**provided that**", "**if**", or "**unless**", the implementer should confirm the **scope** of each clause instead of chaining operators by intuition.
 
-## 3. Thứ tự ưu tiên, dấu ngoặc và short-circuit trong Java
+## 3. Precedence, Parentheses, and Short-Circuiting in Java
 
-### 3.1. Thứ tự ưu tiên
+### 3.1. Operator Precedence
 
-Trong các toán tử logic đang xét, Java đánh giá độ ưu tiên cú pháp theo thứ tự:
+Among the logical operators considered here, Java evaluates syntactic precedence in this order:
 
 1. `!` — NOT.
 2. `&&` — AND.
 3. `||` — OR.
 
-Ví dụ:
+Example:
 
 ~~~java
 boolean result = a || b && !c;
-// Tương đương: a || (b && (!c))
-// Không tương đương: (a || b) && (!c)
+// Equivalent to: a || (b && (!c))
+// Not equivalent to: (a || b) && (!c)
 ~~~
 
-Với `a = true`, `b = false` và `c = true`, biểu thức đầu trả true, còn biểu thức có ngoặc `(a || b) && !c` trả false. Một phép kiểm thử chỉ dùng các giá trị mà cả hai biểu thức cùng cho kết quả có thể không phát hiện lỗi; cần chủ động chọn ca **phân biệt hai cách hiểu**.
+With `a = true`, `b = false`, and `c = true`, the first expression returns true, whereas the parenthesized expression `(a || b) && !c` returns false. A test using only values where both expressions produce the same result can miss the bug; actively pick cases that **distinguish the two interpretations**.
 
-**Quy ước nên áp dụng:** dùng dấu ngoặc để thể hiện nhóm nghiệp vụ ngay cả khi đã nhớ thứ tự ưu tiên. Người đọc mã sẽ kiểm chứng được hợp đồng mà không cần tính nhẩm độ ưu tiên.
+**Convention to follow:** use parentheses to express business grouping even when you already remember operator precedence. Readers can verify the contract without mentally computing precedence.
 
-### 3.2. Short-circuit là hành vi đánh giá biểu thức, không phải quy tắc nghiệp vụ
+### 3.2. Short-Circuiting Is Expression Evaluation Behavior, Not a Business Rule
 
-Trong Java:
+In Java:
 
-- Với `A && B`, nếu A là false thì B **không được gọi**.
-- Với `A || B`, nếu A là true thì B **không được gọi**.
-- `!A` lấy phủ định của A sau khi A được đánh giá.
+- For `A && B`, if A is false then B **is not evaluated**.
+- For `A || B`, if A is true then B **is not evaluated**.
+- `!A` takes the negation of A after A is evaluated.
 
-Điều này có ích để kiểm tra null trước khi truy cập giá trị:
+This is useful for null checks before accessing values:
 
 ~~~java
 boolean hasRegion = order != null
@@ -101,15 +101,15 @@ boolean hasRegion = order != null
         && !order.region().isBlank();
 ~~~
 
-Nếu `order == null`, các biểu thức ở phía sau không chạy. Cách viết theo thứ tự ngược lại có thể gây `NullPointerException`.
+If `order == null`, the subsequent expressions do not execute. Writing them in the reverse order can cause a `NullPointerException`.
 
-Tuy nhiên, **không được dựa vào việc filter có gọi một hàm hay không để thực hiện hiệu ứng phụ**. Ví dụ `isVip || sendAuditEvent(order)` có thể bỏ qua việc audit khi đơn VIP. Nếu audit bắt buộc cho mọi bản ghi, hãy đặt nó thành một bước riêng, không giấu trong predicate.
+However, **do not rely on whether a filter invokes a function to perform side effects**. For instance, `isVip || sendAuditEvent(order)` would skip auditing VIP orders. If auditing is mandatory for every record, place it in a separate step rather than hiding it inside a predicate.
 
-Toán tử `&` và `|` cũng có thể áp dụng cho boolean trong Java nhưng **đánh giá cả hai vế**, khác hành vi short-circuit của `&&` và `||`. Tránh thay thế tùy tiện, nhất là khi một vế có thể null hoặc tốn chi phí truy vấn.
+The `&` and `|` operators can also be applied to booleans in Java, but they **evaluate both sides**, unlike the short-circuit behavior of `&&` and `||`. Avoid substituting them arbitrarily, especially when one side may be null or incur query cost.
 
-## 4. Phủ định đúng phạm vi: quy tắc De Morgan
+## 4. Negating the Right Scope: De Morgan's Laws
 
-Hai quy tắc logic cổ điển giúp đọc và kiểm tra biểu thức phức tạp:
+Two classic logical laws help read and verify complex expressions:
 
 \[
 \neg(A\lor B)=(\neg A)\land(\neg B)
@@ -119,54 +119,54 @@ Hai quy tắc logic cổ điển giúp đọc và kiểm tra biểu thức phứ
 \neg(A\land B)=(\neg A)\lor(\neg B)
 \]
 
-Trong Java boolean:
+In Java booleans:
 
 ~~~java
 !(isVip || priority >= 8)
-// Tương đương:
+// Equivalent to:
 !isVip && priority < 8
 
 !(isVip && priority >= 8)
-// Tương đương:
+// Equivalent to:
 !isVip || priority < 8
 ~~~
 
-Các phép thay thế trên giả định `priority` là số hợp lệ và không có trường hợp không xác định cần xử lý riêng.
+These substitutions assume `priority` is a valid number with no undefined case requiring separate handling.
 
-Phân biệt:
+Distinguish:
 
-- **Không phải (VIP hoặc ưu tiên cao):** phải vừa *không VIP* **và** *không ưu tiên cao*.
-- **Không phải (VIP và ưu tiên cao):** chỉ cần *không VIP* **hoặc** *không ưu tiên cao*.
+- **Not (VIP or high priority):** must be both *not VIP* **and** *not high priority*.
+- **Not (VIP and high priority):** only needs to be *not VIP* **or** *not high priority*.
 
-Nếu viết sai `!(A || B)` thành `!A || !B`, một đơn có A = true và B = false sẽ bị nhận sai: vế trái false, vế phải true.
+If you mistakenly rewrite `!(A || B)` as `!A || !B`, an order with A = true and B = false will be handled wrongly: the left side is false, the right side is true.
 
-**NOT cần một phạm vi rõ ràng.** Ví dụ “không có khách VIP **hoặc** ưu tiên cao” có thể bị hiểu thành `!isVip || high` hoặc `!(isVip || high)`. Hãy viết lại yêu cầu thành câu không mơ hồ trước khi áp vào code.
+**NOT requires an explicit scope.** For example, "not VIP **or** high priority" can be interpreted as `!isVip || high` or `!(isVip || high)`. Rewrite the requirement into an unambiguous sentence before translating it into code.
 
-## 5. Null, thiếu trường và dữ liệu không hợp lệ có thể đổi ý nghĩa NOT
+## 5. Null, Missing Fields, and Invalid Data Can Change the Meaning of NOT
 
-Boolean Java nguyên thủy có hai giá trị, nhưng dữ liệu đi vào từ JSON, SQL, CSV hoặc sự kiện streaming có thể là **thiếu trường**, `null`, chuỗi rỗng, sai kiểu hoặc một trạng thái “chưa xác minh”. Không được ép chúng thành false chỉ để biểu thức NOT trả về true.
+Primitive Java booleans have two values, but data arriving from JSON, SQL, CSV, or streaming events can have a **missing field**, `null`, an empty string, wrong type, or an "unverified" state. Do not coerce them to false just so a NOT expression evaluates to true.
 
-Giả sử `suspectedFraud` có nghĩa “đã được bộ kiểm tra gian lận đánh dấu nghi ngờ”. Có ba trạng thái nghiệp vụ cần phân biệt:
+Suppose `suspectedFraud` means "flagged as suspicious by the fraud checker". Three business states must be distinguished:
 
-| Trạng thái nguồn | Ý nghĩa | Có thể suy ra `!suspectedFraud` an toàn? |
+| Source State | Meaning | Safe to Infer `!suspectedFraud`? |
 | --- | --- | --- |
-| `true` | Đã gắn cờ nghi ngờ | Không, phải chuyển nhánh xem xét |
-| `false` đã được kiểm tra hợp lệ | Đã được kiểm tra và không gắn cờ | Có thể tiếp tục theo các điều kiện còn lại |
-| Thiếu/null/chưa có kết quả kiểm tra | Chưa biết hoặc lỗi đầu vào | **Không**; chuyển chờ kiểm tra/quarantine theo hợp đồng |
+| `true` | Flagged as suspicious | No, must route to review |
+| Valid checked `false` | Checked and not flagged | Can proceed to remaining conditions |
+| Missing/null/no check result yet | Unknown or input error | **No**; route to pending check/quarantine per contract |
 
-Ví dụ Java dưới đây bảo vệ điều kiện khi dùng `Boolean` có thể null:
+The Java example below guards the condition when using a nullable `Boolean`:
 
 ~~~java
-Boolean fraudFlag = null; // Chưa có kết quả xác minh.
+Boolean fraudFlag = null; // Verification result not available yet.
 boolean verifiedNotFraud = Boolean.FALSE.equals(fraudFlag);
-// false khi fraudFlag == null; không cho qua bằng phép !.
+// false when fraudFlag == null; does not pass through via !.
 ~~~
 
-`Boolean.FALSE.equals(flag)` chỉ phù hợp nếu hợp đồng cho rằng **chỉ false tường minh** được tính là “đã xác minh không nghi ngờ”. Với JSON thiếu khóa, muốn phân biệt missing và explicit null cần giữ presence từ parser; một `Boolean` nullable đơn lẻ có thể không đủ.
+`Boolean.FALSE.equals(flag)` is only appropriate if the contract states that **only an explicit false** counts as "verified not suspicious". For JSON with missing keys, distinguishing missing from explicit null requires preserving presence from the parser; a single nullable `Boolean` may not suffice.
 
-### 5.1. SQL có logic ba giá trị
+### 5.1. SQL Has Three-Valued Logic
 
-Trong SQL, một phép so sánh với `NULL` thường trả về **UNKNOWN**, khác với false. Ví dụ:
+In SQL, a comparison against `NULL` typically returns **UNKNOWN**, distinct from false. For example:
 
 ~~~sql
 SELECT order_id
@@ -174,68 +174,68 @@ FROM orders
 WHERE NOT (region = 'HCM');
 ~~~
 
-Bản ghi có `region IS NULL` thường **không** xuất hiện, vì `NOT UNKNOWN` vẫn là UNKNOWN và `WHERE` chỉ giữ các dòng có điều kiện là TRUE. Trong Java, biểu thức:
+Rows with `region IS NULL` typically **do not** appear, because `NOT UNKNOWN` is still UNKNOWN and `WHERE` only keeps rows whose condition evaluates to TRUE. In Java, the expression:
 
 ~~~java
 boolean notHcm = !"HCM".equals(region);
 ~~~
 
-lại trả true khi `region == null`. Do đó, cùng một câu chữ “không phải HCM” có thể có kết quả khác nếu chưa có chính sách cho null.
+returns true when `region == null`. Therefore, the same wording "not HCM" can yield different outcomes without an explicit null policy.
 
-Nếu nghiệp vụ muốn **bao gồm rõ** các bản ghi chưa có vùng, SQL có thể viết `region IS NULL OR region <> 'HCM'`; còn nếu dữ liệu thiếu vùng cần cách ly, hãy lọc/định tuyến lỗi trước thay vì lặng lẽ đưa vào một nhánh “không HCM”.
+If the business wants to **explicitly include** records without a region, SQL can write `region IS NULL OR region <> 'HCM'`; if records missing a region should be quarantined, filter/route errors first instead of quietly sending them into a "non-HCM" branch.
 
-Các biểu thức điều kiện phải được kiểm tra ở **ngữ nghĩa của từng công nghệ**. SQL `AND`, `OR`, `NOT` chịu logic ba giá trị đối với null; Java `&&`, `||`, `!` áp dụng cho boolean. Việc chuyển predicate giữa các tầng cần có test cùng dữ liệu biên.
+Condition expressions must be tested under the **semantics of each technology**. SQL `AND`, `OR`, `NOT` follow three-valued logic with null; Java `&&`, `||`, `!` operate on booleans. Porting predicates across layers requires tests with the same boundary data.
 
-## 6. Thiết kế quy tắc lọc và định tuyến từ hợp đồng nghiệp vụ
+## 6. Designing Filtering and Routing Rules from a Business Contract
 
-Bài toán minh họa tiếp tục với đơn giao hàng đã được chuẩn hóa. Mỗi đơn có:
+The illustrative problem continues with normalized delivery orders. Each order has:
 
-- `orderId`: mã đơn duy nhất.
-- `region`: mã khu vực (HCM, HN, DN là khu vực nội địa trong **ví dụ**; SG là một khu vực khác vẫn được phép đi tuyến tiêu chuẩn).
-- `status`: `ACTIVE` hoặc `PAUSED`.
-- `vip`: đã xác định khách VIP hay không.
-- `priority`: số nguyên từ 0 đến 10.
-- `suspectedFraud`: trạng thái nghi ngờ gian lận đã được nguồn kiểm tra, có giá trị boolean hợp lệ.
+- `orderId`: unique order identifier.
+- `region`: region code (HCM, HN, DN are domestic regions in the **example**; SG is another region still allowed on the standard route).
+- `status`: `ACTIVE` or `PAUSED`.
+- `vip`: whether the customer is verified VIP.
+- `priority`: integer from 0 to 10.
+- `suspectedFraud`: fraud suspicion state already checked by the source, with a valid boolean value.
 
-Chọn **một và chỉ một** tuyến cho mỗi bản ghi:
+Select **one and only one** route for each record:
 
-| Tuyến | Điều kiện theo thứ tự ưu tiên | Hành động ví dụ |
+| Route | Condition in Priority Order | Example Action |
 | --- | --- | --- |
-| **QUARANTINE** | Bản ghi sai schema, thiếu dữ liệu bắt buộc hoặc giá trị ngoài miền | Cách ly với lý do, không đưa vào xử lý nghiệp vụ |
-| **REVIEW** | Bản ghi hợp lệ nhưng có cờ nghi ngờ gian lận | Chuyển tới luồng xem xét |
-| **HOLD** | Không nghi ngờ nhưng đơn không còn trạng thái ACTIVE | Tạm giữ, chưa tiến hành giao |
-| **EXPRESS** | Đơn ACTIVE, không nghi ngờ, thuộc nội địa, **VIP hoặc ưu tiên ≥ 8** | Xử lý nhanh |
-| **STANDARD** | Bản ghi hợp lệ còn lại | Xử lý tiêu chuẩn |
+| **QUARANTINE** | Record fails schema, misses required fields, or has out-of-range values | Quarantine with reason; exclude from business processing |
+| **REVIEW** | Valid record, but has the fraud suspicion flag set | Route to review workflow |
+| **HOLD** | Not suspicious, but order is no longer ACTIVE | Hold; do not proceed with delivery |
+| **EXPRESS** | ACTIVE order, not suspicious, domestic, **VIP or priority ≥ 8** | Fast processing |
+| **STANDARD** | Remaining valid records | Standard processing |
 
-Thứ tự kiểm tra là **một phần của hợp đồng**: một đơn VIP có cờ gian lận phải đi REVIEW; một đơn thiếu region phải đi QUARANTINE dù có điểm ưu tiên rất cao. Cách phân nhánh “điều kiện đầu tiên khớp” (**first-match**) đảm bảo mỗi đơn chỉ tới một tuyến.
+Evaluation order is **part of the contract**: a VIP order with a fraud flag must go to REVIEW; an order missing `region` must go to QUARANTINE regardless of a high priority score. "First-match" branching ensures each order reaches only one route.
 
-Đối với tuyến EXPRESS, điều kiện đầy đủ là:
+For the EXPRESS route, the full condition is:
 
 \[
 E=V\land \neg F\land A\land D\land (P\lor H)
 \]
 
-Trong đó V = bản ghi hợp lệ; F = nghi ngờ gian lận; A = trạng thái ACTIVE; D = nội địa; P = VIP; H = ưu tiên ≥ 8. Cách đặt ngoặc thể hiện rõ “VIP **hoặc** ưu tiên cao” nằm trong nhóm điều kiện bắt buộc còn lại.
+Where V = valid record; F = suspected fraud; A = ACTIVE status; D = domestic; P = VIP; H = priority ≥ 8. The parentheses clearly show that "VIP **or** high priority" sits inside the group of remaining mandatory conditions.
 
-### 6.1. Ví dụ có đủ tình huống phân biệt
+### 6.1. Examples Covering All Distinguishing Cases
 
-| Đơn | Status | Khu vực | VIP | Điểm | Nghi ngờ | Tuyến kỳ vọng | Lý do |
+| Order | Status | Region | VIP | Score | Suspicious | Expected Route | Reason |
 | --- | --- | --- | --- | ---: | --- | --- | --- |
-| DH01 | ACTIVE | HCM | false | 9 | false | EXPRESS | Nội địa, ưu tiên cao |
-| DH02 | ACTIVE | HN | true | 2 | false | EXPRESS | Nội địa, VIP |
-| DH03 | ACTIVE | SG | false | 9 | false | STANDARD | Không thuộc nhóm nội địa được chọn |
-| DH04 | PAUSED | HCM | true | 10 | false | HOLD | Không ACTIVE dù đủ điều kiện ưu tiên |
-| DH05 | ACTIVE | HCM | true | 9 | true | REVIEW | Cờ gian lận chặn cả VIP lẫn ưu tiên cao |
-| DH06 | ACTIVE | *thiếu* | false | 8 | false | QUARANTINE | Thiếu trường bắt buộc |
-| DH07 | ACTIVE | DN | false | 3 | false | STANDARD | Nội địa nhưng không VIP hoặc ưu tiên cao |
-| DH08 | ACTIVE | HCM | false | 8 | false | EXPRESS | Điểm đúng ngưỡng 8 |
-| DH09 | ACTIVE | HCM | false | 7 | false | STANDARD | Điểm dưới ngưỡng 8 |
+| DH01 | ACTIVE | HCM | false | 9 | false | EXPRESS | Domestic, high priority |
+| DH02 | ACTIVE | HN | true | 2 | false | EXPRESS | Domestic, VIP |
+| DH03 | ACTIVE | SG | false | 9 | false | STANDARD | Not in selected domestic group |
+| DH04 | PAUSED | HCM | true | 10 | false | HOLD | Not ACTIVE despite meeting priority conditions |
+| DH05 | ACTIVE | HCM | true | 9 | true | REVIEW | Fraud flag blocks both VIP and high priority |
+| DH06 | ACTIVE | *missing* | false | 8 | false | QUARANTINE | Missing required field |
+| DH07 | ACTIVE | DN | false | 3 | false | STANDARD | Domestic but neither VIP nor high priority |
+| DH08 | ACTIVE | HCM | false | 8 | false | EXPRESS | Score right on threshold 8 |
+| DH09 | ACTIVE | HCM | false | 7 | false | STANDARD | Score below threshold 8 |
 
-Các bản ghi trên có **9 đơn**: EXPRESS 3, STANDARD 3, HOLD 1, REVIEW 1, QUARANTINE 1. Một hệ thống chỉ lọc `express = true` rồi bỏ hết phần còn lại sẽ không còn đủ thông tin để đối soát những đơn phải chờ, rà soát hoặc cách ly.
+These records total **9 orders**: 3 EXPRESS, 3 STANDARD, 1 HOLD, 1 REVIEW, 1 QUARANTINE. A system that merely filters `express = true` and drops everything else lacks the information needed to reconcile orders on hold, under review, or quarantined.
 
-## 7. Java 17: xây predicate có ý nghĩa và route toàn phần
+## 7. Java 17: Building Meaningful Predicates and Total Routing
 
-Đoạn mã sau dùng Java Collections và Stream API. Dữ liệu đã qua parse kiểu; kiểm tra `valid` bảo vệ các trường bắt buộc trước khi gọi những phép so sánh ở các nhánh khác. Mỗi tuyến trả về một giá trị `Route` duy nhất, không phát sinh hiệu ứng phụ trong predicate.
+The code below uses Java Collections and the Stream API. Data has already undergone type parsing; the `valid` check guards required fields before comparisons in other branches run. Each order returns a single `Route` value, with no side effects inside predicates.
 
 ~~~java
 import java.util.*;
@@ -277,7 +277,7 @@ public final class FilteringAndRouting {
                 && (o.vip() || o.priority() >= 8);
     }
 
-    // First-match routing: chỉ một Route trên mỗi Order.
+    // First-match routing: only one Route per Order.
     static Route route(Order o) {
         if (!valid(o)) return Route.QUARANTINE;
         if (o.suspectedFraud()) return Route.REVIEW;
@@ -312,7 +312,7 @@ public final class FilteringAndRouting {
                     + counts.getOrDefault(route, 0L));
         }
 
-        // Lọc riêng tuyến EXPRESS khi cần chuyển tiếp tới sink tương ứng.
+        // Filter EXPRESS route separately when forwarding to its sink.
         Predicate<Order> isExpress = FilteringAndRouting::express;
         List<Order> expressOrders = orders.stream()
                 .filter(isExpress)
@@ -322,13 +322,13 @@ public final class FilteringAndRouting {
 }
 ~~~
 
-Kết quả bộ đếm kỳ vọng: `QUARANTINE: 1`, `REVIEW: 1`, `HOLD: 1`, `EXPRESS: 3` và `STANDARD: 3`. Với quy tắc một tuyến trên mỗi đơn, tổng số đếm phải bằng 9.
+Expected counts: `QUARANTINE: 1`, `REVIEW: 1`, `HOLD: 1`, `EXPRESS: 3`, and `STANDARD: 3`. With one route per order, the sum of counts must equal 9.
 
-Trong thực tế, `region` và các flag nên được chuẩn hóa và xác nhận miền giá trị từ đầu. Ví dụ chọn SG là mã vùng hợp lệ nhưng không thuộc nhóm DOMESTIC; nếu hệ thống thực không hỗ trợ SG, nó phải vào QUARANTINE trước. Một giá trị `suspectedFraud` chưa có kết quả kiểm tra **không nên** được tự đặt thành false chỉ để phù hợp kiểu `boolean` trong mã. Cần thêm trạng thái/chính sách dữ liệu thiếu trước khi dựng `Order`.
+In practice, `region` and flags should be normalized and domain-validated upfront. For example, SG is chosen as a valid region code outside DOMESTIC; if the real system does not support SG, it must go to QUARANTINE first. A `suspectedFraud` field lacking a check result **must not** be defaulted to false merely to fit a `boolean` field in code. A missing-data state or policy must be added before constructing `Order`.
 
-### 7.1. Kết hợp bằng Predicate.and(), or(), negate()
+### 7.1. Combining with `Predicate.and()`, `or()`, `negate()`
 
-Java `Predicate<T>` cho phép ghép những điều kiện nhỏ, có tên và dễ kiểm thử:
+Java's `Predicate<T>` lets you compose small, named, testable conditions:
 
 ~~~java
 Predicate<FilteringAndRouting.Order> valid =
@@ -354,13 +354,13 @@ Predicate<FilteringAndRouting.Order> notExpress =
         expressRule.negate();
 ~~~
 
-Đoạn này minh họa cách **xây** predicate, có thể đặt trong cùng package hoặc bên trong class nếu muốn truy cập các kiểu lồng nhau không public. Các phương thức `and()` và `or()` của `Predicate` thực hiện kết hợp short-circuit; `negate()` phủ định **toàn bộ predicate** được tạo. Quy tắc `valid` ở đầu giúp các phần sau chỉ xử lý đối tượng đủ trường.
+This snippet shows how to **construct** predicates; it can live in the same package or inside the class to access non-public nested types. `Predicate`'s `and()` and `or()` methods perform short-circuit combination; `negate()` negates **the entire composed predicate**. Putting `valid` first ensures later parts only operate on records with complete fields.
 
-**Cẩn thận với `notExpress`:** nó có nghĩa “không thuộc tuyến EXPRESS”, bao gồm cả bản ghi **QUARANTINE**, **REVIEW**, **HOLD** và **STANDARD**. Nó **không** đồng nghĩa “được phép đi tuyến STANDARD”. Vì vậy, để định tuyến an toàn hãy phân loại từng bản ghi bằng `route()`; không dùng phủ định của một điều kiện nghiệp vụ để tự động suy ra tuyến đối lập.
+**Be careful with `notExpress`:** it means "not on the EXPRESS route", which includes **QUARANTINE**, **REVIEW**, **HOLD**, and **STANDARD** records. It does **not** mean "eligible for the STANDARD route". Therefore, to route safely, classify every record via `route()`; never use the negation of one business condition to automatically infer the opposite route.
 
-## 8. Lọc khác với định tuyến: làm rõ ngữ nghĩa đầu ra
+## 8. Filtering Differs from Routing: Clarifying Output Semantics
 
-**Lọc** thường trả lời câu hỏi “bản ghi này có được đi tiếp qua bước hiện tại không?”. Với Stream API:
+**Filtering** generally answers the question "may this record continue through the current step?". With the Stream API:
 
 ~~~java
 List<FilteringAndRouting.Order> fastLane = orders.stream()
@@ -368,102 +368,102 @@ List<FilteringAndRouting.Order> fastLane = orders.stream()
         .toList();
 ~~~
 
-Dòng bị loại khỏi `fastLane` không nhất thiết là bản ghi lỗi. Nó có thể cần đi tuyến STANDARD, HOLD hoặc REVIEW. Nếu pipeline chỉ có một `filter` mà không ghi nhận số bản ghi rời khỏi luồng, dễ hiểu sai “không xuất hiện” là “không có đơn”.
+A row dropped from `fastLane` is not necessarily an error record. It might belong on the STANDARD, HOLD, or REVIEW route. If a pipeline has only one `filter` without recording how many records left the stream, "absent" is easily misread as "no orders".
 
-**Định tuyến độc quyền (exclusive routing)** chọn **đúng một tuyến** theo thứ tự ưu tiên như `route()`. Có thể dùng `groupingBy(FilteringAndRouting::route)` để tạo các nhóm, hoặc đẩy từng tuyến đến sink tương ứng. Những tuyến như QUARANTINE và REVIEW có cơ chế lưu trữ, giám sát và điều kiện retry riêng.
+**Exclusive routing** picks **exactly one route** by priority order, like `route()`. You can use `groupingBy(FilteringAndRouting::route)` to form buckets or send each route to its corresponding sink. Routes like QUARANTINE and REVIEW have their own storage, monitoring, and retry criteria.
 
-**Định tuyến nhiều nhánh (fan-out routing)** cho phép **một bản ghi đi nhiều nhánh** khi hợp đồng yêu cầu, ví dụ đơn được xử lý nghiệp vụ và đồng thời gửi sang nhánh quan sát chất lượng. Khi đó không thể yêu cầu tổng số bản ghi **qua tất cả các nhánh** bằng số nguồn, vì một đơn có thể xuất hiện nhiều lần ở các nhánh khác nhau. Phải phân biệt **số thực thể duy nhất** với **số lần chuyển tiếp**.
+**Fan-out routing** lets **one record travel to multiple branches** when required by the contract—for example, an order undergoes business processing and is simultaneously sent to a quality-observability branch. In that case, you cannot require the sum of records **across all branches** to equal the source count, because one order can appear across multiple branches. You must distinguish **unique entities** from **forwarding deliveries**.
 
 ~~~mermaid
 flowchart TD
-    S["Đơn đã đọc"] --> V{"Hợp lệ?"}
-    V -- "Không" --> Q["QUARANTINE"]
-    V -- "Có" --> R{"Nghi ngờ gian lận?"}
-    R -- "Có" --> F["REVIEW"]
-    R -- "Không" --> A{"ACTIVE?"}
-    A -- "Không" --> H["HOLD"]
-    A -- "Có" --> E{"Nội địa AND (VIP OR ưu tiên >= 8)?"}
-    E -- "Có" --> X["EXPRESS"]
-    E -- "Không" --> T["STANDARD"]
+    S["Parsed order"] --> V{"Valid?"}
+    V -- "No" --> Q["QUARANTINE"]
+    V -- "Yes" --> R{"Suspected fraud?"}
+    R -- "Yes" --> F["REVIEW"]
+    R -- "No" --> A{"ACTIVE?"}
+    A -- "No" --> H["HOLD"]
+    A -- "Yes" --> E{"Domestic AND (VIP OR priority >= 8)?"}
+    E -- "Yes" --> X["EXPRESS"]
+    E -- "No" --> T["STANDARD"]
 ~~~
 
-Sơ đồ đặt validation và gian lận trước các nhánh khác, giúp người duyệt so sánh trực tiếp thứ tự ưu tiên của code và hợp đồng.
+The diagram puts validation and fraud checks ahead of other branches, letting reviewers directly compare priority order between code and contract.
 
-### 8.1. Những biểu thức sai thường gặp
+### 8.1. Common Faulty Expressions
 
-| Ý định | Biểu thức dễ sai | Vì sao sai? | Biểu thức đúng theo ví dụ |
+| Intent | Error-Prone Expression | Why Wrong? | Correct Expression per Example |
 | --- | --- | --- | --- |
-| VIP hoặc ưu tiên cao nhưng không gian lận | `vip \|\| high && !fraud` | Cờ gian lận không chặn VIP | `(vip \|\| high) && !fraud` |
-| Không thuộc cả hai nhóm | `!vip \|\| !high` | Chấp nhận trường hợp vẫn thuộc một nhóm | `!(vip \|\| high)` |
-| Cần ACTIVE và (VIP hoặc high) | `active && vip \|\| high` | High có thể lọt qua dù inactive | `active && (vip \|\| high)` |
-| Chỉ các đơn tiêu chuẩn hợp lệ | `!express` | Bao gồm cả REVIEW và QUARANTINE | `route(o) == STANDARD` |
-| Loại bỏ bản ghi thiếu khu vực | `!"HCM".equals(region)` | Null bị coi là “không HCM” | Xác thực region trước, sau đó phân loại |
-| Giữ mọi đơn để kiểm toán nhưng chỉ xuất EXPRESS | `filter(express)` rồi bỏ dữ liệu còn lại | Mất số liệu các tuyến khác | Route toàn bộ, sau đó xử lý từng tuyến |
+| VIP or high priority, but not fraud | `vip \|\| high && !fraud` | Fraud flag does not block VIP | `(vip \|\| high) && !fraud` |
+| In neither group | `!vip \|\| !high` | Accepts records still in one group | `!(vip \|\| high)` |
+| Requires ACTIVE and (VIP or high) | `active && vip \|\| high` | High can slip through even if inactive | `active && (vip \|\| high)` |
+| Only valid standard orders | `!express` | Also includes REVIEW and QUARANTINE | `route(o) == STANDARD` |
+| Exclude records missing region | `!"HCM".equals(region)` | Null is treated as "not HCM" | Validate region first, then classify |
+| Keep all orders for audit but output only EXPRESS | `filter(express)` and discard the rest | Loses metrics for other routes | Route all records, then handle each route |
 
-## 9. Từ Collection tới batch, streaming và xử lý phân tán
+## 9. From Collections to Batch, Streaming, and Distributed Processing
 
 ### 9.1. Batch
 
-Với batch, có thể lọc và định tuyến toàn bộ một snapshot đã chốt. Cần lưu `ruleVersion`, phiên bản dữ liệu tham chiếu (ví dụ danh mục vùng), thông số ngưỡng và mốc `asOf` nếu predicate phụ thuộc thời gian. Chạy lại cùng dữ liệu và cùng luật phải phân loại cùng tuyến.
+In batch, you can filter and route an entire finalized snapshot. Store `ruleVersion`, reference data versions (e.g., region catalog), threshold parameters, and the `asOf` timestamp if predicates depend on time. Re-running with the same data and same rules must assign the same routes.
 
-Một lỗi thường gặp là áp `filter` trước phép đếm dùng làm **mẫu số** của KPI. Nếu chỉ số yêu cầu “tỷ lệ đơn EXPRESS trên tổng đơn hợp lệ”, mẫu số phải là tất cả **đơn hợp lệ theo định nghĩa**; không thể lấy số dòng còn lại sau `filter(express)` làm mẫu số. Nếu cách ly dữ liệu lỗi trước tính KPI, phải báo riêng số bản ghi bị cách ly và lý do.
+A common mistake is applying `filter` before a count used as a KPI **denominator**. If a metric requires "share of EXPRESS orders out of total valid orders", the denominator must be all **orders valid by definition**; you cannot use the rows remaining after `filter(express)` as the denominator. If invalid data is quarantined before computing the KPI, report quarantined count and reasons separately.
 
-### 9.2. Streaming: thứ tự, cửa sổ và thay đổi trạng thái
+### 9.2. Streaming: Ordering, Windows, and State Changes
 
-Trong streaming, một đơn có thể thay đổi `status`, `priority` hoặc `suspectedFraud` theo sự kiện mới. Hợp đồng phải quyết định định tuyến **mỗi sự kiện** hay **trạng thái hiện hành của đơn**:
+In streaming, an order's `status`, `priority`, or `suspectedFraud` can change with new events. The contract must decide whether to route **each event** or the **current order state**:
 
-- Nếu định tuyến mỗi event, mỗi event có thể nhận route riêng theo nội dung đã chuẩn hóa; retry phải tránh phát cùng event nhiều lần khi sink yêu cầu duy nhất.
-- Nếu định tuyến trạng thái đơn, event mới có thể đổi route từ STANDARD sang EXPRESS hoặc từ EXPRESS sang REVIEW. Pipeline phải xử lý cập nhật, thu hồi hoặc đính chính số đếm cũ theo quy tắc, không chỉ cộng một vào nhóm mới.
-- Nếu dùng điều kiện thời gian (“trong 15 phút kể từ khi nhận đơn”), phải phân biệt event time và processing time. Dùng đồng hồ hệ thống ngay trong predicate có thể làm cùng sự kiện được phân tuyến khác khi replay; mốc thời gian và ngưỡng cần có định nghĩa có thể tái lập.
+- If routing per event, each event receives its own route from its normalized payload; retries must avoid emitting the same event multiple times when the sink requires uniqueness.
+- If routing order state, a new event can move the route from STANDARD to EXPRESS or from EXPRESS to REVIEW. The pipeline must handle updates, retractions, or corrections to previous counts per rule rather than merely incrementing the new bucket.
+- When using time conditions ("within 15 minutes of receiving the order"), distinguish event time from processing time. Reading the system clock inside a predicate can route the same event differently on replay; timestamps and thresholds need reproducible definitions.
 
-Khi tính KPI theo cửa sổ thời gian, watermark và chính sách late event giúp xác định khi nào có thể công bố hoặc điều chỉnh. **Watermark không thay thế** việc xác định điều kiện AND/OR/NOT và các trạng thái dữ liệu thiếu.
+When computing KPIs over time windows, watermarks and late-event policies determine when results can be published or adjusted. **Watermarks do not replace** defining AND/OR/NOT conditions and missing-data states.
 
-### 9.3. Xử lý phân tán và điều tiết tải
+### 9.3. Distributed Processing and Backpressure
 
-Mọi worker/partition phải dùng **cùng phiên bản quy tắc, cùng danh mục vùng và chính sách dữ liệu lỗi**. Nếu worker A coi `vip || high` còn worker B dùng `vip && high`, cùng một tập đầu vào có thể tạo phân phối tuyến khác tùy partition.
+All workers/partitions must use the **same rule version, region catalog, and error-data policy**. If worker A treats the rule as `vip || high` while worker B uses `vip && high`, the same input set can produce different route distributions depending on partition.
 
-Predicate nên là hàm thuần trên dữ liệu đã chuẩn hóa và context phiên bản cố định. Tránh gọi API thay đổi theo thời gian trong mỗi `filter`. Nếu việc kiểm tra bên ngoài thực sự cần thiết, tách bước đó thành dữ liệu đầu vào có dấu thời gian/phiên bản, rồi áp quy tắc định tuyến lên trạng thái đã được xác nhận.
+Predicates should be pure functions over normalized data and a fixed version context. Avoid calling time-varying APIs inside every `filter`. If external verification is genuinely needed, isolate that step into timestamped/versioned input data, then apply routing rules to the confirmed state.
 
-Khi sink REVIEW hoặc QUARANTINE chậm, các nhánh khác có thể phải chịu **backpressure**, có hàng đợi riêng hoặc điều chỉnh tốc độ nhận dữ liệu theo chính sách. Không được “giải phóng tải” bằng cách bỏ âm thầm bản ghi không khớp EXPRESS. Sự kiện lỗi phải được ghi vào dead-letter queue (DLQ)/quarantine với khóa, lý do và metadata đủ để kiểm tra lại.
+When the REVIEW or QUARANTINE sink slows down, other branches may experience **backpressure**, require separate queues, or throttle ingestion per policy. Never "shed load" by silently dropping records that do not match EXPRESS. Invalid events must go to a dead-letter queue (DLQ)/quarantine with key, reason, and sufficient metadata for inspection.
 
-Để khôi phục, checkpoint/offset nguồn cần nhất quán với trạng thái phân loại và kết quả ghi ra. Nếu xử lý lại một event, cơ chế dedup, upsert hoặc sink idempotent phải ngăn nhân đôi side effect. **Predicate đúng không tự đảm bảo ghi đầu ra exactly-once**.
+For recovery, source checkpoints/offsets must stay consistent with classification state and written outputs. When reprocessing an event, deduplication, upserts, or idempotent sinks must prevent duplicating side effects. **A correct predicate alone does not guarantee exactly-once output writes**.
 
-## 10. Kiểm chứng biểu thức, thứ tự ưu tiên và bất biến
+## 10. Verifying Expressions, Precedence, and Invariants
 
-Một bộ test cần có **bảng chân trị**, **ca ranh giới** và **kiểm tra định tuyến toàn phần**, không chỉ kiểm tra một vài đơn “hạnh phúc”.
+A test suite needs **truth tables**, **boundary cases**, and **total-routing checks**, not just a few "happy path" orders.
 
-| Trường hợp | Điều kiện đầu vào | Kỳ vọng |
+| Case | Input Conditions | Expected |
 | --- | --- | --- |
-| OR trái đúng, OR phải sai | VIP=true, priority=2, không nghi ngờ | EXPRESS nếu ACTIVE, nội địa, hợp lệ |
-| OR trái sai, OR phải đúng | VIP=false, priority=9, không nghi ngờ | EXPRESS nếu các điều kiện khác đúng |
-| Cả hai OR đúng | VIP=true, priority=9 | Vẫn EXPRESS một lần khi không nghi ngờ |
-| Cả hai OR sai | VIP=false, priority=7 | STANDARD khi ACTIVE, hợp lệ, không nghi ngờ |
-| NOT áp cả nhóm | VIP=true, suspectedFraud=true | REVIEW dù VIP |
-| Điều kiện bắt buộc sai | PAUSED, VIP=true, priority=10 | HOLD, không EXPRESS |
-| Phạm vi khu vực | SG hợp lệ, VIP=true, priority=10 | STANDARD theo hợp đồng minh họa |
-| Ngưỡng | Priority=8 và priority=7 | Giá trị 8 đạt ngưỡng, 7 không đạt |
-| Thiếu trường | region=null, còn lại đủ ưu tiên | QUARANTINE |
-| Dữ liệu sai kiểu | JSON priority="cao" | Lỗi parse/validate, không ép tùy ý |
-| Null ở cờ gian lận | Chưa có kết quả kiểm tra | Không tự coi là false; nhánh lỗi/chờ |
-| Thay thứ tự input | Đảo thứ tự danh sách đơn | Mỗi orderId vẫn nhận cùng route |
-| Cùng event được gửi lại | Retry do lỗi mạng | Không làm số đơn duy nhất của từng tuyến tăng |
-| Rule version thay đổi | Ngưỡng từ 8 thành 9 | Được tính là bản luật mới, báo tác động |
+| OR left true, OR right false | VIP=true, priority=2, not suspicious | EXPRESS if ACTIVE, domestic, valid |
+| OR left false, OR right true | VIP=false, priority=9, not suspicious | EXPRESS if other conditions hold |
+| Both OR sides true | VIP=true, priority=9 | Still EXPRESS once when not suspicious |
+| Both OR sides false | VIP=false, priority=7 | STANDARD when ACTIVE, valid, not suspicious |
+| NOT applies to whole group | VIP=true, suspectedFraud=true | REVIEW even though VIP |
+| Mandatory condition false | PAUSED, VIP=true, priority=10 | HOLD, not EXPRESS |
+| Region scope | Valid SG, VIP=true, priority=10 | STANDARD per illustrative contract |
+| Threshold | Priority=8 and priority=7 | 8 meets threshold, 7 does not |
+| Missing field | region=null, otherwise eligible priority | QUARANTINE |
+| Wrong data type | JSON priority="high" | Parse/validation error, do not coerce arbitrarily |
+| Null fraud flag | Check result not available yet | Do not treat as false; error/pending branch |
+| Changed input order | Reversed order list | Each `orderId` still receives the same route |
+| Re-sent same event | Retry due to network error | Does not increase unique order count per route |
+| Rule version change | Threshold from 8 to 9 | Treated as new rule version, report impact |
 
-**Bất biến hữu ích với định tuyến độc quyền:**
+**Useful invariants for exclusive routing:**
 
-1. Mỗi bản ghi đã được khử trùng theo khóa nguồn phải có **đúng một** route hoặc một trạng thái lỗi có dấu vết theo hợp đồng.
-2. `N_input = N_quarantine + N_review + N_hold + N_express + N_standard` với cách đếm cùng một đơn vị quan sát và cùng phạm vi nguồn.
-3. Không có đơn nghi ngờ gian lận trong EXPRESS; không có đơn không ACTIVE hoặc ngoài vùng nội địa trong EXPRESS.
-4. Tất cả các đơn EXPRESS đều hợp lệ và thỏa `(VIP || priority >= 8)`.
-5. Định tuyến một đơn không thay đổi theo thứ tự xử lý nếu dữ liệu, rule version và tham số không thay đổi.
-6. Khi retry, tổng hợp theo khóa nghiệp vụ và trạng thái sink sau cam kết phải tương đương với một lần xử lý thành công.
+1. Every record deduplicated by source key must receive **exactly one** route or a traced error state per contract.
+2. `N_input = N_quarantine + N_review + N_hold + N_express + N_standard` counted with the same observation unit and source scope.
+3. No fraud-suspected order in EXPRESS; no non-ACTIVE or non-domestic order in EXPRESS.
+4. All EXPRESS orders are valid and satisfy `(VIP || priority >= 8)`.
+5. Routing of an order does not change with processing order if data, rule version, and parameters are unchanged.
+6. Under retries, business-key aggregations and post-commit sink state must equal a single successful processing.
 
-### 10.1. Kiểm thử theo tính chất và ví dụ Java
+### 10.1. Property-Based Testing and Java Examples
 
-Kiểm thử theo tính chất có thể tạo toàn bộ các tổ hợp `vip`, `suspectedFraud`, `status`, `domestic`, điểm ưu tiên ở hai phía ngưỡng và trạng thái dữ liệu thiếu. Khi so sánh với bảng quyết định đã duyệt, nó sẽ bắt được các trường hợp `&&`/`||` đặt sai ngoặc.
+Property-based tests can generate all combinations of `vip`, `suspectedFraud`, `status`, `domestic`, priority scores on both sides of the threshold, and missing-data states. Comparing against an approved decision table catches misplaced `&&`/`||` parentheses.
 
 ~~~java
-// Đặt trong cùng class FilteringAndRouting hoặc môi trường test phù hợp.
+// Placed in the FilteringAndRouting class or an appropriate test environment.
 Order vipFraud = new Order(
         "T01", "HCM", Status.ACTIVE, true, 2, true);
 assert route(vipFraud) == Route.REVIEW;
@@ -482,13 +482,13 @@ Order missingRegion = new Order(
 assert route(missingRegion) == Route.QUARANTINE;
 ~~~
 
-Trong test chạy bằng JUnit nên dùng assertion của framework; `assert` Java thông thường có thể bị tắt nếu JVM không bật chế độ assertion. Đoạn trên chủ yếu cho thấy cần kiểm tra trực tiếp **quy tắc ưu tiên** bằng các giá trị dễ làm lộ lỗi.
+In JUnit tests, use the framework's assertions; standard Java `assert` may be disabled if the JVM does not enable assertions. The snippet mainly shows the need to directly test **precedence rules** with error-revealing values.
 
-## 11. Bài tập tự kiểm tra: biểu thức nào đúng?
+## 11. Self-Check Exercise: Which Expression Is Correct?
 
-Giả sử quy tắc: “Chỉ chấp nhận đơn ACTIVE thuộc HCM hoặc HN, và có VIP hoặc priority từ 8, nhưng không nghi ngờ gian lận”. Cho các biến boolean hợp lệ: `active`, `hcm`, `hn`, `vip`, `high`, `fraud`.
+Suppose the rule is: "Only accept ACTIVE orders in HCM or HN, with VIP or priority at least 8, and not suspected of fraud." Given valid boolean variables: `active`, `hcm`, `hn`, `vip`, `high`, `fraud`.
 
-**Câu hỏi 1.** Hãy chọn biểu thức:
+**Question 1.** Choose the correct expression:
 
 ~~~java
 // A
@@ -501,14 +501,14 @@ active && (hcm || hn) && (vip || high) && !fraud
 (active && (hcm || hn) && vip) || (high && !fraud)
 ~~~
 
-**Đáp án: B.** A có thể cho đơn HCM ACTIVE vào mà bỏ qua VIP/điểm cao và gian lận; C có thể cho đơn ưu tiên cao không ACTIVE hoặc ngoài vùng vào. B áp **mọi điều kiện bắt buộc** cho cả hai khả năng trong từng nhóm OR.
+**Answer: B.** A can let an ACTIVE HCM order in while bypassing VIP/high score and fraud; C can let a non-ACTIVE or out-of-region high-priority order in. B applies **all mandatory conditions** to both options in each OR group.
 
-**Câu hỏi 2.** Biểu thức `!(vip || high)` có phải `!vip || !high` không? — **Không.** Theo De Morgan, nó bằng `!vip && !high`.
+**Question 2.** Is `!(vip || high)` equal to `!vip || !high`? — **No.** By De Morgan's law, it equals `!vip && !high`.
 
-**Câu hỏi 3.** Nếu `suspectedFraud` là null trong bản ghi nguồn, `!suspectedFraud` có thể dùng trực tiếp không? — **Không.** Với `Boolean` nullable có thể gây unboxing và `NullPointerException`; nếu tự đặt mặc định false thì có nguy cơ cho đơn chưa được kiểm tra đi EXPRESS. Phải xác định quy tắc xử lý trạng thái chưa biết.
+**Question 3.** If `suspectedFraud` is null in the source record, can `!suspectedFraud` be used directly? — **No.** With a nullable `Boolean` it can cause unboxing and a `NullPointerException`; defaulting to false risks sending unchecked orders to EXPRESS. You must define a rule for unknown states.
 
-**Câu hỏi 4.** Khi chỉ lọc những đơn EXPRESS, có được xem mọi đơn không qua filter là STANDARD không? — **Không.** Có thể có đơn REVIEW, HOLD và QUARANTINE. Cần phân loại toàn bộ theo các nhánh đã ký kết.
+**Question 4.** When filtering only EXPRESS orders, can every order failing the filter be treated as STANDARD? — **No.** There may be REVIEW, HOLD, and QUARANTINE orders. Classify all records across the contracted branches.
 
-**Câu hỏi 5.** Nếu sau khử trùng, đầu vào có 100 đơn nhưng tổng các tuyến độc quyền chỉ là 97, cần điều tra gì? — Kiểm tra 3 đơn bị rơi ở bước parse/filter, nhánh exception hoặc sink, cũng như việc đếm ở cùng một phạm vi nguồn. **Không tự điền vào STANDARD** để làm khớp số lượng.
+**Question 5.** If after deduplication there are 100 input orders, yet the sum across exclusive routes is only 97, what must you investigate? — Check the 3 records dropped at parse/filter, exception branches, or sink, as well as whether counts share the same source scope. **Never pad STANDARD** to make counts match.
 
-Một pipeline lọc và định tuyến đúng cần quy định rõ **đối tượng nào phải thỏa tất cả điều kiện, đối tượng nào chỉ cần thỏa một trong các lựa chọn, phủ định áp vào nhóm nào, dữ liệu thiếu đi đâu và mỗi bản ghi phải xuất hiện ở những tuyến nào**. Khi đặt ngoặc theo ngữ nghĩa nghiệp vụ, kiểm chứng bằng bảng chân trị và đối soát đầu ra, các bước lọc bằng Java Stream hay hệ thống xử lý batch, streaming, phân tán sẽ đưa dữ liệu tới đúng nơi mà không âm thầm làm sai kết quả.
+A proper filtering and routing pipeline must specify **which attributes must satisfy all conditions, which only need one among alternatives, which group negation applies to, where missing data goes, and which routes each record must appear in**. By parenthesizing according to business semantics, verifying with truth tables, and reconciling outputs, filtering steps in Java Streams or batch, streaming, and distributed systems will deliver data to the right place without silently corrupting results.

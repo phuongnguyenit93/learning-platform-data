@@ -1,63 +1,63 @@
-# Tách tác vụ lint, syntax, Molecule và kiểm thử tích hợp trong CI/CD Ansible
+# Separating Lint, Syntax, Molecule, and Integration Testing in Ansible CI/CD
 
-## 1. Mục tiêu: kiểm tra đúng vấn đề ở đúng giai đoạn
+## 1. Goal: Testing the Right Problem at the Right Stage
 
-Một playbook có thể viết đúng YAML nhưng vẫn gọi sai module; có thể chạy được trong container thử nghiệm nhưng thất bại khi truy cập máy thật; và có thể cấu hình được một máy nhưng làm gián đoạn dịch vụ khi triển khai đồng thời hàng chục máy. Vì vậy, pipeline CI/CD cho Ansible nên **tách các lớp kiểm tra** để mỗi lớp trả lời một câu hỏi rõ ràng, cho phản hồi sớm và chỉ thực hiện thao tác có tác động lên hạ tầng khi các điều kiện trước đã đạt.
+A playbook can be valid YAML and still call the wrong module; it can run inside a test container and fail when accessing real machines; and it can configure one host fine while disrupting service when rolled out across dozens of hosts simultaneously. Therefore, an Ansible CI/CD pipeline should **separate check layers** so each layer answers a clear question, gives fast feedback, and only performs infrastructure-affecting operations after prior conditions pass.
 
-Bài học thuộc chương **Tích hợp CI/CD** trong lộ trình tự động hóa cấu hình hạ tầng bằng Ansible. Các kiến thức về inventory, kết nối, playbook, module, biến Jinja2, roles, collections và Ansible Vault sẽ được kết hợp thành quy trình kiểm tra thay đổi trước khi triển khai lên nhiều máy nhất quán.
+This lesson belongs to the **CI/CD Integration** chapter in the Ansible infrastructure configuration automation track. Concepts from inventory, connections, playbooks, modules, Jinja2 variables, roles, collections, and Ansible Vault come together into a process for validating changes before consistent multi-host deployment.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt trách nhiệm của **lint**, **syntax check**, **Molecule** và **kiểm thử tích hợp**.
-2. Đặt các bước kiểm tra thành những job có quan hệ phụ thuộc và điều kiện kích hoạt phù hợp.
-3. Tạo ví dụ role, scenario Molecule và kiểm thử trên inventory staging.
-4. Thiết kế cách cung cấp collections, dependency, inventory và credential riêng cho từng tầng kiểm tra.
-5. Đọc nguyên nhân thất bại và xác định lớp nào cần sửa, thay vì chạy lại cả pipeline một cách mù quáng.
-6. Bảo vệ credential production và quyết định khi nào được phép chạy Ansible lên hạ tầng thật.
+1. Distinguish the responsibilities of **lint**, **syntax check**, **Molecule**, and **integration testing**.
+2. Structure checks as jobs with appropriate dependencies and trigger conditions.
+3. Build a sample role, Molecule scenario, and test on a staging inventory.
+4. Design how collections, dependencies, inventories, and credentials are supplied separately to each test layer.
+5. Read failure causes and identify which layer needs fixing rather than blindly re-running the entire pipeline.
+6. Protect production credentials and decide when Ansible is permitted to run against real infrastructure.
 
-## 2. Bốn lớp kiểm tra khác nhau như thế nào?
+## 2. How Do the Four Test Layers Differ?
 
-| Lớp | Câu hỏi cần trả lời | Công cụ/kiểu chạy | Có cần máy đích thật? |
+| Layer | Question to Answer | Tool / Execution Type | Real Target Machine Needed? |
 |---|---|---|---|
-| **Lint** | Mã Ansible có tuân theo quy ước, cấu trúc và các quy tắc chất lượng không? | `ansible-lint`, có thể kết hợp `yamllint` | Không |
-| **Syntax** | Ansible có phân tích được playbook, role, import và tham số khai báo không? | `ansible-playbook --syntax-check` | Thường không cần kết nối host, nhưng có thể cần inventory, collection, plugin và biến được nạp lúc phân tích |
-| **Molecule** | Role có thực sự đưa môi trường thử nghiệm về trạng thái mong muốn và chạy lặp lại ổn định không? | `molecule test` với driver/platform phù hợp | Cần môi trường thử nghiệm như container hoặc VM; không cần host production |
-| **Integration** | Các thành phần kết hợp với nhau có hoạt động trong môi trường gần thực tế không? | Playbook/test chuyên dụng chạy trên staging, ephemeral VM hoặc tài nguyên cloud thử nghiệm | Có, hoặc cần môi trường tích hợp cung cấp dịch vụ và quyền tương ứng |
+| **Lint** | Does Ansible code follow conventions, structure, and quality rules? | `ansible-lint`, optionally combined with `yamllint` | No |
+| **Syntax** | Can Ansible parse the playbook, roles, imports, and declared parameters? | `ansible-playbook --syntax-check` | Usually no host connection needed, though inventory, collections, plugins, and variables loaded at parse time may be required |
+| **Molecule** | Does the role actually bring a test environment to the desired state and run repeatably? | `molecule test` with an appropriate driver/platform | Needs a test environment like a container or VM; no production hosts needed |
+| **Integration** | Do all components work together in a near-real environment? | Dedicated playbook/tests run on staging, ephemeral VMs, or test cloud resources | Yes, or an integration environment providing the corresponding services and permissions |
 
-**Sự khác biệt quan trọng:** lint tìm các vấn đề theo quy tắc; syntax kiểm tra khả năng phân tích cú pháp và một phần cấu hình; Molecule kiểm tra hành vi của role trong môi trường cô lập; integration kiểm tra kết nối và hành vi giữa **inventory + credentials + collections + roles + dịch vụ thật**. Một lớp đạt không bảo đảm các lớp sau sẽ đạt.
+**Key distinction:** lint catches rule violations; syntax validates parsing and partial configuration; Molecule tests role behavior in an isolated environment; integration tests connectivity and behavior across **inventory + credentials + collections + roles + real services**. Passing one layer does not guarantee subsequent layers will pass.
 
-Ví dụ role cấu hình file `/etc/demo-app/app.conf`:
+Example of a role configuring `/etc/demo-app/app.conf`:
 
-- Lint có thể phát hiện tên task thiếu ý nghĩa, sử dụng module không có FQCN hoặc khai báo không đạt quy tắc dự án.
-- Syntax check có thể phát hiện YAML không hợp lệ, tên module không tìm thấy hoặc lỗi nạp role/import.
-- Molecule có thể phát hiện role không tạo tệp đúng nội dung, hoặc một lượt chạy lặp lại vẫn báo thay đổi.
-- Integration có thể phát hiện tài khoản SSH staging không được phép ghi `/etc`, certificate registry không được tin cậy hoặc ứng dụng không đọc được cấu hình sau triển khai.
+- Lint can catch vague task names, module usage without FQCN, or declarations violating project rules.
+- Syntax check can catch invalid YAML, missing module names, or role/import loading errors.
+- Molecule can catch the role failing to create the file with expected content, or reporting `changed` on a repeat run.
+- Integration can catch a staging SSH account lacking permission to write to `/etc`, an untrusted registry certificate, or the application failing to read the configuration post-deployment.
 
-## 3. Kiến trúc pipeline có cổng kiểm soát
+## 3. Gated Pipeline Architecture
 
 ```mermaid
 flowchart TD
-    A[Pull request hoặc commit] --> L[Job lint]
-    A --> S[Job syntax]
-    A --> M[Job Molecule trên môi trường cô lập]
-    L --> G{Tất cả kiểm tra đạt?}
+    A[Pull request or commit] --> L[Lint job]
+    A --> S[Syntax job]
+    A --> M[Molecule job in isolated environment]
+    L --> G{All checks passed?}
     S --> G
     M --> G
-    G -- Không --> F[Chặn merge hoặc triển khai]
-    G -- Có --> R[Được phép chạy integration khi phù hợp]
-    R --> I[Staging: inventory + credentials + dịch vụ]
-    I --> V{Kiểm tra trạng thái cuối đạt?}
-    V -- Không --> D[Chặn promotion và điều tra]
-    V -- Có --> P[Phê duyệt bước production theo chính sách]
+    G -- No --> F[Block merge or deployment]
+    G -- Yes --> R[Allowed to run integration when appropriate]
+    R --> I[Staging: inventory + credentials + services]
+    I --> V{Final state checks passed?}
+    V -- No --> D[Block promotion and investigate]
+    V -- Yes --> P[Approve production step per policy]
 ```
 
-Các job lint, syntax và Molecule có thể chạy **song song** nếu dùng môi trường độc lập; chúng không cần sửa cùng một tài nguyên từ xa. Integration thường tốn thời gian, quyền truy cập và tài nguyên hơn nên chỉ chạy sau khi các lớp cơ bản đạt, hoặc được kích hoạt theo lịch/manual trên một môi trường đã chuẩn bị.
+The lint, syntax, and Molecule jobs can run **in parallel** if using independent environments; they do not modify the same remote resources. Integration typically consumes more time, permissions, and resources, so it runs only after foundational layers pass, or on a scheduled/manual trigger against a prepared environment.
 
-Không nên dùng production như môi trường test mặc định cho mọi pull request. Một pull request có thể chứa mã chưa được tin cậy, trong khi một job có quyền truy cập hạ tầng production có thể thực thi module Ansible tùy ý. Quyền kích hoạt, nguồn code và credential phải phù hợp chính sách của tổ chức.
+Never use production as the default test environment for every pull request. A pull request may contain untrusted code, while a job with production infrastructure access can execute arbitrary Ansible modules. Trigger permissions, code sources, and credentials must align with organizational policy.
 
-## 4. Dự án ví dụ: role cấu hình một ứng dụng
+## 4. Example Project: An Application Configuration Role
 
-Ta sử dụng một role nhỏ `demo_config` để minh họa. Role này chỉ tạo thư mục và tệp cấu hình; không cài dịch vụ thật nên chạy được trong container thử nghiệm có Python và quyền ghi phù hợp. Việc kiểm thử kết nối/dịch vụ ngoài container được dành cho integration trong môi trường tương ứng.
+We use a small `demo_config` role as an illustration. This role only creates a directory and configuration file; it does not install a real service, so it runs in a test container with Python and write permissions. Testing connectivity and external services beyond the container is reserved for integration in an appropriate environment.
 
 ```text
 ansible-project/
@@ -89,9 +89,9 @@ ansible-project/
         └── ansible-quality.yml
 ```
 
-Những đường dẫn trong cây là **cấu trúc ví dụ được trình bày trong bài**, không phải các tệp khác được tạo trong workspace của học viên.
+The paths in this tree are an **example structure presented in the lesson**, not extra files created in the learner's workspace.
 
-### 4.1. Role và template
+### 4.1. Role and Template
 
 ```yaml
 # roles/demo_config/defaults/main.yml
@@ -126,9 +126,9 @@ managed_by=ansible
 port={{ demo_app_port }}
 ```
 
-Ví dụ dùng `ansible.builtin.file` và `ansible.builtin.template` để bảo đảm trạng thái. Nếu thư mục và nội dung tệp đã đúng, lần chạy tiếp theo thường không báo thay đổi. Đây là yêu cầu quan trọng khi kiểm tra **idempotency**.
+The example uses `ansible.builtin.file` and `ansible.builtin.template` to ensure desired state. If the directory and file content are already correct, subsequent runs typically report no changes. This is a critical requirement when testing **idempotency**.
 
-### 4.2. Playbook cho ứng dụng
+### 4.2. Application Playbook
 
 ```yaml
 # playbooks/site.yml
@@ -141,7 +141,7 @@ Ví dụ dùng `ansible.builtin.file` và `ansible.builtin.template` để bảo
     - role: demo_config
 ```
 
-Một inventory tối giản cho kiểm tra khả năng phân tích:
+A minimal inventory for parseability checks:
 
 ```yaml
 # inventories/ci.yml
@@ -154,64 +154,64 @@ all:
           ansible_host: 192.0.2.10
 ```
 
-Địa chỉ `192.0.2.10` thuộc dải dành cho tài liệu. Nó **không cần truy cập được** để thực hiện syntax check trong ví dụ, nhưng không phải đích để chạy integration.
+The address `192.0.2.10` belongs to the documentation range. It **does not need to be reachable** to run syntax checks in the example, and it is not a target for running integration tests.
 
-## 5. Job lint: phát hiện vi phạm quy ước sớm
+## 5. Lint Job: Catching Convention Violations Early
 
-`ansible-lint` phân tích playbook, task, role và một số tệp YAML liên quan theo các quy tắc Ansible được cấu hình. Nó có thể thực hiện thêm các bước phân tích cú pháp khi cần; điều đó không làm mất giá trị của job syntax độc lập: việc tách job giúp kết quả, phạm vi kiểm tra và trách nhiệm lỗi rõ ràng.
+`ansible-lint` analyzes playbooks, tasks, roles, and related YAML files against configured Ansible rules. It can perform additional syntax checks when needed; that does not diminish the value of a standalone syntax job: separating jobs keeps results, test scope, and failure ownership clear.
 
-Ví dụ chạy từ thư mục gốc dự án:
+Example run from the project root:
 
 ```bash
-# Cau hinh toolchain truoc, sau do lint cac thanh phan can kiem tra.
+# Configure the toolchain first, then lint the target components.
 ansible-lint playbooks/site.yml roles/demo_config
 ```
 
-Những vấn đề lint có thể phát hiện tùy phiên bản và ruleset:
+Issues lint can detect depending on version and ruleset:
 
-- Dùng tên module ngắn `file` thay vì `ansible.builtin.file` khi quy tắc FQCN được bật.
-- Task thiếu tên rõ ràng, hoặc tên không đáp ứng naming convention của đội.
-- Dùng `ansible.builtin.command`/ `shell` mà không mô tả điều kiện thay đổi phù hợp.
-- Thực hành YAML dễ gây lỗi như thiếu dấu nháy ở giá trị đặc biệt.
-- Cấu trúc role hoặc khai báo biến không khớp ruleset dự án.
+- Using short module names like `file` instead of `ansible.builtin.file` when FQCN rules are enabled.
+- Tasks missing clear names, or names violating the team's naming convention.
+- Using `ansible.builtin.command`/`shell` without proper change conditions.
+- Error-prone YAML practices like unquoted special values.
+- Role structures or variable declarations not matching the project ruleset.
 
-**Lint không chứng minh host đích đáp ứng trạng thái mong muốn.** Một role có thể vượt qua toàn bộ lint nhưng vẫn thất bại vì thiếu package, quyền filesystem hoặc dịch vụ khác.
+**Lint does not prove target hosts satisfy the desired state.** A role can pass all lint checks and still fail due to missing packages, filesystem permissions, or other services.
 
-### Phân biệt `yamllint` và `ansible-lint`
+### Distinguishing `yamllint` and `ansible-lint`
 
-`yamllint` chủ yếu kiểm tra cách viết và cấu trúc YAML. `ansible-lint` hiểu thêm khái niệm Ansible như task, module, role, tên module và những quy tắc riêng. Có thể dùng cả hai nếu tổ chức cần quy tắc YAML độc lập. Tránh đưa nhiều kiểm tra hoàn toàn giống nhau vào các job chỉ để tăng số cổng, vì khi thất bại sẽ khó phân biệt vấn đề thực tế.
+`yamllint` primarily checks YAML formatting and structure. `ansible-lint` understands Ansible concepts like tasks, modules, roles, module names, and Ansible-specific rules. Both can be used if an organization needs standalone YAML rules. Avoid putting identical checks across multiple jobs just to inflate gate counts, as failures then make it harder to pinpoint the real issue.
 
-Quy ước lint nên được phiên bản hóa cùng project khi cần cấu hình riêng. Không tắt toàn bộ một nhóm quy tắc chỉ để che một cảnh báo; nếu có ngoại lệ, ghi lý do và giới hạn đúng phạm vi cần thiết.
+Lint conventions should be versioned alongside the project when custom configuration is needed. Never disable an entire rule group just to silence one warning; if an exception is needed, document the reason and scope it strictly.
 
-## 6. Job syntax: Ansible phải phân tích được playbook
+## 6. Syntax Job: Ansible Must Be Able to Parse the Playbook
 
-`ansible-playbook --syntax-check` yêu cầu Ansible phân tích playbook mà không thực thi phần triển khai trên managed hosts. Nó giúp phát hiện các lỗi như YAML sai cấu trúc, tham chiếu role hoặc module không tồn tại, một số lỗi import hay cấu hình ở thời điểm phân tích.
+`ansible-playbook --syntax-check` instructs Ansible to parse the playbook without executing deployment actions on managed hosts. It helps detect errors like malformed YAML, non-existent role or module references, and certain import or parse-time configuration errors.
 
 ```bash
-# Chay tu thu muc goc du an.
+# Run from the project root directory.
 ansible-playbook \
   -i inventories/ci.yml \
   playbooks/site.yml \
   --syntax-check
 ```
 
-Đặc điểm cần hiểu:
+Key characteristics to understand:
 
-1. Không cần kết nối tới `192.0.2.10` trong ví dụ khi chỉ kiểm tra syntax.
-2. Nếu playbook dùng module trong `community.general`, `ansible.windows` hoặc collection khác, collection phù hợp cần tồn tại **trong môi trường chạy job** để Ansible giải quyết tên module.
-3. Nếu playbook nạp inventory động, plugin đặc biệt hoặc biến qua lookup ở giai đoạn phân tích, syntax check vẫn có thể cần cấu hình và quyền truy cập liên quan. Do đó phải thiết kế fixture/test inventory phù hợp.
-4. Syntax check không xác minh nội dung sinh từ template sau khi module thực thi, không xác minh quyền trên host thật và không bảo đảm kết nối SSH/WinRM sẽ thành công.
-5. Task `include_tasks` được nạp động có thể chỉ biểu lộ một số lỗi khi runtime thực sự đi qua nhánh đó; dùng Molecule/integration để bổ sung.
+1. No connection to `192.0.2.10` is needed in the example when running syntax checks alone.
+2. If the playbook uses modules from `community.general`, `ansible.windows`, or another collection, the corresponding collection must exist **in the job's execution environment** for Ansible to resolve module names.
+3. If the playbook loads dynamic inventories, special plugins, or lookup variables during parsing, syntax check may still require corresponding configuration and access permissions. Therefore, design appropriate fixtures or test inventories.
+4. Syntax check does not verify rendered template contents after module execution, does not verify permissions on real hosts, and does not guarantee SSH/WinRM connections will succeed.
+5. Dynamically loaded `include_tasks` may only expose certain errors at runtime when execution takes that branch; use Molecule/integration to complement it.
 
-Không thay `--syntax-check` bằng một lệnh parse YAML thông thường: YAML hợp lệ vẫn có thể không hợp lệ theo schema/semantics của Ansible.
+Never replace `--syntax-check` with a generic YAML parser: valid YAML can still be invalid under Ansible's schema and semantics.
 
-## 7. Job Molecule: kiểm thử role trong môi trường cô lập
+## 7. Molecule Job: Testing Roles in an Isolated Environment
 
-**Molecule** hỗ trợ các kịch bản thử nghiệm role, thường gồm tạo môi trường, converge (áp dụng role), kiểm tra idempotency và verify (xác nhận trạng thái cuối). Môi trường có thể là Docker container, VM hoặc một driver/platform khác, tùy plugin và phiên bản đã cài.
+**Molecule** supports role testing scenarios, typically including environment creation, converge (applying the role), idempotency checking, and verify (confirming final state). The environment can be a Docker container, VM, or another driver/platform depending on installed plugins and versions.
 
-Trong ví dụ ta dùng Docker để kiểm tra **file và template**, không dùng systemd hay cài dịch vụ. Docker engine/daemon và quyền chạy container phải có trên runner. Driver Docker được cung cấp qua plugin/phụ thuộc tương thích với Molecule; không suy ra rằng chỉ cài `molecule` sẽ tự có Docker driver.
+In the example, we use Docker to test **files and templates**, without systemd or installing services. The Docker engine/daemon and permission to run containers must be available on the runner. The Docker driver is provided via a plugin/dependency compatible with Molecule; do not assume installing `molecule` alone includes the Docker driver.
 
-### 7.1. Khai báo scenario
+### 7.1. Scenario Declaration
 
 ```yaml
 # roles/demo_config/molecule/default/molecule.yml
@@ -228,9 +228,9 @@ verifier:
   name: ansible
 ```
 
-Tệp này minh họa một scenario dùng image Python có sẵn để module Ansible có interpreter. Trong dự án thực tế, nên khóa image bằng digest hoặc dùng image thử nghiệm đã duyệt; tag `python:3.12-slim` có thể trỏ đến image cập nhật theo thời gian. Tùy bản Molecule và Docker driver, cần bổ sung tùy chọn platform/image phù hợp với môi trường chạy.
+This file illustrates a scenario using a prebuilt Python image so Ansible modules have an interpreter. In real projects, pin images by digest or use an approved test image; the `python:3.12-slim` tag may point to updated images over time. Depending on the Molecule and Docker driver versions, add platform/image options suitable for the runtime environment.
 
-### 7.2. Converge: áp dụng role
+### 7.2. Converge: Applying the Role
 
 ```yaml
 # roles/demo_config/molecule/default/converge.yml
@@ -242,9 +242,9 @@ Tệp này minh họa một scenario dùng image Python có sẵn để module A
     - role: demo_config
 ```
 
-Container ví dụ chạy dưới user root nên role có thể tạo `/etc/demo-app`. Nếu dùng image chạy non-root, phải điều chỉnh quyền hoặc cấu hình privilege escalation. Converge minh họa **role được áp dụng thành công**, không tự xác nhận giá trị nội dung.
+The example container runs as root so the role can create `/etc/demo-app`. If using a non-root image, adjust permissions or configure privilege escalation. Converge demonstrates that **the role applies without error**, without verifying output content on its own.
 
-### 7.3. Verify: kiểm tra kết quả có ý nghĩa
+### 7.3. Verify: Checking Meaningful Results
 
 ```yaml
 # roles/demo_config/molecule/default/verify.yml
@@ -266,18 +266,18 @@ Container ví dụ chạy dưới user root nên role có thể tạo `/etc/demo
         fail_msg: The rendered configuration does not match the expected state
 ```
 
-Đây là phép thử **trạng thái bên ngoài role**: nó đọc file ở môi trường đích rồi xác nhận nội dung được kết xuất, khác với việc chỉ kiểm tra rằng task tồn tại trong source. Nếu thêm tham số thay đổi cổng, nên bổ sung tình huống override `demo_app_port` và kiểm tra nội dung tương ứng.
+This is an **external state check outside the role**: it reads the file in the target environment and verifies rendered content, unlike merely checking that a task exists in source code. If you add a parameter to change the port, also add a case overriding `demo_app_port` and verify the corresponding output.
 
-### 7.4. Chạy Molecule
+### 7.4. Running Molecule
 
 ```bash
-# Chay trong thu muc roles/demo_config.
+# Run inside roles/demo_config.
 molecule test -s default
 ```
 
-Các phase Molecule có thể gồm dependency, syntax, create, prepare, converge, idempotence, verify, cleanup và destroy; **trình tự cụ thể phụ thuộc phiên bản và `test_sequence` được cấu hình**. Kiểm tra output để xác nhận idempotence thực sự đã được thực hiện trong scenario hiện tại, không chỉ suy ra từ thông báo `molecule test` thành công.
+Molecule phases may include dependency, syntax, create, prepare, converge, idempotence, verify, cleanup, and destroy; **the exact sequence depends on the installed version and configured `test_sequence`**. Inspect output to confirm idempotence actually executed in the current scenario rather than inferring it solely from a `molecule test` success message.
 
-Khi cần thử một bước riêng trong lúc phát triển, có thể chạy:
+When testing individual steps during development, you can run:
 
 ```bash
 molecule create -s default
@@ -286,22 +286,22 @@ molecule verify -s default
 molecule destroy -s default
 ```
 
-Những lệnh này cần dùng đúng CLI/driver của phiên bản đã cài; nếu quá trình dừng ở giữa, kiểm tra và dọn tài nguyên thử nghiệm theo quy trình. Đối với việc kiểm tra idempotency, dùng phase idempotence/test sequence được hỗ trợ của phiên bản Molecule và xem `changed` ở lượt chạy lặp lại. Không tự viết một `assert: changed == 0` dựa trên output bị che bởi `changed_when: false` để làm giả kết quả.
+These commands must match the CLI/driver of your installed version; if the process halts partway through, inspect and clean up test resources according to procedure. For idempotency checks, use the supported idempotence phase/test sequence of your Molecule version and observe `changed` on the repeat run. Do not write an `assert: changed == 0` check relying on output masked by `changed_when: false` to fake a pass.
 
-### 7.5. Giới hạn của Molecule
+### 7.5. Limitations of Molecule
 
-- Docker container thường không hoạt động giống một VM đầy đủ: systemd, kernel feature, networking, privilege và reboot có thể khác máy production.
-- Image có Python không đồng nghĩa có Nginx, systemd, Azure CLI, Docker daemon hoặc SDK cần thiết cho role phức tạp.
-- Molecule có thể phát hiện lỗi của role nhưng không tự kiểm tra inventory production, chứng chỉ nội bộ, network route hoặc RBAC cloud thật.
-- Nếu test phụ thuộc Internet và image/tag thay đổi theo thời gian, cùng source có thể cho kết quả khác nhau; nên khóa toolchain, image và dependency.
+- Docker containers generally do not behave identically to full VMs: systemd, kernel features, networking, privileges, and reboots can differ from production machines.
+- An image having Python does not mean it has Nginx, systemd, Azure CLI, Docker daemon, or SDKs required by complex roles.
+- Molecule catches role bugs, but does not inherently test production inventories, internal certificates, network routes, or real cloud RBAC.
+- If tests depend on the Internet and unpinned image tags change over time, identical source code may produce different results; lock toolchains, images, and dependencies.
 
-Với role cần quản lý service thật, có thể dùng VM test hoặc container có thiết kế hỗ trợ init phù hợp. Không sửa role production để bỏ những task thiết yếu chỉ nhằm làm bài test container vượt qua.
+For roles managing real services, use test VMs or containers designed with proper init support. Never alter production roles to skip essential tasks just to make container tests pass.
 
-## 8. Kiểm thử tích hợp: dùng inventory và quyền thực tế của staging
+## 8. Integration Testing: Using Real Staging Inventory and Permissions
 
-Molecule trả lời câu hỏi role có hoạt động trong môi trường test được dựng hay không. **Integration** phải kiểm tra role trong bối cảnh triển khai thực: inventory hợp lệ, SSH/WinRM, `become`, đường mạng, collection/SDK, phụ thuộc hệ điều hành và khả năng kết hợp với role hoặc dịch vụ khác.
+Molecule answers whether a role works in a constructed test environment. **Integration** must test the role in a realistic deployment context: valid inventory, SSH/WinRM, `become`, network paths, collections/SDKs, OS dependencies, and interoperability with other roles or services.
 
-Ví dụ, staging có hai VM Linux đã được phép quản lý:
+For example, staging has two managed Linux VMs:
 
 ```yaml
 # inventories/staging/hosts.yml
@@ -318,9 +318,9 @@ all:
         ansible_user: ansible_deploy
 ```
 
-Địa chỉ/tên máy trong ví dụ là placeholder cho môi trường học tập; cần thay bằng host staging thật và SSH identity được cấp quyền. Người dùng `ansible_deploy` phải có quyền trở thành root qua cấu hình `become` được tổ chức cho phép. Không dùng private key mẫu hoặc mật khẩu ghi trực tiếp vào inventory.
+Hostnames/addresses in the example are placeholders for a learning environment; replace them with real staging hosts and authorized SSH identities. The `ansible_deploy` user must have privilege escalation permissions via `become` approved by the organization. Never place sample private keys or passwords directly in inventory files.
 
-### 8.1. Playbook tích hợp có xác minh kết quả
+### 8.1. Integration Playbook with Outcome Verification
 
 ```yaml
 # tests/integration.yml
@@ -346,74 +346,74 @@ all:
         fail_msg: Staging configuration is incorrect
 ```
 
-Integration dùng cùng role với Molecule, nhưng chạy **trên VM staging bằng giao thức và credential thực tế**. `serial: 1` giúp kiểm tra lần lượt từng máy, thuận tiện dừng khi một host có vấn đề; đây chỉ là biện pháp giới hạn phạm vi, chưa thay cho health check ứng dụng.
+Integration uses the same role as Molecule, but runs **on staging VMs using real protocols and credentials**. `serial: 1` verifies one machine at a time, making it easy to stop if a host encounters issues; this is only a blast-radius limit, not a substitute for application health checks.
 
 ```bash
-# Chay trong moi truong duoc phep ket noi staging.
+# Run in an environment permitted to connect to staging.
 ansible-playbook \
   -i inventories/staging/hosts.yml \
   tests/integration.yml
 
-# Chay lai de quan sat thay doi va kiem tra idempotency tren staging.
+# Re-run to observe changes and test idempotency on staging.
 ansible-playbook \
   -i inventories/staging/hosts.yml \
   tests/integration.yml
 ```
 
-Hai lệnh trên giả định control node/runner đã được cấp SSH identity, tin cậy host key và có quyền `become`. Trong hệ thống thật, nên cấu hình timeout, mức song song, kế hoạch rollback và kiểm tra sức khỏe ứng dụng phù hợp. Nếu ứng dụng gọi database, registry hoặc API cloud, kiểm thử tích hợp còn phải xác nhận các dịch vụ phụ thuộc đó. **Kiểm tra tệp tồn tại chưa chứng minh dịch vụ đã sẵn sàng nhận lưu lượng.**
+These two commands assume the control node/runner has been granted the SSH identity, trusts host keys, and has `become` privileges. In real systems, configure timeouts, concurrency levels, rollback plans, and proper application health checks. If the application calls databases, registries, or cloud APIs, integration tests must also verify those dependent services. **Checking that a file exists does not prove the service is ready to serve traffic.**
 
-### 8.2. Phạm vi kiểm thử tích hợp hợp lý
+### 8.2. Reasonable Scope for Integration Testing
 
-Kiểm thử tích hợp nên có một tập **assertion về kết quả cuối**, không chỉ chạy playbook rồi xem exit code. Tùy ứng dụng có thể kiểm tra:
+Integration tests should include a set of **end-state assertions**, rather than just running the playbook and checking exit codes. Depending on the application, verify:
 
-- Tệp cấu hình được kết xuất đúng từ `group_vars`/role defaults/Jinja2 và có quyền đọc phù hợp.
-- Dịch vụ đang `started`, cổng kết nối hoặc endpoint health trả trạng thái kỳ vọng.
-- Package, collection hoặc runtime phù hợp phiên bản đã chọn.
-- Ansible Vault giải mã đúng biến cần thiết nhưng không ghi secret ra stdout.
-- Tài nguyên cloud/Kubernetes được tạo hoặc cập nhật đúng và có thể truy vấn lại.
-- Chạy lần hai không sinh thay đổi ngoài dự kiến.
+- Configuration files are rendered accurately from `group_vars`/role defaults/Jinja2 and have proper read permissions.
+- Services are `started`, listening ports or health endpoints return expected status.
+- Packages, collections, or runtimes match selected versions.
+- Ansible Vault decrypts required variables properly without printing secrets to stdout.
+- Cloud/Kubernetes resources are created or updated properly and can be queried back.
+- A second run produces no unexpected changes.
 
-Chỉ chạy những assertion cần thiết cho yêu cầu của role. Một test gửi yêu cầu HTTP tới endpoint không thể truy cập từ runner sẽ tạo lỗi giả; cần phân biệt vị trí kiểm tra: control node, delegated host hoặc ứng dụng trên managed host.
+Run only assertions relevant to the role's requirements. A test making an HTTP request to an endpoint unreachable from the runner causes false failures; distinguish where checks execute: control node, delegated host, or the application on managed hosts.
 
-## 9. Chuẩn bị môi trường CI và phiên bản công cụ
+## 9. Preparing the CI Environment and Tool Versions
 
-Các job trong bài dùng những công cụ sau:
+The jobs in this lesson use the following tools:
 
 ```text
-# ci/requirements.txt -- danh sach minh hoa cho lab
+# ci/requirements.txt -- illustrative list for the lab
 ansible-core
 ansible-lint
 molecule
 molecule-plugins[docker]
 ```
 
-Danh sách trên minh họa dependency, **chưa khóa phiên bản**. Với pipeline vận hành, phải thay bằng lockfile hoặc constraints có phiên bản đã kiểm chứng tương thích với nhau, bao gồm Python, `ansible-core`, `ansible-lint`, Molecule, plugin Docker và SDK cần thiết. Nếu role sử dụng module từ collections khác `ansible.builtin`, thêm `requirements.yml` và cài bằng:
+This list illustrates dependencies and **has not pinned versions**. For operational pipelines, replace it with a lockfile or constraints with versions tested together for compatibility, including Python, `ansible-core`, `ansible-lint`, Molecule, Docker plugins, and required SDKs. If the role uses modules from collections beyond `ansible.builtin`, add `requirements.yml` and install with:
 
 ```bash
 python -m pip install -r ci/requirements.txt
 ansible-galaxy collection install -r requirements.yml
 ```
 
-Chỉ dùng lệnh `ansible-galaxy ... -r requirements.yml` khi dự án thực sự có tệp đó. Role `demo_config` trong ví dụ chỉ dùng `ansible.builtin`, nên **không cần tạo một `requirements.yml` rỗng**.
+Only run `ansible-galaxy ... -r requirements.yml` when the project actually has that file. The `demo_config` role in the example uses only `ansible.builtin`, so **there is no need to create an empty `requirements.yml`**.
 
-### Phân tách môi trường chạy
+### Separating Execution Environments
 
-| Job | Thành phần tối thiểu | Cần secrets không? | Cần kết nối staging không? |
+| Job | Minimum Components | Needs Secrets? | Needs Staging Connectivity? |
 |---|---|---|---|
-| Lint | Python, `ansible-lint`, thư viện phụ thuộc | Thông thường không | Không |
-| Syntax | `ansible-core`, collections/plugin để nạp playbook | Thông thường không, nếu dùng fixture/inventory tĩnh | Không |
-| Molecule | `molecule`, driver, platform như Docker, Ansible | Chỉ khi lab thật sự cần; tránh secrets production | Không |
-| Integration | Runtime Ansible, inventory staging, network, SSH/WinRM, quyền `become` | Có thể cần credential staging và Vault | Có |
+| Lint | Python, `ansible-lint`, dependent libraries | Normally no | No |
+| Syntax | `ansible-core`, collections/plugins to parse playbook | Normally no, if using static fixtures/inventories | No |
+| Molecule | `molecule`, driver, platform such as Docker, Ansible | Only if lab truly needs them; avoid production secrets | No |
+| Integration | Ansible runtime, staging inventory, network, SSH/WinRM, `become` privileges | May need staging credentials and Vault | Yes |
 
-Tách môi trường giúp giữ bí mật ngoài PR: job Molecule từ source chưa được phê duyệt chạy trong môi trường cô lập; integration chỉ chạy trên mã và runner đủ tin cậy. Nếu container chạy dưới quyền có thể điều khiển Docker daemon, cần coi runner đó là tài nguyên đặc quyền, giới hạn mã không đáng tin được phép chạy trên runner.
+Separating environments keeps secrets out of PRs: Molecule jobs on unapproved sources run in isolated environments; integration runs only on sufficiently trusted code and runners. If a container runs with privileges capable of controlling the Docker daemon, treat that runner as a privileged resource and restrict untrusted code allowed to execute on it.
 
-## 10. Ví dụ GitHub Actions với bốn job độc lập
+## 10. GitHub Actions Example with Four Independent Jobs
 
-Workflow dưới đây được thiết kế để có thể hình dung cách áp dụng trong dự án thật:
+The workflow below illustrates how this applies in a real project:
 
-- `lint`, `syntax` và `molecule` chạy độc lập trên pull request, push vào `main` hoặc khi chạy thủ công.
-- `integration` chỉ được cân nhắc với `workflow_dispatch` và phải chờ **cả ba job trước đạt**, đồng thời dùng environment `staging` để có thể áp dụng approval.
-- Job integration dùng runner được tổ chức kiểm soát, có mạng tới staging; private key và danh sách host key tin cậy được cấp từ GitHub environment secrets.
+- `lint`, `syntax`, and `molecule` run independently on pull requests, pushes to `main`, or manual dispatch.
+- `integration` is only considered on `workflow_dispatch`, must wait for **all three preceding jobs to pass**, and uses the `staging` environment to allow approvals.
+- The integration job runs on an organization-controlled runner with network access to staging; private keys and trusted host keys are provided via GitHub environment secrets.
 
 ```yaml
 # .github/workflows/ansible-quality.yml
@@ -531,48 +531,48 @@ jobs:
             tests/integration.yml
 ```
 
-### 10.1. Những giả định phải chuẩn bị trước
+### 10.1. Prerequisites That Must Be Prepared
 
-Workflow chỉ là **mẫu**. Muốn chạy nó, tổ chức phải có:
+This workflow is only a **template**. To run it, the organization must have:
 
-1. Các tệp ví dụ ở mục 4, Molecule ở mục 7, inventory và playbook ở mục 8.
-2. `ci/requirements.txt` đã khóa phiên bản các công cụ phù hợp; nếu dùng collections ngoài builtin, có bước cài collections đúng bản.
-3. Runner cho Molecule có Docker daemon sử dụng được và được phép tải image đã duyệt.
-4. Một runner có nhãn `self-hosted`, `linux`, `staging` được cấp quyền mạng tới staging và được bảo vệ khỏi mã không tin cậy.
-5. Environment `staging` được cấu hình protection rules, người phê duyệt, branch restrictions và secrets tương ứng.
-6. `STAGING_SSH_KEY` là private key của tài khoản staging được phân quyền phù hợp, còn `STAGING_KNOWN_HOSTS` chứa host keys được xác minh qua kênh quản trị tin cậy, **không tự chấp nhận bằng cách lấy `ssh-keyscan` không xác thực trong job**.
-7. Tài khoản staging có quyền `become` mà playbook cần. Nếu cần mật khẩu nâng quyền, hãy tích hợp credential được bảo vệ thay vì in vào câu lệnh.
+1. The example files from Section 4, Molecule from Section 7, and inventory/playbooks from Section 8.
+2. `ci/requirements.txt` with pinned tool versions; if non-builtin collections are used, a step installing the exact collection versions.
+3. A working Docker daemon on the Molecule runner with permission to pull approved images.
+4. A runner labeled `self-hosted`, `linux`, `staging` with network access to staging and protected from untrusted code.
+5. The `staging` environment configured with protection rules, approvers, branch restrictions, and corresponding secrets.
+6. `STAGING_SSH_KEY` containing the private key of an appropriately scoped staging account, and `STAGING_KNOWN_HOSTS` containing host keys verified through trusted admin channels—**never blindly trusting keys via unauthenticated `ssh-keyscan` inside the job**.
+7. The staging account possessing the `become` permissions required by the playbook. If an escalation password is needed, integrate a protected credential rather than printing it in commands.
 
-Trong bước integration, `mktemp`, `umask 077` và `trap` giới hạn thời gian tồn tại của private key trong job shell. Chúng không bảo đảm xóa dấu vết khỏi đĩa vật lý; trên runner dùng chung hoặc tồn tại lâu dài, cần thêm chính sách isolation, dọn workspace và quản lý credential. Nếu tổ chức cho phép, credential ngắn hạn qua Controller hoặc dịch vụ quản lý SSH identity có thể phù hợp hơn.
+In the integration step, `mktemp`, `umask 077`, and `trap` limit the private key's lifetime in the job shell. They do not guarantee physical disk wiping; on shared or persistent runners, enforce isolation, workspace cleanup, and credential management policies. Where supported by the organization, short-lived credentials via Controller or an SSH identity service may be preferable.
 
-**Không coi `workflow_dispatch` tự nó là hàng rào bảo mật.** Người có quyền chạy workflow có thể chọn ref/branch tùy cấu hình; cần bảo vệ environment, giới hạn branch được phép triển khai và kiểm tra quyền sửa workflow. Không để pull request từ fork được truy cập staging secrets hoặc runner nội bộ.
+**Do not treat `workflow_dispatch` itself as a security barrier.** Anyone permitted to trigger the workflow can select refs/branches depending on configuration; protect the environment, restrict deployable branches, and review permissions for editing workflows. Never allow pull requests from forks to access staging secrets or internal runners.
 
-### 10.2. Quan hệ giữa các job
+### 10.2. Relationships Between Jobs
 
-`needs: [lint, syntax, molecule]` khiến integration chỉ có thể chạy sau khi ba job phụ thuộc thành công. Nếu job lint hoặc Molecule thất bại, integration không bắt đầu. Với các job độc lập phía trước, nhà phát triển nhận được lỗi lint/syntax sớm trong khi Molecule còn đang chuẩn bị môi trường test.
+`needs: [lint, syntax, molecule]` ensures integration can only run after all three dependent jobs succeed. If lint or Molecule fails, integration never starts. With independent upstream jobs, developers receive fast lint/syntax feedback while Molecule is still provisioning test environments.
 
-Ví dụ tách các job còn giúp thiết lập **branch protection** bắt buộc các status check `Lint`, `Syntax` và `Molecule` trước khi merge. Tên check cần chọn ổn định trong cấu hình repository. Job integration có điều kiện chỉ chạy thủ công, vì vậy không nên đưa job luôn `skipped` vào danh sách required check cho mọi pull request nếu điều đó gây khóa luồng merge.
+Splitting jobs also enables **branch protection** requiring `Lint`, `Syntax`, and `Molecule` status checks before merging. Choose stable check names in repository settings. Because the integration job is conditional for manual runs, avoid listing an always-`skipped` job as a required check for every pull request if it blocks merges.
 
-Nếu dự án lớn có nhiều roles, có thể dùng matrix để chạy Molecule riêng cho từng role/scenario hoặc workflow tái sử dụng. Tuy nhiên, job song song dùng chung staging DB, registry hoặc cloud resource có thể xung đột; cần cấp namespace/tài nguyên riêng hoặc kiểm soát concurrency.
+In large projects with multiple roles, use a matrix to run Molecule per role/scenario or use reusable workflows. However, parallel jobs sharing a staging DB, registry, or cloud resource can collide; allocate separate namespaces/resources or control concurrency.
 
-## 11. Secrets, Ansible Vault và quyền truy cập ở từng giai đoạn
+## 11. Secrets, Ansible Vault, and Access Controls per Stage
 
-Việc chia job chỉ có giá trị bảo mật khi **mỗi job được cấp đúng quyền cần thiết**. Lint, syntax và các scenario Molecule thuần container thường không cần mật khẩu production. Nếu chúng chỉ cần biến bắt buộc để parse, nên tạo giá trị giả không nhạy cảm trong fixture, tránh cấp bí mật thật.
+Splitting jobs only provides security value when **each job receives strictly the permissions it needs**. Lint, syntax, and pure container Molecule scenarios rarely need production passwords. If they only need required variables to parse, supply non-sensitive dummy values in fixtures instead of real secrets.
 
-| Loại dữ liệu | Lint/Syntax | Molecule | Integration staging |
+| Data Type | Lint/Syntax | Molecule | Staging Integration |
 |---|---|---|---|
-| Inventory | Fixture hoặc file tĩnh không chứa host thật | Inventory do Molecule dựng | Inventory staging được quản lý |
-| Credentials SSH/WinRM | Không cần | Chỉ credential lab nếu driver yêu cầu | Credential staging có quyền tối thiểu |
-| Ansible Vault password | Thường không cần; chỉ dùng fixture nếu bắt buộc | Chỉ secret lab riêng | Vault credential staging được cấp cho job đã duyệt |
-| Token cloud/API | Không cần | Mock/fake token hoặc tài nguyên thử nghiệm | Token staging hoặc workload identity, hạn chế scope |
-| Thông tin deploy production | Không cần | Không cần | Chỉ cấp ở workflow production riêng có phê duyệt |
+| Inventory | Fixtures or static files with no real hosts | Molecule-generated inventory | Managed staging inventory |
+| SSH/WinRM Credentials | Not needed | Lab credentials only if driver requires | Least-privilege staging credentials |
+| Ansible Vault password | Usually not needed; fixtures only if forced | Dedicated lab secret only | Staging Vault credential granted to approved jobs |
+| Cloud/API tokens | Not needed | Mock/fake tokens or sandbox resources | Staging tokens or workload identity, tightly scoped |
+| Production deploy info | Not needed | Not needed | Only provided in separate approved production workflows |
 
-### Cấp Vault password cho integration khi thực sự cần
+### Supplying Vault Passwords to Integration When Truly Needed
 
-Nếu playbook staging tham chiếu một tệp mã hóa bằng Ansible Vault, có thể đưa **Vault password đã được bảo vệ** vào bước job giống private key. Trong một shell step được cấp secrets, tạo tệp tạm dưới quyền hạn chế rồi truyền đường dẫn:
+If the staging playbook references an Ansible Vault-encrypted file, supply the **protected Vault password** to the job step just like a private key. Inside a shell step granted secrets, create a temporary file with restricted permissions and pass its path:
 
 ```bash
-# Gia su STAGING_VAULT_PASSWORD do CI secret store cap vao environment.
+# Assumes STAGING_VAULT_PASSWORD is injected into the environment by the CI secret store.
 set -euo pipefail
 test -n "$STAGING_VAULT_PASSWORD"
 umask 077
@@ -586,145 +586,145 @@ ansible-playbook \
   --vault-id "staging@$vault_tmp_dir/vault-pass"
 ```
 
-Đoạn này minh họa **cách cấp Vault password**, không thay thế cách cấp SSH private key ở workflow trước. Nếu cần cả hai, đặt chúng trong **cùng một bước shell an toàn** hoặc dùng credential injection chuẩn của nền tảng CI/Controller. Tên Vault ID phải phù hợp tệp đã được mã hóa. Không đẩy mật khẩu vào biến `--extra-vars` theo dạng plaintext hoặc commit vào repository.
+This snippet illustrates **how to supply a Vault password**, not a replacement for the SSH private key handling in the earlier workflow. If both are needed, place them in **the same secure shell step** or use standard credential injection from your CI platform/Controller. The Vault ID name must match the encrypted file. Never pass passwords via `--extra-vars` in plaintext or commit them to the repository.
 
-Nếu dùng Automation Controller/AWX, có thể chuyển các bước integration sang Job Template với inventory, Execution Environment, Machine Credential và Vault Credential tương ứng; workflow CI chỉ kích hoạt job được phê duyệt qua cơ chế của tổ chức. Quyền **chạy** một Job Template có thể dẫn đến quyền sử dụng credential dù không xem được giá trị rõ, nên vẫn phải áp dụng RBAC.
+If using Automation Controller/AWX, offload integration steps to a Job Template with its corresponding inventory, Execution Environment, Machine Credential, and Vault Credential; the CI workflow simply triggers the approved job via organizational mechanisms. Permission to **run** a Job Template grants indirect use of its credentials even without viewing plaintext values, so RBAC must still be enforced.
 
-### Log và artifacts của job
+### Job Logs and Artifacts
 
-- Giữ `no_log: true` cho task xử lý token, mật khẩu hoặc nội dung template nhạy cảm.
-- Không bật `--diff` vô điều kiện cho playbook chứa secrets; file cấu hình đã giải mã có thể xuất hiện trong diff nếu task không được bảo vệ.
-- Không upload workspace chứa private key, Vault password file hoặc log verbose có biến bí mật làm CI artifact.
-- Chỉ xuất kết quả có ích cho reviewer: job status, số task thay đổi, tên bài test thất bại và log đã loại bỏ secrets.
-- Không chỉ dựa vào tính năng “mask secret” của CI: biến đổi/encode một giá trị hoặc in nội dung từ API khác có thể vượt ngoài khả năng che log.
+- Keep `no_log: true` on tasks handling tokens, passwords, or sensitive template contents.
+- Never enable `--diff` unconditionally on playbooks containing secrets; decrypted config files can appear in diffs if tasks are unprotected.
+- Never upload workspaces containing private keys, Vault password files, or verbose logs with secret variables as CI artifacts.
+- Output only information useful to reviewers: job status, changed task counts, failed test names, and sanitized logs.
+- Do not rely solely on CI “secret masking”: transforming/encoding a value or printing output from another API can bypass log redaction.
 
-## 12. Cách đọc thất bại và biết bước nào cần sửa
+## 12. Reading Failures and Knowing Which Step to Fix
 
-| Job thất bại | Dấu hiệu thường gặp | Điều cần kiểm tra đầu tiên |
+| Failed Job | Common Symptoms | What to Check First |
 |---|---|---|
-| Lint | Vi phạm `fqcn`, naming, YAML style, rule của đội | File và rule được báo; sửa nguồn hoặc giải thích ngoại lệ cụ thể |
-| Syntax | Không tìm thấy role/module, YAML sai, import không nạp được | `ansible-core`, collections, paths, inventory fixture và vị trí lỗi |
-| Molecule Create | Docker daemon, image hoặc driver lỗi | Quyền của runner, plugin Docker, image tag/digest, network pull |
-| Molecule Converge | Role lỗi khi áp dụng vào instance | Module, quyền trong container, package và prerequisite |
-| Molecule Idempotence | Lượt chạy thứ hai vẫn có task `changed` | Task dùng shell/command, template có dữ liệu thay đổi liên tục, handler và logic thay đổi |
-| Molecule Verify | Task đã chạy nhưng assertion không khớp | Trạng thái thực trong instance, biến defaults và expectations của test |
-| Integration connect | `UNREACHABLE`, lỗi SSH/WinRM, host key, DNS | Network từ runner, inventory, key, known hosts, authentication |
-| Integration become | `sudo` bị từ chối hoặc thiếu đặc quyền | Quyền của tài khoản staging và cấu hình privilege escalation |
-| Integration behavior | Service không chạy, HTTP health lỗi, API 403 | Dependency, config, network service, credential/RBAC và trạng thái cuối |
-| Chỉ CI lỗi, local đạt | Runtime, image, Python, paths hoặc environment khác nhau | So sánh phiên bản toolchain, collection path, user, môi trường CI |
+| Lint | `fqcn`, naming, YAML style, or team rule violations | Reported file and rule; fix source or document a specific exception |
+| Syntax | Role/module not found, invalid YAML, unloadable import | `ansible-core`, collections, paths, inventory fixtures, and error location |
+| Molecule Create | Docker daemon, image, or driver errors | Runner permissions, Docker plugin, image tag/digest, pull network |
+| Molecule Converge | Role errors while applying to instance | Modules, permissions inside container, packages, and prerequisites |
+| Molecule Idempotence | Second run still reports `changed` tasks | Tasks using shell/command, templates with dynamic data, handlers, and change logic |
+| Molecule Verify | Tasks ran but assertions mismatch | Actual state inside instance, default variables, and test expectations |
+| Integration Connect | `UNREACHABLE`, SSH/WinRM error, host key, DNS | Network from runner, inventory, keys, known hosts, authentication |
+| Integration Become | `sudo` denied or insufficient privileges | Staging account permissions and privilege escalation configuration |
+| Integration Behavior | Service not running, HTTP health failed, API 403 | Dependencies, config, network services, credentials/RBAC, and final state |
+| Fails in CI only, passes locally | Different runtime, image, Python, paths, or environment | Compare toolchain versions, collection paths, user, and CI environment |
 
-Điều tra theo **lớp đầu tiên gây lỗi thực sự**. Nếu Molecule thất bại vì Docker daemon không hoạt động, sửa role có thể không giải quyết vấn đề; nếu syntax đạt nhưng integration lỗi SSH, không cần tăng thêm quy tắc YAML. Tránh tắt một job chỉ vì nó thất bại không ổn định: hãy xác định nguồn nondeterminism như image `latest`, package không khóa phiên bản, API không ổn định hoặc tài nguyên staging dùng chung.
+Investigate at the **first layer where the real failure occurs**. If Molecule fails because the Docker daemon is down, editing the role won't help; if syntax passes but integration fails SSH, adding YAML lint rules won't fix it. Avoid disabling a job just because it is flaky: identify sources of nondeterminism such as `latest` images, unpinned packages, unstable APIs, or shared staging resources.
 
-### Phản hồi chất lượng của pipeline
+### Pipeline Feedback Quality
 
-Một pipeline hữu ích nên:
+A useful pipeline should:
 
-1. Báo job thất bại rõ và giữ exit code khác 0 để cổng bảo vệ hoạt động.
-2. Chỉ cấp quyền tối thiểu cần thiết cho job.
-3. Có timeout và giới hạn retries khi phụ thuộc mạng/registry.
-4. Sử dụng cùng toolchain đã kiểm chứng giữa laptop và CI, hoặc ghi rõ chỗ khác biệt.
-5. Giữ kết quả đủ để điều tra mà không lộ credential.
-6. Dừng promotion khi integration fail, thay vì dùng `continue-on-error` cho một test bảo vệ bắt buộc.
+1. Report job failures clearly and preserve non-zero exit codes so protective gates work.
+2. Grant only the minimum permissions needed for the job.
+3. Enforce timeouts and bounded retries when depending on networks/registries.
+4. Use the same verified toolchain across laptops and CI, or explicitly document differences.
+5. Retain enough output for debugging without leaking credentials.
+6. Halt promotion when integration fails, rather than using `continue-on-error` on a mandatory safeguard test.
 
-Đừng đánh đồng **pipeline xanh** với **bản phát hành sẵn sàng cho mọi hệ thống**: coverage của test phụ thuộc các scenario, inventory và điều kiện ứng dụng đã được chọn.
+Do not equate a **green pipeline** with a **release ready for every system**: test coverage depends on the chosen scenarios, inventories, and application conditions.
 
-## 13. Những sai lầm thường gặp khi chia pipeline
+## 13. Common Mistakes When Splitting Pipelines
 
-### 13.1. Dùng syntax check thay cho Molecule
+### 13.1. Using Syntax Check Instead of Molecule
 
-Playbook phân tích thành công không bảo đảm module thực thi đúng. Ví dụ `ansible.builtin.template` với biến chưa có có thể chỉ gây lỗi khi role thật sự chạy ở một nhánh nhất định. Molecule giúp đi qua role và kiểm tra file đã tạo.
+A playbook that parses successfully does not guarantee modules execute properly. For instance, `ansible.builtin.template` referencing an undefined variable might only fail when the role runs along a specific branch. Molecule exercises the role and inspects generated files.
 
-### 13.2. Chạy Molecule nhưng không có verify thực chất
+### 13.2. Running Molecule Without Meaningful Verification
 
-Nếu role không trả lỗi, `converge` có thể đạt dù cấu hình không đúng theo kỳ vọng của ứng dụng. Một `verify.yml` đọc file, truy vấn service hoặc gọi health endpoint sẽ cung cấp bằng chứng độc lập. Không viết test chỉ xác nhận đúng biểu thức mà code source cũng sử dụng, vì cả hai có thể cùng mắc lỗi.
+If a role throws no errors, `converge` may pass even when the configuration does not match application expectations. A `verify.yml` that reads files, queries services, or hits health endpoints provides independent evidence. Never write tests that simply re-evaluate the exact same expression used in source code, as both can share the same bug.
 
-### 13.3. Dùng Molecule Docker để chứng minh mọi thứ tương thích production
+### 13.3. Using Molecule Docker to Prove Production Compatibility
 
-Một container không có systemd, SELinux policy hay các service phụ thuộc sẽ cho kết quả khác VM production. Molecule phù hợp kiểm tra logic role và các trạng thái trong môi trường đã chọn; integration trên staging giúp kiểm tra các phụ thuộc thật.
+A container without systemd, SELinux policies, or dependent services behaves differently from production VMs. Molecule excels at verifying role logic and states within the chosen environment; integration on staging validates real dependencies.
 
-### 13.4. Dùng cùng credential production cho mọi job
+### 13.4. Using Production Credentials Across Every Job
 
-Các kiểm tra tĩnh và scenario lab thường không cần quyền production. Cấp secrets production cho mọi pull request tăng rủi ro đáng kể và làm khó phân biệt lỗi môi trường với lỗi code. Tách inventory/credential theo lớp và đặt approval cho job có tác động thực.
+Static checks and lab scenarios do not require production privileges. Granting production secrets to every pull request raises risk significantly and makes it harder to separate environment errors from code bugs. Isolate inventories/credentials per layer and require approval for impactful jobs.
 
-### 13.5. Kiểm tra idempotence bằng việc che trạng thái thay đổi
+### 13.5. Faking Idempotence by Hiding Change Status
 
-Đặt `changed_when: false` lên task thực sự sửa cấu hình chỉ để làm Molecule idempotence đạt là cách che vấn đề. Cần dùng module trạng thái phù hợp, kiểm tra nội dung trước khi ghi hoặc khai báo `creates`/`removes` khi module hỗ trợ. Với thao tác bắt buộc thay đổi mỗi lần, ghi rõ lý do và thiết kế scenario riêng thay vì tuyên bố toàn role idempotent.
+Adding `changed_when: false` to a task that actually modifies configuration just to pass Molecule idempotence masks the real issue. Use state-aware modules, check contents before writing, or declare `creates`/`removes` where supported. For operations that inherently change every run, document why and design separate scenarios rather than claiming the whole role is idempotent.
 
-### 13.6. Chạy integration song song trên cùng staging
+### 13.6. Running Parallel Integration Jobs Against the Same Staging
 
-Hai job cùng sửa một service hoặc database có thể làm test fail ngẫu nhiên. Nếu cần song song, dùng namespace hoặc môi trường ephemeral riêng từng job. Nếu chung một tập staging servers, giới hạn concurrency và kiểm soát thứ tự promote.
+Two jobs modifying the same service or database simultaneously cause random test failures. If parallelism is needed, use isolated namespaces or ephemeral per-job environments. When sharing a staging server pool, restrict concurrency and control promotion order.
 
-### 13.7. Quên kiểm tra tác động của `--check`
+### 13.7. Forgetting the Limits of `--check`
 
-`ansible-playbook --check` hỗ trợ xem trước nhiều thay đổi nhưng module có thể chỉ hỗ trợ một phần, đặc biệt task liên quan lệnh shell, API ngoài hoặc resource chưa tồn tại. Có thể thêm một job dry-run nếu hữu ích, nhưng nó **không thay cho Molecule hay integration** và cần xem giới hạn check mode theo module.
+`ansible-playbook --check` helps preview many changes, but modules may only partially support it—especially tasks involving shell commands, external APIs, or resources that do not yet exist. You can add a dry-run job if useful, but it **does not replace Molecule or integration**, and module check-mode limitations must be understood.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-### Bài tập A — Một playbook đạt lint nhưng lỗi syntax
+### Exercise A — Playbook Passes Lint but Fails Syntax
 
-**Đề:** CI báo `Lint: pass`, `Syntax: failed` vì không tìm thấy `community.general.ufw`. Bạn sửa ở đâu?
+**Prompt:** CI reports `Lint: pass`, `Syntax: failed` because `community.general.ufw` cannot be found. Where do you fix this?
 
-**Gợi ý:** Kiểm tra collection đã được khai báo và cài đúng phiên bản trong môi trường job syntax chưa; kiểm tra FQCN và `requirements.yml`. Lint pass không chứng minh module tồn tại trong runtime của syntax.
+**Hint:** Check whether the collection is declared and installed at the right version inside the syntax job environment; check FQCN and `requirements.yml`. Passing lint does not prove the module exists in the syntax runtime.
 
-### Bài tập B — Molecule converge đạt nhưng verify thất bại
+### Exercise B — Molecule Converge Passes but Verify Fails
 
-**Đề:** Task `win_template` hoặc `template` chạy không lỗi, nhưng `verify` kiểm tra cổng 8080 lại thấy 9090. Điều này nói lên điều gì?
+**Prompt:** A `win_template` or `template` task runs without error, but `verify` expects port 8080 and finds 9090. What does this indicate?
 
-**Gợi ý:** Role đã thực thi nhưng kết quả khác kỳ vọng. Kiểm tra biến override, defaults, inventory của scenario và nguồn template. Chỉ đổi test expectation nếu giá trị mới thực sự là yêu cầu đã được duyệt.
+**Hint:** The role executed, but the outcome differs from expectations. Inspect variable overrides, defaults, scenario inventory, and template sources. Only change test expectations if the new value is an approved requirement.
 
-### Bài tập C — Molecule báo không idempotent
+### Exercise C — Molecule Reports Non-Idempotence
 
-**Đề:** Một task `command: date > /tmp/build-time` báo `changed` ở cả hai lượt converge. Bạn xử lý thế nào?
+**Prompt:** A `command: date > /tmp/build-time` task reports `changed` on both converge runs. How do you handle this?
 
-**Gợi ý:** Xác định tác vụ có thực sự cần cập nhật file mỗi lượt không. Nếu muốn ghi một lần, dùng module trạng thái thích hợp hoặc guard có cơ sở; nếu dữ liệu thay đổi có chủ đích, không coi task đó idempotent và tách điều kiện kiểm tra đúng.
+**Hint:** Determine whether the task truly needs to update the file on every run. If it should write once, use an appropriate state module or valid guard; if changing data is intentional, do not treat that task as idempotent and isolate its check conditions appropriately.
 
-### Bài tập D — Pull request cần chạy kiểm thử tích hợp staging
+### Exercise D — Pull Request Requests Staging Integration Testing
 
-**Đề:** Một contributor gửi PR từ fork. Pipeline lint/syntax/Molecule đạt, nhưng họ yêu cầu job tự động lấy SSH key staging để chạy integration. Có nên cấp không?
+**Prompt:** A contributor submits a PR from a fork. Lint/syntax/Molecule pass, and they ask for the job to automatically fetch the staging SSH key to run integration. Should it be granted?
 
-**Gợi ý:** Không cấp credential staging cho mã chưa được tin cậy. Thiết kế bước review/approval và quy tắc branch/environment trước khi chạy job có quyền vào hạ tầng; có thể kiểm thử PR trong container hoặc môi trường ephemeral không có secrets nhạy cảm.
+**Hint:** Never grant staging credentials to untrusted code. Enforce review/approval steps and branch/environment rules before running jobs with infrastructure access; PRs can instead be tested in containers or ephemeral environments without sensitive secrets.
 
-### Bài tập E — Vai trò của `needs`
+### Exercise E — Role of `needs`
 
-**Đề:** Job integration chạy ngay trong lúc Molecule vẫn chưa xong, dẫn đến sửa staging rồi mới phát hiện role lỗi. Sửa điều phối thế nào?
+**Prompt:** The integration job starts while Molecule is still running, modifying staging before role errors are caught. How do you fix the orchestration?
 
-**Gợi ý:** Đặt `needs: [lint, syntax, molecule]` cho integration và bảo đảm các job trước được cấu hình fail pipeline đúng cách. Job integration chỉ được phép chạy khi cổng kiểm tra thành công.
+**Hint:** Set `needs: [lint, syntax, molecule]` on integration and ensure upstream jobs fail the pipeline properly. The integration job must only run after check gates succeed.
 
-### Bài tập F — Local chạy đạt, CI chạy lỗi
+### Exercise F — Passes Locally, Fails in CI
 
-**Đề:** `molecule test` thành công trên laptop nhưng job GitHub Actions không tìm thấy Docker driver. Bạn điều tra gì?
+**Prompt:** `molecule test` succeeds on a laptop, but the GitHub Actions job cannot find the Docker driver. What do you investigate?
 
-**Gợi ý:** So sánh phiên bản Molecule và `molecule-plugins[docker]` trong Python environment, trạng thái Docker daemon và cấu hình scenario. Khóa dependency thay vì dựa vào những package có sẵn trên máy cá nhân.
+**Hint:** Compare Molecule and `molecule-plugins[docker]` versions in the Python environment, Docker daemon status, and scenario configuration. Pin dependencies rather than relying on packages preinstalled on a personal machine.
 
-### Bài tập G — Integration đạt nhưng ứng dụng vẫn lỗi
+### Exercise G — Integration Passes but Application Still Fails
 
-**Đề:** Ansible báo tất cả task `ok`, tệp cấu hình đã đúng, nhưng API của ứng dụng trả `503`. Test nào cần bổ sung?
+**Prompt:** Ansible reports all tasks `ok` and the config file is correct, yet the application API returns `503`. What tests should be added?
 
-**Gợi ý:** Thêm kiểm tra sức khỏe ứng dụng, phụ thuộc database, network route hoặc service start và timeout phù hợp vào integration. Kiểm tra file chỉ là một phần của trạng thái cuối.
+**Hint:** Add application health checks, database dependencies, network routes, or service start checks with appropriate timeouts to integration. File verification is only one part of the final state.
 
-## 15. Checklist đưa bốn lớp kiểm tra vào CI/CD
+## 15. Checklist for Implementing Four Test Layers in CI/CD
 
-- [ ] Lint có phạm vi rõ, ruleset được quản lý và job thất bại khi vi phạm bắt buộc.
-- [ ] Syntax kiểm tra đúng entrypoint playbook, tìm được roles/collections và dùng inventory fixture phù hợp.
-- [ ] Molecule có driver/platform đủ điều kiện, scenario `converge`, `verify` và kiểm tra idempotency có ý nghĩa.
-- [ ] Integration thực thi trên staging/ephemeral environment với kết nối, credential và phụ thuộc gần production.
-- [ ] Có assertion kiểm tra **kết quả cuối**, không chỉ kiểm tra Ansible exit code.
-- [ ] Các job tĩnh/lab không được cấp credential production.
-- [ ] Job integration được bảo vệ bằng `needs`, approval, branch policy và giới hạn runner đáng tin cậy.
-- [ ] Toolchain, collections, Python dependencies và test image đã được khóa phiên bản phù hợp.
-- [ ] CI logs, artifacts và `--diff` không tiết lộ secrets; Ansible Vault được cấp khóa giải mã từ nguồn an toàn.
-- [ ] Các job có timeout, xử lý xung đột staging và phân loại lỗi theo lớp.
-- [ ] Quy trình sau integration xác định ai phê duyệt production, cách triển khai theo nhóm và rollback khi cần.
+- [ ] Lint has a clear scope, managed ruleset, and jobs fail on mandatory violations.
+- [ ] Syntax checks the right entrypoint playbooks, resolves roles/collections, and uses appropriate inventory fixtures.
+- [ ] Molecule has proper drivers/platforms, `converge`, `verify`, and meaningful idempotency checks.
+- [ ] Integration executes on staging/ephemeral environments with production-like connectivity, credentials, and dependencies.
+- [ ] Assertions verify the **final state**, not merely Ansible exit codes.
+- [ ] Static/lab jobs are never granted production credentials.
+- [ ] Integration jobs are protected via `needs`, approvals, branch policies, and trusted runner restrictions.
+- [ ] Toolchains, collections, Python dependencies, and test images are properly version-pinned.
+- [ ] CI logs, artifacts, and `--diff` do not expose secrets; Ansible Vault decryption keys come from secure sources.
+- [ ] Jobs enforce timeouts, handle staging contention, and classify failures by layer.
+- [ ] Post-integration procedures define who approves production, batch rollout steps, and rollback when needed.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [Ansible — `ansible-playbook` CLI](https://docs.ansible.com/projects/ansible/latest/cli/ansible-playbook.html): cú pháp `--syntax-check`, `--check`, `--diff`.
-- [Ansible Lint documentation](https://ansible.readthedocs.io/projects/lint/): cấu hình và quy tắc chất lượng mã Ansible.
-- [Molecule documentation](https://ansible.readthedocs.io/projects/molecule/): scenarios, drivers, converge, verify và test lifecycle.
-- [Ansible — Playbook best practices](https://docs.ansible.com/projects/ansible/latest/tips_tricks/ansible_tips_tricks.html): các gợi ý cấu trúc và vận hành playbook.
-- [GitHub Actions — Workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax): jobs, `needs`, `if`, environment và runners.
-- [GitHub Actions — Secrets](https://docs.github.com/en/actions/security-for-github-actions/security-guides/using-secrets-in-github-actions): cách cấp và quản lý secrets cho workflow.
+- [Ansible — `ansible-playbook` CLI](https://docs.ansible.com/projects/ansible/latest/cli/ansible-playbook.html): `--syntax-check`, `--check`, and `--diff` syntax.
+- [Ansible Lint documentation](https://ansible.readthedocs.io/projects/lint/): Ansible code quality rules and configuration.
+- [Molecule documentation](https://ansible.readthedocs.io/projects/molecule/): scenarios, drivers, converge, verify, and test lifecycle.
+- [Ansible — Playbook best practices](https://docs.ansible.com/projects/ansible/latest/tips_tricks/ansible_tips_tricks.html): structural and operational recommendations.
+- [GitHub Actions — Workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax): jobs, `needs`, `if`, environments, and runners.
+- [GitHub Actions — Secrets](https://docs.github.com/en/actions/security-for-github-actions/security-guides/using-secrets-in-github-actions): providing and managing workflow secrets.
 
-Tài liệu của Molecule, plugin Docker và Ansible có thể thay đổi giữa các phiên bản. Khi áp dụng, đối chiếu các tham số CLI, driver và Python dependencies với đúng bộ phiên bản mà CI thực sự cài.
+Molecule, Docker plugin, and Ansible documentation may change across versions. When implementing, cross-check CLI flags, drivers, and Python dependencies against the exact versions installed in CI.
 
-**Kết luận:** Một pipeline Ansible đáng tin cậy chia công việc thành **lint để giữ chuẩn mã**, **syntax để xác nhận Ansible phân tích được**, **Molecule để kiểm tra hành vi role trong môi trường cô lập**, và **integration để xác minh kết nối cùng trạng thái ứng dụng trong môi trường thực tế**. Ghép các job bằng cổng phụ thuộc, cấp quyền theo giai đoạn và kiểm tra trạng thái cuối giúp phát hiện lỗi sớm, giảm rủi ro với secrets và triển khai cấu hình nhất quán trên nhiều máy.
+**Conclusion:** A reliable Ansible pipeline divides work into **lint to enforce code standards**, **syntax to confirm Ansible can parse it**, **Molecule to test role behavior in isolation**, and **integration to verify connectivity and application state in a realistic environment**. Connecting jobs via dependency gates, scoping permissions per stage, and verifying end states catch errors early, reduce secret exposure, and ensure consistent multi-host configuration rollout.

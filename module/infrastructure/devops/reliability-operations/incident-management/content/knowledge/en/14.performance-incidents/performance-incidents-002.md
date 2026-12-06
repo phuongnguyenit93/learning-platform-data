@@ -1,288 +1,288 @@
-# Phân tích độ trễ theo phân vị và theo nhóm người dùng
+# Analyzing Latency by Percentiles and User Cohorts
 
-Dashboard checkout cho thấy **p95 toàn hệ thống chỉ 180 ms**, thấp hơn ngưỡng cảnh báo 400 ms. Tuy nhiên, khách hàng thanh toán bằng thẻ tại một vùng vẫn phải chờ **2,5 giây** cho mỗi thao tác. Khi tổng hợp tất cả request, nhóm này chỉ chiếm vài phần trăm lưu lượng nên biến mất khỏi bức tranh p95. Nếu Incident Commander (IC) tuyên bố dịch vụ đã khỏe chỉ vì biểu đồ tổng màu xanh, tổ chức có thể bỏ sót một sự cố ảnh hưởng nghiêm trọng đến một nhóm người dùng cụ thể.
+The checkout dashboard shows **system-wide p95 at only 180 ms**, well below the 400 ms alert threshold. Yet customers paying by card in one region are waiting **2.5 seconds** per action. Aggregated across all requests, this cohort makes up only a few percent of traffic and disappears from the overall p95 picture. If the Incident Commander (IC) declares the service healthy solely because the aggregate chart is green, the organization can miss an incident severely degrading a specific user group.
 
-Để tránh sai lầm đó, cần **đọc phân bố độ trễ** thay vì một giá trị trung bình, đồng thời **phân tách theo những nhóm người dùng và hành trình nghiệp vụ có ý nghĩa**. Phân tích này phải được kết hợp với số lượng mẫu, tỷ lệ thất bại, timeout và kết quả giao dịch thực tế.
+To avoid that mistake, you must **read latency distributions** rather than a single average, while **segmenting by meaningful user cohorts and business journeys**. This analysis must be paired with sample counts, failure rates, timeouts, and actual transaction outcomes.
 
-Bài học thuộc chương **Sự cố hiệu năng** trong module **DEVOPS_INCIDENT_MANAGEMENT**. Kiến thức sẽ được đặt trong toàn bộ quy trình quản lý sự cố: phát hiện, xác minh mức ảnh hưởng, phân cấp severity, tổ chức Incident Command, điều tra, giảm thiểu, xác nhận khôi phục, truyền thông tình huống khẩn cấp, viết postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó.
+This lesson belongs to the **Performance Incidents** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The concepts sit within the full incident management lifecycle: detection, impact verification, severity classification, Incident Command, investigation, mitigation, recovery verification, emergency communication, blameless postmortems, runbook improvements, and response drills.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Giải thích chính xác ý nghĩa của **p50, p90, p95, p99**, điểm đo và tập mẫu dùng để tính.
-2. Tính phân vị đơn giản, nhận diện **tail latency** và những trường hợp p95 tổng che giấu nhóm người dùng nhỏ.
-3. Chọn nhóm phân tích theo vùng, tenant, thiết bị, phiên bản, loại giao dịch hoặc phương thức thanh toán mà không tạo nhãn có số lượng giá trị quá lớn.
-4. Phân biệt thay đổi hiệu năng thật với **thay đổi cơ cấu lưu lượng**, mẫu quá ít, thiếu telemetry và request timeout không được ghi vào histogram.
-5. Viết truy vấn/thiết kế dashboard tham khảo, triage sự cố theo phân đoạn và chỉ xác nhận phục hồi sau khi kiểm tra **toàn bộ nhóm từng bị ảnh hưởng**.
+1. Accurately explain **p50, p90, p95, and p99**, measurement points, and the sample sets used to calculate them.
+2. Compute simple percentiles, spot **tail latency**, and identify cases where aggregate p95 hides small user groups.
+3. Choose segmentation dimensions by region, tenant, device, version, transaction type, or payment method without creating high-cardinality labels.
+4. Distinguish genuine performance changes from **traffic mix shifts**, small samples, missing telemetry, and timed-out requests omitted from histograms.
+5. Write reference queries/dashboard layouts, triage incidents by cohort, and confirm recovery only after verifying **every previously affected group**.
 
-## 1. Độ trễ và phân vị trả lời điều gì?
+## 1. What Do Latency and Percentiles Answer?
 
-**Latency** là khoảng thời gian từ một điểm bắt đầu đến một điểm kết thúc được định nghĩa cho một request hoặc thao tác. Chẳng hạn, với checkout, có thể đo từ lúc client gửi yêu cầu cho đến khi nhận được kết quả, hoặc từ lúc gateway nhận HTTP request cho đến khi trả response. Hai khoảng này **không luôn giống nhau**.
+**Latency** is the elapsed time from a defined start point to a defined end point for a request or operation. For checkout, for example, it may be measured from when the client sends the request until it receives a response, or from when the gateway receives the HTTP request until it returns the response. Those two intervals are **not always identical**.
 
-Khi đo nhiều request, một con số trung bình không diễn đạt được phân bố. Ví dụ 99 giao dịch mất 100 ms nhưng một giao dịch mất 10 giây: phần lớn khách hàng rất nhanh, còn người gặp request chậm có thể coi dịch vụ không sử dụng được.
+When measuring many requests, a single average fails to represent the distribution. For example, 99 transactions take 100 ms while one takes 10 seconds: most customers see fast responses, while anyone hitting the slow request may consider the service unusable.
 
-**Phân vị (percentile/quantile)** mô tả một ngưỡng trong phân bố dữ liệu quan sát:
+**Percentiles (quantiles)** describe thresholds within an observed data distribution:
 
-| Phân vị | Cách đọc thông thường | Dùng để nhìn |
+| Percentile | Standard Reading | What It Reveals |
 |---|---|---|
-| **p50 / median** | Khoảng 50% mẫu có latency không vượt quá ngưỡng p50. | Trải nghiệm điển hình của phần giữa phân bố. |
-| **p90** | Khoảng 90% mẫu không vượt quá ngưỡng p90. | Nhóm request chậm hơn mức phổ biến. |
-| **p95** | Khoảng 95% mẫu không vượt quá ngưỡng p95. | Đuôi chậm, thường hữu ích khi theo dõi dịch vụ tương tác. |
-| **p99** | Khoảng 99% mẫu không vượt quá ngưỡng p99. | Nhóm rất chậm, có thể nhạy với stall, timeout và sample nhỏ. |
-| **Maximum** | Thời gian lớn nhất quan sát được. | Ngoại lệ cực đoan; dễ dao động và phụ thuộc kích thước mẫu. |
+| **p50 / median** | Roughly 50% of samples have latency at or below p50. | Typical experience in the middle of the distribution. |
+| **p90** | Roughly 90% of samples are at or below p90. | Requests slower than the common baseline. |
+| **p95** | Roughly 95% of samples are at or below p95. | Slow tail, often useful for monitoring interactive services. |
+| **p99** | Roughly 99% of samples are at or below p99. | Very slow group; sensitive to stalls, timeouts, and small samples. |
+| **Maximum** | Largest observed duration. | Extreme outliers; noisy and dependent on sample size. |
 
-Nếu **p95 = 800 ms**, cách hiểu đúng là *ngưỡng phân vị thứ 95 trong tập mẫu được đo khoảng 800 ms*. Không có nghĩa **mọi** request chậm nhất mất 800 ms; nhóm còn lại có thể chậm hơn nhiều. Nó cũng không trực tiếp nói “95% người dùng hài lòng”, vì một người có thể tạo nhiều request và kết quả có thể là lỗi.
+If **p95 = 800 ms**, the accurate reading is *the 95th percentile threshold in the measured sample is approximately 800 ms*. It does **not** mean the slowest requests take 800 ms; the remaining 5% can be much slower. Nor does it directly mean “95% of users are happy,” since one user can generate multiple requests and responses may still be errors.
 
-### Phân vị không phải tỷ lệ thành công
+### Percentiles Are Not Success Rates
 
-Phân vị là thống kê về **thời gian**, còn tỷ lệ thành công là thống kê về **kết quả**. Một dịch vụ trả 503 trong 15 ms có thể có p95 rất thấp nhưng tỷ lệ lỗi cao. Một dịch vụ có p95 chậm nhưng trả thành công đầy đủ vẫn có thể gây ảnh hưởng nếu người dùng bỏ thao tác hoặc vượt deadline.
+Percentiles summarize **time**, whereas success rates summarize **outcomes**. A service returning 503 in 15 ms can show an extremely low p95 alongside a high error rate. Conversely, a service with slow p95 that eventually succeeds can still cause impact if users abandon operations or miss deadlines.
 
-Vì vậy, trong incident phải đo ít nhất:
+Therefore, during an incident, measure at least:
 
-- **Thời gian** của request/giao dịch, ghi rõ client hay server, success hay mọi kết quả.
-- **Kết quả** thành công, thất bại, timeout, cancellation hoặc đang chờ.
-- **Số lượng mẫu** và số người dùng/giao dịch hợp lệ trong từng nhóm.
-- **Thời hạn nghiệp vụ**: một giao dịch trả thành công sau 30 giây có thể không còn hữu ích nếu mục tiêu là phản hồi trước 3 giây.
+- **Duration** of requests/transactions, explicitly noting client vs server and success vs all outcomes.
+- **Outcomes**: success, failure, timeout, cancellation, or pending.
+- **Sample counts** and valid users/transactions per cohort.
+- **Business deadlines**: a transaction succeeding after 30 seconds may no longer be useful if the goal is a response under 3 seconds.
 
-## 2. Cách tính phân vị từ dữ liệu thô
+## 2. Computing Percentiles from Raw Data
 
-Với một tập số liệu độ trễ, trước tiên sắp xếp các quan sát từ nhỏ đến lớn. Một cách tính đơn giản là **nearest rank**:
+Given a set of latency values, first sort the observations from smallest to largest. One simple method is **nearest rank**:
 
 \[
 r=\lceil p\times n\rceil
 \]
 
-Trong đó \(p\) nằm từ 0 đến 1, \(n\) là số mẫu, \(r\) là vị trí 1-based trong dãy đã sắp xếp. Giá trị tại vị trí \(r\) được lấy làm phân vị. Đây là **một quy ước**; các thư viện thống kê có thể nội suy khác, vì thế kết quả ở tập nhỏ có thể không giống hoàn toàn.
+Where \(p\) ranges from 0 to 1, \(n\) is sample count, and \(r\) is the 1-based position in the sorted sequence. The value at position \(r\) is taken as the percentile. This is **one convention**; statistical libraries may interpolate differently, so results on small datasets may vary slightly.
 
-### Ví dụ tự tính với 20 request
+### Worked Example with 20 Requests
 
-Giả sử 20 request đã hoàn tất có latency:
+Suppose 20 completed requests have these latencies:
 
-| Vị trí sau sắp xếp | Số mẫu | Latency |
+| Sorted Position | Sample Count | Latency |
 |---|---:|---:|
 | 1–10 | 10 | 100 ms |
 | 11–15 | 5 | 120 ms |
 | 16–18 | 3 | 300 ms |
-| 19 | 1 | 1.500 ms |
-| 20 | 1 | 3.000 ms |
+| 19 | 1 | 1,500 ms |
+| 20 | 1 | 3,000 ms |
 
-Tính theo nearest rank:
+Using nearest rank:
 
 ~~~text
-p50: ceil(0,50 × 20) = 10  → 100 ms
-p90: ceil(0,90 × 20) = 18  → 300 ms
-p95: ceil(0,95 × 20) = 19  → 1.500 ms
-p99: ceil(0,99 × 20) = 20  → 3.000 ms
+p50: ceil(0.50 × 20) = 10  → 100 ms
+p90: ceil(0.90 × 20) = 18  → 300 ms
+p95: ceil(0.95 × 20) = 19  → 1,500 ms
+p99: ceil(0.99 × 20) = 20  → 3,000 ms
 ~~~
 
-**p50 chỉ 100 ms trong khi p95 là 1,5 giây và p99 là 3 giây.** Nếu chỉ xem median, người trực rất dễ bỏ qua nhóm thao tác bị chậm nghiêm trọng.
+**p50 is only 100 ms while p95 is 1.5 seconds and p99 is 3 seconds.** Looking only at the median makes it very easy for on-call to overlook severely delayed operations.
 
-Tuy nhiên, **20 mẫu là ít** để đánh giá ổn định một đuôi phân bố: p99 ở đây chính là mẫu lớn nhất. Khi thêm vài request, p99 có thể đổi mạnh. Vì vậy bên cạnh phân vị phải hiển thị **số mẫu, độ dài cửa sổ và tần suất sử dụng thật**.
+However, **20 samples are too few** to reliably judge a distribution tail: p99 here is simply the single maximum sample. Adding just a few requests can shift p99 sharply. Always display **sample count, window length, and real usage frequency** alongside percentiles.
 
-### Phân vị không cộng và không lấy trung bình trực tiếp
+### Percentiles Cannot Be Added or Averaged Directly
 
-- p95 của pod A và p95 của pod B **không thể cộng rồi chia hai** để có p95 toàn hệ thống.
-- p95 của 09:00–09:05 và 09:05–09:10 **không thể lấy trung bình** để coi là p95 của cả 10 phút.
-- p95 của hai nhóm người dùng có số request khác nhau **không thể lấy trung bình giản đơn** để đại diện cho mọi request hoặc mọi người dùng.
+- The p95 of pod A and the p95 of pod B **cannot be averaged** to obtain the system-wide p95.
+- The p95 of 09:00–09:05 and 09:05–09:10 **cannot be averaged** to represent the full 10-minute p95.
+- The p95 of two user cohorts with different request counts **cannot be simply averaged** to represent all requests or all users.
 
-Muốn tính p95 tổng, cần **phân bố hoặc cấu trúc tổng hợp có thể gộp**: các quan sát gốc, histogram có bucket tương thích hoặc kỹ thuật phác thảo phân bố hỗ trợ hợp nhất với sai số được hiểu rõ.
+To compute an aggregate p95, you need **mergeable distributions or summaries**: raw observations, histograms with compatible buckets, or distribution sketches supporting merging with known error bounds.
 
-## 3. p95 toàn hệ thống có thể che giấu một nhóm người dùng
+## 3. System-Wide p95 Can Hide a User Cohort
 
-Xét một cửa sổ có **10.000 request thành công** ở cùng endpoint checkout:
+Consider a window containing **10,000 successful requests** on the same checkout endpoint:
 
-| Nhóm | Số request | Phân bố độ trễ giả định | Tình trạng người dùng |
+| Cohort | Request Count | Hypothetical Latency Distribution | User Experience |
 |---|---:|---|---|
-| **A — thanh toán thông thường** | 9.500 (95%) | Tất cả không quá **200 ms**. | Phản hồi tốt. |
-| **B — thẻ tại vùng A** | 500 (5%) | Tất cả khoảng **2.500 ms**. | Mọi thao tác trong nhóm chậm rõ rệt. |
+| **A — standard payments** | 9,500 (95%) | All at or below **200 ms**. | Snappy responses. |
+| **B — card payments in region A** | 500 (5%) | All around **2,500 ms**. | Every operation in this group is visibly slow. |
 
-Theo cách tính nearest rank, quan sát thứ **9.500** trong cả 10.000 request vẫn thuộc nhóm A. Do đó **p95 toàn hệ thống không vượt 200 ms**, dù **100% request của nhóm B mất khoảng 2,5 giây**. p99 tổng có thể phản ánh nhóm B vì đuôi chậm chiếm 5% số request, nhưng nếu nhóm chịu ảnh hưởng chỉ chiếm 0,1% thì **cả p99 tổng cũng có thể không phát hiện được**.
+By nearest rank, observation **9,500** out of 10,000 still sits inside cohort A. Consequently, **overall p95 does not exceed 200 ms**, even though **100% of cohort B requests take ~2.5 seconds**. Aggregate p99 may reflect cohort B since the slow tail represents 5% of requests, yet if the impacted group accounts for only 0.1%, **even aggregate p99 can miss it**.
 
-Vì vậy một dashboard tổng màu xanh **không chứng minh mọi phân đoạn dịch vụ đều khỏe**.
+Thus, a green global dashboard **never proves every service segment is healthy**.
 
 ~~~mermaid
 flowchart LR
-    R["10.000 request checkout"] --> A["Nhóm A: 9.500 request<br/>≤ 200 ms"]
-    R --> B["Nhóm B: 500 request<br/>≈ 2.500 ms"]
-    A --> G["p95 toàn bộ ≤ 200 ms"]
+    R["10,000 checkout requests"] --> A["Cohort A: 9,500 requests<br/>≤ 200 ms"]
+    R --> B["Cohort B: 500 requests<br/>≈ 2,500 ms"]
+    A --> G["Overall p95 ≤ 200 ms"]
     B --> G
-    B --> H["p95 riêng nhóm B ≈ 2.500 ms"]
-    G --> I["Cảnh báo tổng có thể không kích hoạt"]
-    H --> J["Cần alert/SLI theo cohort"]
+    B --> H["Cohort B p95 ≈ 2,500 ms"]
+    G --> I["Global alert may not fire"]
+    H --> J["Cohort-level alert/SLI needed"]
 ~~~
 
-### Vì sao đây là vấn đề quản lý incident?
+### Why Is This an Incident Management Problem?
 
-Nhóm B có thể là một khu vực, phương thức thanh toán hoặc tenant quan trọng. Trong khi IC nhìn p95 chung và đánh **RESOLVED**, toàn bộ người dùng thuộc nhóm B vẫn bị ảnh hưởng. Ngoài độ trễ, nhóm này có thể có **tỷ lệ bỏ checkout** tăng, giao dịch timeout ở client hoặc nhiều lần retry.
+Cohort B could be a key region, payment method, or enterprise tenant. While the IC looks at aggregate p95 and marks **RESOLVED**, every user in cohort B remains impacted. Beyond latency, this cohort may experience rising **checkout abandonment**, client-side timeouts, or heavy retries.
 
-**Quy tắc thực hành:** Xem p95 tổng để hiểu xu hướng chung, nhưng **luôn xem các nhóm từng bị ảnh hưởng và những hành trình nghiệp vụ cốt lõi** trước khi quyết định mức độ nghiêm trọng hoặc phục hồi.
+**Practical rule:** Check overall p95 for macro trends, but **always inspect previously impacted cohorts and core business journeys** before deciding severity or recovery.
 
-## 4. Thay đổi cơ cấu lưu lượng có thể làm phân vị tổng “tốt lên” giả
+## 4. Traffic Mix Shifts Can Make Aggregate Percentiles “Improve” Falsely
 
-Một bẫy khó thấy hơn: **p95 tổng giảm dù mọi nhóm đều chậm hơn**. Đây là hiệu ứng tổng hợp do cơ cấu mẫu thay đổi, tương tự nghịch lý Simpson trong phân tích dữ liệu.
+A subtler trap: **overall p95 drops even though every cohort got slower**. This is an aggregation effect caused by changing sample composition, analogous to Simpson's paradox in data analysis.
 
-Giả sử có hai nhóm với latency đồng nhất trong mỗi nhóm:
+Suppose two cohorts each have uniform latency:
 
-| Giai đoạn | Nhóm nhanh A | Nhóm chậm B | p95 tổng (nearest rank) |
+| Period | Fast Cohort A | Slow Cohort B | Aggregate p95 (nearest rank) |
 |---|---|---|---:|
-| **Trước** | 900 request ở **100 ms** | 100 request ở **1.000 ms** | **1.000 ms** |
-| **Sau** | 980 request ở **120 ms** | 20 request ở **1.100 ms** | **120 ms** |
+| **Before** | 900 requests at **100 ms** | 100 requests at **1,000 ms** | **1,000 ms** |
+| **After** | 980 requests at **120 ms** | 20 requests at **1,100 ms** | **120 ms** |
 
-Trong cả hai nhóm, độ trễ **đều xấu đi**: A từ 100 → 120 ms; B từ 1.000 → 1.100 ms. Nhưng vì tỷ trọng nhóm B giảm từ 10% xuống 2%, quan sát thứ 950 trên 1.000 request ở giai đoạn sau thuộc nhóm A. p95 tổng vì vậy rơi từ 1.000 xuống 120 ms.
+In both cohorts, latency **got worse**: A moved from 100 → 120 ms; B moved from 1,000 → 1,100 ms. Yet because cohort B's share fell from 10% to 2%, observation 950 out of 1,000 in the second period falls inside cohort A. Aggregate p95 therefore plunges from 1,000 to 120 ms.
 
-Đây **không phải** bằng chứng mọi nhóm đã cải thiện. Có thể nhóm B ít request hơn vì người dùng đã bỏ thao tác, upstream chặn yêu cầu, hoặc cơ cấu khách hàng tự thay đổi.
+This is **not** proof that every cohort improved. Cohort B may have fewer requests because users abandoned the flow, upstream blocked requests, or customer mix shifted organically.
 
-### Cách phân tích đúng
+### How to Analyze Properly
 
-1. Giữ **cùng định nghĩa nhóm, endpoint, điểm đo và cách lọc success/error** giữa hai khoảng thời gian.
-2. So sánh **p50/p95/p99 của từng nhóm**, cùng số request và số người dùng/giao dịch thực sự.
-3. Xem **tỷ trọng lưu lượng** của các nhóm có đổi không; điều tra vì sao nhóm chậm giảm mẫu.
-4. Nếu cần hiểu tình trạng tổng trên một cơ cấu cố định, sử dụng **phân tích chuẩn hóa theo trọng số/cohort** với giả định minh bạch; đừng coi nó là phân vị thực tế của traffic mới.
-5. Kiểm tra các request **không hoàn tất** và tỷ lệ lỗi, vì một nhóm biến mất khỏi histogram có thể là dấu hiệu xấu hơn, không phải khỏe hơn.
+1. Keep **identical cohort definitions, endpoints, measurement points, and success/error filters** across periods.
+2. Compare **per-cohort p50/p95/p99**, alongside request counts and actual users/transactions.
+3. Check whether **traffic shares** shifted across cohorts; investigate why the slow group lost samples.
+4. If you need an aggregate view over a fixed composition, use **weighted/cohort-normalized analysis** with explicit assumptions; never present it as the live percentile of new traffic.
+5. Check **unfinished requests** and error rates, because a cohort vanishing from a histogram can signal worsening failure rather than health.
 
-**Đầu ra tốt của điều tra** không chỉ là câu “p95 giảm 88%”, mà là câu “p95 tổng giảm vì nhóm giao dịch chậm giảm tỷ trọng; p95 từng nhóm đều tăng, và nhóm B còn mất nhiều giao dịch hợp lệ”.
+**A strong investigation output** does not simply state “p95 dropped 88%,” but rather “aggregate p95 dropped because the slower transaction cohort shrank in share; per-cohort p95 worsened for both groups, and cohort B also lost valid transactions.”
 
-## 5. Chọn nhóm người dùng (cohort/segment) theo câu hỏi về tác động
+## 5. Choosing User Cohorts/Segments by Impact Questions
 
-Phân nhóm có giá trị khi giúp trả lời **ai bị ảnh hưởng, vì sao có sự khác nhau và cần kiểm chứng phục hồi ở đâu**. Không nên tạo vô hạn nhãn chỉ để có nhiều biểu đồ.
+Segmentation adds value when it answers **who is affected, why behavior differs, and where recovery must be verified**. Avoid creating unbounded labels just to generate more charts.
 
-| Chiều phân nhóm | Câu hỏi phục vụ incident | Rủi ro diễn giải |
+| Segmentation Dimension | Incident Question It Serves | Interpretation Risk |
 |---|---|---|
-| **Vùng địa lý / region / zone** | Có một khu vực mạng hoặc dependency đang chậm? | Khu vực do client khai báo có thể khác region backend thực nhận. |
-| **Tenant / phân khúc hợp đồng** | Một tenant quan trọng hoặc nhóm khách hàng có bị chậm toàn bộ? | ID tenant có thể có số lượng giá trị quá lớn và nhạy cảm. |
-| **Thiết bị / OS / trình duyệt** | Chỉ Android cũ hoặc Safari bị chậm do phía client? | Device mix, phiên bản và mạng có thể đồng biến. |
-| **Phiên bản ứng dụng / release / feature flag** | Một bản rollout hoặc nhóm canary bị ảnh hưởng? | Request của người dùng có thể chuyển qua nhiều phiên bản. |
-| **Loại mạng** | Người dùng mobile 3G/4G có chậm hơn broadband? | Phân loại mạng có thể không chính xác hoặc thay đổi theo phiên. |
-| **User journey / endpoint** | Checkout, login hay tìm kiếm bị chậm? | Một hành trình gồm nhiều request, không thể thay bằng một endpoint. |
-| **Phương thức thanh toán / loại nghiệp vụ** | Card, ví điện tử hay chuyển khoản bị chậm ở dependency nào? | Các phương thức có tần suất và deadline khác nhau. |
-| **Quy mô payload / loại yêu cầu** | Đơn lớn hoặc export dữ liệu bị chậm bất thường? | Nhóm yêu cầu lớn vốn có latency cao; cần baseline tương ứng. |
-| **Tài khoản mới/cũ hoặc cohort rollout** | Người dùng mới có gặp vấn đề trong bước kích hoạt? | Phải định nghĩa cohort ổn định, không gắn định danh cá nhân lên metric công khai. |
+| **Geography / region / zone** | Is one network area or regional dependency slow? | Client-reported region may differ from the backend region actually serving the request. |
+| **Tenant / contract tier** | Is one key tenant or customer segment uniformly slow? | Raw tenant IDs can create high cardinality and sensitivity concerns. |
+| **Device / OS / browser** | Are only older Android versions or Safari slow client-side? | Device mix, app versions, and networks often correlate. |
+| **App version / release / flag** | Is a rollout or canary group affected? | User requests may cross multiple service versions. |
+| **Network type** | Are 3G/4G mobile users slower than broadband users? | Network classification may be inaccurate or shift mid-session. |
+| **User journey / endpoint** | Is checkout, login, or search slow? | One journey spans multiple requests and cannot be represented by a single endpoint. |
+| **Payment method / operation type** | Which dependency slows down cards, e-wallets, or bank transfers? | Methods differ in frequency and business deadlines. |
+| **Payload size / request class** | Are large orders or data exports unusually slow? | Larger payloads naturally carry higher latency; compare against matching baselines. |
+| **New vs returning / rollout cohort** | Are new users hitting slowdowns during activation? | Define stable cohorts without putting PII into public metrics. |
 
-### 5.1. Ưu tiên cách phân nhóm có ý nghĩa nghiệp vụ
+### 5.1. Prioritize Business-Meaningful Segmentation
 
-Một nguyên tắc chọn nhóm là bắt đầu từ **đường đi người dùng** (checkout, đăng nhập, tạo đơn, gửi biên nhận), sau đó thêm những chiều giải thích được khác biệt (vùng, payment method, client version). Ví dụ:
+A good rule is to start from the **user journey** (checkout, login, order creation, receipt delivery), then add dimensions explaining differences (region, payment method, client version). For example:
 
-> “Checkout bằng thẻ của người dùng Android ở vùng A bị p95 cao” hữu ích để điều tra hơn “request trên pod-7 cao”, vì mô tả trực tiếp một trải nghiệm và mở ra so sánh giữa app version, mạng và payment provider.
+> “Card checkout for Android users in region A has elevated p95” is far more actionable for investigation than “requests on pod-7 are slow,” because it directly describes user experience and opens comparisons across app version, network, and payment provider.
 
-Không cần theo dõi mọi tổ hợp **region × tenant × device × route × version × payment method** như một series liên tục. Số tổ hợp có thể bùng nổ, tạo chi phí quan sát lớn và phân đoạn quá nhỏ, gây nhiễu. Duy trì các chiều ít giá trị trước; điều tra chuyên sâu theo request/log hoặc tracing có phân quyền khi cần.
+You do not need to track every combination of **region × tenant × device × route × version × payment method** as continuous time series. Combinatorial explosion drives huge observability costs and tiny noisy segments. Keep low-cardinality dimensions by default; drill down via authorized request logs or traces when needed.
 
-### 5.2. Phân nhóm theo request hay theo người dùng?
+### 5.2. Segment by Request or by User?
 
-Hai cách đo này khác nhau:
+These two views differ:
 
-- **Request-weighted p95:** 95% **request** trong tập mẫu nhanh hơn hoặc bằng ngưỡng; người dùng có nhiều request đóng góp nhiều hơn.
-- **Per-user experience:** mỗi người dùng hoặc phiên có kết quả riêng, ví dụ thời gian hoàn tất checkout của phiên hoặc số người dùng bị vượt deadline.
+- **Request-weighted p95:** 95% of **requests** in the sample are at or below threshold; heavy users contribute disproportionately.
+- **Per-user experience:** each user or session gets an outcome, such as session checkout completion time or count of users exceeding the deadline.
 
-Giả sử 10 người dùng rất tích cực tạo 9.000 request nhanh, 100 người dùng khác mỗi người chỉ làm 10 request rất chậm. Phân bố theo request có thể trông tốt hơn phân bố theo **số người bị ảnh hưởng**.
+Suppose 10 highly active users send 9,000 fast requests, while 100 other users each send 10 very slow requests. The request-weighted distribution looks far healthier than the distribution of **affected users**.
 
-Khi đánh severity, cần biết **số người dùng/giao dịch hợp lệ bị ảnh hưởng** nếu có khả năng đo, không chỉ request count. Dùng các định danh đã băm/ẩn danh và truy vấn trong hệ thống có quyền; **không đưa raw user_id, email, số điện thoại hoặc payment token vào nhãn metric**.
+When assessing severity, estimate **affected users/valid transactions** if measurable, not just request counts. Use hashed/anonymized identifiers inside access-controlled analytics; **never place raw `user_id`, email, phone number, or payment tokens into metric labels**.
 
-### 5.3. Giữ cohort ổn định trong so sánh
+### 5.3. Keep Cohort Definitions Stable Across Comparisons
 
-Để so trước/sau mitigation, định nghĩa nhóm phải nhất quán. Một người dùng đổi vùng xử lý vì failover sẽ tạo thay đổi dữ liệu ở hai nhóm. Nếu không ghi nhận routing/assignment tại thời điểm request, người trực có thể tưởng vùng A phục hồi chỉ vì request chuyển hết sang vùng B.
+To compare pre- and post-mitigation, cohort definitions must stay consistent. A user routed to another region during failover shifts samples between two cohorts. Without recording routing/assignment at request time, on-call may assume region A recovered simply because all requests shifted to region B.
 
-Với rollout theo phần trăm, ghi rõ cohort được xác định từ **feature flag tại thời điểm thao tác**, không gán tất cả lịch sử vào phiên bản hiện tại của người dùng.
+For percentage rollouts, ensure cohorts reflect the **feature flag at operation time**, rather than retroactively attributing all historical traffic to a user's current version.
 
-## 6. Độ trễ phải được đo đúng đoạn hành trình
+## 6. Latency Must Be Measured on the Right Journey Segment
 
-Một request có nhiều mốc:
+A request passes multiple milestones:
 
 ~~~text
-Client bắt đầu thanh toán
+Client initiates payment
     → DNS/TLS/network
-    → API gateway nhận request
-    → chờ admission/queue
-    → checkout app xử lý
-    → gọi payment provider
-    → app trả HTTP response
-    → client nhận response
-    → kết quả nghiệp vụ được ghi nhận/đối soát
+    → API gateway receives request
+    → waits in admission/queue
+    → checkout app processes
+    → calls payment provider
+    → app returns HTTP response
+    → client receives response
+    → business outcome recorded/reconciled
 ~~~
 
-### Các loại latency thường gặp
+### Common Latency Measurements
 
-| Phép đo | Bắt đầu → kết thúc | Phát hiện tốt điều gì? |
+| Measurement | Start → End | Best at Detecting |
 |---|---|---|
-| **Client-perceived** | Người dùng bắt đầu → thấy kết quả hoặc timeout. | Mạng, thiết bị, gateway và trải nghiệm tổng. |
-| **Server HTTP request** | Gateway/app nhận → trả response. | Chậm tại biên hoặc trong backend, tùy điểm instrument. |
-| **Dependency span** | App gọi DB/vendor → nhận kết quả/lỗi. | Thành phần downstream hoặc pool wait. |
-| **Queue waiting time** | Message vào queue → worker bắt đầu xử lý. | Backlog, giới hạn concurrency và nghẽn admission. |
-| **Worker processing duration** | Worker bắt đầu → hoàn tất job. | Công việc bản thân chậm hay chỉ đợi lâu. |
-| **Business completion time** | Người dùng yêu cầu → đơn/giao dịch hoàn tất đúng. | HTTP 200/202 nhưng nghiệp vụ xử lý bất đồng bộ còn chậm. |
+| **Client-perceived** | User starts → sees result or timeout. | Network, device, gateway, and overall UX. |
+| **Server HTTP request** | Gateway/app receives → returns response. | Edge or backend delays, depending on instrumentation placement. |
+| **Dependency span** | App calls DB/vendor → receives result/error. | Downstream components or connection pool waits. |
+| **Queue waiting time** | Message enqueued → worker starts processing. | Backlog, concurrency limits, and admission congestion. |
+| **Worker processing duration** | Worker starts → finishes job. | Whether execution itself is slow vs waiting in queue. |
+| **Business completion time** | User requests → order/transaction completes properly. | Fast HTTP 200/202 masking slow asynchronous business processing. |
 
-**Không nên so p95 client với p95 server rồi lấy hiệu để kết luận p95 network.** Phân vị của hiệu số **không bằng** hiệu hai phân vị; hai tập request có thể không trùng nhau. Muốn phân rã latency, dùng tracing được liên kết trên cùng request hoặc thu thập thời gian từng pha với điểm đo tương thích.
+**Never subtract server p95 from client p95 to claim that is “network p95.”** The percentile of a difference **does not equal** the difference of two percentiles, and the underlying request sets may not even match. To decompose latency, use linked distributed tracing on the same requests or phase timings from compatible instrumentation.
 
-### Khi p95 app khỏe nhưng người dùng chậm
+### When App p95 Is Healthy Yet Users Wait
 
-Một số nguyên nhân có thể là:
+Possible causes include:
 
-- Request bị chờ ở CDN/gateway hoặc kết nối mạng trước khi tới app.
-- Client retry hoặc phải thực hiện nhiều API call cho một checkout.
-- Ứng dụng trả 202 Accepted nhanh nhưng queue hoàn tất giao dịch chậm.
-- Nhóm app version cũ diễn giải response sai, làm UI chờ lâu.
-- Requests chậm nhất bị timeout/cancel và **không xuất hiện trong histogram success-only**.
+- Requests stall at CDN/gateway or over the network before reaching the app.
+- Clients retry or execute multiple sequential API calls for one checkout.
+- The app returns 202 Accepted quickly while the transaction completion queue lags.
+- Older app versions misinterpret responses, causing UI stalls.
+- The slowest requests time out or cancel and **disappear from success-only histograms**.
 
-Vì thế nhóm người dùng cần được xác định ở **điểm đo mà sự cố thật sự biểu hiện**. Nếu chỉ có server metrics, ghi rõ giới hạn đó.
+Cohorts must therefore be measured at **the point where the incident actually manifests**. If only server metrics exist, document that limitation explicitly.
 
-## 7. Timeout, lỗi và “mẫu bị mất” làm sai phân vị như thế nào?
+## 7. How Timeouts, Errors, and “Missing Samples” Distort Percentiles
 
-Nhiều histogram ghi thời gian khi request **kết thúc**. Nếu 100 request bắt đầu, 70 request trả nhanh và 30 request còn đang đợi hoặc bị client timeout mà server không quan sát được, p95 của 70 response có thể vẫn rất thấp.
+Many histograms record duration only when a request **completes**. If 100 requests start, 70 return quickly, and 30 remain pending or hit client-side timeouts unobserved by the server, p95 of the 70 responses stays very low.
 
-Đây là nguy cơ **thiên lệch mẫu**: request chậm nhất không có mặt trong dữ liệu mà người trực đang dùng.
+This is **survivor bias**: the slowest requests are absent from the dataset on-call is reading.
 
-### 7.1. Những trường hợp cần kiểm tra
+### 7.1. Cases to Inspect
 
-1. **Chỉ lọc outcome=success:** request trả 5xx và timeout không thuộc histogram, khiến p95 success trông đẹp khi availability sụp.
-2. **Request còn in-flight:** chưa có kết quả nên chưa được đếm vào completion latency của cửa sổ.
-3. **Client hủy trước khi server trả:** app có thể ghi cancellation khác hoặc không ghi; cần RUM/edge/trace.
-4. **Telemetry sampling:** tracing lấy mẫu thấp có thể bỏ sót các giao dịch hiếm; phải xem tỷ lệ lấy mẫu và phương pháp thu.
-5. **Coordinated omission trong load test:** bộ phát tải dừng gửi request mới trong lúc chờ kết quả có thể bỏ qua thời gian chờ mà hệ thống thực sẽ gặp; cần cách phát tải và đo phù hợp với nhu cầu.
-6. **Không còn lưu lượng:** p95 không tồn tại hoặc không đủ mẫu, **không thể diễn giải là 0 ms/đã khỏe**.
+1. **Filtering only `outcome=success`:** 5xx responses and timeouts vanish from the histogram, keeping success p95 rosy even as availability collapses.
+2. **In-flight requests:** not yet completed, so omitted from completion latency in the current window.
+3. **Client cancellations before server reply:** apps may record cancellations differently or omit them; check RUM/edge/traces.
+4. **Telemetry sampling:** low trace sampling rates can miss rare transactions; check sampling rules and collection methods.
+5. **Coordinated omission in load tests:** load generators that pause sending new requests while waiting for prior replies hide wait times real traffic encounters; match generation and measurement to actual demand.
+6. **Zero remaining traffic:** p95 is undefined or sample-starved; **never interpret as 0 ms or healthy**.
 
-### 7.2. Kết hợp latency với deadline success
+### 7.2. Combining Latency with Deadline Success
 
-Với một luồng nghiệp vụ, có thể định nghĩa một **good event**:
+For a business flow, define a **good event**:
 
-> “Một logical checkout hợp lệ được xác nhận thành công, dữ liệu đúng và hoàn tất trong vòng 3 giây tính từ thao tác người dùng.”
+> “A valid logical checkout is confirmed successfully with accurate data and completes within 3 seconds of the user action.”
 
-Khi đó:
+Then:
 
 \[
 \text{Good-event ratio}
-=\frac{\text{số logical checkout đạt điều kiện}}{\text{số logical checkout hợp lệ}}
+=\frac{\text{logical checkouts meeting criteria}}{\text{eligible logical checkouts}}
 \]
 
-Phép đo này bao gồm **thời gian và kết quả**, tránh tình trạng p95 success-only đẹp khi rất nhiều giao dịch không bao giờ hoàn tất. Ngưỡng 3 giây là **ví dụ**, phải dựa trên SLO và kỳ vọng nghiệp vụ thực.
+This metric combines **time and outcome**, avoiding green success-only p95 while many transactions never finish. The 3-second threshold is **illustrative** and must match actual SLOs and business expectations.
 
-Nếu một thao tác được retry năm lần, cần quy định rõ đó là **một logical operation** hay năm HTTP attempts để không đếm sai mẫu số. Ngoài ratio, theo dõi **timeout, error, cancellation, in-flight và backlog** theo từng cohort.
+If an operation retries five times, define clearly whether that counts as **one logical operation** or five HTTP attempts so the denominator stays accurate. Alongside the ratio, track **timeouts, errors, cancellations, in-flight count, and backlog** per cohort.
 
-## 8. Mẫu nhỏ, độ tin cậy và nhóm ít lưu lượng
+## 8. Small Samples, Confidence, and Low-Traffic Cohorts
 
-Theo dõi p99 cho cohort chỉ có 7 request/giờ dễ dẫn đến cảnh báo dao động. Nếu một request chậm bất thường, percentile gần đuôi có thể nhảy mạnh; nếu không có request, percentile có thể không xuất hiện.
+Monitoring p99 for a cohort receiving only 7 requests/hour creates noisy alerts. One unusually slow request makes tail percentiles jump wildly; zero requests make percentiles disappear.
 
-| Tình trạng dữ liệu | Có thể kết luận | Không nên kết luận |
+| Data State | Valid Conclusion | Invalid Conclusion |
 |---|---|---|
-| **Nhiều mẫu đại diện, telemetry đủ** | Phân vị có thể dùng để xem xu hướng trong đúng cohort. | Phân vị chứng minh root cause hoặc mọi người dùng đều khỏe. |
-| **Ít mẫu** | Một vài request có độ trễ cao/thấp; cần thêm tín hiệu. | p99 đang “tăng chắc chắn” hoặc “đã về bình thường”. |
-| **Không có mẫu** | Chưa có dữ liệu latency cho cửa sổ hiện tại. | Dịch vụ khỏe vì p95 rỗng/0. |
-| **Chỉ ghi success, timeout tăng** | Nhóm request thành công còn được phục vụ với latency nào đó. | Cả nhóm người dùng đã phục hồi. |
-| **Sampling/đường thu thập lỗi** | Khả năng quan sát bị hạn chế. | Không có sự cố vì dashboard không đỏ. |
+| **Large representative sample, healthy telemetry** | Percentiles show trends within that cohort. | Percentiles prove root cause or global health. |
+| **Small sample** | A few requests show high/low latency; gather more signals. | p99 is “definitely spiking” or “back to normal.” |
+| **No samples** | No latency data exists for the current window. | Service is healthy because p95 is blank/0. |
+| **Success-only recording, timeouts rising** | Surviving successful requests completed at some latency. | The entire cohort has recovered. |
+| **Sampling/pipeline drop** | Observability visibility is degraded. | No incident because dashboards aren't red. |
 
-### Cách xử lý nhóm nhỏ
+### Handling Small Cohorts
 
-- Hiển thị **sample count** bên cạnh p95/p99 và **thời gian quan sát**.
-- Kết hợp **synthetic transactions** theo vùng, route hoặc payment method trọng yếu.
-- Theo dõi **số lỗi tuyệt đối**, deadline misses, phản ánh khách hàng và dữ liệu nghiệp vụ.
-- Dùng cửa sổ dài hơn hoặc kiểm tra một **chu kỳ nghiệp vụ có ý nghĩa**, nhưng không để điều này trì hoãn phản ứng trước một rủi ro dữ liệu nghiêm trọng.
-- Khi báo cáo “không đủ mẫu”, chỉ định owner kiểm tra hoặc thực hiện phép đo chủ động.
-- Đánh severity theo **tác động/rủi ro thực tế**, không dùng một ngưỡng min-samples để loại bỏ hoàn toàn một nhóm khách hàng quan trọng.
+- Display **sample count** and **observation window** next to p95/p99.
+- Combine with **synthetic transactions** covering key regions, routes, or payment methods.
+- Track **absolute error counts**, deadline misses, customer reports, and business ledger data.
+- Use longer windows or observe a **meaningful business cycle**, without letting this delay urgent action on severe data risks.
+- When reporting “insufficient samples,” assign an owner to verify or trigger controlled active probes.
+- Classify severity by **actual impact and risk**, never discarding an important customer cohort via a blanket min-samples cutoff.
 
-**Một request sai số dư** có thể cần ứng phó khẩn cấp dù không đủ 100 mẫu để tính p95 ổn định. Tiêu chí percentile và tiêu chí an toàn dữ liệu không được hoán đổi cho nhau.
+**A single wrong balance update** can require urgent response even without 100 samples for a stable p95. Percentile stability rules and data-safety rules are not interchangeable.
 
-## 9. Thiết kế dữ liệu observability theo nhóm
+## 9. Designing Cohort-Aware Observability Data
 
-Để phân tích được, mỗi metric hoặc sự kiện cần thông tin về **đường đo, outcome, thời gian, nhóm và phiên bản**.
+To support cohort analysis, each metric or event needs context on **measurement boundary, outcome, duration, cohort, and version**.
 
-### 9.1. Ví dụ sự kiện cho phân tích ngoại tuyến
+### 9.1. Example Event Schema for Offline Analysis
 
 ~~~yaml
 event_id: req-9fc2
@@ -298,16 +298,16 @@ duration_ms: 2560
 latency_measurement: client_to_result
 outcome: success
 within_business_deadline: false
-trace_reference: 'Trace đã được phân quyền'
+trace_reference: 'Access-controlled trace reference'
 ~~~
 
-Đây chỉ là **mẫu schema học tập**; trong hệ thống thật, event ID và trace reference phải bảo đảm quyền truy cập, không nhúng thông tin giao dịch có thể nhận diện cá nhân vào telemetry không được bảo vệ.
+This is an **educational schema sample**; in production, event IDs and trace references must enforce access controls, and personally identifiable transaction details must not enter unprotected telemetry.
 
-Trường **duration_ms** chỉ có ý nghĩa khi **latency_measurement** nêu rõ điểm đầu/cuối. Nếu đường đo đổi từ server-side sang client-side trong một đợt deploy, đường biểu đồ tăng không chắc là regression thực.
+The `duration_ms` field is meaningful only when `latency_measurement` specifies start and end points. If instrumentation shifts from server-side to client-side in a deployment, a chart jump may not represent a real regression.
 
-### 9.2. Metric labels nên có số giá trị hữu hạn
+### 9.2. Metric Labels Should Have Bounded Cardinality
 
-Ví dụ các nhãn phù hợp cho histogram liên tục:
+Example bounded labels for continuous histograms:
 
 ~~~text
 service=checkout
@@ -318,20 +318,20 @@ app_version_cohort=v2
 outcome=success
 ~~~
 
-Không đưa **raw user_id, order_id, email, session_id, token hay trace_id** vào labels của metric time-series có cardinality lớn. Nhu cầu điều tra riêng một tenant có thể được đáp ứng bằng phân nhóm tenant theo mức đủ khái quát, truy vấn log/traces có phân quyền hoặc một tập dữ liệu phân tích chuyên biệt, tùy hệ thống.
+Keep **raw `user_id`, `order_id`, email, `session_id`, tokens, or `trace_id`** out of high-cardinality time-series labels. Tenant-specific investigation can use coarse tenant tiers, access-controlled log/trace queries, or dedicated analytics datasets depending on system architecture.
 
-**Phân đoạn quá nhiều chiều** có thể khiến mỗi cohort chỉ có vài request, làm percentile nhiễu và tăng tải hệ thống monitoring. Nên chọn dashboard mặc định theo **journey + region**, và bật drill-down theo payment method/version khi có dấu hiệu.
+**Over-segmenting too many dimensions** leaves each cohort with too few requests, making percentiles noisy and straining monitoring infrastructure. Default dashboards to **journey + region**, enabling drill-down by payment method/version when signals diverge.
 
-## 10. Tính p95 theo nhóm trong Prometheus: ví dụ tham khảo
+## 10. Computing Per-Cohort p95 in Prometheus: Reference Examples
 
-Ví dụ giả định hệ thống có metric **histogram cổ điển** với đơn vị giây:
+Assume a system exposes **classic histogram** metrics in seconds:
 
-- **http_request_duration_seconds_bucket** với nhãn **le**, service, route, region, payment_method, outcome.
-- **http_request_duration_seconds_count** với cùng nhãn ngoại trừ **le**.
+- `http_request_duration_seconds_bucket` with labels `le`, `service`, `route`, `region`, `payment_method`, `outcome`.
+- `http_request_duration_seconds_count` with the same labels except `le`.
 
-Những tên này chỉ là **giả định để minh họa PromQL**. Cần kiểm tra instrumentation, bucket, nhãn và semantics của metric thật; các truy vấn không thể dùng nguyên xi nếu schema khác.
+These names are **hypothetical for illustrating PromQL**. Verify real instrumentation, buckets, labels, and semantics; queries cannot be pasted verbatim if schemas differ.
 
-### 10.1. p95 của request thành công theo vùng và phương thức
+### 10.1. Successful-Request p95 by Region and Payment Method
 
 ~~~promql
 histogram_quantile(
@@ -346,9 +346,9 @@ histogram_quantile(
 )
 ~~~
 
-Với histogram cổ điển, phải **giữ nhãn le** trong phép gộp bucket. Hàm trả latency **đơn vị giây** vì histogram được instrument bằng giây. Nhãn **region** và **payment_method** giữ lại để hiển thị p95 riêng cho từng cohort.
+With classic histograms, you must **preserve the `le` label** when summing buckets. The function returns latency **in seconds** because the histogram is instrumented in seconds. Keeping `region` and `payment_method` outputs a separate p95 per cohort.
 
-### 10.2. p95 chung cho cùng endpoint
+### 10.2. Overall p95 for the Same Endpoint
 
 ~~~promql
 histogram_quantile(
@@ -363,9 +363,9 @@ histogram_quantile(
 )
 ~~~
 
-Hai truy vấn **không tương đương** về ý nghĩa. Truy vấn thứ hai trộn các cohort, có thể làm mờ một nhóm chậm ít lưu lượng. Không dùng truy vấn tổng thay cho quyết định phục hồi của nhóm đã biết bị ảnh hưởng.
+These two queries are **not semantically equivalent**. The second mixes cohorts and can obscure a slow, lower-volume group. Never substitute the aggregate query when deciding recovery for a known impacted cohort.
 
-### 10.3. Đếm mẫu thành công theo cùng cohort
+### 10.3. Counting Successful Samples per Cohort
 
 ~~~promql
 sum by (region, payment_method) (
@@ -377,11 +377,11 @@ sum by (region, payment_method) (
 )
 ~~~
 
-Hiển thị **count** bên cạnh p95. Nếu nhóm không có traffic, không coi “không có p95” là đã phục hồi. Đếm ở đây chỉ áp dụng cho **request thành công đã được ghi nhận**. Cần dashboard riêng cho failure, timeout, cancelled, offered/accepted và logical checkout outcome.
+Display **count** alongside p95. If a cohort has zero traffic, never treat “missing p95” as recovered. Here, counts cover only **recorded successful requests**. Maintain separate panels for failures, timeouts, cancellations, offered/accepted load, and logical checkout outcomes.
 
-### 10.4. Tỷ lệ đạt deadline cho logical operations
+### 10.4. On-Time Deadline Ratio for Logical Operations
 
-Nếu có counter **checkout_logical_attempts_total** được cập nhật đúng **một lần cho mỗi logical checkout đã có kết quả cuối cùng**, cùng nhãn region/payment_method và **within_deadline**:
+If a counter `checkout_logical_attempts_total` increments exactly **once per logical checkout reaching a final outcome**, labeled by `region`, `payment_method`, and `within_deadline`:
 
 ~~~promql
 sum by (region, payment_method) (
@@ -395,21 +395,21 @@ sum by (region, payment_method) (
 )
 ~~~
 
-Truy vấn này có giá trị **chỉ khi** counter thật được thiết kế theo định nghĩa trên: mọi kết quả cuối cùng hợp lệ đều có mặt, không ghi mỗi HTTP retry thành một logical operation và thời gian đo theo cùng điểm đầu/cuối. Denominator bằng 0 hoặc thiếu dữ liệu phải hiển thị **unknown/insufficient data**, không tô xanh.
+This query is valid **only when** the underlying counter matches that definition: all eligible final outcomes appear, HTTP retries are not counted as separate logical operations, and duration uses consistent start/end points. Zero denominators or missing data must render as **unknown/insufficient data**, never green.
 
-### 10.5. Bẫy histogram
+### 10.5. Histogram Traps
 
-1. **Bucket resolution:** histogram_quantile ước lượng giữa các rìa bucket; nếu bucket quá thưa quanh SLO, p95 có thể có sai số đáng kể.
-2. **Đơn vị:** metric duration_seconds cho kết quả giây; khi muốn hiển thị ms phải chuyển đổi nhất quán.
-3. **Bucket compatibility:** chỉ gộp histogram có rìa bucket, đơn vị và ngữ nghĩa cùng loại.
-4. **Không lấy average p95 per pod:** gộp bucket trước rồi mới tính phân vị.
-5. **Không tự so success-only p95 với mọi request:** bộ lọc khác nhau tạo tập mẫu khác nhau.
-6. **Native histogram/sketch:** có thể hỗ trợ ước lượng và cách gộp khác; cần hiểu sai số và cú pháp của hệ thống đang dùng, không áp dụng mù công thức histogram cổ điển.
-7. **Scrape gap/reset:** mất dữ liệu hoặc counter reset có thể làm số mẫu bất thường; kiểm tra telemetry health.
+1. **Bucket resolution:** `histogram_quantile` interpolates across bucket edges; sparse buckets around the SLO introduce noticeable p95 error.
+2. **Units:** `duration_seconds` outputs seconds; convert consistently if displaying milliseconds.
+3. **Bucket compatibility:** aggregate histograms only when bucket boundaries, units, and semantics match.
+4. **Never average per-pod p95:** sum buckets first, then calculate the quantile.
+5. **Never compare success-only p95 directly against all-request p95:** differing filters create non-comparable sample sets.
+6. **Native histograms/sketches:** use different estimation and merging semantics; verify error bounds and syntax rather than blindly applying classic histogram formulas.
+7. **Scrape gaps/resets:** dropped scrapes or counter resets skew sample counts; verify telemetry pipeline health.
 
-## 11. Phân tích ngoại tuyến bằng SQL khi cần kiểm tra cohort
+## 11. Offline SQL Analysis for Deep Cohort Checks
 
-Khi có sự cố mà dashboard mặc định không chia đủ chiều, bảng request events hoặc RUM events có phân quyền có thể giúp điều tra. Ví dụ **SQL kiểu PostgreSQL**, giả định dữ liệu request hoàn tất đã có trong bảng **request_events**:
+When default dashboards lack a needed dimension during an incident, access-controlled request-event or RUM tables can help investigate. Example **PostgreSQL-style SQL**, assuming completed request data sits in `request_events`:
 
 ~~~sql
 SELECT
@@ -429,401 +429,401 @@ GROUP BY region, payment_method
 ORDER BY sample_count DESC;
 ~~~
 
-**PERCENTILE_CONT** có thể **nội suy giữa các quan sát**, nên không nhất thiết cho cùng kết quả nearest rank ở mục 2. Cần nhất quán thuật toán giữa các kỳ và công cụ khi so.
+`PERCENTILE_CONT` may **interpolate between observations**, so it will not always match the nearest-rank values in Section 2. Keep calculation methods consistent across comparisons and tools.
 
-**Giới hạn của truy vấn:** nó chỉ xem request **thành công đã hoàn tất trong cửa sổ theo completed_at**; không đo đầy đủ timeout, in-flight hoặc những giao dịch không bao giờ hoàn tất. Phần điều tra tiếp nên đối chiếu với **ingress events, client outcomes, cancellation và business operation IDs**. Nếu duration phía client và server khác định nghĩa, không trộn chung trong một phân bố.
+**Query limitations:** it inspects only **successful requests completed within the `completed_at` window**; it misses timeouts, in-flight requests, and transactions that never finish. Follow up by cross-checking **ingress events, client outcomes, cancellations, and business operation IDs**. Never mix client and server durations in the same distribution if their boundaries differ.
 
-### Đếm số người dùng bị tác động khác với số request
+### Counting Affected Users Differs from Counting Requests
 
-Khi được phép xử lý dữ liệu định danh đã bảo vệ, có thể tính **số phiên/người dùng bị vượt deadline** hoặc **tỷ lệ logical checkouts thất bại theo cohort**. Việc này cần phương pháp khử trùng và quản lý quyền riêng tư riêng, không thể suy ra từ **COUNT(*)** của bảng HTTP request.
+Where authorized to query protected identifiers, compute **sessions/users exceeding deadlines** or **logical checkout failure rate per cohort**. This requires dedicated deduplication and privacy controls and cannot be inferred from `COUNT(*)` on an HTTP request table.
 
-## 12. Thiết kế dashboard phát hiện sự cố theo nhóm
+## 12. Designing Dashboards to Detect Cohort Incidents
 
-Một trang theo dõi phục vụ Incident Command nên có **bức tranh tổng, danh sách cohort quan trọng và khả năng đi sâu**:
+An Incident Command dashboard should pair **an aggregate view, critical cohorts, and drill-down capability**:
 
-| Khối dashboard | Hiển thị | Mục đích |
+| Dashboard Panel | Displays | Purpose |
 |---|---|---|
-| **Toàn cảnh user journey** | Good-event ratio, latency p50/p95/p99, error/timeout, offered/completed/goodput. | Biết trải nghiệm tổng đang ra sao. |
-| **Cohort heatmap** | Region × payment method hoặc route × version, có p95 cùng số mẫu. | Phát hiện nhóm cụ thể chậm dù tổng khỏe. |
-| **Traffic mix** | Tỷ trọng request, số logical transactions và số người dùng theo cohort qua thời gian. | Nhận ra aggregate thay đổi do cơ cấu lưu lượng. |
-| **Outcome breakdown** | Success, server error, client timeout, 429, cancel, chưa hoàn tất. | Tránh survivor bias của success-only histogram. |
-| **Tail diagnostics** | p99, histogram, số request vượt deadline, trace exemplars. | Xác định đuôi chậm và nguồn kỹ thuật. |
-| **Dependency/queue** | Payment timeout, DB pool wait, oldest message age, retry, backlog. | Khoanh vùng nguồn chậm và hậu quả. |
-| **Change markers** | Deploy, flag, routing, phiên bản, thay đổi traffic. | Đối chiếu thời điểm nhưng không tự kết luận nhân quả. |
-| **Monitoring coverage** | Số cohort có dữ liệu, nhóm không có mẫu, trạng thái synthetic. | Không coi thiếu dữ liệu là khỏe. |
+| **User journey overview** | Good-event ratio, client/server p50/p95/p99, errors/timeouts, offered/completed/goodput. | Understand overall user experience. |
+| **Cohort heatmap** | Region × payment method or route × version, showing p95 alongside sample count. | Catch slow cohorts even when totals stay green. |
+| **Traffic mix** | Request shares, logical transactions, and user counts per cohort over time. | Detect aggregate shifts caused by traffic composition. |
+| **Outcome breakdown** | Success, server error, client timeout, 429, cancel, unfinished. | Avoid survivor bias in success-only histograms. |
+| **Tail diagnostics** | p99, histogram, deadline-miss count, trace exemplars. | Pinpoint tail slowness and technical origins. |
+| **Dependency/queue** | Payment timeouts, DB pool wait, oldest message age, retries, backlog. | Isolate slowness sources and downstream consequences. |
+| **Change markers** | Deploys, flags, routing, versions, traffic shifts. | Correlate timestamps without assuming causality. |
+| **Monitoring coverage** | Active cohorts with data, empty cohorts, synthetic status. | Prevent mistaking missing telemetry for health. |
 
-### Đặt ngưỡng theo SLO của hành trình, không theo một con số áp đặt
+### Set Thresholds by Journey SLO, Not Arbitrary Numbers
 
-Một SLO minh họa có thể là: **99% logical checkout của mỗi nhóm trọng yếu hoàn tất đúng trong 3 giây trong kỳ đánh giá đã thống nhất**. Khi đó cần đo **good-event ratio** và có alert phù hợp theo mức cháy error budget hoặc thời hạn nghiệp vụ, chứ không đơn thuần ngưỡng p95 chung.
+An illustrative SLO might be: **99% of logical checkouts in each critical cohort complete accurately within 3 seconds over the agreed evaluation period**. You then track the **good-event ratio** and alert on error-budget burn rate or business deadlines, rather than relying solely on a global p95 threshold.
 
-**Đây là ví dụ thiết kế**, không phải chuẩn phổ quát. Hệ thống batch, tìm kiếm và giao dịch tài chính có yêu cầu thời gian, khối lượng và rủi ro khác nhau.
+**This is a design example**, not a universal standard. Batch jobs, search, and financial settlement carry different latency, volume, and risk profiles.
 
-### Cách cảnh báo cohort mà không gây alert storm
+### Alerting on Cohorts Without Triggering Alert Storms
 
-- Ưu tiên **nhóm nghiệp vụ trọng yếu và phân đoạn có lưu lượng đủ đại diện**.
-- Dùng **hai cửa sổ** để tách suy giảm đột ngột và kéo dài, nhưng có ngoại lệ rủi ro dữ liệu cần phản ứng ngay.
-- Gắn **sample count và traffic volume** vào điều kiện/hiển thị, không chỉ p99.
-- Duy trì alert **mất telemetry/không có dữ liệu đáng lẽ phải có**.
-- Gắn các alert latency cùng một đợt tác động vào **một incident** khi có bằng chứng, thay vì tạo một incident cho mỗi nhóm.
-- Giữ quyền **escalate khi một cohort mới hoặc rủi ro nghiêm trọng** xuất hiện, ngay cả khi notification trùng được giảm.
+- Prioritize **critical business journeys and sufficiently representative segments**.
+- Use **dual windows** to distinguish sudden drops from sustained burns, with immediate bypasses for data-integrity risks.
+- Include **sample count and traffic volume** in alert context/conditions, never p99 alone.
+- Maintain separate alerts for **telemetry loss or unexpected zero-traffic gaps**.
+- Group latency alerts belonging to the same impact wave into **one incident** when evidence supports it, rather than paging separate incidents per cohort.
+- Preserve authority to **escalate when a new cohort or severe risk** emerges, even when duplicate notifications are deduplicated.
 
-## 13. Quy trình triage một cảnh báo p95 theo cohort
+## 13. Triage Workflow for a Cohort p95 Alert
 
-Khi alert “checkout-card-region-a p95 cao” phát, người trực nên làm theo thứ tự:
+When an alert such as “checkout-card-region-a high p95” fires, on-call should proceed in order:
 
-1. **Xác định cohort:** vùng nào, user journey nào, phương thức nào, phiên bản nào; có phải production không?
-2. **Kiểm tra sample:** số request, số logical checkouts, mẫu thành công/thất bại, thời gian quan sát, telemetry loss.
-3. **Xem toàn cảnh:** p50/p95/p99 tổng và từng nhóm, error/timeout, số vượt deadline, goodput, tỷ trọng traffic.
-4. **Xác nhận tác động người dùng:** synthetic checkout, phản ánh khách hàng, số phiên bị chậm và số giao dịch không hoàn tất.
-5. **So theo cùng cohort trước/sau:** có thay đổi cơ cấu lưu lượng hoặc routing khiến aggregate thay đổi giả?
-6. **Khoanh vùng điểm chậm:** client, gateway, application, payment dependency, hàng đợi hoặc kết quả nghiệp vụ.
-7. **Kiểm tra thay đổi gần đây:** feature flag, deploy, routing, cấu hình timeout/retry; ghi giả thuyết với mức chắc chắn.
-8. **Đánh severity và declare khi đủ ngưỡng:** tác động tới nhóm nhỏ vẫn có thể nghiêm trọng theo rủi ro hoặc giá trị nghiệp vụ.
-9. **Tổ chức Incident Command, giảm thiểu có kiểm soát:** nêu owner, phạm vi, cách đảo ngược, tín hiệu thành công và mốc cập nhật.
-10. **Xác minh riêng cohort từng lỗi trước khi Resolved**, không chỉ nhìn biểu đồ tổng.
+1. **Identify the cohort:** which region, user journey, payment method, and version; is it production?
+2. **Check samples:** request count, logical checkouts, success/failure counts, observation duration, telemetry health.
+3. **Inspect the broader picture:** overall and per-cohort p50/p95/p99, errors/timeouts, deadline misses, goodput, traffic share.
+4. **Confirm user impact:** synthetic checkout, customer reports, slow sessions, incomplete transactions.
+5. **Compare same cohort before/after:** did traffic mix or routing changes fabricate an aggregate shift?
+6. **Isolate the bottleneck:** client, gateway, application, payment dependency, queue, or business outcome.
+7. **Review recent changes:** feature flags, deploys, routing, timeout/retry configs; record hypotheses with confidence levels.
+8. **Classify severity and declare if thresholds are met:** impact on a small group can still be severe based on business value or risk.
+9. **Organize Incident Command, mitigate safely:** specify owner, scope, reversal path, success metrics, and next check.
+10. **Verify every previously failing cohort before Resolved**, never just the aggregate chart.
 
-### Bảng hỏi nhanh theo mẫu dữ liệu
+### Quick Diagnostic Table by Data Pattern
 
-| Quan sát | Giả thuyết cần kiểm tra | Bằng chứng bổ sung |
+| Observation | Hypothesis to Test | Additional Evidence Needed |
 |---|---|---|
-| p95 chung bình thường, một cohort p95 tăng mạnh. | Dependency/route/phiên bản riêng có vấn đề. | Traffic mix, cohort count, trace phân đoạn và synthetic. |
-| p95 theo tất cả cohort tăng sau deploy. | Thay đổi chung hoặc bottleneck toàn hệ thống. | Traces, pool/queue, change audit và offered load. |
-| p95 success giảm nhưng timeout tăng. | Fail fast hoặc request chậm bị loại khỏi mẫu. | Client/edge outcomes, in-flight, deadline misses. |
-| p99 tăng nhưng n=8. | Một vài outlier hoặc sample quá ít. | Raw distribution, thời gian dài hơn, synthetic và tỷ lệ lỗi. |
-| p95 chung giảm còn cohort A/B đều tăng. | Tỷ trọng traffic giữa nhóm đổi. | So sample counts, routing và cohort assignment. |
-| App p95 thấp, client p95 cao. | Network, gateway, client hoặc nhiều retry trước kết quả. | Trace theo request, RUM, edge latency, attempts per operation. |
-| Một nhóm hoàn toàn không có request sau rollout. | Có thể luồng bị chặn hoặc telemetry mất. | Ingress client, routing, synthetic, request rejection. |
+| Global p95 normal, one cohort p95 spikes. | Cohort-specific dependency, route, or version issue. | Traffic mix, cohort counts, segmented traces, synthetics. |
+| All cohort p95s rise after a deploy. | Shared code change or global bottleneck. | Traces, pool/queue metrics, change audit, offered load. |
+| Success p95 drops while timeouts spike. | Fail-fast behavior or slow requests leaving sample. | Client/edge outcomes, in-flight, deadline misses. |
+| p99 spikes with n=8. | A few outliers or tiny sample size. | Raw distribution, longer window, synthetics, error rate. |
+| Global p95 falls while cohorts A & B both worsen. | Traffic share shifted between cohorts. | Sample counts, routing logs, cohort assignment. |
+| App p95 low, client p95 high. | Network, gateway, client code, or multi-retry flows. | End-to-end request traces, RUM, edge latency, attempts per operation. |
+| Cohort drops to zero requests after rollout. | Traffic blocked or telemetry broken. | Client ingress, routing rules, synthetics, rejections. |
 
-### Nhật ký trực tiếp (live log) nên ghi gì?
+### What Should the Live Incident Log Capture?
 
 ~~~text
-09:06 DETECTION — checkout/card/region-a p95 tăng
-Nguồn: dashboard theo cohort; 520 success samples/5 phút
-p95 cohort ≈ 2,5 s, tổng p95 ≈ 180 ms
-Chưa biết: latency ở client hay payment provider
+09:06 DETECTION — checkout/card/region-a p95 elevated
+Source: cohort dashboard; 520 success samples / 5 min
+Cohort p95 ≈ 2.5 s, overall p95 ≈ 180 ms
+Unknown: whether latency is client-side or at payment provider
 
-09:09 IMPACT — synthetic card region-a chậm, tỷ lệ bỏ checkout tăng
-Nhóm còn lại đa số bình thường; cần xác minh vùng B
+09:09 IMPACT — region-a card synthetics slow, checkout abandonment rising
+Most other cohorts normal; verifying region B
 
-09:12 DECLARED — IC nhận chỉ huy; severity tạm theo impact policy
-TL checkout kiểm tra routing/trace, payment SME kiểm tra dependency
-Comms cập nhật lúc 09:17, lần sau lúc 09:30
+09:12 DECLARED — IC assumes command; provisional severity per impact policy
+Checkout TL inspecting routing/traces, payment SME checking dependency
+Comms update at 09:17, next at 09:30
 ~~~
 
-Các timestamp trong ví dụ rút gọn. Trong hệ thống thật dùng **ngày, giờ, múi giờ, actor, nguồn, mức chắc chắn và next action**. Không ghi “root cause đã xác định” chỉ vì trace và deploy có cùng thời gian.
+Timestamps above are abbreviated for readability. Production logs should record **date, time, timezone, actor, source, confidence level, and next action**. Never write “root cause identified” merely because a trace and deployment share a timestamp.
 
-## 14. Case study: p95 tổng xanh, thanh toán thẻ vùng A vẫn chậm
+## 14. Case Study: Overall p95 Green While Region A Card Payments Lag
 
-**Bối cảnh giả định:** checkout có hai tuyến payment; một feature flag chuyển người dùng thanh toán thẻ tại vùng A sang payment routing v2. Hệ thống có RUM/client latency, histogram app, log gateway và kiểm tra transaction end-to-end. Các số liệu và thời gian dưới đây chỉ dùng để giảng dạy.
+**Hypothetical scenario:** Checkout has two payment routes; a feature flag shifts region A card payments to payment routing v2. The system instruments RUM/client latency, app histograms, gateway logs, and end-to-end transaction checks. All numbers and times below are purely instructional.
 
-### 14.1. Dữ liệu tại thời điểm phát hiện
+### 14.1. Data at Detection Time
 
-Trong một cửa sổ có 10.000 checkout requests thành công:
+In a window with 10,000 successful checkout requests:
 
-- **9.500 request** của các nhóm khác hoàn tất trong **không quá 200 ms**.
-- **500 request** của **card/region-a/routing-v2** mất khoảng **2.500 ms**.
-- p95 request thành công **toàn bộ ≤ 200 ms**.
-- p95 của **card/region-a/routing-v2 ≈ 2.500 ms**.
-- Một số người dùng bắt đầu hủy thao tác khi chờ quá lâu; vì thế cần xem thêm **client timeout, good-event ratio và số giao dịch logic**. Các tỷ lệ này không suy ra trực tiếp từ 10.000 request thành công.
+- **9,500 requests** from other cohorts complete within **200 ms or less**.
+- **500 requests** from **card/region-a/routing-v2** take roughly **2,500 ms**.
+- **Overall successful-request p95 ≤ 200 ms**.
+- **Cohort p95 for card/region-a/routing-v2 ≈ 2,500 ms**.
+- Some users begin abandoning checkout due to long waits; therefore inspect **client timeouts, good-event ratio, and logical transactions**. Those rates cannot be deduced from the 10,000 successful requests alone.
 
-**Vấn đề:** Chỉ cảnh báo p95 tổng là không đủ, và một biểu đồ request **thành công** không mô tả đầy đủ người dùng không hoàn tất.
+**Key takeaway:** Alerting only on overall p95 is insufficient, and a **successful-request** chart fails to capture users who never finish.
 
-### 14.2. Timeline điều phối
+### 14.2. Response Timeline
 
-| Mốc (UTC+07:00) | Quan sát/quyết định | Bằng chứng và trách nhiệm |
+| Time (UTC+07:00) | Observation / Decision | Evidence & Accountability |
 |---|---|---|
-| **09:00** | Bật routing v2 theo rollout giới hạn ở card/region-a. | Change marker, **chưa tự chứng minh nguyên nhân**. |
-| **09:02** | Client-perceived latency của nhóm này bắt đầu tăng rõ. | Mốc impact start **ước lượng** từ RUM và trace. |
-| **09:06** | Alert p95 cohort và synthetic checkout phát; p95 tổng vẫn xanh. | On-call phát hiện, kiểm tra sample count và outcome. |
-| **09:09** | Đội xác nhận phần lớn request của cohort B chậm, có người bỏ thao tác. | Impact theo nhóm, không bị đánh giá thấp vì chỉ 5% tổng traffic. |
-| **09:12** | IC declare SEV2 tạm thời theo policy giả định, mở bridge và phân vai. | IC, Technical Lead, payment SME, Comms và Scribe. |
-| **09:16** | Trace cho thấy nhiều span chờ tới payment route v2; v1 ở cohort đối chứng không chậm tương tự. | Giả thuyết có bằng chứng **rằng routing liên quan**, chưa kết luận cơ chế cuối. |
-| **09:20** | IC duyệt rollback flag cho card/region-a; kiểm tra an toàn giao dịch đang chạy. | Mitigation owner và điều kiện đánh giá rõ. |
-| **09:24** | p95 cohort giảm từ khoảng 2.500 xuống khoảng 250 ms; timeout/abandonment giảm, queue bắt đầu ổn định. | Action có hiệu quả; vẫn cần E2E và dữ liệu. |
-| **09:30** | Các nhóm từng lỗi có E2E thành công, traffic/telemetry đủ phủ; IC chuyển Monitoring. | Cửa sổ ổn định minh họa 20 phút, người theo dõi được chỉ định. |
-| **09:40** | Dashboard cohort, client timeout và đối soát tiếp tục trong ngưỡng. | Monitoring, chưa tuyên bố Resolved. |
-| **09:50** | Đạt đủ cửa sổ ổn định, xác minh nhóm card vùng A và các phương thức khác không phát sinh lỗi thứ cấp. | IC ghi recovered, nguồn và scope. |
-| **09:55** | Gửi thông báo phục hồi. | Thời điểm truyền thông khác với recovered_at. |
-| **10:05** | Đóng điều phối, giao postmortem và thử nghiệm route v2. | Closed, action items còn được theo dõi. |
+| **09:00** | Enabled routing v2 for limited rollout on card/region-a. | Change marker; **does not prove causality on its own**. |
+| **09:02** | Client-perceived latency for this cohort begins rising visibly. | **Estimated** impact start from RUM and traces. |
+| **09:06** | Cohort p95 and synthetic checkout alerts fire; overall p95 stays green. | On-call detects, verifies sample count and outcomes. |
+| **09:09** | Team confirms most cohort B requests are slow and abandonment is rising. | Cohort impact assessed; not downplayed for being only 5% of total traffic. |
+| **09:12** | IC declares provisional SEV2 per hypothetical policy, opens bridge, assigns roles. | IC, Technical Lead, payment SME, Comms, Scribe. |
+| **09:16** | Traces show spans waiting on payment route v2; control cohort on v1 is unaffected. | Evidence supports **routing involvement**, final mechanism still open. |
+| **09:20** | IC approves rolling back flag for card/region-a; verifies in-flight safety. | Clear mitigation owner and evaluation criteria. |
+| **09:24** | Cohort p95 drops from ~2,500 to ~250 ms; timeouts/abandonment fall, queues stabilize. | Action effective; still requires E2E and data verification. |
+| **09:30** | Previously failing cohorts pass E2E with sufficient traffic/telemetry coverage; IC enters Monitoring. | Illustrative 20-minute stability window; watcher assigned. |
+| **09:40** | Cohort dashboards, client timeouts, and reconciliation remain within bounds. | Monitoring continues; not yet Resolved. |
+| **09:50** | Continuous stability window met; verified region A cards and other methods have no secondary errors. | IC logs recovered timestamp, source, and scope. |
+| **09:55** | Recovery announcement sent. | Notification time distinct from `recovered_at`. |
+| **10:05** | Coordination closed; postmortem and route v2 testing assigned. | Closed; action items continue tracking. |
 
-### 14.3. Các quyết định quan trọng
+### 14.3. Key Decisions Explained
 
-**Tại 09:09:** Không được bỏ qua incident vì p95 tổng khỏe. Đối với nhóm bị ảnh hưởng, p95 khoảng 2,5 giây và tác động đến hành trình thanh toán là thực; severity phải dựa trên **ảnh hưởng và rủi ro của nhóm**, không dựa trên tỷ trọng traffic riêng.
+**At 09:09:** Do not dismiss the incident because global p95 is green. For the impacted cohort, p95 is ~2.5 seconds and checkout harm is real; severity depends on **cohort impact and risk**, not raw traffic share.
 
-**Tại 09:16:** Cùng thời điểm thay đổi routing và latency tăng là một bằng chứng tương quan mạnh hơn khi kết hợp trace/canary, nhưng root cause sâu hơn (pool connection, retry policy hay dependency timeout) vẫn cần kiểm chứng.
+**At 09:16:** Temporal alignment between the routing flag and latency jump strengthens correlation when backed by traces/canaries, yet deeper root causes (connection pools, retry policies, or dependency timeouts) still need verification.
 
-**Tại 09:24:** p95 giảm sau rollback là dấu hiệu tốt; tuy vậy chưa chứng minh client timeout, tác vụ tồn đọng và dữ liệu đã được xử lý đầy đủ. Cần kiểm tra end-to-end trước khi Monitoring/Resolved.
+**At 09:24:** Falling p95 after rollback is encouraging, yet does not prove client timeouts, backlog, and transaction data are fully resolved. Run end-to-end checks before entering Monitoring/Resolved.
 
-**Tại 09:50:** Bằng chứng hồi phục phải bao gồm **chính cohort từng lỗi**. Nếu sau rollback traffic card không còn đi qua vùng A, dashboard ở vùng đó thiếu mẫu không được hiểu là đã phục hồi; cần kiểm tra tuyến mới và business outcome của những khách hàng tương ứng.
+**At 09:50:** Recovery proof must cover **the exact cohort that failed**. If post-rollback card traffic stopped flowing through region A, missing samples on region A's dashboard do not equal recovery; verify the fallback route and business outcomes for those customers.
 
-### 14.4. Mốc thời gian và cách ghi
+### 14.4. Timestamps and Recording Conventions
 
-Theo giả định:
+Under these hypothetical figures:
 
-- Ảnh hưởng bắt đầu 09:02; phát hiện 09:06 → **detection delay 4 phút**.
-- Declare 09:12 → **6 phút từ phát hiện đến công bố**.
-- Bắt đầu rollback 09:20; quan sát cải thiện 09:24 → khác nhau giữa **action time** và **mitigation effect**.
-- Monitoring 09:30–09:50 → **20 phút** cửa sổ theo dõi giả định.
-- Impact start đến recovered 09:02–09:50 → **48 phút** theo quy ước xác nhận trong tình huống.
+- Impact started 09:02; detected 09:06 → **4-minute detection delay**.
+- Declared 09:12 → **6 minutes from detection to declaration**.
+- Rollback started 09:20; improvement observed 09:24 → distinction between **action time** and **mitigation effect**.
+- Monitoring 09:30–09:50 → **20-minute** illustrative observation window.
+- Impact start to recovered 09:02–09:50 → **48 minutes** per scenario convention.
 
-Đây là số liệu của **một incident**, không tự được gọi là chỉ số trung bình MTTD/MTTR. Nếu sau điều tra thấy tác động thực sự bắt đầu sớm hơn từ client traces, ghi một sự kiện **correction có audit**, không xóa quyết định cũ trong live log.
+These measure **one incident**, not average MTTD/MTTR metrics. If later investigation shows client traces degraded earlier, record an **audited correction event** rather than overwriting earlier live-log entries.
 
-## 15. Phân quyền và giảm thiểu theo nhóm bị ảnh hưởng
+## 15. Delegation and Mitigation by Affected Cohort
 
-Một incident có thể liên quan nhiều đội: client/RUM, checkout, payment, observability, data. **IC** điều phối mục tiêu khôi phục, nhưng Technical Lead và SME chịu trách nhiệm chuyên môn cho giả thuyết và phép đo.
+A single incident can span client/RUM, checkout, payment, observability, and data teams. The **IC** coordinates recovery objectives, while Technical Leads and SMEs own technical hypotheses and measurements.
 
-| Vai trò | Đầu ra cần có |
+| Role | Required Outputs |
 |---|---|
-| **Incident Commander** | Scope theo cohort, severity dựa trên impact, nhịp cập nhật, quyết định mitigation/Monitoring/Resolved. |
-| **Technical Lead checkout** | Trace/metric trước-sau, kế hoạch rollback và kiểm tra user journey, evidence phục hồi kỹ thuật. |
-| **Payment/Dependency SME** | Giải thích thời gian chờ và điều kiện lỗi của routing v2, nguy cơ timeout/retry/đối soát. |
-| **Client/RUM hoặc observability owner** | Sample coverage, client timeout, cohort dashboard, tính đúng của histogram và nhãn. |
-| **Data/business owner** | Xác nhận logical checkout, giao dịch trùng, đối soát và kết quả thật. |
-| **Communications Lead** | Thông điệp cho đúng nhóm bị ảnh hưởng, thông báo khi phạm vi đổi và giờ cập nhật tiếp. |
-| **Scribe** | Live log: thời điểm, actor, evidence, giả thuyết, quyết định, kết quả và handoff. |
+| **Incident Commander** | Cohort scope, impact-based severity, update cadence, mitigation/Monitoring/Resolved decisions. |
+| **Checkout Technical Lead** | Before/after traces and metrics, rollback plan, user-journey verification, technical recovery evidence. |
+| **Payment/Dependency SME** | Explanation of routing v2 wait times/error conditions, timeout/retry/reconciliation risks. |
+| **Client/RUM or observability owner** | Sample coverage, client timeouts, cohort dashboards, histogram and label accuracy. |
+| **Data/business owner** | Confirmation of logical checkouts, duplicate checks, reconciliation, real outcomes. |
+| **Communications Lead** | Targeted messaging for affected groups, scope-change updates, next update time. |
+| **Scribe** | Live log: timestamps, actors, evidence, hypotheses, decisions, outcomes, handoffs. |
 
-### Chọn biện pháp theo phạm vi
+### Selecting Scope-Aligned Mitigations
 
-| Biện pháp | Khi có thể hữu ích | Rủi ro phải kiểm chứng |
+| Mitigation | When Helpful | Risks to Verify |
 |---|---|---|
-| **Rollback flag chỉ cho cohort bị ảnh hưởng** | Thay đổi mới tác động chủ yếu card/region-a. | Routing fallback có đủ capacity, xử lý giao dịch dở dang và idempotency. |
-| **Chuyển traffic tới dependency khỏe** | Chậm do một payment provider/region. | Cơ sở dữ liệu/phiên/đối soát giữa tuyến không đồng nhất. |
-| **Giới hạn retry/backoff** | Retry của cohort làm dependency bão hòa. | Giảm attempts có thể tăng lỗi nếu deadline/khả năng retry không phù hợp. |
-| **Thay đổi timeout theo ngân sách tổng** | Có cơ sở về mức chờ hợp lý và graceful failure. | Kéo timeout dài hơn có thể làm nhiều request chờ và bão hòa hơn. |
-| **Điều chỉnh capacity/concurrency** | Bottleneck xác định ở tier có thể mở rộng. | Downstream có thể thành nút cổ chai hoặc bị quá tải nặng hơn. |
-| **Tạm hạn chế tính năng không thiết yếu** | Bảo vệ luồng checkout ưu tiên. | Một nhóm người dùng mất chức năng; cần mô tả tác động. |
+| **Roll back flag only for impacted cohort** | New change affects mainly card/region-a. | Fallback route capacity, in-flight handling, idempotency. |
+| **Shift traffic to healthy dependency** | One payment provider/region is slow. | Cross-route database/session/reconciliation mismatches. |
+| **Cap retries / add backoff** | Cohort retries saturate dependency. | Fewer attempts may raise errors if deadlines/retryability mismatch. |
+| **Adjust timeouts within total budget** | Evidence supports fairer wait limits and graceful failure. | Lengthening timeouts keeps more requests waiting and worsens saturation. |
+| **Adjust capacity/concurrency** | Bottleneck confirmed at a scalable tier. | Downstream may become the next bottleneck or overload further. |
+| **Temporarily shed non-essential features** | Protects priority checkout flow. | A subset of users loses features; communicate impact transparently. |
 
-Không tối ưu một phân vị bằng cách **chuyển gánh nặng sang nhóm khác** rồi tuyên bố đã phục hồi. Sau một can thiệp theo cohort, phải kiểm tra **cả cohort đích và những cohort nhận traffic chuyển sang**.
+Never optimize one cohort's percentile by **dumping load onto another cohort** and calling the incident fixed. After any cohort-level intervention, inspect **both the target cohort and any cohort receiving shifted traffic**.
 
-## 16. Tiêu chí chuyển Monitoring và xác nhận Resolved
+## 16. Criteria for Monitoring and Resolved
 
-### Điều kiện đề xuất vào Monitoring
+### Suggested Entry Criteria for Monitoring
 
-- p95/p99 hoặc tỷ lệ giao dịch vượt deadline của **cohort bị ảnh hưởng** giảm về vùng chấp nhận theo SLO.
-- Client timeout, HTTP failures, cancellation và logical checkout outcome đã được kiểm tra, không chỉ success-only latency.
-- Traffic và sample coverage đủ tin cậy **hoặc đã có phép xác minh chủ động hợp lệ** cho nhóm ít lưu lượng.
-- Backlog, retry, circuit breaker và rủi ro giao dịch treo/ghi trùng đang được kiểm soát.
-- Có **monitoring owner, cửa sổ ổn định, chỉ số, mốc cập nhật và kịch bản tái phát**.
+- p95/p99 or deadline-miss rate for the **affected cohort** has returned within SLO bounds.
+- Client timeouts, HTTP failures, cancellations, and logical checkout outcomes verified—not just success-only latency.
+- Traffic and sample coverage are trustworthy **or valid active probes verified** low-volume cohorts.
+- Backlog, retries, circuit breakers, and stuck/duplicate transaction risks are controlled.
+- **Monitoring owner, stability window, metrics, update times, and recurrence triggers** are defined.
 
-### Recovery guard theo nhóm
+### Cohort-Aware Recovery Guards
 
-| Kiểm tra | Điều cần có trước khi Resolved |
+| Check | Required Before Resolved |
 |---|---|
-| **Cohort coverage** | Mọi nhóm từng bị ảnh hưởng được đo hoặc xác minh chủ động; nhóm thiếu dữ liệu có giải thích và cách xử lý. |
-| **Latency tail** | p95/đuôi latency của luồng quan trọng trong ngưỡng, đúng cùng điểm đo và đủ điều kiện dữ liệu. |
-| **Business outcome** | Logical checkout thành công đúng hạn, không chỉ HTTP 200. |
-| **Errors/timeouts** | Tỷ lệ và số lượng lỗi/timeout/cancel được phân loại; không che các request chưa hoàn tất. |
-| **Queue và dữ liệu** | Backlog/dead-letter/đối soát đạt điều kiện phù hợp, không có tác động nghiêm trọng tiếp diễn. |
-| **Traffic shift** | Nhóm cũ không biến mất khỏi dữ liệu chỉ vì routing đổi; nhóm mới không bị quá tải. |
-| **Độ ổn định** | Đạt cửa sổ liên tục hoặc chu kỳ nghiệp vụ có ý nghĩa theo runbook. |
-| **Phê duyệt** | Technical Lead, người chịu trách nhiệm nghiệp vụ/dữ liệu khi cần và IC xác nhận kèm evidence. |
+| **Cohort coverage** | All previously affected cohorts measured or actively verified; missing data explained and handled. |
+| **Latency tail** | Key-flow p95/tail within thresholds using identical measurement points and sufficient data. |
+| **Business outcome** | Logical checkouts succeed on time, not just HTTP 200. |
+| **Errors/timeouts** | Error/timeout/cancel rates and counts classified; unfinished requests not hidden. |
+| **Queue and data** | Backlog/dead-letter/reconciliation meet policy; no severe ongoing impact. |
+| **Traffic shift** | Old cohort did not vanish purely due to rerouting; receiving cohort is healthy. |
+| **Stability** | Continuous window or meaningful business cycle completed per runbook. |
+| **Approval** | Technical Lead, data/business owner if needed, and IC sign off with evidence. |
 
-Nếu lỗi tái phát trong Monitoring, quay lại ứng phó và **bắt đầu lại cửa sổ khi policy đòi liên tục ổn định**. Không cộng những phút ổn định ở hai phía của một đợt tái phát để “đủ 20 phút”.
+If faults recur during Monitoring, return to responding and **restart the stability window if policy requires continuous stability**. Never stitch together minutes on either side of a recurrence to claim “20 minutes passed.”
 
-Nếu cohort chỉ có vài giao dịch/giờ, một cửa sổ 20 phút không có request **không đủ để xác nhận hồi phục**; cần synthetic hoặc thử giao dịch kiểm soát hợp lệ, hoặc quan sát qua một chu kỳ đủ đại diện tùy rủi ro.
+If a cohort handles only a few transactions per hour, 20 idle minutes prove **nothing**; run valid controlled synthetics or observe across a representative cycle depending on risk.
 
-## 17. Truyền thông khi chỉ một nhóm người dùng bị chậm
+## 17. Communicating When Only One Cohort Is Slow
 
-Truyền thông nên phản ánh **nhóm nào bị ảnh hưởng, tác vụ nào chậm, đang làm gì và khi nào sẽ cập nhật**, thay vì công bố “toàn bộ nền tảng gặp sự cố” hoặc “mọi dịch vụ bình thường” khi chỉ nhìn tổng hợp.
+Messaging should specify **which group is affected, which action is slow, what is underway, and when the next update arrives**, rather than declaring “platform-wide outage” or “all systems normal” based solely on aggregates.
 
-### Mẫu thông báo ban đầu
+### Initial Update Template
 
-> **09:14 — Đang điều tra.** Chúng tôi ghi nhận giao dịch thanh toán bằng thẻ tại vùng A đang phản hồi chậm hơn bình thường, có thể khiến một số người dùng không hoàn tất checkout đúng thời gian mong đợi. Các phương thức khác hiện chưa ghi nhận cùng mức suy giảm. Đội kỹ thuật đang xác minh nguyên nhân và phạm vi; cập nhật tiếp lúc 09:30.
+> **09:14 — Investigating.** We are observing slower-than-normal card payment responses in region A, which may prevent some users from completing checkout within expected timeframes. Other payment methods are not currently showing the same degradation. Engineering is investigating cause and scope; next update at 09:30.
 
-### Mẫu thông báo giảm thiểu
+### Mitigation Update Template
 
-> **09:25 — Đang giảm tác động.** Chúng tôi đã điều chỉnh tuyến thanh toán cho nhóm người dùng bị ảnh hưởng. Thời gian phản hồi của nhóm này đã cải thiện trong các phép đo ban đầu; đội vẫn đang kiểm tra giao dịch đang chờ xử lý, timeout và dữ liệu liên quan. Cập nhật lúc 09:40.
+> **09:25 — Mitigating.** We adjusted payment routing for the affected user group. Initial measurements show improved response times for this cohort; the team continues checking pending transactions, timeouts, and related data. Next update at 09:40.
 
-### Mẫu thông báo theo dõi
+### Monitoring Update Template
 
-> **09:32 — Đang theo dõi.** Các giao dịch thanh toán bằng thẻ tại vùng A đang hoàn tất nhanh và ổn định hơn. Chúng tôi tiếp tục xác minh các phương thức, phiên bản ứng dụng, tác vụ tồn và độ ổn định trước khi xác nhận phục hồi đầy đủ.
+> **09:32 — Monitoring.** Card payments in region A are completing faster and more steadily. We continue verifying payment methods, app versions, remaining tasks, and overall stability before confirming full recovery.
 
-### Mẫu thông báo phục hồi
+### Recovery Update Template
 
-> **09:55 — Đã xác nhận phục hồi.** Chúng tôi đã xác minh luồng thanh toán bằng thẻ tại vùng A hoạt động ổn định trở lại lúc 09:50, bao gồm kiểm tra giao dịch đầu-cuối và kết quả xử lý liên quan. Nhóm kỹ thuật tiếp tục phân tích cơ chế suy giảm và bổ sung biện pháp phòng ngừa.
+> **09:55 — Resolved.** We verified at 09:50 that card payment flows in region A returned to stable operation, including end-to-end transaction and processing checks. Engineering is continuing to analyze the degradation mechanism and add safeguards.
 
-**Không cần phơi bày mã tenant, ID khách hàng hoặc giả thuyết dependency nhạy cảm** trên status page. Nếu tác động thay đổi hoặc lan rộng, Communications Lead phải sửa thông báo theo dữ liệu mới, không giữ thông điệp cũ chỉ vì p95 tổng chưa vượt ngưỡng.
+**Never expose tenant codes, customer IDs, or sensitive dependency hypotheses** on public status pages. If impact shifts or widens, the Communications Lead must update messaging to reflect fresh data rather than leaving stale copy up just because global p95 stays green.
 
-## 18. Postmortem không đổ lỗi cho sự cố p95 theo cohort
+## 18. Blameless Postmortem for Cohort p95 Incidents
 
-Postmortem cần giải thích **vì sao cảnh báo tổng không phát hiện đúng trải nghiệm của nhóm B**, vì sao nhóm B chịu ảnh hưởng và tổ chức có thể thay đổi gì để nhận biết/phục hồi nhanh hơn.
+The postmortem must explain **why global alerts missed cohort B's experience**, why cohort B degraded, and what organizational changes accelerate detection and recovery.
 
-### Những câu hỏi cần trả lời
+### Questions to Answer
 
-1. **Phạm vi thực:** bao nhiêu logical checkout, người dùng hoặc phiên bị ảnh hưởng? Có nhóm bị che trong aggregate không?
-2. **Đường đo:** p95 trên client, gateway hay app? Histogram có đo success-only, timeout và unfinished requests không?
-3. **Cơ cấu lưu lượng:** tỷ trọng nhóm B trước/sau có đổi vì routing, nhu cầu hoặc abandonment không?
-4. **Độ bao phủ quan sát:** vì sao alert theo cohort phát lúc 09:06 nhưng alert tổng không phát? Có nhóm trọng yếu nào thiếu synthetic không?
-5. **Cơ chế kỹ thuật:** routing, retry, dependency timeout, mạng hoặc client phiên bản nào góp phần làm chậm?
-6. **Quyết định giảm thiểu:** vào thời điểm rollback đội biết gì, có rủi ro chuyển traffic hoặc dữ liệu nào?
-7. **Tác động thứ cấp:** có giao dịch treo, retry, ghi trùng, backlog hay nhóm khác chậm vì chuyển tuyến không?
-8. **Điều kiện phục hồi:** tại sao đã cho phép Monitoring/Resolved; sample count và cửa sổ theo cohort có đủ không?
-9. **Truyền thông:** đã thông báo đúng phạm vi hay dùng chữ “hệ thống đã khỏe” quá rộng?
-10. **Cải tiến:** dashboard, SLI, runbook, kiểm thử rollout và cảnh báo nào cần bổ sung có người chịu trách nhiệm?
+1. **True scope:** how many logical checkouts, users, or sessions were affected? Was any group hidden in aggregates?
+2. **Measurement boundary:** was p95 client, gateway, or app? Did histograms capture success-only vs timeouts and unfinished requests?
+3. **Traffic mix:** did cohort B's share change before/after due to routing, demand, or abandonment?
+4. **Observability coverage:** why did the cohort alert fire at 09:06 while the global alert stayed silent? Did any critical group lack synthetics?
+5. **Technical mechanism:** which routing, retry, dependency timeout, network, or client-version factors caused the slowdown?
+6. **Mitigation decisions:** what did the team know at rollback time; what traffic-shift or data risks existed?
+7. **Secondary impacts:** were there stuck transactions, retries, duplicates, backlog, or slowdowns in cohorts receiving shifted traffic?
+8. **Recovery criteria:** why were Monitoring/Resolved approved; were per-cohort sample counts and windows adequate?
+9. **Communication:** did updates reflect accurate scope or overbroad “system healthy” claims?
+10. **Improvements:** which dashboards, SLIs, runbooks, rollout tests, and alerts need assigned owners?
 
-Phân tích phải dựa trên bằng chứng **có ở thời điểm ứng phó**, tránh câu “on-call đáng lẽ phải biết ngay một nhóm 5% bị chậm”. Cần xem thiết kế dashboard, quyền truy cập, cách phân nhóm và điều kiện alert đã khiến vấn đề khó thấy như thế nào.
+Base analysis on evidence **available at response time**; avoid hindsight claims like “on-call should have spotted a 5% slow group immediately.” Examine how dashboard layout, access controls, segmentation, and alert rules obscured the signal.
 
-### Action items có tiêu chí nghiệm thu
+### Acceptance-Testable Action Items
 
-| Phát hiện | Hành động cụ thể | Owner minh họa | Cách kiểm chứng |
+| Finding | Concrete Action | Illustrative Owner | Verification Method |
 |---|---|---|---|
-| p95 tổng che nhóm 5% chậm. | Thêm dashboard/alert theo journey + region + payment method trọng yếu. | Observability owner | Diễn tập chỉ card/region-a chậm, cảnh báo cohort phải phát dù p95 tổng xanh. |
-| Không biết số mẫu của p99. | Hiển thị sample count, no-data state và coverage trên mỗi biểu đồ phân vị. | Monitoring owner | Tạo cohort không có traffic; dashboard hiện insufficient data, không xanh giả. |
-| Timeout không xuất hiện trong success-only histogram. | Bổ sung client/edge timeouts và good-event ratio theo logical checkout. | Client + checkout owner | Test server không trả response, vẫn đo được failure/deadline miss. |
-| Routing đổi làm cơ cấu traffic biến động. | Lưu cohort assignment tại request time và đánh dấu traffic shift/deploy. | Platform owner | So trước/sau flag thấy thay đổi tỷ trọng từng cohort rõ ràng. |
-| Histogram bucket quá thưa quanh SLO. | Chỉnh bucket hoặc cơ chế phân bố phù hợp cho ngưỡng latency quan trọng. | Observability owner | Đối chiếu p95 ước lượng với dữ liệu test trong dải cần đo. |
-| Thiếu xác minh nhóm ít request trước Resolved. | Thêm synthetic checkout vùng/phương thức quan trọng vào recovery checklist. | Service owner | Game day cohort ít lưu lượng vẫn cần E2E pass mới Resolved. |
-| Failover làm nhóm khác chậm. | Thêm capacity guard và kiểm tra latency cohort đích sau traffic shift. | Payment/platform owner | Diễn tập chuyển tải, các nhóm nhận traffic không vi phạm guard. |
+| Global p95 hid a 5% slow cohort. | Add dashboards/alerts by critical journey + region + payment method. | Observability owner | Drill slowing only card/region-a must trigger cohort alert even with green global p95. |
+| Sample count behind p99 was unknown. | Display sample count, no-data state, and coverage on every quantile chart. | Monitoring owner | Zero-traffic cohort renders as insufficient data, never false green. |
+| Timeouts omitted from success-only histogram. | Add client/edge timeouts and logical checkout good-event ratio. | Client + checkout owners | Dropping server responses in tests still registers failures/deadline misses. |
+| Routing change shifted traffic mix. | Log cohort assignment at request time and annotate traffic shifts/deploys. | Platform owner | Pre/post flag comparison clearly surfaces cohort share shifts. |
+| Histogram buckets too sparse near SLO. | Refine buckets or distribution engine around critical latency thresholds. | Observability owner | Estimated p95 checked against test datasets in target range. |
+| Low-traffic cohort unverified before Resolved. | Add regional/method synthetic checkouts to recovery checklist. | Service owner | Game day on low-volume cohort blocks Resolved until E2E passes. |
+| Failover slowed another cohort. | Add capacity guards and target-cohort latency checks post-shift. | Payment/platform owners | Failover drill confirms receiving cohorts stay within guards. |
 
-Action item cần có **owner thực, mức ưu tiên, deadline, ticket và bằng chứng nghiệm thu** khi áp dụng. “Đã tạo dashboard” chưa đủ nếu nó vẫn không phát hiện được nhóm bị ảnh hưởng trong một game day tương tự.
+Action items need **real owners, priorities, deadlines, tickets, and acceptance evidence** upon completion. “Created a dashboard” is incomplete if a similar game day still fails to surface impacted cohorts.
 
-## 19. Những lỗi thường gặp
+## 19. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách tránh |
+| Mistake | Why It Fails | How to Avoid It |
 |---|---|---|
-| **p95 tổng xanh = mọi người dùng khỏe**. | Cohort nhỏ có thể hoàn toàn chậm nhưng không đổi phân vị tổng. | Theo dõi cohort trọng yếu và good-event ratio. |
-| **Lấy trung bình p95 của các pod**. | Phân vị không gộp bằng trung bình các phân vị. | Gộp dữ liệu/histogram tương thích rồi tính phân vị. |
-| **Chỉ xem p99 ở nhóm có 5 request**. | Đuôi phân vị ở mẫu nhỏ không ổn định. | Hiển thị n, kiểm tra raw samples và synthetic/outcome. |
-| **p95 giảm nghĩa là mỗi nhóm tốt hơn**. | Traffic mix đổi có thể làm aggregate giảm dù các cohort xấu đi. | So cohort cố định, count và tỷ trọng lưu lượng. |
-| **Không có latency sample nghĩa là khỏe**. | Có thể không có request, telemetry mất hoặc tất cả timeout. | No-data alert, client/edge outcomes và phép đo chủ động. |
-| **Chỉ đo success-only request**. | Chậm nhất có thể bị timeout/cancel và biến khỏi histogram. | Theo dõi deadline misses, timeout, in-flight và logical outcomes. |
-| **So p95 app với p95 client như cùng điểm đo**. | Hai tập và điểm bắt đầu/kết thúc khác nhau. | Định nghĩa phép đo, dùng trace theo cùng request. |
-| **Tạo metric label theo từng user ID**. | Cardinality, chi phí và rủi ro dữ liệu cá nhân. | Labels giới hạn; drill-down có phân quyền. |
-| **Chỉ nhìn vùng/tenant có traffic sau rollback**. | Nhóm cũ có thể bị chuyển tuyến nên biến mất khỏi metric. | Kiểm tra routing assignment và hành trình ở tuyến mới. |
-| **Tự đánh Resolved khi một alert ngừng firing**. | Một nhóm/luồng khác còn chậm hoặc dữ liệu chưa đối soát. | Recovery guard cho toàn bộ nhóm từng ảnh hưởng. |
-| **Dùng con số p95 làm root cause**. | Percentile mô tả triệu chứng, không xác định cơ chế. | Trace, dependency và giả thuyết có kiểm chứng. |
-| **Thông báo “mọi thứ đã phục hồi” khi chỉ cohort A khỏe**. | Đánh giá sai phạm vi, mất tin cậy. | Truyền thông theo nhóm và bằng chứng. |
+| **Green global p95 = all users healthy.** | A small cohort can be completely degraded without moving the global quantile. | Monitor critical cohorts and good-event ratios. |
+| **Averaging per-pod p95 values.** | Quantiles cannot be combined by averaging quantiles. | Merge compatible distributions/histograms before computing quantiles. |
+| **Trusting p99 on 5 requests.** | Tail quantiles on tiny samples swing wildly. | Display `n`, inspect raw samples, and check synthetics/outcomes. |
+| **Lower p95 = every group improved.** | Traffic mix shifts can pull aggregates down even as every cohort degrades. | Compare fixed cohorts, counts, and traffic shares. |
+| **Zero latency samples = healthy.** | Traffic may be blocked, telemetry broken, or all requests timing out. | No-data alerts, client/edge outcomes, active probes. |
+| **Measuring only successful requests.** | Slowest requests time out/cancel and vanish from histograms. | Track deadline misses, timeouts, in-flight, and logical outcomes. |
+| **Comparing app p95 directly with client p95.** | Differing sample sets and start/end boundaries. | Define boundaries explicitly; trace identical requests. |
+| **Adding `user_id` labels to metrics.** | Cardinality explosion, cost, and PII exposure. | Keep labels bounded; use access-controlled drill-down. |
+| **Checking only active cohorts post-rollback.** | Old cohorts may vanish solely because routing shifted elsewhere. | Inspect routing assignments and destination-route journeys. |
+| **Auto-resolving when one alert clears.** | Another group/flow may still lag or lack data reconciliation. | Enforce recovery guards across all previously impacted cohorts. |
+| **Treating p95 as root cause.** | Percentiles describe symptoms, not mechanisms. | Use traces, dependencies, and evidence-backed hypotheses. |
+| **Announcing “everything recovered” when only cohort A recovered.** | Misrepresents scope and erodes trust. | Communicate per cohort with verified evidence. |
 
-## 20. Runbook ngắn cho người trực
+## 20. Short Runbook for On-Call
 
 ~~~text
-1. CHỈ RÕ ĐƯỜNG ĐO
-   Latency tính từ đâu đến đâu? Đơn vị ms hay s? Mẫu success-only?
+1. STATE THE BOUNDARY
+   Where is latency measured from and to? ms or s? Success-only?
 
-2. ĐỌC PHÂN BỐ VÀ SỐ MẪU
-   p50, p95, p99, histogram, n và thời gian cửa sổ.
+2. READ DISTRIBUTION AND SAMPLE COUNT
+   p50, p95, p99, histogram, n, and window length.
 
-3. PHÂN NHÓM THEO TÁC ĐỘNG
-   Journey, region, payment method, version và cohort trọng yếu.
+3. SEGMENT BY IMPACT
+   Journey, region, payment method, version, and critical cohorts.
 
-4. KIỂM TRA TRAFFIC MIX
-   Tổng request, tỷ trọng nhóm, logical operations, users/sessions.
+4. CHECK TRAFFIC MIX
+   Total requests, cohort shares, logical operations, users/sessions.
 
-5. KIỂM TRA MẪU BỊ MẤT
-   Client timeout, 5xx, 429, cancellation, in-flight, no-data.
+5. CHECK MISSING SAMPLES
+   Client timeouts, 5xx, 429, cancellations, in-flight, no-data.
 
-6. XÁC MINH NGHIỆP VỤ
-   Synthetic E2E, giao dịch đúng hạn, queue và dữ liệu.
+6. VERIFY BUSINESS OUTCOMES
+   Synthetic E2E, on-time transactions, queues, and data.
 
-7. ĐÁNH SEVERITY VÀ ĐIỀU PHỐI
-   Declare khi đủ tác động/rủi ro; phân IC, Tech Lead, Comms, Scribe.
+7. CLASSIFY SEVERITY AND COORDINATE
+   Declare when impact/risk warrants; assign IC, Tech Lead, Comms, Scribe.
 
-8. KHOANH VÙNG CƠ CHẾ
-   Trace theo cohort, dependency, routing, deploy, retry, pool.
+8. ISOLATE THE MECHANISM
+   Per-cohort traces, dependencies, routing, deploys, retries, pools.
 
-9. GIẢM THIỂU CÓ KIỂM SOÁT
-   Scope, owner, approver, rollback, chỉ số kỳ vọng, next check.
+9. MITIGATE SAFELY
+   Scope, owner, approver, rollback, expected metrics, next check.
 
-10. KIỂM CHỨNG TỪNG COHORT
-    Latency tail + logical outcomes + timeout + traffic shift + data.
+10. VERIFY EVERY COHORT
+    Tail latency + logical outcomes + timeouts + traffic shifts + data.
 
 11. MONITORING / RESOLVED
-    Cửa sổ ổn định, owner, evidence, IC phê duyệt, thông báo đúng mốc.
+    Stability window, owner, evidence, IC approval, distinct notice time.
 
-12. HỌC HỎI
-    Postmortem không đổ lỗi, action owner, test và game day.
+12. LEARN
+    Blameless postmortem, action owners, tests, and game days.
 ~~~
 
-### Checklist trước khi tuyên bố phục hồi
+### Recovery Declaration Checklist
 
-- [ ] Đã kiểm tra **đúng nhóm từng bị ảnh hưởng**, không chỉ dashboard tổng?
-- [ ] Đã so p50/p95/p99 **trên cùng định nghĩa latency và outcome**?
-- [ ] Mọi cohort trọng yếu có **sample count hoặc synthetic xác minh**; thiếu dữ liệu được nêu rõ?
-- [ ] Có theo dõi **timeout, 429, 5xx, cancel, in-flight và deadline misses**?
-- [ ] Có đánh giá **traffic mix, routing shift** và nhóm nhận tải chuyển sang?
-- [ ] Good-event ratio, logical checkout và kết quả đối soát đã đạt tiêu chí?
-- [ ] Queue/dead-letter/backlog không còn gây tác động ngoài kiểm soát?
-- [ ] Đã đủ cửa sổ ổn định/chặng nghiệp vụ theo policy, có owner quan sát?
-- [ ] Technical Lead và các bên cần thiết xác nhận evidence; **IC quyết định Resolved**?
-- [ ] Communications Lead ghi đúng **phạm vi và thời điểm phục hồi**, khác giờ gửi thông báo?
-- [ ] Rủi ro còn lại và action item có owner, không bị che dưới nhãn Closed?
+- [ ] Verified **exact cohorts previously impacted**, not just the global dashboard?
+- [ ] Compared p50/p95/p99 **using the same latency and outcome definitions**?
+- [ ] Every critical cohort has **sample count or synthetic verification**; data gaps explicitly noted?
+- [ ] Tracked **timeouts, 429, 5xx, cancellations, in-flight, and deadline misses**?
+- [ ] Assessed **traffic mix, routing shifts**, and cohorts receiving shifted load?
+- [ ] Good-event ratio, logical checkouts, and reconciliation pass criteria?
+- [ ] Queues/dead-letters/backlog pose no uncontrolled ongoing impact?
+- [ ] Completed continuous stability window/business cycle per policy with assigned watcher?
+- [ ] Technical Lead and required owners verified evidence; **IC approved Resolved**?
+- [ ] Communications Lead stated accurate **scope and recovery time**, distinct from notification time?
+- [ ] Residual risks and action items have owners, never hidden behind a Closed label?
 
-## 21. Bài tập tự kiểm tra và đáp án
+## 21. Self-Check Exercises and Answers
 
-### Bài 1 — Tính p95, p99 bằng nearest rank
+### Exercise 1 — Computing p95 and p99 with Nearest Rank
 
-20 request đã hoàn tất gồm 10 request 100 ms, 5 request 120 ms, 3 request 300 ms, một request 1.500 ms và một request 3.000 ms. Theo nearest rank, p95 và p99 bằng bao nhiêu?
+Twenty completed requests comprise 10 at 100 ms, 5 at 120 ms, 3 at 300 ms, one at 1,500 ms, and one at 3,000 ms. By nearest rank, what are p95 and p99?
 
-**Đáp án:** p95 là quan sát thứ \(\lceil 0{,}95 \times 20\rceil=19\) → **1.500 ms**. p99 là quan sát thứ \(\lceil 0{,}99 \times 20\rceil=20\) → **3.000 ms**. Với n=20, p99 phụ thuộc một quan sát cực đại, cần cảnh giác độ ổn định.
+**Answer:** p95 is observation \(\lceil 0.95 \times 20\rceil = 19\) → **1,500 ms**. p99 is observation \(\lceil 0.99 \times 20\rceil = 20\) → **3,000 ms**. With `n=20`, p99 equals the single maximum observation, so stability must be treated cautiously.
 
-### Bài 2 — p95 tổng có che 5% request chậm không?
+### Exercise 2 — Can Aggregate p95 Hide 5% Slow Requests?
 
-Có 9.500 request ≤ 200 ms và 500 request khoảng 2.500 ms, tất cả thành công. p95 toàn bộ có thể ≤ 200 ms không? Nhóm 500 request đã khỏe chưa?
+There are 9,500 requests ≤ 200 ms and 500 requests around 2,500 ms, all successful. Can overall p95 be ≤ 200 ms? Is the 500-request group healthy?
 
-**Đáp án:** **Có**, theo nearest rank trên 10.000 request, vị trí 9.500 vẫn nằm trong nhóm nhanh. **Không**, nhóm 500 request vẫn chậm rõ rệt, p95 của riêng nhóm gần 2.500 ms. Phải xem cohort và tác động nghiệp vụ.
+**Answer:** **Yes**, by nearest rank across 10,000 requests, position 9,500 remains in the fast group. **No**, the 500-request group is severely degraded with its own p95 near 2,500 ms. Always inspect cohorts and business impact.
 
-### Bài 3 — Cơ cấu traffic tạo cải thiện giả
+### Exercise 3 — Traffic Mix Creating False Improvement
 
-Trước: 900 request 100 ms và 100 request 1.000 ms. Sau: 980 request 120 ms và 20 request 1.100 ms. Vì sao p95 tổng giảm dù hai nhóm đều chậm hơn?
+Before: 900 requests at 100 ms and 100 at 1,000 ms. After: 980 requests at 120 ms and 20 at 1,100 ms. Why did overall p95 drop even though both groups slowed down?
 
-**Đáp án:** Tỷ trọng nhóm chậm giảm từ 10% xuống 2%, làm quan sát thứ 950 nằm trong nhóm nhanh ở kỳ sau. p95 tổng chuyển từ **1.000 xuống 120 ms** theo nearest rank. Cần so p95 từng cohort, count và nguồn thay đổi traffic.
+**Answer:** The slow group's share fell from 10% to 2%, placing observation 950 inside the fast group in the second period. Overall nearest-rank p95 drops from **1,000 to 120 ms**. Compare per-cohort p95, counts, and traffic shifts.
 
-### Bài 4 — Tính trung bình hai p95
+### Exercise 4 — Averaging Two p95 Values
 
-Pod A có p95=100 ms với 100 request; pod B có p95=2.000 ms với 10.000 request. Một kỹ sư muốn lấy \((100 + 2000)/2\) để ra p95 tổng. Đúng không?
+Pod A has p95=100 ms across 100 requests; pod B has p95=2,000 ms across 10,000 requests. An engineer wants to compute \((100 + 2000)/2\) for overall p95. Correct?
 
-**Đáp án:** **Sai.** Trung bình hai phân vị không tạo phân vị của tập hợp, ngay cả khi biết số request. Phải gộp phân bố/histogram tương thích hoặc tính từ mẫu gốc.
+**Answer:** **Incorrect.** Averaging two quantiles never yields the combined quantile, even when sample counts are known. Merge compatible distributions/histograms or calculate from raw samples.
 
-### Bài 5 — 0 mẫu trong cohort
+### Exercise 5 — Zero Samples in a Cohort
 
-Sau khi rollback routing, dashboard card/region-a không có request trong 20 phút, p95 hiển thị trống. Có được ghi cohort đã phục hồi không?
+After rolling back routing, the `card/region-a` dashboard shows zero requests for 20 minutes and blank p95. Can the cohort be marked recovered?
 
-**Đáp án:** **Chưa.** Không có request không phải bằng chứng latency bình thường. Cần kiểm tra routing, ingress, synthetic giao dịch hợp lệ, outcome và tuyến đã chuyển traffic; nếu không đủ dữ liệu phải ghi rõ hạn chế và owner xác minh.
+**Answer:** **Not yet.** Zero requests are not evidence of normal latency. Check routing, ingress, valid synthetic transactions, outcomes, and wherever traffic shifted; if data is insufficient, document that limitation and assign verification ownership.
 
-### Bài 6 — p95 thành công rất tốt nhưng timeout tăng
+### Exercise 6 — Great Success p95 While Timeouts Spike
 
-Tại cohort B, p95 của request thành công = 120 ms, nhưng 30% người dùng timeout tại client. Hệ thống đã khỏe?
+In cohort B, successful-request p95 = 120 ms, yet 30% of users time out client-side. Is the system healthy?
 
-**Đáp án:** **Không.** Histogram success-only loại nhiều thao tác thất bại/chậm. Theo dõi client timeout, deadline good-event ratio, completed/ingress và tác động nghiệp vụ; đánh incident theo tác động thật.
+**Answer:** **No.** Success-only histograms drop failed/slow attempts. Track client timeouts, deadline good-event ratio, completed/ingress rates, and business impact; classify incidents by real impact.
 
-### Bài 7 — Hai phép đo khác điểm đầu/cuối
+### Exercise 7 — Two Measurements with Different Endpoints
 
-p95 app = 180 ms, p95 client = 1.500 ms. Có thể kết luận chính xác p95 network = 1.320 ms không?
+App p95 = 180 ms, client p95 = 1,500 ms. Can we conclude network p95 is exactly 1,320 ms?
 
-**Đáp án:** **Không.** Hiệu giữa các phân vị không bằng phân vị của hiệu từng request, và tập mẫu/điểm đo có thể khác. Phải đối chiếu cùng request/trace, queue/gateway/network/client và các retry.
+**Answer:** **No.** The difference between two percentiles does not equal the percentile of per-request differences, and sample sets/boundaries may differ. Compare correlated request traces, queue/gateway/network/client spans, and retries.
 
-### Bài 8 — Segment quá nhỏ nhưng nguy cơ cao
+### Exercise 8 — Tiny Segment with High Risk
 
-Một tenant có 4 giao dịch/giờ, trong đó một giao dịch bị ghi tiền hai lần. Vì chưa đủ 100 request để tính p95, có được bỏ qua không?
+A tenant makes 4 transactions/hour, and one gets double-charged. Since there aren't 100 requests for a stable p95, can it be ignored?
 
-**Đáp án:** **Không.** Rủi ro dữ liệu/tiền là tiêu chí ứng phó riêng, không phụ thuộc vào việc phân vị đủ mẫu. Cần triage khẩn cấp theo policy, xác minh giao dịch và kiểm soát dữ liệu, đồng thời ghi rõ p95 không đủ tin cậy.
+**Answer:** **No.** Data/financial risk is an independent trigger that never depends on percentile sample size. Triage urgently per policy, verify transactions, safeguard data, and note explicitly that p95 lacks sample confidence.
 
-### Bài 9 — Metric nhiều nhãn
+### Exercise 9 — High-Cardinality Metric Labels
 
-Đội muốn thêm raw **user_id**, **order_id** và **trace_id** làm nhãn histogram để đo p95 theo từng khách hàng. Điều gì không ổn?
+A team wants to add raw `user_id`, `order_id`, and `trace_id` as histogram labels to measure per-customer p95. What is wrong with this?
 
-**Đáp án:** Những nhãn này tạo cardinality rất lớn và có thể làm lộ thông tin nhạy cảm. Nên dùng nhãn cohort hữu hạn cho time-series và dùng log/traces/query có phân quyền để điều tra giao dịch riêng lẻ.
+**Answer:** These labels explode cardinality and risk exposing sensitive information. Use bounded cohort labels for time series and access-controlled logs/traces/queries for individual transaction investigation.
 
-### Bài 10 — Cửa sổ và thời gian tác động
+### Exercise 10 — Windows and Impact Duration
 
-Một nhóm bắt đầu chậm lúc 09:02, alert lúc 09:06, IC declare 09:12, rollback lúc 09:20, Monitoring lúc 09:30, Resolved lúc 09:50 và thông báo lúc 09:55. Detection delay và khoảng từ impact start đến recovered bao nhiêu?
+A cohort starts slowing at 09:02, alerts at 09:06, IC declares at 09:12, rolls back at 09:20, enters Monitoring at 09:30, resolves at 09:50, and notifies at 09:55. What are the detection delay and impact-to-recovery duration?
 
-**Đáp án:** Detection delay **4 phút**; khoảng từ 09:02 đến 09:50 là **48 phút** theo quy ước tình huống. Giờ rollback, Monitoring và thông báo là các mốc khác, không thay được impact start/recovery.
+**Answer:** Detection delay is **4 minutes**; 09:02 to 09:50 is **48 minutes** per scenario convention. Rollback, Monitoring, and notification times are separate milestones that do not replace impact start/recovery.
 
-### Bài 11 — Cần xác minh cohort nào khi đóng?
+### Exercise 11 — Which Cohorts Must Be Verified Before Closing?
 
-Ban đầu checkout thẻ vùng A chậm; sau khi chuyển tuyến, card vùng A có p95 tốt, nhưng ví điện tử vùng B bắt đầu bị chậm do route dự phòng quá tải. Có thể Resolved incident tổng không?
+Initially region A card checkout was slow; after rerouting, region A cards show good p95, yet region B e-wallets slow down because the fallback route overloaded. Can we resolve the overall incident?
 
-**Đáp án:** **Chưa.** Biện pháp có thể đã chuyển tác động sang cohort khác. IC cần đánh giá scope/severity mới, bổ sung SME hoặc workstream, giảm thiểu tiếp và xác minh cả nhóm mới lẫn nhóm ban đầu trước khi tuyên bố phục hồi toàn phạm vi.
+**Answer:** **Not yet.** The mitigation shifted impact to another cohort. The IC must reassess scope/severity, add SMEs or workstreams, mitigate further, and verify both the newly impacted cohort and the original one before resolving globally.
 
-### Bài 12 — Chọn thước đo tốt hơn cho checkout
+### Exercise 12 — Choosing Better Checkout Metrics
 
-Một dashboard chỉ hiển thị p95 thời gian trả HTTP 202 Accepted, luôn dưới 100 ms; nhiều đơn vẫn mất 15 phút để được xác nhận. Cần bổ sung phép đo nào?
+A dashboard displays only HTTP 202 Accepted p95, consistently under 100 ms, while many orders take 15 minutes to confirm. What measurements should be added?
 
-**Đáp án:** Cần đo **end-to-end business completion time**, số logical checkout hoàn tất đúng deadline, queue age, backlog, retry và dữ liệu đối soát. HTTP 202 chỉ xác nhận tiếp nhận yêu cầu, không bảo đảm nghiệp vụ đã hoàn tất.
+**Answer:** Measure **end-to-end business completion time**, logical checkouts completing within deadline, queue age, backlog, retries, and reconciliation data. HTTP 202 only confirms request receipt, not business completion.
 
-## 22. Kết luận
+## 22. Conclusion
 
-**Phân vị cho biết hình dạng phân bố độ trễ trong một tập mẫu; phân nhóm cho biết tập mẫu đó đại diện cho những người dùng và hành trình nào.** p50 mô tả mức điển hình, p95/p99 làm lộ đuôi chậm, nhưng **một p95 tổng tốt không đủ chứng minh mọi nhóm đều ổn định**.
+**Percentiles reveal the shape of latency within a sample; cohorts reveal which users and journeys that sample represents.** p50 captures typical latency and p95/p99 expose slow tails, yet **a green aggregate p95 never guarantees every cohort is healthy**.
 
-Trong sự cố hiệu năng, cần luôn kiểm tra **điểm đo, sample count, outcome, timeout, cơ cấu traffic, phân đoạn trọng yếu và kết quả nghiệp vụ**. Đừng lấy trung bình phân vị hoặc coi thiếu dữ liệu là hồi phục; đừng biến tương quan giữa deploy và độ trễ thành kết luận nhân quả khi chưa có bằng chứng. Incident Commander chỉ xác nhận phục hồi khi các nhóm từng bị ảnh hưởng và các luồng phụ thuộc đã được kiểm chứng theo runbook. Sau đó, hãy dùng postmortem không đổ lỗi để cải thiện cảnh báo, SLI, khả năng drill-down, kiểm thử rollout và game day, nhằm phát hiện sớm hơn những nhóm người dùng trước đây bị che khuất.
+During performance incidents, always verify **measurement boundaries, sample counts, outcomes, timeouts, traffic mix, critical segments, and business results**. Never average percentiles or mistake missing data for recovery; never turn deploy-to-latency correlation into causation without proof. The Incident Commander confirms recovery only after previously affected cohorts and dependent paths pass runbook verification. Afterward, use blameless postmortems to improve alerting, SLIs, drill-down capability, rollout testing, and game days so previously hidden user cohorts surface immediately next time.

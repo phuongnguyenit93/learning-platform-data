@@ -1,52 +1,52 @@
-# Vẽ sơ đồ yêu cầu–phản hồi từ trình duyệt hoặc ứng dụng Java đến máy chủ
+# Drawing a Request–Response Diagram from a Browser or Java Application to a Server
 
-Một lần bấm nút trên trình duyệt hoặc gọi `HttpClient.send(...)` trong Java có thể dẫn đến nhiều sự kiện: phân giải tên miền, thiết lập kết nối, gửi HTTP request, server xử lý và trả HTTP response, trình duyệt/ứng dụng đọc body, rồi có thể gửi thêm request do redirect, cache revalidation hoặc tải tài nguyên phụ.
+A single button click in a browser or a call to `HttpClient.send(...)` in Java can trigger multiple events: domain name resolution, connection setup, sending an HTTP request, server processing and returning an HTTP response, the browser/application reading the body, and potentially sending additional requests due to redirects, cache revalidation, or loading subresources.
 
-Trong bài thực hành này, bạn sẽ **thu thập chứng cứ từ một giao dịch thật**, sau đó **vẽ sơ đồ request–response** thay vì chỉ học thuộc cú pháp `GET` và `200 OK`. Sơ đồ phải thể hiện đúng các bên tham gia, thứ tự thông điệp, URL/method, status code, các header quan trọng, body, phiên bản HTTP và vai trò của kết nối. Bạn có thể làm theo nhánh **trình duyệt (DevTools)**, nhánh **Java HttpClient**, hoặc thực hiện cả hai để so sánh.
+In this hands-on exercise, you will **collect evidence from a real transaction**, then **draw a request–response diagram** rather than merely memorizing `GET` and `200 OK` syntax. The diagram must accurately show the participants, message ordering, URL/method, status code, important headers, body, HTTP version, and the role of the connection. You can follow the **browser (DevTools)** track, the **Java HttpClient** track, or do both to compare.
 
-Đây là bài **thực hành tổng hợp** trong phạm vi HTTP request–response fundamentals: từ URL, method, status, header, body, HTTP/1.1–HTTP/3 và kết nối cho tới cache, redirect, content negotiation và lỗi truyền tải. Ví dụ sử dụng một **máy chủ local tự tạo**, để có thể thực hiện trong môi trường kiểm thử mà không phải sửa dữ liệu của website thật.
+This is a **capstone hands-on practice** within the scope of HTTP request–response fundamentals: from URLs, methods, status codes, headers, bodies, HTTP/1.1–HTTP/3, and connections to caching, redirects, content negotiation, and transport errors. The examples use a **self-hosted local server**, so you can perform the exercises in a test environment without modifying data on a real website.
 
-## 1. Mục tiêu, sản phẩm cần nộp và tiêu chí đạt
+## 1. Objectives, Deliverables, and Passing Criteria
 
-Sau khi làm xong, bạn cần tạo được:
+After completing this exercise, you need to produce:
 
-1. **Một bảng trace** ghi ít nhất một cặp HTTP request–response thật: thời điểm hoặc thứ tự, method, URL/path, status, headers, body và HTTP version khi quan sát được.
-2. **Một sơ đồ tuần tự (sequence diagram)** từ trình duyệt hoặc Java client đến máy chủ, phân biệt **giai đoạn kết nối** với **giai đoạn HTTP**.
-3. **Một sơ đồ mở rộng** cho ít nhất một tình huống: cache/`304`, redirect/`302`, hoặc HTTP error/`503`.
-4. **Một đoạn giải thích ngắn** xác nhận điểm bắt đầu–kết thúc của request, bên nào quyết định status, dữ liệu nào nằm trong body và điểm nào chỉ là giả định.
-5. **Một danh sách kiểm tra** đảm bảo sơ đồ khớp bằng chứng quan sát được; không tự thêm server/CDN/DNS nếu trace không chứng minh chúng có mặt.
+1. **A trace table** recording at least one real HTTP request–response pair: timestamp or sequence order, method, URL/path, status, headers, body, and HTTP version when observable.
+2. **A sequence diagram** from the browser or Java client to the server, distinguishing the **connection phase** from the **HTTP phase**.
+3. **An extended diagram** for at least one scenario: cache/`304`, redirect/`302`, or HTTP error/`503`.
+4. **A short explanation** confirming where the request starts and ends, which side decides the status, which data belongs in the body, and which points are only assumptions.
+5. **A checklist** ensuring the diagram matches the observed evidence; do not invent servers/CDNs/DNS if the trace does not prove their presence.
 
-| Mức độ | Kết quả cần đạt |
+| Level | Expected Outcome |
 | --- | --- |
-| Cơ bản | Vẽ đúng `Client → Server: GET` và `Server → Client: 200 + body` |
-| Khá | Phân biệt request line/status line, header/body; có URL và method đúng |
-| Tốt | Có kết nối, cache/redirect, HTTP version và phân biệt lỗi HTTP với lỗi transport |
-| Nâng cao | Có nhiều request trên cùng kết nối/stream, proxy nếu quan sát được, và giải thích các nhánh có điều kiện |
+| Basic | Correctly draws `Client → Server: GET` and `Server → Client: 200 + body` |
+| Intermediate | Distinguishes request line/status line, header/body; includes accurate URL and method |
+| Proficient | Includes connection, cache/redirect, HTTP version, and distinguishes HTTP errors from transport errors |
+| Advanced | Shows multiple requests over the same connection/stream, proxy if observed, and explains conditional branches |
 
-**Lưu ý an toàn:** Chỉ thao tác với máy chủ thử nghiệm hoặc website/API mà bạn có quyền truy cập. Không tải lên bài nộp các giá trị `Authorization`, cookie phiên đăng nhập, API token, URL có tham số bí mật hoặc thông tin cá nhân.
+**Safety note:** Only interact with test servers or websites/APIs you are authorized to access. Do not include `Authorization` values, login session cookies, API tokens, URLs with secret parameters, or personal data in your submission.
 
-## 2. Phân biệt các lớp trước khi bắt đầu vẽ
+## 2. Distinguishing Layers Before You Start Drawing
 
-Một sơ đồ dễ sai khi gộp hết mọi thứ thành “HTTP request”. Trên thực tế, những bước sau thuộc **các lớp khác nhau**.
+A diagram easily goes wrong when everything is lumped together into an "HTTP request." In reality, the following steps belong to **different layers**.
 
-| Bước | Thành phần tham gia | Thuộc lớp nào? | Điều cần thể hiện |
+| Step | Participants | Which Layer? | What to Show |
 | --- | --- | --- | --- |
-| Phân tích URL | Browser/Java client | Ứng dụng | Scheme, host, port, path, query |
-| Phân giải tên miền | Client, DNS resolver (nếu cần) | DNS | Hostname → địa chỉ IP; có thể đã cache |
-| Thiết lập kết nối TCP | Client, server | Transport | Có thể tái sử dụng kết nối có sẵn |
-| Thiết lập TLS khi dùng HTTPS/TCP | Client, server | Bảo mật | Mã hóa và xác thực máy chủ |
-| Thiết lập QUIC/TLS khi dùng HTTP/3 | Client, server | Transport/bảo mật | Không vẽ như một TCP handshake |
-| Gửi HTTP request | Client → server | HTTP | Method, target, fields, content nếu có |
-| Xử lý request | Server/ứng dụng phía sau | Ứng dụng phía server | Tìm tài nguyên, kiểm tra quyền, chọn representation |
-| Trả HTTP response | Server → client | HTTP | Status, fields, body nếu có |
-| Dùng dữ liệu | Browser/Java client | Ứng dụng | Render JSON/HTML, cập nhật UI, xử lý lỗi |
-| Redirect/cache/tài nguyên phụ | Một hoặc nhiều thành phần | HTTP và ứng dụng | Có thể phát sinh request khác |
+| URL parsing | Browser/Java client | Application | Scheme, host, port, path, query |
+| Domain name resolution | Client, DNS resolver (if needed) | DNS | Hostname → IP address; may already be cached |
+| TCP connection setup | Client, server | Transport | May reuse an existing connection |
+| TLS setup when using HTTPS/TCP | Client, server | Security | Encryption and server authentication |
+| QUIC/TLS setup when using HTTP/3 | Client, server | Transport/security | Do not draw as a TCP handshake |
+| Sending HTTP request | Client → server | HTTP | Method, target, fields, content if any |
+| Processing request | Server/backend application | Server-side application | Locate resource, check permissions, select representation |
+| Returning HTTP response | Server → client | HTTP | Status, fields, body if any |
+| Consuming data | Browser/Java client | Application | Render JSON/HTML, update UI, handle errors |
+| Redirect/cache/subresources | One or more components | HTTP and application | May generate additional requests |
 
-**Quy tắc vẽ:** Mũi tên `GET /...` là một thông điệp HTTP; mũi tên “TCP handshake”, “TLS handshake”, “DNS lookup” **không** phải HTTP request. Với `http://127.0.0.1:8080` trong lab, **không có TLS**, và client **không cần truy vấn DNS cho hostname** vì URL đã chứa địa chỉ IP.
+**Drawing rule:** The `GET /...` arrow is an HTTP message; arrows for "TCP handshake", "TLS handshake", and "DNS lookup" are **not** HTTP requests. With `http://127.0.0.1:8080` in the lab, **there is no TLS**, and the client **does not need to perform a DNS lookup for a hostname** because the URL already contains an IP address.
 
-### 2.1. URL cụ thể mang những gì?
+### 2.1. What Does a Concrete URL Carry?
 
-Ví dụ với URL:
+Example with a URL:
 
 ```text
 https://shop.example.test:443/api/items/42?lang=vi
@@ -54,17 +54,17 @@ https://shop.example.test:443/api/items/42?lang=vi
  scheme           host       port    path       query
 ```
 
-- **Scheme `https`** cho biết giao tiếp qua HTTPS, không phải HTTP plaintext.
-- **Host** là tên cần định tuyến và có thể cần DNS; **port** được chỉ rõ hoặc suy từ scheme nếu bỏ qua.
-- **Path `/api/items/42`** xác định target path; **query `lang=vi`** là thành phần của target URI.
-- **Method** như `GET` **không nằm trong URL**; nó là thuộc tính của request.
-- Fragment như `#details` thuộc phía client và **không được gửi trong HTTP request target**.
+- **Scheme `https`** indicates communication over HTTPS, not plaintext HTTP.
+- **Host** is the name used for routing and may require DNS; **port** is explicitly specified or inferred from the scheme if omitted.
+- **Path `/api/items/42`** identifies the target path; **query `lang=vi`** is part of the target URI.
+- **Method** such as `GET` **is not part of the URL**; it is a property of the request.
+- A fragment such as `#details` belongs on the client side and **is not sent in the HTTP request target**.
 
-Nếu URL là `http://127.0.0.1:8080/api/items/42` thì scheme là `http`, host là IP loopback, port là `8080`, không có query, và không thiết lập TLS.
+If the URL is `http://127.0.0.1:8080/api/items/42`, then the scheme is `http`, the host is the loopback IP, the port is `8080`, there is no query, and no TLS is established.
 
-## 3. Đọc hình dạng một cặp HTTP/1.1 trước khi vẽ
+## 3. Reading the Shape of an HTTP/1.1 Pair Before Drawing
 
-Ví dụ **request** đến một API:
+Example **request** to an API:
 
 ```http
 GET /api/items/42 HTTP/1.1
@@ -73,7 +73,7 @@ Accept: application/json
 
 ```
 
-Ví dụ **response**:
+Example **response**:
 
 ```http
 HTTP/1.1 200 OK
@@ -85,50 +85,50 @@ Content-Length: 23
 {"id":42,"name":"Book"}
 ```
 
-Đây là **ví dụ đã rút gọn**, không có nghĩa trace thực tế chỉ có đúng các field này hoặc đúng thứ tự đó. Body JSON chứa **23 byte ASCII**. Server HTTP có thể tự thêm `Date` hoặc các field khác; hãy lấy giá trị thực của môi trường bạn chạy khi nộp bài.
+This is a **simplified example**; it does not mean a real trace contains only these exact fields or in that exact order. The JSON body contains **23 ASCII bytes**. An HTTP server may automatically add `Date` or other fields; use the actual values from your runtime environment when submitting.
 
-| Vị trí | Request | Response |
+| Position | Request | Response |
 | --- | --- | --- |
-| Dòng đầu (HTTP/1.1) | `GET /api/items/42 HTTP/1.1` | `HTTP/1.1 200 OK` |
+| Start line (HTTP/1.1) | `GET /api/items/42 HTTP/1.1` | `HTTP/1.1 200 OK` |
 | Header/field section | `Host`, `Accept` | `Content-Type`, `ETag`, `Cache-Control`, `Content-Length` |
-| Dòng trống | Phân tách header và body | Phân tách header và body |
-| Content/body | Request `GET` này không có body | 23 byte JSON |
-| Semantics | Client yêu cầu representation | Server chọn và cung cấp representation |
+| Blank line | Separates headers and body | Separates headers and body |
+| Content/body | This `GET` request has no body | 23 bytes of JSON |
+| Semantics | Client requests a representation | Server selects and provides a representation |
 
-Trong HTTP/1.1 trên wire, mỗi dòng header kết thúc bằng **CRLF** (hai byte `\r\n`). Dòng trống sau header kết thúc phần đầu; phần body được xác định bằng quy tắc message framing. **Không** đếm số ký tự Java `String.length()` thay cho byte UTF-8 nếu có tiếng Việt hoặc ký tự nhiều byte.
+In HTTP/1.1 on the wire, each header line ends with **CRLF** (two bytes `\r\n`). The blank line after the headers ends the header section; the body is determined by message framing rules. **Do not** count Java `String.length()` characters instead of UTF-8 bytes if there are Vietnamese or multibyte characters.
 
-### 3.1. Một request có thể không có body
+### 3.1. A Request May Have No Body
 
-`GET` trong ví dụ **không mang request content**, nhưng vẫn có một HTTP response mang JSON. Đừng vẽ một mũi tên gửi JSON từ client nếu thực tế client chỉ gửi `GET`. Nếu chuyển sang `POST`/`PUT` thì request có thể mang body và cần thể hiện mũi tên tương ứng.
+The `GET` in the example **carries no request content**, yet it still has an HTTP response carrying JSON. Do not draw an arrow sending JSON from the client if the client actually only sends `GET`. If you switch to `POST`/`PUT`, the request may carry a body and you need to draw the corresponding arrow.
 
-### 3.2. Một status có thể không có body
+### 3.2. A Status May Have No Body
 
-`304 Not Modified` và `204 No Content` **không có response content**. Không vẽ “JSON rỗng” đi cùng hai status đó. Ngược lại, `404` hoặc `503` **có thể** có response body mô tả lỗi, tùy server.
+`304 Not Modified` and `204 No Content` **have no response content**. Do not draw "empty JSON" alongside those two statuses. Conversely, `404` or `503` **may** have a response body describing the error, depending on the server.
 
-## 4. Chuẩn bị môi trường thực hành
+## 4. Preparing the Lab Environment
 
-Bạn chỉ cần:
+You only need:
 
-- **JDK 11 hoặc mới hơn** nếu làm lab có máy chủ Java và nhánh Java HttpClient.
-- **Một trình duyệt có DevTools/Network** nếu chọn nhánh trình duyệt.
-- **Terminal** để chạy chương trình Java và tùy chọn `curl`.
-- Một cổng local chưa bị chiếm, ví dụ `8080`.
+- **JDK 11 or newer** if doing the lab with the Java server and the Java HttpClient track.
+- **A browser with DevTools/Network** if choosing the browser track.
+- **A terminal** to run the Java program and optionally `curl`.
+- An unused local port, such as `8080`.
 
-| Thành phần | Trong lab này |
+| Component | In This Lab |
 | --- | --- |
-| Server | Java `HttpServer` có sẵn trong module JDK `jdk.httpserver` |
-| URL tài nguyên | `http://127.0.0.1:8080/api/items/42` |
-| URL redirect | `http://127.0.0.1:8080/redirect` |
-| URL lỗi HTTP | `http://127.0.0.1:8080/error` |
-| Response JSON | `{"id":42,"name":"Book"}` |
+| Server | Java `HttpServer` built into the JDK `jdk.httpserver` module |
+| Resource URL | `http://127.0.0.1:8080/api/items/42` |
+| Redirect URL | `http://127.0.0.1:8080/redirect` |
+| HTTP error URL | `http://127.0.0.1:8080/error` |
+| JSON response | `{"id":42,"name":"Book"}` |
 | Validator | `ETag: "item-42-v1"` |
-| HTTP version | Server lab phục vụ HTTP/1.1; không có TLS/HTTP/2/HTTP/3 |
+| HTTP version | The lab server serves HTTP/1.1; no TLS/HTTP/2/HTTP/3 |
 
-Bạn có thể **bỏ qua việc tự chạy server** và dùng một endpoint kiểm thử đã được cấp quyền, nhưng khi đó status và headers có thể khác các ví dụ. Hãy ghi **trace thực tế**, không sửa số liệu để “giống bài mẫu”.
+You can **skip running the server yourself** and use an authorized test endpoint, though the statuses and headers may differ from the examples. Record the **actual trace**, and do not alter measurements to "match the sample."
 
-## 5. Tạo một máy chủ HTTP tối giản để quan sát
+## 5. Creating a Minimal HTTP Server to Observe
 
-Tạo file `TraceServer.java` trong **thư mục lab riêng của bạn** và nhập mã sau. Đây là mã người học tự chạy nếu thực hành, không cần framework hay dependency bên ngoài.
+Create `TraceServer.java` in **your own lab directory** and enter the following code. This is learner-run code for practice, requiring no frameworks or external dependencies.
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -181,7 +181,7 @@ public class TraceServer {
                         "Cache-Control", "private, no-cache");
                 exchange.getResponseHeaders().set("ETag", ETAG);
 
-                // Chi minh hoa so khop chinh xac mot ETag.
+                // Demonstrates exact matching of a single ETag only.
                 if (ETAG.equals(validator)) {
                     exchange.sendResponseHeaders(304, -1);
                     return;
@@ -221,91 +221,91 @@ public class TraceServer {
 }
 ```
 
-**Giới hạn chủ ý của server học tập:** Nhánh `If-None-Match` chỉ so khớp **một chuỗi ETag chính xác**, không triển khai đầy đủ weak comparison, danh sách validator, dấu sao, authorization, cache storage hay content negotiation theo RFC 9110. Đừng dùng đoạn code này làm HTTP server production.
+**Intentional limitations of the learning server:** The `If-None-Match` branch only performs an **exact match against a single ETag string**; it does not implement full weak comparison, validator lists, wildcards, authorization, cache storage, or content negotiation per RFC 9110. Do not use this code as a production HTTP server.
 
-### 5.1. Biên dịch và khởi chạy
+### 5.1. Compile and Start
 
-Trong thư mục chứa file:
+In the directory containing the file:
 
 ```bash
 javac --add-modules jdk.httpserver TraceServer.java
 java --add-modules jdk.httpserver TraceServer
 ```
 
-Để cửa sổ terminal server tiếp tục chạy trong lúc làm thử nghiệm. Nếu cổng `8080` đã được ứng dụng khác sử dụng, đổi số cổng **đồng nhất trong code và URL** rồi chạy lại. Nếu không thể dùng JDK, bạn vẫn có thể làm nhánh trình duyệt với API kiểm thử đã cấp quyền.
+Keep the server terminal window running during your experiments. If port `8080` is already in use by another application, change the port number **consistently in both the code and the URL**, then run it again. If you cannot use the JDK, you can still complete the browser track using an authorized test API.
 
-### 5.2. Kiểm tra nhanh bằng curl (tùy chọn)
+### 5.2. Quick Check with curl (Optional)
 
 ```bash
 curl -i -v http://127.0.0.1:8080/api/items/42
 ```
 
-Kỳ vọng về **ngữ nghĩa**, không phải toàn bộ byte response: status `200`, body `{"id":42,"name":"Book"}`, ETag `"item-42-v1"` và `Content-Type` JSON. Trình tự và cách viết các headers khác có thể do thư viện HTTP server quyết định.
+Expected **semantics**, not exact response bytes: status `200`, body `{"id":42,"name":"Book"}`, ETag `"item-42-v1"`, and JSON `Content-Type`. The ordering and formatting of other headers may be determined by the HTTP server library.
 
-## 6. Nhánh A: ghi trace trực tiếp trong trình duyệt
+## 6. Track A: Recording Traces Directly in the Browser
 
-### 6.1. Mở Network trước khi điều hướng
+### 6.1. Open Network Before Navigating
 
-1. Mở trình duyệt và mở Developer Tools (ví dụ `F12` hoặc menu dành cho nhà phát triển).
-2. Chọn tab **Network** để xem các request.
-3. Bật **Preserve log** nếu muốn quan sát nhiều bước, đặc biệt là redirect.
-4. Với bài cache, **để “Disable cache” ở trạng thái tắt**; nếu tắt cache hoàn toàn, bạn có thể không quan sát được quá trình revalidation bằng `304`.
-5. Nhập URL `http://127.0.0.1:8080/api/items/42` và tải trang.
+1. Open your browser and open Developer Tools (e.g., `F12` or the developer menu).
+2. Select the **Network** tab to view requests.
+3. Enable **Preserve log** if you want to observe multiple steps, especially redirects.
+4. For the cache exercise, **leave "Disable cache" unchecked**; if cache is completely disabled, you might not observe `304` revalidation.
+5. Enter the URL `http://127.0.0.1:8080/api/items/42` and load the page.
 
-Trình duyệt có thể phát sinh **request phụ** như favicon, tiện ích trình duyệt hoặc các tài nguyên khác. **Chỉ chọn request mục tiêu** (path `/api/items/42`) khi lập bảng và vẽ sơ đồ cơ bản.
+The browser may generate **subrequests** such as favicon, browser extensions, or other resources. **Select only the target request** (path `/api/items/42`) when building the basic table and diagram.
 
-### 6.2. Những vị trí cần xem trong Network
+### 6.2. Where to Look in Network
 
-| Vị trí hiển thị | Thông tin cần ghi | Câu hỏi để vẽ |
+| Display Section | Information to Record | Question for Drawing |
 | --- | --- | --- |
-| General / Headers | Request URL, method, status | Client đã gọi URI nào, server trả status gì? |
-| Request Headers | `Accept`, `Host`/authority, `If-None-Match` nếu có | Client yêu cầu representation nào, có điều kiện không? |
-| Response Headers | `Content-Type`, `ETag`, `Cache-Control`, `Location` nếu có | Server mô tả content hoặc yêu cầu redirect thế nào? |
-| Response / Preview | JSON hoặc HTML hiện tại | Có response content thật hay không? |
-| Timing | Các giai đoạn queueing, DNS, connect, SSL, waiting, download **nếu công cụ hiển thị** | Có dấu hiệu kết nối mới hoặc đã tái sử dụng? |
-| Protocol / Version | HTTP/1.1, h2 hoặc h3 **nếu công cụ cung cấp** | Cách biểu diễn trên wire là gì? |
-| Remote address | Địa chỉ peer kết nối **nếu thấy** | Có phải kết nối qua proxy/CDN hay không? |
-| Initiator | Navigation, script, stylesheet... | Điều gì làm request phát sinh? |
+| General / Headers | Request URL, method, status | Which URI did the client call, and what status did the server return? |
+| Request Headers | `Accept`, `Host`/authority, `If-None-Match` if present | Which representation did the client request, and was it conditional? |
+| Response Headers | `Content-Type`, `ETag`, `Cache-Control`, `Location` if present | How did the server describe the content or request a redirect? |
+| Response / Preview | Current JSON or HTML | Is there actual response content? |
+| Timing | Queueing, DNS, connect, SSL, waiting, download phases **if shown by the tool** | Is there evidence of a new connection or a reused one? |
+| Protocol / Version | HTTP/1.1, h2, or h3 **if provided by the tool** | How is it represented on the wire? |
+| Remote address | Connected peer address **if visible** | Is the connection going through a proxy/CDN or not? |
+| Initiator | Navigation, script, stylesheet... | What triggered the request? |
 
-**Không có mục nào hiển thị** thì ghi “không quan sát được”, đừng tự suy một thời lượng DNS/TLS hay giả định protocol là HTTP/2. Các ứng dụng có thể kết nối qua proxy, service worker hoặc cache mà bạn không nhìn thấy từ một dòng đơn lẻ.
+**If an item is not displayed**, record "not observed"—do not fabricate a DNS/TLS duration or assume the protocol is HTTP/2. Applications may connect through a proxy, service worker, or cache that is not visible from a single row.
 
-### 6.3. Tạo bảng trace ban đầu
+### 6.3. Creating the Initial Trace Table
 
-Điền bảng bằng kết quả trên máy bạn:
+Fill in the table using the results from your machine:
 
-| Thứ tự | Bên gửi → bên nhận | HTTP message / sự kiện | Dấu hiệu quan sát được |
+| Order | Sender → Receiver | HTTP Message / Event | Observable Evidence |
 | --- | --- | --- | --- |
 | 1 | Browser → local server | `GET /api/items/42` | Network: method, Request URL |
 | 2 | Local server → browser | `200 OK` | Network: status |
-| 3 | Local server → browser | `ETag`, `Content-Type`, body JSON | Response Headers và Response |
-| 4 | Browser | Render/hiển thị JSON | Nội dung trên trang hoặc Preview |
+| 3 | Local server → browser | `ETag`, `Content-Type`, JSON body | Response Headers and Response |
+| 4 | Browser | Render/display JSON | Page content or Preview |
 
-Các bước kết nối như DNS/TCP/TLS **chỉ thêm vào bảng nếu áp dụng và có cơ sở**. Với URL loopback `http://127.0.0.1:8080`, không có TLS. Nếu Network hiển thị thời gian “DNS” 0 hoặc không có dữ liệu, điều đó không phải bằng chứng có một DNS query thực sự đi qua mạng.
+Connection steps such as DNS/TCP/TLS should **only be added to the table if applicable and supported by evidence**. With the loopback URL `http://127.0.0.1:8080`, there is no TLS. If Network displays "DNS" time as 0 or shows no data, that is not evidence of an actual DNS query crossing the network.
 
-### 6.4. Vẽ sơ đồ đầu tiên
+### 6.4. Drawing the First Diagram
 
-Sao chép mẫu Mermaid và thay nhãn bằng dữ liệu trace:
+Copy the Mermaid template and replace labels with your trace data:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
-    participant B as Trình duyệt
+    actor U as User
+    participant B as Browser
     participant S as Local HTTP server
-    U->>B: Điều hướng đến /api/items/42
-    Note over B,S: HTTP plaintext trên TCP loopback; không có TLS
+    U->>B: Navigate to /api/items/42
+    Note over B,S: Plaintext HTTP over loopback TCP; no TLS
     B->>S: GET /api/items/42
     Note right of B: Accept / request headers
     S-->>B: 200 OK + Content-Type + ETag
-    Note over S,B: Body: {"id":42,"name":"Book"} (23 byte)
-    B-->>U: Hiển thị representation
+    Note over S,B: Body: {"id":42,"name":"Book"} (23 bytes)
+    B-->>U: Display representation
 ```
 
-**Đọc sơ đồ:** Mũi tên liền hướng sang server là **request**; mũi tên đứt quay về là **response**. Response gồm cả status, metadata và body. Không vẽ ba response riêng chỉ vì status/header/body xuất hiện ở các tab khác nhau.
+**Reading the diagram:** A solid arrow pointing toward the server is a **request**; a dashed arrow returning is a **response**. The response includes status, metadata, and body. Do not draw three separate responses just because status, headers, and body appear in different tabs.
 
-## 7. Nhánh B: Java HttpClient gửi và ghi lại HTTP request–response
+## 7. Track B: Java HttpClient Sending and Logging HTTP Request–Response
 
-Nếu chọn nhánh Java, tạo file `TraceClient.java` trong thư mục lab. Ví dụ dùng **Java 11+ HttpClient**, không cần dependency ngoài JDK. Client gửi GET bình thường, sau đó GET có `If-None-Match`, và thử redirect.
+If choosing the Java track, create `TraceClient.java` in the lab directory. The example uses **Java 11+ HttpClient**, requiring no dependencies outside the JDK. The client sends a normal GET, then a GET with `If-None-Match`, and tests a redirect.
 
 ```java
 import java.net.URI;
@@ -376,7 +376,7 @@ public class TraceClient {
                 redirectRequest, HttpResponse.BodyHandlers.ofByteArray());
         log("Redirect with NEVER policy", redirectResponse);
 
-        // Mot client khac duoc phep tu dong theo redirect.
+        // Another client is allowed to follow redirects automatically.
         HttpClient following = HttpClient.newBuilder()
                 .followRedirects(HttpClient.Redirect.NORMAL)
                 .build();
@@ -387,25 +387,25 @@ public class TraceClient {
 }
 ```
 
-Biên dịch và chạy khi server còn hoạt động:
+Compile and run while the server is still running:
 
 ```bash
 javac TraceClient.java
 java TraceClient
 ```
 
-### 7.1. Kết quả dự kiến của nhánh Java
+### 7.1. Expected Results for the Java Track
 
-| Request | Status thường gặp trong lab | Điều quan sát |
+| Request | Typical Status in Lab | What Is Observed |
 | --- | --- | --- |
-| GET lần đầu | `200` | JSON body **23 byte**, ETag do server cấp |
-| GET có `If-None-Match` lấy từ lần đầu | `304` | **0 byte response body**, giữ JSON cũ trong ứng dụng |
-| GET `/redirect` với `Redirect.NEVER` | `302` | `Location: /api/items/42`, không tự theo redirect |
-| GET `/redirect` với `Redirect.NORMAL` | Final response thường `200` | Client tự gửi thêm request theo `Location` |
+| First GET | `200` | **23-byte** JSON body, server-issued ETag |
+| GET with `If-None-Match` from first run | `304` | **0-byte response body**, application retains prior JSON |
+| GET `/redirect` with `Redirect.NEVER` | `302` | `Location: /api/items/42`, does not follow redirect automatically |
+| GET `/redirect` with `Redirect.NORMAL` | Final response usually `200` | Client automatically sends an additional request following `Location` |
 
-Chương trình in **status, protocol, một số response fields và byte body**, không hiển thị trực tiếp mọi byte header trên wire hay DNS/TCP handshake. Với server local, protocol thường là HTTP/1.1; nếu làm với server thật hỗ trợ HTTP/2/HTTP/3, khả năng chọn phiên bản phụ thuộc client và kết nối, không suy chỉ từ tên API.
+The program prints **status, protocol, select response fields, and body bytes**; it does not directly expose every wire header byte or the DNS/TCP handshake. With the local server, the protocol is typically HTTP/1.1; when working with a real server supporting HTTP/2 or HTTP/3, version negotiation depends on the client and connection, not merely on the API name.
 
-### 7.2. Sơ đồ Java client
+### 7.2. Java Client Diagram
 
 ```mermaid
 sequenceDiagram
@@ -413,83 +413,83 @@ sequenceDiagram
     participant J as Java HttpClient
     participant S as Local HTTP server
     J->>S: GET /api/items/42
-    S-->>J: 200 + ETag "item-42-v1" + 23 byte JSON
-    Note over J: Lưu body và ETag
+    S-->>J: 200 + ETag "item-42-v1" + 23-byte JSON
+    Note over J: Store body and ETag
     J->>S: GET /api/items/42 + If-None-Match
-    S-->>J: 304 Not Modified, không có body
-    Note over J: Dùng lại body đã giữ
+    S-->>J: 304 Not Modified, no body
+    Note over J: Reuse retained body
     J->>S: GET /redirect
     S-->>J: 302 + Location: /api/items/42
-    Note over J: Redirect.NEVER: dừng tại 302
+    Note over J: Redirect.NEVER: stop at 302
 ```
 
-Nếu bật `Redirect.NORMAL`, bổ sung **một request GET mới** sau response `302`. Đừng vẽ `Location` như thể server tự gửi body của URI mới mà client không tạo request thứ hai.
+If `Redirect.NORMAL` is enabled, add **a new GET request** after the `302` response. Do not draw `Location` as if the server automatically sends the body of the new URI without the client issuing a second request.
 
-## 8. Sơ đồ đầy đủ cho một request HTTPS trên Internet
+## 8. Complete Diagram for an HTTPS Request over the Internet
 
-Lab local dùng HTTP plaintext, nhưng mô hình trên Internet có thể có DNS, TCP/TLS, proxy hoặc CDN. Khi mô tả một request HTTPS **qua TCP** (HTTP/1.1 hoặc HTTP/2) có kết nối mới, có thể dùng mẫu khái niệm:
+The local lab uses plaintext HTTP, whereas an Internet model may involve DNS, TCP/TLS, a proxy, or a CDN. When describing an HTTPS request **over TCP** (HTTP/1.1 or HTTP/2) with a new connection, you can use this conceptual template:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant B as Browser / Java client
     participant D as DNS resolver
     participant S as HTTPS origin
-    U->>B: Mở https://shop.example.test/api/items/42
-    opt Cần phân giải hostname
+    U->>B: Open https://shop.example.test/api/items/42
+    opt Hostname resolution needed
         B->>D: DNS query shop.example.test
-        D-->>B: Địa chỉ IP
+        D-->>B: IP address
     end
-    opt Chưa có kết nối phù hợp
-        B->>S: Thiết lập TCP (không phải HTTP)
-        B->>S: TLS handshake (không phải HTTP)
+    opt No suitable existing connection
+        B->>S: TCP setup (not HTTP)
+        B->>S: TLS handshake (not HTTP)
     end
     B->>S: GET /api/items/42 + HTTP request fields
     S-->>B: 200 OK + response fields + content
-    B-->>U: Hiển thị / xử lý representation
-    Note over B,S: Có thể tái sử dụng kết nối cho request sau
+    B-->>U: Display / process representation
+    Note over B,S: Connection may be reused for subsequent requests
 ```
 
-Đây là sơ đồ **khái niệm**, không phải bản ghi DNS packet hoặc TLS packet. Trên thực tế:
+This is a **conceptual** diagram, not a capture of DNS or TLS packets. In practice:
 
-- DNS có thể được **cache ở ứng dụng/hệ điều hành/resolver**, nên không phải mỗi HTTP request đều có DNS query.
-- TCP/TLS có thể được **tái sử dụng**; request thứ hai không nhất thiết tạo một kết nối mới.
-- Có thể tồn tại **proxy, CDN, service worker, connection pool** hoặc nhiều backend. Chỉ thêm một thành phần khi kiến trúc đã biết hoặc trace quan sát được.
-- Trình duyệt có thể tải **HTML và nhiều subresources** qua những request/streams riêng biệt. Vẽ tất cả nếu phạm vi bài yêu cầu toàn bộ trang; nếu chỉ phân tích API chính, nêu rõ phạm vi.
-- HTTP/3 sử dụng **QUIC kết hợp TLS**, không dùng một TCP handshake riêng như sơ đồ này; cách phân biệt được trình bày ở phần sau.
+- DNS may be **cached in the application/OS/resolver**, so not every HTTP request triggers a DNS query.
+- TCP/TLS may be **reused**; a second request does not necessarily open a new connection.
+- There may be a **proxy, CDN, service worker, connection pool**, or multiple backends. Only add a component when the architecture is known or observed in the trace.
+- Browsers may fetch **HTML and multiple subresources** over separate requests/streams. Draw all of them if the task scope covers the whole page; if analyzing only the main API call, state the scope clearly.
+- HTTP/3 uses **QUIC integrated with TLS**, not a separate TCP handshake as in this diagram; how to distinguish them is covered later.
 
-### 8.1. Nếu có reverse proxy hoặc CDN
+### 8.1. If There Is a Reverse Proxy or CDN
 
 ```mermaid
 sequenceDiagram
     participant C as Browser / Java client
-    participant P as Proxy / CDN (nếu thực sự có)
+    participant P as Proxy / CDN (if actually present)
     participant O as Origin
     C->>P: GET /api/items/42
-    alt Cache hit hợp lệ
-        P-->>C: 200 + content đã lưu
-    else Cache cần hỏi origin
-        P->>O: GET hoặc conditional GET
-        O-->>P: 200 + body mới hoặc 304 + metadata
-        P-->>C: Response phù hợp với request client
+    alt Valid cache hit
+        P-->>C: 200 + stored content
+    else Cache needs to query origin
+        P->>O: GET or conditional GET
+        O-->>P: 200 + new body or 304 + metadata
+        P-->>C: Response matching client request
     end
 ```
 
-**Chú ý:** Origin có thể trả `304` cho proxy, nhưng proxy vẫn có thể trả **`200` kèm body đã lưu** cho client nếu client không yêu cầu điều kiện và cache được phép dùng bản đã xác thực. Hai chặng HTTP **không bắt buộc có cùng status**.
+**Note:** The origin may return `304` to the proxy, while the proxy can still return **`200` with a stored body** to the client if the client's request was unconditional and the cache is allowed to use the validated copy. The two HTTP hops **do not have to share the same status**.
 
-## 9. Tình huống mở rộng 1: cache và 304 Not Modified
+## 9. Extended Scenario 1: Cache and 304 Not Modified
 
-Server lab trả:
+The lab server returns:
 
 ```http
 ETag: "item-42-v1"
 Cache-Control: private, no-cache
 ```
 
-`private` quy định phạm vi cache được phép lưu; `no-cache` **không phải `no-store`**. Theo ngữ nghĩa cache, một response được lưu theo quy tắc có thể cần **revalidate trước khi tái sử dụng**.
+`private` restricts which caches may store the response; `no-cache` **is not `no-store`**. Under cache semantics, a stored response may need to be **revalidated before reuse**.
 
-Client Java trong phần 7 gửi rõ:
+The Java client in Section 7 explicitly sends:
 
 ```http
 GET /api/items/42 HTTP/1.1
@@ -498,7 +498,7 @@ If-None-Match: "item-42-v1"
 
 ```
 
-Server lab trả:
+The lab server returns:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -507,27 +507,27 @@ Cache-Control: private, no-cache
 
 ```
 
-Không có body sau dòng trống. Server không chuyển lại 23 byte JSON. Client dùng **representation đã có sẵn**; trong một HTTP cache đúng chuẩn, stored response còn được cập nhật metadata theo RFC 9111 khi thích hợp.
+There is no body after the blank line. The server does not retransmit the 23 bytes of JSON. The client uses its **existing representation**; in a standards-compliant HTTP cache, the stored response also has its metadata updated per RFC 9111 when appropriate.
 
-### 9.1. Vẽ hai lượt request thay vì chỉ lượt thứ hai
+### 9.1. Draw Both Request Rounds Instead of Only the Second
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant O as Origin
     C->>O: GET /api/items/42
-    O-->>C: 200 + ETag v1 + JSON 23 byte
-    Note over C: Lưu representation và validator
+    O-->>C: 200 + ETag v1 + 23-byte JSON
+    Note over C: Store representation and validator
     C->>O: GET + If-None-Match "item-42-v1"
-    O-->>C: 304 Not Modified + metadata, không body
-    Note over C: Tái sử dụng đúng stored representation
+    O-->>C: 304 Not Modified + metadata, no body
+    Note over C: Reuse matching stored representation
 ```
 
-**Không** vẽ `304` như một response chứa `{}` hay `null`. Với browser, cache có thể phản ánh kết quả qua DevTools theo những cách khác nhau; không khẳng định mọi lần reload sẽ gửi request điều kiện nếu chế độ cache, policy hoặc trình duyệt khác nhau.
+**Do not** draw `304` as a response containing `{}` or `null`. In browsers, caching may show results differently in DevTools; do not claim every reload sends a conditional request when cache modes, policies, or browsers differ.
 
-### 9.2. Nếu ETag không khớp
+### 9.2. If the ETag Does Not Match
 
-Để quan sát response thông thường, có thể thử:
+To observe a normal response, you can try:
 
 ```bash
 curl -i \
@@ -535,17 +535,17 @@ curl -i \
   http://127.0.0.1:8080/api/items/42
 ```
 
-Server lab sẽ trả `200` cùng body hiện tại, vì giá trị mẫu không khớp validator. **Không suy rằng tài nguyên đã đổi** chỉ vì cố tình gửi ETag không đúng; bạn đang thay điều kiện của request, không thay dữ liệu nguồn.
+The lab server will return `200` with the current body because the sample value does not match the validator. **Do not infer that the resource changed** just because you intentionally sent a non-matching ETag; you changed the request condition, not the underlying data.
 
-## 10. Tình huống mở rộng 2: redirect tạo thêm một cặp request–response
+## 10. Extended Scenario 2: Redirect Generates an Additional Request–Response Pair
 
-Mở trong trình duyệt:
+Open in the browser:
 
 ```text
 http://127.0.0.1:8080/redirect
 ```
 
-Server trả `302 Found` với `Location: /api/items/42`. Trình duyệt thường theo redirect đối với điều hướng GET và tạo một request mới đến URL đích.
+The server returns `302 Found` with `Location: /api/items/42`. Browsers typically follow redirects for GET navigation and issue a new request to the target URL.
 
 ```mermaid
 sequenceDiagram
@@ -553,18 +553,18 @@ sequenceDiagram
     participant S as Server
     B->>S: GET /redirect
     S-->>B: 302 Found + Location: /api/items/42
-    Note over B: Tạo URL đích từ Location
+    Note over B: Resolve target URL from Location
     B->>S: GET /api/items/42
-    S-->>B: 200 OK + JSON 23 byte
+    S-->>B: 200 OK + 23-byte JSON
 ```
 
-Nếu DevTools chỉ hiển thị request cuối, bật **Preserve log** rồi lặp lại thử nghiệm. Trong Java, mặc định chính sách redirect của `HttpClient` là `NEVER`; bài code cho thấy cả cách dừng ở `302` và cách theo bằng `Redirect.NORMAL`.
+If DevTools only shows the final request, enable **Preserve log** and repeat the test. In Java, `HttpClient`'s default redirect policy is `NEVER`; the sample code demonstrates both stopping at `302` and following with `Redirect.NORMAL`.
 
-**Không chuyển tùy tiện ngữ nghĩa status:** `301`, `302`, `303`, `307` và `308` đều thuộc nhóm redirect nhưng có các quy tắc method/semantics khác nhau. Với nhánh `GET` trong lab, việc theo `302` dẫn tới một `GET` khác; không suy điều đó áp dụng nguyên dạng cho mọi `POST`/`PUT`.
+**Do not conflate status semantics arbitrarily:** `301`, `302`, `303`, `307`, and `308` are all redirect statuses but have different method/semantic rules. For the `GET` track in the lab, following `302` leads to another `GET`; do not assume the same applies unchanged to every `POST`/`PUT`.
 
-## 11. Tình huống mở rộng 3: HTTP error khác lỗi kết nối
+## 11. Extended Scenario 3: HTTP Error Differs from Connection Error
 
-Mở `http://127.0.0.1:8080/error` khi server chạy. Server cố ý trả **`503 Service Unavailable`** với JSON lỗi và `Retry-After`:
+Open `http://127.0.0.1:8080/error` while the server is running. The server intentionally returns **`503 Service Unavailable`** with an error JSON and `Retry-After`:
 
 ```mermaid
 sequenceDiagram
@@ -572,25 +572,25 @@ sequenceDiagram
     participant S as Lab server
     C->>S: GET /error
     S-->>C: 503 Service Unavailable + Retry-After: 5
-    Note over C: Có HTTP response hợp lệ và body lỗi
+    Note over C: Valid HTTP response and error body received
 ```
 
-Phân biệt:
+Distinguish between:
 
-| Quan sát | Có HTTP response hoàn chỉnh? | Vẽ thế nào? |
+| Observation | Complete HTTP Response Received? | How to Draw? |
 | --- | --- | --- |
-| `404 Not Found` | Có, nếu server đã trả status | Mũi tên response `404` |
-| `503 Service Unavailable` | Có, nếu server đã trả status | Mũi tên response `503` và body nếu có |
-| Connection refused khi server chưa chạy | **Không** có HTTP response từ server | Mũi tên kết nối thất bại; **không bịa `503`** |
-| DNS lookup thất bại với hostname sai | **Không** có HTTP response từ origin | Ghi lỗi phân giải tên, không vẽ `404` |
-| TLS certificate error | **Không nhất thiết** có request HTTP tới origin | Ghi lỗi TLS, không vẽ thành HTTP status |
-| Timeout/stream reset | Có thể không có HTTP response hoàn chỉnh | Đánh dấu nơi dừng, trạng thái chưa chắc đã xử lý |
+| `404 Not Found` | Yes, if the server returned a status | Response arrow `404` |
+| `503 Service Unavailable` | Yes, if the server returned a status | Response arrow `503` and body if present |
+| Connection refused when server is not running | **No** HTTP response from server | Failed connection arrow; **do not invent `503`** |
+| DNS lookup failure on wrong hostname | **No** HTTP response from origin | Record name resolution error, do not draw `404` |
+| TLS certificate error | **Not necessarily** an HTTP request to origin | Record TLS error, do not draw as an HTTP status |
+| Timeout/stream reset | May have no complete HTTP response | Mark where it stopped; processing state is uncertain |
 
-`Retry-After: 5` trong ví dụ **gợi ý độ trễ tính bằng giây** trước khi thử lại trong tình huống phù hợp; client không nên retry vô hạn hoặc tạo tải cao. Với một request ghi gặp timeout, cần đối soát liệu thao tác đã được thực hiện chưa trước khi tự động gửi lại.
+`Retry-After: 5` in the example **suggests a delay in seconds** before retrying when appropriate; clients should not retry endlessly or generate heavy load. For a write request that times out, reconcile whether the operation already took place before resending automatically.
 
-## 12. Content negotiation và Vary trong sơ đồ
+## 12. Content Negotiation and Vary in Diagrams
 
-Một URL có thể trả nhiều representation dựa trên request fields. Ví dụ lý thuyết:
+A single URL can return different representations based on request fields. Theoretical example:
 
 ```http
 GET /manual HTTP/1.1
@@ -600,7 +600,7 @@ Accept-Language: vi
 
 ```
 
-Response có thể có:
+The response might have:
 
 ```http
 HTTP/1.1 200 OK
@@ -612,37 +612,37 @@ Content-Length: 16
 {"title":"HTTP"}
 ```
 
-Nếu client đổi `Accept: text/html`, server có thể chọn HTML. Nếu đổi `Accept-Language: en`, server có thể chọn tiếng Anh. `Vary` giúp cache biết các field nào tham gia **lựa chọn stored response**. Validator như `ETag` được hiểu trong phạm vi **selected representation** và không tự chứng minh mọi biến thể giống nhau.
+If the client changes `Accept: text/html`, the server might select HTML. If it changes `Accept-Language: en`, the server might select English. `Vary` tells caches which fields participate in **selecting a stored response**. Validators like `ETag` apply within the scope of the **selected representation** and do not imply that all variants are identical.
 
-**Lưu ý:** Server local ở phần 5 **không triển khai negotiation**; nó trả cùng JSON bất kể `Accept`. Chỉ vẽ hai nhánh JSON/HTML khi bạn thực sự dùng một server/API có cơ chế đó hoặc ghi rõ **“kịch bản giả định”**.
+**Note:** The local server in Section 5 **does not implement negotiation**; it returns the same JSON regardless of `Accept`. Only draw separate JSON/HTML branches when you are actually using a server/API with that mechanism or explicitly label it as a **"hypothetical scenario."**
 
 ```mermaid
 sequenceDiagram
     participant C as Client
-    participant S as Server có negotiation (minh họa)
+    participant S as Negotiating server (illustrative)
     C->>S: GET /manual + Accept: application/json
     S-->>C: 200 + Content-Type: application/json
     C->>S: GET /manual + Accept: text/html
     S-->>C: 200 + Content-Type: text/html
-    Note over C,S: Hai selected representations có thể khác nhau
+    Note over C,S: Two selected representations may differ
 ```
 
-## 13. Cùng semantics nhưng khác cách truyền ở HTTP/1.1, HTTP/2 và HTTP/3
+## 13. Same Semantics, Different Transport in HTTP/1.1, HTTP/2, and HTTP/3
 
-| Tiêu chí | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Criterion | HTTP/1.1 | HTTP/2 | HTTP/3 |
 | --- | --- | --- | --- |
-| Method và target | Request line, `Host` | Pseudo-header `:method`, `:scheme`, `:authority`, `:path` | Pseudo-header tương tự |
-| Header fields | Dòng văn bản kết thúc CRLF | HEADERS frames, HPACK | HEADERS frames, QPACK |
+| Method and target | Request line, `Host` | Pseudo-headers `:method`, `:scheme`, `:authority`, `:path` | Similar pseudo-headers |
+| Header fields | CRLF-terminated text lines | HEADERS frames, HPACK | HEADERS frames, QPACK |
 | Response status | `HTTP/1.1 200 OK` | `:status: 200` | `:status: 200` |
-| Content data | Body theo framing HTTP/1.1 | DATA frames trên HTTP/2 streams | DATA frames trên QUIC streams |
-| Kết nối nền | TCP | TCP | **QUIC**, không dùng TCP |
-| Bảo mật điển hình | HTTP plaintext hoặc HTTPS/TLS | Thường TLS khi dùng trong browser | QUIC tích hợp TLS |
-| Tái sử dụng/giao tiếp đồng thời | Kết nối có thể tái sử dụng; mỗi kết nối không multiplex như h2/h3 | Multiplex các streams | Multiplex các streams trên QUIC |
-| Semantics GET/200/304/302 | Theo RFC 9110 | **Không đổi** | **Không đổi** |
+| Content data | Body per HTTP/1.1 framing | DATA frames on HTTP/2 streams | DATA frames on QUIC streams |
+| Underlying transport | TCP | TCP | **QUIC**, does not use TCP |
+| Typical security | Plaintext HTTP or HTTPS/TLS | Usually TLS when used in browsers | QUIC integrates TLS |
+| Reuse/concurrency | Connections can be reused; a connection does not multiplex like h2/h3 | Multiplexes streams | Multiplexes streams over QUIC |
+| GET/200/304/302 semantics | Per RFC 9110 | **Unchanged** | **Unchanged** |
 
-Nếu browser nói protocol là `h2` hoặc `h3`, DevTools có thể vẫn trình bày **“request headers” và “response headers”** dưới dạng dễ đọc. **Không** suy những dòng đó xuất hiện nguyên dạng trên wire như HTTP/1.1.
+If the browser reports the protocol as `h2` or `h3`, DevTools may still display **"request headers" and "response headers"** in a human-readable format. **Do not** assume those lines appear literally on the wire like HTTP/1.1.
 
-### 13.1. Sơ đồ logic HTTP/2 hoặc HTTP/3
+### 13.1. Logical Diagram for HTTP/2 or HTTP/3
 
 ```text
 REQUEST HEADERS:
@@ -659,82 +659,82 @@ RESPONSE DATA:
   {"id":42,"name":"Book"}
 ```
 
-Đây là **cách mô tả logic**, không phải byte packet chụp được. HTTP/2 và HTTP/3 dùng framing khác; các pseudo-header không có trong HTTP/1.1 request line.
+This is a **logical description**, not captured packet bytes. HTTP/2 and HTTP/3 use different framing; pseudo-headers do not exist in an HTTP/1.1 request line.
 
-### 13.2. Cách vẽ HTTP/3
+### 13.2. How to Draw HTTP/3
 
 ```mermaid
 sequenceDiagram
     participant C as HTTP/3 client
     participant S as HTTP/3 server
-    opt Cần kết nối mới
+    opt New connection needed
         C->>S: QUIC + TLS handshake
     end
     C->>S: HEADERS: :method GET, :path /api/items/42
     S-->>C: HEADERS: :status 200
     S-->>C: DATA: representation content
-    Note over C,S: HEADERS/DATA trên stream, không có TCP
+    Note over C,S: HEADERS/DATA over stream, no TCP
 ```
 
-Với cùng HTTP semantics, `GET` vẫn là GET, `200` vẫn là thành công, `304` vẫn không có response content. **Đừng vẽ hai TCP handshakes hoặc tạo kết nối mới cho mỗi stream** nếu protocol thực tế là HTTP/3.
+With the same HTTP semantics, `GET` is still GET, `200` is still success, and `304` still has no response content. **Do not draw two TCP handshakes or a new connection per stream** if the actual protocol is HTTP/3.
 
-## 14. Biểu mẫu thu thập trace để không bỏ sót thành phần
+## 14. Trace Collection Template to Avoid Missing Components
 
-Hãy tự điền:
+Fill in your own values:
 
-| Trường cần ghi | Kết quả của bạn | Nguồn bằng chứng |
+| Field to Record | Your Result | Evidence Source |
 | --- | --- | --- |
-| Client | Trình duyệt / Java HttpClient | Tên công cụ/chương trình |
+| Client | Browser / Java HttpClient | Tool/program name |
 | Scheme, host, port | … | Request URL |
-| Path, query | … | URL hoặc request target |
+| Path, query | … | URL or request target |
 | Method | … | Request Headers / Java request |
-| Protocol | HTTP/1.1 / h2 / h3 / chưa thấy | DevTools / `response.version()` |
-| Có DNS lookup thực tế? | Có / không / chưa xác minh | Timing hoặc log phù hợp |
-| Có kết nối mới? | Có / tái sử dụng / chưa rõ | Timing / connection info |
-| TLS/QUIC | Có / không / chưa rõ | Scheme và protocol thực tế |
-| Request headers nổi bật | … | Trace |
-| Request body | Không có / loại và số byte | Trace |
+| Protocol | HTTP/1.1 / h2 / h3 / not visible | DevTools / `response.version()` |
+| Actual DNS lookup? | Yes / no / unverified | Timing or relevant log |
+| New connection? | Yes / reused / unclear | Timing / connection info |
+| TLS/QUIC | Yes / no / unclear | Scheme and actual protocol |
+| Notable request headers | … | Trace |
+| Request body | None / type and byte count | Trace |
 | Response status | … | Response |
-| Response headers nổi bật | … | Trace |
-| Response body | … byte / không có | Response / Java byte array |
+| Notable response headers | … | Trace |
+| Response body | … bytes / none | Response / Java byte array |
 | Redirect/cache/error? | … | Status, `Location`, `ETag`, timing |
-| Phát sinh request thứ hai? | Có / không, vì sao | Network log / Java program |
+| Second request generated? | Yes / no, why | Network log / Java program |
 
-**Nguyên tắc:** “chưa xác minh” là một câu trả lời hợp lệ hơn việc **điền số đo giả**. Timing và giao thức có thể thay đổi theo trình duyệt, hệ điều hành, proxy và thiết lập.
+**Principle:** "Unverified" is a better answer than **fabricating fake measurements**. Timing and protocol can vary depending on browser, OS, proxy, and configuration.
 
-## 15. Các lỗi thường gặp khi vẽ sơ đồ và cách sửa
+## 15. Common Diagram Mistakes and How to Fix Them
 
-| Lỗi trong sơ đồ | Vì sao sai? | Cách sửa |
+| Diagram Mistake | Why Is It Wrong? | How to Fix |
 | --- | --- | --- |
-| Vẽ DNS query cho mọi request | DNS có thể cache, URL IP không cần phân giải hostname | Để bước DNS trong nhánh “nếu cần” |
-| Vẽ TLS cho `http://127.0.0.1` | HTTP plaintext không có TLS | Chỉ vẽ TLS khi kết nối thực sự dùng bảo mật thích hợp |
-| Vẽ HTTP/3 chạy trên TCP | HTTP/3 dùng QUIC | Thể hiện QUIC/TLS, không TCP |
-| Mỗi request đều có TCP handshake | Connection pooling/keep-alive có thể tái sử dụng | Thêm nhánh “kết nối mới nếu cần” |
-| Request GET mang JSON mà code không gửi body | Nhầm request body với response body | JSON 23 byte thuộc response `200` |
-| `304` gửi JSON mới | `304` không có response content | Giữ body từ stored response phù hợp |
-| `302` chỉ có một request rồi thấy trang đích | Redirect cần client tạo request mới khi theo | Vẽ hai request và hai response |
-| `503` bị gọi là TCP timeout | Server đã trả HTTP status | Phân biệt HTTP error với transport error |
-| Dùng cùng status cho origin–proxy và proxy–browser | Hai chặng có thể khác response | Vẽ rõ từng chặng |
-| Dùng `Content-Length` bằng số ký tự Java | UTF-8 có ký tự nhiều byte | Đếm bytes theo encoding thực |
-| DevTools hiển thị h2 nhưng sơ đồ ghi raw HTTP/1.1 | H2 dùng HEADERS/DATA và pseudo-header | Dùng mô tả logic nếu không có packet trace |
-| Ghi thời gian DNS/TLS tưởng tượng | Không có bằng chứng từ trace | Đánh dấu không quan sát được |
-| Bỏ query khỏi target URI | Query có thể ảnh hưởng response | Ghi đầy đủ URL/path/query |
-| Coi `Vary` là response body | Vary là response field dùng cho cache selection | Đặt vào metadata |
-| Ghi ETag mới bằng cách tự tăng phiên bản | ETag là opaque validator do origin cấp | Dùng giá trị thật của server |
+| Drawing a DNS query for every request | DNS may be cached; IP URLs do not need hostname resolution | Put DNS step in an "if needed" branch |
+| Drawing TLS for `http://127.0.0.1` | Plaintext HTTP has no TLS | Only draw TLS when the connection actually uses appropriate security |
+| Drawing HTTP/3 running over TCP | HTTP/3 uses QUIC | Show QUIC/TLS, not TCP |
+| Every request has a TCP handshake | Connection pooling/keep-alive may reuse connections | Add a "new connection if needed" branch |
+| GET request carries JSON when code sends no body | Confusing request body with response body | The 23-byte JSON belongs to the `200` response |
+| `304` sends fresh JSON | `304` has no response content | Retain body from an appropriate stored response |
+| `302` has only one request followed by the target page | Redirects require the client to make a new request when following | Draw two requests and two responses |
+| Calling `503` a TCP timeout | The server already returned an HTTP status | Distinguish HTTP errors from transport errors |
+| Using the same status for origin–proxy and proxy–browser | The two hops may have different responses | Draw each hop clearly |
+| Setting `Content-Length` equal to Java character count | UTF-8 has multibyte characters | Count bytes using the actual encoding |
+| DevTools shows h2 but diagram writes raw HTTP/1.1 | H2 uses HEADERS/DATA and pseudo-headers | Use logical descriptions if no packet trace is available |
+| Writing fabricated DNS/TLS timings | No evidence in trace | Mark as not observed |
+| Dropping query from target URI | Query can affect the response | Write the full URL/path/query |
+| Treating `Vary` as the response body | Vary is a response field used for cache selection | Place it in metadata |
+| Inventing a new ETag by incrementing version | ETag is an opaque validator issued by the origin | Use the actual value from the server |
 
-## 16. Bài tập thực hành theo mức độ
+## 16. Graduated Practice Exercises
 
-### Bài 1 — Sơ đồ một lượt GET cơ bản
+### Exercise 1 — Basic Single-GET Diagram
 
-**Đề:** Dùng browser hoặc Java gọi `/api/items/42`. Ghi một cặp request/response rồi vẽ sơ đồ.
+**Prompt:** Use a browser or Java to call `/api/items/42`. Record one request/response pair and draw the diagram.
 
-**Bắt buộc có:** Client, server, method, path, status, `Content-Type` và body (23 byte trong lab). Phân biệt request không có body với response có body.
+**Required:** Client, server, method, path, status, `Content-Type`, and body (23 bytes in the lab). Distinguish a bodyless request from a response with a body.
 
-**Tự đánh giá:** Đếm số mũi tên HTTP giữa client và server. Với một GET thông thường, phải có **ít nhất một request và một response**; bước “hiển thị” thuộc phía client chứ không phải request thứ ba.
+**Self-check:** Count the HTTP arrows between client and server. For a normal GET, there must be **at least one request and one response**; the "render/display" step is client-side, not a third request.
 
-### Bài 2 — Sơ đồ có request điều kiện và 304
+### Exercise 2 — Diagram with Conditional Request and 304
 
-**Đề:** Dùng Java client hoặc `curl`:
+**Prompt:** Use the Java client or `curl`:
 
 ```bash
 curl -i \
@@ -742,136 +742,136 @@ curl -i \
   http://127.0.0.1:8080/api/items/42
 ```
 
-**Bắt buộc có:** GET đầu để lấy ETag, GET lần sau có `If-None-Match`, response `304`, và thao tác dùng lại body cũ **nếu có stored response phù hợp**.
+**Required:** First GET to obtain the ETag, second GET with `If-None-Match`, `304` response, and reusing the old body **if an appropriate stored response exists**.
 
-**Đáp án định hướng:** Sơ đồ ở phần 9 là mẫu. Không vẽ 304 chứa 23 byte JSON.
+**Model answer:** The diagram in Section 9 is the template. Do not draw 304 containing 23 bytes of JSON.
 
-### Bài 3 — Sơ đồ redirect
+### Exercise 3 — Redirect Diagram
 
-**Đề:** Gọi `/redirect` và quan sát chuỗi request khi client **được phép theo redirect**.
+**Prompt:** Call `/redirect` and observe the request chain when the client **is allowed to follow redirects**.
 
-**Bắt buộc có:** `GET /redirect → 302 Location → GET /api/items/42 → 200`.
+**Required:** `GET /redirect → 302 Location → GET /api/items/42 → 200`.
 
-**Đáp án định hướng:** Đó là **hai cặp HTTP request–response**. Nếu Java client được cấu hình `Redirect.NEVER`, chỉ có cặp đầu; ghi rõ cấu hình trong sơ đồ.
+**Model answer:** That is **two HTTP request–response pairs**. If the Java client is configured with `Redirect.NEVER`, there is only the first pair; note the configuration clearly in the diagram.
 
-### Bài 4 — Phân biệt lỗi HTTP và lỗi transport
+### Exercise 4 — Distinguishing HTTP Errors and Transport Errors
 
-**Đề:** So sánh khi gọi `/error` với khi server đã dừng nhưng client vẫn gọi `127.0.0.1:8080`.
+**Prompt:** Compare calling `/error` with calling `127.0.0.1:8080` when the server is stopped.
 
-**Bắt buộc có:** Trường hợp thứ nhất có response status `503`; trường hợp thứ hai thường **không có HTTP response** từ server local, có thể là connection refused.
+**Required:** The first case has response status `503`; the second case usually has **no HTTP response** from the local server, likely connection refused.
 
-**Đáp án định hướng:** Không vẽ `503` cho trường hợp kết nối bị từ chối. Status phải có trong response HTTP thực sự.
+**Model answer:** Do not draw `503` for connection refused. A status must come from an actual HTTP response.
 
-### Bài 5 — Mô hình HTTPS hoặc HTTP/3 có điều kiện
+### Exercise 5 — Conditional HTTPS or HTTP/3 Model
 
-**Đề:** Lấy một HTTPS trace mà bạn được phép quan sát. Vẽ vị trí DNS/TLS/TCP hoặc QUIC **theo protocol thật**. Nếu DevTools không cung cấp bằng chứng của một bước, ghi “có thể/không quan sát được”.
+**Prompt:** Capture an HTTPS trace you are authorized to observe. Draw the positions of DNS/TLS/TCP or QUIC **according to the actual protocol**. If DevTools provides no evidence of a step, note "possible/not observed."
 
-**Bắt buộc có:** Một cặp HTTP request–response, method, path, protocol và phần kết nối **không được khẳng định quá mức**.
+**Required:** One HTTP request–response pair, method, path, protocol, and connection section **without overclaiming**.
 
-**Đáp án định hướng:** Sơ đồ phần 8 phù hợp với HTTPS trên TCP khi tạo kết nối mới; sơ đồ phần 13 phù hợp với HTTP/3, nhưng cả hai chỉ là **mẫu khái niệm** cần đối chiếu bằng chứng.
+**Model answer:** The diagram in Section 8 fits HTTPS over TCP when creating a new connection; the diagram in Section 13 fits HTTP/3, though both are **conceptual templates** that must be verified against evidence.
 
-### Bài 6 — Content negotiation và cache
+### Exercise 6 — Content Negotiation and Cache
 
-**Đề:** Với một server khác có hỗ trợ negotiation, gửi hai request cùng URI nhưng khác `Accept` hoặc `Accept-Language`; ghi `Content-Type`, `Vary` và ETag thực tế.
+**Prompt:** Against another server that supports negotiation, send two requests to the same URI with different `Accept` or `Accept-Language` headers; record actual `Content-Type`, `Vary`, and ETag.
 
-**Bắt buộc có:** Hai request tách biệt, selected representation nếu khác, và chú thích vì sao cache không được tự dùng sai biến thể.
+**Required:** Two separate requests, different selected representations if applicable, and a note explaining why caches must not serve the wrong variant.
 
-**Đáp án định hướng:** Mẫu phần 12 cho thấy JSON và HTML có thể là hai representation khác nhau; **không khẳng định server local hỗ trợ negotiation**.
+**Model answer:** The template in Section 12 shows JSON and HTML can be two different representations; **do not claim the local lab server supports negotiation**.
 
-## 17. Rubric tự chấm sơ đồ (100 điểm)
+## 17. Diagram Self-Grading Rubric (100 Points)
 
-| Thành phần | Điểm | Tiêu chí |
+| Component | Points | Criteria |
 | --- | ---: | --- |
-| Đúng client, server và thứ tự mũi tên | 20 | Không đảo hướng request/response, không bỏ request sau redirect |
-| URL, method, status | 20 | Phân tích đúng scheme/host/path/query, method và status thực |
-| Headers và body | 20 | Xác định đúng `ETag`/`Location`/`Content-Type` và body có/không |
-| Lớp DNS/TCP/TLS/QUIC và protocol | 15 | Phân biệt kết nối với HTTP; không bịa bước không có trong trace |
-| Nhánh cache/redirect/error | 15 | Có ít nhất một tình huống mở rộng đúng ngữ nghĩa |
-| Chứng cứ và giải thích | 10 | Bảng trace rõ, giả định được đánh dấu, không lộ dữ liệu nhạy cảm |
-| **Tổng** | **100** | Đạt yêu cầu khi các thông tin cốt lõi khớp trace |
+| Correct client, server, and arrow order | 20 | Request/response arrows not reversed; post-redirect request not omitted |
+| URL, method, status | 20 | Accurately identifies scheme/host/path/query, method, and actual status |
+| Headers and body | 20 | Correctly identifies `ETag`/`Location`/`Content-Type` and body presence/absence |
+| DNS/TCP/TLS/QUIC layer and protocol | 15 | Separates connection from HTTP; does not fabricate steps missing from trace |
+| Cache/redirect/error branch | 15 | Includes at least one extended scenario with accurate semantics |
+| Evidence and explanation | 10 | Clear trace table, assumptions marked, no sensitive data exposed |
+| **Total** | **100** | Passing requires core details to match the trace |
 
-**Khuyến khích:** Nếu kết quả thực tế khác bài mẫu, ghi lại sự khác biệt và lý do có thể kiểm chứng. Ví dụ trình duyệt trả từ disk cache không hề phát sinh HTTP request mới, hoặc Java `HttpClient` không tự theo redirect. Sơ đồ đúng là sơ đồ **phản ánh hành vi thực**, không phải sơ đồ cố bắt mọi trường hợp thành 200.
+**Encouraged:** If actual results differ from the sample, record the difference and a verifiable reason—for example, the browser served from disk cache without sending a new HTTP request, or Java `HttpClient` did not follow redirects automatically. A right diagram is one that **reflects actual behavior**, not one forced to look like 200 in every case.
 
-## 18. Câu hỏi kiểm tra nhanh và đáp án
+## 18. Quick Check Questions and Answers
 
-**Câu 1.** DNS lookup và TLS handshake có phải hai HTTP request không?
+**Q1.** Are a DNS lookup and a TLS handshake two HTTP requests?
 
-**Đáp án:** Không. Chúng thuộc phân giải tên và thiết lập bảo mật/kết nối; HTTP request chỉ bắt đầu khi client gửi thông điệp HTTP.
+**Answer:** No. They belong to name resolution and security/connection setup; an HTTP request only begins when the client sends an HTTP message.
 
-**Câu 2.** URL là `http://127.0.0.1:8080/api/items/42`. Có cần vẽ TLS handshake không?
+**Q2.** The URL is `http://127.0.0.1:8080/api/items/42`. Should you draw a TLS handshake?
 
-**Đáp án:** Không. Đây là HTTP plaintext. URL đã dùng địa chỉ IP loopback, nên không cần vẽ một truy vấn DNS hostname qua mạng.
+**Answer:** No. This is plaintext HTTP. The URL already uses the loopback IP address, so there is no need to draw a hostname DNS query across the network.
 
-**Câu 3.** Browser nhận `200` với body JSON. Mũi tên JSON đi theo chiều nào?
+**Q3.** The browser receives `200` with a JSON body. Which direction does the JSON arrow go?
 
-**Đáp án:** **Server → browser** trong response. Request GET ví dụ không gửi JSON body.
+**Answer:** **Server → browser** in the response. The example GET request sends no JSON body.
 
-**Câu 4.** Response `304` có body `{"id":42,"name":"Book"}` không?
+**Q4.** Does a `304` response carry the body `{"id":42,"name":"Book"}`?
 
-**Đáp án:** Không. `304` không có response content; client/cache dùng đúng representation đã lưu trước đó nếu có.
+**Answer:** No. `304` has no response content; the client/cache uses the matching previously stored representation if available.
 
-**Câu 5.** Khi nhận `302 Location`, có cần một request mới để lấy nội dung URL đích không?
+**Q5.** When receiving `302 Location`, is a new request needed to fetch the target URL's content?
 
-**Đáp án:** Có, nếu client quyết định theo redirect. Cần vẽ cặp request–response mới; bản thân `Location` không phải nội dung trang đích.
+**Answer:** Yes, if the client decides to follow the redirect. Draw a new request–response pair; `Location` itself is not the target page's content.
 
-**Câu 6.** `503` và connection refused khác nhau thế nào?
+**Q6.** How do `503` and connection refused differ?
 
-**Đáp án:** `503` là một **HTTP response** từ server; connection refused xảy ra khi không thiết lập được kết nối thích hợp, **không có HTTP response 503**.
+**Answer:** `503` is an **HTTP response** from the server; connection refused occurs when an appropriate connection cannot be established, with **no HTTP `503` response**.
 
-**Câu 7.** HTTP/2 có raw request line `GET /... HTTP/1.1` trên wire không?
+**Q7.** Does HTTP/2 have a raw request line `GET /... HTTP/1.1` on the wire?
 
-**Đáp án:** Không. HTTP/2 dùng pseudo-header, HEADERS/DATA frames và streams; DevTools có thể hiển thị cách diễn giải thân thiện cho người đọc.
+**Answer:** No. HTTP/2 uses pseudo-headers, HEADERS/DATA frames, and streams; DevTools may render a human-friendly view.
 
-**Câu 8.** HTTP/3 có dùng TCP handshake như HTTP/1.1 không?
+**Q8.** Does HTTP/3 use a TCP handshake like HTTP/1.1?
 
-**Đáp án:** Không. HTTP/3 chạy trên **QUIC**, tích hợp TLS, không dùng TCP.
+**Answer:** No. HTTP/3 runs over **QUIC**, which integrates TLS and does not use TCP.
 
-**Câu 9.** Response có `Content-Length: 23` nhưng Java nhận chuỗi 23 ký tự, có chắc byte cũng bằng 23?
+**Q9.** A response has `Content-Length: 23` and Java receives a 23-character string; is the byte count guaranteed to be 23?
 
-**Đáp án:** Chỉ chắc với những ký tự một byte của encoding tương ứng như JSON ASCII trong ví dụ. Với tiếng Việt UTF-8, số byte có thể **lớn hơn** `String.length()`.
+**Answer:** Only guaranteed for single-byte characters in the corresponding encoding, like the ASCII JSON in the example. With Vietnamese UTF-8, the byte count can be **greater than** `String.length()`.
 
-**Câu 10.** Có phải mọi lần click nút đều mở một kết nối TCP mới?
+**Q10.** Does every button click open a new TCP connection?
 
-**Đáp án:** Không. Client có thể tái sử dụng kết nối hoặc stream. Phải xét protocol, connection pool và trace.
+**Answer:** No. Clients can reuse connections or streams. Check protocol, connection pool, and trace.
 
-**Câu 11.** Nếu một URI có JSON và HTML, có thể dùng body JSON đã cache cho request `Accept: text/html` không?
+**Q11.** If a URI has both JSON and HTML representations, can a cached JSON body be served for an `Accept: text/html` request?
 
-**Đáp án:** Không mặc nhiên. Cache phải xét metadata như `Vary` và các điều kiện chọn stored response.
+**Answer:** Not by default. Caches must respect metadata like `Vary` and stored response selection rules.
 
-**Câu 12.** Khi browser tự tải favicon, có đưa vào sơ đồ request API chính không?
+**Q12.** When the browser automatically fetches a favicon, should it be included in the main API request diagram?
 
-**Đáp án:** Không cần nếu phạm vi chỉ là request API chính. Nếu vẽ **toàn bộ hành trình tải trang**, phải vẽ favicon như một request riêng và ghi rõ phạm vi.
+**Answer:** Not necessary if the scope is only the main API request. If drawing the **full page load journey**, draw the favicon as a separate request and state the scope clearly.
 
-## 19. Checklist trước khi nộp
+## 19. Pre-Submission Checklist
 
-- [ ] Tên bài, bối cảnh và URL thực hành được ghi rõ.
-- [ ] Sơ đồ có đúng **client** và **server**; mũi tên request/response không bị đảo.
-- [ ] Method, path/query, status lấy từ trace, không tự đoán.
-- [ ] Có các headers quan trọng và chỉ rõ body **có**, **không có** hay **0 byte**.
-- [ ] Phân biệt DNS/kết nối/TLS/QUIC với HTTP message.
-- [ ] Có ghi protocol khi quan sát được; không mô tả HTTP/2/3 như raw HTTP/1.1 trên wire.
-- [ ] Redirect có request tiếp theo nếu client theo `Location`.
-- [ ] `304` không có response body và có nguồn representation đã lưu phù hợp nếu vẽ tái sử dụng.
-- [ ] `503` khác timeout/connection refused.
-- [ ] Bất kỳ proxy, CDN, DNS query hoặc timing nào chưa quan sát được đều đánh dấu giả định.
-- [ ] Không đưa vào bài nộp cookie, token hoặc dữ liệu nhạy cảm.
-- [ ] Có bảng trace, ít nhất hai sơ đồ (cơ bản và mở rộng), phần giải thích và tự chấm.
+- [ ] Lesson name, context, and practice URL are clearly stated.
+- [ ] Diagram has the correct **client** and **server**; request/response arrows are not reversed.
+- [ ] Method, path/query, and status come from the trace, not guesses.
+- [ ] Important headers are included, and body **presence**, **absence**, or **0 bytes** is clearly indicated.
+- [ ] DNS/connection/TLS/QUIC are separated from HTTP messages.
+- [ ] Protocol is noted when observed; HTTP/2/3 are not depicted as raw HTTP/1.1 on the wire.
+- [ ] Redirects include the follow-up request if the client follows `Location`.
+- [ ] `304` has no response body and references an appropriate stored representation source if reuse is drawn.
+- [ ] `503` is distinguished from timeout/connection refused.
+- [ ] Any unobserved proxy, CDN, DNS query, or timing is marked as an assumption.
+- [ ] No cookies, tokens, or sensitive data are included in the submission.
+- [ ] Includes trace table, at least two diagrams (basic and extended), explanation, and self-grading.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Một **cặp HTTP request–response** gồm method/target/fields/content (nếu có) theo chiều client → server và status/fields/content (nếu có) theo chiều ngược lại.
-- **DNS, TCP, TLS và QUIC không phải HTTP request**. Chỉ vẽ những bước phù hợp với URL, phiên bản giao thức và bằng chứng quan sát được.
-- **Cache hit, conditional GET/`304`, redirect và tài nguyên phụ** có thể khiến hành trình khác mô hình “mỗi hành động = một GET + một 200”.
-- **`304` và `204` không có response content**; `302` chỉ hướng client tới một URI khác, client phải gửi request mới nếu theo; `503` là status HTTP, khác lỗi kết nối.
-- **HTTP/1.1, HTTP/2, HTTP/3 giữ ngữ nghĩa method/status/field**, nhưng khác request line/pseudo-header, message framing và TCP/QUIC.
-- Sơ đồ có giá trị khi **khớp trace thật**. Những bước không quan sát được phải ghi là giả định hoặc tùy chọn.
+- An **HTTP request–response pair** consists of method/target/fields/content (if any) from client → server and status/fields/content (if any) in the opposite direction.
+- **DNS, TCP, TLS, and QUIC are not HTTP requests**. Only draw steps consistent with the URL, protocol version, and observed evidence.
+- **Cache hits, conditional GET/`304`, redirects, and subresources** can make the flow differ from the "one action = one GET + one 200" model.
+- **`304` and `204` have no response content**; `302` only points the client to another URI, requiring a new request if followed; `503` is an HTTP status, unlike a connection error.
+- **HTTP/1.1, HTTP/2, and HTTP/3 preserve method/status/field semantics**, while differing in request line/pseudo-headers, message framing, and TCP/QUIC.
+- A diagram is only valuable when it **matches the real trace**. Unobserved steps must be marked as assumptions or optional.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): URL/target resource, methods, status codes, representation metadata, conditional requests và content negotiation.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): stored responses, freshness, cache validation, ETag và `Vary`.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): request line, status line, CRLF, headers, body/framing và persistent connections.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): HEADERS/DATA frames, pseudo-headers, streams và HPACK.
-- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HTTP semantics trên QUIC, streams và QPACK.
-- [Java 11 HttpClient — Java SE API](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): gửi request, nhận status/headers/body và chính sách redirect.
-- [Java HttpServer — JDK API](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): máy chủ HTTP tối giản để thực hành local.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): URL/target resource, methods, status codes, representation metadata, conditional requests, and content negotiation.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): stored responses, freshness, cache validation, ETag, and `Vary`.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): request line, status line, CRLF, headers, body/framing, and persistent connections.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): HEADERS/DATA frames, pseudo-headers, streams, and HPACK.
+- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HTTP semantics over QUIC, streams, and QPACK.
+- [Java 11 HttpClient — Java SE API](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): sending requests, reading status/headers/body, and redirect policies.
+- [Java HttpServer — JDK API](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): minimal HTTP server for local practice.

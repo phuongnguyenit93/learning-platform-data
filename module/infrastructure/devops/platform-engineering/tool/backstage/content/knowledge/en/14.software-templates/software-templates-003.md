@@ -1,65 +1,65 @@
-# Cấu trúc template.yaml theo API version được hỗ trợ
+# Structure of template.yaml by Supported API Version
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Software Templates của Backstage (Scaffolder) mô tả cách tạo một phần mềm mới theo quy trình chuẩn của tổ chức. Một template định nghĩa metadata để Catalog hiển thị, biểu mẫu thu thập đầu vào, chuỗi action chạy ở backend và kết quả trả về cho người dùng. Các action thường lấy skeleton, thay biến, tạo repository trên SCM rồi đăng ký Component mới vào Software Catalog.
+Backstage Software Templates (Scaffolder) describe how to create a new piece of software following an organization's standard workflow. A template defines metadata for Catalog display, a form to collect inputs, a sequence of actions run on the backend, and output returned to the user. Actions typically fetch a skeleton, substitute variables, create a repository on an SCM, and register the new Component into the Software Catalog.
 
-Bài học thuộc chương **Software Templates** của module `DEVOPS_BACKSTAGE`. Trọng tâm là cấu trúc descriptor `template.yaml` và API version mà Scaffolder hỗ trợ, để người viết template biết trường nào bắt buộc, dữ liệu đầu vào được khai báo ra sao và các bước thực thi liên kết với nhau như thế nào.
+This lesson belongs to the **Software Templates** chapter of the `DEVOPS_BACKSTAGE` module. It focuses on the `template.yaml` descriptor structure and the API version supported by Scaffolder, so template authors know which fields are required, how input data is declared, and how execution steps connect together.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chọn đúng `apiVersion` cho Software Template.
-2. Phân biệt template descriptor với `catalog-info.yaml` của Component được tạo ra.
-3. Giải thích vai trò của `metadata` và `spec`.
-4. Khai báo `parameters` bằng JSON Schema và các field extension.
-5. Mô tả `steps`, action, input, điều kiện và dữ liệu output giữa các bước.
-6. Sử dụng đúng cú pháp biểu thức của Scaffolder v1beta3.
-7. Khai báo output, secrets và quyền truy cập cho các bước phù hợp.
-8. Đăng ký, kiểm tra và di trú template cũ.
+1. Choose the correct `apiVersion` for Software Templates.
+2. Distinguish a template descriptor from the generated Component's `catalog-info.yaml`.
+3. Explain the roles of `metadata` and `spec`.
+4. Declare `parameters` using JSON Schema and field extensions.
+5. Describe `steps`, actions, inputs, conditions, and output data passed between steps.
+6. Use the Scaffolder v1beta3 expression syntax properly.
+7. Declare outputs, secrets, and access permissions for the appropriate steps.
+8. Register, validate, and migrate legacy templates.
 
-## 2. Chọn API version chính xác
+## 2. Choosing the Correct API Version
 
-### 2.1. API version được hỗ trợ cho Software Templates
+### 2.1. Supported API Version for Software Templates
 
-Với Scaffolder hiện hành, descriptor của Software Template sử dụng:
+For current Scaffolder, a Software Template descriptor uses:
 
 ```yaml
 apiVersion: scaffolder.backstage.io/v1beta3
 kind: Template
 ```
 
-Hai giá trị này xác định loại entity và phiên bản schema mà Scaffolder dùng để đọc nội dung còn lại. Hãy giữ nguyên cả prefix `scaffolder.backstage.io` lẫn version `v1beta3`.
+These two values identify the entity kind and schema version that Scaffolder uses to parse the rest of the file. Keep both the `scaffolder.backstage.io` prefix and the `v1beta3` version intact.
 
-Không nhầm với `apiVersion` của một Component trong `catalog-info.yaml`. Component thông thường dùng `backstage.io/v1alpha1`; đó là một loại entity khác, có schema và mục đích khác.
+Do not confuse this with a Component's `apiVersion` in `catalog-info.yaml`. A standard Component uses `backstage.io/v1alpha1`; that is a different entity kind with a different schema and purpose.
 
-### 2.2. Vì sao có ví dụ cũ dùng backstage.io/v1beta2?
+### 2.2. Why Do Legacy Examples Use backstage.io/v1beta2?
 
-Các template cũ từng dùng:
+Older templates used:
 
 ```yaml
 apiVersion: backstage.io/v1beta2
 kind: Template
 ```
 
-Định dạng này xuất hiện trong tài liệu Catalog đời trước, nên có thể vẫn gặp ở repository hoặc bài viết cũ. Scaffolder đã loại bỏ hỗ trợ template `backstage.io/v1beta2`; các template cần được di trú sang `scaffolder.backstage.io/v1beta3`. Đổi riêng chuỗi version là chưa đủ nếu phần thân còn dùng cú pháp và cấu trúc cũ.
+This format appeared in earlier Catalog documentation, so it may still show up in old repositories or articles. Scaffolder has removed support for `backstage.io/v1beta2` templates; templates must be migrated to `scaffolder.backstage.io/v1beta3`. Changing the version string alone is not sufficient if the body still uses legacy syntax and structure.
 
-| Nội dung | Template cũ | Template Scaffolder hiện hành |
+| Aspect | Legacy Template | Current Scaffolder Template |
 | --- | --- | --- |
 | API version | `backstage.io/v1beta2` | `scaffolder.backstage.io/v1beta3` |
 | Kind | `Template` | `Template` |
-| Biểu thức trong descriptor | Cú pháp Handlebars cũ như `{{ parameters.name }}` | Biểu thức `${{ parameters.name }}` |
-| Template file/skeleton | Phụ thuộc cách xử lý cũ | `fetch:template` dùng Nunjucks, ví dụ `{{ values.name }}` trong file skeleton |
-| Trạng thái | Định dạng lịch sử, đã bỏ hỗ trợ trong Scaffolder | Định dạng được tài liệu và schema Scaffolder hiện hành sử dụng |
+| Expressions in descriptor | Legacy Handlebars syntax such as `{{ parameters.name }}` | Expressions `${{ parameters.name }}` |
+| Template files/skeleton | Dependent on legacy handling | `fetch:template` uses Nunjucks, e.g., `{{ values.name }}` in skeleton files |
+| Status | Historical format, support removed in Scaffolder | Format used by current Scaffolder docs and schema |
 
-Lưu ý: `{{ values.name }}` trong file skeleton là cú pháp Nunjucks để render nội dung file được tạo. Nó khác biểu thức `${{ parameters.name }}` dùng trong descriptor để truyền dữ liệu từ form vào action.
+Note: `{{ values.name }}` in skeleton files is Nunjucks syntax for rendering generated file contents. It differs from `${{ parameters.name }}` expressions used in the descriptor to pass data from the form to actions.
 
-### 2.3. Không chọn version chỉ dựa trên tài liệu Catalog
+### 2.3. Do Not Choose Version Based Solely on Catalog Documentation
 
-Một số trang Descriptor Format cũ vẫn mô tả `Template` với `backstage.io/v1beta2`. Khi viết hoặc nâng cấp Software Template, hãy dùng tài liệu Software Templates/Scaffolder và schema `Template.v1beta3` làm căn cứ. Catalog vẫn lưu Template như một entity, nhưng Scaffolder quy định API version và cấu trúc template mà nó xử lý.
+Some legacy Descriptor Format pages still describe `Template` with `backstage.io/v1beta2`. When authoring or upgrading Software Templates, rely on the Software Templates/Scaffolder documentation and the `Template.v1beta3` schema as your reference. The Catalog still stores a Template as an entity, but Scaffolder defines the API version and template structure it processes.
 
-## 3. Khung tổng thể của template.yaml
+## 3. Overall Structure of template.yaml
 
-Một descriptor v1beta3 có dạng:
+A v1beta3 descriptor looks like this:
 
 ```yaml
 apiVersion: scaffolder.backstage.io/v1beta3
@@ -67,7 +67,7 @@ kind: Template
 metadata:
   name: nodejs-service
   title: Node.js Service
-  description: Tạo dịch vụ Node.js theo chuẩn nền tảng
+  description: Create a Node.js service following platform standards
   tags:
     - nodejs
     - service
@@ -75,17 +75,17 @@ spec:
   owner: group:platform
   type: service
   parameters:
-    - title: Thông tin dịch vụ
+    - title: Service information
       type: object
       required:
         - name
       properties:
         name:
-          title: Tên dịch vụ
+          title: Service name
           type: string
   steps:
     - id: fetchBase
-      name: Tạo mã nguồn ban đầu
+      name: Generate initial source code
       action: fetch:template
       input:
         url: ./skeleton
@@ -93,74 +93,74 @@ spec:
           name: ${{ parameters.name }}
   output:
     text:
-      - title: Hoàn tất
-        content: Dịch vụ ${{ parameters.name }} đã được tạo.
+      - title: Complete
+        content: Service ${{ parameters.name }} has been created.
 ```
 
-Khung này có bốn phần:
+This structure has four parts:
 
-- `apiVersion` và `kind` xác định schema entity.
-- `metadata` mô tả template để hiển thị và tìm kiếm trong Catalog.
-- `spec` khai báo loại template, biểu mẫu, các action và kết quả.
-- `steps` là chuỗi công việc mà Scaffolder backend thực thi.
+- `apiVersion` and `kind` identify the entity schema.
+- `metadata` describes the template for display and search in the Catalog.
+- `spec` declares the template type, form, actions, and outputs.
+- `steps` is the sequence of jobs executed by the Scaffolder backend.
 
-Schema v1beta3 yêu cầu entity có `spec`; trong `spec`, hai trường bắt buộc là `type` và `steps`. `metadata.name` là tên định danh entity theo quy tắc chung của Catalog. `owner`, `parameters` và `output` có thể tùy chọn theo schema, nhưng thường được khai báo để template có người chịu trách nhiệm, có form đầu vào và có kết quả rõ ràng.
+The v1beta3 schema requires `spec` on the entity; inside `spec`, the two required fields are `type` and `steps`. `metadata.name` is the entity identifier following general Catalog naming rules. `owner`, `parameters`, and `output` are optional per schema, though they are usually declared so the template has an accountable owner, an input form, and clear results.
 
-## 4. Phân tích metadata và spec
+## 4. Analyzing metadata and spec
 
-### 4.1. apiVersion và kind
+### 4.1. apiVersion and kind
 
-| Trường | Giá trị | Ý nghĩa |
+| Field | Value | Meaning |
 | --- | --- | --- |
-| `apiVersion` | `scaffolder.backstage.io/v1beta3` | Schema của Software Template |
-| `kind` | `Template` | Đánh dấu entity là một template dùng bởi Scaffolder |
+| `apiVersion` | `scaffolder.backstage.io/v1beta3` | Software Template schema |
+| `kind` | `Template` | Marks the entity as a template used by Scaffolder |
 
-Không đổi `kind` thành `Component`. Template là định nghĩa quy trình tạo phần mềm; Component là entity phần mềm được sinh ra sau khi quy trình chạy thành công và được đăng ký vào Catalog.
+Do not change `kind` to `Component`. A Template is the workflow definition for creating software; a Component is the software entity generated after the workflow succeeds and is registered in the Catalog.
 
 ### 4.2. metadata
 
-`metadata` chứa thông tin nhận diện và hiển thị:
+`metadata` holds identification and display details:
 
-| Trường | Bắt buộc | Mục đích |
+| Field | Required | Purpose |
 | --- | --- | --- |
-| `name` | Có theo entity metadata | Tên định danh duy nhất trong namespace |
-| `namespace` | Không | Namespace của template; mặc định theo quy tắc Catalog |
-| `title` | Không nhưng nên có | Tên thân thiện hiển thị trong trang Create |
-| `description` | Không nhưng nên có | Mô tả template tạo ra gì và dùng khi nào |
-| `tags` | Không | Từ khóa tìm kiếm/lọc template |
-| `annotations` | Không | Metadata bổ sung theo quy ước của tổ chức |
+| `name` | Yes, per entity metadata | Unique identifier within the namespace |
+| `namespace` | No | Template namespace; defaults per Catalog rules |
+| `title` | No, but recommended | Friendly name displayed on the Create page |
+| `description` | No, but recommended | Explains what the template creates and when to use it |
+| `tags` | No | Keywords for searching/filtering templates |
+| `annotations` | No | Extra metadata per organizational conventions |
 
-Ví dụ:
+Example:
 
 ```yaml
 metadata:
   name: java-spring-service
   title: Java Spring Boot Service
-  description: Tạo dịch vụ Spring Boot có CI và TechDocs cơ bản
+  description: Create a Spring Boot service with basic CI and TechDocs
   tags:
     - java
     - spring-boot
     - backend
 ```
 
-`metadata.name` nên ổn định, viết theo quy tắc tên entity của Catalog và không phụ thuộc vào nội dung người dùng nhập khi chạy template. `title` và `description` giúp developer chọn đúng golden path.
+`metadata.name` should remain stable, follow Catalog entity naming rules, and not depend on user input entered during template execution. `title` and `description` help developers pick the right golden path.
 
 ### 4.3. spec.type
 
-`spec.type` là trường bắt buộc, mô tả loại phần mềm mà template tạo ra, ví dụ `service`, `website` hoặc `library`. Giá trị này nên khớp với taxonomy `spec.type` của Component do template sinh ra để Catalog và các plugin có thể phân loại nhất quán.
+`spec.type` is a required field describing the type of software the template produces, such as `service`, `website`, or `library`. This value should match the `spec.type` taxonomy of Components generated by the template so the Catalog and plugins can classify them consistently.
 
-Ví dụ:
+Example:
 
 ```yaml
 spec:
   type: service
 ```
 
-`spec.type` mô tả loại đầu ra của template; nó không phải `kind` của entity Template.
+`spec.type` describes the output type of the template; it is not the `kind` of the Template entity.
 
-### 4.4. spec.owner và spec.lifecycle
+### 4.4. spec.owner and spec.lifecycle
 
-`spec.owner` là entity reference của User hoặc Group chịu trách nhiệm phát triển, duy trì template. Schema v1beta3 cho phép bỏ trống, nhưng với template dùng trong tổ chức nên khai báo một owner có thật trong Catalog:
+`spec.owner` is the entity reference of the User or Group responsible for developing and maintaining the template. The v1beta3 schema permits omitting it, but templates used in an organization should declare a real Catalog owner:
 
 ```yaml
 spec:
@@ -168,66 +168,66 @@ spec:
   lifecycle: production
 ```
 
-`spec.lifecycle` mô tả trạng thái vòng đời template, thường dùng các giá trị như `experimental`, `production` hoặc `deprecated`. Đây là metadata giúp người dùng hiểu mức độ sẵn sàng của golden path; không thay thế cơ chế versioning của file hoặc Git repository.
+`spec.lifecycle` describes the template's lifecycle stage, commonly using values such as `experimental`, `production`, or `deprecated`. This metadata helps users gauge golden path readiness; it does not replace file or Git repository versioning.
 
-## 5. Khai báo biểu mẫu với spec.parameters
+## 5. Declaring Forms with spec.parameters
 
-### 5.1. parameters là JSON Schema
+### 5.1. parameters Uses JSON Schema
 
-`spec.parameters` mô tả dữ liệu người dùng nhập trên giao diện Scaffolder. Mỗi form step là một JSON Schema, có thể khai báo:
+`spec.parameters` defines the data users enter in the Scaffolder UI. Each form step is a JSON Schema that can declare:
 
-- `type` để xác định kiểu dữ liệu.
-- `properties` để định nghĩa field.
-- `required` để bắt buộc field.
-- `default`, `enum`, `pattern`, `minLength` và các ràng buộc JSON Schema khác.
-- Các khóa `ui:*` để tùy chỉnh giao diện.
+- `type` to specify the data type.
+- `properties` to define fields.
+- `required` to enforce mandatory fields.
+- `default`, `enum`, `pattern`, `minLength`, and other JSON Schema constraints.
+- `ui:*` keys to customize the UI.
 
-Một form đơn:
+A single-step form:
 
 ```yaml
 parameters:
-  - title: Thông tin dịch vụ
-    description: Nhập thông tin cơ bản của ứng dụng
+  - title: Service information
+    description: Enter basic application details
     type: object
     required:
       - name
       - description
     properties:
       name:
-        title: Tên dịch vụ
+        title: Service name
         type: string
-        description: Tên duy nhất, dùng kebab-case
+        description: Unique name using kebab-case
         minLength: 3
         pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$'
         ui:autofocus: true
       description:
-        title: Mô tả
+        title: Description
         type: string
         minLength: 10
 ```
 
-Mảng `parameters` có thể gồm nhiều form step. Giao diện sẽ hiển thị các bước tuần tự, giúp chia biểu mẫu dài thành các phần như thông tin dịch vụ, owner, repository và cấu hình triển khai.
+The `parameters` array can hold multiple form steps. The UI renders steps sequentially, breaking long forms into sections such as service info, owner, repository, and deployment configuration.
 
-### 5.2. Nhiều form step
+### 5.2. Multiple Form Steps
 
 ```yaml
 parameters:
-  - title: Thông tin dịch vụ
+  - title: Service information
     type: object
     required:
       - name
     properties:
       name:
-        title: Tên dịch vụ
+        title: Service name
         type: string
 
-  - title: Quyền sở hữu
+  - title: Ownership
     type: object
     required:
       - owner
     properties:
       owner:
-        title: Nhóm sở hữu
+        title: Owning group
         type: string
         ui:field: OwnerPicker
         ui:options:
@@ -240,7 +240,7 @@ parameters:
       - repoUrl
     properties:
       repoUrl:
-        title: Repository đích
+        title: Target repository
         type: string
         ui:field: RepoUrlPicker
         ui:options:
@@ -248,19 +248,19 @@ parameters:
             - github.com
 ```
 
-Mỗi phần tử trong mảng là một JSON Schema cho một form step. Field đã nhập được tổng hợp thành object `parameters` để các action sử dụng. Có thể dùng trường `when` trên form step để hiển thị có điều kiện dựa trên câu trả lời của bước trước; các field bị ẩn sẽ không được gửi như dữ liệu đầu vào cuối cùng.
+Each array item is a JSON Schema for a form step. Entered fields are combined into the `parameters` object for actions to consume. The `when` field can be used on a form step for conditional display based on earlier answers; hidden fields are excluded from the final input data.
 
-### 5.3. Các field extension thường dùng
+### 5.3. Common Field Extensions
 
-| Field extension | Kiểu dữ liệu | Mục đích |
+| Field extension | Data type | Purpose |
 | --- | --- | --- |
-| `OwnerPicker` | string | Chọn User hoặc Group từ Catalog |
-| `RepoUrlPicker` | string | Chọn host, owner/project và repository |
-| `RepoBranchPicker` | string | Chọn branch từ repository; khả năng hỗ trợ phụ thuộc phiên bản và SCM provider |
-| `EntityPicker` | string | Chọn entity có sẵn trong Catalog |
-| `Secret` | string | Nhập giá trị bí mật, được che trong giao diện |
+| `OwnerPicker` | string | Select a User or Group from the Catalog |
+| `RepoUrlPicker` | string | Select host, owner/project, and repository |
+| `RepoBranchPicker` | string | Select a branch from a repository; support depends on version and SCM provider |
+| `EntityPicker` | string | Select an existing entity in the Catalog |
+| `Secret` | string | Enter a secret value, masked in the UI |
 
-Ví dụ chọn owner:
+Example owner selection:
 
 ```yaml
 owner:
@@ -272,7 +272,7 @@ owner:
       kind: Group
 ```
 
-Ví dụ chọn repository:
+Example repository selection:
 
 ```yaml
 repoUrl:
@@ -285,15 +285,15 @@ repoUrl:
       - gitlab.example.corp
 ```
 
-Các host trong `allowedHosts` phải tương ứng với SCM integration mà Backstage đã cấu hình. Field extension chỉ tạo trải nghiệm nhập liệu; nó không tự cài credential, cấp quyền ghi repository hoặc cấu hình backend integration.
+Hosts in `allowedHosts` must correspond to SCM integrations configured in Backstage. A field extension only creates the input experience; it does not install credentials, grant repository write permissions, or configure backend integrations.
 
-### 5.4. Bảo vệ dữ liệu nhạy cảm trong form
+### 5.4. Protecting Sensitive Data in Forms
 
-Không yêu cầu người dùng nhập token rồi truyền nó như một parameter thông thường nếu có thể dùng cơ chế secret phù hợp. Field `Secret` giúp che dữ liệu trong giao diện review:
+Do not ask users to enter a token and pass it as an ordinary parameter if proper secret handling can be used. The `Secret` field masks data on the review UI:
 
 ```yaml
 parameters:
-  - title: Thông tin xác thực
+  - title: Credentials
     required:
       - username
       - password
@@ -307,30 +307,30 @@ parameters:
         ui:field: Secret
 ```
 
-Khi dùng secrets trong template, tham chiếu bằng `${{ secrets.password }}` trong input của action. Không ghi giá trị bí mật vào log, output, file skeleton hoặc repository được tạo.
+When using secrets in templates, reference `${{ secrets.password }}` in action inputs. Never write secret values into logs, outputs, skeleton files, or generated repositories.
 
-## 6. Khai báo chuỗi thực thi với spec.steps
+## 6. Declaring the Execution Sequence with spec.steps
 
-### 6.1. Mỗi step gọi một action
+### 6.1. Each Step Invokes One Action
 
-`spec.steps` là mảng các action được Scaffolder backend thực thi theo thứ tự. Schema v1beta3 yêu cầu mỗi step có trường `action`. Các trường thường dùng:
+`spec.steps` is an array of actions executed sequentially by the Scaffolder backend. The v1beta3 schema requires each step to have an `action` field. Commonly used fields:
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `id` | Định danh step để tham chiếu output ở bước sau |
-| `name` | Tên hiển thị trong tiến trình chạy |
-| `action` | ID của action đã được backend đăng ký |
-| `input` | Object tham số truyền vào action |
-| `if` | Điều kiện để bỏ qua hoặc chạy step |
-| `each` | Lặp cùng một action trên mảng/object đầu vào |
-| `backstage:permissions` | Gắn permission tags cho step nếu policy Scaffolder sử dụng |
+| `id` | Identifies the step so subsequent steps can reference its output |
+| `name` | Display name shown during execution progress |
+| `action` | ID of an action registered in the backend |
+| `input` | Parameter object passed into the action |
+| `if` | Condition to skip or run the step |
+| `each` | Repeats the same action over an input array/object |
+| `backstage:permissions` | Attaches permission tags to a step if used by Scaffolder policies |
 
-Ví dụ:
+Example:
 
 ```yaml
 steps:
   - id: fetchBase
-    name: Lấy skeleton
+    name: Fetch skeleton
     action: fetch:template
     input:
       url: ./skeleton
@@ -338,30 +338,30 @@ steps:
         name: ${{ parameters.name }}
 
   - id: publish
-    name: Tạo repository
+    name: Create repository
     action: publish:github
     input:
       repoUrl: ${{ parameters.repoUrl }}
       description: ${{ parameters.description }}
 ```
 
-`id` nên duy nhất trong template và nên dùng camelCase để tham chiếu output thuận tiện bằng dot notation. Nếu step ID có dấu gạch nối, dùng bracket notation, ví dụ `steps['publish-repo'].output.remoteUrl`, để tránh dấu gạch nối bị diễn giải như phép trừ trong biểu thức.
+`id` should be unique within the template and preferably written in camelCase for convenient dot-notation output references. If a step ID contains hyphens, use bracket notation, such as `steps['publish-repo'].output.remoteUrl`, to prevent the hyphen from being interpreted as subtraction in expressions.
 
-### 6.2. Action phải tồn tại trong backend
+### 6.2. Actions Must Exist in the Backend
 
-`action` là tên action đã được đăng ký bởi Scaffolder backend hoặc module action tương ứng. Ví dụ:
+`action` is the name of an action registered by the Scaffolder backend or an action module. Examples:
 
-- `fetch:template`: lấy skeleton và render biến vào file.
-- `fetch:plain`: lấy nội dung file mà không render template variables.
-- `publish:github`: publish repository lên GitHub.
-- `catalog:register`: đăng ký entity mới vào Software Catalog.
-- Custom action: action do tổ chức tự triển khai và đăng ký.
+- `fetch:template`: fetches a skeleton and renders variables into files.
+- `fetch:plain`: fetches file contents without rendering template variables.
+- `publish:github`: publishes a repository to GitHub.
+- `catalog:register`: registers a new entity into the Software Catalog.
+- Custom action: action implemented and registered by the organization.
 
-Tên action trong YAML phải khớp chính xác với ID được backend đăng ký. Template có thể đúng schema nhưng vẫn thất bại khi chạy nếu action chưa được cài hoặc chưa được đăng ký.
+The action name in YAML must match the exact ID registered by the backend. A template can pass schema validation yet still fail at runtime if the action is not installed or registered.
 
-### 6.3. Điều kiện và vòng lặp
+### 6.3. Conditionals and Loops
 
-`if` cho phép bỏ qua step khi biểu thức trả về giá trị false-like:
+`if` allows skipping a step when the expression evaluates to a falsy value:
 
 ```yaml
 - id: publishDocs
@@ -372,11 +372,11 @@ Tên action trong YAML phải khớp chính xác với ID được backend đăn
     repoUrl: ${{ parameters.docsRepoUrl }}
 ```
 
-`each` cho phép chạy một step nhiều lần trên từng phần tử của mảng/object:
+`each` runs a step multiple times over elements of an array/object:
 
 ```yaml
 - id: createConfig
-  name: Tạo cấu hình cho từng môi trường
+  name: Create configuration per environment
   action: fetch:template
   each: ${{ parameters.environments }}
   input:
@@ -386,24 +386,24 @@ Tên action trong YAML phải khớp chính xác với ID được backend đăn
       environment: ${{ each.value }}
 ```
 
-Giá trị hiện tại của vòng lặp có thể được tham chiếu qua `each.value`. Khi dùng `each`, output của step được trả về dưới dạng mảng theo từng lần lặp.
+The current loop value can be referenced via `each.value`. When `each` is used, the step output is returned as an array across iterations.
 
-Nếu một step trước đó thất bại, các step sau mặc định bị bỏ qua. Có thể dùng `${{ failure() }}` cho bước cleanup khi thất bại hoặc `${{ always() }}` cho bước cần chạy bất kể kết quả trước đó; action cleanup phải được thiết kế an toàn khi tài nguyên chưa tồn tại.
+If an earlier step fails, subsequent steps are skipped by default. `${{ failure() }}` can be used for cleanup steps on failure, or `${{ always() }}` for steps that must run regardless of prior outcomes; cleanup actions must be designed to handle cases where resources do not yet exist.
 
-### 6.4. Biểu thức và phạm vi biến
+### 6.4. Expressions and Variable Scopes
 
-Với API v1beta3, dùng biểu thức Nunjucks theo dạng `${{ ... }}` trong descriptor:
+In API v1beta3, use Nunjucks expressions formatted as `${{ ... }}` in the descriptor:
 
-| Biến | Phạm vi | Ví dụ |
+| Variable | Scope | Example |
 | --- | --- | --- |
-| `parameters` | Dữ liệu người dùng nhập từ form | `${{ parameters.name }}` |
-| `secrets` | Bí mật được truyền vào task | `${{ secrets.token }}` |
-| `steps` | Output của step đã chạy | `${{ steps['publish'].output.remoteUrl }}` |
-| `each` | Giá trị vòng lặp trong step có `each` | `${{ each.value }}` |
+| `parameters` | User input data from the form | `${{ parameters.name }}` |
+| `secrets` | Secrets passed into the task | `${{ secrets.token }}` |
+| `steps` | Output of an executed step | `${{ steps['publish'].output.remoteUrl }}` |
+| `each` | Loop value in a step with `each` | `${{ each.value }}` |
 
-Các biểu thức trong `template.yaml` được đánh giá bởi Scaffolder. Khi action `fetch:template` render file trong thư mục skeleton, truyền dữ liệu qua `input.values` và dùng cú pháp Nunjucks `{{ values.name }}` bên trong file được tạo.
+Expressions in `template.yaml` are evaluated by Scaffolder. When `fetch:template` renders files inside the skeleton directory, pass data via `input.values` and use Nunjucks syntax `{{ values.name }}` inside generated files.
 
-Ví dụ descriptor:
+Descriptor example:
 
 ```yaml
 - id: fetchBase
@@ -415,7 +415,7 @@ Ví dụ descriptor:
       owner: ${{ parameters.owner }}
 ```
 
-Ví dụ file `skeleton/catalog-info.yaml`:
+Example `skeleton/catalog-info.yaml`:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -428,55 +428,55 @@ spec:
   owner: {{ values.owner }}
 ```
 
-`parameters.name` là dữ liệu của form trong template descriptor; `values.name` là biến đã được action fetch:template nhận và đưa vào skeleton. Nếu quên ánh xạ trong `input.values`, file skeleton sẽ không có dữ liệu tương ứng.
+`parameters.name` is form data in the template descriptor; `values.name` is the variable received by `fetch:template` and passed to the skeleton. If you forget to map it in `input.values`, the skeleton file will lack that data.
 
-## 7. Khai báo output cho người dùng
+## 7. Declaring Output for Users
 
-`spec.output` mô tả thông tin hiển thị sau khi task hoàn tất. Output thường liên kết tới repository vừa tạo, entity đã đăng ký hoặc phần hướng dẫn bổ sung.
+`spec.output` describes information shown after the task completes. Output commonly links to the newly created repository, registered entity, or follow-up instructions.
 
 ### 7.1. links
 
-Một link có thể trỏ tới URL bên ngoài hoặc entity trong Catalog:
+A link can point to an external URL or a Catalog entity:
 
 ```yaml
 output:
   links:
     - title: Repository
       url: ${{ steps['publish'].output.remoteUrl }}
-    - title: Mở trong Catalog
+    - title: Open in Catalog
       icon: catalog
       entityRef: ${{ steps['register'].output.entityRef }}
 ```
 
-Các thuộc tính thường dùng:
+Commonly used properties:
 
-- `title`: nhãn hiển thị cho liên kết.
-- `url`: URL bên ngoài, thường là repository hoặc dashboard.
-- `entityRef`: entity reference trong Catalog.
-- `icon`: tên icon dùng để minh họa.
-- `if`: điều kiện tùy chọn để chỉ hiển thị link khi biểu thức đúng.
+- `title`: display label for the link.
+- `url`: external URL, usually a repository or dashboard.
+- `entityRef`: entity reference in the Catalog.
+- `icon`: icon name for illustration.
+- `if`: optional condition to display the link only when the expression is true.
 
 ### 7.2. text
 
-`output.text` cho phép hiển thị nội dung Markdown sau khi task chạy:
+`output.text` lets you display Markdown content after the task runs:
 
 ```yaml
 output:
   text:
-    - title: Thông tin triển khai
+    - title: Deployment details
       content: |
-        **Dịch vụ:** ${{ parameters.name }}
+        **Service:** ${{ parameters.name }}
 
-        Repository đã được tạo và đăng ký trong Software Catalog.
+        Repository has been created and registered in the Software Catalog.
 ```
 
-Có thể dùng output của step trong cả `links` và `text`. Chỉ tham chiếu step ID đã tồn tại và output field thực sự được action trả về.
+Step outputs can be used in both `links` and `text`. Only reference step IDs that exist and output fields actually returned by the action.
 
-## 8. Secrets, presentation và permission tags
+## 8. Secrets, Presentation, and Permission Tags
 
 ### 8.1. spec.secrets.schema
 
-`spec.secrets.schema` mô tả JSON Schema để xác thực các secret được truyền vào khi tạo task, đặc biệt hữu ích khi task được tạo qua API hoặc CI/CD thay vì form UI:
+`spec.secrets.schema` defines a JSON Schema to validate secrets passed when creating a task, especially useful when tasks are triggered via API or CI/CD rather than the form UI:
 
 ```yaml
 spec:
@@ -488,33 +488,33 @@ spec:
       properties:
         NPM_TOKEN:
           type: string
-          description: Token dùng để publish package
+          description: Token used to publish packages
 ```
 
-Action có thể nhận secret bằng biểu thức `${{ secrets.NPM_TOKEN }}`. Ngoài ra, Backstage có thể cấu hình secret dùng chung qua `scaffolder.defaultEnvironment.secrets`; khi dùng cơ chế đó, tham chiếu theo namespace `${{ environment.secrets.NPM_TOKEN }}`. Secrets chỉ nên được sử dụng trong backend action, không đưa vào file đầu ra, output hoặc log.
+Actions can consume the secret via `${{ secrets.NPM_TOKEN }}`. Additionally, Backstage can configure shared secrets via `scaffolder.defaultEnvironment.secrets`; when using that mechanism, reference them under `${{ environment.secrets.NPM_TOKEN }}`. Secrets should only be used inside backend actions, never written to output files, task outputs, or logs.
 
-### 8.2. spec.presentation và formDecorators
+### 8.2. spec.presentation and formDecorators
 
-`spec.presentation` cho phép tùy chỉnh một số nhãn nút trên giao diện Scaffolder:
+`spec.presentation` allows customizing certain button labels in the Scaffolder UI:
 
 ```yaml
 spec:
   presentation:
     buttonLabels:
-      backButtonText: Quay lại
-      reviewButtonText: Xem lại
-      createButtonText: Tạo dịch vụ
+      backButtonText: Back
+      reviewButtonText: Review
+      createButtonText: Create service
 ```
 
-`spec.formDecorators` là danh sách decorator đã được đăng ký để chạy trước khi form được submit. Mỗi decorator có `id` và có thể có object `input`. Chỉ khai báo khi ứng dụng đã cài và đăng ký decorator tương ứng; schema chấp nhận một ID không có nghĩa runtime đã biết cách thực thi nó.
+`spec.formDecorators` lists registered decorators to run before form submission. Each decorator has an `id` and may include an `input` object. Only declare them when the application has installed and registered the corresponding decorator; schema acceptance of an ID does not mean the runtime knows how to execute it.
 
-### 8.3. Permission tags cho parameters và steps
+### 8.3. Permission Tags for Parameters and Steps
 
-Có thể gắn `backstage:permissions` lên một parameter form step hoặc một step thực thi:
+You can attach `backstage:permissions` to a parameter form step or an execution step:
 
 ```yaml
 parameters:
-  - title: Thông tin vận hành
+  - title: Operations details
     properties:
       productionNamespace:
         title: Production namespace
@@ -525,7 +525,7 @@ parameters:
 
 steps:
   - id: deployProduction
-    name: Triển khai production
+    name: Deploy to production
     action: deploy:kubernetes
     backstage:permissions:
       tags:
@@ -534,11 +534,11 @@ steps:
       namespace: ${{ parameters.productionNamespace }}
 ```
 
-Tags là metadata để Permission Policy của Scaffolder quyết định ai được xem parameter hoặc chạy step. Chỉ thêm tag chưa tạo ra chính sách bảo mật; backend phải bật Permission Framework và có policy xử lý các permission tương ứng. Không dùng tag thay cho kiểm tra quyền bên trong custom action hoặc hệ thống đích.
+Tags are metadata enabling Scaffolder Permission Policies to decide who may view parameters or execute steps. Adding tags alone does not enforce a security policy; the backend must enable the Permission Framework and define policies handling those permissions. Never use tags as a substitute for authorization checks inside custom actions or target systems.
 
-## 9. Ví dụ hoàn chỉnh: tạo và đăng ký Node.js service
+## 9. Complete Example: Creating and Registering a Node.js Service
 
-Một template thực tế thường đi cùng thư mục skeleton:
+A real-world template typically accompanies a skeleton directory:
 
 ```text
 nodejs-service/
@@ -550,7 +550,7 @@ nodejs-service/
     └── catalog-info.yaml
 ```
 
-Nội dung `template.yaml`:
+Contents of `template.yaml`:
 
 ```yaml
 apiVersion: scaffolder.backstage.io/v1beta3
@@ -558,7 +558,7 @@ kind: Template
 metadata:
   name: nodejs-service
   title: Node.js Service
-  description: Tạo dịch vụ Node.js theo chuẩn Platform Engineering
+  description: Create a Node.js service following Platform Engineering standards
   tags:
     - nodejs
     - backend
@@ -569,8 +569,8 @@ spec:
   lifecycle: production
 
   parameters:
-    - title: Thông tin dịch vụ
-      description: Khai báo thông tin cơ bản của Component
+    - title: Service information
+      description: Declare basic Component details
       type: object
       required:
         - name
@@ -578,16 +578,16 @@ spec:
         - owner
       properties:
         name:
-          title: Tên dịch vụ
+          title: Service name
           type: string
           minLength: 3
           pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$'
         description:
-          title: Mô tả
+          title: Description
           type: string
           minLength: 10
         owner:
-          title: Nhóm sở hữu
+          title: Owning group
           type: string
           ui:field: OwnerPicker
           ui:options:
@@ -600,7 +600,7 @@ spec:
         - repoUrl
       properties:
         repoUrl:
-          title: Repository đích
+          title: Target repository
           type: string
           ui:field: RepoUrlPicker
           ui:options:
@@ -609,7 +609,7 @@ spec:
 
   steps:
     - id: fetchBase
-      name: Tạo mã nguồn từ skeleton
+      name: Generate source code from skeleton
       action: fetch:template
       input:
         url: ./skeleton
@@ -619,7 +619,7 @@ spec:
           owner: ${{ parameters.owner }}
 
     - id: publish
-      name: Tạo GitHub repository
+      name: Create GitHub repository
       action: publish:github
       input:
         repoUrl: ${{ parameters.repoUrl }}
@@ -627,7 +627,7 @@ spec:
         defaultBranch: main
 
     - id: register
-      name: Đăng ký Component vào Catalog
+      name: Register Component in Catalog
       action: catalog:register
       input:
         repoContentsUrl: ${{ steps['publish'].output.repoContentsUrl }}
@@ -635,19 +635,19 @@ spec:
 
   output:
     links:
-      - title: Mở repository
+      - title: Open repository
         url: ${{ steps['publish'].output.remoteUrl }}
-      - title: Mở Component trong Catalog
+      - title: Open Component in Catalog
         icon: catalog
         entityRef: ${{ steps['register'].output.entityRef }}
     text:
-      - title: Hoàn tất
+      - title: Complete
         content: |
-          Đã tạo dịch vụ **${{ parameters.name }}**.
+          Created service **${{ parameters.name }}**.
           Owner: **${{ parameters.owner }}**
 ```
 
-Ví dụ file `skeleton/catalog-info.yaml` được render bởi `fetch:template`:
+Example `skeleton/catalog-info.yaml` rendered by `fetch:template`:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -661,23 +661,23 @@ spec:
   owner: {{ values.owner }}
 ```
 
-Luồng thực thi của ví dụ:
+Execution flow of this example:
 
-1. Người dùng nhập tên, mô tả, owner và repository.
-2. `fetch:template` lấy nội dung thư mục `skeleton`, thay các biến `values` và tạo workspace.
-3. `publish:github` tạo repository và trả về các output như `remoteUrl`, `repoContentsUrl`.
-4. `catalog:register` dùng URL nội dung repository để đăng ký `catalog-info.yaml`.
-5. `spec.output` hiển thị link repository và Component trong Catalog.
+1. The user enters name, description, owner, and repository.
+2. `fetch:template` fetches the `skeleton` directory, substitutes `values` variables, and populates the workspace.
+3. `publish:github` creates the repository and returns outputs such as `remoteUrl` and `repoContentsUrl`.
+4. `catalog:register` uses the repository contents URL to register `catalog-info.yaml`.
+5. `spec.output` renders links to the repository and Component in the Catalog.
 
-Các action publish yêu cầu SCM integration và credential phù hợp trong backend. `RepoUrlPicker.allowedHosts` phải khớp host được hỗ trợ. Nếu tên action hoặc input khác với action/module đang cài, cần điều chỉnh theo schema của action đó.
+Publish actions require an SCM integration and appropriate backend credentials. `RepoUrlPicker.allowedHosts` must match supported hosts. If action names or inputs differ from the installed action/module, adjust them to match that action's schema.
 
-## 10. Đưa template vào Software Catalog
+## 10. Adding the Template to the Software Catalog
 
-Tạo file `template.yaml` chưa đủ để template xuất hiện trên trang Create. Catalog phải ingest file đó như một entity `Template`.
+Creating `template.yaml` alone is not enough for the template to appear on the Create page. The Catalog must ingest that file as a `Template` entity.
 
-### 10.1. Đăng ký qua catalog.locations
+### 10.1. Registering via catalog.locations
 
-Ví dụ đăng ký template trong Git repository:
+Example registering a template in a Git repository:
 
 ```yaml
 catalog:
@@ -688,7 +688,7 @@ catalog:
         - allow: [Template]
 ```
 
-Hoặc đăng ký file local nằm trong backend package:
+Or registering a local file located inside the backend package:
 
 ```yaml
 catalog:
@@ -699,45 +699,45 @@ catalog:
         - allow: [Template]
 ```
 
-Với `type: file`, đường dẫn được phân giải theo môi trường backend đang chạy. Khi template nằm trong repository riêng, URL location cần truy cập được từ backend và cần dùng đúng URL mà integration hỗ trợ.
+With `type: file`, paths are resolved relative to the running backend environment. When templates live in a separate repository, the URL location must be reachable from the backend and use a URL format supported by the integration.
 
-### 10.2. Refresh location sau khi thay đổi
+### 10.2. Refreshing the Location After Changes
 
-Khi thêm hoặc sửa template, Catalog có thể vẫn đang hiển thị phiên bản đã ingest trước đó. Mở trang Catalog, chuyển sang mục Locations, tìm location chứa file template và chạy refresh. Sau khi processing hoàn tất, mở trang Create để xác nhận template mới hoặc phiên bản mới đã xuất hiện.
+When adding or editing a template, the Catalog may still display the previously ingested version. Open the Catalog page, navigate to Locations, find the location containing the template file, and trigger a refresh. Once processing completes, open the Create page to confirm the new template or updated version appears.
 
-Có thể dùng Catalog Import hoặc Discovery provider để quản lý nguồn template theo quy trình của tổ chức. Dù dùng cách nào, Catalog vẫn cần đọc được entity Template đúng API version và rule của location phải cho phép kind Template.
+Catalog Import or Discovery providers can manage template sources according to organizational workflows. Regardless of method, the Catalog must be able to read a Template entity with the right API version and the location rule must allow kind `Template`.
 
-## 11. Di trú template cũ sang v1beta3
+## 11. Migrating Legacy Templates to v1beta3
 
-### 11.1. Chuyển API version và tách form khỏi action
+### 11.1. Updating API Version and Separating Forms from Actions
 
-Khi nâng cấp template lịch sử `backstage.io/v1beta2`:
+When upgrading legacy `backstage.io/v1beta2` templates:
 
-1. Đổi `apiVersion` thành `scaffolder.backstage.io/v1beta3`.
-2. Giữ `kind: Template` và kiểm tra lại `metadata.name`.
-3. Chuyển các form schema vào `spec.parameters`.
-4. Chuyển các action thực thi thành các phần tử riêng trong `spec.steps`.
-5. Bảo đảm mỗi step có `action` và các input đúng với action tương ứng.
-6. Cập nhật biểu thức template sang cú pháp v1beta3.
-7. Kiểm tra Catalog backend đã cấu hình `ScaffolderEntitiesProcessor` nếu phiên bản Backstage đang dùng yêu cầu processor này để nhận diện entity Template v1beta3.
+1. Change `apiVersion` to `scaffolder.backstage.io/v1beta3`.
+2. Keep `kind: Template` and verify `metadata.name`.
+3. Move form schemas into `spec.parameters`.
+4. Move executable actions into separate items in `spec.steps`.
+5. Ensure each step has an `action` and inputs matching the corresponding action.
+6. Update template expressions to v1beta3 syntax.
+7. Verify the Catalog backend configures `ScaffolderEntitiesProcessor` if your Backstage version requires that processor to recognize v1beta3 Template entities.
 
-Trong cấu trúc mới, `parameters` chỉ mô tả form đầu vào; `steps` chứa các hành động backend. Không để action object nằm lẫn trong mảng form parameters theo mẫu cũ.
+In the new structure, `parameters` strictly defines the input form; `steps` holds backend actions. Do not leave action objects mixed inside the form parameters array as in legacy patterns.
 
-### 11.2. Chuyển cú pháp biểu thức
+### 11.2. Updating Expression Syntax
 
-Biểu thức trong descriptor v1beta3 dùng dạng `${{ ... }}`:
+Expressions in v1beta3 descriptors use `${{ ... }}`:
 
-| Ý nghĩa | Cú pháp legacy thường gặp | Cú pháp v1beta3 |
+| Purpose | Common Legacy Syntax | v1beta3 Syntax |
 | --- | --- | --- |
-| Lấy giá trị form | `{{ parameters.name }}` | `${{ parameters.name }}` |
-| Lấy output step | Cú pháp Handlebars cũ | `${{ steps['publish'].output.remoteUrl }}` |
-| Dùng giá trị trong skeleton | Helper Handlebars cũ | Truyền qua `input.values` rồi dùng Nunjucks `{{ values.name }}` |
+| Read form value | `{{ parameters.name }}` | `${{ parameters.name }}` |
+| Read step output | Legacy Handlebars syntax | `${{ steps['publish'].output.remoteUrl }}` |
+| Use values in skeleton | Legacy Handlebars helpers | Pass via `input.values`, then use Nunjucks `{{ values.name }}` |
 
-Scaffolder v1beta3 chuyển sang Nunjucks cho biểu thức template; các helper Handlebars cũ không được bảo đảm hoạt động. Nếu template cũ phụ thuộc helper riêng, hãy thay bằng filter/global Nunjucks được hỗ trợ hoặc triển khai templating extension phù hợp.
+Scaffolder v1beta3 switched to Nunjucks for template expressions; legacy Handlebars helpers are not guaranteed to work. If an old template relies on custom helpers, replace them with supported Nunjucks filters/globals or implement appropriate templating extensions.
 
-### 11.3. Giữ riêng API version của entity đầu ra
+### 11.3. Keeping Output Entity API Version Separate
 
-Sau khi nâng cấp descriptor, file `skeleton/catalog-info.yaml` vẫn mô tả Component được tạo ra. Ví dụ:
+After upgrading the descriptor, `skeleton/catalog-info.yaml` still describes the generated Component. Example:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -750,78 +750,78 @@ spec:
   owner: group:platform-engineering
 ```
 
-Không đổi `catalog-info.yaml` sang `scaffolder.backstage.io/v1beta3`. API version của Template và API version của Component là hai hợp đồng khác nhau.
+Do not change `catalog-info.yaml` to `scaffolder.backstage.io/v1beta3`. The Template's API version and the Component's API version are two separate contracts.
 
-## 12. Kiểm tra và troubleshooting
+## 12. Validation and Troubleshooting
 
-### 12.1. Checklist trước khi đăng ký
+### 12.1. Pre-Registration Checklist
 
-- [ ] `apiVersion` là `scaffolder.backstage.io/v1beta3`.
-- [ ] `kind` là `Template`.
-- [ ] `metadata.name` hợp lệ và duy nhất trong namespace.
-- [ ] `spec.type` có giá trị.
-- [ ] `spec.steps` tồn tại và mỗi step có `action`.
-- [ ] Các action ID đã được đăng ký trong backend.
-- [ ] Mỗi `input` khớp schema của action.
-- [ ] Field trong `required` được khai báo trong `properties`.
-- [ ] Các biểu thức tham chiếu đúng `parameters`, `secrets` và step output.
-- [ ] `fetch:template` truyền đủ biến qua `input.values` cho skeleton.
-- [ ] Host trong RepoUrlPicker có SCM integration tương ứng.
-- [ ] Output chỉ tham chiếu step ID và output field có thật.
-- [ ] Secret không bị ghi vào log, output hoặc file được publish.
-- [ ] Catalog location cho phép `Template`.
+- [ ] `apiVersion` is `scaffolder.backstage.io/v1beta3`.
+- [ ] `kind` is `Template`.
+- [ ] `metadata.name` is valid and unique within its namespace.
+- [ ] `spec.type` has a value.
+- [ ] `spec.steps` exists and every step has an `action`.
+- [ ] All action IDs are registered in the backend.
+- [ ] Each `input` matches the action's schema.
+- [ ] Fields listed in `required` are declared in `properties`.
+- [ ] Expressions reference valid `parameters`, `secrets`, and step outputs.
+- [ ] `fetch:template` passes all needed variables via `input.values` to the skeleton.
+- [ ] Hosts in `RepoUrlPicker` have matching SCM integrations.
+- [ ] Outputs only reference real step IDs and output fields.
+- [ ] Secrets are never written to logs, outputs, or published files.
+- [ ] Catalog location allows `Template`.
 
-### 12.2. Kiểm tra schema và chạy thử
+### 12.2. Schema Validation and Test Runs
 
-Schema chính thức của Scaffolder v1beta3 định nghĩa `apiVersion`, `kind`, các trường `spec` và cấu trúc `steps`. Có thể dùng JSON Schema này trong editor hỗ trợ YAML để phát hiện lỗi cấu trúc sớm:
+The official Scaffolder v1beta3 schema defines `apiVersion`, `kind`, `spec` fields, and `steps` structure. You can use this JSON Schema in YAML-aware editors to catch structural issues early:
 
 - [Backstage Template.v1beta3.schema.json](https://github.com/backstage/backstage/blob/master/plugins/scaffolder-common/src/Template.v1beta3.schema.json)
 
-Sau khi schema hợp lệ:
+Once the schema is valid:
 
-1. Đăng ký template vào Catalog.
-2. Refresh Location và kiểm tra entity Template đã được ingest.
-3. Mở trang `/create` và chọn template.
-4. Điền form với dữ liệu hợp lệ và kiểm tra màn hình review.
-5. Chạy task, theo dõi log từng step và kiểm tra output.
-6. Kiểm tra repository, file `catalog-info.yaml` và entity Component cuối cùng.
+1. Register the template in the Catalog.
+2. Refresh the Location and confirm the Template entity was ingested.
+3. Open `/create` and select the template.
+4. Fill out the form with valid data and inspect the review screen.
+5. Run the task, monitor logs per step, and inspect outputs.
+6. Verify the repository, `catalog-info.yaml`, and final Component entity.
 
-Schema validation không chứng minh action đã cài, credential có quyền hoặc SCM host có thể truy cập. Cần chạy thử trong môi trường có cấu hình backend tương ứng.
+Schema validation does not prove actions are installed, credentials have permissions, or SCM hosts are reachable. Test in an environment with matching backend configurations.
 
-### 12.3. Lỗi thường gặp
+### 12.3. Common Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Template không xuất hiện ở trang Create | Catalog chưa ingest location hoặc chưa refresh | Kiểm tra Location và chạy refresh |
-| Catalog báo không hỗ trợ API version | Descriptor vẫn dùng `backstage.io/v1beta2` hoặc ghi sai prefix | Di trú sang `scaffolder.backstage.io/v1beta3` |
-| Entity Template có nhưng task không chạy | `spec.steps` thiếu hoặc action ID chưa đăng ký | Kiểm tra action và cấu hình Scaffolder backend |
-| Form không hiển thị field | JSON Schema sai cấu trúc hoặc thiếu `properties` | Kiểm tra `parameters` theo JSON Schema |
-| Không chọn được owner | OwnerPicker không tìm thấy User/Group phù hợp | Kiểm tra entity trong Catalog và `catalogFilter` |
-| RepoUrlPicker không có host | Host chưa có trong `allowedHosts` hoặc SCM integration | Đồng bộ cấu hình field và backend integration |
-| Action không nhận giá trị form | Sai tên field hoặc tham chiếu sai context | Dùng `${{ parameters.fieldName }}` và kiểm tra `input` |
-| File skeleton còn nguyên placeholder | Chưa dùng `fetch:template` hoặc chưa ánh xạ `input.values` | Truyền biến và dùng `{{ values.name }}` trong skeleton |
-| Không đọc được output step | Step ID sai hoặc action không trả field đó | Kiểm tra step ID và output thực tế của action |
-| Publish repository bị từ chối | Thiếu token, scope hoặc quyền SCM | Kiểm tra integration và quyền credential |
-| Component không được đăng ký | Sai `repoContentsUrl` hoặc `catalogInfoPath` | Kiểm tra output của publish action và đường dẫn descriptor |
+| Template does not appear on Create page | Catalog has not ingested or refreshed the location | Check Location and trigger refresh |
+| Catalog reports unsupported API version | Descriptor still uses `backstage.io/v1beta2` or wrong prefix | Migrate to `scaffolder.backstage.io/v1beta3` |
+| Template entity exists but task fails to run | Missing `spec.steps` or unregistered action ID | Check action and Scaffolder backend config |
+| Form does not show fields | Invalid JSON Schema structure or missing `properties` | Validate `parameters` against JSON Schema |
+| Cannot pick owner | `OwnerPicker` finds no matching Users/Groups | Check Catalog entities and `catalogFilter` |
+| `RepoUrlPicker` has no hosts | Host missing from `allowedHosts` or SCM integration | Align field config and backend integration |
+| Action does not receive form value | Wrong field name or wrong context reference | Use `${{ parameters.fieldName }}` and check `input` |
+| Skeleton files retain placeholders | Not using `fetch:template` or missing `input.values` mapping | Pass variables and use `{{ values.name }}` in skeleton |
+| Cannot read step output | Wrong step ID or action does not emit that field | Check step ID and actual action output |
+| Repository publish rejected | Missing token, scope, or SCM permissions | Check integration and credential permissions |
+| Component not registered | Wrong `repoContentsUrl` or `catalogInfoPath` | Check publish action output and descriptor path |
 
-## 13. Bài tập thực hành
+## 13. Practical Exercise
 
-Hãy xây dựng template tạo một dịch vụ backend cho tổ chức:
+Build a template that creates a backend service for the organization:
 
-1. Khai báo API version v1beta3 và metadata cho template.
-2. Thiết kế hai form step: thông tin dịch vụ và repository.
-3. Dùng OwnerPicker để chọn Group sở hữu.
-4. Dùng RepoUrlPicker để giới hạn SCM host.
-5. Tạo skeleton có `package.json`, source code và `catalog-info.yaml`.
-6. Dùng `fetch:template` để render skeleton.
-7. Dùng publish action để tạo repository.
-8. Dùng `catalog:register` để đăng ký Component.
-9. Tạo output link tới repository và entity Catalog.
-10. Đăng ký template qua Catalog location và chạy thử trên trang Create.
+1. Declare API version v1beta3 and template metadata.
+2. Design two form steps: service information and repository.
+3. Use `OwnerPicker` to select an owning Group.
+4. Use `RepoUrlPicker` to restrict SCM hosts.
+5. Create a skeleton containing `package.json`, source code, and `catalog-info.yaml`.
+6. Use `fetch:template` to render the skeleton.
+7. Use a publish action to create the repository.
+8. Use `catalog:register` to register the Component.
+9. Add output links pointing to the repository and Catalog entity.
+10. Register the template via a Catalog location and test it on the Create page.
 
-**Tiêu chí hoàn thành:** descriptor dùng đúng `scaffolder.backstage.io/v1beta3`, schema hợp lệ, form tạo được dữ liệu đầu vào, steps thực thi theo thứ tự, output liên kết tới tài nguyên đã tạo và Component mới xuất hiện trong Catalog.
+**Completion criteria:** the descriptor properly uses `scaffolder.backstage.io/v1beta3`, the schema is valid, the form produces input data, steps execute in sequence, outputs link to the created resources, and the new Component appears in the Catalog.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Backstage – Adding your own Templates](https://backstage.io/docs/features/software-templates/adding-templates/)
 - [Backstage – Writing Templates](https://backstage.io/docs/features/software-templates/writing-templates/)

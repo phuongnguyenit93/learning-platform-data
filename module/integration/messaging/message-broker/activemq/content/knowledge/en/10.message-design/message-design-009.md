@@ -1,19 +1,19 @@
-# Giới hạn kích thước, dữ liệu nhạy cảm và rủi ro Java serialization
+# Size Limits, Sensitive Data, and Java Serialization Risks
 
-> **Chương:** Thiết kế thông điệp  
-> **Phạm vi:** Thiết kế payload và chính sách bảo vệ message khi trao đổi qua **Apache ActiveMQ Classic** hoặc **ActiveMQ Artemis**. Trọng tâm là giới hạn kích thước, giảm lộ dữ liệu nhạy cảm và tránh rủi ro thực thi mã do **Java native serialization / JMS `ObjectMessage`**. Ví dụ JMS dùng **ActiveMQ Classic 5.x với `javax.jms`**; phần Artemis nêu riêng các cơ chế tài nguyên tương ứng.
+> **Chapter:** Message Design  
+> **Scope:** Payload design and message protection policies when exchanging messages over **Apache ActiveMQ Classic** or **ActiveMQ Artemis**. Focuses on size limits, minimizing sensitive data exposure, and avoiding code-execution risks from **Java native serialization / JMS `ObjectMessage`**. JMS examples use **ActiveMQ Classic 5.x with `javax.jms`**; Artemis-specific resource controls are called out separately.
 
-## 1. Kết quả học tập và tình huống cần giải quyết
+## 1. Learning outcomes and problem scenario
 
-Một dịch vụ lập chứng từ phát sự kiện `DocumentReady` tới broker. Nếu producer đính kèm cả file PDF 12 MiB, thông tin người thuê nhà, địa chỉ và token tải file vào một message, hệ thống gặp đồng thời ba vấn đề:
+A document-generation service emits a `DocumentReady` event to the broker. If the producer embeds the entire 12 MiB PDF, tenant details, street address, and download token inside one message, the system hits three problems at once:
 
-1. **Kích thước:** consumer chậm hoặc broker gặp sự cố có thể khiến hàng nghìn file 12 MiB tích lũy trong store, bộ nhớ, mạng và backlog.
-2. **Dữ liệu nhạy cảm:** bản sao message xuất hiện ở queue/topic, DLQ, bản sao lưu, log và thiết bị của subscriber có thể tồn tại lâu hơn mong muốn.
-3. **Giải mã không an toàn:** nếu dùng `ObjectMessage` truyền đối tượng Java, dữ liệu đến từ producer hoặc tầng tích hợp khác có thể kích hoạt **Java deserialization** khi consumer gọi `getObject()`.
+1. **Size:** slow consumers or broker hiccups can cause thousands of 12 MiB files to pile up in store, memory, network buffers, and backlogs.
+2. **Sensitive data:** copies of the message in queues/topics, DLQs, backups, logs, and subscriber hosts can persist far longer than intended.
+3. **Unsafe decoding:** if using `ObjectMessage` to transfer Java objects, payloads from producers or integration hops can trigger **Java deserialization** when the consumer calls `getObject()`.
 
-Giải pháp thường là phát một **message nhỏ, có schema rõ ràng**, chỉ mang định danh và tham chiếu an toàn đến object store có kiểm soát. Cùng với đó, ứng dụng áp giới hạn kích thước trước khi gửi và trước khi xử lý, broker giới hạn tài nguyên, consumer xác thực dữ liệu, và tổ chức có chính sách retention/DLQ.
+The typical solution is emitting a **small, well-schematized message** carrying only identifiers and a safe reference to an access-controlled object store. Alongside this, applications enforce size limits before sending and before parsing, brokers cap resources, consumers validate data, and retention/DLQ policies are defined.
 
-Ví dụ envelope được đề xuất:
+Recommended envelope example:
 
 ```json
 {
@@ -27,37 +27,37 @@ Ví dụ envelope được đề xuất:
 }
 ```
 
-`objectKey` là **khóa nội bộ** do ứng dụng định nghĩa, không phải URL tùy ý do phía gửi cung cấp để consumer tự tải qua Internet. Giá trị SHA-256 trong ví dụ chỉ minh họa định dạng; ứng dụng thật phải tính checksum từ **đúng nội dung file**. Không suy ra rằng việc gửi checksum trong message tự bảo đảm tính xác thực: nguồn checksum và payload cũng cần được tin cậy, xác thực và phân quyền.
+`objectKey` is an **application-defined internal key**, never an arbitrary URL provided by the sender for the consumer to fetch over the Internet. The SHA-256 value in the example only illustrates format; real applications must compute the checksum from the **actual file contents**. Do not assume including a checksum in a message guarantees authenticity by itself: the checksum source and payload must also be trusted, authenticated, and authorized.
 
-## 2. Xác định giới hạn kích thước ở đúng lớp
+## 2. Setting size limits at the right layer
 
-Không tồn tại một giá trị “kích thước message tối đa của ActiveMQ” áp dụng cho mọi phiên bản, mọi protocol và mọi cấu hình. Người thiết kế phải phân biệt:
+There is no single "maximum ActiveMQ message size" across all versions, protocols, and configurations. Designers must distinguish:
 
-| Lớp giới hạn | Đơn vị và mục tiêu | Khi vượt ngưỡng thường xảy ra gì? |
+| Limit layer | Unit and scope | What typically happens when exceeded? |
 |---|---|---|
-| **Schema/payload của ứng dụng** | Byte UTF-8/byte nhị phân của **một message nghiệp vụ**; giới hạn do đội hệ thống quy định. | Producer từ chối gửi; consumer từ chối xử lý hoặc chuyển luồng lỗi có kiểm soát. |
-| **Giao thức/transport** | Kích thước frame/packet, giới hạn bộ giải mã, buffer và đôi khi timeout. | Kết nối bị từ chối, đóng, báo lỗi frame hoặc lỗi gửi. |
-| **Memory của destination/address** | Tổng bộ nhớ hoặc dung lượng message được broker theo dõi cho một nhóm destination. | Flow control, paging, block, fail hoặc chính sách khác tùy broker. |
-| **Disk/store và backlog** | Tổng dữ liệu chưa được tiêu thụ, journal, paging, durable subscription, DLQ và overhead. | Producer chậm/bị chặn, broker hết dung lượng hoặc gặp lỗi vận hành. |
-| **Consumer** | Bộ nhớ/heap, kích thước object, giới hạn parse/decompress và thời gian xử lý. | OutOfMemoryError, timeout, CPU tăng hoặc mất ổn định tiến trình. |
-| **Dịch vụ ngoài broker** | HTTP body size, object store, database field, API gateway hoặc quota của downstream. | Công việc thất bại dù broker vẫn nhận được message. |
+| **Application schema/payload** | UTF-8 bytes or binary bytes of **one business message**, defined by the engineering team | Producer rejects sending; consumer rejects processing or routes to controlled error handling |
+| **Protocol/transport** | Frame/packet size, decoder limits, buffers, and sometimes timeouts | Connection rejected, closed, frame error, or send failure |
+| **Destination/address memory** | Total memory or message volume tracked by the broker for a destination group | Flow control, paging, blocking, failing, or other broker-configured policy |
+| **Disk/store and backlog** | Total unconsumed data, journal, paging, durable subscriptions, DLQs, and overhead | Producers throttled/blocked, broker runs out of disk, or operational outages |
+| **Consumer** | Heap/memory, object sizes, parse/decompression limits, and processing time | `OutOfMemoryError`, timeouts, CPU spikes, or process instability |
+| **External services** | HTTP body limits, object store, database column limits, API gateways, or downstream quotas | Work fails even though the broker accepted the message |
 
-**Điểm mấu chốt:** cấu hình broker có `memoryLimit` hoặc `max-size-bytes` **không tương đương** việc giới hạn kích thước của **từng payload**. Đó có thể là ngân sách tài nguyên của cả destination/address, trong đó nhiều message cùng đóng góp vào tổng sử dụng. Ngược lại, giới hạn frame ở protocol có thể từ chối một frame lớn nhưng không giải quyết backlog của hàng triệu message nhỏ.
+**Key point:** broker settings like `memoryLimit` or `max-size-bytes` **are not equivalent** to a per-payload size cap. They represent resource budgets across a destination/address where many messages share total usage. Conversely, a protocol frame limit rejects one oversized frame, yet does nothing against a backlog of millions of small messages.
 
-### 2.1 Đặt budget theo dạng dữ liệu và SLO
+### 2.1 Setting budgets by data type and SLO
 
-Một chính sách minh họa cho hệ thống xử lý chứng từ:
+An illustrative policy for a document-processing platform:
 
-| Loại message | Budget ứng dụng minh họa | Cách xử lý |
+| Message type | Illustrative application budget | Handling approach |
 |---|---:|---|
-| Event chỉ chứa ID và trạng thái | Mục tiêu ≤ 16 KiB; ngưỡng cứng 64 KiB | Dùng JSON có schema và validate. |
-| Command mang vài trường metadata | Ngưỡng cứng 256 KiB | Kiểm tra byte trước SEND và trước parse. |
-| File PDF, ảnh, video, dữ liệu export | Không nhúng trực tiếp vào event | Lưu ở object store, gửi object key + size + checksum. |
-| Tệp nén hoặc nội dung giải nén lớn | Ngưỡng byte nén **và** giới hạn giải nén | Chặn zip/decompression bomb, validate định dạng. |
+| Event carrying only IDs and status | Target ≤ 16 KiB; hard cap 64 KiB | Use schema-backed JSON and validate |
+| Command carrying a few metadata fields | Hard cap 256 KiB | Check byte length before SEND and before parse |
+| PDFs, images, videos, data exports | Never embed directly in events | Store in object storage; send object key + size + checksum |
+| Compressed files or large decompressed content | Compressed byte cap **and** decompressed cap | Block zip/decompression bombs; validate format |
 
-Các con số trên là **quy ước minh họa**, không phải mặc định của ActiveMQ Classic/Artemis và cũng không phải khuyến nghị cố định cho mọi sản phẩm. Chọn budget dựa trên throughput cao điểm, số subscriber, SLA xử lý, retention, storage, giới hạn của thư viện client và mức chấp nhận mất/gián đoạn dịch vụ.
+These figures are **illustrative conventions**, not ActiveMQ Classic/Artemis defaults or universal recommendations for every workload. Choose budgets based on peak throughput, subscriber count, processing SLAs, retention, storage, client library limits, and outage tolerance.
 
-**Đo byte, không đếm ký tự:** chuỗi `"đơn hàng"` có nhiều byte UTF-8 hơn số ký tự hiển thị. Trong Java, `String.length()` đếm UTF-16 code units, **không** phải số byte trên đường truyền. Nếu chuẩn payload là UTF-8 JSON:
+**Measure bytes, not characters:** the string `"đơn hàng"` has more UTF-8 bytes than visible characters. In Java, `String.length()` counts UTF-16 code units, **not** bytes on the wire. If your payload standard is UTF-8 JSON:
 
 ```java
 byte[] utf8 = json.getBytes(java.nio.charset.StandardCharsets.UTF_8);
@@ -66,20 +66,20 @@ if (utf8.length > 256 * 1024) {
 }
 ```
 
-Đây mới là kiểm tra **body** phía ứng dụng; wire size vẫn có header, frame, mã hóa giao thức và overhead riêng. Với `BytesMessage`, kiểm tra số byte gốc theo contract thay vì mặc định mọi payload là UTF-8.
+This checks only the application **body**; wire size still includes headers, framing, protocol encoding, and overhead. For `BytesMessage`, check raw byte count per contract rather than assuming every payload is UTF-8.
 
-### 2.2 Vì sao message lớn gây rủi ro ngay cả khi broker có đĩa?
+### 2.2 Why large messages pose risks even when the broker has disk
 
-Giả sử 100 message/giây, mỗi message **256 KiB**, consumer bị dừng **120 giây**:
+Suppose 100 messages/second, each **256 KiB**, and consumers pause for **120 seconds**:
 
 ```text
-100 message/s × 256 KiB = 25 MiB/s
-25 MiB/s × 120 s = 3.000 MiB ≈ 2,93 GiB payload tồn đọng
+100 messages/s × 256 KiB = 25 MiB/s
+25 MiB/s × 120 s = 3,000 MiB ≈ 2.93 GiB backlogged payload
 ```
 
-Con số **chưa tính** metadata, journal/index, bản sao, replication, persistent store, dữ liệu của DLQ hay các subscriber topic. Nếu cùng payload được phát cho 20 subscription durable riêng biệt, tổng dữ liệu cần giao/lưu có thể lớn hơn nhiều so với một queue công việc. Chi phí tăng theo **số lần phân phối, số bản sao thực tế và thời gian backlog**, không thể chỉ nhìn kích thước file của một message.
+That figure **excludes** metadata, journals/indexes, copies, replication, persistent store overhead, DLQ retention, or topic subscribers. If the same payload fans out to 20 separate durable subscriptions, total stored/delivered bytes can multiply dramatically compared to a single work queue. Cost scales with **delivery fan-out, physical copies, and backlog duration**, not just the size of one message.
 
-Với tốc độ nhập `λ` và tốc độ xử lý `μ` (message/giây), backlog tăng xấp xỉ:
+With arrival rate `λ` and processing rate `μ` (messages/second), backlog grows roughly at:
 
 ```text
 backlog_growth_messages_per_second = max(0, λ - μ)
@@ -87,26 +87,26 @@ backlog_growth_bytes_per_second ≈ backlog_growth_messages_per_second
                                   × average_payload_bytes
 ```
 
-Muốn tính dung lượng an toàn, cộng thêm phần dự phòng cho tốc độ đỉnh, khôi phục sau lỗi, thay đổi kích thước payload và bộ nhớ JVM. Không dùng giá trị trung bình duy nhất để cấp phát disk.
+For safe capacity planning, add headroom for peak spikes, failure recovery, payload size variance, and JVM memory. Never provision disk solely from averages.
 
-## 3. Broker thực sự làm gì khi hết tài nguyên?
+## 3. What does the broker actually do when resources fill up?
 
-### 3.1 ActiveMQ Classic: flow control và system usage
+### 3.1 ActiveMQ Classic: flow control and system usage
 
-ActiveMQ Classic có cơ chế **producer flow control** và các ngân sách tài nguyên như **memory**, **store** và **temporary store**. Một policy minh họa cho queue:
+ActiveMQ Classic implements **producer flow control** and resource budgets for **memory**, **store**, and **temporary store**. An illustrative queue policy:
 
 ```xml
-<!-- Đoạn con đặt trong policyEntries hiện có của Classic activemq.xml -->
+<!-- Snippet placed inside existing policyEntries in Classic activemq.xml -->
 <policyEntry queue="app.safe.>" producerFlowControl="true"
              memoryLimit="64 mb"/>
 ```
 
-`memoryLimit="64 mb"` là **ngân sách memory cho destination theo policy**, không phải khẳng định “mỗi message không được quá 64 MiB”. `producerFlowControl="true"` cho phép broker làm chậm/chặn producer trong những trường hợp tài nguyên sử dụng vượt ngưỡng theo chính sách. Nó không tự thay thế budget message tại ứng dụng.
+`memoryLimit="64 mb"` is a **destination memory budget per policy**, not an assertion that "no single message exceeds 64 MiB." `producerFlowControl="true"` lets the broker slow down or block producers when resource usage crosses policy thresholds. It does not replace application-level message budgets.
 
-Ví dụ ngân sách cấp broker, **chỉ mang tính cấu trúc tham khảo**:
+Broker-level budget example, **for structural reference only**:
 
 ```xml
-<!-- Đặt bên trong broker Classic, hợp nhất với systemUsage hiện có -->
+<!-- Placed inside Classic broker, merged with existing systemUsage -->
 <systemUsage>
     <systemUsage>
         <memoryUsage>
@@ -122,48 +122,48 @@ Ví dụ ngân sách cấp broker, **chỉ mang tính cấu trúc tham khảo**:
 </systemUsage>
 ```
 
-Lưu ý cấu hình `systemUsage` thực tế có thể đã tồn tại với persistence adapter, temp store và các thuộc tính khác. **Không tạo thêm một cấu hình trùng hoặc thay nguyên block hiện hữu**; cần ghép giá trị vào đúng vị trí theo phiên bản Classic và mức tài nguyên máy. Kiểm tra trên broker lab trước khi triển khai thật.
+Note that a real `systemUsage` section may already exist alongside persistence adapters, temp stores, and other attributes. **Never add a duplicate section or overwrite the entire existing block blindly**; merge values appropriately for your Classic version and host capacity. Verify on a lab broker before deploying.
 
-Ngoài ra, một số OpenWire connector có thể giới hạn **frame**:
+Additionally, an OpenWire connector can restrict **frame size**:
 
 ```xml
 <transportConnector name="openwire-lab"
     uri="tcp://127.0.0.1:61616?wireFormat.maxFrameSize=1048576"/>
 ```
 
-Thông số `wireFormat.maxFrameSize` được hiểu trong **bộ mã hóa/transport OpenWire**, nên phải xác minh với client/Classic version và cách frame được đóng gói. Không dùng riêng một giới hạn transport rồi kết luận ứng dụng đã có “logical message max = 1 MiB” trên cả STOMP, MQTT, JMS hoặc HTTP bridge. Các connector khác có cấu hình kích thước riêng.
+`wireFormat.maxFrameSize` is interpreted within the **OpenWire encoder/transport**, so verify against your client/Classic versions and framing details. Never rely on one transport cap alone to claim your system enforces a "1 MiB logical message max" across STOMP, MQTT, JMS, and HTTP bridges—other connectors have their own size settings.
 
-### 3.2 Artemis: address paging và chính sách khi đầy
+### 3.2 Artemis: address paging and full-address policies
 
-Artemis quản lý tài nguyên theo **address settings**. Một ví dụ:
+Artemis manages resources via **address settings**. Example:
 
 ```xml
-<!-- Đoạn con trong <address-settings> của Artemis broker.xml -->
+<!-- Snippet inside <address-settings> of Artemis broker.xml -->
 <address-setting match="app.safe.#">
     <max-size-bytes>67108864</max-size-bytes>
     <address-full-policy>BLOCK</address-full-policy>
 </address-setting>
 ```
 
-`max-size-bytes=67.108.864` tương đương **64 MiB** ở cấp **address**, không phải max body size. Với `BLOCK`, producer có thể bị chặn khi address chạm ngưỡng theo cơ chế broker/protocol. Ngoài `BLOCK`, Artemis còn hỗ trợ các kiểu xử lý khi đầy như **PAGE**, **FAIL** hoặc **DROP** tùy phiên bản/cấu hình. Lựa chọn `DROP` không phù hợp cho công việc bắt buộc giao vì nó có thể làm mất message; `PAGE` chuyển áp lực sang disk nên vẫn phải giám sát dung lượng.
+`max-size-bytes=67,108,864` corresponds to **64 MiB** at the **address** level, not a max single-body size. With `BLOCK`, producers can block once the address hits the limit per broker/protocol mechanics. Besides `BLOCK`, Artemis supports policies such as **PAGE**, **FAIL**, or **DROP** depending on version/configuration. `DROP` is unsuitable for mandatory tasks since it can discard messages; `PAGE` shifts pressure onto disk, requiring disk capacity monitoring.
 
-**Large-message support** của Artemis giúp xử lý payload lớn bằng đường lưu trữ/chuyển từng phần phù hợp hơn trong một số trường hợp. Các lựa chọn như `minLargeMessageSize` phía client và chính sách lưu large messages phải được đối chiếu với phiên bản/protocol sử dụng. Tính năng này **không làm biến mất** chi phí network, disk, backlog, quyền truy cập hoặc rủi ro xử lý một file cực lớn; cũng không tự áp được cho mọi client STOMP/MQTT.
+Artemis **large-message support** helps handle oversized payloads via segmented storage/streaming in certain scenarios. Client-side options like `minLargeMessageSize` and large-message storage policies must be verified against your version and protocol. This feature **does not eliminate** network, disk, backlog, authorization, or processing risks for huge files, nor does it apply uniformly to every STOMP/MQTT client.
 
-### 3.3 Cách chọn phản ứng khi message quá lớn
+### 3.3 Choosing the right response when a message is too large
 
-| Trường hợp | Hành động mong muốn |
+| Situation | Desired action |
 |---|---|
-| Producer tạo payload vượt budget nghiệp vụ | **Từ chối ngay tại producer**, báo lỗi có mã rõ ràng, lưu file ngoài broker nếu phù hợp. |
-| Consumer nhận message vượt budget từ nguồn khác/phiên bản cũ | **Không parse sâu, không deserialize**; ghi metric, phân loại lỗi và đưa qua luồng cách ly/DLQ theo chính sách. |
-| Broker cạn memory hoặc disk | Bật flow control/paging/fail phù hợp, giám sát, xử lý backlog và giới hạn tốc độ gửi. |
-| Payload chứa file lớn nhưng được phép tải | Truyền **tham chiếu có kiểm soát**, kiểm tra checksum, giới hạn số byte tải, quota và TTL của object. |
-| Producer bị block do flow control | Áp timeout và retry có backoff; không spin retry vô hạn hay tạo hàng đợi vô hạn trong RAM client. |
+| Producer builds payload exceeding business budget | **Reject at the producer**, return a clear error code, or store the file outside the broker |
+| Consumer receives oversized message from another source or older version | **Do not deep-parse or deserialize**; emit metrics, classify error, and route to quarantine/DLQ per policy |
+| Broker exhausts memory or disk | Enable appropriate flow control/paging/fail policies, monitor, drain backlog, and rate-limit producers |
+| Payload references a large downloadable file | Pass a **controlled reference**, verify checksum, cap downloaded bytes, enforce quotas and object TTL |
+| Producer blocks on flow control | Enforce timeouts and backoff retries; never spin-retry infinitely or build unbounded in-memory queues |
 
-**Đường lỗi là một phần thiết kế:** nếu broker từ chối SEND, ứng dụng phải biết liệu event đã được ghi nhận hay chưa. Khi trạng thái không chắc chắn, retry có thể tạo duplicate. Dùng `eventId` ổn định, outbox khi nguồn sự kiện từ database và consumer idempotent để giữ an toàn.
+**Failure paths are part of the design:** if the broker rejects SEND, the application must know whether the event was recorded. When state is uncertain, retries can create duplicates. Use a stable `eventId`, an outbox when events originate in a database, and idempotent consumers to stay safe.
 
-## 4. Khi nào dùng tham chiếu thay vì nhúng nội dung?
+## 4. When to send a reference instead of embedding content?
 
-Với file PDF/ảnh hoặc tài liệu chứa PII, có thể dùng mô hình **claim check**:
+For PDFs, images, or PII-heavy documents, use the **claim check** pattern:
 
 ```mermaid
 sequenceDiagram
@@ -171,31 +171,31 @@ sequenceDiagram
     participant O as Object store
     participant B as ActiveMQ
     participant C as Consumer
-    P->>O: Upload document (quyền hạn chế)
+    P->>O: Upload document (least-privilege write)
     O-->>P: objectKey + checksum + byteSize
-    P->>B: Event nhỏ: objectKey, size, checksum
+    P->>B: Small event: objectKey, size, checksum
     B-->>C: Deliver event
-    C->>O: Tải file bằng identity được cấp quyền
+    C->>O: Download file using authorized identity
     O-->>C: Stream bytes
-    C->>C: Kiểm size, hash, loại file và xử lý
-    C->>B: ACK/commit sau nghiệp vụ an toàn
+    C->>C: Check size, hash, file type, and process
+    C->>B: ACK/commit after safe business state
 ```
 
-**Ưu điểm:** backlog chứa metadata nhỏ, người nhận chỉ tải nội dung khi cần, object store có chính sách truy cập/retention độc lập. **Chi phí:** phải quản lý vòng đời file, giao dịch giữa upload và publish, khả năng file đã bị xóa khi consumer retry, và xác thực tính toàn vẹn.
+**Benefits:** backlogs hold tiny metadata, consumers fetch content only when needed, and object stores enforce independent access/retention policies. **Costs:** managing file lifecycles, coordinating upload vs. publish, handling files deleted before consumer retries, and verifying integrity.
 
-Một thiết kế an toàn cần:
+A safe implementation requires:
 
-- Chỉ nhận `objectKey` ở **namespace/prefix được phép**, dùng SDK của object store với endpoint đã cấu hình cố định. **Không lấy URL tùy ý trong message rồi HTTP GET**; nếu có URL phải chống SSRF, redirect, truy cập mạng nội bộ và DNS rebinding.
-- Kiểm tra `objectSizeBytes` được khai báo và giới hạn **số byte thực tải**; đối chiếu SHA-256 sau khi đọc, không chỉ tin header `Content-Length`.
-- Dùng quyền đọc hạn chế theo tenant/ngữ cảnh và hạn sử dụng phù hợp, tránh đặt **pre-signed URL dài hạn** hoặc access token trong queue.
-- Có cleanup cho object “upload thành công nhưng không publish được”, và giữ object đủ lâu cho retry/DLQ mà không giữ vô hạn.
-- Xác định khi nào ACK: nếu xử lý file thất bại, cần retry có giới hạn hoặc chuyển DLQ; nếu nghiệp vụ đã commit nhưng JMS ACK thất bại, phải chống trùng.
+- Accepting `objectKey` only under an **allowed namespace/prefix**, using the object-store SDK with a fixed configured endpoint. **Never take an arbitrary URL from a message and HTTP GET it**; if URLs are used, guard against SSRF, redirects, internal network access, and DNS rebinding.
+- Validating the declared `objectSizeBytes` and capping **actual streamed bytes downloaded**; verifying SHA-256 after reading rather than trusting `Content-Length` headers.
+- Enforcing tenant/context-scoped read permissions and short expirations rather than placing **long-lived pre-signed URLs** or access tokens inside queues.
+- Cleaning up orphaned objects ("uploaded successfully, publish failed") and retaining objects long enough for retries/DLQs without keeping them forever.
+- Defining ACK timing: if file processing fails, apply bounded retries or DLQ; if business changes commit before JMS ACK fails, deduplicate.
 
-**Chunking nhiều message** chỉ nên dùng nếu hệ thống có nhu cầu streaming qua broker được thiết kế rõ. Khi tách file thành N message, cần quản lý `chunkId`, thứ tự, checksum tổng, thiếu/mất chunk, timeout, cleanup và giao dịch khi ráp. Với file lớn và nhiều consumer, object store + event tham chiếu thường đơn giản hơn.
+**Multi-message chunking** should only be used when streaming through a broker is explicitly designed. Splitting a file into N messages requires managing `chunkId`, sequence order, overall checksum, missing chunks, timeouts, cleanup, and assembly state. For large files and multiple consumers, object storage + reference events is usually far simpler.
 
-## 5. Dữ liệu nhạy cảm sống ở đâu sau khi message đã được gửi?
+## 5. Where does sensitive data live after a message is sent?
 
-Một message không biến mất chỉ vì consumer log “Processed”. Tùy configuration, cùng payload có thể hiện diện ở nhiều nơi:
+A message does not vanish just because a consumer logs "Processed." Depending on configuration, copies of the same payload can reside in many places:
 
 ```mermaid
 flowchart LR
@@ -208,92 +208,92 @@ flowchart LR
     B --> M["Monitoring / trace"]
 ```
 
-| Vị trí | Rủi ro chính | Kiểm soát phù hợp |
+| Location | Primary risk | Appropriate control |
 |---|---|---|
-| Producer/app log | Log cả payload, token hoặc PII khi debug lỗi. | Chỉ log ID, type, byte count, trạng thái; cấu hình redaction. |
-| Broker journal/page/store | File trên disk, tệp tạm và backup chứa dữ liệu còn truy cập được. | Mã hóa ổ đĩa/volume, ACL, backup encryption, retention. |
-| Topic nhiều subscription | Một message có thể đến nhiều nhóm không cần dữ liệu. | Phân quyền publish/consume theo destination, tối thiểu hóa payload. |
-| Retry/redelivery | Payload đi lại qua nhiều process, kéo dài thời gian tồn tại. | Retry cap, backoff, idempotency, hạn chế log lỗi. |
-| Dead-letter queue | Dữ liệu “độc” có thể nằm lâu vì không ai xử lý. | Quyền DLQ riêng, TTL/retention, quy trình replay/redact/delete. |
-| Metrics/APM/tracing | Tag/span chứa tên khách, email, object key nhạy cảm. | Chỉ dùng ID giả danh; không biến PII thành label có cardinality cao. |
-| Consumer heap/dump | Heap dump có thể chứa message và token nguyên bản. | Phân quyền debug/dump, xử lý artifact như dữ liệu nhạy cảm, giới hạn retention. |
+| Producer/app logs | Logging full payloads, tokens, or PII on error debugging | Log only ID, type, byte count, and status; configure redaction |
+| Broker journal/page/store | Disk files, temp files, and backups retain readable data | Encrypt disks/volumes, ACLs, backup encryption, retention |
+| Multi-subscriber topics | One message reaches groups that should not see the data | Scope publish/consume permissions per destination; minimize payloads |
+| Retry/redelivery | Payload traverses multiple processes, extending exposure lifetime | Retry caps, backoff, idempotency, minimal error logging |
+| Dead-letter queue | "Poison" data sits around indefinitely because no worker processes it | Dedicated DLQ permissions, TTL/retention, audited replay/redact/delete |
+| Metrics/APM/tracing | Tags/spans capture customer names, emails, or sensitive keys | Use pseudonymous IDs only; avoid high-cardinality PII labels |
+| Consumer heap/dumps | Heap dumps can hold plaintext messages and tokens | Restrict debug/dump access, treat artifacts as sensitive, cap retention |
 
-### 5.1 Phân loại trường dữ liệu trước khi tạo schema
+### 5.1 Classifying data fields before creating a schema
 
-| Nhóm dữ liệu | Ví dụ | Đề xuất trong message |
+| Data category | Examples | Recommendation in messages |
 |---|---|---|
-| **Định danh kỹ thuật** | `eventId`, `documentId`, `schemaVersion` | Thường cần thiết; vẫn phải xét khả năng dùng để tra ngược PII. |
-| **Thuộc tính nghiệp vụ không nhạy cảm** | `eventType`, timestamp UTC, trạng thái xử lý | Có thể gửi nếu consumer thật sự cần. |
-| **PII** | Họ tên, email, số điện thoại, địa chỉ, ID giấy tờ | Hạn chế; ưu tiên ID/tham chiếu, quyền truy xuất ở nguồn chính. |
-| **Dữ liệu tài chính/y tế/nhạy cảm cao** | Số tài khoản, chi tiết hồ sơ cá nhân | Hạn chế tối đa; dùng dịch vụ chuyên biệt và chính sách truy cập rõ. |
-| **Bí mật truy cập** | Password, refresh token, API key, private key | **Không gửi trong payload/header/message property.** Dùng secret management và identity của service. |
-| **Nội dung file** | Bản scan, hóa đơn, hợp đồng | Dùng storage có ACL/mã hóa và message chỉ chứa tham chiếu. |
+| **Technical identifiers** | `eventId`, `documentId`, `schemaVersion` | Usually required; still evaluate whether they reverse-map to PII |
+| **Non-sensitive business attributes** | `eventType`, UTC timestamp, processing status | Fine to include if consumers genuinely need them |
+| **PII** | Full name, email, phone, address, government ID | Minimize; prefer IDs/references with authorized lookup at source |
+| **Financial/medical/high-sensitivity data** | Account numbers, personal case details | Strictly minimize; use dedicated services and explicit access controls |
+| **Access secrets** | Passwords, refresh tokens, API keys, private keys | **Never send in payloads, headers, or properties.** Use secret management and service identities |
+| **File contents** | Scans, invoices, contracts | Use ACL-protected, encrypted storage and put only references in messages |
 
-**JMS header/property cũng là dữ liệu**, có thể bị log, hiển thị trong broker console hoặc sao chép sang hệ thống giám sát. Đừng đưa email/token vào `JMSCorrelationID`, `JMSReplyTo`, message selector property hoặc destination name. `JMSXGroupID` mang key nghiệp vụ cũng cần xem xét khả năng lộ thông tin.
+**JMS headers and properties are data too**—they can be logged, shown in broker consoles, or exported to monitoring tools. Never put emails or tokens into `JMSCorrelationID`, `JMSReplyTo`, selector properties, or destination names. Even `JMSXGroupID` carrying business keys must be reviewed for information leakage.
 
-### 5.2 TTL và expiration không phải chính sách xóa dữ liệu hoàn chỉnh
+### 5.2 TTL and expiration are not a complete data-deletion policy
 
-Ví dụ producer JMS đặt TTL:
+Example JMS producer setting TTL:
 
 ```java
-producer.setTimeToLive(30 * 60 * 1000L); // 30 phút
+producer.setTimeToLive(30 * 60 * 1000L); // 30 minutes
 producer.send(message);
 ```
 
-TTL giúp message **hết hiệu lực giao** theo ngữ nghĩa provider, nhưng không chứng minh mọi bản sao byte đã bị xóa khỏi journal, backup, DLQ, log, heap dump hoặc downstream. Cấu hình expiry address/queue của Artemis, DLQ của Classic, backup rotation và chính sách xóa dữ liệu cần được xét **riêng**. Một DLQ có retention vô hạn có thể vi phạm chính sách dữ liệu ngay cả khi queue chính chỉ giữ vài giờ.
+TTL causes a message to **expire from delivery eligibility** under provider semantics, yet it does not prove every byte copy was wiped from journals, backups, DLQs, logs, heap dumps, or downstream systems. Artemis expiry addresses/queues, Classic DLQs, backup rotation, and data-deletion policies must be managed **separately**. An infinitely retained DLQ can violate data retention rules even when the main queue expires messages after hours.
 
-**Quyền truy cập** là lớp phòng thủ quan trọng: producer chỉ được SEND nơi cần, consumer chỉ được READ đúng destination, quản trị console và DLQ có quyền riêng. Selector chỉ lọc message để phân phối, **không phải cơ chế cô lập bảo mật giữa tenant**. Nếu multi-tenant, tách namespace/destination và ACL phù hợp; tuyệt đối không chỉ dựa vào `tenantId` nằm trong payload.
+**Access control** is an essential defense layer: producers only SEND where required, consumers only READ their designated destinations, and admin consoles/DLQs have separate permissions. Selectors only filter deliveries and **do not isolate tenants securely**. In multi-tenant designs, isolate namespaces/destinations and ACLs properly rather than relying solely on a `tenantId` inside the payload.
 
-### 5.3 Mã hóa và khả năng xử lý sự cố
+### 5.3 Encryption and incident handling
 
-- **TLS khi truyền:** dùng đúng connector/acceptor hỗ trợ TLS, xác thực chứng chỉ server; với yêu cầu cao có thể áp mTLS.
-- **Mã hóa khi lưu:** bảo vệ broker storage, paging, backup và object store; khóa giải mã được quản lý độc lập, xoay vòng và hạn chế truy cập.
-- **Mã hóa payload đầu cuối:** phù hợp nếu broker/operator không được đọc nội dung. Tuy nhiên nó ảnh hưởng selectors, indexing và công cụ vận hành; cần thiết kế quản lý khóa, rotation và xử lý DLQ có thể giải mã hợp lệ.
-- **Quan sát an toàn:** log `eventId`, `type`, `payloadBytes`, `consumerName`, `deliveryCount`, lỗi validation dạng mã; tránh log body hoặc exception chứa toàn bộ payload.
+- **Encryption in transit (TLS):** use TLS-enabled connectors/acceptors and validate server certificates; apply mTLS where required.
+- **Encryption at rest:** protect broker storage, paging, backups, and object stores with independently managed, rotated, access-controlled keys.
+- **End-to-end payload encryption:** useful if brokers/operators must not read contents. Note that it impacts selectors, indexing, and ops tooling; design key management, rotation, and authorized DLQ decryption workflows.
+- **Safe observability:** log `eventId`, `type`, `payloadBytes`, `consumerName`, `deliveryCount`, and coded validation errors; avoid logging raw bodies or exceptions dumping whole payloads.
 
-Mã hóa không thay thế việc giảm dữ liệu: cùng một payload bí mật nhưng được lưu ở 12 hệ thống vẫn làm tăng bề mặt rủi ro.
+Encryption does not replace data minimization: storing the same sensitive payload across 12 systems still widens your exposure surface.
 
-## 6. Java serialization: vì sao JMS ObjectMessage đáng ngại?
+## 6. Java serialization: why is JMS ObjectMessage dangerous?
 
-**Java native serialization** (thường dùng với `java.io.Serializable`) đóng gói **object graph** vào byte. JMS `ObjectMessage` cho phép message chứa đối tượng Java được serialize rồi deserialized ở phía consumer.
+**Java native serialization** (typically via `java.io.Serializable`) encodes an **object graph** into bytes. JMS `ObjectMessage` lets a message carry a serialized Java object that gets deserialized on the consumer.
 
-Ví dụ cách làm **nên tránh** ở ranh giới nhận dữ liệu:
+A pattern **to avoid** at untrusted or cross-service boundaries:
 
 ```java
-// MẪU RỦI RO: không dùng cho message đến từ nguồn không tin cậy.
+// RISKY PATTERN: never use for messages from untrusted sources.
 ObjectMessage incoming = (ObjectMessage) consumer.receive();
-Object value = incoming.getObject(); // Có thể kích hoạt deserialization.
+Object value = incoming.getObject(); // Can trigger deserialization.
 OrderCommand command = (OrderCommand) value;
 ```
 
-Rủi ro không nằm ở phép cast `OrderCommand`, mà ở bước **`getObject()`** hoặc các điểm thư viện thực hiện deserialization. Cơ chế Java có thể gọi các callback/logic của class trong object graph, ví dụ `readObject`, `readResolve` và chuỗi gadget từ các dependency hiện diện trên classpath. Với dữ liệu crafted và gadget phù hợp, hậu quả có thể là thực thi mã không mong muốn, rò rỉ dữ liệu hoặc denial-of-service; **không cần người viết consumer chủ động gọi một hàm nguy hiểm**.
+The danger is not the cast to `OrderCommand`, but **`getObject()`** (or any point where libraries perform deserialization). Java's deserialization machinery can invoke class callbacks inside the graph—such as `readObject`, `readResolve`, and gadget chains from classpath dependencies. With crafted input and available gadgets, consequences include arbitrary code execution, data exfiltration, or denial-of-service—**without the consumer author explicitly calling any dangerous method**.
 
-Ngay cả khi không có gadget khai thác, ObjectMessage vẫn gây:
+Even without exploit gadgets, `ObjectMessage` still causes:
 
-1. **Tương thích kém:** class name, `serialVersionUID`, hierarchy và dependency phải được đồng bộ; thay đổi version làm consumer lỗi.
-2. **Nguy cơ tài nguyên:** object graph sâu/rộng, collection lớn và allocation trong lúc parse có thể gây OOM/CPU spike.
-3. **Ràng buộc ngôn ngữ:** Python/Go/Node.js khó tiêu thụ Java-serialized object một cách tương thích, trái với mục tiêu tích hợp đa ngôn ngữ.
-4. **Khó kiểm toán:** schema khó quản lý, payload mờ đối với kiểm thử contract và công cụ quan sát.
-5. **Rủi ro khi bridge:** một connector/protocol converter có thể chuyển bytes nhưng không bảo đảm payload mang ý nghĩa đúng với consumer phía kia.
+1. **Fragile compatibility:** class names, `serialVersionUID`, class hierarchies, and dependencies must stay synchronized; version skew breaks consumers.
+2. **Resource exhaustion risks:** deeply nested graphs, huge collections, and allocations during parsing can trigger OOM or CPU spikes.
+3. **Language lock-in:** Python, Go, and Node.js cannot cleanly consume Java-serialized objects, blocking polyglot integration.
+4. **Poor auditability:** schemas are hard to govern, and payloads are opaque to contract tests and observability tools.
+5. **Bridge risks:** connectors/protocol converters may forward raw bytes without preserving meaningful semantics for receivers on the other side.
 
-### 6.1 Trust boundary: producer nội bộ vẫn có thể trở thành nguồn độc hại
+### 6.1 Trust boundary: an internal producer can still be a malicious source
 
-Không nên dùng lý do “broker chỉ trong mạng nội bộ” để cho phép deserialize tùy ý. Một account producer bị lộ, service đã bị tấn công, message replay từ DLQ hoặc nguồn bridge khác có thể đưa payload độc hại đến consumer. **Chữ ký/TLS/authentication** xác nhận đường truyền/identity theo cấu hình, nhưng không tự khiến một Java object graph an toàn để giải mã.
+Never justify unrestricted deserialization with "the broker is only on the internal network." A compromised producer credential, breached service, replayed DLQ message, or bridged input can deliver malicious payloads to a consumer. **Signing/TLS/authentication** verify transport or identity as configured, yet do not automatically make an arbitrary Java object graph safe to deserialize.
 
 ```mermaid
 flowchart LR
-    U["Producer/bridge/nguồn dữ liệu"] --> B[("ActiveMQ")]
-    B --> C["Consumer nhận ObjectMessage"]
+    U["Producer / bridge / data source"] --> B[("ActiveMQ")]
+    B --> C["Consumer receives ObjectMessage"]
     C --> D{"Deserialize object graph"}
-    D --> E["Class callback / gadget<br/>trong classpath"]
+    D --> E["Class callbacks / gadgets<br/>on classpath"]
     D --> F["OOM / DoS / version mismatch"]
 ```
 
-**Ưu tiên:** từ chối `ObjectMessage` ở ranh giới ngoài hệ thống tin cậy, truyền dữ liệu thuần theo schema rõ ràng (JSON, Protobuf, Avro… tùy yêu cầu), validate trước khi dùng và tuyệt đối không bật deserialization đa hình tùy ý theo tên class do người gửi quyết định.
+**Preferred approach:** reject `ObjectMessage` across trust boundaries, transmit plain data with explicit schemas (JSON, Protobuf, Avro, etc. as required), validate before use, and never enable unrestricted polymorphic deserialization driven by sender-supplied class names.
 
-### 6.2 ActiveMQ Classic: danh sách package đáng tin cậy là lớp giảm thiểu
+### 6.2 ActiveMQ Classic: trusted-package lists are a mitigation layer
 
-ActiveMQ Classic cung cấp cơ chế **trusted packages** cho Java ObjectMessage ở các phiên bản hỗ trợ. Với Classic JMS client, ví dụ khai báo allowlist:
+ActiveMQ Classic offers a **trusted packages** mechanism for Java `ObjectMessage` in supported versions. Example allowlist in the Classic JMS client:
 
 ```java
 import java.util.Collections;
@@ -305,31 +305,31 @@ factory.setTrustedPackages(
         Collections.singletonList("com.example.messaging.dto"));
 ```
 
-Chỉ đưa package DTO **đã rà soát** vào danh sách. Các object lồng nhau có thể yêu cầu thêm class/package hợp lệ; kiểm thử chính xác cấu trúc payload và dependency. Classic còn có cấu hình môi trường/system property `org.apache.activemq.SERIALIZABLE_PACKAGES` trong các phiên bản hỗ trợ; phạm vi ảnh hưởng có thể khác cấu hình trên từng connection factory/client.
+Allowlist only **audited** DTO packages. Nested fields may require adding their classes/packages as well; test the exact payload structure and dependencies. Classic also supports the `org.apache.activemq.SERIALIZABLE_PACKAGES` environment/system property in supported versions; its scope can differ from per-factory/client configuration.
 
-**Không dùng `trustAllPackages=true` hoặc wildcard cho mọi package để “sửa lỗi” deserialization**. Một allowlist chỉ giảm bề mặt class được phép khôi phục, **không bảo đảm các class được phép là vô hại** và không giới hạn độ sâu, số object, kích thước payload. Nếu hệ thống cũ vẫn bắt buộc dùng ObjectMessage, cần thêm kiểm soát nguồn gửi, deserialization filter ở JVM nơi phù hợp, giới hạn tài nguyên, cập nhật dependency và kế hoạch chuyển sang schema dữ liệu thuần.
+**Never set `trustAllPackages=true` or wildcard all packages just to "fix" deserialization errors.** An allowlist only narrows which classes can be instantiated—it **does not prove allowed classes are harmless** and does not bound graph depth, object count, or payload size. If legacy systems still require `ObjectMessage`, combine source restrictions, JVM deserialization filters where applicable, resource limits, dependency patching, and a migration plan to plain data schemas.
 
-**Artemis có client JMS, cơ chế bảo vệ deserialization và cấu hình riêng theo phiên bản.** Không bê nguyên property hoặc tên method của Classic sang Artemis. Với một triển khai Artemis thật, phải xác minh phiên bản client/broker, danh sách allow/deny khi deserialize và chính sách lớp JVM trước khi chấp nhận ObjectMessage. Nếu chưa chứng minh được biên an toàn, **đổi định dạng payload** là cách thiết kế bền vững hơn.
+**Artemis has its own JMS client, deserialization protections, and version-specific configuration.** Never copy Classic property or method names directly to Artemis. On an Artemis deployment, verify your client/broker versions, deserialization allow/deny lists, and JVM class policies before accepting `ObjectMessage`. If safety boundaries cannot be proven, **switching payload formats** is the more durable engineering choice.
 
-### 6.3 Những việc chỉ kiểm soát format chưa giải quyết được
+### 6.3 What format checks alone cannot solve
 
-Ngay cả JSON cũng có thể gây lỗi nếu:
+Even JSON can fail if you:
 
-- Parse một object/array lồng nhau rất sâu hoặc số trường quá lớn.
-- Tin trường `className` để tự load class hoặc bật polymorphic typing không hạn chế.
-- Giải nén chuỗi/gói dữ liệu mà không đặt giới hạn sau giải nén.
-- Cho phép tham chiếu URL trong JSON trỏ đến mạng nội bộ hoặc endpoint nhạy cảm.
-- Không kiểm tra version/schema rồi dùng dữ liệu sai kiểu để cập nhật database.
+- Parse deeply nested objects/arrays or massive field counts.
+- Trust a `className` field to load classes dynamically or enable unrestricted polymorphic typing.
+- Decompress strings/blobs without bounding expanded output size.
+- Allow URL references in JSON to hit internal networks or sensitive endpoints.
+- Skip version/schema validation before writing mistyped values to a database.
 
-Do đó định dạng an toàn phải đi kèm **size limit, depth limit, schema validation, allowlist enum, authorization và timeout**. Mục tiêu là xác nhận một **data contract**, không khôi phục một object graph có hành vi tùy ý.
+Safe formats therefore require **size limits, depth limits, schema validation, enum allowlists, authorization, and timeouts**. The goal is verifying a **data contract**, never reconstructing an arbitrary behavior-bearing object graph.
 
-## 7. Thực hành Java JMS: TextMessage với giới hạn byte và schema
+## 7. Java JMS lab: TextMessage with byte limits and schema checks
 
-Lab sau tạo hai chế độ `send` và `receive` trên **ActiveMQ Classic 5.x**, sử dụng `javax.jms.TextMessage` và JSON với DTO kiểu `record` của Java 17. Nội dung message **không chứa dữ liệu cá nhân** và chỉ mang object key minh họa. Chương trình kiểm tra kích thước byte **trước gửi và trước parse**, kiểm tra schema/field và commit JMS transaction sau khi validation thành công.
+The following lab implements `send` and `receive` modes on **ActiveMQ Classic 5.x** using `javax.jms.TextMessage` and JSON with a Java 17 `record` DTO. The payload **contains no personal data** and carries only an illustrative object key. The program checks byte size **before send and before parse**, validates the schema/fields, and commits the JMS transaction only after validation succeeds.
 
-**Giả định:** broker Classic TCP tại `tcp://127.0.0.1:61616`, queue `lab.safe.envelopes` tồn tại hoặc broker được phép tạo tự động; tài khoản tùy cấu hình qua `BROKER_USER`, `BROKER_PASSWORD`. File PDF không được tải trong demo; object key chỉ phục vụ contract.
+**Assumptions:** Classic TCP broker at `tcp://127.0.0.1:61616`, queue `lab.safe.envelopes` exists or broker allows auto-creation; optional credentials via `BROKER_USER` and `BROKER_PASSWORD`. No PDF is actually downloaded in this demo; the object key purely exercises the contract.
 
-### 7.1 Cấu hình Gradle
+### 7.1 Gradle configuration
 
 `settings.gradle`:
 
@@ -365,11 +365,11 @@ application {
 }
 ```
 
-Phiên bản thư viện được cố định để minh họa API; trước khi dùng production phải đối chiếu phiên bản được tổ chức hỗ trợ và cập nhật bản vá bảo mật. `javax.jms` trong ví dụ phù hợp nhánh client Classic 5.x nêu trên; không tự đổi import thành `jakarta.jms` mà giữ nguyên dependency.
+Library versions are pinned to illustrate the API; before production use, align with organization-approved versions and security patches. `javax.jms` matches the Classic 5.x client branch above; do not switch imports to `jakarta.jms` while keeping that dependency.
 
-### 7.2 Mã nguồn đầy đủ
+### 7.2 Complete source code
 
-Tạo `src/main/java/lab/SafeMessageLab.java`:
+Create `src/main/java/lab/SafeMessageLab.java`:
 
 ```java
 package lab;
@@ -471,7 +471,7 @@ public final class SafeMessageLab {
         MessageProducer producer = session.createProducer(queue);
         try {
             producer.setDeliveryMode(DeliveryMode.PERSISTENT);
-            producer.setTimeToLive(3_600_000L); // TTL: 1 giờ.
+            producer.setTimeToLive(3_600_000L); // TTL: 1 hour.
             TextMessage msg = session.createTextMessage(payload);
             msg.setStringProperty("eventType", "DocumentReady");
             msg.setStringProperty("eventId", data.eventId());
@@ -509,8 +509,8 @@ public final class SafeMessageLab {
                 throw new IllegalArgumentException("Event ID mismatch");
             }
 
-            // Nơi triển khai thật: kiểm tra quyền objectKey, tải có quota,
-            // kiểm hash, ghi database idempotent rồi MỚI commit JMS.
+            // Production implementation: verify objectKey permissions, download
+            // with quota, verify hash, write idempotently to DB BEFORE JMS commit.
             System.out.println("ACCEPTED eventId=" + data.eventId()
                     + " objectSizeBytes=" + data.objectSizeBytes());
             session.commit();
@@ -543,80 +543,80 @@ public final class SafeMessageLab {
 }
 ```
 
-**Chạy thử** sau khi broker và Gradle đã sẵn sàng:
+**Run** once the broker and Gradle are ready:
 
 ```bash
 gradle run --args="send"
 gradle run --args="receive"
 ```
 
-Nếu dùng Gradle Wrapper, thay `gradle` bằng `./gradlew` trên Linux/macOS hoặc `.\gradlew.bat` trên Windows. Kết quả thường là một dòng `SENT eventId=... payloadBytes=...` rồi `ACCEPTED eventId=... objectSizeBytes=12582912`. Producer đã chuyển một **message JSON rất nhỏ** mang tham chiếu đến file 12 MiB, không gửi 12 MiB qua broker.
+If using the Gradle Wrapper, replace `gradle` with `./gradlew` on Linux/macOS or `.\gradlew.bat` on Windows. Expected output is a line `SENT eventId=... payloadBytes=...` followed by `ACCEPTED eventId=... objectSizeBytes=12582912`. The producer transmitted a **tiny JSON message** referencing a 12 MiB file without pushing 12 MiB through the broker.
 
-**Các giới hạn chủ ý của lab:**
+**Intentional limitations of this lab:**
 
-- `receive` chỉ validate envelope và ghi một dòng log an toàn; nó **chưa tải file, kiểm checksum, phân quyền tenant hay ghi database**. Mã production phải làm các bước đó trước `session.commit()`.
-- Regex chỉ bảo vệ **định dạng sơ bộ** của key. Quyền đối với file phải do object store/ứng dụng xác thực theo **identity và tenant**, không được suy ra chỉ từ prefix `exports/`.
-- Kiểm tra body bằng `String.getBytes(UTF_8)` không giới hạn hoàn toàn kích thước frame/wire. Đặt thêm giới hạn tại gateway, connector và broker theo yêu cầu thực.
-- Nếu message sai schema bị rollback liên tục, sẽ thành **poison message**. Cần policy số lần redelivery, DLQ, alert và quy trình kiểm tra an toàn, không retry vô hạn.
-- Transaction JMS chỉ bảo vệ send/receive trên JMS session; nó không tự tạo transaction phân tán với object store hoặc database.
+- `receive` only validates the envelope and prints a safe log line; it **does not download the file, verify the checksum, check tenant authorization, or write to a database**. Production code must do all of those before `session.commit()`.
+- The regex enforces only **basic key format**. File authorization must be checked by the object store/application using **identity and tenant**, never inferred from the `exports/` prefix alone.
+- Checking the body with `String.getBytes(UTF_8)` does not completely bound wire/frame size. Enforce limits at gateways, connectors, and brokers as needed.
+- If a schema-invalid message rolls back repeatedly, it becomes a **poison message**. Configure redelivery limits, DLQ routing, alerts, and safe inspection procedures rather than infinite retries.
+- A JMS transaction covers only send/receive on the JMS session; it does not create a distributed transaction with object storage or a database.
 
-### 7.3 Kiểm chứng xử lý message quá lớn
+### 7.3 Verifying oversized-message handling
 
-Thay đổi producer lab để gửi chuỗi dài hơn `MAX_BODY_BYTES` và xác nhận chương trình **từ chối trước khi SEND**. Sau đó thử bằng một producer không tuân contract gửi message vượt ngưỡng vào **queue thử nghiệm**: consumer phải báo lỗi validation mà **không parse JSON/đọc ObjectMessage**, số lượt giao lại và DLQ phải nằm trong chính sách đã cấu hình.
+Modify the lab producer to emit a string larger than `MAX_BODY_BYTES` and verify the program **rejects it before SEND**. Then use a non-compliant test producer to send an oversized message to a **test queue**: the consumer must raise a validation failure **without parsing JSON or reading `ObjectMessage`**, and redeliveries/DLQ routing must match configured policy.
 
-Với dữ liệu nén, kiểm cả **kích thước tải**, **kích thước sau giải nén** và **giới hạn CPU/thời gian**. Ví dụ một file nén 100 KiB có thể bung thành hàng trăm MiB; chỉ đặt max compressed bytes là chưa đủ.
+For compressed payloads, enforce limits on **downloaded size**, **decompressed size**, and **CPU/time budgets**. A 100 KiB compressed file can expand into hundreds of MiB; capping only compressed bytes is insufficient.
 
-## 8. Kiểm thử rủi ro ObjectMessage và deserialization một cách an toàn
+## 8. Safely testing ObjectMessage and deserialization risks
 
-Không cần tạo gadget khai thác để đánh giá thiết kế. Thử trên môi trường lab có data sạch:
+You do not need to build exploit gadgets to evaluate your design. Test in a clean lab environment:
 
-1. Gửi `TextMessage` JSON hợp lệ; consumer phải xử lý mà không dùng Java native deserialization.
-2. Gửi `ObjectMessage` hoặc message type lạ vào **queue thử nghiệm** bằng producer nội bộ do đội kiểm thử kiểm soát; consumer theo contract JSON phải **từ chối theo loại message**, không gọi `getObject()`.
-3. Kiểm thử ObjectMessage của hệ thống **legacy bắt buộc hỗ trợ** bằng một DTO đơn giản thuộc package đã allowlist; xác nhận class ngoài allowlist bị chặn ở client/boundary phù hợp.
-4. Test message JSON quá sâu, quá lớn, thiếu trường, sai `schemaVersion`, `eventId` lặp và object key sai định dạng; xác nhận consumer phân loại lỗi, không ghi dữ liệu và không log toàn payload.
-5. Đo heap/CPU khi gửi message gần max size và có nhiều consumer; kiểm tra khi broker đầy memory/disk.
+1. Send a valid JSON `TextMessage`; verify the consumer processes it without native Java deserialization.
+2. Send an `ObjectMessage` or unexpected message type to a **test queue** using a QA-controlled producer; verify the JSON-contract consumer **rejects by message type** without ever calling `getObject()`.
+3. For a **mandatory legacy `ObjectMessage`** flow, test with a simple DTO in an allowlisted package and confirm unapproved classes are blocked at the appropriate client/boundary.
+4. Test deeply nested JSON, oversized JSON, missing fields, wrong `schemaVersion`, duplicate `eventId`, and malformed `objectKey`; verify the consumer classifies errors, performs no writes, and never logs full payloads.
+5. Measure heap/CPU while sending near-max messages across multiple consumers; test broker behavior when memory/disk fills.
 
-Không chạy payload không tin cậy hoặc thử gadget deserialization trên broker production. Mục tiêu QA là **chứng minh boundary từ chối dữ liệu không hợp lệ** và hợp đồng message không phụ thuộc vào binary class graph.
+Never run untrusted payloads or gadget-deserialization tests on production brokers. The QA goal is **proving the boundary rejects invalid inputs** and confirming the contract does not depend on binary class graphs.
 
-## 9. Những failure mode cần thiết kế trước khi phát hành
+## 9. Failure modes to design for before release
 
-| Sự cố | Hậu quả nếu thiết kế yếu | Biện pháp |
+| Failure mode | Impact of weak design | Mitigation |
 |---|---|---|
-| Producer gửi file 100 MiB vào queue có hàng nghìn job | Backlog/disk/memory tăng nhanh, consumer OOM. | Payload budget, object-store reference, producer flow control, quota. |
-| Producer gửi JSON bị nén rất nhỏ nhưng giải nén cực lớn | CPU/heap DoS ở consumer. | Max compressed bytes + max expanded bytes + timeout/depth. |
-| Một topic chia sẻ payload PII cho nhiều subscriber | Rò rỉ ngoài phạm vi cần biết. | Tách destination và ACL, payload tối thiểu, tải PII theo quyền riêng. |
-| DLQ lưu nguyên số căn cước và hợp đồng trong nhiều tháng | Dữ liệu nhạy cảm tồn quá lâu. | DLQ ACL, retention, redaction và xử lý xóa/replay được kiểm toán. |
-| Consumer deserialize ObjectMessage từ tài khoản bị xâm nhập | Gadget execution/DoS hoặc lộ dữ liệu. | Tránh ObjectMessage; allowlist/filter nếu legacy, bảo vệ producer account. |
-| Đổi version class Java giữa producer và consumer | `ClassNotFoundException` hoặc `InvalidClassException`. | Schema dữ liệu thuần có version và contract test. |
-| Broker chặn producer vì flow control | Request kéo dài, retry dồn, thiếu phản hồi rõ. | Timeout, backoff, circuit breaker, outbox và telemetry. |
-| Producer upload file rồi lỗi trước publish | Object rác tồn tại mãi. | Reconciliation/cleanup cho object không có event tương ứng. |
-| Consumer ACK rồi mới tải file, tải thất bại | Message đã mất khỏi queue, nghiệp vụ chưa hoàn tất. | ACK/commit sau trạng thái an toàn, retry và idempotency. |
-| Message có URL do client nhập rồi consumer tự fetch | SSRF và truy cập mạng nội bộ. | Object key thuộc namespace cho phép, SDK endpoint cố định. |
+| Producer puts 100 MiB files onto a queue with thousands of jobs | Backlog/disk/memory explode; consumers OOM | Payload budget, object-store references, producer flow control, quotas |
+| Producer sends tiny compressed JSON that expands hugely | Consumer CPU/heap DoS | Max compressed bytes + max expanded bytes + timeouts/depth limits |
+| Topic broadcasts PII payloads to multiple subscribers | Sensitive data leaks beyond need-to-know scope | Separate destinations and ACLs; minimal payloads; authorized PII fetch |
+| DLQ retains raw national IDs and contracts for months | Sensitive data over-retained | Dedicated DLQ ACLs, retention, redaction, and audited delete/replay |
+| Consumer deserializes `ObjectMessage` from a compromised account | Gadget execution/DoS or data exposure | Avoid `ObjectMessage`; strict allowlist/filter for legacy, lock down producer accounts |
+| Java class versions diverge between producer and consumer | `ClassNotFoundException` or `InvalidClassException` | Versioned plain data schemas and contract tests |
+| Broker blocks producer due to flow control | Hanging requests, retry storms, unclear errors | Timeouts, backoff, circuit breakers, outbox, and telemetry |
+| Producer uploads file then crashes before publish | Orphaned objects remain forever | Reconciliation/cleanup for unreferenced objects |
+| Consumer ACKs before downloading file, download fails | Message lost from queue while work never finished | ACK/commit after safe state, retries, and idempotency |
+| Message carries user-supplied URL and consumer fetches it | SSRF and internal network probing | Restricted-namespace `objectKey`, fixed SDK endpoint |
 
-## 10. Checklist review thiết kế và bảo mật message
+## 10. Message design and security review checklist
 
-Trước khi đưa luồng message qua ActiveMQ Classic/Artemis vào production, hãy xác nhận:
+Before promoting an ActiveMQ Classic/Artemis messaging flow to production, confirm:
 
-- [ ] Có **ngưỡng byte của từng loại event/command**, kiểm tra tại producer và consumer; không nhầm với `memoryLimit`/`max-size-bytes` của broker.
-- [ ] Dữ liệu file lớn được lưu ngoài broker; message chỉ có object key/size/hash hợp lệ; file được phân quyền và có lifecycle.
-- [ ] Broker có giới hạn memory/store/address, flow control/paging/fail policy và alert theo backlog, disk/heap.
-- [ ] Consumer đặt giới hạn kích thước trước khi parse, giới hạn độ sâu và giải nén; không chấp nhận nội dung không đúng schema.
-- [ ] Không chuyển object Java tùy ý bằng `ObjectMessage`; nếu legacy bắt buộc, có allowlist/filter phiên bản cụ thể và kế hoạch di trú.
-- [ ] Không có secret/PII không cần thiết trong body, header, destination, correlation ID, log hoặc trace.
-- [ ] TLS, broker ACL, DLQ/management permissions, disk/backup encryption và quyền object store được kiểm chứng.
-- [ ] TTL, redelivery, DLQ, backup retention và dữ liệu trong các hệ thống downstream được quản lý nhất quán.
-- [ ] Có `eventId` ổn định qua retry, consumer idempotent, log tối thiểu và cảnh báo poison message.
-- [ ] Đã thử message lớn, message độc, crash/restart, storage đầy, invalid schema, class không tin cậy và replay từ DLQ.
+- [ ] Defined **per-event/command byte caps** checked at both producer and consumer, distinct from broker `memoryLimit`/`max-size-bytes`.
+- [ ] Large files live outside the broker; messages hold only validated object key/size/hash, with file access controls and lifecycles.
+- [ ] Broker configures memory/store/address limits, flow-control/paging/fail policies, and alerts on backlog, disk, and heap.
+- [ ] Consumers enforce size limits before parsing, depth limits, and decompression limits, rejecting non-schema-compliant input.
+- [ ] Arbitrary Java objects are not sent via `ObjectMessage`; any mandatory legacy use has version-specific allowlists/filters and a migration plan.
+- [ ] No unnecessary secrets/PII appear in bodies, headers, destinations, correlation IDs, logs, or traces.
+- [ ] TLS, broker ACLs, DLQ/management permissions, disk/backup encryption, and object-store permissions are verified.
+- [ ] TTL, redelivery, DLQs, backup retention, and downstream data stores are governed consistently.
+- [ ] Stable `eventId` across retries, idempotent consumers, minimal logging, and poison-message alerting are in place.
+- [ ] Tested oversized messages, malicious inputs, crash/restart, full storage, invalid schemas, untrusted classes, and DLQ replays.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao `memoryLimit="64 mb"` của Classic và `max-size-bytes` của Artemis không đủ để bảo đảm từng message tối đa 64 MiB?
-2. Một queue nhận 100 message/s × 256 KiB, consumer dừng hai phút. Chưa tính overhead, cần khoảng bao nhiêu dung lượng backlog?
-3. Vì sao việc giới hạn `json.length()` có thể sai khi payload chứa tiếng Việt hoặc emoji?
-4. Một message hết TTL nhưng bản sao vẫn nằm trong DLQ, backup hoặc log. Điều đó ảnh hưởng thế nào đến chính sách xóa dữ liệu?
-5. Tại sao ép kiểu `(OrderCommand)` sau `ObjectMessage.getObject()` không ngăn được gadget deserialization?
-6. Nếu bật trusted packages cho một legacy consumer, còn những rủi ro nào chưa được giải quyết?
-7. Với event chứa file, cần kiểm soát gì để `objectKey` không trở thành đường dẫn đọc tùy ý hoặc điểm khởi phát SSRF?
-8. Nếu database commit rồi JVM chết trước JMS ACK, làm thế nào tránh thực hiện lại nghiệp vụ khi message redeliver?
+1. Why are Classic's `memoryLimit="64 mb"` and Artemis's `max-size-bytes` insufficient to guarantee every single message is at most 64 MiB?
+2. A queue receives 100 messages/s × 256 KiB while consumers stop for two minutes. Excluding overhead, roughly how much backlog storage is needed?
+3. Why can checking `json.length()` fail when payloads include Vietnamese text or emoji?
+4. A message's TTL expires, yet copies remain in the DLQ, backups, or logs. How does that impact data-deletion policies?
+5. Why does casting `(OrderCommand)` after `ObjectMessage.getObject()` not prevent gadget deserialization?
+6. If trusted packages are enabled for a legacy consumer, what risks still remain?
+7. For file-bearing events, what controls prevent `objectKey` from becoming an arbitrary file-read path or SSRF vector?
+8. If the database commits and the JVM crashes before JMS ACK, how do you avoid re-executing business logic upon redelivery?
 
-**Kết luận:** Một thiết kế message an toàn bắt đầu bằng **payload nhỏ, có giới hạn byte và schema xác định**, tiếp tục bằng **quản lý dữ liệu nhạy cảm trên toàn vòng đời** từ producer đến DLQ/backup, và kết thúc ở **consumer chỉ xử lý dữ liệu sau validation**. ActiveMQ Classic và Artemis hỗ trợ flow control, store/paging, routing và độ bền phù hợp, nhưng các tính năng đó không thay thế giới hạn payload của ứng dụng. Đặc biệt, **JMS `ObjectMessage` và Java native deserialization không nên là định dạng tích hợp qua ranh giới tin cậy**: dùng dữ liệu thuần có schema, kiểm tra loại/kích thước, bảo vệ quyền truy cập và xử lý trùng sẽ đáng tin cậy, dễ bảo trì và an toàn hơn.
+**Conclusion:** Safe message design begins with **small payloads, explicit byte limits, and strict schemas**, continues with **sensitive-data governance across the full lifecycle** from producer through DLQ/backups, and ends with **consumers processing data only after validation**. ActiveMQ Classic and Artemis provide flow control, storage/paging, routing, and durability, yet those features never replace application-level payload bounds. Above all, **JMS `ObjectMessage` and Java native deserialization must not cross trust boundaries**: plain schema-governed data, type/size checks, access controls, and deduplication are far more reliable, maintainable, and secure.

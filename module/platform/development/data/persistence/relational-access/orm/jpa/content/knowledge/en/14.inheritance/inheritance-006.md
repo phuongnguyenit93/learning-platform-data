@@ -1,8 +1,8 @@
-# Vai trò của cột phân biệt và giá trị phân biệt trong kế thừa JPA
+# Role of the Discriminator Column and Discriminator Value in JPA Inheritance
 
-## 1. Vì sao JPA cần cột phân biệt khi lưu các lớp kế thừa?
+## 1. Why does JPA need a discriminator column when storing inherited classes?
 
-Trong Java, **kế thừa** cho phép nhiều kiểu đối tượng có chung thuộc tính và hành vi. Ví dụ hệ thống thanh toán có lớp cơ sở `Payment`, cùng các lớp con `CardPayment` và `BankTransferPayment`:
+In Java, **inheritance** allows multiple object types to share attributes and behavior. For example, a payment system has a base class `Payment`, along with subclasses `CardPayment` and `BankTransferPayment`:
 
 ```text
                     Payment
@@ -13,11 +13,11 @@ Trong Java, **kế thừa** cho phép nhiều kiểu đối tượng có chung t
        (cardLastFour)     (bankReference)
 ```
 
-Tại thời điểm chạy, một biến kiểu `Payment` có thể chứa đối tượng `CardPayment` hoặc `BankTransferPayment`. Khi dữ liệu được lưu trong database, **JPA provider cần biết mỗi hàng thuộc kiểu entity cụ thể nào để tạo đúng đối tượng Java khi đọc**.
+At runtime, a `Payment`-typed variable can hold a `CardPayment` or `BankTransferPayment` object. When data is persisted in a database, **the JPA provider needs to know which concrete entity type each row belongs to in order to instantiate the right Java object when reading**.
 
-Với chiến lược kế thừa **`SINGLE_TABLE`**, các lớp trong cùng một entity hierarchy được lưu **chung một bảng**. Một hàng có thể mang dữ liệu của thẻ, hàng khác mang dữ liệu chuyển khoản. Vì cùng bảng nên chỉ nhìn `id` và `amount` chưa đủ biết hàng đó là kiểu con nào.
+With the **`SINGLE_TABLE`** inheritance strategy, classes within the same entity hierarchy are stored **together in one table**. One row may carry card data, while another row carries bank transfer data. Because they share a table, looking only at `id` and `amount` is not enough to tell which subclass a row represents.
 
-Đây là lúc **discriminator column — cột phân biệt** phát huy tác dụng:
+This is where the **discriminator column** comes into play:
 
 ```text
 payments
@@ -33,26 +33,26 @@ payment_kind = "CARD" -> CardPayment
 payment_kind = "BANK" -> BankTransferPayment
 ```
 
-**Cột phân biệt** chứa một mã thể hiện loại entity của hàng. **Giá trị phân biệt** là mã cụ thể được ánh xạ cho mỗi lớp trong hierarchy.
+The **discriminator column** holds a code representing the entity type of the row. The **discriminator value** is the specific code mapped to each class in the hierarchy.
 
-JPA cung cấp hai annotation quan trọng:
+JPA provides two key annotations:
 
-- **`@DiscriminatorColumn`**: cấu hình tên và loại dữ liệu của cột phân biệt.
-- **`@DiscriminatorValue`**: cấu hình giá trị dùng để nhận diện một entity class cụ thể.
+- **`@DiscriminatorColumn`**: configures the name and data type of the discriminator column.
+- **`@DiscriminatorValue`**: configures the value used to identify a specific entity class.
 
-Hai annotation được dùng trong ngữ cảnh **kế thừa entity** và metadata ORM. Chúng **không** phải annotation dùng để tự động tạo khóa chính, cũng không tương đương cột trạng thái nghiệp vụ.
+Both annotations are used in the context of **entity inheritance** and ORM metadata. They are **not** annotations for auto-generating primary keys, nor are they equivalent to a business status column.
 
-## 2. Ba chiến lược kế thừa và vị trí của discriminator
+## 2. The three inheritance strategies and the discriminator's place
 
-Trước khi chọn cột phân biệt, cần hiểu ba chiến lược ánh xạ kế thừa chuẩn JPA.
+Before choosing a discriminator column, you must understand the three standard JPA inheritance mapping strategies.
 
-| Chiến lược | Cách lưu dữ liệu | Vai trò của discriminator |
+| Strategy | How data is stored | Role of discriminator |
 |---|---|---|
-| `InheritanceType.SINGLE_TABLE` | Toàn bộ hierarchy dùng **một bảng**. | **Đặc biệt quan trọng** để xác định loại entity của từng hàng trong cùng bảng. |
-| `InheritanceType.JOINED` | Lớp cơ sở có bảng riêng; lớp con có bảng riêng, thường nối với bảng cha bằng khóa chính/khóa ngoại. | **Có thể sử dụng** discriminator; không phải mô hình nào cũng cần cột này vì kiểu con có thể suy ra từ các bảng được join. |
-| `InheritanceType.TABLE_PER_CLASS` | Mỗi lớp entity cụ thể có bảng riêng chứa cả những thuộc tính được kế thừa. | **Không dùng discriminator theo mô hình chuẩn này**; nguồn bảng giúp xác định kiểu entity. |
+| `InheritanceType.SINGLE_TABLE` | Entire hierarchy uses **one table**. | **Especially critical** for determining the entity type of each row in the same table. |
+| `InheritanceType.JOINED` | Base class has its own table; subclasses have their own tables, usually joined to the parent table via primary/foreign key. | A discriminator **can be used**; not every model needs this column since the subtype can be inferred from the joined tables. |
+| `InheritanceType.TABLE_PER_CLASS` | Each concrete entity class has its own table containing inherited attributes as well. | **Does not use a discriminator under this standard model**; the source table determines the entity type. |
 
-Sơ đồ ý tưởng:
+Conceptual diagram:
 
 ```text
 SINGLE_TABLE
@@ -73,15 +73,15 @@ card_payments                  bank_payments
    1 | ...    | 1234             2 | ...    | TXN-...
 ```
 
-`SINGLE_TABLE` là chiến lược mặc định cho một hierarchy entity khi không chỉ định `@Inheritance` theo quy tắc JPA. Dù vậy, trong bài học và dự án thực tế nên khai báo `@Inheritance(strategy = InheritanceType.SINGLE_TABLE)` tường minh để người đọc không phải đoán.
+`SINGLE_TABLE` is the default strategy for an entity hierarchy when `@Inheritance` is omitted per JPA rules. Even so, in lessons and real projects you should declare `@Inheritance(strategy = InheritanceType.SINGLE_TABLE)` explicitly so readers do not have to guess.
 
-**Trọng tâm bài này là discriminator trong `SINGLE_TABLE`**, sau đó mở rộng sang `JOINED` và các điểm khác biệt của `TABLE_PER_CLASS`.
+**The focus of this lesson is the discriminator in `SINGLE_TABLE`**, then extending to `JOINED` and the differences in `TABLE_PER_CLASS`.
 
-## 3. `@DiscriminatorColumn`: định nghĩa cột nhận diện loại entity
+## 3. `@DiscriminatorColumn`: defining the entity-type identifying column
 
-### 3.1. Khai báo trên lớp gốc của entity hierarchy
+### 3.1. Declaring on the root class of the entity hierarchy
 
-Với mô hình thanh toán, `Payment` là entity gốc (*root entity*):
+In the payment model, `Payment` is the *root entity*:
 
 ```java
 import jakarta.persistence.DiscriminatorColumn;
@@ -100,22 +100,22 @@ import jakarta.persistence.Table;
     length = 16
 )
 public abstract class Payment {
-    // Các thuộc tính chung.
+    // Shared attributes.
 }
 ```
 
-`@DiscriminatorColumn` được đặt trên **root của entity hierarchy**, nơi JPA xác định cách lưu cả nhóm lớp kế thừa.
+`@DiscriminatorColumn` is placed on the **root of the entity hierarchy**, where JPA specifies how the entire group of inherited classes is stored.
 
-Các thuộc tính chính của annotation:
+Main attributes of the annotation:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `name` | Tên cột discriminator trong bảng, ví dụ `payment_kind`. |
-| `discriminatorType` | Kiểu giá trị phân biệt: `STRING`, `CHAR` hoặc `INTEGER`. |
-| `length` | Chiều dài cột khi sử dụng `DiscriminatorType.STRING`. |
-| `columnDefinition` | SQL fragment mô tả kiểu cột khi cần DDL riêng của database; có thể làm giảm tính di động. |
+| `name` | Name of the discriminator column in the table, e.g. `payment_kind`. |
+| `discriminatorType` | Type of discriminator value: `STRING`, `CHAR`, or `INTEGER`. |
+| `length` | Column length when using `DiscriminatorType.STRING`. |
+| `columnDefinition` | SQL fragment describing column type when database-specific DDL is needed; can reduce portability. |
 
-Giả sử cấu hình:
+Suppose configuration:
 
 ```java
 @DiscriminatorColumn(
@@ -125,51 +125,51 @@ Giả sử cấu hình:
 )
 ```
 
-Provider thường tạo cột SQL tương tự:
+The provider normally generates a SQL column similar to:
 
 ```sql
 payment_kind VARCHAR(16)
 ```
 
-Kiểu SQL chính xác và ràng buộc được sinh ra phụ thuộc provider, SQL dialect và chế độ schema generation.
+The exact SQL type and generated constraints depend on the provider, SQL dialect, and schema generation mode.
 
-### 3.2. Mặc định của cột discriminator
+### 3.2. Defaults of the discriminator column
 
-Khi dùng `SINGLE_TABLE` nhưng không khai báo `@DiscriminatorColumn`, provider có thể sử dụng metadata mặc định theo quy tắc của Jakarta Persistence; các thiết lập thông dụng là:
+When using `SINGLE_TABLE` without declaring `@DiscriminatorColumn`, the provider can use default metadata per Jakarta Persistence rules; common defaults are:
 
-- Tên cột: **`DTYPE`**.
-- Loại discriminator: **`DiscriminatorType.STRING`**.
-- Độ dài chuỗi mặc định của `@DiscriminatorColumn`: **31** ký tự.
+- Column name: **`DTYPE`**.
+- Discriminator type: **`DiscriminatorType.STRING`**.
+- Default string length of `@DiscriminatorColumn`: **31** characters.
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
 @Inheritance(strategy = InheritanceType.SINGLE_TABLE)
 public abstract class Payment {
-    // Không khai báo @DiscriminatorColumn.
+    // @DiscriminatorColumn not declared.
 }
 ```
 
-Khi đó một schema do JPA tạo có thể có cột:
+Then a JPA-generated schema may contain the column:
 
 ```sql
 DTYPE VARCHAR(31)
 ```
 
-Dù tên mặc định được hỗ trợ, **đặt tên tường minh có lợi khi database cần được quản lý qua migration hoặc chia sẻ với ứng dụng khác**. Một cột tên `payment_kind` dễ hiểu hơn `DTYPE` đối với DBA và các hệ thống đọc SQL trực tiếp.
+Although defaults are supported, **explicit naming is beneficial when the database must be managed via migrations or shared with other applications**. A column named `payment_kind` is clearer than `DTYPE` to DBAs and systems reading SQL directly.
 
-### 3.3. Tại sao annotation thường chỉ khai báo một lần?
+### 3.3. Why is the annotation usually declared only once?
 
-Cả hierarchy dùng chung một cơ chế phân biệt kiểu. Nếu mỗi subclass tự chọn cột discriminator khác nhau, các hàng trong một bảng không còn được xác định bằng một quy ước thống nhất.
+The entire hierarchy shares one type-discrimination mechanism. If each subclass chose a different discriminator column, rows in one table would no longer be identified by a uniform convention.
 
-Vì vậy:
+Therefore:
 
-- Đặt `@Inheritance` và `@DiscriminatorColumn` trên **root entity**.
-- Dùng `@DiscriminatorValue` ở root và/hoặc các subclass nếu cần chọn mã cụ thể.
-- Không đặt `@DiscriminatorColumn` độc lập trên từng subclass để cố thay đổi cột nhận diện cho từng nhánh cùng hierarchy.
+- Place `@Inheritance` and `@DiscriminatorColumn` on the **root entity**.
+- Use `@DiscriminatorValue` on the root and/or subclasses if specific codes need to be chosen.
+- Do not place `@DiscriminatorColumn` independently on each subclass to try changing the identifying column per branch within the same hierarchy.
 
-Cách này giúp các lớp con thống nhất một ánh xạ:
+This keeps subclasses aligned on one mapping:
 
 ```text
 Payment
@@ -183,11 +183,11 @@ Payment
      CardPayment   BankTransferPayment
 ```
 
-## 4. `@DiscriminatorValue`: gắn một giá trị với một entity class
+## 4. `@DiscriminatorValue`: associating a value with an entity class
 
-`@DiscriminatorValue` cho biết giá trị nào trong cột discriminator đại diện cho một lớp entity.
+`@DiscriminatorValue` states which value in the discriminator column represents an entity class.
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -197,7 +197,7 @@ public class CardPayment extends Payment {
 }
 ```
 
-và:
+and:
 
 ```java
 @Entity
@@ -207,11 +207,11 @@ public class BankTransferPayment extends Payment {
 }
 ```
 
-Khi provider ghi một `CardPayment` vào bảng `payments`, nó dùng giá trị `CARD` cho cột `payment_kind`. Khi đọc một hàng có `payment_kind = 'BANK'`, provider biết hàng đó thuộc `BankTransferPayment`.
+When the provider writes a `CardPayment` into the `payments` table, it uses the value `CARD` for the `payment_kind` column. When reading a row with `payment_kind = 'BANK'`, the provider knows that row belongs to `BankTransferPayment`.
 
-### 4.1. `@DiscriminatorValue` dùng chuỗi ngay cả với kiểu số
+### 4.1. `@DiscriminatorValue` uses a string even for numeric types
 
-Thuộc tính `value` của `@DiscriminatorValue` có kiểu Java `String` trong annotation. Nếu discriminator column là `INTEGER`, giá trị khai báo vẫn viết trong dấu ngoặc kép:
+The `value` attribute of `@DiscriminatorValue` has Java type `String` in the annotation. If the discriminator column is `INTEGER`, the declared value is still written in quotes:
 
 ```java
 @DiscriminatorColumn(
@@ -234,9 +234,9 @@ public class BankTransferPayment extends Payment {
 }
 ```
 
-Provider diễn giải chuỗi `"1"`, `"2"` thành giá trị số phù hợp khi ánh xạ sang cột `INTEGER`.
+The provider interprets the strings `"1"`, `"2"` as corresponding numeric values when mapping to an `INTEGER` column.
 
-Với `DiscriminatorType.CHAR`, các giá trị phải tương ứng một ký tự:
+With `DiscriminatorType.CHAR`, values must correspond to a single character:
 
 ```java
 @DiscriminatorColumn(
@@ -246,35 +246,35 @@ Với `DiscriminatorType.CHAR`, các giá trị phải tương ứng một ký t
 ```
 
 ```java
-@DiscriminatorValue("C") // Thẻ.
+@DiscriminatorValue("C") // Card.
 ```
 
 ```java
-@DiscriminatorValue("B") // Chuyển khoản.
+@DiscriminatorValue("B") // Bank transfer.
 ```
 
-Không dùng ký tự đa chữ cái như `"CARD"` cho cột discriminator kiểu `CHAR` nếu nó được thiết kế chỉ lưu một ký tự.
+Do not use multi-character strings like `"CARD"` for a `CHAR` discriminator column if it is designed to store only one character.
 
-### 4.2. Điều gì xảy ra nếu không khai báo `@DiscriminatorValue`?
+### 4.2. What happens if `@DiscriminatorValue` is not declared?
 
-Với discriminator dạng `STRING`, JPA có quy tắc mặc định dựa trên **entity name**. Entity name mặc định thường là tên lớp Java đơn giản; nếu khai báo `@Entity(name = "...")`, tên entity dùng trong JPQL sẽ thay đổi.
+For a `STRING` discriminator, JPA has a default rule based on the **entity name**. The default entity name is normally the simple Java class name; if `@Entity(name = "...")` is declared, the entity name used in JPQL changes.
 
-Ví dụ:
+Example:
 
 ```java
 @Entity(name = "CardMethod")
 public class CardPayment extends Payment {
-    // Không khai báo @DiscriminatorValue.
+    // @DiscriminatorValue not declared.
 }
 ```
 
-Trong cơ chế mặc định dùng entity name, giá trị discriminator dự kiến là `CardMethod`, **không nhất thiết là `CardPayment`**.
+Under the default mechanism using entity name, the expected discriminator value is `CardMethod`, **not necessarily `CardPayment`**.
 
-Với `INTEGER` và `CHAR`, không nên suy đoán giá trị mặc định giữa các provider. Khi muốn schema ổn định và dễ vận hành, **khai báo giá trị tường minh cho từng subclass** thay vì để những giá trị nhận diện lâu dài phụ thuộc cách đặt tên entity hoặc quyết định của provider.
+For `INTEGER` and `CHAR`, do not guess default values across providers. When you want a stable, operable schema, **declare values explicitly for each subclass** instead of letting long-term identifying values depend on entity naming or provider decisions.
 
-### 4.3. Giá trị của mỗi lớp phải phân biệt
+### 4.3. Each class's value must be distinct
 
-Trong cùng hierarchy, mỗi kiểu entity cụ thể cần một discriminator value không xung đột:
+Within the same hierarchy, each concrete entity type needs a non-conflicting discriminator value:
 
 ```text
 CARD -> CardPayment
@@ -282,7 +282,7 @@ BANK -> BankTransferPayment
 CASH -> CashPayment
 ```
 
-Cấu hình sai về ý nghĩa:
+Semantically invalid configuration:
 
 ```java
 @Entity
@@ -290,15 +290,15 @@ Cấu hình sai về ý nghĩa:
 public class CardPayment extends Payment {}
 
 @Entity
-@DiscriminatorValue("CARD") // Trùng với CardPayment.
+@DiscriminatorValue("CARD") // Collides with CardPayment.
 public class BankTransferPayment extends Payment {}
 ```
 
-Provider có thể báo xung đột metadata, hoặc không thể xác định một hàng `CARD` phải được ánh xạ về lớp nào. Hãy xem discriminator value như **một mã định danh kiểu trong schema**, có phạm vi và quy ước ổn định.
+The provider may report a metadata conflict, or be unable to determine which class a `CARD` row should map to. Treat discriminator values as **type identifiers in the schema**, with stable scope and conventions.
 
-### 4.4. Giá trị dành cho lớp root
+### 4.4. Value for the root class
 
-Nếu root entity là lớp **concrete** và có thể lưu bản ghi trực tiếp, nó cũng cần được nhận diện riêng. Có thể cấu hình:
+If the root entity is a **concrete** class and can store records directly, it also needs to be identified separately. You can configure:
 
 ```java
 @Entity
@@ -310,13 +310,13 @@ public class Payment {
 }
 ```
 
-Khi lưu trực tiếp một `Payment`, hàng có thể chứa `payment_kind = 'BASE'`.
+When persisting a `Payment` directly, the row can contain `payment_kind = 'BASE'`.
 
-Nếu root là `abstract` như ví dụ chính, ứng dụng không tạo instance trực tiếp bằng `new Payment(...)`. Trong trường hợp đó, các hàng thường thuộc những subclass cụ thể. Việc khai báo discriminator value riêng cho root abstract không phải lúc nào cũng cần thiết, nhưng các subclass vẫn cần ánh xạ rõ ràng.
+If the root is `abstract` as in the main example, the application cannot instantiate it directly with `new Payment(...)`. In that case, rows normally belong to concrete subclasses. Declaring a separate discriminator value for an abstract root is not always necessary, yet subclasses still need clear mappings.
 
-## 5. Ví dụ entity hoàn chỉnh với `SINGLE_TABLE`
+## 5. Complete entity example with `SINGLE_TABLE`
 
-Bộ mã ví dụ sau dùng Java và Jakarta Persistence. Toàn bộ các entity được ánh xạ vào **một bảng `payments`**.
+The following code set uses Java and Jakarta Persistence. All entities are mapped into **one `payments` table**.
 
 ### 5.1. Root entity `Payment`
 
@@ -354,13 +354,13 @@ public abstract class Payment {
     private BigDecimal amount;
 
     protected Payment() {
-        // Constructor không tham số cho JPA.
+        // No-arg constructor for JPA.
     }
 
     protected Payment(BigDecimal amount) {
         if (amount == null || amount.signum() <= 0) {
             throw new IllegalArgumentException(
-                "Số tiền thanh toán phải dương"
+                "Payment amount must be positive"
             );
         }
         this.amount = amount;
@@ -376,13 +376,13 @@ public abstract class Payment {
 }
 ```
 
-Phân tích:
+Analysis:
 
-- `Payment` là entity root nhưng `abstract`: không tạo trực tiếp object Payment.
-- `@Inheritance(strategy = SINGLE_TABLE)`: các subtype dùng chung bảng.
-- `@DiscriminatorColumn(...)`: chỉ định cột nhận biết loại payment.
-- `@Id` và `@GeneratedValue` ở root: mọi subtype cùng dùng một cơ chế identity trên bảng `payments`.
-- `amount` là thuộc tính chung, có trong mọi hàng, nên `nullable = false` phù hợp.
+- `Payment` is the root entity yet `abstract`: cannot instantiate a Payment object directly.
+- `@Inheritance(strategy = SINGLE_TABLE)`: subtypes share the table.
+- `@DiscriminatorColumn(...)`: specifies the column identifying payment type.
+- `@Id` and `@GeneratedValue` on root: all subtypes share one identity mechanism on the `payments` table.
+- `amount` is a shared attribute present in every row, so `nullable = false` is appropriate.
 
 ### 5.2. Subclass `CardPayment`
 
@@ -401,7 +401,7 @@ public class CardPayment extends Payment {
     private String cardLastFour;
 
     protected CardPayment() {
-        // Constructor cho JPA.
+        // Constructor for JPA.
     }
 
     public CardPayment(BigDecimal amount, String cardLastFour) {
@@ -409,7 +409,7 @@ public class CardPayment extends Payment {
         if (cardLastFour == null
                 || !cardLastFour.matches("[0-9]{4}")) {
             throw new IllegalArgumentException(
-                "Cần đúng 4 chữ số cuối của thẻ"
+                "Exactly 4 last card digits required"
             );
         }
         this.cardLastFour = cardLastFour;
@@ -421,9 +421,9 @@ public class CardPayment extends Payment {
 }
 ```
 
-Trong source file thực tế, cần import `java.math.BigDecimal`.
+In a real source file, `java.math.BigDecimal` must be imported.
 
-Chỉ lưu bốn chữ số cuối để minh họa metadata của phương thức thanh toán; đây **không phải** thiết kế đầy đủ cho xử lý thông tin thẻ. Thông tin thanh toán nhạy cảm đòi hỏi hệ thống xử lý an toàn và các yêu cầu tuân thủ riêng.
+Storing only the last four digits is just to illustrate payment method metadata; this is **not** a complete design for handling card data. Sensitive payment information requires secure processing systems and separate compliance requirements.
 
 ### 5.3. Subclass `BankTransferPayment`
 
@@ -443,7 +443,7 @@ public class BankTransferPayment extends Payment {
     private String bankReference;
 
     protected BankTransferPayment() {
-        // Constructor cho JPA.
+        // Constructor for JPA.
     }
 
     public BankTransferPayment(
@@ -453,7 +453,7 @@ public class BankTransferPayment extends Payment {
         super(amount);
         if (bankReference == null || bankReference.isBlank()) {
             throw new IllegalArgumentException(
-                "Mã tham chiếu ngân hàng không hợp lệ"
+                "Invalid bank reference"
             );
         }
         this.bankReference = bankReference;
@@ -465,18 +465,18 @@ public class BankTransferPayment extends Payment {
 }
 ```
 
-Một lưu ý quan trọng: **không đặt `nullable = false` trên các cột chỉ dành cho một subtype** khi dùng bảng chung, nếu các subtype khác phải có `NULL` ở cột đó.
+An important note: **do not place `nullable = false` on columns dedicated to only one subtype** when using a shared table, if other subtypes must have `NULL` in that column.
 
-Trong bảng `payments`:
+In the `payments` table:
 
-- Hàng `CARD` có thể có `card_last_four` và `bank_reference = NULL`.
-- Hàng `BANK` có thể có `bank_reference` và `card_last_four = NULL`.
+- `CARD` rows can have `card_last_four` and `bank_reference = NULL`.
+- `BANK` rows can have `bank_reference` and `card_last_four = NULL`.
 
-Do đó `card_last_four` và `bank_reference` được phép NULL ở **cấp schema chung**, dù constructor của từng subclass kiểm tra chúng bắt buộc tại **cấp nghiệp vụ của subtype đó**.
+Therefore `card_last_four` and `bank_reference` are allowed to be NULL at the **shared schema level**, even though each subclass's constructor checks that they are required at that **subtype's business level**.
 
-## 6. DDL và dữ liệu của bảng đơn
+## 6. DDL and data of the single table
 
-DDL minh họa cho hệ quản trị hỗ trợ cú pháp identity tương ứng:
+Illustrative DDL for an RDBMS supporting the corresponding identity syntax:
 
 ```sql
 CREATE TABLE payments (
@@ -488,21 +488,21 @@ CREATE TABLE payments (
 );
 ```
 
-Các cột có vai trò:
+Roles of the columns:
 
-| Cột | Vai trò | Dữ liệu dự kiến |
+| Column | Role | Expected data |
 |---|---|---|
-| `id` | Khóa chính chung cho mọi entity trong hierarchy. | `1`, `2`, `3`, ... |
-| `payment_kind` | **Cột phân biệt**. | `CARD`, `BANK`. |
-| `amount` | Thuộc tính chung được khai báo ở `Payment`. | `120000.00`, `350000.00`. |
-| `card_last_four` | Thuộc tính riêng của `CardPayment`. | `1234` với hàng CARD, NULL với hàng BANK. |
-| `bank_reference` | Thuộc tính riêng của `BankTransferPayment`. | NULL với hàng CARD, `TXN-2026-001` với hàng BANK. |
+| `id` | Shared primary key for all entities in the hierarchy. | `1`, `2`, `3`, ... |
+| `payment_kind` | **Discriminator column**. | `CARD`, `BANK`. |
+| `amount` | Shared attribute declared on `Payment`. | `120000.00`, `350000.00`. |
+| `card_last_four` | Specific attribute of `CardPayment`. | `1234` for CARD rows, NULL for BANK rows. |
+| `bank_reference` | Specific attribute of `BankTransferPayment`. | NULL for CARD rows, `TXN-2026-001` for BANK rows. |
 
-Các hàng có thể trông như sau:
+Rows may look like:
 
 ```sql
--- Chỉ minh họa hình dạng dữ liệu sau khi JPA persist,
--- không phải cách khuyến nghị để thay thế thao tác EntityManager.
+-- Only illustrates data shape after JPA persist,
+-- not the recommended way to replace EntityManager operations.
 INSERT INTO payments
     (payment_kind, amount, card_last_four, bank_reference)
 VALUES
@@ -514,11 +514,11 @@ VALUES
     ('BANK', 350000.00, NULL, 'TXN-2026-001');
 ```
 
-Tùy provider và database, SQL `INSERT` thực tế có thể khác về tên cột, vị trí ID hoặc cách bind parameters. Điều quan trọng là **cột discriminator được gán phù hợp với lớp Java được persist**.
+Depending on the provider and database, actual SQL `INSERT` statements may vary in column names, ID placement, or parameter binding. What matters is that **the discriminator column is assigned to match the Java class being persisted**.
 
-### 6.1. Bảo vệ tính nhất quán theo subtype bằng constraint
+### 6.1. Protecting subtype consistency with constraints
 
-Nếu database cần bảo vệ các cột dành riêng cho mỗi kiểu, có thể cân nhắc các ràng buộc `CHECK` (nếu RDBMS hỗ trợ):
+If the database needs to protect columns dedicated to each type, consider `CHECK` constraints (if the RDBMS supports them):
 
 ```sql
 ALTER TABLE payments
@@ -540,15 +540,15 @@ CHECK (
 );
 ```
 
-Các constraint này chỉ minh họa **những điều kiện tối thiểu**. Chúng không tự bảo đảm các cột không liên quan luôn NULL, không kiểm tra đầy đủ định dạng reference và phải được mở rộng khi thêm subtype mới.
+These constraints only illustrate **minimal conditions**. They do not automatically ensure unrelated columns stay NULL, do not fully validate reference formats, and must be extended when adding new subtypes.
 
-Không nên dựa vào JPA metadata để tự sinh toàn bộ business constraint theo subtype. Những ràng buộc đặc biệt cần được thiết kế và đưa vào migration schema rõ ràng.
+Do not rely on JPA metadata to auto-generate all subtype-specific business constraints. Special constraints must be explicitly designed and included in schema migrations.
 
-## 7. Lưu và đọc entity có discriminator
+## 7. Saving and reading entities with a discriminator
 
-### 7.1. Persist các lớp con
+### 7.1. Persisting subclasses
 
-Giả sử `EntityManagerFactory emf` đã cấu hình cho persistence unit `RESOURCE_LOCAL`:
+Suppose `EntityManagerFactory emf` is configured for a `RESOURCE_LOCAL` persistence unit:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -584,16 +584,16 @@ try {
 }
 ```
 
-Code này cần các import `jakarta.persistence.EntityManager`, `jakarta.persistence.EntityTransaction` và `java.math.BigDecimal`.
+This code requires imports `jakarta.persistence.EntityManager`, `jakarta.persistence.EntityTransaction`, and `java.math.BigDecimal`.
 
-Ứng dụng tạo các instance theo kiểu thực tế:
+The application instantiates concrete types:
 
-- `new CardPayment(...)` → provider dùng discriminator value `CARD`.
-- `new BankTransferPayment(...)` → provider dùng discriminator value `BANK`.
+- `new CardPayment(...)` → provider uses discriminator value `CARD`.
+- `new BankTransferPayment(...)` → provider uses discriminator value `BANK`.
 
-**Ứng dụng không tự gọi `setPaymentKind("CARD")`.** Discriminator là metadata do JPA provider quản lý dựa trên **loại entity của đối tượng**, không phải một field mà domain tùy ý thay đổi.
+**The application does not call `setPaymentKind("CARD")` itself.** The discriminator is metadata managed by the JPA provider based on the **object's entity type**, not a field the domain modifies at will.
 
-### 7.2. Đọc theo root type
+### 7.2. Reading by root type
 
 ```java
 List<Payment> payments = em.createQuery(
@@ -614,13 +614,13 @@ for (Payment payment : payments) {
 }
 ```
 
-Truy vấn `FROM Payment` là **đa hình** (*polymorphic*): nó có thể trả về cả `CardPayment` và `BankTransferPayment`. Provider dựa vào discriminator để khôi phục đúng subtype trong bộ nhớ.
+Querying `FROM Payment` is **polymorphic**: it can return both `CardPayment` and `BankTransferPayment`. The provider relies on the discriminator to restore the right subtype in memory.
 
-Ngay cả khi `Payment` là `abstract`, vẫn có thể query entity root. Kết quả chứa những instance thuộc các entity subclass cụ thể.
+Even though `Payment` is `abstract`, you can still query the root entity. Results contain instances belonging to the concrete entity subclasses.
 
-Đừng hiểu `SELECT p FROM Payment p` là chỉ lấy những hàng có discriminator của riêng lớp `Payment`. Theo semantics truy vấn entity inheritance, root query bao gồm các subtype phù hợp.
+Do not interpret `SELECT p FROM Payment p` as fetching only rows with a discriminator belonging to the `Payment` class itself. Under entity inheritance query semantics, root queries include matching subtypes.
 
-### 7.3. Đọc theo subclass
+### 7.3. Reading by subclass
 
 ```java
 List<CardPayment> cards = em.createQuery(
@@ -629,7 +629,7 @@ List<CardPayment> cards = em.createQuery(
 ).getResultList();
 ```
 
-Với `SINGLE_TABLE`, provider có thể thêm điều kiện dựa trên discriminator, ví dụ ý tưởng SQL:
+With `SINGLE_TABLE`, the provider can add a predicate based on the discriminator, such as the SQL concept:
 
 ```sql
 SELECT p.*
@@ -637,25 +637,25 @@ FROM payments p
 WHERE p.payment_kind = 'CARD';
 ```
 
-Đây là SQL minh họa. Provider có thể dùng predicate khác, nhất là khi hierarchy có nhiều mức hoặc query sử dụng polymorphism.
+This is illustrative SQL. The provider may use another predicate, especially when the hierarchy has multiple levels or the query uses polymorphism.
 
-### 7.4. `EntityManager.find` theo khóa và kiểu entity
+### 7.4. `EntityManager.find` by key and entity type
 
-Một hàng `payments.id = 11` với `payment_kind = CARD` đại diện cho `CardPayment`. Có thể truy vấn:
+A row `payments.id = 11` with `payment_kind = CARD` represents a `CardPayment`. You can query:
 
 ```java
 Payment payment = em.find(Payment.class, 11L);
 ```
 
-JPA provider dùng discriminator để tạo đúng subtype. Khóa chính vẫn là `id = 11`, không cần tổ hợp `(id, payment_kind)` để làm entity ID.
+The JPA provider uses the discriminator to instantiate the right subtype. The primary key remains `id = 11`; there is no need for a composite `(id, payment_kind)` as the entity ID.
 
-Trong bảng chung, khóa chính là **duy nhất trên toàn hierarchy**, nên không thể có hàng CARD `id = 11` và hàng BANK `id = 11` tồn tại đồng thời.
+In the shared table, the primary key is **unique across the entire hierarchy**, so a CARD row with `id = 11` and a BANK row with `id = 11` cannot coexist simultaneously.
 
-## 8. Discriminator trong JPQL: `TYPE`, `TREAT` và polymorphism
+## 8. Discriminators in JPQL: `TYPE`, `TREAT`, and polymorphism
 
-### 8.1. `TYPE(entity)` kiểm tra loại entity
+### 8.1. `TYPE(entity)` checks entity type
 
-JPQL cung cấp biểu thức `TYPE` để lọc theo kiểu entity:
+JPQL provides the `TYPE` expression to filter by entity type:
 
 ```java
 List<Payment> cardPayments = em.createQuery(
@@ -668,11 +668,11 @@ List<Payment> cardPayments = em.createQuery(
 ).getResultList();
 ```
 
-`CardPayment` ở đây là tên entity trong mô hình JPA, không phải chuỗi discriminator value `"CARD"`.
+`CardPayment` here is the entity name in the JPA model, not the discriminator value string `"CARD"`.
 
-Provider có thể hiện thực phép lọc bằng điều kiện trên `payment_kind` khi dùng `SINGLE_TABLE`, nhưng cách viết JPQL vẫn là **dựa trên entity type**, không dựa trên tên cột SQL.
+The provider can implement this filter via a condition on `payment_kind` when using `SINGLE_TABLE`, yet the JPQL syntax remains **based on entity type**, not SQL column names.
 
-Một truy vấn khác:
+Another query:
 
 ```java
 List<Payment> result = em.createQuery(
@@ -685,13 +685,13 @@ List<Payment> result = em.createQuery(
 ).getResultList();
 ```
 
-Điểm có lợi là code truy vấn không bị ràng buộc trực tiếp với mã SQL `CARD` hoặc `BANK` nếu business không cần dùng đến chúng.
+The benefit is that query code is not directly coupled to SQL codes `'CARD'` or `'BANK'` unless the business needs them.
 
-### 8.2. `TREAT` để truy cập thuộc tính riêng của subtype
+### 8.2. `TREAT` to access subtype-specific attributes
 
-Khi query từ root, `Payment` không khai báo `cardLastFour` nên không thể viết `p.cardLastFour` trực tiếp theo kiểu tĩnh của JPQL.
+When querying from the root, `Payment` does not declare `cardLastFour`, so you cannot write `p.cardLastFour` directly under JPQL static typing.
 
-Có thể dùng `TREAT` để xem một instance root như subtype:
+You can use `TREAT` to view a root instance as a subtype:
 
 ```java
 List<Payment> found = em.createQuery(
@@ -706,25 +706,25 @@ List<Payment> found = em.createQuery(
 .getResultList();
 ```
 
-`TREAT(p AS CardPayment)` cho phép truy cập thuộc tính `cardLastFour` chỉ xuất hiện ở `CardPayment`. Tính tương thích và SQL tối ưu phụ thuộc provider/JPA version/dialect, nhưng đây là cú pháp JPQL dành cho truy vấn đa hình theo subtype.
+`TREAT(p AS CardPayment)` allows accessing the `cardLastFour` attribute appearing only on `CardPayment`. Compatibility and SQL optimization depend on the provider/JPA version/dialect, yet this is the JPQL syntax meant for subtype-specific polymorphic queries.
 
-Nếu ứng dụng chỉ muốn dữ liệu thẻ, cách viết `FROM CardPayment` thường đơn giản hơn.
+If the application only wants card data, writing `FROM CardPayment` is usually simpler.
 
-### 8.3. Không nhầm `TYPE` với cột discriminator SQL
+### 8.3. Do not confuse `TYPE` with the SQL discriminator column
 
-| Mục tiêu | Cách làm |
+| Goal | Approach |
 |---|---|
-| Chọn tất cả payments theo hệ phân cấp | `SELECT p FROM Payment p` |
-| Chọn entity đúng subtype | `SELECT c FROM CardPayment c` |
-| Lọc theo kiểu ở mức JPQL | `WHERE TYPE(p) = CardPayment` |
-| Truy cập trường riêng của subtype từ root | `TREAT(p AS CardPayment).cardLastFour` |
-| Đọc báo cáo bằng SQL trực tiếp | Query cột thực `payment_kind` và giá trị `CARD`, `BANK` |
+| Select all payments in the hierarchy | `SELECT p FROM Payment p` |
+| Select entities of the right subtype | `SELECT c FROM CardPayment c` |
+| Filter by type at the JPQL level | `WHERE TYPE(p) = CardPayment` |
+| Access subtype-specific fields from root | `TREAT(p AS CardPayment).cardLastFour` |
+| Read reports via direct SQL | Query actual `payment_kind` column and `'CARD'`, `'BANK'` values |
 
-**`TYPE(p) = CardPayment` là điều kiện theo type của JPA; `payment_kind = 'CARD'` là điều kiện dữ liệu SQL.** Chúng có thể tương ứng trong schema hiện tại nhưng không phải cú pháp thay thế cho nhau trong cùng một ngôn ngữ truy vấn.
+**`TYPE(p) = CardPayment` is a JPA type condition; `payment_kind = 'CARD'` is a SQL data condition.** They may correspond in the current schema, but they are not interchangeable syntax within the same query language.
 
-## 9. `@Entity(name)`, tên bảng và giá trị discriminator là ba thứ khác nhau
+## 9. `@Entity(name)`, table name, and discriminator value are three different things
 
-Một nguồn nhầm lẫn thường gặp là cùng một entity có nhiều loại tên:
+A common source of confusion is a single entity having multiple kinds of names:
 
 ```java
 @Entity(name = "CardTxn")
@@ -734,62 +734,62 @@ public class CardPayment extends Payment {
 }
 ```
 
-Nếu root dùng:
+If the root uses:
 
 ```java
 @Table(name = "payments")
 ```
 
-thì:
+then:
 
-| Tên | Giá trị | Mục đích |
+| Name | Value | Purpose |
 |---|---|---|
-| Java class | `CardPayment` | Kiểu đối tượng và kế thừa trong Java. |
-| Entity name | `CardTxn` | Tên được dùng trong JPQL khi gọi entity trực tiếp. |
-| Table name | `payments` | Bảng SQL dùng chung của hierarchy `SINGLE_TABLE`. |
-| Discriminator column | `payment_kind` | Cột SQL nhận diện subtype. |
-| Discriminator value | `CARD` | Mã SQL dành cho `CardPayment`. |
+| Java class | `CardPayment` | Object type and inheritance in Java. |
+| Entity name | `CardTxn` | Name used in JPQL when referencing the entity directly. |
+| Table name | `payments` | Shared SQL table of the `SINGLE_TABLE` hierarchy. |
+| Discriminator column | `payment_kind` | SQL column identifying the subtype. |
+| Discriminator value | `CARD` | SQL code dedicated to `CardPayment`. |
 
-Truy vấn JPQL:
+JPQL query:
 
 ```java
 SELECT c FROM CardTxn c
 ```
 
-khác với SQL:
+differs from SQL:
 
 ```sql
 SELECT * FROM payments WHERE payment_kind = 'CARD';
 ```
 
-Việc đổi `@Entity(name)` không tự đổi `@DiscriminatorValue("CARD")` khi value đã được khai báo tường minh. Đây là một lợi ích quan trọng của **discriminator value ổn định**: tên Java/entity có thể được refactor mà **không bắt buộc đổi dữ liệu discriminator**.
+Changing `@Entity(name)` does not automatically change `@DiscriminatorValue("CARD")` when the value is declared explicitly. This is a key benefit of **stable discriminator values**: Java/entity names can be refactored **without forcing discriminator data changes**.
 
-Ngược lại, nếu dựa vào giá trị mặc định bằng entity name cho discriminator kiểu STRING, đổi `@Entity(name)` có thể ảnh hưởng khả năng đọc những hàng đã tồn tại. Vì vậy nên đặt value cụ thể khi schema là hợp đồng dữ liệu lâu dài.
+Conversely, if relying on the default entity name value for a STRING discriminator, changing `@Entity(name)` can break reading existing rows. Therefore, set explicit values when the schema is a long-term data contract.
 
-## 10. Cột discriminator không phải một field nghiệp vụ bình thường
+## 10. The discriminator column is not a normal business field
 
-Dù cột `payment_kind` nằm trong database, không nhất thiết khai báo một field `String paymentKind` trong entity để điều khiển nó.
+Even though the `payment_kind` column exists in the database, you do not need to declare a `String paymentKind` field in the entity to control it.
 
-Cách phổ biến:
+Common approach:
 
 ```java
 @Entity
 @DiscriminatorValue("CARD")
 public class CardPayment extends Payment {
-    // Không có String paymentKind;
+    // No String paymentKind;
 }
 ```
 
-Provider biết subtype qua **runtime Java class và mapping metadata**. Nếu khai báo thêm:
+The provider knows the subtype via **runtime Java class and mapping metadata**. If you also declare:
 
 ```java
 @Column(name = "payment_kind")
 private String paymentKind;
 ```
 
-trên cùng hierarchy mà không có thiết kế đặc biệt, provider có thể phát hiện ánh xạ trùng cột hoặc tạo hai nguồn có khả năng ghi vào cùng dữ liệu. Điều này không cần thiết để dùng inheritance mapping chuẩn.
+in the same hierarchy without special design, the provider may detect duplicate column mapping or create two writable sources targeting the same data. This is unnecessary for standard inheritance mapping.
 
-Nếu API cần trả về loại payment, có thể trình bày nó qua một phương thức domain hoặc DTO:
+If an API needs to return the payment type, you can expose it via a domain method or DTO:
 
 ```java
 public String typeLabel(Payment payment) {
@@ -799,15 +799,15 @@ public String typeLabel(Payment payment) {
     if (payment instanceof BankTransferPayment) {
         return "BANK";
     }
-    throw new IllegalArgumentException("Loại thanh toán chưa hỗ trợ");
+    throw new IllegalArgumentException("Unsupported payment type");
 }
 ```
 
-Đây là ví dụ đơn giản về **representation ở tầng ứng dụng**; không làm thay đổi cột discriminator. Trong hệ thống thật, có thể dùng thiết kế DTO hoặc cơ chế type mapping phù hợp để giảm các nhánh `instanceof`.
+This is a simple example of **application-layer representation**; it does not alter the discriminator column. In a real system, a DTO design or appropriate type-mapping mechanism can reduce `instanceof` branches.
 
-### 10.1. Có thể sửa discriminator trực tiếp để đổi entity type không?
+### 10.1. Can you edit the discriminator directly to change entity type?
 
-Không nên thực hiện:
+Do not execute:
 
 ```sql
 UPDATE payments
@@ -815,27 +815,27 @@ SET payment_kind = 'BANK'
 WHERE id = 11;
 ```
 
-nếu hàng `11` thực chất là CardPayment với dữ liệu `card_last_four`. Đổi discriminator chỉ thay mã phân loại, **không tự chuyển dữ liệu nghiệp vụ và object graph sang cấu trúc của subtype mới**.
+if row `11` is actually a CardPayment with `card_last_four` data. Changing the discriminator only changes the classification code; **it does not migrate business data and object graphs to the new subtype's structure**.
 
-Khi đọc lại, provider có thể tạo `BankTransferPayment` nhưng `bank_reference` bị NULL hoặc không hợp lệ. Nếu persistence context đang giữ `CardPayment` của cùng ID, việc sửa SQL ngoài JPA còn làm state trong bộ nhớ khác với database.
+When read back, the provider might construct a `BankTransferPayment` with `bank_reference` NULL or invalid. If the persistence context already holds the `CardPayment` for that same ID, updating SQL outside JPA also leaves in-memory state out of sync with the database.
 
-**Kiểu entity sau khi persist nên được xem là ổn định.** Nếu một thanh toán phải đổi phương thức xử lý, thường phù hợp hơn khi mô hình hóa **trạng thái/chi tiết xử lý** hoặc tạo entity phù hợp theo quy tắc nghiệp vụ, thay vì cưỡng ép đổi cột discriminator.
+**An entity's type after persist should be treated as stable.** If a payment must switch processing methods, it is usually better to model **processing status/details** or create an appropriate entity per business rules, rather than forcing a discriminator column change.
 
-## 11. Phân biệt discriminator với enum trạng thái nghiệp vụ
+## 11. Distinguishing discriminator from business status enums
 
-Một entity thanh toán có thể có **loại thanh toán** và **trạng thái xử lý**:
+A payment entity can have both a **payment type** and a **processing status**:
 
 ```text
 payment_kind = CARD | BANK
 status       = PENDING | COMPLETED | FAILED
 ```
 
-Hai thông tin khác nhau:
+The two pieces of information differ:
 
-- `payment_kind` là discriminator do JPA inheritance sử dụng để xác định **Java entity subtype**.
-- `status` là state nghiệp vụ thay đổi được trong vòng đời của cùng một entity.
+- `payment_kind` is the discriminator used by JPA inheritance to identify the **Java entity subtype**.
+- `status` is mutable business state during the lifecycle of the same entity.
 
-Ví dụ:
+Example:
 
 ```java
 public enum PaymentStatus {
@@ -849,25 +849,25 @@ public enum PaymentStatus {
 private PaymentStatus status;
 ```
 
-Một `CardPayment` vẫn là `CardPayment` khi trạng thái chuyển từ `PENDING` sang `COMPLETED`. `@DiscriminatorValue("CARD")` không đổi.
+A `CardPayment` remains a `CardPayment` as its status transitions from `PENDING` to `COMPLETED`. `@DiscriminatorValue("CARD")` does not change.
 
-Không dùng discriminator để lưu mọi trạng thái biến động của hệ thống. Nếu tạo subclass `PendingPayment`, `CompletedPayment` chỉ để phản ánh trạng thái, ứng dụng có thể phải thay đổi Java type của một entity khi state chuyển đổi — điều không phù hợp với mô hình identity/persistence thông thường.
+Do not use discriminators to store every mutable state of the system. If you create subclasses `PendingPayment`, `CompletedPayment` just to reflect status, the application would have to change an entity's Java type whenever state transitions—which is incompatible with normal identity/persistence models.
 
-### 11.1. Khi nào inheritance là lựa chọn hợp lý?
+### 11.1. When is inheritance a sensible choice?
 
-Inheritance thích hợp khi subtype có cấu trúc và hành vi **khác nhau theo loại đối tượng**:
+Inheritance fits when subtypes have **distinct structures and behaviors by object type**:
 
-- `CardPayment` có thông tin phương thức thẻ.
-- `BankTransferPayment` có mã tham chiếu chuyển khoản.
-- Các loại thanh toán có logic xử lý chuyên biệt.
+- `CardPayment` has card method information.
+- `BankTransferPayment` has bank transfer reference codes.
+- Payment types have specialized processing logic.
 
-Nếu tất cả payments chỉ khác một enum `paymentMethod` và không có cấu trúc/hành vi riêng đáng kể, một entity `Payment` có field enum có thể đơn giản hơn inheritance. Discriminator không phải giải pháp bắt buộc chỉ vì muốn lưu một mã phân loại.
+If all payments differ only by a `paymentMethod` enum without significant distinct structure/behavior, a single `Payment` entity with an enum field can be simpler than inheritance. Discriminators are not mandatory merely because you want to store a classification code.
 
-## 12. Discriminator trong `JOINED`
+## 12. Discriminators in `JOINED`
 
-### 12.1. Dữ liệu nằm ở những bảng nào?
+### 12.1. Which tables hold the data?
 
-Với `JOINED`, mỗi subclass có bảng riêng chứa thuộc tính riêng. Bảng root giữ các thuộc tính chung:
+With `JOINED`, each subclass has its own table holding subtype attributes. The root table holds shared attributes:
 
 ```text
 payments
@@ -890,11 +890,11 @@ card_payments       bank_payments
 +------------+
 ```
 
-Trong trường hợp này, subtype có thể được xác định từ bảng con tương ứng sau khi join. Vì thế **`JOINED` không nhất thiết cần cột discriminator trong mọi cấu hình JPA**, nhưng có thể dùng để biểu diễn loại entity trong bảng root hoặc giúp provider xử lý subtype theo ánh xạ đã chọn.
+In this case, the subtype can be determined from the corresponding child table after joining. Thus **`JOINED` does not necessarily need a discriminator column in every JPA configuration**, though it can be used to represent entity type in the root table or help the provider resolve subtypes per the chosen mapping.
 
-### 12.2. Khai báo thay thế cho `JOINED`
+### 12.2. Alternative declaration for `JOINED`
 
-Đây là một **biến thể thiết kế khác**, không đặt cùng lúc với bộ entity `SINGLE_TABLE` trước đó:
+This is a **different design variant**, not placed simultaneously with the previous `SINGLE_TABLE` entity set:
 
 ```java
 @Entity
@@ -933,21 +933,21 @@ public class CardPayment extends Payment {
 }
 ```
 
-Trong source thật cần các import thuộc `jakarta.persistence` và `java.math.BigDecimal`.
+In real source code, imports from `jakarta.persistence` and `java.math.BigDecimal` are needed.
 
-Với `@PrimaryKeyJoinColumn(name = "payment_id")`, khóa chính ở `card_payments` cũng là FK đến `payments.id` theo cấu trúc JOINED. Provider có thể lưu một CardPayment bằng thao tác ghi vào **cả bảng root và bảng subclass**.
+With `@PrimaryKeyJoinColumn(name = "payment_id")`, the primary key in `card_payments` is also a FK to `payments.id` per the JOINED structure. The provider can save a CardPayment by writing to **both the root table and the subclass table**.
 
-Khi dùng discriminator trong JOINED, cấu hình value phải thống nhất với các hàng ở bảng root và các bản ghi subclass. Không nên tự sửa discriminator mà bỏ qua hàng ở bảng con.
+When using a discriminator in JOINED, value configuration must stay consistent with rows in the root table and subclass records. Do not manually edit the discriminator while ignoring child table rows.
 
-### 12.3. Điểm cân nhắc hiệu năng
+### 12.3. Performance considerations
 
-`SINGLE_TABLE` thường dễ đọc dữ liệu root vì không phải join bảng subtype để phân loại hàng, nhưng có thể tạo **nhiều cột nullable**. `JOINED` chuẩn hóa các thuộc tính riêng vào bảng con và có thể giảm nhiều ô NULL, nhưng truy vấn đa hình có thể cần **join nhiều bảng** hoặc SQL phức tạp hơn.
+`SINGLE_TABLE` is usually easy to read root data from because it does not have to join subtype tables to classify rows, yet it can produce **many nullable columns**. `JOINED` normalizes subtype attributes into child tables and can reduce NULL cells, yet polymorphic queries may need **multi-table joins** or more complex SQL.
 
-Không nên cho rằng thêm `@DiscriminatorColumn` vào JOINED chắc chắn sẽ loại bỏ mọi join. Provider vẫn cần đọc các cột riêng của subtype khi tạo object đầy đủ.
+Do not assume adding `@DiscriminatorColumn` to JOINED will eliminate all joins. The provider still needs to read subtype-specific columns when constructing a full object.
 
-## 13. Vì sao `TABLE_PER_CLASS` không dùng cùng mô hình discriminator?
+## 13. Why doesn't `TABLE_PER_CLASS` use the same discriminator model?
 
-Với `TABLE_PER_CLASS`, các lớp cụ thể được lưu ở bảng riêng và bao gồm các trường được kế thừa:
+With `TABLE_PER_CLASS`, concrete classes are stored in separate tables including inherited fields:
 
 ```text
 card_payments
@@ -961,9 +961,9 @@ bank_payments
 +----+----------+----------------+
 ```
 
-Cùng một hàng chỉ nằm trong một bảng subtype, nên bảng đã cho biết nó là loại nào. Không có một cột discriminator chung trong một bảng duy nhất như `SINGLE_TABLE`.
+Any single row exists in only one subtype table, so the table already indicates which type it is. There is no single shared discriminator column in one table like `SINGLE_TABLE`.
 
-Ví dụ dạng tối giản:
+Minimal example:
 
 ```java
 @Entity
@@ -972,24 +972,24 @@ public abstract class Payment {
     @Id
     private Long id;
 
-    // Thuộc tính chung...
+    // Shared attributes...
 }
 ```
 
-Các entity con có bảng riêng. Khi query `FROM Payment`, provider có thể cần thực hiện truy vấn kết hợp dữ liệu từ nhiều bảng (ví dụ qua SQL `UNION`, tùy provider).
+Child entities have their own tables. When querying `FROM Payment`, the provider may need to execute a query combining data from multiple tables (e.g., via SQL `UNION`, depending on provider).
 
-Với `TABLE_PER_CLASS`, phải đặc biệt cân nhắc **chiến lược sinh ID duy nhất trên toàn hierarchy**. Việc dùng hai identity column độc lập ở hai bảng có thể tạo cùng giá trị ID cho hai entity trong những trường hợp mà mô hình JPA/provider yêu cầu danh tính không xung đột khi truy vấn đa hình.
+With `TABLE_PER_CLASS`, you must especially consider a **hierarchy-wide unique ID generation strategy**. Using two independent identity columns across two tables can generate the same ID value for two entities in cases where the JPA model/provider requires non-colliding identities during polymorphic queries.
 
-Discriminator column không giải quyết vấn đề sinh khóa ở nhiều bảng. Nếu dùng `TABLE_PER_CLASS`, hãy thiết kế ID generator và truy vấn theo đúng khả năng của provider/database.
+A discriminator column does not solve multi-table key generation. If using `TABLE_PER_CLASS`, design ID generators and queries to match provider/database capabilities.
 
-## 14. Root entity và `@MappedSuperclass`: không nhầm hai kiểu kế thừa
+## 14. Root entity and `@MappedSuperclass`: do not confuse the two inheritance styles
 
-JPA phân biệt:
+JPA distinguishes:
 
-1. **Entity inheritance hierarchy**: root và subclass là `@Entity`, có thể dùng `@Inheritance` và discriminator thích hợp.
-2. **`@MappedSuperclass`**: lớp cơ sở cung cấp các mapping kế thừa nhưng **không phải entity độc lập để query**.
+1. **Entity inheritance hierarchy**: root and subclasses are `@Entity`, able to use `@Inheritance` and an appropriate discriminator.
+2. **`@MappedSuperclass`**: base class providing inherited mappings, yet **not an independent entity to query**.
 
-Ví dụ:
+Example:
 
 ```java
 @MappedSuperclass
@@ -1006,9 +1006,9 @@ public class Customer extends BaseRecord {
 }
 ```
 
-`BaseRecord` không tự tạo một entity hierarchy có query root `FROM BaseRecord` và không cần discriminator riêng. `Customer` thừa hưởng mapping ID, nhưng không vì thế mà có bảng `BaseRecord` chứa discriminator.
+`BaseRecord` does not automatically create an entity hierarchy with query root `FROM BaseRecord` and needs no separate discriminator. `Customer` inherits the ID mapping, yet that does not produce a `BaseRecord` table holding a discriminator.
 
-Ngược lại:
+Conversely:
 
 ```java
 @Entity
@@ -1028,13 +1028,13 @@ public class Customer extends BaseRecord {
 }
 ```
 
-lúc này `BaseRecord` là entity root có thể được truy vấn đa hình; discriminator xác định hàng trong hierarchy.
+here `BaseRecord` is an entity root that can be queried polymorphically; the discriminator identifies rows within the hierarchy.
 
-**Chọn `@MappedSuperclass` khi chỉ cần tái sử dụng mapping**, không cần polymorphic entity query/lifecycle cho superclass. Chọn `@Entity` root với `@Inheritance` khi hierarchy thực sự là một mô hình entity kế thừa.
+**Choose `@MappedSuperclass` when only mapping reuse is needed**, without polymorphic entity queries/lifecycles on the superclass. Choose an `@Entity` root with `@Inheritance` when the hierarchy is genuinely an entity inheritance model.
 
-## 15. Cấu hình persistence unit và ví dụ Java SE
+## 15. Persistence unit configuration and Java SE example
 
-Một file `src/main/resources/META-INF/persistence.xml` minh họa để chạy các entity `Payment`, `CardPayment` và `BankTransferPayment` với H2:
+An illustrative `src/main/resources/META-INF/persistence.xml` file to run the `Payment`, `CardPayment`, and `BankTransferPayment` entities with H2:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -1061,11 +1061,11 @@ Một file `src/main/resources/META-INF/persistence.xml` minh họa để chạy
 </persistence>
 ```
 
-Cần Jakarta Persistence API, một provider tương thích và JDBC driver H2. Với container Jakarta EE hoặc Spring Boot, cách đăng ký entity có thể dựa vào quét class/package hoặc cấu hình framework; semantics của discriminator vẫn do JPA mapping quản lý.
+Jakarta Persistence API, a compatible provider, and the H2 JDBC driver are needed. With a Jakarta EE container or Spring Boot, entity registration may rely on class/package scanning or framework configuration; discriminator semantics are still governed by JPA mappings.
 
-**`drop-and-create` chỉ dành cho thực hành** vì có thể xóa toàn bộ dữ liệu cũ. Trong production, dùng migration quản lý cột `payment_kind`, các bảng và constraint theo phiên bản ứng dụng.
+**`drop-and-create` is for practice only** because it can erase all existing data. In production, use migrations managing the `payment_kind` column, tables, and constraints across application versions.
 
-Khởi tạo factory trong Java SE:
+Initializing the factory in Java SE:
 
 ```java
 import jakarta.persistence.EntityManagerFactory;
@@ -1075,17 +1075,17 @@ EntityManagerFactory emf =
         Persistence.createEntityManagerFactory("paymentsPU");
 
 try {
-    // Tạo EntityManager, persist/find/query.
+    // Create EntityManager, persist/find/query.
 } finally {
     emf.close();
 }
 ```
 
-Provider cần phát hiện **toàn bộ các entity subclass** trong hierarchy. Nếu thiếu đăng ký một subclass, một hàng có discriminator value tương ứng có thể không được nhận diện đúng khi đọc.
+The provider must discover **all entity subclasses** in the hierarchy. If a subclass is missing from registration, a row with the corresponding discriminator value might not be recognized properly when read.
 
-## 16. Dữ liệu legacy và quá trình thêm cột discriminator
+## 16. Legacy data and adding a discriminator column
 
-Giả sử ứng dụng trước đây có một bảng `payments` chỉ chứa `id`, `amount` và `payment_method` là chuỗi nghiệp vụ:
+Suppose an application previously had a `payments` table containing only `id`, `amount`, and `payment_method` as a business string:
 
 ```text
 payments
@@ -1097,13 +1097,13 @@ payments
 +----+----------+----------------+
 ```
 
-Ứng dụng mới chuyển sang hierarchy `CardPayment` / `BankTransferPayment` và cần cột `payment_kind` với giá trị `CARD` / `BANK`.
+The new application switches to the `CardPayment` / `BankTransferPayment` hierarchy and needs a `payment_kind` column with values `CARD` / `BANK`.
 
-**Chỉ thêm annotation vào mã Java chưa đủ**. Khi đọc dữ liệu hiện hữu, provider phải có giá trị discriminator đúng theo mapping; nếu column chưa tồn tại hoặc các hàng chưa được cập nhật, query có thể lỗi.
+**Merely adding annotations to Java code is not enough.** When reading existing data, the provider must find valid discriminator values matching the mapping; if the column does not exist yet or rows are not updated, queries can fail.
 
-### 16.1. Tạo cột và điền giá trị phân biệt
+### 16.1. Creating the column and backfilling discriminator values
 
-Một migration ý tưởng:
+A conceptual migration:
 
 ```sql
 ALTER TABLE payments
@@ -1117,25 +1117,25 @@ SET payment_kind = CASE
 END;
 ```
 
-Sau đó cần xác định cách xử lý các hàng còn NULL hoặc mã lạ, chuyển dữ liệu subtype vào những cột cần thiết, rồi mới đặt `NOT NULL`/`CHECK` nếu đó là constraint nghiệp vụ. Cú pháp SQL migration cụ thể khác nhau giữa các RDBMS; thao tác này phải có phương án thử nghiệm và rollback phù hợp.
+Next, decide how to handle remaining NULL rows or unknown codes, move subtype data into needed columns, and only then apply `NOT NULL`/`CHECK` if those are business constraints. Specific SQL migration syntax differs across RDBMSs; this operation must have proper testing and rollback plans.
 
-Nếu cột `payment_method` cũ vẫn được dùng bởi nhiều ứng dụng, cần kế hoạch chuyển đổi phiên bản để tránh ghi lệch giữa hai cơ chế.
+If the old `payment_method` column is still used by multiple applications, a version transition plan is needed to prevent drift between the two mechanisms.
 
-### 16.2. Đổi discriminator value là thay đổi hợp đồng dữ liệu
+### 16.2. Changing a discriminator value is changing a data contract
 
-Giả sử trước đây dùng:
+Suppose previously you used:
 
 ```java
 @DiscriminatorValue("CARD")
 ```
 
-Sau này đổi thành:
+Later you change it to:
 
 ```java
 @DiscriminatorValue("CARD_PAYMENT")
 ```
 
-Nếu database vẫn có hàng `payment_kind = 'CARD'`, provider theo mapping mới có thể không nhận diện được loại entity của các hàng cũ. Một migration có kiểm soát có thể cần:
+If the database still has rows with `payment_kind = 'CARD'`, a provider running the new mapping might not recognize the entity type of old rows. A controlled migration may need:
 
 ```sql
 UPDATE payments
@@ -1143,47 +1143,47 @@ SET payment_kind = 'CARD_PAYMENT'
 WHERE payment_kind = 'CARD';
 ```
 
-Nhưng việc cập nhật phải xét các ứng dụng khác còn đọc giá trị cũ, độ dài cột `payment_kind` và constraint hiện có. Nếu đổi từ `CARD` sang `CARD_PAYMENT`, `length = 16` vẫn phù hợp; nếu dùng value dài hơn, phải điều chỉnh độ dài cột tương ứng.
+However, updating must account for other applications still reading old values, the length of `payment_kind`, and existing constraints. Changing from `CARD` to `CARD_PAYMENT` still fits `length = 16`; if using a longer value, adjust column length accordingly.
 
-**Không đổi discriminator value chỉ để làm đẹp tên** nếu không có kế hoạch migration. Giá trị này có thể là hợp đồng lưu trữ của nhiều năm dữ liệu.
+**Do not change discriminator values merely to make names prettier** without a migration plan. This value can be a storage contract spanning years of data.
 
-### 16.3. Thêm một subtype mới
+### 16.3. Adding a new subtype
 
-Giả sử thêm `WalletPayment` với:
+Suppose you add `WalletPayment` with:
 
 ```java
 @Entity
 @DiscriminatorValue("WALLET")
 public class WalletPayment extends Payment {
-    // Thuộc tính riêng của ví điện tử.
+    // Digital wallet-specific attributes.
 }
 ```
 
-Trong `SINGLE_TABLE`, cần:
+In `SINGLE_TABLE`, you must:
 
-1. Bảo đảm lớp mới được provider tìm thấy.
-2. Bổ sung các cột subtype nếu có.
-3. Mở rộng `CHECK(payment_kind IN (...))` khi database có constraint.
-4. Bảo đảm hệ thống đọc/ghi hỗ trợ mã `WALLET`, kể cả các ứng dụng chạy phiên bản cũ trong giai đoạn rolling deployment.
-5. Cân nhắc index, report, API serialization và các quy tắc nghiệp vụ liên quan.
+1. Ensure the new class is discovered by the provider.
+2. Add subtype columns if any.
+3. Expand `CHECK(payment_kind IN (...))` when the database has a constraint.
+4. Ensure read/write systems support code `WALLET`, including old application versions running during rolling deployments.
+5. Consider indexes, reports, API serialization, and related business rules.
 
-Thêm subclass là thay đổi cả **mô hình Java và hợp đồng dữ liệu** chứ không chỉ là thêm một file source.
+Adding a subclass changes both the **Java model and the data contract**, not just adding a source file.
 
-## 17. Dữ liệu discriminator không hợp lệ hoặc thiếu
+## 17. Invalid or missing discriminator data
 
-Một số lỗi thường gặp:
+Some common errors:
 
-| Giá trị cột | Kỳ vọng | Vấn đề |
+| Column value | Expectation | Problem |
 |---|---|---|
-| `CARD` | `CardPayment` | Hợp lệ nếu mapping có `@DiscriminatorValue("CARD")`. |
-| `BANK` | `BankTransferPayment` | Hợp lệ nếu mapping có `@DiscriminatorValue("BANK")`. |
-| `CARDD` | Không có entity tương ứng. | Có thể gây lỗi đọc entity hoặc hành vi không được mong muốn. |
-| `NULL` | Không có mã loại. | Có thể không xác định được subtype theo mapping; nên kiểm soát schema/dữ liệu. |
-| `CARD_PAYMENT` | Mã mới chưa được mọi phiên bản ứng dụng hỗ trợ. | Nguy cơ không tương thích khi triển khai nhiều phiên bản. |
+| `CARD` | `CardPayment` | Valid if mapping has `@DiscriminatorValue("CARD")`. |
+| `BANK` | `BankTransferPayment` | Valid if mapping has `@DiscriminatorValue("BANK")`. |
+| `CARDD` | No matching entity. | Can cause entity read failure or unintended behavior. |
+| `NULL` | No type code. | May fail to determine subtype per mapping; control schema/data. |
+| `CARD_PAYMENT` | New code not yet supported by all app versions. | Incompatibility risk during multi-version deployments. |
 
-Không nên mặc định provider sẽ tự chọn một subtype hợp lệ nếu giá trị discriminator không nhận biết được. Tùy provider, kết quả có thể là exception hoặc hành vi riêng của implementation. Với yêu cầu portable, cần giữ dữ liệu đúng mapping và constraint.
+Do not assume the provider will pick a valid subtype automatically if the discriminator value is unrecognized. Depending on the provider, the result may be an exception or implementation-specific behavior. For portability, keep data aligned with mappings and constraints.
 
-Một công cụ kiểm tra dữ liệu có thể dùng SQL:
+An operational SQL audit check:
 
 ```sql
 SELECT payment_kind, COUNT(*) AS total
@@ -1192,7 +1192,7 @@ GROUP BY payment_kind
 ORDER BY payment_kind;
 ```
 
-Nếu chỉ cho phép `CARD` và `BANK`:
+If only `CARD` and `BANK` are allowed:
 
 ```sql
 SELECT id, payment_kind
@@ -1201,34 +1201,34 @@ WHERE payment_kind IS NULL
    OR payment_kind NOT IN ('CARD', 'BANK');
 ```
 
-Đây là các truy vấn vận hành để tìm dữ liệu bất thường, không phải bước bắt buộc của JPA. Các hệ quản trị có collation không phân biệt hoa/thường có thể so sánh chuỗi theo quy tắc riêng; nên dùng mã canonical nhất quán ngay khi ghi.
+These are operational queries to find anomalous data, not mandatory JPA steps. RDBMSs with case-insensitive collations may compare strings by their own rules; use consistent canonical codes when writing.
 
-## 18. Các lỗi cấu hình thường gặp
+## 18. Common configuration errors
 
-| Lỗi / triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Error / symptom | Possible cause | Resolution |
 |---|---|---|
-| Cùng bảng có nhiều kiểu payment nhưng khi đọc không ra đúng subclass | Thiếu metadata inheritance/discriminator, entity chưa được phát hiện hoặc giá trị DB sai. | Kiểm tra root `@Inheritance`, cột `@DiscriminatorColumn`, `@DiscriminatorValue` và đăng ký subclass. |
-| Provider báo không tìm thấy cột `DTYPE` | Root dùng mặc định nhưng schema thật có cột tên khác. | Đặt `@DiscriminatorColumn(name = "payment_kind")` khớp schema. |
-| Giá trị `CARD` bị từ chối vì cột quá ngắn | `length` hoặc DDL không đủ cho discriminator value. | Chọn độ dài đủ lớn, migration cột và constraint. |
-| Hai subclass đều dùng `@DiscriminatorValue("CARD")` | Giá trị discriminator không duy nhất. | Dùng mã riêng cho từng entity type trong hierarchy. |
-| Đổi tên entity rồi dữ liệu cũ không đọc được | Discriminator kiểu STRING dựa vào entity name mặc định. | Dùng `@DiscriminatorValue` tường minh và migration nếu đổi mã. |
-| Cố đặt `@DiscriminatorColumn` trên mọi subclass | Nhầm phạm vi annotation với `@DiscriminatorValue`. | Đặt discriminator column trên root entity. |
-| DB có cột `payment_kind` nhưng JPA báo duplicate column mapping | Vừa dùng discriminator metadata, vừa ánh xạ một field writable tới cùng cột. | Để provider quản lý discriminator; không ánh xạ ghi trùng không cần thiết. |
-| Dùng `@Enumerated` để thay `@DiscriminatorValue` | Nhầm enum state với identity của subclass. | Chọn inheritance mapping cho Java subtype; enum cho trạng thái/loại nghiệp vụ thông thường. |
-| `@Column(nullable = false)` trên field chỉ thuộc CardPayment làm INSERT BankPayment lỗi | Bảng `SINGLE_TABLE` cần cột subtype cho phép NULL đối với hàng loại khác. | Đặt nullability phù hợp và dùng `CHECK` phụ thuộc discriminator nếu cần. |
-| Thêm subtype nhưng bị lỗi `CHECK` | Constraint DB chỉ cho phép các mã cũ. | Migrate constraint và schema trước/đồng bộ với rollout. |
-| `FROM Payment` trả nhiều loại object | Đây là polymorphic query, không phải lỗi. | Dùng `FROM CardPayment` hoặc `TYPE(p)` khi chỉ muốn một subtype. |
-| Truy vấn JPQL `p.payment_kind = 'CARD'` không hợp lệ | `payment_kind` là tên cột SQL, không phải thuộc tính entity. | Dùng `TYPE(p) = CardPayment` hoặc SQL native. |
-| Đổi giá trị discriminator bằng SQL nhưng object đang managed vẫn là subtype cũ | Thay đổi ngoài persistence context và thay đổi phân loại không phải entity lifecycle bình thường. | Không đổi discriminator thủ công; thiết kế migration/quy tắc entity mới. |
-| Dùng `TABLE_PER_CLASS` rồi chờ cột `DTYPE` trong một bảng root | Cách lưu mỗi lớp một bảng không dùng discriminator chung như SINGLE_TABLE. | Chọn chiến lược kế thừa trước, cấu hình discriminator đúng phạm vi. |
-| Dùng `@MappedSuperclass` rồi query polymorphic root | Mapped superclass không phải entity. | Nếu cần polymorphic entity root, dùng `@Entity` với inheritance mapping phù hợp. |
-| Một hàng có mã discriminator lạ | Dữ liệu cũ hoặc ứng dụng khác ghi mã chưa đăng ký. | Kiểm tra bản đồ giá trị, constraint và kế hoạch tương thích phiên bản. |
+| Same table has multiple payment types, yet reading fails to produce right subclasses | Missing inheritance/discriminator metadata, entity not discovered, or wrong DB values. | Check root `@Inheritance`, `@DiscriminatorColumn`, `@DiscriminatorValue`, and subclass registration. |
+| Provider reports missing column `DTYPE` | Root uses default while real schema has a different column name. | Set `@DiscriminatorColumn(name = "payment_kind")` matching schema. |
+| Value `CARD` rejected because column is too short | `length` or DDL insufficient for discriminator value. | Pick sufficient length, migrate column and constraints. |
+| Two subclasses both use `@DiscriminatorValue("CARD")` | Discriminator values are not unique. | Use distinct codes per entity type in the hierarchy. |
+| Renaming entity breaks reading old data | STRING discriminator relied on default entity name. | Use explicit `@DiscriminatorValue` and migrate if codes change. |
+| Placing `@DiscriminatorColumn` on every subclass | Confusing annotation scope with `@DiscriminatorValue`. | Place discriminator column on the root entity. |
+| DB has `payment_kind` column, yet JPA reports duplicate column mapping | Using discriminator metadata while also mapping a writable field to the same column. | Let the provider manage the discriminator; avoid unnecessary duplicate writable mappings. |
+| Using `@Enumerated` to replace `@DiscriminatorValue` | Confusing enum state with subclass identity. | Use inheritance mapping for Java subtypes; enums for normal business status/type fields. |
+| `@Column(nullable = false)` on CardPayment-only field breaks BankPayment INSERT | `SINGLE_TABLE` needs subtype columns to allow NULL on rows of other types. | Set proper nullability and use discriminator-dependent `CHECK` if needed. |
+| Adding subtype triggers `CHECK` violation | DB constraint only allows old codes. | Migrate constraints and schema before/alongside rollout. |
+| `FROM Payment` returns multiple object types | This is a polymorphic query, not a bug. | Use `FROM CardPayment` or `TYPE(p)` when only one subtype is desired. |
+| JPQL query `p.payment_kind = 'CARD'` is invalid | `payment_kind` is a SQL column name, not an entity attribute. | Use `TYPE(p) = CardPayment` or native SQL. |
+| Changing discriminator value via SQL while managed object keeps old subtype | Out-of-context change and changing classification is not normal entity lifecycle. | Do not edit discriminator manually; design migration/new entity rules. |
+| Using `TABLE_PER_CLASS` and expecting a `DTYPE` column in a root table | Table-per-class does not use a shared discriminator like SINGLE_TABLE. | Choose inheritance strategy first, configure discriminator in the right scope. |
+| Using `@MappedSuperclass` then running polymorphic root query | Mapped superclass is not an entity. | If a polymorphic entity root is needed, use `@Entity` with suitable inheritance mapping. |
+| A row has an unknown discriminator code | Legacy data or another app wrote an unregistered code. | Check value map, constraints, and version compatibility plan. |
 
-## 19. Một số lưu ý về tối ưu truy vấn
+## 19. Some notes on query optimization
 
-### 19.1. Lọc subtype và index
+### 19.1. Filtering subtypes and indexes
 
-Với `SINGLE_TABLE`, một truy vấn thường gặp là:
+With `SINGLE_TABLE`, a frequent query is:
 
 ```sql
 SELECT *
@@ -1236,16 +1236,16 @@ FROM payments
 WHERE payment_kind = 'CARD';
 ```
 
-Nếu bảng lớn và thường xuyên lọc theo loại payment, có thể cân nhắc index:
+If the table is large and frequently filtered by payment type, consider an index:
 
 ```sql
 CREATE INDEX ix_payments_kind
 ON payments(payment_kind);
 ```
 
-Tuy nhiên, không phải cứ có discriminator column là index này hữu ích. Nếu có rất ít loại và số hàng mỗi loại rất lớn, optimizer có thể chọn scan thay vì index. Lựa chọn phụ thuộc phân bố dữ liệu, kích thước bảng, điều kiện lọc kết hợp và database.
+However, having a discriminator column does not always mean this index helps. If there are very few types and very many rows per type, the optimizer may choose a scan over an index. The choice depends on data distribution, table size, combined predicates, and the database.
 
-Nếu thường lọc theo loại và khoảng thời gian:
+If frequently filtering by type and time range:
 
 ```sql
 SELECT *
@@ -1254,13 +1254,13 @@ WHERE payment_kind = 'CARD'
   AND created_at >= ?;
 ```
 
-một index ghép `(payment_kind, created_at)` có thể được đánh giá theo workload. Đừng tự thêm cột `created_at` chỉ để dùng index; đó là ví dụ mở rộng khi entity thực sự có thời điểm tạo.
+a composite index `(payment_kind, created_at)` can be evaluated based on the workload. Do not add a `created_at` column just for an index; that is an extended example when the entity actually has a creation timestamp.
 
-### 19.2. Polymorphic query và chi phí hydrate object
+### 19.2. Polymorphic queries and object hydration cost
 
-Truy vấn `FROM Payment` với `SINGLE_TABLE` có thể trả nhiều cột riêng của subclass. Nếu hierarchy có hàng chục subtype, bảng dễ trở nên rộng và chứa rất nhiều NULL. Provider cần đọc discriminator để quyết định lớp đích và tạo đúng object.
+Querying `FROM Payment` with `SINGLE_TABLE` can return many subclass-specific columns. If the hierarchy has dozens of subtypes, the table easily becomes wide and contains many NULLs. The provider must read the discriminator to pick the target class and instantiate the right object.
 
-Khi truy vấn chỉ cần các trường chung như `id` và `amount`, có thể dùng projection DTO hoặc scalar query:
+When a query only needs shared fields like `id` and `amount`, use a DTO projection or scalar query:
 
 ```java
 List<Object[]> rows = em.createQuery(
@@ -1269,120 +1269,120 @@ List<Object[]> rows = em.createQuery(
 ).getResultList();
 ```
 
-Cách này tránh buộc API phải trả về toàn bộ object graph của các subtype nếu không cần. Nhưng nó cũng không tạo ra entity managed `Payment` như truy vấn `SELECT p`; cần chọn đúng theo use case.
+This avoids forcing the API to return the full object graph of subtypes unnecessarily. However, it also does not produce managed `Payment` entities like `SELECT p`; choose according to the use case.
 
-### 19.3. Discriminator không phải cơ chế phân quyền
+### 19.3. A discriminator is not an authorization mechanism
 
-Lọc `WHERE TYPE(p) = CardPayment` chỉ chọn entity type; nó **không thay thế quyền truy cập của người dùng**. Nếu hệ thống multi-tenant, phải có ràng buộc tenant và kiểm soát quyền độc lập.
+Filtering `WHERE TYPE(p) = CardPayment` only selects entity types; it **does not replace user access permissions**. In a multi-tenant system, independent tenant constraints and access controls are required.
 
-Không nên dùng discriminator như một hàng rào bảo mật để ngăn xem dữ liệu thuộc tài khoản khác. Nó chỉ làm nhiệm vụ nhận diện kiểu Java.
+Do not use discriminators as a security boundary to prevent viewing data belonging to another account. Its sole job is Java type identification.
 
-## 20. Hướng dẫn lựa chọn và đặt mã discriminator
+## 20. Guide to choosing and naming discriminator codes
 
-Một quy trình thiết kế thực tế:
+A practical design process:
 
-**Bước 1 — Xác định có thực sự cần inheritance.** Các subtype có cấu trúc/hành vi khác nhau và cần query polymorphic không? Nếu chỉ là một enum trạng thái, cân nhắc một entity và enum trước.
+**Step 1 — Determine if inheritance is truly needed.** Do subtypes have distinct structures/behaviors and need polymorphic queries? If it is only a status enum, consider one entity and an enum first.
 
-**Bước 2 — Chọn inheritance strategy.** Nếu nhiều subtype có ít trường riêng, `SINGLE_TABLE` thường đơn giản; nếu nhiều trường riêng và cần phân tách schema, cân nhắc `JOINED`; `TABLE_PER_CLASS` có đánh đổi riêng về query/ID.
+**Step 2 — Choose the inheritance strategy.** If multiple subtypes have few specific fields, `SINGLE_TABLE` is usually simple; if many specific fields exist and schema separation is needed, consider `JOINED`; `TABLE_PER_CLASS` has its own trade-offs on queries/IDs.
 
-**Bước 3 — Đặt tên cột.** Dùng tên có ý nghĩa như `payment_kind`, `document_type` hoặc `notification_type`, tránh phụ thuộc vào cột mặc định khi schema cần được quản lý lâu dài.
+**Step 3 — Name the column.** Use meaningful names like `payment_kind`, `document_type`, or `notification_type`, avoiding reliance on the default column when the schema must be maintained long-term.
 
-**Bước 4 — Chọn discriminator type.** `STRING` thường dễ đọc trong SQL và migration; `INTEGER` gọn nhưng kém trực quan; `CHAR` phù hợp khi có mã một ký tự đã thống nhất.
+**Step 4 — Choose discriminator type.** `STRING` is usually easy to read in SQL and migrations; `INTEGER` is compact yet less intuitive; `CHAR` fits when consistent single-character codes exist.
 
-**Bước 5 — Gán mã tường minh.** Sử dụng những giá trị ổn định như `CARD`, `BANK`, `CASH`. Không gắn mã trực tiếp với tên class có thể refactor.
+**Step 5 — Assign explicit codes.** Use stable values like `CARD`, `BANK`, `CASH`. Do not tie codes directly to Java class names that might be refactored.
 
-**Bước 6 — Kiểm tra độ dài và constraint.** Độ dài cột phải đủ cho mã dài nhất; khi dùng `SINGLE_TABLE`, các cột riêng của subtype thường phải NULL được ở hàng thuộc loại khác.
+**Step 6 — Check length and constraints.** Column length must fit the longest code; when using `SINGLE_TABLE`, subtype-specific columns must usually allow NULL on rows of other types.
 
-**Bước 7 — Thiết kế migration và rollout.** Trước khi đổi mã hoặc thêm subtype, cần tính tới dữ liệu cũ, code cũ đang chạy và các nguồn ghi SQL ngoài JPA.
+**Step 7 — Design migrations and rollout.** Before changing codes or adding subtypes, account for legacy data, old running code, and SQL write sources outside JPA.
 
-**Bước 8 — Đánh giá truy vấn.** Root query, subtype query, `TYPE` và `TREAT` có semantics khác nhau; chọn theo nhu cầu, kiểm soát số bản ghi và kích thước dữ liệu đọc.
+**Step 8 — Evaluate queries.** Root queries, subtype queries, `TYPE`, and `TREAT` have different semantics; choose by need, controlling record counts and read payload size.
 
-### Ví dụ bộ mã ổn định
+### Example stable code set
 
-| Java entity | Discriminator value | Lý do chọn |
+| Java entity | Discriminator value | Reason chosen |
 |---|---|---|
-| `CardPayment` | `CARD` | Mã ngắn, thể hiện phương thức thẻ. |
-| `BankTransferPayment` | `BANK` | Mã ngắn, không phụ thuộc tên class Java. |
-| `CashPayment` | `CASH` | Có thể thêm vào hierarchy và constraint khi cần. |
-| `WalletPayment` | `WALLET` | Có thể được triển khai như một subtype mới. |
+| `CardPayment` | `CARD` | Short code representing card method. |
+| `BankTransferPayment` | `BANK` | Short code, independent of Java class name. |
+| `CashPayment` | `CASH` | Can be added to hierarchy and constraints when needed. |
+| `WalletPayment` | `WALLET` | Can be implemented as a new subtype. |
 
-Giá trị discriminator nên được quản lý như **một phần schema contract**, giống cách ứng dụng quản lý mã enum lưu trong database: không đổi tùy tiện mà bỏ qua dữ liệu lịch sử.
+Discriminator values should be managed as **part of the schema contract**, just like applications manage enum codes stored in a database: do not change them arbitrarily while ignoring historical data.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-check questions
 
-**1. Cột phân biệt có nhiệm vụ gì trong `SINGLE_TABLE`?**
+**1. What is the role of the discriminator column in `SINGLE_TABLE`?**
 
-Nó lưu một mã để JPA provider nhận biết mỗi hàng của bảng chung tương ứng với entity class nào trong hierarchy.
+It stores a code so the JPA provider knows which entity class in the hierarchy each row of the shared table corresponds to.
 
-**2. `@DiscriminatorColumn` và `@DiscriminatorValue` khác nhau như thế nào?**
+**2. How do `@DiscriminatorColumn` and `@DiscriminatorValue` differ?**
 
-`@DiscriminatorColumn` đặt tên/kiểu cột chứa thông tin phân biệt; `@DiscriminatorValue` gắn một giá trị cụ thể với entity class.
+`@DiscriminatorColumn` sets the name/type of the column holding the discrimination info; `@DiscriminatorValue` binds a specific value to an entity class.
 
-**3. Vì sao không cần thêm discriminator vào primary key?**
+**3. Why do you not need to add the discriminator to the primary key?**
 
-Khóa chính vẫn nhận diện hàng duy nhất trong bảng chung; discriminator giúp nhận biết **subtype**, không phải định danh bổ sung cho hàng.
+The primary key already identifies a unique row in the shared table; the discriminator identifies the **subtype**, not an additional identifier for the row.
 
-**4. Nếu không đặt `@DiscriminatorColumn` trong `SINGLE_TABLE`, tên cột thường là gì?**
+**4. If `@DiscriminatorColumn` is omitted in `SINGLE_TABLE`, what is the column name typically?**
 
-Giá trị mặc định chuẩn thường là `DTYPE` với loại `STRING`. Đặt tên rõ như `payment_kind` giúp tương thích schema dễ hơn.
+The standard default is usually `DTYPE` with type `STRING`. Setting a clear name like `payment_kind` makes schema compatibility easier.
 
-**5. `@DiscriminatorValue("CARD")` có nghĩa lớp CardPayment có một field String tên CARD không?**
+**5. Does `@DiscriminatorValue("CARD")` mean CardPayment has a String field named CARD?**
 
-Không. Đó là metadata ánh xạ loại entity tới giá trị trong cột discriminator do provider quản lý.
+No. It is metadata mapping the entity type to the discriminator column value managed by the provider.
 
-**6. `@DiscriminatorValue("1")` có hợp lệ với discriminator kiểu `INTEGER` không?**
+**6. Is `@DiscriminatorValue("1")` valid with an `INTEGER` discriminator?**
 
-Có. Thuộc tính annotation là `String`, provider diễn giải `"1"` như mã số khi cột có `DiscriminatorType.INTEGER`.
+Yes. The annotation attribute is a `String`, and the provider interprets `"1"` as a numeric code when the column has `DiscriminatorType.INTEGER`.
 
-**7. Vì sao trong `SINGLE_TABLE` cột `card_last_four` thường phải nullable?**
+**7. Why must `card_last_four` usually be nullable in `SINGLE_TABLE`?**
 
-Vì hàng `BankTransferPayment` không có thuộc tính đó. Nếu đặt NOT NULL vô điều kiện, insert các hàng BANK có thể thất bại.
+Because `BankTransferPayment` rows lack that attribute. Setting unconditional NOT NULL can make inserting BANK rows fail.
 
-**8. `SELECT p FROM Payment p` chỉ lấy những hàng thuộc lớp Payment gốc?**
+**8. Does `SELECT p FROM Payment p` fetch only rows of the base Payment class?**
 
-Không. Query root là polymorphic và có thể lấy các subclass cụ thể như CardPayment, BankTransferPayment.
+No. Root queries are polymorphic and can fetch concrete subclasses like CardPayment and BankTransferPayment.
 
-**9. Khi muốn chỉ lấy CardPayment trong JPQL, có những cách nào?**
+**9. When wanting only CardPayment in JPQL, what are the options?**
 
-Dùng `FROM CardPayment` hoặc lọc `WHERE TYPE(p) = CardPayment` từ root.
+Use `FROM CardPayment` or filter `WHERE TYPE(p) = CardPayment` from the root.
 
-**10. Trong `JOINED` có bắt buộc dùng discriminator không?**
+**10. Is a discriminator mandatory in `JOINED`?**
 
-Không phải mọi cấu hình JOINED đều cần discriminator. Subtype có thể được suy ra từ bảng con; một số mapping/provider vẫn có thể sử dụng discriminator nếu được cấu hình.
+Not every JOINED configuration needs a discriminator. Subtypes can be inferred from child tables; some mappings/providers can still use a discriminator if configured.
 
-**11. Vì sao không dùng discriminator trong `TABLE_PER_CLASS` theo cách giống `SINGLE_TABLE`?**
+**11. Why isn't a discriminator used in `TABLE_PER_CLASS` the same way as in `SINGLE_TABLE`?**
 
-Vì mỗi subtype có bảng riêng và bảng có thể xác định loại entity; không có một bảng chung yêu cầu cột mã phân loại cho mọi hàng.
+Because each subtype has its own table and the table can identify the entity type; there is no single shared table requiring a classification code column for all rows.
 
-**12. Nếu đổi `@DiscriminatorValue("CARD")` thành `"CARD_PAYMENT"` thì cần lưu ý gì?**
+**12. If changing `@DiscriminatorValue("CARD")` to `"CARD_PAYMENT"`, what must be considered?**
 
-Dữ liệu cũ có thể còn `CARD` nên cần kế hoạch migration, cập nhật độ dài/constraint và bảo đảm các phiên bản ứng dụng đang chạy đọc được định dạng mới.
+Old data may still contain `CARD`, requiring a migration plan, updating column length/constraints, and ensuring running app versions can read the new format.
 
-**13. Có nên dùng discriminator để biểu diễn trạng thái PENDING/COMPLETED không?**
+**13. Should a discriminator be used to represent PENDING/COMPLETED status?**
 
-Thường không. Trạng thái thay đổi trong vòng đời một entity nên là thuộc tính nghiệp vụ, ví dụ enum; discriminator biểu diễn **kiểu entity**.
+Usually no. Status that changes during an entity's lifecycle should be a business attribute, such as an enum; the discriminator represents the **entity type**.
 
-**14. Tại sao `@MappedSuperclass` không tự tạo cột discriminator?**
+**14. Why doesn't `@MappedSuperclass` automatically create a discriminator column?**
 
-Vì mapped superclass không phải entity có thể truy vấn độc lập trong một entity inheritance hierarchy; nó chỉ cung cấp mapping kế thừa.
+Because a mapped superclass is not an independently queryable entity in an entity inheritance hierarchy; it only provides inherited mappings.
 
-**15. Có thể chuyển CardPayment thành BankTransferPayment bằng cách update `payment_kind` không?**
+**15. Can you turn a CardPayment into a BankTransferPayment by updating `payment_kind`?**
 
-Không nên. Thay mã không tự biến các cột/đối tượng Java theo đúng subtype; có nguy cơ làm dữ liệu và persistence context không nhất quán.
+Do not do that. Changing the code does not automatically transform columns/Java objects to match the right subtype; it risks leaving data and persistence context inconsistent.
 
-## 22. Tổng kết
+## 22. Summary
 
-Trong **kế thừa JPA**, discriminator là cơ chế nối giữa **kiểu đối tượng Java** và **biểu diễn của hàng trong cơ sở dữ liệu**.
+In **JPA inheritance**, the discriminator is the bridge between **Java object types** and **row representations in the database**.
 
-- **`@DiscriminatorColumn`** xác định cột chứa mã nhận diện subtype; đặt ở root entity của hierarchy.
-- **`@DiscriminatorValue`** gán mã cụ thể cho từng entity class trong hierarchy.
-- Với **`SINGLE_TABLE`**, các lớp cùng dùng một bảng nên discriminator giúp provider chọn đúng subtype khi đọc và ghi.
-- Với **`JOINED`**, có thể dùng discriminator tùy mapping; bảng subclass cũng có thể góp phần xác định subtype.
-- Với **`TABLE_PER_CLASS`**, mỗi lớp cụ thể dùng bảng riêng nên không sử dụng discriminator chung theo cách của SINGLE_TABLE.
-- Giá trị discriminator là **metadata của entity type**, không phải trường trạng thái nghiệp vụ hay khóa chính, và không nên thay bằng SQL tùy tiện.
-- Khi schema đã có dữ liệu, đổi tên cột hoặc mã phân biệt đòi hỏi **migration** và kế hoạch tương thích với các phiên bản ứng dụng.
+- **`@DiscriminatorColumn`** defines the column holding the subtype-identifying code; placed on the root entity of the hierarchy.
+- **`@DiscriminatorValue`** assigns a specific code to each entity class in the hierarchy.
+- With **`SINGLE_TABLE`**, classes share one table, so the discriminator lets the provider pick the right subtype on reads and writes.
+- With **`JOINED`**, a discriminator can be used depending on mapping; subclass tables can also help identify the subtype.
+- With **`TABLE_PER_CLASS`**, each concrete class uses its own table, so a shared discriminator is not used the way SINGLE_TABLE does.
+- Discriminator values are **entity type metadata**, not business status fields or primary keys, and should not be altered via arbitrary SQL.
+- When a schema already contains data, renaming columns or changing discriminator codes requires **migrations** and compatibility planning across application versions.
 
-Mẫu dễ nhớ:
+Easy-to-remember pattern:
 
 ```java
 @Entity
@@ -1410,11 +1410,11 @@ public class BankTransferPayment extends Payment {
 }
 ```
 
-Khi đọc một hàng có `payment_kind = 'CARD'`, provider biết phải khôi phục **`CardPayment`**; với `'BANK'`, provider khôi phục **`BankTransferPayment`**. Đó là vai trò cốt lõi của **cột phân biệt và giá trị phân biệt** trong ánh xạ kế thừa JPA.
+When reading a row with `payment_kind = 'CARD'`, the provider knows to restore **`CardPayment`**; with `'BANK'`, the provider restores **`BankTransferPayment`**. That is the core role of the **discriminator column and discriminator value** in JPA inheritance mapping.
 
-### Tài liệu tham khảo
+### References
 
-- [Jakarta Persistence — đặc tả chính thức](https://jakarta.ee/specifications/persistence/)
+- [Jakarta Persistence — official specification](https://jakarta.ee/specifications/persistence/)
 - [Jakarta Persistence API — `@DiscriminatorColumn`](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/discriminatorcolumn)
 - [Jakarta Persistence API — `@DiscriminatorValue`](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/discriminatorvalue)
 - [Jakarta Persistence API — `@Inheritance`](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/inheritance)

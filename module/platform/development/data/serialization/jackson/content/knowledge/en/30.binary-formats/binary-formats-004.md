@@ -1,33 +1,33 @@
-# Làm việc với dữ liệu nhị phân mà không mặc định qua chuỗi
+# Working with Binary Data Without Defaulting to Strings
 
-Dữ liệu nhị phân như ảnh, PDF, file nén, audio hoặc nội dung mã hóa không phải văn bản. Khi đưa nó vào JSON, Jackson thường biểu diễn mảng byte (byte[]) thành chuỗi Base64 vì JSON không có kiểu byte-string riêng. Điều đó không có nghĩa ứng dụng phải tự chuyển byte thành String trước khi gọi Jackson.
+Binary data such as images, PDFs, compressed files, audio, or encrypted content is not text. When embedding it into JSON, Jackson typically represents a byte array (`byte[]`) as a Base64 string because JSON has no dedicated byte-string type. That does not mean the application should manually convert bytes into a `String` before passing them to Jackson.
 
-Với JSON, có thể để Jackson encode/decode Base64 trực tiếp từ byte[], hoặc dùng streaming API để đọc từ InputStream và ghi ra OutputStream mà không cần tạo một mảng byte lớn trong ứng dụng. Nếu giao thức cho phép dùng định dạng nhị phân như CBOR hoặc Smile, Jackson còn có thể ghi binary value dưới dạng native binary token thay vì Base64 text.
+With JSON, you can let Jackson encode/decode Base64 directly from `byte[]`, or use the streaming API to read from an `InputStream` and write to an `OutputStream` without allocating a large byte array in the application. If the protocol allows binary formats such as CBOR or Smile, Jackson can also write binary values as native binary tokens instead of Base64 text.
 
-Lựa chọn phù hợp phụ thuộc vào hợp đồng truyền tải, kích thước dữ liệu, khả năng tương thích của consumer và giới hạn bộ nhớ.
+The right choice depends on the transport contract, data size, consumer compatibility, and memory limits.
 
-## 1. Vì sao không nên biến byte tùy ý thành String?
+## 1. Why Arbitrary Bytes Should Not Be Converted to a String
 
-Một file PNG, PDF hoặc ZIP là chuỗi byte theo một định dạng riêng. Các byte đó không nhất thiết là văn bản UTF-8.
+A PNG, PDF, or ZIP file is a byte sequence following its own format. Those bytes are not necessarily valid UTF-8 text.
 
-Cách làm sai thường gặp:
+Common mistake:
 
 ~~~java
 String text = new String(fileBytes, StandardCharsets.UTF_8);
 String json = mapper.writeValueAsString(text);
 ~~~
 
-Nếu byte không phải UTF-8 hợp lệ, quá trình giải mã có thể thay thế byte lỗi bằng ký tự thay thế hoặc tạo ra nội dung khác. Khi chuyển ngược String thành byte, dữ liệu gốc có thể đã mất.
+If bytes are not valid UTF-8, decoding may replace invalid bytes with replacement characters or produce altered content. When converting the `String` back to bytes, the original data may already be corrupted.
 
-Ví dụ, một file ảnh có thể chứa byte không tạo thành chuỗi UTF-8 hợp lệ. Charset decoder không có nhiệm vụ giữ nguyên mọi byte; nó diễn giải byte theo encoding văn bản.
+For example, an image file may contain bytes that do not form a valid UTF-8 sequence. A charset decoder's job is not to preserve arbitrary bytes; it interprets bytes according to a text encoding.
 
-Chỉ chuyển thành String khi dữ liệu thực sự là văn bản và encoding đã được xác định, ví dụ UTF-8 text file. Với nội dung binary, giữ nguyên byte[], stream hoặc một binary container.
+Only convert to `String` when the data is genuinely text and the encoding is known, such as a UTF-8 text file. For binary content, keep `byte[]`, a stream, or a binary container.
 
-## 2. JSON không có kiểu binary riêng
+## 2. JSON Has No Dedicated Binary Type
 
-JSON chuẩn có các kiểu object, array, string, number, boolean và null. Không có kiểu byte[] hoặc binary blob.
+Standard JSON has object, array, string, number, boolean, and null types. There is no `byte[]` or binary blob type.
 
-Vì vậy, khi binary được nhúng vào JSON, ứng dụng thường dùng Base64 để biểu diễn byte thành các ký tự ASCII.
+Therefore, when binary data is embedded in JSON, applications commonly use Base64 to represent bytes as ASCII characters.
 
 ~~~json
 {
@@ -37,13 +37,13 @@ Vì vậy, khi binary được nhúng vào JSON, ứng dụng thường dùng Ba
 }
 ~~~
 
-Giá trị content là Base64 của các byte nội dung. Nó là JSON string về mặt cú pháp, nhưng ý nghĩa theo hợp đồng API là binary được encode.
+The `content` value is Base64 of the content bytes. Syntactically it is a JSON string, while its meaning under the API contract is encoded binary data.
 
-Base64 là encoding, không phải encryption. Bất kỳ consumer nào có dữ liệu đều có thể decode nó. Không dùng Base64 để che giấu secret.
+Base64 is encoding, not encryption. Any consumer with the data can decode it. Do not use Base64 to hide secrets.
 
-## 3. Để Jackson xử lý byte[] trực tiếp
+## 3. Let Jackson Handle byte[] Directly
 
-Jackson Databind có serializer/deserializer tích hợp cho byte[]. Khi serialize một property kiểu byte[] trong JSON, Jackson thường ghi giá trị dưới dạng Base64 string. Khi deserialize, Jackson decode Base64 thành byte array.
+Jackson Databind has built-in serializers/deserializers for `byte[]`. When serializing a `byte[]` property in JSON, Jackson usually writes the value as a Base64 string. When deserializing, Jackson decodes Base64 into a byte array.
 
 DTO:
 
@@ -92,7 +92,7 @@ attachment.setContent("Hello, world!".getBytes(StandardCharsets.UTF_8));
 String json = mapper.writeValueAsString(attachment);
 ~~~
 
-JSON có dạng:
+The JSON looks like:
 
 ~~~json
 {
@@ -109,42 +109,42 @@ Attachment restored = mapper.readValue(json, Attachment.class);
 byte[] originalBytes = restored.getContent();
 ~~~
 
-Không cần gọi Base64.getEncoder().encodeToString(...) trước khi serialize hoặc tự decode sau khi deserialize. Jackson thực hiện chuyển đổi theo kiểu byte[].
+There is no need to call `Base64.getEncoder().encodeToString(...)` before serializing or manually decode after deserializing. Jackson performs the conversion based on the `byte[]` type.
 
-### 3.1. byte[] khác Byte[]
+### 3.1. byte[] Differs from Byte[]
 
-Java có cả primitive array byte[] và wrapper array Byte[]. Jackson có hỗ trợ chuyên biệt cho byte[] để biểu diễn binary dưới dạng Base64. Byte[] là array của object wrapper và có thể đi theo cách xử lý array thông thường thay vì binary serializer chuyên biệt.
+Java has both the primitive array `byte[]` and the wrapper array `Byte[]`. Jackson has specialized support for `byte[]` to represent binary data as Base64. `Byte[]` is an array of wrapper objects and may follow standard array handling rather than the specialized binary serializer.
 
-Nếu mục đích là lưu byte của file, ưu tiên byte[]. Không đổi sang Byte[] chỉ để mong có JSON array các số; nếu API thật sự cần từng byte dưới dạng number, hãy định nghĩa representation đó rõ ràng và cân nhắc kích thước.
+If the goal is storing file bytes, prefer `byte[]`. Do not switch to `Byte[]` just to get a JSON array of numbers; if the API truly needs each byte as a number, define that representation explicitly and consider its size impact.
 
-## 4. Base64 làm dữ liệu lớn thêm bao nhiêu?
+## 4. How Much Larger Does Base64 Make Data?
 
-Với Base64, mỗi 3 byte đầu vào được biểu diễn bằng 4 ký tự. Kích thước chuỗi gần bằng:
+With Base64, every 3 input bytes are represented by 4 characters. The string size is approximately:
 
 \[
 4 \times \left\lceil \frac{n}{3} \right\rceil
 \]
 
-Trong đó n là số byte gốc. Vì vậy, Base64 thường làm nội dung lớn hơn khoảng một phần ba, chưa tính overhead JSON.
+where `n` is the original byte count. Thus, Base64 typically increases content size by about one-third, excluding JSON overhead.
 
-Ví dụ gần đúng:
+Approximate examples:
 
-| Byte gốc | Kích thước Base64 |
+| Original bytes | Base64 size |
 |---:|---:|
-| 3 B | 4 ký tự |
-| 1 KiB | khoảng 1,368 ký tự |
-| 1 MiB | khoảng 1.33 MiB |
-| 10 MiB | khoảng 13.33 MiB |
+| 3 B | 4 characters |
+| 1 KiB | about 1,368 characters |
+| 1 MiB | about 1.33 MiB |
+| 10 MiB | about 13.33 MiB |
 
-Nếu giữ đồng thời byte[], String Base64 và toàn bộ JSON String, ứng dụng có thể phải giữ nhiều bản sao dữ liệu trong heap. Với file lớn, đây là nguyên nhân dễ gây áp lực bộ nhớ và garbage collection.
+If holding `byte[]`, the Base64 `String`, and the entire JSON `String` simultaneously, the application may keep multiple copies of the data on the heap. For large files, this easily causes memory pressure and garbage collection overhead.
 
-byte[] thuận tiện cho payload nhỏ hoặc vừa. Với payload lớn, streaming hoặc tách binary ra khỏi JSON thường phù hợp hơn.
+`byte[]` is convenient for small or medium payloads. For large payloads, streaming or separating binary data out of JSON is usually more appropriate.
 
-## 5. Ghi binary vào JSON bằng JsonGenerator.writeBinary
+## 5. Writing Binary to JSON with JsonGenerator.writeBinary
 
-Jackson Core có API JsonGenerator.writeBinary(...). API này ghi byte dưới dạng Base64 string theo quy tắc của JSON generator. Ứng dụng không cần tự tạo một String Base64 trung gian.
+Jackson Core provides the `JsonGenerator.writeBinary(...)` API. This API writes bytes as a Base64 string according to the JSON generator's rules. The application does not need to construct an intermediate Base64 `String`.
 
-Ví dụ với byte[]:
+Example with `byte[]`:
 
 ~~~java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -170,13 +170,13 @@ try (ByteArrayOutputStream output = new ByteArrayOutputStream();
 }
 ~~~
 
-writeBinary(fileBytes) ghi field value như JSON Base64 string. jsonBytes là byte của toàn bộ tài liệu JSON đã serialize; nó không phải byte gốc của file.
+`writeBinary(fileBytes)` writes the field value as a JSON Base64 string. `jsonBytes` contains the bytes of the entire serialized JSON document; it is not the raw bytes of the file.
 
-Khi cần ghi ra HTTP response hoặc file, có thể tạo generator trực tiếp trên OutputStream đích thay vì dùng ByteArrayOutputStream, tránh giữ toàn bộ JSON output trong bộ nhớ.
+When writing to an HTTP response or a file, you can create the generator directly on the target `OutputStream` instead of using `ByteArrayOutputStream`, avoiding holding the entire JSON output in memory.
 
-### 5.1. Chọn Base64 variant khi hợp đồng yêu cầu
+### 5.1. Selecting a Base64 Variant When Required by the Contract
 
-Jackson có Base64Variants để chọn quy ước Base64:
+Jackson provides `Base64Variants` to select a Base64 convention:
 
 ~~~java
 import com.fasterxml.jackson.core.Base64Variants;
@@ -189,13 +189,13 @@ generator.writeBinary(
 );
 ~~~
 
-Producer và consumer cần thống nhất variant. Với JSON string, thông thường nên dùng variant không chèn line break để output tương thích rộng. Không tự đổi sang URL-safe Base64 nếu API chưa công bố điều đó.
+Producer and consumer must agree on the variant. For JSON strings, you should normally use a variant without line breaks for broad compatibility. Do not switch to URL-safe Base64 unless the API explicitly specifies it.
 
-Nếu dùng byte[] Databind serializer mặc định, Jackson áp dụng variant mặc định của mapper/generator. Chỉ tùy biến variant khi có yêu cầu hợp đồng cụ thể.
+If using the default `byte[]` Databind serializer, Jackson applies the mapper/generator's default variant. Only customize the variant when there is a specific contract requirement.
 
-## 6. Stream file vào JSON mà không nạp toàn bộ file vào byte[]
+## 6. Streaming a File into JSON Without Loading the Whole File into byte[]
 
-Với file lớn, dùng overload nhận InputStream:
+For large files, use the overload that accepts an `InputStream`:
 
 ~~~java
 import com.fasterxml.jackson.core.Base64Variants;
@@ -220,7 +220,7 @@ public void writeAttachment(Path file, OutputStream output)
         generator.writeStringField("fileName", file.getFileName().toString());
         generator.writeFieldName("content");
 
-        // -1 yêu cầu đọc binary input đến EOF.
+        // -1 requests reading binary input until EOF.
         generator.writeBinary(
             Base64Variants.getDefaultVariant(),
             input,
@@ -232,15 +232,15 @@ public void writeAttachment(Path file, OutputStream output)
 }
 ~~~
 
-Generator encode dữ liệu từ stream và ghi ra output theo từng phần. Ứng dụng không cần gọi Files.readAllBytes() để tạo một byte[] có kích thước bằng file.
+The generator encodes data from the stream and writes it to the output in chunks. The application does not need to call `Files.readAllBytes()` to allocate a `byte[]` as large as the file.
 
-Overload này nhận int dataLength; truyền độ dài đã biết nếu phù hợp với giới hạn kiểu int, hoặc -1 để đọc đến EOF theo API. Với stream lớn hơn giới hạn kích thước mà API/transport của ứng dụng hỗ trợ, nên dùng giao thức upload/download streaming riêng hoặc chia thành các object độc lập theo contract thay vì tạo một JSON document chứa blob khổng lồ.
+This overload takes `int dataLength`; pass the known length if it fits within `int` limits, or `-1` to read until EOF per the API. For streams larger than the size limits supported by your API/transport, use a dedicated streaming upload/download protocol or split into independent objects per contract rather than creating a single JSON document containing a giant blob.
 
-Đóng stream đúng ownership. Trong ví dụ, method sở hữu InputStream nên đóng nó. JsonGenerator thường đóng output target khi đóng generator; nếu caller cần giữ output stream mở, cấu hình auto-close target theo API Jackson version hoặc dùng wrapper phù hợp để tách quyền sở hữu.
+Close streams with proper ownership. In this example, the method owns the `InputStream` and closes it. `JsonGenerator` normally closes its output target when the generator closes; if the caller needs to keep the output stream open, configure auto-close target behavior per your Jackson version's API or use an appropriate wrapper to separate ownership.
 
-## 7. Đọc Base64 từ JSON vào OutputStream
+## 7. Reading Base64 from JSON into an OutputStream
 
-Nếu dùng DTO có field byte[], Jackson sẽ materialize toàn bộ binary vào mảng. Với file lớn, có thể dùng streaming parser để decode trực tiếp ra OutputStream.
+If using a DTO with a `byte[]` field, Jackson materializes the entire binary payload into an array. For large files, you can use a streaming parser to decode directly into an `OutputStream`.
 
 JSON:
 
@@ -251,7 +251,7 @@ JSON:
 }
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 import com.fasterxml.jackson.core.Base64Variants;
@@ -294,35 +294,35 @@ public void readAttachment(InputStream input, OutputStream fileOutput)
 }
 ~~~
 
-readBinaryValue(...) đọc Base64 value hiện tại và ghi byte đã decode vào OutputStream. Cách này tránh tạo một byte[] ứng dụng có kích thước bằng toàn bộ file.
+`readBinaryValue(...)` reads the current Base64 value and writes the decoded bytes into `OutputStream`. This avoids allocating an application-level `byte[]` the size of the entire file.
 
-Parser vẫn phải đọc và giải mã nội dung JSON text. Nó có thể dùng buffer nội bộ; streaming giúp tránh việc ứng dụng materialize thêm toàn bộ binary vào một mảng lớn, chứ không có nghĩa mọi tầng đều hoàn toàn không buffer.
+The parser still has to read and decode the JSON text content. It may use internal buffers; streaming avoids materializing the entire binary payload into another large array in the application, rather than meaning every layer is completely unbuffered.
 
-Nếu field content bị thiếu, null hoặc sai kiểu, ứng dụng cần từ chối theo hợp đồng. Ví dụ trên minh họa luồng đọc; code production nên kiểm tra field bắt buộc, giới hạn tổng byte được ghi, xử lý duplicate property và chỉ commit file sau khi toàn bộ JSON document hợp lệ.
+If the `content` field is missing, `null`, or the wrong type, the application should reject it per the contract. The example above illustrates the read flow; production code should verify required fields, limit total bytes written, handle duplicate properties, and only commit the file after the entire JSON document is valid.
 
-## 8. Không dùng writeRaw để chèn byte tùy ý vào JSON
+## 8. Do Not Use writeRaw to Insert Arbitrary Bytes into JSON
 
-Không nên cố ghi binary thô vào JSON bằng:
+Do not attempt to write raw binary into JSON using:
 
 ~~~java
 generator.writeRaw(binaryData);
 ~~~
 
-JSON text yêu cầu dữ liệu tuân theo cú pháp UTF-8 JSON. Một dãy byte tùy ý có thể chứa ký tự điều khiển, byte không hợp lệ hoặc ký tự phá vỡ cấu trúc JSON.
+JSON text requires data to conform to UTF-8 JSON syntax. An arbitrary byte sequence can contain control characters, invalid bytes, or characters that break JSON structure.
 
-writeRaw(...) dành cho nội dung JSON text đã được đảm bảo hợp lệ theo đúng vị trí, không phải API upload binary. Dùng writeBinary(...) để Jackson encode byte thành JSON string Base64.
+`writeRaw(...)` is intended for JSON text content already guaranteed to be valid at that exact position, not for uploading binary data. Use `writeBinary(...)` so Jackson encodes bytes as a Base64 JSON string.
 
-Tương tự, không nối chuỗi thủ công:
+Similarly, do not concatenate strings manually:
 
 ~~~java
 String json = "{\"content\":\"" + base64 + "\"}";
 ~~~
 
-Cách nối chuỗi dễ tạo lỗi escaping, quote, encoding và vô tình ghi dữ liệu không đúng vị trí. Dùng JsonGenerator hoặc Databind để quản lý cấu trúc JSON.
+String concatenation easily introduces escaping, quoting, and encoding bugs and can accidentally write data in the wrong place. Use `JsonGenerator` or Databind to manage JSON structure.
 
-## 9. byte[] và streaming parser có thể được kết hợp với DTO
+## 9. byte[] and Streaming Parsers Can Be Combined with DTOs
 
-Với file nhỏ/vừa, DTO có byte[] thường là lựa chọn đơn giản:
+For small/medium files, a DTO with `byte[]` is usually the simplest option:
 
 ~~~java
 Attachment attachment = mapper.readValue(
@@ -331,13 +331,13 @@ Attachment attachment = mapper.readValue(
 );
 ~~~
 
-Với file lớn, không nên deserialize toàn bộ DTO nếu field binary làm tăng heap đáng kể. Có thể:
+For large files, avoid deserializing the full DTO if the binary field significantly increases heap usage. You can:
 
-1. Dùng JsonParser để đọc metadata từng field.
-2. Khi đến field binary, gọi readBinaryValue(...) để ghi ra file tạm hoặc object storage stream.
-3. Parse đến hết document và kiểm tra không có trailing content.
-4. Validate metadata như filename, content type và kích thước thực tế.
-5. Commit file tạm sau khi document hợp lệ; xóa file tạm nếu parse thất bại.
+1. Use `JsonParser` to read metadata field by field.
+2. When reaching the binary field, call `readBinaryValue(...)` to write to a temporary file or object storage stream.
+3. Parse through the end of the document and check there is no trailing content.
+4. Validate metadata such as filename, content type, and actual size.
+5. Commit the temporary file after the document is valid; delete the temporary file if parsing fails.
 
 ~~~text
 JSON request stream
@@ -345,7 +345,7 @@ JSON request stream
         v
     JsonParser
         |
-        +---- metadata ----> DTO nhỏ / biến Java
+        +---- metadata ----> Small DTO / Java variables
         |
         +---- content -----> readBinaryValue(OutputStream)
                                   |
@@ -353,27 +353,27 @@ JSON request stream
                               temp file
                                   |
                                   v
-                       parse + validate thành công?
+                       parse + validate succeeded?
                            |              |
-                          Có             Không
+                          Yes             No
                            |              |
                            v              v
                          commit         delete
 ~~~
 
-Cách này tránh phải giữ cả request body, Base64 String và binary byte[] cùng lúc.
+This avoids holding the request body, Base64 `String`, and binary `byte[]` in memory at the same time.
 
-## 10. Dùng định dạng nhị phân native: CBOR
+## 10. Using a Native Binary Format: CBOR
 
-Nếu cả producer và consumer có thể dùng binary protocol, CBOR là một lựa chọn chuẩn hóa. CBOR có major type byte string nên binary được biểu diễn như dữ liệu nhị phân trực tiếp, không cần chuyển thành Base64 text.
+If both producer and consumer can use a binary protocol, CBOR is a standardized option. CBOR has a byte string major type, so binary data is represented directly as binary without converting into Base64 text.
 
-Jackson hỗ trợ CBOR qua artifact:
+Jackson supports CBOR via the artifact:
 
 ~~~text
 com.fasterxml.jackson.dataformat:jackson-dataformat-cbor
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -397,15 +397,15 @@ BinaryMessage restored = cborMapper.readValue(
 );
 ~~~
 
-Property content được ghi dưới dạng CBOR byte string theo định dạng CBOR, không phải JSON Base64 string.
+The `content` property is written as a CBOR byte string according to the CBOR format, rather than a JSON Base64 string.
 
-cborDocument vẫn là byte array chứa toàn bộ tài liệu CBOR đã mã hóa. Nó bao gồm cấu trúc document, field name và binary payload; không phải chỉ payload gốc.
+`cborDocument` is still a byte array containing the entire encoded CBOR document. It includes the document structure, field names, and binary payload; it is not solely the raw original payload.
 
-CBOR phù hợp khi hệ sinh thái consumer hỗ trợ CBOR và API có thể công bố media type/schema tương ứng. Không gửi CBOR bytes cho client đang chờ JSON rồi kỳ vọng nó đọc được.
+CBOR fits when the consumer ecosystem supports CBOR and the API can publish the corresponding media type/schema. Do not send CBOR bytes to a client expecting JSON and expect it to read them.
 
-## 11. Dùng Smile để truyền dữ liệu nhị phân theo hệ sinh thái Jackson
+## 11. Using Smile to Transmit Binary Data in the Jackson Ecosystem
 
-Smile là một định dạng nhị phân JSON-like của Jackson. Nó hỗ trợ các kiểu cấu trúc tương tự JSON và có cách biểu diễn binary value mà không cần chuyển nội dung thành Base64 text.
+Smile is a JSON-like binary format from Jackson. It supports structural types similar to JSON and has a way to represent binary values without converting content into Base64 text.
 
 Artifact:
 
@@ -413,7 +413,7 @@ Artifact:
 com.fasterxml.jackson.dataformat:jackson-dataformat-smile
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -430,47 +430,47 @@ BinaryMessage restored = smileMapper.readValue(
 );
 ~~~
 
-Smile hữu ích trong hệ thống Java/Jackson hoặc môi trường đã thống nhất format này. Nó không phải JSON text và không thể đọc bằng JSON parser thông thường. Producer/consumer phải thống nhất codec, version compatibility, framing và content type.
+Smile is useful in Java/Jackson systems or environments that have agreed on this format. It is not JSON text and cannot be read by an ordinary JSON parser. Producer and consumer must agree on codec, version compatibility, framing, and content type.
 
-## 12. JSON Base64, CBOR và Smile khác nhau thế nào?
+## 12. How Do JSON Base64, CBOR, and Smile Differ?
 
-| Tiêu chí | JSON + Base64 | CBOR | Smile |
+| Criterion | JSON + Base64 | CBOR | Smile |
 |---|---|---|---|
-| Dạng tài liệu | Text JSON | Binary | Binary |
+| Document form | Text JSON | Binary | Binary |
 | Binary field | Base64 string | Native byte string | Native binary value |
-| Overhead Base64 | Có, khoảng 33% | Không cần Base64 | Không cần Base64 |
-| Dễ debug bằng text editor | Cao hơn | Thấp | Thấp |
-| Tương thích với client JSON phổ thông | Cao | Cần CBOR support | Cần Smile support |
-| Jackson hỗ trợ | Databind/Core | jackson-dataformat-cbor | jackson-dataformat-smile |
-| Phù hợp | API web phổ biến, file nhỏ/vừa | Binary protocol cần chuẩn mở | Hệ sinh thái đã dùng Smile |
+| Base64 overhead | Yes, ~33% | No Base64 needed | No Base64 needed |
+| Visual debuggability in text editor | Higher | Low | Low |
+| Compatibility with common JSON clients | High | Requires CBOR support | Requires Smile support |
+| Jackson support | Databind/Core | jackson-dataformat-cbor | jackson-dataformat-smile |
+| Best fit | Common web APIs, small/medium files | Binary protocols needing an open standard | Ecosystems already using Smile |
 
-Không có lựa chọn nào luôn tốt nhất. JSON Base64 dễ tương thích nhưng tăng kích thước và chi phí encode/decode. CBOR có binary type chuẩn, còn Smile phù hợp khi các bên chủ động chọn định dạng của Jackson.
+No single option is always best. JSON Base64 is easy to interoperate with, but increases size and encode/decode cost. CBOR has a standard binary type, while Smile fits when parties actively choose Jackson's format.
 
-## 13. Binary trong JSON khác với JSON document được ghi thành byte[]
+## 13. Binary Inside JSON Differs from a JSON Document Written as byte[]
 
-Hai thao tác dễ bị nhầm:
+Two operations are easily confused:
 
 ~~~java
 byte[] fileBytes = Files.readAllBytes(path);
 byte[] jsonBytes = mapper.writeValueAsBytes(attachment);
 ~~~
 
-- fileBytes: byte nội dung file gốc.
-- jsonBytes: byte UTF-8 của JSON document đã serialize; binary field bên trong JSON đã được chuyển thành Base64 string.
+- `fileBytes`: raw bytes of the original file.
+- `jsonBytes`: UTF-8 bytes of the serialized JSON document; the binary field inside JSON has already been converted to a Base64 string.
 
-Nếu gửi jsonBytes, HTTP body vẫn là JSON text. Việc method trả về byte[] không làm media type trở thành binary format.
+If `jsonBytes` is sent, the HTTP body is still JSON text. The fact that the method returns `byte[]` does not make the media type a binary format.
 
-Ngược lại, với CBOR:
+Conversely, with CBOR:
 
 ~~~java
 byte[] cborBytes = cborMapper.writeValueAsBytes(attachment);
 ~~~
 
-cborBytes là tài liệu CBOR binary. Phân biệt theo JsonFactory/codec và content type, không chỉ dựa vào kiểu Java byte[].
+`cborBytes` is a binary CBOR document. Distinguish formats by `JsonFactory`/codec and content type, not merely by the Java `byte[]` type.
 
-## 14. Khi nào nên lưu binary riêng và chỉ gửi reference trong JSON?
+## 14. When Should Binary Be Stored Separately with Only a Reference in JSON?
 
-Với file rất lớn hoặc cần tải xuống nhiều lần, thường tốt hơn nếu lưu blob trong file/object storage và để JSON mang metadata/reference:
+For very large files or files downloaded many times, it is usually better to store the blob in file/object storage and let JSON carry metadata/references:
 
 ~~~json
 {
@@ -482,40 +482,40 @@ Với file rất lớn hoặc cần tải xuống nhiều lần, thường tốt
 }
 ~~~
 
-Luồng:
+Flow:
 
-1. Client upload binary qua endpoint hoặc object storage upload.
-2. Server kiểm tra kích thước, checksum và quyền.
-3. Binary được lưu trong blob storage.
-4. JSON resource chỉ lưu file ID, metadata và trạng thái.
-5. Consumer tải binary qua endpoint riêng hoặc URL có thời hạn.
+1. Client uploads binary via a dedicated endpoint or object storage upload.
+2. Server checks size, checksum, and permissions.
+3. Binary is stored in blob storage.
+4. JSON resource stores only file ID, metadata, and status.
+5. Consumer downloads binary via a separate endpoint or time-limited URL.
 
-Lợi ích:
+Benefits:
 
-- Không cần Base64 encode/decode trên mỗi lần đọc JSON.
-- Metadata có thể cache riêng với nội dung file.
-- Binary có thể được stream trực tiếp.
-- Dễ áp dụng quota, retention, checksum và access control.
-- Không phải deserialize một DTO chứa file lớn chỉ để đọc metadata.
+- No need to Base64 encode/decode on every JSON read.
+- Metadata can be cached separately from file content.
+- Binary data can be streamed directly.
+- Easy to apply quotas, retention, checksums, and access control.
+- Avoids deserializing a DTO containing a large file just to read metadata.
 
-Nếu dùng URL ký có thời hạn, không log URL đầy đủ vì query parameter có thể chứa credential tạm thời. Reference file cũng cần được kiểm tra quyền truy cập; biết file ID không đồng nghĩa được phép tải.
+If using signed time-limited URLs, do not log the full URL because query parameters may contain temporary credentials. File references must also undergo access checks; knowing a file ID does not imply permission to download it.
 
-## 15. Kiểm tra kích thước và tính toàn vẹn
+## 15. Size and Integrity Checks
 
-Dù dùng Base64, CBOR hay stream, binary input vẫn cần validation.
+Whether using Base64, CBOR, or streams, binary input still requires validation.
 
-Các kiểm tra phổ biến:
+Common checks:
 
-- Giới hạn kích thước trước và trong lúc đọc.
-- Không tin Content-Length, tên file hoặc MIME type do client gửi.
-- Kiểm tra file signature/magic bytes khi loại file có yêu cầu.
-- Tính checksum như SHA-256 nếu cần kiểm tra tính toàn vẹn.
-- Không dùng filename trực tiếp làm path trên filesystem.
-- Quét malware hoặc áp dụng policy xử lý file theo môi trường.
-- Ghi file tạm và chỉ commit sau khi toàn bộ request hợp lệ.
-- Xóa file tạm khi parse, validation hoặc downstream thất bại.
+- Limit size before and during reading.
+- Do not trust client-supplied `Content-Length`, filename, or MIME type.
+- Check file signature/magic bytes when required by the file type.
+- Compute a checksum such as SHA-256 if integrity verification is needed.
+- Do not use the filename directly as a filesystem path.
+- Scan for malware or apply environment-specific file handling policies.
+- Write to a temporary file and commit only after the entire request is valid.
+- Delete temporary files when parsing, validation, or downstream steps fail.
 
-Ví dụ giới hạn byte khi stream:
+Example limiting bytes while streaming:
 
 ~~~java
 import java.io.FilterOutputStream;
@@ -558,7 +558,7 @@ public final class LimitedOutputStream extends FilterOutputStream {
 }
 ~~~
 
-Bọc file output:
+Wrapping the file output:
 
 ~~~java
 try (OutputStream file = Files.newOutputStream(tempFile);
@@ -571,21 +571,21 @@ try (OutputStream file = Files.newOutputStream(tempFile);
 }
 ~~~
 
-Giới hạn output decoded bytes bảo vệ dung lượng file và storage. Vẫn cần giới hạn kích thước HTTP body/JSON text ở tầng transport vì Base64 input lớn hơn dữ liệu đã decode.
+Limiting decoded output bytes protects file size and storage. You still need to limit HTTP body/JSON text size at the transport layer because Base64 input is larger than the decoded data.
 
-## 16. Kiểm tra Base64 sai định dạng và payload không hợp lệ
+## 16. Checking Malformed Base64 and Invalid Payloads
 
-Nếu JSON có Base64 string sai padding hoặc ký tự không thuộc alphabet được chấp nhận, Jackson có thể ném lỗi parse/mapping khi decode.
+If JSON contains a Base64 string with invalid padding or characters outside the accepted alphabet, Jackson may throw a parse/mapping error when decoding.
 
-Không nên bắt lỗi rồi dùng một phần byte đã đọc như file hoàn chỉnh. Nếu streaming trực tiếp ra file tạm, khi decode lỗi phải xóa file tạm hoặc đánh dấu nó là incomplete.
+Do not catch the error and use partially read bytes as a complete file. If streaming directly to a temporary file, delete the temporary file or mark it incomplete when decoding fails.
 
-Cũng không nên chỉ dựa vào việc Base64 decode thành công để kết luận file an toàn. Bất kỳ byte sequence nào cũng có thể encode thành Base64; cần kiểm tra định dạng file và policy nghiệp vụ riêng.
+Also do not rely solely on successful Base64 decoding to conclude a file is safe. Any byte sequence can be encoded into Base64; file format validation and business policies must still be enforced separately.
 
-Nếu API nhận Base64 string từ nhiều nguồn, công bố rõ variant và chính sách whitespace/padding. Tránh chấp nhận nhiều biến thể hơn cần thiết vì có thể gây khác biệt giữa consumer và server.
+If an API accepts Base64 strings from multiple sources, clearly publish the variant and whitespace/padding policy. Avoid accepting more variants than necessary as that can cause discrepancies between consumers and the server.
 
-## 17. Kiểm thử binary serialization
+## 17. Testing Binary Serialization
 
-Test với byte có giá trị ngoài ASCII để chắc chắn code không lỡ decode thành text:
+Test with byte values outside ASCII to ensure code does not accidentally decode them as text:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -633,47 +633,46 @@ class BinaryJsonTest {
 }
 ~~~
 
-Với streaming API, test nên xác nhận:
+For the streaming API, tests should verify:
 
-- Output JSON có Base64 string hợp lệ.
-- Đọc lại stream tạo đúng byte sequence.
-- File vượt giới hạn bị từ chối.
-- Base64 sai định dạng không tạo file hoàn chỉnh.
-- Parser lỗi sau field binary không làm file tạm được commit.
-- Stream được đóng theo ownership đã quy định.
+- JSON output contains a valid Base64 string.
+- Reading the stream back produces the exact byte sequence.
+- Files exceeding the limit are rejected.
+- Malformed Base64 does not leave a completed file.
+- Parser errors after the binary field do not cause the temporary file to be committed.
+- Streams are closed according to defined ownership.
 
-Với CBOR/Smile, test nên kiểm tra bằng mapper đúng factory và đọc lại bằng cùng định dạng. Không dùng JSON mapper để đọc binary document.
+For CBOR/Smile, tests should use a mapper with the matching factory and read back with the same format. Do not use a JSON mapper to read binary documents.
 
-## 18. Các lỗi thường gặp
+## 18. Common Mistakes
 
-**Dùng new String(bytes, UTF_8) cho file bất kỳ.** Charset decoding có thể làm thay đổi byte; chỉ làm vậy với nội dung thực sự là text UTF-8.
+**Using `new String(bytes, UTF_8)` for arbitrary files.** Charset decoding can alter bytes; only do this for content that is genuinely UTF-8 text.
 
-**Tự Base64 thành String trước khi đưa cho Jackson.** Với byte[], Jackson đã có binary serializer. Chuyển thủ công có thể tạo thêm bản sao lớn trong heap.
+**Manually Base64-encoding to a `String` before handing it to Jackson.** For `byte[]`, Jackson already has a binary serializer. Manual conversion can allocate extra large copies on the heap.
 
-**Dùng DTO byte[] cho file quá lớn.** Deserialization sẽ materialize toàn bộ nội dung thành mảng. Dùng parser streaming hoặc upload/download stream.
+**Using a `byte[]` DTO for overly large files.** Deserialization will materialize the entire content into an array. Use streaming parsers or upload/download streams.
 
-**Cho rằng writeValueAsBytes() luôn trả binary payload.** Với JSON mapper, nó trả byte của JSON document; binary field vẫn là Base64 text.
+**Assuming `writeValueAsBytes()` always returns a binary payload.** With a JSON mapper, it returns bytes of the JSON document; binary fields remain Base64 text.
 
-**Dùng writeRaw() để chèn byte vào JSON.** JSON text không hỗ trợ byte tùy ý; dùng writeBinary().
+**Using `writeRaw()` to insert bytes into JSON.** JSON text does not support arbitrary bytes; use `writeBinary()`.
 
-**Nhầm JSON Base64 với CBOR/Smile.** Base64 là String trong JSON; CBOR/Smile có native binary representation và cần codec tương ứng.
+**Confusing JSON Base64 with CBOR/Smile.** Base64 is a String inside JSON; CBOR/Smile have native binary representations and require corresponding codecs.
 
-**Không thống nhất Base64 variant.** URL-safe và MIME variant có alphabet/padding khác nhau; producer và consumer cần cùng quy ước.
+**Not aligning Base64 variants.** URL-safe and MIME variants differ in alphabet/padding; producer and consumer need the same convention.
 
-**Không giới hạn decoded size.** Một Base64 payload có thể tiêu tốn bộ nhớ hoặc dung lượng đĩa lớn; giới hạn ở cả transport và output stream.
+**Not limiting decoded size.** A Base64 payload can consume large amounts of memory or disk space; enforce limits at both transport and output stream levels.
 
-**Commit file trước khi JSON document hợp lệ hoàn toàn.** Lỗi ở field sau có thể khiến ứng dụng lưu file từ một request lỗi. Dùng temporary file và commit sau validation.
+**Committing a file before the JSON document is completely valid.** An error in a later field could cause the application to store a file from an invalid request. Use a temporary file and commit after validation.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-- Không chuyển byte tùy ý thành String; charset decoding chỉ phù hợp khi dữ liệu thực sự là text với encoding đã biết.
-- Trong JSON, Jackson serialize byte[] thành Base64 string và deserialize trực tiếp về byte array.
-- JsonGenerator.writeBinary(...) encode binary mà không cần tự tạo Base64 String.
-- JsonParser.readBinaryValue(...) decode trực tiếp ra OutputStream, hữu ích cho file lớn.
-- Base64 làm payload tăng khoảng một phần ba và vẫn là text trong JSON.
-- writeValueAsBytes() với JSON mapper trả byte của toàn bộ JSON document, không phải byte gốc của field binary.
-- CBOR và Smile hỗ trợ binary value native; dùng CBORFactory hoặc SmileFactory và thống nhất codec/media type với consumer.
-- Với dữ liệu lớn, ưu tiên streaming hoặc lưu blob riêng rồi gửi reference/metadata qua JSON.
-- Giới hạn decoded bytes, kiểm tra checksum/file signature và chỉ commit file sau khi request hợp lệ.
-- Kiểm thử với byte ngoài ASCII, Base64 lỗi, stream lớn và các đường lỗi/cleanup.
-
+- Do not convert arbitrary bytes into `String`; charset decoding is only appropriate when data is genuinely text with a known encoding.
+- In JSON, Jackson serializes `byte[]` as a Base64 string and deserializes directly back to a byte array.
+- `JsonGenerator.writeBinary(...)` encodes binary data without manually building a Base64 `String`.
+- `JsonParser.readBinaryValue(...)` decodes directly into an `OutputStream`, useful for large files.
+- Base64 increases payload size by about one-third and remains text within JSON.
+- `writeValueAsBytes()` on a JSON mapper returns bytes of the entire JSON document, not raw bytes of the binary field.
+- CBOR and Smile support native binary values; use `CBORFactory` or `SmileFactory` and align codecs/media types with consumers.
+- For large data, prefer streaming or storing blobs separately and passing references/metadata in JSON.
+- Limit decoded bytes, verify checksums/file signatures, and only commit files after the request is valid.
+- Test with non-ASCII bytes, malformed Base64, large streams, and error/cleanup paths.

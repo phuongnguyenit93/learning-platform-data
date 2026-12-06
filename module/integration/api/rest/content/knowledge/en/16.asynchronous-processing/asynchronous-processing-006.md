@@ -1,24 +1,24 @@
-# Hủy công việc và trường hợp đã bắt đầu tạo tác dụng phụ
+# Job Cancellation and Cases Where Side Effects Have Already Started
 
-## 1. Hủy một job không đồng nghĩa hoàn tác kết quả của nó
+## 1. Cancelling a Job Does Not Mean Undoing Its Results
 
-Một REST API nhận yêu cầu xuất báo cáo, gửi email hàng loạt hoặc xử lý thanh toán rồi trả **202 Accepted** vì công việc sẽ chạy bất đồng bộ. Sau đó, người dùng nhấn **Hủy**. Nếu job chưa được worker nhận, hệ thống có thể ngăn nó chạy. Nhưng nếu email đã được gửi, tiền đã được thu hoặc thông điệp đã được phát tới hệ thống khác thì điều gì xảy ra?
+A REST API receives a request to export reports, send bulk emails, or process payments, and returns **202 Accepted** because the work will run asynchronously. Later, the user clicks **Cancel**. If the job has not yet been picked up by a worker, the system can prevent it from running. But if the email has already been sent, the money has already been captured, or the message has already been published to another system, what happens?
 
-**Cancellation là yêu cầu cố gắng dừng phần việc chưa xảy ra, không phải giao dịch hoàn tác mọi tác dụng phụ đã xảy ra.** Chính sách phải phân biệt:
+**Cancellation is a request to attempt stopping work that has not yet occurred, not a transaction rolling back every side effect that already happened.** Policies must distinguish:
 
-- **Yêu cầu hủy được tiếp nhận:** API đã ghi lại mong muốn hủy, nhưng worker có thể vẫn đang chạy.
-- **Hủy thành công:** hệ thống xác nhận job dừng trước khi tạo ra những tác dụng phụ mà hợp đồng yêu cầu ngăn chặn.
-- **Quá muộn để hủy:** một bước không thể đảo ngược đã được commit hoặc job đã kết thúc.
-- **Kết quả chưa rõ:** hệ thống ngoài có thể đã thực hiện tác dụng phụ nhưng response bị mất; cần đối soát thay vì tuyên bố đã hủy.
-- **Bù trừ (compensation):** nếu nghiệp vụ cho phép, thực hiện **hành động mới** để giảm hoặc đảo ngược tác động (ví dụ refund), không xóa lịch sử giao dịch cũ.
+- **Cancellation request accepted:** the API recorded the cancellation intent, though a worker may still be running.
+- **Cancellation succeeded:** the system confirms the job stopped before producing the side effects that the contract promises to prevent.
+- **Too late to cancel:** an irreversible step already committed or the job already finished.
+- **Unknown outcome:** an external system may have executed the side effect, yet the response was lost; reconcile instead of declaring it cancelled.
+- **Compensation:** if the business allows, execute a **new action** to reduce or reverse the impact (such as a refund), without erasing prior transaction history.
 
-Bài thuộc chương **Xử lý bất đồng bộ** của module **INTEGRATION_API_REST**. Trọng tâm là thiết kế resource/URI, HTTP methods/status code, hợp đồng dữ liệu, idempotency, xác thực/phân quyền, lỗi và kiểm thử REST API với Java/Spring hoặc công nghệ tương đương.
+This lesson belongs to the **Asynchronous Processing** chapter of the `INTEGRATION_API_REST` module. The focus is on resource/URI design, HTTP methods/status codes, data contracts, idempotency, authentication/authorization, errors, and testing REST APIs with Java/Spring or equivalent technology.
 
-**Mục tiêu:** sau bài học, bạn có thể thiết kế cancellation resource, xử lý race giữa worker và người dùng, xác định “điểm không thể hủy”, ghi trạng thái chính xác khi tác dụng phụ đã bắt đầu, và kiểm chứng cơ chế bằng test đồng thời cùng fault injection.
+**Objective:** after this lesson, you will be able to design a cancellation resource, handle races between workers and users, define the “point of no return,” record accurate state when side effects have already started, and verify the mechanism with concurrency tests and fault injection.
 
-## 2. Ví dụ xuyên suốt: job xuất báo cáo và gửi thông báo
+## 2. Running Example: Report Export and Notification Job
 
-Giả sử client yêu cầu tạo báo cáo tài chính và gửi email thông báo khi hoàn tất:
+Suppose a client requests generating a financial report and sending an email notification upon completion:
 
 ~~~http
 POST /v1/report-jobs HTTP/1.1
@@ -36,7 +36,7 @@ Content-Type: application/json
 {"id":"job-701","status":"QUEUED"}
 ~~~
 
-**202 chỉ xác nhận đã nhận yêu cầu để xử lý**, không hứa báo cáo đã tạo hoặc email đã gửi. API cung cấp resource trạng thái:
+**202 only confirms the request was accepted for processing**; it does not promise the report was generated or the email was sent. The API exposes a status resource:
 
 ~~~http
 GET /v1/report-jobs/job-701 HTTP/1.1
@@ -55,7 +55,7 @@ Cache-Control: no-store
 }
 ~~~
 
-Để hủy, client **không gọi GET với `?cancel=true`**. Ta mô hình hóa một resource ghi nhận ý định:
+To cancel, the client **does not call GET with `?cancel=true`**. Instead, we model a resource recording the intent:
 
 ~~~http
 POST /v1/report-jobs/job-701/cancellation-requests HTTP/1.1
@@ -74,111 +74,111 @@ Cache-Control: no-store
   "id":"cr-19",
   "jobId":"job-701",
   "status":"ACCEPTED",
-  "message":"Yêu cầu hủy đã được ghi nhận; kết quả chưa được xác nhận."
+  "message":"Cancellation request recorded; outcome not yet confirmed."
 }
 ~~~
 
-Client tiếp tục **GET job hoặc cancellation-request** để biết kết quả cuối. **Không hiển thị “Đã hủy” chỉ dựa trên 202.** Khi job đã bị dừng an toàn, job chuyển `CANCELLED`; nếu email đã gửi, response có thể báo **TOO_LATE** và job vẫn `SUCCEEDED`.
+The client continues calling **GET on the job or cancellation-request** to see the final outcome. **Do not display “Cancelled” based solely on 202.** Once safely stopped, the job transitions to `CANCELLED`; if the email already went out, the response may report **TOO_LATE** while the job remains `SUCCEEDED`.
 
-## 3. Hai vòng đời: trạng thái job và trạng thái yêu cầu hủy
+## 3. Two Lifecycles: Job State and Cancellation Request State
 
-Không nên gộp hai câu hỏi “job đang làm gì?” và “yêu cầu hủy đã được xử lý chưa?” vào một cờ Boolean.
+Do not collapse the two questions “what is the job doing?” and “has the cancellation request been resolved?” into a single boolean flag.
 
-### 3.1. State machine của job
+### 3.1. Job State Machine
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> QUEUED
-    QUEUED --> RUNNING: Worker claim
-    QUEUED --> CANCELLED: Hủy trước khi claim
-    RUNNING --> CANCEL_REQUESTED: Ghi nhận hủy
-    RUNNING --> SUCCEEDED: Hoàn tất tác dụng phụ
-    RUNNING --> FAILED: Lỗi đã xác định
-    CANCEL_REQUESTED --> CANCELLED: Dừng trước điểm commit
-    CANCEL_REQUESTED --> SUCCEEDED: Toàn bộ công việc đã commit
-    CANCEL_REQUESTED --> PARTIALLY_COMPLETED: Một phần effect đã commit
-    CANCEL_REQUESTED --> OUTCOME_UNKNOWN: Kết quả bên ngoài chưa rõ
-    OUTCOME_UNKNOWN --> SUCCEEDED: Đối soát xác nhận đã làm
-    OUTCOME_UNKNOWN --> CANCELLED: Đối soát xác nhận chưa làm và đã dừng
+    QUEUED --> RUNNING: Worker claims
+    QUEUED --> CANCELLED: Cancelled before claim
+    RUNNING --> CANCEL_REQUESTED: Cancellation recorded
+    RUNNING --> SUCCEEDED: Side effects completed
+    RUNNING --> FAILED: Confirmed failure
+    CANCEL_REQUESTED --> CANCELLED: Stopped before commit point
+    CANCEL_REQUESTED --> SUCCEEDED: All work already committed
+    CANCEL_REQUESTED --> PARTIALLY_COMPLETED: Partial effects committed
+    CANCEL_REQUESTED --> OUTCOME_UNKNOWN: External outcome unclear
+    OUTCOME_UNKNOWN --> SUCCEEDED: Reconciliation confirms done
+    OUTCOME_UNKNOWN --> CANCELLED: Reconciliation confirms not done and stopped
 ~~~
 
-Sơ đồ là **một thiết kế tham khảo**, không phải chuẩn trạng thái HTTP. `FAILED` khác `CANCELLED`; `PARTIALLY_COMPLETED` ghi nhận một số effect đã commit dù phần còn lại bị dừng. **Không đổi `SUCCEEDED` thành `CANCELLED`** để che lịch sử; nếu cần hoàn tiền/xóa file, tạo workflow bù trừ có audit.
+This diagram is a **reference design**, not an HTTP status standard. `FAILED` differs from `CANCELLED`; `PARTIALLY_COMPLETED` records that some effects committed even though the rest was stopped. **Never rewrite `SUCCEEDED` to `CANCELLED`** to hide history; if a refund or file deletion is required, create an audited compensating workflow.
 
-### 3.2. State machine của cancellation request
+### 3.2. Cancellation Request State Machine
 
-| Trạng thái yêu cầu hủy | Ý nghĩa | Trạng thái job có thể tương ứng |
+| Cancellation request status | Meaning | Corresponding job state |
 |---|---|---|
-| `ACCEPTED` | Đã ghi nhận, đang chờ worker hoặc transaction xác nhận | `CANCEL_REQUESTED` / `RUNNING` |
-| `COMPLETED` | Job thực sự được dừng theo cam kết hủy | `CANCELLED` |
-| `TOO_LATE` | Job đã hoàn tất hoặc tác dụng phụ không thể ngăn | `SUCCEEDED` / `PARTIALLY_COMPLETED` |
-| `REJECTED` | Người gọi không đủ điều kiện hủy theo quy tắc nghiệp vụ | Không thay đổi job |
-| `REQUIRES_RECONCILIATION` | Chưa biết thao tác ngoài đã commit hay chưa | `OUTCOME_UNKNOWN` |
+| `ACCEPTED` | Recorded, awaiting worker or transaction confirmation | `CANCEL_REQUESTED` / `RUNNING` |
+| `COMPLETED` | Job actually stopped per cancellation guarantee | `CANCELLED` |
+| `TOO_LATE` | Job already finished or side effects could not be prevented | `SUCCEEDED` / `PARTIALLY_COMPLETED` |
+| `REJECTED` | Caller is ineligible to cancel under business rules | Job unchanged |
+| `REQUIRES_RECONCILIATION` | Unknown whether external operation committed | `OUTCOME_UNKNOWN` |
 
-Một implementation có thể không cần persist tất cả các trạng thái trên; nhưng **contract phải phân biệt rõ tiếp nhận với kết quả**. Không dùng `status=CANCELLED` của cancellation request để ám chỉ đã hoàn tác một khoản tiền đã thu.
+An implementation might not need to persist every status above; however, **the contract must clearly separate acceptance from outcome**. Do not use `status=CANCELLED` on a cancellation request to imply that an already-captured payment was reversed.
 
-### 3.3. “Điểm không thể hủy” phụ thuộc loại tác dụng phụ
+### 3.3. The “Point of No Return” Depends on the Type of Side Effect
 
-| Bước công việc | Hủy có thể bảo đảm điều gì? | Cần làm nếu quá muộn |
+| Work step | What cancellation can guarantee | Action needed if too late |
 |---|---|---|
-| Đang xếp hàng, chưa claim | Ngăn worker bắt đầu nếu claim/hủy nguyên tử | Không cần bù trừ |
-| Đang tính toán/ghi file tạm | Dừng tại checkpoint, dọn dữ liệu chưa công bố | Cleanup có thể cần retry |
-| File đã được công bố cho người dùng | Không thể nói “chưa từng tạo file” | Thu hồi quyền truy cập/xóa artifact bằng thao tác riêng |
-| Email đã được provider chấp nhận/gửi | Không thể thu hồi email đã đến người nhận | Có thể gửi thông báo đính chính |
-| Thanh toán đã capture | Không thể biến capture thành “chưa xảy ra” | Tạo yêu cầu refund/void theo trạng thái provider |
-| Event đã publish tới broker | Không kiểm soát được mọi consumer đã xử lý | Event bù trừ và consumer idempotent nếu nghiệp vụ hỗ trợ |
+| Queued, not yet claimed | Prevent worker from starting if claim/cancel is atomic | No compensation needed |
+| Computing/writing temporary file | Stop at checkpoint, clean up unpublished data | Cleanup may need retries |
+| File already published to users | Cannot claim “file was never created” | Revoke access / delete artifact via separate operation |
+| Email accepted/sent by provider | Cannot recall an email already delivered | Optionally send a correction notice |
+| Payment captured | Cannot make the capture “never have happened” | Create a refund/void request per provider state |
+| Event published to broker | Cannot control all consumers that already processed it | Compensating event and idempotent consumers if business supports it |
 
-**Tên phase không đủ làm chứng cứ:** chuyển `phase=EMAIL_SENDING` không khẳng định email đã gửi; một request timeout cũng không chứng minh email chưa gửi. Muốn kết luận phải dựa trên **bằng chứng kết quả** từ provider, transaction hay business reference.
+**A phase name is not proof:** transitioning to `phase=EMAIL_SENDING` does not prove the email was sent; a request timeout does not prove the email was not sent either. Conclusions must rest on **outcome evidence** from the provider, transaction, or business reference.
 
-## 4. HTTP contract: tiếp nhận, từ chối và truy vấn kết quả
+## 4. HTTP Contract: Accepting, Rejecting, and Querying Outcomes
 
-Có thể chọn **DELETE /jobs/{id}** để yêu cầu loại bỏ resource nếu semantics hệ thống thật sự là xóa hoặc kết thúc job và tài liệu hóa rõ. Nhưng nhiều hệ thống cần giữ job để audit và có quá trình hủy kéo dài. Khi đó, **POST /jobs/{id}/cancellation-requests** biểu diễn rõ một **ý định có vòng đời riêng**, thích hợp hơn việc xóa ngay job.
+You may choose **DELETE /jobs/{id}** to request removing a resource if system semantics truly mean deleting or terminating the job and this is documented clearly. However, many systems must retain jobs for auditability and have a prolonged cancellation process. In that case, **POST /jobs/{id}/cancellation-requests** explicitly models an **intent with its own lifecycle**, which is clearer than deleting the job immediately.
 
-| Request hoặc tình huống | HTTP status gợi ý | Body/Header |
+| Request or scenario | Suggested HTTP status | Body/Header |
 |---|---|---|
-| POST tạo job được xếp hàng | `202 Accepted` | `Location` của job, URI theo dõi |
-| GET trạng thái job được phép xem | `200 OK` | `status`, `phase`, kết quả hoặc lỗi |
-| POST yêu cầu hủy, job đang chạy | `202 Accepted` | `Location` của cancellation request, `status=ACCEPTED` |
-| POST yêu cầu hủy, job còn QUEUED và hủy nguyên tử | `201 Created` hoặc `200 OK` theo hợp đồng | Có thể trả cancellation request `COMPLETED` ngay |
-| POST hủy job đã `SUCCEEDED`/`CANCELLED` bằng **ý định mới** | `409 Conflict` | Problem Details với mã `JOB_ALREADY_TERMINAL` |
-| Gửi lại **cùng Idempotency-Key/payload** | Replay kết quả đã lưu | Không tạo yêu cầu hủy/hậu quả mới |
-| Thiếu hoặc sai credential | `401 Unauthorized` | `WWW-Authenticate` thích hợp |
-| Đã xác thực nhưng không có quyền hủy | `403 Forbidden` | Không tiết lộ dữ liệu không được phép |
-| Job thuộc tenant khác hoặc phải che giấu | `404 Not Found` | Body trung tính |
-| Cùng key nhưng payload khác | `409`/`422` theo hợp đồng | Mã lỗi xác định, không xử lý mới |
-| Body sai cú pháp hoặc thiếu field bắt buộc | `400 Bad Request` | `application/problem+json` |
+| POST creating a job gets queued | `202 Accepted` | Job `Location`, tracking URI |
+| GET status of an authorized job | `200 OK` | `status`, `phase`, result or error |
+| POST cancellation request, job is running | `202 Accepted` | Cancellation request `Location`, `status=ACCEPTED` |
+| POST cancellation request, job still QUEUED and atomically cancelled | `201 Created` or `200 OK` per contract | Can return cancellation request `COMPLETED` immediately |
+| POST to cancel a job already `SUCCEEDED`/`CANCELLED` as a **new intent** | `409 Conflict` | Problem Details with code `JOB_ALREADY_TERMINAL` |
+| Resending **same Idempotency-Key/payload** | Replay stored outcome | Do not create a new cancellation request/effect |
+| Missing or invalid credentials | `401 Unauthorized` | Appropriate `WWW-Authenticate` |
+| Authenticated but lacking cancellation permission | `403 Forbidden` | Do not disclose unauthorized data |
+| Job belongs to another tenant or must be hidden | `404 Not Found` | Neutral body |
+| Same key with different payload | `409`/`422` per contract | Deterministic error code, no new processing |
+| Malformed body or missing required field | `400 Bad Request` | `application/problem+json` |
 
-**Phân biệt hai trường hợp:** request hủy mới gửi khi job đã kết thúc có thể bị **409**, nhưng một lần **replay chính request hủy đã được tiếp nhận trước đó** phải được nhận diện bằng key và trả kết quả của request cũ theo chính sách. Không cho retry do mất mạng tự nhiên trở thành một yêu cầu mới thất bại vì trạng thái job đổi.
+**Distinguish two cases:** a fresh cancellation request sent after the job finished may return **409**, whereas a **replay of a cancellation request already accepted earlier** must be recognized by key and return the original request's outcome per policy. Never let a natural network-loss retry fail just because the job's state advanced in the meantime.
 
-### 4.1. Polling không gây thay đổi trạng thái
+### 4.1. Polling Without Mutating State
 
-`GET /v1/report-jobs/job-701/cancellation-requests/cr-19` trả `200` với receipt hiện hành (ví dụ `status=COMPLETED`), không tạo side effect. Client dùng `Retry-After` của 202 hoặc backoff có giới hạn để poll. Với dữ liệu riêng tư, cân nhắc `Cache-Control: no-store`; nếu dùng ETag, **304 chỉ có nghĩa representation không đổi**, không khẳng định job đã hủy.
+`GET /v1/report-jobs/job-701/cancellation-requests/cr-19` returns `200` with the current receipt (e.g., `status=COMPLETED`) without causing side effects. Clients use the 202's `Retry-After` or bounded backoff to poll. For private data, consider `Cache-Control: no-store`; if using ETags, **304 only means the representation did not change**, not that the job was cancelled.
 
-### 4.2. Phiên bản job và điều kiện HTTP
+### 4.2. Job Version and HTTP Preconditions
 
-Nếu client cần hủy **chỉ khi job vẫn đúng phiên bản đã thấy**, có thể:
+If the client needs to cancel **only while the job matches the exact version seen**, it can:
 
-- Gửi `PATCH /jobs/{id}` với `If-Match` của **chính resource job**, trong hợp đồng cho phép thay đổi trạng thái/yêu cầu hủy; `412` khi ETag không còn khớp.
-- Hoặc dùng `POST /jobs/{id}/cancellation-requests` với trường `expectedJobVersion` **do ứng dụng định nghĩa**; handler kiểm tra version trong transaction và trả `409` nếu không còn phù hợp.
+- Send `PATCH /jobs/{id}` with `If-Match` for **the job resource itself**, under a contract allowing status/cancellation updates; return `412` when the ETag no longer matches.
+- Or use `POST /jobs/{id}/cancellation-requests` with an **application-defined** `expectedJobVersion` field; the handler checks the version inside the transaction and returns `409` if mismatched.
 
-**Không tự lấy ETag của GET job làm `If-Match` cho POST tới URI cancellation-requests** rồi giả định HTTP tự kiểm tra phiên bản của resource cha. `If-Match` áp dụng cho **target resource của request**; nếu muốn bảo vệ job version khi POST tới resource con, cần hợp đồng và kiểm tra riêng.
+**Do not grab the ETag from GET job and pass it as `If-Match` on a POST to cancellation-requests** expecting HTTP to automatically check the parent resource's version. `If-Match` applies to the **target resource of the request**; protecting the job's version when POSTing to a sub-resource requires an explicit contract and check.
 
-## 5. Race giữa hủy và worker: chỉ kiểm tra cờ là chưa đủ
+## 5. Races Between Cancellation and Workers: Checking a Flag Is Not Enough
 
-Hủy và bắt đầu thực thi có thể đến **đồng thời**, thậm chí trên nhiều instance. Nếu dùng biến `cancelled` trong bộ nhớ JVM, mỗi instance có trạng thái khác nhau; nếu chỉ `SELECT` rồi `UPDATE` không điều kiện, cả hai phía có thể nghĩ mình thắng.
+Cancellation and execution start can arrive **concurrently**, even across multiple instances. Storing a `cancelled` variable in JVM memory gives each instance a different view; doing a bare `SELECT` followed by an unconditional `UPDATE` allows both sides to think they won.
 
-### 5.1. Claim và hủy khi còn QUEUED
+### 5.1. Claiming and Cancelling While Still QUEUED
 
-Hai thay đổi nên được thực hiện **nguyên tử tại storage**:
+Both transitions should happen **atomically at the storage layer**:
 
 ~~~sql
--- Worker chỉ nhận một job còn đang xếp hàng.
+-- Worker claims only a job that is still queued.
 UPDATE jobs
 SET status = 'RUNNING', version = version + 1
 WHERE id = :jobId
   AND tenant_id = :tenantId
   AND status = 'QUEUED';
 
--- Cancellation handler có thể kết thúc ngay một job chưa claim.
+-- Cancellation handler can immediately terminate an unclaimed job.
 UPDATE jobs
 SET status = 'CANCELLED', version = version + 1
 WHERE id = :jobId
@@ -186,15 +186,15 @@ WHERE id = :jobId
   AND status = 'QUEUED';
 ~~~
 
-Với transaction/locking đúng, **chỉ một cập nhật được áp dụng cho trạng thái QUEUED**. Bên cập nhật sau thấy số hàng bị ảnh hưởng bằng 0 rồi đọc trạng thái mới để quyết định: worker bỏ qua job đã `CANCELLED`; handler ghi `CANCEL_REQUESTED` nếu job đã `RUNNING` và còn có thể dừng.
+With proper transactions/locking, **only one update applies to the QUEUED state**. The runner-up observes 0 affected rows and re-reads the new state to decide: the worker skips a `CANCELLED` job; the handler records `CANCEL_REQUESTED` if the job is already `RUNNING` and still stoppable.
 
-Lưu ý `WHERE id + tenant_id` chỉ bảo vệ **phạm vi tồn tại**; trước đó handler phải xác định principal có quyền hủy job. Đừng sử dụng `tenant_id` lấy trực tiếp từ body hoặc request header không được xác thực.
+Note that `WHERE id + tenant_id` only guards **existence scoping**; prior to that, the handler must verify the principal is authorized to cancel the job. Never use a `tenant_id` taken directly from an unverified body or request header.
 
-### 5.2. Checkpoint và cửa sổ “vừa kiểm tra, vừa thực hiện”
+### 5.2. Checkpoints and the Check-Then-Act Window
 
-Worker có thể kiểm tra `cancelRequested=false` lúc 10:00:01 rồi ngay sau đó handler đặt cờ hủy. Nếu worker bắt đầu bước gửi email lúc 10:00:02 mà không kiểm tra lại, yêu cầu hủy có thể đến **trước tác dụng phụ** nhưng vẫn không ngăn được nó.
+A worker might observe `cancelRequested=false` at 10:00:01 and immediately afterward the handler sets the cancel flag. If the worker starts sending the email at 10:00:02 without checking again, the cancel request arrived **before the side effect** yet failed to prevent it.
 
-Đối với **tác dụng phụ nằm trong cùng database**, hãy khóa job hoặc dùng một lệnh cập nhật có điều kiện trong transaction **cùng lúc** ghi effect:
+For **side effects inside the same database**, lock the job or issue a conditional update within the **same transaction** that writes the effect:
 
 ~~~text
 transaction:
@@ -206,61 +206,61 @@ transaction:
 commit
 ~~~
 
-Nếu cancellation handler khóa job trước, nó chuyển trạng thái yêu cầu hủy; worker thấy và dừng. Nếu worker khóa trước, nó ghi effect và trạng thái kết thúc rồi commit; cancellation handler đọc trạng thái mới và báo **quá muộn**. Đây là **điểm tuyến tính hóa (linearization point)**: kết quả phản ánh thứ tự commit, không phụ thuộc thời điểm người dùng nhấn nút.
+If the cancellation handler locks the job first, it transitions the cancellation state; the worker sees it and stops. If the worker locks first, it writes the effect and terminal status and commits; the cancellation handler reads the new state and reports **too late**. This is the **linearization point**: the outcome reflects commit order, independent of when the user clicked the button.
 
-**Không giữ database transaction/row lock trong suốt cuộc gọi HTTP dài tới payment provider.** Lock đó không bao trùm side effect của provider và có thể gây nghẽn hệ thống. Với hệ thống ngoài, dùng mô hình operation, idempotency và reconciliation ở Mục 6.
+**Never hold a database transaction or row lock across a long HTTP call to a payment provider.** That lock does not cover the provider's side effect and can stall the system. For external systems, use the operation, idempotency, and reconciliation model in Section 6.
 
-### 5.3. Worker dừng có hợp tác, không phải bị giết tùy tiện
+### 5.3. Cooperative Worker Stopping, Not Arbitrary Killing
 
-Sau khi thấy `CANCEL_REQUESTED`, worker nên dừng ở checkpoint an toàn: trước khi bắt đầu bước mới, giữa các lô dữ liệu, trước khi publish hoặc ghi kết quả cuối. Chỉ kết luận `CANCELLED` khi đã xác nhận các bước còn lại không tiếp tục phát sinh side effect ngoài hợp đồng.
+After seeing `CANCEL_REQUESTED`, the worker should stop at a safe checkpoint: before starting a new step, between data batches, or before publishing/recording the final output. Conclude `CANCELLED` only after confirming remaining steps will not continue generating side effects outside the contract.
 
-`Future.cancel(true)` hoặc `Thread.interrupt()` trong Java **chỉ yêu cầu ngắt** luồng đang chạy và phụ thuộc code/library có hợp tác xử lý interrupt hay không. Nó **không rollback transaction đã commit**, không thu hồi request đã gửi sang provider, không bảo đảm dừng một worker ở process/pod khác. Hủy process/container cưỡng bức thậm chí làm hệ thống mất bằng chứng về kết quả.
+In Java, `Future.cancel(true)` or `Thread.interrupt()` **only requests interruption** of the running thread and depends on whether code/libraries handle interrupts cooperatively. It **does not roll back committed transactions**, does not retract requests already sent to a provider, and cannot stop a worker in another process/pod. Force-killing a process/container even strips the system of evidence about the outcome.
 
-### 5.4. Lease khi worker có thể chạy trùng
+### 5.4. Leases When Workers Can Run Duplicates
 
-Queue thường giao event theo kiểu **at least once**. Sau timeout hoặc crash, hai worker có thể cùng tin mình xử lý job. Dùng lease có hạn, `ownerId`, version/fencing token và kiểm tra token tại các thao tác ghi kết quả. Worker cũ không được ghi đè trạng thái của worker mới.
+Queues typically deliver events **at least once**. After a timeout or crash, two workers may both believe they own the job. Use bounded leases, `ownerId`, version/fencing tokens, and verify the token on every result write. An old worker must never overwrite the new worker's state.
 
-Tuy nhiên, fencing chỉ bảo vệ hệ thống có **thực sự xác minh token**; không thể khiến một email đã gửi hoặc payment đã capture biến mất. Từng side effect cần business reference/idempotency riêng. **Cancellation và duplicate delivery là hai rủi ro khác nhau** phải cùng được xử lý.
+However, fencing only protects systems that **actually verify the token**; it cannot make a sent email or captured payment vanish. Each side effect needs its own business reference/idempotency. **Cancellation and duplicate delivery are two separate risks** that must both be handled.
 
-## 6. Khi đã bắt đầu side effect bên ngoài
+## 6. When External Side Effects Have Already Started
 
-Giả sử job có chuỗi bước:
+Suppose a job has this sequence of steps:
 
 ~~~text
-QUEUED -> dựng báo cáo -> upload file -> gửi email -> SUCCEEDED
+QUEUED -> build report -> upload file -> send email -> SUCCEEDED
 ~~~
 
-Ở mỗi điểm, chính sách hủy phải trả lời: **có ngăn bước tiếp theo không, đã có effect nào commit, biết chắc hay chưa và phải bù trừ ra sao?**
+At each point, the cancellation policy must answer: **can the next step be blocked, have any effects already committed, do we know for sure, and how must we compensate?**
 
-### 6.1. Ba loại trạng thái của một side effect
+### 6.1. Three Outcome Categories for a Side Effect
 
-| Loại | Bằng chứng | Quyết định |
+| Category | Evidence | Decision |
 |---|---|---|
-| **Chưa bắt đầu** | Chưa gửi command và đã khóa/ghi checkpoint chặn bước mới | Có thể hủy trước bước |
-| **Đã commit** | Provider transaction ID, event receipt, record transaction hoặc artifact công bố | **Không tuyên bố rollback**; nếu cần, tạo bù trừ |
-| **Không rõ kết quả** | Command đã gửi, connection timeout, không có response cuối | Chuyển `OUTCOME_UNKNOWN`, đối soát bằng reference/webhook |
+| **Not started** | Command not yet sent and lock/checkpoint blocks next step | Safe to cancel before the step |
+| **Committed** | Provider transaction ID, event receipt, transaction record, or published artifact | **Never claim rollback**; if needed, trigger compensation |
+| **Unknown outcome** | Command sent, connection timed out, no final response | Move to `OUTCOME_UNKNOWN`, reconcile via reference/webhook |
 
-**Timeout không chứng minh thất bại.** Nếu payment provider trả timeout sau khi nhận lệnh capture, retry bằng một key mới có thể thu tiền lần hai. Giữ **cùng provider idempotency key** hoặc truy vấn outcome bằng business reference; không tự động phát lệnh đối nghịch khi chưa biết bước đầu đã commit hay chưa.
+**A timeout does not prove failure.** If a payment provider times out after receiving a capture command, retrying with a new key can charge twice. Keep the **same provider idempotency key** or query the outcome via the business reference; never automatically issue a reversing action before knowing whether the first step committed.
 
-### 6.2. Dùng outbox/operation và bản ghi từng bước
+### 6.2. Using Outbox/Operations and Per-Step Records
 
-Một thiết kế lưu **jobs** (status, phase, version, cancelRequested, lease), **job_steps** (type, state, externalReference, committedAt) và **outbox** (eventId, stepId, payload, publishedAt).
+One design stores **jobs** (status, phase, version, cancelRequested, lease), **job_steps** (type, state, externalReference, committedAt), and **outbox** (eventId, stepId, payload, publishedAt).
 
-Trong một transaction, tạo job/step và outbox; worker công bố ra hệ thống ngoài với **key ổn định theo step**. Khi kết quả đến, lưu reference và trạng thái. Nếu cancel được yêu cầu trong lúc chờ provider, handler **không khẳng định `CANCELLED`** mà đánh dấu cần xác minh, sau đó quyết định bước tiếp theo.
+Inside one transaction, create the job/step and outbox; the worker calls the external system using a **step-stable key**. When the outcome returns, store the reference and state. If cancellation is requested while awaiting the provider, the handler **does not declare `CANCELLED`**; it marks verification needed and decides the next step afterward.
 
-Tránh phát outbox event **ngoài transaction** rồi đánh dấu job `CANCELLED` ngay khi thấy cờ: event có thể đã được consumer nhận. Cũng đừng giả định “xóa outbox row” sẽ thu hồi event đã gửi.
+Avoid publishing an outbox event **outside a transaction** and then marking the job `CANCELLED` as soon as the flag is seen: a consumer may already have received the event. Also never assume “deleting an outbox row” recalls an already-sent event.
 
-### 6.3. Bù trừ là workflow mới
+### 6.3. Compensation Is a New Workflow
 
-Sau khi effect commit, chỉ có thể **thực hiện một hành động mới** nếu nghiệp vụ cho phép: refund/void sau payment capture, release inventory reservation, thu hồi file đã công bố hoặc gửi email đính chính. Các bước ấy có quyền, idempotency, trạng thái và lỗi riêng; việc hoàn tiền có thể phát sinh phí, file đã tải xuống không thu hồi được, email đã đến người nhận không thể xóa.
+Once an effect commits, you can only **execute a new action** if business rules allow: refund/void after payment capture, releasing an inventory reservation, revoking a published file, or sending a correction email. Those steps have their own permissions, idempotency, states, and errors; refunds can incur fees, downloaded files cannot be pulled back off a user's disk, and delivered emails cannot be deleted from an inbox.
 
-Nếu mới gửi command nhưng provider timeout, lưu `OUTCOME_UNKNOWN` và đối soát bằng business reference. Chỉ sau khi biết effect đã xảy ra hay chưa mới chọn bù trừ hoặc xác nhận hủy. Ví dụ provider email báo “accepted” chưa chắc đồng nghĩa “delivered”: hợp đồng phải xác định milestone nào là điểm không thể hủy.
+If a command was sent and the provider timed out, store `OUTCOME_UNKNOWN` and reconcile using the business reference. Only after knowing whether the effect occurred should you choose compensation or confirm cancellation. For example, an email provider returning “accepted” does not necessarily mean “delivered”: the contract must define which milestone is the point of no return.
 
-## 7. Java/Spring Boot: tiếp nhận hủy nguyên tử
+## 7. Java/Spring Boot: Atomic Cancellation Acceptance
 
-Ví dụ dùng **Java 17+, Spring Boot 3, Spring MVC, JPA**; đây là mã minh họa phần cốt lõi, cần bổ sung entity, repository, mapper, exception handler và cấu hình bảo mật để chạy độc lập. Đặc biệt, **cơ chế hàng đợi/outbox** và worker phải có chung nguồn trạng thái bền vững thay vì chỉ chia sẻ biến JVM.
+The example uses **Java 17+, Spring Boot 3, Spring MVC, and JPA**; this illustrates the core logic and requires adding entities, repositories, mappers, exception handlers, and security configuration to run standalone. In particular, the **queue/outbox mechanism** and workers must share a durable state store rather than merely sharing JVM variables.
 
-### 7.1. DTO và controller
+### 7.1. DTOs and Controller
 
 ~~~java
 enum JobStatus {
@@ -325,11 +325,11 @@ class JobCancellationController {
 }
 ~~~
 
-Controller dùng **UUID**, còn `job-701` phía trên chỉ là ID giả lập. **`ActorFactory` phải dùng JWT đã xác thực**, không tin tenant/role từ body.
+The controller uses **UUID**, whereas `job-701` above was a simplified ID. **`ActorFactory` must rely on a verified JWT**, never trusting tenant/roles from the body.
 
-**Replay phải trả outcome tiếp nhận ban đầu** (status/Location/body đã lưu). Controller minh họa chưa tự đóng băng response nếu receipt đổi từ `ACCEPTED` sang `COMPLETED`; production cần lưu snapshot kết quả lần đầu. Client dùng **GET cancellation resource** để xem trạng thái mới.
+**Replays must return the original acceptance outcome** (stored status/Location/body). This illustrative controller does not freeze the response if the receipt later changes from `ACCEPTED` to `COMPLETED`; production code should snapshot the initial response. Clients use **GET cancellation resource** to check the updated state.
 
-### 7.2. Service ghi yêu cầu hủy và thay đổi trạng thái job
+### 7.2. Service Recording the Cancel Request and Updating Job State
 
 ~~~java
 @Service
@@ -339,7 +339,7 @@ class JobCancellationService {
     private final JobPolicy policy;
     private final OutboxRepository outbox;
 
-    // Constructor injection được lược bớt.
+    // Constructor injection omitted.
 
     @Transactional
     CancelResult requestCancel(
@@ -370,7 +370,7 @@ class JobCancellationService {
             job.setStatus(JobStatus.CANCEL_REQUESTED);
             immediate = false;
         } else {
-            // Bao gồm terminal và đã có yêu cầu hủy từ key khác.
+            // Includes terminal states and an existing cancel request under a different key.
             throw new JobCannotBeCancelledException(); // 409
         }
 
@@ -382,19 +382,19 @@ class JobCancellationService {
         requests.save(created);
         outbox.enqueueCancellationSignal(job.getId());
 
-        // Transaction commit cả job, receipt và outbox.
+        // Transaction commits job, receipt, and outbox together.
         return created.originalHttpResult();
     }
 }
 ~~~
 
-`JobRepository.lockVisibleInTenant` giả định dùng **SELECT ... FOR UPDATE** trong cùng transaction. Mọi luồng **worker claim job, chuyển trạng thái và ghi effect** phải áp dụng khóa/CAS tương thích; nếu chỉ handler hủy dùng lock còn worker ghi tự do, hệ thống vẫn có race.
+`JobRepository.lockVisibleInTenant` assumes **SELECT ... FOR UPDATE** inside the same transaction. Every path for **worker job claiming, state transitions, and effect commits** must apply compatible locking/CAS; if only the cancellation handler locks while workers write freely, races remain.
 
-**Idempotency key cần unique constraint** đúng scope, dù handler đã khóa job để tuần tự hóa request hủy. `sameOriginalReason` tượng trưng cho **fingerprint request chuẩn hóa**, không chỉ so chuỗi khi body có thêm trường.
+**Idempotency keys require a unique constraint** on the exact scope, even though the handler locks the job to serialize cancel requests. `sameOriginalReason` represents a **canonicalized request fingerprint**, not merely string equality if the body contains extra fields.
 
-Nếu job `QUEUED`, cập nhật `CANCELLED` ngay chỉ đúng khi hệ thống **bảo đảm chưa có worker/effect nào claim trước** và nguồn hàng đợi sẽ bỏ qua thông điệp đến muộn. Với job `RUNNING`, đặt `CANCEL_REQUESTED` **không tự hủy thread**; worker phải đọc cờ và dừng an toàn.
+For `QUEUED` jobs, setting `CANCELLED` immediately is only valid if the system **guarantees no worker/effect has already claimed it** and the queue consumer ignores late-arriving messages. For `RUNNING` jobs, setting `CANCEL_REQUESTED` **does not kill the thread**; the worker must read the flag and stop safely.
 
-### 7.3. Worker kiểm tra trước bước có side effect
+### 7.3. Worker Checking Before Steps with Side Effects
 
 ~~~java
 @Service
@@ -414,21 +414,21 @@ class JobStepService {
             return;
         }
         if (job.getStatus() != JobStatus.RUNNING) {
-            return; // Worker cũ không được ghi khi job không RUNNING.
+            return; // Stale worker must not write when job is not RUNNING.
         }
 
-        reports.saveReportResult(jobId, data); // Cùng database transaction.
+        reports.saveReportResult(jobId, data); // Same database transaction.
         job.setStatus(JobStatus.SUCCEEDED);
         requests.markAcceptedAsTooLate(jobId);
     }
 }
 ~~~
 
-Đoạn code chỉ minh họa **commit báo cáo trong cùng database**. Nếu báo cáo gồm upload file object storage hay gửi email, `reports.saveReportResult` không thể tự làm toàn bộ side effect ngoài trở nên nguyên tử: cần các bước/operation riêng và đối soát. Việc đánh dấu `TOO_LATE` trong ví dụ là dành cho request hủy đã được chấp nhận nhưng **không kịp ngăn commit**; trường hợp một job chưa có cancellation request thì không có record nào cần đổi.
+This snippet illustrates **committing a report within the same database**. If the report involves uploading to object storage or sending emails, `reports.saveReportResult` cannot make external side effects atomic on its own: separate steps/operations and reconciliation are required. Marking `TOO_LATE` in the example applies to an accepted cancel request that **arrived too late to stop the commit**; if a job had no cancellation request, no record needs updating.
 
-### 7.4. Response khi quá muộn
+### 7.4. Response When Too Late
 
-Nếu worker đã xác nhận effect và job `SUCCEEDED`, hủy mới bị từ chối:
+If a worker already committed effects and the job is `SUCCEEDED`, a new cancel request is rejected:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -440,42 +440,42 @@ Cache-Control: no-store
   "title":"Conflict",
   "status":409,
   "code":"JOB_ALREADY_TERMINAL",
-  "detail":"Công việc đã hoàn tất; không thể hủy bằng thao tác này."
+  "detail":"The job has already completed; it cannot be cancelled via this operation."
 }
 ~~~
 
-Nếu user cần **xóa báo cáo đã tạo hoặc hoàn tiền đã thu**, API nên cung cấp **resource/workflow mới** được phân quyền, không tái sử dụng request hủy cũ với lời hứa sai về hoàn tác.
+If the user needs to **delete a generated report or refund a captured payment**, the API should expose a **new authorized resource/workflow**, rather than reusing the old cancel request with false promises of rollback.
 
-## 8. Bảo mật và quan sát khi hủy job
+## 8. Security and Observability During Job Cancellation
 
-Người có quyền **xem** job không mặc nhiên có quyền **hủy** nó. Worker hoặc API không được coi việc biết `jobId`/`cancellationId` là bằng chứng được phép thao tác.
+Someone authorized to **view** a job is not automatically authorized to **cancel** it. Workers and APIs must never treat knowing `jobId`/`cancellationId` as proof of permission.
 
-- **Xác thực và cách ly tenant:** GET job, POST yêu cầu hủy, GET cancellation request và các resource bù trừ đều kiểm tra principal/tenant từ nguồn đáng tin; dùng 404 trung tính để tránh dò ID ngoài phạm vi.
-- **Phân quyền theo hành động:** owner hủy export của mình; manager theo phạm vi; payment job có thể cần approval riêng. Kiểm tra lại cả khi replay key.
-- **Không tự ý hủy bằng link:** nếu representation có action `cancel`, đó chỉ là gợi ý UX; endpoint vẫn kiểm tra quyền, trạng thái và race.
-- **Chống lạm dụng:** giới hạn tần suất yêu cầu hủy/retry/poll, không để người dùng tạo vô hạn request mới gây tải worker; audit ai hủy, khi nào, lý do và kết quả.
-- **Bảo vệ kết quả:** receipt không lộ file URL, email người nhận, provider transaction ID hoặc thông tin của tenant khác; khi cần xem chi tiết đối soát, yêu cầu quyền riêng.
+- **Authentication and tenant isolation:** GET job, POST cancel request, GET cancellation request, and compensation resources all verify principal/tenant from a trusted source; return neutral 404s to avoid probing out-of-scope IDs.
+- **Action-level authorization:** owners cancel their own exports; managers within scope; payment jobs may require separate approval. Re-check permissions even on key replays.
+- **Do not blindly authorize via links:** if a representation includes a `cancel` action link, that is purely a UX hint; the endpoint still enforces permissions, state, and race checks.
+- **Abuse prevention:** rate-limit cancellation/retry/poll requests so users cannot flood workers with churn; audit who cancelled, when, why, and the outcome.
+- **Protect outcomes:** receipts must not leak file URLs, recipient emails, provider transaction IDs, or another tenant's data; viewing reconciliation details requires separate permissions.
 
-Theo dõi `jobId`, `cancelRequestId`, phase, thời điểm commit, provider outcome, `TOO_LATE`, **cancellation latency**, job `CANCEL_REQUESTED` tồn đọng, `OUTCOME_UNKNOWN` quá hạn và lỗi bù trừ. Đặt cảnh báo; không log token hay dữ liệu nhạy cảm.
+Track `jobId`, `cancelRequestId`, phase, commit timestamps, provider outcomes, `TOO_LATE`, **cancellation latency**, stuck `CANCEL_REQUESTED` jobs, overdue `OUTCOME_UNKNOWN` jobs, and compensation failures. Configure alerts; never log tokens or sensitive data.
 
-## 9. Kiểm thử các điểm tranh chấp thực tế
+## 9. Testing Real Contention Points
 
-| Ca | Điều kiện | Điều cần xác nhận |
+| Case | Condition | What to verify |
 |---|---|---|
-| T01 | Hủy trước khi worker claim | Job `CANCELLED`, worker không tạo effect |
-| T02 | Worker claim và hủy đến đồng thời | Có một thứ tự commit xác định; không có cả “hủy chắc chắn” và effect mới |
-| T03 | Job RUNNING, hủy trước checkpoint | Worker thấy cờ, dừng an toàn, receipt `COMPLETED` |
-| T04 | Effect đã commit trước khi hủy | Job vẫn phản ánh kết quả thật, request `TOO_LATE` hoặc 409 |
-| T05 | Provider timeout ngay sau khi đã nhận capture/email | `OUTCOME_UNKNOWN`, đối soát; không gửi lại với key mới |
-| T06 | Hai worker xử lý trùng event, một worker mất lease | Fencing/idempotency ngăn kết quả ghi trùng |
-| T07 | Retry cùng key sau khi mất HTTP response | Trả kết quả request cũ; không tạo cancellation request mới |
-| T08 | Cùng key, reason/payload khác | Lỗi fingerprint; không thay đổi job |
-| T09 | Tenant khác gửi jobId hoặc cancellationId | 404/ẩn theo policy; không làm lộ trạng thái |
-| T10 | Actor chỉ có quyền xem nhưng POST hủy | 403; job không bị sửa |
-| T11 | Cleanup artifact thất bại sau khi đã dừng worker | Không tuyên bố cleanup hoàn tất; retry/giám sát |
-| T12 | Cancellation được nhận, worker crash rồi chạy lại | Trạng thái/cờ hủy bền vững, không chạy tiếp bước không được phép |
+| T01 | Cancel before worker claims | Job becomes `CANCELLED`, worker creates no effects |
+| T02 | Worker claim and cancel arrive concurrently | One deterministic commit order; never both “cancelled for sure” and a new effect |
+| T03 | Job RUNNING, cancelled before checkpoint | Worker sees flag, stops safely, receipt becomes `COMPLETED` |
+| T04 | Effect committed before cancel | Job still reflects true outcome, request gets `TOO_LATE` or 409 |
+| T05 | Provider times out right after accepting capture/email | `OUTCOME_UNKNOWN`, reconciled; never resent with a new key |
+| T06 | Two workers process duplicate event, one loses lease | Fencing/idempotency prevents duplicate writes |
+| T07 | Retry same key after losing HTTP response | Returns original request result; no new cancel request created |
+| T08 | Same key, different reason/payload | Fingerprint error; job unchanged |
+| T09 | Another tenant sends jobId or cancellationId | 404/hidden per policy; state not leaked |
+| T10 | Read-only actor POSTs cancel | 403; job untouched |
+| T11 | Artifact cleanup fails after worker stopped | Does not claim cleanup finished; retried/monitored |
+| T12 | Cancellation accepted, worker crashes and restarts | Cancellation state/flag durable, prohibited steps never resume |
 
-### MockMvc: quyền và job đã kết thúc
+### MockMvc: Permissions and Terminal Jobs
 
 ~~~java
 @SpringBootTest
@@ -483,7 +483,7 @@ Theo dõi `jobId`, `cancelRequestId`, phase, thời điểm commit, provider out
 class JobCancellationApiTest {
     @Autowired MockMvc mvc;
 
-    UUID finishedJobId; // Fixture: SUCCEEDED ở tenant-a
+    UUID finishedJobId; // Fixture: SUCCEEDED in tenant-a
 
     @Test
     void terminalJobRejectsNewCancellation() throws Exception {
@@ -514,26 +514,26 @@ class JobCancellationApiTest {
 }
 ~~~
 
-Đây là **test minh họa**, cần fixture, quyền `cancel` thích hợp, các import và ProblemDetail mapper thực tế. `jwt()` của Spring Security Test không tự kiểm chứng chữ ký/issuer/audience token thật; cần thêm security integration test riêng. Test song song T02/T06 phải chạy trên **database và worker/queue gần production**, dùng barrier/fault injection ở đúng điểm claim/commit; một MockMvc test tuần tự không chứng minh được chống race.
+This is an **illustrative test**, needing fixtures, appropriate `cancel` permissions, imports, and a real ProblemDetail mapper. Spring Security Test's `jwt()` does not verify real token signatures, issuers, or audiences; add separate security integration tests. Concurrency tests T02/T06 must run against a **production-like database and worker/queue**, using barriers or fault injection right at claim/commit points; sequential MockMvc tests cannot prove race safety.
 
-## 10. Bài tập và checklist
+## 10. Exercise and Checklist
 
-**Bài tập:** job tạo hóa đơn gồm ba bước: (1) tính toán, (2) capture payment qua provider, (3) gửi email. Lập chính sách hủy nếu request đến **trước bước 1**, **đang gọi bước 2**, và **sau khi email được nhận**.
+**Exercise:** An invoice-generation job has three steps: (1) computation, (2) payment capture via a provider, (3) sending an email. Define the cancellation policy if the cancel request arrives **before step 1**, **while calling step 2**, and **after the email was accepted**.
 
-**Lời giải tham khảo:** trước khi claim, hủy nguyên tử job `QUEUED`, không bắt đầu bước nào; nếu bước tính toán đã chạy thì dừng ở checkpoint an toàn. Trong khi gọi provider, ghi `CANCEL_REQUESTED` nhưng **không tuyên bố CANCELLED**; nếu kết quả không rõ, chuyển `OUTCOME_UNKNOWN` và đối soát bằng reference/idempotency key. Nếu đã capture, cần refund/void theo một workflow riêng khi nghiệp vụ cho phép. Nếu email đã được provider nhận, không thể “thu hồi” email bằng việc xóa job; ghi nhận outcome thực và có thể gửi thông báo đính chính.
+**Reference solution:** Before claim, atomically cancel the `QUEUED` job so no steps start; if computation is running, stop at a safe checkpoint. While calling the provider, record `CANCEL_REQUESTED` without **declaring CANCELLED**; if the outcome is unclear, move to `OUTCOME_UNKNOWN` and reconcile using the business reference/idempotency key. If capture succeeded, trigger a separate refund/void workflow if allowed by business rules. If the email was accepted by the provider, deleting the job cannot “recall” the email; record the real outcome and optionally send a correction notice.
 
-**Checklist trước triển khai:**
+**Pre-implementation checklist:**
 
-- [ ] Hợp đồng phân biệt **request hủy đã nhận** và **job thực sự đã dừng**.
-- [ ] Có trạng thái `QUEUED`/`RUNNING`/`CANCEL_REQUESTED`/terminal và quy tắc chuyển nguyên tử.
-- [ ] Worker kiểm tra cờ hủy tại checkpoint; không coi interrupt là rollback.
-- [ ] Bước có effect đã xác định điểm commit và cách nhận biết kết quả **unknown**.
-- [ ] Có idempotency cho request hủy và cho external side effect; retry không tạo tác dụng phụ mới.
-- [ ] Có outbox, lease/fencing, reconciliation và bù trừ khi kiến trúc cần.
-- [ ] HTTP `202/201/200/409/401/403/404` và Problem Details được tài liệu hóa; `Location` dẫn tới resource theo dõi.
-- [ ] Phân quyền hủy khác quyền đọc, cách ly tenant và audit đầy đủ.
-- [ ] Test race claim-vs-cancel, crash, timeout provider, replay, cross-tenant và cleanup lỗi.
+- [ ] Contract distinguishes **cancellation request accepted** from **job actually stopped**.
+- [ ] States `QUEUED`/`RUNNING`/`CANCEL_REQUESTED`/terminal exist with atomic transition rules.
+- [ ] Workers check cancellation flags at checkpoints; never equate thread interruption with rollback.
+- [ ] Steps with side effects define commit points and how to detect **unknown** outcomes.
+- [ ] Idempotency exists for both cancellation requests and external side effects; retries never create new side effects.
+- [ ] Outbox, leases/fencing, reconciliation, and compensation exist where architecture requires.
+- [ ] HTTP `202/201/200/409/401/403/404` and Problem Details are documented; `Location` points to a tracking resource.
+- [ ] Cancel permission is distinct from read permission, with tenant isolation and full auditing.
+- [ ] Tests cover claim-vs-cancel races, crashes, provider timeouts, replays, cross-tenant attempts, and cleanup failures.
 
-**Tài liệu đọc thêm:** [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) (202, POST, GET, preconditions); [RFC 9457 — Problem Details](https://www.rfc-editor.org/rfc/rfc9457); [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.0).
+**Further reading:** [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) (202, POST, GET, preconditions); [RFC 9457 — Problem Details](https://www.rfc-editor.org/rfc/rfc9457); [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.0).
 
-**Kết luận:** hủy job bất đồng bộ là một **giao thức phối hợp trạng thái** giữa client, API, worker và các hệ thống có tác dụng phụ. Thiết kế đúng không hứa rollback những gì đã xảy ra; nó cho biết chính xác **đã nhận yêu cầu, đã dừng, quá muộn hay chưa rõ kết quả**, đồng thời ngăn bước mới bằng transaction/checkpoint và phục hồi bằng đối soát hoặc bù trừ khi cần.
+**Conclusion:** Cancelling an asynchronous job is a **state-coordination protocol** among the client, API, worker, and side-effecting systems. Proper design never promises to roll back what already happened; it accurately reports **accepted, stopped, too late, or unknown outcome**, prevents new steps via transactions/checkpoints, and recovers via reconciliation or compensation when necessary.

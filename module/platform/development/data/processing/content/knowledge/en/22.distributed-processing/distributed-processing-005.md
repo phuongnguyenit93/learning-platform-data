@@ -1,28 +1,28 @@
-# Chuyển dữ liệu giữa các nút (shuffle) và chi phí mạng
+# Data Transfer Between Nodes (Shuffle) and Network Cost
 
-Một hệ thống phân tích bán hàng đọc hàng triệu giao dịch từ nhiều máy. Mỗi máy có thể chuẩn hóa dữ liệu, lọc bản ghi lỗi và tính toán một số thống kê tại chỗ. Nhưng để tính tổng doanh thu theo `categoryCode`, mọi đóng góp thuộc cùng một danh mục cần được kết hợp đúng cách, dù ban đầu chúng nằm trên các máy khác nhau. Bước đưa dữ liệu đến những nút có trách nhiệm tổng hợp thường được gọi là **shuffle**.
+A sales analytics system reads millions of transactions across multiple machines. Each machine can normalize data, filter out invalid records, and compute some local statistics. Yet to compute total revenue by `categoryCode`, all contributions belonging to the same category must be combined properly, even though they originated on different machines. The step of moving data to the nodes responsible for aggregating it is commonly called a **shuffle**.
 
-Shuffle cho phép mở rộng các phép `groupBy`, `join`, `dedup` và sắp xếp trên nhiều nút. Đổi lại, nó có thể tạo ra lượng **network traffic**, serialization, disk spill, chờ truyền dữ liệu, cấp phát bộ nhớ và mất cân bằng tải lớn. Một pipeline có thêm 100 worker chưa chắc nhanh hơn khi mọi worker đều gửi dữ liệu qua mạng tới vài reducer quá tải.
+Shuffling lets `groupBy`, `join`, `dedup`, and sorting scale across machines. In return, it can generate heavy **network traffic**, serialization, disk spill, transfer wait times, memory allocation, and load imbalance. A pipeline with 100 extra workers is not necessarily faster if every worker ships data over the network to a few overloaded reducers.
 
-Trong chương **Xử lý phân tán** của module **DATA_PROCESSING**, bài học này hướng dẫn nhận biết shuffle, tính chi phí, chọn partitioning, giảm lượng dữ liệu phải chuyển và kiểm chứng kết quả. Các ví dụ liên hệ với chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections/Stream API, đồng thời giải quyết batch, streaming, state, cửa sổ thời gian, backpressure, lỗi và khôi phục.
+In the **Distributed Processing** chapter of the **DATA_PROCESSING** module, this lesson teaches how to recognize shuffles, calculate their cost, choose partitioning, cut data movement, and verify results. Examples tie back to normalization, filtering, transformation, grouping, joining, and aggregation with Java Collections/Stream API, while addressing batch, streaming, state, time windows, backpressure, failures, and recovery.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích shuffle là gì, vì sao nó thường xuất hiện ở các phép biến đổi **wide dependency** như repartition, groupByKey, distributed join và global sort.
-2. Phân biệt **phân vùng logic**, **truyền dữ liệu giữa các tiến trình** và **byte thực sự đi qua mạng**.
-3. Ước lượng số record, số byte, thông điệp và độ trễ shuffle từ kích thước dữ liệu, số khóa và số partition.
-4. Chọn hash partitioning/range partitioning và nhận diện **hot key**, partition lệch và skew.
-5. Dùng **map-side combine** hoặc partial aggregation để giảm shuffle cho những phép toán có thể gộp đúng.
-6. So sánh **repartition join**, **broadcast hash join**, **sort-merge join** và co-partitioned join theo chi phí mạng/bộ nhớ.
-7. Viết Java 17 mô phỏng hash shuffle và tính byte truyền giữa các nút, kiểm tra kết quả với/không local combine.
-8. Thiết kế backpressure, spill, checkpoint, retry và theo dõi performance khi shuffle lớn trong batch/streaming/phân tán.
-9. Kiểm chứng một tối ưu shuffle **không làm đổi kết quả nghiệp vụ**, kể cả với bản ghi trùng, tiền nhiều đơn vị, late event và phép tính không dễ hợp nhất.
+1. Explain what a shuffle is and why it typically arises in **wide-dependency** transformations such as repartition, `groupByKey`, distributed joins, and global sorts.
+2. Distinguish **logical partitioning**, **inter-process data transfer**, and **actual bytes crossing the network**.
+3. Estimate record counts, bytes, messages, and shuffle latency from data size, key count, and partition count.
+4. Choose hash/range partitioning and identify **hot keys**, skewed partitions, and skew.
+5. Use **map-side combine** or partial aggregation to shrink shuffles for operations that merge validly.
+6. Compare **repartition join**, **broadcast hash join**, **sort-merge join**, and co-partitioned join by network and memory cost.
+7. Write Java 17 code simulating hash shuffles and counting inter-node bytes transferred, comparing results with and without local combine.
+8. Design backpressure, spill, checkpoints, retries, and performance monitoring for large shuffles in batch/streaming/distributed systems.
+9. Verify that a shuffle optimization **never alters business results**, even with duplicate records, multiple currencies, late events, and non-trivial aggregations.
 
-## 2. Shuffle là gì?
+## 2. What Is a Shuffle?
 
-Giả sử có ba nút nguồn chứa các sự kiện:
+Suppose three source nodes hold events:
 
 ```text
 Node A: PHONE=1200, PHONE=300, BOOK=500, LAPTOP=2000
@@ -30,32 +30,32 @@ Node B: PHONE=700, BOOK=400, PHONE=-100, LAPTOP=300
 Node C: PHONE=1500, BOOK=100, LAPTOP=800, PHONE=200
 ```
 
-Hợp đồng là cộng `amountCents` theo **currency và category** sau khi đầu vào đã chuẩn hóa. Kết quả cuối phải là:
+The contract sums `amountCents` by **currency and category** after input normalization. The final result must be:
 
-| Nhóm | Số bản ghi | Tổng (cent) |
+| Group | Record Count | Total (cents) |
 |---|---:|---:|
-| `(USD, PHONE)` | 6 | 3.800 |
-| `(USD, BOOK)` | 3 | 1.000 |
-| `(USD, LAPTOP)` | 3 | 3.100 |
-| **Tổng** | **12** | **7.900** |
+| `(USD, PHONE)` | 6 | 3,800 |
+| `(USD, BOOK)` | 3 | 1,000 |
+| `(USD, LAPTOP)` | 3 | 3,100 |
+| **Total** | **12** | **7,900** |
 
-Không thể chỉ giữ ba báo cáo riêng của ba nút nếu người dùng cần một kết quả thống nhất theo nhóm. Phải có cơ chế đưa những bản ghi hoặc **kết quả cục bộ có thể gộp** về nơi chịu trách nhiệm cho từng khóa.
+You cannot keep three separate per-node reports if users need one unified summary per group. There must be a mechanism to move records—or **mergeable local results**—to wherever each key is finalized.
 
-### 2.1. Luồng logic của shuffle
+### 2.1. Logical Flow of a Shuffle
 
 ```mermaid
 flowchart LR
-    subgraph INPUT["Các nút nguồn"]
-      A[Node A: sự kiện nhiều nhóm]
-      B[Node B: sự kiện nhiều nhóm]
-      C[Node C: sự kiện nhiều nhóm]
+    subgraph INPUT["Source nodes"]
+      A[Node A: multi-group events]
+      B[Node B: multi-group events]
+      C[Node C: multi-group events]
     end
-    subgraph PART["Map / chuẩn hóa / chia partition"]
+    subgraph PART["Map / normalize / partition"]
       PA[Partition by group key]
       PB[Partition by group key]
       PC[Partition by group key]
     end
-    subgraph REDUCE["Các reducer chịu trách nhiệm theo khóa"]
+    subgraph REDUCE["Reducers owning keys"]
       R0[Reducer 0]
       R1[Reducer 1]
       R2[Reducer 2]
@@ -74,44 +74,44 @@ flowchart LR
     PC --> R2
 ```
 
-Các mũi tên trong hình biểu diễn **khả năng định tuyến theo khóa**, không có nghĩa mỗi nút gửi mọi record đến mọi reducer. Với **hash partitioning**, mỗi record có đúng một reducer đích theo hàm phân vùng đã chọn; những record cùng khóa phải tới **cùng reducer** để tổng hợp đúng.
+The arrows show **key-based routing possibilities**, not that every node sends every record to every reducer. Under **hash partitioning**, each record has one target reducer per the chosen partitioning function; records with the same key must reach the **same reducer** to aggregate properly.
 
-### 2.2. Shuffle không đồng nghĩa mọi byte đều qua mạng
+### 2.2. Shuffle Does Not Mean Every Byte Crosses the Network
 
-Nếu mapper và reducer đích chạy trên cùng một máy hoặc dữ liệu đã được phân vùng đúng, một phần dữ liệu có thể được xử lý **cục bộ**. Có hai chỉ số cần tách:
+If the mapper and target reducer run on the same machine, or data is already appropriately partitioned, part of the data can stay **local**. Separate two metrics:
 
-- **Shuffle logical bytes:** tổng byte của các record/partial record đi qua ranh giới repartition, bất kể đích gần hay xa.
-- **Cross-node network bytes:** phần byte thực sự cần đi qua mạng giữa các nút.
+- **Shuffle logical bytes:** total bytes of records/partials crossing the repartition boundary, whether near or remote.
+- **Cross-node network bytes:** bytes that actually traverse the network between nodes.
 
-Trên hệ thống thực tế, số byte mạng còn bao gồm framing, protocol, checksum, metadata, retry, compression, TLS, truyền lại gói và các bản sao do storage/shuffle service tạo ra. Không đồng nhất kích thước object Java với số byte Ethernet.
+In real systems, network bytes also include framing, protocol headers, checksums, metadata, retries, compression, TLS, packet retransmissions, and copies made by storage/shuffle services. Never equate Java object size with Ethernet bytes.
 
-## 3. Narrow dependency và wide dependency
+## 3. Narrow vs. Wide Dependencies
 
-Một số phép biến đổi có thể chạy trên từng partition mà **không cần chuyển dữ liệu giữa các partition**:
+Some transformations run per partition **without transferring data across partitions**:
 
-| Phép toán | Phụ thuộc thường gặp | Có thể tránh shuffle? |
+| Operation | Typical Dependency | Can Shuffle Be Avoided? |
 |---|---|---|
-| `map` chuẩn hóa mã, đổi kiểu | Narrow: mỗi record biến đổi độc lập | Thường có |
-| `filter` dữ liệu hợp lệ | Narrow | Thường có |
-| `flatMap` tách record | Thường narrow ở bước tạo record | Có, nếu không cần đổi partition |
-| Tổng hợp cục bộ trong một partition | Narrow | Có |
-| `groupBy(key)` toàn cụm | Wide nếu cùng key nằm nhiều partition | Chỉ tránh nếu dữ liệu đã co-partitioned phù hợp |
-| `distinct` toàn cụm | Thường wide | Có thể giảm bằng dedup cục bộ, nhưng vẫn cần xét trùng xuyên partition |
-| `join` hai bảng phân bố khác key | Wide | Có thể dùng broadcast hoặc co-partitioning |
-| Global sort | Wide/range partition + merge | Thường cần trao đổi dữ liệu |
-| Window aggregate theo key | Cần đưa cùng keyed state về owner | Có thể tránh shuffle mới nếu key partition đã phù hợp |
+| `map` (code normalization, type conversion) | Narrow: each record transforms independently | Usually yes |
+| `filter` valid records | Narrow | Usually yes |
+| `flatMap` splitting records | Usually narrow at emission | Yes, if partition need not change |
+| Local aggregation within one partition | Narrow | Yes |
+| Cluster-wide `groupBy(key)` | Wide if same key spans partitions | Only if already co-partitioned suitably |
+| Cluster-wide `distinct` | Usually wide | Can shrink via local dedup, yet cross-partition duplicates still require checks |
+| `join` two differently keyed tables | Wide | Possible via broadcast or co-partitioning |
+| Global sort | Wide/range partition + merge | Usually requires data exchange |
+| Keyed window aggregate | Must bring keyed state to owner | Can skip a new shuffle if key partitioning already matches |
 
-Tên API không tự cho biết sẽ có bao nhiêu shuffle. Một engine có thể hợp nhất nhiều operator, sử dụng partitioning đã biết hoặc chèn thêm exchange để đúng semantics. **Cần xem execution plan/physical plan và metric**, không suy luận chỉ từ tên hàm.
+An API name alone does not reveal how many shuffles happen. An engine can fuse operators, reuse known partitioning, or insert exchanges for semantic correctness. **Inspect the execution/physical plan and metrics**, never guess from method names alone.
 
-### Vì sao `Stream.groupingBy` trong Java không phải shuffle phân tán?
+### Why Java `Stream.groupingBy` Is Not a Distributed Shuffle
 
-`sales.stream().collect(Collectors.groupingBy(...))` tạo nhóm **trong một JVM**. Ngay cả `parallelStream()` cũng không tự biến thành hệ nhiều máy: nó phân chia công việc trong một tiến trình, rồi combine kết quả trong bộ nhớ.
+`sales.stream().collect(Collectors.groupingBy(...))` builds groups **inside one JVM**. Even `parallelStream()` does not create a multi-machine system: it splits work inside one process and combines results in memory.
 
-Trong hệ phân tán, việc gom nhóm đòi hỏi **định tuyến những partial kết quả từ nhiều tiến trình tới reducer thích hợp**, có serialization, communication, retry và commit. Java Collections giúp mô tả thuật toán nhóm/cục bộ, nhưng không thay thế tầng transport và điều phối phân tán.
+In distributed systems, grouping requires **routing partial results from multiple processes to the right reducers**, with serialization, communication, retries, and commits. Java Collections express local/grouping algorithms, not distributed transport and coordination.
 
-## 4. Chi phí shuffle gồm những gì?
+## 4. What Comprises Shuffle Cost?
 
-Nhìn từ một stage:
+Viewed from one stage:
 
 ```text
 T_shuffle ≈ T_serialize
@@ -123,100 +123,100 @@ T_shuffle ≈ T_serialize
           + T_queue_and_backpressure
 ```
 
-Các thành phần có thể **chồng lấn** khi engine pipeline nhiều bước, nên biểu thức trên là **bản đồ chi phí**, không phải phép cộng chính xác cho wall-clock latency. Thời gian hoàn thành một stage thường bị chi phối bởi reducer/chunk chậm nhất, không chỉ trung bình các nút.
+Components can **overlap** when an engine pipelines steps, making this a **cost map** rather than an exact sum of wall-clock latency. Stage completion time is usually governed by the slowest reducer/chunk, not the cluster mean.
 
-| Loại chi phí | Biểu hiện | Điều nên đo |
+| Cost Type | Symptom | What to Measure |
 |---|---|---|
-| Network bandwidth | Truyền quá nhiều bytes | Network receive/send bytes/s, cross-node shuffle bytes |
-| Network latency | Nhiều message nhỏ | Số request/fetch, RTT, connection reuse |
-| Serialization | Đóng gói từng record, encode string | CPU/record, bytes encoded, GC allocation |
-| Deserialization | Giải mã trên reducer | CPU, allocation, schema mismatch |
-| Sort / merge | Chuẩn bị reduce hoặc sort-merge join | Sort time, number of runs, reducer CPU |
-| RAM / buffer | Chứa output của mapper và input của reducer | Buffer bytes, queue depth, heap, RSS |
-| Spill disk | Bộ nhớ không đủ để sort/hash | Spill bytes, disk I/O, compaction |
-| Skew | Một reducer chứa phần lớn record | Max/median partition bytes, p99 task duration |
-| Retry/failure | Task mất kết quả shuffle và gửi lại | Retry count, duplicate fetch, failed blocks |
-| Checkpoint/state | Di chuyển state và snapshot | State bytes, checkpoint duration, restore time |
+| Network bandwidth | Transferring too many bytes | Network rx/tx bytes/s, cross-node shuffle bytes |
+| Network latency | Many tiny messages | Request/fetch counts, RTT, connection reuse |
+| Serialization | Packing each record, encoding strings | CPU/record, encoded bytes, GC allocation |
+| Deserialization | Decoding at reducer | CPU, allocation, schema mismatches |
+| Sort / merge | Preparing reduce or sort-merge join | Sort time, run counts, reducer CPU |
+| RAM / buffers | Holding mapper output and reducer input | Buffer bytes, queue depth, heap, RSS |
+| Disk spill | Insufficient RAM for sort/hash | Spill bytes, disk I/O, compaction |
+| Skew | One reducer receives most records | Max/median partition bytes, p99 task duration |
+| Retry/failure | Task loses shuffle output and resends | Retry count, duplicate fetches, failed blocks |
+| Checkpoint/state | Moving state and snapshots | State bytes, checkpoint duration, restore time |
 
-Một tối ưu **giảm network bytes** nhưng tăng quá nhiều CPU nén hoặc contention ở reducer chưa chắc giảm wall time. Phải xem cả **chi phí end-to-end**.
+An optimization that **cuts network bytes** while spiking compression CPU or reducer contention may fail to reduce wall time. Always evaluate **end-to-end cost**.
 
-## 5. Ước lượng lưu lượng trước khi shuffle
+## 5. Estimating Traffic Before Shuffling
 
-Ký hiệu:
+Notation:
 
-- `N`: số record cần chuyển sau lọc/chiếu cột.
-- `b_raw`: số byte trung bình của một record trong định dạng truyền.
-- `P`: số nút mapper hoặc partition nguồn.
-- `U_p`: số khóa khác nhau tại mapper `p`.
-- `b_partial`: byte một partial aggregate truyền đi.
-- `r_remote`: tỷ lệ dữ liệu được chuyển **qua mạng** thay vì tới reducer cục bộ.
+- `N`: records to transfer after filtering/projection.
+- `b_raw`: average wire-format bytes per raw record.
+- `P`: number of mapper nodes or source partitions.
+- `U_p`: distinct keys on mapper `p`.
+- `b_partial`: bytes per transmitted partial aggregate.
+- `r_remote`: fraction of data sent **over the network** rather than to a local reducer.
 
-Nếu không có combine:
+Without combine:
 
 ```text
 B_raw_shuffle ≈ N × b_raw
 B_raw_network ≈ B_raw_shuffle × r_remote
 ```
 
-Nếu thực hiện **map-side combine** có thể gộp:
+With mergeable **map-side combine**:
 
 ```text
-B_combined_shuffle ≈ (SUM theo p của U_p) × b_partial
+B_combined_shuffle ≈ (SUM over p of U_p) × b_partial
 ```
 
-Hai công thức giả định kích thước mã hóa tương đối ổn định và bỏ qua network framing/retry/compression. Nếu mỗi record có khóa khác nhau thì `SUM(U_p) ≈ N`; vì partial record thường lớn hơn raw record, combine **có thể tăng** lượng byte. Nếu mỗi mapper có nhiều triệu record nhưng chỉ vài chục khóa, combine có thể làm giảm shuffle rất mạnh.
+Both formulas assume stable encoding sizes and ignore network framing, retries, and compression. If every record has a distinct key, `SUM(U_p) ≈ N`; since a partial record is often larger than a raw record, combining **can increase** byte volume. If each mapper sees millions of records across only dozens of keys, combining can slash shuffle traffic dramatically.
 
-### 5.1. Ví dụ quy mô lớn
+### 5.1. Large-Scale Example
 
-Giả sử:
+Suppose:
 
 ```text
-100.000.000 raw records
-Mỗi record truyền khoảng 100 byte
-100 mapper, mỗi mapper có 1.000 khóa nhóm
-Partial SUM/COUNT mỗi khóa khoảng 32 byte
+100,000,000 raw records
+Each transmitted record ~100 bytes
+100 mappers, each mapper sees 1,000 group keys
+Partial SUM/COUNT per key ~32 bytes
 ```
 
-Khi đó, ước lượng rất thô:
+Very rough estimates:
 
 ```text
-Không combine:
-  100.000.000 × 100 B ≈ 10 GB logical shuffle
+Without combine:
+  100,000,000 × 100 B ≈ 10 GB logical shuffle
 
-Có combine:
-  100 × 1.000 × 32 B ≈ 3,2 MB logical shuffle
+With combine:
+  100 × 1,000 × 32 B ≈ 3.2 MB logical shuffle
 ```
 
-Chênh lệch lý thuyết rất lớn vì mỗi mapper đã biến nhiều record cùng khóa thành một bản `(sum,count)`. Nhưng nếu mapper có gần 1 triệu khóa riêng biệt, lợi ích giảm nhanh. Ngoài ra, combiner cần **state cục bộ**, CPU và RAM/spill của chính nó.
+The theoretical gap is huge because each mapper collapses many same-key records into one `(sum,count)` entry. Yet if each mapper sees nearly 1 million distinct keys, the gain shrinks fast. Furthermore, the combiner consumes its own **local state**, CPU, and RAM/spill.
 
-### 5.2. Không quên data locality
+### 5.2. Remember Data Locality
 
-Một luồng repartition được định tuyến theo key tới ba reducer đặt trên ba máy. Trong trường hợp cân bằng và vị trí ngẫu nhiên, một phần thông điệp có thể đã ở đúng máy; **cross-node bytes nhỏ hơn logical shuffle bytes**. Khi tự triển khai thuật toán, nên tính riêng:
+A repartition stream routes by key to three reducers on three machines. Under balanced placement, some messages are already on the right machine; **cross-node bytes are smaller than logical shuffle bytes**. When implementing simulations, track separately:
 
 ```text
-logicalShuffleBytes = sum(bytes của mọi thông điệp repartition)
-networkShuffleBytes = sum(bytes khi sourceNode != destinationNode)
+logicalShuffleBytes = sum(bytes of all repartition messages)
+networkShuffleBytes = sum(bytes where sourceNode != destinationNode)
 ```
 
-Thực tế có thể còn shuffle service bên ngoài máy, network copy cho spill hoặc tiered storage. Data locality phải được đo theo topology của engine và deployment.
+Real deployments may use external shuffle services, network copies for spill, or tiered storage. Measure data locality against your actual engine and deployment topology.
 
-## 6. Hash partitioning và range partitioning
+## 6. Hash Partitioning and Range Partitioning
 
-### 6.1. Hash partitioning
+### 6.1. Hash Partitioning
 
-Một cách phổ biến:
+Common pattern:
 
 ```text
 destinationPartition = floorMod(stableHash(groupKey), partitionCount)
 ```
 
-Với cùng `groupKey`, cùng hàm băm, cùng seed và cùng số partition, mọi bản ghi đến cùng partition. Đây là điều kiện tiện lợi để tính `SUM/COUNT` theo khóa, nhưng chưa chứng minh reducer cân bằng: nếu một khóa có 70% bản ghi, toàn bộ 70% có thể dồn vào một reducer.
+With identical `groupKey`, hash function, seed, and partition count, matching records land in the same partition. This enables per-key `SUM/COUNT`, yet does not prove balanced reducers: if one key holds 70% of records, all 70% hit one reducer.
 
-**Chuẩn hóa khóa trước khi partition:** `"Phone"`, `"PHONE"` và `" PHONE "` cần được coi là một nhóm nếu hợp đồng nghiệp vụ quy định. Nếu node A hash chuỗi thô còn node B hash chuỗi đã trim, các record cùng danh mục có thể đến những reducer khác nhau.
+**Normalize keys before partitioning:** `"Phone"`, `"PHONE"`, and `" PHONE "` must map to one group if business rules treat them identically. If node A hashes raw strings while node B hashes trimmed strings, matching categories route to different reducers.
 
-### 6.2. Range partitioning
+### 6.2. Range Partitioning
 
-Với sắp xếp theo `eventTime` hoặc `amount`, có thể chia partition theo khoảng giá trị:
+For sorting by `eventTime` or `amount`, partitions can split by value interval:
 
 ```text
 P0: timestamp < 10:00
@@ -224,17 +224,17 @@ P1: 10:00 <= timestamp < 11:00
 P2: timestamp >= 11:00
 ```
 
-Range partitioning hữu ích cho sort, range query và pruning, nhưng phân bố dữ liệu có thể lệch nặng nếu phần lớn event tập trung trong một giờ. Thường cần sampling/histogram hoặc lựa chọn ranh giới theo thực tế để cân bằng.
+Range partitioning aids sorting, range queries, and pruning, though distribution can skew heavily if most events cluster into one hour. Sampling/histograms or empirically chosen boundaries are often needed for balance.
 
-### 6.3. Đổi số partition không miễn phí
+### 6.3. Changing Partition Counts Is Not Free
 
-Nếu thay `partitionCount = 8` thành `16`, phần lớn khóa có thể chuyển owner. Trong batch, đó là một lần repartition lại. Trong streaming có keyed state, việc đổi số worker/partition cần **state migration/checkpoint/restore** và bảo toàn thứ tự/offset. Không được tự đổi modulus khi đang chạy rồi bỏ state của owner cũ.
+Changing `partitionCount = 8` to `16` remaps most keys' owners. In batch, that simply means repartitioning again. In stateful streaming, changing worker/partition counts requires **state migration/checkpoints/restores** while preserving ordering and offsets. Never flip the modulus live while dropping old owners' state.
 
-Hàm băm Java `String.hashCode()` ổn định theo hợp đồng của Java nhưng không phải định dạng partitioner xuyên ngôn ngữ/phiên bản hệ thống. Production cần định nghĩa rõ **byte encoding, hash algorithm, seed, null handling, key normalization, version** và kiểm chứng khả năng tương thích khi restore hoặc đọc lại output cũ.
+Java's `String.hashCode()` is deterministic per Java's spec, yet is not a cross-language/cross-system partitioner standard. Production requires defining **byte encoding, hash algorithm, seed, null handling, key normalization, and versioning**, plus verifying compatibility during restores or historical reads.
 
-## 7. Map-side combine và partial aggregation
+## 7. Map-Side Combine and Partial Aggregation
 
-Giả sử dữ liệu tại một mapper:
+Suppose a mapper sees:
 
 ```text
 PHONE +1200
@@ -243,58 +243,58 @@ PHONE -100
 BOOK  +500
 ```
 
-Nếu shuffle raw record, mapper gửi bốn thông điệp. Nếu tổng hợp cục bộ theo `(currency,category)`, có thể gửi:
+Shuffling raw records sends four messages. Combining locally by `(currency,category)` sends:
 
 ```text
 PHONE -> (count=3, sum=1400)
 BOOK  -> (count=1, sum=500)
 ```
 
-Reducer nhận các partial từ nhiều mapper rồi gộp thành kết quả cuối.
+The reducer receives partials from multiple mappers and merges them into the final result.
 
-### 7.1. Khi nào phép gộp là hợp lệ?
+### 7.1. When Is Merging Valid?
 
-| Phép tổng hợp | State cục bộ đúng để merge | Cảnh báo |
+| Aggregation | Sufficient Local State to Merge | Caveat |
 |---|---|---|
-| `COUNT` | Số lượng | Cần chống trùng theo hợp đồng trước khi đếm |
-| `SUM` | Tổng cùng đơn vị/currency | Kiểm tra overflow, tiền không cộng khác currency |
-| `AVG` | Cặp `(sum,count)` | Không lấy trung bình các AVG từng mapper |
-| `MIN/MAX` | Giá trị min/max cùng comparator | Quy tắc null/tie cần rõ |
-| `COUNT(DISTINCT)` chính xác | Set ID hoặc phân vùng dedup theo khóa | Cộng distinct count cục bộ sẽ đếm trùng |
-| `COUNT(DISTINCT)` xấp xỉ | Sketch có phép union phù hợp, ví dụ HLL | Chỉ khi nghiệp vụ chấp nhận sai số |
-| Median/p99 | Trạng thái quantile sketch có phép merge hoặc external sort | Không lấy trung bình các median |
-| Top-k | Candidate/top-k có chứng minh đủ để merge | Phải giữ tie-break và đúng yêu cầu top-k |
-| Chuỗi sự kiện/CEP | Partial match + thứ tự/timeout phù hợp | Không thể gộp bằng một SUM đơn giản |
+| `COUNT` | Count | Deduplicate per contract before counting |
+| `SUM` | Sum per unit/currency | Watch overflow; never add different currencies |
+| `AVG` | Pair `(sum,count)` | Never average each mapper's AVG |
+| `MIN/MAX` | Min/max under same comparator | Clarify null/tie rules |
+| Exact `COUNT(DISTINCT)` | ID set or key-partitioned dedup | Summing local distinct counts double-counts |
+| Approximate `COUNT(DISTINCT)` | Mergeable sketch, e.g., HLL | Only when business accepts error bounds |
+| Median/p99 | Mergeable quantile sketch or external sort | Never average medians |
+| Top-k | Provably sufficient local top-k candidates | Preserve tie-breakers and top-k validity |
+| Event sequences / CEP | Partial match + proper order/timeouts | Cannot collapse into a simple SUM |
 
-**Điều kiện nền tảng:** phép gộp phải có **state và phép combine đúng ngữ nghĩa**, thường mang tính kết hợp (*associative*). Với `long` không overflow, cộng số nguyên có tính kết hợp; với `double`, đổi thứ tự cộng có thể làm kết quả sai khác do floating-point rounding. Với `BigDecimal` có chính sách làm tròn từng partial, phải bảo đảm kết quả tương đương làm tròn cuối.
+**Foundational condition:** merging requires **semantically sufficient state and a valid combine operator**, usually *associative*. Non-overflowing `long` addition is associative; with `double`, changing addition order alters floating-point rounding. With `BigDecimal` rounded per partial, ensure equivalence to final rounding.
 
-### 7.2. Lọc và chiếu cột sớm
+### 7.2. Filter and Project Early
 
-Các bước trước shuffle nên loại những thông tin không cần cho reducer:
+Stages before a shuffle should strip unneeded information:
 
-- `filter` bản ghi sai hoặc không thuộc phạm vi yêu cầu **trước** khi truyền.
-- `map` chuyển payload lớn thành các trường dùng thật sự: `currency`, `category`, `amount`.
-- Dedup theo ID trong phạm vi an toàn; nếu ID trùng nằm nhiều partition vẫn cần giải quyết trùng toàn cục.
-- Partial combine cho `SUM/COUNT` khi số bản ghi cùng khóa đủ nhiều.
+- `filter` invalid or out-of-scope records **before** transmission.
+- `map` large payloads down to needed fields: `currency`, `category`, `amount`.
+- Deduplicate by ID within safe scopes; cross-partition duplicates still require global resolution.
+- Partial combine for `SUM/COUNT` when key repetition is high.
 
-Chỉ được loại cột nếu downstream không còn cần chúng: nếu cần chứng minh tính duy nhất theo `eventId`, đừng vứt ID trước khi hoàn thành dedup. Nếu một bản ghi bị correction/đổi nhóm, việc chỉ giữ tổng có thể khiến không thể rút đóng góp cũ khi xử lý streaming.
+Drop columns only when downstream no longer needs them: if uniqueness by `eventId` must be proven, never discard IDs before dedup finishes. If a record later undergoes a correction/group change, keeping only a sum can make retracting its old contribution impossible in streaming.
 
-### 7.3. `groupByKey` và `reduceByKey` khác về traffic
+### 7.3. `groupByKey` vs. `reduceByKey` Traffic
 
-Trong các hệ hỗ trợ chúng, `groupByKey` có xu hướng cần đưa **toàn bộ giá trị của khóa** về reducer; `reduceByKey` hoặc phép aggregate có combiner có thể giảm số record trước mạng. Tuy nhiên, engine có thể tự tối ưu một số trường hợp hoặc có lý do cần group toàn bộ giá trị.
+In engines supporting them, `groupByKey` tends to send **all values for a key** to reducers, while `reduceByKey` or combiner-backed aggregations collapse records before the network. Still, engines may optimize automatically or genuinely require all values.
 
-**Không mặc định mọi phép `groupingBy` được local combine đúng.** Muốn giữ tất cả giá trị để xuất danh sách, tính một thuật toán không merge được hoặc preserve ordering, việc nén về `sum` sẽ phá hợp đồng.
+**Never assume every `groupingBy` can safely local-combine.** If you need all values to emit a list, run a non-mergeable algorithm, or preserve ordering, collapsing to `sum` breaks the contract.
 
-## 8. Java 17: mô phỏng shuffle raw so với local combine
+## 8. Java 17: Simulating Raw Shuffle vs. Local Combine
 
-Đoạn mã sau dùng **ba mapper trên ba nút logic**, mỗi nút có danh sách bán hàng. Mỗi record được chuẩn hóa sẵn và tính theo cent cùng `currency=USD`. `GroupKey` gồm currency và category; hàm `Math.floorMod(key.hashCode(), reducerCount)` dùng để chọn reducer đích.
+The following code models **three mappers on three logical nodes**, each holding a sales list. Records are pre-normalized in cents with `currency=USD`. `GroupKey` pairs currency and category; `Math.floorMod(key.hashCode(), reducerCount)` picks the target reducer.
 
-Mô phỏng đo hai lựa chọn:
+The simulation measures two options:
 
-1. **Raw shuffle:** gửi mỗi `Sale` làm một thông điệp theo khóa.
-2. **Local combine:** trước khi gửi, mỗi mapper dùng `HashMap<GroupKey, Stats>` cộng `SUM` và `COUNT`, rồi gửi một partial cho mỗi khóa cục bộ.
+1. **Raw shuffle:** send each `Sale` as a keyed message.
+2. **Local combine:** before sending, each mapper aggregates `SUM` and `COUNT` in a `HashMap<GroupKey, Stats>`, then sends one partial per local key.
 
-Để so sánh đơn giản, kích thước truyền được tính theo **wire format giả định**: 4 byte framing + UTF-8 key + 8 byte amount; với partial có thêm 8 byte count. Byte ở đây là **kích thước mô phỏng**, không phải byte network được đo. Mã cũng đo phần có `sourceNode != destinationNode` để phân biệt logical shuffle và cross-node traffic.
+For straightforward comparison, transmitted size uses an **illustrative wire format**: 4-byte framing + UTF-8 key + 8-byte amount; partials add an 8-byte count. Byte counts here are **simulated sizes**, not real measured network bytes. The code also tracks `sourceNode != destinationNode` to distinguish logical shuffles from cross-node traffic.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -343,20 +343,20 @@ public class ShuffleAndCombineDemo {
                 || sale.category() == null
                 || sale.category().isBlank()) {
             throw new IllegalArgumentException(
-                    "Currency/category chưa chuẩn hóa");
+                    "Unnormalized currency/category");
         }
         return new GroupKey(sale.currency(), sale.category());
     }
 
     static int reducerFor(GroupKey key, int reducerCount) {
         if (reducerCount <= 0) {
-            throw new IllegalArgumentException("Số reducer phải dương");
+            throw new IllegalArgumentException("Reducer count must be positive");
         }
         return Math.floorMod(key.hashCode(), reducerCount);
     }
 
     static int encodedBytes(GroupKey key, boolean partial) {
-        // Mô hình wire format tự định nghĩa để so sánh.
+        // Custom wire-format model for comparison.
         String serializedKey = key.currency() + "|" + key.category();
         int keyBytes = serializedKey.getBytes(
                 StandardCharsets.UTF_8).length;
@@ -386,7 +386,7 @@ public class ShuffleAndCombineDemo {
                     Math.addExact(counters.remoteBytes, bytes);
         }
 
-        // Tượng trưng cho việc gửi message tới reducer.
+        // Represents sending a message to the reducer.
         destinations.computeIfAbsent(dest, ignored -> new HashMap<>())
                 .merge(key, stats, Stats::plus);
     }
@@ -394,9 +394,9 @@ public class ShuffleAndCombineDemo {
     static RunResult run(
             List<List<Sale>> nodes, boolean localCombine
     ) {
-        int reducerCount = nodes.size(); // Một reducer/nút trong demo.
+        int reducerCount = nodes.size(); // One reducer/node in demo.
         if (reducerCount == 0) {
-            throw new IllegalArgumentException("Thiếu nút nguồn");
+            throw new IllegalArgumentException("Missing source nodes");
         }
 
         Map<Integer, Map<GroupKey, Stats>> reducers =
@@ -427,8 +427,8 @@ public class ShuffleAndCombineDemo {
             }
         }
 
-        // Mỗi key thuộc đúng một reducer. Gộp các bản kết quả
-        // của reducer chỉ để hiển thị ở một tiến trình demo.
+        // Each key belongs to one reducer. Merging reducer maps
+        // here is solely for display inside a single-process demo.
         Map<GroupKey, Stats> result = new HashMap<>();
         for (Map<GroupKey, Stats> reducer : reducers.values()) {
             reducer.forEach((key, stats) ->
@@ -466,7 +466,7 @@ public class ShuffleAndCombineDemo {
             List<List<Sale>> nodes, int times
     ) {
         if (times <= 0) {
-            throw new IllegalArgumentException("times phải dương");
+            throw new IllegalArgumentException("times must be positive");
         }
         List<List<Sale>> copies = new ArrayList<>();
         for (List<Sale> node : nodes) {
@@ -484,7 +484,7 @@ public class ShuffleAndCombineDemo {
     ) {
         if (!raw.totals().equals(combined.totals())) {
             throw new AssertionError(
-                    "Shuffle và combine cho tổng khác nhau");
+                    "Raw shuffle and combine produced different totals");
         }
     }
 
@@ -500,7 +500,7 @@ public class ShuffleAndCombineDemo {
         if (!raw.totals().get(phone).equals(new Stats(6, 3800))
                 || !raw.totals().get(book).equals(new Stats(3, 1000))
                 || !raw.totals().get(laptop).equals(new Stats(3, 3100))) {
-            throw new AssertionError("Sai thống kê kỳ vọng");
+            throw new AssertionError("Expected statistics mismatch");
         }
 
         System.out.println("rawMessages="
@@ -537,7 +537,7 @@ public class ShuffleAndCombineDemo {
 }
 ```
 
-Kết quả tóm tắt với kích thước mã hóa đã định nghĩa:
+Summary output with the defined encoding sizes:
 
 ```text
 rawMessages=12
@@ -551,50 +551,50 @@ bigRawBytes=252000
 bigCombinedBytes=261
 ```
 
-Ở tập nhỏ, **combine gửi ít message hơn nhưng lại gửi nhiều byte hơn**: mỗi partial phải chứa cả `count` nên 9 thông điệp partial vẫn lớn hơn 12 thông điệp raw. Khi lặp lại tập dữ liệu theo cùng nhóm 1.000 lần, 12.000 record được gom thành đúng chín partial trên ba mapper, giảm từ 252.000 xuống 261 byte **theo mô hình wire format giả định**.
+On the small set, **combine sends fewer messages yet more bytes**: each partial must carry `count`, so 9 partial messages exceed 12 raw messages. When repeating the dataset 1,000 times with the same groups, 12,000 records collapse into nine partials across three mappers, dropping from 252,000 to 261 bytes **under the illustrative wire model**.
 
-Tổng của mỗi nhóm và số bản ghi sau combine **giữ nguyên**. Code còn tính `remoteBytes` khi source/destination khác nhau, nhưng không in sẵn giá trị vì điều này phụ thuộc hàm hash và topology đã chọn. Để nghiên cứu, có thể in thêm `raw.traffic().remoteBytes()` và `combined.traffic().remoteBytes()`.
+Group totals and counts remain **identical** after combining. The code also computes `remoteBytes` when source and destination differ, though it does not print it directly because that depends on the chosen hash and topology. For exploration, print `raw.traffic().remoteBytes()` and `combined.traffic().remoteBytes()`.
 
-### 8.1. Những giới hạn quan trọng của demo
+### 8.1. Important Demo Limitations
 
-- Đây là mô phỏng **trong một JVM**, không tạo socket hay chạy MapReduce/Spark/Flink. Byte là kích thước **wire format minh họa**, không phải kết quả đo throughput/CPU/network thực.
-- Mỗi record được xem là một đóng góp hợp lệ; không có `eventId`, nguồn không trùng và đã hoàn tất chuẩn hóa. Lặp lại record 1.000 lần trong ví dụ có nghĩa **1.000 sự kiện hợp lệ khác nhau về occurrence**, không phải replay trùng ID. Production phải dedup riêng nếu hợp đồng yêu cầu.
-- Java `record GroupKey` cung cấp `equals/hashCode` theo thành phần, nhưng định dạng partitioner xuyên máy cần đặc tả ổn định. Demo dùng `hashCode()` chỉ vì dễ tái lập **trong cùng mã Java**.
-- `Map.merge` với `Stats::plus` phù hợp với `COUNT` và `SUM` bằng số nguyên có `Math.addExact`. Không áp y nguyên cho `AVG`, median, top-k, distinct hoặc correction có thứ tự.
-- Map-side combine trong demo giữ tất cả khóa cục bộ trong `HashMap`; với số khóa rất lớn, phải tính memory/spill và giới hạn kích thước partial.
-- Dữ liệu minh họa cùng `USD` và đơn vị cent. Không cộng `USD` với `VND` nếu không có quy tắc chuyển đổi; `currency` phải nằm trong group key khi cần.
-- Phần `repeatEachNode` chỉ dùng để cho thấy mật độ lặp khóa ảnh hưởng đến lượng dữ liệu; không đo hiệu năng và không phản ánh mọi phân bố thật.
-- Cấu trúc `reducers` gom mọi state ở một tiến trình mô phỏng; hệ phân tán thật có dữ liệu trên nhiều máy, nhiều concurrent attempts và lỗi mạng.
-- Một hệ thống có thể dùng nén/chunk/frame khác, nên **lượng network bytes thực phải đo** và đối chiếu với traffic giả định trong bài.
+- This is a **single-JVM** simulation without sockets or MapReduce/Spark/Flink. Byte counts are **illustrative wire-format sizes**, not real throughput/CPU/network measurements.
+- Each record is treated as a valid contribution; there is no `eventId`, no duplicates, and normalization is complete. Repeating records 1,000 times means **1,000 distinct valid occurrences**, not duplicate ID replays. Production must deduplicate separately if required.
+- Java's `record GroupKey` derives `equals/hashCode` from its fields, yet cross-machine partitioners need a stable specification. The demo uses `hashCode()` only for reproducibility **within the same Java code**.
+- `Map.merge` with `Stats::plus` suits `COUNT` and integer `SUM` with `Math.addExact`. Do not apply verbatim to `AVG`, median, top-k, distinct, or ordered corrections.
+- Map-side combine in the demo holds all local keys in `HashMap`; with huge key counts, account for memory/spill and partial size caps.
+- Sample data shares `USD` and cents. Never add `USD` and `VND` without a conversion rule; keep `currency` in the group key when needed.
+- `repeatEachNode` merely illustrates how key-repetition density affects data volume; it does not measure performance or reflect every real distribution.
+- The `reducers` structure gathers all state in one simulating process; real distributed systems span machines, concurrent attempts, and network faults.
+- Real systems use distinct compression/chunking/framing, so **measure real network bytes** and reconcile against modeled traffic.
 
-## 9. Repartition join: khi nào hai phía phải shuffle?
+## 9. Repartition Join: When Must Both Sides Shuffle?
 
-Giả sử bảng `Orders(orderId, productId, amount)` nằm trên các worker theo ngày, còn bảng `Products(productId, category)` nằm trên các worker theo vùng lưu trữ.
+Suppose `Orders(orderId, productId, amount)` sits on workers by day, while `Products(productId, category)` sits on workers by storage region.
 
-Để join theo `productId`, nếu hai phía chưa cùng partitioning theo `productId`, một lựa chọn là:
+To join on `productId`, if neither side is partitioned by `productId`, one option is:
 
 ```text
-Orders  -- hash(productId) --> Join partition 0..P-1
+Orders   -- hash(productId) --> Join partition 0..P-1
 Products -- hash(productId) --> Join partition 0..P-1
 ```
 
-Với cách này, cả hai phía có thể phải chuyển dữ liệu. Chi phí truyền sơ bộ tỷ lệ với **kích thước dữ liệu cần join sau khi filter/project**, không nhất thiết là toàn bộ file gốc.
+Here, both sides may need to transfer data. Preliminary transfer cost scales with **the size of data remaining after filtering/projection**, not necessarily the full raw files.
 
-### 9.1. Co-partitioned join
+### 9.1. Co-Partitioned Join
 
-Nếu hai đầu vào đã được phân vùng cùng khóa, cùng hàm băm, cùng số partition và state/sort requirements phù hợp, engine **có thể** join cục bộ mà không cần full shuffle mới.
+If both inputs are already partitioned by the same key, same hash function, same partition count, and compatible state/sort guarantees, the engine **can** join locally without a fresh full shuffle.
 
-Nhưng co-partitioning chỉ giúp tránh **chuyển dữ liệu**: vẫn có chi phí đọc, build hash table, sort, xử lý dữ liệu lệch và fanout. Cũng phải kiểm tra các giả định về partition metadata, schema, null/collation và phiên bản partitioner.
+Co-partitioning only eliminates **data transfer**: reading, building hash tables, sorting, handling skew, and fan-out costs remain. Also verify partition metadata, schemas, null/collation rules, and partitioner versions.
 
-### 9.2. Broadcast hash join
+### 9.2. Broadcast Hash Join
 
-Nếu bảng `Products` rất nhỏ và được chuẩn hóa, có thể **phát bản sao** tới mỗi worker xử lý Orders:
+If `Products` is very small and normalized, **broadcast copies** to every worker processing Orders:
 
 ```mermaid
 flowchart LR
-    D[Products nhỏ] --> B1[Broadcast tới Worker 1]
-    D --> B2[Broadcast tới Worker 2]
-    D --> B3[Broadcast tới Worker 3]
+    D[Small Products] --> B1[Broadcast to Worker 1]
+    D --> B2[Broadcast to Worker 2]
+    D --> B3[Broadcast to Worker 3]
     A1[Orders shard 1] --> B1
     A2[Orders shard 2] --> B2
     A3[Orders shard 3] --> B3
@@ -603,52 +603,52 @@ flowchart LR
     B3 --> R3[Join output 3]
 ```
 
-Ưu điểm: tránh di chuyển bảng Orders lớn. Chi phí: gửi **bảng nhỏ tới nhiều worker**, giữ memory bản sao và làm mới khi bảng thay đổi.
+Benefit: avoids moving the large Orders table. Cost: sending the **small table to multiple workers**, holding copies in memory, and refreshing when the table updates.
 
-Nếu bảng tham chiếu có kích thước `D` byte và có `W` worker, ngân sách payload bản sao ở worker xấp xỉ `W × D` byte nếu mỗi worker giữ một bản đầy đủ, chưa tính overhead/cache/serialization. Network broadcast có thể được tối ưu theo cây, dùng caching hoặc locality; không mặc định mọi byte đến từ một máy theo một đường.
+If the reference table is `D` bytes across `W` workers, total payload memory across workers is roughly `W × D` bytes when each holds a full copy, excluding object/cache/serialization overhead. Network broadcast can use tree distribution, caching, or locality; do not assume every byte streams point-to-point from one machine.
 
-Broadcast chỉ phù hợp khi **bảng nhỏ thật sự** so với bộ nhớ và được version nhất quán. Một bảng “chỉ 1 GB” có thể không nhỏ nếu có hàng trăm worker, mỗi worker có ít RAM hoặc đang giữ keyed state lớn.
+Broadcast suits only **truly small tables** relative to RAM with consistent versioning. A "small 1 GB" table is not small across hundreds of workers with tight RAM or large existing keyed state.
 
-### 9.3. Sort-merge join và hash join
+### 9.3. Sort-Merge Join vs. Hash Join
 
-| Phương án | Điều kiện/chi phí nổi bật | Thường dùng khi |
+| Strategy | Notable Conditions / Costs | Typical Use Case |
 |---|---|---|
-| Repartition hash join | Có thể shuffle cả hai phía, build/probe hash table | Nhiều dữ liệu, key distribution tương đối phù hợp |
-| Broadcast hash join | Chuyển bảng nhỏ, tốn RAM nhân theo worker | Một phía đủ nhỏ, phía lớn nên giữ tại chỗ |
-| Sort-merge join | Shuffle/range or hash repartition, sort rồi merge | Đầu vào lớn, sort/spill có lợi hoặc đã được sắp |
-| Co-partitioned join | Hạn chế shuffle mới, nhưng cần matching partition metadata | Cả hai phía cùng key/partitioning từ trước |
+| Repartition hash join | May shuffle both sides, build/probe hash table | Large data, reasonably balanced keys |
+| Broadcast hash join | Ships small table, RAM scales by worker count | One side small enough; large side stays put |
+| Sort-merge join | Range/hash repartition, sort then merge | Large inputs where sort/spill helps or inputs are pre-sorted |
+| Co-partitioned join | Avoids new shuffle, needs matching partition metadata | Both sides already share key/partitioning |
 
-**Chọn join strategy sau khi hiểu cardinality.** Nếu Products có hai dòng cho cùng productId ngoài hợp đồng, mỗi order có thể nhân đôi sau join dù không có shuffle sai. Giảm network bytes không sửa lỗi dữ liệu nhiều-nhiều.
+**Pick join strategies after checking cardinality.** If `Products` unexpectedly holds two rows for the same `productId`, every matching order duplicates even without a broken shuffle. Cutting network bytes does not fix unintended many-to-many data.
 
-## 10. Data skew và hot key: nguyên nhân reducer chậm nhất
+## 10. Data Skew and Hot Keys: Why One Reducer Lags
 
-Hash partitioning đưa **mọi record của cùng một khóa** về cùng reducer. Nếu một danh mục chiếm 60% tổng event, reducer giữ khóa đó phải xử lý phần lớn dữ liệu. Những reducer khác có thể hoàn thành sớm, nhưng stage vẫn chờ reducer chậm nhất.
+Hash partitioning routes **all records of the same key** to the same reducer. If one category accounts for 60% of events, the reducer owning that key processes most of the data. Other reducers finish early while the stage waits on the slowest one.
 
 ```text
-Reducer 0: 70.000.000 records   <-- hot partition
-Reducer 1:  8.000.000 records
-Reducer 2: 12.000.000 records
-Reducer 3: 10.000.000 records
+Reducer 0: 70,000,000 records   <-- hot partition
+Reducer 1:  8,000,000 records
+Reducer 2: 12,000,000 records
+Reducer 3: 10,000,000 records
 ```
 
-**Tăng từ 4 lên 40 reducer không tự chia nhỏ một khóa nóng** nếu partitioner vẫn gán toàn bộ một khóa cho đúng một reducer. Nó có thể chỉ tạo thêm nhiều partition gần rỗng.
+**Scaling from 4 to 40 reducers does not split a hot key** if the partitioner still maps the whole key to one reducer. It may only create many nearly empty partitions.
 
-### 10.1. Nhận biết skew
+### 10.1. Detecting Skew
 
-Đo theo từng partition/task:
+Measure per partition/task:
 
-- Record count và bytes gửi/nhận.
-- Thời gian chờ shuffle fetch, CPU time và wall time.
-- Số khóa riêng biệt và kích thước state lớn nhất mỗi khóa.
-- Disk spill bytes, GC và peak memory.
-- Tỷ lệ `maxPartitionBytes / medianPartitionBytes`.
-- Top khóa nóng theo sampling/sketch hoặc metric an toàn cardinality.
+- Record counts and bytes sent/received.
+- Shuffle fetch wait time, CPU time, and wall time.
+- Distinct key count and largest state size per key.
+- Disk spill bytes, GC, and peak memory.
+- `maxPartitionBytes / medianPartitionBytes` ratio.
+- Top hot keys via sampling/sketches or cardinality-safe metrics.
 
-Không dùng mỗi giá trị **trung bình toàn cụm**: một reducer 70 triệu record có thể bị che bởi 39 reducer nhàn rỗi.
+Never rely solely on **cluster-wide averages**: one 70-million-record reducer is masked by 39 idle ones.
 
-### 10.2. Salting khóa nóng cho phép SUM/COUNT
+### 10.2. Hot-Key Salting for `SUM/COUNT`
 
-Đối với phép aggregate có thể gộp, có thể thêm một **salt/shard** cho khóa nóng ở stage cục bộ:
+For mergeable aggregations, append a **salt/shard** to hot keys at the local stage:
 
 ```text
 PHONE, shard=0 -> partial 1
@@ -656,64 +656,64 @@ PHONE, shard=1 -> partial 2
 PHONE, shard=2 -> partial 3
 PHONE, shard=3 -> partial 4
 
-Final reduce theo PHONE:
+Final reduce by PHONE:
   SUM(partial sums), SUM(partial counts)
 ```
 
-Nhờ vậy, một key nóng được phân bố qua nhiều partial worker, sau đó final reducer chỉ gộp vài partial thay vì đọc hàng chục triệu raw record. Nhưng:
+A hot key spreads across multiple partial workers, and the final reducer merges just a few partials instead of reading tens of millions of raw records. However:
 
-- Phải có **hai cấp tổng hợp**, không bỏ bước final combine.
-- Cần đảm bảo mỗi record góp vào đúng một shard ở giai đoạn đầu.
-- Thêm salt làm tăng số khóa trung gian và state; giá trị salt phải có hợp đồng ổn định.
-- Với `distinct`, median hay phép không merge được, phải chọn state/thuật toán khác.
-- Nếu shard dựa vào ID nhưng nguồn replay có duplicate, vẫn phải dedup theo hợp đồng.
+- **Two-stage aggregation** is mandatory; never omit the final combine.
+- Ensure every record contributes to exactly one shard in stage one.
+- Salting increases intermediate keys and state; salt values need a stable contract.
+- For `distinct`, median, or non-mergeable ops, pick another state/algorithm.
+- If sharding by ID while source replays contain duplicates, dedup per contract still applies.
 
-### 10.3. Salting join không giống salting aggregate
+### 10.3. Join Salting Differs from Aggregate Salting
 
-Nếu hai phía join cùng được gán salt **độc lập**, một cặp cần ghép có thể nhận salt khác và **bị mất match**. Với một khóa hot trong join một-nhiều, chiến lược có thể là chia phía lớn thành nhiều shard và **nhân bản có kiểm soát phía nhỏ** đến các shard cần thiết, rồi dedup output đúng. Nhân bản dữ liệu giúp phân tải nhưng **tăng network và RAM**; nếu join thực sự nhiều-nhiều có fanout `m × n`, không thuật toán repartition nào có thể giảm số kết quả bắt buộc nếu vẫn giữ đầy đủ semantics.
+If both sides of a join are salted **independently**, matching pairs can receive different salts and **miss each other**. For a hot key in a one-to-many join, you can shard the large side and **controlled-replicate the small side** to those shards, then deduplicate outputs properly. Replication balances load yet **increases network and RAM**; if a true many-to-many join has `m × n` fan-out, no repartitioning trick removes the required output volume under full semantics.
 
-## 11. Chọn số reducer và kích thước partition
+## 11. Choosing Reducer Count and Partition Size
 
-Số reducer quá ít:
+Too few reducers:
 
-- Mỗi reducer nhận nhiều byte, tăng RAM/spill và chậm straggler.
-- Hot key càng nổi bật.
-- Khó khai thác CPU/network của nhiều node.
+- Each reducer receives many bytes, increasing RAM/spill and straggler delays.
+- Hot keys stand out more severely.
+- Harder to utilize multi-node CPU/network.
 
-Số reducer quá nhiều:
+Too many reducers:
 
-- Nhiều task rỗng hoặc rất nhỏ, scheduler/metadata overhead tăng.
-- Nhiều shuffle blocks và request fetch nhỏ.
-- Tăng file nhỏ, checkpoint metadata và chi phí điều phối.
-- Các kết quả partial cần merge thêm nhiều lần, có thể tăng state/CPU.
+- Many empty or tiny tasks; scheduler/metadata overhead climbs.
+- Many small shuffle blocks and fetch requests.
+- More small files, checkpoint metadata, and coordination cost.
+- Partial results merge across more steps, potentially adding state/CPU.
 
-### Heuristic mở đầu
+### Starting Heuristic
 
-Một cách chọn số reducer theo **byte mục tiêu mỗi partition**:
+One way to pick a candidate reducer count from **target bytes per partition**:
 
 ```text
 P_candidate ≈ ceil(totalShuffleBytes / targetBytesPerPartition)
 ```
 
-Ví dụ sau khi filter và project còn `40 GiB` logical shuffle, mục tiêu `256 MiB`/partition:
+For example, if `40 GiB` of logical shuffle remains after filtering/projection, targeting `256 MiB`/partition:
 
 ```text
 40 GiB / 256 MiB = 160 partitions
 ```
 
-**160 chỉ là ứng viên để benchmark**, không phải cấu hình tối ưu. Cần xét số slot thực, memory/reducer, phân bố khóa, mức spill, shuffle fetch overhead và năng lực sink. Nếu một khóa đã chiếm 20 GiB, `160` partition hash vẫn có thể tồn tại một reducer giữ gần 20 GiB vì key đó.
+**160 is only a benchmark candidate**, not an optimal config. Factor in real slots, memory/reducer, key distribution, spill levels, shuffle fetch overhead, and sink capacity. If one key alone occupies 20 GiB, even `160` hash partitions still leave one reducer holding nearly 20 GiB for that key.
 
-### Chọn theo độ lệch chứ không chỉ số lượng
+### Choose by Skew, Not Just Count
 
-Nên quan sát **p50/p95/p99/max partition bytes**. Một tập dữ liệu 40 GiB phân bố đều khác hoàn toàn 40 GiB trong đó một key chiếm 60%. Có thể dùng adaptive partition coalescing, skew splitting hoặc salting **nếu framework và ngữ nghĩa phép tính hỗ trợ**.
+Inspect **p50/p95/p99/max partition bytes**. A uniform 40 GiB dataset behaves completely differently from 40 GiB where one key takes 60%. Use adaptive partition coalescing, skew splitting, or salting **when supported by the framework and computation semantics**.
 
-## 12. Compression, batching, serialization và spill
+## 12. Compression, Batching, Serialization, and Spill
 
-### 12.1. Compression là đổi CPU lấy network/disk
+### 12.1. Compression Trades CPU for Network/Disk
 
-Nén các khối shuffle có thể giảm byte truyền mạng nhưng tiêu tốn CPU nén/giải nén và đôi khi RAM buffer. Khi network là bottleneck, lợi ích có thể lớn; khi CPU đã bão hòa, thêm nén có thể làm stage chậm hơn.
+Compressing shuffle blocks shrinks network bytes yet spends CPU compressing/decompressing and sometimes extra RAM buffers. When the network bottlenecks, gains can be large; when CPU is saturated, adding compression can slow the stage.
 
-Đo:
+Measure:
 
 ```text
 compressionRatio = uncompressedBytes / compressedBytes
@@ -722,117 +722,117 @@ Network transfer time saved
 Decompression throughput
 ```
 
-Không kết luận dựa vào tỉ lệ nén của một mẫu nhỏ nếu dữ liệu thật có payload đã nén, chuỗi ngắn, phân bố entropy khác nhau hoặc batch thay đổi.
+Never generalize from a small sample's compression ratio if real data contains pre-compressed payloads, short strings, shifting entropy, or changing batch sizes.
 
-### 12.2. Nhiều message nhỏ
+### 12.2. Many Tiny Messages
 
-Truyền 10 triệu record qua 10 triệu request riêng lẻ thường tốn framing/connection/latency hơn truyền qua block được batch hợp lý. Nhưng block quá lớn lại cần buffer RAM, tăng latency đến bản ghi cuối và làm retry tốn kém.
+Sending 10 million records in 10 million individual requests incurs far more framing/connection/latency overhead than sending reasonably batched blocks. Overly large blocks, however, require RAM buffers, raise tail latency for the last records, and make retries expensive.
 
-Vì vậy, cần chọn:
+Configure:
 
-- Kích thước block/batch theo **byte và số record**.
-- Giới hạn **max wait** để lưu lượng thấp không đợi đủ block.
-- Giới hạn số block/request **in flight**.
-- Hạn mức byte outstanding giữa mapper, shuffle service và reducer.
+- Block/batch sizes by both **bytes and record count**.
+- **Max wait** bounds so low-traffic streams do not stall waiting to fill blocks.
+- Caps on **in-flight** blocks/requests.
+- Outstanding byte quotas across mappers, shuffle service, and reducers.
 
-### 12.3. Spill khi không đủ RAM
+### 12.3. Spill When RAM Is Insufficient
 
-Một reducer cần sort/hợp nhất dữ liệu nhiều hơn ngân sách RAM có thể ghi các run/bucket ra đĩa rồi merge lại. Spill giúp tránh OOM nhưng tạo I/O bổ sung, file tạm và chi phí khôi phục.
+A reducer sorting or merging more data than its RAM budget can write runs/buckets to disk and merge them later. Spill prevents OOM at the cost of extra I/O, temp files, and recovery complexity.
 
-**Không cấm spill bằng cách tăng heap vô hạn.** Đo spill bytes, số lần spill, read/write bandwidth và thời gian sort; đặt giới hạn heap/state để bảo vệ workload khác. Với object storage hoặc remote shuffle, spill cũng có thể tạo thêm traffic mạng.
+**Never forbid spill by raising heap indefinitely.** Measure spill bytes, spill counts, disk bandwidth, and sort time; bound heap/state to protect co-located workloads. With object storage or remote shuffle, spill can also add network traffic.
 
-## 13. Batch, streaming và xử lý phân tán khác nhau
+## 13. Differences Across Batch, Streaming, and Distributed Execution
 
-### 13.1. Batch hữu hạn
+### 13.1. Bounded Batch
 
-Với batch, input có thể được chia thành file/partition bất biến. Một flow điển hình:
+In batch, inputs divide into immutable files/partitions. A typical flow:
 
 ```text
 Read -> filter/project -> local combine
-     -> shuffle theo groupKey
+     -> shuffle by groupKey
      -> final reduce
-     -> commit các partition output
+     -> commit output partitions
 ```
 
-Điểm cần thiết kế:
+Design considerations:
 
-- Có thể đọc file một lượt, tạo partial theo partition rồi shuffle.
-- Nếu thất bại, retry một task có thể phát lại shuffle block; reducer/output phải giữ đúng semantics.
-- Kết quả final chỉ công bố từ tập partition/unit đã commit nhất quán.
-- Sort/shuffle có thể spill ra disk, cần kiểm soát file tạm và nguồn để replay.
-- Phải xác minh các bản ghi không bị drop khi filter và không bị tính trùng khi retry.
+- Read files in one pass, build per-partition partials, then shuffle.
+- On failure, retrying a task may re-emit shuffle blocks; reducers/outputs must uphold semantics.
+- Final results publish only from a consistent committed partition/unit set.
+- Sort/shuffle may spill to disk; manage temp files and source replayability.
+- Verify no records are dropped in filters or double-counted on retries.
 
-### 13.2. Streaming có trạng thái
+### 13.2. Stateful Streaming
 
-Với streaming, việc repartition theo key đưa các event cùng khóa đến keyed state owner. Các stream cần join thường phải **keyBy cùng khóa**, nhưng:
+In streaming, keyed repartitioning routes events to keyed state owners. Streams being joined typically must **`keyBy` the same key**, yet:
 
-- Các source partition có thể giao event không đúng thứ tự event time.
-- Watermark và allowed lateness quyết định khi dọn state cửa sổ/join.
-- Hot key có thể làm một task quá tải và giữ watermark của toàn stage.
-- Backpressure tại shuffle receiver có thể khiến upstream chậm lại và backlog tăng trong broker.
-- Checkpoint cần lưu keyed state cùng source positions/timer; khi rescale cần di chuyển state.
+- Source partitions can deliver events out of event-time order.
+- Watermarks and allowed lateness decide when window/join state is evicted.
+- Hot keys can overload one task and hold back the stage's watermark.
+- Backpressure at shuffle receivers slows upstream and builds broker backlog.
+- Checkpoints must persist keyed state alongside source positions/timers; rescaling requires migrating state.
 
-**Shuffle không tự sửa dữ liệu đến muộn hoặc replay.** Một event nhận sau watermark final cần theo late-data policy; một event trùng ID cần dedup/idempotency. Số byte truyền mạng ít hơn không chứng minh trạng thái xử lý đúng.
+**Shuffling does not fix late data or replays.** Events arriving past final watermarks follow late-data policies; duplicate IDs need dedup/idempotency. Fewer network bytes never prove processing correctness.
 
-### 13.3. Distributed execution và remote shuffle
+### 13.3. Distributed Execution and Remote Shuffle
 
-Trong cụm nhiều máy, cần xét:
+In multi-node clusters, evaluate:
 
-- Tốc độ network tổng và băng thông giữa rack/zone.
-- Số connection và request fetch của các reducer.
-- Shuffle service dùng local disk, shared storage hay remote object store.
-- Vị trí dữ liệu và topology: cross-node/cross-rack/cross-zone transfer có chi phí khác nhau.
-- Network retry sau task failure; task speculative có thể tạo duplicate work.
-- Chính sách autoscaling: thêm worker có thể kéo thêm broadcast copies và state transfer.
+- Aggregate network speed and inter-rack/inter-zone bandwidth.
+- Connection counts and reducer fetch requests.
+- Whether shuffle services use local disk, shared storage, or remote object stores.
+- Data placement and topology: cross-node/cross-rack/cross-zone transfers have different costs.
+- Network retries after task failures; speculative tasks can produce duplicate work.
+- Autoscaling effects: adding workers increases broadcast copies and state transfers.
 
-**Đừng đặt toàn bộ shuffle traffic vào một công thức “N × record bytes” rồi tuyên bố đó là network bill.** Phải kiểm tra số byte thực trên transport/cloud, replication, compression, storage tier và retry theo triển khai.
+**Do not plug all shuffle traffic into a naive "`N × record bytes`" formula and call it your network bill.** Inspect actual transport/cloud bytes, replication, compression, storage tiers, and retries per deployment.
 
-## 14. Backpressure và ngân sách tài nguyên cho shuffle
+## 14. Backpressure and Resource Budgets for Shuffles
 
-Giả sử mỗi mapper có thể tạo `10.000 record/s` nhưng tổng receiver chỉ xử lý `6.000 record/s`. Queue giữa chúng sẽ tăng nếu nguồn tiếp tục phát hết tốc lực.
+Suppose each mapper produces `10,000 records/s` while total receivers handle `6,000 records/s`. Intermediate queues grow if sources keep pushing at full speed.
 
 ```text
 backlogGrowth ≈ inputRate - outputRate
-              = 4.000 record/s
+              = 4,000 records/s
 ```
 
-Nếu buffer còn `20.000 record`, thời gian đầy lý tưởng khoảng `5 giây` nếu không giảm nguồn. Tăng buffer lên 200.000 chỉ đẩy mốc đầy ra khoảng 50 giây; nó không tạo thêm công suất reducer.
+With `20,000 records` of buffer space, it fills ideally in `5 seconds` without upstream throttling. Increasing the buffer to 200,000 merely delays filling to 50 seconds; it adds zero reducer capacity.
 
-Một hệ shuffle an toàn cần:
+A safe shuffle system needs:
 
-1. Giới hạn **số block/record outstanding** và **byte outstanding** ở mapper.
-2. Giới hạn số fetch/request đang chạy ở reducer.
-3. Backpressure khi reducer không đủ năng lực, không queue vô hạn trong JVM.
-4. Spill hoặc durable queue khi cần hấp thụ burst dài; có quota và kế hoạch dọn.
-5. Theo dõi queue wait, network lag, spill, GC và watermark lag (nếu streaming).
-6. Chống retry storm khi mạng hoặc shuffle service lỗi, có backoff và giới hạn attempt.
+1. Limits on **outstanding blocks/records** and **outstanding bytes** at mappers.
+2. Limits on concurrent fetches/requests at reducers.
+3. Backpressure when reducers saturate, never unbounded JVM queues.
+4. Spill or durable queues to absorb long bursts, with quotas and cleanup plans.
+5. Monitoring for queue wait, network lag, spill, GC, and watermark lag (in streaming).
+6. Retry-storm protection with backoff and attempt caps on network/shuffle errors.
 
-Trong pipeline có nhiều stage, cần bảo đảm **backpressure lan qua toàn tuyến**. Giới hạn một queue không đủ nếu một stage trước còn giữ hàng trăm nghìn task `Future` hoặc bản sao payload chưa được tính vào ngân sách.
+In multi-stage pipelines, ensure **backpressure propagates end-to-end**. Bounding one queue is futile if an earlier stage still holds hundreds of thousands of `Future` tasks or unbudgeted payload copies.
 
-### Chi phí kết quả cũng có thể là nút nghẽn
+### Output Cost Can Also Be the Bottleneck
 
-Shuffle nhanh nhưng reducer tạo 100 triệu dòng output để ghi database chỉ cho 10.000 dòng/s thì toàn pipeline vẫn chậm. Phải đo **tốc độ commit thực** của sink và dùng cơ chế idempotent/transaction. Đừng ack nguồn trước khi dữ liệu đã được lưu bền vững theo bảo đảm đã chọn.
+Even with a fast shuffle, if reducers emit 100 million output rows into a database capped at 10,000 rows/s, the pipeline stays slow. Measure **actual sink commit speed** and use idempotent/transactional writes. Never ack the source before data is durably stored per your chosen guarantee.
 
-## 15. Đúng kết quả trước và sau tối ưu
+## 15. Correctness Before and After Optimization
 
-Một tối ưu tốt phải bảo toàn **ngữ nghĩa**, không chỉ giảm traffic.
+A good optimization preserves **semantics**, not just traffic.
 
-### 15.1. Bất biến cho SUM/COUNT
+### 15.1. Invariants for `SUM/COUNT`
 
-Nếu mọi event hợp lệ được tính đúng một lần:
+When every valid event counts once:
 
 ```text
 finalSum(group)
-  = SUM(amountCents của các event có groupKey đó)
+  = SUM(amountCents of events with that groupKey)
 
 finalCount(group)
-  = COUNT(event hợp lệ có groupKey đó)
+  = COUNT(valid events with that groupKey)
 
-SUM theo group của finalCount = số event hợp lệ
-SUM theo group của finalSum = tổng tiền hợp lệ
+SUM across groups of finalCount = valid event count
+SUM across groups of finalSum   = valid total amount
 ```
 
-So:
+Compare:
 
 ```text
 Sequential exact baseline
@@ -842,204 +842,204 @@ Raw shuffle
 Local combine + shuffle + final combine
 ```
 
-Khi có nhiều currency, **đối chiếu theo currency**, không cộng một tổng vô nghĩa giữa USD và VND. Với `double` hoặc phép làm tròn, phải xác định tiêu chí tương đương phù hợp trước khi kiểm thử.
+With multiple currencies, **reconcile per currency** instead of summing meaningless mixes of USD and VND. With `double` or rounding, define equivalence tolerances upfront before testing.
 
-### 15.2. Một số phép toán không giữ bất biến đơn giản
+### 15.2. Operations Without Simple Invariants
 
-| Trường hợp | Vì sao khó |
+| Case | Why It Is Tricky |
 |---|---|
-| `COUNT(DISTINCT)` | Một ID xuất hiện nhiều mapper; cộng count cục bộ sẽ đếm trùng |
-| Sửa/xóa record | Phải rút đóng góp cũ hoặc rebuild đúng nhóm |
-| Join một-nhiều | Fanout có thể hợp lệ hoặc là lỗi cardinality |
-| `FIRST/LAST` | Cần thứ tự nghiệp vụ và tie-break, không theo thứ tự nhận qua mạng |
-| Sliding window | Một event có thể góp vào nhiều cửa sổ theo hợp đồng |
-| Session window | Event đến muộn có thể merge các session đã phát |
-| CEP | Cần state mẫu và đúng thứ tự event time, không chỉ cùng khóa |
-| Approximate sketch | Phải dùng phép merge tương thích và chấp nhận sai số |
+| `COUNT(DISTINCT)` | One ID spans mappers; summing local counts double-counts |
+| Updates/deletes | Must retract old contributions or rebuild groups properly |
+| One-to-many join | Fan-out may be valid or a cardinality bug |
+| `FIRST/LAST` | Needs business ordering and tie-breakers, not network arrival order |
+| Sliding window | One event can contribute to multiple windows per contract |
+| Session window | Late events can merge already-emitted sessions |
+| CEP | Requires pattern state and event-time ordering, not just shared keys |
+| Approximate sketches | Needs compatible merge operators and accepted error bounds |
 
-### 15.3. Dedup phải đúng phạm vi
+### 15.3. Dedup Must Have the Right Scope
 
-Giả sử event E-7 xuất hiện ở hai node do retry. Nếu mỗi mapper dedup trong node của mình, cả hai node vẫn có thể gửi E-7 tới reducer. Phải **dedup theo ID trong phạm vi toàn job** hoặc dựa vào nguồn/sink có bảo đảm idempotency thích hợp, rồi mới khẳng định mỗi event góp một lần.
+Suppose event E-7 appears on two nodes due to retry. If each mapper deduplicates locally on its own node, both still forward E-7 to the reducer. You must **deduplicate by ID across the entire job** or rely on suitable source/sink idempotency guarantees before claiming each event contributes once.
 
-Ngược lại, nếu hai event khác nhau chỉ có cùng `orderId` nhưng là hai lần thay đổi hợp lệ, không được xóa một sự kiện chỉ vì key join/aggregate trùng. Cần phân biệt khóa nhóm, khóa nghiệp vụ, ID event và source revision.
+Conversely, if two distinct events share an `orderId` as two valid revisions, never drop one just because the join/aggregate key matches. Distinguish group keys, business keys, event IDs, and source revisions.
 
-## 16. Retry, checkpoint và rescaling: shuffle dưới sự cố
+## 16. Retries, Checkpoints, and Rescaling: Shuffles Under Failure
 
-### 16.1. Mapper chết sau khi đã gửi một phần
+### 16.1. Mapper Dies After Sending Partial Output
 
-Một mapper có thể gửi các block shuffle, sau đó crash trước khi coordinator ghi nhận hoàn thành. Khi retry, block có thể được phát lại. Tùy engine, shuffle framework dùng attempt ID và commit protocol để chỉ nhận block hợp lệ; ứng dụng tự triển khai phải có cơ chế tương đương.
+A mapper may ship shuffle blocks and then crash before the coordinator records completion. On retry, blocks can be re-sent. Depending on the engine, shuffle frameworks use attempt IDs and commit protocols to accept only valid blocks; custom applications need equivalent mechanisms.
 
-**Không giả định mạng chỉ gửi mỗi thông điệp một lần.** Nếu reducer cộng partial trước khi nhận biết duplicate, một event có thể bị tính nhiều lần.
+**Never assume the network delivers each message once.** If a reducer adds partials before detecting duplicates, events can be counted multiple times.
 
-### 16.2. Reducer chết sau khi ghi sink
+### 16.2. Reducer Dies After Writing to Sink
 
-Reducer có thể đã ghi tổng theo nhóm nhưng mất kết nối trước khi commit checkpoint/marker. Khi retry, nếu sink áp `total = total + partial` không có idempotency, tổng sẽ tăng trùng.
+A reducer may write group totals yet lose connectivity before committing its checkpoint/marker. On retry, if the sink applies `total = total + partial` non-idempotently, totals inflate.
 
-Giải pháp tùy hệ đích:
+Solutions depend on the sink:
 
-- Upsert **theo khóa kết quả + version/attempt** có điều kiện.
-- Commit output/marker cùng transaction.
-- Staging theo attempt, xác minh rồi publish nguyên tử.
-- Keyed idempotency và snapshot nguồn nhất quán.
+- Conditional upserts keyed by **output key + version/attempt**.
+- Atomic commits of output and marker in one transaction.
+- Per-attempt staging, verification, then atomic publication.
+- Keyed idempotency and consistent source snapshots.
 
-Một checkpoint state tự thân không tạo transaction giữa source và database đích.
+A state checkpoint alone does not create a transaction between a source and an external database.
 
-### 16.3. Rescaling keyed state
+### 16.3. Rescaling Keyed State
 
-Khi đổi số worker, owner của một key có thể đổi, đòi hỏi **di chuyển state**:
+Changing worker counts can change key owners, requiring **state migration**:
 
 ```text
 checkpoint keyed state + source positions
-    -> redistribute state theo mapping mới
-    -> restore tại worker mới
-    -> tiếp tục nhận sự kiện đúng key/offset
+    -> redistribute state per new mapping
+    -> restore on new workers
+    -> resume events at matching key/offset
 ```
 
-Không được chỉ cập nhật `hash(key) mod newWorkerCount` rồi bắt đầu state rỗng; điều này có thể làm mất dedup history, join pending events hoặc window accumulator. Chi phí state transfer cũng là một dạng lưu lượng có thể rất lớn dù luồng sự kiện đang nhẹ.
+Never just update `hash(key) mod newWorkerCount` and start with empty state; that loses dedup history, pending join events, or window accumulators. State transfer itself is a major traffic burst even during light event rates.
 
-### 16.4. Watermark và backpressure
+### 16.4. Watermarks and Backpressure
 
-Một reducer hot key chậm có thể giữ event-time watermark và làm state window/join tồn tại lâu. Nếu giải pháp “giảm RAM” bằng cách đẩy watermark nhanh hơn thực tế, event hợp lệ từ partition chậm có thể bị coi là quá muộn. Cần sửa bottleneck, chia tải có chứng minh tính đúng hoặc điều tiết nguồn, **không phá hợp đồng thời gian**.
+A slow hot-key reducer can hold back event-time watermarks, keeping window/join state alive longer. If a "RAM-saving" fix forces watermarks ahead artificially, valid events from the slow partition get dropped as too late. Fix the bottleneck, distribute load provably, or throttle the source—**never break the time contract**.
 
-## 17. Kế hoạch benchmark và quan sát vận hành
+## 17. Benchmarking Plan and Operational Observability
 
-### 17.1. Chạy thử có đối chứng
+### 17.1. Controlled Comparisons
 
-Có thể thử các chiến lược trên cùng snapshot nguồn:
+Test strategies against the same source snapshot:
 
-1. **Baseline:** repartition raw record theo khóa.
-2. **Early filter/project:** loại dữ liệu không cần, giảm width trước shuffle.
-3. **Local combine:** tính partial `SUM/COUNT` trên mapper.
-4. **Điều chỉnh reducer count:** thay số partition có kiểm soát.
-5. **Xử lý skew:** salting/two-stage reduce ở khóa nóng.
-6. **Thay join strategy:** broadcast bảng nhỏ hoặc co-partition nếu đủ điều kiện.
+1. **Baseline:** repartition raw records by key.
+2. **Early filter/project:** drop unneeded records and narrow rows before shuffle.
+3. **Local combine:** compute partial `SUM/COUNT` on mappers.
+4. **Tune reducer count:** adjust partition counts methodically.
+5. **Handle skew:** apply salting/two-stage reduce on hot keys.
+6. **Switch join strategy:** broadcast small tables or co-partition where valid.
 
-Với mỗi bước, giữ **cùng input hợp lệ, cùng logic version** và so kết quả cuối theo khóa. Nếu source/live thay đổi giữa các lần benchmark, kết quả/chi phí không còn so sánh công bằng.
+At every step, keep **the same valid inputs and logic version**, comparing final per-key outputs. If live sources mutate between benchmarks, costs and outputs are no longer fairly comparable.
 
-### 17.2. Metric cần đo
+### 17.2. Metrics to Measure
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `shuffle_records_written/read` | Số bản ghi được định tuyến/fetch |
-| `shuffle_logical_bytes` | Dữ liệu qua ranh giới shuffle |
-| `shuffle_remote_bytes` | Byte qua các máy/zone thực sự |
-| `shuffle_compressed_bytes` | Mức hiệu quả của nén |
-| `shuffle_fetch_wait_p95/p99` | Reducer chờ block bao lâu |
-| `shuffle_spill_bytes` | Áp lực bộ nhớ/sort |
-| `shuffle_blocks` / `fetch_requests` | Overhead do nhiều mẩu nhỏ |
-| `partition_bytes_max/median` | Mức skew giữa reducer |
-| `hot_key_frequency` | Có khóa thống trị dữ liệu không |
-| `mapper_combine_ratio` | Raw records / partial records phát ra |
-| `task_wall_time_p95/p99` | Straggler ảnh hưởng stage |
-| `cpu_usage` / `gc_pause` | Chi phí serialization/merge/combiner |
-| `network_utilization` | Có đạt giới hạn đường truyền không |
-| `state_bytes` / `checkpoint_duration` | Chi phí streaming/state |
-| `backpressure_time` / `queue_depth` | Tải vượt công suất downstream |
-| `retry_count` / `failed_shuffle_blocks` | Sự cố gây công việc lặp |
-| `sink_commit_latency` | Tài nguyên đích có thực sự xử lý nhanh |
-| `reconciliation_diff` | Sai lệch kết quả sau tối ưu |
+| `shuffle_records_written/read` | Records routed/fetched |
+| `shuffle_logical_bytes` | Data crossing the shuffle boundary |
+| `shuffle_remote_bytes` | Bytes truly crossing hosts/zones |
+| `shuffle_compressed_bytes` | Compression effectiveness |
+| `shuffle_fetch_wait_p95/p99` | How long reducers wait for blocks |
+| `shuffle_spill_bytes` | Memory/sort pressure |
+| `shuffle_blocks` / `fetch_requests` | Tiny-chunk overhead |
+| `partition_bytes_max/median` | Skew across reducers |
+| `hot_key_frequency` | Whether a key dominates data |
+| `mapper_combine_ratio` | Raw records / emitted partial records |
+| `task_wall_time_p95/p99` | Stragglers delaying stages |
+| `cpu_usage` / `gc_pause` | Serialization/merge/combiner CPU cost |
+| `network_utilization` | Whether links saturate |
+| `state_bytes` / `checkpoint_duration` | Streaming/state overhead |
+| `backpressure_time` / `queue_depth` | Load exceeding downstream capacity |
+| `retry_count` / `failed_shuffle_blocks` | Failures causing rework |
+| `sink_commit_latency` | Whether the sink actually commits quickly |
+| `reconciliation_diff` | Result drift after optimization |
 
-Không dùng mỗi `customerId` hoặc `orderId` làm nhãn metric vì cardinality quá cao. Lấy mẫu top hot keys có kiểm soát và dùng audit log để điều tra record cụ thể.
+Never attach raw `customerId` or `orderId` as metric labels due to extreme cardinality. Sample top hot keys safely and use audit logs to inspect specific records.
 
-### 17.3. Đọc chỉ số theo toàn cụm và theo partition
+### 17.3. Read Metrics Both Cluster-Wide and Per Partition
 
-Một stage có thể truyền tổng 10 GB khá nhanh nhưng một reducer bị kẹt 30 phút. Khi chẩn đoán, cần:
+A stage might move 10 GB total quite fast while one reducer stalls for 30 minutes. When diagnosing, inspect:
 
-- Tổng network bytes để biết chi phí truyền toàn cụm.
-- Max/median bytes của reducer để biết skew.
-- Thời gian fetch, sort, spill, merge và sink theo task.
-- Số worker đang rảnh khi stage chờ một straggler.
-- Tỷ lệ local/remote bytes để biết data locality.
+- Total network bytes for overall cluster transfer cost.
+- Max/median reducer bytes to spot skew.
+- Per-task fetch, sort, spill, merge, and sink durations.
+- Idle worker count while the stage waits on one straggler.
+- Local/remote byte ratio to evaluate data locality.
 
-Đừng kết luận “network là bottleneck” chỉ vì shuffle bytes lớn; có thể CPU deserialization hoặc disk spill mới là nút nghẽn thật.
+Never conclude "network is the bottleneck" just from large shuffle bytes; deserialization CPU or disk spill may be the real constraint.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Mistakes
 
-1. **Coi shuffle là phép sao chép toàn bộ dữ liệu tới mọi reducer.** Hash repartition thường chọn một đích cho mỗi record; broadcast mới có kiểu nhân bản rộng.
-2. **Đồng nhất logical shuffle bytes với network bytes.** Một phần có thể cục bộ, thêm framing/retry và compression làm số đo thực khác.
-3. **Shuffle trước khi filter/project.** Chuyển cả payload lớn không cần dùng.
-4. **Dùng `groupByKey` giữ mọi raw value trong khi chỉ cần `SUM/COUNT`.** Có thể bỏ lỡ cơ hội local combine.
-5. **Bật combiner cho mọi phép toán.** AVG, distinct, median, top-k và sửa/xóa dữ liệu cần state/merge đúng riêng.
-6. **Tin rằng local combine luôn giảm bytes.** Với khóa gần như duy nhất, partial metadata có thể làm traffic tăng.
-7. **Không chuẩn hóa khóa trước hash.** Những alias cùng nghĩa bị đưa vào nhóm/reducer khác nhau.
-8. **Tăng reducer count để sửa một hot key.** Key đó vẫn chỉ có một owner khi hash theo key nguyên bản.
-9. **Salting hai phía join độc lập.** Có thể làm mất các cặp ghép hợp lệ.
-10. **Broadcast bảng tham chiếu “nhỏ” mà không nhân với số worker.** Memory copies và chi phí cập nhật có thể rất lớn.
-11. **Chỉ xem throughput trung bình, không xem task chậm nhất.** Một straggler quyết định thời gian stage.
-12. **Không giới hạn in-flight bytes và shuffle fetch queue.** RAM, disk spill và GC tăng không kiểm soát.
-13. **Coi network retry như không thể lặp thông điệp.** Partial output có thể bị cộng nhiều lần.
-14. **Đổi partition count mà không migrate keyed state.** Dedup/join/window có thể mất trạng thái.
-15. **Đo tổng tiền bằng double và kỳ vọng mọi thứ tự reduce cho cùng bit.** Floating-point rounding phụ thuộc thứ tự.
-16. **Cộng các currency khác nhau hoặc các partial count distinct.** Kết quả sai nghiệp vụ dù shuffle đúng kỹ thuật.
-17. **Dựa vào `parallelStream()` trong một JVM để kết luận chi phí mạng của cụm.** Không có transport phân tán trong API đó.
-18. **Giảm bytes bằng cách drop event khi receiver đầy.** Biến lỗi điều tiết tải thành mất dữ liệu.
-19. **Đổi join partitioning nhưng quên source/sink versions.** Replay và rescale có thể cho kết quả không tái lập.
-20. **Tối ưu tốc độ mà không đối soát.** Kết quả sai vì duplicate, join fanout hoặc late event dù network đã giảm.
+1. **Thinking shuffle copies all data to every reducer.** Hash repartitioning picks one destination per record; broadcast is what replicates broadly.
+2. **Equating logical shuffle bytes with network bytes.** Some transfers stay local, while framing, retries, and compression change actual wire volume.
+3. **Shuffling before filtering/projecting.** Ships large unused payloads.
+4. **Using `groupByKey` retaining all raw values when only `SUM/COUNT` is needed.** Misses local combine opportunities.
+5. **Enabling combiners for every aggregation.** AVG, distinct, median, top-k, and updates/deletes require specialized merge state.
+6. **Believing local combine always cuts bytes.** With near-unique keys, partial metadata can raise traffic.
+7. **Skipping key canonicalization before hashing.** Equivalent aliases land on different groups/reducers.
+8. **Raising reducer count to fix a single hot key.** The key still routes to one owner under raw key hashing.
+9. **Salting both sides of a join independently.** Valid matching pairs miss each other.
+10. **Broadcasting a "small" reference table without multiplying by worker count.** Memory copies and refresh costs can explode.
+11. **Checking only average throughput and ignoring the slowest task.** One straggler governs stage completion.
+12. **Leaving in-flight bytes and shuffle fetch queues unbounded.** RAM, disk spill, and GC grow uncontrolled.
+13. **Treating network retries as non-duplicating.** Partial outputs can be added multiple times.
+14. **Changing partition count without migrating keyed state.** Dedup/joins/windows lose state.
+15. **Summing money in `double` and expecting bit-identical order independence.** Floating-point rounding depends on reduction order.
+16. **Summing mixed currencies or local distinct counts.** Business results are wrong despite clean technical shuffles.
+17. **Using `parallelStream()` in one JVM to estimate cluster network cost.** That API has no distributed transport.
+18. **Dropping events when receivers fill to save bytes.** Turns load throttling into silent data loss.
+19. **Changing join partitioning while forgetting source/sink versions.** Replays and rescales become non-reproducible.
+20. **Optimizing speed without reconciliation.** Results break via duplicates, join fan-out, or late events despite lower network usage.
 
-## 19. Bài tập vận dụng
+## 19. Practice Exercises
 
-**Bài 1 — Phân loại phép toán.** Trong pipeline parse → normalize → filter → groupBy → join → sort, bước nào thường là narrow dependency và bước nào thường cần wide dependency/shuffle? Nêu trường hợp có thể tránh shuffle nhờ partitioning có sẵn.
+**Exercise 1 — Classifying operations.** In `parse → normalize → filter → groupBy → join → sort`, which steps are usually narrow dependencies and which usually need wide dependencies/shuffles? Give a case where pre-existing partitioning avoids shuffling.
 
-**Bài 2 — Tính traffic raw.** Một job có 50 triệu record, mỗi record 120 byte sau projection. Tính logical shuffle bytes gần đúng nếu gửi raw; phân biệt nó với cross-node bytes thực.
+**Exercise 2 — Computing raw traffic.** A job has 50 million records at 120 bytes each after projection. Estimate logical shuffle bytes for raw transfer; distinguish that from real cross-node bytes.
 
-**Bài 3 — Map-side combine.** Có 80 mapper, mỗi mapper thấy 500 khóa; partial SUM/COUNT truyền 40 byte, raw record 100 byte, tổng 100 triệu record. Ước lượng traffic hai phương án và nêu giả định.
+**Exercise 3 — Map-side combine.** There are 80 mappers, each seeing 500 keys; a partial `SUM/COUNT` transmits 40 bytes, a raw record is 100 bytes, and total records are 100 million. Estimate traffic under both plans and state your assumptions.
 
-**Bài 4 — Combine không có lợi.** Mỗi mapper có 100.000 record và 99.000 khóa khác nhau. Nếu partial thêm 8 byte count nhưng raw record chỉ cần amount, tại sao combine có thể tốn mạng hơn? Nên đo thêm chi phí nào?
+**Exercise 4 — When combine hurts.** Each mapper sees 100,000 records across 99,000 distinct keys. If partials add an 8-byte count while raw records only need amount, why can combine cost more network? What extra costs should you measure?
 
-**Bài 5 — Java.** Trong `ShuffleAndCombineDemo`, in `remoteBytes` cho hai phương án. Kiểm tra bất biến kết quả khi lặp lại tập dữ liệu và thay số reducer/khóa nhóm theo cách có kiểm soát.
+**Exercise 5 — Java.** In `ShuffleAndCombineDemo`, print `remoteBytes` for both plans. Verify result invariants when repeating the dataset and varying reducer counts and group keys methodically.
 
-**Bài 6 — Hash partition.** Vì sao `hash("Phone")` và `hash("PHONE")` có thể tới reducer khác nhau? Thiết kế quy tắc normalize/canonical key áp dụng ở mọi node.
+**Exercise 6 — Hash partitioning.** Why can `hash("Phone")` and `hash("PHONE")` hit different reducers? Design a canonicalization rule applied uniformly across nodes.
 
-**Bài 7 — Reducer count.** Có 40 GiB logical shuffle và muốn thử 256 MiB/partition. Tính số partition ban đầu. Nếu một khóa chiếm 20 GiB, tại sao tăng gấp đôi số reducer có thể vẫn không giảm straggler?
+**Exercise 7 — Reducer count.** You have 40 GiB of logical shuffle and want to try 256 MiB/partition. Compute the initial partition count. If one key occupies 20 GiB, why does doubling reducers still fail to remove the straggler?
 
-**Bài 8 — Hot key.** PHONE chiếm 60% event, phép toán là `SUM/COUNT`. Thiết kế two-stage aggregation với salt và kiểm tra tổng partial cuối; những trường hợp nào không thể gộp đơn giản như vậy?
+**Exercise 8 — Hot keys.** PHONE accounts for 60% of events under `SUM/COUNT`. Design salted two-stage aggregation and verify final partial merging; which cases cannot merge so simply?
 
-**Bài 9 — Join.** Orders 1 TiB, Products 20 MiB và có 200 worker. So sánh repartition cả hai bảng với broadcast Products, ước lượng RAM bản sao chỉ theo payload (chưa tính overhead), nêu giới hạn của mỗi hướng.
+**Exercise 9 — Joins.** Orders is 1 TiB, Products is 20 MiB, and there are 200 workers. Compare repartitioning both tables vs. broadcasting Products, estimate raw copy RAM (excluding overhead), and note each approach's limits.
 
-**Bài 10 — Join nhiều-nhiều.** Một khóa có 50.000 dòng phía trái và 30.000 dòng phía phải, tất cả đều khớp. Tính số cặp output theo inner join đầy đủ và giải thích vì sao chỉ tăng network bandwidth không xóa được chi phí kết quả.
+**Exercise 10 — Many-to-many join.** One key has 50,000 left rows and 30,000 right rows, all matching. Compute output pairs under full inner join and explain why higher network bandwidth alone cannot erase output cost.
 
-**Bài 11 — Average.** Mapper A có `(sum=100,count=2)`, mapper B có `(sum=900,count=9)`. Tính AVG đúng và giải thích vì sao không lấy trung bình của hai AVG cục bộ.
+**Exercise 11 — Average.** Mapper A has `(sum=100,count=2)`, mapper B has `(sum=900,count=9)`. Compute the true AVG and explain why averaging the two local AVGs fails.
 
-**Bài 12 — Distinct.** Một khách xuất hiện ở hai mapper. Vì sao cộng `COUNT(DISTINCT customerId)` cục bộ sẽ đếm sai? Đề xuất phép union exact hoặc sketch có phép merge được chấp nhận.
+**Exercise 12 — Distinct.** A customer appears on two mappers. Why does summing local `COUNT(DISTINCT customerId)` overcount? Propose exact set union or an acceptable mergeable sketch.
 
-**Bài 13 — Shuffle và backpressure.** Mapper tạo 10.000 record/s, reducer xử lý 6.000 record/s, buffer còn 20.000 slot. Tính thời gian lấp đầy lý tưởng nếu không giảm nguồn; thiết kế tín hiệu backpressure và spill.
+**Exercise 13 — Shuffle and backpressure.** Mappers produce 10,000 records/s, reducers handle 6,000 records/s, and buffer capacity is 20,000 slots. Compute ideal fill time without throttling; design backpressure signals and spill.
 
-**Bài 14 — Checkpoint.** Một keyed stream đổi từ 8 lên 16 worker. Cần snapshot, migrate và restore những thành phần state/offset/timer nào để các phép join/dedup/window tiếp tục đúng?
+**Exercise 14 — Checkpoints.** A keyed stream scales from 8 to 16 workers. Which state/offset/timer components must be snapshotted, migrated, and restored so joins/dedup/windows remain accurate?
 
-**Bài 15 — Retry.** Reducer đã ghi kết quả nhưng client timeout trước khi nhận ACK. Mapper/task gửi lại partial. Phân biệt idempotent upsert với phép cộng delta không có khóa; thiết kế cách tránh đếm trùng.
+**Exercise 15 — Retries.** A reducer writes its result yet the client times out before receiving ACK. The mapper/task resends the partial. Contrast idempotent upsert against unkeyed delta addition; design duplicate prevention.
 
-**Bài 16 — Compression.** Shuffle không nén 100 GiB; nén còn 25 GiB nhưng CPU nén/giải nén tăng. Hãy đề xuất phép đo để kết luận có nên bật nén khi CPU ở mức 95%.
+**Exercise 16 — Compression.** Uncompressed shuffle is 100 GiB; compressed is 25 GiB while compression/decompression CPU rises. Propose measurements to decide whether to enable compression at 95% CPU.
 
-**Bài 17 — Kết quả theo tiền.** Hai nút gửi sự kiện USD và VND cùng category. Nếu reducer groupBy chỉ theo category thì điều gì sai? Thiết kế `GroupKey(currency, category)` và đối soát với nguồn.
+**Exercise 17 — Results by currency.** Two nodes send USD and VND events in the same category. What goes wrong if the reducer `groupBy` uses category alone? Design `GroupKey(currency, category)` and reconcile against the source.
 
-**Bài 18 — Phân tán/CEP.** Luồng login theo user được repartition sang nhiều worker. Vì sao chia một user nóng theo salt tùy ý có thể làm sai mẫu FAILED → SUCCESS? Nêu cách giữ thứ tự và state.
+**Exercise 18 — Distributed/CEP.** A per-user login stream repartitions across workers. Why can arbitrarily salting a hot user break a `FAILED → SUCCESS` pattern? Explain how to preserve ordering and state.
 
-**Bài 19 — Benchmark.** Chuẩn bị ma trận so raw shuffle, early filter/project, combine, broadcast và salting trên cùng snapshot; chọn metric performance và bất biến nghiệp vụ cần so sánh.
+**Exercise 19 — Benchmarking.** Prepare a comparison matrix for raw shuffle, early filter/project, combine, broadcast, and salting on the same snapshot; pick performance metrics and business invariants to compare.
 
-**Bài 20 — Kiểm thử sự cố.** Cố ý làm chết một mapper trước khi shuffle hoàn tất và một reducer sau khi ghi sink. Nêu cách xác nhận cuối cùng không mất/nhân đôi record dù block được truyền lại.
+**Exercise 20 — Failure testing.** Intentionally kill one mapper before shuffle finishes and one reducer after sink write. Explain how to confirm zero lost or duplicated records despite block retransmissions.
 
-### Gợi ý bài 3 và bài 7
+### Hints for Exercises 3 and 7
 
-Với bài 3, theo mô hình lý thuyết:
+For Exercise 3, under the theoretical model:
 
 ```text
-Raw: 100.000.000 × 100 B = 10.000.000.000 B
-Combine: 80 × 500 × 40 B = 1.600.000 B
+Raw:     100,000,000 × 100 B = 10,000,000,000 B
+Combine: 80 × 500 × 40 B     =      1,600,000 B
 ```
 
-Lợi ích phụ thuộc vào 500 khóa/mapper và phép tổng hợp `SUM/COUNT` gộp được, chưa gồm overhead, compression hoặc tỷ lệ cross-node transfer.
+The gain assumes 500 keys/mapper and mergeable `SUM/COUNT`, excluding overhead, compression, and cross-node transfer ratio.
 
-Với bài 7:
+For Exercise 7:
 
 ```text
 40 GiB = 40 × 1024 MiB
 P ≈ ceil(40 × 1024 / 256) = 160
 ```
 
-Nếu một khóa chiếm 20 GiB, hash partition theo khóa vẫn đưa cả 20 GiB vào một reducer; cần phân tích skew và thay đổi cách tổng hợp/join, không chỉ tăng `P`.
+If one key takes 20 GiB, key-based hashing still sends all 20 GiB to one reducer; analyze skew and adapt the aggregation/join method instead of only raising `P`.
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-**Shuffle là cái giá của việc đưa dữ liệu có liên quan về cùng nơi để tính toán đúng**, nhưng mức giá ấy thay đổi rất nhiều theo partitioning, số khóa, phép toán và topology. Đừng chỉ nhìn số node hoặc số record: hãy đo logical shuffle bytes, cross-node bytes, số block, serialization, network, spill, skew, straggler và chi phí sink.
+**Shuffling is the price of bringing related data together for accurate computation**, yet that price varies dramatically by partitioning, key cardinality, operation semantics, and topology. Look beyond node or record counts: measure logical shuffle bytes, cross-node bytes, block counts, serialization, network, spill, skew, stragglers, and sink costs.
 
-Trong **DATA_PROCESSING**, hãy **filter và project sớm**, dùng **map-side combine** cho những phép tính có state merge đúng, cân nhắc broadcast bảng nhỏ và co-partitioned join khi đủ điều kiện, đồng thời xử lý hot key bằng các kỹ thuật giữ nguyên ngữ nghĩa. Khi tối ưu ở batch hoặc streaming, cần kiểm soát in-flight bytes, backpressure, retry, checkpoint và migration keyed state. **Mọi tối ưu mạng phải được đối soát với kết quả chính xác theo khóa, currency, thời gian và phiên bản dữ liệu**, bởi shuffle nhanh hơn nhưng đếm trùng hoặc bỏ sót sự kiện không phải là một pipeline tốt hơn.
+In **DATA_PROCESSING**, **filter and project early**, use **map-side combine** for operations with valid merge state, consider broadcasting small tables and co-partitioned joins when prerequisites hold, and handle hot keys with semantics-preserving techniques. When tuning batch or streaming, manage in-flight bytes, backpressure, retries, checkpoints, and keyed-state migration. **Every network optimization must reconcile against accurate results by key, currency, time, and data version**, because a faster shuffle that double-counts or drops events is not a better pipeline.

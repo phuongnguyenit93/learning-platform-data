@@ -1,26 +1,26 @@
-# Vai trò của các module CBOR và Smile
+# The Role of CBOR and Smile Modules
 
-Jackson thường được dùng để serialize Java object thành JSON text, nhưng trong một số hệ thống, dữ liệu cần được truyền hoặc lưu dưới dạng nhị phân. Binary format có thể giảm kích thước payload, tránh chi phí biểu diễn văn bản và hỗ trợ một số kiểu dữ liệu như byte string trực tiếp. Trong hệ sinh thái Jackson, hai module thường được nhắc đến cho mục tiêu này là CBOR và Smile.
+Jackson is commonly used to serialize Java objects into JSON text, but in some systems, data needs to be transmitted or stored in binary form. Binary formats can reduce payload size, avoid text representation overhead, and directly support certain data types such as byte strings. Within the Jackson ecosystem, two modules commonly mentioned for this purpose are CBOR and Smile.
 
-CBOR là một định dạng nhị phân được chuẩn hóa trong RFC 8949. Nó mô tả các giá trị như integer, byte string, text string, array, map, tag, boolean, null và floating-point. Vì có đặc tả độc lập, CBOR phù hợp khi cần trao đổi với hệ thống không viết bằng Java hoặc không dùng Jackson.
+CBOR is a binary format standardized in RFC 8949. It describes values such as integers, byte strings, text strings, arrays, maps, tags, booleans, null, and floating-point numbers. Because it has an independent specification, CBOR is suitable when exchanging data with systems not written in Java or not using Jackson.
 
-Smile là định dạng nhị phân kiểu JSON được thiết kế cho hệ sinh thái Jackson. Nó biểu diễn các cấu trúc object, array và scalar theo dạng token nhị phân gọn hơn JSON text; có cơ chế chia sẻ tên field và một số string lặp lại trong tài liệu để giảm dữ liệu trùng. Smile hữu ích khi cả hai phía đều có thể dùng thư viện hỗ trợ Smile, đặc biệt trong giao tiếp nội bộ hoặc lưu trữ payload Jackson.
+Smile is a JSON-like binary format designed for the Jackson ecosystem. It represents object, array, and scalar structures as binary tokens that are more compact than JSON text; it has a mechanism for sharing field names and certain repeated strings within a document to reduce duplicate data. Smile is useful when both sides can use a library that supports Smile, especially in internal communication or for storing Jackson payloads.
 
-Cả hai module đều kết nối với Jackson databind. Ứng dụng có thể tiếp tục dùng DTO, record, Map, collection, annotation, serializer/deserializer và Tree Model quen thuộc. Điểm thay đổi chủ yếu nằm ở factory/parser/generator và bytes được truyền trên wire.
+Both modules connect to Jackson databind. Applications can continue using familiar DTOs, records, Maps, collections, annotations, serializers/deserializers, and the Tree Model. The main changes lie in the factory/parser/generator and the bytes transmitted over the wire.
 
-## 1. Định dạng nhị phân nằm ở đâu trong kiến trúc Jackson?
+## 1. Where Do Binary Formats Fit in the Jackson Architecture?
 
-Jackson được chia thành nhiều lớp:
+Jackson is divided into multiple layers:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| jackson-core | Streaming API, parser, generator và token |
-| jackson-annotations | Annotation mô tả mapping của property và type |
-| jackson-databind | ObjectMapper, serializer, deserializer, Tree Model và data binding |
-| jackson-dataformat-cbor | CBORFactory, parser và generator cho CBOR |
-| jackson-dataformat-smile | SmileFactory, parser và generator cho Smile |
+| jackson-core | Streaming API, parser, generator, and tokens |
+| jackson-annotations | Annotations describing property and type mappings |
+| jackson-databind | ObjectMapper, serializer, deserializer, Tree Model, and data binding |
+| jackson-dataformat-cbor | CBORFactory, parser, and generator for CBOR |
+| jackson-dataformat-smile | SmileFactory, parser, and generator for Smile |
 
-Các module dataformat cung cấp cách chuyển cú pháp nhị phân thành token mà Jackson hiểu. Databind tiếp tục chuyển token thành Java object hoặc chuyển Java object thành token.
+Dataformat modules provide a way to convert binary syntax into tokens that Jackson understands. Databind continues converting tokens into Java objects or converting Java objects into tokens.
 
 ~~~text
 Java object / DTO / JsonNode
@@ -57,27 +57,27 @@ Java object / DTO / JsonNode
        Java object / JsonNode
 ~~~
 
-Vì cùng dùng Jackson databind, phần lớn code nghiệp vụ không cần biết payload được mã hóa bằng CBOR hay Smile. Lớp vận chuyển và cấu hình mapper quyết định định dạng thực tế.
+Because they share Jackson databind, most business code does not need to know whether a payload is encoded with CBOR or Smile. The transport layer and mapper configuration determine the actual format.
 
-## 2. Vai trò của CBOR
+## 2. The Role of CBOR
 
-CBOR là viết tắt của Concise Binary Object Representation. Định dạng này được chuẩn hóa trong RFC 8949 và được thiết kế để biểu diễn cấu trúc dữ liệu tương tự JSON bằng các mã nhị phân gọn.
+CBOR stands for Concise Binary Object Representation. This format is standardized in RFC 8949 and is designed to represent JSON-like data structures using compact binary codes.
 
-CBOR có các nhóm dữ liệu chính:
+CBOR has the following main data groups:
 
-| Nhóm CBOR | Ý nghĩa |
+| CBOR Group | Meaning |
 |---|---|
-| Unsigned integer | Số nguyên không âm |
-| Negative integer | Số nguyên âm |
-| Byte string | Dãy byte nhị phân |
-| Text string | Chuỗi Unicode |
-| Array | Dãy phần tử có thứ tự |
-| Map | Tập cặp key/value |
-| Tag | Gắn semantics bổ sung cho một giá trị |
-| Simple value | Boolean, null và các giá trị đơn giản |
-| Floating-point | Số dấu phẩy động |
+| Unsigned integer | Non-negative integer |
+| Negative integer | Negative integer |
+| Byte string | Binary byte sequence |
+| Text string | Unicode string |
+| Array | Ordered sequence of elements |
+| Map | Collection of key/value pairs |
+| Tag | Attaches additional semantics to a value |
+| Simple value | Boolean, null, and simple values |
+| Floating-point | Floating-point number |
 
-Ví dụ dữ liệu JSON:
+Example JSON data:
 
 ~~~json
 {
@@ -87,62 +87,62 @@ Ví dụ dữ liệu JSON:
 }
 ~~~
 
-Một biểu diễn CBOR tương ứng chứa cùng các giá trị nhưng được mã hóa thành byte theo quy tắc CBOR. Không thể đọc payload đó như văn bản UTF-8 thông thường và mong thấy các tên field hoặc dấu ngoặc JSON.
+A corresponding CBOR representation contains the same values but encoded into bytes according to CBOR rules. You cannot read that payload as ordinary UTF-8 text and expect to see field names or JSON braces.
 
-### 2.1. CBOR phù hợp với trao đổi liên hệ thống
+### 2.1. CBOR Is Suitable for Cross-System Exchange
 
-CBOR có lợi thế khi:
+CBOR is advantageous when:
 
-- Hai phía dùng ngôn ngữ hoặc runtime khác nhau.
-- Một phía không dùng Jackson.
-- Giao thức cần định dạng nhị phân có đặc tả công khai.
-- Dữ liệu có byte string hoặc tag semantics.
-- Hệ thống IoT, thiết bị giới hạn tài nguyên hoặc giao thức nhị phân cần payload gọn.
-- Cần một định dạng có thể được kiểm tra bằng nhiều implementation độc lập.
+- Both sides use different languages or runtimes.
+- One side does not use Jackson.
+- The protocol requires a binary format with a public specification.
+- The data includes byte strings or tag semantics.
+- IoT systems, resource-constrained devices, or binary protocols need compact payloads.
+- A format is needed that can be verified by multiple independent implementations.
 
-CBOR không phụ thuộc vào Java class name, package hoặc Jackson-specific metadata. Tuy nhiên, hai phía vẫn cần thống nhất schema: tên key, kiểu dữ liệu, tag được dùng, miền giá trị và semantics của field.
+CBOR does not depend on Java class names, packages, or Jackson-specific metadata. However, both sides still need to agree on a schema: key names, data types, tags used, value ranges, and field semantics.
 
-### 2.2. CBOR không đồng nghĩa với schema
+### 2.2. CBOR Does Not Equal a Schema
 
-CBOR định nghĩa cách mã hóa data item. Nó không tự định nghĩa rằng key temperature phải là decimal Celsius hay key device phải là identifier nào.
+CBOR defines how data items are encoded. It does not by itself define that the key `temperature` must be in decimal Celsius or what kind of identifier the key `device` must be.
 
-Hợp đồng ứng dụng vẫn cần mô tả:
+The application contract still needs to describe:
 
-- Các key bắt buộc.
-- Kiểu dữ liệu và miền giá trị.
-- Đơn vị đo.
-- Tag semantics nếu có.
-- Version của payload.
-- Chính sách unknown field.
-- Quy tắc tương thích giữa producer và consumer.
+- Required keys.
+- Data types and value ranges.
+- Units of measurement.
+- Tag semantics, if any.
+- Payload version.
+- Unknown field policy.
+- Compatibility rules between producer and consumer.
 
-CBOR giải quyết encoding. Schema và validation giải quyết ý nghĩa của dữ liệu.
+CBOR solves encoding. Schema and validation solve data meaning.
 
-### 2.3. CBOR map key linh hoạt hơn JSON object key
+### 2.3. CBOR Map Keys Are More Flexible Than JSON Object Keys
 
-Trong CBOR, map key có thể là nhiều loại data item, không chỉ text string. JSON object truyền thống dùng tên property dạng string.
+In CBOR, map keys can be many types of data items, not just text strings. Traditional JSON objects use string property names.
 
-Jackson databind khi bind POJO thường làm việc với tên property và các key serializer/deserializer theo mô hình của Jackson. Vì vậy, khả năng biểu diễn map key tổng quát của CBOR không có nghĩa mọi CBOR map với key phức tạp đều có thể bind trực tiếp vào Java bean.
+When binding POJOs, Jackson databind typically works with property names and key serializers/deserializers according to Jackson's model. Therefore, CBOR's ability to represent general map keys does not mean every CBOR map with complex keys can be bound directly into a Java bean.
 
-Nếu giao thức dùng key không phải string, hãy kiểm tra API và serializer của module CBOR, rồi viết fixture độc lập cho đúng dạng map đó.
+If a protocol uses non-string keys, check the CBOR module's API and serializers, then write independent fixtures for that exact map shape.
 
-## 3. Vai trò của Smile
+## 3. The Role of Smile
 
-Smile là định dạng nhị phân được thiết kế cho Jackson để biểu diễn dữ liệu kiểu JSON một cách gọn và hiệu quả. Nó có parser/generator riêng và được tích hợp với databind thông qua SmileFactory.
+Smile is a binary format designed for Jackson to represent JSON-like data compactly and efficiently. It has its own parser/generator and integrates with databind via `SmileFactory`.
 
-Smile tập trung vào các cấu trúc quen thuộc:
+Smile focuses on familiar structures:
 
-- Object và field name.
-- Array.
-- String.
-- Integer và floating-point.
-- Boolean và null.
-- Binary payload.
-- Type/metadata theo các khả năng của format và Jackson.
+- Objects and field names.
+- Arrays.
+- Strings.
+- Integers and floating-point numbers.
+- Booleans and null.
+- Binary payloads.
+- Type/metadata according to the capabilities of the format and Jackson.
 
-Một ưu điểm của Smile là có thể chia sẻ field name và một số string value lặp lại trong cùng tài liệu. Khi object có nhiều record cùng key như id, type, timestamp, repeated names có thể được mã hóa ngắn hơn sau lần xuất hiện đầu.
+One advantage of Smile is that it can share field names and certain repeated string values within the same document. When objects have many records with the same keys such as `id`, `type`, `timestamp`, repeated names can be encoded more shortly after their first appearance.
 
-Ví dụ JSON có nhiều object:
+Example JSON with multiple objects:
 
 ~~~json
 [
@@ -152,44 +152,44 @@ Ví dụ JSON có nhiều object:
 ]
 ~~~
 
-Smile có thể tận dụng tên field và string lặp lại để giảm phần dữ liệu lặp trong encoding. Hiệu quả thực tế phụ thuộc cấu trúc và nội dung payload.
+Smile can leverage repeated field names and strings to reduce duplicated data in the encoding. Actual effectiveness depends on payload structure and content.
 
-### 3.1. Smile thường phù hợp với hệ sinh thái Jackson
+### 3.1. Smile Typically Fits the Jackson Ecosystem
 
-Smile hữu ích khi:
+Smile is useful when:
 
-- Cả producer và consumer đều dùng Jackson hoặc implementation tương thích Smile.
-- Payload có nhiều field name/string lặp lại.
-- Hệ thống muốn giảm chi phí truyền JSON text.
-- Dữ liệu được lưu trong cache hoặc message nội bộ.
-- Cần dùng lại DTO và databind configuration hiện có.
+- Both producer and consumer use Jackson or a Smile-compatible implementation.
+- Payloads have many repeated field names/strings.
+- The system wants to reduce the overhead of transmitting JSON text.
+- Data is stored in caches or internal messages.
+- Existing DTOs and databind configurations need to be reused.
 
-Smile không phải định dạng JSON text có thể đọc trực tiếp bằng trình soạn thảo. Nó cũng không phải một chuẩn nhị phân phổ quát tương đương CBOR. Khi giao tiếp với hệ thống bên ngoài, phải xác nhận consumer có parser Smile tương thích.
+Smile is not a JSON text format that can be read directly in a text editor. It is also not a universal binary standard equivalent to CBOR. When communicating with external systems, you must confirm the consumer has a compatible Smile parser.
 
-### 3.2. Smile không phải thuật toán nén tổng quát
+### 3.2. Smile Is Not a General-Purpose Compression Algorithm
 
-Smile có encoding gọn và chia sẻ string/name trong tài liệu, nhưng không nên coi nó như gzip, zstd hoặc một thuật toán nén tùy ý.
+Smile has compact encoding and in-document string/name sharing, but it should not be treated like gzip, zstd, or an arbitrary compression algorithm.
 
-Nếu payload chứa các blob lớn, ảnh hoặc dữ liệu vốn đã nén, Smile có thể không giảm kích thước đáng kể. Nếu cần nén transport, hãy cân nhắc compression ở tầng giao thức và đo tổng chi phí CPU, latency, memory cùng kích thước bytes.
+If a payload contains large blobs, images, or already-compressed data, Smile may not reduce size significantly. If transport compression is needed, consider protocol-level compression and measure total CPU, latency, memory, and byte size.
 
-## 4. So sánh CBOR và Smile
+## 4. Comparing CBOR and Smile
 
-| Tiêu chí | CBOR | Smile |
+| Criterion | CBOR | Smile |
 |---|---|---|
-| Đặc tả | Chuẩn hóa trong RFC 8949 | Định dạng nhị phân của hệ sinh thái Jackson |
-| Mục tiêu | Trao đổi data model nhị phân liên hệ thống | Biểu diễn JSON-like compact cho Jackson |
-| Interoperability | Có nhiều implementation ngoài Java | Phụ thuộc consumer hỗ trợ Smile |
-| Cấu trúc | Integer, byte/text string, array, map, tag, simple value | Object, array, scalar và binary token theo Smile |
-| Map key | Có thể là data item nhiều kiểu | Theo mô hình object/field của Smile |
-| Lặp field/string | Encoding theo CBOR rules | Có cơ chế chia sẻ field name/string trong document |
-| Jackson integration | CBORFactory và databind | SmileFactory và databind |
-| Dễ debug bằng mắt | Thấp, cần decoder/tool | Thấp, cần decoder/tool |
-| Dùng với hệ thống khác ngôn ngữ | Phù hợp nếu hai bên thống nhất schema | Cần thư viện hỗ trợ Smile |
-| Khi chọn | Giao thức nhị phân công khai, liên hệ thống | Giao tiếp nội bộ dùng Jackson |
+| Specification | Standardized in RFC 8949 | Binary format of the Jackson ecosystem |
+| Goal | Cross-system binary data model exchange | Compact JSON-like representation for Jackson |
+| Interoperability | Many implementations outside Java | Depends on consumer supporting Smile |
+| Structure | Integer, byte/text string, array, map, tag, simple value | Object, array, scalar, and binary tokens per Smile |
+| Map keys | Can be data items of multiple types | Follows Smile's object/field model |
+| Repeated fields/strings | Encoded per CBOR rules | Has mechanism to share field names/strings within a document |
+| Jackson integration | CBORFactory and databind | SmileFactory and databind |
+| Visual debuggability | Low, requires decoder/tool | Low, requires decoder/tool |
+| Cross-language usage | Suitable if both sides agree on schema | Requires a library supporting Smile |
+| When to choose | Public binary protocols, cross-system exchange | Internal communication using Jackson |
 
-Không có định dạng luôn nhanh hơn hoặc nhỏ hơn trong mọi trường hợp. Payload nhỏ, cấu trúc lặp nhiều, binary field lớn hoặc dữ liệu số có thể cho kết quả khác nhau. Hãy benchmark bằng dữ liệu đại diện cho ứng dụng.
+No format is always faster or smaller in every scenario. Small payloads, heavily repeated structures, large binary fields, or numeric data can yield different results. Benchmark using data representative of your application.
 
-## 5. Thêm dependency cho CBOR và Smile
+## 5. Adding Dependencies for CBOR and Smile
 
 CBOR module:
 
@@ -218,7 +218,7 @@ dependencies {
 }
 ~~~
 
-Nếu dùng Jackson BOM, không cần khai báo version riêng cho từng module thuộc BOM. Ví dụ Maven dependency management:
+If using the Jackson BOM, you do not need to declare a separate version for each module included in the BOM. Example Maven dependency management:
 
 ~~~xml
 <dependencyManagement>
@@ -234,13 +234,13 @@ Nếu dùng Jackson BOM, không cần khai báo version riêng cho từng module
 </dependencyManagement>
 ~~~
 
-Coordinates của BOM và module cần được xác nhận theo major line mà dự án chọn. Không trộn module Jackson từ các major line khác nhau chỉ vì artifact name giống nhau.
+The coordinates of the BOM and modules must be verified against the major line chosen by the project. Do not mix Jackson modules from different major lines just because the artifact names look similar.
 
-### 5.1. Đồng bộ version
+### 5.1. Synchronizing Versions
 
-CBOR/Smile module phụ thuộc vào Jackson core và tích hợp với databind. Nếu module, core và databind không tương thích, có thể gặp lỗi linkage như NoSuchMethodError, NoClassDefFoundError hoặc lỗi parser/generator.
+CBOR/Smile modules depend on Jackson core and integrate with databind. If the module, core, and databind are incompatible, linkage errors such as `NoSuchMethodError`, `NoClassDefFoundError`, or parser/generator errors may occur.
 
-Sau khi thêm dependency, kiểm tra resolved graph:
+After adding dependencies, check the resolved graph:
 
 Maven:
 
@@ -254,11 +254,11 @@ Gradle:
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Kiểm tra cả runtime classpath và artifact cuối. Đừng chỉ xác nhận dependency xuất hiện trong file build.
+Check both the runtime classpath and the final artifact. Do not just verify that the dependency appears in the build file.
 
-## 6. Tạo CBOR mapper
+## 6. Creating a CBOR Mapper
 
-Jackson CBOR module cung cấp CBORFactory. Có thể tạo ObjectMapper dùng factory này:
+The Jackson CBOR module provides `CBORFactory`. You can create an `ObjectMapper` using this factory:
 
 ~~~java
 import com.fasterxml.jackson.dataformat.cbor.CBORFactory;
@@ -268,7 +268,7 @@ ObjectMapper cborMapper =
     new ObjectMapper(new CBORFactory());
 ~~~
 
-Từ đây có thể dùng databind API:
+From here, you can use the databind API:
 
 ~~~java
 byte[] payload = cborMapper.writeValueAsBytes(event);
@@ -277,11 +277,11 @@ OrderEvent restored =
     cborMapper.readValue(payload, OrderEvent.class);
 ~~~
 
-writeValueAsBytes() trả về byte array chứa CBOR encoding. readValue(byte[], Class) đọc bytes đó thành Java object.
+`writeValueAsBytes()` returns a byte array containing the CBOR encoding. `readValue(byte[], Class)` reads those bytes into a Java object.
 
-Không dùng writeValueAsString() để vận chuyển CBOR. Dữ liệu CBOR là nhị phân; chuyển nó thành String theo charset thông thường có thể làm hỏng byte sequence.
+Do not use `writeValueAsString()` to transport CBOR. CBOR data is binary; converting it into a String using a standard charset can corrupt the byte sequence.
 
-### 6.1. Dùng ObjectReader/ObjectWriter
+### 6.1. Using ObjectReader/ObjectWriter
 
 ~~~java
 ObjectWriter writer = cborMapper.writerFor(OrderEvent.class);
@@ -291,11 +291,11 @@ byte[] payload = writer.writeValueAsBytes(event);
 OrderEvent restored = reader.readValue(payload);
 ~~~
 
-ObjectWriter và ObjectReader cho phép cố định target/source type và cấu hình theo operation. Chúng hữu ích khi mapper phục vụ nhiều loại message.
+`ObjectWriter` and `ObjectReader` allow fixing the target/source type and per-operation configuration. They are useful when a mapper serves multiple message types.
 
-## 7. Tạo Smile mapper
+## 7. Creating a Smile Mapper
 
-Smile module cung cấp SmileFactory:
+The Smile module provides `SmileFactory`:
 
 ~~~java
 import com.fasterxml.jackson.dataformat.smile.SmileFactory;
@@ -305,7 +305,7 @@ ObjectMapper smileMapper =
     new ObjectMapper(new SmileFactory());
 ~~~
 
-Sử dụng tương tự:
+Usage is similar:
 
 ~~~java
 byte[] payload = smileMapper.writeValueAsBytes(event);
@@ -314,19 +314,19 @@ OrderEvent restored =
     smileMapper.readValue(payload, OrderEvent.class);
 ~~~
 
-Jackson databind vẫn xử lý POJO và annotation. SmileFactory đảm nhiệm binary encoding/decoding.
+Jackson databind still handles POJOs and annotations. `SmileFactory` handles binary encoding/decoding.
 
-Không đọc bytes Smile bằng new String(payload, UTF_8). Nếu cần log để debug, hãy deserialize về object hoặc JsonNode rồi ghi một representation text an toàn, có kiểm soát.
+Do not read Smile bytes using `new String(payload, UTF_8)`. If logging is needed for debugging, deserialize into an object or `JsonNode` and then write a safe, controlled text representation.
 
-### 7.1. Header và document boundary
+### 7.1. Headers and Document Boundaries
 
-Smile có quy tắc framing/header riêng của format. Parser và generator của Jackson xử lý chúng theo cấu hình và phiên bản module. Nếu một hệ thống khác đọc Smile, hai bên phải thống nhất format options và cách nhận diện document.
+Smile has its own format-specific framing/header rules. Jackson's parser and generator handle them according to configuration and module version. If another system reads Smile, both sides must agree on format options and how documents are recognized.
 
-Không tự thêm hoặc loại bỏ byte header bằng thao tác chuỗi. Hãy cấu hình SmileFactory hoặc API module tương ứng và test bằng payload thực tế.
+Do not manually add or strip header bytes using string manipulation. Configure `SmileFactory` or the corresponding module API and test with real payloads.
 
-## 8. Dùng cùng DTO cho JSON, CBOR và Smile
+## 8. Using the Same DTO for JSON, CBOR, and Smile
 
-Ví dụ DTO:
+Example DTO:
 
 ~~~java
 public record TelemetryEvent(
@@ -338,7 +338,7 @@ public record TelemetryEvent(
 ) {}
 ~~~
 
-Một mapper JSON, CBOR và Smile có thể dùng cùng model:
+A JSON, CBOR, and Smile mapper can use the same model:
 
 ~~~java
 ObjectMapper jsonMapper = new ObjectMapper();
@@ -350,7 +350,7 @@ ObjectMapper smileMapper =
     new ObjectMapper(new SmileFactory());
 ~~~
 
-Tạo payload:
+Creating payloads:
 
 ~~~java
 TelemetryEvent event = new TelemetryEvent(
@@ -366,7 +366,7 @@ byte[] smileBytes = smileMapper.writeValueAsBytes(event);
 String jsonText = jsonMapper.writeValueAsString(event);
 ~~~
 
-Ba output khác nhau về encoding nhưng có thể biểu diễn cùng dữ liệu logic. Consumer dùng mapper tương ứng để đọc:
+The three outputs differ in encoding but can represent the same logical data. Consumers use the corresponding mapper to read them:
 
 ~~~java
 TelemetryEvent fromCbor =
@@ -379,13 +379,13 @@ TelemetryEvent fromJson =
     jsonMapper.readValue(jsonText, TelemetryEvent.class);
 ~~~
 
-Dùng cùng DTO không có nghĩa ba định dạng tạo bytes giống nhau. Cũng không bảo đảm mọi tính năng JSON đều có semantics giống nhau trong binary format. Hãy kiểm tra các kiểu đặc biệt, custom serializer, type metadata, binary value và map key.
+Using the same DTO does not mean the three formats produce the same bytes. Nor does it guarantee every JSON feature has the same semantics in binary formats. Check special types, custom serializers, type metadata, binary values, and map keys.
 
-## 9. Cấu hình Java Time và module bổ sung
+## 9. Configuring Java Time and Additional Modules
 
-Nếu DTO chứa Instant, LocalDate, Optional hoặc kiểu Java cần module bổ sung, đăng ký module tương ứng cho mapper binary giống như mapper JSON.
+If a DTO contains `Instant`, `LocalDate`, `Optional`, or Java types requiring additional modules, register the corresponding modules on the binary mappers just as on the JSON mapper.
 
-Ví dụ:
+Example:
 
 ~~~java
 ObjectMapper cborMapper = new ObjectMapper(new CBORFactory());
@@ -397,15 +397,15 @@ smileMapper.registerModule(new JavaTimeModule());
 smileMapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 ~~~
 
-Cấu hình date/time cụ thể phụ thuộc hợp đồng. Nếu một hệ thống mong timestamp epoch còn hệ thống kia mong ISO-8601 string, không nên giả định cùng DTO sẽ tự tạo semantics giống nhau nếu mapper configuration khác nhau.
+Specific date/time configuration depends on the contract. If one system expects an epoch timestamp while another expects an ISO-8601 string, do not assume the same DTO will automatically produce identical semantics if mapper configurations differ.
 
-Có thể tạo factory cấu hình dùng chung cho các module cần thiết, nhưng không dùng chung JsonFactory giữa các format. Mỗi mapper cần factory đúng định dạng.
+You can create a shared configuration helper for registering required modules, but do not share a `JsonFactory` across formats. Each mapper needs a factory matching its format.
 
-## 10. CBOR và kiểu dữ liệu nhị phân
+## 10. CBOR and Binary Data Types
 
-Một khác biệt đáng chú ý giữa JSON text và CBOR là CBOR có byte string như một loại dữ liệu gốc. JSON không có byte string primitive; ứng dụng thường biểu diễn byte[] dưới dạng Base64 string hoặc một cấu trúc số.
+A notable difference between JSON text and CBOR is that CBOR has byte string as a native data type. JSON has no byte string primitive; applications typically represent `byte[]` as a Base64 string or a numeric structure.
 
-Ví dụ DTO:
+Example DTO:
 
 ~~~java
 public record Attachment(
@@ -414,7 +414,7 @@ public record Attachment(
 ) {}
 ~~~
 
-Khi dùng JSON mapper, byte[] thường được biểu diễn dưới dạng Base64 string theo Jackson serializer mặc định. Với CBOR, module có thể ghi byte[] dưới dạng CBOR byte string, phù hợp hơn với dữ liệu nhị phân.
+When using a JSON mapper, `byte[]` is typically represented as a Base64 string by Jackson's default serializer. With CBOR, the module can write `byte[]` as a CBOR byte string, which is more suitable for binary data.
 
 ~~~java
 Attachment attachment = new Attachment(
@@ -427,32 +427,32 @@ Attachment restored =
     cborMapper.readValue(cbor, Attachment.class);
 ~~~
 
-Hãy xác nhận representation thực tế bằng test và kiểm tra với consumer ngoài Jackson. Nếu contract yêu cầu Base64 text ngay cả trong CBOR, cần cấu hình/serializer phù hợp thay vì dựa vào default.
+Verify the actual representation with tests and check with non-Jackson consumers. If the contract requires Base64 text even in CBOR, configure an appropriate serializer rather than relying on defaults.
 
-Không nên dùng CBOR chỉ để tránh Base64 nếu payload vẫn phải chuyển qua một hệ thống chỉ nhận JSON. Lợi ích binary chỉ có khi toàn bộ đường truyền hỗ trợ đúng media type và byte payload.
+Do not use CBOR solely to avoid Base64 if the payload still has to pass through a system that only accepts JSON. Binary benefits only exist when the entire transmission path supports the proper media type and byte payload.
 
-## 11. CBOR tags và semantics ngoài JSON
+## 11. CBOR Tags and Semantics Beyond JSON
 
-CBOR hỗ trợ tag để gắn thêm ý nghĩa cho data item. Ví dụ, RFC 8949 định nghĩa các tag cho bignum, decimal fraction, bigfloat, date/time và các loại dữ liệu khác.
+CBOR supports tags to attach additional meaning to data items. For example, RFC 8949 defines tags for bignum, decimal fraction, bigfloat, date/time, and other data types.
 
-Tag không tự động biến thành một Java type có semantics chính xác trong mọi Jackson module. Khả năng parse, ghi và ánh xạ tag phụ thuộc phiên bản CBOR module và cách ứng dụng dùng Streaming API hoặc databind.
+Tags do not automatically turn into a Java type with exact semantics in every Jackson module. The ability to parse, write, and map tags depends on the CBOR module version and how the application uses the Streaming API or databind.
 
-Nếu giao thức dựa vào tag:
+If a protocol relies on tags:
 
-- Ghi rõ tag number và semantics trong schema.
-- Xác định implementation của producer/consumer có hỗ trợ tag đó không.
-- Kiểm tra tag có được giữ, diễn giải hay bỏ qua khi đi qua JsonNode/POJO.
-- Tạo fixture CBOR bytes độc lập.
-- Kiểm tra round-trip giữa các implementation khác nhau.
-- Không giả định tag được bảo toàn khi chuyển CBOR sang JSON hoặc Smile.
+- Document the tag numbers and semantics explicitly in the schema.
+- Verify whether the producer/consumer implementations support those tags.
+- Check whether tags are preserved, interpreted, or ignored when passing through `JsonNode`/POJOs.
+- Create independent CBOR byte fixtures.
+- Test round-trips across different implementations.
+- Do not assume tags are preserved when converting CBOR to JSON or Smile.
 
-Đặc biệt, khi chuyển một CBOR document có tag sang JsonNode, một số semantics có thể không còn biểu diễn được trong JSON tree tổng quát. Nếu tag mang ý nghĩa nghiệp vụ, cần một mapping tường minh.
+In particular, when converting a CBOR document with tags into a `JsonNode`, some semantics may no longer be representable in a general JSON tree. If a tag carries business meaning, an explicit mapping is required.
 
-## 12. Smile và việc chia sẻ field name/string
+## 12. Smile and Field Name / String Sharing
 
-Smile tối ưu payload JSON-like bằng cách mã hóa tên field và string value theo quy tắc riêng. Các tên field lặp lại có thể được tham chiếu qua bảng chia sẻ thay vì ghi toàn bộ nhiều lần.
+Smile optimizes JSON-like payloads by encoding field names and string values according to its own rules. Repeated field names can be referenced via a shared table instead of being written in full multiple times.
 
-Điều này có lợi với payload dạng record:
+This benefits record-like payloads:
 
 ~~~json
 [
@@ -462,34 +462,34 @@ Smile tối ưu payload JSON-like bằng cách mã hóa tên field và string va
 ]
 ~~~
 
-Trong JSON text, các chuỗi eventType, deviceId, status và reading, ok xuất hiện lặp. Smile có thể mã hóa một số chuỗi lặp gọn hơn trong phạm vi document.
+In JSON text, the strings `eventType`, `deviceId`, `status`, and `reading`, `ok` appear repeatedly. Smile can encode certain repeated strings more compactly within document scope.
 
-Lợi ích phụ thuộc dữ liệu:
+The benefit depends on the data:
 
-- Object có nhiều field name lặp thường có cơ hội giảm bytes.
-- Payload chủ yếu là blob nhị phân có thể không hưởng lợi nhiều.
-- Một object nhỏ có thể không tiết kiệm đáng kể.
-- String ngẫu nhiên, không lặp có thể không tận dụng được sharing.
+- Objects with many repeated field names often have opportunities to reduce bytes.
+- Payloads consisting mostly of binary blobs may not benefit much.
+- A single small object may not yield significant savings.
+- Random, non-repeating strings may not benefit from sharing.
 
-Không nên kết luận Smile luôn nhỏ hơn CBOR hoặc JSON. Benchmark bằng bộ payload thực tế.
+Do not conclude that Smile is always smaller than CBOR or JSON. Benchmark with a representative set of real payloads.
 
-## 13. Tree Model với CBOR và Smile
+## 13. Tree Model with CBOR and Smile
 
-Cả hai mapper có thể đọc dữ liệu thành JsonNode:
+Both mappers can read data into a `JsonNode`:
 
 ~~~java
 JsonNode cborTree = cborMapper.readTree(cborBytes);
 JsonNode smileTree = smileMapper.readTree(smileBytes);
 ~~~
 
-Có thể kiểm tra:
+You can inspect fields:
 
 ~~~java
 String deviceId = cborTree.path("deviceId").asText();
 BigDecimal value = cborTree.path("value").decimalValue();
 ~~~
 
-Sau khi tạo tree, có thể ghi sang định dạng khác:
+After creating a tree, you can write it to another format:
 
 ~~~java
 String json = jsonMapper
@@ -497,18 +497,18 @@ String json = jsonMapper
     .writeValueAsString(cborTree);
 ~~~
 
-Hoặc chuyển JSON tree thành CBOR:
+Or convert a JSON tree into CBOR:
 
 ~~~java
 JsonNode jsonTree = jsonMapper.readTree(jsonText);
 byte[] cborPayload = cborMapper.writeValueAsBytes(jsonTree);
 ~~~
 
-Đây là chuyển đổi qua data model. Các semantics không có trong JsonNode tổng quát, chẳng hạn một số CBOR tags hoặc metadata format-specific, có thể bị mất. Không dùng tree conversion nếu cần bảo toàn mọi chi tiết nhị phân hoặc tag.
+This is conversion through the data model. Semantics not present in a general `JsonNode`, such as certain CBOR tags or format-specific metadata, may be lost. Do not use tree conversion if all binary details or tags must be preserved.
 
-## 14. Streaming API cho CBOR và Smile
+## 14. Streaming API for CBOR and Smile
 
-Khi payload lớn hoặc ứng dụng cần kiểm soát token, có thể dùng factory để tạo JsonParser/JsonGenerator.
+When payloads are large or the application needs token-level control, you can use the factory to create a `JsonParser`/`JsonGenerator`.
 
 CBOR:
 
@@ -519,7 +519,7 @@ try (JsonParser parser = factory.createParser(inputStream)) {
     JsonToken token;
 
     while ((token = parser.nextToken()) != null) {
-        // Xử lý từng token.
+        // Process each token.
     }
 }
 ~~~
@@ -533,12 +533,12 @@ try (JsonParser parser = factory.createParser(inputStream)) {
     JsonToken token;
 
     while ((token = parser.nextToken()) != null) {
-        // Xử lý từng token.
+        // Process each token.
     }
 }
 ~~~
 
-Cả hai parser phát ra Jackson JsonToken để code streaming có thể dùng cùng một mô hình xử lý. Nếu cần tạo generator:
+Both parsers emit Jackson `JsonToken` values so streaming code can use the same processing model. If you need to create a generator:
 
 ~~~java
 try (JsonGenerator generator = factory.createGenerator(outputStream)) {
@@ -549,29 +549,29 @@ try (JsonGenerator generator = factory.createGenerator(outputStream)) {
 }
 ~~~
 
-Generator được tạo từ CBORFactory sẽ ghi CBOR; generator từ SmileFactory sẽ ghi Smile. Không cần tự mã hóa header hoặc token.
+A generator created from `CBORFactory` writes CBOR; a generator from `SmileFactory` writes Smile. There is no need to manually encode headers or tokens.
 
-Streaming hữu ích khi:
+Streaming is useful when:
 
-- Dữ liệu lớn và không muốn giữ toàn bộ object graph.
-- Muốn xử lý từng record.
-- Cần giới hạn bộ nhớ.
-- Chỉ cần một số field trong payload.
-- Muốn kiểm soát thứ tự ghi token hoặc xử lý lỗi sớm.
+- Data is large and you do not want to hold the entire object graph.
+- You want to process record by record.
+- Memory must be bounded.
+- Only certain fields in the payload are needed.
+- You want to control token write order or handle errors early.
 
-## 15. Truyền binary payload qua HTTP
+## 15. Sending Binary Payloads Over HTTP
 
-Khi dùng CBOR hoặc Smile qua HTTP, Content-Type phải thể hiện định dạng. Một số media type thường gặp:
+When using CBOR or Smile over HTTP, `Content-Type` must indicate the format. Common media types:
 
-| Format | Media type thường dùng |
+| Format | Common media type |
 |---|---|
 | JSON | application/json |
 | CBOR | application/cbor |
 | Smile | application/x-jackson-smile |
 
-Media type phải được hai phía thống nhất và framework phải có converter/codec tương ứng. Với API công khai, hãy kiểm tra quy ước media type mà hệ thống đối tác hỗ trợ.
+The media type must be agreed upon by both sides, and the framework must have a corresponding converter/codec. For public APIs, check the media type conventions supported by partner systems.
 
-Ví dụ gửi CBOR bytes qua một HTTP client:
+Example sending CBOR bytes via an HTTP client:
 
 ~~~java
 byte[] body = cborMapper.writeValueAsBytes(event);
@@ -582,40 +582,40 @@ HttpRequest request = HttpRequest.newBuilder(uri)
     .build();
 ~~~
 
-Phía nhận đọc bytes:
+The receiving side reads the bytes:
 
 ~~~java
 OrderEvent event =
     cborMapper.readValue(requestBodyBytes, OrderEvent.class);
 ~~~
 
-Ví dụ trên minh họa payload bytes. Trong ứng dụng thực tế, HTTP framework có thể tự chọn converter theo Content-Type và Accept. Hãy xác nhận converter được đăng ký và không vô tình gửi byte payload dưới Content-Type JSON.
+The example above illustrates raw payload bytes. In real applications, the HTTP framework can automatically select a converter based on `Content-Type` and `Accept`. Verify that the converter is registered and do not accidentally send binary byte payloads under a JSON `Content-Type`.
 
-### 15.1. Content negotiation
+### 15.1. Content Negotiation
 
-Một endpoint có thể hỗ trợ nhiều representation:
+An endpoint can support multiple representations:
 
-- application/json
-- application/cbor
-- application/x-jackson-smile
+- `application/json`
+- `application/cbor`
+- `application/x-jackson-smile`
 
-Client gửi Accept để yêu cầu format mong muốn; server trả Content-Type tương ứng. Nếu server không hỗ trợ format, cần trả lỗi phù hợp thay vì gửi binary bytes dưới nhãn JSON.
+The client sends `Accept` to request the desired format; the server returns the matching `Content-Type`. If the server does not support the format, it must return an appropriate error rather than sending binary bytes under a JSON label.
 
-Không tự fallback sang một định dạng khác mà không thông báo. Client có thể cố parse bytes theo media type đã nhận.
+Do not silently fall back to another format without indicating it. The client may attempt to parse the bytes according to the received media type.
 
-## 16. Truyền qua message broker và lưu trữ
+## 16. Transport Over Message Brokers and Storage
 
-Binary payload có thể được gửi qua Kafka, RabbitMQ hoặc message broker khác dưới dạng byte array. Producer và consumer cần thống nhất:
+Binary payloads can be sent over Kafka, RabbitMQ, or other message brokers as byte arrays. Producer and consumer need to agree on:
 
-- Format identifier hoặc Content-Type.
+- Format identifier or `Content-Type`.
 - Schema/version.
-- Encoding và framing.
-- Message key và partitioning nếu có.
-- Compression ở broker/transport.
-- Retention và replay compatibility.
-- Cách xử lý payload từ producer cũ.
+- Encoding and framing.
+- Message key and partitioning, if applicable.
+- Compression at the broker/transport layer.
+- Retention and replay compatibility.
+- How to handle payloads from older producers.
 
-Ví dụ envelope metadata:
+Example envelope metadata:
 
 ~~~text
 content-type: application/cbor
@@ -623,17 +623,17 @@ schema-version: 2
 payload: <binary bytes>
 ~~~
 
-Không dựa vào phần mở rộng file hoặc đoán định dạng từ bytes nếu có thể truyền metadata rõ ràng.
+Do not rely on file extensions or guessing the format from bytes if explicit metadata can be passed.
 
-Khi lưu file, dùng extension và metadata phù hợp, ví dụ .cbor hoặc .smile. Không mở file binary bằng editor text rồi sửa trực tiếp.
+When saving files, use appropriate extensions and metadata, such as `.cbor` or `.smile`. Do not open binary files in a text editor and edit them directly.
 
-Nếu cần lưu payload lâu dài, hãy quản lý schema version và giữ reader tương thích với các phiên bản còn được replay. Thay đổi DTO hoặc serializer có thể khiến payload cũ không còn bind được.
+If payloads need long-term storage, manage schema versions and keep readers compatible with versions that may still be replayed. Changes to DTOs or serializers can make old payloads unable to bind.
 
-## 17. Compatibility và versioning
+## 17. Compatibility and Versioning
 
-CBOR và Smile là encoding format, không thay thế schema versioning. Một payload vẫn có thể thay đổi semantics khi field được đổi tên, đổi kiểu hoặc đổi ý nghĩa.
+CBOR and Smile are encoding formats, not replacements for schema versioning. A payload can still change semantics when fields are renamed, change types, or change meaning.
 
-Nên có một cách xác định version:
+There should be a way to identify the version:
 
 ~~~json
 {
@@ -642,46 +642,46 @@ Nên có một cách xác định version:
 }
 ~~~
 
-Với binary format, version có thể nằm trong message envelope hoặc trong chính data model. Đừng nhầm format version của Smile/CBOR với schema version của ứng dụng.
+With binary formats, the version can live in a message envelope or inside the data model itself. Do not confuse the format version of Smile/CBOR with the application's schema version.
 
-Các thay đổi cần đánh giá:
+Changes to evaluate:
 
-| Thay đổi | Rủi ro |
+| Change | Risk |
 |---|---|
-| Thêm optional field | Thường dễ tương thích nếu consumer bỏ qua unknown field |
-| Thêm required field | Có thể làm consumer cũ không bind được |
-| Đổi tên field | Breaking change nếu không hỗ trợ alias |
-| Đổi integer sang string | Thay đổi data type |
-| Đổi decimal precision/scale | Có thể thay đổi semantics |
-| Đổi enum code | Consumer cũ có thể từ chối |
-| Đổi discriminator | Có thể không resolve được subtype |
-| Thay đổi CBOR tag | Có thể thay đổi semantics ngoài JsonNode |
-| Đổi format JSON sang Smile | Consumer cần parser Smile và media type mới |
+| Add optional field | Usually easy to stay compatible if consumers ignore unknown fields |
+| Add required field | Can prevent older consumers from binding |
+| Rename field | Breaking change if aliases are not supported |
+| Change integer to string | Changes data type |
+| Change decimal precision/scale | Can change semantics |
+| Change enum code | Older consumers may reject it |
+| Change discriminator | May fail to resolve subtype |
+| Change CBOR tag | Can change semantics outside `JsonNode` |
+| Change format from JSON to Smile | Consumers need a Smile parser and new media type |
 
-Giữ fixture bytes của version cũ và kiểm tra consumer mới đọc được nếu chính sách yêu cầu backward compatibility.
+Keep byte fixtures of older versions and verify that newer consumers can read them if policy requires backward compatibility.
 
-## 18. CBOR và Smile không tự cung cấp bảo mật
+## 18. CBOR and Smile Do Not Provide Security by Themselves
 
-Binary format không tự động mã hóa, xác thực hoặc bảo vệ payload khỏi giả mạo. Bytes CBOR/Smile vẫn có thể chứa dữ liệu không tin cậy.
+Binary formats do not automatically encrypt, authenticate, or protect payloads from tampering. CBOR/Smile bytes can still contain untrusted data.
 
-Cần tiếp tục áp dụng:
+You must still apply:
 
-- TLS khi truyền qua network.
-- Authentication và authorization ở transport/application layer.
-- Giới hạn request/message size.
-- Parser constraints và nesting limits nếu được hỗ trợ.
-- Kiểm tra range, precision và schema.
-- Không bật polymorphic typing rộng cho input bên ngoài.
-- Dùng logical subtype ID và allowlist nếu cần polymorphism.
-- Cập nhật Jackson và dependency parser theo advisory.
-- Không deserialize vào kiểu tùy ý do payload điều khiển.
-- Giới hạn thời gian xử lý và số record.
+- TLS when transmitting over the network.
+- Authentication and authorization at the transport/application layer.
+- Request/message size limits.
+- Parser constraints and nesting limits where supported.
+- Range, precision, and schema validation.
+- Not enabling broad polymorphic typing for external input.
+- Using logical subtype IDs and allowlists if polymorphism is needed.
+- Updating Jackson and parser dependencies according to advisories.
+- Not deserializing into arbitrary types controlled by the payload.
+- Limiting processing time and record counts.
 
-CBOR tags hoặc Smile metadata không phải cơ chế authorization. Định dạng nhị phân cũng không làm dữ liệu an toàn chỉ vì người đọc không thể mở nó bằng text editor.
+CBOR tags or Smile metadata are not authorization mechanisms. A binary format also does not make data safe merely because a human cannot open it in a text editor.
 
-### 18.1. Kiểm soát polymorphic deserialization
+### 18.1. Controlling Polymorphic Deserialization
 
-Nếu dùng @JsonTypeInfo, ưu tiên logical type id và subtype được khai báo rõ. Không cho payload tự chọn tên class Java tùy ý.
+If using `@JsonTypeInfo`, prefer logical type IDs and explicitly declared subtypes. Do not let the payload choose arbitrary Java class names.
 
 ~~~java
 @JsonTypeInfo(
@@ -696,29 +696,29 @@ Nếu dùng @JsonTypeInfo, ưu tiên logical type id và subtype được khai b
 public interface SensorEvent {}
 ~~~
 
-Test unknown type id và missing discriminator. Nếu input đến từ thiết bị hoặc đối tác bên ngoài, chỉ chấp nhận các subtype được phép.
+Test unknown type IDs and missing discriminators. If input comes from external devices or partners, only accept allowed subtypes.
 
-### 18.2. Giới hạn parser và payload
+### 18.2. Parser and Payload Limits
 
-Nếu phiên bản Jackson hỗ trợ StreamReadConstraints, cấu hình giới hạn nesting, string và number phù hợp. Đồng thời giới hạn body size ở HTTP gateway hoặc broker consumer.
+If your Jackson version supports `StreamReadConstraints`, configure appropriate nesting, string, and number limits. Also limit body size at the HTTP gateway or broker consumer.
 
-CBOR và Smile có thể chứa payload binary hoặc cấu trúc lồng nhau. Đừng giả định binary format đồng nghĩa payload nhỏ hoặc parser không thể bị tiêu tốn tài nguyên.
+CBOR and Smile can contain large binary payloads or deeply nested structures. Do not assume binary format means small payloads or that the parser cannot be exhausted of resources.
 
-## 19. Hiệu năng và lựa chọn format bằng benchmark
+## 19. Performance and Choosing a Format via Benchmarks
 
-Khi so sánh JSON, CBOR và Smile, đo cả:
+When comparing JSON, CBOR, and Smile, measure all of:
 
-- Kích thước payload bytes.
-- Thời gian serialize.
-- Thời gian deserialize.
-- CPU và allocation.
+- Payload size in bytes.
+- Serialization time.
+- Deserialization time.
+- CPU and allocations.
 - Peak memory.
-- Throughput khi concurrency cao.
-- Chi phí compression nếu có.
-- Tỷ lệ payload lỗi hoặc không tương thích.
-- Khả năng debug và vận hành.
+- Throughput under high concurrency.
+- Compression cost, if applicable.
+- Rate of malformed or incompatible payloads.
+- Debuggability and operational readiness.
 
-Ví dụ một benchmark đơn giản cần chạy trên dữ liệu đại diện:
+Example of a simple measurement to run on representative data:
 
 ~~~java
 byte[] json = jsonMapper.writeValueAsBytes(event);
@@ -730,27 +730,27 @@ System.out.println("CBOR bytes: " + cbor.length);
 System.out.println("Smile bytes: " + smile.length);
 ~~~
 
-Đây chỉ là phép đo kích thước một payload, không phải benchmark hiệu năng hoàn chỉnh. Để đo throughput/latency, dùng JMH hoặc harness phù hợp, warm-up JVM, lặp nhiều lần, dùng cùng dữ liệu và cùng cấu hình mapper.
+This only measures the size of a single payload, not a complete performance benchmark. To measure throughput/latency, use JMH or an appropriate harness, warm up the JVM, repeat many iterations, and use the same data and equivalent mapper configurations.
 
-Không kết luận từ một payload duy nhất. Một cấu trúc nhiều field name lặp có thể có kết quả khác với payload chủ yếu là string dài hoặc byte array.
+Do not draw conclusions from a single payload. A structure with many repeated field names can behave differently from a payload consisting mainly of long strings or byte arrays.
 
-### 19.1. Trade-off vận hành
+### 19.1. Operational Trade-offs
 
-| Yếu tố | JSON text | CBOR | Smile |
+| Factor | JSON text | CBOR | Smile |
 |---|---|---|---|
-| Debug bằng mắt | Dễ | Khó | Khó |
-| Tooling phổ thông | Rộng | Tùy hệ sinh thái | Hẹp hơn |
-| Interoperability | Rất rộng | Rộng theo RFC | Cần Smile support |
-| Binary value | Thường Base64/string hoặc cấu trúc khác | Có byte string | Có binary token |
-| Payload compact | Có thể lớn hơn | Thường compact | Có thể compact khi string lặp |
-| Schema | Cần hợp đồng riêng | Cần hợp đồng riêng | Cần hợp đồng riêng |
-| Bảo mật | Cần kiểm soát | Cần kiểm soát | Cần kiểm soát |
+| Visual debuggability | Easy | Hard | Hard |
+| Common tooling | Broad | Ecosystem-dependent | Narrower |
+| Interoperability | Very broad | Broad per RFC | Requires Smile support |
+| Binary values | Usually Base64/string or other structure | Has byte string | Has binary token |
+| Compact payload | Can be larger | Usually compact | Can be compact when strings repeat |
+| Schema | Requires separate contract | Requires separate contract | Requires separate contract |
+| Security | Requires controls | Requires controls | Requires controls |
 
-Nếu khả năng quan sát và tương thích phổ thông quan trọng hơn vài phần trăm payload, JSON có thể vẫn là lựa chọn tốt. Nếu giao thức liên hệ thống cần binary standard, xem xét CBOR. Nếu cả hai phía kiểm soát Jackson và muốn encoding compact, xem xét Smile.
+If observability and broad compatibility matter more than a few percent of payload size, JSON may still be the best choice. If a cross-system protocol needs a binary standard, consider CBOR. If both sides control Jackson and want compact encoding, consider Smile.
 
-## 20. Kiểm thử round-trip cho CBOR và Smile
+## 20. Round-Trip Testing for CBOR and Smile
 
-Một test cơ bản:
+A basic test:
 
 ~~~java
 @Test
@@ -782,13 +782,13 @@ void smileRoundTripPreservesEvent() throws Exception {
 }
 ~~~
 
-Round-trip xác nhận mapper có thể đọc lại dữ liệu do chính nó ghi. Nhưng nó không chứng minh interoperability với implementation khác hoặc schema đã công bố.
+Round-trip testing confirms the mapper can read back data it wrote itself. However, it does not prove interoperability with other implementations or a published schema.
 
-### 20.1. So sánh data model thay vì bytes
+### 20.1. Comparing the Data Model Instead of Bytes
 
-Hai lần serialize cùng object có thể tạo bytes khác nhau do thứ tự property, generator options hoặc format-specific encoding. Không assert byte array bằng nhau trừ khi hợp đồng yêu cầu deterministic/canonical encoding và đã cấu hình đúng.
+Two serializations of the same object can produce different bytes due to property ordering, generator options, or format-specific encoding. Do not assert byte array equality unless the contract requires deterministic/canonical encoding and it has been properly configured.
 
-Có thể đọc payload về JsonNode rồi so sánh cấu trúc:
+You can read payloads into `JsonNode` and compare structures:
 
 ~~~java
 JsonNode expected = jsonMapper.valueToTree(source);
@@ -800,38 +800,38 @@ assertEquals(expected, fromCbor);
 assertEquals(expected, fromSmile);
 ~~~
 
-Cách này kiểm tra data model mà các mapper nhìn thấy. Nó không kiểm tra các tag hoặc metadata format-specific đã bị bỏ qua.
+This checks the data model seen by the mappers. It does not check tags or format-specific metadata that may have been dropped.
 
-### 20.2. Test interoperability độc lập
+### 20.2. Independent Interoperability Testing
 
-Nếu CBOR được trao đổi với một implementation khác ngôn ngữ:
+If CBOR is exchanged with an implementation in another language:
 
-- Lấy fixture CBOR được tạo bởi implementation đó.
-- Đọc fixture bằng Jackson.
-- Ghi payload bằng Jackson và đọc bằng implementation đối tác.
-- Kiểm tra map key, integer range, decimal, byte string, tag và null.
-- Giữ fixture theo schema version.
+- Obtain CBOR fixtures generated by that implementation.
+- Read the fixtures with Jackson.
+- Write payloads with Jackson and read them with the partner implementation.
+- Verify map keys, integer ranges, decimals, byte strings, tags, and nulls.
+- Keep fixtures organized by schema version.
 
-Với Smile, kiểm tra producer/consumer dùng các phiên bản Jackson được hỗ trợ và cấu hình tương thích. Đừng giả định consumer không dùng Jackson có sẵn Smile parser.
+With Smile, verify that producer and consumer use supported Jackson versions and compatible configurations. Do not assume non-Jackson consumers have a Smile parser available.
 
-## 21. Test binary payload và kiểu đặc biệt
+## 21. Testing Binary Payloads and Special Types
 
-Nên có fixture cho:
+You should have fixtures for:
 
-- Byte array rỗng và byte array lớn.
-- Integer ở boundary.
-- BigInteger/BigDecimal nếu contract dùng.
-- Timestamp và timezone.
-- Enum và unknown enum.
-- Polymorphic subtype.
-- Null/missing/empty collection.
-- Map key.
-- Unknown field.
-- Payload bị cắt cụt hoặc bytes không hợp lệ.
-- Tag CBOR nếu giao thức sử dụng.
-- Binary format header/framing nếu có.
+- Empty byte arrays and large byte arrays.
+- Integers at boundaries.
+- `BigInteger`/`BigDecimal` if used by the contract.
+- Timestamps and timezones.
+- Enums and unknown enums.
+- Polymorphic subtypes.
+- Null/missing/empty collections.
+- Map keys.
+- Unknown fields.
+- Truncated payloads or invalid bytes.
+- CBOR tags if used by the protocol.
+- Binary format headers/framing if applicable.
 
-Test byte[]:
+Testing `byte[]`:
 
 ~~~java
 @Test
@@ -849,59 +849,58 @@ void preservesBinaryAttachment() throws Exception {
 }
 ~~~
 
-Test không nên chỉ kiểm tra object equality nếu class dùng array, vì equals() mặc định của array so sánh identity. Dùng assertArrayEquals để so sánh nội dung bytes.
+Tests should not rely solely on object equality if the class uses arrays, because default `equals()` on arrays compares identity. Use `assertArrayEquals` to compare byte contents.
 
-## 22. Lỗi thường gặp
+## 22. Common Pitfalls
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Pitfall | Cause | Resolution |
 |---|---|---|
-| Đọc CBOR bằng JSON mapper | Sai factory/parser | Dùng CBORFactory |
-| Đọc Smile bằng CBOR mapper hoặc ngược lại | Nhầm binary format | Chọn mapper đúng Content-Type/format id |
-| Chuyển binary bytes thành UTF-8 String | Binary payload không phải text | Giữ byte[] hoặc InputStream |
-| Chỉ nâng dataformat module | Core/databind lệch version | Dùng BOM và kiểm tra dependency tree |
-| Nghĩ CBOR/Smile tự có schema | Nhầm encoding với contract | Định nghĩa schema/version riêng |
-| Giả định Smile tương thích mọi parser | Smile không phổ quát như CBOR | Xác nhận consumer có Smile implementation |
-| Giả định CBOR tag luôn map thành Java type | Tag support phụ thuộc module | Test tag cụ thể và quy định mapping |
-| Cho rằng binary luôn nhỏ hơn JSON | Payload phụ thuộc nội dung | Benchmark dữ liệu thực tế |
-| Dùng Tree Model để bảo toàn mọi tag | JsonNode không chứa mọi semantics format | Giữ representation format-specific khi cần |
-| Không gửi Content-Type đúng | Consumer chọn sai parser | Thống nhất media type và content negotiation |
-| Không version hóa payload | Consumer cũ không đọc được message mới | Thêm schema version và fixture cũ |
-| Không giới hạn payload | Parser vẫn có thể tiêu tốn tài nguyên | Giới hạn request, token và thời gian |
-| So sánh byte output tuyệt đối | Encoding có thể khác dù data model giống | So sánh JsonNode hoặc kiểm canonical encoding |
-| Round-trip pass nhưng đối tác không đọc được | Hai chiều dùng cùng implementation | Test fixture/interoperability độc lập |
+| Reading CBOR with a JSON mapper | Wrong factory/parser | Use `CBORFactory` |
+| Reading Smile with a CBOR mapper or vice versa | Mixing up binary formats | Select mapper matching `Content-Type`/format id |
+| Converting binary bytes to UTF-8 String | Binary payload is not text | Keep `byte[]` or `InputStream` |
+| Upgrading only the dataformat module | Core/databind version mismatch | Use BOM and check dependency tree |
+| Thinking CBOR/Smile have a built-in schema | Confusing encoding with contract | Define schema/version separately |
+| Assuming Smile is compatible with every parser | Smile is not as universal as CBOR | Confirm consumer has a Smile implementation |
+| Assuming CBOR tags always map to Java types | Tag support depends on module | Test specific tags and specify mappings |
+| Assuming binary is always smaller than JSON | Payload depends on content | Benchmark with real data |
+| Using Tree Model to preserve all tags | `JsonNode` does not carry all format semantics | Keep format-specific representation when needed |
+| Not sending the right `Content-Type` | Consumer selects wrong parser | Agree on media type and content negotiation |
+| Not versioning payloads | Old consumers cannot read new messages | Add schema version and keep old fixtures |
+| Not limiting payloads | Parsers can still exhaust resources | Limit request size, tokens, and time |
+| Asserting absolute byte output | Encodings may differ even for the same data model | Compare `JsonNode` or verify canonical encoding |
+| Round-trip passes but partner cannot read | Both sides used the same implementation | Test independent fixtures/interoperability |
 
-## 23. Quy trình chọn CBOR hay Smile
+## 23. Process for Choosing CBOR or Smile
 
-1. Xác định producer và consumer, ngôn ngữ/runtime của mỗi phía.
-2. Nếu cần chuẩn nhị phân công khai, ưu tiên đánh giá CBOR.
-3. Nếu cả hai phía dùng Jackson và cần encoding JSON-like compact, đánh giá Smile.
-4. Kiểm tra module và dependency compatibility qua BOM.
-5. Xác định schema, media type và version của payload.
-6. Kiểm tra các kiểu đặc biệt như byte[], BigInteger, BigDecimal, date/time và polymorphism.
-7. Benchmark kích thước, latency, CPU và memory trên payload thực.
-8. Cấu hình mapper/factory riêng cho mỗi format.
-9. Test round-trip và fixture độc lập từ implementation khác nếu có.
-10. Kiểm tra HTTP/broker adapter truyền bytes và Content-Type đúng.
-11. Giới hạn input, kiểm soát subtype và cập nhật dependency.
-12. Giữ fixture/version cũ để bảo vệ replay và backward compatibility.
+1. Identify producers and consumers, and the language/runtime of each side.
+2. If an open binary standard is needed, evaluate CBOR first.
+3. If both sides use Jackson and need compact JSON-like encoding, evaluate Smile.
+4. Check module and dependency compatibility via BOM.
+5. Define schema, media type, and payload version.
+6. Test special types such as `byte[]`, `BigInteger`, `BigDecimal`, date/time, and polymorphism.
+7. Benchmark size, latency, CPU, and memory on real payloads.
+8. Configure a dedicated mapper/factory per format.
+9. Test round-trips and independent fixtures from other implementations if applicable.
+10. Verify HTTP/broker adapters transmit bytes and `Content-Type` properly.
+11. Limit input, control subtypes, and keep dependencies updated.
+12. Keep old fixtures/versions to protect replay and backward compatibility.
 
-## 24. Nguyên tắc nên giữ
+## 24. Principles to Keep in Mind
 
-- CBOR là định dạng nhị phân được chuẩn hóa trong RFC 8949.
-- Smile là định dạng nhị phân JSON-like gắn với hệ sinh thái Jackson.
-- Hai module cung cấp factory/parser/generator riêng nhưng có thể dùng lại Jackson databind.
-- Dùng CBOR khi cần interoperability với implementation độc lập.
-- Dùng Smile khi producer/consumer có hỗ trợ Smile và lợi ích compact được đo thấy.
-- CBOR/Smile là encoding, không tự định nghĩa schema nghiệp vụ.
-- Dùng byte[] hoặc stream để truyền binary; không chuyển bytes thành String UTF-8 tùy tiện.
-- Dùng đúng CBORFactory hoặc SmileFactory cho từng payload.
-- Đồng bộ module với Jackson core/databind bằng BOM hoặc constraints.
-- Kiểm tra byte string, tag, map key và số lớn theo contract thực tế.
-- Không giả định Tree Model giữ mọi semantics đặc thù của CBOR.
-- Thống nhất Content-Type, schema version và framing ở tầng transport.
-- Binary format không tự mã hóa, xác thực hoặc bảo vệ dữ liệu.
-- Benchmark trên payload thực thay vì mặc định format nào luôn nhanh/nhỏ hơn.
-- Test round-trip cùng fixture độc lập và interoperability khi có đối tác ngoài Jackson.
+- CBOR is a binary format standardized in RFC 8949.
+- Smile is a JSON-like binary format tied to the Jackson ecosystem.
+- Both modules provide dedicated factory/parser/generator implementations while reusing Jackson databind.
+- Use CBOR when interoperability with independent implementations is needed.
+- Use Smile when producer/consumer support Smile and compactness gains are measured.
+- CBOR/Smile are encodings; they do not automatically define a business schema.
+- Use `byte[]` or streams to transmit binary data; do not arbitrarily convert bytes to UTF-8 Strings.
+- Use the matching `CBORFactory` or `SmileFactory` for each payload.
+- Align modules with Jackson core/databind using a BOM or dependency constraints.
+- Verify byte strings, tags, map keys, and large numbers against the actual contract.
+- Do not assume the Tree Model preserves every CBOR-specific semantic.
+- Agree on `Content-Type`, schema version, and framing at the transport layer.
+- Binary formats do not automatically encrypt, authenticate, or protect data.
+- Benchmark on real payloads instead of assuming a format is always faster or smaller.
+- Test round-trips alongside independent fixtures and interoperability when partners are outside Jackson.
 
-CBOR và Smile mở rộng Jackson sang các định dạng nhị phân mà vẫn giữ được phần lớn trải nghiệm databind quen thuộc. CBOR phù hợp khi cần một encoding có đặc tả công khai và khả năng trao đổi giữa nhiều implementation; Smile phù hợp khi các phía cùng hỗ trợ định dạng Jackson và muốn tận dụng encoding compact cho dữ liệu JSON-like. Việc lựa chọn cần dựa trên interoperability, schema, media type, kiểu dữ liệu thực tế, bảo mật và benchmark, sau đó được bảo vệ bằng fixture và contract test.
-
+CBOR and Smile extend Jackson to binary formats while retaining most of the familiar databind experience. CBOR fits when an encoding with a public specification and multi-implementation exchange is required; Smile fits when all sides support Jackson's format and want to leverage compact encoding for JSON-like data. The choice should be based on interoperability, schema, media type, actual data types, security, and benchmarks, and then safeguarded with fixtures and contract tests.

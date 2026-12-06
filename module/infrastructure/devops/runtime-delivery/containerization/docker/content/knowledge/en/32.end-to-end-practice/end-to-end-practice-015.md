@@ -1,108 +1,108 @@
-# Đánh giá một cấu hình container về quyền, tài nguyên và khả năng vận hành
+# Reviewing a Container Configuration for Permissions, Resources, and Operability
 
-Một nhóm đã đưa API vào Docker Compose. Ứng dụng trả HTTP 200, vì vậy bản cấu hình được coi là “ổn”. Nhưng khi kiểm tra sâu, container chạy dưới quyền `root`, bật `privileged: true`, mount Docker socket từ host, publish cổng lên mọi interface, không có giới hạn CPU/bộ nhớ/PIDs, ghi log không xoay vòng và không có healthcheck. Nếu dependency bị khai thác, mức ảnh hưởng có thể vượt xa tiến trình API. Nếu ứng dụng lỗi vòng lặp hoặc bị spam request, nó có thể chiếm tài nguyên của các workload khác; khi process vẫn tồn tại nhưng không trả lời, lệnh `docker ps` vẫn báo `Up` và cơ chế restart cũng chưa chắc giúp được.
+A team brings an API into Docker Compose. The app returns HTTP 200, so the configuration gets marked "fine." Yet on closer inspection, the container runs as `root`, sets `privileged: true`, bind-mounts the host Docker socket, publishes ports across every interface, lacks CPU/memory/PID limits, rotates no logs, and defines no healthcheck. If a dependency gets exploited, blast radius can extend far beyond the API process. If the app hits an infinite loop or request flood, it can starve co-located workloads; if the process hangs without answering HTTP while staying alive, `docker ps` keeps reporting `Up` and restart policies do nothing.
 
-Ngược lại, một nhóm khác “siết bảo mật” bằng cách đặt `read_only: true`, `cap_drop: [ALL]` và memory limit cực thấp trên mọi container, không kiểm tra nhu cầu ghi file, cổng đặc quyền hay hoạt động của ứng dụng. Kết quả là service không khởi động hoặc liên tục bị OOM. **Một cấu hình tốt không phải tập hợp nhiều cờ bảo mật nhất; nó là tập hợp kiểm soát phù hợp với chức năng, có bằng chứng đã kiểm thử và có khả năng vận hành.**
+Conversely, another team "hardens" containers by slapping `read_only: true`, `cap_drop: [ALL]`, and tiny memory limits across every container without checking write paths, privileged ports, or actual runtime needs. Services refuse to start or crash repeatedly under OOM. **A sound configuration is not the one packing the most security flags; it is the right set of controls matching functional requirements, backed by runtime test evidence and sustainable operations.**
 
-Đây là bài của chương **Thực hành tổng hợp** trong module Docker, nối kiến thức Docker Engine, image, container, Dockerfile/BuildKit, mạng, volume, resource constraints, healthcheck, logging, Compose, bảo mật và sự cố triển khai. Mục tiêu là học cách **đánh giá một cấu hình theo rủi ro và thực tế runtime**, sửa có kiểm soát, kiểm chứng và lập báo cáo đủ để người khác tái đánh giá.
+This lesson sits in the **End-to-End Practice** chapter of the Docker module, connecting Docker Engine, images, containers, Dockerfiles/BuildKit, networking, volumes, resource constraints, healthchecks, logging, Compose, security, and deployment incidents. The goal is learning to **evaluate a configuration against risk and runtime reality**, apply controlled fixes, verify empirically, and write reports clear enough for peers to audit.
 
-> **Phạm vi an toàn:** Các cấu hình nguy hiểm ở phần phân tích chỉ dùng để đọc và chấm điểm, **không được triển khai**. Bài thực hành chạy một HTTP app Python **không có dữ liệu thật**, không mount Docker socket, không bật đặc quyền, chỉ publish tới loopback host và dùng namespace tài nguyên đặt tên riêng. Không có yêu cầu thử trên daemon production.
+> **Safety scope:** Dangerous configurations shown for analysis are **strictly for reading and scoring — never deploy them**. The hands-on exercise runs a Python HTTP app **with zero real data**, no Docker socket mount, no elevated privileges, loopback-only publishing, and dedicated lab resource names. Never experiment against a production daemon.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Xác định **bề mặt tấn công**, mục tiêu vận hành, trust boundary và chủ sở hữu cấu hình trước khi sửa.
-2. Đọc Docker Compose YAML và phân biệt **giá trị khai báo**, **cấu hình đã resolve** và **HostConfig/State thực tế** của container.
-3. Đánh giá quyền: user/UID/GID, `privileged`, Linux capabilities, seccomp/AppArmor/SELinux, `no-new-privileges`, PID/network namespaces và Docker socket.
-4. Kiểm tra filesystem: `read_only`, `tmpfs`, bind mount, named volumes, quyền ghi và vòng đời dữ liệu.
-5. Kiểm tra cổng, DNS, bridge network, quyền truy cập service, dữ liệu nhạy cảm, image provenance và supply-chain risks.
-6. Đánh giá CPU, memory/swap, PIDs, ulimits, storage, log rotation, quota và tác động khi tài nguyên cạn.
-7. Đánh giá healthcheck, startup/readiness, restart policy, PID 1, signal handling, graceful shutdown, logging và observability.
-8. Biết lý do vì sao `Up` khác `healthy`, một probe tốt khác “chỉ ping port”, và trạng thái `unhealthy` **không tự động** kích hoạt restart trong Docker Engine thông thường.
-9. Dựng một container Python HTTP trong sandbox với Dockerfile/Compose được harden, kiểm chứng bằng `docker compose config`, `docker inspect`, `docker stats` và HTTP/health test.
-10. Lập bảng phát hiện có mức độ ưu tiên, bằng chứng, tác động vận hành, hành động sửa, tiêu chí nghiệm thu và rollback.
-11. Phân biệt thay đổi an toàn trong dev/test với thay đổi production có yêu cầu backup, change window, canary và giữ đường khôi phục.
-12. Tự đánh giá những trường hợp đặc biệt như database stateful, privileged sidecar, GPU workload, Docker Desktop/WSL hoặc remote daemon.
+1. Identify **attack surface**, operational goals, trust boundaries, and configuration ownership before making changes.
+2. Read Docker Compose YAML and distinguish **declared values**, **resolved configs**, and **actual runtime `HostConfig`/`State`**.
+3. Assess permissions: user/UID/GID, `privileged`, Linux capabilities, seccomp/AppArmor/SELinux, `no-new-privileges`, PID/network namespaces, and the Docker socket.
+4. Inspect filesystems: `read_only`, `tmpfs`, bind mounts, named volumes, write permissions, and data lifecycles.
+5. Audit ports, DNS, bridge networks, service reachability, sensitive data, image provenance, and supply-chain risks.
+6. Evaluate CPU, memory/swap, PIDs, ulimits, storage, log rotation, quotas, and exhaustion failure modes.
+7. Evaluate healthchecks, startup/readiness, restart policies, PID 1, signal handling, graceful shutdown, logging, and observability.
+8. Explain why `Up` differs from `healthy`, why a proper probe goes beyond "pinging a port," and why `unhealthy` **does not automatically** trigger container restarts on standard Docker Engine.
+9. Run a hardened Python HTTP container in a sandbox via Dockerfile/Compose and verify it with `docker compose config`, `docker inspect`, `docker stats`, and HTTP/health probes.
+10. Build prioritized findings tables specifying evidence, operational impact, fixes, acceptance criteria, and rollback plans.
+11. Separate safe dev/test adjustments from production changes demanding backups, change windows, canaries, and recovery readiness.
+12. Reason through special cases such as stateful databases, privileged sidecars, GPU workloads, Docker Desktop/WSL, and remote daemons.
 
-## 1. Đặt câu hỏi đúng: “cấu hình này đủ an toàn và chạy được trong điều kiện nào?”
+## 1. Ask the Right Question: "Under What Conditions Is This Config Safe Enough and Runnable?"
 
-Câu hỏi “Container đã chạy chưa?” chỉ kiểm tra một phần rất nhỏ. Một cuộc review phải biết:
+Asking "Is the container running?" covers only a sliver of reality. Any real review must know:
 
-- **Workload:** HTTP API, batch job, database, proxy, build worker hay monitoring agent?
-- **Dữ liệu:** có chứa PII, dữ liệu tài chính, credential, volume quan trọng hay chỉ trả lời health probe?
-- **Traffic:** chỉ localhost dev, private network, Internet public hay giao tiếp giữa các services?
-- **Mối đe dọa:** lỗi ứng dụng, dependency bị khai thác, escape/rủi ro host, DoS, log flood, lộ secret, truy cập ngoài ý muốn.
-- **SLO:** lưu lượng, p95/p99, uptime, RTO/RPO, khả năng giảm tải hoặc failover.
-- **Hạ tầng:** Linux Engine standalone, Docker Desktop/WSL 2, remote daemon, rootless Engine hay Swarm; các trường có được backend hỗ trợ?
-- **Quyền thao tác:** ai có thể sửa Compose/Dockerfile, gọi Docker API, đọc volumes, xem logs và cấp secrets?
-- **Nguồn sự thật:** YAML trong Git, lệnh CLI đã thực thi, image digest và container hiện tại có trùng nhau không?
+- **Workload:** HTTP API, batch job, database, proxy, build worker, or monitoring agent?
+- **Data:** PII, financial data, credentials, critical volumes, or just health probe responses?
+- **Traffic:** local dev localhost, private network, public Internet, or service-to-service traffic?
+- **Threats:** app bugs, compromised dependencies, host escape risks, DoS, log flooding, secret leaks, unintended exposure?
+- **SLOs:** request rate, p95/p99 latency, uptime, RTO/RPO, graceful degradation/failover?
+- **Infrastructure:** standalone Linux Engine, Docker Desktop/WSL 2, remote daemon, rootless Engine, or Swarm — are declared fields actually enforced by that backend?
+- **Operator permissions:** who edits Compose/Dockerfiles, invokes the Docker API, reads volumes, views logs, and provisions secrets?
+- **Sources of truth:** do YAML in Git, CLI invocations, image digests, and running containers actually match?
 
-Một container ghi dữ liệu vào volume có yêu cầu khác image stateless. Một exporter cần truy cập host metrics có thể cần quyền bổ sung, nhưng **quyền ngoại lệ phải được giải thích và bù trừ**, không sao chép sang mọi container khác.
+A container writing persistent volumes has different requirements than a stateless image. An exporter reading host metrics may require specific exemptions, yet **exceptions must be justified and paired with compensating controls** rather than copy-pasted everywhere.
 
-### Ba câu hỏi không được bỏ qua
+### Three Questions You Must Never Skip
 
-1. **Nếu ứng dụng bị chiếm quyền**, kẻ tấn công có thể đọc/ghi đến đâu?
-2. **Nếu tiến trình bị lỗi hoặc dùng cạn tài nguyên**, nó ảnh hưởng host và các services khác đến mức nào?
-3. **Nếu phải triển khai lại, đổi cấu hình hoặc khôi phục**, hệ thống có đủ health evidence, dữ liệu, logs và rollback path không?
+1. **If the application is compromised**, what can an attacker read or modify?
+2. **If the process bugs out or exhausts resources**, how severely does it impact the host and sibling services?
+3. **If you must redeploy, update config, or recover**, do you have sufficient health evidence, data backups, logs, and a rollback path?
 
-## 2. Ba trục đánh giá và cách chấm
+## 2. Three Review Axes and Scoring Methodology
 
-| Trục | Mục tiêu | Nhóm kiểm soát |
+| Axis | Goal | Control families |
 | --- | --- | --- |
-| **Quyền & bảo mật** | Giảm quyền thực thi và vùng ảnh hưởng khi app bị xâm nhập | UID/GID, capabilities, namespaces, read-only rootfs, mounts, ports, secrets, image trust |
-| **Tài nguyên & cô lập** | Workload không chiếm/đánh sập tài nguyên dùng chung; có headroom phù hợp | CPU, RAM/swap, PIDs, ulimits, disk, log quotas, backend/VM ceiling |
-| **Khả năng vận hành** | Phát hiện lỗi, xử lý vòng đời, chẩn đoán, cập nhật và rollback dự đoán được | healthchecks, startup, PID 1, signals, logs, restart, deployment evidence, volumes/backup |
+| **Permissions & security** | Minimize execution rights and blast radius if compromised | UID/GID, capabilities, namespaces, read-only rootfs, mounts, ports, secrets, image trust |
+| **Resources & isolation** | Prevent starving co-located workloads; leave safe headroom | CPU, RAM/swap, PIDs, ulimits, disk, log quotas, backend/VM ceilings |
+| **Operability** | Detect faults cleanly, handle lifecycles, diagnose, update, and roll back predictably | healthchecks, startup, PID 1, signals, logs, restarts, deploy evidence, volumes/backups |
 
-Chúng bổ trợ nhau nhưng không thay nhau: `read_only: true` không thay memory limit; `mem_limit` không thay healthcheck; healthcheck không khóa Docker socket.
+Controls reinforce each other without replacing one another: `read_only: true` does not replace memory limits; `mem_limit` does not replace healthchecks; healthchecks do not lock down the Docker socket.
 
-### Mẫu mức độ phát hiện
+### Sample Finding Severity Levels
 
-| Mức | Ý nghĩa gợi ý | Ví dụ |
+| Level | Suggested meaning | Example |
 | --- | --- | --- |
-| **Critical** | Khả năng xâm nhập/thiệt hại rất lớn trong bối cảnh này; cần xử lý trước khi triển khai | API không tin cậy mount `/var/run/docker.sock` writable trên host có quyền cao |
-| **High** | Tác động đáng kể tới an toàn hoặc tính sẵn sàng; có thể là release blocker | Container public-facing bật `privileged` không có lý do, secrets hard-coded |
-| **Medium** | Rủi ro đáng xử lý theo lịch, phụ thuộc điều kiện vận hành | Không giới hạn log size trên host đĩa nhỏ, chưa có memory limit cho app biến động |
-| **Low** | Thiếu nhất quán hoặc cải tiến nên làm | OCI labels truy vết chưa đầy đủ ở lab |
-| **Conditional/Not applicable** | Cần làm rõ workload hoặc có kiểm soát khác thay thế | `read_only` không áp dụng nguyên trạng cho DB ghi vào rootfs vì cần thiết kế mount trước |
+| **Critical** | Severe compromise/damage risk in this context; fix before rollout | Untrusted API mounts writable `/var/run/docker.sock` on high-privilege host |
+| **High** | Major impact on safety or availability; likely release blocker | Public-facing container sets `privileged` needlessly, hard-coded secrets |
+| **Medium** | Worth scheduling promptly depending on operations | Unbounded log size on tight host disk, missing memory limit on variable-load app |
+| **Low** | Inconsistency or recommended hygiene improvement | Incomplete OCI traceability labels in lab |
+| **Conditional / N/A** | Workload-dependent or mitigated by another control | `read_only` cannot apply blindly to DB writing rootfs without mount redesign |
 
-Mức độ không phải điểm CVSS cố định. Nó phụ thuộc exposure, quyền host, loại dữ liệu và biện pháp bảo vệ sẵn có. **Đừng chấm “Critical” cho mọi giá trị không đúng checklist**; phải ghi tác động và điều kiện khai thác.
+Severity is never a mechanical CVSS score — it weighs exposure, host privilege, data sensitivity, and existing mitigations. **Never rate every checklist deviation "Critical"**; document realistic impact and exploitation prerequisites.
 
-### Tiêu chí chấp nhận
+### Closure Criteria
 
-Một phát hiện được đóng khi đã có đủ:
+A finding closes only once backed by:
 
-- Bằng chứng của vấn đề **trước sửa**.
-- Thay đổi có rationale, owner và impact dự kiến.
-- Bằng chứng **sau sửa** từ config đã resolve **và** runtime.
-- Test chức năng, health, hiệu năng và đường rollback phù hợp.
-- Ngoại lệ/rủi ro còn lại nếu không thể sửa triệt để.
+- **Before-fix** evidence of the issue.
+- A change with rationale, owner, and expected impact.
+- **After-fix** evidence from both resolved config **and** live runtime.
+- Functional, health, performance, and rollback verification.
+- Documented exceptions / residual risk if full remediation isn't feasible.
 
-## 3. Sơ đồ phạm vi đánh giá: YAML không phải trạng thái thực
+## 3. Scope Diagram: YAML Is Not Runtime Reality
 
 ```mermaid
 flowchart TD
     G["Git: Dockerfile / Compose / CI policy"] --> C["docker compose config: resolved model"]
     C --> D["docker compose up / Engine API"]
     D --> R["Runtime container HostConfig + State"]
-    R --> O["Ứng dụng: health / logs / metrics / dữ liệu"]
+    R --> O["Application: health / logs / metrics / data"]
     I["Registry: image tag/digest / base layers"] --> D
     S["Host/VM: cgroups / kernel / storage / network"] --> R
     T["External DB / secrets / identity"] <--> R
-    O --> A["Bằng chứng nghiệm thu & rollback"]
+    O --> A["Acceptance & rollback evidence"]
 ```
 
-Bộ ba thường bị nhầm:
+Three things commonly confused:
 
-- **Khai báo:** tệp Compose đặt `mem_limit: 256m`.
-- **Resolved config:** `docker compose config` cho biết tệp đang áp dụng biến môi trường/profile/override nào.
-- **Actual runtime:** `docker inspect` cho thấy `HostConfig.Memory` thực, container image ID, network/mount và state của container **đang chạy**.
+- **Declared file:** Compose file sets `mem_limit: 256m`.
+- **Resolved config:** `docker compose config` reveals active env interpolation, profiles, and overrides.
+- **Actual runtime:** `docker inspect` exposes applied `HostConfig.Memory`, running container image ID, mounts, networks, and live `State`.
 
-Nếu chỉ sửa YAML nhưng không recreate container, runtime có thể **chưa dùng thiết lập mới**. `docker compose restart` không tự cập nhật mọi thuộc tính cấu hình image, limit, user hoặc mounts.
+Editing YAML without recreating containers leaves the old runtime **still running stale settings**. `docker compose restart` does not automatically update every image, limit, user, or mount field.
 
-## 4. Snapshot read-only trước khi sửa
+## 4. Read-Only Runtime Snapshot Before Modifying Anything
 
-Trước khi tác động production, xác định CLI đang kết nối đến đâu:
+Before touching production, confirm where the CLI points:
 
 ```bash
 docker context show
@@ -112,7 +112,7 @@ docker info --format 'daemon={{.Name}} os={{.OperatingSystem}} cpus={{.NCPU}} me
 docker compose version
 ```
 
-Trong thư mục Compose được cấp quyền:
+Inside an authorized Compose directory:
 
 ```bash
 docker compose ls
@@ -121,7 +121,7 @@ docker compose config --images
 docker compose ps --all
 ```
 
-Với **container ID chính xác**:
+Against an **exact container ID**:
 
 ```bash
 docker inspect CONTAINER_ID \
@@ -143,18 +143,18 @@ docker inspect CONTAINER_ID \
   --format 'restart={{json .HostConfig.RestartPolicy}} log={{json .HostConfig.LogConfig}}'
 ```
 
-Các lệnh này chủ yếu **đọc metadata**. Kết quả tùy Engine/version; một giá trị `null` ở `CapDrop` không đồng nghĩa container đã drop mọi capabilities. Khi chạy trên Docker Desktop hoặc remote Engine, một số thông tin host/cgroups thuộc Linux VM/daemon host chứ không phải laptop CLI.
+These commands mainly **read metadata**. Exact fields vary by Engine/version; `CapDrop` showing `null` does not imply all capabilities were dropped. On Docker Desktop or remote Engines, host/cgroup numbers describe the Linux VM or remote daemon host, not the CLI laptop.
 
-### Bảo vệ dữ liệu nhạy cảm khi lưu evidence
+### Protecting Sensitive Data in Audit Evidence
 
-`docker inspect` đầy đủ hoặc `docker compose config` có thể chứa environment variables, paths, internal topology hoặc credentials. Chỉ trích đúng fields cần audit và **không đăng toàn bộ output chưa redact** lên issue công khai.
+Full `docker inspect` or `docker compose config` dumps can expose environment variables, paths, internal topology, or credentials. Extract strictly the needed audit fields and **never paste unredacted full dumps** into public issues.
 
-## 5. Case study: một cấu hình có nhiều lỗ hổng
+## 5. Case Study: A Configuration Riddled With Red Flags
 
-Dưới đây là **đoạn YAML giả lập để phân tích, tuyệt đối không chạy** trên bất kỳ daemon nào:
+Below is **mock YAML strictly for review — never execute it** on any daemon:
 
 ```yaml
-# CHỈ ĐỌC ĐỂ ĐÁNH GIÁ; CẤU HÌNH CỐ Ý NGUY HIỂM.
+# READ-ONLY REVIEW SAMPLE; INTENTIONALLY DANGEROUS CONFIG.
 services:
   api:
     image: example.invalid/team/api:latest
@@ -173,55 +173,55 @@ services:
       driver: json-file
 ```
 
-Không có giả định rằng image `example.invalid` tồn tại; đây là đối tượng review lý thuyết. Không gắn nó vào CI test thật để “xem có chạy được” vì `privileged` và Docker socket mount có thể tạo quyền host rất lớn.
+Do not assume `example.invalid` exists; this is a conceptual audit artifact. Never wire it into real CI "to see if it starts," because `privileged` plus the Docker socket expose sweeping host control.
 
-### Những vấn đề ban đầu
+### Initial Observations
 
-| Dấu hiệu | Nhóm | Nguy cơ |
+| Red flag | Category | Risk |
 | --- | --- | --- |
-| `image: ...:latest` | Supply chain | Tag có thể trôi; khó chứng minh đúng artifact/rollback |
-| `user: "0:0"` | Quyền | App chạy UID 0 trong container khi không cần |
-| `privileged: true` | Quyền | Mở rộng rất mạnh capabilities/devices/LSM restrictions |
-| `pid: host` | Namespaces | Cho workload nhìn thấy PID namespace host, giảm cô lập |
-| `network_mode: host` | Network | Dùng network stack host, không còn cách ly port như bridge |
-| Docker socket mount | Host control | Workload có thể gọi Docker API với quyền daemon; thường là quyền rất lớn |
-| Bind mount `./:/app:rw` | Filesystem | App có thể thay đổi source tree host; path tương đối theo Compose context |
-| `APP_PASSWORD` trong YAML/env | Secrets | Secret thật nếu viết kiểu này có thể lộ trong Git/Config/inspect |
-| Không CPU/memory/PID limits | Tài nguyên | Độ rộng tác động lớn khi app bị leak/bão request |
-| `restart: always` không healthcheck | Vận hành | Crash loop có thể lặp; treo HTTP nhưng process còn sống không được phát hiện |
-| Không có log quota | Storage | Logs tăng lâu ngày có thể làm đầy disk nếu backend không có rotation |
-| Không có lifecycle/backup evidence | Vận hành | Không biết khả năng khởi phục khi image/config/data đổi |
+| `image: ...:latest` | Supply chain | Mutable tag drifts; weakens artifact audit and rollback |
+| `user: "0:0"` | Permissions | Runs app as container UID 0 needlessly |
+| `privileged: true` | Permissions | Broadly unlocks capabilities, devices, and LSM bypasses |
+| `pid: host` | Namespaces | Exposes host PID namespace to workload, weakening isolation |
+| `network_mode: host` | Network | Shares host network stack, losing bridge port isolation |
+| Docker socket mount | Host control | Grants daemon API access; commonly host-equivalent power |
+| Bind mount `./:/app:rw` | Filesystem | Lets app mutate host source tree relative to Compose path |
+| `APP_PASSWORD` in YAML/env | Secrets | Real credentials leak into Git, config, and `inspect` |
+| Missing CPU/memory/PID caps | Resources | Unbounded blast radius on leaks or traffic spikes |
+| `restart: always` with no healthcheck | Operability | Masks crash loops; hung HTTP while alive goes undetected |
+| Uncapped log options | Storage | Unbounded logs can exhaust disk unless daemon rotates globally |
+| No lifecycle/backup evidence | Operability | Recovery across image, config, or data shifts unproven |
 
-Không suy rằng sửa hết bằng cách thêm cờ bất kỳ. Đầu tiên phải xác minh **app cần ghi path nào, listener port nào, capabilities nào, CPU/memory peak ra sao**.
+Never assume slapping random flags fixes everything. First determine **which paths the app writes, which port it binds, which capabilities it genuinely needs, and its measured CPU/memory peaks**.
 
-## 6. Bảng phát hiện: từ cấu hình xấu tới yêu cầu sửa có kiểm chứng
+## 6. Findings Table: From Bad Config to Verifiable Remediation
 
-| ID | Mức tham khảo | Phát hiện | Biện pháp đề xuất | Bằng chứng nghiệm thu |
+| ID | Reference severity | Finding | Proposed fix | Acceptance evidence |
 | --- | --- | --- | --- | --- |
-| F-01 | Critical | Docker socket writable trong public-facing app | Bỏ mount; dùng API service trung gian có scope rõ nếu thật sự cần | `inspect .Mounts` không còn socket |
-| F-02 | High | `privileged: true` | Bỏ; chỉ thêm capability/device cụ thể khi có justification | `HostConfig.Privileged=false`, smoke test pass |
-| F-03 | High | App chạy root | Chạy UID/GID không đặc quyền, sửa sở hữu path ghi | `Config.User`, runtime `id`, write tests |
-| F-04 | High/Medium | `pid: host` và host network | Dùng namespaces mặc định; publish đúng cổng/interface | `PidMode`, `NetworkMode`, port mapping |
-| F-05 | High | Password trong YAML | Secret manager/runtime secret, không commit plaintext | Không có value trong Git/config/image; auth tests |
-| F-06 | Medium | Source bind mount RW | Bỏ mount production; chỉ mount dữ liệu có mục đích, dùng `:ro` nếu đọc | Mounts/permissions actual |
-| F-07 | Medium | Không memory/CPU/PID budget | Đặt limits dựa trên đo peak, kiểm tra OOM/throttle | `HostConfig` + load test/SLO |
-| F-08 | Medium | Thiếu healthcheck | Probe app phù hợp, bounded timeout, observe status | `State.Health.Status` và HTTP tests |
-| F-09 | Medium | Không giới hạn logs | `local` hoặc `json-file` có rotation; gom logs tập trung | LogConfig và dung lượng theo thời gian |
-| F-10 | Medium | Tag mutable | Pin release digest, verify registry/signature và metadata | Image digest/release manifest |
-| F-11 | Conditional | Restart policy không kiểm soát | Chọn `on-failure`/`unless-stopped` theo loại workload | RestartCount, exit status, runbook |
-| F-12 | Conditional | Không có rollback/data plan | Ghi image/config/data compatibility và thủ tục phục hồi | Tập rollback/restore ở staging |
+| F-01 | Critical | Writable Docker socket on public-facing app | Remove mount; introduce narrowly scoped intermediate API if genuinely required | `inspect .Mounts` shows no socket |
+| F-02 | High | `privileged: true` | Remove; add strictly justified individual capability/device if needed | `HostConfig.Privileged=false`, smoke tests pass |
+| F-03 | High | App runs as root | Switch to non-privileged UID/GID and align write-path ownership | `Config.User`, runtime `id`, write tests |
+| F-04 | High/Medium | `pid: host` and host networking | Use default isolated namespaces; publish explicit port/interface | `PidMode`, `NetworkMode`, port mapping |
+| F-05 | High | Password embedded in YAML | Move to secret manager/runtime secret; purge from repo history | Absent from Git/config/image; auth tests |
+| F-06 | Medium | Source tree mounted RW | Remove in production; mount purposeful data dirs (`:ro` where read-only) | Actual mounts/permissions |
+| F-07 | Medium | No memory/CPU/PID budgets | Set limits from peak measurements; test OOM/throttling | `HostConfig` + load test / SLOs |
+| F-08 | Medium | Missing healthcheck | Add lightweight bounded probe matching app semantics | `State.Health.Status` and HTTP checks |
+| F-09 | Medium | No log rotation cap | Use `local` or rotated `json-file`; ship logs centrally | `LogConfig` and disk growth checks |
+| F-10 | Medium | Mutable tag | Pin release digest, verify registry/signature and metadata | Image digest/release manifest |
+| F-11 | Conditional | Uncontrolled restart policy | Pick `on-failure`/`unless-stopped` tailored to workload | `RestartCount`, exit codes, runbook |
+| F-12 | Conditional | No rollback/data plan | Document image/config/data compatibility and restore workflow | Staging rollback/restore drill |
 
-Mức ở đây là **giả định API production có thể nhận dữ liệu không tin cậy**. Với container sandbox dùng một lần, một số ưu tiên khác; vẫn không hợp lý khi vô cớ trao Docker socket hoặc `privileged`.
+These severities **assume a production API handling untrusted input**. Disposable single-use sandboxes weigh risks differently, yet handing out the Docker socket or `privileged` needlessly remains indefensible.
 
-## 7. Quyền: `USER`, Compose `user` và UID/GID
+## 7. Permissions: `USER`, Compose `user`, and UID/GID
 
-Dockerfile có thể khai báo:
+A Dockerfile can set:
 
 ```dockerfile
 USER 10001:10001
 ```
 
-Compose có thể override:
+Compose can override:
 
 ```yaml
 services:
@@ -229,30 +229,30 @@ services:
     user: "10001:10001"
 ```
 
-Kiểm tra runtime:
+Runtime inspection:
 
 ```bash
 docker inspect CONTAINER_ID --format '{{.Config.User}}'
 docker exec CONTAINER_ID id
 ```
 
-**Điều cần hiểu:**
+**Key nuances:**
 
-- Chạy không phải root giảm quyền trong container và nhiều rủi ro ghi file/khai thác ứng dụng.
-- UID 10001 bên trong container **không tự động đồng nghĩa** user với UID ấy có cùng quyền/identity trên host ở mọi mô hình user namespace.
-- Docker Engine chạy rootless, `userns-remap` và “process trong container chạy non-root” là các cơ chế **khác nhau**.
-- Với bind mount/volume, UID/GID và permissions của path cần được thiết kế để app ghi **đúng nơi**, không dùng `chmod -R 777` như đường tắt.
-- Một app cần bind port 80 hoặc truy cập device đặc biệt có thể cần điều chỉnh port/capability; không vì thế mà toàn service phải chạy root.
+- Running non-root shrinks in-container privileges and limits file-modification/exploit paths.
+- Container UID 10001 **does not automatically share** host UID 10001 identity/permissions across user-namespace setups.
+- Rootless Docker Engine, `userns-remap`, and "running non-root inside the container" are **distinct mechanisms**.
+- For bind mounts and volumes, align UID/GID and permissions cleanly on **targeted directories** instead of defaulting to `chmod -R 777`.
+- An app wanting port 80 or specific hardware access might need adjusted ports or capabilities — never escalate the entire service to root just for one port.
 
-### Khi chặn root làm app không chạy
+### When Dropping Root Breaks Startup
 
-Đừng bỏ `USER` ngay. Kiểm tra file ownership, application startup scripts, port, cache directory, certificate stores và volume permissions. Ví dụ web server có thể chuyển từ port 80 sang 8080 bên trong container rồi publish host port 80 qua proxy có kiểm soát.
+Don't blindly remove `USER`. Inspect file ownership, startup scripts, bind ports, cache paths, cert stores, and volume permissions. For instance, bind the web app to port 8080 inside the container and publish host port 80 via port mapping or a controlled reverse proxy.
 
-**Bằng chứng tốt:** UID/GID thực, danh sách writable paths, smoke test nghiệp vụ và không có volume bị ghi nhầm.
+**Good evidence:** actual UID/GID, explicit list of writable paths, functional smoke test, and zero over-broad volume writes.
 
-## 8. `privileged` và Linux capabilities: bỏ quyền rộng, thêm đúng quyền thiếu
+## 8. `privileged` and Linux Capabilities: Drop Broad Rights, Grant Only What's Needed
 
-Linux capabilities chia các đặc quyền của UID 0 thành từng khả năng. Docker thường cung cấp một tập capabilities mặc định; các cờ:
+Linux capabilities break root's monolithic powers into fine-grained privileges. Docker grants a default subset; flags like:
 
 ```yaml
 cap_drop:
@@ -261,53 +261,53 @@ cap_add:
   - NET_BIND_SERVICE
 ```
 
-cho phép giảm toàn bộ rồi cấp lại capability cụ thể (nếu workload thật cần). Nhưng **không phải container nào cũng cần `NET_BIND_SERVICE`**: API nghe port 8080 thường không cần capability bind cổng thấp.
+strip all default capabilities and restore only specific needed ones. Even then, **not every container needs `NET_BIND_SERVICE`**: an API listening on port 8080 needs zero low-port capabilities.
 
-### Những quyền cần tránh tùy tiện
+### Capabilities and Flags Requiring Strict Scrutiny
 
-| Cơ chế | Rủi ro điển hình | Khi nào mới cân nhắc |
+| Mechanism | Typical risk | When justified |
 | --- | --- | --- |
-| `privileged: true` | Rộng hơn việc add một capability; thay đổi nhiều lớp isolation | Trường hợp hạ tầng đặc biệt đã đánh giá sâu |
-| `CAP_SYS_ADMIN` | Capability rất rộng, nhạy cảm với host/kernel | Thiết kế riêng có justification, không cho app thường |
-| `CAP_NET_ADMIN` | Chỉnh network config/routes/firewall trong namespace | Công cụ vận hành mạng đã kiểm soát |
-| `CAP_SYS_PTRACE` | Truy cập/debug processes | Profiler/debug container có scope đặc biệt |
-| `CAP_DAC_OVERRIDE` | Bỏ qua một số filesystem DAC checks | Không dùng để “sửa” path permissions sai |
-| `NET_BIND_SERVICE` | Bind privileged ports trong điều kiện phù hợp | App cần cổng thấp, xem port mapping thay thế |
-| `cap_drop: [ALL]` | Chặn capabilities không cần | Tốt cho app đơn giản, nhưng phải kiểm thử chức năng |
+| `privileged: true` | Far broader than a single capability; weakens device/LSM/namespace barriers | Rare deeply reviewed infra containers |
+| `CAP_SYS_ADMIN` | Very broad host/kernel-sensitive capability | Tightly justified special tooling, never normal apps |
+| `CAP_NET_ADMIN` | Alters network interfaces, routes, and firewalls in namespace | Controlled networking utilities |
+| `CAP_SYS_PTRACE` | Inspects/debugs sibling processes | Scoped profiler/debugger containers |
+| `CAP_DAC_OVERRIDE` | Bypasses certain filesystem DAC permission checks | Never use to paper over wrong file ownership |
+| `NET_BIND_SERVICE` | Binds privileged ports (<1024) | Apps bound to low ports (prefer port mapping where viable) |
+| `cap_drop: [ALL]` | Blocks unneeded capabilities | Great baseline for standard apps; verify functionally |
 
-Kiểm tra cấu hình thực:
+Check active config:
 
 ```bash
 docker inspect CONTAINER_ID \
   --format 'privileged={{.HostConfig.Privileged}} add={{json .HostConfig.CapAdd}} drop={{json .HostConfig.CapDrop}}'
 ```
 
-**Không kết luận `cap_drop: [ALL]` là chống mọi escape**: kernel vulnerabilities, host volumes, Docker API, runtime/LSM config, supply-chain còn những rủi ro riêng.
+**Never assume `cap_drop: [ALL]` prevents every escape**: kernel bugs, host mounts, Docker API exposure, LSM configs, and supply-chain compromises still carry independent risks.
 
-## 9. `no-new-privileges`, seccomp, AppArmor/SELinux và namespaces
+## 9. `no-new-privileges`, seccomp, AppArmor/SELinux, and Namespaces
 
-Ví dụ cấu hình Compose:
+Compose configuration:
 
 ```yaml
 security_opt:
   - no-new-privileges:true
 ```
 
-Tùy Engine/kernel, `no-new-privileges` ngăn process giành thêm privileges qua một số cơ chế như setuid/setgid exec và file capabilities. Đây là một lớp phòng vệ; nó **không thay** việc chạy non-root, giảm capabilities hoặc hạn chế mounts.
+Where supported by Engine/kernel, `no-new-privileges` prevents processes from elevating privileges via setuid/setgid binaries or file capabilities. It is a defense-in-depth layer — **it never replaces** running non-root, dropping capabilities, or scoping mounts.
 
-### Lớp phòng vệ OS
+### OS-Level Defense Layers
 
-- **seccomp**: lọc syscalls theo profile; Docker thường có default seccomp profile phù hợp platform. Đừng set `seccomp=unconfined` để xử lý lỗi tạm thời.
-- **AppArmor** (một số Linux distributions): profile Mandatory Access Control; không tự có trên mọi host.
-- **SELinux** (một số distributions): label/type enforcement; bind mounts có thể cần labeling đúng theo host policy.
-- **Namespaces**: PID, network, mount, IPC, user; cho mỗi container một góc nhìn OS có phạm vi.
-- **Rootless Docker / userns-remap**: thay đổi mapping/đặc quyền daemon/containers; không tự suy từ `user: "10001"`.
-- **Device mappings**: cấp thiết bị cụ thể theo nhu cầu và policy, thay vì mở toàn bộ host devices.
+- **seccomp**: filters system calls per profile; Docker ships a strong default platform profile. Never disable it with `seccomp=unconfined` as a quick troubleshooting hack.
+- **AppArmor** (selected Linux distros): Mandatory Access Control profiles; not enabled on every host.
+- **SELinux** (selected distros): label/type enforcement; bind mounts may require explicit labeling (`:z`/`:Z` or policy labels) matching host policy.
+- **Namespaces**: PID, network, mount, IPC, user — giving each container scoped OS views.
+- **Rootless Docker / `userns-remap`**: shifts daemon/container UID mappings; never infer host isolation merely from `user: "10001"`.
+- **Device mappings**: pass specific device nodes under policy rather than opening all host devices.
 
-### Một số cờ đỏ
+### Red-Flag Security Overrides
 
 ```yaml
-# Ví dụ cần đánh giá kỹ trước khi dùng:
+# Always inspect carefully before approving any of these:
 security_opt:
   - seccomp=unconfined
 pid: host
@@ -316,33 +316,33 @@ ipc: host
 privileged: true
 ```
 
-Mỗi dòng giảm một phần isolation hoặc mở quyền; **không triển khai chung một cách máy móc**. Trong một số tool hệ thống đặc biệt, có thể cần ngoại lệ nhưng phải ghi reason, compensating controls, ownership và thời hạn.
+Each line lowers an isolation boundary or widens access; **never deploy them mechanically**. Special system utilities needing an exemption require documented justification, compensating controls, an owner, and an expiration review.
 
-## 10. Docker socket và host mounts: một cửa ngõ đặc biệt nguy hiểm
+## 10. The Docker Socket and Host Mounts: An Especially Dangerous Gateway
 
-`/var/run/docker.sock` là Unix socket của Docker Engine API trên nhiều Linux Engine installations. Ai có thể gọi API với quyền daemon có thể tạo containers, mount host files, thao tác image/volumes, networks và nhiều hoạt động quyền cao.
+`/var/run/docker.sock` exposes the Docker Engine API Unix socket on many Linux hosts. Anything allowed to call that daemon API can spin up containers, mount host directories, and manipulate images, volumes, and networks — effectively granting host-root-equivalent power.
 
 ```yaml
-# ANTI-PATTERN cho ứng dụng web:
+# ANTI-PATTERN for web applications:
 volumes:
   - /var/run/docker.sock:/var/run/docker.sock
 ```
 
-**Ngay cả mount socket `:ro` không nhất thiết biến Docker API thành chỉ đọc**: Unix socket vẫn có thể được client dùng để gửi API requests. Cách tốt nhất đối với application container là **không mount socket**.
+**Even mounting the socket `:ro` does not make the Docker API read-only**: clients can still send write/create HTTP requests over a Unix socket. Application containers should **never mount the Docker socket**.
 
-Nếu tooling CI/management thực sự cần Docker API:
+When CI or management tooling genuinely requires Docker API operations:
 
-- Cấp quyền qua một thành phần trung gian với authentication/authorization chi tiết.
-- Tách khỏi public-facing workloads và secret-bearing applications.
-- Sử dụng daemon/runner cô lập với scope tối thiểu.
-- Ghi audit actions và bảo vệ credentials/transport.
-- Đánh giá biến thể rootless, remote builder hoặc job platform thích hợp.
+- Gate requests through an intermediate API enforcing fine-grained authn/authz.
+- Isolate it away from public-facing and secret-bearing workloads.
+- Run minimal-scope isolated builders/runners.
+- Audit all API calls and secure credentials/transport.
+- Evaluate rootless daemons, remote builders, or dedicated job platforms.
 
-Một bind mount đường dẫn host khác như `/:/host` hay `/etc:/host-etc` cũng làm rộng vùng ảnh hưởng; đánh giá cả **source, target, mode read-only, propagation và ownership**.
+Arbitrary host bind mounts like `/:/host` or `/etc:/host-etc` similarly widen blast radius; always review **source, target, RW/RO mode, propagation, and ownership**.
 
-## 11. Filesystem: `read_only` khác volume, bind mount và `tmpfs`
+## 11. Filesystems: `read_only` vs Volumes, Bind Mounts, and `tmpfs`
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -352,107 +352,107 @@ services:
       - /tmp:rw,nosuid,noexec,size=32m
 ```
 
-`read_only: true` làm filesystem root của container không cho ghi theo cách thông thường, nhưng **không tự biến mọi volume/bind mount thành read-only**. Một mount RW trên `/data` vẫn cho ghi nếu permissions/driver cho phép.
+`read_only: true` renders the container's root filesystem read-only, while **not automatically making mounted volumes or bind mounts read-only**. An RW mount at `/data` stays writable whenever permissions and drivers allow.
 
-| Đối tượng | Dùng làm gì | Điều phải đánh giá |
+| Storage type | Purpose | What to audit |
 | --- | --- | --- |
-| Image layers | Code/binaries/config bất biến | Không chứa secret hoặc data viết runtime |
-| Writable rootfs layer | Dữ liệu tạm nếu không `read_only` | Dễ phát sinh logs/cache ẩn, mất khi recreate |
-| Named volume | Dữ liệu bền hơn vòng đời container | Driver, permissions, backup, encryption, quota |
-| Bind mount | Host source/config/dữ liệu cụ thể | Path host, RW/RO, propagation, SELinux, file sharing |
-| Tmpfs | Tệp tạm nhạy cảm/ephemeral | RAM budget, kích thước, mode, mất khi restart |
-| External DB/object store | Dữ liệu tách khỏi container | Credentials, network, RPO/RTO, consistency |
+| Image layers | Immutable code, binaries, configs | Must hold no secrets or runtime state |
+| Writable rootfs layer | Ephemeral spills when `read_only` is unset | Hides logs/caches; lost on recreate |
+| Named volume | Data outliving container recreates | Driver, permissions, backups, encryption, quota |
+| Bind mount | Explicit host sources/configs/data | Host path, RW/RO, propagation, SELinux, file locks |
+| Tmpfs | Ephemeral/sensitive temp files | RAM budget, cap, mount flags, wiped on stop |
+| External DB/object store | Decoupled persistent state | Credentials, network, RPO/RTO, consistency |
 
-### Khi app cần ghi
+### When Apps Need Write Paths
 
-- `/tmp`, cache, PID/socket files có thể chuyển sang bounded tmpfs nếu phù hợp.
-- Uploads/database cần volume hoặc external storage với backup và quyền ghi thích hợp.
-- Configuration/tls certificate files có thể mount read-only.
-- Logs ứng dụng nên ghi stdout/stderr hoặc external log backend thay vì ghi không giới hạn trong container root.
-- `read_only` cộng tmpfs có thể làm **một số scripts/package managers không chạy** nếu chúng mặc định ghi path khác. Phải sửa đường ghi có mục đích, không tắt `read_only` ngay.
+- Route `/tmp`, caches, and PID/socket files to bounded `tmpfs` where appropriate.
+- Route uploads and database state to backed-up volumes or external storage with least-privilege permissions.
+- Mount config/TLS cert files read-only.
+- Emit application logs to stdout/stderr or a log shipper instead of piling unbounded files into rootfs.
+- `read_only` plus `noexec` tmpfs can break **scripts or tools expecting other write paths or executing from `/tmp`**. Fix write paths intentionally rather than disabling `read_only` immediately.
 
-**Tmpfs dùng RAM**, không phải “đĩa vô hạn miễn phí”; làm đầy tmpfs vẫn có thể ảnh hưởng memory cgroup/host pressure.
+**Tmpfs consumes RAM**, not "free unlimited disk"; filling tmpfs drives cgroup memory consumption and host pressure.
 
-## 12. Network và cổng: cấu hình publish phải phục vụ đúng đối tượng
+## 12. Networking and Ports: Publish Strictly to the Intended Audience
 
-Một dòng Compose:
+Compose mapping:
 
 ```yaml
 ports:
   - "8080:8080"
 ```
 
-thường publish host port 8080 trên mọi interface phù hợp theo cấu hình Docker/daemon, có thể mở đường truy cập từ ngoài host nếu firewall/routing cho phép.
+normally binds host port 8080 across all interfaces per daemon config, potentially exposing the service beyond the host wherever firewalls/routes allow.
 
-Đối với app chỉ cần truy cập cục bộ trong lab:
+For local-only lab access:
 
 ```yaml
 ports:
   - "127.0.0.1:18085:8080"
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Host chỉ bind IPv4 loopback `127.0.0.1`, tránh công bố cổng trên tất cả interface.
-- 18085 là host port, 8080 là container port.
-- Container app vẫn phải listen trên `0.0.0.0:8080` **bên trong container** để published port chuyển tới được; nếu chỉ listen `127.0.0.1` trong namespace của container, published port có thể không truy cập được.
-- Docker Desktop/Windows firewall, remote daemon hoặc các backend có ngoại lệ topology riêng; không tự xem loopback mapping là security boundary tuyệt đối nếu có proxy/phần mềm khác publish lại.
+- Host binds solely IPv4 loopback `127.0.0.1`, keeping LAN/WAN interfaces unexposed.
+- 18085 is the host port; 8080 is the container port.
+- The container app must still listen on `0.0.0.0:8080` **inside its container** so forwarded host traffic arrives; listening only on container `127.0.0.1` blocks published ports.
+- Docker Desktop, Windows firewalls, remote daemons, and local proxies add topology caveats; never rely on a loopback mapping alone as a production perimeter if software forwards traffic externally.
 
-### Không nhầm `EXPOSE` với `ports`
+### Never Confuse `EXPOSE` With `ports`
 
-`EXPOSE 8080` trong Dockerfile là metadata chỉ ra container dự kiến listen 8080. Nó **không tự publish** host port. Compose `expose` cũng khác `ports`.
+`EXPOSE 8080` in a Dockerfile merely documents the intended container port; it **publishes nothing** to the host. Compose `expose` likewise stays internal to networks and differs from `ports`.
 
-### Đánh giá internal communication
+### Auditing Internal Communication
 
-- Nếu hai services trong cùng Compose network có Docker DNS, thường gọi bằng **service name và container port**, không cần publish DB/cache ra host.
-- Không dùng `network_mode: host` chỉ để “sửa” nhầm `localhost` trong container.
-- Kiểm tra outbound egress nếu workload xử lý dữ liệu nhạy cảm, nhất là khi kéo dependencies.
-- Docker bridge không thay thế firewall/ACL ứng dụng; network segmentation cần được thiết kế.
+- Services sharing a Compose bridge network resolve each other via **service name and container port** — no need to publish DB/cache ports to the host.
+- Never apply `network_mode: host` simply to cover up calling `localhost` across containers.
+- Review outbound egress when workloads handle sensitive data or fetch dependencies.
+- Docker bridge networks do not replace application authentication/ACLs; design real network segmentation.
 
-## 13. Image provenance, secrets và CI/CD thuộc phạm vi audit
+## 13. Image Provenance, Secrets, and CI/CD Belong in Scope
 
-Một Compose file có quyền tốt nhưng dùng image không kiểm chứng hoặc đã cài token trong image layer vẫn không phải “an toàn”.
+A hardened Compose file pulling an unvetted image or one baked with tokens in build layers is still insecure.
 
-### Kiểm tra image
+### Image Checks
 
-- Image đến từ registry/trust domain nào? Có owner, SBOM/vulnerability scan không?
-- Trong production có pin **fully qualified image reference theo digest** để chống tag drift không?
-- Dockerfile có dùng BuildKit `RUN --mount=type=secret` thay vì `ARG TOKEN`/`ENV PASSWORD` không?
-- Image có chạy non-root mặc định, có test trên platform thực và digest thực chưa?
-- Build context có `.dockerignore` loại credential/source artifacts không?
-- CI đã verify signatures/provenance theo policy chưa? Có release/rollback manifest không?
+- Which registry/trust domain supplies the image? Does it have an owner, SBOM, and CVE scan?
+- Does production pin **fully qualified digest references** to stop tag drift?
+- Does the Dockerfile use BuildKit `RUN --mount=type=secret` rather than `ARG TOKEN` / `ENV PASSWORD`?
+- Does the image default to non-root and pass tests against its exact target platform and digest?
+- Does `.dockerignore` strip credentials and stray source artifacts from build contexts?
+- Did CI verify signatures/provenance under policy and log a release/rollback manifest?
 
-### Tách build-time và runtime secrets
+### Separate Build-Time and Runtime Secrets
 
 ```text
 Build-time token -> CI secret store -> BuildKit secret mount -> dependency fetch
                           |                   |
-                   không in giá trị       không copy vào image
+                   never echoed/logged    never baked in layers
 
-Runtime credential -> secrets manager / Swarm secret / mount được bảo vệ
+Runtime credential -> secret manager / Swarm secret / protected mount
                           |
-                   app đọc khi chạy; rotate/audit riêng
+                   app reads at runtime; rotated/audited separately
 ```
 
-Compose environment variables có thể chứa giá trị nhạy cảm ở `docker inspect .Config.Env`; `env_file` chỉ là cách nạp giá trị, **không tự biến chúng thành cơ chế secrets an toàn**. Sử dụng secrets/identity mechanism phù hợp, giới hạn quyền file/volume/secret store và không đưa credential vào repo.
+Compose `environment` values appear in `docker inspect .Config.Env`; `env_file` merely loads values and **does not turn env vars into a secure secret store**. Use proper secret mounts/managers, restrict file/volume ACLs, and keep credentials out of source repos.
 
-### Phân biệt lab và production
+### Lab vs Production Base Tags
 
-Lab ở phần sau dùng base tag `python:3.12-alpine` cho tiện thử; ở production cần chọn digest đã được xác minh, ghi platform và scan/patch theo chính sách. Không đưa digest giả vào Compose vì sẽ làm bài thực hành không chạy.
+Our upcoming lab uses `python:3.12-alpine` for accessibility; production must pin verified digests, track platform variants, and enforce scanning/patching policies. Never fabricate placeholder 64-hex digests in runnable lab Compose files.
 
-## 14. CPU: quota, shares/weight và nhu cầu thực
+## 14. CPU: Quotas, Shares/Weight, and Real Demand
 
-Ứng dụng chạy tốt ở idle có thể bị CPU saturation khi tăng concurrency. Tuy nhiên, không nên đặt `cpus: 0.1` chỉ vì muốn “tiết kiệm” hoặc tăng `cpus` vô hạn để giải quyết request timeout do database.
+Apps humming along at idle can saturate CPU under concurrency. Yet setting `cpus: 0.1` merely "to save money" or bumping `cpus` arbitrarily to cure database-induced timeouts solves nothing.
 
-| Cơ chế | Mục tiêu | Lưu ý |
+| Mechanism | Purpose | Note |
 | --- | --- | --- |
-| `cpus: 0.50` / Docker `--cpus=0.5` | Giới hạn CPU time trung bình gần 0,5 logical CPU | Có thể khiến app bị CFS throttling và p95/p99 tăng |
-| `cpu_shares` / weight | Phân chia tỷ trọng tương đối khi CPU tranh chấp | Không phải hard limit lúc host rảnh |
-| `cpuset` | Giới hạn số CPU IDs có thể chạy | Ảnh hưởng đến scheduling/affinity, không thay quota |
-| CPU reservations ở scheduler (Swarm) | Dành ngân sách để xét placement | Không phải guarantee về latency hoặc CPU vật lý độc quyền |
-| VM vCPU budget | Tổng CPU mà Docker Desktop/remote VM nhìn thấy | Container không vượt ceiling host/VM chỉ vì cấu hình lớn |
+| `cpus: 0.50` / `--cpus=0.5` | Caps average CPU time near 0.5 logical CPUs | Can trigger CFS throttling, spiking p95/p99 |
+| `cpu_shares` / weight | Relative weight during CPU contention | Not a hard cap when host is idle |
+| `cpuset` | Pins execution to specific CPU IDs | Controls scheduling affinity, not quota size |
+| Scheduler CPU reservations (Swarm) | Placement budget hint | Not an exclusive hardware or latency guarantee |
+| VM vCPU budget | Total CPUs visible to Docker Desktop / remote VM | Containers cannot exceed the host/VM ceiling |
 
-### Quan sát ban đầu
+### Initial Inspection
 
 ```bash
 docker stats --no-stream CONTAINER_ID
@@ -460,31 +460,31 @@ docker inspect CONTAINER_ID \
   --format 'nano_cpus={{.HostConfig.NanoCpus}} quota={{.HostConfig.CpuQuota}} period={{.HostConfig.CpuPeriod}}'
 ```
 
-Trên Linux cgroup v2, khi có quyền truy cập:
+On Linux cgroup v2 when authorized:
 
 ```bash
 docker exec CONTAINER_ID cat /sys/fs/cgroup/cpu.max
 docker exec CONTAINER_ID cat /sys/fs/cgroup/cpu.stat
 ```
 
-`cpu.stat` có thể gồm `nr_throttled`, `throttled_usec`; **cần lấy delta cùng cửa sổ tải**, không diễn giải số tích lũy như tần suất tức thời.
+`cpu.stat` tracks cumulative `nr_throttled` and `throttled_usec`; **take deltas over a matching load window** instead of treating lifetime totals as instantaneous rates.
 
-### Tiêu chí review CPU
+### CPU Review Questions
 
-- Có baseline p95/p99, throughput và CPU trước khi đặt limit?
-- Ứng dụng single-thread hay multi-thread? Có JIT/GC/background jobs?
-- Có headroom cho burst hợp lý mà không giành quá nhiều tài nguyên khác?
-- Host/VM có đủ CPU; `docker info .NCPU` có phản ánh VM chứ không phải CPU laptop?
-- Limit có được verify bằng runtime inspect và load test tương đương?
-- Nếu p99 xấu đi do throttling, có kế hoạch điều chỉnh hoặc giới hạn concurrency?
+- Did you measure baseline p95/p99, throughput, and CPU before picking limits?
+- Is the app single-threaded or multi-threaded? Does it run JIT/GC/background workers?
+- Is there reasonable burst headroom without starving siblings?
+- Does `docker info .NCPU` reflect a constrained VM rather than laptop hardware?
+- Were limits verified via both `inspect` and representative load testing?
+- If throttling degrades p99, is there a plan to resize limits or bound concurrency?
 
-**Không dùng CPU% một mình làm bằng chứng thiếu/thừa capacity.** Container có CPU% quanh 50% vẫn có thể bị throttle mạnh khi quota 0,5 CPU.
+**Never use CPU% alone to claim spare capacity.** A container averaging 50% host-equivalent CPU can already be heavily throttled against a 0.5-CPU quota.
 
-## 15. Memory: hard limit, working set, GC và OOM
+## 15. Memory: Hard Limits, Working Set, GC, and OOM
 
-Docker `mem_limit`/`--memory` giới hạn mức dùng memory của container theo cơ chế Linux cgroup/backend; hành vi chi tiết phụ thuộc kernel, cgroup version và cấu hình swap.
+Docker `mem_limit` / `--memory` constrains container RAM via Linux cgroup/backend mechanics; exact behavior depends on kernel, cgroup version, and swap settings.
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -492,17 +492,17 @@ services:
     mem_limit: 256m
 ```
 
-### Phải kiểm tra những gì?
+### What to Audit
 
-- **Peak memory** trong tải thật, không chỉ RSS lúc idle.
-- Runtime heap/GC, native allocations, thread stacks và caches.
-- Có memory leak hoặc unbounded queue không?
-- Có memory reservation/limit phù hợp để không overcommit host?
-- Nếu có swap: memory+swap budget, disk pressure và tail latency.
-- Docker Desktop/WSL VM RAM ceiling, page cache và workload khác.
-- OOMKilled status, restart count và error rate khi tải vượt giới hạn.
+- **Peak memory** under real traffic, not idle RSS.
+- Runtime heap/GC, native memory, thread stacks, and caches.
+- Potential memory leaks or unbounded in-memory queues.
+- Memory reservations/limits aligned to avoid host overcommit.
+- Swap budget (`memswap`), disk pressure, and tail latency effects if swap is active.
+- Docker Desktop/WSL VM RAM ceiling, page cache, and co-located containers.
+- `OOMKilled`, restart counts, and error rates once traffic hits ceilings.
 
-Lệnh read-only:
+Read-only checks:
 
 ```bash
 docker inspect CONTAINER_ID \
@@ -511,7 +511,7 @@ docker inspect CONTAINER_ID \
 docker stats --no-stream CONTAINER_ID
 ```
 
-Với cgroup v2 và quyền đọc:
+With cgroup v2 access:
 
 ```bash
 docker exec CONTAINER_ID cat /sys/fs/cgroup/memory.current
@@ -519,17 +519,17 @@ docker exec CONTAINER_ID cat /sys/fs/cgroup/memory.max
 docker exec CONTAINER_ID cat /sys/fs/cgroup/memory.events
 ```
 
-`OOMKilled=false` không chứng minh ứng dụng không chịu memory pressure: GC/reclaim/swap có thể gây chậm trước khi OOM. Ngược lại, một giới hạn quá thấp có thể biến app khỏe thành crash loop.
+`OOMKilled=false` never guarantees absence of memory pressure: GC thrashing, reclaim, and swap stall apps long before OOM hits. Conversely, overly tight caps trap healthy apps in crash loops.
 
-### Tiêu chí lựa chọn limit
+### Selecting Sound Limits
 
-Một memory limit tốt phải dựa trên **working set và burst** đã quan sát trong workload đại diện, cộng headroom phù hợp, trong khi vẫn bảo vệ host. Không chọn con số chỉ vì “256 MiB trông an toàn”. Lab sau dùng 256 MiB cho Python server rất nhỏ, nhưng không thể áp dụng nguyên xi cho Java microservice hoặc database.
+Base memory caps on **observed working set plus burst headroom** from representative load tests while safeguarding the host — never pick numbers simply because "256 MiB feels safe." Our small Python lab uses 256 MiB appropriately, yet copying that blindly onto Java microservices or databases invites trouble.
 
-## 16. PIDs, process/thread count và `ulimits`
+## 16. PIDs, Process/Thread Counts, and `ulimits`
 
-Một ứng dụng có thể bị mất kiểm soát dù CPU chưa đạt 100% và RAM chưa OOM: nó spawn process/thread không giới hạn hoặc mở quá nhiều file descriptors.
+An app can break before hitting 100% CPU or OOM if it spawns runaway processes/threads or exhausts file descriptors.
 
-### PIDs limit
+### PIDs Limit
 
 ```yaml
 services:
@@ -537,9 +537,9 @@ services:
     pids_limit: 64
 ```
 
-`pids_limit` theo cơ chế Linux pids cgroup thường tính **tasks** (gồm threads) thay vì chỉ đếm process ở cách hiểu phổ thông. Một Java service có vài chục threads có thể cần mức lớn hơn nhiều 64.
+Linux `pids` cgroups normally count **kernel tasks** (including threads), not merely top-level processes. A Java service spawning dozens of worker threads easily needs far more than 64.
 
-Quan sát:
+Inspection:
 
 ```bash
 docker inspect CONTAINER_ID \
@@ -547,9 +547,9 @@ docker inspect CONTAINER_ID \
 docker stats --no-stream CONTAINER_ID
 ```
 
-Nếu đặt thấp, app có thể không tạo được threads/workers; phải kiểm thử concurrency và error logs.
+Too low a cap blocks thread/worker creation; test under concurrency and inspect error logs.
 
-### File descriptors và ulimits
+### File Descriptors and `ulimits`
 
 ```yaml
 services:
@@ -560,22 +560,22 @@ services:
         hard: 2048
 ```
 
-`nofile` giới hạn số file descriptors mà process có thể mở, bao gồm sockets. Đặt mức hợp lý theo connection concurrency và FD usage thực. **Tăng vô hạn** cũng không chữa connection leak.
+`nofile` caps open file descriptors per process, including sockets. Size it to expected concurrent connections and open files — while noting **raising limits indefinitely never fixes descriptor leaks**.
 
-### Vì sao pids limit và memory limit cần đi cùng?
+### Why Pair PIDs Limits With Memory Limits?
 
-Một app có hàng nghìn threads làm tăng memory stacks/CPU context switching. PIDs cap chặn bùng nổ quá mức, memory cap giới hạn working set; chúng giải quyết hai lớp rủi ro khác nhau.
+Thousands of threads inflate thread-stack RAM and context-switching overhead. PIDs limits stop runaway task explosions while memory limits cap total RAM footprint — tackling two distinct failure modes.
 
-## 17. Đĩa, writable layer, volume, I/O và quota chưa được bảo đảm
+## 17. Disk, Writable Layers, Volumes, I/O, and Unenforced Quotas
 
-CPU/memory limits không tự hạn chế mọi loại dùng đĩa. Container có thể ghi:
+CPU and memory limits leave most disk usage uncapped. Containers consume disk via:
 
-- Log stdout/stderr vào logging driver.
-- Cache/temp files trong writable root layer.
-- Persistent data vào named volume.
-- Host files vào bind mount.
-- Data qua volume plugin/network storage.
-- Image/BuildKit cache và các artifacts do build tạo.
+- `stdout`/`stderr` captured by the logging driver.
+- Caches/temp files written into writable rootfs layers.
+- Persistent data inside named volumes.
+- Host paths via bind mounts.
+- Volume plugins / network storage.
+- Local image stores and BuildKit build caches.
 
 ```bash
 docker system df -v
@@ -583,35 +583,35 @@ docker ps --size
 docker volume ls
 ```
 
-Những lệnh trên có scope/limitations riêng: `docker ps --size` thường nói về writable layer, **không bao gồm toàn bộ named volume**; `docker system df` không phải tổng mọi dữ liệu trên host. Trên Linux host, `df -h`/`df -i` giúp xem dung lượng và inode, nhưng Docker Desktop VM/remote daemon có topology riêng.
+Note each command's scope: `docker ps --size` reports writable layer size, **excluding named volumes**; `docker system df` doesn't cover arbitrary host bind paths. On Linux hosts, check `df -h` / `df -i` on the actual daemon host/VM rather than guessing from a remote laptop.
 
-### Tình huống hết đĩa
+### Disk Exhaustion Scenarios
 
-- `ENOSPC` do filesystem đầy hoặc **inode exhausted**.
-- `docker logs` quá lớn do log driver không rotation.
-- Local volume database tăng vô hạn.
-- Cache/image/build artifacts tích tụ.
-- Writable layer tăng do ứng dụng ghi generated files vào rootfs.
-- Host bind mount ở đĩa khác với root Docker.
+- `ENOSPC` from full blocks or **exhausted inodes**.
+- Massive `docker logs` from missing log rotation.
+- Unbounded growth inside local database volumes.
+- Accumulated build caches and uncleaned images.
+- Apps silently writing generated files into rootfs writable layers.
+- Host bind mounts residing on a different filesystem from Docker's root dir.
 
-### Quyết định review
+### Disk Review Checklist
 
-- Logs có rotation/retention/off-host shipping không?
-- Data volume có backup, encryption, quota/capacity alert không?
-- App có ghi cần thiết vào rootfs hay có thể chuyển sang tmpfs/volume đúng mục đích?
-- Storage backend đáp ứng IOPS/`fsync` latency khi peak không?
-- Có giám sát host/VM disk space **và** inode?
-- Cleanup/retention đã ghi rõ owner, không dựa vào `docker system prune -a` tùy tiện?
+- Are container logs rotated with size/file caps or shipped off-host?
+- Do data volumes have backups, encryption, and capacity alerts?
+- Should rootfs writes move into bounded tmpfs or purposeful volumes?
+- Can the storage backend sustain peak IOPS and `fsync` latency?
+- Is monitoring tracking **both disk space and inodes** on the Engine host/VM?
+- Do cleanup/retention jobs identify owners cleanly instead of blindly running `docker system prune -a`?
 
-**Không mặc định `--storage-opt size` hoạt động trên mọi storage driver/platform**; quota filesystem cần kiểm tra tính tương thích driver và backing storage.
+**Never assume `--storage-opt size` works across every storage driver/platform**; verify filesystem quota compatibility on your exact backend.
 
-## 18. Logging: quan sát được nhưng không tự làm đầy host
+## 18. Logging: Observable Without Filling the Host Disk
 
-Một workload không có log hữu ích khiến incident khó xử lý; workload log vô hạn có thể lấp đầy disk và làm chính hệ thống giám sát gặp sự cố.
+Silent workloads make incidents opaque; chatty workloads without rotation fill disks and knock down monitoring itself.
 
-Docker logging drivers khác nhau ở cách lưu, xoay vòng và truy xuất. Với local Docker Engine, `local` driver có cơ chế rotation; `json-file` cũng có thể cấu hình giới hạn file để tránh tăng không giới hạn.
+Logging drivers differ in storage, rotation, and retrieval. On local Engines, the `local` driver includes built-in rotation, and `json-file` supports size/file bounds too.
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -623,7 +623,7 @@ services:
         max-file: "3"
 ```
 
-**Kiểm tra:** 
+**Verify:**
 
 ```bash
 docker inspect CONTAINER_ID \
@@ -632,25 +632,25 @@ docker inspect CONTAINER_ID \
 docker logs --tail 50 --timestamps CONTAINER_ID
 ```
 
-`docker logs` thường dùng được với `local`/`json-file`, nhưng không phải mọi logging driver/trình thu thập external đều hỗ trợ cách truy xuất như nhau. **Application file logs** ghi vào `/app/logs` hoặc volume **không được rotation chỉ bởi Docker log driver**.
+`docker logs` works seamlessly with `local`/`json-file`, yet external log drivers/collectors vary. **Application log files** written inside `/app/logs` or a named volume **are never rotated by Docker's container log driver**.
 
-### Checklist logging
+### Logging Checklist
 
-- Structured logs có timestamp, severity, request/trace ID nếu phù hợp?
-- Logs có thông tin nhạy cảm không? Có redaction?
-- Rotation/max-size/max-file có hiệu lực trên container mới không?
-- Có central logging và alerting cho incident?
-- Disk/quota monitoring có bao gồm backend thực không?
-- Không log request body/secrets khi không được phép?
-- Có cách truy logs khi container crash/recreate?
+- Do structured logs include timestamps, severity, and request/trace IDs?
+- Are logs free of secrets and PII (with redaction enforced)?
+- Are `max-size`/`max-file` rotation caps active on recreated containers?
+- Are logs shipped centrally with incident alerting?
+- Does disk/quota monitoring cover the actual log backend?
+- Are sensitive request bodies/tokens kept out of logs?
+- Can engineers still read logs after a crash or container recreation?
 
-**Không thay log retention bằng cách xóa cả volume production.**
+**Never clear disk space by deleting a production data volume.**
 
-## 19. Healthcheck: `Up` không phải `healthy`
+## 19. Healthchecks: `Up` Is Not `healthy`
 
-Docker Engine có thể thấy process còn chạy trong khi app không xử lý request. Một healthcheck định kỳ giúp phản ánh **một số dấu hiệu sức khỏe ứng dụng**.
+A process can stay alive while HTTP hangs completely. Periodic healthchecks reflect **defined health criteria**.
 
-Ví dụ:
+Example:
 
 ```yaml
 healthcheck:
@@ -666,38 +666,38 @@ healthcheck:
   start_period: 5s
 ```
 
-Docker chạy probe **bên trong container**. Dùng Python standard library vì Python image ở lab có sẵn; không giả định image Alpine tối giản có `curl`/`wget`.
+Docker runs the probe **inside the container**. Using the Python standard library avoids assuming `curl`/`wget` exist inside minimal Alpine images.
 
-### Kiểm tra status
+### Inspect Health State
 
 ```bash
 docker inspect CONTAINER_ID \
   --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}no-healthcheck{{end}}'
 ```
 
-Có thể nhận các trạng thái `starting`, `healthy` hoặc `unhealthy` (khi đã cấu hình probe). Nếu không có healthcheck, inspect có thể không có `State.Health`.
+Configured probes report `starting`, `healthy`, or `unhealthy`; containers without probes omit `State.Health`.
 
-### Healthcheck không đồng nghĩa readiness hoàn chỉnh
+### Healthcheck Is Not Complete Readiness
 
-- **Liveness:** process có sống/khả năng tự phục hồi không?
-- **Readiness:** service có sẵn sàng phục vụ traffic với dependencies cần thiết không?
-- **Startup:** ứng dụng đã qua warmup/migration/initialization chưa?
+- **Liveness:** Is the process alive/recoverable?
+- **Readiness:** Can the instance serve traffic given critical dependencies?
+- **Startup:** Has warm-up, migration, or initialization completed?
 
-Docker Engine native healthcheck là một mechanism, **không cung cấp ba probe API độc lập như một số orchestrators**. Cần chọn endpoint/semantics phù hợp topology: probe quá sâu phụ thuộc DB có thể đánh dấu nhiều replicas unhealthy trong lúc DB tạm chậm, nhưng probe quá nông chỉ check process/socket có thể bỏ qua lỗi nghiệp vụ.
+Docker Engine offers a single healthcheck slot rather than three distinct probe APIs like some orchestrators. Balance depth carefully: probing deep DB queries can flip an entire fleet `unhealthy` during brief DB slowness, while merely checking PID existence misses application deadlocks.
 
-### Probe phải có chi phí giới hạn
+### Keep Probes Lightweight
 
-- Timeout ngắn hơn interval một cách hợp lý.
-- Không quét toàn bộ DB hay tạo giao dịch ghi dữ liệu trong `/healthz`.
-- Không yêu cầu secret/token mà probe phải log hoặc expose.
-- Không tràn stdout/stderr của health command, không thực hiện lệnh có side effect.
-- Có `start_period` khi app cần warmup; đừng đặt vô hạn để che lỗi.
+- Keep probe HTTP timeout comfortably shorter than check interval.
+- Never scan entire tables or perform business writes in `/healthz`.
+- Keep secrets/tokens out of probe arguments, logs, and outputs.
+- Suppress verbose probe stdout/stderr and avoid side effects.
+- Configure `start_period` for cold starts without making it infinite to hide faults.
 
-**Quan trọng:** Docker Engine/Compose thông thường **không tự restart container chỉ vì health status chuyển `unhealthy`**. Restart policy chủ yếu xử lý process/container exit. Việc tự động thay thế unhealthy task phụ thuộc orchestrator và cấu hình riêng, không nên coi healthcheck tự chữa mọi lỗi.
+**Important:** Standalone Docker Engine/Compose **does not restart containers automatically simply because health turns `unhealthy`**. Restart policies watch process exits; automatic replacement of unhealthy tasks belongs to explicit orchestrator health policies or external automation.
 
-## 20. Restart policy: hoạt động khi process exit, không thay root cause
+## 20. Restart Policies Act on Process Exits, Not Root Causes
 
-Ví dụ Compose:
+Compose setting:
 
 ```yaml
 services:
@@ -705,36 +705,36 @@ services:
     restart: unless-stopped
 ```
 
-Một số policies Docker Engine: `no`, `on-failure[:max-retries]`, `always`, `unless-stopped`. Việc restart sau exit còn có quy tắc về thời gian/container startup/daemon restart.
+Docker Engine supports `no`, `on-failure[:max-retries]`, `always`, and `unless-stopped`, each following specific rules around daemon restarts and manual stops.
 
-### Phân biệt theo workload
+### Tailoring Policy by Workload
 
-| Workload | Chính sách cân nhắc | Rủi ro khi chọn sai |
+| Workload | Policy to consider | Risk if misconfigured |
 | --- | --- | --- |
-| API long-running | `unless-stopped` hoặc theo orchestrator | Crash loop có thể che lỗi nếu không alert |
-| One-shot migration/job | Không restart vô hạn; quản lý exit code ở job runner | Mỗi retry có thể chạy migration trùng |
-| Queue worker idempotent | Restart có giám sát và backoff/poison-message handling | Lặp lại message gây side effect |
-| Database | Phụ thuộc replication/storage/recovery policy | Restart không khắc phục corrupt state |
-| Local dev app | `no`/`unless-stopped` tùy workflow | Tự chạy lại app khi người dùng muốn stop |
+| Long-running API | `unless-stopped` or orchestrator policy | Crash loops mask outages without alerts |
+| One-shot migration/job | Do not restart blindly; let job runner check exit code | Retries can re-run unsafe migrations |
+| Idempotent queue worker | Supervised restart with backoff & poison-message handling | Retrying bad messages triggers side effects |
+| Database | Align with replication, storage, and recovery runbook | Restarts cannot cure state corruption |
+| Local dev app | `no` / `unless-stopped` matching workflow | Restarts unexpectedly after manual stops |
 
-`restart: on-failure:3` hữu ích trong một số bối cảnh nhưng nếu app cần HA, ba lần retry rồi dừng có thể không hợp mục tiêu vận hành. Không có policy duy nhất tốt cho mọi dịch vụ.
+`restart: on-failure:3` helps catch transient startup blips, yet stopping after 3 failures may violate HA expectations for core services. No single policy fits every workload.
 
-Quan sát:
+Inspection:
 
 ```bash
 docker inspect CONTAINER_ID \
   --format 'restart={{json .HostConfig.RestartPolicy}} count={{.RestartCount}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}'
 ```
 
-### Không restart để “tự sửa mọi lỗi”
+### Never Rely on Restarts to "Self-Heal" Everything
 
-Nếu process sống nhưng HTTP bị kẹt, `restart: always` không nhận biết tình trạng ấy chỉ từ process exit. Phải có health/metrics/alert và runbook quyết định khi nào restart/rollback, tránh che mất bằng chứng.
+When a process stays running while HTTP hangs, `restart: always` sees no exit to trigger on. Pair health probes with metrics, alerts, and runbooks governing restart vs rollback without destroying diagnostic evidence.
 
-## 21. PID 1, signal handling và `stop_grace_period`
+## 21. PID 1, Signal Handling, and `stop_grace_period`
 
-Khi container được stop, Docker gửi stop signal (thường SIGTERM) tới PID 1 rồi chờ grace period trước khi cưỡng bức dừng. Tiến trình chính không forward/handle signal phù hợp có thể khiến request đang chạy bị cắt ngang hoặc dữ liệu chưa flush.
+When stopping a container, Docker delivers the stop signal (usually `SIGTERM`) to PID 1 and waits a grace period before `SIGKILL`. If PID 1 drops or ignores signals, in-flight requests get severed and buffers fail to flush.
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -743,35 +743,35 @@ services:
     stop_grace_period: 20s
 ```
 
-`init: true` cung cấp init process nhỏ để **forward signals và reap zombie processes** theo cơ chế Engine. Nhưng nó **không tự khiến ứng dụng xử lý SIGTERM đúng**; app vẫn cần đóng listener, hoàn tất hoặc ngắt request có kiểm soát, flush state và exit.
+`init: true` injects a lightweight init PID 1 that **forwards signals and reaps zombie processes**. Yet it **does not implement `SIGTERM` handling inside your application** — the app must still close listeners, finish or cleanly abort in-flight work, flush state, and exit.
 
-### Shell-form vs exec-form
+### Shell Form vs Exec Form
 
 ```dockerfile
-# Exec-form: Python trực tiếp là process mục tiêu (khi không dùng init).
+# Exec form: Python runs directly as target process (when init is unused).
 CMD ["python", "-B", "/app/app.py"]
 
-# Shell-form: thường chạy qua /bin/sh -c, có thể ảnh hưởng signal forwarding.
+# Shell form: launches via /bin/sh -c, risking swallowed signals.
 CMD python -B /app/app.py
 ```
 
-Với shell-form, một shell trung gian có thể giữ signal hoặc không `exec` child đúng; hãy dùng exec form hoặc script entrypoint dùng `exec` khi phù hợp.
+Shell wrappers often sit at PID 1 without forwarding `SIGTERM` unless `exec` is used explicitly. Prefer exec form or an entrypoint script ending with `exec "$@"`.
 
-### Khi bảo trì/recreate
+### Maintenance / Recreate Checks
 
-- App có readiness fail sớm để LB ngừng cấp kết nối mới?
-- Stop grace đủ cho request timeout/transaction flush nhưng không quá dài khiến rollout treo?
-- PID 1 xử lý SIGTERM và SIGCHLD đúng?
-- Có kiểm tra restart/recreate trong staging mà **không xóa volumes**?
-- Logs/events ghi signal, exit code, OOM, health transitions?
+- Does readiness fail early so load balancers drain traffic away?
+- Does `stop_grace_period` exceed request timeouts/transaction flushes without stalling rollouts endlessly?
+- Does PID 1 forward `SIGTERM` and reap `SIGCHLD`?
+- Were restarts/recreates verified in staging **without wiping volumes**?
+- Do logs/events capture signals, exit codes, OOMs, and health transitions?
 
-Lab Python sau chỉ là HTTP demo đơn giản; nó **không thay thế** việc kiểm thử graceful shutdown của ứng dụng production có DB/queue.
+Our upcoming Python lab is a simple HTTP demo; it **cannot replace** testing graceful shutdown against production DBs and queues.
 
-## 22. Startup dependencies và service discovery
+## 22. Startup Dependencies and Service Discovery
 
-Một số Compose projects có database hoặc cache. `depends_on` chỉ giúp biểu đạt quan hệ khởi động; cách dùng đơn giản không chứng minh dependency **sẵn sàng phục vụ**.
+Many Compose stacks pair apps with databases or caches. `depends_on` expresses startup relationships; short form alone never guarantees dependency **readiness**.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```yaml
 services:
@@ -788,50 +788,50 @@ services:
       retries: 5
 ```
 
-Đây **không phải project deploy được ngay**: database thiếu volumes, user credentials, backup, network/security và migration plan. `depends_on.condition: service_healthy` được Compose hỗ trợ theo version phù hợp để đợi dependency healthy **lúc khởi tạo**, nhưng không thay application retry/backoff, circuit breaker hoặc HA recovery nếu DB sau đó bị down.
+This **is not a deployable stack**: the database lacks volumes, credentials, backups, network security, and migrations. Where supported, `depends_on.condition: service_healthy` gates startup on dependency health, **yet does not replace** app-side reconnects, backoff, circuit breakers, or HA recovery if the DB drops later.
 
-Không mở `5432` ra Internet chỉ vì app trong Compose cần truy cập DB. Dùng **service name và container port** qua network chung.
+Never expose `5432` to the Internet so containers in Compose can connect; use **service names and container ports** over shared private networks.
 
-## 23. Rủi ro đặc thù của volume, backup và quyền ghi dữ liệu
+## 23. Special Risks for Volumes, Backups, and Data Permissions
 
-Một database container không thể bị đánh giá đủ chỉ với `user: 10001`, `mem_limit` và `healthcheck`. Phải xem:
+Reviewing a database container takes far more than `user: 10001`, `mem_limit`, and `healthcheck`:
 
-- Named volume có thật sự tồn tại ở đúng Docker daemon/host không?
-- UID/GID và permission tương thích với DB process?
-- Backup có nhất quán giao dịch, mã hóa và restore test?
-- Volume driver `local` có thể được chuyển node hoặc backup thế nào?
-- Container writable layer có bị dùng nhầm cho database data?
-- `read_only` có cho các path database thực sự cần ghi qua mount riêng không?
-- Log/archive/WAL growth có làm hết disk/inode?
-- Migration forward/backwards compatibility và RPO/RTO?
-- Khi rollback image, schema/data vẫn tương thích chứ?
+- Does the named volume reside on the intended Docker daemon/host?
+- Do UID/GID and filesystem permissions match the DB process?
+- Are backups transaction-consistent, encrypted, and restore-tested?
+- How does the `local` volume driver migrate or back up across nodes?
+- Is database state accidentally landing in the container's writable layer?
+- When enabling `read_only`, are genuine DB write paths backed by explicit RW mounts?
+- Could log, WAL, or archive growth exhaust disk or inodes?
+- Are forward/backward schema migrations aligned with RPO/RTO?
+- Can older application images read post-migration data on rollback?
 
-`docker volume inspect` cho biết driver/mountpoint/metadata, **không chứng minh volume đã có backup** và không tự kiểm chứng integrity.
+`docker volume inspect` reveals drivers and mountpoints — **it proves neither backup existence nor data integrity**.
 
-### Lỗi khi đánh giá chỉ ở filesystem cuối
+### Pitfall of Auditing Filesystem Flags Blindly
 
-Một container có thể dùng rootfs read-only nhưng vẫn mount `/var/lib/app` read-write. Điều đó **có thể là thiết kế đúng** nếu path ấy phải ghi persistent data, có permission/backup/quota. Việc đề xuất “mọi mount phải read-only” sẽ khiến database không hoạt động; review cần phân loại dữ liệu theo **read-only config, ephemeral temp, persistent state**.
+A container can keep its rootfs `read_only` while mounting `/var/lib/app` read-write. That **is completely appropriate** for stateful persistence when permissions, backups, and quotas are in place. Blindly demanding "every mount must be read-only" breaks databases; categorize paths into **read-only config/code, ephemeral temp, and persistent state**.
 
-## 24. Compose local, Swarm và Docker Desktop: khác phạm vi enforcement
+## 24. Local Compose, Swarm, and Docker Desktop Enforce Fields Differently
 
-- `docker compose up` quản lý services trên một Engine endpoint, không biến project thành multi-node Swarm.
-- Một số fields trong `deploy.resources` có semantics theo scheduler/Compose version; với local Compose, phải kiểm chứng fields thực sự được Engine áp dụng qua `docker inspect`.
-- `docker stack deploy` dùng Swarm services và placement/update scheduling riêng; không có nghĩa mọi trường local Compose được hỗ trợ giống hệt.
-- Docker Desktop/WSL chạy Linux containers trong VM/backend; CPU/memory VM ceiling có thể thấp hơn tài nguyên laptop vật lý.
-- Rootless Engine/user namespaces/LSM profiles được hỗ trợ và thực thi khác theo platform; không thể chứng minh mọi defense từ Compose YAML.
-- Docker CLI có thể trỏ remote context; `docker info` nói về daemon host chứ không nhất thiết máy đang gõ lệnh.
+- `docker compose up` manages services on one Engine endpoint, not a multi-node Swarm cluster.
+- `deploy.resources` fields follow scheduler/Compose-version rules; on local Compose, verify actual Engine enforcement via `docker inspect`.
+- `docker stack deploy` follows Swarm service semantics; not every local Compose field behaves identically.
+- Docker Desktop/WSL runs Linux containers inside a backend VM whose CPU/RAM ceiling can sit well below physical laptop specs.
+- Rootless Engines, user namespaces, and LSM enforcement vary across platforms; YAML alone proves none of them.
+- Remote CLI contexts report remote daemon stats under `docker info`, not your local laptop.
 
-### Quy tắc đánh giá portable
+### Portable Review Method
 
-1. Kiểm tra Compose/Engine/OS/backend versions.
-2. Đọc resolved Compose model.
-3. Đọc runtime `HostConfig`/`State` và host/kernel/cgroup evidence.
-4. Chạy test nghiệp vụ/resource/health trên platform triển khai thực.
-5. Ghi rõ những field **không được hỗ trợ/không có hiệu lực** thay vì chấm PASS theo YAML.
+1. Record Compose, Engine, OS, and backend versions.
+2. Inspect the resolved Compose model.
+3. Inspect runtime `HostConfig`/`State` plus host/kernel/cgroup metrics.
+4. Execute functional, load, and health checks on the actual target platform.
+5. Flag any fields **ignored or unsupported by the runtime** as `N/A` or `FAIL` rather than marking PASS from YAML.
 
-## 25. Thiết kế lab: review cấu hình rồi kiểm chứng runtime
+## 25. Lab Design: Audit Config First, Verify Runtime Second
 
-Ta triển khai một HTTP server Python rất nhỏ để kiểm tra user/capabilities, rootfs read-only, tmpfs, CPU/RAM/PID limits, loopback port, healthcheck, logging và signal handling. **Không dùng ứng dụng thật hoặc credential thật.**
+We deploy a minimal Python HTTP server to verify user/capabilities, read-only rootfs, tmpfs, CPU/RAM/PID limits, loopback ports, healthchecks, logging rotation, and signal handling — **without real apps or credentials**.
 
 ```mermaid
 flowchart LR
@@ -844,19 +844,19 @@ flowchart LR
     E["Docker Engine/VM cgroups"] --- S
 ```
 
-### Điều kiện và phạm vi
+### Prerequisites and Scope
 
-- Chỉ chạy trên **Docker Engine sandbox** mà bạn được phép tạo image/container/network; tuyệt đối không dùng production daemon để thí nghiệm.
-- Linux containers, Docker Compose V2, CLI và quyền pull `python:3.12-alpine` nếu chưa cache.
-- Có 256 MiB memory budget, ít dung lượng image và cổng loopback `18085` còn trống. Nếu bị chiếm, chọn một host port khác và sửa nhất quán mọi phép thử.
-- Chưa có Compose project `e2e-audit-015`, image `local/e2e-audit-015:reviewed` hoặc resource mang `training.scope=e2e-audit-015` của người khác. Nếu trùng, đổi namespace của lab; **không overwrite/xóa tài nguyên cũ**.
-- Tạo các file thực hành trong một **thư mục mới** không chứa source/data production.
-- Các block lệnh dùng Bash Linux/macOS/WSL; PowerShell cần đổi cú pháp gán biến/quote nếu khác.
-- Không publish host port ra `0.0.0.0`, không mount Docker socket, không dùng `--privileged`/host networking.
+- Run strictly on an **authorized sandbox Docker Engine**; never test on production daemons.
+- Linux containers, Docker Compose V2, CLI access, and ability to pull `python:3.12-alpine` if uncached.
+- 256 MiB memory headroom, small image disk space, and free loopback port `18085` (or pick another consistently).
+- Ensure no existing Compose project `e2e-audit-015`, image `local/e2e-audit-015:reviewed`, or resources labeled `training.scope=e2e-audit-015` belong to others; rename if colliding instead of overwriting.
+- Create files inside a **fresh directory** free of production code/data.
+- Commands assume Linux/macOS/WSL Bash; adapt variable assignment and quoting on PowerShell.
+- Never publish on `0.0.0.0`, mount the Docker socket, or use `--privileged` / host networking.
 
-Nếu Docker context trỏ **remote daemon**, `127.0.0.1` trong port publish là loopback **daemon host**, không chắc laptop CLI truy cập được. Hãy dùng local sandbox để thử HTTP hoặc thiết kế phép đo hợp pháp ở đúng máy; không mở public port như đường tắt.
+If your context targets a **remote daemon**, `127.0.0.1` binds the **remote daemon's loopback**, potentially unreachable from your laptop. Use a local sandbox for HTTP checks or test directly from the remote host rather than exposing `0.0.0.0` as a shortcut.
 
-## 26. Lab preflight: xác nhận đúng daemon và chưa va chạm
+## 26. Lab Preflight: Confirm Exact Daemon and Zero Collisions
 
 ```bash
 docker context show
@@ -869,9 +869,9 @@ docker ps -a --filter 'label=training.scope=e2e-audit-015'
 docker image inspect local/e2e-audit-015:reviewed
 ```
 
-`docker image inspect` trả `No such image` là bình thường khi tag chưa tồn tại. Nếu đã có, **không build đè**; chọn tên khác.
+`No such image` from `docker image inspect` is expected before building. If the tag already exists, **do not overwrite it**; choose a new namespace.
 
-Từ một thư mục sandbox an toàn:
+Inside a clean sandbox directory:
 
 ```bash
 mkdir e2e-container-audit-015
@@ -879,11 +879,11 @@ cd e2e-container-audit-015
 pwd
 ```
 
-Nếu `mkdir` báo đã tồn tại, đặt tên khác thay vì xóa thư mục. Ba file cần tạo bằng editor là `app.py`, `Dockerfile` và `compose.yaml`.
+If `mkdir` says the folder already exists, pick a fresh name instead of wiping it. Create `app.py`, `Dockerfile`, and `compose.yaml`.
 
-## 27. File `app.py`: một endpoint để kiểm chứng health
+## 27. `app.py`: A Small Endpoint to Verify Health and Signals
 
-Tạo file `app.py` trong thư mục lab:
+Create `app.py` inside the lab directory:
 
 ```python
 import signal
@@ -907,7 +907,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def log_message(self, format, *args):
-        # Không ghi URL/query/body có thể nhạy cảm vào log.
+        # Avoid logging URLs, queries, or potentially sensitive headers.
         print("http_request_finished", flush=True)
 
 
@@ -915,7 +915,7 @@ server = ThreadingHTTPServer(("0.0.0.0", 8080), Handler)
 
 
 def shutdown_handler(signum, frame):
-    # shutdown() cần gọi từ thread KHÁC thread serve_forever().
+    # shutdown() must be invoked from a DIFFERENT thread than serve_forever().
     print("shutdown_requested", flush=True)
     threading.Thread(target=server.shutdown, daemon=True).start()
 
@@ -930,19 +930,19 @@ finally:
     print("server_stopped", flush=True)
 ```
 
-Giải thích:
+Explanation:
 
-- HTTP server listen `0.0.0.0:8080` **bên trong container**; host port sẽ forward vào.
-- `/healthz` trả 200 khi server thực sự xử lý request.
-- `/` trả body cố định để smoke test.
-- `log_message` tránh đưa dữ liệu HTTP/query vào log.
-- SIGTERM kích hoạt shutdown có trật tự qua thread khác để tránh deadlock trong `HTTPServer.shutdown()`.
-- Không có database, user input storage hoặc network egress cần cho ứng dụng.
-- Đây là **demo**, không thay web server production với TLS/auth, backpressure và graceful request draining đầy đủ.
+- HTTP server binds `0.0.0.0:8080` **inside the container** so host port forwarding reaches it.
+- `/healthz` returns 200 when the HTTP server actively serves requests.
+- `/` returns a fixed smoke-test body.
+- `log_message` avoids emitting raw HTTP URLs or queries into logs.
+- `SIGTERM` triggers an orderly shutdown on a separate thread so `HTTPServer.shutdown()` avoids deadlocking.
+- Zero databases, user storage, or outbound connections needed.
+- Strictly a **demo**, not a replacement for production servers with TLS, auth, backpressure, and full request draining.
 
-## 28. File `Dockerfile`: process không chạy root
+## 28. `Dockerfile`: Non-Root Execution
 
-Tạo file `Dockerfile`:
+Create `Dockerfile`:
 
 ```dockerfile
 FROM python:3.12-alpine
@@ -962,20 +962,20 @@ EXPOSE 8080
 CMD ["python", "-B", "/app/app.py"]
 ```
 
-Những thiết kế có chủ đích:
+Design choices:
 
-- Python standard library, không `pip install` dependencies hay build-time token.
-- `USER 10001:10001` và `COPY --chown` làm app không cần chạy root.
-- `-B`/`PYTHONDONTWRITEBYTECODE` tránh ghi bytecode cache.
-- Exec-form CMD để hạn chế shell trung gian.
-- `EXPOSE` chỉ metadata, không tự publish host port.
-- Không dùng writable host mounts hay packages quản trị không cần thiết.
+- Uses only Python standard library — zero `pip install` steps or build tokens.
+- `USER 10001:10001` and `COPY --chown` keep runtime non-root.
+- `-B` / `PYTHONDONTWRITEBYTECODE` disables `.pyc` writes.
+- Exec-form `CMD` avoids intermediate shell signal swallowing.
+- `EXPOSE` documents metadata without publishing host ports.
+- No writable host mounts or unneeded OS admin tools.
 
-**Production khác lab:** base tag `python:3.12-alpine` có thể cập nhật; nên pin digest đã verify và scan image/SBOM/provenance. Không bịa digest 64 ký tự vào bài lab.
+**Production vs lab:** `python:3.12-alpine` is mutable; production requires pinning verified digests alongside SBOMs and CVE scans. Never fabricate 64-hex placeholder digests into lab files.
 
-## 29. File `compose.yaml`: cấu hình review mục tiêu
+## 29. `compose.yaml`: Target Reviewed Configuration
 
-Tạo file `compose.yaml`:
+Create `compose.yaml`:
 
 ```yaml
 name: e2e-audit-015
@@ -1035,30 +1035,30 @@ services:
         max-file: "3"
 ```
 
-### Đánh giá những gì từ cấu hình này?
+### What Does Each Control Achieve?
 
-| Biện pháp | Mục đích | Tradeoff / điều kiện |
+| Control | Purpose | Trade-off / condition |
 | --- | --- | --- |
-| `user: 10001:10001` | App non-root | Paths cần ghi phải có quyền phù hợp |
-| `privileged: false`, `cap_drop: ALL` | Giảm đặc quyền/kernel capabilities | Một số workloads cần capability cụ thể |
-| `no-new-privileges` | Giảm privilege escalation qua exec | Không thay seccomp/LSM/identity |
-| `read_only` | Chặn write vào rootfs | App phải ghi vào tmpfs/volume đúng nơi |
-| `tmpfs /tmp` | Tệp tạm trong RAM, bounded | Tốn memory và bị xóa khi stop |
-| `cpus: 0.50` | Giới hạn CPU chiếm dụng | Có thể gây throttling dưới tải |
-| `mem_limit: 256m` | Bảo vệ RAM host | Có thể OOM nếu app lớn |
-| `pids_limit: 64` | Chặn quá nhiều threads/processes | Không phù hợp mặc định cho mọi runtime |
-| `ulimits.nofile` | Kiểm soát số FDs | Đặt thấp gây lỗi khi concurrency lớn |
-| `init` và `stop_grace_period` | Forward signals/reap zombies, cho thời gian stop | App vẫn phải xử lý SIGTERM |
-| `healthcheck` | Kiểm tra HTTP endpoint có timeout | Không phải orchestrator tự restart `unhealthy` |
-| `logging.local` | Lưu/rotate stdout-stderr | Không giới hạn app file logs riêng |
-| Host loopback port | Không publish trên mọi interface | Chỉ phù hợp lab/dev hoặc topology local |
-| `restart: unless-stopped` | Chạy lại nếu process exit theo policy | Crash loop vẫn cần alert/điều tra |
+| `user: 10001:10001` | Runs app non-root | Write paths must match ownership |
+| `privileged: false`, `cap_drop: ALL` | Drops kernel capabilities | Specific workloads may justify narrow exceptions |
+| `no-new-privileges` | Blocks exec privilege escalation | Does not replace seccomp/LSM/identity |
+| `read_only` | Blocks writes to rootfs | App must write strictly into tmpfs/volumes |
+| `tmpfs /tmp` | Bounded RAM-backed scratch space | Uses RAM and wipes on stop |
+| `cpus: 0.50` | Caps CPU consumption | May throttle latency under burst load |
+| `mem_limit: 256m` | Protects host RAM | Triggers OOM if app footprint exceeds cap |
+| `pids_limit: 64` | Stops thread/process floods | Too small for heavy multi-threaded runtimes |
+| `ulimits.nofile` | Bounds open FDs/sockets | Breaks high concurrency if sized too low |
+| `init` and `stop_grace_period` | Forwards signals, reaps zombies, grants stop time | App still needs `SIGTERM` handler |
+| `healthcheck` | Timeout-bounded HTTP endpoint check | Standalone Engine won't auto-restart `unhealthy` |
+| `logging.local` | Caps/rotates container stdout/stderr | Does not manage app file logs inside volumes |
+| Host loopback port | Avoids exposing across all interfaces | Suitable for lab/dev or local reverse proxy |
+| `restart: unless-stopped` | Restarts on crashes per policy | Crash loops still need alerting and investigation |
 
-**Không dùng bản Compose này như “profile chuẩn” cho mọi ứng dụng.** Đặc biệt `cpus: 0.50`/256 MiB là con số demo, `read_only`/`noexec` và PID/FD caps phải được kiểm thử trên workload thực. Production còn cần HTTPS/auth, secret management, backup, image digest, deployment observability và policy riêng.
+**Never treat this file as a universal template for every app.** Values like `cpus: 0.50` and `256m` are demo baselines; `read_only`, `noexec`, PIDs, and FD caps must always be tested against real workloads. Production also adds HTTPS/auth, secret managers, backups, pinned digests, deployment observability, and policies.
 
-## 30. Kiểm tra cú pháp, Compose model và phạm vi trước khi build
+## 30. Validate Syntax, Compose Model, and Scope Before Building
 
-Sau khi tạo đủ `app.py`, `Dockerfile`, `compose.yaml` trong thư mục lab:
+Once `app.py`, `Dockerfile`, and `compose.yaml` exist inside the lab folder:
 
 ```bash
 docker compose -f compose.yaml -p e2e-audit-015 config --quiet
@@ -1066,20 +1066,20 @@ docker compose -f compose.yaml -p e2e-audit-015 config --services
 docker compose -f compose.yaml -p e2e-audit-015 config --images
 ```
 
-`config --quiet` xác minh Compose model được parser chấp nhận nhưng **không khẳng định Docker Engine đã áp dụng các controls** hoặc app sẽ chạy. `config --images` cho thấy image refs sau khi model được resolve.
+`config --quiet` confirms Compose parses the YAML model, yet **proves neither Engine enforcement nor app startup**. `config --images` reveals resolved image references.
 
-### Trước khi thay đổi tài nguyên
+### Pre-Build Safety Checks
 
-- Docker context là local sandbox đúng chủ đích.
-- Image `local/e2e-audit-015:reviewed` và Compose project không thuộc người khác.
-- Port 18085 không bị host service khác sử dụng. `docker ps` chỉ thấy ports của Docker containers, không phát hiện mọi process host đang bind.
-- Build chỉ tải base image từ registry và không gửi secrets thật.
-- Dữ liệu trong thư mục lab là dữ liệu được phép đưa vào image.
-- Đã hiểu `docker compose config` có thể in resolved environment data/secret references; không đăng toàn bộ output chưa lọc trên hệ thống thật.
+- Docker context targets your intended local sandbox.
+- `local/e2e-audit-015:reviewed` and project `e2e-audit-015` belong to nobody else.
+- Port 18085 is unused on the host (`docker ps` shows only Docker ports, missing native host listeners).
+- Build pulls only the base image and leaks no real secrets.
+- Lab directory holds only authorized demo files.
+- Remember `docker compose config` can print interpolated env values; never publish raw production output unchecked.
 
-**Nếu config lỗi:** sửa YAML hoặc version mismatch dựa trên thông báo cụ thể, không bật `privileged`/host network để “chữa” parser.
+**On config errors:** fix YAML syntax or version mismatches from the exact error message — never toggle `privileged` or host networking to appease a parser.
 
-## 31. Build và khởi chạy trong sandbox
+## 31. Build and Launch in Sandbox
 
 ```bash
 docker compose -f compose.yaml -p e2e-audit-015 build web
@@ -1087,9 +1087,9 @@ docker compose -f compose.yaml -p e2e-audit-015 up -d web
 docker compose -f compose.yaml -p e2e-audit-015 ps --all
 ```
 
-Đây là lệnh **tạo image/container/network** trên daemon được chọn, không phải quan sát read-only. Nếu base image chưa cache, build sẽ pull từ registry. Không chạy trên daemon production.
+These commands **create images, containers, and networks** on the selected daemon — they are write actions, not read-only checks. Never run against production.
 
-### Quan sát quá trình start và health
+### Observe Startup and Health
 
 ```bash
 docker compose -f compose.yaml -p e2e-audit-015 ps --all
@@ -1098,64 +1098,64 @@ docker compose -f compose.yaml -p e2e-audit-015 logs \
   --timestamps --tail 50 web
 ```
 
-Trạng thái health có thể là `starting` ở đầu, sau đó `healthy` khi probe trả 200. Không xem `starting` ngay sau lệnh `up` là lỗi. Nếu `unhealthy`, dùng logs/config/container health history để tìm lý do.
+Health typically shows `starting` briefly before shifting to `healthy`. Don't treat initial `starting` right after `up` as an error. If it flips `unhealthy`, inspect logs, resolved config, and `.State.Health.Log`.
 
-### Khi chạy không thành công
+### When Startup Fails
 
-| Dấu hiệu | Kiểm tra đầu tiên | Không nên làm |
+| Symptom | First check | Avoid |
 | --- | --- | --- |
-| Port already allocated | Process khác dùng 18085, Compose port binding | Mở tất cả interfaces tùy tiện |
-| Image pull fail | Registry/DNS/proxy/CA/context | Tắt TLS verification |
-| `Permission denied` khi đọc source | COPY ownership, UID/GID, path permissions | Chạy root/privileged ngay |
-| `Read-only file system` | App cần ghi ở path nào; tmpfs/volume đã thiết kế? | Tắt read_only không điều tra |
-| `unhealthy` | Health URL/timeout, app listening, Python errors | Bỏ healthcheck cho đẹp status |
-| OOMKilled/Restarting | Memory working set, host RAM, memory limit | Tăng memory vô hạn trên host chung |
-| PID/threads creation fail | PIDs cgroup/ulimits/worker concurrency | Bỏ mọi giới hạn trên production |
-| Startup không nhận port | App listen address và host-port mapping | Chuyển sang host network để thử mù |
+| Port already allocated | Host process holding 18085, Compose port binding | Opening all host interfaces blindly |
+| Image pull failure | Registry, DNS, proxy, CA certs, context | Disabling TLS verification |
+| `Permission denied` reading code | `COPY` ownership, UID/GID, file mode | Switching straight to `root`/`privileged` |
+| `Read-only file system` | Which path the app writes; configure tmpfs/volume | Disabling `read_only` without checking |
+| `unhealthy` | Probe URL/timeout, app listening, Python logs | Deleting healthcheck to tidy status |
+| `OOMKilled`/restarting | Working set vs host RAM vs `mem_limit` | Raising memory infinitely on shared hosts |
+| Thread/PID creation failure | `pids_limit`, `ulimits`, worker threads | Stripping all production limits |
+| Port unreachable on launch | App bind address and host-port mapping | Blindly switching to `network_mode: host` |
 
-## 32. Test HTTP từ đúng phía host
+## 32. Test HTTP From the Exact Host Path
 
-Khi daemon local sandbox và cổng 18085 rảnh:
+On a local sandbox daemon with port 18085 free:
 
 ```bash
 curl -fsS http://127.0.0.1:18085/
 curl -fsS http://127.0.0.1:18085/healthz
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 docker-review-lab-ok
 healthy
 ```
 
-Trên PowerShell khi không dùng Bash:
+On Windows PowerShell when not using Bash:
 
 ```powershell
 (Invoke-WebRequest -Uri http://127.0.0.1:18085/healthz -UseBasicParsing).Content
 ```
 
-`curl` có thể là alias của PowerShell cmdlet ở một số hệ thống Windows; dùng lệnh phù hợp với shell đang chạy.
+`curl` in Windows PowerShell may alias to `Invoke-WebRequest`; use syntax matching your shell.
 
-Nếu response fail:
+If HTTP fails:
 
-1. Xem `docker compose ps --all`, exit/status/health.
-2. Đọc `docker compose logs --tail 50 web`, có `serving_on_8080` không?
-3. Kiểm tra `docker compose port web 8080` với project được chọn.
-4. Confirm app listen trên `0.0.0.0:8080` bên trong container.
-5. Kiểm tra host firewall, Docker Desktop port forwarding hoặc remote context.
-6. Đừng đổi ngay `ports` sang `0.0.0.0` để bỏ qua việc tìm nguyên nhân.
+1. Check `docker compose ps --all` for exit code, status, and health.
+2. Read `docker compose logs --tail 50 web` for `serving_on_8080`.
+3. Check `docker compose port web 8080` under the right project.
+4. Confirm the app binds `0.0.0.0:8080` inside the container.
+5. Check host firewall, Docker Desktop forwarding, or remote contexts.
+6. Do not blindly change `ports` to `0.0.0.0` before locating the root cause.
 
-## 33. Runtime review: xác minh HostConfig thay vì tin YAML
+## 33. Runtime Review: Verify `HostConfig` Instead of Trusting YAML
 
-Trong Bash:
+In Bash:
 
 ```bash
 CID="$(docker compose -f compose.yaml -p e2e-audit-015 ps -q web)"
 test -n "$CID"
 ```
 
-Sau đó dùng **container ID thực**:
+Then against the **exact container ID**:
 
 ```bash
 docker inspect "$CID" \
@@ -1180,31 +1180,31 @@ docker inspect "$CID" \
   --format '{{if .State.Health}}health={{.State.Health.Status}}{{else}}health=not-configured{{end}}'
 ```
 
-### Kỳ vọng theo cơ chế Engine hỗ trợ
+### Expected Outcomes Where Engine Supports Controls
 
 - `user=10001:10001`, `privileged=false`, `ro=true`.
-- `caps_drop` chứa `ALL`; `security_opt` chứa no-new-privileges, không có `seccomp=unconfined`.
-- `mem_bytes` khoảng 268.435.456 bytes (256 MiB), `pids_limit=64`.
-- `nano_cpus` hoặc CPU quota/period phản ánh gần 0,5 logical CPU tùy backend.
-- `logs` thể hiện driver `local` và rotation options.
-- `ports` có host IP `127.0.0.1`, không phải `0.0.0.0`.
-- `tmpfs` có `/tmp` và options phù hợp.
-- `health` chuyển sang `healthy` khi app/probe ổn định.
-- `init` true nếu backend hỗ trợ `init: true`.
+- `caps_drop` includes `ALL`; `security_opt` includes `no-new-privileges`, without `seccomp=unconfined`.
+- `mem_bytes` equals `268435456` bytes (256 MiB), `pids_limit=64`.
+- `nano_cpus` or CPU quota/period reflects ~0.5 logical CPUs depending on backend.
+- `logs` shows driver `local` with rotation options.
+- `ports` shows host IP `127.0.0.1`, never `0.0.0.0`.
+- `tmpfs` mounts `/tmp` with matching options.
+- `health` settles on `healthy`.
+- `init` is true if supported by backend.
 
-**Đừng đánh dấu PASS vì YAML có thuộc tính nhưng runtime không áp dụng.** Tên field/value null có thể khác theo Engine/version. Nếu backend không hỗ trợ một cơ chế, phải ghi `N/A` hoặc `FAIL` tùy yêu cầu và nêu căn cứ.
+**Never mark PASS just because YAML declares a field while runtime ignored it.** Exact field names or `null` representations vary across Engines. If a platform does not enforce a control, mark `N/A` or `FAIL` per requirements with supporting evidence.
 
-### Thông tin security của daemon
+### Daemon Security Info
 
 ```bash
 docker info --format '{{json .SecurityOptions}}'
 ```
 
-Thông tin này cho thấy một số security mechanisms ở Engine/host. Nó **không tự chứng minh** seccomp/AppArmor/SELinux profile cụ thể đang phù hợp với mọi workloads; cần phối hợp cấu hình container và host policy.
+This reveals Engine/host security capabilities, yet **never proves** seccomp/AppArmor/SELinux profiles match every workload — evaluate container configs alongside host policy.
 
-## 34. Runtime review: UID, quyền ghi và capabilities
+## 34. Runtime Review: UID, Write Boundaries, and Capabilities
 
-Chạy các lệnh trong đúng container lab:
+Run inside your verified lab container:
 
 ```bash
 docker exec "$CID" id
@@ -1212,9 +1212,9 @@ docker exec "$CID" id
 docker exec "$CID" sh -c 'grep "^CapEff:" /proc/1/status'
 ```
 
-Một app non-root và drop capabilities dự kiến không có effective capabilities không cần thiết, nhưng cách thể hiện còn phụ thuộc kernel, init PID 1 và namespace. **Đọc `HostConfig.CapDrop` là bằng chứng cấu hình; xem kernel/process status khi cần xác minh enforcement.**
+Non-root containers dropping capabilities should hold zero unneeded effective capabilities, though exact `CapEff` values depend on kernel, `init` PID 1, and namespaces. **`HostConfig.CapDrop` proves config intent; inspecting kernel process status verifies enforcement.**
 
-### Kiểm tra rootfs không ghi được
+### Verify Rootfs Is Non-Writable
 
 ```bash
 docker exec "$CID" sh -c '
@@ -1228,9 +1228,9 @@ docker exec "$CID" sh -c '
 '
 ```
 
-Kỳ vọng `PASS_APP_DIRECTORY_WRITE_BLOCKED`. Vì app chạy UID không phải root, việc viết thất bại **có thể do permission hoặc read-only rootfs**; để xác nhận chính `read_only` có hiệu lực, kết hợp với `docker inspect .HostConfig.ReadonlyRootfs=true`. Không dùng một phép `touch` đơn lẻ làm chứng minh đầy đủ.
+Expect `PASS_APP_DIRECTORY_WRITE_BLOCKED`. Because the app runs non-root, write rejection could stem from **file ownership or read-only rootfs**; confirm `read_only` specifically via `docker inspect .HostConfig.ReadonlyRootfs=true` rather than trusting `touch` alone.
 
-### Kiểm tra tmpfs được ghi đúng mục đích
+### Verify Bounded `tmpfs` Remains Writable
 
 ```bash
 docker exec "$CID" sh -c '
@@ -1241,13 +1241,13 @@ docker exec "$CID" sh -c '
 '
 ```
 
-Các lệnh chỉ tạo/xóa file **trong tmpfs của chính container lab**. Nếu thất bại, kiểm tra mount options/mode/UID và container user; không bật root hoặc chmod toàn host.
+This creates and removes a test file **solely inside the lab container's `/tmp` tmpfs**. If it fails, inspect mount options, mode, UID, and user settings — never escalate to root or `chmod` host dirs.
 
-### Không thử phá kernel để xác minh isolation
+### Never Attack the Kernel to Test Isolation
 
-Không chạy `mount`, `modprobe`, raw socket scans hay syscall fuzzing trên host thật để chứng minh cap/seccomp. Trong bài này, `inspect`, runtime identity, functional test và bản ghi host security profile là phạm vi phù hợp.
+Do not run `mount`, `modprobe`, raw socket scans, or syscall fuzzers on real hosts trying to probe caps/seccomp. Inspect metadata, runtime identity, functional behavior, and host security profiles instead.
 
-## 35. Resource review: kiểm chứng giới hạn nhưng không tự stress host
+## 35. Resource Review: Verify Limits Without Stressing the Host
 
 ```bash
 docker stats --no-stream "$CID"
@@ -1256,29 +1256,29 @@ docker inspect "$CID" \
   --format 'mem={{.HostConfig.Memory}} pids={{.HostConfig.PidsLimit}} cpus={{.HostConfig.NanoCpus}}'
 ```
 
-Cột `CPU %`/`MEM USAGE`/`PIDS` ở `docker stats` nói về **sử dụng hiện tại**, không chứng minh giới hạn đã được kiểm thử ở mức peak.
+`CPU %`, `MEM USAGE`, and `PIDS` in `docker stats` measure **current usage**, not peak enforcement under pressure.
 
-### Những gì có thể xác nhận an toàn
+### What You Can Safely Confirm Here
 
-- CPU quota/memory/PIDs limits hiện diện và tương ứng với cấu hình.
-- CPU%/RAM khi idle nhỏ và app health OK.
-- Không thấy OOMKilled, unexpected restarts hay health failures trong phạm vi thử.
-- App xử lý HTTP request cơ bản dưới limits.
-- Logs/metrics có thể được lấy bởi operator.
+- CPU quota, memory, and PIDs limits exist and match declared values.
+- Idle CPU%/RAM remain small and app health stays `healthy`.
+- Zero `OOMKilled`, unexpected restarts, or health failures occur during checks.
+- Basic HTTP requests succeed under limits.
+- Logs and metrics are accessible to operators.
 
-### Những gì lab này **không** thể kết luận
+### What This Lab **Cannot** Conclude
 
-- 256 MiB đủ cho Java app chạy production.
-- p95/p99 dưới 1000 RPS vẫn tốt với quota 0,5 CPU.
-- PIDs cap 64 phù hợp với mọi số threads/workers.
-- Host disk/VM memory không có bottleneck khi nhiều services cùng chạy.
-- Memory swap, IO scheduler, cgroup PSI hoặc cgroups enforcement đều giống nhau trên mọi platform.
+- That 256 MiB suffices for a production Java app.
+- That p95/p99 stays healthy under 1,000 RPS on 0.5 CPUs.
+- That `pids_limit: 64` fits arbitrary thread/worker counts.
+- That host disk or VM RAM avoids bottlenecks under multi-service load.
+- That swap, I/O schedulers, or cgroup PSI behave identically across platforms.
 
-Nếu cần performance acceptance test, dùng **staging** với workload đại diện, tool có rate limits và theo dõi hệ thống. Không tự chạy fork bomb, memory exhaustion, disk-fill hoặc CPU stress vào host dùng chung.
+For load acceptance, test in **staging** using rate-bounded tools and full telemetry — never launch fork bombs, OOM floods, disk-fillers, or CPU burn tests on shared hosts.
 
-## 36. Vòng đời vận hành: stop signal, log và health history
+## 36. Operational Lifecycle: Stop Signals, Logs, and Health History
 
-Trong sandbox, kiểm tra logs:
+Inside the sandbox, inspect logs:
 
 ```bash
 docker compose -f compose.yaml -p e2e-audit-015 logs \
@@ -1288,11 +1288,11 @@ docker inspect "$CID" \
   --format '{{if .State.Health}}{{json .State.Health.Log}}{{else}}no-probe-history{{end}}'
 ```
 
-Health log có thể chứa stdout/stderr của probe; trong production không paste nguyên output nếu probe/app vô tình in secrets.
+Health logs capture recent probe stdout/stderr; in production, avoid dumping raw output if misbehaving probes print secrets.
 
-### Tùy chọn: thử stop và start lại trong sandbox
+### Optional Sandbox Stop/Start Test
 
-Chỉ khi container thuộc lab và **không có dữ liệu cần giữ**:
+Run only on your disposable lab container holding **no important data**:
 
 ```bash
 docker compose -f compose.yaml -p e2e-audit-015 stop web
@@ -1304,11 +1304,11 @@ docker compose -f compose.yaml -p e2e-audit-015 up -d web
 docker compose -f compose.yaml -p e2e-audit-015 ps --all
 ```
 
-Nếu signal handling hoạt động, logs có thể chứa `shutdown_requested` và `server_stopped`. `stop_grace_period` tạo thời gian chờ cho process tự kết thúc trước khi bị force kill, nhưng lab không chứng minh các giao dịch database/HTTP requests thật đã được drain.
+When signal handling works, logs show `shutdown_requested` and `server_stopped`. `stop_grace_period` allows clean exit before force-kill, though this tiny lab doesn't prove production DB/HTTP request draining.
 
-**Không áp dụng lệnh stop/up này cho production project chỉ để thử healthcheck.** Dừng container có thể gây downtime nếu service chỉ có một replica.
+**Never run stop/up drills on production single-replica services solely to test healthchecks**, as doing so causes downtime.
 
-### Quan sát restart/OOM
+### Inspect Restarts and OOM
 
 ```bash
 CID="$(docker compose -f compose.yaml -p e2e-audit-015 ps -q web)"
@@ -1316,11 +1316,11 @@ docker inspect "$CID" \
   --format 'restarts={{.RestartCount}} state={{.State.Status}} oom={{.State.OOMKilled}}'
 ```
 
-Nếu restart count tăng bất ngờ, kiểm tra logs/exit code/resource limits; đừng tự kết luận `restart: unless-stopped` đã chữa root cause.
+Unexpected restart spikes demand log, exit-code, and resource investigation — never assume `restart: unless-stopped` cured the root cause.
 
-## 37. Cleanup: chỉ thu hồi đúng tài nguyên do lab tạo
+## 37. Cleanup: Remove Strictly Lab-Created Resources
 
-Trước khi cleanup, đọc nhãn để xác nhận ownership:
+Before deleting anything, verify ownership labels:
 
 ```bash
 CID="$(docker compose -f compose.yaml -p e2e-audit-015 ps -q web)"
@@ -1333,62 +1333,62 @@ docker image inspect local/e2e-audit-015:reviewed \
   --format '{{index .Config.Labels "training.scope"}}'
 ```
 
-Cả hai phải là:
+Both must print:
 
 ```text
 e2e-audit-015
 ```
 
-Nếu một trong các nhãn không khớp hoặc project name là của người khác, **không cleanup**.
+If either label mismatches or belongs to someone else, **abort cleanup**.
 
-Chỉ sau khi xác minh đây là lab của bạn:
+Only once confirmed this is your lab:
 
 ```bash
 docker compose -f compose.yaml -p e2e-audit-015 down
 ```
 
-Lệnh này dừng/xóa containers và network thuộc project theo Compose semantics; **không dùng `-v`**. Trong ví dụ không có named volume, nhưng quy tắc bỏ `-v` là quan trọng khi tái sử dụng kiến thức cho hệ thống thật.
+This removes project containers and networks cleanly; **never add `-v`**. Even though this lab has no named volumes, avoiding `-v` builds safe habits for real systems.
 
-Tùy chọn xóa **chỉ local image lab** khi không còn container phụ thuộc và nhãn đã kiểm tra:
+Optionally remove **only the local lab image** once unreferenced:
 
 ```bash
 docker image rm local/e2e-audit-015:reviewed
 ```
 
-Nếu Engine báo image đang được dùng, **không thêm `--force`**. Các file `app.py`, `Dockerfile` và `compose.yaml` trong thư mục lab do người học tạo vẫn ở đó; chỉ xóa nếu bạn chủ động muốn và đã xác minh đúng path/owner.
+If Engine reports the image is in use, **never pass `--force`**. Files `app.py`, `Dockerfile`, and `compose.yaml` stay in your practice folder; delete them only intentionally after verifying paths.
 
-**Không chạy** `docker system prune`, `docker volume prune`, `docker builder prune` hoặc xóa base image Python để dọn một bài lab. Chúng có thể tác động các project khác.
+**Never run** `docker system prune`, `docker volume prune`, `docker builder prune`, or remove the Python base image to tidy up one lab — other projects may depend on them.
 
-## 38. Ma trận nghiệm thu: không chỉ “container chạy được”
+## 38. Acceptance Matrix: More Than "Container Runs"
 
-Sau khi thực hành, nên thu bằng chứng cho từng kiểm soát theo cùng một lần build/config/daemon. Bảng sau là **kết quả kỳ vọng**, không phải kết quả thực đã đo trên máy của bạn.
+Collect evidence across every control from the exact same build/config/daemon run. Expected values below are **illustrative expectations**, not measurements from your machine.
 
-| Nhóm | Tiêu chí | Evidence | Kỳ vọng |
+| Group | Criterion | Evidence | Expected |
 | --- | --- | --- | --- |
-| Identity | UID/GID non-root | `docker exec id`, `inspect .Config.User` | 10001:10001 |
-| Privilege | Không `privileged` | `inspect .HostConfig.Privileged` | False |
-| Capabilities | Drop defaults | `inspect CapDrop` | ALL |
-| Privilege escalation | Không tăng quyền qua exec | `inspect SecurityOpt` | no-new-privileges |
-| Root filesystem | Không ghi rootfs | `inspect ReadonlyRootfs` + write test | True, write blocked |
-| Tmpfs | Path tạm hữu dụng/có kích thước | `HostConfig.Tmpfs` + write test | `/tmp`, 32 MiB, writable |
-| Process | PIDs budget | `inspect PidsLimit` | 64 |
-| CPU | Có quota | `inspect NanoCpus`/quota+period | Khoảng 0,5 CPU |
-| Memory | Có hard limit | `inspect Memory` | 256 MiB |
-| Ulimits | FDs giới hạn | `HostConfig.Ulimits` | nofile soft/hard |
-| Network | Host port không public | `NetworkSettings.Ports` | 127.0.0.1:18085 |
-| Logging | Có rotation | `HostConfig.LogConfig` | driver local, size/count |
-| Health | Endpoint đáp ứng | `curl` + `State.Health` | 200, healthy |
-| Lifecycle | init/stop window | `HostConfig.Init`, `stop_grace_period`, log SIGTERM | Policy đúng, stop hợp lý |
-| App correctness | Smoke test | HTTP `/` | `docker-review-lab-ok` |
-| Recreate | Bản build/config thực sự chạy | Image ref/ID + config + app test | Nhất quán |
-| Cleanup | Không xóa dữ liệu ngoài lab | Labels, project scope | Chỉ resources lab |
-| Residual risk | Docker VM/host/registry | Context, Engine, image tag/scan | Có ghi hạn chế rõ ràng |
+| Identity | Non-root UID/GID | `docker exec id`, `inspect .Config.User` | `10001:10001` |
+| Privilege | Not `privileged` | `inspect .HostConfig.Privileged` | `false` |
+| Capabilities | Drop defaults | `inspect CapDrop` | `ALL` |
+| Privilege escalation | No privilege gain on exec | `inspect SecurityOpt` | `no-new-privileges` |
+| Root filesystem | Rootfs non-writable | `inspect ReadonlyRootfs` + write check | `true`, write blocked |
+| Tmpfs | Bounded scratch dir | `HostConfig.Tmpfs` + write check | `/tmp`, 32 MiB, writable |
+| Process | PIDs budget | `inspect PidsLimit` | `64` |
+| CPU | Quota active | `inspect NanoCpus` / quota+period | ~0.5 CPU |
+| Memory | Hard limit active | `inspect Memory` | 256 MiB |
+| Ulimits | Bounded FDs | `HostConfig.Ulimits` | `nofile` soft/hard |
+| Network | Loopback-only host port | `NetworkSettings.Ports` | `127.0.0.1:18085` |
+| Logging | Log rotation configured | `HostConfig.LogConfig` | `local` driver, size/count |
+| Health | Endpoint responding | `curl` + `State.Health` | 200, `healthy` |
+| Lifecycle | `init`/stop window | `HostConfig.Init`, `stop_grace_period`, SIGTERM log | Policy applied, clean stop |
+| App correctness | Smoke check | HTTP `/` | `docker-review-lab-ok` |
+| Recreate | Live build matches config | Image ref/ID + config + app check | Consistent |
+| Cleanup | External data untouched | Labels, project scope | Lab resources only |
+| Residual risk | Docker VM/host/registry | Context, Engine, image tag/scan | Limitations documented clearly |
 
-**Hai mức chấp nhận khác nhau:** `PASS ở lab` chứng minh một cấu hình demo hoạt động ở môi trường test; `Approved for production` cần security policy, supply-chain evidence, tải đại diện, backup/restore, deployment/rollback và vận hành thực tế.
+**Two separate approval bars:** `Lab PASS` proves a demo config works in sandbox; `Approved for production` demands security policy alignment, supply-chain proof, realistic load testing, backup/restore drills, deploy/rollback verification, and operational monitoring.
 
-## 39. Báo cáo phát hiện: bằng chứng, tác động và owner
+## 39. Findings Report: Evidence, Impact, and Ownership
 
-Mẫu review nên có các trường:
+Recommended finding template:
 
 ```text
 REVIEW_ID:
@@ -1415,42 +1415,42 @@ Retest result:
 Final decision: PASS / FAIL / CONDITIONAL / N/A
 ```
 
-### Ví dụ phát hiện có căn cứ
+### Example Grounded Finding
 
 ```text
 ID: F-01
-Workload: Internet-facing API (giả định)
-Issue: Docker socket được mount writable vào container.
-Evidence: Runtime .Mounts chứa /var/run/docker.sock
-Risk: App compromise có thể dẫn tới quyền điều khiển Engine/host.
+Workload: Internet-facing API (hypothetical)
+Issue: Docker socket bind-mounted writable into container.
+Evidence: Runtime .Mounts contains /var/run/docker.sock
+Risk: App compromise can escalate to full Engine/host control.
 Decision: FAIL, block production deploy.
-Remediation: Bỏ socket; tách thành API service có scope nếu cần.
-Validation: .Mounts không còn socket + app smoke test pass.
+Remediation: Remove socket; move required Docker calls to a narrowly scoped API service.
+Validation: .Mounts shows no socket + app smoke tests pass.
 Owner: Platform/security.
-Rollback: Quay lại release/config đã duyệt trước đó nếu app fail,
-          nhưng không bật lại socket trên production mà không có
-          phê duyệt ngoại lệ/bảo vệ thích hợp.
+Rollback: Revert to previously approved release/config if app breaks,
+          without re-enabling the socket in production absent formal
+          exception approval and compensating controls.
 ```
 
-### Vì sao phải ghi cả impact của biện pháp sửa?
+### Why Document the Impact of Every Fix?
 
-Một bản sửa `read_only` có thể khiến app không ghi được upload file; giới hạn 64 PIDs có thể làm ứng dụng Java không tạo được threads. Nếu chỉ sửa để đạt static checklist mà không kiểm tra chức năng, ta **chuyển rủi ro bảo mật thành downtime**. Mỗi recommendation nên kèm lệnh kiểm tra chức năng và rollback.
+Flipping on `read_only` can break file uploads; capping `pids_limit` at 64 can choke a Java thread pool. Fixing static checklists without functional verification **trades security risk for self-inflicted downtime**. Pair every recommendation with functional verification and rollback steps.
 
-## 40. CI gate: kiểm tra Compose không có cờ đỏ trước build/deploy
+## 40. CI Gate: Catch Red Flags Before Build and Deploy
 
-Một CI pipeline có thể kết hợp:
+A CI pipeline can combine:
 
-1. Validate Compose syntax/model.
-2. Kiểm tra policy rõ theo loại service.
-3. Scan Dockerfile/image/security vulnerabilities.
-4. Test container với runtime limits trên sandbox runner.
-5. Verify health, config, image identity và functional smoke tests.
-6. Chỉ promote image digest đã được kiểm thử, lưu evidence/approval.
+1. Compose syntax/model validation.
+2. Service-type-specific policy enforcement.
+3. Dockerfile, image, and CVE scanning.
+4. Runtime-limit smoke runs on a sandbox runner.
+5. Verification of health, config, image identity, and functional behavior.
+6. Promoting solely tested image digests with saved evidence/approvals.
 
-### Ví dụ policy gate dùng `jq` (nếu CI runner có sẵn)
+### Sample Policy Gate Using `jq` (When Available on CI Runner)
 
 ```bash
-# Chạy trên source Compose của project lab, không log full resolved config.
+# Run on lab project Compose source; never log full resolved config if secrets exist.
 docker compose -f compose.yaml -p e2e-audit-015 config --quiet
 
 docker compose -f compose.yaml -p e2e-audit-015 config --format json |
@@ -1469,210 +1469,210 @@ docker compose -f compose.yaml -p e2e-audit-015 config --format json |
   '
 ```
 
-Đây là **mẫu kiểm tra cấu hình đã resolve** của riêng lab; phiên bản Compose cũ có thể không hỗ trợ `--format json` và jq không cài mặc định. Các hệ thống thực nên dùng policy engine/schema phù hợp và **kiểm tra JSON model đã normalize** trước khi viết rule.
+This is a **lab-specific resolved-config check**; older Compose releases may omit `--format json` and `jq` may be absent. Production systems should use established policy engines/schemas against normalized JSON models.
 
-### Giới hạn của static gate
+### Limits of Static Gates
 
-- Chỉ dựa vào field tồn tại mà không đọc Engine runtime thực vẫn có thể tạo false assurance.
-- `mem_limit != null` không kiểm tra limit có đủ để vận hành; cần load tests.
-- Quy tắc `user == "10001:10001"` là **ràng buộc của lab**, không phải mọi service đều phải dùng cùng UID.
-- Compose có override, profiles và biến môi trường; CI phải kiểm tra **cấu hình deploy thực**, không chỉ file đơn lẻ.
-- Nếu Compose resolve chứa secret plaintext, không in JSON ra logs; ở ví dụ trên chỉ pipe vào jq.
-- Nếu có service khác ngoài `web`, gate trên không kiểm tra chúng. Policy production phải duyệt **toàn bộ services**.
-- Kết quả PASS không thay security audit của Docker Engine/host/network/registry.
-- Với image digest pinning, gate cần kiểm tra runtime image ID/index/provenance theo đúng loại digest.
+- Checking YAML fields without reading live Engine runtime creates false assurance.
+- `mem_limit != null` does not confirm the limit suffices under real load.
+- `user == "10001:10001"` is **our lab convention**, not a universal UID requirement.
+- Compose merges overrides, profiles, and env files — check the **final effective deployment config**, not one isolated file.
+- Never dump resolved JSON to CI logs if plaintext env secrets appear; pipe cleanly without printing.
+- A rule checking only `services.web` misses sibling services — production gates must audit **every service**.
+- Static PASS never substitutes for Engine, host, network, and registry audits.
+- Digest checks must verify runtime image IDs/indexes/provenance matching each artifact class.
 
-**Policy cần theo ngữ cảnh:** một service cần ghi vào persistent volume không tự fail vì có mount RW đã kiểm soát; một monitoring daemon cần capability đặc biệt phải có ngoại lệ có thời hạn, không bị cấu hình chung che giấu.
+**Policies must stay context-aware:** a stateful DB mounting a controlled RW data volume must not fail a naive rule banning RW mounts, and a monitoring daemon needing a specific capability needs an approved time-bound exception rather than hiding behind lax global policies.
 
-## 41. Bảng quyết định khi phát hiện vấn đề
+## 41. Decision Matrix When Findings Surface
 
-| Phát hiện | Nên ưu tiên | Cần kiểm thử sau sửa |
+| Finding | Priority action | Post-fix verification |
 | --- | --- | --- |
-| Docker socket, `privileged` hoặc host PID không có lý do | Chặn trước deploy/loại bỏ quyền | App function, runtime mounts/flags |
-| Container chạy root không cần thiết | Chuyển UID/GID và sửa path ownership | Health, startup, file permissions |
-| Secret chứa trong `ENV`/YAML | Chuyển secrets mechanism, rotate nếu credential lộ | Auth, config exposure, audit |
-| Image mutable tag, registry không được verify | Pin/verify digest | Pull/deploy/rollback từ đúng digest |
-| Không có CPU/memory/PIDs limits | Đo workload, đặt limits có headroom | p95/p99, throughput, OOM/throttling |
-| Rootfs writable và temp files lan rộng | read_only + bounded tmpfs/volume | Write paths, disk footprint |
-| Log tăng vô hạn | Rotation + central log collection | Logging under burst, disk monitoring |
-| Không có healthcheck | Probe app đúng semantics | Healthy/unhealthy scenarios |
-| Restart policy che crash loop | Alert/exit code/root cause, chọn policy | RestartCount, on-call workflow |
-| Shutdown chậm/mất request | SIGTERM handler/init/grace | Graceful stop/rolling deploy |
-| Volume không backup | Backup/restore/drills, RPO/RTO | Restore trên sandbox và integrity |
-| Host VM thiếu tài nguyên | Capacity planning/backend tuning | CPU steal, memory/disk pressure |
+| Unjustified Docker socket, `privileged`, or host PID | Block deploy / strip privileges | App functionality, runtime mounts/flags |
+| Needless root user | Switch UID/GID and fix path ownership | Health, startup, write checks |
+| Secrets in `ENV`/YAML | Move to secret store; rotate exposed creds | Auth, secret redaction, audit |
+| Mutable image tags, unverified registry | Pin and verify digest | Pull/deploy/rollback from exact digest |
+| Missing CPU/memory/PIDs limits | Profile workload, set limits with headroom | p95/p99, throughput, OOM/throttling |
+| Writable rootfs and sprawling temp files | `read_only` + bounded tmpfs/volumes | Write paths, disk footprint |
+| Unbounded logs | Rotation + central log shipping | Burst logging, disk alerts |
+| Missing healthcheck | Add semantically sound bounded probe | Healthy/unhealthy scenarios |
+| Restart policy masking crash loops | Alert on exits/root cause, tune policy | `RestartCount`, on-call runbook |
+| Slow shutdown / dropped requests | `SIGTERM` handler, `init`, stop grace | Graceful stop / rolling deploy test |
+| Unbacked-up volumes | Backups, restore drills, RPO/RTO | Isolated restore + integrity checks |
+| Undersized host VM | Capacity planning and backend tuning | CPU steal, memory/disk pressure |
 
-### Quy tắc thay đổi nhỏ và có thể đo
+### Small, Measurable Change Discipline
 
-- Sửa một nhóm controls mỗi lần nếu có thể, tránh cùng lúc tăng limits, đổi network mode và thay image.
-- Có baseline, metrics/health/data correctness và tiêu chí dừng.
-- Trên production dùng canary/change window, có owner và rollback path.
-- Nếu phát hiện ảnh hưởng dịch vụ, không mở lại quyền nguy hiểm chỉ để “PASS nhanh”; dùng biện pháp sửa tương thích hoặc exception đã duyệt.
+- Change one control group at a time whenever possible — avoid tweaking resource caps, networking, and images simultaneously.
+- Establish baseline metrics, health, data correctness, and abort thresholds first.
+- Use canaries/change windows in production with clear owners and rollback paths.
+- If a hardening fix exposes functional breakage, never re-open dangerous privileges just to score a quick PASS; craft a compatible fix or documented exception.
 
-## 42. Tình huống A: app `Up` nhưng `unhealthy`
+## 42. Scenario A: App Is `Up` Yet `unhealthy`
 
-Triệu chứng: `docker ps` báo Up, Docker Health là `unhealthy` và HTTP timeout. `restart: unless-stopped` không tự chữa.
+Symptom: `docker ps` reports `Up`, Docker Health reports `unhealthy`, and HTTP requests time out. `restart: unless-stopped` doesn't fix it.
 
-**Điều tra:**
+**Investigation:**
 
-1. Xem healthcheck command, timeout, start_period và exit code/output.
-2. Kiểm tra app logs, p95 latency, thread pool/DB dependencies.
-3. So container CPU throttling, memory pressure và network path.
-4. Kiểm tra probe có quá sâu, gây tự DoS hoặc phụ thuộc external service thiếu ổn định không.
-5. Nếu app thực sự treo, thực hiện incident runbook/controlled restart/rollback theo SLA; không chỉ bỏ probe.
+1. Inspect the healthcheck command, timeout, `start_period`, and `.State.Health.Log`.
+2. Check app logs, p95 latency, thread pools, and DB dependencies.
+3. Inspect container CPU throttling, memory pressure, and network routes.
+4. Check whether the probe is too heavy, self-DoSing, or coupled to a flaky external service.
+5. If the app is genuinely wedged, follow incident runbooks for controlled restart/rollback within SLAs rather than deleting the probe.
 
-**Bài học:** healthcheck là signal về sức khỏe theo tiêu chí đã định, còn restart policy thông thường dựa process exit. Cần giám sát/automation/orchestrator riêng nếu muốn tự xử lý unhealthy service.
+**Lesson:** Healthchecks report defined health signals, while standard restart policies react to process exits. Automating unhealthy task replacement demands dedicated monitoring or orchestrator policies.
 
-## 43. Tình huống B: non-root + read-only làm app không khởi động
+## 43. Scenario B: Non-Root + `read_only` Prevents App Startup
 
-Triệu chứng: log có `Permission denied` hoặc `Read-only file system` sau khi bật `USER`/`read_only`.
+Symptom: logs report `Permission denied` or `Read-only file system` right after enabling `USER` / `read_only`.
 
-**Điều tra:**
+**Investigation:**
 
-- App đang cần ghi file/dir nào? Cache, tmp, pid, socket, certificates, uploads?
-- UID/GID trong image và runtime có khớp ownership của thư mục không?
-- Một mount thực có `RW=true` hay chỉ rootfs mới read-only?
-- Có tmpfs size/mode phù hợp và memory headroom không?
-- Filesystem share trên Docker Desktop/Windows có semantics permission khác Linux native không?
+- Exactly which files/dirs does the app write? Caches, temp files, PIDs, sockets, certs, uploads?
+- Do image/runtime UID/GIDs match directory ownership?
+- Is the target a genuine RW mount (`RW=true`), or strictly the read-only rootfs?
+- Are `tmpfs` size/mount modes (watch `noexec`!) and RAM headroom right?
+- Do Docker Desktop/Windows file shares impose different permission semantics than native Linux?
 
-**Khắc phục có kiểm chứng:** tách read-only config/code, tmpfs ephemeral, volume persistent với backup; sửa path/mode/UID. Không dùng `privileged: true` hay `chmod -R 777` trên host làm giải pháp mặc định.
+**Verified remediation:** separate read-only configs/code, bounded `tmpfs` scratch space, and backed-up persistent volumes with exact ownership/modes. Never fall back to `privileged: true` or host-wide `chmod -R 777`.
 
-## 44. Tình huống C: CPU%, memory và PIDs đều thấp nhưng p99 rất cao
+## 44. Scenario C: CPU%, Memory, and PIDs Look Low While p99 Spikes
 
-Triệu chứng: API có latency p99 tăng mạnh trong khi `docker stats` cho CPU 30%, RAM thấp, PIDs ít.
+Symptom: API p99 latency shoots up while `docker stats` displays 30% CPU, low RAM, and few PIDs.
 
-**Đừng kết luận container “còn nhiều CPU”.**
+**Never conclude the container "has plenty of spare CPU."**
 
-- Container bị quota 0,5 CPU, CPU% 30% có thể chưa đầy quota nhưng single-thread hot loop hoặc burst throttling vẫn có thể xảy ra.
-- App có thể chờ DB/queue lock, network/TLS/DNS hoặc volume I/O.
-- Host/VM có pressure ngoài cgroup container.
-- Connection pool/thread pool có hàng đợi; tổng CPU thấp không loại bottleneck.
+- With a `cpus: 0.5` quota, 30% host-normalized CPU can mask single-threaded hot loops or heavy burst throttling.
+- The app may be stalled waiting on DB/queue locks, network/TLS/DNS, or volume I/O.
+- Host/VM contention may exist outside the container's cgroup.
+- Queuing inside connection or thread pools won't always raise aggregate CPU%.
 
-**Bằng chứng phân biệt:** `cpu.stat` deltas, host PSI/steal, request tracing, DB pool wait, disk I/O latency, network timings và cùng cửa sổ p95/p99/RPS. Tăng mọi limits không phải giải pháp có bằng chứng.
+**Differentiating evidence:** `cpu.stat` throttling deltas, host PSI/steal metrics, request tracing, DB pool waits, disk I/O latency, and network timings captured over the same p95/p99/RPS window. Blindly inflating limits is ungrounded guesswork.
 
-## 45. Tình huống D: log đầy disk dù container có memory limit
+## 45. Scenario D: Logs Fill the Disk Despite Container Memory Limits
 
-Triệu chứng: host/VM báo `No space left on device`, trong khi app RAM ổn.
+Symptom: host/VM hits `No space left on device` while app RAM stays normal.
 
-**Điều tra:**
+**Investigation:**
 
-- Logging driver `json-file`/`local`, max-size/max-file và daemon defaults.
-- App ghi file logs bên trong volume hay rootfs; Docker log rotation **không áp dụng** lên file ấy.
-- Writable layer, BuildKit cache, image layers và named volumes.
-- `df -h`/`df -i` trên đúng daemon host, không nhầm laptop vs VM.
-- Registry/remote logging backend và retention/shipper lag.
+- Inspect logging drivers (`json-file`/`local`), `max-size`/`max-file`, and daemon defaults.
+- Check whether the app writes log files into a volume or rootfs — Docker log rotation **ignores app-written files**.
+- Inspect writable layers, BuildKit caches, image layers, and named volumes.
+- Run `df -h` / `df -i` on the **exact daemon host/VM**, not a CLI laptop.
+- Check remote log shippers or registry/retention backlogs.
 
-Không chạy `docker system prune -a --volumes`, xóa random volumes hoặc ngắt daemon khi chưa rõ dữ liệu nào quan trọng. Ưu tiên xác định đúng nguồn tăng, containment phù hợp, backup, rồi dọn có ownership.
+Never run `docker system prune -a --volumes`, wipe arbitrary volumes, or kill the daemon before identifying what data matters. Locate growth sources, contain them, back up first, and clean up strictly by owner.
 
-## 46. Tình huống E: dùng `privileged` để sửa lỗi network hoặc volume
+## 46. Scenario E: Adding `privileged` to Silence Network or Volume Errors
 
-Triệu chứng: app không bind port hoặc không ghi được bind mount, engineer thêm `privileged: true` và lỗi biến mất.
+Symptom: an app fails binding a port or writing a bind mount; an engineer flips `privileged: true` and the error vanishes.
 
-**Vì sao đây là dấu hiệu nguy hiểm?**
+**Why is this an alarming anti-pattern?**
 
-- `privileged` có thể che lỗi capability/UID/GID/SELinux/AppArmor và mở rủi ro rất lớn.
-- Lỗi port thấp đôi khi chỉ cần bind container port >1024 hoặc `NET_BIND_SERVICE` cụ thể.
-- Lỗi filesystem có thể do host file ownership, `:ro` mount, rootfs `read_only` hoặc SELinux labeling.
-- Lỗi DNS/TCP không nên chữa bằng host network/privileged khi chưa phân tích route/publish/listener.
+- `privileged` masks underlying capability, UID/GID, SELinux, or AppArmor bugs while massively expanding attack surface.
+- Low-port binding often just needs shifting container listen port >1024 or narrowly adding `NET_BIND_SERVICE`.
+- Filesystem failures trace to host ownership, `:ro` mounts, rootfs `read_only`, or SELinux labels.
+- DNS/TCP errors need route, publish, or listener fixes — never host network or `privileged` hacks.
 
-**Đường sửa:** xác định syscall/permission/path/network contract thật, áp dụng quyền nhỏ nhất có chức năng, test lại và ghi ngoại lệ nếu thực sự không thể loại bỏ quyền.
+**Proper fix:** uncover the real syscall, permission, path, or network contract, grant least-privilege access, re-verify functionally, and document any truly unavoidable exception.
 
-## 47. Bảng sai lầm thường gặp
+## 47. Common Misconceptions Table
 
-| Nhận định | Đánh giá | Giải thích |
+| Claim | Assessment | Explanation |
 | --- | --- | --- |
-| “YAML có `read_only` nên runtime chắc chắn read-only.” | **Sai** | Phải inspect actual container, kiểm tra Compose recreate |
-| “Non-root trong container đồng nghĩa Docker Engine rootless.” | **Sai** | Là các lớp identity/isolation khác nhau |
-| “`privileged` chỉ thêm vài capabilities.” | **Sai** | Nó mở nhiều quyền/devices/LSM boundaries hơn |
-| “`cap_drop: ALL` đảm bảo không thể tấn công host.” | **Sai** | Docker socket, kernel, mounts và ứng dụng vẫn có rủi ro |
-| “Mount `docker.sock:ro` khiến Docker API read-only.” | **Sai** | Unix socket permission không tương ứng API method read-only |
-| “`ENV PASSWORD` giấu password bên trong container.” | **Sai** | Image config/`inspect` có thể thấy value |
-| “`EXPOSE` publish cổng ra Internet.” | **Sai** | Metadata khác host `ports` |
-| “Port mapping `8080:8080` luôn chỉ mở localhost.” | **Sai** | Host binding mặc định có thể trên mọi interface |
-| “`read_only` tự biến named volume RW thành RO.” | **Sai** | Mounts có permission/mode riêng |
-| “Tmpfs 32 MiB không dùng RAM.” | **Sai** | Tmpfs tính vào memory pressure theo backend |
-| “CPU% 50 luôn còn nửa năng lực container.” | **Sai** | Có thể đã chạm quota 0,5 CPU |
-| “`mem_limit` là memory reservation đảm bảo.” | **Sai** | Limit là trần, không phải tài nguyên đã dành độc quyền |
-| “`pids_limit` chỉ tính processes, không tính threads.” | **Sai** | PIDs cgroup accounting có thể gồm threads |
-| “`docker stats BLOCK I/O` là disk latency.” | **Sai** | Không thay host storage queue/fsync metrics |
-| “Docker log rotation giới hạn mọi file log trong volume.” | **Sai** | Chỉ stdout/stderr của logging driver tương ứng |
-| “Container Up nghĩa HTTP service ready.” | **Sai** | Cần probe/ứng dụng thực |
-| “Health unhealthy thì Compose sẽ tự restart.” | **Sai** | Restart policy dựa vào process/container exit theo cơ chế Engine |
-| “`init: true` tự làm app graceful shutdown.” | **Sai** | App vẫn cần xử lý SIGTERM, flush/close đúng |
-| “`docker compose restart` cập nhật image/user/limits mới.” | **Sai** | Thường cần `up` recreate/apply config |
-| “Một static CI gate chứng minh hệ thống production an toàn.” | **Sai** | Cần runtime/host/backend/ops và policy khác |
-| “Task Running hay container Up chứng minh DB dữ liệu đúng.” | **Sai** | Cần functional/data integrity checks |
-| “`docker compose down -v` là cách cleanup vô hại.” | **Sai nguy hiểm** | Có thể xóa volumes và dữ liệu persistent |
-| “Mọi service đều nên dùng 256 MiB RAM/64 PIDs.” | **Sai** | Phụ thuộc app/runtime/load đã đo |
-| “Thêm quyền root để app start là phương án tối ưu.” | **Không được chứng minh** | Cần sửa ownership/ports/capability cụ thể |
-| “Một image tag `latest` đủ cho rollback.” | **Sai** | Cần immutable digest/release manifest |
-| “Docker Desktop nhìn thấy toàn bộ RAM laptop.” | **Không mặc định** | Linux VM/backend có giới hạn riêng |
-| “Host rootfs read-only nghĩa không có đường ghi nào.” | **Sai** | Tmpfs/volumes/bind mounts vẫn ghi tùy mode |
-| “App chạy đúng trong lab nghĩa đã đạt production SLO.” | **Sai** | Cần load/security/backup/HA test thực tế |
+| "YAML sets `read_only`, so runtime is definitely read-only." | **False** | Must inspect the live container after Compose recreate |
+| "Non-root inside containers equals rootless Docker Engine." | **False** | Distinct identity and isolation layers |
+| "`privileged` merely adds a couple capabilities." | **False** | Opens far broader capabilities, devices, and LSM bypasses |
+| "`cap_drop: ALL` guarantees host escape is impossible." | **False** | Sockets, kernels, mounts, and app flaws still introduce risk |
+| "Mounting `docker.sock:ro` makes the Docker API read-only." | **False** | Unix socket permissions do not restrict Docker HTTP API verbs |
+| "`ENV PASSWORD` hides passwords inside containers." | **False** | Exposed in image config and `docker inspect` |
+| "`EXPOSE` publishes ports to the Internet." | **False** | Metadata only, unlike host `ports` |
+| "`ports: 8080:8080` binds only localhost." | **False** | Defaults to binding all host interfaces per daemon config |
+| "`read_only` turns RW named volumes read-only." | **False** | Mounts retain their own RW/RO mode and permissions |
+| "A 32 MiB `tmpfs` uses no RAM." | **False** | Backed by memory and charged to memory pressure |
+| "50% CPU in stats means half capacity remains." | **False** | Can already be capped/throttled at a 0.5-CPU quota |
+| "`mem_limit` guarantees exclusive reserved RAM." | **False** | It is a ceiling, not a dedicated reservation |
+| "`pids_limit` counts processes only, not threads." | **False** | Kernel pids cgroup counts tasks including threads |
+| "`docker stats BLOCK I/O` measures disk latency." | **False** | Does not replace storage queue/fsync latency metrics |
+| "Docker log rotation caps log files inside volumes." | **False** | Applies only to stdout/stderr via the container logging driver |
+| "Container `Up` means the HTTP service is ready." | **False** | Requires real readiness probes and app checks |
+| "`unhealthy` causes Compose to auto-restart containers." | **False** | Standalone restart policies act on process exits |
+| "`init: true` gives apps graceful shutdown automatically." | **False** | Apps must still catch `SIGTERM`, flush, and exit cleanly |
+| "`docker compose restart` picks up new image/user/limits." | **False** | Needs `up` to recreate and apply config changes |
+| "One static CI gate proves production security." | **False** | Needs runtime, host, backend, ops, and SLO verification |
+| "Task `Running` proves DB data is intact." | **False** | Requires functional and data-integrity verification |
+| "`docker compose down -v` is harmless cleanup." | **Dangerously false** | Removes declared volumes and persistent data |
+| "Every service should use 256 MiB RAM / 64 PIDs." | **False** | Must match measured app, runtime, and load profiles |
+| "Running as root so the app starts is optimal." | **Unfounded** | Fix exact ownership, ports, or capabilities instead |
+| "Tag `latest` suffices for rollback." | **False** | Needs immutable digests and release manifests |
+| "Docker Desktop sees all host laptop RAM." | **Not guaranteed** | Constrained by Linux VM/backend ceilings |
+| "Read-only rootfs blocks all container writes." | **False** | Tmpfs, volumes, and bind mounts still permit writes per mode |
+| "Passing the lab means production SLOs are met." | **False** | Needs realistic load, security, backup, and HA validation |
 
-## 48. Bài tập tự kiểm tra và bài review tổng hợp
+## 48. Self-Check Exercises and Comprehensive Review Challenge
 
-**Bài 1 — Mô hình ba trục.** Một API chạy ổn ở idle, không có `mem_limit`, user root, healthcheck chưa cấu hình. Hãy phân nhóm phát hiện theo quyền, tài nguyên và vận hành; đề xuất bằng chứng trước khi sửa.
+**Exercise 1 — Three-axis model.** An API runs smoothly at idle with no `mem_limit`, runs as root, and lacks a healthcheck. Classify findings across permissions, resources, and operability, and list pre-fix evidence to capture.
 
-**Bài 2 — YAML khác runtime.** Bạn đã thêm `read_only: true` và `user: "10001:10001"` vào Compose, nhưng container vẫn chạy cấu hình cũ. Lệnh nào cần dùng để xác minh vấn đề và cách triển khai lại có kiểm soát?
+**Exercise 2 — YAML vs runtime.** You added `read_only: true` and `user: "10001:10001"` to Compose, yet the container still runs old settings. Which commands diagnose this and how do you redeploy safely?
 
-**Bài 3 — Privileged.** Một app không cần thiết bị đặc biệt nhưng có `privileged: true`. Tại sao đây là red flag lớn hơn việc add một capability cụ thể?
+**Exercise 3 — Privileged.** An app needing no hardware devices specifies `privileged: true`. Why is this a far bigger red flag than granting one specific capability?
 
-**Bài 4 — Socket.** API container có mount `/var/run/docker.sock:/var/run/docker.sock:ro`. Có thể coi Docker API là read-only đối với API này không? Biện pháp nào hợp lý hơn?
+**Exercise 4 — Socket.** An API mounts `/var/run/docker.sock:/var/run/docker.sock:ro`. Can you consider the Docker API read-only? What safer architecture should replace it?
 
-**Bài 5 — UID và userns.** App chạy `USER 10001`; điều này có chứng minh daemon đang chạy rootless và host files không bị ảnh hưởng không? Cần kiểm tra thêm gì?
+**Exercise 5 — UID and userns.** An app sets `USER 10001`; does that prove the daemon runs rootless and host files are safe? What else must you check?
 
-**Bài 6 — Port.** App đang listen cổng 8080 trong container. So sánh `ports: ["8080:8080"]` với `ports: ["127.0.0.1:18085:8080"]` về bề mặt truy cập.
+**Exercise 6 — Ports.** An app listens on container port 8080. Compare `ports: ["8080:8080"]` vs `ports: ["127.0.0.1:18085:8080"]` in exposure.
 
-**Bài 7 — Privileged port.** Một server non-root không bind được cổng 80 trong container. Nêu hai lựa chọn ít quyền hơn `privileged: true`.
+**Exercise 7 — Privileged ports.** A non-root web server fails binding container port 80. Give two less-privileged alternatives to `privileged: true`.
 
-**Bài 8 — Volumes.** Một DB bắt buộc ghi `/var/lib/postgresql/data`. Có nên cấm mọi mount RW vì muốn `read_only: true` không? Cấu trúc nào phù hợp hơn?
+**Exercise 8 — Volumes.** A database must write `/var/lib/postgresql/data`. Should you ban RW mounts so `read_only: true` looks clean? What design fits better?
 
-**Bài 9 — TMPFS.** App cần ghi temporary files, rootfs read-only. Khi đặt tmpfs 32 MiB, điều gì xảy ra nếu app ghi 300 MiB vào `/tmp`? Vì sao không được coi tmpfs là disk vô hạn?
+**Exercise 9 — Tmpfs.** With read-only rootfs and a 32 MiB `/tmp` tmpfs, what happens if an app writes 300 MiB to `/tmp`? Why isn't tmpfs unlimited disk?
 
-**Bài 10 — CPU.** Container `cpus: 0.5` có CPU% khoảng 50% dưới tải và p99 tăng. Có thể kết luận chưa dùng hết CPU không? Cần thêm counters/metrics nào?
+**Exercise 10 — CPU.** A `cpus: 0.5` container shows ~50% CPU under load while p99 climbs. Can you conclude CPU isn't saturated? Which metrics resolve it?
 
-**Bài 11 — Memory.** Container không bị OOM nhưng GC pauses tăng và latency cao. `OOMKilled=false` có đủ để loại memory pressure khỏi giả thuyết không?
+**Exercise 11 — Memory.** A container has zero OOMs yet heavy GC pauses and high latency. Does `OOMKilled=false` rule out memory pressure?
 
-**Bài 12 — PIDs.** Một JVM có 180 worker threads nhưng bị đặt `pids_limit: 64`. Vì sao cấu hình “giảm quyền” có thể làm app lỗi dù CPU/memory chưa đầy?
+**Exercise 12 — PIDs.** A JVM runs 180 worker threads under `pids_limit: 64`. Why does this "hardening" break the app even with free CPU and RAM?
 
-**Bài 13 — File descriptors.** API phục vụ 1.500 sockets đồng thời với `nofile.soft=1024`. Những triệu chứng nào có thể xuất hiện và phải điều chỉnh theo dữ liệu gì?
+**Exercise 13 — File descriptors.** An API serves 1,500 concurrent sockets under `nofile.soft=1024`. What symptoms appear and what data guides resizing?
 
-**Bài 14 — Healthcheck.** Một `healthcheck` chỉ chạy `pgrep java` và luôn pass khi JVM còn chạy nhưng thread pool đã treo. Nên thiết kế probe nào tốt hơn và có bẫy gì khi probe phụ thuộc DB?
+**Exercise 14 — Healthchecks.** A healthcheck only runs `pgrep java` and stays passing while the JVM's thread pool deadlocks. Design a better probe and explain the trap of heavy DB dependency probes.
 
-**Bài 15 — Unhealthy.** Docker Engine báo health `unhealthy` nhưng PID 1 vẫn chạy. `restart: unless-stopped` có tự khởi động lại container vì tình trạng đó không?
+**Exercise 15 — Unhealthy.** Docker reports `unhealthy` while PID 1 stays alive. Does `restart: unless-stopped` restart the container?
 
-**Bài 16 — PID 1.** Dockerfile dùng shell-form `CMD python app.py`. Nếu `docker stop` chờ hết timeout rồi SIGKILL, bạn điều tra những gì trước khi tăng grace period?
+**Exercise 16 — PID 1.** A Dockerfile uses shell-form `CMD python app.py`. When `docker stop` waits out the timeout and sends `SIGKILL`, what do you inspect before blindly raising `stop_grace_period`?
 
-**Bài 17 — Logs.** Container có `logging: {driver: local, options: ...}`, nhưng `/data/app.log` trên named volume vẫn tăng liên tục. Vì sao Docker log rotation không giải quyết?
+**Exercise 17 — Logs.** A container configures `logging: {driver: local, ...}`, yet `/data/app.log` on a named volume grows unbounded. Why doesn't Docker log rotation stop it?
 
-**Bài 18 — Disk.** `docker system df` nhỏ nhưng host gần đầy. Những nguồn dữ liệu ngoài image layers nên điều tra?
+**Exercise 18 — Disk.** `docker system df` looks tiny while the host disk is nearly full. Which non-image storage consumers should you investigate?
 
-**Bài 19 — Registry.** Đội triển khai dùng `image:latest` và muốn rollback chính xác về bản đã chạy hôm qua. Những artifact/metadata nào cần được lưu từ trước?
+**Exercise 19 — Registry.** A team deploys `image:latest` and wants to roll back cleanly to yesterday's release. Which artifacts/metadata should they have saved beforehand?
 
-**Bài 20 — Compose và Swarm.** Một policy chỉ kiểm tra `deploy.resources` trong YAML và kết luận container local chắc chắn đã giới hạn CPU/RAM. Sai ở đâu?
+**Exercise 20 — Compose vs Swarm.** A policy checks only `deploy.resources` in YAML and declares local containers CPU/RAM-capped. Where is the flaw?
 
-**Bài 21 — Docker Desktop.** Laptop có 32 GiB RAM nhưng Docker Desktop Linux VM đang được cấp ít RAM. Vì sao `mem_limit: 8g` không tự giúp app có 8 GiB?
+**Exercise 21 — Docker Desktop.** A laptop has 32 GiB RAM while its Docker Desktop Linux VM has a smaller ceiling. Why doesn't `mem_limit: 8g` automatically give the app 8 GiB?
 
-**Bài 22 — Lab.** Liệt kê tối thiểu sáu bằng chứng runtime chứng minh image/config đã harden theo bài này, và một việc lab **không thể chứng minh** về production.
+**Exercise 22 — Lab verification.** Name at least six runtime checks proving our lab configuration is hardened, plus one thing the lab **cannot** prove about production.
 
-**Bài 23 — Kiểm soát ngoại lệ.** Một monitoring agent cần `NET_ADMIN` hoặc truy cập host namespace, nhưng web API thì không. Bạn xử lý hai services ra sao?
+**Exercise 23 — Exception governance.** A monitoring agent legitimately needs `NET_ADMIN` or host namespace access while the web API does not. How do you manage both services safely?
 
-**Bài 24 — Báo cáo.** Viết một finding cho trường hợp Docker socket writable, có severity, evidence source, impact, owner, remediation, acceptance test và rollback.
+**Exercise 24 — Finding report.** Write a finding for a writable Docker socket mount specifying severity, evidence source, impact, owner, remediation, acceptance test, and rollback.
 
-**Bài 25 — Giảm tính sẵn sàng.** Sau hardening, app liên tục restart vì memory limit quá thấp. Nên bỏ toàn bộ limits hay xử lý theo quy trình nào?
+**Exercise 25 — Availability hit.** Post-hardening, an app keeps restarting due to a tight memory cap. Should you remove all limits, or what process fixes it properly?
 
-**Bài 26 — Health và dữ liệu.** Container báo `healthy`, HTTP 200, nhưng database migration đã làm mất dữ liệu. Vì sao healthcheck không phải bằng chứng tính đúng đắn của dữ liệu? Cần test nào?
+**Exercise 26 — Health vs data.** A container shows `healthy` and HTTP 200 while a migration silently corrupted/lost rows. Why doesn't a healthcheck prove data correctness, and what checks do?
 
-**Bài 27 — Security policy.** CI gate thấy `privileged=false` và `read_only=true` nên cho release. Tại sao cần thêm các gates khác về image, secrets, networks và host?
+**Exercise 27 — Gate completeness.** A CI gate checks `privileged=false` and `read_only=true` and passes the release. Why are additional gates needed for images, secrets, networks, and hosts?
 
-**Bài 28 — Cleanup.** Sau lab, có người muốn chạy `docker compose down -v` và `docker system prune -a` cho “sạch”. Các tác động ngoài dự kiến có thể là gì?
+**Exercise 28 — Cleanup hazards.** Someone wants to run `docker compose down -v` and `docker system prune -a` after the lab to "keep things clean." What unintended damage can occur?
 
-### Bài thực hành tổng hợp: phân tích cấu hình mà không chạy
+### Comprehensive Exercise: Audit This Config Without Running It
 
-Đọc đoạn YAML cố ý thiếu kiểm soát (chỉ là dữ liệu để review):
+Read this intentionally under-controlled YAML (strictly a review exercise):
 
 ```yaml
-# KHÔNG CHẠY. ĐÂY LÀ ĐỀ BÀI REVIEW.
+# DO NOT RUN. REVIEW EXERCISE INPUT ONLY.
 services:
   billing:
     image: example.invalid/internal/billing:latest
@@ -1688,86 +1688,81 @@ services:
     restart: always
 ```
 
-Hãy tạo bảng ít nhất 10 dòng theo cột:
+Build a table with at least 10 rows using these columns:
 
-| Control | Phát hiện | Mức rủi ro có giải thích | Bằng chứng cần thu | Thay đổi đề xuất | Test chấp nhận |
+| Control | Finding | Risk level with rationale | Evidence to collect | Proposed change | Acceptance test |
 | --- | --- | --- | --- | --- | --- |
 | User identity | ... | ... | ... | ... | ... |
 | Docker socket | ... | ... | ... | ... | ... |
 | Image trust | ... | ... | ... | ... | ... |
 
-Không trả lời “chỉ cần thêm cap_drop” cho mọi dòng. Với `/srv/billing/data` cần xác định đây là dữ liệu persistent thật hay source không nên mount; nếu là DB data thì phải có backup, permissions và RPO/RTO chứ không xóa mount mù quáng. `API_TOKEN` trong đề là chuỗi **giả**; với hệ thống thật nếu credential từng lộ cần rotate.
+Never answer "just add `cap_drop`" for every row. For `/srv/billing/data`, clarify whether it holds persistent state or shouldn't be mounted; if DB state, require backups, ownership, and RPO/RTO rather than blindly deleting the mount. `API_TOKEN` is a **dummy** string; on real systems any exposed credential must be rotated.
 
-## 49. Đáp án định hướng và tiêu chí chấm bài
+## 49. Answer Key and Grading Criteria
 
-1. Root là rủi ro quyền; thiếu limits là rủi ro tài nguyên; thiếu health là rủi ro vận hành. Thu config đã resolve, runtime HostConfig/State, logs, SLO, data context trước khi sửa.
-2. Dùng `docker compose config` + `docker inspect .Config.User/.HostConfig.ReadonlyRootfs`. Thực hiện `docker compose up -d` theo change plan để reconcile/recreate, rồi inspect và test; `restart` không đủ.
-3. `privileged` mở rộng capabilities, devices và một số isolation/LSM controls; nên loại bỏ và cấp đúng quyền/device cần có nếu được review.
-4. Không. Mount `:ro` không biến Docker API thành read-only. Tránh mount socket, dùng management API/service/runner cô lập và quyền scoped nếu cần.
-5. Không. Container user và rootless/userns-remap độc lập; cần xác minh Engine `SecurityOptions`, host namespace, mounts và runtime UID/GID.
-6. Cặp không chỉ host IP có thể mở trên nhiều interfaces tùy daemon; `127.0.0.1:18085:8080` thu hẹp host binding IPv4 loopback trong môi trường phù hợp.
-7. Dùng container port >1024 và publish host port 80 qua proxy/port mapping; hoặc cân nhắc `NET_BIND_SERVICE` cụ thể nếu thực sự bắt buộc và được kiểm tra.
-8. Không. Rootfs read-only có thể kết hợp một named volume/mount RW đúng path, ownership/backup/quota và data lifecycle rõ.
-9. Tmpfs có size cap; ghi quá dung lượng sẽ fail, và memory accounting/pressure cũng có thể ảnh hưởng container. Không phải đĩa không giới hạn.
-10. Không. 50% có thể đã chạm quota 0,5 CPU. Xem `cpu.stat` throttle delta, actual quota, host/VM pressure và p95/p99/RPS.
-11. Không. GC, swap, memory reclaim và page cache pressure có thể làm chậm trước khi OOM; đo heap/native/GC + cgroup memory/PSI.
-12. PIDs cgroup bao gồm threads theo accounting của kernel; 64 có thể thấp hơn nhu cầu JVM, gây lỗi tạo thread/process.
-13. Lỗi too many open files, thất bại accept/connect hoặc mở file; xem actual FD usage, connection concurrency, leaks và OS limits trước khi chỉnh nofile.
-14. Probe HTTP kiểm tra đường xử lý ứng dụng/critical path với timeout nhỏ; nếu phụ thuộc DB quá sâu, một sự cố DB có thể làm mọi replicas bị đánh dấu unhealthy và tạo alert storm.
-15. Không theo Docker Engine restart policy thông thường: unhealthy khác process exit. Cần monitoring/orchestrator/runbook riêng.
-16. Signal có tới app không, PID 1/shell process tree, app SIGTERM handler, request/transaction duration, init và stop timeout; không tăng grace mù.
-17. Docker log driver thường xử lý stdout/stderr; file app.log trong volume cần rotation/retention riêng.
-18. Named volumes, bind mounts, host files, journald, build caches, registry/image storage và inode; đo trên đúng daemon host/VM.
-19. Full registry repository@digest, platform/index, source/CI run, release manifest, deployment actual image/config và registry retention/rollback eligibility.
-20. Local Compose/Swarm semantics và version khác; phải inspect `HostConfig`/cgroup runtime trên Engine mục tiêu, không chỉ YAML.
-21. VM memory ceiling là tầng khác. Container limit không tạo thêm RAM cho host/VM; cần đo working set, VM budget và host memory pressure.
-22. Ví dụ: user, privileged, CapDrop, SecurityOpt, ReadonlyRootfs/Tmpfs, Memory/NanoCpus/PidsLimit, Ports, LogConfig, Health, HTTP smoke. Lab không chứng minh production load/SLO/data HA hoặc security tuyệt đối.
-23. Tách service roles, chỉ cấp capability/namespace chính xác cho agent nếu có justification, ownership, monitoring và compensating controls; API giữ least privilege.
-24. Xem ví dụ F-01: high/critical tùy exposure, mount runtime evidence, khả năng điều khiển daemon, loại mount, smoke test và owner/approval/rollback.
-25. Thu logs/OOM/metrics, đo working set trên staging, điều chỉnh limit có headroom và kiểm tra lại; không bỏ mọi giới hạn hoặc kéo production xuống chỉ để thử.
-26. Probe 200 chỉ chứng minh một đường kiểm tra trả lời; cần DB integrity checks, migration verification, functional tests và backup/restore evidence.
-27. Phải kiểm tra image digest/provenance/vulnerabilities, secrets/Env, ports/mounts/network, seccomp/daemon backend và runtime + SLO để tránh false assurance.
-28. `down -v` có thể xóa persistent volumes; `prune -a` xóa images/cache/resources của workloads khác. Chỉ cleanup lab đã xác minh owner/names/labels.
- 
-### Gợi ý chấm đề tình huống
+1. Root is a permission risk; missing limits are a resource risk; missing healthchecks are an operability risk. Gather resolved config, runtime `HostConfig`/`State`, logs, SLOs, and data context before changing anything.
+2. Run `docker compose config` plus `docker inspect` on `.Config.User` and `.HostConfig.ReadonlyRootfs`. Apply `docker compose up -d` under a change plan to recreate, then re-inspect and test; `restart` is insufficient.
+3. `privileged` unlocks broad capabilities, devices, and LSM/isolation bypasses; strip it and grant strictly reviewed minimal capabilities/devices if genuinely needed.
+4. No. Mounting `:ro` never turns the Docker API read-only. Drop the socket mount and use a scoped management API/service/isolated runner if needed.
+5. No. Container user and rootless/`userns-remap` are independent; inspect Engine `SecurityOptions`, host namespaces, mounts, and runtime UID/GID.
+6. Omitting host IP can bind all interfaces depending on daemon config; `127.0.0.1:18085:8080` constrains host exposure to IPv4 loopback where appropriate.
+7. Bind container port >1024 and forward host port 80 via proxy/port mapping, or consider `NET_BIND_SERVICE` only if strictly required and reviewed.
+8. No. Combine a read-only rootfs with a dedicated RW named volume/mount scoped to the DB path, backed by ownership rules, backups, quotas, and data lifecycle governance.
+9. `tmpfs` enforces a size cap; exceeding it fails writes while counting toward memory accounting/pressure. It is not infinite disk.
+10. No. 50% can saturate a `0.5`-CPU quota. Inspect `cpu.stat` throttling deltas, effective quota, host/VM pressure, and concurrent p95/p99/RPS.
+11. No. GC pauses, swap, reclaim, and page cache pressure slow apps long before OOM; inspect heap/native/GC metrics alongside cgroup memory/PSI.
+12. Kernel PIDs cgroups count threads as tasks; 64 falls below JVM thread pools, failing thread/process creation.
+13. "Too many open files" errors on accept/connect/file opens; inspect live FD usage, connection concurrency, leaks, and OS limits before adjusting `nofile`.
+14. Use an HTTP probe checking an actual bounded app/critical path with short timeouts; over-deep DB checks risk marking whole fleets unhealthy and triggering alert storms.
+15. Not under standard Docker Engine restart policies: `unhealthy` is not a process exit. Use dedicated monitoring, orchestrator rules, or runbooks.
+16. Check whether signals reach the app, inspect PID 1/shell trees, `SIGTERM` handlers, request/transaction durations, `init`, and stop timeouts rather than raising grace blindly.
+17. Docker logging drivers capture stdout/stderr; log files written inside volumes require separate in-app/sidecar rotation and retention.
+18. Named volumes, bind mounts, host files, journald, build caches, registry/image storage, and inode limits — measure on the actual daemon host/VM.
+19. Full `repository@digest`, platform/index, source/CI run, release manifest, deployed runtime image/config, and registry retention/rollback checks.
+20. Local Compose vs Swarm semantics and versions vary; always inspect live `HostConfig`/cgroups on the target Engine rather than trusting YAML.
+21. VM memory ceilings sit outside container limits. Container caps never create extra RAM for hosts/VMs; check working set, VM budget, and host pressure.
+22. Runtime checks: `User`, `Privileged`, `CapDrop`, `SecurityOpt`, `ReadonlyRootfs`/`Tmpfs`, `Memory`/`NanoCpus`/`PidsLimit`, `Ports`, `LogConfig`, `Health`, and HTTP smoke tests. The lab cannot prove production load/SLOs, HA data survival, or absolute host security.
+23. Separate service roles: grant the monitoring agent strictly justified capability/namespace exemptions with ownership, monitoring, and compensating controls while keeping the API least-privilege.
+24. See F-01: High/Critical based on exposure, runtime mount evidence, daemon-control risk, mount removal, smoke tests, owner/approval/rollback.
+25. Gather logs, OOM status, and metrics; profile working set in staging; raise limits with measured headroom and retest — never strip all limits or take production down blindly.
+26. A 200 probe only shows one check endpoint answered; run DB integrity checks, migration validation, functional tests, and backup/restore evidence.
+27. Must verify image digests/provenance/CVEs, secrets/env, ports/mounts/networks, seccomp/daemon backends, and runtime + SLOs to avoid false assurance.
+28. `down -v` destroys persistent volumes; `prune -a` deletes sibling workloads' images/caches/resources. Clean strictly by verified lab owner/names/labels.
 
-Một bảng đạt yêu cầu phải nêu tối thiểu: image tag mutable, user root, privileged, Docker socket, host bind mount RW, published port mọi interface, environment token, thiếu limits, thiếu healthcheck, thiếu logging rotation/observability và recovery/data plan. Mỗi phát hiện cần có **bằng chứng runtime dự kiến** (không bịa rằng đã inspect host thật), tác động cụ thể, owner và kiểm tra hồi quy.
+### Grading Guidance for the Review Exercise
 
-Đánh giá cao câu trả lời có phân biệt **rủi ro giả định từ YAML** với **rủi ro đã xác nhận ở runtime**; có thứ tự ưu tiên; không xóa dữ liệu thật; không áp một bộ limits cứng cho mọi app.
+A solid table must flag at least: mutable image tag, root user, `privileged`, Docker socket, RW host bind mount, all-interface port publish, environment token, missing resource limits, missing healthcheck, missing log rotation/observability, and missing recovery/data plan. Every row must specify **expected runtime evidence** (never fabricating live host inspects), concrete impact, owner, and regression checks.
 
-## 50. Tài liệu tham khảo
+Strong responses distinguish **YAML-inferred risk** from **runtime-verified risk**, prioritize clearly, protect real data, and tailor limits to workload needs rather than stamping one rigid profile everywhere.
 
-- [Docker Docs – Docker Engine security](https://docs.docker.com/engine/security/): mô hình bảo mật của Docker Engine và các ranh giới cô lập.
-- [Docker Docs – Rootless mode](https://docs.docker.com/engine/security/rootless/): rootless Engine và những giới hạn cần hiểu.
-- [Docker Docs – User namespace remapping](https://docs.docker.com/engine/security/userns-remap/): phân biệt UID mapping và container user.
-- [Docker Docs – Seccomp security profiles](https://docs.docker.com/engine/security/seccomp/): seccomp và profile mặc định.
-- [Docker Docs – AppArmor security profiles](https://docs.docker.com/engine/security/apparmor/): Mandatory Access Control trên host hỗ trợ.
-- [Docker Docs – Resource constraints](https://docs.docker.com/engine/containers/resource_constraints/): CPU/memory/swap limits.
-- [Docker Docs – Compose services reference](https://docs.docker.com/reference/compose-file/services/): `user`, `cap_drop`, `security_opt`, `read_only`, `pids_limit`, `healthcheck`, `logging`.
-- [Docker CLI – docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/): validate và resolve Compose model.
-- [Docker CLI – docker compose up](https://docs.docker.com/reference/cli/docker/compose/up/): reconcile và recreate container khi config thay đổi.
-- [Docker Docs – Container logging](https://docs.docker.com/engine/logging/configure/): logging drivers, defaults và cách cấu hình.
-- [Docker Docs – Local logging driver](https://docs.docker.com/engine/logging/drivers/local/): giới hạn file và rotation.
-- [Docker Docs – Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): host paths, permissions và mount modes.
-- [Docker Docs – Volumes](https://docs.docker.com/engine/storage/volumes/): persistent data và vòng đời volume.
-- [Docker Docs – Publishing container ports](https://docs.docker.com/engine/network/port-publishing/): network exposure khi publish ports.
+## 50. References
+
+- [Docker Docs – Docker Engine security](https://docs.docker.com/engine/security/): Docker Engine security model and isolation boundaries.
+- [Docker Docs – Rootless mode](https://docs.docker.com/engine/security/rootless/): rootless Engine operation and limitations.
+- [Docker Docs – User namespace remapping](https://docs.docker.com/engine/security/userns-remap/): host UID mapping vs container user.
+- [Docker Docs – Seccomp security profiles](https://docs.docker.com/engine/security/seccomp/): seccomp filtering and default profiles.
+- [Docker Docs – AppArmor security profiles](https://docs.docker.com/engine/security/apparmor/): Mandatory Access Control on supporting hosts.
+- [Docker Docs – Resource constraints](https://docs.docker.com/engine/containers/resource_constraints/): CPU, memory, and swap limits.
+- [Docker Docs – Compose services reference](https://docs.docker.com/reference/compose-file/services/): `user`, `cap_drop`, `security_opt`, `read_only`, `pids_limit`, `healthcheck`, and `logging`.
+- [Docker CLI – docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/): validating and resolving Compose models.
+- [Docker CLI – docker compose up](https://docs.docker.com/reference/cli/docker/compose/up/): reconciling and recreating containers when configs change.
+- [Docker Docs – Container logging](https://docs.docker.com/engine/logging/configure/): logging drivers, defaults, and configuration.
+- [Docker Docs – Local logging driver](https://docs.docker.com/engine/logging/drivers/local/): file caps and log rotation.
+- [Docker Docs – Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): host paths, permissions, and mount modes.
+- [Docker Docs – Volumes](https://docs.docker.com/engine/storage/volumes/): persistent storage and volume lifecycles.
+- [Docker Docs – Publishing container ports](https://docs.docker.com/engine/network/port-publishing/): network exposure when publishing ports.
 - [Dockerfile reference – USER](https://docs.docker.com/reference/dockerfile/#user): Dockerfile user identity.
-- [Dockerfile reference – HEALTHCHECK](https://docs.docker.com/reference/dockerfile/#healthcheck): healthcheck behavior của Docker image.
-- [Docker CLI – docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): actual runtime HostConfig/State.
-- [Docker CLI – docker container stats](https://docs.docker.com/reference/cli/docker/container/stats/): CPU, memory, network/block I/O/PIDs usage.
-- [Docker CLI – docker container stop](https://docs.docker.com/reference/cli/docker/container/stop/): stop signal và stop timeout.
-- [Docker Docs – Build best practices](https://docs.docker.com/build/building/best-practices/): image build, minimal image và supply-chain hygiene.
-- [Linux kernel documentation – cgroup v2](https://docs.kernel.org/admin-guide/cgroup-v2.html): controllers và kernel resource accounting.
+- [Dockerfile reference – HEALTHCHECK](https://docs.docker.com/reference/dockerfile/#healthcheck): image healthcheck semantics.
+- [Docker CLI – docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): live runtime `HostConfig`/`State`.
+- [Docker CLI – docker container stats](https://docs.docker.com/reference/cli/docker/container/stats/): CPU, memory, network/block I/O, and PIDs usage.
+- [Docker CLI – docker container stop](https://docs.docker.com/reference/cli/docker/container/stop/): stop signals and grace timeouts.
+- [Docker Docs – Build best practices](https://docs.docker.com/build/building/best-practices/): image builds, minimal images, and supply-chain hygiene.
+- [Linux kernel documentation – cgroup v2](https://docs.kernel.org/admin-guide/cgroup-v2.html): controllers and kernel resource accounting.
 
-## Kết luận
+## Conclusion
 
-**Đánh giá một cấu hình container không dừng ở việc YAML hợp lệ hoặc service trả HTTP 200.** Một đánh giá đầy đủ phải chứng minh cả ba trục: **quyền tối thiểu** (user/capabilities/namespaces/mounts/secrets), **tài nguyên có giới hạn phù hợp** (CPU, memory, PIDs, FDs, I/O/disk/logs) và **khả năng vận hành có kiểm chứng** (health, signal handling, restart, logs, dữ liệu, rollout và rollback).
+**Reviewing a container configuration never stops at valid YAML or an HTTP 200 response.** A complete review establishes all three axes: **least privilege** (user/capabilities/namespaces/mounts/secrets), **well-bounded resources** (CPU, memory, PIDs, FDs, I/O/disk/logs), and **verifiable operability** (health, signals, restarts, logs, data protection, rollouts, and rollbacks).
 
-Bài thực hành đã đưa một app HTTP đơn giản từ Dockerfile/Compose đến container thực, với cổng loopback, non-root UID, rootfs read-only, bounded tmpfs, capabilities được giảm, CPU/memory/PIDs/FDs budgets, healthcheck, logging rotation và stop grace. Điểm quan trọng nhất là luôn **đối chiếu cấu hình đã resolve với HostConfig/State đang chạy**, bổ sung smoke tests và bằng chứng khi tài nguyên hoặc quyền gây lỗi; không mặc định một cờ “hardening” áp dụng đúng cho mọi workload.
+Our hands-on lab walked a minimal HTTP app from Dockerfile/Compose to a live container configured with a loopback port, non-root UID, read-only rootfs, bounded tmpfs, dropped capabilities, CPU/memory/PIDs/FD budgets, healthcheck, rotated logging, and stop grace. Above all, always **cross-check resolved Compose models against live `HostConfig`/`State`**, back up controls with smoke tests, and investigate when limits or permissions fail — never slap one rigid "hardening" template blindly onto every workload.
 
-Đối với production, giữ báo cáo phát hiện có severity/rationale/owner, áp dụng change theo canary/staging, xác minh SLO và tính đúng đắn dữ liệu, bảo vệ registry digest/secrets/volumes và giữ đường khôi phục. **Mục tiêu là giảm vùng ảnh hưởng của sự cố mà vẫn duy trì khả năng vận hành**, không phải đạt điểm checklist bằng cách siết giới hạn quá thấp, mở đặc quyền tùy tiện hoặc xóa dữ liệu để xử lý lỗi.
-
-
-
-
-
+In production, keep findings backed by severity, rationale, and owners; roll changes through staging and canaries; validate SLOs and data integrity; lock down registry digests, secrets, and volumes; and maintain tested recovery paths. **The goal is shrinking blast radius while keeping systems operable**, not chasing checklist scores by starving limits, handing out reckless privileges, or wiping data to silence errors.

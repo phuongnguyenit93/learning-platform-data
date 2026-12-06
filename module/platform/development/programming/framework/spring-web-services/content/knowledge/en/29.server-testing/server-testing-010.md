@@ -1,61 +1,61 @@
-# Lát cắt kiểm thử Spring Boot và cấu hình theo phiên bản đang dùng
+# Spring Boot Test Slices and Version-Specific Configuration
 
-Ứng dụng SOAP xây dựng bằng **Spring Boot và Spring Web Services (Spring-WS)** có nhiều lớp cần kiểm tra: endpoint mapping, JAXB, XSD validation, interceptor, SOAP Fault, HTTP security, servlet, TLS và đôi khi JMS broker. Khởi động toàn bộ hệ thống cho mọi test khiến vòng phản hồi chậm; thu nhỏ context quá mức lại có thể bỏ sót cấu hình production.
+A SOAP application built with **Spring Boot and Spring Web Services (Spring-WS)** has many layers to test: endpoint mappings, JAXB, XSD validation, interceptors, SOAP Faults, HTTP security, servlets, TLS, and sometimes JMS brokers. Booting the entire system for every test slows feedback down; shrinking the context too aggressively can omit production configuration.
 
-**Test slice** tạo Spring test context tập trung vào một phần chức năng. Spring Boot cung cấp các slice cho một số công nghệ; Spring-WS cung cấp công cụ message testing như **MockWebServiceClient**. Hai loại công cụ này có mục tiêu khác nhau. Không nên giả định mọi project có annotation slice auto-config riêng cho SOAP server hoặc cấu hình giống nhau qua mọi major version.
+A **test slice** creates a Spring test context focused on one slice of functionality. Spring Boot supplies slices for certain technologies; Spring-WS supplies message-testing tools such as **MockWebServiceClient**. Those two families serve different purposes. Never assume every project has a dedicated auto-configured SOAP server slice annotation or identical configuration across major versions.
 
-Bài thuộc chương **Kiểm thử máy chủ** của module **SPRING_WEB_SERVICES**. Ta chọn giữa unit test, focused context, Boot test slice, Spring-WS message test và integration test theo transport. Đồng thời, bài giải thích cách khóa dependency/version, profiles, properties, JAXB namespace và security configuration để test phản ánh đúng hệ thống đang deploy.
+This lesson belongs to the **Server Testing** chapter of the **SPRING_WEB_SERVICES** module. We choose among unit tests, focused contexts, Boot test slices, Spring-WS message tests, and transport-level integration tests. At the same time, it explains how to pin dependencies/versions, profiles, properties, JAXB namespaces, and security configuration so tests accurately reflect the deployed system.
 
-> **Nguyên tắc:** chọn test theo ranh giới cần chứng minh. Kiểm SOAP endpoint, HTTP Basic filter và TLS handshake là ba việc khác nhau. Một test slice hẹp không chứng minh được tất cả.
+> **Principle:** choose the test based on the boundary you need to prove. Testing a SOAP endpoint, an HTTP Basic filter, and a TLS handshake are three separate tasks. One narrow test slice cannot prove all of them.
 
-## 1. Test slice giải quyết vấn đề gì?
+## 1. What problem do test slices solve?
 
-| Mục tiêu | Phạm vi phù hợp |
+| Target | Appropriate scope |
 | --- | --- |
-| Business logic thuần Java | Unit test |
-| SOAP payload tới endpoint | MockWebServiceClient với endpoint/interceptor cần thiết |
-| JAXB/XML serialization | Marshaller và schema test |
-| HTTP filter/security chain | HTTP request test qua filter |
-| Wiring SOAP của ứng dụng | Focused context hoặc @SpringBootTest |
-| HTTP servlet/path/filter | Random-port integration test |
-| TLS/mTLS | HTTPS test server/certificate fixtures |
+| Pure Java business logic | Unit test |
+| SOAP payload reaching endpoint | `MockWebServiceClient` with required endpoints/interceptors |
+| JAXB/XML serialization | Marshaller and schema tests |
+| HTTP filter/security chain | HTTP request test traversing filters |
+| Application SOAP wiring | Focused context or `@SpringBootTest` |
+| HTTP servlet/path/filters | Random-port integration test |
+| TLS/mTLS | HTTPS test server / certificate fixtures |
 | JMS selector/redelivery/DLQ | Broker integration test |
 
-Slice giúp giảm số bean, thời gian khởi tạo và phạm vi lỗi. Tuy nhiên, context nhỏ có thể khác production. Ví dụ test import endpoint nhưng quên import WS-Security interceptor khiến test pass dù server thật không có policy đó.
+Slices reduce bean counts, startup time, and failure blast radius. However, a small context can diverge from production. For instance, a test importing the endpoint while omitting the WS-Security interceptor can pass even when the real server lacks or misconfigures that policy.
 
-## 2. Phân biệt các dạng test context
+## 2. Distinguishing types of test contexts
 
-1. **Boot-provided slice:** annotation có sẵn cho công nghệ cụ thể, ví dụ @WebMvcTest, @DataJpaTest hoặc @JsonTest tùy release.
-2. **Framework test utility:** công cụ Spring-WS như MockWebServiceClient, tập trung vào SOAP message processing.
-3. **Custom focused context:** test tự chọn bean bằng @ContextConfiguration, @Import, @TestConfiguration hoặc @ImportAutoConfiguration.
+1. **Boot-provided slices:** built-in annotations for specific technologies, such as `@WebMvcTest`, `@DataJpaTest`, or `@JsonTest` depending on release.
+2. **Framework test utilities:** Spring-WS tools like `MockWebServiceClient`, focused on SOAP message processing.
+3. **Custom focused contexts:** tests manually selecting beans via `@ContextConfiguration`, `@Import`, `@TestConfiguration`, or `@ImportAutoConfiguration`.
 
-Với SOAP server, cần xác minh Spring-WS version cung cấp những test utilities nào. MockWebServiceClient có thể đưa SOAP message qua message processing infrastructure, nhưng **không tự khởi động HTTP servlet container, TLS handshake hay JMS broker**.
+For SOAP servers, verify which test utilities your Spring-WS version provides. `MockWebServiceClient` drives SOAP messages through the message-processing infrastructure, yet **does not start an HTTP servlet container, perform TLS handshakes, or start a JMS broker**.
 
-| Cách test | Có thể chứng minh | Không tự chứng minh |
+| Test approach | Can prove | Cannot prove on its own |
 | --- | --- | --- |
-| Unit test | Logic class | Spring bean wiring |
-| Focused context | Wiring của bean đã import | Bean bị bỏ ngoài context |
-| MockWebServiceClient | Endpoint mapping, interceptor trong chain, payload/Fault | HTTP/TLS transport |
-| Boot slice | Auto-config của subsystem được hỗ trợ | SOAP dispatcher nếu ngoài slice |
-| @SpringBootTest | Application context và wiring | Network/broker nếu không khởi động |
-| Random-port integration | HTTP server, path, filter | Production proxy/certificate nếu fixture khác |
-| Broker integration | Destination, selector, redelivery theo provider | Broker khác provider |
+| Unit test | Class logic | Spring bean wiring |
+| Focused context | Wiring of imported beans | Beans left outside the context |
+| `MockWebServiceClient` | Endpoint mapping, chain interceptors, payloads/Faults | HTTP/TLS transport |
+| Boot slice | Auto-config for supported subsystem | SOAP dispatcher if outside the slice |
+| `@SpringBootTest` | Application context and wiring | Network/brokers if not started |
+| Random-port integration | HTTP server, paths, filters | Production proxies/certificates if fixtures differ |
+| Broker integration | Destinations, selectors, redelivery per provider | Other broker providers |
 
-## 3. Phiên bản quyết định API và auto-configuration
+## 3. Versions determine APIs and auto-configuration
 
-Trước khi viết test, xác định Spring Boot major/minor, BOM, Spring Framework, Spring-WS, Spring Security, JAXB API/runtime, XJC, servlet container/API, JMS API/provider và JDK.
+Before writing tests, identify your Spring Boot major/minor version, BOM, Spring Framework, Spring-WS, Spring Security, JAXB API/runtime, XJC, servlet container/API, JMS API/provider, and JDK.
 
-| Nhóm API | Stack cũ thường gặp | Stack Jakarta mới thường gặp |
+| API group | Common legacy stack | Common modern Jakarta stack |
 | --- | --- | --- |
-| Servlet | javax.servlet.* | jakarta.servlet.* |
-| JMS | javax.jms.* | jakarta.jms.* |
-| JAXB | javax.xml.bind.* | jakarta.xml.bind.* |
+| Servlet | `javax.servlet.*` | `jakarta.servlet.*` |
+| JMS | `javax.jms.*` | `jakarta.jms.*` |
+| JAXB | `javax.xml.bind.*` | `jakarta.xml.bind.*` |
 
-Đây là xu hướng namespace, không phải compatibility matrix đầy đủ. Dùng dependency management của Boot BOM; không tự override Spring Framework/Security để sửa lỗi compile. Kiểm dependency tree, generated JAXB imports, test annotations và class có trong classpath.
+These are namespace trends, not a complete compatibility matrix. Rely on the Boot BOM's dependency management; never manually override Spring Framework or Security versions just to fix compile errors. Inspect the dependency tree, generated JAXB imports, test annotations, and classes on the classpath.
 
-## 4. @SpringBootTest và focused context
+## 4. @SpringBootTest and focused contexts
 
-@SpringBootTest phù hợp khi cần xác minh component scanning, Boot auto-configuration, endpoint registration, properties và wiring nhiều bean. Nhưng test phải có assertion; chỉ khởi tạo context thành công không chứng minh SOAP message đã được xử lý đúng.
+`@SpringBootTest` fits when verifying component scanning, Boot auto-configuration, endpoint registration, properties, and multi-bean wiring. Still, tests need real assertions; merely starting the context successfully does not prove SOAP messages are processed properly.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -75,11 +75,11 @@ class OrdersContextTest {
 }
 ```
 
-Ví dụ chỉ kiểm tra bean; class endpoint cần tồn tại trong application. Test chưa kiểm payload, servlet, security filter hay transport. Focused context khởi tạo nhanh hơn nhưng cần import đúng configuration; giữ wiring test rộng hơn để phát hiện bean/interceptor bị bỏ sót.
+This example checks only bean registration; the endpoint class must exist in the application. It does not test payloads, servlets, security filters, or transport. Focused contexts boot faster yet require importing the right configurations; keep broader wiring tests to catch omitted beans or interceptors.
 
-## 5. MockWebServiceClient cho SOAP message processing
+## 5. MockWebServiceClient for SOAP message processing
 
-Spring-WS test module cung cấp MockWebServiceClient để gửi message vào message processing infrastructure và kiểm response. Test có thể xác minh payload root, mapping, interceptor, response XML và SOAP Fault.
+The Spring-WS test module provides `MockWebServiceClient` to send messages into the message-processing infrastructure and assert responses. Tests can verify payload roots, mappings, interceptors, response XML, and SOAP Faults.
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -121,13 +121,13 @@ class OrdersMessageTest {
 }
 ```
 
-Đây là API style minh họa; imports và matcher overload cần xác minh theo Spring-WS version. Context phải có endpoint mapping, endpoint adapter, endpoint và interceptor cần test.
+This illustrates the API style; verify exact imports and matcher overloads against your Spring-WS version. The context must include the endpoint mapping, endpoint adapter, endpoint, and interceptors under test.
 
-Test này có thể xác minh request QName được định tuyến, endpoint tạo response, Fault có/không xuất hiện và interceptor trong chain chạy. Nó không tự kiểm tra HTTP Basic, servlet mapping, TLS/mTLS, public WSDL URL hoặc broker JMS.
+This test verifies that the request QName routes properly, the endpoint builds a response, Faults appear or do not appear, and chain interceptors execute. It does not check HTTP Basic, servlet mappings, TLS/mTLS, public WSDL URLs, or JMS brokers.
 
-## 6. Focused SOAP test context
+## 6. Focused SOAP test contexts
 
-Có thể tạo cấu hình tập trung:
+You can assemble a focused configuration:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -145,19 +145,19 @@ class OrdersSoapTestConfiguration {
 }
 ```
 
-Các configuration/dependency classes là thành phần ứng dụng. Kiểm endpoint bean, mapping namespace/localPart/action, endpoint adapter, marshaller, schema, interceptor và Fault resolver. Mock business dependency nếu cần, nhưng giữ mapping/marshaller/interceptor thật khi kiểm SOAP contract/security.
+These configuration/dependency classes are application components. Verify endpoint beans, mapping namespaces/localParts/actions, endpoint adapters, marshallers, schemas, interceptors, and Fault resolvers. Mock business dependencies when appropriate, while keeping real mappings, marshallers, and interceptors when testing the SOAP contract or security.
 
-## 7. @WebMvcTest không tự đồng nghĩa SOAP test
+## 7. @WebMvcTest is not automatically a SOAP test
 
-@WebMvcTest tập trung Spring MVC controllers và một phần MVC infrastructure. Nó phù hợp cho REST/MVC controllers cạnh SOAP servlet, nhưng không nên mặc định nó khởi tạo Spring-WS MessageDispatcherServlet và đăng ký toàn bộ SOAP endpoints.
+`@WebMvcTest` targets Spring MVC controllers and partial MVC infrastructure. It fits REST/MVC controllers living alongside a SOAP servlet, yet you should never assume it initializes Spring-WS `MessageDispatcherServlet` and registers all SOAP endpoints.
 
-Nếu SOAP endpoint phục vụ qua servlet riêng, MVC slice có thể không nạp mapping, adapter, servlet mapping hoặc interceptor. Dùng MockWebServiceClient/focused SOAP context cho message processing và HTTP integration cho servlet behavior.
+When SOAP endpoints run via a dedicated servlet, an MVC slice may omit mappings, adapters, servlet mappings, or interceptors. Use `MockWebServiceClient`/focused SOAP contexts for message processing and HTTP integration tests for servlet behavior.
 
-**Không kết luận SOAP server đã được test chỉ vì @WebMvcTest pass.**
+**Never conclude a SOAP server is tested simply because `@WebMvcTest` passes.**
 
-## 8. Mock business dependency, giữ thật contract plumbing
+## 8. Mock business dependencies, keep real contract plumbing
 
-Ví dụ cung cấp service stub:
+Example providing a service stub:
 
 ```java
 import org.mockito.Mockito;
@@ -178,11 +178,11 @@ class OrdersStubConfiguration {
 }
 ```
 
-Import test configuration chỉ trong test cần dùng. Không mock EndpointInterceptor khi cần chứng minh security validation; không mock marshaller khi kiểm schema; không để @Primary stub thay bean trong integration test toàn ứng dụng.
+Import test configurations only in the tests that need them. Never mock `EndpointInterceptor` when proving security validation; never mock the marshaller when checking schemas; never allow `@Primary` stubs to replace real beans in full-application integration tests.
 
-## 9. JAXB và XSD validation
+## 9. JAXB and XSD validation
 
-XML well-formed không đồng nghĩa payload hợp lệ theo XSD. Test nên gồm payload đúng schema/namespace; thiếu element bắt buộc; sai QName; sai thứ tự xs:sequence; giá trị vượt pattern/length/range; xsi:nil trên element không nillable; optional field vắng mặt và decimal/date/time/binary mapping.
+Well-formed XML does not equal an XSD-valid payload. Tests should cover schema/namespace-valid payloads; missing required elements; wrong QNames; wrong `xs:sequence` order; values violating patterns/lengths/ranges; `xsi:nil` on non-nillable elements; absent optional fields; and decimal/date/time/binary mappings.
 
 ```java
 import java.io.StringWriter;
@@ -208,29 +208,29 @@ class OrdersJaxbTest {
 }
 ```
 
-Package/class phải thay theo XJC output. Trong application, để Spring quản lý lifecycle marshaller bean. Muốn kiểm schema validation, cấu hình schema resource và validation handler theo API version rồi gửi payload sai để khẳng định bị reject. Dùng XML-aware assertion để so QName; substring chỉ là smoke check.
+Adjust packages and classes to match XJC output. In the application, let Spring manage the marshaller bean lifecycle. To test schema validation, configure the schema resource and validation handler per API version and send invalid payloads to confirm rejection. Use XML-aware assertions for QNames; substring checks are only smoke checks.
 
-## 10. Endpoint mapping: PayloadRoot, SOAPAction và WS-Addressing
+## 10. Endpoint mapping: PayloadRoot, SOAPAction, and WS-Addressing
 
-| Cơ chế | Điều cần kiểm |
+| Mechanism | What to check |
 | --- | --- |
-| @PayloadRoot | Namespace URI và localPart |
-| @SoapAction | SOAPAction URI, binding và SOAP version |
-| @Action | WS-Addressing Action URI |
-| Custom mapping | Priority, fallback, supported message và route coverage |
+| `@PayloadRoot` | Namespace URI and `localPart` |
+| `@SoapAction` | `SOAPAction` URI, binding, and SOAP version |
+| `@Action` | WS-Addressing Action URI |
+| Custom mapping | Priority, fallback, supported messages, and route coverage |
 
-Không test một request nếu production chấp nhận nhiều route. SOAPAction alias hoặc legacy mapping có thể gọi cùng business service nhưng thiếu interceptor/security chain. Test route được hỗ trợ và route không hợp lệ.
+Do not test only one route if production accepts multiple routes. A `SOAPAction` alias or legacy mapping might invoke the same business service while bypassing an interceptor or security chain. Test both supported routes and invalid routes.
 
-## 11. EndpointInterceptor và SOAP Fault
+## 11. EndpointInterceptor and SOAP Faults
 
-Kiểm qua message processing chain:
-- Request hợp lệ đi qua interceptor.
-- Thiếu token/header bắt buộc bị chặn.
-- Interceptor reject/throw theo contract.
-- Exception resolver tạo Fault code/detail đúng.
-- Fault không lộ token, password hoặc stack trace.
-- Endpoint method không chạy khi security validation fail.
-- Outbound interceptor xử lý response/Fault theo policy.
+Test across the message-processing chain:
+- Valid requests traverse interceptors.
+- Missing required tokens/headers are blocked.
+- Interceptors reject/throw per contract.
+- Exception resolvers emit the right Fault code/detail.
+- Faults leak no tokens, passwords, or stack traces.
+- Endpoint methods never run when security validation fails.
+- Outbound interceptors process responses/Faults per policy.
 
 ```java
 // Pseudocode assertion for the test harness
@@ -239,26 +239,26 @@ client.sendRequest(withPayload(invalidSoap))
 verify(orderService, never()).cancelOrder(...);
 ```
 
-Matcher cụ thể tùy SOAP version và test API. Cần assert business side effect không xảy ra, không chỉ kiểm một method interceptor.
+Specific matchers depend on SOAP version and test API. Always assert that business side effects did not occur, not just a single interceptor method.
 
-## 12. HTTP Security là lớp test riêng
+## 12. HTTP Security is a separate test layer
 
-Nếu SOAP endpoint được bảo vệ bằng Spring Security SecurityFilterChain, cần gửi HTTP request qua servlet filter chain. MockWebServiceClient không chạy HTTP Basic filter.
+If SOAP endpoints are protected by a Spring Security `SecurityFilterChain`, send HTTP requests through the servlet filter chain. `MockWebServiceClient` does not run HTTP Basic filters.
 
-Các case:
-- Không Authorization → HTTP 401 khi policy yêu cầu Basic.
-- Basic sai → 401 và endpoint không chạy.
-- Basic đúng → request tới SOAP dispatcher.
-- Authenticated nhưng thiếu authority → 403/access-denied policy.
-- Legacy URL/method không match chain → bị từ chối.
-- CSRF được đánh giá nếu browser/session credentials áp dụng.
-- Header pre-auth giả không tạo principal.
+Test cases:
+- Missing `Authorization` → HTTP 401 when policy requires Basic.
+- Wrong Basic credentials → 401 and endpoint does not run.
+- Valid Basic credentials → request reaches the SOAP dispatcher.
+- Authenticated yet lacking authority → 403 / access-denied policy.
+- Legacy URL/method not matching chain → rejected.
+- Evaluate CSRF if browser/session credentials apply.
+- Spoofed pre-auth headers never forge a principal.
 
-**HTTP 401 có thể không chứa SOAP Envelope.** Không dùng SOAP Fault matcher cho response bị filter từ chối trước parser.
+**An HTTP 401 response may contain no SOAP Envelope.** Never use SOAP Fault matchers on responses rejected by filters before the parser runs.
 
-## 13. HTTP integration với random port
+## 13. HTTP integration with a random port
 
-Khi cần chứng minh servlet, URL và filter chain cùng hoạt động, có thể khởi động server random port:
+When you need to prove the servlet, URL, and filter chain work together, start the server on a random port:
 
 ```java
 import org.springframework.boot.test.context.SpringBootTest;
@@ -270,22 +270,22 @@ class OrdersHttpIntegrationTest {
 }
 ```
 
-Test cần Content-Type đúng SOAP 1.1/1.2, SOAPAction/WS-A nếu cần, Basic credentials, parse HTTP status riêng SOAP response và kiểm side effect. Random-port kiểm server trong process test nhưng chưa chứng minh production load balancer, TLS certificate hay reverse proxy.
+Tests must supply the right `Content-Type` for SOAP 1.1/1.2, `SOAPAction`/WS-A where required, Basic credentials, inspect HTTP status separately from the SOAP response, and verify side effects. Random-port tests exercise the in-process server, not production load balancers, TLS certificates, or reverse proxies.
 
-## 14. @Import, @TestConfiguration và auto-configuration
+## 14. @Import, @TestConfiguration, and auto-configuration
 
-| Cơ chế | Dùng khi | Cẩn trọng |
+| Mechanism | When to use | Caution |
 | --- | --- | --- |
-| @Import | Bổ sung configuration/component | Có thể làm context rộng |
-| @TestConfiguration | Cung cấp test bean/stub | Import đúng scope |
-| @ImportAutoConfiguration | Nạp auto-config cụ thể của Boot | Class/condition thay đổi theo version |
-| @ActiveProfiles | Chọn profile test | Không bỏ policy production cần kiểm |
-| @TestPropertySource | Override properties | Có thể che lỗi production |
-| @DynamicPropertySource | Cấp port/URI runtime của container | Quản lifecycle |
+| `@Import` | Add specific configurations/components | Can widen the context |
+| `@TestConfiguration` | Supply test beans/stubs | Import in the right scope |
+| `@ImportAutoConfiguration` | Load specific Boot auto-configs | Classes/conditions vary across versions |
+| `@ActiveProfiles` | Select test profile | Do not disable production policies under test |
+| `@TestPropertySource` | Override properties | Can mask production misconfigurations |
+| `@DynamicPropertySource` | Supply container runtime ports/URIs | Manage lifecycle |
 
-Không import mọi auto-configuration chỉ để test khởi động. Xác định bean nào thiếu và vì sao slice không tạo nó.
+Never import all auto-configurations blindly just to get a test to boot. Identify which bean is missing and why the slice did not create it.
 
-## 15. Profiles, properties và conditional beans
+## 15. Profiles, properties, and conditional beans
 
 ```java
 import org.springframework.boot.test.context.SpringBootTest;
@@ -302,213 +302,213 @@ class OrdersConfigurationTest {
 }
 ```
 
-Tên property chỉ minh họa; thay bằng key thật của project. Profile test không nên vô tình tắt schema validation hoặc security interceptor. Dùng test credentials/certificate fixtures, không lấy secret production. Test default config khi cần bảo đảm ứng dụng fail fast nếu thiếu property bắt buộc.
+Property names are illustrative; substitute your project's real keys. Test profiles must never silently disable schema validation or security interceptors. Use test credential/certificate fixtures, never production secrets. Test default configs when you need to ensure the app fails fast if a mandatory property is missing.
 
-Conditional bean phụ thuộc classpath, property hoặc bean khác; focused context có thể làm condition khác production. Kiểm condition report khi auto-config không tạo bean. ApplicationContextRunner hữu ích khi phát triển custom Boot auto-configuration, với API theo version.
+Conditional beans depend on classpath, properties, or other beans; focused contexts can evaluate conditions differently from production. Inspect the condition evaluation report when auto-configuration fails to create a bean. `ApplicationContextRunner` is helpful when developing custom Boot auto-configurations, using APIs matching your version.
 
-## 16. Spring Security version và authentication tests
+## 16. Spring Security versions and authentication tests
 
-Spring Security DSL/matcher/test support thay đổi giữa các thế hệ. Dùng BOM đúng version và test behavior qua request thực.
+Spring Security DSLs, matchers, and test support evolve across generations. Use the BOM-aligned version and test behavior through real requests.
 
-- @WithMockUser thiết lập test principal cho authorization; **không chứng minh HTTP Basic verifier**.
-- HTTP Basic integration gửi Authorization credentials và xác minh filter/provider thực.
-- Method security cần enable và gọi qua proxy phù hợp.
-- SecurityContext không rò giữa requests.
-- SOAP username chỉ được map principal sau khi WSS4J verify nếu có bridge.
-- Fault không lộ credential/secret.
+- `@WithMockUser` populates a test principal for authorization checks; **it does not prove the HTTP Basic verifier**.
+- HTTP Basic integration tests send `Authorization` credentials and verify the real filter/provider.
+- Method security must be enabled and invoked through the right proxy.
+- `SecurityContext` must not leak across requests.
+- SOAP usernames should only map to principals after WSS4J verification if bridged.
+- Faults must leak no credentials or secrets.
 
-Kiểm namespace servlet và spring-security-test khớp major version.
+Verify servlet namespaces and `spring-security-test` match your major version.
 
-## 17. WSDL publishing và schema imports
+## 17. WSDL publishing and schema imports
 
-WSDL cần test riêng với SOAP message:
-- GET đúng URL sau servlet mapping.
-- Root namespace và XML encoding.
-- Service/port/binding/operation/SOAPAction.
-- Resolve XSD imports/includes và policy references.
-- Relative URI hoạt động dưới context path/proxy.
-- soap:address không trỏ localhost/internal host.
-- Snapshot/checksum khớp contract artifact.
-- Catalog/offline resolution trong codegen.
+Test WSDL separately from SOAP messages:
+- HTTP GET at the right URL after servlet mapping.
+- Root namespace and XML encoding.
+- Service/port/binding/operation/`SOAPAction`.
+- Resolution of XSD imports/includes and policy references.
+- Relative URIs working behind context paths and proxies.
+- `soap:address` does not point to localhost or internal hosts.
+- Snapshot/checksum matches the published contract artifact.
+- Catalog/offline resolution in codegen.
 
-MockWebServiceClient không chứng minh WSDL public URL hoạt động. Dùng HTTP GET integration test.
+`MockWebServiceClient` does not prove public WSDL URLs work. Use an HTTP GET integration test.
 
-## 18. XML security và parser hardening
+## 18. XML security and parser hardening
 
-Parser chạy trước endpoint. Kiểm:
-- DTD/external entity bị chặn theo policy.
-- Entity expansion không gây resource exhaustion.
-- Payload size/depth có giới hạn.
-- xsi:schemaLocation không khiến server tải schema tùy ý.
-- Malformed namespace/schema bị từ chối.
-- Attachment/MTOM có size limits nếu bật.
+The parser runs before the endpoint. Verify:
+- DTDs/external entities are blocked per policy.
+- Entity expansion cannot cause resource exhaustion.
+- Payload size/depth limits are enforced.
+- `xsi:schemaLocation` does not cause the server to fetch arbitrary schemas.
+- Malformed namespaces/schemas are rejected.
+- Attachment/MTOM size limits are enforced if enabled.
 
-Test harness phải dùng cùng message factory/parser config production. Test parser độc lập với config khác không chứng minh runtime servlet an toàn.
+The test harness must use the exact production message factory and parser configuration. Testing an isolated parser with different settings does not prove the runtime servlet is safe.
 
-## 19. WS-Security và certificate tests
+## 19. WS-Security and certificate tests
 
-Dùng SOAP fixtures được tạo bởi thư viện và certificate test; không chỉ nối XML string thủ công. Kiểm UsernameToken PasswordText/Digest, Nonce/Created/Timestamp, replay, certificate chain/key usage/trust, XML Signature đúng SOAP parts, signature wrapping defense, encryption/decryption nếu dùng, Fault khi token/chữ ký sai, endpoint không chạy khi validation fail và log không chứa secret.
+Use SOAP fixtures generated by libraries and test certificates rather than manually concatenating XML strings. Verify `UsernameToken` `PasswordText`/`Digest`, `Nonce`/`Created`/`Timestamp`, replay protection, certificate chain/key usage/trust, XML Signatures over the right SOAP parts, signature wrapping defenses, encryption/decryption if enabled, Faults on bad tokens/signatures, zero endpoint execution on failure, and secret-free logs.
 
-MockWebServiceClient có thể test interceptor message security khi interceptor có trong context, nhưng không thực hiện TLS handshake. TLS trust/hostname/mTLS cần HTTPS integration test riêng.
+`MockWebServiceClient` can test message-security interceptors when present in the context, yet performs no TLS handshakes. TLS trust, hostname verification, and mTLS require separate HTTPS integration tests.
 
 ## 20. JMS transport tests
 
-Với SOAP-over-JMS, mock context có thể kiểm correlation logic nhưng không chứng minh broker semantics. Broker integration test kiểm request destination, JMSReplyTo, correlation pattern A/B, temporary destination lifecycle, selector, redelivery/ack/transaction, TTL/DLQ, broker authentication/ACL, failover/reconnect và concurrent requests.
+For SOAP-over-JMS, mock contexts can test correlation logic but do not prove broker semantics. Broker integration tests verify request destinations, `JMSReplyTo`, correlation patterns A/B, temporary destination lifecycles, selectors, redelivery/ack/transactions, TTL/DLQ, broker authentication/ACLs, failover/reconnect, and concurrent requests.
 
-Nếu dùng Testcontainers/broker test instance, pin provider/image version. Kiểm JMS namespace javax.jms/jakarta.jms đồng bộ với application và adapter.
+When using Testcontainers or a test broker instance, pin the provider/image version. Confirm the JMS namespace (`javax.jms` vs `jakarta.jms`) aligns across the application and adapters.
 
-## 21. Ma trận lựa chọn test theo mục tiêu
+## 21. Test selection matrix by goal
 
-| Mục tiêu | Test chính | Bổ sung |
+| Goal | Primary test | Complement |
 | --- | --- | --- |
 | Business logic | Unit test | Persistence integration |
-| JAXB/XSD | Marshaller/schema test | Old-client fixture |
-| SOAP payload routing | MockWebServiceClient | HTTP servlet test |
-| SOAP Fault | Message test | SOAP 1.1/1.2 wire test |
-| Endpoint interceptor | Message test với chain thật | Wiring test |
-| HTTP Basic | HTTP/security filter test | Random-port nếu servlet riêng |
-| TLS/mTLS | HTTPS integration | Certificate rotation/negative chain |
+| JAXB/XSD | Marshaller/schema tests | Legacy-client fixtures |
+| SOAP payload routing | `MockWebServiceClient` | HTTP servlet test |
+| SOAP Faults | Message test | SOAP 1.1/1.2 wire test |
+| Endpoint interceptors | Message test with real chain | Wiring test |
+| HTTP Basic | HTTP/security filter test | Random-port if separate servlet |
+| TLS/mTLS | HTTPS integration | Certificate rotation / negative chain |
 | WSDL endpoint | HTTP GET integration | Proxy/environment snapshot |
 | JMS correlation | Unit/message test | Broker integration |
-| App wiring | @SpringBootTest | External infrastructure |
+| App wiring | `@SpringBootTest` | External infrastructure |
 | Cross-stack | Consumer/provider integration | Java/.NET fixtures |
 
-## 22. Ma trận 40 ca kiểm thử server testing
+## 22. Matrix of 40 server testing cases
 
-| Mã | Tình huống | Kết quả cần xác minh |
+| Code | Scenario | Outcome to verify |
 | --- | --- | --- |
-| S01 | Unit service input hợp lệ | Domain result đúng |
-| S02 | Business validation | Domain error có cấu trúc |
-| S03 | Focused context import endpoint | Endpoint bean tạo được |
-| S04 | Context thiếu endpoint mapping | Test fail rõ |
-| S05 | MockWebServiceClient QName đúng | Endpoint được chọn |
-| S06 | Payload namespace sai | Không route nhầm |
-| S07 | Request XSD hợp lệ | Unmarshal/process thành công |
-| S08 | Thiếu required element | Validation từ chối |
-| S09 | Sequence order sai | Schema reject |
-| S10 | xsi:nil ở element không nillable | Reject |
-| S11 | JAXB marshal namespace | QName đúng |
-| S12 | JAXB restriction invalid | Validator báo lỗi |
-| S13 | SOAPAction đúng | Mapping đúng |
-| S14 | SOAPAction sai | Không route nhầm |
-| S15 | WS-Addressing Action đúng | Mapping đúng khi bật |
-| S16 | Unknown Action | Fault/route failure đúng policy |
-| S17 | Endpoint interceptor đăng ký | Interceptor chạy |
-| S18 | Interceptor reject request | Business method không gọi |
-| S19 | SOAP exception | Fault code/detail đúng |
-| S20 | Fault serialization | Không lộ stack/secret |
-| S21 | Basic thiếu credential | HTTP 401 trước SOAP |
-| S22 | Basic sai | 401, không side effect |
-| S23 | Basic đúng | SOAP dispatcher nhận request |
-| S24 | Thiếu authority | 403/access denied |
-| S25 | Legacy servlet path | Không bypass security |
-| S26 | Hai request riêng | SecurityContext không rò |
-| S27 | GET WSDL public URL | WSDL XML hợp lệ |
-| S28 | XSD import location sai | HTTP contract test phát hiện |
-| S29 | soap:address internal host | Release check phát hiện |
-| S30 | WS-Security token hợp lệ | Message validation pass |
-| S31 | UsernameToken/signature sai | Reject trước business |
-| S32 | XML external entity | Parser chặn |
-| S33 | Payload quá lớn | Size limit áp dụng |
-| S34 | TLS server cert không trust | Handshake fail |
-| S35 | Hostname certificate mismatch | Client từ chối |
-| S36 | mTLS cert thiếu/sai | TLS peer policy từ chối |
-| S37 | JMS correlation đúng | Request/reply match |
-| S38 | JMS redelivery sau rollback | Idempotency/recovery đúng |
-| S39 | Boot dependency/namespace mismatch | Build/test fail rõ |
-| S40 | Full context test profile | Wiring/properties đúng |
+| S01 | Unit service valid input | Right domain result |
+| S02 | Business validation | Structured domain error |
+| S03 | Focused context importing endpoint | Endpoint bean created |
+| S04 | Context missing endpoint mapping | Test fails clearly |
+| S05 | `MockWebServiceClient` valid QName | Endpoint selected |
+| S06 | Wrong payload namespace | Not misrouted |
+| S07 | XSD-valid request | Unmarshalled/processed successfully |
+| S08 | Missing required element | Validation rejects |
+| S09 | Wrong sequence order | Schema rejects |
+| S10 | `xsi:nil` on non-nillable element | Rejected |
+| S11 | JAXB marshal namespace | Right QName |
+| S12 | JAXB restriction violated | Validator reports error |
+| S13 | Valid `SOAPAction` | Routes properly |
+| S14 | Wrong `SOAPAction` | Not misrouted |
+| S15 | Valid WS-Addressing `Action` | Routes properly when enabled |
+| S16 | Unknown `Action` | Fault/routing failure per policy |
+| S17 | Registered endpoint interceptor | Interceptor executes |
+| S18 | Interceptor rejects request | Business method never called |
+| S19 | SOAP exception | Right Fault code/detail |
+| S20 | Fault serialization | Leaks no stack traces or secrets |
+| S21 | Basic missing credentials | HTTP 401 before SOAP |
+| S22 | Basic wrong credentials | 401, zero side effects |
+| S23 | Basic valid credentials | SOAP dispatcher receives request |
+| S24 | Missing authority | 403 / access denied |
+| S25 | Legacy servlet path | Cannot bypass security |
+| S26 | Two separate requests | `SecurityContext` never leaks |
+| S27 | GET public WSDL URL | Valid WSDL XML |
+| S28 | Wrong XSD import location | Caught by HTTP contract test |
+| S29 | `soap:address` points to internal host | Caught by release check |
+| S30 | Valid WS-Security token | Message validation passes |
+| S31 | Invalid `UsernameToken`/signature | Rejected before business logic |
+| S32 | XML external entity | Blocked by parser |
+| S33 | Oversized payload | Size limit enforced |
+| S34 | Untrusted TLS server cert | Handshake fails |
+| S35 | Certificate hostname mismatch | Client aborts |
+| S36 | Missing/wrong mTLS cert | Rejected by TLS peer policy |
+| S37 | Valid JMS correlation | Request/reply matched |
+| S38 | JMS redelivery after rollback | Idempotency/recovery accurate |
+| S39 | Boot dependency/namespace mismatch | Build/test fails clearly |
+| S40 | Full context test profile | Wiring and properties accurate |
 
-## 23. Anti-pattern thường gặp
+## 23. Common anti-patterns
 
-| Anti-pattern | Rủi ro | Cách sửa |
+| Anti-pattern | Risk | Fix |
 | --- | --- | --- |
-| Mọi test dùng @SpringBootTest | Chậm, phụ thuộc nhiều hạ tầng | Unit/focused/message tests |
-| Chỉ dùng MockWebServiceClient | Bỏ HTTP filter/TLS/WSDL servlet | Thêm transport tests |
-| Context thiếu interceptor | Pass giả, production khác | Import chain và wiring test |
-| Mock toàn bộ Spring-WS | Không kiểm contract plumbing | Giữ mapping/marshaller/interceptor thật |
-| Profile test tắt validation | Che lỗi production | Giữ policy cần kiểm |
-| Copy annotation từ Boot khác | API/auto-config lệch | Pin BOM và verify dependency |
-| @WithMockUser chứng minh Basic | Không chạy credential verification | HTTP Basic integration |
-| Parse Fault bằng substring | Fragile namespace/version | XML-aware assertions |
-| Test parser khác config | Bỏ sót runtime parser | Test message factory production |
-| Mock JMS chứng minh broker | Bỏ selector/redelivery/ACL | Broker integration |
-| Trust-all TLS test | Không kiểm chain/hostname | PKI fixtures đúng policy |
+| Using `@SpringBootTest` for every test | Slow, heavy infrastructure coupling | Unit/focused/message tests |
+| Using only `MockWebServiceClient` | Skips HTTP filters, TLS, and WSDL servlet | Add transport tests |
+| Context missing interceptors | False passes; production differs | Import chain and run wiring tests |
+| Mocking all of Spring-WS | Contract plumbing untested | Keep real mappings, marshallers, and interceptors |
+| Test profile disables validation | Masks production failures | Keep policies enabled under test |
+| Copying annotations from another Boot version | API/auto-config mismatch | Pin BOM and check dependencies |
+| Using `@WithMockUser` to prove Basic auth | Credential verifier never runs | HTTP Basic integration test |
+| Parsing Faults with substrings | Brittle to namespaces/versions | XML-aware assertions |
+| Testing parser with different config | Misses runtime parser flaws | Test production message factory |
+| Mocking JMS to prove broker behavior | Misses selectors, redelivery, and ACLs | Broker integration tests |
+| Trust-all TLS tests | Chain and hostname unchecked | Policy-compliant PKI fixtures |
 
-## 24. Chẩn đoán lỗi test slice
+## 24. Diagnosing test slice failures
 
-| Triệu chứng | Nguyên nhân có thể | Hướng điều tra |
+| Symptom | Possible cause | Investigation path |
 | --- | --- | --- |
-| Endpoint bean không tồn tại | Context chưa scan/import | ContextConfiguration/Import |
-| MockWebServiceClient không route | Mapping/adapter thiếu hoặc QName sai | Namespace/localPart |
-| SOAP test pass, production HTTP 401 | Message test không qua filter | HTTP integration |
-| Basic đúng nhưng SOAP không tới | Sai servlet mapping/matcher | Effective URL/filter order |
-| WebMvcTest không tìm SOAP endpoint | MVC slice ngoài Spring-WS | SOAP message test |
-| Boot condition không tạo bean | Classpath/property/bean condition | Condition report/BOM |
-| JAXB javax/jakarta error | Namespace dependency lệch | Generated imports/runtime |
-| Local pass, CI fail | JDK/plugin/property khác | Pin toolchain |
-| Fault khác expected | Resolver/SOAP version | Fault code/namespace |
-| Interceptor không chạy | Chưa đăng ký chain | Actual context |
-| HTTP pass, TLS fail | Trust/SAN/cert config | Certificate chain |
-| Mock JMS pass, broker fail | Provider semantics | ACL/selector/transaction |
+| Endpoint bean missing | Context did not scan/import | `@ContextConfiguration`/`@Import` |
+| `MockWebServiceClient` fails to route | Missing mapping/adapter or wrong QName | Namespace/`localPart` |
+| SOAP test passes, production returns HTTP 401 | Message test bypassed filters | HTTP integration |
+| Basic passes yet SOAP never arrives | Wrong servlet mapping/matcher | Effective URL/filter order |
+| `@WebMvcTest` cannot find SOAP endpoint | MVC slice is outside Spring-WS | SOAP message test |
+| Boot condition does not create bean | Classpath/property/bean condition | Condition report / BOM |
+| JAXB `javax`/`jakarta` error | Mismatched dependency namespaces | Generated imports/runtime |
+| Passes locally, fails in CI | Different JDK, plugin, or properties | Pin toolchain |
+| Fault differs from expected | Resolver / SOAP version | Fault code/namespace |
+| Interceptor never executes | Not registered in chain | Actual context |
+| HTTP passes, TLS fails | Trust/SAN/cert config | Certificate chain |
+| Mock JMS passes, broker fails | Provider semantics | ACL/selector/transaction |
 
-Quy trình điều tra:
-1. Xác nhận Boot, Framework, Spring-WS và JDK version.
-2. Kiểm dependency tree: JAXB, servlet, JMS, security.
-3. Xác định test dùng slice, focused hay full context.
-4. Kiểm bean và auto-configuration conditions.
-5. Xác minh endpoint mapping, interceptor và marshaller.
-6. Phân biệt lỗi SOAP message với HTTP/TLS/JMS transport.
-7. Kiểm test profile có tắt policy không.
-8. Chạy với BOM/toolchain giống CI/deployment.
-9. Bổ sung test tại đúng ranh giới lỗi.
-10. Giữ regression assertion về side effect và failure layer.
+Investigation workflow:
+1. Confirm Boot, Framework, Spring-WS, and JDK versions.
+2. Inspect the dependency tree: JAXB, servlet, JMS, security.
+3. Identify whether the test uses a slice, focused context, or full context.
+4. Check bean definitions and auto-configuration conditions.
+5. Verify endpoint mappings, interceptors, and marshallers.
+6. Separate SOAP message errors from HTTP/TLS/JMS transport errors.
+7. Check whether the test profile disabled any policies.
+8. Run with the exact BOM and toolchain used by CI/deployment.
+9. Add a test at the exact failure boundary.
+10. Keep regression assertions for side effects and failure layers.
 
-## 25. Bài tập: test SOAP server nhiều lớp
+## 25. Exercise: multi-layered SOAP server testing
 
-**Bối cảnh:** Orders service dùng Spring Boot, Spring-WS, JAXB và Spring Security. CancelOrder có WSS4J interceptor, HTTP Basic trong SecurityFilterChain, XSD validation và database service. Team chỉ có một @SpringBootTest chậm cùng một mock gửi payload trực tiếp; lỗi gần đây cho thấy Basic bị bypass qua legacy servlet path.
+**Context:** An Orders service uses Spring Boot, Spring-WS, JAXB, and Spring Security. `CancelOrder` has a WSS4J interceptor, HTTP Basic in `SecurityFilterChain`, XSD validation, and a database service. The team has only one slow `@SpringBootTest` plus a mock calling payloads directly; a recent bug showed Basic auth was bypassed via a legacy servlet path.
 
-**Yêu cầu:** xây test strategy phân tầng.
+**Requirement:** design a layered testing strategy.
 
-**Hướng giải quyết:**
-1. Unit test business service cho authorization/idempotency với fixture giả.
-2. JAXB/XSD test cho QName, sequence, required/optional/nillable.
-3. MockWebServiceClient test routing, SOAP Fault và WSS4J interceptor thật.
-4. Focused/full-context wiring test cho endpoint, marshaller, mapping và chain.
-5. HTTP integration qua servlet path thật cho Basic thiếu/sai/đúng, legacy path và filter order.
-6. Assert business method không chạy khi authentication/security fail.
-7. TLS/mTLS test riêng nếu endpoint yêu cầu client certificate.
-8. Broker test thật nếu có JMS transport; không dùng mock để tuyên bố selector/redelivery đúng.
-9. Giữ một số @SpringBootTest kiểm complete configuration.
-10. Pin Boot/Spring-WS/JAXB/JMS namespace và JDK trong CI.
+**Solution approach:**
+1. Unit test the business service for authorization/idempotency with fake fixtures.
+2. JAXB/XSD tests for QNames, sequences, and required/optional/nillable fields.
+3. `MockWebServiceClient` tests for routing, SOAP Faults, and the real WSS4J interceptor.
+4. Focused/full-context wiring tests for endpoints, marshallers, mappings, and chains.
+5. HTTP integration tests over real servlet paths for missing/wrong/valid Basic auth, legacy paths, and filter ordering.
+6. Assert the business method never runs when authentication or security fails.
+7. Separate TLS/mTLS tests if the endpoint requires client certificates.
+8. Real broker tests if JMS transport is used; never rely on mocks to claim selector/redelivery correctness.
+9. Retain targeted `@SpringBootTest` checks for complete configuration.
+10. Pin Boot/Spring-WS/JAXB/JMS namespaces and JDK in CI.
 
-**Tiêu chí đạt:** message tests nhanh; Basic không bypass legacy path; token invalid không có side effect; full-context test chứng minh production wiring/config đúng.
+**Acceptance criteria:** message tests run fast; Basic auth cannot bypass legacy paths; invalid tokens produce zero side effects; full-context tests prove production wiring and configuration.
 
-## 26. Checklist chọn lát cắt kiểm thử Spring Boot/Spring-WS
+## 26. Checklist for choosing Spring Boot/Spring-WS test slices
 
-1. Xác định behavior cần chứng minh trước khi chọn annotation.
-2. Dùng unit test cho logic không phụ thuộc Spring.
-3. Dùng MockWebServiceClient cho SOAP message, mapping, interceptor và Fault.
-4. Không coi mock message client là HTTP/TLS test.
-5. Chỉ dùng Boot slice được hỗ trợ trong dependency/version hiện tại.
-6. Không giả định @WebMvcTest tự cấu hình SOAP dispatcher.
-7. Dùng focused context và import đúng SOAP configuration.
-8. Giữ wiring/full-context test cho auto-config quan trọng.
-9. Test HTTP SecurityFilterChain qua request đi qua servlet filter thật.
-10. Phân biệt mock principal test với HTTP Basic credential verification.
-11. Test WSDL public URL qua HTTP.
-12. Test JAXB/XSD theo contract version đã phát hành.
-13. Giữ WSS4J interceptor thật khi test security behavior.
-14. Test parser hardening với message factory production.
-15. Test TLS/mTLS và JMS/broker ở integration layer tương ứng.
-16. Pin Boot BOM, Spring-WS, JDK, JAXB/XJC và JMS namespace.
-17. Không override framework version tùy tiện để compile test.
-18. Đảm bảo profiles/properties không tắt validation/security ngoài ý muốn.
-19. Dùng secret/certificate fixture, không dùng credential production.
-20. Assert side effects không chạy khi auth/schema/interceptor fail.
-21. Bao gồm legacy routes và mapping aliases.
-22. Dùng XML-aware assertions cho QName, Fault và payload.
-23. Kiểm condition report nếu auto-configuration thiếu bean.
-24. Dùng broker test thật cho provider-specific semantics.
-25. Tổ chức test matrix theo rủi ro, không buộc mọi test boot toàn ứng dụng.
+1. Identify the behavior you need to prove before picking an annotation.
+2. Use unit tests for Spring-independent logic.
+3. Use `MockWebServiceClient` for SOAP messages, mappings, interceptors, and Faults.
+4. Never treat the mock message client as an HTTP/TLS test.
+5. Use only Boot slices supported by your current dependency/version line.
+6. Never assume `@WebMvcTest` auto-configures the SOAP dispatcher.
+7. Use focused contexts and import the proper SOAP configuration.
+8. Keep wiring/full-context tests for critical auto-configurations.
+9. Test the HTTP `SecurityFilterChain` with requests traversing real servlet filters.
+10. Distinguish mock principal tests from HTTP Basic credential verification.
+11. Test public WSDL URLs over HTTP.
+12. Test JAXB/XSD against the published contract version.
+13. Keep real WSS4J interceptors when testing security behavior.
+14. Test parser hardening using the production message factory.
+15. Test TLS/mTLS and JMS/brokers at their respective integration layers.
+16. Pin Boot BOM, Spring-WS, JDK, JAXB/XJC, and JMS namespaces.
+17. Never arbitrarily override framework versions just to make tests compile.
+18. Ensure profiles and properties do not accidentally disable validation or security.
+19. Use fixture secrets/certificates, never production credentials.
+20. Assert zero side effects when auth, schema, or interceptors fail.
+21. Include legacy routes and mapping aliases.
+22. Use XML-aware assertions for QNames, Faults, and payloads.
+23. Inspect condition evaluation reports when auto-configuration omits beans.
+24. Use real broker tests for provider-specific semantics.
+25. Organize the test matrix by risk instead of booting the whole app for every test.
 
-**Kết luận:** Test slice giúp Spring Boot kiểm tra nhanh và tập trung, nhưng cần chọn theo ranh giới cần xác minh. Trong Spring-WS, MockWebServiceClient phù hợp cho SOAP message processing; Boot slices chỉ kiểm subsystem mà chúng được thiết kế hỗ trợ; HTTP Basic, TLS/mTLS, WSDL publishing và JMS broker cần kiểm ở transport layer tương ứng. Luôn cố định Spring Boot/Spring-WS/JAXB/JMS versions, nạp đúng configuration và giữ integration tests chứng minh wiring gần production. Chiến lược nhiều lớp giúp phát hiện lỗi contract, security, servlet routing và sai khác cấu hình theo phiên bản.
+**Conclusion:** Test slices keep Spring Boot tests fast and focused, provided you select them around the boundary you need to verify. In Spring-WS, `MockWebServiceClient` fits SOAP message processing; Boot slices test only the subsystems they were designed to support; HTTP Basic, TLS/mTLS, WSDL publishing, and JMS brokers must be verified at their respective transport layers. Always pin Spring Boot/Spring-WS/JAXB/JMS versions, load the right configurations, and keep integration tests proving near-production wiring. A multi-layered strategy catches contract bugs, security gaps, servlet routing errors, and version-specific configuration drift.

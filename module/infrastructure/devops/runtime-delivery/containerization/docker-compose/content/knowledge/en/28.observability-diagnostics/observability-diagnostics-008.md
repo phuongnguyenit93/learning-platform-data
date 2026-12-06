@@ -1,48 +1,48 @@
-# Xử lý service khởi động trước dependency hoặc healthcheck luôn thất bại
+# Handling Services Starting Before Dependencies or Permanently Failing Healthchecks
 
-Một Docker Compose stack có thể có đủ container ở trạng thái `running` nhưng API vẫn trả `503` vì PostgreSQL chưa nhận kết nối, bảng dữ liệu chưa được migration tạo, hoặc ứng dụng chưa load xong cấu hình. Ngược lại, một API có thể trả HTTP `200` khi người dùng truy cập nhưng Docker báo container `unhealthy` chỉ vì healthcheck gọi nhầm cổng, nhầm đường dẫn hoặc dùng lệnh `curl` không tồn tại trong image. **Thứ tự tạo container, khả năng sẵn sàng thực sự và kết quả healthcheck là ba việc khác nhau.**
+A Docker Compose stack can have every container in the `running` state while the API still returns `503` because PostgreSQL is not accepting connections yet, database tables have not been created by migrations, or the application has not finished loading configuration. Conversely, an API can return HTTP `200` to users while Docker marks the container `unhealthy` simply because the healthcheck calls the wrong port, wrong path, or invokes `curl` when it is absent from the image. **Container startup order, true readiness, and healthcheck results are three separate things.**
 
-Đây là tình huống chẩn đoán thường gặp khi dùng Docker Compose cho ứng dụng nhiều service với network, biến môi trường, volumes, secrets và healthcheck. Nếu xử lý bằng cách thêm `sleep 30` tùy tiện, tăng `retries` vô hạn hoặc xóa database volume, lỗi có thể chỉ bị che tạm thời và xuất hiện lại trong CI hoặc máy của đồng đội.
+This is a frequent diagnostic scenario when running multi-service Docker Compose apps with networks, environment variables, volumes, secrets, and healthchecks. Treating it by blindly adding `sleep 30`, bumping `retries` indefinitely, or wiping database volumes may only mask the failure temporarily before it resurfaces in CI or on a teammate's machine.
 
-Bài thuộc chương **Quan sát và chẩn đoán** của module **DEVOPS_DOCKER_COMPOSE**. Bạn sẽ học cách xác định **service nào đang chờ service nào**, phân biệt `depends_on` với readiness ứng dụng, đọc bằng chứng từ `ps`/`logs`/`inspect`, sửa healthcheck có cơ sở và thực hành một lab **PostgreSQL → migration one-off → HTTP app**. Lab có cả cấu hình đúng, một biến thể cố tình tạo **startup race** và một healthcheck cố tình gọi sai endpoint để luyện xử lý sự cố mà không xóa dữ liệu bền vững.
+This lesson belongs to the **Observability and Diagnostics** chapter of the **DEVOPS_DOCKER_COMPOSE** module. You will learn how to determine **which service is waiting on which**, distinguish `depends_on` from application readiness, read evidence from `ps`/`logs`/`inspect`, fix healthchecks systematically, and practice on a **PostgreSQL → one-off migration → HTTP app** lab. The lab includes a working configuration, a variant intentionally injecting a **startup race**, and a broken healthcheck hitting a typo endpoint so you can practice troubleshooting without deleting persistent data.
 
-> **Phạm vi:** Ví dụ dùng Docker Compose V2 trên Docker Engine dành cho phát triển/kiểm thử tích hợp. Mật khẩu chỉ là dữ liệu giả trong lab cô lập; với môi trường thật phải dùng secret store và quyền tối thiểu. Các lệnh trong bài là hướng dẫn người học thực hiện, **không phải kết quả đã được chạy Docker trong bước soạn STEP 4**.
+> **Scope:** Examples use Docker Compose V2 on Docker Engine for development/integration testing. Passwords are dummy values for an isolated lab; real environments require secret stores and least-privilege access. Commands are instructions for the learner to run, **not live Docker outputs executed during this STEP 4 authoring step**.
 
-## 1. Xác định chính xác “chưa sẵn sàng” nghĩa là gì
+## 1. Define Precisely What "Not Ready" Means
 
-Giả sử một stack có ba service:
+Consider a three-service stack:
 
 ```text
 db (PostgreSQL)
-      │  accepting TCP connections ≠ schema đã có
+      │  accepting TCP connections ≠ schema exists
       ▼
-migrate (job chạy SQL rồi exit 0)
+migrate (runs SQL job then exits 0)
       │  completed successfully
       ▼
 app (HTTP API)
-      │  /health/live: process sống
-      │  /health/ready: query DB và bảng đã migrate
+      │  /health/live: process alive
+      │  /health/ready: queries DB and migrated table
       ▼
 client GET /v1/status
 ```
 
-Ta có ít nhất năm tầng cần kiểm tra:
+There are at least five layers to inspect:
 
-| Tầng | Câu hỏi | Bằng chứng phù hợp | Điều chưa được chứng minh |
+| Layer | Question | Appropriate Evidence | What Remains Unproven |
 | --- | --- | --- | --- |
-| Container tồn tại | Đã tạo container của service chưa? | `docker compose ps -a` | Tiến trình đã chạy hay app dùng được |
-| Process đang chạy | PID 1 còn sống không? | `State.Status=running` | Dependency đã sẵn sàng |
-| Healthcheck | Phép thử nội bộ của container có thành công không? | `State.Health.Status`, health log | Luồng nghiệp vụ người dùng đúng |
-| Dependency thật | App có kết nối đúng DB/queue/schema không? | TCP/HTTP/SQL từ **container gọi** | Gateway, auth và dữ liệu nghiệp vụ đúng |
-| End-to-end | Client thực hiện được thao tác cần thiết không? | HTTP status/body và trạng thái lưu trữ | Tính sẵn sàng dưới mọi tải hay lỗi host |
+| Container exists | Was the service's container created? | `docker compose ps -a` | Whether process is running or app works |
+| Process running | Is PID 1 still alive? | `State.Status=running` | Whether dependencies are ready |
+| Healthcheck | Did the container's internal probe succeed? | `State.Health.Status`, health log | Whether user business flows work |
+| Real dependency | Can the app connect to the right DB/queue/schema? | TCP/HTTP/SQL from the **calling container** | Gateway, auth, and business data correctness |
+| End-to-end | Can a client perform the needed operation? | HTTP status/body and persisted state | Availability under load or host failures |
 
-Một container `running` có thể đang cố kết nối DB và liên tục thất bại. Một container `unhealthy` có thể vẫn phục vụ endpoint đúng do **phép probe bị cấu hình sai**. Một job `Exited (0)` có thể chính là trạng thái **thành công** nếu công việc của nó là migration một lần, còn `Exited (1)` cần xem stdout/stderr để tìm nguyên nhân.
+A `running` container may be failing every DB connection attempt. An `unhealthy` container may still serve real endpoints correctly due to a **misconfigured probe**. An `Exited (0)` job may be the **expected success state** for a one-off migration, whereas `Exited (1)` requires reading stdout/stderr to find the error.
 
-**Điểm khởi đầu chẩn đoán:** Phân biệt vấn đề thuộc **thứ tự khởi động**, **dependency chưa ready**, **healthcheck sai**, **ứng dụng lỗi thật** hay **trạng thái từ container cũ**. Chỉ sau khi xác định được tầng lỗi mới chọn cách sửa.
+**Diagnostic starting point:** Determine whether the issue lies in **startup ordering**, **unready dependency**, **broken healthcheck**, **genuine app bug**, or **stale state from an old container**. Choose a fix only after identifying the failing layer.
 
-## 2. Cơ chế `depends_on`: service_started, service_healthy, service_completed_successfully
+## 2. How `depends_on` Works: `service_started`, `service_healthy`, `service_completed_successfully`
 
-`depends_on` khai báo quan hệ phụ thuộc giữa các **service** trong mô hình Compose. Short syntax:
+`depends_on` declares dependency relationships between **services** in the Compose model. Short syntax:
 
 ```yaml
 services:
@@ -52,9 +52,9 @@ services:
       - db
 ```
 
-Cho biết `app` phụ thuộc `db` và Compose sẽ xét thứ tự tạo/khởi động, nhưng **không bảo đảm PostgreSQL đã hoàn tất khởi tạo cluster, nhận truy vấn và có schema ứng dụng**. Những image trong snippet chỉ mang tính minh họa, không phải lab chạy được nếu thiếu service `db` và image thực.
+This tells Compose that `app` depends on `db` and orders creation/startup, yet **does not guarantee PostgreSQL has finished cluster initialization, accepts queries, or has the app's schema**. Snippet images are illustrative only and are not a runnable lab without a real `db` service and real image.
 
-Long syntax có điều kiện rõ hơn:
+Long syntax supports explicit conditions:
 
 ```yaml
 services:
@@ -67,15 +67,15 @@ services:
         condition: service_completed_successfully
 ```
 
-| Điều kiện | Compose chờ điều gì? | Khi nào phù hợp? | Bẫy |
+| Condition | What Compose Waits For | When Appropriate | Pitfall |
 | --- | --- | --- | --- |
-| `service_started` | Dependency đã được khởi động theo cơ chế Compose | Service không cần một điều kiện ready riêng, hoặc app tự retry đúng cách | **Không** xác minh dependency sẵn sàng nhận nghiệp vụ |
-| `service_healthy` | Container dependency được healthcheck đánh dấu `healthy` | Database, cache hoặc API có readiness probe có nghĩa | Healthcheck sai có thể chặn service sau dù dependency thực tế đang hoạt động |
-| `service_completed_successfully` | Dependency kiểu job kết thúc **mã 0** | Migration, seed hoặc bootstrap task phải hoàn thành trước app | Không dùng cho server dài hạn vốn không nên exit |
+| `service_started` | Dependency has been started per Compose mechanics | Service needs no specific readiness gate, or app retries properly | **Does not** verify dependency is ready for business traffic |
+| `service_healthy` | Dependency container healthcheck reports `healthy` | Databases, caches, or APIs with meaningful readiness probes | A broken healthcheck blocks downstream services even if the dependency works |
+| `service_completed_successfully` | Job-style dependency exits with **code 0** | Migration, seed, or bootstrap tasks that must finish before app starts | Never use for long-running servers that should not exit |
 
-Trong long syntax, việc không khai báo một condition riêng thường tương ứng `service_started`. **Không dùng `service_healthy` với một service không khai báo healthcheck rồi giả định Compose sẽ tự biết khi nào sẵn sàng.**
+In long syntax, omitting an explicit condition typically defaults to `service_started`. **Never specify `service_healthy` on a service lacking a healthcheck and expect Compose to guess readiness.**
 
-### Một chuỗi phụ thuộc hợp lý
+### A Sound Dependency Chain
 
 ```yaml
 services:
@@ -92,25 +92,25 @@ services:
         condition: service_completed_successfully
 ```
 
-Ở đây:
+Here:
 
-1. `db` cần qua healthcheck để `migrate` được chạy.
-2. `migrate` phải thoát `0` sau khi tạo schema cần thiết.
-3. `app` chỉ được khởi động sau khi DB healthy và migration đã thành công.
+1. `db` must pass its healthcheck before `migrate` starts.
+2. `migrate` must exit `0` after creating required schema.
+3. `app` starts only after DB is healthy and migration succeeded.
 
-Điều kiện không thay thế khả năng **retry/reconnect** trong ứng dụng. DB có thể restart sau khi `app` đã chạy, network có thể bị gián đoạn và credential có thể thay đổi; `depends_on` không cung cấp một bộ điều phối theo dõi readiness liên tục hay tự sửa giao dịch thất bại.
+Conditions do not replace **retry/reconnect logic** inside the application. DB can restart after `app` has started, networks can blip, and credentials can change; `depends_on` is not a continuous readiness orchestrator or automatic transaction retry mechanism.
 
-### Những cách hiểu sai thường gặp
+### Common Misconceptions
 
-- **“`depends_on: [db]` chờ DB nhận query.”** Không. Short syntax chủ yếu quản lý thứ tự start, không tự test SQL.
-- **“`condition: service_healthy` bảo đảm app luôn kết nối được.”** Không. Nó giúp ở **thời điểm start theo Compose**, không khóa cho app một kết nối suốt đời.
-- **“Job migrate `Exited (0)` là app lỗi.”** Không. Đó chính là điều kiện thành công cho `service_completed_successfully`.
-- **“Dùng `depends_on.restart: true` là app sẽ luôn restart khi DB bị crash.”** Không. Tùy chọn này liên quan đến các thao tác cập nhật/restart dependency được Compose chủ động quản lý trong những phiên bản hỗ trợ; **không** phải quy tắc tự restart mọi dependent khi Docker Engine tự restart DB do crash.
-- **“Đổi thứ tự viết `services:` sẽ sửa startup race.”** Không. YAML key order không thay healthcheck, SQL migration hay điều kiện readiness.
+- **"`depends_on: [db]` waits until DB accepts queries."** No. Short syntax manages start order only; it does not test SQL.
+- **"`condition: service_healthy` guarantees the app stays connected forever."** No. It gates **Compose startup**, not permanent connection health.
+- **"`migrate Exited (0)` means the app broke."** No. That is the exact success condition for `service_completed_successfully`.
+- **"`depends_on.restart: true` restarts the app whenever DB crashes."** No. That option relates to dependency updates/restarts explicitly orchestrated by Compose in supporting versions; it is **not** a rule restarting all dependents whenever Docker Engine auto-restarts a crashed DB.
+- **"Reordering keys under `services:` fixes startup races."** No. YAML key order does not replace healthchecks, SQL migrations, or readiness conditions.
 
-## 3. Healthcheck là một phép thử, không phải lời cam kết
+## 3. A Healthcheck Is a Probe, Not a Guarantee
 
-Docker healthcheck chạy một lệnh **bên trong container đang được kiểm tra** và dùng exit code của lệnh để xác định trạng thái:
+A Docker healthcheck executes a command **inside the inspected container** and uses its exit code to determine status:
 
 ```yaml
 healthcheck:
@@ -121,77 +121,77 @@ healthcheck:
   start_period: 15s
 ```
 
-Nếu `test -f /tmp/ready` trả `0`, phép thử thành công. Nếu trả nonzero hoặc hết `timeout`, phép thử thất bại. Health status phổ biến gồm `starting`, `healthy` và `unhealthy`.
+If `test -f /tmp/ready` exits `0`, the probe passes. If it exits non-zero or exceeds `timeout`, the probe fails. Common health statuses are `starting`, `healthy`, and `unhealthy`.
 
-| Trường | Ý nghĩa | Sai lầm thường gặp |
+| Field | Meaning | Common Mistake |
 | --- | --- | --- |
-| `test` | Lệnh/điều kiện thực sự được chạy | Gọi sai port/path hoặc một công cụ không tồn tại |
-| `interval` | Khoảng giữa các lần kiểm tra theo Docker Engine | Tăng quá lớn làm chậm phát hiện lỗi và hồi phục |
-| `timeout` | Giới hạn thời gian mỗi lần kiểm tra | Đặt ngắn hơn thời gian query hợp lý, sinh false negative |
-| `retries` | Số lần thất bại liên tiếp theo quy tắc Engine trước khi unhealthy | Tăng lên rất lớn có thể che lỗi thật |
-| `start_period` | Giai đoạn khởi động cho phép các lần thất bại chưa bị tính như các lỗi thường lệ | **Không** buộc container ngủ hết thời gian và không trì hoãn dependency nếu probe đã thành công |
-| `start_interval` | Khoảng probe trong startup ở các Engine/Compose phiên bản hỗ trợ | Không mặc định mọi môi trường CI đã hỗ trợ; kiểm tra CLI/Engine |
+| `test` | Actual command/condition executed | Wrong port/path or invoking a binary absent from the image |
+| `interval` | Delay between checks per Docker Engine | Making it too long slows fault detection and recovery |
+| `timeout` | Time limit per probe run | Setting shorter than a normal query causes false negatives |
+| `retries` | Consecutive failures per Engine rules before unhealthy | Setting huge counts hides real faults |
+| `start_period` | Startup grace period where failures do not count normally | **Does not** force the container to sleep that long or delay dependents once a probe passes |
+| `start_interval` | Probe interval during startup on supporting Engines/Compose | Do not assume all CI environments support it; check CLI/Engine |
 
-### `CMD` khác `CMD-SHELL`
+### `CMD` vs. `CMD-SHELL`
 
 ```yaml
-# Exec form: chạy binary trực tiếp, không cần shell.
+# Exec form: runs binary directly without a shell.
 healthcheck:
   test: ["CMD", "python", "-c", "print('probe')"]
 ```
 
 ```yaml
-# Shell form: shell xử lý test, pipe, redirect và biến.
+# Shell form: shell handles tests, pipes, redirects, and variables.
 healthcheck:
   test: ["CMD-SHELL", "test -r /app/config.ini && test -d /data"]
 ```
 
-Với `CMD`, đừng dùng `&&` hoặc `$VAR` rồi trông chờ shell tự thực thi. Với `CMD-SHELL`, image cần có shell phù hợp và dấu `$` có thể bị **Compose nội suy trước**. Ví dụ healthcheck cần biến runtime của container:
+With `CMD`, do not use `&&` or `$VAR` expecting a shell to interpret them. With `CMD-SHELL`, the image must contain a compatible shell and `$` can be **interpolated by Compose first**. For a healthcheck needing a container runtime variable:
 
 ```yaml
 healthcheck:
   test: ["CMD-SHELL", "test -n \"$$APP_ENV\""]
 ```
 
-`$$APP_ENV` trong **Compose YAML** giúp chuyển ký tự `$` tới shell chạy trong container. Nếu viết `$APP_ENV` mà biến không được đặt ở host hoặc `.env`, Compose có thể nội suy thành rỗng **trước khi container chạy**. Khi command nằm trong một file script được bind mount nguyên vẹn thì cú pháp nội suy lại phụ thuộc shell/script, không đồng nhất với nội suy Compose YAML.
+`$$APP_ENV` in **Compose YAML** passes literal `$` through to the container shell. Writing `$APP_ENV` when unset on the host or in `.env` makes Compose interpolate it to empty **before the container starts**. When a command sits inside an intact bind-mounted script file, interpolation follows shell/script syntax rather than Compose YAML interpolation.
 
-### Chọn probe sát với điều kiện sử dụng
+### Match Probes to How the Service Is Used
 
-- **Liveness**: tiến trình có còn đáp ứng một kiểm tra nhẹ không, ví dụ `GET /health/live`.
-- **Readiness**: app có thể phục vụ request cần dependency thiết yếu không, ví dụ query DB theo account ứng dụng và bảng đã migrate.
-- **Business test**: người dùng có thực hiện được một tác vụ, dữ liệu có được ghi đúng không. Thử riêng theo lịch/CI; **không** nên tạo đơn hàng hoặc xóa dữ liệu mỗi vài giây chỉ để healthcheck.
+- **Liveness**: is the process still answering a lightweight check, e.g., `GET /health/live`?
+- **Readiness**: can the app serve requests requiring essential dependencies, e.g., querying the DB with the app account and migrated table?
+- **Business test**: can users complete an operation and is data saved accurately? Run separately on schedule/CI; **do not** create orders or delete rows every few seconds solely for healthchecks.
 
-Không đặt healthcheck ở `http://localhost:18088` nếu code chạy **bên trong API container** nhưng `18088` là host port. Bên trong API container, `127.0.0.1:8080` mới là HTTP listener của chính API trong lab. Từ gateway hay container khác, cần dùng **tên service và container port** như `http://app:8080`. Từ host, mới gọi published port `http://127.0.0.1:18088` khi Docker context/networking cho phép.
+Never point a healthcheck at `http://localhost:18088` if the probe runs **inside the API container** while `18088` is a host port. Inside the API container, `127.0.0.1:8080` is the lab API's HTTP listener. From a gateway or sibling container, use **service name and container port** like `http://app:8080`. Only the host calls published port `http://127.0.0.1:18088` when Docker context/networking permits.
 
-## 4. Dựng lab thật: PostgreSQL → migration → HTTP app
+## 4. Building a Real Lab: PostgreSQL → Migration → HTTP App
 
-Lab gồm ba service và một named volume:
+The lab has three services and one named volume:
 
 ```text
    PostgreSQL db:5432
            │ healthy (pg_isready)
            ▼
         migrate
-     sleep mô phỏng chậm
+     simulated slow sleep
      CREATE TABLE + INSERT
            │ exit code 0
            ▼
      app HTTP :8080
-    /health/live  → 200 nếu server chạy
-    /health/ready → SELECT marker từ PostgreSQL
-    /v1/status    → kết quả query từ đường client
+    /health/live  → 200 if server runs
+    /health/ready → SELECT marker from PostgreSQL
+    /v1/status    → query result from client path
            │
            ▼
  host 127.0.0.1:18088
 
-  db_data → named volume giữ cluster PostgreSQL
+  db_data → named volume retaining PostgreSQL cluster
 ```
 
-**Mục đích của khoảng chờ trong migration:** Chúng ta cố tình thêm `sleep 18` để khi đổi sai `depends_on` có thể quan sát một khoảng thời gian app start **trước khi schema sẵn sàng**. Đây là mô phỏng dễ tái hiện; **không** phải cách giải quyết race trong hệ thống thật.
+**Purpose of the migration delay:** We deliberately include `sleep 18` so that changing `depends_on` wrongly lets us observe a window where `app` starts **before the schema is ready**. This is a reproducible simulation—**not** how real systems solve races.
 
-### 4.1. Cấu trúc file
+### 4.1. File Structure
 
-Tạo một thư mục `startup-order-lab` riêng:
+Create an isolated `startup-order-lab` directory:
 
 ```text
 startup-order-lab/
@@ -204,23 +204,23 @@ startup-order-lab/
     └── db_password.txt
 ```
 
-Trên Bash/Zsh/WSL2:
+On Bash/Zsh/WSL2:
 
 ```bash
 mkdir -p app secrets
 printf 'local-startup-demo-only\n' > secrets/db_password.txt
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path '.\app', '.\secrets' | Out-Null
 Set-Content -Path '.\secrets\db_password.txt' -Value 'local-startup-demo-only'
 ```
 
-Mật khẩu là dữ liệu giả công khai, **không dùng với production**. Dự án thật nên loại file secrets khỏi Git và cấp credential qua cơ chế bảo mật thích hợp. Với Docker Compose local, file secret thường được mount từ host; vẫn phải bảo vệ file nguồn và quyền truy cập Docker daemon.
+The password is public dummy data—**never use it in production**. Real projects should exclude `secrets/` from Git and provision credentials securely. With local Docker Compose, secret files are typically host-mounted; still protect source files and Docker daemon access.
 
-### 4.2. Tệp `compose.yaml` hoàn chỉnh
+### 4.2. Complete `compose.yaml`
 
 ```yaml
 name: startup-order-lab
@@ -309,17 +309,17 @@ secrets:
     file: ./secrets/db_password.txt
 ```
 
-Điều đáng quan sát:
+What to note:
 
-1. `db` không publish port `5432` ra host; `migrate` và `app` kết nối qua tên service `db` trên network `backend`.
-2. `POSTGRES_PASSWORD_FILE` được image PostgreSQL chính thức dùng khi khởi tạo cluster mới. **Thay file secret sau khi cluster đã có dữ liệu không tự đổi password role**; đây không phải cơ chế rotation.
-3. `migrate` chạy SQL từ một **container khác** qua `-h db`, nên kiểm tra đường mạng và xác thực tương tự một app client. Nó phải trả mã `0` để `app` được start.
-4. `app` phải chờ **cả** `db healthy` **và** `migrate completed successfully`. Nếu chỉ chờ db healthy, bảng `startup_probe` vẫn có thể chưa tồn tại.
-5. `sleep 18` là độ trễ cố tình tạo để kiểm chứng race. Trong dự án thật, migration dùng version/transaction/retry có kiểm soát; không lấy một khoảng sleep cố định làm tiêu chí ready.
-6. App probe gọi `127.0.0.1:8080` **bên trong app container** và thực hiện SELECT để xác minh dependency thực sự. Cổng `18088` chỉ dành cho client trên host.
-7. `db_data` giữ PostgreSQL cluster qua `down`/`up` thông thường. Không dùng `down --volumes` để sửa lỗi healthcheck hay thứ tự.
+1. `db` publishes no port `5432` to the host; `migrate` and `app` connect via service name `db` on network `backend`.
+2. `POSTGRES_PASSWORD_FILE` is read by the official PostgreSQL image when initializing a fresh cluster. **Editing the secret file after the cluster already has data does not rotate the role password**; it is not a rotation mechanism.
+3. `migrate` executes SQL from a **separate container** via `-h db`, exercising the same network path and auth as an app client. It must exit `0` before `app` starts.
+4. `app` waits on **both** `db healthy` **and** `migrate completed successfully`. Waiting on `db` healthy alone leaves `startup_probe` potentially missing.
+5. `sleep 18` is an intentional delay to observe the race. In real projects, migrations use versioned transactions and controlled retries rather than fixed sleeps as readiness criteria.
+6. The app probe hits `127.0.0.1:8080` **inside the app container** and runs a `SELECT` to confirm real dependency readiness. Port `18088` is for host clients only.
+7. `db_data` persists the PostgreSQL cluster across normal `down`/`up`. Never run `down --volumes` to fix healthcheck or ordering errors.
 
-### 4.3. Tệp `app/requirements.txt` và Dockerfile
+### 4.3. Files `app/requirements.txt` and `Dockerfile`
 
 ```text
 psycopg[binary]==3.2.3
@@ -337,9 +337,9 @@ EXPOSE 8080
 CMD ["python", "-u", "app.py"]
 ```
 
-Sử dụng Psycopg 3 để gọi PostgreSQL và HTTP server từ Python standard library để giữ lab nhỏ. Lần build đầu cần truy cập Python package index và registry chứa image; ở môi trường CI offline nên dùng image/cache hoặc mirror đã phê duyệt. Đây là app thử nghiệm, chưa bổ sung hardening production như non-root user, TLS, connection pooling, structured logging, rate limits hay graceful HTTP shutdown.
+Uses Psycopg 3 to query PostgreSQL and Python's standard-library HTTP server to keep the lab small. Initial build requires access to PyPI and the base image registry; offline CI environments should use approved caches or mirrors. This is an experimental app without production hardening such as a non-root user, TLS, connection pooling, structured logging, rate limits, or graceful HTTP shutdown.
 
-### 4.4. Tệp `app/app.py`: liveness khác readiness
+### 4.4. File `app/app.py`: Liveness vs. Readiness
 
 ```python
 import json
@@ -404,19 +404,19 @@ print("APP_HTTP_LISTENING port=8080", flush=True)
 ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
 ```
 
-Đọc code theo luồng:
+Walk through the code:
 
-- `/health/live` trả `200` nếu HTTP process còn xử lý được request, **không gọi DB**.
-- `/health/ready` gọi PostgreSQL bằng account/secret của app, truy vấn bảng migration đã tạo và đòi `note='ready'`. Nếu thiếu bảng, DB mất kết nối hoặc sai credential, nó trả `503`.
-- `/v1/status` dùng cùng kiểm tra truy vấn để mô phỏng một endpoint từ góc nhìn client. Khi chạy E2E, gọi từ host qua published port; không chỉ gọi `/health/live`.
-- Log `READINESS_FAILED` chỉ in **loại lỗi**, không in password hoặc chuỗi kết nối. Khi cần điều tra sâu hơn trên môi trường test, có thể tăng thông tin log có kiểm soát và che secrets.
-- Mỗi probe mở connection mới cho mục đích giảng giải. App thật nên cân nhắc connection pool, timeout, retry/backoff và hạn chế tải database do readiness.
+- `/health/live` returns `200` as long as the HTTP process can serve requests, **without touching the DB**.
+- `/health/ready` connects to PostgreSQL using the app account/secret, queries the migrated table, and checks `note='ready'`. If the table is missing, DB disconnects, or credentials fail, it returns `503`.
+- `/v1/status` runs the same query check to simulate a client-facing endpoint. For E2E checks, call from the host via the published port rather than checking `/health/live` alone.
+- `READINESS_FAILED` logs only the **exception class name**, never passwords or connection strings. For deeper troubleshooting in test environments, add controlled logs while scrubbing secrets.
+- Each probe opens a fresh connection for pedagogical clarity. Production apps should consider connection pooling, timeouts, retry/backoff, and limiting DB load from readiness checks.
 
-## 5. Chạy cấu hình đúng và kiểm chứng thứ tự bằng bằng chứng thực
+## 5. Run the Valid Config and Verify Ordering with Real Evidence
 
-### Bước 1 — Preflight
+### Step 1 — Preflight
 
-Từ thư mục chứa đủ bốn file và secret:
+From the directory holding all four files and the secret:
 
 ```bash
 docker context show
@@ -425,26 +425,26 @@ docker compose -p startup-order-lab -f compose.yaml config --quiet
 docker compose -p startup-order-lab -f compose.yaml config --services
 ```
 
-`config --quiet` bắt lỗi mô hình/cú pháp Compose nhưng **không** chứng minh DB đã nhận kết nối hoặc app healthy. Nếu cần in toàn bộ cấu hình để debug, coi output `config` là nhạy cảm vì nó có thể bao gồm biến môi trường đã nội suy, source secrets và đường dẫn host.
+`config --quiet` catches Compose model/syntax errors yet **does not** prove the DB accepts connections or the app is healthy. If printing the full config to debug, treat `config` output as sensitive since it can expose interpolated variables, secret sources, and host paths.
 
-### Bước 2 — Dựng cả chuỗi dependency
+### Step 2 — Bring Up the Entire Dependency Chain
 
 ```bash
 docker compose -p startup-order-lab -f compose.yaml up -d --build
 docker compose -p startup-order-lab -f compose.yaml ps -a
 ```
 
-Với Docker Compose V2 hỗ trợ điều kiện dependency như trong bài, `db` cần healthy, `migrate` phải chạy xong exit `0`, rồi `app` mới được start. Sau khi quá trình lên stack kết thúc và healthcheck của app thành công, trạng thái mong đợi:
+With Docker Compose V2 supporting these dependency conditions, `db` becomes healthy, `migrate` completes with exit `0`, and then `app` starts. Once startup finishes and `app`'s healthcheck passes, expected statuses are:
 
-| Service | Kết quả kỳ vọng trong `ps -a` | Ý nghĩa |
+| Service | Expected in `ps -a` | Meaning |
 | --- | --- | --- |
-| `db` | `Up (healthy)` | PostgreSQL nhận kết nối theo `pg_isready`. |
-| `migrate` | `Exited (0)` | Job SQL một lần đã hoàn tất, cho phép app start. |
-| `app` | `Up (healthy)` sau các chu kỳ probe | HTTP process chạy và truy vấn SQL readiness thành công. |
+| `db` | `Up (healthy)` | PostgreSQL accepts connections per `pg_isready`. |
+| `migrate` | `Exited (0)` | One-off SQL job finished, allowing `app` to start. |
+| `app` | `Up (healthy)` after probe cycles | HTTP process running and SQL readiness query succeeding. |
 
-`migrate Exited (0)` **không phải lỗi**. Nếu chỉ chạy `docker compose ps` không có `-a`, job `migrate` có thể không hiện vì đã thoát; phải dùng `ps -a` hoặc logs để xác nhận kết quả.
+`migrate Exited (0)` **is not an error**. Running `docker compose ps` without `-a` can hide `migrate` because it exited; always use `ps -a` or logs to verify its outcome.
 
-Thu bằng chứng:
+Gather evidence:
 
 ```bash
 docker compose -p startup-order-lab -f compose.yaml \
@@ -454,11 +454,11 @@ docker compose -p startup-order-lab -f compose.yaml \
   ps -a
 ```
 
-Trong logs, tìm `MIGRATION_STARTED`, `MIGRATION_DONE` và `APP_HTTP_LISTENING`, kết hợp trạng thái migration exit `0` và truy vấn thành công. Logs đa service có thể đan xen; không suy từ **thứ tự hiển thị đơn thuần** rằng transaction đã commit. Quan trọng hơn là marker SQL thật và exit code.
+In logs, look for `MIGRATION_STARTED`, `MIGRATION_DONE`, and `APP_HTTP_LISTENING`, combined with exit `0` on `migrate` and a passing query. Multi-service logs can interleave; never assume from **display order alone** that a transaction committed. Actual SQL markers and exit codes are stronger proof.
 
-### Bước 3 — Kiểm tra theo ba góc nhìn
+### Step 3 — Verify from Three Vantage Points
 
-Từ host dùng Bash/Zsh:
+From the host using Bash/Zsh:
 
 ```bash
 curl -i http://127.0.0.1:18088/health/live
@@ -466,9 +466,9 @@ curl -i http://127.0.0.1:18088/health/ready
 curl -i http://127.0.0.1:18088/v1/status
 ```
 
-Kỳ vọng cả ba trả `200` trong baseline; hai endpoint sau có JSON dạng `{"service":"app","ready":true}`. Trên PowerShell, dùng `curl.exe` nếu muốn hành vi curl CLI thay vì alias có thể tồn tại trong một số phiên bản PowerShell.
+Expect all three to return `200` in the baseline, with the latter two returning JSON `{"service":"app","ready":true}`. On PowerShell, call `curl.exe` for native curl CLI behavior rather than PowerShell's built-in alias.
 
-Kiểm chứng database từ `db`:
+Verify the database from `db`:
 
 ```bash
 docker compose -p startup-order-lab -f compose.yaml exec -T db \
@@ -476,32 +476,32 @@ docker compose -p startup-order-lab -f compose.yaml exec -T db \
   -c 'SELECT id, note FROM public.startup_probe;'
 ```
 
-Kỳ vọng có bản ghi `id=1`, `note=ready`. Trong image PostgreSQL chính thức với cấu hình bootstrap lab, kết nối local qua Unix socket thường được phép theo quy tắc xác thực mặc định. Phép thử này dùng để kiểm tra **schema/data**; còn app readiness dùng TCP và secret thật. Nếu đổi `pg_hba.conf` trong dự án khác, phải chọn phương thức xác thực quản trị phù hợp.
+Expect row `id=1`, `note=ready`. In the official PostgreSQL image with lab bootstrap settings, local Unix-socket connections are allowed under default auth rules. This tests **schema/data**; app readiness tests TCP and the real secret. When changing `pg_hba.conf` in other projects, pick an appropriate admin auth method.
 
-**Không đủ nếu chỉ `curl /health/live` 200.** Một API chưa có bảng migration vẫn có thể nghe HTTP và trả liveness thành công; readiness và endpoint nghiệp vụ mới phát hiện dependency chưa sẵn sàng.
+**`curl /health/live` returning 200 is not enough.** An API without migrated tables can still listen on HTTP and pass liveness; only readiness and business endpoints detect unready dependencies.
 
-## 6. Gây lỗi có kiểm soát: app chạy trước migration
+## 6. Controlled Fault Injection: App Starts Before Migration
 
-Bây giờ ta mô phỏng **startup race** bằng cách thay điều kiện của app đối với migrate từ `service_completed_successfully` thành `service_started`. Không phá cấu hình baseline: tạo bản sao chỉ cho môi trường thử riêng.
+We now simulate a **startup race** by changing `app`'s dependency condition on `migrate` from `service_completed_successfully` to `service_started`. Without breaking the baseline config, create a copy solely for a separate test environment.
 
-### Bước 1 — Tạo biến thể trong cùng thư mục lab
+### Step 1 — Create a Variant in the Same Lab Directory
 
-Trên Bash/Zsh/WSL2:
+On Bash/Zsh/WSL2:
 
 ```bash
 cp compose.yaml compose.race.yaml
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 Copy-Item -Path .\compose.yaml -Destination .\compose.race.yaml
 ```
 
-Trong **`compose.race.yaml`**, chỉ sửa **hai vị trí**:
+In **`compose.race.yaml`**, edit **only two places**:
 
 ```yaml
-# ĐOẠN TRÍCH: app.depends_on, không phải một file Compose độc lập.
+# EXCERPT: app.depends_on, not a standalone Compose file.
 depends_on:
   db:
     condition: service_healthy
@@ -509,9 +509,9 @@ depends_on:
     condition: service_started
 ```
 
-Và đổi host port của app từ `127.0.0.1:18088:8080` sang `127.0.0.1:18089:8080` để hai project không tranh cùng port. **Giữ nguyên** source secret, network, volume logic, migration `sleep 18` và toàn bộ code app.
+And change `app`'s host port from `127.0.0.1:18088:8080` to `127.0.0.1:18089:8080` so the two projects do not fight over one port. **Keep unchanged** secret sources, networks, logical volumes, `sleep 18` in `migrate`, and all app code.
 
-### Bước 2 — Dùng project riêng với data volume riêng
+### Step 2 — Run in a Separate Project with Its Own Data Volume
 
 ```bash
 docker compose -p startup-race-lab -f compose.race.yaml \
@@ -524,16 +524,16 @@ docker compose -p startup-race-lab -f compose.race.yaml \
   ps -a
 ```
 
-Do `-p startup-race-lab` khác baseline, named volume mới thường có tên `startup-race-lab_db_data`. `name: startup-order-lab` trong file có thể bị **`-p` ghi đè**, vì cờ project name CLI có ưu tiên; đây là lý do phải truyền `-p` nhất quán. Nếu chưa chắc project hoặc Docker context, không chạy trên dữ liệu thật.
+Because `-p startup-race-lab` differs from the baseline, the new named volume is typically named `startup-race-lab_db_data`. Top-level `name: startup-order-lab` inside the file can be **overridden by `-p`**, since CLI project flags take precedence; that is why passing `-p` consistently matters. If uncertain about project or Docker context, never run against real data.
 
-**Kết quả cần quan sát trong lúc migration còn ngủ:**
+**What to observe while `migrate` is still sleeping:**
 
-- `db` có thể đã `healthy`.
-- `migrate` **đã started nhưng chưa kết thúc**, nên bảng `startup_probe` có thể chưa tồn tại.
-- `app` đã được phép start theo `service_started` và có thể trả `/health/live = 200`.
-- `/health/ready` và `/v1/status` có thể trả **503** vì bảng chưa có. Sau nhiều probe, container `app` có thể chuyển `unhealthy`; sau khi migration hoàn tất, nó có thể tự chuyển `healthy` ở những lần probe sau.
+- `db` may already be `healthy`.
+- `migrate` **has started yet not finished**, so `startup_probe` may not exist yet.
+- `app` was allowed to start per `service_started` and can return `/health/live = 200`.
+- `/health/ready` and `/v1/status` return **503** while the table is missing. After enough failed probes, `app` can turn `unhealthy`; once migration completes, subsequent probes can flip it back to `healthy`.
 
-Thử trong giai đoạn này:
+Test during this window:
 
 ```bash
 curl -i http://127.0.0.1:18089/health/live
@@ -544,20 +544,20 @@ docker compose -p startup-race-lab -f compose.race.yaml \
   logs --timestamps --tail=80 migrate app
 ```
 
-Đây là một **cửa sổ thời gian**, không phải bảo đảm mọi câu lệnh gõ tay sẽ bắt đúng lúc lỗi. Nếu bạn kiểm tra sau khi migration đã xong, readiness có thể đã thành công. Dấu mốc `MIGRATION_STARTED`/`MIGRATION_DONE` và trạng thái app giúp phân biệt “chưa kịp quan sát lỗi” với “race không tồn tại”.
+This is a **time window**, not a guarantee every manual command catches the failure mid-flight. If you test after `migrate` finishes, readiness will already pass. `MIGRATION_STARTED`/`MIGRATION_DONE` markers and app state distinguish "missed the window" from "no race exists."
 
-**Vì sao đây là lỗi thiết kế?** Nếu ứng dụng khởi động bằng một query bắt buộc và exit ngay khi bảng chưa tồn tại, service có thể crash hoặc rơi vào restart loop. App demo được viết **chịu đựng dependency chưa sẵn sàng** và trả `503` thay vì crash, nhưng không vì thế mà `service_started` là điều kiện đúng cho migration.
+**Why is this a design bug?** If an app runs a mandatory query at boot and exits immediately when a table is absent, the service can crash or enter a restart loop. The demo app was written to **tolerate an unready dependency** and return `503` instead of crashing, yet that still does not make `service_started` right for migrations.
 
-### Bước 3 — Sửa nguyên nhân thay vì tăng sleep
+### Step 3 — Fix the Root Cause Instead of Adding Sleep
 
-Đổi `app.depends_on.migrate.condition` trong `compose.race.yaml` về:
+Change `app.depends_on.migrate.condition` in `compose.race.yaml` back to:
 
 ```yaml
 migrate:
   condition: service_completed_successfully
 ```
 
-Sau đó áp dụng model mới trong project race:
+Then apply the updated model in the race project:
 
 ```bash
 docker compose -p startup-race-lab -f compose.race.yaml \
@@ -568,18 +568,18 @@ docker compose -p startup-race-lab -f compose.race.yaml \
 curl -i http://127.0.0.1:18089/health/ready
 ```
 
-**Lưu ý:** Ở đây dùng `--no-deps` vì migration của project race đã hoàn tất ở bước trước và mục tiêu chỉ là recreate app. Trong một lần start hoàn toàn sạch, **không dùng `--no-deps` để bỏ qua sự chờ đợi dependency**; để Compose xử lý đúng graph. Nếu migration vẫn đang chạy, phải đợi nó thành công và xác minh SQL trước khi recreate app; chạy `--no-deps` sớm sẽ tái tạo race.
+**Note:** `--no-deps` is used here because the race project's migration already finished earlier and we only want to recreate `app`. On a clean startup, **never use `--no-deps` to bypass dependency waiting**; let Compose manage the full graph. If migration is still running, wait for it to finish and verify SQL before recreating `app`; running `--no-deps` early reintroduces the race.
 
-Để chứng minh hành vi đúng với **startup mới**, dùng project test khác sạch hoặc dọn đúng riêng project race đã xác minh là disposable; không xóa named volume baseline chỉ để thử lại.
+To verify correct behavior on a **fresh startup**, use another clean test project or clean up only the verified-disposable race project; never wipe the baseline named volume just to retry.
 
-## 7. Gây lỗi healthcheck: app phục vụ tốt nhưng Docker báo unhealthy
+## 7. Breaking the Healthcheck: App Serves Fine Yet Docker Reports Unhealthy
 
-Một trường hợp khác có triệu chứng giống nhưng nguyên nhân ngược lại: **ứng dụng hoạt động, probe sai**.
+Another scenario looks similar from the outside yet has the opposite cause: **the application works, while the probe is wrong**.
 
-Trên project baseline `startup-order-lab` (đã healthy), tạm sửa **chỉ** healthcheck của service `app` trong `compose.yaml`:
+On the healthy baseline project `startup-order-lab`, temporarily edit **only** `app`'s healthcheck in `compose.yaml`:
 
 ```yaml
-# ĐOẠN TRÍCH, thay duy nhất URL trong app.healthcheck.test:
+# EXCERPT: change only the URL in app.healthcheck.test:
 test:
   - CMD
   - python
@@ -587,7 +587,7 @@ test:
   - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health/typo', timeout=2).close()"
 ```
 
-Ở app thực tế chỉ có `/health/live` và `/health/ready`; đường dẫn `/health/typo` trả `404`. Áp dụng thay đổi cho container app:
+The app exposes only `/health/live` and `/health/ready`; `/health/typo` returns `404`. Apply the change to `app`:
 
 ```bash
 docker compose -p startup-order-lab -f compose.yaml \
@@ -599,7 +599,7 @@ docker compose -p startup-order-lab -f compose.yaml \
   ps -a
 ```
 
-Sau đủ chu kỳ `interval` và `retries`, Docker có thể báo `app Up (unhealthy)`. Nhưng request nghiệp vụ từ host vẫn có thể hoàn toàn tốt:
+After enough `interval` and `retries` cycles, Docker reports `app Up (unhealthy)`. Yet real client requests from the host still succeed:
 
 ```bash
 curl -i http://127.0.0.1:18088/health/live
@@ -607,18 +607,18 @@ curl -i http://127.0.0.1:18088/health/ready
 curl -i http://127.0.0.1:18088/v1/status
 ```
 
-Đây là **false negative của healthcheck**: container thực sự phục vụ, nhưng câu lệnh healthcheck sai path. Lỗi không nằm ở tốc độ PostgreSQL và không sửa bằng cách tăng `start_period`.
+This is a **healthcheck false negative**: the container is serving properly while the healthcheck command hits the wrong path. The issue has nothing to do with PostgreSQL speed and cannot be fixed by increasing `start_period`.
 
-### Đọc health log để tìm đúng nguyên nhân
+### Reading the Health Log to Pinpoint the Cause
 
-Lấy container ID hiện tại:
+Fetch the current container ID:
 
 ```bash
 docker compose -p startup-order-lab -f compose.yaml \
   ps -a -q app
 ```
 
-Thay kết quả vào lệnh:
+Substitute the result into:
 
 ```bash
 docker inspect CONTAINER_ID \
@@ -628,9 +628,9 @@ docker inspect CONTAINER_ID \
   --format '{{if .State.Health}}{{json .State.Health.Log}}{{end}}'
 ```
 
-`CONTAINER_ID` là placeholder; không chạy nguyên văn. Health log của Python `urllib.request.urlopen` có thể cho thấy lỗi kiểu `HTTP Error 404`. Nếu probe chỉ ghi stdout rỗng, hãy tự chạy chính xác lệnh probe **bên trong container** bằng `docker compose exec -T app ...` để đọc stderr và mã thoát.
+`CONTAINER_ID` is a placeholder; never run it literally. The health log for Python `urllib.request.urlopen` will show an error like `HTTP Error 404`. If a probe outputs empty stdout, run the exact probe command **inside the container** with `docker compose exec -T app ...` to read stderr and exit code.
 
-Sửa URL trong `compose.yaml` trở lại `/health/ready`, rồi:
+Restore the URL in `compose.yaml` to `/health/ready`, then:
 
 ```bash
 docker compose -p startup-order-lab -f compose.yaml \
@@ -639,13 +639,13 @@ docker compose -p startup-order-lab -f compose.yaml ps -a
 curl -i http://127.0.0.1:18088/health/ready
 ```
 
-Sau chu kỳ healthcheck thành công, app sẽ trở lại `healthy`. Một healthcheck cấu hình sai có thể làm các service `depends_on: condition: service_healthy` **chờ mãi rồi báo lỗi**, dù app được gọi trực tiếp vẫn hoạt động.
+After a passing healthcheck cycle, `app` returns to `healthy`. A misconfigured healthcheck can leave `depends_on: condition: service_healthy` dependents **blocked until timeout**, even while the app works when called directly.
 
-## 8. Quy trình chẩn đoán: từ Compose model đến log và probe thật
+## 8. Diagnostic Workflow: From Compose Model to Logs and Live Probes
 
-Khi thấy thông báo kiểu `dependency failed to start`, `service is unhealthy`, `container exited` hoặc `context deadline exceeded`, nên điều tra theo cùng một trật tự.
+When encountering messages like `dependency failed to start`, `service is unhealthy`, `container exited`, or `context deadline exceeded`, investigate in a consistent order.
 
-### Bước A — Kiểm tra đúng daemon, project và cấu hình hiệu lực
+### Step A — Verify Daemon, Project, and Effective Configuration
 
 ```bash
 docker context show
@@ -657,26 +657,26 @@ docker compose -p startup-order-lab -f compose.yaml \
   ps -a
 ```
 
-Tìm xem dependency có đúng tên service không, có bị ẩn bởi profile không, đã gắn chung network chưa, hoặc có đang dùng sai file override/project hay không. `docker compose config` giúp nhìn mô hình **hiệu lực**; `docker compose ps -a` cho biết container **đã thực sự tạo**. Một container `migrate Exited (0)` khác hoàn toàn `migrate Exited (1)`.
+Check whether dependency service names match, whether services are hidden by profiles, whether they share a network, or whether a wrong override/project is selected. `docker compose config` reveals the **effective** model; `docker compose ps -a` shows **actually created** containers. `migrate Exited (0)` is completely different from `migrate Exited (1)`.
 
-### Bước B — Xem log theo dòng thời gian
+### Step B — Read Timestamped Logs Chronologically
 
 ```bash
 docker compose -p startup-order-lab -f compose.yaml \
   logs --timestamps --tail=100 db migrate app
 ```
 
-Những câu hỏi cần trả lời:
+Questions to answer:
 
-- PostgreSQL báo đã nhận kết nối, hay có lỗi permission/PGDATA/secret?
-- Migration có in `MIGRATION_DONE` không, và có thoát mã `0` không?
-- API đã in `APP_HTTP_LISTENING` chưa?
-- API báo `READINESS_FAILED` do chưa có table, sai user/DB, timeout hay secret?
-- Có sự kiện service restart/recreate và thay đổi network/IP sau lúc app start không?
+- Did PostgreSQL report accepting connections, or fail on permissions/PGDATA/secrets?
+- Did migration print `MIGRATION_DONE` and exit `0`?
+- Has the API printed `APP_HTTP_LISTENING`?
+- Did API log `READINESS_FAILED` due to missing table, wrong user/DB, timeout, or secret?
+- Did any service restart/recreate and change network/IP after `app` started?
 
-`logs` thường là stdout/stderr của process. Một healthcheck thất bại có thể **không in gì vào app logs**; xem riêng `.State.Health.Log`.
+`logs` captures process stdout/stderr. A failing healthcheck may **print nothing to app logs**; check `.State.Health.Log` separately.
 
-### Bước C — Inspect state và health
+### Step C — Inspect State and Health
 
 ```bash
 docker compose -p startup-order-lab -f compose.yaml \
@@ -685,7 +685,7 @@ docker compose -p startup-order-lab -f compose.yaml \
   ps -a -q migrate
 ```
 
-Với đúng container ID cần kiểm tra:
+For the target container ID:
 
 ```bash
 docker inspect CONTAINER_ID \
@@ -695,18 +695,18 @@ docker inspect CONTAINER_ID \
   --format '{{if .State.Health}}{{json .State.Health}}{{else}}no-healthcheck{{end}}'
 ```
 
-`State.ExitCode` chỉ mang ý nghĩa kết thúc chính xác khi container đã thoát; một mã `0` ở container **đang chạy** không phải kết quả business test. `State.OOMKilled`, restart count và health log giúp phân biệt memory pressure, process crash với healthcheck chỉ đánh dấu `unhealthy`. Đừng khẳng định lỗi OOM chỉ vì exit code `137`; cần xem cả `OOMKilled` và sự kiện thực tế.
+`State.ExitCode` reflects exit reason accurately only once the container has exited; `0` on a **running** container is not a business test result. `State.OOMKilled`, restart count, and health logs separate memory pressure and process crashes from healthcheck-only `unhealthy` markers. Never claim OOM solely from exit code `137`; verify both `OOMKilled` and live events.
 
-### Bước D — Chạy cùng một phép thử từ đúng container
+### Step D — Run the Exact Probe Inside the Right Container
 
-Kiểm tra PostgreSQL từ chính DB container:
+Test PostgreSQL from `db`:
 
 ```bash
 docker compose -p startup-order-lab -f compose.yaml exec -T db \
   pg_isready -h 127.0.0.1 -U lab_user -d labdb
 ```
 
-Kiểm tra HTTP process trong app container, không đi qua host port:
+Test the HTTP process inside `app`, bypassing host ports:
 
 ```bash
 docker compose -p startup-order-lab -f compose.yaml exec -T app \
@@ -716,9 +716,9 @@ docker compose -p startup-order-lab -f compose.yaml exec -T app \
   python -c 'import urllib.request; print(urllib.request.urlopen("http://127.0.0.1:8080/health/ready", timeout=2).status)'
 ```
 
-Trong lần thử `/health/ready` khi chưa có schema, Python có thể trả lỗi `HTTP Error 503` và lệnh `exec` thoát nonzero. Đó là **bằng chứng kiểm tra**, không nên bọc `|| true` rồi coi mọi thứ đạt. Nếu app chưa chạy thì `exec` sẽ không tạo container; lúc này phải quay về `ps -a`/logs để tìm lỗi khởi động.
+When probing `/health/ready` before schema exists, Python prints `HTTP Error 503` and `exec` exits non-zero. That is **diagnostic evidence**; never wrap it with `|| true` and claim it passed. If `app` is not running, `exec` fails to enter; return to `ps -a` and logs to diagnose startup failure.
 
-Kiểm tra schema bằng truy vấn:
+Verify schema via query:
 
 ```bash
 docker compose -p startup-order-lab -f compose.yaml exec -T db \
@@ -726,91 +726,91 @@ docker compose -p startup-order-lab -f compose.yaml exec -T db \
   -c 'SELECT id, note FROM public.startup_probe;'
 ```
 
-**Cẩn thận với sự khác biệt giữa kiểm tra DB và kiểm tra app:** `pg_isready` có thể trả thành công khi PostgreSQL đã sẵn sàng nhận kết nối nhưng **không xác minh password ứng dụng, GRANT hoặc bảng đã migrate**. App readiness cần đi đúng tuyến `app → db`, dùng đúng credential và query cần thiết.
+**Watch the gap between DB checks and app checks:** `pg_isready` can succeed once PostgreSQL accepts connections while **failing to verify app passwords, `GRANT`s, or migrated tables**. App readiness must exercise the real `app → db` path with real credentials and queries.
 
-### Bước E — Phân loại lỗi trước khi sửa
+### Step E — Classify the Error Before Editing
 
 ```text
-ps -a có container?
- ├─ Không  → cấu hình, profile, service target, build, project/context
- └─ Có
+Does ps -a show the container?
+ ├─ No  → config, profile, service target, build, project/context
+ └─ Yes
      ├─ Exited(nonzero) → logs/exit code/process startup; restart policy
-     ├─ Exited(0)       → job one-off thành công hay server thoát sớm?
+     ├─ Exited(0)       → successful one-off job or early server exit?
      └─ Running
           ├─ Health: unhealthy
-          │     ├─ probe sai path/binary/port/timeout?
-          │     └─ dependency hoặc schema thật chưa ready?
+          │     ├─ probe wrong path/binary/port/timeout?
+          │     └─ real dependency or schema not ready?
           └─ Health: healthy
-                └─ test đường client thật và nghiệp vụ;
-                   healthy không bảo đảm E2E
+                └─ test real client path and business logic;
+                   healthy does not guarantee E2E
 ```
 
-Không đổi tất cả các option `healthcheck` cùng một lúc. Sửa một nguyên nhân có bằng chứng, áp dụng lại bằng `up` nếu Compose model đổi, rồi đo lại cả health status và endpoint thật.
+Never change every `healthcheck` option at once. Fix one evidence-backed cause, reapply with `up` if the Compose model changed, and re-measure both health status and real endpoints.
 
-## 9. Khi nào sửa `depends_on`, khi nào sửa ứng dụng?
+## 9. When to Fix `depends_on` vs. When to Fix the Application
 
-| Triệu chứng | Nguyên nhân gốc có thể | Cách xử lý đúng |
+| Symptom | Likely Root Cause | Proper Remediation |
 | --- | --- | --- |
-| App start trước DB nhận TCP, lỗi connect refused | Chỉ có `service_started` hoặc không có dependency | Dùng `db: condition: service_healthy` **và** retry kết nối trong app |
-| DB healthy nhưng app báo `relation does not exist` | Schema chưa được tạo/migration chưa hoàn tất | Dùng job migrate có version/exit code, `service_completed_successfully` khi phù hợp |
-| Migrate liên tục thất bại nonzero | SQL lỗi, không đủ GRANT, sai DB/secret | Sửa migration và quyền/nguồn dữ liệu, xem logs; không tăng retries để che |
-| App healthy sai lệch: `/health/live` 200 nhưng SQL fail | Healthcheck chỉ test liveness | Xây readiness probe thật, đủ nhẹ để chạy định kỳ |
-| App hoạt động nhưng Docker unhealthy | Lệnh health sai binary/path/port/user | Sửa đúng probe, kiểm thử từ trong container, không disable kiểm tra tùy tiện |
-| App bị unhealthy ngay lúc boot nhưng tự hồi sau | Warm-up hợp lệ, start period quá ngắn | Đo thời gian warm-up có phân bố thực tế và điều chỉnh `start_period`/threshold phù hợp |
-| App crash loop dù DB healthy | Bug startup, secrets sai, memory hoặc entrypoint | Đọc exit code/logs, sửa app; restart policy không thay code |
-| Dependency restart sau khi app đã start, request lỗi | Compose không theo dõi và restart dependent liên tục | App có retry/backoff, pooling reconnect, readiness cập nhật |
-| Một job one-off exit 0 nhưng app vẫn thiếu bảng | Job thực hiện không đúng DB, script không fail on SQL error, dùng volume/schema khác | Đặt `psql -v ON_ERROR_STOP=1`, assert SQL sau job và xác minh endpoint |
-| Nhiều service chờ nhau mãi | Chu trình `depends_on` hoặc kiến trúc dependency vòng | Thiết kế lại DAG, loại vòng; không tự tạo busy-wait bất tận |
+| App starts before DB accepts TCP, connect refused | Using `service_started` or no dependency | Use `db: condition: service_healthy` **and** connection retries in app |
+| DB healthy yet app reports `relation does not exist` | Schema not created / migration incomplete | Use versioned/exit-coded migrate job with `service_completed_successfully` where fit |
+| Migrate repeatedly fails non-zero | Bad SQL, missing `GRANT`s, wrong DB/secret | Fix migration and permissions/sources via logs; never bump retries to mask |
+| False-positive healthy: `/health/live` 200 yet SQL fails | Healthcheck tests liveness only | Build a real, lightweight periodic readiness probe |
+| App works yet Docker marks unhealthy | Health command has wrong binary/path/port/user | Fix probe, test inside container, avoid disabling checks recklessly |
+| App turns unhealthy during boot then recovers | Legitimate warm-up exceeds `start_period` | Measure actual warm-up distribution and tune `start_period`/thresholds |
+| App crash loops despite healthy DB | Startup bug, bad secrets, memory, or entrypoint | Read exit code/logs, fix app; restart policy cannot replace code |
+| Dependency restarts after app booted, requests fail | Compose does not continuously restart dependents | Add bounded retry/backoff, pool reconnect, and updated readiness in app |
+| One-off job exits 0 yet app still lacks tables | Job targeted wrong DB, ignored SQL errors, or hit another volume/schema | Enforce `psql -v ON_ERROR_STOP=1`, assert SQL post-job, verify endpoint |
+| Services wait on each other forever | Cyclic `depends_on` or circular dependency design | Redesign DAG to remove cycles; never build infinite busy-waits |
 
-### Retry trong ứng dụng là lớp phòng thủ riêng
+### Application-Level Retries Are a Separate Defense Layer
 
-Với lỗi DB tạm thời, application nên:
+For transient DB errors, applications should:
 
-1. Có `connect_timeout` và giới hạn thời gian query rõ ràng.
-2. Retry **có giới hạn** với backoff/jitter cho lỗi kết nối có thể hồi phục.
-3. Không retry mù quáng các giao dịch ghi không có idempotency, vì có thể tạo bản ghi trùng.
-4. Giữ `/health/live` nhẹ để phân biệt process chết với dependency tạm gián đoạn.
-5. Dùng readiness để báo tạm không thể phục vụ, không cần process exit liên tục chỉ vì dependency gián đoạn ngắn.
+1. Enforce explicit `connect_timeout` and query timeouts.
+2. Retry **with bounded limits** and backoff/jitter for recoverable connection failures.
+3. Never blindly retry non-idempotent write transactions that could duplicate records.
+4. Keep `/health/live` lightweight to separate dead processes from transient dependency blips.
+5. Use readiness to signal temporary unavailability without crashing PID 1 on brief dependency hiccups.
 
-`depends_on` cải thiện giai đoạn bootstrap; **application resiliency** quyết định chuyện gì xảy ra sau khi stack đã lên. Trong Compose standalone, một container `unhealthy` không mặc định được Docker Engine tự restart chỉ vì healthcheck lỗi. Restart policy chủ yếu phản ứng với trạng thái tiến trình theo điều kiện của policy.
+`depends_on` improves bootstrap ordering; **application resiliency** governs everything after the stack is up. In standalone Compose, an `unhealthy` container is not automatically restarted by Docker Engine merely for failing healthchecks. Restart policies primarily react to process lifecycle exits per policy rules.
 
-## 10. Những lỗi healthcheck “luôn đỏ” cần nhận diện nhanh
+## 10. "Always Red" Healthcheck Bugs to Spot Quickly
 
-| Dấu hiệu trong health log | Kiểm tra | Sửa thế nào |
+| Clue in Health Log | What to Check | How to Fix |
 | --- | --- | --- |
-| `curl: not found` / `wget: not found` | Image có binary đó không? | Dùng công cụ đã có, hoặc đóng gói client probe vào image nếu cần; không phụ thuộc lệnh không tồn tại |
-| `Connection refused` | Process có nghe đúng interface và cổng container? | Kiểm tra command và bind `0.0.0.0` vs `127.0.0.1` theo nguồn gọi |
-| `404 Not Found` | Health path thực tế có tồn tại không? | Sửa `/health/typo` thành endpoint đúng |
-| `401/403` | Health endpoint bị yêu cầu auth/role sai | Thiết kế readiness ít quyền hoặc cơ chế cấp credential an toàn |
-| `503 Service Unavailable` | Ứng dụng chủ động báo chưa ready | Xem dependency, schema, secret và truy vấn bên dưới |
-| `HTTP timeout` | App block, DB chậm, timeout quá ngắn | Đo query/latency; sửa bottleneck hoặc timeout hợp lý |
-| `no such host` / DNS lookup fail | Sai service name, thiếu network chung | Kiểm tra `networks`, DNS trong container, service name |
-| `permission denied` | Probe file, script hoặc secret không đọc được | Kiểm tra UID/GID, mode, mount read-only và đường dẫn |
-| `unhealthy` ngay khi mới lên | Warm-up dài hơn `start_period` hoặc probe fail sớm | Kiểm tra health log theo thời gian, chỉnh grace phù hợp |
-| `healthy` nhưng client lỗi | Probe quá nông, proxy sai upstream hoặc dữ liệu lỗi | Kiểm thử readiness/end-to-end qua đường client thật |
+| `curl: not found` / `wget: not found` | Is that binary installed in the image? | Use a tool already in the image, or bundle the probe client if needed; never rely on missing binaries |
+| `Connection refused` | Is the process listening on the right interface and container port? | Check command and `0.0.0.0` vs `127.0.0.1` binding relative to caller |
+| `404 Not Found` | Does that health path actually exist? | Fix `/health/typo` to the real endpoint |
+| `401/403` | Health endpoint requires auth or wrong role | Design a least-privilege readiness path or secure credential mechanism |
+| `503 Service Unavailable` | App explicitly reports not ready | Inspect dependencies, schema, secrets, and underlying queries |
+| `HTTP timeout` | App blocked, slow DB, timeout too short | Measure query/latency; fix bottleneck or tune timeout reasonably |
+| `no such host` / DNS lookup fail | Wrong service name or no shared network | Check `networks`, in-container DNS, and service name |
+| `permission denied` | Probe file, script, or secret unreadable | Check UID/GID, modes, read-only mounts, and paths |
+| `unhealthy` right after startup | Warm-up outlasts `start_period` or probe fails early | Inspect timestamped health logs and adjust grace period appropriately |
+| `healthy` yet client fails | Overly shallow probe, proxy pointing at wrong upstream, or bad data | Test readiness and end-to-end through the real client path |
 
-Một số lỗi diễn giải:
+Common misinterpretations:
 
-- `localhost` trong **db** là DB container, trong **app** là app container, trong **host** là máy/daemon-host theo nền tảng. Không thay `db` bằng `localhost` trong ứng dụng đang chạy ở container khác.
-- `depends_on` phải dùng **tên service** trong Compose model, không phải `container_name` cố định hoặc hostname tạo theo project.
-- `restart: unless-stopped` không khiến `State.Health.Status=unhealthy` tự thành `healthy`. Nếu process vẫn sống và probe luôn sai, nó sẽ tiếp tục unhealthy.
-- `healthcheck.disable: true` hoặc `test: ["NONE"]` dùng để vô hiệu hóa healthcheck khi có chủ đích; **không** phải cách sửa mặc định cho vấn đề chờ readiness.
-- Không đặt `healthcheck` có side effect như tạo đơn hàng, xóa bảng hoặc gửi email; probe chạy lặp lại có thể làm hỏng dữ liệu.
+- `localhost` inside **`db`** is the DB container, inside **`app`** is the app container, and on **`host`** is the host/daemon-host per platform. Never replace `db` with `localhost` in an app running inside another container.
+- `depends_on` must reference **service names** in the Compose model, not fixed `container_name` or project-prefixed hostnames.
+- `restart: unless-stopped` does not turn `State.Health.Status=unhealthy` back into `healthy`. As long as the process stays alive and the probe stays broken, it remains unhealthy.
+- `healthcheck.disable: true` or `test: ["NONE"]` intentionally disables a healthcheck; it is **not** a default fix for readiness waits.
+- Never write a `healthcheck` with side effects such as creating orders, truncating tables, or sending emails; repeated probes can corrupt data.
 
-## 11. Named volume, secrets và cấu hình hiệu lực có thể làm chẩn đoán sai
+## 11. Named Volumes, Secrets, and Effective Config Can Mislead Diagnostics
 
-### Volume cũ khiến dữ liệu/schema khác kỳ vọng
+### Stale Volumes Yield Unexpected Data/Schema
 
-Trong lab, `db_data` là named volume, thường có tên thực `startup-order-lab_db_data`. Sau:
+In the lab, `db_data` is a named volume, typically `startup-order-lab_db_data`. After:
 
 ```bash
 docker compose -p startup-order-lab -f compose.yaml down
 docker volume inspect startup-order-lab_db_data
 ```
 
-volume vẫn còn theo hành vi `down` thông thường. Khi `up` lại, PostgreSQL không tự `initdb` lại trên một data directory đã có cluster; thay `POSTGRES_USER`, `POSTGRES_DB`, `POSTGRES_PASSWORD_FILE` hoặc thêm file `/docker-entrypoint-initdb.d` **không có nghĩa cluster cũ được tái khởi tạo**.
+the volume persists under normal `down`. On subsequent `up`, PostgreSQL does not re-run `initdb` on a data directory that already holds a cluster; changing `POSTGRES_USER`, `POSTGRES_DB`, `POSTGRES_PASSWORD_FILE`, or adding `/docker-entrypoint-initdb.d` scripts **does not reinitialize an existing cluster**.
 
-Nếu bạn đổi tên project bằng `-p`, đổi source volume hay đổi Docker context, có thể vô tình kết nối tới **volume khác**, làm DB “trống” hoặc app báo thiếu schema. Trước khi sửa:
+If you change `-p`, volume source, or Docker context, you may accidentally attach a **different volume**, leaving the DB "empty" or missing schema. Before changing anything:
 
 ```bash
 docker context show
@@ -819,36 +819,36 @@ docker volume inspect startup-order-lab_db_data
 docker compose -p startup-order-lab -f compose.yaml ps -q db
 ```
 
-Lấy ID của `db` rồi:
+Take `db`'s container ID and run:
 
 ```bash
 docker inspect CONTAINER_ID --format '{{json .Mounts}}'
 ```
 
-Kiểm tra `Destination=/var/lib/postgresql/data` và volume source thật. Không xóa volume để “sửa healthcheck”; như vậy có thể xóa dữ liệu cần giữ và chỉ che lỗi tạm thời do cluster mới được tạo lại.
+Verify `Destination=/var/lib/postgresql/data` and the actual volume source. Never delete volumes to "fix a healthcheck"; doing so destroys preserved data and only masks the error temporarily via a brand-new cluster.
 
-### Secrets và biến môi trường
+### Secrets and Environment Variables
 
-Nếu app đọc password từ `/run/secrets/db_password` nhưng file không được cấp cho service `app`, readiness có thể trả `503` do `OSError`. Nếu thay password file nhưng DB đã khởi tạo trên volume cũ, password PostgreSQL không tự đổi, dẫn tới lỗi xác thực. Lúc đó phải đồng bộ credential bằng cơ chế PostgreSQL, không dùng `down --volumes`.
+If `app` reads the password from `/run/secrets/db_password` yet the secret was not granted to `app`, readiness returns `503` due to `OSError`. If the password file was edited after the DB already initialized on an old volume, PostgreSQL's stored password does not update automatically, causing authentication failures. Sync credentials via PostgreSQL procedures instead of `down --volumes`.
 
-`docker compose config --quiet` kiểm tra cấu hình cú pháp; khi muốn so sánh env/mount hiệu lực, tránh công khai output đầy đủ của `config` hoặc `docker inspect .Config.Env` vì có thể chứa bí mật. Secret source file cũng cần được bảo vệ trên host/CI.
+`docker compose config --quiet` checks syntax; when comparing effective env/mounts, avoid exposing full `config` or `docker inspect .Config.Env` output because it may contain secrets. Secret source files must also be secured on the host/CI.
 
-### Restart khác recreate
+### Restart vs. Recreate
 
-| Lệnh | Điều xảy ra | Có áp dụng YAML env/healthcheck mới không? |
+| Command | What Happens | Applies New YAML Env / Healthcheck? |
 | --- | --- | --- |
-| `docker compose restart app` | Restart **container hiện có** | Thông thường **không** cập nhật cấu hình container |
-| `docker compose up -d app` | Compose đối chiếu model, recreate khi thấy cần | **Có thể**, tùy thay đổi |
-| `docker compose up -d --force-recreate app` | Buộc tạo container mới | Có, từ model hiện tại |
-| `docker compose up -d --no-deps app` | Chỉ điều phối target, bỏ khởi động dependencies | Không thay việc readiness phải đúng; có thể tạo race nếu lạm dụng |
-| `docker compose down` | Xóa container/network project | Giữ named volume mặc định |
-| `docker compose down --volumes` | Xóa thêm volume managed/anonymous theo phạm vi project | **Có thể mất dữ liệu**, không phải bước sửa lỗi |
+| `docker compose restart app` | Restarts **existing container** | Usually **does not** update container configuration |
+| `docker compose up -d app` | Reconciles model, recreates if needed | **Yes**, when relevant fields changed |
+| `docker compose up -d --force-recreate app` | Forces creation of a new container | Yes, from the current model |
+| `docker compose up -d --no-deps app` | Manages target only, skips starting dependencies | Does not eliminate readiness requirements; can cause races if misused |
+| `docker compose down` | Removes project containers and networks | Preserves named volumes by default |
+| `docker compose down --volumes` | Also deletes project-scoped managed/anonymous volumes | **Can lose data**; never a troubleshooting step |
 
-Nếu vừa chỉnh `healthcheck.test` nhưng chỉ chạy `restart app` rồi nhìn trạng thái không đổi, rất có thể container vẫn dùng định nghĩa healthcheck cũ. Khi sửa file YAML, cần so sánh cấu hình hiệu lực và recreate có kiểm soát.
+If you edited `healthcheck.test`, ran only `restart app`, and saw behavior unchanged, the container is likely still running the old healthcheck definition. Compare effective config and recreate cleanly after YAML edits.
 
-## 12. CI: chờ đúng điều kiện và fail khi migration/ready không đạt
+## 12. CI: Waiting on the Right Condition and Failing When Migration/Readiness Fails
 
-Một pipeline đáng tin cậy không nên chỉ làm:
+A reliable pipeline must never simply do:
 
 ```bash
 docker compose up -d
@@ -856,27 +856,27 @@ sleep 5
 echo "PASS"
 ```
 
-Vấn đề: `up -d` không đồng nghĩa tất cả service đã healthy; `sleep 5` không chứng minh dependency ready, và một máy CI chậm hơn có thể cần nhiều thời gian. Bản thân healthcheck cũng không chứng minh logic nghiệp vụ đã đúng.
+The problems: `up -d` does not mean all services are healthy; `sleep 5` does not prove dependencies are ready; and slower CI runners may need longer. Even healthchecks alone do not prove business logic works.
 
-### Một quy trình kiểm thử tích hợp có cấu trúc
+### A Structured Integration Test Workflow
 
-1. **Cô lập project/daemon test:** dùng Docker context đã phê duyệt, project name riêng cho job; không cấp network/secret/database thật cho test.
-2. **Chuẩn hóa cấu hình:** dùng đúng `-f` và `-p`, chạy `config --quiet` trước khi tạo container.
-3. **Khởi động theo điều kiện:** để Compose chờ `db: service_healthy`, `migrate: service_completed_successfully` và app readiness phù hợp.
-4. **Giới hạn thời gian chờ:** dùng cơ chế timeout của CI/test runner; phiên bản Compose mới có thể hỗ trợ `up --wait --wait-timeout`, nhưng vẫn cần kiểm tra đúng ngữ nghĩa với job one-off/healthcheck của bản CLI đang dùng.
-5. **Assert từ client:** gọi `/v1/status` và xác nhận HTTP `200`, JSON `ready=true`; không chỉ xem `ps`.
-6. **Assert dữ liệu:** truy vấn marker từ DB test nếu cần xác nhận schema/data.
-7. **Thu bằng chứng khi fail:** `ps -a`, logs theo timestamps, health log và exit code; che secrets.
-8. **Dọn đúng scope:** không dùng prune toàn daemon; chỉ xóa volume test nếu chắc chắn được phép mất dữ liệu và đã giữ artifact cần thiết.
+1. **Isolate test project/daemon:** use an approved Docker context and per-job project name; never grant production networks, secrets, or databases to tests.
+2. **Standardize config:** pass exact `-f` and `-p`, running `config --quiet` before creating containers.
+3. **Start conditionally:** let Compose wait for `db: service_healthy`, `migrate: service_completed_successfully`, and appropriate app readiness.
+4. **Enforce timeouts:** use CI/test-runner timeouts; newer Compose versions support `up --wait --wait-timeout`, though you should verify exact semantics for one-off jobs and healthchecks in your CLI version.
+5. **Assert from client perspective:** hit `/v1/status` and assert HTTP `200` with JSON `ready=true`; never inspect `ps` alone.
+6. **Assert data:** query the marker from the test DB if schema/data verification is needed.
+7. **Collect evidence on failure:** `ps -a`, timestamped logs, health logs, and exit codes; scrub secrets.
+8. **Scoped cleanup:** never prune daemon-wide; remove test volumes only when data loss is authorized and artifacts are saved.
 
-### Mẫu lệnh kiểm tra trên project lab
+### Sample Check Commands on the Lab Project
 
 ```bash
 docker compose -p startup-order-lab -f compose.yaml config --quiet
 docker compose -p startup-order-lab -f compose.yaml up -d --build
 docker compose -p startup-order-lab -f compose.yaml ps -a
 
-# Chỉ gọi sau khi app container có listener và ready.
+# Call only after the app container is listening and ready.
 curl --fail-with-body --silent --show-error \
   http://127.0.0.1:18088/v1/status
 
@@ -885,48 +885,48 @@ docker compose -p startup-order-lab -f compose.yaml exec -T db \
   -c 'SELECT id, note FROM public.startup_probe;'
 ```
 
-`curl --fail-with-body` cần phiên bản curl hỗ trợ tùy chọn này. Trên CI, phải parse body để assert `ready=true` và kiểm tra exit code/mã lỗi của toàn bộ pipeline; một response HTTP `200` với JSON sai vẫn chưa đạt kiểm thử nghiệp vụ. Với runner truy cập remote Docker daemon, published port `127.0.0.1:18088` nằm ở host daemon chứ không nhất thiết trên máy chạy CLI; khi đó đặt một test client trong network Compose để đi đến `http://app:8080` và giữ nguyên ý nghĩa phép thử.
+`curl --fail-with-body` requires a supporting curl version. In CI, parse the body to assert `ready=true` and propagate pipeline exit codes; HTTP `200` with unexpected JSON still fails business verification. For runners targeting a remote Docker daemon, published port `127.0.0.1:18088` lives on the daemon host rather than the CLI machine; place a test client on the Compose network targeting `http://app:8080` to preserve test semantics.
 
-**Không lạm dụng `run --rm` cho migration khi app cần chờ job hoàn tất:** một one-off container chạy ngoài vòng `up` có thể không khớp dependency state mà Compose dùng ở lần start app. Hãy chọn một quy trình orchestration/migration rõ ràng và xác minh **exit code và schema** thực tế.
+**Do not misuse `run --rm` for migrations when `app` must wait on job completion:** a one-off container outside `up` may not align with the dependency graph Compose evaluates when starting `app`. Pick one clear orchestration/migration mechanism and verify **actual exit codes and schema**.
 
-## 13. Checklist chẩn đoán trước khi thay cấu hình
+## 13. Pre-Change Diagnostic Checklist
 
-- [ ] Xác nhận đúng Docker context, project name, file `-f` và profile đang bật.
-- [ ] Dùng `docker compose ps -a` để thấy cả container đã thoát; phân biệt job `Exited (0)` với lỗi `Exited (nonzero)`.
-- [ ] Kiểm tra `depends_on` dùng condition phù hợp: `service_started`, `service_healthy` hoặc `service_completed_successfully`.
-- [ ] Với database, healthcheck chỉ dùng `pg_isready` chưa đủ xác minh SQL schema, tài khoản và quyền ứng dụng.
-- [ ] Xem `docker compose logs --timestamps` để tìm trình tự boot thực và lỗi SQL/network.
-- [ ] Lấy container ID hiện tại rồi đọc `docker inspect .State.Health.Log`, exit code, OOMKilled và RestartCount.
-- [ ] Chạy **đúng lệnh healthcheck trong đúng container** để bắt lỗi binary/path/port/permission.
-- [ ] Phân biệt `localhost` trong container với hostname service `db` giữa các container và published host port.
-- [ ] Hiểu `start_period` chỉ làm nhẹ cách tính lỗi giai đoạn khởi động, không trì hoãn service đã healthy.
-- [ ] Không tăng `retries` hoặc `start_period` để che cấu hình sai đường dẫn, SQL lỗi hay credential không hợp lệ.
-- [ ] Bảo đảm migration/seed có exit code đáng tin và kiểm tra schema sau khi thành công.
-- [ ] Bổ sung retry/reconnect trong ứng dụng khi dependency có thể mất sau startup.
-- [ ] Xem lại source secret, volume, PGDATA, user, DB name và quyền trước khi kết luận database “mất dữ liệu”.
-- [ ] Sau khi sửa healthcheck/YAML, dùng `up`/recreate khi cần thay vì chỉ `restart` container cũ.
-- [ ] Không dùng `down --volumes`, `docker volume prune` hoặc Docker socket/credential production để sửa một lỗi startup trong lab.
+- [ ] Confirm the right Docker context, project name, `-f` files, and active profiles.
+- [ ] Use `docker compose ps -a` to see exited containers too; distinguish `Exited (0)` jobs from `Exited (nonzero)` failures.
+- [ ] Verify `depends_on` uses the right condition: `service_started`, `service_healthy`, or `service_completed_successfully`.
+- [ ] For databases, remember `pg_isready` alone does not verify SQL schema, app accounts, or permissions.
+- [ ] Read `docker compose logs --timestamps` for actual boot sequence and SQL/network errors.
+- [ ] Fetch current container IDs and inspect `docker inspect .State.Health.Log`, exit code, `OOMKilled`, and `RestartCount`.
+- [ ] Run **the exact healthcheck command inside the right container** to catch missing binaries, bad paths, wrong ports, or permissions.
+- [ ] Distinguish container `localhost` from service hostname `db` between containers and host published ports.
+- [ ] Remember `start_period` only discounts startup failures; it does not delay healthy services.
+- [ ] Never raise `retries` or `start_period` to mask wrong paths, SQL bugs, or bad credentials.
+- [ ] Ensure migrations/seeds emit reliable exit codes and verify schema post-completion.
+- [ ] Add bounded retry/reconnect in the app for post-startup dependency drops.
+- [ ] Check secret sources, volumes, `PGDATA`, user, DB name, and permissions before assuming DB "data loss."
+- [ ] After editing healthchecks/YAML, use `up`/recreate rather than only `restart` on stale containers.
+- [ ] Never run `down --volumes`, `docker volume prune`, or touch production sockets/credentials to fix a lab startup error.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1:** Vì sao `app.depends_on: [db]` vẫn có thể khiến app khởi động trước lúc PostgreSQL nhận truy vấn? **Vì short syntax chỉ điều phối thứ tự start**, không đợi một healthcheck/readiness SQL. Hãy dùng điều kiện phù hợp và app retry.
+**Question 1:** Why can `app.depends_on: [db]` still start the app before PostgreSQL accepts queries? **Because short syntax controls startup order only**, not healthcheck or SQL readiness. Use an explicit condition plus app retries.
 
-**Câu 2:** `pg_isready` trả thành công nhưng app báo `relation public.startup_probe does not exist`. DB có unhealthy không? **Không nhất thiết.** PostgreSQL đã nhận kết nối nhưng migration tạo bảng chưa hoàn tất. Dùng `service_completed_successfully` cho migration job và kiểm tra SQL.
+**Question 2:** `pg_isready` succeeds, yet the app reports `relation public.startup_probe does not exist`. Is DB unhealthy? **Not necessarily.** PostgreSQL accepts connections, yet the table-creating migration has not finished. Use `service_completed_successfully` for the migration job and verify SQL.
 
-**Câu 3:** Một job `migrate` có trạng thái `Exited (0)`. Có cần khởi động lại để nó `running` không? **Không** nếu đây là job một lần và SQL đã hoàn thành đúng; exit code `0` là điều kiện mong muốn.
+**Question 3:** A `migrate` job shows `Exited (0)`. Should you restart it to make it `running`? **No**, if it is a one-off job whose SQL finished cleanly; exit code `0` is the desired completion state.
 
-**Câu 4:** `app` trả HTTP `200` ở `/health/ready` nhưng Docker đánh dấu `unhealthy` vì healthcheck gọi `/health/typo`. Nên tăng `retries` không? **Không.** Phải sửa endpoint probe sai, áp dụng cấu hình mới và xác minh health log.
+**Question 4:** `app` returns HTTP `200` on `/health/ready`, yet Docker marks it `unhealthy` because the healthcheck calls `/health/typo`. Should you increase `retries`? **No.** Fix the broken probe endpoint, apply the updated config, and verify the health log.
 
-**Câu 5:** Vì sao `start_period: 60s` không bảo đảm service dependent luôn phải đợi đúng 60 giây? **Vì healthcheck thành công trong giai đoạn start có thể đưa container sang healthy sớm**; `start_period` không phải `sleep`.
+**Question 5:** Why does `start_period: 60s` not force dependent services to wait a full 60 seconds? **Because a passing probe during the start period marks the container healthy immediately**; `start_period` is not a `sleep`.
 
-**Câu 6:** `restart: always` có tự khởi động lại một container vẫn `running` nhưng `unhealthy` không? **Không mặc định.** Restart policy dựa trên tiến trình/container lifecycle của Docker Engine, không phải bộ controller thay container unhealthy.
+**Question 6:** Does `restart: always` automatically restart a container that is `running` yet `unhealthy`? **Not by default.** Restart policies track Docker Engine process/container exits, not an unhealthy-replacement controller.
 
-**Câu 7:** `docker compose restart app` sau khi sửa `healthcheck.test` trong YAML nhưng inspect vẫn hiện command cũ. Điều gì cần làm? **Dùng `docker compose up -d app` hoặc recreate có kiểm soát** để container nhận cấu hình mới.
+**Question 7:** You ran `docker compose restart app` after changing `healthcheck.test` in YAML, yet `inspect` still shows the old command. What must you do? **Run `docker compose up -d app` or a controlled recreate** so the container receives the new config.
 
-**Câu 8:** Sau khi `db` restart, app đang chạy tạm thời mất kết nối. Có phải Compose vi phạm `depends_on.condition: service_healthy`? **Không.** Điều kiện đó điều phối startup, không bảo đảm readiness xuyên suốt runtime; app cần reconnect/retry.
+**Question 8:** After `db` restarts, the running app temporarily loses connectivity. Did Compose violate `depends_on.condition: service_healthy`? **No.** That condition governs startup ordering, not permanent runtime connectivity; the app needs reconnect/retry logic.
 
-**Câu 9:** Có nên chạy `down --volumes` để reset database khi healthcheck luôn thất bại không? **Không.** Trước hết xem logs, health output, secret, volume và trạng thái SQL; xóa volume có thể làm mất dữ liệu bền vững.
+**Question 9:** Should you run `down --volumes` to reset the database whenever a healthcheck keeps failing? **No.** Check logs, health output, secrets, volumes, and SQL state first; deleting volumes can wipe persistent data.
 
-**Câu 10:** App `running`, healthcheck `healthy` nhưng người dùng tạo đơn hàng vẫn lỗi. Phải kiểm tra gì? **Luồng nghiệp vụ thực** qua entrypoint/gateway, tài khoản DB, schema, transaction và dữ liệu, vì một healthcheck có thể chưa bao phủ thao tác đó.
+**Question 10:** `app` is `running` and `healthy`, yet users fail to create orders. What should you inspect? **The real business flow** through the entrypoint/gateway, DB account, schema, transactions, and data, because the healthcheck may not cover that path.
 
-**Kết luận:** Để xử lý service khởi động trước dependency hoặc healthcheck luôn thất bại, hãy **đọc đúng trạng thái thực** trước khi đổi cấu hình: `ps -a` cho biết container/job, `logs` cho biết trình tự và lỗi khởi động, `inspect .State.Health.Log` cho biết probe đang thất bại như thế nào. Dùng `depends_on.condition: service_healthy` cho dependency có readiness rõ ràng, `service_completed_successfully` cho job bootstrap/migration và **retry có giới hạn trong ứng dụng** cho sự cố runtime. Sửa probe sai đường dẫn/cổng/công cụ thay vì tăng thời gian chờ mù quáng, đồng thời giữ nguyên volume, secrets và dữ liệu cần bảo toàn. Khi xác minh cả HTTP client và truy vấn backend, stack phát triển hoặc kiểm thử tích hợp mới thực sự có thể tái tạo và chẩn đoán được.
+**Conclusion:** To resolve services starting before dependencies or healthchecks staying red, **read the actual runtime state** before touching configs: `ps -a` shows containers/jobs, `logs` shows startup order and errors, and `inspect .State.Health.Log` reveals how probes fail. Use `depends_on.condition: service_healthy` for dependencies with clear readiness, `service_completed_successfully` for bootstrap/migration jobs, and **bounded application retries** for runtime blips. Fix broken probe paths, ports, or tools instead of blindly extending timeouts, while preserving volumes, secrets, and data. Only by verifying both HTTP clients and backend queries does a dev or CI stack become genuinely reproducible and diagnosable.

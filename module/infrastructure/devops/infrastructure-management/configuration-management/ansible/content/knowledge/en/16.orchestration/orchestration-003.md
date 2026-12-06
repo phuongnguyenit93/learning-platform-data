@@ -1,83 +1,83 @@
-# Điều chỉnh forks và throttle theo loại tài nguyên trong Ansible
+# Tuning forks and throttle by Resource Type in Ansible
 
-Khi Ansible triển khai playbook lên nhiều máy, tốc độ chạy không chỉ phụ thuộc số host trong inventory. Mỗi task tiêu thụ tài nguyên khác nhau: kiểm tra file thường nhẹ; cài package tạo tải lên repository và disk; migration có thể gây tranh chấp database; task gọi API có thể bị giới hạn request. Nếu dùng cùng một mức song song cho tất cả, có bước chạy quá chậm và có bước làm quá tải control node hoặc dịch vụ dùng chung.
+When Ansible deploys a playbook across many machines, execution speed depends on more than just the number of hosts in the inventory. Each task consumes different resources: checking a file is lightweight; installing packages puts load on repositories and disks; migrations can cause database contention; tasks calling APIs can hit request limits. Using the same parallelism level for everything makes some steps too slow while others overload the control node or shared services.
 
-Ansible cung cấp hai cơ chế chính để điều phối worker:
+Ansible provides two primary mechanisms to coordinate workers:
 
-- **`forks`** giới hạn số worker thực thi host đồng thời ở cấp lượt chạy Ansible.
-- **`throttle`** giới hạn số worker đồng thời ở một task hoặc block cụ thể.
+- **`forks`** limits the number of concurrent host-executing workers at the Ansible run level.
+- **`throttle`** limits the number of concurrent workers on a specific task or block.
 
-Bài học thuộc chương **Điều phối** của module tự động hóa cấu hình hạ tầng bằng Ansible. Bạn sẽ học mối quan hệ giữa `forks`, `throttle`, `serial` và `strategy`; xác định loại tài nguyên bị giới hạn; chọn concurrency phù hợp; và đo lường để điều chỉnh theo bằng chứng.
+This lesson belongs to the **Orchestration** chapter of the Ansible infrastructure configuration automation module. You will learn the relationship between `forks`, `throttle`, `serial`, and `strategy`; identify constrained resources; choose appropriate concurrency; and measure to tune based on evidence.
 
-## 1. Vì sao cần điều chỉnh mức song song?
+## 1. Why tune parallelism levels?
 
-Giả sử play chọn 40 host web. Mỗi host cần thu thập facts, cài package, render template, đăng ký node qua API và chạy health check. Những task này có hồ sơ tài nguyên khác nhau:
+Suppose a play selects 40 web hosts. Each host must gather facts, install packages, render templates, register the node via API, and run health checks. These tasks have different resource profiles:
 
-| Loại công việc | Tài nguyên dễ bị giới hạn | Rủi ro khi đồng thời quá nhiều |
+| Workload type | Easily constrained resource | Risk when concurrency is too high |
 | --- | --- | --- |
-| Thu thập facts và xử lý template | CPU/RAM control node và host đích | Thiếu worker, memory pressure |
-| Tải/cài package | Mạng, repository, disk I/O, package lock | Mirror quá tải, transaction chậm |
-| Truy vấn hoặc migration DB | Connection pool, CPU/IO, lock | Hết connection, lock contention |
-| Gọi API quản lý tài sản | Rate limit, quota, connection pool | HTTP 429, timeout, API giảm chất lượng |
-| Sao chép file lớn | Băng thông, storage, disk I/O | Nghẽn mạng và storage |
-| Restart dịch vụ | Capacity ứng dụng và load balancer | Nhiều node cùng mất khả năng phục vụ |
+| Gathering facts and template processing | Control node and target host CPU/RAM | Worker starvation, memory pressure |
+| Downloading/installing packages | Network, repository, disk I/O, package locks | Overloaded mirrors, slow transactions |
+| DB queries or migrations | Connection pool, CPU/IO, locks | Connection exhaustion, lock contention |
+| Asset management API calls | Rate limits, quotas, connection pools | HTTP 429, timeouts, API degradation |
+| Copying large files | Bandwidth, storage, disk I/O | Network and storage bottlenecks |
+| Restarting services | Application and load balancer capacity | Too many nodes losing serving capacity at once |
 
-Mục tiêu điều phối là cân bằng **throughput**, bảo vệ tài nguyên và giới hạn phạm vi lỗi. Mức song song phù hợp với task I/O-bound có thể không phù hợp với task CPU-bound hoặc task gọi một backend có quota chặt.
+The goal of orchestration is to balance **throughput**, protect resources, and contain failure scope. A parallelism level suitable for I/O-bound tasks may be unsuitable for CPU-bound tasks or tasks calling a backend with strict quotas.
 
-## 2. `forks`: giới hạn worker toàn lượt chạy
+## 2. `forks`: run-wide worker limit
 
-`forks` là số process worker Ansible sử dụng để xử lý host đồng thời. Giá trị mặc định thường là **5**, nếu cấu hình hoặc dòng lệnh không ghi đè.
+`forks` is the number of worker processes Ansible uses to process hosts concurrently. The common default is **5**, unless overridden by configuration or the command line.
 
-Đặt trong `ansible.cfg`:
+Set in `ansible.cfg`:
 
 ```ini
 [defaults]
 forks = 20
 ```
 
-Hoặc ghi đè cho một lượt chạy:
+Or override for a single run:
 
 ```bash
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/site.yml --forks 12
 ```
 
-Có thể kiểm tra file cấu hình Ansible đang đọc và các giá trị được thay đổi:
+You can inspect which configuration file Ansible reads and which values have changed:
 
 ```bash
 ansible --version
 ansible-config dump --only-changed
 ```
 
-`ansible --version` hiển thị đường dẫn file cấu hình được phát hiện. Trong môi trường CI, đừng giả định mọi repository/job đều dùng chung một `ansible.cfg`.
+`ansible --version` displays the detected configuration file path. In CI environments, do not assume every repository/job shares the same `ansible.cfg`.
 
-### `forks` không phải số host của inventory
+### `forks` is not the inventory host count
 
-Nếu inventory có 200 host và `forks = 20`, Ansible vẫn có thể xử lý cả 200 host trong lượt chạy; các host được xử lý theo từng đợt worker. `forks` giới hạn số worker đồng thời, không thu hẹp tập host được chọn.
+If an inventory has 200 hosts and `forks = 20`, Ansible can still process all 200 hosts in the run; hosts are processed in waves of workers. `forks` limits concurrent workers, not the selected host set.
 
 ```text
-Inventory: 40 host
+Inventory: 40 hosts
 forks: 10
-serial: không đặt
+serial: unset
         │
         ▼
-Tối đa 10 worker host đồng thời
+Up to 10 concurrent host workers
         │
         ▼
-Worker hoàn thành rồi nhận host tiếp theo
+Finished worker picks up the next host
 ```
 
-Mô hình này còn chịu ảnh hưởng của `serial`, strategy, trạng thái host, task action và connection. Tăng worker không giúp ích nếu bottleneck nằm ở database, API hoặc repository.
+This model is also affected by `serial`, `strategy`, host status, task actions, and connections. Increasing workers will not help if the bottleneck lies in a database, API, or repository.
 
-### Chọn giá trị khởi đầu
+### Choosing a starting value
 
-Bắt đầu với mức vừa phải, sau đó đo CPU/RAM control node, số kết nối SSH, thời gian hoàn thành, latency backend, timeout và tỷ lệ lỗi. Tăng worker từng bước khi throughput cải thiện và tài nguyên còn dư. Không có công thức cố định kiểu “forks bằng số core nhân một hệ số” đúng cho mọi workload.
+Start at a moderate level, then measure control node CPU/RAM, concurrent SSH connections, completion time, backend latency, timeouts, and error rates. Increase workers incrementally when throughput improves and resources have headroom. There is no fixed formula like "forks equals core count times a factor" that fits every workload.
 
-## 3. `throttle`: giới hạn một task hoặc block
+## 3. `throttle`: limiting a single task or block
 
-`throttle` hạ số worker đồng thời thực hiện một task hoặc block, trong khi các task khác có thể sử dụng mức song song chung.
+`throttle` lowers the number of concurrent workers executing a specific task or block, while other tasks can use the overall parallelism limit.
 
-Ví dụ play có `forks: 20` nhưng API registration chỉ nên nhận tối đa ba invocation đồng thời:
+For example, a play has `forks: 20`, but API registration should receive at most three concurrent invocations:
 
 ```yaml
 - name: Đăng ký node vào inventory service
@@ -93,24 +93,24 @@ Ví dụ play có `forks: 20` nhưng API registration chỉ nên nhận tối đ
   throttle: 3
 ```
 
-Task chỉ cho phép tối đa ba worker host thực hiện đồng thời trong phạm vi điều phối của play. Nếu 40 host được chọn, API registration sẽ được chia thành nhiều lượt thay vì dồn cả 40 invocation cùng lúc. Ví dụ cần endpoint, xác thực, request schema, idempotency và xử lý 429 phù hợp trước khi dùng với API thật.
+The task allows at most three host workers to execute concurrently within the play's orchestration scope. If 40 hosts are selected, API registration will proceed across multiple turns instead of firing all 40 invocations at once. In real usage, ensure proper endpoints, authentication, request schemas, idempotency, and HTTP 429 handling before targeting a real API.
 
-**Throttle chỉ có thể giảm mức song song.** Nó không làm tăng concurrency vượt giới hạn bởi `forks` hoặc `serial`.
+**`throttle` can only reduce parallelism.** It cannot raise concurrency above limits set by `forks` or `serial`.
 
-| forks | serial | throttle tại task | Số host đồng thời tối đa do các giới hạn này |
+| forks | serial | task throttle | Maximum concurrent hosts from these limits |
 | ---: | ---: | ---: | ---: |
-| 20 | Không đặt | Không đặt | Khoảng 20 |
-| 20 | Không đặt | 3 | 3 |
-| 20 | 5 | Không đặt | 5 trong batch |
-| 20 | 5 | 2 | 2 tại task bị throttle |
-| 4 | Không đặt | 10 | 4 |
-| 20 | 1 | 10 | 1 trong batch |
+| 20 | Unset | Unset | About 20 |
+| 20 | Unset | 3 | 3 |
+| 20 | 5 | Unset | 5 in the batch |
+| 20 | 5 | 2 | 2 on the throttled task |
+| 4 | Unset | 10 | 4 |
+| 20 | 1 | 10 | 1 in the batch |
 
-Bảng thể hiện giới hạn tổng quát; số hoạt động thực tế có thể thấp hơn do số host còn lại, strategy, task delegation hoặc lỗi.
+This table shows general caps; actual active counts may be lower due to remaining hosts, `strategy`, task delegation, or errors.
 
-### Throttle ở cấp block
+### Throttle at the block level
 
-Có thể hạn chế một nhóm thao tác có tải lớn:
+You can constrain a group of heavy operations:
 
 ```yaml
 - name: Nhóm thao tác kiểm tra database
@@ -126,18 +126,18 @@ Có thể hạn chế một nhóm thao tác có tải lớn:
       changed_when: "'updated' in migration_result.stdout"
 ```
 
-Đây là ví dụ cấu trúc. Migration thật cần backup, idempotency, khóa migration, timeout và phương án khôi phục. `throttle: 2` không bảo đảm hai host không cùng tác động một schema database dùng chung. Nếu migration phải chạy đúng một lần toàn hệ thống, cần bước điều phối riêng hoặc khóa ở tầng database.
+This is a structural example. Real migrations need backups, idempotency, migration locks, timeouts, and recovery plans. `throttle: 2` does not guarantee two hosts will not act on a shared database schema together. If a migration must run strictly once across the system, use a dedicated orchestration step or database-level locking.
 
-## 4. Phân biệt `forks`, `throttle`, `serial` và `strategy`
+## 4. Distinguishing `forks`, `throttle`, `serial`, and `strategy`
 
-| Cơ chế | Phạm vi | Câu hỏi được giải quyết |
+| Mechanism | Scope | Question answered |
 | --- | --- | --- |
-| `forks` | Lượt chạy Ansible | Có tối đa bao nhiêu worker xử lý host cùng lúc? |
-| `throttle` | Task hoặc block | Một bước cụ thể được phép chạy đồng thời tối đa bao nhiêu worker? |
-| `serial` | Play | Chia host thành những lô có kích thước bao nhiêu? |
-| `strategy` | Play | Các host trong batch tiến qua danh sách task theo nhịp nào? |
+| `forks` | Ansible run | At most how many workers process hosts at the same time? |
+| `throttle` | Task or block | At most how many workers may execute a specific step concurrently? |
+| `serial` | Play | Into what batch sizes are hosts divided? |
+| `strategy` | Play | At what cadence do hosts within a batch advance through tasks? |
 
-### `serial` giới hạn batch host
+### `serial` limits the host batch
 
 ```yaml
 - name: Rolling update theo lô ba máy
@@ -149,11 +149,11 @@ Có thể hạn chế một nhóm thao tác có tải lớn:
         msg: "Đang xử lý {{ inventory_hostname }}"
 ```
 
-Nếu có 10 host, `serial: 3` tạo các batch có tối đa 3 host: 3, 3, 3 và 1. Khi batch hiện tại hoàn thành play, Ansible mới chuyển sang batch tiếp theo. Nếu `forks: 20` nhưng `serial: 3`, play vẫn chỉ có tối đa ba host ở batch hiện tại.
+With 10 hosts, `serial: 3` creates batches of up to 3 hosts: 3, 3, 3, and 1. Once the current batch finishes the play, Ansible moves to the next batch. Even if `forks: 20` is set alongside `serial: 3`, the play still has at most three hosts in the current batch.
 
-### `strategy` điều khiển nhịp task
+### `strategy` controls task cadence
 
-`strategy: linear` (chiến lược mặc định phổ biến) khiến các host trong batch tiến qua các task theo nhịp đồng bộ. `strategy: free` cho phép host nhanh tiến sang task sau trong khi host khác còn xử lý task trước.
+`strategy: linear` (the common default strategy) makes hosts in a batch progress through tasks in synchronized lockstep. `strategy: free` allows fast hosts to move to subsequent tasks while other hosts are still processing earlier tasks.
 
 ```yaml
 - name: Cập nhật cấu hình theo nhịp đồng bộ
@@ -167,19 +167,19 @@ Nếu có 10 host, `serial: 3` tạo các batch có tối đa 3 host: 3, 3, 3 v�
         dest: /etc/catalog/app.conf
 ```
 
-Với `free`, không nên giả định mọi host đã hoàn thành bước kiểm tra trước khi host khác tiến bước tiếp theo. `throttle` vẫn giới hạn concurrency của task; `strategy` định hình nhịp tiến qua các task.
+With `free`, do not assume every host has completed a check step before another host advances to the next step. `throttle` still caps task concurrency; `strategy` shapes progression across tasks.
 
-## 5. Điều chỉnh theo loại tài nguyên
+## 5. Tuning by resource type
 
-Giá trị `throttle` nên xuất phát từ tài nguyên thực sự bị giới hạn, không phải một hằng số tùy tiện.
+The `throttle` value should be derived from the actually constrained resource, not an arbitrary constant.
 
-### 5.1. CPU và RAM của control node
+### 5.1. Control node CPU and RAM
 
-Các task xử lý template lớn, dữ liệu inventory hoặc plugin có thể tiêu tốn CPU/RAM trên control node. Bắt đầu với `forks` vừa phải, theo dõi CPU, memory, process và thời gian chờ. Nếu task CPU-bound, tăng worker có thể làm context switching và RAM tăng mà throughput không tốt hơn. Với workload I/O-bound, nhiều worker có thể giúp tận dụng thời gian chờ network.
+Tasks processing large templates, inventory data, or plugins can consume CPU/RAM on the control node. Start with moderate `forks` and monitor CPU, memory, processes, and wait times. For CPU-bound tasks, adding workers can increase context switching and RAM usage without improving throughput. For I/O-bound workloads, more workers can help utilize network wait time.
 
-### 5.2. Package manager và repository
+### 5.2. Package managers and repositories
 
-Cài package đồng thời tạo tải lên repository/mirror, cache proxy, mạng và disk I/O của các host.
+Concurrent package installations put load on repositories/mirrors, caching proxies, networks, and host disk I/O.
 
 ```yaml
 - name: Cài công cụ nền tảng
@@ -192,13 +192,13 @@ Cài package đồng thời tạo tải lên repository/mirror, cache proxy, m�
   throttle: 5
 ```
 
-`throttle: 5` giới hạn số host đồng thời thực hiện task cài package. Việc cài hai gói trên cùng một host vẫn do package manager xử lý; throttle không chia transaction theo từng package.
+`throttle: 5` limits how many hosts execute the package installation task concurrently. Installing two packages on a single host is still handled by the package manager; `throttle` does not split transactions per package.
 
-Nếu mirror trả timeout, 503 hoặc bị rate limit, hạ throttle và xem xét cache/proxy. Package lock nội bộ một host khác với giới hạn concurrency giữa các host: throttle giảm áp lực lên mirror nhưng không giải quyết transaction bị lock bởi tiến trình khác trên cùng máy.
+If mirrors return timeouts, 503s, or rate limits, lower `throttle` and consider caching/proxies. A host-internal package lock differs from cross-host concurrency limits: `throttle` reduces pressure on mirrors, but does not resolve transactions locked by another process on the same machine.
 
-### 5.3. Database và connection pool
+### 5.3. Databases and connection pools
 
-Task truy vấn/migration có thể bị giới hạn bởi connection pool, CPU/IO hoặc lock của database.
+Query/migration tasks can be constrained by database connection pools, CPU/IO, or locks.
 
 ```yaml
 - name: Kiểm tra trạng thái database
@@ -207,11 +207,11 @@ Task truy vấn/migration có thể bị giới hạn bởi connection pool, CPU
   throttle: 2
 ```
 
-Với migration thay đổi schema, throttle chỉ hạn chế số host thực thi đồng thời. Nếu task có mặt trong play gồm 20 host, nó vẫn có thể chạy tuần tự nhiều lần. Khi một migration phải chạy một lần toàn hệ thống, nên tách thành play điều phối riêng, dùng `run_once` với phạm vi được hiểu rõ, hoặc áp dụng khóa migration của công cụ/database.
+For schema-changing migrations, `throttle` only limits how many hosts execute concurrently. If the task is in a play of 20 hosts, it can still run sequentially many times. When a migration must run once system-wide, separate it into a dedicated orchestration play, use `run_once` with a clearly understood scope, or enforce tool/database-level migration locking.
 
-### 5.4. API có rate limit
+### 5.4. Rate-limited APIs
 
-`throttle` giảm số host đồng thời gọi task nhưng **không trực tiếp đảm bảo request/second**.
+`throttle` reduces how many hosts call a task concurrently, but **does not directly guarantee requests per second**.
 
 ```yaml
 - name: Đọc metadata node từ API
@@ -224,13 +224,13 @@ Với migration thay đổi schema, throttle chỉ hạn chế số host thực 
   register: node_info
 ```
 
-Do task được delegate về localhost, nó vẫn có thể phát sinh theo từng host gốc. `throttle: 2` giới hạn invocation đồng thời, không đặt khoảng cách giữa các request. Nếu API giới hạn 10 request/giây, cần xét thêm thời gian request, retry/backoff, HTTP 429/503, quota theo token/client và các job khác cùng gọi API.
+Because the task is delegated to `localhost`, it can still fire once per original host. `throttle: 2` caps concurrent invocations, not spacing between requests. If the API allows 10 requests/second, also consider request duration, retry/backoff, HTTP 429/503, per-token/client quotas, and other jobs calling the same API.
 
-**Concurrency và rate không giống nhau.** Hai request đồng thời có thể hoàn thành rất nhanh và tạo rate cao; hai request chậm có thể giữ connection lâu nhưng rate thấp. Dùng metric và quota của API để chọn giới hạn. `loop_control.pause` có thể tạo khoảng dừng giữa các item tuần tự trên một host, nhưng không phải rate limiter toàn cục.
+**Concurrency and rate are not the same.** Two concurrent requests that finish rapidly can produce a high request rate; two slow requests can hold connections open longer with a low request rate. Use API metrics and quotas to choose limits. `loop_control.pause` can insert a pause between sequential items on one host, but it is not a global rate limiter.
 
-### 5.5. Storage, network và truyền file
+### 5.5. Storage, network, and file transfers
 
-Khi copy artifact lớn, bottleneck có thể là băng thông, storage backend, disk I/O hoặc CPU nén/giải nén.
+When copying large artifacts, bottlenecks may be bandwidth, storage backends, disk I/O, or compression/decompression CPU.
 
 ```yaml
 - name: Phân phối artifact đến host
@@ -243,24 +243,24 @@ Khi copy artifact lớn, bottleneck có thể là băng thông, storage backend,
   throttle: 3
 ```
 
-Với artifact lớn trên nhiều máy, cân nhắc web server/object storage nội bộ hoặc hệ thống phân phối artifact chuyên dụng. Đo throughput, packet loss, latency và I/O; tăng throttle có thể giúp đến một điểm rồi làm toàn hệ thống nghẽn hơn.
+For large artifacts across many machines, consider an internal web server/object storage or a dedicated artifact distribution system. Measure throughput, packet loss, latency, and I/O; raising `throttle` can help up to a point before worsening system-wide congestion.
 
-### Bảng gợi ý chọn giới hạn
+### Suggested limit-selection table
 
-| Tài nguyên | Điểm nghẽn cần quan sát | Hướng bắt đầu |
+| Resource | Bottlenecks to watch | Starting direction |
 | --- | --- | --- |
-| Control node CPU/RAM | CPU, memory, worker process | `forks` vừa phải, tăng từng bước |
-| Repository/package mirror | Request, bandwidth, timeout, 5xx | `throttle` ở task cài package |
-| Database connection pool | Active connections, lock, query latency | `throttle` thấp; migration có khóa riêng |
-| API rate limit | HTTP 429, quota, request/second | `throttle` và backoff/rate limiter |
-| Storage/network | Throughput, IOPS, queue depth | `throttle` ở task truyền dữ liệu |
-| Rolling service | Capacity, health, error rate | `serial` theo batch và health gate |
+| Control node CPU/RAM | CPU, memory, worker processes | Moderate `forks`, increase incrementally |
+| Repository/package mirror | Requests, bandwidth, timeouts, 5xx | `throttle` on package installation tasks |
+| Database connection pool | Active connections, locks, query latency | Low `throttle`; dedicated lock for migrations |
+| API rate limit | HTTP 429, quotas, requests/second | `throttle` plus backoff/rate limiter |
+| Storage/network | Throughput, IOPS, queue depth | `throttle` on data transfer tasks |
+| Rolling service | Capacity, health, error rate | `serial` batches plus health gates |
 
-Các gợi ý là điểm khởi đầu, không phải giá trị production mặc định.
+These suggestions are starting points, not production defaults.
 
-## 6. Tương tác với `delegate_to` và `run_once`
+## 6. Interaction with `delegate_to` and `run_once`
 
-Delegation thay đổi nơi thực thi task nhưng không nhất thiết thay đổi phạm vi host gốc. Một task dùng `delegate_to: localhost` trong play `hosts: appservers` vẫn phát sinh theo từng host appserver nếu không có cơ chế khác.
+Delegation changes where a task runs, not necessarily its original host scope. A task with `delegate_to: localhost` inside a play with `hosts: appservers` still executes for each appserver host unless another mechanism limits it.
 
 ```yaml
 - name: Gửi trạng thái từng node tới API từ control node
@@ -277,13 +277,13 @@ Delegation thay đổi nơi thực thi task nhưng không nhất thiết thay đ
   throttle: 2
 ```
 
-Task này thực thi tại localhost cho từng host gốc, với tối đa hai invocation đồng thời theo giới hạn throttle. Hữu ích khi API dùng chung token hoặc quota từ control node.
+This task executes on `localhost` for each original host, with up to two concurrent invocations per the `throttle` limit. This is useful when APIs share a token or quota from the control node.
 
-Tuy vậy, một job CI khác vẫn có thể gọi cùng API; throttle trong play này không phải khóa phân tán. Nếu quota toàn hệ thống, cần rate limiter hoặc cơ chế điều phối chung. `run_once: true` cũng không phải giới hạn API toàn hệ thống; trong play có `serial`, task run_once có thể được thực hiện một lần cho mỗi batch. Nếu cần một bước toàn cục, cân nhắc play riêng `hosts: localhost` với idempotency phù hợp.
+However, another CI job could still call the same API; `throttle` in this play is not a distributed lock. For global quotas, you need a rate limiter or shared coordination mechanism. `run_once: true` is also not a system-wide API cap; in a play with `serial`, a `run_once` task can execute once per batch. If a global step is needed, consider a dedicated `hosts: localhost` play with appropriate idempotency.
 
-## 7. `loop`, `async` và concurrency
+## 7. `loop`, `async`, and concurrency
 
-`loop` lặp item theo task trên mỗi host; nó không mặc nhiên tạo worker riêng cho từng item.
+`loop` iterates items sequentially within a task on each host; it does not automatically spawn separate workers per item.
 
 ```yaml
 - name: Kiểm tra nhiều endpoint
@@ -297,9 +297,9 @@ Tuy vậy, một job CI khác vẫn có thể gọi cùng API; throttle trong pl
     - https://service-c.example.net/health
 ```
 
-Các item được xử lý theo thứ tự trên từng host. `forks` điều phối host, còn `throttle` giới hạn worker của task; chúng không tự làm ba item chạy song song.
+Items are processed sequentially on each host. `forks` orchestrates hosts and `throttle` limits task workers; neither makes the three items run in parallel.
 
-Ansible hỗ trợ task bất đồng bộ:
+Ansible supports asynchronous tasks:
 
 ```yaml
 - name: Chạy job build kéo dài
@@ -308,15 +308,15 @@ Ansible hỗ trợ task bất đồng bộ:
   poll: 10
 ```
 
-`async` đặt giới hạn thời gian tối đa cho job theo giây; `poll` đặt chu kỳ Ansible kiểm tra kết quả. Với `poll: 0`, Ansible khởi chạy job rồi tiếp tục mà không chờ kết quả ngay; sau đó cần lưu job ID và gọi `ansible.builtin.async_status` để kiểm tra và thu hồi kết quả. Async không tạo concurrency vô hạn; số job vẫn chịu giới hạn worker và tài nguyên hệ thống. Với task có tác dụng phụ, phải bảo đảm retry không tạo job trùng.
+`async` sets the maximum runtime limit for the job in seconds; `poll` sets how often Ansible checks for results. With `poll: 0`, Ansible launches the job and continues without waiting immediately; afterward, save the job ID and call `ansible.builtin.async_status` to check and collect results. Async does not grant infinite concurrency; jobs remain bounded by workers and system resources. For tasks with side effects, ensure retries do not spawn duplicate jobs.
 
-## 8. Ví dụ playbook: forks chung, throttle riêng
+## 8. Example playbook: global forks, per-task throttle
 
-Giả sử nhóm staging có nhiều host Linux:
-- Mức worker chung tối đa 12.
-- Cài package trên tối đa 4 host cùng lúc để bảo vệ mirror.
-- Gọi API đăng ký node trên tối đa 2 host cùng lúc.
-- Task cấu hình còn lại dùng giới hạn chung.
+Suppose a staging group has multiple Linux hosts:
+- Global worker limit of at most 12.
+- Install packages on at most 4 hosts at once to protect the mirror.
+- Call the node registration API on at most 2 hosts at once.
+- Remaining configuration tasks use the general limit.
 
 `ansible.cfg`:
 
@@ -374,111 +374,111 @@ forks = 12
         enabled: true
 ```
 
-Giải thích:
-- `forks = 12` đặt worker chung cho lượt chạy.
-- `serial: 8` tạo batch tối đa tám host.
-- Task package `throttle: 4` giới hạn bốn host đồng thời.
-- API task `throttle: 2` giới hạn hai invocation đồng thời; thực thi tại control node nhưng gắn với host gốc.
-- Task file/service không có throttle riêng, nhưng vẫn chịu forks và serial.
+Explanation:
+- `forks = 12` sets the global worker cap for the run.
+- `serial: 8` creates batches of up to eight hosts.
+- The package task's `throttle: 4` limits it to four concurrent hosts.
+- The API task's `throttle: 2` limits it to two concurrent invocations; it executes on the control node while remaining tied to each original host.
+- The file/service tasks have no separate `throttle`, though they remain bounded by `forks` and `serial`.
 
-Vì batch chỉ có tám host, `serial` giới hạn các task thông thường ở tối đa tám host; hai task có điểm nóng được giới hạn thấp hơn. Đây là ví dụ cấu trúc, không phải playbook production sẵn sàng. API cần xác thực an toàn, idempotency, timeout/backoff và xử lý 429; package cần repository phù hợp; service catalog phải tồn tại. Không in token ra output và dùng Vault/secret manager cùng `no_log` phù hợp.
+Because each batch has only eight hosts, `serial` caps standard tasks at up to eight hosts; the two hotspot tasks are capped lower. This is a structural example, not a production-ready playbook. The API needs secure authentication, idempotency, timeouts/backoff, and 429 handling; packages need valid repositories; the `catalog` service must exist. Do not print tokens to output, and use Vault/secret managers along with `no_log` appropriately.
 
-## 9. Đo lường và điều chỉnh thay vì đoán
+## 9. Measure and adjust instead of guessing
 
-Một cấu hình tốt cần dựa trên dữ liệu workload.
+A sound configuration should be grounded in workload data.
 
-### Bước 1: Ghi baseline
+### Step 1: Record a baseline
 
-Theo dõi:
-- Tổng thời gian chạy.
-- CPU/RAM control node và managed nodes.
-- Số kết nối SSH đồng thời.
-- Latency, timeout, HTTP 429/503 của API.
-- Repository throughput, transaction time và lỗi lock.
-- Database active connections, lock waits và query latency.
-- Network throughput, disk I/O, queue depth.
-- Số host/task failed hoặc unreachable.
+Monitor:
+- Total runtime.
+- Control node and managed node CPU/RAM.
+- Concurrent SSH connections.
+- API latency, timeouts, and HTTP 429/503 responses.
+- Repository throughput, transaction times, and lock errors.
+- Database active connections, lock waits, and query latency.
+- Network throughput, disk I/O, and queue depth.
+- Failed or unreachable host/task counts.
 
-### Bước 2: Thay một giới hạn tại một thời điểm
+### Step 2: Change one limit at a time
 
-1. Chạy với forks 5, throttle mặc định; ghi baseline.
-2. Tăng forks lên 8, giữ các yếu tố khác.
-3. Nếu control node ổn nhưng API trả 429, đặt throttle task API thấp hơn.
-4. Nếu repository chịu tải tốt, thử tăng throttle package.
-5. Kiểm tra throughput có cải thiện và dịch vụ dùng chung có ổn định không.
+1. Run with `forks` at 5 and default `throttle`; record baseline.
+2. Increase `forks` to 8 while keeping other factors constant.
+3. If the control node is healthy but the API returns 429, set a lower `throttle` on the API task.
+4. If the repository handles the load well, test increasing package `throttle`.
+5. Check whether throughput improved and shared services remained stable.
 
-Đổi nhiều tham số cùng lúc làm khó xác định nguyên nhân. Ghi lại cấu hình đã đo để có thể quay về mức ổn định.
+Changing multiple parameters simultaneously makes root-cause analysis difficult. Document measured configurations so you can revert to a stable level.
 
-### Bước 3: Dừng tăng khi xuất hiện dấu hiệu bão hòa
+### Step 3: Stop increasing when saturation signals appear
 
-- Throughput không tăng hoặc giảm khi tăng worker.
-- CPU gần bão hòa, memory pressure/swap tăng.
-- Request latency, timeout hoặc 429 tăng.
-- Repository/mirror phát sinh 5xx hoặc lock contention.
-- Database hết connection hoặc lock waits kéo dài.
-- Host mất kết nối hoặc health dịch vụ xấu đi.
+- Throughput stops improving or drops as workers increase.
+- CPU nears saturation, or memory pressure/swap climbs.
+- Request latency, timeouts, or 429s increase.
+- Repositories/mirrors emit 5xx errors or lock contention.
+- Databases run out of connections or experience prolonged lock waits.
+- Hosts lose connectivity or service health degrades.
 
-Khi thấy các dấu hiệu này, giảm concurrency và điều tra bottleneck. Retry quá nhiều có thể tạo retry storm.
+When these signs appear, lower concurrency and investigate the bottleneck. Excessive retries can trigger a retry storm.
 
-Biểu mẫu ghi kết quả:
+Measurement template:
 
-| Lần đo | Forks | Throttle API | Throttle package | Thời gian | Lỗi/latency | Kết luận |
+| Trial | Forks | API Throttle | Package Throttle | Duration | Errors/latency | Conclusion |
 | --- | ---: | ---: | ---: | --- | --- | --- |
-| Baseline | 5 | — | — | Điền số đo | Điền số đo | Điểm tham chiếu |
-| Thử 1 | 8 | — | — | Điền số đo | Điền số đo | Tác động của worker |
-| Thử 2 | 8 | 2 | — | Điền số đo | Điền số đo | API ổn định hơn? |
-| Thử 3 | 8 | 2 | 4 | Điền số đo | Điền số đo | Mirror chịu tải? |
+| Baseline | 5 | — | — | Fill measurement | Fill measurement | Reference point |
+| Test 1 | 8 | — | — | Fill measurement | Fill measurement | Worker impact |
+| Test 2 | 8 | 2 | — | Fill measurement | Fill measurement | API more stable? |
+| Test 3 | 8 | 2 | 4 | Fill measurement | Fill measurement | Mirror handles load? |
 
-Đây là biểu mẫu, không phải kết quả benchmark đã đo. Không lấy số ví dụ làm cam kết capacity.
+This is a recording template, not measured benchmark results. Do not treat example numbers as capacity guarantees.
 
-## 10. Kiểm soát an toàn trước khi chạy nhiều worker
+## 10. Safety checks before running many workers
 
-Trước khi tăng concurrency, kiểm tra:
+Before raising concurrency, verify:
 
-1. **Inventory:** đúng host, group và môi trường chưa? Inventory động có thể thay đổi số host giữa các lượt.
-2. **Quyền và credential:** nhiều worker có thể cùng dùng token; phạm vi và quota phải rõ.
-3. **Idempotence:** task có thể chạy lại mà không tạo bản ghi hoặc tài nguyên trùng không?
-4. **Tài nguyên dùng chung:** nhiều host có cùng ghi database, file, API record hoặc storage path không?
-5. **Locking:** backend có khóa? Throttle không phải distributed lock.
-6. **Timeout/retry:** có backoff không? Tránh retry đồng loạt sau timeout.
-7. **Failure policy:** có nên dùng `any_errors_fatal`, `max_fail_percentage` hoặc `serial` để dừng đợt?
-8. **Observability:** metric/log có đủ nhưng không làm lộ secret không?
-9. **Rollback:** nếu batch đầu thất bại hoặc thay đổi một phần, khôi phục thế nào?
-10. **Canary:** đã thử trên nhóm nhỏ trước khi mở rộng chưa?
+1. **Inventory:** are the hosts, groups, and environment accurate? Dynamic inventories can change host counts between runs.
+2. **Permissions and credentials:** multiple workers may share a token; scopes and quotas must be clear.
+3. **Idempotence:** can tasks re-run without creating duplicate records or resources?
+4. **Shared resources:** are multiple hosts writing to the same database, file, API record, or storage path?
+5. **Locking:** does the backend lock properly? `throttle` is not a distributed lock.
+6. **Timeouts/retries:** is backoff configured? Avoid simultaneous retries after timeouts.
+7. **Failure policy:** should `any_errors_fatal`, `max_fail_percentage`, or `serial` be used to halt waves?
+8. **Observability:** are metrics/logs sufficient without exposing secrets?
+9. **Rollback:** if the first batch fails or leaves partial changes, how do you recover?
+10. **Canary:** was it tested on a small group before scaling out?
 
-`throttle` giới hạn thực thi trong một playbook, không phải khóa toàn hệ thống. Nếu hai pipeline chạy cùng lúc, mỗi pipeline đều có thể cho phép hai task API đồng thời; tổng số invocation có thể là bốn hoặc nhiều hơn. Quota toàn cục cần điều phối ở API/job queue hoặc từ phía dịch vụ.
+`throttle` caps execution within a single playbook, not system-wide locking. If two pipelines run concurrently, each may permit two concurrent API tasks, yielding four or more total invocations. Global quotas require coordination at the API/job queue or service layer.
 
-### Kết hợp `--limit` và `serial`
+### Combining `--limit` and `serial`
 
 ```bash
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/configure-app.yml --limit app01 --check --diff
 ```
 
-`--limit` thu hẹp tập host đã chọn; `serial` chia tập đó thành batch; `forks` và `throttle` giới hạn worker thực thi. Bốn cơ chế không thay thế nhau. `--check` chỉ mô phỏng trong phạm vi module hỗ trợ; `--diff` có thể lộ dữ liệu nhạy cảm nếu template chứa secret.
+`--limit` narrows the selected host set; `serial` splits that set into batches; `forks` and `throttle` cap executing workers. These four mechanisms do not replace one another. `--check` only simulates within module-supported bounds; `--diff` can expose sensitive data if templates contain secrets.
 
-## 11. Lỗi thường gặp
+## 11. Common errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Tăng forks nhưng playbook không nhanh hơn | Bottleneck nằm ở API, DB, repository hoặc network | Đo bottleneck trước khi tăng worker |
-| API trả HTTP 429 | Quá nhiều request hoặc vượt quota | Throttle, backoff và quản lý quota |
-| `throttle: 5` nhưng chỉ thấy hai worker | Forks thấp, serial nhỏ, ít host hoặc task đang chờ | Kiểm tra tất cả giới hạn |
-| `throttle: 20` nhưng chỉ chạy tám host | `serial: 8` hoặc `forks: 8` đang giới hạn | Tính concurrency thực tế |
-| Package task chậm dù control node rảnh | Mirror hoặc disk I/O là bottleneck | Giảm/tối ưu throttle, mirror/cache |
-| Migration chạy nhiều lần trên database dùng chung | Task được thực hiện trên từng host | Điều phối một lần, khóa migration |
-| Delegated API call vẫn phát sinh nhiều request | Delegation không bỏ fan-out theo host gốc | Throttle task hoặc play localhost riêng |
-| `run_once` lặp ở batch sau | Có `serial`; run_once có thể theo batch | Tách bước toàn cục sang play riêng |
-| API vẫn vượt quota dù throttle nhỏ | Job khác cùng gọi API hoặc một invocation tạo nhiều request | Rate limiter ở tầng dịch vụ |
-| Tăng throttle làm lỗi SSH | Bastion/SSH server chịu nhiều session | Giảm worker hoặc tăng capacity có kiểm soát |
-| Retry làm quá tải nặng hơn | Retry đồng loạt, thiếu backoff | Giới hạn retry và backoff |
-| Nghĩ throttle chia concurrency theo item | Loop xử lý item theo task trên mỗi host | Phân biệt concurrency host và item |
+| Raising `forks` does not speed up the playbook | Bottleneck is in API, DB, repository, or network | Measure bottlenecks before adding workers |
+| API returns HTTP 429 | Too many requests or quota exceeded | Throttle, backoff, and quota management |
+| `throttle: 5` but only two workers appear | Low `forks`, small `serial`, few hosts, or waiting tasks | Inspect all active limits |
+| `throttle: 20` but only eight hosts run | `serial: 8` or `forks: 8` is constraining | Calculate effective concurrency |
+| Package task is slow despite idle control node | Mirror or disk I/O is the bottleneck | Lower/tune `throttle`, use mirror/cache |
+| Migration runs multiple times on shared database | Task executes per host | Orchestrate once and enforce migration locks |
+| Delegated API call still generates many requests | Delegation does not remove per-original-host fan-out | Throttle the task or use a separate `localhost` play |
+| `run_once` repeats in later batches | `serial` is set; `run_once` can execute per batch | Move global steps to a separate play |
+| API still exceeds quota despite small `throttle` | Other jobs call the API or one invocation sends multiple requests | Rate-limit at the service layer |
+| Raising `throttle` causes SSH errors | Bastion/SSH server faces too many sessions | Lower workers or scale capacity carefully |
+| Retries worsen overload | Simultaneous retries without backoff | Cap retries and add backoff |
+| Assuming `throttle` parallelizes per loop item | Loops process items per task on each host | Distinguish host concurrency from item loops |
 
-## 12. Bài thực hành và câu hỏi tự kiểm tra
+## 12. Practice exercises and self-check questions
 
-### Bài thực hành 1: quan sát forks
+### Practice 1: observing forks
 
-Dùng inventory lab gồm 10 host thử nghiệm với task `debug` hoặc task đọc nhẹ. Chạy lần lượt:
+Use a lab inventory of 10 test hosts with `debug` or lightweight read tasks. Run sequentially:
 
 ```bash
 ansible-playbook -i inventories/lab/hosts.yml \
@@ -491,58 +491,58 @@ ansible-playbook -i inventories/lab/hosts.yml \
   playbooks/inspect.yml --forks 10
 ```
 
-Ghi lại thời gian, CPU/RAM và số connection. Với task rất nhẹ, chênh lệch có thể nhỏ; mục tiêu là hiểu worker limit.
+Record duration, CPU/RAM, and connection counts. With very lightweight tasks, differences may be minor; the objective is understanding worker limits.
 
-### Bài thực hành 2: throttle riêng một task
+### Practice 2: throttling a single task
 
-1. Giữ `forks = 8`.
-2. Tạo task đọc trạng thái trên 10 host.
-3. Thêm `throttle: 2`.
-4. So sánh với task không throttle.
-5. Đặt `serial: 4` và dự đoán mức đồng thời tối đa.
-6. Quan sát giới hạn nào đang chi phối.
+1. Keep `forks = 8`.
+2. Create a status-reading task across 10 hosts.
+3. Add `throttle: 2`.
+4. Compare against an unthrottled task.
+5. Set `serial: 4` and predict maximum concurrency.
+6. Observe which limit dominates.
 
-Không tạo tải lên database/API/repository thật cho bài tập.
+Do not generate load against real databases/APIs/repositories for this exercise.
 
-### Bài thực hành 3: điều phối theo loại tài nguyên
+### Practice 3: orchestrating by resource type
 
-Thiết kế playbook giả lập ba nhóm task: cài package với throttle 4; gọi API đọc với throttle 2; tạo cấu hình local trên từng host không có throttle riêng. Giải thích lý do chọn các giới hạn, thêm log thời gian và ghi baseline. Khi chuyển sang staging, phải xác nhận quota, phạm vi host và phương án khôi phục.
+Design a playbook simulating three task groups: package installation with `throttle: 4`; read-only API call with `throttle: 2`; local config generation on each host without a dedicated throttle. Explain why each limit was chosen, add timestamps, and record a baseline. When moving to staging, confirm quotas, host scope, and recovery plans.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**1. `forks` điều khiển điều gì?**  
-Giới hạn số worker Ansible xử lý host đồng thời ở cấp lượt chạy.
+**1. What does `forks` control?**  
+It limits how many Ansible workers process hosts concurrently at the run level.
 
-**2. `throttle` điều khiển điều gì?**  
-Giới hạn số worker đồng thời thực hiện task hoặc block cụ thể; nó chỉ giảm mức song song được phép bởi các giới hạn cấp cao hơn.
+**2. What does `throttle` control?**  
+It limits how many concurrent workers execute a specific task or block; it only reduces parallelism allowed by higher-level caps.
 
-**3. `throttle: 2` có nghĩa toàn bộ play chỉ chạy hai host không?**  
-Không. Nó chỉ áp dụng ở task/block được khai báo; task khác vẫn có thể dùng worker theo giới hạn chung.
+**3. Does `throttle: 2` mean the entire play only runs on two hosts?**  
+No. It applies only to the task/block where it is declared; other tasks can still use workers up to general limits.
 
-**4. Với `forks = 20`, `serial = 5` và `throttle = 2`, task bị throttle có thể chạy tối đa bao nhiêu host cùng lúc?**  
-Tối đa hai host. Task không có throttle riêng bị giới hạn bởi batch năm host.
+**4. With `forks = 20`, `serial = 5`, and `throttle = 2`, at most how many hosts can the throttled task run on simultaneously?**  
+At most two hosts. Tasks without a separate throttle are limited by the five-host batch.
 
-**5. Tăng forks có giải quyết API rate limit không?**  
-Không. Nó có thể làm số invocation đồng thời tăng. Hãy throttle task API, backoff và quản lý quota.
+**5. Does raising `forks` solve an API rate limit?**  
+No. It can increase concurrent invocations. Throttle the API task, add backoff, and manage quotas.
 
-**6. `delegate_to: localhost` có nghĩa API chỉ được gọi một lần không?**  
-Không. Task vẫn có thể phát sinh theo từng host gốc; cần throttle hoặc play điều phối riêng.
+**6. Does `delegate_to: localhost` mean an API is called only once?**  
+No. The task can still run once per original host; you need `throttle` or a separate orchestration play.
 
-**7. `loop` có chạy từng item song song theo forks không?**  
-Không mặc định. Loop xử lý item trên mỗi host; forks điều phối host.
+**7. Does `loop` run each item in parallel according to `forks`?**  
+Not by default. Loops process items per host; `forks` orchestrates hosts.
 
-**8. `serial` và `throttle` khác nhau thế nào?**  
-Serial chia host thành batch cho play; throttle giới hạn concurrency của task/block.
+**8. How do `serial` and `throttle` differ?**  
+`serial` divides hosts into play batches; `throttle` limits concurrency for a task or block.
 
-**9. Throttle migration xuống 1 có đảm bảo migration chỉ chạy một lần toàn hệ thống không?**  
-Không. Task có thể chạy tuần tự trên từng host; cần bước điều phối một lần hoặc migration lock.
+**9. Does throttling a migration down to 1 guarantee it runs only once system-wide?**  
+No. The task can still run sequentially on every host; you need a one-time orchestration step or a migration lock.
 
-**10. Làm thế nào chọn forks/throttle phù hợp?**  
-Bắt đầu từ mức an toàn, đo throughput, latency, lỗi và tài nguyên control node/backend; điều chỉnh từng bước theo metric.
+**10. How do you choose appropriate `forks`/`throttle` values?**  
+Start from a safe baseline, measure throughput, latency, errors, and control-node/backend resources; tune incrementally based on metrics.
 
-Điều phối concurrency trong Ansible không phải cuộc thi đặt số worker cao nhất. **`forks` thiết lập nhịp chung cho lượt chạy, `throttle` bảo vệ task có điểm nghẽn, `serial` giới hạn batch host và `strategy` xác định nhịp tiến qua task.** Chọn từng giới hạn theo tài nguyên thực sự bị tiêu thụ, thử trên môi trường kiểm soát và quan sát hệ thống trước khi mở rộng. Cách làm này giúp playbook đạt throughput phù hợp mà vẫn giữ được tính nhất quán, kiểm soát lỗi và độ ổn định của hạ tầng.
+Concurrency orchestration in Ansible is not a contest to set the highest worker count. **`forks` sets the run's overall pace, `throttle` protects bottlenecked tasks, `serial` limits host batches, and `strategy` defines task progression cadence.** Pick each limit according to the resource actually consumed, test in a controlled environment, and observe the system before scaling out. This approach helps playbooks achieve solid throughput while preserving consistency, error control, and infrastructure stability.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Ansible — Controlling playbook execution: strategies and more](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_strategies.html)
 - [Ansible — Configuration settings: DEFAULT_FORKS](https://docs.ansible.com/projects/ansible/latest/reference_appendices/config.html#default-forks)

@@ -1,26 +1,26 @@
-# Tra cứu thuộc tính cơ bản, thuộc tính đơn và tập hợp trong JPA Metamodel
+# Querying Basic, Singular, and Collection Attributes in the JPA Metamodel
 
-Trong Java Persistence API (JPA), một entity không chỉ là lớp Java được gắn `@Entity`. Đối với persistence provider, entity còn có một **mô hình metadata**: thuộc tính nào được persistence quản lý, kiểu Java là gì, thuộc tính đó là giá trị cơ bản, embedded object, quan hệ một-một, quan hệ nhiều-một hay collection, và những thông tin cấu trúc có thể dùng để xây Criteria Query.
+In the Java Persistence API (JPA), an entity is not just a Java class annotated with `@Entity`. To the persistence provider, an entity also has a **metadata model**: which attributes are managed by persistence, what their Java types are, whether an attribute is a basic value, an embedded object, a one-to-one relationship, a many-to-one relationship, or a collection, and structural details that can be used to build a Criteria Query.
 
-Jakarta Persistence cung cấp **Metamodel API** trong package `jakarta.persistence.metamodel` để ứng dụng tra cứu mô hình này một cách chuẩn hóa. Ví dụ, từ `PurchaseOrder.class`, ta có thể xác định:
+Jakarta Persistence provides the **Metamodel API** in the `jakarta.persistence.metamodel` package so applications can look up this model in a standardized way. For example, from `PurchaseOrder.class`, we can determine:
 
-- `id` là thuộc tính đơn, đồng thời là khóa chính và có persistent kind `BASIC`.
-- `version` là thuộc tính đơn, versioned field.
-- `customer` là thuộc tính đơn, nhưng là quan hệ `MANY_TO_ONE`, **không phải** thuộc tính basic.
-- `shippingAddress` là thuộc tính đơn, mapping `EMBEDDED`.
-- `lines` là `List<OrderLine>` và được mô tả bởi `ListAttribute`.
-- `labels` là `Set<String>` của `@ElementCollection`, được mô tả bởi `SetAttribute`.
-- `notes` là `Map<String,String>` của `@ElementCollection`, được mô tả bởi `MapAttribute`.
+- `id` is a singular attribute, also a primary key, with persistent kind `BASIC`.
+- `version` is a singular attribute, a versioned field.
+- `customer` is a singular attribute, yet a `MANY_TO_ONE` relationship, **not** a basic attribute.
+- `shippingAddress` is a singular attribute with `EMBEDDED` mapping.
+- `lines` is a `List<OrderLine>` and is described by `ListAttribute`.
+- `labels` is a `Set<String>` of `@ElementCollection`, described by `SetAttribute`.
+- `notes` is a `Map<String, String>` of `@ElementCollection`, described by `MapAttribute`.
 
-Sự phân biệt này quan trọng khi viết trình tạo truy vấn động, generic repository, công cụ kiểm tra mappings, bộ dựng biểu mẫu, API tìm kiếm hoặc công cụ thống kê các entities mà không phải tự quét annotations bằng reflection.
+This distinction matters when writing dynamic query builders, generic repositories, mapping inspection tools, form builders, search APIs, or entity statistics tools without manually scanning annotations via reflection.
 
-Bài học tập trung vào **tra cứu thuộc tính cơ bản, thuộc tính đơn và tập hợp** trong ngữ cảnh chương *Siêu dữ liệu và lược đồ*. Nội dung bao gồm cấu trúc runtime metamodel, các interface `Attribute`, `SingularAttribute`, `PluralAttribute`, các lớp con `CollectionAttribute`, `SetAttribute`, `ListAttribute`, `MapAttribute`, các cách gọi `getAttribute`/`getSingularAttribute`/`getPluralAttribute`/`getList`/`getSet`/`getMap`, ví dụ Criteria API, static metamodel và giới hạn khi dùng metadata để suy ra database schema.
+This lesson focuses on **querying basic, singular, and collection attributes** in the context of the *Metadata and Schemas* chapter. It covers the runtime metamodel structure, the `Attribute`, `SingularAttribute`, and `PluralAttribute` interfaces, the subtypes `CollectionAttribute`, `SetAttribute`, `ListAttribute`, and `MapAttribute`, calling `getAttribute`/`getSingularAttribute`/`getPluralAttribute`/`getList`/`getSet`/`getMap`, Criteria API examples, the static metamodel, and limitations when using metadata to infer the database schema.
 
 ---
 
-## 1. Metamodel là gì, và tại sao cần đến nó?
+## 1. What is the Metamodel, and why is it needed?
 
-Giả sử có class:
+Suppose we have a class:
 
 ```java
 @Entity
@@ -36,9 +36,9 @@ public class Customer {
 }
 ```
 
-Ta có thể dùng Java reflection để nhìn thấy ba fields. Nhưng reflection thuần không tự cho biết `orders` được provider ánh xạ như một `ONE_TO_MANY`, `displayName` là basic persistent field, hoặc Java member nào thực sự được chọn theo JPA field/property access strategy.
+We can use Java reflection to see three fields. However, plain reflection does not automatically tell you that `orders` is mapped by the provider as a `ONE_TO_MANY`, that `displayName` is a basic persistent field, or which Java member is actually chosen according to the JPA field/property access strategy.
 
-JPA Metamodel mô tả **mô hình persistent đã được provider nhận diện** sau khi xử lý annotations, XML mappings và những quy tắc ánh xạ liên quan.
+The JPA Metamodel describes **the persistent model recognized by the provider** after processing annotations, XML mappings, and related mapping rules.
 
 ```java
 Metamodel metamodel = em.getMetamodel();
@@ -47,38 +47,38 @@ EntityType<Customer> customerType =
     metamodel.entity(Customer.class);
 ```
 
-Từ `customerType`, ứng dụng có thể liệt kê hoặc tra cứu các thuộc tính đã được provider quản lý.
+From `customerType`, the application can list or look up the attributes managed by the provider.
 
-### 1.1. Runtime metamodel khác Java reflection
+### 1.1. Runtime metamodel differs from Java reflection
 
-- **Reflection** nhìn vào lớp Java: fields, methods, generic declarations và annotations.
-- **JPA Metamodel** nhìn vào các thuộc tính persistent thực tế theo model của JPA provider.
-- **JDBC DatabaseMetaData** nhìn vào database đang kết nối: tables, columns, keys, indexes và cấu trúc vật lý.
+- **Reflection** looks at the Java class: fields, methods, generic declarations, and annotations.
+- **JPA Metamodel** looks at the actual persistent attributes according to the JPA provider's model.
+- **JDBC DatabaseMetaData** looks at the connected database: tables, columns, keys, indexes, and physical structures.
 
-Ba nguồn này trả lời những câu hỏi khác nhau và không thay thế nhau.
+These three sources answer different questions and do not replace each other.
 
-### 1.2. Metamodel không đồng nghĩa database schema
+### 1.2. Metamodel is not synonymous with the database schema
 
-`Attribute.getName()` cung cấp tên **persistent attribute** trong Java model, không phải tên cột SQL sau khi áp dụng `@Column`, naming strategy, XML override hoặc inheritance mapping.
+`Attribute.getName()` provides the name of the **persistent attribute** in the Java model, not the SQL column name after applying `@Column`, naming strategies, XML overrides, or inheritance mappings.
 
-Ví dụ:
+For example:
 
 ```java
 @Column(name = "display_name")
 private String displayName;
 ```
 
-Metamodel attribute name là `"displayName"`, còn physical column có thể là `display_name`. Không được giả định `getName()` chính là tên cột SQL.
+The metamodel attribute name is `"displayName"`, while the physical column may be `display_name`. Never assume `getName()` is the SQL column name.
 
-### 1.3. Metamodel không tự tạo hay sửa schema
+### 1.3. Metamodel does not create or alter schemas itself
 
-Metamodel phục vụ introspection và type-safe query construction. Nó không phải công cụ migration thay cho Flyway, Liquibase, database DDL hay các schema management features của provider.
+The Metamodel serves introspection and type-safe query construction. It is not a migration tool replacing Flyway, Liquibase, database DDL, or provider schema management features.
 
 ---
 
-## 2. Các interface quan trọng trong Metamodel API
+## 2. Key interfaces in the Metamodel API
 
-Sơ đồ khái quát:
+Overview diagram:
 
 ```text
 jakarta.persistence.metamodel.Metamodel
@@ -87,7 +87,7 @@ jakarta.persistence.metamodel.Metamodel
     +-- EmbeddableType<X>
     +-- MappedSuperclassType<X>
     |
-    +-- Các ManagedType<X> được tra cứu
+    +-- Queried ManagedType<X> instances
             |
             +-- Attribute<X,Y>
                  |
@@ -101,23 +101,23 @@ jakarta.persistence.metamodel.Metamodel
                        +-- MapAttribute<X,K,V>
 ```
 
-Sơ đồ thể hiện quan hệ khái niệm; trong API, `EntityType`, `EmbeddableType` và `MappedSuperclassType` kế thừa nhánh `ManagedType`, còn các attribute interfaces có generic parameters riêng.
+The diagram shows conceptual relationships; in the API, `EntityType`, `EmbeddableType`, and `MappedSuperclassType` extend the `ManagedType` branch, while the attribute interfaces have their own generic parameters.
 
 ### 2.1. Metamodel
 
-Điểm vào:
+Entry point:
 
 ```java
 Metamodel mm = em.getMetamodel();
 ```
 
-Hoặc:
+Or:
 
 ```java
 Metamodel mm = emf.getMetamodel();
 ```
 
-Các phương thức hay dùng:
+Commonly used methods:
 
 ```java
 mm.getEntities();
@@ -129,11 +129,11 @@ mm.embeddable(Address.class);
 mm.managedType(PurchaseOrder.class);
 ```
 
-`entity()` dùng khi lớp đó được ánh xạ là entity. `embeddable()` dùng cho `@Embeddable`. `managedType()` bao quát các JPA managed types được hỗ trợ.
+`entity()` is used when the class is mapped as an entity. `embeddable()` is used for `@Embeddable`. `managedType()` covers supported JPA managed types.
 
 ### 2.2. Type<X>
 
-`Type<X>` biểu diễn thông tin kiểu theo JPA:
+`Type<X>` represents JPA type information:
 
 ```java
 Class<?> javaType = type.getJavaType();
@@ -142,30 +142,30 @@ Type.PersistenceType kind =
     type.getPersistenceType();
 ```
 
-`PersistenceType` có các nhóm như `BASIC`, `ENTITY`, `EMBEDDABLE`, `MAPPED_SUPERCLASS`.
+`PersistenceType` has kinds such as `BASIC`, `ENTITY`, `EMBEDDABLE`, and `MAPPED_SUPERCLASS`.
 
-Đây là **kind của một JPA type**, khác với `Attribute.PersistentAttributeType`, vốn mô tả cách **thuộc tính** được ánh xạ.
+This is the **kind of a JPA type**, distinct from `Attribute.PersistentAttributeType`, which describes how an **attribute** is mapped.
 
 ### 2.3. ManagedType<X>
 
-`ManagedType` cung cấp các phương thức liệt kê và lấy persistent attributes, bao gồm thuộc tính kế thừa hoặc chỉ thuộc tính khai báo trực tiếp.
+`ManagedType` provides methods to list and retrieve persistent attributes, including inherited attributes or only directly declared attributes.
 
 ### 2.4. Attribute<X,Y>
 
-`Attribute` mô tả một persistent attribute của managed type `X`, với Java value type `Y`.
+`Attribute` describes a persistent attribute of managed type `X`, with Java value type `Y`.
 
-### 2.5. SingularAttribute và PluralAttribute
+### 2.5. SingularAttribute and PluralAttribute
 
-- `SingularAttribute<X,T>`: thuộc tính **đơn trị**, có value type `T`.
-- `PluralAttribute<X,C,E>`: thuộc tính **tập hợp**, với Java container type `C` và element type `E`.
+- `SingularAttribute<X,T>`: a **single-valued** attribute, with value type `T`.
+- `PluralAttribute<X,C,E>`: a **collection-valued** attribute, with Java container type `C` and element type `E`.
 
-Không có nguyên tắc “singular = basic”. Một quan hệ `@ManyToOne` vẫn là `SingularAttribute`, còn `@ElementCollection` có thể chứa **basic elements** nhưng là `PluralAttribute`.
+There is no rule that "singular = basic." A `@ManyToOne` relationship is still a `SingularAttribute`, whereas an `@ElementCollection` can contain **basic elements** yet is a `PluralAttribute`.
 
 ---
 
-## 3. Mô hình entity mẫu để thực hành
+## 3. Sample entity model for practice
 
-Để minh họa các kiểu metadata, dùng một mô hình đơn hàng đơn giản với khách hàng, dòng đơn hàng, địa chỉ giao hàng và collection values.
+To illustrate the metadata kinds, we use a simple order model with customers, order lines, shipping address, and collection values.
 
 ### 3.1. Mapped superclass: Auditable
 
@@ -190,7 +190,7 @@ public abstract class Auditable {
 }
 ```
 
-`createdAt` và `updatedAt` là các persistent attributes kế thừa bởi entity con. Điều này giúp phân biệt `getAttributes()` với `getDeclaredAttributes()` ở phần sau.
+`createdAt` and `updatedAt` are persistent attributes inherited by child entities. This helps distinguish `getAttributes()` from `getDeclaredAttributes()` later on.
 
 ### 3.2. Embeddable: Address
 
@@ -217,7 +217,7 @@ public class Address {
 }
 ```
 
-Khi một entity dùng `@Embedded Address`, thuộc tính Address là **singular**, nhưng persistent attribute type là `EMBEDDED`, không phải `BASIC`.
+When an entity uses `@Embedded Address`, the Address attribute is **singular**, but its persistent attribute type is `EMBEDDED`, not `BASIC`.
 
 ### 3.3. Customer
 
@@ -247,7 +247,7 @@ public class Customer {
 }
 ```
 
-`displayName` là basic singular. `orders` là plural one-to-many association.
+`displayName` is basic singular. `orders` is a plural one-to-many association.
 
 ### 3.4. PurchaseOrder
 
@@ -335,13 +335,13 @@ public class OrderLine {
 }
 ```
 
-Mô hình này cung cấp đủ các ví dụ về basic attribute, embedded, to-one, to-many, Set, List, Map và inherited attributes.
+This model provides enough examples of basic attributes, embedded objects, to-one, to-many, Set, List, Map, and inherited attributes.
 
 ---
 
-## 4. Bảng kỳ vọng metadata cho PurchaseOrder
+## 4. Expected metadata table for PurchaseOrder
 
-| Tên thuộc tính | Java type | Singular hay Plural? | Persistent attribute type |
+| Attribute name | Java type | Singular or Plural? | Persistent attribute type |
 |---|---|---|---|
 | `id` | `Long` | Singular | `BASIC` |
 | `version` | `long` | Singular | `BASIC` |
@@ -353,15 +353,15 @@ Mô hình này cung cấp đủ các ví dụ về basic attribute, embedded, to
 | `notes` | `Map<String,String>` | Plural/Map | `ELEMENT_COLLECTION` |
 | `createdAt` | `Instant` | Singular, inherited | `BASIC` |
 | `updatedAt` | `Instant` | Singular, inherited | `BASIC` |
-| `viewOnlySummary` | `String` | Không thuộc persistent metamodel | `@Transient` |
+| `viewOnlySummary` | `String` | Not in persistent metamodel | `@Transient` |
 
-Một điểm cần nhấn mạnh: `@Transient` không phải `BASIC` hay `SingularAttribute` persistent chỉ vì nó là một String field. Metamodel liệt kê **persistent attributes**, không phải mọi Java fields.
+A point worth emphasizing: `@Transient` is not a persistent `BASIC` or `SingularAttribute` merely because it is a String field. The Metamodel lists **persistent attributes**, not all Java fields.
 
 ---
 
-## 5. Lấy Metamodel từ EntityManager và EntityManagerFactory
+## 5. Obtaining the Metamodel from EntityManager and EntityManagerFactory
 
-Trong một service:
+Inside a service:
 
 ```java
 @PersistenceContext
@@ -375,7 +375,7 @@ public void inspect() {
 }
 ```
 
-Nếu ứng dụng có `EntityManagerFactory`:
+If the application has an `EntityManagerFactory`:
 
 ```java
 EntityManagerFactory emf = ...;
@@ -383,25 +383,25 @@ EntityManagerFactory emf = ...;
 Metamodel metamodel = emf.getMetamodel();
 ```
 
-### 5.1. Khác nhau về vòng đời
+### 5.1. Lifecycle differences
 
-`EntityManager` gắn với persistence context và không thread-safe. `EntityManagerFactory` dùng để tạo EntityManager và cung cấp mô hình metadata cho persistence unit; việc introspection có thể tổ chức tại startup thay vì mở transaction chỉ để xem tên attributes.
+`EntityManager` is tied to a persistence context and is not thread-safe. `EntityManagerFactory` is used to create EntityManagers and provides the metadata model for the persistence unit; introspection can be performed at startup rather than opening a transaction just to read attribute names.
 
-### 5.2. Không cần query một row trong DB để tìm metadata
+### 5.2. No need to query a DB row to inspect metadata
 
-Tra cứu metamodel không có nghĩa phải thực hiện `SELECT` trên bảng PurchaseOrder. Provider đã nhận biết mappings trong quá trình bootstrap.
+Looking up the metamodel does not require executing a `SELECT` on the PurchaseOrder table. The provider has already resolved mappings during bootstrap.
 
-### 5.3. Provider có thể xây metadata theo cách riêng
+### 5.3. Providers may construct metadata in their own way
 
-Một số provider tạo metadata khi EntityManagerFactory khởi tạo; có lazy initialization hoặc generated-model integration riêng. Nhưng code dùng JPA metamodel API không nên phụ thuộc vendor-specific internal descriptor classes.
+Some providers build metadata when EntityManagerFactory initializes; others may have lazy initialization or generated-model integration. However, code using the JPA metamodel API should not depend on vendor-specific internal descriptor classes.
 
-### 5.4. Metamodel theo persistence unit
+### 5.4. Metamodel per persistence unit
 
-Nếu ứng dụng có nhiều persistence units, mỗi `EntityManagerFactory` có model của riêng nó. Không mặc định entity cùng Java class trong hai persistence units có mappings/cache/attributes hoàn toàn giống nhau.
+If an application has multiple persistence units, each `EntityManagerFactory` has its own model. Do not assume an entity with the same Java class in two persistence units has identical mappings/cache/attributes.
 
 ---
 
-## 6. Liệt kê tất cả managed types
+## 6. Listing all managed types
 
 ```java
 Metamodel mm = emf.getMetamodel();
@@ -413,7 +413,7 @@ for (ManagedType<?> type : mm.getManagedTypes()) {
 }
 ```
 
-Bạn có thể giới hạn theo nhóm:
+You can narrow by category:
 
 ```java
 for (EntityType<?> entity : mm.getEntities()) {
@@ -424,7 +424,7 @@ for (EntityType<?> entity : mm.getEntities()) {
 }
 ```
 
-Với embeddable:
+For embeddables:
 
 ```java
 for (EmbeddableType<?> type : mm.getEmbeddables()) {
@@ -434,21 +434,21 @@ for (EmbeddableType<?> type : mm.getEmbeddables()) {
 }
 ```
 
-### 6.1. Entity name khác class name
+### 6.1. Entity name differs from class name
 
-`EntityType.getName()` trả tên entity trong JPA model, có thể là tên khai báo qua `@Entity(name = "...")`, không nhất thiết bằng Java simple class name hoặc SQL table name.
+`EntityType.getName()` returns the entity name in the JPA model, which may be the name declared via `@Entity(name = "...")`, not necessarily equal to the Java simple class name or the SQL table name.
 
-### 6.2. Mapped superclass cũng là managed type
+### 6.2. Mapped superclasses are also managed types
 
-`Auditable` không có bảng độc lập như một entity trong mô hình minh họa, nhưng `@MappedSuperclass` có persistent attributes kế thừa. Nó có thể được truy xuất qua `managedType()` và nhận `MappedSuperclassType` trong JPA metamodel.
+`Auditable` has no standalone table like an entity in the sample model, yet `@MappedSuperclass` carries inherited persistent attributes. It can be retrieved via `managedType()` and yields `MappedSuperclassType` in the JPA metamodel.
 
-### 6.3. Đừng duyệt thứ tự metadata như thứ tự nghiệp vụ
+### 6.3. Do not treat metadata iteration order as business ordering
 
-`getEntities()` và `getAttributes()` cung cấp các tập hợp, không nên mặc định iteration order phản ánh thứ tự cột DB hoặc thứ tự fields trong source code.
+`getEntities()` and `getAttributes()` return sets; you should not assume iteration order reflects DB column order or field declaration order in source code.
 
 ---
 
-## 7. Tra cứu Attribute tổng quát bằng tên
+## 7. General Attribute lookup by name
 
 ```java
 EntityType<PurchaseOrder> orderType =
@@ -458,7 +458,7 @@ Attribute<? super PurchaseOrder, ?> attribute =
     orderType.getAttribute("orderNumber");
 ```
 
-Interface `Attribute<X,Y>` cung cấp các thông tin quan trọng:
+The `Attribute<X,Y>` interface provides essential information:
 
 ```java
 String name = attribute.getName();
@@ -481,31 +481,31 @@ java.lang.reflect.Member member =
 
 ### 7.1. Attribute.getName()
 
-Đây là **tên thuộc tính persistent** theo JPA model, ví dụ `"orderNumber"`, không phải SQL column `"order_number"`.
+This is the **persistent attribute name** in the JPA model, such as `"orderNumber"`, not the SQL column `"order_number"`.
 
 ### 7.2. getJavaType()
 
-Là Java type của value/attribute. Với `String orderNumber`, kết quả là `String.class`. Với `List<OrderLine> lines`, kết quả là raw Java container class/interface như `List.class`, không phải `OrderLine.class`.
+This is the Java type of the value/attribute. For `String orderNumber`, the result is `String.class`. For `List<OrderLine> lines`, the result is the raw Java container class/interface such as `List.class`, not `OrderLine.class`.
 
 ### 7.3. getPersistentAttributeType()
 
-Cho biết mapping kind: `BASIC`, `EMBEDDED`, `MANY_TO_ONE`, `ONE_TO_ONE`, `ONE_TO_MANY`, `MANY_TO_MANY`, `ELEMENT_COLLECTION`.
+Indicates the mapping kind: `BASIC`, `EMBEDDED`, `MANY_TO_ONE`, `ONE_TO_ONE`, `ONE_TO_MANY`, `MANY_TO_MANY`, `ELEMENT_COLLECTION`.
 
 ### 7.4. isAssociation()
 
-Giúp phân biệt association với entity khác. Một `@ManyToOne` hoặc `@OneToMany` là association. `@ElementCollection` thường không phải association tới entity dù nó là collection mapping.
+Helps distinguish associations with other entities. A `@ManyToOne` or `@OneToMany` is an association. `@ElementCollection` is typically not an entity association even though it is a collection mapping.
 
 ### 7.5. isCollection()
 
-Giúp nhận biết plural-valued persistent attribute; nó không đơn giản tương đương “Java type có chữ Collection trong tên” nếu mapping thực tế dùng các basic/vendor-specific types.
+Helps identify plural-valued persistent attributes; it is not simply equivalent to "Java type has Collection in its name" if the actual mapping uses basic/vendor-specific types.
 
 ### 7.6. getJavaMember()
 
-Trả `Member` đại diện cho field hoặc property accessor được dùng theo JPA access strategy. Đây là điểm kết nối giữa metadata và reflection; không phải API để lấy trực tiếp tên cột cuối cùng trong DB.
+Returns the `Member` representing the field or property accessor used according to the JPA access strategy. This bridges metadata and reflection; it is not an API to retrieve the final column name in the DB directly.
 
 ---
 
-## 8. PersistentAttributeType: Thuộc tính được ánh xạ theo kiểu gì?
+## 8. PersistentAttributeType: How is an attribute mapped?
 
 Enum:
 
@@ -513,21 +513,21 @@ Enum:
 Attribute.PersistentAttributeType
 ```
 
-có các giá trị:
+has the values:
 
-| Giá trị | Ý nghĩa thường gặp | Ví dụ |
+| Value | Common meaning | Example |
 |---|---|---|
 | `BASIC` | Persistent basic value | `String`, `Long`, `BigDecimal`, enum |
 | `EMBEDDED` | Embedded value object | `@Embedded Address` |
-| `ONE_TO_ONE` | Quan hệ một-một | `@OneToOne Profile` |
-| `MANY_TO_ONE` | Quan hệ nhiều-một | `@ManyToOne Customer` |
-| `ONE_TO_MANY` | Quan hệ một-nhiều | `@OneToMany List<OrderLine>` |
-| `MANY_TO_MANY` | Quan hệ nhiều-nhiều | `@ManyToMany Set<Tag>` |
-| `ELEMENT_COLLECTION` | Collection của basic/embeddable values | `@ElementCollection Set<String>` |
+| `ONE_TO_ONE` | One-to-one relationship | `@OneToOne Profile` |
+| `MANY_TO_ONE` | Many-to-one relationship | `@ManyToOne Customer` |
+| `ONE_TO_MANY` | One-to-many relationship | `@OneToMany List<OrderLine>` |
+| `MANY_TO_MANY` | Many-to-many relationship | `@ManyToMany Set<Tag>` |
+| `ELEMENT_COLLECTION` | Collection of basic/embeddable values | `@ElementCollection Set<String>` |
 
-### 8.1. Không nhầm với Type.PersistenceType
+### 8.1. Do not confuse with Type.PersistenceType
 
-Hai phương thức khác nhau:
+Two different methods:
 
 ```java
 attribute.getPersistentAttributeType();
@@ -535,9 +535,9 @@ attribute.getPersistentAttributeType();
 singularAttribute.getType().getPersistenceType();
 ```
 
-Phương thức đầu diễn đạt **mapping kind của attribute**. Phương thức sau diễn đạt **JPA kind của type được tham chiếu**.
+The first expresses the **mapping kind of the attribute**. The second expresses the **JPA kind of the referenced type**.
 
-Ví dụ:
+For example:
 
 ```text
 PurchaseOrder.customer:
@@ -556,17 +556,17 @@ PurchaseOrder.orderNumber:
   Type.PersistenceType    = BASIC
 ```
 
-### 8.2. Singular có thể là basic, embedded hoặc association
+### 8.2. Singular can be basic, embedded, or association
 
-`@ManyToOne Customer` chỉ chứa một reference nên là `SingularAttribute`, nhưng không phải basic scalar.
+`@ManyToOne Customer` holds a single reference so it is a `SingularAttribute`, yet not a basic scalar.
 
-### 8.3. Plural có thể chứa basic elements
+### 8.3. Plural can hold basic elements
 
-`Set<String> labels` ánh xạ bằng `@ElementCollection`. `labels` là plural, trong khi từng phần tử `String` có JPA type BASIC.
+`Set<String> labels` is mapped with `@ElementCollection`. `labels` is plural, while each `String` element has JPA type BASIC.
 
 ---
 
-## 9. Tra cứu SingularAttribute theo tên
+## 9. Looking up SingularAttribute by name
 
 ```java
 EntityType<PurchaseOrder> orderType =
@@ -579,7 +579,7 @@ SingularAttribute<? super PurchaseOrder, String>
     );
 ```
 
-Có thể bỏ tham số Java type khi chỉ cần introspection:
+You can omit the Java type parameter when only introspection is needed:
 
 ```java
 SingularAttribute<? super PurchaseOrder, ?>
@@ -588,13 +588,13 @@ SingularAttribute<? super PurchaseOrder, ?>
     );
 ```
 
-Typed overload có lợi khi muốn xác nhận metadata thật sự có type đã dự kiến.
+The typed overload is useful when verifying that metadata actually has the expected type.
 
 ### 9.1. SingularAttribute<X,T>
 
-`X` là entity/managed owner type. `T` là Java value type.
+`X` is the owning entity/managed type. `T` is the Java value type.
 
-Các method hữu ích:
+Useful methods:
 
 ```java
 Class<?> valueClass = attr.getJavaType();
@@ -610,34 +610,34 @@ boolean optional = attr.isOptional();
 
 ### 9.2. isId()
 
-Cho biết thuộc tính có tham gia vai trò identifier theo JPA mapping. Đừng suy luận field tên `id` chắc chắn là identifier nếu mapping sử dụng tên khác hoặc composite key.
+Indicates whether the attribute serves as an identifier in the JPA mapping. Do not assume a field named `id` is necessarily the identifier if the mapping uses another name or a composite key.
 
 ### 9.3. isVersion()
 
-Cho biết thuộc tính là version attribute được dùng bởi optimistic locking. Không tìm kiếm chỉ bằng field name `"version"`; dùng metadata.
+Indicates whether the attribute is the version attribute used for optimistic locking. Do not search merely by field name `"version"`; use metadata.
 
 ### 9.4. isOptional()
 
-Cho biết tính optionality của singular attribute theo metadata. Không coi đây là một bản sao đầy đủ của DB `NOT NULL` constraint: schema có thể có additional constraints, XML overrides hoặc validation rules khác.
+Indicates optionality of a singular attribute according to metadata. Do not treat this as a complete mirror of the DB `NOT NULL` constraint: the schema may have additional constraints, XML overrides, or other validation rules.
 
 ### 9.5. getType()
 
-Trả `Type<T>` tương ứng giá trị singular. Với `Customer` là ENTITY, với `Address` là EMBEDDABLE, với `String` là BASIC.
+Returns the `Type<T>` corresponding to the singular value. For `Customer` it is ENTITY, for `Address` it is EMBEDDABLE, and for `String` it is BASIC.
 
 ---
 
-## 10. Thế nào là thuộc tính cơ bản (basic attribute)?
+## 10. What is a basic attribute?
 
-“Basic” là **loại ánh xạ persistent attribute**. Các kiểu phổ biến:
+"Basic" is a **persistent attribute mapping kind**. Common types:
 
-- Primitive và wrapper types: `int`, `long`, `boolean`, `Integer`, `Long`.
+- Primitive and wrapper types: `int`, `long`, `boolean`, `Integer`, `Long`.
 - `String`, `BigDecimal`, `BigInteger`.
-- Enum khi ánh xạ theo `@Enumerated`.
-- Các loại ngày/giờ được JPA hỗ trợ.
-- `byte[]`, dữ liệu nhị phân, `@Lob` theo mapping.
-- Một số custom value types được ánh xạ qua converter hoặc provider extension.
+- Enums mapped via `@Enumerated`.
+- Date/time types supported by JPA.
+- `byte[]`, binary data, `@Lob` per mapping.
+- Certain custom value types mapped via converters or provider extensions.
 
-Ví dụ:
+Example:
 
 ```java
 @Column(name = "order_number")
@@ -653,11 +653,11 @@ private OrderStatus status;
 private byte[] documentBytes;
 ```
 
-Thông thường chúng đều là singular basic attributes.
+Normally all of these are singular basic attributes.
 
-### 10.1. Basic không phải một interface attribute độc lập
+### 10.1. Basic is not a standalone attribute interface
 
-Bạn không dùng `BasicAttribute<X,T>` như một interface tương đương `SingularAttribute`. Thay vào đó, tra cứu `SingularAttribute` rồi xét:
+You do not use `BasicAttribute<X,T>` as an interface parallel to `SingularAttribute`. Instead, look up `SingularAttribute` and inspect:
 
 ```java
 Attribute.PersistentAttributeType kind =
@@ -667,13 +667,13 @@ boolean basic =
     kind == Attribute.PersistentAttributeType.BASIC;
 ```
 
-Ngoài ra `attr.getType()` có thể là `BasicType<T>` khi type được mô tả là basic theo API/provider.
+In addition, `attr.getType()` may be `BasicType<T>` when the type is described as basic by the API/provider.
 
-### 10.2. @Basic không bắt buộc phải được viết tường minh
+### 10.2. @Basic does not have to be written explicitly
 
-Một số fields mặc định được ánh xạ basic khi entity dùng field access/property access và không có annotation association/embedded khác. Metamodel dựa vào **mapping cuối cùng**, không chỉ việc source có hay không có `@Basic`.
+Fields default to basic mapping when an entity uses field/property access and has no other association/embedded annotation. The Metamodel reflects the **final effective mapping**, not merely whether `@Basic` appears in the source.
 
-### 10.3. @Enumerated và @Convert
+### 10.3. @Enumerated and @Convert
 
 ```java
 @Enumerated(EnumType.STRING)
@@ -683,17 +683,17 @@ private OrderStatus status;
 private Money amount;
 ```
 
-Một basic-mapped value vẫn có thể là `SingularAttribute` với Java type `OrderStatus` hoặc `Money`; JPA metamodel không mặc nhiên chuyển `getJavaType()` thành JDBC column type như `VARCHAR` hay `DECIMAL`.
+A basic-mapped value can still be a `SingularAttribute` with Java type `OrderStatus` or `Money`; the JPA metamodel does not automatically turn `getJavaType()` into a JDBC column type like `VARCHAR` or `DECIMAL`.
 
-### 10.4. Basic array không tự là PluralAttribute
+### 10.4. Basic arrays are not automatically PluralAttributes
 
-Một `byte[]` được ánh xạ basic/LOB không phải JPA plural association chỉ vì cú pháp Java có `[]`. Phải phân biệt **Java container shape** với **persistence mapping classification**.
+A `byte[]` mapped as basic/LOB is not a JPA plural association just because the Java syntax has `[]`. You must distinguish **Java container shape** from **persistence mapping classification**.
 
 ---
 
-## 11. Lọc mọi basic attributes từ một ManagedType
+## 11. Filtering all basic attributes from a ManagedType
 
-Có thể dùng `getAttributes()` rồi lọc bằng mapping kind.
+You can call `getAttributes()` and filter by mapping kind.
 
 ```java
 public static List<String> basicAttributeNames(
@@ -713,21 +713,21 @@ public static List<String> basicAttributeNames(
 }
 ```
 
-Với `PurchaseOrder`, kết quả có thể chứa `id`, `version`, `orderNumber`, `createdAt`, `updatedAt`; nhưng không chứa `customer`, `shippingAddress`, `lines`, `labels`, `notes`.
+For `PurchaseOrder`, the result can include `id`, `version`, `orderNumber`, `createdAt`, `updatedAt`; it excludes `customer`, `shippingAddress`, `lines`, `labels`, `notes`.
 
-### 11.1. Không dùng isCollection() == false để suy ra BASIC
+### 11.1. Do not use isCollection() == false to infer BASIC
 
-`customer` và `shippingAddress` đều không phải collections, nhưng một cái là `MANY_TO_ONE`, một cái là `EMBEDDED`.
+Neither `customer` nor `shippingAddress` is a collection, yet one is `MANY_TO_ONE` and the other is `EMBEDDED`.
 
-Sai:
+Wrong:
 
 ```java
 if (!attr.isCollection()) {
-    // Kết luận BASIC là sai!
+    // Concluding BASIC is wrong!
 }
 ```
 
-Đúng khi cần phân loại basic:
+Right when classifying basic:
 
 ```java
 if (attr.getPersistentAttributeType()
@@ -736,15 +736,15 @@ if (attr.getPersistentAttributeType()
 }
 ```
 
-### 11.2. Identifier cũng có thể là BASIC
+### 11.2. An identifier can also be BASIC
 
-Một `Long id` có `@Id` là basic attribute đồng thời đóng vai trò identifier. **Vai trò khóa chính** và **kiểu mapping attribute** là hai chiều metadata khác nhau.
+A `Long id` annotated with `@Id` is a basic attribute that simultaneously serves as the identifier. **Primary key role** and **attribute mapping kind** are two different dimensions of metadata.
 
 ---
 
-## 12. SingularAttribute không phải lúc nào cũng basic
+## 12. SingularAttribute is not always basic
 
-Xét ba thuộc tính:
+Consider three attributes:
 
 ```java
 private String orderNumber;
@@ -756,15 +756,15 @@ private Address shippingAddress;
 private Customer customer;
 ```
 
-Cả ba đều là **singular**. Nhưng:
+All three are **singular**. However:
 
-| Thuộc tính | Persistent kind | Type kind |
+| Attribute | Persistent kind | Type kind |
 |---|---|---|
 | `orderNumber` | `BASIC` | BASIC |
 | `shippingAddress` | `EMBEDDED` | EMBEDDABLE |
 | `customer` | `MANY_TO_ONE` | ENTITY |
 
-Tra cứu:
+Lookups:
 
 ```java
 EntityType<PurchaseOrder> order =
@@ -786,19 +786,19 @@ SingularAttribute<? super PurchaseOrder, Customer>
     );
 ```
 
-### 12.1. Tại sao phân biệt này quan trọng cho query builder?
+### 12.1. Why does this distinction matter for a query builder?
 
-Một generic filter builder có thể cho phép `equal` trên basic fields, nhưng cần join với Customer hoặc navigate nested Address đối với hai kiểu kia. Nếu coi tất cả singular fields là basic, có thể sinh query sai hoặc truy cập dữ liệu không hợp lệ.
+A generic filter builder can allow `equal` on basic fields, whereas it needs to join Customer or navigate nested Address for the other two kinds. Treating all singular fields as basic can generate invalid queries or access data improperly.
 
-### 12.2. SingularAttribute là thông tin về cardinality
+### 12.2. SingularAttribute expresses cardinality
 
-Nó diễn đạt attribute có **một giá trị** theo Java model, kể cả khi giá trị đó là reference đến entity khác hoặc embedded object.
+It states that an attribute holds **one value** in the Java model, even when that value is a reference to another entity or an embedded object.
 
 ---
 
-## 13. Tra cứu embedded attributes
+## 13. Looking up embedded attributes
 
-`PurchaseOrder.shippingAddress` được tra cứu như singular attribute:
+`PurchaseOrder.shippingAddress` is looked up as a singular attribute:
 
 ```java
 SingularAttribute<? super PurchaseOrder, Address>
@@ -808,7 +808,7 @@ SingularAttribute<? super PurchaseOrder, Address>
     );
 ```
 
-Đồng thời có thể lấy metadata riêng của embeddable:
+You can also retrieve metadata for the embeddable itself:
 
 ```java
 EmbeddableType<Address> addressType =
@@ -820,15 +820,15 @@ SingularAttribute<? super Address, String>
     );
 ```
 
-### 13.1. Embedded không tương đương một bảng riêng
+### 13.1. Embedded does not equate to a separate table
 
-`@Embedded` thường đóng góp columns vào bảng của entity owner hoặc cấu trúc mapping tương ứng, nhưng metadata JPA trả `EMBEDDED` và `EmbeddableType`, không cho ta một “bảng Address” riêng tự động.
+`@Embedded` typically contributes columns to the owning entity's table or corresponding mapping structure, while JPA metadata returns `EMBEDDED` and `EmbeddableType`, not an automatic separate "Address table."
 
 ### 13.2. AttributeOverride
 
-Nếu PurchaseOrder có `@AttributeOverride(name="city", column=@Column(name="shipping_city"))`, JPA metamodel vẫn mô tả persistent attribute name là `city`. Tên cột vật lý là một concern khác.
+If PurchaseOrder has `@AttributeOverride(name="city", column=@Column(name="shipping_city"))`, the JPA metamodel still describes the persistent attribute name as `city`. Physical column names are a separate concern.
 
-### 13.3. Criteria path qua embeddable
+### 13.3. Criteria path through an embeddable
 
 ```java
 Path<String> cityPath = root
@@ -836,13 +836,13 @@ Path<String> cityPath = root
     .get(Address_.city);
 ```
 
-Các static metamodel classes như `PurchaseOrder_` và `Address_` cần được sinh bởi annotation processor hoặc tooling phù hợp.
+Static metamodel classes such as `PurchaseOrder_` and `Address_` must be generated by an annotation processor or appropriate tooling.
 
 ---
 
-## 14. Tra cứu quan hệ đơn: @ManyToOne và @OneToOne
+## 14. Looking up singular relationships: @ManyToOne and @OneToOne
 
-Một quan hệ to-one là `SingularAttribute`.
+A to-one relationship is a `SingularAttribute`.
 
 ```java
 SingularAttribute<? super PurchaseOrder, Customer>
@@ -862,7 +862,7 @@ Attribute.PersistentAttributeType kind =
 Type<Customer> valueType = customer.getType();
 ```
 
-Kỳ vọng cho mô hình mẫu:
+Expected for the sample model:
 
 ```text
 isAssociation()                 = true
@@ -870,33 +870,33 @@ getPersistentAttributeType()   = MANY_TO_ONE
 getType().getPersistenceType() = ENTITY
 ```
 
-### 14.1. @OneToOne cũng là singular
+### 14.1. @OneToOne is also singular
 
-Ví dụ `Customer.profile` với `@OneToOne` cũng sẽ là `SingularAttribute<Customer, Profile>`, nhưng `PersistentAttributeType.ONE_TO_ONE`.
+For example, `Customer.profile` with `@OneToOne` will also be a `SingularAttribute<Customer, Profile>`, with `PersistentAttributeType.ONE_TO_ONE`.
 
-### 14.2. Không đánh đồng isOptional với FK constraint duy nhất
+### 14.2. Do not equate isOptional solely with an FK constraint
 
-`isOptional()` cho biết optionality theo model; việc FK có `NOT NULL`, `UNIQUE`, cascade hay database constraint còn phụ thuộc mapping/DDL. Metamodel không cung cấp toàn bộ constraint graph.
+`isOptional()` indicates model optionality; whether the FK has `NOT NULL`, `UNIQUE`, cascades, or database constraints also depends on mapping/DDL. The Metamodel does not expose the complete constraint graph.
 
-### 14.3. To-one association không nhất thiết eager
+### 14.3. A to-one association is not necessarily eager
 
-`@ManyToOne(fetch = FetchType.LAZY)` vẫn là singular association. Metadata cơ bản không thay việc đánh giá fetch plan và provider lazy-loading support.
+`@ManyToOne(fetch = FetchType.LAZY)` is still a singular association. Basic metadata does not replace evaluating fetch plans and provider lazy-loading support.
 
 ---
 
-## 15. PluralAttribute<X,C,E> là gì?
+## 15. What is PluralAttribute<X,C,E>?
 
-`PluralAttribute` biểu diễn một persistent attribute chứa nhiều phần tử hoặc một keyed collection.
+`PluralAttribute` represents a persistent attribute containing multiple elements or a keyed collection.
 
 ```text
 PluralAttribute<X, C, E>
 
-X = entity/managed owner type
+X = owning entity/managed type
 C = Java container type
 E = element/value type
 ```
 
-Ví dụ:
+Example:
 
 ```java
 List<OrderLine> lines;
@@ -906,7 +906,7 @@ Set<String> labels;
 Map<String, String> notes;
 ```
 
-Các subtype:
+Subtypes:
 
 ```text
 PluralAttribute
@@ -917,7 +917,7 @@ PluralAttribute
     +-- MapAttribute
 ```
 
-Thông tin chung:
+Common information:
 
 ```java
 PluralAttribute<?, ?, ?> attr = ...;
@@ -934,18 +934,18 @@ Class<?> containerJavaType =
 
 ### 15.1. CollectionType
 
-`PluralAttribute.CollectionType` có các giá trị:
+`PluralAttribute.CollectionType` has the values:
 
 - `COLLECTION`
 - `SET`
 - `LIST`
 - `MAP`
 
-Đây là kind của **collection container**, khác với `PersistentAttributeType.ONE_TO_MANY` hoặc `ELEMENT_COLLECTION`.
+This is the kind of **collection container**, distinct from `PersistentAttributeType.ONE_TO_MANY` or `ELEMENT_COLLECTION`.
 
-### 15.2. Hai chiều metadata độc lập
+### 15.2. Two independent metadata dimensions
 
-Ví dụ `labels`:
+Example `labels`:
 
 ```text
 PersistentAttributeType = ELEMENT_COLLECTION
@@ -953,7 +953,7 @@ CollectionType          = SET
 ElementType             = BASIC (String)
 ```
 
-Ví dụ `lines`:
+Example `lines`:
 
 ```text
 PersistentAttributeType = ONE_TO_MANY
@@ -963,7 +963,7 @@ ElementType             = ENTITY (OrderLine)
 
 ---
 
-## 16. getPluralAttribute: Tra cứu chung một thuộc tính tập hợp
+## 16. getPluralAttribute: General lookup for a collection attribute
 
 ```java
 EntityType<PurchaseOrder> orderType =
@@ -973,7 +973,7 @@ PluralAttribute<? super PurchaseOrder, ?, ?>
     attr = orderType.getPluralAttribute("lines");
 ```
 
-Kiểm tra:
+Inspection:
 
 ```java
 System.out.println(attr.getName());
@@ -987,33 +987,33 @@ System.out.println(
 );
 ```
 
-Khi không biết collection là List, Set hay Map, `getPluralAttribute(name)` là điểm bắt đầu phù hợp.
+When you do not know whether a collection is a List, Set, or Map, `getPluralAttribute(name)` is the appropriate starting point.
 
-### 16.1. Không dùng getSingularAttribute cho một List
+### 16.1. Do not use getSingularAttribute for a List
 
 ```java
 orderType.getSingularAttribute("lines");
 ```
 
-không phải tra cứu đúng kind. Provider sẽ báo metadata lookup error khi attribute không singular.
+is not the right kind of lookup. The provider will report a metadata lookup error when the attribute is not singular.
 
-### 16.2. Không dùng getPluralAttribute cho Customer
+### 16.2. Do not use getPluralAttribute for Customer
 
 ```java
 orderType.getPluralAttribute("customer");
 ```
 
-`customer` là to-one singular attribute; lookup plural không hợp lệ.
+`customer` is a to-one singular attribute; a plural lookup is invalid.
 
-### 16.3. Khi cần type-specific behavior
+### 16.3. When type-specific behavior is needed
 
-Sau khi tra cứu plural, có thể dùng `getCollectionType()` hoặc `instanceof` để phân nhánh List, Set và Map. Nếu code đã biết kind, nên gọi typed lookup như `getList`, `getSet` hoặc `getMap`.
+After looking up the plural attribute, you can use `getCollectionType()` or `instanceof` to branch on List, Set, and Map. If the code already knows the kind, call typed lookups like `getList`, `getSet`, or `getMap`.
 
 ---
 
 ## 17. CollectionAttribute: java.util.Collection
 
-Ví dụ entity có:
+Suppose an entity has:
 
 ```java
 @ElementCollection
@@ -1021,7 +1021,7 @@ private Collection<String> keywords =
     new ArrayList<>();
 ```
 
-Tra cứu:
+Lookup:
 
 ```java
 CollectionAttribute<? super PurchaseOrder, String>
@@ -1030,25 +1030,25 @@ CollectionAttribute<? super PurchaseOrder, String>
     );
 ```
 
-Ví dụ này giả định `keywords` đã được khai báo trong PurchaseOrder của use case tương ứng; mô hình mẫu ban đầu chưa có field này.
+This example assumes `keywords` has been declared on PurchaseOrder for that use case; the initial sample model does not have this field.
 
-### 17.1. Collection không đồng nghĩa List
+### 17.1. Collection is not synonymous with List
 
-`java.util.Collection` không bảo đảm ordering và indexed access như List.
+`java.util.Collection` does not guarantee ordering and indexed access like List.
 
-### 17.2. getCollection yêu cầu mapping kind phù hợp
+### 17.2. getCollection requires a matching mapping kind
 
-Không dùng `getCollection("lines", OrderLine.class)` nếu field thực sự là `List<OrderLine>` và metamodel biểu diễn nó bằng `ListAttribute`; dùng `getList` đúng subtype.
+Do not use `getCollection("lines", OrderLine.class)` if the field is actually `List<OrderLine>` and the metamodel represents it with `ListAttribute`; use `getList` for the exact subtype.
 
-### 17.3. Không dùng CollectionAttribute để suy ra database table
+### 17.3. Do not use CollectionAttribute to infer the database table
 
-Element collection thường có collection table, nhưng tên bảng/cột, foreign keys và constraints phải tra từ mapping/DDL tương ứng, không lấy từ `CollectionAttribute.getName()`.
+An element collection typically has a collection table, yet table/column names, foreign keys, and constraints must be obtained from the corresponding mapping/DDL, not from `CollectionAttribute.getName()`.
 
 ---
 
-## 18. SetAttribute: Tập hợp không trùng theo Java Set semantics
+## 18. SetAttribute: Unordered distinct collection with Java Set semantics
 
-Trong PurchaseOrder:
+In PurchaseOrder:
 
 ```java
 @ElementCollection
@@ -1056,7 +1056,7 @@ private Set<String> labels =
     new HashSet<>();
 ```
 
-Tra cứu:
+Lookup:
 
 ```java
 SetAttribute<? super PurchaseOrder, String>
@@ -1066,7 +1066,7 @@ SetAttribute<? super PurchaseOrder, String>
     );
 ```
 
-Metadata thường cho:
+Metadata typically reports:
 
 ```text
 labels.getCollectionType() = SET
@@ -1074,28 +1074,28 @@ labels.getElementType().getJavaType() = String.class
 labels.getPersistentAttributeType() = ELEMENT_COLLECTION
 ```
 
-### 18.1. SetAttribute không nói hết DB uniqueness
+### 18.1. SetAttribute does not express complete DB uniqueness
 
-Java `Set` ngăn duplicate theo equality semantics ở Java. Database constraints đối với collection table còn phụ thuộc DDL/mapping. Không mặc định một Set field đồng nghĩa đã có một UNIQUE index tương ứng.
+Java `Set` prevents duplicates according to Java equality semantics. Database constraints on the collection table still depend on DDL/mapping. Do not assume a Set field automatically implies a matching UNIQUE index exists.
 
-### 18.2. Nếu Set chứa entities
+### 18.2. If a Set contains entities
 
 ```java
 @ManyToMany
 private Set<Tag> tags = new HashSet<>();
 ```
 
-Nó vẫn được mô tả bởi `SetAttribute`, nhưng persistent kind là `MANY_TO_MANY`, element JPA type là ENTITY.
+It is still described by `SetAttribute`, yet the persistent kind is `MANY_TO_MANY`, and the element JPA type is ENTITY.
 
-### 18.3. Không suy ra fetch mode từ SetAttribute
+### 18.3. Do not infer fetch mode from SetAttribute
 
-Một SetAttribute không tự nói liệu collection đã initialized hay chưa. Fetch strategy là một chiều khác của mapping/runtime.
+A `SetAttribute` alone does not tell you whether the collection has been initialized. Fetch strategy is a separate dimension of mapping/runtime.
 
 ---
 
-## 19. ListAttribute: Tập hợp có thứ tự theo Java List
+## 19. ListAttribute: Ordered collection per Java List
 
-Trong mô hình mẫu:
+In the sample model:
 
 ```java
 @OneToMany(mappedBy = "order")
@@ -1103,7 +1103,7 @@ private List<OrderLine> lines =
     new ArrayList<>();
 ```
 
-Tra cứu:
+Lookup:
 
 ```java
 ListAttribute<? super PurchaseOrder, OrderLine>
@@ -1113,7 +1113,7 @@ ListAttribute<? super PurchaseOrder, OrderLine>
     );
 ```
 
-Thông tin:
+Information:
 
 ```java
 PluralAttribute.CollectionType container =
@@ -1123,7 +1123,7 @@ Type<OrderLine> elementType =
     lines.getElementType();
 ```
 
-Trong mô hình này:
+In this model:
 
 ```text
 CollectionType          = LIST
@@ -1131,28 +1131,28 @@ PersistentAttributeType = ONE_TO_MANY
 Element JPA type        = ENTITY
 ```
 
-### 19.1. ListAttribute không đảm bảo thứ tự lưu vật lý
+### 19.1. ListAttribute does not guarantee physical storage order
 
-Java field là List không tự đảm bảo database rows có thứ tự ổn định khi truy vấn. Muốn semantics thứ tự được ánh xạ rõ, cần `@OrderBy` hoặc `@OrderColumn` theo yêu cầu và mapping.
+A Java field typed as List does not automatically guarantee stable database row ordering on query. If ordering semantics need explicit mapping, `@OrderBy` or `@OrderColumn` is required depending on requirements and mapping.
 
-### 19.2. @OrderColumn không phải là metadata index trong ListAttribute
+### 19.2. @OrderColumn is not index metadata inside ListAttribute
 
-JPA runtime metamodel có thể cho biết List container kind, nhưng không cung cấp API portable đầy đủ để lấy physical index column name, unique constraints hoặc ordering SQL.
+The JPA runtime metamodel tells you the List container kind, yet does not provide a complete portable API to retrieve physical index column names, unique constraints, or ordering SQL.
 
-### 19.3. Criteria join List
+### 19.3. Criteria List join
 
 ```java
 ListJoin<PurchaseOrder, OrderLine> joinedLines =
     root.join(PurchaseOrder_.lines);
 ```
 
-Lúc này `joinedLines` là path tới OrderLine entities trong một Criteria query, khác với việc gọi `getList()` để chỉ đọc metadata.
+Here `joinedLines` is a path to OrderLine entities in a Criteria query, distinct from calling `getList()` just to inspect metadata.
 
 ---
 
-## 20. MapAttribute: Tập hợp có key và value
+## 20. MapAttribute: Keyed and valued collection
 
-Trong PurchaseOrder:
+In PurchaseOrder:
 
 ```java
 @ElementCollection
@@ -1166,7 +1166,7 @@ private Map<String, String> notes =
     new HashMap<>();
 ```
 
-Tra cứu:
+Lookup:
 
 ```java
 MapAttribute<? super PurchaseOrder, String, String>
@@ -1177,7 +1177,7 @@ MapAttribute<? super PurchaseOrder, String, String>
     );
 ```
 
-Các method đặc thù:
+Map-specific methods:
 
 ```java
 Class<String> keyClass =
@@ -1190,31 +1190,31 @@ Type<String> valueType =
     notes.getElementType();
 ```
 
-### 20.1. PluralAttribute element type đối với Map
+### 20.1. PluralAttribute element type for Map
 
-Với `Map<K,V>`, `getElementType()` mô tả **value type V**, không phải một `Map.Entry<K,V>` hay container Map.
+For `Map<K,V>`, `getElementType()` describes the **value type V**, not `Map.Entry<K,V>` or the Map container.
 
-### 20.2. getKeyJavaType() và getKeyType()
+### 20.2. getKeyJavaType() and getKeyType()
 
-- `getKeyJavaType()` trả Java class của key.
-- `getKeyType()` trả JPA type metadata của key.
-- `getElementType()` trả type metadata của value.
+- `getKeyJavaType()` returns the Java class of the key.
+- `getKeyType()` returns the JPA type metadata of the key.
+- `getElementType()` returns the type metadata of the value.
 
-Ví dụ Map<String,String> có BASIC key và BASIC value. Với association Map có entity/embeddable keys theo mapping được hỗ trợ, cần inspect cả hai loại.
+For example, `Map<String,String>` has a BASIC key and BASIC value. For an association Map with entity/embeddable keys in supported mappings, inspect both sides.
 
-### 20.3. PersistentAttributeType của Map
+### 20.3. PersistentAttributeType of a Map
 
-`MapAttribute` có thể là `ELEMENT_COLLECTION`, `ONE_TO_MANY` hoặc `MANY_TO_MANY` tùy mapping. Không mặc định mọi Map được lưu ở một “key-value table” tương tự nhau.
+`MapAttribute` can be `ELEMENT_COLLECTION`, `ONE_TO_MANY`, or `MANY_TO_MANY` depending on the mapping. Do not assume every Map is stored in an identical "key-value table."
 
-### 20.4. getJavaType() của Map
+### 20.4. getJavaType() of a Map
 
-`notes.getJavaType()` mô tả Java container type (`Map`), không phải `String`. Để lấy value dùng `getElementType().getJavaType()`.
+`notes.getJavaType()` describes the Java container type (`Map`), not `String`. To retrieve the value type, use `getElementType().getJavaType()`.
 
 ---
 
-## 21. ElementCollection với basic hoặc embeddable values
+## 21. ElementCollection with basic or embeddable values
 
-`@ElementCollection` có thể dùng cho các basic values hoặc embeddable objects.
+`@ElementCollection` can be used for basic values or embeddable objects.
 
 Basic:
 
@@ -1230,11 +1230,11 @@ Embeddable:
 private List<Address> shippingStops;
 ```
 
-Trong trường hợp thứ hai, `getElementType().getPersistenceType()` thường cho `EMBEDDABLE`.
+In the second case, `getElementType().getPersistenceType()` typically yields `EMBEDDABLE`.
 
-### 21.1. ElementCollection là plural nhưng không phải entity association
+### 21.1. ElementCollection is plural, not an entity association
 
-Một collection của Strings không trỏ tới nhiều entity instances. `PersistentAttributeType.ELEMENT_COLLECTION` khác `ONE_TO_MANY`/`MANY_TO_MANY`.
+A collection of Strings does not point to multiple entity instances. `PersistentAttributeType.ELEMENT_COLLECTION` differs from `ONE_TO_MANY`/`MANY_TO_MANY`.
 
 ### 21.2. Embedded element metadata
 
@@ -1243,35 +1243,35 @@ EmbeddableType<Address> addressType =
     mm.embeddable(Address.class);
 ```
 
-Có thể tiếp tục tra các scalar attributes của Address, chẳng hạn `city` và `postalCode`, thay vì coi toàn bộ Address như một chuỗi SQL.
+You can continue inspecting scalar attributes of Address, such as `city` and `postalCode`, rather than treating the whole Address as a single SQL string.
 
 ### 21.3. Map element collection
 
-`Map<String,String>` trong ví dụ mẫu là element collection; key/value mappings được tổ chức theo collection table và annotations như `@MapKeyColumn`.
+`Map<String,String>` in the sample is an element collection; key/value mappings are organized via the collection table and annotations such as `@MapKeyColumn`.
 
-### 21.4. Đừng suy ra collection table name từ member name
+### 21.4. Do not infer collection table names from member names
 
-Tên Java property `labels` không đủ để khẳng định SQL table tên `labels`. Physical schema phụ thuộc `@CollectionTable`, naming strategies và provider configuration.
+The Java property name `labels` is insufficient to assume the SQL table is named `labels`. Physical schema depends on `@CollectionTable`, naming strategies, and provider configuration.
 
 ---
 
-## 22. To-many entity association cũng là PluralAttribute
+## 22. To-many entity associations are also PluralAttributes
 
-Ví dụ:
+Example:
 
 ```java
 @OneToMany(mappedBy = "customer")
 private Set<PurchaseOrder> orders;
 ```
 
-hoặc:
+or:
 
 ```java
 @ManyToMany
 private Set<Tag> tags;
 ```
 
-Cả hai có Java container `Set`, nhưng persistent mapping kind khác nhau:
+Both have Java container `Set`, yet different persistent mapping kinds:
 
 ```text
 Customer.orders:
@@ -1285,34 +1285,34 @@ Product.tags:
   ElementType = ENTITY (Tag)
 ```
 
-### 22.1. isAssociation() hỗ trợ phân biệt
+### 22.1. isAssociation() helps distinguish them
 
-`ONE_TO_MANY` và `MANY_TO_MANY` là các association mappings. Một plural `ELEMENT_COLLECTION` không nên bị gộp cùng entity associations chỉ vì nó được lưu ở bảng riêng.
+`ONE_TO_MANY` and `MANY_TO_MANY` are association mappings. A plural `ELEMENT_COLLECTION` should not be grouped with entity associations merely because it is stored in a separate table.
 
-### 22.2. Element type cho to-many
+### 22.2. Element type for to-many
 
 ```java
 Type<OrderLine> lineType =
     lines.getElementType();
 ```
 
-`lineType.getPersistenceType()` là ENTITY đối với OrderLine mapping.
+`lineType.getPersistenceType()` is ENTITY for the OrderLine mapping.
 
-### 22.3. Không dùng metamodel để suy luận owning side đầy đủ
+### 22.3. Do not use the metamodel to fully infer the owning side
 
-Metamodel có `PersistentAttributeType`, `isAssociation()` và `getJavaMember()`, nhưng việc association là owning/inverse side, join table name hoặc FK column đòi mapping metadata khác. Reflection annotations có thể giúp nhưng không bao phủ mọi XML override hoặc naming strategy.
+The Metamodel has `PersistentAttributeType`, `isAssociation()`, and `getJavaMember()`, yet whether an association is the owning/inverse side, join table name, or FK column requires other mapping metadata. Reflection on annotations can help, though it does not cover every XML override or naming strategy.
 
 ---
 
-## 23. Tóm tắt ba chiều phân loại một attribute
+## 23. Summary of the three classification dimensions of an attribute
 
-Mỗi thuộc tính nên được nhìn theo ba câu hỏi:
+Each attribute should be viewed through three questions:
 
-1. **Cardinality/container:** Singular hay Plural? Nếu plural, Collection/Set/List/Map?
+1. **Cardinality/container:** Singular or Plural? If plural, Collection/Set/List/Map?
 2. **Persistent mapping kind:** BASIC, EMBEDDED, MANY_TO_ONE, ONE_TO_MANY, ELEMENT_COLLECTION...?
 3. **JPA value/element type:** BASIC, ENTITY, EMBEDDABLE...?
 
-Ví dụ:
+Examples:
 
 | Attribute | Cardinality | Persistent kind | Value/element kind |
 |---|---|---|---|
@@ -1323,13 +1323,13 @@ Ví dụ:
 | `labels` | Plural/Set | ELEMENT_COLLECTION | BASIC/String |
 | `notes` | Plural/Map | ELEMENT_COLLECTION | BASIC/String, key BASIC/String |
 
-Nếu một metadata-driven application trộn ba chiều này, nó có thể xây sai Criteria joins, suy sai schema hoặc hiển thị collection thành một input text field.
+If a metadata-driven application mixes up these three dimensions, it can build invalid Criteria joins, infer the wrong schema, or render a collection as a single text input field.
 
 ---
 
-## 24. getAttributes() và getDeclaredAttributes()
+## 24. getAttributes() and getDeclaredAttributes()
 
-`ManagedType` có:
+`ManagedType` has:
 
 ```java
 Set<? extends Attribute<?, ?>> all =
@@ -1339,63 +1339,63 @@ Set<? extends Attribute<?, ?>> declared =
     orderType.getDeclaredAttributes();
 ```
 
-Ví dụ type `PurchaseOrder extends Auditable`.
+For example, `PurchaseOrder extends Auditable`.
 
-- `getAttributes()` bao gồm các persistent attributes kế thừa từ `@MappedSuperclass` và những attributes của PurchaseOrder.
-- `getDeclaredAttributes()` chỉ chứa những attributes được **khai báo trực tiếp** ở PurchaseOrder theo JPA metamodel.
+- `getAttributes()` includes persistent attributes inherited from `@MappedSuperclass` plus PurchaseOrder's own attributes.
+- `getDeclaredAttributes()` contains only attributes **declared directly** on PurchaseOrder according to the JPA metamodel.
 
-### 24.1. createdAt là inherited attribute
+### 24.1. createdAt is an inherited attribute
 
-Với mô hình ví dụ, `createdAt` khai báo trong Auditable nên:
+In the sample model, `createdAt` is declared in Auditable, so:
 
 ```java
 orderType.getAttribute("createdAt");
 ```
 
-có thể tra cứu thành công, còn:
+succeeds, whereas:
 
 ```java
 orderType.getDeclaredAttribute("createdAt");
 ```
 
-không phải lời gọi thích hợp nếu attribute không được khai báo trực tiếp trong PurchaseOrder.
+is not an appropriate call because the attribute is not declared directly in PurchaseOrder.
 
-### 24.2. getDeclared* không có nghĩa database column riêng
+### 24.2. getDeclared* does not mean a separate database column
 
-Một inherited basic field trong `@MappedSuperclass` vẫn có thể được ánh xạ vào bảng PurchaseOrder. “Declared” chỉ nói về chỗ attribute được khai báo trong JPA type hierarchy, không phải physical table ownership.
+An inherited basic field in `@MappedSuperclass` can still be mapped into the PurchaseOrder table. "Declared" only describes where the attribute is declared in the JPA type hierarchy, not physical table ownership.
 
-### 24.3. Mọi typed lookup đều có declared variant
+### 24.3. Every typed lookup has a declared variant
 
-Đối với những method tương ứng, ManagedType có `getDeclaredSingularAttribute`, `getDeclaredPluralAttribute`, `getDeclaredCollection`, `getDeclaredSet`, `getDeclaredList`, `getDeclaredMap`.
+For the corresponding methods, ManagedType provides `getDeclaredSingularAttribute`, `getDeclaredPluralAttribute`, `getDeclaredCollection`, `getDeclaredSet`, `getDeclaredList`, and `getDeclaredMap`.
 
-Dùng declared variant khi thực sự muốn phân biệt attributes tại mỗi mức của class hierarchy.
+Use the declared variant when you genuinely want to distinguish attributes at each level of the class hierarchy.
 
 ---
 
-## 25. getAttribute và getDeclaredAttribute
+## 25. getAttribute and getDeclaredAttribute
 
 ```java
 Attribute<? super PurchaseOrder, ?> number =
     orderType.getAttribute("orderNumber");
 ```
 
-Khi chỉ cần attribute được khai báo trực tiếp:
+When only a directly declared attribute is wanted:
 
 ```java
 Attribute<PurchaseOrder, ?> declaredNumber =
     orderType.getDeclaredAttribute("orderNumber");
 ```
 
-### 25.1. Không dùng declared lookup cho mapped-superclass field
+### 25.1. Do not use declared lookup for mapped-superclass fields
 
-`createdAt` trong Auditable là inherited. Nếu generic metadata tool muốn toàn bộ persistent fields có hiệu lực trên PurchaseOrder, dùng `getAttributes()`/`getAttribute()`.
+`createdAt` in Auditable is inherited. If a generic metadata tool wants all effective persistent fields on PurchaseOrder, use `getAttributes()`/`getAttribute()`.
 
-### 25.2. Khi nào cần declared lookup?
+### 25.2. When is declared lookup needed?
 
-- In metadata migration report, biết field được định nghĩa tại class nào.
-- Hiển thị riêng fields của mỗi entity subtype.
-- Kiểm tra local declarations trong class hierarchy.
-- Xây schema documentation theo mô hình entity inheritance.
+- Printing a metadata migration report showing which class defines each field.
+- Displaying only fields specific to each entity subtype.
+- Checking local declarations in a class hierarchy.
+- Building schema documentation around an entity inheritance model.
 
 ### 25.3. getDeclaringType()
 
@@ -1404,11 +1404,11 @@ ManagedType<?> declaring =
     attribute.getDeclaringType();
 ```
 
-Có thể dùng để nhận biết property được khai báo trên mapped superclass hay entity class hiện tại.
+Can be used to identify whether a property is declared on the mapped superclass or the current entity class.
 
 ---
 
-## 26. Tra cứu singular attributes được khai báo trực tiếp
+## 26. Looking up directly declared singular attributes
 
 ```java
 SingularAttribute<PurchaseOrder, String> number =
@@ -1418,7 +1418,7 @@ SingularAttribute<PurchaseOrder, String> number =
     );
 ```
 
-Đối chiếu:
+Contrast:
 
 ```java
 SingularAttribute<? super PurchaseOrder, Instant>
@@ -1428,23 +1428,23 @@ SingularAttribute<? super PurchaseOrder, Instant>
     );
 ```
 
-Nếu trường `createdAt` thuộc Auditable, nó không nên được lookup bằng `getDeclaredSingularAttribute` trên PurchaseOrder.
+Because `createdAt` belongs to Auditable, it should not be looked up with `getDeclaredSingularAttribute` on PurchaseOrder.
 
 ### 26.1. Generic owner type
 
-Trong nhiều signatures `getSingularAttribute()` có owner type `? super X` để cho phép attribute đến từ superclass. Declared lookup có owner X vì attribute được khai báo trực tiếp ở chính X.
+In many signatures, `getSingularAttribute()` has owner type `? super X` to allow attributes coming from a superclass. Declared lookup has owner `X` because the attribute is declared directly on `X` itself.
 
-### 26.2. Không ép generic casting tùy tiện
+### 26.2. Do not cast generics arbitrarily
 
-Một metadata scanner làm việc với `ManagedType<?>` nên dùng wildcards và kiểm tra `instanceof`, thay vì cast mọi attribute sang `SingularAttribute<PurchaseOrder,String>`.
+A metadata scanner working with `ManagedType<?>` should use wildcards and `instanceof` checks rather than casting every attribute to `SingularAttribute<PurchaseOrder, String>`.
 
 ---
 
-## 27. Tra cứu primary key và version bằng metadata
+## 27. Looking up primary keys and versions via metadata
 
-`EntityType<X>` kế thừa khả năng nhận diện identifier/version attributes từ `IdentifiableType<X>`.
+`EntityType<X>` inherits identifier/version attribute discovery from `IdentifiableType<X>`.
 
-Ví dụ:
+Example:
 
 ```java
 EntityType<PurchaseOrder> orderType =
@@ -1458,40 +1458,40 @@ SingularAttribute<? super PurchaseOrder, Long>
     id = orderType.getId(Long.class);
 ```
 
-Với version field khai báo là primitive `long`:
+For a version field declared as primitive `long`:
 
 ```java
 SingularAttribute<? super PurchaseOrder, Long>
     version = orderType.getVersion(long.class);
 ```
 
-Phần generic wrapper của primitive class literal được Java type system đại diện theo reflection API; metadata Java type thực tế của member có thể là `long.class`.
+The generic wrapper part of a primitive class literal is represented in the Java type system via the reflection API; the member's actual Java type in metadata may be `long.class`.
 
-### 27.1. Không tìm ID chỉ bằng tên
+### 27.1. Do not look up IDs solely by name
 
-Một entity có thể dùng tên `orderKey`, composite key hoặc `@EmbeddedId`. Metadata `isId()`/IdentifiableType API đáng tin hơn giả định mọi entity có field `"id"`.
+An entity may use a name like `orderKey`, a composite key, or `@EmbeddedId`. Metadata `isId()`/IdentifiableType API is more reliable than assuming every entity has a field named `"id"`.
 
 ### 27.2. Embedded ID
 
-Khi dùng `@EmbeddedId`, identifier thường là một singular embeddable attribute. `hasSingleIdAttribute()` có thể true nhưng ID type không phải basic `Long`; cần tra theo embeddable class.
+When using `@EmbeddedId`, the identifier is typically a singular embeddable attribute. `hasSingleIdAttribute()` may return true, yet the ID type is not basic `Long`; look it up by the embeddable class.
 
 ### 27.3. IdClass
 
-Với `@IdClass` có nhiều identifier attributes, `getIdClassAttributes()` hỗ trợ tra tập attributes liên quan. Không gọi `getId(Long.class)` với giả định lúc nào cũng có một single ID field.
+With `@IdClass` having multiple identifier attributes, `getIdClassAttributes()` supports retrieving the related attributes. Do not call `getId(Long.class)` assuming there is always one single ID field.
 
-### 27.4. Version không phải mặc định bắt buộc
+### 27.4. Version is not mandatory by default
 
-Một entity không có `@Version` thì `hasVersionAttribute()` trả false và việc gọi `getVersion(...)` không phù hợp. Generic scanner nên kiểm tra trước.
+If an entity lacks `@Version`, `hasVersionAttribute()` returns false and calling `getVersion(...)` is invalid. Generic scanners should check first.
 
 ### 27.5. Entity inheritance
 
-`IdentifiableType.getSupertype()` cho phép tra identifiable superclass nếu có, hỗ trợ hiểu hierarchy của ID/version mapping; không nên nhầm với `ManagedType.getDeclaredAttributes()`.
+`IdentifiableType.getSupertype()` lets you look up the identifiable superclass if present, helping trace the ID/version mapping hierarchy; do not confuse it with `ManagedType.getDeclaredAttributes()`.
 
 ---
 
-## 28. Java member, field access và property access
+## 28. Java member, field access, and property access
 
-Với entity:
+With an entity:
 
 ```java
 @Id
@@ -1500,9 +1500,9 @@ private Long id;
 private String code;
 ```
 
-Provider thường dùng field access theo vị trí của `@Id`.
+The provider normally uses field access based on the placement of `@Id`.
 
-Với property access:
+With property access:
 
 ```java
 private Long id;
@@ -1519,7 +1519,7 @@ public String getCode() {
 }
 ```
 
-Provider có thể nhận persistent property thông qua getter.
+The provider recognizes persistent properties through getters.
 
 ### 28.1. getJavaMember()
 
@@ -1533,19 +1533,19 @@ System.out.println(
 );
 ```
 
-`Member` có thể là `Field` hoặc `Method`.
+`Member` can be a `Field` or a `Method`.
 
-### 28.2. Không mặc định member là Field
+### 28.2. Do not assume member is always a Field
 
-Sai:
+Wrong:
 
 ```java
 Field f = (Field) attr.getJavaMember();
 ```
 
-nếu entity dùng property access.
+if the entity uses property access.
 
-Đúng là kiểm tra loại:
+Right is checking the type:
 
 ```java
 Member member = attr.getJavaMember();
@@ -1557,19 +1557,19 @@ if (member instanceof Field field) {
 }
 ```
 
-### 28.3. Reflection annotation không phải resolved schema
+### 28.3. Reflection annotations are not the resolved schema
 
-Từ member có thể kiểm tra annotations, nhưng physical column name có thể bị XML overrides, naming strategy, provider conventions hoặc attribute overrides thay đổi. Không coi Reflection là nguồn duy nhất xác định DDL.
+From the member you can inspect annotations, yet the physical column name may be altered by XML overrides, naming strategies, provider conventions, or attribute overrides. Do not treat Reflection as the sole source for determining DDL.
 
-### 28.4. @Transient không nằm trong persistent attributes
+### 28.4. @Transient is excluded from persistent attributes
 
-Trường chỉ dùng cho UI hoặc tính toán tạm, đánh dấu `@Transient`, không được xem là persistent attribute của ManagedType dù reflection vẫn thấy field.
+A field used only for UI or transient calculations, marked `@Transient`, is not considered a persistent attribute of `ManagedType` even though reflection still sees the field.
 
 ---
 
-## 29. Runtime metamodel và static metamodel
+## 29. Runtime metamodel and static metamodel
 
-Có hai cách tiếp cận phổ biến:
+There are two common approaches:
 
 **Runtime metamodel:**
 
@@ -1587,11 +1587,11 @@ Attribute<?, ?> attr =
 root.get(PurchaseOrder_.orderNumber);
 ```
 
-Static metamodel được annotation processor/tooling sinh ra dựa trên mappings, giúp Java compiler hỗ trợ tên/kiểu thuộc tính thay vì string literals.
+The static metamodel is generated by an annotation processor/tooling from mappings, giving the Java compiler attribute name/type checking instead of string literals.
 
-### 29.1. Dạng class static metamodel minh họa
+### 29.1. Illustrative static metamodel class shape
 
-Một generated class có thể có cấu trúc tương tự:
+A generated class might look similar to:
 
 ```java
 @StaticMetamodel(PurchaseOrder.class)
@@ -1620,25 +1620,25 @@ public abstract class PurchaseOrder_ {
 }
 ```
 
-Đây là **minh họa hình dạng code sinh ra**, không phải file cần tự viết và bảo trì. Generated metamodel có thể chứa thêm constants/imports và các attributes kế thừa tùy generator/version.
+This illustrates **the shape of generated code**, not a file to hand-write and maintain. Generated metamodels may contain additional constants/imports and inherited attributes depending on the generator/version.
 
 ### 29.2. Annotation processor
 
-Các công cụ như Hibernate JPA Metamodel Generator/Hibernate Processor hoặc annotation processor tương ứng của stack có thể tạo static metamodel classes. Artifact names và setup cụ thể phụ thuộc version, nên phải dựa trên dependency management của project hiện tại.
+Tools such as Hibernate JPA Metamodel Generator/Hibernate Processor or your stack's annotation processor can generate static metamodel classes. Exact artifact names and setup depend on version, so base them on the current project's dependency management.
 
-### 29.3. Runtime introspection vẫn cần thiết
+### 29.3. Runtime introspection remains necessary
 
-Static metamodel phù hợp khi viết Criteria queries ở compile time. Runtime metamodel hữu ích khi duyệt **mọi** attributes để làm dynamic forms, generic filters hoặc diagnostics.
+The static metamodel fits writing Criteria queries at compile time. The runtime metamodel is useful for iterating over **all** attributes to build dynamic forms, generic filters, or diagnostics.
 
-### 29.4. Static metamodel không thay database constraints
+### 29.4. Static metamodel does not replace database constraints
 
-Một field typed là String trong `PurchaseOrder_` không cho biết mọi unique/check constraints ở database.
+A field typed as String in `PurchaseOrder_` does not reveal unique/check constraints in the database.
 
 ---
 
-## 30. Criteria API dùng singular attribute
+## 30. Criteria API using singular attributes
 
-Ví dụ tìm Order theo order number.
+Example: finding an Order by order number.
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1661,13 +1661,13 @@ List<PurchaseOrder> result =
     em.createQuery(cq).getResultList();
 ```
 
-### 30.1. Vì sao tốt hơn string path?
+### 30.1. Why is it better than a string path?
 
 ```java
 root.get("orderNumber");
 ```
 
-có thể hoạt động nhưng lỗi typo chỉ lộ tại runtime. Static metamodel giúp compiler/generator tham gia kiểm soát member name và type.
+can work, yet typos are only caught at runtime. The static metamodel lets the compiler/generator enforce member names and types.
 
 ### 30.2. Singular relationship join
 
@@ -1684,7 +1684,7 @@ cq.select(root)
   );
 ```
 
-`Customer_.id` cũng cần được generator sinh cho Customer.
+`Customer_.id` must also be generated by the generator for Customer.
 
 ### 30.3. Embedded path
 
@@ -1696,13 +1696,13 @@ Path<String> city = root
 cq.where(cb.equal(city, "Hà Nội"));
 ```
 
-Path navigation cho embeddable khác với việc join entity association; không tự biến Address thành một entity/table độc lập.
+Path navigation for an embeddable differs from joining an entity association; it does not turn Address into an independent entity/table.
 
 ---
 
-## 31. Criteria API với plural ListAttribute
+## 31. Criteria API with plural ListAttribute
 
-Giả sử tìm Orders có OrderLine quantity lớn hơn một ngưỡng:
+Suppose finding Orders with an OrderLine quantity greater than a threshold:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1729,23 +1729,23 @@ List<PurchaseOrder> orders =
     em.createQuery(cq).getResultList();
 ```
 
-### 31.1. Vì sao distinct(true)?
+### 31.1. Why distinct(true)?
 
-Một Order có nhiều Lines khớp filter có thể tạo nhiều SQL joined rows. `distinct(true)` diễn đạt mục đích loại kết quả trùng theo Criteria semantics, nhưng hiệu năng/SQL translation cần đánh giá theo DB/provider.
+An Order with multiple matching Lines can produce multiple SQL joined rows. `distinct(true)` expresses the intent to eliminate duplicate results per Criteria semantics, though performance/SQL translation must be evaluated for your DB/provider.
 
-### 31.2. Join type phải phù hợp
+### 31.2. Join type must fit
 
-Inner join không trả Orders không có Lines. Khi cần những Orders thiếu Lines hoặc optional associations, phải chọn left join/exists phù hợp; metamodel chỉ xác định property types, không quyết định business query semantics.
+An inner join does not return Orders without Lines. When Orders lacking Lines or optional associations are needed, choose left join/exists appropriately; the metamodel only determines property types, not business query semantics.
 
-### 31.3. Metadata và query là hai giai đoạn
+### 31.3. Metadata and querying are two distinct steps
 
-`orderType.getList("lines", OrderLine.class)` tra metadata. `root.join(PurchaseOrder_.lines)` xây một join trong Criteria query. Hai API liên quan nhưng không phải một operation.
+`orderType.getList("lines", OrderLine.class)` looks up metadata. `root.join(PurchaseOrder_.lines)` builds a join in a Criteria query. The two APIs are related, not the same operation.
 
 ---
 
-## 32. Criteria API với SetAttribute
+## 32. Criteria API with SetAttribute
 
-Tìm Orders có label bằng `"priority"`:
+Finding Orders that have the `"priority"` label:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1769,21 +1769,21 @@ List<PurchaseOrder> orders =
     em.createQuery(cq).getResultList();
 ```
 
-`labels` là `@ElementCollection Set<String>`, nên Criteria join có element type String chứ không phải `Tag` entity.
+`labels` is `@ElementCollection Set<String>`, so the Criteria join has element type String rather than a `Tag` entity.
 
-### 32.1. Khác với @ManyToMany
+### 32.1. Contrast with @ManyToMany
 
-Nếu labels được mô hình hóa là entity `Tag`, Criteria join sẽ có element type Tag và có thể tiếp tục navigate Tag attributes.
+If labels were modeled as a `Tag` entity, the Criteria join would have element type Tag and could continue navigating Tag attributes.
 
-### 32.2. Không thay đổi collection chỉ để query
+### 32.2. Do not mutate collections just to query
 
-Criteria API tạo query representation; nó không đòi mutate collection trong một managed PurchaseOrder.
+Criteria API builds a query representation; it does not require mutating a collection inside a managed PurchaseOrder.
 
 ---
 
-## 33. Criteria API với MapAttribute
+## 33. Criteria API with MapAttribute
 
-Map có key/value semantics. Ví dụ tìm Order có note `"channel" = "web"`:
+Maps have key/value semantics. Example: finding Orders with note `"channel" = "web"`:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1810,25 +1810,25 @@ List<PurchaseOrder> orders =
     em.createQuery(cq).getResultList();
 ```
 
-### 33.1. Map key và value là hai paths khác nhau
+### 33.1. Map key and value are two distinct paths
 
-- `note.key()` biểu diễn key path.
-- `note.value()` biểu diễn value path.
-- Metadata `MapAttribute.getKeyType()` và `getElementType()` cho phép biết Java/JPA types của hai phía.
+- `note.key()` represents the key path.
+- `note.value()` represents the value path.
+- `MapAttribute.getKeyType()` and `getElementType()` metadata tell you the Java/JPA types of both sides.
 
-### 33.2. Key có thể là loại khác String
+### 33.2. Keys can be types other than String
 
-Ví dụ Map<Locale,String> hoặc Map<Product,BigDecimal> khi mapping cho phép. Generic query builder phải đọc metadata thực tế và validate key/value types trước khi tạo predicates.
+For example, `Map<Locale, String>` or `Map<Product, BigDecimal>` where supported by mappings. A generic query builder must read actual metadata and validate key/value types before constructing predicates.
 
-### 33.3. Không biến Map into SQL JSON mặc định
+### 33.3. Do not assume Maps default to SQL JSON
 
-Một Map có `@ElementCollection` thường được mapping qua collection table. Một Map được provider map vào JSON column là câu chuyện provider/custom type riêng; không dùng Java `Map` làm bằng chứng rằng SQL schema luôn là JSON hay join table.
+A Map with `@ElementCollection` is typically mapped via a collection table. A provider mapping a Map to a JSON column is a provider/custom-type configuration; do not take Java `Map` as evidence that the SQL schema is always JSON or a join table.
 
 ---
 
-## 34. Generic metadata inspector chạy theo runtime metamodel
+## 34. Generic metadata inspector running on the runtime metamodel
 
-Một utility có thể in attributes mà không biết trước entity cụ thể:
+A utility can print attributes without knowing a specific entity in advance:
 
 ```java
 import jakarta.persistence.metamodel.*;
@@ -1893,7 +1893,7 @@ public final class MetamodelInspector {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 MetamodelInspector.describe(
@@ -1901,23 +1901,23 @@ MetamodelInspector.describe(
 );
 ```
 
-### 34.1. Vì sao xử lý Map trước Plural?
+### 34.1. Why handle Map before Plural?
 
-`MapAttribute` cũng là một `PluralAttribute`. Nếu nhánh generic Plural đứng trước thì phần phân loại riêng cho key type của Map có thể không được thực hiện.
+`MapAttribute` is also a `PluralAttribute`. If the generic Plural branch comes first, the specific classification for the Map's key type would be skipped.
 
 ### 34.2. Java reflection import
 
-`java.lang.reflect.Member` chỉ giúp xác định field/getter đã mapped. Đừng giả định nó có API riêng để trả SQL foreign key, collection table hoặc constraints.
+`java.lang.reflect.Member` only identifies the mapped field/getter. Do not assume it has an API to return SQL foreign keys, collection tables, or constraints.
 
-### 34.3. Không cần EntityManager mỗi lần in metadata
+### 34.3. No EntityManager needed each time metadata is printed
 
-Utility có thể chạy ở startup với `EntityManagerFactory.getMetamodel()` rồi lưu mô tả immutable nếu ứng dụng cần dùng nhiều lần.
+The utility can run at startup with `EntityManagerFactory.getMetamodel()` and store an immutable description if the application needs it repeatedly.
 
 ---
 
-## 35. Dynamic classification theo attribute kind
+## 35. Dynamic classification by attribute kind
 
-Một generic inspector có thể phân thành ba nhóm:
+A generic inspector can group into three buckets:
 
 ```java
 public static void categorize(ManagedType<?> type) {
@@ -1948,61 +1948,61 @@ public static void categorize(ManagedType<?> type) {
 }
 ```
 
-### 35.1. Đây là cách nhóm phục vụ use case
+### 35.1. Grouping serves the use case
 
-Nhóm BASIC đứng đầu; còn `OTHER SINGULAR` có thể là EMBEDDED, MANY_TO_ONE hoặc ONE_TO_ONE. Nhóm PLURAL bao gồm cả entity associations và element collections.
+The BASIC group comes first; `OTHER SINGULAR` can be EMBEDDED, MANY_TO_ONE, or ONE_TO_ONE. The PLURAL group includes both entity associations and element collections.
 
-### 35.2. Không coi `OTHER SINGULAR` là lỗi
+### 35.2. Do not treat `OTHER SINGULAR` as an error
 
-Một entity hợp lệ có thể có nhiều to-one associations hoặc embedded objects. Generic form/filter builder cần có quy tắc riêng cho các kiểu này.
+A valid entity may have multiple to-one associations or embedded objects. A generic form/filter builder needs dedicated rules for these kinds.
 
-### 35.3. Không thay `getPersistentAttributeType()` bằng `instanceof SingularAttribute`
+### 35.3. Do not replace `getPersistentAttributeType()` with `instanceof SingularAttribute`
 
-Nếu mục tiêu của ứng dụng là “chỉ lấy scalar database values”, điều kiện instanceof Singular quá rộng. Dùng BASIC kind để phân loại chính xác hơn.
+If the application's goal is "only retrieve scalar database values," `instanceof SingularAttribute` is too broad. Use the BASIC kind for accurate classification.
 
 ---
 
-## 36. getCollection, getSet, getList, getMap: Chọn API nào?
+## 36. getCollection, getSet, getList, getMap: Which API to choose?
 
-| Mô tả thuộc tính | API runtime metamodel | Kết quả |
+| Attribute description | Runtime metamodel API | Result |
 |---|---|---|
-| Không biết kind | `getAttribute(name)` | `Attribute` |
-| Biết là singular | `getSingularAttribute(name)` | `SingularAttribute` |
-| Biết là plural, chưa biết container | `getPluralAttribute(name)` | `PluralAttribute` |
+| Unknown kind | `getAttribute(name)` | `Attribute` |
+| Known to be singular | `getSingularAttribute(name)` | `SingularAttribute` |
+| Known to be plural, unknown container | `getPluralAttribute(name)` | `PluralAttribute` |
 | `Collection<E>` | `getCollection(name, E.class)` | `CollectionAttribute` |
 | `Set<E>` | `getSet(name, E.class)` | `SetAttribute` |
 | `List<E>` | `getList(name, E.class)` | `ListAttribute` |
 | `Map<K,V>` | `getMap(name, K.class, V.class)` | `MapAttribute` |
 
-### 36.1. Dùng typed overload để phát hiện mismatch sớm
+### 36.1. Use typed overloads to catch mismatches early
 
-Ví dụ:
+For example:
 
 ```java
 orderType.getList("lines", OrderLine.class);
 ```
 
-rõ ý định hơn việc lấy raw Attribute rồi cast mà không kiểm tra.
+communicates intent clearer than fetching a raw Attribute and casting without checking.
 
-### 36.2. Java type đúng nhưng collection kind sai vẫn không hợp lệ
+### 36.2. Right Java element type with wrong collection kind is still invalid
 
-`List<OrderLine>` không tương đương `Set<OrderLine>` chỉ vì element type đều là OrderLine.
+`List<OrderLine>` is not equivalent to `Set<OrderLine>` merely because both have element type OrderLine.
 
-### 36.3. Đúng collection kind nhưng element type sai cũng không hợp lệ
+### 36.3. Right collection kind with wrong element type is also invalid
 
-`getList("lines", Customer.class)` không phù hợp khi actual element type là OrderLine.
+`getList("lines", Customer.class)` is invalid when the actual element type is OrderLine.
 
-### 36.4. Khi không chắc, tra tổng quát trước
+### 36.4. When unsure, look up generically first
 
-Một ứng dụng nhận tên thuộc tính từ cấu hình có thể dùng `getAttribute(name)`, kiểm tra `isCollection()` và `instanceof` rồi mới thao tác như subtype tương ứng.
+An application receiving an attribute name from configuration can call `getAttribute(name)`, check `isCollection()` and `instanceof`, and then work with the corresponding subtype.
 
 ---
 
-## 37. Truy cập metadata theo tên dễ gặp lỗi gì?
+## 37. Common errors when looking up metadata by name
 
-Các lookup có tên hoặc type không khớp thường ném `IllegalArgumentException` theo JPA API contract.
+Lookups with mismatched names or types typically throw `IllegalArgumentException` per the JPA API contract.
 
-Ví dụ:
+Examples:
 
 ```java
 orderType.getAttribute("notExisting");
@@ -2014,11 +2014,11 @@ orderType.getList("customer", Customer.class);
 orderType.getSet("lines", OrderLine.class);
 ```
 
-Các calls trên không nên được coi là trả `null` khi metadata không tồn tại.
+These calls should not be expected to return `null` when metadata does not exist.
 
-### 37.1. Xử lý trong dynamic API
+### 37.1. Handling in dynamic APIs
 
-Nếu user được chọn field filter, backend có thể kiểm tra trước:
+If a user selects a filter field, the backend can validate first:
 
 ```java
 Set<String> allowedBasicFields =
@@ -2032,21 +2032,21 @@ if (!allowedBasicFields.contains(requestedField)) {
 }
 ```
 
-Đây mới là kiểm tra về **loại field**, chưa phải kiểm tra authorization. Phần security vẫn phải được áp dụng riêng.
+This only checks the **field kind**, not authorization. Security checks still must be enforced separately.
 
-### 37.2. Không dùng exception để dò rất nhiều tên
+### 37.2. Do not use exceptions to probe many names
 
-Khi cần xây UI hoặc tự động lập tài liệu, duyệt `getAttributes()` một lần rồi lập index theo name/type có thể rõ ràng hơn thử hàng trăm getAttribute calls và catch exceptions.
+When building a UI or generating documentation, iterating `getAttributes()` once and indexing by name/type is cleaner than trying hundreds of `getAttribute` calls and catching exceptions.
 
-### 37.3. Class literal phải đúng với Java type
+### 37.3. Class literals must match the actual Java type
 
-Nếu attribute Java type là primitive `int`, đừng mặc định typed lookup bằng `Integer.class` có semantics giống `int.class`. Dùng type metadata và kiểu Java thực tế tương ứng.
+If the attribute Java type is primitive `int`, do not assume typed lookup with `Integer.class` has identical semantics to `int.class`. Use type metadata and the corresponding actual Java type.
 
 ---
 
-## 38. Metamodel và inheritance
+## 38. Metamodel and inheritance
 
-Mô hình:
+Model:
 
 ```text
 @MappedSuperclass Auditable
@@ -2060,35 +2060,35 @@ Mô hình:
     +-- orderNumber : String
 ```
 
-Tại `PurchaseOrder`:
+On `PurchaseOrder`:
 
 ```java
 orderType.getAttributes();
 ```
 
-bao gồm cả các attributes kế thừa.
+includes inherited attributes.
 
 ```java
 orderType.getDeclaredAttributes();
 ```
 
-chỉ liệt kê các attributes được khai báo trực tiếp ở PurchaseOrder.
+lists only attributes declared directly on PurchaseOrder.
 
-### 38.1. getDeclaringType hữu ích hơn getJavaMember trong một số trường hợp
+### 38.1. getDeclaringType is more useful than getJavaMember in some cases
 
-Một attribute có thể được mapping lại/override trên subclass. `getDeclaringType()` trả JPA managed type nơi attribute được khai báo theo model, còn Java member cung cấp reflection information.
+An attribute can be remapped/overridden on a subclass. `getDeclaringType()` returns the JPA managed type where the attribute is declared in the model, while Java member gives reflection information.
 
-### 38.2. Entity inheritance chiến lược JOINED/SINGLE_TABLE/TABLE_PER_CLASS
+### 38.2. Entity inheritance strategies JOINED/SINGLE_TABLE/TABLE_PER_CLASS
 
-Metamodel vẫn mô tả entity types và attributes, không tự phản ánh đầy đủ physical SQL storage strategy. Một thuộc tính inherited có thể được lưu ở bảng khác tùy inheritance mapping.
+The Metamodel still describes entity types and attributes, without fully reflecting the physical SQL storage strategy. An inherited attribute may be stored in another table depending on inheritance mapping.
 
-### 38.3. Đừng coi mỗi EntityType là một bảng riêng
+### 38.3. Do not treat every EntityType as a separate table
 
-Với SINGLE_TABLE inheritance, nhiều entity types có thể chia sẻ cùng SQL table. Metamodel type hierarchy không phải một map một-một với database tables.
+With SINGLE_TABLE inheritance, multiple entity types share the same SQL table. The Metamodel type hierarchy is not a one-to-one map with database tables.
 
 ---
 
-## 39. Tra cứu các attributes của EmbeddableType
+## 39. Looking up attributes of EmbeddableType
 
 ```java
 EmbeddableType<Address> address =
@@ -2102,25 +2102,25 @@ for (Attribute<?, ?> a : address.getAttributes()) {
 }
 ```
 
-Kết quả sẽ mô tả `street`, `city`, `postalCode` như những persistent basic attributes của Address.
+The output describes `street`, `city`, and `postalCode` as persistent basic attributes of Address.
 
-### 39.1. @Embeddable cũng có Metamodel
+### 39.1. @Embeddable also has a Metamodel
 
-Dù không phải entity độc lập và không có primary key riêng trong mô hình thông thường, Address vẫn là managed type theo JPA và có attributes để introspection.
+Although not a standalone entity and lacking its own primary key in ordinary models, Address is still a managed type in JPA and has attributes for introspection.
 
-### 39.2. Embeddable nested
+### 39.2. Nested embeddables
 
-Nếu Address chứa một embeddable khác, metadata có thể tiếp tục diễn giải qua `getSingularAttribute()` và `getType()`. Dynamic schema explorer nên tránh vòng lặp vô hạn bằng cách theo dõi visited types/depth limit nếu đi qua association graphs.
+If Address contains another embeddable, metadata can continue being inspected via `getSingularAttribute()` and `getType()`. A dynamic schema explorer should guard against infinite loops by tracking visited types/depth limits when traversing association graphs.
 
-### 39.3. Embeddable trong collection
+### 39.3. Embeddables in collections
 
-Một `List<Address>` với `@ElementCollection` có PluralAttribute element JPA type là EMBEDDABLE. Việc nó nằm ở collection table không biến Address thành entity có `@Id`.
+A `List<Address>` with `@ElementCollection` has a PluralAttribute element JPA type of EMBEDDABLE. Living in a collection table does not turn Address into an entity with an `@Id`.
 
 ---
 
-## 40. Liên hệ với database schema và DDL
+## 40. Relationship to database schema and DDL
 
-Metamodel có thể trả:
+The Metamodel can return:
 
 ```text
 name="orderNumber"
@@ -2128,60 +2128,60 @@ javaType=java.lang.String
 persistentKind=BASIC
 ```
 
-nhưng để suy ra schema:
+yet to deduce the schema:
 
 ```sql
 order_number VARCHAR(40) NOT NULL
 ```
 
-cần xem thêm:
+you also need to examine:
 
 - `@Column(name, length, nullable, unique, precision, scale)`.
 - XML mapping overrides.
-- Physical/implicit naming strategy của provider.
+- Provider physical/implicit naming strategy.
 - `@AttributeOverride`, `@AssociationOverride`.
 - `@JoinColumn`, `@JoinTable`, `@CollectionTable`.
-- Dialect và database type mapping.
+- Dialect and database type mapping.
 - Migrated actual database schema.
-- Composite constraints/indexes không nằm ở một Attribute.
-- Custom converters và provider-specific mappings.
+- Composite constraints/indexes not residing on a single Attribute.
+- Custom converters and provider-specific mappings.
 
-### 40.1. Metamodel không cho toàn bộ column metadata portable
+### 40.1. Metamodel does not provide full portable column metadata
 
-Không có một method chuẩn duy nhất như:
+There is no single standard method such as:
 
 ```java
 attribute.getPhysicalColumnName();
 ```
 
-trong JPA Attribute API.
+in the JPA Attribute API.
 
-### 40.2. Khi cần actual database schema
+### 40.2. When the actual database schema is needed
 
-Dùng một migration source of truth, database catalog/JDBC `DatabaseMetaData`, hoặc provider-specific mapping introspection khi thực sự cần physical schema details.
+Use a migration source of truth, database catalog/JDBC `DatabaseMetaData`, or provider-specific mapping introspection when physical schema details are truly needed.
 
-### 40.3. Không dùng Java class name làm bảng SQL
+### 40.3. Do not use the Java class name as the SQL table
 
-`@Table(name="purchase_order")` đã cho thấy tên SQL khác class `PurchaseOrder`. Ngoài ra, entity inheritance, secondary tables và join tables làm quan hệ giữa Java types và SQL tables phức tạp hơn.
+`@Table(name="purchase_order")` shows the SQL name differs from class `PurchaseOrder`. Moreover, entity inheritance, secondary tables, and join tables make the relationship between Java types and SQL tables more complex.
 
 ---
 
-## 41. Độ portable giữa Hibernate, EclipseLink và các providers
+## 41. Portability across Hibernate, EclipseLink, and other providers
 
-JPA Metamodel API chuẩn hóa các interface và enum được đề cập. Hibernate/EclipseLink có implementation tương ứng.
+The JPA Metamodel API standardizes the interfaces and enums discussed. Hibernate/EclipseLink provide corresponding implementations.
 
-Nhưng cần lưu ý:
+Note however:
 
-- Bootstrap metadata có thể phụ thuộc annotations/XML/config.
-- Provider extensions có thể thêm mapping types không nằm gọn trong JPA portable model.
-- Static metamodel generators là tooling riêng và có version dependencies.
-- Tên physical columns/tables chịu naming strategies/dialect.
-- Runtime metadata của provider có thể giàu thông tin hơn chuẩn JPA.
-- Dynamic introspection phải kiểm chứng nếu có custom converters, JSON types, composite values hoặc đặc thù provider.
+- Bootstrap metadata can depend on annotations/XML/config.
+- Provider extensions can add mapping types that do not fit neatly into the portable JPA model.
+- Static metamodel generators are separate tooling with version dependencies.
+- Physical column/table names depend on naming strategies/dialects.
+- Provider runtime metadata may expose richer details than standard JPA.
+- Dynamic introspection must be tested if custom converters, JSON types, composite values, or provider-specific features exist.
 
-### 41.1. Không dựa vào internal provider classes nếu chỉ cần chuẩn JPA
+### 41.1. Do not rely on internal provider classes when standard JPA suffices
 
-Nếu bài toán chỉ là xác định basic/singular/plural, ưu tiên:
+If the task is simply classifying basic/singular/plural, prefer:
 
 ```java
 jakarta.persistence.metamodel.Metamodel
@@ -2191,66 +2191,66 @@ jakarta.persistence.metamodel.SingularAttribute
 jakarta.persistence.metamodel.PluralAttribute
 ```
 
-trước khi unwrapping Hibernate-specific EntityPersister hay EclipseLink Descriptor.
+before unwrapping Hibernate-specific EntityPersister or EclipseLink Descriptor.
 
-### 41.2. Khi cần physical mapping thì vendor extension là lựa chọn có điều kiện
+### 41.2. When physical mapping is needed, vendor extensions are a conditional option
 
-Nếu phải biết SQL column names, FK mappings hay table groups mà JPA Metamodel không phơi ra, dùng internal metadata của provider có thể hợp lý nhưng cần khóa version, tests và tài liệu hóa dependency.
+If you must know SQL column names, FK mappings, or table groups that JPA Metamodel does not expose, using provider internal metadata can be reasonable—provided you pin versions, write tests, and document the dependency.
 
 ### 41.3. Provider migration
 
-Một tool chỉ dùng các interface JPA Metamodel thường dễ chuyển provider hơn tool phụ thuộc vendor descriptors. Tuy nhiên, hãy chạy integration tests để xác nhận mọi mapping được bootstrap và phân loại chính xác trên stack mới.
+A tool using only JPA Metamodel interfaces is generally easier to migrate between providers than one tied to vendor descriptors. Still, run integration tests to confirm all mappings bootstrap and classify accurately on the new stack.
 
 ---
 
-## 42. Các ứng dụng thực tế của attribute introspection
+## 42. Practical applications of attribute introspection
 
 ### 42.1. Dynamic filter builder
 
-API nhận các tên field hợp lệ như `orderNumber`, `createdAt`, `version`. Backend dùng metamodel xác nhận field là BASIC và thuộc allowlist, rồi tạo Criteria predicates.
+An API accepts valid field names like `orderNumber`, `createdAt`, `version`. The backend uses the metamodel to confirm the field is BASIC and in the allowlist, then builds Criteria predicates.
 
 ### 42.2. Form generation
 
-Một admin UI có thể hiển thị String/number/date fields từ singular BASIC metadata. Embedded fields được mở rộng theo cấu trúc; to-one associations dùng lookup component; to-many được hiển thị bằng một editor riêng.
+An admin UI can render String/number/date fields from singular BASIC metadata. Embedded fields expand structurally; to-one associations use lookup components; to-many are rendered with dedicated editors.
 
 ### 42.3. Entity documentation
 
-Một tool có thể tạo bảng các persistent attributes, loại mapping, Java type và declaring type để hỗ trợ review domain model.
+A tool can generate tables of persistent attributes, mapping kinds, Java types, and declaring types to aid domain model reviews.
 
 ### 42.4. Generic audit field list
 
-Một auditing tool có thể liệt kê scalar persistent fields. Nhưng audit policy phải loại bỏ secrets/PII và không giả định mọi field đều được phép xuất ra log.
+An auditing tool can list scalar persistent fields. However, audit policies must exclude secrets/PII and never assume every field may be logged.
 
 ### 42.5. Repository query validation
 
-Khi cấu hình một tên sort/filter field, metamodel giúp fail fast nếu thuộc tính không tồn tại hoặc là collection không được hỗ trợ.
+When configuring a sort/filter field name, the metamodel helps fail fast if the attribute does not exist or is an unsupported collection.
 
 ### 42.6. Cross-provider migration checks
 
-Một acceptance test có thể so sánh danh sách persistent names/kinds giữa hai providers, nhưng không dùng những khác biệt về physical schema như bằng chứng trực tiếp nếu chưa xét naming strategy.
+An acceptance test can compare lists of persistent names/kinds between two providers, while not taking physical schema differences as direct bugs without checking naming strategies.
 
 ### 42.7. Query planning assistance
 
-Metadata giúp xác định khi nào phải join to-one/to-many, nhưng không tự cung cấp query cost, index selectivity hoặc DB optimizer plan.
+Metadata helps identify when to-one/to-many joins are required, though it does not provide query cost, index selectivity, or DB optimizer plans.
 
 ---
 
-## 43. Cẩn trọng khi xây metadata-driven API
+## 43. Cautions when building metadata-driven APIs
 
-Một ứng dụng cho người dùng chọn field sort/filter có thể có nguy cơ:
+An application letting users choose sort/filter fields faces risks:
 
-- Expose field nhạy cảm như `passwordHash`, `internalNote`.
-- Cho filter/sort trên collection lớn gây truy vấn nặng.
-- Tạo joins vượt quyền tenant.
-- Sinh Cartesian products.
-- Cho truy cập các relationships không được cấp quyền.
-- Gây DoS từ nested paths quá sâu.
+- Exposing sensitive fields such as `passwordHash` or `internalNote`.
+- Allowing filter/sort on large collections causing expensive queries.
+- Creating joins crossing tenant boundaries.
+- Producing Cartesian products.
+- Granting access to unauthorized relationships.
+- Causing DoS via deeply nested paths.
 
-### 43.1. Metamodel không thay authorization
+### 43.1. Metamodel does not replace authorization
 
-Dù attribute tồn tại trong JPA model, caller chưa chắc được xem/lọc/sort theo nó.
+Even if an attribute exists in the JPA model, the caller may not be permitted to view/filter/sort by it.
 
-### 43.2. Allowlist riêng cho từng use case
+### 43.2. Separate allowlist per use case
 
 ```java
 Set<String> sortableFields = Set.of(
@@ -2259,25 +2259,25 @@ Set<String> sortableFields = Set.of(
 );
 ```
 
-Dùng metamodel để xác nhận tên/type, còn authorization và resource limits do API policy quyết định.
+Use the metamodel to validate names/types, while API policy enforces authorization and resource limits.
 
-### 43.3. Chặn nested join depth
+### 43.3. Cap nested join depth
 
-Nếu client có thể yêu cầu `order.customer.orders.customer...`, một dynamic query builder phải giới hạn depth và entity graph traversal, không để metadata tự mở vô hạn.
+If a client can request `order.customer.orders.customer...`, a dynamic query builder must limit depth and entity graph traversal rather than letting metadata expand infinitely.
 
-### 43.4. Phân biệt plural filter semantics
+### 43.4. Distinguish plural filter semantics
 
-Một filter trên `lines.quantity > 10` thường liên quan EXISTS/ANY/join logic và có thể nhân rows. Không đơn giản xem List<OrderLine> như một scalar SQL column.
+A filter on `lines.quantity > 10` usually involves EXISTS/ANY/join logic and can multiply rows. Do not treat `List<OrderLine>` like a simple scalar SQL column.
 
 ---
 
-## 44. Performance và lifecycle của Metamodel API
+## 44. Performance and lifecycle of the Metamodel API
 
-Metamodel thường được provider xây dựng từ lúc bootstrap. Metadata introspection không cần chạy trong mỗi business transaction nếu chỉ cần cấu trúc entity.
+The Metamodel is typically built by the provider at bootstrap. Metadata introspection does not need to run in every business transaction when only entity structure is needed.
 
-### 44.1. Có thể cache mô tả đã chuẩn hóa
+### 44.1. Normalized descriptions can be cached
 
-Một application có thể xây immutable map:
+An application can construct an immutable map:
 
 ```text
 PurchaseOrder:
@@ -2287,240 +2287,240 @@ PurchaseOrder:
     labels -> ELEMENT_COLLECTION/Set/String
 ```
 
-Cache này là **application metadata cache**, không phải JPA L2 entity cache. Nó không lưu database row values.
+This cache is an **application metadata cache**, not the JPA L2 entity cache. It stores no database row values.
 
-### 44.2. Giữ cấu trúc metadata theo EntityManagerFactory
+### 44.2. Scope metadata structures per EntityManagerFactory
 
-Không trộn metadata của hai persistence units có mappings khác nhau; mỗi EMF có metamodel riêng.
+Do not mix metadata across two persistence units with differing mappings; each EMF has its own metamodel.
 
-### 44.3. Không dùng introspection thay index tuning
+### 44.3. Do not use introspection instead of index tuning
 
-Biết `orderNumber` là BASIC/String không cho biết cột SQL có index, selectivity hay query plan tốt. Cần EXPLAIN/DB statistics cho performance.
+Knowing `orderNumber` is BASIC/String does not tell you whether the SQL column has an index, good selectivity, or a good query plan. Use EXPLAIN/DB statistics for performance.
 
-### 44.4. Không phát SQL per attribute trong UI metadata endpoint
+### 44.4. Do not emit SQL per attribute in metadata UI endpoints
 
-Nếu mục tiêu chỉ hiển thị thuộc tính, dùng metamodel thay vì chạy `SELECT` một entity rồi gọi getters/lazy associations để “dò” cấu trúc.
+If the goal is merely displaying attributes, use the metamodel instead of `SELECT`-ing an entity and invoking getters/lazy associations to "probe" structure.
 
 ---
 
-## 45. Các lỗi thường gặp
+## 45. Common errors
 
-| Biểu hiện | Nguyên nhân phổ biến | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Tra `lines` bằng getSingularAttribute thất bại | `lines` là plural List | Dùng getList/getPluralAttribute |
-| Tra `customer` bằng getPluralAttribute thất bại | To-one singular | Dùng getSingularAttribute |
-| Tưởng mọi singular đều BASIC | Embedded/to-one cũng singular | Xem PersistentAttributeType |
-| Tưởng Set<String> là association | `@ElementCollection` basic values | Xem ELEMENT_COLLECTION và element type |
-| Tưởng `byte[]` là plural | Basic/LOB mapping | Dựa mapping kind |
-| Dùng getJavaType() để lấy List element type | Kết quả là container type | Dùng getElementType() |
-| Dùng Map.getElementType() làm key type | Element của Map là value | Dùng getKeyType() |
-| getDeclaredAttribute không thấy createdAt | Thuộc tính inherited | Dùng getAttribute/getAttributes |
-| getAttributes có nhiều field hơn source class | Có mapped superclass | Xem getDeclaringType |
-| getAttribute("order_number") không thấy | Name là Java property | Dùng "orderNumber" |
-| @Transient field không được liệt kê | Không persistent | Đúng thiết kế |
-| Cast JavaMember thành Field lỗi | Entity dùng property access | Kiểm tra Field/Method |
-| Tưởng getName() là SQL column | JPA attribute name khác DDL | Xem actual schema/naming |
-| Tưởng List mặc định có SQL ordering | List mapping chưa chắc có order index | Cấu hình @OrderBy/@OrderColumn |
-| Tưởng getId(Long.class) luôn có | Composite/embedded IDs | Kiểm tra IdentifiableType |
-| getVersion không thấy | Entity không có @Version | Kiểm tra hasVersionAttribute |
-| Query generic join nhân rows | To-many relationships | DISTINCT/EXISTS phù hợp |
-| Dynamic API expose secret field | Không có allowlist/security | Explicit authorization policy |
-| Static metamodel class không được sinh | Chưa cấu hình annotation processor | Kiểm tra build tooling |
-| Internal Hibernate API hỏng sau upgrade | Phụ thuộc vendor descriptor | Ưu tiên JPA API hoặc khóa version |
-| Metadata type không khớp custom mapping | Provider extensions/converters | Test thực tế và phân biệt Java/JDBC type |
+| Looking up `lines` with `getSingularAttribute` fails | `lines` is a plural List | Use `getList`/`getPluralAttribute` |
+| Looking up `customer` with `getPluralAttribute` fails | To-one is singular | Use `getSingularAttribute` |
+| Assuming all singular attributes are BASIC | Embedded/to-one are also singular | Check `PersistentAttributeType` |
+| Assuming `Set<String>` is an association | `@ElementCollection` basic values | Check `ELEMENT_COLLECTION` and element type |
+| Assuming `byte[]` is plural | Basic/LOB mapping | Rely on mapping kind |
+| Using `getJavaType()` to get List element type | Result is container type | Use `getElementType()` |
+| Using `Map.getElementType()` as key type | Map's element is the value | Use `getKeyType()` |
+| `getDeclaredAttribute` misses `createdAt` | Inherited attribute | Use `getAttribute`/`getAttributes` |
+| `getAttributes` has more fields than source class | Has a mapped superclass | Inspect `getDeclaringType` |
+| `getAttribute("order_number")` not found | Name is Java property | Use `"orderNumber"` |
+| `@Transient` field not listed | Not persistent | Expected by design |
+| Casting JavaMember to Field fails | Entity uses property access | Check `Field`/`Method` |
+| Assuming `getName()` is SQL column | JPA attribute name differs from DDL | Inspect actual schema/naming |
+| Assuming List has default SQL ordering | List mapping may lack order index | Configure `@OrderBy`/`@OrderColumn` |
+| Assuming `getId(Long.class)` always exists | Composite/embedded IDs | Inspect `IdentifiableType` |
+| `getVersion` not found | Entity has no `@Version` | Check `hasVersionAttribute` |
+| Generic join query multiplies rows | To-many relationships | Use appropriate DISTINCT/EXISTS |
+| Dynamic API exposes secret field | Missing allowlist/security | Explicit authorization policy |
+| Static metamodel class not generated | Annotation processor unconfigured | Check build tooling |
+| Internal Hibernate API breaks after upgrade | Relied on vendor descriptors | Prefer JPA API or pin version |
+| Metadata type mismatches custom mapping | Provider extensions/converters | Test at runtime and distinguish Java/JDBC types |
 
 ---
 
-## 46. Bài tập thực hành
+## 46. Practice exercises
 
-### Bài 1. Basic hay singular?
+### Exercise 1. Basic or singular?
 
-Một entity có `String code` persistent.
+An entity has a persistent `String code`.
 
-**Đáp án:** Thường là BASIC và đồng thời là SingularAttribute.
+**Answer:** Usually BASIC and simultaneously a `SingularAttribute`.
 
-### Bài 2. Customer quan hệ nhiều-một
+### Exercise 2. Customer many-to-one relationship
 
-`@ManyToOne Customer customer` là singular hay plural?
+Is `@ManyToOne Customer customer` singular or plural?
 
-**Đáp án:** SingularAttribute; PersistentAttributeType là MANY_TO_ONE, không phải BASIC.
+**Answer:** `SingularAttribute`; `PersistentAttributeType` is `MANY_TO_ONE`, not BASIC.
 
-### Bài 3. Embedded Address
+### Exercise 3. Embedded Address
 
-`@Embedded Address address` có persistent kind nào?
+What persistent kind does `@Embedded Address address` have?
 
-**Đáp án:** EMBEDDED; vẫn là singular. Type.PersistenceType thường EMBEDDABLE.
+**Answer:** `EMBEDDED`; still singular. `Type.PersistenceType` is typically `EMBEDDABLE`.
 
-### Bài 4. Set<String> với @ElementCollection
+### Exercise 4. Set<String> with @ElementCollection
 
-**Đáp án:** SetAttribute, CollectionType.SET, PersistentAttributeType.ELEMENT_COLLECTION, element JPA type BASIC.
+**Answer:** `SetAttribute`, `CollectionType.SET`, `PersistentAttributeType.ELEMENT_COLLECTION`, element JPA type `BASIC`.
 
-### Bài 5. List<OrderLine>
+### Exercise 5. List<OrderLine>
 
 `@OneToMany List<OrderLine> lines`.
 
-**Đáp án:** ListAttribute, CollectionType.LIST, PersistentAttributeType.ONE_TO_MANY, element JPA type ENTITY.
+**Answer:** `ListAttribute`, `CollectionType.LIST`, `PersistentAttributeType.ONE_TO_MANY`, element JPA type `ENTITY`.
 
-### Bài 6. Map<String,String>
+### Exercise 6. Map<String,String>
 
-**Câu hỏi:** Metadata của key và value lấy ở đâu?
+**Question:** Where is metadata for the key and value retrieved from?
 
-**Đáp án:** `MapAttribute.getKeyType()`/`getKeyJavaType()` cho key; `getElementType()` cho value.
+**Answer:** `MapAttribute.getKeyType()`/`getKeyJavaType()` for the key; `getElementType()` for the value.
 
-### Bài 7. getJavaType() của List
+### Exercise 7. getJavaType() of a List
 
-**Câu hỏi:** `lines.getJavaType()` trả `OrderLine.class` không?
+**Question:** Does `lines.getJavaType()` return `OrderLine.class`?
 
-**Đáp án:** Không; nó diễn đạt container Java type (List). Dùng `getElementType().getJavaType()` cho OrderLine.
+**Answer:** No; it expresses the Java container type (`List`). Use `getElementType().getJavaType()` for OrderLine.
 
-### Bài 8. getSingularAttribute trên Set
+### Exercise 8. getSingularAttribute on a Set
 
-**Đáp án:** Không phù hợp; dùng getSet/getPluralAttribute.
+**Answer:** Invalid; use `getSet`/`getPluralAttribute`.
 
-### Bài 9. Basic attribute interface
+### Exercise 9. Basic attribute interface
 
-Có interface JPA `BasicAttribute` tương tự SingularAttribute không?
+Is there a JPA `BasicAttribute` interface parallel to `SingularAttribute`?
 
-**Đáp án:** Không theo cách phân loại đang dùng; basic là PersistentAttributeType.BASIC, thường được biểu diễn bởi SingularAttribute.
+**Answer:** Not in this classification model; basic is `PersistentAttributeType.BASIC`, normally represented by `SingularAttribute`.
 
-### Bài 10. @Transient
+### Exercise 10. @Transient
 
-Field String có `@Transient` có xuất hiện trong getAttributes không?
+Does a String field with `@Transient` appear in `getAttributes`?
 
-**Đáp án:** Không, vì nó không persistent.
+**Answer:** No, because it is not persistent.
 
-### Bài 11. Mapped superclass
+### Exercise 11. Mapped superclass
 
-`createdAt` khai báo trong `Auditable`, Order extends Auditable.
+`createdAt` is declared in `Auditable`, Order extends Auditable.
 
-**Đáp án:** getAttributes/getAttribute của Order bao gồm inherited field; getDeclaredAttributes/getDeclaredAttribute của Order không xem đó là local declaration.
+**Answer:** Order's `getAttributes`/`getAttribute` include the inherited field; Order's `getDeclaredAttributes`/`getDeclaredAttribute` do not treat it as a local declaration.
 
-### Bài 12. Attribute.getName
+### Exercise 12. Attribute.getName
 
-Java field `orderNumber` ánh xạ SQL column `order_number`.
+Java field `orderNumber` maps to SQL column `order_number`.
 
-**Đáp án:** getName trả `orderNumber`, không phải `order_number`.
+**Answer:** `getName` returns `orderNumber`, not `order_number`.
 
-### Bài 13. getJavaMember
+### Exercise 13. getJavaMember
 
-Entity dùng property access.
+The entity uses property access.
 
-**Đáp án:** Member có thể là getter Method; không ép cast thành Field.
+**Answer:** Member can be a getter `Method`; do not force-cast to `Field`.
 
-### Bài 14. @Version
+### Exercise 14. @Version
 
-Làm sao nhận diện versioned attribute mà không dựa vào field name?
+How do you identify a versioned attribute without relying on field names?
 
-**Đáp án:** SingularAttribute.isVersion() hoặc IdentifiableType metadata.
+**Answer:** `SingularAttribute.isVersion()` or `IdentifiableType` metadata.
 
-### Bài 15. Composite ID
+### Exercise 15. Composite ID
 
-Entity dùng @IdClass với hai khóa.
+An entity uses `@IdClass` with two keys.
 
-**Đáp án:** Không gọi getId(Long.class) như single ID; xem hasSingleIdAttribute và getIdClassAttributes.
+**Answer:** Do not call `getId(Long.class)` as if it were a single ID; inspect `hasSingleIdAttribute` and `getIdClassAttributes`.
 
-### Bài 16. EmbeddedId
+### Exercise 16. EmbeddedId
 
-**Đáp án:** Single identifier attribute có Java type embeddable; không mặc định basic Long.
+**Answer:** Single identifier attribute with an embeddable Java type; do not assume basic `Long`.
 
-### Bài 17. Query Criteria basic field
+### Exercise 17. Query Criteria basic field
 
-**Đáp án:** `root.get(PurchaseOrder_.orderNumber)` rồi tạo predicate tương ứng.
+**Answer:** `root.get(PurchaseOrder_.orderNumber)` then build the corresponding predicate.
 
-### Bài 18. Query Criteria to-many
+### Exercise 18. Query Criteria to-many
 
-**Đáp án:** `root.join(PurchaseOrder_.lines)`, dùng ListJoin và cân nhắc duplicate rows/EXISTS.
+**Answer:** `root.join(PurchaseOrder_.lines)`, using `ListJoin` and accounting for duplicate rows/EXISTS.
 
-### Bài 19. Dynamic filter field
+### Exercise 19. Dynamic filter field
 
-Người dùng yêu cầu filter theo `internalCost`.
+A user requests filtering by `internalCost`.
 
-**Đáp án:** Metamodel có thể xác minh field tồn tại, nhưng phải có authorization/allowlist riêng.
+**Answer:** The Metamodel can confirm the field exists, yet separate authorization/allowlists are required.
 
-### Bài 20. DDL columns
+### Exercise 20. DDL columns
 
-Có thể gọi `attribute.getPhysicalColumnName()` trong JPA standard metamodel không?
+Can you call `attribute.getPhysicalColumnName()` in the standard JPA metamodel?
 
-**Đáp án:** Không. Metamodel không là API portable đầy đủ cho physical schema.
+**Answer:** No. The Metamodel is not a full portable API for physical schemas.
 
-### Bài 21. Static metamodel generation
+### Exercise 21. Static metamodel generation
 
-Dự án không tìm được `PurchaseOrder_`.
+The project cannot find `PurchaseOrder_`.
 
-**Đáp án:** Kiểm tra annotation processor/module/build configuration, generated sources và version compatibility.
+**Answer:** Check annotation processor/module/build configuration, generated sources, and version compatibility.
 
-### Bài 22. @ManyToMany Set<Tag>
+### Exercise 22. @ManyToMany Set<Tag>
 
-**Đáp án:** SetAttribute, PersistentAttributeType.MANY_TO_MANY, element type ENTITY.
+**Answer:** `SetAttribute`, `PersistentAttributeType.MANY_TO_MANY`, element type `ENTITY`.
 
-### Bài 23. Collection<Address>
+### Exercise 23. Collection<Address>
 
-`@ElementCollection List<Address>` có element JPA kind nào?
+What element JPA kind does `@ElementCollection List<Address>` have?
 
-**Đáp án:** EMBEDDABLE, dù attribute là plural element collection.
+**Answer:** `EMBEDDABLE`, even though the attribute is a plural element collection.
 
-### Bài 24. getAttribute không tồn tại
+### Exercise 24. Non-existent getAttribute
 
-**Đáp án:** JPA lookup thường ném IllegalArgumentException, không giả định trả null.
+**Answer:** JPA lookups typically throw `IllegalArgumentException`; do not assume `null` is returned.
 
-### Bài 25. Provider migration
+### Exercise 25. Provider migration
 
-**Câu hỏi:** Khi nào nên dùng provider internal descriptors?
+**Question:** When should provider internal descriptors be used?
 
-**Đáp án:** Chỉ khi thông tin cần thiết như physical schema details không có trong JPA API, đã chấp nhận vendor dependency và có version-specific tests.
-
----
-
-## 47. Checklist khi tra cứu persistent attributes
-
-1. Metadata đến từ đúng EntityManagerFactory/persistence unit?
-2. Đã phân biệt Java reflection, JPA metamodel và JDBC schema metadata?
-3. Có tra EntityType/EmbeddableType/ManagedType đúng kind?
-4. Có hiểu getAttributes gồm inherited attributes?
-5. Có hiểu getDeclaredAttributes chỉ gồm local declarations?
-6. Có dùng getDeclaringType khi cần phân biệt class hierarchy?
-7. Có dùng persistent name thay vì SQL column name?
-8. Có xác nhận attribute tồn tại trước khi cast?
-9. Có phân biệt BASIC và SingularAttribute?
-10. Có biết EMBEDDED là singular nhưng không BASIC?
-11. Có biết MANY_TO_ONE/ONE_TO_ONE là singular associations?
-12. Có biết ONE_TO_MANY/MANY_TO_MANY là plural associations?
-13. Có biết ELEMENT_COLLECTION là plural nhưng element có thể BASIC/EMBEDDABLE?
-14. Có dùng getJavaType cho attribute và getElementType cho collection elements?
-15. Có xử lý key/value riêng cho MapAttribute?
-16. Có phân biệt CollectionType và PersistentAttributeType?
-17. Có dùng typed getList/getSet/getMap đúng Java types?
-18. Có hiểu @Transient không xuất hiện trong persistent model?
-19. Có kiểm tra Field/Method khi dùng getJavaMember?
-20. Có nhận diện ID/version qua metadata thay vì field names?
-21. Có xử lý EmbeddedId/IdClass thay vì giả định mọi ID là Long?
-22. Có dùng static metamodel generator nếu muốn Criteria compile-time safety?
-23. Có hạn chế to-many joins để tránh duplicate rows hoặc heavy SQL?
-24. Có nhớ JPA metamodel không cung cấp toàn bộ physical table/column/constraint details?
-25. Có allowlist/authorization cho metadata-driven API?
-26. Có giới hạn nested paths/joins/filters từ đầu vào người dùng?
-27. Có kiểm thử custom converter/provider extension trên runtime cụ thể?
-28. Có tránh phụ thuộc vendor internals khi chỉ cần JPA standard metadata?
-29. Có kết hợp migration/JDBC metadata khi phân tích actual schema?
-30. Có lưu metadata dưới dạng immutable snapshot thay vì quét lại cho mỗi request nếu cần tối ưu?
+**Answer:** Only when required information such as physical schema details is absent from the JPA API, the vendor dependency is accepted, and version-specific tests exist.
 
 ---
 
-## 48. Sơ đồ quyết định tra cứu một thuộc tính
+## 47. Checklist for looking up persistent attributes
+
+1. Does metadata come from the right `EntityManagerFactory`/persistence unit?
+2. Have Java reflection, JPA metamodel, and JDBC schema metadata been distinguished?
+3. Are `EntityType`/`EmbeddableType`/`ManagedType` looked up with the right kind?
+4. Do you understand `getAttributes` includes inherited attributes?
+5. Do you understand `getDeclaredAttributes` includes only local declarations?
+6. Is `getDeclaringType` used when distinguishing class hierarchy levels?
+7. Are persistent names used rather than SQL column names?
+8. Is attribute existence/type verified before casting?
+9. Are `BASIC` and `SingularAttribute` distinguished?
+10. Do you recognize `EMBEDDED` is singular yet not `BASIC`?
+11. Do you recognize `MANY_TO_ONE`/`ONE_TO_ONE` are singular associations?
+12. Do you recognize `ONE_TO_MANY`/`MANY_TO_MANY` are plural associations?
+13. Do you recognize `ELEMENT_COLLECTION` is plural while elements may be `BASIC`/`EMBEDDABLE`?
+14. Are `getJavaType` used for the attribute and `getElementType` for collection elements?
+15. Are keys/values handled separately for `MapAttribute`?
+16. Are `CollectionType` and `PersistentAttributeType` distinguished?
+17. Are typed `getList`/`getSet`/`getMap` called with exact Java types?
+18. Do you understand `@Transient` does not appear in the persistent model?
+19. Are `Field`/`Method` checked when using `getJavaMember`?
+20. Are ID/version recognized via metadata rather than field names?
+21. Are `EmbeddedId`/`IdClass` handled instead of assuming every ID is `Long`?
+22. Is a static metamodel generator used when Criteria compile-time safety is wanted?
+23. Are to-many joins constrained to prevent duplicate rows or heavy SQL?
+24. Do you remember the JPA metamodel does not provide complete physical table/column/constraint details?
+25. Are allowlists/authorization in place for metadata-driven APIs?
+26. Are nested paths/joins/filters from user input bounded?
+27. Are custom converters/provider extensions tested on the target runtime?
+28. Are vendor internals avoided when standard JPA metadata suffices?
+29. Are migrations/JDBC metadata combined when analyzing the actual schema?
+30. Is metadata stored as an immutable snapshot instead of rescanning on every request if optimization is needed?
+
+---
+
+## 48. Decision diagram for looking up an attribute
 
 ```text
-          Cần tra metadata của entity/embeddable
+          Need metadata for entity/embeddable
                            |
                            v
-                    Lấy Metamodel
+                    Obtain Metamodel
                            |
                            v
                entity()/managedType()
                            |
                            v
-                  Biết tên attribute?
+                  Know attribute name?
                       /          \
-                    Không        Có
+                    No           Yes
                      |            |
                      v            v
               getAttributes()  getAttribute(name)
@@ -2528,7 +2528,7 @@ Dự án không tìm được `PurchaseOrder_`.
                      +------+-----+
                             |
                             v
-                     Mapping kind là?
+                    Mapping kind is?
                      /      |       \
                   BASIC   EMBEDDED  RELATIONSHIP/
                      |      |       ELEMENT_COLLECTION
@@ -2536,7 +2536,7 @@ Dự án không tìm được `PurchaseOrder_`.
                  Singular Singular     v
                                    isCollection()?
                                     /         \
-                                  Không       Có
+                                   No         Yes
                                    |           |
                                    v           v
                                Singular     Plural
@@ -2553,34 +2553,34 @@ Dự án không tìm được `PurchaseOrder_`.
                                    + Map.getKeyType()
                                              |
                                              v
-                                Tạo Criteria/query/report
-                                 với security allowlist
+                                Build Criteria/query/report
+                                 with security allowlist
 ```
 
-Điểm cần nhớ: “BASIC”, “SINGULAR” và “PLURAL” không phải ba loại loại trừ nhau. BASIC là **kind ánh xạ**, còn singular/plural nói về **cấu trúc giá trị attribute**.
+Point to remember: "BASIC", "SINGULAR", and "PLURAL" are not three mutually exclusive categories. BASIC is a **mapping kind**, whereas singular/plural describe the **value structure of the attribute**.
 
 ---
 
-## 49. Tổng kết
+## 49. Summary
 
-Những nguyên tắc quan trọng nhất:
+Most important principles:
 
-1. **JPA Metamodel mô tả persistent model đã được provider nhận diện**, không đơn thuần là Java reflection.
-2. **Basic attribute là mapping kind**, thường là singular nhưng không phải mọi singular attribute đều basic.
-3. **SingularAttribute** bao gồm basic fields, embedded objects và to-one associations.
-4. **PluralAttribute** bao gồm Collection, Set, List và Map, cho cả element collections và to-many entity associations.
-5. **Attribute.getPersistentAttributeType()** cho biết BASIC, EMBEDDED, MANY_TO_ONE, ONE_TO_MANY, ELEMENT_COLLECTION...
-6. **Type.getPersistenceType()** cho biết JPA kind của value/element type như BASIC, ENTITY hoặc EMBEDDABLE; không đồng nhất hai enums.
-7. **getJavaType()** mô tả Java type của attribute/container; **getElementType()** mô tả element/value của plural attribute.
-8. **MapAttribute.getKeyType()/getKeyJavaType()** cần dùng riêng cho map keys.
-9. **getAttributes()** bao gồm inherited persistent attributes; **getDeclaredAttributes()** chỉ gồm những declarations của managed type đó.
-10. **getAttribute/getSingularAttribute/getPluralAttribute/getList/getSet/getMap** cần được chọn đúng loại; tên/type không khớp có thể gây IllegalArgumentException.
-11. **@Id/@Version** nên được tra qua `isId`/`isVersion` và `IdentifiableType`, không suy từ tên field.
-12. **@Transient fields không thuộc persistent metamodel**, dù reflection vẫn nhìn thấy Java fields đó.
-13. **Static metamodel** cải thiện type safety cho Criteria API; runtime metamodel phù hợp introspection và dynamic tools.
-14. **Entity relationship joins khác scalar filters**; to-many joins có thể nhân rows và cần query design cẩn thận.
-15. **JPA metamodel không phải physical schema API**, không cung cấp đầy đủ table names, column names, indexes, FK hoặc DDL constraints portable.
-16. **Metadata-driven API vẫn phải có allowlist, tenant scoping và authorization**, không xuất toàn bộ entity model cho caller.
-17. **Hãy ưu tiên JPA standard metadata trước provider internals**, trừ khi có nhu cầu cụ thể và chấp nhận dependency/version testing.
+1. **The JPA Metamodel describes the persistent model recognized by the provider**, not simply Java reflection.
+2. **Basic attribute is a mapping kind**, usually singular, yet not every singular attribute is basic.
+3. **SingularAttribute** covers basic fields, embedded objects, and to-one associations.
+4. **PluralAttribute** covers Collection, Set, List, and Map, for both element collections and to-many entity associations.
+5. **Attribute.getPersistentAttributeType()** reports BASIC, EMBEDDED, MANY_TO_ONE, ONE_TO_MANY, ELEMENT_COLLECTION, etc.
+6. **Type.getPersistenceType()** reports the JPA kind of the value/element type such as BASIC, ENTITY, or EMBEDDABLE; do not equate the two enums.
+7. **getJavaType()** describes the Java type of the attribute/container; **getElementType()** describes the element/value of a plural attribute.
+8. **MapAttribute.getKeyType()/getKeyJavaType()** must be used separately for map keys.
+9. **getAttributes()** includes inherited persistent attributes; **getDeclaredAttributes()** includes only declarations on that managed type.
+10. **getAttribute/getSingularAttribute/getPluralAttribute/getList/getSet/getMap** must be chosen appropriately; mismatched names/types can throw `IllegalArgumentException`.
+11. **@Id/@Version** should be looked up via `isId`/`isVersion` and `IdentifiableType`, not inferred from field names.
+12. **@Transient fields do not belong to the persistent metamodel**, even though reflection still sees those Java fields.
+13. **Static metamodel** improves type safety for the Criteria API; the runtime metamodel suits introspection and dynamic tools.
+14. **Entity relationship joins differ from scalar filters**; to-many joins can multiply rows and require careful query design.
+15. **The JPA metamodel is not a physical schema API**, and does not provide complete portable table names, column names, indexes, FKs, or DDL constraints.
+16. **Metadata-driven APIs still need allowlists, tenant scoping, and authorization**, rather than exposing the entire entity model to callers.
+17. **Prefer standard JPA metadata before provider internals**, unless there is a concrete need and you accept the dependency/version testing.
 
-Khi tra cứu metadata trong JPA, hãy đặt đúng câu hỏi: **thuộc tính persistent đó đơn trị hay tập hợp, ánh xạ theo kiểu gì, và kiểu Java/JPA của value hoặc element là gì?** Ba chiều phân loại này giúp xây Criteria Query an toàn hơn, tránh nhầm lẫn giữa basic field và entity association, đồng thời xác định chính xác giới hạn của JPA Metamodel khi phân tích mô hình quan hệ.
+When querying metadata in JPA, ask the right questions: **is the persistent attribute single-valued or collection-valued, how is it mapped, and what is the Java/JPA type of its value or element?** These three classification dimensions help construct safer Criteria Queries, prevent confusing basic fields with entity associations, and clearly establish the boundaries of the JPA Metamodel when analyzing relational models.

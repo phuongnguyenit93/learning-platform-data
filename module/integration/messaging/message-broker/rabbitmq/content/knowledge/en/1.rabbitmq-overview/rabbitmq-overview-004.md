@@ -1,37 +1,37 @@
-# Publisher, broker và consumer trong RabbitMQ: trách nhiệm của từng bên
+# Publisher, Broker, and Consumer in RabbitMQ: Each Party's Responsibilities
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong hệ thống nhắn tin bất đồng bộ, một ứng dụng không nhất thiết gọi trực tiếp ứng dụng còn lại. **Publisher** gửi thông điệp tới **RabbitMQ broker**; broker định tuyến và giữ thông điệp trong **queue**; **consumer** nhận và xử lý thông điệp khi có khả năng. Sau bài này, bạn có thể:
+In an asynchronous messaging system, one application does not necessarily call another directly. The **publisher** sends messages to the **RabbitMQ broker**; the broker routes and holds messages in a **queue**; the **consumer** receives and processes messages when capable. After this lesson, you can:
 
-- Giải thích trách nhiệm và ranh giới của publisher, broker, consumer.
-- Lần theo đường đi của thông điệp qua **exchange → binding → queue → consumer**.
-- Phân biệt **publisher confirm** với **consumer acknowledgement** (ack).
-- Xác định bên nào cần xử lý lỗi khi gửi, không định tuyến được, hoặc xử lý nghiệp vụ thất bại.
-- Đọc một ví dụ Java/Spring AMQP có publisher, cấu hình broker và consumer.
+- Explain the responsibilities and boundaries of publisher, broker, and consumer.
+- Trace a message's path through **exchange → binding → queue → consumer**.
+- Distinguish **publisher confirm** from **consumer acknowledgement** (ack).
+- Identify which party handles errors when sending fails, routing fails, or business processing fails.
+- Read a Java/Spring AMQP example containing a publisher, broker configuration, and consumer.
 
-Ví dụ xuyên suốt: **Order Service** phát sự kiện `order.created` khi đơn hàng được tạo. **Billing Service** nhận sự kiện để tạo yêu cầu thanh toán. RabbitMQ giúp hai dịch vụ không cần chạy cùng lúc và không cần biết địa chỉ mạng trực tiếp của nhau.
+Running example: **Order Service** emits an `order.created` event when an order is created. **Billing Service** receives the event to create a payment request. RabbitMQ allows both services not to run at the same time and not to know each other's direct network addresses.
 
-## 1. Ba vai trò và ranh giới trách nhiệm
+## 1. Three Roles and Responsibility Boundaries
 
-| Thành phần | Là gì? | Trách nhiệm chính | Không nên giả định |
+| Component | What Is It? | Primary Responsibilities | What Not to Assume |
 | --- | --- | --- | --- |
-| **Publisher (producer)** | Ứng dụng phát thông điệp; ví dụ Order Service | Tạo payload và metadata đúng hợp đồng, chọn exchange và routing key, gửi thông điệp, theo dõi kết quả publish và xử lý trường hợp chưa chắc broker nhận | Gọi `publish()` thành công đồng nghĩa consumer đã xử lý đơn hàng |
-| **Broker (RabbitMQ)** | Máy chủ/cụm RabbitMQ, quản lý exchange, binding, queue và các kết nối | Nhận publish, định tuyến theo cấu hình, lưu/đệm thông điệp trong queue, phân phối cho consumer, quản lý trạng thái giao nhận và các chính sách vận hành | Broker hiểu hoặc thực thi nghiệp vụ tạo hóa đơn của Billing Service |
-| **Consumer** | Ứng dụng đăng ký nhận thông điệp từ queue; ví dụ Billing Service | Nhận, kiểm tra và giải mã payload, thực hiện nghiệp vụ, xử lý trùng lặp/lỗi, xác nhận ack/nack phù hợp và kiểm soát tốc độ xử lý | Chỉ cần nhận được dữ liệu là được phép ack, dù tác vụ nghiệp vụ chưa hoàn thành |
+| **Publisher (producer)** | Application that emits messages; e.g., Order Service | Build payload and metadata matching the contract, choose exchange and routing key, send message, track publish outcome, and handle cases where broker receipt is uncertain | Calling `publish()` successfully means the consumer has processed the order |
+| **Broker (RabbitMQ)** | RabbitMQ server/cluster managing exchanges, bindings, queues, and connections | Accept publishes, route per configuration, store/buffer messages in queues, deliver to consumers, manage delivery state and operational policies | The broker understands or executes Billing Service's invoicing business logic |
+| **Consumer** | Application subscribed to receive messages from a queue; e.g., Billing Service | Receive, validate, and decode payload, execute business logic, handle duplicates/errors, send appropriate ack/nack, and control processing rate | Merely receiving data allows acking, even before the business task is complete |
 
-**Vai trò gắn với luồng thông điệp, không cố định theo ứng dụng.** Billing Service là consumer của `order.created`, nhưng có thể đồng thời là publisher của sự kiện `invoice.created`. Một queue cũng có thể phục vụ nhiều consumer.
+**Roles are tied to a message flow, not fixed to an application.** Billing Service is a consumer of `order.created`, yet may simultaneously be a publisher of the `invoice.created` event. A queue can also serve multiple consumers.
 
-### Các bộ phận ở *bên trong* broker
+### Parts *Inside* the Broker
 
-- **Exchange:** điểm publisher gửi thông điệp tới trong mô hình AMQP 0-9-1. Exchange quyết định thông điệp được chuyển tới queue nào dựa trên loại exchange và binding.
-- **Binding:** liên kết exchange với queue (hoặc exchange khác), có thể kèm binding key/điều kiện định tuyến.
-- **Queue:** nơi giữ các thông điệp đang chờ được phân phối; consumer đọc từ queue, không đọc trực tiếp từ exchange.
-- **Routing key:** chuỗi publisher gắn khi publish; cách sử dụng phụ thuộc loại exchange. Với **direct exchange**, routing key phải khớp binding key để tuyến tới queue tương ứng. Với **fanout exchange**, routing key thường bị bỏ qua; với **topic exchange**, các mẫu như `orders.*` và `orders.#` dùng để khớp.
+- **Exchange:** the point publishers send messages to in the AMQP 0-9-1 model. The exchange decides which queue(s) receive the message based on exchange type and bindings.
+- **Binding:** a link between an exchange and a queue (or another exchange), optionally with a binding key/routing conditions.
+- **Queue:** where messages wait to be delivered; consumers read from queues, not directly from exchanges.
+- **Routing key:** a string attached by the publisher when publishing; how it is used depends on exchange type. With a **direct exchange**, the routing key must match the binding key to route to the corresponding queue. With a **fanout exchange**, the routing key is typically ignored; with a **topic exchange**, patterns like `orders.*` and `orders.#` are used for matching.
 
-> **Điểm dễ nhầm:** Publisher không phải lúc nào cũng “gửi thẳng vào queue”. Trong AMQP 0-9-1, publisher gửi tới **exchange**. Trường hợp trông như gửi thẳng tới queue thường là đang sử dụng **default exchange** (exchange tên rỗng `""`), tự động định tuyến theo tên queue.
+> **Common pitfall:** Publishers do not always "send straight to a queue." In AMQP 0-9-1, publishers send to an **exchange**. Cases that look like sending straight to a queue are usually using the **default exchange** (empty-name exchange `""`), which automatically routes by queue name.
 
-## 2. Đường đi của một thông điệp
+## 2. Path of a Message
 
 ```mermaid
 flowchart LR
@@ -39,92 +39,92 @@ flowchart LR
     X -->|"binding key: orders.created"| Q["Queue<br/>billing.orders.q"]
     Q -->|"deliver"| C["Billing Service<br/>Consumer"]
     C -. "ack / nack" .-> Q
-    X -. "không có tuyến phù hợp" .-> U["Unroutable<br/>return hoặc loại bỏ theo cấu hình"]
+    X -. "no matching route" .-> U["Unroutable<br/>return or drop per config"]
 ```
 
-Ví dụ sử dụng direct exchange `orders.events`, queue `billing.orders.q`, binding key `orders.created`. Trình tự thông thường:
+The example uses direct exchange `orders.events`, queue `billing.orders.q`, and binding key `orders.created`. Typical sequence:
 
-1. **Publisher** tạo sự kiện có dữ liệu đơn hàng và gửi nó tới exchange `orders.events` với routing key `orders.created`.
-2. **Broker** nhận publish rồi kiểm tra các binding của exchange.
-3. **Exchange** định tuyến bản sao thông điệp tới các queue phù hợp. Một publish có thể tới **không, một hoặc nhiều queue**; “có exchange” không bảo đảm luôn có queue nhận.
-4. **Queue** giữ thông điệp nếu chưa thể giao ngay; với consumer đang hoạt động và có hạn mức nhận, broker có thể chuyển giao ngay.
-5. **Broker** phân phối thông điệp từ `billing.orders.q` cho một consumer đã đăng ký với queue đó.
-6. **Consumer** xử lý nghiệp vụ (ví dụ ghi nhận yêu cầu thanh toán vào cơ sở dữ liệu).
-7. Nếu sử dụng **manual acknowledgement**, consumer gửi `basic.ack` *sau khi* xử lý thành công; nếu thất bại, consumer có thể `basic.nack`/`basic.reject` với quyết định đưa lại vào queue hoặc không.
+1. **Publisher** creates an event with order data and sends it to exchange `orders.events` with routing key `orders.created`.
+2. **Broker** receives the publish and inspects the exchange's bindings.
+3. **Exchange** routes a copy of the message to matching queues. A publish can reach **zero, one, or multiple queues**; "having an exchange" does not guarantee there is always a receiving queue.
+4. **Queue** holds the message if it cannot be delivered immediately; with an active consumer that has available capacity, the broker can deliver it right away.
+5. **Broker** delivers the message from `billing.orders.q` to a consumer subscribed to that queue.
+6. **Consumer** executes business logic (for example, recording a payment request in the database).
+7. If using **manual acknowledgement**, the consumer sends `basic.ack` *after* successful processing; on failure, the consumer can call `basic.nack`/`basic.reject` with a decision to requeue or not.
 
-Không có cuộc gọi HTTP trực tiếp từ Order Service sang Billing Service trong luồng này. **Bất đồng bộ** nghĩa là thời điểm publisher gửi và thời điểm consumer hoàn tất công việc có thể cách nhau đáng kể. RabbitMQ giúp tách biệt thời điểm hoạt động của hai ứng dụng, nhưng không tự bảo đảm hệ thống không bao giờ mất dữ liệu hoặc xử lý trùng.
+There is no direct HTTP call from Order Service to Billing Service in this flow. **Asynchronous** means the time the publisher sends and the time the consumer finishes the work can be significantly separated. RabbitMQ decouples the operating times of the two applications, though it does not automatically guarantee the system never loses data or processes duplicates.
 
-## 3. Publisher phải chịu trách nhiệm về điều gì?
+## 3. What Is the Publisher Responsible For?
 
-Publisher là **chủ sở hữu việc phát hành thông điệp**.
+The publisher is the **owner of emitting messages**.
 
-**Chuẩn bị thông điệp đúng hợp đồng**
+**Preparing messages matching the contract**
 
-- Chọn loại thông điệp/sự kiện và phiên bản schema; ví dụ `OrderCreatedV1`.
-- Truyền dữ liệu đủ cho consumer xử lý, không đưa thông tin nhạy cảm không cần thiết vào payload.
-- Gắn `eventId` duy nhất, `orderId`, thời điểm tạo và `correlationId` (khi cần lần theo một giao dịch qua nhiều dịch vụ).
-- Chọn exchange, routing key và các thuộc tính cần thiết (ví dụ `contentType`, chế độ persistent khi muốn lưu bền).
+- Choose message/event type and schema version; e.g., `OrderCreatedV1`.
+- Pass sufficient data for the consumer to process without putting unnecessary sensitive information into the payload.
+- Attach a unique `eventId`, `orderId`, creation timestamp, and `correlationId` (when tracing a transaction across services is needed).
+- Select exchange, routing key, and required properties (e.g., `contentType`, persistent mode when durable storage is desired).
 
-**Phát hành và theo dõi kết quả**
+**Publishing and tracking outcomes**
 
-- Quản lý kết nối tới broker, quyền publish và xử lý lỗi kết nối.
-- Dùng **publisher confirms** để biết broker đã tiếp nhận trách nhiệm đối với publish theo ngữ nghĩa của queue. Ghi thành công vào socket **không** đủ để suy ra broker đã nhận và lưu an toàn.
-- Khi cần phát hiện thông điệp **không có queue phù hợp**, sử dụng `mandatory` cùng cơ chế nhận `basic.return` (và xử lý callback tương ứng) trong AMQP 0-9-1. Publisher confirm **không thay thế** phát hiện unroutable: broker vẫn có thể confirm một publish không định tuyến được.
-- Thiết kế retry có kiểm soát và `eventId` ổn định: nếu mất kết nối trước khi nhận confirm, publisher có thể không biết broker đã nhận hay chưa. Publish lại có thể tạo thông điệp trùng.
+- Manage connections to the broker, publish permissions, and connection errors.
+- Use **publisher confirms** to know whether the broker has accepted responsibility for the publish according to the queue's semantics. Writing successfully to a socket **is not** enough to infer the broker received and safely stored it.
+- When you need to detect messages **with no matching queue**, use `mandatory` along with the `basic.return` receiver mechanism (and handle the corresponding callback) in AMQP 0-9-1. Publisher confirm **does not replace** unroutable detection: the broker can still confirm a publish that cannot be routed.
+- Design controlled retries and a stable `eventId`: if connection drops before receiving a confirm, the publisher may not know whether the broker received it. Republishing can create duplicate messages.
 
-**Tính nhất quán với dữ liệu nghiệp vụ:** Khi nghiệp vụ vừa ghi database vừa phát sự kiện, hai thao tác riêng biệt có thể thành công/thất bại lệch nhau. Mô hình **transactional outbox** (ghi bản ghi sự kiện cùng transaction nghiệp vụ, sau đó tiến trình khác publish) là một cách giảm rủi ro đó. Publisher vẫn cần theo dõi confirm và xử lý gửi lại.
+**Consistency with business data:** When a business action both writes to a database and emits an event, two separate operations can succeed/fail independently. The **transactional outbox** pattern (writing the event record in the same business transaction, then a separate process publishing it) is one way to reduce that risk. The publisher still needs to track confirms and handle resends.
 
-## 4. Broker phải chịu trách nhiệm về điều gì?
+## 4. What Is the Broker Responsible For?
 
-RabbitMQ là **chủ sở hữu hạ tầng truyền và phân phối thông điệp**. Broker quản lý exchange, binding, queue, consumer registration và trạng thái giao nhận. Broker:
+RabbitMQ is the **owner of message transport and delivery infrastructure**. The broker manages exchanges, bindings, queues, consumer registrations, and delivery states. The broker:
 
-- Kiểm tra quyền truy cập trong virtual host, chấp nhận hoặc từ chối kết nối và thao tác.
-- Định tuyến theo loại exchange và binding; một thông điệp có thể được sao chép vào nhiều queue khác nhau nếu có nhiều tuyến phù hợp.
-- Giữ thông điệp theo **loại queue**, chính sách độ bền, trạng thái bộ nhớ/đĩa và cơ chế nhân bản được cấu hình.
-- Điều phối giao nhận giữa các consumer đang theo dõi cùng queue. Trong trường hợp **competing consumers**, mỗi lần giao thông điệp cụ thể sẽ tới một consumer tại một thời điểm; khi thất bại có thể được giao lại.
-- Giới hạn lượng thông điệp chưa được ack thông qua **prefetch**, thực hiện redelivery khi phù hợp và áp dụng dead-lettering khi đã cấu hình.
-- Cung cấp log/metrics để vận hành: số thông điệp ready/unacked, tốc độ publish/deliver/ack, số consumer, tài nguyên, lỗi kết nối.
+- Checks access permissions within the virtual host, accepting or rejecting connections and operations.
+- Routes based on exchange type and bindings; a single message can be copied into multiple queues if multiple routes match.
+- Retains messages according to **queue type**, durability policies, memory/disk state, and configured replication mechanisms.
+- Coordinates delivery among consumers watching the same queue. Under **competing consumers**, each specific message delivery goes to one consumer at a time; on failure it can be redelivered.
+- Limits the number of unacknowledged messages via **prefetch**, performs redelivery when appropriate, and applies dead-lettering when configured.
+- Provides logs/metrics for operations: ready/unacked message counts, publish/deliver/ack rates, consumer count, resources, and connection errors.
 
-**Broker không quyết định giao dịch kinh doanh đã thành công hay chưa.** Nó chỉ biết tín hiệu giao nhận từ giao thức. Broker cũng không bảo đảm mọi thông điệp đều bền qua lỗi máy chủ chỉ nhờ tên queue: độ bền còn phụ thuộc loại queue, khai báo durable, độ bền thông điệp, publisher confirms và cấu hình cụm.
+**The broker does not decide whether a business transaction succeeded.** It only knows protocol delivery signals. Nor does the broker guarantee every message survives server failures solely by queue name: durability also depends on queue type, durable declarations, message persistence, publisher confirms, and cluster configuration.
 
-**Queue không phải một bản sao của consumer.** Consumer có thể ngắt kết nối trong khi queue vẫn tồn tại; khi quay lại, nó tiếp tục nhận những thông điệp còn tồn theo chính sách của queue. Ngược lại, nếu một thông điệp đã bị ack/xóa, broker không có trách nhiệm chạy lại logic nghiệp vụ.
+**A queue is not a copy of a consumer.** Consumers can disconnect while the queue still exists; when they return, they continue receiving remaining messages according to the queue's policy. Conversely, once a message has been acked/deleted, the broker has no responsibility to re-run business logic.
 
-## 5. Consumer phải chịu trách nhiệm về điều gì?
+## 5. What Is the Consumer Responsible For?
 
-Consumer là **chủ sở hữu việc xử lý nghiệp vụ sau khi nhận**:
+The consumer is the **owner of business processing after receipt**:
 
-1. Đăng ký nhận từ đúng queue và có quyền `read`.
-2. Kiểm tra định dạng, phiên bản dữ liệu và tính hợp lệ của thông điệp.
-3. Xử lý nghiệp vụ: gọi API, ghi database, tính toán; đặt transaction ở nơi phù hợp.
-4. Làm cho xử lý **idempotent** khi có thể, chẳng hạn dùng `eventId` và ràng buộc unique để một sự kiện gửi lặp không tạo hai hóa đơn.
-5. Chỉ **ack** sau khi các hiệu ứng nghiệp vụ cần thiết đã hoàn tất hoặc được ghi nhận an toàn.
-6. Phân loại lỗi tạm thời và lỗi không thể khắc phục; dùng retry có giới hạn, dead-letter queue (DLQ) và cảnh báo thay vì requeue vô hạn.
-7. Giới hạn số tác vụ đồng thời/prefetch phù hợp tài nguyên, theo dõi thời gian xử lý và dừng ứng dụng có kiểm soát.
+1. Subscribe to the right queue with `read` permission.
+2. Validate format, data version, and message validity.
+3. Execute business logic: call APIs, write to database, compute; place transactions where appropriate.
+4. Make processing **idempotent** when possible, such as using `eventId` and a unique constraint so a redelivered event does not create two invoices.
+5. Only **ack** after required business effects have completed or been safely recorded.
+6. Classify transient vs. unrecoverable errors; use bounded retries, a dead-letter queue (DLQ), and alerts instead of infinite requeuing.
+7. Limit concurrent tasks/prefetch appropriately for resources, monitor processing duration, and shut down the application gracefully.
 
-Trong AMQP 0-9-1, broker thường **push** delivery tới consumer lâu dài thông qua `basic.consume`. Cách gọi `basic.get` liên tục để hỏi queue thường kém hiệu quả, nhất là lúc queue rỗng.
+In AMQP 0-9-1, the broker usually **pushes** deliveries to long-lived consumers via `basic.consume`. Repeatedly polling the queue with `basic.get` is usually inefficient, especially when the queue is empty.
 
-### Một queue có nhiều consumer thì sao?
+### What About One Queue with Multiple Consumers?
 
-Với nhiều consumer cạnh tranh trên **cùng một queue**, mỗi bản tin được giao cho một consumer trong mỗi lần giao; các consumer chia sẻ tải. Điều này **khác** với việc muốn hai dịch vụ đều nhận mọi sự kiện: khi đó thông thường tạo **hai queue**, mỗi queue có binding phù hợp với cùng exchange. Hệ thống có retry và consumer song song không nên mặc nhiên dựa vào thứ tự xử lý giống thứ tự publish.
+With multiple consumers competing on the **same queue**, each message is delivered to one consumer per delivery attempt; the consumers share load. This **differs** from wanting two services to both receive every event: in that case, typically create **two queues**, each bound appropriately to the same exchange. Systems with retries and parallel consumers should not blindly rely on processing order matching publish order.
 
-## 6. Hai loại xác nhận rất khác nhau
+## 6. Two Very Different Types of Confirmation
 
-| Tín hiệu | Ai gửi cho ai? | Nó nói lên điều gì? | Điều **không** được bảo đảm |
+| Signal | Who Sends to Whom? | What Does It Indicate? | What Is **Not** Guaranteed |
 | --- | --- | --- | --- |
-| **Publisher confirm** | Broker → publisher | Broker đã nhận trách nhiệm cho publish theo ngữ nghĩa AMQP/đích được định tuyến; có thể `ack` hoặc `nack` | Consumer đã nhận, chạy xong hoặc commit tác vụ |
-| **Consumer acknowledgement** (`basic.ack`) | Consumer → broker | Consumer báo đã xử lý delivery và broker được phép xóa bản tin khỏi queue khi thích hợp | Publisher được thông báo rằng nghiệp vụ đã thành công |
-| **Negative acknowledgement** (`basic.nack`/`basic.reject`) | Consumer → broker | Consumer từ chối delivery; có thể yêu cầu `requeue=true` hoặc `false` | Lỗi sẽ tự sửa hoặc nhất thiết sẽ được gửi tới DLQ |
-| **Return của publish** (`basic.return`) | Broker → publisher, nếu publish `mandatory` không định tuyến được | Không có queue phù hợp với publish này | Kết quả xử lý của consumer |
+| **Publisher confirm** | Broker → publisher | Broker has accepted responsibility for the publish per AMQP/routed destination semantics; can be `ack` or `nack` | Consumer has received, finished running, or committed the task |
+| **Consumer acknowledgement** (`basic.ack`) | Consumer → broker | Consumer reports the delivery is processed and the broker may remove the message from the queue as appropriate | Publisher is notified that business logic succeeded |
+| **Negative acknowledgement** (`basic.nack`/`basic.reject`) | Consumer → broker | Consumer rejects the delivery; can request `requeue=true` or `false` | Error will fix itself or will necessarily be routed to a DLQ |
+| **Publish return** (`basic.return`) | Broker → publisher, if a `mandatory` publish cannot be routed | No queue matched this publish | Consumer processing outcome |
 
-Publisher confirm và consumer acknowledgement là **hai luồng độc lập**. Ví dụ: broker có thể confirm khi thông điệp đã được chấp nhận vào queue, trong khi consumer đang tắt và chưa xử lý gì. Khi consumer xử lý xong rồi gửi ack, ack đó cũng không phải một phản hồi nghiệp vụ gửi trực tiếp tới publisher. Nếu Order Service cần biết hóa đơn đã được tạo, Billing Service nên phát **một sự kiện kết quả** hoặc triển khai mẫu request/reply riêng.
+Publisher confirms and consumer acknowledgements are **two independent flows**. For instance, the broker may confirm once a message is accepted into a queue, while the consumer is shut down and has processed nothing. When the consumer finishes processing and sends an ack, that ack is also not a business response sent directly to the publisher. If Order Service needs to know the invoice was created, Billing Service should emit **a result event** or implement a separate request/reply pattern.
 
-**Bẫy về ack:** Trong Spring AMQP, `acknowledge-mode: auto` nghĩa là **Spring listener container** quyết định gửi ack sau khi hàm listener hoàn tất thành công; nó không tương đương với AMQP `autoAck=true` (broker xem như đã ack ngay khi giao). Để tự quyết định thời điểm, dùng `acknowledge-mode: manual`.
+**Ack trap:** In Spring AMQP, `acknowledge-mode: auto` means the **Spring listener container** decides to send an ack after the listener method finishes successfully; it is not equivalent to AMQP `autoAck=true` (where the broker considers a message acked immediately upon delivery). To decide timing yourself, use `acknowledge-mode: manual`.
 
-## 7. Ví dụ Java với Spring AMQP
+## 7. Java Example with Spring AMQP
 
-Ví dụ sau dùng Spring Boot có dependency `spring-boot-starter-amqp`. Để minh họa rõ luồng, payload chỉ là `orderId` dạng `String`. Trong ứng dụng thật, nên dùng sự kiện có schema/version và mã định danh riêng. Ví dụ giả định RabbitMQ đã chạy và cấu hình kết nối phù hợp.
+The following example uses Spring Boot with the `spring-boot-starter-amqp` dependency. To illustrate the flow clearly, the payload is just `orderId` as a `String`. In real applications, use events with a schema/version and unique identifier. The example assumes RabbitMQ is running and connections are configured properly.
 
-### Bước 1: Khai báo đường định tuyến trên broker
+### Step 1: Declare Routing Paths on the Broker
 
 ```java
 import org.springframework.amqp.core.*;
@@ -153,9 +153,9 @@ public class RabbitTopology {
 }
 ```
 
-Spring AMQP khai báo exchange, queue và binding qua RabbitMQ. Bài này cấu hình dead-letter bằng queue arguments để thấy rõ luồng; trong môi trường vận hành, RabbitMQ khuyến nghị dùng **policy** cho nhiều thiết lập DLX để có thể thay đổi mà không cần khai báo lại queue.
+Spring AMQP declares exchanges, queues, and bindings on RabbitMQ. This lesson configures dead-lettering via queue arguments to make the flow explicit; in production operations, RabbitMQ recommends using **policies** for many DLX settings so they can be changed without redeclaring queues.
 
-### Bước 2: Publisher phát sự kiện
+### Step 2: Publisher Emits the Event
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -176,9 +176,9 @@ public class OrderPublisher {
 }
 ```
 
-`convertAndSend()` yêu cầu RabbitTemplate **gửi** thông điệp; bản thân lời gọi không chứng minh Billing Service đã xử lý thành công. Để phát hiện publish thất bại trong hệ thống thật, cấu hình **correlated publisher confirms**, xử lý `ConfirmCallback`, bật `mandatory` và xử lý `ReturnsCallback` nếu cần bắt trường hợp unroutable; thêm chiến lược gửi lại an toàn.
+`convertAndSend()` instructs `RabbitTemplate` to **send** the message; the call itself does not prove Billing Service succeeded. To detect failed publishes in real systems, configure **correlated publisher confirms**, handle `ConfirmCallback`, enable `mandatory`, and handle `ReturnsCallback` if you need to catch unroutable cases; add a safe retry strategy.
 
-### Bước 3: Consumer xử lý và xác nhận
+### Step 3: Consumer Processes and Acknowledges
 
 ```yaml
 spring:
@@ -205,67 +205,67 @@ public class BillingConsumer {
             Channel channel,
             @Header(AmqpHeaders.DELIVERY_TAG) long deliveryTag) throws IOException {
         try {
-            // Minh họa: thay bằng giao dịch tạo yêu cầu thanh toán có tính idempotent.
+            // Illustration: replace with an idempotent transaction creating the payment request.
             if (orderId == null || orderId.isBlank()) {
                 throw new IllegalArgumentException("Missing orderId");
             }
             System.out.println("Create billing request for " + orderId);
 
-            // Chỉ xác nhận sau khi nghiệp vụ thật đã hoàn tất an toàn.
+            // Acknowledge only after real business logic has completed safely.
             channel.basicAck(deliveryTag, false);
         } catch (Exception processingError) {
-            // Không đưa lại queue; broker đưa tới DLQ đã khai báo ở trên.
+            // Do not requeue; broker routes to the DLQ declared above.
             channel.basicNack(deliveryTag, false, false);
         }
     }
 }
 ```
 
-Điểm cần hiểu trong ví dụ:
+Key takeaways from the example:
 
-- **Publisher:** chọn đích logic và gửi nội dung `orderId`.
-- **Broker:** dùng binding `orders.created` để đưa bản tin vào `billing.orders.q`; nếu consumer từ chối với `requeue=false`, broker chuyển qua `orders.dlx` rồi đến `billing.orders.dlq` theo cấu hình ở trên.
-- **Consumer:** quyết định nghiệp vụ thành công hay thất bại, rồi mới `basicAck` hoặc `basicNack`. `prefetch: 10` giới hạn số delivery chưa ack mà broker có thể cấp cho mỗi consumer theo cấu hình listener.
+- **Publisher:** chooses the logical destination and sends the `orderId` content.
+- **Broker:** uses binding `orders.created` to put the message into `billing.orders.q`; if the consumer rejects with `requeue=false`, the broker routes it through `orders.dlx` to `billing.orders.dlq` as configured above.
+- **Consumer:** decides whether business processing succeeded or failed, and only then calls `basicAck` or `basicNack`. `prefetch: 10` limits the number of unacknowledged deliveries the broker can issue to each consumer under listener configuration.
 
-Ví dụ cố ý **không** triển khai retry tự động. Hệ thống thật cần phân loại lỗi: lỗi tạm thời có thể retry có giới hạn và backoff; dữ liệu không hợp lệ nên đưa tới DLQ để điều tra. Một consumer chỉ làm `System.out.println` không đại diện cho việc commit dữ liệu thật. Tránh ack trước khi ghi dữ liệu bền vững.
+The example intentionally **does not** implement automatic retries. Real systems need error classification: transient errors can use bounded retries with backoff; invalid data should go to a DLQ for investigation. A consumer that only executes `System.out.println` does not represent real data commits. Avoid acking before writing durable data.
 
-## 8. Khi sự cố xảy ra, ai xử lý?
+## 8. When Failures Happen, Who Handles Them?
 
-| Tình huống | Biểu hiện | Trách nhiệm / hướng xử lý |
+| Situation | Symptom | Responsibility / Handling Approach |
 | --- | --- | --- |
-| Publisher mất kết nối lúc publish | Không biết broker đã nhận chưa | **Publisher** dùng confirms, theo dõi trạng thái chưa chắc chắn và gửi lại có kiểm soát; **consumer** phải chịu được sự kiện trùng |
-| Publish tới exchange nhưng không queue nào khớp | Thông điệp unroutable | **Broker** xử lý theo cấu hình; **publisher** dùng `mandatory`/return hoặc alternate exchange nếu yêu cầu không được làm rơi |
-| Consumer chưa chạy | Queue có message ready tăng | **Broker** giữ message theo chính sách queue; **đội vận hành/consumer** khôi phục xử lý, theo dõi backlog và dung lượng |
-| Consumer lỗi trước khi ack | Message có thể được giao lại sau khi channel/connection đóng | **Consumer** phải xử lý idempotent; **broker** redeliver theo cơ chế của queue và acknowledgement |
-| Consumer xử lý lỗi vĩnh viễn | Thử lại liên tục không có ích | **Consumer** phân loại lỗi, dùng nack hoặc chiến lược retry; **broker** dead-letter khi đã được cấu hình; **vận hành** theo dõi DLQ |
-| Consumer xử lý chậm hơn tốc độ gửi | Queue dồn, độ trễ tăng | **Consumer** tối ưu xử lý và giới hạn prefetch/concurrency; **publisher** kiểm soát tốc độ; **broker** hỗ trợ back-pressure, cảnh báo tài nguyên |
-| Broker/node gặp sự cố | Có thể mất kết nối hoặc gián đoạn giao nhận | **Vận hành** cấu hình độ bền, giám sát và phục hồi cụm; **publisher/consumer** kết nối lại và bảo đảm xử lý trường hợp giao lại |
+| Publisher loses connection while publishing | Unknown whether broker received it | **Publisher** uses confirms, tracks uncertain states, and resends in a controlled way; **consumer** must tolerate duplicate events |
+| Published to exchange but no queue matches | Message is unroutable | **Broker** handles per config; **publisher** uses `mandatory`/return or alternate exchange if messages must not be dropped |
+| Consumer not running yet | Queue ready message count grows | **Broker** retains messages per queue policy; **operations/consumer** restores processing, monitors backlog and capacity |
+| Consumer fails before ack | Message may be redelivered after channel/connection closes | **Consumer** must process idempotently; **broker** redelivers per queue and acknowledgement mechanics |
+| Consumer hits permanent error | Retrying repeatedly does not help | **Consumer** classifies errors, uses nack or retry strategy; **broker** dead-letters when configured; **operations** monitors DLQ |
+| Consumer processes slower than publish rate | Queue backs up, latency increases | **Consumer** optimizes processing and limits prefetch/concurrency; **publisher** throttles rate; **broker** supports back-pressure and resource alarms |
+| Broker/node failure | Connection loss or delivery interruption may occur | **Operations** configures durability, monitoring, and cluster recovery; **publisher/consumer** reconnects and ensures redelivery handling |
 
-### Không có “exactly once” tự động cho nghiệp vụ
+### No Automatic "Exactly Once" for Business Logic
 
-Khi mạng chập chờn, publisher có thể publish lại sau khi thiếu confirm; consumer có thể đã commit database nhưng crash trước khi ack. Trong hai trường hợp, sự kiện có thể được xử lý lại. Một thiết kế thực tiễn là **at-least-once delivery + consumer idempotent**, kèm cơ chế lưu `eventId` đã xử lý hoặc unique constraint trong cùng transaction nghiệp vụ.
+When the network is unstable, the publisher may republish after missing a confirm; the consumer may commit to the database but crash before acking. In both cases, the event may be processed again. A practical design is **at-least-once delivery + idempotent consumer**, paired with storing processed `eventId`s or using a unique constraint in the same business transaction.
 
-Đặt `durable=true` cho queue và `persistent` cho thông điệp giúp tăng độ bền nhưng **không thay thế** publisher confirms, consumer acknowledgements và thiết kế xử lý lỗi. Với quorum queue, việc nhân bản và xác nhận phụ thuộc quorum; chi tiết này thuộc phần chuyên sâu về độ tin cậy và vận hành RabbitMQ.
+Setting `durable=true` on queues and `persistent` on messages improves durability, **but does not replace** publisher confirms, consumer acknowledgements, and error-handling design. With quorum queues, replication and confirmation depend on quorum; those details belong to advanced RabbitMQ reliability and operations topics.
 
-## 9. Tự kiểm tra kiến thức
+## 9. Knowledge Self-Check
 
-**Tình huống A:** Order Service nhận publisher confirm thành công, nhưng Billing Service đang tắt. Đã tạo hóa đơn chưa?  
-**Đáp án:** Chưa thể khẳng định. Confirm chỉ phản ánh trách nhiệm của broker đối với publish, không phản ánh kết quả nghiệp vụ của consumer.
+**Scenario A:** Order Service receives a successful publisher confirm, while Billing Service is turned off. Has the invoice been created?  
+**Answer:** Cannot be confirmed. Confirm only reflects broker responsibility for the publish, not consumer business outcomes.
 
-**Tình huống B:** Hai bản sao Billing Service cùng consume từ `billing.orders.q`. Có phải mỗi bản sao đều nhận một bản của mọi đơn hàng?  
-**Đáp án:** Không. Chúng là competing consumers trên cùng queue. Muốn hai dịch vụ độc lập đều nhận mọi sự kiện, tạo queue riêng cho từng nhóm subscriber với binding phù hợp.
+**Scenario B:** Two replicas of Billing Service both consume from `billing.orders.q`. Does each replica receive a copy of every order?  
+**Answer:** No. They are competing consumers on the same queue. If two independent services both need every event, create a separate queue for each subscriber group with appropriate bindings.
 
-**Tình huống C:** Billing Service ghi hóa đơn vào database thành công, rồi mất kết nối trước khi ack. Khi kết nối lại điều gì có thể xảy ra?  
-**Đáp án:** Thông điệp có thể được giao lại. Cần kiểm tra `eventId` hoặc khóa nghiệp vụ để tránh tạo hóa đơn trùng.
+**Scenario C:** Billing Service writes the invoice to the database successfully, then loses connection before acking. What can happen when it reconnects?  
+**Answer:** The message may be redelivered. Check `eventId` or business keys to avoid creating duplicate invoices.
 
-**Tình huống D:** Publisher gửi `orders.cancelled` tới direct exchange nhưng chỉ có binding `orders.created`. Consumer có nhận không?  
-**Đáp án:** Không qua binding đó. Publish không định tuyến được phải được phát hiện và xử lý nếu dữ liệu quan trọng.
+**Scenario D:** Publisher sends `orders.cancelled` to a direct exchange that only has a binding for `orders.created`. Will the consumer receive it?  
+**Answer:** Not via that binding. Unroutable publishes must be detected and handled if the data is important.
 
-## Ghi nhớ
+## Takeaways
 
-**Publisher chịu trách nhiệm tạo và phát hành thông điệp; broker chịu trách nhiệm định tuyến, lưu giữ và phân phối; consumer chịu trách nhiệm xử lý nghiệp vụ và xác nhận kết quả xử lý.** Các trách nhiệm này phối hợp nhưng không thay thế nhau. Luồng `publisher → exchange → queue → consumer` là nền tảng để hiểu các bài sau về publisher confirms, acknowledgements, retry, dead-letter, quorum queues, giới hạn tải, bảo mật và vận hành cụm.
+**The publisher is responsible for creating and emitting messages; the broker is responsible for routing, retaining, and delivering them; the consumer is responsible for business processing and confirming the outcome.** These responsibilities collaborate but do not replace each other. The `publisher → exchange → queue → consumer` flow is the foundation for understanding subsequent lessons on publisher confirms, acknowledgements, retries, dead-lettering, quorum queues, load limits, security, and cluster operations.
 
-### Tài liệu tham khảo
+### References
 
 - [RabbitMQ — AMQP 0-9-1 Model Explained](https://www.rabbitmq.com/tutorials/amqp-concepts)
 - [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers)

@@ -1,56 +1,56 @@
-# Thông điệp không khớp binding sẽ được xử lý ra sao trong RabbitMQ?
+# How Are Messages Matching No Binding Handled in RabbitMQ?
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Một publisher gọi `basicPublish(...)` thành công **không có nghĩa message đã tới một queue**. RabbitMQ nhận thông điệp tại **exchange** trước, sau đó đối chiếu **routing key** hoặc **headers** với các **binding** để quyết định queue nào nhận. Nếu exchange không tìm được bất kỳ đích nhận phù hợp, thông điệp được gọi là **unroutable message** — thông điệp không định tuyến được.
+A publisher calling `basicPublish(...)` successfully **does not mean the message has reached a queue**. RabbitMQ receives the message at the **exchange** first, then compares the **routing key** or **headers** against **bindings** to decide which queues receive it. If the exchange finds no matching destination, the message is called an **unroutable message**.
 
-Bài thuộc chương **Gửi thông điệp**, module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. Bạn sẽ áp dụng kiến thức khi xây dựng hệ thống nhắn tin bất đồng bộ với exchange, queue, binding, routing bằng Java hoặc Spring AMQP, đồng thời biết cách phối hợp publisher confirms, consumer acknowledgements, retry, dead-letter, quorum queues, giới hạn tải và giám sát.
+This lesson belongs to the **Message Publishing** chapter of the `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` module. You will apply this knowledge when building asynchronous messaging systems with exchanges, queues, bindings, and routing in Java or Spring AMQP, while coordinating publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limits, and monitoring.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện chính xác khi nào một publish **không khớp binding** và phân biệt với “queue chưa có consumer”.
-2. Giải thích các kết quả khi `mandatory=false` và `mandatory=true`.
-3. Chỉ ra vì sao **publisher confirm ACK không đồng nghĩa message đã vào queue**.
-4. Bắt `basic.return` từ RabbitMQ Java client và publisher returns trong Spring AMQP.
-5. Thiết kế **alternate exchange (AE)** để xử lý message không có tuyến thay vì loại bỏ.
-6. Phân biệt **alternate exchange**, **dead-letter exchange (DLX)** và **retry**.
-7. Lập quy trình chẩn đoán routing sai, triển khai topology an toàn và lựa chọn phản ứng theo yêu cầu nghiệp vụ.
+1. Accurately identify when a publish **matches no binding** and distinguish it from "queue has no consumers."
+2. Explain the outcomes when `mandatory=false` and `mandatory=true`.
+3. Show why **publisher confirm ACK does not mean the message entered a queue**.
+4. Capture `basic.return` from the RabbitMQ Java client and publisher returns in Spring AMQP.
+5. Design an **alternate exchange (AE)** to handle unroutable messages instead of dropping them.
+6. Distinguish **alternate exchange**, **dead-letter exchange (DLX)**, and **retries**.
+7. Establish a diagnostic workflow for wrong routing, safe topology deployment, and choosing responses based on business requirements.
 
-**Tình huống xuyên suốt:** Order Service công bố event với exchange `orders.events`, loại `topic` và routing key `orders.created`. Billing Service có queue `billing.orders.q` nhưng binding bị cấu hình nhầm `orders.paid`. Publisher vẫn gửi được một message qua kết nối AMQP; điều gì xảy ra?
+**Running scenario:** Order Service publishes an event to exchange `orders.events`, type `topic`, with routing key `orders.created`. Billing Service has queue `billing.orders.q`, but its binding was misconfigured as `orders.paid`. The publisher still sends a message over the AMQP connection; what happens?
 
-> **Phạm vi:** Bài dùng RabbitMQ với AMQP 0-9-1. Các cụm `basic.publish`, `basic.return`, `mandatory` và publisher confirms được hiểu theo giao thức này; AMQP 1.0, MQTT và RabbitMQ Stream Protocol có API và ngữ nghĩa riêng.
+> **Scope:** This lesson uses RabbitMQ with AMQP 0-9-1. Terms like `basic.publish`, `basic.return`, `mandatory`, and publisher confirms follow this protocol; AMQP 1.0, MQTT, and RabbitMQ Stream Protocol have their own APIs and semantics.
 
-## 2. Điểm quyết định nằm ở exchange và binding
+## 2. Decision point lies at the exchange and bindings
 
-### 2.1. Luồng publish cơ bản
+### 2.1. Basic publish flow
 
 ```mermaid
 flowchart LR
     P["Publisher<br/>Order Service"] -->|"basic.publish<br/>exchange=orders.events<br/>routingKey=orders.created"| X{"orders.events<br/>topic exchange"}
-    X -->|"binding phù hợp"| Q["billing.orders.q"]
+    X -->|"matching binding"| Q["billing.orders.q"]
     Q --> C["Billing consumer"]
-    X -->|"không có binding phù hợp"| U["Unroutable"]
+    X -->|"no matching binding"| U["Unroutable"]
     U --> D{"mandatory? /<br/>alternate exchange?"}
-    D -->|"Không có phương án cứu"| DROP["Message bị loại bỏ"]
-    D -->|"mandatory=true và không route được"| RET["basic.return → publisher"]
-    D -->|"Có alternate exchange định tuyến được"| AE["Alternate exchange → queue khác"]
+    D -->|"No fallback option"| DROP["Message dropped"]
+    D -->|"mandatory=true and unrouted"| RET["basic.return → publisher"]
+    D -->|"Alternate exchange can route"| AE["Alternate exchange → another queue"]
 ```
 
-Publisher không gửi trực tiếp vào một consumer. Nó **publish vào exchange** trong một **vhost**; exchange dùng bindings để tìm tập queue đích. Nếu một message được route tới nhiều queue, mỗi queue có bản delivery để consumer của nó xử lý độc lập.
+A publisher does not send directly to a consumer. It **publishes to an exchange** inside a **vhost**; the exchange uses bindings to find the set of destination queues. If a message is routed to multiple queues, each queue gets a delivery for its consumers to process independently.
 
-**Không khớp binding** xảy ra khi sau bước định tuyến không có queue đích hợp lệ nhận message. Nguyên nhân không nhất thiết là “binding bị thiếu”; có thể routing key sai, exchange sai loại, queue đã bị xóa, vhost sai hoặc topology chưa cấp phát xong.
+**No matching binding** occurs when, after the routing step, no valid destination queue receives the message. The cause is not necessarily "a binding is missing"; it could be a wrong routing key, wrong exchange type, deleted queue, wrong vhost, or unprovisioned topology.
 
-### 2.2. Kết quả phụ thuộc loại exchange
+### 2.2. Outcome depends on exchange type
 
-| Exchange | Cách chọn đích | Ví dụ không khớp |
+| Exchange | How destination is chosen | Unmatched example |
 | --- | --- | --- |
-| **Direct** | Routing key bằng **chính xác** binding key | Publish `orders.created` nhưng chỉ bind `orders.paid` |
-| **Topic** | So khớp các từ phân tách bằng dấu chấm với pattern, `*` và `#` | Publish `orders.created` nhưng chỉ bind `payments.*` |
-| **Fanout** | Không xét routing key; gửi tới mọi binding đích | Exchange chưa có binding |
-| **Headers** | So thuộc tính trong message headers với điều kiện binding | Thiếu header bắt buộc hoặc giá trị không khớp |
-| **Default exchange** `""` | Direct exchange đặc biệt: queue được tự động bind bằng **chính tên queue** | Publish key `billing.orders` trong khi queue tên `billing.orders.q` |
+| **Direct** | Routing key **exactly equals** binding key | Publish `orders.created` when only `orders.paid` is bound |
+| **Topic** | Matches dot-separated words against patterns, `*` and `#` | Publish `orders.created` when only `payments.*` is bound |
+| **Fanout** | Ignores routing key; sends to all bound targets | Exchange has no bindings yet |
+| **Headers** | Compares message header attributes against binding conditions | Missing required header or mismatched value |
+| **Default exchange** `""` | Special direct exchange: queues auto-bind by **exact queue name** | Publish key `billing.orders` when queue is named `billing.orders.q` |
 
-Ví dụ topic exchange:
+Topic exchange example:
 
 ```text
 Exchange: orders.events (topic)
@@ -62,33 +62,33 @@ Publish 1: routingKey = orders.created
     → match → billing.orders.q
 
 Publish 2: routingKey = orders.paid
-    → không match binding trên (nếu không có binding khác)
+    → does not match above binding (if no other binding exists)
 
 Publish 3: routingKey = orders.created.eu
-    → không match binding orders.created
-    → chỉ match nếu có pattern như orders.created.#
+    → does not match binding orders.created
+    → only matches if a pattern like orders.created.# exists
 ```
 
-Với topic exchange, `*` khớp **một từ**, `#` khớp **không hoặc nhiều từ**. Với direct exchange hoặc default exchange, dấu sao trong routing key **không phải wildcard**.
+With a topic exchange, `*` matches **one word**, `#` matches **zero or more words**. With a direct exchange or default exchange, an asterisk in a routing key is **not a wildcard**.
 
-### 2.3. Phân biệt những trường hợp dễ nhầm
+### 2.3. Distinguishing easily confused cases
 
-| Hiện tượng | Có phải unroutable không? | Diễn giải |
+| Phenomenon | Is it unroutable? | Explanation |
 | --- | --- | --- |
-| Không queue nào khớp binding | **Có** | Exchange không tìm được đích |
-| Queue có binding đúng nhưng **không có consumer** | **Không** | Queue vẫn nhận và giữ message theo khả năng/chính sách lưu trữ |
-| Queue có consumer, message đang `Unacked` | **Không** | Message đã được deliver, đang chờ ack |
-| Consumer xử lý lỗi rồi `basic.nack` với requeue | **Không phải lỗi routing khi publish ban đầu** | Message đã vào queue; broker xử lý failure delivery |
-| Message bị TTL hoặc giới hạn queue loại bỏ sau khi vào queue | **Không** | Lỗi/vòng đời ở queue, không phải binding của publish ban đầu |
-| Publish vào **exchange không tồn tại** | **Không phải publish hợp lệ tới exchange có 0 binding** | Broker trả lỗi protocol, thường đóng channel |
-| Publish bị chặn do thiếu quyền `write` trên exchange | **Không** | Lỗi access control |
-| Broker nhận publish, xác nhận, nhưng consumer chưa hoàn thành nghiệp vụ | **Không kết luận được chỉ từ confirm** | Phải quan sát queue/delivery/ack riêng |
+| No queue matches any binding | **Yes** | Exchange finds no destination |
+| Queue has a matching binding but **no consumers** | **No** | Queue still receives and holds messages per storage capacity/policy |
+| Queue has consumers, message is `Unacked` | **No** | Message was delivered, awaiting ack |
+| Consumer fails processing and calls `basic.nack` with requeue | **Not an initial publish routing error** | Message entered the queue; broker handles delivery failure |
+| Message dropped due to TTL or queue limit after entering queue | **No** | Queue lifecycle/limit issue, not initial publish binding |
+| Publishing to a **non-existent exchange** | **Not a valid publish to an exchange with 0 bindings** | Broker returns a protocol error, usually closing the channel |
+| Publish blocked due to missing `write` permission on exchange | **No** | Access control error |
+| Broker receives and confirms publish, but consumer has not finished business work | **Cannot be concluded from confirm alone** | Must monitor queue/delivery/ack separately |
 
-Điểm thứ hai đặc biệt quan trọng: **queue không có consumer không làm message trở thành unroutable**. Trong hệ thống bất đồng bộ, queue được thiết kế để lưu công việc trong khi consumer tạm ngừng, miễn các giới hạn lưu trữ/TTL không loại message.
+The second item is especially important: **a queue with no consumers does not make a message unroutable**. In asynchronous systems, queues are designed to buffer work while consumers are temporarily offline, as long as storage/TTL limits do not evict messages.
 
-## 3. Khi không khớp binding và `mandatory=false`
+## 3. No matching binding with `mandatory=false`
 
-AMQP 0-9-1 có cờ `mandatory` trong `basic.publish`. Nếu không yêu cầu mandatory, broker có thể **loại bỏ** message mà exchange không định tuyến được (khi không có alternate exchange giải quyết được).
+AMQP 0-9-1 has a `mandatory` flag on `basic.publish`. If mandatory is not requested, the broker may **drop** messages the exchange cannot route (when no alternate exchange resolves them).
 
 ```java
 channel.basicPublish(
@@ -100,21 +100,21 @@ channel.basicPublish(
 );
 ```
 
-Khi `orders.events` tồn tại nhưng không có binding nào khớp `orders.unknown`:
+When `orders.events` exists but no binding matches `orders.unknown`:
 
-1. Broker nhận publish tới exchange.
-2. Exchange tìm binding/queue phù hợp, không thấy.
-3. Nếu không có tuyến thay thế, RabbitMQ **drop message**.
-4. Publisher **không nhận `basic.return`** cho publish này, vì `mandatory=false`.
-5. Nếu publisher confirms được bật, broker vẫn có thể gửi **publisher confirm ACK** cho lần publish đã được xử lý.
+1. The broker receives the publish at the exchange.
+2. The exchange looks for matching bindings/queues and finds none.
+3. With no alternate path, RabbitMQ **drops the message**.
+4. The publisher **receives no `basic.return`** for this publish, because `mandatory=false`.
+5. If publisher confirms are enabled, the broker can still send a **publisher confirm ACK** for the processed publish.
 
-**Sai lầm phổ biến:** “Có confirm ACK thì chắc chắn một queue đã nhận.” Điều này **không đúng**. Confirm báo trạng thái xử lý publish ở broker; routing tới queue là một khía cạnh khác.
+**Common mistake:** "Having a confirm ACK guarantees a queue received it." This is **false**. Confirms report the broker's publish-processing outcome; routing to a queue is a separate dimension.
 
-Một event bị drop vì sai routing key có thể **không để lại bản sao trong queue nào** để consumer retry. Muốn giảm rủi ro này, hãy kiểm tra topology trước khi mở traffic, bật mandatory/returns hoặc cấu hình alternate exchange phù hợp.
+An event dropped due to a wrong routing key may **leave no copy in any queue** for consumers to retry. To reduce this risk, validate topology before opening traffic, enable mandatory/returns, or configure an appropriate alternate exchange.
 
-## 4. Khi `mandatory=true`: broker trả lại `basic.return`
+## 4. With `mandatory=true`: broker sends back `basic.return`
 
-Khi client publish với `mandatory=true` và message không thể được định tuyến tới bất cứ queue nào, RabbitMQ phát **`basic.return`** về publisher (theo quy tắc routing, bao gồm tác động của alternate exchange nếu được cấu hình).
+When a client publishes with `mandatory=true` and the message cannot be routed to any queue, RabbitMQ emits **`basic.return`** back to the publisher (per routing rules, including alternate exchange effects if configured).
 
 ```java
 channel.basicPublish(
@@ -126,14 +126,14 @@ channel.basicPublish(
 );
 ```
 
-Một return điển hình chứa:
+A typical return contains:
 
-- **`replyCode`:** ví dụ `312`, mã `NO_ROUTE`.
-- **`replyText`:** thường là `NO_ROUTE`.
-- **`exchange`:** exchange của publish.
-- **`routingKey`:** routing key gửi đi.
-- **`properties`:** thuộc tính message.
-- **`body`:** nội dung message bị trả lại.
+- **`replyCode`:** e.g., `312`, code `NO_ROUTE`.
+- **`replyText`:** usually `NO_ROUTE`.
+- **`exchange`:** the exchange published to.
+- **`routingKey`:** the routing key sent.
+- **`properties`:** message properties.
+- **`body`:** returned message body.
 
 ```mermaid
 sequenceDiagram
@@ -141,82 +141,82 @@ sequenceDiagram
     participant X as RabbitMQ: orders.events
     participant Q as billing.orders.q
     P->>X: basic.publish(orders.unknown, mandatory=true)
-    X--xQ: Không có binding khớp
+    X--xQ: No matching binding
     X-->>P: basic.return(312, NO_ROUTE, body, properties)
     X-->>P: basic.ack (publisher confirm)
-    Note over P: Return = không route được<br/>Confirm ACK = broker đã xử lý publish
+    Note over P: Return = unroutable<br/>Confirm ACK = broker handled publish
 ```
 
-**RabbitMQ gửi return trước confirm** đối với một publish không định tuyến được khi dùng mandatory và publisher confirms. Ở client, callback có thể được xử lý bất đồng bộ; ứng dụng nên thiết kế theo correlation ID/trạng thái in-flight thay vì suy diễn dựa vào thứ tự dòng log từ nhiều thread.
+**RabbitMQ sends the return before the confirm** for an unroutable publish when using mandatory and publisher confirms. On the client, callbacks may run asynchronously; applications should design around correlation IDs/in-flight state rather than inferring from log line order across threads.
 
-### 4.1. `basic.return` không phải consumer NACK
+### 4.1. `basic.return` is not a consumer NACK
 
-| Tín hiệu | Do ai phát? | Khi nào? | Ý nghĩa |
+| Signal | Sent by whom? | When? | Meaning |
 | --- | --- | --- | --- |
-| **`basic.return`** | Broker → publisher | Mandatory publish không route tới queue | Message không có tuyến giao |
-| **Publisher confirm ACK (`basic.ack` ở confirm mode)** | Broker → publisher | Broker xử lý publish theo cơ chế confirms | Không bảo đảm consumer đã xử lý |
-| **Publisher confirm NACK (`basic.nack` ở confirm mode)** | Broker → publisher | Broker không thể nhận trách nhiệm xử lý publish theo confirms | Cần xử lý lỗi gửi và trạng thái không chắc chắn |
-| **Consumer ACK (`basic.ack` trên channel consume)** | Consumer → broker | Consumer xác nhận delivery xử lý thành công | Broker có thể loại message khỏi queue |
-| **Consumer NACK (`basic.nack` trên channel consume)** | Consumer → broker | Consumer từ chối delivery, có/không requeue | Xử lý failure delivery sau khi message vào queue |
+| **`basic.return`** | Broker → publisher | Mandatory publish fails to route to any queue | Message has no delivery route |
+| **Publisher confirm ACK (`basic.ack` in confirm mode)** | Broker → publisher | Broker processes publish under confirms mechanism | Does not guarantee consumer processed it |
+| **Publisher confirm NACK (`basic.nack` in confirm mode)** | Broker → publisher | Broker cannot take responsibility for the publish under confirms | Requires handling send failure and uncertain state |
+| **Consumer ACK (`basic.ack` on consuming channel)** | Consumer → broker | Consumer confirms delivery processed successfully | Broker can remove message from queue |
+| **Consumer NACK (`basic.nack` on consuming channel)** | Consumer → broker | Consumer rejects delivery, with/without requeue | Handles delivery failure after message entered queue |
 
-**Cùng tên `basic.ack` nhưng ngược hướng:** publisher confirm ACK là broker gửi về publisher; consumer acknowledgement là consumer gửi về broker. Cả hai khác hoàn toàn với `basic.return`.
+**Same `basic.ack` name, opposite directions:** publisher confirm ACK goes from broker to publisher; consumer acknowledgement goes from consumer to broker. Both are completely different from `basic.return`.
 
-### 4.2. Return không đồng nghĩa message được lưu an toàn ở publisher
+### 4.2. Return does not mean the message is safely persisted at the publisher
 
-`basic.return` gửi bản message trở lại **qua connection đang hoạt động**; broker không tự tạo queue lưu mọi message return cho client đọc sau reconnect. Nếu ứng dụng không đăng ký callback, bỏ qua lỗi hoặc connection mất trước khi xử lý callback, bạn có thể không còn một bản message để phục hồi.
+`basic.return` sends the message back **over the active connection**; the broker does not create a queue to store returned messages for the client to read after a reconnect. If the app registers no callback, ignores the error, or loses connection before handling the callback, you may have no message copy left to recover.
 
-Nếu sự kiện quan trọng, thiết kế nguồn phát có khả năng **ghi trạng thái gửi** (ví dụ transactional outbox, hệ thống lưu event, retry queue được quản lý) và kiểm tra xử lý returns/confirms. Không dựa vào log console của callback làm kho phục hồi.
+If events are critical, design the emitter to **persist send state** (e.g., transactional outbox, event store, managed retry queue) and ensure returns/confirms are handled. Never rely on callback console logs as a recovery store.
 
-## 5. Bảng kết quả của `mandatory`, publisher confirms và routing
+## 5. Outcome table for `mandatory`, publisher confirms, and routing
 
-Giả sử exchange tồn tại và **không có alternate exchange**:
+Assuming the exchange exists and **has no alternate exchange**:
 
-| Có queue khớp? | `mandatory` | Publisher return | Publisher confirm sau xử lý | Kết quả thường gặp |
+| Matching queue exists? | `mandatory` | Publisher return | Publisher confirm after processing | Typical outcome |
 | --- | --- | --- | --- | --- |
-| **Có** | `false` | Không | ACK nếu publish được broker chấp nhận | Message route vào queue phù hợp |
-| **Có** | `true` | Không | ACK nếu publish được broker chấp nhận | Message route vào queue phù hợp |
-| **Không** | `false` | Không | Có thể ACK | Message bị drop |
-| **Không** | `true` | `basic.return(NO_ROUTE)` | Có thể ACK, sau return | Publisher biết message không route được |
+| **Yes** | `false` | No | ACK if publish accepted by broker | Message routed to matching queue(s) |
+| **Yes** | `true` | No | ACK if publish accepted by broker | Message routed to matching queue(s) |
+| **No** | `false` | No | May ACK | Message dropped |
+| **No** | `true` | `basic.return(NO_ROUTE)` | May ACK, after return | Publisher knows message was unroutable |
 
-**Đây là bảng hành vi logic**, không phải cam kết mọi publish luôn nhận confirm ACK. Nếu broker gặp lỗi lưu trữ, kết nối đứt hoặc node mất, publisher có thể nhận NACK, timeout hoặc không xác định được trạng thái.
+**This is a logical behavior table**, not a promise that every publish always gets a confirm ACK. If the broker hits a storage error, the connection drops, or a node fails, the publisher may receive a NACK, timeout, or indeterminate state.
 
-Quan trọng: **Kết quả confirm ACK + không thấy return chỉ là tín hiệu hữu ích khi bạn đã cấu hình mandatory, returns, quan sát đúng luồng callback và hiểu alternate exchange.** Nó vẫn không chứng minh consumer đã commit nghiệp vụ; để xác nhận nghiệp vụ phải có phương án application-level acknowledgement hoặc kết quả tương ứng.
+Important: **Confirm ACK + no return is only a useful signal when mandatory, returns, proper callback flow synchronization, and alternate exchange behavior are all accounted for.** It still does not prove the consumer committed business logic; verifying business work requires application-level acknowledgements or corresponding outcomes.
 
-### Mọi lỗi định tuyến đều có `basic.return`?
+### Does every routing failure produce `basic.return`?
 
-Không. `basic.return` chỉ áp dụng cho những publish đủ điều kiện **mandatory**, exchange nhận hợp lệ nhưng message không route được theo đường xử lý tương ứng. Ví dụ:
+No. `basic.return` only applies to eligible **mandatory** publishes where a valid exchange received the message yet could not route it under its routing path. For example:
 
-- Exchange không tồn tại: thường lỗi **`NOT_FOUND`**, channel bị đóng.
-- Client không có quyền publish: lỗi **`ACCESS_REFUSED`**.
-- Queue có message nhưng consumer chưa ack: không liên quan publisher return.
-- Message bị DLX sau đó: sự kiện tại queue, không phải return của publish ban đầu.
+- Non-existent exchange: usually **`NOT_FOUND`**, channel closes.
+- Client lacks publish permission: **`ACCESS_REFUSED`**.
+- Queue has messages but consumer has not acked: unrelated to publisher returns.
+- Message dead-lettered later: queue-side event, not a return of the initial publish.
 
-## 6. Alternate exchange (AE): hướng xử lý message không có tuyến
+## 6. Alternate exchange (AE): handling unrouted messages
 
-RabbitMQ có cơ chế **alternate exchange**: nếu exchange chính không tìm được route, broker chuyển message tới exchange dự phòng mà bạn đã cấu hình. Đây là khả năng đặc thù của RabbitMQ, cho phép giữ message không khớp binding trong một queue quan sát/điều tra thay vì drop ngay.
+RabbitMQ has an **alternate exchange** feature: if the main exchange finds no route, the broker forwards the message to a backup exchange you configured. This RabbitMQ-specific capability preserves messages matching no binding in an inspection/investigation queue instead of dropping them immediately.
 
-### 6.1. Cách đi qua AE
+### 6.1. Path through AE
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart LR
     P["Publisher"] -->|"orders.unknown"| X["orders.events<br/>direct/topic"]
-    X -->|"không có binding phù hợp"| AE["orders.unroutable<br/>fanout alternate exchange"]
+    X -->|"no matching binding"| AE["orders.unroutable<br/>fanout alternate exchange"]
     AE --> Q["orders.unroutable.q<br/>durable queue"]
-    Q --> OPS["Điều tra routing/headers<br/>cảnh báo và xử lý lại"]
+    Q --> OPS["Inspect routing/headers<br/>alert and reprocess"]
 ```
 
-Giả sử AE là fanout exchange có binding tới queue `orders.unroutable.q`. Khi một message không khớp binding của `orders.events`, RabbitMQ có thể route nó qua `orders.unroutable` vào queue dự phòng, **kể cả khi publish ban đầu đặt `mandatory=false`**.
+Suppose AE is a fanout exchange bound to queue `orders.unroutable.q`. When a message matches no binding on `orders.events`, RabbitMQ can route it via `orders.unroutable` into the fallback queue, **even if the initial publish had `mandatory=false`**.
 
-Khi AE đã định tuyến được message tới queue dự phòng, publish không bị coi là thiếu tuyến nhận theo nghĩa phải trả về vì `mandatory`. Vì thế **chỉ bật returns không đủ để phân biệt “vào queue nghiệp vụ” và “đã chuyển qua AE”**. Nếu cần theo dõi, đo cả queue dự phòng và thiết kế cơ chế cảnh báo.
+Once the AE routes the message into the fallback queue, the publish is no longer considered missing a destination for `mandatory` return purposes. Thus **enabling returns alone is not enough to tell "entered business queue" apart from "diverted to AE."** To monitor effectively, track the fallback queue and set up alerts.
 
-### 6.2. Khai báo bằng argument `alternate-exchange`
+### 6.2. Declaring via the `alternate-exchange` argument
 
-Ở cấp exchange, RabbitMQ cho phép đặt optional argument tên **`alternate-exchange`** khi gọi `exchange.declare`. Đoạn ví dụ sau sử dụng tên exchange riêng trong lab:
+At the exchange level, RabbitMQ lets you set an optional argument named **`alternate-exchange`** in `exchange.declare`. The snippet below uses lab-specific exchange names:
 
 ```java
-// 1. Chuẩn bị exchange/queue dự phòng trước.
+// 1. Prepare fallback exchange/queue first.
 channel.exchangeDeclare(
         "lab.unroutable.ae", "fanout", true);
 channel.queueDeclare(
@@ -224,7 +224,7 @@ channel.queueDeclare(
 channel.queueBind(
         "lab.unroutable.q", "lab.unroutable.ae", "");
 
-// 2. Exchange chính có alternate exchange.
+// 2. Main exchange with alternate exchange.
 Map<String, Object> arguments = new HashMap<>();
 arguments.put("alternate-exchange", "lab.unroutable.ae");
 channel.exchangeDeclare(
@@ -232,15 +232,15 @@ channel.exchangeDeclare(
         true, false, arguments);
 ```
 
-Đây là mảnh mã giả định đã có `channel`, `Map` và `HashMap`. Cả **exchange declaration argument** và **policy definition** đều dùng khóa `alternate-exchange`. Đừng nhầm với tên cờ `mandatory` của lần publish. Nếu exchange chính đã được khai báo với arguments không tương thích, việc khai báo lại có thể tạo lỗi `PRECONDITION_FAILED`.
+This snippet assumes `channel`, `Map`, and `HashMap` exist. Both the **exchange declaration argument** and the **policy definition** use the key `alternate-exchange`. Do not confuse it with the publish `mandatory` flag. If the main exchange was already declared with incompatible arguments, redeclaring may cause `PRECONDITION_FAILED`.
 
-Trong production, cách dùng **policy** ở mục tiếp theo thường linh hoạt hơn hardcode optional arguments trong code.
+In production, using a **policy** as in the next section is generally more flexible than hardcoding optional arguments in code.
 
-### 6.3. Ưu tiên policy để dễ thay đổi
+### 6.3. Preferring policies for easier updates
 
-RabbitMQ khuyến nghị dùng **policy** để cấu hình alternate exchange thay vì hardcode arguments trên exchange lâu dài, giúp vận hành có thể đổi destination mà không phải sửa code, và tránh xung đột khi redeclare.
+RabbitMQ recommends using a **policy** to configure alternate exchanges rather than hardcoding exchange arguments long-term, allowing operations to swap destinations without editing code and avoiding redeclaration conflicts.
 
-Ví dụ được chạy bởi quản trị viên:
+Example run by an administrator:
 
 ```bash
 rabbitmqctl set_policy -p / \
@@ -249,42 +249,42 @@ rabbitmqctl set_policy -p / \
   --apply-to exchanges
 ```
 
-Điều kiện tiên quyết:
+Prerequisites:
 
-1. Exchange `orders.events` đã tồn tại hoặc sẽ được tạo với tên phù hợp regex.
-2. Exchange `orders.unroutable` đã tồn tại và có binding dẫn tới queue đích.
-3. App và hạ tầng có quyền phù hợp để khai báo/bind.
-4. Queue dự phòng có độ bền, TTL, giới hạn tải và owner rõ ràng.
-5. Không có client-provided arguments cùng key ưu tiên khác làm policy mất hiệu lực.
+1. Exchange `orders.events` exists or will be created with a name matching the regex.
+2. Exchange `orders.unroutable` exists and has bindings leading to a destination queue.
+3. App and infrastructure have appropriate permissions to declare/bind.
+4. The fallback queue has durability, TTL, load limits, and a clear owner.
+5. No client-provided arguments with the same key take higher priority and override the policy.
 
-> **Thứ tự cấu hình:** Tạo AE, queue dự phòng và binding **trước** khi bật policy/traffic. Nếu AE cũng không tìm được đích, không nên mặc định rằng một queue sẽ lưu message: phải kiểm tra đường xử lý cuối cùng và giới hạn của hệ thống.
+> **Configuration order:** Create the AE, fallback queue, and bindings **before** enabling the policy/traffic. If the AE itself finds no target either, do not assume a queue will hold the message: verify the final path and system limits.
 
-### 6.4. AE khác DLX thế nào?
+### 6.4. How does AE differ from DLX?
 
-| Tiêu chí | Alternate exchange (AE) | Dead-letter exchange (DLX) |
+| Criterion | Alternate exchange (AE) | Dead-letter exchange (DLX) |
 | --- | --- | --- |
-| Kích hoạt | **Exchange** không route được message khi publish | **Queue** dead-letter message vì reject/nack không requeue, TTL, max-length hoặc điều kiện khác |
-| Nơi đặt cấu hình | Exchange arguments/policy | Queue arguments/policy |
-| Thời điểm | **Trước khi message vào queue nghiệp vụ** | **Sau khi message đã tới queue** và bị loại/chuyển |
-| Lỗi giải quyết | Sai routing key, thiếu binding, chưa có queue đích | Consumer xử lý lỗi, message hết hạn, bị giới hạn hoặc delivery-limit |
-| Queue quan sát riêng | Có thể cấu hình | Có thể cấu hình |
-| Có thay retry không? | Không | Không tự có backoff/retry; cần thiết kế riêng |
+| Trigger | **Exchange** cannot route message on publish | **Queue** dead-letters message due to reject/nack without requeue, TTL, max-length, or other conditions |
+| Where configured | Exchange arguments/policy | Queue arguments/policy |
+| Timing | **Before message enters a business queue** | **After message entered a queue** and was evicted/moved |
+| Problem addressed | Wrong routing key, missing binding, no destination queue yet | Consumer processing failure, expired message, length limit, or delivery-limit |
+| Dedicated monitoring queue | Configurable | Configurable |
+| Replaces retry? | No | Does not provide backoff/retry on its own; requires separate design |
 
-**Ví dụ:** `orders.unknown` không khớp binding trên `orders.events` → AE. Ngược lại, `orders.created` vào `billing.orders.q` rồi Billing `basicNack(requeue=false)` → DLX của queue nếu cấu hình. Hai tuyến có thể dẫn tới hai queue giám sát khác nhau, phục vụ hai đội xử lý khác nhau.
+**Example:** `orders.unknown` matches no binding on `orders.events` → AE. Conversely, `orders.created` enters `billing.orders.q` and Billing calls `basicNack(requeue=false)` → the queue's DLX if configured. The two paths can lead to two different monitoring queues serving different teams.
 
-### 6.5. AE không miễn phí
+### 6.5. AE is not free
 
-Một AE có thể làm số message **được giữ lại** tăng rất nhanh nếu producer liên tục gửi routing key sai. Queue dự phòng cần:
+An AE can cause the number of **retained** messages to grow rapidly if producers continuously send wrong routing keys. The fallback queue needs:
 
-- Giám sát tốc độ message, Ready/Unacked, dung lượng đĩa, memory/disk alarms.
-- Owner kiểm tra lỗi topology và schema/routing key.
-- TTL/max-length/policy phù hợp với yêu cầu giữ bằng chứng và khả năng phục hồi; không đặt giới hạn chỉ để âm thầm làm mất dữ liệu quan trọng.
-- Kiểm tra quyền, tách vhost và bảo mật payload/headers.
-- Quy trình replay có kiểm soát: không tự động publish lại vô hạn cùng routing key sai.
+- Monitoring for message rate, Ready/Unacked, disk space, and memory/disk alarms.
+- An owner inspecting topology and schema/routing key errors.
+- TTL/max-length/policies aligned with evidence retention and recovery needs; do not set limits just to silently discard important data.
+- Permission checks, vhost isolation, and payload/header security.
+- A controlled replay workflow: never infinitely auto-republish with the same wrong routing key.
 
-## 7. Java client: lab tái hiện match, drop và return
+## 7. Java client: lab reproducing match, drop, and return
 
-Thực hành gồm **ba lần publish** trên một direct exchange **không có AE**, để dễ quan sát khác biệt. Để chạy, cần RabbitMQ ở `localhost:5672` và dependency Maven `com.rabbitmq:amqp-client` (ví dụ phiên bản 5.x tương thích). Trong lab local, user `guest` có thể dùng qua loopback nếu broker cho phép.
+This exercise performs **three publishes** on a direct exchange **without an AE** so differences are clear. Running requires RabbitMQ at `localhost:5672` and Maven dependency `com.rabbitmq:amqp-client` (e.g., compatible 5.x version). In a local lab, user `guest` works over loopback if allowed by the broker.
 
 Topology:
 
@@ -299,7 +299,7 @@ Publish B: orders.unknown, mandatory=false → drop
 Publish C: orders.unknown, mandatory=true  → basic.return
 ```
 
-### 7.1. Ví dụ Java hoàn chỉnh
+### 7.1. Complete Java example
 
 ```java
 import com.rabbitmq.client.BuiltinExchangeType;
@@ -360,7 +360,7 @@ public class UnroutablePublishDemo {
             channel.waitForConfirmsOrDie(5_000);
             System.out.println("A: publish confirmed");
 
-            // B: NO MATCH + mandatory=false → drop, không return.
+            // B: NO MATCH + mandatory=false → drop, no return.
             channel.basicPublish(
                     EXCHANGE, "orders.unknown", false,
                     MessageProperties.PERSISTENT_TEXT_PLAIN,
@@ -382,7 +382,7 @@ public class UnroutablePublishDemo {
             System.out.println("C: publish confirmed; returns="
                     + returnCount.get());
 
-            // Nhận message A từ queue để kiểm chứng routing.
+            // Fetch message A from queue to verify routing.
             GetResponse delivery = channel.basicGet(QUEUE, false);
             if (delivery == null) {
                 throw new IllegalStateException("Expected a routed message");
@@ -403,7 +403,7 @@ public class UnroutablePublishDemo {
 }
 ```
 
-**Kết quả mong đợi** (dòng callback có thể xuất hiện ở vị trí khác trong log):
+**Expected output** (callback lines may appear in a different log position):
 
 ```text
 A: publish confirmed
@@ -414,30 +414,30 @@ C: publish confirmed; returns=1
 Queue received: A-matched
 ```
 
-**Điều kiện kiểm thử:** Chạy trên vhost lab có queue `lab.unroutable.matched.q` **chưa có message cũ**, chưa có consumer cạnh tranh và exchange `lab.unroutable.direct` **không có policy/argument alternate exchange**. Nếu queue có dữ liệu từ lần chạy trước, `basicGet` có thể nhận message cũ. Không tự purge/xóa queue production chỉ để làm ví dụ chạy đúng.
+**Test conditions:** run in a lab vhost where queue `lab.unroutable.matched.q` **contains no old messages**, has no competing consumers, and exchange `lab.unroutable.direct` **has no alternate exchange policy/argument**. If the queue contains leftover data from a previous run, `basicGet` may pull an old message. Never purge/delete production queues just to make an example run cleanly.
 
-### 7.2. Đọc kết quả từng lần publish
+### 7.2. Interpreting each publish outcome
 
-- **A:** Routing key khớp binding, message vào queue. Khi publisher nhận confirm, điều này không chứng minh message đã được consumer xử lý.
-- **B:** Routing key không khớp, `mandatory=false`, broker xử lý rồi drop; **không có return**. Publisher vẫn có thể nhận confirm ACK.
-- **C:** Routing key không khớp, `mandatory=true`, broker gửi `basic.return(NO_ROUTE)` chứa payload; publisher vẫn có thể nhận confirm ACK.
+- **A:** Routing key matches binding, message enters queue. Receiving a confirm does not prove the message was processed by a consumer.
+- **B:** Routing key does not match, `mandatory=false`, broker processes and drops it; **no return**. The publisher can still receive a confirm ACK.
+- **C:** Routing key does not match, `mandatory=true`, broker sends `basic.return(NO_ROUTE)` with the payload; the publisher can still receive a confirm ACK.
 
-Mã dùng `waitForConfirmsOrDie` để chờ confirms của channel. Trong ứng dụng có hàng nghìn publish đang chờ, nên dùng **asynchronous confirm listeners, return listeners và bảng theo dõi in-flight** thay vì block cho từng message; điều này vừa giúp thông lượng tốt hơn, vừa yêu cầu ghép kết quả chính xác.
+The code uses `waitForConfirmsOrDie` to wait for channel confirms. In applications with thousands of pending publishes, use **asynchronous confirm listeners, return listeners, and an in-flight tracking table** instead of blocking per message; this improves throughput while requiring accurate result correlation.
 
-### 7.3. Ghép `basic.return` với đúng publish
+### 7.3. Correlating `basic.return` to the right publish
 
-`basic.return` không mang **delivery tag** của consumer hay số thứ tự publisher-confirm một cách trực tiếp. Với nhiều publish đồng thời trên một channel, nên:
+`basic.return` does not carry a consumer **delivery tag** or a publisher-confirm sequence number directly. With multiple concurrent publishes on one channel:
 
-1. Gắn `messageId` hoặc correlation ID riêng trong `BasicProperties` của từng event; dùng mã này trong return listener để biết event nào bị return.
-2. Theo dõi publish sequence number cho publisher confirms khi cần; Java client có `Channel#getNextPublishSeqNo()` trong confirm mode.
-3. Giữ trạng thái **routed/returned, acked/nacked, timed out** riêng và chỉ đánh dấu thành công khi hợp đồng đảm bảo được.
-4. Tránh chia sẻ tùy ý một Java `Channel` cho nhiều thread publish đồng thời; dùng channel riêng hoặc cơ chế tuần tự/đồng bộ phù hợp.
+1. Attach a distinct `messageId` or correlation ID in each event's `BasicProperties`; use this identifier in the return listener to know which event was returned.
+2. Track publish sequence numbers for publisher confirms when needed; the Java client offers `Channel#getNextPublishSeqNo()` in confirm mode.
+3. Keep **routed/returned, acked/nacked, timed out** states separate and only mark success when contract guarantees are met.
+4. Avoid sharing a single Java `Channel` arbitrarily across concurrent publishing threads; use dedicated channels or appropriate serialization/synchronization.
 
-Việc `basicPublish` không ném exception **không đồng nghĩa** có thể xóa bản ghi outbox hay xem giao dịch đã hoàn tất.
+`basicPublish` not throwing an exception **does not mean** you can delete the outbox record or treat the transaction as complete.
 
-## 8. Thử nghiệm alternate exchange riêng
+## 8. Testing a separate alternate exchange
 
-Để tránh thay đổi thuộc tính của exchange `lab.unroutable.direct` đã tạo, dùng tên exchange **mới**. Ví dụ:
+To avoid altering the attributes of the already-created `lab.unroutable.direct` exchange, use a **new** exchange name. Example:
 
 ```java
 String mainExchange = "lab.unroutable.with-ae";
@@ -449,8 +449,8 @@ channel.exchangeDeclare(
 channel.queueDeclare(backupQueue, true, false, false, null);
 channel.queueBind(backupQueue, backupExchange, "");
 
-// Khi dùng AMQP exchange declaration arguments,
-// RabbitMQ hỗ trợ alternate-exchange qua argument "alternate-exchange".
+// When using AMQP exchange declaration arguments,
+// RabbitMQ supports alternate-exchange via argument "alternate-exchange".
 Map<String, Object> args = new HashMap<>();
 args.put("alternate-exchange", backupExchange);
 
@@ -462,7 +462,7 @@ channel.exchangeDeclare(
         args
 );
 
-// Không bind key orders.unknown trên mainExchange.
+// Do not bind key orders.unknown on mainExchange.
 channel.confirmSelect();
 channel.basicPublish(
         mainExchange, "orders.unknown", true,
@@ -471,23 +471,23 @@ channel.basicPublish(
 channel.waitForConfirmsOrDie(5_000);
 ```
 
-Đây là **mảnh mã** giả định đã có `channel`, `BuiltinExchangeType`, `MessageProperties`, `Map` và `HashMap`. Exchange backup là fanout, có binding tới backup queue, nên message không có đường đi ở exchange chính vẫn có thể được giữ tại `lab.unroutable.backup.q`.
+This is a **code snippet** assuming `channel`, `BuiltinExchangeType`, `MessageProperties`, `Map`, and `HashMap` exist. The backup exchange is fanout and bound to the backup queue, so messages with no route on the main exchange can still be retained in `lab.unroutable.backup.q`.
 
-**Vấn đề cần hiểu:** Nếu bạn **đã khai báo** một exchange cùng tên mà trước đó không có argument alternate-exchange hoặc có giá trị khác, redeclare có thể gặp `PRECONDITION_FAILED (406)`. Không dùng code lab này để sửa trực tiếp exchange production; với tài nguyên lâu dài nên cân nhắc **policy** và quy trình quản trị topology.
+**Important caveat:** if you **already declared** an exchange with the same name without the `alternate-exchange` argument or with a different value, redeclaring may fail with `PRECONDITION_FAILED (406)`. Do not use this lab snippet to modify production exchanges directly; for long-lived resources, consider **policies** and topology governance.
 
-### Làm sao chứng minh AE đã hoạt động?
+### How to prove the AE worked?
 
-1. Xác nhận queue backup có binding đúng.
-2. Publish `orders.unknown` tới exchange chính.
-3. Kiểm tra `messages_ready` trên `lab.unroutable.backup.q` hoặc consume một message từ queue backup.
-4. Đối chiếu routing key và headers/payload.
-5. Đăng ký return callback và ghi nhận **không có return khi AE route thành công**; không dùng riêng sự vắng mặt của return làm bằng chứng vì callback có thể chưa được cấu hình hoặc client đã disconnect.
+1. Verify the backup queue has a proper binding.
+2. Publish `orders.unknown` to the main exchange.
+3. Check `messages_ready` on `lab.unroutable.backup.q` or consume a message from the backup queue.
+4. Verify the routing key and headers/payload.
+5. Register a return callback and confirm **no return occurs when AE routes successfully**; do not rely solely on the absence of a return as proof because the callback might not be wired or the client may have disconnected.
 
-Nếu cần hệ thống còn dữ liệu sau restart, ngoài exchange/queue durable phải dùng **persistent message**, publisher confirms, storage thích hợp và vận hành broker đúng; AE không tự biến message transient thành persistent.
+If data must survive restarts, in addition to durable exchanges/queues you need **persistent messages**, publisher confirms, proper storage, and sound broker operations; an AE does not turn transient messages into persistent ones.
 
-## 9. Spring AMQP: publisher returns và confirms
+## 9. Spring AMQP: publisher returns and confirms
 
-Trong Spring Boot dùng `spring-boot-starter-amqp`, có thể bật cấu hình:
+In Spring Boot using `spring-boot-starter-amqp`, enable configuration:
 
 ```yaml
 spring:
@@ -500,13 +500,13 @@ spring:
       mandatory: true
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `publisher-confirm-type: correlated`: bật correlated publisher confirms, gắn trạng thái confirm với `CorrelationData`.
-- `publisher-returns: true`: cho phép nhận thông tin message không route được.
-- `template.mandatory: true`: yêu cầu broker return message không định tuyến được.
+- `publisher-confirm-type: correlated`: enables correlated publisher confirms, tying confirm state to `CorrelationData`.
+- `publisher-returns: true`: enables receiving unroutable message notifications.
+- `template.mandatory: true`: tells the broker to return unroutable messages.
 
-Sau đó cấu hình callback trên `RabbitTemplate`:
+Then configure callbacks on `RabbitTemplate`:
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -533,8 +533,8 @@ public class PublishingObserver {
                     + ", exchange=" + returned.getExchange()
                     + ", routingKey=" + returned.getRoutingKey());
 
-            // Production: báo lỗi theo message/event ID,
-            // không chỉ in log rồi bỏ dữ liệu.
+            // Production: report failure by message/event ID,
+            // do not merely log and discard data.
         });
 
         rabbitTemplate.setConfirmCallback(
@@ -566,109 +566,109 @@ public class PublishingObserver {
 }
 ```
 
-**Phạm vi của ví dụ:** Giả định `orders.events` đã tồn tại và có topology thích hợp để kiểm thử. Đoạn code cho thấy callbacks nhưng **chưa có kho trạng thái gửi** hoặc cơ chế retry production. `RabbitTemplate` chỉ có một bộ callback returns/confirm theo cấu hình; nếu nhiều component cùng chỉnh callback của một template, cần tập trung xử lý tại một nơi hoặc dùng template riêng.
+**Scope of the example:** assumes `orders.events` exists with appropriate topology for testing. The snippet shows callbacks but **does not yet include a send-state store** or production retry mechanism. `RabbitTemplate` holds only one set of returns/confirm callbacks by direct registration; if multiple components set callbacks on one template, centralize handling in one place or use separate templates.
 
-### Spring callback đến theo thứ tự nào?
+### In what order do Spring callbacks arrive?
 
-RabbitMQ gửi return trước confirm khi một mandatory publish không route được. Spring AMQP có cơ chế phối hợp returned message với `CorrelationData`, giúp consumer của callback confirm có thể xem thông tin returned khi cấu hình phù hợp. Tuy nhiên:
+RabbitMQ sends the return before the confirm when a mandatory publish cannot be routed. Spring AMQP has a mechanism coordinating returned messages with `CorrelationData`, allowing confirm callback consumers to inspect returned details when configured appropriately. However:
 
-- Không dùng confirm ACK **một mình** làm tín hiệu route thành công.
-- Với nhiều message đồng thời, dùng `CorrelationData`, event/message ID và lưu trạng thái in-flight.
-- Nếu callback return đã báo lỗi, không xóa sự kiện chưa route khỏi nguồn phát chỉ vì confirm ACK tới sau.
-- Nếu timeout hoặc connection bị ngắt, trạng thái publish có thể **không xác định**. Retry an toàn cần ID ổn định và consumer idempotent.
+- Do not use confirm ACK **alone** as a signal of successful routing.
+- With concurrent messages, use `CorrelationData`, event/message IDs, and store in-flight state.
+- If the return callback already reported a failure, do not delete the unrouted event from the source just because a confirm ACK arrives afterward.
+- If a timeout or connection drop occurs, publish status may be **unknown**. Safe retries require stable IDs and idempotent consumers.
 
-### Spring listener không thay thế publisher returns
+### Spring listeners do not replace publisher returns
 
-`@RabbitListener` chỉ đọc được message **đã vào queue**. Nếu message bị drop ở exchange vì không match binding, sẽ không có consumer exception, không có retry từ listener và không có DLQ theo cấu hình của consumer.
+`@RabbitListener` only reads messages **that entered a queue**. If a message is dropped at the exchange because no binding matched, there will be no consumer exception, no listener retry, and no consumer-configured DLQ entry.
 
-Đây là lý do pipeline cần bảo vệ **trước queue** bằng mandatory/returns hoặc alternate exchange, đồng thời bảo vệ **sau queue** bằng consumer acks, retry và dead-letter.
+This is why pipelines need protection **before the queue** via mandatory/returns or alternate exchanges, as well as protection **after the queue** via consumer acks, retries, and dead-lettering.
 
-## 10. Quy trình chẩn đoán publish không đến consumer
+## 10. Diagnostic workflow when published messages do not reach consumers
 
-### Bước 1 — Kiểm tra exchange thực sự đã nhận publish
+### Step 1 — Verify the exchange actually received the publish
 
-- Publisher đang dùng đúng **vhost** và **exchange name**?
-- Exchange có tồn tại không? Dùng tên `""` nghĩa là **default exchange**, không phải `"amq.direct"`.
-- Producer có quyền `write` trên exchange không?
-- Có exception đóng channel hoặc connection do `NOT_FOUND`/`ACCESS_REFUSED` không?
+- Is the publisher using the right **vhost** and **exchange name**?
+- Does the exchange exist? Using `""` means the **default exchange**, not `"amq.direct"`.
+- Does the producer have `write` permission on the exchange?
+- Was there a channel or connection close exception due to `NOT_FOUND`/`ACCESS_REFUSED`?
 
-Nếu exchange không tồn tại, đây không phải lỗi “không khớp binding”. Broker thường đóng channel bằng lỗi protocol; cần sửa topology hoặc tên exchange trước.
+If the exchange does not exist, this is not a "no matching binding" issue. The broker usually closes the channel with a protocol error; fix topology or exchange name first.
 
-### Bước 2 — Kiểm tra routing key và binding theo loại exchange
+### Step 2 — Check routing key and binding by exchange type
 
-- Direct: routing key có **bằng** binding key?
-- Topic: pattern `*`/`#` có khớp đúng số từ?
-- Fanout: exchange có binding tới queue không?
-- Headers: các header bắt buộc và `x-match` có chính xác?
-- Default exchange: routing key có bằng **tên queue trong cùng vhost**?
+- Direct: does routing key **equal** binding key?
+- Topic: do `*`/`#` patterns match the right number of words?
+- Fanout: does the exchange have bindings to queues?
+- Headers: are required headers and `x-match` exact?
+- Default exchange: does the routing key equal a **queue name in the same vhost**?
 
-Một typo nhỏ thường đủ để biến event quan trọng thành unroutable.
+A tiny typo is often enough to turn a critical event unroutable.
 
-### Bước 3 — Kiểm tra queue và binding
+### Step 3 — Inspect queues and bindings
 
-Tại node/container có RabbitMQ CLI:
+On a node/container with RabbitMQ CLI:
 
 ```bash
-# Trạng thái exchanges.
+# Status of exchanges.
 rabbitmqctl list_exchanges -p / name type durable
 
 # Exchange → queue bindings.
 rabbitmqctl list_bindings -p / source_name destination_name \
   destination_kind routing_key
 
-# Queue và trạng thái delivery.
+# Queues and delivery states.
 rabbitmqctl list_queues -p / name durable messages_ready \
   messages_unacknowledged consumers
 ```
 
-Khi dùng Docker Compose có service `rabbitmq`, thêm `docker compose exec rabbitmq` trước lệnh `rabbitmqctl`.
+When using Docker Compose with a `rabbitmq` service, prepend `docker compose exec rabbitmq` before `rabbitmqctl`.
 
-Kiểm tra queue có tồn tại không, có bị auto-delete/exclusive xóa không, có đúng vhost không. Nếu queue đã tồn tại và binding đúng, message có thể đã vào queue nhưng được consumer khác ack, đang unacked, hết TTL, bị policy loại bỏ hoặc qua DLX.
+Check if the queue exists, was removed by auto-delete/exclusive, or is in the right vhost. If the queue exists and bindings are right, the message might have entered the queue and been acked by another consumer, be sitting unacked, expired via TTL, evicted by a policy, or moved via DLX.
 
-### Bước 4 — Kiểm tra return, confirm và AE
+### Step 4 — Check returns, confirms, and AE
 
-- `mandatory=true` chưa? Return listener có đang đăng ký **trước** publish không?
-- Publisher confirms có bật và được xử lý NACK/timeout chưa?
-- Exchange có `alternate-exchange` theo policy/arguments không? Message có thể nằm ở queue dự phòng.
-- Có hệ thống lưu outbox/event state để truy vết message đã gửi nhưng chưa route?
-- Có metrics unroutable drops/returns, số message trong AE queue, confirm latencies và channel errors?
+- Is `mandatory=true` set? Is the return listener registered **before** publishing?
+- Are publisher confirms enabled and are NACKs/timeouts handled?
+- Does the exchange have an `alternate-exchange` via policy/arguments? The message may be in the backup queue.
+- Is there an outbox/event-state store to trace messages sent but not routed?
+- Are there metrics for unroutable drops/returns, messages in the AE queue, confirm latencies, and channel errors?
 
-Nếu có AE, đừng kết luận routing chính thành công chỉ vì không có return.
+If an AE exists, do not conclude primary routing succeeded merely because no return appeared.
 
-### Bước 5 — Tái hiện trong môi trường có kiểm soát
+### Step 5 — Reproduce in a controlled environment
 
-Dùng một exchange lab riêng và hai routing keys:
+Use a dedicated lab exchange and two routing keys:
 
 ```text
-orders.created → có binding
-orders.missing → không có binding
+orders.created → has binding
+orders.missing → no binding
 ```
 
-Publish cùng payload với mandatory=false và mandatory=true, quan sát callbacks/queue. Sau đó cấu hình AE để xác nhận đường dự phòng. Không thay đổi/xóa binding của hệ thống production chỉ để tạo tình huống lỗi thử nghiệm.
+Publish the same payload with `mandatory=false` and `mandatory=true`, observing callbacks/queues. Then configure an AE to verify the fallback path. Never modify/delete production bindings just to reproduce a failure scenario.
 
-## 11. Thiết kế phản ứng phù hợp theo tầm quan trọng của message
+## 11. Designing responses appropriate to message criticality
 
-| Loại thông điệp | Khả năng chấp nhận mất | Phản ứng đề xuất khi unroutable |
+| Message type | Tolerance for loss | Recommended response when unroutable |
 | --- | --- | --- |
-| Telemetry có thể lấy lại hoặc không quan trọng | Có giới hạn | Theo dõi metrics, sampling, alert mức thấp |
-| Notification có thể gửi lại từ database | Tùy SLA | Mandatory/returns, trạng thái gửi, retry có giới hạn |
-| Event nghiệp vụ `order.created` | Thường không thể tự ý mất | Outbox/nguồn sự kiện bền, mandatory/returns, AE nếu phù hợp, quy trình xử lý |
-| Request command cần có consumer | Thường cần bảo đảm nhận trách nhiệm | Provision queue/binding trước, publisher confirm + returns, quản lý retry |
-| Message retry/DLQ được republish | Không nên mất bằng chứng lỗi | Confirm publish đích mới, sau đó mới ack/xóa nguồn, idempotency |
+| Telemetry that can be re-sampled or is non-critical | Bounded | Monitor metrics, sampling, low-severity alerts |
+| Notifications resendable from database | Per SLA | Mandatory/returns, send state, bounded retries |
+| Business event `order.created` | Usually cannot be silently lost | Outbox/durable event source, mandatory/returns, AE if suitable, remediation workflow |
+| Request command requiring a consumer | Usually needs accountability | Provision queue/binding beforehand, publisher confirms + returns, managed retries |
+| Retry/DLQ message being republished | Must not lose error evidence | Confirm publish to new target before acking/deleting source, idempotency |
 
-### 11.1. Đừng retry vô hạn một routing key không khớp
+### 11.1. Do not infinitely retry an unmatched routing key
 
-Nếu không có binding, lặp lại 10.000 lần với cùng exchange và routing key **không làm broker tự tạo binding**. Thay vì retry nóng:
+If no binding exists, retrying 10,000 times with the same exchange and routing key **will not make the broker create the binding**. Instead of tight retries:
 
-1. Đánh dấu sự kiện ở trạng thái `ROUTING_FAILED`, ghi exchange/routing key/ID.
-2. Cảnh báo đội sở hữu topology.
-3. Kiểm tra quyền, queue, binding và phiên bản contract.
-4. Khắc phục topology trước.
-5. Replay có kiểm soát từ nguồn phát/outbox hoặc queue dự phòng, có chống trùng.
+1. Mark the event as `ROUTING_FAILED`, recording exchange/routing key/ID.
+2. Alert the topology-owning team.
+3. Inspect permissions, queues, bindings, and contract version.
+4. Fix the topology first.
+5. Replay in a controlled way from the source/outbox or fallback queue, with deduplication.
 
-### 11.2. Outbox và publisher confirms bổ sung cho nhau
+### 11.2. Outbox and publisher confirms complement each other
 
-Một luồng an toàn hơn:
+A safer flow:
 
 ```mermaid
 sequenceDiagram
@@ -676,116 +676,116 @@ sequenceDiagram
     participant DB as Database / Outbox
     participant R as RabbitMQ
     participant Q as Billing queue
-    A->>DB: Commit đơn hàng + outbox event
-    A->>R: Publish event với ID ổn định, mandatory=true
-    alt Có route
+    A->>DB: Commit order + outbox event
+    A->>R: Publish event with stable ID, mandatory=true
+    alt Route exists
         R->>Q: Enqueue event
         R-->>A: Publisher confirm ACK
-        A->>DB: Mark sent theo chính sách
-    else Không route
+        A->>DB: Mark sent per policy
+    else No route
         R-->>A: basic.return(NO_ROUTE)
         R-->>A: Publisher confirm ACK
         A->>DB: Mark routing failed / retry later
     end
 ```
 
-Ngay cả với outbox, nếu publisher nhận ACK nhưng mất kết nối trước khi ghi trạng thái `sent`, nó có thể publish lại cùng event. Vì vậy consumer vẫn cần **idempotency**, ví dụ dùng `eventId` ổn định và unique constraint trong database.
+Even with an outbox, if the publisher receives an ACK and disconnects before persisting the `sent` state, it may republish the same event. Therefore, consumers still need **idempotency**, e.g., using a stable `eventId` and a unique constraint in the database.
 
-### 11.3. Vấn đề bảo mật và vận hành
+### 11.3. Security and operational concerns
 
-- Đừng mở quyền `configure=.*` cho mọi publisher để “tự sửa binding”; topology nên do owner/provisioner quản lý.
-- Hạn chế quyền `write` theo exchange và vhost; queue dự phòng/AE có thể chứa payload nhạy cảm cần quản trị truy cập chặt.
-- Chú ý disk/memory alarms khi AE queue bị backlog lớn; hệ thống cần quota, TTL/length policy được cân nhắc và runbook.
-- Với **quorum queue**, năng lực lưu trữ/replication ảnh hưởng xác nhận độ bền sau khi route; AE không thay quorum availability.
-- Kiểm tra publisher return/NACK/timeout trong giám sát của cụm, đồng thời theo dõi Ready/Unacked, retry/DLQ và consumer throughput.
+- Do not grant `configure=.*` to every publisher so it can "auto-fix bindings"; topology should be managed by owners/provisioners.
+- Restrict `write` permissions by exchange and vhost; fallback/AE queues may hold sensitive payloads requiring tight access control.
+- Watch disk/memory alarms when an AE queue builds a large backlog; the system needs thoughtful quotas, TTL/length policies, and runbooks.
+- For **quorum queues**, storage/replication capacity affects durability confirmation after routing; an AE does not replace quorum availability.
+- Monitor publisher returns/NACKs/timeouts in cluster observability alongside Ready/Unacked, retries/DLQ, and consumer throughput.
 
-## 12. Các lỗi thường gặp
+## 12. Common errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
-| --- | --- | --- |
-| `basicPublish` không báo lỗi nhưng queue trống | Không khớp binding, `mandatory=false`, hoặc consumer đã xử lý | Bật mandatory/returns; kiểm tra Ready/Unacked và binding |
-| Confirm ACK nhưng event không tới queue | Publish đã được xử lý nhưng có thể unroutable | Phân biệt returns với confirms |
-| `basic.return(312, NO_ROUTE)` | Không có đích phù hợp theo đường định tuyến | Xem routing key, binding, vhost, queue tồn tại |
-| Không nhận return dù key sai | `mandatory=false`, callback chưa đăng ký hoặc AE đã route | Kiểm tra cấu hình bắt returns và AE |
-| `NOT_FOUND` khi publish | Exchange tên sai/không tồn tại | Khai báo exchange theo owner hoặc sửa tên |
-| `PRECONDITION_FAILED` khi thêm AE | Redeclare exchange cùng tên với arguments khác | Dùng policy/migration; không đổi x-args tùy ý |
-| Queue đúng tên nhưng consumer không có message | Sai vhost, message unacked/acked, TTL/DLX hoặc queue khác nhận | Kiểm tra delivery và queue metrics |
-| AE queue đầy nhanh | Lỗi routing hàng loạt hoặc publisher liên tục gửi sai | Alert, dừng nguồn lỗi, sửa topology, kiểm soát backlog |
-| Dùng DLX nhưng không bắt được message ban đầu unroutable | DLX chỉ kích hoạt sau khi message vào queue rồi bị dead-letter | Thêm returns/AE ở exchange |
-| Retry liên tục không hết lỗi `NO_ROUTE` | Binding không tồn tại, không phải lỗi mạng tạm | Cắt retry nóng, sửa topology và replay có kiểm soát |
-| Spring returns callback không chạy | Thiếu `publisher-returns`/`mandatory` hoặc template đang dùng khác | Kiểm tra RabbitTemplate, cấu hình và callback |
-| Publisher không phân biệt confirm của nhiều message | Không theo dõi sequence/CorrelationData | Dùng ID ổn định, in-flight state và handlers an toàn |
+| Symptom | Cause | Fix |
+|---|---|---|
+| `basicPublish` throws no error, yet queue is empty | Unmatched binding, `mandatory=false`, or consumer already processed it | Enable mandatory/returns; check Ready/Unacked and bindings |
+| Confirm ACK received, yet event did not reach queue | Publish was handled, but may be unroutable | Distinguish returns from confirms |
+| `basic.return(312, NO_ROUTE)` | No matching target on routing path | Inspect routing key, bindings, vhost, queue existence |
+| No return received despite wrong key | `mandatory=false`, unregistered callback, or AE routed it | Check return capture config and AE |
+| `NOT_FOUND` on publish | Misspelled/non-existent exchange | Declare exchange via owner or fix name |
+| `PRECONDITION_FAILED` when adding AE | Redeclared existing exchange with different arguments | Use policies/migration; avoid arbitrary x-args changes |
+| Queue name is right, yet consumer sees no message | Wrong vhost, message unacked/acked, TTL/DLX, or another queue took it | Check deliveries and queue metrics |
+| AE queue fills up rapidly | Mass routing errors or publisher continuously sending wrong keys | Alert, stop bad source, fix topology, control backlog |
+| Configured DLX, but failed to catch initially unroutable messages | DLX only triggers after a message enters a queue and is dead-lettered | Add returns/AE at the exchange |
+| Continuous retries do not clear `NO_ROUTE` | Binding does not exist, not a transient network error | Cut tight retry loop, fix topology, replay in controlled way |
+| Spring returns callback never fires | Missing `publisher-returns`/`mandatory` or wrong template instance | Check `RabbitTemplate`, config, and callback |
+| Publisher cannot tell confirms apart across multiple messages | Not tracking sequences/`CorrelationData` | Use stable IDs, in-flight state, and safe handlers |
 
-## 13. Câu hỏi ôn tập và đáp án
+## 13. Review questions and answers
 
-**Câu 1.** Exchange `orders.events` (direct) chỉ có binding key `orders.created`. Publisher gửi key `orders.paid` với `mandatory=false` và nhận confirm ACK. Billing queue có chắc nhận event không?
+**Question 1.** Exchange `orders.events` (direct) only has binding key `orders.created`. A publisher sends key `orders.paid` with `mandatory=false` and gets a confirm ACK. Is the Billing queue guaranteed to receive the event?
 
-**Đáp án:** Không. Nếu không có binding khác hoặc alternate exchange, event không có tuyến và bị drop. Confirm ACK không chứng minh message đã tới queue.
+**Answer:** No. Without another binding or an alternate exchange, the event has no route and is dropped. Confirm ACK does not prove the message reached a queue.
 
-**Câu 2.** Giữ nguyên topology câu 1 nhưng dùng `mandatory=true`. Publisher nhận tín hiệu gì?
+**Question 2.** Keep the same topology as Question 1, but use `mandatory=true`. What signals does the publisher receive?
 
-**Đáp án:** Broker gửi `basic.return` với `NO_ROUTE` (thường code 312); khi confirms bật, broker vẫn có thể ACK publish đã xử lý, sau return.
+**Answer:** The broker sends `basic.return` with `NO_ROUTE` (typically code 312); when confirms are enabled, the broker can still ACK the processed publish, after the return.
 
-**Câu 3.** Queue đã được bind đúng nhưng tất cả consumers đang offline. Message có phải unroutable không?
+**Question 3.** A queue is properly bound, yet all consumers are offline. Is the message unroutable?
 
-**Đáp án:** Không. Message có thể vẫn được enqueue; việc chưa có consumer là vấn đề giao nhận/processing sau routing, không phải thiếu binding.
+**Answer:** No. The message can still be enqueued; having no consumers yet is a post-routing delivery/processing concern, not a missing binding.
 
-**Câu 4.** Tại sao bật publisher confirms vẫn cần mandatory/returns?
+**Question 4.** Why do you still need mandatory/returns if publisher confirms are enabled?
 
-**Đáp án:** Confirms trả lời broker đã xử lý publish thế nào; returns cho biết mandatory message **không tìm được queue nhận**. Hai tín hiệu giải quyết hai câu hỏi khác nhau.
+**Answer:** Confirms answer how the broker handled the publish; returns tell you a mandatory message **found no receiving queue**. The two signals answer two different questions.
 
-**Câu 5.** Một alternate exchange fanout có queue backup. Publisher gửi key không match binding chính với `mandatory=true`, nhưng không thấy return. Đây có thể là thành công không?
+**Question 5.** A fanout alternate exchange has a backup queue. A publisher sends a key matching no primary binding with `mandatory=true`, and sees no return. Could this mean primary routing succeeded?
 
-**Đáp án:** Có thể AE đã nhận và route event vào queue backup. Cần kiểm tra chính queue backup; không suy ra message đã tới queue nghiệp vụ.
+**Answer:** The AE may have received and routed the event into the backup queue. Check the backup queue itself; never deduce the message reached the business queue.
 
-**Câu 6.** Message vào Billing queue rồi consumer `basicNack(requeue=false)`. Đây là tình huống sử dụng AE hay DLX?
+**Question 6.** A message enters the Billing queue and the consumer calls `basicNack(requeue=false)`. Is this a use case for AE or DLX?
 
-**Đáp án:** **DLX** của queue (nếu cấu hình) vì đây là failure **sau khi enqueue**, không phải unroutable ở exchange ban đầu.
+**Answer:** The queue's **DLX** (if configured), because this is a **post-enqueue** failure, not an unroutable publish at the initial exchange.
 
-**Câu 7.** Với topic exchange, binding `orders.*` có match routing key `orders.created.eu` không?
+**Question 7.** On a topic exchange, does binding `orders.*` match routing key `orders.created.eu`?
 
-**Đáp án:** Không. `*` khớp đúng **một từ**, trong khi `orders.created.eu` có thêm một từ. Pattern như `orders.#` có thể khớp nếu phù hợp thiết kế.
+**Answer:** No. `*` matches exactly **one word**, whereas `orders.created.eu` has an extra word. A pattern like `orders.#` would match if appropriate to the design.
 
-**Câu 8.** Producer đã nhận `basic.return(NO_ROUTE)`. Có thể retry ngay vô hạn cùng routing key để “chờ broker tự cân bằng” không?
+**Question 8.** A producer received `basic.return(NO_ROUTE)`. Should it immediately retry infinitely with the same routing key to "wait for the broker to stabilize"?
 
-**Đáp án:** Không nên. Nếu do topology sai/missing binding, retry nóng không khắc phục. Cần cảnh báo, sửa route và replay có kiểm soát.
+**Answer:** No. If caused by wrong topology/missing binding, tight retries will not resolve it. Alert, fix the route, and perform a controlled replay.
 
-**Câu 9.** Producer publish vào exchange không tồn tại. Có phải RabbitMQ sẽ gửi `basic.return(NO_ROUTE)` không?
+**Question 9.** A producer publishes to a non-existent exchange. Will RabbitMQ send `basic.return(NO_ROUTE)`?
 
-**Đáp án:** Không. Publish tới exchange không tồn tại thường gây lỗi kênh `NOT_FOUND`, khác với exchange tồn tại nhưng không có binding phù hợp.
+**Answer:** No. Publishing to a non-existent exchange typically triggers a `NOT_FOUND` channel error, unlike an existing exchange with no matching bindings.
 
-**Câu 10.** Có thể đánh dấu event outbox là gửi thành công chỉ khi nhận confirm ACK, dù trước đó đã nhận `basic.return` không?
+**Question 10.** Can an outbox event be marked as successfully sent solely upon receiving a confirm ACK, even if `basic.return` was received beforehand?
 
-**Đáp án:** Không, nếu yêu cầu business là sự kiện phải vào queue nghiệp vụ. Return cho biết định tuyến thất bại; phải giữ trạng thái lỗi/chờ khắc phục và replay.
+**Answer:** No, if the business requirement is that the event must enter a business queue. Return indicates routing failed; keep the failure/pending-fix state and replay.
 
-## 14. Checklist thiết kế publisher đáng tin cậy
+## 14. Checklist for designing a reliable publisher
 
-- **Tên vhost, exchange và routing key** đã được xác minh với nguồn sự thật topology?
-- **Loại exchange/bindings** phù hợp (direct/topic/fanout/headers), queue nhận tồn tại trước khi mở traffic?
-- **Phân biệt unroutable và no consumers** bằng metrics Ready/Unacked và returns?
-- Với event bắt buộc có đích, **`mandatory=true` và return handling** đã được cấu hình?
-- **Publisher confirms** bật, có xử lý ACK/NACK, timeout và mất kết nối?
-- **Correlation/event ID** ổn định để ghép các callback và xử lý retry?
-- Có **alternate exchange** khi cần giữ thông điệp sai tuyến, và queue backup được giám sát?
-- **AE và DLX** được phân vai rõ; không nhầm lỗi trước queue với lỗi consumer sau queue?
-- Có **outbox/retry có giới hạn** cho message quan trọng và có consumer idempotency?
-- Quyền AMQP, TLS, secrets, vhost và **chủ sở hữu topology** rõ ràng?
-- Queue backup, retry và DLQ được giới hạn tải/retention hợp lý, có cảnh báo?
-- Có kiểm thử tích hợp cho **match**, **unmatched + mandatory=false**, **unmatched + mandatory=true**, **AE**, **reconnect** và **migration binding**?
+- Are **vhost, exchange name, and routing key** verified against the topology source of truth?
+- Are **exchange type/bindings** appropriate (`direct`/`topic`/`fanout`/`headers`), and do target queues exist before opening traffic?
+- Are **unroutable and no-consumer** states distinguished via Ready/Unacked metrics and returns?
+- For events requiring a destination, are **`mandatory=true` and return handling** configured?
+- Are **publisher confirms** enabled with handling for ACK/NACK, timeouts, and connection loss?
+- Is there a stable **correlation/event ID** to match callbacks and handle retries?
+- Is an **alternate exchange** configured when misrouted messages must be retained, and is the backup queue monitored?
+- Are **AE and DLX** given clear roles, without confusing pre-queue routing errors with post-queue consumer errors?
+- Is there an **outbox/bounded retry** for critical messages along with consumer idempotency?
+- Are AMQP permissions, TLS, secrets, vhosts, and **topology ownership** clearly defined?
+- Do backup, retry, and DLQ queues have sensible load/retention limits and alerts?
+- Are there integration tests covering **match**, **unmatched + mandatory=false**, **unmatched + mandatory=true**, **AE**, **reconnect**, and **binding migration**?
 
-## 15. Tổng kết
+## 15. Summary
 
-**Message không khớp binding trên exchange là unroutable.** Nếu không có đường thay thế:
+**A message matching no binding on an exchange is unroutable.** If no alternate path exists:
 
-- Với **`mandatory=false`**, broker thường **drop** message và không gửi `basic.return`.
-- Với **`mandatory=true`**, broker trả lại thông tin và payload bằng **`basic.return(NO_ROUTE)`**.
-- **Publisher confirm ACK vẫn có thể xuất hiện** trong cả hai trường hợp vì confirm không đồng nghĩa đã có queue nhận.
-- **Alternate exchange** có thể route message sang queue dự phòng; **dead-letter exchange** xử lý message đã vào queue rồi gặp điều kiện dead-letter.
-- Queue có binding nhưng chưa có consumer **không phải** trường hợp unroutable.
+- With **`mandatory=false`**, the broker typically **drops** the message and sends no `basic.return`.
+- With **`mandatory=true`**, the broker returns the metadata and payload via **`basic.return(NO_ROUTE)`**.
+- **Publisher confirm ACK can still appear** in both cases because confirm does not mean a queue received the message.
+- An **alternate exchange** can route the message to a fallback queue; a **dead-letter exchange** handles messages already in a queue that meet dead-letter conditions.
+- A bound queue with no consumers **is not** an unroutable case.
 
-Trong hệ thống RabbitMQ có nghiệp vụ quan trọng, hãy thiết kế **topology đúng + mandatory/returns + publisher confirms + lưu trạng thái gửi + consumer acknowledgements/idempotency + retry/DLQ + quan sát**. Mỗi lớp giải quyết một kiểu thất bại khác nhau; không có một cờ đơn lẻ bảo đảm message được xử lý chính xác một lần từ đầu đến cuối.
+In business-critical RabbitMQ systems, design **correct topology + mandatory/returns + publisher confirms + persisted send state + consumer acknowledgements/idempotency + retry/DLQ + observability**. Each layer solves a different failure mode; no single flag guarantees end-to-end exactly-once message processing.
 
-### Tài liệu tham khảo
+### References
 
 - [RabbitMQ — Publishers: Message Routing and Unroutable Messages](https://www.rabbitmq.com/docs/publishers)
 - [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges)

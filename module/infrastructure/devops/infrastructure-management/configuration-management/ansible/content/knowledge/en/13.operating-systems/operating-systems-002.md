@@ -1,75 +1,75 @@
-# Quản lý kho gói, khóa ký và phiên bản phần mềm bằng Ansible
+# Managing Package Repositories, Signing Keys, and Software Versions with Ansible
 
-## 1. Ba lớp của quản lý phần mềm
+## 1. Three Layers of Software Management
 
-Trong vận hành Linux, cài một gói phần mềm chỉ là một bước. Để máy chủ nhận đúng bản phát hành và có thể tái tạo cấu hình, người vận hành còn phải quản lý **repository**, **khóa dùng để xác minh chữ ký**, **phiên bản được phép cài** và **chính sách cập nhật**.
+In Linux operations, installing a software package is only one step. To ensure servers receive the right release and configurations remain reproducible, operators also need to manage **repositories**, **keys used for signature verification**, **allowed installation versions**, and **update policies**.
 
-- **Repository** xác định gói đến từ đâu, metadata được tải từ nguồn nào và gói nào có thể được chọn.
-- **Khóa ký** giúp xác minh metadata hoặc package có được ký bởi danh tính phát hành đáng tin cậy hay không.
-- **Phiên bản và chính sách cập nhật** quyết định máy cài bản nào, có được nâng cấp hay cần giữ cố định trong một giai đoạn triển khai.
+- **Repository** determines where packages come from, which source metadata is downloaded from, and which packages can be selected.
+- **Signing key** helps verify whether metadata or packages are signed by a trusted publisher identity.
+- **Version and update policy** decide which version a machine installs, whether it may upgrade, or whether it must remain pinned during a deployment phase.
 
-Ansible cung cấp module theo từng họ hệ điều hành. Debian/Ubuntu thường dùng ansible.builtin.apt_repository, ansible.builtin.apt và ansible.builtin.dpkg_selections. RHEL và các hệ RPM thường dùng ansible.builtin.yum_repository, ansible.builtin.dnf và ansible.builtin.rpm_key.
+Ansible provides modules by OS family. Debian/Ubuntu typically use `ansible.builtin.apt_repository`, `ansible.builtin.apt`, and `ansible.builtin.dpkg_selections`. RHEL and RPM-based systems typically use `ansible.builtin.yum_repository`, `ansible.builtin.dnf`, and `ansible.builtin.rpm_key`.
 
 ~~~mermaid
 flowchart TD
-    P["Chính sách phần mềm<br/>nguồn, khóa, phiên bản"]
-    K["Cài khóa đã xác minh<br/>keyring / RPM key"]
-    R["Khai báo repository<br/>URL, suite, gpgcheck"]
-    M["Làm mới metadata"]
-    G["Cài hoặc cập nhật gói"]
-    V["Xác minh phiên bản và nguồn"]
+    P["Software policy<br/>source, key, version"]
+    K["Install verified key<br/>keyring / RPM key"]
+    R["Declare repository<br/>URL, suite, gpgcheck"]
+    M["Refresh metadata"]
+    G["Install or update package"]
+    V["Verify version and source"]
     P --> K --> R --> M --> G --> V
 ~~~
 
-Không cài gói từ nguồn mới trước khi xác minh khóa và cấu hình tin cậy. HTTPS bảo vệ kênh truyền; chữ ký package/repository xác minh nội dung theo khóa công khai đã tin cậy. Hai cơ chế bổ sung cho nhau.
+Do not install packages from a new source before verifying the key and trust configuration. HTTPS protects the transport channel; package/repository signatures verify the content against a trusted public key. The two mechanisms complement each other.
 
-## 2. Những khái niệm cần phân biệt
+## 2. Key Concepts to Distinguish
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Repository | Nguồn lưu metadata và gói | Ubuntu archive, mirror nội bộ |
-| Suite / distribution | Nhánh phát hành Debian repository | noble, bookworm |
-| Component | Phân vùng gói | main, universe |
-| Repository ID | Tên nguồn RPM | vendor-stable |
-| Signing key | Khóa công khai xác minh chữ ký | OpenPGP key của nhà cung cấp |
-| Keyring | Tập khóa công khai được package manager tin cậy | /etc/apt/keyrings/vendor.gpg |
-| Package metadata | Version, phụ thuộc, checksum và nguồn | APT index, DNF repodata |
-| Package version | Phiên bản theo quy tắc của distro | Version Debian hoặc NEVRA của RPM |
-| Pin / hold | Hạn chế lựa chọn hoặc nâng cấp phiên bản | APT preferences, dpkg hold |
+| Repository | Source storing metadata and packages | Ubuntu archive, internal mirror |
+| Suite / distribution | Release branch of a Debian repository | noble, bookworm |
+| Component | Package section | main, universe |
+| Repository ID | Name of an RPM source | vendor-stable |
+| Signing key | Public key verifying signatures | Vendor OpenPGP key |
+| Keyring | Set of public keys trusted by the package manager | /etc/apt/keyrings/vendor.gpg |
+| Package metadata | Version, dependencies, checksums, and source | APT index, DNF repodata |
+| Package version | Version following distro rules | Debian version or RPM NEVRA |
+| Pin / hold | Restrict version selection or upgrades | APT preferences, dpkg hold |
 
-Với APT, khóa archive được dùng để xác minh chữ ký metadata (InRelease hoặc Release.gpg); metadata liên hệ tới index và gói bằng checksum. Với RPM/DNF, gpgcheck xác minh chữ ký gói; repo_gpgcheck xác minh metadata khi nguồn có cung cấp chữ ký tương ứng.
+With APT, the archive key is used to verify metadata signatures (InRelease or Release.gpg); metadata links to indexes and packages via checksums. With RPM/DNF, `gpgcheck` verifies package signatures; `repo_gpgcheck` verifies metadata when the source provides corresponding signatures.
 
-Không nên tắt xác minh chữ ký chỉ vì TLS đã hoạt động. Cũng không bật repo_gpgcheck cho nguồn không ký repodata rồi bỏ qua lỗi. Cấu hình phải theo mô hình ký của nhà cung cấp.
+Do not disable signature verification just because TLS is working. Likewise, do not enable `repo_gpgcheck` for a source that does not sign repodata and then ignore errors. Configuration must match the vendor's signing model.
 
-## 3. Quy trình trước khi thêm repository
+## 3. Pre-Flight Checks Before Adding a Repository
 
-Trước khi thêm nguồn phần mềm vào nhiều máy, xác định:
+Before adding a software source across multiple hosts, verify:
 
-1. **Hệ điều hành:** distro, release, architecture và phiên bản package manager.
-2. **URL chính thức:** repository hỗ trợ đúng distro, suite và architecture không?
-3. **Danh tính khóa:** fingerprint lấy từ kênh tin cậy nào? Khóa có đúng nhà phát hành và còn hiệu lực không?
-4. **Phạm vi tin cậy:** khóa chỉ xác minh repository tương ứng hay được tin cậy toàn hệ thống?
-5. **Phiên bản:** cần bản cố định, dải version hay bản mới nhất được phép?
-6. **Cập nhật:** thời gian bảo trì, phê duyệt, reboot và rollback được quản lý thế nào?
-7. **Kiểm chứng:** làm sao chứng minh gói đến từ nguồn và có phiên bản mong muốn?
+1. **Operating system:** distro, release, architecture, and package manager version.
+2. **Official URL:** does the repository support the exact distro, suite, and architecture?
+3. **Key identity:** from which trusted channel was the fingerprint obtained? Does the key belong to the right publisher and is it still valid?
+4. **Trust scope:** does the key verify only the corresponding repository or is it trusted system-wide?
+5. **Version:** do you need a fixed version, a version range, or the latest allowed version?
+6. **Updates:** how are maintenance windows, approvals, reboots, and rollbacks managed?
+7. **Verification:** how do you prove the package came from the expected source and has the desired version?
 
-Tên tệp khóa hoặc hostname repository không chứng minh nguồn đáng tin. Với production, dùng URL chính thức hoặc mirror được phê duyệt, xác minh fingerprint độc lập và ghi nhận quy trình luân chuyển khóa.
+A key filename or repository hostname does not prove a source is trustworthy. For production, use official URLs or approved mirrors, verify fingerprints independently, and document key rotation procedures.
 
-## 4. Debian/Ubuntu: keyring riêng và signed-by
+## 4. Debian/Ubuntu: Dedicated Keyrings and `signed-by`
 
-### 4.1. Thu hẹp phạm vi tin cậy
+### 4.1. Narrowing Trust Scope
 
-Với APT hiện đại, nên lưu khóa theo repository trong thư mục như /etc/apt/keyrings và tham chiếu bằng signed-by trong cấu hình nguồn. Cách này giới hạn khóa của nhà cung cấp vào repository tương ứng, thay vì thêm khóa vào kho tin cậy toàn cục.
+With modern APT, keys should be stored per repository in a directory such as `/etc/apt/keyrings` and referenced using `signed-by` in the source configuration. This limits a vendor's key to the corresponding repository, instead of adding it to the global trust store.
 
-Không nên dùng apt-key add trong hướng dẫn mới. apt-key đã deprecated; mô hình khóa toàn cục khiến phạm vi tin cậy khó kiểm soát. Trên hệ cũ chưa hỗ trợ keyring riêng, theo tài liệu của phiên bản APT đang chạy và có kế hoạch nâng cấp.
+Do not use `apt-key add` in new guides. `apt-key` is deprecated; a global key model makes trust scope hard to control. On older systems that do not yet support dedicated keyrings, follow the documentation for the running APT version and plan an upgrade.
 
-### 4.2. Tạo keyring và repository
+### 4.2. Creating a Keyring and Repository
 
-Giả sử nhà cung cấp phát hành tệp GPG keyring ở URL chính thức. URL và checksum dưới đây là placeholder; phải thay bằng giá trị đã xác minh độc lập.
+Suppose the vendor publishes a GPG keyring file at an official URL. The URL and checksum below are placeholders; replace them with independently verified values.
 
 ~~~yaml
 ---
-- name: Cấu hình repository vendor trên Debian hoặc Ubuntu
+- name: Configure vendor repository on Debian or Ubuntu
   hosts: web
   become: true
   gather_facts: true
@@ -81,7 +81,7 @@ Giả sử nhà cung cấp phát hành tệp GPG keyring ở URL chính thức. 
       deb [arch=amd64 signed-by=/etc/apt/keyrings/vendor-archive-keyring.gpg]
       https://packages.example.invalid/apt stable main
   tasks:
-    - name: Tạo thư mục keyrings
+    - name: Create keyrings directory
       ansible.builtin.file:
         path: /etc/apt/keyrings
         state: directory
@@ -89,7 +89,7 @@ Giả sử nhà cung cấp phát hành tệp GPG keyring ở URL chính thức. 
         group: root
         mode: '0755'
 
-    - name: Tải keyring và xác minh checksum
+    - name: Download keyring and verify checksum
       ansible.builtin.get_url:
         url: "{{ vendor_keyring_url }}"
         dest: "{{ vendor_keyring_path }}"
@@ -98,7 +98,7 @@ Giả sử nhà cung cấp phát hành tệp GPG keyring ở URL chính thức. 
         group: root
         mode: '0644'
 
-    - name: Khai báo repository với keyring riêng
+    - name: Declare repository with dedicated keyring
       ansible.builtin.apt_repository:
         repo: "{{ vendor_repository }}"
         filename: vendor
@@ -106,14 +106,14 @@ Giả sử nhà cung cấp phát hành tệp GPG keyring ở URL chính thức. 
         update_cache: true
 ~~~
 
-file tạo thư mục; get_url tải keyring đến managed host và xác minh checksum; signed-by giới hạn khóa cho repository đã khai báo; apt_repository quản lý nguồn và làm mới metadata. Không giữ placeholder checksum khi triển khai thật.
+`file` creates the directory; `get_url` downloads the keyring to the managed host and verifies its checksum; `signed-by` scopes the key to the declared repository; `apt_repository` manages the source and refreshes metadata. Do not leave placeholder checksums in real deployments.
 
-URL, suite stable, component main và kiến trúc amd64 chỉ minh họa. Repository thật có thể yêu cầu codename của distro hoặc architecture khác. Dùng đúng tài liệu nhà cung cấp.
+The URL, `stable` suite, `main` component, and `amd64` architecture are illustrative only. Real repositories may require the distro codename or another architecture. Follow the vendor's exact documentation.
 
-### 4.3. Chọn suite theo facts
+### 4.3. Selecting Suite Using Facts
 
 ~~~yaml
-- name: Hiển thị distro và codename
+- name: Display distro and codename
   ansible.builtin.debug:
     msg:
       distribution: "{{ ansible_facts['distribution'] }}"
@@ -121,14 +121,14 @@ URL, suite stable, component main và kiến trúc amd64 chỉ minh họa. Repos
       codename: "{{ ansible_facts['distribution_release'] | default('unknown') }}"
 ~~~
 
-Facts phải được thu thập trước. Không áp suite Ubuntu cho Debian hoặc ngược lại. Nếu nhà cung cấp chỉ hỗ trợ một số release, hãy dùng assert để dừng playbook khi host nằm ngoài phạm vi.
+Facts must be gathered first. Do not apply an Ubuntu suite to Debian or vice versa. If the vendor only supports certain releases, use `assert` to halt the playbook when a host is out of scope.
 
-## 5. Debian/Ubuntu: cài và khóa phiên bản
+## 5. Debian/Ubuntu: Installing and Pinning Versions
 
-### 5.1. Cài phiên bản cụ thể
+### 5.1. Installing a Specific Version
 
 ~~~yaml
-- name: Cài phiên bản Nginx đã được kiểm thử
+- name: Install tested Nginx version
   ansible.builtin.apt:
     name: "nginx=1.24.0-1ubuntu2"
     state: present
@@ -137,52 +137,52 @@ Facts phải được thu thập trước. Không áp suite Ubuntu cho Debian ho
   become: true
 ~~~
 
-Version trên chỉ minh họa định dạng. Phiên bản khả dụng thay đổi theo release, repository, architecture và thời điểm. Kiểm tra ứng viên trên đúng máy:
+The version above only illustrates the format. Available versions vary by release, repository, architecture, and time. Check candidates on the exact target machine:
 
 ~~~bash
 apt-cache policy nginx
 apt-cache madison nginx
 ~~~
 
-APT có thể không còn phục vụ bản cũ nếu mirror đã dọn gói. Khi version không tồn tại, task có thể thất bại; không tự chuyển sang bản mới hơn nếu chưa có quyết định chính sách.
+APT may stop serving old versions if mirrors prune packages. When a version does not exist, the task may fail; do not automatically switch to a newer version without a policy decision.
 
-### 5.2. present, latest và absent
+### 5.2. `present`, `latest`, and `absent`
 
-| Cách khai báo | Ý nghĩa | Khi cân nhắc |
+| Declaration | Meaning | When to consider |
 |---|---|---|
-| state: present với tên gói | Bảo đảm có gói, chọn ứng viên theo APT policy | Chấp nhận ứng viên hiện tại |
-| state: latest | Nâng lên bản mới nhất khả dụng | Có cửa sổ cập nhật và kiểm thử |
-| name: package=version, present | Yêu cầu phiên bản cụ thể | Tái tạo bản phát hành đã kiểm thử |
-| state: absent | Gỡ gói | Có phê duyệt gỡ bỏ |
+| `state: present` with package name | Ensure package is present, choosing candidate per APT policy | Accepting the current candidate |
+| `state: latest` | Upgrade to the latest available version | Within an update window with testing |
+| `name: package=version`, `present` | Require a specific version | Reproducing a tested release |
+| `state: absent` | Remove package | With removal approval |
 
-latest không có nghĩa phiên bản mới nhất trên Internet; đó là bản APT nhìn thấy và chọn theo repository, pin priority và policy. Với production cần tái lập, không nên dùng latest vô điều kiện.
+`latest` does not mean the latest version on the Internet; it is the version APT sees and selects based on repositories, pin priorities, and policy. For production environments requiring reproducibility, avoid using `latest` unconditionally.
 
-### 5.3. Giữ gói bằng dpkg hold
+### 5.3. Holding Packages with `dpkg` Hold
 
 ~~~yaml
-- name: Giữ phiên bản nginx hiện tại
+- name: Hold current nginx version
   ansible.builtin.dpkg_selections:
     name: nginx
     selection: hold
   become: true
 ~~~
 
-Khi cho phép cập nhật lại:
+When updates are allowed again:
 
 ~~~yaml
-- name: Bỏ hold nginx
+- name: Unhold nginx
   ansible.builtin.dpkg_selections:
     name: nginx
     selection: install
   become: true
 ~~~
 
-Hold ngăn nâng cấp theo cơ chế dpkg, nhưng không thay thế APT preferences hoặc quyết định version trong playbook. Ghi nhận lý do hold, người chịu trách nhiệm và thời điểm rà soát; hold vô thời hạn có thể khiến máy bỏ lỡ bản vá bảo mật.
+Hold prevents upgrades at the `dpkg` layer, but does not replace APT preferences or version decisions in the playbook. Document the reason for the hold, owner, and review date; indefinite holds can cause machines to miss security patches.
 
-### 5.4. Pin bằng APT preferences
+### 5.4. Pinning with APT Preferences
 
 ~~~yaml
-- name: Tạo chính sách ưu tiên nguồn vendor
+- name: Create priority policy for vendor source
   ansible.builtin.copy:
     dest: /etc/apt/preferences.d/vendor-example
     owner: root
@@ -195,14 +195,14 @@ Hold ngăn nâng cấp theo cơ chế dpkg, nhưng không thay thế APT prefere
   become: true
 ~~~
 
-Origin và priority phải phù hợp metadata thật. Giá trị pin có thể khiến một nguồn thắng nguồn khác hoặc ảnh hưởng lựa chọn downgrade. Luôn kiểm tra apt-cache policy trước khi áp dụng rộng.
+Origin and priority must match real metadata. Pin values can make one source override another or affect downgrade selection. Always check `apt-cache policy` before broad rollout.
 
-## 6. RHEL/Fedora và hệ RPM: khóa GPG và DNF
+## 6. RHEL/Fedora and RPM Systems: GPG Keys and DNF
 
-### 6.1. Nhập khóa RPM với fingerprint
+### 6.1. Importing an RPM Key with Fingerprint
 
 ~~~yaml
-- name: Tin cậy khóa ký của repository vendor
+- name: Trust vendor repository signing key
   ansible.builtin.rpm_key:
     key: "https://packages.example.invalid/keys/RPM-GPG-KEY-vendor"
     state: present
@@ -211,12 +211,12 @@ Origin và priority phải phù hợp metadata thật. Giá trị pin có thể 
   become: true
 ~~~
 
-Fingerprint phải được lấy và xác minh từ kênh tin cậy của nhà cung cấp. Thay placeholder bằng fingerprint chính xác; không bỏ xác minh danh tính khóa để playbook chạy qua.
+The fingerprint must be obtained and verified from a trusted vendor channel. Replace the placeholder with the exact fingerprint; do not skip key identity verification just to let the playbook pass.
 
-### 6.2. Khai báo repository
+### 6.2. Declaring the Repository
 
 ~~~yaml
-- name: Khai báo repository RPM của vendor
+- name: Declare vendor RPM repository
   ansible.builtin.yum_repository:
     name: vendor-stable
     description: Vendor stable packages
@@ -228,21 +228,21 @@ Fingerprint phải được lấy và xác minh từ kênh tin cậy của nhà 
   become: true
 ~~~
 
-gpgcheck: true yêu cầu xác minh chữ ký gói RPM bằng khóa tin cậy. gpgkey chỉ tới khóa xác minh. repo_gpgcheck liên quan chữ ký metadata repository; ví dụ đặt false vì không giả định mọi nhà cung cấp ký repodata. Nếu nguồn hỗ trợ ký metadata, hãy cấu hình và bật theo tài liệu của họ.
+`gpgcheck: true` requires verifying RPM package signatures using a trusted key. `gpgkey` points to the verification key. `repo_gpgcheck` controls repository metadata signatures; the example sets `false` because not all vendors sign repodata. If the source supports metadata signing, configure and enable it according to their documentation.
 
-$releasever và $basearch là macro của repository RPM, không phải biến Jinja2. Không đổi thành {{ releasever }} khi chưa định nghĩa biến Ansible tương ứng.
+`$releasever` and `$basearch` are RPM repository macros, not Jinja2 variables. Do not change them to `{{ releasever }}` without defining corresponding Ansible variables.
 
-yum_repository là module ansible-core quản lý tệp repo kiểu yum/dnf. Kiểm tra tham số theo phiên bản đang dùng:
+`yum_repository` is an `ansible-core` module that manages yum/dnf-style repo files. Check parameters for the version in use:
 
 ~~~bash
 ansible-doc ansible.builtin.yum_repository
 ansible-doc ansible.builtin.rpm_key
 ~~~
 
-### 6.3. Cài phiên bản RPM
+### 6.3. Installing an RPM Version
 
 ~~~yaml
-- name: Cài phiên bản example-agent cụ thể
+- name: Install specific example-agent version
   ansible.builtin.dnf:
     name: "example-agent-2.4.1-3.el9"
     state: present
@@ -250,7 +250,7 @@ ansible-doc ansible.builtin.rpm_key
   become: true
 ~~~
 
-RPM phân biệt name, epoch, version, release và architecture (NEVRA); chỉ ghi version upstream đôi khi chưa xác định được gói duy nhất. Xem phiên bản và nguồn:
+RPM distinguishes name, epoch, version, release, and architecture (NEVRA); specifying only the upstream version sometimes fails to uniquely identify a package. Inspect versions and sources:
 
 ~~~bash
 dnf info example-agent
@@ -258,14 +258,14 @@ dnf list --showduplicates example-agent
 dnf repoquery --info example-agent
 ~~~
 
-Nếu cần rollback/downgrade, kiểm tra gói cũ còn trong repository/cache và tương thích phụ thuộc. Không giả định state: present luôn tự động downgrade; dùng tham số và quy trình phù hợp module/package manager.
+If rollback/downgrade is needed, verify the older package is still in the repository/cache and dependencies are compatible. Do not assume `state: present` always downgrades automatically; use parameters and workflows suited to the module and package manager.
 
-## 7. Cập nhật metadata và kiểm soát nâng cấp
+## 7. Refreshing Metadata and Controlling Upgrades
 
 APT:
 
 ~~~yaml
-- name: Làm mới APT cache
+- name: Refresh APT cache
   ansible.builtin.apt:
     update_cache: true
     cache_valid_time: 3600
@@ -275,18 +275,18 @@ APT:
 DNF:
 
 ~~~yaml
-- name: Làm mới DNF metadata
+- name: Refresh DNF metadata
   ansible.builtin.dnf:
     update_cache: true
   become: true
 ~~~
 
-Làm mới cache có thể truy cập mạng và mất thời gian. Trong môi trường mirror nội bộ, proxy hoặc air-gapped, cần cấu hình riêng.
+Refreshing cache can hit the network and take time. In internal mirror, proxy, or air-gapped environments, dedicated configuration is required.
 
-Cập nhật toàn hệ thống có tác động rộng:
+Full-system updates have broad impact:
 
 ~~~yaml
-- name: Cập nhật mọi gói trên Debian hoặc Ubuntu
+- name: Upgrade all packages on Debian or Ubuntu
   ansible.builtin.apt:
     upgrade: dist
     update_cache: true
@@ -294,7 +294,7 @@ Cập nhật toàn hệ thống có tác động rộng:
 ~~~
 
 ~~~yaml
-- name: Cập nhật mọi gói trên hệ DNF
+- name: Upgrade all packages on DNF systems
   ansible.builtin.dnf:
     name: "*"
     state: latest
@@ -302,61 +302,61 @@ Cập nhật toàn hệ thống có tác động rộng:
   become: true
 ~~~
 
-Hai task có thể cập nhật thư viện, kernel, service hoặc gói nền tảng ảnh hưởng ứng dụng. Không đặt vào playbook cấu hình chạy thường xuyên mà không có cửa sổ bảo trì, kiểm thử và chính sách reboot. Không phải mọi cập nhật đều yêu cầu reboot. Với cluster, cập nhật theo batch, dùng serial và health check để tránh cùng lúc làm mất toàn bộ năng lực phục vụ.
+Both tasks can update libraries, kernels, services, or base packages that affect applications. Do not place them in routine configuration playbooks without maintenance windows, testing, and a reboot policy. Not every update requires a reboot. For clusters, update in batches using `serial` and health checks to avoid losing full serving capacity simultaneously.
 
-## 8. Xác minh package sau cài đặt
+## 8. Verifying Packages After Installation
 
 ~~~yaml
-- name: Thu thập thông tin gói đã cài
+- name: Gather installed package information
   ansible.builtin.package_facts:
     manager: auto
 
-- name: Hiển thị bản ghi Nginx
+- name: Display Nginx entries
   ansible.builtin.debug:
     msg: "{{ ansible_facts['packages']['nginx'] | default([]) }}"
 ~~~
 
-Cấu trúc ansible_facts['packages'] phụ thuộc package manager và tên package; có thể có nhiều bản ghi. Kiểm tra dữ liệu thực tế trước khi viết assertion về version/release.
+The structure of `ansible_facts['packages']` depends on the package manager and package name; multiple entries may exist. Inspect real data before writing assertions on version/release.
 
 ~~~yaml
-- name: Đảm bảo Nginx có trong danh sách package
+- name: Ensure Nginx is in the package list
   ansible.builtin.assert:
     that:
       - "'nginx' in ansible_facts['packages']"
-    fail_msg: "Nginx chưa được cài trên host {{ inventory_hostname }}"
+    fail_msg: "Nginx is not installed on host {{ inventory_hostname }}"
 ~~~
 
-Để kiểm tra version chính xác, xác nhận schema package facts trên distro mục tiêu. Không dùng so sánh chuỗi đơn giản cho mọi hệ nếu version có epoch, release hoặc hậu tố vendor.
+To check versions accurately, verify the package facts schema on the target distro. Do not use simple string comparisons across all systems when versions include epochs, releases, or vendor suffixes.
 
-Task kiểm tra trực tiếp trên Debian/Ubuntu:
+Direct inspection task on Debian/Ubuntu:
 
 ~~~yaml
-- name: Đọc phiên bản nginx từ dpkg
+- name: Read nginx version from dpkg
   ansible.builtin.command: dpkg-query -W nginx
   register: nginx_version
   changed_when: false
   failed_when: nginx_version.rc != 0
 ~~~
 
-Task này chỉ phù hợp Debian/Ubuntu và giả định gói đã cài. Trên RPM có thể dùng rpm -q hoặc công cụ truy vấn DNF. Để kiểm tra nguồn ứng viên, APT dùng apt-cache policy package-name; DNF dùng dnf info package-name hoặc repoquery.
+This task is only suitable for Debian/Ubuntu and assumes the package is installed. On RPM systems, you can use `rpm -q` or DNF query tools. To inspect candidate sources, APT uses `apt-cache policy package-name`; DNF uses `dnf info package-name` or `repoquery`.
 
-## 9. Phân tách biến theo hệ điều hành
+## 9. Separating Variables by Operating System
 
 ~~~yaml
 ---
-- name: Cài agent theo họ hệ điều hành
+- name: Install agent by OS family
   hosts: monitored
   become: true
   gather_facts: true
   tasks:
-    - name: Cài agent trên Debian family
+    - name: Install agent on Debian family
       ansible.builtin.apt:
         name: example-agent
         state: present
         update_cache: true
       when: ansible_facts['os_family'] == 'Debian'
 
-    - name: Cài agent trên RedHat family
+    - name: Install agent on RedHat family
       ansible.builtin.dnf:
         name: example-agent
         state: present
@@ -364,9 +364,9 @@ Task này chỉ phù hợp Debian/Ubuntu và giả định gói đã cài. Trên
       when: ansible_facts['os_family'] == 'RedHat'
 ~~~
 
-Đây chỉ minh họa chọn module theo họ hệ điều hành. Repository, khóa và version thực tế cần cấu hình phù hợp distro/release. Host ngoài hai họ này sẽ bỏ qua cả hai task; nếu không hỗ trợ, dùng assert hoặc fail rõ ràng.
+This only illustrates selecting a module by OS family. Real repositories, keys, and versions must be configured per distro/release. Hosts outside these two families will skip both tasks; if unsupported, use `assert` or fail explicitly.
 
-Group vars có thể giữ version khác nhau theo distro:
+Group vars can hold different versions per distro:
 
 ~~~yaml
 # group_vars/debian.yml
@@ -380,9 +380,9 @@ example_agent_package: example-agent
 example_agent_version: "2.4.1-3.el9"
 ~~~
 
-Không nhất thiết Debian và RPM dùng cùng chuỗi version dù cùng upstream release. Hãy khai báo đúng định dạng mà package manager của từng hệ hỗ trợ.
+Debian and RPM do not necessarily use the same version string even for the same upstream release. Declare the exact format supported by each system's package manager.
 
-## 10. Kiểm tra trước khi rollout
+## 10. Pre-Rollout Checks
 
 ~~~bash
 ansible-inventory -i inventory.yml --graph
@@ -395,49 +395,49 @@ ansible-playbook -i inventory.yml site.yml \
 ansible-playbook -i inventory.yml site.yml --limit web01
 ~~~
 
---check và --diff có giới hạn theo module và package manager. Tải key, làm mới metadata, giao dịch cài đặt và tác dụng phụ từ package scripts không phải lúc nào cũng được mô phỏng đầy đủ. Check mode không thay thế thử nghiệm ở staging.
+`--check` and `--diff` have limitations depending on the module and package manager. Downloading keys, refreshing metadata, install transactions, and side effects from package scripts are not always fully simulated. Check mode does not replace staging tests.
 
-Trước khi rollout rộng, kiểm tra:
+Before broad rollout, verify:
 
-- Khóa có đúng fingerprint và chỉ tin cậy nguồn mong muốn không?
-- Repository có đúng distro/release/architecture và mô hình ký không?
-- Candidate version có đúng chính sách không?
-- Có gói nào bị downgrade, remove hoặc nâng cấp kéo theo ngoài dự kiến không?
-- Hold/pin có đang cản bản vá bảo mật cần thiết không?
-- Có cần reboot/restart service không?
-- Có đường quay lại bản trước và repository còn lưu bản đó không?
+- Does the key have the right fingerprint and trust only the intended source?
+- Does the repository match the distro/release/architecture and signing model?
+- Does the candidate version comply with policy?
+- Are any packages unexpectedly downgraded, removed, or upgraded as collateral?
+- Are holds/pins blocking required security patches?
+- Is a reboot or service restart needed?
+- Is there a rollback path to the previous version and does the repository still retain it?
 
-## 11. Luân chuyển khóa và thay đổi repository
+## 11. Key Rotation and Repository Changes
 
-Khóa ký có thể được thay mới khi hết hạn, bị thu hồi hoặc nhà cung cấp đổi quy trình. Quy trình điển hình:
+Signing keys may be rotated when expired, revoked, or when a vendor changes processes. Typical workflow:
 
-1. Xác minh khóa mới và fingerprint qua kênh tin cậy độc lập.
-2. Triển khai keyring mới theo kế hoạch chuyển tiếp.
-3. Cập nhật repository để tham chiếu khóa mới hoặc tập khóa chuyển tiếp hợp lệ.
-4. Làm mới metadata và xác minh chữ ký trên host đại diện.
-5. Xác nhận giao dịch package hoạt động đúng với trust policy mới.
-6. Gỡ khóa cũ khi không còn metadata/gói nào cần chữ ký cũ.
+1. Verify the new key and fingerprint through an independent trusted channel.
+2. Deploy the new keyring according to a transition plan.
+3. Update repositories to reference the new key or valid transitional key set.
+4. Refresh metadata and verify signatures on a representative host.
+5. Confirm package transactions work properly under the new trust policy.
+6. Remove the old key once no metadata or packages still require the old signature.
 
-Không xóa khóa cũ nếu metadata hiện tại vẫn cần nó để xác minh. Khi chuyển repository, phân biệt thay mirror, đổi suite/component, đổi khóa ký và đổi chủ thể phát hành. Thay khóa hoặc chủ thể phát hành là thay đổi trust boundary cần được xem xét theo chính sách bảo mật.
+Do not delete the old key if current metadata still needs it for verification. When switching repositories, distinguish changing a mirror, changing a suite/component, rotating a signing key, and changing the publishing entity. Changing keys or publishers is a trust-boundary change that must be reviewed under security policy.
 
-## 12. Các lỗi thường gặp
+## 12. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| APT NO_PUBKEY | Thiếu khóa hoặc signed-by sai đường dẫn | Xác minh fingerprint, keyring, owner/mode |
-| APT EXPKEYSIG | Khóa hết hạn hoặc metadata ký bởi khóa không hợp lệ | Kiểm tra thông báo nhà cung cấp, luân chuyển khóa |
-| Repository not signed | Nguồn không có metadata chữ ký đúng hoặc suite sai | Kiểm tra URL/suite; không tắt xác minh |
-| DNF GPG check FAILED | Khóa sai/thiếu hoặc package không được ký bởi khóa tin cậy | Xác minh RPM key và repo |
-| Không tìm thấy package | Sai release/architecture, cache cũ hoặc URL lỗi | Kiểm tra facts, URL và package policy |
-| Version mong muốn không có | Repository không còn gói hoặc version string sai | Xác minh version/NEVRA và retention |
-| APT giữ version cũ | Pin priority hoặc hold | Kiểm tra apt policy, holds và preferences |
-| Package đổi ngoài dự kiến | Dùng latest, nhiều nguồn hoặc phụ thuộc kéo theo | Cố định candidate và thử staging |
-| Khóa tin cậy toàn cục ngoài ý muốn | Dùng keyring toàn cục | Chuyển sang keyring riêng và signed-by |
-| Không thấy repo mới | Chưa refresh metadata | Làm mới cache sau cấu hình |
-| Metadata signature lỗi | Bật repo_gpgcheck với nguồn không ký metadata | Xác minh nhà cung cấp hỗ trợ metadata signing |
-| Check mode không dự đoán hết | Module/transaction không hỗ trợ đầy đủ | Kiểm thử staging; không coi check mode là sandbox |
+| APT `NO_PUBKEY` | Missing key or wrong `signed-by` path | Verify fingerprint, keyring, owner/mode |
+| APT `EXPKEYSIG` | Expired key or metadata signed by invalid key | Check vendor notices, rotate key |
+| Repository not signed | Source lacks valid signed metadata or wrong suite | Check URL/suite; do not disable verification |
+| DNF GPG check FAILED | Wrong/missing key or package not signed by trusted key | Verify RPM key and repo |
+| Package not found | Wrong release/architecture, stale cache, or bad URL | Check facts, URL, and package policy |
+| Desired version unavailable | Repository pruned package or wrong version string | Verify version/NEVRA and retention |
+| APT keeps old version | Pin priority or hold | Check `apt` policy, holds, and preferences |
+| Package changed unexpectedly | Used `latest`, multiple sources, or pulled-in dependencies | Pin candidate and test in staging |
+| Unintended global key trust | Used global keyring | Switch to dedicated keyring and `signed-by` |
+| New repo not visible | Metadata not refreshed yet | Refresh cache after configuration |
+| Metadata signature error | `repo_gpgcheck` enabled on a source that does not sign metadata | Verify whether vendor supports metadata signing |
+| Check mode did not predict everything | Module/transaction lacks full support | Test in staging; do not treat check mode as a sandbox |
 
-## 13. Ví dụ role cài agent theo distro
+## 13. Example Role for Installing an Agent by Distro
 
 ~~~yaml
 # roles/example_agent/defaults/main.yml
@@ -447,14 +447,14 @@ example_agent_update_cache: true
 
 ~~~yaml
 # roles/example_agent/tasks/main.yml
-- name: Cài agent trên Debian family
+- name: Install agent on Debian family
   ansible.builtin.apt:
     name: "{{ example_agent_package }}={{ example_agent_version }}"
     state: "{{ example_agent_state }}"
     update_cache: "{{ example_agent_update_cache }}"
   when: ansible_facts['os_family'] == 'Debian'
 
-- name: Cài agent trên RedHat family
+- name: Install agent on RedHat family
   ansible.builtin.dnf:
     name: "{{ example_agent_package }}-{{ example_agent_version }}"
     state: "{{ example_agent_state }}"
@@ -462,30 +462,30 @@ example_agent_update_cache: true
   when: ansible_facts['os_family'] == 'RedHat'
 ~~~
 
-Trước các task cài gói, role còn cần cấu hình keyring/repository riêng cho distro. Không thay bằng disable_gpg_check: true. Nếu package/version chưa được khai báo, dùng assertion:
+Before the package installation tasks, the role also needs to configure distro-specific keyrings/repositories. Do not substitute `disable_gpg_check: true`. If package/version variables are unset, use an assertion:
 
 ~~~yaml
-- name: Xác nhận version agent đã khai báo
+- name: Verify agent version is declared
   ansible.builtin.assert:
     that:
       - example_agent_package is defined
       - example_agent_version is defined
-    fail_msg: "Cần khai báo package và version theo hệ điều hành"
+    fail_msg: "Package and version must be declared per operating system"
 ~~~
 
-Đây là khung minh họa; version, repository và tham số package phải được kiểm thử trên distro thật. Với RPM, production nên lưu chính xác NEVRA hoặc biểu thức version mà package manager hỗ trợ.
+This is an illustrative skeleton; versions, repositories, and package parameters must be tested on real distros. For RPM, production should store the exact NEVRA or version expression supported by the package manager.
 
-## 14. Bài thực hành củng cố
+## 14. Reinforcement Practice
 
-Thực hành trên VM dùng riêng hoặc staging được phép quản lý. Không dùng URL/fingerprint placeholder để triển khai:
+Practice on a dedicated VM or staging environment you are authorized to manage. Do not deploy with placeholder URLs/fingerprints:
 
-1. Thu thập facts và xác nhận distro, release, architecture.
-2. Kiểm tra repository và package candidate bằng APT hoặc DNF.
-3. Dùng keyring riêng với signed-by cho repository APT thử nghiệm, hoặc nhập RPM key có fingerprint đã xác minh và bật gpgcheck.
-4. Cài package ở version xác định rõ; ghi lại version và nguồn candidate.
-5. Thử hold package APT, xác minh trạng thái rồi bỏ hold theo quy trình.
-6. Thay version trên staging; dùng check/diff để đánh giá rồi chạy thật trên một host sau khi rà soát.
-7. Mô phỏng checksum/fingerprint không khớp trong môi trường cô lập; xác nhận Ansible dừng thay vì tin khóa khác.
-8. Lập kế hoạch thay khóa: cài khóa mới, xác minh repository, rồi gỡ khóa cũ theo giai đoạn.
+1. Gather facts and confirm distro, release, and architecture.
+2. Inspect repositories and package candidates with APT or DNF.
+3. Use a dedicated keyring with `signed-by` for a test APT repository, or import an RPM key with a verified fingerprint and enable `gpgcheck`.
+4. Install a package at an explicitly specified version; record the version and candidate source.
+5. Test holding an APT package, verify its state, then unhold it according to procedure.
+6. Change the version on staging; use `--check --diff` to assess, then run for real on a single host after review.
+7. Simulate a checksum/fingerprint mismatch in an isolated environment; confirm Ansible halts instead of trusting another key.
+8. Plan a key rotation: install the new key, verify the repository, then remove the old key in phases.
 
-Khi quản lý phần mềm bằng Ansible, hãy giữ rõ chuỗi tin cậy **repository → khóa đã xác minh → metadata/package được xác minh → phiên bản được chọn → trạng thái sau cài đặt**. Kết hợp module đúng hệ điều hành, chính sách pin/hold có thời hạn và kiểm chứng sau triển khai giúp máy chủ cài đúng phần mềm, cập nhật có kiểm soát và giảm rủi ro từ nguồn gói không đáng tin cậy.
+When managing software with Ansible, keep the chain of trust clear: **repository → verified key → verified metadata/package → selected version → post-install state**. Combining the right OS-specific modules, time-bounded pin/hold policies, and post-deployment verification ensures servers install the right software, update in a controlled manner, and reduce risks from untrusted package sources.

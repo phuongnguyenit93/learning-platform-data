@@ -1,177 +1,177 @@
-# Gửi tín hiệu, dừng có thời hạn và buộc kết thúc container
+# Sending Signals, Graceful Timeout Stops, and Forcefully Terminating Containers
 
-## 1. Mục tiêu và phạm vi
+## 1. Purpose and Scope
 
-Một container thường chạy một tiến trình chính. Khi cần triển khai phiên bản mới, thu hẹp số bản sao, dừng workload hoặc xử lý sự cố, nền tảng phải yêu cầu tiến trình kết thúc. Nếu ứng dụng dừng ngay lập tức, yêu cầu đang xử lý có thể bị ngắt, dữ liệu chưa ghi có thể mất và kết nối chưa được đóng đúng cách. Vì vậy, container cần một quy trình shutdown có kiểm soát, có thời hạn và có phương án kết thúc cưỡng bức khi tiến trình không phản hồi.
+A container normally runs a primary process. When deploying a new version, scaling down replicas, stopping workloads, or handling incidents, the platform must ask that process to terminate. If an application stops abruptly, in-flight requests can be severed, unflushed data can be lost, and connections may close improperly. Therefore, containers require a controlled shutdown workflow with a defined timeout and a forceful termination fallback when processes fail to respond.
 
-Linux sử dụng **signal** để thông báo sự kiện hoặc yêu cầu đến tiến trình. Docker cung cấp lệnh dừng container theo thời hạn và lệnh gửi signal trực tiếp. Các nền tảng điều phối cũng dùng tín hiệu và khoảng thời gian chờ để thay thế hoặc kết thúc workload.
+Linux uses **signals** to deliver events or requests to processes. Docker provides commands for timed container stops and direct signal delivery. Orchestration platforms likewise rely on signals and grace periods to replace or terminate workloads.
 
-Bài học thuộc module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, tập trung vào cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời phân biệt container với máy ảo. Người học thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Việc dừng tiến trình đúng cách là một phần của vòng đời container: image có thể được tái sử dụng, nhưng mỗi container đang chạy cần kết thúc an toàn trước khi tài nguyên được thu hồi.
+This lesson belongs to the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, focusing on how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while distinguishing containers from virtual machines. Learners practice building, distributing, and running images and managing networking, storage, resources, security, and deployment lifecycles. Stopping processes properly is integral to the container lifecycle: images can be reused, while each running container must shut down safely before its resources are reclaimed.
 
-Sau bài học, người học có thể:
+After completing this lesson, learners can:
 
-- Phân biệt signal yêu cầu kết thúc với signal buộc tiến trình dừng ngay.
-- Giải thích vai trò của tiến trình PID 1 và cách signal đến ứng dụng trong container.
-- Mô tả trình tự graceful shutdown, thời hạn chờ và force kill.
-- Sử dụng docker stop, docker kill, docker wait, docker inspect và các tùy chọn timeout.
-- Thiết kế ứng dụng để dừng an toàn khi được triển khai hoặc thu hẹp.
+- Distinguish termination-request signals from signals that immediately force process termination.
+- Explain the role of PID 1 and how signals reach applications inside containers.
+- Describe the graceful shutdown sequence, wait timeout, and force kill fallback.
+- Use `docker stop`, `docker kill`, `docker wait`, `docker inspect`, and timeout options.
+- Design applications to shut down safely during deployments or scale-downs.
 
-## 2. Signal trong Linux
+## 2. Signals in Linux
 
-### 2.1. Signal là gì?
+### 2.1. What Is a Signal?
 
-Signal là một cơ chế thông báo bất đồng bộ của kernel đến tiến trình hoặc nhóm tiến trình. Signal có thể xuất hiện do người dùng, tiến trình khác, kernel hoặc một điều kiện trong quá trình thực thi. Khi nhận signal, tiến trình sẽ xử lý theo hành vi mặc định hoặc theo handler mà ứng dụng đã đăng ký, nếu signal cho phép thay đổi cách xử lý.
+A signal is an asynchronous notification mechanism sent by the kernel to a process or process group. Signals can originate from a user, another process, the kernel, or an execution condition. Upon receiving a signal, a process executes either its default action or a registered application handler, provided the signal permits custom handling.
 
-Một số signal thường gặp:
+Common signals:
 
-| Signal | Số thường dùng trên Linux | Ý nghĩa phổ biến | Có thể xử lý hoặc bỏ qua? |
+| Signal | Common Number on Linux | Typical Meaning | Can Be Caught or Ignored? |
 |---|---:|---|---|
-| SIGTERM | 15 | Yêu cầu tiến trình kết thúc | Có |
-| SIGINT | 2 | Ngắt tiến trình, thường từ Ctrl+C | Có |
-| SIGQUIT | 3 | Yêu cầu kết thúc và thường tạo core dump theo cấu hình | Có |
-| SIGHUP | 1 | Hangup; nhiều ứng dụng dùng làm tín hiệu reload cấu hình | Có |
-| SIGKILL | 9 | Buộc kernel kết thúc tiến trình | Không |
-| SIGSTOP | 19 trên nhiều kiến trúc Linux | Tạm dừng tiến trình | Không thể bắt hoặc bỏ qua |
-| SIGCONT | 18 trên nhiều kiến trúc Linux | Tiếp tục tiến trình đang bị dừng | Có thể quan sát qua handler |
+| SIGTERM | 15 | Requests process termination | Yes |
+| SIGINT | 2 | Interrupts process, typically from `Ctrl+C` | Yes |
+| SIGQUIT | 3 | Requests termination and often creates a core dump per configuration | Yes |
+| SIGHUP | 1 | Hangup; often used by apps to reload configuration | Yes |
+| SIGKILL | 9 | Forces the kernel to terminate the process | No |
+| SIGSTOP | 19 on many Linux architectures | Suspends the process | Cannot be caught or ignored |
+| SIGCONT | 18 on many Linux architectures | Resumes a stopped process | Can be observed via handler |
 
-Số signal có thể khác giữa một số kiến trúc hoặc hệ điều hành. Trong lệnh và cấu hình, nên dùng tên signal thay vì tự giả định số khi cần tính tương thích.
+Signal numbers can differ across some architectures or operating systems. In commands and configurations, prefer signal names over hardcoded numbers for portability.
 
-### 2.2. SIGTERM và SIGKILL khác nhau thế nào?
+### 2.2. How Do SIGTERM and SIGKILL Differ?
 
-**SIGTERM** là yêu cầu kết thúc có cơ hội xử lý. Ứng dụng có thể nhận signal, ngừng nhận công việc mới, hoàn tất hoặc hủy công việc đang xử lý, ghi dữ liệu cần thiết và đóng kết nối trước khi thoát. Ứng dụng cũng có thể không đăng ký handler hoặc không phản hồi, vì vậy việc gửi SIGTERM không bảo đảm tiến trình sẽ kết thúc trong một khoảng thời gian cụ thể.
+**SIGTERM** is a termination request that gives the process a chance to respond. The application can catch the signal, stop accepting new work, complete or cancel in-flight work, flush necessary data, and close connections before exiting. An application might also lack a handler or hang, so sending `SIGTERM` does not guarantee termination within a specific timeframe.
 
-**SIGKILL** yêu cầu kernel kết thúc tiến trình ngay khi có thể. Tiến trình không thể bắt, chặn hoặc bỏ qua signal này, nên không có cơ hội chạy logic dọn dẹp của ứng dụng. Buffer chưa flush, giao dịch chưa hoàn tất và tệp tạm có thể để lại trạng thái không mong muốn.
+**SIGKILL** instructs the kernel to terminate the process as soon as possible. The process cannot catch, block, or ignore this signal, leaving no opportunity to run application cleanup logic. Unflushed buffers, incomplete transactions, and temporary files may be left in an inconsistent state.
 
-Có thể ghi nhớ:
+Key points to remember:
 
-- SIGTERM tạo cơ hội cho ứng dụng tự dừng an toàn.
-- SIGKILL kết thúc cưỡng bức khi thời hạn đã hết hoặc cần dừng ngay.
-- Gửi SIGTERM không đồng nghĩa ứng dụng chắc chắn đã dừng.
-- Gửi SIGKILL không thay thế được quy trình flush, commit hoặc đóng tài nguyên.
+- `SIGTERM` gives the application an opportunity to shut down safely.
+- `SIGKILL` enforces termination once the timeout expires or an immediate stop is required.
+- Sending `SIGTERM` does not guarantee the application has actually stopped.
+- Sending `SIGKILL` never replaces flushing, committing, or closing resources.
 
-### 2.3. Ai gửi signal?
+### 2.3. Who Sends Signals?
 
-Signal có thể được gửi từ terminal, một tiến trình khác, công cụ quản lý hoặc runtime container. Ví dụ, Ctrl+C ở terminal tương tác thường tạo SIGINT cho tiến trình foreground. Lệnh kill của Linux gửi signal đến PID được chỉ định; tên lệnh không có nghĩa signal mặc định luôn là SIGKILL.
+Signals can originate from a terminal, another process, a management tool, or a container runtime. For instance, `Ctrl+C` in an interactive terminal typically generates `SIGINT` for the foreground process. Linux's `kill` command sends a signal to a specified PID; despite its name, the default signal is not always `SIGKILL`.
 
 ~~~bash
-# Gửi SIGTERM đến một PID
+# Send SIGTERM to a PID
 kill -TERM 1234
 
-# Gửi SIGINT
+# Send SIGINT
 kill -INT 1234
 
-# Buộc kết thúc PID
+# Forcefully terminate a PID
 kill -KILL 1234
 ~~~
 
-Các lệnh trên tác động đến tiến trình trên host theo PID mà hệ điều hành nhìn thấy. Khi thao tác với container, nên dùng giao diện quản lý container để runtime gửi signal đến tiến trình chính của container theo đúng vòng đời của nó.
+These commands target processes on the host by OS-visible PID. When managing containers, use the container management interface so the runtime delivers signals to the container's main process aligned with its lifecycle.
 
-## 3. Vai trò của tiến trình chính và PID 1 trong container
+## 3. Role of the Main Process and PID 1 in Containers
 
-### 3.1. Runtime gửi signal đến tiến trình chính
+### 3.1. Runtime Delivers Signals to the Main Process
 
-Khi khởi chạy container, runtime tạo tiến trình chính từ cấu hình image và lệnh chạy. Tiến trình này thường là PID 1 trong PID namespace của container. Các lệnh dừng hoặc gửi signal của Docker tác động đến tiến trình chính đó.
+At container startup, the runtime creates the main process from the image configuration and run command. This process normally acts as PID 1 inside the container's PID namespace. Docker's stop and signal commands target that main process.
 
-Nếu tiến trình chính là ứng dụng, ứng dụng phải nhận và xử lý signal phù hợp. Nếu tiến trình chính là shell script hoặc một chương trình wrapper, wrapper cần chuyển tiếp signal đến tiến trình con và chờ tiến trình con kết thúc.
+If the main process is the application itself, the application must receive and handle signals appropriately. If the main process is a shell script or wrapper, that wrapper must forward signals to child processes and wait for them to terminate.
 
 ~~~mermaid
 flowchart TD
-    D["docker stop / docker kill"] --> R["Docker daemon và runtime"]
-    R --> P["Tiến trình chính: PID 1 trong container"]
-    P --> A["Ứng dụng hoặc tiến trình con"]
-    A --> C["Đóng kết nối, hoàn tất công việc, thoát"]
+    D["docker stop / docker kill"] --> R["Docker daemon and runtime"]
+    R --> P["Main process: PID 1 in container"]
+    P --> A["Application or child process"]
+    A --> C["Close connections, finish work, exit"]
 ~~~
 
-Việc một tiến trình con nhận signal phụ thuộc cấu trúc process tree và cách tiến trình PID 1 chuyển tiếp signal. Không nên giả định mọi tiến trình trong container tự động nhận cùng signal chỉ vì container được yêu cầu dừng.
+Whether a child process receives a signal depends on the process tree structure and how PID 1 forwards signals. Never assume every process inside a container automatically receives the same signal simply because the container was asked to stop.
 
-### 3.2. PID 1 có trách nhiệm đặc biệt
+### 3.2. PID 1 Has Special Responsibilities
 
-PID 1 trong PID namespace là init process của namespace đó. Nó có trách nhiệm thu hồi tiến trình con đã kết thúc nhưng chưa được tiến trình cha thu hồi (reap zombie). PID 1 cũng cần xử lý tín hiệu dừng phù hợp.
+PID 1 in a PID namespace is that namespace's init process. It is responsible for reaping terminated child processes whose parents have not reaped them (zombie reaping), as well as handling stop signals appropriately.
 
-Trong Linux, PID 1 có một số hành vi signal đặc biệt đối với các signal có hành vi mặc định là kết thúc. Một ứng dụng chạy trực tiếp làm PID 1 cần chủ động cài đặt handler nếu muốn phản ứng với SIGTERM. Nếu ứng dụng không xử lý signal hoặc không thu hồi tiến trình con, container có thể dừng không đúng kỳ vọng hoặc để lại tiến trình zombie trong thời gian chạy.
+In Linux, PID 1 has special signal behavior for signals whose default action is termination. An application running directly as PID 1 must explicitly register a handler to react to `SIGTERM`. If the application fails to handle signals or reap child processes, the container may not stop as expected or may accumulate zombie processes over time.
 
-Một số cách xử lý:
+Common approaches:
 
-- Thiết kế ứng dụng làm PID 1 có handler shutdown và logic thu hồi tiến trình con phù hợp.
-- Dùng init nhỏ như tini để nhận signal, chuyển tiếp đến ứng dụng con và reap zombie.
-- Với Docker, có thể bật tùy chọn --init để dùng init process do Docker cung cấp.
+- Design the application running as PID 1 with proper shutdown handlers and child-reaping logic.
+- Use a minimal init such as `tini` to catch signals, forward them to the child app, and reap zombies.
+- With Docker, pass `--init` to use the Docker-provided init process.
 
 ~~~bash
 docker run --init --name orders-api registry.example.com/team/orders-api:1.0
 ~~~
 
-Init process không tự làm cho ứng dụng shutdown an toàn. Ứng dụng vẫn cần xử lý tín hiệu và kết thúc trong thời hạn được cấp.
+An init process alone does not make an application shut down safely. The application must still handle forwarded signals and exit within the allotted timeout.
 
-### 3.3. Shell form và exec form của ENTRYPOINT/CMD
+### 3.3. Shell Form vs. Exec Form of ENTRYPOINT/CMD
 
-Cách viết lệnh trong Dockerfile ảnh hưởng đến tiến trình nào trở thành PID 1.
+How commands are written in a Dockerfile affects which process becomes PID 1.
 
-Exec form chạy chương trình trực tiếp:
+Exec form runs the program directly:
 
 ~~~dockerfile
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Shell form thường chạy thông qua shell, chẳng hạn /bin/sh -c:
+Shell form typically runs through a shell such as `/bin/sh -c`:
 
 ~~~dockerfile
 ENTRYPOINT java -jar /app/app.jar
 ~~~
 
-Với shell form, shell có thể trở thành PID 1 và chạy ứng dụng như tiến trình con. Nếu shell không chuyển tiếp signal đúng cách, ứng dụng có thể không nhận SIGTERM. Vì vậy, nên ưu tiên exec form khi có thể.
+With shell form, the shell may become PID 1 and run the application as a child process. If the shell fails to forward signals cleanly, the application might never receive `SIGTERM`. Therefore, prefer exec form whenever possible.
 
-Nếu cần script làm entrypoint, script có thể khởi tạo cấu hình rồi dùng exec để thay thế shell bằng ứng dụng:
+If an entrypoint script is needed, it can initialize configuration and then use `exec` to replace the shell with the application:
 
 ~~~sh
 #!/bin/sh
 set -e
 
-# Chuẩn bị cấu hình hoặc thư mục cần thiết
+# Prepare required configuration or directories
 mkdir -p /var/app
 
-# Thay tiến trình shell bằng ứng dụng
+# Replace the shell process with the application
 exec /app/start-server
 ~~~
 
-Lệnh exec làm ứng dụng thay thế shell trong cùng PID, nhờ đó ứng dụng trở thành tiến trình chính nhận signal trực tiếp.
+`exec` swaps the application into the shell's PID, making the application the main process receiving signals directly.
 
-## 4. Graceful shutdown: dừng ứng dụng an toàn
+## 4. Graceful Shutdown: Stopping Applications Safely
 
-### 4.1. Trình tự shutdown điển hình
+### 4.1. Typical Shutdown Sequence
 
-Graceful shutdown là quy trình ứng dụng kết thúc có kiểm soát sau khi nhận yêu cầu dừng. Mục tiêu là ngừng nhận công việc mới, xử lý phần việc đang thực hiện theo chính sách, giải phóng tài nguyên và thoát trước deadline.
+Graceful shutdown is the process by which an application terminates cleanly after receiving a stop request. The objective is to stop accepting new work, handle in-flight work per policy, release resources, and exit before the deadline.
 
 ~~~mermaid
 flowchart TD
-    A["Nhận SIGTERM hoặc stop signal"] --> B["Đánh dấu trạng thái đang shutdown"]
-    B --> C["Ngừng nhận request / message mới"]
-    C --> D["Drain request và công việc đang chạy"]
-    D --> E["Commit hoặc rollback giao dịch"]
-    E --> F["Flush dữ liệu, log và buffer"]
-    F --> G["Đóng kết nối và tài nguyên"]
-    G --> H["Tiến trình thoát với exit code"]
-    H --> I["Runtime hoàn tất container"]
+    A["Receive SIGTERM or stop signal"] --> B["Mark state as shutting down"]
+    B --> C["Stop accepting new requests / messages"]
+    C --> D["Drain in-flight requests and tasks"]
+    D --> E["Commit or rollback transactions"]
+    E --> F["Flush data, logs, and buffers"]
+    F --> G["Close connections and resources"]
+    G --> H["Process exits with exit code"]
+    H --> I["Runtime finalizes container"]
 ~~~
 
-Thứ tự chi tiết phụ thuộc loại ứng dụng. Với HTTP server, có thể cần ngừng nhận kết nối mới và chờ request đang xử lý. Với worker queue, cần ngừng lấy message mới, hoàn tất hoặc trả lại message đang xử lý theo semantics của queue. Với ứng dụng dữ liệu, cần đảm bảo giao dịch được commit hoặc rollback và dữ liệu đã ghi bền vững trước khi thoát.
+Exact sequencing depends on the application type. An HTTP server may need to stop accepting new connections and wait for active requests. A queue worker should stop pulling new messages and either finish or return in-flight messages per queue semantics. Data-intensive apps must ensure transactions commit or roll back and writes persist before exiting.
 
-### 4.2. Các việc ứng dụng nên thực hiện
+### 4.2. What Applications Should Do
 
-Một shutdown handler thường cần:
+A shutdown handler typically should:
 
-1. **Đánh dấu trạng thái shutdown:** readiness hoặc health endpoint phản ánh rằng instance không còn nhận traffic mới.
-2. **Ngừng nhận việc mới:** đóng listener, ngừng polling queue hoặc yêu cầu load balancer ngừng gửi request.
-3. **Drain công việc đang chạy:** chờ request, job hoặc giao dịch đang thực hiện trong giới hạn cho phép.
-4. **Giải quyết công việc chưa hoàn tất:** commit, rollback, nack hoặc trả message về queue theo thiết kế.
-5. **Flush dữ liệu:** ghi buffer, log, checkpoint và trạng thái cần lưu.
-6. **Đóng tài nguyên:** đóng connection pool, socket, thread pool, file descriptor và client.
-7. **Thoát có kiểm soát:** trả exit code phù hợp và không giữ tiến trình vô thời hạn.
+1. **Mark shutdown state:** readiness or health endpoints report that the instance is no longer accepting traffic.
+2. **Stop accepting new work:** close listeners, stop polling queues, or signal load balancers to stop routing requests.
+3. **Drain in-flight work:** wait for active requests, jobs, or transactions within a bounded timeout.
+4. **Resolve incomplete work:** commit, rollback, nack, or requeue messages per design.
+5. **Flush data:** persist buffers, logs, checkpoints, and required state.
+6. **Close resources:** close connection pools, sockets, thread pools, file descriptors, and clients.
+7. **Exit cleanly:** return an appropriate exit code without hanging indefinitely.
 
-Handler phải có giới hạn thời gian. Nếu một dependency bị treo, việc shutdown không nên chờ mãi. Nên có timeout riêng cho từng giai đoạn và một deadline tổng thể nhỏ hơn thời hạn mà runtime cho phép.
+Handlers must enforce time bounds. If a dependency hangs, shutdown should not block forever. Apply stage-level timeouts and an overall deadline shorter than the runtime's grace period.
 
-### 4.3. Ví dụ xử lý SIGTERM trong ứng dụng
+### 4.3. Example Handling SIGTERM in an Application
 
-Ví dụ Python minh họa việc nhận SIGTERM, đặt cờ dừng và để vòng lặp chính thoát có kiểm soát:
+Python example illustrating catching `SIGTERM`, setting a stop flag, and exiting the main loop cleanly:
 
 ~~~python
 import signal
@@ -187,63 +187,63 @@ signal.signal(signal.SIGTERM, request_shutdown)
 signal.signal(signal.SIGINT, request_shutdown)
 
 while not stopping:
-    # Lấy và xử lý một đơn vị công việc
+    # Fetch and process one unit of work
     time.sleep(0.5)
 
-# Thực hiện cleanup trước khi thoát
+# Perform cleanup before exiting
 print("Shutdown requested; closing resources")
 ~~~
 
-Ví dụ này chỉ minh họa cơ chế signal. Trong ứng dụng thật, phần xử lý công việc cần có timeout, cơ chế dừng thread/async task, drain request và đóng tài nguyên cụ thể. Không nên thực hiện công việc blocking kéo dài trong signal handler; handler nên thông báo cho vòng lặp hoặc cơ chế điều phối shutdown của ứng dụng.
+This example illustrates only the signal mechanism. Production applications require timeouts, thread/async task cancellation, request draining, and explicit resource cleanup. Avoid long blocking operations inside a signal handler; the handler should notify the main loop or shutdown coordinator instead.
 
-## 5. Docker stop: dừng có thời hạn
+## 5. Docker stop: Timed Shutdown
 
-### 5.1. Trình tự của docker stop
+### 5.1. Sequence of docker stop
 
-Lệnh docker stop yêu cầu Docker dừng container theo quy trình có thời hạn:
+`docker stop` stops a container via a timed workflow:
 
-1. Docker gửi stop signal đến tiến trình chính của container. Signal mặc định là SIGTERM, trừ khi image hoặc lệnh dừng chỉ định signal khác.
-2. Docker chờ tiến trình kết thúc trong khoảng thời gian grace period.
-3. Nếu tiến trình vẫn chạy khi thời hạn hết, Docker gửi SIGKILL để buộc container kết thúc.
+1. Docker sends the stop signal to the container's main process. By default this is `SIGTERM`, unless overridden on the image or command.
+2. Docker waits for the process to exit during the grace period.
+3. If the process is still running when the timeout expires, Docker sends `SIGKILL` to force termination.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người vận hành
+    participant U as Operator
     participant D as Docker
-    participant P as PID 1 trong container
+    participant P as PID 1 in container
     U->>D: docker stop --timeout 30 api
-    D->>P: Stop signal (mặc định SIGTERM)
-    Note over P: Ngừng nhận việc mới và cleanup
-    alt Tiến trình thoát trước deadline
+    D->>P: Stop signal (default SIGTERM)
+    Note over P: Stop accepting new work and clean up
+    alt Process exits before deadline
         P-->>D: Process exit
         D-->>U: Container stopped
-    else Hết thời hạn vẫn chưa thoát
+    else Timeout expires without exit
         D->>P: SIGKILL
         P-->>D: Process terminated
         D-->>U: Container stopped
     end
 ~~~
 
-Trên Linux, thời gian chờ mặc định của Docker CLI khi stop thường là 10 giây nếu không cấu hình khác. Có thể đặt timeout rõ ràng để phù hợp với thời gian drain của ứng dụng. Giá trị mặc định có thể khác theo nền tảng và cấu hình, vì vậy nên kiểm tra phiên bản và môi trường triển khai thực tế.
+On Linux, Docker CLI's default stop wait time is typically 10 seconds unless configured otherwise. You can set an explicit timeout matching your application's drain duration. Defaults can vary by platform and config, so verify in your actual environment and version.
 
-### 5.2. Cú pháp và ví dụ
+### 5.2. Syntax and Examples
 
 ~~~bash
-# Dừng container, dùng timeout mặc định
+# Stop container using default timeout
 docker stop orders-api
 
-# Chờ tối đa 30 giây trước khi buộc kết thúc
+# Wait up to 30 seconds before forcing termination
 docker stop --timeout 30 orders-api
 
-# Gửi SIGINT thay cho stop signal mặc định, chờ tối đa 20 giây
+# Send SIGINT instead of default stop signal, wait up to 20 seconds
 docker stop --signal SIGINT --timeout 20 orders-api
 ~~~
 
-Tùy chọn --timeout quy định số giây chờ trước khi Docker gửi SIGKILL. Tùy chọn --signal chọn signal gửi ban đầu. Chỉ nên chọn signal mà ứng dụng được thiết kế để xử lý; thay đổi signal không tự tạo ra logic shutdown tương ứng.
+`--timeout` sets the seconds to wait before Docker sends `SIGKILL`. `--signal` overrides the initial signal sent. Only select signals the application is built to handle; changing the signal does not automatically create shutdown logic.
 
-### 5.3. STOPSIGNAL trong Dockerfile
+### 5.3. STOPSIGNAL in a Dockerfile
 
-Dockerfile có thể khai báo stop signal mặc định bằng chỉ thị STOPSIGNAL:
+A Dockerfile can declare the default stop signal using `STOPSIGNAL`:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre
@@ -253,125 +253,125 @@ STOPSIGNAL SIGTERM
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Nếu không khai báo STOPSIGNAL, Docker mặc định dùng SIGTERM khi stop container. Có thể chọn một signal khác nếu ứng dụng thực sự sử dụng signal đó làm yêu cầu shutdown. Không nên dùng signal reload cấu hình hoặc signal không được ứng dụng xử lý làm stop signal.
+Without `STOPSIGNAL`, Docker defaults to `SIGTERM` on stop. You can select another signal if the application genuinely treats that signal as a shutdown trigger. Do not configure a reload signal or an unhandled signal as the stop signal.
 
-Tùy chọn --signal trong lệnh docker stop có thể ghi đè signal được chọn từ image. Khi thiết kế, hãy ghi rõ hợp đồng signal của ứng dụng để người vận hành không phải đoán.
+The `--signal` option on `docker stop` overrides the image's configured signal. Document the application's signal contract clearly so operators never have to guess.
 
-## 6. Docker kill: gửi signal trực tiếp hoặc buộc kết thúc
+## 6. Docker kill: Sending Signals Directly or Forcefully Terminating
 
-### 6.1. Hành vi mặc định
+### 6.1. Default Behavior
 
-Lệnh docker kill gửi signal đến tiến trình chính của container. Signal mặc định là SIGKILL, nên container thường bị kết thúc ngay mà không có giai đoạn chờ graceful shutdown.
+`docker kill` sends a signal directly to the container's main process. The default signal is `SIGKILL`, so the container usually terminates immediately without a graceful shutdown window.
 
 ~~~bash
 docker kill orders-api
 ~~~
 
-Lệnh này phù hợp khi container không phản hồi và cần kết thúc cưỡng bức, hoặc khi chính sách vận hành yêu cầu dừng ngay. Không nên dùng làm lệnh dừng thông thường cho ứng dụng có request, giao dịch hoặc dữ liệu cần flush.
+This command fits unresponsive containers needing forced termination, or operational policies requiring an immediate halt. Avoid using it as the standard shutdown command for applications with active requests, transactions, or buffered writes.
 
-### 6.2. Gửi signal khác bằng docker kill
+### 6.2. Sending Other Signals with docker kill
 
-docker kill cũng có thể gửi signal do người vận hành chỉ định:
+`docker kill` can also deliver an operator-specified signal:
 
 ~~~bash
-# Gửi SIGTERM trực tiếp, không dùng cơ chế timeout của docker stop
+# Send SIGTERM directly without docker stop's timeout cycle
 docker kill --signal SIGTERM orders-api
 
-# Gửi SIGUSR1 nếu ứng dụng định nghĩa signal này cho một tác vụ riêng
+# Send SIGUSR1 if the app defines it for a custom action
 docker kill --signal SIGUSR1 orders-api
 
-# Buộc kết thúc ngay
+# Force immediate termination
 docker kill --signal SIGKILL orders-api
 ~~~
 
-Khi dùng docker kill --signal SIGTERM, Docker gửi signal được chỉ định. Lệnh này không tạo chu trình grace period rồi tự động gửi SIGKILL giống docker stop. Nếu ứng dụng không xử lý hoặc không thoát, container vẫn có thể tiếp tục chạy cho đến khi được gửi signal khác hoặc bị dừng theo cách khác.
+When using `docker kill --signal SIGTERM`, Docker sends only the specified signal. It does not start a grace-period timer followed by an automatic `SIGKILL` like `docker stop`. If the application ignores the signal or fails to exit, the container keeps running until another signal or stop action is issued.
 
-### 6.3. So sánh stop và kill
+### 6.3. Comparing stop and kill
 
-| Tiêu chí | docker stop | docker kill |
+| Criterion | docker stop | docker kill |
 |---|---|---|
-| Mục đích | Yêu cầu container kết thúc có thời hạn | Gửi signal trực tiếp đến tiến trình chính |
-| Signal mặc định | Stop signal của image, mặc định SIGTERM | SIGKILL |
-| Thời gian chờ | Có grace period, sau đó SIGKILL nếu cần | Không có grace period tự động |
-| Khả năng cleanup | Có cơ hội xử lý nếu ứng dụng nhận và xử lý signal | Với SIGKILL, ứng dụng không có cơ hội cleanup |
-| Cách dùng phù hợp | Triển khai, scale down, dừng dịch vụ thông thường | Kết thúc cưỡng bức hoặc gửi signal chuyên biệt |
+| Purpose | Request container termination with a timeout | Send a signal directly to the main process |
+| Default signal | Image's stop signal, defaulting to `SIGTERM` | `SIGKILL` |
+| Wait timeout | Has a grace period, then `SIGKILL` if needed | No automatic grace period |
+| Cleanup opportunity | Gives app a chance to handle the signal | With `SIGKILL`, app has no cleanup opportunity |
+| Appropriate use | Deployments, scale-downs, standard service stops | Forced termination or custom signal delivery |
 
-## 7. Exit code và trạng thái sau khi container dừng
+## 7. Exit Codes and Post-Stop Container State
 
-### 7.1. Exit code của tiến trình chính
+### 7.1. Main Process Exit Code
 
-Khi tiến trình chính kết thúc, runtime ghi nhận exit code và trạng thái container. Ứng dụng có thể chủ động trả mã 0 khi kết thúc bình thường hoặc mã khác 0 khi có lỗi. Nếu tiến trình bị kết thúc bởi signal, shell và công cụ quản lý có thể biểu diễn exit code theo quy ước 128 cộng với số signal.
+When the main process exits, the runtime records its exit code and updates container state. An application can exit with `0` on normal completion or a non-zero code on error. If terminated by a signal, shells and management tools commonly represent the exit code using the `128 + signal number` convention.
 
-Một số giá trị thường gặp trên Linux:
+Common values on Linux:
 
-| Exit code | Cách diễn giải thường gặp |
+| Exit Code | Common Interpretation |
 |---:|---|
-| 0 | Kết thúc bình thường |
-| 1 | Lỗi chung do ứng dụng quy định |
-| 137 | Thường tương ứng 128 + SIGKILL (9) |
-| 143 | Thường tương ứng 128 + SIGTERM (15) |
+| 0 | Normal exit |
+| 1 | General application-defined error |
+| 137 | Typically `128 + SIGKILL (9)` |
+| 143 | Typically `128 + SIGTERM (15)` |
 
-Không thể chỉ dựa vào exit code để xác định nguyên nhân. Ví dụ, exit code 137 có thể xuất hiện khi Docker gửi SIGKILL sau timeout, khi người vận hành dùng docker kill, hoặc khi tiến trình bị OOM killer kết thúc. Cần kiểm tra trạng thái OOMKilled, log và sự kiện của runtime.
+Root cause cannot be determined from exit code alone. For example, exit code `137` can occur when Docker sends `SIGKILL` after timeout, when an operator runs `docker kill`, or when the OOM killer terminates the process. Inspect `OOMKilled`, logs, and runtime events.
 
-### 7.2. Kiểm tra trạng thái container
+### 7.2. Checking Container Status
 
 ~~~bash
-# Chờ container kết thúc và in exit code
+# Wait for container exit and print exit code
 docker wait orders-api
 
-# Xem trạng thái và exit code
+# Check status and exit code
 docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' orders-api
 
-# Xem thêm OOMKilled, thời điểm kết thúc và lỗi runtime
+# Check OOMKilled, finish time, and runtime error
 docker inspect --format '{{.State.ExitCode}} {{.State.OOMKilled}} {{.State.FinishedAt}} {{.State.Error}}' orders-api
 ~~~
 
-docker wait chờ đến khi container kết thúc rồi trả exit code. docker inspect cho phép kiểm tra trạng thái đã lưu. Nếu container bị OOM kill, trường OOMKilled có thể giúp phân biệt với trường hợp tiến trình nhận SIGKILL do timeout hoặc do người vận hành gửi.
+`docker wait` blocks until the container stops and prints the exit code. `docker inspect` retrieves stored state. If the container was OOM-killed, `OOMKilled` helps distinguish it from a `SIGKILL` caused by timeout or manual kill.
 
-Có thể xem log trước khi xóa container:
+Inspect logs before removing the container:
 
 ~~~bash
 docker logs --timestamps orders-api
 ~~~
 
-Sau khi container bị xóa, log có thể không còn truy cập được qua Docker CLI tùy logging driver và hệ thống lưu trữ log. Trong production, nên chuyển log đến hệ thống tập trung và giữ sự kiện phục vụ điều tra.
+Once a container is removed, logs may no longer be accessible via the Docker CLI depending on the logging driver and retention setup. In production, ship logs to a centralized system and retain events for post-incident analysis.
 
-## 8. Thiết kế thời hạn shutdown hợp lý
+## 8. Designing Appropriate Shutdown Timeouts
 
-### 8.1. Thời hạn phải phù hợp với công việc
+### 8.1. Timeouts Must Match the Workload
 
-Nếu ứng dụng cần 5 giây để ngừng nhận request, drain request đang xử lý và đóng connection, grace period 2 giây sẽ quá ngắn. Ngược lại, đặt timeout 10 phút cho một API không cần drain lâu có thể khiến rollout và scale down bị chậm khi ứng dụng treo.
+If an application needs 5 seconds to stop accepting requests, drain active work, and close connections, a 2-second grace period is too short. Conversely, setting a 10-minute timeout on a simple API slows down rollouts and scale-downs if an instance hangs.
 
-Nên xác định thời hạn theo:
+Determine timeouts based on:
 
-- Thời gian tối đa của request hoặc job đang chạy.
-- Thời gian drain traffic và ngừng nhận công việc mới.
-- Thời gian commit/rollback và flush dữ liệu.
-- Thời gian đóng connection pool, socket và thread pool.
-- Khoảng dự phòng cho runtime và hệ thống điều phối hoàn tất việc dừng.
+- Maximum duration of in-flight requests or jobs.
+- Traffic draining and listener shutdown duration.
+- Transaction commit/rollback and data flush duration.
+- Connection pool, socket, and thread pool closing duration.
+- Buffer margin for the runtime and orchestrator to finalize termination.
 
-Tổng thời gian cleanup của ứng dụng nên nhỏ hơn grace period được cấp, có phần dự phòng. Nếu ứng dụng có job không thể hoàn tất trong thời hạn, cần thiết kế checkpoint, retry hoặc chuyển công việc về queue thay vì kéo dài shutdown vô hạn.
+Total application cleanup time should be strictly less than the granted grace period, leaving safety margin. If an application runs jobs that cannot finish within the timeout, implement checkpoints, retries, or queue requeuing instead of extending shutdown indefinitely.
 
-### 8.2. Tránh xung đột giữa timeout các tầng
+### 8.2. Avoiding Conflicts Across Timeout Layers
 
-Một hệ thống có thể có nhiều timeout:
+A system often has multiple timeout layers:
 
-- Timeout graceful shutdown bên trong ứng dụng.
-- Timeout của container runtime, ví dụ docker stop --timeout.
-- Grace period của nền tảng điều phối.
-- Timeout của load balancer hoặc service proxy khi drain kết nối.
+- Graceful shutdown timeout inside the application.
+- Container runtime timeout, e.g., `docker stop --timeout`.
+- Orchestrator grace period.
+- Load balancer or service proxy connection-draining timeout.
 
-Các thời hạn phải được sắp xếp nhất quán. Ứng dụng cần đủ thời gian hoàn tất trước khi runtime gửi SIGKILL. Nền tảng điều phối cần đủ thời gian cho hook, signal và cleanup trước khi hết grace period tổng thể.
+These deadlines must align consistently. The application needs enough time to finish before the runtime sends `SIGKILL`. The orchestrator needs enough time for hooks, signals, and cleanup before its overall grace period expires.
 
-Ví dụ, nếu ứng dụng cần tối đa 20 giây để drain và đóng kết nối, có thể đặt Docker timeout 30 giây để có thêm khoảng dự phòng. Con số cụ thể cần dựa trên phép đo thực tế và yêu cầu SLA.
+For instance, if an application needs at most 20 seconds to drain and close connections, a 30-second Docker timeout provides a safety buffer. Base exact values on real measurements and SLA requirements.
 
-### 8.3. Kubernetes và termination grace period
+### 8.3. Kubernetes and Termination Grace Period
 
-Trong Kubernetes, khi Pod bị xóa hoặc container cần kết thúc, kubelet thực hiện quy trình termination. Hook preStop (nếu có) chạy trong khoảng grace period; sau đó kubelet gửi tín hiệu dừng đến tiến trình container theo cấu hình runtime/image. Nếu container chưa kết thúc khi thời hạn hết, tiến trình bị buộc kết thúc bằng SIGKILL.
+In Kubernetes, when a Pod is deleted or a container must terminate, kubelet runs the termination sequence. The `preStop` hook (if configured) executes within the grace period; kubelet then sends the termination signal to the container process per runtime/image settings. If the container has not exited by the deadline, it is forcefully terminated with `SIGKILL`.
 
-Trường terminationGracePeriodSeconds của Pod quy định khoảng thời gian chờ tổng thể; giá trị mặc định phổ biến là 30 giây nếu không khai báo. Thời gian preStop hook cũng tiêu thụ trong khoảng này, vì vậy không nên cộng thêm thời gian hook bên ngoài deadline một cách tùy ý.
+The Pod's `terminationGracePeriodSeconds` field sets the overall wait budget; the common default is 30 seconds if unspecified. Time spent in `preStop` hooks counts toward this budget, so do not assume hook execution runs outside the deadline.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~yaml
 apiVersion: v1
@@ -385,83 +385,83 @@ spec:
       image: registry.example.com/team/orders-api:1.0
 ~~~
 
-Giá trị 45 giây chỉ là ví dụ. Cần đặt theo thời gian shutdown đã đo, thời gian hook và yêu cầu triển khai. Nếu ứng dụng cần xử lý signal đặc biệt, cần xác nhận runtime và image hỗ trợ stop signal tương ứng.
+45 seconds is merely an example. Set it according to measured shutdown duration, hook duration, and deployment needs. If the application uses a custom stop signal, confirm runtime and image support.
 
-## 9. Các lỗi shutdown thường gặp và cách xử lý
+## 9. Common Shutdown Failures and Remedies
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remedy |
 |---|---|---|
-| Container luôn chờ đến hết timeout rồi bị kill | Ứng dụng không xử lý SIGTERM hoặc bị treo trong cleanup | Kiểm tra PID 1, signal handler và log shutdown |
-| Ứng dụng con không nhận SIGTERM | Shell wrapper không chuyển tiếp signal | Dùng exec form hoặc init process có forwarding |
-| Request đang chạy bị ngắt | Ứng dụng thoát ngay thay vì drain request | Tắt readiness/nhận request mới rồi chờ request đang chạy |
-| Worker xử lý trùng message sau restart | Message chưa được ack hoặc trạng thái xử lý không bền vững | Thiết kế retry, idempotency và checkpoint |
-| Container thoát với code 137 | SIGKILL do timeout, kill trực tiếp hoặc OOM | Kiểm tra OOMKilled, event, timeout và log |
-| Container thoát với code 143 | Thường nhận SIGTERM rồi kết thúc | Kiểm tra log để xác nhận shutdown có hoàn tất đúng quy trình |
-| Có tiến trình zombie trong container | PID 1 không reap tiến trình con | Dùng init phù hợp hoặc sửa ứng dụng quản lý child process |
-| Dừng container làm mất dữ liệu | Ghi dữ liệu vào writable layer hoặc chưa flush | Dùng volume/storage bền vững và xác nhận flush trước khi thoát |
+| Container always waits until timeout then gets killed | App ignores `SIGTERM` or hangs during cleanup | Inspect PID 1, signal handlers, and shutdown logs |
+| Child app does not receive `SIGTERM` | Shell wrapper fails to forward signals | Use exec form or an init process with forwarding |
+| Active requests get severed | App exits immediately without draining requests | Flip readiness/stop accepting new requests, then drain active ones |
+| Worker duplicates messages after restart | Messages unacknowledged or state not persisted | Implement retries, idempotency, and checkpoints |
+| Container exits with code `137` | `SIGKILL` from timeout, manual kill, or OOM | Inspect `OOMKilled`, events, timeouts, and logs |
+| Container exits with code `143` | Usually terminated via `SIGTERM` | Check logs to verify whether shutdown finished cleanly |
+| Zombie processes inside container | PID 1 fails to reap children | Use an appropriate init or fix child-process management |
+| Stopping container loses data | Data written to writable layer or unflushed | Use persistent volumes/storage and flush before exiting |
 
-### Tình huống: API không dừng trước deadline
+### Scenario: API Does Not Stop Before Deadline
 
-Một API nhận SIGTERM nhưng vẫn tiếp tục nhận request mới. Khi Docker hết timeout, runtime gửi SIGKILL và một số request bị ngắt. Điều tra cho thấy readiness vẫn trả trạng thái healthy trong thời gian shutdown và server chưa ngừng accept kết nối.
+An API receives `SIGTERM` yet continues accepting new requests. When Docker hits its timeout, the runtime sends `SIGKILL`, severing active requests. Investigation reveals readiness still reports healthy during shutdown and the server never stops accepting connections.
 
-Cách khắc phục là khi nhận SIGTERM, ứng dụng đánh dấu readiness không sẵn sàng, ngừng nhận request mới, chờ request đang xử lý trong một khoảng thời gian hữu hạn rồi đóng server và connection pool. Grace period của container được đặt dài hơn thời gian drain tối đa có đo lường.
+The fix: upon receiving `SIGTERM`, mark readiness unhealthy, stop accepting new connections, wait for in-flight requests up to a bounded deadline, and then close the server and connection pools. Set the container grace period longer than the measured maximum drain time.
 
-### Tình huống: shell entrypoint giữ PID 1
+### Scenario: Shell Entrypoint Holds PID 1
 
-Một Dockerfile dùng shell form cho ENTRYPOINT. Shell trở thành PID 1 và khởi chạy ứng dụng như tiến trình con. Khi Docker gửi SIGTERM, shell không chuyển tiếp signal theo cách ứng dụng mong đợi; container chờ đến timeout rồi bị SIGKILL.
+A Dockerfile uses shell form for `ENTRYPOINT`. The shell becomes PID 1 and starts the application as a child process. When Docker sends `SIGTERM`, the shell does not forward the signal as the application expects; the container stalls until timeout and gets `SIGKILL`.
 
-Có thể chuyển sang exec form hoặc thêm exec ở cuối script entrypoint. Nếu container quản lý nhiều tiến trình, dùng init/supervisor phù hợp và xác định rõ cách forwarding signal cũng như thu hồi tiến trình con.
+Switch to exec form or add `exec` at the end of the entrypoint script. If the container manages multiple processes, use an appropriate init/supervisor and clearly configure signal forwarding and child reaping.
 
-## 10. Quy trình vận hành khi cần dừng container
+## 10. Operational Procedure for Stopping Containers
 
-Một quy trình dừng dịch vụ có thể thực hiện như sau:
+A service shutdown workflow can follow these steps:
 
-1. **Chuẩn bị:** xác định đúng container, kiểm tra trạng thái, tải hiện tại, request/job đang xử lý và chính sách lưu dữ liệu.
-2. **Ngừng nhận tải mới:** đưa instance ra khỏi load balancer hoặc readiness, ngừng gửi job mới nếu hệ thống hỗ trợ.
-3. **Yêu cầu graceful stop:** dùng docker stop với timeout phù hợp.
-4. **Theo dõi:** xem log, trạng thái, exit code và thời điểm kết thúc; xác nhận ứng dụng đã đóng tài nguyên.
-5. **Xử lý timeout:** nếu container chưa dừng, kiểm tra tiến trình và log; xác định nguyên nhân trước khi force kill khi có thể.
-6. **Buộc kết thúc khi cần:** dùng docker kill hoặc để runtime gửi SIGKILL sau grace period đã cấu hình.
-7. **Xác minh:** kiểm tra trạng thái cuối, OOMKilled, exit code và dữ liệu đã được lưu.
-8. **Dọn dẹp:** chỉ xóa container khi đã thu thập log và thông tin cần cho điều tra, đồng thời xác nhận volume và dữ liệu bền vững được quản lý đúng.
+1. **Prepare:** identify the exact container, inspect state, current load, active requests/jobs, and data persistence policy.
+2. **Drain incoming load:** remove the instance from load balancers or readiness checks and stop dispatching new jobs if supported.
+3. **Request graceful stop:** run `docker stop` with an appropriate timeout.
+4. **Observe:** inspect logs, state, exit code, and finish time; confirm the app closed resources.
+5. **Handle timeouts:** if the container does not stop, inspect processes and logs; diagnose the hang before force killing whenever possible.
+6. **Force terminate when necessary:** run `docker kill` or let the runtime send `SIGKILL` after the configured grace period.
+7. **Verify:** check final state, `OOMKilled`, exit code, and persisted data.
+8. **Clean up:** remove the container only after collecting logs and diagnostic details, and confirm volumes/persistent storage are properly managed.
 
-Lệnh minh họa:
+Illustrative commands:
 
 ~~~bash
-# Kiểm tra container và log trước khi dừng
+# Inspect container and logs before stopping
 docker inspect orders-api
 docker logs --tail 100 orders-api
 
-# Yêu cầu graceful shutdown trong tối đa 30 giây
+# Request graceful shutdown within 30 seconds
 docker stop --timeout 30 orders-api
 
-# Nếu cần, kiểm tra trạng thái sau lệnh stop
+# Check state after stop if needed
 docker inspect --format '{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}' orders-api
 ~~~
 
-Nếu stop hết thời hạn và container vẫn không thoát, cần xác định ứng dụng bị treo ở bước nào. Force kill có thể cần thiết để giải phóng tài nguyên, nhưng cần đánh giá tác động đến giao dịch và dữ liệu đang ghi.
+If `stop` hits its timeout and the container still has not exited, determine where the application hung. A force kill may be required to reclaim resources, though impact on in-flight transactions and writes must be evaluated.
 
-## 11. Checklist thiết kế và kiểm thử graceful shutdown
+## 11. Checklist for Designing and Testing Graceful Shutdown
 
-Trước khi đưa container vào production, hãy xác nhận:
+Before promoting containers to production, verify:
 
-- Ứng dụng nhận được stop signal ở đúng tiến trình PID 1.
-- Ứng dụng xử lý SIGTERM hoặc signal được khai báo trong STOPSIGNAL.
-- Readiness chuyển sang trạng thái không nhận traffic mới khi shutdown bắt đầu.
-- Request và job đang chạy có chính sách drain, timeout, retry hoặc checkpoint.
-- Kết nối database, message broker, file và socket được đóng đúng cách.
-- Buffer và log quan trọng được flush trước khi thoát.
-- Tiến trình con được quản lý và reap; có init process nếu cần.
-- Timeout ứng dụng nhỏ hơn grace period của container/runtime.
-- Hệ thống có quan sát log, exit code, OOMKilled và thời gian shutdown.
-- Đã thử cả trường hợp shutdown thành công lẫn trường hợp ứng dụng không phản hồi và bị force kill.
+- The stop signal reaches the actual PID 1 process.
+- The application handles `SIGTERM` or the signal declared in `STOPSIGNAL`.
+- Readiness switches to unavailable as soon as shutdown starts.
+- Active requests and jobs have draining, timeout, retry, or checkpoint policies.
+- Database, message broker, file, and socket connections close cleanly.
+- Important buffers and logs flush before exit.
+- Child processes are managed and reaped; an init process is used if needed.
+- Application timeout is shorter than the container/runtime grace period.
+- Observability captures logs, exit codes, `OOMKilled`, and shutdown durations.
+- Both successful graceful shutdowns and unresponsive force-kill scenarios have been tested.
 
-Một bài kiểm thử hữu ích là gửi SIGTERM khi ứng dụng đang xử lý request hoặc message, sau đó xác nhận request được hoàn tất hoặc trả về theo chính sách, dữ liệu được ghi bền vững và container thoát trước deadline. Tiếp theo, mô phỏng ứng dụng treo để xác nhận runtime buộc kết thúc sau timeout và hệ thống có thể phục hồi workload.
+A useful test is sending `SIGTERM` while the application processes requests or messages, confirming in-flight work finishes or returns per policy, data persists safely, and the container exits before the deadline. Next, simulate a hung app to verify the runtime enforces termination after timeout and the system recovers cleanly.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Dừng container an toàn bắt đầu từ việc gửi một signal mà tiến trình chính có thể xử lý. SIGTERM cho ứng dụng cơ hội ngừng nhận công việc, drain request, hoàn tất hoặc hủy tác vụ, flush dữ liệu và đóng tài nguyên. Docker stop cung cấp khoảng chờ có thời hạn; nếu container chưa kết thúc, runtime gửi SIGKILL. Docker kill gửi signal trực tiếp và mặc định là SIGKILL, nên phù hợp với tình huống cần kết thúc cưỡng bức.
+Safe container shutdown begins with sending a signal the main process can handle. `SIGTERM` gives the application a chance to stop accepting new work, drain requests, complete or cancel tasks, flush data, and close resources. `docker stop` provides a timed grace period; if the container has not exited, the runtime sends `SIGKILL`. `docker kill` sends a signal directly—defaulting to `SIGKILL`—making it suitable when forced termination is required.
 
-Tiến trình PID 1, cách viết ENTRYPOINT/CMD và việc chuyển tiếp signal quyết định ứng dụng có thực sự nhận được yêu cầu dừng hay không. Thời hạn shutdown phải phù hợp với thời gian xử lý thực tế và grace period của nền tảng điều phối. Khi kiểm tra exit code, cần đối chiếu trạng thái OOMKilled, log và sự kiện để xác định nguyên nhân.
+PID 1, `ENTRYPOINT`/`CMD` syntax, and signal forwarding determine whether the application actually receives the stop request. Shutdown timeouts must match real workload processing times and orchestrator grace periods. When inspecting exit codes, correlate `OOMKilled`, logs, and events to pinpoint root causes.
 
-Một container được vận hành tốt cần có quy trình shutdown có thể dự đoán, giới hạn thời gian rõ ràng và khả năng phục hồi khi bị kết thúc cưỡng bức. Điều này giúp giảm request bị ngắt, hạn chế mất dữ liệu và làm cho rollout, scale down cùng xử lý sự cố đáng tin cậy hơn.
+Well-operated containers feature predictable shutdown sequences, explicit time bounds, and resilience against forced termination—reducing dropped requests, preventing data loss, and making rollouts, scale-downs, and incident recovery reliable.

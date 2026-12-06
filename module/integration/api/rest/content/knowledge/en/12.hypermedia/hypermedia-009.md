@@ -1,61 +1,61 @@
-# Khám phá API từ điểm vào thay vì ghép URI trong client
+# Discovering APIs from an Entry Point Instead of Assembling URIs in Clients
 
-> **Phạm vi:** Bài học thuộc module **INTEGRATION_API_REST**, chương **Hypermedia**. Người học thực hành thiết kế REST API dựa trên resource, URI, phương thức và mã trạng thái HTTP với hợp đồng dữ liệu rõ ràng. Trọng tâm của bài là biến API thành một tập tài nguyên có thể **khám phá từ điểm vào (entry point)** thông qua liên kết có ngữ nghĩa, thay vì bắt client biết trước và tự nối các đường dẫn. Ví dụ sử dụng HTTP/JSON, HAL, Siren, OpenAPI và Java/Spring; các ý tưởng vẫn áp dụng cho công nghệ tương đương.
+> **Scope:** This lesson belongs to the **INTEGRATION_API_REST** module, **Hypermedia** chapter. Learners practice designing REST APIs grounded in resources, URIs, HTTP methods, and status codes with explicit data contracts. The focus is turning an API into a set of resources **discoverable from an entry point** via semantic links, instead of forcing clients to know and concatenate paths ahead of time. Examples use HTTP/JSON, HAL, Siren, OpenAPI, and Java/Spring; the principles apply equally across equivalent technologies.
 
-## 1. Tình huống: client biết quá nhiều về đường dẫn của server
+## 1. Scenario: The Client Knows Too Much About Server Paths
 
-Giả sử một ứng dụng mobile cần xem danh sách đơn hàng, mở chi tiết, thanh toán và yêu cầu hủy. Một phiên bản client ban đầu được viết như sau:
+Suppose a mobile app needs to view an order list, open details, pay, and request cancellation. An early client version is written like this:
 
 ~~~javascript
-// Phản mẫu: client tự giả định cấu trúc đường dẫn.
+// Anti-pattern: client assumes path structure.
 const base = "https://api.example.test/v1";
 const listUrl = base + "/orders";
 const orderUrl = base + "/orders/" + orderId;
 const cancelUrl = base + "/orders/" + orderId + "/cancel";
 const paymentUrl = base + "/orders/" + orderId + "/payments";
 
-// Client cũng tự giả định rằng hủy/thanh toán luôn được phép.
+// Client also assumes cancelling/paying is always permitted.
 ~~~
 
-Khi server chuyển thao tác hủy sang resource có thể theo dõi tại `/order-cancellations`, thay đổi vị trí tài nguyên thanh toán hoặc áp dụng quy tắc chỉ cho hủy khi đơn chưa giao, client cũ có thể hỏng. Client đang phụ thuộc vào **quy tắc tổ chức URI** và **kiến thức trạng thái nghiệp vụ** mà đáng lẽ server phải hướng dẫn qua hợp đồng.
+When the server moves cancellation to a trackable resource at `/order-cancellations`, relocates payment resources, or enforces a rule allowing cancellation only before shipment, older clients break. The client is coupled to **URI layout conventions** and **business-state rules** that the server ought to communicate via contracts.
 
-Thiết kế hypermedia đặt ra một hướng khác:
+Hypermedia design takes another approach:
 
-1. Client biết **một điểm vào ổn định**, ví dụ `GET https://api.example.test/entry`.
-2. Response công bố các **link relation** như “danh sách đơn”, “tạo đơn” hoặc “hồ sơ hợp đồng”.
-3. Client chọn quan hệ có ý nghĩa với mục tiêu, đọc URI tương ứng và tiếp tục theo các liên kết ở representation mới.
-4. Khi một hành động không còn hợp lệ, server có thể không quảng bá hành động đó; đồng thời endpoint vẫn **phải** xác thực và kiểm tra quyền/trạng thái khi được gọi.
+1. The client knows **one stable entry point**, such as `GET https://api.example.test/entry`.
+2. Responses publish **link relations** such as "orders list," "create order," or "contract profile."
+3. The client picks the relation matching its goal, reads the target URI, and continues following links in the next representation.
+4. When an action is no longer valid, the server can omit advertising that action; meanwhile, the endpoint **must** still authenticate and verify permissions/state when called.
 
-**Nguyên tắc trung tâm:** client phụ thuộc vào **ý nghĩa quan hệ và hợp đồng biểu diễn**, không phụ thuộc vào phép ghép chuỗi để dự đoán URI của bước tiếp theo.
+**Core principle:** clients depend on **relation semantics and representation contracts**, not string concatenation to predict next-step URIs.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt URI của tài nguyên, điểm vào, link relation, link target và **affordance** (khả năng/hành động được quảng bá).
-- Thiết kế representation cho phép client tìm các tài nguyên và thao tác tiếp theo.
-- Sử dụng hypermedia qua JSON body hoặc HTTP `Link` header; phân biệt với `Location`.
-- Đánh giá HAL, Siren, URI Template và giới hạn của từng cách mô tả hành động.
-- Viết client đi theo link relation thay vì nối `/orders/{id}` và suy đoán URL.
-- Bảo vệ xác thực, phân quyền, SSRF, redirect, cache, idempotency và vòng đời hành động.
-- Triển khai ví dụ Java/Spring, mô tả hợp đồng với OpenAPI và kiểm thử khả năng thay đổi URI mà client không bị ảnh hưởng.
+- Distinguish resource URIs, entry points, link relations, link targets, and **affordances** (advertised capabilities/actions).
+- Design representations allowing clients to discover follow-up resources and operations.
+- Apply hypermedia via JSON bodies or HTTP `Link` headers, distinguishing them from `Location`.
+- Evaluate HAL, Siren, URI Templates, and the limits of each approach in describing actions.
+- Write clients that follow link relations rather than joining `/orders/{id}` and guessing URLs.
+- Safeguard authentication, authorization, SSRF, redirects, caching, idempotency, and action lifecycles.
+- Implement Java/Spring examples, document contracts in OpenAPI, and test changing URIs without breaking clients.
 
-## 2. Khái niệm nền tảng: link có ngữ nghĩa khác URL thuần
+## 2. Foundational Concepts: Semantic Links vs. Plain URLs
 
-| Khái niệm | Câu hỏi được trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 |---|---|---|
-| **Entry point** | Client bắt đầu khám phá ở đâu? | `https://api.example.test/entry` |
-| **Resource** | Tài nguyên có danh tính nào? | Đơn `ord_916` |
-| **Representation** | Server công bố gì về tài nguyên tại thời điểm này? | JSON trạng thái đơn và các liên kết |
-| **Link target** | Liên kết hướng tới URI nào? | `/v1/orders/ord_916` |
-| **Link relation (rel)** | *Vì sao* đích liên quan tới tài nguyên hiện tại? | `self`, `next`, quan hệ nghiệp vụ “orders” |
-| **Affordance** | Có thể thực hiện hành động gì, bằng method/media type/đầu vào nào? | Tạo đơn bằng POST theo mẫu request được công bố |
-| **Profile / documentation** | Client học ngữ nghĩa của quan hệ và representation ở đâu? | URI profile hoặc tài liệu media type / rel |
-| **URI Template** | Server cho phép tạo URI từ biến nào, theo quy tắc nào? | `/v1/orders{?status,limit,cursor}` |
+| **Entry point** | Where does the client start discovery? | `https://api.example.test/entry` |
+| **Resource** | Which identifiable resource? | Order `ord_916` |
+| **Representation** | What does the server state about the resource right now? | JSON of order state and links |
+| **Link target** | Which URI does the link point to? | `/v1/orders/ord_916` |
+| **Link relation (rel)** | *Why* does the target relate to the current resource? | `self`, `next`, business relation "orders" |
+| **Affordance** | What action can be taken, with which method/media type/inputs? | Create order via POST per published request template |
+| **Profile / documentation** | Where does the client learn relation and representation semantics? | Profile URI or media type / rel docs |
+| **URI Template** | Which variables may clients supply to build a URI, and under what rules? | `/v1/orders{?status,limit,cursor}` |
 
-Một URL đơn lẻ chỉ nói “đi tới đâu”. Một link có `rel` nói “**đi tới đó vì mục đích gì**”. Một affordance đủ thông tin còn có thể nói “**thao tác nào được đề nghị, dùng phương thức nào, gửi biểu diễn gì**”.
+A bare URL only says "where to go." A link with `rel` says "**why to go there**." An informative affordance can also say "**which operation is offered, using which method, and sending which representation**."
 
-Ví dụ hai link có cùng target nhưng ý nghĩa khác nhau:
+Example of two links sharing the same target with different meanings:
 
 ~~~json
 {
@@ -71,59 +71,59 @@ Ví dụ hai link có cùng target nhưng ý nghĩa khác nhau:
 }
 ~~~
 
-Ở đây quan hệ `orders` là “khám phá collection”, còn `create-order` là “đề nghị tạo đơn”. **HAL link không tự mang HTTP method**: client phải biết quy tắc của `create-order` từ tài liệu/profile quan hệ, hoặc dùng định dạng có mô tả action rõ như Siren/HAL-FORMS. Không suy ra rằng mọi link đều phải gọi bằng GET hay cứ có `create-order` thì tự động POST một body bất kỳ.
+Here `orders` means "discover collection," while `create-order` means "offer to create an order." **HAL links do not carry HTTP methods natively**: clients learn `create-order` rules from relation docs/profiles, or use formats describing actions explicitly like Siren or HAL-FORMS. Never assume every link uses GET or that seeing `create-order` permits blindly POSTing any body.
 
-### 2.1. Relation là hợp đồng ngữ nghĩa, không phải tên method
+### 2.1. Relations Are Semantic Contracts, Not Method Names
 
-Một số quan hệ phổ biến có ngữ nghĩa đã được tiêu chuẩn hóa, chẳng hạn `self`, `next`, `prev` và `profile`. Quan hệ nghiệp vụ đặc thù như “tạo đơn”, “yêu cầu hủy”, “xác nhận giao hàng” nên có **URI quan hệ được tài liệu hóa**, ví dụ:
+Common relations carry standardized meanings, such as `self`, `next`, `prev`, and `profile`. Domain-specific operations such as "create order," "request cancellation," or "confirm delivery" should use **documented relation URIs**, for example:
 
-- `https://rels.example.test/orders`: collection đơn hàng có thể xem.
-- `https://rels.example.test/create-order`: thao tác tạo đơn với hợp đồng request/response xác định.
-- `https://rels.example.test/request-cancellation`: yêu cầu hủy đơn theo điều kiện nghiệp vụ.
-- `https://rels.example.test/payment-options`: nơi khám phá lựa chọn thanh toán.
+- `https://rels.example.test/orders`: viewable orders collection.
+- `https://rels.example.test/create-order`: order creation operation with a defined request/response contract.
+- `https://rels.example.test/request-cancellation`: request order cancellation subject to business rules.
+- `https://rels.example.test/payment-options`: resource for discovering payment options.
 
-Các URI trên **chỉ là namespace ví dụ**. Tên quan hệ tự đặt không tự trở thành quan hệ tiêu chuẩn của IANA. Tổ chức phải duy trì mô tả ngữ nghĩa ổn định cho client, đặc biệt với action: method, media type, body schema, trạng thái HTTP và hành vi retry.
+These URIs are **example namespaces only**. Custom relation names do not automatically become IANA-registered standard relations. Organizations must maintain stable semantic documentation for clients—especially for actions: method, media type, body schema, HTTP statuses, and retry behavior.
 
-### 2.2. Hypermedia không thay thế toàn bộ hợp đồng
+### 2.2. Hypermedia Does Not Replace the Rest of the Contract
 
-Client vẫn cần biết:
+Clients still need to know:
 
-- Điểm vào hoặc cơ chế bootstrap để tìm điểm vào.
-- Media type và cách giải mã representation.
-- Ý nghĩa các link relation và action được hỗ trợ.
-- Kiểu dữ liệu, validation, trường bắt buộc và cách xử lý lỗi.
-- Phương thức HTTP, status code, chính sách xác thực/phân quyền, idempotency và version tương thích.
+- The entry point or bootstrap mechanism to locate it.
+- Media types and how to decode representations.
+- Meanings of supported link relations and actions.
+- Data types, validation, required fields, and error handling.
+- HTTP methods, status codes, authentication/authorization policies, idempotency, and version compatibility.
 
-Hypermedia giúp client **không cần ghi cứng đồ thị URI nội bộ**, nhưng không có nghĩa client trở nên hoàn toàn không cần tài liệu hoặc có thể thực hiện bất kỳ quy trình nghiệp vụ nào mà chưa học semantics.
+Hypermedia spares clients from **hardcoding internal URI graphs**, yet never means clients need zero documentation or can execute workflows without learning their semantics.
 
-## 3. Bài toán xuyên suốt: MâyShop Order
+## 3. End-to-End Scenario: MayShop Order
 
-Giả sử hệ thống bán hàng có:
+Suppose an e-commerce system includes:
 
-- **Khách hàng:** xem đơn của mình, tạo đơn, thanh toán khi được phép, xem giao hàng.
-- **Nhân viên hỗ trợ:** xem các đơn thuộc phạm vi được phân quyền và yêu cầu hủy trong trường hợp hợp lệ.
-- **Dịch vụ thanh toán:** xử lý giao dịch, trả kết quả bằng webhook đáng tin.
-- **Dịch vụ xuất báo cáo:** tạo báo cáo nền, trả URI monitor.
+- **Customers:** view their orders, place orders, pay when eligible, view shipments.
+- **Support staff:** view orders within authorized scope and request cancellations when eligible.
+- **Payment service:** processes transactions and notifies results via trusted webhooks.
+- **Reporting service:** runs background exports and returns a monitor URI.
 
-Trạng thái đơn giản hóa:
+Simplified states:
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> PENDING_PAYMENT: Tạo đơn
-    PENDING_PAYMENT --> PAID: Thanh toán được xác minh
-    PENDING_PAYMENT --> CANCELLED: Hủy hợp lệ
-    PAID --> SHIPPED: Bàn giao vận chuyển
-    PAID --> CANCELLATION_REQUESTED: Đã nhận yêu cầu hủy
-    CANCELLATION_REQUESTED --> CANCELLED: Quy trình hủy hoàn tất
-    CANCELLATION_REQUESTED --> PAID: Yêu cầu hủy bị từ chối
-    SHIPPED --> DELIVERED: Giao hàng thành công
+    [*] --> PENDING_PAYMENT: Create order
+    PENDING_PAYMENT --> PAID: Payment verified
+    PENDING_PAYMENT --> CANCELLED: Valid cancellation
+    PAID --> SHIPPED: Handed to carrier
+    PAID --> CANCELLATION_REQUESTED: Cancellation request received
+    CANCELLATION_REQUESTED --> CANCELLED: Cancellation process completed
+    CANCELLATION_REQUESTED --> PAID: Cancellation request rejected
+    SHIPPED --> DELIVERED: Delivery succeeded
 ~~~
 
-Đây là **state machine minh họa**, không phải khẳng định mọi hệ thống có cùng quy trình. Điểm quan trọng: **khả năng hành động phụ thuộc trạng thái và quyền hiện tại**. Client không nên tự ghép `/cancel` để thử mọi đơn; server quảng bá quan hệ phù hợp với representation hiện hành.
+This is an **illustrative state machine**, not a claim that every system shares this workflow. Key takeaway: **action eligibility depends on current state and permissions**. Clients should not manually construct `/cancel` to try on every order; the server advertises valid relations in the current representation.
 
-## 4. Điểm vào: chỉ một URI ổn định để bootstrap
+## 4. Entry Point: Just One Stable URI to Bootstrap
 
-Ví dụ client được cấu hình:
+For example, the client is configured with:
 
 ~~~http
 GET /entry HTTP/1.1
@@ -132,7 +132,7 @@ Accept: application/hal+json
 Authorization: Bearer <access-token>
 ~~~
 
-Response dùng **HAL** (`application/hal+json`):
+Response using **HAL** (`application/hal+json`):
 
 ~~~http
 HTTP/1.1 200 OK
@@ -161,34 +161,34 @@ Cache-Control: private, no-store
 }
 ~~~
 
-**Diễn giải:** client không cần biết `/v1/orders` khi biên dịch. Client tìm link có rel `https://rels.example.test/orders` rồi theo `href`. Nếu ngày mai collection chuyển sang `/v2/customer-orders` hoặc một gateway khác trong phạm vi tích hợp được phép, server có thể cập nhật target ở entry point; client đọc link mới trong điều kiện vẫn hiểu cùng semantics. Điều này giảm coupling với URI, **không tự đảm bảo mọi thay đổi đều tương thích**.
+**Explanation:** the client does not need `/v1/orders` at compile time. It locates the link with rel `https://rels.example.test/orders` and follows `href`. If tomorrow the collection moves to `/v2/customer-orders` or another permitted gateway route, the server updates the entry point target; clients reading the new link keep working provided semantics stay compatible. This reduces URI coupling without **automatically guaranteeing every change is backward-compatible**.
 
-Server có thể trả tập link khác nhau cho user theo quyền, nhưng **ẩn link không thay thế authorization**. Ngay cả khi một user không thấy link tạo đơn, endpoint POST vẫn phải kiểm tra token và policy.
+The server may tailor returned links per caller permissions, yet **hiding links never replaces authorization**. Even when a user cannot see the order-creation link, the POST endpoint must still verify tokens and policies.
 
-### 4.1. Entry point nên chứa gì và không nên chứa gì?
+### 4.1. What Should and Should Not Appear in the Entry Point?
 
-**Nên chứa** các quan hệ cấp cao, ví dụ collection tài nguyên, profile, phiên bản/hợp đồng được hỗ trợ và hành động bắt đầu hành trình quan trọng. URI nên có vòng đời dài, được công bố chính thức và ít thay đổi.
+**Include** high-level relations such as resource collections, profiles, supported contracts/versions, and entry actions for key journeys. Entry point URIs should be long-lived, officially published, and rarely changed.
 
-**Không nên chứa** mọi đơn hàng, từng trường DB, danh sách mọi endpoint nội bộ, khóa bí mật hoặc quy tắc ghép `/v1/{table}/{id}`. Entry point là **bản đồ có ngữ nghĩa**, không phải bản dump router.
+**Exclude** individual orders, database fields, full internal endpoint dumps, secret keys, or path-construction rules like `/v1/{table}/{id}`. The entry point is a **semantic map**, not a router dump.
 
-Có thể dùng `/.well-known/...` nếu tổ chức áp dụng và đăng ký/thiết kế đúng cơ chế well-known; không mặc nhiên tự đặt một đường dẫn well-known rồi coi đó là chuẩn phổ quát. Trong bài này `/entry` là điểm vào do API công bố.
+`/.well-known/...` can be used if the organization adopts and registers/designs a proper well-known mechanism; never invent an arbitrary well-known path and treat it as a universal standard. In this lesson `/entry` is the API-published entry point.
 
-### 4.2. Mỗi môi trường chỉ cần một bootstrap
+### 4.2. Only One Bootstrap Configuration per Environment
 
-Client có thể giữ cấu hình:
+Clients can hold:
 
 ~~~text
 Production: https://api.example.test/entry
 Staging:    https://staging-api.example.test/entry
 ~~~
 
-Từ đó client đi theo link relation, không ghép thêm `/v1` hoặc phụ thuộc đường dẫn hạ tầng. Nếu link là URI tương đối như `/v1/orders`, client resolve nó **theo URI của representation nguồn** bằng thuật toán URI chuẩn, không nối chuỗi tùy tiện.
+From there, clients follow link relations without hardcoding `/v1` or infrastructure paths. When a link is a relative URI like `/v1/orders`, clients resolve it **against the source representation's URI** using standard URI resolution, never arbitrary string concatenation.
 
-## 5. Đi từ entry point tới danh sách và chi tiết đơn
+## 5. Navigating from the Entry Point to Order Lists and Details
 
-### 5.1. Client chọn rel “orders”
+### 5.1. Client Selects the "orders" Rel
 
-Sau khi chọn rel `https://rels.example.test/orders`, client gọi:
+After choosing rel `https://rels.example.test/orders`, the client requests:
 
 ~~~http
 GET /v1/orders HTTP/1.1
@@ -235,13 +235,13 @@ Cache-Control: private, no-store
 }
 ~~~
 
-`count` trong ví dụ chỉ là **số phần tử của trang hiện tại**, không phải tổng số đơn trong database. Nếu API cần tổng số bản ghi, phải có hợp đồng và cân nhắc chi phí đếm. Link `next` là cách điều hướng trang tiếp: client không cần biết thuật toán cursor hay tự xây `?page=2`. Tập `_embedded` cung cấp dữ liệu tóm tắt; link `self` ở từng item giúp mở chi tiết đúng URI server công bố.
+`count` here is only the **number of items on the current page**, not the total orders in the database. If an API requires total counts, define a contract and weigh counting costs. The `next` link drives next-page navigation: clients never inspect cursor logic or construct `?page=2`. `_embedded` provides summary data, while `self` on each item lets clients open details via the server-published URI.
 
-**Lưu ý nhất quán ví dụ:** request ban đầu `GET /v1/orders` và `_links.self` là URL chuẩn hóa có `limit=2` (mặc định của ví dụ phân trang), nhằm minh họa server có thể cung cấp URI canonical cho representation. Khi triển khai thật phải xác định rõ page size mặc định và đảm bảo body thực sự khớp với response được gắn rel `self`.
+**Consistency note on this example:** the initial request `GET /v1/orders` and `_links.self` shows a canonical URL with `limit=2` (this pagination example's default), illustrating how servers can surface canonical representation URIs. Real implementations must explicitly document default page sizes and ensure the returned body matches the `self`-linked representation.
 
-### 5.2. Mở chi tiết đơn: theo `self` chứ không nối ID
+### 5.2. Opening Order Details: Follow `self` Instead of Appending IDs
 
-Client chọn `_embedded[order][0]._links.self.href` và GET:
+The client reads `_embedded[order][0]._links.self.href` and calls GET:
 
 ~~~http
 GET /v1/orders/ord_916 HTTP/1.1
@@ -250,7 +250,7 @@ Accept: application/hal+json
 Authorization: Bearer <access-token>
 ~~~
 
-Response ở trạng thái đang chờ thanh toán:
+Response while awaiting payment:
 
 ~~~json
 {
@@ -272,7 +272,7 @@ Response ở trạng thái đang chờ thanh toán:
 }
 ~~~
 
-Đơn đã được giao có thể có representation khác:
+A shipped order returns a different representation:
 
 ~~~json
 {
@@ -290,24 +290,24 @@ Response ở trạng thái đang chờ thanh toán:
 }
 ~~~
 
-Client nhìn thấy `tracking` mà không tự suy luận từ `orderId` ra shipment ID. Link hủy không xuất hiện vì server hiện không quảng bá hành động hủy trực tiếp trong trạng thái này. Song nếu client lưu link hủy cũ rồi gọi lại, server **vẫn phải kiểm tra** trạng thái hiện hành và trả lỗi phù hợp, chẳng hạn `409 Conflict`, vì link có thể đã cũ hoặc quyền bị thu hồi.
+The client discovers `tracking` without guessing shipment IDs from `orderId`. The cancellation link is omitted because the server does not advertise direct cancellation in this state. Still, if a client replays a saved cancellation link, the server **must verify** current state and return an error such as `409 Conflict`, since links can go stale or permissions can be revoked.
 
-### 5.3. Đừng hiểu “có link” thành “chắc chắn hành động sẽ thành công”
+### 5.3. Never Equate "Link Present" with "Action Guaranteed to Succeed"
 
-Link thể hiện một **khả năng được đề nghị tại thời điểm tạo representation**. Đến khi client gọi:
+A link expresses a **suggested capability when the representation was created**. By the time the client invokes it:
 
-- Trạng thái có thể đã đổi do một tác nhân khác.
-- Token có thể hết hạn hoặc quyền đã bị thu hồi.
-- Tài nguyên có thể bị xóa hoặc tạm thời không sẵn sàng.
-- Yêu cầu có thể không qua validation, limit hoặc idempotency check.
+- State may have changed due to another actor.
+- Tokens may have expired or permissions may have been revoked.
+- The resource may have been deleted or become temporarily unavailable.
+- The request may fail validation, rate limits, or idempotency checks.
 
-Do đó server không được coi việc phát link là lần phân quyền duy nhất. Hypermedia **hướng dẫn client**, còn backend **thi hành bất biến và authorization**.
+Thus, servers must never treat emitting a link as their sole authorization check. Hypermedia **guides clients**, while the backend **enforces invariants and authorization**.
 
-## 6. Biểu diễn action: HAL link khác Siren action
+## 6. Expressing Actions: HAL Links vs. Siren Actions
 
-Trong HAL, `_links` mô tả quan hệ và target; bản thân HAL đơn thuần không chỉ ra toàn bộ method, schema body hoặc tác động. Để mô tả action thực thi với đủ affordance, có thể dùng một media type hỗ trợ action như **Siren**, hoặc mở rộng bằng **HAL-FORMS**, profile/metadata của ứng dụng.
+In HAL, `_links` conveys relations and targets; plain HAL alone does not convey full methods, body schemas, or side effects. To describe executable actions with complete affordances, adopt an action-capable media type like **Siren**, or extend with **HAL-FORMS** or application profiles/metadata.
 
-Ví dụ minh họa bằng Siren cho đơn đang được phép yêu cầu hủy:
+Illustrative Siren response for an order eligible to request cancellation:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -328,7 +328,7 @@ Content-Type: application/vnd.siren+json
   "actions": [
     {
       "name": "request-cancellation",
-      "title": "Yêu cầu hủy đơn",
+      "title": "Request order cancellation",
       "method": "POST",
       "href": "/v1/orders/ord_916/cancellations",
       "type": "application/json",
@@ -343,24 +343,24 @@ Content-Type: application/vnd.siren+json
 }
 ~~~
 
-Mẫu này thể hiện **phương thức POST**, nơi gửi và trường yêu cầu. Nhưng kiểu `text` hoặc tên `reason` chưa mô tả đầy đủ enum, độ dài, quyền, ràng buộc trạng thái hay idempotency. Những quy tắc đó phải được tài liệu hóa và kiểm thử. Ví dụ định dạng theo media type chỉ có giá trị khi client thật sự hỗ trợ media type ấy; không tự đổi Content-Type từ HAL sang Siren mà không có content negotiation/hợp đồng chuyển đổi.
+This conveys **method POST**, destination, and input field. However, `type: "text"` or field name `reason` does not fully capture enum values, lengths, permissions, state constraints, or idempotency. Those rules still require documentation and testing. Media type formatting pays off only when clients truly support that media type; never switch Content-Type from HAL to Siren without content negotiation and a migration contract.
 
-### 6.1. Nên chọn định dạng nào?
+### 6.1. Which Format Should You Choose?
 
-| Cách thể hiện | Phù hợp | Giới hạn |
+| Approach | Best Fit | Limitations |
 |---|---|---|
-| **HAL** (`application/hal+json`) | Navigation qua `_links` và dữ liệu lồng trong `_embedded` | Không tự mô tả đầy đủ HTTP method/body cho action |
-| **Siren** (`application/vnd.siren+json`) | Entity, links và các action có method/fields | Client phải hỗ trợ cú pháp, semantics và version của Siren |
-| **HAL-FORMS** | Mẫu action/submit trên cơ sở HAL | Thêm profile/template contract và độ phức tạp |
-| **JSON:API links** | API tuân thủ JSON:API, cần link và cấu trúc resources chuẩn của nó | Không tự diễn giải mọi workflow/action ngoài quy ước JSON:API |
-| **HTTP Link header** | Công bố relation ở tầng header, dùng cả với body không phải JSON | Chỉ có link metadata; phải thống nhất cách client hiểu và theo |
-| **JSON tùy biến có `links/actions`** | Hệ sinh thái đóng với contract đơn giản | Phải tự định nghĩa parser, semantics, versioning và tooling |
+| **HAL** (`application/hal+json`) | Navigation via `_links` and nested data in `_embedded` | Does not natively describe full HTTP methods/bodies for actions |
+| **Siren** (`application/vnd.siren+json`) | Entities, links, and actions with methods/fields | Clients must support Siren syntax, semantics, and versions |
+| **HAL-FORMS** | Action/submit templates layered on HAL | Adds profile/template contracts and extra complexity |
+| **JSON:API links** | APIs adhering to JSON:API links and resource shapes | Does not natively define workflow actions outside JSON:API conventions |
+| **HTTP Link header** | Header-level relations, works with non-JSON bodies | Link metadata only; must agree on how clients read and follow |
+| **Custom JSON with `links/actions`** | Closed ecosystems with simple contracts | Must maintain custom parsers, semantics, versioning, and tooling |
 
-Không có một định dạng tốt nhất cho mọi đội ngũ. Chọn dựa trên yêu cầu discoverability, SDK/client thực tế, mức phức tạp workflow, chuẩn hóa và chi phí vận hành. Tránh “giống HAL một chút” nhưng lại gắn media type HAL sai cấu trúc.
+No single format suits every team. Choose based on discoverability needs, real client/SDK capabilities, workflow complexity, standardization, and operational cost. Avoid "almost-HAL" payloads tagged with an invalid HAL media type.
 
-## 7. HTTP `Link` header và `Location`: hai khái niệm khác nhau
+## 7. HTTP `Link` Header and `Location`: Two Distinct Concepts
 
-Hypermedia có thể hiện diện trong response header:
+Hypermedia can appear in response headers:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -371,17 +371,17 @@ Link: </profiles/orders>; rel="profile"
 {"data":[{"id":"ord_916"}]}
 ~~~
 
-Header `Link` cho phép công bố target và relation theo ngữ nghĩa Web Linking. Client vẫn cần giải mã đúng dấu phân cách, dấu ngoặc, tham số và resolve URI tương đối theo ngữ cảnh. Đừng parse bằng `split(",")` hoặc `split(";")` một cách tùy tiện, vì cú pháp link và quoted-string có thể phức tạp; dùng parser tương thích HTTP Link.
+The `Link` header communicates targets and relations per Web Linking semantics. Clients must still parse delimiters, brackets, parameters, and resolve relative URIs against context accurately. Never parse with naive `split(",")` or `split(";")`, because link syntax and quoted-strings can contain delimiters; use a proper HTTP Link parser.
 
-### 7.1. So sánh `Location` và `Link`
+### 7.1. Comparing `Location` and `Link`
 
-| Header | Ý nghĩa trong HTTP | Ví dụ |
+| Header | HTTP Meaning | Example |
 |---|---|---|
-| `Location` | Định danh tài nguyên chính mới tạo với `201`; hoặc URI đích của redirect `3xx` | `201 Location: /v1/orders/ord_916` |
-| `Link` | Mô tả một hay nhiều liên kết có relation so với response context | `Link: </v1/orders?cursor=...>; rel="next"` |
-| `Content-Location` | Định danh URI tương ứng representation trong response theo HTTP semantics | Không phải cách thay thế `Location` hay `Link` |
+| `Location` | Identifies newly created primary resource on `201`, or redirect target on `3xx` | `201 Location: /v1/orders/ord_916` |
+| `Link` | Describes one or more typed relationships relative to response context | `Link: </v1/orders?cursor=...>; rel="next"` |
+| `Content-Location` | Identifies URI matching the representation in the response per HTTP semantics | Not a substitute for `Location` or `Link` |
 
-Ví dụ tạo đơn đồng bộ:
+Synchronous order creation example:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -398,11 +398,11 @@ Content-Type: application/hal+json
 }
 ~~~
 
-`Location` chỉ **tài nguyên đã tạo**, còn `Link` và `_links` giúp khám phá tài nguyên liên quan. Có thể dùng cả hai; nếu lặp cùng relation trong body và header, phải đảm bảo chúng nhất quán.
+`Location` identifies the **created resource**, while `Link` and `_links` aid discovering related resources. Both can be used together; if repeating the same relation in headers and body, ensure they stay consistent.
 
-### 7.2. Công việc bất đồng bộ cũng cần đường theo dõi
+### 7.2. Asynchronous Work Also Needs a Tracking Path
 
-Nếu POST yêu cầu tạo báo cáo mất nhiều thời gian:
+If a POST triggers a slow report generation job:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -419,13 +419,13 @@ Content-Type: application/hal+json
 }
 ~~~
 
-Ở đây quy ước `Location` trỏ tới **operation monitor** do ứng dụng công bố; `202` không tự bắt buộc mọi API dùng header này. Khi task chạy xong, response từ `GET /operations/op_42` có thể cung cấp rel `https://rels.example.test/result` dẫn tới báo cáo, hoặc server trả `303 See Other` với `Location` đến tài nguyên kết quả. Quyết định phải được mô tả rõ, nhất là khi một số client tự động theo redirect.
+Here, the convention points `Location` to an application-published **operation monitor**; `202` does not automatically force every API to use this header. Once finished, `GET /operations/op_42` can advertise rel `https://rels.example.test/result` pointing to the report, or return `303 See Other` with `Location` to the result resource. Document the choice clearly, especially since some clients follow redirects automatically.
 
-## 8. URI Template: khi nào được phép “tạo” URI?
+## 8. URI Templates: When Is Client URI Construction Allowed?
 
-Yêu cầu “đừng ghép URI” không có nghĩa client không bao giờ được cung cấp tham số. Một collection có thể hỗ trợ filter, sort và pagination. Điểm khác biệt là **server công bố URI Template và biến hợp lệ**, còn client áp dụng thuật toán mở rộng theo hợp đồng, thay vì tự giả định thứ tự và cú pháp path/query.
+The rule "do not assemble URIs" does not prohibit clients from supplying query parameters. A collection may support filtering, sorting, and pagination. The difference is **the server publishes the URI Template and valid variables**, and the client applies a standardized expansion algorithm rather than guessing path and query syntax.
 
-Ví dụ HAL có `templated: true`:
+HAL example with `templated: true`:
 
 ~~~json
 {
@@ -438,81 +438,81 @@ Ví dụ HAL có `templated: true`:
 }
 ~~~
 
-Đây là một **URI Template** theo cú pháp `{?status,limit,cursor}`. Với các biến:
+This is a **URI Template** using `{?status,limit,cursor}` syntax. Given variables:
 
 ~~~json
 {"status":"PAID","limit":20}
 ~~~
 
-Kết quả logic:
+The logical expansion is:
 
 ~~~text
 /v1/orders?status=PAID&limit=20
 ~~~
 
-Một thư viện URI Template đúng chuẩn phải encode giá trị và áp dụng đúng cú pháp của biểu thức. Không dùng `String.replace("{status}", rawInput)` với dữ liệu tùy ý, vì ký tự `&`, `#`, `?`, dấu cách và Unicode có thể làm thay đổi URI hoặc gây lỗi.
+A compliant URI Template library must encode values and apply expression syntax accurately. Never use `String.replace("{status}", rawInput)` on arbitrary data, because `&`, `#`, `?`, spaces, and Unicode characters can alter URI structure or introduce bugs.
 
-### 8.1. Các quy tắc cần công bố đi cùng template
+### 8.1. Rules to Publish Alongside Templates
 
-- Biến nào được phép và kiểu dữ liệu của nó: `status` là enum, `limit` là số nguyên 1–100, `cursor` là token opaque.
-- Biến nào bắt buộc, mặc định, có thể bỏ qua và có thể lặp.
-- Ý nghĩa filter, sort, timezone, currency và độ dài query cho phép.
-- Tài nguyên nào được trả và quyền truy cập nào áp dụng.
-- Cách phân trang: nếu server đã trả link `next` hoàn chỉnh, client nên **đi theo next** thay vì tự sửa `cursor`.
+- Which variables are permitted and their types: `status` enum, `limit` integer 1–100, `cursor` opaque token.
+- Which variables are required, defaulted, optional, or repeatable.
+- Semantics of filters, sorting, timezones, currencies, and maximum query length.
+- Which resources are returned and what access controls apply.
+- Pagination rules: when the server already issues a full `next` link, clients should **follow next** instead of editing `cursor`.
 
-Hypermedia template **không loại bỏ validation**. Client vẫn có thể tạo URL ngoài ngưỡng, cố tình sửa query hoặc truy cập link đã hết hạn; server phải từ chối theo hợp đồng.
+Hypermedia templates **never eliminate validation**. Clients can still build out-of-range URLs, tamper with queries, or access expired links; servers must reject invalid inputs per contract.
 
-### 8.2. URI Template và link cụ thể có vai trò khác nhau
+### 8.2. URI Templates vs. Concrete Links Serve Different Roles
 
-| Loại | Ví dụ | Cách client sử dụng |
+| Type | Example | How the Client Uses It |
 |---|---|---|
-| Link cụ thể | `/v1/orders/ord_916` | GET URI chính xác được cung cấp |
-| Link trang kế tiếp | `/v1/orders?cursor=opaque_next` | GET nguyên link, không đoán cursor mới |
-| URI Template | `/v1/orders{?status,limit}` | Expand bằng thư viện theo biến/kiểu đã công bố |
-| Action có body | `POST /v1/orders/ord_916/cancellations` | Dùng method và schema do profile/action mô tả; không đoán từ href |
+| Concrete link | `/v1/orders/ord_916` | GET exact URI provided |
+| Next-page link | `/v1/orders?cursor=opaque_next` | GET link verbatim; never guess next cursor |
+| URI Template | `/v1/orders{?status,limit}` | Expand via library using published variables/types |
+| Action with body | `POST /v1/orders/ord_916/cancellations` | Use method and schema defined by profile/action; never guess from href |
 
-Một liên kết template hỗ trợ query dựa trên tham số của người dùng, nhưng không trao quyền tìm kiếm biểu thức SQL tùy ý. Giữ allowlist field–operator, filter cost budget và phân quyền nhất quán.
+Templated links enable user-driven queries without granting arbitrary SQL-like search power. Enforce field–operator allowlists, filter cost budgets, and consistent authorization.
 
-## 9. Đọc API theo một hành trình: link → representation → action → link
+## 9. Walking Through an API Journey: Link → Representation → Action → Link
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant API as REST API
     C->>API: GET /entry
-    API-->>C: 200 + rel orders/create-order
-    C->>API: GET href của rel orders
+    API-->>C: 200 + orders/create-order rels
+    C->>API: GET href of orders rel
     API-->>C: 200 + item self + next
-    C->>API: GET href self của item
-    API-->>C: 200 + rel payment-options/cancellation
-    C->>API: POST action theo semantics đã công bố
-    API-->>C: 201 + Location hoặc 202 + monitor
-    C->>API: GET URI kết quả/monitor
-    API-->>C: 200 representation + rel tiếp theo
+    C->>API: GET item self href
+    API-->>C: 200 + payment-options/cancellation rels
+    C->>API: POST action per published semantics
+    API-->>C: 201 + Location or 202 + monitor
+    C->>API: GET result/monitor URI
+    API-->>C: 200 representation + next rels
 ~~~
 
-Trục chính của workflow là **relation**, không phải chuỗi route. Cả khi kết quả là `201` hoặc `202`, client đọc `Location` theo ngữ nghĩa tương ứng, sau đó dùng link mới để tiếp tục. Client không cần đoán ID, nơi lưu hay version endpoint đằng sau resource.
+The workflow backbone is **relations**, not route strings. For both `201` and `202`, the client reads `Location` per respective semantics and follows fresh links onward. The client never needs to predict IDs, storage locations, or backend endpoint versions.
 
-### 9.1. Client nên biết trước điều gì?
+### 9.1. What Should the Client Know Ahead of Time?
 
-Một client đặt hàng cần hiểu workflow, ví dụ:
+An ordering client needs to understand the workflow, e.g.:
 
-1. Tìm `orders` để hiển thị danh sách.
-2. Tìm `create-order`, đọc yêu cầu body/method từ tài liệu hoặc affordance, gửi request.
-3. Sau `201`, theo `Location` của đơn mới rồi đọc representation.
-4. Nếu có `payment-options`, hiển thị các phương án thanh toán; không giả định mọi đơn đều thanh toán được.
-5. Nếu có `request-cancellation`, có thể đề nghị hủy theo hợp đồng.
-6. Với `next`, tiếp tục duyệt danh sách mà không tự tạo offset/cursor.
+1. Locate `orders` to display the list.
+2. Locate `create-order`, read method/body requirements from docs or affordance, and send the request.
+3. After `201`, follow `Location` of the new order and read its representation.
+4. If `payment-options` is present, display payment choices; never assume every order is payable.
+5. If `request-cancellation` is present, offer cancellation per contract.
+6. With `next`, keep paging through the list without constructing offsets/cursors.
 
-**Điều client cần biết là mục tiêu và ý nghĩa tương tác**, còn đích URI cụ thể do API cung cấp. Không cần viết một interpreter hypermedia tổng quát mới có thể hưởng lợi; một client chuyên biệt hỗ trợ một tập rel hữu hạn là lựa chọn thực tế.
+**What the client needs to know is interaction goals and semantics**, while concrete target URIs come from the API. You do not need to write a generic AI hypermedia interpreter to benefit; a purpose-built client supporting a finite set of known rels is practical.
 
-### 9.2. Thiếu link không phải tình trạng lỗi HTTP
+### 9.2. A Missing Link Is Not an HTTP Error Condition
 
-Nếu representation không có rel `request-cancellation`, client nên không hiển thị hành động hủy (hoặc hiển thị disabled với giải thích UX nếu domain contract có lý do). Không nên tự tạo URL `/cancel` để “thử vận may”. Tuy nhiên, thiếu link có thể do quyền, trạng thái, phiên bản profile hoặc server policy; client **không nên suy ra nguyên nhân duy nhất** trừ khi representation cho biết rõ.
+If a representation omits `request-cancellation`, the client hides the cancel action (or shows it disabled with UX guidance if defined by the domain contract). Never fabricate `/cancel` to "try anyway." Note that a missing link may result from permissions, state, profile version, or server policy; clients **should not infer a single cause** unless the representation states it explicitly.
 
-## 10. So sánh hai kiểu client
+## 10. Comparing Two Client Styles
 
-**Client dựa trên path tĩnh:**
+**Static-path client:**
 
 ~~~javascript
 async function cancelOrder(orderId, reason) {
@@ -523,7 +523,7 @@ async function cancelOrder(orderId, reason) {
 }
 ~~~
 
-**Client dựa trên affordance/hypermedia:**
+**Affordance/hypermedia-driven client:**
 
 ~~~text
 orderRepresentation = GET(orderLink.href)
@@ -539,15 +539,15 @@ else:
     followLocationOrRelevantRel()
 ~~~
 
-Trong ví dụ thứ hai, `POST` là quy tắc đã được client biết từ semantics của relation/affordance, **không phải suy đoán từ URL**. Nếu representation chỉ có HAL `_links` mà không có method, client cần tài liệu rel `request-cancellation` nói rằng đó là POST với media type và schema cụ thể. Nếu dùng Siren action, client có thể đọc method ngay từ representation.
+In the second example, `POST` comes from the relation/affordance contract, **not guessed from the URL**. If the representation carries only HAL `_links` without methods, the client relies on `request-cancellation` documentation specifying POST with media type and schema. If using Siren actions, the client reads `method` straight from the representation.
 
-Thay đổi route từ `/v1/orders/{id}/cancel` sang `/v1/orders/{id}/cancellations` không nhất thiết khiến client thứ hai hỏng, miễn relation và hành vi còn tương thích và client có quyền gọi target mới.
+Changing the route from `/v1/orders/{id}/cancel` to `/v1/orders/{id}/cancellations` need not break the second client, provided relation and behavior stay compatible and the client is authorized for the new target.
 
-## 11. Thiết kế client khám phá API một cách bền vững
+## 11. Designing Resilient Discovery Clients
 
-### 11.1. Thuật toán tổng quát
+### 11.1. General Algorithm
 
-Một client hỗ trợ hypermedia không nên cố “đoán dự phòng” các đường dẫn. Luồng xử lý cơ bản:
+A hypermedia client must not "fall back to guessing" paths. Core flow:
 
 ~~~text
 entry = GET(configuredEntryPoint, Accept=expectedMediaType)
@@ -575,17 +575,17 @@ else:
     renderOrderAndAvailableActions(order)
 ~~~
 
-Thuật toán này giả định client **đã hiểu** media type và quan hệ `orders`/`next`/`self`. Client phải xử lý status không thành công, quyền, timeout, representation không hợp lệ, nhiều target cho một relation và URI bên ngoài miền tin cậy.
+This assumes the client **already understands** the media type and `orders`/`next`/`self` relations. Clients must handle error statuses, permissions, timeouts, malformed representations, multi-valued relations, and URIs outside trusted origins.
 
-### 11.2. Ba điều client tuyệt đối không nên mặc định
+### 11.2. Three Things Clients Must Never Assume
 
-1. **Không tự coi rel là path:** `orders` không đồng nghĩa với chuỗi `/orders`. Target có thể là `/v2/purchases` hoặc URI khác do server công bố.
-2. **Không tự suy method từ route:** `/orders/{id}/cancellations` không thể được gọi bằng POST chỉ vì tên path; method phải đến từ affordance hoặc tài liệu relation.
-3. **Không tin một link tồn tại mãi:** URI có thể đổi, trạng thái hành động có thể hết hiệu lực và resource có thể bị xóa. Client phải chấp nhận `404`, `409`, `410` hoặc `403` theo ngữ nghĩa hợp đồng.
+1. **Never equate rel with path:** `orders` does not imply `/orders`. The target could be `/v2/purchases` or any server-published URI.
+2. **Never guess methods from routes:** `/orders/{id}/cancellations` cannot be called with POST merely from its path; methods come from affordances or relation docs.
+3. **Never assume links stay valid forever:** URIs change, action eligibility expires, and resources are deleted. Clients must handle `404`, `409`, `410`, or `403` per contract semantics.
 
-### 11.3. Client HTTP tối thiểu với Java
+### 11.3. Minimal Java HTTP Client
 
-Ví dụ Java 17+ dùng `HttpClient` và Jackson để **đọc một rel** từ HAL root; tập trung vào discovery, không phải SDK hoàn chỉnh:
+Java 17+ example using `HttpClient` and Jackson to **read a rel** from the HAL root; focused on discovery rather than a complete production SDK:
 
 ~~~java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -600,7 +600,7 @@ public final class DiscoveredOrdersClient {
     private static final String ORDERS_REL =
         "https://rels.example.test/orders";
     private static final Set<String> ALLOWED_HOSTS =
-        Set.of("api.example.test"); // Cấu hình theo môi trường tin cậy.
+        Set.of("api.example.test"); // Configure per trusted environment.
 
     private final HttpClient http = HttpClient.newHttpClient();
     private final ObjectMapper json = new ObjectMapper();
@@ -660,21 +660,21 @@ public final class DiscoveredOrdersClient {
 }
 ~~~
 
-Đây là mẫu nhỏ, **không phải thư viện client production**. Trong ứng dụng thật cần kiểm tra Content-Type, schema, timeout, lỗi mạng, redirect, status `401/403/429/503`, token audience, xử lý nhiều link và cho phép cấu hình **cổng/host tin cậy** theo môi trường. Nếu client hỗ trợ link sang đối tác ngoài, không nên gửi bearer token của API nội bộ sang đối tác; phải sử dụng cơ chế cấp quyền riêng.
+This is a compact sample, **not a production client library**. Real apps must verify Content-Type, schemas, timeouts, network errors, redirects, `401/403/429/503` statuses, token audiences, multi-valued links, and configurable **trusted ports/hosts** per environment. If a client follows partner links, never forward internal API bearer tokens to third parties; use separate authentication mechanisms.
 
-Hàm `resolveAllowed` minh họa nguyên tắc kiểm tra đích. Khi có IPv6, IDN, redirect chain, hostname thay đổi qua DNS, proxy hoặc link tới storage download, chính sách mạng/credential cần sâu hơn danh sách một host. Không dùng host allowlist như biện pháp duy nhất chống SSRF trong các thành phần server-side có quyền truy cập mạng nội bộ.
+`resolveAllowed` illustrates destination checks. When dealing with IPv6, IDNs, redirect chains, DNS rebinding, proxies, or download storage links, network/credential policies must go deeper than a single host set. Never rely on host allowlists alone to block SSRF in server-side services with internal network reachability.
 
-### 11.4. Một rel có thể có nhiều link
+### 11.4. One Rel Can Have Multiple Links
 
-Một relation có thể có nhiều đích hoặc các phiên bản representation, ngôn ngữ, loại media khác nhau. Một số media type cho phép một relation ánh xạ sang danh sách link. Client nên có quy tắc lựa chọn theo `type`, `hreflang`, profile hoặc điều kiện khác của contract, không mặc định parser luôn thấy một object.
+A relation may offer multiple targets or representations differing by language or media type. Some formats allow a relation to map to an array of links. Clients need selection logic based on `type`, `hreflang`, profile, or contract rules instead of assuming parsers always get a single object.
 
-Ví dụ client hỗ trợ cả `application/json` và `application/pdf` khi tải một báo cáo cần chọn link theo loại định dạng được công bố, không lấy link đầu tiên rồi kỳ vọng JSON.
+For instance, a client supporting both `application/json` and `application/pdf` when downloading a report should match links by `type` rather than grabbing the first link expecting JSON.
 
-## 12. Thiết kế server Java/Spring: công bố rel thay vì xuất router nội bộ
+## 12. Java/Spring Server Design: Publishing Rels Instead of Exposing Internal Routers
 
-Ví dụ Spring MVC dưới đây sử dụng Map để thể hiện đúng shape HAL; nếu hệ thống lớn có thể dùng Spring HATEOAS hoặc thư viện hypermedia hỗ trợ media type, link builder và representation model. Mục tiêu là hiểu **trách nhiệm server**, không phải ép tất cả dự án dùng một thư viện.
+The Spring MVC examples below use Maps to render exact HAL shapes; larger systems can use Spring HATEOAS or hypermedia libraries for media types, link builders, and models. The goal is clarifying **server responsibilities**, not prescribing one library for every project.
 
-### 12.1. Controller cho entry point
+### 12.1. Entry Point Controller
 
 ~~~java
 import java.net.URI;
@@ -734,9 +734,9 @@ interface OrderAuthorization {
 record OrderView(String id, String status, String currency) {}
 ~~~
 
-**Chú ý:** domain trong code là ví dụ; `OrderAuthorization` phải dùng danh tính đáng tin cậy do Spring Security xác thực, không dựa vào một header tùy ý. `publicBaseUri` phải được đưa từ cấu hình môi trường hoặc xây từ metadata của proxy **đã được tin cậy**; đừng sử dụng bừa giá trị `Host`/`Forwarded` do client có thể giả để sinh link độc hại.
+**Note:** domains in code are examples; `OrderAuthorization` must use trusted identities authenticated by Spring Security rather than arbitrary headers. `publicBaseUri` must come from environment config or **trusted proxy** metadata; never accept raw client-spoofable `Host`/`Forwarded` headers to construct malicious links.
 
-### 12.2. Controller chi tiết với affordance theo trạng thái
+### 12.2. Detail Controller with State-Driven Affordances
 
 ~~~java
 import java.net.URI;
@@ -773,7 +773,7 @@ public class OrderHypermediaController {
     @GetMapping(value = "/{id}", produces = "application/hal+json")
     public ResponseEntity<Map<String, Object>> get(
             @PathVariable String id, Principal principal) {
-        // findVisibleOrder phải kiểm tra owner/tenant và quyền đọc.
+        // findVisibleOrder must verify owner/tenant and read permissions.
         OrderView order = orders.findVisibleOrder(principal, id);
         URI orderUri =
             publicBaseUri.resolve("/v1/orders/" + order.id());
@@ -811,11 +811,11 @@ interface OrderReadUseCase {
 }
 ~~~
 
-Đoạn mã cố ý chỉ cho thấy **sự lựa chọn link dựa trên domain và authorization**. URI ID phải là định danh do server tạo, có dạng đã validate/encode; đừng nối raw user input vào URI đích. Trong mã thật nên dùng URI builder có encoding đúng, tránh cấu trúc `String + "/cancellations"` nếu URI có query, fragment hoặc path thay đổi; sử dụng `LinkFactory` thống nhất. Quan trọng hơn, endpoint POST hủy phải **tự kiểm tra lại** quyền và trạng thái trong transaction; không thể tin rằng client chỉ gọi được vì GET trước đó đã trả link hủy.
+This code intentionally highlights **domain- and authorization-driven link selection**. IDs in URIs must be server-generated identifiers that are validated/encoded; never concatenate raw user input into target URIs. Real implementations should use properly encoding URI builders rather than `String + "/cancellations"` when queries, fragments, or paths vary—centralized in a shared `LinkFactory`. Crucially, the cancellation POST endpoint must **re-verify** permissions and state inside a transaction; never assume calls are valid merely because the prior GET returned the link.
 
-Nếu dùng Spring HATEOAS, có thể đóng gói `Link`, `EntityModel` hoặc representation model phù hợp để giảm thao tác thủ công, nhưng **đừng để tên controller method tự quyết định toàn bộ semantics**. Quan hệ nghiệp vụ vẫn cần được định nghĩa, documentation và contract tests.
+If using Spring HATEOAS, `Link`, `EntityModel`, or representation models reduce boilerplate, yet **never let controller method names define all semantics**. Business relations still require definitions, documentation, and contract tests.
 
-### 12.3. Tạo resource và trả `Location` nhất quán
+### 12.3. Creating Resources and Returning Consistent `Location`
 
 ~~~java
 import java.net.URI;
@@ -838,8 +838,8 @@ public class CreateOrderController {
     @PostMapping(value = "/v1/orders", consumes = "application/json")
     public ResponseEntity<?> create(
             @RequestBody CreateOrderRequest request) {
-        // Service thật phải xác thực, phân quyền, kiểm tra
-        // dữ liệu, giá, trạng thái, idempotency và lưu bền vững.
+        // Real service must authenticate, authorize, validate
+        // data, pricing, state, idempotency, and persist durably.
         CreatedOrder created = useCase.createAuthorized(request);
         URI location = publicBaseUri.resolve(
             "/v1/orders/" + created.id());
@@ -862,21 +862,21 @@ interface OrderCommandUseCase {
 }
 ~~~
 
-Snippet là ví dụ riêng để minh họa HTTP response; khi tích hợp cần lấy caller từ security context/Principal, bổ sung DTO/validation đúng nghiệp vụ và lắp `LinkFactory` dùng chung. Không nên coi tên `createAuthorized` tự bảo đảm xác thực; trách nhiệm thực thi phải có code, policy và test. Có thể trả body rỗng với `201` nếu hợp đồng chỉ cần Location, nhưng có body HAL giúp client tiếp tục khám phá ngay.
+This snippet illustrates the HTTP response shape; production integration requires reading the caller from security context/`Principal`, adding business DTO validation, and wiring a shared `LinkFactory`. Never assume a method named `createAuthorized` guarantees authentication; real code, policies, and tests must enforce it. `201` can omit a body if the contract needs only Location, yet returning a HAL body lets clients resume discovery immediately.
 
-## 13. Hợp đồng OpenAPI và hypermedia cần bổ sung cho nhau
+## 13. OpenAPI and Hypermedia Contracts Complement Each Other
 
-OpenAPI mô tả những endpoint và response có thể xảy ra, giúp phát triển SDK, validation và kiểm thử. Hypermedia đưa **các liên kết và affordance hiện hành** vào phản hồi runtime. Cả hai nên khớp nhau:
+OpenAPI documents possible endpoints and responses for SDK generation, validation, and testing. Hypermedia injects **current links and affordances** into runtime responses. Both should stay aligned:
 
-| Câu hỏi | OpenAPI | Hypermedia runtime |
+| Question | OpenAPI | Runtime Hypermedia |
 |---|---|---|
-| POST tạo đơn nhận trường gì? | `requestBody` schema | Action/profile có thể dẫn tới schema |
-| POST thành công trả gì? | `201` + header `Location` + response schema | Link `self` của đơn mới trong body |
-| Một đơn có thể hủy lúc này không? | Mô tả điều kiện/domain errors tổng quát | Quan hệ `request-cancellation` xuất hiện khi có thể đề nghị |
-| Trang tiếp theo nằm đâu? | Schema mô tả `next` | Response hiện tại chứa href thật |
-| Phải xử lý lỗi nào? | `400/401/403/409/412/429/5xx` và Problem Details | Representation lỗi có thể kèm liên kết tới hướng xử lý |
+| What fields does POST create order take? | `requestBody` schema | Action/profile may reference schema |
+| What does a successful POST return? | `201` + `Location` header + response schema | New order's `self` link in body |
+| Can an order be cancelled right now? | General conditions/domain errors | `request-cancellation` relation appears when eligible |
+| Where is the next page? | Schema describing `next` | Current response contains actual href |
+| Which errors must be handled? | `400/401/403/409/412/429/5xx` and Problem Details | Error representation may link to recovery paths |
 
-### 13.1. OpenAPI rút gọn cho entry point và đơn hàng
+### 13.1. Simplified OpenAPI for Entry Point and Orders
 
 ~~~yaml
 openapi: 3.1.0
@@ -887,18 +887,18 @@ paths:
   /entry:
     get:
       operationId: discoverApi
-      summary: Điểm vào để khám phá các quan hệ được hỗ trợ
+      summary: Entry point to discover supported relations
       security:
         - bearerAuth: []
       responses:
         '200':
-          description: Bản đồ link của API theo quyền caller
+          description: API link map scoped to caller permissions
           content:
             application/hal+json:
               schema:
                 $ref: '#/components/schemas/EntryPoint'
         '401':
-          description: Cần xác thực
+          description: Authentication required
   /v1/orders:
     post:
       operationId: createOrder
@@ -915,7 +915,7 @@ paths:
                 shippingAddressId: {type: string}
       responses:
         '201':
-          description: Đơn đã được tạo
+          description: Order created
           headers:
             Location:
               required: true
@@ -929,9 +929,9 @@ paths:
               operationId: getOrder
               parameters:
                 id: '$response.body#/id'
-        '400': {description: Request không hợp lệ}
-        '403': {description: Không được phép tạo đơn}
-        '409': {description: Xung đột trạng thái hoặc idempotency}
+        '400': {description: Invalid request}
+        '403': {description: Forbidden from creating order}
+        '409': {description: State or idempotency conflict}
   /v1/orders/{id}:
     get:
       operationId: getOrder
@@ -944,12 +944,12 @@ paths:
           schema: {type: string}
       responses:
         '200':
-          description: Đơn được phép xem cùng link hiện hành
+          description: Viewable order with current links
           content:
             application/hal+json:
               schema:
                 $ref: '#/components/schemas/Order'
-        '404': {description: Không tìm thấy hoặc không công bố đơn}
+        '404': {description: Order not found or not disclosed}
 components:
   securitySchemes:
     bearerAuth:
@@ -984,30 +984,30 @@ components:
             $ref: '#/components/schemas/HalLink'
 ~~~
 
-**Điểm phân biệt cần nhớ:** `links` trong một **OpenAPI Response Object** (ví dụ `CreatedOrder`) mô tả quan hệ giữa các operation trong **tài liệu OpenAPI**, không tự động thêm `_links` vào JSON runtime. `_links` thực tế do server trả theo media type HAL; client runtime phải đọc nó. Hãy kiểm thử hai lớp hợp đồng thay vì nghĩ khai báo OpenAPI links tự biến API thành HATEOAS.
+**Important distinction:** `links` inside an **OpenAPI Response Object** (such as `CreatedOrder`) documents operation relationships in the **OpenAPI spec**; it does not automatically emit `_links` in runtime JSON. Actual `_links` come from the server's HAL representation and are parsed by clients at runtime. Test both contract layers rather than assuming OpenAPI links turn an API into HATEOAS.
 
-Mẫu OpenAPI này được rút gọn, chưa mô tả tất cả relation, trạng thái, schema lỗi, idempotency và collection paging. Trong hệ thống thật, thêm tài liệu cho rel URI, profile, ngữ nghĩa condition action, version và quy tắc authorize. Schema `additionalProperties` ở đây minh họa sự linh hoạt của rel: những rel chưa biết có thể được bỏ qua an toàn, nhưng **không** vì thế mà client được phép thực thi action chưa hiểu.
+This OpenAPI sample is condensed, omitting full relations, states, error schemas, idempotency, and collection paging. Production specs should document rel URIs, profiles, action preconditions, versions, and authorization rules. `additionalProperties` here demonstrates rel extensibility: unknown rels can be ignored safely, yet **never** allow clients to auto-execute unrecognized actions.
 
-### 13.2. Profile của relation phải ổn định
+### 13.2. Relation Profiles Must Stay Stable
 
-Một hồ sơ quan hệ `https://rels.example.test/request-cancellation` nên trả lời:
+A profile for `https://rels.example.test/request-cancellation` should answer:
 
-- Khi nào hành động được đề nghị và ai có quyền?
-- HTTP method, media type, request schema và validation là gì?
-- Khi thành công: `201 Created` đối với cancellation resource hay `202 Accepted` đối với operation nền?
-- Những lỗi chính: `400`, `401`, `403`, `404`, `409`, `412`, `429`?
-- Có yêu cầu `Idempotency-Key`, `If-Match`, retry và cơ chế kiểm tra kết quả không?
-- Mã trạng thái nghiệp vụ nào dùng được, và việc hủy có thể bất đồng bộ hoặc bị từ chối không?
+- When is the action offered and who is authorized?
+- What are the HTTP method, media type, request schema, and validation rules?
+- On success: `201 Created` for a cancellation resource, or `202 Accepted` for a background operation?
+- Key errors: `400`, `401`, `403`, `404`, `409`, `412`, `429`?
+- Are `Idempotency-Key`, `If-Match`, retries, and result-polling required?
+- Which business status codes apply, and can cancellation be asynchronous or rejected?
 
-Client có thể được build theo profile này, không phải đi đọc từng tài liệu mới ở mỗi request. Hypermedia sẽ **cung cấp URI và tính khả dụng hiện tại**; profile cung cấp ngữ nghĩa ổn định để client sử dụng đúng hành động.
+Clients are built against this profile rather than fetching new docs on every request. Hypermedia supplies **current URIs and live availability**; profiles supply stable semantics so clients invoke actions accurately.
 
-## 14. Bảo mật khi client và server theo link
+## 14. Security When Clients and Servers Follow Links
 
-Hypermedia làm giảm phụ thuộc đường dẫn, nhưng nếu triển khai thiếu kiểm soát có thể mở ra lỗi mới. Một link là **dữ liệu đến từ nguồn khác**, không phải giấy phép tuyệt đối để request tới mọi nơi.
+Hypermedia reduces path coupling, yet careless adoption opens new vulnerabilities. A link is **external input**, not an unconditional license to send requests anywhere.
 
-### 14.1. SSRF và link target không đáng tin
+### 14.1. SSRF and Untrusted Link Targets
 
-Đặc biệt nguy hiểm khi **server backend** đọc một JSON bên ngoài và tự động fetch tất cả `href` trong đó. Nếu bên ngoài cung cấp:
+Especially dangerous when a **backend server** parses external JSON and blindly fetches every `href` inside it. If an external party returns:
 
 ~~~json
 {
@@ -1019,51 +1019,51 @@ Hypermedia làm giảm phụ thuộc đường dẫn, nhưng nếu triển khai 
 }
 ~~~
 
-Một crawler hoặc API aggregator server-side không được tự fetch URI này. Phải hạn chế scheme, host, cổng và dải địa chỉ đích, chống redirect vào mạng riêng/loopback/link-local, xử lý DNS rebinding và tuân thủ chính sách egress. **Không dùng URL công khai do người dùng nhập để trở thành nguồn tin cậy cho internal service**.
+a server-side crawler or API aggregator must never blindly fetch that URI. Restrict schemes, hosts, ports, and destination IP ranges; block redirects into private/loopback/link-local networks; guard against DNS rebinding; and enforce egress policies. **Never turn user-supplied public URLs into trusted inputs for internal services**.
 
-Với mobile/browser client theo link từ API của chính mình, các rủi ro khác có thể là mở trang giả mạo, gửi bearer token sai origin hoặc điều hướng tới một URI chứa dữ liệu nhạy cảm. Giải pháp cần phù hợp loại client, không áp dụng máy móc một allowlist host cho mọi hợp đồng liên miền.
+For mobile/browser clients following links from your own API, risks include opening spoofed pages, sending bearer tokens to the wrong origin, or navigating to URIs carrying sensitive parameters. Tailor defenses to client type rather than mechanically applying a single host allowlist across cross-domain workflows.
 
-### 14.2. Không gửi token sang origin ngoài ý muốn
+### 14.2. Do Not Forward Tokens to Unintended Origins
 
-Giả sử API cung cấp link tải báo cáo từ object storage hoặc trang thanh toán đối tác. Client **không được mặc định** gắn `Authorization: Bearer <token-api>` vào request tới host mới. Token thường có audience/scope dành cho API gốc; gửi sang bên ngoài gây lộ credential.
+Suppose the API returns a link to download a report from object storage or a partner checkout page. Clients **must never automatically** attach `Authorization: Bearer <api-token>` to requests targeting a new host. Tokens typically carry audiences/scopes meant strictly for the origin API; forwarding them externally leaks credentials.
 
-Quy tắc thiết kế:
+Design rules:
 
-1. Phân biệt link **nội bộ cùng origin** với link **ngoài origin**.
-2. Kiểm tra scheme HTTPS, host và redirect theo chính sách tin cậy.
-3. Chỉ gửi token khi đích phù hợp audience/scope; dùng luồng xác thực riêng cho đối tác hoặc URL tải hạn chế quyền/thời gian khi cần.
-4. Không coi bất kỳ chuỗi `href` nào do client gửi trở lại server là URI hợp lệ; server phải validate quyền và resource.
-5. Hạn chế URL nhạy cảm trong log, query string và referrer.
+1. Distinguish **same-origin internal links** from **cross-origin links**.
+2. Enforce HTTPS schemes, hosts, and redirects per trust policy.
+3. Attach tokens only when targets match audience/scope; use dedicated partner auth flows or scoped/time-limited download URLs where appropriate.
+4. Never trust client-echoed `href` strings on the server; servers must validate permissions and target resources.
+5. Minimize sensitive URLs in logs, query strings, and referrers.
 
-### 14.3. Ẩn affordance không phải authorization
+### 14.3. Hiding Affordances Is Not Authorization
 
-Server có thể bỏ rel `request-cancellation` khi một đơn không cho hủy, nhưng client độc hại có thể gọi POST trực tiếp đến URI từng biết. Endpoint phải xác nhận:
+The server may omit `request-cancellation` when an order cannot be cancelled, yet a malicious client can still POST directly to a previously seen URI. The endpoint must verify:
 
-- Token/identity hợp lệ và đúng owner hoặc role.
-- Trạng thái đơn tại **thời điểm thay đổi**.
-- Bất biến nghiệp vụ, điều kiện thanh toán và sự đồng thời.
-- `Idempotency-Key` hoặc precondition nếu quy trình cần chống tác động lặp.
-- Quyền truy cập resource kết quả và monitor cũng được kiểm tra lại.
+- Valid token/identity matching owner or authorized role.
+- Order state at **mutation time**.
+- Business invariants, payment conditions, and concurrency.
+- `Idempotency-Key` or preconditions when duplicate-prevention is required.
+- Access permissions on result and monitor resources as well.
 
-Một luồng an toàn thường kết hợp **GET representation có link đề nghị** với **POST action được authorization trong transaction**. Đừng cố sử dụng việc không trả link như cơ chế duy nhất ngăn BOLA/IDOR.
+A secure flow pairs **GET representations offering suggested links** with **POST actions authorized inside transactions**. Never rely on omitting links as your sole defense against BOLA/IDOR.
 
-## 15. Cache, ETag và sự thay đổi của liên kết
+## 15. Caching, ETag, and Link Mutability
 
-Link không phải cấu hình vĩnh viễn. Khi trạng thái đơn từ `PENDING_PAYMENT` sang `PAID`, representation có thể:
+Links are not permanent fixtures. When an order moves from `PENDING_PAYMENT` to `PAID`, the representation may:
 
-- Bỏ relation `payment-options` hoặc `request-cancellation`.
-- Thêm relation `tracking`, `invoice` hoặc `refund-request`.
-- Thay target URI dù relation giữ nguyên.
+- Drop `payment-options` or `request-cancellation`.
+- Add `tracking`, `invoice`, or `refund-request`.
+- Change target URIs even while keeping relation names.
 
-Client cache representation quá lâu có thể hiển thị một hành động đã hết hiệu lực. Giải pháp:
+Clients caching representations too long may display expired actions. Remedies:
 
-- Với dữ liệu nhạy cảm và affordance đổi nhanh, dùng `Cache-Control: no-store` hoặc TTL ngắn có chính sách xác thực phù hợp.
-- Có thể dùng `ETag` cho representation và conditional GET `If-None-Match` để giảm payload khi không đổi.
-- Khi trạng thái hoặc **tập link có ý nghĩa** thay đổi, validator của representation cần thay đổi phù hợp; đừng giữ ETag cũ chỉ vì vài cột DB không đổi.
-- Khi user thay đổi quyền, phải kiểm tra cách phân vùng cache: cùng URI có thể trả representation khác nhau theo principal.
-- Nếu dùng `Vary` cho content negotiation (ví dụ `Accept`, `Accept-Language`), cấu hình và kiểm thử đúng với cơ chế cache. `Vary` đơn lẻ không bảo đảm an toàn phân quyền.
+- For sensitive data and rapidly changing affordances, use `Cache-Control: no-store` or short TTLs with proper validation rules.
+- Use `ETag` on representations and conditional GET `If-None-Match` to save bandwidth when unchanged.
+- Whenever state or **meaningful link sets** change, update the representation validator accordingly; never retain an old ETag simply because certain DB columns did not change.
+- When user permissions change, check cache partitioning: the same URI can yield different representations per principal.
+- When using `Vary` for content negotiation (e.g., `Accept`, `Accept-Language`), configure and test caches carefully. `Vary` alone never guarantees authorization safety.
 
-### 15.1. Ví dụ conditional GET
+### 15.1. Conditional GET Example
 
 ~~~http
 GET /v1/orders/ord_916 HTTP/1.1
@@ -1073,7 +1073,7 @@ If-None-Match: "ord_916-state-v3"
 Authorization: Bearer <access-token>
 ~~~
 
-Nếu representation phù hợp vẫn chưa đổi:
+If the matching representation has not changed:
 
 ~~~http
 HTTP/1.1 304 Not Modified
@@ -1082,47 +1082,47 @@ Cache-Control: private, max-age=5
 Vary: Accept
 ~~~
 
-Khi chuyển trạng thái và affordance đổi, response `200 OK` nên có ETag mới, body mới và tập rel mới. `304` chỉ hợp lệ khi validator khớp theo ngữ nghĩa HTTP và representation đã chọn chưa thay đổi; không dùng `304` để né kiểm tra quyền.
+Once state and affordances change, `200 OK` returns a fresh ETag, body, and link set. `304` is valid only when validators match per HTTP semantics and the selected representation is unchanged; never abuse `304` to bypass permission checks.
 
-### 15.2. Có nên cache entry point?
+### 15.2. Should the Entry Point Be Cached?
 
-Nếu entry point khác nhau theo quyền, một shared cache có thể làm lộ link riêng tư hoặc trả bản đồ quan hệ không đúng user. Lựa chọn bảo thủ là `Cache-Control: no-store`. Nếu entry point công khai giống nhau với mọi caller, có thể dùng cache hợp lý và version/ETag, nhưng khi chuyển route cần xác định thời gian client nhận thay đổi.
+If the entry point varies by permissions, a shared cache can leak private links or serve the wrong relation map across users. The conservative default is `Cache-Control: no-store`. If the entry point is public and identical for every caller, reasonable caching with versions/ETags works, provided route changes factor in client propagation windows.
 
-Đừng dựa vào việc client “luôn gọi lại entry point mỗi mili-giây”; có thể cache trong bộ nhớ trong một phiên theo TTL và refresh khi link không còn hợp lệ. Cần có chiến lược retry có giới hạn, không tạo vòng lặp khám phá không kết thúc.
+Do not force clients to "re-GET the entry point every millisecond"; clients can cache it in memory for a session TTL and refresh when a link stops working. Use bounded retry/refresh strategies to avoid infinite discovery loops.
 
-## 16. HTTP semantics vẫn là nền tảng của hypermedia
+## 16. HTTP Semantics Remain the Foundation of Hypermedia
 
-HATEOAS không cho phép tùy tiện đổi nghĩa HTTP. Quan hệ và target phải đi cùng method, status, cache, validation, phân trang và quy tắc idempotency đúng.
+HATEOAS never permits distorting HTTP meanings. Relations and targets must pair with accurate methods, statuses, caching, validation, pagination, and idempotency rules.
 
-| Hành vi | Method/status điển hình | Hypermedia hỗ trợ gì? |
+| Action | Typical Method / Status | What Hypermedia Adds |
 |---|---|---|
-| Đọc entry point | `GET 200` | Công bố relation cấp cao |
-| Liệt kê đơn | `GET 200` | `self`, `next`, `prev`, item links |
-| Tạo đơn | `POST 201` khi đã tạo | `Location` và `self` của đơn mới |
-| Bắt đầu tác vụ nền | `POST 202` khi mới nhận việc | Link/Location tới operation monitor |
-| Xem tác vụ đang chạy | `GET 200` + `RUNNING` | Link tới chính operation và action liên quan |
-| Tác vụ hoàn thành | `GET 200` + result link, hoặc `303` | Tìm resource kết quả |
-| Sửa có điều kiện | `PATCH`/`PUT` + `If-Match` | Action/profile mô tả precondition và payload |
-| Đề nghị hủy | `POST` tới cancellation resource theo contract | Chỉ quảng bá khi hành động có ý nghĩa |
-| Truy vấn quá thường xuyên | `429` có thể kèm `Retry-After` | Client giảm nhịp polling |
+| Read entry point | `GET 200` | Advertises top-level relations |
+| List orders | `GET 200` | `self`, `next`, `prev`, item links |
+| Create order | `POST 201` when created | `Location` and `self` of new order |
+| Start background task | `POST 202` when queued | Link/Location to operation monitor |
+| View running task | `GET 200` + `RUNNING` | Link to operation itself and relevant actions |
+| Completed task | `GET 200` + result link, or `303` | Locate result resource |
+| Conditional update | `PATCH`/`PUT` + `If-Match` | Action/profile documents preconditions and payloads |
+| Request cancellation | `POST` to cancellation resource per contract | Advertised only when meaningful |
+| Too many requests | `429` optionally with `Retry-After` | Client slows down polling |
 
-### 16.1. Link action và idempotency
+### 16.1. Link Actions and Idempotency
 
-Nếu client gọi một action POST rồi mất kết nối trước khi nhận kết quả, client không nên đoán rằng POST thất bại và thực hiện lại vô hạn. Với thao tác có tác động như tạo đơn, hủy hoặc gửi thanh toán, thiết kế `Idempotency-Key` trong profile/action contract, xác định phạm vi/retention và trả cùng operation/tài nguyên khi retry hợp lệ. Hypermedia **không tự làm POST trở thành idempotent**.
+If a client calls a POST action and drops connection before receiving the response, it must not assume failure and retry unboundedly. For side-effecting operations like creating orders, cancelling, or paying, specify `Idempotency-Key` in profile/action contracts, define scope/retention, and return the original operation/resource on valid retries. Hypermedia **does not automatically make POST idempotent**.
 
-### 16.2. Trạng thái xử lý nền
+### 16.2. Background Processing State
 
-Một action có thể dẫn đến operation resource và kết thúc bất đồng bộ. Khi đó client nên theo `Location` hoặc rel monitor được công bố, xem `QUEUED/RUNNING/SUCCEEDED/FAILED` và xử lý polling/backoff. Không giả định sự tồn tại của link action đồng nghĩa tác vụ đã hoàn tất hoặc sẽ thành công.
+An action can yield an operation resource that completes asynchronously. Clients follow `Location` or the published monitor rel, observe `QUEUED/RUNNING/SUCCEEDED/FAILED`, and poll with backoff. Never assume an advertised action link means the task completes synchronously or is guaranteed to succeed.
 
-### 16.3. Lỗi cũng có thể cung cấp hướng xử lý
+### 16.3. Errors Can Also Guide Recovery
 
-Một response `409 Conflict` khi đơn không thể hủy có thể dùng `application/problem+json` với `type`/`code` và, nếu hợp đồng cần, kèm link tới tài nguyên mới nhất để client refresh. Không biến mọi lỗi thành HTTP 200 chỉ để body luôn có `_links`. Link là **thông tin bổ sung**; HTTP status vẫn phải mô tả đúng kết quả request.
+A `409 Conflict` when an order is no longer cancellable can use `application/problem+json` with `type`/`code` and, if useful per contract, a link to the latest resource so the client can refresh. Never turn errors into HTTP 200 merely to include `_links` in every body. Links are **supplementary guidance**; HTTP status codes must still accurately describe request outcomes.
 
-## 17. Tiến hóa API: đổi URI nhưng giữ relation
+## 17. API Evolution: Changing URIs While Keeping Relations
 
-Đây là lợi ích cần kiểm chứng bằng thực nghiệm, không chỉ khẳng định:
+This benefit must be verified empirically, not merely claimed:
 
-**Phiên bản nội bộ A:**
+**Internal Version A:**
 
 ~~~json
 {
@@ -1134,7 +1134,7 @@ Một response `409 Conflict` khi đơn không thể hủy có thể dùng `appl
 }
 ~~~
 
-**Phiên bản nội bộ B:**
+**Internal Version B:**
 
 ~~~json
 {
@@ -1146,104 +1146,104 @@ Một response `409 Conflict` khi đơn không thể hủy có thể dùng `appl
 }
 ~~~
 
-Nếu semantics của resource và response media type vẫn tương thích, client đi theo rel `orders` có thể sử dụng target mới mà không đổi code ghép URI. Nhưng nếu JSON, trạng thái, auth, method hoặc nghĩa `orders` thay đổi phá vỡ contract, việc chỉ giữ rel không giải quyết được. **Ổn định quan hệ là điều kiện cần trong chiến lược hypermedia, không phải tấm vé bỏ qua quản lý version.**
+If resource semantics and media types remain compatible, clients following the `orders` rel can switch to the new target without changing URI-assembly code. However, breaking changes to JSON, states, auth, methods, or the meaning of `orders` cannot be masked by keeping the rel intact. **Relation stability is necessary in a hypermedia strategy, not a free pass to skip versioning.**
 
-### 17.1. Các bước chuyển đổi hệ thống đang dùng path tĩnh
+### 17.1. Steps to Migrate a Static-Path System
 
-1. **Thống kê client và route hiện có:** bên nào đang hardcode `/v1/orders/{id}`, `/cancel`, page number hoặc payment path?
-2. **Định nghĩa tập relation nhỏ:** entry point, orders, create-order, self, next, request-cancellation, result và profile.
-3. **Thêm link vào representation hiện tại:** không cần đổi mọi endpoint trong một lần; có thể bổ sung `_links` và content negotiation.
-4. **Cập nhật client dần:** ban đầu client vẫn biết entry point và rel, thay mỗi chỗ tự ghép URL bằng follow link.
-5. **Chạy thử thay route trên môi trường kiểm thử:** ví dụ đổi `/orders/{id}/cancel` thành `/orders/{id}/cancellations`, không sửa client discovery.
-6. **Giữ tương thích client cũ trong thời gian đã định:** redirect hoặc adapter ở gateway khi phù hợp, truyền thông rõ mốc ngừng hỗ trợ.
-7. **Theo dõi telemetry và loại route cũ:** chỉ sau khi kiểm tra usage, tỷ lệ lỗi, client version và kế hoạch rollback.
+1. **Inventory clients and routes:** who is hardcoding `/v1/orders/{id}`, `/cancel`, page numbers, or payment paths?
+2. **Define a small relation set:** entry point, orders, create-order, self, next, request-cancellation, result, and profile.
+3. **Add links to existing representations:** no need to rewrite every endpoint at once; layer `_links` and content negotiation incrementally.
+4. **Update clients gradually:** start with clients knowing the entry point and rels, replacing each manual URL concatenation with link traversal.
+5. **Test route changes in staging:** e.g., switch `/orders/{id}/cancel` to `/orders/{id}/cancellations` without editing discovery clients.
+6. **Support legacy clients during a defined window:** redirects or gateway adapters where appropriate, communicating clear deprecation dates.
+7. **Monitor telemetry and retire old routes:** only after verifying usage, error rates, client versions, and rollback plans.
 
-Việc thêm hypermedia không nhất thiết đòi chuyển toàn bộ API thành một framework mới. Có thể bắt đầu với **entry point + self + next + relation cho hành động quan trọng**, rồi mở rộng khi có lợi ích rõ.
+Adopting hypermedia does not mandate rewriting an entire API onto a new framework. Start with **entry point + self + next + key action relations**, then expand where clear value emerges.
 
-### 17.2. Cần version cái gì?
+### 17.2. What Needs Versioning?
 
-- **Contract relation:** thay đổi ngữ nghĩa relation là breaking change đối với client phụ thuộc nó. Có thể giới thiệu relation mới thay vì sửa nghĩa cũ.
-- **Media type/schema:** đổi trường bắt buộc, cách biểu diễn, action shape hoặc profile có thể đòi cơ chế tương thích/version.
-- **Entry point:** nên cực kỳ ổn định, có thể cung cấp link tới các nhóm API khác phiên bản.
-- **Target URI:** có thể thay đổi thường xuyên hơn nếu client dựa trên link, nhưng cần xét cache, bookmark và link đã lưu.
-- **Business workflow:** nếu thao tác cũ không còn được phép, client cần xử lý thiếu affordance hoặc lỗi rõ ràng, không chỉ dựa vào đổi path.
+- **Relation contracts:** changing relation semantics breaks clients relying on them. Introduce a new relation instead of mutating old meanings.
+- **Media types/schemas:** changing required fields, representations, action shapes, or profiles may require compatibility/versioning mechanisms.
+- **Entry point:** keep extremely stable; it can link out to differently versioned API groups.
+- **Target URIs:** can change more freely if clients traverse links, keeping caching, bookmarks, and saved links in mind.
+- **Business workflows:** when old operations cease to be permitted, clients must handle missing affordances or clear errors rather than relying on path changes alone.
 
-## 18. Quan sát hệ thống: đo được việc client có thực sự khám phá?
+## 18. Observability: Measuring Whether Clients Actually Discover Links
 
-Nếu client vẫn hardcode URL dù server đã trả HAL, hypermedia chỉ là trang trí. Cần quan sát:
+If servers emit HAL yet clients still hardcode URLs, hypermedia is pure decoration. Track:
 
-| Chỉ số/kết quả | Ý nghĩa |
+| Metric / Outcome | Meaning |
 |---|---|
-| Tỷ lệ request đến `/entry` theo loại client/version | Client có dùng bootstrap không, hay chỉ gọi route ghi cứng? |
-| Tỷ lệ lỗi `404` trên route cũ sau khi đổi target | Khả năng client vẫn ghép URI |
-| Tỷ lệ `4xx` trên action theo trạng thái | Client có gọi action không được đề nghị hoặc dùng link cũ không? |
-| Lỗi parse media type/relation không biết | Client có tương thích với representation đang phục vụ không? |
-| Hit/miss cache, `304`, stale representation | Tập link có được refresh khi trạng thái đổi không? |
-| Số request GET tiếp theo từ link `next` | Client có dùng pagination được công bố không? |
-| Tỷ lệ retry/duplicate POST có Idempotency-Key | Client đang xử lý lỗi mạng đúng chưa? |
-| Latency từ discovery đến hoàn thành hành trình | Hypermedia có bổ sung round trip đáng kể không? |
+| Requests to `/entry` by client type/version | Are clients bootstrapping, or hitting hardcoded routes directly? |
+| `404` rates on retired routes after target moves | Shows clients still assembling old URIs |
+| `4xx` rates on state-dependent actions | Shows clients invoking unadvertised actions or stale links |
+| Media type / unknown relation parse errors | Compatibility between served representations and clients |
+| Cache hit/miss, `304`, stale representations | Are link sets refreshed properly on state changes? |
+| Follow-up GETs via `next` links | Are clients using published pagination? |
+| Retry/duplicate POST rates with Idempotency-Key | Are clients handling network errors properly? |
+| End-to-end journey latency from discovery to completion | Does hypermedia add unacceptable round-trip overhead? |
 
-Không ghi raw bearer token, toàn bộ URL chứa thông tin nhạy cảm hoặc dữ liệu cá nhân vào log chỉ để phân tích discovery. Gắn correlation ID, resource type, rel và client version ở mức an toàn, cân đối với yêu cầu riêng tư.
+Never log raw bearer tokens, full URLs holding sensitive data, or PII purely for discovery analytics. Attach correlation IDs, resource types, rels, and client versions safely per privacy policies.
 
-### 18.1. Đánh đổi hiệu năng
+### 18.1. Performance Trade-Offs
 
-Hypermedia có thể tạo thêm lượt GET nếu client phải tải entry point và từng representation mới biết hành động. Có thể giảm chi phí bằng:
+Hypermedia can add GET round-trips if clients fetch entry points and each representation before acting. Mitigate overhead via:
 
-- `_embedded` có chọn lọc để giảm yêu cầu GET chi tiết cho từng item.
-- Cache hợp lý cho tài nguyên công khai và link ổn định.
-- Cho phép client tiếp tục từ URI đã được cấp trước đó khi còn hiệu lực, thay vì bắt đầu lại entry point cho mọi thao tác.
-- Trả representation mới và link ngay trong phản hồi POST thành công.
-- Giới hạn depth/size của đồ thị để tránh N+1 network round trips.
+- Selective `_embedded` resources to avoid per-item detail GETs.
+- Sensible caching for public resources and stable links.
+- Allowing clients to resume from previously issued URIs while valid, rather than restarting from `/entry` on every single step.
+- Returning updated representations and links directly inside successful POST responses.
+- Bounding graph depth/size to avoid N+1 network round-trips.
 
-Không nên nhúng toàn bộ collection hoặc mọi quan hệ vào một response khổng lồ. Lựa chọn embedding dựa vào use case, số lượng item, quyền và ngân sách tải. Đo p95 end-to-end thay vì chỉ đo một endpoint riêng lẻ.
+Avoid embedding entire collections or every relation into massive payloads. Base embedding choices on use cases, item counts, permissions, and bandwidth budgets. Measure end-to-end p95 latency rather than single-endpoint latency in isolation.
 
-## 19. Kiểm thử hợp đồng hypermedia
+## 19. Testing Hypermedia Contracts
 
-Các bài kiểm thử phải chứng minh hai thứ: **server phát link đúng với trạng thái/quyền** và **client sử dụng link thay vì dự đoán route**.
+Tests must prove two things: **the server emits links matching state and permissions**, and **the client follows links instead of guessing routes**.
 
-### 19.1. Ma trận kiểm thử server
+### 19.1. Server Test Matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| GET entry point có quyền đọc đơn | `200`, HAL hợp lệ, có rel `orders` và `profile` |
-| GET entry point có quyền tạo đơn | Có rel `create-order` |
-| GET entry point không có quyền tạo | Không quảng bá `create-order`; POST vẫn phải tự từ chối |
-| GET collection có thêm trang | Có rel `next` với URI cursor hợp lệ |
-| GET collection trang cuối | Không có `next` sai hoặc link dẫn tới vòng lặp |
-| GET item ở `PENDING_PAYMENT` | Có link/affordance được phép theo policy |
-| GET item ở `SHIPPED` | Không quảng bá hành động hủy trực tiếp nếu nghiệp vụ cấm; có tracking khi được phép |
-| Token quyền đọc bị thu hồi | GET item hoặc action bị từ chối, dù client có link cũ |
-| POST tạo đơn thành công | `201` + Location + `self` khớp resource mới |
-| POST tạo report nền | `202` + URI operation theo hợp đồng |
-| GET operation thành công | Có link result hoặc `303 Location` đúng |
-| Resource/target chuyển sang route mới | Rel và semantics giữ nguyên; client follow link mới được |
-| Link URI tương đối | Client resolve đúng theo URI nguồn |
-| Content negotiation khác media type | `Content-Type` và body khớp định dạng được chọn hoặc báo lỗi phù hợp |
-| ETag cũ sau khi trạng thái đổi | Không trả nhầm `304` khiến client giữ action lỗi thời |
-| `Link` header đồng thời với `_links` body | Cùng rel/target theo chính sách nhất quán |
+| GET entry point with order-read permission | `200`, valid HAL, includes `orders` and `profile` rels |
+| GET entry point with order-create permission | Includes `create-order` rel |
+| GET entry point without create permission | Omits `create-order`; POST still rejects unauthorized calls |
+| GET collection with more pages | Includes `next` rel with valid cursor URI |
+| GET collection final page | No erroneous `next` or cyclic link |
+| GET item in `PENDING_PAYMENT` | Includes policy-permitted links/affordances |
+| GET item in `SHIPPED` | Omits direct cancellation if disallowed; includes tracking when allowed |
+| Read permission revoked | Item GET or action rejected even with saved old link |
+| POST create order succeeds | `201` + Location + `self` matching new resource |
+| POST background report | `202` + operation URI per contract |
+| GET completed operation | Valid `result` link or `303 Location` |
+| Resource/target moved to new route | Rel and semantics preserved; clients follow new link seamlessly |
+| Relative URI links | Clients resolve accurately against source URI |
+| Content negotiation across media types | `Content-Type` and body match chosen format or return proper error |
+| Stale ETag after state transition | Never wrongly returns `304` keeping outdated actions |
+| `Link` header alongside body `_links` | Consistent rels/targets per policy |
 
-### 19.2. Kiểm thử client, bao gồm trường hợp liên kết độc hại
+### 19.2. Client Tests, Including Malicious Links
 
-| Tình huống | Kỳ vọng client |
+| Scenario | Client Expectation |
 |---|---|
-| Không có rel tùy chọn | Ẩn/tắt tính năng, không đoán URL |
-| Có rel mới chưa biết | Bỏ qua an toàn, không tự thực thi action |
-| Có nhiều link cùng rel | Chọn theo media type/profile đã hỗ trợ |
-| Link `templated` không hỗ trợ | Báo tính năng không hỗ trợ hoặc dùng thư viện expansion đúng |
-| Target là `https://api.example.test/v2/orders` | Theo link, không nối `/v1` cũ |
-| Target là `http://127.0.0.1/...` | Không tự gọi theo chính sách tin cậy |
-| Target là host ngoài với bearer token API | Không tự chuyển token sang host lạ |
-| Redirect nhiều bước/vòng lặp | Có giới hạn và kiểm tra đích ở từng bước |
-| Response `401/403` | Xử lý xác thực/quyền, không gọi lặp vô hạn |
-| Action POST trả `409` vì trạng thái đổi | Tải lại representation và hiển thị lỗi |
-| POST mất phản hồi | Retry theo idempotency contract, không tạo tác động trùng |
-| Link `next` có cursor hết hạn | Xử lý lỗi và bắt đầu lại truy vấn khi phù hợp |
+| Optional rel missing | Hide/disable feature, never guess URL |
+| Unknown new rel present | Ignore safely, never auto-execute action |
+| Multiple links under one rel | Select by supported media type/profile |
+| Unsupported `templated` link | Report unsupported feature or expand with compliant library |
+| Target is `https://api.example.test/v2/orders` | Follow link without prepending old `/v1` |
+| Target is `http://127.0.0.1/...` | Reject per trust policy |
+| Target is external host while holding API bearer token | Never forward token to untrusted host |
+| Multi-hop redirects / loops | Bounded hops and target validation at every step |
+| `401/403` response | Handle auth/permission failure without infinite retries |
+| POST action returns `409` due to state change | Reload representation and surface error |
+| POST response lost | Retry per idempotency contract without duplicate side effects |
+| `next` link with expired cursor | Handle error and restart query where appropriate |
 
-### 19.3. MockMvc minh họa affordance có điều kiện
+### 19.3. MockMvc Illustrating Conditional Affordances
 
 ~~~java
-// Các assertion minh họa: cần cấu hình @WebMvcTest, Spring
-// Security, mock use case/authorization và dữ liệu trả về.
+// Illustrative assertions: requires @WebMvcTest, Spring Security,
+// mocked use cases/authorization, and test fixtures.
 
 mockMvc.perform(get("/entry")
         .accept("application/hal+json"))
@@ -1269,24 +1269,24 @@ mockMvc.perform(get("/v1/orders/ord_917")
     ).doesNotExist());
 ~~~
 
-Các đoạn trên là **assertion**, chưa phải test class tự chạy. Cần mock `OrderReadUseCase`, `OrderAuthorization`, danh tính và chính sách trạng thái phù hợp. Ngoài kiểm tra link có/không, test POST action thật với trạng thái đã đổi và truy cập sai tenant để xác nhận backend không dựa vào việc ẩn link.
+These are **assertions**, not a standalone runnable test class. Mock `OrderReadUseCase`, `OrderAuthorization`, caller identities, and state rules properly. Beyond link presence/absence, test real action POSTs after state changes and cross-tenant attempts to confirm the backend never relies on link hiding.
 
-### 19.4. Phép thử quan trọng nhất: đổi đường dẫn mà không sửa client
+### 19.4. The Most Important Test: Changing Paths Without Editing the Client
 
-Một integration/consumer test nên:
+An integration/consumer test should:
 
-1. Cho client chỉ cấu hình `https://api.example.test/entry` và các rel đã tài liệu hóa.
-2. Server A trả relation `orders` với target `/v1/orders`.
-3. Server B giữ semantics và media type, nhưng trả target `/v2/customer-purchases`; item `self` cũng đổi.
-4. Chạy cùng binary client, xác minh nó vẫn đọc danh sách và chi tiết thành công.
-5. Đổi target của action request-cancellation theo cùng relation; client vẫn gọi đúng action theo method/schema đã biết.
-6. Đo phản hồi khi liên kết cũ hết hạn, link không còn xuất hiện hoặc target bị chặn bởi origin policy.
+1. Configure the client with only `https://api.example.test/entry` and documented rels.
+2. Server A returns rel `orders` pointing to `/v1/orders`.
+3. Server B preserves semantics and media type, returning target `/v2/customer-purchases` with updated item `self` links.
+4. Run the exact same client binary and verify it still reads lists and details cleanly.
+5. Move the `request-cancellation` target under the same relation; verify the client invokes it via documented method/schema.
+6. Verify handling when old links expire, vanish, or get blocked by origin policy.
 
-Nếu test thất bại vì client đang ghép `"/orders/" + id` ở đâu đó, đó là dấu hiệu coupling cụ thể cần sửa. Đây là bằng chứng thực tế về lợi ích hypermedia hơn là chỉ kiểm tra JSON có `_links`.
+If the test fails because the client assembled `"/orders/" + id` somewhere, you have pinpointed real coupling to fix. This demonstrates hypermedia's actual benefit far better than checking whether JSON contains `_links`.
 
-## 20. Bài thực hành: tái cấu trúc client quản lý đơn hàng
+## 20. Practice Exercise: Refactoring an Order Management Client
 
-**Bối cảnh:** Nhóm mobile đang sử dụng ba route ghi cứng:
+**Context:** the mobile team currently hardcodes three routes:
 
 ~~~text
 GET  /v1/orders
@@ -1294,7 +1294,7 @@ GET  /v1/orders/{id}
 POST /v1/orders/{id}/cancel
 ~~~
 
-Đội backend chuẩn bị đổi cấu trúc:
+The backend team plans to restructure routes:
 
 ~~~text
 GET  /v2/customer-purchases
@@ -1302,24 +1302,24 @@ GET  /v2/customer-purchases/{publicId}
 POST /v2/cancellation-requests
 ~~~
 
-Đường dẫn mới chỉ là ví dụ; chưa khẳng định việc đổi route là cần thiết. API còn bổ sung workflow hủy bất đồng bộ và có thể trả `202` cùng URI monitor. Những đơn đã giao không được phép hủy trực tiếp; tenant khác không được phép xem hoặc hủy.
+New paths are illustrative; we are not assuming changing routes is mandatory. The API also introduces an asynchronous cancellation workflow returning `202` with a monitor URI. Shipped orders cannot be cancelled directly; other tenants must neither view nor cancel orders.
 
-### 20.1. Nhiệm vụ
+### 20.1. Tasks
 
-1. **Thiết kế entry point** HAL có ít nhất `self`, rel `orders`, `create-order` và `profile`.
-2. **Thiết kế collection** với hai item, `_embedded`, `self` của item và `next` cho phân trang cursor.
-3. **Thiết kế hai representation**: đơn `PENDING_PAYMENT` được phép yêu cầu hủy; đơn `SHIPPED` không có affordance hủy trực tiếp.
-4. **Chọn một cách mô tả action**: HAL + profile relation hoặc Siren action có method/fields; giải thích ưu/nhược điểm.
-5. **Viết mã giả client** chỉ biết entry point và các rel, không ghép URL từ `id` hoặc `version`.
-6. **Viết flow HTTP cho hủy bất đồng bộ**: response `202 Accepted`, `Location` trỏ operation, client theo dõi, kết quả `SUCCEEDED/FAILED`.
-7. **Thiết kế quyền**: role, owner, token audience, chống gọi URI hủy cũ khi trạng thái đã thay đổi và chống giả mạo link tới host ngoài.
-8. **Thêm OpenAPI rút gọn** cho entry point, resource đơn và endpoint hủy; thể hiện `201/202/409` khi phù hợp, media type và response errors.
-9. **Lập ít nhất 10 phép thử**: rel đúng/thiếu, đổi route, trạng thái khác nhau, cross-tenant, URI tương đối, link độc hại, redirect, cache stale, retry/idempotency, pagination.
-10. **Viết ADR ngắn** nêu quyết định hypermedia, độ phức tạp client, lợi ích thay đổi URI và cách đo thành công sau rollout.
+1. **Design the HAL entry point** with at least `self`, `orders`, `create-order`, and `profile`.
+2. **Design the collection** with two items, `_embedded`, item `self` links, and `next` for cursor pagination.
+3. **Design two representations:** a `PENDING_PAYMENT` order eligible for cancellation request, and a `SHIPPED` order omitting direct cancellation affordance.
+4. **Choose an action description approach:** HAL + relation profile or Siren actions with method/fields; explain trade-offs.
+5. **Write client pseudocode** knowing only the entry point and rels, without assembling URLs from `id` or `version`.
+6. **Write the HTTP flow for async cancellation:** `202 Accepted` response, `Location` to operation, client polling, `SUCCEEDED/FAILED` outcome.
+7. **Design authorization:** roles, owner, token audience, blocking calls to stale cancel URIs after state changes, and preventing forged cross-host links.
+8. **Add concise OpenAPI** for entry point, order resource, and cancel endpoint showing `201/202/409`, media types, and error responses.
+9. **List at least 10 tests:** valid/missing rels, route change, state differences, cross-tenant, relative URIs, malicious links, redirects, stale cache, retry/idempotency, pagination.
+10. **Write a short ADR** stating the hypermedia decision, client complexity, URI-evolution benefits, and post-rollout success metrics.
 
-### 20.2. Gợi ý đáp án
+### 20.2. Suggested Solution
 
-Entry point mẫu:
+Sample entry point:
 
 ~~~json
 {
@@ -1337,7 +1337,7 @@ Entry point mẫu:
 }
 ~~~
 
-Đơn được phép hủy có relation:
+Order eligible for cancellation carries the relation:
 
 ~~~json
 {
@@ -1355,7 +1355,7 @@ Entry point mẫu:
 }
 ~~~
 
-Vì target `/v2/cancellation-requests` không chứa order ID, **hợp đồng action** phải quy định request body có `orderId` hoặc một link/token ngữ cảnh được bảo vệ theo thiết kế. Ví dụ:
+Because `/v2/cancellation-requests` contains no order ID, the **action contract** must specify passing `orderId` in the request body or a protected context token/link. Example:
 
 ~~~http
 POST /v2/cancellation-requests HTTP/1.1
@@ -1370,7 +1370,7 @@ Content-Type: application/json
 }
 ~~~
 
-Và khi tiếp nhận nền:
+And when accepted for background processing:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -1386,79 +1386,79 @@ Content-Type: application/hal+json
 }
 ~~~
 
-Client có thể theo `Location` hoặc rel monitor để đọc kết quả. **Đừng tin `orderId` trong body là bằng chứng có quyền hủy**: backend phải kiểm tra user, tenant, trạng thái và idempotency. Trong trường hợp hành động trả resource yêu cầu hủy đồng bộ, `201` với Location của cancellation resource cũng có thể phù hợp; phải chọn theo những gì đã hoàn tất.
+The client follows `Location` or the monitor rel to poll the result. **Never trust `orderId` in the body as proof of cancellation permission**: the backend must check user, tenant, state, and idempotency. If the action synchronously creates a cancellation-request resource, `201` with Location to that resource fits; align status code with what actually completed.
 
-### 20.3. Thang đánh giá gợi ý
+### 20.3. Suggested Grading Rubric
 
-| Tiêu chí | Điểm |
+| Criterion | Points |
 |---|---:|
-| Entry point và relation có ngữ nghĩa ổn định | 20 |
-| Representation collection/item và navigation | 15 |
-| Action theo trạng thái và phân quyền | 20 |
-| Client không ghép URI, xử lý link/redirect an toàn | 20 |
-| HTTP/OpenAPI và idempotency/async đúng | 15 |
-| Kiểm thử đổi route, bảo mật và cache | 10 |
-| **Tổng** | **100** |
+| Entry point and relations with stable semantics | 20 |
+| Collection/item representations and navigation | 15 |
+| State- and permission-driven actions | 20 |
+| Client avoids URI assembly, handles links/redirects safely | 20 |
+| Proper HTTP/OpenAPI and idempotency/async flow | 15 |
+| Route-change, security, and cache testing | 10 |
+| **Total** | **100** |
 
-Một bài có nhiều `_links` nhưng client vẫn gọi `/v1/orders/{id}/cancel` từ chuỗi tự nối chưa đạt mục tiêu. Ngược lại, một hệ thống nhỏ chỉ dùng entry point, `self`, `next` và một vài relation trọng yếu vẫn có giá trị nếu chứng minh được client tách khỏi path nội bộ.
+A submission loaded with `_links` where the client still builds `/v1/orders/{id}/cancel` fails the goal. Conversely, a lean design using entry point, `self`, `next`, and a few core relations succeeds if it proves clients stay decoupled from internal paths.
 
-## 21. Phản mẫu và cách sửa
+## 21. Anti-Patterns and Fixes
 
-| Phản mẫu | Hệ quả | Cách sửa |
+| Anti-Pattern | Consequence | Fix |
 |---|---|---|
-| Client chỉ đọc `id` rồi tự nối URL | Phụ thuộc cấu trúc route, khó đổi version/path | Theo `self` và relation được công bố |
-| Dùng rel như chính tên endpoint `/v1/cancelOrder` | Relation thay đổi khi đổi route, mất tính ổn định | Định nghĩa rel theo **nghĩa nghiệp vụ**, target do server quyết |
-| Có `_links` nhưng không tài liệu hóa relation | Client không biết method/schema hoặc tác động | Profile/rel documentation, OpenAPI và ví dụ |
-| Cho mọi action link nhưng không xét trạng thái | UI đề nghị thao tác vô nghĩa | Chỉ quảng bá affordance phù hợp theo domain/policy |
-| Chỉ ẩn link để bảo vệ endpoint | Client vẫn có thể gọi URI cũ | Authn/authz và state validation ở endpoint |
-| Coi HAL link là lệnh POST đầy đủ | Thiếu method, payload và giới hạn | Dùng tài liệu rel hoặc action-capable media type |
-| Coi `Location` và `Link` là một | Client nhầm resource mới với quan hệ điều hướng | Dùng mỗi header theo semantics HTTP |
-| Dùng raw string replace cho URI Template | Sai encoding, lỗi query và injection | Dùng thư viện RFC 6570, validate biến |
-| Theo link tới mọi host, luôn gửi Authorization | Lộ token, nguy cơ SSRF/open redirect | Origin policy, audience/token scope, redirect checks |
-| Cache link lâu hơn trạng thái domain | Client thấy action cũ, request thất bại | TTL/ETag phù hợp, refresh và xử lý `409` |
-| Cứ GET entry point lại trước mọi request | Tăng độ trễ và tải không cần thiết | Cache hợp lý theo quyền, theo link còn hiệu lực |
-| Đổi nghĩa relation cũ mà không version | Client làm sai hành trình dù URI khám phá được | Giữ semantics, thêm rel mới hoặc migration contract |
-| Thêm OpenAPI `links` rồi tưởng runtime có HAL | Runtime JSON vẫn thiếu `_links` | Render link trong response và test |
-| Dùng `GET` để thực hiện hủy/thanh toán | Vi phạm tính safe của GET, rủi ro prefetch/cache | Dùng method/hành động đúng semantics |
+| Client reads `id` and concatenates URLs | Coupled to route layout, hard to change versions/paths | Follow `self` and published relations |
+| Naming rels after endpoint paths like `/v1/cancelOrder` | Rel changes whenever routes move, losing stability | Define rels by **business meaning**; server picks targets |
+| Emitting `_links` without relation docs | Clients do not know methods, schemas, or side effects | Publish profile/rel docs, OpenAPI, and examples |
+| Emitting all action links ignoring state | UI prompts invalid actions | Advertise affordances strictly per domain/policy |
+| Relying solely on link hiding to protect endpoints | Callers still hit old URIs directly | Enforce authn/authz and state checks at endpoints |
+| Treating HAL links as complete POST commands | Missing methods, payloads, and constraints | Use rel docs or action-capable media types |
+| Conflating `Location` and `Link` | Clients confuse created resources with nav links | Use each header per HTTP semantics |
+| Raw string replace on URI Templates | Broken encoding, malformed queries, injection | Use RFC 6570 libraries and validate inputs |
+| Following links to any host forwarding Authorization | Token leaks, SSRF/open redirect risks | Enforce origin policy, token audiences, redirect checks |
+| Caching links longer than domain state | Stale UI actions cause failed requests | Appropriate TTL/ETag, refresh, handle `409` |
+| Re-GETting `/entry` before every single request | Needless latency and server load | Cache reasonably per permissions; follow still-valid links |
+| Changing old relation semantics without versioning | Clients follow links and trigger wrong behavior | Preserve semantics; add new rels or version contracts |
+| Adding OpenAPI `links` thinking runtime gets HAL | Runtime JSON still lacks `_links` | Emit links in runtime responses and test them |
+| Using `GET` for cancellation/payment | Violates GET safety; prefetch/crawler hazards | Use proper methods/actions matching HTTP semantics |
 
-## 22. Checklist trước khi đưa hypermedia API vào production
+## 22. Pre-Production Checklist for Hypermedia APIs
 
-### Điểm vào và relation
+### Entry Point and Relations
 
-- [ ] Có URI bootstrap ổn định, được cấu hình rõ theo môi trường.
-- [ ] Representation entry point có media type đúng và các relation cấp cao.
-- [ ] Quan hệ chuẩn và quan hệ nghiệp vụ custom được phân biệt, tài liệu hóa.
-- [ ] Rel nghiệp vụ có semantics, method, payload, status và xử lý lỗi rõ ràng.
-- [ ] Client không dựa trên phép nối route từ ID hoặc version nội bộ.
+- [ ] Stable bootstrap URI exists, configured cleanly per environment.
+- [ ] Entry point representation uses proper media type and top-level relations.
+- [ ] Standard relations and custom domain rels are distinguished and documented.
+- [ ] Business rels document semantics, methods, payloads, statuses, and error handling.
+- [ ] Clients do not concatenate routes from IDs or internal versions.
 
-### Navigation và action
+### Navigation and Actions
 
-- [ ] Collection có `self`, `next`/`prev` khi phù hợp, item có link riêng.
-- [ ] URI Template được expand/encode đúng và kiểm tra biến, filter, limit.
-- [ ] Action chỉ được quảng bá theo trạng thái và quyền tại thời điểm tạo representation.
-- [ ] Backend vẫn xác thực, phân quyền và kiểm tra trạng thái khi action được gọi.
-- [ ] `201 Location`, `202 monitor`, `303 Location` và `Link` được dùng theo ngữ nghĩa.
-- [ ] Client xử lý thiếu rel, rel chưa biết, nhiều target và link hết hạn.
+- [ ] Collections provide `self` and `next`/`prev` where suited; items include links.
+- [ ] URI Templates are expanded/encoded accurately with validated variables, filters, and limits.
+- [ ] Actions are advertised strictly by state and permissions at representation build time.
+- [ ] Backend still authenticates, authorizes, and validates state when actions are invoked.
+- [ ] `201 Location`, `202 monitor`, `303 Location`, and `Link` follow HTTP semantics.
+- [ ] Clients tolerate missing rels, unknown rels, multi-targets, and expired links.
 
-### Bảo mật và hiệu năng
+### Security and Performance
 
-- [ ] Có chính sách scheme/origin/host, kiểm tra redirect và chống SSRF nếu server fetch URL.
-- [ ] Không tự gửi bearer token sang origin ngoài hoặc target không phù hợp audience.
-- [ ] URI/cursor không chứa secret, dữ liệu nhạy cảm hoặc ID thiếu bảo vệ phân quyền.
-- [ ] Cache, ETag và TTL được thiết kế theo quyền và thay đổi của affordance.
-- [ ] Có giới hạn link count, depth, payload, request rate và timeout.
-- [ ] Không dùng hypermedia để mở rộng tùy ý quyền query hoặc thực hiện side effect bằng GET.
+- [ ] Scheme/origin/host policies, redirect checks, and SSRF defenses exist if servers fetch URLs.
+- [ ] Bearer tokens are never sent to external origins or mismatched audiences.
+- [ ] URIs/cursors carry no secrets, sensitive data, or unprotected IDs.
+- [ ] Caching, ETag, and TTL account for permissions and changing affordances.
+- [ ] Link counts, depth, payloads, request rates, and timeouts are bounded.
+- [ ] Hypermedia never allows unbounded query access or side effects via GET.
 
-### Hợp đồng và vận hành
+### Contracts and Operations
 
-- [ ] OpenAPI, profile/relation docs và representation runtime không mâu thuẫn.
-- [ ] Có test trạng thái, quyền, pagination, response code và redirect.
-- [ ] Có test đổi URI mà không sửa code client.
-- [ ] Có telemetry về lỗi route cũ, client version, action conflict và chi phí discovery.
-- [ ] Có chính sách versioning cho media type/rel semantics và migration cho client cũ.
+- [ ] OpenAPI, profile/relation docs, and runtime representations align.
+- [ ] Tests cover states, permissions, pagination, status codes, and redirects.
+- [ ] Tests verify URI changes require zero client code edits.
+- [ ] Telemetry tracks old-route errors, client versions, action conflicts, and discovery overhead.
+- [ ] Versioning policies cover media types/rel semantics and legacy client migrations.
 
-## 23. Ghi nhớ
+## 23. Takeaways
 
-**Khám phá API từ điểm vào** giúp client tìm những tài nguyên và hành động kế tiếp qua **link relation**, thay vì đoán đường dẫn rồi tự nối chuỗi từ ID. Entry point là điểm bootstrap, `self` và `next` giúp điều hướng, relation nghiệp vụ truyền tải mục đích, còn action affordance và profile cho biết phương thức, payload và điều kiện cần thực hiện.
+**Discovering APIs from an entry point** lets clients locate follow-up resources and actions via **link relations**, instead of guessing paths and assembling strings from IDs. The entry point bootstraps discovery, `self` and `next` handle navigation, business relations convey intent, and action affordances/profiles specify methods, payloads, and preconditions.
 
-Hypermedia đem lại **tính linh hoạt của cấu trúc URI**, nhưng không tự thay thế HTTP semantics, tài liệu hợp đồng, idempotency hay phân quyền. Một API tốt cần vừa phát liên kết có ý nghĩa ở runtime, vừa kiểm tra quyền/trạng thái khi thực thi, giới hạn việc theo link và xử lý đúng cache/redirect. Cách xác nhận giá trị thực tế nhất là **thay đổi route ở server mà giữ nguyên client dùng relation**, sau đó kiểm thử toàn bộ hành trình nghiệp vụ vẫn hoạt động đúng.
+Hypermedia delivers **flexibility in URI structure**, without replacing HTTP semantics, contract docs, idempotency, or authorization. Sound APIs combine meaningful runtime links with execution-time permission/state checks, bounded link traversal, and accurate caching/redirect rules. The definitive proof of value is **changing routes on the server while keeping relation-driven clients untouched**, and verifying the entire business journey continues to pass.

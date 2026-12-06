@@ -1,18 +1,18 @@
-# Bảo toàn thời hạn xử lý, danh tính và mã tương quan qua các giao thức
+# Preserving Deadlines, Identity, and Correlation IDs Across Protocols
 
-Một request trong hệ thống phân tán có thể đi từ trình duyệt tới API gateway, qua HTTP tới một service, tiếp tục qua RSocket tới service khác rồi phát một message lên broker. Mỗi chặng có giao thức, scheduler và cơ chế xác thực riêng. Nếu chỉ giữ ngữ cảnh trong biến cục bộ, một phần thông tin quan trọng có thể biến mất khi request đi qua ranh giới đó.
+A request in a distributed system may travel from a browser to an API gateway, over HTTP to one service, onward via RSocket to another service, and then emit a message onto a broker. Each leg has its own protocol, scheduler, and authentication mechanism. If context is kept only in local variables, critical information can disappear when the request crosses those boundaries.
 
-Ba loại ngữ cảnh cần được bảo toàn có mục đích khác nhau:
+The three types of context that must be preserved serve distinct purposes:
 
-- **Deadline:** thời điểm muộn nhất mà toàn bộ công việc còn có ý nghĩa. Mỗi service phải dùng phần thời gian còn lại, không tự cấp lại toàn bộ timeout.
-- **Identity:** người dùng hoặc service đang thực hiện hành động, cùng quyền được ủy quyền. Danh tính phải được xác thực và giữ đúng chủ thể qua từng hop.
-- **Correlation và trace context:** thông tin liên kết log, span và sự kiện của cùng một luồng xử lý. Correlation ID phục vụ truy vết nghiệp vụ; trace context phục vụ distributed tracing.
+- **Deadline:** the latest point in time when the overall work is still meaningful. Each service must use the remaining time budget rather than granting itself a full fresh timeout.
+- **Identity:** the user or service performing the action, along with delegated permissions. Identity must be authenticated and preserve the true principal across every hop.
+- **Correlation and trace context:** information linking logs, spans, and events belonging to the same processing flow. Correlation ID supports business traceability; trace context supports distributed tracing.
 
-Reactor Context giúp giữ ngữ cảnh trong một pipeline reactive tại một tiến trình. Khi gọi HTTP, RSocket hoặc message broker, ứng dụng phải ánh xạ các giá trị cần truyền sang header, metadata hoặc message envelope của giao thức đích, rồi khôi phục chúng ở phía nhận.
+Reactor Context preserves context within a reactive pipeline inside a single process. When calling HTTP, RSocket, or a message broker, the application must map propagated values into the target protocol's headers, metadata, or message envelope, and then restore them on the receiving side.
 
-## 1. Nhìn request như một luồng đi qua nhiều giao thức
+## 1. Viewing a Request as a Flow Across Multiple Protocols
 
-Ví dụ một người dùng tạo lệnh chuyển tiền. API gateway nhận HTTP request, gọi Account Service qua RSocket để kiểm tra số dư, sau đó gửi yêu cầu xử lý tới Payment Service qua message broker.
+Consider a user initiating a funds transfer. The API gateway receives an HTTP request, calls Account Service via RSocket to check balances, and sends a processing request to Payment Service via a message broker.
 
 ~~~mermaid
 flowchart LR
@@ -20,37 +20,37 @@ flowchart LR
     G -->|RSocket metadata| A[Account Service]
     A -->|Message headers / envelope| B[Message broker]
     B --> P[Payment Service]
-    G -.->|Một deadline end-to-end| D[Deadline]
-    G -.->|Một chủ thể được ủy quyền| I[Identity]
-    G -.->|Một trace liên tục| T[Trace context]
+    G -.->|One end-to-end deadline| D[Deadline]
+    G -.->|One delegated principal| I[Identity]
+    G -.->|One continuous trace| T[Trace context]
 ~~~
 
-Ở mỗi ranh giới, hệ thống cần trả lời ba câu hỏi:
+At every boundary, the system must answer three questions:
 
-1. Request còn bao nhiêu thời gian trước deadline?
-2. Ai là chủ thể thực hiện hành động và service hiện tại được phép làm gì thay mặt họ?
-3. Làm sao nối log và trace của chặng hiện tại với các chặng trước?
+1. How much time remains before the request's deadline?
+2. Who is the principal performing the action, and what is the current service allowed to do on their behalf?
+3. How do we connect logs and traces of the current hop with previous hops?
 
-Nếu không có hợp đồng truyền ngữ cảnh, mỗi service có thể tự tạo timeout mới, dùng nhầm service account làm người dùng cuối hoặc tạo correlation ID khác. Khi đó request không còn một giới hạn thời gian, một danh tính và một trace thống nhất.
+Without a context propagation contract, each service might invent a new timeout, substitute a service account for the end user, or generate a different correlation ID. The request then loses a unified time bound, identity, and trace.
 
-## 2. Deadline end-to-end khác timeout của từng hop
+## 2. End-to-End Deadline vs. Per-Hop Timeout
 
-Timeout của một lời gọi là giới hạn thời gian cho riêng lời gọi đó. Deadline là mốc kết thúc chung của toàn request. Ví dụ request có deadline sau 2 giây; gateway dùng 300 ms, service A dùng 500 ms, service B dùng 700 ms. Service B chỉ còn khoảng 500 ms, không được bắt đầu một timeout 2 giây mới.
+A call timeout limits that single call. A deadline is the shared finish line for the whole request. Suppose a request has a 2-second deadline; the gateway uses 300 ms, service A uses 500 ms, and service B uses 700 ms. Service B has only about 500 ms left and must not start a fresh 2-second timeout.
 
-| Khái niệm | Phạm vi | Ví dụ |
+| Concept | Scope | Example |
 |---|---|---|
-| End-to-end deadline | Toàn bộ request qua nhiều service | Hoàn tất trước 14:30:02 UTC |
-| Per-hop timeout | Một lời gọi HTTP/RSocket cụ thể | Chờ Account Service tối đa 400 ms |
-| Local execution timeout | Một thao tác trong service | Query database tối đa 150 ms |
-| Queue expiration | Thời điểm message không còn được xử lý | Bỏ message đã quá hạn khi consumer nhận |
+| End-to-end deadline | Entire request across services | Must finish before 14:30:02 UTC |
+| Per-hop timeout | One specific HTTP/RSocket call | Wait at most 400 ms for Account Service |
+| Local execution timeout | One operation inside a service | Database query capped at 150 ms |
+| Queue expiration | Point when a message is no longer processed | Discard expired message when consumer reads it |
 
-Deadline nên được truyền dưới dạng thời điểm tuyệt đối có múi giờ UTC hoặc một hợp đồng timeout budget được định nghĩa rõ. Khi nhận deadline tuyệt đối, service tính thời gian còn lại từ đồng hồ của chính nó, sau đó dùng thời lượng đó làm timeout cục bộ.
+A deadline should be transmitted as an absolute UTC timestamp or a well-defined timeout budget contract. Upon receiving an absolute deadline, a service computes remaining time against its own clock and uses that duration as its local timeout.
 
-Không serialize giá trị System.nanoTime() sang service khác. Đây là đồng hồ monotonic chỉ có ý nghĩa trong tiến trình hiện tại. Dùng nó để đo elapsed time tại một máy; dùng Instant/epoch deadline hoặc một timeout budget theo giao thức để trao đổi giữa các máy.
+Never serialize `System.nanoTime()` to another service. It is a monotonic clock meaningful only inside the current process. Use it to measure elapsed time on one machine; use Instant/epoch deadlines or a protocol timeout budget for cross-machine communication.
 
-## 3. Tạo deadline ở ingress và tính phần thời gian còn lại
+## 3. Creating the Deadline at Ingress and Computing Remaining Time
 
-Gateway là nơi phù hợp để đặt deadline nếu client không cung cấp một deadline đáng tin cậy. Nếu nhận deadline từ client, cần kiểm tra định dạng, giới hạn tối đa và chính sách clock skew. Không cho phép client yêu cầu thời gian vô hạn.
+The gateway is the right place to assign a deadline if the client does not supply a trustworthy one. If accepting a deadline from the client, validate format, maximum cap, and clock skew policy. Never allow clients to request infinite time.
 
 ~~~java
 import java.time.Clock;
@@ -69,7 +69,7 @@ public record RequestDeadline(Instant expiresAt) {
 }
 ~~~
 
-Các key dùng trong ví dụ có thể được khai báo tập trung:
+Keys used in the example can be declared centrally:
 
 ~~~java
 public final class ContextKeys {
@@ -82,7 +82,7 @@ public final class ContextKeys {
 }
 ~~~
 
-Gateway có thể áp dụng thời hạn mặc định và giới hạn thời hạn do client yêu cầu:
+The gateway can apply a default deadline and cap client-requested deadlines:
 
 ~~~java
 Instant now = clock.instant();
@@ -97,9 +97,9 @@ Instant deadline = requestedDeadline
 RequestDeadline requestDeadline = new RequestDeadline(deadline);
 ~~~
 
-requestedDeadline là giá trị đã được parse và kiểm tra từ request. Nếu client gửi deadline đã hết hạn, gateway nên từ chối sớm hoặc trả lỗi deadline exceeded theo hợp đồng API.
+requestedDeadline is already parsed and validated from the request. If the client sends an already-expired deadline, the gateway should reject early or return a deadline-exceeded error per API contract.
 
-Ở mỗi service, tính lại thời gian còn lại ngay trước khi gọi dependency:
+In each service, recompute remaining time right before calling a dependency:
 
 ~~~java
 Duration remaining = requestDeadline.remaining(clock);
@@ -112,7 +112,7 @@ return downstreamCall()
     .timeout(remaining);
 ~~~
 
-Reactor timeout dùng một thời lượng tương đối cho subscription hiện tại. Thời gian chờ thực tế được đo bởi scheduler/clock nội bộ phù hợp; không cần truyền timestamp monotonic qua mạng. Nên tính remaining ngay lúc subscription chạy thay vì tính khi dựng publisher từ lâu trước đó.
+Reactor timeout uses a relative duration for the current subscription. Elapsed wait time is measured by the internal scheduler/clock; there is no need to send monotonic timestamps over the network. Compute remaining at subscription execution time rather than far earlier when constructing the publisher.
 
 ~~~java
 public Mono<AccountResult> checkAccount(String accountId) {
@@ -131,29 +131,29 @@ public Mono<AccountResult> checkAccount(String accountId) {
 }
 ~~~
 
-Nếu dependency có timeout riêng nhỏ hơn remaining, hãy dùng giới hạn nhỏ hơn. Timeout per-hop không được vượt quá thời gian còn lại của request.
+If a dependency has its own smaller timeout, use the smaller bound. A per-hop timeout must never exceed the remaining request time.
 
-## 4. Đồng hồ, clock skew và thời gian trên mạng
+## 4. Clocks, Clock Skew, and Time on the Network
 
-Deadline tuyệt đối giúp service phía sau biết mốc kết thúc chung, nhưng đồng hồ các máy có thể lệch nhau. Nếu đồng hồ consumer chậm hơn, consumer có thể nghĩ request còn thời gian dù deadline thực tế đã qua. Nếu đồng hồ nhanh hơn, request có thể bị dừng sớm.
+Absolute deadlines tell downstream services the shared finish time, yet clocks across machines can drift apart. If a consumer's clock lags behind, it may think the request still has time even after the true deadline passed. If its clock runs ahead, requests may terminate prematurely.
 
-Các nguyên tắc thực tế:
+Practical guidelines:
 
-- Đồng bộ đồng hồ máy chủ bằng NTP hoặc cơ chế thời gian chuẩn của nền tảng.
-- Chấp nhận sai lệch nhỏ theo một chính sách được định nghĩa; không cộng thêm một khoảng thời gian lớn tùy tiện.
-- Giới hạn deadline tối đa tại ingress và tại service nhận.
-- Tính thời lượng còn lại khi bắt đầu mỗi hop, không tái sử dụng timeout gốc.
-- Dùng monotonic clock cho phép đo thời gian đã trôi qua trong cùng tiến trình.
+- Synchronize server clocks via NTP or the platform's standard time service.
+- Tolerate minor skew under a defined policy; do not arbitrarily add large buffers.
+- Cap maximum deadlines at ingress and at receiving services.
+- Compute remaining duration at the start of each hop instead of reusing the original timeout.
+- Use a monotonic clock to measure elapsed time within the same process.
 
-Có thể truyền thêm timeout budget để các hệ thống có clock không đồng bộ trao đổi thời lượng tương đối. Tuy nhiên budget được gửi đi không tự trừ thời gian truyền trên mạng nếu receiver chỉ bắt đầu đếm khi nhận message. Vì vậy, nếu yêu cầu deadline nghiêm ngặt, dùng absolute deadline với đồng hồ được đồng bộ hoặc một giao thức deadline chuẩn đã xác định rõ cách tính và sai số.
+You may also pass a timeout budget so systems without synchronized clocks can exchange relative durations. However, a transmitted budget does not automatically subtract network transit time if the receiver only starts counting upon receipt. Therefore, for strict deadlines, use absolute deadlines with synchronized clocks or a standard deadline protocol whose calculation and error bounds are explicitly defined.
 
-Không nên tự cộng thêm network latency ước đoán ở mỗi hop nếu không có mô hình đo lường đáng tin cậy; điều đó có thể làm timeout bị trừ hai lần hoặc kéo dài sai deadline.
+Do not manually add guessed network latency at every hop without reliable measurement; doing so can double-subtract timeouts or distort deadlines.
 
-## 5. Truyền deadline qua HTTP
+## 5. Propagating Deadlines Over HTTP
 
-HTTP không định nghĩa một header deadline chung cho mọi ứng dụng. Các service nội bộ có thể thống nhất một header riêng, ví dụ X-Request-Deadline chứa timestamp ISO-8601 UTC. Nếu dùng gRPC, có thể dùng cơ chế deadline/timeout của gRPC thay vì tự tạo header HTTP.
+HTTP does not define a universal deadline header for all applications. Internal services can standardize on a dedicated header, such as X-Request-Deadline carrying an ISO-8601 UTC timestamp. If using gRPC, use gRPC's built-in deadline/timeout mechanism instead of inventing an HTTP header.
 
-Ví dụ WebClient đọc deadline từ Reactor Context, đưa nó vào header và đặt timeout theo phần thời gian còn lại:
+Example WebClient reading the deadline from Reactor Context, placing it into headers, and setting timeout to the remaining time:
 
 ~~~java
 import java.time.Duration;
@@ -187,15 +187,15 @@ public Mono<InventoryResult> checkInventory(
 }
 ~~~
 
-Trong ví dụ này, traceparent nên được inject bởi tracing instrumentation đang dùng thay vì tự tạo một giá trị tùy ý. X-Correlation-ID là header nội bộ của ứng dụng; nó không thay thế W3C Trace Context.
+In this example, traceparent should be injected by the active tracing instrumentation rather than manually forged. X-Correlation-ID is an internal application header; it does not replace W3C Trace Context.
 
-Service nhận HTTP request phải parse deadline, kiểm tra giá trị tối đa, rồi dựng lại RequestDeadline trong pipeline. Không tin header deadline đến từ Internet nếu chưa giới hạn và xác thực nguồn.
+An HTTP-receiving service must parse the deadline, validate maximum bounds, and rebuild RequestDeadline in its pipeline. Never trust deadline headers arriving from the Internet without bounding and authenticating their source.
 
-## 6. Truyền deadline và identity qua RSocket
+## 6. Propagating Deadlines and Identity Over RSocket
 
-RSocket mang dữ liệu ứng dụng trong payload và metadata. Có thể dùng composite metadata để gửi route, authentication metadata, deadline và correlation ID trong cùng request. Mỗi loại metadata cần MIME type và codec tương ứng được cấu hình ở cả hai phía.
+RSocket carries application data in payload and metadata. Composite metadata lets you send route, authentication metadata, deadline, and correlation ID in the same request. Each metadata entry requires a matching MIME type and codec configured on both sides.
 
-Ví dụ client Spring gửi deadline và correlation ID qua custom metadata, còn access token qua Bearer Authentication Metadata Extension:
+Example Spring client sending deadline and correlation ID as custom metadata, and the access token via the Bearer Authentication Metadata Extension:
 
 ~~~java
 import org.springframework.messaging.rsocket.RSocketRequester;
@@ -226,9 +226,9 @@ public Mono<OrderView> lookupOrder(
 }
 ~~~
 
-DEADLINE_MIME_TYPE và CORRELATION_MIME_TYPE là MIME type custom do ứng dụng định nghĩa và phải có metadata encoder/extractor tương ứng. AUTHENTICATION_MIME_TYPE phải dùng MIME type của RSocket Bearer Token Authentication mà Spring Security cấu hình. Không gộp token vào custom correlation metadata.
+DEADLINE_MIME_TYPE and CORRELATION_MIME_TYPE are custom MIME types defined by the application and must have corresponding metadata encoders/extractors. AUTHENTICATION_MIME_TYPE must use the RSocket Bearer Token Authentication MIME type configured by Spring Security. Never pack tokens into custom correlation metadata.
 
-Ví dụ khai báo MIME type và ánh xạ custom metadata thành message header ở server:
+Example declaring MIME types and mapping custom metadata to message headers on the server:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -268,11 +268,11 @@ public class RSocketMetadataConfig {
 }
 ~~~
 
-Trong ứng dụng thật, đặt các hằng số vào một lớp dùng chung và đăng ký encoder/decoder tương thích ở client lẫn server. Nếu dự án đã có String encoder/decoder phù hợp, tránh đăng ký trùng. Metadata xác thực được Spring Security xử lý riêng, không đăng ký lại thành custom header thông thường.
+In a real application, place the constants in a shared class and register compatible encoders/decoders on both client and server. If the project already registers suitable String encoders/decoders, avoid duplicate registrations. Authentication metadata is handled separately by Spring Security and should not be re-registered as a regular custom header.
 
-Các ví dụ requester và handler có thể import tĩnh ba hằng số public từ RSocketMetadataConfig để giữ MIME type thống nhất.
+Requester and handler examples can statically import the three public constants from RSocketMetadataConfig to keep MIME types consistent.
 
-Ở phía server, metadata extractor ánh xạ custom metadata thành message headers. Adapter đọc deadline và correlation ID từ headers, kiểm tra deadline, sau đó dùng contextWrite để đặt giá trị vào pipeline reactive. Spring Security xử lý authentication metadata và cung cấp principal đã xác thực cho handler.
+On the server side, the metadata extractor maps custom metadata into message headers. An adapter reads the deadline and correlation ID from headers, checks the deadline, and uses contextWrite to place values into the reactive pipeline. Spring Security validates authentication metadata and supplies the authenticated principal to the handler.
 
 ~~~java
 import java.security.Principal;
@@ -310,29 +310,29 @@ public Mono<OrderView> lookup(
 }
 ~~~
 
-Tên header requestDeadline và correlationId phải khớp với tên mà MetadataExtractor đăng ký. Ví dụ trên mô tả phần handler sau khi metadata đã được ánh xạ; cấu hình extractor và codec phụ thuộc phiên bản Spring RSocket của ứng dụng.
+Header names requestDeadline and correlationId must match the names registered in MetadataExtractor. The example shows the handler after metadata has been extracted; extractor and codec setup depend on the application's Spring RSocket version.
 
-## 7. Bảo toàn identity: xác thực, ủy quyền và delegation
+## 7. Preserving Identity: Authentication, Authorization, and Delegation
 
-Identity trả lời ai đang thực hiện hành động. Authorization trả lời chủ thể đó có được phép thực hiện hành động hiện tại hay không. Khi gateway gọi service thay mặt người dùng, cần bảo toàn cả danh tính người dùng cuối lẫn danh tính service đang thực hiện lời gọi.
+Identity answers who is performing an action. Authorization answers whether that principal is permitted to perform the action. When a gateway calls a service on a user's behalf, both end-user identity and the calling service's identity must be preserved.
 
-Có ba mô hình thường gặp:
+Three common patterns exist:
 
-| Mô hình | Credential tới service sau | Ý nghĩa |
+| Pattern | Credential sent downstream | Meaning |
 |---|---|---|
-| Service-to-service | Client credentials của service gọi | Service tự thực hiện hành động theo quyền của nó |
-| On-behalf-of / token exchange | Token được cấp cho service với subject là người dùng | Service hành động thay mặt người dùng theo audience/scope được ủy quyền |
-| Trusted identity assertion | Assertion nội bộ có chữ ký hoặc được bảo vệ bởi hạ tầng tin cậy | Truyền subject/actor khi hệ thống có hợp đồng xác minh assertion rõ ràng |
+| Service-to-service | Calling service's client credentials | Service acts under its own permissions |
+| On-behalf-of / token exchange | Token issued to the service with the user as subject | Service acts on the user's behalf within delegated audience/scopes |
+| Trusted identity assertion | Signed internal assertion or one protected by trusted infrastructure | Carries subject/actor where the system has a clear assertion verification contract |
 
-Không chỉ gửi một chuỗi userId trong header rồi coi đó là danh tính đã xác thực. Header có thể bị giả mạo nếu không có ranh giới tin cậy và chữ ký/xác thực phù hợp.
+Never just pass a plain userId string in a header and treat it as an authenticated identity. Headers can be spoofed without trust boundaries and proper signatures/authentication.
 
-Khi chuyển tiếp access token, kiểm tra audience, issuer, expiry và scope. Không chuyển tiếp token dành cho API khác. Nếu Identity Provider hỗ trợ OAuth 2.0 Token Exchange hoặc on-behalf-of flow, hãy dùng token được cấp cho service đích với quyền tối thiểu.
+When forwarding access tokens, validate audience, issuer, expiry, and scope. Never forward tokens minted for a different API. If the Identity Provider supports OAuth 2.0 Token Exchange or on-behalf-of flows, obtain a least-privilege token scoped to the target service.
 
-Service token và user token có vai trò khác nhau. Service token xác định workload gọi; delegated user token xác định chủ thể mà workload được phép đại diện. Service phía sau nên ghi nhận cả subject và actor/client identity khi chính sách audit yêu cầu.
+Service tokens and user tokens serve different roles. A service token identifies the calling workload; a delegated user token identifies the subject that workload is authorized to represent. Downstream services should record both subject and actor/client identity when audit policies require it.
 
-## 8. Truyền identity qua HTTP và RSocket
+## 8. Propagating Identity Across HTTP and RSocket
 
-Qua HTTP, token người dùng thường được gửi trong Authorization: Bearer. Qua RSocket, Spring Security dùng Bearer Token Authentication Metadata Extension. Khi gateway chuyển request từ HTTP sang RSocket, cần lấy token đã xác thực từ security context hoặc thực hiện token exchange, rồi gắn nó vào authentication metadata của đúng request.
+Over HTTP, user tokens are typically sent in Authorization: Bearer. Over RSocket, Spring Security uses the Bearer Token Authentication Metadata Extension. When a gateway translates a request from HTTP to RSocket, retrieve the verified token from the security context or perform token exchange, then attach it to the authentication metadata of that specific request.
 
 ~~~java
 Mono<OrderView> callRSocketAsCurrentUser(
@@ -350,39 +350,39 @@ Mono<OrderView> callRSocketAsCurrentUser(
 }
 ~~~
 
-Nếu một RSocket connection được dùng chung cho nhiều người dùng, không đặt user token riêng vào SETUP metadata rồi dùng chung cho tất cả request. Đặt token người dùng vào request metadata của từng tương tác để mỗi stream có identity riêng. SETUP có thể xác thực service/gateway sở hữu kết nối.
+If one RSocket connection is shared across multiple users, do not put a user-specific token into SETUP metadata and share it across all requests. Attach user tokens to per-interaction request metadata so each stream carries its own identity. SETUP can authenticate the service/gateway owning the connection.
 
-Ở phía nhận, dùng Spring Security để xác thực token và lấy Principal/Authentication đã được xác thực. Không lấy userId từ payload để quyết định quyền truy cập dữ liệu.
+On the receiving side, use Spring Security to verify the token and obtain the authenticated Principal/Authentication. Never read userId from the payload to authorize data access.
 
-## 9. Correlation ID và distributed trace là hai khái niệm
+## 9. Correlation ID and Distributed Trace Are Two Separate Concepts
 
-Correlation ID là mã do ứng dụng dùng để nhóm các log hoặc sự kiện thuộc một nghiệp vụ. W3C Trace Context định nghĩa traceparent và tracestate để truyền trace/span context giữa các hệ thống. Chúng liên quan nhưng không thể thay thế nhau.
+A Correlation ID is an application identifier used to group logs or events belonging to one business flow. W3C Trace Context defines traceparent and tracestate to propagate trace/span context across systems. They are related, yet not interchangeable.
 
-| Giá trị | Mục đích | Ví dụ |
+| Value | Purpose | Example |
 |---|---|---|
-| Correlation ID | Tìm tất cả log của một nghiệp vụ/request | order-flow-8f21 |
-| traceparent | Nối trace và parent span qua service | 00-{trace-id}-{parent-id}-01 |
-| tracestate | Truyền thông tin vendor-specific của tracing | vendor=value |
-| Span ID | Xác định một operation cụ thể trong trace | 16-byte identifier |
+| Correlation ID | Find all logs belonging to one business flow/request | order-flow-8f21 |
+| traceparent | Link traces and parent spans across services | 00-{trace-id}-{parent-id}-01 |
+| tracestate | Carry vendor-specific tracing state | vendor=value |
+| Span ID | Identify a specific operation inside a trace | 16-byte identifier |
 
-Một request có thể giữ cùng correlation ID qua nhiều service, nhưng mỗi service thường tạo span riêng và trace instrumentation cập nhật parent/span context theo chuẩn. Không tự sao chép traceparent cũ vào mọi outbound request nếu tracing library đã quản lý propagation; làm vậy có thể khiến span graph sai.
+A request can keep the same correlation ID across many services, while each service creates its own spans and tracing instrumentation updates parent/span context per standard. Never manually copy an old traceparent onto every outbound request if the tracing library already handles propagation; doing so corrupts the span graph.
 
-Correlation ID do client gửi vào cần được kiểm tra độ dài và ký tự hợp lệ. Nếu thiếu, gateway tạo ID mới. Không dùng chuỗi tùy ý không giới hạn làm log field vì có thể gây log injection hoặc làm tăng cardinality của metric.
+Client-supplied correlation IDs must be validated for length and allowed characters. If missing, the gateway generates a new ID. Never log unbounded arbitrary strings as structured fields, as that enables log injection or explodes metric cardinality.
 
-## 10. Truyền correlation và trace qua HTTP, RSocket và broker
+## 10. Propagating Correlation and Traces Over HTTP, RSocket, and Brokers
 
-Các giao thức có cách mang metadata khác nhau:
+Protocols carry metadata differently:
 
-| Giao thức | Deadline | Identity | Correlation/trace |
+| Protocol | Deadline | Identity | Correlation/trace |
 |---|---|---|---|
-| HTTP | Header deadline nội bộ hoặc timeout của giao thức | Authorization Bearer / mTLS identity | traceparent, tracestate, X-Correlation-ID |
-| RSocket | Custom composite metadata hoặc request envelope | Authentication metadata extension | Custom metadata; tracing instrumentation nếu hỗ trợ |
-| Kafka/message broker | Event envelope có expiresAt hoặc TTL của broker | Service identity; actor/subject đã xác minh trong event nếu cần | Message headers traceparent và correlation ID |
-| Reactor pipeline | RequestDeadline trong Reactor Context | Spring Security reactive SecurityContext | Correlation ID và tracing context trong Reactor Context |
+| HTTP | Internal deadline header or protocol timeout | Authorization Bearer / mTLS identity | traceparent, tracestate, X-Correlation-ID |
+| RSocket | Custom composite metadata or request envelope | Authentication metadata extension | Custom metadata; tracing instrumentation where supported |
+| Kafka/message broker | Event envelope with expiresAt or broker TTL | Service identity; verified actor/subject in event if needed | Message headers traceparent and correlation ID |
+| Reactor pipeline | RequestDeadline in Reactor Context | Spring Security reactive SecurityContext | Correlation ID and tracing context in Reactor Context |
 
-Reactor Context không tự serialize qua mạng. Ở outbound adapter, đọc các giá trị từ Context rồi ghi chúng vào protocol metadata. Ở inbound adapter, xác thực và parse metadata rồi dựng Context mới cho pipeline local.
+Reactor Context does not automatically serialize across the network. Outbound adapters read values from Context and write them into protocol metadata. Inbound adapters validate and parse metadata and construct a fresh Context for the local pipeline.
 
-Ví dụ helper gắn correlation ID và deadline:
+Example helper attaching correlation ID and deadline:
 
 ~~~java
 public static <T> Mono<T> withRequestContext(
@@ -397,13 +397,13 @@ public static <T> Mono<T> withRequestContext(
 }
 ~~~
 
-Không dùng một static mutable map để lưu context theo request ID. Mọi request đồng thời phải có Context riêng theo subscription.
+Never use a static mutable map keyed by request ID to hold context. Every concurrent request must have its own per-subscription Context.
 
-## 11. Truyền ngữ cảnh qua message broker và xử lý bất đồng bộ
+## 11. Propagating Context Through Message Brokers and Async Processing
 
-Message broker tạo một ranh giới thời gian khác với lời gọi đồng bộ. Producer có thể gửi message và kết thúc HTTP request trước khi consumer bắt đầu xử lý. Vì vậy cần xác định deadline có còn ý nghĩa ở thời điểm consumer nhận message hay không.
+A message broker introduces a different time boundary than synchronous calls. A producer can send a message and complete the HTTP request before a consumer starts processing. Decide whether the deadline still makes sense when the consumer receives the message.
 
-Với command có thời hạn, event envelope có thể chứa:
+For time-bounded commands, an event envelope can carry:
 
 ~~~java
 public record PaymentCommand(
@@ -417,11 +417,11 @@ public record PaymentCommand(
 }
 ~~~
 
-Không mặc định dùng deadline ngắn của HTTP request làm thời hạn sống của một công việc bất đồng bộ. Nếu HTTP chỉ xác nhận đã nhận command còn consumer xử lý sau đó, hãy định nghĩa expiresAt theo thời hạn nghiệp vụ riêng. Nếu command phải hoàn tất trong cùng SLA của request đồng bộ, mới truyền deadline end-to-end đó tới consumer.
+Do not blindly reuse a short HTTP request deadline as the lifetime of an asynchronous job. If HTTP only acknowledges command acceptance while consumers run later, define expiresAt according to a separate business SLA. Only forward the synchronous end-to-end deadline to the consumer if the command must complete within that same synchronous SLA.
 
-Producer chỉ đưa subject vào envelope sau khi xác thực danh tính và theo chính sách audit. Consumer vẫn xác thực service producer/broker và kiểm tra tính toàn vẹn, nguồn gốc của message. Một trường subject đơn lẻ không phải credential và không đủ để cấp quyền.
+Producers put subject into the envelope only after authenticating identity and per audit policy. Consumers still authenticate the producer/broker service and verify message integrity and provenance. A bare subject field is not a credential and does not grant permissions by itself.
 
-Khi consumer nhận message:
+When a consumer receives the message:
 
 ~~~java
 public Mono<PaymentResult> handle(PaymentCommand command) {
@@ -442,15 +442,15 @@ public Mono<PaymentResult> handle(PaymentCommand command) {
 }
 ~~~
 
-Trong hệ thống bất đồng bộ, consumer có thể cần xử lý message sau một thời gian chờ queue. Nếu deadline đã qua, message nên bị loại bỏ, đưa vào dead-letter queue hoặc đánh dấu expired theo chính sách. Không bắt đầu một timeout mới chỉ vì consumer vừa nhận message.
+In asynchronous systems, consumers may pick up a message after queue wait time. If the deadline has already passed, drop the message, send it to a dead-letter queue, or mark it expired per policy. Never start a fresh timeout just because the consumer pulled the message.
 
-Broker TTL thường điều khiển thời gian lưu message trong queue, không nhất thiết bảo đảm handler dừng đúng deadline nghiệp vụ. Consumer vẫn phải kiểm tra expiresAt trước khi thực hiện tác dụng phụ.
+Broker TTL generally governs how long a message stays in a queue; it does not necessarily guarantee handlers stop at the business deadline. Consumers must still check expiresAt before performing side effects.
 
-Không đưa raw bearer token vào message lâu sống. Nếu công việc cần tiếp tục thay mặt người dùng sau khi HTTP request kết thúc, hãy lưu audit subject và quyền đã được kiểm tra, hoặc dùng một cơ chế delegation/token exchange có thời hạn phù hợp. Consumer thực hiện authorization lại theo chính sách của nghiệp vụ.
+Never place raw bearer tokens into long-lived messages. If work must proceed on a user's behalf after the HTTP request ends, store the verified audit subject and checked permissions, or use a delegation/token-exchange mechanism with an appropriate lifetime. Consumers re-enforce authorization according to business policy.
 
-## 12. Retry, cancellation và ngân sách thời gian
+## 12. Retries, Cancellation, and Time Budgets
 
-Retry tiêu thụ thời gian của cùng request. Nếu mỗi lần retry cấp lại timeout ban đầu, tổng thời gian có thể vượt xa deadline mà client chấp nhận.
+Retries consume time from the same request's budget. If each retry grants the initial timeout again, total elapsed time can far exceed the deadline the client tolerates.
 
 ~~~java
 import java.time.Duration;
@@ -485,45 +485,45 @@ public Mono<InventoryResult> checkWithRetry(String sku) {
 }
 ~~~
 
-Mỗi lần subscribe lại, remaining được tính lại từ deadline chung. Timeout bên trong giới hạn từng lần gọi; timeout bên ngoài giới hạn tổng thời gian, bao gồm cả backoff. Cần giới hạn số lần retry và chỉ retry lỗi tạm thời, không retry lỗi xác thực hoặc validation.
+On each resubscription, remaining is recomputed from the shared deadline. The inner timeout caps each attempt; the outer timeout caps total duration including backoff. Bound retry counts and retry only transient failures—never authentication or validation errors.
 
-Khi timeout hoặc client cancel, cancellation cần truyền tới outbound HTTP/RSocket publisher để giải phóng stream và tài nguyên nếu transport hỗ trợ. Timeout không đảm bảo đảo ngược một giao dịch đã commit ở service phía sau. Với lệnh ghi, dùng idempotency key và trạng thái giao dịch để xử lý kết quả không chắc chắn.
+On timeout or client cancellation, cancellation should propagate to outbound HTTP/RSocket publishers to release streams and resources where the transport supports it. A timeout does not guarantee rolling back an already-committed transaction in a downstream service. For write commands, use idempotency keys and transaction status checks to resolve ambiguous outcomes.
 
-## 13. Giữ correlation và identity trong log
+## 13. Keeping Correlation and Identity in Logs
 
-Log nên giúp người vận hành trả lời request đi qua những service nào, được thực hiện thay mặt ai và hết hạn ở đâu. Một log record có thể chứa:
+Logs should help operators answer which services a request traversed, on whose behalf it ran, and where it expired. A log record can contain:
 
-- correlationId: mã nghiệp vụ xuyên suốt.
-- traceId và spanId: do tracing instrumentation quản lý.
-- subject: định danh đã xác thực, nếu chính sách log cho phép.
-- actor/clientId: service hoặc workload thực hiện lời gọi.
-- deadline và remainingMillis: thời hạn tuyệt đối hoặc thời gian còn lại tại hop.
-- route/operation và outcome: tên thao tác cùng kết quả.
+- correlationId: end-to-end business identifier.
+- traceId and spanId: managed by tracing instrumentation.
+- subject: authenticated principal, if logging policy allows.
+- actor/clientId: service or workload executing the call.
+- deadline and remainingMillis: absolute deadline or remaining time at that hop.
+- route/operation and outcome: operation name and result.
 
-Không ghi access token, refresh token, mật khẩu hoặc toàn bộ authentication metadata. Subject và tenant cũng có thể là dữ liệu cá nhân; hãy áp dụng masking, retention và access control cho log.
+Never log access tokens, refresh tokens, passwords, or full authentication metadata. Subject and tenant can also constitute personal data; apply masking, retention, and access controls to logs.
 
-Đối với metric, tránh dùng correlation ID, user ID hoặc order ID làm label có cardinality cao. Dùng metric theo route, outcome và loại lỗi; để ID cụ thể trong log hoặc trace.
+For metrics, avoid high-cardinality labels like correlation ID, user ID, or order ID. Emit metrics by route, outcome, and error type; keep specific IDs in logs or traces.
 
-## 14. Kiểm thử bảo toàn ngữ cảnh qua nhiều hop
+## 14. Testing Context Preservation Across Multiple Hops
 
-Kiểm thử unit cho từng adapter chưa đủ để chứng minh ngữ cảnh được giữ xuyên suốt. Cần có integration test mô phỏng gateway gọi service qua HTTP/RSocket rồi gửi message tới consumer.
+Unit-testing individual adapters is not enough to prove context survives end-to-end. Write integration tests simulating a gateway calling a service over HTTP/RSocket and then publishing a message to a consumer.
 
-Các trường hợp nên kiểm tra:
+Cases to verify:
 
-1. Deadline ban đầu được giữ nguyên và remaining giảm qua từng hop.
-2. Service nhận deadline đã hết hạn từ chối trước khi gọi dependency.
-3. Timeout outbound không vượt quá remaining.
-4. Retry không reset deadline hoặc vượt số lần cho phép.
-5. Token người dùng được chuyển tiếp hoặc exchange đúng audience và scope.
-6. Service identity và end-user subject được ghi nhận riêng.
-7. Request của hai người dùng chạy đồng thời không bị trộn principal.
-8. Correlation ID giữ nguyên qua HTTP, RSocket và message header.
-9. traceparent được tracing instrumentation inject/extract đúng chuẩn.
-10. Message tới consumer sau expiresAt bị loại bỏ hoặc xử lý theo chính sách expired.
-11. Cancellation/timeout dừng stream downstream khi transport hỗ trợ.
-12. Log không chứa raw token hoặc dữ liệu nhạy cảm ngoài chính sách.
+1. Initial deadline is preserved and remaining shrinks across hops.
+2. A service receiving an expired deadline rejects before calling dependencies.
+3. Outbound timeouts never exceed remaining.
+4. Retries do not reset the deadline or exceed permitted attempts.
+5. User tokens are forwarded or exchanged with the right audience and scope.
+6. Service identity and end-user subject are recorded separately.
+7. Concurrent requests from two different users never mix principals.
+8. Correlation ID remains intact across HTTP, RSocket, and message headers.
+9. traceparent is properly injected/extracted by tracing instrumentation.
+10. Messages arriving at consumers past expiresAt are dropped or handled per expiry policy.
+11. Cancellation/timeouts stop downstream streams when the transport supports it.
+12. Logs contain no raw tokens or sensitive data outside policy.
 
-Ví dụ kiểm tra remaining:
+Example verifying remaining calculation:
 
 ~~~java
 import java.time.Clock;
@@ -556,41 +556,41 @@ StepVerifier.withVirtualTime(() ->
     .verifyComplete();
 ~~~
 
-Ví dụ dùng Clock cố định để phép tính remaining có kết quả xác định, còn StepVerifier điều khiển thời gian của Mono.delay. Với test kiểm tra nhiều lần tính lại deadline hoặc timeout ở nhiều hop, hãy dùng một Clock test có thể điều khiển cùng với scheduler ảo để cả hai tiến đồng bộ.
+The example uses a fixed Clock so remaining yields deterministic results while StepVerifier advances virtual time for Mono.delay. For tests checking multiple deadline recomputations or multi-hop timeouts, use a controllable test Clock paired with a virtual scheduler so both advance in sync.
 
-## 15. Các lỗi thiết kế thường gặp
+## 15. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Mỗi service đặt timeout mới bằng timeout ban đầu | Tổng thời gian vượt deadline client | Truyền deadline chung và tính remaining mỗi hop |
-| Gửi System.nanoTime() qua mạng | Giá trị không có ý nghĩa ở tiến trình khác | Dùng deadline UTC hoặc hợp đồng budget rõ ràng |
-| Tin header userId từ client | Giả mạo danh tính | Xác thực token/assertion và dùng principal đã xác thực |
-| Dùng service token thay user identity | Mất ngữ cảnh ủy quyền người dùng | Token exchange/on-behalf-of hoặc assertion tin cậy |
-| Dùng correlation ID thay traceparent | Trace graph không chính xác | Dùng W3C Trace Context cùng correlation ID riêng |
-| Nghĩ Reactor Context tự đi qua RSocket | Service đích thiếu context | Serialize metadata/payload và dựng Context ở adapter nhận |
-| Gửi raw token trong message broker | Credential sống lâu và có thể bị lộ | Tránh chuyển token; dùng delegation/audit context phù hợp |
-| Retry sau khi deadline hết hạn | Tạo tải vô ích và phản hồi quá muộn | Kiểm tra remaining trước mỗi lần thử |
-| Log toàn bộ headers/metadata | Rò rỉ token và dữ liệu cá nhân | Allowlist field được log và masking |
+| Each service sets a fresh timeout equal to the initial timeout | Total time exceeds client deadline | Propagate shared deadline and compute remaining at every hop |
+| Sending System.nanoTime() over the network | Value is meaningless in another process | Use UTC deadlines or an explicit budget contract |
+| Trusting a client-supplied userId header | Identity spoofing | Verify tokens/assertions and use the authenticated principal |
+| Replacing user identity with a service token | Loses user authorization context | Use token exchange/on-behalf-of or trusted assertions |
+| Using correlation ID instead of traceparent | Corrupted trace graph | Use W3C Trace Context alongside a separate correlation ID |
+| Assuming Reactor Context crosses RSocket automatically | Target service lacks context | Serialize metadata/payload and rebuild Context in inbound adapters |
+| Sending raw tokens inside broker messages | Long-lived credentials risk exposure | Avoid forwarding tokens; use appropriate delegation/audit context |
+| Retrying after the deadline expired | Wastes load and responds too late | Check remaining before every attempt |
+| Logging all headers/metadata | Leaks tokens and personal data | Allowlist logged fields and apply masking |
 
-## 16. Checklist thiết kế hợp đồng ngữ cảnh
+## 16. Context Contract Design Checklist
 
-Trước khi nối hai service bằng một giao thức khác, hãy thống nhất:
+Before connecting two services over another protocol, agree on:
 
-- Tên, định dạng và giới hạn của deadline.
-- Clock source, clock skew tolerance và hành vi khi deadline thiếu/hết hạn.
-- Cách tính remaining và timeout tối đa cho từng hop.
-- Credential nào đại diện cho service, credential nào đại diện cho người dùng.
-- Audience, scope và quy trình token exchange/delegation.
-- Correlation ID được tạo ở đâu, kiểm tra ra sao và giữ qua các hop thế nào.
-- Tracing dùng W3C traceparent/tracestate và instrumentation nào.
-- Metadata MIME type hoặc HTTP/message header nào mang từng giá trị.
-- Quy tắc xử lý message hết hạn, retry, cancellation và idempotency.
-- Trường nào được phép xuất hiện trong log, trace và metric.
+- Name, format, and bounds of the deadline.
+- Clock source, clock skew tolerance, and behavior when deadlines are missing/expired.
+- How remaining and maximum per-hop timeouts are computed.
+- Which credential represents the service and which represents the user.
+- Audience, scopes, and token exchange/delegation workflow.
+- Where correlation IDs are generated, how they are validated, and how they propagate across hops.
+- Tracing via W3C traceparent/tracestate and which instrumentation handles it.
+- Which metadata MIME types or HTTP/message headers carry each value.
+- Rules for expired messages, retries, cancellation, and idempotency.
+- Which fields may appear in logs, traces, and metrics.
 
-Hợp đồng nên được version hóa khi nhiều service hoặc nhóm phát triển cùng sử dụng. Thay đổi tên header, MIME type hoặc schema envelope cần tương thích ngược trong giai đoạn chuyển đổi.
+Contracts should be versioned when shared across multiple services or teams. Header name, MIME type, or envelope schema changes must remain backward-compatible during migration windows.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Bảo toàn deadline, identity và correlation qua nhiều giao thức đòi hỏi một hợp đồng ngữ cảnh xuyên suốt. Deadline được truyền như mốc kết thúc chung và chuyển thành remaining timeout ở từng hop. Identity được xác thực và ủy quyền theo đúng chủ thể, tách biệt service identity với end-user identity. Correlation ID liên kết log nghiệp vụ, còn W3C Trace Context liên kết span trong distributed trace.
+Preserving deadlines, identity, and correlation across multiple protocols requires an end-to-end context contract. Deadlines are passed as a shared finish time and converted into remaining timeouts at each hop. Identity is authenticated and authorized for the proper principal, keeping service identity distinct from end-user identity. Correlation IDs link business logs, while W3C Trace Context links spans in distributed traces.
 
-Reactor Context giữ các giá trị trong pipeline reactive tại một tiến trình. Khi gọi HTTP, RSocket hoặc message broker, adapter phải serialize các giá trị cần thiết vào header, metadata hoặc envelope, rồi xác thực và dựng Context ở phía nhận. Làm rõ từng ranh giới giúp request không bị kéo dài ngoài deadline, không mất danh tính và vẫn truy vết được khi đi qua nhiều service.
+Reactor Context holds values inside a reactive pipeline within a single process. When calling HTTP, RSocket, or message brokers, adapters must serialize needed values into headers, metadata, or envelopes, and then validate and reconstruct Context on the receiving side. Defining every boundary clearly ensures requests neither overrun their deadlines, lose identity, nor lose traceability as they traverse multiple services.

@@ -1,33 +1,33 @@
-# HTTP session, cân bằng tải và lựa chọn gắn phiên
+# HTTP Sessions, Load Balancing, and Session Affinity Choices
 
-## 1. Vì sao Web Flow cần được tính đến khi triển khai nhiều node?
+## 1. Why Must Web Flow Be Accounted For in Multi-Node Deployments?
 
-Spring Web Flow (SWF) giữ ngữ cảnh của một hành trình qua nhiều HTTP request. Ví dụ, người dùng bắt đầu đặt phòng trên node A, nhập thông tin, chờ vài phút rồi gửi event tiếp theo. Request sau có thể được load balancer chuyển tới node B.
+Spring Web Flow (SWF) preserves the context of a journey across multiple HTTP requests. For example, a user starts booking a room on node A, enters details, waits a few minutes, and sends the next event. The subsequent request might be routed by the load balancer to node B.
 
-Để node B tiếp tục đúng hành trình, hệ thống phải tìm lại được **flow execution** mà trình duyệt đã khởi chạy. Trong cấu hình mặc định, Web Flow dùng conversation manager lưu conversation trong HTTP session. Vì vậy, cách ứng dụng lưu session và cách load balancer định tuyến request ảnh hưởng trực tiếp tới khả năng resume flow.
+For node B to resume the exact journey, the system must locate the **flow execution** started by the browser. In the default configuration, Web Flow uses a conversation manager that stores conversations inside the HTTP session. Consequently, how the application stores sessions and how the load balancer routes requests directly affect the ability to resume a flow.
 
-Một triển khai chỉ chạy một máy chủ thường không bộc lộ vấn đề này. Khi thêm nhiều instance để tăng tải hoặc chịu lỗi, cần trả lời:
+A single-server deployment usually hides these issues. When adding instances for scale or fault tolerance, you must answer:
 
-- Flow execution đang nằm trong bộ nhớ của node hay trong một kho dùng chung?
-- Request tiếp theo có thể đến node khác không?
-- Nếu node đang giữ session bị dừng, người dùng có tiếp tục được không?
-- Dữ liệu trong flow scope có serialize được để replication/lưu trữ không?
-- Hai request đồng thời có thể cập nhật cùng một execution từ hai node không?
-- Session hết hạn thì flow và dữ liệu bản nháp được xử lý thế nào?
+- Does the flow execution live in node memory or a shared store?
+- Can the next request hit a different node?
+- If the node holding the session stops, can the user continue?
+- Is data in flow scope serializable for replication/storage?
+- Can two concurrent requests update the same execution from two nodes?
+- When the session expires, how are the flow and draft data handled?
 
-**Mục tiêu bài học:** hiểu mối quan hệ giữa HTTP session, flow execution repository và load balancer; lựa chọn session affinity, session replication hoặc shared session store; cấu hình giới hạn execution/snapshot; và kiểm thử hành vi khi chuyển node, mất node hoặc session hết hạn.
+**Learning objective:** understand the relationship between HTTP sessions, the flow execution repository, and the load balancer; choose among session affinity, session replication, or a shared session store; configure execution/snapshot limits; and test behavior during node switching, node loss, or session expiration.
 
-## 2. Phân biệt HTTP session, flow execution và execution repository
+## 2. Distinguishing HTTP Session, Flow Execution, and Execution Repository
 
-Ba khái niệm này liên quan với nhau nhưng không đồng nghĩa:
+These three concepts are related but not synonymous:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| HTTP session | Phiên phía server gắn với một session ID do trình duyệt gửi qua cookie | Đăng nhập, thuộc tính phiên, dữ liệu dùng chung trong phiên |
-| Flow execution | Một lần chạy cụ thể của flow definition, có state hiện tại và dữ liệu theo scope | Wizard đặt phòng đang ở state `review` |
-| Flow execution repository | Cơ chế lưu, khôi phục và xóa các flow execution đang pause | Tra execution key để resume flow |
+| HTTP session | Server-side session tied to a session ID sent via browser cookie | Login state, session attributes, shared session data |
+| Flow execution | A specific running instance of a flow definition, with current state and scoped data | Booking wizard currently in state `review` |
+| Flow execution repository | Mechanism to store, restore, and remove paused flow executions | Looking up an execution key to resume a flow |
 
-Khi một flow vào `view-state`, nó pause và chờ event tiếp theo. Khi trình duyệt gửi request với execution key, `FlowExecutor` resume execution tương ứng. Repository chịu trách nhiệm tìm và khôi phục trạng thái đó.
+When a flow enters a `view-state`, it pauses and waits for the next event. When the browser sends a request with an execution key, `FlowExecutor` resumes the corresponding execution. The repository is responsible for locating and restoring that state.
 
 ```mermaid
 sequenceDiagram
@@ -38,59 +38,59 @@ sequenceDiagram
     participant R as Flow execution repository
     participant S as HTTP session store
 
-    B->>LB: Request launch flow
-    LB->>N1: Chọn node A
-    N1->>R: Tạo flow execution
-    R->>S: Lưu conversation theo session
+    B->>LB: Flow launch request
+    LB->>N1: Select node A
+    N1->>R: Create flow execution
+    R->>S: Save conversation in session
     N1-->>B: View + execution URL
-    B->>LB: Request tiếp theo + session cookie + execution key
-    LB->>N2: Chọn node B
+    B->>LB: Next request + session cookie + execution key
+    LB->>N2: Select node B
     N2->>R: Resume execution
-    R->>S: Tìm conversation trong session
-    S-->>R: Trả flow state
-    R-->>N2: Flow execution đã khôi phục
-    N2-->>B: View tiếp theo
+    R->>S: Look up conversation in session
+    S-->>R: Return flow state
+    R-->>N2: Restored flow execution
+    N2-->>B: Next view
 ```
 
-Sơ đồ mô tả trường hợp hai node cùng truy cập được kho session. Nếu session chỉ nằm trong RAM của node A, node B không thể tự khôi phục conversation chỉ nhờ execution key.
+The diagram depicts both nodes accessing a shared session store. If sessions live solely in node A's RAM, node B cannot restore the conversation from the execution key alone.
 
-### 2.1. Repository mặc định lưu dữ liệu ở đâu?
+### 2.1. Where Does the Default Repository Store Data?
 
-Trong cấu hình mặc định của Spring Web Flow, `SessionBindingConversationManager` lưu conversation trong session attribute map. Repository dùng conversation manager để quản lý các execution được gắn với conversation đó.
+In Spring Web Flow's default configuration, `SessionBindingConversationManager` stores conversations in the session attribute map. The repository uses the conversation manager to manage executions bound to that conversation.
 
-Điều này có nghĩa:
+This means:
 
-- Session cookie giúp server tìm đúng HTTP session.
-- Conversation manager tìm conversation tương ứng trong session.
-- Flow execution repository tìm execution/snapshot theo execution key.
-- Flow executor khôi phục execution rồi xử lý event.
+- The session cookie helps the server locate the right HTTP session.
+- The conversation manager locates the corresponding conversation inside that session.
+- The flow execution repository locates the execution/snapshot by execution key.
+- The flow executor restores the execution and processes the event.
 
-`FlowExecutionRepository` là một abstraction. Ứng dụng có thể thay conversation manager hoặc triển khai repository/storage riêng. Vì vậy, đừng suy luận rằng mọi cấu hình Web Flow đều lưu execution trong cùng một loại kho; hãy kiểm tra implementation đang được dùng.
+`FlowExecutionRepository` is an abstraction. Applications can swap out the conversation manager or provide custom repository/storage implementations. Therefore, never assume every Web Flow setup stores executions in the same store; verify the actual implementation in use.
 
-### 2.2. Execution key không phải session ID
+### 2.2. An Execution Key Is Not a Session ID
 
-Một URL của flow có thể chứa tham số execution, ví dụ:
+A flow URL may contain an execution parameter, for example:
 
 ```text
 /booking?execution=e1s2
 ```
 
-`e1s2` chỉ là giá trị minh họa. Nó định danh execution hoặc snapshot mà Web Flow cần resume. Session cookie lại định danh HTTP session. Hai giá trị có vai trò khác nhau.
+`e1s2` is purely illustrative. It identifies the execution or snapshot that Web Flow needs to resume. The session cookie identifies the HTTP session. The two values serve different purposes.
 
-Execution key không phải:
+An execution key is not:
 
-- Bằng chứng người dùng đã đăng nhập.
-- Booking ID hoặc business record ID.
-- Quyền truy cập vào dữ liệu nghiệp vụ.
-- Một token để lưu bookmark vô thời hạn.
+- Proof that the user is authenticated.
+- A booking ID or business record ID.
+- Authorization to access business data.
+- A token meant for indefinite bookmarking.
 
-Service vẫn phải xác thực và kiểm tra quyền sở hữu dữ liệu ở mỗi thao tác nhạy cảm. Không coi việc request có execution key hợp lệ là đủ để cho phép xem hoặc sửa hồ sơ.
+Services must still authenticate and verify data ownership on every sensitive operation. Never treat a valid execution key on a request as sufficient permission to view or edit a record.
 
-## 3. Session affinity (sticky session) là gì?
+## 3. What Is Session Affinity (Sticky Sessions)?
 
-**Session affinity**, còn gọi là **sticky session**, là cách cấu hình load balancer để các request tiếp theo từ cùng một phiên trình duyệt được chuyển về cùng một application node trong thời gian node đó còn hoạt động.
+**Session affinity**, also known as **sticky sessions**, configures the load balancer so subsequent requests from the same browser session are routed to the same application node while that node remains healthy.
 
-Ví dụ:
+Example:
 
 ```text
 Browser A
@@ -112,40 +112,40 @@ Load balancer
    +---- request 2 ----> Node B
 ```
 
-Nếu HTTP session và conversation chỉ tồn tại trong bộ nhớ của node A, việc giữ request của Browser A trên node A giúp Web Flow tìm được flow execution.
+If HTTP sessions and conversations exist only in node A's memory, pinning Browser A's requests to node A lets Web Flow find the flow execution.
 
-Load balancer thường duy trì affinity bằng cookie do load balancer hoặc application server tạo. Một số hệ thống có thể dùng địa chỉ IP, nhưng IP affinity dễ thay đổi khi người dùng chuyển mạng, dùng proxy hoặc đi qua NAT. Cookie-based affinity thường xác định phiên ổn định hơn.
+Load balancers typically maintain affinity via a cookie generated by the load balancer or application server. Some setups use IP addresses, but IP affinity breaks easily when users switch networks, use proxies, or sit behind NAT. Cookie-based affinity generally identifies sessions more reliably.
 
-### 3.1. Sticky session giải quyết điều gì?
+### 3.1. What Do Sticky Sessions Solve?
 
-Sticky session hữu ích khi:
+Sticky sessions are helpful when:
 
-- Ứng dụng lưu `HttpSession` trong RAM của từng node.
-- Flow execution mặc định được lưu qua session-bound conversation manager.
-- Chưa có session replication hoặc shared session store.
-- Muốn tránh việc request kế tiếp tới một node không có session của người dùng.
+- The application stores `HttpSession` in each node's RAM.
+- Flow executions are stored via the default session-bound conversation manager.
+- Neither session replication nor a shared session store is configured.
+- You want to prevent the next request from hitting a node that lacks the user's session.
 
-Sticky session giảm nhu cầu chuyển session giữa các node cho những request bình thường. Nó cũng giúp các request cùng phiên dùng lại cache cục bộ trên một node.
+Sticky sessions eliminate the need to move sessions between nodes during normal requests. They also let requests in the same session reuse node-local caches.
 
-### 3.2. Sticky session không tự cung cấp failover
+### 3.2. Sticky Sessions Do Not Provide Failover
 
-Nếu node A bị dừng, session trong RAM của A cũng mất. Load balancer có thể chuyển request tiếp theo sang node B, nhưng B không có dữ liệu flow execution cũ.
+If node A stops, sessions in A's RAM are lost. The load balancer can route the next request to node B, but B has none of the old flow execution data.
 
-| Tình huống | Chỉ dùng sticky session + session RAM |
+| Scenario | Sticky Sessions + RAM Sessions Only |
 | --- | --- |
-| Request tiếp theo khi node A còn hoạt động | Thường tiếp tục được |
-| Node A bị restart | Session cũ có thể mất |
-| Node A bị loại khỏi cluster | Request có thể sang node khác nhưng flow cũ không được khôi phục |
-| Scale out thêm node | Cần cấu hình affinity để tránh request đi tới node không có session |
-| Bảo trì node đang có người dùng | Có thể làm gián đoạn flow đang chạy |
+| Next request while node A is healthy | Usually resumes normally |
+| Node A restarts | Existing sessions may be lost |
+| Node A is removed from cluster | Requests move to another node, but old flows cannot be restored |
+| Scaling out additional nodes | Affinity config needed to avoid hitting nodes without the session |
+| Maintenance on a node serving active users | May interrupt active running flows |
 
-**Affinity giữ request ở node đang giữ session; nó không sao lưu session và không phục hồi dữ liệu khi node hỏng.**
+**Affinity keeps requests on the node holding the session; it does not back up sessions or recover data when a node fails.**
 
-## 4. Ba cách lưu session khi chạy nhiều node
+## 4. Three Ways to Store Sessions Across Multiple Nodes
 
-Có ba mô hình thường gặp. Có thể kết hợp session affinity với replication hoặc shared store để đạt cả locality và khả năng failover.
+There are three common models. You can combine session affinity with replication or a shared store to get both locality and failover capability.
 
-### 4.1. Session cục bộ trên từng node
+### 4.1. Node-Local In-Memory Sessions
 
 ```text
 Node A: RAM
@@ -157,26 +157,26 @@ Node B: RAM
        └── Flow conversations
 ```
 
-Load balancer cần giữ affinity để request của một session quay lại đúng node.
+The load balancer must maintain affinity so a session's requests return to the same node.
 
-**Ưu điểm**
+**Pros**
 
-- Cấu hình đơn giản.
-- Không cần truy cập session store ngoài ở mỗi request.
-- Độ trễ đọc/ghi session thấp.
+- Simple configuration.
+- No external session store access per request.
+- Low session read/write latency.
 
-**Giới hạn**
+**Limitations**
 
-- Node hỏng có thể làm mất session và flow execution.
-- Scale in hoặc deploy node cần tính đến người dùng đang hoạt động.
-- Không thể tùy ý chuyển request sang node khác.
-- Dữ liệu session không tự đồng bộ giữa các node.
+- Node failure can wipe out sessions and flow executions.
+- Scaling in or deploying nodes must account for active users.
+- Requests cannot be routed arbitrarily to other nodes.
+- Session data does not automatically sync across nodes.
 
-Mô hình này phù hợp với môi trường phát triển, ứng dụng nhỏ chạy một node hoặc hệ thống chấp nhận người dùng phải khởi động lại hành trình khi node mất.
+This model fits development environments, small single-node applications, or systems where forcing users to restart journeys upon node loss is acceptable.
 
-### 4.2. Replication session giữa application server
+### 4.2. Application Server Session Replication
 
-Một số servlet container/application server hỗ trợ sao chép HTTP session giữa các node:
+Some servlet containers/application servers support replicating HTTP sessions across nodes:
 
 ```text
 Node A <------ replication ------> Node B
@@ -184,21 +184,21 @@ Node A <------ replication ------> Node B
    +--------- shared session ---------+
 ```
 
-Khi session được replicate thành công, node B có thể khôi phục session nếu load balancer chuyển request sang B.
+Once a session replicates successfully, node B can restore it if the load balancer routes a request to B.
 
-Cần chú ý:
+Keep in mind:
 
-- Session attributes phải đáp ứng yêu cầu serialization của container.
-- Cấu hình replication có thể đồng bộ hoặc bất đồng bộ tùy sản phẩm.
-- Replication tạo thêm lưu lượng mạng và chi phí serialize/deserialize.
-- Nếu replication bất đồng bộ, cập nhật mới nhất có thể chưa đến node dự phòng khi node nguồn hỏng.
-- Mọi node phải có class tương thích để deserialize dữ liệu.
+- Session attributes must satisfy the container's serialization requirements.
+- Replication may be synchronous or asynchronous depending on the product.
+- Replication adds network traffic and serialization/deserialization overhead.
+- With async replication, the latest updates may not have reached the standby node when the source node dies.
+- All nodes must have compatible classes to deserialize the data.
 
-Replication giúp tăng khả năng tiếp tục sau lỗi node, nhưng cần kiểm thử đúng container, phiên bản và chế độ replication. Đừng giả định chỉ bật cluster là mọi flow execution tự động an toàn.
+Replication improves continuity after node failures, but requires testing with your exact container, version, and replication mode. Never assume enabling clustering automatically makes every flow execution safe.
 
-### 4.3. Shared session store với Spring Session
+### 4.3. Shared Session Store with Spring Session
 
-Spring Session thay thế implementation `HttpSession` bằng implementation lưu session trong một repository dùng chung, chẳng hạn Redis hoặc JDBC.
+Spring Session replaces the `HttpSession` implementation with one backed by a shared repository, such as Redis or JDBC.
 
 ```text
              +----------------+
@@ -217,54 +217,54 @@ Browser ---->| Load balancer  |
              +---------------+
 ```
 
-Mỗi node đọc và ghi cùng một session theo session ID. Nếu request được chuyển từ node A sang B, node B có thể lấy session từ shared store thay vì tìm trong RAM của A.
+Every node reads and writes the same session by session ID. If a request shifts from node A to B, node B fetches the session from the shared store instead of looking in A's RAM.
 
-**Ưu điểm**
+**Pros**
 
-- Không cần phụ thuộc tuyệt đối vào một node để đọc session.
-- Có thể scale out và scale in dễ hơn.
-- Session có thể còn sau khi một application node restart, miễn kho session vẫn hoạt động và session chưa hết hạn.
-- Không phụ thuộc giải pháp replication riêng của servlet container.
+- No strict dependency on a single node to read sessions.
+- Easier scale-out and scale-in.
+- Sessions can survive an application node restart, provided the session store stays healthy and the session has not expired.
+- Independent of container-specific replication mechanisms.
 
-**Chi phí và điều kiện**
+**Costs and Prerequisites**
 
-- Mỗi request có thao tác session có thể phát sinh I/O tới Redis/JDBC.
-- Session phải serialize/deserialize được theo serializer đã cấu hình.
-- Kho session cần HA, monitoring, backup và kiểm soát TTL.
-- Redis/JDBC trở thành dependency quan trọng của mọi request cần session.
-- Shared store không tự chia sẻ cache cục bộ, singleton state trong RAM hoặc dữ liệu nghiệp vụ chưa ghi database.
+- Every request touching the session may incur I/O to Redis/JDBC.
+- Sessions must serialize/deserialize cleanly with the configured serializer.
+- The session store needs HA, monitoring, backups, and TTL management.
+- Redis/JDBC becomes a critical dependency for every session-dependent request.
+- A shared store does not automatically share local caches, in-RAM singleton state, or uncommitted business data.
 
-Spring Session tích hợp trong suốt với `HttpSession`; ứng dụng vẫn có thể dùng Web Flow với session abstraction thông thường. Khi dùng cấu hình mặc định của Web Flow, conversation được lưu trong session nên shared session store cũng giúp các node truy cập cùng conversation.
+Spring Session integrates transparently with `HttpSession`; applications continue using Web Flow with standard session abstractions. In Web Flow's default setup, conversations live in the session, so a shared session store lets all nodes access the same conversations.
 
-## 5. So sánh sticky session, replication và shared store
+## 5. Comparing Sticky Sessions, Replication, and Shared Stores
 
-| Tiêu chí | Sticky + RAM cục bộ | Container replication | Spring Session Redis/JDBC |
+| Criterion | Sticky + Local RAM | Container Replication | Spring Session Redis/JDBC |
 | --- | --- | --- | --- |
-| Request có thể đi tới node bất kỳ | Không, nếu cần giữ session | Có sau khi replication hoàn tất | Có, nếu tất cả node dùng cùng repository |
-| Chịu lỗi một node | Thấp | Phụ thuộc replication | Tốt hơn nếu store còn hoạt động |
-| Độ trễ session | Thấp | Có chi phí replication | Có chi phí truy cập store |
-| Serialization | Có thể chưa cần khi session không rời node | Cần theo yêu cầu container | Cần theo serializer/repository |
-| Scale out/in | Phải chú ý affinity và session trên node bị loại | Phụ thuộc cluster | Linh hoạt hơn |
-| Vận hành | Đơn giản | Phụ thuộc application server | Cần vận hành Redis/JDBC |
-| Phù hợp | Một node hoặc hệ thống chấp nhận mất session | Cluster dùng container hỗ trợ replication | Nhiều instance cần session dùng chung |
+| Can requests hit any node? | No, if session must be preserved | Yes, after replication completes | Yes, if all nodes share the same repository |
+| Single-node fault tolerance | Low | Depends on replication | Better if the store stays healthy |
+| Session latency | Low | Replication overhead | Store access overhead |
+| Serialization | May not be needed if session never leaves node | Required per container rules | Required per serializer/repository |
+| Scale out/in | Must manage affinity and sessions on drained nodes | Cluster-dependent | More flexible |
+| Operations | Simple | Application-server dependent | Must operate Redis/JDBC |
+| Best suited for | Single node or systems tolerating session loss | Clusters on containers supporting replication | Multi-instance apps needing shared sessions |
 
-### 5.1. Có nên vẫn bật sticky session khi đã dùng Redis?
+### 5.1. Should Sticky Sessions Still Be Enabled When Using Redis?
 
-Có thể. Shared session store cho phép request tới node bất kỳ, còn sticky session vẫn có thể giúp:
+Often yes. A shared session store lets requests hit any node, while sticky sessions can still help by:
 
-- Tận dụng cache cục bộ.
-- Giảm thay đổi node giữa các request liên tiếp.
-- Giảm một số tình huống hai request cùng phiên chạy trên các node khác nhau.
+- Leveraging local caches.
+- Reducing node switching between consecutive requests.
+- Reducing cases where concurrent requests in the same session hit different nodes.
 
-Tuy nhiên, affinity lúc này là tối ưu định tuyến, không phải điều kiện duy nhất để đọc session. Nếu node đang phục vụ hỏng, load balancer cần có khả năng bỏ affinity cũ và chuyển request sang node khỏe.
+Here, affinity is a routing optimization rather than the sole requirement for reading sessions. If the serving node fails, the load balancer must be able to drop stale affinity and route requests to a healthy node.
 
-Đừng dựa vào sticky session để che giấu lỗi cấu hình shared store. Hãy kiểm thử trực tiếp request resume từ node khác.
+Never rely on sticky sessions to mask a misconfigured shared store. Explicitly test resuming requests on a different node.
 
-## 6. Cấu hình giới hạn execution và history snapshot
+## 6. Configuring Execution and History Snapshot Limits
 
-Một người dùng có thể mở nhiều flow execution trong cùng HTTP session: nhiều tab, nhiều lần đặt phòng hoặc nhiều wizard. Mỗi execution có thể lưu state và history snapshot. Nếu không giới hạn, session có thể tăng kích thước và tiêu tốn bộ nhớ/kho session.
+A single user can open multiple flow executions in the same HTTP session: multiple tabs, multiple bookings, or multiple wizards. Each execution can hold state and history snapshots. Without limits, sessions can grow large and exhaust memory or session store capacity.
 
-Spring Web Flow cho phép giới hạn số execution và số snapshot:
+Spring Web Flow lets you cap execution and snapshot counts:
 
 ```xml
 <webflow:flow-executor id="flowExecutor"
@@ -275,55 +275,55 @@ Spring Web Flow cho phép giới hạn số execution và số snapshot:
 </webflow:flow-executor>
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `max-executions`: số flow execution tối đa trên mỗi user session, tính trên mọi flow definition. Khi vượt giới hạn, execution cũ nhất bị loại bỏ.
-- `max-execution-snapshots`: số history snapshot tối đa cho mỗi flow execution.
+- `max-executions`: maximum flow executions per user session across all flow definitions. When exceeded, the oldest execution is evicted.
+- `max-execution-snapshots`: maximum history snapshots per flow execution.
 
-### 6.1. Chọn max-executions
+### 6.1. Choosing `max-executions`
 
-Nếu đặt giới hạn quá thấp:
+If set too low:
 
-- Người dùng mở nhiều tab có thể làm execution cũ bị loại.
-- Một tab còn mở nhưng execution key đã hết hiệu lực.
-- Người dùng quay lại tab cũ có thể phải khởi động lại flow.
+- Users opening multiple tabs may cause older executions to be evicted.
+- An open tab ends up with an invalidated execution key.
+- Returning to an older tab forces the user to restart the flow.
 
-Nếu đặt quá cao:
+If set too high:
 
-- Một session có thể giữ nhiều execution không còn được dùng.
-- Kích thước session tăng.
-- Chi phí serialization, replication hoặc ghi Redis/JDBC tăng.
+- A session may retain many abandoned executions.
+- Session size grows.
+- Serialization, replication, or Redis/JDBC write costs increase.
 
-Hãy đo số wizard đồng thời thực tế. Nếu ứng dụng chỉ có một flow ngắn, giới hạn nhỏ có thể hợp lý. Nếu người dùng làm việc với nhiều hồ sơ song song, cần giới hạn phù hợp với hành vi đó.
+Measure how many concurrent wizards users actually open. If the app has only one short flow, a small limit makes sense. If users work on multiple records in parallel, pick a limit matching that behavior.
 
-### 6.2. Chọn max-execution-snapshots
+### 6.2. Choosing `max-execution-snapshots`
 
-History snapshot hỗ trợ browser Back bằng cách khôi phục trạng thái trước đó.
+History snapshots support browser Back by restoring prior states.
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `0` | Tắt snapshot history |
-| Số dương, ví dụ `30` | Giữ tối đa số snapshot đó cho mỗi execution |
-| `-1` | Không giới hạn số snapshot |
+| `0` | Disables snapshot history |
+| Positive integer, e.g. `30` | Keeps at most that many snapshots per execution |
+| `-1` | Unlimited snapshots |
 
-Nếu đặt `0`, browser Back có thể dùng execution key trỏ tới snapshot không được lưu và không thể khôi phục trạng thái như mong muốn. Nếu đặt `-1`, session có thể phình lớn trong flow có nhiều bước/event.
+With `0`, browser Back may submit an execution key pointing to an unsaved snapshot and fail to restore state as expected. With `-1`, sessions can bloat in flows with many steps/events.
 
-Đặt giới hạn dựa trên nhu cầu Back/Refresh và đo kích thước thực tế. Không bật unlimited chỉ để tránh phải thiết kế chính sách retention.
+Base limits on Back/Refresh needs and measured sizes. Never enable unlimited snapshots just to avoid designing a retention policy.
 
-### 6.3. max-executions khác maxConversations
+### 6.3. `max-executions` vs. `maxConversations`
 
-`SessionBindingConversationManager` cũng có thuộc tính `maxConversations` để giới hạn số conversation đồng thời trong một session. Mặc định là 5; khi vượt giới hạn, conversation cũ nhất bị kết thúc.
+`SessionBindingConversationManager` also has a `maxConversations` property limiting concurrent conversations in a session. The default is 5; when exceeded, the oldest conversation ends.
 
-Hai giới hạn phục vụ các tầng khác nhau:
+The two limits operate at different layers:
 
-- `max-executions` giới hạn flow execution theo cấu hình repository/executor.
-- `maxConversations` giới hạn conversation do conversation manager quản lý.
+- `max-executions` caps flow executions via repository/executor configuration.
+- `maxConversations` caps conversations managed by the conversation manager.
 
-Khi điều chỉnh cả hai, hãy đảm bảo chúng không khiến hành vi nhiều tab khó đoán. Nếu ứng dụng có nhiều flow executor trong cùng web application, mỗi session binding conversation manager cần một `sessionKey` riêng để tránh đụng thuộc tính session.
+When tuning both, ensure they do not make multi-tab behavior unpredictable. If an application defines multiple flow executors in the same web app, each session-binding conversation manager needs a distinct `sessionKey` to avoid session attribute collisions.
 
-## 7. Cấu hình Spring Session với Redis
+## 7. Configuring Spring Session with Redis
 
-Spring Session cung cấp `HttpSession` backed bởi Redis. Cấu hình sau minh họa cách bật Redis session trong ứng dụng Servlet:
+Spring Session provides an `HttpSession` backed by Redis. The following configuration illustrates enabling Redis sessions in a Servlet application:
 
 ```java
 @Configuration
@@ -333,13 +333,13 @@ Spring Session cung cấp `HttpSession` backed bởi Redis. Cấu hình sau minh
 )
 public class HttpSessionConfig {
 
-    // Cung cấp RedisConnectionFactory từ cấu hình hạ tầng.
-    // Cấu hình endpoint, authentication, TLS, timeout và pool
-    // theo môi trường triển khai.
+    // Provide a RedisConnectionFactory from infrastructure config.
+    // Configure endpoint, authentication, TLS, timeouts, and pool
+    // according to the deployment environment.
 }
 ```
 
-Với ứng dụng Servlet không dùng Spring Boot, đăng ký `springSessionRepositoryFilter` cho toàn bộ request, trước filter hoặc thành phần đầu tiên truy cập `HttpSession`. Có thể dùng `AbstractHttpSessionApplicationInitializer` để đăng ký filter:
+In non-Spring-Boot Servlet apps, register `springSessionRepositoryFilter` for all requests before any filter or component that accesses `HttpSession`. You can use `AbstractHttpSessionApplicationInitializer`:
 
 ```java
 public class SessionInitializer
@@ -351,24 +351,24 @@ public class SessionInitializer
 }
 ```
 
-Nếu dùng Spring Boot, dependency Spring Session Redis và auto-configuration có thể đăng ký filter tương ứng. Tên dependency và property cấu hình cần theo đúng phiên bản Spring Boot/Spring Session đang sử dụng.
+With Spring Boot, the Spring Session Redis dependency and auto-configuration register the corresponding filter automatically. Verify exact dependency coordinates and configuration properties against your Spring Boot/Spring Session versions.
 
-### 7.1. Filter phải chạy đúng thứ tự
+### 7.1. The Filter Must Run in the Right Order
 
-Spring Session thay implementation `HttpSession` thông qua servlet filter `springSessionRepositoryFilter`. Filter phải chạy trước những filter hoặc thành phần đọc/ghi session, bao gồm phần tích hợp Spring Security.
+Spring Session replaces `HttpSession` via the `springSessionRepositoryFilter` servlet filter. This filter must run before any filters or components that read/write the session, including Spring Security integration.
 
-Nếu filter chạy quá muộn, một thành phần có thể tạo hoặc truy cập session container-native trước khi Spring Session thay thế nó. Khi đó, cùng request có thể dùng sai session implementation.
+If the filter runs too late, an earlier component may create or access the container-native session before Spring Session wraps it. In that case, different parts of the same request use incompatible session implementations.
 
-Kiểm tra:
+Checklist:
 
-- Filter được đăng ký cho toàn bộ URL cần dùng session.
-- Filter chạy trước Spring Security và các filter truy cập session.
-- Không có cấu hình thứ hai tạo session repository khác nhau cho cùng ứng dụng.
-- Tất cả node dùng cùng Redis namespace và cấu hình serializer.
+- Filter is mapped to all URLs requiring sessions.
+- Filter runs before Spring Security and other session-accessing filters.
+- No duplicate configuration creates a conflicting session repository in the same app.
+- All nodes use the same Redis namespace and serializer configuration.
 
-### 7.2. Spring Session không thay đổi cách flow gọi session
+### 7.2. Spring Session Does Not Change How Flows Use Scopes
 
-Flow definition vẫn dùng scope bình thường:
+Flow definitions continue using scopes normally:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -387,35 +387,35 @@ Flow definition vẫn dùng scope bình thường:
 </flow>
 ```
 
-Flow executor và conversation manager tiếp tục làm việc với `HttpSession` abstraction. Spring Session đảm nhiệm việc lưu session attributes vào Redis. Không cần thay mọi flow variable thành Redis API.
+The flow executor and conversation manager continue interacting with the `HttpSession` abstraction. Spring Session handles persisting session attributes to Redis. You do not need to rewrite flow variables against Redis APIs.
 
-### 7.3. Lựa chọn Redis hay JDBC
+### 7.3. Choosing Between Redis and JDBC
 
-| Tiêu chí | Redis | JDBC |
+| Criterion | Redis | JDBC |
 | --- | --- | --- |
-| Đặc điểm | Kho key-value trong bộ nhớ, truy cập nhanh | Lưu session trong bảng quan hệ |
-| Phù hợp | Session có tần suất đọc/ghi cao và cần độ trễ thấp | Hạ tầng database sẵn có, muốn quản lý session trong DB |
-| Tài nguyên cần theo dõi | Memory, eviction, replication, latency, connection | Connection pool, index, lock, query latency, table growth |
-| Expiration | TTL/expiration của Redis repository | Cleanup/expiration theo repository và job tương ứng |
-| Rủi ro vận hành | Redis unavailable hoặc eviction nhầm session đang hoạt động | Session table lớn, truy vấn/cleanup tạo tải DB |
+| Characteristics | In-memory key-value store, fast access | Stores sessions in relational tables |
+| Best suited for | High read/write session frequency needing low latency | Existing DB infrastructure, preference for DB-managed sessions |
+| Resources to monitor | Memory, eviction, replication, latency, connections | Connection pool, indexes, locks, query latency, table growth |
+| Expiration | Redis repository TTL/expiration | Repository cleanup/expiration and scheduled jobs |
+| Operational risks | Redis unavailability or accidental eviction of active sessions | Large session tables; queries/cleanup adding DB load |
 
-Chọn theo đặc tính tải và năng lực vận hành. Redis không tự động tốt hơn trong mọi hệ thống; JDBC cũng không nên dùng chung database nghiệp vụ mà không đo tải và giới hạn kết nối.
+Choose based on workload characteristics and operational capability. Redis is not automatically superior for every system; likewise, JDBC should not share a transactional business database without measuring load and connection limits.
 
-## 8. Serialization và thiết kế dữ liệu trong flow scope
+## 8. Serialization and Designing Data in Flow Scopes
 
-Khi dùng session replication hoặc Spring Session với serializer, dữ liệu trong session phải có thể lưu và khôi phục. Với implementation scope mặc định của Web Flow, các object trong `flowScope`, `viewScope` và `flashScope` cần đáp ứng yêu cầu serializable. `conversationScope` được lưu trong HTTP session và cũng nên serializable để phù hợp replication.
+When using session replication or Spring Session with serializers, session data must be saveable and restorable. With Web Flow's default scope implementations, objects in `flowScope`, `viewScope`, and `flashScope` must satisfy serializability requirements. `conversationScope` is stored in the HTTP session and should also be serializable for replication.
 
-### 8.1. Nên lưu gì trong scope?
+### 8.1. What Should Be Stored in Scopes?
 
-Ưu tiên:
+Prefer:
 
-- ID của booking/hồ sơ.
-- DTO nhỏ chỉ chứa field cần thiết cho các bước.
-- Tiêu chí tìm kiếm, bộ lọc, trang hiện tại.
-- Kết quả lựa chọn gọn nhẹ, có thể tải lại từ service.
-- Các giá trị trạng thái cần thiết để điều phối flow.
+- Booking/record IDs.
+- Small DTOs containing only fields needed across steps.
+- Search criteria, filters, current page.
+- Lightweight selection results reloadable from a service.
+- Status values needed to drive flow routing.
 
-Ví dụ:
+Example:
 
 ```java
 public class BookingDraft implements Serializable {
@@ -431,24 +431,24 @@ public class BookingDraft implements Serializable {
 }
 ```
 
-Lưu `bookingId` và các field cần cho form thường dễ serialize, dễ version hóa và ít tốn dung lượng hơn một entity graph lớn.
+Storing `bookingId` and form-essential fields is far easier to serialize, version, and store compactly than a large entity graph.
 
-### 8.2. Tránh lưu object không phù hợp
+### 8.2. Avoid Storing Unsuitable Objects
 
-Không nên giữ trong flow/session:
+Do not keep in flows/sessions:
 
-- `HttpServletRequest`, `HttpServletResponse`, `InputStream` hoặc stream đang mở.
-- File upload bytes lớn.
-- Hibernate `Session`, JPA `EntityManager` hoặc connection không được thiết kế để serialize.
-- Entity graph có quan hệ lazy phức tạp.
-- Object chứa thread, executor, socket hoặc resource hệ điều hành.
-- Cache dữ liệu lớn có thể tải lại từ database/service.
+- `HttpServletRequest`, `HttpServletResponse`, `InputStream`, or open streams.
+- Large uploaded file byte arrays.
+- Hibernate `Session`, JPA `EntityManager`, or connections not designed for serialization.
+- Entity graphs with complex lazy associations.
+- Objects holding threads, executors, sockets, or OS resources.
+- Large data caches that can be reloaded from a database/service.
 
-Một object không serialize được có thể khiến request lưu session thất bại hoặc làm mất khả năng resume sau khi chuyển node.
+A single non-serializable object can cause session save failures or break resuming after switching nodes.
 
-### 8.3. Không đưa toàn bộ kết quả truy vấn vào flowScope
+### 8.3. Never Put Full Query Results into `flowScope`
 
-Ví dụ không tốt:
+Poor pattern:
 
 ```xml
 <on-render>
@@ -457,9 +457,9 @@ Ví dụ không tốt:
 </on-render>
 ```
 
-Nếu danh sách có hàng chục nghìn khách sạn, mỗi session có thể giữ một bản sao lớn. Khi nhiều session cùng hoạt động, RAM/Redis tăng nhanh.
+If the list holds tens of thousands of hotels, every session retains a huge copy. With many concurrent sessions, RAM/Redis consumption climbs rapidly.
 
-Nên giữ tiêu chí và trang hiện tại, sau đó truy vấn phân trang:
+Instead, keep criteria and current page, and query paginated results:
 
 ```xml
 <on-render>
@@ -468,139 +468,139 @@ Nên giữ tiêu chí và trang hiện tại, sau đó truy vấn phân trang:
 </on-render>
 ```
 
-Chỉ lưu những dữ liệu cần thiết cho hành trình. Kết quả lớn nên được truy vấn theo trang hoặc cache ở tầng chuyên biệt.
+Store only data essential for the journey. Large result sets should be paginated or cached in a dedicated layer.
 
-### 8.4. Serializer và rolling deployment
+### 8.4. Serializers and Rolling Deployments
 
-Khi deploy phiên bản mới trong lúc người dùng vẫn có flow execution cũ, session store có thể chứa object được serialize bởi class của phiên bản trước.
+When deploying a new version while users still have active old flow executions, the session store may hold objects serialized by the previous version's classes.
 
-Nếu class đổi cấu trúc hoặc không tương thích, node mới có thể không deserialize được session cũ. Giảm rủi ro bằng cách:
+If a class changes structure incompatibly, new nodes may fail to deserialize old sessions. Mitigate risk by:
 
-- Giữ DTO trong session nhỏ và có cấu trúc ổn định.
-- Quản lý `serialVersionUID` khi dùng Java serialization.
-- Có kế hoạch version hóa dữ liệu draft.
-- Triển khai thay đổi tương thích ngược trong thời gian rolling deployment.
-- Có chính sách hết hạn/restart flow khi không thể khôi phục dữ liệu cũ.
+- Keeping session DTOs small and structurally stable.
+- Managing `serialVersionUID` when using Java serialization.
+- Having a versioning plan for draft data.
+- Deploying backward-compatible changes during rolling deployments.
+- Having an expiration/restart policy when legacy state cannot be restored.
 
-Không coi session serialization là hợp đồng lưu trữ nghiệp vụ lâu dài. Dữ liệu cần tồn tại qua nhiều phiên bản ứng dụng nên nằm trong database với schema migration rõ ràng.
+Never treat session serialization as a long-term business storage contract. Data that must survive across application versions belongs in a database with explicit schema migrations.
 
-## 9. Session timeout và vòng đời flow execution
+## 9. Session Timeouts and Flow Execution Lifecycle
 
-Với repository mặc định dựa trên HTTP session, flow execution phụ thuộc vào session. Khi session hết hạn hoặc bị invalidation, conversation có thể bị xóa; execution key cũ không còn đủ để khôi phục flow.
+With the default HTTP-session-backed repository, flow executions depend on the session. When a session expires or is invalidated, conversations may be removed; old execution keys can no longer restore the flow.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Người dùng không hoạt động lâu hơn session timeout.
-- Người dùng đăng xuất và session bị invalidation.
-- Session store xóa dữ liệu do TTL hoặc chính sách eviction.
-- Quản trị viên xóa session.
-- Session replication không hoàn tất trước khi node hỏng.
+- User inactivity exceeds the session timeout.
+- User logs out and the session is invalidated.
+- The session store deletes data due to TTL or eviction policies.
+- An administrator invalidates the session.
+- Session replication did not finish before a node crashed.
 
-### 9.1. Session timeout không phải flow timeout riêng
+### 9.1. Session Timeout Is Not a Separate Flow Timeout
 
-| Chính sách | Điều khiển |
+| Policy | What It Controls |
 | --- | --- |
-| HTTP session max inactive interval | Bao lâu session không được truy cập thì hết hạn |
-| Spring Session maxInactiveInterval | TTL inactivity của session trong repository |
-| `max-executions` | Số flow execution tối đa trên mỗi session |
-| `max-execution-snapshots` | Số snapshot history tối đa trong một execution |
-| `maxConversations` | Số conversation đồng thời mà conversation manager giữ trong session |
+| HTTP session max inactive interval | How long an idle session stays valid before expiring |
+| Spring Session `maxInactiveInterval` | Session inactivity TTL in the repository |
+| `max-executions` | Maximum flow executions per session |
+| `max-execution-snapshots` | Maximum history snapshots in one execution |
+| `maxConversations` | Concurrent conversations retained in session by the conversation manager |
 
-Hãy đồng bộ timeout giữa load balancer, servlet container, Spring Session và proxy. Nếu proxy xóa cookie sớm hoặc Redis TTL ngắn hơn thời gian người dùng cần, flow có thể bị gián đoạn dù ứng dụng vẫn đang chạy.
+Align timeouts across the load balancer, servlet container, Spring Session, and proxies. If a proxy drops cookies early or Redis TTL is shorter than user interaction times, flows will break even while the application is healthy.
 
-### 9.2. Xử lý execution đã hết hạn
+### 9.2. Handling Expired Executions
 
-Khi request gửi execution key cũ, Web Flow có thể không tìm thấy flow execution. Spring MVC `FlowHandlerAdapter` mặc định có thể khởi động lại flow khi gặp `NoSuchFlowExecutionException`, tùy tình huống và handler.
+When a request submits a stale execution key, Web Flow may fail to find the execution. Spring MVC's default `FlowHandlerAdapter` may restart the flow upon encountering `NoSuchFlowExecutionException`, depending on scenario and handler configuration.
 
-Ứng dụng nên xác định trải nghiệm phù hợp:
+Applications should define an appropriate UX:
 
-- Hiển thị thông báo phiên làm việc đã hết hạn.
-- Đưa người dùng tới trang bắt đầu lại.
-- Nếu có draft bền vững trong database, tải draft và khởi tạo flow execution mới.
-- Không giả định dữ liệu chưa commit trong flow scope vẫn còn.
+- Display a clear message that the session expired.
+- Direct the user to a restart page.
+- If a durable draft exists in the database, load the draft and start a new flow execution.
+- Never assume uncommitted data in flow scope still exists.
 
-### 9.3. Flow dài ngày cần draft bền vững
+### 9.3. Long-Lived Flows Require Durable Drafts
 
-Spring Session Redis giúp chia sẻ và duy trì HTTP session qua nhiều node trong thời gian TTL. Nó không tự biến flow execution thành một quy trình nghiệp vụ lưu bền vững vô thời hạn.
+Spring Session Redis shares and retains HTTP sessions across nodes for the duration of the TTL. It does not automatically turn a flow execution into an indefinitely durable business workflow.
 
-Nếu người dùng cần lưu và tiếp tục hồ sơ sau nhiều giờ/ngày hoặc sau khi đăng xuất:
+If users need to save and resume applications hours/days later or after logging out:
 
-1. Lưu dữ liệu bản nháp vào database.
-2. Tạo `draftId` ổn định và kiểm tra quyền truy cập theo người dùng.
-3. Flow chỉ giữ `draftId` và dữ liệu tạm cần thiết.
-4. Khi người dùng quay lại, tải draft từ database và khởi tạo flow execution mới.
-5. Dùng version/optimistic locking để phát hiện bản nháp đã thay đổi.
+1. Save draft data in the database.
+2. Issue a stable `draftId` and enforce per-user authorization checks.
+3. Keep only `draftId` and necessary transient data in the flow.
+4. When the user returns, load the draft from the database and launch a fresh flow execution.
+5. Use versioning/optimistic locking to detect concurrent draft edits.
 
-Tài liệu Web Flow cũng khuyến nghị durable store cho flow state khi cần lưu và khởi động lại tiến trình trong thời gian dài. Session-based storage phù hợp khi không cần khả năng save/restart dài hạn; session hết hạn trước khi commit có thể làm mất các thay đổi chưa lưu.
+Web Flow documentation also recommends durable storage for flow state when long-term save-and-restart is required. Session-based storage suits journeys without long-term pause/restart needs; session expiration before commit can lose unsaved changes.
 
-## 10. Đồng thời: nhiều request cùng một flow execution
+## 10. Concurrency: Multiple Requests for One Flow Execution
 
-Một người dùng có thể tạo hai request gần như cùng lúc:
+A user can trigger two nearly simultaneous requests:
 
-- Bấm nút Continue hai lần.
-- Mở cùng một execution URL ở hai tab.
-- Refresh trang trong khi request trước chưa hoàn tất.
-- Browser Back gửi một snapshot cũ trong lúc request mới đang xử lý.
-- JavaScript gửi Ajax và form submit cùng lúc.
+- Clicking Continue twice.
+- Opening the same execution URL in two tabs.
+- Refreshing the page while an earlier request is still running.
+- Pressing browser Back to submit an old snapshot while a new request is in flight.
+- JavaScript sending an Ajax request alongside a form submit.
 
-Flow execution repository có cơ chế lock để tránh nhiều request đồng thời thao tác không kiểm soát trên cùng execution. Tuy nhiên, cần hiểu phạm vi lock trong cấu hình đang chạy.
+The flow execution repository uses locking to prevent concurrent requests from mutating the same execution uncontrollably. Still, you must understand the lock's scope in your running setup.
 
-### 10.1. Lock trong conversation manager
+### 10.1. Locking in the Conversation Manager
 
-`SessionBindingConversationManager` lưu conversation trong session và cung cấp lock timeout. Mặc định lock timeout là 30 giây. API của Web Flow cũng có `FlowExecutionRepository.getLock()` để lấy lock tương ứng với execution key.
+`SessionBindingConversationManager` stores conversations in the session and exposes a lock timeout. The default lock timeout is 30 seconds. Web Flow's API also provides `FlowExecutionRepository.getLock()` to obtain the lock for an execution key.
 
-Web Flow cung cấp `JdkConcurrentConversationLock`, dựa trên `ReentrantLock` của Java và đồng bộ trong JVM. Khi triển khai nhiều node, không nên mặc định rằng một lock cục bộ sẽ trở thành distributed lock chỉ vì session được lưu trong Redis; hãy xác minh lock implementation mà conversation manager thực tế đang dùng.
+Web Flow provides `JdkConcurrentConversationLock`, backed by Java's `ReentrantLock`, synchronizing within a single JVM. In multi-node deployments, never assume a local lock becomes distributed merely because sessions live in Redis; verify which lock implementation your conversation manager actually uses.
 
-Nếu cùng một conversation có thể được xử lý đồng thời trên hai JVM:
+If the same conversation can be processed concurrently on two JVMs:
 
-- Dùng sticky affinity để các request của cùng session/conversation được xử lý trên cùng node khi có thể; hoặc
-- Cung cấp cơ chế lock phân tán/custom conversation manager phù hợp với kho dùng chung; và
-- Kiểm thử request đồng thời trên hai node thực tế.
+- Use sticky affinity so requests for the same session/conversation hit the same node whenever possible; or
+- Provide a distributed locking mechanism/custom conversation manager compatible with the shared store; and
+- Test concurrent requests across two real nodes.
 
-Shared session store giải quyết việc các node đọc được cùng session. Nó không tự giải quyết mọi race condition khi hai request cùng cập nhật một flow execution.
+A shared session store solves reading the same session across nodes. It does not automatically solve race conditions when two requests mutate a flow execution concurrently.
 
-### 10.2. Lock timeout
+### 10.2. Lock Timeouts
 
-Nếu một request giữ lock quá lâu, request khác có thể phải chờ. Khi vượt lock timeout, Web Flow có thể phát sinh lỗi lock timeout/interruption.
+If one request holds a lock too long, another request waits. Exceeding the lock timeout can cause Web Flow to throw a lock timeout/interruption error.
 
-Giảm nguy cơ bằng cách:
+Reduce risk by:
 
-- Tránh gọi service chậm hoặc xử lý file lớn trong transition đang giữ execution lock.
-- Không gọi API bên ngoài đồng bộ trong thời gian dài nếu có thể xử lý bất đồng bộ.
-- Giữ transaction database ngắn.
-- Thiết kế event confirm có idempotency.
-- Đo lock wait time và số lock timeout.
+- Avoiding slow service calls or large file processing inside transitions holding the execution lock.
+- Avoiding long synchronous external API calls when asynchronous handling is possible.
+- Keeping database transactions short.
+- Making `confirm` events idempotent.
+- Measuring lock wait time and lock timeout counts.
 
-### 10.3. Chống xác nhận trùng ở tầng nghiệp vụ
+### 10.3. Preventing Duplicate Confirmations at the Business Layer
 
-Flow lock không thay thế idempotency ở database/service. Ví dụ, người dùng gửi event Confirm hai lần hoặc refresh sau khi request đã tạo booking.
+Flow locks do not replace database/service idempotency. For example, a user submits Confirm twice or refreshes after a request already created a booking.
 
-Service cần có bảo vệ riêng:
+Services need their own safeguards:
 
-- Idempotency key hoặc mã yêu cầu duy nhất.
-- Unique constraint cho thao tác không được tạo trùng.
-- Kiểm tra trạng thái booking trước khi cập nhật.
-- Transaction và optimistic locking.
+- Idempotency keys or unique request IDs.
+- Unique constraints on operations that must not duplicate.
+- Checking booking state before mutating.
+- Transactions and optimistic locking.
 
-Không để việc chống double-click chỉ phụ thuộc vào JavaScript vô hiệu hóa nút.
+Never rely solely on JavaScript disabling a submit button to prevent double-clicks.
 
-## 11. Cân bằng tải và session affinity trong thực tế
+## 11. Load Balancing and Session Affinity in Practice
 
-### 11.1. Kịch bản sticky session, session RAM
+### 11.1. Sticky Session with In-RAM Sessions
 
 ```mermaid
 flowchart TD
     B["Browser + session cookie"] --> LB["Load balancer"]
     LB -->|"Sticky: node A"| A["Node A"]
-    A --> SA["Session A trong RAM"]
+    A --> SA["Session A in RAM"]
     SA --> FA["Flow execution"]
-    B -. "Request tiếp theo" .-> LB
-    LB -. "Vẫn node A" .-> A
+    B -. "Next request" .-> LB
+    LB -. "Still node A" .-> A
 ```
 
-Khi node A khỏe, flow có thể tiếp tục. Khi node A hỏng, session RAM mất và người dùng cần khởi động lại flow hoặc khôi phục từ draft database nếu ứng dụng có lưu.
+While node A is healthy, the flow continues. When node A fails, the in-RAM session is lost and the user must restart the flow or recover from a database draft if the application saves one.
 
-### 11.2. Kịch bản shared Redis session
+### 11.2. Shared Redis Session Scenario
 
 ```mermaid
 flowchart TD
@@ -612,253 +612,253 @@ flowchart TD
     R --> F["Conversation / flow execution"]
 ```
 
-Request có thể đến node A hoặc B vì cả hai truy cập cùng session repository. Khi A bị loại khỏi cluster, B vẫn có thể resume execution nếu:
+Requests can land on node A or B because both read the same session repository. When A leaves the cluster, B can still resume the execution provided:
 
-- Session còn tồn tại trong Redis.
-- Dữ liệu session serialize/deserialize được.
-- B chạy phiên bản flow definition tương thích.
-- Redis và kết nối của B hoạt động.
-- Cơ chế concurrency/lock phù hợp với cách request được phân phối.
+- The session still exists in Redis.
+- Session data serializes/deserializes cleanly.
+- B runs a compatible version of the flow definition.
+- Redis and B's connectivity are healthy.
+- Concurrency/locking matches how requests are distributed.
 
-### 11.3. Health check và draining
+### 11.3. Health Checks and Draining
 
-Khi triển khai hoặc bảo trì:
+During deployments or maintenance:
 
-1. Đánh dấu node không nhận request mới.
-2. Cho request đang chạy hoàn tất trong giới hạn thời gian.
-3. Nếu session cục bộ, cần drain đủ lâu hoặc chấp nhận người dùng trên node đó bị buộc khởi động lại.
-4. Nếu session dùng chung, xác nhận các session write đã hoàn tất trước khi dừng node.
-5. Kiểm thử flow đang pause có thể resume trên node còn lại.
+1. Mark the node out of rotation for new requests.
+2. Let in-flight requests finish within a grace period.
+3. With local sessions, drain long enough or accept that users pinned to that node will have to restart.
+4. With shared sessions, verify session writes have flushed before stopping the node.
+5. Verify paused flows can resume on remaining nodes.
 
-Sticky session có thể làm một node nhận nhiều người dùng hơn node khác. Theo dõi phân bố request/session trên từng node để tránh một node quá tải trong khi node khác còn rảnh.
+Sticky sessions can cause one node to accumulate more users than others. Monitor per-node request/session distribution so one node does not overload while others sit idle.
 
-## 12. Bảo mật session và flow execution
+## 12. Session and Flow Execution Security
 
-Session và execution key mang ngữ cảnh người dùng nên cần bảo vệ như dữ liệu nhạy cảm.
+Sessions and execution keys carry user context and must be protected like sensitive data.
 
-### 12.1. Cookie session
+### 12.1. Session Cookies
 
-Cookie session nên được cấu hình theo chính sách bảo mật của ứng dụng:
+Configure session cookies according to application security policy:
 
-- `Secure`: chỉ gửi qua HTTPS.
-- `HttpOnly`: JavaScript không đọc trực tiếp cookie.
-- `SameSite`: chọn `Lax`, `Strict` hoặc `None` theo luồng điều hướng và tích hợp cross-site; `None` yêu cầu `Secure` trên trình duyệt hiện đại.
-- TLS cho toàn bộ đường truyền giữa browser, load balancer và ứng dụng; bảo vệ kết nối tới Redis/JDBC.
+- `Secure`: transmit only over HTTPS.
+- `HttpOnly`: block direct cookie access from JavaScript.
+- `SameSite`: choose `Lax`, `Strict`, or `None` based on navigation flows and cross-site integrations; `None` requires `Secure` in modern browsers.
+- TLS across the entire path between browser, load balancer, and app; secure connections to Redis/JDBC.
 
-Đừng tự đưa serialized flow state hoặc dữ liệu nghiệp vụ vào cookie. Cookie chỉ nên mang session identifier theo cơ chế của session repository.
+Never place serialized flow state or business data directly into cookies. Cookies should carry only the session identifier managed by the session repository.
 
-### 12.2. Session fixation và logout
+### 12.2. Session Fixation and Logout
 
-Sau khi xác thực, ứng dụng cần áp dụng session fixation protection phù hợp với Spring Security/container để session ID cũ không tiếp tục được dùng sau đăng nhập.
+After authentication, apply session fixation protection via Spring Security/container settings so old session IDs cannot remain valid post-login.
 
-Khi logout:
+On logout:
 
-- Invalidate session theo chính sách.
-- Xóa hoặc kết thúc các flow execution liên quan.
-- Không để người dùng tiếp tục flow bằng cookie cũ.
-- Đảm bảo shared session store nhận được thao tác xóa/invalidation.
+- Invalidate the session per policy.
+- Remove or terminate related flow executions.
+- Prevent resuming flows with old cookies.
+- Confirm the shared session store reflects the deletion/invalidation.
 
-### 12.3. CSRF và authorization
+### 12.3. CSRF and Authorization
 
-Execution key không thay thế CSRF token hoặc authorization. Với form POST:
+An execution key does not replace CSRF tokens or authorization checks. For form POSTs:
 
-- Bật CSRF protection theo cấu hình Spring Security.
-- Kiểm tra quyền truy cập hồ sơ ở service.
-- Không tin ID trong flow scope nếu nó bắt nguồn từ request mà chưa kiểm tra.
-- Không ghi session cookie, CSRF token hoặc thông tin bí mật vào log.
+- Enable CSRF protection via Spring Security configuration.
+- Enforce record-level authorization in services.
+- Never trust IDs in flow scope originating from requests without validation.
+- Never log session cookies, CSRF tokens, or secrets.
 
-Nếu execution key xuất hiện trong URL, tránh đưa URL đó vào analytics/referrer/log công khai không cần thiết.
+If execution keys appear in URLs, avoid leaking those URLs into analytics, referrer headers, or public logs unnecessarily.
 
-## 13. Theo dõi hiệu năng và vận hành
+## 13. Monitoring Performance and Operations
 
-Khi dùng session-based flow execution, kích thước session và tần suất cập nhật có ảnh hưởng rõ đến hiệu năng.
+With session-backed flow executions, session size and update frequency noticeably impact performance.
 
-### 13.1. Các chỉ số nên theo dõi
+### 13.1. Metrics to Monitor
 
-| Nhóm | Chỉ số |
+| Group | Metrics |
 | --- | --- |
-| HTTP session | Số session đang hoạt động, số session tạo/hết hạn, kích thước session trung bình và p95 |
-| Web Flow | Số execution/conversation đang hoạt động, số execution bị loại do giới hạn, số snapshot mỗi execution |
-| Redis/JDBC | Latency đọc/ghi, throughput, timeout, lỗi kết nối, memory/connection pool, eviction hoặc table growth |
-| Load balancer | Request theo node, tỷ lệ affinity, số lần failover, node bị unhealthy/drain |
-| Đồng thời | Lock wait time, lock timeout, request cùng execution, duplicate confirm |
-| Flow errors | NoSuchFlowExecutionException, NoSuchConversationException, snapshot not found, serialization failure |
-| Ứng dụng | Request latency p50/p95/p99, CPU, heap, GC, lỗi service và transaction |
+| HTTP session | Active sessions, sessions created/expired, average and p95 session size |
+| Web Flow | Active executions/conversations, executions evicted by limits, snapshots per execution |
+| Redis/JDBC | Read/write latency, throughput, timeouts, connection errors, memory/connection pool, evictions or table growth |
+| Load balancer | Requests per node, affinity hit rate, failovers, unhealthy/draining nodes |
+| Concurrency | Lock wait time, lock timeouts, concurrent requests per execution, duplicate confirms |
+| Flow errors | `NoSuchFlowExecutionException`, `NoSuchConversationException`, snapshot not found, serialization failures |
+| Application | Request latency p50/p95/p99, CPU, heap, GC, service and transaction errors |
 
-Có thể gắn `FlowExecutionListener` để đo lifecycle của flow và ghi nhận state/outcome. Không ghi raw session ID, cookie hoặc toàn bộ flow scope.
+You can attach a `FlowExecutionListener` to track flow lifecycles and record states/outcomes. Never log raw session IDs, cookies, or entire flow scopes.
 
-### 13.2. Đo kích thước session
+### 13.2. Measuring Session Size
 
-Nếu mỗi flow execution giữ DTO lớn và nhiều snapshot, session có thể tăng kích thước đáng kể. Khi dùng Redis, mỗi lần lưu session có thể phát sinh serialization và I/O; khi dùng replication, dữ liệu lớn làm tăng lưu lượng giữa node.
+If each flow execution holds large DTOs and many snapshots, session size grows considerably. With Redis, every session save may trigger serialization and I/O; with replication, large payloads increase inter-node network traffic.
 
-Theo dõi:
+Track:
 
-- Kích thước session p50/p95/p99.
-- Số execution trên mỗi session.
-- Số snapshot trung bình và tối đa.
-- Số lần ghi session trên mỗi request.
-- Thời gian serialize/deserialize.
-- Redis memory và eviction.
+- Session size p50/p95/p99.
+- Executions per session.
+- Average and peak snapshot counts.
+- Session writes per request.
+- Serialization/deserialization duration.
+- Redis memory and evictions.
 
-Nếu kích thước tăng, rà soát các object trong `flowScope`, `viewScope`, `flashScope` và `conversationScope`; thay entity graph/danh sách lớn bằng ID và DTO gọn.
+If size climbs, audit objects in `flowScope`, `viewScope`, `flashScope`, and `conversationScope`; replace large entity graphs/lists with IDs and compact DTOs.
 
-### 13.3. Không tăng timeout chỉ để tránh lỗi flow
+### 13.3. Do Not Raise Timeouts Just to Hide Flow Errors
 
-Tăng session timeout có thể giảm số flow bị hết hạn khi người dùng đọc lâu, nhưng đồng thời giữ session và dữ liệu lâu hơn. Hãy chọn timeout theo thời gian thao tác thực tế, quy định bảo mật và năng lực kho session.
+Raising session timeouts reduces flow expirations for slow readers, yet keeps sessions and data alive longer. Pick timeouts based on realistic task completion times, security standards, and session store capacity.
 
-Nếu nghiệp vụ cần tiếp tục sau nhiều ngày, lưu draft bền vững thay vì tăng session timeout lên mức rất dài.
+If the business requires resuming across multiple days, persist durable drafts instead of stretching session timeouts to extreme durations.
 
-## 14. Kiểm thử triển khai nhiều node
+## 14. Testing Multi-Node Deployments
 
-Một test chỉ chạy trên một embedded server không đủ xác nhận session affinity hoặc shared session store. Cần kiểm thử với ít nhất hai application instance và load balancer/test router.
+A test running against a single embedded server cannot verify session affinity or shared session stores. Test with at least two application instances behind a load balancer or test router.
 
-### 14.1. Ma trận kiểm thử
+### 14.1. Test Matrix
 
-| Ca thử | Cách thực hiện | Kết quả mong đợi |
+| Test Case | How to Execute | Expected Result |
 | --- | --- | --- |
-| Sticky session | Launch trên A, gửi request tiếp theo qua LB | Request được chuyển lại A |
-| Shared session | Launch trên A, resume trực tiếp trên B bằng cùng session cookie | B khôi phục đúng flow execution |
-| Node A restart với RAM cục bộ | Launch trên A, dừng A rồi resume | Flow cũ không còn; ứng dụng hướng dẫn bắt đầu lại/khôi phục draft |
-| Node A restart với Redis | Launch trên A, dừng A, resume trên B | Flow tiếp tục nếu session còn hạn và state tương thích |
-| Session timeout | Chờ quá TTL rồi gửi execution key cũ | Xử lý hết hạn rõ ràng, không báo thành công giả |
-| Redis unavailable | Tạm ngắt session store rồi gửi request | Lỗi được quan sát và xử lý; không tạo execution mới ngoài ý muốn |
-| Serialization | Lưu các DTO/scope object thực tế rồi đọc từ node khác | Không có serialization/deserialization failure |
-| Nhiều tab | Mở nhiều flow trong cùng session vượt giới hạn | Execution cũ bị xử lý theo giới hạn đã cấu hình |
-| Browser Back | Đi qua nhiều state rồi Back | Khôi phục snapshot trong giới hạn retention |
-| Snapshot bị tắt | Cấu hình `max-execution-snapshots="0"`, rồi Back | Hành vi không hỗ trợ snapshot được nhận diện |
-| Concurrent request | Gửi hai event cùng execution gần đồng thời | Lock/concurrency policy ngăn cập nhật hỏng |
-| Double confirm | Gửi confirm hai lần | Chỉ tạo một booking nhờ idempotency/constraint |
-| Rolling deployment | Launch flow ở phiên bản cũ, resume sau khi node mới nhận request | Dữ liệu cũ tương thích hoặc được xử lý bằng thông báo/restart có kiểm soát |
+| Sticky session | Launch on A, send next request via LB | Request routes back to A |
+| Shared session | Launch on A, resume directly on B with same session cookie | B restores the exact flow execution |
+| Node A restart with local RAM | Launch on A, stop A, then resume | Old flow is gone; app guides user to restart/recover draft |
+| Node A restart with Redis | Launch on A, stop A, resume on B | Flow continues if session is valid and state compatible |
+| Session timeout | Wait past TTL, then send old execution key | Clear expiration handling, no false success |
+| Redis unavailable | Briefly disconnect session store, send request | Error observed and handled; no unintended new execution |
+| Serialization | Save realistic DTOs/scope objects, read from another node | Zero serialization/deserialization failures |
+| Multiple tabs | Open flows in same session exceeding limits | Older executions handled per configured limit |
+| Browser Back | Step through multiple states, press Back | Restores snapshot within retention limit |
+| Snapshots disabled | Set `max-execution-snapshots="0"`, then press Back | Unsupported-snapshot behavior handled clearly |
+| Concurrent requests | Send two events to same execution nearly simultaneously | Lock/concurrency policy prevents corrupted updates |
+| Double confirm | Submit confirm twice | Only one booking created via idempotency/constraints |
+| Rolling deployment | Launch flow on old version, resume after new node serves traffic | Legacy state compatible or handled via controlled notice/restart |
 
-### 14.2. Kiểm thử shared session qua hai node
+### 14.2. Testing Shared Sessions Across Two Nodes
 
-Kịch bản cơ bản:
+Basic scenario:
 
-1. Khởi chạy node A và node B cùng phiên bản ứng dụng.
-2. Dùng browser/test client tạo session mới và lưu cookie.
-3. Gửi request launch flow tới node A.
-4. Lấy continuation URL/execution key từ response.
-5. Gửi request tiếp theo trực tiếp tới node B với cùng cookie và execution key.
-6. Xác nhận node B khôi phục đúng state và dữ liệu form.
-7. Hoàn tất flow trên B, rồi đọc dữ liệu nghiệp vụ từ database.
+1. Start node A and node B running the same application version.
+2. Use a browser/test client to create a new session and capture cookies.
+3. Send the flow launch request to node A.
+4. Extract the continuation URL/execution key from the response.
+5. Send the next request directly to node B with the same cookie and execution key.
+6. Confirm node B restores the exact state and form data.
+7. Complete the flow on B, then verify business data in the database.
 
-Test này chứng minh session dùng chung thật sự hoạt động. Không chỉ kiểm tra rằng cả A và B đều kết nối được Redis.
+This test proves shared sessions actually work—unlike merely verifying that both A and B can ping Redis.
 
-### 14.3. Kiểm thử failover và draft
+### 14.3. Testing Failover and Drafts
 
-Nếu yêu cầu nghiệp vụ là không mất dữ liệu đã nhập khi node chết, hãy kiểm thử hai thời điểm:
+If the business requires zero loss of entered data on node crashes, test two points in time:
 
-- Trước khi session write được lưu vào shared store.
-- Sau khi session write hoàn tất và response đã được gửi về browser.
+- Before the session write is persisted to the shared store.
+- After the session write finishes and the response reaches the browser.
 
-Không thể mặc định request đang xử lý dở sẽ được khôi phục nguyên trạng sau khi process chết. Với dữ liệu quan trọng, hãy ghi draft hoặc checkpoint nghiệp vụ vào database theo transaction riêng, thay vì chỉ dựa vào session.
+Never assume an in-flight request will magically resume intact after a process crash. For critical data, persist drafts or business checkpoints to the database in separate transactions rather than relying solely on sessions.
 
-## 15. Lỗi thường gặp và cách khắc phục
+## 15. Common Issues and Remedies
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remedy |
 | --- | --- | --- |
-| Request đầu chạy được, request sau báo không tìm thấy execution | Request bị chuyển sang node không có session | Bật affinity hoặc dùng session replication/shared store |
-| Sticky session đang chạy nhưng node hỏng thì mất flow | Session chỉ nằm trong RAM của node | Dùng replication/shared store hoặc chấp nhận restart và lưu draft database |
-| Redis có session nhưng flow không resume | Serializer lỗi, session key/namespace khác, execution đã hết hạn hoặc flow version không tương thích | Kiểm tra session ID, TTL, serializer, namespace và version |
-| Node B không thấy thay đổi mới nhất | Replication bất đồng bộ hoặc session write chưa flush | Kiểm tra replication/flush mode và thứ tự filter |
-| Session tăng kích thước nhanh | Quá nhiều execution/snapshot hoặc lưu object lớn | Giới hạn execution/snapshot, giữ ID/DTO gọn |
-| Browser Back báo snapshot không tồn tại | Snapshot bị tắt hoặc đã bị loại | Điều chỉnh `max-execution-snapshots` theo UX |
-| Người dùng bị đưa về đầu flow khi session hết hạn | Execution key không còn hợp lệ và handler khởi động flow mới | Hiển thị thông báo hết hạn; khôi phục từ draft nếu có |
-| Cùng event chạy hai lần | Double click, retry hoặc request đồng thời | Idempotency, unique constraint và kiểm soát lock |
-| Hai node cập nhật cùng execution gây race | Lock mặc định không phải distributed lock | Sticky affinity cho cùng conversation hoặc triển khai distributed lock |
-| Redis/JDBC trở thành điểm nghẽn | Session payload lớn hoặc ghi session quá thường xuyên | Đo latency, giảm payload, tối ưu store và connection pool |
-| Serialization failure khi deploy | Session chứa class không tương thích giữa phiên bản | Dùng DTO ổn định, version hóa dữ liệu và kế hoạch rolling deployment |
-| Logout nhưng flow cũ còn truy cập được | Session invalidation chưa áp dụng cho shared store hoặc flow key bị xử lý sai | Kiểm tra logout/invalidation và authorization ở service |
+| First request works, next request reports execution not found | Request routed to a node lacking the session | Enable affinity or use session replication/shared store |
+| Sticky sessions enabled, yet node crash loses flows | Sessions live only in node RAM | Use replication/shared store or accept restarts with DB drafts |
+| Session exists in Redis, yet flow fails to resume | Serializer error, mismatched key/namespace, expired execution, or incompatible flow version | Check session ID, TTL, serializer, namespace, and version |
+| Node B misses the latest updates | Async replication or unflushed session writes | Check replication/flush mode and filter ordering |
+| Session size grows rapidly | Too many executions/snapshots or storing large objects | Cap executions/snapshots; keep IDs and lean DTOs |
+| Browser Back says snapshot missing | Snapshots disabled or evicted | Tune `max-execution-snapshots` for UX |
+| User sent back to flow start on session expiration | Execution key invalid and handler restarts flow | Show expiration message; recover from draft if available |
+| Same event runs twice | Double-click, retry, or concurrent requests | Idempotency, unique constraints, and lock controls |
+| Two nodes update same execution causing a race | Default lock is not distributed | Use sticky affinity per conversation or implement distributed locking |
+| Redis/JDBC becomes a bottleneck | Large session payloads or overly frequent writes | Measure latency, shrink payloads, tune store and connection pool |
+| Serialization failure during deploy | Session holds classes incompatible across versions | Use stable DTOs, version data, plan rolling deployments |
+| Old flow still accessible after logout | Session invalidation missed shared store or key mishandled | Check logout/invalidation and service authorization |
 
-### 15.1. Quy trình chẩn đoán
+### 15.1. Diagnostic Checklist
 
-1. Xác định request launch và request resume đi qua node nào.
-2. Kiểm tra cookie session có được gửi đầy đủ không.
-3. Xác định session store thực tế là RAM, container replication hay Spring Session.
-4. Kiểm tra node nhận request có đọc được cùng session ID không.
-5. Kiểm tra session còn TTL và conversation còn tồn tại không.
-6. Kiểm tra execution key có trỏ tới snapshot còn được giữ không.
-7. Kiểm tra serialization/deserialization và phiên bản flow definition.
-8. Kiểm tra lock wait, lock timeout và request đồng thời.
-9. Kiểm tra dữ liệu nghiệp vụ đã commit/draft trong database chưa.
+1. Identify which nodes handled the launch request and resume request.
+2. Verify session cookies are sent completely.
+3. Confirm the actual session store: RAM, container replication, or Spring Session.
+4. Verify the receiving node reads the same session ID.
+5. Verify session TTL remains valid and the conversation still exists.
+6. Verify the execution key points to a retained snapshot.
+7. Check serialization/deserialization and flow definition versions.
+8. Inspect lock waits, lock timeouts, and concurrent requests.
+9. Check whether business data was committed/drafted in the database.
 
-Không chỉ nhìn HTTP status. Hãy đối chiếu node ID, session repository, flow ID, state ID và correlation ID trong log.
+Do not look solely at HTTP status codes. Correlate node ID, session repository, flow ID, state ID, and correlation ID in logs.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài 1 — Chọn session affinity
+### Exercise 1 — Choosing Session Affinity
 
-Ứng dụng có hai node, mỗi node lưu `HttpSession` trong RAM. Load balancer phân phối request round-robin.
+An application runs on two nodes, each keeping `HttpSession` in RAM. The load balancer uses round-robin routing.
 
-**Câu hỏi:** tại sao flow có thể hoạt động ở request đầu nhưng lỗi ở request sau?
+**Question:** why can a flow work on the first request and fail on the next?
 
-**Đáp án:** request sau có thể tới node khác không có conversation/flow execution của session đó. Cần session affinity hoặc một cơ chế chia sẻ/replicate session.
+**Answer:** the second request may hit the other node, which lacks that session's conversation/flow execution. You need session affinity or a session sharing/replication mechanism.
 
-### Bài 2 — Sticky session có bảo vệ khi node chết không?
+### Exercise 2 — Do Sticky Sessions Protect Against Node Crashes?
 
-Load balancer luôn đưa Browser A về node A. Node A bị crash.
+The load balancer always routes Browser A to node A. Node A crashes.
 
-**Đáp án:** không. Sticky session chỉ giữ định tuyến khi node còn hoạt động; session RAM mất theo process. Muốn failover cần replication/shared store hoặc draft bền vững.
+**Answer:** no. Sticky sessions only preserve routing while the node stays alive; RAM sessions die with the process. Failover requires replication/shared store or durable drafts.
 
-### Bài 3 — Redis có làm flow durable vô thời hạn không?
+### Exercise 3 — Does Redis Make Flows Durable Indefinitely?
 
-Ứng dụng dùng Spring Session Redis với TTL 30 phút. Người dùng quay lại sau ba ngày.
+An app uses Spring Session Redis with a 30-minute TTL. A user returns three days later.
 
-**Đáp án:** không. Session có thể đã hết hạn và execution bị xóa. Nếu cần tiếp tục sau nhiều ngày, lưu draft/state nghiệp vụ trong database hoặc một durable workflow store.
+**Answer:** no. The session will have expired and the execution been deleted. To resume days later, store drafts/business state in a database or durable workflow store.
 
-### Bài 4 — Vì sao không lưu toàn bộ entity graph?
+### Exercise 4 — Why Not Store the Entire Entity Graph?
 
-Flow lưu một entity booking có nhiều lazy collection và proxy trong `flowScope`, sau đó session được serialize sang Redis.
+A flow stores a booking entity with multiple lazy collections and proxies in `flowScope`, and the session serializes to Redis.
 
-**Đáp án:** entity graph có thể lớn, khó serialize, phụ thuộc persistence context và phiên bản class. Nên lưu ID/DTO gọn, tải lại entity qua service khi cần.
+**Answer:** entity graphs can be huge, hard to serialize, tied to persistence contexts, and sensitive to class versions. Keep compact IDs/DTOs and reload entities via services when needed.
 
-### Bài 5 — Chọn max-execution-snapshots
+### Exercise 5 — Choosing `max-execution-snapshots`
 
-Ứng dụng muốn hỗ trợ browser Back nhưng chỉ cần quay lại khoảng 10 bước gần nhất.
+An application wants to support browser Back across roughly the last 10 steps.
 
-**Gợi ý:** đặt một giới hạn hữu hạn như `max-execution-snapshots="10"` sau khi kiểm thử UX. Tránh `-1` nếu chưa đo kích thước session.
+**Hint:** set a finite bound like `max-execution-snapshots="10"` after testing UX. Avoid `-1` unless session size has been measured.
 
-### Bài 6 — Hai request cùng một execution
+### Exercise 6 — Two Requests for the Same Execution
 
-Người dùng mở cùng continuation URL ở hai tab, cả hai gửi event gần như đồng thời và có thể được định tuyến tới hai node.
+A user opens the same continuation URL in two tabs, firing events nearly simultaneously that may route to two different nodes.
 
-**Câu hỏi:** Redis shared session có đủ để đảm bảo không race không?
+**Question:** is a Redis shared session enough to prevent races?
 
-**Đáp án:** không tự động. Shared store cho phép cả hai node đọc session; cần bảo đảm lock/concurrency policy có hiệu lực giữa các node. Sticky affinity có thể giúp giữ cùng conversation trên một JVM; nếu cần xử lý phân tán thực sự, cần distributed lock hoặc cơ chế version/idempotency ở tầng nghiệp vụ.
+**Answer:** not automatically. A shared store lets both nodes read the session; you must ensure lock/concurrency policies hold across nodes. Sticky affinity helps keep one conversation on a single JVM; for true distributed concurrency, add distributed locks or business-layer versioning/idempotency.
 
-### Bài 7 — Triển khai phiên bản mới
+### Exercise 7 — Deploying a New Version
 
-Node A chạy phiên bản ứng dụng cũ, node B chạy phiên bản mới. Session trong Redis chứa DTO flow của phiên bản cũ.
+Node A runs the old app version while node B runs the new version. Redis holds flow DTOs from the old version.
 
-**Gợi ý:** dùng DTO tương thích ngược hoặc version hóa dữ liệu. Nếu flow definition/class đã thay đổi không tương thích, cần drain execution cũ hoặc thông báo người dùng khởi động lại từ draft đã lưu bền vững.
+**Hint:** use backward-compatible DTOs or versioned data. If flow definitions/classes changed incompatibly, drain old executions or prompt users to restart from a durably saved draft.
 
-## 17. Tiêu chí hoàn thành
+## 17. Completion Criteria
 
-- [ ] Phân biệt HTTP session, flow execution, execution key và flow execution repository.
-- [ ] Giải thích được cách `SessionBindingConversationManager` lưu conversation trong HTTP session.
-- [ ] Phân biệt session affinity với session replication và shared session store.
-- [ ] Hiểu sticky session không tự bảo vệ session khi node bị crash.
-- [ ] Biết Spring Session Redis/JDBC thay implementation `HttpSession` như thế nào.
-- [ ] Cấu hình được `max-executions` và `max-execution-snapshots`.
-- [ ] Hiểu giới hạn `maxConversations` và lock timeout của conversation manager.
-- [ ] Chọn object serializable, nhỏ gọn để lưu trong flow/session scope.
-- [ ] Phân biệt session TTL với yêu cầu lưu draft/workflow dài hạn.
-- [ ] Kiểm thử resume từ node khác, failover, timeout, serialization và request đồng thời.
-- [ ] Có metrics cho session size, execution count, snapshot, Redis/JDBC latency và lock timeout.
+- [ ] Distinguish HTTP sessions, flow executions, execution keys, and flow execution repositories.
+- [ ] Explain how `SessionBindingConversationManager` stores conversations in the HTTP session.
+- [ ] Distinguish session affinity from session replication and shared session stores.
+- [ ] Understand that sticky sessions do not protect sessions against node crashes.
+- [ ] Know how Spring Session Redis/JDBC replaces the `HttpSession` implementation.
+- [ ] Configure `max-executions` and `max-execution-snapshots`.
+- [ ] Understand `maxConversations` limits and conversation manager lock timeouts.
+- [ ] Choose small, serializable objects for flow/session scopes.
+- [ ] Distinguish session TTL from long-term draft/workflow persistence requirements.
+- [ ] Test resuming on another node, failover, timeouts, serialization, and concurrent requests.
+- [ ] Maintain metrics for session size, execution counts, snapshots, Redis/JDBC latency, and lock timeouts.
 
-## 18. Ghi nhớ
+## 18. Takeaways
 
-- Với cấu hình mặc định, Web Flow lưu conversation trong HTTP session qua `SessionBindingConversationManager`; flow execution repository dùng conversation manager để lưu/khôi phục execution.
-- **Sticky session** giữ request của cùng browser session trên một node. Nó giúp session RAM hoạt động nhưng không phục hồi dữ liệu khi node hỏng.
-- **Session replication** và **shared session store** cho phép node khác truy cập session; Spring Session có thể dùng Redis hoặc JDBC để thay implementation `HttpSession`.
-- Shared session store không tự giải quyết distributed locking, cache cục bộ hoặc tính bền vững của dữ liệu nghiệp vụ.
-- `max-executions` giới hạn execution trên mỗi user session; `max-execution-snapshots` giới hạn history snapshot trong mỗi execution. Snapshot hỗ trợ browser Back.
-- `SessionBindingConversationManager.maxConversations` giới hạn conversation đồng thời; mặc định là 5. Lock timeout mặc định là 30 giây.
-- Dữ liệu trong flow/session scope cần đáp ứng serialization của implementation. Ưu tiên ID và DTO nhỏ; tránh entity graph, stream, file bytes và resource không serialize được.
-- Session hết hạn có thể làm mất flow execution chưa commit. Muốn tiếp tục sau nhiều ngày, hãy lưu draft/state nghiệp vụ vào database hoặc durable store.
-- Kiểm thử nhiều node bằng cùng session cookie và execution key; kiểm tra failover, rolling deployment, request đồng thời và idempotency.
+- By default, Web Flow stores conversations in the HTTP session via `SessionBindingConversationManager`; the flow execution repository uses the conversation manager to save/restore executions.
+- **Sticky sessions** keep requests from the same browser session on one node. They enable RAM sessions to work but do not recover data if a node fails.
+- **Session replication** and **shared session stores** let other nodes access sessions; Spring Session can use Redis or JDBC to replace `HttpSession`.
+- A shared session store does not automatically solve distributed locking, local caches, or durable business data persistence.
+- `max-executions` caps executions per user session; `max-execution-snapshots` caps history snapshots per execution. Snapshots support browser Back.
+- `SessionBindingConversationManager.maxConversations` caps concurrent conversations (default 5). Default lock timeout is 30 seconds.
+- Data in flow/session scopes must meet the implementation's serialization requirements. Prefer IDs and small DTOs; avoid entity graphs, streams, file bytes, and non-serializable resources.
+- Session expiration can lose uncommitted flow executions. To resume across days, store drafts/business state in a database or durable store.
+- Test multi-node setups with matching session cookies and execution keys; test failover, rolling deployments, concurrent requests, and idempotency.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Web Flow 3.0 Reference Guide — Variable Scopes](https://docs.spring.io/spring-webflow/docs/3.0.0/reference/index.html)
 - [Spring Web Flow 3.0 Reference Guide — Tuning Flow Execution Persistence](https://docs.spring.io/spring-webflow/docs/3.0.0/reference/index.html#flow-execution-repository)

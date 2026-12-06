@@ -1,31 +1,31 @@
-# Chẩn đoán template không hiển thị, action chưa đăng ký hoặc task thất bại
+# Diagnosing Missing Templates, Unregistered Actions, or Failed Tasks
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Backstage Software Templates giúp đội Platform Engineering cung cấp quy trình tự phục vụ để tạo service, repository, pipeline, tài liệu hoặc yêu cầu triển khai. Một template chỉ hữu ích khi lập trình viên tìm thấy nó trong portal, Scaffolder nhận diện được mọi action và task hoàn thành với kết quả có thể kiểm chứng.
+Backstage Software Templates enable Platform Engineering teams to provide self-service workflows to create services, repositories, pipelines, documentation, or deployment requests. A template is only useful when developers can find it in the portal, the Scaffolder recognizes every action, and tasks complete with verifiable outcomes.
 
-Bài này hướng dẫn chẩn đoán ba nhóm lỗi thường gặp:
+This lesson guides you through diagnosing three common failure categories:
 
-1. **Template không hiển thị:** entity Template chưa được Catalog ingest, bị lỗi xử lý, bị lọc khỏi giao diện hoặc người dùng không có quyền xem.
-2. **Custom action chưa đăng ký:** template tham chiếu action ID mà Scaffolder backend chưa nạp, action module khởi tạo lỗi hoặc contract không tương thích.
-3. **Scaffolder task thất bại:** input validation, permission, credential, network, API ngoài, timeout hoặc side effect một phần làm task dừng giữa chừng.
+1. **Template not visible:** the Template entity has not been ingested by the Catalog, hit processing errors, was filtered out of the UI, or the user lacks view permissions.
+2. **Custom action not registered:** the template references an action ID that the Scaffolder backend has not loaded, the action module failed initialization, or its contract is incompatible.
+3. **Scaffolder task failed:** input validation, permissions, credentials, network, external APIs, timeouts, or partial side effects cause the task to stop mid-execution.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Lần theo đường đi từ file template đến Catalog entity và trang Create trong portal.
-- Kiểm tra catalog location, entity processing status và lỗi ingestion.
-- Phân biệt lỗi frontend visibility với lỗi backend Scaffolder.
-- Xác minh custom action ID, backend module registration và schema.
-- Đọc task/step logs để xác định bước lỗi đầu tiên.
-- Chẩn đoán permission, identity, network, credential và external API.
-- Xử lý partial side effect, retry, idempotency và task recovery an toàn.
-- Viết incident record có timeline, evidence, root cause và biện pháp ngăn tái diễn.
+- Trace the path from a template file to a Catalog entity and the Create page in the portal.
+- Inspect catalog locations, entity processing statuses, and ingestion errors.
+- Distinguish frontend visibility errors from Scaffolder backend errors.
+- Verify custom action IDs, backend module registration, and schemas.
+- Read task/step logs to pinpoint the first failing step.
+- Diagnose permissions, identity, network, credentials, and external APIs.
+- Handle partial side effects, retries, idempotency, and safe task recovery.
+- Write an incident record containing a timeline, evidence, root cause, and recurrence prevention measures.
 
-Phạm vi của bài là Backstage Software Catalog, Software Templates và Scaffolder. Các ví dụ cần được điều chỉnh theo phiên bản Backstage, backend system và permission policy của workspace đang vận hành.
+The scope of this lesson covers the Backstage Software Catalog, Software Templates, and the Scaffolder. Examples must be adapted to the Backstage version, backend system, and permission policies running in your workspace.
 
-## 2. Luồng hoạt động cần hiểu trước khi điều tra
+## 2. How It Works Before Investigating
 
-Template không đi thẳng từ file YAML vào form của người dùng. Nó đi qua nhiều thành phần:
+A template does not go straight from a YAML file into a user's form. It passes through multiple components:
 
 ~~~mermaid
 flowchart TD
@@ -41,73 +41,73 @@ flowchart TD
     J --> K[Task output and result]
 ~~~
 
-Các lớp có thể lỗi độc lập:
+Layers that can fail independently:
 
-| Lớp | Thành phần | Dấu hiệu thường thấy |
+| Layer | Component | Common Indicators |
 | --- | --- | --- |
-| Source | Git repository, URL, file template | URL sai, file không tồn tại, YAML lỗi |
-| Catalog ingestion | Location, provider, processor | Entity không được tạo hoặc processing error |
-| Catalog visibility | Entity filter, permission, owner | Template có trong Catalog nhưng người dùng không thấy |
-| Scaffolder frontend | Plugin page, route, API connection | Trang Create lỗi hoặc không tải danh sách |
-| Scaffolder backend | Plugin/module, action registry | Action ID không được nhận diện |
-| Task execution | Task runner, action handler | Task dừng ở một step |
+| Source | Git repository, URL, template file | Wrong URL, missing file, invalid YAML |
+| Catalog ingestion | Location, provider, processor | Entity not created or processing error |
+| Catalog visibility | Entity filters, permissions, owner | Template exists in Catalog, yet users cannot see it |
+| Scaffolder frontend | Plugin page, route, API connection | Create page errors or fails to load list |
+| Scaffolder backend | Plugin/module, action registry | Action ID unrecognized |
+| Task execution | Task runner, action handler | Task stops at a step |
 | External dependency | SCM, CI, deployment API, secret provider | Timeout, 401/403, 429, 5xx |
 
-Không bắt đầu bằng việc sửa template khi chưa xác định lớp nào đang lỗi. Hãy tìm bằng chứng gần nhất với triệu chứng trước.
+Do not start by editing the template before identifying which layer is failing. Gather the evidence closest to the symptom first.
 
-## 3. Thu thập thông tin ban đầu
+## 3. Initial Information Gathering
 
-Trước khi thay đổi cấu hình, ghi:
+Before modifying configuration, record:
 
-- Thời điểm bắt đầu và múi giờ.
-- Backstage version/build và deployment revision.
-- URL portal, route và người dùng/nhóm bị ảnh hưởng.
-- Template entity reference nếu biết.
-- Source repository, branch, path hoặc catalog location.
-- Task ID nếu task đã được tạo.
-- Action ID và step ID bị lỗi.
-- Environment, namespace/cluster hoặc external system liên quan.
-- Request/correlation ID từ frontend, backend hoặc hệ thống ngoài.
-- Thay đổi gần nhất: template, catalog location, backend module, permission policy, credential hoặc network.
+- Start time and timezone.
+- Backstage version/build and deployment revision.
+- Portal URL, route, and affected users/groups.
+- Template entity reference if known.
+- Source repository, branch, path, or catalog location.
+- Task ID if a task was created.
+- Failing action ID and step ID.
+- Related environment, namespace/cluster, or external system.
+- Request/correlation IDs from frontend, backend, or external systems.
+- Recent changes: template, catalog location, backend modules, permission policy, credentials, or network.
 
-Không yêu cầu người dùng gửi access token, cookie, mật khẩu, private key hoặc toàn bộ secret-bearing configuration. Nếu cần chia sẻ log, redacted trước.
+Do not ask users to send access tokens, cookies, passwords, private keys, or full secret-bearing configurations. Redact logs before sharing.
 
-### 3.1. Phân loại phạm vi ảnh hưởng
+### 3.1. Classify Impact Scope
 
-| Quan sát | Phạm vi có khả năng |
+| Observation | Likely Scope |
 | --- | --- |
-| Một template không hiển thị, template khác vẫn dùng được | Source, YAML hoặc Catalog entity của template đó |
-| Tất cả template không hiển thị | Catalog query, Scaffolder frontend, permission hoặc backend API |
-| Template hiển thị nhưng chỉ một action ID lỗi | Action registration hoặc template/action contract |
-| Mọi task đều không tạo được | Scaffolder backend, task storage, permission hoặc infrastructure |
-| Task chỉ lỗi ở một external system | Credential, network hoặc API dependency |
-| Chỉ một nhóm người dùng bị ảnh hưởng | Identity resolver, group membership hoặc permission policy |
+| One template missing, other templates still work | Source, YAML, or Catalog entity of that template |
+| All templates missing | Catalog query, Scaffolder frontend, permissions, or backend API |
+| Template visible, only one action ID fails | Action registration or template/action contract |
+| Every task fails to create | Scaffolder backend, task storage, permissions, or infrastructure |
+| Tasks fail only on one external system | Credentials, network, or API dependency |
+| Only one user group affected | Identity resolver, group membership, or permission policy |
 
-Đây là hướng khoanh vùng ban đầu, không phải kết luận nguyên nhân.
+This provides initial isolation guidance, not a final root cause conclusion.
 
-## 4. Template không hiển thị: kiểm tra source và Catalog ingestion
+## 4. Template Not Visible: Check Source and Catalog Ingestion
 
-### 4.1. Xác minh file template
+### 4.1. Verify the Template File
 
-Mở đúng file trong repository hoặc location được đăng ký. Kiểm tra:
+Open the exact file in the registered repository or location. Check:
 
-- File YAML có parse được không?
-- Có đúng `apiVersion` và `kind: Template` không?
-- Có `metadata.name`, `spec.type` và `spec.owner` không?
-- Các trường `parameters`, `steps`, `output` có đúng cấu trúc không?
-- Action ID trong từng step có tồn tại trong backend registry không?
-- Các biểu thức template có tham chiếu đúng tên parameter/step/output không?
-- Có ký tự tab, indentation sai hoặc duplicate YAML key không?
+- Does the YAML file parse cleanly?
+- Does it have the right `apiVersion` and `kind: Template`?
+- Does it define `metadata.name`, `spec.type`, and `spec.owner`?
+- Are `parameters`, `steps`, and `output` structured properly?
+- Do action IDs in every step exist in the backend registry?
+- Do template expressions reference valid parameter/step/output names?
+- Are there tab characters, bad indentation, or duplicate YAML keys?
 
-Ví dụ phần đầu của một Software Template:
+Example header of a Software Template:
 
 ~~~yaml
 apiVersion: scaffolder.backstage.io/v1beta3
 kind: Template
 metadata:
   name: create-node-service
-  title: Tạo Node.js service
-  description: Khởi tạo service theo chuẩn Platform Engineering
+  title: Create Node.js service
+  description: Initialize service following Platform Engineering standards
   tags:
     - nodejs
     - service
@@ -115,153 +115,153 @@ spec:
   owner: group:default/platform-engineering
   type: service
   parameters:
-    - title: Thông tin service
+    - title: Service information
       required:
         - name
       properties:
         name:
-          title: Tên service
+          title: Service name
           type: string
           minLength: 3
           maxLength: 40
   steps:
     - id: log-input
-      name: Kiểm tra input
+      name: Check input
       action: debug:log
       input:
-        message: 'Đang tạo service ${{ parameters.name }}'
+        message: 'Creating service ${{ parameters.name }}'
 ~~~
 
-Đây là ví dụ cấu trúc tối giản. Một template production cần thêm validation, policy, action thực tế, output và tài liệu vận hành.
+This is a minimal structural example. A production template needs additional validation, policies, real actions, outputs, and operational documentation.
 
-### 4.2. Xác minh catalog location
+### 4.2. Verify the Catalog Location
 
-Catalog phải biết nơi chứa entity. Kiểm tra location đã đăng ký có trỏ tới đúng file hoặc repository path không:
+The Catalog must know where the entity lives. Verify that the registered location points to the exact file or repository path:
 
-- URL đúng host, repository, branch và path.
-- Credential đọc repository còn hiệu lực nếu source private.
-- Location type phù hợp với nguồn.
-- Provider/refresh schedule có hoạt động.
-- Catalog backend có thể truy cập source từ network của nó.
-- File không bị đổi tên hoặc di chuyển mà location vẫn trỏ đường dẫn cũ.
+- URL has the right host, repository, branch, and path.
+- Repository read credentials remain valid if the source is private.
+- Location type suits the source.
+- Provider/refresh schedule is active.
+- Catalog backend can reach the source from its network.
+- File was not renamed or moved while the location still points to the old path.
 
-Nếu location được quản lý bằng cấu hình hoặc API, kiểm tra trong Catalog UI/API theo quyền được cấp. Không tự đăng ký trùng location nhiều lần để thử vận may; điều đó có thể tạo duplicate entity hoặc làm việc điều tra phức tạp hơn.
+If locations are managed via config or API, inspect them in the Catalog UI/API per granted permissions. Do not re-register duplicate locations repeatedly to try your luck; that can create duplicate entities or complicate investigation.
 
-### 4.3. Kiểm tra entity trong Catalog
+### 4.3. Check the Entity in the Catalog
 
-Tìm entity theo kind/name/namespace. Template thường được lưu như entity có `kind: Template`. Kiểm tra:
+Search for the entity by kind/name/namespace. Templates are typically stored as entities with `kind: Template`. Check:
 
-- Entity có xuất hiện không?
-- Entity reference có đúng dạng `template:default/create-node-service` không?
-- Owner và namespace có đúng không?
-- Entity có processing errors hoặc status condition không?
-- Metadata annotations/source location có chỉ về file đang kiểm tra không?
-- Entity được refresh gần nhất khi nào?
+- Does the entity appear?
+- Is the entity reference formatted accurately as `template:default/create-node-service`?
+- Are the owner and namespace right?
+- Does the entity show processing errors or status conditions?
+- Do metadata annotations/source location point to the file under inspection?
+- When was the entity last refreshed?
 
-Nếu Catalog entity không tồn tại, điều tra ingestion trước. Nếu entity tồn tại nhưng không xuất hiện trong Create page, chuyển sang kiểm tra frontend query, filters và permission.
+If the Catalog entity does not exist, investigate ingestion first. If the entity exists yet does not show up on the Create page, move on to checking frontend queries, filters, and permissions.
 
-### 4.4. Phân biệt Catalog entity và Scaffolder form
+### 4.4. Distinguish Catalog Entity from Scaffolder Form
 
-Template xuất hiện trong Catalog không bảo đảm người dùng nhìn thấy form hoặc có thể chạy task. Có thể xảy ra:
+A template appearing in the Catalog does not guarantee users can see the form or run tasks. Possible issues:
 
-- Catalog ingest thành công nhưng Scaffolder frontend không được mount đúng route.
-- Scaffolder frontend gọi API sai base URL hoặc bị reverse proxy chặn.
-- Template bị lọc theo type/tag hoặc permission.
-- User không có quyền đọc entity hoặc khởi tạo task.
-- Frontend và backend không tương thích phiên bản.
+- Catalog ingestion succeeded, yet the Scaffolder frontend is not mounted on the expected route.
+- Scaffolder frontend calls the API with the wrong base URL or is blocked by reverse proxy.
+- Template is filtered out by type/tag or permissions.
+- User lacks permission to read the entity or start a task.
+- Frontend and backend versions are incompatible.
 
-Ghi nhận chính xác template có xuất hiện trong Catalog entity list hay không, rồi so sánh với Create page.
+Note explicitly whether the template appears in the Catalog entity list, then compare against the Create page.
 
-## 5. Template có trong Catalog nhưng không hiển thị trong portal
+## 5. Template Exists in Catalog but Is Not Visible in Portal
 
-### 5.1. Kiểm tra Scaffolder frontend
+### 5.1. Check the Scaffolder Frontend
 
-Xác minh:
+Verify:
 
-1. Scaffolder plugin đã được cài trong frontend app.
-2. Scaffolder page được mount vào route dự kiến.
-3. Navigation/menu link trỏ đúng route.
-4. Frontend không có lỗi JavaScript khi mở Create page.
-5. Request tới Backstage API không trả 401, 403, 404, 5xx hoặc CORS error.
-6. Frontend và backend dùng base URL/reverse proxy nhất quán.
+1. The Scaffolder plugin is installed in the frontend app.
+2. The Scaffolder page is mounted at the expected route.
+3. Navigation/menu links point to the right route.
+4. The frontend throws no JavaScript errors when opening the Create page.
+5. Requests to the Backstage API do not return 401, 403, 404, 5xx, or CORS errors.
+6. Frontend and backend share consistent base URLs/reverse proxy config.
 
-Trong Browser DevTools:
+In Browser DevTools:
 
-- **Console:** tìm lỗi render, import, route hoặc API client.
-- **Network:** lọc request tới catalog/scaffolder API, xem status và response.
-- **Application:** kiểm tra session state theo chính sách, không copy cookie ra ngoài.
+- **Console:** look for render, import, route, or API client errors.
+- **Network:** filter requests to catalog/scaffolder APIs and inspect status codes and responses.
+- **Application:** check session state per policy without copying cookies externally.
 
-Nếu mọi template đều biến mất sau một lần frontend release, ưu tiên kiểm tra plugin registration, route và API connectivity.
+If all templates vanished after a frontend release, prioritize checking plugin registration, routing, and API connectivity.
 
-### 5.2. Kiểm tra filters
+### 5.2. Check Filters
 
-Create page có thể tổ chức template theo `spec.type`, tag, owner hoặc logic tùy biến. Kiểm tra:
+The Create page may organize templates by `spec.type`, tags, owners, or custom logic. Check:
 
-- Người dùng đang xem đúng tab/category không?
-- Template có `spec.type` và tags như UI mong đợi không?
-- Filter có phân biệt chữ hoa/chữ thường hoặc giá trị cũ không?
-- Template bị ẩn bởi custom frontend filter hay permission?
-- Có cache phía frontend/API làm danh sách cũ không?
+- Is the user viewing the right tab/category?
+- Does the template have the `spec.type` and tags expected by the UI?
+- Are filters case-sensitive or referencing stale values?
+- Is the template hidden by a custom frontend filter or by permissions?
+- Is frontend/API caching serving a stale list?
 
-Không đổi `spec.type` ngẫu nhiên để làm template xuất hiện. Xác định filter đang dùng rồi sửa metadata theo taxonomy đã thống nhất.
+Do not change `spec.type` arbitrarily just to make a template appear. Identify the active filter first, then align metadata with your agreed taxonomy.
 
-### 5.3. Kiểm tra permission và identity
+### 5.3. Check Permissions and Identity
 
-Backstage permission framework có thể giới hạn quyền đọc template, xem parameter/step hoặc tạo task. Tên permission và policy integration thay đổi theo phiên bản, vì vậy kiểm tra permission definitions và policy implementation đang dùng trong dự án.
+The Backstage permission framework can restrict viewing templates, reading parameters/steps, or creating tasks. Permission names and policy integration vary by version, so inspect the permission definitions and policy implementation active in your project.
 
-Kiểm tra:
+Check:
 
-- User có được resolve thành Backstage identity không?
-- Identity có user entity tương ứng trong Catalog không?
-- Group membership đã được ingest và cập nhật chưa?
-- Ownership metadata có đúng entity reference không?
-- Permission policy có rule theo owner, group, environment hoặc template không?
-- Backend có dùng đúng identity/delegation context khi đánh giá quyền không?
+- Did the user resolve to a Backstage identity?
+- Does the identity have a corresponding User entity in the Catalog?
+- Have group memberships been ingested and updated?
+- Does ownership metadata use a valid entity reference?
+- Does the permission policy apply rules by owner, group, environment, or template?
+- Does the backend pass the right identity/delegation context when evaluating permissions?
 
-`spec.owner` là metadata sở hữu hỗ trợ quản trị và policy. Nó không tự cấp quyền truy cập. Không giải quyết lỗi permission bằng cách gán tất cả template cho một group admin.
+`spec.owner` is ownership metadata supporting governance and policies; it does not grant access by itself. Do not solve permission errors by assigning every template to an admin group.
 
-## 6. Catalog ingestion errors thường gặp
+## 6. Common Catalog Ingestion Errors
 
-| Dấu hiệu | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Indicator | Causes to Check | Resolution |
 | --- | --- | --- |
-| Location fetch failed | URL sai, DNS/TLS, credential hoặc network | Kiểm tra source URL và quyền đọc từ Catalog backend |
-| YAML parse error | Indentation, kiểu dữ liệu hoặc duplicate key | Validate YAML và sửa file nguồn |
-| Entity validation error | Thiếu field hoặc sai schema | So sánh entity với schema/version tương ứng |
-| Entity không được refresh | Provider/refresh interval hoặc event không chạy | Kiểm tra provider logs và refresh mechanism |
-| Duplicate entity | Nhiều location khai báo cùng entity reference | Xác định source of truth và loại location trùng theo quy trình |
-| Owner unresolved | Group/user entity chưa tồn tại hoặc sai reference | Sửa entity reference hoặc ingestion của Group/User |
-| Annotation/source stale | Location trỏ tới branch/path cũ | Cập nhật location và xác minh entity source |
+| Location fetch failed | Wrong URL, DNS/TLS, credentials, or network | Check source URL and read access from Catalog backend |
+| YAML parse error | Indentation, data types, or duplicate keys | Validate YAML and fix source file |
+| Entity validation error | Missing fields or wrong schema | Compare entity against the corresponding schema/version |
+| Entity not refreshed | Provider/refresh interval or event not running | Inspect provider logs and refresh mechanism |
+| Duplicate entity | Multiple locations declare the same entity reference | Determine source of truth and remove duplicate locations per procedure |
+| Owner unresolved | Group/User entity missing or wrong reference | Fix entity reference or Group/User ingestion |
+| Stale annotation/source | Location points to old branch/path | Update location and verify entity source |
 
-Khi sửa source, theo dõi một chu kỳ refresh hoàn tất rồi xác nhận entity status. Không coi việc file YAML đã merge là bằng chứng Catalog đã ingest thành công.
+After fixing the source, observe a full refresh cycle and confirm entity status. Never treat a merged YAML file as proof that Catalog ingestion succeeded.
 
-## 7. Custom action chưa đăng ký: xác định đúng backend
+## 7. Unregistered Custom Action: Verify the Right Backend
 
-Template có thể parse và hiển thị bình thường nhưng task thất bại ngay khi Scaffolder không tìm thấy action ID. Ví dụ:
+A template may parse and display normally, yet tasks fail immediately when the Scaffolder cannot locate an action ID. For example:
 
 ```text
 Action with ID 'deployment:create-request' is not registered
 ```
 
-### 7.1. So sánh action ID trong template và code
+### 7.1. Compare Action ID in Template vs. Code
 
-Trong template:
+In the template:
 
 ~~~yaml
 steps:
   - id: create-request
-    name: Tạo deployment request
+    name: Create deployment request
     action: deployment:create-request
     input:
       componentRef: ${{ parameters.componentRef }}
       environment: ${{ parameters.environment }}
 ~~~
 
-Trong custom action:
+In the custom action:
 
 ~~~typescript
 createTemplateAction({
   id: 'deployment:create-request',
-  description: 'Tạo deployment request',
+  description: 'Create deployment request',
   schema: {
     input: {
       componentRef: z => z.string(),
@@ -274,11 +274,11 @@ createTemplateAction({
 });
 ~~~
 
-ID phải khớp chính xác, kể cả namespace và dấu gạch. `step.id` là định danh của bước trong template; `action` là ID đăng ký trong Scaffolder. Hai giá trị này có mục đích khác nhau.
+The ID must match exactly, including namespace and hyphens/colons. `step.id` identifies the step within the template; `action` is the ID registered in the Scaffolder. These two values serve different purposes.
 
-### 7.2. Xác minh module được đăng ký
+### 7.2. Verify Module Registration
 
-Với backend system mới, custom action thường được thêm qua module của plugin Scaffolder và extension point. Ví dụ khái quát:
+In the new backend system, custom actions are usually added via a Scaffolder plugin module and extension point. Conceptual example:
 
 ~~~typescript
 import { createBackendModule } from '@backstage/backend-plugin-api';
@@ -306,57 +306,57 @@ export const scaffolderDeploymentModule = createBackendModule({
 });
 ~~~
 
-Module phải được import vào backend entry point:
+The module must be imported into the backend entry point:
 
 ~~~typescript
 backend.add(import('./modules/scaffolder/deployment'));
 ~~~
 
-Đường dẫn và API extension point phụ thuộc phiên bản Backstage. Với backend system cũ, action có thể được truyền vào Scaffolder router trong quá trình tạo router. Kiểm tra mô hình hiện tại của repository; không trộn legacy router registration và backend module registration.
+Import paths and extension point APIs depend on the Backstage version. In the legacy backend system, actions may be passed into the Scaffolder router during router creation. Verify your repository's current model; never mix legacy router registration with new backend module registration.
 
-### 7.3. Kiểm tra backend startup
+### 7.3. Inspect Backend Startup
 
-Tìm log lúc backend khởi động:
+Search logs during backend startup:
 
-- Module có được load không?
-- Init function có chạy không?
-- Action constructor có ném exception không?
-- Config/service dependency có bị thiếu không?
-- Có action ID duplicate không?
-- Backend có build artifact mới nhất hay vẫn chạy image cũ?
+- Was the module loaded?
+- Did the `init` function run?
+- Did the action constructor throw an exception?
+- Were any config/service dependencies missing?
+- Is there a duplicate action ID?
+- Does the backend have the latest build artifact, or is it still running an old image?
 
-Nếu module import lỗi, backend có thể không khởi động hoặc Scaffolder plugin không hoàn tất initialization. Đừng chỉ sửa template để đổi action ID khi action chưa được nạp.
+If module import fails, the backend may refuse to start or the Scaffolder plugin may fail initialization. Do not merely edit the template to swap action IDs when the action itself failed to load.
 
-### 7.4. Kiểm tra package và build
+### 7.4. Check Packages and Builds
 
-Xác minh:
+Verify:
 
-- `@backstage/plugin-scaffolder-node` tương thích với Backstage release line.
-- Package chứa custom action được build và export đúng.
-- Backend import đúng file/module entry.
-- Không có circular dependency hoặc import path sai.
-- Container/image deployment chứa code mới.
-- Rolling deployment đã thay đủ backend replicas nếu có nhiều instance.
+- `@backstage/plugin-scaffolder-node` matches the Backstage release line.
+- The package containing the custom action is built and exported properly.
+- The backend imports the right file/module entry.
+- There are no circular dependencies or bad import paths.
+- The container/deployment image includes the new code.
+- Rolling deployments have replaced all backend replicas if running multiple instances.
 
-Nếu chỉ một backend replica chạy code mới, task có thể thành công hoặc thất bại tùy request đi tới replica nào. Đối chiếu image digest và build revision của tất cả replicas.
+If only one backend replica runs the new code, tasks will succeed or fail depending on which replica handles the request. Compare image digests and build revisions across all replicas.
 
-## 8. Action có đăng ký nhưng template vẫn không chạy được
+## 8. Action Is Registered, Yet Template Still Fails to Run
 
-Nếu lỗi đã chuyển từ “action not registered” sang schema/input error, registry có thể đã hoạt động. Tiếp tục kiểm tra contract:
+If the error shifts from "action not registered" to schema/input errors, the registry is likely working. Continue checking the contract:
 
-| Vấn đề | Dấu hiệu | Cách kiểm tra |
+| Issue | Indicator | How to Check |
 | --- | --- | --- |
-| Input field thiếu | Required property missing | So sánh template input với action schema |
-| Sai kiểu | Expected string/boolean/array | Kiểm tra YAML type và form schema |
-| Sai expression | Parameter hoặc step output undefined | Kiểm tra tên parameter, step ID và output key |
-| Enum mismatch | Value không nằm trong enum | Đồng bộ allowlist giữa template và action |
-| Output không được khai báo | Task hoàn tất nhưng UI không có link | Kiểm tra action `ctx.output` và template output mapping |
-| API thay đổi | Client gửi field cũ | Kiểm tra contract và version API |
-| Package schema khác phiên bản | TypeScript build/runtime validation error | Đối chiếu package version và API thực tế |
+| Missing input field | Required property missing | Compare template inputs against action schema |
+| Wrong type | Expected string/boolean/array | Check YAML types and form schema |
+| Bad expression | Parameter or step output undefined | Check parameter names, step IDs, and output keys |
+| Enum mismatch | Value not in enum | Align allowlists between template and action |
+| Undeclared output | Task finishes, yet UI shows no links | Check action `ctx.output` and template output mapping |
+| API changed | Client sends old fields | Check API contract and version |
+| Package schema version skew | TypeScript build/runtime validation error | Compare package versions and actual APIs |
 
-### 8.1. Phân biệt schema của template và schema của action
+### 8.1. Distinguish Template Schema from Action Schema
 
-Template parameter schema định nghĩa form người dùng nhập. Action input schema định nghĩa dữ liệu handler chấp nhận. Template phải truyền đúng dữ liệu sang action:
+The template parameter schema defines the form users fill out. The action input schema defines the data the handler accepts. The template must pass the right fields to the action:
 
 ~~~yaml
 parameters:
@@ -380,323 +380,323 @@ steps:
       environment: ${{ parameters.environment }}
 ~~~
 
-Không giả định việc form chấp nhận input đồng nghĩa action cũng chấp nhận. Action phải validate độc lập ở backend vì task input có thể được gửi qua API hoặc template thay đổi sau đó.
+Do not assume that because the form accepts an input, the action accepts it too. Actions must validate independently on the backend because task inputs can be submitted via API or templates can change later.
 
-## 9. Scaffolder task thất bại: tìm step lỗi đầu tiên
+## 9. Scaffolder Task Failed: Find the First Failing Step
 
-Khi task đã được tạo, lấy Task ID từ URL hoặc task detail page. Trong Scaffolder task view, kiểm tra:
+Once a task is created, capture the Task ID from the URL or task detail page. In the Scaffolder task view, inspect:
 
-- Task status: processing, completed, failed, cancelled hoặc trạng thái tương ứng phiên bản.
-- Step nào bắt đầu, step nào hoàn tất, step nào lỗi.
-- Error message và stack trace đã redacted.
-- Log trước/sau thời điểm lỗi.
-- Output của các step trước đó.
-- Task created time, started time và duration.
-- Backend pod/replica đã xử lý task.
+- Task status: `processing`, `completed`, `failed`, `cancelled`, or equivalent version states.
+- Which steps started, which completed, and which failed.
+- Redacted error message and stack trace.
+- Logs immediately before/after the error timestamp.
+- Outputs of preceding steps.
+- Task created time, started time, and duration.
+- Backend pod/replica that executed the task.
 
-Tập trung vào step đầu tiên thất bại. Những step sau có thể bị skip vì lỗi trước đó; không kết luận chúng cũng có lỗi độc lập.
+Focus on the first step that failed. Subsequent steps may be skipped due to the earlier failure; do not conclude they also have independent bugs.
 
-### 9.1. Bảng phân loại task failure
+### 9.1. Task Failure Classification Table
 
-| Loại lỗi | Ví dụ | Kiểm tra tiếp theo |
+| Error Category | Example | Next Check |
 | --- | --- | --- |
-| Validation | Required input, regex, enum | Input form và action schema |
+| Validation | Required input, regex, enum | Form inputs and action schema |
 | Authorization | 401/403 | Identity, permission policy, delegated credentials |
 | Catalog lookup | Component not found | Entity reference, namespace, Catalog API |
-| SCM | Repository create/branch protection failed | SCM integration, token scope, organization policy |
+| SCM | Repository create/branch protection failed | SCM integration, token scopes, org policy |
 | Network | DNS, TLS, timeout | Backend egress, proxy, CA, firewall |
-| Rate limit | 429 | Retry-After, quota, concurrency |
+| Rate limit | 429 | `Retry-After`, quota, concurrency |
 | External API | 5xx, contract change | Dependency health, request ID, API version |
 | Task infrastructure | Worker crash, storage/database unavailable | Scaffolder backend, task persistence, queue |
-| Partial side effect | Repository/request created but later step failed | Reconciliation, idempotency, compensation |
+| Partial side effect | Repository/request created, later step failed | Reconciliation, idempotency, compensation |
 
-## 10. Kiểm tra permission và identity
+## 10. Checking Permissions and Identity
 
-### 10.1. User identity
+### 10.1. User Identity
 
-Kiểm tra identity resolver đã ánh xạ user đăng nhập thành Backstage user entity chưa. Xác minh:
+Verify that the identity resolver mapped the signed-in user to a Backstage User entity. Check:
 
 - User entity reference.
-- Group membership và ownership metadata.
-- Identity token/context được backend sử dụng.
-- Permission policy có rule cho template, task hoặc action không.
-- Group changes đã được Catalog ingest chưa.
+- Group membership and ownership metadata.
+- Identity token/context used by the backend.
+- Whether the permission policy has rules for templates, tasks, or actions.
+- Whether group changes have been ingested by the Catalog.
 
-Không dùng email hoặc username do template nhập để tự xác định quyền. Dùng identity context đáng tin cậy từ Backstage auth/permission framework.
+Never use an email or username typed into the template form to determine permissions. Rely strictly on trusted identity context from the Backstage auth/permission framework.
 
-### 10.2. Permission của template và permission của side effect
+### 10.2. Template Permissions vs. Side-Effect Permissions
 
-Có ít nhất hai quyết định khác nhau:
+At least two separate decisions apply:
 
-1. Người dùng có được quyền xem/chạy template hoặc tạo Scaffolder task không?
-2. Backend/action/API đích có được phép tạo repository, deployment request hoặc thay đổi tài nguyên cụ thể không?
+1. Is the user permitted to view/run the template or create a Scaffolder task?
+2. Is the backend/action/target API permitted to create repositories, deployment requests, or modify specific resources?
 
-Quyền chạy template không tự cấp quyền production. API đích phải kiểm tra scope, ownership, approval và service identity. Nếu action thay mặt user, cần một cơ chế delegation đáng tin cậy thay vì nhận user ID từ form.
+Permission to run a template does not automatically grant production permissions. Target APIs must still validate scope, ownership, approvals, and service identity. If an action acts on behalf of a user, use a trusted delegation mechanism rather than trusting a user ID from form inputs.
 
-### 10.3. Cách khoanh vùng lỗi 403
+### 10.3. Isolating 403 Errors
 
-- Nếu template không hiển thị: kiểm tra entity read/filter permission.
-- Nếu form mở nhưng không tạo được task: kiểm tra task create permission.
-- Nếu task chạy nhưng action bị 403: kiểm tra action/API permission và credential scope.
-- Nếu action thành công nhưng bước đăng ký Catalog bị 403: kiểm tra quyền ghi Catalog/location.
+- If the template is hidden: check entity read/filter permissions.
+- If the form opens but task creation fails: check task create permissions.
+- If the task runs and an action gets 403: check action/API permissions and credential scopes.
+- If actions succeed but Catalog registration gets 403: check Catalog/location write permissions.
 
-Không mở rộng quyền admin toàn cục để khắc phục một 403 chưa được phân loại.
+Do not grant global admin privileges to work around an unclassified 403.
 
-## 11. Kiểm tra external API, credential và network
+## 11. Checking External APIs, Credentials, and Network
 
-### 11.1. Credential
+### 11.1. Credentials
 
-Kiểm tra credential tồn tại trong backend secret provider hoặc integration config, còn hiệu lực và có đúng scope. Không đặt token trong template parameter, output hoặc log.
+Verify credentials exist in the backend secret provider or integration config, are unexpired, and have the right scopes. Never store tokens in template parameters, outputs, or logs.
 
-Các lỗi thường gặp:
+Common pitfalls:
 
-- Token hết hạn hoặc bị revoke.
-- Token không có quyền repository write, branch hoặc deployment request.
-- Credential cấu hình ở frontend thay vì backend.
-- Secret reference sai tên hoặc environment.
-- Service account đã đổi nhưng role binding chưa cập nhật.
+- Token expired or revoked.
+- Token lacks repository write, branch, or deployment request permissions.
+- Credential configured in frontend instead of backend.
+- Misnamed secret reference or wrong environment.
+- Service account changed without updating role bindings.
 
-Phân biệt 401 (xác thực thất bại) và 403 (đã xác thực nhưng không đủ quyền) theo phản hồi thực tế của hệ thống ngoài; một số API có thể dùng status khác.
+Distinguish 401 (authentication failed) from 403 (authenticated, insufficient permissions) according to the external system's actual response; some APIs use different status codes.
 
-### 11.2. Network và TLS
+### 11.2. Network and TLS
 
-Từ backend runtime, kiểm tra DNS, route, proxy, firewall, TLS certificate chain và hostname. Laptop của lập trình viên truy cập được API không chứng minh Kubernetes pod của Backstage truy cập được.
+From the backend runtime, verify DNS, routing, proxies, firewalls, TLS certificate chains, and hostnames. A developer's laptop reaching an API does not prove the Backstage Kubernetes pod can reach it.
 
-Nếu có thể, dùng health endpoint/read-only request của dependency và request ID để đối chiếu. Không chạy lệnh ghi thử vào production API để kiểm tra connectivity.
+When possible, use a dependency's health endpoint or read-only request and correlate request IDs. Never execute test writes against production APIs just to test connectivity.
 
-### 11.3. Rate limit và timeout
+### 11.3. Rate Limits and Timeouts
 
-429 cần xem quota, concurrency và Retry-After. Timeout cần xác định server có thể đã commit side effect hay chưa. Không retry POST một cách mù quáng nếu API không hỗ trợ idempotency.
+429 requires inspecting quotas, concurrency, and `Retry-After`. Timeouts require determining whether the server already committed the side effect. Never blindly retry a `POST` if the API lacks idempotency support.
 
-## 12. Partial side effects: task fail không có nghĩa mọi thứ đã được hoàn tác
+## 12. Partial Side Effects: Task Failure Does Not Mean Everything Rolled Back
 
-Một template có thể chạy nhiều step:
+A template may execute multiple steps:
 
-1. Tạo repository.
+1. Create repository.
 2. Push source files.
-3. Đăng ký Catalog entity.
-4. Tạo CI pipeline.
-5. Gửi deployment request.
+3. Register Catalog entity.
+4. Create CI pipeline.
+5. Submit deployment request.
 
-Nếu step 5 thất bại, repository và pipeline có thể đã tồn tại. Task status failed không tự xóa các tài nguyên đó.
+If step 5 fails, the repository and pipeline may already exist. A task status of `failed` does not automatically delete those created resources.
 
-### 12.1. Lập side-effect ledger
+### 12.1. Build a Side-Effect Ledger
 
-| Step | Side effect | Trạng thái cần xác minh | Cách reconcile |
+| Step | Side Effect | State to Verify | How to Reconcile |
 | --- | --- | --- | --- |
-| create-repo | Tạo repository | Đã tồn tại/chưa tồn tại | Tìm theo repo URL và task ID |
-| push-files | Ghi commit | Commit SHA | So sánh branch và commit |
-| register-catalog | Tạo location/entity | Entity reference | Tra cứu Catalog |
-| create-pipeline | Tạo workflow/project | External resource ID | Tra cứu CI system |
-| create-deploy-request | Tạo request | Request ID/status | Tra cứu bằng idempotency key |
+| `create-repo` | Create repository | Exists / does not exist | Look up by repo URL and task ID |
+| `push-files` | Write commit | Commit SHA | Compare branch and commit |
+| `register-catalog` | Create location/entity | Entity reference | Query Catalog |
+| `create-pipeline` | Create workflow/project | External resource ID | Query CI system |
+| `create-deploy-request` | Create request | Request ID/status | Query by idempotency key |
 
-Trước khi rerun task, xác định side effect nào đã hoàn tất, side effect nào đang ở trạng thái không rõ và side effect nào có thể retry.
+Before rerunning a task, determine which side effects completed, which are in an unknown state, and which can be retried safely.
 
 ### 12.2. Idempotency
 
-Mỗi side effect cần một key ổn định cho cùng một ý định. API đích nên:
+Every side effect needs a stable key for a given intent. The target API should:
 
-- Trả lại kết quả cũ khi cùng key và cùng payload.
-- Từ chối conflict khi cùng key nhưng payload khác.
-- Lưu kết quả đủ lâu cho task retry/recovery.
-- Xử lý đồng thời bằng unique constraint hoặc cơ chế nguyên tử.
+- Return the original result when called with the same key and same payload.
+- Reject conflicts when called with the same key and a different payload.
+- Retain results long enough for task retries/recovery.
+- Handle concurrency via unique constraints or atomic operations.
 
-Không tạo key mới chỉ vì task timeout. Nếu backend không biết API đã commit chưa, hãy query/reconcile theo key trước khi gửi request mới.
+Do not generate a new key simply because a task timed out. If the backend does not know whether the API committed, query/reconcile using that key before sending a new request.
 
-### 12.3. Checkpoint và compensation
+### 12.3. Checkpoints and Compensation
 
-Checkpoint có thể giúp Scaffolder tránh chạy lại phần handler đã hoàn tất khi task được khôi phục, tùy phiên bản. Nó không thay thế idempotency tại hệ thống ngoài.
+Checkpoints can help the Scaffolder avoid re-running completed parts of a handler during task recovery, depending on the version. They do not replace idempotency on external systems.
 
-Nếu side effect không thể xóa an toàn, dùng compensation hoặc forward recovery. Ví dụ repository đã tạo thì có thể giữ repository, ghi nhận task thất bại và cho phép chạy lại phần pipeline registration. Không tự động xóa resource có dữ liệu người dùng chỉ vì task status failed.
+If a side effect cannot be deleted safely, use compensation or forward recovery. For instance, if a repository was already created, keep the repository, record the partial task failure, and resume pipeline registration. Never automatically delete resources holding user data simply because a task status is `failed`.
 
-## 13. Quy trình triage theo triệu chứng
+## 13. Triage Workflows by Symptom
 
-### Nhánh A — Không thấy template
+### Branch A — Template Not Visible
 
-1. Tìm Template entity trong Catalog.
-2. Nếu không có, kiểm tra location, source URL, YAML và ingestion errors.
-3. Nếu có, xác minh entity reference, namespace, owner và processing status.
-4. Mở Create page, kiểm tra frontend route và Network request.
-5. Kiểm tra filters theo type/tag và permission/identity.
-6. Refresh Catalog theo cơ chế được cấp và xác minh entity cập nhật.
-7. Ghi lại source revision và kết quả hiển thị.
+1. Search for the Template entity in the Catalog.
+2. If absent, inspect location, source URL, YAML, and ingestion errors.
+3. If present, verify entity reference, namespace, owner, and processing status.
+4. Open the Create page and inspect frontend routes and Network requests.
+5. Check type/tag filters and permissions/identity.
+6. Refresh Catalog via supported mechanisms and verify entity updates.
+7. Record source revision and visibility result.
 
-### Nhánh B — Action chưa đăng ký
+### Branch B — Unregistered Action
 
-1. Lấy action ID từ step lỗi.
-2. Tìm action ID trong code custom action.
-3. So sánh exact ID và input schema.
-4. Kiểm tra backend module/router registration.
-5. Kiểm tra module import và backend startup logs.
-6. Xác minh package build, image digest và mọi backend replicas.
-7. Restart/rollout backend theo release procedure nếu cần.
-8. Tạo task lab mới và xác nhận action registry hoạt động.
+1. Copy the action ID from the failing step.
+2. Search for that action ID in custom action code.
+3. Compare exact ID and input schema.
+4. Inspect backend module/router registration.
+5. Inspect module import and backend startup logs.
+6. Verify package builds, image digests, and all backend replicas.
+7. Restart/roll out backend per release procedure if needed.
+8. Run a new lab task and confirm the action registry works.
 
-### Nhánh C — Task thất bại
+### Branch C — Task Failed
 
-1. Lấy Task ID và step đầu tiên lỗi.
-2. Ghi timestamp, backend replica và request/correlation ID.
-3. Phân loại validation, permission, infrastructure hay external API.
-4. Kiểm tra logs và response status đã redacted.
-5. Xác định side effect trước lỗi.
-6. Reconcile theo external resource ID/idempotency key.
-7. Chọn retry, resume, compensation hoặc manual recovery.
-8. Chạy lại bằng task/test data mới sau khi nguyên nhân đã được xử lý.
+1. Capture Task ID and the first failing step.
+2. Record timestamp, backend replica, and request/correlation ID.
+3. Classify validation, permission, infrastructure, or external API error.
+4. Inspect redacted logs and response statuses.
+5. Identify side effects committed prior to failure.
+6. Reconcile using external resource IDs/idempotency keys.
+7. Choose retry, resume, compensation, or manual recovery.
+8. Rerun with a new task/test dataset once the root cause is resolved.
 
-## 14. Lệnh và điểm kiểm tra vận hành
+## 14. Operational Commands and Checkpoints
 
-Các lệnh dưới đây chỉ là ví dụ cho môi trường Kubernetes. Thay namespace, deployment name và context theo hệ thống được cấp; ưu tiên quyền read-only khi điều tra.
+The commands below are examples for Kubernetes environments. Substitute namespace, deployment name, and context for your system; prefer read-only access while investigating.
 
 ~~~bash
-# Xác nhận cluster context và namespace
+# Confirm cluster context and namespace
 kubectl config current-context
 kubectl get namespace backstage
 
-# Kiểm tra Scaffolder backend pods
+# Check Scaffolder backend pods
 kubectl get pods -n backstage -l app=backstage-backend -o wide
 
-# Kiểm tra deployment, image và rollout
+# Check deployment, image, and rollout
 kubectl get deployment -n backstage backstage-backend -o wide
 kubectl describe deployment -n backstage backstage-backend
 kubectl rollout status deployment/backstage-backend -n backstage
 
-# Xem logs gần đây của backend
+# View recent backend logs
 kubectl logs -n backstage deployment/backstage-backend --since=30m
 
-# Xem events liên quan namespace
+# View namespace events
 kubectl get events -n backstage --sort-by=.metadata.creationTimestamp
 ~~~
 
-Label và resource name thay đổi theo cách triển khai. Nếu selector không khớp, khám phá Pod/Deployment bằng quyền read-only và xác minh owner reference; không đoán tên resource rồi chạy lệnh thay đổi.
+Labels and resource names vary by deployment. If selectors do not match, discover Pods/Deployments read-only and verify owner references; never guess resource names and run mutating commands.
 
-Không bật debug log toàn bộ payload trong production. Nếu cần tăng log level, dùng thời hạn, phạm vi và quy trình phê duyệt phù hợp; redaction phải được giữ nguyên.
+Do not enable full-payload debug logging in production. If log levels must be raised temporarily, apply strict time limits, scope, and approval workflows while preserving redaction.
 
-## 15. Quan sát và correlation
+## 15. Observability and Correlation
 
-Để nối template, task, action và external system, nên truyền các định danh:
+To link templates, tasks, actions, and external systems, propagate identifiers:
 
 - Catalog entity reference.
-- Template entity reference và source revision.
+- Template entity reference and source revision.
 - Scaffolder task ID.
-- Step ID và action ID.
-- Backend pod/replica và deployment revision.
+- Step ID and action ID.
+- Backend pod/replica and deployment revision.
 - External request ID.
-- Idempotency key hoặc fingerprint.
+- Idempotency key or fingerprint.
 - Trace/correlation ID.
 
-Metric hữu ích:
+Useful metrics:
 
-| Metric | Điều cần phát hiện |
+| Metric | What to Detect |
 | --- | --- |
-| Template entity count / processing errors | Catalog ingestion giảm hoặc lỗi tăng |
-| Task create success/failure | Scaffolder không tạo được task |
-| Task duration theo action | External dependency chậm hoặc task treo |
-| Failure rate theo step/action ID | Một custom action có regression |
-| 401/403/429/5xx từ integration | Credential, permission, quota hoặc dependency |
-| Retry/duplicate count | API không ổn định hoặc idempotency sai |
-| Backend restart/ready replicas | Module init hoặc runtime instability |
+| Template entity count / processing errors | Catalog ingestion drops or error spikes |
+| Task create success/failure | Scaffolder failing to create tasks |
+| Task duration by action | Slow external dependencies or hung tasks |
+| Failure rate by step/action ID | Regression in a specific custom action |
+| 401/403/429/5xx from integrations | Credential, permission, quota, or dependency failures |
+| Retry/duplicate count | Unstable APIs or broken idempotency |
+| Backend restarts/ready replicas | Module init errors or runtime instability |
 
-Alert nên chỉ ra template/task/action và request ID khi có thể. Không chỉ gửi một thông báo chung “Scaffolder failed”.
+Alerts should identify the template/task/action and request ID wherever possible, rather than firing a generic "Scaffolder failed" notice.
 
-## 16. Ví dụ incident: template hiển thị nhưng task fail ở bước tạo repository
+## 16. Incident Example: Template Displays, Task Fails at Repository Creation
 
-**Triệu chứng:** Developer mở được template Create Service, form hợp lệ, task được tạo. Step `publish` thất bại với HTTP 403 từ SCM API.
+**Symptom:** A developer opens the Create Service template, fills out valid inputs, and creates a task. The `publish` step fails with HTTP 403 from the SCM API.
 
-Điều tra:
+Investigation:
 
-1. Catalog entity tồn tại và frontend form hoạt động, nên không phải lỗi template ingestion.
-2. Task log xác định step đầu tiên lỗi là `publish`.
-3. Backend logs cho thấy request tới SCM API trả 403.
-4. Credential backend vẫn hợp lệ nhưng thiếu quyền tạo repository trong organization đích.
-5. Các bước trước chỉ render file trong workspace tạm; repository chưa được tạo.
-6. Owner cấp đúng scope cho integration service identity theo quy trình.
-7. Task lab mới chạy thành công; kiểm tra repository ID và Catalog registration.
+1. The Catalog entity exists and the frontend form works, ruling out template ingestion errors.
+2. Task logs identify `publish` as the first failing step.
+3. Backend logs show the SCM API request returned 403.
+4. Backend credentials remain valid but lack permission to create repositories in the target organization.
+5. Earlier steps only rendered files in a temporary workspace; no repository was created.
+6. The owner grants the required scope to the integration service identity per procedure.
+7. A new lab task succeeds; repository ID and Catalog registration are verified.
 
-Root cause là permission scope của integration credential không đủ. Không cần thay schema template hoặc mở quyền admin toàn organization.
+Root cause was insufficient permission scope on the integration credential. No template schema changes or organization-wide admin grants were necessary.
 
-## 17. Ví dụ incident: task fail sau khi side effect đã xảy ra
+## 17. Incident Example: Task Fails After Side Effect Already Occurred
 
-**Triệu chứng:** Custom action gọi Deployment Request API. Backend timeout; task hiển thị failed. Người dùng bấm chạy lại và tạo request thứ hai.
+**Symptom:** A custom action calls the Deployment Request API. The backend times out, and the task shows `failed`. The user clicks rerun and creates a second duplicate request.
 
-Điều tra:
+Investigation:
 
-1. Lấy task ID, action ID, timestamp và request ID nếu có.
-2. Tra cứu API đích bằng idempotency key của task đầu.
-3. Xác minh request đầu đã được commit dù response bị mất.
-4. So sánh payload của task thứ hai với request đầu.
-5. Nếu request thứ hai là duplicate, dừng tạo mới và liên kết hai task với request hiện có.
-6. Cập nhật action dùng idempotency key bền vững và reconcile trước retry.
-7. Thêm test timeout-after-commit để tái hiện lỗi.
+1. Capture task ID, action ID, timestamp, and request ID if available.
+2. Query the target API using the first task's idempotency key.
+3. Confirm the first request actually committed even though the response was lost.
+4. Compare the second task's payload with the first request.
+5. Identify the second request as a duplicate, halt further creation, and link both tasks to the existing request.
+6. Update the action to use durable idempotency keys and reconcile prior to retries.
+7. Add a timeout-after-commit test to reproduce the bug.
 
-Không xóa deployment request đầu chỉ để task trông như đã hoàn tác. Xác minh trạng thái request và dùng quy trình cancel/compensation nếu nghiệp vụ cho phép.
+Do not delete the first deployment request just to make the task look cleanly rolled back. Verify request state and follow business-approved cancel/compensation procedures.
 
-## 18. Runbook phục hồi
+## 18. Recovery Runbooks
 
-### Khi template không hiển thị
+### When a Template Is Not Visible
 
-1. Xác định template reference và source location.
-2. Kiểm tra YAML parse và Catalog processing errors.
-3. Kiểm tra Catalog entity, owner và namespace.
-4. Kiểm tra Scaffolder route/API và frontend console/network.
-5. Kiểm tra filters và permission.
-6. Sửa source/permission theo đúng owner, chờ refresh.
-7. Xác minh template xuất hiện với nhóm người dùng bị ảnh hưởng.
+1. Identify template reference and source location.
+2. Check YAML parsing and Catalog processing errors.
+3. Check Catalog entity, owner, and namespace.
+4. Check Scaffolder route/API and frontend console/network.
+5. Check filters and permissions.
+6. Fix source/permissions with the proper owner and wait for refresh.
+7. Verify the template appears for affected user groups.
 
-### Khi action chưa đăng ký
+### When an Action Is Unregistered
 
-1. Ghi action ID và task error.
-2. Kiểm tra code ID và template reference.
-3. Kiểm tra backend module registration và startup logs.
-4. Kiểm tra package/build/image revision.
-5. Sửa module, test và deploy theo release procedure.
-6. Xác minh tất cả backend replicas đã chạy revision mới.
-7. Chạy task lab mới.
+1. Record action ID and task error.
+2. Compare code ID against template reference.
+3. Inspect backend module registration and startup logs.
+4. Inspect package/build/image revisions.
+5. Fix module, test, and deploy per release procedure.
+6. Verify all backend replicas run the new revision.
+7. Execute a new lab task.
 
-### Khi task thất bại
+### When a Task Fails
 
-1. Dừng rerun nếu chưa biết side effect.
-2. Thu thập task logs và step status.
-3. Phân loại validation/auth/network/API/infrastructure.
-4. Reconcile các tài nguyên đã tạo.
-5. Chọn retry cùng idempotency key, resume, compensation hoặc manual recovery.
-6. Xác minh external state và Catalog state.
-7. Chạy test task mới và thông báo kết quả.
+1. Halt reruns until side effects are known.
+2. Collect task logs and step statuses.
+3. Classify validation/auth/network/API/infrastructure failure.
+4. Reconcile already-created resources.
+5. Choose retry with the same idempotency key, resume, compensation, or manual recovery.
+6. Verify external state and Catalog state.
+7. Run a new test task and communicate results.
 
-## 19. Bài thực hành: xử lý ba lỗi liên tiếp
+## 19. Lab Exercise: Resolving Three Sequential Failures
 
-Thực hiện trong môi trường Backstage lab hoặc test deployment, dùng repository và credential giả lập.
+Run this in a Backstage lab or test deployment using mock repositories and credentials.
 
-### Phần A — Template không hiển thị
+### Part A — Template Not Visible
 
-1. Tạo template YAML có một lỗi cấu trúc hoặc location path sai trong branch lab.
-2. Quan sát Catalog processing status.
-3. Ghi entity reference, location và lỗi.
-4. Sửa YAML/location và chờ refresh.
-5. Xác nhận template xuất hiện trong Create page.
+1. Introduce a structural error in template YAML or a wrong location path on a lab branch.
+2. Observe Catalog processing status.
+3. Record entity reference, location, and error.
+4. Fix the YAML/location and wait for refresh.
+5. Verify the template appears on the Create page.
 
-**Deliverable:** bảng symptom/evidence/root cause/fix.
+**Deliverable:** table of symptom/evidence/root cause/fix.
 
-### Phần B — Action chưa đăng ký
+### Part B — Action Not Registered
 
-1. Thêm một step tham chiếu action ID chưa được đăng ký.
-2. Chạy task trong lab và lưu lỗi.
-3. So sánh action ID trong template với custom action code.
-4. Đăng ký action qua backend module tương thích.
-5. Xác minh backend init và chạy task lại.
+1. Add a step referencing an unregistered action ID.
+2. Run a task in the lab and capture the error.
+3. Compare the action ID in the template against custom action code.
+4. Register the action via a compatible backend module.
+5. Verify backend initialization and rerun the task.
 
-**Deliverable:** registration diff, startup evidence và task success record.
+**Deliverable:** registration diff, startup evidence, and task success record.
 
-### Phần C — Task thất bại sau side effect
+### Part C — Task Fails After Side Effect
 
-1. Dùng fake API tạo một resource rồi giả lập timeout trước response.
-2. Xác minh task failed nhưng resource đã tồn tại.
-3. Retry với cùng idempotency key.
-4. Chứng minh API trả lại resource cũ thay vì tạo duplicate.
-5. Ghi audit record và reconciliation result.
+1. Use a fake API that creates a resource and then simulates a timeout before responding.
+2. Verify the task reports failed while the resource already exists.
+3. Retry using the exact same idempotency key.
+4. Prove the API returns the original resource instead of creating a duplicate.
+5. Record audit logs and reconciliation results.
 
-**Deliverable:** task timeline, side-effect ledger và test result.
+**Deliverable:** task timeline, side-effect ledger, and test results.
 
-## 20. Mẫu incident record
+## 20. Incident Record Template
 
 ~~~markdown
 # Backstage Scaffolder incident
@@ -742,67 +742,67 @@ Thực hiện trong môi trường Backstage lab hoặc test deployment, dùng r
 | --- | --- | --- | --- | --- |
 ~~~
 
-Giữ raw evidence trong hệ thống được phân quyền và dẫn link/reference trong record. Không chép secret hoặc dữ liệu nhạy cảm vào postmortem.
+Store raw evidence in access-controlled systems and link/reference them in the record. Never copy secrets or sensitive data into postmortems.
 
-## 21. Ngăn lỗi tái diễn
+## 21. Preventing Recurrence
 
-### 21.1. Với template
+### 21.1. For Templates
 
-- Validate YAML trong CI.
-- Kiểm tra template entity được ingest ở môi trường staging.
-- Có owner và source location rõ ràng.
-- Test expression, parameter và action ID.
-- Kiểm tra permission với user/group đại diện.
+- Validate YAML in CI.
+- Verify template entity ingestion in staging.
+- Maintain clear owners and source locations.
+- Test expressions, parameters, and action IDs.
+- Test permissions with representative users/groups.
 
-### 21.2. Với custom action
+### 21.2. For Custom Actions
 
-- Unit test input schema và handler.
+- Unit test input schemas and handlers.
 - Integration test module registration.
-- Kiểm tra duplicate action ID và dependency version.
-- Test success, dry-run, 401/403, 429, 5xx và timeout.
-- Dùng idempotency cho side effect.
-- Redact log và không xuất secret.
+- Check for duplicate action IDs and dependency version alignment.
+- Test success, dry-run, 401/403, 429, 5xx, and timeouts.
+- Enforce idempotency for side effects.
+- Redact logs and avoid printing secrets.
 
-### 21.3. Với task execution
+### 21.3. For Task Execution
 
-- Theo dõi task failure theo action/step.
-- Lưu task ID, request ID và correlation ID.
-- Có runbook cho partial side effect.
-- Không retry tự động các thao tác không idempotent.
-- Test backend restart và task recovery.
-- Theo dõi external API quota, latency và error rate.
+- Monitor task failures by action/step.
+- Preserve task IDs, request IDs, and correlation IDs.
+- Maintain runbooks for partial side effects.
+- Never auto-retry non-idempotent operations.
+- Test backend restarts and task recovery.
+- Monitor external API quotas, latency, and error rates.
 
-## 22. Checklist chẩn đoán
+## 22. Diagnostic Checklist
 
-### Template visibility
+### Template Visibility
 
-- [ ] File YAML tồn tại và parse được.
-- [ ] Entity có kind Template và metadata/spec hợp lệ.
-- [ ] Catalog location đúng URL/path/branch.
-- [ ] Catalog backend đọc được source.
-- [ ] Entity tồn tại, refresh và không có processing error.
-- [ ] Scaffolder frontend route và API hoạt động.
-- [ ] Filter type/tag và permission đã kiểm tra.
-- [ ] Identity/group membership đúng.
+- [ ] YAML file exists and parses cleanly.
+- [ ] Entity has `kind: Template` and valid metadata/spec.
+- [ ] Catalog location has right URL/path/branch.
+- [ ] Catalog backend can read the source.
+- [ ] Entity exists, refreshes, and has no processing errors.
+- [ ] Scaffolder frontend routes and APIs work.
+- [ ] Type/tag filters and permissions checked.
+- [ ] Identity/group memberships accurate.
 
-### Action registration
+### Action Registration
 
-- [ ] Action ID trong template khớp chính xác action code.
-- [ ] Action được thêm vào đúng Scaffolder backend.
-- [ ] Backend module/router được import và init thành công.
-- [ ] Package/API version tương thích.
-- [ ] Tất cả backend replicas chạy đúng build revision.
-- [ ] Input/output schema khớp template.
+- [ ] Action ID in template matches action code verbatim.
+- [ ] Action is added to the right Scaffolder backend.
+- [ ] Backend module/router imports and initializes cleanly.
+- [ ] Package/API versions are compatible.
+- [ ] All backend replicas run the right build revision.
+- [ ] Input/output schemas align with the template.
 
-### Task failure
+### Task Failure
 
-- [ ] Có Task ID và xác định step lỗi đầu tiên.
-- [ ] Có timestamp, backend replica và request/correlation ID.
-- [ ] Validation, permission, network và API được phân loại.
-- [ ] Credential scope và expiry được kiểm tra an toàn.
-- [ ] Side effect trước lỗi đã được reconcile.
-- [ ] Retry dùng cùng idempotency key khi cùng ý định.
-- [ ] Compensation không xóa dữ liệu/resource ngoài ý muốn.
-- [ ] Task mới hoàn tất và external state được xác minh.
+- [ ] Task ID captured and first failing step identified.
+- [ ] Timestamp, backend replica, and request/correlation ID recorded.
+- [ ] Validation, permission, network, and API categories separated.
+- [ ] Credential scope and expiry checked safely.
+- [ ] Side effects prior to failure reconciled.
+- [ ] Retries use the exact same idempotency key for the same intent.
+- [ ] Compensation avoids deleting unintended data/resources.
+- [ ] New task completes and external state is verified.
 
-**Ghi nhớ:** Template không hiển thị thường cần điều tra từ source và Catalog trước khi sửa frontend. Action chưa đăng ký cần kiểm tra ID, backend module và startup. Task thất bại cần tìm step lỗi đầu tiên rồi xác định side effect đã xảy ra. Chỉ retry sau khi hiểu trạng thái bên ngoài và bảo đảm thao tác an toàn.
+**Key takeaway:** Missing templates usually require investigating source and Catalog before touching the frontend. Unregistered actions require checking IDs, backend modules, and startup. Failed tasks require locating the first failing step and reconciling already-committed side effects. Only retry once external state is understood and the operation is confirmed safe.

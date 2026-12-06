@@ -1,54 +1,54 @@
-# Liên hệ ngưỡng triển khai với SLO, ngân sách lỗi và mức chấp nhận rủi ro
+# Connecting Deployment Thresholds to SLOs, Error Budgets, and Risk Tolerance
 
-> **Chương:** Quan sát và phân tích  
-> **Mô-đun:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY  
-> **Phạm vi:** chuyển SLI/SLO, error budget và burn rate thành điều kiện promotion, pause hoặc rollback; so sánh release candidate với phiên bản ổn định; chọn ngưỡng theo mức độ rủi ro, blast radius, chất lượng dữ liệu và khả năng phục hồi trong Recreate, Rolling Update, Blue-Green và Canary.
+> **Chapter:** Observability and Analysis  
+> **Module:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY  
+> **Scope:** translating SLIs/SLOs, error budgets, and burn rates into promotion, pause, or rollback criteria; comparing release candidates against stable versions; calibrating thresholds by change risk, blast radius, data quality, and recoverability across Recreate, Rolling Update, Blue-Green, and Canary.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt SLI, SLO, SLA và error budget; xác định chỉ số nào phù hợp làm release gate.
-2. Tính error budget, mức tiêu thụ ngân sách và burn rate từ dữ liệu quan sát.
-3. Kết hợp ngưỡng tuyệt đối theo SLO với ngưỡng regression so với Stable.
-4. Chọn cửa sổ quan sát, số mẫu và mức độ tin cậy phù hợp với traffic.
-5. Xây dựng promotion gate gồm hard gate, soft gate và kết quả INCONCLUSIVE.
-6. Điều chỉnh ngưỡng theo rủi ro thay đổi, phạm vi ảnh hưởng và khả năng rollback.
-7. Đưa ra quyết định tiếp tục, giữ, dừng hoặc rollback dựa trên metric kỹ thuật và nghiệp vụ.
-8. Ghi nhận việc chấp nhận rủi ro có giới hạn, người phê duyệt và thời điểm hết hiệu lực.
+1. Distinguish SLIs, SLOs, SLAs, and error budgets; identify which metrics fit release gates.
+2. Calculate error budgets, budget consumption, and burn rates from observability data.
+3. Combine absolute SLO thresholds with relative regression thresholds against Stable.
+4. Select observation windows, sample sizes, and confidence levels suited to traffic volume.
+5. Build promotion gates comprising hard gates, soft gates, and `INCONCLUSIVE` outcomes.
+6. Adjust thresholds according to change risk, blast radius, and rollback feasibility.
+7. Decide to continue, hold, stop, or rollback using both technical and business metrics.
+8. Document bounded risk acceptance with approvers and expiration criteria.
 
-## 2. Vì sao ngưỡng triển khai cần gắn với SLO?
+## 2. Why Must Deployment Thresholds Connect to SLOs?
 
-Một bản phát hành có thể deploy thành công nhưng làm dịch vụ kém tin cậy hơn. Pod có thể Ready, smoke test có thể PASS, nhưng tỷ lệ lỗi, latency hoặc giao dịch thất bại vẫn tăng khi traffic thật đi qua.
+A release can deploy cleanly yet degrade service reliability. Pods can report Ready and smoke tests can pass, yet error rates, latency, or transaction failures may still climb under real traffic.
 
-Ngưỡng triển khai là điều kiện đo được để quyết định có tiếp tục mở rộng bản phát hành hay không. Nếu ngưỡng chỉ dựa trên cảm giác như “dashboard vẫn xanh” hoặc một con số cố định không gắn với chất lượng dịch vụ, đội vận hành khó giải thích tại sao release được promotion hoặc bị dừng.
+Deployment thresholds are measurable criteria governing whether a release may continue expanding. If thresholds rely on vague feelings like "the dashboard looks green" or arbitrary constants detached from service quality, operations teams cannot explain why a release was promoted or halted.
 
-SLO (Service Level Objective) cung cấp mục tiêu tin cậy mà dịch vụ cần duy trì. Ngưỡng triển khai nên giúp bảo vệ mục tiêu đó trong khi vẫn cho phép đội phát hành thay đổi phần mềm với tốc độ phù hợp.
+SLOs (Service Level Objectives) establish the reliability targets a service must uphold. Deployment thresholds should protect those targets while letting engineering teams ship changes at an appropriate pace.
 
-Ví dụ:
+Examples:
 
-- SLO availability 99,9% trong cửa sổ 30 ngày.
-- SLO latency: 95% request đủ điều kiện hoàn thành dưới 300 ms.
-- SLO xử lý đơn: 99,95% giao dịch hợp lệ hoàn tất mà không có lỗi hệ thống.
-- Hard invariant: không được tạo giao dịch thanh toán trùng hoặc ghi sai số tiền.
+- Availability SLO of 99.9% over a 30-day window.
+- Latency SLO: 95% of eligible requests complete under 300 ms.
+- Order-processing SLO: 99.95% of valid transactions complete without system errors.
+- Hard invariant: never create duplicate payment charges or record incorrect amounts.
 
-Một release gate cần trả lời: phiên bản mới có làm dịch vụ tiến gần hơn tới vi phạm SLO không; regression có tập trung ở một nhóm người dùng hay một endpoint không; và mức rủi ro còn lại có thể chấp nhận trong giai đoạn rollout không?
+A release gate must answer: does the new version push the service closer to breaching SLOs; do regressions cluster on a specific user segment or endpoint; and is remaining risk acceptable for the current rollout stage?
 
-## 3. Phân biệt SLI, SLO, SLA và Error Budget
+## 3. Distinguishing SLI, SLO, SLA, and Error Budget
 
-| Khái niệm | Ý nghĩa | Ví dụ |
-|---|---|---|
-| SLI (Service Level Indicator) | Chỉ số đo trải nghiệm hoặc độ tin cậy thực tế | Tỷ lệ request thành công, p95 latency |
-| SLO (Service Level Objective) | Mục tiêu cho SLI trong một cửa sổ | 99,9% request thành công trong 30 ngày |
-| SLA (Service Level Agreement) | Cam kết dịch vụ với khách hàng, có thể kèm điều khoản/biện pháp khắc phục | Cam kết availability trong hợp đồng |
-| Error budget | Phần lỗi hoặc thời gian gián đoạn được phép theo SLO | 0,1% request lỗi nếu SLO success là 99,9% |
-| Burn rate | Tốc độ tiêu thụ error budget so với tốc độ cho phép | Burn rate 4x nghĩa là đang tiêu ngân sách nhanh gấp bốn lần tốc độ chuẩn |
+| Concept | Meaning | Example |
+| --- | --- | --- |
+| SLI (Service Level Indicator) | Measurement of actual user experience or reliability | Successful request ratio, p95 latency |
+| SLO (Service Level Objective) | Target set for an SLI over a window | 99.9% successful requests over 30 days |
+| SLA (Service Level Agreement) | Contractual commitment to customers, potentially with remedies | Contractual availability guarantee |
+| Error budget | Allowable failures or downtime under the SLO | 0.1% failed requests if success SLO is 99.9% |
+| Burn rate | Rate of error budget consumption relative to target pace | A 4x burn rate consumes budget four times faster than sustainable pace |
 
-SLO thường là mục tiêu nội bộ để điều hành độ tin cậy. SLA có thể dùng cùng hoặc khác SLI/SLO và có phạm vi pháp lý/thương mại riêng. Không mặc định SLO bằng SLA.
+SLOs are typically internal operational targets governing reliability. SLAs may use the same or separate SLIs/SLOs and carry legal/commercial scope. Never assume SLO equals SLA.
 
-### 3.1. Chọn SLI có denominator rõ ràng
+### 3.1. Choosing SLIs with Clear Denominators
 
-Tỷ lệ thành công chỉ có ý nghĩa khi xác định rõ tổng số sự kiện đủ điều kiện (eligible events).
+A success ratio is meaningful only when total eligible events are clearly defined.
 
 ```text
 SLI_success = good_requests / eligible_requests
@@ -58,36 +58,36 @@ error_ratio = bad_requests / eligible_requests
 SLI_success = 1 - error_ratio
 ```
 
-Cần định nghĩa:
+Specify:
 
-- Request nào được tính vào mẫu số.
-- Lỗi nào được xem là lỗi dịch vụ.
-- Request bị hủy bởi client có được tính hay không.
-- Health check, synthetic probe và traffic nội bộ được xử lý ra sao.
-- Retry có được tính từng attempt hay theo một logical operation.
-- Request bị timeout ở Gateway nhưng backend vẫn xử lý có được xem là lỗi không.
+- Which requests belong in the denominator.
+- Which failures count as service errors.
+- Whether client-canceled requests count.
+- How health checks, synthetic probes, and internal traffic are treated.
+- Whether retries count per attempt or per logical operation.
+- Whether gateway timeouts where the backend still finishes count as errors.
 
-Không loại request lỗi khỏi denominator chỉ để làm đẹp SLI. Nếu loại client error hoặc request không hợp lệ, phải định nghĩa trước và nhất quán giữa Stable và Candidate.
+Never exclude failed requests from denominators just to inflate SLIs. If excluding client errors or invalid inputs, define rules upfront and apply them identically across Stable and Candidate.
 
-### 3.2. SLI cần bao phủ nhiều khía cạnh
+### 3.2. SLIs Should Span Multiple Dimensions
 
-Một release có thể giữ availability nhưng làm latency xấu đi hoặc làm nghiệp vụ sai. Nên có các SLI phù hợp:
+A release can preserve availability while hurting latency or breaking business logic. Define appropriate SLIs:
 
-| Nhóm | SLI tham khảo | Rủi ro được phát hiện |
-|---|---|---|
-| Availability | Tỷ lệ request thành công | 5xx, timeout, service unavailable |
-| Latency | Tỷ lệ request dưới ngưỡng hoặc percentile | Request chậm, tail latency |
-| Correctness | Tỷ lệ kết quả đúng theo invariant | Sai giá, sai trạng thái, kết quả tính toán lệch |
-| Durability | Tỷ lệ dữ liệu đã xác nhận nhưng vẫn tồn tại/đọc được | Mất hoặc hỏng dữ liệu |
-| Freshness | Độ trễ dữ liệu/replication | Dữ liệu stale, event xử lý chậm |
-| Queue processing | Tỷ lệ job hoàn thành đúng hạn | Backlog, retry, dead-letter |
-| Business outcome | Tỷ lệ thanh toán/đơn hàng hoàn tất hợp lệ | Regression nghiệp vụ dù API vẫn trả 200 |
+| Category | Reference SLI | Risks detected |
+| --- | --- | --- |
+| Availability | Successful request ratio | 5xx, timeouts, service unavailability |
+| Latency | Ratio of requests under threshold or percentile | Slow requests, tail latency |
+| Correctness | Ratio of results satisfying invariants | Wrong pricing, wrong states, calculation drift |
+| Durability | Ratio of acknowledged data remaining readable/intact | Data loss or corruption |
+| Freshness | Data/replication lag | Stale data, delayed event processing |
+| Queue processing | Ratio of jobs finishing on time | Backlogs, retries, dead-letters |
+| Business outcome | Ratio of valid payments/orders completed | Business regressions even when APIs return 200 |
 
-Không cần biến mọi metric thành SLO. Chọn một số chỉ số phản ánh trải nghiệm và mục tiêu dịch vụ; các metric chẩn đoán khác hỗ trợ giải thích nguyên nhân.
+Not every metric needs an SLO. Pick indicators reflecting user experience and service commitments; use other diagnostic metrics to explain root causes.
 
-## 4. Tính Error Budget
+## 4. Calculating the Error Budget
 
-Error budget là phần không đạt SLO mà dịch vụ có thể tiêu thụ trong cửa sổ SLO.
+The error budget is the allowable margin of SLO non-compliance within the SLO window.
 
 ```text
 error_budget_ratio = 1 - SLO_target
@@ -102,40 +102,40 @@ budget_remaining =
   max(0, 1 - budget_consumed)
 ```
 
-### 4.1. Ví dụ SLO theo request
+### 4.1. Request-Based SLO Example
 
-Giả sử dịch vụ có SLO 99,9% request thành công trong 30 ngày.
+Suppose a service has a 99.9% request success SLO over 30 days.
 
-- Error budget ratio = 1 - 0,999 = 0,001 = 0,1%.
-- Trong 1.000.000 request đủ điều kiện, ngân sách lỗi là 1.000 request.
-- Nếu đã có 400 request lỗi, dịch vụ đã tiêu thụ 40% ngân sách.
-- Còn 600 request lỗi trong cửa sổ tương ứng trước khi vượt SLO.
+- Error budget ratio = 1 - 0.999 = 0.001 = 0.1%.
+- Across 1,000,000 eligible requests, the error budget is 1,000 requests.
+- With 400 failed requests observed, 40% of the budget is consumed.
+- 600 failed requests remain in that window before breaching the SLO.
 
-Con số ngân sách phải tính trên cùng định nghĩa eligible request và cùng cửa sổ. Nếu SLO theo transaction, không thay bằng số HTTP attempt.
+Budget calculations must share the exact same eligible request definition and window. If the SLO tracks transactions, do not substitute raw HTTP attempts.
 
-### 4.2. Ví dụ SLO theo thời gian
+### 4.2. Time-Based SLO Example
 
-Với SLO availability 99,9% trong cửa sổ 30 ngày:
+For a 99.9% availability SLO over 30 days:
 
 ```text
-30 ngày = 43.200 phút
+30 days = 43,200 minutes
 
 downtime_budget =
-  43.200 × (1 - 0,999)
-  = 43,2 phút
+  43,200 × (1 - 0.999)
+  = 43.2 minutes
 ```
 
-Đây là cách diễn giải cho SLO theo thời gian. Với SLO dựa trên request, traffic cao/thấp theo thời gian làm mức downtime tương đương khác đi; không đổi qua lại giữa time-based và request-based nếu chưa xác định mô hình đo.
+This applies to time-based SLOs. Under request-based SLOs, fluctuating traffic volumes mean equivalent downtime varies over time; never convert freely between time-based and request-based without explicit measurement models.
 
-### 4.3. Error budget còn lại không phải giấy phép gây lỗi
+### 4.3. Remaining Error Budget Is Not Permission to Break Things
 
-Error budget là công cụ cân bằng tốc độ phát hành và độ tin cậy. Ngân sách còn nhiều không có nghĩa có thể chấp nhận lỗi dữ liệu, bảo mật hoặc sai giao dịch. Một hard invariant có thể yêu cầu dừng ngay cả khi SLO availability vẫn đạt.
+Error budgets balance release velocity against reliability. Plenty of remaining budget does not excuse data corruption, security bugs, or broken transactions. Hard invariants can mandate an immediate stop even while availability SLOs are met.
 
-Ngược lại, khi budget gần cạn hoặc đã cạn, đội có thể giảm tốc độ thay đổi rủi ro cao, ưu tiên cải thiện độ tin cậy và chỉ thực hiện thay đổi khẩn cấp có kiểm soát theo chính sách.
+Conversely, when budgets run low or exhaust, teams can throttle high-risk changes, prioritize reliability fixes, and restrict changes to controlled emergencies per policy.
 
-## 5. Burn Rate: tốc độ tiêu thụ Error Budget
+## 5. Burn Rate: Speed of Error Budget Consumption
 
-Burn rate cho biết tỷ lệ lỗi quan sát được đang tiêu thụ ngân sách nhanh hay chậm so với mục tiêu.
+Burn rate measures how fast observed errors consume the budget relative to the sustainable baseline pace.
 
 ```text
 burn_rate = observed_error_ratio / allowed_error_ratio
@@ -143,398 +143,398 @@ burn_rate = observed_error_ratio / allowed_error_ratio
 allowed_error_ratio = 1 - SLO_target
 ```
 
-Ví dụ SLO 99,9% có error ratio cho phép 0,1%. Nếu trong cửa sổ ngắn, error ratio quan sát là 0,5%:
+For example, a 99.9% SLO permits a 0.1% error ratio. If a short window observes a 0.5% error ratio:
 
 ```text
-burn_rate = 0,5% / 0,1% = 5x
+burn_rate = 0.5% / 0.1% = 5x
 ```
 
-Nếu mức burn 5x kéo dài liên tục, ngân sách sẽ cạn nhanh gấp năm lần tốc độ chuẩn. Burn rate là tỷ lệ tốc độ tiêu thụ, không phải số phần trăm budget đã dùng.
+Sustaining a 5x burn rate exhausts the entire budget five times faster than normal. Burn rate is a consumption speed multiplier, not the percentage of budget already spent.
 
-### 5.1. Vì sao cần nhiều cửa sổ thời gian?
+### 5.1. Why Multiple Time Windows Matter
 
-Cửa sổ rất ngắn phát hiện sự cố nhanh nhưng dễ nhiễu khi traffic ít. Cửa sổ dài ổn định hơn nhưng có thể phát hiện regression chậm.
+Very short windows detect outages fast yet suffer noise under low traffic. Longer windows are steadier yet react slower to regressions.
 
-Một chính sách quan sát có thể kết hợp:
+Observability policies can combine:
 
-- Cửa sổ ngắn để phát hiện lỗi đột ngột sau khi tăng traffic.
-- Cửa sổ trung bình để xác nhận xu hướng.
-- Cửa sổ dài để hiểu tác động lên SLO và error budget tổng thể.
+- Short windows to spot sudden faults right after traffic shifts.
+- Medium windows to confirm sustained trends.
+- Long windows to gauge impact on overall SLOs and error budgets.
 
-Ví dụ, một cảnh báo có thể yêu cầu burn rate cao đồng thời xuất hiện ở cửa sổ 5 phút và 1 giờ. Một cảnh báo khác theo dõi burn rate thấp hơn nhưng kéo dài qua vài giờ. Thời lượng và ngưỡng cụ thể phải được hiệu chỉnh theo traffic, SLO window và tốc độ phản ứng cần thiết.
+For instance, an alert may require high burn rate concurrently across 5-minute and 1-hour windows, while a warning tracks lower burn rates persisting across several hours. Tune durations and thresholds to traffic volume, SLO windows, and required response speed.
 
-### 5.2. Không dùng burn rate một mình để rollback
+### 5.2. Never Rollback on Burn Rate Alone
 
-Burn rate cao có thể do:
+High burn rates can stem from:
 
-- Release candidate gây regression.
-- Dependency dùng chung bị lỗi.
-- Traffic mix thay đổi.
-- Sự cố vùng hoặc nhà cung cấp.
-- Metric pipeline bị trễ hoặc sai.
-- Một nhóm tenant/endpoint có lỗi nhưng phần còn lại bình thường.
+- Candidate regressions.
+- Shared dependency outages.
+- Traffic mix shifts.
+- Regional or provider incidents.
+- Delayed or broken metric pipelines.
+- Localized failures in one tenant/endpoint while everything else stays healthy.
 
-Để gắn lỗi với release, cần so sánh Stable và Candidate trong cùng thời gian, phân tầng theo endpoint/region/tenant tier và đối chiếu log/trace/deployment event.
+To attribute failures to a release, compare Stable and Candidate concurrently, stratify by endpoint/region/tenant tier, and correlate logs/traces/deployment events.
 
-### 5.3. Burn rate trong release gate
+### 5.3. Burn Rate in Release Gates
 
-Có thể đặt quy tắc:
+Define rules such as:
 
-- Nếu burn rate Candidate vượt hard threshold trong cửa sổ đủ mẫu, dừng tăng traffic.
-- Nếu burn rate cao đồng thời Stable cũng cao, điều tra shared dependency trước khi quy lỗi cho release.
-- Nếu burn rate tăng chỉ ở Candidate và bắt đầu sau khi tăng weight, ưu tiên pause/abort Canary.
-- Nếu burn rate thấp nhưng correctness invariant bị vi phạm, vẫn dừng release.
+- If Candidate burn rate exceeds the hard threshold in a sufficient-sample window, halt traffic increases.
+- If burn rate spikes concurrently on Stable too, inspect shared dependencies before blaming the release.
+- If burn rate rises exclusively on Candidate right after raising weight, prioritize pausing/aborting Canary.
+- If burn rate is low yet correctness invariants break, still stop the release.
 
-## 6. Hai lớp ngưỡng: SLO tuyệt đối và Regression tương đối
+## 6. Two Threshold Layers: Absolute SLO and Relative Regression
 
-Một release gate tốt thường cần ít nhất hai góc nhìn:
+Effective release gates usually need at least two perspectives:
 
-1. **Absolute threshold:** dịch vụ có còn nằm trong giới hạn SLO hoặc hard limit không?
-2. **Relative threshold:** Candidate có tệ hơn Stable đáng kể không?
+1. **Absolute threshold:** does the service remain inside SLO bounds or hard limits?
+2. **Relative threshold:** is Candidate noticeably worse than Stable?
 
-Chỉ dùng SLO tuyệt đối có thể bỏ sót regression. Ví dụ Stable có error ratio 0,02%, Candidate tăng lên 0,08%; cả hai vẫn thấp hơn error budget ratio 0,1%, nhưng Candidate đã xấu hơn bốn lần.
+Absolute SLOs alone can miss regressions. Suppose Stable has a 0.02% error ratio and Candidate jumps to 0.08%; both sit below the 0.1% error budget ratio, yet Candidate is four times worse.
 
-Chỉ dùng so sánh tương đối cũng có thể gây hiểu nhầm nếu cả Stable và Candidate cùng đang lỗi cao do dependency chung. Khi đó cả hai có thể giống nhau nhưng đều vi phạm SLO.
+Relative comparisons alone can also mislead if both Stable and Candidate suffer high error rates from a shared dependency. Both look similar while breaching SLOs.
 
-| Điều kiện | Cách hiểu | Hành động gợi ý |
+| Condition | Interpretation | Suggested action |
 |---|---|---|
-| Candidate đạt SLO và không regression đáng kể | Có bằng chứng tốt | Có thể promotion nếu các gate khác đạt |
-| Candidate đạt SLO nhưng tệ hơn Stable rõ rệt | Có regression dù chưa vượt SLO | Giữ hoặc giới hạn rollout, điều tra |
-| Candidate vi phạm SLO, Stable đạt | Regression có khả năng gắn với release | Abort/rollback Candidate |
-| Cả Candidate và Stable vi phạm SLO | Có thể là sự cố chung | Dừng promotion, điều tra dependency/traffic |
-| Dữ liệu Candidate quá ít hoặc telemetry không đầy đủ | Chưa đủ bằng chứng | INCONCLUSIVE, không promotion tự động |
+| Candidate meets SLO with no significant regression | Strong positive evidence | Safe to promote if other gates pass |
+| Candidate meets SLO yet clearly worse than Stable | Regression present even within SLO | Hold or cap rollout, investigate |
+| Candidate breaches SLO while Stable passes | Regression likely tied to release | Abort/rollback Candidate |
+| Both Candidate and Stable breach SLO | Possible shared incident | Pause promotion, investigate dependencies/traffic |
+| Candidate lacks data or telemetry is incomplete | Insufficient evidence | `INCONCLUSIVE`, no automatic promotion |
 
-### 6.1. So sánh cùng điều kiện
+### 6.1. Comparing Under Equivalent Conditions
 
-Candidate và Stable nên được so sánh:
+Compare Candidate and Stable across:
 
-- Cùng cửa sổ thời gian.
-- Cùng endpoint hoặc loại transaction.
-- Cùng region/zone nếu có thể.
-- Cùng nhóm plan/tenant tier hoặc client version.
-- Cùng định nghĩa request đủ điều kiện.
-- Cùng cách xử lý retry và timeout.
+- Identical time windows.
+- Identical endpoints or transaction types.
+- Identical regions/zones where possible.
+- Identical plan/tenant tiers or client versions.
+- Identical eligible request definitions.
+- Identical retry and timeout handling.
 
-Nếu Candidate chỉ nhận request nhẹ trong khi Stable nhận phần lớn request thanh toán phức tạp, so sánh tổng error rate sẽ không công bằng. Cần phân tầng hoặc chuẩn hóa traffic mix.
+If Candidate gets lightweight requests while Stable gets complex payment requests, comparing aggregate error rates is unfair. Stratify or normalize traffic mix.
 
-## 7. Chọn ngưỡng theo rủi ro của thay đổi
+## 7. Calibrating Thresholds by Change Risk
 
-Không có một ngưỡng promotion dùng tốt cho mọi release. Một thay đổi giao diện ít side effect và một thay đổi tính tiền không nên có cùng mức chấp nhận rủi ro.
+No single promotion threshold fits every release. A low-impact UI tweak and a billing engine change cannot share the same risk tolerance.
 
-### 7.1. Phân loại rủi ro
+### 7.1. Risk Classification
 
-| Mức rủi ro | Ví dụ thay đổi | Cách rollout và gate nên cân nhắc |
+| Risk level | Change examples | Rollout and gate considerations |
 |---|---|---|
-| Thấp | Nội dung, UI không ảnh hưởng dữ liệu | Smoke test, health check, SLO cơ bản |
-| Trung bình | API logic, cache, truy vấn hoặc dependency mới | Canary/rolling có so sánh Stable, latency và error budget |
-| Cao | Payment, pricing, authorization, schema hoặc event contract | Ring nhỏ, hard business gates, đối soát dữ liệu, approval rõ |
-| Rất cao | Thay đổi có thể gây mất dữ liệu, giao dịch sai diện rộng hoặc mất khả năng phục hồi | Cô lập blast radius, diễn tập rollback/recovery, giới hạn promotion nghiêm ngặt và phê duyệt chuyên trách |
+| Low | Static content, UI with zero data impact | Smoke tests, health checks, basic SLOs |
+| Medium | API logic, caching, queries, or new dependencies | Canary/rolling with Stable comparisons, latency and error budgets |
+| High | Payments, pricing, authorization, schemas, or event contracts | Small rings, hard business gates, data reconciliation, explicit approvals |
+| Very high | Changes risking data loss, broad transaction errors, or lost recoverability | Strict blast radius isolation, rehearsed rollback/recovery, tight promotion limits, specialized approval |
 
-Phân loại phải dựa trên tác động và khả năng phục hồi, không chỉ số dòng code hoặc kích thước diff.
+Classify risk by impact and recoverability, not lines of code or diff size.
 
-### 7.2. Các yếu tố xác định mức rủi ro
+### 7.2. Factors Determining Risk Level
 
-Đánh giá ít nhất:
+Evaluate at least:
 
-- **Blast radius:** bao nhiêu user, tenant, region hoặc workflow có thể bị ảnh hưởng.
-- **Severity:** hậu quả nếu lỗi xảy ra.
-- **Likelihood:** khả năng phát sinh lỗi dựa trên độ mới, độ phức tạp và lịch sử.
-- **Detectability:** có thể phát hiện nhanh qua metric/test hay không.
-- **Reversibility:** có thể rollback code, flag, traffic và dữ liệu an toàn không.
-- **Dependency coupling:** có tác động tới database, queue, payment hoặc service dùng chung không.
-- **Data compatibility:** phiên bản cũ/mới có cùng đọc/ghi được dữ liệu trong giai đoạn mixed-version không.
-- **Exposure duration:** lỗi có thể tồn tại bao lâu trước khi được phát hiện.
+- **Blast radius:** how many users, tenants, regions, or workflows could be affected.
+- **Severity:** consequences if something breaks.
+- **Likelihood:** probability of bugs given novelty, complexity, and history.
+- **Detectability:** how quickly metrics/tests surface failures.
+- **Reversibility:** whether code, flags, traffic, and data roll back safely.
+- **Dependency coupling:** impact on shared databases, queues, payments, or services.
+- **Data compatibility:** whether old and new versions read/write cleanly during mixed-version windows.
+- **Exposure duration:** how long bugs could persist before detection.
 
-Có thể dùng ma trận likelihood × impact để phân loại ban đầu, nhưng cần bổ sung blast radius và reversibility. Một lỗi ít khả năng xảy ra nhưng hậu quả mất dữ liệu nghiêm trọng vẫn cần hard gate.
+A likelihood × impact matrix works for initial triage, but always factor in blast radius and reversibility. Low-probability bugs carrying catastrophic data loss still demand hard gates.
 
-### 7.3. Ngưỡng chặt hơn cho thay đổi khó rollback
+### 7.3. Tighter Thresholds for Hard-to-Rollback Changes
 
-Nếu rollback code dễ và không có migration dữ liệu, có thể cho phép rollout theo từng bước với cửa sổ ngắn hơn khi đủ mẫu. Nếu release ghi dữ liệu theo schema mới mà phiên bản cũ không đọc được, rollback không còn đơn giản; cần gate tương thích dữ liệu trước khi tăng traffic.
+When code rolls back cleanly with no data migrations, shorter staged windows may work once samples suffice. When a release writes new schemas unreadable by the old version, rollback is no longer trivial; enforce data-compatibility gates before expanding traffic.
 
-Với thay đổi payment/pricing, không dùng error rate HTTP làm tín hiệu duy nhất. Phải có correctness metric như amount mismatch, duplicate transaction, reconciliation difference và payment outcome.
+For payment/pricing changes, never rely solely on HTTP error rates. Include correctness metrics such as amount mismatches, duplicate transactions, reconciliation diffs, and payment outcomes.
 
-## 8. Thiết kế Promotion Gate
+## 8. Designing Promotion Gates
 
-Promotion gate là tập điều kiện quyết định có được tăng tỷ lệ traffic hoặc đưa release vào ring tiếp theo hay không.
+A promotion gate is the set of conditions deciding whether traffic share may rise or a release may enter the next ring.
 
-### 8.1. Hard gates và soft gates
+### 8.1. Hard Gates and Soft Gates
 
-**Hard gate** là điều kiện bắt buộc. Chỉ một vi phạm đã xác nhận cũng có thể dừng promotion, ví dụ:
+**Hard gates** are mandatory boundaries. Even one verified violation stops promotion, e.g.:
 
-- Sai số tiền, giao dịch trùng hoặc mất dữ liệu.
-- Vi phạm authorization hoặc lộ dữ liệu giữa tenant.
-- Crash loop hoặc readiness fail trên phần lớn replica Candidate.
-- Error rate vượt giới hạn hard stop đã định nghĩa.
-- Replication lag vượt ngưỡng RPO.
-- Không còn khả năng rollback an toàn.
+- Incorrect amounts, duplicate transactions, or data loss.
+- Authorization breaches or cross-tenant data leaks.
+- Crash loops or readiness failures across most Candidate replicas.
+- Error rates crossing defined hard-stop limits.
+- Replication lag exceeding RPO limits.
+- Loss of safe rollback capability.
 
-**Soft gate** là tín hiệu cần đánh giá xu hướng hoặc chấp nhận có điều kiện:
+**Soft gates** evaluate trends or conditional acceptability:
 
-- p95 tăng nhẹ nhưng vẫn trong SLO.
-- CPU tăng nhưng còn headroom.
-- Cache hit ratio giảm tạm thời.
-- Một metric phụ dao động trong giới hạn lịch sử.
-- Một nhóm traffic ít mẫu chưa đủ kết luận.
+- Slight p95 uptick still inside SLO.
+- Rising CPU with remaining headroom.
+- Temporary dip in cache hit ratio.
+- Secondary metric fluctuations within historical variance.
+- Low-sample traffic slices still gathering evidence.
 
-Soft gate không có nghĩa bỏ qua. Nó cần ngưỡng cảnh báo, thời gian quan sát và owner chịu trách nhiệm.
+Soft gates are not ignored; they require warning thresholds, observation durations, and accountable owners.
 
-### 8.2. Ma trận điều kiện promotion
+### 8.2. Promotion Criteria Matrix
 
-| Nhóm gate | Điều kiện mẫu | Nếu không đạt |
-|---|---|---|
-| Workload health | Pod Ready/Available ổn định, restart không tăng bất thường | Giữ rollout, kiểm tra startup/readiness/liveness |
-| Availability | Error ratio Candidate trong giới hạn SLO và regression budget | Pause/abort Candidate |
-| Latency | p95/p99 không vi phạm SLO và không regression vượt biên | Giữ hoặc giảm traffic |
-| Error budget | Burn rate không vượt hard threshold; budget còn theo policy | Hạn chế promotion rủi ro cao |
-| Business correctness | Không vi phạm invariant nghiêm trọng | Dừng ngay và xử lý incident |
-| Data integrity | Reconciliation/replication trong giới hạn | Không cutover hoặc rollback theo runbook |
-| Capacity | CPU, memory, connection, queue còn headroom | Không tăng traffic |
-| Observability | Metric/log/trace đầy đủ, phân biệt release/track | INCONCLUSIVE, sửa telemetry |
-| Rollback readiness | Stable đủ capacity, artifact/config cũ sẵn có | Không promotion |
+| Gate category | Sample condition | If failed |
+| --- | --- | --- |
+| Workload health | Pods Ready/Available steady, no abnormal restart spikes | Hold rollout, inspect startup/readiness/liveness |
+| Availability | Candidate error ratio within SLO and regression budget | Pause/abort Candidate |
+| Latency | p95/p99 within SLO and regression margin | Hold or cut traffic |
+| Error budget | Burn rate below hard threshold; remaining budget meets policy | Restrict high-risk promotions |
+| Business correctness | Zero critical invariant violations | Stop immediately and handle incident |
+| Data integrity | Reconciliation/replication within limits | Block cutover or rollback per runbook |
+| Capacity | CPU, memory, connections, queues retain headroom | Block traffic expansion |
+| Observability | Metrics/logs/traces complete, distinguishing release/track | `INCONCLUSIVE`, repair telemetry |
+| Rollback readiness | Stable has capacity; old artifacts/configs intact | Block promotion |
 
-### 8.3. Kết quả PASS, FAIL và INCONCLUSIVE
+### 8.3. `PASS`, `FAIL`, and `INCONCLUSIVE` Outcomes
 
-- **PASS:** đủ mẫu, telemetry hợp lệ, hard gate đạt, soft gate nằm trong phạm vi cho phép và owner phê duyệt nếu policy yêu cầu.
-- **FAIL:** có hard gate vi phạm hoặc regression xác nhận vượt ngưỡng. Dừng promotion và thực hiện abort/rollback/incident response.
-- **INCONCLUSIVE:** chưa đủ mẫu, metric trễ, traffic không đại diện, test runner lỗi hoặc không phân biệt được Candidate với Stable. Giữ nguyên tỷ lệ và thu thập thêm bằng chứng.
+- **PASS:** sufficient samples, valid telemetry, hard gates met, soft gates within bounds, and owner approval where required by policy.
+- **FAIL:** hard gate breached or confirmed regression beyond threshold. Halt promotion and execute abort/rollback/incident response.
+- **INCONCLUSIVE:** insufficient samples, lagging metrics, unrepresentative traffic, broken test runners, or Candidate indistinguishable from Stable. Hold current share and gather more evidence.
 
-INCONCLUSIVE không phải PASS. Không tăng traffic chỉ vì hết thời gian quan sát.
+`INCONCLUSIVE` is never `PASS`. Never increase traffic merely because an observation timer expired.
 
-## 9. Chọn cửa sổ quan sát và số mẫu
+## 9. Selecting Observation Windows and Sample Sizes
 
-Một ngưỡng đúng nhưng được tính trên quá ít mẫu có thể tạo quyết định sai. Ngược lại, cửa sổ dài nhưng không phân biệt Candidate/Stable có thể làm chậm phát hiện regression.
+Even well-calibrated thresholds produce bad decisions on tiny samples. Conversely, long windows that fail to separate Candidate/Stable delay regression detection.
 
-### 9.1. Ước tính số request trong Canary
+### 9.1. Estimating Canary Request Volume
 
 ```text
 N_candidate =
   total_QPS × candidate_weight × observation_seconds
 ```
 
-Ví dụ hệ thống nhận 500 request/giây, Canary nhận 5% traffic và quan sát 10 phút:
+For example, if the system receives 500 requests/second, Canary gets 5% traffic, and you observe for 10 minutes:
 
 ```text
-N_candidate = 500 × 0,05 × 600
-            = 15.000 requests
+N_candidate = 500 × 0.05 × 600
+            = 15,000 requests
 ```
 
-Đây là số request kỳ vọng, không bảo đảm 15.000 mẫu độc lập. Nhiều request có thể thuộc cùng user, tenant hoặc transaction; một lỗi theo tenant có thể bị che khuất trong tổng số.
+This is expected request volume, not guaranteed 15,000 independent samples. Many requests may belong to one user, tenant, or transaction; tenant-specific bugs can hide inside aggregate totals.
 
-### 9.2. Cần đủ mẫu cho từng SLI
+### 9.2. Requiring Enough Samples per SLI
 
-Một Canary có 15.000 request nhưng chỉ có 12 giao dịch thanh toán thì chưa đủ dữ liệu để kết luận payment correctness. Cần đặt minimum sample cho từng loại sự kiện:
+A Canary with 15,000 requests yet only 12 payment transactions lacks sufficient data to validate payment correctness. Set minimum samples per event type:
 
-- Request đủ điều kiện.
-- Giao dịch hoàn tất.
-- Job xử lý thành công.
-- Tenant/account exposed.
-- Luồng ghi dữ liệu quan trọng.
+- Eligible requests.
+- Completed transactions.
+- Successfully processed jobs.
+- Exposed tenants/accounts.
+- Critical write paths.
 
-Nếu traffic thấp, kéo dài cửa sổ, dùng synthetic test hoặc kiểm thử có kiểm soát. Không thay mẫu thực tế bằng synthetic data khi SLI đo hành vi người dùng production; hai loại bằng chứng có mục đích khác nhau.
+Under low traffic, lengthen windows or supplement with controlled testing/synthetics. Never substitute synthetic data for production user behavior SLIs; each serves a distinct evidentiary role.
 
-### 9.3. Khoảng tin cậy và độ bất định
+### 9.3. Confidence Intervals and Uncertainty
 
-Tỷ lệ lỗi quan sát được từ mẫu nhỏ có độ bất định lớn. Ví dụ 1 lỗi trong 100 request là 1%; nhưng 1 lỗi trong 100.000 request là 0,001%. Không nên chỉ so sánh phần trăm mà bỏ qua denominator.
+Error rates observed on small samples carry large uncertainty. 1 error in 100 requests is 1%; 1 error in 100,000 requests is 0.001%. Never compare percentages without denominators.
 
-Với tỷ lệ lỗi thấp, có thể dùng confidence interval hoặc mô hình thống kê phù hợp để đánh giá Candidate so với Stable. Khi số mẫu ít, kết quả nên là INCONCLUSIVE. Tránh tự chọn một confidence level hoặc kiểm định sau khi đã nhìn thấy kết quả chỉ để hợp thức hóa promotion.
+At low error rates, apply confidence intervals or appropriate statistical tests to compare Candidate against Stable. When samples are sparse, report `INCONCLUSIVE`. Avoid picking confidence levels or tests after viewing data just to force promotion.
 
-### 9.4. Không chỉ dùng tổng trung bình
+### 9.4. Do Not Rely Solely on Averages
 
-Phân tầng theo:
+Stratify by:
 
-- Endpoint hoặc transaction type.
+- Endpoint or transaction type.
 - Region/cluster.
 - Tenant tier/plan.
 - Client version/platform.
-- Read path và write path.
-- Request đồng bộ và background job.
+- Read paths vs. write paths.
+- Synchronous requests vs. background jobs.
 
-Một regression nghiêm trọng ở 1% tenant có thể không làm tổng error rate vượt ngưỡng. Theo dõi phân tầng nhưng tránh dùng ID cá nhân làm metric label cardinality cao.
+A severe regression affecting 1% of tenants may leave aggregate error rates within limits. Track stratified views while avoiding high-cardinality personal IDs as metric labels.
 
-## 10. Ví dụ tính ngưỡng cho Checkout API
+## 10. Example Threshold Calculation for Checkout API
 
-**Bối cảnh:** Checkout API có SLO 99,9% request thành công trong 30 ngày. Release v2 thay đổi logic tính khuyến mãi. Canary nhận 10% traffic.
+**Context:** Checkout API has a 99.9% availability SLO over 30 days. Release v2 changes promotion calculation logic. Canary receives 10% traffic.
 
-### 10.1. Tính ngân sách
+### 10.1. Calculating the Budget
 
-- Allowed error ratio: 0,1%.
-- Nếu có 2.000.000 request đủ điều kiện trong cửa sổ SLO, ngân sách lỗi là 2.000 request.
-- Đã có 1.200 request lỗi, budget consumed là 60%.
-- Budget remaining là 40%.
+- Allowed error ratio: 0.1%.
+- Across 2,000,000 eligible requests in the SLO window, the error budget is 2,000 requests.
+- With 1,200 errors observed, budget consumed is 60%.
+- Budget remaining is 40%.
 
-Đội phát hành cần xem xét mức tiêu thụ này trước khi mở rộng một thay đổi có rủi ro cao.
+Release teams must factor in this consumption before expanding a high-risk change.
 
-### 10.2. So sánh Stable và Candidate
+### 10.2. Comparing Stable and Candidate
 
-Giả sử trong cùng cửa sổ và cùng nhóm request:
+Suppose within the same window and request group:
 
-| Chỉ số | Stable | Candidate | Đánh giá |
+| Metric | Stable | Candidate | Assessment |
 |---|---:|---:|---|
-| Error ratio | 0,04% | 0,08% | Candidate cao gấp 2 lần |
-| p95 latency | 220 ms | 255 ms | Candidate chậm hơn 35 ms |
-| Payment success | 99,96% | 99,95% | Giảm nhẹ, cần đủ mẫu |
-| Amount mismatch | 0 | 1 | Hard gate nếu đã xác nhận lỗi |
-| CPU trung bình | 48% | 56% | Còn headroom, tiếp tục theo dõi |
+| Error ratio | 0.04% | 0.08% | Candidate is 2x higher |
+| p95 latency | 220 ms | 255 ms | Candidate is 35 ms slower |
+| Payment success | 99.96% | 99.95% | Slight dip, verify sample size |
+| Amount mismatch | 0 | 1 | Hard gate if confirmed bug |
+| Average CPU | 48% | 56% | Headroom remains, keep watching |
 
-Cả hai error ratio đều thấp hơn giới hạn 0,1%, nhưng Candidate có regression tương đối. Nếu policy cho phép regression tối đa theo một biên đã thống nhất, đội có thể giữ Canary và thu thêm mẫu thay vì promotion ngay.
+Both error ratios sit below 0.1%, yet Candidate shows relative regression. If policy permits regression up to an agreed margin, teams might hold Canary for more samples rather than promoting immediately.
 
-Nếu amount mismatch được xác nhận là do release, đây là hard gate: dừng promotion dù availability và latency vẫn đạt. Không dùng error budget availability để hợp thức hóa lỗi tính tiền.
+If the amount mismatch is confirmed as a release bug, that trips a hard gate: stop promotion even though availability and latency pass. Never spend availability error budgets to excuse billing bugs.
 
-### 10.3. Ví dụ policy minh họa
+### 10.3. Illustrative Policy Example
 
-Một policy nội bộ có thể quy định:
+An internal policy might specify:
 
-- Hard stop: bất kỳ amount mismatch đã xác nhận nào do Candidate gây ra.
-- Hard stop: Candidate vượt SLO error ratio trong hai cửa sổ liên tiếp có đủ mẫu.
-- Pause: Candidate error ratio tăng hơn 1,5 lần Stable nhưng chưa đủ mẫu để kết luận.
-- Pause: p95 tăng hơn 10% trong khi baseline ổn định.
-- Inconclusive: số giao dịch thanh toán dưới minimum sample.
-- Promotion: hard gates đạt, regression trong biên, budget policy cho phép và business owner/SRE phê duyệt.
+- Hard stop: any confirmed amount mismatch caused by Candidate.
+- Hard stop: Candidate exceeds SLO error ratio across two consecutive sufficient-sample windows.
+- Pause: Candidate error ratio exceeds 1.5x Stable without sufficient samples to conclude.
+- Pause: p95 rises more than 10% while baseline remains stable.
+- Inconclusive: payment transaction count below minimum sample.
+- Promotion: hard gates met, regressions within margin, budget policy permits, and business owner/SRE sign-off.
 
-Các tỷ lệ 1,5 lần và 10% chỉ là ví dụ để minh họa cách viết policy. Ngưỡng production phải dựa trên biến động lịch sử, SLO, noise, traffic và hậu quả nghiệp vụ.
+The 1.5x and 10% figures merely illustrate policy structure. Production limits must reflect historical variance, SLOs, noise, traffic, and business impact.
 
-## 11. Ngân sách lỗi và chính sách phát hành
+## 11. Error Budgets and Release Governance Policy
 
-Error budget có thể dùng để điều chỉnh tốc độ thay đổi trong cả chu kỳ SLO, không chỉ trong một lần Canary.
+Error budgets govern change velocity across the entire SLO period, not just individual Canaries.
 
-### 11.1. Khi budget còn khỏe
+### 11.1. When Budget Is Healthy
 
-Khi budget còn nhiều và dịch vụ đang ổn định:
+When ample budget remains and the service is steady:
 
-- Có thể tiếp tục release theo policy thông thường.
-- Vẫn cần hard gates cho correctness, security và data integrity.
-- Có thể thử nghiệm thay đổi rủi ro vừa trong ring nhỏ.
-- Không bỏ qua regression chỉ vì budget còn lớn.
+- Continue releases per standard policy.
+- Still enforce hard gates for correctness, security, and data integrity.
+- Trial moderate-risk changes in small rings.
+- Never ignore regressions merely because budget remains abundant.
 
-### 11.2. Khi budget đang tiêu thụ nhanh
+### 11.2. When Budget Is Burning Rapidly
 
-Khi burn rate cao:
+When burn rate climbs:
 
-- Giảm tỷ lệ promotion hoặc tăng thời gian quan sát.
-- Dừng các thay đổi không cần thiết có blast radius lớn.
-- Ưu tiên điều tra lỗi và cải thiện độ tin cậy.
-- Kiểm tra shared dependency và traffic shift.
-- Giữ lại release artifact/config đã biết tốt.
+- Slow promotion rates or lengthen observation windows.
+- Freeze non-essential changes with large blast radius.
+- Prioritize error investigation and reliability hardening.
+- Inspect shared dependencies and traffic shifts.
+- Retain known-good artifacts and configs.
 
-### 11.3. Khi budget cạn hoặc vượt SLO
+### 11.3. When Budget Is Exhausted or Breaching SLO
 
-Một chính sách có thể chuyển sang reliability-first:
+Policies can shift to reliability-first mode:
 
-- Freeze release rủi ro cao.
-- Chỉ cho phép hotfix/rollback hoặc thay đổi trực tiếp phục hồi độ tin cậy.
-- Yêu cầu approval rõ cho ngoại lệ.
-- Theo dõi phục hồi SLO và budget ở cửa sổ tiếp theo.
-- Ghi lại nguyên nhân và điều kiện mở lại release thông thường.
+- Freeze high-risk releases.
+- Allow only hotfixes, rollbacks, or changes directly restoring reliability.
+- Require explicit approvals for exceptions.
+- Track SLO and budget recovery in subsequent windows.
+- Document root causes and criteria for resuming normal releases.
 
-Không áp dụng freeze máy móc cho thay đổi khẩn cấp vá lỗ hổng hoặc khôi phục dịch vụ. Ngoại lệ phải có phạm vi, người chịu trách nhiệm, kiểm tra tối thiểu và kế hoạch rollback.
+Never apply blind freezes to urgent security patches or outage recovery fixes. Exceptions require defined scope, accountable owners, minimum checks, and rollback plans.
 
-### 11.4. Budget còn lại cần được xem theo nhiều SLO
+### 11.4. Check Remaining Budget Across Multiple SLOs
 
-Một dịch vụ có thể còn availability budget nhưng đã vi phạm latency SLO hoặc correctness invariant. Không gộp tất cả thành một con số tổng. Mỗi SLO có error budget riêng; hard invariant có thể không có budget chấp nhận.
+A service might still have availability budget left while breaching latency SLOs or correctness invariants. Never collapse everything into one score. Each SLO owns its own budget; hard invariants carry zero acceptable budget.
 
-## 12. Liên hệ ngưỡng với chiến lược triển khai
+## 12. Connecting Thresholds to Deployment Strategies
 
 ### 12.1. Recreate
 
-Recreate dừng phiên bản cũ trước khi chạy phiên bản mới, nên có khoảng downtime hoặc degraded service. Gate cần nhấn mạnh:
+Recreate stops the old version before starting the new version, creating downtime or degraded service windows. Gates focus on:
 
-- Backup/restore và tương thích schema.
-- Startup/readiness của phiên bản mới.
-- Smoke test trước khi mở traffic.
-- Thời gian gián đoạn thực tế so với availability budget.
-- Kế hoạch phục hồi nếu phiên bản mới không Ready.
+- Backup/restore and schema compatibility.
+- Startup/readiness of the new version.
+- Smoke tests prior to opening traffic.
+- Actual downtime vs. availability error budget.
+- Recovery plans if the new version fails to become Ready.
 
-Với dịch vụ có SLO availability cao, downtime dự kiến phải được tính vào error budget và được phê duyệt trước.
+For high-availability SLO services, planned downtime must be budgeted and pre-approved.
 
 ### 12.2. Rolling Update
 
-Rolling Update trộn phiên bản cũ/mới trong một khoảng thời gian. Gate cần kiểm tra:
+Rolling Update mixes old and new versions concurrently for a window. Gates verify:
 
 - Mixed-version compatibility.
-- Error/latency theo version.
-- Readiness và capacity trong lúc maxSurge/maxUnavailable.
-- Event/schema/API tương thích hai chiều cần thiết.
-- Background worker và scheduler không chạy trùng.
-- Stable còn đủ capacity nếu phải rollback.
+- Errors/latency by version.
+- Readiness and capacity under `maxSurge`/`maxUnavailable`.
+- Required two-way event/schema/API compatibility.
+- Background workers and schedulers avoiding duplicate runs.
+- Stable retaining capacity if rollback is needed.
 
-Tổng metric toàn dịch vụ có thể che regression ở Pod mới; phải gắn metric với version/track.
+Service-wide aggregate metrics can hide regressions on new Pods; tag metrics by version/track.
 
 ### 12.3. Blue-Green
 
-Blue-Green có hai môi trường và một điểm cutover. Gate cần xác nhận:
+Blue-Green maintains two environments with a cutover point. Gates verify:
 
-- Green health và smoke test qua route riêng.
-- Dữ liệu/schema dùng chung tương thích.
-- Global routing chuyển đúng.
-- Capacity Green đủ nhận traffic dự kiến.
-- Có thể route lại Blue trong thời gian rollback.
-- Side effect phát sinh sau cutover có thể đối soát.
+- Green health and smoke tests over isolated routes.
+- Shared data/schema compatibility.
+- Accurate global routing switch.
+- Green capacity sufficient for expected load.
+- Ability to route back to Blue within rollback time bounds.
+- Reconcilability of post-cutover side effects.
 
-Không promotion chỉ dựa vào Pod Green Ready; cần bằng chứng end-to-end và traffic manager.
+Never promote based solely on Green Pods reporting Ready; require end-to-end and traffic-manager verification.
 
 ### 12.4. Canary
 
-Canary phù hợp để đo Candidate dưới một phần traffic thật. Gate cần:
+Canary measures Candidate under live partial traffic. Gates require:
 
-- Stable/Candidate có nhãn phân biệt.
-- Cùng nhóm request hoặc traffic mix tương đương.
-- Minimum sample và observation window.
-- Absolute SLO, relative regression và business hard gates.
-- Burn rate/impact lên error budget.
-- Quy tắc tăng weight, pause, abort và rollback.
+- Distinguishing labels for Stable/Candidate.
+- Matching request slices or equivalent traffic mixes.
+- Minimum samples and observation windows.
+- Absolute SLOs, relative regressions, and business hard gates.
+- Burn rate/error budget impact.
+- Rules for weight escalation, pause, abort, and rollback.
 
-Tăng weight theo từng bước; sau mỗi bước mở rộng, bắt đầu cửa sổ đánh giá mới hoặc dùng phương pháp phân tích đã định nghĩa. Không gộp tất cả dữ liệu trước và sau khi tăng weight thành một mẫu không phân biệt.
+Step weights incrementally; after each expansion, open a fresh evaluation window or apply defined analytical methods. Never pool pre- and post-weight-change data indiscriminately.
 
-## 13. Instrumentation: cần đo được release nào gây ra điều gì
+## 13. Instrumentation: Attributing Outcomes to Releases
 
-Nếu không gắn version và deployment metadata, dashboard khó phân biệt regression của Candidate với sự cố chung.
+Without version and deployment metadata, dashboards cannot separate Candidate regressions from shared incidents.
 
-### 13.1. Metric labels có ích
+### 13.1. Useful Metric Labels
 
-Có thể phân loại metric theo:
+Slice metrics by:
 
 - service.
 - environment.
-- release_id hoặc version.
+- `release_id` or version.
 - track: stable/canary/blue/green.
 - region/cluster.
-- endpoint hoặc operation.
+- endpoint or operation.
 - status/outcome.
-- tenant tier hoặc cohort label đã được kiểm soát.
+- controlled tenant tier or cohort label.
 
-Tránh label có cardinality cao như user ID, order ID, request ID hoặc raw tenant ID. Những ID này phù hợp hơn trong trace/log/event có kiểm soát.
+Avoid high-cardinality labels like user ID, order ID, request ID, or raw tenant ID. Put those in access-controlled traces/logs/events.
 
-### 13.2. Logs và traces
+### 13.2. Logs and Traces
 
-Log/trace nên mang:
+Logs/traces should carry:
 
-- release ID và version.
+- release ID and version.
 - trace ID/correlation ID.
-- route/track được chọn.
+- selected route/track.
 - endpoint/operation.
-- error class và dependency.
+- error class and dependency.
 - region/cluster.
-- experiment/flag variant nếu có.
+- experiment/flag variant if applicable.
 
-Không ghi token, password, payment data hoặc payload nhạy cảm. Cần sampling đủ để điều tra lỗi hiếm nhưng không làm chi phí telemetry vượt kiểm soát.
+Never log tokens, passwords, payment data, or sensitive payloads. Keep sampling high enough to catch rare errors without blowing telemetry budgets.
 
-### 13.3. Deployment event trên dashboard
+### 13.3. Deployment Events on Dashboards
 
-Ghi nhận thời điểm:
+Log timestamps for:
 
-- Bắt đầu deploy.
-- Pod/replica mới Ready.
-- Canary weight thay đổi.
-- Feature flag bật/tắt.
+- Deploy start.
+- New Pods/replicas Ready.
+- Canary weight changes.
+- Feature flag toggles.
 - Promotion/abort.
-- Rollback bắt đầu/kết thúc.
-- Config/schema migration áp dụng.
+- Rollback start/completion.
+- Applied config/schema migrations.
 
-Đặt các event này cạnh metric để xác định thay đổi nào trùng với thời điểm regression.
+Display these events beside metrics to spot which changes align with regressions.
 
-### 13.4. Ví dụ PromQL minh họa
+### 13.4. Illustrative PromQL Example
 
-Giả sử metric request có label service, track và code:
+Assuming request metrics expose `service`, `track`, and `code` labels:
 
 ```promql
 sum(rate(http_requests_total{
@@ -549,161 +549,161 @@ sum(rate(http_requests_total{
 }[5m]))
 ```
 
-Truy vấn này ước tính error ratio 5xx của Canary trong cửa sổ 5 phút. Cần kiểm tra metric thực tế có label và semantics đúng; không áp dụng nguyên tên metric cho mọi ứng dụng.
+This query estimates Canary's 5xx error ratio over a 5-minute window. Verify actual metric labels and semantics; never apply metric names blindly across apps.
 
-So sánh Stable bằng cách thay track canary thành track stable. Với traffic thấp, dùng cửa sổ dài hơn và đặt minimum sample. Nếu có request timeout không tạo response code, metric phải có cách ghi nhận chúng để không làm error ratio thấp giả tạo.
+Compare Stable by switching `track="canary"` to `track="stable"`. Under low traffic, widen windows and enforce minimum samples. If timed-out requests never generate response codes, ensure metrics still record them so error ratios are not artificially understated.
 
-## 14. Quy trình ra quyết định sau mỗi bước rollout
+## 14. Post-Step Rollout Decision Workflow
 
-Một quy trình thực tế:
+Practical workflow:
 
-1. Xác định release ID, Candidate track và tỷ lệ traffic hiện tại.
-2. Xác minh telemetry đủ dữ liệu, denominator đúng và không có metric pipeline outage.
-3. Kiểm tra hard invariant về correctness, security và data integrity.
-4. Đánh giá availability/latency SLI so với SLO tuyệt đối.
-5. So sánh Candidate với Stable trong cùng cửa sổ và traffic mix.
-6. Kiểm tra burn rate và error budget remaining.
-7. Xác nhận sample size và mức bất định.
-8. Đánh giá capacity, dependency và rollback readiness.
-9. Phân loại PASS, FAIL hoặc INCONCLUSIVE.
-10. Ghi quyết định, người phê duyệt và thời điểm đánh giá lại.
+1. Identify release ID, Candidate track, and current traffic share.
+2. Verify telemetry completeness, valid denominators, and absence of metric pipeline outages.
+3. Check hard invariants for correctness, security, and data integrity.
+4. Evaluate availability/latency SLIs against absolute SLOs.
+5. Compare Candidate against Stable in the same window and traffic mix.
+6. Check burn rate and remaining error budget.
+7. Verify sample sizes and uncertainty bounds.
+8. Assess capacity, dependencies, and rollback readiness.
+9. Classify as `PASS`, `FAIL`, or `INCONCLUSIVE`.
+10. Record decision, approver, and next review timestamp.
 
-### 14.1. Bảng quyết định
+### 14.1. Decision Matrix
 
-| Kết quả | Điều kiện | Hành động |
+| Outcome | Conditions | Action |
 |---|---|---|
-| PASS | Hard gate đạt, đủ mẫu, SLO/regression trong ngưỡng | Promotion theo từng bước |
-| FAIL | Hard invariant vi phạm hoặc regression vượt hard threshold | Abort/rollback và incident response |
-| INCONCLUSIVE | Thiếu mẫu, telemetry lỗi, traffic lệch hoặc chưa rõ nguyên nhân | Pause, không tăng weight, thu thêm bằng chứng |
-| EXCEPTION APPROVED | Có rủi ro đã hiểu, có người chịu trách nhiệm và biện pháp bù | Chỉ tiếp tục trong phạm vi/thời hạn được phê duyệt |
+| `PASS` | Hard gates met, sufficient samples, SLO/regression within bounds | Stepwise promotion |
+| `FAIL` | Hard invariant breached or regression past hard threshold | Abort/rollback and incident response |
+| `INCONCLUSIVE` | Insufficient samples, broken telemetry, skewed traffic, or unclear cause | Pause, freeze weight, gather more evidence |
+| `EXCEPTION APPROVED` | Known understood risk, accountable owner, and mitigations | Proceed strictly within approved scope/expiry |
 
-Exception không thay đổi dữ liệu đo. Nó là quyết định quản trị có ghi nhận rằng một rủi ro cụ thể được chấp nhận tạm thời.
+Exceptions do not alter measured data. An exception is a recorded governance decision accepting a specific risk temporarily.
 
-## 15. Chấp nhận rủi ro có giới hạn
+## 15. Bounded Risk Acceptance
 
-Không phải mọi release đều có thể đạt mọi metric trong mọi thời điểm. Có thể cần phát hành một hotfix hoặc tiếp tục một thay đổi khi một metric phụ dao động. Việc chấp nhận rủi ro phải có cấu trúc.
+Not every release meets every metric at every moment. Urgent hotfixes or minor secondary metric fluctuations may justify proceeding under structured risk acceptance.
 
-Một exception record nên gồm:
+An exception record should document:
 
-- Release ID và thay đổi cụ thể.
-- SLI/SLO hoặc gate chưa đạt.
-- Mức độ và phạm vi ảnh hưởng đã biết.
-- Bằng chứng/giả định còn thiếu.
-- Lý do cần tiếp tục.
-- Phạm vi traffic/tenant/region được phép.
-- Thời hạn hoặc điều kiện tự hết hiệu lực.
-- Biện pháp giảm thiểu và giám sát bổ sung.
-- Điều kiện rollback/stop.
-- Người có thẩm quyền phê duyệt.
-- Người trực theo dõi và thời điểm review.
+- Release ID and specific change.
+- Unmet SLI/SLO or gate.
+- Known severity and blast radius.
+- Missing evidence/assumptions.
+- Justification for proceeding.
+- Allowed traffic/tenant/region scope.
+- Expiration time or auto-expiry condition.
+- Mitigations and extra monitoring.
+- Rollback/stop triggers.
+- Authorized approver.
+- On-call watcher and review timestamp.
 
-Không chấp nhận ngoại lệ mơ hồ kiểu “tiếp tục vì deadline”. Nếu không xác định được phạm vi, owner, điều kiện dừng và cách phục hồi, chưa có cơ sở để coi rủi ro là được kiểm soát.
+Reject vague exceptions like "ship anyway to hit deadline." Without explicit scope, owner, stop triggers, and recovery plans, risk is not controlled.
 
-### 15.1. Những trường hợp không nên đổi thành soft gate
+### 15.1. Hard Gates That Must Not Convert to Soft Gates
 
-Một số điều kiện nên giữ hard stop theo policy:
+Policy should keep certain conditions as non-negotiable hard stops:
 
-- Giao dịch sai số tiền hoặc tạo side effect trùng đã xác nhận.
-- Rò rỉ dữ liệu hoặc vượt quyền giữa tenant.
-- Mất dữ liệu đã được xác nhận.
-- Vi phạm tính toàn vẹn hoặc constraint nghiệp vụ cốt lõi.
-- Không thể xác định writer/ownership an toàn trong migration/failover.
-- Không có khả năng rollback/recovery cho thay đổi phá hủy dữ liệu.
+- Confirmed incorrect transaction amounts or duplicate side effects.
+- Cross-tenant data leaks or privilege escalation.
+- Confirmed data loss.
+- Core business integrity or constraint violations.
+- Ambiguous writer/ownership during migrations/failovers.
+- No rollback/recovery path for destructive data changes.
 
-Người có thẩm quyền có thể quyết định phương án incident/recovery, nhưng không nên làm mờ bản chất của vi phạm bằng cách thay metric hoặc denominator.
+Authorized leaders may select incident/recovery strategies, yet must never obscure violations by altering metrics or denominators.
 
-## 16. Bài thực hành: xây dựng deployment policy theo SLO
+## 16. Lab: Building an SLO-Driven Deployment Policy
 
-**Bối cảnh:** Checkout API có 1.000.000 request đủ điều kiện mỗi ngày. SLO availability là 99,9% trong 30 ngày; SLO latency yêu cầu 95% request dưới 300 ms. Release v4 thay đổi pricing và cache. Canary bắt đầu ở 5%, sau đó dự kiến tăng lên 20%, 50% và 100%.
+**Context:** Checkout API processes 1,000,000 eligible requests per day. Availability SLO is 99.9% over 30 days; latency SLO requires 95% of requests under 300 ms. Release v4 updates pricing and caching. Canary starts at 5%, stepping to 20%, 50%, and 100%.
 
-### Nhiệm vụ
+### Tasks
 
-1. Định nghĩa eligible request, good event và bad event cho availability SLI.
-2. Tính error budget theo request nếu cửa sổ 30 ngày có 30 triệu request.
-3. Tính budget consumed nếu đã có 18.000 request lỗi.
-4. Tính burn rate nếu error ratio của một cửa sổ ngắn là 0,4%.
-5. Định nghĩa SLI latency và cách xử lý request không hoàn tất.
-6. Thiết kế metric label để phân biệt Stable và Candidate.
-7. Đặt hard gate cho amount mismatch, duplicate transaction và data integrity.
-8. Đặt relative regression gate cho error ratio và p95 so với Stable.
-9. Chọn minimum sample riêng cho request và payment transaction.
-10. Mô phỏng Candidate error ratio vẫn dưới SLO nhưng cao hơn Stable nhiều lần.
-11. Mô phỏng Candidate có ít request và telemetry trễ; phân loại INCONCLUSIVE.
-12. Xây dựng policy pause/abort khi burn rate tăng ở cả Stable và Candidate.
-13. Tạo exception record cho một release khẩn cấp với phạm vi, owner, expiry và rollback condition.
-14. Ghi lại bằng chứng cần có trước khi tăng Canary weight.
+1. Define eligible requests, good events, and bad events for the availability SLI.
+2. Compute the request error budget if the 30-day window has 30 million requests.
+3. Compute budget consumed if 18,000 failed requests occurred.
+4. Compute burn rate if a short window shows a 0.4% error ratio.
+5. Define the latency SLI and handling of incomplete requests.
+6. Design metric labels separating Stable and Candidate.
+7. Set hard gates for amount mismatches, duplicate transactions, and data integrity.
+8. Set relative regression gates for error ratio and p95 against Stable.
+9. Set separate minimum samples for requests and payment transactions.
+10. Simulate Candidate error ratio staying below SLO yet multiple times higher than Stable.
+11. Simulate low Candidate requests with delayed telemetry; classify `INCONCLUSIVE`.
+12. Build a pause/abort policy when burn rate spikes on both Stable and Candidate.
+13. Draft an exception record for an urgent release with scope, owner, expiry, and rollback condition.
+14. Document required evidence before raising Canary weight.
 
-### Bảng tính mẫu
+### Sample Calculation Table
 
-| Chỉ số | Giá trị | Công thức/nguồn |
+| Metric | Value | Formula/source |
 |---|---:|---|
-| SLO availability | 99,9% | Mục tiêu |
-| Allowed error ratio | 0,1% | 1 - SLO |
-| Eligible requests | 30.000.000 | SLO window |
-| Allowed bad requests | 30.000 | Eligible × error ratio |
-| Observed bad requests | 18.000 | Telemetry |
+| Availability SLO | 99.9% | Target |
+| Allowed error ratio | 0.1% | 1 - SLO |
+| Eligible requests | 30,000,000 | SLO window |
+| Allowed bad requests | 30,000 | Eligible × error ratio |
+| Observed bad requests | 18,000 | Telemetry |
 | Budget consumed | 60% | Observed / allowed |
 | Budget remaining | 40% | 1 - consumed |
-| Candidate error ratio | 0,4% | Cửa sổ release |
-| Burn rate | 4x | 0,4% / 0,1% |
+| Candidate error ratio | 0.4% | Release window |
+| Burn rate | 4x | 0.4% / 0.1% |
 
-Các con số minh họa dùng cùng một denominator và cửa sổ. Khi làm bài, người học cần nêu rõ liệu 0,4% là error ratio của Candidate hay toàn dịch vụ; burn rate release gate nên được tính trên đúng SLI và traffic scope được định nghĩa.
+Illustrative figures share a consistent denominator and window. In your solution, clarify whether 0.4% applies to Candidate or the whole service; burn rate release gates must evaluate the exact defined SLI and traffic scope.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **Vì sao SLO tuyệt đối không đủ để đánh giá Canary?**  
-   *Candidate có thể vẫn nằm dưới SLO nhưng regression đáng kể so với Stable; cần cả absolute và relative gate.*
+1. **Why are absolute SLOs insufficient to evaluate Canary?**  
+   *Candidate may stay below SLO while regressing sharply relative to Stable; both absolute and relative gates are required.*
 
-2. **Burn rate 5x có nghĩa là đã tiêu thụ 5 lần toàn bộ error budget không?**  
-   *Không. Nó có nghĩa tốc độ tiêu thụ đang gấp năm lần tốc độ chuẩn trong cửa sổ đo.*
+2. **Does a 5x burn rate mean 5x the entire error budget has been spent?**  
+   *No. It means budget is burning at five times the sustainable pace within the measured window.*
 
-3. **Budget còn 80% có cho phép chấp nhận amount mismatch không?**  
-   *Không. Correctness invariant nghiêm trọng có thể là hard gate độc lập với availability budget.*
+3. **Does 80% remaining budget allow accepting an amount mismatch?**  
+   *No. Severe correctness invariants can be hard gates independent of availability budgets.*
 
-4. **Tại sao phải đặt minimum sample cho từng loại giao dịch?**  
-   *Request volume lớn không bảo đảm có đủ payment/order transaction để đánh giá correctness.*
+4. **Why set separate minimum samples per transaction type?**  
+   *High request volume does not guarantee enough payment/order transactions to evaluate correctness.*
 
-5. **Stable và Candidate cùng burn rate cao thì có nên rollback Candidate ngay?**  
-   *Cần điều tra shared dependency hoặc sự cố chung; dừng promotion trước, rồi xác định quan hệ nhân quả và hành động.*
+5. **If both Stable and Candidate show high burn rates, should you immediately rollback Candidate?**  
+   *Investigate shared dependencies or common-mode incidents; pause promotion first, establish causality, and act accordingly.*
 
-6. **INCONCLUSIVE có thể tự động promotion sau khi hết thời gian chờ không?**  
-   *Không. Cần thêm dữ liệu hoặc sửa telemetry; thiếu bằng chứng không đồng nghĩa đạt gate.*
+6. **Can `INCONCLUSIVE` auto-promote once the wait timer expires?**  
+   *No. Collect more data or repair telemetry; lacking evidence does not pass a gate.*
 
-## 17. Checklist liên hệ ngưỡng triển khai với SLO
+## 17. Checklist for Connecting Deployment Thresholds to SLOs
 
-**SLI/SLO và ngân sách**
+**SLI/SLO and Budgets**
 
-- [ ] SLI có numerator/denominator và eligibility rõ.
-- [ ] SLO có cửa sổ thời gian và nguồn dữ liệu xác định.
-- [ ] Error budget được tính đúng theo loại SLO.
-- [ ] Burn rate được đo trên cửa sổ phù hợp.
-- [ ] Availability, latency, correctness và durability không bị gộp thành một metric.
+- [ ] SLIs have clear numerators/denominators and eligibility rules.
+- [ ] SLOs specify time windows and data sources.
+- [ ] Error budgets are calculated appropriately for the SLO type.
+- [ ] Burn rates are measured across suitable windows.
+- [ ] Availability, latency, correctness, and durability are never merged into one metric.
 
-**Release gate**
+**Release Gates**
 
-- [ ] Có absolute threshold theo SLO/hard limit.
-- [ ] Có relative threshold so với Stable.
-- [ ] Candidate và Stable dùng cùng traffic scope/định nghĩa.
-- [ ] Có minimum sample và observation window.
-- [ ] Có phân tầng theo endpoint, region, tenant tier hoặc transaction type.
-- [ ] Hard gate và soft gate được phân biệt.
-- [ ] PASS/FAIL/INCONCLUSIVE có hành động rõ.
+- [ ] Absolute thresholds align with SLOs/hard limits.
+- [ ] Relative thresholds compare against Stable.
+- [ ] Candidate and Stable share identical traffic scopes/definitions.
+- [ ] Minimum samples and observation windows are defined.
+- [ ] Stratified by endpoint, region, tenant tier, or transaction type.
+- [ ] Hard gates and soft gates are separated.
+- [ ] `PASS`/`FAIL`/`INCONCLUSIVE` map to explicit actions.
 
-**Risk acceptance**
+**Risk Acceptance**
 
-- [ ] Rủi ro được phân loại theo severity, likelihood, blast radius và reversibility.
-- [ ] Thay đổi dữ liệu/payment/authorization có business hard gate.
-- [ ] Exception có lý do, scope, expiry, owner và rollback condition.
-- [ ] Không biến vi phạm correctness nghiêm trọng thành soft gate.
-- [ ] Error budget cạn có policy điều chỉnh release và ngoại lệ khẩn cấp.
+- [ ] Risk is classified by severity, likelihood, blast radius, and reversibility.
+- [ ] Data/payment/authorization changes enforce business hard gates.
+- [ ] Exceptions record rationale, scope, expiry, owner, and rollback condition.
+- [ ] Severe correctness violations are never downgraded to soft gates.
+- [ ] Exhausted error budgets trigger release throttling and emergency exception policies.
 
-**Quan sát và phục hồi**
+**Observability and Recovery**
 
-- [ ] Metric có release/version/track label.
-- [ ] Logs/traces có correlation và deployment event.
-- [ ] Không dùng label cardinality cao hoặc ghi PII không cần thiết.
-- [ ] Stable capacity đủ để nhận traffic nếu rollback.
-- [ ] Có runbook pause, abort, rollback và đối soát.
-- [ ] Quyết định promotion có audit và người chịu trách nhiệm.
+- [ ] Metrics include release/version/track labels.
+- [ ] Logs/traces carry correlation IDs and deployment events.
+- [ ] High-cardinality labels and unnecessary PII are excluded.
+- [ ] Stable holds sufficient capacity to absorb rollback traffic.
+- [ ] Runbooks exist for pause, abort, rollback, and reconciliation.
+- [ ] Promotion decisions carry audit trails and accountable owners.
 
-**Kết luận:** ngưỡng triển khai cần phản ánh cả mục tiêu SLO lẫn tác động riêng của release. Error budget cho biết mức lỗi còn có thể chấp nhận trong cửa sổ mục tiêu; burn rate cho biết ngân sách đang bị tiêu thụ nhanh đến đâu. Promotion gate nên kết hợp SLO tuyệt đối, regression so với Stable, số mẫu, business invariant, capacity và khả năng rollback. Khi bằng chứng chưa đủ, giữ rollout ở trạng thái INCONCLUSIVE; khi hard gate vi phạm, dừng và xử lý. Chấp nhận rủi ro chỉ có ý nghĩa khi phạm vi, thời hạn, owner và điều kiện phục hồi được ghi rõ.
+**Conclusion:** deployment thresholds must reflect both SLO targets and release-specific impact. Error budgets quantify remaining tolerable failure within the objective window; burn rates reveal how fast that budget is disappearing. Promotion gates should combine absolute SLOs, relative regressions against Stable, sample sizes, business invariants, capacity, and rollback readiness. When evidence falls short, hold the rollout at `INCONCLUSIVE`; when hard gates fail, stop and mitigate. Risk acceptance is valid only when scope, expiry, owner, and recovery triggers are explicitly documented.

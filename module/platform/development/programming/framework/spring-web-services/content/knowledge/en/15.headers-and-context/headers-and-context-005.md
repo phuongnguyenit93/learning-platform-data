@@ -1,16 +1,16 @@
-# Xử lý mustUnderstand qua SoapEndpointInterceptor
+# Handling mustUnderstand via SoapEndpointInterceptor
 
-Khi một SOAP client gửi một phần tử trong `SOAP Header` kèm `mustUnderstand="1"`, nó không chỉ gửi thêm dữ liệu. Nó yêu cầu **SOAP node nhận thông điệp phải hiểu và xử lý header đó nếu header được nhắm đến node ấy**. Nếu không có thành phần nào nhận trách nhiệm xử lý, bên nhận phải báo lỗi giao thức **SOAP Fault `MustUnderstand`** thay vì âm thầm bỏ qua.
+When a SOAP client sends an element inside `SOAP Header` with `mustUnderstand="1"`, it is not merely attaching extra data. It requires that **the receiving SOAP node understand and process that header if the header targets that node**. If no component takes responsibility for handling it, the receiver must report a **`MustUnderstand` SOAP Fault** protocol error instead of silently ignoring it.
 
-Trong **Spring Web Services (Spring-WS)**, giao diện `SoapEndpointInterceptor` là một điểm mở rộng quan trọng để khai báo những SOAP Header mà một interceptor nhận biết. Bài thuộc chương **Header và ngữ cảnh** của module **SPRING_WEB_SERVICES**. Bối cảnh là phát triển dịch vụ SOAP **contract-first**: thiết kế XSD/WSDL, ánh xạ JAXB, xây dựng endpoint và SOAP client, xử lý SOAP Fault/interceptor, bảo vệ XML/WS-Security, kiểm tra chứng chỉ và thử nghiệm tương thích khi tích hợp hệ thống doanh nghiệp.
+In **Spring Web Services (Spring-WS)**, the `SoapEndpointInterceptor` interface is a key extension point for declaring which SOAP Headers an interceptor recognizes. This lesson belongs to the **Headers and Context** chapter of the **SPRING_WEB_SERVICES** module. The context is **contract-first** SOAP service development: designing XSD/WSDL, JAXB mapping, building endpoints and SOAP clients, handling SOAP Faults/interceptors, protecting XML/WS-Security, verifying certificates, and testing interoperability in enterprise system integrations.
 
-Bài phân biệt rõ **được công nhận là hiểu header** với **đã thực sự xác thực và thực thi header**, giải thích `actor/role` của SOAP 1.1/1.2, sau đó xây dựng ví dụ có `SoapEndpointInterceptor#understands(...)`, `handleRequest(...)` và kiểm thử trên đường truyền.
+This lesson clearly distinguishes **being declared as understanding a header** from **actually validating and enforcing the header**, explains SOAP 1.1/1.2 `actor/role`, and builds an example featuring `SoapEndpointInterceptor#understands(...)`, `handleRequest(...)`, and wire-level testing.
 
-Các ví dụ Java dùng Spring-WS hiện đại trên Java 17+, hệ Jakarta cho JAXB/SAAJ và SOAP 1.1 trừ khi chỉ rõ SOAP 1.2. Tên URI, operation và endpoint dưới đây là minh họa; hợp đồng của đối tác luôn là nguồn quyết định.
+Java examples use modern Spring-WS on Java 17+, the Jakarta ecosystem for JAXB/SAAJ, and SOAP 1.1 unless SOAP 1.2 is explicitly specified. URIs, operations, and endpoints below are illustrative; your partner's contract is always authoritative.
 
-## 1. SOAP Header khác SOAP Body và HTTP Header như thế nào?
+## 1. How Does SOAP Header Differ from SOAP Body and HTTP Header?
 
-Một request SOAP 1.1 có thể có dạng:
+A SOAP 1.1 request may look like:
 
 ```xml
 <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"
@@ -30,38 +30,38 @@ Một request SOAP 1.1 có thể có dạng:
 </s:Envelope>
 ```
 
-Trong ví dụ:
+In this example:
 
-- `o:GetOrderRequest` là **payload nghiệp vụ** bên trong SOAP Body; Spring-WS có thể định tuyến bằng `@PayloadRoot` và ánh xạ bằng JAXB.
-- `m:RequestContext` là **SOAP Header block**; QName của nó là `{https://example.org/orders/meta/v1}RequestContext`.
-- `s:mustUnderstand="1"` là **thuộc tính thuộc SOAP Envelope namespace**, không phải trường `mustUnderstand` trong XSD nghiệp vụ của `RequestContext`.
-- `correlationId` và `sourceSystem` là nội dung metadata. Chúng không tự chứng minh danh tính hay quyền truy cập của client.
-- Một HTTP header như `SOAPAction` hoặc `X-Correlation-ID` nằm **bên ngoài** SOAP Envelope, ở tầng transport.
+- `o:GetOrderRequest` is the **business payload** inside SOAP Body; Spring-WS can route it via `@PayloadRoot` and map it via JAXB.
+- `m:RequestContext` is a **SOAP Header block**; its QName is `{https://example.org/orders/meta/v1}RequestContext`.
+- `s:mustUnderstand="1"` is an **attribute in the SOAP Envelope namespace**, not a `mustUnderstand` field in the business XSD of `RequestContext`.
+- `correlationId` and `sourceSystem` are metadata content. They do not by themselves prove client identity or access permissions.
+- An HTTP header such as `SOAPAction` or `X-Correlation-ID` sits **outside** the SOAP Envelope, at the transport layer.
 
-**Prefix XML không phải định danh header.** Thay `m` thành `meta` vẫn là cùng QName nếu namespace URI và local name giữ nguyên. Thay namespace URI trong khi giữ local name `RequestContext` sẽ tạo một header khác.
+**The XML prefix is not the header identifier.** Changing `m` to `meta` yields the same QName if the namespace URI and local name remain unchanged. Changing the namespace URI while keeping local name `RequestContext` produces a different header.
 
-### 1.1. Tầng nào chịu trách nhiệm?
+### 1.1. Which Layer Is Responsible?
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| SOAP client | Tạo Envelope/Body/Header và đặt `mustUnderstand` theo hợp đồng |
-| `WebServiceMessageFactory` / `SoapMessageFactory` | Tạo và đọc thông điệp SOAP đúng version |
-| `SoapMessageDispatcher` / hạ tầng Spring-WS | Áp dụng quy tắc dispatch và xử lý mustUnderstand theo cơ chế Spring-WS |
-| `SoapEndpointInterceptor` | Công bố khả năng hiểu header SOAP, xử lý header trong vòng đời interceptor |
-| `@Endpoint` | Thực thi nghiệp vụ sau khi request được dispatch và các kiểm tra cần thiết hoàn tất |
-| XSD validator | Kiểm tra cấu trúc/kiểu/namespace của payload hoặc header khi được cấu hình |
-| WS-Security interceptor | Xác minh token, signature, timestamp, certificate, policy theo cấu hình |
-| HTTP transport | Truyền byte, HTTP status/header, TLS connection |
+| SOAP client | Constructs Envelope/Body/Header and sets `mustUnderstand` per contract |
+| `WebServiceMessageFactory` / `SoapMessageFactory` | Creates and reads SOAP messages matching the SOAP version |
+| `SoapMessageDispatcher` / Spring-WS infrastructure | Applies dispatch rules and mustUnderstand handling per Spring-WS mechanics |
+| `SoapEndpointInterceptor` | Declares SOAP header understanding and processes headers in the interceptor lifecycle |
+| `@Endpoint` | Executes business logic after the request is dispatched and required checks pass |
+| XSD validator | Validates structure/types/namespaces of payloads or headers when configured |
+| WS-Security interceptor | Verifies tokens, signatures, timestamps, certificates, and policies per config |
+| HTTP transport | Carries bytes, HTTP statuses/headers, and TLS connections |
 
-Không có một interceptor “biết tên header” nào mặc nhiên thay thế các lớp kiểm tra XSD, chữ ký, authorization và chính sách replay.
+No single interceptor that "knows a header name" automatically replaces XSD validation, signature verification, authorization, and replay protection layers.
 
-## 2. Ngữ nghĩa `mustUnderstand` của SOAP
+## 2. SOAP `mustUnderstand` Semantics
 
-### 2.1. Header bắt buộc phải hiểu
+### 2.1. Mandatory-to-Understand Headers
 
-`mustUnderstand` là một thuộc tính tiêu chuẩn của **SOAP Header block**. Nó nói rằng node được nhắm đến phải **hiểu và xử lý đúng ngữ nghĩa** header; nếu không thể làm điều đó, node không được tiếp tục xử lý message như thể không có yêu cầu.
+`mustUnderstand` is a standard attribute of a **SOAP Header block**. It states that the targeted node must **understand and properly process the semantics** of the header; if unable to do so, the node must not proceed with the message as though no requirement existed.
 
-SOAP 1.1 thường biểu diễn:
+SOAP 1.1 typically writes:
 
 ```xml
 <m:RequestContext
@@ -72,32 +72,32 @@ SOAP 1.1 thường biểu diễn:
 </m:RequestContext>
 ```
 
-Nếu thuộc tính không có hoặc ở trạng thái false, quy tắc **MustUnderstand** không ép node xử lý block đó. Tuy nhiên, **hợp đồng ứng dụng** vẫn có thể yêu cầu header; thiếu hoặc sai header vẫn có thể bị từ chối vì quy tắc nghiệp vụ/chính sách bảo mật khác.
+If the attribute is absent or false, the **MustUnderstand** rule does not force the node to process that block. However, the **application contract** may still require the header; a missing or malformed header can still be rejected under other business rules or security policies.
 
-**Không nhầm:**
+**Do not confuse:**
 
-1. **Có header**: phần tử xuất hiện trong SOAP Header.
-2. **mustUnderstand**: node nhận có nghĩa vụ hiểu và xử lý khi header được nhắm đến nó.
-3. **Đúng XSD**: nội dung XML của header có hợp lệ theo schema không.
-4. **Đáng tin cậy**: dữ liệu header có được xác thực về nguồn, toàn vẹn và quyền sử dụng hay không.
+1. **Header presence**: the element appears inside SOAP Header.
+2. **mustUnderstand**: the receiving node has an obligation to understand and process it when targeted.
+3. **XSD validity**: whether the XML content of the header conforms to the schema.
+4. **Trustworthiness**: whether the header data is authenticated for origin, integrity, and authorization.
 
-Một header có thể thỏa điều kiện (1) và (2), nhưng vẫn vi phạm (3) hoặc (4).
+A header can satisfy (1) and (2) while still violating (3) or (4).
 
-### 2.2. SOAP 1.1 và SOAP 1.2 khác nhau ở đâu?
+### 2.2. How Do SOAP 1.1 and SOAP 1.2 Differ?
 
-| Đặc tính | SOAP 1.1 | SOAP 1.2 |
+| Feature | SOAP 1.1 | SOAP 1.2 |
 | --- | --- | --- |
-| Namespace Envelope | `http://schemas.xmlsoap.org/soap/envelope/` | `http://www.w3.org/2003/05/soap-envelope` |
-| Thuộc tính nghĩa vụ xử lý | `s:mustUnderstand` | `env:mustUnderstand` |
-| Giá trị true thường dùng | `1` | `true` hoặc `1` |
-| Giá trị false thường dùng | `0` | `false` hoặc `0` |
-| Chỉ định node đích | `actor` | `role` |
-| Chuyển tiếp header chưa xử lý | Theo quy tắc SOAP 1.1 | SOAP 1.2 còn có thuộc tính `relay` |
-| Fault code khi không hiểu | `MustUnderstand` trong SOAP 1.1 | `env:MustUnderstand` trong SOAP 1.2 |
+| Envelope Namespace | `http://schemas.xmlsoap.org/soap/envelope/` | `http://www.w3.org/2003/05/soap-envelope` |
+| Processing obligation attribute | `s:mustUnderstand` | `env:mustUnderstand` |
+| Common true value | `1` | `true` or `1` |
+| Common false value | `0` | `false` or `0` |
+| Target node designation | `actor` | `role` |
+| Forwarding unprocessed headers | Per SOAP 1.1 rules | SOAP 1.2 also defines the `relay` attribute |
+| Fault code when not understood | `MustUnderstand` in SOAP 1.1 | `env:MustUnderstand` in SOAP 1.2 |
 
-Đừng dùng namespace SOAP 1.1 Envelope cho message SOAP 1.2. Dù phần tử nghiệp vụ `m:RequestContext` giống nhau, **SOAP version** vẫn chi phối `mustUnderstand`, role, Fault và HTTP binding.
+Do not use the SOAP 1.1 Envelope namespace for a SOAP 1.2 message. Even if the business element `m:RequestContext` is identical, the **SOAP version** governs `mustUnderstand`, role, Faults, and HTTP binding.
 
-Ví dụ SOAP 1.2:
+SOAP 1.2 example:
 
 ```xml
 <env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope"
@@ -116,11 +116,11 @@ Ví dụ SOAP 1.2:
 </env:Envelope>
 ```
 
-### 2.3. Khi nào phát sinh `MustUnderstand` Fault?
+### 2.3. When Does a `MustUnderstand` Fault Occur?
 
-Điều kiện cốt lõi: **một SOAP Header block được nhắm đến node đang xử lý, được đánh dấu mustUnderstand=true, nhưng node không hiểu/xử lý được block đó**.
+The core condition: **a SOAP Header block targets the processing node, is marked mustUnderstand=true, and the node does not understand/process that block**.
 
-Ví dụ client gửi:
+For example, the client sends:
 
 ```xml
 <s:Header xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"
@@ -131,27 +131,27 @@ Ví dụ client gửi:
 </s:Header>
 ```
 
-Nếu server không có thành phần nhận trách nhiệm đối với `{https://example.org/unknown/v1}SpecialRouting` và header nhắm tới server hiện tại, request cần bị từ chối bằng lỗi giao thức tương ứng. Không được mặc định “lấy Body để xử lý trước, còn Header không biết thì bỏ qua”.
+If the server has no component taking responsibility for `{https://example.org/unknown/v1}SpecialRouting` and the header targets the current server, the request must be rejected with the corresponding protocol error. Never assume "process the Body first and ignore unknown Headers".
 
-Ngược lại, **header không có mustUnderstand** có thể được bỏ qua theo ngữ nghĩa SOAP, trừ khi có quy tắc khác trong WSDL/policy/ứng dụng. Một SOAP Fault do **thiếu header bắt buộc theo nghiệp vụ** khác với SOAP Fault `MustUnderstand` do **không hiểu header đã gửi**.
+Conversely, **a header without mustUnderstand** may be ignored per SOAP semantics unless specified otherwise by WSDL/policy/application rules. A SOAP Fault for a **missing contract-required header** differs from a `MustUnderstand` SOAP Fault for **not understanding a sent header**.
 
-## 3. `actor` và `role`: header dành cho node nào?
+## 3. `actor` and `role`: Which Node Is the Header For?
 
-Trong thực tế, SOAP message có thể đi qua nhiều node:
+In practice, a SOAP message can traverse multiple nodes:
 
 ```mermaid
 flowchart LR
     C["SOAP client"] --> G["SOAP intermediary / gateway"]
     G --> E["Spring-WS endpoint"]
-    H1["Header cho gateway"] -.-> G
-    H2["Header cho ultimate receiver"] -.-> E
+    H1["Header for gateway"] -.-> G
+    H2["Header for ultimate receiver"] -.-> E
 ```
 
-Một header có `mustUnderstand="1"` không nhất thiết buộc **mọi** node trên đường đi phải hiểu nó. Nghĩa vụ phát sinh khi header **được nhắm đến** node theo `actor` (SOAP 1.1) hoặc `role` (SOAP 1.2).
+A header with `mustUnderstand="1"` does not automatically force **every** node along the path to understand it. The obligation applies when the header **targets** that node via `actor` (SOAP 1.1) or `role` (SOAP 1.2).
 
 ### 3.1. SOAP 1.1 `actor`
 
-SOAP 1.1 hỗ trợ thuộc tính `s:actor`, ví dụ:
+SOAP 1.1 supports the `s:actor` attribute, for example:
 
 ```xml
 <m:GatewayContext
@@ -163,68 +163,68 @@ SOAP 1.1 hỗ trợ thuộc tính `s:actor`, ví dụ:
 </m:GatewayContext>
 ```
 
-Giá trị `.../actor/next` nhắm đến node SOAP kế tiếp theo SOAP 1.1. Một header không khai báo `actor` thường dành cho **ultimate receiver**. Đừng giả định một API Gateway HTTP thuần có xử lý SOAP theo các quy tắc intermediary; hành vi chỉ áp dụng khi component đó thực sự đóng vai trò SOAP node.
+The value `.../actor/next` targets the next SOAP node under SOAP 1.1. A header omitting `actor` normally targets the **ultimate receiver**. Do not assume a plain HTTP API Gateway processes SOAP according to intermediary rules; this behavior applies only when that component genuinely acts as a SOAP node.
 
 ### 3.2. SOAP 1.2 `role`
 
-SOAP 1.2 có các role chuẩn như `next`, `ultimateReceiver` và `none`, cùng khả năng role do ứng dụng quy định. Thuộc tính `relay` áp dụng theo quy tắc SOAP 1.2 cho việc chuyển tiếp các header phù hợp; nó **không** biến một header `mustUnderstand` chưa được hiểu thành header được phép âm thầm chấp nhận.
+SOAP 1.2 defines standard roles such as `next`, `ultimateReceiver`, and `none`, alongside application-defined roles. The `relay` attribute governs forwarding qualifying headers per SOAP 1.2 rules; it **does not** turn an un-understood `mustUnderstand` header into one permitted to be silently accepted.
 
-Khi thiết kế Spring-WS:
+When designing with Spring-WS:
 
-- Xác định Spring-WS server đang là **ultimate receiver** hay có một SOAP intermediary cần xử lý riêng.
-- Không nhận trách nhiệm cho mọi header chỉ vì `mustUnderstand=1`.
-- Nếu có routing theo `actor/role`, phải bảo đảm dispatcher/interceptor và gateway được cấu hình đúng vai trò.
-- Kiểm thử cả header nhắm tới node hiện tại và header dành cho node khác. Hành vi xử lý/chuyển tiếp phải tuân thủ SOAP version và topology thực tế.
+- Determine whether the Spring-WS server acts as the **ultimate receiver** or whether a SOAP intermediary performs separate processing.
+- Do not claim responsibility for every header merely because `mustUnderstand=1`.
+- If routing by `actor/role`, ensure the dispatcher/interceptors and gateway are configured with matching roles.
+- Test both headers targeting the current node and headers meant for other nodes. Processing/forwarding behavior must follow the SOAP version and real topology.
 
-## 4. Spring-WS nhận biết header bằng `SoapEndpointInterceptor`
+## 4. Spring-WS Recognizes Headers via `SoapEndpointInterceptor`
 
-### 4.1. Giao diện chuyên SOAP
+### 4.1. The SOAP-Specific Interface
 
-Spring-WS cung cấp `org.springframework.ws.soap.server.SoapEndpointInterceptor`, một specialization của `EndpointInterceptor`. Ngoài các callback vòng đời thông thường, nó có phương thức:
+Spring-WS provides `org.springframework.ws.soap.server.SoapEndpointInterceptor`, a specialization of `EndpointInterceptor`. Beyond standard lifecycle callbacks, it defines:
 
 ```java
 boolean understands(SoapHeaderElement header);
 ```
 
-Ý nghĩa: interceptor trả lời **liệu nó hiểu header SOAP cụ thể này hay không**. Dispatcher có thể sử dụng khai báo đó khi áp dụng quy tắc xử lý `mustUnderstand`.
+Meaning: the interceptor answers **whether it understands this specific SOAP header**. The dispatcher can consult that declaration when enforcing `mustUnderstand` processing rules.
 
-Các phương thức liên quan:
+Related methods:
 
-| Method | Câu hỏi nó trả lời |
+| Method | Question It Answers |
 | --- | --- |
-| `understands(SoapHeaderElement)` | “Interceptor này nhận biết và chịu trách nhiệm với header nào?” |
-| `handleRequest(MessageContext, Object)` | “Khi request được xử lý, tôi sẽ kiểm tra/thực thi header và quyết định cho đi tiếp không?” |
-| `handleResponse(MessageContext, Object)` | “Tôi có xử lý hoặc bổ sung gì ở response?” |
-| `handleFault(MessageContext, Object)` | “Tôi có xử lý gì sau khi response là SOAP Fault?” |
-| `afterCompletion(MessageContext, Object, Exception)` | “Có việc dọn dẹp tài nguyên sau xử lý không?” |
+| `understands(SoapHeaderElement)` | "Which SOAP headers does this interceptor recognize and take responsibility for?" |
+| `handleRequest(MessageContext, Object)` | "When handling the request, will I validate/enforce the header and decide whether to proceed?" |
+| `handleResponse(MessageContext, Object)` | "Do I process or append anything on the response?" |
+| `handleFault(MessageContext, Object)` | "Do I handle anything when the response is a SOAP Fault?" |
+| `afterCompletion(MessageContext, Object, Exception)` | "Is any resource cleanup required after processing?" |
 
-**Điểm quyết định:** `understands(...)` **không phải** hàm xác thực chữ ký, unmarshal, kiểm tra nội dung hay cấp quyền; nó chỉ khai báo khả năng hiểu header. Nếu trả `true` mà `handleRequest(...)` không thực sự xử lý đúng thì ta đã phá hỏng hợp đồng `mustUnderstand` về mặt ngữ nghĩa.
+**Crucial point:** `understands(...)` is **not** a function that verifies signatures, unmarshals, validates content, or authorizes access; it only declares header understanding. Returning `true` while `handleRequest(...)` fails to actually process the header properly violates the semantic contract of `mustUnderstand`.
 
-### 4.2. Vòng đời tiêu biểu
+### 4.2. Typical Lifecycle
 
 ```mermaid
 flowchart TD
-    A["SOAP Envelope được parse"] --> B["Phân tích Header / role"]
-    B --> C{"Có header bắt buộc<br/>được nhắm đến node?"}
-    C -->|Không| D["Tiếp tục pipeline theo cấu hình"]
-    C -->|Có| E{"Có thành phần hiểu header?"}
-    E -->|Không| F["SOAP Fault MustUnderstand"]
-    E -->|Có| G["Interceptor xử lý và validate"]
-    G --> H{"Header hợp lệ và được phép?"}
-    H -->|Không| I["Fault request/security theo policy"]
-    H -->|Có| D
-    D --> J["Endpoint nghiệp vụ"]
+    A["SOAP Envelope parsed"] --> B["Analyze Header / role"]
+    B --> C{"Mandatory header<br/>targeting this node?"}
+    C -->|No| D["Continue pipeline per config"]
+    C -->|Yes| E{"Any component understands header?"}
+    E -->|No| F["SOAP Fault MustUnderstand"]
+    E -->|Yes| G["Interceptor processes and validates"]
+    G --> H{"Header valid and authorized?"}
+    H -->|No| I["Request/security Fault per policy"]
+    H -->|Yes| D
+    D --> J["Business endpoint"]
 ```
 
-Sơ đồ mô tả **trách nhiệm logic**, không đảm bảo thứ tự gọi mọi callback giống hệt trên từng phiên bản Spring-WS. `understands(...)` được dispatcher sử dụng trong cơ chế mustUnderstand, còn `handleRequest(...)` tham gia chuỗi interceptor; cần kiểm tra cấu hình và hành vi bản Spring-WS dùng thực tế bằng test.
+This diagram shows **logical responsibilities**, not a guarantee that every callback fires in identical order across all Spring-WS versions. `understands(...)` is consulted by the dispatcher in its mustUnderstand handling, while `handleRequest(...)` participates in the interceptor chain; verify exact configuration and runtime behavior of your Spring-WS version with tests.
 
-Nếu một header **đã được nhận là hiểu** nhưng giá trị sai định dạng, nên phát sinh lỗi **validation hoặc security thích hợp**, không giả vờ rằng interceptor “không hiểu QName” chỉ vì giá trị `correlationId` rỗng.
+If a header **is recognized as understood** yet contains a malformed value, emit an appropriate **validation or security error**, rather than pretending the interceptor "did not understand the QName" just because `correlationId` is blank.
 
-## 5. Thiết kế một header metadata đúng hợp đồng
+## 5. Designing a Contract-Compliant Metadata Header
 
-Giả sử dịch vụ `GetOrder` yêu cầu metadata để theo dõi yêu cầu giữa các hệ thống. Tách phần Body và Header giúp ý nghĩa rõ:
+Suppose the `GetOrder` service requires metadata to trace requests across systems. Separating Body and Header clarifies semantics:
 
-**Body:** `GetOrderRequest` chứa mã đơn hàng.
+**Body:** `GetOrderRequest` holds the order ID.
 
 ```xml
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
@@ -248,7 +248,7 @@ Giả sử dịch vụ `GetOrder` yêu cầu metadata để theo dõi yêu cầu
 </xs:schema>
 ```
 
-**Header:** `RequestContext` chứa correlation ID, source system:
+**Header:** `RequestContext` holds correlation ID and source system:
 
 ```xml
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
@@ -266,19 +266,19 @@ Giả sử dịch vụ `GetOrder` yêu cầu metadata để theo dõi yêu cầu
 </xs:schema>
 ```
 
-Sử dụng QName không trùng:
+Using non-overlapping QNames:
 
 ```text
 Body:   {https://example.org/orders/v1}GetOrderRequest
 Header: {https://example.org/orders/meta/v1}RequestContext
 ```
 
-### 5.1. Khai báo `soap:header` trong WSDL
+### 5.1. Declaring `soap:header` in WSDL
 
-WSDL 1.1 cho phép `wsdl:binding` gắn một message part vào SOAP Header:
+WSDL 1.1 lets `wsdl:binding` attach a message part to the SOAP Header:
 
 ```xml
-<!-- Fragment trong WSDL 1.1, giả định các prefix đã được khai báo. -->
+<!-- Fragment in WSDL 1.1, assuming prefixes are already declared. -->
 <wsdl:message name="RequestContextMessage">
     <wsdl:part name="context" element="m:RequestContext"/>
 </wsdl:message>
@@ -302,13 +302,13 @@ WSDL 1.1 cho phép `wsdl:binding` gắn một message part vào SOAP Header:
 </wsdl:binding>
 ```
 
-Đây là fragment học thuật, không phải WSDL độc lập: cần `wsdl:definitions`, namespaces, `wsdl:types` và `wsdl:portType/message` input/output đầy đủ. `soap:header` mô tả một Header block dùng theo binding. Nó **không tự gắn `mustUnderstand="1"` trên mọi thông điệp**, không đảm bảo client sẽ gửi header, và không cấu hình tự động `SoapEndpointInterceptor`.
+This is an instructional fragment, not a standalone WSDL: it needs `wsdl:definitions`, namespaces, `wsdl:types`, and complete `wsdl:portType/message` input/output declarations. `soap:header` describes a Header block used per the binding. It **does not automatically add `mustUnderstand="1"` to every message**, guarantee the client sends the header, or auto-configure `SoapEndpointInterceptor`.
 
-Muốn bắt buộc xử lý metadata, cần phối hợp **WSDL/policy/thỏa thuận tích hợp**, quy tắc SOAP trên message được gửi và logic kiểm tra tại server. WSDL sinh đơn giản từ XSD không nhất thiết sinh các `soap:header` tùy chỉnh; phải đọc tài liệu WSDL được công bố thực tế.
+To enforce metadata processing, combine **WSDL/policy/integration agreements**, SOAP attributes on sent messages, and server-side validation logic. Simple WSDL generation from XSDs does not necessarily emit custom `soap:header` declarations; inspect the actual published WSDL document.
 
-## 6. Lớp JAXB cho `RequestContext`
+## 6. JAXB Class for `RequestContext`
 
-Để interceptor không phải ghép chuỗi XML thủ công, ta ánh xạ phần tử header vào Java:
+So the interceptor does not assemble XML strings manually, map the header element to Java:
 
 ```java
 import jakarta.xml.bind.annotation.XmlAccessType;
@@ -348,9 +348,9 @@ public class RequestContext {
 }
 ```
 
-Trong dự án contract-first chính thức, ưu tiên **sinh lớp JAXB từ XSD**. Mã trên minh họa cùng quy tắc QName. `@XmlElement(required=true)` không thay thế schema validation: JAXB unmarshal có thể tạo object thiếu giá trị nếu validator không được bật.
+In an official contract-first project, prefer **generating JAXB classes from XSD**. The code above illustrates the same QName rules. `@XmlElement(required=true)` does not replace schema validation: JAXB unmarshaling can still produce an object with missing values if validation is not enabled.
 
-Ví dụ bean Spring OXM:
+Example Spring OXM bean:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -374,26 +374,26 @@ public class HeaderMappingConfiguration {
 }
 ```
 
-File `xsd/request-context.xsd` là XSD metadata ở mục 5 được lưu trong classpath theo quy ước dự án. Nếu mã sinh từ XSD không có `@XmlRootElement`, JAXB có thể trả `JAXBElement<RequestContext>` qua `ObjectFactory`. Cần xử lý kiểu kết quả và QName đúng schema thật; không ép kiểu vô điều kiện.
+The file `xsd/request-context.xsd` is the metadata XSD from section 5 stored on the classpath per project convention. If XSD-generated code lacks `@XmlRootElement`, JAXB may return `JAXBElement<RequestContext>` via `ObjectFactory`. Handle the result type and QName according to the real schema; never cast unconditionally.
 
-## 7. Cài đặt `SoapEndpointInterceptor`
+## 7. Implementing `SoapEndpointInterceptor`
 
-Ta muốn interceptor chỉ công nhận **một header QName**:
+We want the interceptor to recognize **only one header QName**:
 
 ```text
 {https://example.org/orders/meta/v1}RequestContext
 ```
 
-Và trong quá trình xử lý request, interceptor phải:
+And during request processing, the interceptor must:
 
-1. Tìm header đúng QName, không so prefix.
-2. Từ chối thiếu hoặc nhiều header nếu hợp đồng quy định đúng một.
-3. Unmarshal/validate theo XSD metadata.
-4. Chuẩn hóa correlation ID, giới hạn độ dài và ký tự.
-5. Đặt giá trị đã kiểm tra vào `MessageContext` để endpoint sử dụng.
-6. Không tin `sourceSystem` như danh tính được xác thực khi chưa đối chiếu security principal.
+1. Locate the header by exact QName, without matching prefixes.
+2. Reject missing or multiple headers if the contract requires exactly one.
+3. Unmarshal/validate against the metadata XSD.
+4. Normalize the correlation ID, enforcing length and character limits.
+5. Store the validated value in `MessageContext` for the endpoint to use.
+6. Never trust `sourceSystem` as an authenticated identity without verifying the security principal.
 
-### 7.1. Component kiểm tra giá trị
+### 7.1. Value Validation Component
 
 ```java
 public final class CorrelationIds {
@@ -421,9 +421,9 @@ public class InvalidContextHeaderException extends RuntimeException {
 }
 ```
 
-Hai class `public` này cần đặt trong **hai file Java riêng** khi đưa vào dự án thật. Quy tắc độ dài/regex chỉ minh họa một hợp đồng metadata; điều kiện thật cần do các bên tích hợp thống nhất. Không dùng `correlationId` làm credential hoặc token xác thực.
+These two `public` classes must be placed in **two separate Java files** in a real project. The length/regex rules merely illustrate a metadata contract; actual constraints must be agreed upon by integrating parties. Never use `correlationId` as a credential or authentication token.
 
-### 7.2. Interceptor đầy đủ
+### 7.2. Complete Interceptor
 
 ```java
 import java.util.Iterator;
@@ -455,8 +455,8 @@ public final class RequestContextInterceptor
 
     @Override
     public boolean understands(SoapHeaderElement header) {
-        // Chỉ nhận trách nhiệm cho QName được hỗ trợ.
-        // Không trả true cho mọi header có mustUnderstand=true.
+        // Claim responsibility only for the supported QName.
+        // Do not return true for every header with mustUnderstand=true.
         return REQUEST_CONTEXT_QNAME.equals(header.getName());
     }
 
@@ -497,8 +497,8 @@ public final class RequestContextInterceptor
         context.setProperty(
                 CORRELATION_ID_PROPERTY, correlationId);
 
-        // Metadata sourceSystem chỉ là lời khai của client.
-        // Nếu dùng để phân quyền phải đối chiếu identity đã xác thực.
+        // sourceSystem metadata is merely a client claim.
+        // If used for authorization, cross-check against authenticated identity.
         return true;
     }
 
@@ -530,41 +530,41 @@ public final class RequestContextInterceptor
     @Override
     public void afterCompletion(
             MessageContext context, Object endpoint, Exception ex) {
-        // Nếu cấp tài nguyên bên ngoài, dọn theo vòng đời request.
+        // If external resources were allocated, clean up per request lifecycle.
     }
 }
 ```
 
-Các lớp Java trên mang tính **khung minh họa** và cần cấu hình thêm endpoint, WSDL, XSD, các bean và exception resolver để chạy như một dịch vụ. Điểm học thuật cốt lõi:
+These Java classes serve as an **illustrative skeleton** and require additional endpoint, WSDL, XSD, bean, and exception resolver configuration to run as a service. Key takeaways:
 
-- `understands(...)` chỉ so QName, trả `false` cho header lạ.
-- `handleRequest(...)` **thực sự đọc, xác thực và chuẩn hóa** metadata đã nhận hiểu.
-- `MessageContext#setProperty` lưu dữ liệu **trong phạm vi xử lý message**, không ghi nó vào SOAP response hay HTTP response.
-- `RequestContextInterceptor` là bean dùng lại; không cất correlation ID vào field mutable của singleton interceptor.
-- `handleResponse` và `handleFault` có thể dùng nếu cần thêm metadata response, nhưng không bắt buộc cho ví dụ đọc request.
+- `understands(...)` checks only the QName and returns `false` for unknown headers.
+- `handleRequest(...)` **actually reads, validates, and normalizes** the understood metadata.
+- `MessageContext#setProperty` stores data **within the message processing scope**, without writing it to the SOAP response or HTTP response.
+- `RequestContextInterceptor` is a shared bean; never store correlation IDs in mutable fields of a singleton interceptor.
+- `handleResponse` and `handleFault` can be used if response metadata must be added, though not needed for this request-reading example.
 
-**Giới hạn role:** `examineAllHeaderElements()` duyệt các phần tử header hiện diện; mã này được viết cho topology đơn giản **ultimate receiver**, trong đó `RequestContext` nhắm tới server. Nếu service đóng vai trò SOAP intermediary, cần xét `actor/role` đúng node, không xử lý một header dành cho node khác chỉ vì QName khớp. Hãy bổ sung logic/kiểm thử vai trò phù hợp và dựa vào cơ chế targeting của SOAP stack.
+**Role limitation:** `examineAllHeaderElements()` iterates over present header elements; this code is written for a simple **ultimate receiver** topology where `RequestContext` targets the server. If the service acts as a SOAP intermediary, inspect `actor/role` per node rather than processing headers meant for another node solely because the QName matches. Add appropriate role checks/tests and rely on the SOAP stack's targeting mechanism.
 
-### 7.3. Vì sao không chỉ kiểm tra `header.getMustUnderstand()`?
+### 7.3. Why Not Simply Check `header.getMustUnderstand()`?
 
-Không nên viết:
+Never write:
 
 ```java
 @Override
 public boolean understands(SoapHeaderElement header) {
-    return header.getMustUnderstand(); // SAI: nhận bừa mọi header bắt buộc
+    return header.getMustUnderstand(); // WRONG: blindly accepts any mandatory header
 }
 ```
 
-Đoạn sai này có thể làm dispatcher tưởng mọi header có `mustUnderstand=true` đều được interceptor hiểu. Một client gửi `x:UnknownSecurityPolicy` sẽ không bị từ chối theo đúng quy tắc nếu không có thành phần khác xử lý. **Điều kiện hiểu phải dựa trên QName và ngữ nghĩa đã triển khai**, không chỉ dựa trên giá trị cờ.
+This flawed code tricks the dispatcher into thinking every header with `mustUnderstand=true` is understood by the interceptor. A client sending `x:UnknownSecurityPolicy` would not be rejected properly if no other component handles it. **The understanding check must rest on the QName and implemented semantics**, not merely the flag value.
 
-Cũng không nên viết `return true;` cho mọi header để “hết lỗi MustUnderstand”. Đó là cách **vô hiệu hóa một bảo đảm giao thức**.
+Likewise, never write `return true;` for all headers just to "silence MustUnderstand errors". That **disables a protocol guarantee**.
 
-## 8. Đăng ký interceptor vào Spring-WS
+## 8. Registering the Interceptor in Spring-WS
 
-`SoapEndpointInterceptor` chỉ có hiệu lực khi được **đăng ký trong chuỗi interceptor/dispatcher phù hợp**. Một bean tồn tại trong Spring container không tự đảm bảo dispatcher sẽ dùng nó để xử lý tất cả request.
+A `SoapEndpointInterceptor` only takes effect when **registered in the appropriate interceptor/dispatcher chain**. Simply having a bean in the Spring container does not guarantee the dispatcher uses it for all requests.
 
-Ví dụ Spring-WS Java configuration **tách bean interceptor và cấu hình đăng ký** thành hai class:
+Example Spring-WS Java configuration **separating interceptor bean definition and registration** into two classes:
 
 ```java
 import java.util.List;
@@ -601,21 +601,21 @@ public class SoapWsConfigurer implements WsConfigurer {
 }
 ```
 
-Hai class `public` được đặt trong **hai file Java riêng**. Tách riêng cấu hình tạo bean giúp tránh vòng phụ thuộc do constructor của một `@Configuration` cố inject bean được khai báo bên trong chính cấu hình ấy. Trong ứng dụng dùng auto-configuration, cần tránh đăng ký trùng servlet hoặc interceptor theo một cách khác.
+These two `public` classes belong in **two separate Java files**. Separating bean creation avoids circular dependencies caused by a `@Configuration` constructor trying to inject a bean declared inside that same class. In applications using auto-configuration, avoid registering duplicate servlets or interceptors by another path.
 
-### 8.1. Phạm vi và thứ tự xử lý
+### 8.1. Scope and Processing Order
 
-Nếu một interceptor được đăng ký cho mọi endpoint nhưng chỉ operation `GetOrder` có `RequestContext` bắt buộc, việc `handleRequest(...)` **luôn** từ chối request thiếu header sẽ phá vỡ các operation khác. Phải làm rõ phạm vi áp dụng:
+If an interceptor is registered globally across all endpoints, yet only `GetOrder` requires `RequestContext`, having `handleRequest(...)` **always** reject requests missing the header will break other operations. Define the scope clearly:
 
-- Chỉ đăng ký interceptor cho endpoint phù hợp khi cấu hình hỗ trợ mapping/selection.
-- Hoặc phân biệt operation/QName payload và chỉ bắt buộc metadata ở những operation liên quan.
-- Hoặc xác định quy định **mọi operation** đều phải có header đó ngay từ WSDL/policy.
+- Register the interceptor only for matching endpoints when configuration supports mapping/selection.
+- Or distinguish operations/payload QNames and require metadata only on relevant operations.
+- Or establish from WSDL/policy that **every operation** requires that header.
 
-Đối với bảo mật, không dựa vào thứ tự mặc định chưa được kiểm tra. Nếu `sourceSystem` ảnh hưởng authorization, hãy xác minh identity/chữ ký WS-Security trước khi dùng claim này để cấp quyền; những bước trích xuất correlation ID chỉ phục vụ logging có thể có chính sách khác, nhưng vẫn phải giới hạn/validate input.
+For security, never rely on an untested default order. If `sourceSystem` affects authorization, verify WS-Security identity/signatures before using that claim for access decisions; steps extracting correlation IDs solely for logging may follow different policies, yet still require input limits and validation.
 
-## 9. Endpoint đọc metadata đã được chuẩn hóa
+## 9. Endpoint Reading Normalized Metadata
 
-Khi interceptor xử lý xong, phương thức endpoint có thể tập trung vào nghiệp vụ:
+Once the interceptor completes, the endpoint method can focus on business logic:
 
 ```java
 import org.springframework.ws.context.MessageContext;
@@ -652,18 +652,18 @@ public class OrdersEndpoint {
 }
 ```
 
-`OrderService`, `GetOrderRequest` và `GetOrderResponse` là các kiểu minh họa cần có implementation/JAXB mapping tương ứng XSD. Ở đây:
+`OrderService`, `GetOrderRequest`, and `GetOrderResponse` are illustrative types requiring implementations/JAXB mappings matching the XSD. Here:
 
-- `@PayloadRoot` định tuyến bằng **Body root QName**, không bằng QName của SOAP Header.
-- `@RequestPayload` xử lý dữ liệu nghiệp vụ XML/Java.
-- `MessageContext` cung cấp property do interceptor đặt.
-- Nếu interceptor chưa chạy, endpoint **không** nên tự coi header lạ là đã được xác thực.
+- `@PayloadRoot` routes by **Body root QName**, not by SOAP Header QName.
+- `@RequestPayload` handles business XML/Java data.
+- `MessageContext` supplies the property set by the interceptor.
+- If the interceptor did not run, the endpoint must **not** treat unknown headers as validated.
 
-`MessageContext` chỉ phục vụ vòng đời một message, không dùng làm database, session hay nơi giữ state người dùng giữa các request. Không lưu `correlationId` vào field mutable của `@Endpoint` singleton.
+`MessageContext` serves only a single message's lifecycle; do not use it as a database, session, or cross-request user state store. Never store `correlationId` in a mutable field on a singleton `@Endpoint`.
 
-## 10. Client đặt `mustUnderstand` đúng cách
+## 10. Client Setting `mustUnderstand` Properly
 
-Client Spring-WS có thể gửi SOAP Body qua JAXB và thêm `RequestContext` vào SOAP Header bằng callback. Với Spring OXM:
+A Spring-WS client can send the SOAP Body via JAXB and attach `RequestContext` to the SOAP Header using a callback. With Spring OXM:
 
 ```java
 import javax.xml.namespace.QName;
@@ -702,14 +702,14 @@ public final class OrdersClient {
                     SoapMessage soap = (SoapMessage) message;
                     soap.setSoapAction("urn:example:orders:GetOrder");
 
-                    // Marshalling root element RequestContext trực tiếp
-                    // vào SOAP Header:
+                    // Marshaling the RequestContext root element directly
+                    // into the SOAP Header:
                     headerMarshaller.marshal(
                             metadata,
                             soap.getSoapHeader().getResult());
 
-                    // Tìm phần tử header đã marshal để đặt
-                    // thuộc tính SOAP mustUnderstand trên đúng block.
+                    // Locate the marshaled header element to set
+                    // the SOAP mustUnderstand attribute on the exact block.
                     var elements = soap.getSoapHeader()
                                        .examineAllHeaderElements();
                     while (elements.hasNext()) {
@@ -725,11 +725,11 @@ public final class OrdersClient {
 }
 ```
 
-Đây là ví dụ minh họa cách **thêm một header và đặt cờ trên phần tử vừa tạo**. Runtime phải có JAXB marshaller cho cả Body và Header, SOAP message factory đúng version, operation/`SOAPAction` theo WSDL thật và endpoint URI từ cấu hình môi trường. Khi dùng message implementation/buffering khác, hãy **kiểm thử bản XML được serialize** để bảo đảm phần tử vừa marshal có thể được tìm thấy và cập nhật thuộc tính trong callback.
+This example demonstrates **adding a header and setting the flag on the newly created element**. At runtime, you need JAXB marshallers for both Body and Header, a SOAP message factory matching the version, operation/`SOAPAction` matching the real WSDL, and the endpoint URI from environment config. When using different message implementations/buffering, **inspect the serialized XML** to ensure the newly marshaled element can be located and its attribute updated inside the callback.
 
-Một cách thay thế là **tạo `SoapHeaderElement` bằng API của `SoapHeader` rồi ghi nội dung con**. Khi làm cách này, **không marshal một root `RequestContext` hoàn chỉnh vào bên trong `SoapHeaderElement RequestContext`** nếu sẽ tạo hai lớp `RequestContext` lồng nhau. Phải chọn cách ghi phù hợp với XML hợp đồng.
+An alternative is **creating `SoapHeaderElement` via the `SoapHeader` API and writing its child content**. When doing so, **never marshal a complete `RequestContext` root inside `SoapHeaderElement RequestContext`** if that creates two nested `RequestContext` wrappers. Choose a writing approach that matches the contract XML.
 
-### 10.1. Kiểm tra SOAP message trên wire
+### 10.1. Inspecting the SOAP Message on the Wire
 
 Expected SOAP 1.1 Header:
 
@@ -743,13 +743,13 @@ Expected SOAP 1.1 Header:
 </s:Header>
 ```
 
-Không nên assert rằng giá trị `SOAPAction` là XML node trong Header: `SOAPAction` trong SOAP 1.1 qua HTTP là thông tin binding/HTTP, còn `RequestContext` là SOAP Header block. Với SOAP 1.2, action/media type có quy tắc khác và phải được kiểm tra theo version.
+Never assert that `SOAPAction` appears as an XML node inside Header: `SOAPAction` in SOAP 1.1 over HTTP is binding/HTTP metadata, whereas `RequestContext` is a SOAP Header block. In SOAP 1.2, action/media type rules differ and must be verified per version.
 
-## 11. SOAP Fault `MustUnderstand` và các Fault khác
+## 11. `MustUnderstand` SOAP Faults and Other Faults
 
-### 11.1. Fault do header không được hiểu
+### 11.1. Fault for an Un-Understood Header
 
-Khi một header bắt buộc nhắm tới server nhưng **không có thành phần hiểu**, phản hồi SOAP 1.1 có thể mang Fault:
+When a mandatory header targets the server yet **no component understands it**, the SOAP 1.1 response may carry a Fault:
 
 ```xml
 <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
@@ -762,11 +762,11 @@ Khi một header bắt buộc nhắm tới server nhưng **không có thành ph�
 </s:Envelope>
 ```
 
-Đây là **ví dụ ý nghĩa Fault**, không cam kết chính xác nội dung `faultstring`, HTTP status hoặc namespace prefix của provider đang dùng. Spring-WS và SOAP version quyết định hình thức kết quả cụ thể.
+This is a **semantic Fault example**, not a guarantee of the exact `faultstring`, HTTP status, or namespace prefix produced by your provider. Spring-WS and the SOAP version determine the concrete output format.
 
-### 11.2. Header được hiểu nhưng sai dữ liệu
+### 11.2. Understood Header with Invalid Data
 
-Giả sử `RequestContext` có:
+Suppose `RequestContext` contains:
 
 ```xml
 <m:RequestContext xmlns:m="https://example.org/orders/meta/v1"
@@ -776,103 +776,103 @@ Giả sử `RequestContext` có:
 </m:RequestContext>
 ```
 
-Interceptor **hiểu QName** và cố gắng xử lý, nhưng `correlationId` sai chính sách. Đây không phải trường hợp “không biết header là gì” theo nghĩa mustUnderstand; đây là **header được hiểu nhưng không hợp lệ**. Có thể ánh xạ `InvalidContextHeaderException` thành SOAP Fault phù hợp với lỗi request, ví dụ SOAP 1.1 `Client` hoặc SOAP 1.2 `Sender` theo cấu hình. Nếu lỗi xảy ra ở server (schema hỏng, JAXB provider thiếu), Fault dạng server có thể thích hợp hơn.
+The interceptor **understands the QName** and attempts to process it, yet `correlationId` violates policy. This is not "unrecognized header" in the mustUnderstand sense; it is a **header understood yet invalid**. You can map `InvalidContextHeaderException` to a client-error SOAP Fault, such as SOAP 1.1 `Client` or SOAP 1.2 `Sender` per configuration. If an error stems from the server side (corrupt schema, missing JAXB provider), a Server/Receiver Fault is more appropriate.
 
-Một hệ thống cần **exception resolver** hoặc cơ chế xử lý lỗi để biến exception ứng dụng thành SOAP Fault có định dạng ổn định. Không phải mọi exception được ném trong interceptor sẽ tự có đúng Fault code như mong muốn nếu chưa cấu hình.
+A system needs an **exception resolver** or error-handling mechanism to translate application exceptions into consistently formatted SOAP Faults. Not every exception thrown inside an interceptor automatically produces the desired Fault code without configuration.
 
-### 11.3. Bảng phân loại lỗi
+### 11.3. Error Classification Table
 
-| Trường hợp | Tầng phát hiện | Kết quả mong đợi |
+| Case | Detecting Layer | Expected Outcome |
 | --- | --- | --- |
-| Header lạ có mustUnderstand=true, nhắm tới node hiện tại | SOAP dispatcher | SOAP Fault `MustUnderstand` |
-| Header lạ có mustUnderstand=false | SOAP processing/policy | Có thể bỏ qua nếu policy không bắt buộc |
-| Header lạ nhắm tới node SOAP khác | SOAP role/actor handling | Không tự nhận trách nhiệm xử lý nếu không phải node đích |
-| `RequestContext` bắt buộc nhưng hoàn toàn vắng mặt | Interceptor/hợp đồng | Fault do thiếu metadata theo policy; **không phải mặc định MustUnderstand** |
-| `RequestContext` bị trùng | Interceptor/validation | Từ chối nếu hợp đồng chỉ cho phép một |
-| `RequestContext` có QName đúng, nội dung sai XSD | Header validation | Fault request/schema |
-| `RequestContext` có correlationId rỗng | Business metadata validation | Fault request theo hợp đồng |
-| Token/chữ ký WS-Security không hợp lệ | Security interceptor | Security Fault/từ chối theo chính sách |
-| SOAP Envelope sai version | SOAP message factory/transport | VersionMismatch hoặc lỗi giao thức phù hợp |
-| Exception trong nghiệp vụ `getOrder` | Endpoint/exception resolver | Business SOAP Fault hoặc response lỗi đã quy định |
+| Unknown header with mustUnderstand=true targeting current node | SOAP dispatcher | `MustUnderstand` SOAP Fault |
+| Unknown header with mustUnderstand=false | SOAP processing/policy | May be ignored unless policy forbids |
+| Unknown header targeting another SOAP node | SOAP role/actor handling | Do not take responsibility when not targeted |
+| Mandatory `RequestContext` completely absent | Interceptor/contract | Missing-metadata Fault per policy; **not `MustUnderstand` by default** |
+| Duplicate `RequestContext` | Interceptor/validation | Reject if contract allows only one |
+| `RequestContext` with right QName, XSD-invalid content | Header validation | Request/schema Fault |
+| `RequestContext` with blank correlationId | Business metadata validation | Request Fault per contract |
+| Invalid WS-Security token/signature | Security interceptor | Security Fault/rejection per policy |
+| Wrong SOAP Envelope version | SOAP message factory/transport | VersionMismatch or appropriate protocol error |
+| Exception inside `getOrder` business logic | Endpoint/exception resolver | Defined business SOAP Fault or error response |
 
-**Không gửi raw stack trace, token, khóa riêng, certificate details hoặc toàn bộ header nhạy cảm vào Fault detail.** Trả mã lỗi có thể xử lý phía client, lưu nguyên nhân đầy đủ vào hệ thống logging bảo mật với correlation ID đã chuẩn hóa.
+**Never send raw stack traces, tokens, private keys, certificate details, or sensitive header dumps in Fault details.** Return a client-actionable error code and log full root causes to a secured logging store with the normalized correlation ID.
 
-## 12. `SoapEndpointInterceptor` không phải interceptor bảo mật “vạn năng”
+## 12. `SoapEndpointInterceptor` Is Not a "Silver Bullet" Security Interceptor
 
-Một header có `mustUnderstand="1"` có thể là metadata nghiệp vụ, nhưng cũng có thể thuộc **WS-Security**, ví dụ `wsse:Security`. Những trường hợp này cần tách biệt:
+A header with `mustUnderstand="1"` may be business metadata, or it may belong to **WS-Security**, such as `wsse:Security`. Separate these concerns:
 
-- **`SoapEndpointInterceptor#understands`**: node có component nhận biết header QName không?
-- **Security processor/WSS4J**: token có hợp lệ? Chữ ký có đúng? Timestamp có hết hạn? Chứng chỉ có được tin? Signed parts có đúng policy?
-- **Authorization layer**: principal đã được xác minh có quyền xem đơn hàng/tenant không?
-- **XSD/JAXB validation**: phần tử có cấu trúc đúng schema không?
+- **`SoapEndpointInterceptor#understands`**: does this node have a component recognizing the header QName?
+- **Security processor/WSS4J**: is the token valid? Is the signature valid? Is the timestamp expired? Is the certificate trusted? Do signed parts satisfy policy?
+- **Authorization layer**: is the verified principal permitted to view that order/tenant?
+- **XSD/JAXB validation**: does the element structure conform to the schema?
 
-**Không viết interceptor trả `true` cho `wsse:Security` chỉ để loại bỏ Fault `MustUnderstand`.** Nếu không có bộ xử lý WSS4J/policy tương ứng, bạn đã khiến hệ thống công bố rằng nó hiểu một header bảo mật mà thực chất không xác minh gì.
+**Never write an interceptor returning `true` for `wsse:Security` merely to suppress a `MustUnderstand` Fault.** Without a real WSS4J/policy processor, you cause the system to advertise understanding of a security header without verifying anything.
 
-Với SOAP Header có chữ ký, không được parse một element giống tên rồi coi đó là phần đã ký nếu thư viện bảo mật xác minh vùng dữ liệu khác. Rủi ro **XML Signature wrapping** xuất hiện khi kiểm tra chữ ký một node nhưng xử lý nghiệp vụ ở một node giả mạo khác. Cần dùng kết quả xác minh và API của security stack theo chính sách signed parts/ID reference.
+With signed SOAP Headers, never parse an element sharing the same name and treat it as the signed portion if the security library verified a different XML region. **XML Signature wrapping** vulnerabilities occur when one node's signature is verified while business logic reads a spoofed node elsewhere. Rely on the security stack's verification results and APIs per signed-parts/ID-reference policy.
 
-### 12.1. Thứ tự interceptor và ranh giới tin cậy
+### 12.1. Interceptor Ordering and Trust Boundaries
 
-Ví dụ chuỗi:
+Example chain:
 
 ```text
 SOAP message
     │
-    ├── Security interceptor: xác minh signature/token/timestamp
+    ├── Security interceptor: verify signature/token/timestamp
     │
-    ├── Header interceptor: đọc RequestContext, validate QName/XSD
+    ├── Header interceptor: read RequestContext, validate QName/XSD
     │
-    ├── XSD payload validation (nếu áp dụng)
+    ├── XSD payload validation (if applicable)
     │
-    └── Endpoint: kiểm tra quyền, xử lý nghiệp vụ
+    └── Endpoint: check permissions, execute business logic
 ```
 
-Đây là thứ tự **đề xuất để suy luận khi metadata ảnh hưởng quyền truy cập**, không phải khẳng định Spring-WS luôn tự sắp xếp như vậy. Vòng đời dispatcher và interceptor thực tế phải được cấu hình, kiểm thử; một số bước xác minh có thể xảy ra trước bước mapping/dispatch hoặc qua transport gateway.
+This is a **recommended conceptual order when metadata affects access decisions**, not a claim that Spring-WS always orders them automatically. Actual dispatcher lifecycles and interceptors must be configured and tested; some verification steps may happen prior to mapping/dispatch or at a transport gateway.
 
-Một `sourceSystem` hoặc `tenantId` do client đưa vào Header **không trở thành identity tin cậy** chỉ vì `mustUnderstand=true` hoặc vì interceptor `understands` trả `true`. Đối chiếu với authenticated principal, quyền tenant và policy riêng.
+A client-supplied `sourceSystem` or `tenantId` in a Header **does not become a trusted identity** simply because `mustUnderstand=true` or `understands` returned `true`. Cross-check against the authenticated principal, tenant permissions, and dedicated policies.
 
-### 12.2. SOAP Header qua gateway/intermediary
+### 12.2. SOAP Headers Through Gateways/Intermediaries
 
-Nếu một gateway thực sự là SOAP intermediary và tiêu thụ một header có role dành cho nó, có thể cần quy tắc loại bỏ hoặc chuyển tiếp header theo SOAP version. Nếu chỉ là HTTP reverse proxy, gateway thường không đọc ngữ nghĩa SOAP header. Đừng dựa vào `actor/role` để thay thế bảo mật tầng transport hoặc tách trách nhiệm giữa các node mà không kiểm thử.
+If a gateway truly operates as a SOAP intermediary and consumes a header targeted at its role, it may need rules to strip or forward headers per the SOAP version. If it is merely an HTTP reverse proxy, the gateway typically ignores SOAP header semantics. Do not rely on `actor/role` to substitute for transport security or inter-node isolation without testing.
 
-## 13. Kiểm thử mustUnderstand với Spring-WS
+## 13. Testing mustUnderstand with Spring-WS
 
-Một unit test gọi trực tiếp `interceptor.understands(...)` chưa đủ: cần kiểm tra **SOAP message thật** và cách dispatcher xử lý header bắt buộc.
+A unit test invoking `interceptor.understands(...)` directly is not enough: test **real SOAP messages** and how the dispatcher handles mandatory headers.
 
-### 13.1. Ma trận hành vi
+### 13.1. Behavior Matrix
 
-| Ca thử | Header gửi | Kỳ vọng |
+| Test Case | Sent Header | Expectation |
 | --- | --- | --- |
-| 1 | `RequestContext` đúng QName, MU=true, dữ liệu hợp lệ | Interceptor xử lý, endpoint được gọi |
-| 2 | `RequestContext` đúng QName, MU=false, dữ liệu hợp lệ | Interceptor vẫn xử lý nếu policy yêu cầu; không phụ thuộc vào MU=true |
-| 3 | `UnknownHeader` khác QName, MU=true, nhắm endpoint | Dispatcher báo `MustUnderstand` |
-| 4 | `UnknownHeader` khác QName, MU=false | Không bị `MustUnderstand` do header này; policy khác có thể từ chối |
-| 5 | `RequestContext` thiếu, không có header nào | Contract/policy quyết định lỗi thiếu header; không mặc nhiên `MustUnderstand` |
-| 6 | `RequestContext` xuất hiện hai lần | Interceptor từ chối nếu chỉ cho một |
-| 7 | `RequestContext` sai namespace URI, MU=true | Không được interceptor nhận hiểu; nếu nhắm node thì `MustUnderstand` |
-| 8 | `RequestContext` đúng QName nhưng `correlationId` rỗng | Header hiểu được, lỗi validation riêng |
-| 9 | Header đúng QName nhưng `actor/role` nhắm node khác | Xử lý theo vai trò SOAP; không tự nhận trách nhiệm |
-| 10 | SOAP 1.2 `mustUnderstand="true"` trên server SOAP 1.2 | Hành vi MU đúng SOAP 1.2 |
-| 11 | SOAP 1.2 gửi vào server chỉ nhận SOAP 1.1 | Lỗi version/protocol, không phải lỗi JAXB Body |
-| 12 | Header `wsse:Security` có MU=true, không cấu hình security | Không được “bypass” bằng interceptor nhận mọi QName |
-| 13 | Chữ ký hoặc token WS-Security sai | Security layer từ chối theo policy |
-| 14 | Hai request đồng thời có correlationId khác nhau | `MessageContext` không rò state giữa request |
+| 1 | `RequestContext` right QName, MU=true, valid data | Interceptor processes, endpoint invoked |
+| 2 | `RequestContext` right QName, MU=false, valid data | Interceptor still processes if policy requires; does not depend on MU=true |
+| 3 | `UnknownHeader` different QName, MU=true, targets endpoint | Dispatcher returns `MustUnderstand` |
+| 4 | `UnknownHeader` different QName, MU=false | No `MustUnderstand` from this header; other policies may reject |
+| 5 | Missing `RequestContext`, no header | Contract/policy dictates missing-header error; not `MustUnderstand` by default |
+| 6 | Two `RequestContext` headers | Interceptor rejects if only one allowed |
+| 7 | `RequestContext` wrong namespace URI, MU=true | Not understood by interceptor; `MustUnderstand` if targeting node |
+| 8 | `RequestContext` right QName, blank `correlationId` | Header understood, fails dedicated validation |
+| 9 | Right QName header, `actor/role` targets another node | Handled per SOAP role; node does not claim responsibility |
+| 10 | SOAP 1.2 `mustUnderstand="true"` on SOAP 1.2 server | SOAP 1.2-compliant MU behavior |
+| 11 | SOAP 1.2 sent to SOAP 1.1-only server | Version/protocol error, not JAXB Body error |
+| 12 | `wsse:Security` with MU=true, security unconfigured | Never "bypassed" by an interceptor accepting all QNames |
+| 13 | Invalid WS-Security signature or token | Security layer rejects per policy |
+| 14 | Two concurrent requests with distinct correlationIds | `MessageContext` does not leak state between requests |
 
-Nên thử thêm response SOAP Fault code, Fault detail phù hợp và **xác nhận endpoint không chạy** trong các ca bị chặn. Một Fault được trả về chưa chứng minh nguyên nhân đúng nếu không kiểm tra code và đường xử lý.
+Also assert response SOAP Fault codes, appropriate Fault details, and **confirm the endpoint did not run** on blocked cases. A returned Fault alone does not prove the right cause unless you inspect the fault code and execution path.
 
-### 13.2. Test `understands` ở mức unit
+### 13.2. Unit Testing `understands`
 
-Nếu dựng một `SoapHeaderElement` thử nghiệm có QName, assert:
+If you construct a test `SoapHeaderElement` with a QName, assert:
 
 ```java
 assertTrue(interceptor.understands(requestContextHeader));
 assertFalse(interceptor.understands(unknownHeader));
 ```
 
-Hai dòng này giả định các fixture `requestContextHeader` và `unknownHeader` được tạo qua `SoapMessage`/mock phù hợp với Spring-WS. Kiểm thử unit này chứng minh **hàm nhận biết QName**, chưa chứng minh dispatcher gọi interceptor hay trả SOAP Fault đúng.
+These two lines assume `requestContextHeader` and `unknownHeader` fixtures were built via `SoapMessage`/mocks compatible with Spring-WS. This unit test proves **QName recognition**, not that the dispatcher invokes the interceptor or returns the right SOAP Fault.
 
-### 13.3. Kiểm thử endpoint bằng `MockWebServiceClient`
+### 13.3. Endpoint Testing with `MockWebServiceClient`
 
-Với `MockWebServiceClient`, có thể gửi Body hợp lệ vào Spring-WS context và dùng callback để thêm SOAP Header (tùy API test phiên bản đang dùng), sau đó assert response:
+With `MockWebServiceClient`, you can send a valid Body into the Spring-WS context and use a callback to attach SOAP Headers (depending on your test API version), then assert the response:
 
 ```java
 import org.springframework.xml.transform.StringSource;
@@ -885,118 +885,118 @@ StringSource body = new StringSource(
     "<o:orderId>ORD-1001</o:orderId>" +
     "</o:GetOrderRequest>");
 
-// Chỉ kiểm tra Body: ca này KHÔNG chứng minh mustUnderstand.
+// Body-only test: this case DOES NOT prove mustUnderstand.
 mockClient.sendRequest(withPayload(body))
           .andExpect(noFault());
 ```
 
-Đoạn trên là **khung kiểm thử Body**; nếu `RequestContext` bắt buộc cho mọi operation và interceptor đã được kích hoạt, test `noFault()` này **sẽ không đúng kỳ vọng** khi chưa gắn Header. Để kiểm thử mustUnderstand thật, cần tạo SOAP message với Header, kiểm tra đúng QName/MU flag và dùng test client gửi message qua pipeline có interceptor đã đăng ký.
+The snippet above is a **Body test scaffold**; if `RequestContext` is mandatory for all operations and the interceptor is active, this `noFault()` test **will not pass as written** without attaching the Header. To truly test mustUnderstand, build a SOAP message with Headers, verify the QName/MU flag, and send it through a pipeline with the registered interceptor.
 
-Khi API Spring-WS Test hỗ trợ callback từ `RequestCreator`, có thể dùng callback viết Header hoặc định nghĩa `RequestCreator` riêng. Ví dụ logic viết Header để tích hợp vào request:
+When the Spring-WS Test API supports callbacks on `RequestCreator`, use a callback to write Headers or define a custom `RequestCreator`. Example header-writing logic to integrate into a request:
 
 ```java
-// Phần thân callback cần được gắn vào request creator phù hợp.
+// Callback body to be plugged into an appropriate request creator.
 message -> {
     SoapMessage soap = (SoapMessage) message;
     headerMarshaller.marshal(
         new RequestContext("req-test-1", "test-system"),
         soap.getSoapHeader().getResult());
-    // Tìm header đúng QName rồi setMustUnderstand(true).
+    // Find the header by exact QName and call setMustUnderstand(true).
 }
 ```
 
-Đoạn trên chỉ minh họa callback, không phải method Java độc lập. Cần kiểm chứng cấu trúc XML trên wire thay vì chỉ kiểm tra object JAXB. Một test **thiếu header** khi policy bắt buộc nên assert Fault, không `noFault()`.
+This snippet illustrates only the callback body, not a standalone Java method. Inspect the wire XML structure rather than checking only JAXB objects. A **missing-header** test under a mandatory policy should assert a Fault, not `noFault()`.
 
-### 13.4. Kiểm thử end-to-end
+### 13.4. End-to-End Testing
 
-Unit/mock test không thay thế:
+Unit/mock tests cannot replace:
 
-- HTTP request có SOAP 1.1 `Content-Type: text/xml` và `SOAPAction` đúng hợp đồng.
-- SOAP 1.2 sử dụng Envelope namespace và media type `application/soap+xml` phù hợp.
-- Endpoint URL thực sự nhận POST, không nhầm URL GET WSDL.
-- Parser SOAP nhận đúng `mustUnderstand`, actor/role và QName ở wire.
-- WS-Security token/signature/timestamp, chứng chỉ và truststore.
-- Proxy/intermediary có xử lý hoặc relay header theo đúng vai trò được thỏa thuận.
+- HTTP requests carrying SOAP 1.1 `Content-Type: text/xml` and contract-compliant `SOAPAction`.
+- SOAP 1.2 using the matching Envelope namespace and `application/soap+xml` media type.
+- Endpoint URLs actually receiving POSTs, not confusing them with GET WSDL URLs.
+- Wire-level SOAP parsers receiving exact `mustUnderstand`, actor/role, and QNames.
+- WS-Security tokens/signatures/timestamps, certificates, and truststores.
+- Proxies/intermediaries processing or relaying headers per agreed roles.
 
-## 14. Chẩn đoán các lỗi thường gặp
+## 14. Diagnosing Common Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | Where to Check |
 | --- | --- | --- |
-| Fault `MustUnderstand` dù có interceptor | Chưa đăng ký `SoapEndpointInterceptor`, sai QName hoặc vai trò | Kiểm tra Spring context/dispatcher, namespace URI, actor/role |
-| Interceptor `understands(...)` đúng nhưng `handleRequest(...)` không chạy | Mapping, chain, lifecycle hoặc dispatcher config khác dự kiến | Tracing interceptor và test tích hợp |
-| Header đã được hiểu nhưng endpoint vẫn lỗi | Nội dung header sai schema/logic, WS-Security hoặc Body sai | Phân loại Fault thực, không chỉ nhìn tên header |
-| MU=true trên header lạ vẫn không bị chặn | Interceptor trả true bừa cho mọi QName, hoặc header nhắm node khác | Kiểm tra hàm `understands` và targeting |
-| Header có cùng local name nhưng không khớp | Sai namespace URI | So QName, không so prefix/local name đơn lẻ |
-| `handleRequest(...)` báo thiếu header | Client chỉ marshal Body, callback chưa ghi Header | Capture SOAP Envelope thật |
-| JAXB header unmarshal bị `ClassCastException` | Root là `JAXBElement<?>` hoặc model chưa đúng | Dùng `ObjectFactory`, kiểm tra QName và generated classes |
-| Hai request bị lẫn correlation ID | Lưu state vào singleton field hoặc ThreadLocal không dọn | Dùng `MessageContext` theo request |
-| Header có `clientId` mà quyền vẫn bị từ chối | Dữ liệu chưa được xác thực hoặc không khớp principal | Kiểm tra security identity/authorization |
-| SOAP 1.2 request bị từ chối trước interceptor | Message factory/transport chỉ nhận SOAP 1.1 | So WSDL binding, Envelope và Content-Type |
-| Client báo security fault sau khi thêm Header | Signed parts hoặc thứ tự ký/XML transformation không đúng | Kiểm tra policy và signature verification |
-| SOAP intermediary xử lý nhầm header | Không xét `actor/role` và trách nhiệm từng node | Kiểm thử topology/gateway thực |
+| `MustUnderstand` Fault despite having an interceptor | `SoapEndpointInterceptor` unregistered, wrong QName, or wrong role | Check Spring context/dispatcher, namespace URI, actor/role |
+| `understands(...)` matches yet `handleRequest(...)` never runs | Mapping, chain, lifecycle, or dispatcher config differs from expectations | Trace interceptors and run integration tests |
+| Header understood yet endpoint still fails | Header content violates schema/logic, WS-Security, or Body error | Classify the actual Fault instead of checking only header name |
+| MU=true on unknown header still not blocked | Interceptor returns true indiscriminately, or header targets another node | Inspect `understands` logic and targeting |
+| Header has matching local name yet doesn't match | Wrong namespace URI | Compare QName, never prefix or local name alone |
+| `handleRequest(...)` reports missing header | Client only marshaled Body; callback omitted Header | Capture actual SOAP Envelope |
+| `ClassCastException` unmarshaling JAXB header | Root is `JAXBElement<?>` or mismatched model | Use `ObjectFactory`; verify QName and generated classes |
+| Two requests mix correlation IDs | State stored in singleton field or uncleaned ThreadLocal | Use per-request `MessageContext` |
+| Header has `clientId` yet authorization fails | Unauthenticated data or mismatch with principal | Check security identity/authorization |
+| SOAP 1.2 request rejected before interceptor | Message factory/transport accepts only SOAP 1.1 | Compare WSDL binding, Envelope, and Content-Type |
+| Client reports security fault after adding Header | Signed parts or signing/XML transformation order broken | Inspect policy and signature verification |
+| SOAP intermediary misprocesses header | Ignoring `actor/role` and per-node responsibilities | Test real topology/gateway |
 
-Trình tự xử lý sự cố nên là **capture Envelope → xác định SOAP version → kiểm tra Header QName/role/MU → xác nhận interceptor được đăng ký → phân loại Fault → kiểm tra XSD/security/endpoint**. Không đổi XSD Body nếu nguyên nhân thật là một header bắt buộc không được dispatcher hiểu.
+The troubleshooting sequence should be **capture Envelope → identify SOAP version → check Header QName/role/MU → confirm interceptor registration → classify Fault → inspect XSD/security/endpoint**. Never alter Body XSD if the real cause is a mandatory header not understood by the dispatcher.
 
-## 15. Quy tắc thiết kế tốt cho header bắt buộc
+## 15. Best Practices for Mandatory Headers
 
-1. **Dùng QName ổn định, có namespace riêng** cho mỗi loại SOAP Header với ý nghĩa rõ ràng.
-2. **Mô tả header trong WSDL/binding và chính sách tích hợp** nếu nó thuộc hợp đồng. Không mong công cụ sinh WSDL từ XSD tự đoán header tùy chỉnh.
-3. **`understands(...)` chỉ trả true cho những header thật sự được hỗ trợ.**
-4. **`handleRequest(...)` phải thực thi đúng phần đã nhận hiểu**, xác thực schema/nội dung và xử lý lỗi riêng.
-5. **Tôn trọng actor/role.** Node không nên tự tuyên bố hiểu một header thuộc nhiệm vụ của node khác.
-6. **Không dùng `mustUnderstand` làm xác thực hoặc phân quyền.** Security claim cần được ký/xác minh và đối chiếu quyền.
-7. **Dùng property trong `MessageContext` cho metadata request**, tránh mutable state singleton và log nhạy cảm.
-8. **Định nghĩa SOAP Fault rõ ràng** giữa không hiểu header, header sai dữ liệu, lỗi nghiệp vụ và security failure.
-9. **Thử cả header lạ bắt buộc**, không chỉ thử request thành công.
-10. **Kiểm thử client và server qua wire** trong đúng SOAP version, transport, security policy và cấu hình gateway thực tế.
+1. **Use stable, dedicated-namespace QNames** for each SOAP Header type with clear semantics.
+2. **Document headers in WSDL/bindings and integration policies** when part of the contract. Do not expect XSD-to-WSDL generators to guess custom headers.
+3. **`understands(...)` must return true only for genuinely supported headers.**
+4. **`handleRequest(...)` must enforce what was claimed as understood**, validating schemas/content and handling errors properly.
+5. **Respect actor/role.** A node must never claim to understand a header belonging to another node's role.
+6. **Never use `mustUnderstand` as authentication or authorization.** Security claims require signatures/verification and permission checks.
+7. **Store request metadata in `MessageContext` properties**, avoiding mutable singleton state and sensitive log dumps.
+8. **Define clear SOAP Faults** distinguishing un-understood headers, malformed header data, business errors, and security failures.
+9. **Test unknown mandatory headers**, not just happy-path requests.
+10. **Test client and server over the wire** under the actual SOAP version, transport, security policy, and gateway topology.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-**Câu 1.** Client gửi `<x:Unknown s:mustUnderstand="1"/>` nhắm tới server hiện tại. Interceptor chỉ hiểu QName `RequestContext`. Server nên làm gì?
+**Q1.** A client sends `<x:Unknown s:mustUnderstand="1"/>` targeting the current server. The interceptor only understands `RequestContext`. What should the server do?
 
-**Đáp án:** Không được bỏ qua header bắt buộc chưa được hiểu. Theo quy tắc SOAP, phải phản hồi Fault `MustUnderstand` phù hợp với phiên bản SOAP và cấu hình xử lý.
+**Answer:** Never ignore an un-understood mandatory header. Per SOAP rules, respond with a `MustUnderstand` Fault matching the SOAP version and processing config.
 
-**Câu 2.** Vì sao `understands(header) { return header.getMustUnderstand(); }` sai?
+**Q2.** Why is `understands(header) { return header.getMustUnderstand(); }` wrong?
 
-**Đáp án:** Nó nhận trách nhiệm cho **mọi** header bắt buộc, kể cả QName và ngữ nghĩa chưa được triển khai. Phải xác định được loại header thật sự hỗ trợ.
+**Answer:** It claims responsibility for **every** mandatory header, including unimplemented QNames and semantics. You must explicitly match the header types you actually support.
 
-**Câu 3.** Một `RequestContext` có MU=true và QName đúng, nhưng `correlationId` rỗng. Có nên trả Fault `MustUnderstand` không?
+**Q3.** A `RequestContext` has MU=true and the right QName, yet `correlationId` is blank. Should a `MustUnderstand` Fault be returned?
 
-**Đáp án:** Thông thường đây là **header đã hiểu nhưng sai giá trị**. Hãy xác thực và trả Fault request/policy phù hợp; không đánh đồng lỗi nội dung với lỗi không hiểu header.
+**Answer:** Typically this is an **understood header with an invalid value**. Validate it and return an appropriate request/policy Fault; do not conflate content errors with not understanding the header.
 
-**Câu 4.** Một header không có `mustUnderstand` có thể là bắt buộc theo hợp đồng nghiệp vụ không?
+**Q4.** Can a header without `mustUnderstand` still be mandatory under the business contract?
 
-**Đáp án:** Có. WSDL/policy/ứng dụng có thể yêu cầu header. `mustUnderstand` chỉ biểu thị nghĩa vụ hiểu/xử lý nếu header được gửi và nhắm tới node.
+**Answer:** Yes. WSDL/policies/application logic may require the header. `mustUnderstand` only governs the obligation to understand/process if sent and targeted at the node.
 
-**Câu 5.** Hai header `m:RequestContext` và `other:RequestContext` dùng hai prefix khác nhau nhưng cùng namespace URI. `understands(...)` có nên coi chúng là hai loại không?
+**Q5.** Two headers `m:RequestContext` and `other:RequestContext` use different prefixes but the same namespace URI. Should `understands(...)` treat them as two different headers?
 
-**Đáp án:** Không. QName dựa trên **URI namespace + local name**, không dựa trên prefix.
+**Answer:** No. QName depends on **namespace URI + local name**, not prefix.
 
-**Câu 6.** SOAP Gateway là intermediary còn Spring-WS server là ultimate receiver. Header dành cho `actor/next` có buộc Spring-WS server cuối cùng luôn phải xử lý không?
+**Q6.** A SOAP Gateway is an intermediary and the Spring-WS server is the ultimate receiver. Must a header targeting `actor/next` always be processed by the final Spring-WS server?
 
-**Đáp án:** Không mặc nhiên. Phải xét node nào là next tại từng chặng và quy tắc forwarding/role. Nếu gateway là SOAP node xử lý header đó, backend không tự nhận trách nhiệm chỉ vì QName trùng.
+**Answer:** Not automatically. Check which node is "next" at each hop and follow forwarding/role rules. If the gateway is the SOAP node consuming that header, the backend does not assume responsibility merely because the QName matches.
 
-**Câu 7.** Interceptor đã lưu `context.setProperty("orders.tracing.correlationId", id)`. Client có tự nhận một SOAP response Header cùng tên không?
+**Q7.** An interceptor stores `context.setProperty("orders.tracing.correlationId", id)`. Will the client automatically receive a SOAP response Header with that name?
 
-**Đáp án:** Không. Property ở `MessageContext` chỉ phục vụ xử lý nội bộ. Muốn trả metadata ra client, phải chủ động ghi SOAP Header/Body theo hợp đồng.
+**Answer:** No. `MessageContext` properties exist solely for internal processing. To return metadata to the client, explicitly write the SOAP Header/Body per contract.
 
-**Câu 8.** Nếu WSS4J không được cấu hình, có nên thêm `understands(wsse:Security) = true` để tránh Fault không?
+**Q8.** If WSS4J is not configured, should you add `understands(wsse:Security) = true` to avoid a Fault?
 
-**Đáp án:** Không. Làm vậy che giấu sự thiếu hụt xử lý bảo mật. Cần cấu hình security interceptor/policy thật sự và kiểm thử chữ ký, token và chứng chỉ.
+**Answer:** No. Doing so hides missing security enforcement. Configure a real security interceptor/policy and test signatures, tokens, and certificates.
 
-**Câu 9.** Một test chỉ gọi trực tiếp `understands(...)` và thấy true có chứng minh request SOAP được xử lý đúng không?
+**Q9.** Does a test calling `understands(...)` directly and seeing `true` prove SOAP requests are handled properly?
 
-**Đáp án:** Không. Cần kiểm thử dispatcher, `handleRequest`, schema validation, lỗi, endpoint và message trên wire.
+**Answer:** No. Test the dispatcher, `handleRequest`, schema validation, error paths, endpoints, and wire-level messages.
 
-**Câu 10.** Vì sao một header được ký và có MU=true vẫn cần kiểm tra quyền truy cập nghiệp vụ?
+**Q10.** Why does a signed header with MU=true still require business authorization checks?
 
-**Đáp án:** Chữ ký xác minh tính toàn vẹn/nguồn theo policy; `mustUnderstand` là nghĩa vụ SOAP; authorization quyết định principal có quyền thực hiện operation hoặc xem tài nguyên cụ thể hay không.
+**Answer:** Signatures verify integrity/origin per policy; `mustUnderstand` is a SOAP protocol obligation; authorization decides whether the principal is permitted to execute the operation or access the specific resource.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **`mustUnderstand` là cam kết xử lý header SOAP được nhắm đến node**, không phải nhãn “header quan trọng” hay cơ chế authentication.
-- **`SoapEndpointInterceptor#understands(SoapHeaderElement)` khai báo header được hiểu; `handleRequest(...)` phải thực sự xử lý và kiểm tra nó.** Không nhận hiểu mọi header cho qua lỗi.
-- **SOAP 1.1 dùng `actor`, SOAP 1.2 dùng `role`**; chỉ node được nhắm tới mới có nghĩa vụ tương ứng. `MustUnderstand` là SOAP Fault giao thức, khác lỗi header sai dữ liệu.
-- **WSDL `soap:header` mô tả header trong binding**, còn nội dung và `mustUnderstand` trên message, validation và policy phải được xây dựng/kiểm thử riêng.
-- **XSD/JAXB, WS-Security, chứng chỉ, quyền nghiệp vụ và SOAP dispatcher có trách nhiệm khác nhau.** Dữ liệu đã unmarshal không mặc nhiên đáng tin cậy.
-- **Luôn test cả header lạ với MU=true, header thiếu/trùng/sai QName, role, SOAP version và security failure**, không chỉ request happy path.
+- **`mustUnderstand` is a commitment to process a SOAP header targeted at a node**, not an "important header" tag or authentication mechanism.
+- **`SoapEndpointInterceptor#understands(SoapHeaderElement)` declares header understanding; `handleRequest(...)` must actually process and validate it.** Never claim to understand all headers to suppress errors.
+- **SOAP 1.1 uses `actor`, SOAP 1.2 uses `role`**; only the targeted node bears the corresponding obligation. `MustUnderstand` is a protocol SOAP Fault, distinct from invalid-header-data errors.
+- **WSDL `soap:header` describes headers in bindings**, while wire `mustUnderstand`, validation, and policies must be built and tested explicitly.
+- **XSD/JAXB, WS-Security, certificates, business permissions, and the SOAP dispatcher have separate responsibilities.** Unmarshaled data is never trustworthy by default.
+- **Always test unknown headers with MU=true, missing/duplicate/wrong-QName headers, roles, SOAP versions, and security failures**, not only happy-path requests.

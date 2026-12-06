@@ -1,68 +1,68 @@
-# Tùy chỉnh cấu hình qua WsConfigurer trong Spring Web Services
+# Customizing Configuration with WsConfigurer in Spring Web Services
 
-## 1. Bài toán: điều chỉnh cách SOAP server xử lý thông điệp
+## 1. The problem: adjusting how the SOAP server processes messages
 
-Một dịch vụ SOAP doanh nghiệp không chỉ cần nhận XML và gọi phương thức Java. Trước khi nghiệp vụ thực thi, máy chủ thường phải **kiểm tra schema**, **xác minh bảo mật**, **ghi nhận mã truy vết** và **chọn đúng endpoint**. Sau khi xử lý, nó cần tạo phản hồi hoặc **SOAP Fault** phù hợp với hợp đồng. Khi số lượng endpoint tăng, việc chép các bước xử lý chung vào mỗi lớp `@Endpoint` gây lặp mã, khó kiểm soát thứ tự và dễ bỏ sót chính sách.
+An enterprise SOAP service does not just receive XML and invoke a Java method. Before business logic runs, the server typically has to **validate the schema**, **verify security**, **record a trace ID**, and **select the right endpoint**. After processing, it must produce a response or a **SOAP Fault** matching the contract. As the number of endpoints grows, copying shared processing steps into every `@Endpoint` class causes code duplication, makes ordering hard to control, and risks missing policies.
 
-Trong **Spring Web Services (Spring-WS)**, `@EnableWs` kích hoạt hạ tầng xử lý SOAP theo mô hình Java configuration. Giao diện **`WsConfigurer`** cho phép mở rộng phần cấu hình chung đó thông qua những callback dành cho:
+In **Spring Web Services (Spring-WS)**, `@EnableWs` enables SOAP processing infrastructure under the Java configuration model. The **`WsConfigurer`** interface lets you extend that shared configuration through callbacks for:
 
-- Chuỗi **`EndpointInterceptor`** trước và sau lời gọi endpoint.
-- Bộ **`MethodArgumentResolver`** chuyển những tham số đặc biệt của endpoint thành giá trị Java.
-- Bộ **`MethodReturnValueHandler`** chuyển giá trị trả về đặc biệt của endpoint thành nội dung phản hồi phù hợp.
+- The **`EndpointInterceptor`** chain before and after endpoint invocation.
+- **`MethodArgumentResolver`** implementations converting custom endpoint parameters into Java values.
+- **`MethodReturnValueHandler`** implementations converting custom endpoint return values into appropriate response content.
 
-Đây là bài học thuộc chương **Cấu hình máy chủ** trong module `SPRING_WEB_SERVICES`. Kiến thức liên quan trực tiếp tới quy trình SOAP **contract-first** (XSD/WSDL → JAXB → `@Endpoint`), xử lý SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích giữa những hệ thống doanh nghiệp.
+This lesson belongs to the **Server Configuration** chapter in the `SPRING_WEB_SERVICES` module. The knowledge connects directly to the **contract-first** SOAP workflow (XSD/WSDL → JAXB → `@Endpoint`), SOAP Fault handling, interceptors, XML security, WS-Security, certificates, and interoperability testing across enterprise systems.
 
-> `WsConfigurer` là điểm mở rộng cho **cấu hình xử lý endpoint của SOAP server**. Nó không phải nơi thay đổi XML Schema, không tự tạo WSDL, không thay thế servlet vận chuyển HTTP, không tự bảo vệ kết nối TLS và cũng không phải cấu hình `WebServiceTemplate` của SOAP client.
+> `WsConfigurer` is an extension point for **SOAP server endpoint-processing configuration**. It is not the place to modify XML Schemas, does not generate WSDLs on its own, does not replace the HTTP transport servlet, does not secure TLS connections on its own, and is not the configuration for a SOAP client's `WebServiceTemplate`.
 
-### Mục tiêu sau bài học
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích quan hệ giữa `@EnableWs`, `DelegatingWsConfiguration`, `WsConfigurer`, endpoint mapping và endpoint adapter.
-2. Đăng ký các `EndpointInterceptor` bằng `addInterceptors` với thứ tự được xác định rõ.
-3. Hiểu cách bổ sung `MethodArgumentResolver` và `MethodReturnValueHandler` khi endpoint có kiểu tham số/kết quả đặc biệt.
-4. Thiết kế Java configuration hoàn chỉnh ở mức minh họa: servlet mapping, công bố XSD/WSDL, schema validation và interceptor.
-5. Phân biệt phạm vi server `WsConfigurer` với bảo mật transport, WS-Security, SOAP client và cấu hình Spring MVC.
-6. Chẩn đoán lỗi cấu hình, kiểm thử SOAP request/response/Fault và bảo đảm tính tương thích hợp đồng.
+1. Explain the relationship among `@EnableWs`, `DelegatingWsConfiguration`, `WsConfigurer`, endpoint mappings, and endpoint adapters.
+2. Register `EndpointInterceptor` instances using `addInterceptors` with a clearly defined order.
+3. Understand how to add `MethodArgumentResolver` and `MethodReturnValueHandler` when endpoints use custom parameter or return types.
+4. Design an illustrative complete Java configuration: servlet mapping, XSD/WSDL publication, schema validation, and interceptors.
+5. Distinguish the server `WsConfigurer` scope from transport security, WS-Security, SOAP clients, and Spring MVC configuration.
+6. Diagnose configuration errors, test SOAP requests/responses/Faults, and ensure contract compatibility.
 
-## 2. Luồng xử lý: WsConfigurer nằm ở đâu?
+## 2. Processing flow: where does WsConfigurer sit?
 
-Ví dụ một SOAP client gửi `GetOrderRequest` theo namespace `https://example.com/orders/v1`. Luồng khái niệm như sau:
+Suppose a SOAP client sends `GetOrderRequest` under namespace `https://example.com/orders/v1`. The conceptual flow is as follows:
 
 ```mermaid
 flowchart TD
     A["SOAP client / HTTPS"] --> B["MessageDispatcherServlet"]
     B --> C["SOAP MessageDispatcher"]
-    C --> D["EndpointMapping tìm @PayloadRoot"]
-    D --> E["Chuỗi EndpointInterceptor"]
+    C --> D["EndpointMapping finds @PayloadRoot"]
+    D --> E["EndpointInterceptor chain"]
     E --> F["DefaultMethodEndpointAdapter"]
     F --> G["MethodArgumentResolver + JAXB/payload binding"]
-    G --> H["@Endpoint gọi application service"]
+    G --> H["@Endpoint calls application service"]
     H --> I["MethodReturnValueHandler + marshal payload"]
-    I --> J["Interceptor xử lý response hoặc Fault"]
+    I --> J["Interceptors handle response or Fault"]
     J --> K["SOAP response / HTTP"]
 
-    L["WsConfigurer"] -. "Bổ sung interceptors" .-> E
-    L -. "Bổ sung argument resolvers" .-> G
-    L -. "Bổ sung return handlers" .-> I
+    L["WsConfigurer"] -. "Adds interceptors" .-> E
+    L -. "Adds argument resolvers" .-> G
+    L -. "Adds return handlers" .-> I
 ```
 
-Đây là **sơ đồ trách nhiệm**, không cam kết mọi runtime gọi từng bước theo đúng thứ tự vẽ. Ví dụ interceptor có thể chặn request trước khi vào endpoint, exception resolver có thể tạo Fault và các xử lý bảo mật/validation phụ thuộc cấu hình thực tế. Thứ tự của từng callback và các nhánh lỗi phải được kiểm chứng bằng integration test.
+This is a **responsibility diagram**, not a guarantee that every runtime invokes each step in the exact order drawn. For example, an interceptor may short-circuit a request before reaching the endpoint, an exception resolver may produce a Fault, and security/validation steps depend on the actual configuration. Callback ordering and error branches must be verified with integration tests.
 
-| Thành phần | Vai trò | Cấu hình bằng WsConfigurer? |
+| Component | Role | Configured via WsConfigurer? |
 | --- | --- | --- |
-| `@EnableWs` | Nhập hạ tầng cấu hình SOAP server vào Spring context. | Là điều kiện để callbacks của `WsConfigurer` được áp dụng qua cơ chế chuẩn. |
-| `MessageDispatcherServlet` | Nhận HTTP request, phân phối SOAP message và có thể công bố WSDL/XSD. | **Không trực tiếp**; cấu hình bằng servlet/bean riêng. |
-| `EndpointMapping` | Chọn endpoint dựa trên QName của Body, SOAPAction hoặc mapping khác. | Interceptor được bổ sung vào hạ tầng mapping; các thuộc tính mapping chuyên sâu cần cấu hình khác. |
-| `EndpointInterceptor` | Xử lý request, response, Fault và dọn dẹp trước/sau endpoint. | **Có**, qua `addInterceptors`. |
-| `DefaultMethodEndpointAdapter` | Gọi phương thức `@Endpoint` và chọn chiến lược xử lý tham số/giá trị trả về. | **Có**, thêm resolvers và handlers qua callbacks. |
-| `XsdSchema` / `DefaultWsdl11Definition` | Mô tả payload và công bố WSDL. | **Không trực tiếp**; đăng ký bean hợp đồng riêng. |
-| `WebServiceTemplate` | Gửi SOAP request từ phía client. | **Không**; cấu hình client riêng. |
-| TLS, mTLS, proxy/gateway | Bảo vệ transport, chứng chỉ và đường truy cập. | **Không trực tiếp**; thuộc web container/network/security stack. |
+| `@EnableWs` | Imports SOAP server configuration infrastructure into the Spring context. | Required so `WsConfigurer` callbacks are applied through the standard mechanism. |
+| `MessageDispatcherServlet` | Receives HTTP requests, dispatches SOAP messages, and can publish WSDL/XSD. | **Not directly**; configured via a separate servlet/bean. |
+| `EndpointMapping` | Selects an endpoint based on Body QName, SOAPAction, or another mapping. | Interceptors are added to the mapping infrastructure; advanced mapping properties need other configuration. |
+| `EndpointInterceptor` | Processes requests, responses, Faults, and cleanup before/after the endpoint. | **Yes**, via `addInterceptors`. |
+| `DefaultMethodEndpointAdapter` | Invokes `@Endpoint` methods and selects parameter/return-value handling strategies. | **Yes**, adds resolvers and handlers via callbacks. |
+| `XsdSchema` / `DefaultWsdl11Definition` | Describes payloads and publishes WSDL. | **Not directly**; register contract beans separately. |
+| `WebServiceTemplate` | Sends SOAP requests from the client side. | **No**; separate client configuration. |
+| TLS, mTLS, proxy/gateway | Protects transport, certificates, and access paths. | **Not directly**; belongs to web container/network/security stack. |
 
-## 3. Ba callback của WsConfigurer
+## 3. The three callbacks of WsConfigurer
 
-API chuẩn của `org.springframework.ws.config.annotation.WsConfigurer` có ba callback chính:
+The standard `org.springframework.ws.config.annotation.WsConfigurer` API has three primary callbacks:
 
 ```java
 import java.util.List;
@@ -70,29 +70,29 @@ import org.springframework.ws.server.EndpointInterceptor;
 import org.springframework.ws.server.endpoint.adapter.method.MethodArgumentResolver;
 import org.springframework.ws.server.endpoint.adapter.method.MethodReturnValueHandler;
 
-// Diễn giải chữ ký callback, không phải khai báo lại interface của thư viện.
+// Illustrating callback signatures, not redeclaring the library interface.
 void addInterceptors(List<EndpointInterceptor> interceptors);
 void addArgumentResolvers(List<MethodArgumentResolver> argumentResolvers);
 void addReturnValueHandlers(List<MethodReturnValueHandler> returnValueHandlers);
 ```
 
-| Callback | Được gọi để làm gì? | Ví dụ nhu cầu |
+| Callback | Called to do what? | Example use cases |
 | --- | --- | --- |
-| `addInterceptors` | Bổ sung những interceptor chung vào cấu hình endpoint mapping. | Validate XSD, kiểm tra WS-Security, tracing, metadata bắt buộc. |
-| `addArgumentResolvers` | Cung cấp bộ phân giải tham số đặc biệt của phương thức endpoint. | Một kiểu tham số `@CorrelationId String` lấy từ ngữ cảnh request. |
-| `addReturnValueHandlers` | Cung cấp bộ xử lý kiểu trả về đặc biệt mà các handler JAXB/XML mặc định không đủ. | Một kiểu kết quả ứng dụng cần chuyển thành XML payload theo hợp đồng. |
+| `addInterceptors` | Add shared interceptors to endpoint mapping configuration. | XSD validation, WS-Security checks, tracing, required metadata. |
+| `addArgumentResolvers` | Supply resolvers for custom endpoint method parameters. | A `@CorrelationId String` parameter extracted from request context. |
+| `addReturnValueHandlers` | Supply handlers for custom return types when default JAXB/XML handlers are insufficient. | An application result type that must be transformed into a contract-compliant XML payload. |
 
-**Quan trọng về phiên bản Spring-WS:**
+**Important Spring-WS version differences:**
 
-- Với **Spring-WS 4.0.x** và nhiều bản trước đó, ba phương thức của `WsConfigurer` là **abstract**. Khi `implements WsConfigurer`, lớp triển khai phải khai báo cả ba phương thức, dù hai phương thức chỉ có thân rỗng. Một lựa chọn ở dòng phiên bản này là kế thừa `WsConfigurerAdapter`, vốn cung cấp phần triển khai rỗng.
-- Từ **Spring-WS 4.1**, `WsConfigurer` có **default methods**, vì vậy có thể `implements WsConfigurer` và chỉ override callback cần dùng. `WsConfigurerAdapter` đã được **deprecated từ 4.1**; với dự án mới nên dùng trực tiếp interface.
-- Từ **Spring-WS 4.1**, danh sách đưa tới `addArgumentResolvers` và `addReturnValueHandlers` có thể chứa **các bộ xử lý mặc định**, cho phép người viết cân nhắc thứ tự tương đối với chúng. Trên 4.0.x các danh sách custom bắt đầu rỗng; đừng dựa vào giả định mọi phiên bản đều có danh sách cùng trạng thái.
+- In **Spring-WS 4.0.x** and many earlier versions, all three `WsConfigurer` methods are **abstract**. When using `implements WsConfigurer`, the implementation class must declare all three methods, even if two have empty bodies. An option in that version line is extending `WsConfigurerAdapter`, which provides empty implementations.
+- Starting in **Spring-WS 4.1**, `WsConfigurer` provides **default methods**, so you can `implements WsConfigurer` and override only the callbacks you need. `WsConfigurerAdapter` was **deprecated in 4.1**; for new projects, implement the interface directly.
+- Starting in **Spring-WS 4.1**, the lists passed to `addArgumentResolvers` and `addReturnValueHandlers` may already contain **default resolvers/handlers**, allowing you to consider relative ordering against them. On 4.0.x, custom lists start empty; do not rely on assuming every version passes lists in the same initial state.
 
-Sự khác biệt phiên bản này đặc biệt quan trọng khi copy code từ ví dụ `WsConfigurerAdapter` cũ sang dự án mới: code có thể vẫn chạy trên một số phiên bản nhưng phát sinh cảnh báo deprecated hoặc cách sắp xếp resolver khác kỳ vọng.
+This version difference is especially important when copying old `WsConfigurerAdapter` examples into a new project: the code may still run on some versions, yet emit deprecation warnings or produce unexpected resolver ordering.
 
-### 3.1. Điểm cấu hình đơn giản nhất
+### 3.1. Simplest configuration entry point
 
-Một ví dụ tương thích với **Spring-WS 4.0.x và 4.1.x**, tự triển khai đủ ba callback:
+An example compatible with both **Spring-WS 4.0.x and 4.1.x**, implementing all three callbacks:
 
 ```java
 import java.util.List;
@@ -118,36 +118,36 @@ public class SoapCustomization implements WsConfigurer {
     @Override
     public void addArgumentResolvers(
             List<MethodArgumentResolver> argumentResolvers) {
-        // Không bổ sung kiểu tham số riêng trong ví dụ này.
+        // No custom parameter types added in this example.
     }
 
     @Override
     public void addReturnValueHandlers(
             List<MethodReturnValueHandler> returnValueHandlers) {
-        // Giữ các bộ xử lý mặc định của Spring-WS.
+        // Keep Spring-WS default handlers.
     }
 }
 ```
 
-Đoạn code giả định có một bean `EndpointInterceptor` phù hợp, được đưa vào constructor; cần cấu hình `@EnableWs` ở **một lớp cấu hình hạ tầng** trong cùng Spring context như phần sau. Nếu có nhiều bean `EndpointInterceptor`, nên dùng `@Qualifier` để chọn chính xác; không dựa vào kiểu chung nếu gây lỗi ambiguous injection.
+The snippet assumes a suitable `EndpointInterceptor` bean is injected via the constructor; `@EnableWs` must be configured on **one infrastructure configuration class** in the same Spring context as shown later. If multiple `EndpointInterceptor` beans exist, use `@Qualifier` to select the exact one; do not inject by the general interface type if it causes ambiguous injection errors.
 
-Lưu ý: đoạn code dùng `implements WsConfigurer`, **không kế thừa** `WsConfigurerAdapter`. Việc định nghĩa đầy đủ các callback giữ được tương thích với giao diện 4.0.x. Khi dự án chắc chắn dùng 4.1+, có thể bỏ hai phương thức không dùng.
+Note: the snippet uses `implements WsConfigurer` rather than extending `WsConfigurerAdapter`. Defining all callbacks preserves compatibility with the 4.0.x interface. Once the project is strictly on 4.1+, unused methods can be omitted.
 
-### 3.2. Vì sao cần @EnableWs và chỉ một cấu hình kích hoạt?
+### 3.2. Why is @EnableWs needed, and why only one enabling config?
 
-`@EnableWs` nhập `DelegatingWsConfiguration`, dựa trên `WsConfigurationSupport` để thiết lập các thành phần SOAP server. Cơ chế ủy quyền phát hiện các bean thuộc kiểu `WsConfigurer` trong context và gọi callback của chúng để điều chỉnh hạ tầng.
+`@EnableWs` imports `DelegatingWsConfiguration`, which builds on `WsConfigurationSupport` to set up SOAP server components. The delegating mechanism discovers beans of type `WsConfigurer` in the context and invokes their callbacks to customize the infrastructure.
 
-Một ứng dụng **chỉ nên có một cấu hình `@EnableWs`** để tránh nhập cấu hình cùng loại nhiều lần. Tuy nhiên, có thể có **nhiều bean `WsConfigurer`** trong những `@Configuration` khác nhau nhằm chia trách nhiệm — ví dụ cấu hình validation riêng, cấu hình tracing riêng.
+An application **should have only one `@EnableWs` configuration** to avoid importing the same infrastructure configuration multiple times. However, there can be **multiple `WsConfigurer` beans** across different `@Configuration` classes to separate concerns—for example, separate validation configuration and tracing configuration.
 
-Đừng chỉ tạo một class implements `WsConfigurer` mà quên `@EnableWs` hoặc đưa nó vào package nằm ngoài Spring component scan; callback có thể không được áp dụng, dù mã class đã compile được.
+Do not merely create a class implementing `WsConfigurer` while forgetting `@EnableWs` or placing it outside Spring component scanning; the callbacks will not be applied even though the class compiles.
 
-## 4. Cấu hình SOAP server hoàn chỉnh ở mức minh họa
+## 4. Illustrative complete SOAP server configuration
 
-Phần này dùng **Spring Boot 3 + Spring-WS tương thích Jakarta Servlet** làm ngữ cảnh minh họa. Đầu vào XML được mô tả theo hợp đồng SOAP 1.1; cấu hình TLS, WS-Security và repository sẽ được bổ sung riêng.
+This section uses **Spring Boot 3 + Jakarta Servlet-compatible Spring-WS** as an illustrative context. XML inputs follow a SOAP 1.1 contract; TLS, WS-Security, and repositories would be added separately.
 
-### 4.1. XML contract: GetOrderRequest và GetOrderResponse
+### 4.1. XML contract: GetOrderRequest and GetOrderResponse
 
-Giả sử XSD được lưu ở `src/main/resources/xsd/orders.xsd`:
+Suppose the XSD is stored at `src/main/resources/xsd/orders.xsd`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -174,9 +174,9 @@ Giả sử XSD được lưu ở `src/main/resources/xsd/orders.xsd`:
 </xs:schema>
 ```
 
-XSD này tập trung vào luồng cấu hình. Hợp đồng thật nên ràng buộc `orderId`, trạng thái, kiểu dữ liệu, lỗi và namespace theo nhu cầu nghiệp vụ; `status` trong ví dụ là string để giảm độ dài, không có nghĩa dùng string tùy ý là thiết kế tốt nhất.
+This XSD focuses on the configuration flow. A real contract should constrain `orderId`, statuses, data types, faults, and namespaces according to business requirements; `status` is `xs:string` here for brevity, which does not mean an unconstrained string is the best design.
 
-### 4.2. Bật Spring-WS, đăng ký servlet và công bố WSDL
+### 4.2. Enabling Spring-WS, registering the servlet, and publishing the WSDL
 
 ```java
 import org.springframework.boot.web.servlet.ServletRegistrationBean;
@@ -222,19 +222,19 @@ public class SoapInfrastructureConfiguration {
 }
 ```
 
-Trong cấu hình ví dụ:
+In the example configuration:
 
-1. `@EnableWs` kích hoạt các thành phần mặc định để phát hiện và gọi `@Endpoint`.
-2. `MessageDispatcherServlet` được đăng ký cho URL pattern `/ws/*`, làm cửa nhận SOAP HTTP request.
-3. Bean `XsdSchema` công bố schema nền cho thông điệp nghiệp vụ.
-4. Bean tên `orders` thuộc `DefaultWsdl11Definition` có thể được servlet công bố ở đường dẫn như `/ws/orders.wsdl` theo mapping cấu hình.
-5. `setTransformWsdlLocations(true)` hỗ trợ điều chỉnh địa chỉ được công bố trong WSDL dựa trên URL request; khi chạy sau reverse proxy cần xác minh cấu hình forwarded headers, public host/scheme và chính sách tin cậy proxy, không tự động giả định WSDL luôn có URL public đúng.
+1. `@EnableWs` enables default components to discover and invoke `@Endpoint` beans.
+2. `MessageDispatcherServlet` is registered for URL pattern `/ws/*`, acting as the entry point for SOAP HTTP requests.
+3. The `XsdSchema` bean exposes the underlying schema for business messages.
+4. The `DefaultWsdl11Definition` bean named `orders` can be published by the servlet at a path such as `/ws/orders.wsdl` per the mapping configuration.
+5. `setTransformWsdlLocations(true)` helps adjust the address published in the WSDL based on the request URL; when running behind a reverse proxy, verify forwarded headers configuration, public host/scheme, and proxy trust policy rather than assuming the WSDL always gets the right public URL.
 
-`DefaultWsdl11Definition` có thể suy ra operation từ các phần tử có hậu tố `Request`/`Response` trong XSD. **Đây là bước tạo WSDL, không phải bước đăng ký `WsConfigurer`.** Với WSDL đã được cam kết cho đối tác, nên kiểm tra WSDL sinh ra hoặc công bố WSDL tĩnh để tránh thay đổi không mong muốn sau khi nâng cấp dependency.
+`DefaultWsdl11Definition` can infer operations from elements with `Request`/`Response` suffixes in the XSD. **This is the WSDL generation step, not the `WsConfigurer` registration step.** For WSDLs already committed to partners, inspect the generated WSDL or publish a static WSDL to avoid unintended changes after dependency upgrades.
 
-### 4.3. Đăng ký interceptor validate XSD
+### 4.3. Registering the XSD validation interceptor bean
 
-Phần cấu hình validation được tách khỏi cấu hình `@EnableWs`:
+The validation configuration is separated from the `@EnableWs` configuration:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -259,11 +259,11 @@ public class SoapValidationConfiguration {
 }
 ```
 
-`PayloadValidatingInterceptor` ở phía **SOAP server** dùng schema để validate phần **payload XML**, không phải kiểm tra toàn bộ HTTP request hoặc SOAP Header. Mặc định nó validate request và không validate response; ví dụ ghi rõ ý định. Nếu chọn `setValidateResponse(true)`, cần kiểm thử kỹ các phản hồi hợp lệ, cách xử lý validation error và các luồng Fault.
+On the **SOAP server**, `PayloadValidatingInterceptor` uses the schema to validate the **XML payload**, not the entire HTTP request or SOAP Headers. By default it validates requests and not responses; the example states that intent explicitly. If you set `setValidateResponse(true)`, thoroughly test valid responses, validation error handling, and Fault flows.
 
-**Điểm quan trọng:** bean `PayloadValidatingInterceptor` **chưa được gắn vào chain chỉ bằng việc khai báo `@Bean`**. Phải đăng ký qua `WsConfigurer.addInterceptors` như dưới đây.
+**Key point:** the `PayloadValidatingInterceptor` bean **is not attached to the chain merely by declaring `@Bean`**. It must be registered via `WsConfigurer.addInterceptors` as shown below.
 
-### 4.4. Tùy chỉnh interceptor chain bằng WsConfigurer
+### 4.4. Customizing the interceptor chain with WsConfigurer
 
 ```java
 import java.util.List;
@@ -287,8 +287,8 @@ public class SoapValidationConfigurer implements WsConfigurer {
         interceptors.add(validator);
     }
 
-    // Hai phương thức dưới đây cần thiết cho WsConfigurer 4.0.x;
-    // với 4.1+ có thể bỏ vì interface đã có default methods.
+    // The two methods below are required for WsConfigurer 4.0.x;
+    // on 4.1+ they can be omitted because the interface provides default methods.
     @Override
     public void addArgumentResolvers(
             List<MethodArgumentResolver> argumentResolvers) {
@@ -301,9 +301,9 @@ public class SoapValidationConfigurer implements WsConfigurer {
 }
 ```
 
-Vì `SoapValidationConfigurer` là bean `@Configuration` được Spring phát hiện, cấu hình `@EnableWs` ở `SoapInfrastructureConfiguration` có thể chuyển callback này vào hạ tầng mapping. Tách các lớp theo cách trên còn tránh phụ thuộc vòng khi một `@Configuration` tự yêu cầu qua constructor một bean được khai báo bằng `@Bean` ngay trong chính lớp đó.
+Because `SoapValidationConfigurer` is a `@Configuration` bean discovered by Spring, the `@EnableWs` configuration in `SoapInfrastructureConfiguration` can pass this callback into the mapping infrastructure. Splitting classes this way also prevents circular dependencies when a `@Configuration` class injects via constructor a bean defined by `@Bean` in that same class.
 
-### 4.5. Endpoint nghiệp vụ vẫn theo hợp đồng
+### 4.5. Business endpoint still follows the contract
 
 ```java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -331,22 +331,22 @@ public class OrderEndpoint {
 }
 ```
 
-Các class `GetOrderRequest` và `GetOrderResponse` trong ví dụ là **JAXB types được sinh từ XSD**; `OrderQueryService` là service do ứng dụng triển khai và vẫn cần kiểm tra quyền truy cập. Cần dependency JAXB/OXM cùng endpoint adapter/processor tương thích; đoạn code không đủ để khởi chạy dự án độc lập.
+`GetOrderRequest` and `GetOrderResponse` in the example are **JAXB types generated from the XSD**; `OrderQueryService` is an application-implemented service and still needs authorization checks. Compatible JAXB/OXM dependencies and endpoint adapters/processors are required; this snippet alone is not a runnable standalone project.
 
-Khi request đi qua server, việc routing dựa trên **QName `{https://example.com/orders/v1}GetOrderRequest`** trong SOAP Body, không dựa vào tên phương thức `getOrder` hoặc tên class `SoapValidationConfigurer`.
+When a request traverses the server, routing is based on the **QName `{https://example.com/orders/v1}GetOrderRequest`** in the SOAP Body, not on the method name `getOrder` or the class name `SoapValidationConfigurer`.
 
-## 5. addInterceptors: xử lý xuyên suốt một cách có thứ tự
+## 5. addInterceptors: ordered cross-cutting processing
 
-`EndpointInterceptor` có các hook xử lý request, response, Fault và hoàn tất chu trình. Một interceptor giúp áp dụng quy tắc chung lên nhiều endpoint thay vì lặp lại trong code nghiệp vụ.
+`EndpointInterceptor` provides hooks for requests, responses, Faults, and cycle completion. Interceptors apply shared rules across multiple endpoints instead of repeating them in business code.
 
-| Callback của EndpointInterceptor | Ý nghĩa | Điều cần tránh |
+| EndpointInterceptor callback | Meaning | What to avoid |
 | --- | --- | --- |
-| `handleRequest(context, endpoint)` | Xử lý request trước khi gọi endpoint. Trả `true` để tiếp tục hoặc `false` để dừng chain theo cơ chế dispatcher. | Trả `false` mà không thiết lập phản hồi hoặc SOAP Fault thích hợp khi client đang chờ response. |
-| `handleResponse(context, endpoint)` | Xử lý phản hồi thông thường. | Thay đổi payload sau khi được ký mà không tính tới XML Signature. |
-| `handleFault(context, endpoint)` | Xử lý trường hợp response là SOAP Fault. | Ghi lộ secret, stack trace hoặc dữ liệu khách hàng vào log. |
-| `afterCompletion(context, endpoint, exception)` | Dọn dẹp state/tài nguyên theo vòng đời interceptors. | Quên dọn tài nguyên per-request hoặc giả định callback luôn chạy với mọi lỗi phát sinh ngoài dispatcher. |
+| `handleRequest(context, endpoint)` | Processes the request before invoking the endpoint. Return `true` to continue or `false` to stop the chain per dispatcher rules. | Returning `false` without setting an appropriate response or SOAP Fault when the client expects a reply. |
+| `handleResponse(context, endpoint)` | Processes a normal response. | Modifying the payload after it has been signed without accounting for XML Signature. |
+| `handleFault(context, endpoint)` | Processes the case where the response is a SOAP Fault. | Logging secrets, stack traces, or customer data. |
+| `afterCompletion(context, endpoint, exception)` | Cleans up per-lifecycle state/resources of interceptors. | Forgetting to clean up per-request resources or assuming the callback always runs for errors outside the dispatcher. |
 
-### 5.1. Ví dụ interceptor truy vết và đo thời gian
+### 5.1. Tracing and timing interceptor example
 
 ```java
 import org.slf4j.Logger;
@@ -384,11 +384,11 @@ public final class RequestTimingInterceptor
 }
 ```
 
-`MessageContext` lưu các property dành cho vòng đời **một thông điệp**, nên ví dụ không dùng trường mutable của singleton interceptor để chứa thời điểm bắt đầu; như vậy tránh trộn dữ liệu của nhiều request đồng thời. `System.nanoTime()` thích hợp đo thời lượng, không biểu diễn timestamp nghiệp vụ.
+`MessageContext` stores properties scoped to **a single message** lifecycle, so the example avoids using a mutable field on the singleton interceptor to hold the start time; this prevents mixing data across concurrent requests. `System.nanoTime()` is suitable for measuring elapsed duration, not for representing business timestamps.
 
-Đoạn code là ví dụ metric rất đơn giản; trong production nên dùng metrics/tracing framework, thêm thông tin định danh an toàn khi có phép, không ghi toàn bộ SOAP Envelope hoặc token vào log. Một số lỗi xảy ra trước khi dispatcher chọn endpoint sẽ không đi qua các hook này, nên cần telemetry ở servlet/gateway cho phần ngoài phạm vi interceptor.
+The code is a minimal metrics example; in production, use a metrics/tracing framework, include safe identifiers where permitted, and do not log full SOAP Envelopes or tokens. Errors occurring before the dispatcher selects an endpoint do not pass through these hooks, so servlet/gateway telemetry is needed for anything outside interceptor scope.
 
-Đăng ký thêm nó qua `WsConfigurer`:
+Registering it via `WsConfigurer`:
 
 ```java
 @Override
@@ -398,17 +398,17 @@ public void addInterceptors(List<EndpointInterceptor> interceptors) {
 }
 ```
 
-Đoạn trên là **minh họa thay thế** thân hàm `addInterceptors` trước đó; giả định hai interceptor đã được inject dưới dạng bean. Không chép nhiều phương thức cùng chữ ký vào một class. **Thứ tự khi thêm vào list có ý nghĩa** với request path và callback phản hồi/Fault; giữ thứ tự có chủ đích, kiểm thử các nhánh và không tùy tiện trông chờ thứ tự của nhiều `WsConfigurer` độc lập.
+The snippet above **illustrates replacing** the body of the earlier `addInterceptors` method; it assumes both interceptors are injected as beans. Do not copy multiple methods with the same signature into one class. **The insertion order in the list matters** for the request path and response/Fault callbacks; maintain an intentional order, test the branches, and do not casually rely on ordering across multiple independent `WsConfigurer` beans.
 
-### 5.2. Thứ tự interceptor là một phần của chính sách
+### 5.2. Interceptor order is part of the policy
 
-Giả sử một hệ thống dùng ba quy tắc:
+Suppose a system enforces three rules:
 
-1. Kiểm tra dữ liệu bảo mật thông điệp với một interceptor WS-Security đã được cấu hình.
-2. Validate payload request dựa trên XSD.
-3. Ghi nhận dữ liệu truy vết/métric không chứa thông tin nhạy cảm.
+1. Verify message security data using a configured WS-Security interceptor.
+2. Validate the request payload against the XSD.
+3. Record trace/metric data containing no sensitive information.
 
-Việc lựa chọn thứ tự tùy vào mô hình tin cậy, chữ ký, quy tắc logging và chi phí xử lý. Một cấu hình **minh họa** có thể trông như:
+Choosing the order depends on the trust model, signatures, logging rules, and processing cost. An **illustrative** configuration might look like:
 
 ```java
 @Override
@@ -419,49 +419,49 @@ public void addInterceptors(List<EndpointInterceptor> interceptors) {
 }
 ```
 
-Đây là **thân phương thức minh họa**, không phải code đầy đủ: các bean cần được inject và `wss4jSecurityInterceptor` phải được cấu hình thật về hành động bảo mật, chữ ký, timestamp, chứng chỉ/truststore, callback handler và chính sách phù hợp. **Chỉ thêm một đối tượng interceptor có tên “security” vào chain không tự động cung cấp bảo mật.**
+This is an **illustrative method body**, not complete code: the beans must be injected, and `wss4jSecurityInterceptor` must actually be configured with security actions, signatures, timestamps, certificates/truststore, callback handler, and policy. **Merely adding an interceptor object named "security" to the chain does not automatically provide security.**
 
-Thứ tự trên chỉ là ví dụ thiết kế; yêu cầu logging/tracing từ đầu request có thể cần đặt tracing trước validation, trong khi không được ghi payload nhạy cảm trước khi áp dụng chính sách bảo vệ. Khi dùng nhiều bean `WsConfigurer`, đừng mặc định chúng sẽ được gọi theo thứ tự file Java hoặc thứ tự component scan; hãy gom các phần có phụ thuộc thứ tự vào một nơi cấu hình tường minh và kiểm thử.
+The order above is only a design example; requirements to log/trace from the start of a request may put tracing before validation, while still forbidding logging sensitive payloads before protection policies apply. When using multiple `WsConfigurer` beans, do not assume they are invoked in Java file order or component-scan order; consolidate order-dependent parts into a single explicit configuration and test it.
 
-### 5.3. Trả false có ý nghĩa gì?
+### 5.3. What does returning false mean?
 
-Khi `handleRequest` trả `false`, dispatcher hiểu interceptor đã xử lý tình huống và **không tiếp tục gọi những interceptor phía sau hoặc endpoint tương ứng**. Đây không phải là một cách “throw exception” tự động sinh ra SOAP Fault chuẩn.
+When `handleRequest` returns `false`, the dispatcher assumes the interceptor handled the situation and **stops invoking subsequent interceptors or the target endpoint**. This is not a way of "throwing an exception" that automatically generates a standard SOAP Fault.
 
-Ví dụ interceptor phát hiện request bị từ chối nhưng chỉ trả:
+For example, if an interceptor rejects a request by only returning:
 
 ```java
 @Override
 public boolean handleRequest(MessageContext context, Object endpoint) {
     if (requestIsRejected(context)) {
-        return false; // Chưa cho thấy SOAP response/Fault nào được tạo.
+        return false; // Does not show any SOAP response/Fault being created.
     }
     return true;
 }
 ```
 
-thì ví dụ này **chưa phải cơ chế từ chối hoàn chỉnh**. Trong tích hợp thực, phải dùng interceptor/cơ chế exception resolver có khả năng tạo phản hồi lỗi đúng SOAP version và hợp đồng, hoặc thiết lập phản hồi theo API SOAP phù hợp trước khi dừng chain. Tránh để client phải chờ một phản hồi không rõ ràng.
+then this example is **not a complete rejection mechanism**. In real integrations, use an interceptor or exception-resolver mechanism that builds an error response matching the SOAP version and contract, or set a response via the appropriate SOAP API before halting the chain. Avoid leaving the client waiting for an ambiguous reply.
 
-Với `handleResponse` và `handleFault`, việc trả `false` cũng có thể khiến quá trình gửi phản hồi bị chặn theo cơ chế dispatcher; không dùng bừa nếu chưa nắm toàn bộ vòng đời callback.
+For `handleResponse` and `handleFault`, returning `false` can also halt sending the response per the dispatcher's rules; do not use it carelessly without understanding the full callback lifecycle.
 
-### 5.4. Không nhầm endpoint interceptor với các interceptor khác
+### 5.4. Do not confuse endpoint interceptors with other interceptors
 
-| Loại | Phía nào? | Tác dụng chính |
+| Type | Which side? | Primary effect |
 | --- | --- | --- |
-| **`EndpointInterceptor`** | SOAP server | Hook trước/sau khi server gọi endpoint qua endpoint mapping. |
-| **`ClientInterceptor`** | SOAP client (`WebServiceTemplate`) | Hook khi client gửi request/nhận response hoặc Fault. |
-| **Spring MVC `HandlerInterceptor`** | Servlet MVC HTTP controller | Can thiệp lời gọi MVC handler; không mặc nhiên can thiệp SOAP `MessageDispatcherServlet`. |
-| **Servlet Filter** | HTTP transport/container | Có thể áp dụng trên URL pattern HTTP, ví dụ header, logging, security chain. |
-| **Security/WS-Security interceptor** | Server hoặc client tùy loại | Xác minh/áp dụng token, chữ ký và các chính sách SOAP message theo cấu hình. |
+| **`EndpointInterceptor`** | SOAP server | Hooks before/after the server invokes an endpoint via endpoint mapping. |
+| **`ClientInterceptor`** | SOAP client (`WebServiceTemplate`) | Hooks when the client sends requests or receives responses/Faults. |
+| **Spring MVC `HandlerInterceptor`** | Servlet MVC HTTP controllers | Intercepts MVC handler invocations; does not automatically intercept SOAP `MessageDispatcherServlet`. |
+| **Servlet Filter** | HTTP transport/container | Applies to HTTP URL patterns, e.g., headers, logging, security chains. |
+| **Security / WS-Security interceptor** | Server or client depending on type | Verifies/applies tokens, signatures, and SOAP message policies as configured. |
 
-Một dự án có thể cần **cả HTTP filter và `EndpointInterceptor`**, nhưng mỗi thành phần được giao một vai trò cụ thể. Đừng cố dùng `WsConfigurer.addInterceptors` để thay thế mọi tính năng của servlet security hoặc client transport.
+A project may need **both HTTP filters and `EndpointInterceptor`**, with each component assigned a specific role. Do not try to use `WsConfigurer.addInterceptors` to replace every feature of servlet security or client transport.
 
-## 6. addArgumentResolvers: bổ sung kiểu tham số cho @Endpoint
+## 6. addArgumentResolvers: adding parameter types for @Endpoint
 
-Spring-WS có sẵn nhiều cách nhận tham số endpoint: `@RequestPayload` cho XML/JAXB payload, `MessageContext`, những kiểu XML Source/DOM và các dạng header tùy adapter. Khi cần kiểu tham số mang ý nghĩa riêng, có thể viết `MethodArgumentResolver` và đăng ký qua `WsConfigurer`.
+Spring-WS has built-in ways to bind endpoint parameters: `@RequestPayload` for XML/JAXB payloads, `MessageContext`, XML Source/DOM types, and header types depending on the adapter. When you need a domain-specific parameter type, you can write a `MethodArgumentResolver` and register it via `WsConfigurer`.
 
-### 6.1. Tình huống: truyền request trace ID vào endpoint
+### 6.1. Scenario: passing a request trace ID into the endpoint
 
-Giả sử một interceptor upstream đã chuẩn hóa mã truy vết vào `MessageContext` dưới tên `trace.id`. Ta muốn khai báo:
+Suppose an upstream interceptor has normalized a trace ID into `MessageContext` under the key `trace.id`. We want to declare:
 
 ```java
 @PayloadRoot(namespace = NS, localPart = "GetOrderRequest")
@@ -474,9 +474,9 @@ public GetOrderResponse getOrder(
 }
 ```
 
-`@RequestTraceId` là **annotation tự định nghĩa** của dự án, không phải annotation tích hợp sẵn của Spring-WS. Cần resolver hỗ trợ loại tham số trên.
+`@RequestTraceId` is a **project-defined custom annotation**, not a built-in Spring-WS annotation. A resolver is needed to support that parameter type.
 
-### 6.2. Tạo annotation và MethodArgumentResolver
+### 6.2. Creating the annotation and MethodArgumentResolver
 
 ```java
 import java.lang.annotation.ElementType;
@@ -513,19 +513,19 @@ public final class RequestTraceIdResolver
             return text;
         }
         throw new IllegalStateException(
-            "Trace ID chưa được chuẩn hóa trước khi gọi endpoint");
+            "Trace ID has not been normalized before invoking endpoint");
     }
 }
 ```
 
-Đoạn này minh họa rõ hai nhiệm vụ:
+This clearly illustrates two responsibilities:
 
-- `supportsParameter` kiểm tra annotation và kiểu Java; không nên trả `true` với mọi `String` vì sẽ chiếm những tham số khác.
-- `resolveArgument` lấy dữ liệu **đã được chuẩn hóa và xác thực theo chính sách** từ `MessageContext`, không tin trực tiếp một giá trị tùy ý trong SOAP Header/Body.
+- `supportsParameter` checks both the annotation and the Java type; never return `true` for every `String`, or it will hijack other parameters.
+- `resolveArgument` retrieves data **already normalized and validated per policy** from `MessageContext`, rather than directly trusting an arbitrary value in the SOAP Header/Body.
 
-`IllegalStateException` ở đây minh họa lỗi cấu hình khi hệ thống chưa đưa trace ID vào context; ứng dụng thực tế cần bảo đảm interceptor cung cấp giá trị và ánh xạ lỗi phù hợp, không để thông điệp nội bộ lọt vào SOAP Fault. Một trace ID là **thông tin quan sát**, không phải căn cứ xác thực hoặc phân quyền.
+`IllegalStateException` here illustrates a configuration error when the system has not populated the trace ID into the context; a real application must ensure the interceptor supplies the value and errors are mapped appropriately without leaking internal messages into SOAP Faults. A trace ID is **observability metadata**, not proof of authentication or authorization.
 
-Để ví dụ hoạt động, có thể cung cấp một interceptor khởi tạo mã trace an toàn theo request:
+To make the example work, provide an interceptor that safely initializes a per-request trace ID:
 
 ```java
 import java.util.UUID;
@@ -543,9 +543,9 @@ public final class TraceIdInitializer
 }
 ```
 
-Đây là ví dụ **server sinh trace ID**. Nếu nhận correlation ID do đối tác gửi qua SOAP Header hoặc HTTP header, phải kiểm tra định dạng, độ dài, nguồn tin cậy, khả năng giả mạo và quy tắc ghi log. Không dùng UUID tự sinh của ví dụ làm danh tính người gọi.
+This is a **server-generated trace ID** example. If accepting a partner-supplied correlation ID via a SOAP Header or HTTP header, validate its format, length, trusted source, spoofing risk, and logging rules. Never use the example's self-generated UUID as a caller identity.
 
-### 6.3. Đăng ký resolver qua WsConfigurer
+### 6.3. Registering the resolver via WsConfigurer
 
 ```java
 @Override
@@ -561,20 +561,20 @@ public void addInterceptors(List<EndpointInterceptor> interceptors) {
 }
 ```
 
-Đây là những phần của một `WsConfigurer` có các bean đã được inject, **không phải một class đầy đủ**. Cần bảo đảm interceptor tạo property trước khi resolver đọc và annotation `@RequestTraceId` được dùng trên đúng tham số.
+These are snippets of a `WsConfigurer` with injected beans, **not a complete class**. Ensure the interceptor sets the property before the resolver reads it and `@RequestTraceId` is placed on the right parameter.
 
-**Giới hạn quan trọng:** callback này **bổ sung** custom argument resolvers vào hạ tầng thích hợp. Nó không làm đổi XML contract; `@RequestTraceId` chỉ là cơ chế đưa dữ liệu Java đã chuẩn hóa vào endpoint. Nếu không cần annotation riêng, việc đọc `MessageContext` hoặc xử lý trong application service đôi khi đơn giản hơn.
+**Important limitation:** this callback **adds** custom argument resolvers to the appropriate infrastructure. It does not change the XML contract; `@RequestTraceId` is only a mechanism to pass already-normalized Java data into the endpoint. If no custom annotation is needed, reading `MessageContext` or handling it in an application service is sometimes simpler.
 
-### 6.4. Khác biệt thứ tự resolver giữa Spring-WS 4.0 và 4.1
+### 6.4. Resolver ordering differences between Spring-WS 4.0 and 4.1
 
-- Trong **4.0.x**, list mà `addArgumentResolvers` nhận ban đầu dành cho **custom resolvers** và thường rỗng; những resolver built-in được kết hợp theo cơ chế của adapter.
-- Trong **4.1+**, list được callback cung cấp có thể đã chứa **default resolvers**; thêm `requestTraceIdResolver` vào cuối nghĩa là ưu tiên sau các mục có sẵn, trong khi chèn vào đầu có thể khiến custom resolver được xét trước mặc định.
+- In **4.0.x**, the list received by `addArgumentResolvers` is initially for **custom resolvers** and is normally empty; built-in resolvers are combined by the adapter's internal mechanism.
+- In **4.1+**, the list provided to the callback may already contain **default resolvers**; appending `requestTraceIdResolver` to the end gives it lower precedence than built-ins, whereas inserting at the beginning evaluates the custom resolver before defaults.
 
-Do đó, không gọi `argumentResolvers.clear()` như một “thủ tục bắt đầu” chung: với Spring-WS 4.1+, thao tác này có thể **xóa chính các resolver mặc định**, làm hỏng `@RequestPayload` hoặc kiểu tham số vốn đang hoạt động. Khi custom resolver có `supportsParameter` hẹp, thêm vào list là cách ít xâm lấn hơn; nếu thực sự muốn thay thế built-in behavior, cần nắm rõ API phiên bản và kiểm thử phạm vi tác động.
+Therefore, never call `argumentResolvers.clear()` as a generic "starting boilerplate": on Spring-WS 4.1+, this can **wipe out the default resolvers themselves**, breaking `@RequestPayload` and previously working parameter types. When a custom resolver has a narrow `supportsParameter`, appending to the list is least intrusive; if you truly intend to replace built-in behavior, understand your version's API and test the impact scope.
 
-## 7. addReturnValueHandlers: khi kiểu trả về không được hỗ trợ mặc định
+## 7. addReturnValueHandlers: when the return type is not supported by default
 
-Đối với endpoint contract-first thông thường:
+For a typical contract-first endpoint:
 
 ```java
 @PayloadRoot(namespace = NS, localPart = "GetOrderRequest")
@@ -585,18 +585,18 @@ public GetOrderResponse getOrder(
 }
 ```
 
-Các dạng return value JAXB/XML được Spring-WS hỗ trợ tùy loại và cấu hình adapter. **Không nên tạo custom handler chỉ vì đã thấy `addReturnValueHandlers` trong interface**.
+JAXB/XML return types are supported by Spring-WS depending on the type and adapter configuration. **Do not build a custom handler simply because you saw `addReturnValueHandlers` in the interface.**
 
-Một `MethodReturnValueHandler` chỉ có ích khi ứng dụng cố ý trả một **kiểu Java đặc biệt** và muốn chuyển nó thành SOAP response theo contract, thay vì chuyển về JAXB DTO trong mapper trước khi return.
+A `MethodReturnValueHandler` is useful only when the application intentionally returns a **special Java type** and wants to transform it into a contract-compliant SOAP response, rather than mapping to a JAXB DTO before returning.
 
-Interface có hai phương thức cốt lõi:
+The interface has two core methods:
 
 ```java
 import org.springframework.core.MethodParameter;
 import org.springframework.ws.context.MessageContext;
 import org.springframework.ws.server.endpoint.adapter.method.MethodReturnValueHandler;
 
-// Mô tả chữ ký; không phải class triển khai hoàn chỉnh.
+// Signature illustration; not a complete implementation class.
 boolean supportsReturnType(MethodParameter returnType);
 
 void handleReturnValue(
@@ -605,15 +605,15 @@ void handleReturnValue(
     Object returnValue) throws Exception;
 ```
 
-Khi triển khai:
+When implementing:
 
-1. `supportsReturnType` phải nhận diện **chính xác** kiểu/annotation được handler hỗ trợ.
-2. `handleReturnValue` phải tạo payload **đúng QName, namespace và cấu trúc XSD/WSDL** trong SOAP response; không được serialize một chuỗi XML tùy ý từ dữ liệu không tin cậy.
-3. Nếu dùng JAXB, hãy ưu tiên dùng mapper/JAXB marshaller phù hợp thay vì viết tay XML không an toàn.
-4. Xử lý lỗi bằng chiến lược SOAP Fault phù hợp; không ghi đè Fault đã được tạo mà không xem chính sách.
-5. Kiểm thử thứ tự handler nếu kiểu trả về có thể đồng thời được một handler mặc định hỗ trợ.
+1. `supportsReturnType` must identify **precisely** the type/annotation supported by the handler.
+2. `handleReturnValue` must produce a payload with the **right QName, namespace, and XSD/WSDL structure** in the SOAP response; never serialize an arbitrary XML string from untrusted data.
+3. If using JAXB, prefer an appropriate mapper/JAXB marshaller over unsafe hand-crafted XML.
+4. Handle errors using an appropriate SOAP Fault strategy; do not overwrite an already-created Fault without checking policy.
+5. Test handler ordering if a return type could simultaneously be supported by a default handler.
 
-Đăng ký handler có hình dạng:
+Registration takes the form:
 
 ```java
 @Override
@@ -623,97 +623,97 @@ public void addReturnValueHandlers(
 }
 ```
 
-Đoạn này giả định `customOrderReturnValueHandler` là bean tự triển khai đủ hai phương thức và biết cách phát XML phù hợp; đây không phải class có sẵn của Spring-WS. Trong đa số dịch vụ SOAP **contract-first**, cách dễ quản lý nhất vẫn là **application result → mapper → JAXB response type → `@ResponsePayload`**.
+This assumes `customOrderReturnValueHandler` is a custom bean implementing both methods and emitting valid XML; it is not a built-in Spring-WS class. In most **contract-first** SOAP services, the easiest pattern to maintain remains **application result → mapper → JAXB response type → `@ResponsePayload`**.
 
-### 7.1. Đừng thay đổi handler mặc định ngoài ý muốn
+### 7.1. Do not alter default handlers unintentionally
 
-Tương tự argument resolvers, từ Spring-WS **4.1** danh sách return handlers trong callback có thể đã chứa các handler mặc định, nên việc `clear()` hoặc sắp xếp lại có thể gây thay đổi hành vi rộng. Trên một số phiên bản trước đó, callback nhận custom list ban đầu rỗng và được ghép sau. Hãy xác định phiên bản thực tế, chỉ thêm phần cần thiết và có test cho các kiểu return value cũ.
+Like argument resolvers, starting in Spring-WS **4.1** the return handlers list in the callback may already contain default handlers, so calling `clear()` or reordering can cause broad behavioral changes. On some earlier versions, the callback receives an initially empty custom list that is merged later. Identify your exact version, add only what is needed, and maintain tests for existing return value types.
 
-Nếu cần cấu hình sâu hơn cả những gì `WsConfigurer` hỗ trợ, có thể phải tùy chỉnh `WsConfigurationSupport` / `DelegatingWsConfiguration` hoặc `DefaultMethodEndpointAdapter` theo phiên bản. Việc đó là thay đổi kiến trúc hạ tầng, không phải lý do để xóa mọi built-in handler khỏi callback.
+If you need deeper control than `WsConfigurer` provides, you may need to customize `WsConfigurationSupport` / `DelegatingWsConfiguration` or `DefaultMethodEndpointAdapter` according to your version. That is an infrastructure architecture change, not a reason to clear all built-in handlers from a callback.
 
-## 8. Ranh giới bảo mật, schema và SOAP Fault khi dùng WsConfigurer
+## 8. Security, schema, and SOAP Fault boundaries when using WsConfigurer
 
-Điều chỉnh interceptor chain có thể giúp thực thi những quy tắc xuyên suốt, nhưng không phải mọi mối quan tâm đều nên nhét vào cùng callback. Hãy phân lớp trách nhiệm.
+Adjusting the interceptor chain helps enforce cross-cutting rules, but not every concern should be stuffed into the same callback. Layer responsibilities properly.
 
-| Mối quan tâm | Thành phần phù hợp | Vì sao không chỉ dựa vào WsConfigurer? |
+| Concern | Appropriate component | Why not rely solely on WsConfigurer? |
 | --- | --- | --- |
-| **HTTPS/TLS** | Web container, gateway, message sender và cấu hình chứng chỉ. | `WsConfigurer` không mở socket TLS, không thiết lập truststore cho mọi kết nối. |
-| **mTLS** | Container/proxy và chính sách xác thực chứng chỉ client. | Là một phần bảo vệ transport, trước khi thông điệp được định tuyến tới SOAP endpoint. |
-| **WS-Security** | Security interceptor phù hợp cùng policy, WSS4J, token, timestamp và trust config. | `addInterceptors` chỉ *đăng ký* interceptor, không cấu hình đầy đủ xác minh chữ ký/chứng chỉ. |
-| **Validate SOAP Body theo XSD** | `PayloadValidatingInterceptor` phía server, hoặc cơ chế validation phù hợp. | Bật bằng callback nhưng yêu cầu XSD đúng, bean đã khởi tạo, error policy và test. |
-| **SOAP Header `mustUnderstand`** | SOAP processing layer và những thành phần hỗ trợ header block tương ứng. | Là quy tắc giao thức SOAP riêng; không thể chỉ đọc một field rồi xem như đã tuân thủ. |
-| **Phân quyền nghiệp vụ** | Security context + application service + kiểm soát tài nguyên cụ thể. | XSD hợp lệ hay token hiện diện không chứng minh người gọi được xem một đơn hàng. |
-| **SOAP Fault** | Exception resolver/fault handler, security interceptor và schema error handling. | Không phải mọi lỗi đều nên bị interceptor tự tạo Fault thủ công. |
-| **XML parser hardening** | Parser/transformer/schema resolver, giới hạn hạ tầng, dependency bảo mật. | Interceptor có thể chỉ chạy sau khi thông điệp XML đã được parse. |
+| **HTTPS/TLS** | Web container, gateway, message sender, and certificate configuration. | `WsConfigurer` does not open TLS sockets or configure truststores for connections. |
+| **mTLS** | Container/proxy and client certificate verification policy. | Part of transport protection before the message is routed to the SOAP endpoint. |
+| **WS-Security** | Appropriate security interceptor with policy, WSS4J, tokens, timestamps, and trust config. | `addInterceptors` only *registers* the interceptor; it does not fully configure signature/certificate verification. |
+| **Validate SOAP Body against XSD** | Server-side `PayloadValidatingInterceptor` or appropriate validation mechanism. | Enabled via callback, yet requires a valid XSD, initialized bean, error policy, and tests. |
+| **SOAP Header `mustUnderstand`** | SOAP processing layer and components supporting the corresponding header block. | A dedicated SOAP protocol rule; reading a field alone does not mean compliance. |
+| **Business authorization** | Security context + application service + resource-specific checks. | Schema validity or token presence does not prove the caller may view a given order. |
+| **SOAP Fault** | Exception resolvers/fault handlers, security interceptors, and schema error handling. | Not every error should have its Fault manually crafted by an interceptor. |
+| **XML parser hardening** | Parser/transformer/schema resolver, infrastructure limits, patched dependencies. | Interceptors may execute only after the XML message has already been parsed. |
 
-### 8.1. SOAP Fault không phải một exception Java gửi nguyên trạng
+### 8.1. A SOAP Fault is not a raw Java exception sent verbatim
 
-Ví dụ một request chứa `orderId` không hợp lệ, schema validator có thể chặn trước endpoint và tạo SOAP Fault thuộc nhóm lỗi phía gửi theo cấu hình. Nếu đơn hàng không tồn tại, application service có thể ném exception riêng, sau đó một resolver đổi nó thành Fault ổn định về QName/code/reason/detail.
+For example, if a request contains an invalid `orderId`, the schema validator can intercept it before the endpoint and generate a sender-side SOAP Fault according to configuration. If the order does not exist, the application service can throw a dedicated exception, and a resolver converts it into a Fault with stable QName/code/reason/detail.
 
-Những trường hợp này **khác nhau**:
+These cases are **distinct**:
 
-1. **Sai SOAP Envelope version:** có thể gây `VersionMismatch` trước khi endpoint chạy.
-2. **Header `mustUnderstand` không được hỗ trợ:** có thể gây `MustUnderstand` ở tầng xử lý SOAP.
-3. **Body vi phạm XSD:** có thể tạo lỗi validation theo chính sách Spring-WS.
-4. **Request hợp schema nhưng không được phép hoặc không tìm thấy dữ liệu:** lỗi nghiệp vụ/bảo mật cần quy tắc Fault riêng.
-5. **Lỗi hệ thống:** không nên lộ connection string, stack trace, tên bảng, bí mật hay nội dung token trong `detail`.
+1. **Wrong SOAP Envelope version:** can trigger `VersionMismatch` before the endpoint runs.
+2. **Unsupported `mustUnderstand` header:** can trigger `MustUnderstand` at the SOAP processing layer.
+3. **Body violates XSD:** can produce a validation error per Spring-WS policy.
+4. **Schema-valid request that is unauthorized or missing data:** business/security error requiring its own Fault rules.
+5. **System error:** must not leak connection strings, stack traces, table names, secrets, or token contents in `detail`.
 
-Khi SOAP client sử dụng `WebServiceTemplate`, Fault sẽ được nhận và xử lý theo cấu hình **client-side fault handling**, không thông qua `WsConfigurer` của server.
+When a SOAP client uses `WebServiceTemplate`, Faults are received and processed via **client-side fault handling**, not through the server's `WsConfigurer`.
 
-### 8.2. Cẩn trọng với logging và chữ ký XML
+### 8.2. Be careful with logging and XML signatures
 
-Một interceptor ghi toàn bộ SOAP Envelope có thể đưa token WS-Security, thông tin cá nhân và chữ ký vào log. Ngoài vấn đề lưu trữ dữ liệu nhạy cảm, việc thay đổi node XML sau khi đã xác minh hoặc ký có thể làm ứng dụng dùng **dữ liệu khác với dữ liệu đã được bảo vệ**.
+An interceptor logging the entire SOAP Envelope can write WS-Security tokens, personal data, and signatures into logs. Beyond sensitive-data exposure, modifying XML nodes after verification or signing can cause the application to consume **different data than what was cryptographically protected**.
 
-Hướng triển khai an toàn:
+Safe implementation guidelines:
 
-- Ưu tiên ghi QName, mã trace đã chuẩn hóa, thời lượng, kết quả chung và mã lỗi công khai.
-- Chỉ log payload khi có nhu cầu chẩn đoán được phê duyệt, lọc/redact thông tin nhạy cảm.
-- Đảm bảo việc xác minh chữ ký WS-Security áp dụng lên **đúng node mà nghiệp vụ tiêu thụ**.
-- Không tự thực thi thuộc tính hoặc nội dung không tin cậy từ SOAP Header/Body, kể cả khi interceptor đã đọc được chúng.
-- Có hạn mức byte, độ sâu XML, số phần tử, thời gian xử lý và chính sách ngăn truy cập external entity/schema ngoài ý muốn.
+- Prefer logging the QName, normalized trace ID, duration, overall outcome, and public error code.
+- Log payloads only for approved diagnostic needs, filtering/redacting sensitive fields.
+- Ensure WS-Security signature verification applies to the **exact node consumed by business logic**.
+- Never execute untrusted attributes or content from SOAP Headers/Body, even when an interceptor can read them.
+- Enforce byte limits, XML depth limits, element counts, processing timeouts, and policies preventing unintended external entity/schema access.
 
-### 8.3. Mặc định server và client có hai chuỗi interceptor khác nhau
+### 8.3. Server and client have two separate interceptor chains by default
 
-Giả sử server đã cài một `PayloadValidatingInterceptor` vào `WsConfigurer`. Điều đó **không có nghĩa** một SOAP client trong cùng ứng dụng sẽ tự validate request/response. Client cần cấu hình độc lập, ví dụ `WebServiceTemplate` với marshaller và `ClientInterceptor` thích hợp. Cùng tên “interceptor” không tạo nên cùng lifecycle hoặc cùng hook.
+Suppose the server registers a `PayloadValidatingInterceptor` in `WsConfigurer`. That **does not mean** a SOAP client in the same application automatically validates its requests/responses. The client needs independent configuration, such as a `WebServiceTemplate` with an appropriate marshaller and `ClientInterceptor`. Sharing the word "interceptor" does not create a shared lifecycle or hook.
 
-## 9. Nhiều WsConfigurer và nhu cầu cấu hình nâng cao
+## 9. Multiple WsConfigurers and advanced configuration needs
 
-Spring-WS cho phép có nhiều bean `WsConfigurer` nhằm chia nhỏ cấu hình. Tuy nhiên, có các giới hạn thiết kế nên chủ động quản lý.
+Spring-WS allows multiple `WsConfigurer` beans to split configuration. However, there are design limits you should manage intentionally.
 
-### 9.1. Dùng nhiều bean không có nghĩa tự động bảo đảm thứ tự mong muốn
+### 9.1. Using multiple beans does not guarantee desired ordering
 
-Ví dụ một dự án có:
+Suppose a project has:
 
 ```text
-SoapInfrastructureConfiguration   → @EnableWs (chỉ một nơi)
+SoapInfrastructureConfiguration   → @EnableWs (only one place)
 SchemaValidationConfigurer        → implements WsConfigurer
 SecurityConfigurer                → implements WsConfigurer
 TracingConfigurer                 → implements WsConfigurer
 ```
 
-Spring context phát hiện những configurer tương ứng và gọi callback của chúng. Tuy nhiên, với chính sách cần thứ tự cụ thể — như security trước một bước xử lý payload — không nên dựa vào tên class, tên file hay thứ tự component scan. **Khi thứ tự là yêu cầu nghiệp vụ/bảo mật, tập trung việc đăng ký interceptor vào một callback có thứ tự tường minh**, hoặc xác minh chắc chắn cơ chế ordering của phiên bản/thành phần cụ thể rồi khóa bằng test.
+The Spring context discovers the configurers and invokes their callbacks. However, for policies requiring strict order—such as security before payload processing—do not rely on class names, filenames, or component-scan order. **When order is a business/security requirement, centralize interceptor registration in one callback with explicit ordering**, or verify the exact ordering mechanism of your specific version/component and lock it down with tests.
 
-### 9.2. Phân biệt thay đổi hạ tầng và thay đổi hợp đồng
+### 9.2. Distinguishing infrastructure changes from contract changes
 
-| Yêu cầu | Thay đổi ở đâu? |
+| Requirement | Where to change? |
 | --- | --- |
-| Thêm một bước tracing cho mọi endpoint SOAP | `WsConfigurer.addInterceptors`. |
-| Endpoint có một annotation tham số tùy chỉnh | `addArgumentResolvers`. |
-| Endpoint trả một loại Java mà handler hiện có không nhận | `addReturnValueHandlers`, khi thật sự cần. |
-| Đổi URI `/ws/*` hoặc cấu hình servlet | `MessageDispatcherServlet` / servlet registration. |
-| Công bố thêm operation `CancelOrder` | XSD/WSDL + endpoint `@PayloadRoot` / mapping. |
-| Đổi namespace SOAP payload hoặc field XML | XSD/WSDL và JAXB mapping; có thể là breaking change. |
-| Chọn SOAP 1.1 hoặc SOAP 1.2 | SOAP message factory, binding/transport và chính sách tương ứng. |
-| Thay chứng chỉ hoặc bật mTLS | Transport/container/gateway/security config. |
-| Thêm trường JPA trong bảng đơn hàng | Domain/persistence + mapper; không tự sửa SOAP contract. |
+| Add a tracing step for all SOAP endpoints | `WsConfigurer.addInterceptors`. |
+| Endpoint needs a custom parameter annotation | `addArgumentResolvers`. |
+| Endpoint returns a Java type existing handlers do not support | `addReturnValueHandlers`, when genuinely needed. |
+| Change `/ws/*` URI or servlet configuration | `MessageDispatcherServlet` / servlet registration. |
+| Publish an additional `CancelOrder` operation | XSD/WSDL + endpoint `@PayloadRoot` / mapping. |
+| Change SOAP payload namespace or XML fields | XSD/WSDL and JAXB mapping; potentially a breaking change. |
+| Choose SOAP 1.1 or SOAP 1.2 | SOAP message factory, binding/transport, and corresponding policy. |
+| Rotate certificates or enable mTLS | Transport/container/gateway/security config. |
+| Add a JPA column to the orders table | Domain/persistence + mapper; do not automatically alter the SOAP contract. |
 
-Nếu thấy một thay đổi cần sửa cả `WsConfigurer`, WSDL, schema và SOAP client, hãy xác định đâu là **lý do thật** của từng thay đổi. Không dùng interceptor tùy ý để che sự không khớp QName giữa request và hợp đồng.
+If a change appears to require modifying `WsConfigurer`, WSDL, schema, and the SOAP client all at once, identify the **true root reason** for each change. Do not use arbitrary interceptors to mask a QName mismatch between requests and the contract.
 
-### 9.3. Khi nào cần WsConfigurationSupport?
+### 9.3. When is WsConfigurationSupport needed?
 
-`WsConfigurer` cố ý cung cấp **ba điểm mở rộng chính**, không cho phép điều chỉnh mọi chi tiết bean hạ tầng. Nếu cần kiểm soát sâu hơn default endpoint mapping, adapter hoặc exception resolver, Spring-WS có `WsConfigurationSupport` và những class cấu hình liên quan.
+`WsConfigurer` intentionally provides **three main extension points**, rather than exposing every detail of infrastructure beans. If you need deeper control over default endpoint mappings, adapters, or exception resolvers, Spring-WS offers `WsConfigurationSupport` and related configuration classes.
 
-Một hướng nâng cao — **chọn thay thế cơ chế `@EnableWs`**, không đặt đồng thời một cấu hình import mặc định khác — có dạng:
+An advanced approach—**chosen as an alternative to `@EnableWs`**, never placed alongside another default enabling import—looks like:
 
 ```java
 import java.util.List;
@@ -730,34 +730,34 @@ public class AdvancedWsConfiguration extends WsConfigurationSupport {
     }
 
     private EndpointInterceptor customEndpointInterceptor() {
-        // Trả về interceptor được cấu hình đúng, ví dụ từ một bean.
-        throw new UnsupportedOperationException("Ví dụ ý tưởng");
+        // Return a properly configured interceptor, e.g., from a bean.
+        throw new UnsupportedOperationException("Conceptual example");
     }
 }
 ```
 
-Đây là **khung minh họa**, cố ý không phải cấu hình chạy được: cần thay `customEndpointInterceptor()` bằng bean thực tế, quản lý vòng đời và các thành phần khác. Điểm đáng chú ý là **không gắn `@EnableWs` trên class này** khi đang chủ động kế thừa cấu hình nền. Cách làm nâng cao đòi hỏi đọc và kiểm tra API đúng phiên bản; nó thường không cần thiết nếu chỉ thêm validation hoặc tracing.
+This is an **illustrative skeleton**, intentionally not runnable configuration: `customEndpointInterceptor()` must be replaced by a real bean, managing lifecycle and other components. Notably, **do not put `@EnableWs` on this class** when directly extending the base configuration class. This advanced approach requires reading and verifying the exact version's API; it is rarely needed if you are only adding validation or tracing.
 
-> Với những nhu cầu thường gặp, ưu tiên `@EnableWs` + `WsConfigurer` thay vì sao chép/override toàn bộ bean hạ tầng. Việc tùy biến sâu không có kiểm thử rất dễ làm mất endpoint mapping mặc định hoặc làm sai thứ tự xử lý.
+> For typical needs, prefer `@EnableWs` + `WsConfigurer` over copying/overriding all infrastructure beans. Deep customization without tests can easily break default endpoint mappings or disrupt processing order.
 
-## 10. Kiểm thử cấu hình WsConfigurer
+## 10. Testing WsConfigurer configurations
 
-Một callback có thể được gọi đúng về mặt Java nhưng vẫn không được áp dụng vào SOAP request thực. Bộ test nên phân biệt **unit test interceptor/resolver**, **integration test server** và **HTTP/deployment test**.
+A callback may be invoked properly in Java and still fail to apply to real SOAP requests. Your test suite should separate **interceptor/resolver unit tests**, **server integration tests**, and **HTTP/deployment tests**.
 
-### 10.1. Test chức năng của interceptor riêng
+### 10.1. Testing an individual interceptor's behavior
 
-Với `RequestTimingInterceptor`, unit test cần kiểm tra:
+For `RequestTimingInterceptor`, unit tests should verify:
 
-- `handleRequest` lưu property bắt đầu trong `MessageContext` và trả `true`.
-- `afterCompletion` không ném lỗi khi property vắng mặt.
-- Không dùng biến instance mutable làm state của một request.
-- Không log payload/token nhạy cảm.
+- `handleRequest` stores the start property in `MessageContext` and returns `true`.
+- `afterCompletion` does not throw when the property is absent.
+- No mutable instance field holds per-request state.
+- Sensitive payloads/tokens are not logged.
 
-Với interceptor kiểm tra dữ liệu hoặc policy, test cả hai nhánh **chấp nhận** và **từ chối**, xác nhận đúng SOAP Fault hoặc phản hồi theo hợp đồng — không chỉ kiểm tra biến boolean.
+For data-checking or policy interceptors, test both **accept** and **reject** branches, verifying the exact SOAP Fault or contract-compliant response—not just a boolean return value.
 
-### 10.2. Test endpoint với MockWebServiceClient
+### 10.2. Testing endpoints with MockWebServiceClient
 
-Spring-WS cung cấp `MockWebServiceClient` để gửi request vào hạ tầng `MessageDispatcher` của server trong test. Ví dụ logic test với ApplicationContext đã chứa cấu hình, interceptor và service mock:
+Spring-WS provides `MockWebServiceClient` to dispatch requests into the server's `MessageDispatcher` infrastructure in tests. Example test logic with an `ApplicationContext` containing configuration, interceptors, and a mocked service:
 
 ```java
 import org.springframework.context.ApplicationContext;
@@ -788,171 +788,171 @@ client.sendRequest(withPayload(request))
     .andExpect(payload(expected));
 ```
 
-Đây là **đoạn thân test**, chưa bao gồm class JUnit, khởi tạo `ApplicationContext` và mock service để tạo phản hồi mong đợi. Nó hữu ích để xác nhận mapping, adapter, resolver và interceptor hoạt động **trong context test**.
+This is a **test body snippet**, excluding the JUnit class, `ApplicationContext` setup, and service mocking needed to produce the expected response. It is useful for verifying that mappings, adapters, resolvers, and interceptors work **within the test context**.
 
-Thử thêm payload thiếu `orderId`:
+Try an additional payload missing `orderId`:
 
 ```xml
 <ord:GetOrderRequest xmlns:ord="https://example.com/orders/v1"/>
 ```
 
-Với `PayloadValidatingInterceptor` đã được đăng ký và XSD ở mục 4, request này phải bị xem là **không hợp lệ**. Test nên kiểm tra đã trả SOAP Fault phía gửi theo SOAP version/cấu hình, và **application service không được gọi**.
+With `PayloadValidatingInterceptor` registered and the XSD from section 4, this request must be treated as **invalid**. The test should verify a sender-side SOAP Fault is returned per the SOAP version/configuration, and **the application service is never invoked**.
 
-Các matcher `ResponseMatchers.clientOrSenderFault()`, `serverOrReceiverFault()` và `mustUnderstandFault()` có thể hỗ trợ việc kiểm tra loại SOAP Fault trong ngữ cảnh phù hợp. Nếu exception resolver hay security interceptor có policy riêng, kỳ vọng Fault phải theo hợp đồng của hệ thống.
+Matchers such as `ResponseMatchers.clientOrSenderFault()`, `serverOrReceiverFault()`, and `mustUnderstandFault()` can help assert the SOAP Fault type in the appropriate context. If an exception resolver or security interceptor has custom policies, Fault expectations must follow the system's contract.
 
-### 10.3. Test callback argument resolver
+### 10.3. Testing argument resolver callbacks
 
-Với `@RequestTraceId`:
+For `@RequestTraceId`:
 
-1. Gửi request để `TraceIdInitializer` thiết lập `trace.id`.
-2. Dùng endpoint test/mocking để xác minh tham số `@RequestTraceId String` đã được cung cấp.
-3. Xác nhận request thiếu property — nếu giả lập trực tiếp resolver — gây lỗi cấu hình đã dự đoán.
-4. Xác nhận resolver **không** tự nhận tham số `String` không có annotation.
-5. Thử lại khi nâng Spring-WS 4.0 → 4.1 để phát hiện thay đổi thứ tự resolver.
+1. Send a request so `TraceIdInitializer` populates `trace.id`.
+2. Use an endpoint test/mock to verify the `@RequestTraceId String` parameter was supplied.
+3. Confirm a request missing the property—when exercising the resolver directly—triggers the expected configuration error.
+4. Confirm the resolver does **not** bind unannotated `String` parameters.
+5. Re-test when upgrading Spring-WS 4.0 → 4.1 to catch resolver ordering changes.
 
-Nếu thêm custom return value handler, kiểm tra phần tử response đúng QName/XSD và bảo đảm các handler JAXB mặc định vẫn xử lý được những endpoint khác.
+If adding a custom return value handler, verify the response element has the right QName/XSD and ensure default JAXB handlers still process other endpoints.
 
-### 10.4. Test HTTP, WSDL và bảo mật bên ngoài MockWebServiceClient
+### 10.4. Testing HTTP, WSDL, and security outside MockWebServiceClient
 
-`MockWebServiceClient` hữu ích ở tầng dispatcher nhưng **không thay thế** kiểm tra đường đi HTTP thực tế:
+`MockWebServiceClient` is useful at the dispatcher layer, yet **does not replace** real HTTP path verification:
 
-- `GET /ws/orders.wsdl` có công bố WSDL đúng không? `soap:address` có đúng public host, scheme HTTPS và URL sau reverse proxy không?
-- `POST /ws` hoặc đường URL binding thực tế có nhận SOAP request đúng version, content type và SOAPAction theo hợp đồng không?
-- Chứng chỉ TLS/mTLS, truststore, reverse proxy và forwarded headers có hoạt động không?
-- Một request thiếu hoặc sai token/chữ ký WS-Security có bị từ chối không?
-- Header `mustUnderstand` không được xử lý có tạo Fault tương ứng không?
-- Lỗi schema, lỗi nghiệp vụ và lỗi server có được trả về đúng code/reason/detail theo phiên bản SOAP không?
-- Thông tin nhạy cảm có bị ghi vào application log, access log, tracing hoặc metric label không?
+- Does `GET /ws/orders.wsdl` publish the right WSDL? Does `soap:address` have the right public host, HTTPS scheme, and URL behind the reverse proxy?
+- Does `POST /ws` or the actual binding URL accept SOAP requests with the right version, content type, and SOAPAction per the contract?
+- Do TLS/mTLS certificates, truststores, reverse proxies, and forwarded headers work?
+- Is a request missing or carrying an invalid WS-Security token/signature rejected?
+- Does an unhandled `mustUnderstand` header produce the corresponding Fault?
+- Are schema errors, business errors, and server errors returned with the right code/reason/detail for the SOAP version?
+- Is sensitive data ever written to application logs, access logs, traces, or metric labels?
 
-### 10.5. Ma trận kiểm thử thay đổi cấu hình
+### 10.5. Configuration change test matrix
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 | --- | --- |
-| Không đăng ký `PayloadValidatingInterceptor` | Test phát hiện sự thiếu validation, không tạo cảm giác an toàn giả. |
-| Đăng ký đúng interceptor | Request sai XSD bị từ chối trước khi vào nghiệp vụ. |
-| Resolver tùy chỉnh được thêm | Endpoint dùng annotation đặc biệt nhận đúng dữ liệu; tham số mặc định vẫn chạy. |
-| Handler tùy chỉnh được thêm | Kiểu trả về mới hoạt động; JAXB response cũ vẫn hợp lệ. |
-| Hai interceptor có phụ thuộc thứ tự | Hành vi xử lý và Fault ổn định khi chạy song song/có lỗi. |
-| Thay đổi namespace `GetOrderRequest` | Mapping/contract test phát hiện sai QName. |
-| Nâng Spring-WS 4.0 → 4.1 | Không mất built-in resolvers/handlers do vô tình xóa danh sách. |
-| Nâng thư viện JAXB/Jakarta | Payload Java ↔ XML không thay QName, prefix không bị dùng như danh tính. |
-| Triển khai sau reverse proxy | WSDL công bố đúng địa chỉ công khai và transport security hoạt động. |
+| `PayloadValidatingInterceptor` not registered | Test catches the missing validation rather than giving false confidence. |
+| Interceptor registered properly | XSD-invalid request is rejected before reaching business logic. |
+| Custom resolver added | Endpoint with custom annotation receives right data; default parameters still work. |
+| Custom handler added | New return type works; existing JAXB responses remain valid. |
+| Two order-dependent interceptors | Processing and Fault behavior remain stable on success and error paths. |
+| `GetOrderRequest` namespace changed | Mapping/contract test detects QName mismatch. |
+| Upgrade Spring-WS 4.0 → 4.1 | Built-in resolvers/handlers are not lost due to accidental list clearing. |
+| Upgrade JAXB/Jakarta libraries | Java ↔ XML payload QNames do not change, and prefixes are not treated as identity. |
+| Deploy behind reverse proxy | WSDL publishes the right public address and transport security works. |
 
-## 11. Lỗi thường gặp khi tùy chỉnh WsConfigurer
+## 11. Common errors when customizing WsConfigurer
 
-| Dấu hiệu | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to fix |
 | --- | --- | --- |
-| Callback `addInterceptors` không chạy | Thiếu `@EnableWs`, configurer không phải Spring bean hoặc không ở context được quét. | Kiểm tra có đúng một cấu hình `@EnableWs` và bean `WsConfigurer` được phát hiện. |
-| Interceptor bean tồn tại nhưng request vẫn đi thẳng endpoint | Chưa thêm bean vào list trong `addInterceptors` hoặc đang dùng endpoint mapping/config khác. | Kiểm tra callback, mapping và invocation chain trong test. |
-| Servlet không nhận SOAP request | Chưa đăng ký `MessageDispatcherServlet` hoặc URL mapping khác nơi client gọi. | Kiểm tra `ServletRegistrationBean`, servlet path, reverse proxy, HTTP POST. |
-| `GET /ws/orders.wsdl` trả lỗi | Sai bean WSDL name, servlet mapping hoặc schema/resource không có. | Kiểm tra `DefaultWsdl11Definition`, `orders.xsd` và URL publish. |
-| `No endpoint mapping found` | QName Body không trùng `@PayloadRoot` hoặc endpoint không được tạo bean. | Kiểm tra namespace URI/localName, `@Endpoint` và component scanning. |
-| Request sai XSD vẫn vào endpoint | `PayloadValidatingInterceptor` chưa được gắn vào chain hoặc thiếu schema đúng. | Kiểm tra bean, `addInterceptors`, `setXsdSchema` và test invalid request. |
-| SOAP Fault `MustUnderstand` | Có Header bắt buộc nhưng nút không hiểu/xử lý đúng. | Cấu hình SOAP/WS-Security Header processing và kiểm tra vai trò, policy. |
-| Lỗi thiếu `MethodArgumentResolver` cho kiểu custom | Chưa đăng ký resolver hoặc `supportsParameter` không nhận đúng annotation/type. | Kiểm tra callback và chữ ký phương thức endpoint. |
-| `@RequestPayload` đột ngột không hoạt động sau nâng cấp | Custom config đã `clear()` list có cả built-in resolvers ở 4.1+. | Không xóa mặc định; chỉ thêm resolver với phạm vi `supportsParameter` hẹp. |
-| Return handler khác bắt nhầm kiểu | `supportsReturnType` quá rộng hoặc thứ tự ưu tiên không đúng. | Thu hẹp điều kiện, kiểm tra thứ tự và giữ handler mặc định. |
-| Ứng dụng lỗi circular dependency lúc startup | `@Configuration` inject vào constructor một bean tự định nghĩa bằng `@Bean` trong cùng cấu hình. | Tách configurer khỏi class cung cấp bean hoặc tổ chức dependency không vòng. |
-| Cấu hình security hoạt động ở client nhưng không ở server | Đang dùng `ClientInterceptor` thay vì `EndpointInterceptor` hoặc ngược lại. | Xác định đúng phía và bean tương ứng. |
-| WSDL có `soap:address` sai sau proxy | Chưa cấu hình transform WSDL và forwarded headers/public scheme đúng. | Kiểm tra công bố WSDL qua URL bên ngoài và chính sách tin proxy. |
-| SOAP client lỗi JAXB nhưng interceptor không thấy | Lỗi parse, marshalling/transport xảy ra trước hoặc ngoài chuỗi endpoint interceptor. | Phân lớp log, schema, JAXB, transport và kiểm thử riêng từng tầng. |
+| `addInterceptors` callback does not run | Missing `@EnableWs`, configurer is not a Spring bean, or outside scanned context. | Verify there is exactly one `@EnableWs` config and the `WsConfigurer` bean is discovered. |
+| Interceptor bean exists, yet requests go straight to endpoint | Bean not added to list in `addInterceptors`, or a different endpoint mapping/config is active. | Check callback, mappings, and invocation chain in tests. |
+| Servlet does not receive SOAP requests | `MessageDispatcherServlet` not registered, or URL mapping differs from where clients call. | Check `ServletRegistrationBean`, servlet path, reverse proxy, HTTP POST. |
+| `GET /ws/orders.wsdl` returns error | Wrong WSDL bean name, servlet mapping, or missing schema/resource. | Check `DefaultWsdl11Definition`, `orders.xsd`, and published URL. |
+| `No endpoint mapping found` | Body QName does not match `@PayloadRoot`, or endpoint bean was not created. | Check namespace URI/localName, `@Endpoint`, and component scanning. |
+| XSD-invalid request still enters endpoint | `PayloadValidatingInterceptor` not attached to chain or missing right schema. | Check bean, `addInterceptors`, `setXsdSchema`, and test invalid requests. |
+| SOAP Fault `MustUnderstand` | Mandatory Header present but node does not understand/process it properly. | Configure SOAP/WS-Security Header processing and check roles and policies. |
+| Missing `MethodArgumentResolver` error for custom type | Resolver not registered, or `supportsParameter` does not match annotation/type. | Check callback and endpoint method signature. |
+| `@RequestPayload` suddenly stops working after upgrade | Custom config called `clear()` on a list containing built-in resolvers in 4.1+. | Do not clear defaults; only add resolvers with narrow `supportsParameter`. |
+| Wrong return handler intercepts type | `supportsReturnType` is too broad or precedence order is wrong. | Narrow the condition, check ordering, and preserve default handlers. |
+| Circular dependency error at startup | `@Configuration` constructor-injects a bean defined via `@Bean` in the same class. | Separate the configurer from the bean-providing class or break the cycle. |
+| Security config works on client but not server | Using `ClientInterceptor` instead of `EndpointInterceptor` or vice versa. | Identify the right side and corresponding bean. |
+| WSDL has wrong `soap:address` behind proxy | WSDL transform and forwarded headers/public scheme not configured properly. | Test WSDL publication via external URL and proxy trust policy. |
+| SOAP client JAXB error never seen by interceptor | Parse, marshalling, or transport error occurs before or outside the endpoint interceptor chain. | Separate logs, schema, JAXB, and transport, and test each layer independently. |
 
-### 11.1. Luồng chẩn đoán theo loại lỗi
+### 11.1. Error-type diagnostic flow
 
 ```mermaid
 flowchart TD
-    A["SOAP request thất bại"] --> B{"Request tới đúng HTTP URL?"}
-    B -->|Không| C["Kiểm tra servlet mapping / proxy / TLS"]
-    B -->|Có| D{"SOAP Body có QName đúng?"}
-    D -->|Không| E["Kiểm tra XML namespace và @PayloadRoot"]
-    D -->|Có| F{"EndpointInterceptor chạy?"}
-    F -->|Không| G["Kiểm tra @EnableWs, bean WsConfigurer, mapping"]
-    F -->|Có| H{"Validation/security tạo Fault?"}
-    H -->|Có| I["Kiểm tra XSD, Header, chữ ký, quyền và Fault"]
-    H -->|Không| J{"Resolver/handler nhận đúng kiểu?"}
-    J -->|Không| K["Kiểm tra supportsParameter / supportsReturnType"]
-    J -->|Có| L["Kiểm tra application service và XML response"]
+    A["SOAP request failed"] --> B{"Did request reach right HTTP URL?"}
+    B -->|No| C["Check servlet mapping / proxy / TLS"]
+    B -->|Yes| D{"Does SOAP Body have right QName?"}
+    D -->|No| E["Check XML namespace and @PayloadRoot"]
+    D -->|Yes| F{"Did EndpointInterceptor run?"}
+    F -->|No| G["Check @EnableWs, WsConfigurer bean, mapping"]
+    F -->|Yes| H{"Did validation/security produce Fault?"}
+    H -->|Yes| I["Check XSD, Header, signature, auth, and Fault"]
+    H -->|No| J{"Did resolver/handler match right types?"}
+    J -->|No| K["Check supportsParameter / supportsReturnType"]
+    J -->|Yes| L["Check application service and XML response"]
 ```
 
-Một request có thể thất bại **trước khi vào interceptor** vì lỗi parser, SOAP version, TLS hoặc servlet mapping; không nên kết luận interceptor lỗi chỉ vì không thấy log callback.
+A request can fail **before entering interceptors** due to parser errors, SOAP version mismatches, TLS failures, or servlet mapping; do not conclude an interceptor is broken simply because its callback logs did not appear.
 
-## 12. Bài tập thực hành: thay đổi chính sách trên server
+## 12. Hands-on exercise: changing server policies
 
-**Bối cảnh:** Dịch vụ `GetOrder` đang xử lý yêu cầu hợp lệ nhưng đôi khi nhận request thiếu `orderId`, thiếu mã truy vết hoặc bị gửi với namespace sai. Bạn được giao bổ sung validation và tracing mà **không đổi XSD/WSDL**.
+**Context:** The `GetOrder` service handles valid requests, yet occasionally receives requests missing `orderId`, lacking a trace ID, or carrying the wrong namespace. You are tasked with adding validation and tracing **without changing the XSD/WSDL**.
 
-### Yêu cầu
+### Requirements
 
-1. Tạo `SoapInfrastructureConfiguration` với `@EnableWs`, `MessageDispatcherServlet` và `DefaultWsdl11Definition` như mục 4.
-2. Đưa `orders.xsd` vào classpath và đăng ký `PayloadValidatingInterceptor`.
-3. Tạo một `WsConfigurer` triển khai `addInterceptors` để gắn validation cùng một interceptor truy vết; thứ tự rõ ràng.
-4. Viết `@RequestTraceId` và `RequestTraceIdResolver`, truyền trace ID đến endpoint bằng tham số Java nhưng không thêm trường vào SOAP Body.
-5. Dùng `MockWebServiceClient` xác minh request hợp lệ trả `GetOrderResponse` đúng namespace.
-6. Gửi request thiếu `orderId`; bảo đảm nhận Fault và application service không chạy.
-7. Gửi request với namespace `.../orders/v2` trong khi endpoint còn `.../v1`; quan sát lỗi mapping và giải thích tại sao đổi `contextPath` JAXB không khắc phục.
-8. Kiểm tra sự khác nhau của callback resolver list nếu nâng Spring-WS từ 4.0 lên 4.1; không dùng `clear()` làm mất resolver mặc định.
-9. Sau cùng chạy kiểm tra HTTP/HTTPS, WSDL URL, SOAP Fault, log và policy bảo mật theo môi trường triển khai.
+1. Create `SoapInfrastructureConfiguration` with `@EnableWs`, `MessageDispatcherServlet`, and `DefaultWsdl11Definition` as in section 4.
+2. Put `orders.xsd` on the classpath and register `PayloadValidatingInterceptor`.
+3. Create a `WsConfigurer` implementing `addInterceptors` to attach validation and a tracing interceptor in explicit order.
+4. Write `@RequestTraceId` and `RequestTraceIdResolver` to pass the trace ID into the endpoint as a Java parameter without adding a field to the SOAP Body.
+5. Use `MockWebServiceClient` to verify valid requests return `GetOrderResponse` in the right namespace.
+6. Send a request missing `orderId`; ensure a Fault is returned and the application service does not run.
+7. Send a request with namespace `.../orders/v2` while the endpoint remains on `.../v1`; observe the mapping error and explain why changing JAXB's `contextPath` does not fix it.
+8. Check how the resolver callback list differs if upgrading Spring-WS from 4.0 to 4.1; do not call `clear()` and wipe default resolvers.
+9. Finally, run HTTP/HTTPS, WSDL URL, SOAP Fault, log, and security policy checks matching the deployment environment.
 
-### Tiêu chí đạt
+### Acceptance criteria
 
-Hợp đồng XML không thay đổi; server từ chối payload sai XSD, xác nhận interceptor/resolver chạy đúng; có đủ test cho response, Fault, QName và không làm mất tính năng mặc định. Việc nâng cấp framework không làm thay đổi wire format hoặc chính sách bảo mật mà không được xem xét.
+The XML contract is unchanged; the server rejects XSD-invalid payloads and confirms interceptors/resolvers execute properly; sufficient tests exist for responses, Faults, QNames, and preserving default behavior. Framework upgrades must not alter wire formats or security policies without review.
 
-## 13. Các nhầm lẫn phổ biến
+## 13. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “`WsConfigurer` là bắt buộc cho mọi `@Endpoint`.” | Nhiều SOAP server chỉ cần `@EnableWs` và endpoint mapping mặc định; `WsConfigurer` để tùy chỉnh khi cần. |
-| “Đăng ký interceptor là chỉ cần khai báo `@Bean`.” | Cần thêm vào chain thích hợp qua callback hoặc endpoint mapping tương ứng. |
-| “`@EnableWs` tự đăng ký HTTP servlet và WSDL theo mọi URL.” | Servlet mapping, bean schema/WSDL và URL deployment phải được cấu hình/kiểm thử. |
-| “`addInterceptors` chính là Spring MVC interceptor.” | Đây là `EndpointInterceptor` của Spring-WS server. |
-| “`EndpointInterceptor` là cùng kiểu với `ClientInterceptor`.” | Hai kiểu ở hai phía khác nhau và lifecycle không giống nhau. |
-| “`handleRequest` trả false sẽ tự tạo SOAP Fault hợp lệ.” | Interceptor/cơ chế khác phải thực sự tạo response/Fault phù hợp khi dừng xử lý. |
-| “Dùng `WsConfigurer` là đã bật WS-Security.” | Còn phải cấu hình WSS4J, token, chữ ký, chứng chỉ và policy xác thực/ủy quyền. |
-| “`PayloadValidatingInterceptor` kiểm tra cả SOAP Header.” | Nó chủ yếu kiểm tra XML payload; Header có xử lý giao thức/security riêng. |
-| “Thêm `MethodArgumentResolver` là thay thế tất cả resolver mặc định.” | Callback dành cho việc bổ sung; từ 4.1 list có thể chứa cả defaults. |
-| “`WsConfigurerAdapter` luôn là lựa chọn mới nhất.” | 4.1 đã deprecated adapter; dùng trực tiếp `WsConfigurer` khi tương thích. |
-| “Có thể có bao nhiêu `@EnableWs` cũng được.” | Tài liệu API hướng dẫn chỉ một cấu hình kích hoạt, dù nhiều bean `WsConfigurer` được phép. |
-| “Đổi tên Java endpoint sẽ đổi SOAP operation.” | SOAP dispatch chủ yếu dựa trên QName payload hoặc mapping được khai báo, không phải tên phương thức Java. |
+| "`WsConfigurer` is mandatory for every `@Endpoint`." | Many SOAP servers only need `@EnableWs` and default endpoint mappings; `WsConfigurer` is for customization when needed. |
+| "Registering an interceptor only requires declaring `@Bean`." | It must be added to the appropriate chain via the callback or corresponding endpoint mapping. |
+| "`@EnableWs` automatically registers the HTTP servlet and WSDL at every URL." | Servlet mapping, schema/WSDL beans, and deployment URLs must be configured and tested. |
+| "`addInterceptors` is the same as Spring MVC interceptors." | These are Spring-WS server `EndpointInterceptor` instances. |
+| "`EndpointInterceptor` is the same type as `ClientInterceptor`." | They belong to opposite sides and have different lifecycles. |
+| "Returning `false` from `handleRequest` automatically creates a valid SOAP Fault." | The interceptor or another mechanism must explicitly build the appropriate response/Fault when halting processing. |
+| "Using `WsConfigurer` means WS-Security is enabled." | You still must configure WSS4J, tokens, signatures, certificates, and authentication/authorization policies. |
+| "`PayloadValidatingInterceptor` validates SOAP Headers too." | It primarily validates the XML payload; Headers have separate protocol/security handling. |
+| "Adding a `MethodArgumentResolver` replaces all default resolvers." | The callback is for adding resolvers; from 4.1 onward the list may already include defaults. |
+| "`WsConfigurerAdapter` is always the newest choice." | 4.1 deprecated the adapter; implement `WsConfigurer` directly when compatible. |
+| "You can put `@EnableWs` in as many places as you want." | API docs guide toward a single enabling configuration, though multiple `WsConfigurer` beans are allowed. |
+| "Renaming the Java endpoint method changes the SOAP operation." | SOAP dispatch primarily relies on payload QName or declared mappings, not Java method names. |
 
-## 14. Checklist trước khi phát hành
+## 14. Pre-release checklist
 
-- [ ] Cả XSD/WSDL và bộ mã JAXB được quản trị theo hướng **contract-first**.
-- [ ] Ứng dụng chỉ có **một vị trí `@EnableWs`** và những bean `WsConfigurer` được phát hiện đúng context.
-- [ ] `MessageDispatcherServlet` có mapping đúng URL; WSDL/XSD được công bố đúng địa chỉ public.
-- [ ] `@PayloadRoot` khớp QName của phần tử gốc trong SOAP Body.
-- [ ] `EndpointInterceptor` được đăng ký tường minh, có thứ tự và chính sách Fault rõ ràng.
-- [ ] Schema validation dùng đúng phiên bản XSD; test request sai không lọt vào nghiệp vụ.
-- [ ] Bảo mật WS-Security được **cấu hình và xác minh thật**, không chỉ tồn tại bean interceptor.
-- [ ] TLS, chứng chỉ/mTLS, reverse proxy và trusted forwarded headers được kiểm tra riêng.
-- [ ] Resolver tùy chỉnh có `supportsParameter` hẹp; return handler không ghi đè kiểu XML mặc định ngoài ý muốn.
-- [ ] Không xóa built-in resolver/handler khi nâng Spring-WS 4.0 → 4.1.
-- [ ] Các endpoint là bean thread-safe; state per-request nằm trong `MessageContext` hoặc abstraction phù hợp.
-- [ ] SOAP Fault đúng phiên bản, không tiết lộ stack trace, token hoặc dữ liệu nội bộ.
-- [ ] Có unit tests cho interceptor/resolver, server tests bằng `MockWebServiceClient` và HTTP/security tests thực tế.
-- [ ] Các client đối tác dùng WSDL/XSD cũ vẫn được thử tương thích khi cập nhật cấu hình server.
+- [ ] Both XSD/WSDL and JAXB code generation are managed under a **contract-first** workflow.
+- [ ] The application has **exactly one `@EnableWs` location**, and `WsConfigurer` beans are discovered in the right context.
+- [ ] `MessageDispatcherServlet` has the right URL mapping; WSDL/XSD are published at the right public addresses.
+- [ ] `@PayloadRoot` matches the QName of the root element in the SOAP Body.
+- [ ] `EndpointInterceptor` instances are explicitly registered with clear ordering and Fault policies.
+- [ ] Schema validation uses the right XSD version; invalid requests are tested so they never reach business logic.
+- [ ] WS-Security is **genuinely configured and verified**, not merely present as an interceptor bean.
+- [ ] TLS, certificates/mTLS, reverse proxy, and trusted forwarded headers are verified separately.
+- [ ] Custom resolvers have narrow `supportsParameter`; return handlers do not unintentionally override default XML types.
+- [ ] Built-in resolvers/handlers are not cleared when upgrading Spring-WS 4.0 → 4.1.
+- [ ] Endpoints are thread-safe beans; per-request state lives in `MessageContext` or an appropriate abstraction.
+- [ ] SOAP Faults match the SOAP version and do not leak stack traces, tokens, or internal data.
+- [ ] Unit tests exist for interceptors/resolvers, server tests via `MockWebServiceClient`, and real HTTP/security tests.
+- [ ] Partner clients using older WSDLs/XSDs are tested for compatibility when updating server configuration.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-1. `@EnableWs` nhập hạ tầng gì, và `WsConfigurer` tác động vào những điểm mở rộng nào của hạ tầng đó?
-2. Ba callback chính của `WsConfigurer` có tên, tham số và trách nhiệm gì?
-3. Tại sao khai báo `PayloadValidatingInterceptor` bằng `@Bean` chưa đảm bảo nó được gọi với mọi SOAP request?
-4. Nếu một interceptor trả `false` trong `handleRequest`, những điều gì không được phép giả định về phản hồi cho SOAP client?
-5. Vì sao `@RequestTraceId String` cần `MethodArgumentResolver` nhưng `@RequestPayload GetOrderRequest` thường dùng cơ chế JAXB/payload được Spring-WS hỗ trợ?
-6. Vì sao `argumentResolvers.clear()` có thể gây lỗi đặc biệt sau khi nâng Spring-WS 4.0 lên 4.1?
-7. Khi nào nên dùng `MethodReturnValueHandler` thay vì đơn giản trả JAXB DTO từ endpoint?
-8. `WsConfigurer` có tự công bố WSDL tại `/ws/orders.wsdl` hoặc bật TLS/mTLS không?
-9. Tại sao test với `MockWebServiceClient` chưa đủ chứng minh WSDL public URL và chứng chỉ HTTPS hoạt động?
-10. Một SOAP request chứa `GetOrderRequest` đúng local name nhưng sai namespace: cần sửa `@PayloadRoot`, XSD, client hay tất cả? Hãy phân tích dựa trên hợp đồng đã công bố.
-11. Tại sao state như thời điểm bắt đầu xử lý không nên lưu trong field mutable của interceptor singleton?
-12. Nếu muốn thay đổi trực tiếp bean endpoint mapping mặc định mà `WsConfigurer` không hỗ trợ, cần cân nhắc phương án cấu hình nâng cao nào và rủi ro tương ứng?
+1. What infrastructure does `@EnableWs` import, and which extension points of that infrastructure does `WsConfigurer` affect?
+2. What are the names, parameters, and responsibilities of the three primary callbacks in `WsConfigurer`?
+3. Why does declaring `PayloadValidatingInterceptor` as a `@Bean` not guarantee it is invoked for every SOAP request?
+4. If an interceptor returns `false` in `handleRequest`, what must you NOT assume about the reply sent to the SOAP client?
+5. Why does `@RequestTraceId String` require a `MethodArgumentResolver` while `@RequestPayload GetOrderRequest` typically uses Spring-WS's built-in JAXB/payload mechanism?
+6. Why can `argumentResolvers.clear()` cause failures specifically after upgrading Spring-WS from 4.0 to 4.1?
+7. When should you use a `MethodReturnValueHandler` instead of simply returning a JAXB DTO from the endpoint?
+8. Does `WsConfigurer` publish the WSDL at `/ws/orders.wsdl` or enable TLS/mTLS on its own?
+9. Why is testing with `MockWebServiceClient` insufficient to prove the public WSDL URL and HTTPS certificates work?
+10. A SOAP request contains `GetOrderRequest` with the right local name but wrong namespace: should you fix `@PayloadRoot`, the XSD, the client, or all of them? Analyze based on the published contract.
+11. Why should per-request state like start time not be stored in a mutable field of a singleton interceptor?
+12. If you need to modify default endpoint mapping beans directly in ways `WsConfigurer` does not support, which advanced configuration option should you consider and what are the corresponding risks?
 
-## 16. Tham khảo API và cách đối chiếu phiên bản
+## 16. API references and version verification
 
 - Spring-WS `WsConfigurer` 4.0.x: [Javadoc interface](https://docs.spring.io/spring-ws/docs/4.0.x/api/org/springframework/ws/config/annotation/WsConfigurer.html).
 - Spring-WS `WsConfigurer` 4.1.x: [Javadoc interface](https://docs.spring.io/spring-ws/docs/4.1.1/api/org/springframework/ws/config/annotation/WsConfigurer.html).
-- `@EnableWs`: [Javadoc cấu hình](https://docs.spring.io/spring-ws/docs/4.0.x/api/org/springframework/ws/config/annotation/EnableWs.html).
-- `PayloadValidatingInterceptor`: [Javadoc server interceptor](https://www.springframework.org/spring-ws/docs/4.0.x/api/org/springframework/ws/soap/server/endpoint/interceptor/PayloadValidatingInterceptor.html).
-- `MockWebServiceClient`: [Javadoc kiểm thử server](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/test/server/MockWebServiceClient.html).
+- `@EnableWs`: [Configuration Javadoc](https://docs.spring.io/spring-ws/docs/4.0.x/api/org/springframework/ws/config/annotation/EnableWs.html).
+- `PayloadValidatingInterceptor`: [Server interceptor Javadoc](https://www.springframework.org/spring-ws/docs/4.0.x/api/org/springframework/ws/soap/server/endpoint/interceptor/PayloadValidatingInterceptor.html).
+- `MockWebServiceClient`: [Server testing Javadoc](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/test/server/MockWebServiceClient.html).
 
-Các đường dẫn tham khảo dùng để xác định **đúng phiên bản API**, không có nghĩa ứng dụng đang sử dụng phiên bản đó. Khi triển khai thực tế, nên đối chiếu dependency mà dự án đã khóa phiên bản và kiểm thử với đúng stack Java/Spring Boot/Spring-WS/JAXB được phân phối.
+These reference links identify **specific API versions** and do not imply your application runs those exact versions. In real implementations, verify the pinned dependency versions in your project and test against the exact Java/Spring Boot/Spring-WS/JAXB stack deployed.
 
-**Ghi nhớ:** `WsConfigurer` là cách **bổ sung hành vi vào hạ tầng SOAP server** được `@EnableWs` kích hoạt, qua ba callback `addInterceptors`, `addArgumentResolvers` và `addReturnValueHandlers`. Nó giúp tách schema validation, tracing và xử lý kiểu Java đặc biệt khỏi business endpoint, nhưng không thay thế quản trị XSD/WSDL, SOAP Fault, XML security, WS-Security, chứng chỉ, HTTP transport hay kiểm thử tương thích. Một cấu hình đúng phải được xác minh bằng **SOAP messages thực tế**, nhất là ở các nhánh lỗi và khi thay đổi phiên bản framework.
+**Key takeaway:** `WsConfigurer` is the way to **add behavior to the SOAP server infrastructure** activated by `@EnableWs` via the three callbacks `addInterceptors`, `addArgumentResolvers`, and `addReturnValueHandlers`. It keeps schema validation, tracing, and custom Java type handling separate from business endpoints, yet does not replace XSD/WSDL governance, SOAP Faults, XML security, WS-Security, certificates, HTTP transport, or compatibility testing. A correct configuration must be verified with **real SOAP messages**, especially on error paths and across framework upgrades.

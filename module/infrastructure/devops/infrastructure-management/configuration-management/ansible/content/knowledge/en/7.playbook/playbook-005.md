@@ -1,37 +1,37 @@
-# Truyền tham số bằng mapping và phân biệt keyword với tham số module
+# Passing Parameters as Mappings and Distinguishing Keywords from Module Parameters
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong playbook Ansible, một task thường gồm **module cần chạy**, **tham số module** và **keyword điều khiển cách Ansible chạy task**. Tất cả đều được viết bằng YAML nên rất dễ nhầm cấp thụt lề: cùng một tên khóa như `name` có thể mang ý nghĩa khác nhau tùy vị trí, còn `when` hoặc `become` sẽ không có tác dụng đúng nếu đặt vào mapping tham số module.
+In an Ansible playbook, a task typically consists of **the module to run**, **module parameters**, and **keywords controlling how Ansible executes the task**. Because all of them are written in YAML, it is easy to mix up indentation levels: the same key name like `name` can mean different things depending on position, while `when` or `become` will not behave properly if placed inside the module parameter mapping.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Viết tham số module theo kiểu **YAML mapping** rõ ràng, dễ kiểm tra và dễ đưa biến Jinja2 vào.
-2. Phân biệt **play keyword**, **task keyword**, **tên module** và **tham số riêng của module** thông qua cấp cấu trúc.
-3. Hiểu `args:` là **task keyword** chứa một mapping tham số module, và biết khi nào nên dùng cách này.
-4. Nhận diện lỗi cấu trúc thường gặp liên quan đến `name`, `state`, `path`, `loop`, `when`, `become`, `register` và `vars`.
-5. Kiểm tra playbook bằng `--syntax-check`, `--list-tasks` và bài lab trên `localhost` trước khi áp dụng cho nhiều máy.
+1. Write module parameters as clear **YAML mappings** that are easy to inspect and populate with Jinja2 variables.
+2. Distinguish **play keywords**, **task keywords**, **module names**, and **module-specific parameters** by structural level.
+3. Understand that `args:` is a **task keyword** containing a mapping of module parameters, and know when to use it.
+4. Recognize common structural errors involving `name`, `state`, `path`, `loop`, `when`, `become`, `register`, and `vars`.
+5. Validate playbooks using `--syntax-check`, `--list-tasks`, and a `localhost` lab before applying them to multiple hosts.
 
-Nội dung này thuộc chương **Playbook** của module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE**. Nắm đúng cấu trúc task giúp kết hợp inventory, connection, biến Jinja2, roles/collections, Ansible Vault và các bước kiểm tra thay đổi một cách nhất quán.
+This material belongs to the **Playbook** chapter of the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE** module. Mastering task structure helps combine inventory, connections, Jinja2 variables, roles/collections, Ansible Vault, and pre-change verification consistently.
 
-## 2. Một playbook có nhiều cấp mapping khác nhau
+## 2. A Playbook Has Multiple Mapping Levels
 
-YAML mapping là cấu trúc **`key: value`**. Một mapping có thể chứa mapping con, danh sách hoặc chuỗi. Playbook thường là danh sách các **play**, mỗi play có danh sách các **task**, và mỗi task gọi module/action plugin.
+A YAML mapping is a **`key: value`** structure. A mapping can hold nested mappings, lists, or strings. A playbook is usually a list of **plays**, each play has a list of **tasks**, and each task calls a module or action plugin.
 
-Ví dụ hoàn chỉnh, không thay đổi máy:
+Complete non-destructive example:
 
 ```yaml
 ---
-- name: Giải thích các cấp cấu trúc của playbook
+- name: Explain playbook structural levels
   hosts: localhost
   connection: local
   gather_facts: false
 
   vars:
-    greeting: "Xin chào từ Ansible"
+    greeting: "Hello from Ansible"
 
   tasks:
-    - name: Hiển thị thông điệp
+    - name: Display message
       ansible.builtin.debug:
         msg: "{{ greeting }}"
       when: greeting | length > 0
@@ -39,17 +39,17 @@ Ví dụ hoàn chỉnh, không thay đổi máy:
         - demo
 ```
 
-Đọc theo cấp:
+Reading by level:
 
-| Cấp | Khóa trong ví dụ | Vai trò |
+| Level | Keys in Example | Role |
 | --- | --- | --- |
-| **Play** | `name`, `hosts`, `connection`, `gather_facts`, `vars`, `tasks` | Quy định chơi trên tập host nào, kết nối và chạy những task nào |
-| **Task** | `name`, `ansible.builtin.debug`, `when`, `tags` | Mô tả một thao tác và điều kiện/đặc điểm của thao tác |
-| **Lệnh gọi module** | `ansible.builtin.debug:` | Chọn module `debug` thuộc collection `ansible.builtin` |
-| **Mapping tham số module** | `msg: "{{ greeting }}"` | Chỉ định dữ liệu mà module `debug` nhận |
-| **Danh sách** | `tasks: - ...`, `tags: - demo` | Tập phần tử có thứ tự; không phải mapping tham số module |
+| **Play** | `name`, `hosts`, `connection`, `gather_facts`, `vars`, `tasks` | Defines which hosts to target, how to connect, and which tasks to run |
+| **Task** | `name`, `ansible.builtin.debug`, `when`, `tags` | Describes an operation and its conditions/attributes |
+| **Module invocation** | `ansible.builtin.debug:` | Selects the `debug` module from the `ansible.builtin` collection |
+| **Module parameter mapping** | `msg: "{{ greeting }}"` | Specifies the data received by the `debug` module |
+| **List** | `tasks: - ...`, `tags: - demo` | Ordered sequence of items; not a module parameter mapping |
 
-Ở đây `msg` thuộc **module `debug`** vì được đặt **bên dưới** `ansible.builtin.debug:`. Ngược lại, `when` và `tags` là **task keywords** vì nằm **ngang cấp** `ansible.builtin.debug:`.
+Here, `msg` belongs to the **`debug` module** because it is nested **under** `ansible.builtin.debug:`. Conversely, `when` and `tags` are **task keywords** because they sit at the **same level** as `ansible.builtin.debug:`.
 
 ```text
 Play
@@ -57,23 +57,23 @@ Play
 ├── vars: {...}                        <- play keyword
 └── tasks:
     └── Task
-        ├── name: Hiển thị thông điệp    <- task keyword
+        ├── name: Display message       <- task keyword
         ├── ansible.builtin.debug:      <- module/action
-        │   └── msg: "{{ greeting }}"  <- tham số module
+        │   └── msg: "{{ greeting }}"  <- module parameter
         ├── when: ...                   <- task keyword
         └── tags: [demo]                <- task keyword
 ```
 
-**Nguyên tắc quan trọng:** Thụt lề YAML quyết định một khóa nằm ở **đối tượng nào**. Tên khóa giống nhau không đảm bảo ý nghĩa giống nhau. Hãy xác định đúng cấp trước khi tìm lỗi.
+**Core Principle:** YAML indentation determines **which object** a key belongs to. Identical key names do not guarantee identical meanings. Always identify the structural level before troubleshooting.
 
-## 3. Truyền tham số module bằng YAML mapping
+## 3. Passing Module Parameters as YAML Mappings
 
-Cách thường nên dùng là viết tên module với dấu `:`, xuống dòng và đặt **một tham số trên một khóa riêng**.
+The recommended style is to write the module name followed by `:`, start a new line, and put **one parameter per key**.
 
-Ví dụ tạo thư mục trên Linux:
+Example creating a directory on Linux:
 
 ```yaml
-- name: Tạo thư mục cấu hình ứng dụng
+- name: Create application configuration directory
   ansible.builtin.file:
     path: /opt/myapp/config
     state: directory
@@ -83,29 +83,29 @@ Ví dụ tạo thư mục trên Linux:
   become: true
 ```
 
-Đọc ví dụ:
+Reading the example:
 
-- `ansible.builtin.file` là tên module đầy đủ (FQCN).
-- `path`, `state`, `owner`, `group`, `mode` là **tham số mà `ansible.builtin.file` hỗ trợ**. Chúng tạo thành mapping nằm dưới tên module.
-- `become: true` là **task keyword** bật nâng quyền. Nó nằm ngang cấp với tên module, không nằm bên trong tham số `file`.
-- `name: Tạo thư mục cấu hình ứng dụng` ở cấp task là mô tả cho người vận hành, không phải đường dẫn.
+- `ansible.builtin.file` is the Fully Qualified Collection Name (FQCN).
+- `path`, `state`, `owner`, `group`, and `mode` are **parameters supported by `ansible.builtin.file`**. They form a mapping under the module name.
+- `become: true` is a **task keyword** enabling privilege escalation. It sits at the same level as the module name, not inside `file` parameters.
+- `name: Create application configuration directory` at the task level is an operator-facing description, not a path.
 
-Tài liệu của từng module quy định tên tham số, kiểu dữ liệu, giá trị hợp lệ, tham số bắt buộc và cách xử lý mặc định. Ví dụ với `ansible.builtin.file`, `path` là đường dẫn (có alias `dest` và `name`), còn `state: directory` yêu cầu một thư mục tồn tại. Các module khác có thể sử dụng `name` hoặc `state` với ý nghĩa hoàn toàn khác.
+Each module's documentation defines parameter names, data types, valid values, required parameters, and default behavior. For instance, in `ansible.builtin.file`, `path` is the filesystem path (with aliases `dest` and `name`), while `state: directory` requires a directory to exist. Other modules may use `name` or `state` with completely different meanings.
 
-### 3.1. Vì sao mapping dễ bảo trì?
+### 3.1. Why Are Mappings Easier to Maintain?
 
-Ví dụ cùng một task có thể viết dạng rút gọn `key=value`:
+The same task could be written using shorthand `key=value` syntax:
 
 ```yaml
-- name: Tạo thư mục theo cú pháp key=value
+- name: Create directory using key=value syntax
   ansible.builtin.file: path=/opt/myapp/config state=directory mode=0755
   become: true
 ```
 
-Với các giá trị đơn giản, lối viết rút gọn có thể hoạt động. Nhưng khi có biến, danh sách, đối tượng lồng nhau, dấu cách, chuỗi đa dòng hoặc kiểu boolean, mapping thường giúp kiểm tra dễ hơn:
+For simple values, shorthand syntax can work. However, once variables, lists, nested objects, spaces, multiline strings, or booleans are involved, mappings make inspection much easier:
 
 ```yaml
-- name: Ghi nội dung cấu hình nhiều dòng
+- name: Write multiline configuration content
   ansible.builtin.copy:
     dest: /tmp/myapp-example.ini
     content: |
@@ -115,14 +115,14 @@ Với các giá trị đơn giản, lối viết rút gọn có thể hoạt đ�
     mode: '0644'
 ```
 
-Mapping giúp tránh phải tự xử lý cách tách các cặp `key=value` trong một chuỗi; các kiểu dữ liệu được thể hiện bằng cú pháp YAML và công cụ lint cũng dễ phân tích.
+Mappings avoid manually parsing `key=value` pairs out of a single string; data types are expressed cleanly in YAML syntax and linters can analyze them reliably.
 
-**Không phải mọi module đều nhận cùng tham số.** Ví dụ `dest` là tham số chính của `ansible.builtin.copy`; `ansible.builtin.file` có thể dùng `path` (và chấp nhận `dest` như alias), còn module khác có tên hoàn toàn khác. Luôn kiểm tra tài liệu module thay vì dùng một “mapping chung” cho mọi task.
+**Not every module accepts the same parameters.** For instance, `dest` is a primary parameter of `ansible.builtin.copy`; `ansible.builtin.file` uses `path` (and accepts `dest` as an alias), whereas other modules have entirely different parameter names. Always check module documentation instead of assuming a universal mapping across tasks.
 
-### 3.2. Chú ý kiểu dữ liệu trong mapping
+### 3.2. Watch Data Types in Mappings
 
 ```yaml
-- name: Tạo thư mục và đặt mode rõ ràng
+- name: Create directory with explicit mode
   ansible.builtin.file:
     path: /tmp/example-settings
     state: directory
@@ -130,89 +130,89 @@ Mapping giúp tránh phải tự xử lý cách tách các cặp `key=value` tro
   become: false
 ```
 
-| Cú pháp | Ý nghĩa | Khuyến nghị |
+| Syntax | Meaning | Recommendation |
 | --- | --- | --- |
-| `mode: '0750'` | Chuỗi biểu diễn quyền Unix | **Đặt trong nháy** để giữ chính xác tiền tố 0 và tránh parse số ngoài ý muốn |
-| `become: false` | Giá trị boolean của task keyword | Viết `true`/`false` rõ ràng |
-| `state: directory` | Chuỗi giá trị thuộc tập lựa chọn của module `file` | Tra tài liệu module để biết các lựa chọn hợp lệ |
-| `path: "{{ base_path }}/config"` | Chuỗi sau khi Jinja2 render biến | Trích dẫn toàn giá trị khi bắt đầu bằng `{{ ... }}` |
-| `vars: { base_path: /tmp/myapp }` | Mapping biến của play hoặc task | Biến là dữ liệu, không phải tham số module |
-| `tags: [setup, config]` | Danh sách nhãn của task | Đặt ngang cấp module |
+| `mode: '0750'` | String representing Unix permissions | **Quote it** to preserve leading zeros and prevent unintended numeric parsing |
+| `become: false` | Boolean value of a task keyword | Write `true`/`false` explicitly |
+| `state: directory` | String choice supported by `file` module | Check module docs for valid choices |
+| `path: "{{ base_path }}/config"` | String after Jinja2 variable rendering | Quote the entire value when starting with `{{ ... }}` |
+| `vars: { base_path: /tmp/myapp }` | Variable mapping on a play or task | Variables are data, not module parameters |
+| `tags: [setup, config]` | List of task tags | Placed at the same level as the module |
 
-YAML có thể diễn giải giá trị không trích dẫn thành số, boolean hoặc null theo quy tắc parser. Việc dùng `mode` dạng chuỗi là đặc biệt quan trọng để tránh nhầm quyền Unix. Khi dùng Jinja2 làm đầu giá trị, viết `path: "{{ base_path }}/config"`; không viết `path: {{ base_path }}/config` vì cú pháp này không phải YAML hợp lệ.
+YAML can interpret unquoted values as numbers, booleans, or null according to parser rules. Writing `mode` as a string is especially important to avoid misinterpreting Unix permissions. When a value begins with Jinja2, write `path: "{{ base_path }}/config"`, never `path: {{ base_path }}/config`, which is invalid YAML.
 
-## 4. Phân biệt keyword với tham số module
+## 4. Distinguishing Keywords from Module Parameters
 
-Một **keyword** là khóa mà **engine Ansible** xử lý ở một cấp đối tượng cụ thể (play, block hoặc task). Một **tham số module** là dữ liệu truyền cho module/action plugin để module thực hiện công việc.
+A **keyword** is a key processed by the **Ansible engine** at a specific object level (play, block, or task). A **module parameter** is data passed to a module/action plugin so the module can perform its work.
 
-| Khóa | Đặt ở cấp nào? | Tác dụng | Ví dụ |
+| Key | Where Placed? | Purpose | Example |
 | --- | --- | --- | --- |
-| `hosts` | Play | Chọn host pattern trong inventory | `hosts: web` |
-| `gather_facts` | Play | Quyết định thu thập facts ban đầu | `gather_facts: false` |
-| `vars` | Play/block/task | Khai báo biến cho ngữ cảnh tương ứng | `vars: { app_port: 8080 }` |
-| `name` | Play/task; **cũng có thể là tham số module** | Ở cấp task: mô tả; trong module: phụ thuộc module | `ansible.builtin.user: { name: deploy }` |
-| `ansible.builtin.file` | Task, tên module | Chọn module cần chạy | `ansible.builtin.file:` |
-| `path`, `mode`, `state` | Bên trong mapping `file` | Chỉ định đường dẫn, quyền và trạng thái cần đạt | `state: directory` |
-| `dest`, `content` | Bên trong mapping `copy` | Đích và nội dung copy | `dest: /tmp/app.ini` |
-| `msg` | Bên trong mapping `debug` | Thông điệp đầu ra | `msg: "done"` |
-| `when` | Task/block hoặc phạm vi phù hợp | Kiểm tra điều kiện chạy, **không đặt bên trong module** | `when: enable_config` |
-| `loop` | Task | Lặp task qua danh sách | `loop: "{{ dirs }}"` |
-| `register` | Task | Lưu kết quả thực thi task vào biến | `register: task_result` |
-| `become`, `become_user` | Play/block/task | Điều khiển nâng quyền | `become: true` |
-| `tags` | Play/block/task hoặc phạm vi tương ứng | Gắn nhãn để chọn task khi chạy | `tags: [config]` |
-| `notify` | Task | Thông báo handler khi task báo thay đổi | `notify: Restart myapp` |
-| `delegate_to` | Task | Thực thi task thông qua host khác | `delegate_to: localhost` |
-| `environment` | Play/block/task | Thiết lập biến môi trường cho task/action liên quan | `environment: { HTTP_PROXY: ... }` |
-| `args` | **Task** | Mapping thứ cấp chứa **tham số module** | `args: { chdir: /tmp }` |
-| `module_defaults` | Play/block/task | Đặt giá trị mặc định cho tham số module tương ứng | `module_defaults: { ... }` |
+| `hosts` | Play | Selects host pattern from inventory | `hosts: web` |
+| `gather_facts` | Play | Controls initial fact gathering | `gather_facts: false` |
+| `vars` | Play/block/task | Declares variables for that context | `vars: { app_port: 8080 }` |
+| `name` | Play/task; **can also be a module parameter** | At task level: description; inside module: depends on module | `ansible.builtin.user: { name: deploy }` |
+| `ansible.builtin.file` | Task, module name | Chooses the module to run | `ansible.builtin.file:` |
+| `path`, `mode`, `state` | Inside `file` mapping | Specifies target path, permissions, and desired state | `state: directory` |
+| `dest`, `content` | Inside `copy` mapping | Destination and content to copy | `dest: /tmp/app.ini` |
+| `msg` | Inside `debug` mapping | Output message | `msg: "done"` |
+| `when` | Task/block or applicable scope | Checks execution condition; **do not put inside module** | `when: enable_config` |
+| `loop` | Task | Repeats task over a list | `loop: "{{ dirs }}"` |
+| `register` | Task | Stores task execution result in a variable | `register: task_result` |
+| `become`, `become_user` | Play/block/task | Controls privilege escalation | `become: true` |
+| `tags` | Play/block/task or applicable scope | Tags tasks for selective execution | `tags: [config]` |
+| `notify` | Task | Notifies a handler when task reports changed | `notify: Restart myapp` |
+| `delegate_to` | Task | Executes task via another host | `delegate_to: localhost` |
+| `environment` | Play/block/task | Sets environment variables for the task/action | `environment: { HTTP_PROXY: ... }` |
+| `args` | **Task** | Secondary mapping containing **module parameters** | `args: { chdir: /tmp }` |
+| `module_defaults` | Play/block/task | Sets default parameter values for matching modules | `module_defaults: { ... }` |
 
-Các khóa như `name` có thể **xuất hiện ở nhiều cấp** với ý nghĩa khác nhau. Phần cần ghi nhớ là **vị trí trong YAML** mới xác định nó thuộc loại nào.
+Keys such as `name` can **appear at multiple levels** with different meanings. The key rule to remember is that **position in YAML** determines what it belongs to.
 
-### 4.1. Cùng một từ `name`, hai ý nghĩa
+### 4.1. Same Word `name`, Two Meanings
 
 ```yaml
-- name: Tạo tài khoản vận hành
+- name: Create operator account
   ansible.builtin.user:
     name: deploy
     state: present
   become: true
 ```
 
-- `name` đầu tiên là **task keyword**: tiêu đề “Tạo tài khoản vận hành”.
-- `name` thứ hai là **tham số của module `ansible.builtin.user`**: tên tài khoản cần quản lý.
-- `state` trong `user` là trạng thái tài khoản, khác với `state: directory` trong `file`.
-- `become` là task keyword để cấp quyền thực thi phù hợp.
+- The first `name` is a **task keyword**: the title "Create operator account".
+- The second `name` is a **parameter of the `ansible.builtin.user` module**: the account name to manage.
+- `state` inside `user` refers to account state, unlike `state: directory` in `file`.
+- `become` is a task keyword granting appropriate execution privileges.
 
-**Lưu ý:** đây là ví dụ quản lý tài khoản Linux, có thể làm thay đổi hệ thống và cần quyền phù hợp. Bài lab `localhost` ở phần sau dùng các thao tác trong `/tmp` thay cho ví dụ này.
+**Note:** this is a Linux account management example that can modify the system and requires appropriate privileges. The `localhost` lab later in this lesson uses `/tmp` operations instead.
 
-### 4.2. `state` thuộc về module, không phải task
+### 4.2. `state` Belongs to the Module, Not the Task
 
-**Đúng:**
+**Correct:**
 
 ```yaml
-- name: Bảo đảm thư mục tồn tại
+- name: Ensure directory exists
   ansible.builtin.file:
     path: /tmp/demo-data
     state: directory
 ```
 
-**Sai cấp:**
+**Wrong level:**
 
 ```yaml
-- name: Đặt state nhầm ra ngoài module
+- name: Misplaced state outside module
   ansible.builtin.file:
     path: /tmp/demo-data
   state: directory
 ```
 
-Trong ví dụ sai, `state` được thụt lề ngang với `ansible.builtin.file` nên Ansible sẽ hiểu đó là một trường của task, trong khi task không có keyword phổ thông `state` mang ý nghĩa “tạo thư mục”. Tùy parser, task sẽ báo lỗi keyword không hợp lệ thay vì thực hiện ý định.
+In the wrong example, `state` is indented at the same level as `ansible.builtin.file`, so Ansible treats it as a task field, whereas tasks have no generic `state` keyword meaning "create directory". Depending on the parser, the task fails with an invalid attribute error instead of performing the intended action.
 
-### 4.3. `become` và `when` ở cấp task
+### 4.3. `become` and `when` at the Task Level
 
-**Đúng:**
+**Correct:**
 
 ```yaml
-- name: Tạo thư mục khi tính năng được bật
+- name: Create directory when feature is enabled
   ansible.builtin.file:
     path: /tmp/demo-data
     state: directory
@@ -221,10 +221,10 @@ Trong ví dụ sai, `state` được thụt lề ngang với `ansible.builtin.fi
   when: enable_demo | bool
 ```
 
-**Sai:**
+**Wrong:**
 
 ```yaml
-- name: Đặt when và become nhầm vào module
+- name: Misplaced when and become inside module
   ansible.builtin.file:
     path: /tmp/demo-data
     state: directory
@@ -232,12 +232,12 @@ Trong ví dụ sai, `state` được thụt lề ngang với `ansible.builtin.fi
     become: false
 ```
 
-Ở đoạn sai, `file` sẽ nhận `when` và `become` như thể chúng là **tham số của chính module**, nhưng module không hỗ trợ chúng. Kết quả có thể là lỗi dạng `Unsupported parameters for (ansible.builtin.file) module`. Đưa hai khóa ra ngang cấp tên module để engine Ansible xử lý.
+In the wrong snippet, `file` receives `when` and `become` as if they were **parameters of the module itself**, which the module does not support. The result is typically an error like `Unsupported parameters for (ansible.builtin.file) module`. Move both keys out to the same indentation level as the module name so the Ansible engine processes them.
 
-### 4.4. `loop` và `register` cũng là task keywords
+### 4.4. `loop` and `register` Are Also Task Keywords
 
 ```yaml
-- name: Tạo hai thư mục
+- name: Create two directories
   ansible.builtin.file:
     path: "/tmp/{{ item }}"
     state: directory
@@ -248,108 +248,108 @@ Trong ví dụ sai, `state` được thụt lề ngang với `ansible.builtin.fi
   register: directory_result
 ```
 
-- `loop` yêu cầu Ansible chạy task theo từng `item`.
-- `path` nhận giá trị Jinja2 thay đổi ở mỗi lần lặp.
-- `register` lưu kết quả vào `directory_result`. Với vòng lặp, biến kết quả có danh sách `results` tương ứng các lần lặp.
+- `loop` instructs Ansible to run the task for each `item`.
+- `path` receives a Jinja2 value that changes on each iteration.
+- `register` stores the result in `directory_result`. With a loop, the result variable holds a `results` list corresponding to each iteration.
 
-Cả `loop` và `register` nằm **ngang cấp** tên module. Chúng không phải tham số của module `file`.
+Both `loop` and `register` sit at the **same level** as the module name. They are not parameters of the `file` module.
 
-## 5. `args:` là task keyword đặc biệt
+## 5. `args:` Is a Special Task Keyword
 
-`args` thường gây nhầm vì **bản thân nó là task keyword**, nhưng **các khóa con bên trong lại trở thành tham số module**.
+`args` often causes confusion because **it is itself a task keyword**, while **its nested keys become module parameters**.
 
-Ví dụ đúng từ cách dùng module `ansible.builtin.command`:
+Valid example using `ansible.builtin.command`:
 
 ```yaml
-- name: In nội dung file từ thư mục /etc
+- name: Print file contents from /etc directory
   ansible.builtin.command: /usr/bin/cat hostname
   args:
     chdir: /etc
   register: host_name_command
 ```
 
-Giải thích:
+Explanation:
 
-- `ansible.builtin.command: /usr/bin/cat hostname` là lời gọi module với **free-form command**.
-- `args:` là task keyword bổ sung các tham số module.
-- `chdir: /etc` là **tham số của module `ansible.builtin.command`**, nằm trong mapping `args`.
-- `register` là task keyword và **không phải** tham số của module `command`.
+- `ansible.builtin.command: /usr/bin/cat hostname` calls the module with a **free-form command**.
+- `args:` is a task keyword supplying additional module parameters.
+- `chdir: /etc` is a **parameter of `ansible.builtin.command`**, placed inside the `args` mapping.
+- `register` is a task keyword and **not** a parameter of `command`.
 
-Có thể viết tương đương theo mapping trực tiếp, thường dễ đọc hơn:
+The equivalent can be written as a direct mapping, which is usually easier to read:
 
 ```yaml
-- name: In nội dung file từ thư mục /etc
+- name: Print file contents from /etc directory
   ansible.builtin.command:
     cmd: /usr/bin/cat hostname
     chdir: /etc
   register: host_name_command
 ```
 
-Ở dạng này, `cmd` và `chdir` cùng là **tham số module** trực tiếp bên dưới `ansible.builtin.command:`; không cần `args`.
+In this form, `cmd` and `chdir` are both direct **module parameters** under `ansible.builtin.command:`; `args` is unnecessary.
 
-Một dạng thứ ba dành cho những chương trình nhận các tham số chứa khoảng trắng:
+A third form handles programs taking arguments with spaces:
 
 ```yaml
-- name: Truyền danh sách argv rõ ràng
+- name: Pass explicit argv list
   ansible.builtin.command:
     argv:
       - /usr/bin/printf
       - '%s\n'
-      - 'Giá trị có khoảng trắng'
+      - 'Value with spaces'
 ```
 
-`argv` là tham số kiểu danh sách được `command` hỗ trợ. Không truyền đồng thời free-form command và `argv` trong cùng lời gọi. Module `command` không chạy lệnh qua shell; các ký tự `|`, `>`, `&&` không được diễn giải như shell operators. Khi cần shell thật, cân nhắc `ansible.builtin.shell` và quản lý đầu vào cẩn thận.
+`argv` is a list-type parameter supported by `command`. Do not pass both a free-form command and `argv` in the same call. The `command` module does not execute commands through a shell; characters like `|`, `>`, and `&&` are not interpreted as shell operators. When a real shell is required, consider `ansible.builtin.shell` and validate inputs carefully.
 
-### Khi nào nên dùng `args`?
+### When Should `args` Be Used?
 
-- Khi module có **cú pháp free-form** nhưng bạn muốn bổ sung tham số khác, ví dụ `command` với `chdir`, `creates`.
-- Khi đang đọc code cũ đã tách tham số ở cấp `args:`.
-- Khi có lý do tương thích với một cách khai báo nhất định của module/action plugin.
+- When a module uses **free-form syntax** and you want to supply additional parameters, such as `command` with `chdir` or `creates`.
+- When maintaining legacy code that already separates parameters under `args:`.
+- When compatibility with a specific module/action plugin invocation style requires it.
 
-Đối với module có mapping tham số rõ ràng như `file`, `copy`, `template`, **ưu tiên viết trực tiếp dưới tên module**. Không cần tạo thêm `args` nếu nội dung tương đương đã có ở mapping của module.
+For modules with clear parameter mappings like `file`, `copy`, and `template`, **prefer writing parameters directly under the module name**. Do not add `args` when the same parameters belong in the module's direct mapping.
 
-**Quy tắc dùng:** `args:` **không phải** một module tên `args`; `args` cũng **không phải** cấu trúc bắt buộc để gọi mọi module. Đừng ghi trùng một tham số ở cả mapping trực tiếp và `args` vì sẽ gây mơ hồ và khó bảo trì.
+**Usage rule:** `args:` is **not** a module named `args`, nor is `args` mandatory for calling every module. Never specify the same parameter in both the direct mapping and `args`, as that creates ambiguity and hurts maintainability.
 
-## 6. Cách kiểm tra tài liệu module để biết khóa nào là tham số
+## 6. Checking Module Documentation to Know Which Keys Are Parameters
 
-Bạn không thể biết một khóa như `name` hay `state` có được module hỗ trợ chỉ bằng cách nhìn nó giống YAML hợp lệ. Hãy xem danh sách tham số của module cụ thể.
+You cannot tell whether a key like `name` or `state` is supported by a module just because it looks like valid YAML. Check the parameter list of the specific module.
 
 ```bash
-# Xem tài liệu module file
+# View file module docs
 ansible-doc ansible.builtin.file
 
-# Xem tài liệu module copy
+# View copy module docs
 ansible-doc ansible.builtin.copy
 
-# Xem các tham số của command, bao gồm cmd, argv, chdir, creates
+# View command parameters, including cmd, argv, chdir, creates
 ansible-doc ansible.builtin.command
 ```
 
-Trong tài liệu module, tìm mục **Parameters**; ở đó liệt kê những option có thể đặt **trong mapping dưới tên module** hoặc trong `args`. Tìm thêm kiểu dữ liệu, tham số bắt buộc, giá trị mặc định, ví dụ và mức hỗ trợ `check_mode`/`diff_mode`.
+In the module documentation, check the **Parameters** section; it lists options accepted **in the mapping under the module name** or inside `args`. Look up data types, required flags, default values, examples, and `check_mode`/`diff_mode` support as well.
 
-Đối với task keywords, tra mục [Playbook Keywords](https://docs.ansible.com/projects/ansible/latest/reference_appendices/playbooks_keywords.html). Không nên đoán rằng một keyword có thể đặt tùy ý: một số keyword tồn tại ở nhiều cấp (play/block/task), số khác chỉ có ý nghĩa ở một cấp.
+For task keywords, consult [Playbook Keywords](https://docs.ansible.com/projects/ansible/latest/reference_appendices/playbooks_keywords.html). Do not guess that any keyword works anywhere: some keywords apply at multiple levels (play/block/task), while others apply at only one level.
 
-### 6.1. Phân biệt FQCN với tham số module
+### 6.1. Distinguishing FQCN from Module Parameters
 
 ```yaml
-- name: Ghi thông điệp
+- name: Log message
   ansible.builtin.debug:
-    msg: "Ansible đang chạy"
+    msg: "Ansible is running"
 ```
 
-Tên `ansible.builtin.debug` có ba phần `namespace.collection.module`: `ansible` là namespace, `builtin` là collection và `debug` là module. FQCN giúp biết chính xác module nào được gọi, tránh trùng tên module giữa các collections.
+The name `ansible.builtin.debug` has three parts `namespace.collection.module`: `ansible` is the namespace, `builtin` is the collection, and `debug` is the module. FQCNs clarify exactly which module is called, avoiding module name collisions across collections.
 
-Trong ví dụ, `msg` vẫn là **tham số module**; FQCN không làm thay đổi cấu trúc mapping hoặc cấp keyword.
+In the example, `msg` remains a **module parameter**; the FQCN does not change the mapping structure or keyword hierarchy.
 
-## 7. Thực hành: playbook dùng mapping, loop, when và register
+## 7. Hands-On Lab: Playbook Using Mapping, `loop`, `when`, and `register`
 
-Bài lab này chạy trên **localhost** trong Linux/macOS hoặc control node Ansible tương thích. Nó tạo một thư mục tạm và file cấu hình minh họa trong `/tmp`; không yêu cầu SSH tới server khác, không quản lý tài khoản và không cài package.
+This lab runs on **localhost** on Linux/macOS or a compatible Ansible control node. It creates a temporary directory and sample config file under `/tmp`; it requires no SSH to other servers, creates no user accounts, and installs no packages.
 
-Tạo file `mapping-lab.yml`:
+Create `mapping-lab.yml`:
 
 ```yaml
 ---
-- name: Thực hành truyền tham số module bằng mapping
+- name: Practice passing module parameters as mappings
   hosts: localhost
   connection: local
   gather_facts: false
@@ -362,7 +362,7 @@ Tạo file `mapping-lab.yml`:
       - cache
 
   tasks:
-    - name: Tạo thư mục gốc
+    - name: Create root directory
       ansible.builtin.file:
         path: "{{ lab_root }}"
         state: directory
@@ -371,7 +371,7 @@ Tạo file `mapping-lab.yml`:
       tags:
         - prepare
 
-    - name: Tạo các thư mục con khi được bật
+    - name: Create subdirectories when enabled
       ansible.builtin.file:
         path: "{{ lab_root }}/{{ item }}"
         state: directory
@@ -381,7 +381,7 @@ Tạo file `mapping-lab.yml`:
       tags:
         - prepare
 
-    - name: Ghi cấu hình minh họa vào thư mục gốc
+    - name: Write sample configuration into root directory
       ansible.builtin.copy:
         dest: "{{ lab_root }}/application.ini"
         content: |
@@ -392,7 +392,7 @@ Tạo file `mapping-lab.yml`:
       tags:
         - configure
 
-    - name: In kết quả chạy
+    - name: Print execution results
       ansible.builtin.debug:
         msg: >-
           root_changed={{ root_creation.changed }},
@@ -401,25 +401,25 @@ Tạo file `mapping-lab.yml`:
         - verify
 ```
 
-Phân tích theo từng task:
+Task-by-task breakdown:
 
-| Task | Tham số module | Task keyword | Ý nghĩa |
+| Task | Module Parameters | Task Keywords | Meaning |
 | --- | --- | --- | --- |
-| Tạo thư mục gốc | `file.path`, `file.state`, `file.mode` | `name`, `register`, `tags` | Bảo đảm thư mục gốc tồn tại và lưu kết quả |
-| Tạo thư mục con | `file.path`, `file.state`, `file.mode` | `loop`, `when`, `tags` | Tạo thư mục theo từng `item` khi điều kiện đúng |
-| Ghi cấu hình | `copy.dest`, `copy.content`, `copy.mode` | `register`, `tags` | Đảm bảo file có đúng nội dung và quyền |
-| In kết quả | `debug.msg` | `name`, `tags` | Hiển thị giá trị `changed` của các task đã chạy |
+| Create root directory | `file.path`, `file.state`, `file.mode` | `name`, `register`, `tags` | Ensures root directory exists and saves result |
+| Create subdirectories | `file.path`, `file.state`, `file.mode` | `loop`, `when`, `tags` | Creates each `item` directory when condition holds |
+| Write configuration | `copy.dest`, `copy.content`, `copy.mode` | `register`, `tags` | Ensures file has expected content and permissions |
+| Print execution results | `debug.msg` | `name`, `tags` | Displays `changed` values of earlier tasks |
 
-Chú ý cấu trúc:
+Structural notes:
 
-- `vars` thuộc **play** và chứa dữ liệu như `lab_root`, `subdirs`.
-- `loop` và `when` ở **cấp task**, nên Ansible lặp và kiểm tra điều kiện **trước khi gọi module** cho từng phần tử.
-- `path` là chuỗi kết quả sau khi render Jinja2, được truyền **vào `file`**.
-- `content: |` dùng chuỗi đa dòng của YAML; các dòng bên dưới là **nội dung file**, không phải các keyword Ansible.
-- `register` trả kết quả để truy cập qua `root_creation.changed` và `config_copy.changed`.
-- `mode` nên dùng chuỗi trích dẫn vì đây là quyền Unix dạng octal.
+- `vars` belongs to the **play** and holds data like `lab_root` and `subdirs`.
+- `loop` and `when` sit at the **task level**, so Ansible iterates and evaluates conditions **before calling the module** for each item.
+- `path` is the string produced after Jinja2 rendering and passed **into `file`**.
+- `content: |` uses a YAML multiline block scalar; the lines underneath are **file content**, not Ansible keywords.
+- `register` returns results accessed via `root_creation.changed` and `config_copy.changed`.
+- `mode` should be a quoted string because it represents octal Unix permissions.
 
-### 7.1. Kiểm tra cú pháp trước khi chạy task
+### 7.1. Check Syntax Before Running Tasks
 
 ```bash
 ansible --version
@@ -429,49 +429,49 @@ ansible-playbook -i 'localhost,' mapping-lab.yml --list-tasks
 ansible-playbook -i 'localhost,' mapping-lab.yml --list-hosts
 ```
 
-Các tùy chọn này giúp phát hiện lỗi YAML, cấu trúc task và phạm vi host mà **chưa áp dụng thay đổi cấu hình**. `--syntax-check` không thể thay thế kiểm thử thực thi: thiếu quyền, đường dẫn không tồn tại hoặc hành vi bên trong module vẫn có thể gây lỗi khi chạy thật.
+These options catch YAML issues, task structural mistakes, and host scope errors **without applying configuration changes**. `--syntax-check` cannot replace execution testing: missing permissions, nonexistent paths, or runtime module behavior can still fail during a real run.
 
-### 7.2. Chạy và giải thích kết quả
-
-```bash
-ansible-playbook -i 'localhost,' mapping-lab.yml
-```
-
-Lượt chạy đầu, nếu thư mục và file chưa tồn tại, các task `file`/`copy` có thể báo `changed`. Lượt chạy sau:
+### 7.2. Run and Interpret Output
 
 ```bash
 ansible-playbook -i 'localhost,' mapping-lab.yml
 ```
 
-Nếu dữ liệu không bị sửa giữa hai lượt và `subdirs` không đổi, các task quản lý file/thư mục thường trả `ok` thay vì `changed`. Đây là minh họa cho tính **idempotent** của các module khai báo trạng thái mong muốn.
+On the first run, if the directories and file do not exist yet, `file` and `copy` tasks may report `changed`. Run again:
 
-Sau khi môi trường lab đã có dữ liệu, bạn có thể kiểm tra chế độ dự đoán thay đổi:
+```bash
+ansible-playbook -i 'localhost,' mapping-lab.yml
+```
+
+If nothing modified the data between runs and `subdirs` stayed the same, the file/directory tasks normally return `ok` instead of `changed`. This illustrates the **idempotency** of modules that declare desired state.
+
+Once the lab data exists, you can test change prediction mode:
 
 ```bash
 ansible-playbook -i 'localhost,' mapping-lab.yml --check --diff
 ```
 
-`--check` và `--diff` phụ thuộc mức hỗ trợ của từng module. Khi file hoặc thư mục chưa từng tồn tại, chạy `--check` trước lần tạo thật có thể thiếu trạng thái cần thiết cho các task sau; vì vậy bài lab hướng dẫn kiểm tra cú pháp trước, chạy trên `localhost` rồi mới thử check mode. Cũng cần nhớ `--diff` có thể lộ nội dung file; không dùng với dữ liệu bí mật khi chưa kiểm soát log.
+`--check` and `--diff` depend on support in each module. When files or directories have never existed, running `--check` before the initial creation may lack state needed by subsequent tasks; hence this lab checks syntax first, runs on `localhost`, and then tries check mode. Remember `--diff` can expose file contents; avoid using it with secret data unless logs are protected.
 
-### 7.3. Quan sát tags và điều kiện
+### 7.3. Observing Tags and Conditions
 
-Thử liệt kê task có tag `prepare`:
+Try listing tasks tagged `prepare`:
 
 ```bash
 ansible-playbook -i 'localhost,' mapping-lab.yml --list-tasks --tags prepare
 ```
 
-`tags` là **task keyword**, được sử dụng để chọn phạm vi task khi chạy playbook. Nó không phải tham số của `file` hoặc `copy`.
+`tags` is a **task keyword** used to filter task scope when running a playbook. It is not a parameter of `file` or `copy`.
 
-Nếu sửa `create_subdirs: false`, task tạo thư mục con sẽ bị `skipped` do điều kiện `when`, trong khi các task khác vẫn được xét theo thứ tự. `when` là biểu thức Jinja2 điều kiện, thường viết trực tiếp `when: create_subdirs | bool` chứ không cần bọc biểu thức trong `{{ ... }}`.
+If you change `create_subdirs: false`, the subdirectory creation task will be `skipped` due to `when`, while the remaining tasks still evaluate in order. `when` is a Jinja2 conditional expression, normally written directly as `when: create_subdirs | bool` without wrapping the expression in `{{ ... }}`.
 
-## 8. Biến Jinja2 trong mapping không biến thành keyword
+## 8. Jinja2 Variables Inside Mappings Do Not Become Keywords
 
-Giá trị của một tham số module có thể được xây từ biến:
+A module parameter's value can be constructed from variables:
 
 ```yaml
 ---
-- name: Truyền giá trị từ biến
+- name: Pass values from variables
   hosts: localhost
   connection: local
   gather_facts: false
@@ -481,31 +481,31 @@ Giá trị của một tham số module có thể được xây từ biến:
     file_mode: '0644'
 
   tasks:
-    - name: Tạo file văn bản từ các biến
+    - name: Create text file from variables
       ansible.builtin.copy:
         dest: "{{ base_dir }}/{{ file_name }}"
         content: "app_status=ready\n"
         mode: "{{ file_mode }}"
 ```
 
-Ở đây:
+Here:
 
-- `base_dir`, `file_name` và `file_mode` là **biến** trong mapping `vars`.
-- `dest`, `content` và `mode` vẫn là **tham số module**.
-- Giá trị Jinja2 được render ở control node trước khi gửi tham số đến module.
-- Dù tên biến là `file_mode`, đó **không phải keyword Ansible**.
+- `base_dir`, `file_name`, and `file_mode` are **variables** inside the `vars` mapping.
+- `dest`, `content`, and `mode` remain **module parameters**.
+- Jinja2 expressions are rendered on the control node before sending parameters to the module.
+- Even though the variable is named `file_mode`, it is **not an Ansible keyword**.
 
-Có thể dùng các biểu thức Jinja2 phức tạp hơn, nhưng phải giữ giá trị sau render đúng kiểu mà module chấp nhận. Với dữ liệu bí mật, dùng Ansible Vault hoặc cơ chế quản lý secrets phù hợp, hạn chế hiển thị giá trị trong log; có thể đặt `no_log: true` ở cấp task để giảm lộ đầu ra của task, đồng thời tránh in secrets ở các task khác.
+You can use more complex Jinja2 expressions, provided the rendered value matches the type accepted by the module. For sensitive data, use Ansible Vault or an approved secrets management mechanism and restrict output visibility; you can set `no_log: true` at the task level to suppress output for that task while also avoiding printing secrets in other tasks.
 
-## 9. `module_defaults`: keyword cấu hình tham số mặc định
+## 9. `module_defaults`: Keyword for Default Module Parameters
 
-Nếu nhiều task cùng gọi một module với một số tham số giống nhau, keyword `module_defaults` giúp đặt mặc định tại phạm vi play/block/task.
+If multiple tasks call the same module with shared parameters, `module_defaults` lets you set defaults at the play, block, or task scope.
 
-Ví dụ minh họa cho môi trường Linux cần quyền quản trị:
+Illustrative example for a Linux environment requiring administrative privileges:
 
 ```yaml
 ---
-- name: Quản lý thư mục ứng dụng
+- name: Manage application directories
   hosts: app_servers
   become: true
 
@@ -516,71 +516,71 @@ Ví dụ minh họa cho môi trường Linux cần quyền quản trị:
       mode: '0644'
 
   tasks:
-    - name: Tạo thư mục ứng dụng với mode riêng
+    - name: Create application directory with custom mode
       ansible.builtin.file:
         path: /opt/myapp
         state: directory
         mode: '0755'
 
-    - name: Cập nhật dấu thời gian của file đánh dấu
+    - name: Update timestamp of marker file
       ansible.builtin.file:
         path: /opt/myapp/marker.txt
         state: touch
 ```
 
-Các cặp `owner`, `group`, `mode` dưới `module_defaults.ansible.builtin.file` là **mặc định tham số dành cho module `file`**. Trong task tạo thư mục, `mode: '0755'` được khai báo tường minh nên ghi đè mặc định `'0644'`. `become: true` vẫn là **play keyword**.
+The `owner`, `group`, and `mode` entries under `module_defaults.ansible.builtin.file` are **parameter defaults for the `file` module**. In the directory-creation task, `mode: '0755'` is specified explicitly, overriding the `'0644'` default. `become: true` remains a **play keyword**.
 
-Đây là ví dụ giải thích cú pháp, không phải lab cần chạy trong môi trường không được cấp quyền. Với `state: touch`, module cập nhật thời gian truy cập/sửa đổi nên có thể báo `changed` ở mỗi lần chạy; không dùng dạng này khi mục tiêu là tác vụ không thay đổi nếu file đã tồn tại. Khi dùng thật, cần đánh giá tác động của defaults lên tất cả task/roles trong phạm vi áp dụng. Tránh đặt defaults quá rộng nếu các loại file/thư mục cần mode khác nhau.
+This example explains syntax and is not a lab meant to run in unprivileged environments. With `state: touch`, the module updates access/modification timestamps and can report `changed` on every run; avoid that form when you want tasks that stay unchanged if the file already exists. In real usage, evaluate how defaults affect all tasks and roles in scope. Avoid overly broad defaults if different files/directories require different permissions.
 
-**Phân biệt:** `module_defaults` là keyword điều chỉnh **giá trị mặc định của tham số module**; nó không làm `when`, `loop` hay `register` trở thành tham số của module.
+**Distinction:** `module_defaults` is a keyword configuring **default values of module parameters**; it does not turn `when`, `loop`, or `register` into module parameters.
 
-## 10. Các lỗi phổ biến khi dùng mapping
+## 10. Common Errors When Using Mappings
 
-| Biểu hiện hoặc lỗi | Nguyên nhân | Cách sửa |
+| Symptom or Error | Cause | Fix |
 | --- | --- | --- |
-| `Unsupported parameters for ... module` | Đặt `when`, `become`, `loop` hoặc một tên không được module hỗ trợ vào mapping module | Đưa task keyword ra ngang cấp tên module; kiểm tra `ansible-doc` |
-| `'state' is not a valid attribute for a Task` hoặc lỗi tương tự | Đặt `state` ra ngang cấp module thay vì bên trong `file`/`service` | Đặt `state` đúng trong mapping module tương ứng |
-| `mapping values are not allowed here` / lỗi YAML | Thụt lề sai, thiếu dấu `:` hoặc biến Jinja2 bắt đầu bằng `{{` mà chưa đặt trong nháy | Kiểm tra thụt lề và quote cả chuỗi |
-| `The task includes an option with an undefined variable` | Tham chiếu `{{ something }}` nhưng chưa khai báo biến | Xác định biến tại inventory, `vars`, role vars hoặc nguồn phù hợp |
-| Tên task hiển thị đúng nhưng tác vụ sửa sai đối tượng | Nhầm `name` của task với `name`/`path` của module | Xem cấu trúc YAML và tham số module thực tế |
-| File có quyền không như ý | `mode` bị parser hiểu sai hoặc mặc định module khác kỳ vọng | Dùng chuỗi `'0644'`, `'0755'`, kiểm tra `module_defaults` |
-| Task chạy dù tưởng có điều kiện | `when` nằm sai cấp hoặc điều kiện luôn truthy | Kiểm tra boolean thực tế, dùng `| bool` khi phù hợp |
-| Chỉ chạy một lần dù tưởng có lặp | `loop` không ở cấp task, bị bỏ sót hoặc sai kiểu | Đặt `loop` ngang cấp tên module; đảm bảo giá trị là danh sách |
-| Kết quả `register` không có trường mong đợi | Task skipped/failed, module trả dữ liệu khác, hoặc có loop | Đọc output có kiểm soát; với loop kiểm tra `results` |
-| `--syntax-check` qua nhưng chạy vẫn lỗi | Syntax hợp lệ không đồng nghĩa host, quyền, đường dẫn hay module behavior hợp lệ | Kiểm tra inventory, kết nối, quyền và chạy thử với `--check` nếu hỗ trợ |
+| `Unsupported parameters for ... module` | `when`, `become`, `loop`, or an unsupported option placed inside the module mapping | Move task keyword out to module level; verify with `ansible-doc` |
+| `'state' is not a valid attribute for a Task` or similar | `state` placed at module level instead of inside `file`/`service` | Indent `state` inside the module mapping |
+| `mapping values are not allowed here` / YAML error | Bad indentation, missing `:`, or unquoted value starting with `{{` | Check indentation and quote the full string |
+| `The task includes an option with an undefined variable` | Referencing `{{ something }}` without defining the variable | Define variable in inventory, `vars`, role vars, or appropriate source |
+| Task name looks right but modifies wrong target | Confusing task `name` with module `name`/`path` | Inspect YAML hierarchy and actual module parameters |
+| File gets unexpected permissions | `mode` parsed improperly or unexpected module default | Use quoted strings `'0644'`, `'0755'`; check `module_defaults` |
+| Task runs despite expected condition | `when` at wrong level or expression always truthy | Check actual boolean value; use `\| bool` when appropriate |
+| Runs only once despite expected loop | `loop` not at task level, omitted, or wrong data type | Place `loop` at module level; ensure value is a list |
+| `register` variable lacks expected fields | Task skipped/failed, module returns different structure, or loop used | Read output safely; for loops inspect `results` |
+| `--syntax-check` passes yet run fails | Valid syntax does not mean hosts, permissions, paths, or module behavior are valid | Check inventory, connection, privileges, and test with `--check` if supported |
 
-### Lỗi 1: đặt `args` bên trong module
+### Error 1: Placing `args` Inside the Module
 
-**Cách viết gây nhầm và không đúng cấu trúc:**
+**Confusing and structurally invalid syntax:**
 
 ```yaml
-- name: Chạy lệnh với args sai cấp
+- name: Run command with args at wrong level
   ansible.builtin.command:
     args:
       chdir: /etc
     cmd: /usr/bin/cat hostname
 ```
 
-Trong cấu trúc này `args` bị đẩy xuống làm một tham số của module `command`, trong khi module không có option `args`. Cần chọn một trong hai dạng đúng:
+Here `args` is pushed down as a parameter of the `command` module, which has no `args` option. Choose one of the two valid forms:
 
 ```yaml
-# Dạng 1: mapping tham số trực tiếp
-- name: Đọc hostname trong /etc
+# Form 1: direct parameter mapping
+- name: Read hostname in /etc
   ansible.builtin.command:
     cmd: /usr/bin/cat hostname
     chdir: /etc
 
-# Dạng 2: free-form + task keyword args
-- name: Đọc hostname trong /etc
+# Form 2: free-form + task keyword args
+- name: Read hostname in /etc
   ansible.builtin.command: /usr/bin/cat hostname
   args:
     chdir: /etc
 ```
 
-### Lỗi 2: tưởng keyword ở cấp task có thể thay đổi nghĩa tham số
+### Error 2: Assuming Task Keyword Order Changes Parameter Meaning
 
 ```yaml
-- name: Cấu hình quyền thư mục
+- name: Configure directory permissions
   ansible.builtin.file:
     path: /tmp/myapp
     state: directory
@@ -590,51 +590,51 @@ Trong cấu trúc này `args` bị đẩy xuống làm một tham số của mod
   when: enable_filesystem | bool
 ```
 
-Thứ tự văn bản của `tags` và `when` trong task không làm chúng trở thành tham số module. Chỉ cần giữ đúng **cấp mapping** và phụ thuộc dữ liệu. Nếu điều kiện `enable_filesystem` chưa được khai báo, Ansible có thể lỗi biến undefined khi tới task.
+The textual order of `tags` and `when` within the task does not turn them into module parameters. Just maintain the proper **mapping level** and data dependencies. If `enable_filesystem` is undefined, Ansible may raise an undefined variable error when reaching the task.
 
-### Lỗi 3: khai báo một khóa YAML nhiều lần
+### Error 3: Repeating the Same YAML Key Multiple Times
 
 ```yaml
-# KHÔNG nên: lặp khóa ansible.builtin.file trong cùng một task
-- name: Không dùng hai mapping module trùng khóa
+# AVOID: repeating ansible.builtin.file key inside the same task
+- name: Do not use two module mappings with the same key
   ansible.builtin.file:
     path: /tmp/a
   ansible.builtin.file:
     state: directory
 ```
 
-YAML mapping **không có cơ chế “gộp hai khóa giống nhau thành một cấu hình”**. Parser có thể cảnh báo, lỗi hoặc giữ một giá trị làm mất phần còn lại. Hãy hợp nhất mọi tham số của module trong **một** mapping:
+YAML mappings **do not merge two identical keys into one configuration**. The parser may warn, fail, or keep only one key and drop the rest. Combine all module parameters into **a single** mapping:
 
 ```yaml
-- name: Tạo thư mục đúng cách
+- name: Create directory properly
   ansible.builtin.file:
     path: /tmp/a
     state: directory
 ```
 
-## 11. Checklist trước khi chạy playbook lên nhiều máy
+## 11. Pre-Run Checklist for Multi-Host Playbooks
 
-Dùng checklist này khi review playbook hoặc role có nhiều task:
+Use this checklist when reviewing playbooks or roles with many tasks:
 
-- [ ] Mỗi play có `hosts:` rõ ràng và inventory/host pattern đã được kiểm tra.
-- [ ] Mỗi task gọi đúng **một module/action**, ưu tiên FQCN khi có thể.
-- [ ] Mọi tham số module nằm **dưới tên module** hoặc bên trong **`args:` task keyword** theo cú pháp được hỗ trợ.
-- [ ] Các keyword `when`, `loop`, `register`, `become`, `tags`, `notify`, `delegate_to` nằm đúng cấp.
-- [ ] Không nhầm `name` mô tả task với `name` là tham số của một module như `user`.
-- [ ] Giá trị `mode` có nháy; biểu thức Jinja2 mở đầu giá trị được quote toàn bộ.
-- [ ] Các giá trị module và tác động lên hệ thống được đối chiếu với `ansible-doc`.
-- [ ] Đã chạy `--syntax-check`, `--list-tasks` và `--list-hosts`.
-- [ ] Có kế hoạch dùng `--check`/`--diff` khi module hỗ trợ, giới hạn host qua `--limit` và kiểm soát output nhạy cảm.
-- [ ] Với playbook dùng Vault/role/collection, đã kiểm tra runtime, dependencies và quyền cần thiết trước khi triển khai.
+- [ ] Every play has an explicit `hosts:` and the inventory/host pattern has been verified.
+- [ ] Every task invokes exactly **one module/action**, preferring FQCN where possible.
+- [ ] All module parameters sit **under the module name** or inside the **`args:` task keyword** using supported syntax.
+- [ ] Keywords `when`, `loop`, `register`, `become`, `tags`, `notify`, and `delegate_to` sit at the right level.
+- [ ] Descriptive task `name` is not confused with a module's `name` parameter (such as in `user`).
+- [ ] `mode` values are quoted; values starting with a Jinja2 expression are fully quoted.
+- [ ] Module parameter values and system effects have been cross-checked against `ansible-doc`.
+- [ ] `--syntax-check`, `--list-tasks`, and `--list-hosts` have been executed.
+- [ ] A plan exists to use `--check`/`--diff` where modules support it, restrict hosts via `--limit`, and protect sensitive output.
+- [ ] For playbooks using Vault, roles, or collections, runtime dependencies and required privileges have been verified before rollout.
 
-## 12. Bài tập vận dụng
+## 12. Practice Exercises
 
-### Bài 1. Phân loại các khóa
+### Exercise 1. Classify Keys
 
-Xét task:
+Consider this task:
 
 ```yaml
-- name: Tạo tài khoản kiểm thử
+- name: Create test account
   ansible.builtin.user:
     name: student
     state: present
@@ -643,16 +643,16 @@ Xét task:
   tags: [accounts]
 ```
 
-**Câu hỏi:** Có bao nhiêu khóa `name` và mỗi khóa nghĩa gì? `become`, `register`, `tags` thuộc cấp nào?
+**Question:** How many `name` keys are there and what does each mean? Which level do `become`, `register`, and `tags` belong to?
 
-**Gợi ý đáp án:** có **hai** khóa `name`, một là mô tả task, một là tên tài khoản của module `user`. `become`, `register`, `tags` là task keywords. `state` là tham số của module `user`.
+**Suggested Answer:** There are **two** `name` keys: one is the task description, and one is the account name parameter for the `user` module. `become`, `register`, and `tags` are task keywords. `state` is a parameter of the `user` module.
 
-### Bài 2. Sửa YAML sai cấp
+### Exercise 2. Fix Misindented YAML
 
-Đoạn sau có lỗi:
+The snippet below contains an error:
 
 ```yaml
-- name: Sai cấp keyword
+- name: Misplaced keyword level
   ansible.builtin.file:
     path: /tmp/project
     state: directory
@@ -661,51 +661,51 @@ Xét task:
     when: true
 ```
 
-**Đáp án tham khảo:** nếu thực sự chỉ muốn tạo `/tmp/project`, bỏ `loop` và chuyển `when` ra ngang cấp module:
+**Reference Answer:** If the intent is simply to create `/tmp/project`, remove `loop` and outdent `when` to the module level:
 
 ```yaml
-- name: Tạo thư mục project
+- name: Create project directory
   ansible.builtin.file:
     path: /tmp/project
     state: directory
   when: true
 ```
 
-Nếu cần lặp nhiều tên thư mục, chuyển `loop` ra ngang cấp và dùng `{{ item }}` trong `path`. `loop` không phải tham số của `file`.
+If you need to iterate over multiple directory names, move `loop` to the module level and use `{{ item }}` inside `path`. `loop` is not a parameter of `file`.
 
-### Bài 3. Viết hai dạng đúng với `command`
+### Exercise 3. Write Both Valid Forms with `command`
 
-**Yêu cầu:** chạy `/usr/bin/ls -1` trong thư mục `/tmp` và không dùng shell.
+**Requirement:** run `/usr/bin/ls -1` inside `/tmp` without invoking a shell.
 
-**Đáp án A, mapping trực tiếp:**
+**Answer A, direct mapping:**
 
 ```yaml
-- name: Liệt kê nội dung /tmp
+- name: List contents of /tmp
   ansible.builtin.command:
     cmd: /usr/bin/ls -1
     chdir: /tmp
 ```
 
-**Đáp án B, free-form và `args`:**
+**Answer B, free-form and `args`:**
 
 ```yaml
-- name: Liệt kê nội dung /tmp
+- name: List contents of /tmp
   ansible.builtin.command: /usr/bin/ls -1
   args:
     chdir: /tmp
 ```
 
-Cả hai đều truyền `chdir` cho module `command`. Trong dạng B, `args` là task keyword, không phải tên một module riêng.
+Both pass `chdir` to the `command` module. In form B, `args` is a task keyword, not the name of a separate module.
 
-### Bài 4. Khai báo biến cho module
+### Exercise 4. Declare Variables for a Module
 
-**Yêu cầu:** đặt biến `target_dir` ở cấp play; dùng module `file` tạo thư mục với quyền `0755`, chỉ chạy khi `manage_dir` là true.
+**Requirement:** define `target_dir` at play level; use `file` to create the directory with permissions `0755`, running only when `manage_dir` is true.
 
-**Đáp án:**
+**Answer:**
 
 ```yaml
 ---
-- name: Tạo thư mục theo điều kiện
+- name: Create directory conditionally
   hosts: localhost
   connection: local
   gather_facts: false
@@ -714,7 +714,7 @@ Cả hai đều truyền `chdir` cho module `command`. Trong dạng B, `args` l�
     manage_dir: true
 
   tasks:
-    - name: Bảo đảm thư mục tồn tại
+    - name: Ensure directory exists
       ansible.builtin.file:
         path: "{{ target_dir }}"
         state: directory
@@ -722,24 +722,24 @@ Cả hai đều truyền `chdir` cho module `command`. Trong dạng B, `args` l�
       when: manage_dir | bool
 ```
 
-Trong lời giải, `target_dir` là biến; `path`, `state`, `mode` là tham số module; `when` là keyword task.
+In this solution, `target_dir` is a variable; `path`, `state`, and `mode` are module parameters; `when` is a task keyword.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao `state: directory` đứng ngang cấp tên module không làm Ansible tạo thư mục?
-2. Khi nào bạn chọn `ansible.builtin.command: <lệnh>` kèm `args:` và khi nào dùng mapping `cmd/chdir`?
-3. Vì sao `name` ở đầu task không phải lúc nào cũng là `name` mà module nhận?
-4. Vì sao cần kiểm tra bằng `ansible-doc` ngay cả khi YAML đã qua `--syntax-check`?
-5. `module_defaults`, `register` và `when` có vai trò gì khác với `mode` và `path`?
+1. Why does placing `state: directory` at the same indentation level as the module name fail to make Ansible create a directory?
+2. When would you choose `ansible.builtin.command: <cmd>` with `args:` versus a `cmd`/`chdir` mapping?
+3. Why is the `name` at the top of a task not always the `name` passed to the module?
+4. Why should you consult `ansible-doc` even after YAML passes `--syntax-check`?
+5. How do `module_defaults`, `register`, and `when` differ in role from `mode` and `path`?
 
-## 13. Nguồn tham khảo chính thức
+## 13. Official References
 
-1. [Ansible — Ansible playbooks](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_intro.html): cấu trúc play/task/module và cách thực thi task.
-2. [Ansible — Playbook Keywords](https://docs.ansible.com/projects/ansible/latest/reference_appendices/playbooks_keywords.html): các keyword hợp lệ ở cấp play, block và task; định nghĩa `args`.
-3. [`ansible.builtin.file` module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/file_module.html): `path`, `state`, `mode`, `owner`, các alias và ví dụ mapping.
-4. [`ansible.builtin.command` module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/command_module.html): free-form, `cmd`, `argv`, `chdir` và cách dùng `args`.
-5. [Ansible — Using variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html): biến, Jinja2 và trích dẫn biểu thức trong YAML.
-6. [Ansible — Module defaults](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_module_defaults.html): giá trị mặc định tham số và cách task ghi đè.
-7. [Ansible — Validating tasks: check mode and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): giới hạn của `--check`/`--diff`.
+1. [Ansible — Ansible playbooks](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_intro.html): play/task/module structure and task execution.
+2. [Ansible — Playbook Keywords](https://docs.ansible.com/projects/ansible/latest/reference_appendices/playbooks_keywords.html): valid keywords at play, block, and task levels; definition of `args`.
+3. [`ansible.builtin.file` module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/file_module.html): `path`, `state`, `mode`, `owner`, aliases, and mapping examples.
+4. [`ansible.builtin.command` module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/command_module.html): free-form, `cmd`, `argv`, `chdir`, and using `args`.
+5. [Ansible — Using variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html): variables, Jinja2, and quoting expressions in YAML.
+6. [Ansible — Module defaults](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_module_defaults.html): parameter defaults and task-level overrides.
+7. [Ansible — Validating tasks: check mode and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): limits of `--check`/`--diff`.
 
-**Điểm cần ghi nhớ:** Trong một task, **module/action** xác định *việc gì được thực hiện*, **mapping tham số** xác định *module làm việc đó với dữ liệu nào*, còn **keyword** xác định *Ansible chạy task khi nào, trên host nào, với quyền gì và xử lý kết quả ra sao*. Chỉ cần đặt đúng cấp, playbook sẽ rõ ràng hơn, dễ kiểm tra và dễ bảo trì trên nhiều môi trường.
+**Key Takeaway:** Within a task, the **module/action** defines *what is done*, the **parameter mapping** defines *what data the module operates on*, and **keywords** define *when Ansible runs the task, on which hosts, with what privileges, and how the outcome is handled*. Keeping each key at its proper indentation level makes playbooks clearer, easier to validate, and easier to maintain across environments.

@@ -1,23 +1,23 @@
-# Kiểm thử tương thích thay vì giả định đổi mapper giữ nguyên ngữ nghĩa
+# Testing Compatibility Instead of Assuming Changing Mappers Preserves Semantics
 
-Trong một ứng dụng dùng Jackson, đổi từ `ObjectMapper` sang `XmlMapper`, thêm module, thay naming strategy hoặc nâng phiên bản thư viện có thể làm thay đổi dữ liệu được đọc và ghi. Hai mapper có thể cùng nhận một class Java nhưng không nhất thiết tạo ra cùng cấu trúc wire format. Một lần deserialize thành công cũng không chứng minh dữ liệu giữ nguyên ý nghĩa.
+In a Jackson-based application, switching from `ObjectMapper` to `XmlMapper`, adding modules, changing naming strategies, or upgrading library versions can alter the data read and written. Two mappers can accept the same Java class yet not necessarily produce the same wire format structure. A single successful deserialization also does not prove the data preserved its meaning.
 
-Với XML, khác biệt càng dễ bị bỏ sót vì cùng một thông tin có thể được biểu diễn bằng element, attribute, namespace, wrapper, text node hoặc `xsi:nil`. JSON không có những khái niệm tương đương hoàn toàn. Jackson XML cố gắng ánh xạ XML vào mô hình Java quen thuộc, nhưng không biến XML và JSON thành hai định dạng có ngữ nghĩa giống hệt nhau.
+With XML, differences are even easier to miss because the same piece of information can be represented by an element, attribute, namespace, wrapper, text node, or `xsi:nil`. JSON has no exact equivalents for these concepts. Jackson XML tries to map XML into a familiar Java model, yet does not turn XML and JSON into formats with identical semantics.
 
-Cách đáng tin cậy là xác định hợp đồng dữ liệu trước, giữ các payload đại diện làm fixture và chạy kiểm thử tương thích khi thay mapper hoặc cấu hình. Bài học này tập trung vào cách kiểm tra ngữ nghĩa thực tế khi chuyển đổi giữa mapper JSON/XML hoặc thay đổi cấu hình Jackson, thay vì chỉ giả định cùng DTO sẽ giữ nguyên hành vi.
+The reliable approach is to define the data contract first, keep representative payloads as fixtures, and run compatibility tests when changing mappers or configurations. This lesson focuses on how to test actual semantics when switching between JSON/XML mappers or altering Jackson settings, rather than assuming the same DTO preserves behavior.
 
-## 1. Mapper là cơ chế thực thi, không phải hợp đồng dữ liệu
+## 1. A Mapper Is an Execution Mechanism, Not a Data Contract
 
-`ObjectMapper` của Jackson Databind thường dùng JSON factory để đọc/ghi JSON. `XmlMapper` thuộc module `jackson-dataformat-xml`, kế thừa API Databind nhưng dùng XML factory/parser/generator và các quy tắc ánh xạ XML.
+Jackson Databind's `ObjectMapper` normally uses a JSON factory to read/write JSON. `XmlMapper` belongs to the `jackson-dataformat-xml` module, inheriting the Databind API while using an XML factory/parser/generator and XML mapping rules.
 
-Ví dụ:
+Example:
 
 ```java
 ObjectMapper jsonMapper = new ObjectMapper();
 XmlMapper xmlMapper = new XmlMapper();
 ```
 
-Cả hai có thể deserialize vào cùng một kiểu Java:
+Both can deserialize into the same Java type:
 
 ```java
 Customer customer = jsonMapper.readValue(json, Customer.class);
@@ -26,24 +26,24 @@ Customer customerFromXml =
     xmlMapper.readValue(xml, Customer.class);
 ```
 
-Nhưng việc cùng trả về `Customer` không chứng minh hai payload có cùng hợp đồng. JSON object có property name và value; XML có element, attribute, namespace, text node và thứ tự node. Mapper quyết định cách chuyển những cấu trúc đó thành property Java.
+Yet returning `Customer` in both cases does not prove both payloads share the same contract. JSON objects have property names and values; XML has elements, attributes, namespaces, text nodes, and node order. The mapper decides how to translate those structures into Java properties.
 
-Một số thay đổi có thể làm đổi ngữ nghĩa:
+Changes that can alter semantics include:
 
-- JSON property được ánh xạ thành XML element thay vì attribute.
-- Danh sách có wrapper element hoặc lặp trực tiếp các child element.
-- Namespace URI thay đổi dù prefix nhìn có vẻ giống nhau.
-- Element rỗng được đọc thành chuỗi rỗng hoặc `null` theo cấu hình.
-- Property bị thiếu khác với `xsi:nil`.
-- Enum hoặc ngày giờ được ghi thành text theo format khác.
-- Unknown element bị bỏ qua hoặc gây lỗi.
-- Module mới thay đổi serializer/deserializer được chọn.
+- A JSON property mapped as an XML element instead of an attribute.
+- A list having a wrapper element or repeating child elements directly.
+- A namespace URI changing even when prefixes look similar.
+- An empty element read as an empty string or `null` depending on configuration.
+- A missing property differing from `xsi:nil`.
+- Enums or dates/times written as text in a different format.
+- Unknown elements ignored or causing errors.
+- A new module changing which serializer/deserializer is selected.
 
-Vì vậy, không nên xem việc thay class mapper là một thao tác thuần kỹ thuật không ảnh hưởng dữ liệu. Cần kiểm thử input và output theo hợp đồng của từng định dạng.
+Therefore, do not treat swapping mapper classes as a purely technical change with no data impact. Test inputs and outputs against each format's contract.
 
-## 2. Phân biệt kiểm thử tương thích với kiểm thử round-trip
+## 2. Distinguishing Compatibility Testing from Round-Trip Testing
 
-Round-trip thường có dạng:
+A round-trip test usually looks like:
 
 ```java
 T value = mapper.readValue(input, T.class);
@@ -51,30 +51,30 @@ String output = mapper.writeValueAsString(value);
 T restored = mapper.readValue(output, T.class);
 ```
 
-Kiểm thử này hữu ích, nhưng có một giới hạn: serializer và deserializer có thể cùng mắc một lỗi. Nếu cả hai cùng đổi `customer_id` thành một tên khác, round-trip nội bộ vẫn có thể thành công trong khi client bên ngoài không còn đọc được dữ liệu.
+This test is useful, but has a limitation: the serializer and deserializer can share the same bug. If both rename `customer_id` to something else, an internal round-trip can still succeed while external clients can no longer read the data.
 
-Kiểm thử tương thích cần so sánh với hợp đồng độc lập:
+Compatibility testing must compare against an independent contract:
 
-1. Đọc fixture đã được công bố hoặc lưu từ hệ thống thực tế.
-2. Kiểm tra object Java có đúng ý nghĩa nghiệp vụ không.
-3. Ghi object ra định dạng wire.
-4. So sánh output với schema hoặc fixture hợp đồng.
-5. Kiểm tra consumer cũ có tiếp tục đọc được payload mới không.
-6. Kiểm tra mapper mới có đọc được payload cũ không.
+1. Read a fixture that was published or captured from a real system.
+2. Verify the Java object has the right business meaning.
+3. Write the object to the wire format.
+4. Compare the output against the schema or contract fixture.
+5. Verify old consumers can still read new payloads.
+6. Verify the new mapper can read old payloads.
 
-| Loại test | Câu hỏi trả lời |
+| Test Type | Question Answered |
 | --- | --- |
-| Unit test mapper | Một class được serialize/deserialize thế nào? |
-| Round-trip test | Mapper có đọc lại được output của chính nó không? |
-| Contract test | JSON/XML có đúng tên, kiểu, namespace và cấu trúc đã công bố không? |
-| Compatibility test | Payload của phiên bản cũ và mới có được hai phía xử lý đúng không? |
-| Schema validation | XML có tuân thủ XSD hoặc JSON có tuân thủ schema đã định nghĩa không? |
+| Mapper unit test | How is a class serialized/deserialized? |
+| Round-trip test | Can the mapper read back its own output? |
+| Contract test | Does JSON/XML match the published names, types, namespaces, and structure? |
+| Compatibility test | Do both sides handle old and new version payloads properly? |
+| Schema validation | Does XML satisfy the XSD or JSON satisfy the defined schema? |
 
-Một bộ kiểm thử tốt thường kết hợp các loại test này. Không nên dùng round-trip thay cho contract test.
+A solid test suite combines these test types. Do not use round-trip tests as a substitute for contract tests.
 
-## 3. Cùng DTO không có nghĩa cùng wire format
+## 3. Same DTO Does Not Mean Same Wire Format
 
-Giả sử model Java:
+Suppose the Java model is:
 
 ```java
 public class Customer {
@@ -117,7 +117,7 @@ public class Customer {
 }
 ```
 
-JSON có thể là:
+JSON might be:
 
 ```json
 {
@@ -127,7 +127,7 @@ JSON có thể là:
 }
 ```
 
-XML có thể là:
+XML might be:
 
 ```xml
 <Customer>
@@ -140,7 +140,7 @@ XML có thể là:
 </Customer>
 ```
 
-Cả hai đều có thể bind vào `Customer`, nhưng cấu trúc khác nhau. Nếu hợp đồng XML yêu cầu:
+Both can bind into `Customer`, yet their structures differ. If the XML contract requires:
 
 ```xml
 <customer id="cus-1042">
@@ -150,18 +150,18 @@ Cả hai đều có thể bind vào `Customer`, nhưng cấu trúc khác nhau. N
 </customer>
 ```
 
-thì cần annotation XML cụ thể hoặc một DTO wire riêng. Không thể suy ra cấu trúc XML mong muốn chỉ từ tên property Java.
+then explicit XML annotations or a separate wire DTO are needed. You cannot infer the desired XML structure solely from Java property names.
 
-## 4. Khai báo cấu trúc XML công khai bằng annotation riêng
+## 4. Declaring Public XML Structure with Dedicated Annotations
 
-Jackson XML cung cấp các annotation trong package `com.fasterxml.jackson.dataformat.xml.annotation`:
+Jackson XML provides annotations in the `com.fasterxml.jackson.dataformat.xml.annotation` package:
 
-- `@JacksonXmlRootElement`: đặt tên và namespace cho root element.
-- `@JacksonXmlProperty`: đặt tên, namespace hoặc xác định property là attribute.
-- `@JacksonXmlElementWrapper`: kiểm soát wrapper của collection.
-- `@JacksonXmlText`: ánh xạ property thành text content của element.
+- `@JacksonXmlRootElement`: sets name and namespace for the root element.
+- `@JacksonXmlProperty`: sets name, namespace, or marks a property as an attribute.
+- `@JacksonXmlElementWrapper`: controls a collection's wrapper.
+- `@JacksonXmlText`: maps a property to an element's text content.
 
-Ví dụ DTO XML:
+Example XML DTO:
 
 ```java
 import com.fasterxml.jackson.dataformat.xml.annotation.JacksonXmlElementWrapper;
@@ -188,7 +188,7 @@ public class CustomerXml {
 }
 ```
 
-Kết quả XML có hình dạng:
+The resulting XML has the shape:
 
 ```xml
 <customer id="cus-1042">
@@ -200,13 +200,13 @@ Kết quả XML có hình dạng:
 </customer>
 ```
 
-Đây là một wire contract được khai báo có chủ đích. Nó không phụ thuộc vào tên property Java `displayName` hoặc cách tổ chức domain model.
+This is an intentionally declared wire contract. It does not depend on the Java property name `displayName` or how the domain model is organized.
 
-Nếu cùng dữ liệu cần cả JSON và XML, có thể dùng DTO riêng cho từng định dạng hoặc một model dùng annotation chung kết hợp annotation XML. DTO riêng thường dễ kiểm soát hơn khi hai định dạng có cấu trúc khác biệt đáng kể.
+If the same data needs both JSON and XML, you can use separate DTOs per format or a single model combining general annotations with XML annotations. Separate DTOs are usually easier to control when the two formats differ substantially in structure.
 
-## 5. Element và attribute là hai cấu trúc khác nhau
+## 5. Elements and Attributes Are Two Different Structures
 
-JSON không có khái niệm attribute. Trong XML, hai dạng sau không tương đương về cấu trúc:
+JSON has no attribute concept. In XML, the following two forms are not structurally equivalent:
 
 ```xml
 <customer id="cus-1042">
@@ -221,33 +221,33 @@ JSON không có khái niệm attribute. Trong XML, hai dạng sau không tương
 </customer>
 ```
 
-Cả hai có thể biểu đạt cùng thông tin nghiệp vụ, nhưng consumer XPath, XSD hoặc ứng dụng legacy có thể yêu cầu chính xác một dạng.
+Both can express the same business information, yet XPath, XSD, or legacy consumers may require one exact form.
 
-Với Jackson XML:
+With Jackson XML:
 
 ```java
 @JacksonXmlProperty(isAttribute = true, localName = "id")
 private String id;
 ```
 
-ánh xạ `id` thành attribute.
+maps `id` to an attribute.
 
-Còn:
+Whereas:
 
 ```java
 @JacksonXmlProperty(localName = "id")
 private String id;
 ```
 
-ánh xạ thành child element theo quy tắc XML của mapper.
+maps to a child element according to the mapper's XML rules.
 
-Khi đổi annotation hoặc mapper, hãy kiểm tra vị trí dữ liệu. Một test chỉ xác nhận `customer.getId()` có giá trị đúng có thể không phát hiện attribute đã biến thành element.
+When changing annotations or mappers, verify data placement. A test checking only that `customer.getId()` has the right value might miss that an attribute turned into an element.
 
-## 6. Wrapper của collection có thể làm đổi hợp đồng
+## 6. Collection Wrappers Can Change the Contract
 
-Một danh sách có thể được biểu diễn theo hai cách:
+A list can be represented in two ways:
 
-Có wrapper:
+Wrapped:
 
 ```xml
 <customer>
@@ -258,7 +258,7 @@ Có wrapper:
 </customer>
 ```
 
-Không có wrapper:
+Unwrapped:
 
 ```xml
 <customer>
@@ -267,7 +267,7 @@ Không có wrapper:
 </customer>
 ```
 
-Jackson XML có thể dùng `@JacksonXmlElementWrapper` để mô tả wrapper và `useWrapping = false` để yêu cầu lặp trực tiếp element:
+Jackson XML can use `@JacksonXmlElementWrapper` to describe the wrapper and `useWrapping = false` to repeat elements directly:
 
 ```java
 @JacksonXmlElementWrapper(useWrapping = false)
@@ -275,7 +275,7 @@ Jackson XML có thể dùng `@JacksonXmlElementWrapper` để mô tả wrapper v
 private List<String> tags;
 ```
 
-Khi dùng wrapper tường minh:
+When using an explicit wrapper:
 
 ```java
 @JacksonXmlElementWrapper(localName = "tags")
@@ -283,21 +283,21 @@ Khi dùng wrapper tường minh:
 private List<String> tags;
 ```
 
-Ngoài annotation, `JacksonXmlModule` có cấu hình mặc định về wrapper. Nếu đổi module hoặc `defaultUseWrapper`, output của collection không có annotation riêng có thể thay đổi.
+Besides annotations, `JacksonXmlModule` has a default wrapper configuration. If you change the module or `defaultUseWrapper`, output for collections without specific annotations may change.
 
-Hãy kiểm thử riêng ba trường hợp:
+Test three cases separately:
 
-- Collection có nhiều phần tử.
-- Collection rỗng.
-- Collection là `null`.
+- Populated collection with multiple items.
+- Empty collection.
+- `null` collection.
 
-Một danh sách rỗng có thể được ghi thành wrapper rỗng, không có element nào hoặc biểu diễn khác tùy cấu hình. Đừng giả định các dạng đó tương đương với consumer.
+An empty list may be written as an empty wrapper, no elements at all, or another representation depending on configuration. Do not assume those forms are equivalent to the consumer.
 
-## 7. Namespace phải được kiểm tra bằng URI, không chỉ prefix
+## 7. Namespaces Must Be Checked by URI, Not Just Prefix
 
-XML namespace được xác định bằng URI. Prefix chỉ là bí danh trong tài liệu XML.
+XML namespaces are identified by URI. A prefix is merely an alias inside the XML document.
 
-Hai tài liệu sau có thể có cùng namespace URI và cùng ngữ nghĩa:
+The following two documents can have the same namespace URI and same semantics:
 
 ```xml
 <customer xmlns="urn:example:customer">
@@ -311,9 +311,9 @@ Hai tài liệu sau có thể có cùng namespace URI và cùng ngữ nghĩa:
 </c:customer>
 ```
 
-Prefix `c` và default namespace khác nhau, nhưng namespace URI là `urn:example:customer`.
+Prefix `c` and the default namespace differ, yet the namespace URI is `urn:example:customer`.
 
-Ngược lại, cùng prefix nhưng URI khác nhau là hai namespace khác nhau:
+Conversely, the same prefix with different URIs represents two different namespaces:
 
 ```xml
 <c:customer xmlns:c="urn:old:customer"/>
@@ -323,15 +323,15 @@ Ngược lại, cùng prefix nhưng URI khác nhau là hai namespace khác nhau:
 <c:customer xmlns:c="urn:new:customer"/>
 ```
 
-Khi kiểm thử tương thích:
+When testing compatibility:
 
-- So sánh namespace URI và local name.
-- Không chỉ so sánh chuỗi prefix.
-- Kiểm tra namespace của root và các child element.
-- Kiểm tra attribute namespace riêng; default namespace của element không tự áp dụng cho attribute không có prefix.
-- Kiểm tra schema/XPath consumer sử dụng namespace nào.
+- Compare namespace URI and local name.
+- Do not compare only prefix strings.
+- Check namespaces of the root and child elements.
+- Check attribute namespaces separately; an element's default namespace does not automatically apply to unprefixed attributes.
+- Verify which namespaces the consumer's schema/XPath uses.
 
-Annotation XML có thể khai báo namespace:
+XML annotations can declare namespaces:
 
 ```java
 @JacksonXmlRootElement(
@@ -347,11 +347,11 @@ public class CustomerXml {
 }
 ```
 
-Prefix được generator chọn không nhất thiết là một phần của hợp đồng, trừ khi hệ thống bên ngoài có yêu cầu không chuẩn phụ thuộc prefix. URI mới là định danh namespace cần giữ ổn định.
+Prefixes picked by the generator are not necessarily part of the contract, unless an external system has a non-standard requirement depending on prefixes. The URI is the namespace identifier that must remain stable.
 
-## 8. Empty element, null và phần tử bị thiếu
+## 8. Empty Elements, Null, and Missing Elements
 
-XML có nhiều cách biểu diễn trạng thái không có dữ liệu:
+XML has multiple ways to represent absent data:
 
 ```xml
 <customer/>
@@ -379,16 +379,16 @@ XML có nhiều cách biểu diễn trạng thái không có dữ liệu:
 <customer></customer>
 ```
 
-Các trường hợp này không nhất thiết được ánh xạ thành cùng một giá trị Java:
+These cases do not necessarily map to the same Java value:
 
-- Child element bị thiếu có thể để property ở trạng thái chưa được gán.
-- Empty element có thể được đọc thành chuỗi rỗng hoặc null theo parser feature và kiểu đích.
-- `xsi:nil="true"` là một tín hiệu null theo XML Schema Instance.
-- Element có text whitespace có thể khác element rỗng sau xử lý nội dung.
+- A missing child element may leave the property unassigned.
+- An empty element may be read as an empty string or null depending on parser features and target type.
+- `xsi:nil="true"` is a null signal per XML Schema Instance.
+- An element with whitespace text may differ from an empty element after content handling.
 
-Jackson XML có các feature của `FromXmlParser`, ví dụ `EMPTY_ELEMENT_AS_NULL` và `PROCESS_XSI_NIL`. Hành vi cụ thể cần được kiểm tra trên phiên bản module đang sử dụng.
+Jackson XML has `FromXmlParser` features such as `EMPTY_ELEMENT_AS_NULL` and `PROCESS_XSI_NIL`. Exact behavior must be verified on the module version in use.
 
-Ví dụ cấu hình parser feature:
+Example configuring parser features:
 
 ```java
 XmlMapper mapper = new XmlMapper();
@@ -404,13 +404,13 @@ mapper.configure(
 );
 ```
 
-Đây là quyết định hợp đồng. Nếu consumer dùng empty string để biểu thị giá trị rỗng và `xsi:nil` để biểu thị null, cần kiểm thử riêng cả hai dạng. Không gộp chúng thành một test “nickname không có giá trị”.
+This is a contract decision. If the consumer uses empty strings to indicate an empty value and `xsi:nil` to indicate null, test both forms separately. Do not lump them into a single "nickname has no value" test.
 
-## 9. Kiểu dữ liệu và coercion cần được kiểm tra
+## 9. Data Types and Coercion Must Be Tested
 
-XML element content về cơ bản là text. Jackson chuyển text thành kiểu Java đích theo deserializer/coercion policy.
+XML element content is fundamentally text. Jackson converts text into target Java types per deserializer/coercion policy.
 
-Ví dụ:
+Example:
 
 ```xml
 <order>
@@ -420,7 +420,7 @@ Ví dụ:
 </order>
 ```
 
-Model Java có thể dùng:
+The Java model can use:
 
 ```java
 public class OrderXml {
@@ -432,27 +432,27 @@ public class OrderXml {
 }
 ```
 
-Nhưng cần kiểm tra các trường hợp biên:
+However, edge cases must be tested:
 
-- `quantity` thiếu.
-- `quantity` rỗng.
-- `quantity` có text không phải số.
-- `active` dùng chữ hoa/thường khác nhau.
-- `price` có dấu phẩy thập phân thay vì dấu chấm.
-- `price` có scale lớn hơn dự kiến.
-- Numeric text có khoảng trắng đầu/cuối.
+- Missing `quantity`.
+- Empty `quantity`.
+- Non-numeric text in `quantity`.
+- Different casing for `active`.
+- `price` with a comma decimal separator instead of a dot.
+- `price` with larger scale than expected.
+- Numeric text with leading/trailing whitespace.
 
-Một mapper có thể chấp nhận một số dạng coercion trong khi mapper/cấu hình khác từ chối. Đừng dựa vào coercion ngầm làm hợp đồng công khai. Quy định format và kiểm thử input hợp lệ lẫn không hợp lệ.
+One mapper might accept certain coercions while another mapper/configuration rejects them. Do not rely on implicit coercion as a public contract. Specify formats and test both valid and invalid inputs.
 
-## 10. Ngày giờ và enum cũng cần fixture độc lập
+## 10. Dates/Times and Enums Also Need Independent Fixtures
 
-Ngày giờ XML thường được biểu diễn bằng text:
+XML dates/times are typically represented as text:
 
 ```xml
 <created-at>2026-04-18T09:30:00Z</created-at>
 ```
 
-Khi dùng `java.time`, đăng ký `JavaTimeModule` và cấu hình định dạng rõ ràng nếu hợp đồng yêu cầu:
+When using `java.time`, register `JavaTimeModule` and configure formats explicitly if required by the contract:
 
 ```java
 XmlMapper mapper = new XmlMapper();
@@ -460,25 +460,25 @@ mapper.registerModule(new JavaTimeModule());
 mapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 ```
 
-Kiểm tra:
+Check:
 
-- Có timezone/offset hay không.
-- Độ chính xác phần giây.
-- UTC `Z` hay offset cụ thể.
-- Giá trị ngày không có giờ.
-- Hành vi khi timezone thiếu.
+- Whether timezone/offset is present.
+- Fractional seconds precision.
+- UTC `Z` vs. explicit offset.
+- Date-only values without time.
+- Behavior when timezone is missing.
 
-Enum cũng cần code wire ổn định. Không nên giả định tên constant Java luôn là mã XML được consumer mong đợi. Có thể dùng DTO string, `@JsonValue`/`@JsonCreator` hoặc custom serializer/deserializer, nhưng cần test cả hai chiều và giá trị không biết.
+Enums also need stable wire codes. Do not assume Java constant names are always the XML codes expected by consumers. You can use string DTOs, `@JsonValue`/`@JsonCreator`, or custom serializers/deserializers, while testing both directions and unknown values.
 
-## 11. XML declaration, encoding và formatting
+## 11. XML Declaration, Encoding, and Formatting
 
-Một XML document có thể bắt đầu bằng declaration:
+An XML document may start with a declaration:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 ```
 
-Jackson XML có feature để ghi XML declaration, ví dụ `ToXmlGenerator.Feature.WRITE_XML_DECLARATION`:
+Jackson XML has features to write XML declarations, such as `ToXmlGenerator.Feature.WRITE_XML_DECLARATION`:
 
 ```java
 XmlMapper mapper = new XmlMapper();
@@ -489,21 +489,21 @@ mapper.configure(
 );
 ```
 
-Các khác biệt sau thường không đổi ngữ nghĩa XML:
+The following differences usually do not change XML semantics:
 
-- Xuống dòng và indentation.
-- Khoảng trắng giữa các element.
-- Dùng single quote hay double quote cho attribute.
-- Thứ tự attribute.
-- Prefix namespace khác nhau nhưng cùng URI.
+- Line breaks and indentation.
+- Whitespace between elements.
+- Single quotes vs. double quotes on attributes.
+- Attribute ordering.
+- Different namespace prefixes with the same URI.
 
-Tuy nhiên, consumer yếu hoặc hệ thống legacy đôi khi so sánh chuỗi thô thay vì parse XML. Khi đó formatting có thể trở thành yêu cầu tương thích thực tế. Hãy xác định consumer xử lý XML theo parser hay string matching trước khi quyết định test.
+However, weak consumers or legacy systems occasionally perform raw string matching instead of parsing XML. In that case, formatting can become an actual compatibility requirement. Determine whether the consumer processes XML via a parser or string matching before deciding on tests.
 
-Không nên dùng exact string comparison cho mọi XML output nếu formatting không thuộc hợp đồng. Ngược lại, nếu hệ thống yêu cầu declaration hoặc encoding cụ thể, hãy kiểm tra riêng yêu cầu đó.
+Do not use exact string comparison for all XML output if formatting is not part of the contract. Conversely, if a system requires a specific declaration or encoding, test that requirement separately.
 
-## 12. Thứ tự element và mixed content
+## 12. Element Ordering and Mixed Content
 
-XML có thứ tự các child node. Với một số schema, thứ tự element là một phần của hợp đồng:
+XML has ordered child nodes. For some schemas, element order is part of the contract:
 
 ```xml
 <person>
@@ -512,9 +512,9 @@ XML có thứ tự các child node. Với một số schema, thứ tự element 
 </person>
 ```
 
-Một XSD có thể yêu cầu `first-name` trước `last-name`. Nếu mapper ghi ngược thứ tự, tài liệu có thể không hợp lệ dù cả hai field đều tồn tại.
+An XSD may require `first-name` before `last-name`. If the mapper writes them in reverse order, the document may be invalid even though both fields exist.
 
-Có thể điều khiển thứ tự property bằng `@JsonPropertyOrder`:
+Property order can be controlled with `@JsonPropertyOrder`:
 
 ```java
 @JsonPropertyOrder({"firstName", "lastName"})
@@ -526,9 +526,9 @@ public class PersonXml {
 }
 ```
 
-Tuy nhiên, hãy kiểm tra output thực tế và validate bằng XSD nếu thứ tự có ý nghĩa.
+However, inspect the actual output and validate against XSD if order matters.
 
-Mixed content là trường hợp element chứa cả text và child element xen kẽ:
+Mixed content is when an element contains interleaved text and child elements:
 
 ```xml
 <p>
@@ -536,15 +536,15 @@ Mixed content là trường hợp element chứa cả text và child element xen
 </p>
 ```
 
-Đây không phải cấu trúc bean thông thường. Jackson XML có giới hạn với mixed content và không nên giả định nó sẽ bảo toàn chính xác vị trí xen kẽ của text/element. Với tài liệu có mixed content phức tạp, cân nhắc StAX, DOM hoặc một mô hình XML chuyên biệt, rồi viết test fixture cụ thể.
+This is not a standard bean structure. Jackson XML has limitations with mixed content and should not be assumed to accurately preserve interleaved positions of text/elements. For documents with complex mixed content, consider StAX, DOM, or a specialized XML model, and write concrete fixture tests.
 
-## 13. Root element và tên root cũng là một phần hợp đồng
+## 13. Root Element and Root Name Are Also Part of the Contract
 
-JSON object không có root element name theo cách XML có. XML bắt buộc có một document element duy nhất.
+JSON objects do not have a root element name the way XML does. XML mandates a single document element.
 
-Jackson XML có thể dùng tên class hoặc cấu hình root name mặc định nếu không khai báo rõ. Điều đó có thể đổi khi class được rename hoặc mapper config thay đổi.
+Jackson XML may use the class name or default root name configuration if not explicitly declared. That can change when classes are renamed or mapper config changes.
 
-Dùng:
+Use:
 
 ```java
 @JacksonXmlRootElement(localName = "customer")
@@ -553,13 +553,13 @@ public class CustomerXml {
 }
 ```
 
-Nếu hợp đồng yêu cầu root `customer`, hãy test root local name và namespace. Không chỉ kiểm tra các property con sau khi deserialize, vì mapper có thể chấp nhận nhiều root name khác nhau mà không làm test object-level thất bại.
+If the contract requires the `customer` root, test both the root local name and namespace. Do not only check child properties after deserialization, because the mapper might accept various root names without failing object-level tests.
 
-## 14. Unknown element và strictness
+## 14. Unknown Elements and Strictness
 
-JSON mapper thường có `FAIL_ON_UNKNOWN_PROPERTIES`. Jackson XML cũng sử dụng Databind behavior cho property không được nhận diện, nhưng cấu trúc XML có các node và namespace cần xem xét.
+JSON mappers commonly have `FAIL_ON_UNKNOWN_PROPERTIES`. Jackson XML also uses Databind behavior for unrecognized properties, though XML structure has nodes and namespaces to consider.
 
-Có thể cấu hình:
+You can configure:
 
 ```java
 XmlMapper mapper = new XmlMapper();
@@ -569,7 +569,7 @@ mapper.enable(
 );
 ```
 
-Hoặc cho phép bỏ qua unknown property trên DTO khi hợp đồng cần khả năng tương thích tiến:
+Or allow ignoring unknown properties on a DTO when the contract needs forward compatibility:
 
 ```java
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -578,17 +578,17 @@ public class CustomerXml {
 }
 ```
 
-Chọn chính sách theo consumer:
+Choose the policy per consumer:
 
-- Strict input hữu ích để phát hiện typo hoặc XML không đúng schema.
-- Lenient reader có thể giúp client cũ bỏ qua element mới.
-- Hệ thống forward XML có thể cần giữ unknown content thay vì bỏ đi.
+- Strict input helps catch typos or schema-noncompliant XML.
+- Lenient readers can let older clients skip new elements.
+- XML-forwarding systems may need to preserve unknown content rather than drop it.
 
-Nếu cần bảo toàn extension element, chỉ bật ignore unknown là chưa đủ; cần thiết kế extension point hoặc dùng DOM/StAX để giữ dữ liệu không biết. Hãy kiểm thử việc đọc rồi ghi lại xem unknown element có bị mất không.
+If extension elements must be preserved, merely enabling ignore-unknown is not enough; design an extension point or use DOM/StAX to retain unknown data. Test reading and re-writing to verify whether unknown elements are lost.
 
-## 15. Polymorphism và discriminator trong XML
+## 15. Polymorphism and Discriminators in XML
 
-Nếu một property có nhiều subtype, JSON thường dùng field discriminator. XML có thể dùng attribute hoặc element:
+If a property has multiple subtypes, JSON normally uses a discriminator field. XML can use an attribute or an element:
 
 ```xml
 <notification type="email">
@@ -597,7 +597,7 @@ Nếu một property có nhiều subtype, JSON thường dùng field discriminat
 </notification>
 ```
 
-hoặc:
+or:
 
 ```xml
 <notification>
@@ -607,36 +607,36 @@ hoặc:
 </notification>
 ```
 
-Đây là hai wire shape khác nhau. `@JsonTypeInfo` và subtype mapping cần được kiểm thử trên `XmlMapper` thực tế; không giả định cách biểu diễn discriminator trong JSON sẽ tự chuyển thành XML attribute/element như mong muốn.
+These are two different wire shapes. `@JsonTypeInfo` and subtype mappings must be tested on the actual `XmlMapper`; do not assume JSON discriminator representation automatically translates into the desired XML attribute/element.
 
-Chỉ cho phép các subtype được liệt kê rõ. Không dùng class name hoặc package name từ input XML như một cơ chế khởi tạo class tùy ý.
+Permit only explicitly listed subtypes. Do not use class names or package names from XML input as an arbitrary class-instantiation mechanism.
 
-Với contract XML legacy, có thể cần DTO riêng hoặc custom type resolver để giữ đúng vị trí discriminator.
+For legacy XML contracts, separate DTOs or a custom type resolver may be needed to preserve discriminator placement.
 
-## 16. Cấu hình mapper có thể làm đổi semantics
+## 16. Mapper Settings That Can Change Semantics
 
-Khi so sánh hai mapper hoặc hai cấu hình, cần ghi nhận các khác biệt liên quan:
+When comparing two mappers or two configurations, note relevant differences:
 
-| Thành phần | Ảnh hưởng có thể có |
+| Component | Possible Impact |
 | --- | --- |
-| `JsonFactory` / `XmlFactory` | Parser/generator và quy tắc xử lý định dạng |
-| `JacksonXmlModule` | Wrapper mặc định và module XML |
-| `JavaTimeModule` | Định dạng ngày giờ |
-| Naming strategy | Tên property |
+| `JsonFactory` / `XmlFactory` | Parser/generator and format-handling rules |
+| `JacksonXmlModule` | Default wrapper and XML module behavior |
+| `JavaTimeModule` | Date/time formatting |
+| Naming strategy | Property names |
 | `SerializationFeature` | Inclusion, date output, ordering |
-| `DeserializationFeature` | Unknown property, coercion liên quan |
-| `FromXmlParser.Feature` | Empty element, `xsi:nil` và hành vi XML |
-| `ToXmlGenerator.Feature` | XML declaration và cách ghi XML |
-| Mix-in/annotation | Tên, visibility và mapping |
-| Custom serializer/deserializer | Biến đổi giá trị và cấu trúc |
+| `DeserializationFeature` | Unknown properties, related coercions |
+| `FromXmlParser.Feature` | Empty elements, `xsi:nil`, and XML parsing behavior |
+| `ToXmlGenerator.Feature` | XML declaration and XML writing behavior |
+| Mix-in/annotations | Names, visibility, and mapping |
+| Custom serializer/deserializer | Value and structure transformations |
 
-Không chỉ ghi nhận version của `jackson-databind`. `jackson-dataformat-xml`, `jackson-core`, `jackson-annotations` và module datatype cũng cần tương thích. Dùng Jackson BOM hoặc dependency management phù hợp để tránh các artifact lệch release train.
+Do not track only the version of `jackson-databind`. `jackson-dataformat-xml`, `jackson-core`, `jackson-annotations`, and datatype modules must also align. Use the Jackson BOM or suitable dependency management to prevent artifacts from drifting across release trains.
 
-## 17. Lưu fixture đại diện cho hợp đồng
+## 17. Storing Representative Contract Fixtures
 
-Fixture là payload mẫu được lưu cùng test. Fixture nên đến từ hợp đồng đã công bố, hệ thống producer thực tế hoặc ví dụ được consumer xác nhận.
+Fixtures are sample payloads stored alongside tests. Fixtures should come from published contracts, real producer systems, or consumer-confirmed examples.
 
-Ví dụ cấu trúc test resources:
+Example test resources layout:
 
 ```text
 src/test/resources/contracts/
@@ -648,23 +648,23 @@ src/test/resources/contracts/
     customer-v1-invalid.xml
 ```
 
-Nên có fixture cho:
+Include fixtures for:
 
-- Payload hợp lệ tối thiểu.
-- Payload đầy đủ các field.
-- Collection có nhiều phần tử.
-- Collection rỗng và null.
-- Element bị thiếu, element rỗng và `xsi:nil`.
-- Namespace mặc định và namespace có prefix.
-- Giá trị biên của number/date/enum.
-- Unknown element nếu hợp đồng cho phép.
-- Payload không hợp lệ cần bị từ chối.
+- Minimal valid payload.
+- Fully populated payload.
+- Multi-item collection.
+- Empty and null collections.
+- Missing element, empty element, and `xsi:nil`.
+- Default namespace and prefixed namespace.
+- Boundary values for numbers/dates/enums.
+- Unknown elements if permitted by the contract.
+- Invalid payloads that must be rejected.
 
-Không tạo fixture chỉ từ output của mapper đang kiểm thử rồi xem nó là chuẩn duy nhất. Nếu mapper đã ghi sai cấu trúc, fixture sinh từ chính nó sẽ đóng băng lỗi đó.
+Do not generate fixtures solely from the output of the mapper under test and treat them as the sole truth. If the mapper already writes the wrong structure, self-generated fixtures will freeze that bug in place.
 
-## 18. Test serialize theo cấu trúc XML, không so sánh chuỗi mù quáng
+## 18. Testing Serialization by XML Structure, Not Blind String Comparison
 
-Ví dụ test với XMLUnit:
+Example test with XMLUnit:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -702,16 +702,16 @@ void writesCustomerXmlContract() throws Exception {
 }
 ```
 
-XMLUnit so sánh cấu trúc XML nên không phụ thuộc indentation hoặc thứ tự attribute như string equality. Nhưng cần hiểu chính sách comparison của test:
+XMLUnit compares XML structure, avoiding fragility to indentation or attribute order unlike string equality. Still, understand your test's comparison policy:
 
-- Namespace URI cần được so sánh.
-- Thứ tự child element có thể có ý nghĩa và phải được kiểm tra.
-- Text content phải được giữ.
-- Attribute phải ở đúng vị trí attribute.
-- Wrapper và child element phải đúng tên.
-- Nếu XML declaration/encoding là yêu cầu, kiểm tra riêng.
+- Namespace URIs should be compared.
+- Child element order can carry meaning and should be checked.
+- Text content must be preserved.
+- Attributes must be in attribute positions.
+- Wrappers and child elements must have the right names.
+- If XML declaration/encoding is required, test it separately.
 
-Đối với một số contract, XPath assertion giúp thông báo lỗi chính xác hơn:
+For certain contracts, XPath assertions produce clearer failure messages:
 
 ```java
 // Pseudocode: parse XML namespace-aware, then assert:
@@ -720,11 +720,11 @@ assertEquals("cus-1042", root.getAttribute("id"));
 assertEquals("Nguyen An", displayNameElement.getTextContent());
 ```
 
-Nếu dùng DOM/XPath, bật namespace awareness và kiểm tra URI, không chỉ prefix.
+If using DOM/XPath, enable namespace awareness and verify URIs, not just prefixes.
 
-## 19. Test deserialize fixture thành ý nghĩa nghiệp vụ
+## 19. Testing Fixture Deserialization into Business Meaning
 
-Kiểm tra object sau khi đọc fixture:
+Inspect the object after reading a fixture:
 
 ```java
 @Test
@@ -743,9 +743,9 @@ void readsCustomerXmlFixture() throws Exception {
 }
 ```
 
-Test này chứng minh mapper hiểu fixture. Nó nên đi kèm contract test output để tránh chỉ xác nhận object mapping mà bỏ qua wire shape.
+This test proves the mapper understands the fixture. It should accompany output contract tests so you do not verify object mapping while overlooking wire shape.
 
-Với empty/null, test riêng từng trạng thái:
+For empty/null, test each state individually:
 
 ```java
 @Test
@@ -758,13 +758,13 @@ void distinguishesMissingEmptyAndNilNickname() throws Exception {
 }
 ```
 
-Các assertion cần phản ánh hợp đồng đã chọn. Không mặc định rằng cả ba giá trị đều phải thành null.
+Assertions should reflect the chosen contract. Do not default to expecting all three values to turn into null.
 
-## 20. Validate XML bằng XSD khi schema có quy định
+## 20. Validating XML with XSD When Schemas Are Defined
 
-XML contract thường có XSD. Jackson Databind ánh xạ XML vào Java; XSD validation là bước độc lập để kiểm tra cấu trúc XML theo schema.
+XML contracts often include an XSD. Jackson Databind maps XML to Java; XSD validation is an independent step to verify XML structure against the schema.
 
-Có thể dùng JAXP:
+You can use JAXP:
 
 ```java
 SchemaFactory schemaFactory = SchemaFactory.newInstance(
@@ -777,36 +777,36 @@ Validator validator = schema.newValidator();
 validator.validate(new StreamSource(new StringReader(xml)));
 ```
 
-Test output theo hai bước:
+Test output in two steps:
 
-1. Serialize object thành XML.
-2. Validate XML output bằng XSD.
+1. Serialize the object to XML.
+2. Validate the XML output against the XSD.
 
-Tương tự, fixture đầu vào có thể được validate trước khi deserialize để tách lỗi schema khỏi lỗi mapping.
+Similarly, input fixtures can be validated before deserialization to separate schema errors from mapping errors.
 
-Nếu XSD import/include schema khác, cấu hình resolver và nguồn schema một cách kiểm soát. Không cho phép tài liệu không đáng tin cậy tùy ý truy cập file hoặc URL bên ngoài trong quá trình resolve schema.
+If the XSD imports/includes other schemas, configure resolvers and schema sources in a controlled manner. Do not allow untrusted documents to arbitrarily fetch external files or URLs during schema resolution.
 
-## 21. Test tương thích khi thay mapper hoặc nâng phiên bản
+## 21. Compatibility Testing When Swapping Mappers or Upgrading Versions
 
-Khi thay `XmlMapper`, module hoặc Jackson version, chạy cùng bộ fixture qua cấu hình cũ và mới.
+When changing `XmlMapper`, modules, or Jackson versions, run the same fixture suite across both old and new configurations.
 
-Một ma trận cơ bản:
+A basic matrix:
 
-| Test | Mapper/cấu hình cũ | Mapper/cấu hình mới | Mục tiêu |
+| Test | Old Mapper/Config | New Mapper/Config | Goal |
 | --- | --- | --- | --- |
-| Đọc fixture XML cũ | Đọc được | Đọc được | Backward compatibility |
-| Ghi object mẫu | Output theo contract | Output theo contract | Không đổi wire shape ngoài ý muốn |
-| Empty/null fixture | Semantics cũ | Semantics mới đã xác nhận | Không đổi meaning âm thầm |
-| Namespace fixture | URI đúng | URI đúng | Giữ namespace contract |
-| Collection fixture | Wrapper/order đúng | Wrapper/order đúng | Giữ cấu trúc danh sách |
-| Invalid fixture | Từ chối đúng | Từ chối đúng | Không nới validation ngoài ý muốn |
-| Unknown element | Policy đã định | Policy đã định | Giữ strict/lenient behavior |
+| Read old XML fixture | Reads successfully | Reads successfully | Backward compatibility |
+| Write sample object | Output matches contract | Output matches contract | No unintended wire shape change |
+| Empty/null fixture | Old semantics | Verified new semantics | No silent meaning shift |
+| Namespace fixture | Correct URI | Correct URI | Preserve namespace contract |
+| Collection fixture | Correct wrapper/order | Correct wrapper/order | Preserve list structure |
+| Invalid fixture | Rejected properly | Rejected properly | No unintended validation loosening |
+| Unknown element | Defined policy | Defined policy | Preserve strict/lenient behavior |
 
-Không nhất thiết output mới phải byte-for-byte giống output cũ. Nếu prefix namespace hoặc indentation đổi nhưng XML infoset và contract vẫn tương đương, đó có thể là thay đổi không ảnh hưởng consumer. Tuy nhiên, nếu consumer so sánh raw text hoặc chữ ký số được tính trên bytes, byte-level compatibility có thể là yêu cầu thật và cần test riêng.
+New output does not necessarily have to match old output byte-for-byte. If namespace prefixes or indentation change while the XML infoset and contract remain equivalent, that may be a non-breaking change for consumers. However, if a consumer compares raw text or computes digital signatures over bytes, byte-level compatibility can be a real requirement requiring dedicated tests.
 
-## 22. Kiểm thử cả hai chiều khi dùng JSON và XML cho cùng domain
+## 22. Testing Both Directions When JSON and XML Share a Domain
 
-Nếu hệ thống cung cấp cùng dữ liệu qua JSON và XML, hãy định nghĩa một domain expectation độc lập:
+If a system serves the same data via JSON and XML, define an independent domain expectation:
 
 ```java
 Customer expected = new Customer(
@@ -816,7 +816,7 @@ Customer expected = new Customer(
 );
 ```
 
-Sau đó đọc từng fixture vào DTO/domain tương ứng rồi so sánh các giá trị có ý nghĩa:
+Then read each fixture into the corresponding DTO/domain and compare meaningful values:
 
 ```java
 Customer fromJson = jsonMapper.readValue(jsonFixture, Customer.class);
@@ -832,121 +832,121 @@ assertEquals(expected.getTags(), fromJson.getTags());
 assertEquals(expected.getTags(), fromXml.getTags());
 ```
 
-Đây là semantic equivalence test: hai định dạng có thể có cấu trúc khác nhau nhưng biểu đạt cùng dữ liệu nghiệp vụ.
+This is a semantic equivalence test: two formats may have different structures yet express the same business data.
 
-Không so sánh JSON string với XML string. Cũng không dùng một mapper để tự tạo cả hai fixture rồi coi chúng là hai nguồn độc lập. Fixture nên được xác nhận theo từng hợp đồng.
+Do not compare a JSON string to an XML string. Also do not use one mapper to generate both fixtures and treat them as two independent sources. Fixtures must be verified against each contract.
 
-## 23. Kiểm tra bảo mật parser XML
+## 23. Checking XML Parser Security
 
-XML có các tính năng như DTD và external entity. Khi đọc XML từ nguồn không đáng tin cậy, cần kiểm tra cấu hình StAX/XML parser mà `XmlFactory` sử dụng.
+XML has features like DTDs and external entities. When reading XML from untrusted sources, inspect the StAX/XML parser configuration used by `XmlFactory`.
 
-Các rủi ro cần tránh:
+Risks to prevent:
 
-- External entity có thể yêu cầu đọc file hoặc truy cập tài nguyên bên ngoài.
-- DTD/entity expansion có thể gây tiêu thụ tài nguyên.
-- Schema resolver có thể tải tài liệu từ vị trí không mong muốn.
-- Payload lớn hoặc sâu vẫn cần giới hạn kích thước và độ sâu.
+- External entities can request reading files or accessing external resources.
+- DTD/entity expansion can exhaust resources.
+- Schema resolvers can fetch documents from unintended locations.
+- Large or deeply nested payloads still require size and depth limits.
 
-Không giả định việc dùng `XmlMapper` tự động giải quyết mọi chính sách bảo mật của XML parser. Cấu hình XML input factory theo phiên bản và provider StAX đang dùng, sau đó viết test xác nhận DTD/external entity bị từ chối theo chính sách ứng dụng.
+Do not assume using `XmlMapper` automatically solves every XML parser security policy. Configure the XML input factory per the StAX version and provider in use, then write tests confirming DTDs/external entities are rejected per application policy.
 
-Các kiểm thử bảo mật này cần chạy trên runtime thực tế vì provider StAX khác nhau có thể hỗ trợ feature khác nhau.
+These security tests must run on the actual runtime because different StAX providers support different features.
 
-## 24. Lỗi thường gặp khi đổi mapper
+## 24. Common Mistakes When Changing Mappers
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Object Java đọc được nhưng XML output sai shape | Chỉ dùng annotation JSON, chưa khai báo XML root/attribute/wrapper | So sánh XML với fixture contract |
-| Collection thêm wrapper ngoài ý muốn | Default wrapper của `JacksonXmlModule` hoặc annotation thay đổi | Test nhiều phần tử, rỗng và null |
-| Attribute biến thành element | Thiếu hoặc đổi `isAttribute = true` | Assert node type và vị trí trong XML |
-| Namespace prefix khác | Generator chọn prefix khác | So sánh namespace URI và local name |
-| XML hợp lệ cú pháp nhưng consumer từ chối | Sai namespace, order, wrapper hoặc XSD | Validate bằng XSD và test consumer contract |
-| Empty element thành null | `FromXmlParser.Feature` hoặc coercion policy | Fixture riêng cho empty và `xsi:nil` |
-| Date/time đổi format | Thiếu `JavaTimeModule` hoặc config timestamp khác | Assert lexical format và timezone |
-| Unknown element bị mất | Bật ignore unknown nhưng không có extension storage | Test deserialize rồi serialize lại |
-| Test round-trip vẫn pass dù contract sai | Serializer/deserializer cùng dùng sai quy tắc | So sánh với fixture độc lập |
-| Upgrade Jackson làm thay đổi output | Module/config/default khác giữa version | Chạy compatibility matrix trên fixture |
-| Test fail vì whitespace/prefix | So sánh raw string quá chặt | XML-aware comparison, giữ assertion cho phần thực sự có nghĩa |
-| Test pass dù thứ tự child sai | Comparison policy không kiểm tra thứ tự | Assert sequence hoặc validate XSD |
+| Java object reads fine yet XML output has wrong shape | Only JSON annotations used; XML root/attribute/wrapper omitted | Compare XML against contract fixture |
+| Collection adds unintended wrapper | `JacksonXmlModule` default wrapper or annotation changed | Test multiple items, empty, and null |
+| Attribute turns into element | Missing or changed `isAttribute = true` | Assert node type and position in XML |
+| Different namespace prefix | Generator chose a different prefix | Compare namespace URI and local name |
+| Syntactically valid XML rejected by consumer | Wrong namespace, order, wrapper, or XSD | Validate against XSD and test consumer contract |
+| Empty element becomes null | `FromXmlParser.Feature` or coercion policy | Separate fixtures for empty and `xsi:nil` |
+| Date/time changes format | Missing `JavaTimeModule` or different timestamp config | Assert lexical format and timezone |
+| Unknown element is lost | Ignore-unknown enabled without extension storage | Test deserialize then re-serialize |
+| Round-trip passes even though contract is wrong | Serializer and deserializer share the same wrong rule | Compare against independent fixture |
+| Jackson upgrade alters output | Module/config/defaults differ across versions | Run compatibility matrix over fixtures |
+| Tests fail due to whitespace/prefix | Overly strict raw string comparison | XML-aware comparison; keep assertions on meaningful parts |
+| Tests pass despite wrong child order | Comparison policy ignores order | Assert sequence or validate XSD |
 
-## 25. Quy trình kiểm thử tương thích
+## 25. Compatibility Testing Workflow
 
-Khi thay mapper, module hoặc phiên bản Jackson:
+When changing mappers, modules, or Jackson versions:
 
-1. Xác định JSON/XML contract hiện tại và consumer thực tế.
-2. Lưu fixture độc lập cho các payload quan trọng.
-3. Ghi nhận phiên bản Core, Databind, XML module và datatype module.
-4. Cấu hình mapper mới tường minh về root, namespace, attribute, wrapper, null và date/time.
-5. Chạy fixture cũ qua mapper mới để kiểm tra đọc.
-6. Serialize object chuẩn và so sánh với contract fixture/schema.
-7. Kiểm tra empty, missing, null, collection, unknown element và invalid input.
-8. Validate XML bằng XSD nếu hợp đồng có schema.
-9. So sánh semantic object giữa JSON/XML khi hai định dạng cùng biểu đạt domain.
-10. Chạy compatibility matrix trước và sau thay đổi.
-11. Chỉ chấp nhận output khác khi có quyết định hợp đồng rõ ràng.
-12. Cập nhật fixture/schema/tài liệu cùng lúc với thay đổi breaking đã được phê duyệt.
+1. Identify current JSON/XML contracts and actual consumers.
+2. Save independent fixtures for key payloads.
+3. Record versions of Core, Databind, XML module, and datatype modules.
+4. Configure the new mapper explicitly for root, namespaces, attributes, wrappers, nulls, and dates/times.
+5. Run old fixtures through the new mapper to verify reading.
+6. Serialize standard objects and compare against contract fixtures/schemas.
+7. Test empty, missing, null, collections, unknown elements, and invalid inputs.
+8. Validate XML with XSD if the contract includes a schema.
+9. Compare semantic objects across JSON/XML when both formats express the domain.
+10. Run the compatibility matrix before and after the change.
+11. Accept differing output only when an explicit contract decision exists.
+12. Update fixtures/schemas/documentation simultaneously with approved breaking changes.
 
-## 26. Bài thực hành tổng hợp
+## 26. Comprehensive Lab Exercise
 
-Tạo một model Customer và hai wire format.
+Create a Customer model and two wire formats.
 
-### Phần A — JSON contract
+### Part A — JSON Contract
 
-1. Tạo JSON fixture có `id`, `displayName` và `tags`.
-2. Đọc bằng `ObjectMapper`.
-3. Assert các giá trị nghiệp vụ.
-4. Serialize lại và so sánh với JSON contract bằng JSON tree, không phụ thuộc whitespace.
+1. Create a JSON fixture with `id`, `displayName`, and `tags`.
+2. Read using `ObjectMapper`.
+3. Assert business values.
+4. Re-serialize and compare with the JSON contract via JSON tree, independent of whitespace.
 
-### Phần B — XML contract
+### Part B — XML Contract
 
-1. Tạo `CustomerXml` với `@JacksonXmlRootElement`.
-2. Ánh xạ `id` thành attribute.
-3. Ánh xạ `displayName` thành element `display-name`.
-4. Cấu hình collection có wrapper `tags` và item `tag`.
-5. Đọc XML fixture bằng `XmlMapper`.
-6. Serialize lại và so sánh cấu trúc bằng XMLUnit.
-7. Assert namespace URI, root name, attribute, wrapper và thứ tự child nếu contract yêu cầu.
+1. Create `CustomerXml` with `@JacksonXmlRootElement`.
+2. Map `id` to an attribute.
+3. Map `displayName` to element `display-name`.
+4. Configure the collection with wrapper `tags` and item `tag`.
+5. Read the XML fixture using `XmlMapper`.
+6. Re-serialize and compare structure with XMLUnit.
+7. Assert namespace URI, root name, attributes, wrapper, and child ordering if required by the contract.
 
-### Phần C — Trạng thái biên
+### Part C — Edge States
 
-Tạo fixture cho:
+Create fixtures for:
 
-1. Element bị thiếu.
+1. Missing element.
 2. Empty element.
 3. `xsi:nil`.
-4. Collection rỗng.
-5. Collection null.
+4. Empty collection.
+5. Null collection.
 6. Unknown element.
-7. Namespace URI không đúng.
-8. Giá trị number/date sai format.
+7. Incorrect namespace URI.
+8. Malformed number/date values.
 
-Viết assertion riêng theo semantics đã chọn.
+Write explicit assertions matching the chosen semantics.
 
-### Phần D — Compatibility khi thay mapper
+### Part D — Compatibility When Switching Mappers
 
-1. Giữ mapper/cấu hình cũ trong test migration nếu có thể.
-2. Chạy cùng fixture với mapper mới.
-3. So sánh object/domain values.
-4. So sánh output với contract fixture.
+1. Keep the old mapper/configuration in a migration test if possible.
+2. Run the same fixtures through the new mapper.
+3. Compare object/domain values.
+4. Compare output against contract fixtures.
 5. Validate XSD.
-6. Ghi lại mọi khác biệt có chủ đích và cập nhật tài liệu hợp đồng.
-7. Không chấp nhận khác biệt chỉ vì round-trip mới vẫn thành công.
+6. Document every intentional difference and update contract documentation.
+7. Never accept a difference solely because a new round-trip succeeds.
 
-Bài thực hành hoàn thành khi có thể chứng minh mapper mới đọc được dữ liệu cũ, ghi đúng wire contract và giữ nguyên ý nghĩa nghiệp vụ trên các trường hợp biên quan trọng.
+The exercise is complete when you can prove the new mapper reads old data, writes the exact wire contract, and preserves business meaning across critical edge cases.
 
-## 27. Nguyên tắc ghi nhớ
+## 27. Key Principles to Remember
 
-- `ObjectMapper` và `XmlMapper` dùng các backend định dạng khác nhau; cùng DTO không bảo đảm cùng wire semantics.
-- XML có element, attribute, namespace, root, wrapper, text node và thứ tự child; JSON không có cấu trúc tương đương trực tiếp.
-- Dùng annotation XML để xác định root, attribute, element, namespace và collection wrapper.
-- Kiểm tra collection có wrapper hay lặp trực tiếp; test cả nhiều phần tử, rỗng và null.
-- Namespace URI quan trọng hơn prefix; attribute không tự nhận default namespace của element.
-- Missing, empty element và `xsi:nil` là các trạng thái cần kiểm thử riêng.
-- Coercion của number, boolean, date/time và enum phải được quy định, không dựa vào mặc định ngầm.
-- Root element, thứ tự child, XML declaration và encoding có thể là yêu cầu của consumer.
-- Round-trip chỉ chứng minh mapper tự đọc được output của mình; contract fixture độc lập mới kiểm tra wire format.
-- Dùng XML-aware comparison và XSD validation khi phù hợp; không so sánh raw string nếu whitespace/prefix không thuộc hợp đồng.
-- Khi cùng domain có JSON và XML, so sánh semantic object qua expectation độc lập.
-- Nâng Jackson hoặc đổi module phải chạy compatibility matrix trên fixture cũ và mới.
-- Kiểm tra cấu hình DTD/external entity và giới hạn tài nguyên khi đọc XML không đáng tin cậy.
+- `ObjectMapper` and `XmlMapper` use different format backends; sharing a DTO does not guarantee identical wire semantics.
+- XML has elements, attributes, namespaces, roots, wrappers, text nodes, and child ordering; JSON has no direct structural equivalents.
+- Use XML annotations to define roots, attributes, elements, namespaces, and collection wrappers.
+- Verify whether collections have wrappers or repeat directly; test multi-item, empty, and null cases.
+- Namespace URIs matter more than prefixes; attributes do not automatically receive an element's default namespace.
+- Missing, empty elements, and `xsi:nil` are states that must be tested separately.
+- Coercion of numbers, booleans, dates/times, and enums must be specified, not left to implicit defaults.
+- Root element, child order, XML declaration, and encoding can be consumer requirements.
+- Round-trips only prove a mapper can read its own output; independent contract fixtures verify wire format.
+- Use XML-aware comparison and XSD validation where appropriate; avoid raw string comparison if whitespace/prefixes are outside the contract.
+- When the same domain has JSON and XML, compare semantic objects against an independent expectation.
+- Upgrading Jackson or swapping modules requires running a compatibility matrix across old and new fixtures.
+- Check DTD/external entity configuration and resource limits when reading untrusted XML.
 
-Khi thay mapper hoặc cấu hình Jackson, hãy kiểm thử dữ liệu như một hợp đồng độc lập. Giữ fixture đại diện, xác nhận cấu trúc XML/JSON thực tế và so sánh ý nghĩa nghiệp vụ; chỉ khi những kiểm tra đó chứng minh tương thích mới có thể kết luận thay đổi mapper giữ nguyên hành vi mà consumer đang phụ thuộc.
+When changing mappers or Jackson settings, test data as an independent contract. Keep representative fixtures, verify actual XML/JSON structures, and compare business meaning; only when those checks prove compatibility can you conclude that a mapper change preserves the behavior consumers rely on.

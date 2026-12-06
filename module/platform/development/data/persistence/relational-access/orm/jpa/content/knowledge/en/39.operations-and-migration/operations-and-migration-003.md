@@ -1,12 +1,12 @@
-# Di trú dữ liệu cùng thay đổi kiểu và quan hệ trong hệ thống JPA
+# Migrating Data Alongside Type and Relationship Changes in JPA Systems
 
-Trong hệ thống sử dụng cơ sở dữ liệu quan hệ và JPA, một thay đổi mô hình miền thường dẫn đến nhiều thay đổi liên quan: **kiểu dữ liệu của cột, bảng và khóa ngoại, dữ liệu hiện hữu, mapping Entity, câu truy vấn, quy tắc nghiệp vụ và phiên bản ứng dụng đang chạy**. Nếu chỉ sửa annotation Java hoặc chạy một lệnh ALTER TABLE, dữ liệu cũ có thể không chuyển đổi được; ứng dụng cũ và mới có thể ghi vào những cột khác nhau; khóa ngoại mới có thể không hợp lệ.
+In systems using a relational database and JPA, a domain model change often leads to multiple interrelated changes: **column data types, tables and foreign keys, existing data, Entity mappings, queries, business rules, and running application versions**. Simply editing Java annotations or running a single ALTER TABLE statement may leave old data unconvertible; old and new application versions may write to different columns; and new foreign keys may be invalid.
 
-Di trú (*migration*) là quá trình đưa **schema và dữ liệu thực tế** từ trạng thái cũ sang trạng thái mới một cách có kiểm soát. Bài học trình bày cách di trú đồng thời kiểu dữ liệu và quan hệ, dùng **Spring Data JPA, Flyway và PostgreSQL** làm ví dụ. Các câu SQL có cú pháp dành cho PostgreSQL; với MySQL, SQL Server hay Oracle cần điều chỉnh công cụ, cú pháp DDL và chiến lược khóa bảng.
+Migration is the process of moving the **actual schema and data** from an old state to a new state in a controlled manner. This lesson presents how to migrate data types and relationships together, using **Spring Data JPA, Flyway, and PostgreSQL** as examples. The SQL statements use PostgreSQL syntax; for MySQL, SQL Server, or Oracle, tooling, DDL syntax, and table-locking strategies must be adjusted.
 
-## 1. Tại sao thay đổi kiểu và quan hệ phải được thiết kế cùng nhau?
+## 1. Why Type and Relationship Changes Must Be Designed Together
 
-Xét một bảng đơn hàng cũ:
+Consider a legacy orders table:
 
 ~~~sql
 CREATE TABLE purchase_orders (
@@ -17,7 +17,7 @@ CREATE TABLE purchase_orders (
 );
 ~~~
 
-Mỗi đơn đang có email khách hàng và số tiền ở dạng chuỗi:
+Each order currently stores the customer's email and amount as strings:
 
 | id | customer_email | amount_text | created_at |
 | --- | --- | --- | --- |
@@ -25,14 +25,14 @@ Mỗi đơn đang có email khách hàng và số tiền ở dạng chuỗi:
 | 102 | lan@example.com | 250000.00 | 2026-01-11 11:00:00+00 |
 | 103 | minh@example.com | 89000 | 2026-01-12 16:00:00+00 |
 
-Thiết kế mới cần:
+The new design requires:
 
-1. Chuẩn hóa khách hàng thành bảng **customers**, với email đã chuẩn hóa và khóa chính ổn định.
-2. Thay chuỗi **customer_email** trên đơn bằng khóa ngoại **customer_id** tới **customers.id**.
-3. Thay chuỗi **amount_text** bằng cột **total_amount NUMERIC(19,2)** để thực hiện tính toán tiền tệ chính xác.
-4. Cập nhật Entity JPA để sử dụng **@ManyToOne** và **BigDecimal**.
+1. Normalizing customers into a **customers** table, with normalized emails and a stable primary key.
+2. Replacing the **customer_email** string on orders with a **customer_id** foreign key pointing to **customers.id**.
+3. Replacing the **amount_text** string with a **total_amount NUMERIC(19,2)** column for exact monetary calculations.
+4. Updating the JPA Entity to use **@ManyToOne** and **BigDecimal**.
 
-Mô hình quan hệ mục tiêu:
+Target relational model:
 
 ~~~text
 customers
@@ -47,41 +47,41 @@ purchase_orders            │
   created_at TIMESTAMPTZ
 ~~~
 
-Đây không đơn thuần là đổi tên cột. Một email có thể xuất hiện ở nhiều đơn; nhiều cách viết khác nhau có thể thuộc cùng khách hàng; các giá trị tiền tệ cũ có thể chứa khoảng trắng, ký hiệu tiền tệ, dấu phân cách hoặc dữ liệu sai. Việc quyết định **bản ghi nào ánh xạ với khách hàng nào** và **chuỗi nào được phép chuyển thành số** là một phần bắt buộc của di trú.
+This is not merely renaming columns. One email may appear across multiple orders; different casing variants may belong to the same customer; legacy monetary strings may contain whitespace, currency symbols, separators, or invalid data. Deciding **which record maps to which customer** and **which strings are allowed to convert to numbers** is a mandatory part of migration.
 
-## 2. Phân biệt ba loại thay đổi
+## 2. Distinguishing Three Types of Changes
 
-| Loại | Ví dụ | Điều phải bảo đảm |
+| Type | Example | What Must Be Guaranteed |
 | --- | --- | --- |
-| Schema migration | Thêm bảng customers, thêm cột customer_id/total_amount, tạo FK | Cấu trúc mới tồn tại mà ứng dụng vẫn tương thích |
-| Data migration | Chuẩn hóa email, sinh Customer, chuyển chuỗi thành NUMERIC, cập nhật FK | Không mất dữ liệu, không ghép nhầm khách hàng, không sai số tiền |
-| Application migration | Đổi JPA mapping từ String sang BigDecimal và quan hệ @ManyToOne | Phiên bản ứng dụng sử dụng đúng schema ở từng giai đoạn |
+| Schema migration | Add customers table, add customer_id/total_amount columns, create FK | New structures exist while the application remains compatible |
+| Data migration | Normalize emails, create Customer rows, convert strings to NUMERIC, update FK | No data loss, no misattributed customers, no wrong amounts |
+| Application migration | Change JPA mapping from String to BigDecimal and @ManyToOne relationship | Application versions use the right schema at each stage |
 
-Thông thường, ba loại thay đổi này không được triển khai như một phép đổi nguyên tử duy nhất trên hệ thống đang có lưu lượng ghi. Một bản phát hành ứng dụng kéo dài nhiều phút có thể tồn tại cả instance cũ và mới. Nếu database xóa cột cũ ngay, instance chưa nâng cấp sẽ lỗi.
+Typically, these three change types are not deployed as a single atomic switch on a system receiving live write traffic. An application rollout spanning several minutes may have both old and new instances running concurrently. If the database drops old columns immediately, un-upgraded instances will fail.
 
-Chiến lược thực tế là **Expand → Migrate → Contract**:
+The practical strategy is **Expand → Migrate → Contract**:
 
 ~~~text
-1. EXPAND      Tạo cấu trúc mới; giữ cấu trúc cũ
+1. EXPAND      Create new structures; keep old structures
        ↓
-2. DUAL WRITE  Bản ứng dụng tương thích ghi cả cũ và mới
+2. DUAL WRITE  Compatible app version writes both old and new
        ↓
-3. MIGRATE     Chuyển dữ liệu cũ sang cấu trúc mới; đối soát
+3. MIGRATE     Convert legacy data to new structures; reconcile
        ↓
-4. SWITCH READ Ứng dụng chuyển sang đọc cấu trúc mới
+4. SWITCH READ Application switches to reading new structures
        ↓
-5. CONTRACT    Sau khi hết phụ thuộc, bỏ cấu trúc cũ
+5. CONTRACT    Once no dependencies remain, drop old structures
 ~~~
 
-Phân chia này làm rõ thời điểm có thể rollback ứng dụng, thời điểm phải xử lý dữ liệu và thời điểm được phép bỏ cột cũ.
+This separation clarifies when the application can be rolled back, when data must be processed, and when old columns are allowed to be dropped.
 
-## 3. Khảo sát dữ liệu trước khi đổi schema
+## 3. Auditing Data Before Altering the Schema
 
-Trước khi viết migration, phải xác định dữ liệu thực tế, quy tắc chuẩn hóa và các giá trị không thể chuyển đổi.
+Before writing migrations, identify actual data values, normalization rules, and unconvertible values.
 
-### 3.1. Khảo sát chuỗi tiền tệ
+### 3.1. Auditing Monetary Strings
 
-Ví dụ dưới đây chấp nhận số không âm, có tối đa 17 chữ số phần nguyên và tối đa 2 chữ số thập phân, viết bằng dấu chấm:
+The example below accepts non-negative numbers with up to 17 integer digits and up to 2 decimal digits using a period separator:
 
 ~~~sql
 SELECT id, amount_text
@@ -90,11 +90,11 @@ WHERE amount_text IS NULL
    OR btrim(amount_text) !~ '^[0-9]{1,17}(\.[0-9]{1,2})?$';
 ~~~
 
-Các giá trị như **125000.50** và **89000** phù hợp quy tắc. Những giá trị như **125.000,50**, **USD 20**, chuỗi rỗng hoặc **12.345** (ba chữ số thập phân) cần được xử lý theo quy tắc nghiệp vụ đã xác nhận. Không nên dùng phép ép kiểu hoặc làm tròn mặc định để âm thầm biến chúng thành một số tiền khác.
+Values like **125000.50** and **89000** match the rule. Values like **125.000,50**, **USD 20**, empty strings, or **12.345** (three decimal places) must be handled according to approved business rules. Do not use default casting or rounding to silently turn them into a different monetary amount.
 
-Giới hạn 17 chữ số phần nguyên xuất phát từ **NUMERIC(19,2)**: tổng precision là 19, scale là 2. Biểu thức kiểm tra cố tình chặt hơn một số chuỗi có nhiều số 0 ở đầu; các bản ghi đó cũng cần được chuẩn hóa theo chính sách đã định. Cần quyết định thêm có cho số âm, tiền hoàn trả, nhiều loại tiền hoặc đơn vị tiền nhỏ nhất hay không.
+The 17-integer-digit limit comes from **NUMERIC(19,2)**: total precision is 19, scale is 2. This check expression intentionally allows some strings with leading zeros; those records should also be normalized per defined policy. Also decide whether negative amounts, refunds, multiple currencies, or minor currency units must be supported.
 
-### 3.2. Khảo sát dữ liệu quan hệ
+### 3.2. Auditing Relational Data
 
 ~~~sql
 SELECT id, customer_email
@@ -104,7 +104,7 @@ WHERE customer_email IS NULL
    OR length(btrim(customer_email)) > 320;
 ~~~
 
-Kiểm tra các email trở thành một định danh sau khi chuẩn hóa:
+Check emails that collapse into a single identifier after normalization:
 
 ~~~sql
 SELECT lower(btrim(customer_email)) AS normalized_email,
@@ -115,19 +115,19 @@ GROUP BY lower(btrim(customer_email))
 ORDER BY order_count DESC;
 ~~~
 
-Kết quả có nhiều đơn cho cùng một email là bình thường vì quan hệ mục tiêu là **Customer 1 → N PurchaseOrder**. Tuy nhiên, quyết định coi hai email khác chữ hoa/chữ thường là cùng một khách hàng phải được thống nhất với nghiệp vụ. Email cũng không phải lúc nào là định danh lâu dài: người dùng có thể đổi email, dùng email chung hoặc có hồ sơ khách hàng riêng. Nếu hệ thống đã có customer ID đáng tin cậy ở nơi khác, nên đối chiếu và sử dụng định danh đó.
+Seeing multiple orders for the same email is normal because the target relationship is **Customer 1 → N PurchaseOrder**. However, the decision to treat two emails differing only by case as the same customer must be agreed upon with business stakeholders. Email is also not always a permanent identifier: users can change emails, share emails, or have dedicated customer profiles. If the system already has a trusted customer ID elsewhere, reconcile and use that identifier.
 
-Các bất biến cần thống nhất trước khi chuyển:
+Invariants to agree upon before migrating:
 
-- Mỗi đơn hợp lệ phải tham chiếu đến **đúng một** khách hàng.
-- Một đơn cũ phải ánh xạ nhất quán tới một customer ID, kể cả khi chạy di trú lại.
-- Số tiền sau chuyển đổi phải giữ đúng giá trị kinh doanh đã được phê duyệt.
-- Không được xóa hoặc tự điền giá trị giả để làm cho cột mới đạt NOT NULL.
-- Các bản ghi không chuyển được phải có danh sách để sửa hoặc cách xử lý nghiệp vụ được phê duyệt.
+- Every valid order must reference **exactly one** customer.
+- A legacy order must consistently map to one customer ID, even if migration is re-run.
+- Converted monetary amounts must preserve the exact approved business value.
+- Do not delete records or fabricate dummy values just to make new columns pass NOT NULL.
+- Unconvertible records must have an exception list for remediation or an approved business handling rule.
 
-## 4. EXPAND: thêm cấu trúc mới nhưng chưa bỏ cấu trúc cũ
+## 4. EXPAND: Adding New Structures Without Removing Old Ones
 
-Khi dùng Flyway, migration SQL thường nằm trong **src/main/resources/db/migration/** và có tên đánh số, chẳng hạn **V101__expand_orders.sql**. Số phiên bản là ví dụ; trong dự án thật phải dùng số kế tiếp theo lịch sử Flyway đã tồn tại.
+When using Flyway, SQL migrations typically reside under **src/main/resources/db/migration/** with numbered names such as **V101__expand_orders.sql**. Version numbers are examples; real projects must use the next version in the existing Flyway history.
 
 ~~~sql
 -- V101__expand_orders.sql
@@ -144,26 +144,26 @@ CREATE INDEX idx_purchase_orders_customer_id
     ON purchase_orders (customer_id);
 ~~~
 
-Hai cột mới ban đầu **cho phép NULL**, vì các hàng cũ chưa có giá trị và instance ứng dụng cũ vẫn có thể chỉ ghi hai cột cũ. Cũng chưa nên xóa **customer_email** hoặc **amount_text**.
+The two new columns are initially **nullable**, because existing rows lack values and old application instances may still write only the two legacy columns. Also do not drop **customer_email** or **amount_text** yet.
 
-Khi bảng rất lớn và có ghi liên tục, việc tạo index thường gây khóa hoặc tốn I/O. PostgreSQL hỗ trợ **CREATE INDEX CONCURRENTLY** để hạn chế chặn ghi, nhưng lệnh này không chạy trong transaction block. Nếu dùng cùng Flyway, cần tách thành migration phù hợp cấu hình thực thi ngoài giao dịch, thay vì thay tên lệnh ngay trong một script SQL vốn chạy theo transaction mặc định.
+On very large tables with continuous writes, normal index creation often causes locks or heavy I/O. PostgreSQL supports **CREATE INDEX CONCURRENTLY** to avoid blocking writes, but this command cannot run inside a transaction block. When using Flyway, split it into a separate migration configured to execute outside a transaction, rather than swapping the command name inside a SQL script that runs transactionally by default.
 
-Việc tạo bảng mới cũng cần xét xem hệ thống đã có bảng customers hay chưa. Ví dụ đang giả định customers chưa tồn tại; không chạy CREATE TABLE này đè lên một bảng khách hàng đã có dữ liệu.
+Creating a new table also requires checking whether a customers table already exists in the system. This example assumes customers does not exist yet; do not run this CREATE TABLE over an existing customer table holding data.
 
-## 5. Đồng bộ ghi trong giai đoạn chuyển tiếp
+## 5. Synchronizing Writes During the Transition Period
 
-Sau bước EXPAND, phát hành một phiên bản ứng dụng hiểu cả trường cũ lẫn trường mới. Khi tạo hoặc sửa đơn, phiên bản này có trách nhiệm ghi đồng thời:
+After the EXPAND step, release an application version that understands both old and new fields. When creating or updating an order, this version is responsible for writing simultaneously:
 
-| Dữ liệu nghiệp vụ | Cột cũ để tương thích | Cột mới |
+| Business Data | Legacy Column for Compatibility | New Column |
 | --- | --- | --- |
-| Khách hàng | customer_email = email đã chuẩn hóa | customer_id = ID tương ứng trong customers |
-| Số tiền | amount_text = chuỗi thập phân chuẩn | total_amount = BigDecimal |
+| Customer | customer_email = normalized email | customer_id = matching ID in customers |
+| Amount | amount_text = canonical decimal string | total_amount = BigDecimal |
 
-Cả bốn giá trị liên quan nên được ghi trong **cùng một giao dịch database**. Không nên chỉ dựa vào sự kiện xử lý bất đồng bộ để đồng bộ các cột của cùng một hàng nếu cần nhất quán ngay sau commit.
+All four related values should be written within the **same database transaction**. Do not rely solely on asynchronous event processing to synchronize columns of the same row if immediate consistency after commit is required.
 
-### 5.1. JPA mapping tạm thời
+### 5.1. Temporary JPA Mapping
 
-Ví dụ một phần Entity trong bản ứng dụng chuyển tiếp:
+Partial Entity example in the transition application:
 
 ~~~java
 package com.example.shop.order;
@@ -208,37 +208,37 @@ public class PurchaseOrder {
 }
 ~~~
 
-Ví dụ giả định **Customer.getEmail()** trả email đã chuẩn hóa và Customer đã là Entity có ID hợp lệ. **setPurchaseDetails()** minh họa ghi đồng thời; ứng dụng thực tế nên đặt quy tắc bất biến vào phương thức miền có tên theo nghiệp vụ và hạn chế public setter tùy ý.
+This example assumes **Customer.getEmail()** returns a normalized email and Customer is already an Entity with a valid ID. **setPurchaseDetails()** illustrates dual-writing; real applications should place invariant rules inside domain-named business methods and restrict arbitrary public setters.
 
-Luồng ghi của service:
+Service write flow:
 
 ~~~text
 @Transactional
-  1. Chuẩn hóa/kiểm tra email và BigDecimal đầu vào
-  2. Tìm customer theo email chuẩn hóa
-  3. Nếu chưa có: tạo customer với email UNIQUE
-  4. Lấy Customer được quản lý bởi JPA
-  5. Gọi hành vi miền để gán customer/amount cho PurchaseOrder
-  6. Persist/flush; commit cả customer và purchase_orders
+  1. Normalize/validate email and BigDecimal inputs
+  2. Look up customer by normalized email
+  3. If missing: create customer with UNIQUE email
+  4. Obtain JPA-managed Customer
+  5. Invoke domain behavior to set customer/amount on PurchaseOrder
+  6. Persist/flush; commit both customer and purchase_orders
 ~~~
 
-**Điểm cạnh tranh:** Hai giao dịch có thể cùng thấy chưa có Customer và cùng muốn INSERT. Ràng buộc **UNIQUE(email)** ở database phải là nguồn bảo vệ cuối cùng. Với PostgreSQL, có thể dùng **INSERT ... ON CONFLICT DO NOTHING** rồi SELECT lại customer ID trong một bước truy cập dữ liệu được thiết kế cẩn thận. Không giả định rằng việc gọi findByEmail() trước save() tự tránh được race condition.
+**Contention point:** Two transactions may both observe no Customer exists and both attempt an INSERT. The **UNIQUE(email)** constraint at the database must serve as the final safeguard. On PostgreSQL, **INSERT ... ON CONFLICT DO NOTHING** followed by SELECTing the customer ID can be used in a carefully designed data access step. Do not assume calling findByEmail() before save() avoids race conditions on its own.
 
-Trong rolling deployment, một số instance cũ vẫn có thể ghi **customer_email/amount_text** mà không ghi cột mới. Vì thế **dual write từ code mới chưa đủ để khẳng định tất cả bản ghi đều đồng bộ**. Phải đợi các writer cũ rút hết rồi chạy backfill/đối soát lại, hoặc thiết kế trigger/CDC phù hợp khi yêu cầu đồng bộ bắt buộc suốt giai đoạn trộn phiên bản. Trigger cần quy tắc rõ ràng để tránh cập nhật vòng lặp và phải được gỡ khi không còn cần thiết.
+During a rolling deployment, old instances may still write **customer_email/amount_text** without writing the new columns. Therefore, **dual-writing from new code is not enough to guarantee all rows are synchronized**. Wait for legacy writers to drain completely before running a final backfill/reconciliation, or design appropriate triggers/CDC if synchronization is strictly required throughout the mixed-version window. Triggers need clear rules to prevent update loops and must be removed when no longer needed.
 
-## 6. MIGRATE: chuyển dữ liệu hiện có
+## 6. MIGRATE: Converting Existing Data
 
-Sau khi giải quyết toàn bộ giá trị lỗi từ bước khảo sát, tạo bản ghi khách hàng theo email chuẩn hóa:
+After resolving all invalid values found during auditing, create customer records by normalized email:
 
 ~~~sql
--- Chạy sau khi audit dữ liệu và chốt quy tắc chuẩn hóa email.
+-- Run after data audit and finalizing email normalization rules.
 INSERT INTO customers (email)
 SELECT DISTINCT lower(btrim(customer_email))
 FROM purchase_orders
 ON CONFLICT (email) DO NOTHING;
 ~~~
 
-Từ bảng ánh xạ mới này, gán FK và số tiền. Câu UPDATE giữ giá trị cột mới đã được ghi trước đó bằng **COALESCE**, chỉ lấp chỗ còn thiếu:
+From this new mapping table, populate the FK and monetary amount. The UPDATE preserves previously written new-column values using **COALESCE**, filling only gaps:
 
 ~~~sql
 UPDATE purchase_orders AS p
@@ -252,29 +252,29 @@ WHERE c.email = lower(btrim(p.customer_email))
   AND (p.customer_id IS NULL OR p.total_amount IS NULL);
 ~~~
 
-Nếu chưa xử lý hết chuỗi không hợp lệ, lệnh ép kiểu có thể thất bại. Dừng lại, sửa dữ liệu theo quy tắc đã được chốt rồi mới tiếp tục; không dùng NULL tùy ý để bỏ qua lỗi.
+If invalid strings remain unresolved, the cast may fail. Stop, fix the data according to approved rules, and then continue; do not arbitrarily insert NULLs to ignore errors.
 
-Đối với hệ thống nhỏ, thao tác trên có thể chạy trong một migration có transaction. Đối với hàng triệu bản ghi, một UPDATE toàn bảng thường tạo transaction dài, WAL lớn, bloat và nguy cơ giữ khóa lâu. Khi đó nên:
+For small systems, the above operations can run in a single transactional migration. For millions of rows, a full-table UPDATE typically creates a long transaction, heavy WAL, bloat, and prolonged lock risk. In that case:
 
-1. Chạy **backfill theo lô**, ví dụ chọn một dải ID hoặc tập ID chưa có dữ liệu mới.
-2. Commit từng lô để giới hạn thời gian khóa và dung lượng transaction.
-3. Ghi nhận tiến độ theo khóa ổn định, đếm số dòng đã xử lý và lưu lỗi vào báo cáo vận hành.
-4. Thiết kế lệnh chạy lại an toàn (*idempotent*) để sau khi gián đoạn chỉ xử lý phần còn thiếu.
-5. Đợi toàn bộ writer đã chuyển sang dual write rồi chạy lượt đối soát và bù cuối.
+1. Run **batched backfill**, e.g., selecting an ID range or a set of IDs lacking new data.
+2. Commit per batch to bound lock duration and transaction size.
+3. Record progress by a stable key, count processed rows, and log errors to an operational report.
+4. Design operations to be safe to re-run (*idempotent*) so after interruption only remaining rows are processed.
+5. Wait until all writers have switched to dual-write before running the final reconciliation and catch-up pass.
 
-Không dùng OFFSET để chia lô trên tập dữ liệu đang thay đổi vì có thể bỏ sót hoặc lặp hàng. Dải khóa chính hoặc cơ chế nhận việc có khóa phù hợp thường dễ kiểm soát hơn. Khi có nhiều worker backfill song song, cần phối hợp khóa hàng và cơ chế retry để tránh xử lý trùng.
+Do not use OFFSET to paginate batches over a changing dataset, as rows may be skipped or duplicated. Primary key ranges or locked work-claiming mechanisms are easier to control. When running parallel backfill workers, coordinate row locking and retry logic to avoid duplicate processing.
 
-### 6.1. Phân biệt backfill với sửa giá trị đã ghi
+### 6.1. Distinguishing Backfill from Overwriting Written Values
 
-**COALESCE** phù hợp để điền dữ liệu mới còn NULL. Nếu sau một lần chạy cột mới đã có giá trị nhưng khác cột cũ, lệnh sẽ **không** tự sửa. Đây là chủ ý để không âm thầm ghi đè dữ liệu đã được hệ thống mới cập nhật.
+**COALESCE** is suitable for filling new columns that are still NULL. If after a run a new column already has a value that differs from the old column, the statement will **not** overwrite it. This is intentional so it does not silently clobber data updated by the new system.
 
-Sự lệch giữa hai cột có thể đến từ bug dual write, cập nhật đồng thời, quy tắc chuẩn hóa khác nhau hoặc thao tác chỉnh sửa thủ công. Phải xác định cột nào đang là nguồn chuẩn (*source of truth*) tại thời điểm chuyển đổi, đối soát chênh lệch và có chính sách sửa rõ ràng.
+Divergence between the two columns can come from dual-write bugs, concurrent updates, differing normalization rules, or manual edits. Identify which column is the *source of truth* at the transition point, reconcile differences, and establish an explicit remediation policy.
 
-## 7. Đối soát sau khi chuyển dữ liệu
+## 7. Reconciling After Data Conversion
 
-Tỷ lệ chạy thành công của câu UPDATE không chứng minh rằng dữ liệu đúng. Cần đo các bất biến nghiệp vụ và toàn vẹn quan hệ.
+A successful UPDATE execution rate does not prove the data is correct. Business invariants and referential integrity must be measured.
 
-Kiểm tra hàng thiếu dữ liệu:
+Check for rows missing data:
 
 ~~~sql
 SELECT
@@ -284,7 +284,7 @@ SELECT
 FROM purchase_orders;
 ~~~
 
-Kiểm tra quan hệ không có bản ghi đích:
+Check for relationships lacking a target record:
 
 ~~~sql
 SELECT p.id, p.customer_id
@@ -294,7 +294,7 @@ WHERE p.customer_id IS NOT NULL
   AND c.id IS NULL;
 ~~~
 
-Kiểm tra cột mới có khớp cột cũ không, **chỉ sau khi các giá trị cũ đã được xác nhận chuyển đổi được**:
+Check whether new columns match old columns, **only after old values are confirmed convertible**:
 
 ~~~sql
 SELECT p.id,
@@ -309,19 +309,19 @@ WHERE c.email IS DISTINCT FROM lower(btrim(p.customer_email))
       btrim(p.amount_text)::NUMERIC(19,2);
 ~~~
 
-Nếu bản ứng dụng mới cho phép sửa email khách hàng theo chính sách khác hoặc cột cũ đã ngừng được duy trì, phép so sánh với cột cũ không còn là phép kiểm tra chính xác. Khi ấy phải dùng định nghĩa dữ liệu chuẩn tại giai đoạn hiện hành, kết hợp audit trail hoặc kết quả nghiệp vụ độc lập.
+If the new application allows editing customer emails under different rules or the old column is no longer maintained, comparing against the old column is no longer an accurate check. At that point, use the current-stage canonical data definition combined with audit trails or independent business verification.
 
-Cũng cần đối soát theo các lát cắt quan trọng: tổng đơn theo ngày, số đơn theo customer ID, tổng tiền theo trạng thái, số lượng hàng bị loại, và các trường hợp đặc biệt như NULL, ký tự Unicode, thời điểm giáp ngày.
+Also reconcile across key slices: total orders per day, order counts per customer ID, total amounts per status, rejected row counts, and edge cases such as NULLs, Unicode characters, and day boundaries.
 
-## 8. Tạo khóa ngoại và ràng buộc sau khi dữ liệu hợp lệ
+## 8. Creating Foreign Keys and Constraints Once Data Is Valid
 
-Chỉ thiết lập **NOT NULL** khi:
+Set **NOT NULL** only when:
 
-- Không còn bản ghi cũ thiếu giá trị.
-- Không còn writer nào có thể tạo bản ghi với cột mới là NULL.
-- Những trường hợp nghiệp vụ được phép thiếu khách hàng hoặc thiếu số tiền đã được giải quyết trong thiết kế.
+- No legacy rows are missing values.
+- No writers can create records with the new columns as NULL.
+- Business edge cases allowed to lack a customer or amount have been resolved in the design.
 
-PostgreSQL cho phép tạo foreign key theo cách tách việc khai báo và kiểm tra dữ liệu cũ:
+PostgreSQL allows creating foreign keys by separating declaration from scanning existing data:
 
 ~~~sql
 ALTER TABLE purchase_orders
@@ -335,9 +335,9 @@ ALTER TABLE purchase_orders
     VALIDATE CONSTRAINT fk_purchase_orders_customer;
 ~~~
 
-**NOT VALID** cho phép hoãn quét các hàng cũ để kiểm tra ràng buộc; các INSERT/UPDATE mới liên quan vẫn phải tuân thủ FK. Lệnh **VALIDATE CONSTRAINT** kiểm tra dữ liệu có sẵn và sẽ thất bại nếu còn dữ liệu sai. Khả năng giảm khóa và chi phí từng lệnh phụ thuộc PostgreSQL, lưu lượng và kích thước bảng.
+**NOT VALID** defers scanning old rows to check the constraint; new INSERT/UPDATE statements must still satisfy the FK. **VALIDATE CONSTRAINT** checks existing data and fails if invalid rows remain. Lock-reduction capabilities and command cost depend on PostgreSQL version, traffic, and table size.
 
-Có thể bổ sung các CHECK constraint đã xác nhận:
+Approved CHECK constraints can also be added:
 
 ~~~sql
 ALTER TABLE purchase_orders
@@ -348,7 +348,7 @@ ALTER TABLE purchase_orders
     VALIDATE CONSTRAINT ck_purchase_orders_total_nonnegative;
 ~~~
 
-CHECK ở ví dụ này chỉ cấm số âm; theo ngữ nghĩa SQL, nó **không cấm NULL**. Cần triển khai NOT NULL riêng sau khi hoàn tất backfill và chặn các writer cũ:
+The CHECK in this example only forbids negative numbers; under SQL semantics, it **does not forbid NULL**. Enforce NOT NULL separately after completing backfill and stopping old writers:
 
 ~~~sql
 ALTER TABLE purchase_orders
@@ -356,13 +356,13 @@ ALTER TABLE purchase_orders
     ALTER COLUMN total_amount SET NOT NULL;
 ~~~
 
-Trên bảng lớn, **SET NOT NULL** có thể cần khóa mạnh hoặc quét dữ liệu. Có thể dùng lộ trình thêm CHECK kiểm tra IS NOT NULL, validate, rồi mới đổi metadata NOT NULL theo khả năng phiên bản PostgreSQL hiện hành. Dù có tối ưu, vẫn cần kiểm tra mức khóa và thời gian thực thi trong môi trường tương tự production.
+On large tables, **SET NOT NULL** may require strong locks or table scans. You can use the path of adding a CHECK constraint for IS NOT NULL, validating it, and then changing NOT NULL metadata depending on the current PostgreSQL version's capabilities. Even with optimizations, verify lock levels and execution times in a production-like environment.
 
-Không gán **ON DELETE CASCADE** mặc định cho quan hệ nhiều đơn → một khách hàng: xóa một khách hàng không nên tự động xóa lịch sử giao dịch, trừ khi quy tắc nghiệp vụ thực sự cho phép. Cấu hình xóa ở database và cascade trong JPA là hai cơ chế khác nhau, đều cần được xem xét.
+Do not attach **ON DELETE CASCADE** by default to a many-orders → one-customer relationship: deleting a customer should not automatically delete transaction history unless business rules explicitly permit it. Database-level delete rules and JPA cascades are two distinct mechanisms, both of which must be reviewed.
 
-## 9. Chuyển JPA mapping sang mô hình mới
+## 9. Switching JPA Mapping to the New Model
 
-Sau khi các cột mới có dữ liệu đầy đủ, triển khai bản ứng dụng đọc **customer_id/total_amount**. Phiên bản này có thể tiếp tục dual write một khoảng thời gian để hỗ trợ rollback, nhưng nghiệp vụ nên dùng một nguồn dữ liệu chuẩn đã được xác định.
+Once the new columns are fully populated, deploy an application version that reads **customer_id/total_amount**. This version may continue dual-writing for a period to support rollback, but business logic should rely on a single designated source of truth.
 
 **Customer.java**
 
@@ -393,7 +393,7 @@ public class Customer {
 }
 ~~~
 
-**PurchaseOrder.java** sau khi bỏ trường legacy:
+**PurchaseOrder.java** after removing legacy fields:
 
 ~~~java
 package com.example.shop.order;
@@ -439,9 +439,9 @@ public class PurchaseOrder {
 }
 ~~~
 
-**@ManyToOne(fetch = FetchType.LAZY)** giúp tránh nạp Customer khi chỉ cần thông tin đơn hàng. Nếu cần trả danh sách đơn cùng email khách hàng, hãy thiết kế DTO projection hoặc fetch plan phù hợp thay vì truy cập **getCustomer().getEmail()** trong vòng lặp gây N+1. **BigDecimal** phù hợp với kiểu NUMERIC có scale cố định; tránh dùng **double** cho phép tính tiền.
+**@ManyToOne(fetch = FetchType.LAZY)** avoids loading Customer when only order information is needed. If returning a list of orders alongside customer emails, design a DTO projection or appropriate fetch plan rather than calling **getCustomer().getEmail()** in a loop causing N+1 queries. **BigDecimal** fits fixed-scale NUMERIC types; avoid using **double** for monetary calculations.
 
-Annotation **nullable = false**, **precision**, **scale** và **foreignKey** thể hiện mapping mong muốn, nhưng chúng không tự chuyển dữ liệu hiện có. Trong môi trường dùng Flyway, nên để migration kiểm soát DDL và cấu hình Hibernate kiểm tra schema:
+The **nullable = false**, **precision**, **scale**, and **foreignKey** annotations express the desired mapping, but they do not automatically convert existing data. In a Flyway environment, let migrations control DDL and configure Hibernate to validate the schema:
 
 ~~~yaml
 spring:
@@ -452,18 +452,18 @@ spring:
     enabled: true
 ~~~
 
-Với một số hệ quản trị hoặc Hibernate dialect, validation không so sánh mọi đặc tính schema như index, CHECK hoặc toàn bộ hành vi foreign key. Cần dùng migration, database metadata và kiểm thử integration để xác nhận các ràng buộc quan trọng.
+Depending on the DBMS or Hibernate dialect, validation does not compare every schema attribute such as indexes, CHECKs, or all foreign key behaviors. Use migrations, database metadata, and integration tests to verify critical constraints.
 
-## 10. CONTRACT: loại bỏ cột cũ khi không còn phụ thuộc
+## 10. CONTRACT: Dropping Old Columns When No Dependencies Remain
 
-Không nên xóa cột cũ ngay sau khi backfill xong. Cần bảo đảm:
+Do not drop old columns immediately after backfill finishes. Ensure:
 
-1. Mọi ứng dụng, worker nền, batch job, báo cáo và truy vấn quản trị đã chuyển sang dữ liệu mới.
-2. Không còn instance ứng dụng cũ ghi hoặc đọc **customer_email/amount_text**.
-3. Có đủ thời gian quan sát tính chính xác và hiệu năng sau khi chuyển đọc.
-4. Kế hoạch rollback không còn yêu cầu schema cũ, hoặc đã có phương án khôi phục thích hợp.
+1. All applications, background workers, batch jobs, reports, and administrative queries have switched to the new data.
+2. No old application instances are reading or writing **customer_email/amount_text**.
+3. Sufficient observation time has elapsed for correctness and performance after switching reads.
+4. The rollback plan no longer requires the old schema, or an appropriate recovery path exists.
 
-Khi đáp ứng các điều kiện đó, một migration phiên bản sau mới loại cột:
+Once those conditions are met, a later versioned migration drops the columns:
 
 ~~~sql
 -- V104__remove_legacy_order_columns.sql
@@ -472,66 +472,66 @@ ALTER TABLE purchase_orders
     DROP COLUMN amount_text;
 ~~~
 
-Lưu ý: PostgreSQL có thể bỏ cột về mặt metadata nhanh hơn việc thu hồi toàn bộ dung lượng vật lý, nhưng **DROP COLUMN** vẫn cần khóa schema. Đồng thời, đây là thay đổi có thể làm bản ứng dụng cũ không khởi động hoặc lỗi khi truy vấn; phải quản lý cùng quy trình triển khai ứng dụng.
+Note: PostgreSQL can drop columns in metadata faster than reclaiming all physical storage, yet **DROP COLUMN** still requires a schema lock. Furthermore, this change will cause old application versions to fail startup or queries; it must be coordinated with the application deployment process.
 
-## 11. Lập kế hoạch triển khai nhiều phiên bản
+## 11. Planning Multi-Version Deployments
 
-Một ma trận tương thích giúp đội triển khai hiểu bản ứng dụng nào dùng được với từng trạng thái database:
+A compatibility matrix helps the deployment team understand which application version works with each database state:
 
-| Thời điểm | Schema database | Phiên bản ứng dụng phù hợp | Điều kiện chuyển bước |
+| Stage | Database Schema | Compatible App Versions | Exit / Transition Condition |
 | --- | --- | --- | --- |
-| Ban đầu | Chỉ cột cũ | V0 đọc/ghi legacy | Xác định dữ liệu cần sửa |
-| Expand | Có cột cũ và mới, cột mới nullable | V0 và V1 tương thích | Migration schema hoàn tất |
-| Ghi chuyển tiếp | Có cả hai nhóm cột | V1 dual write, có thể còn V0 khi rolling | Writer cũ dừng hẳn |
-| Backfill/đối soát | Có dữ liệu mới đầy đủ | V1; chuẩn bị V2 đọc mới | Không còn thiếu/sai dữ liệu |
-| Switch read | Dữ liệu mới là nguồn chuẩn, FK/NOT NULL phù hợp | V2 đọc mới; có thể duy trì dual write | Theo dõi ổn định và chuẩn bị rollback |
-| Contract | Đã bỏ cột legacy | Chỉ các phiên bản không phụ thuộc legacy | Đã hết cửa sổ tương thích |
+| Initial | Old columns only | V0 reads/writes legacy | Identify data requiring cleanup |
+| Expand | Old and new columns, new nullable | V0 and V1 compatible | Schema migration completes |
+| Transition write | Both column groups present | V1 dual-writes; V0 may exist during rolling | Legacy writers stop completely |
+| Backfill/reconcile | New data complete | V1; prepare V2 reading new | No missing/invalid data remains |
+| Switch read | New data is source of truth, FK/NOT NULL set | V2 reads new; may keep dual-writing | Monitor stability and prepare rollback |
+| Contract | Legacy columns dropped | Only versions independent of legacy | Compatibility window has closed |
 
-Hệ thống chạy nhiều instance phải xét rằng database migration và application rollout **không xảy ra đồng thời trên mọi instance**. Với Kubernetes hoặc môi trường rolling update, không thể suy luận rằng chỉ cần deploy một bản mới thì mọi tác nhân ghi đã đổi hành vi. Các batch process và ứng dụng tích hợp độc lập thường là nguồn ghi bị bỏ sót.
+Multi-instance systems must account for the fact that database migrations and application rollouts **do not happen simultaneously across all instances**. With Kubernetes or rolling updates, one cannot assume deploying a new release changes all writers at once. Batch processes and independent integration apps are commonly overlooked write sources.
 
-Một quy trình triển khai có thể bao gồm: snapshot/backup có khả năng phục hồi, kiểm tra chính xác version Flyway hiện tại, chạy EXPAND, deploy V1, chuyển đổi dữ liệu, đối soát, deploy V2 và cuối cùng CONTRACT ở release riêng.
+A deployment workflow can include: verified recoverable snapshot/backup, checking the exact current Flyway version, running EXPAND, deploying V1, migrating data, reconciling, deploying V2, and finally CONTRACT in a separate release.
 
-## 12. Khôi phục khi migration lỗi
+## 12. Recovering When Migrations Fail
 
-Các tình huống hỏng khác nhau cần cách xử lý khác nhau:
+Different failure scenarios require different responses:
 
-| Lỗi | Cách xử lý phù hợp |
+| Failure | Appropriate Action |
 | --- | --- |
-| Script tạo bảng/cột thất bại trong transaction | Kiểm tra transaction đã rollback hay chưa, sửa script trước lần chạy lại |
-| Backfill dừng giữa chừng | Giữ cột cũ, chạy lại lô chưa hoàn thành với điều kiện idempotent |
-| Giá trị tiền tệ sai hoặc email ghép sai khách hàng | Dừng chuyển đọc, dùng dữ liệu gốc/audit để sửa quy tắc và đối soát lại |
-| Instance mới không tương thích | Rollback về bản tương thích với schema đã EXPAND, khi các cột cũ còn được duy trì |
-| Đã DROP cột cũ và cần quay về bản cũ | Cần migration phục hồi hoặc restore dữ liệu; rollback ứng dụng đơn thuần không đủ |
+| Table/column creation script fails inside transaction | Verify whether transaction rolled back, fix script before re-running |
+| Backfill stops partway | Keep old columns, re-run incomplete batches with idempotent criteria |
+| Wrong monetary amounts or mis-matched customer emails | Halt read switch, use original/audit data to fix rules and re-reconcile |
+| New instance incompatible | Roll back to version compatible with EXPAND schema while old columns remain maintained |
+| Old columns already dropped and need to revert | Requires recovery migration or data restore; app rollback alone is insufficient |
 
-Với Flyway, một version migration đã chạy thành công thường được lưu vào **flyway_schema_history**. Không sửa nội dung file versioned đã áp dụng trên production để “chạy lại”. Thay đổi tiếp theo phải dùng migration mới, hoặc một kế hoạch recovery được kiểm soát. **Undo migration**, nếu có trong công cụ/quy trình, cũng không bảo đảm khôi phục được dữ liệu đã mất sau DROP, ép kiểu làm tròn hoặc gộp hai định danh.
+With Flyway, a successfully executed versioned migration is recorded in **flyway_schema_history**. Do not edit an already-applied versioned file in production to "re-run" it. Subsequent changes must use a new migration, or a controlled recovery plan. **Undo migrations**, if available in tooling/workflow, still cannot guarantee restoring data lost after a DROP, rounding cast, or merging of two identifiers.
 
-Cần thử khôi phục bằng bản backup và transaction log/PITR theo khả năng database. Backup chỉ có giá trị khi quy trình restore được kiểm tra và khi xác định được điểm khôi phục nhất quán với các hệ thống tích hợp.
+Test recovery using backups and transaction logs/PITR according to database capabilities. A backup is only valuable when restore procedures are tested and a recovery point consistent with integrated systems is identified.
 
-## 13. Những trường hợp chuyển kiểu khác cần đặc biệt thận trọng
+## 13. Other Type Conversions Requiring Extra Care
 
 ### 13.1. VARCHAR → ENUM
 
-Nếu trước đây trạng thái đơn là chuỗi tự do, cần kiểm kê mọi giá trị thực tế: cách viết, chữ hoa/thường, giá trị deprecated và NULL. Sau khi xây dựng bảng ánh xạ đầy đủ, có thể chuyển sang PostgreSQL enum, CHECK constraint hoặc chuỗi kèm @Enumerated(EnumType.STRING).
+If order status was previously a free-form string, inventory all actual values: spellings, casing, deprecated values, and NULLs. After building a complete mapping table, convert to a PostgreSQL enum, CHECK constraint, or string with @Enumerated(EnumType.STRING).
 
-Không dùng **@Enumerated(EnumType.ORDINAL)** cho enum lưu trữ lâu dài: thay đổi thứ tự enum Java có thể thay đổi ý nghĩa các số đã lưu. Khi thêm trạng thái mới, cần bảo đảm version ứng dụng cũ không đọc phải một giá trị mà nó không biết cách ánh xạ.
+Do not use **@Enumerated(EnumType.ORDINAL)** for long-lived persisted enums: changing Java enum order can alter the meaning of stored numbers. When adding a new status, ensure older application versions will not read a value they do not know how to map.
 
 ### 13.2. VARCHAR → TIMESTAMP WITH TIME ZONE
 
-Chuỗi thời gian như **2026-03-29 02:30** có thể không xác định múi giờ và có trường hợp không tồn tại theo quy tắc DST của địa phương. Phải biết timezone nguồn trước khi chuyển, tránh tự diễn giải tất cả chuỗi theo múi giờ máy chủ. Đối với thời điểm tuyệt đối, Java **Instant** và PostgreSQL **TIMESTAMPTZ** thường là lựa chọn phù hợp; cần lưu rõ nguyên tắc chuyển đổi từ dữ liệu cũ.
+Time strings like **2026-03-29 02:30** may lack timezone specification and may not even exist under local DST rules. Know the source timezone before converting, avoiding naively interpreting all strings in the server's timezone. For absolute instants in time, Java **Instant** and PostgreSQL **TIMESTAMPTZ** are usually appropriate; document conversion rules from legacy data clearly.
 
 ### 13.3. INTEGER → BIGINT, VARCHAR → UUID
 
-Mở rộng từ INTEGER sang BIGINT thường dễ hơn đổi định danh nhưng vẫn ảnh hưởng các FK liên quan, index, sequence và mapping Java. Đổi khóa chính số thành UUID khó hơn nhiều: mọi bảng con chứa FK đều phải di trú cùng một bảng ánh xạ **old_id → new_id**, không được tự sinh UUID khác nhau trên mỗi bảng.
+Widening from INTEGER to BIGINT is usually easier than changing identifier formats, yet still impacts related FKs, indexes, sequences, and Java mappings. Changing numeric primary keys to UUIDs is much harder: every child table holding an FK must migrate using the exact same **old_id → new_id** mapping table—never generate independent UUIDs per table.
 
-### 13.4. DECIMAL đổi precision/scale
+### 13.4. Changing DECIMAL Precision/Scale
 
-Giảm scale hoặc precision có thể gây làm tròn, tràn hoặc lỗi. Ngay cả khi database cho phép CAST, vẫn cần kiểm tra giá trị trước và sau theo quy tắc tiền tệ. Với các giá trị tiền, chọn đơn vị, loại tiền, precision và scale là quyết định mô hình miền chứ không chỉ là thay đổi kỹ thuật.
+Reducing scale or precision can cause rounding, overflow, or errors. Even when the database permits CAST, check before-and-after values against monetary rules. For monetary values, choosing units, currency types, precision, and scale is a domain modeling decision, not merely a technical change.
 
-## 14. Những thay đổi quan hệ phổ biến khác
+## 14. Other Common Relationship Changes
 
-### 14.1. Quan hệ đơn → nhiều đổi sang nhiều → nhiều
+### 14.1. One-to-Many Changing to Many-to-Many
 
-Giả sử ban đầu **article** chỉ có một **category_id**, sau đó một bài viết có thể thuộc nhiều danh mục. Thiết kế mới dùng bảng nối:
+Suppose initially an **article** had only one **category_id**, and later an article can belong to multiple categories. The new design uses a join table:
 
 ~~~sql
 CREATE TABLE article_categories (
@@ -547,35 +547,35 @@ WHERE category_id IS NOT NULL
 ON CONFLICT DO NOTHING;
 ~~~
 
-Trước khi bỏ **articles.category_id**, phải quyết định **nguồn chuẩn** khi ứng dụng mới có thể thêm nhiều category nhưng cột cũ chỉ lưu được một. Đây là thay đổi có thể làm mất khả năng biểu diễn đầy đủ ở schema cũ, nên không thể giả định rằng dual write hai chiều luôn khả thi.
+Before dropping **articles.category_id**, decide the **source of truth** when the new application can add multiple categories while the old column only stores one. This change can lose full representability in the old schema, so bidirectional dual-write cannot always be assumed feasible.
 
-Nếu quan hệ mang thuộc tính như **assigned_at**, **priority** hoặc **assigned_by**, hãy mô hình hóa bảng nối thành **association entity** thay vì dùng @ManyToMany đơn giản. Cần xác định unique constraint, cascade và orphan removal theo vòng đời thực tế của quan hệ.
+If the relationship carries attributes such as **assigned_at**, **priority**, or **assigned_by**, model the join table as an **association entity** instead of a simple @ManyToMany. Define unique constraints, cascades, and orphan removal according to the relationship's real lifecycle.
 
-### 14.2. Đổi một → một sang một → nhiều
+### 14.2. Changing One-to-One to One-to-Many
 
-Khi tách một cột hoặc một nhóm cột sang bảng mới, phải xác định cách tạo khóa chính bảng con, FK, quy tắc sở hữu và thứ tự insert/delete. Không dùng **orphanRemoval = true** chỉ để tiện thao tác nếu bản ghi con có vòng đời độc lập hoặc phải lưu lịch sử.
+When splitting a column or group of columns into a new table, determine how child primary keys, FKs, ownership rules, and insert/delete ordering work. Do not use **orphanRemoval = true** merely for convenience if child records have an independent lifecycle or must retain history.
 
-### 14.3. Di trú khóa ngoại đang chứa dữ liệu sai
+### 14.3. Migrating Foreign Keys Containing Dirty Data
 
-Lỗi FK không nên được “giải quyết” bằng cách tắt ràng buộc vĩnh viễn. Trước tiên cần phân loại orphan row, tìm nguồn chuẩn để khớp, xác định trường hợp được phép NULL và quy tắc lưu trữ lịch sử. Chỉ sau đó mới bật kiểm tra FK trên toàn bộ dữ liệu và triển khai trạng thái mới của ứng dụng.
+FK failures should not be "solved" by permanently disabling constraints. First classify orphan rows, find an authoritative source to match them, identify cases permitted to be NULL, and define history-retention rules. Only then enable FK validation across all data and deploy the new application state.
 
-## 15. Những lỗi vận hành dễ xảy ra
+## 15. Common Operational Pitfalls
 
-| Lỗi thiết kế hoặc thao tác | Hậu quả có thể xảy ra | Hướng phòng tránh |
+| Design or Operational Mistake | Potential Consequence | Prevention |
 | --- | --- | --- |
-| Dùng Hibernate ddl-auto=update cho schema production | Khó kiểm soát thứ tự thay đổi, không mô tả bước chuyển dữ liệu | Dùng versioned migration, Hibernate validate |
-| Ép chuỗi sang NUMERIC không khảo sát giá trị | CAST lỗi hoặc số tiền sai | Audit, mapping dữ liệu, xử lý giá trị đặc biệt |
-| Thêm NOT NULL trước khi backfill và chuyển writer | Insert/UPDATE thất bại | Thêm nullable, backfill, đối soát rồi mới khóa |
-| Bỏ cột cũ cùng release tạo cột mới | Instance cũ đang chạy bị lỗi | Expand/Migrate/Contract qua các release |
-| Backfill hàng triệu dòng trong transaction dài | WAL lớn, bloat, lock và timeout | Lô nhỏ, có tiến độ và retry |
-| Coi email là khóa khách hàng vĩnh viễn | Gộp nhầm hoặc chia sai định danh | Xác nhận quy tắc identity và bảng ánh xạ |
-| Không xét index/SQL sau khi đổi mapping | Truy vấn chậm, N+1 | So sánh kế hoạch truy vấn và mức sử dụng tài nguyên |
-| Dùng cascade remove từ đơn sang khách hàng | Xóa dữ liệu dùng chung hoặc lịch sử | Định nghĩa ownership/cascade theo miền |
-| Sửa file Flyway đã áp dụng | Lỗi checksum và lịch sử không nhất quán | Thêm migration version mới |
-| Giả định rollback ứng dụng khôi phục schema/data | Dữ liệu hoặc cột đã mất không quay lại | Kế hoạch forward fix, restore và recovery |
+| Using Hibernate ddl-auto=update for production schema | Hard to control change order, lacks data migration steps | Use versioned migrations, Hibernate validate |
+| Casting strings to NUMERIC without auditing values | Failed CAST or wrong monetary amounts | Audit, data mapping, handle special values |
+| Adding NOT NULL before backfill and switching writers | INSERT/UPDATE failures | Add nullable, backfill, reconcile, then tighten |
+| Dropping old columns in the same release that creates new ones | Running old instances fail | Expand/Migrate/Contract across releases |
+| Backfilling millions of rows in one long transaction | Heavy WAL, bloat, locks, and timeouts | Small batches, progress tracking, retries |
+| Treating email as a permanent customer key | Incorrectly merged or split identities | Confirm identity rules and mapping table |
+| Neglecting indexes/SQL after mapping changes | Slow queries, N+1 | Compare query plans and resource usage |
+| Using cascade remove from orders to customers | Deleting shared data or history | Define domain-driven ownership/cascades |
+| Editing an already-applied Flyway file | Checksum errors and inconsistent history | Add a new migration version |
+| Assuming app rollback restores schema/data | Lost data or dropped columns do not return | Plan forward fixes, restores, and recovery |
 
-## 16. Gắn thay đổi schema với triển khai JPA
+## 16. Tying Schema Changes to JPA Deployment
 
-Một quy tắc thiết kế hữu ích là **DB schema được tiến hóa theo hướng tương thích trước, Entity JPA đổi theo sau**. JPA là cách ánh xạ mô hình miền vào cấu trúc hiện hành; nó không thay thế quyết định về backfill, chuyển định danh và đảm bảo tương thích khi có nhiều phiên bản ứng dụng.
+A useful design rule is **evolve the DB schema in a compatible direction first, and change JPA entities afterward**. JPA maps the domain model onto the current structure; it does not replace decisions about backfills, identifier conversion, and multi-version application compatibility.
 
-Khi cần đổi kiểu và quan hệ cùng lúc, trình tự kiểm soát được là: xác định dữ liệu nguồn và bất biến, thêm cấu trúc mới có thể cùng tồn tại, duy trì ghi tương thích, chuyển dữ liệu theo lô, đối soát và bật ràng buộc, chuyển luồng đọc JPA, sau cùng loại bỏ cột legacy. Mỗi bước nên có dấu hiệu hoàn tất đo được và phương án phục hồi thích hợp trước khi tiến sang bước tiếp theo.
+When both types and relationships must change simultaneously, a controllable sequence is: identify source data and invariants, add coexisting new structures, maintain compatible writes, migrate data in batches, reconcile and enable constraints, switch JPA read paths, and finally remove legacy columns. Each step should have measurable completion criteria and an appropriate recovery plan before advancing to the next step.

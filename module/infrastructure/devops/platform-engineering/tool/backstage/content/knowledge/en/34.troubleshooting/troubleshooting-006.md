@@ -1,23 +1,23 @@
-# Xử lý discovery không đồng bộ và credential SCM hết hạn
+# Handling Out-of-Sync Discovery and Expired SCM Credentials
 
-> **Chương:** Xử lý sự cố. **Học phần:** DEVOPS_BACKSTAGE — xây dựng cổng thông tin lập trình viên với Backstage, kết hợp Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ. Bài học tập trung xử lý repository không được discovery đúng lịch, Catalog hiển thị metadata cũ và credential của Source Code Management (SCM) hết hạn hoặc mất quyền.
+> **Chapter:** Troubleshooting. **Module:** DEVOPS_BACKSTAGE — building a developer portal with Backstage, combining Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience. This lesson focuses on handling repositories not being discovered on schedule, stale Catalog metadata, and expired or unauthorized Source Code Management (SCM) credentials.
 
-## 1. Triệu chứng và tác động
+## 1. Symptoms and Impact
 
-Backstage Software Catalog lấy entity descriptor từ repository SCM. Discovery provider tìm repository và descriptor; Catalog xử lý location để tạo hoặc cập nhật entity. Khi một mắt xích lỗi, có thể gặp:
+The Backstage Software Catalog pulls entity descriptors from SCM repositories. Discovery providers locate repositories and descriptors; the Catalog processes locations to create or update entities. When a link in this chain breaks, you may observe:
 
-- Repository mới đã có catalog-info.yaml nhưng không xuất hiện trong Catalog.
-- Entity cũ vẫn hiển thị nhưng description, tags, owner hoặc annotations không đổi sau commit.
-- Provider schedule chạy trễ, timeout hoặc liên tục báo lỗi.
-- Backend log có lỗi xác thực SCM, rate limit hoặc không tìm thấy repository.
-- Entity có processing error, source location không truy cập được hoặc owner relation bị thiếu.
-- Repository private biến mất khỏi kết quả discovery sau khi credential thay đổi.
+- A new repository already has `catalog-info.yaml` yet fails to appear in the Catalog.
+- An existing entity still displays, yet its description, tags, owner, or annotations remain unchanged after commits.
+- The provider schedule runs late, times out, or repeatedly logs errors.
+- Backend logs show SCM authentication failures, rate limits, or repository-not-found errors.
+- Entities show processing errors, unreachable source locations, or missing owner relations.
+- Private repositories disappear from discovery results after credentials change.
 
-Các triệu chứng giống nhau nhưng nguyên nhân khác nhau. Repository không được phát hiện là vấn đề discovery; location đã tồn tại nhưng entity chưa cập nhật thường liên quan fetch, Catalog processing hoặc refresh. Credential hết hạn có thể làm cả discovery và đọc descriptor thất bại.
+Similar symptoms can stem from different root causes. An undiscovered repository is a discovery issue; an existing location with un-updated entities usually involves fetching, Catalog processing, or refresh. Expired credentials can break both discovery and descriptor reads.
 
-Metadata stale có thể khiến developer liên hệ sai owner, mở nhầm repository hoặc dùng tài liệu cũ. Một entity vẫn hiển thị không chứng minh đồng bộ đang hoạt động; cần kiểm tra source, thời điểm cập nhật, provider health và processing status.
+Stale metadata can lead developers to contact the wrong owner, open the wrong repository, or rely on outdated documentation. An entity merely still being visible does not prove sync is healthy; inspect the source, last update timestamp, provider health, and processing status.
 
-## 2. Hiểu đúng các giai đoạn đồng bộ
+## 2. Understanding the Sync Stages
 
 ~~~mermaid
 flowchart TD
@@ -35,121 +35,121 @@ flowchart TD
     M["Entity/location refresh"] --> G
 ~~~
 
-| Giai đoạn | Thành phần | Dấu hiệu hoàn tất |
+| Stage | Component | Completion Signal |
 |---|---|---|
-| Kết nối SCM | GitHub integration và credential | Backend đọc được API/repository |
-| Discovery | GitHub discovery provider | Repository được tìm thấy theo organization/filter |
-| Descriptor discovery | catalogPath và branch | Tìm đúng catalog-info.yaml |
-| Location registration | Catalog Location | Source location xuất hiện |
-| Fetch/process | Catalog backend | Descriptor được đọc và validate |
-| Reference resolution | Catalog processor | Owner/System relation resolve |
-| Entity update | Software Catalog | Metadata mới hiển thị |
+| SCM connectivity | GitHub integration and credentials | Backend reads API/repositories |
+| Discovery | GitHub discovery provider | Repositories found matching org/filters |
+| Descriptor discovery | `catalogPath` and branch | Correct `catalog-info.yaml` found |
+| Location registration | Catalog Location | Source location appears |
+| Fetch/process | Catalog backend | Descriptor read and validated |
+| Reference resolution | Catalog processor | Owner/System relations resolved |
+| Entity update | Software Catalog | New metadata displayed |
 
-**Discovery schedule không đồng nghĩa entity refresh.** Provider schedule tìm repository và đồng bộ danh sách location. Catalog processing đọc và xử lý các location đã đăng ký. Refresh một entity/location có thể đọc lại descriptor hiện có, nhưng không sửa được filter hoặc credential khiến repository mới chưa từng được phát hiện.
+**Discovery schedule is not the same as entity refresh.** The provider schedule discovers repositories and syncs the list of locations. Catalog processing reads and processes registered locations. Refreshing an entity/location re-reads an existing descriptor, but it cannot fix filters or credentials that prevent a new repository from ever being discovered.
 
-## 3. Phân loại sự cố trước khi thay đổi cấu hình
+## 3. Classify the Incident Before Changing Config
 
-| Triệu chứng | Lớp cần điều tra đầu tiên |
+| Symptom | First Layer to Investigate |
 |---|---|
-| Repository mới không có trong Catalog | Discovery provider, organization, filter, branch, path |
-| Repository có trên GitHub nhưng provider không liệt kê | SCM credential, quyền organization/repository, API rate limit |
-| Location không xuất hiện | Provider execution và descriptor discovery |
-| Location có nhưng entity không tồn tại | Fetch, YAML/schema, catalog rules, processor |
-| Entity tồn tại nhưng metadata cũ | Refresh/processing, source branch/path, cache và thời điểm commit |
-| Owner không đúng hoặc relation thiếu | spec.owner, Group/User entity và reference resolution |
-| Nhiều entity/source cùng khai báo một component | Duplicate entity ref và location ownership |
-| Provider schedule không chạy đúng giờ | Scheduler, backend health, timeout và provider logs |
+| New repository missing from Catalog | Discovery provider, organization, filter, branch, path |
+| Repository exists on GitHub, provider does not list it | SCM credential, org/repository permissions, API rate limit |
+| Location does not appear | Provider execution and descriptor discovery |
+| Location exists, entity does not | Fetch, YAML/schema, catalog rules, processor |
+| Entity exists, metadata is stale | Refresh/processing, source branch/path, cache, and commit time |
+| Owner wrong or relations missing | `spec.owner`, Group/User entities, and reference resolution |
+| Multiple entities/sources declare one component | Duplicate entity ref and location ownership |
+| Provider schedule does not run on time | Scheduler, backend health, timeouts, and provider logs |
 
-Ghi nhận entity reference, repository URL, branch, descriptor path, provider ID, lần commit gần nhất và thời điểm lỗi. Không xóa entity hoặc đăng ký lại location hàng loạt trước khi hiểu nguyên nhân.
+Record entity reference, repository URL, branch, descriptor path, provider ID, latest commit, and error timestamp. Do not bulk-delete entities or re-register locations before understanding the cause.
 
-## 4. Kiểm tra credential SCM và các loại hết hạn
+## 4. Checking SCM Credentials and Expiration Modes
 
-Credential thường được cấu hình trong GitHub integration của Backstage backend. Provider dùng integration phù hợp với host để gọi GitHub API. Có thể dùng Personal Access Token (PAT) hoặc GitHub App tùy chính sách tổ chức.
+Credentials are usually configured in the Backstage backend's GitHub integration. The provider selects the integration matching the host to call the GitHub API. Depending on organizational policy, this may use a Personal Access Token (PAT) or a GitHub App.
 
 ### 4.1. Personal Access Token
 
-PAT có thể bị vô hiệu hoặc không còn dùng được khi:
+A PAT can become invalid or unusable when:
 
-- Đã tới ngày hết hạn.
-- Người dùng thu hồi token.
-- Token owner bị khóa/xóa hoặc mất quyền organization.
-- Fine-grained token chưa được organization approve.
-- Token thiếu quyền đọc metadata/content hoặc repository mục tiêu.
-- Organization yêu cầu SSO authorization nhưng token chưa được authorize.
-- Secret manager vẫn giữ giá trị cũ sau khi token đã rotate.
+- It reaches its expiration date.
+- A user revokes the token.
+- The token owner is locked/deleted or loses organization membership.
+- A fine-grained token has not been approved by the organization.
+- The token lacks read permissions on metadata/content or target repositories.
+- The organization requires SSO authorization and the token is not SSO-authorized.
+- The secret manager still holds an old value after token rotation.
 
-Không giả định mọi lỗi 401 đều do ngày hết hạn. Token sai, bị revoke, host sai hoặc secret injection không hoạt động cũng có thể gây lỗi xác thực.
+Do not assume every 401 is caused by an expiration date. Wrong tokens, revoked tokens, wrong hosts, or broken secret injection also cause authentication errors.
 
 ### 4.2. GitHub App
 
-GitHub App thường dùng private key và thông tin App/installation để tạo installation access token có thời hạn ngắn. Backend/integration có thể tự lấy token mới nếu được cấu hình đúng.
+A GitHub App typically uses a private key and App/installation metadata to mint short-lived installation access tokens. The backend/integration refreshes tokens automatically when configured correctly.
 
-Phân biệt:
+Distinguish:
 
-- Private key của App: credential dùng để xác thực App; có thể bị rotate hoặc revoke.
-- Installation access token: token ngắn hạn được cấp cho installation.
-- App installation permissions: xác định repository và quyền App được truy cập.
-- Organization approval: tổ chức có thể yêu cầu phê duyệt App hoặc repository access.
+- App private key: credential authenticating the App; can be rotated or revoked.
+- Installation access token: short-lived token issued to an installation.
+- App installation permissions: defines which repositories and scopes the App can access.
+- Organization approval: organizations may require approving the App or repository access.
 
-Nếu installation token hết hạn theo chu kỳ bình thường, integration đúng cấu hình sẽ xin token mới. Nếu việc tạo token thất bại, kiểm tra private key, App ID/installation, quyền và trạng thái installation.
+When an installation token expires normally, a properly configured integration requests a new one. If token minting fails, inspect the private key, App ID/installation, permissions, and installation status.
 
-### 4.3. Quyền tối thiểu
+### 4.3. Minimum Permissions
 
-Provider chủ yếu cần đọc danh sách repository và nội dung descriptor. Cấp quyền read-only tương ứng:
+Discovery primarily needs to list repositories and read descriptor contents. Grant corresponding read-only access:
 
-- Metadata/repository listing ở phạm vi organization cần quét.
-- Contents read trên repository chứa descriptor.
-- Quyền organization/repository cần để liệt kê repository private.
-- Với GitHub App, cài App vào đúng organization/repository và cấp quyền tối thiểu.
+- Metadata/repository listing scoped to target organizations.
+- Contents read on repositories containing descriptors.
+- Organization/repository visibility required to list private repositories.
+- For GitHub Apps, install the App on the exact organizations/repositories with minimal permissions.
 
-Tên quyền cụ thể phụ thuộc endpoint và provider version. Đối chiếu integration đang dùng; không cấp quyền ghi code nếu discovery chỉ cần đọc.
+Exact permission names depend on endpoints and provider versions. Check the integration in use; never grant code write permissions if discovery only reads.
 
-## 5. Diễn giải mã lỗi SCM
+## 5. Interpreting SCM Error Codes
 
-HTTP status giúp định hướng nhưng cần kết hợp response body, GitHub headers và Backstage logs.
+HTTP status codes provide orientation but must be combined with response bodies, GitHub headers, and Backstage logs.
 
-| Mã/trạng thái | Khả năng thường gặp | Hướng kiểm tra |
+| Code/Status | Common Possibility | Where to Check |
 |---|---|---|
-| 401 Unauthorized | Token sai, hết hạn, bị revoke hoặc không được nạp | Secret source, token status, host, rotation |
-| 403 Forbidden | Thiếu quyền, organization policy, SSO hoặc rate limit | Response body, rate-limit headers, SSO, App installation |
-| 404 Not Found | Repository/file không tồn tại hoặc credential không nhìn thấy private resource | Owner/repo, branch, path, repository access |
-| 422 Unprocessable Entity | Request/filter/API input không hợp lệ | Endpoint, query, filter và response message |
-| 429 Too Many Requests | Rate limit nếu endpoint/proxy trả mã này | Retry-After và giảm tần suất |
-| Timeout / DNS / TLS | Mạng, proxy, DNS, certificate hoặc API chậm | Outbound connectivity và timeout |
-| 5xx | SCM/provider/backend dependency tạm thời lỗi | Retry, incident phía dịch vụ, scheduler backlog |
+| 401 Unauthorized | Invalid, expired, revoked, or unloaded token | Secret source, token status, host, rotation |
+| 403 Forbidden | Missing permission, org policy, SSO, or rate limit | Response body, rate-limit headers, SSO, App installation |
+| 404 Not Found | Repository/file missing, or credential cannot see private resource | Owner/repo, branch, path, repository access |
+| 422 Unprocessable Entity | Invalid request/filter/API input | Endpoint, query, filter, and response message |
+| 429 Too Many Requests | Rate limit if returned by endpoint/proxy | `Retry-After` and reduce frequency |
+| Timeout / DNS / TLS | Network, proxy, DNS, certificate, or slow API | Outbound connectivity and timeouts |
+| 5xx | Temporary SCM/provider/backend dependency error | Retries, upstream service incident, scheduler backlog |
 
-GitHub có thể dùng 403 cho cả permission denied và rate limit. Kiểm tra X-RateLimit-Remaining, X-RateLimit-Reset, Retry-After và thông tin SSO nếu có. Không kết luận 403 chắc chắn là token thiếu scope.
+GitHub can return 403 for both permission denied and rate limits. Inspect `X-RateLimit-Remaining`, `X-RateLimit-Reset`, `Retry-After`, and SSO notices if present. Never conclude 403 definitely means missing token scopes.
 
-### 5.1. 404 với repository private
+### 5.1. 404 on Private Repositories
 
-Repository private không được cấp quyền có thể trả 404 để không tiết lộ sự tồn tại của tài nguyên. So sánh bằng credential đã biết có quyền và kiểm tra App installation trước khi kết luận repository bị xóa.
+Unauthorized private repositories can return 404 to avoid disclosing resource existence. Cross-check with a credential known to hold access and check App installation before concluding the repository was deleted.
 
-### 5.2. Rate limit khác token hết hạn
+### 5.2. Rate Limits Differ from Expired Tokens
 
-Nếu token hợp lệ nhưng quota cạn, request có thể bị giới hạn đến thời điểm reset. Tạo token mới không nhất thiết giải quyết primary rate limit; cần giảm phạm vi quét, tần suất hoặc request trùng lặp.
+If a token is valid yet its quota is exhausted, requests will be throttled until the reset time. Minting a new token does not necessarily resolve primary rate limits; reduce scan scope, frequency, or duplicate requests instead.
 
-## 6. Thu thập bằng chứng an toàn
+## 6. Collecting Evidence Safely
 
-Trước khi đổi token, branch filter hoặc schedule, thu thập:
+Before changing tokens, branch filters, or schedules, gather:
 
-- Timestamp và timezone của lần provider chạy gần nhất.
-- Provider ID và organization đang cấu hình.
-- Repository/branch/path dự kiến.
-- Backend log quanh thời điểm lỗi.
-- HTTP status và response message đã redact.
-- Rate-limit/Retry-After headers nếu có.
-- Thời điểm token được tạo/hết hạn và nguồn secret.
-- Entity reference, source location và processing status.
-- Commit SHA có metadata mới.
-- Kết quả truy cập repository bằng credential được phê duyệt.
+- Timestamp and timezone of the last provider run.
+- Configured provider ID and organization.
+- Expected repository/branch/path.
+- Backend logs around the error timestamp.
+- Redacted HTTP status and response message.
+- Rate-limit/`Retry-After` headers if present.
+- Token creation/expiration dates and secret source.
+- Entity reference, source location, and processing status.
+- Commit SHA holding updated metadata.
+- Repository access result using an approved credential.
 
-Không copy raw Authorization header, token, private key hoặc secret manager value vào ticket/chat/log. Redact credential và dữ liệu cá nhân khi chia sẻ evidence.
+Never copy raw `Authorization` headers, tokens, private keys, or secret manager values into tickets/chats/logs. Redact credentials and personal data before sharing evidence.
 
-Provider log cho biết lịch discovery, truy vấn organization, filter repository và tìm descriptor. Catalog processing log cho biết location được fetch, YAML được parse, entity được validate và references được resolve. Provider chạy thành công không chứng minh mọi entity đều processing thành công.
+Provider logs show discovery schedules, organization queries, repository filtering, and descriptor discovery. Catalog processing logs show location fetches, YAML parsing, entity validation, and reference resolution. A successful provider run does not prove every entity processed cleanly.
 
-## 7. Kiểm tra GitHub integration trong cấu hình Backstage
+## 7. Inspecting GitHub Integration in Backstage Config
 
-Cấu hình GitHub integration thường nằm trong app-config.yaml hoặc lớp cấu hình môi trường/secret tương ứng:
+GitHub integration config usually lives in `app-config.yaml` or corresponding environment/secret config layers:
 
 ~~~yaml
 integrations:
@@ -158,80 +158,80 @@ integrations:
       token: GITHUB_TOKEN_FROM_SECRET
 ~~~
 
-GITHUB_TOKEN_FROM_SECRET là placeholder, không phải token thật. Trong triển khai, tham chiếu biến môi trường hoặc secret store theo cơ chế cấu hình Backstage, ví dụ biến môi trường GITHUB_TOKEN. Không commit token thật vào app-config.yaml, Docker image, log hoặc repository.
+`GITHUB_TOKEN_FROM_SECRET` is a placeholder, not a real token. In real deployments, reference environment variables or a secret store per Backstage config mechanics, such as the `GITHUB_TOKEN` environment variable. Never commit real tokens to `app-config.yaml`, Docker images, logs, or repositories.
 
-### 7.1. Kiểm tra secret injection
+### 7.1. Checking Secret Injection
 
-Xác minh theo môi trường chạy backend:
+Verify in the backend's runtime environment:
 
-- Secret manager có secret version mới không?
-- Workload identity/secret mount có quyền đọc secret không?
-- Biến môi trường được đặt đúng tên không?
-- Backend process có nhận giá trị mới sau rotation không?
-- Có nhiều backend replica dùng secret version khác nhau không?
-- Có config overlay nào ghi đè giá trị không?
+- Does the secret manager hold the new secret version?
+- Does the workload identity/secret mount have permission to read the secret?
+- Is the environment variable spelled properly?
+- Did the backend process pick up the new value after rotation?
+- Are multiple backend replicas running different secret versions?
+- Does any config overlay override the value?
 
-Không in giá trị biến môi trường ra console để kiểm tra. Dùng secret version, timestamp, deployment revision và kết quả API thay vì hiển thị secret.
+Never print environment variable values to the console to verify them. Use secret versions, timestamps, deployment revisions, and API behavior instead of displaying secrets.
 
-### 7.2. Credential cho nhiều host
+### 7.2. Credentials Across Multiple Hosts
 
-Nếu Backstage kết nối cả github.com và GitHub Enterprise, mỗi host cần integration entry phù hợp. Kiểm tra provider đang truy cập đúng host và đúng credential. Không dùng một token cho host/organization khác nếu token không được cấp quyền.
+If Backstage connects to both `github.com` and GitHub Enterprise, each host needs an appropriate integration entry. Verify the provider accesses the right host with the right credential. Never reuse one token across hosts/organizations unless authorized for them.
 
-## 8. Xoay vòng PAT an toàn
+## 8. Safely Rotating a PAT
 
-Khi PAT sắp hết hạn hoặc đã hết hạn, thay credential theo quy trình có kiểm soát.
+When a PAT nears expiration or has expired, rotate credentials in a controlled process.
 
-1. Xác định owner, host, organization và repository scope của token cũ.
-2. Tạo token mới với quyền read tối thiểu cần thiết.
-3. Hoàn tất organization approval/SSO authorization nếu được yêu cầu.
-4. Lưu token mới vào secret manager dưới secret version mới.
-5. Cập nhật reference của Backstage backend sang secret mới.
-6. Roll/restart backend theo deployment strategy để tất cả replica nhận credential mới.
-7. Kiểm tra backend đọc được organization và repository private.
-8. Chạy discovery/refresh có kiểm soát và xác minh entity cập nhật.
-9. Theo dõi lỗi xác thực/rate limit qua ít nhất một chu kỳ provider.
-10. Thu hồi token cũ sau khi xác nhận không còn workload sử dụng.
+1. Identify the owner, host, organization, and repository scope of the old token.
+2. Create a new token with minimal required read permissions.
+3. Complete organization approval/SSO authorization if required.
+4. Store the new token in the secret manager under a new secret version.
+5. Update the Backstage backend's reference to the new secret.
+6. Roll/restart the backend per deployment strategy so all replicas pick up the new credential.
+7. Verify the backend can read the organization and private repositories.
+8. Run controlled discovery/refresh and verify entity updates.
+9. Monitor authentication/rate-limit errors across at least one provider cycle.
+10. Revoke the old token once confirmed no workloads still use it.
 
-Nếu token đã bị lộ hoặc bị revoke do incident, ưu tiên revoke ngay và dùng credential mới theo quy trình incident response; không giữ token bị compromise để duy trì overlap.
+If a token was exposed or revoked due to an incident, prioritize immediate revocation and switch to new credentials per incident response procedures; do not keep a compromised token active for overlap.
 
-### 8.1. Backend nhiều replica
+### 8.1. Multiple Backend Replicas
 
-Nếu chạy nhiều Backstage backend replica, rollout phải bảo đảm mọi replica có cùng secret version. Một replica còn token cũ có thể tạo lỗi discovery chập chờn.
+When running multiple Backstage backend replicas, the rollout must ensure every replica shares the same secret version. A single replica still holding an old token can cause intermittent discovery failures.
 
-Ghi lại secret version, backend deployment revision, replica count, thời điểm replica cuối cùng nhận secret mới và provider execution sau rotation.
+Record the secret version, backend deployment revision, replica count, timestamp when the last replica picked up the new secret, and post-rotation provider executions.
 
-### 8.2. Restart và config reload
+### 8.2. Restarts and Config Reloading
 
-Thay secret trong secret manager không tự bảo đảm process đang chạy đã đọc giá trị mới. Hành vi reload phụ thuộc cách triển khai secret và config. Nếu integration đọc token từ environment lúc khởi động, cần restart/rollout backend để nạp giá trị mới. Thực hiện theo deployment procedure và xác minh tất cả replica.
+Updating a secret in the secret manager does not guarantee running processes read the new value. Reload behavior depends on how secrets and config are deployed. If the integration reads tokens from the environment at startup, restart/roll out the backend to load the new value. Follow deployment procedures and verify all replicas.
 
-Không restart toàn bộ portal tùy tiện nếu chỉ backend Catalog cần credential. Chọn đúng workload và rollout phù hợp.
+Do not restart the entire portal indiscriminately if only the Catalog backend needs credentials. Target the right workload and perform an appropriate rollout.
 
-## 9. Khắc phục credential GitHub App
+## 9. Fixing GitHub App Credentials
 
-Nếu dùng GitHub App, kiểm tra lần lượt:
+If using a GitHub App, verify in sequence:
 
-1. App có còn tồn tại và được organization cài đặt không?
-2. Installation có bao gồm repository cần discovery không?
-3. App ID/installation ID có đúng không?
-4. Private key hiện tại có hợp lệ và được backend đọc không?
-5. Private key có bị rotate/revoke nhưng secret store chưa cập nhật không?
-6. App permissions có đủ metadata/content read và repository listing không?
-7. Organization có thay đổi policy hoặc yêu cầu phê duyệt lại không?
-8. Backend có thể tạo installation access token mới không?
+1. Does the App still exist and remain installed on the organization?
+2. Does the installation cover the repositories needing discovery?
+3. Are the App ID/installation ID accurate?
+4. Is the current private key valid and readable by the backend?
+5. Was the private key rotated/revoked while the secret store remained un-updated?
+6. Do App permissions include metadata/content read and repository listing?
+7. Did the organization change policies or require re-approval?
+8. Can the backend mint a fresh installation access token?
 
-### 9.1. Rotate private key
+### 9.1. Rotating the Private Key
 
-Khi private key sắp hết hạn hoặc bị lộ, tạo key mới theo quy trình GitHub App, lưu an toàn, cập nhật secret reference và rollout backend để dùng key mới. Sau khi xác minh App tạo được installation token và provider truy cập repository, revoke key cũ theo quy trình.
+When a private key nears expiration or is compromised, generate a new key via GitHub App procedures, store it securely, update secret references, and roll out the backend to consume the new key. Once you verify the App mints installation tokens and the provider reaches repositories, revoke the old key per procedure.
 
-Nếu key bị compromise, xử lý như security incident: revoke, đánh giá hoạt động truy cập, kiểm tra audit log và xác minh không có repository ngoài phạm vi bị đọc.
+If a key is compromised, handle it as a security incident: revoke it, assess access activity, review audit logs, and confirm no out-of-scope repositories were read.
 
-### 9.2. Installation access token hết hạn
+### 9.2. Expired Installation Access Tokens
 
-Installation token có vòng đời ngắn. Nếu backend không tự tạo token mới, kiểm tra integration configuration, private key, App/installation permission và clock/time synchronization. Không lưu installation token tạm thời làm credential dài hạn.
+Installation tokens are short-lived. If the backend stops minting fresh tokens automatically, check integration config, private key, App/installation permissions, and clock/time synchronization. Never save temporary installation tokens as long-term credentials.
 
-## 10. Kiểm tra cấu hình GitHub discovery provider
+## 10. Inspecting GitHub Discovery Provider Configuration
 
-Ví dụ cấu hình provider cho một organization:
+Example provider configuration for an organization:
 
 ~~~yaml
 catalog:
@@ -252,159 +252,159 @@ catalog:
             seconds: 15
 ~~~
 
-Các giá trị là ví dụ; điều chỉnh theo provider version và naming convention của tổ chức.
+Values are illustrative; adjust to match your provider version and organizational naming conventions.
 
-Kiểm tra:
+Check:
 
-- Provider module đã được đăng ký trong Catalog backend.
-- Provider ID production đúng với log và cấu hình.
-- Organization là organization cần quét.
-- catalogPath đúng vị trí descriptor.
-- filters.branch là branch chứa descriptor.
-- filters.repository khớp repository cần discovery.
-- Schedule có frequency/timeout hợp lý.
-- Credential integration dùng đúng host.
+- Provider module is registered in the Catalog backend.
+- Provider ID `production` matches logs and config.
+- `organization` matches the target organization to scan.
+- `catalogPath` matches descriptor locations.
+- `filters.branch` is the branch containing descriptors.
+- `filters.repository` matches target repositories.
+- Schedule has sensible `frequency`/`timeout`.
+- Integration credential uses the right host.
 
-### 10.1. Filter quá hẹp
+### 10.1. Overly Narrow Filters
 
-Nếu repository mới không xuất hiện, kiểm tra regex, branch và path. Regex chỉ khớp service-* sẽ bỏ qua repository orders-api nếu tên không đúng pattern. Không mở rộng filter toàn organization thiếu kiểm soát; xác định naming rule trước.
+If a new repository is missing, inspect regexes, branches, and paths. A regex matching only `service-*` will skip `orders-api` if its name does not fit the pattern. Do not blindly widen organization-wide filters; verify naming rules first.
 
-### 10.2. Branch hoặc path sai
+### 10.2. Wrong Branch or Path
 
-Provider có thể tìm descriptor trên branch được cấu hình. Nếu file chỉ có ở develop nhưng filter yêu cầu main, discovery sẽ không tìm thấy. Xác minh branch tồn tại, credential đọc được branch, file đúng path/chữ hoa-thường và đã được push lên remote.
+The provider looks for descriptors on the configured branch. If the file exists only on `develop` while the filter requires `main`, discovery will miss it. Verify the branch exists, credentials can read it, the file path/case is exact, and changes are pushed to remote.
 
-### 10.3. Provider schedule bị timeout
+### 10.3. Provider Schedule Timing Out
 
-Nếu số repository lớn hoặc GitHub API chậm, scan có thể vượt timeout. Kiểm tra số repository, filter, API rate limit, concurrency và log duration. Chỉ tăng timeout sau khi xác định công việc thực sự cần thời gian; không che lỗi credential hoặc query không giới hạn.
+If repository counts are large or the GitHub API is slow, scans can exceed the timeout. Check repository count, filters, API rate limits, concurrency, and duration logs. Increase the timeout only after confirming the scan genuinely requires more time; do not mask credential errors or unbounded queries.
 
-## 11. Discovery không đồng bộ với Catalog refresh
+## 11. Discovery Out of Sync with Catalog Refresh
 
-Đây là lỗi dễ gây nhầm lẫn nhất.
+This is one of the easiest points to confuse.
 
-**Trường hợp A — Repository mới chưa xuất hiện**
+**Case A — New Repository Has Not Appeared**
 
-- Discovery provider chưa chạy hoặc chưa hoàn tất.
-- Repository không khớp filter.
-- Credential không liệt kê được repository.
-- Descriptor không có ở branch/path cấu hình.
-- Provider lỗi trước khi tạo location.
+- Discovery provider has not run yet or failed to complete.
+- Repository does not match filters.
+- Credential cannot list the repository.
+- Descriptor is absent from the configured branch/path.
+- Provider failed before creating the location.
 
-Hành động: kiểm tra provider schedule/log, GitHub API access, filter và descriptor path. Refresh một entity không tồn tại không thay thế discovery.
+Action: inspect provider schedule/logs, GitHub API access, filters, and descriptor path. Refreshing a non-existent entity cannot replace discovery.
 
-**Trường hợp B — Location đã có, metadata vẫn cũ**
+**Case B — Location Exists, Metadata Remains Stale**
 
-- Source descriptor chưa được fetch lại.
-- Location/entity refresh chưa chạy hoặc đang chờ.
-- Commit nằm ở branch khác branch Catalog đọc.
-- Processing error do YAML/schema/reference.
-- Catalog queue đang backlog.
+- Source descriptor has not been re-fetched.
+- Location/entity refresh has not run or is queued.
+- Commit landed on a branch different from the one Catalog reads.
+- Processing error caused by YAML/schema/references.
+- Catalog queue is backlogged.
 
-Hành động: mở entity/location, dùng chức năng Refresh nếu được cấp quyền và phiên bản hỗ trợ; kiểm tra processing status/log. Xác minh source URL và commit mới.
+Action: open the entity/location and use Refresh if permitted and supported by your version; check processing status/logs. Verify the source URL and recent commits.
 
-**Trường hợp C — Entity có processing error**
+**Case C — Entity Has Processing Errors**
 
-- YAML sai hoặc thiếu field bắt buộc.
-- Entity kind không được catalog.rules cho phép.
-- Owner/System reference không resolve.
-- Annotation hoặc URL nguồn sai.
-- SCM credential không đọc được descriptor.
+- Invalid YAML or missing required fields.
+- Entity kind disallowed by `catalog.rules`.
+- Owner/System reference unresolved.
+- Bad annotations or source URLs.
+- SCM credential cannot read the descriptor.
 
-Hành động: sửa đúng nguồn metadata sau review, bảo đảm referenced entity tồn tại và refresh lại.
+Action: fix the metadata source with review, ensure referenced entities exist, and refresh.
 
-### 11.1. Hai độ trễ đồng bộ
+### 11.1. Two Sync Latencies
 
-Tổng thời gian từ commit đến UI có thể gồm chờ discovery schedule, provider scan, Catalog refresh/fetch location, parse/validate/resolve references và UI/API cache. Ghi timestamp cho từng mốc thay vì chỉ ghi “Catalog chậm”.
+Total time from commit to UI can include waiting for the discovery schedule, provider scan, Catalog location fetch/refresh, parsing/validation/reference resolution, and UI/API caching. Record timestamps for each milestone instead of merely reporting "Catalog is slow."
 
-## 12. Kiểm tra entity và source location
+## 12. Inspecting Entities and Source Locations
 
-Với một Component đã biết, kiểm tra:
+For a known Component, check:
 
-- Entity reference và namespace.
-- Source location URL và repository.
-- Branch/path descriptor.
-- Commit SHA hoặc thời điểm cập nhật source nếu có.
+- Entity reference and namespace.
+- Source location URL and repository.
+- Descriptor branch/path.
+- Commit SHA or source update timestamp if available.
 - Processing errors.
 - Owner/System relations.
-- Provider ID và location ownership nếu có trong metadata/log.
+- Provider ID and location ownership if present in metadata/logs.
 
-Không xóa entity để ép discovery chạy lại. Việc xóa có thể làm mất reference, gây gián đoạn liên kết TechDocs hoặc plugin dùng entity ref.
+Do not delete entities to force discovery to rerun. Deleting can break references, disrupt TechDocs links, or break plugins relying on entity refs.
 
-### 12.1. Entity stale nhưng source đúng
+### 12.1. Stale Entity Despite Accurate Source
 
-Nếu source URL đúng và GitHub đã có commit mới, refresh location/entity và kiểm tra processor. Nếu refresh thành công nhưng metadata vẫn cũ, xác minh branch/path trong source location và xem descriptor có được đọc từ commit dự kiến hay không.
+If the source URL is right and GitHub has new commits, refresh the location/entity and inspect the processor. If refresh succeeds yet metadata stays stale, verify the branch/path in the source location and check whether the descriptor is being read from the expected commit.
 
-### 12.2. Duplicate entity
+### 12.2. Duplicate Entities
 
-Nhiều repository/location có thể khai báo cùng kind/namespace/name. Kiểm tra entity source và locations trước khi sửa. Chọn một nguồn sở hữu rõ ràng, chuyển reference theo quy trình và loại bỏ descriptor trùng qua pull request được review. Không chỉnh entity trực tiếp trong database Catalog.
+Multiple repositories/locations may declare the same kind/namespace/name. Inspect entity sources and locations before making changes. Pick one clear authoritative owner, migrate references per procedure, and remove duplicate descriptors via reviewed pull requests. Never edit entities directly in the Catalog database.
 
-### 12.3. Owner/System reference bị stale
+### 12.3. Stale Owner/System References
 
-Nếu metadata owner đã đổi nhưng Group mới chưa được nạp, entity có thể tồn tại nhưng relation không resolve. Đồng bộ Group/User/System từ nguồn danh tính chính thức trước, sau đó refresh Component. Không đổi owner về nhóm cũ chỉ để che processing error.
+If owner metadata changed yet the new Group has not been ingested, the entity may exist while relations fail to resolve. Sync Groups/Users/Systems from the authoritative identity source first, then refresh the Component. Never revert the owner to an old group just to hide processing errors.
 
-## 13. Rate limit và lịch đồng bộ
+## 13. Rate Limits and Sync Schedules
 
-Quét toàn organization quá thường xuyên có thể tiêu thụ GitHub API quota, đặc biệt khi có nhiều provider/backend replica.
+Scanning an entire organization too frequently can exhaust GitHub API quotas, especially across multiple providers/backend replicas.
 
-Điều tra số repository trong phạm vi scan, số lần provider chạy, số request mỗi lần scan, quota còn lại/reset time, timeout/retry và các provider trùng phạm vi.
+Investigate repository counts in scan scope, provider run counts, requests per scan, remaining quota/reset times, timeouts/retries, and overlapping providers.
 
-Biện pháp:
+Mitigations:
 
-- Giới hạn organization/repository bằng filter phù hợp.
-- Chọn frequency theo nhu cầu cập nhật thực tế.
-- Tránh tạo nhiều provider trùng phạm vi.
-- Dùng GitHub App/credential phù hợp quy mô và policy.
-- Tôn trọng Retry-After và reset time.
-- Theo dõi thời gian scan và số repository được xử lý.
-- Phân biệt quota exhaustion với permission denied.
+- Scope organizations/repositories using appropriate filters.
+- Choose frequencies aligned with actual update needs.
+- Avoid configuring multiple providers scanning overlapping scopes.
+- Use GitHub Apps/credentials suited to scale and policy.
+- Respect `Retry-After` and reset timestamps.
+- Track scan duration and processed repository counts.
+- Distinguish quota exhaustion from permission denied.
 
-Không tăng schedule frequency để chữa metadata stale nếu nguyên nhân là provider thiếu quyền hoặc descriptor processing bị lỗi.
+Do not increase schedule frequency to fix stale metadata if the actual cause is missing provider permissions or broken descriptor processing.
 
-## 14. Quan sát và cảnh báo
+## 14. Observability and Alerting
 
-Dashboard vận hành Catalog nên tách discovery health khỏi entity processing health.
+Catalog operational dashboards should separate discovery health from entity processing health.
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 |---|---|
-| Provider last run / duration | Lần discovery gần nhất và thời gian chạy |
-| Provider run failures | Số lần provider scan lỗi |
-| Repositories discovered | Số repository phù hợp filter |
-| Locations added/removed | Biến động nguồn catalog |
-| Catalog processing errors | Descriptor fetch/validation/processor lỗi |
-| Entity refresh age | Thời gian từ lần cập nhật entity gần nhất |
-| SCM auth failures | Lỗi xác thực/ủy quyền |
-| SCM rate-limit remaining | Quota còn lại |
-| Scheduler lag | Provider hoặc processing job chạy trễ |
-| Unresolved owner references | Entity chưa resolve ownership |
+| Provider last run / duration | Most recent discovery run and elapsed time |
+| Provider run failures | Count of failed provider scans |
+| Repositories discovered | Repositories matching filters |
+| Locations added/removed | Catalog source churn |
+| Catalog processing errors | Descriptor fetch/validation/processor errors |
+| Entity refresh age | Time since last entity update |
+| SCM auth failures | Authentication/authorization errors |
+| SCM rate-limit remaining | Remaining API quota |
+| Scheduler lag | Delayed provider or processing jobs |
+| Unresolved owner references | Entities with unresolved ownership |
 
-Tên metric cụ thể tùy phiên bản Backstage và instrumentation. Nếu chưa có metric sẵn, bổ sung log-based metric hoặc custom instrumentation. Không giả định tất cả tín hiệu trong bảng là metric mặc định.
+Exact metric names depend on Backstage version and instrumentation. If built-in metrics are absent, add log-based metrics or custom instrumentation. Do not assume all signals in the table exist as default metrics.
 
-### 14.1. Log fields hữu ích
+### 14.1. Useful Log Fields
 
-Ghi provider ID, organization, repository slug, source location, operation type, result/status, HTTP status, duration, retry count, rate-limit reset timestamp, entity reference và backend replica/revision. Không log token, private key, Authorization header hoặc config đã resolve.
+Log provider ID, organization, repository slug, source location, operation type, result/status, HTTP status, duration, retry count, rate-limit reset timestamp, entity reference, and backend replica/revision. Never log tokens, private keys, `Authorization` headers, or resolved config.
 
-### 14.2. Alert gợi ý
+### 14.2. Suggested Alerts
 
-- Provider không chạy thành công trong nhiều chu kỳ liên tiếp.
-- Số repository được phát hiện giảm bất thường.
-- SCM auth failure tăng.
-- Rate limit gần cạn hoặc liên tục bị reset.
-- Processing error tăng hoặc tồn tại quá lâu.
-- Entity critical stale vượt ngưỡng freshness.
+- Provider fails to complete successfully across consecutive cycles.
+- Discovered repository count drops abnormally.
+- SCM auth failures spike.
+- Rate limit nears exhaustion or repeatedly resets.
+- Processing errors increase or persist too long.
+- Critical entities become stale beyond freshness thresholds.
 
-Alert cần owner, severity, dashboard/log link và runbook. Không alert mỗi lần một repository không có descriptor nếu đó là trạng thái được mong đợi.
+Alerts need owners, severities, dashboard/log links, and runbooks. Do not alert every time a repository lacks a descriptor if that is expected.
 
-## 15. Quy trình xử lý sự cố end-to-end
+## 15. End-to-End Troubleshooting Workflow
 
-1. **Xác định phạm vi:** repository, organization, provider ID, branch, descriptor path, entity ref và commit time.
-2. **Kiểm tra provider:** lần chạy thành công cuối, số repository phát hiện và filter.
-3. **Kiểm tra credential:** phân loại HTTP status, secret version, host, quyền, PAT expiry hoặc GitHub App installation/private key.
-4. **Kiểm tra source:** repository còn tồn tại, branch/path đúng, descriptor đã merge/push.
-5. **Kiểm tra Catalog Location:** location đã đăng ký chưa; nếu chưa, xử lý discovery; nếu có, kiểm tra URL và processing.
-6. **Kiểm tra descriptor/reference:** YAML, entity kind, metadata.name, owner, System và annotations.
-7. **Khôi phục đồng bộ:** rotate credential hoặc sửa filter/path, rollout backend nếu cần, chờ provider chạy, refresh location/entity.
-8. **Xác minh:** so sánh source commit với entity metadata, owner relation, repository link, processing status và provider health.
+1. **Determine scope:** repository, organization, provider ID, branch, descriptor path, entity ref, and commit time.
+2. **Check provider:** last successful run, discovered repository count, and filters.
+3. **Check credentials:** classify HTTP status, secret version, host, permissions, PAT expiry, or GitHub App installation/private key.
+4. **Check source:** repository still exists, branch/path accurate, descriptor merged/pushed.
+5. **Check Catalog Location:** is the location registered? If not, fix discovery; if yes, inspect URL and processing.
+6. **Check descriptor/references:** YAML, entity kind, `metadata.name`, owner, System, and annotations.
+7. **Restore sync:** rotate credentials or fix filters/paths, roll out backend if needed, wait for provider run, refresh location/entity.
+8. **Verify:** compare source commit against entity metadata, owner relations, repository links, processing status, and provider health.
 
-## 16. Runbook xoay credential và resync
+## 16. Credential Rotation and Resync Runbook
 
 ~~~text
 TRIAGE
@@ -449,144 +449,144 @@ VERIFY
   +--> Revoke old credential after successful rotation
 ~~~
 
-Không xóa hàng loạt entity/location, không xóa database Catalog và không đăng ký lại toàn bộ repository như bước đầu tiên. Nếu rotation chưa thể hoàn tất, giữ nguyên entity hiện có, thông báo owner và ưu tiên khôi phục quyền SCM. Không tạo metadata giả hoặc thay owner bằng giá trị suy đoán để che tình trạng stale.
+Do not bulk-delete entities/locations, wipe the Catalog database, or re-register every repository as a first step. If rotation cannot be completed immediately, preserve existing entities, notify owners, and prioritize restoring SCM access. Never fabricate metadata or guess owner values to cover up stale states.
 
-## 17. Bài thực hành: mô phỏng credential hết hạn và khôi phục discovery
+## 17. Practice Lab: Simulating Expired Credentials and Recovering Discovery
 
-### Mục tiêu
+### Objectives
 
-- Nhận diện provider failure do SCM credential.
-- Phân biệt discovery failure với processing failure.
-- Rotate PAT hoặc GitHub App credential trong môi trường lab.
-- Khôi phục provider schedule và Catalog processing.
-- Chứng minh metadata mới được đồng bộ và owner relation chính xác.
+- Recognize provider failures caused by SCM credentials.
+- Distinguish discovery failures from processing failures.
+- Rotate a PAT or GitHub App credential in a lab environment.
+- Restore the provider schedule and Catalog processing.
+- Prove updated metadata syncs cleanly and owner relations resolve.
 
-### Điều kiện lab
+### Lab Prerequisites
 
-- Backstage sandbox có Catalog backend và GitHub discovery provider.
-- GitHub organization/repository thử nghiệm có catalog-info.yaml.
-- Secret manager hoặc cơ chế cấp environment secret cho backend.
-- PAT thử nghiệm có thể revoke hoặc GitHub App test installation.
-- Quyền xem backend logs và Catalog UI.
-- Group owner hiện hữu và Group owner mới đã được nạp.
-- Không revoke credential production hoặc đưa token thật vào lab.
+- Backstage sandbox with Catalog backend and GitHub discovery provider.
+- Test GitHub organization/repository containing `catalog-info.yaml`.
+- Secret manager or environment secret injection mechanism for the backend.
+- Revocable test PAT or test GitHub App installation.
+- Access to backend logs and the Catalog UI.
+- Existing and new owner Groups already ingested.
+- Never revoke production credentials or put real tokens in the lab.
 
-### Thực hành A — Baseline
+### Lab A — Baseline
 
-1. Ghi provider ID, organization, branch, catalogPath và schedule.
-2. Xác nhận repository được discovery.
-3. Xác nhận entity xuất hiện và owner relation resolve.
-4. Ghi commit SHA, entity metadata và provider last-run timestamp.
-5. Commit thay đổi description trong repository lab.
-6. Chờ provider/refresh và ghi thời gian cập nhật.
+1. Record provider ID, organization, branch, `catalogPath`, and schedule.
+2. Confirm the repository is discovered.
+3. Confirm the entity appears and owner relations resolve.
+4. Record commit SHA, entity metadata, and provider last-run timestamp.
+5. Commit a description change in the lab repository.
+6. Wait for provider/refresh and measure update time.
 
-### Thực hành B — Mô phỏng lỗi credential
+### Lab B — Simulate Credential Failure
 
-1. Dùng token thử nghiệm có thể revoke hoặc môi trường test riêng.
-2. Revoke token hoặc thay bằng credential không hợp lệ trong lab.
-3. Chờ provider schedule chạy.
-4. Thu thập status code và log đã redact.
-5. Xác định lỗi ở integration, provider discovery hay Catalog processing.
-6. Xác minh entity cũ còn hiển thị nhưng dữ liệu có thể stale.
-7. Không xóa location/entity trong bước chẩn đoán.
+1. Use a revocable test token or an isolated test environment.
+2. Revoke the token or replace it with an invalid credential in the lab.
+3. Wait for the provider schedule to run.
+4. Collect status codes and redacted logs.
+5. Identify whether the failure lies in integration, provider discovery, or Catalog processing.
+6. Verify the old entity still displays, though data may be stale.
+7. Do not delete locations/entities during diagnosis.
 
-### Thực hành C — Rotate credential
+### Lab C — Rotate Credential
 
-1. Tạo PAT mới hoặc rotate GitHub App private key theo lab.
-2. Cấp quyền read tối thiểu cho repository/organization.
-3. Lưu credential trong secret manager.
-4. Cập nhật secret reference cho backend.
-5. Roll/restart backend nếu cơ chế secret không hot-reload.
-6. Xác minh tất cả backend replica nhận secret version mới.
-7. Kiểm tra SCM API access mà không in secret ra log.
+1. Mint a new PAT or rotate the GitHub App private key in the lab.
+2. Grant minimal read permissions for the repository/organization.
+3. Store the credential in the secret manager.
+4. Update the backend's secret reference.
+5. Roll/restart the backend if the secret mechanism does not hot-reload.
+6. Verify all backend replicas load the new secret version.
+7. Verify SCM API access without printing secrets to logs.
 
-### Thực hành D — Khôi phục discovery và processing
+### Lab D — Restore Discovery and Processing
 
-1. Chờ provider schedule hoặc kích hoạt cơ chế chạy được hỗ trợ.
-2. Xác nhận repository được liệt kê và descriptor được tìm thấy.
-3. Xác nhận Catalog Location tồn tại/được cập nhật.
-4. Refresh entity/location nếu cần và được cấp quyền.
-5. Kiểm tra processing status và owner/System reference.
-6. So sánh entity description/tags với commit mới.
-7. Thu hồi token cũ sau khi rotation được xác minh.
+1. Wait for the provider schedule or trigger a supported execution mechanism.
+2. Confirm the repository is listed and descriptor is found.
+3. Confirm the Catalog Location exists/updates.
+4. Refresh the entity/location if needed and permitted.
+5. Check processing status and owner/System references.
+6. Compare entity description/tags with the new commit.
+7. Revoke the old token once rotation is verified.
 
-### Thực hành E — Kiểm tra lỗi độc lập
+### Lab E — Test Independent Failures
 
-1. Giữ credential hợp lệ nhưng đổi branch filter sang branch không có descriptor.
-2. Xác minh provider không tìm được file.
-3. Khôi phục branch đúng và xác minh discovery.
-4. Sửa YAML owner thành Group chưa tồn tại trong branch lab.
-5. Xác minh location được fetch nhưng entity reference không resolve.
-6. Khôi phục Group reference và refresh để xác nhận processing thành công.
+1. Keep credentials valid, yet change the branch filter to a branch lacking the descriptor.
+2. Confirm the provider fails to find the file.
+3. Restore the right branch and verify discovery.
+4. Edit the YAML owner to a non-existent Group in the lab branch.
+5. Confirm the location is fetched, yet the entity reference fails to resolve.
+6. Restore the Group reference and refresh to verify processing succeeds.
 
-### Nhật ký lab
+### Lab Log
 
-| Mốc | Evidence | Kết quả |
+| Milestone | Evidence | Outcome |
 |---|---|---|
-| Baseline | Provider ID, entity ref, commit SHA | Ghi nhận |
-| Credential failure | HTTP status, log đã redact | Phân loại |
-| Rotation | Secret version, backend revision | Đã nạp |
-| Discovery | Repository/location count | Đã phát hiện |
-| Processing | Entity status và relation | Đã xử lý |
-| Metadata | Description/tags/owner trước và sau | Khớp source |
-| Cleanup | Credential cũ đã revoke | Hoàn tất |
+| Baseline | Provider ID, entity ref, commit SHA | Recorded |
+| Credential failure | HTTP status, redacted logs | Classified |
+| Rotation | Secret version, backend revision | Loaded |
+| Discovery | Repository/location count | Discovered |
+| Processing | Entity status and relations | Processed |
+| Metadata | Description/tags/owner before and after | Matches source |
+| Cleanup | Old credential revoked | Completed |
 
-Không ghi token, private key hoặc raw Authorization header vào nhật ký lab.
+Do not record tokens, private keys, or raw `Authorization` headers in the lab log.
 
-## 18. Checklist đóng sự cố
+## 18. Incident Closure Checklist
 
-- [ ] Đã xác định đúng provider ID, organization, repository, branch và descriptor path.
-- [ ] Đã phân biệt discovery, location registration và Catalog processing.
-- [ ] Đã phân loại đúng 401/403/404/rate limit/network.
-- [ ] Đã xác minh credential mới và quyền read tối thiểu.
-- [ ] Tất cả backend replica đã nạp secret version mới.
-- [ ] Provider schedule chạy thành công.
-- [ ] Repository và descriptor được discovery.
-- [ ] Catalog Location được xác minh.
-- [ ] Entity processing không còn lỗi liên quan.
-- [ ] Description, tags, owner và annotations khớp source.
-- [ ] Owner/System relations resolve đúng.
-- [ ] Không có duplicate entity/location ngoài chủ đích.
-- [ ] Credential cũ đã được revoke sau khi rotation thành công.
-- [ ] Không có secret trong log/ticket.
-- [ ] Dashboard/alert và owner của runbook đã được cập nhật.
+- [ ] Identified exact provider ID, organization, repository, branch, and descriptor path.
+- [ ] Distinguished discovery, location registration, and Catalog processing.
+- [ ] Accurately classified 401/403/404/rate limit/network.
+- [ ] Verified new credential and minimal read permissions.
+- [ ] All backend replicas loaded the new secret version.
+- [ ] Provider schedule completed cleanly.
+- [ ] Repository and descriptor discovered.
+- [ ] Catalog Location verified.
+- [ ] Entity processing has no remaining related errors.
+- [ ] Description, tags, owner, and annotations match source.
+- [ ] Owner/System relations resolve accurately.
+- [ ] No unintended duplicate entities/locations exist.
+- [ ] Old credential revoked after successful rotation.
+- [ ] No secrets appear in logs/tickets.
+- [ ] Dashboards/alerts and runbook owners updated.
 
-## 19. Sai lầm thường gặp
+## 19. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách phòng tránh |
-|---|---|---|
-| Refresh entity khi repository chưa được discovery | Không tạo được location mới | Khôi phục provider discovery trước |
-| Chờ provider schedule để sửa entity processing error | Metadata tiếp tục stale | Refresh location và xem processor error |
-| Cho rằng mọi 403 là thiếu scope | Bỏ sót rate limit hoặc SSO | Xem response body và rate-limit headers |
-| Cho rằng 404 nghĩa repository đã bị xóa | Bỏ sót private repo access issue | Kiểm tra quyền nhìn thấy repository |
-| Thay token nhưng backend không nạp secret mới | Lỗi auth tiếp tục trên replica cũ | Kiểm tra secret version và rollout |
-| Dùng installation token như credential dài hạn | Lỗi lặp lại khi token hết hạn | Cấu hình GitHub App để tạo token mới |
-| Cấp quyền write cho discovery | Tăng blast radius khi credential lộ | Least-privilege read permissions |
-| Tăng schedule frequency khi bị rate limit | Làm quota cạn nhanh hơn | Thu hẹp filter và điều chỉnh lịch |
-| Xóa entity/location để ép đồng bộ | Mất liên kết và tạo thêm lỗi | Điều tra source và refresh có kiểm soát |
-| Sửa metadata trực tiếp trong Catalog DB | Source và Catalog lệch nhau | Sửa descriptor trong repository |
-| Không kiểm tra Group/System reference | Owner relation vẫn lỗi | Nạp reference entity trước |
-| Đóng incident khi entity còn hiển thị | Không phát hiện dữ liệu stale | So sánh source commit và entity metadata |
+| Mistake | Consequence | Prevention |
+| --- | --- | --- |
+| Refreshing entity when repository is not yet discovered | Does not create a new location | Restore provider discovery first |
+| Waiting for provider schedule to fix entity processing error | Metadata stays stale | Refresh location and inspect processor error |
+| Assuming all 403s mean missing scopes | Misses rate limits or SSO | Check response body and rate-limit headers |
+| Assuming 404 means repository was deleted | Misses private repo visibility issue | Check repository visibility permissions |
+| Updating token without backend loading new secret | Auth errors persist on stale replicas | Check secret version and rollout |
+| Using installation token as long-term credential | Repeated failures on expiry | Configure GitHub App to mint fresh tokens |
+| Granting write permission for discovery | Enlarges blast radius on leak | Least-privilege read permissions |
+| Increasing schedule frequency during rate limit | Exhausts quota faster | Narrow filters and tune schedule |
+| Deleting entities/locations to force sync | Breaks links and creates extra errors | Inspect source and perform controlled refresh |
+| Editing metadata directly in Catalog DB | Source and Catalog drift apart | Edit descriptor in repository |
+| Not checking Group/System references | Owner relations remain broken | Ingest referenced entities first |
+| Closing incident just because entity is visible | Misses stale data | Compare source commit against entity metadata |
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. Discovery provider và Catalog processing chịu trách nhiệm ở những giai đoạn nào?
-2. Vì sao repository mới không xuất hiện không thể được sửa chỉ bằng refresh một entity?
-3. Khi metadata cũ nhưng location đã tồn tại, cần kiểm tra những gì?
-4. HTTP 401 và 403 khác nhau thế nào trong điều tra credential?
-5. Vì sao HTTP 404 chưa đủ chứng minh repository private đã bị xóa?
-6. PAT hết hạn khác installation access token của GitHub App như thế nào?
-7. Vì sao cần xác minh tất cả backend replica sau khi rotate secret?
-8. Những quyền nào cần thiết ở mức nguyên tắc cho discovery provider?
-9. Filter branch/repository/catalogPath sai gây triệu chứng gì?
-10. Làm sao phân biệt rate limit với permission denied?
-11. Khi nào cần chạy provider schedule và khi nào cần refresh location/entity?
-12. Vì sao không nên xóa Catalog entity để xử lý dữ liệu stale?
-13. Bằng chứng nào chứng minh credential rotation và metadata sync đã thành công?
-14. Những thông tin nào không được ghi vào ticket hoặc backend log?
+1. Which stages are the discovery provider and Catalog processing each responsible for?
+2. Why cannot a missing new repository be fixed merely by refreshing an entity?
+3. When metadata is stale despite an existing location, what should you inspect?
+4. How do HTTP 401 and 403 differ during credential investigations?
+5. Why is HTTP 404 insufficient proof that a private repository was deleted?
+6. How does an expired PAT differ from a GitHub App installation access token?
+7. Why must you verify all backend replicas after rotating a secret?
+8. At a high level, what permissions does a discovery provider require?
+9. What symptoms do wrong branch/repository/`catalogPath` filters cause?
+10. How do you distinguish rate limits from permission denied?
+11. When should you run the provider schedule vs. refresh a location/entity?
+12. Why should you avoid deleting Catalog entities to fix stale data?
+13. What evidence proves credential rotation and metadata sync succeeded?
+14. What information must never be written to tickets or backend logs?
 
-**Gợi ý đối chiếu:** (1) Provider tìm repository/descriptor và quản lý location; Catalog fetch, validate, resolve reference và lưu entity. (2) Refresh entity không thể tạo location cho repository chưa được discovery. (3) Source URL/branch/path, refresh state, processing errors, commit và queue. (4) 401 thường là credential không hợp lệ; 403 có thể là permission, SSO, organization policy hoặc rate limit. (5) Private resource không được phép truy cập có thể trả 404. (6) PAT thường có expiry/revoke; GitHub App installation token ngắn hạn được tạo lại từ App credential nếu integration đúng. (7) Replica cũ có thể tiếp tục dùng secret cũ và gây lỗi chập chờn. (8) Quyền đọc repository metadata/content và quyền liệt kê organization/repository đúng phạm vi. (9) Repository hoặc descriptor không được tìm thấy. (10) Kiểm tra response body, remaining/reset và Retry-After. (11) Provider schedule để phát hiện repository/location; refresh để xử lý lại location/entity đã biết. (12) Có thể mất source/reference và không giải quyết nguyên nhân. (13) Secret version mới được nạp, provider thành công, entity metadata/relations khớp commit. (14) Token, private key, Authorization header, secret value và PII không cần thiết.
+**Reference answers:** (1) Provider finds repositories/descriptors and manages locations; Catalog fetches, validates, resolves references, and stores entities. (2) Refreshing an entity cannot create a location for an undiscovered repository. (3) Source URL/branch/path, refresh state, processing errors, commits, and queue. (4) 401 is typically an invalid credential; 403 can be permissions, SSO, organization policy, or rate limits. (5) Unauthorized private resources can return 404. (6) PATs have fixed expiry/revocation; short-lived GitHub App installation tokens are regenerated from App credentials when integration config is valid. (7) Stale replicas can keep using old secrets and cause intermittent failures. (8) Read permissions for repository metadata/contents and listing permissions scoped to the target organization/repositories. (9) Repositories or descriptors cannot be found. (10) Check response body, remaining/reset headers, and `Retry-After`. (11) Provider schedule discovers repositories/locations; refresh reprocesses known locations/entities. (12) Can break sources/references without fixing the root cause. (13) New secret version loaded, provider succeeds, entity metadata/relations match the commit. (14) Tokens, private keys, `Authorization` headers, secret values, and unnecessary PII.
 
 ---
 
-**Nguyên tắc vận hành:** xử lý theo đúng lớp gây lỗi: credential/SCM access, discovery provider, Catalog Location hay entity processing. Xoay credential bằng secret manager và xác minh tất cả backend replica; khôi phục provider trước khi refresh nguồn đã biết; chỉ đóng sự cố khi entity, owner/System relation và metadata đều khớp với repository source.
+**Operational Principle:** remediate at the exact failing layer: credential/SCM access, discovery provider, Catalog Location, or entity processing. Rotate credentials via a secret manager and verify all backend replicas; restore the provider before refreshing known sources; and close the incident only when entities, owner/System relations, and metadata all match the source repository.

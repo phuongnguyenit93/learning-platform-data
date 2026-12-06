@@ -1,126 +1,126 @@
-# Kết hợp abort-on-container-exit và exit-code-from đúng mục đích
+# Combining `--abort-on-container-exit` and `--exit-code-from` Properly
 
-Trong chương **Kiểm thử và CI**, Docker Compose không chỉ dựng các service chạy lâu dài như API, PostgreSQL hay message broker. Nó còn có thể khởi động một **service kiểm thử chạy một lần**, đợi các dependency sẵn sàng, thực hiện kiểm tra tích hợp rồi **trả kết quả thành công/thất bại cho pipeline**. Khi kiểm thử kết thúc, những service nền cũng cần được dừng có kiểm soát, tránh để container chạy mãi trong CI.
+In the **Testing and CI** chapter, Docker Compose does more than spin up long-running services like an API, PostgreSQL, or a message broker. It can also launch a **one-shot test service**, wait for dependencies to become ready, run integration checks, and **return a pass/fail result to the pipeline**. Once tests finish, background services must also stop in a controlled way so containers are not left running indefinitely in CI.
 
-Hai tùy chọn của `docker compose up` thường được dùng cho mục tiêu này:
+Two `docker compose up` options are commonly used for this purpose:
 
 ~~~bash
 docker compose up --abort-on-container-exit --exit-code-from tests
 ~~~
 
-- **`--abort-on-container-exit`**: yêu cầu Compose **dừng toàn bộ các container thuộc lần `up`** khi **bất kỳ container nào thoát**. Nó trả lời câu hỏi: *khi nào dừng stack?*
-- **`--exit-code-from tests`**: yêu cầu lệnh `up` trả về **mã thoát của container service `tests`**, thay vì coi việc dừng stack là một kết quả kiểm thử chung chung. Nó trả lời câu hỏi: *pipeline lấy kết quả của service nào?*
-- **`--exit-code-from tests` đã ngầm kích hoạt `--abort-on-container-exit`**; vì vậy viết cả hai là cách nhấn mạnh ý định, **không phải hai cờ bắt buộc phải đi cùng**.
+- **`--abort-on-container-exit`**: tells Compose to **stop all containers belonging to the `up` invocation** whenever **any container exits**. It answers the question: *when should the stack stop?*
+- **`--exit-code-from tests`**: tells `up` to return the **exit code of the `tests` service container**, rather than treating stack shutdown as a generic test result. It answers the question: *which service supplies the pipeline's result?*
+- **`--exit-code-from tests` implicitly enables `--abort-on-container-exit`**; writing both emphasizes intent and is **not two flags required for functionality**.
 
-Đây không phải mẹo khiến test “tự chạy đúng”. Cần thiết kế **một service test có exit code rõ ràng**, các dependency chạy lâu có healthcheck, tránh các container phụ thoát sớm ngoài dự kiến, giữ nguyên mã lỗi khi cleanup và phân biệt cấu hình CI với vòng đời ứng dụng thật.
+This is not a trick that magically makes tests "pass." You must design **a test service with clear exit codes**, healthchecks on long-running dependencies, prevent helper containers from exiting prematurely, preserve failure codes during cleanup, and separate CI behavior from production app lifecycles.
 
-Sau bài này, bạn sẽ dựng một stack Compose gồm **PostgreSQL + Python API + Python smoke test**, quan sát ba trường hợp: **test thành công (exit 0)**, **test thất bại (exit khác 0)** và **một dependency thoát trước test**; đồng thời viết quy trình CI lưu mã thoát, dọn tài nguyên mà không vô tình xóa dữ liệu quan trọng.
+After this lesson, you will build a Compose stack with **PostgreSQL + Python API + Python smoke test**, observe three cases—**test pass (exit 0)**, **test failure (non-zero exit)**, and **a dependency exiting before tests finish**—and write a CI flow that captures the exit code and cleans up without accidentally wiping important data.
 
-## 1. Vì sao `docker compose up` thông thường có thể không kết thúc trong CI?
+## 1. Why Might Plain `docker compose up` Never Terminate in CI?
 
-Một ứng dụng nhiều container thường có ít nhất hai loại tiến trình:
+A multi-container application typically contains at least two kinds of processes:
 
-| Loại tiến trình | Ví dụ | Vòng đời mong muốn |
+| Process type | Examples | Desired lifecycle |
 | --- | --- | --- |
-| **Service chạy lâu dài** | PostgreSQL, API, Redis, Nginx | Tiếp tục chạy để phục vụ request/connection đến khi bị yêu cầu dừng. |
-| **Tác vụ chạy một lần** | Smoke test, integration tests, migration hoặc kiểm tra dữ liệu | Chạy một công việc hữu hạn rồi thoát với mã trạng thái phù hợp. |
+| **Long-running service** | PostgreSQL, API, Redis, Nginx | Keep running to serve requests/connections until told to stop. |
+| **One-shot task** | Smoke test, integration tests, migration, or data check | Perform finite work and exit with an appropriate status code. |
 
-Giả sử `db` và `api` hoạt động liên tục còn `tests` chạy xong sau 5 giây. Nếu gọi:
+Suppose `db` and `api` run continuously while `tests` finishes in 5 seconds. If you invoke:
 
 ~~~bash
 docker compose --profile ci up
 ~~~
 
-Compose chạy ở **foreground**, gắn log của các container và **không có lý do tự hoàn tất** khi chỉ service `tests` đã thoát, vì `db` và `api` vẫn đang chạy. Pipeline có thể tiếp tục đợi đến khi job timeout hoặc người vận hành ngắt lệnh.
+Compose runs in the **foreground**, attaches container logs, and has **no reason to finish** merely because `tests` exited, since `db` and `api` remain alive. The pipeline can hang until job timeout or manual cancellation.
 
-Ngược lại, nếu dùng:
+Conversely, if you run:
 
 ~~~bash
 docker compose --profile ci up --abort-on-container-exit
 ~~~
 
-lúc một container bất kỳ kết thúc, Compose bắt đầu dừng phần còn lại. Nhưng nếu chỉ quan tâm việc test báo PASS/FAIL, **dùng mỗi `--abort-on-container-exit` chưa phải cách tường minh nhất để chọn mã thoát của test**. Cần `--exit-code-from tests` để pipeline lấy đúng exit status của service kiểm thử đã được chỉ định.
+once any container exits, Compose starts stopping the rest. However, if you care about test PASS/FAIL, **using `--abort-on-container-exit` alone is not the most explicit way to pick the test exit code**. You need `--exit-code-from tests` so the pipeline receives the designated test service's exit status.
 
-## 2. Ý nghĩa chính xác của hai tùy chọn
+## 2. Exact Semantics of Both Options
 
-### 2.1. `--abort-on-container-exit`: dừng stack khi có container thoát
+### 2.1. `--abort-on-container-exit`: Stop the Stack When Any Container Exits
 
 ~~~bash
 docker compose up --abort-on-container-exit
 ~~~
 
-Khi bất kỳ container tham gia lần `up` kết thúc, kể cả kết thúc **thành công với exit code 0**, Compose dừng các container còn đang chạy. Vì vậy, tùy chọn này phù hợp khi một **tác vụ hữu hạn là dấu mốc kết thúc phiên làm việc**, còn các service nền chỉ cần hoạt động trong thời gian tác vụ đó chạy.
+When any container in the `up` session terminates—even **successfully with exit code 0**—Compose stops the remaining running containers. This option fits when a **finite task marks the end of the session**, while background services need to stay up only while that task runs.
 
-Hệ quả:
+Consequences:
 
-- Một container `tests` thoát 0: Compose vẫn dừng `api` và `db`.
-- Một container `tests` thoát 1: Compose cũng dừng `api` và `db`.
-- Một container `api` bị crash trước khi test xong: Compose có thể bắt đầu dừng toàn bộ stack **trước khi `tests` hoàn thành**.
-- Một service `migrate` hoặc `init` chạy một lần và thoát 0 sớm: **có thể trở thành container đầu tiên khiến phiên `up` kết thúc**, dù test chưa chạy xong.
+- `tests` exits 0: Compose still stops `api` and `db`.
+- `tests` exits 1: Compose also stops `api` and `db`.
+- `api` crashes before tests finish: Compose may begin stopping the entire stack **before `tests` completes**.
+- A one-shot `migrate` or `init` service exits 0 early: **it can become the first container to terminate the `up` session**, before tests even finish.
 
-Do đó không nên ghép tùy tiện nhiều service “one-shot” vào cùng một phiên `up --abort-on-container-exit` mà không xác định **service nào được phép kết thúc trước**.
+Therefore, never throw multiple "one-shot" services into one `up --abort-on-container-exit` session without determining **which service is allowed to exit first**.
 
-### 2.2. `--exit-code-from SERVICE`: lấy exit code của một service
+### 2.2. `--exit-code-from SERVICE`: Return One Service's Exit Code
 
 ~~~bash
 docker compose up --exit-code-from tests
 ~~~
 
-Cờ này chọn service `tests` làm nguồn exit code của lệnh Compose. Khi `tests` thoát:
+This flag picks service `tests` as the source of the Compose command's exit code. When `tests` exits:
 
-- `exit 0`: lệnh `up` có thể trả **0**, báo test thành công.
-- `exit 1` hoặc mã khác 0: lệnh `up` trả về mã thất bại tương ứng của `tests`, để pipeline đánh dấu job thất bại.
+- `exit 0`: `up` can return **0**, signaling passing tests.
+- `exit 1` or another non-zero code: `up` returns `tests`'s failure code so the pipeline marks the job failed.
 
-**`--exit-code-from` cũng ngầm bật `--abort-on-container-exit`.** Có thể viết:
+**`--exit-code-from` also implicitly enables `--abort-on-container-exit`.** You can write:
 
 ~~~bash
 docker compose up --abort-on-container-exit --exit-code-from tests
 ~~~
 
-hoặc ngắn hơn:
+or the shorter form:
 
 ~~~bash
 docker compose up --exit-code-from tests
 ~~~
 
-Trong bài lab, hai lệnh có cùng ý định chính: **dùng test làm nguồn kết quả và dừng những container nền khi một container của phiên up kết thúc**. Việc viết cả hai giúp người đọc nhìn ra rõ hai quyết định, nhưng không làm kiểm thử “an toàn hơn gấp đôi”.
+In the lab, both commands share the same core intent: **use the test as the result source and stop background containers when a container in the `up` session exits**. Writing both makes the two decisions visually explicit, though it does not make testing "twice as safe."
 
-**Giới hạn rất quan trọng:** nếu một dependency crash **trước khi service `tests` bắt đầu hoặc kịp thoát**, không được suy đoán rằng Compose luôn có một “kết quả test” hợp lệ. Lúc đó phải đọc log/exit code của dependency, xem service test đã thực thi chưa và coi tình huống setup hỏng là lỗi CI. Cờ chọn mã thoát không thay thế kiểm soát lỗi khởi động.
+**Critical limitation:** if a dependency crashes **before `tests` starts or finishes exiting**, never assume Compose always yields a valid "test result." Read dependency logs/exit codes, check whether the test service actually ran, and treat broken setup as a CI failure. The exit-code flag does not replace startup error checks.
 
-### 2.3. Bảng so sánh các cách chạy
+### 2.3. Comparing Execution Modes
 
-| Lệnh | Khi nào dừng? | Kết quả pipeline nên hiểu thế nào? |
+| Command | When does it stop? | How should the pipeline interpret the outcome? |
 | --- | --- | --- |
-| `docker compose up` | Tiếp tục gắn log cho tới khi bị dừng hoặc lỗi phù hợp | Không phải cách tự nhiên để hoàn tất bài kiểm thử one-shot. |
-| `docker compose up -d` | Trả quyền điều khiển ngay khi tạo/khởi động theo cơ chế detach | Mã trả về của `up` **không phải kết quả test cuối cùng**. |
-| `docker compose up --abort-on-container-exit` | Khi **bất kỳ container** thuộc phiên up thoát | Dùng để giới hạn vòng đời; không chỉ rõ service test làm nguồn exit code. |
-| `docker compose up --exit-code-from tests` | Ngầm abort khi bất kỳ container thoát | Trả mã thoát của `tests` khi test được chạy/hoàn tất đúng kỳ vọng. |
-| `docker compose up --abort-on-container-exit --exit-code-from tests` | Như trên | Biểu đạt đầy đủ ý định dừng stack và lấy kết quả test. |
-| `docker compose up --abort-on-container-failure` | Khi một container thoát **khác 0** | Test PASS với exit 0 **không tự làm stack dừng**, nên có thể tiếp tục treo. |
-| `docker compose run --rm tests` | Khi tiến trình của container run kết thúc | Nhận exit code tác vụ đơn lẻ; không tự dừng toàn bộ dependency đang chạy. |
+| `docker compose up` | Stays attached to logs until stopped or errored | Not a natural way to complete one-shot tests. |
+| `docker compose up -d` | Returns control immediately upon creating/starting in detached mode | `up`'s return code is **not the final test result**. |
+| `docker compose up --abort-on-container-exit` | When **any container** in the `up` session exits | Bounds lifecycle; does not name the test service as exit-code source. |
+| `docker compose up --exit-code-from tests` | Implicitly aborts when any container exits | Returns `tests`'s exit code when tests run and complete as expected. |
+| `docker compose up --abort-on-container-exit --exit-code-from tests` | Same as above | Explicitly states both stopping the stack and sourcing the test result. |
+| `docker compose up --abort-on-container-failure` | When a container exits **non-zero** | Passing tests (`exit 0`) **do not stop the stack**, so it can hang. |
+| `docker compose run --rm tests` | When the `run` container's process exits | Captures single-task exit code; does not auto-stop running dependencies. |
 
-`--abort-on-container-failure` là một tùy chọn khác hữu ích cho một số workflow, nhưng **không tương đương** `--abort-on-container-exit`. Với một test service chạy xong **thành công**, điều kiện “on failure” không xảy ra; các service nền có thể vẫn chạy, khiến lệnh foreground chưa kết thúc. Cần chọn cờ theo tín hiệu kết thúc mong muốn.
+`--abort-on-container-failure` is another useful option for certain workflows, yet is **not equivalent** to `--abort-on-container-exit`. When a test service finishes **successfully**, the "on failure" condition never triggers; background services stay up and the foreground command does not exit. Pick the flag matching your intended termination signal.
 
-### 2.4. Không ghép các cờ này với detach/wait
+### 2.4. Do Not Combine These Flags with Detach/Wait
 
-Các dạng không phù hợp với mục tiêu “chờ test xong và lấy exit code”:
+Patterns unsuitable for "wait for tests to finish and capture exit code":
 
 ~~~bash
-# Không nên kết hợp với abort/exit-code-from:
+# Do not combine with abort/exit-code-from:
 docker compose up -d --exit-code-from tests
 
-# --wait có hành vi gắn với detached up; không thay exit code của test:
+# --wait belongs to detached up behavior; does not substitute for test exit code:
 docker compose up --wait --exit-code-from tests
 ~~~
 
-Tùy phiên bản CLI, việc kết hợp `-d` hoặc `--wait` với các cờ abort/exit-code có thể bị từ chối do không tương thích. Điều quan trọng không phải nhớ chính xác từng thông báo lỗi mà là chọn **một trong hai workflow**:
+Depending on the CLI version, combining `-d` or `--wait` with abort/exit-code flags may be rejected as incompatible. Rather than memorizing exact error messages, pick **one of two workflows**:
 
-- **Workflow test ở foreground:** `up --exit-code-from tests`, lệnh đợi kết quả test rồi trả mã cho CI.
-- **Workflow dịch vụ dài hạn ở detached mode:** `up -d --wait`, sau đó chạy test riêng bằng `run --rm tests` hoặc công cụ test khác; bắt exit code riêng và cleanup có kiểm soát.
+- **Foreground test workflow:** `up --exit-code-from tests`, where the command waits for test completion and returns the code to CI.
+- **Detached long-running services workflow:** `up -d --wait`, then run tests separately via `run --rm tests` or another test command; capture the exit code separately and clean up cleanly.
 
-Không dùng mã trả về của `up -d --wait` làm kết luận toàn bộ integration test đã PASS, vì `--wait` kiểm tra running/healthy theo healthcheck, **không chạy assertions nghiệp vụ của `tests` thay bạn**.
+Never treat the return code of `up -d --wait` as proof the entire integration suite passed, because `--wait` checks running/healthy per healthchecks and **does not execute `tests`'s business assertions for you**.
 
-## 3. Timeline: test hoàn tất rồi stack được dừng
+## 3. Timeline: Tests Finish, Then the Stack Stops
 
 ~~~mermaid
 sequenceDiagram
@@ -130,35 +130,35 @@ sequenceDiagram
     participant API as api (Python)
     participant T as tests (one-shot)
     CI->>C: up --exit-code-from tests
-    C->>DB: Khởi động db
+    C->>DB: Start db
     DB-->>C: healthy
-    C->>API: Khởi động api
+    C->>API: Start api
     API-->>C: healthy
-    C->>T: Khởi động tests
+    C->>T: Start tests
     T->>API: HTTP assertions
-    T-->>C: exit(0) hoặc exit(1)
-    C->>API: Yêu cầu stop
-    C->>DB: Yêu cầu stop
-    C-->>CI: Exit code từ tests
+    T-->>C: exit(0) or exit(1)
+    C->>API: Request stop
+    C->>DB: Request stop
+    C-->>CI: Exit code from tests
     CI->>C: down / cleanup
 ~~~
 
-Đường đi này là **kịch bản thành công của quá trình setup**. Compose điều phối startup dựa vào `depends_on.condition: service_healthy`, nhưng không bảo đảm mọi dependency khỏe mãi khi test đang chạy. Test cần timeout, kiểm tra response/SQL thực tế và trả mã lỗi khi assertion thất bại.
+This path is the **setup success scenario**. Compose coordinates startup using `depends_on.condition: service_healthy`, but cannot guarantee every dependency stays healthy throughout test execution. Tests need timeouts, real response/SQL checks, and non-zero exit codes on assertion failures.
 
-Một phiên chạy CI có mục tiêu rõ:
+A CI run has a clear sequence:
 
 ~~~text
 START dependencies → WAIT readiness → RUN tests → GET test exit code
 → STOP dependencies → COLLECT results → REMOVE project resources
 ~~~
 
-**`--abort-on-container-exit` xử lý khâu STOP**, **`--exit-code-from tests` xử lý GET test exit code**. Các bước thu artifact, lưu log và cleanup vẫn cần được pipeline tổ chức.
+**`--abort-on-container-exit` handles STOP**, and **`--exit-code-from tests` handles GET test exit code**. Artifact collection, log saving, and cleanup must still be orchestrated by the pipeline.
 
-## 4. Một số điều kiện để exit code thật sự có ý nghĩa
+## 4. Conditions for the Exit Code to Be Meaningful
 
-### 4.1. Chọn đúng service kiểm thử
+### 4.1. Target the Exact Test Service
 
-`--exit-code-from tests` tham chiếu **tên service trong YAML**, không phải tên container do Compose tự sinh. Nếu YAML khai báo:
+`--exit-code-from tests` references the **YAML service name**, not the Compose-generated container name. If YAML declares:
 
 ~~~yaml
 services:
@@ -166,15 +166,15 @@ services:
     # ...
 ~~~
 
-thì `tests` là tên đúng. Không dùng `--exit-code-from project-tests-1` hoặc container ID trừ khi CLI của bạn có cú pháp/semantics khác được xác minh.
+then `tests` is the exact name. Never pass `--exit-code-from project-tests-1` or a container ID unless your CLI version explicitly documents different semantics.
 
-Không nên scale một test service thành nhiều replica rồi kỳ vọng một exit code duy nhất có thể đại diện toàn bộ ma trận mà không có chiến lược tổng hợp kết quả. Với bài lab, **`tests` chỉ có một container** và luôn là tác vụ hữu hạn.
+Do not scale a test service to multiple replicas expecting a single exit code to represent the whole matrix without an aggregation strategy. In this lab, **`tests` is a single container** running a finite task.
 
-### 4.2. Test phải chủ động trả exit 0/khác 0
+### 4.2. Tests Must Actively Exit 0 or Non-Zero
 
-Một số script test in `FAILED` nhưng vẫn thoát 0; với Docker Compose, pipeline sẽ nhận một “thành công giả”.
+Some test scripts print `FAILED` yet still exit 0; with Docker Compose, the pipeline receives a "false pass."
 
-Ví dụ Python đúng:
+Correct Python example:
 
 ~~~python
 import sys
@@ -187,7 +187,7 @@ print("FAIL", file=sys.stderr)
 sys.exit(1)
 ~~~
 
-Trên shell:
+In shell:
 
 ~~~sh
 #!/bin/sh
@@ -195,35 +195,35 @@ set -eu
 python -m unittest discover -s tests
 ~~~
 
-`set -e` giúp script shell thoát khi lệnh quan trọng lỗi; cần tránh thêm `|| true` vào sau lệnh test, vì nó **nuốt exit code thất bại**. Nếu pipeline dùng `tee` để ghi log, còn phải xem pipefail hoặc cách bắt chính xác exit code theo shell, nếu không mã thoát cuối của pipeline có thể thuộc `tee` thay vì Docker Compose.
+`set -e` causes the shell script to exit when a critical command errors; avoid appending `|| true` after test commands, as it **swallows failure exit codes**. If a pipeline pipes through `tee` to record logs, configure `pipefail` or capture the exact exit code per shell rules—otherwise the pipeline exit status comes from `tee` rather than Docker Compose.
 
-### 4.3. Chỉ có một dấu mốc kết thúc rõ ràng
+### 4.3. Keep Exactly One Clear Completion Milestone
 
-Trong cùng `up --abort-on-container-exit`, nếu có hai one-shot services — ví dụ `migrate` và `tests` — service `migrate` thoát 0 trước có thể gây abort sớm. Các lựa chọn kiến trúc:
+Inside a single `up --abort-on-container-exit` session, if two one-shot services exist—such as `migrate` and `tests`—`migrate` exiting 0 early can trigger premature abort. Architectural options:
 
-1. Chạy migration trong **bước CI riêng trước** phiên `up --exit-code-from tests`, kiểm tra exit code rồi mới chạy test.
-2. Dùng một **script entrypoint của service tests** để thực hiện setup cần thiết rồi test trong cùng tiến trình hữu hạn, với exit code chính xác.
-3. Dùng một **service kiểm thử tổng hợp** tự điều phối nhiều nhóm test/fixture, đảm bảo container chỉ thoát khi toàn bộ suite hoàn thành.
-4. Nếu chọn `depends_on.condition: service_completed_successfully` cho service init trong cùng project, phải xem xét kỹ tương tác với `--abort-on-container-exit` khi init thoát; **không mặc định** cấu hình ấy giải quyết vấn đề abort sớm.
+1. Run migrations in a **separate CI step before** `up --exit-code-from tests`, verify its exit code, and then run tests.
+2. Use a **single `tests` service entrypoint script** that performs required setup and then executes tests in one finite process with an accurate exit code.
+3. Use an **orchestrator test service** coordinating suites/fixtures so the container exits only after the whole suite completes.
+4. If using `depends_on.condition: service_completed_successfully` for an init service in the same project, carefully verify how it interacts with `--abort-on-container-exit` when init exits; **do not assume** that configuration prevents premature abort.
 
-### 4.4. Phân biệt “dependency sống” và “test đạt”
+### 4.4. Distinguish "Dependency Alive" from "Test Passed"
 
-Một database healthy **không chứng minh** test đã truy cập được user/password/schema đúng. API healthy **không chứng minh** behavior nghiệp vụ hay hợp đồng endpoint đúng.
+A healthy database **does not prove** tests can authenticate with the right user/password/schema. A healthy API **does not prove** business behavior or endpoint contracts are right.
 
-Healthcheck giải quyết **thời điểm sẵn sàng để bắt đầu**, còn assertions ở service `tests` giải quyết **tiêu chuẩn kết quả**. Một test service chạy vào đúng network nhưng thiếu quyền/credential vẫn cần exit khác 0.
+Healthchecks solve **when it is safe to start**, while assertions inside `tests` solve **whether the contract passed**. A test service joining the right network yet lacking credentials or permissions must still exit non-zero.
 
-## 5. Lab nhiều container: PostgreSQL, API và một service tests
+## 5. Multi-Container Lab: PostgreSQL, API, and a `tests` Service
 
-Lab dùng **ba service**, một mạng nội bộ và một volume dữ liệu:
+The lab uses **three services**, one internal network, and one data volume:
 
-- `db`: PostgreSQL 16, credential từ secret file, named volume `db_data` và healthcheck.
-- `api`: HTTP API Python chạy lâu dài, gọi TCP tới `db:5432` và trả JSON; có healthcheck.
-- `tests`: Python smoke test **chạy một lần**, phụ thuộc API healthy, gọi API qua `http://api:8000` rồi thoát 0 nếu assertions đạt hoặc 1 nếu thất bại.
-- Cả ba dùng `backend`; **không cần publish port** cho CI vì service test gọi API qua Docker DNS.
+- `db`: PostgreSQL 16, credentials from a secret file, named volume `db_data`, and healthcheck.
+- `api`: long-running Python HTTP API checking TCP connectivity to `db:5432` and returning JSON; has a healthcheck.
+- `tests`: **one-shot** Python smoke test depending on API healthy, calling `http://api:8000` and exiting 0 if assertions pass or 1 if they fail.
+- All three share `backend`; **no host ports need publishing** for CI because the test service calls the API via Docker DNS.
 
-Ví dụ này tập trung vào **vòng đời kiểm thử và exit code**. API kiểm tra TCP reachability tới PostgreSQL, **chưa dùng driver để thực hiện SQL/authentication thật**. Với integration tests cần tính đúng đắn dữ liệu, bạn sẽ bổ sung database driver và các assertions SQL; không suy ra `db_tcp_reachable=true` nghĩa là password/schema đúng.
+This example focuses on **test lifecycle and exit codes**. The API checks TCP reachability to PostgreSQL **without yet using a driver to run real SQL/authentication**. For integration tests verifying data correctness, add a database driver and SQL assertions; never infer from `db_tcp_reachable=true` that passwords or schemas are right.
 
-### 5.1. Cấu trúc thư mục
+### 5.1. Directory Structure
 
 ~~~text
 compose-ci-flags-lab/
@@ -236,13 +236,13 @@ compose-ci-flags-lab/
     └── db_password.txt
 ~~~
 
-Tạo file `secrets/db_password.txt` chứa **một mật khẩu lab riêng**, không rỗng, ở một dòng. Không sử dụng credential production, không commit file secret vào Git và không in nội dung password để debug.
+Create `secrets/db_password.txt` with a **dedicated, non-empty, single-line lab password**. Never use production credentials, never commit secret files to Git, and never print password contents for debugging.
 
-Tạo đủ `api/server.py`, `tests/smoke.py` trước khi chạy. Nếu file hoặc thư mục bind mount source bị thiếu, Compose/Engine có thể thất bại hoặc tạo nhầm kiểu đường dẫn, khiến lỗi startup trông giống lỗi test.
+Create `api/server.py` and `tests/smoke.py` before running. If bind-mounted source files or folders are missing, Compose/Engine can fail or create the wrong path type, making a startup error look like a test error.
 
-### 5.2. API Python dùng runtime trong container
+### 5.2. Python API Using the Container Runtime
 
-Nội dung `api/server.py`:
+Contents of `api/server.py`:
 
 ~~~python
 import json
@@ -303,11 +303,11 @@ if __name__ == "__main__":
     server.serve_forever()
 ~~~
 
-Server nhận kết nối từ container khác vì bind `0.0.0.0:8000` **bên trong container**. Nó không tự mở host port; trong lab không có `ports` trên API.
+The server accepts connections from peer containers because it binds `0.0.0.0:8000` **inside the container**. It does not open a host port; the lab omits `ports` on the API.
 
-### 5.3. Smoke test Python tạo exit code có ý nghĩa
+### 5.3. Python Smoke Test Producing Meaningful Exit Codes
 
-Nội dung `tests/smoke.py`:
+Contents of `tests/smoke.py`:
 
 ~~~python
 import json
@@ -360,13 +360,13 @@ if __name__ == "__main__":
         sys.exit(1)
 ~~~
 
-Khi các điều kiện đều đúng, script `exit 0`. Nếu tên API không như mong đợi, endpoint không trả JSON hợp lệ hoặc kết nối thất bại, script `exit 1`. Không có `|| true` hay handler nuốt lỗi rồi trả 0.
+When all checks pass, the script runs `exit 0`. If the API name mismatches, an endpoint returns invalid JSON, or connectivity fails, the script runs `exit 1`. There is no `|| true` or handler swallowing errors and returning 0.
 
-Test sử dụng `API_URL=http://api:8000` vì nó **được thực thi bên trong container tests** cùng Docker network với API. Nếu chạy script trực tiếp trên host không có routing/DNS tương ứng, hostname `api` có thể không phân giải được — đó là sự khác biệt giữa test trong container và test trên host.
+The test uses `API_URL=http://api:8000` because it **executes inside the `tests` container** sharing the Docker network with the API. Running the script directly on the host without matching routing/DNS will fail to resolve `api` — that is the difference between in-container and host-run tests.
 
-**Giới hạn retry:** script này gọi endpoint một lần với timeout 5 giây. Compose healthcheck giúp giảm race condition, nhưng nếu muốn CI chịu được một số lỗi transient có dự kiến, có thể thêm retry/backoff hữu hạn ở test. Không viết vòng lặp vô hạn làm CI treo khi dependency hỏng.
+**Retry limitation:** this script queries each endpoint once with a 5-second timeout. Compose healthchecks reduce race conditions, yet if CI must tolerate expected transient errors, add bounded retries/backoff in the test. Never write an infinite loop that hangs CI when a dependency is broken.
 
-### 5.4. `compose.yaml` đầy đủ
+### 5.4. Complete `compose.yaml`
 
 ~~~yaml
 name: compose-ci-flags-lab
@@ -453,28 +453,28 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-**Vì sao có các trường này?**
+**Why are these fields present?**
 
-| Trường | Ý nghĩa trong CI |
+| Field | Role in CI |
 | --- | --- |
-| `tests.profiles: [ci]` | Không chạy one-shot test khi chỉ muốn mở stack phục vụ phát triển. |
-| `tests.restart: "no"` | Test container thoát đúng một lần; không tự khởi động lại rồi làm thay đổi ngữ nghĩa exit code. |
-| `tests.command` | Là entrypoint thực thi assertions, có exit 0/1 rõ. |
-| `tests.depends_on.api.condition: service_healthy` | Test đợi API healthy khi khởi động. |
-| `api.depends_on.db.condition: service_healthy` | API đợi PostgreSQL chấp nhận kết nối theo healthcheck. |
-| `API_URL: http://api:8000` | Test gọi tên service/cổng **bên trong network**, không cần host port. |
-| `EXPECTED_API_NAME` | Nguồn nội suy dùng để tạo ca PASS/FAIL có chủ đích, không chứa secret. |
-| `db_data` | Dữ liệu PostgreSQL nằm trong named volume, có vòng đời riêng với container test. |
-| `POSTGRES_PASSWORD_FILE` | Database đọc password từ file secret; không viết mật khẩu thật vào Compose YAML. |
-| `stop_grace_period` | Dành thời gian dừng service nền khi test kết thúc; không phải timeout của bài test. |
+| `tests.profiles: [ci]` | Skips the one-shot test when bringing up the stack for development. |
+| `tests.restart: "no"` | Test container exits once; never restarts and muddles exit code semantics. |
+| `tests.command` | Entrypoint running assertions with explicit exit 0/1. |
+| `tests.depends_on.api.condition: service_healthy` | Tests wait for API healthy on startup. |
+| `api.depends_on.db.condition: service_healthy` | API waits for PostgreSQL to accept connections per healthcheck. |
+| `API_URL: http://api:8000` | Tests call service name/port **inside the network**, needing no host port. |
+| `EXPECTED_API_NAME` | Non-secret interpolation variable used to trigger deterministic PASS/FAIL cases. |
+| `db_data` | PostgreSQL data sits in a named volume with a lifecycle independent of the test container. |
+| `POSTGRES_PASSWORD_FILE` | Database reads password from secret file; no real password in Compose YAML. |
+| `stop_grace_period` | Grace window for background services to stop once tests exit; not a test timeout. |
 
-**Chú ý:** `$$POSTGRES_USER` và `$$POSTGRES_DB` trong healthcheck được Compose chuyển thành biểu thức `$POSTGRES_USER`, `$POSTGRES_DB` để **shell trong container** mở rộng. Nếu dùng một dấu `$` tại YAML này, Compose có thể nội suy từ host trước và tạo kết quả sai.
+**Note:** `$$POSTGRES_USER` and `$$POSTGRES_DB` in the healthcheck are passed by Compose as literal `$POSTGRES_USER` and `$POSTGRES_DB` for **the shell inside the container** to expand. Using a single `$` in this YAML would make Compose interpolate from the host prematurely and produce wrong values.
 
-Không có `ports` ở bất kỳ service nào. Đây là cấu hình **có chủ đích** để giảm va chạm host port và giúp nhiều CI project có thể chạy song song khi mỗi project có tên/network/volume riêng.
+No service defines `ports`. This is **intentional** to avoid host port collisions and let multiple CI projects run concurrently when each has its own name, network, and volume.
 
-## 6. Kiểm tra trước khi chạy: preflight
+## 6. Checking Before Running: Preflight
 
-Từ thư mục `compose-ci-flags-lab`:
+From `compose-ci-flags-lab`:
 
 ~~~bash
 test -f ./api/server.py
@@ -485,46 +485,46 @@ docker compose --profile ci config -q
 docker compose --profile ci config
 ~~~
 
-Với shell tương tác, từng lệnh `test` chỉ trả mã trạng thái; nếu một lệnh thất bại mà người dùng vẫn gõ tiếp, shell không tự dừng. Trong script CI, sử dụng kiểm tra mã lỗi hoặc `set -e` có chủ đích để chặn startup khi thiếu file.
+In an interactive shell, each `test` command merely returns a status code; if one fails and the user keeps typing, the shell does not halt. In CI scripts, enforce status checks or `set -e` deliberately to block startup when files are missing.
 
-`config -q` kiểm tra mô hình Compose, không chạy test và không chứng minh PostgreSQL đã healthy. Kiểm tra các mục quan trọng của mô hình:
+`config -q` checks the Compose model, does not run tests, and does not prove PostgreSQL is healthy. Verify key parts of the model:
 
-- `db`, `api` và `tests` đều thuộc network `backend`.
-- `tests` chỉ có mặt khi profile `ci` được bật hoặc service được nhắm tới theo quy tắc CLI phù hợp.
-- `tests` chạy `python /tests/smoke.py`, không phải một server chạy vô hạn.
-- `EXPECTED_API_NAME` có giá trị mặc định `ci-api` khi không ghi đè bằng nguồn nội suy khác.
-- Database secret source và bind mount của code/test tồn tại đúng nơi; không in nội dung file mật khẩu.
+- `db`, `api`, and `tests` all belong to network `backend`.
+- `tests` is present only when profile `ci` is active or the service is targeted per CLI rules.
+- `tests` runs `python /tests/smoke.py`, not an infinite server.
+- `EXPECTED_API_NAME` defaults to `ci-api` unless overridden via another interpolation source.
+- The database secret source and code/test bind mounts exist in the expected places; never print secret file contents.
 
-### Kiểm tra phiên bản và phạm vi hỗ trợ
+### Checking Version and Support Scope
 
-Các cờ và cách trình bày thông báo/log có thể thay đổi theo phiên bản Docker Compose. Trong môi trường CI phải dùng Docker Compose CLI hỗ trợ `--abort-on-container-exit`, `--exit-code-from` và profiles. Để kiểm tra chính xác CLI đang dùng:
+Flags and log formatting can vary by Docker Compose version. CI must run a Docker Compose CLI supporting `--abort-on-container-exit`, `--exit-code-from`, and profiles. To check your exact CLI:
 
 ~~~bash
 docker compose version
 docker compose up --help
 ~~~
 
-Không cần dự đoán kết quả của bản Compose khác nếu một runner cũ chưa có option mong muốn; chuẩn hóa phiên bản CLI hoặc chọn workflow test riêng.
+Do not guess behavior on older Compose versions lacking the desired options; standardize the CLI version or pick a separate test workflow.
 
-## 7. Kịch bản A: test PASS → toàn stack dừng → CI exit 0
+## 7. Scenario A: Test PASS → Stack Stops → CI Exits 0
 
-**Chạy ở foreground**:
+**Run in foreground**:
 
 ~~~bash
 docker compose --profile ci up --abort-on-container-exit --exit-code-from tests
 ~~~
 
-Không thêm `-d`. Lệnh này sẽ:
+Do not pass `-d`. This command will:
 
-1. Tạo/khởi động PostgreSQL.
-2. Đợi `db` healthy theo healthcheck.
-3. Tạo/khởi động API.
-4. Đợi `api` healthy.
-5. Chạy `tests/smoke.py` bên trong service `tests`.
-6. Khi `tests` thoát 0, Compose dừng các service nền.
-7. Trả mã kết quả được lấy từ `tests`.
+1. Create/start PostgreSQL.
+2. Wait for `db` healthy per healthcheck.
+3. Create/start API.
+4. Wait for `api` healthy.
+5. Run `tests/smoke.py` inside service `tests`.
+6. Once `tests` exits 0, Compose stops background services.
+7. Return the exit code collected from `tests`.
 
-Một phần log dự kiến (chỉ minh họa, không cần khớp nguyên văn Compose):
+Sample expected log excerpt (illustrative; exact Compose formatting varies):
 
 ~~~text
 db      | ... database system is ready to accept connections
@@ -533,39 +533,39 @@ tests   | TESTS PASSED: service DNS, API response and DB TCP probe
 ... stopping / stopped ...
 ~~~
 
-Sau khi lệnh kết thúc, xem mã thoát tại **cùng terminal**:
+Once the command exits, inspect the exit code in the **same terminal**:
 
 ~~~bash
 echo $?
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 0
 ~~~
 
-**Với PowerShell**, mã thoát lệnh native được đọc qua `$LASTEXITCODE`, không dùng `$?` để đại diện trực tiếp cho mã exit nguyên bản:
+**In PowerShell**, native command exit codes are read via `$LASTEXITCODE`; do not use `$?` to represent the raw native exit code:
 
 ~~~powershell
 $LASTEXITCODE
 ~~~
 
-Lưu ý: nếu chạy thêm một lệnh khác trước khi kiểm tra `$?`/`$LASTEXITCODE`, bạn có thể đã mất dấu exit code cần đo. Trong CI, tốt hơn **lưu exit code ngay sau lệnh `up`** rồi mới gọi `ps`, `logs` hoặc `down`.
+Note: running any other command before reading `$?`/`$LASTEXITCODE` overwrites the exit code you meant to measure. In CI, **capture the exit code immediately after `up`** before running `ps`, `logs`, or `down`.
 
-### Chỉ cần `--exit-code-from tests` cũng đủ
+### `--exit-code-from tests` Alone Also Suffices
 
-Lệnh ngắn sau có cùng ý định chính của lab:
+This shorter command shares the lab's core intent:
 
 ~~~bash
 docker compose --profile ci up --exit-code-from tests
 ~~~
 
-Vì `--exit-code-from` **implies** `--abort-on-container-exit`, bạn không cần hai cờ riêng để đạt kết quả. Tuy nhiên, bài học muốn bạn phân biệt **trigger dừng** và **nguồn exit code**, không coi chúng là một chức năng duy nhất.
+Because `--exit-code-from` **implies** `--abort-on-container-exit`, both flags are not strictly required for the behavior. However, this lesson separates the **stop trigger** from the **exit-code source** so you do not treat them as one single mechanism.
 
-### Sau lệnh `up`, container có thể vẫn tồn tại
+### Containers May Still Exist After `up`
 
-`--abort-on-container-exit` có nghĩa **dừng các container**, không nhất thiết **xóa toàn bộ project resources**. Kiểm tra:
+`--abort-on-container-exit` means **stop containers**, not necessarily **remove all project resources**. Inspect:
 
 ~~~bash
 docker compose --profile ci ps -a
@@ -573,36 +573,36 @@ docker compose --profile ci logs --tail=30 tests
 docker volume ls --filter "label=com.docker.compose.project=compose-ci-flags-lab"
 ~~~
 
-Nếu container ở trạng thái Exited, đó là điều bình thường sau khi Compose đã dừng stack. Named volume `db_data` vẫn có thể tồn tại và chứa database đã được khởi tạo. Muốn dọn container/network, cần bước `down` riêng.
+Seeing containers in `Exited` state is normal after Compose stops the stack. Named volume `db_data` may remain with the initialized database. To delete containers/networks, run `down` separately.
 
-## 8. Kịch bản B: test FAIL → toàn stack dừng → CI exit khác 0
+## 8. Scenario B: Test FAIL → Stack Stops → CI Exits Non-Zero
 
-Để tạo test lỗi mà **không làm hỏng database** hoặc source ứng dụng, ghi đè biến nội suy `EXPECTED_API_NAME` khi gọi Compose. Với POSIX shell:
+To trigger a failing test **without corrupting the database** or application source, override the interpolation variable `EXPECTED_API_NAME` when invoking Compose. In a POSIX shell:
 
 ~~~bash
 EXPECTED_API_NAME=wrong-api \
   docker compose --profile ci up --abort-on-container-exit --exit-code-from tests
 ~~~
 
-Khi đó mô hình Compose cấp `EXPECTED_API_NAME=wrong-api` cho service `tests`, trong khi API vẫn trả `api_name=ci-api`. Assertion trong `smoke.py` thất bại, in thông báo tương tự:
+The Compose model passes `EXPECTED_API_NAME=wrong-api` to `tests`, while the API still returns `api_name=ci-api`. The assertion in `smoke.py` fails, printing a message like:
 
 ~~~text
 TESTS FAILED: AssertionError: expected API name 'wrong-api', got 'ci-api'
 ~~~
 
-Service `tests` thoát 1; Compose dừng `api`/`db` rồi trả mã thoát của `tests`. Nếu đây là lệnh chạy ngay trước:
+Service `tests` exits 1; Compose stops `api`/`db` and returns `tests`'s exit code. If this was the immediately preceding command:
 
 ~~~bash
 echo $?
 ~~~
 
-kết quả dự kiến:
+expected output:
 
 ~~~text
 1
 ~~~
 
-**PowerShell** có thể đặt biến môi trường cho phiên thử và sau đó hoàn nguyên:
+**PowerShell** can set the variable for the test run and restore it afterward:
 
 ~~~powershell
 $env:EXPECTED_API_NAME = "wrong-api"
@@ -612,47 +612,47 @@ Remove-Item Env:\EXPECTED_API_NAME
 Write-Output $testExit
 ~~~
 
-Tránh sửa trực tiếp source `tests/smoke.py` hoặc đưa mật khẩu sai vào file secret chỉ để kiểm tra exit code. Biến `EXPECTED_API_NAME` là dữ liệu không nhạy cảm, giúp tạo một thất bại **có thể dự đoán và phục hồi**.
+Avoid modifying `tests/smoke.py` directly or breaking the secret file just to test exit codes. `EXPECTED_API_NAME` is non-sensitive data providing a **predictable, reversible** failure.
 
-### Vì sao có thể vẫn thấy log PostgreSQL/API khỏe?
+### Why Might PostgreSQL/API Logs Still Look Healthy?
 
-Bài thử FAIL do **assertion về tên API**, không phải do network/DB. Vì vậy log có thể cho thấy:
+The test failed due to an **API name assertion**, not a network/DB outage. Thus logs can show:
 
 - PostgreSQL healthy.
 - API healthy.
-- Test nhận HTTP response thành công.
-- Test vẫn exit 1 vì giá trị `api_name` không đạt yêu cầu.
+- Test received HTTP responses successfully.
+- Test still exited 1 because `api_name` did not match expectation.
 
-Điều này chứng minh **healthcheck và integration assertions không đồng nghĩa**. Nếu pipeline chỉ xem `docker compose up -d --wait`, nó có thể báo môi trường healthy dù test nghiệp vụ thất bại.
+This proves **healthchecks and integration assertions are not the same thing**. A pipeline checking only `docker compose up -d --wait` could report a healthy environment while business tests fail.
 
-### Đừng biến FAIL thành PASS khi cleanup
+### Never Turn FAIL into PASS During Cleanup
 
-Một anti-pattern trong CI:
+A CI anti-pattern:
 
 ~~~sh
 docker compose --profile ci up --exit-code-from tests
 docker compose down
-# Script sau đó chỉ dựa vào mã thoát cuối của down.
+# The script then relies solely on down's final exit code.
 ~~~
 
-Nếu lệnh `up` lỗi nhưng `down` thành công, runner có thể chỉ thấy exit 0 của bước cleanup. **Phải lưu mã lỗi của test trước** khi gọi lệnh khác, rồi trả nó về cho pipeline.
+If `up` fails while `down` succeeds, the runner sees only cleanup's exit 0. **Save the test failure code before** invoking subsequent commands, then return it to the pipeline.
 
-## 9. Kịch bản C: dependency thoát trước khi tests hoàn tất
+## 9. Scenario C: A Dependency Exits Before Tests Finish
 
-Giả sử `api` crash ngay sau khi báo healthy, hoặc một container helper `init` thoát sớm. Với `--abort-on-container-exit`, **container thoát đầu tiên** có thể kích hoạt dừng những container khác.
+Suppose `api` crashes right after reporting healthy, or a helper container `init` exits early. With `--abort-on-container-exit`, the **first container to exit** triggers stopping all other containers.
 
-Lúc đó có thể có các tình huống:
+Possible outcomes:
 
-- Service `tests` chưa kịp start vì dependency không còn healthy.
-- `tests` đã chạy nhưng bị dừng giữa assertions.
-- Log của API/DB chứa lỗi gốc; log tests có thể không cho biết đủ nguyên nhân.
-- Mã thoát được chọn bằng `--exit-code-from tests` có thể **không phản ánh chính xác lỗi gốc ở dependency** nếu test chưa chạy hoàn chỉnh.
+- `tests` never starts because its dependency is no longer healthy.
+- `tests` starts but is stopped mid-assertion.
+- API/DB logs hold the root cause; `tests` logs may not reveal enough.
+- The exit code selected by `--exit-code-from tests` may **not accurately reflect the dependency failure** if tests never ran to completion.
 
-**Không được xem một kết quả bất thường là test PASS** khi không tìm thấy dòng xác nhận `TESTS PASSED` hoặc một artifact test hợp lệ. Quy trình CI mạnh cần xem **test có thực sự hoàn tất không**, kiểm tra container state và coi lỗi setup hoặc kết thúc sớm là failure.
+**Never treat an abnormal run as PASS** if the confirmation line `TESTS PASSED` or a valid test artifact is missing. A robust CI workflow verifies **whether tests actually ran to completion**, checks container states, and treats setup errors or premature exits as failures.
 
-### Lỗi này đặc biệt nguy hiểm với one-shot init service
+### This Pitfall Is Especially Dangerous with One-Shot Init Services
 
-Ví dụ sau chỉ để **nhận diện nguy cơ**, không phải file bổ sung phải chạy cùng lab:
+The example below is strictly for **recognizing the hazard**, not an extra file to run in the lab:
 
 ~~~yaml
 services:
@@ -667,59 +667,59 @@ services:
         condition: service_completed_successfully
 ~~~
 
-`prepare` chạy rất nhanh rồi thoát 0. Trong một phiên `up --abort-on-container-exit`, đây có thể là tín hiệu abort **trước khi `tests` chạy xong**. `service_completed_successfully` là điều kiện khởi động dependency, **không miễn trừ** service init khỏi hành vi “container exit” của cờ abort.
+`prepare` runs quickly and exits 0. Inside an `up --abort-on-container-exit` session, that can trigger an abort signal **before `tests` finishes**. `service_completed_successfully` governs dependency startup ordering; it **does not exempt** an init service from the "container exit" trigger of abort mode.
 
-Một thiết kế dễ hiểu hơn:
+A clearer design:
 
 ~~~text
-Bước CI 1: dựng dependency cần cho init, chạy init và kiểm tra exit code.
-Bước CI 2: chạy đúng một test service hữu hạn bằng up --exit-code-from tests.
-Bước CI 3: thu log/artifact và down bằng cùng project scope.
+CI Step 1: start dependencies needed for init, run init, verify its exit code.
+CI Step 2: run exactly one finite test service via up --exit-code-from tests.
+CI Step 3: collect logs/artifacts and run down under the same project scope.
 ~~~
 
-Nếu có nhiều suite, cân nhắc tổng hợp tất cả trong một `tests` service hoặc thiết kế các stage chạy độc lập và kiểm tra từng exit code, thay vì hy vọng Compose tự cộng gộp kết quả của nhiều service one-shot.
+If multiple suites exist, consider aggregating them inside one `tests` service or running independent stages checking each exit code, rather than hoping Compose aggregates multiple one-shot services automatically.
 
-### Cẩn thận khi ép test chạy trước readiness
+### Be Careful Not to Force Tests to Run Before Readiness
 
-Nếu bỏ `depends_on.condition: service_healthy` rồi cho test start ngay, test có thể fail do startup race và trả exit 1 trong khi API/DB chỉ chậm vài giây. Cách sửa không phải tăng sleep ngẫu nhiên; dùng healthcheck có ý nghĩa, timeout/limited retry ở test, và phân biệt **setup failure** với **assertion failure**.
+Removing `depends_on.condition: service_healthy` and starting tests immediately can make tests fail on startup races (exit 1) when API/DB only lag by a few seconds. The fix is not adding random sleeps; use meaningful healthchecks, bounded test timeouts/retries, and distinguish **setup failures** from **assertion failures**.
 
-## 10. Vì sao `--wait` không thay thế `--exit-code-from`?
+## 10. Why Does `--wait` Not Replace `--exit-code-from`?
 
-Cả hai có chữ “đợi”, nhưng đợi **điều kiện khác**:
+Both contain the word "wait," yet wait on **different conditions**:
 
 ~~~bash
 docker compose up -d --wait
 ~~~
 
-`--wait` chờ các service ở trạng thái running hoặc healthy theo cơ chế Compose; nó phù hợp cho bước chuẩn bị dependency. Nhưng **không đảm bảo service `tests` được chạy đến khi kết thúc và lấy exit code làm kết quả**.
+`--wait` waits for services to reach running or healthy state per Compose mechanics; it fits the dependency preparation step. However, it **does not ensure `tests` runs to completion and supplies the result exit code**.
 
-Ngược lại:
+By contrast:
 
 ~~~bash
 docker compose --profile ci up --exit-code-from tests
 ~~~
 
-đợi phiên up theo vòng đời container và trả mã của service `tests` được chỉ định. Nếu test cần chờ DB/API, bạn thiết kế bằng `depends_on: condition: service_healthy` và test timeout. Hai cơ chế có thể xuất hiện trong **hai bước khác nhau** của pipeline, nhưng không nên ghép các cờ trái vòng đời trong cùng một lệnh.
+waits through the `up` container lifecycle and returns the specified `tests` service's exit code. When tests must wait for DB/API, express that via `depends_on: condition: service_healthy` and test timeouts. Both mechanisms can appear in **separate pipeline steps**, but do not mix conflicting lifecycle flags in one command.
 
-### Hai chiến lược CI hợp lệ
+### Two Valid CI Strategies
 
-| Chiến lược | Luồng lệnh | Khi phù hợp |
+| Strategy | Command flow | When appropriate |
 | --- | --- | --- |
-| **Một lệnh foreground có test service** | `up --exit-code-from tests` → lưu exit → `down` | Một suite hữu hạn và các dependency dài hạn. |
-| **Tách bước startup và test** | `up -d --wait db api` → `run --rm tests` → lưu exit → `down` | Cần chạy nhiều suite, migration riêng hoặc giữ dependency để điều tra. |
+| **Single foreground command with test service** | `up --exit-code-from tests` → save exit → `down` | One finite suite and long-running dependencies. |
+| **Split startup and test steps** | `up -d --wait db api` → `run --rm tests` → save exit → `down` | Multiple suites, separate migrations, or keeping dependencies alive for inspection. |
 
-Ở chiến lược thứ hai, `docker compose run --rm tests` trả exit code của container run khi hoàn tất và thường không tự stop `db`/`api`. Đây **không phải tính năng bị thiếu**, mà là sự khác biệt được dùng có chủ đích: dependency tiếp tục sống cho đến khi CI gọi cleanup.
+In the second strategy, `docker compose run --rm tests` returns the `run` container's exit code on completion and typically does not stop `db`/`api`. That is **not a missing feature**, but an intentional difference: dependencies remain running until CI invokes cleanup.
 
-## 11. Ví dụ CI POSIX shell: giữ exit code và dọn đúng phạm vi
+## 11. POSIX Shell CI Example: Preserving Exit Codes and Scoped Cleanup
 
-Một script dành cho runner dùng shell POSIX có thể có cấu trúc:
+A script for runners using a POSIX shell can follow this structure:
 
 ~~~sh
 #!/bin/sh
 set -u
 
-# Chọn một tên project riêng cho lần chạy CI này.
-# Bảo đảm giá trị chỉ chứa ký tự hợp lệ của Compose project name.
+# Pick a unique project name for this CI run.
+# Ensure the value contains only valid Compose project name characters.
 PROJECT="ci_demo_123"
 
 if ! docker compose -p "$PROJECT" --profile ci config -q; then
@@ -727,7 +727,7 @@ if ! docker compose -p "$PROJECT" --profile ci config -q; then
   exit 2
 fi
 
-# Không bật set -e ở đây để còn thu exit code khi test FAIL.
+# Leave set -e off here so we capture exit code when tests FAIL.
 if docker compose -p "$PROJECT" --profile ci \
      up --abort-on-container-exit --exit-code-from tests
 then
@@ -736,49 +736,49 @@ else
   test_status=$?
 fi
 
-# Thu trạng thái trước khi xóa container.
+# Capture states before deleting containers.
 docker compose -p "$PROJECT" --profile ci ps -a
 
-# Down không dùng --volumes để tránh xóa data ngoài ý muốn.
+# Down without --volumes to avoid deleting data unintentionally.
 docker compose -p "$PROJECT" --profile ci down
 cleanup_status=$?
 
-# Ưu tiên trả mã test; nếu test PASS nhưng cleanup FAIL,
-# vẫn cho pipeline biết có sự cố cleanup.
+# Prefer returning test code; if tests PASS yet cleanup FAILS,
+# still inform the pipeline of the cleanup failure.
 if [ "$test_status" -ne 0 ]; then
   exit "$test_status"
 fi
 exit "$cleanup_status"
 ~~~
 
-**Những điểm bắt buộc hiểu:**
+**Essential takeaways:**
 
-- `-p "$PROJECT"` tạo **project scope** riêng, giảm nguy cơ nhiều CI jobs dùng cùng container/network/volume.
-- `--profile ci` bật service `tests`; nếu bỏ profile và không nhắm service test, phiên `up` có thể không chạy tests như dự định.
-- `config -q` được chạy trước khi khởi động; script phải chuẩn bị file secret/bind source trước bước này.
-- Khối `if ... then ... else ... fi` giữ mã thất bại mà không cho shell dừng trước cleanup.
-- `ps -a` giúp quan sát container sau test; cần bảo quản log/artifact trước khi `down` nếu muốn điều tra.
-- `down` xóa container/network theo project scope, còn named volume **thường được giữ**.
-- Script không dùng `down --volumes` mặc định vì xóa data là quyết định tách biệt và có rủi ro.
+- `-p "$PROJECT"` creates an isolated **project scope**, reducing collisions across CI jobs on containers/networks/volumes.
+- `--profile ci` enables `tests`; omitting the profile without targeting the test service can skip running tests as intended.
+- `config -q` runs before startup; secret files and bind sources must already be prepared beforehand.
+- `if ... then ... else ... fi` captures the failure exit code without letting the shell abort before cleanup.
+- `ps -a` records container states after tests; save logs/artifacts before `down` if needed for debugging.
+- `down` removes project-scoped containers/networks while **typically preserving** named volumes.
+- The script omits `down --volumes` by default because deleting data is a separate, risky decision.
 
-**Không để tên project cố định giữa các job đồng thời.** Chuỗi `ci_demo_123` chỉ minh họa; pipeline thật cần giá trị duy nhất theo job/run, được chuẩn hóa về ký tự hợp lệ của Compose project. Nếu các job cùng dùng một tên project/volume, cleanup của job này có thể làm ảnh hưởng job khác.
+**Never reuse a fixed project name across concurrent jobs.** `ci_demo_123` is illustrative only; real pipelines need unique, normalized names per job/run. If concurrent jobs share a project name or volume, one job's cleanup breaks the other.
 
-### Kiểm soát volume trong CI
+### Controlling Volumes in CI
 
-Lab dùng named volume `db_data`, nên sau `down` thường còn một volume `<project>_db_data`. Với CI chạy nhiều job, có hai phương án:
+The lab uses named volume `db_data`, leaving a `<project>_db_data` volume after `down`. In multi-job CI, choose between two options:
 
-1. **Giữ tạm volume để điều tra** sau thất bại rồi xóa theo quy trình, thời hạn và quyền phù hợp.
-2. **Dùng project hoàn toàn tạm, không có dữ liệu giá trị**, và cleanup riêng bằng `down --volumes` **chỉ sau khi xác minh đúng project/job và chấp nhận xóa dữ liệu của project đó**.
+1. **Keep the volume temporarily for investigation** after failure, then delete per procedure, TTL, and permissions.
+2. **Use a strictly ephemeral project holding no valuable data**, and clean up with `down --volumes` **only after verifying the exact project/job and accepting deletion of that project's data**.
 
-Không áp `down --volumes` vào project phát triển hoặc database dùng chung chỉ vì CI cần tránh rò rỉ tài nguyên. Nếu muốn luôn có DB mới, hãy tạo tên project/volume cách ly và thiết kế bước xóa có chủ đích, thay vì xóa nhầm dữ liệu của người khác.
+Never run `down --volumes` on development projects or shared databases just to avoid resource leaks in CI. If you always want a fresh DB, assign isolated project/volume names and build deliberate cleanup rather than risking someone else's data.
 
-### CI runner bị hủy giữa chừng
+### CI Runner Killed Mid-Run
 
-Một script cleanup ở cuối **không bảo đảm chạy** khi runner bị kill, mất điện, timeout hoặc process bị buộc dừng. Hệ thống CI nên có timeout job, cleanup stage bảo đảm chạy ở mức có thể, TTL cho ephemeral resources và quy trình quét tài nguyên theo label/project. Việc này vượt ngoài ý nghĩa của hai cờ `up` nhưng rất quan trọng khi vận hành CI lâu dài.
+A cleanup block at the end **is not guaranteed to execute** if the runner is killed, loses power, times out, or has its process tree terminated. CI platforms should enforce job timeouts, platform-level always-run cleanup stages, TTLs on ephemeral resources, and label/project-scoped janitors. That goes beyond the two `up` flags yet is vital for long-term CI operations.
 
-## 12. Ví dụ PowerShell: lưu mã thoát native trước cleanup
+## 12. PowerShell Example: Saving Native Exit Code Before Cleanup
 
-Trên runner Windows điều khiển Docker Linux containers, có thể dùng:
+On a Windows runner driving Docker Linux containers, you can use:
 
 ~~~powershell
 $project = "ci_demo_123"
@@ -801,13 +801,13 @@ if ($testExit -ne 0) {
 exit $cleanupExit
 ~~~
 
-Điểm khác với POSIX shell là PowerShell sử dụng `$LASTEXITCODE` để đọc exit code của chương trình native. Nếu trước khi lưu `$LASTEXITCODE` bạn chạy `docker compose down`, bạn có thể vô tình chỉ lấy được exit code cleanup. Hãy lưu ngay sau `up`.
+Unlike POSIX shells, PowerShell reads native command exit codes via `$LASTEXITCODE`. If you run `docker compose down` before saving `$LASTEXITCODE`, you accidentally capture cleanup's exit code instead. Always save it right after `up`.
 
-Với CI thật, cần bảo đảm project name duy nhất, nguồn secret được cấp an toàn, shell không xuất thông tin nhạy cảm và job không dùng PowerShell command pipeline làm mất mã thoát test.
+In real CI, ensure a unique project name, secure secret provisioning, no sensitive output in logs, and avoid PowerShell command pipelines that lose native test exit codes.
 
-## 13. Giữ log và artifact mà không làm sai mã kết quả
+## 13. Keeping Logs and Artifacts Without Corrupting Result Codes
 
-Khi test FAIL, trước khi gọi `down` hãy xem:
+When tests FAIL, before calling `down`, inspect:
 
 ~~~bash
 docker compose --profile ci ps -a
@@ -816,157 +816,157 @@ docker compose --profile ci logs --tail=100 api
 docker compose --profile ci logs --tail=100 db
 ~~~
 
-Trong CI thực, mọi lệnh phải dùng **cùng `-p PROJECT` và cùng bộ `-f`/profile** với lệnh `up`. Nếu không, bạn có thể xem log của **project khác** và chẩn đoán nhầm.
+In real CI, every command must use the **exact same `-p PROJECT`, `-f` set, and profile** as `up`. Otherwise you may read logs from a **different project** and misdiagnose.
 
-**Đừng nối trực tiếp `up ... | tee log.txt` rồi đọc `$?`** trong shell không có cơ chế pipefail phù hợp; exit code của pipeline có thể thuộc chương trình ghi log. Có thể dùng output/log capture do hệ thống CI cung cấp hoặc lưu exit code theo cơ chế của shell. Test artifacts (JUnit XML, JSON report, screenshots) thường phải được xuất ra một đường dẫn mà runner có thể thu được — ví dụ bind mount thư mục artifacts của job — và cần quản lý quyền file/đường dẫn riêng.
+**Never pipe `up ... | tee log.txt` and read `$?` directly** in shells lacking proper pipefail handling; the pipeline exit code may come from the logging utility. Use CI-provided log capture or shell mechanisms that preserve exit status. Test artifacts (JUnit XML, JSON reports, screenshots) must be written to a runner-accessible path—such as a bind-mounted job artifact folder—with appropriate file/path permissions.
 
-Với secrets, không log nguyên văn toàn bộ environment, `docker compose config` chứa giá trị nhạy cảm nếu bạn đã nhúng credential vào YAML, hoặc request/response mang token. Giữ logs **đủ chẩn đoán** mà không làm lộ thông tin mật.
+For secrets, never log full environments, `docker compose config` containing embedded YAML credentials, or requests/responses carrying tokens. Keep logs **informative enough to diagnose** without leaking secrets.
 
-### Kiểm tra test service có thật sự hoàn tất
+### Verifying the Test Service Truly Completed
 
-Lệnh:
+Running:
 
 ~~~bash
 docker compose --profile ci ps -a
 ~~~
 
-có thể cho thấy service `tests` ở trạng thái `Exited (0)` hoặc `Exited (1)`. Nếu service `tests` **không tồn tại**, **không chạy**, hoặc thoát vì bị stop bởi lỗi dependency, kết quả cần được xem là một **setup/runtime failure** chứ không phải bài test đạt.
+should show `tests` in `Exited (0)` or `Exited (1)`. If `tests` **does not exist**, **never ran**, or exited after being stopped by a dependency failure, treat the run as a **setup/runtime failure** rather than passing tests.
 
-Không chỉ dựa vào một chuỗi text `PASSED` trong log — nó có thể xuất hiện trước một lỗi sau đó. Điều kiện phù hợp gồm: test process **đã chạy hết**, các assertions hoàn tất và exit code mà CI ghi nhận là **0**.
+Never rely solely on a `PASSED` text string in logs—it could appear prior to a later crash. Require that the test process **ran to completion**, all assertions finished, and the CI-recorded exit code is **0**.
 
-## 14. Kiểm soát timeout cho cả job, test và shutdown
+## 14. Controlling Timeouts for Job, Test, and Shutdown
 
-`--abort-on-container-exit` không đặt **thời hạn tối đa cho toàn bộ bài test**. Nếu test process deadlock hoặc chạy vô hạn, không container nào thoát và phiên `up` có thể treo.
+`--abort-on-container-exit` imposes **no maximum duration on the test suite**. If the test process deadlocks or loops forever, no container exits and `up` can hang indefinitely.
 
-Cần phân biệt các timeout:
+Distinguish the timeouts:
 
-| Timeout | Ví dụ | Phạm vi |
+| Timeout | Example | Scope |
 | --- | --- | --- |
-| **HTTP/DB request timeout** | `urlopen(..., timeout=5)` | Một request của test. |
-| **Test suite timeout** | Test runner có deadline riêng | Cả suite, tránh các case không kết thúc. |
-| **CI job timeout** | Deadline do CI provider cấu hình | Giới hạn tối đa toàn job kể cả pull image/setup/cleanup. |
-| **Docker `stop_grace_period`** | `15s` cho API, `20s` cho DB | Thời gian chờ graceful shutdown khi Compose dừng container. |
-| **CLI stop timeout `-t`** | Tùy chọn `up`/`stop` theo hỗ trợ CLI | Có thể ảnh hưởng thời gian cho container thoát trong thao tác stop. |
-| **Healthcheck interval/retries** | `5s`, `10 lần` | Cách đánh giá container healthy/unhealthy, không phải deadline tuyệt đối của cả job. |
+| **HTTP/DB request timeout** | `urlopen(..., timeout=5)` | Single test request. |
+| **Test suite timeout** | Runner-specific deadline | Entire suite, preventing non-terminating cases. |
+| **CI job timeout** | CI-provider configured deadline | Hard cap on whole job including image pull/setup/cleanup. |
+| **Docker `stop_grace_period`** | `15s` for API, `20s` for DB | Wait window for graceful shutdown when Compose stops containers. |
+| **CLI stop timeout `-t`** | `up`/`stop` option where supported | Affects container stop wait window during shutdown. |
+| **Healthcheck interval/retries** | `5s`, `10 retries` | Evaluates healthy/unhealthy status, not an overall job deadline. |
 
-Không dùng `stop_grace_period: 10s` như một cách thay thế cho test timeout 10 phút. Nó chỉ có hiệu lực **khi Docker bắt đầu dừng container**, không quyết định lúc nào test phải kết thúc.
+Never mistake `stop_grace_period: 10s` for a 10-minute test timeout. It applies only **when Docker starts stopping containers**, not when tests must finish.
 
-Trong CI, khi một test bị treo, cần để **runner hủy job theo timeout**, thu log và cleanup theo cơ chế được hỗ trợ. Với test có side effect, phải thiết kế recovery/idempotency; signal dừng không bảo đảm giao dịch sẽ hoàn tất.
+In CI, when a test hangs, let the **runner cancel the job on timeout**, collect logs, and run cleanup per platform support. For tests with side effects, design recovery/idempotency; stop signals do not guarantee in-flight transactions complete cleanly.
 
-## 15. Kết hợp với build, thay code và cấu hình nhiều file
+## 15. Combining with Builds, Code Changes, and Multi-File Configs
 
-Trong thực tế, API và test runner thường được build từ source:
+In practice, API and test runners are often built from source:
 
 ~~~bash
 docker compose --profile ci up --build --exit-code-from tests
 ~~~
 
-`--build` yêu cầu build image cho service có khai báo `build:` trước khi khởi động. **Trong lab này cả ba service dùng `image:` có sẵn, không có `build:`**, nên thêm `--build` không tạo bước build ứng dụng; không nên coi nó là bằng chứng đã build code mới.
+`--build` builds images for services declaring `build:` before starting. **In this lab all three services use prebuilt `image:` references with no `build:`**, so adding `--build` performs no application build; do not treat it as proof fresh code was built.
 
-Nếu dùng nhiều file Compose:
+When using multiple Compose files:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.ci.yaml --profile ci \
   up --exit-code-from tests
 ~~~
 
-cần dùng **đúng cùng bộ file, thứ tự, profile và project name** cho `config`, `up`, `ps`, `logs` và `down`. Một file override có thể giữ lại port/volume/environment từ file nền theo quy tắc merge; hãy kiểm tra:
+use the **exact same file set, order, profile, and project name** for `config`, `up`, `ps`, `logs`, and `down`. An override file can retain ports/volumes/environment from the base file per merge rules; verify with:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.ci.yaml --profile ci config
 ~~~
 
-Không cần tạo file `compose.ci.yaml` để chạy **lab chính**; đây là ví dụ dành cho project có override CI riêng. Trước khi đưa vào pipeline, hãy xác nhận service `tests` thật sự được bật và `exit-code-from` trỏ đúng tên.
+You do not need `compose.ci.yaml` to run the **main lab**; it illustrates projects with a dedicated CI override. Before enabling in a pipeline, verify `tests` is enabled and `--exit-code-from` points to the exact service name.
 
-### Dùng profile đúng vai trò
+### Using Profiles Properly
 
-Nếu service kiểm thử có:
+If the test service sets:
 
 ~~~yaml
 profiles: ["ci"]
 ~~~
 
-thì lệnh `up` bình thường không nhất thiết tạo service ấy. Vì vậy:
+then a plain `up` may omit it. Therefore:
 
 ~~~bash
-# Chỉ db/api (tùy cách chọn service), không phải một lần test CI:
+# Only db/api (per service selection), not a CI test run:
 docker compose up -d
 
-# Bật profile để kiểm thử:
+# Enable profile to test:
 docker compose --profile ci up --exit-code-from tests
 ~~~
 
-Không nên ẩn test sau profile rồi quên bật profile trong CI, khiến pipeline chỉ kiểm tra container có chạy hay không. Khi nhắm service tường minh như `docker compose run tests`, Compose có cơ chế lựa chọn service/profile riêng; trong bài này dùng `--profile ci` để **thể hiện ý định và tránh nhập nhằng**.
+Do not hide tests behind a profile and forget to activate it in CI, leaving the pipeline verifying only that containers start. Targeting a service directly like `docker compose run tests` follows Compose's explicit targeting rules; this lesson passes `--profile ci` to **state intent clearly and avoid ambiguity**.
 
-## 16. So sánh sâu: một lệnh `up` hay `run --rm tests`?
+## 16. Deep Comparison: Single `up` vs. `run --rm tests`
 
-Cả hai có thể dùng để triển khai test stack, nhưng vòng đời khác nhau.
+Both can drive a test stack, but their lifecycles differ.
 
-### Cách A — One-shot test trong một lần foreground `up`
+### Approach A — One-Shot Test Inside a Foreground `up`
 
 ~~~bash
 docker compose --profile ci up --exit-code-from tests
 ~~~
 
-Ưu điểm:
+Pros:
 
-- Một lệnh khởi động dependency và test theo cấu hình Compose.
-- Khi container test thoát, Compose dừng các service nền.
-- CI nhận exit code của `tests` mà không cần tự suy từ log.
-- Phù hợp với **một suite một lần chạy** và ít tác vụ phụ kết thúc sớm.
+- One command starts dependencies and tests per Compose configuration.
+- Once the test container exits, Compose stops background services.
+- CI receives `tests`'s exit code without scraping logs.
+- Fits a **single-run finite suite** with few helpers exiting early.
 
-Nhược điểm:
+Cons:
 
-- Dễ abort sớm nếu dependency/helper khác thoát trước.
-- Không thuận tiện nếu muốn giữ API/DB chạy sau một suite để chạy thêm suite khác hoặc debug.
-- Vẫn phải có bước cleanup container/network/volume.
+- Prone to premature abort if another dependency/helper exits first.
+- Inconvenient when you want API/DB left running after a suite to run additional suites or debug.
+- Still requires explicit container/network/volume cleanup afterward.
 
-### Cách B — Dựng stack trước, chạy các tác vụ test riêng
+### Approach B — Bring Up the Stack First, Run Test Tasks Separately
 
 ~~~bash
 docker compose up -d --wait db api
 docker compose --profile ci run --rm tests
-# Thu ngay mã thoát test rồi cleanup.
+# Immediately capture test exit code, then clean up.
 docker compose down
 ~~~
 
-Ưu điểm:
+Pros:
 
-- Phù hợp nhiều nhóm test chạy tuần tự, migration/seed riêng.
-- Service dependency vẫn chạy sau mỗi lần `run --rm tests`, tiện chẩn đoán hoặc test thêm.
-- Có thể lấy exit code riêng từng test command và tổng hợp bằng script CI.
+- Fits multiple sequential test groups and separate migrations/seeds.
+- Dependencies remain running after each `run --rm tests`, handy for diagnostics or further checks.
+- Can capture separate exit codes per test command and aggregate in the CI script.
 
-Nhược điểm:
+Cons:
 
-- Script phải tự quản lý **startup, wait, test result, logs và cleanup**.
-- Nếu quên cleanup, container nền tiếp tục chạy.
-- Không được đọc mã của `up -d --wait` như mã kết quả test.
+- Script must manage **startup, waiting, test results, logs, and cleanup** itself.
+- Forgetting cleanup leaves background containers running.
+- Must not read `up -d --wait`'s exit code as the test result.
 
-**Khuyến nghị:** chọn mô hình A khi **`tests` là một tác vụ duy nhất được thiết kế làm dấu mốc kết thúc**. Chọn mô hình B khi cần **nhiều suite, nhiều tác vụ khởi tạo**, hoặc muốn giữ dependency chạy để điều tra sau test.
+**Recommendation:** choose Approach A when **`tests` is a single task designed as the termination milestone**. Choose Approach B when you need **multiple suites, separate setup tasks**, or want dependencies left running for post-test investigation.
 
-## 17. Những lỗi thường gặp khi kết hợp hai cờ
+## 17. Common Pitfalls When Combining Both Flags
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách kiểm tra và sửa |
+| Symptom | Likely cause | How to verify and fix |
 | --- | --- | --- |
-| CI treo dù test đã in PASS | Dùng `up` thường, không abort; API/DB vẫn chạy | `--exit-code-from tests` hoặc tách `run --rm tests` rồi cleanup. |
-| Lệnh từ chối `-d --exit-code-from` | Detached mode không phù hợp abort/exit-code | Chạy foreground, không `-d`. |
-| Lệnh từ chối `--wait --exit-code-from` | `--wait` hướng đến running/healthy, không phải đợi test exit | Tách startup wait và test, hoặc dùng foreground `--exit-code-from`. |
-| `--abort-on-container-failure` không dừng khi tests PASS | Chỉ abort khi có exit khác 0 | Dùng `--abort-on-container-exit`/`--exit-code-from tests` nếu muốn dừng cả khi PASS. |
-| Container `migrate` exit 0 và test chưa xong đã bị stop | “Bất kỳ container thoát” được kích hoạt | Tách migration khỏi lần up abort hoặc tổng hợp tác vụ. |
-| Pipeline PASS dù log tests có failure | Test script trả 0 hoặc shell nuốt mã lỗi | Sửa script, kiểm tra exit 0/1 thực, không `|| true`. |
-| Pipeline PASS dù `up` FAIL | Mã `up` bị ghi đè bởi `down` hoặc `tee` | Lưu test exit code ngay, trả lại cho CI. |
-| `tests` không xuất hiện khi `up` | Quên `--profile ci` hoặc sai tên service | Xem `config --services`, profile và tên service. |
-| `tests` exit khác 0 do API chưa sẵn sàng | Chỉ đợi container running, không đợi API readiness | Healthcheck + depends_on, timeout/retry ở test. |
-| DB healthy nhưng test vẫn FAIL | Assertions về behavior/credential/schema khác healthcheck | Đọc log tests, không sửa database tùy tiện. |
-| API bị crash trước tests, mã kết quả khó hiểu | Abort do container không phải test thoát trước | Xem `ps -a`, API/DB logs; coi setup failure là lỗi. |
-| CI chạy được một lần, lần sau DB có dữ liệu cũ | Named volume giữ data sau `down` | Dùng project riêng, fixture/reset có kiểm soát; không xóa volume dùng chung. |
-| Nhiều CI jobs gây xung đột | Dùng cùng project name/port/volume | Dùng tên project duy nhất, hạn chế publish host port. |
-| Test gọi `localhost:8000` và không kết nối được | Localhost của tests container, không phải API | Dùng `http://api:8000` trên network chung. |
-| CI job không kết thúc khi tests deadlock | Abort chỉ kích hoạt khi container thoát | Đặt test/job timeout; xử lý cancel/cleanup. |
-| Container dừng nhưng tài nguyên vẫn còn | Abort dừng, không đồng nghĩa `down` | Thu log rồi `down` theo project scope. |
-| Sau `down --volumes` mất dữ liệu dev | Cleanup xóa named volume không đúng phạm vi | Dùng `down` mặc định; xóa volume chỉ ở project tạm được xác minh. |
+| CI hangs even though tests printed PASS | Plain `up` without abort; API/DB stay running | Use `--exit-code-from tests` or split `run --rm tests` then clean up. |
+| CLI rejects `-d --exit-code-from` | Detached mode conflicts with abort/exit-code | Run in foreground without `-d`. |
+| CLI rejects `--wait --exit-code-from` | `--wait` targets running/healthy, not waiting for test exit | Split startup wait and tests, or use foreground `--exit-code-from`. |
+| `--abort-on-container-failure` does not stop on test PASS | Aborts only on non-zero exit | Use `--abort-on-container-exit`/`--exit-code-from tests` to stop on PASS too. |
+| `migrate` exits 0 and stops tests early | "Any container exits" triggered | Separate migration from the aborting `up` or combine tasks. |
+| Pipeline PASSES despite failure in test logs | Test script returned 0 or shell swallowed error | Fix script, verify real 0/1 exit, remove `\|\| true`. |
+| Pipeline PASSES despite `up` FAIL | `up` exit code overwritten by `down` or `tee` | Save test exit code immediately and return it to CI. |
+| `tests` missing during `up` | Forgot `--profile ci` or wrong service name | Check `config --services`, profiles, and service names. |
+| `tests` exits non-zero because API is unready | Waited only for running, not API readiness | Healthchecks + `depends_on`, client timeouts/retries. |
+| DB healthy yet tests still FAIL | Behavior/credential/schema assertions differ from healthcheck | Read test logs; never patch the database ad hoc. |
+| API crashes before tests; confusing exit code | Non-test container exited first causing abort | Check `ps -a`, API/DB logs; treat setup failure as failure. |
+| CI passes once; next run sees stale DB data | Named volume persists after `down` | Unique projects, controlled fixtures/resets; never wipe shared volumes. |
+| Multiple CI jobs collide | Shared project name/port/volume | Unique project names, avoid publishing host ports. |
+| Tests call `localhost:8000` and fail to connect | `localhost` is the `tests` container, not API | Use `http://api:8000` on the shared network. |
+| CI job hangs when tests deadlock | Abort triggers only when a container exits | Set test/job timeouts; handle cancel/cleanup. |
+| Containers stop yet resources remain | Abort stops containers; does not perform `down` | Collect logs then `down` by project scope. |
+| `down --volumes` wipes dev data | Cleanup deleted named volumes out of scope | Use plain `down` by default; delete volumes only in verified ephemeral projects. |
 
-### Chuỗi kiểm tra nhanh
+### Quick Check Sequence
 
 ~~~bash
 docker compose --profile ci config -q
@@ -978,61 +978,61 @@ docker compose --profile ci logs --tail=100 db
 docker compose --profile ci down
 ~~~
 
-Nếu dùng `-p` hoặc `-f` trong lệnh `up`, hãy **thêm đúng các tham số đó** vào toàn bộ lệnh kiểm tra. Không lấy log dự án khác làm bằng chứng cho CI run hiện tại.
+If `-p` or `-f` was passed to `up`, **pass those exact flags** to every inspection command. Never cite logs from another project as evidence for the current CI run.
 
-## 18. Các tình huống quyết định cờ nào nên dùng
+## 18. Decision Guide: Which Flags Fit Which Scenario?
 
-| Mục tiêu | Cách tiếp cận | Tại sao? |
+| Goal | Approach | Why? |
 | --- | --- | --- |
-| Chạy một suite test hữu hạn, dừng stack khi test xong, trả đúng exit | `up --exit-code-from tests` | Cờ này đã bật abort-on-container-exit. |
-| Muốn nhấn rõ cả quy tắc dừng và nguồn mã kết quả | `up --abort-on-container-exit --exit-code-from tests` | Tương đương về chủ đích, dễ review. |
-| Chỉ cần “dừng khi bất kỳ job nào kết thúc”, không có service kết quả riêng | `up --abort-on-container-exit` | Vòng đời hữu hạn, nhưng cần chính sách đánh giá kết quả riêng. |
-| Muốn dừng chỉ khi service nào đó lỗi | `up --abort-on-container-failure` | Khác mục đích; thành công không tự kết thúc nếu còn service dài hạn. |
-| Dựng environment để manual test | `up -d --wait` | Không lấy một mã test exit ngay. |
-| Chạy nhiều suite và giữ DB/API | `up -d --wait` rồi `run --rm tests` | Thu exit code từng suite, cleanup sau cùng. |
-| Có migration one-shot trước test | Chạy migration riêng, kiểm tra exit, rồi test | Tránh migration thoát 0 kích hoạt abort quá sớm. |
-| Test cần thời gian dài nhưng có thể treo | Thêm test timeout + CI job timeout | Abort không tự tạo deadline. |
+| Run one finite test suite, stop stack when done, return exact exit | `up --exit-code-from tests` | This flag already enables abort-on-container-exit. |
+| Explicitly show both stop rule and result source | `up --abort-on-container-exit --exit-code-from tests` | Equivalent in intent, easy to review. |
+| Only "stop when any job finishes," no dedicated result service | `up --abort-on-container-exit` | Bounded lifecycle, though needs a separate result evaluation policy. |
+| Stop only if some service errors | `up --abort-on-container-failure` | Different goal; success does not stop long-running services. |
+| Bring up environment for manual testing | `up -d --wait` | Does not immediately return a single test exit code. |
+| Run multiple suites and keep DB/API up | `up -d --wait` then `run --rm tests` | Collect per-suite exit codes, clean up last. |
+| Have a one-shot migration before tests | Run migration separately, check exit, then test | Prevents migration exit 0 from triggering premature abort. |
+| Tests may take a while or hang | Add test timeout + CI job timeout | Abort alone imposes no deadline. |
 
-Không có lựa chọn duy nhất đúng cho mọi CI. Điều quan trọng là **biết chính xác container nào được phép kết thúc trước, hành vi dừng nào mong muốn và exit code của ai là hợp đồng với pipeline**.
+No single choice fits every CI pipeline. What matters is **knowing exactly which container may exit first, what stop behavior you want, and whose exit code forms the pipeline contract**.
 
-## 19. Bài tập thực hành
+## 19. Practice Exercises
 
-**Bài 1 — Phân vai hai cờ.** Giải thích sự khác nhau giữa `--abort-on-container-exit` và `--exit-code-from tests`. Cờ nào quyết định thời điểm dừng container, cờ nào chọn kết quả test trả về CI? Vì sao lệnh chỉ có `--exit-code-from tests` vẫn có thể dừng stack?
+**Exercise 1 — Separating flag roles.** Explain the difference between `--abort-on-container-exit` and `--exit-code-from tests`. Which decides when containers stop, and which picks the test result returned to CI? Why does `--exit-code-from tests` alone still stop the stack?
 
-**Bài 2 — Dựng lab.** Tạo `compose.yaml`, `api/server.py`, `tests/smoke.py` và file secret. Chạy `docker compose --profile ci config -q`, sau đó `up --exit-code-from tests`. Quan sát các service và mã thoát sau test.
+**Exercise 2 — Building the lab.** Create `compose.yaml`, `api/server.py`, `tests/smoke.py`, and the secret file. Run `docker compose --profile ci config -q`, then `up --exit-code-from tests`. Observe the services and exit code after tests.
 
-**Bài 3 — Test thành công.** Với `EXPECTED_API_NAME=ci-api`, dự đoán exit code `tests` và exit code lệnh Compose. Vì sao PostgreSQL/API bị dừng dù test không thất bại?
+**Exercise 3 — Passing test.** With `EXPECTED_API_NAME=ci-api`, predict `tests`'s exit code and the Compose command's exit code. Why are PostgreSQL/API stopped even though tests passed?
 
-**Bài 4 — Test thất bại.** Dùng `EXPECTED_API_NAME=wrong-api` để khiến assertion fail. So log test, mã thoát `tests` và mã thoát Compose. Vì sao healthcheck DB/API vẫn có thể healthy?
+**Exercise 4 — Failing test.** Use `EXPECTED_API_NAME=wrong-api` to force an assertion failure. Compare test logs, `tests`'s exit code, and Compose's exit code. Why do DB/API healthchecks still report healthy?
 
-**Bài 5 — So lệnh ngắn và dài.** Chạy hai cách `up --exit-code-from tests` và `up --abort-on-container-exit --exit-code-from tests` trên lab được reset trạng thái phù hợp. Có điểm gì khác về mục đích và kết quả mong đợi?
+**Exercise 5 — Comparing short and long forms.** Run both `up --exit-code-from tests` and `up --abort-on-container-exit --exit-code-from tests` on a properly reset lab. What differs in intent and expected outcome?
 
-**Bài 6 — Cờ abort-on-container-failure.** Thay bằng `up --abort-on-container-failure` khi tests PASS. Vì sao container API/DB vẫn còn chạy và lệnh foreground có thể chưa kết thúc? Bạn nên dùng cờ nào nếu muốn dừng ngay cả khi PASS?
+**Exercise 6 — `--abort-on-container-failure`.** Switch to `up --abort-on-container-failure` when tests PASS. Why do API/DB containers stay running and why may the foreground command not exit? Which flag should you use to stop even on PASS?
 
-**Bài 7 — Quên profile.** Bỏ `--profile ci` và chạy `docker compose up`. Vì sao service `tests` có thể không được khởi động? Cách kiểm tra bằng `docker compose config --services` là gì?
+**Exercise 7 — Forgetting the profile.** Omit `--profile ci` and run `docker compose up`. Why might `tests` fail to start? How do you verify with `docker compose config --services`?
 
-**Bài 8 — Test trả sai mã.** Sửa một script test giả định để in `FAILED` nhưng `exit 0`. Pipeline sẽ quan sát gì khi dùng `--exit-code-from`? Viết lại sao cho assertion lỗi làm container exit khác 0.
+**Exercise 8 — Wrong exit code from test.** Modify a hypothetical test script to print `FAILED` yet `exit 0`. What does the pipeline observe under `--exit-code-from`? Rewrite it so failed assertions make the container exit non-zero.
 
-**Bài 9 — Helper kết thúc sớm.** Thêm một service `prepare` chạy `echo prepared` rồi thoát 0 vào một phiên `up --abort-on-container-exit`. Trình bày nguy cơ abort trước khi test kết thúc và thiết kế lại bằng bước CI tách biệt.
+**Exercise 9 — Helper exits early.** Add a `prepare` service running `echo prepared` then exiting 0 into an `up --abort-on-container-exit` session. Describe the risk of aborting before tests finish and redesign using a separate CI step.
 
-**Bài 10 — Dependency crash.** Giả sử API crash trong lúc test đang chạy. Hãy giải thích điều gì kích hoạt abort, bằng chứng nào cần xem trong `ps -a`/logs và vì sao không thể coi một mã exit của tests chưa hoàn thành là kết luận đầy đủ.
+**Exercise 10 — Dependency crash.** Suppose the API crashes mid-test. Explain what triggers abort, which evidence to inspect in `ps -a`/logs, and why an incomplete test's exit code cannot be treated as a full conclusion.
 
-**Bài 11 — Detached mode.** Vì sao `up -d --exit-code-from tests` không phù hợp? Thiết kế hai bước `up -d --wait db api` và `run --rm tests` nếu muốn nhiều suite.
+**Exercise 11 — Detached mode.** Why is `up -d --exit-code-from tests` inappropriate? Design the two-step `up -d --wait db api` and `run --rm tests` flow for running multiple suites.
 
-**Bài 12 — Cleanup giữ mã lỗi.** Viết shell script lưu mã trả về của `up --exit-code-from tests`, hiển thị `ps -a`, chạy `down` và kết thúc với mã test ban đầu khi test FAIL. Điều gì sai nếu trả mã cuối của `down`?
+**Exercise 12 — Preserving error codes during cleanup.** Write a shell script that saves `up --exit-code-from tests`'s return code, displays `ps -a`, runs `down`, and exits with the original test code when tests FAIL. What goes wrong if it returns `down`'s final exit code?
 
-**Bài 13 — Project isolation.** Hai CI jobs chạy cùng repository/Compose project name. Nêu nguy cơ đụng network, container và named volume; đề xuất dùng `-p` riêng và không publish host port khi không cần.
+**Exercise 13 — Project isolation.** Two CI jobs share a repository/Compose project name. List risks to networks, containers, and named volumes; propose using unique `-p` names and avoiding unnecessary host port publishing.
 
-**Bài 14 — Named volume.** Sau `up --exit-code-from tests`, DB volume có còn không? Sau `down` thì sao? Phân biệt `down` với `down --volumes` và nêu điều kiện mới được xóa volume của CI job.
+**Exercise 14 — Named volumes.** After `up --exit-code-from tests`, does the DB volume still exist? What about after `down`? Distinguish `down` from `down --volumes` and state when deleting a CI job's volume is permissible.
 
-**Bài 15 — Timeout.** Test bị deadlock nhưng API/DB vẫn healthy. Vì sao `--abort-on-container-exit` không tự cứu CI khỏi treo? Thiết kế timeout cho request, suite và job, cùng cleanup có kiểm soát.
+**Exercise 15 — Timeouts.** Tests deadlock while API/DB stay healthy. Why doesn't `--abort-on-container-exit` save CI from hanging? Design request, suite, and job timeouts alongside controlled cleanup.
 
-**Bài 16 — Bảo mật trong CI.** Database password đến từ file secret, trong khi `EXPECTED_API_NAME` là biến không nhạy cảm. Nêu nguồn dữ liệu nào không được log, vì sao không đưa password vào argument/Compose YAML và cách cấp quyền file secret cho runner.
+**Exercise 16 — CI security.** The database password comes from a secret file, whereas `EXPECTED_API_NAME` is non-sensitive. List which data must never be logged, why passwords must not go into CLI arguments or Compose YAML, and how secret files should be permissioned for the runner.
 
-**Bài 17 — Viết checklist cho pipeline.** Ghi thứ tự: cấp source/secrets, preflight, chọn project/profile, chạy `up --exit-code-from tests`, giữ exit code, thu log/artifacts an toàn, `down` và trả lại mã kết quả. Nếu có migration và nhiều test suites, bạn sẽ chuyển sang chiến lược nào?
+**Exercise 17 — Writing a pipeline checklist.** Order: provisioning source/secrets, preflight, selecting project/profile, running `up --exit-code-from tests`, preserving exit code, safely collecting logs/artifacts, `down`, and returning the result code. If migrations and multiple suites are added, which strategy would you switch to?
 
-**Tiêu chí đạt:** bạn dùng đúng **`--abort-on-container-exit` để dừng các service khi có container thoát** và **`--exit-code-from tests` để chọn mã kết quả của service tests**; biết cờ thứ hai ngầm bật cờ thứ nhất; phân biệt với `-d`, `--wait` và `--abort-on-container-failure`; thiết kế một service test one-shot, healthchecks/depends_on hợp lý, tránh helper thoát sớm, giữ exit code qua cleanup và dọn tài nguyên CI đúng phạm vi.
+**Passing criteria:** you correctly apply **`--abort-on-container-exit` to stop services when a container exits** and **`--exit-code-from tests` to select the `tests` service's result code**; know the second implies the first; distinguish them from `-d`, `--wait`, and `--abort-on-container-failure`; design a one-shot test service with sensible healthchecks/`depends_on`, avoid early-exiting helpers, preserve exit codes across cleanup, and clean up CI resources within scope.
 
-## Ghi nhớ
+## Takeaways
 
-**Để kiểm thử tích hợp bằng Compose trong CI, hãy thiết kế một service `tests` có điểm kết thúc và exit code đáng tin cậy.** Dùng `docker compose --profile ci up --exit-code-from tests` khi muốn Compose **khởi động dependency, chờ test hoàn tất, dừng stack và trả về mã thoát của tests**; thêm `--abort-on-container-exit` nếu muốn nêu rõ cơ chế, vì `--exit-code-from` đã ngầm bật nó. Đừng nhầm test PASS với container healthy, đừng dùng `-d`/`--wait` để thay mã kết quả kiểm thử, và đừng để migration/helper one-shot thoát sớm kích hoạt abort. Sau khi có kết quả, **lưu mã thoát trước cleanup**, thu log/artifact an toàn, dùng project riêng cho CI và chỉ xóa named volume khi chắc chắn đó là tài nguyên tạm không chứa dữ liệu cần giữ.
+**For Compose integration testing in CI, design a `tests` service with a reliable termination point and exit code.** Use `docker compose --profile ci up --exit-code-from tests` when you want Compose to **start dependencies, wait for tests to complete, stop the stack, and return `tests`'s exit code**; add `--abort-on-container-exit` if you want the stopping mechanism stated explicitly, since `--exit-code-from` implies it. Never equate test PASS with healthy containers, never use `-d`/`--wait` in place of a test exit code, and never let early-exiting migration/helper containers trigger premature aborts. Once done, **save the exit code before cleanup**, safely collect logs/artifacts, use a CI-unique project, and delete named volumes only when certain they are temporary resources with no data to preserve.

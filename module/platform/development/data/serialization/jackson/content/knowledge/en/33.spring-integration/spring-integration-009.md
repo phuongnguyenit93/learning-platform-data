@@ -1,14 +1,14 @@
-# Kiểm soát entity ORM và quan hệ tải chậm ở biên JSON
+# Controlling ORM Entities and Lazy-Loaded Relations at the JSON Boundary
 
-Trong ứng dụng Spring dùng JPA/Hibernate, entity là mô hình lưu trữ và quản lý vòng đời dữ liệu. JSON response lại là hợp đồng giao tiếp với client. Hai mô hình này có mục đích khác nhau. Nếu controller trả trực tiếp entity, Jackson có thể truy cập getter của quan hệ lazy, khiến Hibernate chạy thêm SQL trong lúc serialize, phát sinh N+1 query, lỗi LazyInitializationException hoặc vô tình công khai dữ liệu nội bộ.
+In Spring applications using JPA/Hibernate, entities model persistence and data lifecycle management, whereas JSON responses define the communication contract with clients. These two models serve different purposes. If a controller returns an entity directly, Jackson may invoke getters on lazy relations, causing Hibernate to issue extra SQL during serialization, triggering N+1 queries, throwing `LazyInitializationException`, or accidentally exposing internal data.
 
-Cách kiểm soát đáng tin cậy là thiết kế DTO cho request/response, xác định dữ liệu cần tải ở repository/service, ánh xạ entity sang DTO trong một transaction có chủ đích rồi để Jackson serialize DTO. DTO không tự làm cho truy vấn hiệu quả; mapper vẫn có thể kích hoạt lazy loading nếu đọc quan hệ chưa được fetch. Vì vậy cần phối hợp ba phần: **fetch plan**, **ranh giới transaction** và **hợp đồng JSON**.
+The reliable way to control this boundary is to design DTOs for requests and responses, decide which data to load in the repository/service, map entities to DTOs inside an intentional transaction, and let Jackson serialize the DTO. DTOs alone do not automatically make queries efficient; a mapper can still trigger lazy loading if it reads unfetched relations. Therefore, three parts must be coordinated: **fetch plan**, **transaction boundary**, and **JSON contract**.
 
-Bài học này giải thích cách Jackson tương tác với entity ORM và lazy relationship trong Spring, các lựa chọn fetch dữ liệu, cách tránh N+1 và vòng tham chiếu, vai trò của Hibernate Jackson module, cùng cách kiểm thử cả JSON lẫn hành vi truy vấn.
+This lesson explains how Jackson interacts with ORM entities and lazy relationships in Spring, data-fetching options, how to avoid N+1 queries and circular references, the role of the Hibernate Jackson module, and how to test both JSON output and query behavior.
 
-## 1. Entity ORM và JSON response giải quyết hai bài toán khác nhau
+## 1. ORM Entities and JSON Responses Solve Different Problems
 
-Entity JPA thường mô tả dữ liệu được quản lý bởi persistence context:
+JPA entities typically represent data managed by a persistence context:
 
 ```java
 @Entity
@@ -31,16 +31,16 @@ public class Customer {
 }
 ```
 
-Entity có thể chứa:
+An entity may contain:
 
-- Quan hệ tới entity khác.
-- Collection được Hibernate quản lý.
-- Proxy đại diện cho association chưa tải.
-- Field phục vụ persistence, audit hoặc optimistic locking.
-- Getter có thể truy cập database thông qua persistence context.
-- Dữ liệu nội bộ không dành cho client.
+- Relationships to other entities.
+- Collections managed by Hibernate.
+- Proxies representing unfetched associations.
+- Fields for persistence, auditing, or optimistic locking.
+- Getters that can hit the database via the persistence context.
+- Internal data not intended for clients.
 
-JSON response cần một cấu trúc rõ ràng, ổn định và chỉ chứa dữ liệu mà endpoint công bố. Ví dụ:
+A JSON response needs a clear, stable structure containing only what the endpoint exposes. For example:
 
 ```json
 {
@@ -51,15 +51,15 @@ JSON response cần một cấu trúc rõ ràng, ổn định và chỉ chứa d
 }
 ```
 
-Response này không cần serialize toàn bộ orders, password hash, trạng thái Hibernate hay các quan hệ ngược.
+This response does not need to serialize all orders, password hashes, Hibernate state, or inverse relationships.
 
-Nếu trả entity trực tiếp, hình dạng JSON có thể bị ảnh hưởng bởi thay đổi trong entity, getter, mapping ORM hoặc cấu hình Jackson. Thêm một quan hệ JPA có thể làm response thay đổi dù hợp đồng API không có ý định thay đổi.
+Returning entities directly allows changes in entity fields, getters, ORM mappings, or Jackson configuration to alter the JSON shape. Adding a JPA relationship can unexpectedly change responses even when no API contract change was intended.
 
-## 2. Điều gì xảy ra khi Jackson serialize một entity có quan hệ lazy?
+## 2. What Happens When Jackson Serializes an Entity with Lazy Relations?
 
-Jackson Databind thường đọc property thông qua accessor/getter hoặc field visibility đã cấu hình. Với entity Hibernate, getter của một association lazy có thể trả về proxy hoặc persistent collection.
+Jackson Databind typically reads properties via accessors/getters or configured field visibility. On a Hibernate entity, the getter of a lazy association can return a proxy or a persistent collection.
 
-Ví dụ:
+Example:
 
 ```java
 Customer customer = customerRepository.findById(id)
@@ -68,7 +68,7 @@ Customer customer = customerRepository.findById(id)
 return customer;
 ```
 
-Controller trả entity:
+Controller returning the entity:
 
 ```java
 @GetMapping("/customers/{id}")
@@ -77,45 +77,45 @@ public Customer getCustomer(@PathVariable Long id) {
 }
 ```
 
-Khi Spring MVC ghi response, Jackson bắt đầu đọc các property. Nếu serializer truy cập customer.getOrders(), Hibernate có thể cần chạy SQL để tải collection.
+When Spring MVC writes the response, Jackson begins reading properties. If the serializer accesses `customer.getOrders()`, Hibernate may need to run SQL to load the collection.
 
-Luồng có thể xảy ra:
+Possible execution flow:
 
 ```text
-Controller trả Customer entity
+Controller returns Customer entity
           │
           ▼
-Spring MVC chọn HttpMessageConverter
+Spring MVC selects HttpMessageConverter
           │
           ▼
-Jackson đọc getter / property
+Jackson reads getters / properties
           │
           ▼
 customer.getOrders()
           │
           ▼
-Hibernate kiểm tra persistent collection
+Hibernate checks persistent collection
           │
-          ├── Đã khởi tạo: dùng dữ liệu trong bộ nhớ
+          ├── Initialized: uses in-memory data
           │
-          └── Chưa khởi tạo: cần truy vấn database
+          └── Uninitialized: must query database
                          │
                          ▼
                   SELECT orders ...
           │
           ▼
-Jackson tiếp tục serialize từng Order
+Jackson continues serializing each Order
 ```
 
-Việc serialize lúc này không còn là chuyển object có sẵn thành JSON đơn thuần. Nó có thể kéo theo truy cập database, phụ thuộc trạng thái session và làm thay đổi latency của endpoint.
+At that point, serialization is no longer a pure in-memory object-to-JSON conversion. It can trigger database queries, depend on session state, and alter endpoint latency.
 
-Nếu session đã đóng, truy cập proxy chưa khởi tạo có thể ném LazyInitializationException. Nếu session vẫn mở, query có thể chạy âm thầm trong lúc response được ghi.
+If the session is already closed, accessing an uninitialized proxy can throw `LazyInitializationException`. If the session remains open, queries can fire silently while the response is being written.
 
-## 3. Lazy loading không phải lỗi; tải dữ liệu sai thời điểm mới là vấn đề
+## 3. Lazy Loading Is Not a Bug; Loading Data at the Wrong Time Is
 
-FetchType.LAZY cho phép ORM trì hoãn việc tải association cho tới khi ứng dụng thực sự cần dữ liệu. Đây là cơ chế hữu ích để tránh luôn tải toàn bộ object graph.
+`FetchType.LAZY` lets the ORM defer loading an association until the application actually needs it. This is a useful mechanism to avoid loading the entire object graph every time.
 
-Ví dụ:
+Example:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -123,30 +123,30 @@ Ví dụ:
 private Customer customer;
 ```
 
-Một Order có thể được tải mà chưa cần toàn bộ Customer. Khi service chỉ cần order.getTotal(), việc tải customer có thể là không cần thiết.
+An `Order` can be loaded without loading the entire `Customer`. When a service only needs `order.getTotal()`, fetching `customer` would be wasteful.
 
-Vấn đề xuất hiện khi một lớp khác vô tình truy cập quan hệ:
+Problems emerge when another layer touches the relationship unintentionally:
 
-- Jackson serialize entity và gọi getter.
-- Logging gọi toString() có chứa association.
-- Debugger mở collection trong lúc session còn hoạt động.
-- Mapper chuyển entity sang DTO nhưng đọc cả quan hệ không cần thiết.
-- Template hoặc JSON view truy cập property trong lúc render.
+- Jackson serializes the entity and invokes getters.
+- Logging calls `toString()` containing associations.
+- A debugger expands collections while the session is open.
+- An entity-to-DTO mapper reads unneeded relationships.
+- Templates or JSON views access properties during rendering.
 
-Do đó, lazy loading nên được kích hoạt trong tầng ứng dụng có chủ đích, nơi có thể nhìn thấy truy vấn và transaction. Không nên để việc serialize response quyết định dữ liệu nào được truy vấn.
+Consequently, lazy loading should be triggered intentionally in the application layer where queries and transactions are visible. Response serialization must never dictate which database queries run.
 
-## 4. N+1 query khi serialize collection
+## 4. N+1 Queries When Serializing Collections
 
-Giả sử endpoint trả danh sách 50 khách hàng. Mỗi khách hàng có quan hệ lazy tới orders.
+Suppose an endpoint returns a list of 50 customers, each with a lazy relationship to orders.
 
-Truy vấn ban đầu:
+Initial query:
 
 ```sql
 SELECT c.id, c.display_name, c.email
 FROM customers c;
 ```
 
-Sau đó Jackson truy cập getOrders() của từng customer. Hibernate có thể phát sinh một truy vấn cho mỗi khách hàng:
+Jackson then calls `getOrders()` for each customer. Hibernate may issue one query per customer:
 
 ```sql
 SELECT o.*
@@ -154,27 +154,27 @@ FROM orders o
 WHERE o.customer_id = ?;
 ```
 
-Tổng số query có thể gần:
+Total query count can approach:
 
 ```text
-1 query lấy customers
-+ 50 query lấy orders
-= 51 query
+1 query fetching customers
++ 50 queries fetching orders
+= 51 queries
 ```
 
-Đây là N+1 query problem. Endpoint có thể chạy tốt với một khách hàng trong local test nhưng chậm đáng kể khi trả danh sách lớn.
+This is the N+1 query problem. The endpoint may appear fast with a single customer in local testing yet degrade severely when returning larger lists.
 
-N+1 không chỉ xảy ra khi Jackson serialize. Mapper entity-to-DTO, vòng lặp trong service hoặc getter được gọi nhiều lần đều có thể kích hoạt nó. Cần nhìn toàn bộ fetch path thay vì chỉ tìm trong controller.
+N+1 does not happen only during Jackson serialization. Entity-to-DTO mappers, service loops, or repeated getter calls can trigger it as well. Inspect the entire fetch path rather than looking only at the controller.
 
-### 4.1. N+1 có thể bị che giấu bởi Open Session in View
+### 4.1. N+1 can be masked by Open Session in View
 
-Nếu persistence context còn mở trong lúc response được ghi, lazy loading có thể thành công nên endpoint không báo lỗi. Điều này khiến vấn đề khó nhận ra: JSON vẫn đúng nhưng số SQL query tăng theo số entity.
+If the persistence context remains open while the response is written, lazy loading succeeds silently so the endpoint throws no error. That makes the problem harder to spot: the JSON is accurate while SQL query counts grow linearly with entity count.
 
-Vì vậy, kiểm thử chỉ xác nhận status 200 và JSON body là chưa đủ. Với endpoint có quan hệ lazy, cần kiểm tra số truy vấn hoặc SQL thực tế trên tập dữ liệu nhiều bản ghi.
+Therefore, tests verifying only status 200 and JSON body are insufficient. For endpoints with lazy relationships, assert query counts or inspect executed SQL over multi-record datasets.
 
-## 5. Dùng DTO làm ranh giới JSON
+## 5. Using DTOs as the JSON Boundary
 
-DTO định nghĩa chính xác những gì API cần trả:
+A DTO defines precisely what the API returns:
 
 ```java
 public record CustomerResponse(
@@ -198,15 +198,15 @@ public CustomerResponse toResponse(Customer customer) {
 }
 ```
 
-DTO giúp kiểm soát JSON shape, nhưng ví dụ trên vẫn truy cập getOrders(). Nếu collection chưa được fetch, mapping có thể kích hoạt lazy query. Với danh sách nhiều customer, mapper này vẫn có thể gây N+1.
+DTOs control the JSON shape, yet the example above still calls `getOrders()`. If the collection was not fetched, mapping can trigger a lazy query. Across a list of many customers, this mapper can still cause N+1.
 
-**DTO tách hợp đồng JSON khỏi entity, còn fetch plan quyết định truy vấn cần thiết.** Hai việc này phải được thiết kế cùng nhau.
+**DTOs separate the JSON contract from the entity, while the fetch plan determines the required queries.** Both must be designed together.
 
-Nếu endpoint chỉ cần số lượng order, có thể lấy count bằng query riêng hoặc projection thay vì tải toàn bộ collection chỉ để gọi size().
+If an endpoint needs only the order count, retrieve the count via a dedicated query or projection instead of loading the entire collection just to call `size()`.
 
-## 6. Map entity sang DTO trong transaction có chủ đích
+## 6. Mapping Entities to DTOs Inside an Intentional Transaction
 
-Một mẫu thường dùng trong Spring:
+A common Spring pattern:
 
 ```java
 @Service
@@ -226,7 +226,7 @@ public class CustomerService {
 }
 ```
 
-Controller chỉ trả DTO:
+Controller returns only the DTO:
 
 ```java
 @RestController
@@ -234,26 +234,26 @@ Controller chỉ trả DTO:
 @RequestMapping("/customers")
 public class CustomerController {
 
-    private final CustomerService customerService;
+    private final CustomerService service;
 
     @GetMapping("/{id}")
     public CustomerResponse getCustomer(@PathVariable Long id) {
-        return customerService.getCustomer(id);
+        return service.getCustomer(id);
     }
 }
 ```
 
-Mapping xảy ra trong transaction service. Sau khi service trả DTO, transaction kết thúc; Jackson serialize DTO không cần mở lazy association của entity.
+Mapping occurs inside the service transaction. Once the service returns the DTO, the transaction ends; Jackson serializes the DTO without touching lazy entity associations.
 
-Tuy nhiên, điều này chỉ an toàn nếu mapper đã truy cập đúng những dữ liệu được fetch. Nếu mapper cần customer.getOrders() mà repository không fetch orders, lazy query vẫn xảy ra trong transaction. Transaction giúp truy cập còn hợp lệ, nhưng không tự ngăn N+1.
+However, this is safe only when the mapper accesses data that was actually fetched. If the mapper needs `customer.getOrders()` while the repository did not fetch orders, lazy queries still fire inside the transaction. Transactions keep lazy access valid, yet they do not prevent N+1 queries.
 
-Hãy xác định rõ response cần dữ liệu gì rồi xây fetch plan tương ứng.
+Define exactly what data the response needs and build the matching fetch plan.
 
-## 7. Chọn fetch plan bằng EntityGraph
+## 7. Specifying Fetch Plans with EntityGraph
 
-Spring Data JPA hỗ trợ @EntityGraph để khai báo association cần tải cho một repository method.
+Spring Data JPA supports `@EntityGraph` to declare which associations to fetch for a repository method.
 
-Ví dụ:
+Example:
 
 ```java
 public interface CustomerRepository
@@ -277,9 +277,9 @@ public CustomerResponse getCustomer(Long id) {
 }
 ```
 
-EntityGraph làm rõ nhu cầu fetch tại query boundary. Cách Hibernate triển khai cụ thể phụ thuộc mapping, provider và query. Hãy xem SQL thực tế để biết association được tải bằng join hay truy vấn bổ sung.
+`EntityGraph` makes fetch needs explicit at the query boundary. How Hibernate executes it depends on mappings, providers, and queries. Inspect the generated SQL to see whether associations are fetched via joins or secondary queries.
 
-Có thể dùng named entity graph nếu fetch plan được chia sẻ:
+You can use named entity graphs when fetch plans are shared:
 
 ```java
 @NamedEntityGraph(
@@ -292,13 +292,13 @@ public class Customer {
 }
 ```
 
-và tham chiếu graph trong repository theo cấu hình phù hợp.
+and reference the graph in repositories as configured.
 
-Không nên đưa mọi quan hệ vào một entity graph mặc định. Mỗi endpoint nên tải đúng phần dữ liệu cần dùng; graph quá rộng có thể tạo join lớn, dữ liệu trùng lặp hoặc tăng bộ nhớ.
+Avoid putting every relationship into a default entity graph. Each endpoint should load only what it needs; overly broad graphs cause wide joins, duplicate rows, and higher memory usage.
 
-## 8. Dùng JOIN FETCH khi cần kiểm soát query
+## 8. Using JOIN FETCH When Query Control Is Needed
 
-JPQL JOIN FETCH có thể tải association cùng entity gốc:
+JPQL `JOIN FETCH` loads associations alongside the root entity:
 
 ```java
 @Query("""
@@ -310,37 +310,37 @@ JPQL JOIN FETCH có thể tải association cùng entity gốc:
 Optional<Customer> findWithOrders(@Param("id") Long id);
 ```
 
-Khi cần một customer cùng orders, fetch join có thể tránh truy vấn bổ sung lúc mapper đọc collection.
+When you need one customer along with its orders, a fetch join avoids extra queries when the mapper reads the collection.
 
-Cần lưu ý:
+Keep in mind:
 
-- left join fetch giữ entity gốc ngay cả khi collection không có phần tử.
-- distinct có thể cần để loại duplicate root entity trong kết quả object.
-- Join collection có thể nhân số hàng SQL theo số phần tử.
-- Fetch nhiều collection đồng thời có thể tạo Cartesian product hoặc gặp giới hạn như multiple bag fetch tùy mapping/provider.
-- Fetch join collection kết hợp pagination có thể không hoạt động như mong đợi hoặc khiến Hibernate phải xử lý phân trang trong bộ nhớ tùy phiên bản/cấu hình.
+- `left join fetch` retains the root entity even when the collection is empty.
+- `distinct` may be needed to deduplicate root entities in object results.
+- Joining collections multiplies SQL rows by the number of elements.
+- Fetch-joining multiple collections simultaneously can create a Cartesian product or hit limits such as multiple-bag fetch errors depending on mappings/providers.
+- Fetch-joining collections together with pagination may behave unexpectedly or force Hibernate to paginate in memory depending on version/configuration.
 
-Hãy dùng fetch join theo nhu cầu cụ thể và kiểm tra SQL, số hàng và kế hoạch thực thi.
+Use fetch joins intentionally and verify the SQL, row counts, and execution plans.
 
-## 9. Cẩn thận khi phân trang với collection lazy
+## 9. Be Careful When Paginating with Lazy Collections
 
-Một endpoint thường cần danh sách khách hàng có phân trang:
+Endpoints frequently return paginated customer lists:
 
 ```java
 Page<Customer> page = customerRepository.findAll(pageable);
 ```
 
-Nếu thêm fetch join cho collection orders vào query phân trang, database có thể phân trang trên các hàng join thay vì trên customer root. Một customer có nhiều order sẽ làm số hàng tăng và kết quả page không còn đúng như mong đợi.
+Adding a fetch join on the `orders` collection to a paginated query can cause the database to paginate across joined rows rather than customer roots. A customer with multiple orders inflates row counts and skews page results.
 
-Các cách xử lý thường gặp:
+Common solutions:
 
-1. Phân trang customer trước, sau đó tải dữ liệu cần thiết cho tập ID của trang.
-2. Dùng batch fetching để giảm số query khi đọc association.
-3. Dùng projection query lấy đúng field cần cho response.
-4. Dùng query riêng để lấy aggregate như order count.
-5. Tránh tải collection lớn nếu endpoint chỉ cần summary.
+1. Paginate customers first, then fetch required data for that page's IDs.
+2. Use batch fetching to reduce query counts when reading associations.
+3. Use projection queries selecting only the fields needed for the response.
+4. Use separate queries for aggregates such as order counts.
+5. Avoid loading large collections when an endpoint needs only summaries.
 
-Ví dụ hai bước:
+Two-step example:
 
 ```java
 Page<Customer> page = customerRepository.findAll(pageable);
@@ -353,11 +353,11 @@ Map<Long, List<OrderSummary>> ordersByCustomer =
     orderRepository.findSummariesByCustomerIds(ids);
 ```
 
-Sau đó mapper kết hợp customer page với dữ liệu order summary đã tải theo batch. Cần giữ thứ tự customer theo page ban đầu khi ghép kết quả.
+The mapper then combines the customer page with the batch-loaded order summaries, preserving the page's original customer ordering when assembling results.
 
-## 10. Projection giúp chỉ truy vấn dữ liệu response cần
+## 10. Projections Query Only the Data Needed by the Response
 
-Nếu endpoint chỉ cần một vài field, không nhất thiết phải tải entity graph.
+If an endpoint needs only a few fields, loading full entity graphs is unnecessary.
 
 Interface projection:
 
@@ -375,7 +375,7 @@ Repository:
 Page<CustomerSummary> findAllProjectedBy(Pageable pageable);
 ```
 
-Hoặc DTO projection bằng JPQL constructor expression:
+Or a DTO projection using a JPQL constructor expression:
 
 ```java
 @Query("""
@@ -393,15 +393,15 @@ Hoặc DTO projection bằng JPQL constructor expression:
 Optional<CustomerResponse> findCustomerResponse(@Param("id") Long id);
 ```
 
-Projection có thể giảm dữ liệu tải và tránh proxy association không cần thiết. Với DTO projection, query trả thẳng response data, không cần entity mapping cho endpoint đọc đơn giản.
+Projections reduce fetched data and avoid unnecessary association proxies. With DTO projections, the query returns response data directly, eliminating entity mapping for simple read endpoints.
 
-Không phải mọi projection đều tự động tối ưu. Nested projection hoặc getter truy cập association vẫn có thể dẫn tới query bổ sung tùy cách Spring Data/Hibernate triển khai. Kiểm tra SQL và chọn projection phẳng khi cần kiểm soát chính xác.
+Not every projection is automatically optimal. Nested projections or getters touching associations can still trigger extra queries depending on how Spring Data/Hibernate implements them. Inspect SQL and prefer flat projections when precise query control is needed.
 
-## 11. Batch fetching là công cụ giảm N+1, không thay thế fetch plan
+## 11. Batch Fetching Reduces N+1, Not the Need for a Fetch Plan
 
-Nếu ứng dụng cần lazy-load cùng một association cho nhiều entity, batch fetching có thể gom nhiều ID vào một số ít query.
+If an application needs to lazy-load the same association for multiple entities, batch fetching groups multiple IDs into fewer queries.
 
-Có thể cấu hình theo association:
+Configure per association:
 
 ```java
 @OneToMany(mappedBy = "customer", fetch = FetchType.LAZY)
@@ -409,21 +409,21 @@ Có thể cấu hình theo association:
 private List<Order> orders;
 ```
 
-Hoặc dùng cấu hình Hibernate phù hợp trong application properties:
+Or via the corresponding Hibernate property in application properties:
 
 ```properties
 spring.jpa.properties.hibernate.default_batch_fetch_size=32
 ```
 
-Khi nhiều collection/proxy được truy cập, Hibernate có thể tải theo nhóm thay vì một query cho từng entity.
+When multiple collections/proxies are accessed, Hibernate can load them in batches instead of one query per entity.
 
-Batch size là tham số cần đo và tùy database/driver. Batch fetching không đảm bảo chỉ còn một query, cũng không có nghĩa mọi association phải được tải. Nó giảm chi phí của một số pattern lazy loading, nhưng DTO/fetch plan vẫn cần rõ ràng.
+Batch size is a tunable parameter depending on database and driver. Batch fetching does not guarantee a single query, nor does it mean every association should be loaded. It mitigates certain lazy-loading patterns, yet DTOs and fetch plans remain necessary.
 
-## 12. Jackson có thể kích hoạt truy vấn qua getter
+## 12. Jackson Can Trigger Queries Through Getters
 
-Một lý do không nên trả entity là việc Jackson truy cập property có thể không hiển nhiên trong code controller.
+One reason not to return entities is that Jackson property access is not obvious from reading controller code.
 
-Ví dụ:
+Example:
 
 ```java
 public class Customer {
@@ -437,15 +437,15 @@ public class Customer {
 }
 ```
 
-Khi Jackson nhìn thấy getter, nó có thể xem orders là property cần serialize. Việc gọi getter có thể khiến Hibernate khởi tạo collection nếu session còn mở.
+Seeing the getter, Jackson treats `orders` as a property to serialize. Calling that getter causes Hibernate to initialize the collection if the session is still open.
 
-Ngay cả khi application code không gọi getOrders(), serializer có thể gọi nó. Vì vậy, không thể kết luận endpoint không chạy SQL bổ sung chỉ bằng cách đọc controller/service.
+Even though application code never calls `getOrders()`, the serializer can call it. Consequently, you cannot prove an endpoint executes no extra SQL merely by reading controller/service code.
 
-DTO giải quyết vấn đề contract. Fetch plan và SQL test giải quyết vấn đề truy vấn.
+DTOs solve the contract issue. Fetch plans and SQL tests solve the query issue.
 
-## 13. Vòng tham chiếu hai chiều có thể gây serialize đệ quy
+## 13. Bidirectional References Can Cause Recursive Serialization
 
-Entity relationship thường có liên kết hai chiều:
+Entity relationships are often bidirectional:
 
 ```java
 @Entity
@@ -463,7 +463,7 @@ public class Order {
 }
 ```
 
-Đường object graph:
+Object graph path:
 
 ```text
 Customer
@@ -474,15 +474,15 @@ Customer
                           ...
 ```
 
-Nếu Jackson serialize toàn bộ getter, nó có thể đi qua vòng lặp và báo lỗi nesting/đệ quy, hoặc lặp dữ liệu rất lớn.
+If Jackson serializes every getter, it traverses the cycle until hitting nesting/recursion limits or duplicating huge amounts of data.
 
-Có một số annotation xử lý vòng tham chiếu:
+Annotations exist to handle reference cycles:
 
-- @JsonManagedReference và @JsonBackReference.
-- @JsonIdentityInfo.
-- @JsonIgnore.
+- `@JsonManagedReference` and `@JsonBackReference`.
+- `@JsonIdentityInfo`.
+- `@JsonIgnore`.
 
-Ví dụ:
+Example:
 
 ```java
 public class Customer {
@@ -498,13 +498,13 @@ public class Order {
 }
 ```
 
-Các annotation này có thể hữu ích trong một số mô hình JSON, nhưng vẫn gắn wire behavior vào entity persistence. Chúng không giải quyết lazy loading, N+1, dữ liệu nhạy cảm hoặc việc entity thay đổi làm response thay đổi.
+These annotations can help in certain JSON models, yet they still couple wire behavior to persistence entities. They do not fix lazy loading, N+1 queries, sensitive field exposure, or API drift when entities evolve.
 
-DTO thường rõ hơn: CustomerResponse có thể chứa danh sách OrderSummary, trong khi OrderSummary không chứa lại toàn bộ customer.
+DTOs are usually clearer: `CustomerResponse` holds a list of `OrderSummary`, while `OrderSummary` does not link back to the entire customer.
 
-## 14. @JsonIgnore không phải chiến lược API tổng thể
+## 14. @JsonIgnore Is Not an Overall API Strategy
 
-Có thể đánh dấu association không serialize:
+You can mark an association to skip serialization:
 
 ```java
 @JsonIgnore
@@ -512,28 +512,28 @@ Có thể đánh dấu association không serialize:
 private List<Order> orders;
 ```
 
-Điều này có thể ngăn Jackson truy cập association trong response. Tuy nhiên:
+This stops Jackson from touching the association in responses. However:
 
-- Property bị ẩn khỏi JSON ở mọi endpoint dùng mapper/annotation đó.
-- Một endpoint khác có thể cần orders nhưng không thể bật lại một cách rõ ràng nếu vẫn trả entity.
-- Annotation Jackson làm entity phụ thuộc thư viện giao tiếp.
-- Field nội bộ khác vẫn có thể bị serialize.
-- Quan hệ khác vẫn có thể lazy-load hoặc tạo vòng tham chiếu.
+- The property is hidden from JSON on every endpoint using that mapper/annotation.
+- Another endpoint needing `orders` cannot cleanly re-enable it while returning the entity.
+- Jackson annotations couple the entity to the serialization library.
+- Other internal fields can still be serialized.
+- Other relations can still lazy-load or form reference cycles.
 
-Dùng @JsonIgnore có thể là biện pháp tương thích trong code cũ hoặc cho một property nội bộ cụ thể, nhưng không thay thế DTO làm ranh giới API.
+`@JsonIgnore` can serve as a compatibility workaround in legacy code or for a specific internal field, yet it does not replace DTOs as the API boundary.
 
-## 15. Hibernate Jackson module làm gì?
+## 15. What Does the Hibernate Jackson Module Do?
 
-Jackson có module tích hợp với Hibernate, thường nằm trong nhóm artifact jackson-datatype-hibernate*. Tùy phiên bản Hibernate, artifact và module class khác nhau. Ví dụ với Hibernate 6 có module tương ứng và lớp Hibernate6Module.
+Jackson provides Hibernate integration modules, usually under `jackson-datatype-hibernate*`. Artifact and module class names vary by Hibernate version—for example, Hibernate 6 pairs with its matching module and `Hibernate6Module`.
 
-Module có thể giúp Jackson hiểu proxy và persistent collection của Hibernate, tránh một số vấn đề khi introspect object ORM. Một số feature cho phép:
+The module helps Jackson understand Hibernate proxies and persistent collections, avoiding certain issues when introspecting ORM objects. Features can:
 
-- Giữ nguyên hoặc xử lý persistent collection theo cách phù hợp.
-- Biểu diễn identifier của proxy chưa tải trong một số cấu hình.
-- Điều khiển việc force lazy loading.
-- Quy định cách xử lý entity không còn tồn tại khi proxy được truy cập.
+- Preserve or handle persistent collections appropriately.
+- Represent identifiers of uninitialized proxies in certain setups.
+- Control whether lazy loading is forced.
+- Define handling when a proxy points to a nonexistent entity.
 
-Ví dụ đăng ký module trong một cấu hình mapper:
+Example registering the module in a mapper configuration:
 
 ```java
 @Bean
@@ -544,78 +544,78 @@ ObjectMapper objectMapper(Jackson2ObjectMapperBuilder builder) {
 }
 ```
 
-Đây chỉ là ví dụ cho stack Hibernate 6 tương thích với module tương ứng. Với Hibernate 5 hoặc Hibernate 7, dùng artifact/module đúng major version. Nếu Spring Boot đã quản lý mapper, hãy tích hợp theo cơ chế cấu hình của ứng dụng để tránh tạo một ObjectMapper thứ hai với behavior khác.
+This example targets a compatible Hibernate 6 stack. For Hibernate 5 or Hibernate 7, use the artifact/module matching that major version. If Spring Boot already manages the mapper, integrate via the application's configuration mechanism to avoid creating a second `ObjectMapper` with conflicting behavior.
 
-Hibernate module là adapter cho các kiểu Hibernate; nó không tự thiết kế JSON contract và không tự ngăn mọi truy vấn ngoài ý muốn.
+The Hibernate module is an adapter for Hibernate types; it neither designs JSON contracts nor prevents unintended queries on its own.
 
-## 16. Tránh bật FORCE_LAZY_LOADING một cách tùy tiện
+## 16. Avoid Enabling FORCE_LAZY_LOADING Arbitrarily
 
-Một feature thường được quan tâm là FORCE_LAZY_LOADING. Khi bật, module có thể yêu cầu khởi tạo proxy/collection lazy trong lúc serialize.
+One frequently noticed feature is `FORCE_LAZY_LOADING`. When enabled, the module can instruct Hibernate to initialize lazy proxies/collections during serialization.
 
-Điều này có vẻ giúp tránh lỗi proxy chưa tải, nhưng có thể làm vấn đề nghiêm trọng hơn:
+While that may seem to avoid uninitialized proxy errors, it can make problems worse:
 
-- Jackson quyết định truy cập database.
-- N+1 query xuất hiện trong quá trình ghi response.
-- Payload có thể lớn ngoài dự kiến.
-- Thời gian response phụ thuộc vào số lượng association.
-- Một quan hệ sâu có thể kéo theo nhiều tầng dữ liệu.
-- Transaction/session boundary trở nên khó đoán.
+- Jackson ends up driving database access.
+- N+1 queries happen while writing the response.
+- Payloads can balloon unexpectedly.
+- Response latency scales with association count.
+- Deep relationships can pull in many layers of data.
+- Transaction/session boundaries become unpredictable.
 
-Nếu endpoint thực sự cần association, hãy fetch nó ở repository/service và ánh xạ sang DTO. Nếu không cần, đừng để serializer force load.
+If an endpoint genuinely needs an association, fetch it in the repository/service and map it into a DTO. If it does not, never let the serializer force-load it.
 
-Một số cấu hình Hibernate module có thể serialize identifier của proxy chưa khởi tạo thay vì toàn bộ object hoặc null. Điều đó cũng là một quyết định wire format: consumer cần biết property này là object đầy đủ hay chỉ là identifier. Không nên thay đổi feature mà không cập nhật contract test.
+Some Hibernate module settings serialize only the identifier of an uninitialized proxy instead of the full object or null. That is also a wire-format decision: consumers must know whether a property is a full object or an identifier. Never toggle that feature without updating contract tests.
 
-## 17. Open Session in View và serialization sau transaction
+## 17. Open Session in View and Post-Transaction Serialization
 
-Trong ứng dụng web, Open Session in View (OSIV) có thể giữ persistence context mở trong suốt request. Khi đó, dù service transaction đã kết thúc, Jackson vẫn có thể truy cập lazy association và kích hoạt SQL trong giai đoạn serialize response.
+In web applications, Open Session in View (OSIV) can keep the persistence context open for the duration of the HTTP request. Even after the service transaction completes, Jackson can still access lazy associations and trigger SQL while serializing the response.
 
-Một luồng dễ gặp:
+A common flow:
 
 ```text
 HTTP request
     │
     ▼
-OSIV mở persistence context
+OSIV opens persistence context
     │
     ▼
-Controller gọi service
+Controller calls service
     │
     ▼
-Service transaction tải Customer
+Service transaction loads Customer
     │
     ▼
-Service trả entity
+Service returns entity
     │
     ▼
-Transaction kết thúc
+Transaction ends
     │
     ▼
-Jackson serialize entity
+Jackson serializes entity
     │
     ▼
-Lazy getter chạy thêm SQL nhờ OSIV
+Lazy getter fires extra SQL via OSIV
     │
     ▼
 HTTP response
 ```
 
-OSIV có thể làm ứng dụng ít gặp LazyInitializationException, nhưng nó cũng làm truy vấn phát sinh ở giai đoạn khó quan sát hơn. Endpoint có thể vô tình truy cập database trong serializer.
+OSIV reduces `LazyInitializationException` occurrences, yet it moves query execution into a stage that is harder to observe. Endpoints can inadvertently query the database inside the serializer.
 
-Có thể chủ động tắt OSIV:
+You can disable OSIV explicitly:
 
 ```properties
 spring.jpa.open-in-view=false
 ```
 
-Khi đó, code trả entity có association lazy chưa khởi tạo có thể gặp lỗi nếu Jackson truy cập sau khi persistence context đóng. Lỗi này giúp lộ ra fetch boundary chưa rõ.
+Once disabled, code returning entities with uninitialized lazy associations fails if Jackson reads them after the persistence context closes. That failure exposes unclear fetch boundaries.
 
-Tắt OSIV không tự sửa endpoint. Cần chuyển mapping sang DTO trong transaction và fetch dữ liệu cần thiết trước khi trả về. Với một số ứng dụng, OSIV có thể vẫn được giữ theo quyết định kiến trúc; dù vậy, không nên dựa vào nó để định nghĩa fetch plan của API.
+Disabling OSIV alone does not fix endpoints. You must move DTO mapping inside transactions and fetch required data before returning. In some applications OSIV may remain enabled by architectural choice; even so, never rely on it to define API fetch plans.
 
-## 18. Đừng để mapper DTO vô tình gây N+1
+## 18. Do Not Let DTO Mappers Trigger N+1 Accidentally
 
-Dùng MapStruct hoặc mapper thủ công không tự động tránh lazy loading.
+Using MapStruct or manual mappers does not automatically prevent lazy loading.
 
-Ví dụ:
+Example:
 
 ```java
 @Mapper(componentModel = "spring")
@@ -625,9 +625,9 @@ public interface CustomerMapper {
 }
 ```
 
-Nếu mapping có field orders, generated code vẫn phải đọc getter tương ứng. Nếu collection lazy chưa được fetch, Hibernate có thể chạy query.
+If the mapping includes `orders`, the generated code still invokes the corresponding getter. If the lazy collection was not fetched, Hibernate can issue queries.
 
-Với MapStruct, nên khai báo rõ các mapping cần thiết và dùng DTO phù hợp với endpoint. Một mapper có thể có nhiều method:
+With MapStruct, define only needed mappings and use endpoint-specific DTOs. One mapper can declare multiple methods:
 
 ```java
 @Mapper(componentModel = "spring")
@@ -641,27 +641,27 @@ public interface CustomerMapper {
 }
 ```
 
-Service cho summary và detail nên dùng fetch plan riêng. Không dùng một mapper detail cho mọi endpoint nếu danh sách chỉ cần vài field.
+Summary and detail services should each use their own fetch plan. Never reuse a detail mapper for list endpoints that need only a few fields.
 
-Nếu mapper cần orders.size(), nhớ rằng gọi size() trên persistent collection có thể kích hoạt truy vấn hoặc khởi tạo collection tùy mapping/provider. Nếu chỉ cần count, query count(o) thường phù hợp hơn.
+If a mapper calls `orders.size()`, remember that `size()` on a persistent collection can trigger a query or initialize the collection depending on mapping/provider. When only a count is needed, a `count(o)` query is usually better.
 
-## 19. Thiết kế response theo nhu cầu endpoint
+## 19. Designing Responses by Endpoint Needs
 
-Không phải endpoint nào cũng cần cùng một object graph.
+Not every endpoint needs the same object graph.
 
-| Endpoint | Dữ liệu cần | Cách tải phù hợp |
-| --- | --- | --- |
-| GET /customers | id, tên, email | Projection hoặc DTO query |
-| GET /customers/{id} | thông tin customer | Entity/DTO query theo field |
-| GET /customers/{id}/orders | danh sách order có phân trang | Query riêng trên Order |
-| GET /customers/{id}/summary | customer và số order | Aggregate query hoặc projection |
-| GET /orders/{id} | order và thông tin customer rút gọn | Fetch to-one cần thiết hoặc DTO query |
+| Endpoint | Data Needed | Suitable Fetch Strategy |
+|---|---|---|
+| `GET /customers` | id, name, email | Projection or DTO query |
+| `GET /customers/{id}` | customer details | Entity/DTO query matching fields |
+| `GET /customers/{id}/orders` | paginated order list | Dedicated query on `Order` |
+| `GET /customers/{id}/summary` | customer and order count | Aggregate query or projection |
+| `GET /orders/{id}` | order and brief customer info | Required to-one fetch or DTO query |
 
-Một endpoint summary không nên tải toàn bộ orders chỉ để trả order count. Endpoint list không nên serialize toàn bộ quan hệ để tiện tái sử dụng entity. Tách response model theo mục đích giúp kiểm soát cả JSON shape và SQL.
+A summary endpoint should not load all orders just to return an order count. A list endpoint should not serialize every relationship simply for the convenience of reusing an entity. Separating response models by purpose controls both JSON shape and SQL.
 
-## 20. Ví dụ hoàn chỉnh: endpoint detail với fetch plan rõ ràng
+## 20. Complete Example: Detail Endpoint with an Explicit Fetch Plan
 
-Entity:
+Entities:
 
 ```java
 @Entity
@@ -695,7 +695,7 @@ public class Order {
 }
 ```
 
-DTO:
+DTOs:
 
 ```java
 public record OrderSummary(
@@ -783,19 +783,19 @@ public class CustomerController {
 }
 ```
 
-Với cấu trúc này:
+With this structure:
 
-1. Repository công bố association cần tải cho endpoint detail.
-2. Service giữ transaction trong lúc đọc và mapping.
-3. Mapper chỉ tạo DTO đã định nghĩa.
-4. Controller trả DTO, không trả entity.
-5. Jackson serialize DTO mà không cần duyệt ngược object graph Hibernate.
+1. The repository declares which associations to load for the detail endpoint.
+2. The service holds the transaction during reading and mapping.
+3. The mapper builds only the defined DTO.
+4. The controller returns the DTO, never the entity.
+5. Jackson serializes the DTO without walking Hibernate's object graph.
 
-Vẫn cần kiểm tra SQL thực tế: @EntityGraph có thể được thực hiện theo cách khác nhau tùy provider và query. Nếu collection rất lớn, response detail có thể cần phân trang hoặc query riêng thay vì tải toàn bộ.
+Still verify the generated SQL: `@EntityGraph` can execute differently depending on provider and query. If the collection can grow very large, a detail response may need pagination or a dedicated endpoint rather than loading everything.
 
-## 21. Request JSON cũng không nên bind trực tiếp vào entity
+## 21. Request JSON Should Not Bind Directly to Entities Either
 
-Vấn đề không chỉ ở response. Nếu controller nhận JSON rồi bind thẳng vào entity, client có thể gửi property ngoài ý muốn:
+The problem is not limited to responses. If a controller receives JSON and binds directly to an entity, clients can submit unintended properties:
 
 ```java
 @PostMapping("/customers")
@@ -804,9 +804,9 @@ public Customer create(@RequestBody Customer customer) {
 }
 ```
 
-Payload có thể chứa id, role, passwordHash, trạng thái kiểm duyệt hoặc quan hệ tới entity khác. Việc bind trực tiếp có thể tạo mass assignment và làm persistence model phụ thuộc input client.
+The payload could include `id`, `role`, `passwordHash`, moderation state, or relationships to other entities. Direct binding risks mass assignment and couples the persistence model to client inputs.
 
-Dùng request DTO allowlist:
+Use an allowlist request DTO:
 
 ```java
 public record CreateCustomerRequest(
@@ -815,7 +815,7 @@ public record CreateCustomerRequest(
 ) {}
 ```
 
-Service tạo entity và kiểm soát field do server quản lý:
+The service constructs the entity and controls server-managed fields:
 
 ```java
 @Transactional
@@ -830,31 +830,31 @@ public CustomerResponse create(CreateCustomerRequest request) {
 }
 ```
 
-Request DTO và response DTO có thể khác nhau. Đây là cách giữ quyền kiểm soát rõ ràng đối với dữ liệu client được phép gửi và dữ liệu server được phép công bố.
+Request DTOs and response DTOs can differ. This keeps clear authority over what clients can send and what the server publishes.
 
-## 22. Không dùng toString() hoặc logging entity để kiểm tra response
+## 22. Do Not Use toString() or Entity Logging to Inspect Responses
 
-Entity có thể có toString() được sinh bởi Lombok hoặc viết thủ công. Nếu toString() bao gồm quan hệ hai chiều, logging có thể:
+Entities may have `toString()` generated by Lombok or written manually. If `toString()` touches bidirectional relationships, logging can:
 
-- Gây đệ quy.
-- Kích hoạt lazy loading.
-- Ghi ra dữ liệu nhạy cảm.
-- Tạo log rất lớn.
-- Làm chậm request trong lúc debug.
+- Cause infinite recursion.
+- Trigger lazy loading.
+- Write out sensitive data.
+- Produce huge log entries.
+- Slow down requests during debugging.
 
-Với Lombok, cần thận trọng khi dùng @Data trên entity vì annotation này sinh getter, setter, equals/hashCode và toString. Các method được sinh có thể tương tác không tốt với proxy và association.
+With Lombok, be cautious with `@Data` on entities because it generates getters, setters, `equals`/`hashCode`, and `toString`. Generated methods can interact poorly with proxies and associations.
 
-Có thể loại association khỏi toString, equals và hashCode theo thiết kế entity. Nhưng logging tốt nhất nên ghi identifier và metadata cần thiết thay vì dump toàn bộ entity graph.
+Exclude associations from `toString`, `equals`, and `hashCode` per entity design. Even better, log identifiers and necessary metadata instead of dumping entire entity graphs.
 
-Không dùng mapper.writeValueAsString(entity) chỉ để debug nếu việc đó có thể chạy getter và SQL. Dùng DTO hoặc log field scalar được chọn.
+Do not call `mapper.writeValueAsString(entity)` merely for debugging if doing so invokes getters and SQL. Log DTOs or selected scalar fields.
 
-## 23. Cách kiểm thử JSON và truy vấn cùng lúc
+## 23. How to Test Both JSON and Query Counts Together
 
-Một endpoint có thể trả đúng JSON nhưng chạy quá nhiều query. Cần kiểm tra cả hai chiều.
+An endpoint can return valid JSON while issuing far too many queries. Verify both dimensions.
 
-### 23.1. Test JSON contract
+### 23.1. Test the JSON contract
 
-Dùng Spring MVC test hoặc MockMvc để xác nhận property công khai:
+Use Spring MVC tests or `MockMvc` to verify public properties:
 
 ```java
 @Test
@@ -867,11 +867,11 @@ void returnsCustomerSummaryWithoutInternalFields() throws Exception {
 }
 ```
 
-Test nên xác nhận field cần có, field không được phép có và cấu trúc collection/nested DTO theo hợp đồng.
+Tests should verify required fields, forbidden fields, and collection/nested DTO structures per contract.
 
-### 23.2. Test số query
+### 23.2. Test query counts
 
-Có thể dùng Hibernate statistics trong integration test nếu ứng dụng bật statistics cho test:
+You can use Hibernate statistics in integration tests when enabled for tests:
 
 ```java
 SessionFactory sessionFactory =
@@ -887,61 +887,61 @@ long queryCount = statistics.getPrepareStatementCount();
 assertEquals(expectedQueryCount, queryCount);
 ```
 
-Đây là ví dụ khái niệm. Test thực tế cần kiểm soát setup/cleanup query, flush/clear persistence context và tránh đếm các truy vấn của fixture setup vào phần đo.
+This is a conceptual example. Real tests must account for setup/cleanup queries, flush/clear the persistence context, and avoid counting fixture setup queries in the assertion.
 
-Có thể dùng datasource proxy hoặc SQL instrumentation để đếm query và kiểm tra câu SQL. Điều quan trọng là test với nhiều customer/order, vì N+1 thường không lộ ra khi chỉ có một record.
+You can also use a datasource proxy or SQL instrumentation to count queries and inspect SQL statements. Importantly, test with multiple customers/orders, because N+1 issues rarely show up with a single record.
 
-### 23.3. Kiểm tra lazy collection đã được khởi tạo khi mapper cần nó
+### 23.3. Verify lazy collections are initialized when a mapper needs them
 
-Trong test tích hợp, có thể dùng Hibernate.isInitialized(...) để quan sát trạng thái proxy/collection:
+In integration tests, `Hibernate.isInitialized(...)` lets you observe proxy/collection state:
 
 ```java
 assertTrue(Hibernate.isInitialized(customer.getOrders()));
 ```
 
-Chỉ kiểm tra initialized không chứng minh query tối ưu; nó chỉ giúp xác nhận fetch plan đã tải association trước khi mapping. Vẫn cần xem query count và SQL.
+Checking initialization alone does not prove queries are optimal; it only confirms the fetch plan loaded the association before mapping. You still need to inspect query counts and SQL.
 
-## 24. Những lỗi thường gặp
+## 24. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Hướng xử lý |
-| --- | --- | --- |
-| LazyInitializationException khi trả JSON | Jackson truy cập association sau khi session đóng | Map sang DTO trong transaction và fetch dữ liệu cần thiết |
-| Response 200 nhưng query tăng theo số entity | OSIV giữ session mở và Jackson lazy-load | Đo SQL, dùng DTO và fetch plan rõ |
-| N+1 trong mapper | Mapper đọc collection lazy cho từng entity | EntityGraph, batch fetching, projection hoặc query theo batch |
-| JSON chứa proxy/field lạ | Entity/proxy được serialize trực tiếp | Trả DTO và dùng Hibernate module chỉ khi cần cho legacy |
-| JSON lặp vô hạn hoặc nesting sâu | Quan hệ hai chiều tạo vòng tham chiếu | DTO không chứa back-reference hoặc kiểm soát graph |
-| Response thay đổi sau khi thêm quan hệ JPA | Entity shape đang quyết định JSON | Tách public DTO contract |
-| Endpoint list tải hàng nghìn child record | Serialize toàn bộ collection | Projection, summary hoặc endpoint collection riêng có pagination |
-| Tắt OSIV làm endpoint lỗi | Mapping vẫn phụ thuộc lazy association ngoài transaction | Fetch trong service và map trước khi transaction kết thúc |
-| Bật FORCE_LAZY_LOADING làm chậm response | Serializer kích hoạt tải quan hệ | Không force; xác định fetch plan ở repository/service |
-| MapStruct vẫn gây N+1 | Generated mapper gọi getter lazy | Thiết kế method DTO theo endpoint và fetch đúng association |
-| JsonIgnore làm mất field ở endpoint khác | Entity annotation áp dụng rộng | DTO riêng cho từng response |
-| Logging entity làm phát sinh SQL | toString() truy cập association | Log ID/scalar hoặc DTO nhỏ |
+| Symptom | Cause | Resolution |
+|---|---|---|
+| `LazyInitializationException` when returning JSON | Jackson touches association after session closes | Map to DTO inside transaction and fetch needed data |
+| 200 response yet query count scales with entities | OSIV keeps session open while Jackson lazy-loads | Measure SQL, use DTOs and explicit fetch plans |
+| N+1 inside mapper | Mapper reads lazy collection per entity | `EntityGraph`, batch fetching, projections, or batch queries |
+| JSON contains proxies or strange fields | Entity/proxy serialized directly | Return DTOs and use Hibernate module only for legacy needs |
+| Infinite JSON or deep nesting | Bidirectional relations form cycles | DTOs without back-references or controlled graphs |
+| Response changes after adding a JPA relation | Entity shape dictates JSON | Separate public DTO contracts |
+| List endpoint loads thousands of child records | Serializing entire collections | Projections, summaries, or dedicated paginated endpoints |
+| Disabling OSIV breaks endpoints | Mapping still relies on lazy associations outside transactions | Fetch in service and map before transaction ends |
+| Enabling `FORCE_LAZY_LOADING` slows responses | Serializer drives relation loading | Disable forcing; define fetch plans in repository/service |
+| MapStruct still causes N+1 | Generated mapper calls lazy getters | Design endpoint-specific DTO methods and fetch matching associations |
+| `@JsonIgnore` hides fields needed by another endpoint | Entity annotations apply globally | Separate DTOs per response |
+| Logging entities generates SQL | `toString()` touches associations | Log IDs/scalars or small DTOs |
 
-## 25. Quy trình thiết kế endpoint có quan hệ ORM
+## 25. Workflow for Designing Endpoints with ORM Relations
 
-Khi xây dựng endpoint Spring/JPA trả JSON:
+When building a Spring/JPA endpoint returning JSON:
 
-1. Xác định chính xác field và nested data client cần.
-2. Tạo response DTO phù hợp với endpoint.
-3. Xác định association nào phải được tải để tạo DTO.
-4. Chọn query, EntityGraph, fetch join, projection hoặc batch fetching.
-5. Giữ entity loading và mapping trong transaction có chủ đích.
-6. Không để Jackson serialize entity/proxy trực tiếp.
-7. Kiểm tra collection lớn có cần pagination hoặc summary không.
-8. Kiểm tra quan hệ hai chiều và field nhạy cảm.
-9. Quy định OSIV policy rõ ràng.
-10. Chỉ đăng ký Hibernate Jackson module nếu có nhu cầu tương thích cụ thể; không bật force lazy loading tùy tiện.
-11. Test JSON contract bằng MockMvc hoặc contract test.
-12. Test query count/SQL với tập dữ liệu nhiều record.
-13. Test khi persistence context đã đóng để bảo đảm response DTO không còn phụ thuộc entity.
-14. Theo dõi query, latency và payload size trên workload thực tế.
+1. Determine the exact fields and nested data the client needs.
+2. Create a response DTO suited to the endpoint.
+3. Identify which associations must be loaded to populate the DTO.
+4. Choose queries, `EntityGraph`, fetch joins, projections, or batch fetching.
+5. Keep entity loading and mapping inside an intentional transaction.
+6. Never let Jackson serialize entities/proxies directly.
+7. Check whether large collections need pagination or summaries.
+8. Audit bidirectional relations and sensitive fields.
+9. Establish an explicit OSIV policy.
+10. Register the Hibernate Jackson module only when needed for compatibility; never enable `FORCE_LAZY_LOADING` arbitrarily.
+11. Test JSON contracts with `MockMvc` or contract tests.
+12. Test SQL query counts on multi-record datasets.
+13. Test after the persistence context closes to ensure response DTOs have no lingering entity dependencies.
+14. Monitor queries, latency, and payload sizes under realistic workloads.
 
-## 26. Bài thực hành tổng hợp
+## 26. Comprehensive Practice Exercise
 
-Xây dựng API khách hàng có Customer và Order với quan hệ một-nhiều.
+Build a customer API with `Customer` and `Order` in a one-to-many relationship.
 
-Entity:
+Entities:
 
 ```java
 @Entity
@@ -967,46 +967,46 @@ public class Order {
 }
 ```
 
-Thực hiện:
+Tasks:
 
-1. Tạo endpoint trả Customer entity trực tiếp và quan sát JSON.
-2. Kiểm tra getter nào khiến Hibernate tải orders.
-3. Thêm nhiều customer để quan sát N+1 query.
-4. Tạo CustomerSummary và CustomerDetailResponse.
-5. Tạo mapper entity-to-DTO chỉ đọc các field cần thiết.
-6. Dùng @EntityGraph hoặc fetch join cho endpoint detail.
-7. Tạo projection query cho endpoint list.
-8. Dùng query count riêng nếu response chỉ cần số order.
-9. Chuyển mapping sang service @Transactional(readOnly = true).
-10. Trả DTO từ controller và kiểm tra response vẫn serialize được sau khi transaction kết thúc.
-11. Thử tắt OSIV và xác nhận endpoint DTO hoạt động.
-12. Thử bật/tắt Hibernate Jackson module trên một endpoint legacy để quan sát behavior của proxy.
-13. Không bật FORCE_LAZY_LOADING nếu chưa chứng minh đó là yêu cầu.
-14. Kiểm tra vòng tham chiếu Customer–Order.
-15. Viết MockMvc test cho JSON field được phép và field nội bộ bị loại.
-16. Viết integration test đếm SQL với nhiều customer/order.
-17. Thử phân trang và xác nhận query không fetch join collection sai cách.
-18. So sánh số query, thời gian và payload size trước/sau khi dùng DTO/fetch plan.
+1. Create an endpoint returning the `Customer` entity directly and inspect the JSON.
+2. Observe which getter triggers Hibernate to load `orders`.
+3. Add multiple customers to observe N+1 queries.
+4. Create `CustomerSummary` and `CustomerDetailResponse`.
+5. Build an entity-to-DTO mapper reading only required fields.
+6. Use `@EntityGraph` or a fetch join for the detail endpoint.
+7. Create a projection query for the list endpoint.
+8. Use a dedicated count query when a response needs only the order count.
+9. Move mapping into a `@Transactional(readOnly = true)` service.
+10. Return the DTO from the controller and confirm serialization succeeds after the transaction finishes.
+11. Try disabling OSIV and confirm the DTO endpoints still succeed.
+12. Toggle the Hibernate Jackson module on a legacy endpoint to observe proxy behavior.
+13. Avoid enabling `FORCE_LAZY_LOADING` unless proven necessary.
+14. Check `Customer`–`Order` reference cycles.
+15. Write `MockMvc` tests verifying permitted JSON fields and omitted internal fields.
+16. Write integration tests counting SQL statements across multiple customers and orders.
+17. Test pagination and verify queries do not misapply collection fetch joins.
+18. Compare query count, latency, and payload size before and after introducing DTOs and fetch plans.
 
-Bài thực hành hoàn thành khi response JSON có cấu trúc ổn định, chỉ chứa dữ liệu được phép, không phụ thuộc lazy proxy sau transaction và số truy vấn không tăng tuyến tính ngoài dự kiến theo số entity.
+The exercise is complete when JSON responses have a stable structure, contain only permitted data, have no lazy-proxy dependencies after transactions close, and query counts do not grow unexpectedly with entity counts.
 
-## 27. Nguyên tắc ghi nhớ
+## 27. Key Principles to Remember
 
-- Entity JPA là mô hình persistence; DTO là mô hình giao tiếp JSON.
-- Jackson có thể gọi getter và kích hoạt lazy loading trong lúc serialize entity.
-- Lazy loading là cơ chế hợp lệ; truy vấn phát sinh ngoài fetch boundary mới khó kiểm soát.
-- Trả entity trực tiếp có thể gây N+1, LazyInitializationException, vòng tham chiếu và lộ field nội bộ.
-- DTO kiểm soát JSON shape nhưng mapper vẫn có thể kích hoạt lazy query nếu đọc association chưa fetch.
-- Tải dữ liệu cần thiết bằng EntityGraph, fetch join, projection hoặc batch fetching theo endpoint.
-- Map entity sang DTO trong transaction có chủ đích; sau đó controller trả DTO.
-- Cẩn thận fetch join collection cùng pagination và tải nhiều collection cùng lúc.
-- OSIV có thể cho phép Jackson chạy SQL trong lúc ghi response; không dùng nó thay cho fetch plan.
-- Hibernate Jackson module giúp xử lý proxy/collection nhưng không thay thế DTO hoặc tối ưu query.
-- Tránh FORCE_LAZY_LOADING nếu không muốn serializer quyết định truy cập database.
-- JsonIgnore, JsonManagedReference và JsonIdentityInfo xử lý một số vấn đề JSON nhưng không thay thế API model riêng.
-- Request DTO giúp ngăn bind trực tiếp field quản trị vào entity.
-- Test cả JSON contract lẫn SQL query count; một response đúng vẫn có thể chạy N+1.
-- Dữ liệu collection lớn cần pagination, summary hoặc endpoint riêng.
-- Logging và toString() cũng có thể kích hoạt lazy loading; chỉ log field cần thiết.
+- JPA entities are persistence models; DTOs are JSON communication models.
+- Jackson can invoke getters and trigger lazy loading while serializing entities.
+- Lazy loading is a valid mechanism; queries firing outside fetch boundaries are what become hard to control.
+- Returning entities directly risks N+1 queries, `LazyInitializationException`, circular references, and leaking internal fields.
+- DTOs control JSON shape, yet mappers can still trigger lazy queries when reading unfetched associations.
+- Load required data using `EntityGraph`, fetch joins, projections, or batch fetching per endpoint.
+- Map entities to DTOs inside an intentional transaction; then let the controller return the DTO.
+- Be cautious with collection fetch joins combined with pagination or multiple simultaneous collections.
+- OSIV can allow Jackson to issue SQL while writing responses; never use it as a substitute for fetch plans.
+- The Hibernate Jackson module handles proxies/collections, yet it does not replace DTOs or query optimization.
+- Avoid `FORCE_LAZY_LOADING` unless you want serializers driving database access.
+- `@JsonIgnore`, `@JsonManagedReference`, and `@JsonIdentityInfo` address specific JSON issues, yet they do not replace separate API models.
+- Request DTOs prevent clients from binding administrative fields directly onto entities.
+- Test both the JSON contract and SQL query counts; a correct response can still execute N+1 queries.
+- Large collections require pagination, summaries, or dedicated endpoints.
+- Logging and `toString()` can also trigger lazy loading; log only necessary fields.
 
-Hãy để repository/service quyết định dữ liệu nào được tải, DTO quyết định dữ liệu nào được công bố và Jackson chỉ serialize cấu trúc đã hoàn chỉnh. Khi ba ranh giới này rõ ràng, quan hệ ORM tải chậm không còn âm thầm quyết định hiệu năng hoặc hình dạng JSON của API.
+Let repositories/services decide which data is loaded, let DTOs decide which data is published, and let Jackson serialize only finalized structures. When these three boundaries stay crisp, lazy-loaded ORM relations no longer dictate API latency or JSON shape silently.

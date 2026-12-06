@@ -1,115 +1,115 @@
-# Giãn cách, độ ngẫu nhiên và giới hạn số lần thử lại
+# Backoff, Jitter, and Retry Attempt Limits
 
-Một ứng dụng Java có thể gặp lỗi tạm thời khi truy vấn hoặc ghi dữ liệu: deadlock, xung đột serialization, hết connection trong pool, mạng gián đoạn hoặc dịch vụ phụ thuộc đang quá tải. **Thử lại (retry)** giúp vượt qua một số sự cố ngắn hạn, nhưng retry ngay lập tức và không giới hạn thường khiến nhiều request cùng tranh chấp tài nguyên, làm hệ thống chậm hơn hoặc tiếp tục thất bại.
+A Java application can encounter transient failures when querying or writing data: deadlocks, serialization conflicts, connection pool exhaustion, network interruptions, or overloaded dependencies. **Retries** help ride out brief glitches, yet immediate, unbounded retries often cause many requests to contend for resources simultaneously, making the system slower or causing sustained failures.
 
-Bài thuộc chương **Lỗi và thử lại** của mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**, hướng đến việc hiểu lưu trữ bền vững từ schema, truy vấn, chỉ mục tới transaction, cô lập, kiểm soát đồng thời, cùng ranh giới persistence của Java, lỗi kết nối, bảo mật, sao lưu và hiệu năng. Trọng tâm là ba quyết định của retry: **đợi bao lâu trước lần kế tiếp (backoff), phân tán thời điểm retry ra sao (jitter), và dừng lúc nào (attempt/deadline/budget)**. Mọi chính sách còn phải giữ đúng bất biến nghiệp vụ khi có lỗi tại `COMMIT`.
+This lesson belongs to the **Errors and Retries** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module, aiming to build an understanding of durable storage from schemas, queries, and indexes to transactions, isolation, concurrency control, Java persistence boundaries, connection errors, security, backups, and performance. The focus is on three retry decisions: **how long to wait before the next try (backoff), how to spread retry timestamps (jitter), and when to stop (attempts/deadlines/budgets)**. Every policy must also preserve business invariants when errors happen at `COMMIT`.
 
-Ví dụ dưới đây dùng Java và PostgreSQL để minh họa. SQLSTATE, timeout, cách driver xử lý lỗi và khả năng lặp lại thao tác phải được kiểm tra trên DBMS thực tế.
+Examples below use Java and PostgreSQL for illustration. SQLSTATE codes, timeouts, driver error handling, and operation repeatability must be verified against your actual DBMS.
 
-## 1. Vì sao retry liên tục có thể làm sự cố nặng hơn?
+## 1. Why Can Immediate Retries Worsen an Incident?
 
-Giả sử 100 request đồng thời cố cập nhật cùng một nhóm hàng. Các transaction bị hủy vì xung đột. Nếu tất cả retry ngay:
+Suppose 100 concurrent requests try to update the same group of rows. Transactions abort due to conflict. If all retry immediately:
 
 ```text
-T0:          100 transaction xung đột, thất bại
-T0 + 0 ms:   cả 100 request gửi SQL trở lại
-T0 + 1 ms:   tiếp tục tranh chấp trên các hàng đó
-T0 + 2 ms:   nhiều request lại retry; lock wait và connection tăng
+T0:          100 transactions conflict and fail
+T0 + 0 ms:   all 100 requests resend SQL
+T0 + 1 ms:   continued contention on those same rows
+T0 + 2 ms:   more requests retry; lock waits and connections climb
 ```
 
-Retry **không tạo thêm năng lực cho database**; mỗi attempt dùng thêm CPU, I/O, network và kết nối. Khi hệ thống đã quá tải, tải do retry có thể làm cả những request mới vốn hợp lệ phải chờ.
+Retries **do not add capacity to the database**; every attempt consumes more CPU, I/O, network, and connections. When a system is already overloaded, retry traffic can force even healthy new requests to wait.
 
-Chính sách retry cần xử lý bốn lớp: phân loại lỗi đủ điều kiện retry, điều chỉnh khoảng chờ bằng backoff, ngẫu nhiên hóa bằng jitter, và đặt điểm dừng theo cả số lần lẫn thời gian/tải. Chỉ gọi `Thread.sleep()` sau mọi `SQLException` là một vòng lặp dễ gây hại.
+A retry policy must address four layers: classifying eligible errors, pacing waits with backoff, randomizing with jitter, and enforcing stop conditions by both count and time/load. Simply calling `Thread.sleep()` after every `SQLException` creates a harmful loop.
 
-## 2. Trước tiên: lỗi có thể phục hồi và thao tác có an toàn để lặp lại không?
+## 2. First: Is the Error Recoverable and Is the Operation Safe to Repeat?
 
-**Retryable error** và **retry-safe operation** là hai điều kiện riêng biệt. Một lỗi kết nối có thể tạm thời, nhưng transaction trước đó có thể đã commit mà caller chưa nhận được xác nhận.
+**Retryable error** and **retry-safe operation** are two distinct conditions. A connection error may be transient, yet the prior transaction may already have committed without the caller receiving confirmation.
 
-| Tình huống | Có nên retry? | Điều kiện |
+| Situation | Should Retry? | Condition |
 |---|---|---|
-| PostgreSQL `40001` (*serialization_failure*) | Thường có | DB đã từ chối giao dịch; mở **transaction mới** và thực hiện lại toàn bộ thao tác đọc–quyết định–ghi |
-| PostgreSQL `40P01` (*deadlock_detected*) | Thường có | Giao dịch bị DB hủy; retry có giới hạn, giữ nguyên định danh thao tác nghiệp vụ |
-| Chờ khóa quá lâu/lock timeout | Tùy nguyên nhân | Xác định trạng thái transaction, độ dài lock wait và tải hiện tại trước khi thử lại |
-| Pool acquisition timeout | Thận trọng | Có thể là hệ thống đang quá tải; ưu tiên concurrency limit, fail fast hoặc hàng đợi |
-| SQLSTATE lớp `08` (kết nối lỗi) | **Cần xác định kết quả** | Nếu mất kết nối lúc commit, không thể mặc định rằng transaction chưa được commit |
-| `23505` (*unique_violation*) | Thường không | Sửa dữ liệu, xử lý xung đột nghiệp vụ; nếu là khóa idempotency thì đọc kết quả cũ |
-| Sai cú pháp, sai kiểu đầu vào, thiếu quyền | Không | Đợi thêm không sửa được nguyên nhân |
-| HTTP `429`, `503` từ dependency | Có thể | Tôn trọng `Retry-After` và chỉ thử lại request có ngữ nghĩa an toàn |
+| PostgreSQL `40001` (*serialization_failure*) | Usually yes | DB rejected the transaction; open a **new transaction** and re-run all read–decide–write steps |
+| PostgreSQL `40P01` (*deadlock_detected*) | Usually yes | DB aborted the transaction; bounded retries, preserving the business operation identifier |
+| Excessive lock wait / lock timeout | Depends on cause | Check transaction state, lock wait duration, and current load before retrying |
+| Pool acquisition timeout | With caution | System may be overloaded; prefer concurrency limits, fail fast, or queuing |
+| SQLSTATE class `08` (connection error) | **Must determine outcome** | If connection drops at commit, you cannot assume the transaction did not commit |
+| `23505` (*unique_violation*) | Usually no | Fix data, handle business conflict; if an idempotency key, read the prior result |
+| Syntax error, invalid input type, missing privilege | No | Waiting longer will not fix the cause |
+| HTTP `429`, `503` from dependency | Possibly | Honor `Retry-After` and retry only requests with safe semantics |
 
-Đặc biệt, có ba giai đoạn cần phân biệt: **trước commit**, **trong commit** và **sau commit**. Khi DB xác nhận hủy transaction vì serialization/deadlock, có thể mở transaction mới. Khi `commit()` đã được gửi nhưng response bị mất, kết quả tại DB là **không xác định với caller**. `rollback()` trên kết nối cũ, HTTP timeout hoặc một `SQLException` không chứng minh giao dịch đã rollback.
+In particular, distinguish three phases: **before commit**, **during commit**, and **after commit**. When the DB confirms transaction abort due to serialization/deadlock, a fresh transaction can be opened. When `commit()` was sent and the response was lost, the DB outcome is **unknown to the caller**. Calling `rollback()` on the old connection, an HTTP timeout, or a `SQLException` does not prove the transaction rolled back.
 
-Với tác vụ tạo đơn hàng, trừ tiền hoặc gọi hệ thống thanh toán, cần **operation ID ổn định, ràng buộc unique/idempotency và quy trình đối soát** trước khi phát lại thao tác. Backoff chỉ kiểm soát thời điểm thử lại; nó không tự ngăn tác dụng nghiệp vụ trùng lặp.
+For creating orders, debiting funds, or calling payment systems, you need a **stable operation ID, unique/idempotency constraints, and reconciliation** before replaying the operation. Backoff only controls when retries happen; it does not prevent duplicate business effects by itself.
 
-## 3. Backoff cố định và backoff lũy thừa
+## 3. Fixed Backoff vs. Exponential Backoff
 
-**Fixed backoff** đặt cùng một khoảng chờ sau mỗi lần lỗi, ví dụ 200 ms. Cách này dễ triển khai nhưng dễ khiến các client gặp lỗi đồng thời **cùng thức dậy** ở mốc 200, 400, 600 ms.
+**Fixed backoff** waits the exact same duration after every error, e.g., 200 ms. It is simple to implement but easily causes clients that failed together to **wake up together** at 200, 400, and 600 ms.
 
-**Exponential backoff** tăng khoảng chờ sau các lỗi liên tiếp. Gọi `k` là **số attempt đã thất bại**, bắt đầu từ `k = 1`, `baseDelay` là khoảng chờ ban đầu và `maxDelay` là trần:
+**Exponential backoff** increases wait times across consecutive failures. Let `k` be the **failed attempt count**, starting at `k = 1`, `baseDelay` the initial wait, and `maxDelay` the cap:
 
 \[
 d_k = \min(d_{max},\ d_{base} \times 2^{k-1})
 \]
 
-Với `baseDelay = 100 ms`, `maxDelay = 1.600 ms`:
+With `baseDelay = 100 ms`, `maxDelay = 1,600 ms`:
 
-| Attempt vừa lỗi | Delay danh nghĩa trước attempt kế tiếp |
+| Attempt Just Failed | Nominal Delay Before Next Attempt |
 |---|---:|
 | 1 | 100 ms |
 | 2 | 200 ms |
 | 3 | 400 ms |
 | 4 | 800 ms |
-| 5 | 1.600 ms |
-| 6 | 1.600 ms (chạm trần) |
+| 5 | 1,600 ms |
+| 6 | 1,600 ms (capped) |
 
-Mức trần giúp tránh khoảng chờ kéo dài vô hạn, **nhưng không giới hạn tổng số attempt**: một vòng lặp retry ở mức trần vẫn có thể chạy mãi. Khi triển khai phép nhân/dịch bit trong Java, phải tránh tràn số; tính delay theo từng bước và dừng tại cap thay vì sử dụng `base * (1L << k)` không kiểm soát.
+The cap prevents wait times from growing unboundedly, **but does not limit total attempts**: a retry loop sitting at the cap can still run forever. When implementing multiplication or bit shifts in Java, avoid integer overflow; compute delays step by step and clamp at the cap rather than doing unchecked `base * (1L << k)`.
 
-Backoff tăng dần giúp backend có thời gian phục hồi và giảm tần suất thử của những request liên tục thất bại. Tuy nhiên, khi hàng nghìn client đều tính cùng một dãy delay, chỉ backoff vẫn chưa đủ giảm đỉnh tải.
+Increasing backoff gives the backend breathing room to recover and lowers retry frequency for persistently failing requests. Yet when thousands of clients compute the exact same delay sequence, backoff alone cannot eliminate load spikes.
 
-## 4. Jitter: tránh hàng loạt client retry cùng một thời điểm
+## 4. Jitter: Preventing Clients From Retrying Simultaneously
 
-**Jitter** thêm ngẫu nhiên vào khoảng đợi, nhằm tránh *thundering herd* hoặc *retry storm* khi nhiều request thất bại cùng lúc. Với `d_k` là delay danh nghĩa đã áp dụng cap, có các chiến lược:
+**Jitter** adds randomness to wait durations to avoid a *thundering herd* or *retry storm* when many requests fail at once. With `d_k` as the capped nominal delay, strategies include:
 
-| Chiến lược | Cách tính minh họa | Đánh đổi |
+| Strategy | Illustrative Formula | Trade-off |
 |---|---|---|
-| Không jitter | `wait = d_k` | Dự đoán được nhưng dễ đồng bộ giữa các client |
-| **Full jitter** | `wait = Uniform(0, d_k)` | Phân tán mạnh nhưng đôi khi có khoảng nghỉ gần 0 |
-| **Equal jitter** | `wait = d_k/2 + Uniform(0, d_k/2)` | Có khoảng nghỉ tối thiểu, phân tán ít hơn |
-| **Decorrelated jitter** | `wait_k = min(maxDelay, Uniform(baseDelay, 3 * wait_(k-1)))` | Phụ thuộc delay trước đó; phải giới hạn phép nhân và xác định giá trị khởi đầu |
+| No jitter | `wait = d_k` | Predictable, but clients easily synchronize |
+| **Full jitter** | `wait = Uniform(0, d_k)` | Strong dispersion, though occasionally pauses near 0 |
+| **Equal jitter** | `wait = d_k/2 + Uniform(0, d_k/2)` | Guarantees a minimum pause, less dispersion |
+| **Decorrelated jitter** | `wait_k = min(maxDelay, Uniform(baseDelay, 3 * wait_(k-1)))` | Depends on previous delay; must cap multiplication and initialize starting value |
 
-`Uniform(a, b)` biểu thị lấy số ngẫu nhiên trong khoảng `[a, b]` theo đơn vị nhất quán. Trong Java, `ThreadLocalRandom.nextLong(origin, bound)` sử dụng **cận trên loại trừ**. Nếu muốn chọn một số nguyên mili giây từ 0 đến 100 kể cả 100, dùng `nextLong(101)`, sau khi đảm bảo không có overflow.
+`Uniform(a, b)` denotes picking a random number in `[a, b]` in consistent units. In Java, `ThreadLocalRandom.nextLong(origin, bound)` uses an **exclusive upper bound**. To choose an integer millisecond from 0 through 100 inclusive, use `nextLong(101)` after ensuring no overflow.
 
-Ví dụ với `d_k = 800 ms`: không jitter khiến mọi client chờ 800 ms; full jitter phân phối trong khoảng 0–800 ms; equal jitter phân phối trong khoảng 400–800 ms. **Exponential backoff có cap + full jitter** là điểm khởi đầu hợp lý cho nhiều lỗi tranh chấp ngắn. Với hệ cần tối thiểu một khoảng nghỉ, dùng equal jitter hoặc sàn thời gian chờ; nếu server trả `Retry-After`, cần xét giới hạn đó riêng.
+For example, with `d_k = 800 ms`: no jitter makes every client wait 800 ms; full jitter distributes across 0–800 ms; equal jitter distributes across 400–800 ms. **Capped exponential backoff + full jitter** is a solid starting point for brief contention errors. Where a minimum pause is required, use equal jitter or a wait floor; if a server returns `Retry-After`, handle that constraint separately.
 
-Jitter không làm DB nhanh hơn và không bảo đảm hai client không bao giờ retry cùng lúc. Hiệu quả phải được xác minh bằng throughput, độ trễ và mức tranh chấp thực tế.
+Jitter does not make the DB faster and does not guarantee two clients never collide again. Validate effectiveness using actual throughput, latency, and contention metrics.
 
-## 5. Đặt điểm dừng: số attempt, deadline và ngân sách tải
+## 5. Setting Stop Conditions: Attempts, Deadlines, and Load Budgets
 
-| Cấu hình | Ý nghĩa | Ví dụ |
+| Configuration | Meaning | Example |
 |---|---|---|
-| `maxAttempts = 5` | Tối đa **5 lần chạy**, gồm lần đầu | Có thể có nhiều nhất 4 khoảng chờ |
-| `maxRetries = 5` | Tối đa **5 lần chạy lại**, chưa kể lần đầu | Có thể có 6 lần chạy |
-| `maxDelay = 2 s` | Trần cho **một khoảng chờ** | Không giới hạn tổng thời gian |
-| `maxElapsed = 5 s` | Deadline tương đối từ khi bắt đầu | Gồm thời gian thực thi lẫn chờ |
-| `retryBudget` cấp dịch vụ | Giới hạn tải do retry phát sinh | Dừng retry khi đã sử dụng hết quota chung |
+| `maxAttempts = 5` | At most **5 runs**, including initial try | At most 4 wait intervals |
+| `maxRetries = 5` | At most **5 retries**, excluding initial try | Up to 6 total runs |
+| `maxDelay = 2 s` | Cap for **a single wait interval** | Does not bound total time |
+| `maxElapsed = 5 s` | Relative deadline from start | Covers both execution and waits |
+| Service-level `retryBudget` | Caps load generated by retries | Stops retrying when shared quota is exhausted |
 
-Tổng thời gian gần đúng:
+Approximate total time:
 
 \[
 T_{total} = \sum_{i=1}^{N} T_{attempt,i}
           + \sum_{i=1}^{N-1} T_{wait,i}
 \]
 
-Vì vậy cần kết hợp **maxAttempts** với **deadline tổng**, cùng timeout dành cho acquisition/query/network của từng attempt. Chỉ kiểm tra deadline ở đầu vòng lặp không thể tự ngắt một SQL call đang bị driver chặn lâu. Những timeout thực tế phải được truyền đến JDBC/transaction manager hoặc cơ chế hủy phù hợp.
+Therefore combine **maxAttempts** with an **overall deadline**, plus per-attempt timeouts for connection acquisition, queries, and network I/O. Checking the deadline only at the top of the loop cannot interrupt a SQL call blocked inside the driver. Propagate real timeouts to JDBC/transaction managers or appropriate cancellation hooks.
 
-Khi request chỉ còn 70 ms trước deadline mà công thức delay trả 800 ms, không nên ngủ đủ 800 ms. Giới hạn thời gian đợi theo phần ngân sách còn lại, kiểm tra lại deadline trước attempt tiếp theo, và dừng sớm nếu không còn thời gian thực hiện một attempt có ích. Với khoảng thời gian, dùng đồng hồ **đơn điệu** như `System.nanoTime()`; không lấy thời gian tường (`currentTimeMillis`) để đo elapsed vì đồng hồ hệ thống có thể được hiệu chỉnh.
+When a request has only 70 ms left before its deadline and the delay formula yields 800 ms, do not sleep for the full 800 ms. Cap sleep to remaining budget, re-check the deadline before the next attempt, and stop early if insufficient time remains for a useful attempt. For elapsed durations, use a **monotonic** clock like `System.nanoTime()`; never use wall-clock time (`currentTimeMillis`) to measure elapsed intervals because system clocks can jump.
 
-### Retry budget khác gì max attempts?
+### How Does a Retry Budget Differ From Max Attempts?
 
-Max attempts bảo vệ **một yêu cầu**; retry budget bảo vệ **toàn dịch vụ**. Nếu 1.000 request đều được phép thử 4 lần, chúng có thể tạo 4.000 lượt gọi DB, tức 3.000 lượt phát sinh thêm. Có thể dùng token bucket dành cho retry hoặc giới hạn tỷ lệ retry theo lượng request gốc trong một cửa sổ. Khi budget cạn, **từ chối retry mới** để backend có cơ hội phục hồi.
+Max attempts protects **a single request**; a retry budget protects **the whole service**. If 1,000 requests are each allowed 4 attempts, they can produce 4,000 DB calls—3,000 extra calls. You can use a retry token bucket or cap the retry ratio relative to original requests in a window. When the budget runs out, **reject new retries** so the backend can recover.
 
-## 6. Ví dụ Java: retry transaction đã bị hủy, full jitter và deadline
+## 6. Java Example: Retrying an Aborted Transaction With Full Jitter and Deadline
 
-Mẫu sau cố ý chỉ retry PostgreSQL SQLSTATE `40001`/`40P01`, là các lỗi cho biết **transaction đó bị DB hủy**. Callback được truyền vào phải mở **một transaction mới cho mỗi attempt**, xử lý rollback/commit/cleanup trước khi trả về và không thực hiện tác dụng ngoài DB không idempotent.
+The following pattern intentionally retries only PostgreSQL SQLSTATE `40001`/`40P01`, which signify **the transaction was aborted by the DB**. The passed callback must open a **fresh transaction per attempt**, complete rollback/commit/cleanup before returning, and perform no non-idempotent external DB side effects.
 
 ```java
 import java.sql.SQLException;
@@ -118,7 +118,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 
 public final class TransactionRetry {
-    private static final int MAX_ATTEMPTS = 4; // Gồm lần đầu.
+    private static final int MAX_ATTEMPTS = 4; // Includes initial attempt.
     private static final long BASE_DELAY_MS = 100;
     private static final long MAX_DELAY_MS = 800;
     private static final long BUDGET_NS = Duration.ofSeconds(3).toNanos();
@@ -186,38 +186,38 @@ public final class TransactionRetry {
 }
 ```
 
-Sau attempt thất bại thứ `k`, hàm lấy delay danh nghĩa `min(cap, base * 2^(k-1))` rồi chọn ngẫu nhiên số mili giây từ **0 đến trần** (full jitter). Các hằng số trên nhỏ nên `upperMs + 1` an toàn; nếu viết thư viện cấu hình tổng quát cần kiểm tra `Long.MAX_VALUE`, giá trị âm và ranh giới khi chuyển `Duration` sang số nguyên. Scheduler có thể đánh thức thread trễ hơn khoảng chờ mong muốn; lần tiếp theo vẫn phải kiểm tra deadline.
+After failed attempt `k`, the function computes nominal delay `min(cap, base * 2^(k-1))` and picks a random millisecond value from **0 through the cap** (full jitter). The constants above are small so `upperMs + 1` is safe; when writing a general configurable library, check `Long.MAX_VALUE`, negative values, and bounds when converting `Duration` to integers. The OS scheduler may wake the thread later than requested; the next iteration still re-checks the deadline.
 
-Ví dụ cách gọi minh họa:
+Illustrative usage:
 
 ```java
-// createOrderInNewTransaction mở transaction mới cho MỖI lần gọi,
-// commit hoặc rollback trước khi trả về, và không tự gửi email/payment.
+// createOrderInNewTransaction opens a fresh transaction on EVERY call,
+// commits or rolls back before returning, and does not send emails/payments itself.
 OrderReceipt receipt = TransactionRetry.execute(
         () -> service.createOrderInNewTransaction(command, operationId));
 ```
 
-`OrderReceipt`, `service`, `command`, `operationId` là thành phần nghiệp vụ do dự án định nghĩa. Với Spring, đảm bảo một transaction **mới** được tạo bên trong từng attempt bằng transaction manager/proxy đúng cách, ví dụ `TransactionTemplate` hoặc một ranh giới `REQUIRES_NEW` thực sự đi qua proxy. Đặt toàn bộ vòng retry **bên trong một `@Transactional` duy nhất** có thể khiến các attempt chạy lại trong transaction đã bị đánh dấu rollback, không đạt mục tiêu.
+`OrderReceipt`, `service`, `command`, and `operationId` are project-defined business types. In Spring, ensure a **new** transaction is created per attempt via the transaction manager/proxy properly—for example, `TransactionTemplate` or a `REQUIRES_NEW` boundary genuinely passing through the proxy. Placing the entire retry loop **inside a single `@Transactional`** can cause attempts to reuse a transaction already marked for rollback, defeating the purpose.
 
-Các giới hạn của mã minh họa: deadline chỉ được kiểm tra **giữa các attempt**, không tự dừng một truy vấn JDBC đang bị treo; cần timeout truy vấn/kết nối phù hợp. Mã chỉ nhận diện hai SQLSTATE xác định bị hủy, **không tự retry lỗi kết nối** vì commit có thể đã thành công. Callback phải phân biệt lỗi commit, lỗi rollback và lỗi khi đóng connection; không để lỗi cleanup che mất kết quả commit đã được xác nhận. Nếu callback gọi dịch vụ ngoài DB, phải có idempotency/outbox phù hợp trước khi cho phép retry.
+Limitations of this illustrative code: the deadline is checked only **between attempts**, and does not automatically abort a hung JDBC query; configure appropriate query/connection timeouts. The code recognizes only two definite abort SQLSTATEs and **does not auto-retry connection errors**, since commit may have succeeded. The callback must distinguish commit errors, rollback errors, and connection-close errors without letting cleanup errors mask a confirmed commit outcome. If the callback invokes external non-DB services, proper idempotency/outbox must be in place before enabling retries.
 
-## 7. Retry toàn bộ đơn vị nghiệp vụ, không lặp câu SQL cuối cùng
+## 7. Retry the Entire Business Unit, Not Just the Last SQL Statement
 
-Khi PostgreSQL báo deadlock hoặc serialization failure, **toàn bộ transaction** đã thất bại. Các giá trị từng đọc trong transaction đó có thể không còn hợp lệ. Retry đúng phải mở transaction mới và thực hiện lại cả các bước đọc, kiểm tra, tính toán và ghi.
+When PostgreSQL reports a deadlock or serialization failure, the **entire transaction** has failed. Values previously read in that transaction may no longer be valid. A proper retry opens a fresh transaction and re-runs all reads, checks, calculations, and writes.
 
-Ví dụ một nghiệp vụ chuyển tiền:
+Consider a funds transfer:
 
 ```text
 BEGIN
-  đọc số dư nguồn và trạng thái tài khoản đích
-  kiểm tra số dư và hạn mức giao dịch
-  ghi bút toán và cập nhật hai tài khoản
+  read source balance and target account status
+  check balance and transaction limits
+  write ledger entries and update both accounts
 COMMIT
 ```
 
-Nếu `COMMIT` được PostgreSQL **từ chối với `40001`**, không được giữ lại số dư hoặc kết luận kiểm tra của attempt cũ để chỉ chạy lại câu `UPDATE`. Lần thử mới phải đọc lại dữ liệu và tính lại toàn bộ quyết định. Bất biến quan trọng nên có lớp bảo vệ bổ sung tại DB, ví dụ constraint, khóa hàng hoặc `UPDATE ... WHERE balance >= amount` kèm kiểm tra số hàng thực sự cập nhật.
+If `COMMIT` is **rejected by PostgreSQL with `40001`**, never keep the prior attempt's balance or validation outcome and re-run only the final `UPDATE`. The new attempt must re-read data and recompute every decision. Key invariants should also have DB-level enforcement, such as constraints, row locks, or `UPDATE ... WHERE balance >= amount` paired with checking the affected row count.
 
-Nếu `COMMIT` thất bại vì mất kết nối và **không có phản hồi đáng tin cậy**, không thể áp dụng quy tắc trên một cách mù quáng: transaction trước có thể đã được commit. Một `operation_id` được cấp từ đầu yêu cầu và giữ nguyên trong mọi attempt giúp đối soát:
+If `COMMIT` fails due to connection loss and **no reliable response arrives**, you cannot apply the rule above blindly: the prior transaction may have committed. An `operation_id` issued at the start of the request and kept across all attempts enables reconciliation:
 
 ```sql
 CREATE TABLE orders (
@@ -227,130 +227,130 @@ CREATE TABLE orders (
     status TEXT NOT NULL
 );
 
--- Trên kết nối mới, khi cần đối soát:
+-- On a fresh connection, when reconciling:
 SELECT id, request_hash, status
 FROM orders
 WHERE operation_id = :operation_id;
 ```
 
-`:operation_id` minh họa named parameter của một thư viện SQL; với JDBC thuần dùng `?` và bind UUID phù hợp. Nếu đã có đơn cùng `operation_id` và cùng request hash, trả về kết quả cũ; cùng ID nhưng nội dung khác cần báo xung đột. Nếu chưa thấy bản ghi, **một lần SELECT rỗng chưa tự chứng minh request cũ chắc chắn thất bại**: có thể còn transaction đang chạy hoặc dữ liệu replica chưa bắt kịp. Cần ràng buộc unique tại nguồn dữ liệu có thẩm quyền, retry với **cùng operation ID** khi được phép, hoặc chuyển sang trạng thái chờ đối soát.
+`:operation_id` illustrates a named parameter in a SQL library; in plain JDBC use `?` and bind the UUID accordingly. If an order already exists with the same `operation_id` and matching request hash, return the old outcome; same ID with different content must report a conflict. If no record appears yet, **an empty SELECT does not prove the old request failed**: a transaction could still be running or a replica could lag. You need a unique constraint on the authoritative source, retrying with the **same operation ID** when permitted, or transitioning to a pending-reconciliation state.
 
-Một hệ thống gửi sự kiện sau khi lưu đơn cũng cần giải quyết tình huống DB commit thành công nhưng publish thất bại. Có thể lưu outbox trong cùng transaction với đơn và để worker phát sự kiện lại bằng event ID ổn định; consumer phải khử trùng lặp. **Backoff không cung cấp exactly-once**, và rollback DB không hoàn tác email, HTTP request hoặc thanh toán đã xảy ra ở ngoài DB.
+Systems emitting events after saving orders must also handle the case where the DB committed yet publishing failed. Save an outbox record in the same transaction as the order and have a worker emit events with a stable event ID; consumers must deduplicate. **Backoff does not provide exactly-once delivery**, and DB rollback does not undo external emails, HTTP calls, or payments.
 
-## 8. Retry ở nhiều tầng và hiện tượng khuếch đại tải
+## 8. Multi-Layer Retries and Load Amplification
 
-Nếu mỗi tầng đều tự retry, tải thực tế có thể tăng theo cấp số nhân. Ví dụ gateway thử tối đa 3 lần, service A thử 3 lần và repository thử 3 lần: **một request logic có thể tạo tới `3 × 3 × 3 = 27` lượt gọi database**.
+If every layer retries independently, actual load multiplies exponentially. For instance, if the gateway tries up to 3 times, service A tries 3 times, and the repository tries 3 times: **one logical request can trigger up to `3 × 3 × 3 = 27` database calls**.
 
 ```mermaid
 flowchart TD
-    A[Client: một yêu cầu logic] --> B[Gateway: tối đa 3 attempts]
-    B --> C[Service: tối đa 3 attempts mỗi lượt gateway]
-    C --> D[Repository: tối đa 3 attempts mỗi lượt service]
-    D --> E[Database: có thể nhận tới 27 attempts]
+    A[Client: one logical request] --> B[Gateway: up to 3 attempts]
+    B --> C[Service: up to 3 attempts per gateway try]
+    C --> D[Repository: up to 3 attempts per service try]
+    D --> E[Database: may receive up to 27 attempts]
 ```
 
-Điều này đặc biệt nguy hiểm lúc DB đang lỗi hoặc pool cạn. Cần chọn **tầng sở hữu chính sách retry** phù hợp với ranh giới transaction và khả năng phân loại outcome; truyền **deadline**, request ID và ngân sách qua các tầng, tránh các lớp tự động lặp cùng thao tác mà không biết nhau.
+This is especially dangerous when the DB is failing or pools are exhausted. Designate **the layer that owns the retry policy** aligned with transaction boundaries and outcome classification; propagate **deadlines**, request IDs, and budgets across layers so nested layers do not blindly repeat the same work without knowing about one another.
 
-Với một API có nghiệp vụ ghi dữ liệu, tầng orchestration biết operation ID và ranh giới transaction thường là nơi quyết định có retry hay không. Driver hoặc pool có thể tự thực hiện một số thao tác phục hồi kết nối, nhưng không nên mặc định những thao tác đó an toàn với mọi câu lệnh ghi. Khi dùng framework resilience (Spring Retry, Resilience4j hoặc công cụ tương đương), cần kiểm tra cấu hình kết hợp với transaction management, đặc biệt thứ tự interceptor retry/transaction và propagation.
+For a data-mutating API, the orchestration layer that knows the operation ID and transaction boundaries is usually where retry decisions belong. Drivers or pools may perform some internal connection recovery, yet do not assume those recoveries are safe for every write statement. When using resilience frameworks (Spring Retry, Resilience4j, or equivalents), verify how they compose with transaction management—especially retry/transaction interceptor order and propagation.
 
-## 9. Phối hợp retry budget, concurrency limit và circuit breaker
+## 9. Coordinating Retry Budgets, Concurrency Limits, and Circuit Breakers
 
-Backoff và `maxAttempts` bảo vệ từng request. Khi nhiều request đồng thời gặp lỗi, cần thêm giới hạn **toàn hệ thống**:
+Backoff and `maxAttempts` protect an individual request. When many requests fail simultaneously, add **system-wide** safeguards:
 
-- **Retry budget:** giới hạn số retry bổ sung trong một khoảng thời gian, chẳng hạn token bucket được cấp token theo request gốc hoặc theo chính sách tải được phép. Khi hết token, ngừng retry ngay cả khi request cá nhân còn lượt.
-- **Concurrency limit / bulkhead:** giới hạn số transaction đang chạy, số request đang chờ connection hoặc số tác vụ xuất dữ liệu để tránh pool và DB bị chiếm hết.
-- **Circuit breaker:** khi backend liên tục lỗi hoặc latency vượt ngưỡng, tạm từ chối request hoặc chuyển sang chế độ thăm dò giới hạn để giảm tải lên dependency.
-- **Admission control và hàng đợi hữu hạn:** không nhận vô hạn công việc mới khi hệ thống không còn năng lực xử lý.
+- **Retry budget:** caps additional retries within a time window—for example, a token bucket replenished by original requests or allowed load ratios. Once empty, stop retrying even if an individual request has attempts left.
+- **Concurrency limit / bulkhead:** limits concurrent transactions, requests awaiting connections, or heavy export tasks so pools and the DB are not monopolized.
+- **Circuit breaker:** when a backend continuously fails or latency breaches thresholds, temporarily reject requests or switch to limited probing to take pressure off the dependency.
+- **Admission control and bounded queues:** stop accepting unbounded new work when capacity is gone.
 
-Các cơ chế này có mục tiêu khác nhau. Circuit breaker không thay thế idempotency; giới hạn concurrency không quyết định một transaction đã commit hay chưa; retry budget không thay thế deadline. Phối hợp chúng giúp tránh tình huống retry có ích cho một request nhưng gây suy giảm cho toàn dịch vụ.
+These mechanisms serve distinct goals. A circuit breaker does not replace idempotency; a concurrency limit does not tell whether a transaction committed; a retry budget does not replace a deadline. Combining them avoids situations where retries help one request while degrading the entire service.
 
-### Phân biệt Retry-After với jitter
+### Distinguishing Retry-After from Jitter
 
-Một dependency HTTP có thể trả `429 Too Many Requests` hoặc `503 Service Unavailable` kèm `Retry-After` để yêu cầu client đợi:
+An HTTP dependency may return `429 Too Many Requests` or `503 Service Unavailable` with `Retry-After` asking the client to wait:
 
 ```http
 HTTP/1.1 429 Too Many Requests
 Retry-After: 3
 ```
 
-Giá trị có thể là số giây hoặc ngày giờ theo định dạng HTTP. Nếu server yêu cầu đợi ba giây, không được dùng full jitter 100 ms để thử lại gần như tức thì. Hãy ưu tiên thỏa mãn khoảng chờ do server thông báo (khi hợp lệ), giới hạn theo deadline hiện có; nếu không còn đủ ngân sách thì **dừng và phản hồi caller**. Với giá trị ngày, chú ý sai lệch đồng hồ và tính hợp lệ của header; có thể dùng thông tin thời gian phản hồi phù hợp khi xác định khoảng đợi.
+The value may be a number of seconds or an HTTP-formatted timestamp. If the server asks to wait three seconds, do not use 100 ms full jitter and retry almost immediately. Honor the server-requested wait (when valid), bounded by the remaining deadline; if insufficient budget remains, **stop and respond to the caller**. For date values, mind clock skew and header validity; response timing metadata can help determine the pause.
 
-Thời điểm được phép gửi lại khác với việc request có **ngữ nghĩa an toàn để gửi lại**. HTTP `POST` có thể đã gây tác dụng trước khi client nhận lỗi; cần khóa idempotency hoặc giao thức đối soát của dịch vụ đó. Đừng tự coi `503` hay timeout là bằng chứng giao dịch không xảy ra.
+When you are permitted to resend is distinct from whether a request is **semantically safe to resend**. An HTTP `POST` may already have caused effects before the client received the error; you need an idempotency key or the service's reconciliation protocol. Never treat `503` or a timeout as proof the operation did not execute.
 
-## 10. Timeout và cancellation là một phần của chính sách retry
+## 10. Timeouts and Cancellation Are Part of the Retry Policy
 
-Một request có deadline 3 giây không thể dành 3 giây để chờ backoff rồi tiếp tục chạy một truy vấn không có timeout. Cần phân bổ thời gian cho **lấy connection**, **thực thi SQL**, **đợi khóa**, **đợi backoff** và **trả kết quả** theo ngân sách còn lại.
+A request with a 3-second deadline cannot spend 3 seconds sleeping in backoff and then run an unbounded query. Allocate remaining budget across **acquiring a connection**, **executing SQL**, **lock waits**, **backoff waits**, and **returning the response**.
 
-Ví dụ PostgreSQL/JDBC có thể dùng các cơ chế với phạm vi khác nhau:
+For example, PostgreSQL/JDBC can use mechanisms with different scopes:
 
-| Cơ chế | Phạm vi tác động | Lưu ý |
+| Mechanism | Scope of Effect | Notes |
 |---|---|---|
-| Timeout lấy connection từ pool | Thời gian chờ có connection | Pool thiếu capacity là dấu hiệu quá tải, không nên tăng retry thiếu kiểm soát |
-| `Statement.setQueryTimeout(...)` | Thời gian thực thi theo hợp đồng JDBC driver | Không mặc nhiên bao trùm thời gian Java xử lý sau truy vấn |
-| PostgreSQL `lock_timeout` | Chờ lấy khóa tại DB | Có thể đưa transaction vào trạng thái lỗi cần rollback |
-| PostgreSQL `statement_timeout` | Thời gian statement tại DB | Phải kiểm tra cấu hình theo transaction/session và loại câu SQL |
-| `Connection.setNetworkTimeout(...)` | Chờ I/O network theo hỗ trợ của driver | Không đồng nghĩa đảm bảo rollback hay xác định outcome commit |
-| Deadline nghiệp vụ | Thời gian tổng từ request đến phản hồi | Cần kiểm tra giữa các attempt và truyền vào các bước con |
+| Pool acquisition timeout | Wait time for a connection | Pool capacity shortage indicates overload; do not increase retries recklessly |
+| `Statement.setQueryTimeout(...)` | Execution time per JDBC driver contract | Does not automatically cover post-query Java processing time |
+| PostgreSQL `lock_timeout` | Lock wait time at DB | Can put the transaction into an aborted state needing rollback |
+| PostgreSQL `statement_timeout` | Statement duration at DB | Check configuration per transaction/session and SQL statement type |
+| `Connection.setNetworkTimeout(...)` | Network I/O wait per driver support | Does not guarantee rollback or resolve commit outcome |
+| Business deadline | Total time from request arrival to response | Check between attempts and propagate to sub-steps |
 
-Khi bị interrupt hoặc request bị cancel, vòng lặp phải dừng và trả lại tài nguyên. Java `Thread.sleep` ném `InterruptedException` và xóa trạng thái interrupt; nếu bắt ngoại lệ để tiếp tục xử lý, cần khôi phục `Thread.currentThread().interrupt()` và **không thực hiện thêm attempt**. Trong mô hình bất đồng bộ/reactive, phải xử lý signal cancel và đóng connection/transaction đúng hợp đồng framework. Không đặt một retry vô hạn trong thread phục vụ request HTTP.
+On thread interruption or request cancellation, the retry loop must stop and release resources. Java's `Thread.sleep` throws `InterruptedException` and clears the interrupt flag; if catching it for cleanup, restore `Thread.currentThread().interrupt()` and **make no further attempts**. In async/reactive models, handle cancel signals and close connections/transactions per framework contract. Never run an infinite retry loop on an HTTP request-handling thread.
 
-## 11. Đo hiệu quả của retry và phát hiện retry storm
+## 11. Measuring Retry Effectiveness and Detecting Retry Storms
 
-Retry có thể che một backend đang hoạt động kém: người dùng cuối chỉ thấy một số request thành công, trong khi lượng SQL và độ trễ đã tăng mạnh. Vì vậy nên theo dõi đồng thời:
+Retries can mask a struggling backend: end users see some requests succeed while SQL volume and latency climb sharply. Monitor these together:
 
-| Metric | Câu hỏi cần trả lời |
+| Metric | Question to Answer |
 |---|---|
-| Request logic và tổng số attempt | Có bao nhiêu lượt SQL phát sinh thêm vì retry? |
-| Retry theo SQLSTATE, lỗi kết nối hoặc HTTP status | Loại sự cố nào đang tăng? |
-| Thành công ở attempt thứ 1, 2, 3... | Retry có tăng tỷ lệ thành công thực tế không? |
-| p50/p95/p99 end-to-end latency | Retry có khiến những request thành công trở nên quá chậm không? |
-| Delay thực tế và số lần đụng cap | Chính sách backoff/jitter có đúng cấu hình không? |
-| Dừng vì attempts/deadline/budget/circuit breaker | Hệ thống bảo vệ tải ở điểm nào? |
-| Pool active/pending, lock wait, deadlock | Retry có làm tăng tranh chấp và cạn tài nguyên không? |
-| Số lần outcome commit không xác định và phải đối soát | Có rủi ro ghi trùng hoặc mất xác nhận không? |
+| Logical requests vs. total attempts | How much extra SQL traffic are retries generating? |
+| Retries by SQLSTATE, connection error, or HTTP status | Which failure mode is surging? |
+| Successes on attempt 1, 2, 3... | Are retries actually improving completion rates? |
+| p50/p95/p99 end-to-end latency | Are retries making successful requests too slow? |
+| Actual delays and cap-hit counts | Are backoff and jitter configured properly? |
+| Stops due to attempts/deadline/budget/circuit breaker | Where is load protection kicking in? |
+| Pool active/pending, lock waits, deadlocks | Are retries worsening contention and exhausting resources? |
+| Unknown commit outcomes requiring reconciliation | Is there duplicate-write or lost-ACK risk? |
 
-Log nên chứa mã lỗi, attempt number, thời gian đã qua, thời gian chờ được chọn và operation ID/trace ID hợp lệ. Không ghi mật khẩu, token, PII hoặc payload nhạy cảm. Không đưa operation ID riêng của từng request vào nhãn metric có cardinality cao; sử dụng log/trace để truy vết.
+Logs should include error codes, attempt number, elapsed time, chosen wait duration, and valid operation/trace IDs. Never log passwords, tokens, PII, or sensitive payloads. Do not put per-request operation IDs into high-cardinality metric labels; use logs/traces for per-request investigation.
 
-## 12. Kiểm thử policy bằng tình huống có kiểm soát
+## 12. Testing Policies With Controlled Scenarios
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Hai attempt gặp `40001`, attempt tiếp thành công | Tổng 3 attempts; mỗi lần là transaction mới; dữ liệu cuối đúng |
-| Lỗi `23505` hoặc lỗi đầu vào | Không retry; trả lỗi nghiệp vụ sớm |
-| `maxAttempts = 4`, mọi attempt lỗi | Có đúng **4 lần chạy** và nhiều nhất **3 khoảng đợi** |
-| Gần hết deadline | Không khởi động attempt mới quá hạn; không ngủ vượt thời gian còn lại |
-| Random chọn biên 0 và delay cap | Full jitter luôn trong khoảng, không âm/tràn số |
-| Thread bị interrupt khi chờ | Dừng vòng retry, giữ trạng thái interrupt |
-| Mất kết nối lúc `COMMIT` | Không tự phát lại ghi với operation ID mới; chuyển sang đối soát |
-| Nhiều client cùng lỗi | Retry phân tán hơn, budget và concurrency limit giữ tải trong giới hạn |
+| Two attempts hit `40001`, next succeeds | 3 attempts total; each opens a fresh transaction; final data is correct |
+| `23505` or invalid input error | No retry; returns business error promptly |
+| `maxAttempts = 4`, all attempts fail | Exactly **4 executions** and at most **3 wait intervals** |
+| Near deadline expiration | Does not start an expired attempt; does not sleep past remaining time |
+| Random draws hit 0 and delay cap | Full jitter stays in bounds, no negatives or overflow |
+| Thread interrupted while waiting | Exits retry loop, preserves interrupt status |
+| Connection lost during `COMMIT` | Does not resend write with new operation ID; transitions to reconciliation |
+| Multiple clients fail simultaneously | Retries are dispersed; budget and concurrency limits keep load bounded |
 
-Để unit test có tính quyết định, tách **nguồn ngẫu nhiên, đồng hồ và thao tác ngủ** thành các dependency có thể điều khiển. Điều đó cho phép kiểm tra lịch retry mà không chờ thời gian thật hoặc phụ thuộc may rủi. Với xung đột transaction, dùng integration test trên PostgreSQL để xác nhận SQLSTATE, commit/rollback và retry transaction mới. Kiểm thử kết quả nghiệp vụ sau các lần retry quan trọng hơn việc chỉ kiểm tra hàm tính delay.
+To make unit tests deterministic, inject **random source, clock, and sleep action** as controllable dependencies. That lets you test retry schedules without waiting in real time or relying on luck. For transaction conflicts, use integration tests against PostgreSQL to verify SQLSTATE, commit/rollback, and fresh-transaction retries. Verifying final business state after retries matters more than testing delay math alone.
 
-Tránh sử dụng `Thread.sleep` trong test để *hy vọng* các giao dịch đụng nhau đúng thời điểm. Nên đồng bộ hai kết nối bằng barrier/latch hoặc cơ chế điều phối test. Với lỗi mạng và commit outcome không xác định, cần fault injection ở môi trường thử nghiệm thích hợp; không gây gián đoạn database production.
+Avoid using `Thread.sleep` in tests *hoping* transactions collide at the right moment. Synchronize two connections using barriers/latches or test coordination hooks. For network errors and unknown commit outcomes, use fault injection in a proper test environment; never disrupt a production database.
 
-## 13. Tình huống tổng hợp: đặt hàng trong giờ cao điểm
+## 13. Synthesis Scenario: Peak-Hour Order Placement
 
-Một API Java tạo đơn hàng và cập nhật tồn kho. Trong giờ cao điểm, transaction có thể nhận `40001` vì các cập nhật cạnh tranh. Phiên bản đầu tiên retry ngay trong một method `@Transactional`, nên transaction lỗi không được thay thế; đồng thời client retry HTTP sau timeout làm xuất hiện đơn hàng trùng.
+A Java API creates orders and updates inventory. During peak traffic, transactions can hit `40001` due to concurrent updates. The first version retried inside a single `@Transactional` method, so broken transactions were never replaced; meanwhile, clients retried HTTP calls after timeouts, creating duplicate orders.
 
-Thiết kế có kiểm soát:
+Controlled design:
 
-1. Client cấp **operation ID** cho yêu cầu logic và giữ nguyên qua mọi lần gửi lại. DB áp đặt `UNIQUE (operation_id)` và lưu request hash để phát hiện ID dùng lại với nội dung khác.
-2. Mỗi attempt mở **transaction mới**, đọc lại tồn kho và các điều kiện nghiệp vụ, cập nhật dữ liệu và outbox cùng transaction. Chỉ retry nếu transaction được DB xác nhận đã bị hủy và không có tác dụng ngoài DB chưa được kiểm soát.
-3. Dùng backoff lũy thừa có cap cùng jitter, `maxAttempts`, deadline và retry budget chung. Tính thời gian chờ theo phần ngân sách còn lại.
-4. Nếu `COMMIT` bị mất xác nhận, **đối soát** theo operation ID từ nguồn authoritative; không tự tạo đơn mới với ID khác.
-5. Sau khi vượt giới hạn, trả lỗi theo hợp đồng hoặc chuyển sang xử lý hàng đợi có trạng thái, tránh tiếp tục retry trong request đã hết thời hạn.
-6. Đo tỷ lệ thành công sau retry, p95/p99, lock wait và pool usage để điều chỉnh chính sách theo hiệu quả thực tế.
+1. Client issues an **operation ID** for the logical request and preserves it across all retries. DB enforces `UNIQUE (operation_id)` and stores a request hash to catch ID reuse with different content.
+2. Each attempt opens a **fresh transaction**, re-reads stock and business conditions, updates data, and writes outbox entries in the same transaction. Retry only when the DB confirms transaction abort and no uncontrolled external DB side effects exist.
+3. Apply capped exponential backoff with jitter, `maxAttempts`, deadlines, and a shared retry budget. Compute wait durations against remaining budget.
+4. If `COMMIT` acknowledgment is lost, **reconcile** by operation ID against the authoritative source; never issue a new order with a different ID.
+5. Once limits are exceeded, return a contract-appropriate error or hand off to stateful queue processing rather than retrying forever on an expired request.
+6. Measure post-retry success rates, p95/p99 latency, lock waits, and pool usage to tune the policy from real impact.
 
-Nếu có thanh toán hoặc thông báo, phải thiết kế idempotency và quy trình phục hồi riêng cho hệ thống ngoài DB. Việc thêm jitter chỉ làm giảm đỉnh tải, **không biến nhiều hệ thống thành một transaction nguyên tử**.
+If payments or notifications are involved, design dedicated idempotency and recovery flows for those non-DB systems. Adding jitter only smooths load spikes; **it does not turn multiple systems into one atomic transaction**.
 
-## 14. Nguyên tắc cần nhớ
+## 14. Principles to Remember
 
-- **Phân loại lỗi và trạng thái commit trước khi retry**: transaction chắc chắn bị hủy khác hoàn toàn với commit outcome không xác định.
-- **Retry lại toàn bộ quyết định trong transaction mới**, không tái sử dụng dữ liệu đã đọc trong attempt lỗi hoặc dùng lại transaction đã rollback.
-- **Backoff có cap + jitter** giúp giảm tần suất và sự đồng bộ giữa các retry; không thay thế giới hạn tải.
-- **Giới hạn số attempt, deadline và timeout mỗi bước**; dừng khi có cancel/interrupt hoặc backend yêu cầu chờ vượt quá deadline.
-- **Phối hợp retry budget, concurrency limit và circuit breaker** khi nhiều request có thể cùng lỗi; tránh khuếch đại retry ở nhiều tầng.
-- **Duy trì operation ID và idempotency** cho thao tác ghi, đặc biệt khi không biết chắc giao dịch trước đã commit hay chưa.
-- **Đo cả tỷ lệ thành công và chi phí retry**: độ trễ, lock wait, pool usage, tổng số attempt và số thao tác cần đối soát.
+- **Classify errors and commit state before retrying:** a definitely aborted transaction is completely different from an unknown commit outcome.
+- **Retry the entire decision inside a fresh transaction**, never reusing data read in a failed attempt or reusing a rolled-back transaction.
+- **Capped backoff + jitter** reduces retry frequency and synchronization; it does not replace load limits.
+- **Bound attempt counts, deadlines, and per-step timeouts**; stop on cancellation/interrupts or when a dependency asks to wait past the deadline.
+- **Coordinate retry budgets, concurrency limits, and circuit breakers** when many requests can fail together; avoid multi-layer retry amplification.
+- **Preserve operation IDs and idempotency** for writes, especially when unsure whether a prior transaction committed.
+- **Measure both retry success rates and retry costs:** latency, lock waits, pool usage, total attempts, and operations needing reconciliation.
 
-Một cơ chế retry đúng phải biết **khi nào được thử lại, đợi bao lâu, phân tán các lần thử ra sao và khi nào phải dừng**. Trong lớp persistence của Java, giá trị của retry nằm ở khả năng phục hồi sự cố tạm thời trong khi vẫn giữ bất biến nghiệp vụ, kiểm soát thời gian phản hồi và tránh gây thêm quá tải lên hệ thống lưu trữ.
+A sound retry mechanism knows **when to retry, how long to wait, how to stagger attempts, and when to stop**. In Java's persistence layer, the value of retries lies in recovering from transient glitches while upholding business invariants, bounding response latency, and avoiding extra overload on storage systems.

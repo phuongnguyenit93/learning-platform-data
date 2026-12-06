@@ -1,63 +1,63 @@
-# Ngăn mô hình dữ liệu nội bộ quyết định toàn bộ thiết kế API
+# Preventing Internal Data Models from Dictating the Entire API Design
 
-> **Phạm vi:** Bài học thuộc **INTEGRATION_API_REST**, chương **Thao tác tài nguyên**. Người học thiết kế REST API theo resource, URI, HTTP method, status code và hợp đồng dữ liệu có chủ đích; giữ cho cấu trúc công khai phục vụ nhu cầu của client thay vì sao chép bảng cơ sở dữ liệu hoặc JPA Entity. Ví dụ sử dụng Java/Spring, DTO, lớp ánh xạ, OpenAPI, phân trang, idempotency, xác thực, phân quyền và kiểm thử hợp đồng; nguyên tắc tương tự áp dụng cho công nghệ khác.
+> **Scope:** Lesson in **INTEGRATION_API_REST**, chapter **Resource Operations**. Learners design REST APIs deliberately around resources, URIs, HTTP methods, status codes, and data contracts—keeping public structures aligned with client needs rather than mirroring database tables or JPA Entities. Examples use Java/Spring, DTOs, mappers, OpenAPI, pagination, idempotency, authentication, authorization, and contract testing; identical principles apply to other stacks.
 
-## 1. Vấn đề: một bảng cơ sở dữ liệu không phải mặc nhiên là một resource API
+## 1. Problem: a database table is not automatically an API resource
 
-Trong một dự án mới, cách nhanh nhất để dựng endpoint thường là tạo một JPA Entity, repository và controller trả thẳng entity qua JSON. Ví dụ có bảng `orders`, lập tức tạo `GET /orders`, `POST /orders`, `PUT /orders/{id}` và `DELETE /orders/{id}` với toàn bộ cột bảng được mở cho client. Ban đầu rất tiện, nhưng về lâu dài mọi thay đổi nội bộ có thể trở thành thay đổi đối với client:
+In a new project, the fastest way to spin up endpoints often seems to be creating a JPA Entity, repository, and controller that serializes the entity straight to JSON. Given an `orders` table, developers immediately expose `GET /orders`, `POST /orders`, `PUT /orders/{id}`, and `DELETE /orders/{id}` with every column open to clients. That feels convenient early on, yet over time every internal change turns into a breaking change for clients:
 
-- Đổi tên cột `customer_id` thành `buyer_account_id` làm JSON đổi tên ngoài ý muốn.
-- Tách bảng `orders` và `order_items` khiến JSON thay đổi dù nghiệp vụ đặt hàng không đổi.
-- Thêm cột `fraud_score`, `internal_note` hay `cost_price` vô tình xuất hiện trong phản hồi.
-- Cho phép client gửi `status: "PAID"` hoặc `discountPercent: 100` vì các field của entity có setter.
-- Lazy relationship có thể gây N+1 query, vòng tham chiếu khi serialize hoặc lỗi `LazyInitializationException`.
-- Một thao tác nghiệp vụ như hủy đơn phải đi qua quy tắc bù hoàn tiền và trả hàng, nhưng `DELETE /orders/{id}` lại xóa row không theo workflow.
+- Renaming column `customer_id` to `buyer_account_id` unexpectedly renames JSON keys.
+- Splitting `orders` and `order_items` alters the JSON shape even though order placement did not change.
+- Adding `fraud_score`, `internal_note`, or `cost_price` accidentally leaks them in API responses.
+- Clients can submit `status: "PAID"` or `discountPercent: 100` because entity fields expose setters.
+- Lazy relationships trigger N+1 queries, circular serialization loops, or `LazyInitializationException`.
+- A business workflow like cancelling an order requires refund and return rules, yet `DELETE /orders/{id}` blindly deletes the row outside any workflow.
 
-**Phản mẫu cốt lõi:** lấy schema lưu trữ làm hợp đồng API mặc định, khiến client phụ thuộc vào các quyết định tối ưu database, persistence framework và cấu trúc mã nội bộ. API tồn tại để trao đổi **khả năng và thông tin có ý nghĩa với người dùng**, không phải để công bố toàn bộ bộ nhớ của server.
+**Core anti-pattern:** treating the storage schema as the default API contract, coupling clients to database optimizations, persistence frameworks, and internal code structure. APIs exist to exchange **meaningful capabilities and information with consumers**, not to expose server memory directly.
 
-Điều này không có nghĩa mọi DTO bắt buộc phải khác từng trường so với bảng. Với chức năng CRUD đơn giản, resource công khai có thể rất gần với dữ liệu lưu trữ. Điều quan trọng là sự tương đồng được **chọn có chủ ý, có kiểm soát**, không phải hệ quả ngầm của serializer.
+This does not mean every DTO must differ field-for-field from tables. For straightforward CRUD features, public resources may resemble stored rows closely. What matters is that similarity is **deliberate and controlled**, never an accidental side effect of a serializer.
 
-### 1.1. Kết quả học tập
+### 1.1. Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt **resource API**, **biểu diễn JSON**, **domain model**, **persistence entity** và **schema cơ sở dữ liệu**.
-- Nhận diện khi API bị ràng buộc quá mức vào DB schema/JPA Entity và giải thích tác động lên bảo mật, hiệu năng, versioning, trải nghiệm client.
-- Thiết kế URI và thao tác từ hành trình nghiệp vụ, vòng đời resource và ranh giới aggregate.
-- Thiết kế request/response DTO có trường công khai ổn định, quy tắc validation, quyền cập nhật và hợp đồng lỗi rõ ràng.
-- Triển khai lớp controller, application service, mapper và repository bằng Java/Spring mà không lộ persistence model.
-- Áp dụng idempotency, ETag/`If-Match`, pagination, cache và OpenAPI phù hợp để bảo vệ hợp đồng qua các lần refactor nội bộ.
-- Viết phép kiểm hợp đồng nhằm cho phép thay đổi cấu trúc dữ liệu nội bộ mà client vẫn hoạt động bình thường.
+- Distinguish **API resources**, **JSON representations**, **domain models**, **persistence entities**, and **database schemas**.
+- Recognize when an API is overly coupled to DB schemas/JPA Entities and explain its impact on security, performance, versioning, and client experience.
+- Design URIs and operations from business journeys, resource lifecycles, and aggregate boundaries.
+- Design request/response DTOs with stable public fields, validation rules, edit permissions, and clear error contracts.
+- Implement controllers, application services, mappers, and repositories in Java/Spring without exposing persistence models.
+- Apply idempotency, ETag/`If-Match`, pagination, caching, and OpenAPI appropriately to protect contracts across internal refactors.
+- Write contract tests enabling internal storage refactors while keeping clients working seamlessly.
 
-## 2. Năm khái niệm cần phân biệt
+## 2. Five concepts to distinguish
 
-| Khái niệm | Nó trả lời câu hỏi gì? | Ví dụ hệ thống đặt hàng | Có nhất thiết công khai cho client? |
+| Concept | What question does it answer? | Ordering system example | Must it be public to clients? |
 |---|---|---|---|
-| **Resource API** | Client đang thao tác đối tượng hoặc khái niệm nghiệp vụ nào? | Một đơn hàng có định danh `ord_916` | URI và hành vi có, cách lưu không |
-| **Representation** | Dữ liệu nào được công bố tại thời điểm đọc hoặc ghi? | JSON gồm mã đơn, trạng thái, dòng hàng, tổng tiền | Có, theo quyền và hợp đồng |
-| **Domain model** | Quy tắc và bất biến nghiệp vụ là gì? | Đơn không thể xác nhận nếu hàng chưa giữ chỗ; hủy đơn có quy tắc | Không nhất thiết; có thể dùng nội bộ |
-| **Persistence entity / ORM mapping** | Ứng dụng làm việc với dữ liệu lưu trữ ra sao? | `OrderEntity`, `OrderLineEntity`, version column | Không |
-| **Database schema** | Dữ liệu được tổ chức vật lý và chuẩn hóa như thế nào? | Bảng `orders`, `order_lines`, `payment_attempts` | Không |
+| **API resource** | Which business object or concept is the client acting upon? | An order identified as `ord_916` | URI and behavior yes; storage layout no |
+| **Representation** | What data is published at read or write time? | JSON containing order ID, status, line items, total | Yes, per permissions and contract |
+| **Domain model** | What are the business rules and invariants? | Orders cannot confirm without reserved stock; cancellation rules | Not necessarily; may stay internal |
+| **Persistence entity / ORM mapping** | How does the application interact with stored data? | `OrderEntity`, `OrderLineEntity`, version column | No |
+| **Database schema** | How is data physically organized and normalized? | Tables `orders`, `order_lines`, `payment_attempts` | No |
 
-Một **resource** có thể được tổng hợp từ nhiều bảng hoặc nhiều dịch vụ. Ngược lại, một bảng nội bộ có thể không nên có endpoint riêng vì nó chỉ phục vụ triển khai. Resource thường có một danh tính URI ổn định, các phương thức được hỗ trợ và representation tùy theo trạng thái/ủy quyền.
+One **resource** can aggregate data from multiple tables or services. Conversely, an internal table might never merit its own endpoint because it exists purely as an implementation detail. Resources typically have stable URI identities, supported HTTP methods, and state-/permission-dependent representations.
 
 ~~~mermaid
 flowchart LR
-    C["Client web / mobile / partner"] -->|"HTTP: URI, method, JSON, status"| A["REST API contract"]
+    C["Web / mobile / partner clients"] -->|"HTTP: URI, method, JSON, status"| A["REST API contract"]
     A -->|"DTO + validation + authorization"| UC["Application use case"]
-    UC -->|"Đối tượng và quy tắc nghiệp vụ"| D["Domain model"]
+    UC -->|"Domain objects and business rules"| D["Domain model"]
     D -->|"Repository abstraction"| R["Persistence adapter / JPA"]
     R --> DB[("Tables / indexes / storage")]
     UC --> M["Response projection / mapper"]
     M --> A
-    note1["Có thể thay entity/schema mà vẫn giữ DTO công khai"] -.-> R
+    note1["Entities/schemas can evolve while keeping public DTOs intact"] -.-> R
 ~~~
 
-Sơ đồ cho thấy các lớp chịu trách nhiệm khác nhau. Có ứng dụng nhỏ không cần tách thành nhiều module vật lý, nhưng vẫn nên giữ **ranh giới dữ liệu vào/ra và hành vi** độc lập với persistence framework.
+The diagram highlights distinct layer responsibilities. Small applications need not split into separate physical modules, yet should still preserve **input/output data and behavioral boundaries** independent of the persistence framework.
 
-## 3. Bắt đầu từ hành trình nghiệp vụ, không bắt đầu từ bảng
+## 3. Start from business journeys, not from tables
 
-Giả sử nội bộ một hệ thống thương mại điện tử có các bảng:
+Suppose an e-commerce backend internally has these tables:
 
 ~~~text
 customer_accounts
@@ -70,42 +70,42 @@ fraud_reviews
 audit_entries
 ~~~
 
-Sơ đồ quan hệ này hữu ích cho thiết kế dữ liệu nhưng không cho biết trực tiếp client cần làm gì. Hãy hỏi người dùng và đối tác:
+This relational schema aids storage design yet does not tell you directly what clients need to do. Ask users and partners:
 
-1. Khách cần **đặt hàng**, xem đơn, xem tình trạng giao hàng và yêu cầu hủy.
-2. Nhân viên hỗ trợ cần **tra cứu** nhưng không được xem thông tin điều tra gian lận nội bộ.
-3. Dịch vụ thanh toán cần gửi kết quả giao dịch theo hợp đồng riêng, có xác thực webhook.
-4. Đội vận hành cần điều tra lỗi và xem audit nội bộ, không thông qua cùng JSON công khai cho khách.
+1. Customers need to **place orders**, inspect orders, check shipping status, and request cancellations.
+2. Support agents need **lookup** capabilities without seeing internal fraud-investigation details.
+3. Payment providers need to deliver transaction outcomes under a separate authenticated webhook contract.
+4. Operations teams investigate incidents and inspect internal audits, separate from customer-facing JSON.
 
-Từ đó có thể thiết kế các resource và thao tác:
+From this, design resources and operations:
 
-| Nhu cầu | URI và phương thức khả dĩ | Ý nghĩa với client |
+| Need | Possible URI and method | Meaning to client |
 |---|---|---|
-| Tạo đơn | `POST /v1/orders` | Yêu cầu tạo đơn mới; server tính giá và kiểm tra ràng buộc |
-| Đọc đơn | `GET /v1/orders/{orderId}` | Lấy biểu diễn đơn mà caller được phép xem |
-| Danh sách đơn của người dùng | `GET /v1/orders?limit=20&cursor=...` | Duyệt tập đơn có kiểm soát phân trang |
-| Yêu cầu hủy đơn | `POST /v1/orders/{orderId}/cancellations` | Tạo **yêu cầu hủy** theo workflow, có thể thành công hoặc bị từ chối |
-| Đọc trạng thái yêu cầu hủy | `GET /v1/orders/{orderId}/cancellations/{id}` | Xem kết quả nghiệp vụ của một yêu cầu hủy |
-| Lấy trạng thái vận chuyển | `GET /v1/orders/{orderId}/tracking` | View tổng hợp từ shipment events, không buộc lộ từng row |
+| Create order | `POST /v1/orders` | Requests creating an order; server calculates prices and checks constraints |
+| Read order | `GET /v1/orders/{orderId}` | Fetches the order representation the caller is permitted to view |
+| List user's orders | `GET /v1/orders?limit=20&cursor=...` | Browses orders with controlled pagination |
+| Request cancellation | `POST /v1/orders/{orderId}/cancellations` | Creates a **cancellation request** workflow, which may succeed or be rejected |
+| Read cancellation status | `GET /v1/orders/{orderId}/cancellations/{id}` | Inspects business outcome of a cancellation request |
+| Check shipping status | `GET /v1/orders/{orderId}/tracking` | Aggregated view from shipment events without exposing raw rows |
 
-URI là ví dụ, không phải một tiêu chuẩn duy nhất. Đối với một tác vụ hủy đơn đơn giản và luôn đồng bộ, một hành vi cập nhật phù hợp trên resource đơn hoặc một resource hủy có thể đều được cân nhắc. Khi hủy có thể cần hoàn tiền, giải phóng tồn kho và chờ dịch vụ ngoài, **resource yêu cầu hủy** thể hiện vòng đời tốt hơn việc xóa trực tiếp bản ghi `orders`.
+URIs are illustrative, not a single rigid standard. For a simple, always-synchronous cancellation, updating an order resource or creating a cancellation resource can both be considered. When cancellation involves refunds, stock release, and waiting on external services, a **cancellation request resource** captures the lifecycle far better than deleting the `orders` row.
 
-### 3.1. Câu hỏi chọn resource
+### 3.1. Questions for selecting resources
 
-Với một khái niệm đang được đề xuất là resource, hãy kiểm tra:
+When evaluating a proposed resource concept, check:
 
-- **Danh tính:** client có cần tham chiếu nó giữa nhiều lần gọi hoặc nhiều phiên không?
-- **Vòng đời:** nó được tạo, chuyển trạng thái và kết thúc bằng quy tắc nào?
-- **Quyền sở hữu:** ai được đọc, tạo, sửa, hủy, và ở trạng thái nào?
-- **Bất biến:** có trường nào server phải tính hoặc quyết định thay vì tin giá trị client gửi?
-- **Ranh giới:** nó là một đối tượng nghiệp vụ, một hành động có kết quả theo dõi được, hay chỉ là chi tiết DB?
-- **Độ ổn định:** tên và cấu trúc có ý nghĩa lâu dài với người dùng/đối tác không, hay chỉ mô tả thuật toán lưu trữ hiện tại?
+- **Identity:** do clients need to reference it across multiple calls or sessions?
+- **Lifecycle:** what rules govern its creation, transitions, and completion?
+- **Ownership:** who may read, create, edit, cancel, and in which states?
+- **Invariants:** which fields must the server calculate or enforce rather than trusting client input?
+- **Boundaries:** is it a business object, a trackable action/process, or merely a DB detail?
+- **Stability:** do its name and shape hold long-term meaning for users/partners, or merely describe current storage mechanics?
 
-**Không phải mọi bảng phải có CRUD và không phải mọi resource phải có đủ GET/POST/PUT/PATCH/DELETE.** Chọn phương thức theo hành vi thực tế và ngữ nghĩa HTTP.
+**Not every table needs CRUD, and not every resource needs GET/POST/PUT/PATCH/DELETE.** Pick methods according to real behavior and HTTP semantics.
 
-### 3.2. Thiết kế representation từ góc nhìn client
+### 3.2. Designing representations from the client's perspective
 
-**Request tạo đơn** chỉ cần thông tin client có quyền đề xuất:
+An **order-creation request** needs only data the client is authorized to propose:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -122,9 +122,9 @@ Content-Type: application/json
 }
 ~~~
 
-Server tự xác định tài khoản từ danh tính đã xác thực, kiểm tra địa chỉ thuộc quyền của khách, tìm giá và khuyến mãi hợp lệ, tính tiền bằng số thập phân chính xác, kiểm tra tồn kho và xác định trạng thái khởi đầu. Không để client đặt `ownerId`, `totalAmount`, `paymentStatus`, `fraudScore` hay `createdAt` nếu đó là dữ liệu do hệ thống kiểm soát.
+The server resolves the account from the authenticated identity, verifies the address belongs to that customer, looks up valid prices and promotions, computes totals using exact decimals, checks stock, and assigns the initial status. Never let clients supply `ownerId`, `totalAmount`, `paymentStatus`, `fraudScore`, or `createdAt` when those belong to server control.
 
-**Phản hồi tạo đơn** có thể là:
+The **creation response** can look like:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -140,7 +140,7 @@ ETag: "ord_916-v1"
   "items": [
     {
       "sku": "BOOK-123",
-      "displayName": "Sách Java cơ bản",
+      "displayName": "Core Java Book",
       "quantity": 2,
       "unitPrice": "125000"
     }
@@ -150,31 +150,31 @@ ETag: "ord_916-v1"
 }
 ~~~
 
-Trong ví dụ, tiền được truyền bằng **chuỗi thập phân** để tránh cách biểu diễn dấu phẩy động không mong muốn trên một số client. Đây là quyết định hợp đồng; một API khác có thể dùng số nguyên đơn vị nhỏ nhất kèm currency hoặc JSON number có quy định độ chính xác. Điều bắt buộc là quy tắc đơn vị, làm tròn, tiền tệ và giới hạn giá trị được công bố rõ.
+Here, monetary amounts are passed as **decimal strings** to avoid binary floating-point surprises across clients. That is a contract choice; another API might use integer minor units plus currency or JSON numbers with stated precision. What is mandatory is publishing unit, rounding, currency, and range rules clearly.
 
-### 3.3. Một JSON có thể gom dữ liệu từ nhiều nơi
+### 3.3. A single JSON document can aggregate multiple sources
 
-Resource đơn hàng có thể cần `orders` cho header, `order_lines` cho mặt hàng, dịch vụ catalog để lấy tên hiển thị và dịch vụ payment để biểu diễn tình trạng thanh toán. API không buộc phải có URI tương ứng cho từng khóa ngoại. Tuy nhiên, aggregation phải được thiết kế về **độ trễ, cache, fallback và consistency**. Nếu dịch vụ catalog không phản hồi, API trả giá trị snapshot tên sản phẩm hay báo thiếu trường? Quyết định này thuộc hợp đồng.
+An order resource might draw header fields from `orders`, line items from `order_lines`, display names from a catalog service, and payment status from a payment service. APIs do not have to mirror every foreign key as its own URI. Still, aggregation requires explicit design for **latency, caching, fallbacks, and consistency**. If the catalog service is unreachable, does the API serve snapshotted product names or fail/omit fields? That decision belongs in the contract.
 
-## 4. Những phản mẫu do database dẫn dắt API
+## 4. Database-driven API anti-patterns
 
-| Phản mẫu | Dấu hiệu | Hệ quả | Cách thiết kế |
+| Anti-pattern | Symptom | Consequence | Better design |
 |---|---|---|---|
-| **Database-as-API** | URI và JSON dùng nguyên tên bảng/cột | Client phụ thuộc vào schema | Định nghĩa resource và field theo nhu cầu người dùng |
-| **Expose JPA Entity** | Controller trả `OrderEntity` trực tiếp | Lộ dữ liệu, lazy load, cycle, N+1, serializer quyết định contract | Dùng request/response DTO hoặc projection có kiểm soát |
-| **Generic CRUD cho mọi bảng** | Mọi table đều có GET/POST/PUT/DELETE | Cho phép thao tác trái quy tắc nghiệp vụ | Chọn endpoint theo vòng đời và invariants |
-| **Mass assignment** | `save(requestBody)` gán toàn bộ field entity | Client cập nhật status/price/owner trái phép | Allowlist field được sửa, tách input DTO theo use case |
-| **Deep ORM graph** | JSON chứa toàn bộ quan hệ lazy/eager | Payload lớn, vòng tham chiếu, N+1, lộ thông tin | Flat DTO, liên kết resource và query có mục tiêu |
-| **Leaky internal IDs** | Client nhận khóa nối bảng, ID transaction kỹ thuật | Coupling và nguy cơ dò dữ liệu | ID công khai ổn định; mapping sang PK riêng nếu cần |
-| **Data access quyết định authorization** | Có row trong DB là trả cho client | BOLA/IDOR, lộ dữ liệu liên tenant | Phân quyền theo chủ thể và tài nguyên trước khi trả |
-| **Trạng thái từ cột tùy ý** | `PATCH {"status":"PAID"}` | Bỏ qua kiểm chứng thanh toán | Chuyển trạng thái qua nghiệp vụ có quy tắc |
-| **Filter theo tên cột SQL** | Client gửi `sort=cost_price,table_id` | Lộ schema, query không ổn định hoặc tốn tài nguyên | Danh sách filter/sort công khai được phép |
-| **Chuyển lỗi DB thẳng ra API** | Trả tên constraint, SQL exception | Lộ chi tiết nội bộ, khó sinh SDK | Ánh xạ sang status và Problem Details ổn định |
+| **Database-as-API** | URIs and JSON reuse raw table/column names | Clients couple tightly to schema | Define resources and fields around consumer needs |
+| **Expose JPA Entity** | Controller returns `OrderEntity` directly | Data leaks, lazy loads, cycles, N+1, serializer dictates contract | Use request/response DTOs or controlled projections |
+| **Generic CRUD for every table** | Every table gets GET/POST/PUT/DELETE | Allows operations bypassing business rules | Expose endpoints matching lifecycles and invariants |
+| **Mass assignment** | `save(requestBody)` populates all entity fields | Clients tamper with status/price/owner | Whitelist editable fields; split input DTOs by use case |
+| **Deep ORM graph** | JSON dumps full lazy/eager relations | Bloated payloads, reference cycles, N+1, data leaks | Flat DTOs, resource links, targeted queries |
+| **Leaky internal IDs** | Clients see join-table keys or technical transaction IDs | Coupling and enumeration risks | Stable public IDs mapped to internal PKs if needed |
+| **Data access dictates authorization** | If a DB row exists, return it | BOLA/IDOR, cross-tenant leaks | Authorize principal and resource before returning |
+| **Arbitrary status columns** | `PATCH {"status":"PAID"}` | Bypasses payment verification | Transition state through guarded business use cases |
+| **Filtering by SQL column names** | Client sends `sort=cost_price,table_id` | Exposes schema, causes unstable or expensive queries | Allowlist public filter/sort names |
+| **Passing raw DB errors to API** | Returns constraint names or SQL exceptions | Leaks internals, breaks SDK generation | Map to stable HTTP statuses and Problem Details |
 
-### 4.1. Ví dụ controller dễ gây hại
+### 4.1. Example of a harmful controller
 
 ~~~java
-// PHẢN MẪU: chỉ minh họa vấn đề, không dùng làm API sản xuất.
+// ANTI-PATTERN: illustrates problems only; never use as a production API.
 @RestController
 @RequestMapping("/v1/order_table")
 class UnsafeOrderController {
@@ -192,64 +192,64 @@ class UnsafeOrderController {
 }
 ~~~
 
-Vấn đề không chỉ là tên URI xấu. Đưa `OrderEntity` vào request cho phép serializer gán các field mà client không nên kiểm soát. Trả entity trong response khiến các association, annotation Jackson, kiểu dữ liệu Java, tên cột/field và cơ chế lazy loading trở thành một phần hợp đồng ngoài ý muốn. Ngay cả khi dùng `@JsonIgnore`, vẫn phải xét xem phần bị bỏ qua có thay đổi theo use case và quyền người dùng không.
+The flaw goes well beyond ugly URI names. Taking `OrderEntity` in requests lets deserializers populate fields clients must never control. Returning the entity in responses turns associations, Jackson annotations, Java field types, column names, and lazy loading into unintended parts of the public contract. Even with `@JsonIgnore`, ignored fields vary across use cases and user roles.
 
-## 5. Thiết kế contract-first: từ nhu cầu đến request/response
+## 5. Contract-first design: from needs to requests/responses
 
-**Contract-first** ở đây nghĩa là chốt ngữ nghĩa tài nguyên, field, mã lỗi, quyền và ví dụ trước khi chốt cách persistence thể hiện chúng. Không bắt buộc phải viết OpenAPI trước mọi dòng code; quan trọng là contract có thể review và test độc lập với DB schema.
+**Contract-first** here means finalizing resource semantics, fields, error codes, permissions, and examples before locking in how persistence stores them. Writing OpenAPI before every line of code is not mandatory; what matters is that contracts can be reviewed and tested independently of DB schemas.
 
-Một quy trình có thể lặp lại:
+A repeatable workflow:
 
-1. **Chọn hành trình:** “Khách đặt hàng”, “Khách xem đơn”, “Khách yêu cầu hủy”.
-2. **Liệt kê bất biến nghiệp vụ:** giá do server tính, không vượt tồn kho đã xác nhận, chỉ chủ đơn được hủy trong điều kiện cho phép.
-3. **Định nghĩa resource:** tên, URI, định danh, lifecycle, các liên kết và quyền.
-4. **Định nghĩa representation:** trường nào nhận từ client, trường nào do server trả, trường nào ẩn vì bảo mật.
-5. **Định nghĩa HTTP contract:** method, status, `Location`, `ETag`, `If-Match`, lỗi, pagination, caching và idempotency.
-6. **Định nghĩa lớp chuyển đổi:** DTO → command → domain → persistence, và domain/read projection → response DTO.
-7. **Định nghĩa phép thử:** happy path, đầu vào xấu, quyền sai, trạng thái xung đột, retry và thay schema DB.
+1. **Pick journeys:** "Customer places order," "Customer views order," "Customer requests cancellation."
+2. **List business invariants:** server computes prices, never exceed confirmed stock, only order owner may cancel under eligible conditions.
+3. **Define resources:** names, URIs, identifiers, lifecycles, links, and permissions.
+4. **Define representations:** fields accepted from clients, returned by server, or hidden for security.
+5. **Define HTTP contracts:** methods, statuses, `Location`, `ETag`, `If-Match`, errors, pagination, caching, and idempotency.
+6. **Define translation layers:** DTO → command → domain → persistence, and domain/read projection → response DTO.
+7. **Define test cases:** happy paths, bad inputs, unauthorized callers, state conflicts, retries, and DB schema refactors.
 
-### 5.1. Tách DTO theo từng hành vi
+### 5.1. Separate DTOs per behavior
 
-Đừng tạo một `OrderDto` duy nhất vừa làm POST input, PATCH input, GET output, response admin và dữ liệu ghi DB. Các use case có yêu cầu khác nhau:
+Never create one giant `OrderDto` serving as POST input, PATCH input, GET output, admin response, and DB write payload. Different use cases have distinct requirements:
 
-| DTO | Trường được phép | Trường chủ động không xuất hiện |
+| DTO | Allowed fields | Deliberately excluded fields |
 |---|---|---|
 | `CreateOrderRequest` | `shippingAddressId`, `items[].sku`, `items[].quantity` | `id`, `ownerId`, `price`, `paymentStatus`, `createdAt` |
-| `OrderResponse` | ID, trạng thái công khai, snapshot mặt hàng, tiền, thời gian, links | Fraud score, internal notes, raw tokens, hash, dữ liệu điều tra |
-| `CancelOrderRequest` | Lý do từ danh sách được cho phép, ghi chú ngắn nếu cần | Quyền ép hoàn tiền, sửa payment provider ID |
-| `SupportOrderView` | Các trường nhân viên hỗ trợ được phép xem | Dữ liệu nội bộ của đội an ninh, khóa bí mật |
+| `OrderResponse` | ID, public status, item snapshots, money, timestamps, links | Fraud score, internal notes, raw tokens, hashes, investigation data |
+| `CancelOrderRequest` | Reason from allowed list, brief optional note | Authority to force refunds or override payment provider IDs |
+| `SupportOrderView` | Fields support agents are authorized to inspect | Security-team internal data, secret keys |
 
-DTO được chọn theo **lý do sử dụng và quyền**, không chỉ theo cấu trúc bảng. Một field có thể tồn tại trong domain nhưng không thuộc bất kỳ representation công khai nào.
+Choose DTOs by **purpose and authorization**, not table structure. A field may exist in the domain without belonging to any public representation.
 
-### 5.2. Không để field không biết bị “bỏ qua âm thầm” trong các lệnh nhạy cảm
+### 5.2. Never "silently ignore" unknown fields on sensitive commands
 
-Ví dụ client gửi `{"status":"PAID"}` trong request tạo đơn. Nếu server âm thầm bỏ qua, client có thể tưởng đã cập nhật trạng thái. Nếu server tự gán vào entity, đây là lỗi bảo mật. Nên quyết định rõ:
+Suppose a client sends `{"status":"PAID"}` inside an order-creation request. Silently ignoring it leaves the client thinking status updated; binding it to the entity creates a security hole. Decide explicitly:
 
-- Request schema chỉ bao gồm field được phép.
-- Kiểm tra field không biết/không hỗ trợ theo chính sách đã công bố (ví dụ từ chối `400` hoặc bỏ qua có tài liệu hóa khi tương thích ngược).
-- Với lệnh thay đổi nghiệp vụ nhạy cảm, ưu tiên **từ chối field vượt phạm vi**, giúp phát hiện client hiểu sai contract.
+- Request schemas include only permitted fields.
+- Handle unknown/unsupported fields per published policy (e.g., reject with `400`, or ignore with documented backward-compatibility rules).
+- On sensitive state-changing commands, prefer **rejecting out-of-contract fields** so client misunderstandings surface fast.
 
-Không dùng generic object mapper để sao chép toàn bộ JSON vào entity theo tên field mà không có allowlist.
+Never use a generic object mapper to copy arbitrary JSON keys onto entities by name without an allowlist.
 
-## 6. HTTP method phải thể hiện hành vi, không phải thao tác SQL
+## 6. HTTP methods express behavior, not SQL operations
 
-Một REST resource có lifecycle riêng; SQL `INSERT/UPDATE/DELETE` là cách nội bộ hiện thực hóa, không quyết định tự động method HTTP.
+REST resources have lifecycles; SQL `INSERT/UPDATE/DELETE` are internal implementation details, not determinants of HTTP methods.
 
-| HTTP method | Ngữ nghĩa | Tình huống đặt hàng | Lưu ý |
+| HTTP method | Semantics | Ordering scenario | Notes |
 |---|---|---|---|
-| `GET` | Đọc representation, safe theo giao thức | Đọc đơn, danh sách đơn | Không dùng GET để hủy hoặc thanh toán |
-| `POST` | Gửi yêu cầu xử lý theo ngữ nghĩa tài nguyên đích | Tạo đơn, yêu cầu hủy, bắt đầu xuất báo cáo | Không mặc định idempotent; cần chiến lược chống trùng nếu retry có tác động |
-| `PUT` | Tạo/thay thế trạng thái resource đích theo representation được định nghĩa | Thay toàn bộ cấu hình một resource có quyền điều khiển rõ | PUT có tính idempotent theo ngữ nghĩa; không ép thành “update mọi cột” |
-| `PATCH` | Áp dụng một tập thay đổi lên resource đích | Cập nhật các trường người dùng được phép sửa | Cần quy ước patch document, validation và xung đột |
-| `DELETE` | Yêu cầu loại bỏ liên kết/khả năng phục vụ của resource đích theo hợp đồng | Xóa draft nếu nghiệp vụ cho phép | Không mặc nhiên dùng để hủy đơn đã thanh toán hoặc xóa dữ liệu vật lý |
+| `GET` | Read representation, protocol-safe | Read order, order list | Never use GET to cancel or pay |
+| `POST` | Submit processing request under target resource semantics | Create order, request cancellation, start report export | Not inherently idempotent; guard against retry duplicates |
+| `PUT` | Create/replace target resource state per defined representation | Replace full settings of a resource with clear control | Semantically idempotent; never force into "update all columns" |
+| `PATCH` | Apply a set of changes to target resource | Edit user-editable fields | Requires patch document format, validation, and conflict rules |
+| `DELETE` | Request removing target resource link/availability per contract | Delete draft if domain allows | Do not default to cancelling paid orders or physical erasure |
 
-Ví dụ `POST /orders/{id}/cancellations` tạo một yêu cầu hủy có danh tính và trạng thái. Hệ thống có thể ghi nhiều bảng, gọi payment gateway và kho tồn, nhưng client không cần biết từng bước SQL đó. Nếu yêu cầu hoàn tất đồng bộ và resource yêu cầu hủy được tạo, có thể dùng `201 Created` với `Location` trỏ tới cancellation; nếu công việc được tiếp nhận để thực thi sau, `202 Accepted` với URI operation/monitor là một lựa chọn theo contract.
+For instance, `POST /orders/{id}/cancellations` creates a cancellation request with identity and status. Behind the scenes the system may write multiple tables and call payment/inventory services, without clients needing to know SQL steps. If synchronous and creating a cancellation resource, return `201 Created` with `Location` pointing to the cancellation; if queued for deferred execution, `202 Accepted` with an operation/monitor URI fits per contract.
 
-Đừng biến mọi hành động thành `POST /cancelOrder`, `POST /updateOrder` theo tên hàm nội bộ; nhưng cũng không gò ép mọi nghiệp vụ phức tạp thành CRUD vô nghĩa. Một **resource biểu diễn yêu cầu hoặc quá trình nghiệp vụ** thường cung cấp URI và trạng thái dễ theo dõi hơn.
+Avoid turning every action into `POST /cancelOrder` or `POST /updateOrder` mirroring internal method names, while also avoiding forcing complex workflows into meaningless CRUD. A **resource representing a business request or process** provides clean URIs and trackable statuses.
 
-### 6.1. PUT và PATCH không phải là “cho phép sửa toàn bộ entity”
+### 6.1. PUT and PATCH do not mean "allow editing the whole entity"
 
-Khi một resource là địa chỉ giao hàng có thể chỉnh sửa, API có thể dùng:
+When shipping address is an editable sub-resource, the API can expose:
 
 ~~~http
 PATCH /v1/orders/ord_916/shipping-address HTTP/1.1
@@ -258,28 +258,28 @@ Authorization: Bearer <token>
 Content-Type: application/merge-patch+json
 If-Match: "shipping-ord_916-v2"
 
-{"recipientName":"Nguyễn An"}
+{"recipientName":"Nguyen An"}
 ~~~
 
-Đây là một **representation độc lập về địa chỉ giao hàng** nếu API đã định nghĩa resource đó và điều kiện cho sửa. JSON Merge Patch có quy tắc riêng: đối tượng chỉ chứa field muốn đổi; giá trị `null` thường mang nghĩa xóa trường; mảng thường được thay thế như một giá trị, không tự merge từng phần tử. Nếu API dùng `application/json-patch+json`, cú pháp và ngữ nghĩa hoàn toàn khác. Tài liệu phải nêu đúng loại patch, field được phép và cách xử lý `null`.
+This represents an **independent shipping-address representation** if the API defines that resource and permits editing under current order state. JSON Merge Patch follows specific rules: objects contain only fields to change; `null` deletes fields; arrays replace wholesale rather than element-merging. If using `application/json-patch+json`, syntax and semantics differ completely. Document the exact patch format, allowed fields, and `null` handling.
 
-Không cho phép tùy ý PATCH `status` từ `PENDING_PAYMENT` thành `PAID`. Đây là chuyển trạng thái phụ thuộc vào bằng chứng thanh toán, thường phải đi qua use case riêng được bảo vệ.
+Never allow arbitrary PATCHing of `status` from `PENDING_PAYMENT` to `PAID`. That transition depends on verified payment evidence and must pass through a protected use case.
 
-### 6.2. Đồng thời: `ETag` và `If-Match`
+### 6.2. Concurrency: `ETag` and `If-Match`
 
-Giả sử hai client cùng đọc một địa chỉ giao hàng ở version 2. Client A sửa thành version 3; client B gửi bản sửa dựa trên version 2. Nếu server ghi đè vô điều kiện, mất cập nhật của A.
+Suppose two clients both read a shipping address at version 2. Client A updates it to version 3; client B submits an edit based on version 2. Unconditional overwrites lose A's edit.
 
-Một thiết kế có thể trả:
+A clean design returns:
 
 ~~~http
 HTTP/1.1 200 OK
 ETag: "shipping-ord_916-v2"
 Content-Type: application/json
 
-{"recipientName":"Nguyễn An","city":"Hà Nội"}
+{"recipientName":"Nguyen An","city":"Hanoi"}
 ~~~
 
-Sau đó yêu cầu sửa gửi `If-Match: "shipping-ord_916-v2"`. Nếu version hiện tại đã đổi, server trả:
+Updates then include `If-Match: "shipping-ord_916-v2"`. If the version already changed, the server returns:
 
 ~~~http
 HTTP/1.1 412 Precondition Failed
@@ -289,17 +289,17 @@ Content-Type: application/problem+json
   "type": "https://api.example.test/problems/stale-resource",
   "title": "Resource was modified",
   "status": 412,
-  "detail": "Phiên bản tài nguyên đã thay đổi. Hãy đọc lại trước khi sửa."
+  "detail": "Resource version has changed. Reload before modifying."
 }
 ~~~
 
-Nếu endpoint yêu cầu client luôn gửi điều kiện và header bị thiếu, `428 Precondition Required` có thể phù hợp. `409 Conflict` thích hợp cho xung đột **quy tắc nghiệp vụ hoặc trạng thái** khi không phải lỗi HTTP precondition. Không lấy tên cột `version` ra làm field public chỉ vì JPA dùng `@Version`; ETag có thể được tạo từ version nội bộ và chính sách representation nhưng phải duy trì ngữ nghĩa validator đúng. Nếu dùng ETag mạnh, giá trị cần phản ánh thay đổi của representation tương ứng; không gán một cách tùy tiện một version DB không theo dõi các field được tổng hợp từ dịch vụ khác.
+If an endpoint mandates preconditions and the header is missing, `428 Precondition Required` fits. `409 Conflict` fits **business rule or state conflicts** outside HTTP preconditions. Do not leak a raw `version` column publicly merely because JPA uses `@Version`; ETags can incorporate internal versions and representation policies while maintaining valid HTTP validator semantics. For strong ETags, values must change whenever the corresponding representation changes; never rely blindly on a DB version column that misses fields aggregated from external services.
 
-## 7. Thiết kế Java/Spring theo ranh giới rõ ràng
+## 7. Java/Spring design with clean boundaries
 
-### 7.1. Request/response DTO
+### 7.1. Request/response DTOs
 
-Ví dụ rút gọn với Java 17+ và Spring MVC, Jakarta Validation:
+Concise example with Java 17+, Spring MVC, and Jakarta Validation:
 
 ~~~java
 import java.math.BigDecimal;
@@ -337,11 +337,11 @@ public record OrderResponse(
 ) {}
 ~~~
 
-Các DTO **không có `OrderEntity`, `paymentToken` hay `internalNote`**. Nên bổ sung giới hạn kích thước danh sách, độ dài chuỗi, validation theo định dạng ID và quy tắc tổng số lượng để tránh request quá lớn. Các annotation kiểm tra cấu trúc; use case vẫn phải kiểm tra tồn kho, giá, địa chỉ thuộc quyền và quy tắc nghiệp vụ.
+These DTOs **contain no `OrderEntity`, `paymentToken`, or `internalNote`**. Also add list-size caps, string length bounds, ID format validation, and total-quantity limits to block oversized payloads. Annotations check structure; use cases still verify stock, pricing, address ownership, and business rules.
 
-`BigDecimal` phù hợp với phép tính tiền chính xác ở Java, nhưng format JSON (number hay string), độ chính xác và đơn vị tiền phải thống nhất qua Jackson/OpenAPI và client. DTO ở đây là **bản minh họa shape**; không mặc định JSON serialization của BigDecimal là chuỗi như ví dụ HTTP mục 3.2 nếu chưa cấu hình và kiểm thử.
+`BigDecimal` fits exact monetary math in Java, while JSON serialization format (number vs. string), precision, and currency units must stay consistent across Jackson, OpenAPI, and clients. These DTOs **illustrate shape only**; do not assume Jackson serializes `BigDecimal` as strings like the HTTP example in Section 3.2 without explicit configuration and tests.
 
-### 7.2. Application layer nhận command, trả projection
+### 7.2. Application layer receives commands, returns projections
 
 ~~~java
 import java.util.List;
@@ -379,9 +379,9 @@ public interface OrderApplicationService {
 }
 ~~~
 
-Service dùng command đã ràng buộc danh tính thực tế, không tin `customerId` từ request. `OrderView` là projection nội bộ phục vụ API, không phải JPA Entity. Domain có thể là aggregate `Order` với các phương thức kiểm tra bất biến; repository/persistence adapter chuyển đổi giữa domain và bảng thật.
+The service uses commands bound to verified identity, never trusting client-passed `customerId`. `OrderView` is an internal API read projection, not a JPA Entity. The domain can model an `Order` aggregate enforcing invariants, while repository/persistence adapters translate between domain objects and tables.
 
-### 7.3. Controller chỉ điều phối HTTP
+### 7.3. Controller orchestrates HTTP only
 
 ~~~java
 import java.net.URI;
@@ -434,11 +434,11 @@ public class OrderController {
 }
 ~~~
 
-`Principal` ở ví dụ biểu thị danh tính đã được xác thực. Ứng dụng thật phải cấu hình Spring Security, xác thực, phân quyền và hành vi khi Principal không có; không coi chỉ nhận parameter là đã an toàn. `findVisibleOrder` phải kiểm tra owner/tenant, kể cả khi ID khó đoán. Đặt `@Transactional` và kiểm soát giao dịch ở lớp service/repository phù hợp; không phải controller tự thao tác `JpaRepository.save(requestBody)`.
+`Principal` represents an authenticated identity. Production apps must configure Spring Security, authentication, authorization, and missing-principal handling; merely accepting a parameter does not secure anything. `findVisibleOrder` must verify owner/tenant even with unguessable IDs. Place `@Transactional` and transaction boundaries in the appropriate service/repository layer—never have controllers call `JpaRepository.save(requestBody)`.
 
-`ServletUriComponentsBuilder` giúp tạo URI từ request nhưng khi chạy sau proxy cần cấu hình xử lý header chuyển tiếp từ **proxy tin cậy** và quy tắc public origin; nếu không `Location` có thể là internal hostname hoặc bị thao túng bởi header không đáng tin. Có thể ưu tiên cấu hình public base URL cố định. Ví dụ chưa xử lý trường hợp Idempotency-Key để giữ trọng tâm vào phân tầng; bổ sung middleware/service lưu idempotency đúng contract trước khi đưa vào production.
+`ServletUriComponentsBuilder` derives URIs from the request, so behind proxies configure **trusted proxy** forwarded headers and public origin rules; otherwise `Location` can leak internal hostnames or be spoofed via untrusted headers. Preferring a fixed public base URL is often safer. This example omits Idempotency-Key handling to keep layering focused; add durable idempotency middleware/services matching the contract before production.
 
-### 7.4. Mapper chọn trường công khai
+### 7.4. Mapper selects public fields
 
 ~~~java
 import java.util.List;
@@ -466,19 +466,19 @@ public class OrderApiMapper {
 }
 ~~~
 
-Mapper không được tự phát sinh truy vấn DB hoặc gọi dịch vụ ngoài ngầm cho mỗi dòng. Application/query service nên lấy dữ liệu theo projection phù hợp, batch lookup hoặc join có chủ đích để tránh N+1. Với quan hệ lớn, thay vì trả mọi chi tiết lồng sâu, công bố link hoặc endpoint riêng có phân trang.
+Mappers must never silently trigger DB queries or remote service calls per line item. Application/query services should load targeted projections, batch lookups, or deliberate joins to avoid N+1 queries. For large collections, expose links or separate paginated endpoints instead of deeply nested payloads.
 
-### 7.5. Persistence entity có thể thay đổi độc lập
+### 7.5. Persistence entities can evolve independently
 
-Ví dụ `OrderEntity` ban đầu có `customerId`, `createdAt` và danh sách `OrderLineEntity`. Sau này nhóm database tách bảng vì nhu cầu lưu trữ, đổi cột `customer_id` thành `buyer_account_id` hoặc chuyển thông tin giá sang snapshot bảng khác. Nếu persistence adapter vẫn trả đúng domain/read projection, **hợp đồng `OrderResponse` có thể không đổi**.
+Suppose `OrderEntity` originally holds `customerId`, `createdAt`, and `OrderLineEntity` items. Later, the database team splits tables for storage scaling, renames `customer_id` to `buyer_account_id`, or moves pricing snapshots to a separate table. As long as the persistence adapter returns the same domain/read projection, **the public `OrderResponse` contract remains unchanged**.
 
-Điều này là tính **ổn định có điều kiện**: nếu nghiệp vụ thật thay đổi, ví dụ bỏ hỗ trợ một trạng thái đơn hoặc đổi cách tính thuế, API có thể cần phiên bản mới hoặc quá trình chuyển đổi có quản lý. Mục tiêu không phải ngăn API tiến hóa, mà là **không buộc client đổi chỉ vì refactor lưu trữ**.
+This is **conditional stability**: if business semantics genuinely change—say, deprecating an order state or changing tax calculation—evolve the API intentionally via new fields, sub-resources, or versions with managed transitions. The goal is not blocking API evolution, but **avoiding forced client changes purely from storage refactors**.
 
-## 8. Bảo vệ dữ liệu, tránh mass assignment và lộ thông tin
+## 8. Protecting data, preventing mass assignment and information leaks
 
-### 8.1. Allowlist trường được ghi
+### 8.1. Write-field allowlist
 
-Giả sử client gửi:
+Suppose a client submits:
 
 ~~~json
 {
@@ -491,29 +491,29 @@ Giả sử client gửi:
 }
 ~~~
 
-Nếu API bind trực tiếp vào entity, những field thêm có thể bị gán mà server không dự tính. Với DTO riêng, request chỉ mô tả ý định được phép, còn status/total/owner do hệ thống quyết định. Nên kiểm thử trường ngoài hợp đồng sẽ bị từ chối hoặc xử lý theo chính sách tài liệu hóa; với các lệnh nhạy cảm, **từ chối field lạ** giúp phát hiện client sai contract thay vì bỏ qua im lặng.
+Binding straight to entities lets extra fields overwrite internal state. With dedicated DTOs, requests express only permitted intent while status/totals/ownership stay server-controlled. Test that out-of-contract fields are rejected or handled per documented policy; on sensitive commands, **rejecting unknown fields** surfaces client errors instead of failing silently.
 
-### 8.2. Kiểm tra object-level authorization
+### 8.2. Object-level authorization checks
 
-Ví dụ `GET /v1/orders/ord_916`:
+For `GET /v1/orders/ord_916`:
 
-1. Xác thực caller từ bearer token/session.
-2. Tìm đơn theo ID trong đúng tenant (hoặc truy vấn có ràng buộc owner).
-3. Kiểm tra quyền đọc theo vai trò và trạng thái; ví dụ nhân viên hỗ trợ có thể xem subset cụ thể.
-4. Chọn response projection tương ứng; không trả field nội bộ rồi mong frontend ẩn đi.
-5. Trả `403 Forbidden` hoặc `404 Not Found` theo chính sách không tiết lộ sự tồn tại của đơn.
+1. Authenticate caller from bearer token/session.
+2. Fetch order by ID scoped to the right tenant (or owner-constrained query).
+3. Verify read permissions by role and state; e.g., support staff may view a restricted subset.
+4. Select the matching response projection; never send internal fields hoping the frontend hides them.
+5. Return `403 Forbidden` or `404 Not Found` per existence-hiding policy.
 
-Việc có `orderId` hợp lệ trong DB không chứng minh người gọi được phép đọc. Đây là lớp lỗi API thường gọi là **Broken Object Level Authorization (BOLA)** hoặc IDOR.
+Having a valid `orderId` in the DB never proves the caller may read it. This vulnerability class is known as **Broken Object Level Authorization (BOLA)** or IDOR.
 
-### 8.3. Dữ liệu cá nhân, bí mật và cache
+### 8.3. Personal data, secrets, and caching
 
-Không serialize tự động quan hệ `CustomerEntity` hoặc `PaymentEntity` vào response vì chúng có thể chứa email, điện thoại, token và lịch sử giao dịch. Thiết kế representation theo nhu cầu tối thiểu của caller, áp dụng quy tắc che thông tin nếu cần. Với response nhạy cảm, cân nhắc `Cache-Control: private` hoặc `no-store` theo yêu cầu; không để cache chia sẻ trả đơn của user này cho user khác. ETag và conditional GET vẫn có thể dùng khi cache policy và phạm vi người dùng được thiết kế đúng.
+Never auto-serialize `CustomerEntity` or `PaymentEntity` graphs into responses, as they often carry emails, phone numbers, tokens, and payment histories. Tailor representations to the caller's minimum needs and mask fields where appropriate. For sensitive responses, use `Cache-Control: private` or `no-store` as required; never let shared caches serve one user's order to another. ETags and conditional GET still work when cache policies and user scopes are properly isolated.
 
-## 9. Phân trang, filter, sort: không biến query string thành SQL công khai
+## 9. Pagination, filtering, and sorting: do not turn query strings into public SQL
 
-Một API nội bộ dùng ORM có thể cho repository nhận trực tiếp `sortBy=internalColumn` hoặc danh sách predicate tùy ý. Điều này làm client phụ thuộc tên cột, mở đường tới truy vấn tốn tài nguyên hoặc dữ liệu không được phép; một số trường hợp ghép SQL động còn làm tăng rủi ro injection.
+ORM-driven internal APIs sometimes pass `sortBy=internalColumn` or arbitrary predicates straight to repositories. That couples clients to column names, enables expensive queries or unauthorized field access, and with dynamic SQL can introduce injection risks.
 
-Định nghĩa tập filter/sort **theo ngôn ngữ nghiệp vụ**:
+Define filters/sorts **in domain terminology**:
 
 ~~~http
 GET /v1/orders?status=SHIPPED&limit=20&sort=createdAt_desc HTTP/1.1
@@ -521,7 +521,7 @@ Host: api.example.test
 Authorization: Bearer <token>
 ~~~
 
-Phản hồi mẫu:
+Sample response:
 
 ~~~json
 {
@@ -536,37 +536,37 @@ Phản hồi mẫu:
 }
 ~~~
 
-`sort=createdAt_desc` là **tên công khai được phép**. Adapter có thể ánh xạ sang cột khác hoặc nhiều cột khi schema thay đổi. `limit` có tối đa rõ ràng và đầu vào không hợp lệ phải bị từ chối; không cho client tự chọn các trường nội bộ ngoài allowlist.
+`sort=createdAt_desc` is an **allowlisted public identifier**. Adapters can map it to renamed or composite columns if schemas evolve. Cap `limit` explicitly and reject invalid inputs; block arbitrary internal fields outside the allowlist.
 
-### 9.1. Offset và cursor
+### 9.1. Offset vs. cursor pagination
 
-| Cách phân trang | Ưu điểm | Hạn chế |
+| Approach | Pros | Limitations |
 |---|---|---|
-| `offset/limit` | Dễ giải thích; thích hợp dữ liệu nhỏ/ít biến động | Trang sâu có thể tốn chi phí; thêm/xóa row giữa hai request có thể làm lặp/bỏ sót |
-| `cursor/limit` | Phù hợp luồng dữ liệu lớn, thường ổn định hơn nếu sắp xếp đúng | Cursor phải được quản lý, có liên quan sort/filter và thời hạn |
+| `offset/limit` | Easy to explain; fine for small, mostly static datasets | Deep pages are costly; concurrent inserts/deletes cause duplicates or skipped rows |
+| `cursor/limit` | Suits large streams, usually more stable when sorted deterministically | Cursors must be managed, tied to sort/filter/TTL |
 
-Cursor nên **opaque với client**, có thể bao gồm thứ tự sắp xếp, khóa ràng buộc, bộ lọc và phạm vi quyền, được mã hóa/ký hay xác thực chống sửa nếu cần. Đảm bảo sort có thứ tự xác định, chẳng hạn `createdAt DESC, id DESC` để tránh bằng nhau ở timestamp gây thiếu/lặp. Đừng công khai trực tiếp primary key nội bộ làm cursor nếu nó chỉ là chi tiết implementation; có thể dùng nội bộ trong token opaque nhưng hợp đồng không dựa vào ý nghĩa của nó.
+Keep cursors **opaque to clients**, encoding sort keys, filters, and scope, signed/encrypted against tampering if needed. Ensure deterministic sort ordering such as `createdAt DESC, id DESC` to break timestamp ties cleanly. Avoid exposing raw internal primary keys as plain cursors if they are implementation details; they may sit inside an opaque token without clients relying on their meaning.
 
-**Tính ổn định của phân trang không tự bảo đảm snapshot nhất quán** khi dữ liệu đang đổi. Nếu yêu cầu xuất dữ liệu chính xác một thời điểm, cần snapshot/export job hoặc cơ chế snapshot isolation phù hợp, không chỉ thêm cursor.
+**Pagination stability does not automatically give snapshot consistency** across concurrent edits. If exact point-in-time exports are needed, build snapshot/export jobs or use snapshot isolation rather than relying on cursors alone.
 
-## 10. Lỗi API phải phản ánh ý nghĩa nghiệp vụ
+## 10. API errors must express business meaning
 
-Không trả nguyên exception của SQL/JPA như `ConstraintViolationException: uq_orders_customer_id` cho client. Bên trong có thể dùng unique constraint để bảo vệ tính duy nhất; API cần ánh xạ lỗi đó thành **mã HTTP và Problem Details** ổn định.
+Never return raw SQL/JPA exceptions like `ConstraintViolationException: uq_orders_customer_id` to clients. Internally, unique constraints enforce integrity; at the API layer, map them to stable **HTTP statuses and Problem Details**.
 
-| Lỗi | Status phù hợp trong nhiều API | Ghi chú |
+| Error | Suitable status in many APIs | Notes |
 |---|---|---|
-| JSON sai cú pháp / thiếu field bắt buộc | `400 Bad Request` | Validation theo schema |
-| Không được xác thực | `401 Unauthorized` | Có cơ chế auth/`WWW-Authenticate` phù hợp |
-| Không có quyền trên đơn | `403 Forbidden` hoặc `404 Not Found` | Theo chính sách tiết lộ tài nguyên |
-| Đơn không tồn tại | `404 Not Found` | Không lộ chi tiết DB |
-| Không thể hủy vì đã giao hàng | `409 Conflict` | Xung đột trạng thái nghiệp vụ |
-| Đầu vào hợp cú pháp nhưng không hợp quy tắc xử lý | `422 Unprocessable Content` | Ví dụ phạm vi ngày xuất dữ liệu không được phép |
-| `If-Match` cũ khi PATCH | `412 Precondition Failed` | Xung đột với điều kiện request |
-| Thiếu điều kiện bắt buộc | `428 Precondition Required` | Khi API yêu cầu precondition |
-| Retry POST vượt rate limit | `429 Too Many Requests` | Có thể kèm `Retry-After` |
-| Hệ phụ thuộc tạm thời không sẵn sàng | `503 Service Unavailable` khi thích hợp | Cần định nghĩa retry/backoff |
+| Malformed JSON / missing required field | `400 Bad Request` | Schema validation |
+| Unauthenticated | `401 Unauthorized` | Proper auth / `WWW-Authenticate` |
+| Unauthorized for order | `403 Forbidden` or `404 Not Found` | Per resource-disclosure policy |
+| Order absent | `404 Not Found` | Leaks no DB details |
+| Cannot cancel because shipped | `409 Conflict` | Business state conflict |
+| Syntactically valid input violating processing rules | `422 Unprocessable Content` | E.g., disallowed export date range |
+| Stale `If-Match` on PATCH | `412 Precondition Failed` | Conflicts with request precondition |
+| Missing required precondition | `428 Precondition Required` | When API mandates precondition |
+| Retrying POST past rate limit | `429 Too Many Requests` | Can include `Retry-After` |
+| Dependent system temporarily down | `503 Service Unavailable` when appropriate | Define retry/backoff policy |
 
-Ví dụ lỗi nghiệp vụ:
+Business error example:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -576,33 +576,33 @@ Content-Type: application/problem+json
   "type": "https://api.example.test/problems/order-not-cancellable",
   "title": "Order cannot be cancelled",
   "status": 409,
-  "detail": "Đơn đã chuyển sang giao hàng nên không thể hủy trực tiếp.",
+  "detail": "The order has already entered shipping and cannot be cancelled directly.",
   "code": "ORDER_NOT_CANCELLABLE",
   "orderId": "ord_916"
 }
 ~~~
 
-Loại lỗi, `code`, field lỗi và status cần được tài liệu hóa; URL `type` chỉ là giá trị minh họa. Không bao gồm stack trace, tên bảng, path nội bộ hoặc dữ liệu của người khác trong response. Một `@RestControllerAdvice` có thể ánh xạ domain exception thành `ProblemDetail` của Spring, nhưng đừng để controller biết từng SQLException riêng.
+Document error types, `code`, field errors, and statuses; the `type` URL above is illustrative. Omit stack traces, table names, internal paths, or other users' data. A `@RestControllerAdvice` can map domain exceptions to Spring's `ProblemDetail`, keeping controllers decoupled from individual `SQLException`s.
 
-## 11. Idempotency: thiết kế theo tác động nghiệp vụ
+## 11. Idempotency: designed around business effects
 
-`POST /orders` có thể bị retry nếu client mất kết nối sau khi server đã ghi đơn nhưng trước khi nhận `201`. Nếu không kiểm soát, hệ thống tạo hai đơn. Một mẫu là `Idempotency-Key` có phạm vi theo caller/tenant, thao tác và fingerprint payload.
+`POST /orders` can be retried if the client disconnects after the server persisted the order and before receiving `201`. Without protection, two orders are created. One pattern uses `Idempotency-Key` scoped by caller/tenant, operation, and payload fingerprint.
 
-Hợp đồng cần quy định:
+Contracts must specify:
 
-1. Khi **cùng key và cùng nội dung**, trả cùng đơn/response tương thích, không tạo thêm đơn.
-2. Khi **cùng key nhưng payload khác**, trả lỗi xung đột được tài liệu hóa, chẳng hạn `409`.
-3. Đặt chỗ khóa và ghi tác động nghiệp vụ cần **nguyên tử/bền vững** để chống hai request chạy đồng thời.
-4. Có thời hạn lưu khóa; khi hết hạn, việc retry không còn được bảo đảm chống trùng theo key đó.
-5. Phân quyền không thể bị bypass chỉ vì đoán được key của user khác.
+1. For **same key and same content**, return the same order/compatible response without creating another order.
+2. For **same key with different payload**, return a documented conflict error, such as `409`.
+3. Reserving the key and writing the business effect must be **atomic/durable** to block concurrent duplicates.
+4. Define key TTL; once expired, retries are no longer guaranteed deduplicated under that key.
+5. Authorization cannot be bypassed merely by guessing another user's key.
 
-Idempotency ở HTTP không tự bảo vệ tác động từ queue/worker gửi lại message. Nếu nghiệp vụ thanh toán hoặc gửi email có side effect, cần thêm khóa hoặc ràng buộc chống trùng ở tầng xử lý tương ứng.
+HTTP-level idempotency does not automatically protect queue/worker redeliveries. Payments or notification side effects need deduplication keys or constraints inside their respective handlers.
 
-Thiết kế này dựa vào yêu cầu **“một hành động nghiệp vụ chỉ gây một tác động logic”**, không phụ thuộc vào việc dữ liệu cuối cùng nằm trong một hay nhiều bảng.
+This design centers on **"one business intent causes one logical effect,"** regardless of whether persisted data spans one table or ten.
 
-## 12. OpenAPI: hợp đồng là tài sản độc lập với schema nội bộ
+## 12. OpenAPI: the contract is an asset independent of internal schemas
 
-Mô tả API nên công bố URI, method, request body, response DTO, status, header, lỗi, security scheme và quy tắc idempotency. Ví dụ OpenAPI 3.1 rút gọn:
+API specifications should publish URIs, methods, request bodies, response DTOs, statuses, headers, errors, security schemes, and idempotency rules. Concise OpenAPI 3.1 example:
 
 ~~~yaml
 openapi: 3.1.0
@@ -612,7 +612,7 @@ info:
 paths:
   /v1/orders:
     post:
-      summary: Tạo đơn từ thông tin được phép của khách
+      summary: Create order from customer-permitted details
       security:
         - bearerAuth: []
       parameters:
@@ -628,7 +628,7 @@ paths:
               $ref: '#/components/schemas/CreateOrderRequest'
       responses:
         '201':
-          description: Đơn được tạo
+          description: Order created
           headers:
             Location:
               required: true
@@ -637,13 +637,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/OrderResponse'
-        '400': {description: Request không hợp lệ}
-        '401': {description: Cần xác thực}
-        '409': {description: Xung đột nghiệp vụ hoặc idempotency}
-        '422': {description: Dữ liệu không thể xử lý theo quy tắc}
+        '400': {description: Invalid request}
+        '401': {description: Authentication required}
+        '409': {description: Business or idempotency conflict}
+        '422': {description: Unprocessable data per rules}
   /v1/orders/{orderId}:
     get:
-      summary: Đọc đơn mà caller được phép xem
+      summary: Read an order visible to the caller
       security:
         - bearerAuth: []
       parameters:
@@ -653,13 +653,13 @@ paths:
           schema: {type: string}
       responses:
         '200':
-          description: Đơn tồn tại và được phép đọc
+          description: Order exists and is readable
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/OrderResponse'
-        '403': {description: Không có quyền}
-        '404': {description: Không tìm thấy hoặc không công bố tài nguyên}
+        '403': {description: Forbidden}
+        '404': {description: Not found or hidden}
 components:
   securitySchemes:
     bearerAuth:
@@ -694,7 +694,7 @@ components:
         currency: {type: string}
         totalAmount:
           type: string
-          description: Số thập phân không có ký hiệu tiền; đơn vị theo currency
+          description: Decimal string without currency symbol; unit matches currency
         items:
           type: array
           items:
@@ -707,22 +707,22 @@ components:
         createdAt: {type: string, format: date-time}
 ~~~
 
-Đây là mô tả **rút gọn** để minh họa contract, chưa phải API hoàn chỉnh. Cần thêm operationId, ví dụ response, Problem Details schema, pagination, header `ETag` khi dùng optimistic concurrency và toàn bộ endpoint nghiệp vụ còn lại. `bearerFormat: JWT` mang tính gợi ý tài liệu; việc token thật thuộc định dạng nào và quyền gì vẫn phải được xác thực ở runtime.
+This is a **concise** contract illustration, not a complete production API. Add operationIds, response examples, Problem Details schemas, pagination, `ETag` headers where optimistic concurrency applies, and all remaining business endpoints. `bearerFormat: JWT` is documentation metadata; actual token format and permissions must still be validated at runtime.
 
-Chọn `additionalProperties: false` trong request schema thể hiện mong muốn từ chối field lạ. OpenAPI có thể dùng để kiểm thử contract nhưng **không khiến Jackson tự động từ chối field không xác định**; runtime cần cấu hình/validation phù hợp và test thực tế.
+Setting `additionalProperties: false` in request schemas expresses intent to reject unknown fields. OpenAPI helps drive contract tests, yet **does not automatically make Jackson reject unknown fields**; configure runtime deserialization/validation and test it directly.
 
-## 13. Thay đổi nội bộ mà giữ nguyên hợp đồng ngoài
+## 13. Changing internals while keeping the external contract intact
 
-### 13.1. Ví dụ refactor database
+### 13.1. Database refactoring example
 
-Phiên bản A lưu:
+Version A stores:
 
 ~~~text
 orders(id, customer_id, status, total, created_at)
 order_lines(id, order_id, sku, qty, unit_price)
 ~~~
 
-Phiên bản B vì tối ưu:
+Version B optimizes storage:
 
 ~~~text
 purchase_orders(pk, buyer_account_id, lifecycle_code, created_on)
@@ -730,64 +730,64 @@ order_amount_snapshots(order_pk, currency_code, amount_decimal)
 purchase_items(pk, order_pk, product_code, units, price_at_order)
 ~~~
 
-Client **vẫn** dùng `GET /v1/orders/ord_916` và nhận các field `id`, `status`, `currency`, `totalAmount`, `items`, `createdAt`. Persistence adapter chuyển đổi dữ liệu B sang projection công khai, đồng thời giữ nguyên semantics. Trong migration thực tế cần xử lý backfill, consistency, thay query, chỉ số và rollback; không nên giả định đổi tên cột là không có rủi ro.
+Clients **still** call `GET /v1/orders/ord_916` and receive `id`, `status`, `currency`, `totalAmount`, `items`, `createdAt`. The persistence adapter maps B into the public projection while preserving semantics. Real migrations still require backfills, consistency checks, updated queries/indices, and rollback plans—never assume column renames are risk-free.
 
-### 13.2. Kế hoạch expand–migrate–contract
+### 13.2. Expand–migrate–contract plan
 
-1. **Expand:** thêm bảng/cột/cơ chế ghi mới và khả năng đọc tương thích với dữ liệu cũ.
-2. **Migrate:** backfill, kiểm chứng đối soát, cập nhật repository/read projection; nếu cần dual-write, phải có cách tránh lệch dữ liệu và đối soát lỗi.
-3. **Switch:** chuyển ứng dụng sang nguồn dữ liệu mới theo rollout có giám sát; chạy kiểm thử hợp đồng và hiệu năng.
-4. **Contract:** khi không còn phụ thuộc, loại bỏ cấu trúc cũ theo kế hoạch, sau khi đã kiểm chứng rollback và retention.
+1. **Expand:** add new tables/columns/write paths while keeping backward-compatible reads on old data.
+2. **Migrate:** backfill, reconcile counts/values, update repositories/read projections; if dual-writing, guard against drift and reconcile errors.
+3. **Switch:** shift application reads/writes to the new store with monitored rollouts; run contract and performance tests.
+4. **Contract:** once old dependencies are gone, drop legacy structures per plan after verifying rollback safety and retention.
 
-Trong toàn quá trình, tầng API không nhất thiết đổi. Ngược lại, nếu semantics thay đổi — ví dụ một đơn có nhiều lần giao hàng và `status` cũ không đủ biểu đạt — cần thiết kế tiến hóa API có chủ đích: thêm field, resource con hoặc version, truyền thông đến client và giữ thời gian chuyển đổi.
+Throughout, the API layer need not break. Conversely, if business semantics truly change—for instance, an order splitting into multiple shipments where a single `status` no longer suffices—evolve the API deliberately via new fields, sub-resources, or versions, communicating timelines to clients.
 
-### 13.3. Versioning dựa trên thay đổi hợp đồng
+### 13.3. Versioning based on contract changes
 
-Không phải mọi migration DB cần `/v2`. Chỉ cân nhắc version mới hoặc cơ chế tương thích khi có thay đổi **breaking** về public contract, ví dụ:
+Not every DB migration needs `/v2`. Consider new versions or compatibility layers only on **breaking** changes to the public contract, such as:
 
-- Loại bỏ/đổi nghĩa một field client đang dùng.
-- Đổi format tiền hoặc enum làm client không còn hiểu đúng.
-- Thay đổi rule của endpoint từ tạo đồng bộ sang workflow bất đồng bộ không có cơ chế tương thích.
-- Thay đổi authorization hoặc query semantics khiến client cũ không còn làm được hành trình đã cam kết.
+- Removing or changing the meaning of a client-consumed field.
+- Altering money formats or enum values so old clients misinterpret them.
+- Switching an endpoint from synchronous creation to async workflow without compatibility support.
+- Changing authorization or query semantics in ways that break committed client journeys.
 
-Thêm field tùy chọn thường dễ tương thích hơn nhưng phải xem client cũ có xử lý unknown field/unknown enum hay không. Nên có consumer contract tests hoặc telemetry để hiểu client thật sự dùng những field nào trước khi thay đổi.
+Adding optional fields is usually more compatible, though you should verify how existing clients handle unknown fields or enums. Use consumer-driven contract tests or telemetry to learn which fields clients actually rely on before changing them.
 
-## 14. Kiểm thử chứng minh API độc lập với persistence
+## 14. Testing to prove the API is independent of persistence
 
-### 14.1. Ma trận kiểm thử
+### 14.1. Test matrix
 
-| Nhóm | Kịch bản | Kỳ vọng |
+| Group | Scenario | Expectation |
 |---|---|---|
-| Tạo đơn | Gửi chỉ field hợp đồng | `201 Created`, Location hợp lệ, tính tiền server-side |
-| Mass assignment | Gửi thêm `status`/`totalAmount`/`ownerId` | Không thể thao túng nội bộ; lỗi/behavior theo contract |
-| Đọc đơn | Đọc đơn thuộc user | `200`, chỉ field công khai, đúng schema |
-| BOLA | User B đọc `orderId` của A | `403`/`404`, không lộ dữ liệu |
-| Validation | Quantity ≤ 0 hoặc address không thuộc quyền | `400`/`422`/`403` phù hợp, không tạo đơn sai |
-| Workflow | Hủy đơn ở trạng thái không cho phép | `409` và mã lỗi nghiệp vụ ổn định |
-| Optimistic concurrency | PATCH với ETag đã cũ | `412`, không ghi đè cập nhật mới |
-| Idempotency | POST cùng key/payload hai lần hoặc đồng thời | Một đơn logic, response/Location nhất quán |
-| Pagination | Limit vượt max, cursor sửa hoặc sort lạ | Lỗi hợp đồng rõ ràng, không lộ query nội bộ |
-| Serialization | Entity có quan hệ lazy/cyclic | Response DTO có cấu trúc và chi phí dự kiến, không vòng lặp |
-| Internal migration | Đổi tên/tách bảng DB, giữ hành vi | Contract test công khai vẫn qua |
-| Error mapping | Vi phạm unique constraint DB | Problem Details ổn định, không lộ SQL |
-| Security/cache | Đọc cache hoặc log từ tenant khác | Không lộ PII, secret hay response chéo tenant |
+| Create order | Send contract fields only | `201 Created`, valid Location, server-calculated pricing |
+| Mass assignment | Include extra `status`/`totalAmount`/`ownerId` | Cannot alter internals; error/behavior matches contract |
+| Read order | Read caller's own order | `200`, only public fields, matches schema |
+| BOLA | User B reads A's `orderId` | `403`/`404`, zero data leaked |
+| Validation | Quantity ≤ 0 or unauthorized address | Appropriate `400`/`422`/`403`, no bad order created |
+| Workflow | Cancel order in disallowed state | `409` and stable business error code |
+| Optimistic concurrency | PATCH with stale ETag | `412`, newer update preserved |
+| Idempotency | POST with same key/payload twice or concurrently | Single logical order, consistent response/Location |
+| Pagination | Limit over max, tampered cursor, unknown sort | Clean contract error, no internal query leaked |
+| Serialization | Entity with lazy/cyclic associations | Response DTO keeps expected shape and cost without loops |
+| Internal migration | Rename/split DB tables keeping behavior | Public contract tests stay green |
+| Error mapping | DB unique constraint violation | Stable Problem Details, no SQL exposed |
+| Security/cache | Read caches or logs from another tenant | Zero PII, secrets, or cross-tenant responses leaked |
 
-### 14.2. Các tầng test có mục đích
+### 14.2. Purposeful test layers
 
-- **Schema/contract tests:** xác nhận status, header `Location`, tên field, kiểu dữ liệu, enum, lỗi và OpenAPI khớp response thực.
-- **Controller tests (MockMvc):** input validation, mapping status, security/filter và serialization của DTO; mock use case có mục đích.
-- **Application/domain tests:** ràng buộc business, chuyển trạng thái và quyết định giá/stock/ủy quyền.
-- **Repository integration tests:** ánh xạ projection với schema thật, transaction, eager/batch fetch, N+1 và query index.
-- **Consumer-driven tests:** nếu có client/đối tác độc lập, xác minh những giả định mà họ đã dựa vào và đánh giá breaking change trước rollout.
-- **Migration tests:** chạy với dữ liệu mẫu đại diện, đối soát trước/sau và giữ response công khai giống về ngữ nghĩa.
+- **Schema/contract tests:** verify status, `Location` header, field names, types, enums, errors, and OpenAPI alignment against live responses.
+- **Controller tests (MockMvc):** verify input validation, status mapping, security filters, and DTO serialization with purposefully mocked use cases.
+- **Application/domain tests:** verify business constraints, state transitions, and pricing/stock/authorization logic.
+- **Repository integration tests:** verify projection mappings against real schemas, transactions, batch/eager fetching, N+1 avoidance, and index usage.
+- **Consumer-driven tests:** if independent clients/partners exist, verify their relied-upon assumptions and catch breaking changes pre-rollout.
+- **Migration tests:** run against representative sample data, reconcile before/after states, and verify semantically identical public responses.
 
-Không viết những test chỉ khẳng định mapper trả đúng các field vừa copy bằng cùng một logic mà không bảo vệ hành vi quan trọng. Test nên phát hiện lỗi có thể gây hại: mass assignment, lộ dữ liệu, mất đơn, mất cập nhật, sai tổng tiền hoặc đổi JSON do refactor DB.
+Avoid shallow tests that merely verify a mapper copied fields using the exact same logic while failing to guard real risks: mass assignment, data leaks, lost orders, lost updates, miscalculated totals, or JSON breakage across DB refactors.
 
-### 14.3. Một phép thử có ý nghĩa với MockMvc
+### 14.3. Meaningful MockMvc assertion example
 
 ~~~java
-// Ví dụ assertion minh họa sau khi đã cấu hình @WebMvcTest,
-// mock application service và Spring Security cho user hợp lệ.
+// Illustrative assertion snippet assuming configured @WebMvcTest,
+// mocked application service, and valid Spring Security user context.
 mockMvc.perform(post("/v1/orders")
         .contentType(MediaType.APPLICATION_JSON)
         .content("""
@@ -803,11 +803,11 @@ mockMvc.perform(post("/v1/orders")
     .andExpect(jsonPath("$.internalNote").doesNotExist());
 ~~~
 
-Đây là **đoạn assertion minh họa**, chưa phải test class chạy độc lập: phải cấu hình principal, dependency mock, response từ use case và import. Đặc biệt cần thêm test gửi field không hợp đồng, user khác đọc đơn và công việc tạo đơn đồng thời; chỉ kiểm tra status/field vắng mặt không đủ chứng minh bảo mật.
+This is an **illustrative assertion fragment**, not a standalone runnable test class: configure principals, mock dependencies, use-case stubs, and imports. Add tests submitting out-of-contract fields, cross-user read attempts, and concurrent order creation; checking absent fields alone is insufficient proof of security.
 
-## 15. Bài thực hành: sửa API bị phụ thuộc database
+## 15. Practice exercise: fixing a database-coupled API
 
-**Tình huống:** Một nhóm đang dùng mô hình:
+**Scenario:** a team currently has:
 
 ~~~text
 Table customers(id, email, phone, vip_flag)
@@ -819,27 +819,27 @@ GET  /api/order_table/{id}
 PUT  /api/order_table/{id}
 DELETE /api/order_table/{id}
 
-Request/response trực tiếp là JSON của OrderEntity,
-bao gồm customer object và danh sách OrderItemEntity.
+Requests and responses are raw JSON of OrderEntity,
+including the customer object and OrderItemEntity list.
 ~~~
 
-Nhóm chuẩn bị chuyển cơ sở dữ liệu từ một schema cũ sang schema mới; đồng thời ứng dụng mobile cần tạo đơn, xem đơn và yêu cầu hủy, nhưng không được xem `private_note`, thông tin nội bộ của customer khác hoặc tự sửa `status_code`.
+The team plans to migrate from this legacy schema to a new one; meanwhile, the mobile app needs to place orders, view orders, and request cancellations, without ever seeing `private_note`, another customer's internal details, or overriding `status_code`.
 
-### 15.1. Yêu cầu của người học
+### 15.1. Learner tasks
 
-1. **Nêu ít nhất năm vấn đề** của thiết kế hiện tại và hậu quả của từng vấn đề: coupling, mass assignment, quyền dữ liệu, lazy loading, semantics của DELETE/PUT.
-2. **Vẽ resource map** gồm URI tạo đơn, đọc đơn, xem danh sách có phân trang và yêu cầu hủy. Giải thích tại sao hủy đơn đã thanh toán không đơn giản là DELETE row.
-3. **Thiết kế CreateOrderRequest** không chứa giá, trạng thái, owner hoặc note; định nghĩa ít nhất bốn validation rules.
-4. **Thiết kế OrderResponse** phục vụ mobile: ID, status công khai, dòng hàng, tổng tiền và tiền tệ, thời gian, link. Chỉ rõ một số field nội bộ sẽ không bao giờ serialize.
-5. **Chọn status code** cho tạo thành công, không có quyền, đơn không tồn tại, hủy sai trạng thái, cập nhật dựa trên version cũ và retry cùng idempotency key.
-6. **Vẽ sơ đồ phân tầng** controller → application → domain/repository → DB và chiều trả projection/DTO; nêu vị trí của validation, authorization, mapping, transaction và xử lý lỗi.
-7. **Viết OpenAPI rút gọn** cho POST tạo đơn và GET theo ID, kèm ít nhất hai response lỗi.
-8. **Đề xuất kế hoạch migration** khi `order_table.customer_id` đổi thành `purchase_orders.buyer_account_id` nhưng API vẫn giữ `id`/`status`/`totalAmount`.
-9. **Lập bảng test** gồm happy path, mass assignment, IDOR/BOLA, concurrency, idempotency, pagination và thay đổi schema DB.
+1. **Identify at least five problems** in the current design and their impact: coupling, mass assignment, data permissions, lazy loading, and DELETE/PUT semantics.
+2. **Draw a resource map** with URIs for order creation, reading, paginated listing, and cancellation requests. Explain why cancelling a paid order is not simply deleting a row.
+3. **Design CreateOrderRequest** omitting prices, statuses, owner, and notes; specify at least four validation rules.
+4. **Design OrderResponse** for mobile: ID, public status, line items, total and currency, timestamps, and links. List internal fields that must never serialize.
+5. **Choose status codes** for successful creation, unauthorized access, missing order, disallowed cancellation state, stale-version edit, and retry with same idempotency key.
+6. **Diagram the layers** controller → application → domain/repository → DB plus the return projection/DTO path; mark where validation, authorization, mapping, transactions, and error handling live.
+7. **Write concise OpenAPI** for order creation POST and read-by-ID GET, including at least two error responses.
+8. **Propose a migration plan** for renaming `order_table.customer_id` to `purchase_orders.buyer_account_id` while keeping `id`/`status`/`totalAmount` unchanged in the API.
+9. **Create a test table** covering happy path, mass assignment, IDOR/BOLA, concurrency, idempotency, pagination, and DB schema changes.
 
-### 15.2. Gợi ý lời giải
+### 15.2. Reference solution outline
 
-**Resource map mẫu:**
+**Sample resource map:**
 
 ~~~text
 POST /v1/orders
@@ -847,64 +847,64 @@ POST /v1/orders
      Location: /v1/orders/{id}
 
 GET /v1/orders/{id}
-  -> 200 OrderResponse (nếu có quyền)
+  -> 200 OrderResponse (if authorized)
 
 GET /v1/orders?limit=20&cursor=...
-  -> 200 danh sách + nextCursor
+  -> 200 list + nextCursor
 
 POST /v1/orders/{id}/cancellations
-  -> 201 nếu tạo resource yêu cầu hủy đồng bộ
-  -> hoặc 202 nếu đã nhận công việc hủy bất đồng bộ theo hợp đồng
+  -> 201 if creating cancellation request resource synchronously
+  -> or 202 if accepted for async cancellation per contract
 ~~~
 
-Đối với request tạo đơn, thông tin caller lấy từ danh tính đã xác thực, không lấy `ownerId` từ JSON. Application service kiểm tra địa chỉ thuộc về caller, tồn kho/giá và sự hợp lệ của trạng thái. Mapper chỉ chọn các field public. Nếu có xử lý giá có thuế hoặc khuyến mãi, tổng tiền phải được định nghĩa theo quy tắc, không tin client gửi `cost_total`.
+For order creation, obtain caller identity from authentication rather than `ownerId` in JSON. The application service checks address ownership, stock/pricing, and valid status. Mappers output only public fields. If taxes or promotions apply, define calculation rules server-side without trusting client `cost_total`.
 
-Khi thay DB, có thể thay `OrderRepositoryAdapter` và query projection mà giữ nguyên controller/OpenAPI. Chạy kiểm thử hợp đồng trước/sau, kiểm tra performance khi số lượng dòng hàng tăng và xác minh không lộ `private_note` hoặc account data sau refactor. Nếu semantics công khai thay đổi thật, tạo phương án version/compatibility có chủ đích.
+During DB migration, swap `OrderRepositoryAdapter` and projection queries while leaving controllers and OpenAPI intact. Run contract tests before/after, benchmark performance as line-item counts grow, and verify neither `private_note` nor account secrets leak after refactoring. If public semantics genuinely change, plan deliberate versioning or compatibility paths.
 
-### 15.3. Câu hỏi phản biện
+### 15.3. Discussion questions
 
-**Nếu API chỉ có CRUD đơn giản, có cần DTO không?** DTO riêng vẫn là một ranh giới hữu ích khi entity có field nội bộ, authorization khác nhau hoặc DB dự kiến thay. Với ứng dụng rất nhỏ, có thể dùng projection đơn giản; điều quan trọng là chủ động quyết định các field và giữ contract tests, không serialize entity ngoài ý muốn.
+**If an API only does simple CRUD, do we still need DTOs?** Separate DTOs remain a helpful boundary whenever entities have internal columns, differing permissions, or future schema changes. For tiny apps, simple projections work; the key is consciously deciding public fields and maintaining contract tests rather than serializing entities accidentally.
 
-**Nếu DTO có trường giống hệt entity, như vậy là thất bại?** Không. Sự giống nhau có thể đúng với yêu cầu hiện tại. Điểm cần kiểm soát là thay đổi entity không tự thay JSON và request không thể gán field trái quyền.
+**If a DTO shares the exact same fields as an entity, did we fail?** No. Identical fields can match current requirements. What matters is controlling change: modifying the entity must not silently alter JSON, and requests must not assign unauthorized fields.
 
-**Nếu bảng có status_code, có phải expose nguyên enum DB?** Không. Có thể ánh xạ trạng thái kỹ thuật sang trạng thái nghiệp vụ công khai và quản lý sự tiến hóa enum theo hợp đồng. Client không cần biết mã vận hành nội bộ hoặc trạng thái gian lận.
+**If a table has `status_code`, must we expose the raw DB enum?** No. Map technical codes to public business statuses and manage enum evolution under the contract. Clients do not need internal operational codes or fraud flags.
 
-**Có phải mọi giao dịch cần microservice riêng?** Không. Một monolith có phân tầng rõ và API contract ổn định có thể phù hợp. Tách dịch vụ khi có ranh giới nghiệp vụ, nhu cầu scale, trách nhiệm vận hành và đánh đổi đủ rõ.
+**Does every transaction require its own microservice?** No. A well-layered monolith with stable API contracts often fits well. Split services only when domain boundaries, scaling needs, operational ownership, and trade-offs justify it.
 
-## 16. Checklist thiết kế trước khi phát hành
+## 16. Pre-release design checklist
 
-### Resource và hành vi
+### Resources and behavior
 
-- [ ] URI và method thể hiện nghiệp vụ, không chỉ phản ánh tên bảng/ORM method.
-- [ ] Mỗi resource có identity, quyền sở hữu và lifecycle rõ.
-- [ ] Chỉ công bố thao tác HTTP phù hợp; không ép mọi bảng có đầy đủ CRUD.
-- [ ] Các quy tắc chuyển trạng thái quan trọng chạy qua use case được kiểm soát.
+- [ ] URIs and methods express business concepts, not raw table/ORM method names.
+- [ ] Every resource has clear identity, ownership, and lifecycle rules.
+- [ ] Only meaningful HTTP methods are exposed; avoid forcing full CRUD on every table.
+- [ ] Critical state transitions flow through guarded use cases.
 
-### Representation và bảo mật
+### Representations and security
 
-- [ ] Request DTO chỉ có field caller được phép cung cấp.
-- [ ] Response DTO/projection chỉ có field caller được phép xem; không trả trực tiếp JPA Entity.
-- [ ] Có validation cấu trúc và kiểm tra nghiệp vụ; field lạ có chính sách cụ thể.
-- [ ] Phân quyền theo từng object/tenant khi đọc, ghi, hủy và xem danh sách.
-- [ ] Không để các cột nội bộ, dữ liệu cá nhân, mật khẩu, token hoặc stack trace lộ qua serialization.
+- [ ] Request DTOs include only fields callers are allowed to provide.
+- [ ] Response DTOs/projections include only fields callers are permitted to view; never return JPA Entities directly.
+- [ ] Structural validation and domain rules run; unknown fields follow an explicit policy.
+- [ ] Object/tenant authorization runs on reads, writes, cancellations, and listings.
+- [ ] Internal columns, PII, passwords, tokens, and stack traces never leak through serialization.
 
-### Hợp đồng HTTP và tích hợp
+### HTTP contract and integration
 
-- [ ] Status, `Location`, `ETag`/`If-Match` khi cần, schema lỗi và hành vi concurrency đã được thống nhất.
-- [ ] Có idempotency cho POST có thể bị retry và tác động nghiệp vụ cần duy nhất.
-- [ ] Pagination/filter/sort công khai có allowlist, giới hạn và semantics ổn định.
-- [ ] Cache, retention và quyền truy cập phản ánh dữ liệu nhạy cảm của resource.
-- [ ] OpenAPI và ví dụ phản hồi được kiểm thử với API runtime.
+- [ ] Statuses, `Location`, `ETag`/`If-Match` where needed, error schemas, and concurrency behavior are aligned.
+- [ ] Idempotency guards retryable POSTs and single-effect business operations.
+- [ ] Public pagination/filtering/sorting use allowlists, caps, and stable semantics.
+- [ ] Caching, retention, and access rules match resource sensitivity.
+- [ ] OpenAPI and response examples are tested against live runtime behavior.
 
-### Khả năng thay đổi nội bộ
+### Internal evolvability
 
-- [ ] Controller không phụ thuộc trực tiếp entity/repository persistence.
-- [ ] Lớp ánh xạ và query projection có mục đích, tránh N+1 và payload vô hạn.
-- [ ] Migration schema không buộc thay đổi JSON ngoài ý muốn; có test hợp đồng trước/sau.
-- [ ] Breaking change được quản lý bằng kế hoạch tương thích hoặc version, có đo ảnh hưởng client.
+- [ ] Controllers do not depend directly on persistence entities or repositories.
+- [ ] Mappers and query projections are deliberate, avoiding N+1 queries and unbounded payloads.
+- [ ] Schema migrations avoid unexpected JSON breakage; before/after contract tests verify stability.
+- [ ] Breaking changes follow compatibility or versioning plans with client impact tracking.
 
-## 17. Ghi nhớ
+## 17. Summary
 
-**Thiết kế REST API bắt đầu từ resource và hành trình của người dùng, không bắt đầu từ bảng hoặc class của ORM.** Database schema tối ưu cách lưu dữ liệu; domain model bảo vệ quy tắc nghiệp vụ; API contract định nghĩa những khả năng và representation client được phép sử dụng. Ba mối quan tâm này có thể phối hợp mà vẫn giữ ranh giới rõ.
+**REST API design starts from resources and user journeys, not from ORM classes or database tables.** Database schemas optimize storage; domain models guard business invariants; API contracts define capabilities and representations exposed to clients. All three concerns collaborate cleanly while preserving clear boundaries.
 
-DTO, lớp ánh xạ và use case không phải thủ tục hình thức: chúng giúp server quyết định dữ liệu nào được nhận, dữ liệu nào được công bố và hành động nào hợp lệ. Kết hợp HTTP semantics, OpenAPI, idempotency, phân quyền, pagination, concurrency và kiểm thử hợp đồng sẽ giúp API phát triển theo nhu cầu sản phẩm trong khi schema DB, JPA entity và các tối ưu lưu trữ có thể thay đổi độc lập.
+DTOs, mappers, and use cases are not bureaucratic boilerplate: they let the server govern what data it accepts, what it publishes, and which actions are valid. Combining HTTP semantics, OpenAPI, idempotency, authorization, pagination, concurrency controls, and contract testing lets an API evolve with product needs while DB schemas, JPA entities, and storage optimizations evolve independently.

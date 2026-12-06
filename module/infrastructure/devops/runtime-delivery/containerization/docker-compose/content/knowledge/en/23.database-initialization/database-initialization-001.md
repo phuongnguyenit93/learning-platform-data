@@ -1,72 +1,72 @@
-# Khai báo dịch vụ cơ sở dữ liệu với image và volume phù hợp trong Docker Compose
+# Declaring Database Services with Appropriate Images and Volumes in Docker Compose
 
 > **Module:** `DEVOPS_DOCKER_COMPOSE`  
-> **Chương:** Cơ sở dữ liệu và khởi tạo  
-> **Bài học:** Khai báo dịch vụ cơ sở dữ liệu với image và volume phù hợp
+> **Chapter:** Database and Initialization  
+> **Lesson:** Declaring Database Services with Appropriate Images and Volumes
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Chọn một **image cơ sở dữ liệu** có nguồn gốc, phiên bản và kiến trúc phù hợp với môi trường phát triển hoặc kiểm thử tích hợp.
-2. Khai báo một service PostgreSQL trong Compose với `image`, `environment`, `secrets`, `networks`, `volumes` và `healthcheck`, hiểu tác dụng riêng của từng thành phần.
-3. Giải thích vì sao **đường dẫn mount phải trùng thư mục dữ liệu mà image thật sự sử dụng**, không phải một đường dẫn bất kỳ.
-4. Phân biệt **named volume**, **bind mount**, **anonymous volume** và **tmpfs**, chọn nơi lưu thích hợp cho database và tránh mất dữ liệu khi container được tạo lại.
-5. Biết khi nào cơ chế initialization của image PostgreSQL chạy và vì sao đổi `POSTGRES_USER`, `POSTGRES_DB` hoặc thêm SQL init script **không khởi tạo lại một volume đã có cluster**.
-6. Dựng một stack có PostgreSQL và client kiểm thử riêng trong profile `test`; khởi tạo schema/seed, truy vấn qua Docker network, rồi chứng minh dữ liệu vẫn tồn tại sau `up --force-recreate` và `down`/`up`.
-7. Đọc `docker compose ps`, `docker volume inspect`, `docker container inspect .Mounts` và logs để chẩn đoán lỗi path, permission, phiên bản, healthcheck, credential và data directory.
-8. Phân biệt **dữ liệu bền qua vòng đời container** với **backup/restore**, migration và yêu cầu bảo mật ở môi trường vận hành thực tế.
+1. Select a **database image** with provenance, version, and architecture suitable for development or integration testing environments.
+2. Declare a PostgreSQL service in Compose with `image`, `environment`, `secrets`, `networks`, `volumes`, and `healthcheck`, understanding the distinct role of each component.
+3. Explain why the **mount destination path must match the data directory the image actually uses**, rather than an arbitrary path.
+4. Distinguish between **named volume**, **bind mount**, **anonymous volume**, and **tmpfs**, choosing the appropriate storage location for a database and avoiding data loss when containers are recreated.
+5. Know when the PostgreSQL image's initialization mechanism runs and why changing `POSTGRES_USER`, `POSTGRES_DB`, or adding SQL init scripts **does not re-initialize a volume that already contains a cluster**.
+6. Stand up a stack with PostgreSQL and a dedicated test client in the `test` profile; initialize schema/seed data, query across the Docker network, and prove that data persists across `up --force-recreate` and `down`/`up`.
+7. Read `docker compose ps`, `docker volume inspect`, `docker container inspect .Mounts`, and logs to diagnose path, permission, version, healthcheck, credential, and data directory errors.
+8. Distinguish **data durability across container lifecycles** from **backup/restore**, migrations, and security requirements in real operational environments.
 
-## 1. Bài toán: Container mới nhưng dữ liệu phải còn nguyên
+## 1. The Problem: New Container, Same Data
 
-Trong hệ thống Docker Compose nhiều container, API/worker có thể được thay mới mỗi ngày; database lại chứa các bản ghi cần giữ qua các lần deploy hoặc chạy lại bài test.
+In a multi-container Docker Compose system, APIs/workers can be replaced daily; the database, however, holds records that must persist across deployments or repeated test runs.
 
-Giả sử bạn dùng:
+Suppose you run:
 
 ~~~bash
 docker compose up -d
 docker compose up -d --force-recreate db
 ~~~
 
-Container database có thể đổi ID sau lệnh thứ hai. Dữ liệu sẽ được giữ nếu container mới **gắn lại đúng nguồn bền vững tại đúng data directory**, image tương thích với cluster hiện có và không có thao tác xóa/hỏng dữ liệu.
+The database container may get a new ID after the second command. Data will be preserved if the new container **reattaches the exact same persistent source at the exact data directory**, the image is compatible with the existing cluster, and no delete/corrupt operation occurs.
 
-Ngược lại, các tình huống sau dễ khiến dữ liệu có vẻ “mất”:
+Conversely, the following situations easily make data appear "lost":
 
-- Database ghi vào lớp filesystem của container thay vì một mount bền vững.
-- Volume được mount vào `/data` nhưng PostgreSQL lại sử dụng `/var/lib/postgresql/data`.
-- Bạn thay Compose project name nên Compose tạo **named volume có tên mới**.
-- Bạn đổi major version image làm layout/data format không còn tương thích.
-- Bạn chạy `docker compose down -v` hoặc `docker volume rm`.
-- Bạn đổi biến `PGDATA`, mount source hay chạy ở Docker Engine/context khác.
-- Bạn tưởng init SQL sẽ chạy lại sau khi cluster đã tồn tại, nên không thấy schema mới.
+- The database writes into the container's writable layer instead of a persistent mount.
+- The volume is mounted at `/data`, while PostgreSQL actually uses `/var/lib/postgresql/data`.
+- You change the Compose project name, causing Compose to create a **named volume with a new name**.
+- You change the image major version, making the layout/data format incompatible.
+- You run `docker compose down -v` or `docker volume rm`.
+- You change the `PGDATA` variable, mount source, or run against a different Docker Engine/context.
+- You assume init SQL will re-run after a cluster already exists, so you do not see the new schema.
 
-Mục tiêu của bài không chỉ là “chạy được một container PostgreSQL”, mà là **khai báo chính xác ranh giới giữa image, tiến trình database và dữ liệu bền vững**.
+The goal of this lesson is not merely "getting a PostgreSQL container running," but **accurately declaring the boundary between the image, the database process, and persistent data**.
 
-### Sơ đồ tổng quan
+### Overview Diagram
 
 ~~~mermaid
 flowchart TB
-    A["API / worker"] -->|"db:5432 trên backend network"| DB["Container db<br/>PostgreSQL 17"]
-    T["Client test theo profile test"] -->|"db:5432"| DB
+    A["API / worker"] -->|"db:5432 on backend network"| DB["Container db<br/>PostgreSQL 17"]
+    T["Test client in test profile"] -->|"db:5432"| DB
     S["Compose secret<br/>db_password"] -->|"POSTGRES_PASSWORD_FILE"| DB
     V[("Docker named volume<br/>pg_data")] <-->|"mount /var/lib/postgresql/data"| DB
     I["Image postgres:17-alpine"] --> DB
     H["healthcheck pg_isready"] --> DB
 ~~~
 
-Trong sơ đồ:
+In the diagram:
 
-- Image cung cấp phần mềm PostgreSQL, entrypoint và công cụ đi kèm.
-- Container chạy tiến trình và cấu hình tại một thời điểm.
-- Volume lưu các file của database cluster **ngoài vòng đời lớp ghi container**.
-- Secret cung cấp mật khẩu ban đầu, còn network giới hạn những service có đường giao tiếp trực tiếp trong Compose topology.
-- Healthcheck báo tín hiệu về mức sẵn sàng theo phép kiểm tra đã chọn, **không thay thế SQL integration test**.
+- The image provides the PostgreSQL software, entrypoint, and accompanying tools.
+- The container runs the process and configuration at a given point in time.
+- The volume stores the database cluster files **outside the lifecycle of the container's writable layer**.
+- The secret provides the initial password, while the network limits which services have direct communication paths in the Compose topology.
+- The healthcheck reports readiness signals according to the chosen check, **not replacing an SQL integration test**.
 
-## 2. Chọn database image trước khi viết `compose.yaml`
+## 2. Choosing a Database Image Before Writing `compose.yaml`
 
-### 2.1. Ưu tiên image có provenance rõ ràng
+### 2.1. Prefer Images with Clear Provenance
 
-Với PostgreSQL, ví dụ dùng Docker Official Image:
+For PostgreSQL, for example using the Docker Official Image:
 
 ~~~yaml
 services:
@@ -74,71 +74,71 @@ services:
     image: postgres:17-alpine
 ~~~
 
-Chọn image theo những tiêu chí sau:
+Choose an image based on the following criteria:
 
-| Tiêu chí | Câu hỏi cần trả lời |
+| Criterion | Question to Answer |
 | --- | --- |
-| **Nguồn gốc** | Image do ai phát hành, có tài liệu, chính sách bảo mật và cập nhật không? |
-| **Major version** | Ứng dụng/driver/migration của dự án hỗ trợ PostgreSQL major version nào? |
-| **Variant** | Alpine hay Debian-based phù hợp với extension, locale, thư viện native và công cụ debug của dự án? |
-| **Architecture** | Manifest hỗ trợ Linux/amd64, Linux/arm64 hoặc nền tảng mà runner/developer dùng không? |
-| **Khả năng cập nhật** | Có kế hoạch vá bản minor, test compatibility và phát hành lại image không? |
-| **Volume layout** | Image dùng data directory nào, biến `PGDATA` ra sao, có Dockerfile `VOLUME` không? |
-| **Entrypoint/init** | Image có hỗ trợ `POSTGRES_*`, `_FILE` và `/docker-entrypoint-initdb.d` theo tài liệu của phiên bản đó không? |
+| **Provenance** | Who publishes the image, and does it have documentation, a security policy, and updates? |
+| **Major version** | Which PostgreSQL major versions do the project's application/drivers/migrations support? |
+| **Variant** | Is Alpine or Debian-based better suited for the project's extensions, locales, native libraries, and debugging tools? |
+| **Architecture** | Does the manifest support Linux/amd64, Linux/arm64, or the platform used by runners/developers? |
+| **Updatability** | Is there a plan for minor patch updates, compatibility testing, and image re-release? |
+| **Volume layout** | Which data directory does the image use, how is `PGDATA` set, and is there a Dockerfile `VOLUME`? |
+| **Entrypoint/init** | Does the image support `POSTGRES_*`, `_FILE`, and `/docker-entrypoint-initdb.d` according to that version's documentation? |
 
-Trong bài thực hành, chọn `postgres:17-alpine` để có đường dẫn data directory minh họa rõ ràng. Đây **không phải tuyên bố PostgreSQL 17 là phiên bản mới nhất** hay lựa chọn tốt nhất cho mọi dự án.
+In the hands-on lab, `postgres:17-alpine` is chosen to provide a clear data directory path illustration. This is **not a claim that PostgreSQL 17 is the latest version** or the best choice for every project.
 
-### 2.2. Phân biệt tag major, minor và digest
+### 2.2. Distinguishing Major Tags, Minor Tags, and Digests
 
-Ví dụ:
+For example:
 
 ~~~yaml
 image: postgres:17-alpine
 ~~~
 
-Tag này giữ ở nhánh PostgreSQL 17 với variant Alpine nhưng có thể được cập nhật theo thời gian. Điều đó thuận tiện để lấy bản vá, đồng thời khiến cùng chuỗi tag **không nhất thiết trỏ tới cùng image digest mãi mãi**.
+This tag stays on the PostgreSQL 17 branch with the Alpine variant, but it can be updated over time. That is convenient for getting patches, while also meaning the same tag string **does not necessarily point to the same image digest forever**.
 
-Ở CI/production cần tái tạo chặt, có thể pin image theo digest đã kiểm thử:
+In CI/production where strict reproducibility is required, you can pin an image by a verified digest:
 
 ~~~yaml
-# Minh họa cú pháp; không dùng digest giả làm image thật.
+# Syntax illustration; do not use a fake digest as a real image.
 image: postgres:17-alpine@sha256:<digest-da-xac-minh>
 ~~~
 
-Dòng trên **không chạy được khi chưa thay placeholder bằng digest thật**. Với multi-platform image, cần chọn manifest/digest phù hợp chính sách platform của bạn. Không tự nghĩ ra digest trong cấu hình vận hành.
+The line above **will not run until the placeholder is replaced with a real digest**. For multi-platform images, select the manifest/digest matching your platform policy. Never invent digests in operational configurations.
 
-Không dùng `latest` cho database nếu bạn cần kiểm soát major upgrade: một thay đổi không chủ đích có thể đưa cluster vào quy trình nâng cấp chưa được chuẩn bị.
+Do not use `latest` for a database if you need to control major upgrades: an unintended change could push a cluster into an unprepared upgrade process.
 
-### 2.3. Alpine và Debian-based image có đánh đổi
+### 2.3. Trade-offs Between Alpine and Debian-Based Images
 
-| Variant | Thường phù hợp | Điểm cần kiểm tra |
+| Variant | Typically Suitable For | Things to Check |
 | --- | --- | --- |
-| `postgres:17-alpine` | Lab đơn giản, môi trường cần image gọn | libc musl, package/extension native, locale và công cụ chẩn đoán |
-| Một tag PostgreSQL 17 dựa trên Debian | Hệ sinh thái thư viện/extension yêu cầu glibc hoặc gói Debian | Kích thước image, danh sách package và chính sách vá |
-| Image database tự build | Cần extension, CA certificates hoặc cấu hình đóng gói riêng | Dockerfile, update base image, SBOM/scanning, provenance |
-| Image từ vendor khác | Có hợp đồng hỗ trợ hoặc tính năng đặc thù | Entrypoint, biến môi trường, đường dẫn data, upgrade path **có thể khác** |
+| `postgres:17-alpine` | Simple labs, environments needing compact images | musl libc, native packages/extensions, locales, and diagnostic tools |
+| A Debian-based PostgreSQL 17 tag | Library/extension ecosystems requiring glibc or Debian packages | Image size, package list, and patching policy |
+| Custom-built database image | Needing custom extensions, CA certificates, or packaged configuration | Dockerfile, base image updates, SBOM/scanning, provenance |
+| Image from another vendor | Having support contracts or specialized features | Entrypoint, environment variables, data paths, and upgrade path **may differ** |
 
-Không giả định rằng mọi image chứa PostgreSQL đều hỗ trợ cùng biến `POSTGRES_PASSWORD_FILE` hoặc cùng mount target. Khi đổi image/vendor, cần đọc lại **tài liệu của image đó** và kiểm chứng bằng container thực tế.
+Do not assume that every image containing PostgreSQL supports the same `POSTGRES_PASSWORD_FILE` variable or the same mount target. When switching images/vendors, re-read **that image's documentation** and verify with an actual container.
 
-### 2.4. Phân biệt đổi image patch với major upgrade database
+### 2.4. Distinguishing an Image Patch Update from a Database Major Upgrade
 
-Tạo lại container dùng cùng major PostgreSQL 17 và volume cũ là một phép thử persistence thông thường. Nhưng đổi từ major này sang major khác không thể coi là “chỉ thay tag và `up`”.
+Recreating a container using the same PostgreSQL 17 major version and the existing volume is a normal persistence test. However, switching from one major version to another cannot be treated as "just change the tag and run `up`."
 
-Cluster PostgreSQL có định dạng dữ liệu theo major version. Nâng cấp major thường yêu cầu quy trình được PostgreSQL hỗ trợ như `pg_upgrade` hoặc dump/restore, có backup, validation và rollback plan.
+A PostgreSQL cluster's data format depends on the major version. A major upgrade generally requires a PostgreSQL-supported procedure such as `pg_upgrade` or dump/restore, along with backups, validation, and a rollback plan.
 
-**Quy tắc:** pin phiên bản dùng để xây lab, và đừng tự thay major trong quá trình kiểm chứng vòng đời volume.
+**Rule:** Pin the version used to build the lab, and do not arbitrarily change the major version while verifying volume lifecycle behavior.
 
-## 3. Bốn vị trí lưu dữ liệu và mức phù hợp với database
+## 3. Four Storage Locations and Their Suitability for Databases
 
-| Nguồn dữ liệu | Compose syntax | Hành vi khi recreate | Khuyến nghị cho PostgreSQL |
+| Storage Source | Compose Syntax | Behavior on Recreate | Recommendation for PostgreSQL |
 | --- | --- | --- | --- |
-| **Lớp ghi container** | Không mount data directory | Có thể mất khi container cũ bị xóa | **Không dùng** cho dữ liệu cần giữ |
-| **Named volume** | `pg_data:/var/lib/postgresql/data` | Giữ dữ liệu nếu volume được tái gắn đúng | **Lựa chọn mặc định hợp lý** cho Compose local |
-| **Bind mount** | `./pg-data:/var/lib/postgresql/data` | Giữ trên host path nếu đúng nguồn/permission | Dùng khi có lý do kiểm soát dữ liệu từ host |
-| **Anonymous volume** | `- /var/lib/postgresql/data` | Có thể tồn tại nhưng khó tái gắn ổn định qua `down`/`up` | Không ưu tiên cho state quan trọng |
-| **tmpfs** | `tmpfs: ["/var/lib/postgresql/data"]` | Dữ liệu không bền qua vòng đời mount | **Không dùng** cho DB cần durability |
+| **Container writable layer** | No data directory mount | Can be lost when the old container is removed | **Do not use** for data that must persist |
+| **Named volume** | `pg_data:/var/lib/postgresql/data` | Preserves data if the volume is reattached properly | **Sensible default choice** for local Compose |
+| **Bind mount** | `./pg-data:/var/lib/postgresql/data` | Persists on host path if source/permissions are valid | Use when there is a specific reason to manage data from the host |
+| **Anonymous volume** | `- /var/lib/postgresql/data` | May exist, but hard to reattach reliably across `down`/`up` | Not preferred for critical state |
+| **tmpfs** | `tmpfs: ["/var/lib/postgresql/data"]` | Data does not persist across mount lifecycle | **Do not use** for DBs requiring durability |
 
-### 3.1. Named volume là gì?
+### 3.1. What Is a Named Volume?
 
 ~~~yaml
 services:
@@ -151,19 +151,19 @@ volumes:
   pg_data: {}
 ~~~
 
-`pg_data` ở vế trái là **khóa Compose volume**; `/var/lib/postgresql/data` là **đường dẫn trong container** mà PostgreSQL 17 sử dụng theo cấu hình mặc định của image.
+`pg_data` on the left side is the **Compose volume key**; `/var/lib/postgresql/data` is the **path inside the container** used by PostgreSQL 17 per the image's default configuration.
 
-Compose thường tạo volume thật theo tên project, chẳng hạn:
+Compose typically creates the actual volume prefixed with the project name, for instance:
 
 ~~~text
 database_init_lab_pg_data
 ~~~
 
-khi project name là `database_init_lab`. Tuy nhiên tên thật còn phụ thuộc `name`/`-p`/`COMPOSE_PROJECT_NAME` hoặc `volumes.<key>.name`. Hãy kiểm tra `docker volume ls` và `.Mounts`, **đừng suy đoán tên rồi xóa nhầm volume**.
+when the project name is `database_init_lab`. However, the real name also depends on `name`/`-p`/`COMPOSE_PROJECT_NAME` or `volumes.<key>.name`. Check `docker volume ls` and `.Mounts`; **do not guess names and accidentally delete the wrong volume**.
 
-### 3.2. Bind mount có phù hợp không?
+### 3.2. Are Bind Mounts Suitable?
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -177,39 +177,39 @@ services:
           create_host_path: false
 ~~~
 
-Bind mount lưu dữ liệu theo đường dẫn host và có thể phù hợp khi đội vận hành chủ động kiểm soát filesystem đó. Nhưng nó làm phát sinh trách nhiệm:
+A bind mount stores data at a host path and can be appropriate when the operations team actively manages that filesystem. However, it introduces extra responsibilities:
 
-- Tạo source path trước, tránh vô tình tạo thư mục rỗng khi gõ nhầm.
-- Đảm bảo UID/GID, quyền truy cập, SELinux/ACL và filesystem semantics phù hợp.
-- Trên Docker Desktop macOS/Windows, file sharing qua VM có thể có độ trễ và ngữ nghĩa I/O khác Linux native; cơ sở dữ liệu có nhiều thao tác nhỏ, `fsync` và file locks nên được **đánh giá riêng**, thường ưu tiên named volume khi không cần host bind.
-- Với remote Docker Engine, source path là phía Engine/daemon; đường dẫn trên laptop không tự động trở thành mount source của máy từ xa.
+- Create the source path beforehand to avoid accidentally creating an empty directory due to a typo.
+- Ensure proper UID/GID, access permissions, SELinux/ACLs, and filesystem semantics.
+- On Docker Desktop macOS/Windows, file sharing across the VM can introduce latency and I/O semantics different from native Linux; databases with heavy small I/O, `fsync`, and file locks should be **evaluated separately**, typically favoring named volumes when host binds are unnecessary.
+- With a remote Docker Engine, the source path resides on the Engine/daemon side; a path on your laptop does not automatically become the mount source on the remote machine.
 
-Không sửa thủ công các file trong PostgreSQL data directory khi database đang chạy. Nếu cần xuất dữ liệu, dùng công cụ backup/database interface, không chỉnh file trên đĩa như text.
+Do not manually edit files inside the PostgreSQL data directory while the database is running. If you need to export data, use backup/database interfaces rather than editing disk files like text.
 
-### 3.3. Tại sao không để mặc định anonymous volume?
+### 3.3. Why Not Rely on Default Anonymous Volumes?
 
-Một số official images có khai báo `VOLUME` trong Dockerfile. Nếu người dùng không tạo named volume rõ ràng cho đúng data directory, Docker có thể tạo **anonymous volume**. Dữ liệu không nhất thiết nằm trong lớp ghi container, nhưng khi container bị xóa rồi tạo mới, volume cũ có thể bị bỏ lại và **không tự gắn lại bằng một tên ổn định trong Compose project**.
+Some official images declare `VOLUME` in their Dockerfile. If a user does not explicitly attach a named volume to the exact data directory, Docker may create an **anonymous volume**. While the data is not necessarily stored in the container's writable layer, when the container is removed and recreated, the old volume may be orphaned and **not automatically reattached by a stable name within the Compose project**.
 
-Để có kết quả tái tạo được và dễ quan sát:
+For reproducible and observable results:
 
 ~~~yaml
 volumes:
   - pg_data:/var/lib/postgresql/data
 ~~~
 
-thường tốt hơn so với trông chờ một anonymous volume được Engine tạo ngầm.
+is generally better than relying on an Engine-created anonymous volume behind the scenes.
 
-### 3.4. Tmpfs không phải nơi lưu database bền vững
+### 3.4. Tmpfs Is Not Durable Database Storage
 
-Tmpfs hữu ích cho file trung gian không cần giữ và cần hạn mức bộ nhớ rõ. Nhưng database cần tính bền vững sau sự cố/recreate. Mount data directory PostgreSQL trên tmpfs chỉ phù hợp **kịch bản test dùng một lần có chủ đích chấp nhận mất dữ liệu**, không phải cấu hình phát triển có state hoặc production.
+Tmpfs is useful for temporary intermediate files that do not need persistence and require explicit memory limits. However, a database needs durability across failures/recreates. Mounting the PostgreSQL data directory on tmpfs is only suitable for **one-off test scenarios that intentionally accept data loss**, not for stateful development setups or production.
 
-Tmpfs cũng không đồng nghĩa dữ liệu luôn nằm hoàn toàn trong RAM, không thể swap, hoặc mặc nhiên được mã hóa. Không chọn tmpfs chỉ vì một benchmark ngắn có thời gian ghi thấp.
+Tmpfs also does not guarantee that data always stays strictly in RAM, cannot be swapped, or is encrypted by default. Do not choose tmpfs merely because a short benchmark shows low write latency.
 
-## 4. Đúng **đường dẫn data directory** quan trọng hơn tên volume
+## 4. The Right **Data Directory Path** Matters More Than the Volume Name
 
-### 4.1. PostgreSQL 17 trong bài lab
+### 4.1. PostgreSQL 17 in the Lab
 
-Đối với image `postgres:17-alpine` và cấu hình mặc định đang dùng trong bài:
+For the `postgres:17-alpine` image and the default configuration used in this lesson:
 
 ~~~yaml
 services:
@@ -219,7 +219,7 @@ services:
       - pg_data:/var/lib/postgresql/data
 ~~~
 
-Đích mount `/var/lib/postgresql/data` trùng với vùng dữ liệu mà image kỳ vọng. Nếu bạn tự đặt `PGDATA`, cần kiểm tra vị trí thật:
+The mount target `/var/lib/postgresql/data` matches the data location expected by the image. If you set `PGDATA` yourself, verify the actual location:
 
 ~~~yaml
 environment:
@@ -228,9 +228,9 @@ volumes:
   - pg_data:/var/lib/postgresql/data
 ~~~
 
-Cấu hình này minh họa một thư mục con `pgdata` **nằm trong volume**, có thể hữu ích khi cần kiểm soát đường dẫn; nhưng không tự thêm `PGDATA` nếu chưa cần, và không áp dụng cho mọi image/phiên bản.
+This configuration illustrates a `pgdata` subdirectory **inside the volume**, which can be useful when path control is needed; however, do not add `PGDATA` unnecessarily, and do not assume it applies to every image/version.
 
-### 4.2. Anti-pattern: gắn volume nhưng ứng dụng vẫn ghi bên ngoài
+### 4.2. Anti-pattern: Mounting a Volume While the Application Writes Elsewhere
 
 ~~~yaml
 services:
@@ -243,59 +243,59 @@ volumes:
   pg_data: {}
 ~~~
 
-Ở đây PostgreSQL không tự đổi data directory thành `/archive` chỉ vì có volume đó. Container có thể ghi dữ liệu vào `/var/lib/postgresql/data` thông qua một volume tự tạo hoặc nguồn khác, khiến bạn kiểm tra `pg_data` nhưng thấy rỗng.
+Here, PostgreSQL does not automatically switch its data directory to `/archive` just because that volume exists. The container may write data to `/var/lib/postgresql/data` via an auto-created volume or another source, leaving `pg_data` empty when you inspect it.
 
-Câu hỏi đúng là: **giá trị `PGDATA` và `.Mounts[].Destination` có tương ứng hay không?**
+The right question is: **do the `PGDATA` value and `.Mounts[].Destination` correspond to each other?**
 
-### 4.3. Không copy mù quáng mount path sang major version khác
+### 4.3. Do Not Blindly Copy Mount Paths to Another Major Version
 
-Cách bố trí thư mục mặc định của Docker Official Image có thể thay đổi giữa các major version, đáng chú ý ở các bản PostgreSQL mới. Trước khi đổi image sang major 18 hoặc khác, hãy đọc tài liệu image của phiên bản **cụ thể** về `PGDATA`, `VOLUME` và đường dẫn mount được khuyến nghị. Không dùng một snippet PostgreSQL 17 như hợp đồng vĩnh viễn cho mọi phiên bản.
+The default directory layout of the Docker Official Image can change across major versions, notably in newer PostgreSQL releases. Before switching an image to major version 18 or another version, read the image documentation for that **specific** version regarding `PGDATA`, `VOLUME`, and recommended mount paths. Do not treat a PostgreSQL 17 snippet as a permanent contract across all versions.
 
-### 4.4. Volume mount có thể che nội dung có sẵn trong image
+### 4.4. Volume Mounts Can Obscure Existing Image Contents
 
-Khi mount một volume lên một đường dẫn trong container, nội dung của nguồn mount trở thành nội dung nhìn thấy tại target; dữ liệu trong image tại cùng target có thể bị che. Với volume mới, Docker có cơ chế sao chép dữ liệu ban đầu ở một số trường hợp, nhưng không nên dựa vào cơ chế này để tạo database schema.
+When mounting a volume onto a container path, the contents of the mount source become what is visible at the target; existing files in the image at that same target can be hidden. For a new volume, Docker has an initial data copy-up mechanism in certain cases, but you should not rely on it to create database schemas.
 
-**Database initialization phải được kiểm chứng qua logs và truy vấn SQL**, không phải từ suy đoán volume tự copy một thư mục mặc định.
+**Database initialization must be verified via logs and SQL queries**, not by assuming a volume automatically copies a default directory.
 
-## 5. Image entrypoint và quá trình khởi tạo PostgreSQL lần đầu
+## 5. Image Entrypoint and First-Time PostgreSQL Initialization
 
-Docker Official Image PostgreSQL có cơ chế nhận biến môi trường để tạo cluster/user/database khi **data directory chưa chứa cluster đã khởi tạo**.
+The PostgreSQL Docker Official Image has an entrypoint mechanism that accepts environment variables to create the cluster/user/database when **the data directory does not yet contain an initialized cluster**.
 
-Các biến thường gặp trong dòng image dùng cho bài:
+Common variables in the image line used for this lesson:
 
-| Biến | Vai trò ở lần init đầu | Giới hạn |
+| Variable | Role on First Init | Limitation |
 | --- | --- | --- |
-| `POSTGRES_USER` | Tên database superuser ban đầu do entrypoint tạo | Không tự đổi owner/user trên cluster cũ |
-| `POSTGRES_DB` | Database khởi tạo ban đầu | Không tự đổi tên database có sẵn |
-| `POSTGRES_PASSWORD` | Mật khẩu ban đầu; nhạy cảm nếu đặt trực tiếp vào config | Không tự reset password của cluster đã có |
-| `POSTGRES_PASSWORD_FILE` | Đường dẫn file chứa mật khẩu để entrypoint đọc | Cần file thật sự tồn tại và image hỗ trợ hậu tố `_FILE` |
-| `PGDATA` | Thư mục dữ liệu PostgreSQL sẽ sử dụng | Phải nhất quán với volume mount và layout image |
-| `POSTGRES_INITDB_ARGS` | Tham số bổ sung cho `initdb` trong lần init đầu | Không có tác dụng chạy lại `initdb` trên volume đã có cluster |
+| `POSTGRES_USER` | Initial database superuser name created by the entrypoint | Does not automatically rename owners/users on an existing cluster |
+| `POSTGRES_DB` | Initial database created | Does not automatically rename an existing database |
+| `POSTGRES_PASSWORD` | Initial password; sensitive if placed directly in config | Does not automatically reset the password of an existing cluster |
+| `POSTGRES_PASSWORD_FILE` | Path to a file containing the password for the entrypoint to read | Requires the file to actually exist and the image to support the `_FILE` suffix |
+| `PGDATA` | Data directory PostgreSQL will use | Must be consistent with the volume mount and image layout |
+| `POSTGRES_INITDB_ARGS` | Additional arguments for `initdb` during first init | Has no effect to re-run `initdb` on a volume with an existing cluster |
 
-**Quan trọng:** những biến khởi tạo này chủ yếu có ý nghĩa khi entrypoint gặp **data directory chưa được khởi tạo**. Sửa chúng sau khi đã có cluster **không thay user/password/schema/database** của dữ liệu cũ.
+**Important:** These initialization variables primarily take effect when the entrypoint encounters an **uninitialized data directory**. Modifying them after a cluster already exists **does not change the user/password/schema/database** of existing data.
 
-### 5.1. Mô hình vòng đời lần đầu và những lần sau
+### 5.1. First-Run and Subsequent Lifecycle Model
 
 ~~~mermaid
 flowchart TD
-    S["Container PostgreSQL bắt đầu"] --> Q{"PGDATA đã chứa cluster?"}
-    Q -->|"Chưa"| I["initdb + tạo user/database"]
-    I --> SQL["Chạy các file /docker-entrypoint-initdb.d"]
-    SQL --> P["Khởi động PostgreSQL chính"]
-    Q -->|"Rồi"| SKIP["Bỏ qua first-run initialization"]
+    S["PostgreSQL container starts"] --> Q{"Does PGDATA already contain a cluster?"}
+    Q -->|"No"| I["initdb + create user/database"]
+    I --> SQL["Run /docker-entrypoint-initdb.d files"]
+    SQL --> P["Start main PostgreSQL server"]
+    Q -->|"Yes"| SKIP["Skip first-run initialization"]
     SKIP --> P
-    P --> R["Nhận kết nối trên cổng 5432"]
-    R --> C["Dừng / recreate container"]
+    P --> R["Accept connections on port 5432"]
+    R --> C["Stop / recreate container"]
     C --> S
 ~~~
 
-Một volume mới có thể cần initialization. Một volume cũ chứa database đã khởi tạo thì container mới phải **tái sử dụng** dữ liệu đó.
+A new volume may require initialization. An old volume containing an initialized database requires the new container to **reuse** that data.
 
-### 5.2. SQL và shell scripts trong `/docker-entrypoint-initdb.d`
+### 5.2. SQL and Shell Scripts in `/docker-entrypoint-initdb.d`
 
-Image PostgreSQL hỗ trợ thực thi một số loại file khởi tạo tại thư mục `/docker-entrypoint-initdb.d` trong lần khởi tạo cluster đầu tiên theo cơ chế entrypoint của image.
+The PostgreSQL image supports executing certain types of initialization files located in `/docker-entrypoint-initdb.d` during first-time cluster initialization via the image's entrypoint mechanism.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 volumes:
@@ -308,29 +308,29 @@ volumes:
       create_host_path: false
 ~~~
 
-Đây là hai mount có vai trò **khác nhau**:
+These are two mounts with **different roles**:
 
-- `pg_data`: nơi lưu database cluster bền vững.
-- `./db/init`: tập script dùng để **khởi tạo lần đầu**, không phải nơi chứa database data files.
+- `pg_data`: stores the persistent database cluster.
+- `./db/init`: collection of scripts used for **first-time initialization**, not for storing database data files.
 
-Không mount `./db/init` chồng lên `/var/lib/postgresql/data`. Và không dùng init scripts làm công cụ migration mỗi khi deploy: chúng **không được thiết kế chạy lại trên cluster đã tồn tại**.
+Do not mount `./db/init` over `/var/lib/postgresql/data`. And do not use init scripts as a migration tool on every deployment: they are **not designed to re-run on an existing cluster**.
 
-### 5.3. Initialization lỗi giữa chừng có thể để lại cluster chưa hoàn chỉnh
+### 5.3. Mid-Initialization Failures Can Leave an Incomplete Cluster
 
-Nếu `initdb` đã tạo xong cấu trúc data directory nhưng một SQL script sau đó thất bại, lần khởi động tiếp theo có thể thấy cluster đã tồn tại và **không tự chạy lại các script còn thiếu**.
+If `initdb` finishes creating the data directory structure, and a subsequent SQL script fails, the next startup may see that the cluster already exists and **skip re-running the remaining scripts**.
 
-Quy trình xử lý:
+Remediation procedure:
 
-1. Đọc log để tìm file và câu lệnh đầu tiên bị lỗi.
-2. Kiểm tra trạng thái database/schema thực tế.
-3. Nếu là môi trường test trống hoàn toàn và được phép xóa, reset volume theo quy trình có kiểm soát.
-4. Nếu đã có dữ liệu, **không xóa volume**: sửa bằng migration/SQL được review và có backup/rollback.
+1. Read the logs to find the first failing file and statement.
+2. Inspect the actual database/schema state.
+3. If it is a completely disposable empty test environment and deletion is permitted, reset the volume through a controlled procedure.
+4. If data already exists, **do not delete the volume**: fix it using reviewed migrations/SQL with backup/rollback.
 
-Không tăng healthcheck retries để giải quyết lỗi SQL init có tính xác định.
+Do not increase healthcheck retries to resolve deterministic SQL init errors.
 
-## 6. Một service database Compose cần những trường nào?
+## 6. Which Fields Does a Compose Database Service Need?
 
-Mẫu ngắn minh họa:
+Short illustrative example:
 
 ~~~yaml
 services:
@@ -365,32 +365,32 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-Điều cần hiểu cho từng trường:
+What you need to understand for each field:
 
-| Trường | Vai trò | Sai lầm thường gặp |
+| Field | Role | Common Mistake |
 | --- | --- | --- |
-| `image` | Chọn binary/entrypoint/version/variant | Dùng `latest` rồi thay major không kiểm soát |
-| `restart` | Chính sách khởi động lại khi container thoát theo điều kiện | Coi restart loop là cách tự sửa mọi lỗi database |
-| `environment` | Cấu hình entrypoint/tiến trình | Nghĩ `POSTGRES_PASSWORD_FILE` sẽ đổi password cluster cũ |
-| `secrets` | Cấp file bí mật vào container | Nghĩ Docker Compose local có secret manager tập trung mặc định |
-| `volumes` | Mount dữ liệu bền vững tại đúng target | Gắn volume sai đường dẫn hoặc xóa bằng `down -v` |
-| `networks` | Đường giao tiếp nội bộ với app/client | Cho rằng `expose` là tường lửa |
-| `healthcheck` | Phép thử sẵn sàng được lặp định kỳ | Nghĩ `pg_isready` chứng minh mọi SQL, auth và schema đều đúng |
-| `ports` *(không có)* | Không publish DB qua host port | Thêm `5432:5432` dù app chỉ cần giao tiếp nội bộ |
+| `image` | Selects binary/entrypoint/version/variant | Using `latest` and causing uncontrolled major upgrades |
+| `restart` | Restart policy when the container exits under conditions | Treating a restart loop as an automatic fix for any database error |
+| `environment` | Configures entrypoint/process | Thinking `POSTGRES_PASSWORD_FILE` changes an existing cluster's password |
+| `secrets` | Supplies secret files into the container | Thinking local Docker Compose includes a centralized secret manager by default |
+| `volumes` | Mounts persistent data at the right target | Mounting the volume to the wrong path or deleting it with `down -v` |
+| `networks` | Internal communication path for app/client | Assuming `expose` acts as a firewall |
+| `healthcheck` | Periodic readiness probe | Thinking `pg_isready` proves all SQL, auth, and schemas are valid |
+| `ports` *(omitted)* | Does not publish DB via a host port | Adding `5432:5432` even though apps only need internal communication |
 
-Một database có thể chạy tốt mà **không cần `ports`**. Service khác cùng network dùng `db:5432`. Để quản trị từ host, cân nhắc đường truy cập an toàn riêng theo yêu cầu thay vì mặc định mở database cho mọi interface.
+A database can run fine **without `ports`**. Other services on the same network use `db:5432`. For administration from the host, consider a dedicated secure access path as required instead of exposing the database on all interfaces by default.
 
-## 7. Thực hành có thể tái tạo: PostgreSQL + client test
+## 7. Reproducible Lab: PostgreSQL + Test Client
 
-Bài lab gồm:
+The lab consists of:
 
-- `db`: PostgreSQL 17 trên named volume, mật khẩu từ secret, healthcheck.
-- `db-client`: container PostgreSQL client chạy **một lần** theo profile `test`, kết nối DB bằng Docker DNS.
-- `db/init/001_schema.sql`: SQL tạo schema bảng và seed **chỉ khi volume chưa có cluster**.
+- `db`: PostgreSQL 17 on a named volume, password from secret, healthcheck.
+- `db-client`: a PostgreSQL client container running **once** under the `test` profile, connecting to the DB via Docker DNS.
+- `db/init/001_schema.sql`: SQL to create the table schema and seed data **only when the volume does not yet have a cluster**.
 
-Lab không publish cổng PostgreSQL ra host và không build image tùy chỉnh; tất cả file có thể tạo bằng editor rồi chạy Compose.
+The lab does not publish the PostgreSQL port to the host and does not build a custom image; all files can be created with an editor and run via Compose.
 
-### 7.1. Cấu trúc thư mục
+### 7.1. Directory Structure
 
 ~~~text
 database-init-lab/
@@ -403,7 +403,7 @@ database-init-lab/
     └── db_password.txt
 ~~~
 
-Tạo thư mục với Bash/Zsh:
+Create the directories with Bash/Zsh:
 
 ~~~bash
 mkdir -p database-init-lab/db/init database-init-lab/secrets
@@ -411,7 +411,7 @@ cd database-init-lab
 printf '%s' 'local-demo-only-change-me' > secrets/db_password.txt
 ~~~
 
-Với PowerShell:
+With PowerShell:
 
 ~~~powershell
 New-Item -ItemType Directory -Force database-init-lab\db\init | Out-Null
@@ -424,18 +424,18 @@ Set-Location database-init-lab
 )
 ~~~
 
-Đây là mật khẩu **chỉ dành cho lab**. Trong môi trường thật, chọn secret đủ mạnh, quản lý vòng đời/quyền truy cập theo hệ thống phù hợp và không commit vào repository.
+This is a **lab-only** password. In real environments, choose a strong secret, manage its lifecycle/permissions through an appropriate system, and never commit it to the repository.
 
-Tệp `.gitignore`:
+The `.gitignore` file:
 
 ~~~gitignore
 secrets/
 .env
 ~~~
 
-**Không cần tạo trước thư mục dữ liệu trên host** vì bài sử dụng named volume, không phải bind mount data directory.
+**You do not need to pre-create a host data directory** because the lab uses a named volume, not a data directory bind mount.
 
-### 7.2. File `db/init/001_schema.sql`
+### 7.2. The `db/init/001_schema.sql` File
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS demo_events (
@@ -448,11 +448,11 @@ INSERT INTO demo_events (message)
 VALUES ('seeded-on-first-init');
 ~~~
 
-Script tạo bảng và chèn một marker ban đầu. Không coi `CREATE TABLE IF NOT EXISTS` là migration framework; nó không kiểm tra đầy đủ khác biệt schema hoặc version, và `INSERT` ở đây vẫn tạo một hàng mới **nếu người vận hành chạy lại SQL thủ công**.
+The script creates a table and inserts an initial marker. Do not treat `CREATE TABLE IF NOT EXISTS` as a migration framework; it does not thoroughly check schema differences or versions, and the `INSERT` here would still create a new row **if an operator manually re-ran the SQL**.
 
-Trong quy trình chuẩn của Docker Official Image, file `001_schema.sql` được đưa vào cơ chế first-run init. Khi cluster đã tồn tại, restart hoặc recreate container **không tự chạy lại SQL này**.
+In the Docker Official Image's standard workflow, `001_schema.sql` is placed into the first-run init mechanism. Once the cluster exists, restarting or recreating the container **does not automatically re-run this SQL**.
 
-### 7.3. File `compose.yaml` đầy đủ
+### 7.3. Complete `compose.yaml` File
 
 ~~~yaml
 name: database_init_lab
@@ -521,7 +521,7 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-### 7.4. Đọc cấu hình theo đường đi dữ liệu
+### 7.4. Reading the Configuration by Data Flow
 
 ~~~mermaid
 flowchart LR
@@ -532,20 +532,20 @@ flowchart LR
     D -->|"data files"| V[("pg_data named volume")]
 ~~~
 
-Các ràng buộc quan trọng:
+Key constraints:
 
-1. `db` không có profile, nên `docker compose up -d` tạo/chạy database.
-2. `db-client` thuộc profile `test`, không chạy trong lần `up -d` mặc định.
-3. `pg_data` được mount vào **data directory PostgreSQL 17**.
-4. `./db/init` được mount **read-only** tại thư mục init scripts, không phải đường dẫn dữ liệu.
-5. `db_password` được cấp cho service thật sự cần đọc; demo client có quyền đọc secret để kiểm thử kết nối có xác thực.
-6. PostgreSQL không publish `5432` lên host; client kết nối bằng hostname Docker DNS `db` trên network `backend`.
-7. `stop_grace_period: 30s` cho tiến trình database thêm khoảng thời gian dừng theo cấu hình; không thay backup/transaction design.
-8. `pg_isready` kiểm tra listener và khả năng nhận kết nối, **không phải phép xác minh dữ liệu SQL hoặc password đúng**.
+1. `db` has no profile, so `docker compose up -d` creates/starts the database.
+2. `db-client` belongs to the `test` profile and does not run during a default `up -d`.
+3. `pg_data` is mounted to the **PostgreSQL 17 data directory**.
+4. `./db/init` is mounted **read-only** at the init scripts directory, not the data path.
+5. `db_password` is granted only to services that actually need to read it; the demo client is granted the secret to test an authenticated connection.
+6. PostgreSQL does not publish `5432` to the host; the client connects using the Docker DNS hostname `db` on the `backend` network.
+7. `stop_grace_period: 30s` gives the database process a configured extra grace period to shut down; it does not replace backup/transaction design.
+8. `pg_isready` checks the listener and ability to accept connections, **not SQL data or password validity**.
 
-### 7.5. Vì sao dùng `$$` trong command của client?
+### 7.5. Why Use `$$` in the Client Command?
 
-Trong Compose:
+In Compose:
 
 ~~~yaml
 command:
@@ -554,15 +554,15 @@ command:
     psql -v ON_ERROR_STOP=1 -c 'SELECT 1;'
 ~~~
 
-`$$` bảo vệ dấu `$` để Compose không nội suy nó như biến host; sau khi Compose xử lý, shell **bên trong client container** nhận `$(cat /run/secrets/db_password)` và đọc nội dung file secret.
+`$$` escapes the `$` sign so Compose does not interpolate it as a host variable; after Compose processes it, the shell **inside the client container** receives `$(cat /run/secrets/db_password)` and reads the secret file contents.
 
-Lệnh `psql` sử dụng biến `PGHOST`, `PGUSER`, `PGDATABASE`, `PGPORT` để kết nối tới DB. Biến `PGPASSWORD` được tạo trong tiến trình client test, không cần đưa giá trị bí mật vào Compose YAML.
+The `psql` command uses `PGHOST`, `PGUSER`, `PGDATABASE`, and `PGPORT` to connect to the DB. The `PGPASSWORD` variable is created inside the test client process without putting the secret value into Compose YAML.
 
-`PGPASSWORD` là cơ chế tiện cho lab; trong vận hành thật, xem xét `PGPASSFILE`, secret provider và cách quản lý process environments theo chính sách an toàn. Không in giá trị mật khẩu hoặc cả environment vào log.
+`PGPASSWORD` is convenient for a lab; in real operations, consider `PGPASSFILE`, a secret provider, and secure process environment management according to security policy. Never print password values or the entire environment into logs.
 
-## 8. Khởi động và xác minh first-run initialization
+## 8. Starting Up and Verifying First-Run Initialization
 
-### 8.1. Kiểm tra Docker context và Compose model
+### 8.1. Checking the Docker Context and Compose Model
 
 ~~~bash
 docker context show
@@ -571,11 +571,11 @@ docker compose config --quiet
 docker compose config
 ~~~
 
-Kết quả `config --quiet` thành công cho biết cấu hình hợp lệ ở mức Compose, **chưa chứng minh** image chạy được, mount đúng hay SQL đã thực thi.
+A successful `config --quiet` confirms that the configuration is valid at the Compose model level; it **does not prove** that the image can run, the mounts are right, or the SQL has executed.
 
-**Bảo mật:** `docker compose config` có thể in các giá trị môi trường hoặc cấu hình nhạy cảm nếu bạn đặt secret sai chỗ. Không đăng toàn bộ output lên CI logs công khai.
+**Security:** `docker compose config` can print environment values or sensitive configuration if you place secrets improperly. Do not post the full output to public CI logs.
 
-### 8.2. Khởi động database
+### 8.2. Starting the Database
 
 ~~~bash
 docker compose up -d db
@@ -583,29 +583,29 @@ docker compose ps -a
 docker compose logs --timestamps --tail=120 db
 ~~~
 
-Lần đầu, logs thường cho thấy quá trình initdb và thực thi file dưới `/docker-entrypoint-initdb.d`; sau đó PostgreSQL chính được chạy.
+On the first run, logs typically show `initdb` running and files under `/docker-entrypoint-initdb.d` executing; afterwards, the main PostgreSQL server starts.
 
-Đừng kiểm tra SQL ngay lúc container vừa hiện `Up`: database có thể còn `starting`. Chờ trạng thái healthy bằng:
+Do not query SQL the instant the container shows `Up`: the database may still be `starting`. Wait for healthy status with:
 
 ~~~bash
 docker compose ps
 ~~~
 
-hoặc, nếu phiên bản Compose plugin hỗ trợ:
+or, if your Compose plugin version supports it:
 
 ~~~bash
 docker compose up -d --wait db
 ~~~
 
-Nếu database bị `unhealthy`, đọc log và kết quả healthcheck trước khi tăng `retries`. Lỗi SQL init, mật khẩu, quyền mount hoặc data format không tự biến mất chỉ vì chờ nhiều lần hơn.
+If the database becomes `unhealthy`, read the logs and healthcheck output before increasing `retries`. Errors in SQL init, passwords, mount permissions, or data formats will not go away just by waiting more times.
 
-### 8.3. Truy vấn SQL ngay trong container
+### 8.3. Querying SQL Directly Inside the Container
 
 ~~~bash
 docker compose exec -T db psql -U app -d appdb -c "SELECT id, message FROM demo_events ORDER BY id;"
 ~~~
 
-Kết quả minh họa:
+Sample output:
 
 ~~~text
  id |        message
@@ -614,49 +614,49 @@ Kết quả minh họa:
 (1 row)
 ~~~
 
-Lệnh này dùng Unix-domain socket/local connection bên trong container theo chính sách auth mặc định tương ứng của image/lab. Nếu bạn đã tùy chỉnh PostgreSQL authentication, cần cung cấp credential theo cách được phép.
+This command uses a Unix-domain socket/local connection inside the container per the image/lab's default auth policy. If you have customized PostgreSQL authentication, provide credentials as permitted.
 
-Để kiểm tra cluster/database thực tế đang kết nối:
+To verify the actual cluster/database connected:
 
 ~~~bash
 docker compose exec -T db psql -U app -d appdb -c "SELECT current_database(), current_user, version();"
 ~~~
 
-Không dùng mỗi `ps` hoặc `pg_isready` để kết luận bảng đã được tạo.
+Do not rely solely on `ps` or `pg_isready` to conclude that tables have been created.
 
-### 8.4. Chạy client độc lập để kiểm chứng Docker network và password
+### 8.4. Running the Standalone Client to Verify Docker Network and Password
 
-Sau khi database healthy:
+Once the database is healthy:
 
 ~~~bash
 docker compose run --rm --no-deps db-client
 ~~~
 
-Kết quả kỳ vọng cũng có marker `seeded-on-first-init`. Ở đây:
+The expected output also includes the `seeded-on-first-init` marker. Here:
 
-- `db-client` là service được **chỉ định trực tiếp**, nên có thể được chạy mà không bật toàn bộ profile `test`.
-- `--no-deps` nói rằng DB đã được khởi động và kiểm tra trước; không yêu cầu Compose khởi động lại phụ thuộc khi chạy client.
-- `--rm` xóa container client dùng một lần; **không xóa `pg_data`**.
-- Không cần publish DB port lên host để client gọi `db:5432`.
+- `db-client` is **explicitly targeted**, so it can be run without enabling the entire `test` profile.
+- `--no-deps` indicates that the DB is already started and verified; Compose does not need to restart dependencies when running the client.
+- `--rm` removes the one-off client container; it **does not delete `pg_data`**.
+- Publishing the DB port to the host is not needed for the client to reach `db:5432`.
 
-Nếu muốn để Compose tự xét dependency, có thể bỏ `--no-deps`; vẫn cần đọc trạng thái/health/logs để xác minh khi có lỗi.
+If you want Compose to evaluate dependencies itself, omit `--no-deps`; still inspect status/health/logs to verify when errors occur.
 
-## 9. Kiểm tra named volume và mount thật trên Engine
+## 9. Inspecting the Named Volume and Actual Mounts on the Engine
 
-### 9.1. Tìm volume đúng
+### 9.1. Finding the Right Volume
 
 ~~~bash
 docker volume ls
 docker volume ls --filter "label=com.docker.compose.project=database_init_lab"
 ~~~
 
-Tên volume thực của lab thường có dạng:
+The actual volume name for the lab typically looks like:
 
 ~~~text
 database_init_lab_pg_data
 ~~~
 
-Nếu dùng `-p` hoặc biến project name khác, tên có thể đổi. Hãy lấy **tên thật** trong output `docker volume ls`.
+If `-p` or a different project name variable is used, the name can change. Take the **actual name** from the `docker volume ls` output.
 
 Inspect:
 
@@ -665,34 +665,34 @@ docker volume inspect database_init_lab_pg_data
 docker volume inspect database_init_lab_pg_data --format '{{.Name}} {{.Driver}} {{.Mountpoint}}'
 ~~~
 
-`Driver=local` thường là lựa chọn Docker-managed đơn giản. `Mountpoint` thuộc Docker Engine, có thể là đường dẫn **trong VM của Docker Desktop** hoặc trên remote daemon, không nhất thiết nằm trực tiếp trên host từ đó bạn gõ CLI.
+`Driver=local` is typically the simple Docker-managed choice. `Mountpoint` belongs to the Docker Engine and may be a path **inside Docker Desktop's VM** or on a remote daemon, not necessarily directly on the host where you type the CLI commands.
 
-### 9.2. Inspect container `db`
+### 9.2. Inspecting the `db` Container
 
-Lấy ID:
+Get the ID:
 
 ~~~bash
 docker compose ps -q db
 ~~~
 
-Thay `DB_CONTAINER_ID` bằng giá trị thật:
+Replace `DB_CONTAINER_ID` with the real value:
 
 ~~~bash
 docker container inspect DB_CONTAINER_ID --format '{{json .Mounts}}'
 ~~~
 
-Bạn cần thấy ít nhất:
+You should see at least:
 
-| Mount | `Type` | `Destination` | Ý nghĩa |
+| Mount | `Type` | `Destination` | Meaning |
 | --- | --- | --- | --- |
 | `pg_data` | `volume` | `/var/lib/postgresql/data` | Database cluster/data files |
-| `./db/init` | `bind` | `/docker-entrypoint-initdb.d` | Init scripts read-only |
+| `./db/init` | `bind` | `/docker-entrypoint-initdb.d` | Read-only init scripts |
 
-Secret mount có thể xuất hiện thêm tùy Engine/Compose; không coi số lượng mount đúng bằng hai là điều kiện bắt buộc.
+A secret mount may also appear depending on Engine/Compose; do not treat having exactly two mounts as a mandatory condition.
 
-### 9.3. Kết hợp nguồn và dữ liệu
+### 9.3. Connecting Source and Data
 
-Một phép xác minh đầy đủ là:
+A complete verification flow is:
 
 ~~~text
 docker compose config → expected mount target
@@ -707,29 +707,29 @@ docker container inspect ID → .Mounts
 docker volume inspect actual name → driver / labels
                    │
                    ▼
-psql SELECT marker → dữ liệu thực tế
+psql SELECT marker → actual data
 ~~~
 
-Volume có tên hợp lệ không đủ chứng minh PostgreSQL đang **sử dụng** nó. Hãy đối chiếu `Destination` với data directory của image.
+A properly named volume alone is not enough to prove PostgreSQL is **using** it. Cross-check `Destination` against the image's data directory.
 
-## 10. Tạo lại container: dữ liệu có còn không?
+## 10. Recreating the Container: Does the Data Survive?
 
-### 10.1. Ghi thêm một marker sau khi DB đã khởi tạo
+### 10.1. Writing an Additional Marker After DB Initialization
 
 ~~~bash
 docker compose exec -T db psql -U app -d appdb -c "INSERT INTO demo_events (message) VALUES ('written-before-recreate');"
 docker compose exec -T db psql -U app -d appdb -c "SELECT id, message FROM demo_events ORDER BY id;"
 ~~~
 
-Bây giờ kỳ vọng có **hai dòng**: marker do first-run init và marker ghi sau đó.
+You should now expect **two rows**: the marker from first-run init and the marker written afterward.
 
-### 10.2. Ghi container ID trước khi thay
+### 10.2. Recording the Container ID Before Replacement
 
 ~~~bash
 docker compose ps -q db
 ~~~
 
-Bạn có thể lưu ID vào ghi chú. Với Bash/Zsh:
+You can save the ID in your notes. With Bash/Zsh:
 
 ~~~bash
 DB_BEFORE="$(docker compose ps -q db)"
@@ -743,7 +743,7 @@ $dbBefore = docker compose ps -q db
 Write-Output "before=$dbBefore"
 ~~~
 
-### 10.3. Tạo lại database container có chủ đích
+### 10.3. Intentionally Recreating the Database Container
 
 ~~~bash
 docker compose up -d --force-recreate db
@@ -751,13 +751,13 @@ docker compose ps -a
 docker compose logs --timestamps --tail=60 db
 ~~~
 
-Chờ DB healthy, sau đó lấy ID mới:
+Wait for the DB to become healthy, then get the new ID:
 
 ~~~bash
 docker compose ps -q db
 ~~~
 
-Trong Bash:
+In Bash:
 
 ~~~bash
 DB_AFTER="$(docker compose ps -q db)"
@@ -771,49 +771,49 @@ $dbAfter = docker compose ps -q db
 Write-Output "container changed: $($dbBefore -ne $dbAfter)"
 ~~~
 
-**ID mới khác ID cũ** là bằng chứng Compose đã thay container. Nhưng còn cần kiểm tra volume và nội dung.
+**A new ID differing from the old ID** is proof that Compose replaced the container. However, you still need to check the volume and contents.
 
-### 10.4. Truy vấn marker sau recreate
+### 10.4. Querying the Markers After Recreate
 
 ~~~bash
 docker compose exec -T db psql -U app -d appdb -c "SELECT id, message FROM demo_events ORDER BY id;"
 docker compose run --rm --no-deps db-client
 ~~~
 
-Kỳ vọng cả hai marker vẫn còn:
+Both markers are expected to remain:
 
 ~~~text
 seeded-on-first-init
 written-before-recreate
 ~~~
 
-Và logs của PostgreSQL **không thực hiện lại toàn bộ first-run initialization** vì data directory trên `pg_data` đã có cluster.
+And PostgreSQL logs **do not re-run the full first-run initialization** because the data directory on `pg_data` already has a cluster.
 
-Không kết luận volume hỏng nếu kết quả khác dự kiến trước khi kiểm tra project name, nguồn volume, data directory và database đang kết nối.
+Do not conclude the volume is broken if the result differs from expectations before checking the project name, volume source, data directory, and connected database.
 
-### 10.5. Đối chiếu .Mounts sau recreate
+### 10.5. Cross-Checking `.Mounts` After Recreate
 
 ~~~bash
 docker compose ps -q db
 docker volume inspect database_init_lab_pg_data --format '{{.Name}}'
 ~~~
 
-Dùng ID mới để inspect `.Mounts`. Trước/sau phải cùng volume name và destination.
+Use the new ID to inspect `.Mounts`. Before and after must show the same volume name and destination.
 
-| Bằng chứng | Trước recreate | Sau recreate | Kỳ vọng |
+| Evidence | Before Recreate | After Recreate | Expected |
 | --- | --- | --- | --- |
-| Container ID | ID A | ID B | **Khác** |
-| Volume name | `..._pg_data` | `..._pg_data` | **Giống** |
-| Destination | `/var/lib/postgresql/data` | `/var/lib/postgresql/data` | **Giống** |
-| Init marker | Có | Có | **Giống** |
-| Marker thêm sau init | Có | Có | **Giống** |
-| DB readiness | Healthy trước test | Healthy trước query | Đạt |
+| Container ID | ID A | ID B | **Different** |
+| Volume name | `..._pg_data` | `..._pg_data` | **Same** |
+| Destination | `/var/lib/postgresql/data` | `/var/lib/postgresql/data` | **Same** |
+| Init marker | Present | Present | **Same** |
+| Post-init marker | Present | Present | **Same** |
+| DB readiness | Healthy before test | Healthy before query | Pass |
 
-Phép thử này chỉ kết luận **persistence trong cùng Docker Engine và cùng volume**, chưa chứng minh khả năng phục hồi dữ liệu sau hỏng host hoặc di chuyển sang máy khác.
+This test only proves **persistence within the same Docker Engine and the same volume**; it does not prove data recovery after host failure or migration to another machine.
 
-## 11. `down`/`up` và rủi ro xóa volume
+## 11. `down`/`up` and the Risk of Deleting Volumes
 
-### 11.1. Dừng/xóa container nhưng giữ named volume
+### 11.1. Stopping/Removing Containers While Keeping Named Volumes
 
 ~~~bash
 docker compose down
@@ -822,39 +822,39 @@ docker compose up -d db
 docker compose ps
 ~~~
 
-Theo mặc định, `docker compose down` xóa container và network do project quản lý nhưng **không xóa named volume** khai báo ở cấp `volumes`. Khi `up`, Compose tìm và gắn lại cùng nguồn nếu project/volume name không thay đổi.
+By default, `docker compose down` removes project-managed containers and networks, **but does not remove named volumes** declared under top-level `volumes`. On `up`, Compose finds and reattaches the same source if the project/volume name has not changed.
 
-Sau khi DB healthy, kiểm tra:
+After the DB is healthy, verify:
 
 ~~~bash
 docker compose exec -T db psql -U app -d appdb -c "SELECT id, message FROM demo_events ORDER BY id;"
 ~~~
 
-### 11.2. `down -v` là thao tác phá hủy dữ liệu
+### 11.2. `down -v` Is a Data-Destructive Operation
 
 ~~~bash
 docker compose down -v
 ~~~
 
-Lệnh trên yêu cầu xóa các **named volumes được khai báo trong Compose** và anonymous volumes gắn vào container mà Compose quản lý, trong phạm vi tài nguyên có thể xóa; external volumes không bị Compose xóa theo cơ chế đó.
+The command above requests removing **Compose-declared named volumes** and anonymous volumes attached to Compose-managed containers within removable scope; external volumes are not removed by Compose via that mechanism.
 
-**Không chạy lệnh này trong bài kiểm tra persistence khi còn cần dữ liệu.** Chỉ dùng để reset **môi trường test dùng một lần** sau khi xác nhận đúng Docker context, project name, nguồn dữ liệu và chính sách cleanup.
+**Do not run this command during a persistence test while data is still needed.** Use it only to reset a **disposable test environment** after verifying the exact Docker context, project name, data source, and cleanup policy.
 
-Với PostgreSQL thực tế, hãy có backup/restore trước mọi thao tác hủy volume. Named volume không phải một cơ chế bảo vệ trước lệnh xóa ngoài ý muốn.
+For real PostgreSQL instances, ensure backups/restores are in place before any volume-destructive operation. A named volume is not protection against accidental deletion commands.
 
-### 11.3. Đổi project name không nhất thiết là mất dữ liệu
+### 11.3. Changing the Project Name Does Not Necessarily Mean Data Loss
 
-Với project mặc định `database_init_lab`, volume có thể tên `database_init_lab_pg_data`.
+With the default project `database_init_lab`, the volume may be named `database_init_lab_pg_data`.
 
-Nếu chạy:
+If you run:
 
 ~~~bash
 docker compose -p database_init_ci up -d db
 ~~~
 
-Compose có thể tạo nguồn mới tên `database_init_ci_pg_data`. Database trông như lần init đầu. Nguồn cũ có thể vẫn nằm trên Engine.
+Compose may create a new source named `database_init_ci_pg_data`. The database appears as if on first-run init. The old source may still sit on the Engine.
 
-Kiểm tra:
+Verify:
 
 ~~~bash
 docker volume ls
@@ -862,22 +862,22 @@ docker volume inspect database_init_lab_pg_data
 docker volume inspect database_init_ci_pg_data
 ~~~
 
-**Không xóa volume cũ trước khi xác nhận dữ liệu thật sự ở đâu.** Nếu cần external/shared volume, hãy thiết kế ownership/lifecycle rõ thay vì tùy tiện dùng cùng volume cho nhiều project.
+**Do not delete the old volume before confirming where the actual data resides.** If external/shared volumes are needed, design ownership/lifecycle explicitly rather than arbitrarily sharing one volume across multiple projects.
 
-## 12. Kết nối database qua Compose network và port
+## 12. Connecting to the Database Over Compose Network and Ports
 
-### 12.1. Container-to-container dùng service name và container port
+### 12.1. Container-to-Container Uses Service Name and Container Port
 
-Trong lab, client gửi tới:
+In the lab, the client connects to:
 
 ~~~text
 host = db
 port = 5432
 ~~~
 
-Hostname `db` được Docker DNS giải quyết cho các container cùng user-defined network `backend`. Không dùng `localhost:5432` trong `db-client`: `localhost` tại đây là **chính db-client container**.
+The hostname `db` is resolved by Docker DNS for containers on the same user-defined network `backend`. Do not use `localhost:5432` inside `db-client`: `localhost` there refers to **the `db-client` container itself**.
 
-Tương tự, nếu sau này thêm service API:
+Similarly, if you later add an API service:
 
 ~~~yaml
 services:
@@ -893,44 +893,44 @@ services:
         condition: service_healthy
 ~~~
 
-Đoạn này chỉ minh họa **kết nối/biến môi trường**, image `example/api:tested` không phải image được cung cấp để chạy lab. Một ứng dụng thật phải có driver và logic retry/health phù hợp.
+This snippet only illustrates **connectivity/environment variables**; `example/api:tested` is not a provided image to run the lab. A real application must have its own driver and retry/health logic.
 
-### 12.2. Database không cần publish port cho các service cùng mạng
+### 12.2. Databases Do Not Need Published Ports for Same-Network Services
 
-Lệnh:
+The setting:
 
 ~~~yaml
 ports:
   - "5432:5432"
 ~~~
 
-publish một cổng từ container ra host với phạm vi bind tùy cấu hình Engine. **Không cần** khi chỉ có API/client bên trong backend network kết nối database.
+publishes a container port to the host with bind scope depending on Engine configuration. It is **unnecessary** when only APIs/clients inside the `backend` network connect to the database.
 
-Nếu cần quản trị từ **chính host** trên một lab riêng, có thể dùng:
+If administration from the **host itself** is needed on a separate lab, you can use:
 
 ~~~yaml
 ports:
   - "127.0.0.1:5433:5432"
 ~~~
 
-Host dùng `127.0.0.1:5433`, còn container khác cùng backend vẫn dùng `db:5432`. Loopback binding giới hạn phạm vi publish tương đối so với mọi interface nhưng **không phải authentication**; các tiến trình khác trên host vẫn có thể kết nối, và cấu hình Docker/network cụ thể cần được kiểm tra.
+The host uses `127.0.0.1:5433`, while other containers on `backend` still use `db:5432`. Loopback binding limits publish scope compared to all interfaces, **but is not authentication**; other processes on the host can still connect, and specific Docker/network configurations must be checked.
 
-### 12.3. `expose` không phải firewall
+### 12.3. `expose` Is Not a Firewall
 
 ~~~yaml
 expose:
   - "5432"
 ~~~
 
-`expose` chủ yếu mô tả cổng dự kiến phục vụ nội bộ; không thay thế việc app thực sự lắng nghe, không lọc peer cùng network và không publish lên host. Thêm hay xóa `expose` không phải phương án để bảo vệ database khỏi một container không tin cậy đã được gắn cùng network.
+`expose` primarily documents ports intended for internal service use; it does not replace the app actually listening, does not filter same-network peers, and does not publish to the host. Adding or removing `expose` is not a way to protect a database from an untrusted container attached to the same network.
 
-Để giảm bề mặt truy cập, chỉ nối DB với service cần dùng, không publish host port khi không cần, và vẫn cấu hình authentication/authorization thích hợp.
+To reduce the attack surface, connect the DB only to services that need it, avoid publishing host ports unnecessarily, and still configure proper authentication/authorization.
 
-## 13. Healthcheck, depends_on và thời điểm DB sẵn sàng
+## 13. Healthcheck, `depends_on`, and When the DB Is Ready
 
-### 13.1. `pg_isready` kiểm tra những gì?
+### 13.1. What Does `pg_isready` Check?
 
-Healthcheck ví dụ:
+Example healthcheck:
 
 ~~~yaml
 healthcheck:
@@ -941,19 +941,19 @@ healthcheck:
   start_period: 20s
 ~~~
 
-Nó kiểm tra **PostgreSQL server có đang chấp nhận kết nối theo phép thử `pg_isready`**. Một lần trả thành công **không chứng minh** rằng:
+It checks **whether the PostgreSQL server is accepting connections per the `pg_isready` probe**. A successful return **does not prove** that:
 
-- Mật khẩu của ứng dụng là đúng.
-- User có đủ quyền tạo/ghi bảng.
-- Schema/migration đã hoàn tất.
-- Các dữ liệu seed cần thiết đã có.
-- API có thể thực hiện giao dịch nghiệp vụ end-to-end.
+- The application's password is correct.
+- The user has sufficient privileges to create/write tables.
+- Schemas/migrations have completed.
+- Required seed data is present.
+- The API can execute end-to-end business transactions.
 
-Vì vậy lab vẫn cần `psql SELECT` để kiểm tra dữ liệu và `db-client` để xác minh kết nối từ container khác bằng mật khẩu file secret.
+Therefore, the lab still needs `psql SELECT` to check data and `db-client` to verify connections from another container using the secret-file password.
 
-### 13.2. `depends_on.condition: service_healthy` không phải reconnect logic
+### 13.2. `depends_on.condition: service_healthy` Is Not Reconnect Logic
 
-Khai báo:
+The declaration:
 
 ~~~yaml
 depends_on:
@@ -961,79 +961,79 @@ depends_on:
     condition: service_healthy
 ~~~
 
-giúp Compose chờ DB healthy **trong giai đoạn khởi tạo dependent service** theo hỗ trợ của Compose.
+makes Compose wait for the DB to become healthy **during the startup phase of the dependent service** as supported by Compose.
 
-Sau đó, nếu DB restart hoặc network bị gián đoạn, ứng dụng cần tự xử lý kết nối lỗi, timeout, reconnect, transaction retry và idempotency. `depends_on` không tự truyền lại các request SQL đã thất bại.
+Afterward, if the DB restarts or the network is interrupted, the application must handle connection errors, timeouts, reconnects, transaction retries, and idempotency itself. `depends_on` does not automatically replay failed SQL requests.
 
-### 13.3. Không “sửa” database khởi tạo lỗi bằng tăng retry vô hạn
+### 13.3. Do Not "Fix" a Failing Database Init by Increasing Retries Infinitely
 
-Nếu `pg_isready` thất bại liên tục, xem:
+If `pg_isready` fails repeatedly, inspect:
 
 ~~~bash
 docker compose logs --timestamps --tail=150 db
 docker compose ps -a
 ~~~
 
-Lỗi do SQL sai, quyền data directory, disk full hoặc database files không tương thích sẽ không tự hết chỉ vì tăng `retries: 10` lên 100.
+Errors caused by invalid SQL, data directory permissions, a full disk, or incompatible database files will not resolve themselves just by raising `retries: 10` to `100`.
 
-Ngược lại, nếu initialization hợp lệ thật sự tốn nhiều thời gian trên CI, hãy đo rồi điều chỉnh `start_period`/`timeout` hợp lý, có deadline test và cảnh báo khi khởi động vượt ngưỡng.
+Conversely, if valid initialization genuinely takes longer in CI, measure it and adjust `start_period`/`timeout` reasonably, with a test deadline and alerts if startup exceeds thresholds.
 
-## 14. Những bẫy image, volume và quyền file
+## 14. Image, Volume, and File Permission Pitfalls
 
-| Triệu chứng | Giả thuyết cần kiểm tra | Hướng xử lý |
+| Symptom | Hypothesis to Check | Remediation |
 | --- | --- | --- |
-| PostgreSQL initdb mỗi lần chạy | Volume không được gắn lại đúng, project name thay, data path sai | Inspect volume Name/Destination và `PGDATA` |
-| `database files are incompatible with server` | Đổi major version image khi tái dùng cluster cũ | Khôi phục image đúng version; lên kế hoạch migration/upgrade |
-| `Permission denied` trên PGDATA | UID/GID, bind mount, ACL/SELinux hoặc read-only | Inspect `.Mounts`, user, quyền nguồn và policy host |
-| `initdb: directory exists but is not empty` | Mount path có file lạ hoặc cấu trúc PGDATA không hợp lệ | Kiểm tra nội dung/PGDATA; không xóa dữ liệu chưa backup |
-| `password authentication failed` | Password/role sai; volume cũ giữ credential ban đầu | Kiểm tra kết nối/auth, reset bằng SQL được phép |
-| Đổi `POSTGRES_PASSWORD_FILE` nhưng password DB không đổi | Biến init không áp dụng lại trên cluster đã tồn tại | Dùng `ALTER ROLE` theo quy trình bảo mật |
-| Thêm `002_more.sql` nhưng bảng không có | Init scripts chỉ chạy khi cluster khởi tạo lần đầu | Chạy migration được quản lý |
-| DB unhealthy dù logs cho thấy server chạy | Healthcheck sai host/user/db/timeout, init chưa xong | Inspect `.State.Health.Log`, kiểm tra probe thực |
-| Docker báo port already allocated | Có container/process khác publish cùng host port | Không publish DB nếu không cần; chọn cổng host khác |
-| `db-client` không phân giải `db` | Sai network, project/target service, Docker DNS | `docker compose config`, inspect Networks |
-| `db-client` mở TCP được nhưng query lỗi | Auth/schema/permission không đúng | `psql` với user/db thực, đọc lỗi cụ thể |
-| Mở `docker volume inspect` thấy mountpoint lạ | Docker Desktop VM/remote daemon | Xem đúng Docker context, không chỉnh file DB trực tiếp |
-| `docker volume ls` còn nhưng DB trống | Gắn nhầm volume hoặc database/schema | Đối chiếu `.Mounts`, `current_database()`, query marker |
-| Container dừng sau `down` nhưng data còn | `down` mặc định giữ named volume | `docker volume ls` rồi `up` |
-| Data mất sau `down -v` | Đã yêu cầu xóa volume thuộc project | Restore từ backup nếu có; cải thiện cleanup policy |
-| Postgres data trên bind mount rất chậm ở Desktop | File sharing qua VM, nhiều small-file I/O/fsync | Cân nhắc named volume; benchmark workload thật |
-| CI job mới thấy DB trống | Runner mới/ephemeral Engine, volume/project riêng | Seed data theo job; không dựa vào state từ runner cũ |
-| `restart: always` tạo vòng lỗi liên tục | Root cause không được sửa; entrypoint cứ thất bại | Đọc log/ExitCode trước khi đổi restart policy |
+| PostgreSQL runs `initdb` on every start | Volume not reattached properly, project name changed, wrong data path | Inspect volume Name/Destination and `PGDATA` |
+| `database files are incompatible with server` | Image major version changed while reusing old cluster | Restore matching image version; plan migration/upgrade |
+| `Permission denied` on PGDATA | UID/GID, bind mount, ACL/SELinux, or read-only | Inspect `.Mounts`, user, source permissions, and host policy |
+| `initdb: directory exists but is not empty` | Mount path has stray files or invalid PGDATA structure | Check contents/PGDATA; do not delete unbacked-up data |
+| `password authentication failed` | Wrong password/role; old volume holds initial credentials | Check connection/auth, reset via permitted SQL |
+| Changing `POSTGRES_PASSWORD_FILE` did not change DB password | Init variable does not re-apply on existing cluster | Use `ALTER ROLE` per security workflow |
+| Added `002_more.sql` but table does not exist | Init scripts only run on first cluster initialization | Run a managed migration |
+| DB unhealthy despite logs showing server running | Healthcheck has wrong host/user/db/timeout, or init unfinished | Inspect `.State.Health.Log`, verify actual probe |
+| Docker reports port already allocated | Another container/process publishes the same host port | Do not publish DB if unnecessary; pick another host port |
+| `db-client` cannot resolve `db` | Wrong network, project/target service, or Docker DNS | `docker compose config`, inspect Networks |
+| `db-client` opens TCP but query fails | Auth/schema/permission mismatch | `psql` with actual user/db, read exact error |
+| `docker volume inspect` shows unfamiliar mountpoint | Docker Desktop VM or remote daemon | Check active Docker context; do not edit DB files directly |
+| `docker volume ls` shows volume but DB is empty | Attached wrong volume or database/schema | Cross-check `.Mounts`, `current_database()`, query marker |
+| Container stopped after `down` but data persists | `down` keeps named volumes by default | `docker volume ls` then `up` |
+| Data lost after `down -v` | Requested removal of project-owned volumes | Restore from backup if available; improve cleanup policy |
+| Postgres data on bind mount very slow on Desktop | VM file sharing, heavy small-file I/O/fsync | Consider named volume; benchmark real workload |
+| New CI job sees empty DB | Ephemeral runner/Engine, separate volume/project | Seed data per job; do not rely on state from old runners |
+| `restart: always` causes continuous error loop | Root cause unfixed; entrypoint keeps failing | Read logs/ExitCode before changing restart policy |
 
-### 14.1. Chuỗi điều tra trước khi kết luận dữ liệu bị mất
+### 14.1. Investigation Chain Before Concluding Data Is Lost
 
 ~~~text
-1. Docker context / Engine đúng chưa?
+1. Correct Docker context / Engine?
                   │
                   ▼
-2. Project name thực tế là gì?
+2. What is the actual project name?
                   │
                   ▼
-3. Image tag/major version có đổi không?
+3. Did the image tag/major version change?
                   │
                   ▼
-4. docker compose config: volume target và PGDATA?
+4. docker compose config: volume target and PGDATA?
                   │
                   ▼
-5. docker volume ls/inspect: nguồn thật là volume nào?
+5. docker volume ls/inspect: which volume is the real source?
                   │
                   ▼
-6. docker container inspect .Mounts: DB đang dùng nguồn nào?
+6. docker container inspect .Mounts: which source is DB using?
                   │
                   ▼
-7. docker compose logs: init mới hay dùng cluster cũ?
+7. docker compose logs: fresh init or existing cluster?
                   │
                   ▼
-8. psql SELECT: đúng database/user/schema/marker chưa?
+8. psql SELECT: right database/user/schema/marker?
                   │
                   ▼
-9. Mới quyết định phục hồi, migration hoặc sửa mount
+9. Only then decide on recovery, migration, or fixing mounts
 ~~~
 
-Không xóa volume “trông cũ” ngay khi thấy database trống: nó có thể chứa **chính dữ liệu cũ mà bạn đang tìm**.
+Do not delete an "old-looking" volume immediately when a database appears empty: it may contain **the exact old data you are looking for**.
 
-### 14.2. Cách đọc một số metadata
+### 14.2. Reading Key Metadata
 
 ~~~bash
 docker compose ps -q db
@@ -1041,7 +1041,7 @@ docker volume ls
 docker volume inspect database_init_lab_pg_data
 ~~~
 
-Lấy container ID thực tế rồi:
+Take the actual container ID, then run:
 
 ~~~bash
 docker container inspect DB_CONTAINER_ID --format '{{json .Mounts}}'
@@ -1049,83 +1049,83 @@ docker container inspect DB_CONTAINER_ID --format '{{json .State.Health}}'
 docker container inspect DB_CONTAINER_ID --format 'exit={{.State.ExitCode}} oom={{.State.OOMKilled}} restartCount={{.RestartCount}}'
 ~~~
 
-- `.Mounts` cho thấy `Type`, `Name`, `Source`, `Destination`, `RW`.
-- `.State.Health` cho thấy kết quả probes nếu image/service có healthcheck.
-- `ExitCode`/`OOMKilled`/`RestartCount` giúp phân biệt crash, OOM và healthcheck failure, nhưng một giá trị riêng lẻ không đủ chứng minh nguyên nhân.
+- `.Mounts` shows `Type`, `Name`, `Source`, `Destination`, and `RW`.
+- `.State.Health` shows probe results if the image/service defines a healthcheck.
+- `ExitCode`/`OOMKilled`/`RestartCount` help distinguish crashes, OOMs, and healthcheck failures, though a single value alone does not prove root cause.
 
-## 15. Backup, migration và khả năng tái tạo dữ liệu
+## 15. Backup, Migration, and Data Reproducibility
 
-### 15.1. Named volume **không phải backup**
+### 15.1. A Named Volume Is **Not a Backup**
 
-Volume giữ dữ liệu qua vòng đời container thông thường, nhưng không tự ngăn:
+A volume preserves data across normal container lifecycles, but it does not prevent:
 
-- Xóa dữ liệu bằng SQL hợp lệ nhưng nhầm đối tượng.
-- Xóa nhầm volume, hỏng filesystem/host hoặc malware.
-- Lỗi migration/upgrade phá schema/data.
-- Mất Docker Engine/VM hoặc runner ephemeral.
-- Cấp quyền sai làm dữ liệu bị đọc/sửa trái phép.
+- Valid SQL deleting the wrong objects.
+- Accidental volume deletion, filesystem/host corruption, or malware.
+- Migration/upgrade errors corrupting schema/data.
+- Loss of the Docker Engine/VM or an ephemeral runner.
+- Misconfigured permissions allowing unauthorized reading/modification of data.
 
-Muốn bảo vệ dữ liệu, cần backup được lưu **ngoài failure domain của volume**, kiểm thử restore và có kế hoạch nâng cấp.
+To protect data, you need backups stored **outside the volume's failure domain**, restore testing, and an upgrade plan.
 
-### 15.2. Backup logical PostgreSQL
+### 15.2. PostgreSQL Logical Backup
 
-Ví dụ tạo dump **không chứa mật khẩu** bằng kết nối local trong lab:
+Example creating a **passwordless** dump using a local connection in the lab:
 
 ~~~bash
 docker compose exec -T db pg_dump -U app -d appdb -Fc > appdb.dump
 ~~~
 
-Lệnh này chạy trong **Bash/Zsh/PowerShell trên host** để redirect dữ liệu nhị phân ra file `appdb.dump` trên host. `-T` tắt pseudo-TTY, phù hợp cho binary dump. Đặt file dump ngoài repo công khai và quản lý như dữ liệu nhạy cảm; dump có thể chứa thông tin cá nhân/bí mật của ứng dụng.
+This command runs in **Bash/Zsh/PowerShell on the host** to redirect binary data into `appdb.dump` on the host. `-T` disables pseudo-TTY, which is appropriate for binary dumps. Keep dump files out of public repositories and handle them as sensitive data; dumps can contain personal information/application secrets.
 
-**Không** dùng cách sau làm backup an toàn của database đang chạy:
+**Do not** use the following as a safe backup of a running database:
 
 ~~~bash
-# KHÔNG NÊN: copy trực tiếp thư mục data đang ghi và coi là backup nhất quán
+# DO NOT DO THIS: directly copying a live data directory and treating it as a consistent backup
 cp -r /var/lib/postgresql/data ./backup
 ~~~
 
-Đường dẫn trong ví dụ này thuộc container/Engine, và việc copy thô khi DB đang hoạt động có thể tạo bản sao không nhất quán. Dùng `pg_dump`/`pg_restore`, công cụ backup vật lý có hỗ trợ hoặc chiến lược do database vendor khuyến nghị.
+The path in that example is inside the container/Engine, and raw copying while the DB is active can produce an inconsistent copy. Use `pg_dump`/`pg_restore`, supported physical backup tools, or strategies recommended by the database vendor.
 
-### 15.3. Backup chỉ có giá trị khi đã thử restore
+### 15.3. A Backup Is Only Valuable Once Restore Has Been Tested
 
-Quy trình phù hợp:
+Appropriate workflow:
 
-1. Lưu backup với quyền truy cập và mã hóa phù hợp.
-2. Kiểm tra file backup được tạo thành công và không rỗng.
-3. Restore vào **database/project cô lập**, không ghi đè database đang dùng.
-4. Chạy SQL kiểm chứng số hàng/schema, và integration test ứng dụng.
-5. Ghi nhận thời gian phục hồi, khả năng mất dữ liệu, phiên bản PostgreSQL và các extensions đi kèm.
+1. Store backups with proper access control and encryption.
+2. Verify the backup file was created successfully and is non-empty.
+3. Restore into an **isolated database/project**, never overwriting the active database.
+4. Run SQL checks on row counts/schema and application integration tests.
+5. Record recovery time, potential data loss, PostgreSQL version, and accompanying extensions.
 
-Đối với một hệ thống quan trọng, cần thêm lịch backup, retention, monitoring, RPO/RTO, replication hoặc WAL archiving phù hợp. Những việc đó nằm ngoài khả năng tự động của `volumes` trong Compose.
+For critical systems, also add backup schedules, retention, monitoring, RPO/RTO, replication, or WAL archiving as appropriate. Those capabilities lie outside the automatic scope of Compose `volumes`.
 
-### 15.4. Init scripts khác migration
+### 15.4. Init Scripts Differ from Migrations
 
-| Nhu cầu | Cách xử lý phù hợp |
+| Need | Appropriate Approach |
 | --- | --- |
-| Tạo schema và seed **lần đầu** cho DB trống | `/docker-entrypoint-initdb.d` |
-| Thêm cột/index/schema sau khi hệ thống đã chạy | Migration có phiên bản, thứ tự và rollback plan |
-| Thay mật khẩu của user hiện có | `ALTER ROLE`/quy trình rotation được phê duyệt |
-| Nâng PostgreSQL major version | Quy trình nâng cấp được hỗ trợ, backup/restore, validation |
-| Tái tạo dữ liệu test ở CI | Seed và teardown theo job/project cô lập |
-| Khôi phục sau hỏng dữ liệu | Backup + restore đã kiểm chứng, không chỉ recreate container |
+| Create schema and seed **first time** on an empty DB | `/docker-entrypoint-initdb.d` |
+| Add columns/indexes/schemas after the system is running | Versioned, ordered migrations with a rollback plan |
+| Change an existing user's password | `ALTER ROLE` / approved rotation procedure |
+| Upgrade PostgreSQL major version | Supported upgrade workflow, backup/restore, validation |
+| Recreate test data in CI | Seed and teardown per isolated job/project |
+| Recover after data corruption | Verified backup + restore, not merely recreating containers |
 
-Không trộn migration liên tục vào first-run init scripts rồi kỳ vọng mỗi lần `docker compose up` sẽ chạy lại.
+Do not mix ongoing migrations into first-run init scripts and expect every `docker compose up` to re-run them.
 
-## 16. Thiết kế cho CI và kiểm thử tích hợp
+## 16. Designing for CI and Integration Testing
 
-### 16.1. CI cần database độc lập và có điểm bắt đầu xác định
+### 16.1. CI Needs an Isolated Database with a Deterministic Starting Point
 
-Một pipeline đáng tin cậy có thể:
+A reliable pipeline can:
 
-1. Chọn Compose project name **riêng cho job**.
-2. Cấp secret qua CI secret provider/file với quyền phù hợp.
-3. Khởi động database và chờ healthy trong deadline.
-4. Chạy init/seed từ image hoặc một migration job có kiểm soát.
-5. Chạy smoke test/SQL integration test và kiểm tra exit code.
-6. Thu logs/health/metadata khi lỗi mà không lộ secret.
-7. Dọn container/network/volume test theo chính sách và chỉ khi dữ liệu thật sự dùng một lần.
+1. Choose a **per-job** Compose project name.
+2. Provide secrets via a CI secret provider/file with proper permissions.
+3. Start the database and wait for healthy within a deadline.
+4. Run image init/seed or a controlled migration job.
+5. Run smoke tests/SQL integration tests and check exit codes.
+6. Collect logs/health/metadata on failure without leaking secrets.
+7. Clean up test containers/networks/volumes per policy and only when the data is genuinely disposable.
 
-Ví dụ project name riêng:
+Example with an isolated project name:
 
 ~~~bash
 docker compose -p database_ci_42 config --quiet
@@ -1134,101 +1134,101 @@ docker compose -p database_ci_42 run --rm --no-deps db-client
 docker compose -p database_ci_42 down
 ~~~
 
-`--wait` yêu cầu Compose plugin có hỗ trợ. Nếu không, thay bằng polling `docker compose ps` và test `psql` trong một khoảng thời gian giới hạn.
+`--wait` requires a Compose plugin version that supports it. Otherwise, replace it with polling `docker compose ps` and testing `psql` within a bounded timeframe.
 
-**Dùng nhất quán `-p database_ci_42` cho tất cả lệnh của cùng job.** Nếu lệnh `down` thiếu `-p`, nó có thể thao tác lên project khác.
+**Use `-p database_ci_42` consistently across all commands for the same job.** If `down` omits `-p`, it may act on another project.
 
-### 16.2. CI có nên giữ volume giữa hai job?
+### 16.2. Should CI Retain Volumes Between Jobs?
 
-Thường **không**: runner ephemeral, job name khác nhau hoặc isolation policy khiến volume cũ không được dùng lại. Nếu test cần dữ liệu cố định, hãy khởi tạo dữ liệu bằng SQL/fixtures theo job và xác minh sau khi start.
+Usually **no**: ephemeral runners, distinct job names, or isolation policies prevent old volumes from being reused. If tests need fixed data, initialize data via per-job SQL/fixtures and verify after startup.
 
-Tránh dùng một global volume name cố định cho nhiều job đồng thời, vì hai database processes cùng ghi vào một data directory **không phải replication** và có nguy cơ phá dữ liệu.
+Avoid using a single global fixed volume name across concurrent jobs, because two database processes writing to the same data directory **is not replication** and risks corrupting data.
 
-### 16.3. Chạy test từ container cùng network
+### 16.3. Running Tests from a Container on the Same Network
 
-Nếu CI chỉ cần kết nối DB để chạy integration tests, không cần:
+If CI only needs to connect to the DB to run integration tests, you do not need:
 
 ~~~yaml
 ports:
   - "5432:5432"
 ~~~
 
-Client test như `db-client` nằm cùng backend network, dùng `db:5432` và có secret phù hợp. Điều này giảm xung đột host port giữa các job và giảm bề mặt truy cập.
+A test client like `db-client` joins the same `backend` network, connects to `db:5432`, and uses the appropriate secret. This avoids host port conflicts between jobs and reduces exposure.
 
-### 16.4. Cẩn trọng với cleanup
+### 16.4. Caution with Cleanup
 
-Trên runner dùng một lần có project name tách biệt, pipeline có thể có bước xóa volume test có chủ đích. Nhưng **không copy một lệnh `down -v` từ CI sang môi trường dev hoặc production** khi chưa xác nhận đúng Docker context, project name và ownership của dữ liệu.
+On disposable runners with isolated project names, pipelines may include an intentional step to remove test volumes. However, **never copy a `down -v` command from CI into dev or production environments** without verifying the Docker context, project name, and data ownership.
 
-Khi job thất bại, đặt bước thu thập logs/artifacts và cleanup trong khối `finally`/`always` của pipeline, vì script dừng khi lệnh test trả non-zero có thể bỏ qua các lệnh dọn ở cuối.
+When a job fails, place log/artifact collection and cleanup in a `finally`/`always` pipeline block, because scripts that halt on non-zero test exit codes can skip trailing cleanup commands.
 
-## 17. Checklist trước khi dùng database Compose trong dự án
+## 17. Pre-Use Checklist for Compose Databases in a Project
 
-| Câu hỏi | Bằng chứng mong đợi |
+| Question | Expected Evidence |
 | --- | --- |
-| Image lấy từ đâu? | Nguồn đáng tin và tài liệu hỗ trợ rõ |
-| Major version có phù hợp app/extension? | Compatibility matrix/test |
-| Tag/digest có được kiểm soát? | Pin và kế hoạch cập nhật bản vá |
-| Image có hỗ trợ platform của runner? | Manifest và thử chạy trên kiến trúc mục tiêu |
-| Data directory thực là gì? | Tài liệu image, `PGDATA` và mount target |
-| Mount là named volume hay bind? | `services.db.volumes` và `.Mounts` |
-| Nếu dùng bind, quyền/file sharing phù hợp? | UID/GID, ACL/SELinux, I/O validation |
-| Volume name có ổn định? | Project name, volume key, `docker volume inspect` |
-| Dữ liệu có được giữ khi recreate? | Container ID đổi, volume name và SQL marker giữ |
-| Secret file có được cấp đúng? | `POSTGRES_PASSWORD_FILE` và quyền file |
-| Có lộ password trong YAML/log không? | Không |
-| Database có host port không cần thiết? | Không publish nếu chỉ giao tiếp nội bộ |
-| Các service ở đúng network? | Client gọi `db:5432` từ cùng backend |
-| Healthcheck có đúng và đủ thời gian? | `pg_isready`, logs, readiness test |
-| Init script có được chạy ở first run? | Logs và SQL marker |
-| Sau first run có migration strategy? | Không dựa vào init script chạy lại |
-| `down -v` có bị dùng vô tình? | Cleanup policy kiểm soát |
-| Major upgrade có kế hoạch dữ liệu? | Backup/migration/rollback |
-| Có backup ngoài Docker volume? | File/backup storage và restore test |
-| CI có tách project và dữ liệu? | Project name theo job, seed/cleanup rõ |
-| Có truy vấn SQL end-to-end? | Không chỉ dựa vào healthy state |
+| Where does the image come from? | Trusted source with clear documentation and support |
+| Does the major version fit app/extensions? | Compatibility matrix/testing |
+| Are tags/digests controlled? | Pinned version and patch update plan |
+| Does the image support runner platforms? | Manifest and test run on target architecture |
+| What is the actual data directory? | Image docs, `PGDATA`, and mount target |
+| Is the mount a named volume or bind? | `services.db.volumes` and `.Mounts` |
+| If bind mount, are permissions/file sharing right? | UID/GID, ACL/SELinux, I/O validation |
+| Is the volume name stable? | Project name, volume key, `docker volume inspect` |
+| Does data survive recreate? | Container ID changes; volume name and SQL markers persist |
+| Is the secret file properly provisioned? | `POSTGRES_PASSWORD_FILE` and file permissions |
+| Are passwords exposed in YAML/logs? | No |
+| Does the database expose unnecessary host ports? | Unpublished if internal-only communication |
+| Are services on the right networks? | Client reaches `db:5432` from the same `backend` |
+| Is the healthcheck accurate with enough time? | `pg_isready`, logs, readiness test |
+| Do init scripts run on first run? | Logs and SQL markers |
+| Is there a post-init migration strategy? | Not relying on init scripts re-running |
+| Could `down -v` be used unintentionally? | Controlled cleanup policy |
+| Is there a data plan for major upgrades? | Backup/migration/rollback |
+| Are there backups outside Docker volumes? | Off-volume backup files/storage and restore tests |
+| Does CI isolate projects and data? | Per-job project name, clear seed/cleanup |
+| Are end-to-end SQL queries run? | Not relying solely on healthy status |
 
-Checklist bao quát đúng phạm vi `DEVOPS_DOCKER_COMPOSE`: cấu hình service, network, volume, môi trường, healthcheck và secrets, đồng thời đảm bảo một stack phát triển/kiểm thử tích hợp có thể tái tạo và chẩn đoán được.
+This checklist aligns with the exact scope of `DEVOPS_DOCKER_COMPOSE`: configuring services, networks, volumes, environment, healthchecks, and secrets while ensuring a reproducible and diagnosable dev/integration-test stack.
 
-## 18. Câu hỏi tự kiểm tra và bài tập thực hành
+## 18. Self-Check Questions and Hands-On Exercises
 
-**Bài 1 — Chọn image.** Vì sao `postgres:17-alpine` phù hợp cho bài lab nhưng không nhất thiết là lựa chọn đúng cho production có native extension? Cần kiểm tra những gì trước khi quyết định dùng Alpine/Debian-based variant?
+**Exercise 1 — Choosing an image.** Why is `postgres:17-alpine` suitable for the lab, yet not necessarily the right choice for production with native extensions? What must you check before choosing between Alpine and Debian-based variants?
 
-**Bài 2 — Image tag.** Khác biệt giữa `postgres:17-alpine` và image được pin bằng digest đã xác minh là gì? Vì sao `latest` có thể nguy hiểm cho database có state?
+**Exercise 2 — Image tags.** What is the difference between `postgres:17-alpine` and an image pinned by a verified digest? Why can `latest` be dangerous for a stateful database?
 
-**Bài 3 — Mount đúng target.** Với PostgreSQL 17 trong lab, vì sao `pg_data:/var/lib/postgresql/data` đúng mục tiêu hơn `pg_data:/archive`? Bạn sẽ dùng lệnh nào xác nhận container đang mount đúng?
+**Exercise 3 — Mounting the right target.** With PostgreSQL 17 in the lab, why is `pg_data:/var/lib/postgresql/data` the right target compared to `pg_data:/archive`? Which command verifies the container's active mounts?
 
-**Bài 4 — Vòng đời.** Named volume, anonymous volume, bind mount và tmpfs khác nhau ra sao khi chạy `up --force-recreate` và `down`/`up`? Loại nào nên ưu tiên cho DB cần giữ dữ liệu?
+**Exercise 4 — Lifecycle.** How do named volumes, anonymous volumes, bind mounts, and tmpfs differ across `up --force-recreate` and `down`/`up`? Which should be preferred for a database that must retain data?
 
-**Bài 5 — First-run init.** Mô tả chuỗi `initdb`, tạo user/database và thực thi `/docker-entrypoint-initdb.d`. Vì sao một file `002_new_table.sql` được thêm vào sau khi cluster đã tồn tại không tự được chạy?
+**Exercise 5 — First-run init.** Describe the sequence of `initdb`, user/database creation, and `/docker-entrypoint-initdb.d` execution. Why does a `002_new_table.sql` file added after a cluster already exists not run automatically?
 
-**Bài 6 — Secrets.** `POSTGRES_PASSWORD_FILE` giúp tách mật khẩu ra khỏi YAML như thế nào? Vì sao sửa file mật khẩu sau khi DB đã được khởi tạo **không tự đổi mật khẩu role hiện có**?
+**Exercise 6 — Secrets.** How does `POSTGRES_PASSWORD_FILE` keep passwords out of YAML? Why does editing the password file after DB initialization **not automatically change an existing role's password**?
 
-**Bài 7 — Healthcheck.** `pg_isready` chứng minh điều gì và không chứng minh điều gì? Tại sao cần thêm phép thử đăng nhập/`SELECT` trước khi kết luận API sẽ chạy đúng?
+**Exercise 7 — Healthcheck.** What does `pg_isready` prove, and what does it not prove? Why is an additional login/`SELECT` check needed before concluding the API will work properly?
 
-**Bài 8 — Thực hành lab.** Tạo các file ở mục 7, chạy `docker compose up -d db`, đọc logs khởi tạo, sau đó truy vấn bảng `demo_events` từ trong container và từ `db-client`.
+**Exercise 8 — Running the lab.** Create the files from Section 7, run `docker compose up -d --wait db`, inspect initialization logs, and query `demo_events` both from inside the container and from `db-client`.
 
-**Bài 9 — Recreate.** Ghi marker `written-before-recreate`, lưu container ID, chạy `up --force-recreate db`, kiểm tra ID khác và query hai marker còn nguyên. Những bằng chứng nào cho thấy volume cũ được gắn lại?
+**Exercise 9 — Recreate.** Insert the `written-before-recreate` marker, record the container ID, run `up --force-recreate db`, verify the ID changed, and query that both markers remain intact. What evidence shows the old volume was reattached?
 
-**Bài 10 — `down` so với `down -v`.** Lệnh nào giữ named volume theo mặc định? Lệnh nào có thể xóa dữ liệu? Vì sao không nên chạy `down -v` để “sửa” một database không đọc được?
+**Exercise 10 — `down` vs `down -v`.** Which command keeps named volumes by default? Which can delete data? Why should you not run `down -v` to "fix" an unreadable database?
 
-**Bài 11 — Project name.** Trước đó dùng project `database_init_lab`, sau chuyển sang `-p database_ci_42` và thấy DB trống. Hãy mô tả cách kiểm tra xem volume cũ có còn không và vì sao đây chưa đủ để kết luận mất dữ liệu.
+**Exercise 11 — Project name.** Previously you used project `database_init_lab`, then switched to `-p database_ci_42` and saw an empty DB. Describe how to check whether the old volume still exists and why this is not yet proof of data loss.
 
-**Bài 12 — Network.** Vì sao `db-client` kết nối tới `db:5432` thay vì `127.0.0.1:5432`? Khi nào mới cần publish host port, và giới hạn của loopback binding là gì?
+**Exercise 12 — Network.** Why does `db-client` connect to `db:5432` instead of `127.0.0.1:5432`? When is publishing a host port actually needed, and what are the limits of loopback binding?
 
-**Bài 13 — Quyền file.** PostgreSQL báo `Permission denied` ở data directory. Bạn sẽ kiểm tra mount type, source path, UID/GID, SELinux/ACL và bind-mount performance theo thứ tự nào? Vì sao `chmod -R 777` không phải giải pháp chuẩn?
+**Exercise 13 — File permissions.** PostgreSQL reports `Permission denied` on the data directory. In what order do you inspect mount type, source path, UID/GID, SELinux/ACLs, and bind-mount performance? Why is `chmod -R 777` not a standard solution?
 
-**Bài 14 — Major upgrade.** DB cũ đang dùng data files của PostgreSQL 17, một người đổi tag lên major mới rồi chạy `up -d`. Rủi ro là gì? Nêu các bước backup/migration/restore/validation cần có trước thay đổi.
+**Exercise 14 — Major upgrade.** An existing DB uses PostgreSQL 17 data files, and someone changes the tag to a new major version and runs `up -d`. What is the risk? List the backup/migration/restore/validation steps needed before the change.
 
-**Bài 15 — Backup.** Một nhóm nói “có named volume là đủ an toàn, không cần backup”. Hãy nêu ít nhất bốn sự cố mà named volume không ngăn được và cách kiểm thử restore.
+**Exercise 15 — Backups.** A team says "having a named volume is safe enough, no backups needed." Name at least four incidents a named volume cannot prevent and how to test restores.
 
-**Bài 16 — CI.** Thiết kế workflow gồm project name riêng, secret cấp tạm, start/wait DB, seed/migrate, SQL integration test có exit code và cleanup. Vì sao không nên dùng chung một data volume cho hai job PostgreSQL đồng thời?
+**Exercise 16 — CI.** Design a workflow with a dedicated project name, temporary secret provisioning, DB start/wait, seed/migrate, SQL integration test with exit codes, and cleanup. Why should two concurrent PostgreSQL jobs not share a single data volume?
 
-**Bài 17 — Thay đổi init SQL.** Sau first-run, bạn đổi `001_schema.sql` để thêm cột. Tại sao recreate container không làm bảng tự đổi? Viết kế hoạch migration phù hợp cho database đã có dữ liệu.
+**Exercise 17 — Changing init SQL.** After first run, you edit `001_schema.sql` to add a column. Why does recreating the container not alter the table? Write an appropriate migration plan for a database that already contains data.
 
-**Bài 18 — Điều tra sự cố.** Sau deploy, PostgreSQL “trông như DB mới”. Lập luồng điều tra gồm Docker context, Compose project name, image major version, `PGDATA`, `.Mounts`, volume inspect, logs và SQL marker, không làm mất nguồn dữ liệu cũ.
+**Exercise 18 — Incident investigation.** After a deployment, PostgreSQL "looks like a brand-new DB." Outline an investigation flow covering Docker context, Compose project name, image major version, `PGDATA`, `.Mounts`, volume inspect, logs, and SQL markers without losing the old data source.
 
-**Tiêu chí hoàn thành:** Bạn chọn image đúng phạm vi, khai báo `pg_data` gắn **đúng data directory**, cấp secret và network hợp lý, có healthcheck, chứng minh first-run init bằng SQL, và xác nhận dữ liệu còn sau khi container mới được tạo. Bạn cũng phân biệt được persistence với backup/migration và biết tránh các thao tác phá hủy volume ngoài ý muốn.
+**Completion criteria:** You select an image within proper scope, declare `pg_data` mounted to the **exact data directory**, provision secrets and networks cleanly, configure a healthcheck, prove first-run init via SQL, and confirm data survives new container creation. You also distinguish persistence from backup/migration and know how to avoid accidental volume destruction.
 
-## Kết luận
+## Conclusion
 
-Khai báo database trong Docker Compose không chỉ là chọn `image: postgres:...` rồi chạy `up`. Một service đáng tin cậy phải **chọn image/major version phù hợp**, **gắn named volume vào đúng data directory của image**, **cấp credential qua cơ chế bí mật**, hạn chế network/host ports, có healthcheck và phép thử SQL end-to-end. Cơ chế first-run initialization của PostgreSQL chỉ dùng để tạo cluster/schema ban đầu khi data directory chưa có dữ liệu; restart hoặc recreate với cùng named volume **không tự chạy lại init scripts**, cũng không tự áp dụng mật khẩu/major upgrade mới. Hãy chứng minh bằng **container ID, mount metadata, logs và SQL marker** rằng dữ liệu được giữ, đồng thời duy trì backup/restore, migration và cleanup có kiểm soát. Đó là nền tảng để dựng stack phát triển hoặc kiểm thử tích hợp nhiều container có thể tái tạo mà vẫn bảo vệ trạng thái database.
+Declaring a database in Docker Compose is more than picking `image: postgres:...` and running `up`. A reliable service requires **choosing an appropriate image/major version**, **mounting a named volume to the image's exact data directory**, **provisioning credentials through a secret mechanism**, restricting networks/host ports, and configuring a healthcheck plus end-to-end SQL verification. PostgreSQL's first-run initialization mechanism is only for creating the initial cluster/schema when the data directory is empty; restarting or recreating with the same named volume **does not re-run init scripts**, nor does it automatically apply new passwords or major upgrades. Prove data retention using **container IDs, mount metadata, logs, and SQL markers**, while maintaining backups/restores, migrations, and controlled cleanup. That is the foundation for building reproducible multi-container development or integration-test stacks that still protect database state.

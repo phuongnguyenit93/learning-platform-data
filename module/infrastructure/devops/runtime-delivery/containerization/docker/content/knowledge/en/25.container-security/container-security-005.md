@@ -1,14 +1,14 @@
-# Ngăn nâng quyền mới và áp dụng hệ thống tệp chỉ đọc
+# Blocking New Privileges and Applying a Read-Only Filesystem
 
-Một container API hoạt động bình thường với image đã được kiểm thử, nhưng một endpoint có lỗi cho phép thực thi lệnh ngoài ý muốn. Nếu tiến trình đó chạy với quyền rộng, có thể ghi đè file cấu hình, tạo script vào thư mục hệ thống hoặc lợi dụng chương trình có bit set-user-ID để cố tăng quyền. Nếu container có quyền ghi trên toàn root filesystem, kẻ tấn công còn có thêm chỗ để sửa chương trình, cài công cụ hoặc thay đổi trạng thái runtime.
+An API container runs normally with a tested image, yet one endpoint contains a bug allowing unintended command execution. If that process has broad permissions, it can overwrite configuration files, drop scripts into system directories, or invoke a set-user-ID program to try elevating privileges. If the container can write across its entire root filesystem, an attacker also has room to tamper with binaries, install tools, or alter runtime state.
 
-Hai biện pháp hardening hữu ích trên Docker Linux là **ngăn tiến trình nhận đặc quyền mới khi thực thi chương trình** (`no-new-privileges`) và **chạy root filesystem ở chế độ chỉ đọc** (`--read-only` hoặc Compose `read_only: true`). Chúng giảm một số con đường leo thang và thay đổi filesystem, nhưng **không biến container thành sandbox tuyệt đối**. Tiến trình vẫn có thể sử dụng các quyền đã được cấp, truy cập mạng, khai thác lỗi ứng dụng và ghi vào những mount còn writable.
+Two useful hardening measures on Docker Linux are **preventing the process from gaining new privileges when executing programs** (`no-new-privileges`) and **running the root filesystem in read-only mode** (`--read-only` or Compose `read_only: true`). They cut off several escalation and filesystem-tampering paths, yet **do not turn the container into an absolute sandbox**. The process can still use its existing privileges, access the network, exploit application bugs, and write to mounts left writable.
 
-Bài thuộc chương **Bảo mật container** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`, với mục tiêu hiểu Docker Engine, image/container, mạng, volume, Dockerfile/BuildKit/Compose, resource limits và bảo mật vận hành. Trọng tâm ở đây là **cơ chế, giới hạn, cấu hình thực thi, bằng chứng kiểm tra và cách kết hợp hai lớp bảo vệ với quyền tối thiểu**.
+This lesson belongs to the **Container Security** chapter of module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`, targeting mastery of Docker Engine, images/containers, networking, volumes, Dockerfile/BuildKit/Compose, resource limits, and operational security. The focus here is on **mechanisms, limitations, executable configurations, verification evidence, and combining both protections with least privilege**.
 
-## 1. Xác định mối đe dọa và mục tiêu bảo vệ
+## 1. Defining Threats and Protection Goals
 
-Hãy xét một API trong container:
+Consider a containerized API:
 
 ```text
 Internet → reverse proxy → API container → database
@@ -18,60 +18,60 @@ Internet → reverse proxy → API container → database
                                +→ image root filesystem
 ```
 
-Sau một lỗi input validation hoặc remote code execution (RCE), tiến trình API có thể làm những việc **mà chính UID/GID, capabilities, mounts và mạng của nó cho phép**. Một số hoạt động cần hạn chế:
+After an input validation bug or remote code execution (RCE), the API process can do whatever **its UID/GID, capabilities, mounts, and networking allow**. Actions to restrict include:
 
-- Thực thi chương trình có setuid/setgid hoặc file capabilities để đạt quyền mạnh hơn tiến trình gốc.
-- Sửa `/app`, `/etc`, `/usr`, cài script hoặc thay executable nếu filesystem và quyền cho phép.
-- Lạm dụng thư mục tạm để lưu file độc hại, ghi dữ liệu vượt quota hoặc tăng áp lực memory.
-- Đọc secret hoặc volume mà ứng dụng đang có quyền.
-- Truy cập dịch vụ khác qua mạng nếu network policy và credentials cho phép.
+- Executing programs with setuid/setgid or file capabilities to acquire stronger privileges than the original process.
+- Modifying `/app`, `/etc`, `/usr`, installing scripts, or replacing executables if filesystem and permissions allow.
+- Abusing temporary directories to stage malicious payloads, exceed quotas, or create memory pressure.
+- Reading secrets or volumes the application already has permission to access.
+- Reaching other services over the network if network policies and credentials allow.
 
-Mục tiêu của hai cơ chế:
+Goals of both controls:
 
-| Biện pháp | Đường tấn công được giảm | Không tự ngăn được |
+| Control | Attack Path Reduced | What It Does Not Prevent Alone |
 | --- | --- | --- |
-| `no-new-privileges` | Nhận thêm quyền qua một số cơ chế `execve`, đặc biệt setuid/setgid và file capabilities | Các quyền tiến trình **đã có**, lỗi kernel, ghi volume, request mạng |
-| Root filesystem readonly | Ghi/sửa/xóa file thuộc rootfs image/container | Ghi vào volumes/tmpfs còn writable, ghi vào DB ngoài container |
-| `USER` non-root | Giảm quyền filesystem và một số tác vụ mặc định | Lộ secret user đọc được, lỗi ứng dụng, mount cho quyền rộng |
-| `--cap-drop` | Loại bỏ Linux capabilities không cần thiết | Quyền qua UID/file ACL và những nguồn đặc quyền khác |
-| seccomp/LSM | Giảm các syscall/hoạt động mà policy cho phép | Cấu hình quyền logic ở tầng API/database |
-| Giới hạn network | Giảm reachability tới endpoints không cần | Lỗi phân quyền trên endpoint vẫn được phép truy cập |
+| `no-new-privileges` | Acquiring extra privileges through certain `execve` mechanisms, especially setuid/setgid and file capabilities | Privileges the process **already holds**, kernel bugs, volume writes, network requests |
+| Read-only root filesystem | Writing/modifying/deleting files in the image/container rootfs | Writing to writable volumes/tmpfs, writing to external DBs |
+| Non-root `USER` | Reduces filesystem privileges and certain default operations | Secret leaks readable by that user, app bugs, overly broad mounts |
+| `--cap-drop` | Strips unneeded Linux capabilities | Rights granted via UID/file ACLs and other privilege sources |
+| seccomp/LSM | Reduces allowed syscalls/operations per policy | Logic-level authorization bugs at the API/database layer |
+| Network limits | Limits reachability to unneeded endpoints | Authorization bugs on endpoints that remain reachable |
 
-**Phòng vệ nhiều lớp** có giá trị vì một lớp có thể bị cấu hình sai hoặc không bao trùm toàn bộ đường tấn công.
+**Defense in depth** matters because any single layer may be misconfigured or fail to cover every attack vector.
 
-## 2. `no_new_privs` là gì ở cấp Linux?
+## 2. What Is `no_new_privs` at the Linux Level?
 
-Linux có thuộc tính **`no_new_privs`** gắn với luồng thực thi (thread). Khi bật, kernel cam kết một lần `execve()` về sau sẽ **không cấp thêm đặc quyền mà tiến trình không thể có trước khi `execve()`** theo cơ chế được kernel hỗ trợ.
+Linux attaches the **`no_new_privs`** attribute to an execution thread. Once enabled, the kernel guarantees that any subsequent `execve()` will **not grant additional privileges that the process could not have obtained before `execve()`** under kernel-supported semantics.
 
-Các điểm quan trọng:
+Key properties:
 
-1. Giá trị được kế thừa qua fork/clone và qua `execve`.
-2. Sau khi được bật cho thread, cờ này **không thể tự tắt** theo cơ chế Linux thông thường.
-3. Một executable setuid/setgid không thể dùng việc exec để nâng effective UID/GID theo cách thường xảy ra nếu điều đó làm tăng đặc quyền.
-4. File capabilities cũng không được dùng để cấp quyền mới qua exec theo cách trái với bảo đảm của `no_new_privs`.
-5. Một số quy tắc của Linux Security Modules (LSM) cũng không được phép trở nên ít hạn chế hơn chỉ nhờ exec khi cờ này có hiệu lực.
+1. The attribute is inherited across `fork`/`clone` and across `execve`.
+2. Once enabled for a thread, this flag **cannot be cleared** through normal Linux mechanisms.
+3. A setuid/setgid executable cannot use exec to elevate effective UID/GID as it normally would if doing so adds privileges.
+4. File capabilities likewise cannot grant new privileges across exec in ways violating the `no_new_privs` guarantee.
+5. Certain Linux Security Module (LSM) transitions are similarly prevented from becoming less restrictive across exec while this flag is active.
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ```mermaid
 flowchart TD
-    P["Process hiện có với UID/GID và capabilities"] --> E["execve chương trình khác"]
-    E --> N{"no_new_privs bật?"}
-    N -->|Không| X["Kernel xét setuid/setgid, file capabilities và policy"]
-    N -->|Có| B["Không được nhận thêm đặc quyền qua exec"]
-    X --> O["Process mới theo cơ chế kernel"]
+    P["Existing process with UID/GID and capabilities"] --> E["execve another program"]
+    E --> N{"no_new_privs enabled?"}
+    N -->|No| X["Kernel evaluates setuid/setgid, file capabilities, and policy"]
+    N -->|Yes| B["Cannot acquire additional privileges via exec"]
+    X --> O["New process per kernel mechanics"]
     B --> O
 ```
 
-Điều kiện **“không có đặc quyền mới”** khác với **“không còn đặc quyền nào”**. Nếu process đã chạy với UID 0 hoặc đã sở hữu một capability mạnh, cờ này **không tự xóa** quyền hiện có.
+The condition **“no new privileges”** differs from **“no remaining privileges.”** If the process already runs as UID 0 or already holds a powerful capability, this flag **does not remove** existing rights.
 
-### Vì sao tên có thể gây nhầm?
+### Why Can the Name Be Misleading?
 
-`no-new-privileges` không có nghĩa mọi syscall cần quyền đều bị cấm. Nó chỉ ràng buộc khả năng **tăng đặc quyền do thực thi chương trình**, không thay chính sách quyền đầy đủ cho toàn bộ vòng đời process. Đây là một lớp bảo vệ đặc biệt có ích khi ứng dụng bị dụ chạy một executable lạ hoặc một công cụ có setuid.
+`no-new-privileges` does not mean privileged syscalls are universally forbidden. It constrains **privilege elevation triggered by executing programs**, not a complete permission policy across the process's entire lifetime. It is particularly valuable when an app is tricked into executing an unexpected binary or setuid tool.
 
-## 3. Cách bật no-new-privileges bằng Docker CLI
+## 3. Enabling no-new-privileges via Docker CLI
 
-Với Linux containers trên Docker Engine hỗ trợ:
+For Linux containers on supported Docker Engines:
 
 ```bash
 docker run --rm \
@@ -80,25 +80,25 @@ docker run --rm \
   sh -c 'echo "no-new-privileges requested"'
 ```
 
-Cờ `--security-opt` truyền cấu hình bảo mật cho container. Dạng:
+`--security-opt` passes security configurations to the container. The form:
 
 ```text
 no-new-privileges:true
 ```
 
-yêu cầu OCI runtime/Linux áp dụng thuộc tính `no_new_privs` cho tiến trình container theo khả năng hỗ trợ.
+instructs the OCI runtime/Linux to apply `no_new_privs` to the container process where supported.
 
-Một số ví dụ tài liệu/lệnh dùng dạng không kèm giá trị:
+Some docs/commands omit the value:
 
 ```bash
 --security-opt no-new-privileges
 ```
 
-Khi chuẩn hóa runbook, nên chọn cú pháp tương thích với phiên bản Engine/CLI thực tế và **kiểm chứng hiệu lực** thay vì suy luận chỉ từ lệnh đã gõ.
+When standardizing runbooks, use syntax compatible with your actual Engine/CLI version and **verify enforcement** rather than assuming from the typed command alone.
 
-### Xác minh cấu hình Engine nhận được
+### Verify the Configuration Received by the Engine
 
-Với container **còn tồn tại**:
+For an **existing** container:
 
 ```bash
 docker container inspect --format \
@@ -106,30 +106,30 @@ docker container inspect --format \
   CONTAINER_NAME
 ```
 
-Kết quả được kỳ vọng có phần tử tương ứng với `no-new-privileges` theo cách Engine biểu diễn. Đây là bằng chứng **cấu hình đã được truyền**, chưa thay việc xác minh trạng thái kernel của process.
+The output should include an entry matching `no-new-privileges` in the Engine's representation. This proves the **setting was passed**, not yet verifying kernel state on the process.
 
-### Xác minh trên Linux qua `/proc`
+### Verify on Linux via `/proc`
 
-Nếu container cho phép đọc procfs:
+If the container allows reading procfs:
 
 ```bash
 docker exec CONTAINER_NAME sh -c \
   "grep '^NoNewPrivs:' /proc/1/status"
 ```
 
-Ví dụ khi có hiệu lực:
+Example when active:
 
 ```text
 NoNewPrivs:	1
 ```
 
-`1` là cờ bật cho **thread/process được quan sát**; ở đây ta đọc tiến trình PID 1 trong container. `0` biểu thị không bật cho đối tượng đó. Cần kiểm tra đúng process; không dùng kết quả từ một process debug khác rồi tự suy ra mọi thread đều có trạng thái giống hệt.
+`1` indicates the flag is active for the **observed thread/process**—here we inspect container PID 1. `0` means inactive for that process. Inspect the right process; never extrapolate from a separate debug process to assume all threads share the exact same state.
 
-**Lưu ý:** `/proc/1/status` không phải một API portable cho Windows containers. Với image distroless không có `sh`/`grep`, thu bằng chứng qua công cụ quan sát thích hợp hoặc một image lab khác; **không thêm shell vào production image** chỉ để chạy một lệnh.
+**Note:** `/proc/1/status` is not a portable API for Windows containers. With distroless images lacking `sh`/`grep`, gather evidence via appropriate observability tools or a separate lab image; **never add a shell to a production image** solely to run one inspection command.
 
-## 4. Những gì no-new-privileges **không** thực hiện
+## 4. What `no-new-privileges` Does **Not** Do
 
-### Không hạ UID root thành non-root
+### Does Not Downgrade Root UID to Non-Root
 
 ```bash
 docker run --rm \
@@ -137,129 +137,129 @@ docker run --rm \
   alpine:3.21 id
 ```
 
-Nếu image mặc định chạy UID 0, `id` vẫn có thể báo `uid=0(root)`. Cờ bảo mật không tự đặt `USER`.
+If the image defaults to UID 0, `id` still reports `uid=0(root)`. The security flag does not automatically set `USER`.
 
-Vì vậy, với workload không cần root, hãy kết hợp:
+Therefore, for workloads not needing root, combine:
 
 ```bash
 --user 10001:10001
 --security-opt no-new-privileges:true
 ```
 
-và chuẩn bị filesystem/mount permissions để tiến trình non-root vẫn hoạt động.
+and provision filesystem/mount permissions so the non-root process functions properly.
 
-### Không xóa capabilities đã có
+### Does Not Strip Existing Capabilities
 
-Ví dụ `CAP_NET_ADMIN` hoặc `CAP_SYS_ADMIN` được cấp do cấu hình runtime không bị loại bỏ chỉ vì bật no-new-privileges. Muốn giới hạn capabilities phải dùng cơ chế capability set:
+For example, `CAP_NET_ADMIN` or `CAP_SYS_ADMIN` granted at runtime are not removed simply by enabling `no-new-privileges`. Restricting capabilities requires capability-set flags:
 
 ```bash
 --cap-drop=ALL
 ```
 
-sau đó chỉ bổ sung capability thực sự cần, qua quy trình đánh giá bảo mật.
+then adding back only genuinely needed capabilities through security review.
 
-### Không chặn đọc secret, kết nối mạng hoặc ghi volume
+### Does Not Block Reading Secrets, Networking, or Volume Writes
 
-Một process có sẵn quyền đọc token trong `/run/secrets`, gửi HTTP tới API nội bộ hoặc ghi vào `/data` vẫn có thể làm như vậy nếu các kiểm soát khác cho phép. `no-new-privileges` không thực hiện:
+A process already permitted to read tokens in `/run/secrets`, send HTTP to internal APIs, or write to `/data` can still do so if other controls permit. `no-new-privileges` does not provide:
 
-- Authentication/authorization của HTTP API.
-- Mã hóa dữ liệu hay TLS/mTLS.
-- Cách ly network service-to-service.
-- Readonly filesystem.
-- Giới hạn CPU/RAM/I/O.
-- Quản lý quyền Docker socket.
+- HTTP API authentication/authorization.
+- Data encryption or TLS/mTLS.
+- Service-to-service network isolation.
+- A read-only filesystem.
+- CPU/RAM/I/O limits.
+- Docker socket access control.
 
-### Không chặn mọi kỹ thuật leo thang
+### Does Not Block Every Escalation Technique
 
-Một lỗi kernel, container runtime hoặc cấu hình daemon đặc quyền có thể tạo các đường tác động không bị kiểm soát chỉ bởi thuộc tính `no_new_privs`. Cần security patching, seccomp, LSM, namespace isolation, runtime rights, network restrictions và audit.
+A kernel bug, container runtime vulnerability, or overly privileged daemon configuration can introduce vectors outside the scope of `no_new_privs`. Security patching, seccomp, LSMs, namespace isolation, runtime controls, network restrictions, and auditing remain required.
 
-**Đặc biệt:** không gắn `/var/run/docker.sock` vào container không tin cậy chỉ vì đã bật `no-new-privileges`. Quyền gửi lệnh tới Docker API có thể dẫn tới các thao tác rất mạnh trên Engine/host.
+**Specifically:** never mount `/var/run/docker.sock` into an untrusted container just because `no-new-privileges` is enabled. Sending commands to the Docker API still triggers powerful Engine/host actions.
 
-## 5. Quan hệ với setuid, setgid, file capabilities và `sudo`
+## 5. Relationship with setuid, setgid, File Capabilities, and `sudo`
 
-Các chương trình trên Linux có thể được cấu hình để thực hiện một số thao tác với quyền khác người gọi:
+Programs on Linux can be configured to execute certain tasks with privileges different from their caller:
 
-- **setuid bit:** có thể khiến executable chạy với effective UID của chủ file.
-- **setgid bit:** tương tự ở phạm vi group.
-- **File capabilities:** cấp một tập quyền kernel cụ thể khi chạy executable theo các quy tắc capability.
-- **`sudo`/`su`:** thường dựa vào các cơ chế quyền, policy và cấu hình hệ thống để chuyển danh tính hoặc thực thi lệnh đặc quyền.
+- **setuid bit:** can run an executable with the effective UID of the file owner.
+- **setgid bit:** analogous at the group level.
+- **File capabilities:** grant a specific set of kernel privileges when running an executable per capability rules.
+- **`sudo`/`su`:** typically rely on privilege, policy, and system configuration to switch identities or run privileged commands.
 
-Khi bật `no_new_privs`, một tiến trình không có đặc quyền **không thể trông cậy vào việc exec một binary setuid-root để nhận thêm quyền root**. Vì vậy một số workflow dựa trên `sudo` hoặc privileged helper có thể lỗi hoặc không còn có hiệu quả nâng quyền như trước.
+When `no_new_privs` is enabled, an unprivileged process **cannot rely on executing a setuid-root binary to gain root privileges**. Workflows relying on `sudo` or privileged helpers may therefore fail or lose their ability to elevate.
 
-Đây là hành vi bảo vệ **đúng mục đích**, không phải lỗi phải sửa bằng cách tắt cờ trên mọi container. Nếu ứng dụng thực sự cần một privileged operation:
+This is **intended protective behavior**, not a bug to fix by disabling the flag everywhere. If an application genuinely needs a privileged operation:
 
-1. Đánh giá xem nó có thể thực hiện ở **build time** hoặc init job được kiểm soát thay vì runtime không.
-2. Đặt helper ở service riêng, có quyền/khả năng truy cập được giới hạn và xác thực.
-3. Tránh cấp `--privileged` cho toàn ứng dụng.
-4. Nếu phải có ngoại lệ, ghi lại threat model, phạm vi và kiểm thử.
+1. Evaluate whether it can happen at **build time** or in a controlled init job instead of runtime.
+2. Isolate the helper into a separate service with restricted, authenticated access.
+3. Avoid granting `--privileged` to the entire application.
+4. If an exception is unavoidable, document the threat model, scope, and tests.
 
-Không cần tự tạo một setuid-root shell trong lab để chứng minh bảo vệ: có thể **quan sát trực tiếp `NoNewPrivs: 1`** và kết hợp với các kiểm thử âm tính về filesystem/UID.
+You do not need to create a setuid-root shell in the lab to verify protection: you can **directly observe `NoNewPrivs: 1`** alongside negative tests for filesystem/UID behavior.
 
-## 6. `--read-only`: Docker đặt root filesystem ở trạng thái nào?
+## 6. `--read-only`: What State Does Docker Put the Root Filesystem In?
 
-Với Linux containers:
+For Linux containers:
 
 ```bash
 docker run --rm --read-only alpine:3.21 \
   sh -c 'echo "root filesystem requested readonly"'
 ```
 
-Docker cấu hình root filesystem của container ở chế độ **không cho ghi**. Trong cấu hình storage driver thông dụng, code/binary/config trong image và phần rootfs không còn là chỗ ghi tự do cho process.
+Docker configures the container's root filesystem in a **non-writable** mode. Under standard storage drivers, image code/binaries/configs and the rootfs layer are no longer freely writable by processes.
 
-Ví dụ một tiến trình cố tạo file:
+For instance, a process trying to create a file:
 
 ```sh
 touch /etc/should-not-exist
 ```
 
-khi rootfs readonly thường nhận lỗi:
+on a read-only rootfs typically receives:
 
 ```text
 Read-only file system
 ```
 
-Trạng thái readonly này giúp ngăn sửa một số file trong root filesystem khi runtime bị chiếm quyền hoặc có bug ghi nhầm đường dẫn. Nó cũng làm các yêu cầu ghi **không được dự kiến trước** lộ ra sớm thay vì âm thầm tạo file.
+This read-only state blocks tampering with files in the root filesystem during runtime compromise or buggy path writes. It also surfaces **unexpected write requirements** early rather than silently creating files.
 
-### Readonly rootfs không đồng nghĩa mọi path readonly
+### Read-Only Rootfs Does Not Mean Every Path Is Read-Only
 
-Docker có thể gắn các mount khác **lên trên các path của root filesystem**:
+Docker can layer additional mounts **over paths in the root filesystem**:
 
 ```text
-/                 ← root filesystem readonly
-├── /app          ← code trong image, readonly
-├── /etc          ← config trong image, readonly
-├── /data         ← named volume writable nếu được cấu hình như vậy
-├── /tmp          ← tmpfs writable nếu được cấu hình như vậy
-└── /run/secrets  ← mount bí mật, quyền theo cơ chế cấp secret
+/                 ← read-only root filesystem
+├── /app          ← code in image, read-only
+├── /etc          ← config in image, read-only
+├── /data         ← writable named volume if configured that way
+├── /tmp          ← writable tmpfs if configured that way
+└── /run/secrets  ← secret mount, permissions per secret mechanism
 ```
 
-Điều này là thiết kế có chủ đích: một ứng dụng vẫn cần có thể ghi dữ liệu tạm hoặc trạng thái bền **ở đúng những vị trí được cho phép**.
+This is intentional design: an application still needs to write temporary data or persistent state **in explicitly permitted locations**.
 
-## 7. Vì sao filesystem readonly làm giảm rủi ro?
+## 7. Why Does a Read-Only Filesystem Reduce Risk?
 
-Một root filesystem writable có thể cho phép process đủ quyền:
+A writable root filesystem lets a process with sufficient permissions:
 
-- Thay đổi file config runtime.
-- Ghi đè script/module thuộc đường dẫn tìm kiếm.
-- Tạo file thực thi hoặc công cụ trong hệ thống file.
-- Cài package, sửa cron/service files hoặc để lại dấu vết bám trụ ở writable layer.
-- Vô tình ghi log/cache hoặc file download lên layer không bền.
+- Alter runtime configuration files.
+- Overwrite scripts/modules on the search path.
+- Drop executables or tools onto the filesystem.
+- Install packages, edit cron/service files, or persist artifacts in the writable layer.
+- Accidentally write logs/caches or downloads onto an ephemeral layer.
 
-Khi rootfs readonly, các thao tác ghi kiểu đó vào rootfs bị chặn, **kể cả khi file có permission mode trông cho phép ghi**. Đây là một ranh giới mount-level, khác với quyền owner/group/mode của từng file.
+With a read-only rootfs, such writes into the rootfs are blocked **even when file permission bits appear writable**. This is a mount-level boundary, distinct from individual file owner/group/mode bits.
 
-### Những giới hạn phải nhớ
+### Limitations to Remember
 
-- Process vẫn có thể ghi vào **writable named volumes, bind mounts, tmpfs**.
-- Rootfs readonly **không khiến mã độc không thể chạy** nếu process đã có quyền thực thi code/binary có sẵn hoặc nạp mã từ nơi khác.
-- Linux kernel, mạng, IPC, process memory, secrets và Docker API nằm ngoài phạm vi bảo vệ trực tiếp của rootfs readonly.
-- Dữ liệu cần lưu trong volume vẫn có nguy cơ bị xóa/ghi đè nếu application credentials cho phép.
-- Một bind mount từ host có thể mở đường chỉnh dữ liệu quan trọng của host nếu source và quyền quá rộng.
+- Processes can still write to **writable named volumes, bind mounts, and tmpfs**.
+- Read-only rootfs **does not stop malicious code from running** if the process can already run existing binaries or load code from elsewhere.
+- The Linux kernel, networking, IPC, process memory, secrets, and Docker API lie outside rootfs read-only protection.
+- Persistent volume data remains at risk of deletion/overwriting if application credentials permit.
+- A host bind mount can still expose critical host data to alteration if source and permissions are too broad.
 
-**Kết luận đúng:** `--read-only` giảm **bề mặt ghi vào filesystem gốc**, không phải chế độ “mọi hành động của process đều chỉ đọc”.
+**Right conclusion:** `--read-only` narrows the **root filesystem write surface**, not a mode where “every action of the process is read-only.”
 
-## 8. Phân biệt filesystem readonly với `:ro` trên volume
+## 8. Distinguishing Read-Only Rootfs from `:ro` on a Volume
 
-So sánh ba cấu hình:
+Compare three configurations:
 
 ```bash
 docker run --read-only IMAGE
@@ -273,46 +273,46 @@ docker run --mount type=volume,src=app-data,dst=/data,readonly IMAGE
 docker run --mount type=bind,src=/srv/config,dst=/etc/app,readonly IMAGE
 ```
 
-| Cấu hình | Bảo vệ chính | Có thể vẫn ghi nơi nào? |
+| Configuration | Primary Protection | Where Can It Still Write? |
 | --- | --- | --- |
-| `--read-only` | Root filesystem | Writable mounts đã cấp |
-| Named volume `readonly` | Volume được mount tại target | Rootfs nếu không bật `--read-only`, các mounts khác |
-| Bind mount `readonly` | Host path được gắn vào container ở chế độ chỉ đọc | Những path ngoài mount nếu được cấp ghi |
-| `--tmpfs /tmp` | Tạo một vùng ghi tạm phù hợp | `/tmp` vẫn writable dù rootfs readonly |
-| `USER 10001` | Giới hạn quyền qua UID/GID | Các path user sở hữu hoặc group cho phép |
+| `--read-only` | Root filesystem | Provisioned writable mounts |
+| `readonly` named volume | Volume mounted at target | Rootfs unless `--read-only` is set; other mounts |
+| `readonly` bind mount | Host path mounted read-only in container | Paths outside the mount if writable |
+| `--tmpfs /tmp` | Creates a suitable ephemeral write area | `/tmp` remains writable even with read-only rootfs |
+| `USER 10001` | Restricts rights via UID/GID | Paths owned by the user or permitted by group |
 
-Với cấu hình an toàn, có thể kết hợp **rootfs readonly + config/secret mounts readonly + data mount writable có giới hạn + tmpfs phù hợp**.
+Secure setups often combine **read-only rootfs + read-only config/secret mounts + scoped writable data mount + bounded tmpfs**.
 
-Không cho rằng `readonly` mount làm dữ liệu bất biến với **mọi** chủ thể: host administrator hoặc một container khác được mount writable vẫn có thể sửa nguồn dữ liệu đó theo quyền hợp lệ.
+Do not assume a `readonly` mount renders data immutable to **everyone**: a host administrator or another container mounting the source writable can still modify it using valid permissions.
 
-## 9. Thiết kế hợp đồng đường dẫn ghi (write-path contract)
+## 9. Designing a Write-Path Contract
 
-Trước khi bật readonly rootfs, cần xác định ứng dụng và thư viện sẽ ghi ở đâu.
+Before enabling a read-only rootfs, map where the application and its libraries write.
 
-| Loại dữ liệu | Đường dẫn mẫu | Vòng đời | Thiết kế |
+| Data Type | Sample Path | Lifecycle | Design |
 | --- | --- | --- | --- |
-| Code, runtime libraries | `/app`, `/usr` | Bất biến theo image | Rootfs readonly |
-| Cấu hình tĩnh | `/etc/app` | Theo release/deployment | Readonly config mount |
-| State cần lưu bền | `/data` | Qua container recreate | Named volume hoặc managed storage |
-| Upload | `/data/uploads` | Theo chính sách nghiệp vụ | Volume/object storage có backup |
-| File tạm | `/tmp` | Mất khi container dừng/thay | Tmpfs có giới hạn |
-| PID/socket runtime | `/run/app` | Tạm thời | Tmpfs hoặc đường ghi có kiểm soát |
-| Cache tái tạo được | `/var/cache/app` | Có thể mất | Tmpfs/volume tùy quy mô |
-| Logs | stdout/stderr | Hệ thu thập log | Không cần `/var/log` writable |
-| Secrets | Secret mount | Cấp phát/rotate riêng | Quyền đọc tối thiểu, không ghi vào image |
-| Migration/report output | Artifact directory | Theo pipeline | Mount/remote storage được quản lý |
+| Code, runtime libraries | `/app`, `/usr` | Immutable with image | Read-only rootfs |
+| Static configuration | `/etc/app` | Per release/deployment | Read-only config mount |
+| Persistent state | `/data` | Across container recreate | Named volume or managed storage |
+| Uploads | `/data/uploads` | Per business retention | Volume/object storage with backups |
+| Temporary files | `/tmp` | Lost on container stop/replace | Bounded tmpfs |
+| Runtime PID/socket | `/run/app` | Ephemeral | Tmpfs or controlled write path |
+| Regenerable cache | `/var/cache/app` | Disposable | Tmpfs/volume depending on size |
+| Logs | stdout/stderr | Log collector | No writable `/var/log` needed |
+| Secrets | Secret mount | Provisioned/rotated separately | Minimal read access; never bake into image |
+| Migration/report output | Artifact directory | Per pipeline | Managed mount/remote storage |
 
-**Bước bắt buộc:** chạy thử ứng dụng trên rootfs readonly và xem log lỗi thực tế. Một biến môi trường như `TMPDIR=/tmp`, `HOME=/tmp` hoặc `XDG_CACHE_HOME=/tmp/cache` có thể cần được đặt, nhưng không nên sửa tùy tiện vì một số framework còn có cách quản lý path riêng.
+**Mandatory step:** test the application on a read-only rootfs and inspect actual error logs. Environment variables such as `TMPDIR=/tmp`, `HOME=/tmp`, or `XDG_CACHE_HOME=/tmp/cache` may be needed, though verify carefully because some frameworks manage paths differently.
 
-### Thận trọng với file đích và file tạm khi ghi atomically
+### Caution with Temp and Target Files During Atomic Writes
 
-Nếu ứng dụng ghi `/data/state.json` bằng cách tạo temp file rồi `rename`, hãy tạo file tạm **cùng filesystem/volume `/data`**. Việc tạo ở `/tmp` (tmpfs) rồi `rename` sang `/data` (volume khác) có thể lỗi `EXDEV` vì đổi tên xuyên filesystem.
+If the app writes `/data/state.json` by creating a temp file and calling `rename`, create the temp file on the **same filesystem/volume `/data`**. Creating it in `/tmp` (tmpfs) and calling `rename` to `/data` (another volume) can fail with `EXDEV` across filesystems.
 
-Đối với dữ liệu quan trọng, cần flush/fsync, transaction/WAL hoặc database phù hợp; readonly rootfs không tự bảo đảm tính nhất quán dữ liệu.
+For critical data, ensure flush/fsync, transactions/WAL, or a proper database; a read-only rootfs does not guarantee data consistency.
 
-## 10. Non-root và readonly phải được thiết kế cùng Dockerfile
+## 10. Non-Root and Read-Only Must Be Designed Together with the Dockerfile
 
-Ví dụ Dockerfile chuẩn bị user và các đường dẫn:
+Example Dockerfile preparing the user and paths:
 
 ```dockerfile
 FROM python:3.12-alpine
@@ -334,28 +334,28 @@ USER 10001:10001
 CMD ["python", "-u", "/app/app.py"]
 ```
 
-Ý định:
+Design intent:
 
-1. Dùng root **trong quá trình build** để tạo user, group và directory cần thiết.
-2. Ứng dụng **chạy non-root ở runtime**, không cần root cho HTTP port 8080.
-3. Code trong `/app` không cần ghi khi thực thi.
-4. `/data` là vùng dữ liệu được mount riêng ở runtime.
-5. `/tmp` được tạo writable bằng tmpfs tại `docker run`/Compose.
-6. `PYTHONDONTWRITEBYTECODE=1` giảm nhu cầu ghi `.pyc`, nhưng không thay kiểm thử các thư viện khác.
+1. Use root **during build** to create the user, group, and required directories.
+2. Application **runs non-root at runtime**, needing no root for HTTP port 8080.
+3. Code in `/app` needs no writes during execution.
+4. `/data` is a separate data mount provisioned at runtime.
+5. `/tmp` is mounted writable via tmpfs in `docker run`/Compose.
+6. `PYTHONDONTWRITEBYTECODE=1` avoids `.pyc` writes, though other libraries must still be tested.
 
-### `USER` chưa đủ
+### `USER` Alone Is Insufficient
 
-`USER 10001:10001` **không tự đổi owner** của mọi file được copy vào image hoặc các named volumes/bind mounts đã tồn tại. Nếu `/data` root-owned với mode 0755 và không có ACL phù hợp, tiến trình non-root không thể ghi chỉ vì Dockerfile có `USER`.
+`USER 10001:10001` **does not automatically change ownership** of all copied files or pre-existing named volumes/bind mounts. If `/data` is root-owned with mode 0755 and no matching ACL, a non-root process cannot write simply because the Dockerfile sets `USER`.
 
-### `--read-only` không tự nằm trong image metadata qua Dockerfile
+### `--read-only` Does Not Automatically Reside in Dockerfile Metadata
 
-Dockerfile không có chỉ thị `READ_ONLY_ROOTFS` tương đương cờ runtime `--read-only`. Trong workflow Docker/Compose thông dụng, chính **runtime deployment config** quyết định bật rootfs readonly:
+Dockerfiles have no `READ_ONLY_ROOTFS` directive equivalent to the runtime `--read-only` flag. In standard Docker/Compose workflows, the **runtime deployment configuration** enables a read-only rootfs:
 
 ```bash
 docker run --read-only IMAGE
 ```
 
-hoặc:
+or:
 
 ```yaml
 services:
@@ -363,11 +363,11 @@ services:
     read_only: true
 ```
 
-Vì vậy, **build thành công không chứng minh app có thể chạy với rootfs readonly**. Phải kiểm thử trên cấu hình runtime thật.
+Therefore, **a successful build does not prove the app runs under a read-only rootfs**. Test against the real runtime configuration.
 
-## 11. Kết hợp capability drop, seccomp và giới hạn đặc quyền
+## 11. Combining Capability Drops, Seccomp, and Privilege Limits
 
-Một tập hardening tham khảo cho ứng dụng HTTP không cần Linux capabilities đặc biệt:
+Reference hardening baseline for an HTTP app needing no special Linux capabilities:
 
 ```bash
 docker run \
@@ -378,40 +378,40 @@ docker run \
   IMAGE
 ```
 
-Đây là một **khung ý định**, không phải lệnh hoàn chỉnh cho mọi ứng dụng. App vẫn có thể cần data volume, tmpfs, network, memory/CPU limits và service credentials.
+This is a **baseline intent**, not a complete command for every app. Apps may still require data volumes, tmpfs, networking, memory/CPU limits, and service credentials.
 
-| Lớp | Ví dụ Docker | Vai trò |
+| Layer | Docker Example | Role |
 | --- | --- | --- |
-| Danh tính | `--user 10001:10001` | Không khởi chạy PID 1 bằng root |
-| Đặc quyền mới | `--security-opt no-new-privileges:true` | Chặn một số tăng quyền qua exec |
-| Capabilities | `--cap-drop=ALL` | Gỡ capabilities Linux không cần |
-| Rootfs | `--read-only` | Chặn ghi vào filesystem gốc |
-| System calls | Seccomp default hoặc policy được quản lý | Giảm những syscalls không cần |
-| LSM | AppArmor/SELinux khi có | Áp các chính sách truy cập bổ sung |
-| Storage | Volume/secret mount với quyền phù hợp | Chỉ mở đúng những nơi cần |
-| Network | Network segmentation, ingress/egress controls | Giảm reachability ngoài nhu cầu |
-| Resources | Memory/CPU/PID limits | Hạn chế tác động lên host và availability |
-| Docker API | Không mount socket tùy tiện | Ngăn đường điều khiển Engine đặc quyền |
+| Identity | `--user 10001:10001` | Avoid running PID 1 as root |
+| New privileges | `--security-opt no-new-privileges:true` | Block certain privilege-gain paths on exec |
+| Capabilities | `--cap-drop=ALL` | Drop unneeded Linux capabilities |
+| Rootfs | `--read-only` | Prevent writes to root filesystem |
+| System calls | Default seccomp or managed policy | Reduce unneeded syscalls |
+| LSM | AppArmor/SELinux where available | Enforce additional access policies |
+| Storage | Scoped volume/secret mounts | Expose only what is needed |
+| Network | Segmentation, ingress/egress controls | Limit unnecessary reachability |
+| Resources | Memory/CPU/PID limits | Limit host and availability impact |
+| Docker API | No arbitrary socket mounts | Block privileged Engine control plane |
 
-Không thêm `--privileged`, `--cap-add SYS_ADMIN` hoặc tắt seccomp chỉ để một lỗi ghi `/tmp` biến mất. Lỗi cần giải quyết ở **write paths và ownership**, không bằng cách nới quyền kernel.
+Never add `--privileged`, `--cap-add SYS_ADMIN`, or disable seccomp just to silence a `/tmp` write error. Fix errors via **write paths and ownership**, not by relaxing kernel privileges.
 
-### Chế độ `privileged` có làm mất ý nghĩa hardening?
+### Does `privileged` Negate Hardening?
 
-`--privileged` mở rộng quyền và khả năng tiếp cận tài nguyên của container theo cơ chế Docker Linux; nó tạo một threat model khác và có thể làm suy yếu nhiều lớp cô lập. Không nên kết hợp `--privileged` với vài cờ hardening rồi cho rằng đã đạt mức bảo vệ như workload ít quyền. Cần loại bỏ nhu cầu privileged trước, nếu khả thi.
+`--privileged` expands container privileges and resource reach under Docker Linux mechanics; it introduces an entirely different threat model and can weaken multiple isolation layers. Never combine `--privileged` with a handful of hardening flags and assume low-privilege protection. Remove the need for privileged mode first whenever feasible.
 
-## 12. Lab A: xác minh `NoNewPrivs` và rootfs readonly mà không tạo setuid binary
+## 12. Lab A: Verifying `NoNewPrivs` and Read-Only Rootfs Without Creating Setuid Binaries
 
-Bài lab đầu tiên chỉ dùng image `alpine:3.21`. Nó kiểm chứng bằng chứng kernel và một phép thử ghi **được phép** so với **bị cấm**, không can thiệp binary setuid hay đặc quyền host.
+The first lab uses only `alpine:3.21`. It checks kernel state and compares an **allowed** vs. **denied** write without creating setuid binaries or touching host privileges.
 
-### Điều kiện
+### Prerequisites
 
-- Docker Engine/Docker Desktop đang chạy **Linux containers**.
-- Có quyền pull `alpine:3.21`.
-- Chỉ dùng một môi trường thử nghiệm không chia sẻ dữ liệu production.
-- Không chạy lệnh `chmod`, `chown` hay sửa system files trên host.
-- Lệnh shell minh họa dành cho Bash/sh; `docker run` có thể gọi từ terminal khác sau khi điều chỉnh quoting.
+- Docker Engine/Docker Desktop running **Linux containers**.
+- Ability to pull `alpine:3.21`.
+- Dedicated test environment sharing no production data.
+- Never run `chmod`, `chown`, or edit system files on the host.
+- Shell commands target Bash/sh; `docker run` works from other terminals after adjusting quoting.
 
-### 12.1. Kiểm chứng cờ `NoNewPrivs` trên PID 1
+### 12.1. Verify the `NoNewPrivs` Flag on PID 1
 
 ```bash
 docker run --rm \
@@ -423,16 +423,16 @@ docker run --rm \
   sh -c 'id; grep "^NoNewPrivs:" /proc/1/status'
 ```
 
-Kết quả được kỳ vọng tương tự:
+Expected output resembles:
 
 ```text
 uid=10001 gid=10001
 NoNewPrivs:	1
 ```
 
-Vì `sh` là process chính của container thử nghiệm, đọc `/proc/1/status` giúp quan sát cờ của tiến trình PID 1. Nếu không tìm thấy trường, cần kiểm tra procfs, Linux kernel/Engine, quyền và loại container thay vì tự kết luận cờ đã bật.
+Because `sh` is the main process of this test container, reading `/proc/1/status` inspects PID 1's flag. If the field is absent, check procfs, Linux kernel/Engine, permissions, and container type rather than assuming it is active.
 
-### 12.2. Kiểm thử root filesystem readonly
+### 12.2. Test a Read-Only Root Filesystem
 
 ```bash
 docker run --rm \
@@ -463,62 +463,62 @@ docker run --rm \
   '
 ```
 
-Mẫu kiểm tra có hai phần:
+This test has two parts:
 
-- **Positive case:** user non-root tạo file trong `/tmp` vì đây là tmpfs writable được cấp rõ ràng.
-- **Negative case:** cố tạo file trong `/etc` của readonly rootfs; phải thất bại.
+- **Positive case:** the non-root user creates a file in `/tmp` because an explicit writable tmpfs was provisioned.
+- **Negative case:** attempts to create a file in `/etc` on the read-only rootfs; must fail.
 
-Khi chạy đúng, container in hai thông báo `PASS`. Trong phần thử âm tính, lệnh `touch` lỗi là **kết quả mong đợi**; toàn bộ script vẫn trả exit code 0 nếu điều kiện kiểm thử đạt.
+When working properly, the container prints two `PASS` messages. In the negative test, `touch` failing is the **expected outcome**; the script exits 0 when assertions pass.
 
-### 12.3. Vì sao không dùng `touch /etc` đơn độc để chứng minh readonly?
+### 12.3. Why `touch /etc` Alone Does Not Prove Read-Only?
 
-Một container non-root **ngay cả khi rootfs writable** cũng thường không thể tạo file trong `/etc` vì permissions `root:root`. Do đó, phép thử trên có ý nghĩa **khi kết hợp** việc kiểm tra `--read-only` thực sự được cấu hình và quan sát mount.
+A non-root container **even with a writable rootfs** normally cannot create files in `/etc` due to `root:root` permissions. Therefore this check is meaningful **only alongside** inspecting that `--read-only` is actually applied and checking mounts.
 
-Để tách nguyên nhân ở môi trường lab, có thể dùng một directory do UID 10001 sở hữu **trong image** rồi so sánh có/không có `--read-only`; lab B bên dưới thực hiện đúng điều này với `/app` và các mounts. Không dùng một lỗi `Permission denied` làm bằng chứng độc lập cho `Read-only file system`.
+To isolate the cause in a lab, use a directory owned by UID 10001 **inside the image** and compare with/without `--read-only`; Lab B below does exactly this with `/app` and mounts. Never treat a lone `Permission denied` as standalone proof of `Read-only file system`.
 
-### 12.4. Chưa chứng minh được gì?
+### 12.4. What Has Not Been Proven Yet?
 
-- Chưa chứng minh không có RCE/vulnerability.
-- Chưa chứng minh network egress bị chặn.
-- Chưa chứng minh dữ liệu trong volume an toàn.
-- Chưa chứng minh container không có file chứa secrets mà UID 10001 đọc được.
-- Chưa chứng minh mọi Linux capabilities, seccomp và LSM đều phù hợp.
-- Chưa xác minh startup/health của một ứng dụng thật.
+- Does not prove absence of RCE/vulnerabilities.
+- Does not prove network egress is blocked.
+- Does not prove volume data is safe.
+- Does not prove the container lacks secret files readable by UID 10001.
+- Does not prove all Linux capabilities, seccomp, and LSMs are tuned.
+- Does not validate startup/health of a real application.
 
-Bài lab chỉ xác nhận **một số lớp hardening** được yêu cầu và quan sát hiệu lực cơ bản của chúng.
+This lab confirms only that **specific hardening layers** were requested and exhibit baseline behavior.
 
-## 13. Lab B: ứng dụng Python cần writable volume nhưng rootfs readonly
+## 13. Lab B: Python App Requiring a Writable Volume Yet Read-Only Rootfs
 
-Ứng dụng mẫu dùng Python standard library, không cần cài thêm package. Nó cung cấp:
-
-```text
-GET  /healthz     → trả 200 nếu HTTP server xử lý request
-GET  /counter     → đọc trạng thái đã ghi vào volume
-POST /increment   → tăng giá trị và ghi state theo cách có kiểm soát
-```
-
-Thiết kế runtime:
+The sample app uses only the Python standard library. It provides:
 
 ```text
-/app/app.py      ← file thuộc image; không cần ghi lúc chạy
-/data/count.txt  ← file lưu bền qua container recreate (named volume)
-/tmp             ← tmpfs, không lưu dữ liệu nghiệp vụ
+GET  /healthz     → returns 200 if the HTTP server handles requests
+GET  /counter     → reads state persisted to the volume
+POST /increment   → increments value and writes state in a controlled manner
 ```
 
-**Bảo mật lab:** không có authentication, TLS hoặc rate limiting. Chỉ publish loopback Docker host; không triển khai service mẫu này lên mạng công khai.
+Runtime layout:
 
-### Điều kiện
+```text
+/app/app.py      ← image file; needs no writes at runtime
+/data/count.txt  ← persisted across container recreates (named volume)
+/tmp             ← tmpfs, stores no business data
+```
 
-- Docker Engine ở Linux containers mode, có thể pull `python:3.12-alpine`.
-- Có quyền Docker CLI, build, create volume và inspect.
-- Dùng thư mục mới `secfs-lab/` chưa có dữ liệu của người khác.
-- Tên image `secfs-app:lab`, container `secfs-app`, volume `secfs-data` chưa được workload khác sử dụng.
-- Cổng host `18106` còn trống. Nếu đã có service dùng cổng này, đổi **host port** trái mapping.
-- Không dùng dữ liệu nghiệp vụ thật hoặc secrets thật trong lab.
+**Lab security:** no authentication, TLS, or rate limiting. Publish only on Docker host loopback; never expose this sample service to public networks.
 
-## 14. Tạo `app.py`: mã nguồn và vị trí ghi dữ liệu
+### Prerequisites
 
-Tạo thư mục:
+- Docker Engine in Linux containers mode, able to pull `python:3.12-alpine`.
+- Permissions to run Docker CLI, build, create volumes, and inspect.
+- Fresh directory `secfs-lab/` free of anyone else's data.
+- Image name `secfs-app:lab`, container `secfs-app`, volume `secfs-data` unused by other workloads.
+- Host port `18106` free. If in use, change the left-hand **host port** mapping.
+- Never put real business data or real secrets in the lab.
+
+## 14. Creating `app.py`: Source Code and Write Locations
+
+Create directory:
 
 ```text
 secfs-lab/
@@ -527,7 +527,7 @@ secfs-lab/
 └── .dockerignore
 ```
 
-Nội dung `app.py`:
+Contents of `app.py`:
 
 ```python
 import os
@@ -550,7 +550,7 @@ def get_count():
 
 
 def save_count(value):
-    # File tạm cùng filesystem với file đích để os.replace hoạt động.
+    # Temp file on same filesystem as target file so os.replace succeeds.
     fd, path = tempfile.mkstemp(prefix=".count-", dir=DATA_DIR)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
@@ -619,20 +619,20 @@ if __name__ == "__main__":
     server.serve_forever()
 ```
 
-### Đặc điểm thiết kế
+### Design Characteristics
 
-- `startup_check()` kiểm tra `/data` writable khi app bắt đầu; nếu mount sai quyền, app **fail rõ ràng** thay vì âm thầm ghi ở một path khác.
-- `tempfile.mkstemp(dir=DATA_DIR)` tạo file tạm trong **cùng volume** với `count.txt` để `os.replace` không bị lỗi đổi tên xuyên filesystem.
-- `LOCK` tránh lost updates giữa các threads **trong một process**, không bảo đảm an toàn khi có nhiều container/replicas cùng sửa file.
-- `fsync` file giúp giảm một số rủi ro ghi dở; không thay filesystem durability policy, database transactions hoặc backup.
-- `/healthz` ở đây là phép kiểm liveness đơn giản, **không liên tục xác minh storage vẫn ghi được** sau startup.
-- Log app ra stdout/stderr để không cần writable `/var/log`.
+- `startup_check()` verifies `/data` is writable at startup; if mount permissions are wrong, the app **fails explicitly** instead of silently writing elsewhere.
+- `tempfile.mkstemp(dir=DATA_DIR)` creates the temp file on the **same volume** as `count.txt` so `os.replace` avoids cross-filesystem rename errors.
+- `LOCK` prevents lost updates across threads **within one process**, not safe for multiple containers/replicas editing the same file concurrently.
+- `fsync` reduces certain partial-write risks; it does not replace filesystem durability guarantees, database transactions, or backups.
+- `/healthz` here is a basic liveness check, **not continuously verifying storage remains writable** after startup.
+- App logs go to stdout/stderr so `/var/log` does not need to be writable.
 
-Nếu app phải chạy đa replica hoặc lưu dữ liệu có giá trị nghiệp vụ, dùng database/storage hỗ trợ concurrency và transactions phù hợp.
+If the app must scale across replicas or store business-critical data, use a database/storage engine supporting concurrency and transactions.
 
-## 15. Dockerfile: đóng gói app mà không yêu cầu root lúc chạy
+## 15. Dockerfile: Packaging the App Without Requiring Root at Runtime
 
-Nội dung `Dockerfile`:
+Contents of `Dockerfile`:
 
 ```dockerfile
 FROM python:3.12-alpine
@@ -657,9 +657,9 @@ EXPOSE 8080
 CMD ["python", "-u", "/app/app.py"]
 ```
 
-Bước tạo group/user và `chown` thực hiện ở **build time**. Process HTTP chạy với UID/GID 10001; không cần quyền bind một port đặc biệt vì listener là 8080.
+Group/user creation and `chown` happen at **build time**. The HTTP process runs as UID/GID 10001 and requires no special port-binding rights because it listens on 8080.
 
-Thêm `.dockerignore`:
+Add `.dockerignore`:
 
 ```dockerignore
 .git
@@ -674,45 +674,45 @@ __pycache__
 data/
 ```
 
-**Lưu ý:** `COPY --chown` đặt ownership của file trong image nhưng không đổi ownership của một named volume **đã tồn tại** được mount lên `/data`. Với volume cũ, cần đánh giá UID/GID, backup và migration quyền riêng.
+**Note:** `COPY --chown` sets ownership of files in the image, not ownership of an **existing** named volume mounted at `/data`. Existing volumes require separate UID/GID evaluation, backups, and permission migration.
 
-### Build image
+### Build the Image
 
-Từ thư mục `secfs-lab/`:
+From `secfs-lab/`:
 
 ```bash
 docker build --pull -t secfs-app:lab .
 ```
 
-Kiểm tra cấu hình user:
+Inspect user config:
 
 ```bash
 docker image inspect secfs-app:lab --format \
   'user={{.Config.User}} cmd={{json .Config.Cmd}}'
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 user=10001:10001 cmd=["python","-u","/app/app.py"]
 ```
 
-`--pull` yêu cầu builder cân nhắc kéo base image từ tag, không phải chính sách pin digest/provenance hoàn chỉnh. Khi đưa vào production, cần review image, scan, SBOM và quản lý dependency/base theo chuẩn dự án.
+`--pull` instructs the builder to check for an updated base image for the tag—not a full digest-pinning/provenance policy. Production pipelines also require image review, scanning, SBOMs, and controlled base/dependency governance.
 
-## 16. Chuẩn bị named volume với quyền chính xác
+## 16. Preparing the Named Volume with Exact Permissions
 
-Để bài lab **không phụ thuộc** vào việc một Docker Engine có copy-up ownership của volume mới đúng ý định hay không, ta tạo volume **riêng** và cấp quyền cho UID/GID 10001 ở một bước init ngắn có chủ đích.
+So this lab **does not depend** on whether a Docker Engine copies ownership into a new volume as intended, we create a **dedicated** volume and grant permissions for UID/GID 10001 in an intentional short init step.
 
-### 16.1. Tạo volume
+### 16.1. Create the Volume
 
 ```bash
 docker volume create secfs-data
 docker volume inspect secfs-data
 ```
 
-Lệnh tạo volume không tự gắn nó với container ứng dụng. Đảm bảo tên `secfs-data` không bị một workload khác dùng.
+Creating the volume does not attach it to any app container. Ensure `secfs-data` is not already in use by another workload.
 
-### 16.2. Chuẩn bị owner trong một container init chỉ thuộc lab
+### 16.2. Provision Ownership in a Lab-Only Init Container
 
 ```bash
 docker run --rm \
@@ -722,16 +722,16 @@ docker run --rm \
   sh -c 'chown 10001:10001 /data && chmod 0750 /data'
 ```
 
-Lệnh này:
+This command:
 
-- Dùng root **tạm thời trong container init** để sửa owner/mode của **mount root `/data`**.
-- Không cần `--privileged` hay Docker socket mount.
-- Không chạy process ứng dụng dài hạn bằng root.
-- Chỉ áp dụng **trên volume lab mới và không có dữ liệu quan trọng**.
+- Uses root **temporarily in an init container** to set owner/mode of the **mount root `/data`**.
+- Needs neither `--privileged` nor a Docker socket mount.
+- Does not run a long-lived application process as root.
+- Applies **strictly to a fresh lab volume holding no important data**.
 
-Ở môi trường rootless, user namespace, external volume driver hoặc filesystem đặc biệt, `chown` có thể không được hỗ trợ theo cách dự kiến. Hãy điều tra và dùng cơ chế provisioning của storage backend; **không làm `chown -R` dữ liệu production** khi chưa có backup và kế hoạch.
+In rootless, user namespace, external volume driver, or special filesystem setups, `chown` may behave differently. Check your storage backend's provisioning mechanism; **never run `chown -R` on production data** without backups and a plan.
 
-### 16.3. Kiểm tra quyền đã chuẩn bị
+### 16.3. Verify Prepared Permissions
 
 ```bash
 docker run --rm \
@@ -741,9 +741,9 @@ docker run --rm \
   sh -c 'id; ls -ldn /data; touch /data/write-test; rm /data/write-test'
 ```
 
-Nếu thành công, UID 10001 có quyền tạo/xóa file trong volume. Điều này là **preflight storage**, không chứng minh image API đã chạy được.
+If this succeeds, UID 10001 can create/delete files inside the volume. This is **storage preflight**, not proof the API image itself starts cleanly.
 
-## 17. Chạy API với cả hai biện pháp hardening
+## 17. Running the API with Both Hardening Measures
 
 ```bash
 docker run -d \
@@ -760,48 +760,48 @@ docker run -d \
   secfs-app:lab
 ```
 
-Bảng giải thích:
+Option reference:
 
-| Cờ | Tác dụng trong lab |
+| Flag | Role in Lab |
 | --- | --- |
 | `--user 10001:10001` | Non-root process |
-| `--security-opt no-new-privileges:true` | Ngăn nhận đặc quyền mới qua exec |
-| `--cap-drop=ALL` | Gỡ các Linux capabilities được cấp có thể không cần |
-| `--read-only` | Root filesystem không writable |
-| `--tmpfs /tmp...` | Tạo riêng một vùng tạm writable có quota |
-| `--mount type=volume...` | Cho phép ghi state tại `/data` |
-| `--memory=128m` | Đặt giới hạn bộ nhớ trong môi trường hỗ trợ cgroups |
-| `--pids-limit=64` | Giới hạn số tasks/PIDs của container theo runtime hỗ trợ |
-| `-p 127.0.0.1:18106:8080` | Chỉ publish trên loopback Docker host ở lab |
+| `--security-opt no-new-privileges:true` | Prevents gaining new privileges via exec |
+| `--cap-drop=ALL` | Drops unneeded Linux capabilities |
+| `--read-only` | Non-writable root filesystem |
+| `--tmpfs /tmp...` | Dedicated quota-bounded writable scratch area |
+| `--mount type=volume...` | Allows state writes at `/data` |
+| `--memory=128m` | Sets memory limit where cgroups are supported |
+| `--pids-limit=64` | Limits container tasks/PIDs per runtime support |
+| `-p 127.0.0.1:18106:8080` | Publishes solely on Docker host loopback in lab |
 
-**Không có cờ nào tự bật TLS/authentication** cho API. Tài khoản non-root và rootfs readonly không ngăn request HTTP không xác thực nếu endpoint được publish và network policy cho phép. Đây là lý do lab chỉ mở ở loopback host.
+**None of these flags enable TLS/authentication** for the API. Non-root accounts and read-only rootfs do not stop unauthenticated HTTP requests if the endpoint is exposed and network policy allows. That is why the lab binds only host loopback.
 
-### Kiểm tra khởi động
+### Verify Startup
 
 ```bash
 docker ps -a --filter name=secfs-app
 docker logs secfs-app
 ```
 
-Kết quả thành công thường có:
+Expected success logs:
 
 ```text
 uid=10001 gid=10001 data=/data
 listening on :8080
 ```
 
-Nếu container thoát vì `Permission denied`, kiểm tra storage preflight, volume name, UID/GID và mounts. **Không bỏ `--read-only`/`--security-opt` ngay** mà chưa xác định syscall/path gây lỗi.
+If the container exits with `Permission denied`, check storage preflight, volume name, UID/GID, and mounts. **Do not strip `--read-only`/`--security-opt` immediately** without identifying the failing syscall/path.
 
-## 18. Kiểm chứng hardening theo cả cấu hình và trạng thái thực
+## 18. Verifying Hardening via Both Configuration and Live State
 
-### 18.1. Docker inspect
+### 18.1. Docker Inspect
 
 ```bash
 docker container inspect secfs-app --format \
   'user={{.Config.User}} readOnly={{.HostConfig.ReadonlyRootfs}} securityOpt={{json .HostConfig.SecurityOpt}} capDrop={{json .HostConfig.CapDrop}}'
 ```
 
-Dự kiến thấy:
+Expected:
 
 ```text
 user=10001:10001
@@ -810,61 +810,61 @@ securityOpt=...no-new-privileges...
 capDrop=...ALL...
 ```
 
-Đây là dữ liệu **cấu hình runtime Engine lưu**, hữu ích cho audit và CI. Phải đối chiếu thực tế process/mount khi cần đảm bảo hiệu lực.
+This shows the **runtime configuration stored by the Engine**, useful for audits and CI. Always correlate with live process/mount state to ensure enforcement.
 
-### 18.2. Process UID và NoNewPrivs
+### 18.2. Process UID and NoNewPrivs
 
 ```bash
 docker exec secfs-app id
 docker exec secfs-app sh -c 'grep "^NoNewPrivs:" /proc/1/status'
 ```
 
-Kỳ vọng UID/GID của process exec theo cấu hình và:
+Expected exec process UID/GID per config and:
 
 ```text
 NoNewPrivs:	1
 ```
 
-Việc đọc PID 1 giúp quan sát tiến trình app chính đang chạy, không chỉ một lệnh tạm. Một số image minimal không có shell/grep; dùng các nguồn quan sát khác khi cần.
+Reading PID 1 inspects the main running app process, not just an ephemeral command. Minimal images may lack shell/grep; use alternative observability sources when needed.
 
-### 18.3. Kiểm tra mounts
+### 18.3. Check Mounts
 
 ```bash
 docker container inspect secfs-app --format \
   '{{json .Mounts}}'
 ```
 
-Cần xác minh:
+Verify:
 
-- `/data` là `Type=volume`, `RW=true`.
-- Rootfs readonly được báo trong `HostConfig`.
-- `/tmp` là tmpfs được cấu hình theo runtime.
-- Không có Docker socket mount hoặc bind mount thư mục host nhạy cảm.
-- Host port chỉ publish theo phạm vi đã định.
+- `/data` is `Type=volume`, `RW=true`.
+- Read-only rootfs is reported in `HostConfig`.
+- `/tmp` is configured as a runtime tmpfs.
+- No Docker socket mount or sensitive host directory bind mount exists.
+- Host port publishes only within the intended scope.
 
-Trên một số Engine, tmpfs xuất hiện trong `HostConfig.Tmpfs` hoặc mount info thay vì có hình dạng giống named volume trong `.Mounts`. Không suy luận `tmpfs` đã biến mất chỉ vì đọc một trường inspect không liệt kê nó.
+On some Engines, tmpfs appears in `HostConfig.Tmpfs` or mount info rather than looking identical to a named volume in `.Mounts`. Do not assume `tmpfs` disappeared simply because one inspect field omits it.
 
-## 19. Kiểm thử hành vi: được ghi đúng chỗ, không được ghi sai chỗ
+## 19. Behavioral Testing: Allowed Where Intended, Denied Elsewhere
 
-### 19.1. Kiểm tra endpoint và trạng thái ban đầu
+### 19.1. Check Endpoints and Initial State
 
-Từ **Docker host** hoặc Docker Desktop có forwarding tương ứng:
+From the **Docker host** (or Docker Desktop with corresponding forwarding):
 
 ```bash
 curl --fail --show-error http://127.0.0.1:18106/healthz
 curl --fail --show-error http://127.0.0.1:18106/counter
 ```
 
-Với volume mới, API trả:
+With a fresh volume, the API returns:
 
 ```text
 ok
 0
 ```
 
-Nếu Docker CLI đang trỏ tới daemon từ xa, `127.0.0.1` của laptop không tự là `127.0.0.1` của Docker host. Hãy kiểm tra từ đúng host hoặc dùng đường truy cập bảo mật được phê duyệt.
+If the Docker CLI targets a remote daemon, `127.0.0.1` on your laptop is not `127.0.0.1` on the Docker host. Test from the proper host or via an approved secure tunnel.
 
-### 19.2. Kiểm tra state được ghi vào volume
+### 19.2. Verify State Persists to the Volume
 
 ```bash
 curl --fail --show-error -X POST \
@@ -877,20 +877,20 @@ curl --fail --show-error \
   http://127.0.0.1:18106/counter
 ```
 
-Trong trường hợp không có cập nhật khác, giá trị lần lượt tăng tới 1 và 2. Ứng dụng ghi `/data/count.txt`, **không** ghi vào image hoặc writable rootfs.
+Assuming no other updates, the counter increments to 1 and 2. The app writes `/data/count.txt`, **not** into the image or writable rootfs.
 
-### 19.3. Positive test cho `/tmp`
+### 19.3. Positive Test for `/tmp`
 
 ```bash
 docker exec secfs-app sh -c \
   'touch /tmp/allowed && test -f /tmp/allowed && echo "PASS tmpfs write"'
 ```
 
-Khi tmpfs đã mount đúng, lệnh thành công với UID non-root. Điều này không mâu thuẫn với `--read-only` vì `/tmp` là **mount riêng**.
+With tmpfs properly mounted, this succeeds as the non-root UID. This does not conflict with `--read-only` because `/tmp` is a **separate mount**.
 
-### 19.4. Negative test ở root filesystem
+### 19.4. Negative Test on the Root Filesystem
 
-Trong Dockerfile, file app nằm trong `/app` với ownership của UID 10001. Khi runtime rootfs readonly, thử tạo file khác trong `/app`:
+In the Dockerfile, app files live in `/app` owned by UID 10001. Under a read-only runtime rootfs, try creating another file in `/app`:
 
 ```bash
 docker exec secfs-app sh -c \
@@ -902,37 +902,37 @@ docker exec secfs-app sh -c \
    fi'
 ```
 
-Kết quả mong muốn:
+Expected output:
 
 ```text
 PASS: rootfs write denied
 ```
 
-Đây là phép thử có giá trị hơn thử ở `/etc` vì `/app` trong Dockerfile đã được tạo và cấp ownership cho user 10001; khi mount rootfs **không readonly** thì UID đó có thể có quyền ghi. Phải vẫn kiểm tra `readOnly=true` trong `docker inspect`, bởi lỗi ghi có thể còn do LSM, mount settings hoặc filesystem error khác.
+This is a stronger test than checking `/etc` because `/app` was explicitly created and owned by user 10001 in the Dockerfile; on a **non-readonly** rootfs that UID would be able to write. Still verify `readOnly=true` in `docker inspect`, since write failures can also stem from LSMs, mount settings, or filesystem errors.
 
-### 19.5. Tách lỗi permissions khỏi lỗi readonly
+### 19.5. Separating Permission Errors from Read-Only Errors
 
-| Kết quả | Diễn giải nên kiểm tra |
+| Result | Interpretation to Verify |
 | --- | --- |
-| `/app` ghi thất bại, `ReadonlyRootfs=true` | Phù hợp mong đợi rootfs readonly |
-| `/data` ghi thành công, rootfs readonly | Mount writable đã được cấp đúng |
-| `/data` ghi thất bại với `Permission denied` | UID/GID, owner, ACL, SELinux, mount mode |
-| `/tmp` ghi thất bại với `Read-only file system` | Thiếu tmpfs/writable mount hoặc mount sai |
-| `/app` ghi thành công khi `ReadonlyRootfs=true` | Có thể `/app` bị một writable mount khác che; cần inspect |
-| `NoNewPrivs: 0` khi Engine báo đã bật | Cần điều tra đúng PID, runtime/platform/cấu hình |
+| `/app` write fails, `ReadonlyRootfs=true` | Matches expected read-only rootfs |
+| `/data` write succeeds, rootfs read-only | Writable mount provisioned correctly |
+| `/data` write fails with `Permission denied` | UID/GID, owner, ACL, SELinux, mount mode |
+| `/tmp` write fails with `Read-only file system` | Missing tmpfs/writable mount or wrong mount |
+| `/app` write succeeds when `ReadonlyRootfs=true` | Another writable mount may be shadowing `/app`; inspect |
+| `NoNewPrivs: 0` when Engine says enabled | Investigate exact PID, runtime/platform/config |
 
-**Đọc lỗi cụ thể và mount thật** trước khi thay chính sách bảo mật.
+**Read the exact error and live mounts** before changing security policy.
 
-## 20. Kiểm thử dữ liệu vẫn tồn tại sau khi container được thay
+## 20. Testing Data Survival After Container Replacement
 
-Lưu giá trị `/counter`, sau đó dừng và xóa **đúng container lab**:
+Note the `/counter` value, then stop and remove **only the lab container**:
 
 ```bash
 docker stop secfs-app
 docker rm secfs-app
 ```
 
-Tạo **container mới** từ image cũ, dùng lại **volume `secfs-data`**:
+Create a **new container** from the existing image, reusing **volume `secfs-data`**:
 
 ```bash
 docker run -d \
@@ -949,24 +949,24 @@ docker run -d \
   secfs-app:lab
 ```
 
-Kiểm tra:
+Check:
 
 ```bash
 docker ps --filter name=secfs-app
 curl --fail --show-error http://127.0.0.1:18106/counter
 ```
 
-Giá trị **phải được giữ nguyên** so với trước khi xóa container nếu named volume thực sự được dùng lại và không có lỗi dữ liệu.
+The value **must persist** from before container removal if the named volume was properly reattached without data errors.
 
-### Vì sao phép thử quan trọng?
+### Why Does This Test Matter?
 
-Readonly rootfs làm write paths minh bạch hơn, nhưng **không tự làm dữ liệu persistent**. Named volume/external storage chịu trách nhiệm vòng đời lưu trữ. Nếu vô tình đổi tên volume, Docker context hoặc Compose project, ứng dụng có thể tạo một volume rỗng khác và tưởng dữ liệu đã mất.
+A read-only rootfs clarifies write paths, **but does not make data persistent on its own**. Named volumes/external storage own storage persistence. Accidentally changing volume names, Docker context, or Compose project name can cause the app to mount a fresh empty volume and make data appear lost.
 
-Không xóa volume mới/cũ ngay khi thấy counter quay về 0; trước tiên inspect volume names, mounts và backup.
+Never delete new/old volumes immediately upon seeing a counter reset to 0; inspect volume names, mounts, and backups first.
 
-## 21. Docker Compose: chính sách hardening nhất quán
+## 21. Docker Compose: Consistent Hardening Policy
 
-Dùng lại `Dockerfile`, `app.py`, `.dockerignore` ở thư mục lab. Tạo `compose.yaml`:
+Reuse `Dockerfile`, `app.py`, and `.dockerignore` in the lab folder. Create `compose.yaml`:
 
 ```yaml
 name: secfs-compose-lab
@@ -1011,22 +1011,22 @@ volumes:
   app-data:
 ```
 
-### Những điều Compose làm
+### What Compose Applies
 
-- `read_only: true` yêu cầu readonly rootfs.
-- `security_opt` yêu cầu no-new-privileges.
-- `user` xác định non-root process.
-- `cap_drop` giảm Linux capabilities.
-- `tmpfs` cấp writable `/tmp` có giới hạn.
-- `volumes` gắn named volume vào `/data`.
-- `ports` chỉ công bố loopback host cho lab.
-- `healthcheck` kiểm tra HTTP loopback **bên trong container**.
+- `read_only: true` requests a read-only rootfs.
+- `security_opt` requests `no-new-privileges`.
+- `user` sets the non-root process identity.
+- `cap_drop` strips Linux capabilities.
+- `tmpfs` provisions bounded writable `/tmp`.
+- `volumes` attaches the named volume at `/data`.
+- `ports` binds only host loopback for the lab.
+- `healthcheck` probes HTTP loopback **inside the container**.
 
-### Một lưu ý thực tế về quyền named volume mới
+### Practical Note on New Named Volume Permissions
 
-Compose sẽ tạo volume riêng theo project, thường có tên dạng `secfs-compose-lab_app-data`. **Không mặc định** đó là volume `secfs-data` ở bài Docker CLI. Tùy Engine và image directory metadata, volume mới có thể cần được cấp ownership trước khi app non-root ghi được.
+Compose creates a project-scoped volume, typically named `secfs-compose-lab_app-data`. **Do not assume** it is the `secfs-data` volume from the Docker CLI section. Depending on Engine and image directory metadata, the new volume may need ownership provisioned before the non-root app can write.
 
-Để tránh làm thử nghiệm phụ thuộc vào copy-up/permissions, trong **project lab mới** có thể tạo và chuẩn bị volume trước:
+To keep the exercise independent of copy-up/permission quirks, in a **new lab project** you can create and initialize the volume first:
 
 ```bash
 docker compose config
@@ -1041,9 +1041,9 @@ docker run --rm \
   sh -c 'chown 10001:10001 /data && chmod 0750 /data'
 ```
 
-Đây là **bước khởi tạo được kiểm soát dành riêng lab**, không phải lời khuyên chạy root để sửa volumes production. Với Compose project name override, tên volume thực có thể khác; nên kiểm tra model đã resolve và tên volume thay vì copy nguyên trong mọi môi trường. Một giải pháp khác là khai báo explicit volume `name` để có tham chiếu ổn định, nhưng phải tránh trùng tài nguyên của project khác.
+This is a **lab-specific controlled initialization step**, not advice to run root to modify production volumes. With Compose project name overrides, the actual volume name can differ; check the resolved model and volume name rather than copying blindly across environments. Alternatively, declare an explicit `name` on the volume for a stable reference, ensuring no collision with another project's resources.
 
-### Triển khai thử
+### Test Deployment
 
 ```bash
 docker compose config
@@ -1052,7 +1052,7 @@ docker compose ps
 docker compose logs --tail=50 app
 ```
 
-Kiểm tra:
+Verify:
 
 ```bash
 curl --fail http://127.0.0.1:18107/healthz
@@ -1060,40 +1060,40 @@ curl --fail -X POST http://127.0.0.1:18107/increment
 curl --fail http://127.0.0.1:18107/counter
 ```
 
-Đối chiếu container thực:
+Cross-check the live container:
 
 ```bash
 docker compose ps -q app
 ```
 
-Thay `CONTAINER_ID` bằng ID trả về:
+Replace `CONTAINER_ID` with the returned ID:
 
 ```bash
 docker container inspect CONTAINER_ID --format \
   'user={{.Config.User}} readOnly={{.HostConfig.ReadonlyRootfs}} sec={{json .HostConfig.SecurityOpt}}'
 ```
 
-Với nhiều nền tảng, `docker compose config` chỉ xác nhận **cấu hình mong muốn**; cần `inspect`, `/proc` và positive/negative tests để chứng minh runtime đã áp dụng.
+Across platforms, `docker compose config` confirms only **desired configuration**; `inspect`, `/proc`, and positive/negative tests are needed to prove runtime enforcement.
 
-### Dọn Compose lab
+### Clean Up the Compose Lab
 
 ```bash
 docker compose down
 ```
 
-Lệnh `down` thông thường giữ named volumes nếu không thêm `-v`. **Không dùng `down -v`** ở project có dữ liệu cần giữ, vì nó có thể xóa dữ liệu.
+Normal `down` preserves named volumes unless `-v` is passed. **Never run `down -v`** on projects holding data you need to keep, as it can destroy data.
 
-## 22. Phản ví dụ: lỗi startup khi bật rootfs readonly
+## 22. Counterexample: Startup Failures When Enabling Read-Only Rootfs
 
-Giả sử một ứng dụng Java cần tạo file tạm trong `/tmp`, một web server cần PID ở `/run`, hoặc một framework muốn ghi cache vào `~/.cache`.
+Suppose a Java app needs temp files in `/tmp`, a web server needs a PID file in `/run`, or a framework writes caches into `~/.cache`.
 
-Khi chỉ bật:
+Enabling only:
 
 ```bash
 docker run --read-only IMAGE
 ```
 
-ứng dụng có thể báo:
+may produce errors:
 
 ```text
 Read-only file system
@@ -1102,18 +1102,18 @@ Failed to create temporary file
 Cannot write PID file
 ```
 
-### Cách xử lý có chủ đích
+### Purposeful Remediation
 
-1. Đọc log, xác định **đúng path ứng dụng muốn ghi**.
-2. Phân loại dữ liệu: persistent state, temporary, cache, socket, log hay file cấu hình.
-3. Với dữ liệu tạm, tạo tmpfs hoặc cấu hình `TMPDIR`/cache directory thích hợp.
-4. Với dữ liệu bền, mount volume có backup.
-5. Với code/config, chuyển thao tác ghi về **build time** hoặc init step hợp lệ.
-6. Với log file, cân nhắc stdout/stderr thay vì một file writable trong `/var/log`.
-7. Kiểm tra UID/GID, owner/mode, các thư mục cha và LSM.
-8. Kiểm thử lại với rootfs readonly, không bỏ bảo vệ chỉ vì một path chưa được khai báo.
+1. Read logs and identify the **exact path the app wants to write**.
+2. Classify the data: persistent state, temporary, cache, socket, log, or config file.
+3. For temporary data, mount tmpfs or set `TMPDIR`/cache directory appropriately.
+4. For persistent data, mount a backed-up volume.
+5. For code/configs, move writes to **build time** or an authorized init step.
+6. For log files, prefer stdout/stderr over a writable file in `/var/log`.
+7. Check UID/GID, owner/mode, parent directories, and LSMs.
+8. Re-test with a read-only rootfs instead of removing protections simply because one path was undeclared.
 
-### Ví dụ một service cần writable `/run`
+### Example Service Needing Writable `/run`
 
 ```yaml
 services:
@@ -1124,13 +1124,13 @@ services:
       - /run:rw,nosuid,nodev,noexec,size=8m,mode=1777
 ```
 
-Đây là **mẫu minh họa**; `example/app:1.0` không phải artifact được xác minh. Với production, nếu chỉ một UID nên ghi vào `/run`, thiết kế owner/mode hạn chế hơn `1777` bằng mount options hoặc init layout thích hợp.
+This is an **illustrative template**; `example/app:1.0` is not a verified artifact. In production, if only one UID should write to `/run`, design tighter owner/mode settings than `1777` using appropriate mount options or init layouts.
 
-**Không chown/chmod tràn lan trong entrypoint root** để xử lý mọi đường dẫn. Nó vừa đi ngược mục tiêu non-root vừa có thể tác động tới dữ liệu ở mount host/volume.
+**Never `chown`/`chmod` indiscriminately inside a root entrypoint** to cover every path. That defeats non-root goals and risks altering host/volume data.
 
-## 23. Phản ví dụ: bật NNP nhưng app vẫn có thể sửa state
+## 23. Counterexample: NNP Enabled Yet App Still Modifies State
 
-Một quy trình kiểm tra nhầm lẫn có thể là:
+A mistaken check might look like:
 
 ```bash
 docker run \
@@ -1139,7 +1139,7 @@ docker run \
   IMAGE
 ```
 
-Nếu UID process đã có quyền ghi `/data`, nó vẫn có thể:
+If the process UID already holds write permissions on `/data`, it can still:
 
 ```text
 create /data/new.txt
@@ -1147,64 +1147,64 @@ modify /data/existing.txt
 delete /data/records.txt
 ```
 
-theo filesystem permissions. **Không có mâu thuẫn** với `no_new_privs`: nó đang sử dụng quyền hiện có, không nhận đặc quyền mới qua exec.
+under standard filesystem permissions. **There is no contradiction** with `no_new_privs`: it is exercising existing rights, not acquiring new privileges via exec.
 
-Tương tự, thêm `--read-only` không biến `/data` thành readonly nếu mount được cấp writable. Để hạn chế tác động:
+Similarly, adding `--read-only` does not make `/data` read-only if the mount itself is writable. To limit impact:
 
-- Service đọc dữ liệu: gắn volume/bind mount `readonly` nếu không cần ghi.
-- Service phải ghi: dùng UID/GID và ACL hẹp nhất, không dùng cùng secret/volume cho mọi service.
-- Database: xác thực và authorization ở DB, transaction logs, backup.
-- HTTP API: authn/authz, validation, rate limiting.
-- Host: kiểm soát Docker socket và quyền quản trị daemon.
+- Reader services: mount volumes/bind mounts `readonly` if writes are unneeded.
+- Writer services: use the narrowest UID/GID and ACLs; avoid sharing one secret/volume across all services.
+- Databases: enforce DB authentication/authorization, transaction logs, and backups.
+- HTTP APIs: enforce authn/authz, validation, and rate limiting.
+- Host: control the Docker socket and daemon administration rights.
 
-**Cấu hình filesystem readonly là một giới hạn về nơi ghi**, không thay thế quyền truy cập nghiệp vụ.
+**A read-only root filesystem bounds where writes can happen**, not business-level access rights.
 
-## 24. Các đường bypass và giới hạn cần đưa vào threat model
+## 24. Bypass Paths and Limits to Include in Your Threat Model
 
-| Tình huống | Hai cơ chế có bảo vệ đầy đủ? | Kiểm soát bổ sung |
+| Scenario | Do Both Controls Fully Protect? | Additional Controls |
 | --- | --- | --- |
-| Tiến trình cố chạy setuid helper để nhận quyền mới | NNP giúp giảm đường tăng quyền qua exec | Non-root, cap drop, seccomp, LSM |
-| Tiến trình cố sửa `/usr/bin` trong readonly rootfs | Rootfs readonly ngăn ghi trong cấu hình bình thường | Không mount writable chồng lên `/usr/bin` |
-| App gửi secret đang đọc được ra Internet | **Không** | Secrets policy, egress controls, application hardening |
-| App sửa dữ liệu trong `/data` writable | **Không** | File ACL, authz, data integrity, backups |
-| Container được mount Docker socket có quyền cao | **Không đủ** | Không mount socket, giới hạn API access |
-| Container được chạy `--privileged` | Có nguy cơ mất nhiều ranh giới bảo vệ | Loại bỏ đặc quyền hoặc tách service được kiểm soát |
-| Kẻ tấn công khai thác kernel/runtime vulnerability | Không phải bảo vệ toàn diện | Patch kernel/Engine, LSM/seccomp, isolation |
-| Ứng dụng bị SSRF | Không tự chặn request | URL allowlist, DNS+IP validation, egress policy |
-| Ứng dụng OOM do file trong tmpfs | Không tự ngăn | Memory limit, tmpfs size, streaming, quotas |
-| Có malware chỉ chạy trong memory | Rootfs readonly không tự phát hiện | EDR/observability, giảm quyền, process controls |
-| Image có package độc hại trước khi deploy | Không làm sạch image | Scanning, SBOM, provenance, signature, admission |
-| Một root user đã có quyền trước khi NNP bật | NNP không tự hạ quyền | `USER` non-root và privilege minimization |
-| Container khác có volume writable chung | Rootfs readonly của app không ngăn container kia ghi | Least privilege và tách storage |
-| Operator có quyền điều khiển Docker Engine | Có thể thay cấu hình hoặc tạo container khác | Phân quyền host/daemon, audit, separation of duties |
+| Process tries running a setuid helper for new privileges | NNP reduces exec-based escalation paths | Non-root, cap drop, seccomp, LSM |
+| Process tries modifying `/usr/bin` on read-only rootfs | Read-only rootfs blocks writes in normal setups | Avoid mounting writable paths over `/usr/bin` |
+| App exfiltrates readable secrets to the Internet | **No** | Secrets policy, egress controls, app hardening |
+| App corrupts data in writable `/data` | **No** | File ACLs, authz, data integrity, backups |
+| Container has a privileged Docker socket mounted | **Insufficient** | Do not mount socket; restrict API access |
+| Container runs `--privileged` | Risks weakening multiple isolation boundaries | Remove privilege or isolate into controlled service |
+| Attacker exploits a kernel/runtime vulnerability | Not complete protection | Patch kernel/Engine, LSM/seccomp, isolation |
+| App suffers SSRF | Does not block requests | URL allowlists, DNS+IP validation, egress policy |
+| App OOMs due to files in tmpfs | Does not prevent | Memory limits, tmpfs size, streaming, quotas |
+| Memory-only malware executes | Read-only rootfs does not detect | EDR/observability, least privilege, process controls |
+| Image contains malicious packages before deploy | Does not sanitize images | Scanning, SBOM, provenance, signatures, admission |
+| Root user already held rights before NNP enabled | NNP does not drop rights | Non-root `USER` and privilege minimization |
+| Another container shares the writable volume | App's read-only rootfs does not stop the other container | Least privilege and storage separation |
+| Operator controls Docker Engine | Can change config or spawn another container | Host/daemon RBAC, auditing, separation of duties |
 
-Nếu một tổ chức đặt mục tiêu “không có bất kỳ khả năng ghi dữ liệu nào”, một ứng dụng có state và writable volume không thể đạt mục tiêu ấy chỉ bằng `--read-only`. Cần **thiết kế lại luồng dữ liệu hoặc quyền của service**, chứ không chỉ thay cờ Docker.
+If an organization aims for “zero capability to mutate data anywhere,” a stateful app with a writable volume cannot satisfy that solely via `--read-only`. You must **redesign data flows or service permissions**, not merely toggle Docker flags.
 
-## 25. Khác biệt môi trường Linux, Docker Desktop, rootless và Windows
+## 25. Differences Across Linux, Docker Desktop, Rootless, and Windows
 
 ### Docker Engine Linux
 
-`no_new_privs`, `/proc/<pid>/status`, setuid/capabilities và readonly root filesystem là khái niệm gắn với Linux kernel/container runtime. Kết quả phụ thuộc cgroups, namespaces, security modules, Docker Engine và OCI runtime đang sử dụng.
+`no_new_privs`, `/proc/<pid>/status`, setuid/capabilities, and read-only root filesystems are tied to the Linux kernel/container runtime. Results depend on cgroups, namespaces, security modules, Docker Engine, and the OCI runtime.
 
 ### Docker Desktop
 
-Trên macOS/Windows, Linux containers thường chạy trong Linux VM/WSL. Khi dùng Linux containers, hai kiểm soát vẫn được áp dụng trong **môi trường Linux của Docker Engine**, không có nghĩa host macOS/Windows có cùng procfs/capabilities.
+On macOS/Windows, Linux containers typically run inside a Linux VM/WSL. When using Linux containers, both controls apply inside **Docker Engine's Linux environment**, not implying macOS/Windows hosts share procfs/capabilities semantics.
 
-Bind mounts, volumes, host ports và UID/GID mapping có thể khác Linux native. Hãy kiểm thử **trên Engine được chọn**, không suy luận từ quyền file của laptop một cách trực tiếp.
+Bind mounts, volumes, host ports, and UID/GID mappings can differ from native Linux. Always test **on the target Engine**, never inferring directly from laptop file permissions.
 
-### Rootless Engine và user namespace remapping
+### Rootless Engine and User Namespace Remapping
 
-Chạy Docker rootless hoặc remap UIDs giúp giảm một số quyền host, nhưng **không thay `USER` non-root của application process**, cũng không bảo đảm ownership của bind mounts sẽ trùng UID trong container.
+Running rootless Docker or remapping UIDs reduces certain host rights, yet **does not replace a non-root `USER` on the app process**, nor guarantee bind mount ownership matches container UIDs.
 
-Một volume có owner trên host không khớp user namespace có thể tạo `Permission denied`. Điều tra mapping và backend storage trước khi sửa; không cấp `777` để lách quyền.
+A host-owned volume mismatched with the user namespace can raise `Permission denied`. Investigate mapping and storage backend before changing anything; never set `777` to bypass rights.
 
-### Windows containers
+### Windows Containers
 
-Cấu hình bảo mật của Windows containers có mô hình user, filesystem và runtime riêng. Không sao chép các lệnh Linux `grep /proc/1/status`, `--cap-drop=ALL`, `no-new-privileges` hoặc tmpfs và khẳng định chúng tương thích Windows containers. Với Windows, phải thiết kế và kiểm chứng trên runtime/API tương ứng.
+Windows container security uses distinct user, filesystem, and runtime models. Never copy Linux commands like `grep /proc/1/status`, `--cap-drop=ALL`, `no-new-privileges`, or tmpfs and assume Windows container compatibility. Design and test against Windows runtime APIs.
 
-## 26. Quan sát và phân loại khi ứng dụng thất bại sau hardening
+## 26. Observing and Triaging Failures After Hardening
 
-### Bắt đầu từ đúng container và Docker context
+### Start with the Right Container and Docker Context
 
 ```bash
 docker context show
@@ -1212,75 +1212,75 @@ docker version
 docker ps -a
 ```
 
-Sau đó đọc cấu hình runtime:
+Then inspect runtime configuration:
 
 ```bash
 docker container inspect CONTAINER_NAME --format \
   'user={{.Config.User}} readOnly={{.HostConfig.ReadonlyRootfs}} securityOpt={{json .HostConfig.SecurityOpt}}'
 ```
 
-Và logs:
+And logs:
 
 ```bash
 docker logs --timestamps --tail 200 CONTAINER_NAME
 ```
 
-Đọc **đường dẫn bị từ chối** và thời điểm lỗi. Những lỗi có vẻ giống nhau có thể thuộc các lớp khác nhau:
+Check the **denied path** and timing of the error. Similar-looking errors can originate from different layers:
 
-| Dấu hiệu | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `Read-only file system` khi ghi `/app/cache` | Rootfs readonly | Đổi cache path sang tmpfs/volume hoặc loại nhu cầu ghi |
-| `Permission denied` tại `/data` | Owner/mode/ACL/LSM không cho UID ghi | `id`, `ls -ldn`, inspect mounts, host ACL |
-| Không chạy được `sudo`/setuid helper | NNP hạn chế nhận quyền mới qua exec | Bỏ nhu cầu nâng quyền runtime hoặc dùng helper được kiểm soát |
-| Ghi được `/data` dù rootfs readonly | Volume/bind mount writable | Đây là hành vi bình thường, rà soát phạm vi ghi |
-| Ghi được `/app` dù `readOnly=true` | Có thể mount writable đang che `/app` | Inspect `.Mounts`, `HostConfig.Tmpfs` |
-| NoNewPrivs = 0 | Không áp dụng cờ cho process được đọc | Kiểm tra đúng container/PID, runtime config/platform |
-| File tạm hết chỗ | Tmpfs size, inode/memory pressure | Điều chỉnh quota dựa trên telemetry, cleanup |
-| OOM sau khi tăng tmpfs size | Tmpfs tiêu thụ RAM/cgroup | Memory limits, streaming và capacity |
-| `touch /etc` fail khi non-root nhưng rootfs writable | File permissions, không phải readonly | Kiểm tra `readOnly` và path test do UID sở hữu |
-| Healthcheck chuyển unhealthy | Tool probe thiếu hoặc không có writable temp | Đọc `.State.Health.Log`, cập nhật probe phù hợp |
-| Service restart liên tục | App chưa chuẩn bị writable dirs hoặc startup dependencies | Chẩn đoán log/exit, storage init và startup |
-| Build thành công nhưng runtime không ghi được | Build-time root khác runtime non-root | Dockerfile ownership và runtime mounts |
-| Container chạy bằng root ngoài dự kiến | Compose `user`, `docker run --user`, image defaults | `docker inspect`, `id`, CI policy |
-| Capability drop khiến thao tác đặc biệt lỗi | Ứng dụng đòi Linux capabilities | Tìm cách tránh hoặc cấp có kiểm soát |
-| Rootfs readonly không chặn sửa dữ liệu DB | DB là external service hoặc volume writable | DB roles, app authz, backup |
-| Policy chạy đúng ở dev nhưng không ở prod | Compose overrides, Engine/rootless/LSM khác | `docker compose config`, inspect target runtime |
-| Dùng Windows containers mà `/proc` không có | Không phải Linux runtime | Dùng kiểm soát/diagnostics phù hợp OS |
+| `Read-only file system` writing `/app/cache` | Read-only rootfs | Redirect cache to tmpfs/volume or remove write need |
+| `Permission denied` at `/data` | Owner/mode/ACL/LSM denies UID write | `id`, `ls -ldn`, inspect mounts, host ACL |
+| Cannot run `sudo`/setuid helper | NNP blocks exec privilege gain | Remove runtime escalation or extract controlled helper |
+| Writes to `/data` succeed despite read-only rootfs | Writable volume/bind mount | Normal behavior; review write scope |
+| Writes to `/app` succeed despite `readOnly=true` | A writable mount may shadow `/app` | Inspect `.Mounts`, `HostConfig.Tmpfs` |
+| `NoNewPrivs = 0` | Flag not applied to inspected process | Check right container/PID, runtime config/platform |
+| Temp directory out of space | Tmpfs size, inode/memory pressure | Tune quota via telemetry, clean up files |
+| OOM after increasing tmpfs size | Tmpfs consumes RAM/cgroup memory | Memory limits, streaming, capacity planning |
+| `touch /etc` fails as non-root on writable rootfs | File permissions, not read-only | Inspect `readOnly` and test a path owned by UID |
+| Healthcheck turns unhealthy | Missing probe tool or lacks writable temp | Read `.State.Health.Log`, update probe |
+| Service crash-loops | Missing writable dirs or startup dependencies | Check logs/exit code, storage init, startup |
+| Build succeeds yet runtime cannot write | Build-time root differs from runtime non-root | Dockerfile ownership and runtime mounts |
+| Container unexpectedly runs as root | Compose `user`, `docker run --user`, image defaults | `docker inspect`, `id`, CI policy |
+| Capability drop breaks a specific action | App requires a Linux capability | Avoid need or grant with review |
+| Read-only rootfs does not block DB edits | DB is an external service or writable volume | DB roles, app authz, backups |
+| Policy works in dev yet fails in prod | Compose overrides, different Engine/rootless/LSM | `docker compose config`, inspect target runtime |
+| Windows containers lack `/proc` | Not a Linux runtime | Use OS-appropriate controls/diagnostics |
 
-### Trình tự điều tra
+### Investigation Order
 
-1. Ghi Docker context, container ID, image ID/digest và Compose project.
-2. Kiểm tra `security_opt`, `read_only`, `user`, capabilities và mounts qua inspect.
-3. Đọc logs, xác định lệnh/syscall/path bị từ chối.
-4. Kiểm tra UID/GID thực và process `NoNewPrivs` ở môi trường Linux hỗ trợ.
-5. Xác định filesystem đích: image rootfs, bind mount, named volume hay tmpfs.
-6. Kiểm tra permissions, ACL/LSM, mount options và host/userns mapping.
-7. Đối chiếu write-path contract và nhu cầu ứng dụng.
-8. Sửa **đúng path/ownership hoặc cấu hình app**, tránh bỏ toàn bộ hardening.
-9. Chạy lại positive/negative tests, healthchecks và resource metrics trên runtime đích.
-10. Ghi nguyên nhân và ngoại lệ nếu một biện pháp không thể áp dụng.
+1. Record Docker context, container ID, image ID/digest, and Compose project.
+2. Check `security_opt`, `read_only`, `user`, capabilities, and mounts via inspect.
+3. Read logs to identify the denied command/syscall/path.
+4. Check real UID/GID and process `NoNewPrivs` on supported Linux setups.
+5. Identify target filesystem: image rootfs, bind mount, named volume, or tmpfs.
+6. Inspect permissions, ACLs/LSM, mount options, and host/userns mapping.
+7. Compare against the write-path contract and app requirements.
+8. Fix **the exact path/ownership or app config**, avoiding stripping all hardening.
+9. Re-run positive/negative tests, healthchecks, and resource checks on the target runtime.
+10. Document root cause and exceptions if a control cannot apply.
 
-## 27. Cách triển khai trong CI/CD và kiểm thử hồi quy
+## 27. CI/CD Integration and Regression Testing
 
-### Kiểm tra tĩnh
+### Static Checks
 
-- Dockerfile có `USER` non-root ở final stage.
-- Không có secret plaintext trong `ARG`, `ENV`, code hay image layers.
-- `COPY --chown` và directory owner/mode phù hợp.
-- Compose/CLI manifest có `read_only: true` và `no-new-privileges:true` đối với services áp dụng policy.
-- Không có `privileged: true`, Docker socket mount hoặc host root bind mount ngoài ngoại lệ được phê duyệt.
-- Named volumes và tmpfs chỉ ở đường dẫn cần viết.
-- Build pipeline ghi image digest/platform và kiểm tra base vulnerabilities/provenance.
-- Release không dùng một override dev làm mất hoặc thay bảo vệ production.
+- Dockerfile specifies a non-root `USER` in the final stage.
+- No plaintext secrets in `ARG`, `ENV`, code, or image layers.
+- Proper `COPY --chown` and directory owner/mode.
+- Compose/CLI manifests enforce `read_only: true` and `no-new-privileges:true` for covered services.
+- No `privileged: true`, Docker socket mounts, or host root bind mounts outside approved exceptions.
+- Named volumes and tmpfs placed only on required write paths.
+- Build pipeline records image digest/platform and checks base vulnerabilities/provenance.
+- Release lacks dev overrides that weaken production protections.
 
-### Kiểm tra runtime
+### Runtime Checks
 
 ```bash
 docker container inspect CONTAINER_NAME --format \
   'user={{.Config.User}} readonly={{.HostConfig.ReadonlyRootfs}} security={{json .HostConfig.SecurityOpt}}'
 ```
 
-Kết hợp kiểm tra bên trong Linux container:
+Pair with in-container verification on Linux:
 
 ```bash
 docker exec CONTAINER_NAME id
@@ -1288,101 +1288,101 @@ docker exec CONTAINER_NAME sh -c \
   'grep "^NoNewPrivs:" /proc/1/status'
 ```
 
-Chỉ dùng khi image có công cụ shell/grep; với distroless hãy kiểm tra qua monitor hoặc lab/instrumentation phù hợp.
+Use only when the image contains shell/grep; for distroless images, verify via monitors or dedicated lab/instrumentation.
 
-### Ba lớp kiểm thử cần có
+### Three Required Test Layers
 
-1. **Configuration test:** runtime fields đúng với policy.
-2. **Behavior test:** app chạy non-root, ghi được vào volume/tmpfs cần thiết và ghi vào rootfs bị từ chối.
-3. **Recovery test:** state cần bền vẫn tồn tại sau recreate; app chịu được lỗi disk-full, permission denied và OOM theo yêu cầu.
+1. **Configuration test:** runtime fields match policy.
+2. **Behavior test:** app runs non-root, writes to needed volumes/tmpfs, and is denied writes to rootfs.
+3. **Recovery test:** persistent state survives recreate; app handles disk-full, permission denied, and OOM cleanly.
 
-Ví dụ một bài kiểm thử hành vi không gây thay đổi nghiệp vụ:
+Example non-destructive behavior check:
 
 ```bash
 docker exec CONTAINER_NAME \
   sh -c 'test -w /data && test ! -w /app'
 ```
 
-**Cảnh báo quan trọng:** `test -w` phụ thuộc UID, quyền file và cách kiểm tra accessibility; **không thay thế phép thử ghi thực** hoặc inspect mount. Với readonly rootfs, `test -w` đôi khi có thể cho kết quả không đủ để chứng minh mount `ro` vì permission bits riêng có thể báo writable. CI nên có phép thử tạo file an toàn trong thư mục test và kiểm tra lỗi như lab.
+**Important warning:** `test -w` depends on UID, file permissions, and accessibility checks; **it does not replace a real write attempt** or inspecting mounts. On a read-only rootfs, `test -w` can sometimes be misleading if permission bits suggest writability. CI should run safe file-creation tests in a test path and verify failures as in the lab.
 
-### Không chạy negative tests lên path có dữ liệu thật
+### Never Run Negative Tests Against Real Data Paths
 
-Không xóa, ghi đè hoặc chmod file nhạy cảm để kiểm chứng hardening. Dùng thư mục/volume riêng, file marker được đặt tên rõ, và công cụ cleanup chỉ tác động những gì bài test đã tạo.
+Never delete, overwrite, or `chmod` sensitive files to verify hardening. Use dedicated test directories/volumes, clearly named marker files, and cleanup scripts scoped strictly to test artifacts.
 
-## 28. Checklist production
+## 28. Production Checklist
 
-| Câu hỏi | Bằng chứng/điều kiện |
+| Question | Evidence/Condition |
 | --- | --- |
-| Đã mô hình hóa threat và quyền runtime? | Danh sách data/mounts/capabilities/network |
-| App có chạy non-root? | Dockerfile, runtime `User`, `id` |
-| `no-new-privileges` đã bật? | `HostConfig.SecurityOpt`, Linux `NoNewPrivs: 1` |
-| Rootfs readonly được áp dụng? | `ReadonlyRootfs=true` và negative write test |
-| Các write paths đã được kiểm kê? | Data/temp/cache/PID/log/secret contract |
-| Named volume có owner/mode đúng? | UID/GID, storage provisioning và test |
-| Bind mounts có phạm vi hẹp? | Source paths, RW flags, host ACL/SELinux |
-| Tmpfs có quota? | Size, memory budget và cleanup |
-| Ứng dụng không cần ghi code? | `/app` readonly, runtime tests |
-| Config/secret mounts readonly khi có thể? | Mount options và access policy |
-| Secrets không nằm trong image hoặc logs? | Scan build/history/logging policy |
-| Capabilities tối thiểu? | `cap_drop`, ngoại lệ có review |
-| Không có privileged mode/socket mount? | Runtime manifest và security review |
-| Seccomp/LSM còn hiệu lực? | Engine/security profile inspection |
-| Network access theo least privilege? | Ingress/egress policy và negative tests |
-| Resource limits không gây false OOM? | Peak usage và capacity planning |
-| Healthcheck không yêu cầu ghi ngoài mount? | `.State.Health`, startup và latency |
-| Dữ liệu được giữ qua recreate? | Persistence test với volume name thực |
-| Data integrity khi crash? | Atomic file/WAL, backup/restore drills |
-| Host/Engine/kernel được cập nhật? | Patch cadence, vulnerability management |
-| CI có fail khi thiếu hai chính sách? | Policy gate cho Compose model + runtime |
-| Multi-platform đã được test? | Linux AMD64/ARM64, rootless/Desktop nếu hỗ trợ |
-| Có exception handling? | Threat assessment và chủ sở hữu ngoại lệ |
-| Có runbook khi startup lỗi? | Logs, `id`, inspect mounts, path/permissions |
-| Có kiểm tra sau rollout? | Image digest, security options, app health |
-| Có rollback an toàn? | Artifact immutable, volume migrations/backups |
+| Threat model and runtime privileges defined? | Inventory of data/mounts/capabilities/networking |
+| App runs non-root? | Dockerfile, runtime `User`, `id` |
+| `no-new-privileges` enabled? | `HostConfig.SecurityOpt`, Linux `NoNewPrivs: 1` |
+| Read-only rootfs enforced? | `ReadonlyRootfs=true` and negative write test |
+| All write paths inventoried? | Data/temp/cache/PID/log/secret contract |
+| Named volumes have right owner/mode? | UID/GID, storage provisioning, tests |
+| Bind mounts narrowly scoped? | Source paths, RW flags, host ACL/SELinux |
+| Tmpfs has quotas? | Size, memory budget, cleanup |
+| App needs no writes to code? | `/app` read-only, runtime tests |
+| Config/secret mounts read-only where possible? | Mount options and access policy |
+| Secrets absent from image and logs? | Build/history scans, logging policy |
+| Capabilities minimized? | `cap_drop`, reviewed exceptions |
+| No privileged mode or socket mounts? | Runtime manifest and security review |
+| Seccomp/LSM active? | Engine/security profile inspection |
+| Network access follows least privilege? | Ingress/egress policies and negative tests |
+| Resource limits avoid false OOMs? | Peak usage and capacity planning |
+| Healthcheck needs no external writes? | `.State.Health`, startup, latency |
+| Data survives container recreate? | Persistence test against real volume name |
+| Crash data integrity ensured? | Atomic file/WAL, backup/restore drills |
+| Host/Engine/kernel patched? | Patch cadence, vulnerability management |
+| CI fails if either policy is missing? | Policy gate on Compose model + runtime |
+| Multi-platform tested? | Linux AMD64/ARM64, rootless/Desktop if supported |
+| Exception handling documented? | Threat assessment and exception owner |
+| Startup-failure runbook ready? | Logs, `id`, mount inspection, paths/permissions |
+| Post-rollout checks automated? | Image digest, security options, app health |
+| Safe rollback available? | Immutable artifacts, volume migrations/backups |
 
-**Tiêu chí đạt:** app chạy với **user ít quyền**, trạng thái `NoNewPrivs: 1` được quan sát ở process thích hợp, rootfs readonly, những vùng ghi hợp lệ được khai báo rõ, dữ liệu bền được giữ sau recreate và các bài test âm tính không yêu cầu bỏ bảo vệ để đạt.
+**Acceptance criteria:** the app runs with **least-privilege user**, `NoNewPrivs: 1` is observed on the appropriate process, rootfs is read-only, legitimate write paths are explicitly declared, persistent data survives recreate, and negative tests pass without disabling protections.
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-Check Questions
 
-1. Vì sao `no-new-privileges` không tương đương `USER 10001`?
-2. Thuộc tính `no_new_privs` giới hạn điều gì khi một process gọi `execve()`?
-3. Khi đã bật, `no_new_privs` có bị chính process tắt lại được theo cơ chế Linux thông thường không?
-4. Một binary setuid-root có tự nâng effective UID cho non-root process khi NNP bật không?
-5. File capabilities chịu ảnh hưởng của `no_new_privs` như thế nào?
-6. Nếu process đã có CAP_SYS_ADMIN, NNP có tự xóa capability đó không?
-7. Vì sao no-new-privileges không thay authentication/authorization?
-8. Lệnh Docker CLI nào bật no-new-privileges?
-9. Trường `HostConfig.SecurityOpt` phản ánh điều gì? Nó có đủ chứng minh kernel đã áp dụng cho mọi process không?
-10. Làm cách nào đọc `NoNewPrivs` của PID 1 trong Linux container?
-11. Vì sao không lấy `NoNewPrivs` từ process debug rồi kết luận tất cả threads đều giống nhau?
-12. `--read-only` chặn ghi ở phạm vi nào?
-13. Vì sao app vẫn có thể ghi `/data` khi root filesystem readonly?
-14. Rootfs readonly khác mount `:ro` của một bind mount thế nào?
-15. Vì sao writable volume có thể làm mất hiệu lực kỳ vọng “mọi path đều không ghi được”?
-16. Vì sao một lỗi `Permission denied` tại `/etc` không tự chứng minh rootfs đang readonly?
-17. Những path nào nên để image readonly và path nào cần mount writable cho API?
-18. Tại sao `/tmp` cần tmpfs riêng trong nhiều ứng dụng chạy rootfs readonly?
-19. Các tùy chọn `nosuid`, `nodev`, `noexec`, `size`, `mode` trên tmpfs phục vụ điều gì?
-20. Tmpfs lớn có thể ảnh hưởng OOM/memory cgroup như thế nào?
-21. Vì sao file temp của thao tác `os.replace` nên ở cùng filesystem với file đích?
-22. `COPY --chown` có tự sửa quyền một volume đã tồn tại không?
-23. Tại sao cần dùng một bước init volume có kiểm soát trong lab?
-24. Một ứng dụng dùng rootfs readonly có nên ghi application logs vào `/var/log` trong image không?
-25. Vì sao `--cap-drop=ALL` và seccomp vẫn có giá trị khi đã bật NNP?
-26. Khi không cần root, ưu tiên dùng cổng 8080 thay vì phụ thuộc quyền bind cổng đặc biệt có lợi gì?
-27. Trong lab, vì sao tạo file `/app/should-not-write` phải thất bại?
-28. Vì sao phép thử ghi `/tmp` thành công không chứng minh rootfs writable?
-29. Vì sao counter vẫn còn sau khi xóa/tạo lại container dùng cùng named volume?
-30. `docker compose down -v` có thể gây hậu quả gì với dữ liệu?
-31. Nếu `docker inspect` báo rootfs readonly mà app vẫn sửa được `/app`, cần kiểm tra gì?
-32. Docker Desktop và rootless Docker có thể thay đổi việc ánh xạ UID/GID hoặc mount path ra sao?
-33. Tại sao không dùng các lệnh Linux `/proc` để kiểm thử Windows containers?
-34. Nếu một ứng dụng thật sự cần privileged helper, những phương án thiết kế nào tốt hơn bỏ NNP cho toàn service?
-35. Vì sao Docker socket mount là rủi ro ngay cả khi NNP và readonly rootfs đã bật?
-36. Những bằng chứng nào chứng minh cả **cấu hình** lẫn **hành vi** của hai cơ chế trong CI?
-37. Nếu healthcheck fail sau khi bật readonly, nên tìm nguyên nhân theo thứ tự nào?
-38. Vì sao image được quét CVE và container chạy non-root vẫn cần runtime hardening?
-39. Bài lab Python này có an toàn khi public trực tiếp lên Internet không? Vì sao?
-40. Với workload cần lưu dữ liệu quan trọng, vì sao readonly rootfs không thay backup/transaction recovery?
+1. Why is `no-new-privileges` not equivalent to `USER 10001`?
+2. What does the `no_new_privs` attribute restrict when a process calls `execve()`?
+3. Once enabled, can `no_new_privs` be cleared by the process itself under standard Linux rules?
+4. Can a setuid-root binary elevate a non-root process's effective UID when NNP is enabled?
+5. How are file capabilities affected by `no_new_privs`?
+6. If a process already holds `CAP_SYS_ADMIN`, does NNP automatically drop that capability?
+7. Why does `no-new-privileges` not replace authentication/authorization?
+8. Which Docker CLI flag enables `no-new-privileges`?
+9. What does `HostConfig.SecurityOpt` show? Is it sufficient proof the kernel enforced it on every process?
+10. How do you read `NoNewPrivs` of PID 1 inside a Linux container?
+11. Why shouldn't you inspect `NoNewPrivs` from a debug process and assume every thread matches?
+12. Which scope does `--read-only` protect against writes?
+13. Why can an app still write to `/data` when the root filesystem is read-only?
+14. How does a read-only rootfs differ from a `:ro` bind mount?
+15. Why can a writable volume defeat a naive expectation that “no paths are writable”?
+16. Why does `Permission denied` at `/etc` alone not prove the rootfs is read-only?
+17. Which paths should remain read-only in the image and which need writable mounts for an API?
+18. Why does `/tmp` need a dedicated tmpfs for many apps running on a read-only rootfs?
+19. What do the `nosuid`, `nodev`, `noexec`, `size`, and `mode` options on tmpfs do?
+20. How can an oversized tmpfs affect OOM/memory cgroups?
+21. Why should a temp file used with `os.replace` live on the same filesystem as the target file?
+22. Does `COPY --chown` fix permissions on an existing volume?
+23. Why was a controlled volume-init step needed in the lab?
+24. Should an app running on a read-only rootfs write application logs to `/var/log` inside the image?
+25. Why do `--cap-drop=ALL` and seccomp still matter when NNP is enabled?
+26. When root is unnecessary, what are the benefits of listening on port 8080 instead of needing special low-port bind privileges?
+27. In the lab, why must creating `/app/should-not-write` fail?
+28. Why does a successful write test in `/tmp` not prove the rootfs is writable?
+29. Why does the counter persist after deleting and recreating the container with the same named volume?
+30. What can `docker compose down -v` do to data?
+31. If `docker inspect` shows a read-only rootfs yet the app modifies `/app`, what should you check?
+32. How can Docker Desktop and rootless Docker change UID/GID mapping or mount paths?
+33. Why shouldn't Linux `/proc` commands be used to test Windows containers?
+34. If an app genuinely needs a privileged helper, what designs are better than dropping NNP across the entire service?
+35. Why is a Docker socket mount still dangerous even with NNP and a read-only rootfs enabled?
+36. What evidence proves both **configuration** and **behavior** of both controls in CI?
+37. If healthcheck fails after enabling read-only, in what order should you diagnose?
+38. Why does a CVE-scanned image running non-root still require runtime hardening?
+39. Is this Python lab safe to expose directly to the Internet? Why?
+40. For workloads storing critical data, why does a read-only rootfs not replace backups/transaction recovery?
 
-**Ghi nhớ:** **`no-new-privileges` ngăn một số con đường nhận thêm đặc quyền qua `execve`**, nhưng **không thu hồi quyền đã có** và không thay `USER` non-root, capability drops hoặc seccomp/LSM. **`--read-only`/Compose `read_only: true` làm root filesystem không ghi được**, nhưng **các volumes/tmpfs writable vẫn là vùng ghi hợp lệ** và phải được kiểm soát bằng UID/GID, ACL, mount options, quota và backup. Thiết kế cần kết hợp **non-root + NNP + readonly rootfs + tối thiểu capabilities + write-path contract + security policy**, rồi **xác minh bằng Docker inspect, `/proc/1/status`, positive/negative write tests và persistence tests** trên đúng Engine/platform triển khai.
+**Key Takeaway:** **`no-new-privileges` blocks certain paths to acquire additional privileges via `execve`**, yet **does not revoke already-held rights** and does not replace non-root `USER`, capability drops, or seccomp/LSM. **`--read-only`/Compose `read_only: true` makes the root filesystem non-writable**, yet **writable volumes/tmpfs remain valid write targets** that must be governed by UID/GID, ACLs, mount options, quotas, and backups. Combine **non-root + NNP + read-only rootfs + minimal capabilities + write-path contract + security policies**, and **verify via `docker inspect`, `/proc/1/status`, positive/negative write tests, and persistence tests** on your exact target Engine/platform.

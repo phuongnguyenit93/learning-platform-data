@@ -1,216 +1,216 @@
-# Kiểm tra kết quả và tiến độ trước khi cho phép xử lý tiếp
+# Verifying Results and Progress Before Allowing Further Processing
 
-> **Chương:** Lỗi và khôi phục  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections và Stream API; phân biệt batch, streaming và xử lý phân tán, đồng thời xử lý trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Errors and Recovery  
+> **Module:** DATA_PROCESSING — Designing data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation using Java Collections and Stream API; distinguishing batch, streaming, and distributed processing while handling state, time windows, backpressure, errors, and result verification.
 
-Một pipeline xử lý sáu giao dịch từ một partition: offset 100–105. Worker xử lý offset 104 rất nhanh; offset 100 và 101 cũng hoàn tất. Nhưng offset 102 đã ghi thành công vào cơ sở dữ liệu rồi mất phản hồi, còn offset 103 chưa ghi được vì phụ thuộc bị timeout. Trên dashboard, số sự kiện “đã xử lý” có thể gần bằng số sự kiện “đã đọc”; tuy nhiên, **chưa thể xác nhận nguồn đã an toàn qua offset 103 hoặc bắt đầu một đợt phụ thuộc kết quả của toàn bộ sáu giao dịch**.
+A pipeline processes six transactions from one partition: offsets 100–105. A worker finishes offset 104 very fast; offsets 100 and 101 finish too. Yet offset 102 wrote to the database and lost its response, while offset 103 failed to write due to a dependency timeout. Dashboards might show "processed" events nearly matching "read" events; nonetheless, **you cannot yet safely acknowledge the source past offset 103 or start a downstream job depending on all six transactions**.
 
-Nếu coordinator chỉ lấy `maxCompletedOffset + 1` hoặc nhận một callback `future.isDone()` rồi phát lệnh xử lý tiếp, nó có thể bỏ qua chỗ trống, mất dữ liệu khi restart hoặc khiến kết quả mới được tính trên snapshot chưa hoàn tất. Ngược lại, nếu bắt cả hệ thống chờ mọi record của mọi partition dù nghiệp vụ chỉ cần thứ tự theo một khóa, hệ thống có thể tắc nghẽn không cần thiết.
+If a coordinator takes `maxCompletedOffset + 1` or trusts a `future.isDone()` callback to trigger the next stage, it skips gaps, loses data on restart, or runs downstream work over incomplete snapshots. Conversely, stalling the entire system for every partition when business rules require ordering only per key creates unnecessary bottlenecks.
 
-**Kiểm tra kết quả và tiến độ trước khi cho phép xử lý tiếp** là thiết kế một **cổng điều kiện** (*validation/progress gate*): có đủ bằng chứng rằng phạm vi công việc trước đã đạt đúng trạng thái yêu cầu hay chưa? Cổng này phải tách rõ **tiến độ đọc**, **tiến độ tính toán**, **tiến độ ghi bền**, **tiến độ công bố**, và **tiến độ nguồn đã xác nhận**; đồng thời xét chất lượng dữ liệu, lỗi, quyền sở hữu và khả năng replay.
+**Verifying results and progress before allowing further processing** means designing a **gate** (*validation/progress gate*): is there sufficient evidence that prior work reached its required state? This gate separates **read progress**, **computation progress**, **durable write progress**, **publication progress**, and **acknowledged source progress**, while accounting for data quality, failures, ownership, and replayability.
 
-Một câu hỏi đúng không phải “worker đã trả về chưa?”, mà là:
+The right question is not "did the worker return?", but:
 
-> “**Kết quả nào đã được xác minh và cam kết, công việc nào còn pending, checkpoint hiện an toàn tới đâu, và điều kiện nghiệp vụ nào thực sự cần hoàn thành trước khi nhận/phát giai đoạn tiếp theo?**”
+> "**Which results are verified and committed, which work remains pending, how far is the checkpoint safe, and which business conditions must genuinely complete before admitting/emitting the next stage?**"
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt `fetched`, `admitted`, `processed`, `classified`, `sink-committed`, `source-acknowledged` và `published`; xác định mốc cần kiểm tra trước mỗi bước.
-2. Chọn đúng **đơn vị phạm vi** của gate: record, key, partition, checkpoint epoch, micro-batch, window, stage hoặc toàn job.
-3. Xây điều kiện **tiền tố liên tục** cho checkpoint khi tác vụ hoàn tất lệch thứ tự và có record pending.
-4. Thiết kế cổng **GO / WAIT / RETRY / QUARANTINE / FAIL / COMMIT_UNKNOWN** với nguyên nhân và hành động phù hợp.
-5. Kiểm tra bất biến count, số tiền, schema, source version, reference/rule version, event-time window và tính bền của output.
-6. Viết mô phỏng Java 17 có sink idempotent, xử lý lệch thứ tự, lỗi trước commit, commit chưa xác định, retry và gate chỉ mở khi đủ bằng chứng.
-7. Phân biệt tiến độ **giao việc** với tiến độ **được phép xác nhận**, không dùng `max(offset)` hoặc `Future.isDone()` làm bằng chứng kết quả.
-8. Phối hợp batch, streaming, distributed processing, checkpoint, replay, watermark, backpressure và dừng có kiểm soát.
-9. Thiết kế metric, fault-injection tests và runbook để giải thích khi nào pipeline an toàn để tiếp tục.
+1. Distinguish `fetched`, `admitted`, `processed`, `classified`, `sink-committed`, `source-acknowledged`, and `published`, identifying required checks before each transition.
+2. Pick the proper **gate scope**: record, key, partition, checkpoint epoch, micro-batch, window, stage, or whole job.
+3. Build **contiguous prefix** checkpointing when tasks finish out of order and some records remain pending.
+4. Design **GO / WAIT / RETRY / QUARANTINE / FAIL / COMMIT_UNKNOWN** gates with explicit reasons and actions.
+5. Verify invariants for counts, monetary totals, schemas, source versions, reference/rule versions, event-time windows, and output durability.
+6. Write a Java 17 simulation featuring an idempotent sink, out-of-order completion, pre-commit errors, ambiguous commits, retries, and a gate opening only with full evidence.
+7. Separate **dispatch progress** from **acknowledgeable progress**, never trusting `max(offset)` or `Future.isDone()` as proof of results.
+8. Coordinate batch, streaming, distributed processing, checkpoints, replays, watermarks, backpressure, and controlled shutdowns.
+9. Design metrics, fault-injection tests, and runbooks proving when a pipeline is safe to proceed.
 
-## 2. “Cho phép xử lý tiếp” cần định nghĩa đúng ranh giới
+## 2. "Allowing Further Processing" Requires Defining Exact Boundaries
 
-Cụm từ **xử lý tiếp** có ít nhất bốn nghĩa:
+The phrase **proceeding further** has at least four distinct meanings:
 
-| Bước muốn làm tiếp | Bằng chứng tối thiểu cần cân nhắc | Khi nào không được tự tiếp tục? |
-| --- | --- | --- |
-| **Nhận thêm input** từ source | Capacity/in-flight quota, quyền owner, khả năng lưu hoặc replay | Queue đầy, nguồn sắp hết retention mà chưa bảo toàn backlog |
-| **Chạy bước phụ thuộc** vào kết quả trước | Đủ record/key/window state và decision hợp lệ | Còn record không được phân loại hoặc kết quả thiếu phần bắt buộc |
-| **Phát/publish kết quả** cho consumer | Validation PASS, sink/staging commit protocol phù hợp | Chưa đủ part, sum/count sai, commit đang không rõ |
-| **Checkpoint/ack nguồn** | Tất cả tác động/decision bắt buộc của tiền tố đã bền hoặc được bảo vệ bởi protocol giao dịch | Có lỗ hổng offset, DLQ chưa commit, sink commit unknown |
-| **Khởi chạy batch/epoch kế tiếp** phụ thuộc batch trước | Barrier/manifest/output version và trạng thái job trước đã qua gate | Batch trước chưa publish hoặc state/checkpoint không tương ứng |
-| **Đóng/dọn window state** | Watermark/retention/allowed lateness và các tác động cần thiết đã hoàn tất | Còn late correction hoặc output version chưa commit |
+| Next Step Requested | Minimum Evidence to Consider | When Must You Block? |
+|---|---|---|
+| **Admit more input** from source | Capacity/in-flight quota, owner authority, storage/replay headroom | Queue full, source retention expiring without safe backlog protection |
+| **Run dependent stage** on prior output | Required records/keys/window state and valid decisions ready | Unclassified records remain or mandatory inputs missing |
+| **Emit/publish results** to consumers | Validation PASS, sink/staging commit protocol satisfied | Missing parts, count/sum mismatch, commit unknown |
+| **Checkpoint/ack source** | Every mandatory effect/decision in prefix is durable or transactionally guarded | Offset gap, uncommitted DLQ, sink commit unknown |
+| **Start next batch/epoch** depending on prior | Barrier/manifest/output version and prior job passed gate | Prior batch unpublished or state/checkpoint misaligned |
+| **Close/purge window state** | Watermark/retention/allowed lateness and required emissions done | Late corrections or output versions still uncommitted |
 
-**Không phải lúc nào cũng phải đợi toàn hệ thống.** Pipeline có thể đang xử lý record mới trong khi record cũ còn in-flight, miễn admission quota và cơ chế checkpoint/ordering giữ được an toàn. Chỉ **những bước có phụ thuộc thực sự** mới cần barrier chặt.
+**You do not always need to halt the whole system.** A pipeline can process newer records while older ones stay in flight, provided admission quotas and checkpoint/ordering safeguards hold. Only **genuinely dependent steps** need strict barriers.
 
-Ví dụ: tính tổng độc lập theo từng partition có thể cho partition B tiếp tục khi partition A đang retry, nhưng một báo cáo snapshot cuối ngày yêu cầu tất cả partition đã commit sẽ phải đợi A trước khi publish manifest hoàn chỉnh.
+For instance, summing independently per partition lets partition B continue while partition A retries, whereas an end-of-day snapshot report needing all partitions must wait for A before publishing its complete manifest.
 
-## 3. Sáu mốc tiến độ khác nhau
+## 3. Six Distinct Progress Milestones
 
 ```mermaid
 flowchart LR
-    S["Source event"] --> F["FETCHED: đã đọc"]
-    F --> A["ADMITTED: đã nhận trách nhiệm"]
-    A --> D["DECIDED: có quyết định xử lý"]
-    D --> C["COMMITTED: đã ghi bền kết quả"]
-    C --> K["ACKED: nguồn xác nhận tiến độ"]
-    C --> P["PUBLISHED: consumer thấy output hợp lệ"]
+    S["Source event"] --> F["FETCHED: read"]
+    F --> A["ADMITTED: custody accepted"]
+    A --> D["DECIDED: processing decision made"]
+    D --> C["COMMITTED: result durably written"]
+    C --> K["ACKED: source progress confirmed"]
+    C --> P["PUBLISHED: consumers see valid output"]
 ```
 
-Thứ tự của `ACKED` và `PUBLISHED` tùy giao thức, transaction và đối tượng cần bảo đảm; chúng là **hai chiều tiến độ khác nhau**, không phải lúc nào cũng nằm trên một chuỗi tuyến tính.
+The order of `ACKED` and `PUBLISHED` varies by protocol, transactions, and guarantees; they represent **two separate progress dimensions**, not always one linear chain.
 
-| Mốc | Có nghĩa gì? | Chưa đủ để khẳng định |
-| --- | --- | --- |
-| `FETCHED` | Client đọc được bytes/message từ nguồn | Đã xử lý, đã lưu bền hay được phép ack |
-| `ADMITTED` | Service đã nhận trách nhiệm theo hợp đồng được định nghĩa | Kết quả nghiệp vụ đã có |
-| `PROCESSED/DECIDED` | Đã tính toán/phân loại trong attempt hoặc ghi ledger theo contract | Sink đã commit; retry không thể nhân hiệu ứng |
-| `STAGED` | Kết quả tạm tồn tại ở một khu vực chưa công bố | Reader thấy báo cáo cuối |
-| `SINK_COMMITTED` | Tác động/decision đã được sink xác nhận theo durability contract | Source checkpoint đã tiến |
-| `SOURCE_ACKED` | Nguồn ghi nhận vị trí có thể tiếp tục | Mọi reader đã nhìn thấy output nếu sink có replica/cache |
-| `PUBLISHED` | Một output version/manifest/transaction có hiệu lực với consumer theo hợp đồng | Mọi thông báo phụ như email đã gửi |
+| Milestone | What Does It Mean? | Insufficient to Prove |
+|---|---|---|
+| `FETCHED` | Client read bytes/message from source | Processed, persisted, or eligible to ack |
+| `ADMITTED` | Service accepted custody per defined contract | Business result exists |
+| `PROCESSED/DECIDED` | Computed/classified in attempt or recorded per contract | Sink committed; retries won't duplicate |
+| `STAGED` | Output exists temporarily in unpublished area | Readers see final report |
+| `SINK_COMMITTED` | Effect/decision confirmed by sink per durability contract | Source checkpoint advanced |
+| `SOURCE_ACKED` | Source recorded resumable position | All readers see output if sink caches/replicates |
+| `PUBLISHED` | Output version/manifest/transaction visible to consumers per contract | Auxiliary side notifications (e.g., emails) sent |
 
-**Processed không phải published.** Một hàm `map` trả thành công trong RAM là kết quả tính toán, không phải giao dịch ghi bền. Một hàm `sendAsync` trả future mới chỉ nghĩa yêu cầu gửi đã được xếp lịch; chưa chắc sink đã commit.
+**Processed is not published.** An in-RAM `map` returning a value is computation, not durable storage. `sendAsync` returning a future only schedules dispatch; the sink may not have committed.
 
-### Cần nói rõ đơn vị của mỗi metric
+### Specify Units on Every Metric
 
-`processed_attempts=1000` có thể tính cả nhiều lượt retry của cùng event. `published_rows=20` có thể là 20 nhóm aggregate đại diện cho 900 event hợp lệ. Hai con số đó không thể đối chiếu như hai tập con trực tiếp của cùng tập dữ liệu.
+`processed_attempts=1000` can include retries of the same event. `published_rows=20` can be 20 aggregate groups representing 900 valid events. Those numbers cannot be compared directly as subsets of one dataset.
 
-Mọi trạng thái/metric nên mang **đơn vị**: số record nguồn duy nhất, lượt xử lý, số đóng góp, số result row, số window version, offset đã ack hay số job.
+Attach **units** to every state/metric: unique source records, execution attempts, contributions, result rows, window versions, acked offsets, or jobs.
 
-## 4. Cấu trúc một validation/progress gate
+## 4. Anatomy of a Validation/Progress Gate
 
-Cổng quyết định có thể gồm sáu nhóm kiểm tra:
+A decision gate typically checks six dimensions:
 
-| Nhóm | Câu hỏi | Dấu hiệu chặn |
-| --- | --- | --- |
-| **Completeness** | Mọi nguồn, range, key hoặc part bắt buộc đã đưa ra quyết định chưa? | Còn missing/pending, chưa có EOF/barrier |
-| **Correctness** | Schema, count, amount, key/window, reference/rule version có đúng không? | Vi phạm invariant, checksum không khớp |
-| **Durability** | Tác động hoặc quyết định bắt buộc đã commit chưa? | Chỉ còn RAM/staging hoặc commit unknown |
-| **Progress** | Checkpoint có là tiền tố liên tục, tương ứng state/sink không? | Có lỗ hổng offset hoặc watermark/state lệch |
-| **Ownership** | Worker/attempt hiện tại có quyền phát/commit không? | Owner epoch cũ, retry trùng logical range |
-| **Resources & policy** | Còn quota, deadline, retry budget, loss/late policy đã rõ không? | Queue đầy, disk full, không có nơi giữ input |
+| Group | Question | Blocking Signal |
+|---|---|---|
+| **Completeness** | Have all mandatory sources, ranges, keys, or parts reached decisions? | Missing/pending items, no EOF/barrier yet |
+| **Correctness** | Do schema, counts, amounts, keys/windows, reference/rule versions match? | Violated invariants, checksum mismatches |
+| **Durability** | Have mandatory effects or decisions actually committed? | Only in RAM/staging, or commit unknown |
+| **Progress** | Is checkpoint a contiguous prefix matching state/sink? | Offset holes or skewed watermarks/state |
+| **Ownership** | Does the current worker/attempt still hold publish/commit authority? | Stale owner epoch, duplicate range retry |
+| **Resources & policy** | Do quotas, deadlines, retry budgets, and loss/late policies hold? | Full queue, disk full, nowhere to retain inputs |
 
-Một gate có thể trả về:
+A gate can return:
 
 ```text
-GO             : đạt điều kiện, tiếp tục đúng bước đã xin phép
-WAIT           : chưa đủ kết quả, còn in-flight
-RETRY          : lỗi tạm và còn budget
-QUARANTINE     : input sai đã được phân loại, phải lưu bằng chứng
-FAIL           : invariant/program lỗi hoặc policy không cho partial result
-COMMIT_UNKNOWN : side effect có thể đã xảy ra, phải reconcile
+GO             : criteria met, proceed with requested step
+WAIT           : insufficient results, work still in flight
+RETRY          : transient failure within budget
+QUARANTINE     : bad input classified, evidence must persist
+FAIL           : program/invariant bug or contract forbids partial results
+COMMIT_UNKNOWN : side effect may have occurred, must reconcile
 ```
 
-**Không nên chỉ trả boolean `true/false` ở production** nếu cần giải trình và tự động phục hồi. Một quyết định có thể chứa `gateId`, `scope`, `expectedVersion`, `reasonCode`, `blockingOffsets`, `nextAction` và `observedAt`. Với ví dụ Java 17 ở dưới, boolean dùng đơn giản để minh họa; hệ thống thật cần một kiểu quyết định giàu thông tin hơn.
+**Do not return a bare `true/false` boolean in production** when auditability and automated recovery are needed. Return structured decisions with `gateId`, `scope`, `expectedVersion`, `reasonCode`, `blockingOffsets`, `nextAction`, and `observedAt`. In the Java 17 demo below, `boolean` keeps code focused; real systems need richer decision types.
 
-### Gate kiểm tra chứng cứ, không dựa vào niềm tin của worker
+### Gates Verify Evidence, Not Worker Optimism
 
-Một worker trả `SUCCESS` có thể là thành công của **attempt** nhưng callback bị mất trước khi sink commit. Cổng publish nên dựa vào **sink transaction/commit marker**; cổng checkpoint nên dựa vào **tác động/decision bền và source position**; cổng batch complete nên dựa vào **manifest và output validation**, không đơn thuần là tổng số callback.
+A worker returning `SUCCESS` may reflect only **an attempt completing** before callbacks dropped or sink writes failed. Publication gates check **sink transaction/commit markers**; checkpoint gates check **durable effects/decisions and source positions**; batch-completion gates check **manifests and output validation**, not raw callback counts.
 
-## 5. Tiền tố liên tục quyết định tiến độ ack an toàn
+## 5. Contiguous Prefixes Govern Safe ACK Progress
 
-Với một nguồn có offset nguyên liên tiếp:
+For an integer contiguous-offset source:
 
 ```text
-Nguồn:                100  101  102  103  104  105
-Sink xác nhận:          ✓    ✓    ?    ✗    ✓    ✓
+Source:                100  101  102  103  104  105
+Sink confirmed:         ✓    ✓    ?    ✗    ✓    ✓
 Checkpoint nextOffset:           102
 ```
 
-Trong ví dụ, offset 102 đã được gửi đến sink nhưng phản hồi commit mất (`?`). Offset 103 còn lỗi hạ tầng (`✗`). Các offset 104–105 có thể đã ghi bền, nhưng checkpoint không được “nhảy” qua 102–103.
+Here offset 102 reached the sink yet lost its commit response (`?`). Offset 103 hit an infrastructure failure (`✗`). Offsets 104–105 committed durably, yet the checkpoint must not "jump" past 102–103.
 
-**Bất biến:**
+**Invariant:**
 
 \[
 \forall o < \mathrm{nextOffset},\quad
-o\text{ đã có tác động/decision đủ điều kiện và bền vững}.
+o\text{ has an eligible durable effect/decision}.
 \]
 
-Nếu `nextOffset=102` nghĩa là các offset từ điểm bắt đầu phạm vi tới 101 đã được giải quyết theo contract; không hàm ý offset 102 đã hoàn tất. Cần thêm namespace `(sourceId,partitionId)`; offset 102 ở hai partition khác nhau là hai vị trí độc lập.
+`nextOffset=102` means offsets from range start through 101 resolved per contract; it does not imply 102 is done. Scope by `(sourceId,partitionId)` namespace; offset 102 on two partitions represents two independent positions.
 
-### Không dùng những công thức sai sau
+### Never Use These Broken Formulas
 
-- `checkpoint = maxCompletedOffset + 1` khi có tác vụ chạy song song.
-- `checkpoint = maxFetchedOffset + 1` ngay sau poll.
-- `checkpoint = maxSubmittedTaskIndex + 1` ngay sau enqueue.
-- `checkpoint = maxCallbackIndex + 1` khi callback chỉ báo process trong RAM xong.
-- `checkpoint = lastWatermarkTimestamp` vì watermark không phải offset nguồn.
+- `checkpoint = maxCompletedOffset + 1` under parallel execution.
+- `checkpoint = maxFetchedOffset + 1` right after polling.
+- `checkpoint = maxSubmittedTaskIndex + 1` right after enqueueing.
+- `checkpoint = maxCallbackIndex + 1` when callbacks signal only in-RAM computation.
+- `checkpoint = lastWatermarkTimestamp` since watermarks are not source offsets.
 
-Với nguồn có cursor opaque hoặc offset không liên tiếp, **không tự cộng một**; dùng protocol acknowledgment hoặc cursor của nguồn. Công thức tiền tố chỉ áp dụng khi position space có thứ tự và semantics đã được định nghĩa.
+For opaque cursors or non-contiguous offsets, **never blindly add 1**; follow the source's official acknowledgment or cursor protocol. Prefix formulas apply only when position spaces have defined ordering semantics.
 
-### Theo key hay partition?
+### Per-Key or Per-Partition?
 
-Nếu nghiệp vụ chỉ cần tiến độ riêng từng partition, mỗi partition có `nextAck` độc lập. Một partition chậm không nhất thiết giữ checkpoint của các partition khác. Nếu phải xuất file tổng hợp **toàn bộ** nhiều partition, gate publish có thể vẫn chặn cho đến khi tất cả partition của snapshot đã hoàn tất.
+When business permits per-partition progress, each partition tracks `nextAck` independently. One slow partition need not stall checkpoints on healthy partitions. Yet if emitting a **global cross-partition summary file**, the publish gate blocks until every partition in the snapshot finishes.
 
-## 6. Tiến độ tác vụ song song và head-of-line blocking
+## 6. Parallel Progress and Head-of-Line Blocking
 
-Cùng một batch có thể giao sáu task cho ba worker. Completion order có thể là:
+A batch can hand six tasks to three workers whose completion order becomes:
 
 ```text
 submit:   100, 101, 102, 103, 104, 105
 finish:   104, 102, 100, 105, 101, 103
 ```
 
-Nếu chỉ cần kết quả cuối theo group và phép merge kết hợp/giao hoán đúng, completion order có thể không quan trọng **về thuật toán**. Nhưng nếu cần checkpoint theo offset, offset 103 chưa hoàn tất vẫn tạo một lỗ hổng.
+If only final grouped aggregates matter and merges are associative/commutative, completion order is irrelevant **algorithmically**. Yet for offset checkpointing, unfinished 103 still forms a gap.
 
-Một coordinator có thể giữ:
+A coordinator can track:
 
-- `inFlight`: nguồn position đã giao nhưng chưa có decision terminal.
-- `ready`: kết quả đã xử lý, nhưng chưa đủ điều kiện phát/commit.
-- `confirmed`: position đã được sink xác nhận; có thể là tập rời rạc.
-- `nextToAck`: vị trí nhỏ nhất chưa được giải quyết trong tiền tố đã ack.
-- `nextToSubmit`: vị trí kế tiếp có thể nạp vào giới hạn outstanding.
-- `publishedVersion`: output snapshot/manifest được người đọc sử dụng.
+- `inFlight`: dispatched source positions lacking terminal decisions.
+- `ready`: computed results not yet eligible to emit/commit.
+- `confirmed`: sink-confirmed positions, potentially disjoint.
+- `nextToAck`: smallest unresolved position in the acked prefix.
+- `nextToSubmit`: next position admissible within outstanding limits.
+- `publishedVersion`: consumer-visible output snapshot/manifest.
 
-**Ready không đồng nghĩa confirmed.** Một result có trong `TreeMap` chờ ghi vẫn có thể mất khi JVM crash. **Confirmed không đồng nghĩa acknowledged.** Có thể đã commit offset 105 nhưng chưa được ack vì offset 103 còn thiếu.
+**Ready is not confirmed.** Results sitting in a `TreeMap` waiting to write vanish on JVM crashes. **Confirmed is not acknowledged.** Offset 105 may be committed yet unacked because 103 remains missing.
 
-### Giới hạn bộ đệm đúng
+### Proper Buffer Bounds
 
-Nếu task ở offset 103 lỗi liên tục, producer vẫn có thể gửi hàng triệu record sau đó; bản đã hoàn thành ở phía sau bị giữ chờ checkpoint. Chỉ giới hạn thread pool chưa đủ nếu số result đang chờ tăng vô hạn.
+If offset 103 fails continuously, producers can still send millions of later records whose finished outputs pile up awaiting the checkpoint. Bounding only the thread pool fails when buffered results grow unboundedly.
 
-Một bất biến điều tiết theo sequence có thể là:
+A sequence-throttling invariant:
 
 \[
 0\le \mathrm{nextToSubmit}-\mathrm{nextToEmit}\le B,
 \]
 
-trong đó `B` là số vị trí chưa được emit tối đa, gồm in-flight và ready results. Với checkpoint, có thể cần thêm một giới hạn `maxUnackedPositions` để ngăn khoảng cách giữa fetched và acknowledged tăng vô hạn khi một chỗ trống lâu không khép lại.
+where `B` caps unemitted positions (in-flight plus ready results). For checkpoints, add `maxUnackedPositions` so the gap between fetched and acknowledged never grows endlessly when a hole stays open.
 
-**Không vì muốn thoát head-of-line blocking mà tự ack qua lỗ hổng.** Có thể phân vùng theo key hoặc partition để giảm phạm vi bị chặn khi nghiệp vụ cho phép.
+**Never ack across a gap just to escape head-of-line blocking.** Partition by key or shard where business allows to shrink blocked blast radii.
 
-## 7. Lỗi dữ liệu, lỗi chương trình và lỗi hạ tầng ảnh hưởng gate ra sao?
+## 7. How Data Errors, Program Bugs, and Infra Failures Impact Gates
 
-| Tình trạng | Có thể coi là terminal cho record? | Có thể cho checkpoint đi qua? | Khi nào cần dừng |
-| --- | --- | --- | --- |
-| Bản `CANCELLED` bị filter đúng policy | Có: `REJECTED_BY_POLICY` | Sau khi decision/audit bắt buộc được commit | Nếu downstream bắt buộc xử lý mọi trạng thái |
-| Record có `amount="oops"` | Có thể: `FAILED_DATA` | Chỉ sau quarantine/decision đủ bền theo contract | Nếu batch yêu cầu 100% input hợp lệ |
-| Code ném `IllegalStateException` vì invariant sai | Không tự coi là data error | Không khi phần tác động chưa giải quyết | Dừng scope ảnh hưởng, sửa/replay |
-| DB timeout khi ghi | Chưa chắc | Không theo giả định “chưa ghi”; cần reconcile | Khi retry budget hết hoặc commit unknown dai dẳng |
-| DLQ không ghi được | Record lỗi dữ liệu **chưa có quyết định bền** | Không | Pause/fail theo policy |
-| Source retention hết trước checkpoint | Chưa có khả năng replay từ điểm cũ | Không tự seek latest | Khôi phục/backfill hoặc báo thiếu dữ liệu |
-| Hệ thống quá tải | Task có thể pending | Không ack dựa trên enqueue | Backpressure/admission rejection |
-| Sink đã commit, ack mất | Sink decision có thể bền | Retry/reconcile rồi tiến theo tiền tố | Không tự cộng side effect lần hai |
+| Situation | Terminal for Record? | May Checkpoint Pass? | When to Halt |
+|---|---|---|---|
+| `CANCELLED` filtered per policy | Yes: `REJECTED_BY_POLICY` | After required decision/audit commits | If downstream mandates every status |
+| Record has `amount="oops"` | Possibly: `FAILED_DATA` | Only after durable quarantine/decision per contract | If batch mandates 100% valid inputs |
+| Code throws `IllegalStateException` on invariant | Never auto-label data error | Not while affected scope unresolved | Halt affected scope, fix/replay |
+| DB write timeout | Uncertain | Never assume "unwritten"; reconcile | When retry budget exhausts or commit unknown persists |
+| DLQ unwritable | Data error **lacks durable decision** | No | Pause/fail per policy |
+| Source retention expired before checkpoint | Unreplayable from old point | Never auto-`seek latest` | Recover/backfill or report data gap |
+| System overloaded | Tasks pending | Never ack on enqueue | Backpressure / admission rejection |
+| Sink committed, ACK lost | Sink decision may be durable | Retry/reconcile then advance prefix | Never blindly double-add side effects |
 
-### “Đã phân loại” và “đã giải quyết” khác nhau
+### "Classified" Differs from "Settled"
 
-Một parser trả `FAILED_DATA/BAD_AMOUNT` trong RAM chỉ có nghĩa code đã quyết định input sai. Nếu policy bắt buộc ghi quarantine và hệ thống đó đang lỗi, **bản ghi vẫn pending về mặt durability**. Gate không được mở chỉ vì một error counter đã tăng.
+A parser returning `FAILED_DATA/BAD_AMOUNT` in RAM only decides the input is invalid. If policy mandates quarantine and the quarantine store is down, **the record remains durability-pending**. Gates must not open just because an error counter incremented.
 
-Tương tự, lỗi code ở một stage có thể đã làm aggregate sai trước khi bị phát hiện. Việc dừng sau exception không tự khôi phục được output cũ: cần tìm affected source range/window, rollback version hoặc bù trừ và đối soát.
+Similarly, a code bug earlier in a stage may have corrupted aggregates before throwing. Halting on the exception does not fix prior outputs: locate affected source ranges/windows, roll back versions or compensate, and reconcile.
 
-## 8. Java 17: cổng chỉ mở sau khi kết quả và checkpoint đều đúng
+## 8. Java 17: A Gate Opening Only After Results and Checkpoints Align
 
-Ví dụ này độc lập, không yêu cầu broker hay database. Nó minh họa:
+This standalone example requires no broker or database. It demonstrates:
 
-- Một source có offset 100–105 trong một partition.
-- Task được **trình diễn theo thứ tự hoàn thành không giống thứ tự nguồn**.
-- Sink lưu decision theo offset và từ chối replay mâu thuẫn. Cùng decision có thể retry idempotent.
-- Offset 102 **đã commit nhưng mất phản hồi**; phải retry idempotent mới có xác nhận.
-- Offset 103 **lỗi tạm trước commit**, trong khi 104 và 105 có thể hoàn tất.
-- Coordinator chỉ tiến checkpoint qua **tiền tố đã được sink xác nhận**.
-- Gate đòi **mọi offset trong phạm vi đã có quyết định**, checkpoint đạt ranh giới cuối, count và doanh thu khớp một baseline kiểm thử độc lập.
+- A source with offsets 100–105 in one partition.
+- Tasks **driven in completion order differing from source order**.
+- Sink storing decisions by offset and rejecting conflicting replays while permitting idempotent retries of identical decisions.
+- Offset 102 **commits yet loses response**, requiring idempotent retry for confirmation.
+- Offset 103 hits a **transient pre-commit failure**, while 104 and 105 complete.
+- Coordinator advances checkpoint strictly across **the sink-confirmed prefix**.
+- The gate demands **every offset in range has a decision**, checkpoint reaches the boundary, and counts/revenue match an independent test baseline.
 
-**Cảnh báo về phạm vi:** đây là sink/checkpoint **mô phỏng bằng RAM trong cùng JVM**. Exception chỉ giả lập mất phản hồi, không phải kill process. Chương trình chứng minh bất biến/logic điều phối, **không** chứng minh durability/exactly-once qua crash máy thật. Trong production, thay bằng transaction, durable ledger, checkpoint/owner epoch và protocol tương ứng.
+**Scope warning:** sink and checkpoint are **in-RAM simulations within one JVM**. Exceptions simulate lost responses rather than process kills. The code verifies orchestration logic/invariants—it **does not** prove durability or exactly-once across real crashes. In production, use transactions, durable ledgers, checkpoint/owner epochs, and real protocols.
 
-Lưu thành `ResultProgressGateDemo.java`; chạy với Java 17+:
+Save as `ResultProgressGateDemo.java`; run with Java 17+:
 
 ```java
 import java.math.BigDecimal;
@@ -348,7 +348,7 @@ public class ResultProgressGateDemo {
                     throw new IllegalStateException(
                         "Conflicting committed decision");
                 }
-                return; // Cùng operation: idempotent retry.
+                return; // Same operation: idempotent retry.
             }
 
             if (failBeforeOnce.remove(decision.offset())) {
@@ -358,8 +358,8 @@ public class ResultProgressGateDemo {
             committed.put(decision.offset(), decision);
 
             if (failAfterOnce.remove(decision.offset())) {
-                // ĐÃ GHI, nhưng client chưa nhận được
-                // confirmation. Không nên tự ack.
+                // WRITTEN, yet client never received
+                // confirmation. Must not auto-ack.
                 throw new CommitUnknown();
             }
         }
@@ -425,14 +425,14 @@ public class ResultProgressGateDemo {
             this.checkpoint = Objects.requireNonNull(checkpoint);
         }
 
-        // Chỉ được gọi từ MỘT owner/coordinator thread
-        // trong mô hình này; không tự thread-safe.
+        // Single owner/coordinator thread only in this model;
+        // not intrinsically thread-safe.
         boolean attempt(Event event) {
             if (event.offset() < checkpoint.nextOffset()) {
-                return true; // Đã ack trong cùng namespace.
+                return true; // Already acked in same namespace.
             }
             if (confirmed.containsKey(event.offset())) {
-                return true; // Đã xác nhận, đang chờ gap.
+                return true; // Confirmed, awaiting prior gap.
             }
 
             attempts++;
@@ -455,7 +455,7 @@ public class ResultProgressGateDemo {
                         "Conflicting confirmed result");
                 }
 
-                // Tiến đúng tiền tố, không dùng maxCompleted.
+                // Advance strictly by prefix, never maxCompleted.
                 while (true) {
                     long next = checkpoint.nextOffset();
                     Decision ready = confirmed.remove(next);
@@ -467,10 +467,10 @@ public class ResultProgressGateDemo {
                 return true;
             } catch (TransientFailure failure) {
                 transientErrors++;
-                return false; // Không có sink commit.
+                return false; // No sink commit occurred.
             } catch (CommitUnknown unknown) {
                 unknownResponses++;
-                return false; // Không tự suy đã commit.
+                return false; // Do not assume committed.
             }
         }
 
@@ -479,16 +479,16 @@ public class ResultProgressGateDemo {
             long expectedEndOffset,
             Map<String, BigDecimal> expectedRevenue
         ) {
-            // Đây là gate CHO MỘT epoch hữu hạn.
+            // Gate for ONE finite epoch.
             if (checkpoint.nextOffset() != expectedEndOffset
                     || sink.uniqueCount() != expectedInput.size()
                     || !confirmed.isEmpty()) {
                 return false;
             }
 
-            // Kiểm tra đủ từng vị trí, đúng identity;
-            // count tổng bằng N chưa phát hiện được một
-            // bản thiếu bị thay bởi một bản thừa.
+            // Verify every position and identity;
+            // total count == N alone misses one missing item
+            // swapped by one extra item.
             for (Event event : expectedInput) {
                 Decision saved = sink.find(event.offset());
                 if (saved == null ||
@@ -537,8 +537,8 @@ public class ResultProgressGateDemo {
         Checkpoint checkpoint = new Checkpoint(100);
         Coordinator c = new Coordinator(sink, checkpoint);
 
-        // Tác vụ hoàn thành lệch thứ tự: 102 chưa
-        // xác nhận, 104 đã thành công, 100/101 xong.
+        // Tasks finish out of order: 102 unconfirmed,
+        // 104 succeeded, 100/101 done.
         check(!c.attempt(input.get(2)), "102 unknown");
         check(c.attempt(input.get(4)), "104 committed");
         check(c.attempt(input.get(0)), "100 committed");
@@ -553,14 +553,14 @@ public class ResultProgressGateDemo {
         System.out.println(
             "Before recovery: next=102 gate=BLOCKED");
 
-        // Retry 102 với cùng ID: sink no-op rồi
-        // checkpoint tiến đến 103.
+        // Retry 102 with same ID: sink no-ops then
+        // checkpoint advances to 103.
         check(c.attempt(input.get(2)),
             "102 idempotent retry should succeed");
         check(checkpoint.nextOffset() == 103,
             "102 should be acknowledged");
 
-        // 103 lỗi hạ tầng trước commit; 105 hoàn tất.
+        // 103 infra failure before commit; 105 finishes.
         check(!c.attempt(input.get(3)),
             "103 should fail before commit");
         check(c.attempt(input.get(5)),
@@ -572,7 +572,7 @@ public class ResultProgressGateDemo {
         System.out.println(
             "Partial recovery: next=103 gate=BLOCKED");
 
-        // Retry 103 thành công, giải phóng 104,105.
+        // Retry 103 succeeds, releasing 104, 105.
         check(c.attempt(input.get(3)),
             "103 retry should succeed");
         check(checkpoint.nextOffset() == 106,
@@ -606,7 +606,7 @@ public class ResultProgressGateDemo {
 }
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 Before recovery: next=102 gate=BLOCKED
@@ -618,75 +618,75 @@ Attempts=8, transient=1, unknown=1
 Validation: PASS
 ```
 
-### 8.1. Vì sao checkpoint có thể thấp hơn số decision đã commit?
+### 8.1. Why Can the Checkpoint Be Lower Than Committed Decision Count?
 
-Trước recovery, sink đã có decision cho 100, 101, 102, 104. Nhưng coordinator chỉ xác nhận chắc chắn 100, 101; offset 102 có **commit outcome unknown**. Do đó `nextOffset=102` là đúng ngay cả khi sink map nội bộ đã chứa 102.
+Before recovery, the sink already held decisions for 100, 101, 102, and 104. Yet the coordinator confirmed only 100 and 101; offset 102 had **commit outcome unknown**. Thus `nextOffset=102` is right even though the sink's internal map already contained 102.
 
-Sau retry 102, một quyết định giống hệt đã có được sink xác nhận; checkpoint tiến đến 103. Nhưng offset 103 vẫn chưa commit khi lần ghi đầu lỗi, nên offset 104 và 105 không thể giải phóng checkpoint cho đến khi 103 được xác nhận.
+After retrying 102, the sink confirmed the existing identical decision, advancing checkpoint to 103. Yet 103 remained uncommitted after its initial pre-commit failure, preventing 104 and 105 from advancing the checkpoint until 103 confirmed.
 
-### 8.2. Gate kiểm tra nhiều điều kiện, không chỉ số lượng
+### 8.2. Gates Check Multiple Criteria, Not Just Counts
 
-Một bug có thể làm thiếu offset 103 nhưng tạo hai bản khác có số lượng bằng 6. Chỉ kiểm tra `sink.uniqueCount()==6` có thể không đủ. Ví dụ còn:
+A bug could omit offset 103 while duplicating another record to reach count 6. Checking `sink.uniqueCount()==6` alone misses that. Additional checks:
 
-- Kiểm tra identity của từng offset trong snapshot nguồn.
-- Kiểm tra checkpoint đạt ranh giới cuối.
-- Kiểm tra không còn confirmed-but-unacked gap.
-- So doanh thu HCM/HN với baseline đáng tin **trong bài demo**.
-- Kiểm tra tổng số quyết định terminal bằng số input cần xử lý.
+- Verify identity of every offset in the source snapshot.
+- Verify checkpoint reached the ending boundary.
+- Verify zero confirmed-but-unacked gaps remain.
+- Compare HCM/HN revenue against the trusted baseline **in the demo**.
+- Verify total terminal decisions match expected input counts.
 
-**Trong production, không nhất thiết có sẵn số tiền “đúng” hard-code**; baseline có thể là independent reconciliation, signed manifest, direct oracle cho sample/batch, hoặc kiểm chứng đóng góp theo ID/partition/window. Gate phải có chiến lược xác minh tương thích hệ thống, không giả vờ mọi dữ liệu streaming đều có một “expected total” biết trước.
+**In production, a hardcoded "expected amount" rarely exists**; baselines come from independent reconciliation, signed manifests, sample/batch direct oracles, or contribution verification per ID/partition/window. Gates must use system-appropriate verification rather than pretending every stream has a pre-known "expected total".
 
-### 8.3. Vì sao kết quả đã commit vẫn cần retry?
+### 8.3. Why Must Already-Committed Results Still Retry?
 
-Sau lỗi `CommitUnknown`, client không được tự ack vì không có xác nhận. Sink thật có thể cung cấp `operationId` và API tra trạng thái; nếu hỗ trợ idempotent retry, có thể gửi lại cùng logical operation ID để lấy confirmation. Demo dùng kiểm tra record đã có theo offset.
+After `CommitUnknown`, the client cannot auto-ack lacking confirmation. Real sinks may expose `operationId` and status-lookup APIs; if supporting idempotent retries, resend the same logical operation ID to retrieve confirmation. The demo checks existing records by offset.
 
-Nếu sink chỉ hỗ trợ `UPDATE total = total + amount` không idempotent, retry mù có thể cộng tiền hai lần. Cần transaction với unique constraint/inbox hoặc delta/upsert theo contribution ID có tính xác định.
+If a sink only supports non-idempotent `UPDATE total = total + amount`, blind retries double-add. Use transactions with unique constraints/inboxes or deterministic contribution-ID deltas/upserts.
 
-### 8.4. Những giới hạn quan trọng
+### 8.4. Important Limitations
 
-- `SimulatedSink` và `Checkpoint` là **in-memory** và không chịu crash thật. Hai object tồn tại xuyên suốt demo.
-- Mọi source offset từ 100 tới 105 liên tiếp trong **một partition**; namespace không được thể hiện đầy đủ trong ví dụ.
-- Gate dùng một baseline cố định và một epoch hữu hạn; streaming vô hạn phải kiểm tra theo checkpoint epoch/window/range chứ không đợi “toàn bộ stream kết thúc”.
-- Mô hình tuần tự gọi `Coordinator.attempt` theo lịch hoàn thành minh họa; không chạy đa thread thật. Với executor song song, coordinator/sink cần owner-thread hoặc synchronization/transaction.
-- Các record chỉ được phát một decision; `CANCELLED` là rejected theo policy và đã được lưu trong simulated sink. Dữ liệu lỗi/quarantine thật cần bảo đảm riêng.
-- Không có keyed-window state, watermark, reference join, multi-sink transaction, owner epoch hay network durability. Những phần đó được thiết kế ở các mục tiếp theo.
-- Demo không đếm lại một decision đã ack khi replay source; source thực phải giữ cursor/checkpoint và idempotency đúng namespace/retention.
+- `SimulatedSink` and `Checkpoint` are **in-memory** and do not survive real crashes. Both objects persist throughout the demo.
+- Source offsets 100–105 are contiguous within **one partition**; full multi-partition namespaces are omitted.
+- The gate uses a fixed baseline and a finite epoch; unbounded streaming must gate per checkpoint epoch/window/range rather than waiting for "the whole stream to end".
+- Sequential calls to `Coordinator.attempt` model an out-of-order schedule without real multi-threading. Concurrent executors require owner-thread serialization or synchronization/transactions.
+- Records emit one decision each; policy-rejected `CANCELLED` goes to the simulated sink. Real error/quarantine records need separate durability guarantees.
+- No keyed-window state, watermarks, reference joins, multi-sink transactions, owner epochs, or network durability—those are addressed in subsequent sections.
+- The demo does not re-evaluate acked decisions on source replay; real sources must maintain cursors/checkpoints and idempotency matching namespaces and retention.
 
-## 9. Cổng chất lượng kết quả: “có output” không có nghĩa “đúng output”
+## 9. Result Quality Gate: "Has Output" Does Not Mean "Right Output"
 
-Kiểm tra tiến độ chỉ bảo đảm các bước đã được giải quyết theo giao thức; nó không thay kiểm tra **tính đúng nghiệp vụ**. Một bug có thể xử lý đủ N record, commit đủ N quyết định nhưng tính amount sai.
+Progress checks ensure steps settled per protocol; they do not replace **business correctness** checks. A bug can process all N records, commit N decisions, and compute wrong amounts.
 
-Các loại kiểm chứng:
+Verification dimensions:
 
-| Loại | Kiểm tra gì? | Ví dụ |
-| --- | --- | --- |
-| **Schema validation** | Đủ trường, đúng type/version | `amount` là decimal, `eventTime` là timestamp hợp lệ |
-| **Domain validation** | Giá trị thuộc miền hợp lệ | Currency 3 ký tự, region có mã được hỗ trợ |
-| **Cardinality** | Số record/decision/match | `success+reject+failed=pending-adjusted input` |
-| **Uniqueness** | Identity không bị nhân | Một logical `(tenant,eventId,revision)` có một final contribution |
-| **Conservation** | Tổng count/amount theo đơn vị | Sum committed amount bằng accepted contributions |
-| **Reference consistency** | Rule/reference snapshot có version | Join đúng catalog tại event time |
-| **Window assignment** | Event time và ranh giới | `[10:00,10:05)` không chứa đúng 10:05 |
-| **Determinism/replay** | Cùng input/version → cùng quyết định | Retry không đổi output cuối |
-| **Durability** | Output/decision thực sự commit | Có transaction/manifest/commit marker |
-| **Ownership** | Attempt được phép commit | Stale worker không công bố sau rebalance |
+| Dimension | What Is Checked? | Example |
+|---|---|---|
+| **Schema validation** | Required fields, right types/versions | `amount` is decimal, `eventTime` is valid timestamp |
+| **Domain validation** | Values within valid domains | 3-letter currency, supported region code |
+| **Cardinality** | Record/decision/match counts | `success+reject+failed=pending-adjusted input` |
+| **Uniqueness** | Identities never multiplied | One logical `(tenant,eventId,revision)` yields one final contribution |
+| **Conservation** | Total counts/amounts per unit | Sum of committed amounts equals accepted contributions |
+| **Reference consistency** | Versioned rules/reference snapshots | Joined against exact catalog at event time |
+| **Window assignment** | Event time and boundaries | `[10:00,10:05)` excludes exact 10:05 |
+| **Determinism/replay** | Same input/version → same decision | Retries never change final output |
+| **Durability** | Output/decision genuinely committed | Transaction/manifest/commit marker present |
+| **Ownership** | Attempt holds authority to commit | Stale workers never publish post-rebalance |
 
-### Kiểm tra count phải theo đúng đơn vị
+### Count Checks Must Use Matching Units
 
-Ví dụ 1.000 message bao gồm 20 duplicate retry, 10 invalid, 70 rejected hợp lệ và 900 accepted contributions. Nếu phân loại theo **logical unique events**, phép đối soát phải định nghĩa rõ 20 duplicate được loại khỏi đơn vị thống kê trước hay sau bước dedup.
+Suppose 1,000 messages comprise 20 duplicate retries, 10 invalids, 70 valid rejections, and 900 accepted contributions. When reconciling **logical unique events**, explicitly define whether the 20 duplicates drop before or after counting.
 
-Không lấy `groupedRows=12` rồi kết luận còn thiếu 988 event. Mỗi group có thể đại diện nhiều contributions; cần:
+Never see `groupedRows=12` and panic that 988 events went missing. Each group aggregates many contributions; check:
 
 \[
 \sum_{\text{group}}\mathrm{count}
 =N_{\text{accepted contributions}},
 \]
 
-khi mỗi accepted event đóng góp đúng một lần. Với sliding windows hoặc join one-to-many, phải đối soát số **assignments/fan-out**, không chỉ raw events.
+when each accepted event contributes once. For sliding windows or one-to-many joins, reconcile **assignments/fan-out counts**, not raw event counts.
 
-### Kiểm tra tiền theo currency
+### Check Monetary Totals per Currency
 
-Không cộng 100 USD và 100 VND thành 200 một đơn vị không rõ. Một bất biến đúng hơn:
+Never sum 100 USD and 100 VND into 200 of an unknown unit. A sound invariant is:
 
 \[
 \forall c,\quad
@@ -697,244 +697,244 @@ Không cộng 100 USD và 100 VND thành 200 một đơn vị không rõ. Một 
 \mathrm{amount}.
 \]
 
-Nếu có correction đổi region/currency, các đóng góp cũ phải được trừ/được thay thế theo policy trước khi so. Nếu rounding theo transaction hoặc conversion theo event time, dùng đúng version quy tắc ở cả hai vế.
+If corrections change regions/currencies, retract old contributions before comparing. If rounding per transaction or converting at event time, use the exact same rule version on both sides.
 
-## 10. Gating với filter, dedup, join, grouping và fan-out
+## 10. Gating Across Filter, Dedup, Join, Grouping, and Fan-Out
 
-Một lỗi phổ biến là buộc mọi input phải có đúng một output row. Điều đó sai với nhiều phép xử lý dữ liệu:
+A common error is demanding every input yield one output row. That fails across many data operators:
 
-| Công đoạn | Đầu ra hợp lệ | Gate nên kiểm tra |
-| --- | --- | --- |
-| `map` một-một | Một result cho mỗi input hợp lệ | Mapping theo source position |
-| `filter` | 0/1 record qua, nhưng có decision | Passed + rejected theo policy |
-| Dedup | Duplicate có thể không tạo business effect | Duplicate/accepted/conflict có dấu vết |
-| `flatMap` | 0..n rows cho mỗi input | Fan-out count/lineage |
-| Join many-to-one | 0/1 match | Unmatched/matched đúng contract |
-| Join one-to-many | Nhiều rows | Cardinality và phân bổ amount |
-| `groupingBy` | Một group thay nhiều events | Sum group counts và amount |
-| Window sliding | Một event thuộc nhiều window | Số window assignments |
-| Latest-state coalesce | Nhiều update thành một snapshot | Revision winner, superseded count |
-| Partial preaggregation | N events thành M partial | Merge đúng, partial identity không trùng |
-| Late correction | Output version được thay/cập nhật | Upsert/retraction đúng version |
+| Stage | Valid Output | What the Gate Should Check |
+|---|---|---|
+| 1-to-1 `map` | One result per valid input | Mapping per source position |
+| `filter` | 0/1 record passes, yet has decision | Passed + rejected per policy |
+| Dedup | Duplicates emit no new business effect | Duplicates/accepted/conflicts traced |
+| `flatMap` | 0..n rows per input | Fan-out count/lineage |
+| Many-to-one join | 0/1 match | Unmatched/matched per contract |
+| One-to-many join | Multiple rows | Cardinality and amount allocation |
+| `groupingBy` | One group replaces many events | Sum of group counts and amounts |
+| Sliding window | One event enters multiple windows | Window assignment count |
+| Latest-state coalesce | Multiple updates yield one snapshot | Winning revision, superseded count |
+| Partial pre-aggregation | N events form M partials | Proper merge, non-duplicated partial identities |
+| Late correction | Output version updated/replaced | Upsert/retraction at exact version |
 
-Một record bị filter không có output ở sink chính, nhưng nếu hợp đồng yêu cầu decision ledger, gate chỉ cho checkpoint qua khi **decision lọc đã được ghi bền**. Ngược lại, nếu policy đã xác định filter có thể diễn ra không cần audit từng record và nguồn có khả năng replay, gate có thể dựa trên cơ chế state/checkpoint tương ứng. **Phạm vi quyết định luôn do hợp đồng xác định.**
+Filtered records emit nothing to the main sink, yet if the contract mandates a decision ledger, the gate advances checkpoints only after **filter decisions durably persist**. Conversely, if policy allows stateless filtering and sources are replayable, gates can rely on corresponding state/checkpoint protocols. **Contracts always define decision scope.**
 
-### Join không tìm thấy khác lookup thất bại
+### Join Not Found Differs from Lookup Failure
 
-Nếu bảng tham chiếu trả kết quả thành công nhưng `productId` không tồn tại, đây có thể là unmatched/data error theo policy. Nếu lookup timeout hoặc service trả 503, đó là trạng thái phụ thuộc chưa thực hiện thành công; không được mở gate như thể “reference không có” khi chưa có bằng chứng.
+If the reference table responds cleanly that `productId` does not exist, that is an unmatched/data error per policy. If the lookup times out or returns 503, the dependency step never completed; never open the gate claiming "missing reference" without evidence.
 
-## 11. Batch: công bố chỉ khi manifest và validation đạt
+## 11. Batch: Publish Only When Manifest and Validation Pass
 
-Với batch hữu hạn, một cổng publish thường đặt tại ranh giới **staging → validated → published**:
+In finite batches, a publication gate typically sits at **staging → validated → published**:
 
 ```mermaid
 flowchart TD
-    I["Input snapshot / manifest"] --> S["Workers xử lý các partition"]
-    S --> T["Stage output part + decision ledger"]
-    T --> B{"Tất cả part và phạm vi nguồn đủ?"}
-    B -->|Không| W["WAIT / RETRY partition còn thiếu"]
-    B -->|Có| V{"Schema, count, amount, hash, version PASS?"}
-    V -->|Không| F["FAILED / investigate / backfill"]
-    V -->|Có| C["Commit manifest hoặc transaction"]
-    C --> K{"Đã xác định commit?"}
-    K -->|Có| P["PUBLISHED output version"]
-    K -->|Không rõ| U["COMMIT_UNKNOWN / reconcile"]
+    I["Input snapshot / manifest"] --> S["Workers process partitions"]
+    S --> T["Stage output parts + decision ledger"]
+    T --> B{"All parts and source ranges complete?"}
+    B -->|No| W["WAIT / RETRY missing partitions"]
+    B -->|Yes| V{"Schema, count, amount, hash, version PASS?"}
+    V -->|No| F["FAILED / investigate / backfill"]
+    V -->|Yes| C["Commit manifest or transaction"]
+    C --> K{"Commit confirmed?"}
+    K -->|Yes| P["PUBLISHED output version"]
+    K -->|Unclear| U["COMMIT_UNKNOWN / reconcile"]
 ```
 
-### Hai mức checkpoint của batch
+### Two Checkpoint Levels in Batch
 
-1. **Checkpoint tiến độ chunk:** biết chunk/source range đã được xử lý và staging/decision đủ bền để không làm lại sai.
-2. **Commit toàn batch:** output final chỉ được consumer thấy sau khi tất cả required chunk đã qua validation gate.
+1. **Chunk progress checkpoint:** tracks processed chunk/source ranges with durable staging/decisions to avoid wrong rework.
+2. **Whole-batch commit:** consumers see final outputs only once all required chunks pass the validation gate.
 
-Đừng đánh đồng “20/20 task callback hoàn tất” với “20/20 output part đã commit”. Một task có thể thành công về CPU nhưng upload part thất bại; một task khác đã upload part nhưng attempt không còn quyền commit do speculative execution.
+Never equate "20/20 task callbacks finished" with "20/20 output parts committed". One task might succeed on CPU while failing upload; another uploaded a part whose attempt lost authority under speculative execution.
 
-### Công bố nhiều file không tự atomic
+### Multi-File Publication Is Not Automatically Atomic
 
-Nếu một report gồm 20 file và object store không có transaction nhiều object, có thể publish **manifest version** chỉ sau khi các part cần thiết đã có checksum và metadata đúng. Consumer chỉ đọc manifest final, không quét staging directory rồi lấy những file nhìn thấy được.
+If a report spans 20 files on an object store lacking multi-object transactions, publish a **manifest version** only after all required parts pass checksum and metadata checks. Consumers read strictly from final manifests, never scanning staging directories for whatever files happened to appear.
 
-Khi commit manifest bị timeout, kiểm tra manifest/version và transaction ID trước khi tạo bản mới để tránh công bố lặp hoặc thay nhầm bản trước.
+When committing a manifest times out, inspect manifest/version and transaction ID before minting a new version to avoid double-publishing or replacing the wrong version.
 
-### Fail với partial data hay publish-with-errors?
+### Fail on Partial Data or Publish-with-Errors?
 
-Có thể công bố báo cáo với một số record `FAILED_DATA` đã quarantine nếu business rule cho phép và tỷ lệ chất lượng đạt. Nhưng nếu còn record **UNPROCESSED** do outage, không được đổi chúng thành `FAILED_DATA` để làm count khớp. Gate cần hiển thị chất lượng theo chính sách và phần dữ liệu chưa được giải quyết.
+You may publish reports containing quarantined `FAILED_DATA` records when business rules permit and quality ratios pass. Yet when **`UNPROCESSED`** records remain due to outages, never relabel them `FAILED_DATA` to force counts to balance. Gates must expose policy-compliant quality status and unresolved gaps.
 
-## 12. Streaming: cổng theo epoch/partition thay vì chờ cả luồng
+## 12. Streaming: Gate by Epoch/Partition Instead of Waiting for the Whole Stream
 
-Stream liên tục không có `end-of-stream` chung. Cổng có thể dựa vào:
+Continuous streams lack a global `end-of-stream`. Gates can evaluate:
 
-- Một offset range cụ thể của từng partition.
-- Một checkpoint epoch với source/state/sink barrier.
-- Một event-time window đã đạt watermark trigger.
-- Một transaction output version hoặc một thời đoạn micro-batch.
-- Một keyed state update yêu cầu serial order theo key.
+- A specific offset range per partition.
+- A checkpoint epoch with source/state/sink barriers.
+- An event-time window reaching its watermark trigger.
+- A transactional output version or micro-batch slice.
+- A keyed state update requiring per-key serial ordering.
 
-### Chọn correct cursor
+### Choosing the Correct Cursor
 
-Với partition A, `nextOffset=300` có nghĩa tiếp tục từ 300 khi source dùng offset liên tiếp kiểu này. Với partition B, nextOffset riêng có thể là 900. Không lấy `min(300,900)` thành một source checkpoint chung nếu namespace offset độc lập.
+For partition A, `nextOffset=300` resumes from 300 on contiguous-offset sources. Partition B may sit independently at `nextOffset=900`. Never take `min(300,900)` as a shared checkpoint across independent offset namespaces.
 
-Có thể có record offset 304 đã sink commit trước offset 302; checkpoint vẫn phải theo **contiguous prefix**. Nếu framework dùng checkpoint barrier nhất quán cho state, tuân thủ protocol của engine; đừng tự cập nhật offset theo callback cuối cùng.
+Offset 304 might commit to the sink ahead of offset 302; checkpointing still follows **the contiguous prefix**. When frameworks align state via consistent checkpoint barriers, follow the engine's protocol rather than updating offsets from the last callback.
 
-### Watermark không phải điều kiện đủ để publish
+### Watermarks Are Not Sufficient to Publish
 
-Watermark đạt mốc đóng một cửa sổ có thể kích hoạt tính aggregate, nhưng không chứng minh:
+A watermark closing a window triggers aggregate computation, yet does not prove:
 
-- Tất cả output side effect đã được commit.
-- Không còn late correction trong retention cho phép.
-- Downstream consumer đã nhìn thấy version mới.
-- Keyed state, dedup và checkpoint đồng bộ.
+- All output side effects committed.
+- Zero late corrections remain within retention.
+- Downstream consumers see the new version.
+- Keyed state, dedup, and checkpoints are synchronized.
 
-Một window có thể đã *fired* on-time nhưng còn chấp nhận late events, phát upsert/retraction. Gate dành cho **final historical report** có thể cần quy tắc khác gate dành cho **on-time dashboard update**.
+A window may have *fired* on time while still accepting late updates and emitting upserts/retractions. Gates for **final historical reports** often enforce stricter rules than gates for **on-time dashboard updates**.
 
-### Input idle và tiến độ
+### Idle Inputs and Progress
 
-Một partition không phát sự kiện mới có thể giữ global watermark đứng yên nếu vẫn active trong phép min. Có thể đánh dấu idle theo cơ chế nguồn/framework khi có cơ sở, nhưng không được coi absence of events là chứng minh partition đã hoàn tất.
+A partition emitting no events can stall a global watermark if still included in `min`. Sources/frameworks may mark it idle when justified, yet absence of events never proves the partition finished.
 
-Khi watermark tiến sau idle, late event có thể quay lại; gate dọn state phải xét allowed lateness và correction policy, không tự xóa tất cả state ngay khi on-time fire.
+When watermarks advance after idleness, late events can reappear; state-cleanup gates must honor allowed lateness and correction policies rather than deleting all state immediately on on-time firing.
 
-## 13. Distributed processing: quyền công bố và commit authority
+## 13. Distributed Processing: Publication and Commit Authority
 
-Khi nhiều worker cùng xử lý:
+When multiple workers run concurrently:
 
 ```text
 logicalTask=(job-7,partition-2,range=[100,200))
-attempt A: staged partial, timeout
-attempt B: retry, committed partial
-attempt A: callback muộn
+attempt A: staged partial, timed out
+attempt B: retried, committed partial
+attempt A: late callback arrives
 ```
 
-Nếu gate chỉ đếm “đã nhận hai callback SUCCESS”, nó có thể cộng hai partial của cùng source range và tạo double count. Gate toàn cục cần xác định:
+If a gate merely counts "two SUCCESS callbacks received", it merges two partials for the same range and double-counts. Global gates must track:
 
-- **Logical work unit**: `(jobId,sourceId,partition,range,ruleVersion)`.
-- **Attempt ID**: lượt chạy, không phải một đóng góp mới.
-- **Owner epoch/fencing token**: ai được phép commit vào lúc nào.
-- **Partial/output version**: snapshot hay delta, có identity gì.
-- **Commit marker**: attempt nào được chấp nhận làm kết quả cuối.
+- **Logical work unit:** `(jobId,sourceId,partition,range,ruleVersion)`.
+- **Attempt ID:** execution try, not a separate contribution.
+- **Owner epoch/fencing token:** who holds commit authority at that instant.
+- **Partial/output version:** snapshot vs. delta and its identity.
+- **Commit marker:** which attempt won as final output.
 
-**Một worker cũ có thể vẫn chạy sau khi scheduler cho rằng nó đã chết.** Cancellation request hoặc timeout không bảo đảm mọi side effect đã dừng. Sink/coordinator phải dùng version/fencing/transaction để từ chối stale writes khi cần.
+**An old worker can keep running after the scheduler declares it dead.** Cancellation requests or timeouts never guarantee side effects stopped. Sinks/coordinators must enforce version/fencing/transaction guards to reject stale writes.
 
-### Local partial và global merge gate
+### Local Partials vs. Global Merge Gates
 
-Local preaggregation theo `(region,windowStart)` có thể phát `sum=100` rồi sau đó snapshot `sum=120`. Nếu global cộng cả hai, doanh thu thành 220. Gate phải phân biệt:
+Local pre-aggregation by `(region,windowStart)` might emit `sum=100` followed by snapshot `sum=120`. Summing both globally gives 220. Gates must separate:
 
-- Partial delta `+100` rồi `+20`, mỗi delta có identity/ack đúng.
-- Partial snapshot version 1=100, version 2=120; phiên bản sau **thay thế** bản trước hoặc global tính delta đúng.
-- Retry cùng logical partial; chỉ áp dụng một lần.
+- Partial deltas `+100` then `+20`, each properly keyed and acked.
+- Partial snapshots version 1=100, version 2=120; the newer **replaces** the prior or computes exact deltas.
+- Retries of the same logical partial; applied strictly once.
 
-Một cổng global có thể yêu cầu đủ các **đóng góp của phạm vi** trước khi finalize; với streaming không giới hạn, tiêu chí đủ phụ thuộc watermark/epoch/source progress chứ không thể đợi “mọi event của vũ trụ”.
+Global gates can require **all scoped contributions** before finalizing; in unbounded streams, completeness depends on watermarks/epochs/source progress rather than waiting for "every event in the universe".
 
-### Gating theo namespace để tránh tắc toàn hệ thống
+### Namespace-Scoped Gating to Prevent System-Wide Stalls
 
-Nếu key `account-A` đang chờ một lệnh `revision=6`, có thể khóa việc publish revision 7 của chính account A. Nhưng `account-B` có thể tiếp tục nếu không có phụ thuộc, dù cùng partition physical hoặc worker. Đây là tối ưu có điều kiện; phải biết yêu cầu thứ tự của nguồn và nguồn checkpoint vẫn chỉ được tiến an toàn.
+If `account-A` awaits `revision=6`, block publishing revision 7 for `account-A`. Meanwhile `account-B` can proceed independently if uncoupled, even sharing physical partitions or workers. This optimization requires knowing source ordering rules while still advancing checkpoints safely.
 
-## 14. Gate xử lý kết quả commit không xác định
+## 14. Gates for Unknown Commit Outcomes
 
-Đây là khoảng lỗi thường xuyên gây mất hoặc nhân dữ liệu:
+This failure window frequently loses or duplicates data:
 
 ```text
-worker gửi ghi sink
-sink COMMIT thành công
-phản hồi bị mất trên mạng
-worker thấy timeout
+worker dispatches sink write
+sink COMMITS successfully
+response lost on network
+worker sees timeout
 ```
 
-Từ phía worker, không có căn cứ chắc chắn lệnh đã thành công hay thất bại. Nếu coi timeout là success rồi ack, có thể bỏ qua một lệnh thực sự chưa commit. Nếu coi timeout là failure rồi gửi lệnh `ADD total += 100` lần nữa, có thể double count.
+From the worker's view, success vs. failure is unknowable. Treating timeouts as success and acking skips truly uncommitted writes. Treating them as failures and re-running `ADD total += 100` double-counts.
 
-Một số chiến lược:
+Strategies:
 
-1. **Tra operation status** bằng một `operationId` ổn định khi sink hỗ trợ.
-2. **Retry idempotent** với cùng logical contribution ID, unique constraint hoặc inbox transaction.
-3. **Fencing/versioned upsert** để worker cũ không ghi đè worker mới.
-4. **Reconciliation** qua commit log/manifest/decision ledger nếu trạng thái vẫn mơ hồ.
-5. **Giữ gate đóng** và nguồn chưa ack qua phạm vi đó nếu chưa có bảo đảm thay thế.
+1. **Query operation status** using a stable `operationId` when supported by the sink.
+2. **Idempotent retry** with identical logical contribution ID, unique constraints, or inbox transactions.
+3. **Fencing/versioned upserts** so old workers cannot overwrite new ones.
+4. **Reconciliation** via commit logs, manifests, or decision ledgers if status stays unclear.
+5. **Keep the gate closed** and source unacked past that range lacking alternative guarantees.
 
-Không tự dùng `Thread.sleep` rồi giả định timeout biến mất. Retry phải có budget, exponential backoff/jitter, deadline và giới hạn in-flight để tránh retry storm.
+Never slap on `Thread.sleep` assuming timeouts disappear. Retries need budgets, exponential backoff/jitter, deadlines, and in-flight limits to avoid retry storms.
 
-### Khác biệt giữa một lệnh chỉ đọc và lệnh ghi
+### Read-Only Commands vs. Mutating Writes
 
-Timeout của lookup read-only có thể an toàn retry theo API contract, vì không có side effect nghiệp vụ. Timeout của write transaction có thể tạo **COMMIT_UNKNOWN**. Cùng lớp `TimeoutException` không quyết định an toàn retry; phải biết lệnh nào, side effect nào và trạng thái nào.
+A read-only lookup timing out can safely retry per API contract because it causes no business side effects. A write transaction timing out creates **`COMMIT_UNKNOWN`**. The same `TimeoutException` class does not determine retry safety; inspect operation, side effects, and state.
 
-### Đối soát sink với source
+### Reconciling Sink with Source
 
-Một gate tốt kiểm tra **contribution ID** và **phiên bản**. Source offset riêng có thể không đủ cho dedup nghiệp vụ nếu cùng `eventId` xuất hiện ở hai partition; cần thêm identity như `(tenantId,eventId,revision)` và resolver conflict. Không lấy việc map theo offset đã chặn trùng làm chứng minh exactly-once toàn hệ thống.
+Good gates check **contribution IDs** and **versions**. Source offsets alone cannot deduplicate across partitions when `eventId` duplicates; enforce identities like `(tenantId,eventId,revision)` with conflict resolution. Never treat offset-keyed maps as proof of system-wide exactly-once.
 
-## 15. Dừng có kiểm soát: cổng trước khi đóng tài nguyên
+## 15. Controlled Shutdown: Gating Before Releasing Resources
 
-Khi nhận shutdown/cancel/rebalance:
+Upon receiving shutdown/cancel/rebalance:
 
-1. Ngừng **admission** input mới ở scope cần dừng.
-2. Ghi nhận các task in-flight, ready, confirmed-but-unacked và staged.
-3. Cho phép drain trong deadline khi an toàn.
-4. Kiểm tra error/pending/commit unknown; không biến tất cả thành success vì deadline đến.
-5. Commit sink/decision cần thiết, sau đó checkpoint tiền tố an toàn hoặc dùng protocol giao dịch của engine.
-6. Những record chưa đủ điều kiện giữ nguồn/cursor để replay; không xóa state hoặc file spill cần phục hồi.
-7. Đóng resource theo ownership; task remote còn side effect cần fencing/idempotency.
-8. Báo `STOPPED`, `PARTIAL_DRAIN` hoặc `FAILED` kèm lý do và phạm vi, không báo `PUBLISHED` nếu gate chưa đạt.
+1. Stop **admitting** new inputs in the stopping scope.
+2. Snapshot in-flight, ready, confirmed-but-unacked, and staged tasks.
+3. Drain within deadline when safe.
+4. Inspect errors, pending items, and unknown commits; never convert everything to success just because the deadline hit.
+5. Commit required sink/decision state, then checkpoint the safe prefix or use engine transaction protocols.
+6. Retain replayable sources/cursors for ineligible records; never delete state or spill files needed for recovery.
+7. Close resources by ownership; remote tasks with live side effects still require fencing/idempotency.
+8. Report `STOPPED`, `PARTIAL_DRAIN`, or `FAILED` with reason and scope—never `PUBLISHED` if the gate failed.
 
-**Dừng có kiểm soát khác dừng bằng mọi giá.** Nếu đang chờ commit unknown ở một lệnh thanh toán, chặn checkpoint và giữ đường reconciliation có thể đúng hơn cố kéo checkpoint cho kịp deadline.
+**Controlled shutdown differs from stopping at any cost.** With an unknown payment commit in flight, blocking checkpoints and preserving reconciliation paths beats forcing a checkpoint just to meet a shutdown timer.
 
-### Queue đầy và lệnh dừng
+### Full Queues and Stop Signals
 
-Một producer bị chặn tại `BlockingQueue.put` có thể làm shutdown mắc kẹt. Dùng timeout/cancellation/interrupt theo contract và không giữ lock ngăn consumer drain. Một poison-pill không tự giải quyết trường hợp queue đầy hoặc nhiều consumer; cần giao thức đóng nguồn và task ownership rõ.
+A producer blocked on `BlockingQueue.put` can deadlock shutdown. Use timeouts, cancellation, and interrupts per contract, never holding locks that prevent consumers from draining. A poison pill alone cannot solve full queues or multi-consumer pools; enforce explicit source-close and task-ownership protocols.
 
-## 16. Tài nguyên và chi phí của gate
+## 16. Resource Costs of Gates
 
-Đặt:
+Let:
 
-- `N`: số logical record của một phạm vi hữu hạn.
-- `P`: số partition.
-- `B`: giới hạn số vị trí outstanding trên mỗi scope.
-- `R`: số result đã hoàn tất nhưng phải giữ chờ tiền tố.
-- `K`: số key/window còn giữ state.
-- `U`: số source/sink updates hoặc commit acknowledgments.
-- `C`: số commit chưa phân giải.
+- `N`: logical records in a finite scope.
+- `P`: partition count.
+- `B`: outstanding position cap per scope.
+- `R`: finished results buffered awaiting the prefix.
+- `K`: keys/windows retaining active state.
+- `U`: source/sink updates or commit ACKs.
+- `C`: unresolved commits.
 
-Với `TreeMap` giữ kết quả đã xác nhận lệch thứ tự, bộ nhớ có thể là `O(R)` và insert/remove thường `O(log R)`. Nếu đã giới hạn số vị trí outstanding `B`, thì `R≤B` theo thiết kế. Nếu không giới hạn prefetch và attempt mới, R có thể tăng cùng backlog sau một offset bị kẹt.
+Using a `TreeMap` to buffer out-of-order confirmed items takes `O(R)` memory with `O(log R)` inserts/removes. Bounding outstanding positions by `B` ensures `R≤B` by design. Without prefetch and attempt limits, `R` balloons alongside backlog behind a stuck offset.
 
-Gate kiểm tra **toàn bộ N identity** mỗi lần nhận một callback sẽ có overhead cao, có thể lên đến `O(NU)` trong triển khai ngây thơ. Có thể tách:
+A gate re-checking **all N identities** on every callback incurs up to `O(NU)` naive overhead. Split into:
 
-- **Fast-path incremental:** giữ confirmed prefix, số lượng, checksum/aggregate, commit flags.
-- **Barrier validation:** tại cuối batch/epoch, quét manifest hoặc đối chiếu phạm vi cần phát.
-- **Audit/reconciliation:** kiểm tra sâu theo mẫu hoặc toàn bộ khi cần, không chặn từng record không có phụ thuộc.
+- **Incremental fast path:** maintain confirmed prefixes, counts, checksums/aggregates, and commit flags.
+- **Barrier validation:** at batch/epoch boundaries, scan manifests or reconcile the full emission scope.
+- **Audit/reconciliation:** deep sampled or full verification where needed without blocking independent per-record progress.
 
-Tuy nhiên một bộ đếm incremental đơn lẻ không chứng minh không thiếu/không trùng nếu có bug trong logic đếm. Cần chọn cấu trúc dữ liệu/commit marker đủ mạnh, theo risk/SLA và correctness requirement.
+However, a single incremental counter never catches compensating missing/duplicate bugs. Choose data structures and commit markers matching risk, SLAs, and correctness demands.
 
-### Không mở gate bằng cách làm quá tải hệ khác
+### Never Force Gates Open by Overloading Peers
 
-Một gate đợi đủ mọi output có thể khiến queue tăng khi một dependency chậm. Giới hạn:
+A gate waiting on all outputs can grow queues when dependencies slow. Bound:
 
-- `maxInFlight` theo stage và partition.
-- `maxUnackedPositions`, `readyBytes` và `oldestGapAge`.
-- `checkpointLag` và thời gian giữ dedup IDs.
+- `maxInFlight` per stage and partition.
+- `maxUnackedPositions`, `readyBytes`, and `oldestGapAge`.
+- `checkpointLag` and dedup-ID retention.
 - `spillBytes`, `diskQuotaRemaining`.
-- Số key-window state đang sống và watermark lag.
-- Rate của retry/commit unknown và backlog của DLQ.
+- Live key-window state entries and watermark lag.
+- Retry/commit-unknown rates and DLQ backlogs.
 
-Nếu toàn bộ quota đầy, trả backpressure hoặc admission rejection theo contract. Không âm thầm drop giao dịch để giúp cổng có đủ count “đã xử lý”.
+When quotas saturate, trigger backpressure or admission rejection per contract. Never silently drop transactions just to make "processed" counts satisfy a gate.
 
-## 17. Bất biến quan trọng cần chứng minh
+## 17. Key Invariants to Prove
 
-### 17.1. Bất biến nguồn–tiến độ
+### 17.1. Source–Progress Invariant
 
-Cho `p` là một partition và `nextAck_p` là vị trí kế tiếp theo semantics của source:
+Let `p` be a partition and `nextAck_p` the next position per source semantics:
 
 \[
 \forall o \prec \mathrm{nextAck}_p,\quad
-\mathrm{requiredEffect}(p,o)\text{ đã bền hoặc có bảo đảm khôi phục tương đương}.
+\mathrm{requiredEffect}(p,o)\text{ is durable or holds equivalent recovery guarantees}.
 \]
 
-Ký hiệu `≺` là thứ tự nguồn của partition, không nhất thiết phép so sánh số học cho mọi connector.
+`≺` denotes partition order, not necessarily numeric comparison for all connectors.
 
-### 17.2. Bất biến đầy đủ của phạm vi
+### 17.2. Scope Completeness Invariant
 
-Với snapshot nguồn có N logical record và mọi record ở đúng một nhóm trạng thái:
+For a snapshot of N logical records where each belongs to exactly one state:
 
 \[
 N=N_{\mathrm{resolved}}+N_{\mathrm{pending}}+N_{\mathrm{unprocessed}}.
 \]
 
-Nếu gate yêu cầu hoàn tất, cần `pending=0` và `unprocessed=0`. Các bản lỗi được **quarantine bền theo policy** có thể thuộc `resolved`; record chỉ có lỗi trong RAM thì chưa.
+Strict completion gates require `pending=0` and `unprocessed=0`. Records **durably quarantined per policy** belong to `resolved`; in-RAM-only errors do not.
 
-### 17.3. Bất biến quyết định cuối
+### 17.3. Final Decision Invariant
 
 \[
 N_{\mathrm{resolved}}
@@ -944,155 +944,155 @@ N_{\mathrm{resolved}}
 +N_{\mathrm{otherAuthorizedTerminal}}.
 \]
 
-Không cộng `retry_attempts` như các record mới, không cộng `spilled_records` như một disposition loại trừ; một record spill rồi commit vẫn là một record.
+Never count `retry_attempts` as extra records, nor `spilled_records` as an exclusive disposition; a spilled-and-committed record remains one record.
 
-### 17.4. Bất biến không cộng trùng
+### 17.4. Non-Duplication Invariant
 
-Một logical contribution có identity/version xác định không được áp vào tổng tiền hai lần vì retry, rebalance hoặc commit response thất lạc. Nếu cùng event ID có revision mới, resolver phải quyết định **thay thế, delta hoặc conflict**, không mặc định đó là một event tiền mới.
+A logical contribution with a defined identity/version must never apply twice to monetary totals due to retries, rebalances, or lost commit responses. When a new revision arrives for the same event ID, resolvers decide **replacement, delta, or conflict**, never defaulting to a brand-new payment.
 
-### 17.5. Bất biến chất lượng nghiệp vụ
+### 17.5. Business Quality Invariant
 
-Với cùng currency, rule và tập đóng góp cuối:
+Within the same currency, rule set, and final contribution set:
 
 \[
 \sum_{\mathrm{accepted\ contribution}}\mathrm{amount}
 =\sum_{\mathrm{committed\ aggregate}}\mathrm{amountTotal},
 \]
 
-khi mỗi accepted contribution thuộc đúng một group. Với join one-to-many/sliding window/correction, phải tính số đóng góp đúng theo cardinality và event-time policy.
+when each accepted contribution belongs to one group. For 1-to-many joins, sliding windows, and corrections, adjust expected sums per cardinality and event-time policies.
 
-### 17.6. Bất biến output version
+### 17.6. Output Version Invariant
 
-Một output có trạng thái `PUBLISHED` phải trỏ đến một manifest/commit được xác nhận, mang đủ các part yêu cầu, đúng rule/reference/source versions. Không công bố staged data như final.
+Any `PUBLISHED` output must point to a confirmed manifest/commit carrying all required parts and exact rule/reference/source versions. Never expose staged data as final.
 
-### 17.7. Bất biến không hạ chuẩn vì lỗi
+### 17.7. No Standard-Lowering Under Errors
 
-Khi một dependency lỗi, gate có thể chọn WAIT/RETRY/FAIL có dấu vết. Nó không được tự bỏ kiểm tra amount, tự ack thiếu offset hoặc thay `COMMIT_UNKNOWN` bằng `SUCCESS` chỉ để cho job “không bị kẹt”.
+When dependencies fail, gates choose tracked WAIT/RETRY/FAIL. Never skip amount checks, ack across missing offsets, or flip `COMMIT_UNKNOWN` to `SUCCESS` just to "keep the job moving".
 
-## 18. Quan sát vận hành: gate đang chặn vì điều gì?
+## 18. Operational Observability: Why Is the Gate Blocking?
 
-| Metric | Tác dụng |
-| --- | --- |
-| `gate_open_total{scope}` | Số phạm vi đủ điều kiện chuyển bước |
-| `gate_blocked_total{reason}` | Số lần gate từ chối theo reason ổn định |
-| `gate_blocked_duration_seconds` | Thời gian một gate bị chặn |
-| `oldest_unresolved_offset_age` | Độ tuổi lỗ hổng sớm nhất |
-| `fetched_next_offset` | Tiến độ đọc nguồn |
-| `processed_max_offset` | Mốc xử lý đã quan sát, **không dùng làm ack** |
-| `committed_decision_count` | Số logical decision đã commit theo scope |
-| `acknowledged_next_offset` | Tiền tố nguồn đã an toàn |
-| `confirmed_out_of_order_count` | Số vị trí đã commit nhưng chưa đẩy tiền tố |
-| `sink_commit_unknown_total` | Số commit cần reconcile |
-| `retry_pending_count` và `retry_exhausted_total` | Phần việc chưa có quyết định bền |
-| `quarantine_committed_total` | Data errors đã ghi bên ngoài theo policy |
-| `business_rejected_total` | Bản bị filter hợp lệ |
-| `output_manifest_status` | Staged/Validated/Published |
-| `reconciliation_gap_total` | Chênh giữa expected contribution và committed |
-| `checkpoint_age_seconds` | Độ trễ giữa snapshot/state và nguồn |
-| `watermark_lag_seconds` | Độ trễ event-time progress |
-| `active_window_state_bytes` | Áp lực khi window chưa đủ điều kiện cleanup |
-| `backpressure_wait_seconds` | Tác động của gate với upstream |
-| `owner_epoch_conflicts_total` | Attempt cũ muốn commit khi đã mất quyền |
+| Metric | Purpose |
+|---|---|
+| `gate_open_total{scope}` | Scopes cleared to proceed |
+| `gate_blocked_total{reason}` | Gate rejections by stable reason code |
+| `gate_blocked_duration_seconds` | Duration a gate remained closed |
+| `oldest_unresolved_offset_age` | Age of the earliest gap |
+| `fetched_next_offset` | Source read progress |
+| `processed_max_offset` | Highest observed processed offset, **never use for ack** |
+| `committed_decision_count` | Logical decisions committed per scope |
+| `acknowledged_next_offset` | Safe source prefix |
+| `confirmed_out_of_order_count` | Committed positions held behind earlier gaps |
+| `sink_commit_unknown_total` | Commits awaiting reconciliation |
+| `retry_pending_count` and `retry_exhausted_total` | Work lacking durable outcomes |
+| `quarantine_committed_total` | Data errors persisted externally per policy |
+| `business_rejected_total` | Valid policy-filtered records |
+| `output_manifest_status` | Staged / Validated / Published |
+| `reconciliation_gap_total` | Discrepancy between expected contributions and committed |
+| `checkpoint_age_seconds` | Lag between state snapshots and sources |
+| `watermark_lag_seconds` | Event-time progress delay |
+| `active_window_state_bytes` | Pressure while windows await cleanup |
+| `backpressure_wait_seconds` | Gate throttling impact on upstream |
+| `owner_epoch_conflicts_total` | Stale attempts trying to commit after losing authority |
 
-Không dùng từng `eventId` làm nhãn metric có cardinality vô hạn. Log/trace chi tiết có thể chứa source position, event ID, rule version, operation ID, nhưng cần quản lý dữ liệu nhạy cảm và retention.
+Never use per-record `eventId` as unbounded-cardinality metric labels. Detailed logs/traces may capture source positions, event IDs, rule versions, and operation IDs under proper sensitivity and retention controls.
 
-### Cảnh báo có thể hành động
+### Actionable Alerts
 
-- **Checkpoint không tiến nhưng sink committed tăng:** có lỗ hổng sớm hoặc commit unknown; tìm `oldestUnresolved`.
-- **Processed tăng nhưng published đứng:** kiểm tra validation, staging, commit manifest và sink lag.
-- **Gate chặn vì count mismatch:** xác minh filter/dedup/fan-out trước khi nghi mất record.
-- **Quarantine tăng đồng loạt sau deploy:** có thể là schema mismatch hoặc bug rule, không tự gọi mọi bản ghi xấu.
-- **Commit unknown tăng cùng retry:** kiểm tra operation idempotency/driver và network.
-- **Watermark đứng, state tăng:** phân biệt input idle, backpressure và error.
-- **Worker cũ vẫn gửi result:** kiểm tra fencing và commit authority.
+- **Checkpoint stalled while sink commits rise:** early gap or unknown commit blocking prefix; inspect `oldestUnresolved`.
+- **Processed rises while published stays flat:** check validation, staging, manifest commits, and sink lag.
+- **Gate blocked on count mismatch:** verify filters/dedup/fan-out before assuming lost records.
+- **Mass quarantines post-deploy:** likely schema drift or rule bug rather than sudden universal bad inputs.
+- **Commit unknowns climbing with retries:** check operation idempotency/drivers and network health.
+- **Watermark stalled while state grows:** separate idle inputs, backpressure, and failures.
+- **Old workers still emitting results:** verify fencing and commit authority.
 
-## 19. Ma trận kiểm thử gate và fault injection
+## 19. Gate and Fault-Injection Test Matrix
 
-Test nên cố ý làm lệch **tiến độ đọc, tiến độ tính toán, tiến độ commit và tiến độ ack**.
+Tests should deliberately skew **read progress, computation progress, commit progress, and ack progress**.
 
-| Test | Cách thiết lập | Gate kỳ vọng |
-| --- | --- | --- |
-| Input rỗng có EOF thật | Manifest N=0 được xác nhận | Gate có thể GO nếu không còn điều kiện khác |
-| N=0 do đọc source lỗi | Kết nối lỗi nên không fetch được | Không coi là batch rỗng thành công |
-| Callback đến lệch thứ tự | 104 xong trước 100 | Ack vẫn theo tiền tố |
-| Lỗ hổng offset giữa | 100,102,103 committed; 101 pending | Không checkpoint qua 101 |
-| Commit unknown | Sink ghi rồi mất response | WAIT/RECONCILE; không ack theo phỏng đoán |
-| Retry idempotent | Gửi lại cùng operation ID | Chỉ một hiệu ứng, gate mở sau confirmation |
-| Commit conflict | Cùng ID nhưng payload khác | FAIL/CONFLICT, không bỏ qua |
-| Lỗi parse | `amount="oops"` | FAILED_DATA; cần quarantine theo policy |
-| DLQ unavailable | Data error không thể ghi bền | WAIT/FAIL; không ack |
-| Filter hợp lệ | `CANCELLED` | REJECTED terminal theo contract |
-| Bug chương trình | Invariant sai khi aggregate | FAIL; không xuất kết quả final |
-| Sink timeout trước commit | Nhiều lần thử | Bounded retry; checkpoint đứng |
-| Retry budget hết | Dependency không phục hồi | PAUSE/FAILED, không đổi thành data error |
-| Out-of-order sink commit | 104 committed, 103 pending | `nextAck` chưa vượt 103 |
-| Partial batch output | 19/20 part staged | Không publish manifest |
-| Count đúng nhưng ID thiếu | Một ID thiếu, một ID thừa | Gate kiểm tra identity bắt lỗi |
-| Grouped output | 1.000 input → 12 groups | `ΣgroupCount` đối chiếu accepted |
-| Join one-to-many | Một record tạo 4 output | Đối chiếu fan-out, không ép rows=N |
-| Cross-partition duplicate | Cùng eventId hai offset | Resolver không nhân contribution |
-| Revision đổi amount | New revision sửa old | Upsert/retraction, sum đúng |
-| Watermark tới window end | Window đủ điều kiện on-time fire | Gate sink vẫn cần commit |
-| Late event trong retention | Window đã phát, còn sửa được | Version mới, không cộng hai snapshot |
-| Late event hết retention | Không giữ state | Side output/drop/backfill theo policy |
-| Checkpoint/state lệch | State cũ offset mới | Gate/recovery test phát hiện |
-| Crash sau sink trước ack | Replay từ offset cũ | Không nhân hiệu ứng |
-| Attempt cũ sau rebalance | A/B cùng trả partial | Fencing, một logical contribution |
-| Queue đầy | Không thể nhận thêm | Backpressure/admission rejection, không accepted giả |
-| Stop giữa drain | Task còn in-flight | PARTIAL_DRAIN, giữ replay path |
-| Commit manifest timeout | Không biết publish đã thành công | COMMIT_UNKNOWN, kiểm tra version |
-| Reference version khác | Hai worker dùng catalog khác | Fail/segregate version, không merge mù |
-| Coalesce latest state | Snapshot v1/v2 | Gate theo revision, không đòi mọi update trong output |
-| Key skew | Một key chậm lâu | Gate theo scope, không chặn key độc lập nếu không cần |
+| Test | Setup | Expected Gate Behavior |
+|---|---|---|
+| Empty input with real EOF | Confirmed manifest N=0 | Gate may GO if other criteria hold |
+| N=0 from source read failure | Connection failed before fetch | Never treat as successful empty batch |
+| Out-of-order callbacks | 104 finishes before 100 | Ack advances strictly by prefix |
+| Mid-offset hole | 100,102,103 committed; 101 pending | Checkpoint stops before 101 |
+| Commit unknown | Sink wrote then dropped response | WAIT/RECONCILE; never guess ack |
+| Idempotent retry | Resend same operation ID | Single effect; gate opens after confirmation |
+| Commit conflict | Same ID, differing payload | FAIL/CONFLICT, never ignore |
+| Parse error | `amount="oops"` | `FAILED_DATA`; requires quarantine per policy |
+| DLQ unavailable | Data error unpersisted | WAIT/FAIL; do not ack |
+| Valid filter | `CANCELLED` | Terminal `REJECTED` per contract |
+| Program defect | Broken invariant during aggregation | FAIL; block final output |
+| Sink pre-commit timeout | Multiple attempts | Bounded retry; checkpoint holds |
+| Retry budget exhausted | Dependency never recovers | PAUSE/FAILED, never convert to data error |
+| Out-of-order sink commit | 104 committed, 103 pending | `nextAck` stops before 103 |
+| Partial batch output | 19/20 parts staged | Manifest never publishes |
+| Matching count, swapped IDs | One missing ID, one duplicate ID | Gate identity check catches bug |
+| Grouped output | 1,000 inputs → 12 groups | `ΣgroupCount` reconciles with accepted |
+| One-to-many join | One record yields 4 outputs | Reconcile fan-out rather than forcing `rows=N` |
+| Cross-partition duplicate | Same `eventId` at two offsets | Resolver avoids double contribution |
+| Revision alters amount | New revision updates old | Upsert/retraction keeps sum exact |
+| Watermark reaches window end | Eligible for on-time firing | Sink gate still requires commit |
+| Late event within retention | Window emitted, still mutable | New version, never sums two snapshots |
+| Late event past retention | State purged | Side output/drop/backfill per policy |
+| Checkpoint/state skew | Old state, new offset | Gate/recovery test catches mismatch |
+| Crash after sink before ack | Replays from old offset | No duplicate effect |
+| Stale attempt post-rebalance | A/B both return partials | Fencing ensures one logical contribution |
+| Queue full | Cannot admit more | Backpressure/admission reject, no fake accept |
+| Stop mid-drain | Tasks remain in flight | `PARTIAL_DRAIN`, replay path preserved |
+| Manifest commit timeout | Publish outcome unknown | `COMMIT_UNKNOWN`, inspect version |
+| Mismatched reference version | Two workers used different catalogs | Fail/segregate versions, never merge blindly |
+| Coalesce latest state | Snapshots v1/v2 | Gate checks revision rather than demanding all updates |
+| Key skew | One key lags far behind | Scoped gating avoids stalling independent keys unnecessarily |
 
-### Kiểm tra trạng thái sau crash thật
+### Testing Real Post-Crash State
 
-Một test chỉ ném exception trong cùng JVM **không đủ chứng minh độ bền**. Test production cần tắt process/node hoặc mất network vào các khoảng trước/sau sink commit, khởi động lại từ checkpoint thực, rồi đối soát durable ledger và kết quả consumer thấy.
+Throwing in-JVM exceptions alone **cannot prove durability**. Production suites must kill processes/nodes or sever networks before/after sink commits, restart from real checkpoints, and reconcile durable ledgers against consumer-visible outputs.
 
-Khi nhiều attempt xử lý cùng logical range, phải test cả việc worker cũ vẫn có thể gửi callback **sau khi** owner mới đã commit. Fencing không được chỉ tồn tại trong bộ nhớ của coordinator cũ.
+When multiple attempts cover one logical range, test stale workers sending callbacks **after** new owners committed. Fencing must not live solely inside an old coordinator's memory.
 
-## 20. Runbook: pipeline đã xử lý nhưng chưa thể tiếp tục
+## 20. Runbook: Pipeline Processed Data Yet Cannot Proceed
 
-Khi job bị kẹt tại gate:
+When a job stalls at a gate:
 
-1. **Xác định gate nào bị chặn:** admission, record ack, per-key order, checkpoint epoch, window trigger hay batch publish.
-2. **Lấy phạm vi cụ thể:** source ID, partition, offset range, job/epoch, key/window, code/rule/reference version.
-3. **So ba mốc:** fetched/processed, sink committed và acknowledged; không thay cái này bằng cái kia.
-4. **Tìm chỗ trống đầu:** `oldestUnresolved`, decision pending, retry/DLQ, commit unknown hoặc output part missing.
-5. **Kiểm tra chất lượng:** data errors, mismatched IDs/counts/amount/currency, cardinality join, duplicate partial.
-6. **Kiểm tra quyền worker:** owner epoch, attempt còn hiệu lực, checkpoint/state consistency.
-7. **Giải quyết theo nguyên nhân:** sửa dữ liệu/quarantine bền; retry hạ tầng an toàn; sửa bug và replay; reconcile commit unknown.
-8. **Đối soát lại:** không chỉ nhìn metric SUCCESS, mà so logical contributions và published version.
-9. **Mở gate đúng scope** khi đủ bằng chứng, không hạ chuẩn validation để tăng throughput.
-10. **Ghi incident và test chống tái diễn:** root cause, affected range, corrective action, restoration proof.
+1. **Identify the blocked gate:** admission, record ack, per-key ordering, checkpoint epoch, window trigger, or batch publish.
+2. **Gather exact scope:** source ID, partition, offset range, job/epoch, key/window, code/rule/reference versions.
+3. **Compare the three cursors:** fetched/processed, sink committed, and acknowledged—never conflating them.
+4. **Find the first gap:** `oldestUnresolved`, pending decisions, retry/DLQ failures, unknown commits, or missing output parts.
+5. **Check quality:** data errors, mismatched IDs/counts/amounts/currencies, join cardinalities, duplicate partials.
+6. **Check worker authority:** owner epoch, active attempt validity, checkpoint/state consistency.
+7. **Resolve root cause:** repair/quarantine durably; safely retry infra; fix bugs and replay; reconcile unknown commits.
+8. **Re-reconcile:** inspect logical contributions and published versions rather than trusting `SUCCESS` counters alone.
+9. **Open the exact scoped gate** once evidence suffices—never relax validation just for throughput.
+10. **Document incident and regression tests:** root cause, affected range, remediation, and recovery proof.
 
-Nếu source retention đã hết cho một offset chưa được xác nhận, không thể “seek latest rồi GO” mà vẫn tuyên bố bảo đảm kết quả. Phải phục hồi từ nguồn thay thế/backfill hoặc báo phần dữ liệu không thể khôi phục theo hợp đồng.
+If source retention expired on an unconfirmed offset, never "`seek latest` and GO" while claiming intact results. Recover from alternate sources/backfills or report unrecoverable gaps per contract.
 
-## 21. Checklist thiết kế trước khi triển khai
+## 21. Pre-Deployment Design Checklist
 
-Trả lời các câu hỏi sau cho mỗi stage:
+Answer for every stage:
 
-1. **Đơn vị và phạm vi công việc là gì?** Raw message, logical event, key, window, source range, chunk hay job?
-2. **Bước nào cần chờ bước nào?** Có thể song song theo key/partition không?
-3. **Điều kiện thành công là gì?** Đã tính trong RAM, sink commit, decision durable, source ack hay manifest published?
-4. **Gate lấy bằng chứng ở đâu?** Transaction log, commit marker, source checkpoint, state snapshot, quality report?
-5. **Bộ đếm có đúng đơn vị không?** Attempts, logical events, contributions, output rows, versions?
-6. **Lỗ hổng tiến độ được giữ thế nào?** Có `nextAck`, set confirmed, pending retry, oldest gap?
-7. **Khi commit unknown thì sao?** Operation ID, idempotent retry và reconcile?
-8. **Record bị filter/invalid có quyết định bền không?** Khi nào được ack?
-9. **Có chương trình lỗi làm kết quả sai nhưng vẫn commit không?** Direct oracle/invariant có bắt không?
-10. **Checkpoints và keyed/window state có nhất quán không?** Retention có đủ replay/late window?
-11. **Mỗi worker/attempt có quyền gì?** Fencing token và version?
-12. **Khi queue/spill đầy thì sao?** Backpressure/rejection, không âm thầm mất dữ liệu?
-13. **Khi dừng giữa chừng?** Drain deadline, partial progress và replay path?
-14. **Mọi sink bắt buộc đã commit chưa?** Có side effect phụ nào cho phép pending?
-15. **Khi nào publish output final?** Single object, transaction hay manifest version?
-16. **Số liệu nào chứng minh kết quả đúng?** Count/amount, source snapshot, checksum, identity, replay equivalence?
-17. **Làm sao biết gate mở sai?** Fault injection, production alert, reconciliation gap?
+1. **What is the work unit and scope?** Raw message, logical event, key, window, source range, chunk, or job?
+2. **Which steps must wait on which?** Can independent keys/partitions proceed in parallel?
+3. **What defines success?** In-RAM computation, sink commit, durable decision, source ack, or published manifest?
+4. **Where does the gate read proof?** Transaction logs, commit markers, source checkpoints, state snapshots, quality reports?
+5. **Do counters match units?** Attempts, logical events, contributions, output rows, versions?
+6. **How are progress gaps tracked?** `nextAck`, confirmed sets, pending retries, oldest gap?
+7. **How are unknown commits handled?** Operation IDs, idempotent retries, and reconciliation?
+8. **Do filtered/invalid records persist durable decisions?** When may they ack?
+9. **Can program bugs commit wrong outputs silently?** Do direct oracles/invariants catch them?
+10. **Do checkpoints and keyed/window state stay aligned?** Does retention cover replays/late windows?
+11. **What authority does each worker/attempt hold?** Fencing tokens and versions?
+12. **What happens when queues/spills fill?** Backpressure/rejection without silent drops?
+13. **What happens on mid-run shutdown?** Drain deadlines, partial progress, and replay paths?
+14. **Have all mandatory sinks committed?** Are any auxiliary side effects permitted to stay pending?
+15. **When do final outputs publish?** Single object, transaction, or versioned manifest?
+16. **Which metrics prove correctness?** Counts/amounts, source snapshots, checksums, identities, replay equivalence?
+17. **How would you catch a prematurely opened gate?** Fault injection, production alerts, reconciliation gaps?
 
-## 22. Bài tập vận dụng
+## 22. Practice Exercises
 
-Một nền tảng bán hàng có nguồn Kafka-like gồm ba partition; input:
+A sales platform reads a three-partition Kafka-like source; inputs:
 
 ```text
 sourceId, partitionId, offset,
@@ -1116,41 +1116,40 @@ poll source
  -> publish dashboard/report
 ```
 
-Bối cảnh sự cố:
+Incident context:
 
-- Partition p0 xử lý offset 100–109 song song, các offset 107–109 đã ghi sink nhưng 104 vẫn đang retry.
-- Offset 103 có amount sai; parser đã phát hiện nhưng DLQ đang mất kết nối.
-- Offset 105 đã ghi DB nhưng phản hồi commit bị mất.
-- Partition p1 không có event mới trong 30 phút, nhưng không có tín hiệu EOF chính thức.
-- Partition p2 đã tính aggregate bằng reference version khác với p0.
-- Một report batch gồm 20 output part, chỉ 19 part đã commit.
-- Worker A bị rebalance nhưng vẫn gửi một partial sau khi worker B đã nhận quyền mới.
-- Một late correction đổi giao dịch từ HCM sang HN sau khi window on-time result đã phát.
+- Partition p0 processes offsets 100–109 concurrently; 107–109 wrote to sink while 104 is still retrying.
+- Offset 103 has a bad amount; the parser caught it, yet the DLQ is unreachable.
+- Offset 105 wrote to the DB yet lost its commit response.
+- Partition p1 received zero new events for 30 minutes without an official EOF signal.
+- Partition p2 aggregated using a different reference version than p0.
+- A batch report has 20 output parts, with only 19 committed.
+- Worker A rebalanced away yet still sent a partial after worker B took authority.
+- A late correction shifted a transaction from HCM to HN after the on-time window already emitted.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Xác định các loại gate: per-record, per-partition checkpoint, per-window publication, whole-batch manifest. Nêu **điều kiện GO/WAIT/FAIL** của từng gate.
-2. Tính checkpoint an toàn của p0, giải thích vì sao không dùng `maxCompletedOffset+1`. Đề xuất cách quản lý confirmed offsets và lỗ hổng.
-3. Chỉ ra vì sao offset 103 chưa được ack dù đã có `FAILED_DATA` trong RAM; cần bằng chứng nào từ DLQ?
-4. Thiết kế `operationId` và retry idempotent hoặc transaction status lookup cho offset 105 trong trạng thái `COMMIT_UNKNOWN`.
-5. Vẽ state machine phân biệt `FETCHED`, `PROCESSED`, `SINK_COMMITTED`, `ACKED` và `PUBLISHED`. Nêu bước nào có thể thực hiện song song.
-6. Chọn rule/version gate để không merge hai partial được tính từ hai reference snapshots khác nhau.
-7. Giải thích tại sao p1 im lặng không tương đương finished. Đề xuất watermark/idleness policy và ảnh hưởng tới window gate.
-8. Thiết kế versioned upsert/retraction cho late correction chuyển HCM → HN, tránh cộng cả bản cũ và bản mới.
-9. Đề xuất output manifest/transaction để reader không thấy báo cáo thiếu part thứ 20.
-10. Thiết kế owner epoch/fencing để callback muộn của worker A không vượt gate dù attempt A báo SUCCESS.
-11. Xây công thức đối soát từ 1.000 logical input qua dedup/filter/join/aggregate; phân biệt output rows, attempts và unique contributions.
-12. Viết Java 17 dùng `Map` hoặc `TreeMap` để giữ confirmed-but-unacked positions theo partition, cùng điều kiện gate trước epoch tiếp theo.
-13. Thiết kế ít nhất 12 fault-injection tests ở các khoảng parse, decision, DLQ, sink commit, checkpoint, rebalance và publish.
-14. Lập dashboard cho fetched, processed attempts, committed decisions, checkpoint, oldest gap age, commit unknown, quarantine pending, watermark lag và manifest state.
-15. Đề xuất chính sách khi RAM/spill đầy trong lúc gate chặn: bounded queue, pause, retry budget hoặc admission rejection, không báo accepted giả.
-16. Viết runbook cho tình huống “dashboard báo processed 100% nhưng report chưa publish”, nêu cách tìm output part thiếu, commit status unknown và dữ liệu còn pending.
+1. Identify all gates: per-record, per-partition checkpoint, per-window publication, whole-batch manifest. Specify **GO/WAIT/FAIL criteria** for each.
+2. Compute p0's safe checkpoint, explaining why `maxCompletedOffset+1` fails. Propose how to track confirmed offsets and gaps.
+3. Explain why offset 103 cannot ack despite `FAILED_DATA` existing in RAM; what proof is needed from the DLQ?
+4. Design `operationId` and idempotent retry or transaction-status lookup for offset 105 in `COMMIT_UNKNOWN`.
+5. Diagram a state machine separating `FETCHED`, `PROCESSED`, `SINK_COMMITTED`, `ACKED`, and `PUBLISHED`. Note which steps can execute concurrently.
+6. Choose a rule/version gate preventing merging partials built from differing reference snapshots.
+7. Explain why p1's silence does not equal finished. Propose a watermark/idleness policy and its effect on window gates.
+8. Design versioned upserts/retractions for the late correction moving HCM → HN without adding both old and new amounts.
+9. Propose an output manifest/transaction so readers never see a report missing its 20th part.
+10. Design owner epochs/fencing so late callbacks from worker A fail the gate even if attempt A claims SUCCESS.
+11. Write reconciliation equations from 1,000 logical inputs through dedup/filter/join/aggregate; distinguish output rows, attempts, and unique contributions.
+12. Write Java 17 using `Map` or `TreeMap` to buffer per-partition confirmed-but-unacked positions alongside the next-epoch gate.
+13. Design at least 12 fault-injection tests across parsing, decisions, DLQ, sink commits, checkpoints, rebalances, and publication.
+14. Design a dashboard tracking fetched, processed attempts, committed decisions, checkpoints, oldest gap age, commit unknowns, pending quarantines, watermark lag, and manifest states.
+15. Propose policies when RAM/spill fills while a gate blocks: bounded queues, pauses, retry budgets, or admission rejections without fake accepts.
+16. Write a runbook for "dashboard shows 100% processed yet report unpublished", detailing how to locate missing output parts, unknown commit statuses, and pending data.
 
-**Tiêu chí hoàn thành:** reviewer có thể giải thích chính xác **gate nào đang chặn, vì sao, trạng thái nào đã được xác nhận, chứng cứ commit nằm ở đâu, checkpoint nào có thể khôi phục an toàn, và dữ liệu/phiên bản nào người dùng đã được phép sử dụng**.
+**Completion criteria:** a reviewer can explain precisely **which gate is blocking, why, which states are confirmed, where commit evidence lives, which checkpoint restores safely, and which data/version consumers are authorized to read**.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Kết quả đã tính và tiến độ đã quan sát chưa đủ để cho phép bước tiếp theo.** Cần kiểm tra đúng phạm vi phụ thuộc, bản ghi/nhóm/cửa sổ đã được quyết định, validation đủ, sink hoặc side output đã commit, checkpoint là tiền tố an toàn, và attempt hiện tại còn quyền công bố. Lỗi hạ tầng, lỗi dữ liệu chưa quarantine, lỗi chương trình hoặc `COMMIT_UNKNOWN` đều có thể khiến gate phải giữ trạng thái đóng.
+**Computed results and observed progress are not enough to allow the next step.** Check the exact dependency scope, ensure records/groups/windows are decided, validation passes, sinks or side outputs committed, checkpoints cover a safe prefix, and the current attempt still owns publish authority. Infrastructure failures, unquarantined data errors, program defects, or `COMMIT_UNKNOWN` all require keeping gates closed.
 
-Trong DATA_PROCESSING, hãy tách **fetched → processed → committed → acknowledged → published** theo hợp đồng của từng nguồn/sink; dùng idempotency và reconciliation cho retry, state/checkpoint nhất quán cho streaming, manifest cho batch, owner fencing cho distributed, và backpressure khi tiến độ bị giữ. **Mở gate chỉ khi có bằng chứng bảo toàn tính đúng và khả năng khôi phục; không dùng số callback, offset lớn nhất hoặc một cờ SUCCESS trong RAM để thay cho kết quả thực sự đã được cam kết.**
-
+In DATA_PROCESSING, separate **fetched → processed → committed → acknowledged → published** per each source/sink contract; pair idempotency and reconciliation with retries, consistent state/checkpoints with streaming, manifests with batch, owner fencing with distributed workers, and backpressure whenever progress blocks. **Open the gate only with proof preserving correctness and recoverability; never let callback counts, highest offsets, or an in-RAM `SUCCESS` flag stand in for genuinely committed results.**

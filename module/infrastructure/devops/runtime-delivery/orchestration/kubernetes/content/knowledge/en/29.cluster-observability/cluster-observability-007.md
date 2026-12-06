@@ -1,35 +1,35 @@
-# Đọc Event, Condition và Audit log theo khả năng cụm
+# Reading Events, Conditions, and Audit Logs Based on Cluster Capabilities
 
-Khi một workload Kubernetes không đạt trạng thái mong muốn, thông báo `Pending`, `NotReady` hoặc `ProgressDeadlineExceeded` chỉ cho biết **hệ thống đang ở đâu**. Để tìm nguyên nhân, cần ghép ba nguồn chứng cứ: **Event** mô tả diễn biến mà thành phần Kubernetes báo cáo; **Condition** ghi nhận kết luận hiện tại của một tài nguyên; **Audit log** (nếu được bật và có quyền truy cập) cho biết yêu cầu nào đã đi qua Kubernetes API server, từ danh tính nào và kết quả ra sao.
+When a Kubernetes workload fails to reach its desired state, messages such as `Pending`, `NotReady`, or `ProgressDeadlineExceeded` only tell **where the system currently stands**. To find the cause, you need to correlate three sources of evidence: **Events** describe transitions or occurrences reported by Kubernetes components; **Conditions** record a resource's current evaluated state; and **Audit logs** (if enabled and accessible) show which requests passed through the Kubernetes API server, from which identity, and with what outcome.
 
-Bài này nằm trong phần **Quan sát hệ thống** của lộ trình điều phối Kubernetes. Mục tiêu là đọc được các tín hiệu từ Pod, Deployment và Node; đối chiếu chúng theo thời gian và tài nguyên; xác định giới hạn quan sát của mỗi cụm; sau đó đưa ra bước khắc phục hoặc chuyển tuyến dựa trên bằng chứng. Các lệnh minh họa mang tính **đọc/kiểm tra**, phù hợp khi điều tra trên cụm dùng chung.
+This lesson belongs to the **Cluster Observability** section of the Kubernetes orchestration track. The goal is to read signals from Pods, Deployments, and Nodes; correlate them by time and resource; identify each cluster's observability limits; and then propose remediation steps or escalations based on evidence. The illustrative commands are **read/inspection** operations suitable for investigating shared clusters.
 
-## 1. Ba nguồn dữ liệu trả lời ba câu hỏi khác nhau
+## 1. Three data sources answering three different questions
 
-| Tín hiệu | Câu hỏi trả lời tốt nhất | Nơi lấy thông tin | Giới hạn quan trọng |
+| Signal | Question it answers best | Where to get it | Key limitations |
 | --- | --- | --- | --- |
-| **Event** | “Điều gì vừa xảy ra với Pod/Node/Deployment?” | API Event, `kubectl get events`, `kubectl events`, `kubectl describe` | Thường lưu ngắn hạn; có thể gộp các lần lặp, đến muộn hoặc bị bỏ sót |
-| **Condition** | “Bộ điều khiển hiện đánh giá tài nguyên thế nào, vì sao?” | `.status.conditions` trong đối tượng Kubernetes | Là trạng thái gần nhất do controller/agent cập nhật, không phải lịch sử đầy đủ |
-| **Audit log** | “Ai hoặc thành phần nào gọi API, thao tác gì, được phép hay bị từ chối?” | Log audit của API server hoặc nền tảng logging do nhà cung cấp quản lý | Không mặc nhiên được bật/cho phép đọc; chỉ phản ánh hoạt động API theo chính sách audit |
+| **Event** | "What just happened to the Pod/Node/Deployment?" | Event API, `kubectl get events`, `kubectl events`, `kubectl describe` | Typically short retention; repeated events may be aggregated, delayed, or omitted |
+| **Condition** | "How does the controller currently evaluate the resource, and why?" | `.status.conditions` on Kubernetes objects | Latest state updated by controller/agent, not a full history |
+| **Audit log** | "Who or what component called the API, what action was performed, and was it allowed or denied?" | API server audit logs or provider-managed logging platform | Not enabled or readable by default; reflects only API activity per audit policy |
 
-Sơ đồ sau cho thấy ba tín hiệu hình thành ở những điểm khác nhau:
+The diagram below shows how the three signals originate at different points:
 
 ```mermaid
 flowchart LR
-    U["Người dùng / CI / Controller"] -->|Yêu cầu API| A["Kubernetes API server"]
-    A -->|Nếu có audit policy và backend| L["Audit log"]
-    A <--> O["Đối tượng: spec + status"]
-    C["Scheduler / Controller / Kubelet"] -->|Quan sát, reconcile| O
-    C -->|Ghi nhận diễn biến| E["Event API"]
+    U["User / CI / Controller"] -->|API request| A["Kubernetes API server"]
+    A -->|If audit policy and backend exist| L["Audit log"]
+    A <--> O["Object: spec + status"]
+    C["Scheduler / Controller / Kubelet"] -->|Observe, reconcile| O
+    C -->|Record occurrences| E["Event API"]
     E --> K["kubectl events / describe"]
     O --> D["kubectl get -o yaml / jsonpath"]
 ```
 
-**Nguyên tắc đọc:** bắt đầu từ đối tượng đang lỗi và các Condition của nó, lần sang Event để hiểu diễn biến, rồi dùng Audit log khi câu hỏi liên quan đến **thay đổi cấu hình, danh tính thao tác hoặc quyền truy cập API**. Một nguồn riêng lẻ thường không đủ để khẳng định nguyên nhân.
+**Reading principle:** start from the failing object and its Conditions, trace into Events to understand what happened, and turn to Audit logs when the question involves **configuration changes, acting identity, or API access permissions**. A single source on its own is often insufficient to prove the root cause.
 
-## 2. Kiểm tra khả năng quan sát của cụm trước khi điều tra
+## 2. Checking cluster observability capabilities before investigating
 
-Không phải người vận hành nào cũng có quyền xem tất cả namespace, Node hay log của control plane. Trước hết xác minh đúng context và namespace:
+Not every operator has permission to view all namespaces, Nodes, or control-plane logs. First verify the correct context and namespace:
 
 ```bash
 kubectl config current-context
@@ -41,53 +41,53 @@ kubectl auth can-i get nodes
 kubectl auth can-i list events --all-namespaces
 ```
 
-Trong bài, `app` là namespace ví dụ, `web` là tên Deployment, `web-xxxxx-yyyyy` là tên Pod; thay bằng giá trị thực tế của cụm. Không dùng lệnh sửa cấu hình trong lúc đang thu thập bằng chứng, trừ khi quy trình ứng phó sự cố cho phép.
+In this lesson, `app` is an example namespace, `web` is the Deployment name, and `web-xxxxx-yyyyy` is a Pod name; replace them with your cluster's actual values. Avoid running configuration-modifying commands while gathering evidence, unless incident response procedures permit it.
 
-Phân biệt ba mức khả năng:
+Distinguish three capability levels:
 
-1. **Có quyền đọc tài nguyên trong namespace:** xem Pod, Deployment, ReplicaSet, Condition và Event trong namespace; thường đủ để tìm lỗi workload thông dụng.
-2. **Có quyền đọc rộng hơn:** xem Event nhiều namespace và Condition của Node; giúp phát hiện thiếu tài nguyên, sự cố Node, admission hoặc networking có phạm vi lớn.
-3. **Có audit log và quyền xem log:** đối chiếu được tác nhân và kết quả của các API request. Với cụm tự quản lý, quản trị viên cấu hình audit policy và backend. Với cụm managed, log có thể nằm trong dịch vụ logging của nhà cung cấp và cần bật riêng, cấp quyền IAM/nhóm tương ứng.
+1. **Namespace resource read access:** inspect Pods, Deployments, ReplicaSets, Conditions, and Events within a namespace; usually enough for common workload errors.
+2. **Broader read access:** inspect Events across namespaces and Node Conditions; helps detect resource shortages, Node issues, admission rejections, or wide-impact networking problems.
+3. **Audit logs enabled and readable:** correlate the actor and outcome of API requests. For self-managed clusters, administrators configure the audit policy and backend. For managed clusters, logs may reside in the provider's logging service and require separate enabling and IAM/group permissions.
 
-Lệnh `kubectl auth can-i` kiểm tra quyền **Kubernetes RBAC** đối với tài nguyên API. Nó **không** chứng minh bạn có quyền xem audit log trong CloudWatch, Cloud Logging, Azure Monitor hoặc hệ thống SIEM. Nếu không có audit, ghi nhận giới hạn đó và tiếp tục điều tra bằng Condition, Event, trạng thái resource và log ứng dụng.
+`kubectl auth can-i` checks **Kubernetes RBAC** permissions on API resources. It does **not** verify whether you can read audit logs in CloudWatch, Cloud Logging, Azure Monitor, or a SIEM system. If audit logs are unavailable, note that limitation explicitly and continue investigating with Conditions, Events, resource state, and application logs.
 
-## 3. Đọc Event: dòng sự kiện ngắn hạn của thành phần Kubernetes
+## 3. Reading Events: short-lived stream of Kubernetes component occurrences
 
-### 3.1. Liệt kê và khoanh vùng
+### 3.1. Listing and scoping
 
 ```bash
-# Event trong namespace, sắp theo thời điểm tạo đối tượng Event.
+# Events in a namespace, sorted by Event object creation timestamp.
 kubectl -n app get events --sort-by=.metadata.creationTimestamp
 
-# Ưu tiên các cảnh báo (Warning).
+# Prioritize warnings (Warning).
 kubectl -n app get events --field-selector type=Warning
 
-# Xem cả cụm nếu có quyền.
+# Cluster-wide view if permitted.
 kubectl get events -A --sort-by=.metadata.creationTimestamp
 
-# Xem các Event liên quan Pod, kèm trạng thái Pod.
+# Inspect Events related to a Pod, alongside Pod status.
 kubectl -n app describe pod web-xxxxx-yyyyy
 
-# Trên phiên bản kubectl có lệnh "events":
+# On kubectl versions supporting the "events" subcommand:
 kubectl -n app events --for pod/web-xxxxx-yyyyy
 kubectl -n app events --for pod/web-xxxxx-yyyyy --watch
 ```
 
-`kubectl describe pod` rất hữu ích vì đặt Event bên cạnh tình trạng container, probe, scheduling và volume của **cùng Pod**. Khi chỉ quan sát Event qua `kubectl get events`, hãy đối chiếu cột đối tượng liên quan (thường hiển thị là `OBJECT`) để tránh lấy nhầm Pod cũ có tên gần giống.
+`kubectl describe pod` is very useful because it places Events right next to container statuses, probes, scheduling, and volumes of the **same Pod**. When reading Events solely via `kubectl get events`, check the involved object column (usually `OBJECT`) to avoid mixing up an old Pod with a similar name.
 
-Một Event có thể chứa các thành phần sau:
+An Event may contain these fields:
 
-| Trường / khái niệm | Cách diễn giải |
+| Field / concept | How to interpret |
 | --- | --- |
-| `type` | Thường là `Normal` hoặc `Warning`; Warning là dấu hiệu cần xem xét, không tự chứng minh có sự cố |
-| `reason` | Mã ngắn như `FailedScheduling`, `FailedMount`, `BackOff`, `Pulled` |
-| `message` / `note` | Mô tả do thành phần phát Event cung cấp; đọc nguyên văn để tìm tài nguyên và lý do |
-| `involvedObject` / `regarding` | Object liên quan; tên trường khác nhau giữa Event API cũ và `events.k8s.io/v1` |
-| `source` / `reportingController` | Thành phần báo cáo (scheduler, kubelet, controller...) |
-| `count` / `series.count` | Số lần được tổng hợp; một dòng không nhất thiết tương ứng một lần xảy ra |
-| `lastTimestamp` / `series.lastObservedTime` | Mốc lặp gần đây nếu được cung cấp; có thể khác thời điểm tạo Event |
+| `type` | Usually `Normal` or `Warning`; Warning flags items needing attention, not automatic proof of an incident |
+| `reason` | Short code such as `FailedScheduling`, `FailedMount`, `BackOff`, `Pulled` |
+| `message` / `note` | Description emitted by the reporting component; read verbatim for resource names and reasons |
+| `involvedObject` / `regarding` | Related object; field names differ between legacy Event API and `events.k8s.io/v1` |
+| `source` / `reportingController` | Reporting component (scheduler, kubelet, controller...) |
+| `count` / `series.count` | Aggregation count; one row does not necessarily correspond to a single occurrence |
+| `lastTimestamp` / `series.lastObservedTime` | Most recent repetition timestamp if provided; may differ from Event creation time |
 
-Ví dụ kết quả minh họa:
+Illustrative example output:
 
 ```text
 TYPE      REASON             OBJECT                      MESSAGE
@@ -97,49 +97,49 @@ Warning   Failed             pod/web-fghij-67890         Failed to pull image "r
 Warning   BackOff            pod/web-fghij-67890         Back-off pulling image "registry.example/web:2.0.0"
 ```
 
-Hai Pod trong ví dụ gặp **hai lỗi khác nhau**: Pod thứ nhất không được scheduler đặt lên Node vì thiếu CPU theo yêu cầu tài nguyên; Pod thứ hai đã được đặt nhưng không tải được image. Không gộp mọi `Pending` thành lỗi scheduler.
+The two Pods in the example hit **two different failures**: the first Pod could not be placed on a Node by the scheduler due to insufficient CPU for its resource requests; the second Pod was scheduled but failed to pull its image. Never lump every `Pending` Pod together as a scheduler error.
 
-### 3.2. Không coi Event là nhật ký lịch sử hoàn chỉnh
+### 3.2. Do not treat Events as a complete historical log
 
-Event là thông tin vận hành *best effort*, thường có thời gian lưu tương đối ngắn (thời gian cụ thể phụ thuộc cấu hình API server và nền tảng). Một chuỗi lỗi lặp có thể bị gộp vào một Event có `count` tăng dần; thuật toán giới hạn tốc độ hoặc việc thay thế Pod cũng có thể khiến lịch sử thiếu đoạn.
+Events are *best-effort* operational telemetry, typically with a relatively short retention period (exact duration depends on API server and platform configuration). Repeated identical errors may be collapsed into a single Event with an incrementing `count`; rate limiting or Pod replacement can also leave gaps in history.
 
-`--sort-by=.metadata.creationTimestamp` sắp theo **thời điểm tạo object Event**, không chắc phản ánh lần lặp gần nhất. Khi cần xác định sự kiện vừa lặp lại, xem thêm `lastTimestamp` hoặc `series.lastObservedTime` tùy API. Không suy luận “không có Event nghĩa là không có lỗi”: Event có thể đã hết hạn, chưa được phát, không truy cập được, hoặc nằm ở namespace/đối tượng khác.
+`--sort-by=.metadata.creationTimestamp` sorts by **Event object creation time**, which does not necessarily reflect the latest occurrence. To verify recent repetitions, also inspect `lastTimestamp` or `series.lastObservedTime` depending on the API. Do not infer "no Event means no error": an Event may have expired, not been emitted, been inaccessible, or been attached to a different namespace/object.
 
-Trường của Event giữa API `v1` cũ và `events.k8s.io/v1` có thể khác; sử dụng `kubectl describe` hoặc xem YAML/JSON đúng API để đọc ý nghĩa thay vì dựa cố định vào tên một trường.
+Event fields can differ between legacy `v1` and `events.k8s.io/v1`; use `kubectl describe` or inspect YAML/JSON for the exact API rather than hardcoding assumptions about a single field name.
 
-## 4. Đọc Condition: kết luận trạng thái của bộ điều khiển
+## 4. Reading Conditions: controller state conclusions
 
-Condition thường là một phần của `status`, gồm `type`, `status` (`True`, `False` hoặc `Unknown`), `reason`, `message` và thời điểm chuyển trạng thái nếu loại tài nguyên cung cấp. Với một số kiểu Condition chuẩn hóa, có thể có `observedGeneration` để cho biết Condition phản ánh đời cấu hình nào.
+A Condition is typically part of `status`, containing `type`, `status` (`True`, `False`, or `Unknown`), `reason`, `message`, and transition time if provided by that resource type. Some standardized Condition types also include `observedGeneration` to indicate which configuration generation the Condition reflects.
 
-`status: "False"` **không luôn là bất thường**. Ví dụ, Node có `MemoryPressure=False` là không có áp lực bộ nhớ, trong khi Pod có `Ready=False` nghĩa là Pod chưa sẵn sàng nhận lưu lượng theo điều kiện readiness.
+`status: "False"` **is not always abnormal**. For example, a Node having `MemoryPressure=False` means there is no memory pressure, whereas a Pod having `Ready=False` means the Pod is not ready to receive traffic under readiness rules.
 
-### 4.1. Deployment: tách trạng thái rollout và khả dụng
+### 4.1. Deployment: separating rollout progress from availability
 
 ```bash
 kubectl -n app get deployment web -o yaml
 kubectl -n app describe deployment web
 kubectl -n app rollout status deployment/web --timeout=90s
 
-# So sánh đời cấu hình mong muốn và đời cấu hình đã được controller quan sát.
+# Compare desired configuration generation and generation observed by controller.
 kubectl -n app get deployment web -o jsonpath='{.metadata.generation}{" / "}{.status.observedGeneration}{"\n"}'
 
-# In các Condition của Deployment.
+# Print Deployment Conditions.
 kubectl -n app get deployment web -o jsonpath='{range .status.conditions[*]}{.type}{"\t"}{.status}{"\t"}{.reason}{"\t"}{.message}{"\n"}{end}'
 ```
 
-Các Condition thường gặp của Deployment:
+Common Deployment Conditions:
 
-| Condition | Cách hiểu |
+| Condition | How to read |
 | --- | --- |
-| `Available=True` | Deployment đáp ứng mức khả dụng tối thiểu mà controller đánh giá |
-| `Available=False` | Chưa đạt mức khả dụng đó; kiểm tra Pod Ready, replica, surge/unavailable |
-| `Progressing=True` | Controller ghi nhận quá trình tiến triển hoặc đã có ReplicaSet mới khả dụng; cần đọc kèm `reason` |
-| `Progressing=False` với `reason=ProgressDeadlineExceeded` | Tiến trình rollout chưa đạt mốc thành công trong `progressDeadlineSeconds` |
-| `ReplicaFailure=True` | Có lỗi khi tạo/xóa replica, thường dẫn đến kiểm tra ReplicaSet, quota, admission |
+| `Available=True` | Deployment meets the minimum availability evaluated by the controller |
+| `Available=False` | Has not met that availability level; check Pod Ready, replicas, surge/unavailable |
+| `Progressing=True` | Controller records rollout progress or a new ReplicaSet became available; always read `reason` |
+| `Progressing=False` with `reason=ProgressDeadlineExceeded` | Rollout failed to reach success criteria within `progressDeadlineSeconds` |
+| `ReplicaFailure=True` | Error creating/deleting replicas, often pointing to ReplicaSet, quota, or admission checks |
 
-Nếu `metadata.generation > status.observedGeneration`, controller có thể **chưa quan sát cấu hình mới** tại thời điểm lấy mẫu; đừng coi Condition cũ là kết quả cuối cùng của thay đổi vừa áp dụng. `observedGeneration` không hiện diện ở mọi Condition của mọi resource; với Deployment thường kiểm tra ở `status.observedGeneration` của object.
+If `metadata.generation > status.observedGeneration`, the controller may **not have observed the new configuration yet** at sample time; do not treat stale Conditions as the final result of a just-applied change. `observedGeneration` is not present on every Condition of every resource; for Deployments, check `status.observedGeneration` on the object.
 
-Khi rollout chưa thành công, xem cả `spec.replicas`, `status.updatedReplicas`, `status.readyReplicas`, `status.availableReplicas` và ReplicaSet của Deployment:
+When a rollout has not succeeded, also inspect `spec.replicas`, `status.updatedReplicas`, `status.readyReplicas`, `status.availableReplicas`, and the Deployment's ReplicaSets:
 
 ```bash
 kubectl -n app get deployment web -o wide
@@ -147,9 +147,9 @@ kubectl -n app get replicasets
 kubectl -n app get pods -o wide
 ```
 
-Một Deployment có `Progressing=True` không đồng nghĩa tất cả Pod đã Ready. Luôn đối chiếu điều kiện `Available` và số replica thực tế.
+A Deployment with `Progressing=True` does not guarantee all Pods are Ready. Always cross-check `Available` and actual replica counts.
 
-### 4.2. Pod: tách lỗi scheduling, khởi tạo và readiness
+### 4.2. Pod: separating scheduling, initialization, and readiness failures
 
 ```bash
 kubectl -n app get pod web-xxxxx-yyyyy -o yaml
@@ -157,16 +157,16 @@ kubectl -n app describe pod web-xxxxx-yyyyy
 kubectl -n app get pod web-xxxxx-yyyyy -o jsonpath='{range .status.conditions[*]}{.type}{"\t"}{.status}{"\t"}{.reason}{"\n"}{end}'
 ```
 
-Một số Condition của Pod:
+Common Pod Conditions:
 
-- `PodScheduled=False`, `reason=Unschedulable`: chưa tìm được Node đáp ứng ràng buộc, hãy đọc Event `FailedScheduling`.
-- `Initialized=False`: bước khởi tạo còn vướng; xem init containers và các Event liên quan.
-- `ContainersReady=False`: một hoặc nhiều container chưa đạt readiness; kiểm tra `containerStatuses`, image pull, trạng thái chạy và readiness probe.
-- `Ready=False`: Pod chưa sẵn sàng làm endpoint cho Service theo cơ chế readiness thông thường; có thể do container, readiness gate hoặc các điều kiện khác.
+- `PodScheduled=False`, `reason=Unschedulable`: no Node satisfied constraints; read the `FailedScheduling` Event.
+- `Initialized=False`: initialization is blocked; check init containers and related Events.
+- `ContainersReady=False`: one or more containers are not ready; inspect `containerStatuses`, image pulls, running state, and readiness probes.
+- `Ready=False`: Pod is not ready to serve as a Service endpoint under normal readiness rules; may be due to containers, readiness gates, or other conditions.
 
-`phase=Running` không đồng nghĩa `Ready=True`. Tương tự, một Pod `Pending` có thể do chưa được scheduling, đang lấy image, đang tạo sandbox hoặc đang mount volume. Xem `status.conditions` **cùng** `status.containerStatuses`, `initContainerStatuses` và Event.
+`phase=Running` does not equal `Ready=True`. Similarly, a `Pending` Pod may be unscheduled, pulling images, creating its sandbox, or mounting volumes. Read `status.conditions` **together with** `status.containerStatuses`, `initContainerStatuses`, and Events.
 
-### 4.3. Node: đọc đúng dấu của từng loại Condition
+### 4.3. Node: reading the polarity of each Condition
 
 ```bash
 kubectl get nodes -o wide
@@ -174,39 +174,39 @@ kubectl describe node worker-2
 kubectl get node worker-2 -o jsonpath='{range .status.conditions[*]}{.type}{"\t"}{.status}{"\t"}{.reason}{"\n"}{end}'
 ```
 
-`Ready=True` thể hiện Node được nhận định sẵn sàng; `Ready=False` hoặc `Unknown` cần kiểm tra kết nối/heartbeat, kubelet và hạ tầng. Các Condition `MemoryPressure`, `DiskPressure`, `PIDPressure` nếu `True` mới chỉ ra áp lực tương ứng. Không đọc `DiskPressure=False` thành lỗi.
+`Ready=True` indicates the Node is considered ready; `Ready=False` or `Unknown` calls for checking connectivity/heartbeats, kubelet, and infrastructure. `MemoryPressure`, `DiskPressure`, and `PIDPressure` indicate the corresponding pressure only when `True`. Do not misread `DiskPressure=False` as an error.
 
-Với cụm bị giới hạn quyền Node, điều tra từ Event `FailedScheduling` và trạng thái Pod trước, sau đó cung cấp bằng chứng để quản trị viên kiểm tra Node.
+On clusters with restricted Node permissions, investigate from `FailedScheduling` Events and Pod status first, then hand evidence to administrators to inspect the Node.
 
-## 5. Đọc Audit log: lần vết yêu cầu tới API server
+## 5. Reading Audit logs: tracing API server requests
 
-Audit của Kubernetes ghi lại request đến API server theo chính sách và backend được cấu hình. Nó giúp trả lời:
+Kubernetes auditing records requests sent to the API server according to the configured policy and backend. It helps answer:
 
-- Ai, service account nào hoặc thành phần nào gọi API?
-- Họ thực hiện `create`, `update`, `patch`, `delete`, `get`... trên tài nguyên nào, ở namespace nào?
-- API server trả thành công hay lỗi như `403 Forbidden`, `409 Conflict`?
-- Hành động xảy ra lúc nào, có liên quan lần Deployment đổi cấu hình không?
+- Which user, service account, or component called the API?
+- Did they execute `create`, `update`, `patch`, `delete`, `get`, etc., on which resource, and in which namespace?
+- Did the API server return success or an error such as `403 Forbidden` or `409 Conflict`?
+- When did the action happen, and does it correlate with a Deployment config change?
 
-**Audit log không phải log ứng dụng, không trực tiếp ghi mọi hoạt động bên trong container, và không đảm bảo phản ánh nguyên nhân của lỗi tại kubelet.** Nếu image registry không truy cập được, Event có thể ghi lỗi trong khi audit chỉ cho biết Pod/Deployment được tạo hoặc sửa qua API.
+**Audit logs are not application logs, do not directly record activity inside containers, and do not reflect kubelet-level failure causes.** If an image registry is unreachable, Events record that failure while audit logs only show the Pod/Deployment was created or modified via the API.
 
-### 5.1. Điều kiện để có log audit
+### 5.1. Conditions for having audit logs
 
-Với control plane **tự quản lý**, API server cần audit policy và một backend thích hợp như tệp log hoặc webhook. Các cấp ghi phổ biến:
+For a **self-managed** control plane, the API server needs an audit policy and an appropriate backend such as a log file or webhook. Common logging levels:
 
-| Audit level | Dữ liệu có thể ghi | Khi nào phù hợp |
+| Audit level | Data that may be recorded | When appropriate |
 | --- | --- | --- |
-| `None` | Không ghi sự kiện tương ứng | Loại trừ chủ đích; phải cân nhắc mất dấu vết |
-| `Metadata` | Metadata request/response, danh tính, đối tượng, mã phản hồi; không có body | Điểm khởi đầu cho truy vết hoạt động API |
-| `Request` | Thêm request body nếu áp dụng | Điều tra thay đổi chi tiết khi chính sách cho phép |
-| `RequestResponse` | Thêm request và response body nếu áp dụng | Chẩn đoán sâu nhưng tăng dung lượng và rủi ro chứa dữ liệu nhạy cảm |
+| `None` | Do not record matching events | Intentional exclusion; must weigh loss of trail |
+| `Metadata` | Request/response metadata, identity, object, status code; no bodies | Baseline starting point for tracing API activity |
+| `Request` | Adds request body where applicable | Investigating detailed changes when policy allows |
+| `RequestResponse` | Adds request and response bodies where applicable | Deep diagnostics, but increases volume and risk of capturing sensitive data |
 
-Các stage có thể xuất hiện gồm `RequestReceived`, `ResponseStarted` (đặc biệt với request kéo dài), `ResponseComplete` và `Panic`. Policy có thể bỏ một số stage. Một request có thể sinh nhiều bản ghi theo stage, nhận diện bằng `auditID`. Không đếm mỗi dòng log là một hành động độc lập.
+Stages that can appear include `RequestReceived`, `ResponseStarted` (especially for long-running requests), `ResponseComplete`, and `Panic`. Policies may omit certain stages. One request can generate multiple records by stage, linked by `auditID`. Do not count each log line as an independent action.
 
-Với control plane **managed**, audit thường được xuất ra hệ thống log do nhà cung cấp vận hành. Cần kiểm tra **dịch vụ log, loại log, tình trạng bật log, retention, quyền xem và độ trễ chuyển tiếp** theo chính cụm. Không giả định mọi cụm EKS/GKE/AKS đều có cùng category hoặc hiển thị cùng lượng dữ liệu.
+For a **managed** control plane, audit logs are usually shipped to a provider-operated logging system. Verify **the logging service, log category, enablement status, retention, read permissions, and forwarding latency** for your specific cluster. Never assume EKS/GKE/AKS clusters share identical categories or expose the same data.
 
-### 5.2. Nhận diện các trường cốt lõi
+### 5.2. Identifying core fields
 
-Bản ghi JSON dưới đây **minh họa** một yêu cầu thay đổi Deployment được API server chấp nhận; không phải log thực của cụm:
+The JSON record below **illustrates** a Deployment modification request accepted by the API server; it is not an actual cluster log:
 
 ```json
 {
@@ -231,9 +231,9 @@ Bản ghi JSON dưới đây **minh họa** một yêu cầu thay đổi Deploym
 }
 ```
 
-Cách đọc: vào thời điểm UTC nêu trên, danh tính `alice@example.com` gửi yêu cầu `patch` tới Deployment `app/web`; stage `ResponseComplete` có mã `200`. **Không suy ra nội dung field được sửa từ log cấp `Metadata`**. Để biết image hoặc số replica hiện tại, phải đọc spec của Deployment; muốn biết chính xác payload thay đổi trong quá khứ, cần audit level phù hợp hoặc lịch sử thay đổi đáng tin cậy khác (GitOps, CI/CD, version control).
+How to read it: at the UTC timestamp shown, identity `alice@example.com` sent a `patch` request to Deployment `app/web`; stage `ResponseComplete` returned status `200`. **Do not infer which fields were modified from a `Metadata`-level log.** To see the current image or replica count, read the Deployment spec; to know the exact historical change payload, you need an appropriate audit level or another reliable change history (GitOps, CI/CD, version control).
 
-Đối với backend ghi tệp trên control plane tự quản lý, có thể lọc JSON line bằng `jq` nếu người vận hành có quyền truy cập hợp lệ:
+For a file backend on a self-managed control plane, JSON lines can be filtered with `jq` if the operator holds valid access:
 
 ```bash
 jq -c '
@@ -251,166 +251,166 @@ jq -c '
 ' /var/log/kubernetes/audit.log
 ```
 
-Đường dẫn trên **chỉ là ví dụ**: vị trí tệp phụ thuộc cờ cấu hình API server; nhiều cụm managed không cho truy cập filesystem control plane. Nếu log nằm trong dịch vụ tập trung, chuyển tiêu chí lọc tương đương sang cú pháp truy vấn của dịch vụ: khoảng thời gian, `objectRef.namespace`, `objectRef.resource`, `objectRef.name`, `verb`, `responseStatus.code` và `user.username`.
+The path above is **only an example**: file location depends on API server flags; many managed clusters do not permit control-plane filesystem access. If logs live in a centralized service, translate the equivalent filter criteria to that service's query syntax: time range, `objectRef.namespace`, `objectRef.resource`, `objectRef.name`, `verb`, `responseStatus.code`, and `user.username`.
 
-Để điều tra lỗi quyền, tìm request bị `403` theo user/service account và tài nguyên. Để điều tra thay đổi gây rollout, tìm `patch/update` của Deployment ở gần thời điểm `metadata.generation` tăng. Tên người dùng trong audit có thể là service account hoặc controller; diễn giải theo đúng chủ thể và luồng tự động hóa.
+To investigate permission failures, search for `403` requests by user/service account and resource. To investigate changes triggering a rollout, look for `patch/update` on the Deployment around the time `metadata.generation` incremented. The username in audit logs may be a service account or controller; interpret it according to the actual actor and automation flow.
 
-### 5.3. Khi audit không sẵn có
+### 5.3. When audit logs are unavailable
 
-Không tự bật audit hoặc tăng level ghi trong lúc xử lý một sự cố nếu chưa có quy trình vận hành: việc thay policy có thể cần thao tác control plane, ảnh hưởng tải log và phát sinh dữ liệu nhạy cảm. Có thể:
+Do not enable auditing or raise logging levels mid-incident without an operational change process: policy changes can require control-plane operations, increase log load, and capture sensitive data. Instead:
 
-1. Ghi rõ “audit chưa bật”, “không được phân quyền”, hoặc “ngoài retention” trong biên bản để tránh kết luận thiếu căn cứ.
-2. Kiểm tra spec, Condition, Event và lịch sử triển khai trên pipeline/GitOps nếu được cấp quyền.
-3. Xem `managedFields` của object khi phù hợp, ví dụ:
+1. Explicitly document "audit not enabled", "no access permissions", or "outside retention" in the incident notes to avoid unsupported conclusions.
+2. Check spec, Conditions, Events, and deployment history in pipelines/GitOps if authorized.
+3. Inspect `managedFields` on the object when useful, e.g.:
 
    ```bash
    kubectl -n app get deployment web -o yaml --show-managed-fields
    ```
 
-   `managedFields.manager` gợi ý công cụ/controller quản lý một số field; **không chứng minh người cụ thể đã thực hiện thao tác**, và không thay thế audit log.
-4. Nhờ nhóm vận hành control plane hoặc logging cung cấp truy vấn theo khoảng thời gian và tài nguyên cụ thể.
+   `managedFields.manager` suggests which tool/controller manages specific fields; it **does not prove which human executed an operation**, and does not replace audit logs.
+4. Ask the control-plane or logging operations team to run a query for the specific time window and resource.
 
-## 6. Ghép ba tín hiệu để tìm nguyên nhân
+## 6. Correlating all three signals to find root cause
 
-Đừng ghép chỉ theo tên Pod vì Deployment có thể liên tục tạo Pod mới. Khi có thể, đối chiếu **namespace + loại object + tên + UID**, mối liên hệ Deployment → ReplicaSet → Pod, và một khoảng thời gian nhất quán (ưu tiên UTC trong log tập trung). Với audit, `auditID` giúp nối các stage của **cùng API request**, còn UID/tên object và timestamp giúp liên kết với Event và Condition.
+Do not correlate by Pod name alone because Deployments continuously create new Pods. Whenever possible, match **namespace + object kind + name + UID**, the Deployment → ReplicaSet → Pod chain, and a consistent time range (prefer UTC in centralized logs). In audit logs, `auditID` links stages of the **same API request**, while UID/object name and timestamps connect to Events and Conditions.
 
-### Tình huống A: Pod Pending vì thiếu CPU
+### Scenario A: Pod Pending due to insufficient CPU
 
-1. `kubectl -n app get pods -o wide` cho thấy Pod `Pending` chưa được gán Node.
-2. `kubectl -n app describe pod <pod>` có Event `FailedScheduling`: “Insufficient cpu”.
-3. `PodScheduled=False` với `reason=Unschedulable` xác nhận Pod chưa qua scheduling.
-4. Nếu cần biết **ai thay đổi yêu cầu CPU/affinity trước đó**, truy audit cho `patch/update` của Deployment/Pod; audit không cần thiết để xác nhận triệu chứng thiếu CPU.
+1. `kubectl -n app get pods -o wide` shows the Pod is `Pending` with no Node assigned.
+2. `kubectl -n app describe pod <pod>` has a `FailedScheduling` Event: "Insufficient cpu".
+3. `PodScheduled=False` with `reason=Unschedulable` confirms the Pod did not pass scheduling.
+4. If you need to know **who changed CPU requests or affinity beforehand**, query audit logs for `patch/update` on the Deployment/Pod; audit is not needed to confirm the insufficient CPU symptom.
 
-Hướng xử lý cần được phê duyệt theo chính sách cụm: kiểm tra `requests.cpu`, quota, node allocatable, taint/toleration, affinity và khả năng scale node. Chỉ giảm request khi số liệu sử dụng và yêu cầu ứng dụng cho phép.
+Remediation must be approved per cluster policy: check `requests.cpu`, quotas, node allocatable, taint/toleration, affinity, and node scaling capability. Lower requests only when usage data and application requirements justify it.
 
-### Tình huống B: Rollout chưa khả dụng do không kéo được image
+### Scenario B: Rollout unavailable because image cannot be pulled
 
-1. Deployment có `Available=False`; rollout có thể xuất hiện `Progressing=False` với `ProgressDeadlineExceeded` nếu quá deadline.
-2. Pod mới đã `PodScheduled=True` nhưng `ContainersReady=False`, `Ready=False`.
-3. Event của Pod có `Failed` hoặc `BackOff`, message nói rõ lỗi registry, xác thực hoặc image tag.
-4. Đọc image đang khai báo bằng:
+1. Deployment shows `Available=False`; rollout may show `Progressing=False` with `ProgressDeadlineExceeded` if past deadline.
+2. New Pod has `PodScheduled=True` but `ContainersReady=False`, `Ready=False`.
+3. Pod Events include `Failed` or `BackOff`, with messages detailing registry, auth, or image tag errors.
+4. Inspect the declared image with:
 
    ```bash
    kubectl -n app get deployment web -o jsonpath='{.spec.template.spec.containers[*].image}{"\n"}'
    kubectl -n app describe pod web-xxxxx-yyyyy
    ```
 
-5. Nếu image vừa đổi qua CD, audit cấp `Metadata` có thể cho biết request `patch` thành công của service account triển khai; cần đối chiếu pipeline/GitOps để biết chính xác commit hoặc image digest.
+5. If the image was recently changed by CD, `Metadata`-level audit logs can show a successful `patch` by the deploy service account; cross-check the pipeline/GitOps to find the exact commit or image digest.
 
-Không kết luận “Service hỏng” chỉ vì endpoint trống: Service có thể hoạt động bình thường nhưng không có Pod Ready để nhận lưu lượng.
+Do not conclude "the Service is broken" just because endpoints are empty: the Service may be healthy while no Ready Pod exists to receive traffic.
 
-### Tình huống C: Lệnh triển khai bị Forbidden
+### Scenario C: Deployment command fails with Forbidden
 
-1. Người triển khai nhận `Error from server (Forbidden)` khi chạy yêu cầu thay đổi.
-2. Deployment `generation` và Condition không đổi; có thể **không xuất hiện Event** mới trên workload vì request bị từ chối trước khi lưu thay đổi.
-3. Nếu audit bật, bản ghi request với `responseStatus.code=403`, `user.username`, `verb` và `objectRef` giúp phân biệt thiếu quyền của user/service account với lỗi vận hành khác.
-4. Kiểm tra read-only:
+1. The deployer receives `Error from server (Forbidden)` when submitting a change.
+2. Deployment `generation` and Conditions do not change; **no new Events** may appear on the workload because the request was rejected before persisting.
+3. If auditing is enabled, records with `responseStatus.code=403`, `user.username`, `verb`, and `objectRef` distinguish missing permissions for a user/service account from other operational failures.
+4. Check read-only:
 
    ```bash
    kubectl auth can-i patch deployments -n app
    kubectl auth can-i update deployments -n app
    ```
 
-Chỉnh RBAC là thay đổi quyền nhạy cảm; cần xác định verb, resource, namespace thực sự cần trước khi đề xuất cấp quyền.
+Modifying RBAC is a sensitive permission change; confirm the exact verb, resource, and namespace actually needed before proposing a grant.
 
-### Bảng nhận diện nhanh
+### Quick identification table
 
-| Dấu hiệu ban đầu | Condition cần xem | Event cần tìm | Audit có ích khi |
+| Initial symptom | Condition to inspect | Event to look for | When Audit helps |
 | --- | --- | --- | --- |
-| Pod `Pending`, chưa có Node | `PodScheduled` | `FailedScheduling` | Cần biết ai sửa resource requests/affinity |
-| Pod không lên vì volume | `Initialized`, `Ready`, trạng thái container | `FailedMount`, `FailedAttachVolume` | Cần truy việc tạo/sửa PVC/Pod |
-| Pod crash lặp | `ContainersReady`, `Ready`; container status | `BackOff` | Cần truy ai đổi image/config; xem thêm `kubectl logs --previous` |
-| Rollout quá deadline | `Available`, `Progressing`, `ReplicaFailure` | Event của Deployment/ReplicaSet/Pod | Cần truy request triển khai |
-| Node không sẵn sàng | Node `Ready`, các Pressure Condition | Event của Node/Pod liên quan | Cần truy thao tác cordon/taint qua API nếu có log |
-| Yêu cầu API bị từ chối | Có thể không đổi | Có thể không có | Kiểm tra `403`, danh tính, verb, resource |
+| Pod `Pending`, no Node assigned | `PodScheduled` | `FailedScheduling` | Need to know who edited resource requests/affinity |
+| Pod stuck on volume | `Initialized`, `Ready`, container status | `FailedMount`, `FailedAttachVolume` | Need to trace PVC/Pod creation or edits |
+| Pod crash-looping | `ContainersReady`, `Ready`; container status | `BackOff` | Need to trace who changed image/config; also check `kubectl logs --previous` |
+| Rollout past deadline | `Available`, `Progressing`, `ReplicaFailure` | Deployment/ReplicaSet/Pod Events | Need to trace deployment API requests |
+| Node not ready | Node `Ready`, Pressure Conditions | Related Node/Pod Events | Need to trace cordon/taint API calls if logged |
+| API request denied | May be unchanged | May be absent | Inspect `403`, identity, verb, resource |
 
-## 7. Quy trình đọc tín hiệu khi có sự cố
+## 7. Signal-reading workflow during an incident
 
-Đối với một Deployment không khả dụng, có thể dùng chuỗi đọc bằng chứng sau:
+For an unavailable Deployment, use this evidence-gathering sequence:
 
 ```bash
-# 1. Đúng cluster và ảnh chụp trạng thái mong muốn/thực tế.
+# 1. Confirm cluster and snapshot desired/actual state.
 kubectl config current-context
 kubectl -n app get deployment web -o wide
 kubectl -n app describe deployment web
 
-# 2. Xem ReplicaSet, Pod và vị trí Node.
+# 2. Inspect ReplicaSets, Pods, and Node placement.
 kubectl -n app get replicasets
 kubectl -n app get pods -o wide
 
-# 3. Đọc trạng thái cụ thể của Pod đang lỗi.
+# 3. Read detailed status of the failing Pod.
 kubectl -n app describe pod web-xxxxx-yyyyy
 kubectl -n app get pod web-xxxxx-yyyyy -o yaml
 
-# 4. Quét Event có liên quan; lưu ý thời điểm tạo và lặp.
+# 4. Scan relevant Events; note creation and repetition times.
 kubectl -n app get events --sort-by=.metadata.creationTimestamp
 ```
 
-Sau đó thực hiện lần lượt:
+Then proceed step by step:
 
-1. **Xác định triệu chứng và object:** ghi namespace, Deployment, ReplicaSet, Pod, UID (nếu cần), cluster/context và thời điểm phát hiện.
-2. **Đọc Condition và các bộ đếm:** điều gì đang `False`/`Unknown`, `reason`/`message` nói gì, controller đã quan sát generation mới chưa?
-3. **Đọc Event của đúng object:** tìm Warning gần thời gian lỗi, đọc cả message và số lần lặp; đi tiếp đến Node, PVC, ReplicaSet khi cần.
-4. **Truy nguyên thay đổi bằng audit nếu có:** lọc theo object/namespace/thời gian, kiểm tra user/service account, verb, status code; đối chiếu GitOps/CI/CD.
-5. **Kiểm chứng giả thuyết:** ví dụ thiếu CPU phải có bằng chứng scheduling; lỗi image phải có bằng chứng pull; lỗi RBAC phải có thông báo Forbidden hoặc bản ghi 403.
-6. **Đề xuất hành động cụ thể và xác minh sau thay đổi:** đối chiếu Condition, replica, Event mới, log ứng dụng, readiness và lưu lượng. Tách quyền điều tra khỏi quyền sửa cụm.
+1. **Identify symptom and object:** record namespace, Deployment, ReplicaSet, Pod, UID (if needed), cluster/context, and detection time.
+2. **Read Conditions and counters:** what is `False`/`Unknown`, what do `reason`/`message` say, has the controller observed the new generation yet?
+3. **Read Events for the exact object:** find Warnings near the failure time, reading full messages and repetition counts; follow up on Node, PVC, and ReplicaSet as needed.
+4. **Trace changes via audit if available:** filter by object/namespace/time, check user/service account, verb, and status code; cross-check GitOps/CI/CD.
+5. **Verify the hypothesis:** e.g., insufficient CPU requires scheduling evidence; image errors require pull evidence; RBAC errors require Forbidden messages or 403 records.
+6. **Propose targeted action and verify afterward:** re-check Conditions, replicas, new Events, app logs, readiness, and traffic. Separate investigative permissions from cluster-modification permissions.
 
-Khi sự cố diễn ra nhanh, hãy lưu ngay các kết quả quan trọng vào hệ thống incident/ticket được phép, vì Event có thể hết hạn hoặc bị thay thế. Loại bỏ token, Secret, thông tin cá nhân và trường nhạy cảm khỏi ảnh chụp/log trước khi chia sẻ.
+When an incident unfolds rapidly, save key outputs immediately to an authorized incident/ticket system, because Events can expire or be replaced. Strip tokens, Secrets, personal data, and sensitive fields from screenshots/logs before sharing.
 
-## 8. Những bẫy thường gặp và thực hành vận hành an toàn
+## 8. Common pitfalls and safe operational practices
 
-- **Chỉ nhìn cột `STATUS`:** `Running` không bảo đảm Pod Ready; `Progressing=True` không bảo đảm Deployment Available. Cần đọc Condition chi tiết, replica và nguyên nhân.
-- **Xem Event là sự thật tuyệt đối:** Event có thể thiếu, lặp hoặc hết TTL; không thấy Event không loại trừ lỗi.
-- **Nhầm `False` luôn là hỏng:** `Node.DiskPressure=False` là trạng thái bình thường; phải hiểu nghĩa Condition theo loại resource.
-- **Đọc Condition cũ sau khi vừa apply:** so `metadata.generation` với `status.observedGeneration` và chờ controller reconcile.
-- **Nhầm audit với log container:** Audit trả lời *ai yêu cầu API làm gì*; lỗi runtime cần thêm Pod/Node Event, container status, log ứng dụng hoặc log kubelet (nếu được phép).
-- **Đánh đồng có cấu hình audit và có dữ liệu truy cập:** backend có thể không được bật, bị giới hạn policy, hết retention, trễ chuyển tiếp hoặc thiếu quyền xem.
-- **Bật `RequestResponse` cho mọi thứ:** có thể thu body chứa Secret hoặc dữ liệu nhạy cảm, gây tăng dung lượng. Áp dụng mức ghi tối thiểu đáp ứng yêu cầu, kiểm soát truy cập, lọc/redact phù hợp và chính sách retention.
-- **Coi mọi request thành công là rollout thành công:** HTTP `200` xác nhận API server đã xử lý yêu cầu; việc controller đưa workload đến trạng thái mong muốn vẫn diễn ra bất đồng bộ và phải xác minh bằng Condition/Event.
+- **Looking only at the `STATUS` column:** `Running` does not guarantee Pod Ready; `Progressing=True` does not guarantee Deployment Available. Read detailed Conditions, replica counts, and causes.
+- **Treating Events as absolute truth:** Events can be missing, aggregated, or expired; absence of Events does not rule out failure.
+- **Assuming `False` always means broken:** `Node.DiskPressure=False` is normal; interpret Condition semantics per resource type.
+- **Reading stale Conditions right after apply:** compare `metadata.generation` with `status.observedGeneration` and allow the controller to reconcile.
+- **Confusing audit logs with container logs:** Audit answers *who requested what from the API*; runtime failures require Pod/Node Events, container status, app logs, or kubelet logs (if permitted).
+- **Equating audit configuration with accessible data:** backends may be disabled, restricted by policy, past retention, delayed, or unreadable due to permissions.
+- **Enabling `RequestResponse` for everything:** risks capturing Secrets or sensitive bodies and increases volume. Use the minimum logging level needed, enforce access control, redact appropriately, and set retention policies.
+- **Treating every successful API request as a successful rollout:** HTTP `200` confirms the API server handled the request; controller reconciliation to desired state remains asynchronous and must be verified via Conditions/Events.
 
-Trong Kubernetes, **desired state** được khai báo ở `spec`; các controller liên tục reconcile rồi phản ánh ở `status`. Event giải thích nhiều bước trong quá trình đó, còn Audit log bổ sung lịch sử **yêu cầu vào API server** khi cụm có khả năng ghi và truy cập. Đọc đúng cả ba lớp giúp chuyển từ “Pod lỗi” sang kết luận kiểm chứng được như “scheduler không tìm được Node đủ CPU”, “kubelet không pull được image”, hoặc “pipeline bị RBAC từ chối”, và chọn bước xử lý phù hợp với quyền vận hành hiện có.
-# Đọc Event, condition và audit log theo khả năng cụm
+In Kubernetes, **desired state** is declared in `spec`; controllers continuously reconcile and reflect outcomes in `status`. Events explain many steps along that journey, while Audit logs add the history of **API server requests** when the cluster records and permits reading them. Reading all three layers properly shifts diagnosis from "Pod broken" to verifiable conclusions such as "scheduler found no Node with enough CPU", "kubelet cannot pull the image", or "pipeline was denied by RBAC", guiding next steps aligned with your operational permissions.
+# Reading Events, Conditions, and Audit Logs Based on Cluster Capabilities
 
-## Mục tiêu
+## Objectives
 
-Trong chương **Quan sát hệ thống**, vận hành Kubernetes an toàn không dừng ở việc xem Pod có đang `Running` hay không. Khi một Deployment không sẵn sàng, Pod bị kẹt `Pending` hoặc cấu hình thay đổi bất ngờ, người vận hành cần phối hợp **Event**, **condition** và **audit log** để trả lời ba câu hỏi khác nhau:
+In the **Cluster Observability** chapter, safe Kubernetes operations do not stop at checking whether a Pod is `Running`. When a Deployment is unavailable, a Pod is stuck `Pending`, or configuration changes unexpectedly, operators need to coordinate **Events**, **conditions**, and **audit logs** to answer three distinct questions:
 
-- **Điều gì vừa xảy ra với tài nguyên?** Xem Kubernetes Event.
-- **Trạng thái hiện tại của tài nguyên có đáp ứng mong muốn không?** Xem các condition.
-- **Ai đã thực hiện yêu cầu gì lên Kubernetes API, vào lúc nào và kết quả ra sao?** Tra audit log **nếu cụm có cấu hình ghi và cho phép truy cập**.
+- **What just happened to the resource?** Check Kubernetes Events.
+- **Does the resource's current state match what is desired?** Check conditions.
+- **Who made what request to the Kubernetes API, when, and with what result?** Check audit logs **if the cluster configures recording and permits access**.
 
-Sau bài học, bạn sẽ biết đọc, lọc, đối chiếu ba nguồn này; áp dụng vào điều tra lỗi scheduling, rollout và thay đổi tài nguyên; nhận ra giới hạn về thời gian lưu giữ, quyền truy cập và mức độ quan sát của từng cluster. Nội dung gắn với mục tiêu module Kubernetes: triển khai, cập nhật, giám sát, khắc phục sự cố workload theo trạng thái mong muốn và nguyên tắc vận hành an toàn.
+After this lesson, you will know how to read, filter, and correlate these three sources; apply them to investigate scheduling, rollout, and resource change issues; recognize retention, permission, and visibility limits across clusters; and align with the Kubernetes module goal of deploying, updating, monitoring, and troubleshooting workloads based on desired state and safe operational principles.
 
-## 1. Ba nguồn dữ liệu bổ trợ nhau
+## 1. Three complementary data sources
 
-| Nguồn | Dữ liệu điển hình | Câu hỏi trả lời tốt nhất | Giới hạn quan trọng |
+| Source | Typical data | Question it answers best | Key limitations |
 | --- | --- | --- | --- |
-| **Kubernetes Event** | `FailedScheduling`, `FailedMount`, `Pulled`, `BackOff`; thời điểm, loại, lý do, thông điệp, đối tượng liên quan | “Vừa có chuyện gì xảy ra trong quá trình điều phối/vận hành?” | Event thường tồn tại ngắn hạn, có thể được gộp hoặc lược bỏ; **không phải nhật ký kiểm toán đầy đủ**. |
-| **Condition** trong `status` | `Ready=False`, `PodScheduled=False`, `Available=False`, `DiskPressure=True` kèm `reason` và `message` | “Đối tượng hiện đang ở trạng thái nào, và vì sao?” | Chủ yếu là **ảnh chụp trạng thái hiện tại**, không cung cấp toàn bộ lịch sử chuyển trạng thái. |
-| **API audit log** | Người gọi, nhóm, địa chỉ nguồn, hành động API, đối tượng, thời điểm, mã phản hồi | “Ai gọi API để đọc/tạo/sửa/xóa tài nguyên?” | Chỉ có khi control plane được cấu hình audit và policy ghi sự kiện phù hợp; vị trí truy cập phụ thuộc loại cluster. |
+| **Kubernetes Event** | `FailedScheduling`, `FailedMount`, `Pulled`, `BackOff`; timestamp, type, reason, message, involved object | "What just occurred during scheduling/operations?" | Events usually have short lifetimes and may be aggregated or omitted; **not a complete audit trail**. |
+| **Condition** in `status` | `Ready=False`, `PodScheduled=False`, `Available=False`, `DiskPressure=True` with `reason` and `message` | "What state is the object currently in, and why?" | Primarily a **current state snapshot**, not a full history of state transitions. |
+| **API audit log** | Caller, groups, source IP, API action, object, timestamp, response code | "Who called the API to read/create/modify/delete resources?" | Exists only if the control plane has auditing and a matching policy enabled; access location varies by cluster type. |
 
 ```mermaid
 flowchart TB
-    I["Sự cố: Deployment chưa sẵn sàng"] --> E["Event<br/>FailedScheduling / FailedMount / BackOff"]
+    I["Incident: Deployment unavailable"] --> E["Event<br/>FailedScheduling / FailedMount / BackOff"]
     I --> C["Condition<br/>Ready / PodScheduled / Available"]
-    I --> A["Audit log (nếu có)<br/>Ai patch/update/delete qua API?"]
-    E --> T["Đối chiếu Pod, namespace,<br/>thời gian, UID"]
+    I --> A["Audit log (if available)<br/>Who patched/updated/deleted via API?"]
+    E --> T["Correlate Pod, namespace,<br/>timestamp, UID"]
     C --> T
     A --> T
-    T --> D["Khoanh vùng nguyên nhân<br/>và quyết định bước xử lý"]
+    T --> D["Isolate root cause<br/>and decide next step"]
 ```
 
-Ba nguồn có ngữ nghĩa khác nhau:
+The three sources have different semantics:
 
-- Event là **đối tượng API Kubernetes**, thường do scheduler, kubelet hoặc controller phát sinh.
-- Condition là **trường bên trong tài nguyên**, phổ biến ở `.status.conditions[]`, do controller hoặc thành phần liên quan cập nhật.
-- Audit log là bản ghi về **yêu cầu tới API server**, chịu sự chi phối của cấu hình audit policy và backend lưu trữ. Đây không phải loại Event có thể xem đồng nhất bằng `kubectl get events`.
+- Events are **Kubernetes API objects**, usually emitted by the scheduler, kubelet, or controllers.
+- Conditions are **fields inside a resource**, commonly under `.status.conditions[]`, updated by controllers or relevant agents.
+- Audit logs are records of **requests to the API server**, governed by audit policy and storage backend settings. They are not the same Events viewed uniformly via `kubectl get events`.
 
-Một sự cố có thể có Event và condition nhưng không có audit record tương ứng; ngược lại, một yêu cầu API thành công có thể có audit record nhưng không tạo Event đáng chú ý.
+An incident may produce Events and conditions without a corresponding audit record; conversely, a successful API request may produce an audit record without generating a notable Event.
 
-## 2. Xác nhận đúng cluster, namespace và quyền đọc
+## 2. Confirming the right cluster, namespace, and read permissions
 
-Trước khi điều tra, hãy kiểm tra context để tránh phân tích nhầm cluster:
+Before investigating, check your context to avoid analyzing the wrong cluster:
 
 ```bash
 kubectl config current-context
@@ -419,9 +419,9 @@ kubectl get namespaces
 kubectl get pods -n shop
 ```
 
-Trong các ví dụ tiếp theo, `shop` là namespace minh họa; hãy thay bằng namespace thực tế. Tên `checkout-api` và `checkout-api-abc123` cũng là ví dụ, không phải đối tượng chắc chắn có trong cluster của bạn.
+In the following examples, `shop` is an illustrative namespace; replace it with your actual namespace. `checkout-api` and `checkout-api-abc123` are also examples, not objects guaranteed to exist in your cluster.
 
-Kiểm tra quyền đang có của danh tính kubectl:
+Check the permissions of your current kubectl identity:
 
 ```bash
 kubectl auth can-i list events -n shop
@@ -430,33 +430,33 @@ kubectl auth can-i get deployments -n shop
 kubectl auth can-i get nodes
 ```
 
-Kết quả `yes` hay `no` phản ánh khả năng thực hiện hành động được hỏi bằng **danh tính hiện tại**. Quyền truy cập audit log thường được kiểm soát ngoài lệnh `kubectl auth can-i`, ví dụ qua quyền của nền tảng quản lý cluster hoặc hệ thống thu thập log.
+`yes` or `no` reflects whether the **current identity** can perform the queried action. Audit log access is usually controlled outside `kubectl auth can-i`, such as via cluster management platform permissions or log collection systems.
 
-Nếu nhận `Forbidden`, hãy xác định quyền cần thiết để yêu cầu người quản trị cấp theo nguyên tắc tối thiểu. Không tự giả định bạn có thể truy cập control plane hoặc nhật ký audit.
+If you receive `Forbidden`, identify the specific permissions required and request least-privilege access from an administrator. Never assume you can access the control plane or audit logs.
 
-## 3. Đọc Kubernetes Event
+## 3. Reading Kubernetes Events
 
-### 3.1. Xem Event theo namespace và phạm vi
+### 3.1. Viewing Events by namespace and scope
 
-Các lệnh thường dùng:
+Common commands:
 
 ```bash
-# Event của một namespace, xếp theo thời điểm tạo đối tượng Event
+# Events in one namespace, sorted by Event object creation time
 kubectl get events -n shop --sort-by=.metadata.creationTimestamp
 
-# Chỉ những Event loại Warning
+# Warning Events only
 kubectl get events -n shop \
   --field-selector type=Warning \
   --sort-by=.metadata.creationTimestamp
 
-# Event của toàn cluster nếu có quyền list trên các namespace
+# Cluster-wide Events if list permission exists across namespaces
 kubectl get events -A --sort-by=.metadata.creationTimestamp
 
-# Xem chi tiết một đối tượng và các Event liên quan được liệt kê
+# Detailed view of an object and its listed related Events
 kubectl describe pod checkout-api-abc123 -n shop
 ```
 
-Khi cần lọc Event liên quan tới một Pod, với giao diện trường của **core/v1 Event** có thể dùng:
+To filter Events related to a Pod using **core/v1 Event** fields, you can run:
 
 ```bash
 kubectl get events -n shop \
@@ -464,22 +464,22 @@ kubectl get events -n shop \
   --sort-by=.metadata.creationTimestamp
 ```
 
-Kubernetes còn có API `events.k8s.io/v1`, dùng các trường như `regarding` và `eventTime` thay cho một số trường cũ. Vì vậy, các đường dẫn trường trong bộ lọc hoặc bản YAML/JSON có thể khác theo API được truy vấn. Nếu bộ lọc không hỗ trợ trên cluster, `kubectl describe pod` là điểm xuất phát dễ dùng để xem Event của đối tượng.
+Kubernetes also has the `events.k8s.io/v1` API, which uses fields like `regarding` and `eventTime` instead of some legacy fields. Consequently, field paths in filters or YAML/JSON output may differ depending on the queried API. If a field selector is unsupported on a cluster, `kubectl describe pod` is an accessible starting point for viewing an object's Events.
 
-Các bản `kubectl` hỗ trợ lệnh `kubectl events` còn có cú pháp tập trung vào Event:
+`kubectl` versions supporting `kubectl events` also offer an Event-focused syntax:
 
 ```bash
-# Dùng khi bản kubectl của bạn hỗ trợ kubectl events
+# Use when your kubectl version supports kubectl events
 kubectl events -n shop --types=Warning
 kubectl events -n shop --for pod/checkout-api-abc123
 kubectl events -n shop --types=Warning --watch
 ```
 
-Kiểm tra `kubectl events --help` nếu bản client không nhận một cờ. Với `kubectl get events -w`, bạn cũng có thể xem các thay đổi Event mới được quan sát khi kết nối còn mở. Cả hai cách theo dõi đều phụ thuộc quyền `watch` và không phục hồi lịch sử đã hết hạn.
+Check `kubectl events --help` if your client does not recognize a flag. With `kubectl get events -w`, you can also watch newly observed Event updates while the connection stays open. Both watch methods depend on `watch` permissions and do not recover expired history.
 
-### 3.2. Hiểu các trường trong Event
+### 3.2. Understanding Event fields
 
-Ví dụ bảng kết quả minh họa:
+Illustrative table output:
 
 ```text
 LAST SEEN   TYPE      REASON             OBJECT                         MESSAGE
@@ -488,80 +488,80 @@ LAST SEEN   TYPE      REASON             OBJECT                         MESSAGE
 5s          Warning   FailedMount        pod/checkout-api-abc123       MountVolume.SetUp failed ...
 ```
 
-Đọc theo chiều:
+Read across:
 
-1. **Object/Regarding**: sự kiện gắn với tài nguyên nào; xác định namespace và Pod cụ thể.
-2. **Type**: thường là `Normal` hoặc `Warning`. `Warning` giúp ưu tiên điều tra nhưng không có nghĩa mọi `Normal` đều không quan trọng.
-3. **Reason**: mã ngắn do thành phần phát Event cung cấp, ví dụ `FailedScheduling`.
-4. **Message/Note**: diễn giải chi tiết, chẳng hạn node không khớp `nodeSelector`, không mount được volume, hoặc pull image thất bại.
-5. **Thời gian và số lần**: các Event tương tự có thể được tổng hợp, tăng bộ đếm và cập nhật lần quan sát cuối.
+1. **Object/Regarding**: which resource the event attaches to; verify the specific namespace and Pod.
+2. **Type**: usually `Normal` or `Warning`. `Warning` helps prioritize investigation, though not every `Normal` event is unimportant.
+3. **Reason**: short code provided by the emitting component, e.g. `FailedScheduling`.
+4. **Message/Note**: detailed explanation, such as no node matching `nodeSelector`, volume mount failure, or image pull failure.
+5. **Time and count**: similar Events may be aggregated, incrementing a counter and updating the last-observed time.
 
-Các trường cụ thể tùy phiên bản API; ví dụ, core/v1 có thể cung cấp `firstTimestamp`, `lastTimestamp`, `count`, `involvedObject`, còn `events.k8s.io/v1` dùng `eventTime`, `series`, `regarding`. Có thể kiểm tra cấu trúc thực tế:
+Exact fields vary by API version; for instance, core/v1 may provide `firstTimestamp`, `lastTimestamp`, `count`, and `involvedObject`, whereas `events.k8s.io/v1` uses `eventTime`, `series`, and `regarding`. You can inspect the actual schema:
 
 ```bash
 kubectl get events -n shop -o yaml
 kubectl get events -n shop -o json
 ```
 
-**Chú ý thời gian:** `--sort-by=.metadata.creationTimestamp` sắp xếp theo **thời gian tạo đối tượng Event**, không nhất thiết phản ánh lần xuất hiện mới nhất của một Event đã được gộp nhiều lần. Dùng trường “last seen” hoặc timestamp thực tế nếu cần dựng timeline chính xác.
+**Watch out for timestamps:** `--sort-by=.metadata.creationTimestamp` sorts by **Event object creation time**, which may not reflect the latest occurrence of an aggregated Event. Use "last seen" or actual observation timestamps when building an accurate timeline.
 
-### 3.3. Event phù hợp cho điều gì và thiếu điều gì?
+### 3.3. What Events are good for and what they miss
 
-Một số tín hiệu quen thuộc:
+Familiar signals:
 
-| Event reason | Hướng điều tra ban đầu |
+| Event reason | Initial investigation direction |
 | --- | --- |
-| `FailedScheduling` | Tài nguyên CPU/RAM, taint/toleration, node affinity, node selector, quota hoặc hạn chế scheduling |
-| `FailedMount` | PVC, Secret/ConfigMap, CSI driver, quyền mount hoặc node |
-| `ErrImagePull` / `ImagePullBackOff` | Tên image, registry, quyền kéo image, mạng đến registry |
-| `BackOff` | Container khởi động lại liên tục; xem `kubectl logs --previous` và trạng thái container |
-| `Unhealthy` | Liveness/readiness/startup probe không đạt; xem cấu hình probe và ứng dụng |
-| `Killing` | Kubelet dừng container; phải xem lý do và bối cảnh trước khi kết luận |
+| `FailedScheduling` | CPU/RAM resources, taint/toleration, node affinity, node selector, quotas, or scheduling constraints |
+| `FailedMount` | PVC, Secret/ConfigMap, CSI driver, mount permissions, or node |
+| `ErrImagePull` / `ImagePullBackOff` | Image name, registry, pull credentials, network reachability to registry |
+| `BackOff` | Container restarting repeatedly; inspect `kubectl logs --previous` and container status |
+| `Unhealthy` | Liveness/readiness/startup probe failing; inspect probe config and application |
+| `Killing` | Kubelet stopping container; check reason and context before concluding |
 
-Đừng coi Event là dữ liệu điều tra dài hạn. Kubernetes có thể cấu hình thời gian lưu Event ngắn, ví dụ khoảng một giờ trong thiết lập API server thường gặp; giá trị thực phụ thuộc cụm. Khi Event hết hạn, bị dọn dẹp hoặc hệ thống không phát Event, `kubectl get events` có thể không cho thấy điều đã xảy ra trước đó.
+Do not treat Events as long-term forensic data. Kubernetes can configure short Event retention—such as roughly one hour in typical API server defaults; exact values depend on the cluster. Once Events expire, are cleaned up, or are not emitted, `kubectl get events` may not show what happened earlier.
 
-## 4. Đọc condition của Pod, Deployment và Node
+## 4. Reading Pod, Deployment, and Node conditions
 
-### 4.1. Condition là một phần của trạng thái tài nguyên
+### 4.1. Conditions are part of resource status
 
-Một condition thường có các trường:
+A condition typically includes:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `type` | Loại điều kiện, ví dụ `Ready`, `Available`, `PodScheduled` |
-| `status` | `True`, `False` hoặc `Unknown` |
-| `reason` | Lý do ngắn, do thành phần cập nhật trạng thái cung cấp |
-| `message` | Thông điệp bổ sung để giải thích hoặc chẩn đoán |
-| `lastTransitionTime` | Mốc gần nhất giá trị condition chuyển trạng thái, nếu API tài nguyên có trường này |
- 
-Các condition không phải một danh sách sự kiện lịch sử. Một condition có thể hiện `False` trong nhiều phút; `lastTransitionTime` thường không đổi trong khoảng đó dù controller tiếp tục kiểm tra. Một số tài nguyên có thêm `observedGeneration` để biết trạng thái được tính dựa trên phiên bản spec nào.
+| `type` | Condition category, e.g. `Ready`, `Available`, `PodScheduled` |
+| `status` | `True`, `False`, or `Unknown` |
+| `reason` | Short machine-readable reason set by the status-updating component |
+| `message` | Additional explanatory or diagnostic message |
+| `lastTransitionTime` | Most recent time the condition value changed, if the resource API provides it |
+
+Conditions are not a historical event log. A condition can remain `False` for many minutes while `lastTransitionTime` stays unchanged even as the controller keeps evaluating. Some resources also include `observedGeneration` to indicate which spec version the status was computed from.
 
 ### 4.2. Pod conditions
 
-Xem trạng thái tổng quan:
+Inspect overall status:
 
 ```bash
 kubectl get pod checkout-api-abc123 -n shop -o wide
 kubectl describe pod checkout-api-abc123 -n shop
 ```
 
-Liệt kê rõ từng condition, trạng thái, lý do và thông điệp:
+List each condition, status, reason, and message clearly:
 
 ```bash
 kubectl get pod checkout-api-abc123 -n shop \
   -o jsonpath='{range .status.conditions[*]}{.type}{"\t"}{.status}{"\t"}{.reason}{"\t"}{.message}{"\n"}{end}'
 ```
 
-Các Pod condition phổ biến gồm:
+Common Pod conditions include:
 
-- `PodScheduled`: scheduler đã xếp Pod lên node hay chưa.
-- `Initialized`: các init container bắt buộc đã hoàn tất điều kiện khởi tạo hay chưa (ngữ nghĩa có thể phụ thuộc sidecar kiểu init container).
-- `ContainersReady`: các container ứng dụng đã sẵn sàng hay chưa.
-- `Ready`: Pod sẵn sàng nhận lưu lượng theo cơ chế readiness và điều kiện bổ sung nếu được cấu hình.
+- `PodScheduled`: whether the scheduler has placed the Pod onto a node.
+- `Initialized`: whether required init containers have completed initialization conditions (semantics may depend on sidecar-style init containers).
+- `ContainersReady`: whether application containers are ready.
+- `Ready`: whether the Pod is ready to receive traffic under readiness checks and additional configured gates.
 
-**`phase=Running` không đồng nghĩa `Ready=True`.** Container có thể đang chạy nhưng readiness probe chưa đạt nên Service chưa nên định tuyến lưu lượng đến Pod.
+**`phase=Running` does not equal `Ready=True`.** Containers can be running while readiness probes fail, so Services should not route traffic to the Pod yet.
 
-Ví dụ minh họa kết quả đã giản lược:
+Illustrative simplified output:
 
 ```text
 PodScheduled     False   Unschedulable   0/3 nodes are available: ...
@@ -569,9 +569,9 @@ Initialized      True
 Ready            False   ContainersNotReady   containers with unready status: [app]
 ```
 
-Trong thực tế, một số condition có thể chưa xuất hiện hoặc giá trị khác ví dụ; điều này phụ thuộc tiến trình điều phối và API resource.
+In practice, some conditions may not appear yet or may differ from the example depending on orchestration progress and resource API.
 
-### 4.3. Deployment conditions và tiến độ rollout
+### 4.3. Deployment conditions and rollout progress
 
 ```bash
 kubectl get deployment checkout-api -n shop
@@ -583,15 +583,15 @@ kubectl get deployment checkout-api -n shop \
 kubectl rollout status deployment/checkout-api -n shop --timeout=90s
 ```
 
-Các condition Deployment thường gặp:
+Common Deployment conditions:
 
-| Condition | Gợi ý cách đọc |
+| Condition | Reading tip |
 | --- | --- |
-| `Available` | `True` khi Deployment đạt mức availability tối thiểu theo chiến lược và số replica đang có |
-| `Progressing` | Phản ánh quá trình tiến triển rollout; cần xem cả `reason` và số replica thực tế |
-| `ReplicaFailure` | Controller gặp lỗi khi tạo/xóa replica, có thể liên quan quota hoặc permission |
+| `Available` | `True` when Deployment achieves minimum availability per strategy and current replicas |
+| `Progressing` | Reflects rollout progress; always check `reason` and actual replica counts |
+| `ReplicaFailure` | Controller failed creating/deleting replicas, possibly due to quota or permissions |
 
-Điều quan trọng là so sánh **mong muốn** và **quan sát được**: `.spec.replicas`, `.status.replicas`, `.status.readyReplicas`, `.status.availableReplicas`, `.status.updatedReplicas`.
+It is essential to compare **desired** and **observed**: `.spec.replicas`, `.status.replicas`, `.status.readyReplicas`, `.status.availableReplicas`, and `.status.updatedReplicas`.
 
 ```bash
 kubectl get deployment checkout-api -n shop \
@@ -601,11 +601,11 @@ kubectl get deployment checkout-api -n shop \
   -o jsonpath='{.metadata.generation}{" spec generation / "}{.status.observedGeneration}{" observed generation\n"}'
 ```
 
-Nếu `observedGeneration` nhỏ hơn `metadata.generation`, controller có thể chưa xử lý xong spec mới; đừng vội coi các condition đang thấy là kết luận cuối cùng cho thay đổi vừa gửi.
+If `observedGeneration` is smaller than `metadata.generation`, the controller may not have finished processing the new spec; do not jump to treating the displayed conditions as the final outcome of a newly submitted change.
 
 ### 4.4. Node conditions
 
-Trong lỗi scheduling hoặc node bất ổn, condition Node có thể bổ sung ngữ cảnh:
+During scheduling failures or node instability, Node conditions add context:
 
 ```bash
 kubectl get nodes
@@ -615,41 +615,41 @@ kubectl get node <node-name> \
   -o jsonpath='{range .status.conditions[*]}{.type}{"\t"}{.status}{"\t"}{.reason}{"\t"}{.message}{"\n"}{end}'
 ```
 
-Các điều kiện thường gặp: `Ready`, `MemoryPressure`, `DiskPressure` và `PIDPressure`. `Ready=False/Unknown` có thể chỉ node không hoạt động bình thường; `DiskPressure=True` cho biết node đang chịu áp lực đĩa. Cần đọc cả `reason`, `message`, Event và dữ liệu node để hiểu nguyên nhân.
+Common conditions: `Ready`, `MemoryPressure`, `DiskPressure`, and `PIDPressure`. `Ready=False/Unknown` may indicate the node is unhealthy or unreachable; `DiskPressure=True` indicates the node is under disk pressure. Read `reason`, `message`, Events, and node metrics together to understand the cause.
 
-Việc đọc Node là quyền ở phạm vi cluster và có thể bị giới hạn bởi RBAC.
+Reading Nodes is a cluster-scoped permission and may be restricted by RBAC.
 
-### 4.5. Chờ điều kiện thay vì tự đọc kết quả nhiều lần
+### 4.5. Waiting for conditions instead of polling manually
 
-Khi bạn cần xác nhận readiness của một Pod cụ thể:
+When you need to verify readiness of a specific Pod:
 
 ```bash
 kubectl wait -n shop --for=condition=Ready \
   pod/checkout-api-abc123 --timeout=90s
 ```
 
-Hoặc chờ điều kiện Deployment:
+Or wait on a Deployment condition:
 
 ```bash
 kubectl wait -n shop --for=condition=Available \
   deployment/checkout-api --timeout=90s
 ```
 
-`kubectl wait` kết thúc theo điều kiện/timeout; nó không giải thích nguyên nhân lỗi. Nếu timeout, quay về `describe`, condition và Event để phân tích.
+`kubectl wait` exits when the condition is met or times out; it does not explain why a failure occurred. If it times out, return to `describe`, conditions, and Events for analysis.
 
-## 5. Đọc Kubernetes API audit log khi cụm có hỗ trợ
+## 5. Reading Kubernetes API audit logs when supported by the cluster
 
-### 5.1. Audit log ghi nhận hoạt động nào?
+### 5.1. What activity do audit logs capture?
 
-Audit của Kubernetes API server ghi lại các yêu cầu gửi vào API server theo **audit policy**. Bản ghi có thể giúp xác định:
+Kubernetes API server auditing records requests sent to the API server according to an **audit policy**. Records can help determine:
 
-- Người gọi: `user.username`, `user.groups`; danh tính có thể là tài khoản người dùng, ServiceAccount hoặc thành phần hệ thống.
-- Hành động: `verb` như `get`, `list`, `create`, `update`, `patch`, `delete`.
-- Đối tượng: `objectRef.resource`, `objectRef.namespace`, `objectRef.name`; hoặc `requestURI` nếu không có objectRef đầy đủ.
-- Thời điểm và kết quả: `requestReceivedTimestamp`, `stageTimestamp`, `responseStatus.code`, `stage`.
-- Nguồn truy cập: `sourceIPs`, `userAgent`; dữ liệu có sẵn tùy ngữ cảnh yêu cầu.
+- Caller: `user.username`, `user.groups`; identity may be a human user, ServiceAccount, or system component.
+- Action: `verb` such as `get`, `list`, `create`, `update`, `patch`, `delete`.
+- Object: `objectRef.resource`, `objectRef.namespace`, `objectRef.name`; or `requestURI` when a full objectRef is absent.
+- Timing and outcome: `requestReceivedTimestamp`, `stageTimestamp`, `responseStatus.code`, `stage`.
+- Source access: `sourceIPs`, `userAgent`; availability depends on request context.
 
-Ví dụ **minh họa đã làm giả dữ liệu** của một bản ghi audit tại mức `Metadata`:
+**Illustrative synthetic example** of a `Metadata`-level audit record:
 
 ```json
 {
@@ -681,46 +681,46 @@ Ví dụ **minh họa đã làm giả dữ liệu** của một bản ghi audit 
 }
 ```
 
-Bản ghi trên cho thấy một yêu cầu `patch` Deployment đã được API server xử lý với mã `200`. Nó **không tự chứng minh** rằng các Pod mới đã đạt readiness: điều đó cần xem rollout, Deployment condition, Pod condition và Event sau thời điểm thay đổi.
+The record above shows a Deployment `patch` request handled by the API server with status `200`. It **does not prove** that new Pods became ready: that requires checking the rollout, Deployment conditions, Pod conditions, and Events after the modification time.
 
-### 5.2. Phụ thuộc policy, backend và loại cluster
+### 5.2. Dependence on policy, backend, and cluster type
 
-Audit log có thể **không tồn tại** nếu hệ thống không bật cơ chế audit, policy không ghi yêu cầu tương ứng hoặc dữ liệu đã hết hạn lưu trữ. Kubernetes hỗ trợ các mức audit policy chính:
+Audit logs may **not exist** if auditing is not enabled, the policy excludes the matching request, or records have passed retention. Kubernetes supports main audit policy levels:
 
-| Audit level | Thông tin có thể được ghi |
+| Audit level | Information that may be recorded |
 | --- | --- |
-| `None` | Không ghi bản ghi audit cho yêu cầu khớp policy |
-| `Metadata` | Metadata của yêu cầu và phản hồi, không ghi nội dung request/response body |
-| `Request` | Metadata cộng nội dung request, không gồm nội dung response |
-| `RequestResponse` | Metadata và nội dung request/response (khi phù hợp) |
+| `None` | Do not log audit records for matching requests |
+| `Metadata` | Request and response metadata without request/response bodies |
+| `Request` | Metadata plus request body, excluding response body |
+| `RequestResponse` | Metadata plus request and response bodies (where applicable) |
 
-Audit có các giai đoạn như `RequestReceived`, `ResponseStarted`, `ResponseComplete` và `Panic`. Policy có thể bỏ qua một số stage; mỗi yêu cầu có thể tạo nhiều bản ghi theo stage nếu cấu hình cho phép. Không nên đếm số dòng audit như số lượng thao tác duy nhất mà chưa đối chiếu `auditID` và `stage`.
+Auditing includes stages such as `RequestReceived`, `ResponseStarted`, `ResponseComplete`, and `Panic`. Policies may omit some stages; one request can emit multiple records by stage if configured. Never count audit lines as unique operations without correlating `auditID` and `stage`.
 
-Cách tìm log phụ thuộc mô hình vận hành:
+Where to look depends on the operational model:
 
-| Mô hình cluster | Điểm tìm audit log |
+| Cluster model | Where to find audit logs |
 | --- | --- |
-| **Self-managed** | Kiểm tra cấu hình kube-apiserver `--audit-policy-file` và audit backend file (chẳng hạn `--audit-log-path`) hoặc webhook; xem nơi log được gửi đến theo quyền quản trị |
-| **Managed Kubernetes** | Kiểm tra tài liệu và bảng điều khiển của nhà cung cấp; audit control plane thường cần được bật/chọn loại log, gửi đến dịch vụ log tương ứng |
-| **Cluster tích hợp logging/SIEM** | Tra kho dữ liệu đã thu thập, theo tenant/cluster, thời gian và quyền truy cập được cấp |
+| **Self-managed** | Check kube-apiserver `--audit-policy-file` and audit backend file (e.g. `--audit-log-path`) or webhook; locate destination per admin permissions |
+| **Managed Kubernetes** | Check provider documentation and console; control-plane audit usually must be enabled/selected and routed to the corresponding log service |
+| **Clusters integrated with logging/SIEM** | Search the ingested store by tenant/cluster, timeframe, and granted access permissions |
 
-**Không có một lệnh `kubectl get audit-logs` chuẩn áp dụng cho mọi cluster.** `kubectl get events` hiển thị Kubernetes Event, không truy vấn audit log. `kubectl logs` đối với Pod ứng dụng cũng không phải cách mặc định để lấy audit log từ control plane, đặc biệt ở managed cluster.
+**There is no standard `kubectl get audit-logs` command across clusters.** `kubectl get events` displays Kubernetes Events, not audit logs. Running `kubectl logs` on application Pods is also not a default way to fetch control-plane audit logs, especially on managed clusters.
 
-Khi không có quyền xem cấu hình control plane, hãy hỏi quản trị viên: cụm có bật API audit không, policy ghi resource/verb nào, backend lưu ở đâu, giữ bao lâu và ai được quyền truy cập.
+When lacking permission to view control-plane settings, ask your administrator: whether API auditing is enabled, which resources/verbs the policy logs, where the backend stores them, how long they are retained, and who has access.
 
-### 5.3. Đọc audit log theo một câu hỏi cụ thể
+### 5.3. Querying audit logs for a specific question
 
-Ví dụ câu hỏi: **“Ai đã sửa Deployment `checkout-api` trong khoảng 09:00–09:15?”**
+Example question: **"Who modified Deployment `checkout-api` between 09:00 and 09:15?"**
 
-Từ hệ thống audit logging được cấp quyền truy cập:
+From an authorized audit logging system:
 
-1. Chọn đúng **cluster** và cửa sổ thời gian, đồng nhất múi giờ.
-2. Lọc `objectRef.namespace=shop`, `objectRef.resource=deployments`, `objectRef.name=checkout-api`. Nếu objectRef thiếu, xét thêm `requestURI`.
-3. Tìm `verb=patch` hoặc `update`; cân nhắc `create`/`delete` nếu điều tra thay thế tài nguyên.
-4. Đọc `user.username`, `sourceIPs`, `userAgent`, `responseStatus.code`; ưu tiên stage `ResponseComplete` để xem kết quả.
-5. Dùng `auditID` để gộp các stage của cùng yêu cầu; đối chiếu thời điểm với `.metadata.generation`, rollout, Pod mới và các Event.
+1. Select the exact **cluster** and time window, aligning timezones.
+2. Filter `objectRef.namespace=shop`, `objectRef.resource=deployments`, `objectRef.name=checkout-api`. If `objectRef` is missing, also inspect `requestURI`.
+3. Look for `verb=patch` or `update`; consider `create`/`delete` if investigating resource replacement.
+4. Read `user.username`, `sourceIPs`, `userAgent`, `responseStatus.code`; prefer stage `ResponseComplete` for the final result.
+5. Use `auditID` to group stages of the same request; correlate timestamps with `.metadata.generation`, rollouts, new Pods, and Events.
 
-Nếu đã có file audit **JSON Lines** được xuất hợp lệ và máy cục bộ có `jq`, có thể lọc theo các trường chuẩn:
+If you have an authorized exported **JSON Lines** audit file and `jq` locally, you can filter by standard fields:
 
 ```bash
 jq 'select(.objectRef.namespace == "shop"
@@ -731,29 +731,29 @@ jq 'select(.objectRef.namespace == "shop"
      code: .responseStatus.code}' audit.jsonl
 ```
 
-Ví dụ chỉ dành cho bản log JSON Lines sẵn có; không phải lệnh truy cập audit trực tiếp từ mọi cluster. Một số dịch vụ đám mây bọc audit trong schema riêng, khi đó cần chuyển đổi hoặc lọc theo trường tương đương.
+This example applies only to an existing JSON Lines file; it is not a direct audit query command for every cluster. Some cloud services wrap audit records in custom schemas, requiring mapping to equivalent fields.
 
-### 5.4. Các giới hạn và rủi ro khi đọc audit
+### 5.4. Limitations and risks when reading audit logs
 
-- **Policy quyết định độ bao phủ.** Không tìm thấy bản ghi không chứng minh không có người gọi API.
-- **Mã phản hồi quyết định kết quả ở tầng API.** `403` thường phản ánh yêu cầu bị từ chối quyền; `200` hoặc `201` cho thấy API đã xử lý thành công, nhưng workload có thể vẫn chưa đạt trạng thái mong muốn.
-- **Nội dung audit có thể nhạy cảm.** Các mức `Request` hoặc `RequestResponse` có nguy cơ ghi nội dung tài nguyên, bao gồm thông tin nhạy cảm tùy policy. Cần áp dụng chính sách phân quyền, che dữ liệu và lưu giữ phù hợp.
-- **Audit không bao phủ mọi thay đổi ngoài API.** Sự cố node, tiến trình nội bộ hoặc log ứng dụng cần thêm nguồn quan sát tương ứng.
-- **Phạm vi retention hữu hạn.** Muốn điều tra xuyên ngày hoặc phục vụ kiểm toán, cần cấu hình xuất và lưu giữ đáp ứng nhu cầu.
+- **Policy determines coverage.** Not finding a record does not prove no one called the API.
+- **Response code reflects API-layer outcome.** `403` usually indicates authorization denial; `200` or `201` shows the API accepted the request, though the workload may still fail to reach desired state.
+- **Audit content can be sensitive.** `Request` or `RequestResponse` levels risk recording resource payloads, including sensitive data depending on policy. Enforce access controls, redaction, and retention accordingly.
+- **Auditing does not cover non-API changes.** Node issues, internal processes, or app logs require their respective observability sources.
+- **Retention is finite.** Multi-day investigations or compliance auditing require export and retention configured to match those requirements.
 
-## 6. Quy trình chẩn đoán kết hợp
+## 6. Combined troubleshooting workflows
 
-### Tình huống A — Pod `Pending` quá lâu
+### Scenario A — Pod stuck `Pending` too long
 
-1. `kubectl get pod` và `kubectl describe pod` để xác định node đã được gán hay chưa.
-2. Đọc `PodScheduled` và `reason`; nếu `False/Unschedulable`, ghi lại thông điệp.
-3. Xem `FailedScheduling` trong Event để biết lý do cụ thể như thiếu tài nguyên, taint hay node selector.
-4. Kiểm tra Node condition, labels, taints và tài nguyên (trong phạm vi quyền).
-5. Điều chỉnh cấu hình workload hoặc năng lực cluster theo quy trình thay đổi; sau đó theo dõi condition/Event mới.
+1. `kubectl get pod` and `kubectl describe pod` to check whether a node has been assigned.
+2. Read `PodScheduled` and `reason`; if `False/Unschedulable`, record the message.
+3. Check `FailedScheduling` in Events for specific reasons like insufficient resources, taints, or node selectors.
+4. Inspect Node conditions, labels, taints, and resources (within permitted scope).
+5. Adjust workload config or cluster capacity via change procedures; then watch new conditions/Events.
 
-Ở đây audit log thường không phải bước đầu tiên. Nếu có nghi vấn ai vừa thay đổi `nodeSelector` hoặc `tolerations`, tra audit tương ứng nếu khả dụng.
+Audit logs are rarely the first step here. Only if you suspect someone recently edited `nodeSelector` or `tolerations` should you check audit logs if available.
 
-### Tình huống B — Deployment rollout nhưng Pod không sẵn sàng
+### Scenario B — Deployment rolls out, but Pods are not ready
 
 ```bash
 kubectl get deployment checkout-api -n shop
@@ -763,33 +763,33 @@ kubectl get events -n shop --field-selector type=Warning \
   --sort-by=.metadata.creationTimestamp
 ```
 
-Đọc `Available`/`Progressing` của Deployment, đối chiếu `readyReplicas` và `observedGeneration`. Chọn đúng Pod mới để xem `Ready`, `ContainersReady` và Event. Nếu container crash, đọc thêm log ứng dụng, gồm `kubectl logs -p` khi có phiên trước. Nếu nghi rollout bắt nguồn từ thao tác ngoài kế hoạch, mới chuyển sang audit để xem `patch`/`update` của Deployment.
+Read `Available`/`Progressing` on the Deployment, comparing `readyReplicas` and `observedGeneration`. Pick the exact new Pod to inspect `Ready`, `ContainersReady`, and Events. If containers crash, read application logs, including `kubectl logs -p` when a previous instance exists. Only if you suspect an unscheduled change triggered the rollout should you pivot to audit logs for Deployment `patch`/`update`.
 
-### Tình huống C — Tài nguyên bị xóa ngoài dự kiến
+### Scenario C — Resource deleted unexpectedly
 
-Event và condition thường **không đủ** để khôi phục lịch sử sau khi đối tượng đã biến mất. Kiểm tra trạng thái controller và tài nguyên thay thế, sau đó tra audit log theo `delete`, `objectRef`, `auditID` nếu policy/retention cho phép. Có thể đối chiếu thêm lịch sử GitOps, CI/CD hoặc change management nếu tổ chức sử dụng.
+Events and conditions are usually **insufficient** to reconstruct history after an object disappears. Check controller status and replacement resources, then query audit logs by `delete`, `objectRef`, and `auditID` if policy and retention permit. Cross-check GitOps, CI/CD, or change management records if used by your organization.
 
-### Bảng chọn tín hiệu khi điều tra
+### Signal selection table during investigations
 
-| Câu hỏi | Nguồn ưu tiên | Nguồn bổ sung |
+| Question | Priority source | Supplementary source |
 | --- | --- | --- |
-| “Vì sao Pod chưa được scheduling?” | `PodScheduled` và Event `FailedScheduling` | Node condition, Node labels/taints |
-| “Vì sao Pod Running mà không nhận traffic?” | `Ready`, `ContainersReady`, readiness probe | Event `Unhealthy`, log ứng dụng, Service/EndpointSlice |
-| “Vì sao rollout chưa hoàn tất?” | Deployment condition và số replica | Pod condition, Event, container logs |
-| “Ai đã patch Deployment?” | API audit log **nếu được bật và lưu** | Lịch sử CD/GitOps, trạng thái sau thay đổi |
-| “Yêu cầu API bị Forbidden do ai gửi?” | Audit `user`, `verb`, `responseStatus` nếu có | `kubectl auth can-i` cho danh tính đang kiểm tra |
+| "Why hasn't the Pod been scheduled yet?" | `PodScheduled` and `FailedScheduling` Event | Node conditions, Node labels/taints |
+| "Why is the Pod Running but not receiving traffic?" | `Ready`, `ContainersReady`, readiness probe | `Unhealthy` Event, app logs, Service/EndpointSlice |
+| "Why hasn't the rollout finished?" | Deployment conditions and replica counts | Pod conditions, Events, container logs |
+| "Who patched the Deployment?" | API audit logs **if enabled and retained** | CD/GitOps history, post-change object state |
+| "Who sent the Forbidden API request?" | Audit `user`, `verb`, `responseStatus` if available | `kubectl auth can-i` for the tested identity |
 
-## 7. Thực hành: tái hiện `FailedScheduling` và đọc condition/Event
+## 7. Practice: reproducing `FailedScheduling` and reading conditions/Events
 
-Bài lab tạo một Pod không thể schedule vì `nodeSelector` không khớp node. Nó không cần cố ý phá container hoặc thay đổi Node. Chỉ chạy trên cluster học tập nơi bạn được cấp quyền tạo namespace/Pod.
+This lab creates a Pod that cannot be scheduled because `nodeSelector` matches no node. It avoids intentionally crashing containers or altering Nodes. Run only on a learning cluster where you have permission to create namespaces/Pods.
 
-### 7.1. Tạo môi trường
+### 7.1. Set up the environment
 
 ```bash
 kubectl create namespace observability-lab
 ```
 
-Lưu manifest sau thành `pending-demo.yaml`:
+Save the following manifest as `pending-demo.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -808,91 +808,91 @@ spec:
       command: ["/bin/sh", "-c", "sleep 3600"]
 ```
 
-Áp dụng:
+Apply it:
 
 ```bash
 kubectl apply -f pending-demo.yaml
 kubectl get pod pending-demo -n observability-lab -o wide
 ```
 
-Đầu vào này giả định không Node nào có label `training.example.invalid/schedule=never-matched`; nếu một Node tình cờ có label đó, hãy chọn một cặp label/value khác chưa có. Khi không khớp, Pod ở `Pending` và không được scheduler gán node.
+This input assumes no Node carries label `training.example.invalid/schedule=never-matched`; if a Node happens to have that label, choose another unused key/value pair. With no match, the Pod stays `Pending` and is not assigned a node by the scheduler.
 
-### 7.2. Đối chiếu Event và condition
+### 7.2. Correlate Events and conditions
 
 ```bash
-# Đọc chi tiết Pod và mục Events
+# Read Pod details and Events section
 kubectl describe pod pending-demo -n observability-lab
 
-# Đọc Event theo thứ tự tạo
+# Read Events in creation order
 kubectl get events -n observability-lab \
   --sort-by=.metadata.creationTimestamp
 
-# Đọc các Pod condition
+# Read Pod conditions
 kubectl get pod pending-demo -n observability-lab \
   -o jsonpath='{range .status.conditions[*]}{.type}{" = "}{.status}{"; "}{.reason}{"; "}{.message}{"\n"}{end}'
 ```
 
-Quan sát dự kiến sau khi scheduler đã xử lý:
+Expected observations once the scheduler processes the Pod:
 
-- Condition `PodScheduled=False` có `reason=Unschedulable`.
-- Event `Warning/FailedScheduling` có thông điệp về Node không phù hợp selector/affinity (câu chữ và số lượng node thay đổi theo cluster).
-- `kubectl get pod` hiển thị `Pending` nhưng một mình trạng thái này không cho biết đủ nguyên nhân.
+- Condition `PodScheduled=False` with `reason=Unschedulable`.
+- Event `Warning/FailedScheduling` stating no Node matches selector/affinity (exact wording and node counts vary by cluster).
+- `kubectl get pod` shows `Pending`, though that status alone does not convey the full cause.
 
-Các condition có thể cập nhật trước hoặc sau khi Event hiển thị; nếu chưa thấy dữ liệu, hãy kiểm tra lại sau khi scheduler thực hiện vòng scheduling và xem quyền `get/list`.
+Conditions may update before or after Events appear; if data is not visible yet, re-check after the scheduler runs its cycle and verify `get/list` permissions.
 
-### 7.3. Minh họa dấu vết audit có điều kiện
+### 7.3. Demonstrating conditional audit trail
 
-Thêm annotation vào Pod; hành động này thay đổi metadata qua API nhưng **không nhằm làm Pod được scheduling**:
+Add an annotation to the Pod; this modifies metadata via the API but is **not intended to make the Pod schedulable**:
 
 ```bash
 kubectl annotate pod pending-demo -n observability-lab \
   exercise=reviewed --overwrite
 ```
 
-Nếu cụm có audit logging, policy ghi các yêu cầu `patch` Pod và bạn có quyền truy cập backend audit, hãy lọc theo namespace `observability-lab`, tên `pending-demo`, `verb=patch` và thời gian thực hiện. Từ đó kiểm tra danh tính thực thi cùng mã phản hồi.
+If the cluster has audit logging, a policy capturing Pod `patch` requests, and you have access to the audit backend, filter by namespace `observability-lab`, name `pending-demo`, `verb=patch`, and execution time. From there, verify the acting identity and response status code.
 
-Nếu không có audit log phù hợp, **không coi bài lab là thất bại**: đó là giới hạn hoặc cấu hình quan sát của cluster, cần được ghi nhận rõ. Annotation thay đổi thành công cũng không bắt buộc tạo Kubernetes Event liên quan.
+If no suitable audit log exists, **do not treat the lab as failed**: that reflects the cluster's observability limits or configuration, which should be documented clearly. A successful annotation update also does not necessarily generate a Kubernetes Event.
 
-### 7.4. Dọn dẹp tài nguyên lab
+### 7.4. Clean up lab resources
 
 ```bash
 kubectl delete pod pending-demo -n observability-lab
 kubectl delete namespace observability-lab
 ```
 
-Chỉ xóa namespace khi bạn đã tạo riêng namespace này cho bài lab và không có tài nguyên khác cần giữ.
+Delete the namespace only when you created it specifically for this lab and no other resources need to be kept.
 
-## 8. Các lỗi diễn giải thường gặp
+## 8. Common misinterpretation pitfalls
 
-| Hiện tượng | Điều cần kiểm chứng |
+| Symptom | What to verify |
 | --- | --- |
-| Không thấy Event nào | Có đúng cluster/namespace không? Event đã hết hạn hoặc controller chưa phát Event? Có đủ quyền `list` không? |
-| Event `FailedScheduling` đã hết nhưng Pod vẫn `Pending` | Event có thể bị gộp/hết hạn; đọc `PodScheduled` và trạng thái scheduler hiện tại. |
-| `Ready=True` trong một Pod nhưng Deployment vẫn thiếu replica | Xem các Pod còn lại, `readyReplicas`, `availableReplicas`, `observedGeneration` và Deployment conditions. |
-| Deployment `Progressing=True` nhưng rollout chưa xong | `Progressing` không bảo đảm rollout đã hoàn tất; xem `reason`, các replica và `kubectl rollout status`. |
-| Không có audit record cho thao tác đã biết | Kiểm tra audit policy, backend, cluster, khoảng thời gian, retention, stage và quyền truy cập. |
-| Có nhiều audit lines cho một thao tác | Một API request có thể sinh nhiều stage; dùng `auditID` để đối chiếu. |
-| Dữ liệu ba nguồn có timestamp khác nhau | Kiểm tra UTC/múi giờ, thời điểm tạo so với thời điểm quan sát gần nhất, và độ trễ thu thập. |
-| `Forbidden` khi xem events hoặc nodes | Xác định quyền `get/list/watch` phù hợp và yêu cầu cấp quyền tối thiểu. |
+| No Events visible | Correct cluster/namespace? Did Events expire or did the controller not emit one? Do you have `list` permission? |
+| `FailedScheduling` Event expired but Pod stays `Pending` | Events may have been aggregated/expired; check `PodScheduled` and current scheduler state. |
+| `Ready=True` on one Pod yet Deployment lacks replicas | Check remaining Pods, `readyReplicas`, `availableReplicas`, `observedGeneration`, and Deployment conditions. |
+| Deployment `Progressing=True` yet rollout unfinished | `Progressing` does not guarantee completion; check `reason`, replicas, and `kubectl rollout status`. |
+| No audit record for a known action | Check audit policy, backend, cluster, time range, retention, stage, and access permissions. |
+| Multiple audit lines for one action | A single API request can generate multiple stages; correlate using `auditID`. |
+| Three sources show differing timestamps | Check UTC/timezone, creation time vs. last-observed time, and collection lag. |
+| `Forbidden` when reading events or nodes | Identify required `get/list/watch` permissions and request least-privilege access. |
 
-Để bảo vệ môi trường production, hãy dùng lệnh đọc (`get`, `describe`) trước; mọi thao tác `annotate`, `apply` hay `delete` trong lab đều phải thực hiện ở môi trường được phép. Khi chia sẻ kết quả điều tra, che token, địa chỉ IP nội bộ, danh tính nhạy cảm và các trường request/response có dữ liệu bí mật.
+To protect production environments, start with read commands (`get`, `describe`); any `annotate`, `apply`, or `delete` lab actions must be run only in permitted environments. When sharing investigation results, redact tokens, internal IPs, sensitive identities, and request/response fields containing confidential data.
 
-## 9. Ghi nhớ nhanh
+## 9. Quick reference
 
-| Mục đích | Lệnh hoặc nơi cần xem |
+| Goal | Command or place to look |
 | --- | --- |
-| Liệt kê Event | `kubectl get events -n <ns> --sort-by=.metadata.creationTimestamp` |
-| Chỉ Event cảnh báo | `kubectl get events -n <ns> --field-selector type=Warning` |
-| Event liên quan Pod | `kubectl describe pod <pod> -n <ns>` |
-| Condition của Pod | `kubectl get pod <pod> -n <ns> -o jsonpath='{.status.conditions}'` |
-| Condition của Deployment | `kubectl describe deployment <name> -n <ns>` |
-| Condition của Node | `kubectl describe node <node>` |
-| Ai gọi API để sửa/xóa tài nguyên? | Truy vấn backend **API audit log nếu cluster đã bật, ghi và cho phép truy cập** |
-| Theo dõi Pod sẵn sàng | `kubectl wait --for=condition=Ready pod/<pod> -n <ns> --timeout=90s` |
+| List Events | `kubectl get events -n <ns> --sort-by=.metadata.creationTimestamp` |
+| Warning Events only | `kubectl get events -n <ns> --field-selector type=Warning` |
+| Pod-related Events | `kubectl describe pod <pod> -n <ns>` |
+| Pod Conditions | `kubectl get pod <pod> -n <ns> -o jsonpath='{.status.conditions}'` |
+| Deployment Conditions | `kubectl describe deployment <name> -n <ns>` |
+| Node Conditions | `kubectl describe node <node>` |
+| Who called the API to edit/delete resources? | Query the **API audit log backend if enabled, logged, and accessible on the cluster** |
+| Wait for Pod readiness | `kubectl wait --for=condition=Ready pod/<pod> -n <ns> --timeout=90s` |
 
-Khi điều tra, hãy giữ cùng **cluster, namespace, tên/UID tài nguyên và khoảng thời gian** trên tất cả nguồn. Event giải thích triệu chứng phát sinh, condition cho biết trạng thái đang được controller báo cáo, còn audit log hỗ trợ truy nguyên thao tác API theo khả năng thực tế của cluster.
+During an investigation, keep the same **cluster, namespace, resource name/UID, and time range** aligned across all sources. Events explain emerging symptoms, conditions state what controllers currently report, and audit logs trace API actions according to the cluster's actual capabilities.
 
-### Tài liệu tham khảo Kubernetes
+### Kubernetes references
 
 - [Kubernetes Events (`kubectl events`)](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_events/)
 - [`kubectl describe`](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_describe/)

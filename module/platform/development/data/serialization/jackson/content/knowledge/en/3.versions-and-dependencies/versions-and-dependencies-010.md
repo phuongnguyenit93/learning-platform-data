@@ -1,24 +1,24 @@
-# Thiết kế chương trình thử nghiệm có cấu hình mapper tường minh
+# Designing a Test Program with Explicit Mapper Configuration
 
-## 1. Mục tiêu của một chương trình thử nghiệm Jackson
+## 1. Goal of a Jackson test program
 
-Khi tìm hiểu một hành vi của Jackson, chỉ tạo `new ObjectMapper()` rồi đọc hoặc ghi JSON thường chưa đủ để kết quả có thể tái lập. Kết quả còn phụ thuộc vào phiên bản thư viện, các module có trên classpath và những tính năng được bật hoặc tắt trong mapper.
+When exploring a Jackson behavior, simply creating `new ObjectMapper()` and reading or writing JSON is often insufficient for reproducible results. Results also depend on library versions, modules present on the classpath, and features enabled or disabled on the mapper.
 
-Một chương trình thử nghiệm tốt cần làm rõ ba yếu tố:
+A good test program should make three factors explicit:
 
-1. **Môi trường phụ thuộc:** phiên bản Jackson, các module Jackson được sử dụng và phiên bản Java.
-2. **Cấu hình mapper:** những module và tính năng ảnh hưởng trực tiếp đến phép thử.
-3. **Kịch bản và kết quả mong đợi:** dữ liệu đầu vào, thao tác đọc/ghi và điều kiện để xác định thử nghiệm thành công.
+1. **Dependency environment:** Jackson version, Jackson modules used, and Java version.
+2. **Mapper configuration:** modules and features that directly affect the test.
+3. **Scenario and expected outcome:** input data, read/write operations, and criteria determining test success.
 
-Trong bài này, ta xây dựng một chương trình Java nhỏ để thử nghiệm việc tuần tự hóa và giải tuần tự hóa một sự kiện có trường thời gian `Instant`. Mapper sẽ được tạo bằng cấu hình tường minh, có đăng ký module hỗ trợ Java Time, quy định cách ghi ngày giờ và cách xử lý thuộc tính JSON không được mô hình Java khai báo.
+In this lesson, we build a small Java program to test serializing and deserializing an event containing an `Instant` timestamp field. The mapper will be created with explicit configuration, registering the Java Time support module, specifying how dates/times are written, and defining how JSON properties not declared by the Java model are handled.
 
-## 2. Khóa phiên bản và căn chỉnh các phụ thuộc Jackson
+## 2. Pinning versions and aligning Jackson dependencies
 
-Jackson được chia thành nhiều artifact. Một ứng dụng dùng `ObjectMapper` thường cần `jackson-databind`; artifact này phụ thuộc vào các thành phần nền tảng như `jackson-core` và `jackson-annotations`. Nếu ứng dụng cần ánh xạ kiểu thời gian của Java như `Instant`, cần thêm module `jackson-datatype-jsr310`.
+Jackson is split into multiple artifacts. An application using `ObjectMapper` typically needs `jackson-databind`; this artifact depends on foundational components such as `jackson-core` and `jackson-annotations`. If the application needs to map Java time types such as `Instant`, the `jackson-datatype-jsr310` module must be added.
 
-Không nên tự chọn các phiên bản riêng lẻ không liên quan cho từng artifact Jackson. Những module trong cùng một dòng phát hành cần được căn chỉnh phiên bản để tránh khác biệt API hoặc lỗi tương thích lúc chạy. Với Maven, có thể dùng Jackson BOM để quản lý phiên bản tập trung.
+Do not pick unrelated individual versions for each Jackson artifact. Modules within the same release line must have aligned versions to avoid API differences or runtime compatibility errors. With Maven, the Jackson BOM can be used for centralized version management.
 
-Ví dụ cấu hình Maven dưới đây dùng một phiên bản minh họa được ghim rõ ràng. `2.17.2` chỉ là mốc cố định để minh họa cách tổ chức phép thử, không phải khẳng định đó là phiên bản mới nhất. Khi thực hiện trên dự án thật, hãy thay property bằng phiên bản patch đã được dự án lựa chọn và kiểm tra; các artifact vẫn được quản lý đồng bộ qua BOM.
+The Maven configuration example below uses an explicitly pinned illustrative version. `2.17.2` is only a fixed baseline to demonstrate how the test is structured, not a claim that it is the latest version. When applying to a real project, replace the property with the patch version chosen and verified by the project; artifacts remain aligned via the BOM.
 
 ```xml
 <properties>
@@ -51,32 +51,32 @@ Ví dụ cấu hình Maven dưới đây dùng một phiên bản minh họa đ�
 </dependencies>
 ```
 
-Với cách khai báo này, Maven lấy phiên bản của `jackson-databind` và `jackson-datatype-jsr310` từ BOM. Không cần ghi thêm version riêng cho từng dependency đã được BOM quản lý. `jackson-core` và `jackson-annotations` được kéo vào theo quan hệ phụ thuộc của Jackson Databind; BOM cũng giúp căn chỉnh các thành phần đó.
+With this declaration, Maven resolves versions for `jackson-databind` and `jackson-datatype-jsr310` from the BOM. There is no need to specify separate versions on individual dependencies already managed by the BOM. `jackson-core` and `jackson-annotations` are pulled in via Jackson Databind's dependencies; the BOM also aligns those components.
 
-Một số nguyên tắc quản lý phụ thuộc cần giữ:
+Some dependency management principles to maintain:
 
-- Ghim phiên bản cụ thể trong thử nghiệm. Tránh các phiên bản động như `2.+`, `LATEST` hoặc một dải không xác định vì cùng một mã nguồn có thể được phân giải thành các thư viện khác nhau ở những lần chạy khác nhau.
-- Dùng BOM hoặc cơ chế quản lý phiên bản tương đương để các artifact Jackson cùng một dòng phát hành.
-- Không trộn module thuộc các major version khác nhau. Khi nâng major version, cần kiểm tra hướng dẫn di trú và cập nhật đồng bộ các import, dependency và cấu hình.
-- Chỉ thêm module cần thiết cho dữ liệu thử nghiệm. Ví dụ, `JavaTimeModule` cần artifact `jackson-datatype-jsr310`; nếu không có module tương ứng, mapper không tự nhiên hiểu mọi kiểu Java mở rộng.
-- Ghi lại JDK và phiên bản thư viện khi lưu kết quả thử nghiệm. Phiên bản JDK cũng là một phần của môi trường chạy.
+- Pin specific versions in experiments. Avoid dynamic versions such as `2.+`, `LATEST`, or open ranges because the same source code can resolve to different libraries across runs.
+- Use a BOM or equivalent version management mechanism so Jackson artifacts belong to the same release line.
+- Do not mix modules from different major versions. When upgrading major versions, check the migration guide and update imports, dependencies, and configuration together.
+- Add only the modules needed for the test data. For example, `JavaTimeModule` requires the `jackson-datatype-jsr310` artifact; without the corresponding module, the mapper does not automatically understand all extended Java types.
+- Record the JDK and library versions when saving test results. The JDK version is also part of the runtime environment.
 
-## 3. Vì sao phải cấu hình mapper tường minh?
+## 3. Why configure the mapper explicitly?
 
-`ObjectMapper` điều phối quá trình chuyển đổi giữa JSON và đối tượng Java. Mapper quyết định những module nào được sử dụng, cách diễn giải một số kiểu dữ liệu, cách xử lý thuộc tính lạ và cách định dạng đầu ra.
+`ObjectMapper` coordinates conversion between JSON and Java objects. The mapper determines which modules are used, how certain data types are interpreted, how unknown properties are handled, and how output is formatted.
 
-Nếu dựa hoàn toàn vào mặc định, người đọc kết quả có thể không biết hành vi đến từ cấu hình nào. Ví dụ:
+If relying entirely on defaults, readers of the results may not know which configuration produced the behavior. For example:
 
-- `Instant` cần module Java Time để được xử lý theo kiểu dữ liệu thời gian của Java.
-- `SerializationFeature.WRITE_DATES_AS_TIMESTAMPS` ảnh hưởng đến việc ngày giờ được ghi dưới dạng timestamp hay chuỗi.
-- `DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES` quyết định mapper có báo lỗi khi JSON chứa thuộc tính mà lớp Java không khai báo hay không.
-- Các module được tự động phát hiện trên classpath có thể khiến hai máy chạy cùng mã nguồn nhưng có tập module khác nhau.
+- `Instant` needs the Java Time module to be processed as a Java time type.
+- `SerializationFeature.WRITE_DATES_AS_TIMESTAMPS` affects whether dates/times are written as timestamps or strings.
+- `DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES` determines whether the mapper raises an error when JSON contains properties not declared on the Java class.
+- Modules auto-discovered on the classpath can cause two machines running the same source code to end up with different module sets.
 
-Vì vậy, chương trình thử nghiệm nên có một phương thức tạo mapper tập trung. Mọi cờ cấu hình có liên quan đến kết quả cần được đặt rõ trong phương thức đó. Điều này cũng giúp người đọc nhìn thấy chính xác điều kiện của thí nghiệm mà không phải tìm cấu hình rải rác trong nhiều lớp.
+Therefore, a test program should have a centralized factory method for creating the mapper. Every configuration flag relevant to the outcome should be set explicitly inside that method. This also lets readers see the exact conditions of the experiment without hunting for scattered configuration across multiple classes.
 
-## 4. Tạo mapper bằng `JsonMapper.builder()`
+## 4. Creating the mapper with `JsonMapper.builder()`
 
-Với Jackson 2.x từ phiên bản có hỗ trợ `JsonMapper` builder, có thể xây dựng mapper như sau:
+With Jackson 2.x from versions supporting the `JsonMapper` builder, the mapper can be constructed as follows:
 
 ```java
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -102,27 +102,27 @@ public final class JacksonMapperFactory {
 }
 ```
 
-Ý nghĩa của từng thiết lập:
+Meaning of each setting:
 
-| Thiết lập | Tác dụng trong phép thử |
+| Setting | Effect in the experiment |
 |---|---|
-| `addModule(new JavaTimeModule())` | Đăng ký hỗ trợ các kiểu thời gian thuộc Java Time, chẳng hạn `Instant`, `LocalDate` và `LocalDateTime`. |
-| `FAIL_ON_UNKNOWN_PROPERTIES` | Khi giải tuần tự hóa POJO, báo lỗi nếu JSON có thuộc tính không ánh xạ được vào lớp đích. |
-| `WRITE_DATES_AS_TIMESTAMPS` được tắt | Ghi kiểu ngày giờ được hỗ trợ thành dạng văn bản thay vì dạng timestamp số. |
-| `SORT_PROPERTIES_ALPHABETICALLY` | Sắp xếp thuộc tính POJO theo tên khi tuần tự hóa, giúp đầu ra của ví dụ dễ so sánh. |
-| `ORDER_MAP_ENTRIES_BY_KEYS` | Sắp xếp entry của Map theo khóa khi ghi JSON. Thiết lập này có tác dụng khi đối tượng chứa Map. |
+| `addModule(new JavaTimeModule())` | Registers support for Java Time types such as `Instant`, `LocalDate`, and `LocalDateTime`. |
+| `FAIL_ON_UNKNOWN_PROPERTIES` | When deserializing POJOs, throws an error if JSON contains a property that cannot be mapped to the target class. |
+| `WRITE_DATES_AS_TIMESTAMPS` disabled | Writes supported date/time types in text form rather than numeric timestamp form. |
+| `SORT_PROPERTIES_ALPHABETICALLY` | Sorts POJO properties by name during serialization, making example output easier to compare. |
+| `ORDER_MAP_ENTRIES_BY_KEYS` | Sorts Map entries by key when writing JSON. This setting takes effect when objects contain Maps. |
 
-Không phải mọi chương trình đều cần bật tất cả các cờ trên. Chúng được chọn ở đây để hành vi liên quan đến ví dụ có thể quan sát và giải thích được. Nếu mục tiêu thử nghiệm là đo ảnh hưởng của thứ tự thuộc tính, hãy thay đổi duy nhất cờ sắp xếp giữa hai lần chạy và giữ các điều kiện khác không đổi.
+Not every program needs all the flags above enabled. They are chosen here so the behaviors relevant to the example are observable and explainable. If the goal of an experiment is to measure the effect of property ordering, change only the sorting flag between two runs while holding all other conditions constant.
 
-`JsonMapper.builder()` giúp gom cấu hình vào giai đoạn khởi tạo. Một cách khác là tạo `ObjectMapper` rồi gọi `registerModule`, `enable` hoặc `disable`; cách đó vẫn hợp lệ nếu hoàn tất cấu hình trước khi mapper được sử dụng. Builder làm rõ ranh giới giữa giai đoạn thiết lập và giai đoạn thực thi.
+`JsonMapper.builder()` consolidates configuration into the initialization phase. Another approach is creating `ObjectMapper` and calling `registerModule`, `enable`, or `disable`; that remains valid if configuration finishes before the mapper is used. The builder clarifies the boundary between setup phase and execution phase.
 
-Không nên gọi `findAndRegisterModules()` trong một phép thử cần tính tái lập nếu mục tiêu là kiểm soát chính xác module. Phương thức đó dò tìm module trên classpath, nên tập module được đăng ký có thể thay đổi khi dependency của ứng dụng thay đổi. Đăng ký trực tiếp `JavaTimeModule` cho biết rõ module nào tham gia vào thí nghiệm.
+Do not call `findAndRegisterModules()` in an experiment requiring reproducibility when the goal is exact module control. That method scans the classpath for modules, so the registered module set can change whenever application dependencies change. Explicitly registering `JavaTimeModule` makes clear which modules participate in the experiment.
 
-## 5. Xây dựng chương trình thử nghiệm có thể chạy độc lập
+## 5. Building a standalone runnable test program
 
-Ta dùng một lớp `PaymentEvent` đơn giản với ba trường: mã sự kiện, thời điểm phát sinh và số tiền. `Instant` làm cho vai trò của `JavaTimeModule` và cấu hình định dạng ngày giờ trở nên rõ ràng.
+We use a simple `PaymentEvent` class with three fields: event reference, occurrence timestamp, and amount. `Instant` makes the role of `JavaTimeModule` and date/time formatting settings clear.
 
-Ví dụ sau có thể đặt trong file `JacksonExperiment.java`. Mã sử dụng Java 17 và các API Jackson 2.x tương ứng với dependency minh họa ở trên.
+The following example can be placed in `JacksonExperiment.java`. The code uses Java 17 and Jackson 2.x APIs matching the dependencies illustrated above.
 
 ```java
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -149,19 +149,19 @@ public class JacksonExperiment {
                 new BigDecimal("125.50")
         );
 
-        // Thử nghiệm 1: tuần tự hóa đối tượng Java thành JSON.
+        // Test 1: serialize the Java object to JSON.
         String json = mapper.writerWithDefaultPrettyPrinter()
                 .writeValueAsString(original);
 
         System.out.println("JSON output:");
         System.out.println(json);
 
-        // Thử nghiệm 2: giải tuần tự hóa JSON trở lại đối tượng Java.
+        // Test 2: deserialize JSON back into a Java object.
         PaymentEvent restored = mapper.readValue(json, PaymentEvent.class);
         assertSameEvent(original, restored);
         System.out.println("Round-trip: PASS");
 
-        // Thử nghiệm 3: xác nhận chính sách với thuộc tính JSON không biết.
+        // Test 3: confirm policy on unknown JSON properties.
         String jsonWithUnknownProperty = """
                 {
                   "reference": "payment-002",
@@ -251,13 +251,13 @@ public class JacksonExperiment {
 }
 ```
 
-Trong ví dụ, `createMapper()` là nơi duy nhất định nghĩa cấu hình. Phương thức `main` không bật hoặc tắt feature rải rác trước mỗi lần đọc/ghi. Nhờ đó, khi thay đổi một thiết lập để khảo sát tác động, ta biết chính xác điểm thay đổi.
+In the example, `createMapper()` is the sole place defining configuration. The `main` method does not scatter feature toggles before each read/write. As a result, when changing a setting to investigate its impact, you know the exact point of change.
 
-`assertSameEvent` so sánh ba trường sau khi round-trip. Với `BigDecimal`, ví dụ dùng `compareTo` để so sánh giá trị số; `equals` còn xét cả scale, vì vậy `125.5` và `125.50` có thể được xem là khác nhau bởi `equals` dù có cùng giá trị số.
+`assertSameEvent` compares the three fields after round-trip. For `BigDecimal`, the example uses `compareTo` to compare numeric value; `equals` also checks scale, so `125.5` and `125.50` can be treated as unequal by `equals` despite having the same numeric value.
 
-## 6. Đọc kết quả và liên hệ với cấu hình
+## 6. Reading results and relating them to configuration
 
-Khi chạy chương trình, đầu ra JSON có dạng tương tự sau (thứ tự trường được sắp xếp theo cấu hình):
+When running the program, the JSON output looks similar to the following (field order is sorted per configuration):
 
 ```json
 {
@@ -267,59 +267,59 @@ Khi chạy chương trình, đầu ra JSON có dạng tương tự sau (thứ t�
 }
 ```
 
-Các dòng kết quả tiếp theo là:
+Subsequent output lines are:
 
 ```text
 Round-trip: PASS
 Unknown property: REJECTED as configured
 ```
 
-Phiên bản Jackson được in ra từ `mapper.version()`. Số phiên bản thực tế phụ thuộc vào dependency đã được Maven phân giải. Không nên chỉ dựa vào số phiên bản ghi trong file cấu hình: dependency bắc cầu hoặc dependency override có thể làm thay đổi artifact cuối cùng trên runtime classpath.
+The Jackson version is printed from `mapper.version()`. The actual version number depends on the dependencies resolved by Maven. Do not rely solely on the version number written in a configuration file: transitive dependencies or dependency overrides can alter the final artifact on the runtime classpath.
 
-Có thể đọc kết quả theo từng quan sát:
+The results can be interpreted observation by observation:
 
-1. `createdAt` xuất hiện dưới dạng chuỗi ISO-8601 vì `JavaTimeModule` đã được đăng ký và `WRITE_DATES_AS_TIMESTAMPS` đã tắt.
-2. Đối tượng đọc lại giữ cùng `reference`, `createdAt` và giá trị `amount`, nên phép round-trip trong phạm vi các trường đã kiểm tra thành công.
-3. JSON có thuộc tính `unexpected` bị từ chối vì `FAIL_ON_UNKNOWN_PROPERTIES` được bật. Ngoại lệ được bắt đúng loại để chương trình có thể ghi nhận rằng chính sách này đang hoạt động.
-4. Các trường được sắp xếp theo tên trong đầu ra POJO để kết quả minh họa dễ đối chiếu. Thứ tự này phục vụ tính ổn định của văn bản đầu ra, không làm thay đổi ý nghĩa của object JSON.
+1. `createdAt` appears as an ISO-8601 string because `JavaTimeModule` was registered and `WRITE_DATES_AS_TIMESTAMPS` was disabled.
+2. The deserialized object preserves the same `reference`, `createdAt`, and `amount` value, so the round-trip test within the checked fields succeeds.
+3. JSON containing the `unexpected` property is rejected because `FAIL_ON_UNKNOWN_PROPERTIES` is enabled. The specific exception type is caught so the program can confirm this policy is active.
+4. Fields are sorted by name in the POJO output so the illustrative output is easy to compare. This ordering provides deterministic output text without altering the semantics of the JSON object.
 
-Nếu bỏ đăng ký `JavaTimeModule`, phép đọc/ghi `Instant` có thể thất bại vì mapper không có serializer/deserializer phù hợp cho kiểu này. Nếu bật lại `WRITE_DATES_AS_TIMESTAMPS`, cách biểu diễn thời gian có thể chuyển sang dạng số tùy kiểu thời gian và cấu hình. Nếu tắt `FAIL_ON_UNKNOWN_PROPERTIES`, trường `unexpected` có thể bị bỏ qua thay vì làm phép đọc thất bại.
+If `JavaTimeModule` registration is removed, reading/writing `Instant` can fail because the mapper lacks a suitable serializer/deserializer for this type. If `WRITE_DATES_AS_TIMESTAMPS` is re-enabled, time representation can switch to numeric form depending on the time type and configuration. If `FAIL_ON_UNKNOWN_PROPERTIES` is disabled, the `unexpected` field may be ignored rather than failing the read.
 
-## 7. Thiết kế ma trận thử nghiệm để so sánh cấu hình
+## 7. Designing a test matrix to compare configurations
 
-Một chương trình thử nghiệm có giá trị hơn khi mỗi lần chạy kiểm tra một giả thuyết rõ ràng. Không nên thay đồng thời nhiều feature rồi kết luận một feature cụ thể gây ra kết quả quan sát được.
+A test program is more valuable when each run tests a clear hypothesis. Do not change multiple features at once and conclude a specific feature caused the observed output.
 
-Có thể bắt đầu với ma trận sau:
+You can start with the following matrix:
 
-| Mã thử nghiệm | Điều kiện đầu vào | Thiết lập liên quan | Kết quả mong đợi |
+| Test ID | Input condition | Relevant setting | Expected outcome |
 |---|---|---|---|
-| T01 — Round-trip | JSON hợp lệ cho `PaymentEvent` | Đăng ký `JavaTimeModule` | Đọc được `Instant`; các trường giữ nguyên giá trị sau khi ghi và đọc lại |
-| T02 — Định dạng thời gian | Một `Instant` đã biết | Tắt `WRITE_DATES_AS_TIMESTAMPS` | Thời gian được ghi thành chuỗi ngày giờ |
-| T03 — Thuộc tính lạ | JSON có thêm `unexpected` | Bật `FAIL_ON_UNKNOWN_PROPERTIES` | Phát sinh `UnrecognizedPropertyException` |
-| T04 — Thứ tự thuộc tính | Một POJO có nhiều thuộc tính | Bật/tắt `SORT_PROPERTIES_ALPHABETICALLY` | Có thể quan sát khác biệt thứ tự trong văn bản JSON |
-| T05 — Module không có | Dữ liệu có trường `Instant` | Không đăng ký `JavaTimeModule` | Ghi/đọc kiểu thời gian không được hỗ trợ theo cấu hình module hiện tại |
+| T01 — Round-trip | Valid JSON for `PaymentEvent` | Register `JavaTimeModule` | Reads `Instant`; fields preserve values after write and read-back |
+| T02 — Time format | A known `Instant` | Disable `WRITE_DATES_AS_TIMESTAMPS` | Time is written as a date/time string |
+| T03 — Unknown property | JSON containing extra `unexpected` | Enable `FAIL_ON_UNKNOWN_PROPERTIES` | Throws `UnrecognizedPropertyException` |
+| T04 — Property order | A POJO with multiple properties | Toggle `SORT_PROPERTIES_ALPHABETICALLY` | Ordering difference is observable in JSON text |
+| T05 — Missing module | Data with `Instant` field | Do not register `JavaTimeModule` | Reading/writing the time type is unsupported under current module configuration |
 
-Đối với T04, chỉ thay đổi `SORT_PROPERTIES_ALPHABETICALLY`; giữ nguyên dữ liệu, phiên bản Jackson và các feature khác. Đối với T05, tạo mapper riêng không đăng ký module để phép thử không làm thay đổi mapper đã dùng ở T01 và T02.
+For T04, change only `SORT_PROPERTIES_ALPHABETICALLY`; keep data, Jackson version, and other features unchanged. For T05, create a separate mapper without registering the module so the test does not alter the mapper used in T01 and T02.
 
-Một cách tổ chức kết quả là ghi lại từng lượt chạy dưới dạng bảng:
+One way to organize results is recording each run in a table:
 
-| Thông tin cần lưu | Ví dụ |
+| Information to record | Example |
 |---|---|
 | Java runtime | Java 17 |
-| Jackson | Phiên bản lấy từ `mapper.version()` và dependency tree |
-| Module đã đăng ký | `JavaTimeModule` |
-| Feature tuần tự hóa | `WRITE_DATES_AS_TIMESTAMPS=false`, `SORT_PROPERTIES_ALPHABETICALLY=true` |
-| Feature giải tuần tự hóa | `FAIL_ON_UNKNOWN_PROPERTIES=true` |
-| Input | Tên file hoặc chuỗi JSON cố định của ca thử |
-| Kết quả | PASS, FAIL hoặc loại exception quan sát được |
+| Jackson | Version obtained from `mapper.version()` and dependency tree |
+| Registered modules | `JavaTimeModule` |
+| Serialization features | `WRITE_DATES_AS_TIMESTAMPS=false`, `SORT_PROPERTIES_ALPHABETICALLY=true` |
+| Deserialization features | `FAIL_ON_UNKNOWN_PROPERTIES=true` |
+| Input | Filename or fixed JSON string of the test case |
+| Outcome | PASS, FAIL, or observed exception type |
 
-Khi so sánh hai phiên bản Jackson, nên chạy cùng bộ dữ liệu và cùng cấu hình trên từng phiên bản, đồng thời ghi rõ phiên bản JDK. Nếu thay đổi cả thư viện lẫn cấu hình, sẽ khó xác định yếu tố nào làm thay đổi kết quả.
+When comparing two Jackson versions, run the same dataset and same configuration on each version, and explicitly record the JDK version. Changing both library and configuration simultaneously makes it hard to tell which factor changed the result.
 
-## 8. Cấu hình mapper theo từng phép đọc hoặc ghi
+## 8. Per-operation mapper configuration
 
-Sau khi mapper được cấu hình và bắt đầu sử dụng, không nên tiếp tục thay đổi cấu hình chung của nó. `ObjectMapper` được thiết kế để dùng đồng thời khi cấu hình đã hoàn tất trước lần đọc/ghi đầu tiên. Thay đổi cấu hình sau khi đã sử dụng có thể khiến hành vi khó dự đoán trong chương trình nhiều luồng.
+Once a mapper is configured and put into use, do not continue mutating its global configuration. `ObjectMapper` is designed for concurrent use once configuration completes prior to the first read/write. Mutating configuration after use can lead to unpredictable behavior in multithreaded programs.
 
-Nếu hai phép thử cần chính sách khác nhau, có thể tạo hai mapper riêng từ hai factory rõ ràng, hoặc tạo `ObjectReader` và `ObjectWriter` cho biến thể theo từng thao tác. Ví dụ:
+If two tests need different policies, create two separate mappers from distinct factories, or create `ObjectReader` and `ObjectWriter` for per-operation variations. For example:
 
 ```java
 ObjectMapper mapper = createMapper();
@@ -332,51 +332,51 @@ String json = prettyWriter.writeValueAsString(event);
 PaymentEvent eventAgain = strictReader.readValue(json);
 ```
 
-`ObjectReader` và `ObjectWriter` là các đối tượng cấu hình cho thao tác đọc và ghi, phù hợp khi cần tái sử dụng mapper nền với một số tùy chọn riêng. Chúng giúp tránh việc bật/tắt feature trên mapper dùng chung ngay trước mỗi thao tác.
+`ObjectReader` and `ObjectWriter` are configuration objects for read and write operations, suited when reusing a base mapper with specific options. They avoid toggling features on a shared mapper right before each operation.
 
-Trong chương trình thử nghiệm nhỏ, có thể tạo một mapper cho mỗi kịch bản để tính độc lập dễ hiểu hơn. Trong ứng dụng thực tế, thường tạo mapper hoàn chỉnh một lần rồi tái sử dụng; không cần tạo mapper mới cho mỗi request nếu cấu hình không thay đổi.
+In small test programs, creating one mapper per scenario can make independence easier to understand. In real applications, a complete mapper is usually built once and reused; there is no need to create a new mapper per request if configuration does not change.
 
-## 9. Những sai sót thường gặp khi thiết kế thử nghiệm
+## 9. Common pitfalls when designing tests
 
-### Chỉ ghi phiên bản ở một dependency
+### Specifying a version on only one dependency
 
-Khai báo phiên bản cho `jackson-databind` nhưng để các module khác tự chọn phiên bản có thể tạo ra một tập thư viện không đồng bộ. Hãy dùng BOM hoặc một cơ chế quản lý phiên bản tập trung, sau đó kiểm tra dependency tree khi cần xác định chính xác artifact runtime.
+Declaring a version for `jackson-databind` while letting other modules choose versions independently can produce an out-of-sync library set. Use a BOM or centralized version management mechanism, then inspect the dependency tree when exact runtime artifacts must be verified.
 
-### Dựa vào module tự phát hiện
+### Relying on auto-discovered modules
 
-`findAndRegisterModules()` tiện cho ứng dụng tổng quát, nhưng làm kết quả phụ thuộc vào các module hiện diện trên classpath. Khi mục tiêu là thử nghiệm một module cụ thể, đăng ký trực tiếp module đó sẽ làm điều kiện thử rõ ràng hơn.
+`findAndRegisterModules()` is convenient for general applications, yet makes results depend on whatever modules happen to sit on the classpath. When the goal is testing a specific module, registering that module directly makes test conditions clearer.
 
-### Cấu hình mapper sau khi đã dùng
+### Configuring the mapper after it has been used
 
-Việc thay đổi feature hoặc đăng ký module sau khi mapper đã thực hiện đọc/ghi khiến thí nghiệm khó tái lập và có thể gây vấn đề trong ứng dụng đồng thời. Hãy hoàn tất cấu hình trước khi chia sẻ mapper cho các luồng xử lý.
+Changing features or registering modules after a mapper has already performed reads/writes makes experiments hard to reproduce and can cause issues in concurrent applications. Finish all configuration before sharing the mapper across processing threads.
 
-### Chỉ kiểm tra JSON có được tạo ra
+### Checking only that JSON was produced
 
-Một chuỗi JSON được tạo thành công chưa chứng minh dữ liệu round-trip đúng. Hãy đọc lại JSON vào kiểu đích và so sánh các trường quan trọng. Nếu đang thử nghiệm chính sách lỗi, cần xác nhận đúng loại lỗi được phát sinh.
+A JSON string generated without error does not prove data round-trips properly. Read the JSON back into the target type and compare key fields. When testing error policies, confirm the expected exception type is thrown.
 
-### Chỉ kiểm tra bằng cách so sánh chuỗi
+### Testing only via string comparison
 
-Hai chuỗi JSON có thể khác khoảng trắng hoặc thứ tự thuộc tính nhưng biểu diễn cùng một object. Khi mục tiêu là kiểm tra dữ liệu, hãy so sánh giá trị sau khi đọc hoặc so sánh cây JSON. Chỉ so sánh chuỗi khi định dạng hoặc thứ tự văn bản chính là điều đang thử nghiệm.
+Two JSON strings may differ in whitespace or property order yet represent the same object. When the goal is verifying data, compare values after reading back or compare JSON trees. Only compare raw strings when formatting or textual ordering is specifically what is under test.
 
-### Bật quá nhiều tính năng cùng lúc
+### Enabling too many features at once
 
-Nếu một lượt thử thay đổi module, định dạng ngày giờ, chính sách thuộc tính lạ và thứ tự trường cùng lúc, kết quả khó chỉ ra nguyên nhân. Hãy giữ một cấu hình nền và thay đổi một yếu tố mỗi lượt.
+If a single test run changes modules, date/time formatting, unknown-property policy, and field ordering simultaneously, results are hard to attribute to a cause. Maintain a baseline configuration and change one factor per run.
 
-### Bỏ qua khác biệt giữa major version
+### Ignoring differences between major versions
 
-Không giả định một ví dụ dành cho Jackson 2.x sẽ biên dịch nguyên trạng với mọi major version khác. Khi nâng major version, kiểm tra lại tọa độ artifact, package, API builder và hướng dẫn di trú tương ứng; ghi rõ phiên bản được dùng trong kết quả.
+Do not assume an example written for Jackson 2.x compiles verbatim against every other major version. When upgrading major versions, recheck artifact coordinates, packages, builder APIs, and the corresponding migration guide; clearly note the version used in results.
 
-## 10. Checklist thiết kế trước khi chạy
+## 10. Pre-run design checklist
 
-- [ ] Chọn phiên bản Jackson cụ thể và quản lý các artifact bằng BOM hoặc cơ chế tương đương.
-- [ ] Khai báo đúng module cho các kiểu dữ liệu cần thử, chẳng hạn `jackson-datatype-jsr310` cho Java Time.
-- [ ] Tạo mapper ở một điểm tập trung và đăng ký module tường minh.
-- [ ] Bật hoặc tắt rõ các feature ảnh hưởng đến giả thuyết thử nghiệm.
-- [ ] Chuẩn bị input cố định và ghi rõ kết quả mong đợi cho mỗi ca thử.
-- [ ] Kiểm tra cả thao tác tuần tự hóa lẫn giải tuần tự hóa khi kịch bản yêu cầu round-trip.
-- [ ] Ghi nhận phiên bản Java, phiên bản Jackson, module và feature đã dùng.
-- [ ] Không thay đổi cấu hình mapper sau khi mapper đã được đưa vào sử dụng.
+- [ ] Select a specific Jackson version and manage artifacts via a BOM or equivalent mechanism.
+- [ ] Declare the right modules for the data types being tested, such as `jackson-datatype-jsr310` for Java Time.
+- [ ] Create the mapper in one centralized place and register modules explicitly.
+- [ ] Explicitly enable or disable features affecting the test hypothesis.
+- [ ] Prepare fixed inputs and state expected outcomes for each test case.
+- [ ] Verify both serialization and deserialization when the scenario requires round-trip testing.
+- [ ] Record the Java version, Jackson version, modules, and features used.
+- [ ] Do not mutate mapper configuration after the mapper has been put into use.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Thiết kế chương trình thử nghiệm Jackson có cấu hình mapper tường minh bắt đầu từ việc khóa và căn chỉnh phiên bản phụ thuộc, xác định module cần thiết, rồi tập trung các thiết lập vào một nơi tạo mapper. Một chương trình nhỏ có thể chứng minh cấu hình bằng cách tuần tự hóa một POJO, đọc JSON trở lại, kiểm tra các trường quan trọng và thử một trường hợp lỗi có chủ đích. Khi mỗi ca thử chỉ thay đổi một yếu tố và ghi lại môi trường chạy, kết quả sẽ dễ giải thích, so sánh giữa các cấu hình và tái lập khi nâng phiên bản thư viện.
+Designing a Jackson test program with explicit mapper configuration starts by pinning and aligning dependency versions, identifying needed modules, and centralizing settings in a single mapper factory. A small program can prove a configuration by serializing a POJO, reading the JSON back, checking key fields, and testing an intentional failure case. When each test case varies one factor at a time and records the execution environment, results become easy to explain, compare across configurations, and reproduce when upgrading library versions.

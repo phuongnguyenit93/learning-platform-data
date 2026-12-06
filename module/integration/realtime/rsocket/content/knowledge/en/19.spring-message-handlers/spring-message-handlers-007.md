@@ -1,30 +1,30 @@
-# Xử lý request-stream với Flux và request-channel với Publisher đầu vào
+# Handling Request-Stream with Flux and Request-Channel with Input Publisher
 
-Trong Spring RSocket, kiểu dữ liệu đầu vào và đầu ra của phương thức @MessageMapping giúp biểu diễn kiểu tương tác RSocket. Khi server cần nhận một request rồi phát nhiều response, phương thức handler thường trả về Flux. Khi server cần nhận một luồng request từ client và đồng thời phát một luồng response về client, handler nhận một Publisher ở tham số đầu vào và trả về Publisher, thường là Flux.
+In Spring RSocket, the input and output types of an @MessageMapping method express the RSocket interaction model. When the server needs to receive one request and emit multiple responses, the handler method typically returns Flux. When the server needs to receive a stream of requests from the client while simultaneously emitting a stream of responses back to the client, the handler accepts a Publisher as an input parameter and returns a Publisher, typically Flux.
 
-Hai kiểu tương tác này đều sử dụng Reactive Streams, nhưng giải quyết hai nhu cầu khác nhau:
+Both interaction models use Reactive Streams, but they solve different needs:
 
-- Request-stream: client gửi một request ban đầu; server trả về một luồng gồm nhiều phần tử.
-- Request-channel: client gửi một luồng phần tử request; server có thể phát một luồng response trong khi luồng request vẫn đang tiếp tục.
+- Request-stream: the client sends one initial request; the server returns a stream containing multiple elements.
+- Request-channel: the client sends a stream of request elements; the server can emit a response stream while the request stream is still ongoing.
 
-Bài này dùng ví dụ theo dõi giá và thu thập dữ liệu cảm biến để minh họa cách Spring ánh xạ hai kiểu tương tác đó, cách client gọi bằng RSocketRequester, cũng như cách kiểm soát backpressure, cancellation và lỗi.
+This lesson uses price-watching and sensor-data collection examples to illustrate how Spring maps both interaction models, how clients invoke them via RSocketRequester, and how to control backpressure, cancellation, and errors.
 
-## 1. Flux và Publisher trong Spring RSocket
+## 1. Flux and Publisher in Spring RSocket
 
-Flux là kiểu publisher của Project Reactor, có thể phát không, một hoặc nhiều phần tử rồi kết thúc bằng complete hoặc error. Publisher là interface Reactive Streams mô tả một nguồn dữ liệu bất đồng bộ có thể phát nhiều phần tử theo nhu cầu của subscriber.
+Flux is a Project Reactor publisher type that can emit zero, one, or many elements and then terminate with complete or error. Publisher is the Reactive Streams interface describing an asynchronous data source capable of emitting multiple elements according to subscriber demand.
 
-Trong Spring RSocket:
+In Spring RSocket:
 
-- Dùng Flux ở kiểu trả về khi handler cần phát nhiều response.
-- Dùng Publisher<T> hoặc Flux<T> ở tham số đầu vào khi handler nhận một luồng request.
-- Dùng Mono<T> khi handler trả tối đa một kết quả.
-- Spring và RSocket chuyển đổi payload thành kiểu Java thông qua các codec trong RSocketStrategies.
+- Use Flux as the return type when the handler needs to emit multiple responses.
+- Use Publisher<T> or Flux<T> as the input parameter when the handler receives a stream of requests.
+- Use Mono<T> when the handler returns at most one result.
+- Spring and RSocket convert payloads into Java types through codecs in RSocketStrategies.
 
-Publisher là abstraction tổng quát; Flux là một implementation cụ thể có thêm các toán tử như map, concatMap, filter và onErrorResume. Nhận Publisher ở tham số giúp handler không phụ thuộc trực tiếp vào Reactor, trong khi chuyển sang Flux.from(...) cho phép sử dụng các toán tử Reactor khi cần.
+Publisher is the general abstraction; Flux is a concrete implementation providing additional operators such as map, concatMap, filter, and onErrorResume. Accepting Publisher in the parameter keeps the handler decoupled from Reactor directly, while converting via Flux.from(...) allows using Reactor operators when needed.
 
-## 2. Request-stream: một request mở một luồng response
+## 2. Request-stream: One Request Opens a Response Stream
 
-Request-stream phù hợp khi client chỉ cần gửi một thông tin truy vấn, sau đó server liên tục phát dữ liệu. Ví dụ, client gửi mã chứng khoán và server trả các lần cập nhật giá mới.
+Request-stream fits when the client only needs to send query criteria once, after which the server continuously emits data. For example, the client sends a stock ticker symbol and the server returns new price updates.
 
 ~~~mermaid
 sequenceDiagram
@@ -32,16 +32,16 @@ sequenceDiagram
     participant S as Spring RSocket server
     participant P as Price service
     C->>S: REQUEST_STREAM prices.watch
-    Note over C,S: Một payload PriceRequest
+    Note over C,S: One PriceRequest payload
     S->>P: watch(symbol)
-    loop Mỗi lần có cập nhật
+    loop On each update
         P-->>S: PriceUpdate
         S-->>C: PAYLOAD
     end
-    Note over C,S: Luồng kết thúc khi nguồn complete hoặc lỗi
+    Note over C,S: Stream ends when source completes or errors
 ~~~
 
-Handler nhận một đối tượng request bình thường và trả về Flux:
+The handler receives a normal request object and returns Flux:
 
 ~~~java
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -64,9 +64,9 @@ public class PriceController {
 }
 ~~~
 
-PriceRequest là một payload đơn, chẳng hạn chứa symbol = ACME. PriceService.watch(...) trả về Flux<PriceUpdate> và có thể phát dữ liệu từ event source, message broker hoặc một publisher khác. Mỗi phần tử được gửi về client như một response trong cùng request-stream.
+PriceRequest is a single payload, for example containing symbol = ACME. PriceService.watch(...) returns Flux<PriceUpdate> and may emit data from an event source, message broker, or another publisher. Each element is sent back to the client as a response within the same request-stream.
 
-Phía client dùng RSocketRequester gửi một request rồi nhận Flux:
+The client uses RSocketRequester to send one request and receive a Flux:
 
 ~~~java
 Flux<PriceUpdate> updates = requester
@@ -75,15 +75,15 @@ Flux<PriceUpdate> updates = requester
     .retrieveFlux(PriceUpdate.class);
 ~~~
 
-Publisher updates là lazy. Dữ liệu chỉ bắt đầu được tiêu thụ khi có subscriber. Trong một ứng dụng reactive, có thể ghép publisher này vào pipeline giao diện hoặc service; không cần block để lấy toàn bộ dữ liệu.
+The updates publisher is lazy. Data only begins to be consumed when there is a subscriber. In a reactive application, you can compose this publisher into a UI or service pipeline; there is no need to block to retrieve all data.
 
-Request-stream không nhận một Publisher request ở phía server. Nó nhận một request ban đầu duy nhất. Nếu cần client tiếp tục gửi dữ liệu trong khi server phát response, hãy dùng request-channel.
+Request-stream does not accept a request Publisher on the server side. It accepts a single initial request. If the client needs to keep sending data while the server emits responses, use request-channel.
 
-## 3. Request-channel: một luồng request và một luồng response
+## 3. Request-channel: A Request Stream and a Response Stream
 
-Request-channel dùng khi cả hai phía đều cần phát nhiều phần tử trong cùng một tương tác. Client gửi một Publisher request; server nhận publisher đó, xử lý các phần tử và trả về một Publisher response.
+Request-channel is used when both sides need to emit multiple elements within the same interaction. The client sends a request Publisher; the server receives that publisher, processes the elements, and returns a response Publisher.
 
-Ví dụ, một thiết bị gửi liên tục các mẫu cảm biến lên server. Server kiểm tra từng mẫu và phát kết quả xử lý hoặc cảnh báo về client trong khi thiết bị vẫn tiếp tục gửi dữ liệu.
+For example, a device continuously sends sensor samples to the server. The server evaluates each sample and emits processing results or alerts back to the client while the device continues sending data.
 
 ~~~mermaid
 sequenceDiagram
@@ -91,18 +91,18 @@ sequenceDiagram
     participant S as Spring RSocket handler
     participant P as Telemetry service
     C->>S: REQUEST_CHANNEL
-    loop Client gửi dữ liệu
+    loop Client sends data
         C->>S: PAYLOAD TelemetrySample
         S->>P: evaluate(sample)
         P-->>S: TelemetryReply
         S-->>C: PAYLOAD TelemetryReply
     end
-    Note over C,S: Hai hướng có thể tiếp tục trao đổi độc lập
-    C->>S: Hoàn tất luồng request
-    S-->>C: Hoàn tất luồng response khi xử lý xong
+    Note over C,S: Both directions can continue exchanging independently
+    C->>S: Complete request stream
+    S-->>C: Complete response stream once processing finishes
 ~~~
 
-Trong Spring, tham số Publisher cho biết handler nhận một luồng payload đầu vào. Kiểu trả về Flux biểu diễn luồng payload đầu ra:
+In Spring, a Publisher parameter indicates that the handler accepts an incoming payload stream. A Flux return type represents the outgoing payload stream:
 
 ~~~java
 import org.reactivestreams.Publisher;
@@ -129,9 +129,9 @@ public class TelemetryController {
 }
 ~~~
 
-TelemetrySample là một phần tử request, ví dụ gồm deviceId, sequence và temperature. TelemetryService.evaluate(...) trả về Mono<TelemetryReply>. concatMap gọi service cho từng mẫu theo thứ tự và phát kết quả tương ứng vào luồng response.
+TelemetrySample is a request element, for example containing deviceId, sequence, and temperature. TelemetryService.evaluate(...) returns Mono<TelemetryReply>. concatMap invokes the service for each sample in order and emits the corresponding result into the response stream.
 
-Service có thể khai báo một contract reactive đơn giản:
+The service can declare a simple reactive contract:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -141,11 +141,11 @@ public interface TelemetryService {
 }
 ~~~
 
-Vì phương thức trả về Flux, response có thể được phát dần khi từng phần tử đầu vào được xử lý xong. Client không cần hoàn tất toàn bộ luồng request trước rồi mới nhận tất cả kết quả. Điều này giúp xây dựng tương tác hai chiều liên tục.
+Because the method returns Flux, responses can be emitted progressively as each input element finishes processing. The client does not have to finish the entire request stream before receiving any results. This enables continuous bidirectional interaction.
 
-## 4. Client gửi Publisher và nhận Flux bằng RSocketRequester
+## 4. Client Sends a Publisher and Receives a Flux with RSocketRequester
 
-Client tạo một publisher các mẫu cảm biến, sau đó gửi publisher đó làm dữ liệu đầu vào của request-channel:
+The client creates a publisher of sensor samples and then passes that publisher as input data for the request-channel:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -162,13 +162,13 @@ Flux<TelemetryReply> replies = requester
     .retrieveFlux(TelemetryReply.class);
 ~~~
 
-Ở đây:
+Here:
 
-- data(samples, TelemetrySample.class) cung cấp luồng request đầu vào. Class phần tử giúp Spring chọn cách encode payload.
-- retrieveFlux(TelemetryReply.class) khai báo kiểu phần tử response mà client muốn nhận.
-- Cả request publisher và response Flux đều được tiêu thụ theo subscription và demand.
+- data(samples, TelemetrySample.class) provides the incoming request stream. The element class helps Spring choose how to encode payloads.
+- retrieveFlux(TelemetryReply.class) declares the response element type the client wants to receive.
+- Both the request publisher and the response Flux are consumed according to subscription and demand.
 
-Để quan sát kết quả trong một chương trình thử nghiệm:
+To observe results in a test program:
 
 ~~~java
 replies
@@ -177,32 +177,32 @@ replies
     .blockLast();
 ~~~
 
-blockLast() chỉ tiện cho ví dụ chạy đồng bộ hoặc test. Trong luồng xử lý reactive của ứng dụng, hãy subscribe ở ranh giới phù hợp hoặc ghép replies vào pipeline. Không gọi blockLast() trên event-loop thread.
+blockLast() is only convenient for synchronous examples or tests. In an application's reactive processing flow, subscribe at an appropriate boundary or compose replies into a pipeline. Do not call blockLast() on an event-loop thread.
 
-## 5. So sánh request-stream và request-channel
+## 5. Comparing Request-stream and Request-channel
 
-| Tiêu chí | Request-stream | Request-channel |
+| Criterion | Request-stream | Request-channel |
 |---|---|---|
-| Payload đầu vào | Một request | Một luồng request |
-| Kiểu tham số handler | DTO hoặc payload đơn | Publisher<T> hoặc Flux<T> |
-| Kiểu trả về handler | Flux<T> khi có nhiều response | Publisher<R> hoặc Flux<R> cho response stream |
-| Chiều dữ liệu | Một request, nhiều response | Nhiều request và nhiều response |
-| Khi nào phù hợp | Theo dõi giá, nhận log, đọc sự kiện | Telemetry hai chiều, xử lý lô liên tục, trao đổi tương tác |
-| API client | data(request).retrieveFlux(...) | data(publisher, Element.class).retrieveFlux(...) |
+| Input payload | One request | A stream of requests |
+| Handler parameter type | DTO or single payload | Publisher<T> or Flux<T> |
+| Handler return type | Flux<T> when multiple responses | Publisher<R> or Flux<R> for response stream |
+| Data direction | One request, many responses | Many requests and many responses |
+| When suitable | Price watching, reading logs, event feeds | Bidirectional telemetry, continuous batch processing, interactive exchange |
+| Client API | data(request).retrieveFlux(...) | data(publisher, Element.class).retrieveFlux(...) |
 
-Một cách kiểm tra nhanh khi đọc handler:
+A quick check when reading a handler:
 
-- Tham số đầu vào là một DTO đơn và kết quả là Flux: thường là request-stream.
-- Tham số đầu vào là Publisher<T> và kết quả là Flux<R>: request-channel.
-- Tham số đầu vào là DTO đơn và kết quả là Mono<R>: thường là request-response.
+- Input parameter is a single DTO and output is Flux: typically request-stream.
+- Input parameter is Publisher<T> and output is Flux<R>: request-channel.
+- Input parameter is a single DTO and output is Mono<R>: typically request-response.
 
-Việc chọn kiểu tương tác cần xuất phát từ hợp đồng dữ liệu. Không nên dùng request-channel chỉ vì server trả nhiều response; nếu client chỉ gửi một request ban đầu, request-stream đơn giản và rõ nghĩa hơn.
+Choosing the interaction type should stem from the data contract. Do not use request-channel just because the server returns multiple responses; if the client only sends one initial request, request-stream is simpler and clearer.
 
-## 6. Publisher đầu vào là luồng lazy
+## 6. Input Publisher Is a Lazy Stream
 
-Publisher không nhất thiết phát dữ liệu ngay khi được tạo. Ví dụ Flux.fromIterable(...), Flux.interval(...) hoặc publisher từ message broker chỉ thực thi khi có subscriber. Spring/RSocket đăng ký với publisher đầu vào khi tương tác channel bắt đầu.
+A Publisher does not necessarily emit data immediately when created. For example, Flux.fromIterable(...), Flux.interval(...), or a publisher from a message broker only executes when subscribed to. Spring/RSocket subscribes to the input publisher when the channel interaction starts.
 
-Trong handler, nên biến đổi Publisher thành pipeline trả về:
+In the handler, transform the Publisher into the returned pipeline:
 
 ~~~java
 @MessageMapping("telemetry.channel")
@@ -215,25 +215,25 @@ public Flux<TelemetryReply> channel(
 }
 ~~~
 
-Không gọi subscribe() thủ công bên trong handler:
+Do not call subscribe() manually inside the handler:
 
 ~~~java
-// Không nên: tạo một subscription tách rời khỏi vòng đời RSocket.
+// Avoid: creates a subscription detached from the RSocket lifecycle.
 Flux.from(samples).subscribe(telemetryService::process);
 return Flux.empty();
 ~~~
 
-Nếu tự subscribe rồi trả Flux.empty(), Spring không còn quản lý được quan hệ giữa stream request, stream response, cancellation và lỗi của pipeline con. Công việc có thể tiếp tục chạy sau khi client đã ngắt kết nối, và lỗi có thể không được truyền về đúng peer. Hãy trả publisher đã được compose để framework quản lý subscription.
+If you subscribe manually and return Flux.empty(), Spring can no longer manage the relationship between the request stream, response stream, cancellation, and inner pipeline errors. Work may continue running after the client has disconnected, and errors may not be propagated back to the right peer. Return the composed publisher so the framework manages the subscription.
 
-## 7. Backpressure khi nhận và phát nhiều phần tử
+## 7. Backpressure When Receiving and Emitting Many Elements
 
-Reactive Streams dùng demand để subscriber yêu cầu số phần tử mà nó có thể tiếp nhận. Với request-channel, cơ chế này áp dụng cho cả luồng request và luồng response:
+Reactive Streams uses demand so a subscriber requests the number of elements it can accept. With request-channel, this mechanism applies to both the request stream and the response stream:
 
-- Client điều tiết số mẫu gửi tới server bằng demand của publisher đầu vào.
-- Server điều tiết số response phát về client theo demand ở chiều response.
-- Các toán tử như concatMap và flatMap có thể tạo hàng đợi hoặc concurrency; cần chọn cấu hình phù hợp với năng lực xử lý.
+- The client regulates how many samples are sent to the server via demand on the input publisher.
+- The server regulates how many responses are emitted back to the client according to demand on the response direction.
+- Operators like concatMap and flatMap can create queues or concurrency; choose settings appropriate for processing capacity.
 
-concatMap xử lý tuần tự và giữ thứ tự kết quả, phù hợp khi mỗi mẫu cần được xử lý lần lượt hoặc trạng thái nghiệp vụ phụ thuộc phần tử trước. Nếu xử lý độc lập và cần tăng throughput, có thể dùng flatMap với concurrency giới hạn:
+concatMap processes sequentially and preserves result order, which fits when each sample must be processed in turn or business state depends on the previous element. If items are independent and higher throughput is needed, flatMap with bounded concurrency can be used:
 
 ~~~java
 @MessageMapping("telemetry.channel")
@@ -245,29 +245,29 @@ public Flux<TelemetryReply> channel(
 }
 ~~~
 
-Giá trị 8 là giới hạn concurrency minh họa, không phải mặc định tối ưu. flatMap có thể phát kết quả không theo thứ tự đầu vào vì các tác vụ hoàn tất ở thời điểm khác nhau. Nếu thứ tự quan trọng, dùng concatMap hoặc thiết kế sequence number để client sắp xếp/kiểm tra.
+The value 8 is an illustrative concurrency limit, not an optimal default. flatMap can emit results out of input order because tasks finish at different times. If order matters, use concatMap or design sequence numbers so the client can sort/verify items.
 
-Backpressure không tự giới hạn mọi bộ đệm trong ứng dụng. Một service có thể tạo hàng đợi không giới hạn hoặc tích lũy dữ liệu ở ngoài Reactive Streams. Cần kiểm tra các nguồn dữ liệu, scheduler, buffer và giới hạn concurrency trên toàn pipeline.
+Backpressure does not automatically bound every buffer in an application. A service can still create unbounded queues or accumulate data outside Reactive Streams. Inspect data sources, schedulers, buffers, and concurrency limits across the entire pipeline.
 
-## 8. Cancellation và vòng đời channel
+## 8. Cancellation and Channel Lifecycle
 
-Một channel có thể kết thúc khi client hoàn tất luồng request và server hoàn tất luồng response. Một phía cũng có thể hủy tương tác trước khi cả hai luồng hoàn tất.
+A channel can end when the client completes the request stream and the server completes the response stream. Either side can also cancel the interaction before both streams finish.
 
-Ví dụ, người dùng rời màn hình telemetry và client hủy subscription. RSocket có thể gửi tín hiệu CANCEL để yêu cầu server dừng stream tương ứng. Pipeline phía server nên truyền cancellation tới nguồn dữ liệu hoặc tác vụ bên dưới.
+For example, the user leaves the telemetry screen and the client cancels the subscription. RSocket can send a CANCEL signal asking the server to stop the corresponding stream. The server-side pipeline should propagate cancellation to the underlying data source or task.
 
-Với Flux.from(samples).concatMap(...), cancellation của subscriber được truyền qua pipeline Reactor. Nếu telemetryService gọi một hệ thống bên ngoài không hỗ trợ cancellation, ứng dụng cần có timeout hoặc cơ chế dừng riêng để tránh tiếp tục tiêu tốn tài nguyên.
+With Flux.from(samples).concatMap(...), subscriber cancellation propagates through the Reactor pipeline. If telemetryService calls an external system that does not support cancellation, the application needs a timeout or a separate stop mechanism to avoid continuing to consume resources.
 
-Không nhầm cancellation với complete bình thường:
+Do not confuse cancellation with normal completion:
 
-- Complete: publisher kết thúc tự nhiên sau khi phát xong dữ liệu.
-- Cancel: subscriber không còn muốn nhận dữ liệu và yêu cầu dừng subscription.
-- Error: publisher kết thúc do lỗi; lỗi được truyền qua stream tương ứng.
+- Complete: the publisher finishes naturally after emitting all data.
+- Cancel: the subscriber no longer wants data and requests stopping the subscription.
+- Error: the publisher terminates due to an error; the error propagates over the corresponding stream.
 
-## 9. Xử lý lỗi trong request-stream và request-channel
+## 9. Error Handling in Request-stream and Request-channel
 
-Lỗi từ service nghiệp vụ có thể kết thúc stream tương ứng. Với request-stream, lỗi thường kết thúc luồng response. Với request-channel, lỗi trong pipeline xử lý đầu vào hoặc phát response cũng có thể làm channel kết thúc.
+Errors from business services can terminate the corresponding stream. With request-stream, an error usually terminates the response stream. With request-channel, an error in the input-processing pipeline or response emission can also terminate the channel.
 
-Có thể xử lý lỗi đã biết bằng onErrorResume, nhưng chỉ nên chuyển lỗi thành dữ liệu khi hợp đồng ứng dụng định nghĩa rõ điều đó:
+Known errors can be handled with onErrorResume, but only convert errors into data when the application contract explicitly defines that behavior:
 
 ~~~java
 import org.reactivestreams.Publisher;
@@ -293,9 +293,9 @@ public Flux<TelemetryReply> channel(
 }
 ~~~
 
-Trong ví dụ, TelemetryReply.failed(...) là factory method do ứng dụng định nghĩa. Nó biến lỗi xử lý một mẫu thành một response nghiệp vụ có sequence tương ứng. Nếu lỗi làm session hoặc transport không thể tiếp tục, không nên che giấu lỗi bằng response giả. Cần để lỗi truyền tới RSocket và để client quyết định phục hồi.
+In the example, TelemetryReply.failed(...) is an application-defined factory method. It turns a processing error on a single sample into a business response carrying the corresponding sequence. If an error renders the session or transport unable to continue, do not mask the error with a synthetic response. Let the error propagate to RSocket so the client can decide how to recover.
 
-Client có thể áp dụng timeout cho response stream:
+The client can apply a timeout to the response stream:
 
 ~~~java
 import java.time.Duration;
@@ -307,11 +307,11 @@ Flux<TelemetryReply> replies = requester
     .timeout(Duration.ofSeconds(10));
 ~~~
 
-Timeout là chính sách phía client. Với timeout(Duration) trên Flux, thời gian chờ được tính lại giữa các tín hiệu; nó thường dùng để phát hiện luồng im lặng quá lâu, không phải deadline tổng cho toàn bộ channel. Khi hết hạn, subscription kết thúc và tương tác có thể bị hủy. Không suy luận rằng server chưa xử lý các mẫu đã gửi; nếu xử lý có tác dụng phụ, hãy dùng sequence hoặc idempotency để tránh áp dụng lặp khi client kết nối lại.
+Timeout is a client-side policy. With timeout(Duration) on Flux, the wait timer resets between signals; it is typically used to detect an idle stream rather than acting as a total deadline for the entire channel. Upon expiration, the subscription terminates and the interaction may be cancelled. Do not infer that the server has not processed samples already sent; if processing has side effects, use sequence numbers or idempotency to avoid duplicate application when the client reconnects.
 
-## 10. DTO và message conversion
+## 10. DTOs and Message Conversion
 
-Payload đầu vào và đầu ra cần có hợp đồng rõ ràng. Ví dụ:
+Input and output payloads need a clear contract. For example:
 
 ~~~java
 public record TelemetrySample(
@@ -336,19 +336,19 @@ public record TelemetryReply(
             deviceId,
             sequence,
             code,
-            "Không thể xử lý mẫu dữ liệu"
+            "Unable to process data sample"
         );
     }
 }
 ~~~
 
-Spring dùng message codec trong RSocketStrategies để chuyển payload thành DTO và encode response. Client và server phải thống nhất MIME type, codec và schema. Nếu một phía gửi JSON nhưng phía kia mong đợi định dạng khác, lỗi giải mã có thể xảy ra trước khi logic handler chạy.
+Spring uses message codecs in RSocketStrategies to convert payloads into DTOs and encode responses. Client and server must agree on MIME types, codecs, and schemas. If one side sends JSON while the other expects a different format, decoding errors can occur before handler logic runs.
 
-Với stream dài, mỗi phần tử nên mang sequence hoặc timestamp để client phát hiện phần tử trùng, sai thứ tự hoặc bị bỏ lỡ. Nếu cần tiếp tục sau reconnect, cursor nghiệp vụ nên được thiết kế riêng; request-channel không tự cung cấp khả năng lưu lịch sử hay replay.
+For long streams, each element should carry a sequence number or timestamp so the client can detect duplicates, out-of-order elements, or missed items. If resumption after reconnect is needed, business cursors must be designed separately; request-channel does not provide built-in history storage or replay.
 
-## 11. Kiểm thử handler với StepVerifier
+## 11. Testing Handlers with StepVerifier
 
-Có thể kiểm tra logic stream mà không cần mở transport bằng cách gọi publisher do handler trả về:
+Stream logic can be tested without opening a transport by invoking the publisher returned by the handler:
 
 ~~~java
 import org.reactivestreams.Publisher;
@@ -388,38 +388,38 @@ class TelemetryControllerTest {
 }
 ~~~
 
-Test dùng một implementation đơn giản của TelemetryService để trả Mono<TelemetryReply> tương ứng với từng mẫu. Trong kiểm thử tích hợp, hãy khởi chạy RSocket server và dùng RSocketRequester để xác nhận route, codec, request-channel và response stream hoạt động qua transport thật.
+The test uses a simple TelemetryService implementation to return a Mono<TelemetryReply> for each sample. In integration tests, start an RSocket server and use RSocketRequester to verify that routes, codecs, request-channel, and response streams work over a real transport.
 
-Các tình huống nên kiểm thử:
+Scenarios to test:
 
-1. Publisher đầu vào phát nhiều phần tử rồi complete; server phát response tương ứng và complete.
-2. Publisher đầu vào phát error; xác nhận lỗi được truyền tới tương tác hoặc được chuyển đổi theo hợp đồng.
-3. Client hủy response subscription; xác nhận công việc phía server được cancellation khi nguồn hỗ trợ.
-4. Client gửi nhiều phần tử với demand giới hạn; xác nhận hệ thống không tích lũy hàng đợi không giới hạn.
-5. Một phần tử xử lý chậm; xác nhận concatMap giữ thứ tự hoặc flatMap concurrency hoạt động đúng theo thiết kế.
-6. MIME type hoặc schema không khớp; xác nhận lỗi decode được quan sát và ghi log đúng tầng.
+1. Input publisher emits multiple elements and completes; server emits corresponding responses and completes.
+2. Input publisher emits an error; verify the error propagates to the interaction or is converted per contract.
+3. Client cancels the response subscription; verify server-side work is cancelled when the underlying source supports it.
+4. Client sends many elements under bounded demand; verify the system does not accumulate unbounded queues.
+5. One element processes slowly; verify concatMap preserves order or flatMap concurrency behaves as designed.
+6. Mismatched MIME type or schema; verify decode errors are observed and logged at the appropriate layer.
 
-## 12. Lỗi thường gặp khi khai báo handler
+## 12. Common Mistakes When Declaring Handlers
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | How to fix |
 |---|---|---|
-| Handler chỉ nhận một DTO nhưng mong nhiều request | Đang khai báo request-stream thay vì request-channel | Nhận Publisher<T> ở tham số |
-| Client gửi Publisher nhưng handler không map được payload | Thiếu kiểu phần tử hoặc codec không phù hợp | Khai báo generic type cụ thể và cấu hình RSocketStrategies |
-| Handler không phát response khi client vẫn gửi dữ liệu | Publisher đầu ra chỉ được tạo sau khi chờ toàn bộ input hoặc có thao tác block | Compose pipeline reactive và phát kết quả dần |
-| Dữ liệu phản hồi sai thứ tự | Dùng flatMap với tác vụ hoàn tất không đồng đều | Dùng concatMap hoặc sequence để sắp xếp |
-| Công việc tiếp tục sau khi client ngắt | Tự subscribe trong handler hoặc nguồn không hỗ trợ cancellation | Trả publisher đã compose và quản lý tài nguyên nguồn |
-| Bộ nhớ tăng khi tải lớn | Buffer hoặc concurrency không giới hạn | Giới hạn demand, buffer, concurrency và kích thước payload |
+| Handler receives only one DTO while expecting multiple requests | Declared request-stream instead of request-channel | Accept Publisher<T> as a parameter |
+| Client sends Publisher but handler fails to map payload | Missing element type or incompatible codec | Declare specific generic types and configure RSocketStrategies |
+| Handler emits no responses while client keeps sending | Output publisher is only built after waiting for all input or uses blocking calls | Compose a reactive pipeline and emit results progressively |
+| Response data arrives out of order | Using flatMap with uneven task completion times | Use concatMap or sequence numbers to order |
+| Work continues after client disconnects | Self-subscribing inside handler or non-cancellable source | Return the composed publisher and manage source resources |
+| Memory grows under heavy load | Unbounded buffers or concurrency | Limit demand, buffers, concurrency, and payload sizes |
 
-## 13. Chọn đúng kiểu tương tác
+## 13. Choosing the Right Interaction Type
 
-Hãy chọn request-stream khi client có một điều kiện truy vấn ổn định và chỉ cần server phát dữ liệu liên tục. Ví dụ: client gửi mã sản phẩm rồi nhận giá thay đổi.
+Choose request-stream when the client has a stable query condition and only needs the server to emit data continuously. Example: client sends a product ticker and receives price changes.
 
-Hãy chọn request-channel khi client cần tiếp tục gửi dữ liệu trong lúc server trả kết quả. Ví dụ: thiết bị gửi mẫu cảm biến liên tục và nhận cảnh báo cho từng mẫu; một phiên phân tích tương tác gửi từng phần đầu vào và nhận kết quả từng phần.
+Choose request-channel when the client needs to keep sending data while the server returns results. Examples: a device continuously sends sensor samples and receives alerts per sample; an interactive analysis session sends partial inputs and receives partial results.
 
-Nếu dữ liệu đầu vào là một luồng lớn nhưng server chỉ cần trả một response cuối cùng, có thể cân nhắc request-channel với response đơn hoặc một kiểu tương tác khác phù hợp với hợp đồng. Điều quan trọng là xác định rõ hai phía cần phát dữ liệu bao lâu, response có thể xuất hiện trước khi input hoàn tất hay không, và cách xử lý cancellation/lỗi.
+If the input is a large stream but the server only needs to return a single final response, consider request-channel with a single response or another interaction model fitting the contract. What matters is clearly defining how long both sides emit data, whether responses can appear before input completes, and how cancellation/errors are handled.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Trong Spring RSocket, Flux ở kiểu trả về cho phép handler phát nhiều response. Request-stream thường nhận một DTO đơn và trả Flux. Request-channel nhận một Publisher đầu vào và trả một Publisher/Flux đầu ra, cho phép hai phía trao đổi nhiều phần tử trong cùng tương tác.
+In Spring RSocket, Flux as a return type enables a handler to emit multiple responses. Request-stream typically accepts a single DTO and returns Flux. Request-channel accepts an input Publisher and returns an output Publisher/Flux, allowing both sides to exchange multiple elements in the same interaction.
 
-Hãy compose Publisher đầu vào thành pipeline reactive, tránh tự subscribe trong handler, chọn concatMap hoặc flatMap theo yêu cầu thứ tự và concurrency, đồng thời kiểm thử backpressure, cancellation và lỗi. Khi hợp đồng DTO, codec và vòng đời stream được xác định rõ, request-stream và request-channel trở thành nền tảng tốt cho các ứng dụng realtime hai chiều.
+Compose the input Publisher into a reactive pipeline, avoid calling subscribe() inside the handler, choose concatMap or flatMap based on ordering and concurrency requirements, and test backpressure, cancellation, and errors. When DTO contracts, codecs, and stream lifecycles are clearly defined, request-stream and request-channel form a solid foundation for bidirectional real-time applications.

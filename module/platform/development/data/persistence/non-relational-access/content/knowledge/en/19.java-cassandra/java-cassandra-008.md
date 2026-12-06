@@ -1,68 +1,68 @@
-# Spring Data Cassandra với ánh xạ bảng, khóa ghép và repository
+# Spring Data Cassandra with Table Mapping, Composite Keys, and Repositories
 
-Một API Java cần lấy lịch sử sự kiện của khóa học theo **tổ chức** và **ngày**, sắp xếp sự kiện mới nhất trước. Nếu dùng MongoDB, bạn có thể bắt đầu bằng một document và bộ lọc; nếu dùng Redis, thường bắt đầu từ tên key. Với **Apache Cassandra**, câu hỏi đầu tiên phải là: **request sẽ truy vấn theo partition key nào và các row sẽ được sắp trong partition ra sao?**
+A Java API needs to fetch course event history by **organization** and **date**, sorted newest first. With MongoDB, you might start with a document and filters; with Redis, typically from a key naming scheme. With **Apache Cassandra**, the first question must be: **which partition key will requests query by, and how should rows be ordered inside each partition?**
 
-Spring Data Cassandra giúp ánh xạ class Java thành bảng CQL, tạo repository và chuẩn hóa một phần thao tác đọc/ghi. Tuy nhiên, annotation không tự sửa một bảng thiết kế sai: một phương thức repository được khai báo hợp lệ trong Java vẫn có thể tạo câu CQL không được Cassandra chấp nhận hoặc làm phát sinh thao tác quét quá rộng.
+Spring Data Cassandra helps map Java classes to CQL tables, create repositories, and standardize part of read/write operations. However, annotations do not fix a poorly designed table: a repository method declared validly in Java can still generate CQL rejected by Cassandra or trigger overly broad scans.
 
-Bài thuộc chương **Java và Cassandra** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Trong chương trình học cách ứng dụng Java truy cập NoSQL document, key-value, wide-column và graph bằng MongoDB, Redis, Cassandra, Neo4j, trọng tâm ở đây là **Spring Data Cassandra, ánh xạ bảng, khóa đơn/khóa ghép và repository**. Nội dung cũng liên hệ đến chỉ mục, nhất quán, giao dịch, mở rộng, TTL và xử lý lỗi khi xây dựng một tầng persistence có thể vận hành.
+This lesson belongs to the **Java and Cassandra** chapter of the `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` module. While the curriculum covers how Java applications access NoSQL document, key-value, wide-column, and graph stores using MongoDB, Redis, Cassandra, and Neo4j, the focus here is **Spring Data Cassandra, table mapping, single/composite keys, and repositories**. It also connects to indexing, consistency, transactions, scaling, TTL, and error handling when building an operable persistence layer.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Ánh xạ bảng CQL với **@Table**, cột thường với **@Column** và khóa đơn với **@PrimaryKey**.
-- Mô hình khóa ghép bằng **@PrimaryKeyClass**, **@PrimaryKeyColumn** và **@PrimaryKey**, phân biệt partition key với clustering columns.
-- Xây dựng **CassandraRepository**, phương thức truy vấn suy diễn từ tên property và **@Query** theo access pattern hợp lệ.
-- Hiểu khác biệt giữa repository **save**, **insert**, cập nhật có điều kiện và transaction kiểu SQL.
-- Phân trang bằng **Slice/CassandraPageRequest** và paging state thay vì coi Cassandra là cơ sở dữ liệu hỗ trợ offset tùy ý.
-- Chọn lúc nào cần **CassandraTemplate/CassandraOperations** hoặc **CqlSession + PreparedStatement** thay vì cố nhồi mọi truy vấn vào repository.
-- Kiểm tra mapping, consistency, idempotency, TTL, tombstone, schema migration và bảo vệ tenant bằng integration test.
+- Map CQL tables with **@Table**, regular columns with **@Column**, and single keys with **@PrimaryKey**.
+- Model composite keys using **@PrimaryKeyClass**, **@PrimaryKeyColumn**, and **@PrimaryKey**, distinguishing partition keys from clustering columns.
+- Build **CassandraRepository**, derived query methods from property names, and **@Query** aligned with valid access patterns.
+- Understand differences among repository **save**, **insert**, conditional updates, and SQL-style transactions.
+- Paginate with **Slice/CassandraPageRequest** and paging state instead of treating Cassandra as supporting arbitrary offsets.
+- Decide when to use **CassandraTemplate/CassandraOperations** or **CqlSession + PreparedStatement** rather than cramming every query into a repository.
+- Verify mapping, consistency, idempotency, TTL, tombstones, schema migrations, and tenant protection through integration tests.
 
-## 1. Tư duy đúng: bảng Cassandra được thiết kế từ truy vấn
+## 1. The Right Mindset: Cassandra Tables Are Designed Around Queries
 
-Trong Cassandra, **PRIMARY KEY** không chỉ là ràng buộc định danh. Nó còn xác định:
+In Cassandra, **PRIMARY KEY** is not merely an uniqueness constraint. It also determines:
 
-- **Partition key:** dữ liệu được gom/phân phối theo nhóm nào; truy vấn thường phải cung cấp đầy đủ các thành phần cần thiết của partition key.
-- **Clustering columns:** thứ tự sắp xếp và định danh các row bên trong partition; hỗ trợ các truy vấn theo dải trong giới hạn thiết kế CQL.
-- **Row identity:** một row được xác định bởi toàn bộ partition key và clustering key.
+- **Partition key:** how data is grouped and distributed; queries must normally supply all required components of the partition key.
+- **Clustering columns:** sort order and row identity within a partition; supports range queries within CQL design limits.
+- **Row identity:** a row is uniquely identified by the full partition key plus clustering key.
 
-Ví dụ một bảng sự kiện:
+Example event table:
 
 ~~~text
-Tổ chức A, ngày 2026-11-29
+Organization A, date 2026-11-29
     10:05  event e-103   COURSE_PUBLISHED
     10:02  event e-102   LESSON_ADDED
     09:57  event e-101   COURSE_CREATED
 
-Tổ chức B, ngày 2026-11-29
+Organization B, date 2026-11-29
     10:00  event e-201   COURSE_CREATED
 ~~~
 
-API chính cần trả danh sách “sự kiện của **org A trong ngày 2026-11-29**, mới nhất trước”. Một thiết kế phù hợp là dùng **(org_id, day_bucket)** làm partition key ghép, rồi dùng **(occurred_at, event_id)** làm clustering columns.
+The main API must return "events of **org A on 2026-11-29**, newest first". A suitable design uses **(org_id, day_bucket)** as a composite partition key, and **(occurred_at, event_id)** as clustering columns.
 
 ~~~mermaid
 flowchart TB
-    A["Request: orgId + ngày + pageSize"] --> B["Partition key: (org_id, day_bucket)"]
+    A["Request: orgId + date + pageSize"] --> B["Partition key: (org_id, day_bucket)"]
     B --> C["Partition org A / 2026-11-29"]
     C --> D["Clustering: occurred_at DESC, event_id ASC"]
-    D --> E["Row sự kiện 1"]
-    D --> F["Row sự kiện 2"]
-    D --> G["Row sự kiện 3"]
-    H["Sự kiện ngày khác hoặc org khác"] -.->|"Partition khác"| B
+    D --> E["Event row 1"]
+    D --> F["Event row 2"]
+    D --> G["Event row 3"]
+    H["Events from other dates or orgs"] -.->|"Different partition"| B
 ~~~
 
-### 1.1. Vì sao có day_bucket?
+### 1.1. Why Include `day_bucket`?
 
-Nếu chỉ dùng **org_id** làm partition key, một tổ chức hoạt động lâu năm có thể tạo partition khổng lồ. Việc chia theo **ngày UTC** giúp giới hạn kích thước và phân phối dữ liệu tốt hơn, nhưng cần hiểu:
+Using only **org_id** as the partition key lets a long-lived organization accumulate a massive partition. Splitting by **UTC day** bounds partition size and improves distribution, though keep in mind:
 
-- Một tổ chức có lưu lượng cực lớn vẫn có thể tạo partition theo ngày quá lớn; lúc đó cân nhắc bucket theo giờ hoặc một cơ chế shard có kiểm soát.
-- Truy vấn qua 30 ngày không còn là một SELECT duy nhất; ứng dụng có thể phải đọc nhiều partition, giới hạn số ngày và hợp nhất kết quả.
-- Bucket phải được tính **nhất quán** từ timestamp; hai service dùng múi giờ khác nhau có thể ghi cùng sự kiện vào hai partition khác nhau.
-- Một API “mọi sự kiện của khóa học” có thể cần **bảng truy vấn riêng theo course_id**, không bắt Cassandra lọc tùy ý qua các partition của tổ chức.
+- A very high-traffic organization can still create oversized daily partitions; in that case consider hourly buckets or controlled sharding.
+- Querying across 30 days is no longer a single `SELECT`; the app may need to read multiple partitions, cap day counts, and merge results.
+- Buckets must be computed **consistently** from timestamps; two services using different timezones can write the same event into two different partitions.
+- An API for "all events of a course" may need **its own query table keyed by `course_id`** rather than forcing Cassandra to filter across organization partitions.
 
-Trong Cassandra, việc tạo các bảng theo nhiều access pattern là cách **chủ động phi chuẩn hóa**. Spring Data repository không có trách nhiệm che giấu chi phí của một access pattern không được mô hình hóa.
+In Cassandra, creating tables for multiple access patterns is **deliberate denormalization**. A Spring Data repository is not responsible for hiding the cost of an unmodeled access pattern.
 
-## 2. Schema CQL mẫu: keyspace và bảng sự kiện
+## 2. Sample CQL Schema: Keyspace and Event Table
 
-Để bài học tự chứa, giả sử ta tạo keyspace **academy**. Cấu hình đơn node dưới đây **chỉ phục vụ học tập**:
+To keep the lesson self-contained, suppose we create keyspace **academy**. The single-node setup below is **for learning only**:
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS academy
@@ -72,9 +72,9 @@ WITH replication = {
 };
 ~~~
 
-Với môi trường production, cần chọn chiến lược replication phù hợp, ví dụ **NetworkTopologyStrategy** theo datacenter và replication factor đáp ứng mục tiêu chịu lỗi. Không sao chép RF=1 từ môi trường học vào cluster thực.
+For production, choose an appropriate replication strategy such as **NetworkTopologyStrategy** per datacenter and a replication factor meeting fault-tolerance targets. Never copy `RF=1` from a learning lab into a live cluster.
 
-Bảng sự kiện:
+Event table:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS academy.course_event_by_org_day (
@@ -96,26 +96,26 @@ CREATE TABLE IF NOT EXISTS academy.course_event_by_org_day (
 );
 ~~~
 
-Các thành phần khóa:
+Key components:
 
-| Cột CQL | Vai trò | Kiểu Java ví dụ | Ghi chú |
+| CQL Column | Role | Example Java Type | Notes |
 | --- | --- | --- | --- |
-| **org_id** | Partition key phần 1 | UUID | Tenant ID đã được kiểm tra quyền |
-| **day_bucket** | Partition key phần 2 | LocalDate | Ngày UTC, là bucket chứ không phải timestamp toàn phần |
-| **occurred_at** | Clustering column phần 1 | Instant | Thứ tự thời gian **DESC** trong partition |
-| **event_id** | Clustering column phần 2 | UUID | Tie-breaker và định danh một event |
-| **course_id** | Cột thường | UUID | Không tự trở thành khóa truy vấn tùy ý |
-| **event_type** | Cột thường | String | Loại event |
-| **payload** | Cột thường | String | Ví dụ text; production cần giới hạn kích thước và schema |
+| **org_id** | Partition key part 1 | UUID | Tenant ID verified for authorization |
+| **day_bucket** | Partition key part 2 | LocalDate | UTC date, a bucket rather than a full timestamp |
+| **occurred_at** | Clustering column part 1 | Instant | Chronological order **DESC** within partition |
+| **event_id** | Clustering column part 2 | UUID | Tie-breaker and unique identifier of an event |
+| **course_id** | Regular column | UUID | Does not automatically become an arbitrary query key |
+| **event_type** | Regular column | String | Event type |
+| **payload** | Regular column | String | Text example; production needs size limits and schemas |
 
-**Khóa ghép có hai tầng:** **(org_id, day_bucket)** là partition key gồm hai thành phần; **occurred_at, event_id** là clustering columns. Từ “khóa ghép” không có nghĩa mọi cột đều cùng một vai trò.
+**Composite keys have two tiers:** **(org_id, day_bucket)** is a two-part partition key; **occurred_at, event_id** are clustering columns. "Composite key" does not mean all columns share the same role.
 
-**Cần chọn tie-breaker:** hai event có thể có cùng **occurred_at**. Nếu thiếu **event_id**, một mutation ghi lại cùng khóa thời gian có thể ghi đè row trước theo semantics upsert; đồng thời pagination khó có thứ tự ổn định khi timestamp bằng nhau.
+**Choose a tie-breaker:** two events can share the same **occurred_at**. Without **event_id**, a write at the same timestamp overwrites the previous row under upsert semantics; pagination also lacks deterministic ordering on tied timestamps.
 
-### 2.1. Thao tác CQL được tối ưu cho bảng này
+### 2.1. CQL Operations Optimized for This Table
 
 ~~~sql
--- Lấy các sự kiện mới nhất trong một partition:
+-- Retrieve latest events in one partition:
 SELECT occurred_at, event_id, course_id, event_type
 FROM academy.course_event_by_org_day
 WHERE org_id = 11111111-1111-4111-8111-111111111111
@@ -124,7 +124,7 @@ LIMIT 50;
 ~~~
 
 ~~~sql
--- Lấy một khoảng thời gian trong cùng partition:
+-- Retrieve a time range within the same partition:
 SELECT *
 FROM academy.course_event_by_org_day
 WHERE org_id = 11111111-1111-4111-8111-111111111111
@@ -132,28 +132,28 @@ WHERE org_id = 11111111-1111-4111-8111-111111111111
   AND occurred_at >= '2026-11-29T09:00:00Z';
 ~~~
 
-Đây là các câu hỏi bám sát khóa phân vùng và clustering. Chúng khác với việc cố viết **WHERE event_type = 'COURSE_CREATED'** trên toàn bảng mà không có thiết kế index/table phù hợp.
+These queries align tightly with the partition and clustering keys. They stand in contrast to writing **WHERE event_type = 'COURSE_CREATED'** across the whole table without a supporting index or table design.
 
-## 3. Các annotation ánh xạ trong Spring Data Cassandra
+## 3. Mapping Annotations in Spring Data Cassandra
 
-Các annotation thường dùng nằm trong namespace **org.springframework.data.cassandra.core.mapping**, trừ khi có ghi chú khác:
+Common annotations live under **org.springframework.data.cassandra.core.mapping**, unless noted otherwise:
 
-| Annotation | Đặt tại | Ý nghĩa |
+| Annotation | Placed On | Meaning |
 | --- | --- | --- |
-| **@Table("...")** | Class entity | Gắn class với bảng CQL |
-| **@Column("...")** | Property/field | Chỉ rõ tên cột, nhất là khi Java camelCase và CQL snake_case |
-| **@PrimaryKey("...")** | Property ID đơn hoặc property chứa key object | Định danh khóa entity |
-| **@PrimaryKeyClass** | Class định danh ghép | Đánh dấu class được dùng làm composite key |
-| **@PrimaryKeyColumn** | Các field của primary key | Chỉ rõ tên CQL, **ordinal**, **PrimaryKeyType** và có thể **ordering** |
-| **@CassandraType** | Property cần điều khiển kiểu CQL | Khi mapping mặc định không đúng kiểu mục tiêu |
-| **@UserDefinedType** | Class value được ánh xạ UDT | Dùng với cấu trúc CQL UDT khi phù hợp |
-| **@Version** | Field phiên bản khi được framework hỗ trợ | Phục vụ optimistic locking với semantics riêng của Cassandra |
+| **@Table("...")** | Entity class | Maps class to CQL table |
+| **@Column("...")** | Property/field | Specifies CQL column name, especially between Java camelCase and CQL snake_case |
+| **@PrimaryKey("...")** | Single ID property or composite key property | Identifies the entity's key |
+| **@PrimaryKeyClass** | Composite key class | Marks a class used as a composite key |
+| **@PrimaryKeyColumn** | Fields of primary key | Specifies CQL name, **ordinal**, **PrimaryKeyType**, and optional **ordering** |
+| **@CassandraType** | Property needing CQL type control | When default mapping does not match target CQL type |
+| **@UserDefinedType** | Value class mapped to UDT | Used with CQL UDT structures where appropriate |
+| **@Version** | Version field when supported by framework | Optimistic locking with Cassandra-specific semantics |
 
-**@Table không tự biến Cassandra thành JPA**. Spring Data Cassandra không cung cấp **EntityManager** với lazy relations, cascade SQL join, dirty checking trên toàn object graph hay transaction ACID đa bảng giống RDBMS. Nó ánh xạ object theo schema CQL và cung cấp tiện ích truy vấn/CRUD.
+**@Table does not turn Cassandra into JPA.** Spring Data Cassandra provides no **EntityManager** with lazy relations, cascading SQL joins, object-graph dirty checking, or multi-table ACID transactions like an RDBMS. It maps objects to CQL schemas and provides query/CRUD helpers.
 
-### 3.1. Ví dụ đơn giản với khóa đơn
+### 3.1. Simple Example with a Single Key
 
-Nếu API chủ yếu đọc khóa học theo một ID đã biết và ID toàn cục được đảm bảo:
+If an API primarily reads a course by a known globally unique ID:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS academy.course_by_id (
@@ -199,13 +199,13 @@ public class CourseById {
 }
 ~~~
 
-Đối với khóa đơn, **@PrimaryKey("course_id")** đủ để ánh xạ Java property **id** sang cột **course_id**. Nhưng với bảng **course_event_by_org_day**, khóa có bốn thành phần với vai trò khác nhau, nên cần mô hình composite key rõ ràng.
+For a single key, **@PrimaryKey("course_id")** suffices to map Java property **id** to column **course_id**. For **course_event_by_org_day**, however, the key has four components with distinct roles, requiring an explicit composite key model.
 
-## 4. @PrimaryKeyClass và @PrimaryKeyColumn: mô hình khóa ghép
+## 4. @PrimaryKeyClass and @PrimaryKeyColumn: Modeling Composite Keys
 
-Trong Spring Data Cassandra, một cách diễn tả **composite primary key** là tạo class ID riêng, đánh dấu **@PrimaryKeyClass** và annotation trên từng thành phần.
+In Spring Data Cassandra, one way to express a **composite primary key** is a dedicated ID class annotated with **@PrimaryKeyClass** and field annotations.
 
-### 4.1. Java class EventKey
+### 4.1. Java Class `EventKey`
 
 ~~~java
 import java.io.Serializable;
@@ -290,16 +290,16 @@ public class EventKey implements Serializable {
 }
 ~~~
 
-Điểm phải chú ý:
+Points to note:
 
-- **PrimaryKeyType.PARTITIONED** xác định thành phần partition key, còn **CLUSTERED** xác định thành phần clustering.
-- **ordinal** là thứ tự của thành phần khóa trong mapping, phải phù hợp với định nghĩa PRIMARY KEY ở CQL. Nó không phải số thứ tự record trong kết quả.
-- **ordering = DESCENDING/ASCENDING** phản ánh thứ tự clustering đã định; annotation không tự sửa schema CQL trên một bảng production đã tồn tại.
-- **equals/hashCode** dùng đủ bốn thành phần và **không** phụ thuộc payload hoặc loại event. Một Java ID ghép phải có identity nhất quán khi lưu/tra cứu.
-- Giữ **EventKey** có semantics không đổi sau khi gán cho entity; class có setter ở đây phục vụ ví dụ mapping thông dụng, nhưng application không nên tự ý đổi các thành phần khóa đã lưu rồi gọi save như thể UPDATE khóa.
-- Nếu hai service tính **dayBucket** khác nhau, cùng event có thể rơi vào hai partition; điều này không thể sửa chỉ bằng annotation.
+- **PrimaryKeyType.PARTITIONED** marks partition key components, whereas **CLUSTERED** marks clustering components.
+- **ordinal** specifies the key component order in the mapping and must match the CQL `PRIMARY KEY` definition. It is not a record sequence number in results.
+- **ordering = DESCENDING/ASCENDING** mirrors the defined clustering order; the annotation does not alter the CQL schema of an existing production table.
+- **equals/hashCode** use all four key parts and **must not** depend on payload or event type. A Java composite ID needs consistent identity across save/lookup.
+- Treat **EventKey** semantics as immutable once assigned to an entity; setters are included here for standard mapping conventions, yet applications must never mutate persisted key fields and call save expecting an in-place key UPDATE.
+- If two services compute **dayBucket** differently, the same event lands in different partitions; annotations cannot fix that.
 
-### 4.2. Entity ánh xạ bảng có khóa ghép
+### 4.2. Entity Mapping a Composite-Key Table
 
 ~~~java
 import java.util.UUID;
@@ -353,32 +353,32 @@ public class CourseEventEntity {
 }
 ~~~
 
-**EventKey** là một property Java duy nhất, nhưng nó ánh xạ tới **bốn cột CQL**, chứ không phải một cột tên **key** chứa JSON. Đây là khác biệt quan trọng giữa embedded composite key và một value object thông thường.
+**EventKey** is a single Java property, yet it maps to **four CQL columns**, not a single column named **key** containing JSON. This is the crucial distinction between an embedded composite key and an ordinary value object.
 
-### 4.3. Tại sao không đặt @Id kiểu JPA?
+### 4.3. Why Not Use JPA-Style `@Id`?
 
-JPA thường dùng **@EmbeddedId** hoặc **@IdClass** với annotation thuộc **jakarta.persistence**. Spring Data Cassandra sử dụng annotation thuộc namespace riêng. Trộn annotation của JPA vào entity Cassandra rồi mong CassandraRepository tự diễn giải có thể dẫn đến mapping sai.
+JPA typically uses **@EmbeddedId** or **@IdClass** from **jakarta.persistence**. Spring Data Cassandra uses annotations from its own namespace. Mixing JPA annotations into Cassandra entities expecting `CassandraRepository` to interpret them can lead to broken mappings.
 
-Một dự án có cả Spring Data JPA và Spring Data Cassandra nên tách entity hoặc kiểm tra cấu hình repository scan để tránh nhận nhầm repository theo datastore.
+A project using both Spring Data JPA and Spring Data Cassandra should separate entities or verify repository scan configuration so repositories do not bind to the wrong datastore.
 
-## 5. So sánh khóa đơn, khóa ghép và composite partition key
+## 5. Comparing Single Key, Composite Key, and Composite Partition Key
 
-| Thiết kế | CQL ví dụ | Khi phù hợp | Lưu ý |
+| Design | Example CQL | When Appropriate | Notes |
 | --- | --- | --- | --- |
-| Khóa đơn | PRIMARY KEY (id) | Lookup theo ID | Không phục vụ tốt query theo tenant/thời gian nếu thiếu bảng khác |
-| Partition + clustering | PRIMARY KEY (tenant_id, event_id) | List event theo một tenant | Partition có nguy cơ tăng không giới hạn |
-| Composite partition key | PRIMARY KEY ((tenant_id, day_bucket), occurred_at, event_id) | List event theo tenant và ngày | Query cần đủ tenant và bucket |
-| Partition key là (course_id, bucket) | PRIMARY KEY ((course_id, bucket), event_time) | Timeline của một course theo kỳ | Không đáp ứng trực tiếp timeline của cả tổ chức |
+| Single key | `PRIMARY KEY (id)` | Lookup by ID | Poor fit for tenant/time queries without another table |
+| Partition + clustering | `PRIMARY KEY (tenant_id, event_id)` | Listing events per tenant | Partition risks growing unboundedly |
+| Composite partition key | `PRIMARY KEY ((tenant_id, day_bucket), occurred_at, event_id)` | Listing events by tenant and day | Queries must supply both tenant and bucket |
+| Partition key `(course_id, bucket)` | `PRIMARY KEY ((course_id, bucket), event_time)` | Course timeline by period | Does not directly serve org-wide timelines |
 
-**Không chọn composite key chỉ vì object có nhiều trường.** Chọn nó vì request thường đọc theo cụm dữ liệu và thứ tự xác định. Mô hình theo truy vấn sẽ quyết định số table/projection cần duy trì.
+**Do not choose a composite key merely because an object has many fields.** Choose it because requests read by that group and ordering. Query-driven modeling decides how many tables/projections must be maintained.
 
-### CQL không có một index tự động cho mọi field của entity
+### CQL Does Not Automatically Index Every Entity Field
 
-Ví dụ, một developer tạo method **findByEventType("COURSE_CREATED")** rồi kỳ vọng Spring Data tự quét/index toàn cluster hiệu quả. Trong bảng mẫu, **event_type** là cột thường và không nằm trong primary key. Truy vấn này không tương đương **findByKeyOrgIdAndKeyDayBucket(...)**. Cassandra có những loại index được hỗ trợ tùy phiên bản (bao gồm các lựa chọn như SAI trong một số triển khai), nhưng phải đánh giá riêng, không biến một method Java thành chỉ mục.
+For example, a developer writes **findByEventType("COURSE_CREATED")** expecting Spring Data to scan/index the cluster efficiently. In our sample table, **event_type** is a regular column outside the primary key. That query is not equivalent to **findByKeyOrgIdAndKeyDayBucket(...)**. Cassandra offers supported index types depending on version (including options like SAI in some deployments), yet those require dedicated evaluation rather than assuming a Java method creates an index.
 
-## 6. CassandraRepository: CRUD theo khóa của entity
+## 6. CassandraRepository: Entity-Keyed CRUD
 
-Repository thường được khai báo:
+Repositories are typically declared as:
 
 ~~~java
 import java.util.UUID;
@@ -389,7 +389,7 @@ public interface CourseByIdRepository
 }
 ~~~
 
-Với entity composite key:
+For an entity with a composite key:
 
 ~~~java
 import org.springframework.data.cassandra.repository.CassandraRepository;
@@ -399,7 +399,7 @@ public interface CourseEventRepository
 }
 ~~~
 
-Hai tham số generic lần lượt là **loại entity** và **loại khóa Java**. Đối với bảng khóa ghép, ID Java là **EventKey**, không phải chỉ **UUID eventId**.
+The two generic parameters are the **entity type** and **Java ID type**. For a composite-key table, the Java ID is **EventKey**, not just **UUID eventId**.
 
 ~~~java
 import java.time.Instant;
@@ -418,13 +418,13 @@ Optional<CourseEventEntity> event =
     courseEventRepository.findById(key);
 ~~~
 
-Đây là fragment đặt trong service có **orgId**, **eventId** và repository đã được inject. Nếu caller chỉ có eventId, không có orgId, dayBucket hoặc occurredAt, **findById** của bảng này không thể tự tìm theo một phần khóa. Cần truyền đủ key hoặc có bảng ánh xạ/lookup khác theo access pattern.
+This fragment assumes a service with **orgId**, **eventId**, and an injected repository. If a caller knows only `eventId` without `orgId`, `dayBucket`, or `occurredAt`, **findById** on this table cannot look it up from a partial key. Supply the full key or maintain a separate lookup/mapping table per access pattern.
 
-**CassandraRepository không phải một transaction manager SQL.** Các method **save**, **insert**, **delete** dựa trên CQL semantics. Không mặc nhiên coi toàn bộ object và nhiều lời gọi repository trong Java là một transaction có rollback.
+**CassandraRepository is not an SQL transaction manager.** Methods like **save**, **insert**, and **delete** follow CQL semantics. Never assume multiple objects and repository calls in Java form a rollbackable transaction.
 
-## 7. Repository query method phải bám sát primary key
+## 7. Repository Query Methods Must Follow the Primary Key
 
-Spring Data có thể tạo query từ tên method. Với composite key được lưu ở property **key**, các đường property lồng nhau có thể được dùng trong derived query:
+Spring Data can derive queries from method names. With a composite key stored in property **key**, nested property paths can be used in derived queries:
 
 ~~~java
 import java.time.LocalDate;
@@ -441,11 +441,11 @@ public interface CourseEventQueryRepository
 }
 ~~~
 
-Về mặt ý nghĩa, tên method trỏ đến **key.orgId** và **key.dayBucket**, hai thành phần **partition key**. Spring Data dựa vào mapping metadata để tạo tên cột CQL **org_id** và **day_bucket**.
+Semantically, the method name resolves to **key.orgId** and **key.dayBucket**, the two **partition key** components. Spring Data uses mapping metadata to emit CQL column names **org_id** and **day_bucket**.
 
-**Điểm cần xác minh trong integration test:** phương thức suy diễn cụ thể phải được Spring Data Cassandra phiên bản dự án hỗ trợ, tạo được query đúng partition key và giới hạn kết quả phù hợp. Nếu query phức tạp hoặc mapping/nested property khó rõ ràng, có thể dùng **@Query** tường minh.
+**Point to verify in integration tests:** the specific derived method must be supported by your Spring Data Cassandra version, emit a query hitting the partition key, and bound results properly. When queries grow complex or nested property paths become unclear, use explicit **@Query**.
 
-### 7.1. @Query khi muốn nhìn chính xác CQL
+### 7.1. `@Query` When You Want Exact CQL Visibility
 
 ~~~java
 import java.time.Instant;
@@ -474,33 +474,33 @@ public interface CourseEventSearchRepository
 }
 ~~~
 
-Câu @Query này có hai điều kiện partition key và một điều kiện trên clustering column đứng đầu; nó **không** lọc tự do theo một cột thường. Truy vấn production vẫn cần **LIMIT/pageSize, deadline và kiểm soát số kết quả**. Một method trả **List** có thể khiến service vật hóa nhiều row trong heap nếu không có giới hạn.
+This `@Query` specifies both partition key predicates and a leading clustering column condition; it does **not** filter freely on regular columns. Production queries still require **LIMIT/pageSize, deadlines, and result-size bounds**. A method returning **List** can materialize excessive rows on the heap if unbounded.
 
-### 7.2. Truy vấn suy diễn hợp lệ không đồng nghĩa query rẻ
+### 7.2. A Valid Derived Query Does Not Mean a Cheap Query
 
-Ngay cả khi đã cung cấp đúng partition key, một partition chứa một triệu row vẫn khiến **findByKeyOrgIdAndKeyDayBucket(...)** trả rất nhiều dữ liệu. Ngoài việc chọn khóa đúng, phải giới hạn:
+Even with the full partition key supplied, a partition holding a million rows causes **findByKeyOrgIdAndKeyDayBucket(...)** to return massive data. Beyond choosing the right key, bound:
 
-- Số row cần trả theo mỗi lần gọi.
-- Kích thước payload và projection.
-- Kích thước partition theo bucket/tenant.
-- Số partition cần đọc khi API truy vấn cả một khoảng thời gian.
-- Số lượng request đồng thời và thời gian chờ trên driver.
+- Rows returned per call.
+- Payload sizes and selected columns.
+- Partition sizes per bucket/tenant.
+- Partitions read when an API spans a time window.
+- Concurrent requests and driver timeouts.
 
-Không gọi **repository.findAll()** để phục vụ một API nhỏ rồi lọc tenant trong Java. Đó vừa là sai access pattern, vừa có nguy cơ đọc dữ liệu tổ chức khác.
+Never call **repository.findAll()** to serve an API and filter by tenant in Java. That breaks the access pattern and risks reading another organization's data.
 
-## 8. Phân trang Spring Data Cassandra: Slice và paging state
+## 8. Spring Data Cassandra Pagination: Slice and Paging State
 
-Trong relational database, nhiều API dùng **OFFSET** để lấy trang số N. Cassandra được tối ưu cho truy cập tuần tự qua **paging state**, không phải nhảy đến vị trí bất kỳ sau một OFFSET lớn. Spring Data Cassandra cung cấp các abstraction như **CassandraPageRequest** để quản lý trạng thái trang.
+In relational databases, many APIs use **OFFSET** to jump to page N. Cassandra is optimized for sequential access via **paging state**, not skipping to arbitrary positions past a large OFFSET. Spring Data Cassandra offers abstractions such as **CassandraPageRequest** to carry paging state.
 
-Ý tưởng:
+Concept:
 
 ~~~text
-HTTP page 1 -> SELECT theo partition key -> 50 row + paging state
-HTTP page 2 -> cùng query + paging state -> 50 row tiếp
-HTTP page 3 -> cùng query + paging state -> ...
+HTTP page 1 -> SELECT by partition key -> 50 rows + paging state
+HTTP page 2 -> same query + paging state -> next 50 rows
+HTTP page 3 -> same query + paging state -> ...
 ~~~
 
-Với repository:
+Repository:
 
 ~~~java
 import java.time.LocalDate;
@@ -518,7 +518,7 @@ public interface PagedCourseEventRepository
 }
 ~~~
 
-Sử dụng paging request:
+Using a paging request:
 
 ~~~java
 import java.time.LocalDate;
@@ -544,29 +544,29 @@ public final class EventPageService {
 }
 ~~~
 
-Đoạn code minh họa **trang đầu**. Trong cùng ứng dụng, để đọc trang kế, dùng **Slice.nextPageable()** hoặc trạng thái phân trang do API Spring Data Cassandra phiên bản đang sử dụng trả về, và kiểm tra **hasNext()**. Không tạo “trang thứ 20” bằng cách tăng số offset như SQL nếu driver không hỗ trợ semantics đó.
+This snippet illustrates **the first page**. Within the same application, read subsequent pages using **Slice.nextPageable()** or the pagination state returned by your Spring Data Cassandra version's API, checking **hasNext()**. Never construct "page 20" by incrementing an offset like SQL when the driver does not support those semantics.
 
-| Khái niệm | Ý nghĩa | Cạm bẫy |
+| Concept | Meaning | Pitfall |
 | --- | --- | --- |
-| **CassandraPageRequest.first(50)** | Khởi tạo trang đầu, page size 50 | Không phải tổng số row tối đa của toàn kết quả |
-| **Slice** | Có nội dung trang và thông tin còn trang kế | Không mặc định có tổng số row/toàn bộ trang như Page |
-| **Paging state** | Dấu vị trí tiếp tục query theo engine/driver | Không phải business ID, không đảm bảo bền vững xuyên mọi thay đổi |
-| **LIMIT 50** | Giới hạn tổng row của một query CQL | Khác với chỉ định fetch/page size 50 |
-| **Keyset continuation** | Tiếp tục sau giá trị clustering key cuối cùng | Có thể phù hợp với API cần token nghiệp vụ ổn định |
+| **CassandraPageRequest.first(50)** | Starts page 1 with page size 50 | Not a cap on total rows across the whole result set |
+| **Slice** | Holds page content and whether a next page exists | Does not provide total rows or total pages like `Page` by default |
+| **Paging state** | Resumption marker for the query per engine/driver | Not a business ID; not guaranteed stable across all schema/version changes |
+| **LIMIT 50** | Total row limit of a CQL query | Different from fetch/page size 50 |
+| **Keyset continuation** | Resumes after the last clustering key seen | Fits APIs needing stable business continuation tokens |
 
-### 8.1. Token phân trang HTTP không phải quyền truy cập
+### 8.1. An HTTP Pagination Token Is Not Access Authorization
 
-Không nhận một paging state do client gửi rồi bỏ qua tenantId hoặc filter. Token nên gắn với **orgId**, **dayBucket**, pageSize và dạng query/schema; hạn chế tampering bằng chữ ký hoặc lưu server-side nếu thích hợp.
+Never accept a client-supplied paging state and skip validating `tenantId` or filters. Bind tokens to **orgId**, **dayBucket**, `pageSize`, and query/schema shape; prevent tampering via signatures or server-side storage where appropriate.
 
-Nếu không thể xác minh hoặc token không còn dùng được, trả lỗi phân trang hoặc khởi động lại từ trang đầu theo hợp đồng. Không tự suy rằng một paging state từ ngày A có thể chuyển sang ngày B.
+If a token cannot be verified or expires, return a pagination error or restart from page 1 per contract. Never assume a paging state from day A can be applied to day B.
 
-**Paging state không tạo snapshot bất biến** khi có writer thêm/xóa dữ liệu. Nếu yêu cầu đọc mọi event đúng một lần cho một job quan trọng, cần checkpoint/idempotency hoặc phương án truy vấn có watermark ổn định.
+**Paging state does not create an immutable snapshot** when writers insert or delete concurrently. If an important job must read every event exactly once, use checkpoints/idempotency or queries with stable watermarks.
 
-## 9. Khi nào dùng CassandraTemplate/CassandraOperations?
+## 9. When to Use `CassandraTemplate`/`CassandraOperations`?
 
-Repository phù hợp với CRUD và các truy vấn phổ biến theo entity. Khi cần điều khiển chi tiết hơn query, insert, update, options hoặc sử dụng cùng mapping metadata mà không muốn tạo quá nhiều method, có thể dùng **CassandraOperations**/**CassandraTemplate**.
+Repositories suit CRUD and common entity queries. When you need finer control over queries, inserts, updates, or options while keeping mapping metadata without bloating repository interfaces, use **CassandraOperations**/**CassandraTemplate**.
 
-Ví dụ đọc theo composite key:
+Example reading by composite key:
 
 ~~~java
 import java.util.Optional;
@@ -587,21 +587,21 @@ public final class EventLookupAdapter {
 }
 ~~~
 
-**CassandraOperations** là abstraction của Spring Data, khác với native driver CqlSession. Ưu điểm là nó hiểu mapping **@Table/@Column/@PrimaryKey**. Nhưng **nó không thể biến một query không có partition key thành truy vấn rẻ**.
+**CassandraOperations** is a Spring Data abstraction, distinct from native driver `CqlSession`. Its advantage is understanding **@Table/@Column/@PrimaryKey** mappings. However, **it cannot make a query lacking a partition key cheap**.
 
-### Phân biệt ba cấp độ API
+### Distinguishing Three API Levels
 
-| Cấp độ | Ví dụ | Phù hợp khi |
+| Level | Example | Best Fit |
 | --- | --- | --- |
-| **CassandraRepository** | findById, save, method suy diễn | CRUD/tìm kiếm phổ biến theo entity |
-| **CassandraOperations/Template** | selectOneById, Query, InsertOptions | Cần kiểm soát query/options trong Spring Data mapping |
-| **CqlSession + PreparedStatement** | CQL tường minh, bind, consistency, LWT, TTL | Cần dùng tính năng CQL/driver hoặc thao tác có điều kiện chi tiết |
+| **CassandraRepository** | `findById`, `save`, derived methods | Common CRUD/lookups per entity |
+| **CassandraOperations/Template** | `selectOneById`, `Query`, `InsertOptions` | Controlled queries/options using Spring Data mapping |
+| **CqlSession + PreparedStatement** | Explicit CQL, binding, consistency, LWT, TTL | Fine-grained CQL/driver features or conditional operations |
 
-Không phải project nào cũng cần cả ba cấp độ. Chọn API có trách nhiệm rõ ràng; nếu đã có custom CqlSession cho một đường ghi đặc biệt, vẫn có thể giữ repository cho đọc cơ bản.
+Not every project needs all three levels. Pick APIs with clear boundaries; if a custom `CqlSession` handles a special write path, repositories can still serve basic reads.
 
-## 10. Native CqlSession: PreparedStatement cho thao tác đặc biệt
+## 10. Native `CqlSession`: `PreparedStatement` for Special Operations
 
-Spring Data Cassandra dùng driver dưới tầng. Với các câu CQL cần điều khiển cụ thể, dùng **CqlSession** (Apache Cassandra Java Driver 4.x), chuẩn bị statement và tái sử dụng:
+Spring Data Cassandra sits atop the driver. For CQL statements needing fine control, inject **CqlSession** (Apache Cassandra Java Driver 4.x), prepare statements, and reuse them:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -644,13 +644,13 @@ public final class NativeEventWriter {
 }
 ~~~
 
-**IF NOT EXISTS** dùng cơ chế **lightweight transaction (LWT)** để xét điều kiện theo khóa row, có chi phí cao hơn ghi thông thường. Kết quả **wasApplied() = false** không có nghĩa kết nối lỗi; đó là một **kết quả điều kiện**. Với hệ thống có lưu lượng lớn, cần benchmark LWT, chọn đúng phạm vi unique và xem có thật sự cần “create if absent” cho mọi event hay không.
+**IF NOT EXISTS** uses **lightweight transactions (LWT)** to arbitrate by row key, carrying higher cost than normal writes. Getting **wasApplied() = false** does not mean a connection error; it is a **conditional outcome**. At high throughput, benchmark LWTs, pick the right uniqueness scope, and evaluate whether every event genuinely requires "create if absent".
 
-**Quan trọng về idempotency:** để lần retry tìm lại cùng row, caller phải giữ nguyên **orgId, eventId, occurredAt và dayBucket**. Nếu một attempt mới tính **Instant.now()** lại và tạo timestamp khác, cùng eventId có thể nằm ở một khóa ghép khác. LWT theo hàng mới sẽ không phát hiện trùng nghiệp vụ xuyên hai khóa khác nhau.
+**Critical for idempotency:** so retries hit the exact same row, callers must keep **orgId, eventId, occurredAt, and dayBucket** unchanged. If a retry recomputes **Instant.now()** and produces a new timestamp, the same `eventId` lands in a different composite key. LWT on the new row will not catch business duplicates across two different keys.
 
-Nếu yêu cầu eventId duy nhất **trong toàn hệ thống**, unique theo khóa (orgId, dayBucket, occurredAt, eventId) **không đủ** để chứng minh eventId không trùng ở partition khác. Phải thiết kế thêm deduplication theo ID/operationId ở nguồn phù hợp.
+If `eventId` must be unique **system-wide**, uniqueness on `(orgId, dayBucket, occurredAt, eventId)` **is not enough** to prove `eventId` does not collide in another partition. Design separate deduplication by ID/`operationId` at the appropriate source.
 
-### 10.1. Khi cần TTL từ CQL
+### 10.1. When You Need TTL via CQL
 
 ~~~sql
 INSERT INTO academy.course_event_by_org_day (
@@ -660,18 +660,18 @@ INSERT INTO academy.course_event_by_org_day (
 USING TTL ?;
 ~~~
 
-Có thể chuẩn bị query này bằng CqlSession và bind TTL theo giây nguyên. Cần hiểu:
+Prepare this query with `CqlSession` and bind TTL in whole seconds. Understand:
 
-- TTL trong Cassandra gắn với dữ liệu/cell được ghi, không giống Redis EXPIRE cho cả key.
-- Row có thể chứa cell có tuổi thọ khác nhau khi cập nhật một số cột sau đó.
-- Dữ liệu hết TTL có thể sinh tombstone, làm tăng chi phí compaction/đọc.
-- Không đặt TTL cho event cần giữ theo yêu cầu audit nếu chưa xác định chính sách retention.
+- Cassandra TTL attaches to written values/cells, unlike Redis `EXPIRE` on an entire key.
+- A row can hold cells with different lifetimes if some columns are updated later.
+- Expired TTL data generates tombstones, raising compaction/read overhead.
+- Never apply TTLs to events subject to audit retention without checking retention policy.
 
-Không giả định Spring Data repository **save** sẽ dùng TTL bạn mong muốn nếu adapter không cấu hình rõ options/cơ chế ghi.
+Do not assume Spring Data repository **save** applies your desired TTL unless the adapter configures explicit write options/mechanisms.
 
-## 11. save không đồng nghĩa SQL UPDATE có bảo vệ lost update
+## 11. `save` Does Not Mean SQL `UPDATE` with Lost-Update Protection
 
-Một cạm bẫy khi chuyển từ Spring Data JPA sang Cassandra:
+A common pitfall when moving from Spring Data JPA to Cassandra:
 
 ~~~java
 CourseEventEntity entity = repository.findById(key)
@@ -680,19 +680,19 @@ entity.setPayload("new-value");
 repository.save(entity);
 ~~~
 
-Ví dụ này có thể phù hợp với dữ liệu không tranh chấp; nhưng cần hiểu:
+This works when writes never contend; however, understand:
 
-1. **Cassandra INSERT/UPDATE thường có upsert semantics**: ghi theo khóa có thể tạo row chưa tồn tại hoặc cập nhật row cũ.
-2. **save** không tự bảo vệ optimistic concurrency giữa hai service đã đọc cùng phiên bản cũ.
-3. Các mutation trên nhiều bảng/partition không tự được bao trùm bởi transaction rollback kiểu SQL.
-4. Thứ tự ghi và xung đột được giải quyết theo semantics timestamp/consistency của Cassandra; không suy rằng response đến sau luôn mang giá trị “đúng nhất” theo nghiệp vụ.
-5. **Null field**, TTL và partial update cần được xét theo API/converter/cấu hình, không dựa trên giả định JPA dirty checking.
+1. **Cassandra INSERT/UPDATE typically has upsert semantics**: writing by key can create a missing row or overwrite an existing one.
+2. **save** does not automatically protect optimistic concurrency between two services that read the same old version.
+3. Mutations across multiple tables/partitions are not wrapped in an SQL-style rollback transaction.
+4. Write order and conflicts resolve by Cassandra timestamp/consistency semantics; do not assume the later-arriving response always holds the "most correct" business value.
+5. **Null fields**, TTLs, and partial updates follow driver/converter/config rules, not JPA dirty-checking assumptions.
 
-Với một entity chỉ cần sửa trường **payload**, có thể chọn **UPDATE theo trường** với điều kiện version/LWT phù hợp thay vì ghi toàn object từ một state cũ. Nếu nghiệp vụ là append event bất biến, tốt hơn không cho sửa payload sau tạo; dùng một event mới hoặc bảng projection tương ứng.
+For an entity updating only **payload**, consider a **field-targeted UPDATE** with suitable version/LWT conditions rather than rewriting the whole object from stale state. If events are meant to be immutable appends, avoid mutating payloads post-creation; emit a new event or update a dedicated projection table.
 
-### 11.1. @Version và optimistic locking
+### 11.1. `@Version` and Optimistic Locking
 
-Spring Data có **@Version** trong một số đường ghi hỗ trợ optimistic locking trên Cassandra, sử dụng thao tác có điều kiện với semantics/chi phí riêng của engine. Ví dụ mô hình:
+Spring Data offers **@Version** on some write paths for optimistic locking on Cassandra, backed by conditional operations with engine-specific semantics and cost. Conceptual model:
 
 ~~~java
 import java.util.UUID;
@@ -710,29 +710,29 @@ public class ProjectionEntity {
     @Version
     private Long version;
 
-    // Constructor, getter/setter theo mapping của dự án.
+    // Constructors, getters/setters per project mapping rules.
 }
 ~~~
 
-Để sử dụng mô hình này thật, **bảng CQL phải có cột version** tương ứng, và mọi writer cần tôn trọng cơ chế điều kiện. Nếu một service dùng native UPDATE bỏ qua version, optimistic locking ở repository khác không còn bảo vệ đầy đủ.
+To use this in practice, **the CQL table must have the matching version column**, and every writer must honor the conditional mechanism. If another service runs native `UPDATE`s bypassing version, optimistic locking in the repository no longer fully protects state.
 
-Không đánh đồng **@Version** với distributed transaction toàn bộ workflow hoặc với transaction giữa Cassandra và Redis/MongoDB. Cần tích hợp/kiểm thử versioning theo **phiên bản Spring Data Cassandra và driver cụ thể**.
+Never equate **@Version** with a workflow-wide distributed transaction or cross-store transactions spanning Cassandra, Redis, and MongoDB. Integrate and test versioning against your **exact Spring Data Cassandra and driver versions**.
 
-## 12. Multi-tenancy: key và truy vấn là một ranh giới dữ liệu
+## 12. Multi-Tenancy: Keys and Queries Are a Data Boundary
 
-Trong bảng mẫu, **org_id** là một phần của partition key. Điều này thuận lợi cho phạm vi dữ liệu:
+In the sample table, **org_id** is part of the partition key, which helps scope data cleanly:
 
 ~~~text
-HTTP đã xác thực
-  -> Authorization kiểm tra quyền vào orgId
+Authenticated HTTP
+  -> Authorization checks access to orgId
   -> EventPageService(orgId, dayBucket)
-  -> repository query có org_id và day_bucket
-  -> Cassandra partition đúng tổ chức/ngày
+  -> repository query includes org_id and day_bucket
+  -> Cassandra hits the exact organization/date partition
 ~~~
 
-**Nhưng prefix/key không tự cấp quyền.** Nếu API cho caller tự truyền orgId của tổ chức khác mà không kiểm tra membership, repository vẫn truy vấn theo orgId đó và Cassandra không thể suy ra quyền của HTTP user.
+**However, prefixes/keys do not automatically enforce authorization.** If an API lets callers pass any arbitrary `orgId` without membership checks, the repository queries that `orgId`, and Cassandra cannot deduce the HTTP user's permissions.
 
-Một đường đọc an toàn có thể được mô tả:
+A safe read path looks like:
 
 ~~~java
 public final class CourseEventService {
@@ -761,59 +761,59 @@ public final class CourseEventService {
 }
 ~~~
 
-**OrganizationAuthorization** là abstraction nghiệp vụ cần được hiện thực và kiểm thử riêng, không phải class sẵn có của Spring Data. Ngoài quyền, validate **dayBucket** nằm trong phạm vi ngày được phép, pageSize không vượt trần và không log payload nhạy cảm.
+**OrganizationAuthorization** is a domain abstraction to implement and test separately, not a built-in Spring Data class. Beyond permissions, validate **dayBucket** within allowed date bounds, cap `pageSize`, and avoid logging sensitive payloads.
 
-### Tách partition có đủ để cách ly vật lý?
+### Is Partition Separation Enough for Physical Isolation?
 
-Không. Hai org khác nhau có partition key khác nhau, nhưng chúng vẫn có thể nằm trên cùng node/disk và dùng chung tài nguyên cluster. Nếu yêu cầu tách biệt pháp lý hoặc tải rất khác nhau, cần thiết kế phân quyền, keyspace/cluster riêng, quota hoặc giới hạn tải phù hợp; partition key không phải một sandbox bảo mật.
+No. Different orgs get distinct partition keys yet can still reside on the same nodes/disks and share cluster resources. Where regulatory isolation or noisy-neighbor protection is required, plan dedicated authorization, separate keyspaces/clusters, quotas, or load limits; partition keys are not security sandboxes.
 
-## 13. Consistency, replication và timeout trong repository
+## 13. Consistency, Replication, and Timeouts in Repositories
 
-Kết quả của **repository.save** hoặc **findById** còn phụ thuộc cấu hình **consistency level**, số replica, timeout và trạng thái cluster. Một query hợp lệ không phải bảo đảm luôn thấy ghi mới nhất trong mọi topology.
+Outcomes of **repository.save** or **findById** also depend on **consistency level**, replica counts, timeouts, and cluster health. A valid query does not guarantee seeing the latest write in every topology.
 
-| Mục tiêu | Điểm cần quyết định |
+| Goal | Decision Needed |
 | --- | --- |
-| Read-your-writes | Read/write consistency và cùng datacenter theo requirements |
-| Khả năng chịu lỗi | Replication factor, số node còn sống, failure domain |
-| Write confirmation | Write consistency và đường ghi/driver |
-| Read latency | Replica availability, page size, kích thước partition, networking |
-| Timeout | Per-request timeout, tổng deadline API/job và retry policy |
-| Ghi chưa rõ kết quả | Idempotency/đối soát khi client mất phản hồi |
+| Read-your-writes | Read/write consistency and same-datacenter alignment per requirements |
+| Fault tolerance | Replication factor, live node counts, failure domains |
+| Write confirmation | Write consistency and driver write path |
+| Read latency | Replica availability, page size, partition size, networking |
+| Timeouts | Per-request timeout, overall API/job deadline, and retry policy |
+| Unknown write outcomes | Idempotency/reconciliation when client loses the response |
 
-Ví dụ một read consistency yếu có thể thấy dữ liệu cũ từ replica; tăng consistency có thể tăng chi phí và vẫn cần xét concurrent write. Không giảm consistency tùy tiện khi hệ thống báo Unavailable chỉ để có response thành công nếu điều đó vi phạm hợp đồng nghiệp vụ.
+For instance, weak read consistency can observe stale data from a lagging replica; raising consistency adds cost and still requires handling concurrent writes. Never casually drop consistency on `Unavailable` just to return 200 if doing so violates the business contract.
 
-**PreparedStatement** và driver có khả năng cấu hình execution profile, consistency, timeout theo request. Các thông số nên được xác định cùng repository/template để không có một đường native ghi với semantics khác hẳn đường Spring Data đọc mà không ai biết.
+**PreparedStatement** and the driver support per-request execution profiles, consistency, and timeouts. Coordinate those parameters with repositories/templates so a native write path never silently uses incompatible semantics from a Spring Data read path.
 
-## 14. Lỗi và retry: phân biệt đọc an toàn với ghi không rõ kết quả
+## 14. Errors and Retries: Distinguishing Safe Reads from Unknown Writes
 
-Một service Java có thể gặp:
+A Java service may encounter:
 
-| Kết quả/lỗi | Ý nghĩa xử lý |
+| Outcome / Error | Handling Semantics |
 | --- | --- |
-| **No node available / All nodes failed** | Phụ thuộc không sẵn sàng; điều tra connectivity/topology, retry có giới hạn khi phù hợp |
-| **Read timeout** | Query không hoàn tất theo deadline; có thể đọc lại nếu không vi phạm consistency |
-| **Write timeout** | Một số replica hoặc coordinator có thể đã áp mutation; không suy rằng chưa ghi |
-| **Unavailable** | Không đủ replica theo consistency yêu cầu; retry ngay liên tục thường vô ích |
-| **Query validation / invalid CQL** | Lỗi schema/truy vấn/typing, retry không sửa được |
-| **Mapping/codec failure** | Type Java không khớp cột CQL; sửa code/schema/data |
-| **LWT wasApplied=false** | Điều kiện không khớp, là kết quả nghiệp vụ cần xử lý |
-| **Timeout sau list append/counter** | Không retry mù do thao tác có thể được áp hai lần |
+| **No node available / All nodes failed** | Dependency unavailable; check connectivity/topology, bounded retry where suitable |
+| **Read timeout** | Query missed deadline; safe to re-read if consistency permits |
+| **Write timeout** | Some replicas or coordinator may have applied mutation; never assume unapplied |
+| **Unavailable** | Insufficient replicas for requested CL; immediate tight retries are usually futile |
+| **Query validation / invalid CQL** | Schema/query/typing error; retries cannot fix it |
+| **Mapping/codec failure** | Java type mismatches CQL column; fix code/schema/data |
+| **LWT `wasApplied=false`** | Condition unmet; a business outcome to handle |
+| **Timeout after list append / counter** | Never blindly retry because operation may apply twice |
 
-Với thao tác tạo event:
+For event creation:
 
-- Đặt **eventId và occurredAt một lần** trước mọi attempt; không tái sinh giá trị khi retry.
-- Nếu cần exactly-once theo operationId, định nghĩa phạm vi uniqueness thực và nơi dedup (có thể không nằm cùng bảng timeline).
-- Truyền deadline tổng; kiểm tra cơ chế retry built-in của Cassandra Java Driver, tránh nhiều tầng retry nhân số request.
-- Dùng exponential backoff có trần và jitter cho lỗi được phân loại; không retry mapping error/invalid query.
-- Theo dõi số lần thử thật ở driver và application, tránh gây retry storm khi cluster overload.
+- Set **eventId and occurredAt once** before all attempts; never regenerate on retries.
+- If exactly-once by `operationId` is required, define true uniqueness scope and deduplication store (not necessarily the timeline table).
+- Propagate overall deadlines; inspect Cassandra Java Driver built-in retry behavior to avoid multi-layer retry amplification.
+- Use capped exponential backoff with jitter for classified transient errors; never retry mapping/invalid-query errors.
+- Monitor real attempt counts in both driver and application to prevent retry storms during overload.
 
-**Một câu CQL có tính idempotent về giá trị không luôn idempotent về mọi tác dụng.** Việc ghi lại cùng content với TTL mới, timestamp mới hoặc phát event ngoài DB có thể thay đổi deadline và kết quả nghiệp vụ.
+**A CQL statement that is value-idempotent is not always effect-idempotent.** Rewriting the same content with a fresh TTL, fresh timestamp, or external event emission can shift deadlines and business outcomes.
 
-## 15. Collection, UDT và kiểu Java trong entity
+## 15. Collections, UDTs, and Java Types in Entities
 
-Ngoài các cột text/uuid/timestamp đơn giản, Cassandra có **set**, **list**, **map** và **UDT**. Spring Data Cassandra ánh xạ những kiểu này thông qua mapping context và codec/annotation tương ứng.
+Beyond scalar text/uuid/timestamp columns, Cassandra supports **set**, **list**, **map**, and **UDT**. Spring Data Cassandra maps them via its mapping context and corresponding codecs/annotations.
 
-Ví dụ:
+Example:
 
 ~~~sql
 CREATE TYPE IF NOT EXISTS academy.contact_info (
@@ -830,7 +830,7 @@ CREATE TABLE IF NOT EXISTS academy.course_metadata_by_id (
 );
 ~~~
 
-Java entity với collection:
+Java entity with collections:
 
 ~~~java
 import java.util.List;
@@ -856,87 +856,87 @@ public class CourseMetadataEntity {
     @Column("preferences")
     private Map<String, String> preferences;
 
-    // Constructor/getter/setter theo quy tắc mapping.
+    // Constructors/getters/setters per mapping rules.
 }
 ~~~
 
-Với field **contact frozen<contact_info>**, có thể dùng một Java class **@UserDefinedType** được ánh xạ phù hợp hoặc một converter/driver **UdtValue** trong adapter. Không tự mặc định mọi Java record được bind thành UDT mà không có metadata.
+For **contact `frozen<contact_info>`**, use a mapped **@UserDefinedType** Java class or a converter/driver **UdtValue** in the adapter. Never assume every Java record binds automatically to a UDT without metadata.
 
-Lưu ý:
+Notes:
 
-- **set** không có thứ tự nghiệp vụ, list có thứ tự và có thể trùng; map có key/value type rõ.
-- Collection cần **giới hạn kích thước**, không dùng để chứa hàng triệu entity con chỉ vì Java có List.
-- **frozen** ảnh hưởng khả năng cập nhật riêng thành phần, không phải một ràng buộc immutable trên domain.
-- TTL của Cassandra gắn với cell/mutation, không giống Redis TTL trên cả key.
-- Thay toàn collection có thể gây write amplification/tombstone; cần chú ý concurrency và compaction.
+- **set** has no business ordering; **list** is ordered and allows duplicates; **map** enforces key/value types.
+- Collections must be **size-bounded**; never store millions of child items simply because Java has `List`.
+- **frozen** restricts partial updates of individual fields rather than acting as a domain immutability constraint.
+- Cassandra TTL attaches per cell/mutation, unlike Redis key-level TTL.
+- Replacing whole collections can cause write amplification/tombstones; monitor concurrency and compaction.
 
-## 16. Schema migration: annotation không thay đổi bảng đang chạy
+## 16. Schema Migration: Annotations Do Not Alter Running Tables
 
-Trong quá trình phát triển, nhóm đổi Java property **eventType** thành **type** và xóa **@Column("event_type")**. Nếu mapping mặc định tạo tên cột khác, repository có thể truy vấn/ghi một field không có trong schema CQL hoặc không đọc được dữ liệu cũ.
+During development, a team renames Java property **eventType** to **type** and deletes **@Column("event_type")**. If default mapping derives a different column name, the repository will query/write a column missing from the CQL schema or fail to read legacy rows.
 
-**Đổi annotation không đồng nghĩa ALTER TABLE đã chạy.** Production cần quản lý schema CQL bằng migration có version/kiểm soát:
+**Changing an annotation does not run `ALTER TABLE`.** Production CQL schemas need versioned, controlled migrations:
 
-1. **Khảo sát schema hiện tại:** keyspace, table, partition/clustering columns, loại dữ liệu, index và kích thước partition.
-2. **Chốt hợp đồng mới:** tên CQL cố định, kiểu dữ liệu, nullable, TTL, truy vấn và sự tương thích giữa các service.
-3. **Triển khai migration tương thích trước:** tạo column/table mới, chuẩn bị index nếu thật sự cần và kiểm tra schema agreement trên cluster.
-4. **Triển khai reader/writer mới có kiểm soát:** tránh hai phiên bản dùng kiểu khác nhau trên cùng column.
-5. **Backfill nếu cần:** dữ liệu cũ không tự nhận giá trị cột mới; chạy theo partition/page có checkpoint và giới hạn tải.
-6. **Đối soát và theo dõi:** row counts theo phạm vi truy vấn, lỗi codec, latency, tombstone, missing fields và data consistency.
-7. **Kết thúc tương thích:** xóa đường đọc cũ chỉ sau khi không còn consumer phụ thuộc, có kế hoạch rollback/retention.
+1. **Audit current schema:** keyspace, tables, partition/clustering columns, types, indexes, and partition sizes.
+2. **Lock new contract:** fixed CQL names, types, nullability, TTLs, queries, and service compatibility.
+3. **Deploy compatible schema first:** add new columns/tables, create indexes only if genuinely required, and verify cluster schema agreement.
+4. **Roll out new readers/writers carefully:** avoid two versions reading/writing incompatible types on the same column.
+5. **Backfill if required:** old rows do not automatically populate new columns; run partition/page-based backfills with checkpoints and throttling.
+6. **Reconcile and monitor:** scoped row counts, codec errors, latency, tombstones, missing fields, and data consistency.
+7. **End compatibility:** drop legacy paths only after zero consumers remain and rollback/retention plans are verified.
 
-**Đổi thành phần PRIMARY KEY** thường không thể thực hiện bằng một ALTER TABLE đơn giản như đổi một cột thường. Khi muốn thay partition/clustering key, thường phải tạo **bảng mới**, chuyển dữ liệu và di chuyển reader/writer có kiểm soát.
+**Changing PRIMARY KEY components** generally cannot be done with a simple `ALTER TABLE` like a regular column. Changing partition/clustering keys usually requires **a new table**, data migration, and controlled cutover of readers/writers.
 
-Với Cassandra, đổi cách bucket một event từ theo ngày sang theo giờ cũng là **đổi identity/query topology**. Không sửa mỗi EventKey annotation rồi mong tất cả event cũ tự được chuyển sang partition mới.
+In Cassandra, switching event buckets from daily to hourly also changes **identity and query topology**. Never edit only `EventKey` annotations expecting old events to move automatically into new partitions.
 
-### 16.1. Có nên bật schema auto-create trong ứng dụng?
+### 16.1. Should Schema Auto-Create Be Enabled in Applications?
 
-Trong môi trường demo, framework có thể hỗ trợ tạo table/schema từ mapping khi cấu hình phù hợp. Nhưng ở production:
+In demos, frameworks can auto-create tables/schemas from mappings when configured. In production, however:
 
-- CQL migration phải được review, có khả năng rollback và kiểm soát quyền.
-- Type/partition order cần tương thích với dữ liệu đang sống.
-- Auto-create không thay thế thiết kế replication, clustering order và index.
-- Không chạy DDL trong mỗi HTTP request hoặc coi annotation là nguồn sự thật duy nhất của schema.
+- CQL migrations must be reviewed, rollback-capable, and permission-controlled.
+- Types and partition orderings must remain compatible with live data.
+- Auto-create cannot replace replication design, clustering order, and indexing analysis.
+- Never execute DDL inside HTTP requests or treat Java annotations as the sole source of truth for schema.
 
-## 17. So sánh Spring Data Cassandra với các adapter NoSQL khác
+## 17. Comparing Spring Data Cassandra with Other NoSQL Adapters
 
-| Tiêu chí | Spring Data Cassandra | Spring Data MongoDB | Spring Data Redis | Neo4j Java Driver / Spring Data Neo4j |
+| Criterion | Spring Data Cassandra | Spring Data MongoDB | Spring Data Redis | Neo4j Java Driver / Spring Data Neo4j |
 | --- | --- | --- | --- | --- |
-| Đơn vị chính | Row trong partition CQL | Document trong collection | Key/Hash/String | Node/relationship |
-| ID | Partition + clustering key | _id của document | Redis key do ứng dụng tạo | Node key/property hoặc graph identity |
-| Mapping | @Table, @PrimaryKeyColumn, @Column | @Document, @Id, @Field | Serializer/hash mapping | Node/relationship mapping hoặc Cypher |
-| Query | Phải hợp access pattern/khóa CQL | Filter/index linh hoạt hơn | Chủ yếu theo key; index tự xây nếu cần | Traversal/Cypher theo graph |
-| Phân trang | Paging state/Slice, không offset tùy ý | Cursor/keyset/skip theo giới hạn | SCAN hoặc sorted set/logic ứng dụng | SKIP/LIMIT hoặc keyset tùy query |
-| Ghi nhiều record | Cassandra BATCH/LWT có phạm vi riêng | Transaction theo topology/driver | MULTI/EXEC/script với giới hạn | Transaction trên graph |
+| Primary unit | Row in CQL partition | Document in collection | Key/Hash/String | Node/relationship |
+| ID | Partition + clustering key | Document `_id` | App-chosen Redis key | Node key/property or graph identity |
+| Mapping | `@Table`, `@PrimaryKeyColumn`, `@Column` | `@Document`, `@Id`, `@Field` | Serializer/hash mapping | Node/relationship mapping or Cypher |
+| Query | Must fit CQL keys/access patterns | More flexible filters/indexes | Primarily by key; manual indexes if needed | Graph traversals/Cypher |
+| Pagination | Paging state/`Slice`, no arbitrary offsets | Cursor/keyset/bounded skip | `SCAN` or sorted sets/app logic | `SKIP`/`LIMIT` or keyset per query |
+| Multi-record writes | Cassandra `BATCH`/LWT with narrow scope | Transactions per topology/driver | `MULTI`/`EXEC`/scripts with limits | Graph transactions |
 
-Bảng nhằm chỉ ra **chiến lược truy cập khác nhau**, không có một abstraction repository chung nào tạo ra mọi bảo đảm giống nhau. Trong hệ dùng nhiều datastore, cần tách domain policy (tenant, ID, idempotency, deadline) khỏi adapter đặc thù.
+This table highlights **distinct access strategies**; no shared repository abstraction provides identical guarantees across stores. In polyglot systems, separate domain policies (tenant, IDs, idempotency, deadlines) from datastore-specific adapters.
 
-## 18. Kiểm thử mapping và repository với Cassandra thật
+## 18. Testing Mappings and Repositories Against Real Cassandra
 
-Unit test mock repository chỉ kiểm tra service gọi phương thức nào; nó không chứng minh câu CQL được sinh đúng, mapping composite key hoạt động hay bảng thật có clustering order như annotation.
+Unit tests mocking repositories only check which methods a service called; they do not verify generated CQL, composite key mapping, or whether real tables match annotation clustering orders.
 
-Các ca tích hợp nên chạy trên **Cassandra phù hợp với phiên bản Spring Data/Driver**, có thể dùng Testcontainers:
+Integration tests should run against **Cassandra matching your Spring Data/Driver versions**, e.g., using Testcontainers:
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Tạo bảng CQL và entity | @Table trỏ đúng table, field Java ánh xạ đúng CQL |
-| EventKey có đủ bốn thành phần | **findById(key)** tìm đúng row, không nhầm org/ngày |
-| Cùng event_id ở hai partition khác nhau | Hiểu phạm vi uniqueness của composite key |
-| Cùng timestamp, hai event_id | Không ghi đè row; thứ tự clustering ổn định |
-| Derived repository query | Sinh CQL với org_id và day_bucket, không ALLOW FILTERING |
-| @Query theo khoảng thời gian | Cột clustering/range được hỗ trợ bởi schema |
-| Slice/pageSize=50 | Trang tiếp không lặp/thiếu do xử lý paging state sai trong dữ liệu ổn định |
-| Query có một partition rất lớn | Heap, latency, paging và tải cluster có giới hạn |
-| Save vào khóa chưa tồn tại | Hiểu upsert/insert semantics, không suy UPDATE-only |
-| IF NOT EXISTS | **wasApplied** false cho row đã có, không retry vô hạn |
-| Write timeout sau mutation | Không sinh eventId/timestamp mới khi thử lại |
-| @Version khi áp dụng | Có phát hiện stale write ở đường ghi được hỗ trợ |
-| Timestamp/LocalDate | Day bucket tính theo UTC, không lệch múi giờ |
-| Collections/UDT | Set/list/map và UDT đọc/ghi đúng codec, null/frozen |
-| TTL ngắn | Giá trị hết hiệu lực; không suy bytes vật lý đã được dọn |
-| Hai tenant trùng courseId/eventId | API vẫn kiểm tra quyền và không trả dữ liệu cross-tenant |
-| Schema mixed-version | Reader cũ/mới không bị lỗi mapping khi rollout |
+| Create CQL table and entity | `@Table` points to exact table; Java fields map to exact CQL columns |
+| `EventKey` with all four components | **`findById(key)`** finds exact row without mixing org/date |
+| Same `event_id` in two partitions | Understand composite-key uniqueness scope |
+| Same timestamp, two `event_id`s | No row overwrite; deterministic clustering order |
+| Derived repository query | Generates CQL using `org_id` and `day_bucket` without `ALLOW FILTERING` |
+| `@Query` with time range | Clustering range supported by schema |
+| `Slice`/`pageSize=50` | Next page neither duplicates nor skips on static data |
+| Query with a very large partition | Heap, latency, paging, and cluster load remain bounded |
+| `save` on nonexistent key | Understand upsert/insert semantics; not UPDATE-only |
+| `IF NOT EXISTS` | **`wasApplied`** false on existing row without infinite retries |
+| Write timeout after mutation | Does not generate new `eventId`/timestamp on retry |
+| `@Version` where applied | Detects stale writes on supported write paths |
+| Timestamp/`LocalDate` | Day bucket computed in UTC without timezone drift |
+| Collections/UDT | Sets/lists/maps and UDTs round-trip via codecs, handling nulls/frozen |
+| Short TTL | Values expire; never assume physical bytes immediately reclaimed |
+| Two tenants sharing `courseId`/`eventId` | API still enforces authorization and prevents cross-tenant reads |
+| Mixed-version schema | Old/new readers do not break mapping during rollout |
 
-### 18.1. Unit test day bucket: không phụ thuộc timezone của máy
+### 18.1. Unit Testing Day Buckets Independent of Host Timezone
 
 ~~~java
 import java.time.Instant;
@@ -951,9 +951,9 @@ LocalDate bucket = LocalDate.ofInstant(time, ZoneOffset.UTC);
 assertEquals(LocalDate.of(2026, 11, 29), bucket);
 ~~~
 
-Nếu một service sử dụng timezone Asia/Ho_Chi_Minh, timestamp trên có thể rơi vào ngày **2026-11-30** theo giờ địa phương. Cùng event không được đổi partition chỉ vì instance triển khai ở vùng khác. Vì vậy contract chọn UTC phải được áp dụng thống nhất.
+If one service runs in `Asia/Ho_Chi_Minh`, that timestamp falls on **2026-11-30** in local time. The same event must never change partitions simply because an instance runs in a different region. Enforce the UTC contract uniformly.
 
-### 18.2. Khung integration test Spring Data
+### 18.2. Spring Data Integration Test Skeleton
 
 ~~~java
 import java.time.Instant;
@@ -997,96 +997,96 @@ class CourseEventRepositoryTest {
 }
 ~~~
 
-**@DataCassandraTest không tự khởi động Cassandra ở mọi môi trường.** Cần cung cấp cluster/keyspace/schema test, ví dụ bằng Testcontainers và configuration tương thích. Sử dụng orgId/eventId ngẫu nhiên tránh đụng dữ liệu test khác; cleanup và deadline cho test vẫn cần được thiết kế. Mã này chứng minh mapping/CRUD khi chạy với Cassandra thật, không kiểm chứng toàn bộ consistency/replication của production.
+**`@DataCassandraTest` does not automatically start Cassandra in every environment.** Supply a test cluster/keyspace/schema, e.g., via Testcontainers and matching configuration. Randomizing `orgId`/`eventId` isolates tests; cleanup and test timeouts are still needed. This verifies mapping/CRUD against real Cassandra, not full production consistency/replication.
 
-### 18.3. Kiểm thử query/paging phải có nhiều row
+### 18.3. Query/Paging Tests Need Multi-Row Datasets
 
-Để kiểm chứng Slice, tạo hơn 50 event trong **cùng partition**, thời gian tăng khác nhau và event_id không trùng; đọc trang đầu/trang hai, xác nhận:
+To test `Slice`, seed more than 50 events in **the same partition** with distinct timestamps and unique `event_id`s; read pages 1 and 2, and assert:
 
-1. Mỗi trang có số phần tử không vượt pageSize.
-2. Nếu hasNext() đúng, nextPageable chứa trạng thái cho trang tiếp.
-3. Toàn bộ key trả ra không bị trùng khi dữ liệu test không thay đổi.
-4. Các key theo đúng clustering order CQL.
-5. Đổi orgId/dayBucket thì dữ liệu không được đọc lẫn.
-6. Khi có ghi đồng thời, test làm rõ giới hạn snapshot của paging state, không tuyên bố exactly-once nếu chưa thiết kế checkpoint.
+1. Each page contains at most `pageSize` items.
+2. When `hasNext()` is true, `nextPageable()` carries continuation state for the next page.
+3. No keys repeat across pages when test data is static.
+4. Keys follow the CQL clustering order.
+5. Switching `orgId`/`dayBucket` never mixes data.
+6. Under concurrent writes, tests explicitly reflect paging-state snapshot limits rather than claiming exactly-once without checkpoints.
 
-## 19. Những sai lầm thường gặp
+## 19. Common Mistakes
 
-**“@Table tạo một bảng giống JPA và tự join.”** Không. Cassandra không tự join các table theo relation Java; phải thiết kế bảng theo query.
+**"@Table creates a JPA-style table with automatic joins."** No. Cassandra does not auto-join tables from Java relations; design tables around queries.
 
-**“Khóa ghép là nối bốn cột thành String rồi dùng @PrimaryKey.”** Không nhất thiết. Spring Data Cassandra có **@PrimaryKeyClass/@PrimaryKeyColumn** để biểu diễn đúng partition và clustering semantics.
+**"A composite key means concatenating four columns into one String with `@PrimaryKey`."** Not necessary. Spring Data Cassandra has **@PrimaryKeyClass/@PrimaryKeyColumn** to model partition and clustering semantics accurately.
 
-**“Có org_id ở bảng thì Cassandra tự cô lập quyền tenant.”** Sai. Application phải kiểm tra authorization, không dùng orgId từ HTTP tùy ý.
+**"Having `org_id` in the table means Cassandra isolates tenant permissions."** Wrong. The application must enforce authorization instead of trusting arbitrary HTTP `orgId` values.
 
-**“Repository method nào cũng có thể query theo field bất kỳ.”** Sai. CQL bị ràng buộc bởi partition/clustering key và loại index, không phải repository tự tạo access path.
+**"Any repository method can query by any field."** Wrong. CQL is constrained by partition/clustering keys and supported indexes; repositories do not invent access paths.
 
-**“CassandraPageRequest.first(50) nghĩa là chỉ có 50 event trong query.”** Sai. Page size là cơ chế chia trang; tổng kết quả có thể lớn.
+**"`CassandraPageRequest.first(50)` means the query returns at most 50 events total."** Wrong. Page size controls pagination chunks; total matches can be much larger.
 
-**“Spring Data save giống JPA save có dirty checking và transaction rollback.”** Sai. Phải xét mutation/upsert, concurrency, TTL và ngữ nghĩa ghi Cassandra.
+**"Spring Data `save` works like JPA `save` with dirty checking and rollback."** Wrong. Evaluate upsert semantics, concurrency, TTLs, and Cassandra write rules.
 
-**“Thêm @Version là đủ cho mọi writer.”** Sai. Đường native write bỏ qua version có thể phá kỳ vọng optimistic locking.
+**"Adding `@Version` is enough for all writers."** Wrong. Native write paths bypassing version break optimistic-locking assumptions.
 
-**“LWT IF NOT EXISTS bảo đảm eventId duy nhất toàn cluster dù nằm trong các partition khác nhau.”** Sai. Điều kiện áp vào khóa row tương ứng; muốn unique toàn hệ cần mô hình riêng.
+**"LWT `IF NOT EXISTS` makes `eventId` unique cluster-wide across different partitions."** Wrong. Conditions apply to that row key; cluster-wide uniqueness needs its own design.
 
-**“Thay @PrimaryKeyColumn là bảng cũ tự phân vùng lại.”** Sai. Đổi primary key thường đòi bảng mới và migration.
+**"Editing `@PrimaryKeyColumn` automatically re-partitions existing tables."** Wrong. Changing primary keys usually demands a new table and migration.
 
-**“Timeout ghi nghĩa là Cassandra chắc chắn chưa ghi.”** Sai. Client có thể không biết mutation đã được replica áp dụng đến đâu.
+**"A write timeout means Cassandra definitely did not write."** Wrong. Clients cannot know how far replicas applied the mutation.
 
-**“CQL BATCH biến nhiều thao tác thành SQL transaction.”** Sai. BATCH có phạm vi/semantics riêng, không tạo isolation tổng quát đa partition.
+**"CQL `BATCH` turns multiple operations into an SQL transaction."** Wrong. `BATCH` has narrow semantics and provides no general multi-partition isolation.
 
-## 20. Bài tập tình huống
+## 20. Case-Study Exercises
 
-**Tình huống 1 — Khóa ghép.** API đọc event của org A theo ngày nhưng bảng chỉ có PRIMARY KEY(event_id). Vì sao CassandraRepository.findByOrgIdAndDayBucket không tự trở thành truy vấn hiệu quả?
+**Case 1 — Composite key.** An API reads org A's events by day, yet the table only has `PRIMARY KEY(event_id)`. Why does `CassandraRepository.findByOrgIdAndDayBucket` not automatically become an efficient query?
 
-**Tình huống 2 — Partition và clustering.** Bảng có PRIMARY KEY ((org_id, day_bucket), occurred_at, event_id). Hãy xác định partition key, clustering columns và ý nghĩa ordinal.
+**Case 2 — Partition and clustering.** A table has `PRIMARY KEY ((org_id, day_bucket), occurred_at, event_id)`. Identify partition keys, clustering columns, and what `ordinal` means.
 
-**Tình huống 3 — ID Java.** Với bảng sự kiện trên, nên dùng CassandraRepository<CourseEventEntity, UUID> hay CassandraRepository<CourseEventEntity, EventKey>? Tại sao?
+**Case 3 — Java ID.** For the event table above, should you declare `CassandraRepository<CourseEventEntity, UUID>` or `CassandraRepository<CourseEventEntity, EventKey>`? Why?
 
-**Tình huống 4 — Thiếu key.** Caller chỉ biết event_id và muốn gọi findById. Vì sao API không thể thực hiện lookup đúng nếu không có các thành phần khóa khác?
+**Case 4 — Missing key.** A caller knows only `event_id` and wants to call `findById`. Why can the API not perform the lookup without the remaining key parts?
 
-**Tình huống 5 — Bucket.** Service A dùng UTC, service B dùng múi giờ địa phương để tính dayBucket từ cùng timestamp 23:45Z. Rủi ro nào xuất hiện?
+**Case 5 — Bucketing.** Service A uses UTC while Service B uses local timezone to compute `dayBucket` from timestamp `23:45Z`. What risk arises?
 
-**Tình huống 6 — Derived method.** Developer viết findByEventType("COURSE_CREATED") trên bảng timeline. Tại sao việc method compile không bảo đảm query chạy/nhanh?
+**Case 6 — Derived method.** A developer writes `findByEventType("COURSE_CREATED")` on the timeline table. Why does compiling not guarantee the query runs or runs fast?
 
-**Tình huống 7 — Trang 50.** Repository trả Slice 50 event. API muốn truy cập trực tiếp trang 100 bằng OFFSET 4.950. Tại sao cần thiết kế lại cách phân trang?
+**Case 7 — Page 50.** The repository returns a 50-event `Slice`. The API wants direct access to page 100 via `OFFSET 4,950`. Why must pagination be redesigned?
 
-**Tình huống 8 — Upsert.** Service gọi save(entity) với khóa chưa có và coi đó là lỗi “record not found”. Nhận định này đúng không?
+**Case 8 — Upsert.** A service calls `save(entity)` with a nonexistent key expecting a "record not found" error. Is that assumption right?
 
-**Tình huống 9 — Concurrent update.** Hai worker đọc cùng payload, sửa khác nhau rồi save. Nguy cơ gì xuất hiện và cần áp cơ chế nào?
+**Case 9 — Concurrent updates.** Two workers read the same payload, edit different fields, and call `save`. What hazard occurs, and what mechanism prevents it?
 
-**Tình huống 10 — LWT.** Hai request cùng insert một EventKey với IF NOT EXISTS. Một request nhận wasApplied=false. Có nên retry vô hạn cùng statement không?
+**Case 10 — LWT.** Two requests concurrently insert the same `EventKey` with `IF NOT EXISTS`. One receives `wasApplied=false`. Should it retry the same statement infinitely?
 
-**Tình huống 11 — Uniqueness.** EventId giống nhau nhưng occurredAt khác nhau trong cùng org/day. IF NOT EXISTS theo composite key có ngăn hai row không?
+**Case 11 — Uniqueness.** Same `eventId` yet different `occurredAt` within the same org/day. Does `IF NOT EXISTS` on the composite key prevent two rows?
 
-**Tình huống 12 — Timeout.** Server đã nhận event mutation nhưng Java không nhận phản hồi. Một retry tạo UUID và Instant mới. Hậu quả?
+**Case 12 — Timeouts.** The server applied an event mutation, yet Java missed the response. A retry generates a new `UUID` and `Instant`. What is the consequence?
 
-**Tình huống 13 — TTL.** Repository ghi event có TTL 1 giờ rồi một service cập nhật payload với TTL khác. Có thể coi toàn row có một deadline thống nhất không?
+**Case 13 — TTL.** A repository writes an event with 1-hour TTL and another service updates `payload` with a different TTL. Can the whole row be assumed to share one uniform expiration?
 
-**Tình huống 14 — Migration.** Muốn đổi partition key từ (org_id, day_bucket) sang (course_id, day_bucket). Có thể chỉ sửa annotation mà không đổi CQL table không?
+**Case 14 — Migration.** You want to switch the partition key from `(org_id, day_bucket)` to `(course_id, day_bucket)`. Can you just edit annotations without changing CQL tables?
 
-**Tình huống 15 — Test.** Nhóm mock CassandraRepository.save rồi assert object trả về đúng, kết luận @PrimaryKeyColumn ordinal và clustering order đã đúng. Phần nào chưa được chứng minh?
+**Case 15 — Testing.** A team mocks `CassandraRepository.save`, asserts the returned object, and concludes `@PrimaryKeyColumn` ordinals and clustering order are right. What remains unproven?
 
-**Tình huống 16 — Tenant isolation.** HTTP endpoint nhận orgId từ query string và dùng trực tiếp trong repository query. Nguy cơ gì, mặc dù WHERE đã có org_id?
+**Case 16 — Tenant isolation.** An HTTP endpoint takes `orgId` from the query string and passes it directly into the repository query. What risk exists even though `WHERE` includes `org_id`?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. Bảng theo event_id không phục vụ query theo org/ngày; repository không sinh index phù hợp. Cần bảng theo query như course_event_by_org_day.
-2. Partition key gồm **org_id, day_bucket**; clustering columns gồm **occurred_at, event_id**. Ordinal xác định thứ tự thành phần trong mapping, tương ứng CQL.
-3. Dùng **EventKey**, vì ID gồm toàn bộ partition key và clustering key.
-4. Composite key cần đủ trường; nếu chỉ có eventId, phải lưu một bảng tra cứu theo eventId hoặc đưa thêm key vào API.
-5. Event có thể bị ghi/đọc ở hai partition ngày khác nhau, tạo miss/duplicate. Dùng UTC ổn định.
-6. event_type là cột thường, Cassandra không tự hỗ trợ truy vấn đó trên bảng không có index/table phù hợp. Derived query không thay thế data modeling.
-7. Cassandra dùng paging state/đường đọc tuần tự, không nhảy offset tùy ý hiệu quả. Dùng Slice + continuation token hoặc keyset theo clustering.
-8. Không đúng. Cassandra save/INSERT/UPDATE thường có upsert semantics; nếu cần create-only, dùng cơ chế IF NOT EXISTS/LWT phù hợp.
-9. Có thể lost update. Dùng update có điều kiện/version/LWT hoặc thiết kế event bất biến.
-10. Không. Đây là kết quả condition không khớp, cần trả conflict hoặc đọc/đối soát row đã tồn tại.
-11. Không. Khác occurredAt nghĩa là khác full primary key; cần dedup theo eventId ở một nơi khác nếu eventId phải duy nhất.
-12. Tạo row mới do khóa khác, sự kiện có thể lặp nghiệp vụ. Giữ nguyên operationId/EventKey qua mọi retry và đối soát.
-13. Không. Cassandra TTL có thể khác theo cell/mutation; xét lại chính sách retention và tombstone.
-14. Không. Phải thiết kế table mới/migration/backfill, chuyển reader/writer có kiểm soát.
-15. Mock không thực thi CQL/codec; cần integration test với Cassandra thật và kiểm tra schema, query, clustering order, paging.
-16. Có thể đọc dữ liệu org khác nếu user không có quyền. Authorization phải chạy trước repository query, orgId lấy từ context đã xác thực.
+1. A table keyed by `event_id` does not serve org/date queries; repositories do not generate matching indexes. You need a query-oriented table like `course_event_by_org_day`.
+2. Partition key: **org_id, day_bucket**; clustering columns: **occurred_at, event_id**. `ordinal` sets component ordering in the mapping matching CQL.
+3. Use **EventKey**, because the ID spans the full partition key and clustering key.
+4. Composite keys require all parts; if only `eventId` is known, maintain an `eventId` lookup table or require the full key in the API.
+5. Events may be written/read across two different daily partitions, causing misses or duplicates. Enforce UTC consistently.
+6. `event_type` is a regular column; Cassandra does not support efficient queries on it without an appropriate index or dedicated table. Derived queries cannot replace data modeling.
+7. Cassandra uses paging state/sequential reading rather than cheap random offset jumps. Use `Slice` + continuation tokens or clustering keysets.
+8. Incorrect. Cassandra `save`/INSERT/UPDATE typically use upsert semantics; if create-only is required, use `IF NOT EXISTS`/LWT.
+9. Lost updates. Use conditional updates/versioning/LWT or immutable event models.
+10. No. That is an unmet-condition result; return conflict or read/reconcile the existing row.
+11. No. Different `occurredAt` yields a different full primary key; deduplicate by `eventId` elsewhere if global uniqueness is needed.
+12. Creates a second row under a different key, duplicating business events. Keep `operationId`/`EventKey` constant across retries and reconcile.
+13. No. Cassandra TTL can vary per cell/mutation; revisit retention and tombstone policies.
+14. No. Design a new table, migrate/backfill, and shift readers/writers safely.
+15. Mocks never execute CQL or codecs; integration tests against real Cassandra must verify schema, queries, clustering order, and paging.
+16. Can read another organization's data if the user lacks permission. Enforce authorization before querying, taking `orgId` from authenticated context.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Spring Data Cassandra cung cấp mapping và repository, không thay thế việc thiết kế bảng theo truy vấn.** Dùng **@Table/@Column** để ánh xạ cột, **@PrimaryKey** cho ID đơn hoặc property chứa key, **@PrimaryKeyClass/@PrimaryKeyColumn** cho khóa ghép với partition và clustering roles rõ ràng. **CassandraRepository** hỗ trợ CRUD và query theo key, nhưng derived method vẫn phải tạo CQL hợp lệ; **Slice/CassandraPageRequest** phù hợp với paging state hơn việc giả định offset SQL. Khi cần TTL, LWT hay options chi tiết, dùng **CassandraTemplate/CassandraOperations** hoặc **CqlSession + PreparedStatement** theo ranh giới rõ. Luôn xác minh bằng integration test: mapping, schema CQL, quyền tenant, tính nhất quán, concurrency, retry, tombstone và khả năng phân trang dưới tải thực.
+**Spring Data Cassandra provides mapping and repositories, never replacing query-driven table design.** Use **@Table/@Column** to map columns, **@PrimaryKey** for single IDs or composite key holders, and **@PrimaryKeyClass/@PrimaryKeyColumn** for composite keys with explicit partition and clustering roles. **CassandraRepository** supports CRUD and keyed queries, yet derived methods must still produce valid CQL; **Slice/CassandraPageRequest** aligns with paging state better than assuming SQL offsets. When TTLs, LWTs, or fine-grained options are needed, step down to **CassandraTemplate/CassandraOperations** or **CqlSession + PreparedStatement** with clear boundaries. Always verify via integration tests: mappings, CQL schemas, tenant permissions, consistency, concurrency, retries, tombstones, and pagination under realistic load.

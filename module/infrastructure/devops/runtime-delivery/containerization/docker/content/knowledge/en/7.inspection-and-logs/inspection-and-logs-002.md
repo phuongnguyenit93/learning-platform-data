@@ -1,60 +1,60 @@
-# Theo dõi thời gian, số dòng và nhật ký liên tục
+# Filtering by Time, Line Count, and Following Logs Continuously
 
-Một API chạy trong container bắt đầu trả HTTP 500 lúc 14:05. Nếu chỉ dùng `docker logs api`, người vận hành có thể nhận hàng nghìn dòng từ lúc container khởi động và khó tìm được đoạn liên quan. Nếu dùng `docker logs -f api`, kết quả lại có thể đổ toàn bộ lịch sử lên màn hình trước khi hiển thị log mới. Docker cung cấp các tùy chọn để xem **đúng khoảng thời gian**, **đúng số dòng** và **theo dõi các bản ghi được tạo thêm**. Kết hợp chúng giúp thu hẹp sự cố nhanh hơn và giảm nhiễu khi vận hành.
+An API running in a container starts returning HTTP 500 at 14:05. Running `docker logs api` alone might dump thousands of lines from when the container started, making it hard to find the relevant section. Running `docker logs -f api` might still flood the screen with the entire history before displaying new logs. Docker provides options to view **the exact time window**, **the exact line count**, and **follow newly generated records**. Combining them narrows down incidents faster and reduces operational noise.
 
-Bài này thuộc chương **Kiểm tra và nhật ký** của module Docker. Trọng tâm là `docker logs` và các tham số `--since`, `--until`, `--tail`, `--follow`, `--timestamps`; tiếp đó là cách áp dụng với Docker Compose, hiểu nguồn phát sinh log, nhận biết giới hạn lưu trữ và xây dựng quy trình chẩn đoán an toàn.
+This lesson belongs to the **Inspection and Logs** chapter of the Docker module. It focuses on `docker logs` and its `--since`, `--until`, `--tail`, `--follow`, and `--timestamps` flags, followed by applying them with Docker Compose, understanding log sources, recognizing storage limits, and building a safe diagnostic workflow.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích log mà `docker logs` đọc được đến từ đâu, và quan hệ giữa container, Docker Engine, stdout/stderr và logging driver.
-- Lấy N dòng gần nhất bằng `--tail`, giới hạn dữ liệu theo thời gian bằng `--since`/`--until` và theo dõi log mới bằng `--follow`.
-- Hiển thị timestamp bằng `--timestamps`, phân biệt timestamp Docker ghi cho log với thời gian nằm trong nội dung thông điệp.
-- Tạo một container thử nghiệm để quan sát log theo các chế độ khác nhau, đồng thời giữ được log sau khi tiến trình kết thúc.
-- Dùng `docker compose logs` để theo dõi một hoặc nhiều service và xử lý lỗi ứng dụng liên quan.
-- Chẩn đoán vì sao log thiếu, mất lịch sử hoặc không còn hiển thị dù container đã chạy.
+- Explain where logs read by `docker logs` come from and the relationship between containers, Docker Engine, stdout/stderr, and logging drivers.
+- Fetch the last N lines with `--tail`, bound data by time with `--since`/`--until`, and stream new logs with `--follow`.
+- Display timestamps with `--timestamps` and distinguish Docker-recorded timestamps from times embedded inside message payloads.
+- Create a test container to observe logs in different modes while preserving logs after the process exits.
+- Use `docker compose logs` to monitor one or more services and troubleshoot related application issues.
+- Diagnose why logs are missing, truncated, or no longer appearing even though the container ran.
 
-## 1. Docker lấy nhật ký container từ đâu?
+## 1. Where Does Docker Get Container Logs?
 
-Đối với cấu hình thông thường, ứng dụng ghi thông điệp ra **standard output (stdout)** hoặc **standard error (stderr)**. Docker Engine thu thập các luồng đó theo cơ chế logging của container, sau đó dùng một **logging driver** để lưu hoặc gửi bản ghi đến đích đã cấu hình.
+In a typical configuration, the application writes messages to **standard output (stdout)** or **standard error (stderr)**. Docker Engine captures these streams through the container's logging mechanism and uses a **logging driver** to store or send records to the configured destination.
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng trong container"] --> O["stdout"]
+    A["Application in container"] --> O["stdout"]
     A --> E["stderr"]
     O --> D["Docker Engine / logging driver"]
     E --> D
-    D --> S["Log được lưu hoặc chuyển tiếp"]
-    S --> L["docker logs (nếu driver hỗ trợ đọc)"]
-    S --> M["Hệ thống quan sát tập trung (nếu cấu hình)"]
+    D --> S["Stored or forwarded logs"]
+    S --> L["docker logs (if driver supports reading)"]
+    S --> M["Centralized observability system (if configured)"]
 ```
 
-Docker có nhiều logging driver, chẳng hạn `local`, `json-file` và những driver chuyển log đến hệ thống bên ngoài. Khả năng dùng `docker logs` phụ thuộc driver và cơ chế lưu/đọc log thực tế. Với một số driver gửi từ xa, Docker có thể dùng bộ đệm đọc cục bộ nếu cấu hình cho phép; với những cấu hình khác, `docker logs` không cung cấp đầy đủ hoặc không đọc được log.
+Docker supports multiple logging drivers, such as `local`, `json-file`, and drivers that forward logs to external systems. Whether `docker logs` works depends on the active driver and actual storage/read mechanism. For some remote drivers, Docker can maintain a local read cache if configured; in other setups, `docker logs` does not provide complete logs or cannot read them at all.
 
-**`docker logs` không tự đọc mọi tệp bên trong container.** Nếu ứng dụng chỉ ghi vào `/var/log/app.log` hoặc một file trong volume mà không xuất ra stdout/stderr, Docker có thể không có dữ liệu ứng dụng để hiển thị. Điều này khác với log của **Docker daemon** trên host, vốn cần công cụ quản trị host tương ứng để xem.
+**`docker logs` does not automatically read every file inside a container.** If an application only writes to `/var/log/app.log` or a file inside a volume without writing to stdout/stderr, Docker may have no application data to display. This also differs from **Docker daemon** logs on the host, which require the corresponding host administration tools to inspect.
 
-### Phân biệt các loại log
+### Distinguishing Log Types
 
-| Loại thông tin | Nguồn | Cách truy cập phù hợp |
+| Information Type | Source | Appropriate Access Method |
 | --- | --- | --- |
-| Log của ứng dụng trong container | stdout/stderr được logging driver thu thập | `docker logs CONTAINER`, nếu driver hỗ trợ |
-| Log daemon Docker | `dockerd` hoặc cơ chế quản lý dịch vụ của host | Ví dụ `journalctl -u docker` trên Linux dùng systemd |
-| Log ứng dụng ghi vào file | File trong filesystem container hoặc volume | Công cụ của ứng dụng, mount/volume hoặc giải pháp thu thập riêng |
-| Sự kiện Docker | Tạo, khởi động, dừng, chết, restart container | `docker events` |
-| Trạng thái, exit code, OOM | Metadata của container | `docker inspect` |
+| In-container application logs | stdout/stderr captured by the logging driver | `docker logs CONTAINER`, if supported by the driver |
+| Docker daemon logs | `dockerd` or the host's service manager | E.g., `journalctl -u docker` on Linux hosts using systemd |
+| Application logs written to files | Files in the container filesystem or volume | Application tools, mount/volume access, or a dedicated log collector |
+| Docker events | Container creation, start, stop, die, restart | `docker events` |
+| State, exit code, OOM | Container metadata | `docker inspect` |
 
-Nhờ phân biệt nguồn, bạn tránh được việc chờ `docker logs` hiển thị một lỗi thực chất chỉ được ghi trong file riêng hoặc trong log của daemon.
+Distinguishing the source keeps you from waiting on `docker logs` to show an error that was actually written only to a private file or the daemon log.
 
-## 2. Lệnh cơ bản và cách chọn đúng container
+## 2. Basic Command and Selecting the Right Container
 
-Cú pháp chính:
+Primary syntax:
 
 ```bash
 docker logs [OPTIONS] CONTAINER
 ```
 
-`CONTAINER` là tên hoặc ID của **một container**; đây không phải tên image. Ví dụ:
+`CONTAINER` is the name or ID of **a single container**; it is not an image name. For example:
 
 ```bash
 docker ps
@@ -62,80 +62,80 @@ docker ps -a
 docker logs api
 ```
 
-- `docker ps` liệt kê container đang chạy.
-- `docker ps -a` cho thấy cả container đã kết thúc, hữu ích khi ứng dụng thoát ngay sau khi khởi động.
-- `docker logs api` mặc định xuất các log hiện còn mà driver cho phép đọc, từ lúc container được tạo hoặc từ phần lịch sử còn được lưu.
+- `docker ps` lists running containers.
+- `docker ps -a` includes exited containers, which is useful when an application exits immediately on startup.
+- `docker logs api` defaults to outputting currently available logs that the driver allows reading, starting from container creation or the oldest retained history.
 
-Không nên mặc định chạy `docker logs` không có giới hạn trên container đã hoạt động lâu: đầu ra có thể rất lớn, gây khó tìm thông tin quan trọng và làm terminal phản hồi chậm.
+Avoid routinely running unbounded `docker logs` on long-lived containers: the output can be huge, hiding critical details and slowing down your terminal.
 
-**Quan sát log không làm container khởi động lại hay thay đổi ứng dụng.** Tuy nhiên, đầu ra log có thể chứa dữ liệu nhạy cảm; hãy kiểm soát quyền đọc và cách chia sẻ dữ liệu thu được.
+**Observing logs does not restart the container or modify the application.** However, log output may contain sensitive data; control read permissions and how captured output is shared.
 
-## 3. `--tail`: chỉ lấy một số dòng gần nhất
+## 3. `--tail`: Fetching Only the Most Recent Lines
 
-Đây là lựa chọn hữu ích nhất khi muốn nhanh chóng biết ứng dụng đang gặp chuyện gì.
+This is the most useful flag when you want to quickly see what an application is currently experiencing.
 
 ```bash
 docker logs --tail 20 api
 ```
 
-Lệnh lấy **20 dòng log gần nhất đang có thể đọc**, thay vì toàn bộ lịch sử.
+This retrieves the **20 most recent readable log lines**, instead of the entire history.
 
-Các biến thể:
+Variants:
 
 ```bash
-# Dùng tên tùy chọn ngắn của --tail.
+# Use the short option for --tail.
 docker logs -n 50 api
 
-# Chỉ hiển thị 100 dòng cuối.
+# Show only the last 100 lines.
 docker logs --tail=100 api
 
-# Đọc toàn bộ lịch sử còn lưu: có thể rất lớn.
+# Read the entire retained history: output can be very large.
 docker logs --tail=all api
 ```
 
-`--tail` giới hạn **số dòng log**, không giới hạn thời gian. Nếu ứng dụng ghi 10.000 dòng mỗi phút, 100 dòng cuối có thể chỉ bao phủ vài giây. Nếu ứng dụng hiếm khi ghi log, cùng 100 dòng đó có thể trải dài nhiều ngày.
+`--tail` limits the **number of log lines**, not time. If an application writes 10,000 lines per minute, the last 100 lines may span only a few seconds. If an application rarely logs, the same 100 lines might span several days.
 
-Một stack trace nhiều dòng thường chiếm nhiều dòng log, nên giới hạn quá nhỏ có thể cắt mất phần đầu lỗi. Khi cần phân tích đầy đủ, tăng `--tail` hoặc dùng bộ lọc thời gian.
+A multi-line stack trace occupies many lines, so too small a limit can cut off the beginning of the error. When full context is needed, increase `--tail` or use time filters.
 
-### Phân biệt `--tail 0` và `--tail 50` khi theo dõi
+### `--tail 0` vs. `--tail 50` When Following
 
 ```bash
-# Không in lịch sử, chỉ chờ các dòng phát sinh từ thời điểm theo dõi.
+# Do not print history; only wait for new lines emitted from now on.
 docker logs --follow --tail 0 api
 
-# In 50 dòng gần nhất để lấy bối cảnh, sau đó tiếp tục theo dõi.
+# Print the last 50 lines for context, then continue following.
 docker logs --follow --tail 50 api
 ```
 
-Khi chẩn đoán service vừa phát sinh lỗi, cách thứ hai thường hữu ích hơn vì bạn thấy vài dòng trước thời điểm kết nối vào luồng log. Khi chỉ muốn quan sát request **mới** trong lúc thử nghiệm, `--tail 0 --follow` giúp loại bỏ các dòng cũ.
+When diagnosing a service that just threw an error, the second approach is usually more helpful because you see the lines immediately preceding your connection to the stream. When you only want to watch **new** requests during a test, `--tail 0 --follow` filters out old lines.
 
-## 4. `--since`: bắt đầu từ một mốc thời gian
+## 4. `--since`: Starting from a Point in Time
 
-Nếu bạn biết sự cố xuất hiện gần đây, hãy lọc log theo thời gian thay vì đoán số dòng.
+If you know when an issue started recently, filter logs by time instead of guessing a line count.
 
 ```bash
-# Các dòng trong khoảng 15 phút trở lại đây.
+# Lines from the last 15 minutes.
 docker logs --since 15m api
 
-# Các dòng trong 2 giờ trở lại đây.
+# Lines from the last 2 hours.
 docker logs --since 2h api
 ```
 
-Docker chấp nhận thời lượng tương đối như `10m`, `1h`, `30s` và các kiểu timestamp phù hợp. Với giá trị tương đối, khoảng thời gian được tính tại lúc thực hiện lệnh; nếu chạy lại sau 5 phút, điểm bắt đầu cũng thay đổi.
+Docker accepts relative durations like `10m`, `1h`, `30s`, as well as supported timestamp formats. For relative values, the time window is evaluated when the command runs; running it again 5 minutes later shifts the starting point.
 
-Dùng timestamp tuyệt đối khi cần tái hiện cùng một khoảng thời gian, đặc biệt khi nhiều người cùng điều tra incident:
+Use absolute timestamps when reproducing the exact same window, especially when multiple people are investigating an incident together:
 
 ```bash
 docker logs --since "2026-11-30T14:00:00+07:00" api
 ```
 
-Mốc trên có múi giờ `+07:00` được chỉ định rõ. Đây là dữ liệu minh họa; thay bằng thời điểm xảy ra sự cố thật. Việc ghi đủ múi giờ giúp tránh sai lệch khi laptop, CI runner và máy chủ chạy ở các timezone khác nhau.
+The timestamp above explicitly specifies the `+07:00` timezone. This is illustrative data; replace it with the real incident timestamp. Including an explicit timezone prevents mismatches when laptops, CI runners, and servers run in different timezones.
 
-Nếu dùng timestamp không có thông tin timezone, Docker CLI có thể diễn giải theo múi giờ của máy chạy client. Vì vậy khi điều tra chung, ưu tiên định dạng RFC 3339 có offset hoặc ký hiệu UTC `Z`.
+If a timestamp omits timezone information, the Docker CLI may interpret it in the client machine's local timezone. During collaborative investigations, prefer RFC 3339 format with an offset or UTC `Z`.
 
-### `--until`: giới hạn thời điểm kết thúc
+### `--until`: Bounding the End Time
 
-`--until` chọn giới hạn trên của khoảng thời gian hiển thị. Ví dụ xem log từ 14:00 đến 14:15 theo giờ Việt Nam:
+`--until` sets the upper bound of the displayed time range. For example, viewing logs from 14:00 to 14:15 Vietnam time:
 
 ```bash
 docker logs \
@@ -144,98 +144,98 @@ docker logs \
   api
 ```
 
-Lệnh thích hợp để điều tra một incident **đã kết thúc** hoặc so sánh log ở hai lần triển khai. `--until` không dừng container; nó chỉ giới hạn những bản ghi được yêu cầu. Một thời điểm bắt đầu sau thời điểm kết thúc có thể trả kết quả trống.
+This is ideal for investigating an incident that **has already ended** or comparing logs across two deployments. `--until` does not stop the container; it only bounds which records are requested. A start time later than the end time may return empty results.
 
-Có thể đặt `--since` và `--until` cùng nhau để khoanh vùng. Nếu không có log trong khoảng này, cần xem tiếp container đã chạy ở thời điểm đó chưa, bản ghi còn được giữ hay không và múi giờ có chính xác không.
+You can combine `--since` and `--until` to isolate a window. If no logs appear in that range, check whether the container was running at that time, whether records are still retained, and whether the timezone is correct.
 
-## 5. `--timestamps`: làm rõ thời gian của từng dòng
+## 5. `--timestamps`: Clarifying Each Line's Time
 
-Mặc định log ứng dụng có thể chỉ là:
+By default, application logs might look like:
 
 ```text
 INFO request completed
 ERROR database timeout
 ```
 
-Bật timestamp Docker ghi nhận cho các log record:
+Enable timestamps recorded by Docker for each log record:
 
 ```bash
 docker logs --timestamps --tail 20 api
 ```
 
-Tùy chọn rút gọn:
+Short option:
 
 ```bash
 docker logs -t --tail 20 api
 ```
 
-Kết quả có thể trông như sau (minh họa):
+Output may look like (illustrative):
 
 ```text
 2026-11-30T07:04:58.123456789Z INFO request completed
 2026-11-30T07:05:01.987654321Z ERROR database timeout
 ```
 
-Docker hiển thị timestamp theo chuẩn RFC 3339 Nano, thường có `Z` cho UTC. Ví dụ `07:05:01Z` tương ứng `14:05:01+07:00`. **Thời gian Docker gắn vào bản ghi không nhất thiết trùng với timestamp do ứng dụng tự viết trong nội dung thông điệp**. Ứng dụng có thể ghi sự kiện muộn, đệm output hoặc dùng đồng hồ khác.
+Docker displays timestamps in RFC 3339 Nano format, usually ending in `Z` for UTC. For instance, `07:05:01Z` corresponds to `14:05:01+07:00`. **The timestamp Docker attaches to a record does not necessarily equal the timestamp the application itself wrote inside the message text.** The application may log late, buffer output, or use a different clock.
 
-| Thành phần thời gian | Ví dụ | Ý nghĩa |
+| Time Component | Example | Meaning |
 | --- | --- | --- |
-| Timestamp của Docker | `2026-11-30T07:05:01Z` | Mốc Docker ghi cho log record; dùng để lọc với `--since`/`--until` |
-| Timestamp bên trong thông điệp ứng dụng | `2026-11-30 14:04:59 +07:00` | Mốc ứng dụng tự báo; có thể là thời gian nghiệp vụ |
-| Thời gian người vận hành mở terminal | `2026-11-30 14:06:00 +07:00` | Không phải thời gian sự kiện hay thời gian record được ghi |
+| Docker timestamp | `2026-11-30T07:05:01Z` | Time Docker recorded for the log record; used by `--since`/`--until` |
+| Timestamp inside app message | `2026-11-30 14:04:59 +07:00` | Time reported by the application; may reflect business event time |
+| Time operator opened terminal | `2026-11-30 14:06:00 +07:00` | Neither the event time nor when the record was written |
 
-Khi ghép log từ API, database, worker và reverse proxy, nên đồng bộ đồng hồ bằng cơ chế phù hợp, chuẩn hóa múi giờ và dùng request ID/trace ID để liên kết sự kiện. **Lọc theo thời gian là bước tìm kiếm, không chứng minh quan hệ nhân quả** giữa những dòng xuất hiện sát nhau.
+When correlating logs across an API, database, worker, and reverse proxy, ensure clocks are synchronized appropriately, normalize timezones, and use request IDs/trace IDs to link events. **Time-based filtering is a search step; it does not prove causality** between adjacent lines.
 
-## 6. `--follow`: theo dõi nhật ký phát sinh liên tục
+## 6. `--follow`: Streaming Logs Continuously
 
-`--follow` hoặc `-f` yêu cầu Docker tiếp tục truyền log mới sau khi xuất phần lịch sử phù hợp:
+`--follow` or `-f` instructs Docker to continue streaming new logs after printing matching historical lines:
 
 ```bash
 docker logs --follow api
 ```
 
-Trong thực tế nên giới hạn lượng log cũ trước khi theo dõi:
+In practice, bound old logs before following:
 
 ```bash
 docker logs --follow --tail 100 api
 ```
 
-Nếu cần timestamp:
+With timestamps:
 
 ```bash
 docker logs --follow --tail 100 --timestamps api
 ```
 
-Nhấn **Ctrl+C** trong terminal đang chạy `docker logs -f` để dừng **việc theo dõi log ở client**. Hành động này thông thường **không gửi tín hiệu dừng đến container**, khác với tương tác trực tiếp với ứng dụng khi chạy foreground bằng `docker run` trong một số chế độ.
+Press **Ctrl+C** in the terminal running `docker logs -f` to stop **watching logs on the client**. This normally **does not send a stop signal to the container**, unlike interacting directly with a foreground process started by `docker run` in certain modes.
 
-Lưu ý:
+Notes:
 
-- Luồng `--follow` chỉ có bản ghi mới khi ứng dụng thực sự ghi ra stdout/stderr và logging driver hỗ trợ đọc/stream.
-- Nếu ứng dụng không có sự kiện mới, terminal có thể đứng yên mà container vẫn khỏe.
-- Nếu tiến trình chính của container kết thúc, phiên theo dõi thường kết thúc khi không còn bản ghi để đọc; cần kiểm tra trạng thái/exit code.
-- Ghi log với tần suất cao có thể khiến đầu ra cuộn nhanh; nên dùng giới hạn thời gian, lọc hoặc hệ thống quan sát phù hợp.
-- `--follow` không tạo hệ thống lưu trữ lâu dài và không thay thế monitoring, alerting hay tracing.
+- The `--follow` stream emits new records only when the application actually writes to stdout/stderr and the logging driver supports reading/streaming.
+- If the application has no new events, the terminal may stay idle while the container remains healthy.
+- If the container's main process exits, the follow session usually ends once remaining records are read; check container state and exit code.
+- High-frequency logging can scroll output rapidly; use time bounds, filters, or an appropriate observability system.
+- `--follow` does not provide durable storage and does not replace monitoring, alerting, or tracing.
 
-### Công thức sử dụng hàng ngày
+### Everyday Command Recipe
 
 ```bash
 docker logs --follow --since 10m --tail 50 --timestamps api
 ```
 
-Đọc lệnh theo thứ tự:
+Reading the command in order:
 
-- Chỉ quan tâm log phát sinh kể từ khoảng **10 phút trước**.
-- Giới hạn phần lịch sử được hiển thị đến **50 dòng gần nhất** trong phạm vi được lấy.
-- Hiển thị timestamp cho từng bản ghi.
-- Tiếp tục theo dõi log mới sau phần lịch sử ban đầu.
+- Interested only in logs generated from roughly **10 minutes ago** onward.
+- Cap the initial history displayed to the **last 50 lines** within that scope.
+- Display timestamps for each record.
+- Continue following new logs after the initial history.
 
-Có thể thay `--tail 50` bằng `--tail 0` khi chỉ cần sự kiện mới, hoặc bỏ `--follow` khi muốn một truy vấn có điểm kết thúc rõ ràng.
+Replace `--tail 50` with `--tail 0` when you only want new events, or omit `--follow` when you want a bounded query that exits cleanly.
 
-## 7. Thực hành: tạo log rồi thử từng bộ lọc
+## 7. Lab: Generate Logs and Test Each Filter
 
-Bài thực hành này tạo một container Alpine in nhiều dòng định kỳ. Chỉ dùng Docker Engine hoặc Docker Desktop có khả năng kéo image `alpine:3.21`. Các lệnh xuống dòng bằng dấu `\` dành cho Bash/WSL; với PowerShell có thể nhập các tùy chọn thành một dòng.
+This lab creates an Alpine container that prints lines periodically. You only need Docker Engine or Docker Desktop capable of pulling `alpine:3.21`. Multi-line commands using `\` are for Bash/WSL; in PowerShell, pass the options on a single line.
 
-### Bước 1. Khởi chạy container sinh log
+### Step 1. Start the Log-Generating Container
 
 ```bash
 docker run -d --name log-lab alpine:3.21 \
@@ -249,45 +249,45 @@ docker run -d --name log-lab alpine:3.21 \
   done'
 ```
 
-Đây là job thử nghiệm chạy khoảng hai phút. Các dòng `INFO` ghi ra stdout; cứ bảy vòng thì có một dòng `WARN` ghi ra stderr. Docker ghi nhận các dòng theo logging driver đã cấu hình. **Không dùng `--rm`** vì ta còn cần kiểm tra log sau khi job kết thúc.
+This is a test job running for about two minutes. `INFO` lines go to stdout; every seventh iteration emits a `WARN` line to stderr. Docker records lines via the configured logging driver. **Do not use `--rm`** because we want to inspect logs after the job finishes.
 
-Nếu máy đã có container tên `log-lab` từ lần thử trước, kiểm tra bằng `docker ps -a` và xóa container thử nghiệm cũ sau khi đã lưu dữ liệu cần thiết.
+If a container named `log-lab` already exists from a previous attempt, inspect it with `docker ps -a` and remove the old test container after saving any needed data.
 
-### Bước 2. Xem số dòng và timestamp
+### Step 2. Inspect Line Count and Timestamps
 
 ```bash
 docker logs --tail 5 log-lab
 docker logs --tail 5 --timestamps log-lab
 ```
 
-Kiểm tra xem dòng cuối thay đổi như thế nào khi job tiếp tục chạy. Các dòng INFO và WARN có thể được hiển thị chung; không nên suy luận thứ tự xử lý chính xác giữa stdout và stderr chỉ dựa vào thứ tự trình bày khi hai dòng phát sinh sát nhau.
+Observe how the last lines change while the job continues running. INFO and WARN lines may appear interleaved; do not deduce exact processing order between stdout and stderr solely from display order when lines are emitted closely together.
 
-### Bước 3. Lọc theo thời gian tương đối
+### Step 3. Filter by Relative Time
 
 ```bash
 docker logs --since 15s --timestamps log-lab
 docker logs --since 30s --tail 10 log-lab
 ```
 
-So sánh số dòng được thấy. Vì job ghi khoảng một lần mỗi giây và thêm dòng WARN, `--since 15s` có thể trả về nhiều hơn 15 dòng. Đây là khác biệt giữa giới hạn **thời gian** và giới hạn **số dòng**.
+Compare how many lines appear. Because the job prints roughly once per second plus extra WARN lines, `--since 15s` may return more than 15 lines. This illustrates the difference between **time** bounds and **line-count** bounds.
 
-### Bước 4. Theo dõi liên tục
+### Step 4. Follow Continuously
 
 ```bash
 docker logs --follow --tail 0 --timestamps log-lab
 ```
 
-Quan sát các dòng mới và nhấn **Ctrl+C** để rời phiên xem log. Nếu job còn chạy, kiểm tra:
+Watch new lines arrive and press **Ctrl+C** to exit the log stream. If the job is still running, check:
 
 ```bash
 docker ps --filter name=log-lab
 ```
 
-Bạn sẽ thấy việc ngắt lệnh xem log không tự dừng job.
+You will see that interrupting the log command did not stop the job.
 
-### Bước 5. Kiểm tra sau khi job kết thúc
+### Step 5. Inspect After the Job Completes
 
-Đợi job hoàn thành tự nhiên hoặc dùng một container thử nghiệm khác có thời gian chạy ngắn hơn. Khi `log-lab` đã kết thúc:
+Wait for the job to finish naturally or use a shorter-lived test container. Once `log-lab` has exited:
 
 ```bash
 docker ps -a --filter name=log-lab
@@ -295,27 +295,27 @@ docker logs --tail 10 log-lab
 docker inspect --format 'state={{.State.Status}} exit={{.State.ExitCode}}' log-lab
 ```
 
-Vì container được tạo **không có `--rm`**, Docker vẫn giữ metadata và các log còn được logging driver lưu sau khi job kết thúc. Điều này hữu ích khi điều tra một container crash ngay lúc khởi động.
+Because the container was created **without `--rm`**, Docker retains its metadata and any logs kept by the logging driver after exit. This is invaluable when investigating a container that crashes right at startup.
 
-Sau khi hoàn tất thí nghiệm và không cần dữ liệu của nó:
+Once you finish the experiment and no longer need its data:
 
 ```bash
 docker rm -f log-lab
 ```
 
-Lệnh dọn trên chỉ dành cho container thử nghiệm có tên cố định `log-lab`; không thực hiện trên container chứa dữ liệu cần giữ.
+This cleanup command targets only the fixed test container `log-lab`; never run it on containers holding data you need to preserve.
 
-## 8. Điều tra incident bằng khoảng thời gian xác định
+## 8. Investigating an Incident with a Defined Time Window
 
-Giả sử đội trực vận hành nhận cảnh báo:
+Suppose the on-call team receives an alert:
 
-- HTTP 500 tăng từ **14:05 đến 14:12** ngày 30/11/2026, giờ `+07:00`.
-- Container ứng dụng tên `api`.
-- Cần phân tích thông điệp trước khi lỗi bắt đầu, trong lúc lỗi và sau khi hồi phục.
+- HTTP 500 errors spiked from **14:05 to 14:12** on 2026-11-30, timezone `+07:00`.
+- The application container is named `api`.
+- You need to analyze messages before the errors started, during the outage, and after recovery.
 
-Một luồng điều tra có thể như sau.
+A structured investigation flow looks like this.
 
-**Bước 1 – Xác nhận đúng container và vòng đời.**
+**Step 1 – Verify the right container and its lifecycle.**
 
 ```bash
 docker ps -a --filter name=api
@@ -323,9 +323,9 @@ docker inspect --format \
   'status={{.State.Status}} started={{.State.StartedAt}} finished={{.State.FinishedAt}}' api
 ```
 
-Nếu container chỉ được tạo sau 14:12, nó không thể chứa log của container cũ vào 14:05. Trong quá trình rollout, nhiều container có thể từng đại diện cho cùng một service; cần tìm đúng container/lần chạy hoặc dùng hệ thống logging tập trung.
+If the container was only created after 14:12, it cannot contain logs from an older container at 14:05. During rollouts, multiple containers may represent the same service over time; locate the right container/run or use centralized logging.
 
-**Bước 2 – Xem một khoảng rộng hơn thời gian cảnh báo.**
+**Step 2 – Inspect a window slightly wider than the alert.**
 
 ```bash
 docker logs \
@@ -334,9 +334,9 @@ docker logs \
   --timestamps api
 ```
 
-Khoảng rộng giúp nhìn thấy sự kiện ngay trước và sau giai đoạn lỗi. Nếu đầu ra quá nhiều, tăng tính chọn lọc bằng `--tail` hoặc chuyển sang hệ thống tìm kiếm log tập trung khi cần đối chiếu toàn bộ lịch sử.
+A wider window reveals events right before and after the failure period. If output is too large, narrow it down with `--tail` or switch to a centralized log search system to examine full history.
 
-**Bước 3 – Thu hẹp và theo dõi nếu lỗi còn tái diễn.**
+**Step 3 – Narrow down and follow if the error is still recurring.**
 
 ```bash
 docker logs \
@@ -347,17 +347,17 @@ docker logs \
 docker logs --follow --tail 30 --timestamps api
 ```
 
-Dùng chế độ **truy vấn khoảng đóng** để phân tích dữ kiện lịch sử, và chế độ **follow** khi cần quan sát request mới trong lúc tái hiện lỗi.
+Use **closed-window queries** to analyze historical evidence, and **follow mode** when observing new requests while reproducing the fault.
 
-**Bước 4 – Đối chiếu tín hiệu bổ sung.** Tra cứu exit code, OOM, health check, tài nguyên, thay đổi cấu hình, database hoặc network. Nhật ký có thể cho biết ứng dụng gặp timeout nhưng không tự chứng minh timeout do DNS, proxy hay tài nguyên. Hãy dùng thông điệp, timestamp và correlation ID để chọn bước kiểm tra tiếp theo.
+**Step 4 – Cross-check additional signals.** Inspect exit codes, OOM status, health checks, resources, configuration changes, databases, or networking. Logs may show that the app timed out, but they do not by themselves prove whether the timeout came from DNS, a proxy, or resource exhaustion. Use messages, timestamps, and correlation IDs to guide the next check.
 
-> **Lưu ý về dữ liệu thời gian:** Timestamp đi kèm `--timestamps` là timestamp Docker ghi cho log record, còn cảnh báo có thể dựa trên timestamp do ứng dụng hoặc hệ thống giám sát cấp. Sai lệch đồng hồ, buffering và timezone có thể khiến các nguồn này lệch vài giây hoặc hơn.
+> **Note on timestamps:** Timestamps shown by `--timestamps` are recorded by Docker for the log record, whereas alerts may rely on timestamps emitted by the application or monitoring system. Clock skew, buffering, and timezones can cause these sources to differ by several seconds or more.
 
-## 9. Theo dõi log với Docker Compose
+## 9. Following Logs with Docker Compose
 
-Khi sử dụng Docker Compose, thay vì nhớ tên container, người vận hành thường muốn xem log của một **service** trong dự án.
+When using Docker Compose, operators usually want to view logs for a **service** in the project rather than memorizing container names.
 
-Ví dụ `compose.yaml` đơn giản:
+Example `compose.yaml`:
 
 ```yaml
 services:
@@ -370,50 +370,50 @@ services:
     command: ["sh", "-c", "while true; do echo 'worker heartbeat'; sleep 5; done"]
 ```
 
-Sau khi khởi chạy bằng `docker compose up -d` trong thư mục có file Compose:
+After starting with `docker compose up -d` in the directory containing the Compose file:
 
 ```bash
-# Xem 30 dòng gần nhất của một service.
+# View the last 30 lines of one service.
 docker compose logs --tail 30 api
 
-# Theo dõi worker, có timestamp.
+# Follow worker with timestamps.
 docker compose logs --follow --tail 20 --timestamps worker
 
-# Xem log các service trong khoảng 10 phút gần đây.
+# View logs across services for the past 10 minutes.
 docker compose logs --since 10m --tail 100 --timestamps
 
-# Chỉ theo dõi log mới của hai service.
+# Follow only new logs from two services.
 docker compose logs --follow --tail 0 api worker
 ```
 
-Docker Compose thường thêm **tiền tố tên service/container** trước dòng log để giúp phân biệt nguồn khi có nhiều container. Khi một service được scale thành nhiều replica, log của các container có thể đan xen nhau; timestamp và tiền tố giúp biết dòng nào thuộc replica nào. Có thể dùng các tùy chọn Compose như `--no-log-prefix` khi thật sự muốn bỏ tiền tố, nhưng điều đó làm mất thông tin nguồn trong đầu ra tổng hợp.
+Docker Compose normally adds a **service/container name prefix** before each log line to identify the source when multiple containers exist. When a service is scaled to multiple replicas, logs from different containers interleave; timestamps and prefixes tell you which replica emitted which line. You can use Compose options such as `--no-log-prefix` if you intentionally want to strip prefixes, though doing so removes source attribution in combined output.
 
-Nếu một container của service đã bị thay thế hoặc bị xóa trong quá trình triển khai, `docker compose logs` không phải công cụ truy hồi vô hạn mọi instance từng tồn tại. Đối với hệ thống cần theo dõi lịch sử xuyên qua rollout, hãy dùng log aggregation tập trung và gắn metadata về service, môi trường, phiên bản image, container ID.
+If a service container is replaced or removed during deployment, `docker compose logs` is not an infinite retrieval tool for every historical instance. For systems needing log history across rollouts, use centralized log aggregation enriched with service, environment, image version, and container ID metadata.
 
-Kết thúc thực hành Compose khi không còn cần service:
+Clean up the Compose lab when the services are no longer needed:
 
 ```bash
 docker compose down
 ```
 
-Chỉ chạy tại đúng dự án thử nghiệm; lệnh này dừng và xóa các container/network do Compose quản lý trong dự án đó.
+Run this only in the test project directory; it stops and removes containers and networks managed by Compose for that project.
 
-## 10. Vì sao log bị thiếu, mất hoặc không có dòng mới?
+## 10. Why Are Logs Missing, Lost, or Not Updating?
 
-Bộ lọc chính xác không giúp được nếu nguồn log chưa được ghi nhận hoặc đã bị xóa. Khi `docker logs` trả về trống, hãy kiểm tra theo từng lớp.
+Precise filters cannot help if logs were never captured or have already been deleted. When `docker logs` returns empty, inspect layer by layer.
 
-| Triệu chứng | Giả thuyết cần kiểm tra | Bước kiểm tra hợp lý |
+| Symptom | Hypothesis to Check | Reasonable Verification Step |
 | --- | --- | --- |
-| `docker logs` trống nhưng container `running` | Ứng dụng ghi vào file riêng, chưa có sự kiện hoặc output đang được buffer | Kiểm tra log config ứng dụng, stdout/stderr, thử sinh sự kiện hợp lệ |
-| `--since 5m` trống, `--tail 50` có dữ liệu | Không có log trong 5 phút gần đây hoặc thời gian host lệch | Xem `--timestamps`, trạng thái ứng dụng và đồng hồ |
-| `--tail 10` chỉ trả vài dòng | Driver chỉ còn ít log, container vừa tạo hoặc dữ liệu đã bị xoay vòng | Kiểm tra thời điểm start và chính sách retention |
-| `docker logs -f` không xuất thêm | Ứng dụng không ghi log, bị treo, dừng hoặc logging driver không stream được | `docker ps -a`, `docker inspect`, hành vi ứng dụng |
-| Log chỉ có từ lần khởi động hiện tại | Container trước đã bị xóa/thay thế | Tìm container ID cũ hoặc kho logging tập trung |
-| Log lỗi ngay lúc ứng dụng khởi động rồi mất | Container được chạy với `--rm` và đã bị xóa | Chạy lại môi trường thử nghiệm không dùng `--rm` để giữ metadata |
-| `docker logs` báo logging driver không hỗ trợ đọc | Driver đích và cấu hình đọc local không phù hợp | Xem driver của container, hệ thống thu thập log đích |
-| Log có thời gian sai dự kiến | Múi giờ trong thông điệp, timestamp record, đồng hồ khác nhau | `--timestamps`, chuẩn hóa UTC/offset, so sánh hệ thống |
+| `docker logs` empty while container is `running` | App writes to a private file, no events yet, or output is buffered | Check app log config, stdout/stderr, try triggering a valid event |
+| `--since 5m` empty while `--tail 50` has data | No logs in the last 5 minutes or host clock skew | Check `--timestamps`, app state, and system clock |
+| `--tail 10` returns only a few lines | Driver only has a few lines, container is newly created, or logs rotated | Check start time and retention policy |
+| `docker logs -f` prints no new lines | App is idle, hung, stopped, or driver cannot stream | `docker ps -a`, `docker inspect`, app behavior |
+| Logs exist only from the current startup | Previous container was deleted/replaced | Look up old container ID or centralized logging store |
+| Startup error logs appeared then vanished | Container ran with `--rm` and was removed | Re-run test environment without `--rm` to keep metadata |
+| `docker logs` reports driver does not support reading | Destination driver and local read config do not support it | Inspect container driver and destination log collector |
+| Log timestamps look wrong | Different message timezone, record timestamp, or clock skew | `--timestamps`, normalize UTC/offset, compare systems |
 
-### Kiểm tra logging driver đang dùng
+### Checking the Active Logging Driver
 
 ```bash
 docker info --format '{{.LoggingDriver}}'
@@ -421,17 +421,17 @@ docker inspect --format '{{.HostConfig.LogConfig.Type}}' api
 docker inspect --format '{{json .HostConfig.LogConfig.Config}}' api
 ```
 
-- `docker info` cho biết **logging driver mặc định của daemon**.
-- `docker inspect` cho biết **driver và options thực tế của container cụ thể**.
-- Một container đã được tạo có thể không dùng default hiện tại nếu daemon được đổi cấu hình về sau.
+- `docker info` shows the **daemon's default logging driver**.
+- `docker inspect` shows the **actual driver and options for a specific container**.
+- An existing container may not use the current default if the daemon configuration was changed later.
 
-Không nên dựa vào việc một lệnh `docker logs` hoạt động trên laptop để khẳng định nó cung cấp toàn bộ lịch sử ở server có driver hoặc chính sách log khác.
+Do not assume that because `docker logs` works on your laptop, it provides full history on a server with a different logging driver or policy.
 
-## 11. Log rotation và giới hạn lưu trữ
+## 11. Log Rotation and Storage Limits
 
-Nhật ký có thể tăng liên tục. Nếu không có retention phù hợp, log chiếm dung lượng disk và ảnh hưởng độ ổn định của host. Ngược lại, rotation khiến các bản ghi rất cũ không còn được giữ, nên `--since` không thể truy xuất những gì đã bị xóa.
+Logs can grow continuously. Without proper retention, logs consume disk space and threaten host stability. Conversely, rotation drops older records, so `--since` cannot recover data that has already been deleted.
 
-Với logging driver `json-file`, có thể giới hạn dữ liệu cho một **container mới** bằng tùy chọn:
+With the `json-file` logging driver, you can cap log storage for a **new container** using options:
 
 ```bash
 docker run -d --name rotated-log \
@@ -441,16 +441,16 @@ docker run -d --name rotated-log \
   alpine:3.21 sh -c 'while true; do echo "heartbeat"; sleep 5; done'
 ```
 
-Đây là minh họa chính sách giữ log; sau đó quan sát:
+This illustrates a log retention policy; inspect and clean up afterward:
 
 ```bash
 docker inspect --format '{{json .HostConfig.LogConfig}}' rotated-log
 docker rm -f rotated-log
 ```
 
-`max-size` là giới hạn kích thước mỗi tệp log, còn `max-file` xác định số tệp giữ lại trong cơ chế rotation của `json-file`. Tùy logging driver, cách cấu hình và ý nghĩa chi tiết có thể khác nhau. Đặt `max-file` cần đi cùng một `max-size` có hiệu lực để rotation hoạt động theo dự định.
+`max-size` sets the size limit per log file, while `max-file` specifies how many files `json-file` keeps in rotation. Exact options and meanings vary by logging driver. Setting `max-file` must be paired with an effective `max-size` for rotation to work as intended.
 
-Trên Linux Docker Engine, cấu hình logging driver mặc định thường đặt trong `/etc/docker/daemon.json`. Ví dụ dùng driver `local` để có rotation quản lý sẵn:
+On Linux Docker Engine, default logging driver settings are typically placed in `/etc/docker/daemon.json`. Example using the `local` driver for built-in managed rotation:
 
 ```json
 {
@@ -462,77 +462,77 @@ Trên Linux Docker Engine, cấu hình logging driver mặc định thường đ
 }
 ```
 
-Các giá trị trong `log-opts` của `daemon.json` được biểu diễn bằng **chuỗi**. Việc chỉnh cấu hình daemon và khởi động lại cần thực hiện có kế hoạch trên máy đang chạy dịch vụ; cấu hình default mới thường áp dụng cho **container được tạo sau đó**, không tự thay driver của container đang tồn tại.
+Values inside `log-opts` in `daemon.json` must be represented as **strings**. Updating daemon configuration and restarting the daemon on a live host must be planned carefully; new defaults normally apply to **newly created containers** and do not retroactively change existing containers' drivers.
 
-**Không xóa hay sửa trực tiếp tệp log nội bộ của Docker** trong thư mục dữ liệu daemon để giải phóng dung lượng. Hãy dùng cấu hình rotation/retention và công cụ quản trị thích hợp. Một môi trường production cần lịch sử dài để audit, điều tra sự cố hoặc phân tích bảo mật thường phải gửi log đến hệ thống tập trung với giới hạn truy cập và thời gian lưu rõ ràng.
+**Do not directly delete or edit Docker's internal log files** under the daemon data directory to free disk space. Use rotation/retention settings and proper administrative tools. A production environment requiring long history for auditing, incident investigation, or security analysis generally needs to ship logs to a centralized system with explicit access controls and retention periods.
 
-## 12. Kết hợp nhật ký với tín hiệu chẩn đoán khác
+## 12. Combining Logs with Other Diagnostic Signals
 
-Log cho biết ứng dụng đã ghi thông điệp gì. Để hiểu **trạng thái thực tế**, cần kết hợp thêm quan sát Docker Engine:
+Logs tell you what messages the application wrote. To understand **actual state**, combine them with Docker Engine observations:
 
 ```bash
-# Tiến trình đã dừng hay còn chạy?
+# Has the process stopped or is it still running?
 docker ps -a --filter name=api
 
-# Lần khởi động và exit code gần nhất.
+# Latest start and exit code.
 docker inspect --format \
   'state={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' api
 
-# Mức sử dụng tài nguyên thời điểm hiện tại.
+# Current resource usage.
 docker stats --no-stream api
 
-# Theo dõi sự kiện Docker liên quan trong tương lai.
+# Watch future Docker events for this container.
 docker events --filter container=api
 ```
 
-Nếu container thoát với mã `137`, log có thể dừng đột ngột; cần kiểm tra OOM và các tín hiệu dừng, không kết luận chỉ từ số 137. Nếu container còn `running` nhưng log ngừng, ứng dụng có thể đang nhàn rỗi, bị treo, ngừng ghi log hoặc logging path có vấn đề. Nếu `docker logs -f` không xuất dòng mới, bản thân điều đó **không chứng minh** service đã chết.
+If a container exits with code `137`, logs may cut off abruptly; check OOM status and termination signals rather than concluding based solely on the number 137. If the container remains `running` while logs stop, the application may be idle, hung, no longer logging, or hitting a logging-path issue. The fact that `docker logs -f` emits no new lines **does not by itself prove** the service is dead.
 
-Trong quá trình điều tra, giữ các câu hỏi riêng biệt:
+During investigation, keep these questions separate:
 
-- **Cái gì đã xảy ra?** Log ứng dụng và Docker events.
-- **Khi nào?** Timestamp, timezone, thời điểm tạo/dừng container.
-- **Ở instance nào?** Container ID, Compose service, replica, image digest.
-- **Tác động ra sao?** Request errors, health status, CPU/RAM, queue backlog.
-- **Vì sao?** Cần kết hợp thông điệp lỗi, trạng thái, dependency và bằng chứng từ hạ tầng; không suy đoán từ một dòng log đơn lẻ.
+- **What happened?** Application logs and Docker events.
+- **When?** Timestamps, timezone, container creation/stop times.
+- **Which instance?** Container ID, Compose service, replica, image digest.
+- **What was the impact?** Request errors, health status, CPU/RAM, queue backlog.
+- **Why?** Combine error messages, state, dependencies, and infrastructure evidence; avoid guessing from a single log line.
 
-## 13. Vận hành an toàn khi theo dõi nhật ký
+## 13. Safe Operational Practices When Watching Logs
 
-Log giúp xử lý sự cố nhưng cũng có thể tiết lộ password, token, API key, dữ liệu cá nhân hoặc nội dung request. Một quy trình thực tế nên:
+Logs aid troubleshooting, but they can also expose passwords, tokens, API keys, personal data, or request contents. A sound practice should:
 
-1. **Không ghi secret vào log** ngay từ ứng dụng; dùng masking/redaction khi phù hợp.
-2. **Chỉ đọc container và môi trường được phép**, vì quyền truy cập Docker daemon thường có phạm vi rất lớn.
-3. **Giới hạn thời gian và số dòng** khi chia sẻ dữ liệu điều tra, tránh xuất toàn bộ lịch sử không liên quan.
-4. **Giữ timestamp, container ID và bối cảnh** khi trích log, để người nhận có thể kiểm chứng.
-5. **Bảo vệ dữ liệu lưu trữ và chính sách retention**, đặc biệt khi tập trung log từ nhiều dịch vụ và môi trường.
-6. **Không coi stdout/stderr là kho lưu trữ vĩnh viễn**: cấu hình rotation, việc xóa container hoặc thay đổi logging driver ảnh hưởng lịch sử.
+1. **Never log secrets** from the application; apply masking/redaction where appropriate.
+2. **Inspect only authorized containers and environments**, since Docker daemon access typically carries broad privileges.
+3. **Bound time ranges and line counts** when sharing diagnostic output instead of dumping unrelated history.
+4. **Preserve timestamps, container IDs, and context** when quoting logs so recipients can verify them.
+5. **Protect stored data and retention policies**, especially when centralizing logs across services and environments.
+6. **Never treat stdout/stderr as permanent storage**: rotation settings, container deletion, or logging driver changes affect history.
 
-Đối với ứng dụng có tải lớn, nên chuẩn hóa log cấu trúc (ví dụ JSON mỗi dòng), có mức `INFO`/`WARN`/`ERROR`, request ID hoặc trace ID và tên service. Điều này giúp tìm theo thuộc tính ở công cụ logging tập trung, trong khi `docker logs` vẫn hữu ích cho kiểm tra nhanh tại một container.
+For high-throughput applications, standardize structured logs (such as one JSON object per line) with `INFO`/`WARN`/`ERROR` levels, request or trace IDs, and service names. This enables attribute-based queries in centralized logging tools while keeping `docker logs` handy for quick single-container checks.
 
-## 14. Câu hỏi tự kiểm tra và bài tập
+## 14. Self-Check Questions and Exercises
 
-**Bài tập A – Phân biệt thời gian và số dòng.** Container ghi 600 dòng mỗi phút. Nếu chạy `docker logs --tail 100`, bạn kỳ vọng thấy bao nhiêu phút lịch sử? Vì sao dùng `--since 10m` là phù hợp hơn nếu cần xem đúng 10 phút trước?
+**Exercise A – Time vs. Line Count.** A container writes 600 lines per minute. If you run `docker logs --tail 100`, roughly how many minutes of history do you expect to see? Why is `--since 10m` more appropriate if you need the exact past 10 minutes?
 
-**Bài tập B – Theo dõi một yêu cầu mới.** Bạn chỉ muốn xem log phát sinh sau khi bắt đầu gửi một request thử nghiệm, không muốn dữ liệu cũ. Hãy viết một lệnh bắt đầu với `docker logs --follow` và không hiển thị log lịch sử. Sau khi xong, cách thoát phiên theo dõi mà không dừng container là gì?
+**Exercise B – Following a New Request.** You only want to see logs generated after you send a test request, with no old history. Write a command starting with `docker logs --follow` that hides historical logs. Afterward, how do you exit the stream without stopping the container?
 
-**Bài tập C – Mốc giờ có múi giờ.** Cảnh báo xảy ra từ 16:20 đến 16:35 theo giờ Việt Nam. Hãy viết lệnh `docker logs` chỉ lấy khoảng đó và hiển thị timestamp, dùng ngày xảy ra cảnh báo thực tế.
+**Exercise C – Timezone-Aware Timestamps.** An alert occurred between 16:20 and 16:35 Vietnam time. Write a `docker logs` command that retrieves only that window with timestamps enabled, using the actual incident date.
 
-**Bài tập D – Container dừng.** `docker ps` không còn hiển thị `api`, nhưng `docker ps -a` có `api Exited (1)`. Bạn sẽ đọc các dòng cuối và kiểm tra exit code bằng những lệnh nào? Khi nào `docker logs` không còn truy cập được lịch sử?
+**Exercise D – Exited Container.** `docker ps` no longer lists `api`, but `docker ps -a` shows `api Exited (1)`. Which commands let you read the last lines and check the exit code? When does `docker logs` lose access to the history?
 
-**Bài tập E – Log trống.** Ứng dụng ghi tất cả thông điệp vào `/var/log/app.log` trong container và không ghi stdout/stderr. Vì sao `docker logs api` có thể trống? Hai cách sửa ở cấp ứng dụng/thu thập log là gì?
+**Exercise E – Empty Logs.** An application writes all messages to `/var/log/app.log` inside the container and nothing to stdout/stderr. Why might `docker logs api` be empty? What are two fixes at the application or log-collection level?
 
-### Đáp án định hướng
+### Guided Answers
 
-- **A:** Khoảng 10 giây nếu tốc độ đều 600 dòng/phút; `--tail` chọn số dòng, `--since` chọn thời gian.
-- **B:** `docker logs --follow --tail 0 api`; dùng Ctrl+C để dừng phiên log.
-- **C:** `docker logs --since "YYYY-MM-DDT16:20:00+07:00" --until "YYYY-MM-DDT16:35:00+07:00" --timestamps api`, thay ngày thật.
-- **D:** `docker logs --tail 100 --timestamps api` và `docker inspect --format '{{.State.ExitCode}}' api`; lịch sử có thể mất khi container bị xóa hoặc không được driver/retention giữ.
-- **E:** Docker logs chỉ đọc dữ liệu qua logging driver; nên cấu hình ứng dụng xuất ra stdout/stderr hoặc dùng giải pháp thu thập đúng file/volume và lưu tập trung.
+- **A:** About 10 seconds at a steady 600 lines/minute; `--tail` selects line count while `--since` selects time.
+- **B:** `docker logs --follow --tail 0 api`; press Ctrl+C to exit the log stream.
+- **C:** `docker logs --since "YYYY-MM-DDT16:20:00+07:00" --until "YYYY-MM-DDT16:35:00+07:00" --timestamps api`, substituting the real date.
+- **D:** `docker logs --tail 100 --timestamps api` and `docker inspect --format '{{.State.ExitCode}}' api`; history can be lost if the container is deleted or no longer retained by the driver/retention policy.
+- **E:** `docker logs` only reads data captured via the logging driver; configure the application to write to stdout/stderr or use a log collector targeting that file/volume to ship logs centrally.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **`--tail N`** giới hạn số dòng lịch sử; **`--since`/`--until`** giới hạn khoảng thời gian; **`--timestamps`** làm rõ mốc của từng record; **`--follow`** tiếp tục nhận log mới.
-- **`docker logs --follow --tail 50 --since 10m --timestamps CONTAINER`** là công thức hữu ích để theo dõi một container có sẵn mà không phải đọc toàn bộ log từ đầu.
-- Container đã dừng vẫn có thể đọc log nếu còn tồn tại và driver còn giữ dữ liệu; container đã bị xóa hoặc log đã bị rotation không thể được `docker logs` khôi phục.
-- Nhật ký chỉ là một nguồn bằng chứng. Kết hợp với `docker inspect`, `docker events`, trạng thái health, metrics và log của các dịch vụ phụ thuộc để chẩn đoán chính xác.
+- **`--tail N`** bounds historical line count; **`--since`/`--until`** bound the time window; **`--timestamps`** clarifies each record's timestamp; **`--follow`** streams new logs continuously.
+- **`docker logs --follow --tail 50 --since 10m --timestamps CONTAINER`** is a practical recipe for monitoring an existing container without dumping logs from the very beginning.
+- Stopped containers still have readable logs if they still exist and the driver retains data; deleted containers or rotated-out logs cannot be recovered via `docker logs`.
+- Logs are only one source of evidence. Combine them with `docker inspect`, `docker events`, health status, metrics, and dependency logs for accurate diagnosis.
 
-Khi biết chọn số dòng, thời gian và chế độ theo dõi phù hợp, bạn có thể dùng Docker Engine và Compose để quan sát ứng dụng nhanh, có bối cảnh và ít gây quá tải hơn. Với môi trường dài hạn, các nguyên tắc đó cần đi kèm chuẩn hóa log, giới hạn lưu trữ, bảo mật dữ liệu và hệ thống logging tập trung khi cần.
+When you know how to choose the right line count, time range, and follow mode, you can use Docker Engine and Compose to observe applications quickly, in context, and with minimal overload. For long-term environments, pair these habits with log standardization, storage limits, data security, and centralized logging when required.

@@ -1,56 +1,56 @@
-# Chạy test bằng service chuyên dụng hoặc container dùng một lần
+# Running Tests with a Dedicated Service or One-Off Containers
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **test service** trong `compose.yaml` với **container one-off** được tạo bởi `docker compose run`; hiểu rằng đây là hai khái niệm bổ sung, không phải hai lựa chọn loại trừ nhau.
-- Chọn đúng giữa `docker compose run --rm -T tests`, `docker compose up --exit-code-from tests` và `docker compose exec ...` tùy mục đích phát triển, chạy test CI hoặc chẩn đoán.
-- Nhận biết cách Compose quản lý dependency bằng `depends_on` và `condition: service_healthy`, đồng thời biết healthcheck không chứng minh migration hoặc dữ liệu test đã sẵn sàng.
-- Thiết kế lệnh test trả **exit code khác 0 khi thất bại**, để CI không báo xanh sai khi container chỉ khởi động thành công.
-- Định nghĩa image, `command`, `working_dir`, bind mount, environment, network và secrets phù hợp cho một test runner dùng một lần.
-- Hiểu sự khác nhau giữa `--rm`, `--no-deps`, `-T`, `--service-ports`, `--build`, profiles và cách dọn container, network, volume sau test.
-- Tạo lab tự chứa gồm Redis và Python `unittest`: chạy test kết nối/thao tác dữ liệu bằng một test service, lặp test nhiều lần và chủ động tạo lỗi để quan sát exit code.
-- Đóng gói một quy trình CI có **project riêng cho từng job**, chờ dependency healthy, giữ exit code kiểm thử, thu thập logs và cleanup an toàn.
-- Phân biệt unit test, integration test và end-to-end test khi sử dụng Docker Compose; biết các giới hạn của Compose đối với test isolation và dữ liệu bền vững.
+- Distinguish a **test service** in `compose.yaml` from a **one-off container** created by `docker compose run`; understand that they are complementary concepts, not mutually exclusive choices.
+- Choose correctly among `docker compose run --rm -T tests`, `docker compose up --exit-code-from tests`, and `docker compose exec ...` depending on development, CI testing, or diagnostic goals.
+- Recognize how Compose manages dependencies using `depends_on` and `condition: service_healthy`, while knowing that a healthcheck does not prove migrations or test data are ready.
+- Design test commands that return a **non-zero exit code on failure**, preventing CI from reporting a false green simply because a container started successfully.
+- Define the right image, `command`, `working_dir`, bind mounts, environment, network, and secrets for a one-off test runner.
+- Understand the differences among `--rm`, `--no-deps`, `-T`, `--service-ports`, `--build`, profiles, and cleaning up containers, networks, and volumes after tests.
+- Build a self-contained lab with Redis and Python `unittest`: run connection/data tests via a test service, repeat runs, and intentionally inject failures to observe exit codes.
+- Package a CI workflow with a **dedicated project per job**, waiting for healthy dependencies, preserving test exit codes, collecting logs, and performing safe cleanup.
+- Distinguish unit tests, integration tests, and end-to-end tests when using Docker Compose; understand Compose's limits around test isolation and persistent data.
 
-Bài thuộc chương **Kiểm thử và CI** trong module **DEVOPS_DOCKER_COMPOSE**. Module hướng dẫn dùng Docker Compose để khai báo, vận hành ứng dụng nhiều container với service, network, volume, biến môi trường và healthcheck; tạo stack phát triển hoặc kiểm thử tích hợp có thể tái tạo; kiểm soát phụ thuộc, secrets, dữ liệu bền vững và sự cố lúc chạy. Ở đây, mục tiêu là làm cho một bộ kiểm thử **chạy cùng môi trường được định nghĩa rõ**, có thể thất bại đúng cách và không để lại tài nguyên hoặc dữ liệu không mong muốn trên máy developer/runner.
+This lesson belongs to the **Testing and CI** chapter in the **DEVOPS_DOCKER_COMPOSE** module. The module teaches using Docker Compose to declare and operate multi-container applications with services, networks, volumes, environment variables, and healthchecks; creating reproducible development or integration test stacks; and managing dependencies, secrets, persistent data, and runtime incidents. Here, the goal is to make a test suite **run in an explicitly defined environment**, fail accurately, and leave behind no unwanted resources or data on developer/runner machines.
 
-## 1. Vì sao cần chạy test trong Compose thay vì chỉ chạy trên host?
+## 1. Why Run Tests in Compose Instead of Only on the Host?
 
-Một lệnh test trên máy developer có thể chạy tốt nhưng thất bại khi đưa vào CI vì:
+A test command that passes on a developer's laptop can fail in CI because:
 
-- Python/Node/Java hoặc thư viện client ở host khác phiên bản trong image ứng dụng.
-- PostgreSQL/Redis/message broker trên host dùng cổng, dữ liệu hoặc cấu hình khác.
-- Các biến môi trường, TLS CA, file secret hoặc service hostname không trùng với môi trường container.
-- Test phụ thuộc trạng thái được tạo từ lần chạy trước, không có cleanup.
-- Container cần build image trước khi chạy nhưng CI chỉ có source code.
-- Mã test chạy từ host tìm `localhost:6379`, trong khi môi trường Compose sử dụng `redis:6379` giữa các container.
+- Python/Node/Java or client libraries on the host differ from the versions inside the application image.
+- PostgreSQL/Redis/message brokers on the host use different ports, data, or settings.
+- Environment variables, TLS CAs, secret files, or service hostnames do not match the container environment.
+- Tests depend on leftover state from an earlier run without cleanup.
+- Containers require building an image before running, while CI starts only with source code.
+- Host-run test code tries `localhost:6379`, whereas the Compose environment uses `redis:6379` across containers.
 
-Compose giúp định nghĩa các **dịch vụ phụ thuộc và test runner** trên cùng một network, với image, version, healthcheck, volume và environment có chủ đích. Điều này đặc biệt hữu ích cho **integration tests**: kiểm tra ứng dụng/driver thực sự tương tác được với Redis, PostgreSQL hoặc API nội bộ.
+Compose lets you define **dependent services and the test runner** on the same network with intentional images, versions, healthchecks, volumes, and environments. This is particularly useful for **integration tests**: verifying that application code/drivers truly interact with Redis, PostgreSQL, or internal APIs.
 
-Tuy nhiên, Compose **không tự đảm bảo test độc lập**:
+However, Compose **does not automatically guarantee test independence**:
 
-- Nếu hai test cùng sửa một database, cần fixture, rollback hoặc project/schema riêng.
-- Nếu test image khác runtime image production, vẫn có nguy cơ chênh lệch environment.
-- Nếu seed hoặc migration chưa chạy, DB healthy chưa chắc có schema đúng.
-- Nếu test không trả exit code, CI không thể phân biệt pass/fail chính xác.
+- If two tests mutate the same database, you need fixtures, rollbacks, or separate projects/schemas.
+- If the test image differs from the production runtime image, environment drift remains a risk.
+- If seeds or migrations have not run, a healthy DB may still lack the expected schema.
+- If tests do not propagate exit codes, CI cannot distinguish pass from fail reliably.
 
-### 1.1. Ba lớp test
+### 1.1. Three Testing Layers
 
-| Lớp kiểm thử | Phạm vi | Khi nào Compose hữu ích? |
+| Testing layer | Scope | When is Compose useful? |
 | --- | --- | --- |
-| **Unit test** | Hàm/class đơn lẻ, dependency được mock hoặc fake. | Không nhất thiết cần Compose; có thể chạy trực tiếp trong test image hoặc trên host. |
-| **Integration test** | Driver, database thật, Redis, broker, service API qua network. | Rất phù hợp: nhiều service, healthcheck, test runner và tài nguyên cô lập. |
-| **End-to-end test** | Luồng người dùng xuyên qua giao diện/API và nhiều service. | Compose tạo stack, nhưng cần thêm trình duyệt/client test, dữ liệu và cách chờ readiness đúng. |
+| **Unit test** | Isolated functions/classes; dependencies mocked or faked. | Not strictly needed; can run directly in a test image or on the host. |
+| **Integration test** | Drivers, real databases, Redis, brokers, service APIs over the network. | Very well suited: multi-service topology, healthchecks, test runner, and isolated resources. |
+| **End-to-end test** | User flows across UI/APIs and multiple services. | Compose stands up the stack, though you still need browsers/test clients, data, and proper readiness waits. |
 
-**Không chọn Compose chỉ vì “test phải chạy trong Docker”.** Chọn vì nó làm rõ dependency, cô lập và vòng đời test; với unit test đơn giản, chạy trực tiếp bằng test framework có thể nhanh hơn.
+**Do not choose Compose just because "tests must run in Docker."** Choose it because it clarifies dependencies, isolation, and test lifecycles; for simple unit tests, running directly in the test framework can be faster.
 
-## 2. Test service và container dùng một lần là hai tầng khác nhau
+## 2. Test Services and One-Off Containers Are Two Different Layers
 
-### 2.1. Test service là cấu hình trong Compose
+### 2.1. A Test Service Is a Configuration in Compose
 
-Một test service có thể trông như sau:
+A test service may look like:
 
 ```yaml
 services:
@@ -65,30 +65,30 @@ services:
         condition: service_healthy
 ```
 
-Ở đây `tests` mô tả **cách chạy test**:
+Here `tests` describes **how to run tests**:
 
-- Image/runtime nào?
-- Lệnh nào là chương trình chính?
-- Test source hoặc binary nằm ở đâu?
-- Service nào phải sẵn sàng trước khi test bắt đầu?
-- Test có quyền truy cập dữ liệu, network và secrets nào?
+- Which image/runtime?
+- Which command is the main program?
+- Where do test sources or binaries live?
+- Which services must be ready before tests begin?
+- Which data, networks, and secrets can tests access?
 
-Định nghĩa này **chưa phải là một container đang chạy**. Compose tạo container khi bạn gọi `run`, `up` hoặc lệnh phù hợp khác.
+This definition **is not yet a running container**. Compose creates a container only when you invoke `run`, `up`, or an equivalent command.
 
-### 2.2. `docker compose run` tạo container one-off từ service
+### 2.2. `docker compose run` Creates a One-Off Container from a Service
 
-Ví dụ:
+Example:
 
 ```bash
 docker compose run --rm -T tests
 ```
 
-Compose tạo một **container mới** dựa trên cấu hình service `tests` rồi thực thi command của service đó. `--rm` xóa container one-off khi kết thúc; `-T` không cấp pseudo-TTY, hợp với terminal không tương tác/CI.
+Compose creates a **new container** based on the `tests` service definition and runs that service's command. `--rm` deletes the one-off container on exit; `-T` disables pseudo-TTY allocation, fitting non-interactive terminals/CI.
 
-`run` có thể được gọi nhiều lần:
+`run` can be invoked repeatedly:
 
 ```text
-services.tests là cấu hình
+services.tests is the definition
         |
         +-- docker compose run --rm tests --> tests-run-A --> exit 0 --> remove
         |
@@ -97,62 +97,62 @@ services.tests là cấu hình
         +-- docker compose run --rm tests --> tests-run-C --> exit 0 --> remove
 ```
 
-**Vì vậy hoàn toàn có thể vừa dùng service test chuyên dụng vừa dùng container một lần.** Không cần tạo một container test chạy liên tục chỉ để gọi `exec` mọi lần.
+**Therefore, you can use both a dedicated test service and one-off containers together.** There is no need to keep a continuously running test container just to run `exec` into it every time.
 
-### 2.3. `docker compose up` tạo và quản lý container service
+### 2.3. `docker compose up` Creates and Manages Service Containers
 
-`docker compose up` tạo/start container của các service được chọn, có thể khởi động dependency và attach logs; nếu service test chạy xong, container đó **dừng với exit code tương ứng**.
+`docker compose up` creates/starts containers for selected services, starts dependencies, and attaches logs; when a test service finishes, its container **stops with its corresponding exit code**.
 
-Để CI lấy exit code của test service, dùng:
+To have CI capture the test service's exit code, use:
 
 ```bash
 docker compose up --exit-code-from tests
 ```
 
-Theo Docker Docs, `--exit-code-from tests` trả exit code của service `tests` và **ngầm bật `--abort-on-container-exit`**. Khi test kết thúc, Compose dừng các container trong lượt `up` có liên quan.
+Per Docker Docs, `--exit-code-from tests` returns the exit code of service `tests` and **implicitly enables `--abort-on-container-exit`**. When tests finish, Compose stops the related containers in that `up` session.
 
-**Không thêm `-d`** cho kiểu chạy này: `--abort-on-container-exit` không tương thích với detached mode. Và đừng chỉ chạy:
+**Do not add `-d`** to this pattern: `--abort-on-container-exit` is incompatible with detached mode. And never run:
 
 ```bash
 docker compose up -d tests
 ```
 
-rồi coi exit code của lệnh `up -d` là kết quả test: lệnh có thể thành công **vì container được tạo/start**, trong khi process test bên trong exit 1 vài giây sau.
+and treat `up -d`'s exit code as the test outcome: `up -d` can succeed **because containers were created/started**, even while the test process inside exits 1 a few seconds later.
 
-### 2.4. `docker compose exec` chạy trong container có sẵn
+### 2.4. `docker compose exec` Runs Inside an Existing Container
 
 ```bash
 docker compose exec api pytest -q
 ```
 
-`exec` yêu cầu service `api` đã running. Nó không tạo một test container riêng; lệnh chạy **trong container API hiện có**.
+`exec` requires the `api` service to already be running. It does not create a separate test container; the command executes **inside the existing API container**.
 
-Cách này hữu ích khi debug thủ công, nhưng không phải mặc định tốt nhất cho CI vì:
+This is handy for manual debugging, but is not the best CI default because:
 
-- Image production có thể không chứa `pytest` hoặc công cụ test.
-- Test có thể thay đổi dữ liệu, file hoặc process trong container chạy lâu.
-- Khó bảo đảm trạng thái sạch giữa hai lần thử.
-- Không có vòng đời riêng cho test runner; container API vẫn tồn tại sau test.
+- Production images may omit `pytest` or testing tools.
+- Tests may mutate data, files, or processes inside a long-running container.
+- Clean state between two runs is hard to guarantee.
+- There is no dedicated lifecycle for the test runner; the API container remains after tests.
 
-Nếu cần test công cụ/lệnh ngay trên image app, hãy cân nhắc một **test service dùng cùng image** hoặc `docker compose run --rm api <test-command>` khi image thật sự có các dependency test; không chạy test biến đổi dữ liệu trên service production.
+If you need to test tools/commands on the app image itself, consider a **test service sharing the same image** or `docker compose run --rm api <test-command>` when the image genuinely contains test dependencies; never run data-mutating tests on a production service.
 
-### 2.5. Bảng lựa chọn nhanh
+### 2.5. Quick Selection Table
 
-| Cách chạy | Container được dùng | Exit code test | Khi nào nên dùng |
+| Invocation | Container used | Test exit code | When to use |
 | --- | --- | --- | --- |
-| `docker compose run --rm -T tests` | One-off mới dựa trên service `tests`. | Trả exit status của process trong one-off container. | CI và local test độc lập; chạy nhiều lần. |
-| `docker compose up --exit-code-from tests` | Service containers do `up` tạo/khởi động. | Trả exit code service `tests` đã chọn. | Chạy stack test toàn bộ theo vòng đời Compose và dừng khi test xong. |
-| `docker compose exec -T api pytest -q` | Container `api` đã chạy. | Trả trạng thái lệnh `exec` nếu được thực thi thành công. | Debug trên container hiện hữu, tránh dùng làm mặc định cho CI độc lập. |
-| `docker compose run --rm -T api pytest -q` | One-off dùng cấu hình của `api`. | Trả trạng thái lệnh pytest khi container thực sự chạy. | Dùng image app đã có test dependencies; lệnh sau service sẽ override `command`. |
-| `docker compose up -d tests` | Container service ở background. | Exit code của thao tác orchestration, **không chắc** exit code test. | Không dùng một mình để báo kết quả CI. |
+| `docker compose run --rm -T tests` | Fresh one-off based on service `tests`. | Returns the process exit status inside the one-off container. | CI and independent local tests; repeated runs. |
+| `docker compose up --exit-code-from tests` | Service containers created/started by `up`. | Returns the exit code of the chosen `tests` service. | Running a full test stack over a Compose lifecycle and stopping once tests end. |
+| `docker compose exec -T api pytest -q` | Already-running `api` container. | Returns the `exec` command status if executed. | Debugging inside a live container; avoid as default for isolated CI. |
+| `docker compose run --rm -T api pytest -q` | One-off using `api`'s configuration. | Returns pytest's exit status when the container runs. | Using an app image that already has test dependencies; command after service overrides `command`. |
+| `docker compose up -d tests` | Service container in background. | Orchestration exit code, **not reliably** the test exit code. | Never use alone to report CI results. |
 
-Tham khảo [Docker Docs — docker compose run](https://docs.docker.com/reference/cli/docker/compose/run/), [docker compose up](https://docs.docker.com/reference/cli/docker/compose/up/) và [FAQ về up/run/start](https://docs.docker.com/compose/support-and-feedback/faq/).
+See [Docker Docs — docker compose run](https://docs.docker.com/reference/cli/docker/compose/run/), [docker compose up](https://docs.docker.com/reference/cli/docker/compose/up/), and [FAQ on up/run/start](https://docs.docker.com/compose/support-and-feedback/faq/).
 
-## 3. Vòng đời một container test one-off
+## 3. Lifecycle of a One-Off Test Container
 
-### 3.1. Chạy service và override command
+### 3.1. Running a Service and Overriding Its Command
 
-Giả sử service có:
+Suppose a service defines:
 
 ```yaml
 services:
@@ -161,62 +161,62 @@ services:
     command: ["python", "-m", "unittest", "discover", "-s", "/tests"]
 ```
 
-Lệnh:
+The command:
 
 ```bash
 docker compose run --rm tests
 ```
 
-dùng `command` đã định nghĩa. Còn:
+uses the defined `command`. Whereas:
 
 ```bash
 docker compose run --rm tests python -m unittest -v test_example
 ```
 
-sẽ **thay command** bằng câu lệnh phía sau tên service. Chú ý command override **không tự thay ENTRYPOINT** của image; nếu image có entrypoint đặc biệt, cần hiểu entrypoint đó trước khi override.
+**replaces `command`** with the arguments after the service name. Note that overriding `command` **does not automatically replace the image's `ENTRYPOINT`**; if an image defines a custom entrypoint, understand it before overriding.
 
-### 3.2. `--rm` làm gì và không làm gì?
+### 3.2. What `--rm` Does and Does Not Do
 
-- Xóa **container one-off** sau khi process kết thúc.
-- Không xóa các dependency containers đã được start để phục vụ test.
-- Không tự xóa các **named volumes**, file bind mount trên host hoặc dữ liệu đã được ghi vào dependency.
-- Không thay thế lệnh `docker compose down` ở cuối job.
-- Không giữ lại container filesystem để bạn vào debug sau khi test fail.
+- Removes the **one-off container** after the process exits.
+- Does not remove dependency containers started for the tests.
+- Does not automatically delete **named volumes**, host bind-mounted files, or data written into dependencies.
+- Does not replace `docker compose down` at the end of a job.
+- Does not preserve the container filesystem for post-failure inspection.
 
-Vì vậy nếu bài test cần xuất JUnit XML, screenshots, coverage hoặc logs thành file, **không ghi artifact chỉ vào writable layer của container rồi dùng `--rm`**. Hãy mount thư mục artifact an toàn, dùng kết quả stdout hoặc upload file theo pipeline trước khi xóa.
+Therefore, if tests emit JUnit XML, screenshots, coverage, or log files, **never write artifacts solely into the container's writable layer while using `--rm`**. Bind-mount a safe artifact directory, rely on stdout, or upload files via the pipeline before removal.
 
-### 3.3. `-T`, `--no-deps`, `--build` và `--service-ports`
+### 3.3. `-T`, `--no-deps`, `--build`, and `--service-ports`
 
-| Flag | Ý nghĩa | Sử dụng đúng |
+| Flag | Meaning | Proper use |
 | --- | --- | --- |
-| `--rm` | Gỡ one-off container khi kết thúc. | CI và test lặp. |
-| `-T` / `--no-tty` | Không cấp pseudo-TTY. | CI, log text, không cần tương tác. |
-| `--no-deps` | Không tự start các service phụ thuộc. | Khi đã tự start và chờ dependency trước đó, hoặc test thuần unit. |
-| `--build` | Build image trước khi chạy nếu test service dùng `build`. | Khi mã nguồn/test image cần build mới. |
-| `--service-ports` | Publish các port đã định nghĩa ở service khi dùng `run`. | Hiếm khi cần cho test runner; có thể gây xung đột. |
-| `-p` / `--publish` của `run` | Publish port tường minh cho one-off container. | Chỉ khi test container thực sự mở listener và cần host truy cập. |
-| `-e KEY=value` | Ghi đè biến môi trường của one-off run. | Thử cấu hình phi nhạy cảm; tránh truyền secret thật trong shell history. |
-| `--entrypoint` | Override image entrypoint cho run. | Debug nâng cao, cẩn trọng các script setup bị bỏ qua. |
+| `--rm` | Removes the one-off container on exit. | CI and repeated local runs. |
+| `-T` / `--no-tty` | Disables pseudo-TTY allocation. | CI, plain text logs, non-interactive runs. |
+| `--no-deps` | Does not automatically start dependent services. | When dependencies are already started/awaited, or for pure unit tests. |
+| `--build` | Builds the image before running if the service uses `build`. | When source/test images need a fresh build. |
+| `--service-ports` | Publishes the service's defined ports during `run`. | Rarely needed for test runners; can cause collisions. |
+| `-p` / `--publish` on `run` | Explicitly publishes a port for the one-off container. | Only when the test container opens a listener needed by the host. |
+| `-e KEY=value` | Overrides an environment variable for the one-off run. | Non-sensitive config overrides; avoid passing real secrets in shell history. |
+| `--entrypoint` | Overrides the image entrypoint for the run. | Advanced debugging; watch out for skipped setup scripts. |
 
-**Chú ý có hai `-p` khác nhau:**
+**Notice there are two distinct `-p` flags:**
 
 ```bash
 docker compose -p ci_job_42 run --rm -T tests
 ```
 
-`-p` đặt **trước `run`** là project name của Compose.
+`-p` placed **before `run`** sets the Compose project name.
 
 ```bash
 docker compose run --rm -p 127.0.0.1:18080:8080 tests
 ```
 
-`-p` đặt **sau `run`** là **publish port** của one-off container. Nếu muốn tránh nhầm lẫn, dùng dạng dài `--project-name` ở cấp Compose và `--publish` ở cấp `run`.
+`-p` placed **after `run`** **publishes a port** on the one-off container. To avoid confusion, use `--project-name` at the Compose level and `--publish` at the `run` level.
 
-### 3.4. Vì sao `run` không publish service ports theo mặc định?
+### 3.4. Why Does `run` Not Publish Service Ports by Default?
 
-Theo Docker Docs, `docker compose run` **không tự tạo host port bindings** từ `services.<name>.ports`. Điều này tránh lỗi xung đột khi service bình thường đang giữ port đó.
+Per Docker Docs, `docker compose run` **does not create host port bindings** from `services.<name>.ports`. This avoids conflicts when the regular service is already holding that port.
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -226,13 +226,13 @@ services:
       - "127.0.0.1:8080:8080"
 ```
 
-`docker compose run --rm api <command>` không tự mở thêm `8080` ra host, kể cả `api` có cấu hình publish port. Nếu thật sự cần port, thêm `--service-ports` hoặc `--publish` có host IP phù hợp.
+`docker compose run --rm api <command>` will not bind an extra `8080` on the host, even though `api` configures a published port. If a port is truly needed, add `--service-ports` or `--publish` with an appropriate host IP.
 
-**Đừng dùng `--service-ports` cho runner chỉ gọi PostgreSQL/Redis qua tên service:** test runner không cần publish cổng vào host để **đi ra** network nội bộ.
+**Never pass `--service-ports` for a runner that only calls PostgreSQL/Redis by service name:** a test runner needs no host ports to make **outbound** calls on the internal network.
 
-### 3.5. One-off cũng phải tôn trọng dependency
+### 3.5. One-Off Runs Also Respect Dependencies
 
-Theo tài liệu Docker, `run` có thể start các dependency được khai báo cho service test, trừ khi dùng `--no-deps`. Nếu service test có:
+Per Docker documentation, `run` can start dependencies declared by the test service unless `--no-deps` is passed. If the test service specifies:
 
 ```yaml
 depends_on:
@@ -240,18 +240,18 @@ depends_on:
     condition: service_healthy
 ```
 
-Compose chờ Redis healthy trước khi start test theo điều kiện này ở phiên bản Compose hỗ trợ. Nhưng:
+Compose waits for Redis to report healthy before starting tests in Compose versions supporting that condition. Still:
 
-- Redis healthy **không** khẳng định app đã migration hoặc seed đúng.
-- Redis có thể down **sau khi** test bắt đầu; test/driver vẫn cần timeout và xử lý lỗi có kiểm soát.
-- Nếu test cần schema hoặc dữ liệu, phải có bước migration/seed explicit và điều kiện sẵn sàng phù hợp.
-- Nếu muốn điều khiển startup từng bước trong CI, chạy `up -d --wait redis` rồi `run --rm -T --no-deps tests`.
+- A healthy Redis **does not** prove the app ran migrations or seeded data properly.
+- Redis can go down **after** tests begin; tests/drivers still need timeouts and controlled error handling.
+- If tests require schemas or seed data, enforce explicit migration/seed steps and corresponding readiness checks.
+- To control startup step by step in CI, run `up -d --wait redis` followed by `run --rm -T --no-deps tests`.
 
-## 4. Tổ chức test service gọn, rõ và ít quyền
+## 4. Organizing a Lean, Clear, Least-Privilege Test Service
 
-Một test service nên có runtime và tool đủ để chạy bài test, nhưng không nhất thiết phải là image production và **không** cần quyền quản trị Docker daemon.
+A test service should carry the runtime and tools needed to execute tests, without needing to be the production image and **without** Docker daemon privileges.
 
-Ví dụ cấu trúc:
+Example layout:
 
 ```yaml
 services:
@@ -276,39 +276,39 @@ services:
     restart: "no"
 ```
 
-### 4.1. Vì sao `profiles: ["test"]` hữu ích?
+### 4.1. Why Is `profiles: ["test"]` Useful?
 
-`profiles` điều khiển những **service** được khởi động mặc định. Trong cấu hình trên:
+`profiles` controls which **services** start by default. In the configuration above:
 
-- `docker compose up -d` bình thường có thể chỉ start các service **không gắn profile**.
-- `docker compose run --rm tests` **target trực tiếp** service `tests`, nên không cần bật profile riêng.
-- `docker compose --profile test up --exit-code-from tests` bật `tests` trong tập service được chạy bằng `up`.
-- Profile chỉ quyết định việc đưa service vào thao tác Compose, **không phải quyền truy cập hoặc isolation boundary**.
+- A normal `docker compose up -d` starts only services **without a profile**.
+- `docker compose run --rm tests` **targets `tests` directly**, so no separate profile flag is required.
+- `docker compose --profile test up --exit-code-from tests` includes `tests` in the services managed by `up`.
+- Profiles only control service inclusion in Compose commands; they are **not an access-control or isolation boundary**.
 
-Đừng gắn `profiles: [test]` vào database dùng chung chỉ vì muốn test runner không chạy mặc định; nếu runner phụ thuộc database, database thường nên không có profile để dependency resolution dễ hiểu.
+Do not attach `profiles: [test]` to a shared database just because you want the test runner omitted by default; if the runner depends on the database, keeping the database unprofiled makes dependency resolution clearer.
 
-### 4.2. Tránh restart policy khiến test lặp vô hạn
+### 4.2. Avoiding Restart Policies That Loop Tests Infinitely
 
-Một bộ test ngắn phải:
+A short test suite must:
 
-- Exit `0` nếu pass.
-- Exit khác `0` nếu có failed test, exception hoặc lỗi môi trường.
-- Không dùng `restart: always` làm test chạy lại sau khi đã pass.
-- Không chèn `sleep infinity` chỉ để container trông như đang running.
-- Không dùng `|| true` để che lỗi test trong command.
+- Exit `0` on pass.
+- Exit non-zero on test failures, exceptions, or environment errors.
+- Avoid `restart: always`, which restarts tests even after passing.
+- Avoid `sleep infinity` just to make a container look "running."
+- Avoid `|| true` in the command, which hides failures.
 
-Ví dụ **không nên dùng**:
+Example **never to use**:
 
 ```yaml
 command: ["/bin/sh", "-c", "python -m unittest || true"]
 restart: always
 ```
 
-Vòng này có thể báo success sai hoặc chạy lặp không kiểm soát. Test runner nên để framework quyết định exit status.
+This loop can falsely report success or spin uncontrollably. Let the test runner framework determine the exit status.
 
-### 4.3. Build test image riêng khi cần dependencies
+### 4.3. Building a Custom Test Image When Dependencies Are Needed
 
-Đối với ứng dụng thực tế, có thể xây image test với package/test frameworks:
+For real applications, build a test image with required packages and test frameworks:
 
 ```yaml
 services:
@@ -320,41 +320,41 @@ services:
     profiles: ["test"]
 ```
 
-Đây là **mẫu thiết kế**, chỉ chạy khi `Dockerfile.test` tồn tại và đã cài `pytest`. Lưu ý:
+This is a **design pattern**, runnable only when `Dockerfile.test` exists with `pytest` installed. Note:
 
-- Không đưa password vào `ARG`, `ENV` hoặc `COPY . .`.
-- Dùng `.dockerignore` loại bỏ thư mục `secrets/`, file `.env` nhạy cảm và artifacts không cần.
-- Với dependency cần token **khi build**, dùng BuildKit build secrets thay vì hardcode.
-- Có thể dùng `docker compose build tests` rồi `docker compose run --rm -T tests`, hoặc `run --build` nếu phiên bản CLI hỗ trợ như tài liệu.
-- Ghi nhận image version/tag, dependency lockfile và nguồn code để CI có thể tái tạo.
+- Never bake passwords into `ARG`, `ENV`, or `COPY . .`.
+- Use `.dockerignore` to exclude `secrets/`, sensitive `.env` files, and unnecessary artifacts.
+- For dependencies needing a token **during build**, use BuildKit build secrets rather than hardcoding.
+- Run `docker compose build tests` then `docker compose run --rm -T tests`, or `run --build` where supported by your CLI version.
+- Record image versions/tags, dependency lockfiles, and source commits so CI remains reproducible.
 
-### 4.4. Không cấp quá nhiều secret hoặc quyền cho tests
+### 4.4. Do Not Over-Privilege Tests with Excess Secrets or Capabilities
 
-Một test runner chỉ cần Redis `PING` không cần:
+A test runner that only pings Redis does not need:
 
 - `privileged: true`.
-- Bind mount `/var/run/docker.sock`.
+- Bind-mounting `/var/run/docker.sock`.
 - Host network mode.
-- Token registry, SSH key, cloud credential hoặc password production.
-- Publish Redis/debug port ra mọi interface.
+- Registry tokens, SSH keys, cloud credentials, or production passwords.
+- Publishing Redis/debug ports on all interfaces.
 
-Nếu integration tests bắt buộc truy cập PostgreSQL, chỉ cấp secret và role test có quyền tối thiểu trên database riêng. Đừng sao chép nguyên `environment` từ service production chứa credential vào service test.
+If integration tests genuinely need PostgreSQL access, supply only a test secret and a least-privilege test role on an isolated database. Never copy the entire production service `environment` containing credentials into the test service.
 
-## 5. Bài thực hành: Redis và Python `unittest` chạy trong service test
+## 5. Hands-On Lab: Redis and Python `unittest` Running in a Test Service
 
-Lab này chỉ dùng thư viện chuẩn Python và Redis, **không cần cài pip package**, không cần database password hoặc mở host port. Test kết nối Redis qua network Compose và kiểm tra `PING` + `SET/GET/DEL` với key thử nghiệm riêng.
+This lab uses only the Python standard library and Redis—**no pip packages**, no database password, and no host ports required. The test connects to Redis over the Compose network and runs `PING` + `SET/GET/DEL` against a unique test key.
 
-### 5.1. Điều kiện và cấu trúc
+### 5.1. Prerequisites and Structure
 
-Yêu cầu:
+Requirements:
 
-- Docker Engine/Desktop chạy Linux containers, Compose plugin hoạt động.
-- Có thể pull `redis:7-alpine` và `python:3.13-alpine`.
-- Chạy trên Docker context dành cho phát triển/CI, không phải Redis shared production.
-- Tạo thư mục `tests` và tệp test trước khi `up` vì mount dùng `create_host_path: false`.
-- Dùng dữ liệu giả, không có secrets hoặc PII.
+- Docker Engine/Desktop running Linux containers with an active Compose plugin.
+- Ability to pull `redis:7-alpine` and `python:3.13-alpine`.
+- Run on a Docker context intended for dev/CI, not a shared production Redis.
+- Create the `tests` directory and test file before `up` because the mount uses `create_host_path: false`.
+- Use dummy data only—no secrets or PII.
 
-Cấu trúc:
+Structure:
 
 ```text
 compose-testing-lab/
@@ -363,9 +363,9 @@ compose-testing-lab/
     └── test_redis.py
 ```
 
-**Không dùng port Redis trên host.** Service `tests` gọi `redis:6379` trên network mặc định của project; `localhost:6379` trong container `tests` chỉ tới chính test container chứ không tới Redis.
+**Do not expose Redis on a host port.** The `tests` service reaches `redis:6379` on the project's default network; `localhost:6379` inside `tests` refers to the test container itself, not Redis.
 
-### 5.2. Tệp `compose.yaml`
+### 5.2. `compose.yaml`
 
 ```yaml
 name: compose-testing-lab
@@ -411,21 +411,21 @@ services:
     restart: "no"
 ```
 
-Phân tích các lựa chọn:
+Analyzing these choices:
 
-1. `redis:7-alpine` là dependency thật. `redis-cli ping` cung cấp tín hiệu healthy để tránh test start quá sớm.
-2. `--save "" --appendonly no` tắt cơ chế snapshot/AOF trong **lab Redis disposable**. Không mang cấu hình này sang Redis cần giữ dữ liệu.
-3. `tests` có command `python -m unittest discover`. Runner kết thúc sau khi test pass/fail; không phải daemon.
-4. `./tests` được bind read-only vào `/tests`, tránh chép bài test vào image chỉ để demo. Vì là host bind, đường dẫn phụ thuộc máy chạy Compose/daemon.
-5. `REDIS_HOST=redis` dùng DNS service name; không cần IP container hoặc `ports`.
-6. `depends_on.redis.condition: service_healthy` chờ Redis healthy khi start tests.
-7. `profiles: ["test"]` ngăn service tests tự chạy trong thao tác `up` thông thường; `run tests` vẫn target được.
-8. `restart: "no"` giữ one-shot semantics rõ ràng.
-9. Không có top-level named volume; dữ liệu Redis test là disposable. Một số image có anonymous volume mặc định: `--rm` hoặc `down` không đồng nghĩa mọi volume đã được dọn, cần xem chính sách cleanup trên daemon riêng.
+1. `redis:7-alpine` is a real dependency. `redis-cli ping` provides a healthy signal to prevent tests from starting too early.
+2. `--save "" --appendonly no` disables snapshots/AOF in this **disposable Redis lab**. Never carry this setting into Redis instances that must persist data.
+3. `tests` runs `python -m unittest discover`. The runner exits after passing/failing; it is not a daemon.
+4. `./tests` is bind-mounted read-only at `/tests`, avoiding baking tests into an image just for a demo. Because it is a host bind, the path depends on the machine running Compose/daemon.
+5. `REDIS_HOST=redis` uses service DNS; no container IPs or `ports` are needed.
+6. `depends_on.redis.condition: service_healthy` waits for Redis to be healthy when starting tests.
+7. `profiles: ["test"]` prevents `tests` from running during a plain `up`; `run tests` can still target it.
+8. `restart: "no"` keeps one-shot semantics unambiguous.
+9. No top-level named volume is declared; Redis test data is disposable. Some images declare default anonymous volumes: `--rm` or `down` does not guarantee all volumes are cleaned, so check cleanup policy on your daemon.
 
-### 5.3. File `tests/test_redis.py`
+### 5.3. `tests/test_redis.py`
 
-Mã Python dưới đây dùng giao thức Redis RESP ở mức tối thiểu để không cần cài thư viện ngoài:
+The Python code below implements a minimal Redis RESP client to avoid external libraries:
 
 ```python
 import os
@@ -439,7 +439,7 @@ TIMEOUT_SECONDS = 3.0
 
 
 def redis_command(*args):
-    """Gửi 1 lệnh Redis đơn giản, mở socket mới cho mỗi lần gọi."""
+    """Send one simple Redis command, opening a fresh socket per call."""
     chunks = [f"*{len(args)}\r\n".encode("ascii")]
     for arg in args:
         data = str(arg).encode("utf-8")
@@ -496,19 +496,19 @@ if __name__ == "__main__":
     unittest.main()
 ```
 
-**Giới hạn mẫu code:** đây chỉ là Redis RESP client tối giản phục vụ bài lab; không xử lý đầy đủ protocol, authentication, TLS, cluster redirects hoặc connection pooling. Với dự án thật, dùng thư viện Redis chính thức/phù hợp, cấu hình timeout và test behavior theo API của driver.
+**Code sample limitation:** this is a minimal Redis RESP client solely for the lab; it does not handle the full protocol, authentication, TLS, cluster redirects, or connection pooling. In real projects, use an official/suitable Redis client, configure timeouts, and test behavior against the driver's API.
 
-Các lựa chọn giúp test tái tạo được:
+Choices making the test reproducible:
 
-- `test_ping` kiểm chứng Redis sẵn sàng nhận lệnh thật, vượt qua bước Compose healthcheck ban đầu.
-- `test_round_trip` ghi một key có UUID riêng, đọc lại giá trị, rồi **xóa key trong `finally`** để giảm tồn dư giữa các lần chạy.
-- `unittest` in kết quả `Ran 2 tests` và exit code `0` nếu tất cả pass, khác `0` nếu có error/failure.
-- Không có dữ liệu nhạy cảm, không publish Redis ra host, không cần mở interactive shell.
-- Lệnh helper có timeout connect/read: lỗi mạng khiến test **fail hữu hạn**, không treo mãi.
+- `test_ping` confirms Redis accepts real commands beyond the initial Compose healthcheck.
+- `test_round_trip` writes a UUID-unique key, reads it back, and **deletes the key in `finally`** to minimize residue across runs.
+- `unittest` prints `Ran 2 tests` and exits `0` when all pass, or non-zero on error/failure.
+- No sensitive data, no Redis host port, no interactive shell needed.
+- The helper enforces connect/read timeouts: network errors cause **bounded failure**, not an infinite hang.
 
-### 5.4. Bước 1 — Kiểm tra cấu hình, context và image
+### 5.4. Step 1 — Validate Config, Context, and Images
 
-Từ thư mục `compose-testing-lab`:
+From `compose-testing-lab`:
 
 ```bash
 docker compose version
@@ -517,19 +517,19 @@ docker compose config --quiet
 docker compose config --services
 ```
 
-Kỳ vọng Compose nhận đúng hai service `redis` và `tests` trong định nghĩa. Cách hiển thị service có profile khi dùng `config --services` phụ thuộc cấu hình/profile/phiên bản; điều quan trọng là tệp test service được resolve đúng và không tự chạy khi profile `test` chưa được chọn.
+Expect Compose to recognize `redis` and `tests` in the definitions. Whether profiled services appear in `config --services` depends on config/profile/version; what matters is that the test service resolves properly and does not auto-run when profile `test` is inactive.
 
-**Không kết luận** từ `config --quiet` rằng Docker daemon đã có image hoặc script test chạy đúng; đó chỉ là bước validation tĩnh.
+**Do not conclude** from `config --quiet` that the Docker daemon already has the images or that the test script passes; that is only static validation.
 
-### 5.5. Bước 2 — Chạy tests dưới dạng one-off
+### 5.5. Step 2 — Run Tests as a One-Off
 
 ```bash
 docker compose run --rm -T tests
 ```
 
-Vì `tests` được target trực tiếp, Compose có thể khởi động dependency `redis` và chờ `service_healthy` theo cấu hình trước khi thực thi test.
+Because `tests` is targeted directly, Compose can start the `redis` dependency and wait for `service_healthy` per configuration before executing tests.
 
-Kỳ vọng log gần giống:
+Expected log similar to:
 
 ```text
 test_ping (test_redis.RedisIntegrationTests.test_ping) ... ok
@@ -541,16 +541,16 @@ Ran 2 tests in 0.0xxs
 OK
 ```
 
-Thời gian, tên module/cách sắp xếp output có thể khác theo Python version; điều kiện quan trọng là **2 tests pass và lệnh trả exit code 0**.
+Timing, module names, and formatting vary slightly by Python version; the key requirement is **2 tests pass and the command exits 0**.
 
-Kiểm tra mã thoát trên Bash:
+Check the exit code in Bash:
 
 ```bash
 docker compose run --rm -T tests
 echo "test exit code: $?"
 ```
 
-Chú ý `$?` là exit code **của lệnh ngay trước đó**. Nếu bạn gọi `docker compose ps` giữa lệnh test và `echo`, giá trị sẽ không còn phản ánh test.
+Note `$?` is the exit code **of the immediately preceding command**. Calling `docker compose ps` between the test command and `echo` overwrites `$?`.
 
 PowerShell:
 
@@ -559,19 +559,19 @@ docker compose run --rm -T tests
 Write-Host "test exit code: $LASTEXITCODE"
 ```
 
-### 5.6. Bước 3 — Chạy lại test một lần nữa
+### 5.6. Step 3 — Run the Tests Again
 
 ```bash
 docker compose run --rm -T tests
 ```
 
-Kỳ vọng vẫn `OK`. Lần chạy mới là **container test one-off mới**; việc dùng UUID khác và dọn key trong `finally` giúp test không phụ thuộc dữ liệu do lượt trước để lại.
+Expect `OK` again. The new run is a **fresh one-off test container**; using a distinct UUID and cleaning the key in `finally` keeps the test independent of prior runs' data.
 
-Vì `--rm` xóa container test sau khi kết thúc, lệnh `docker compose ps -a` không nhất thiết hiển thị các one-off đã bị gỡ. Nhưng `redis` vẫn có thể còn chạy để phục vụ test tiếp theo. Vì vậy phải dùng `down` khi hoàn tất.
+Because `--rm` removes the test container afterward, `docker compose ps -a` may not show removed one-offs. However, `redis` may remain running for subsequent tests, so run `down` when finished.
 
-### 5.7. Bước 4 — Cố tình làm test thất bại để kiểm tra CI
+### 5.7. Step 4 — Intentionally Break Tests to Verify CI Behavior
 
-Chạy một lượt với hostname sai **chỉ trong test container**:
+Run once with an invalid hostname **for the test container only**:
 
 ```bash
 docker compose run --rm -T \
@@ -579,113 +579,113 @@ docker compose run --rm -T \
   tests
 ```
 
-Kỳ vọng:
+Expected:
 
-- `socket.create_connection` không thể resolve hostname hoặc kết nối, test được đánh dấu error.
-- `unittest` báo `FAILED (errors=...)` và trả exit code **khác 0**.
-- `run` truyền exit code của process đó ra shell.
-- Các lượt chạy bình thường sau đó không bị thay đổi vì `-e` chỉ override **one-off run**, không ghi đè source YAML.
+- `socket.create_connection` fails to resolve or connect, marking the tests as errors.
+- `unittest` reports `FAILED (errors=...)` and exits **non-zero**.
+- `run` propagates that process exit code to the shell.
+- Subsequent normal runs are unaffected because `-e` overrides only that **one-off run**, not the YAML source.
 
-PowerShell dùng một dòng:
+PowerShell single-line equivalent:
 
 ```powershell
 docker compose run --rm -T -e REDIS_HOST=does-not-exist.invalid tests
 Write-Host "test exit code: $LASTEXITCODE"
 ```
 
-**Không “sửa” pipeline bằng `|| true`** hoặc `continue-on-error: true` một cách mặc định: như thế CI có thể báo thành công dù tests thật sự fail.
+**Never "fix" pipelines with `|| true`** or `continue-on-error: true` by default: doing so lets CI pass even when tests fail.
 
-### 5.8. Bước 5 — Dọn project lab
+### 5.8. Step 5 — Clean Up the Lab Project
 
 ```bash
 docker compose down --remove-orphans
 ```
 
-`--rm` đã xóa các one-off tests, nhưng **không** thay cho cleanup dependency. `down` dừng/gỡ Redis service và network của project theo semantics Compose. Vì lab có dữ liệu disposable, nếu muốn xóa cả anonymous volumes được Compose quản lý trong **đúng project lab**, có thể cân nhắc `down -v` sau khi xác minh context/project; **không áp dụng `-v` tùy tiện cho database thật**.
+`--rm` removed the one-off test containers, but does **not** replace dependency cleanup. `down` stops and removes the Redis service and project network per Compose semantics. Since the lab holds disposable data, if you also want to remove Compose-managed anonymous volumes in **this exact lab project**, consider `down -v` after verifying context/project; **never apply `-v` casually to real databases**.
 
-## 6. Cách thứ hai: test service chạy bằng `up --exit-code-from`
+## 6. Second Approach: Running the Test Service via `up --exit-code-from`
 
-Với cùng `compose.yaml` trong lab, có thể chạy cả Redis và service `tests` theo vòng đời của `up`:
+With the same `compose.yaml` in the lab, you can run both Redis and `tests` under `up`'s lifecycle:
 
 ```bash
 docker compose --profile test up --exit-code-from tests
 ```
 
-Điều xảy ra:
+What happens:
 
-1. `--profile test` đưa service `tests` vào tập service cần khởi động.
-2. Compose tạo/start Redis, chờ Redis healthy theo `depends_on` rồi chạy `tests`.
-3. Python `unittest` kết thúc với exit code 0 nếu pass hoặc khác 0 nếu có failure/error.
-4. `--exit-code-from tests` yêu cầu Compose **trả mã thoát của service tests**, đồng thời ngầm bật `--abort-on-container-exit`.
-5. Khi test dừng, Compose dừng các service trong lượt `up`, rồi lệnh thoát.
+1. `--profile test` includes `tests` in the services to start.
+2. Compose creates/starts Redis, waits for Redis healthy per `depends_on`, then runs `tests`.
+3. Python `unittest` exits 0 on pass or non-zero on failure/error.
+4. `--exit-code-from tests` tells Compose to **return `tests`'s exit code**, implicitly enabling `--abort-on-container-exit`.
+5. Once `tests` stops, Compose stops the other services in the `up` session and exits.
 
-**Không sử dụng `-d` cùng `--exit-code-from`**: abort-on-container-exit không tương thích detached mode. Sau lượt chạy, các container service stopped và network có thể vẫn tồn tại. Dọn bằng:
+**Never combine `-d` with `--exit-code-from`**: abort-on-container-exit is incompatible with detached mode. Afterward, stopped service containers and networks may remain. Clean up with:
 
 ```bash
 docker compose --profile test down --remove-orphans
 ```
 
-### 6.1. So sánh hai lựa chọn theo vòng đời
+### 6.1. Comparing Both Lifecycle Choices
 
 ```text
 A. docker compose run --rm -T tests
-   ├── Dựa trên định nghĩa services.tests
-   ├── Tạo container one-off mới, gọi unittest
-   ├── Có thể tự start Redis dependency
-   ├── CLI nhận exit code của test process
-   ├── Gỡ one-off container khi hoàn tất
-   └── Redis/network còn, cần down để dọn
+   ├── Based on services.tests definition
+   ├── Creates new one-off container, runs unittest
+   ├── Can auto-start Redis dependency
+   ├── CLI receives test process exit code
+   ├── Removes one-off container when done
+   └── Redis/network remain; run down to clean up
 
 B. docker compose --profile test up --exit-code-from tests
-   ├── Khởi động các service trong profile và dependency
-   ├── Chạy tests như một service container
-   ├── CLI nhận exit code của service tests
-   ├── Khi tests exit, Compose dừng các container còn lại
-   └── Cần down để gỡ containers/network
+   ├── Starts services in profile and dependencies
+   ├── Runs tests as a service container
+   ├── CLI receives tests service exit code
+   ├── When tests exit, Compose stops remaining containers
+   └── Run down to remove containers/network
 ```
 
-| Tình huống | Chọn gì? | Tại sao? |
+| Scenario | What to pick? | Why? |
 | --- | --- | --- |
-| Developer chạy integration tests nhiều lần với Redis đang chạy | `run --rm -T tests` | One-off mới cho mỗi lượt; Redis có thể được giữ chạy giữa các lượt. |
-| CI chạy một lần, muốn stack dừng khi tests kết thúc | `up --exit-code-from tests` | Vòng đời service và exit code test cùng nằm trong một lệnh. |
-| CI cần bước migration/seed trước tests | `up -d --wait db` rồi `run --no-deps tests` | Điều phối từng bước và kiểm tra lỗi riêng. |
-| Cần chẩn đoán container app đang chạy | `exec -T api ...` | Hữu ích để debug, nhưng không cô lập như one-off. |
+| Developer runs integration tests repeatedly against a running Redis | `run --rm -T tests` | Fresh one-off per run; Redis stays warm between runs. |
+| Single CI run wanting the stack stopped when tests exit | `up --exit-code-from tests` | Service lifecycle and test exit code live in one command. |
+| CI needs migration/seed steps before tests | `up -d --wait db` then `run --no-deps tests` | Step-by-step orchestration and per-step error checks. |
+| Need to inspect/debug a live app container | `exec -T api ...` | Handy for debugging, though not isolated like a one-off. |
 
-### 6.2. Chống false-green
+### 6.2. Preventing False-Green Results
 
-**Không làm:**
+**Do not do:**
 
 ```bash
 docker compose --profile test up -d
 echo "Tests passed"
 ```
 
-`up -d` trả kết quả tạo/start container, không nhất thiết kết quả `unittest`. Đây là một lỗi rất dễ làm CI **báo xanh dù test thực tế fail**.
+`up -d` returns the container creation/start status, not `unittest`'s outcome. This is a classic mistake that causes CI to **report green even when tests fail**.
 
-Cũng không nên dùng `--abort-on-container-exit` một mình rồi suy luận exit code test được chọn đúng theo nhu cầu: `--exit-code-from tests` làm rõ **service chịu trách nhiệm quyết định pass/fail**.
+Likewise, do not pass `--abort-on-container-exit` alone and assume the desired test's exit code is chosen: `--exit-code-from tests` explicitly identifies **which service decides pass/fail**.
 
-Nếu trong stack có nhiều job một lần, không chọn service chạy liên tục như Redis làm nguồn exit code.
+If a stack has multiple one-off jobs, never pick a long-running service like Redis as the exit-code source.
 
-## 7. Tách startup dependency và chạy test theo từng giai đoạn
+## 7. Separating Dependency Startup from Staged Test Execution
 
-### 7.1. Khi dùng `--no-deps`
+### 7.1. When to Use `--no-deps`
 
-Nếu muốn CI tự quản lý bước dependency:
+If you want CI to orchestrate dependency startup explicitly:
 
 ```bash
 docker compose up -d --wait redis
 docker compose run --rm -T --no-deps tests
 ```
 
-- Lệnh đầu start Redis và đợi trạng thái running/healthy theo cơ chế `--wait`; vì Redis có healthcheck, kỳ vọng healthy trước khi lệnh hoàn tất.
-- Lệnh sau **không** tự start dependencies vì `--no-deps`, phù hợp khi Redis đã được chuẩn bị.
-- Nếu Redis chưa chạy hoặc DNS sai, test phải **fail có exit code nonzero**, không được coi là test pass.
+- The first command starts Redis and waits for running/healthy via `--wait`; since Redis has a healthcheck, it waits for healthy before returning.
+- The second **skips** auto-starting dependencies because of `--no-deps`, appropriate once Redis is ready.
+- If Redis is not running or DNS is misconfigured, tests must **fail with a non-zero exit code**, never pass.
 
-Phân biệt hai lệnh dễ nhầm: `docker compose up --wait` đợi service running/healthy, còn `docker compose wait` theo CLI reference là lệnh **chờ container dừng**, không phải readiness check thay thế.
+Distinguish two easily confused commands: `docker compose up --wait` waits for services to become running/healthy, whereas `docker compose wait` per the CLI reference waits for **containers to stop**, not readiness.
 
-### 7.2. Migration/seed rồi mới integration tests
+### 7.2. Migrate/Seed Before Integration Tests
 
-Ví dụ workflow cho stack PostgreSQL:
+Example workflow for a PostgreSQL stack:
 
 ```text
 docker compose config --quiet
@@ -703,23 +703,23 @@ docker compose run --rm -T --no-deps seed
 docker compose run --rm -T --no-deps tests
         |
         v
-Thu thập test reports và sanitized logs
+Collect test reports and sanitized logs
         |
         v
 docker compose down --remove-orphans
 ```
 
-Đây là **sơ đồ**; `migrate`/`seed` chỉ chạy nếu file Compose đã khai báo các service tương ứng với image, command, credentials và dependencies phù hợp.
+This is a **diagram**; `migrate`/`seed` run only if your Compose file defines those services with appropriate images, commands, credentials, and dependencies.
 
-Vì sao phải tách?
+Why separate them?
 
-- `pg_isready` báo PostgreSQL có thể nhận kết nối, không chắc schema đã được migrate.
-- Migration có thể trả exit code lỗi; khi đó pipeline phải **dừng**, không chạy test trên DB sai schema.
-- Seed phải idempotent, dùng unique constraints/transaction, không tạo bản ghi trùng nếu job retry.
-- Các test cần kiểm chứng dữ liệu đã có, không dựa vào thời gian ngủ cố định.
-- Mỗi bước có log/exit code riêng giúp chẩn đoán.
+- `pg_isready` means PostgreSQL accepts connections, not that schemas are migrated.
+- Migrations can return an error exit code; when they do, the pipeline must **halt** instead of testing against a broken schema.
+- Seeds should be idempotent (using unique constraints/transactions) so retries do not create duplicate rows.
+- Tests must verify expected data exists instead of relying on fixed sleeps.
+- Each step produces its own logs and exit code for easier diagnosis.
 
-### 7.3. `service_completed_successfully` cho job bắt buộc hoàn tất
+### 7.3. `service_completed_successfully` for Mandatory Setup Jobs
 
 ```yaml
 services:
@@ -732,25 +732,25 @@ services:
         condition: service_completed_successfully
 ```
 
-Cấu hình mang tính **khái niệm**; các service `db`/`migrate` phải được khai báo và có image thật. Compose chờ `migrate` kết thúc thành công khi khởi động theo điều kiện đã chọn.
+This is a **conceptual** configuration; `db`/`migrate` must be declared with real images. Compose waits for `migrate` to exit 0 during startup per the configured condition.
 
-**Nó không đảm bảo migration chỉ được chạy một lần suốt đời database.** Khi container/job được chạy lại, migration runner phải biết version đã áp dụng và xử lý retry đúng.
+**It does not guarantee migrations run only once over the lifetime of the database.** When a container/job reruns, the migration runner must track applied versions and handle retries safely.
 
-### 7.4. Healthcheck không thay test nghiệp vụ
+### 7.4. Healthchecks Do Not Replace Business Tests
 
-| Tín hiệu | Biết được gì? | Chưa biết gì? |
+| Signal | What do you know? | What do you not know? |
 | --- | --- | --- |
-| Container DB running | Tiến trình chính đã khởi động. | DB nhận kết nối hay chưa. |
-| `service_healthy` | Healthcheck định nghĩa đã pass. | Đủ schema, quyền và dữ liệu test hay chưa. |
-| `service_completed_successfully` | One-shot job kết thúc exit 0. | Job có che lỗi SQL hoặc dữ liệu đạt kỳ vọng không. |
-| `SELECT count(*)` qua test | Một điều kiện dữ liệu thực tế đã đúng. | Các nghiệp vụ khác đều đúng. |
-| Toàn bộ suite exit 0 | Những test đã định nghĩa đã pass. | Hệ thống không còn lỗi ngoài phạm vi test. |
+| DB container running | Main process started. | Whether DB accepts connections. |
+| `service_healthy` | Defined healthcheck passed. | Whether schemas, permissions, and test data are ready. |
+| `service_completed_successfully` | One-shot job exited 0. | Whether the job hid SQL errors or produced expected data. |
+| `SELECT count(*)` in test | One real data condition holds. | Whether other business flows work. |
+| Whole suite exits 0 | Defined tests passed. | Whether bugs exist outside test coverage. |
 
-Không dùng `sleep 30` như giải pháp readiness chính khi có thể kiểm tra trạng thái cụ thể và timeout.
+Never use `sleep 30` as your primary readiness mechanism when explicit status checks and timeouts are possible.
 
-## 8. Network, volume, dữ liệu test và quyền truy cập
+## 8. Networks, Volumes, Test Data, and Access Permissions
 
-### 8.1. Kết nối qua tên service
+### 8.1. Connecting by Service Name
 
 ```text
 Project Compose network
@@ -762,27 +762,27 @@ Project Compose network
 │ redis container :6379                      │
 └────────────────────────────────────────────┘
 
-Không cần publish Redis port ra Docker host.
+No need to publish Redis port to the Docker host.
 ```
 
-Trong container, `localhost` chỉ chính container đó. Container `tests` dùng `redis:6379`; browser hoặc test chạy **trên host** mới cần host-published port nếu muốn truy cập dịch vụ.
+Inside a container, `localhost` refers to that container itself. The `tests` container uses `redis:6379`; only a browser or test running **on the host** needs a host-published port to reach a service.
 
-Không publish các cổng DB/cache lên host chỉ vì integration test trong Compose: vừa tránh xung đột khi nhiều project chạy song song, vừa giảm bề mặt truy cập.
+Do not publish DB/cache ports to the host solely for Compose integration tests: omitting them avoids port collisions across parallel projects and reduces exposed surface area.
 
-### 8.2. Container test mới không có nghĩa database sạch
+### 8.2. A Fresh Test Container Does Not Mean a Clean Database
 
-`run --rm` tạo one-off mới, nhưng test vẫn có thể tương tác cùng dependency và dữ liệu bền vững:
+`run --rm` creates a new one-off container, yet tests may still interact with shared dependencies and persistent data:
 
-- Redis/PostgreSQL service có thể vẫn chạy từ lượt trước.
-- Named volume có thể giữ dữ liệu qua `down`/`up`.
-- Bind mount có thể đọc/ghi file ở host theo quyền được cấp.
-- Các test chạy song song có thể tranh cùng row/key hoặc ghi đè fixture.
+- Redis/PostgreSQL services may still be running from an earlier run.
+- Named volumes retain data across `down`/`up`.
+- Bind mounts read/write host files per granted permissions.
+- Concurrent tests may contend over rows/keys or overwrite fixtures.
 
-Đối với CI, chọn **project name riêng theo job**, database/schema riêng, transaction rollback per test, key riêng hoặc bước cleanup deterministic. `--rm` chỉ loại bỏ container test, **không dọn dữ liệu trong database dependency**.
+For CI, use a **unique project name per job**, separate databases/schemas, per-test transaction rollbacks, unique keys, or deterministic cleanup steps. `--rm` only removes the test container; **it does not clean data inside dependency databases**.
 
-### 8.3. Secrets và test runner
+### 8.3. Secrets and the Test Runner
 
-Nếu cần PostgreSQL với mật khẩu, dùng file secret:
+If PostgreSQL needs a password, use file-based secrets:
 
 ```yaml
 services:
@@ -808,46 +808,46 @@ secrets:
     file: ./secrets/test-password.txt
 ```
 
-Đây là **mô hình chưa đủ để chạy**: cần một test image có thật, code đọc `DB_PASSWORD_FILE`, tệp secret nguồn và healthcheck/logic kết nối phù hợp. Official PostgreSQL image hỗ trợ `POSTGRES_PASSWORD_FILE`, nhưng một test runner tùy ý **không tự hiểu** `DB_PASSWORD_FILE` nếu chưa được lập trình đọc tệp.
+This is an **incomplete runnable model**: you need a real test image, code that reads `DB_PASSWORD_FILE`, the source secret file, and appropriate healthchecks/connection logic. The official PostgreSQL image supports `POSTGRES_PASSWORD_FILE`, whereas an arbitrary test runner **will not automatically understand** `DB_PASSWORD_FILE` unless programmed to read the file.
 
-Quy tắc:
+Rules:
 
-- Dùng credential **chỉ dành cho database test**, không phải production.
-- Cấp secret đúng service có nhu cầu và tránh log nội dung.
-- Không commit source secret vào Git, không chép vào Docker build context.
-- Không truyền password thật qua lệnh `-e DB_PASSWORD=...` dễ lọt vào history.
-- Không cho test runner `privileged: true` hay mount Docker socket nếu không có lý do đã được phê duyệt.
+- Use credentials **dedicated to test databases only**, never production credentials.
+- Grant secrets only to services that need them and avoid logging secret contents.
+- Never commit source secrets to Git or copy them into the Docker build context.
+- Never pass real passwords via `-e DB_PASSWORD=...`, which leaks into shell history.
+- Never grant `privileged: true` or mount the Docker socket into the test runner without approved justification.
 
-### 8.4. Local bind mount và remote daemon
+### 8.4. Local Bind Mounts and Remote Daemons
 
-Lab mount `./tests` vào `/tests` bằng bind mount. Nếu Docker daemon chạy từ xa, đường dẫn bind thường thuộc **filesystem của host chạy Docker Engine**, không phải laptop đang chạy CLI. Docker Desktop có cơ chế chia sẻ file qua backend/VM, nhưng cũng phải kiểm tra quyền truy cập.
+The lab bind-mounts `./tests` to `/tests`. If the Docker daemon runs remotely, bind paths normally resolve on the **host running Docker Engine**, not the laptop running the CLI. Docker Desktop handles file sharing via its VM/backend, though access permissions still apply.
 
-Với CI remote, cân nhắc **build một test image** chứa code và dependencies thay vì phụ thuộc host bind mount. File `.dockerignore` phải loại trừ secrets và artifacts nhạy cảm. Mục tiêu là test image có thể được tạo lại từ source/lockfile nhất quán.
+For remote CI, consider **building a test image** containing code and dependencies rather than relying on host bind mounts. `.dockerignore` must exclude secrets and sensitive artifacts. The goal is a test image reproducibly built from source and lockfiles.
 
-## 9. Mẫu pipeline CI bảo toàn exit code
+## 9. CI Pipeline Patterns That Preserve Exit Codes
 
-### 9.1. Trình tự cần có
+### 9.1. Required Sequence
 
-1. Checkout source đúng commit.
-2. Chọn Docker daemon/context và Compose files.
-3. Chọn project name **duy nhất cho mỗi CI job**.
-4. `config --quiet` để kiểm tra mô hình.
-5. Build/pull image nếu cần.
-6. Khởi động dependencies và chờ healthy.
-7. Chạy test với exit code không bị che.
-8. Thu logs/artifacts đã loại dữ liệu nhạy cảm.
-9. Dọn đúng project/volumes theo chính sách.
-10. Trả exit code test cho CI.
+1. Check out source at the exact commit.
+2. Select Docker daemon/context and Compose files.
+3. Choose a **unique project name for each CI job**.
+4. `config --quiet` to validate the model.
+5. Build/pull images as needed.
+6. Start dependencies and wait for healthy.
+7. Run tests without masking the exit code.
+8. Collect sanitized logs/artifacts.
+9. Clean up the exact project/volumes per policy.
+10. Return the test exit code to CI.
 
-### 9.2. Script Bash cho lab
+### 9.2. Bash Script for the Lab
 
-Ví dụ chạy trên Linux/WSL/Bash có Docker Engine và Compose plugin:
+Example running on Linux/WSL/Bash with Docker Engine and Compose plugin:
 
 ```bash
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# CI nên cung cấp các ID số hoặc ký tự hợp lệ, mỗi job một project.
+# CI should supply numeric IDs or valid characters, one project per job.
 project="ci_${CI_PIPELINE_ID:-local}_${CI_JOB_ID:-1}"
 
 cleanup() {
@@ -866,19 +866,19 @@ docker compose -p "$project" up -d --wait redis
 docker compose -p "$project" run --rm -T --no-deps tests
 ```
 
-**Vì sao pipeline sẽ fail khi test fail?**
+**Why will the pipeline fail when tests fail?**
 
-- `set -e` dừng script khi `run` trả nonzero.
-- `cleanup` lấy `status=$?` trước khi gọi lệnh khác.
-- Các lệnh log và cleanup có `|| true` **chỉ ở cleanup**, nên không che lỗi test.
-- `exit "$status"` bảo toàn trạng thái thất bại gốc.
-- Không cần cấp TTY; test runner phải exit rõ ràng.
+- `set -e` stops the script when `run` returns non-zero.
+- `cleanup` captures `status=$?` before invoking any other command.
+- `|| true` appears **only in log/cleanup commands**, never masking test errors.
+- `exit "$status"` preserves the original failure status.
+- No TTY is allocated; the test runner must exit cleanly on its own.
 
-Giá trị fallback `ci_local_1` chỉ dùng khi tự chạy tuần tự. **Khi CI song song, phải cấp ID riêng**; không để hai job dùng cùng project hoặc volume.
+The fallback `ci_local_1` is strictly for sequential local runs. **In parallel CI, assign unique IDs**; never let two jobs share a project or volume.
 
-### 9.3. Mẫu GitHub Actions để tham khảo
+### 9.3. Reference GitHub Actions Workflow
 
-Nếu runner đã có Docker Engine và Compose:
+Assuming the runner provides Docker Engine and Compose:
 
 ```yaml
 name: Compose integration
@@ -911,31 +911,31 @@ jobs:
           docker compose -p "$project" run --rm -T --no-deps tests
 ```
 
-Đây là **workflow mẫu**, không có bảo đảm mọi tổ chức cấp Docker daemon trên hosted runner. Chọn phiên bản action, pin SHA nếu chính sách yêu cầu, quản lý quyền của runner và **không cho PR không tin cậy truy cập credentials/daemon đặc quyền**.
+This is a **sample workflow**; not every organization provides a Docker daemon on hosted runners. Select action versions, pin SHAs if policy requires, control runner privileges, and **never give untrusted PRs access to credentials or privileged daemons**.
 
-### 9.4. Không mất exit code khi pipe logs
+### 9.4. Never Lose Exit Codes When Piping Logs
 
-Trên Bash:
+In Bash:
 
 ```bash
 docker compose run --rm -T tests | tee test.log
 ```
 
-Nếu không bật `pipefail`, exit code của pipeline có thể lấy từ `tee`, khiến test fail nhưng CI xanh. Sửa:
+Without `pipefail`, the pipeline's exit code may come from `tee`, turning a test failure into a green CI run. Fix:
 
 ```bash
 set -o pipefail
 docker compose run --rm -T tests 2>&1 | tee test.log
 ```
 
-Chỉ lưu logs/reports sau khi xác nhận không có credential, PII hoặc dữ liệu nhạy cảm trong stack trace.
+Save logs/reports only after confirming no credentials, PII, or sensitive data appear in stack traces.
 
-### 9.5. Test artifacts phải tồn tại sau `--rm`
+### 9.5. Test Artifacts Must Survive `--rm`
 
-Nếu test tạo `/tmp/junit.xml` **chỉ trong writable layer của container**, file đó sẽ mất khi `--rm` gỡ one-off. Với framework xuất JUnit report, mount một nơi lưu artifact:
+If tests write `/tmp/junit.xml` **only inside the container's writable layer**, the file disappears when `--rm` deletes the one-off container. For frameworks outputting JUnit reports, mount an artifact directory:
 
 ```yaml
-# Mẫu dành cho image đã cài pytest và host có test-artifacts/
+# Pattern for an image with pytest installed and host directory test-artifacts/
 services:
   tests:
     volumes:
@@ -947,13 +947,13 @@ services:
     command: ["pytest", "-q", "--junitxml=/artifacts/junit.xml"]
 ```
 
-**Không chạy nguyên mẫu này trên lab Python stdlib** vì image của lab chưa cài `pytest`. Thư mục `test-artifacts` phải được tạo trước và có quyền ghi cho user trong container. Trong CI, artifact phải được upload trước khi runner xóa workspace.
+**Do not run this snippet verbatim on the Python stdlib lab** because the lab image lacks `pytest`. The `test-artifacts` directory must exist beforehand and be writable by the container user. In CI, upload artifacts before the runner deletes the workspace.
 
-## 10. Mở rộng cho PostgreSQL và API test
+## 10. Extending to PostgreSQL and API Tests
 
-### 10.1. Chạy migration rồi test
+### 10.1. Migrate Before Testing
 
-Với PostgreSQL, các việc thường cần tách:
+With PostgreSQL, steps typically separate as:
 
 ```text
 DB container healthy
@@ -968,166 +968,166 @@ Seed/fixture job exit 0
 Integration test service exit 0
 ```
 
-Có thể dùng các service `migrate`, `seed` và `tests` riêng. Nhưng:
+Separate `migrate`, `seed`, and `tests` services can be used. However:
 
-- Migrate/seed cần image và chương trình thật, không phải Compose tự tạo.
-- PostgreSQL cluster có named volume cũ có thể không chạy lại `/docker-entrypoint-initdb.d`.
-- Secret và database role cho test không được dùng credential production.
-- Seed phải idempotent; test data phải cô lập giữa suites.
-- Mọi command phải trả exit status chính xác để CI biết dừng.
+- Migrate/seed require real images and programs; Compose does not provide them.
+- A PostgreSQL cluster reusing an old named volume may skip `/docker-entrypoint-initdb.d`.
+- Test secrets and database roles must never reuse production credentials.
+- Seeds must be idempotent; test data must be isolated across suites.
+- Every command must return an accurate exit status so CI knows when to halt.
 
-### 10.2. Test API nội bộ
+### 10.2. Testing Internal APIs
 
-Nếu có `api` chạy HTTP trong Compose:
+If an `api` service serves HTTP inside Compose:
 
-- Test container gọi `http://api:<container-port>` qua service DNS, không gọi host-published port nếu không cần.
-- Nếu API có healthcheck, chờ `service_healthy` hoặc retry có timeout trong test client.
-- Nếu cần trình duyệt trên host, lúc đó mới cân nhắc publish API port trên `127.0.0.1`.
-- Không mở port gỡ lỗi Node/debugpy/JDWP trong môi trường CI shared nếu không có phương án bảo vệ riêng.
-- Với thao tác tạo đơn hàng/gửi email, dùng provider sandbox/fake, idempotency và fixture cleanup; tránh ảnh hưởng hệ thống thật.
+- The test container calls `http://api:<container-port>` via service DNS, avoiding host-published ports when unnecessary.
+- If the API has a healthcheck, wait for `service_healthy` or use bounded client retries.
+- Only publish the API port on `127.0.0.1` if a host browser truly needs access.
+- Never open Node/debugpy/JDWP debug ports in shared CI environments without dedicated protections.
+- For actions like placing orders or sending emails, use sandbox/fake providers, idempotency, and fixture cleanup to avoid affecting real systems.
 
-### 10.3. Unit test không cần dependency
+### 10.3. Unit Tests Need No Dependencies
 
-`--no-deps` có thể được dùng cho unit tests không gọi database. Tuy nhiên **test file của lab là integration test Redis**; nếu cố chạy `--no-deps` khi chưa có Redis, nó sẽ fail và đó là điều đúng. Muốn unit test thuần phải chọn command/tập test khác không yêu cầu Redis.
+`--no-deps` can be used for unit tests that never touch databases. However, **the lab's test file is a Redis integration test**; running `--no-deps` without Redis up will fail, as it should. Pure unit tests should target a separate command/suite that does not require Redis.
 
-Đừng bỏ dependency rồi coi lỗi network là một thất bại của ứng dụng nếu mục tiêu test thực ra không liên quan network.
+Never omit a dependency and then treat network errors as an application bug if the test itself was not meant to depend on the network.
 
-## 11. Bảng chẩn đoán sự cố
+## 11. Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Likely cause | How to resolve |
 | --- | --- | --- |
-| `docker compose run tests` không tìm thấy service | Sai file `-f`, tên service hoặc cấu hình profile. | `config --services`, kiểm tra file/working directory. |
-| Test báo thiếu script/module | Bind source không tồn tại, target sai, image thiếu dependency. | Kiểm tra `volumes`, `working_dir`, build context và source. |
-| `localhost:6379` trong test không có Redis | `localhost` là test container. | Dùng `REDIS_HOST=redis` và port `6379`. |
-| Redis start xong test fail connection refused | Test bắt đầu trước Redis ready hoặc Redis crash. | `service_healthy`, timeout ở client và xem Redis logs. |
-| Redis healthy nhưng integration test vẫn fail | Sai logic, data hoặc permission; PING health không đủ. | Kiểm tra test assertion, driver và dataset thực. |
-| `run --no-deps tests` báo không kết nối | Dependency chưa được start. | `up -d --wait redis` trước hoặc bỏ `--no-deps`. |
-| `up -d tests` exit 0 nhưng test fail | CI kiểm tra exit code thao tác startup. | `run --rm -T tests` hoặc `up --exit-code-from tests`. |
-| `up -d --exit-code-from tests` không hợp lệ | Detached không tương thích abort-on-exit. | Bỏ `-d`. |
-| `run` không publish host ports | Hành vi mặc định của one-off. | Thường không cần; nếu cần dùng `--service-ports`/`--publish`. |
-| `--rm` làm test container biến mất | Container bị gỡ theo thiết kế. | Lưu report/log trước khi gỡ; debug không dùng --rm nếu cần giữ container. |
-| Redis vẫn chạy sau `run --rm tests` | `--rm` không dọn dependency. | `docker compose down` đúng project. |
-| Test suite lần 2 thất bại ngẫu nhiên | Dữ liệu dependency còn trong volume hoặc fixture không cleanup. | Test isolation, unique keys, rollback. |
-| CI jobs đụng nhau | Cùng `-p`, host port, external volume. | Project name riêng, network riêng, không publish DB port không cần. |
-| `config --quiet` pass nhưng test không chạy | Image/daemon/mount/runtime lỗi; validation tĩnh chưa đủ. | Xem `ps`/`logs`, thử build và quyền host file. |
-| `pytest: not found` | Test image chưa cài framework. | Build image test đúng dependency, lockfile. |
-| Pipeline báo xanh sau `| tee` dù test fail | Chưa bật `pipefail`. | Bật pipefail hoặc lưu mã thoát command test. |
-| JUnit/coverage biến mất | Ghi vào filesystem one-off bị `--rm` xóa. | Bind artifact directory hoặc upload trước cleanup. |
-| `docker compose exec tests` báo chưa chạy | Test one-off đã thoát, không có container running. | Dùng `run` để lặp lại hoặc debug container riêng. |
-| CI secret xuất hiện trong logs | Test/framework in credential hoặc truyền environment không an toàn. | Dùng secrets, redaction và rotate credential bị lộ. |
-| `down -v` làm mất dữ liệu DB | Cleanup đã xóa named volume. | Kiểm tra backups/restore; không dùng -v ngoài project disposable. |
+| `docker compose run tests` cannot find service | Wrong `-f` file, service name, or profile config. | Check `config --services`, files, and working directory. |
+| Test reports missing script/module | Missing bind source, wrong target, missing dependency in image. | Check `volumes`, `working_dir`, build context, and source. |
+| `localhost:6379` in test finds no Redis | `localhost` is the test container. | Use `REDIS_HOST=redis` and port `6379`. |
+| Redis starts yet tests fail connection refused | Tests started before Redis was ready or Redis crashed. | Use `service_healthy`, client timeouts, and check Redis logs. |
+| Redis healthy yet integration test fails | Logic, data, or permission bug; PING health is insufficient. | Inspect test assertions, driver, and actual dataset. |
+| `run --no-deps tests` reports connection error | Dependency was not started. | Run `up -d --wait redis` first or omit `--no-deps`. |
+| `up -d tests` exits 0 yet tests fail | CI inspected startup exit code instead of test process. | Use `run --rm -T tests` or `up --exit-code-from tests`. |
+| `up -d --exit-code-from tests` rejected | Detached mode conflicts with abort-on-exit. | Remove `-d`. |
+| `run` does not publish host ports | Default one-off behavior. | Usually unneeded; use `--service-ports`/`--publish` if required. |
+| `--rm` makes test container disappear | Container removed by design. | Save reports/logs before removal; omit `--rm` when debugging. |
+| Redis keeps running after `run --rm tests` | `--rm` does not clean dependencies. | Run `docker compose down` on the exact project. |
+| Second test suite run fails randomly | Dependency data left in volume or uncleaned fixtures. | Test isolation, unique keys, rollbacks. |
+| CI jobs collide | Same `-p`, host port, or external volume. | Unique project names, separate networks, avoid unneeded DB host ports. |
+| `config --quiet` passes yet tests fail to start | Image/daemon/mount/runtime error; static validation is insufficient. | Inspect `ps`/`logs`, test build, and host file permissions. |
+| `pytest: not found` | Test image lacks the framework. | Build the test image with proper dependencies and lockfiles. |
+| Pipeline stays green after `\| tee` despite test failure | `pipefail` not enabled. | Enable `pipefail` or capture the test command's exit code directly. |
+| JUnit/coverage disappears | Written inside one-off filesystem removed by `--rm`. | Bind-mount an artifact directory or upload before cleanup. |
+| `docker compose exec tests` reports not running | One-off test exited; no running container exists. | Use `run` to repeat or debug in a separate container. |
+| CI secrets appear in logs | Test/framework printed credentials or unsafe environment injection. | Use secrets, redaction, and rotate exposed credentials. |
+| `down -v` wipes DB data | Cleanup deleted named volumes. | Check backups/restore; never use `-v` outside disposable projects. |
 
-### 11.1. Chẩn đoán theo thứ tự
+### 11.1. Ordered Diagnostic Steps
 
-1. Docker context, project name, Compose files và profile có đúng không?
-2. `config --quiet` có pass; test command, mount, image có như mong đợi?
-3. Dependency có thật sự healthy; schema/fixtures đã sẵn sàng?
-4. Test đang dùng service DNS/port nội bộ đúng không?
-5. Framework/runner có trả exit code đúng?
-6. Container và logs đã được giữ đủ để xem lỗi chưa?
-7. Artifacts cần thiết có được đưa ra khỏi one-off container trước `--rm`?
-8. Volumes/project có được cô lập và cleanup an toàn?
-9. Chạy lại một lượt trong môi trường sạch có tái hiện lỗi không?
+1. Are Docker context, project name, Compose files, and profiles right?
+2. Did `config --quiet` pass; do the test command, mounts, and image match expectations?
+3. Are dependencies truly healthy; are schemas/fixtures ready?
+4. Are tests calling the right internal service DNS and port?
+5. Does the framework/runner return accurate exit codes?
+6. Were containers and logs preserved long enough to inspect errors?
+7. Were needed artifacts written outside the one-off container before `--rm`?
+8. Are volumes/projects isolated and cleaned safely?
+9. Does rerunning in a clean environment reproduce the failure?
 
-## 12. Các lỗi thiết kế cần tránh
+## 12. Design Anti-Patterns to Avoid
 
-| Thiết kế sai | Rủi ro | Thay bằng |
+| Bad design | Risk | Replace with |
 | --- | --- | --- |
-| `sleep 30` rồi chạy test | Chậm khi DB sẵn sớm, vẫn fail khi DB chậm hơn. | Healthcheck/`--wait` + client timeout. |
-| `pytest || true` | Che thất bại, CI xanh giả. | Framework làm process chính, giữ exit code. |
-| `up -d tests` để lấy kết quả test | Exit code chỉ phản ánh startup. | `run --rm` hoặc `up --exit-code-from`. |
-| `restart: always` cho test service một lần | Test có thể bị chạy lại vô hạn. | `restart: "no"` hoặc lifecycle job rõ ràng. |
-| Dùng chung database không cleanup | Dữ liệu chéo test, CI flaky. | Project/database/schema riêng, rollback. |
-| `run --service-ports` cho mọi test | Tranh host port, lộ interface không cần. | Kết nối service-to-service không publish. |
-| Mount Docker socket/secret production vào tests | Test code có quyền quá rộng. | Least privilege và secrets dành riêng cho CI. |
-| Xóa volume thật để “test sạch” | Mất dữ liệu ngoài phạm vi test. | Cô lập môi trường disposable ngay từ đầu. |
-| Dùng host `localhost` trong test container | Kết nối sai namespace. | Service DNS `redis`, `db`, `api`. |
+| `sleep 30` before tests | Slow when DB is ready early, still fails if DB is slower. | Healthcheck/`--wait` + client timeouts. |
+| `pytest \|\| true` | Hides failures, false-green CI. | Run framework as main process and preserve exit code. |
+| `up -d tests` for test result | Exit code reflects startup only. | `run --rm` or `up --exit-code-from`. |
+| `restart: always` on a one-off test service | Tests loop indefinitely. | `restart: "no"` or clear job lifecycle. |
+| Shared database without cleanup | Cross-test data pollution, flaky CI. | Dedicated project/database/schema, rollbacks. |
+| `run --service-ports` for all tests | Host port contention, unnecessary exposed interfaces. | Service-to-service traffic without publishing. |
+| Mounting Docker socket/prod secrets into tests | Over-privileged test code. | Least privilege and CI-dedicated secrets. |
+| Wiping real volumes for "clean tests" | Data loss beyond test scope. | Isolate disposable environments from the start. |
+| Using `localhost` inside test containers | Wrong network namespace. | Service DNS `redis`, `db`, `api`. |
 
-## 13. Bài tập tự đánh giá
+## 13. Self-Assessment Exercises
 
-### Câu 1 — Service và container one-off
+### Question 1 — Service vs. One-Off Container
 
-`services.tests` tồn tại trong YAML, bạn chạy `docker compose run --rm -T tests`. Hai khái niệm này có mâu thuẫn?
+`services.tests` exists in YAML, and you run `docker compose run --rm -T tests`. Do these two concepts conflict?
 
-**Đáp án:** Không. `tests` là định nghĩa cấu hình; `run` tạo một one-off container mới dựa trên cấu hình đó, và `--rm` xóa sau khi kết thúc.
+**Answer:** No. `tests` is the configuration definition; `run` creates a fresh one-off container from that definition, and `--rm` removes it upon completion.
 
-### Câu 2 — False-green CI
+### Question 2 — False-Green CI
 
-CI chạy `docker compose up -d tests` rồi coi exit code 0 là test pass.
+CI runs `docker compose up -d tests` and treats exit code 0 as passing tests.
 
-**Đáp án:** Sai. Exit code của `up -d` không phản ánh test process đã hoàn tất; dùng `run --rm -T tests` hoặc `up --exit-code-from tests`.
+**Answer:** Incorrect. `up -d`'s exit code does not reflect the test process completing; use `run --rm -T tests` or `up --exit-code-from tests`.
 
-### Câu 3 — Hostname Redis
+### Question 3 — Redis Hostname
 
-`REDIS_HOST=localhost` trong test container bị connection refused, Redis service đang healthy.
+`REDIS_HOST=localhost` inside the test container gets connection refused while Redis is healthy.
 
-**Đáp án:** `localhost` ở test container không phải Redis. Dùng `redis:6379` trên network Compose.
+**Answer:** `localhost` in the test container is not Redis. Use `redis:6379` on the Compose network.
 
-### Câu 4 — `--no-deps` dùng khi nào?
+### Question 4 — When Is `--no-deps` Used?
 
-Bạn chạy `run --no-deps tests` trước khi Redis được start.
+You run `run --no-deps tests` before Redis has started.
 
-**Đáp án:** Cờ này không tự start Redis nên test sẽ fail; phải `up -d --wait redis` trước hoặc bỏ `--no-deps`.
+**Answer:** That flag skips starting Redis so tests will fail; run `up -d --wait redis` first or omit `--no-deps`.
 
-### Câu 5 — `--rm` có dọn hết không?
+### Question 5 — Does `--rm` Clean Up Everything?
 
-Sau `run --rm tests`, Redis còn running và dữ liệu test trong DB vẫn còn.
+After `run --rm tests`, Redis is still running and test data remains in the DB.
 
-**Đáp án:** Đây là hành vi bình thường. `--rm` chỉ gỡ one-off test, không dọn dependency/volume; dùng `down` và fixture cleanup đúng project.
+**Answer:** Expected behavior. `--rm` removes only the one-off test container, not dependencies/volumes; use `down` and scoped fixture cleanup for the project.
 
-### Câu 6 — Dữ liệu CI chạy song song
+### Question 6 — Parallel CI Data
 
-Hai jobs dùng cùng project name `integration` và cùng named volume.
+Two jobs share project name `integration` and the same named volume.
 
-**Đáp án:** Dễ tranh container/volume và gây test flaky. Dùng project name độc lập, DB/schema riêng hoặc rollback fixtures.
+**Answer:** Likely container/volume collisions and flaky tests. Use distinct project names, separate DBs/schemas, or rollback fixtures.
 
-### Câu 7 — Port publication
+### Question 7 — Port Publication
 
-Service `api` khai báo `ports` nhưng `docker compose run api sh` không mở host port.
+Service `api` defines `ports`, yet `docker compose run api sh` opens no host port.
 
-**Đáp án:** `run` mặc định không publish service ports. Dùng `--service-ports`/`--publish` nếu cần, còn integration tests nội bộ thường không cần.
+**Answer:** `run` does not publish service ports by default. Pass `--service-ports`/`--publish` if needed; internal integration tests usually do not need them.
 
-### Câu 8 — Mất JUnit XML
+### Question 8 — Lost JUnit XML
 
-Test ghi `/tmp/result.xml` vào container và chạy với `--rm`; CI không tìm được file.
+Tests write `/tmp/result.xml` inside the container while running with `--rm`; CI cannot find the file.
 
-**Đáp án:** File bị xóa cùng writable layer container. Mount thư mục report/artifact có quyền ghi hoặc copy/upload trước cleanup.
+**Answer:** The file was deleted with the container's writable layer. Bind-mount a writable report/artifact directory or copy/upload before cleanup.
 
-### Câu 9 — Healthcheck và migration
+### Question 9 — Healthcheck and Migrations
 
-PostgreSQL healthy nhưng test báo thiếu bảng.
+PostgreSQL is healthy, yet tests report missing tables.
 
-**Đáp án:** `pg_isready` không kiểm tra schema. Chạy migration job hoàn tất, seed, kiểm tra dữ liệu rồi mới test.
+**Answer:** `pg_isready` does not check schemas. Run migration jobs to completion, seed, verify data, and then run tests.
 
-### Câu 10 — Pipeline mất exit code
+### Question 10 — Pipeline Loses Exit Code
 
-Lệnh test được pipe vào `tee` và CI báo 0 dù test fail.
+The test command pipes into `tee` and CI reports 0 even when tests fail.
 
-**Đáp án:** Trên Bash phải bật `set -o pipefail` hoặc lấy exit code đúng của lệnh test; không dùng `|| true` để che lỗi.
+**Answer:** In Bash enable `set -o pipefail` or capture the test command's exit code directly; never use `|| true` to hide errors.
 
-### Checklist hoàn thành
+### Completion Checklist
 
-- Tôi phân biệt test service được định nghĩa trong YAML với one-off container tạo bởi `run`.
-- Tôi biết `run --rm -T tests` trả exit code của test process và không tự dọn dependency.
-- Tôi biết `up --exit-code-from tests` dừng stack và trả exit code test; không dùng `-d` cùng lệnh đó.
-- Tôi biết `run` mặc định không publish host ports.
-- Tôi biết dùng `--no-deps` sau khi dependency đã sẵn sàng, không áp dụng tùy tiện.
-- Tôi hiểu `profiles` điều khiển service được chạy, không phải cơ chế bảo mật.
-- Tôi đã hiểu lab Python `unittest` + Redis và kiểm tra lỗi hostname khiến exit nonzero.
-- Tôi hiểu database healthy chưa chứng minh migrations/fixtures hoàn tất.
-- Tôi biết bảo toàn exit code CI, report artifacts và cleanup đúng project.
-- Tôi không xóa volume thật hoặc đưa secret production vào test runner.
+- I distinguish a test service defined in YAML from a one-off container created by `run`.
+- I know `run --rm -T tests` returns the test process's exit code and does not clean up dependencies.
+- I know `up --exit-code-from tests` stops the stack and returns the test exit code; do not combine `-d` with it.
+- I know `run` does not publish host ports by default.
+- I use `--no-deps` only after dependencies are ready, never indiscriminately.
+- I understand `profiles` control which services run, not security isolation.
+- I understand the Python `unittest` + Redis lab and confirmed hostname errors yield non-zero exits.
+- I know a healthy database does not prove migrations/fixtures are complete.
+- I preserve CI exit codes, report artifacts, and clean up the exact project.
+- I never delete real volumes or expose production secrets to test runners.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs — docker compose run](https://docs.docker.com/reference/cli/docker/compose/run/) — one-off commands, `--rm`, `-T`, `--no-deps`, `--service-ports` và exit status.
-- [Docker Docs — docker compose up](https://docs.docker.com/reference/cli/docker/compose/up/) — `--exit-code-from`, `--abort-on-container-exit`, `--wait` và `-d`.
-- [Docker Docs — FAQ: up/run/start](https://docs.docker.com/compose/support-and-feedback/faq/) — mục đích và vòng đời mỗi lệnh.
-- [Docker Docs — Compose profiles](https://docs.docker.com/compose/how-tos/profiles/) — bật/tắt service bằng profile và explicit target.
+- [Docker Docs — docker compose run](https://docs.docker.com/reference/cli/docker/compose/run/) — one-off commands, `--rm`, `-T`, `--no-deps`, `--service-ports`, and exit status.
+- [Docker Docs — docker compose up](https://docs.docker.com/reference/cli/docker/compose/up/) — `--exit-code-from`, `--abort-on-container-exit`, `--wait`, and `-d`.
+- [Docker Docs — FAQ: up/run/start](https://docs.docker.com/compose/support-and-feedback/faq/) — purpose and lifecycle of each command.
+- [Docker Docs — Compose profiles](https://docs.docker.com/compose/how-tos/profiles/) — toggling services via profiles and explicit targeting.
 - [Docker Docs — Startup order](https://docs.docker.com/compose/how-tos/startup-order/) — `depends_on`, `service_healthy`, `service_completed_successfully`.
-- [Docker Docs — Networking in Compose](https://docs.docker.com/compose/how-tos/networking/) — service DNS, internal port và network isolation.
-- [Docker Docs — docker compose down](https://docs.docker.com/reference/cli/docker/compose/down/) — dọn container/network, tác động của `-v` tới volumes.
-- [Docker Docs — Compose build specification](https://docs.docker.com/reference/compose-file/build/) — xây test image.
-- [Docker Docs — Compose secrets](https://docs.docker.com/compose/how-tos/use-secrets/) — cấp credential test bằng file.
-- [Python — unittest](https://docs.python.org/3/library/unittest.html) — test discovery, kết quả và exit status.
-- [Redis — RESP protocol](https://redis.io/docs/latest/develop/reference/protocol-spec/) — lệnh `PING`, `SET`, `GET` qua socket trong lab.
+- [Docker Docs — Networking in Compose](https://docs.docker.com/compose/how-tos/networking/) — service DNS, internal ports, and network isolation.
+- [Docker Docs — docker compose down](https://docs.docker.com/reference/cli/docker/compose/down/) — cleaning containers/networks and `-v`'s effect on volumes.
+- [Docker Docs — Compose build specification](https://docs.docker.com/reference/compose-file/build/) — building test images.
+- [Docker Docs — Compose secrets](https://docs.docker.com/compose/how-tos/use-secrets/) — supplying test credentials via files.
+- [Python — unittest](https://docs.python.org/3/library/unittest.html) — test discovery, results, and exit status.
+- [Redis — RESP protocol](https://redis.io/docs/latest/develop/reference/protocol-spec/) — `PING`, `SET`, `GET` commands over sockets in the lab.

@@ -1,353 +1,353 @@
-# Ưu tiên hành động bảo vệ dữ liệu khi nghi ngờ mất tính toàn vẹn
+# Prioritizing Data Protection Actions When Integrity Loss Is Suspected
 
-Một API trả về HTTP 200 không chứng minh dữ liệu đã được ghi đúng. Một request timeout cũng không chứng minh giao dịch chưa commit. Khi phát hiện số dư không khớp, đơn hàng trùng, bản ghi biến mất, quyền truy cập bị thay đổi hoặc queue phát lại một event nhiều lần, đội ứng cứu phải xem đây là nguy cơ **data integrity** và hành động để ngăn thiệt hại tiếp diễn trước khi tìm cách khôi phục dịch vụ.
+An API returning HTTP 200 does not prove data was written correctly. Nor does a request timeout prove a transaction failed to commit. When mismatched balances, duplicate orders, disappearing records, altered access permissions, or queues replaying an event multiple times are detected, the response team must treat this as a **data integrity** risk and act to stop ongoing harm before trying to restore service.
 
-**Ưu tiên hành động bảo vệ dữ liệu khi nghi ngờ mất tính toàn vẹn** là kỹ năng nhận diện dấu hiệu dữ liệu có thể sai, xác định phạm vi và mức độ rủi ro, chọn biện pháp containment an toàn, bảo toàn bằng chứng và đưa đúng chuyên gia vào Incident Command. Mục tiêu ban đầu là bảo vệ trạng thái dữ liệu có thể còn đúng, ngăn ghi sai/ghi trùng/ghi đè thêm, giữ khả năng điều tra và phục hồi, đồng thời tránh một thao tác vội vàng làm hỏng dữ liệu hoặc bằng chứng.
+**Prioritizing data protection actions when integrity loss is suspected** is the skill of recognizing signs that data may be wrong, assessing scope and risk severity, choosing safe containment measures, preserving evidence, and bringing the right specialists into Incident Command. The initial goal is to protect data state that may still be accurate, stop further wrong/duplicate/overwriting writes, preserve investigation and recovery capabilities, and avoid hasty actions that corrupt data or destroy evidence.
 
-Không phải mọi bất thường đều là corruption; có thể là độ trễ đồng bộ, cache stale, projection chưa cập nhật hoặc báo cáo sai mẫu số. Nhưng khi có dấu hiệu đáng tin về mất, sửa sai, trùng lặp, sai thứ tự, unauthorized mutation hoặc trạng thái giao dịch không xác định, cần chuyển cấp theo policy và áp dụng các biện pháp bảo vệ có thẩm quyền. **Không chờ root cause hoặc đếm đủ bản ghi bị ảnh hưởng mới bắt đầu containment.**
+Not every anomaly is corruption; it may be sync lag, stale caches, un-updated projections, or a report using the wrong denominator. Yet when credible signs appear of data loss, incorrect edits, duplicates, misordering, unauthorized mutation, or uncertain transaction states, escalate per policy and apply authorized protective measures. **Do not wait for root cause or a full count of affected records before beginning containment.**
 
-Bài học thuộc chương **Tiếp nhận và đánh giá** của module `DEVOPS_INCIDENT_MANAGEMENT`. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập. Nội dung này tập trung vào quyết định ưu tiên bảo vệ dữ liệu ở giai đoạn intake/triage; nó không thay thế quy trình chuyên biệt của Security, Privacy, Database, Payment, Legal hoặc Data Governance.
+This lesson belongs to the **Intake and Triage** chapter of module `DEVOPS_INCIDENT_MANAGEMENT`. The module builds service incident management capabilities from detection, impact classification, and Incident Command organization through investigation, mitigation, recovery verification, emergency communications, blameless postmortems, runbook improvement, and drills. This content focuses on prioritizing data protection decisions during intake/triage; it does not replace specialized procedures from Security, Privacy, Database, Payment, Legal, or Data Governance.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners can:
 
-1. Nhận diện các dấu hiệu nghi ngờ mất tính toàn vẹn: mất, sai, trùng, stale, sai thứ tự, unauthorized mutation và trạng thái không xác định.
-2. Phân biệt data integrity issue với availability, latency, replication lag và cache inconsistency.
-3. Đánh giá impact theo data class, business object, tenant, operation, thời gian và khả năng lan rộng.
-4. Ưu tiên containment để ngăn ghi sai tiếp diễn, retry/replay gây trùng hoặc tác vụ tự động ghi đè trạng thái.
-5. Phối hợp đúng authority trước khi pause writer, quarantine, disable feature, isolate credential hoặc failover.
-6. Bảo toàn logs, audit trail, snapshots, backups và metadata phục vụ điều tra/khôi phục.
-7. Phân biệt containment, evidence preservation, repair, restore, reconciliation và recovery verification.
-8. Ghi facts, hypotheses, unknowns, actions, owner và next update trong incident handoff.
-9. Xác nhận phục hồi bằng business invariants và reconciliation, không chỉ bằng health check/API success.
+1. Recognize signs of suspected integrity loss: missing, wrong, duplicate, stale, out-of-order, unauthorized mutation, and uncertain state.
+2. Distinguish data integrity issues from availability, latency, replication lag, and cache inconsistency.
+3. Assess impact by data class, business object, tenant, operation, time, and spread potential.
+4. Prioritize containment to stop ongoing bad writes, duplicate-inducing retries/replays, or state-overwriting automation.
+5. Coordinate with proper authority before pausing writers, quarantining, disabling features, isolating credentials, or failing over.
+6. Preserve logs, audit trails, snapshots, backups, and metadata for investigation/recovery.
+7. Distinguish containment, evidence preservation, repair, restore, reconciliation, and recovery verification.
+8. Record facts, hypotheses, unknowns, actions, owners, and next updates in incident handoffs.
+9. Verify recovery using business invariants and reconciliation, not just health checks or API success.
 
-## 1. Data integrity là gì trong incident response?
+## 1. What Is Data Integrity in Incident Response?
 
-Data integrity là mức độ dữ liệu giữ được tính đúng đắn, đầy đủ, nhất quán, có nguồn gốc và chỉ bị thay đổi bởi các hoạt động được phép trong suốt vòng đời của nó. Tùy hệ thống, các thuộc tính quan trọng có thể gồm:
+Data integrity is the degree to which data remains accurate, complete, consistent, traceable, and modified only by authorized operations throughout its lifecycle. Depending on the system, key properties may include:
 
-- **Accuracy:** giá trị phản ánh đúng sự kiện/nghiệp vụ.
-- **Completeness:** không thiếu bản ghi, event, field hoặc quan hệ cần thiết.
-- **Consistency:** các bản sao, bảng, service và ledger tuân thủ cùng quy tắc.
-- **Uniqueness:** không tạo duplicate ngoài semantics được phép.
-- **Ordering:** các event/state transition diễn ra đúng thứ tự.
-- **Validity:** dữ liệu thỏa schema, constraint và business invariant.
-- **Authorization/provenance:** thay đổi được thực hiện bởi actor/quy trình hợp lệ và có audit.
+- **Accuracy:** values faithfully reflect the underlying event/business action.
+- **Completeness:** no required records, events, fields, or relationships are missing.
+- **Consistency:** replicas, tables, services, and ledgers obey the same rules.
+- **Uniqueness:** no duplicates created outside permitted semantics.
+- **Ordering:** events/state transitions occur in the right sequence.
+- **Validity:** data satisfies schemas, constraints, and business invariants.
+- **Authorization/provenance:** changes are performed by valid actors/processes with audit trails.
 
-Một sự cố có thể vi phạm một thuộc tính mà vẫn giữ các thuộc tính khác. Ví dụ:
+An incident can violate one property while preserving others. For example:
 
-- Bản ghi có đủ field nhưng amount sai (accuracy).
-- Event được publish nhưng consumer bỏ sót (completeness).
-- Hai hệ thống có trạng thái khác nhau (consistency).
-- Retry tạo hai order cho một logical operation (uniqueness).
-- Event chuyển sang trạng thái refunded trước captured hoặc closed trước created (ordering).
-- Một role không được phép sửa trường owner nhưng vẫn sửa được (authorization).
+- A record has all fields populated yet the wrong amount (accuracy).
+- An event is published yet missed by a consumer (completeness).
+- Two systems hold differing states (consistency).
+- Retries create two orders for one logical operation (uniqueness).
+- Events transition to refunded before captured, or closed before created (ordering).
+- An unauthorized role modifies an owner field (authorization).
 
-### 1.1. Vì sao integrity thường nguy hiểm hơn một lỗi hiển thị?
+### 1.1. Why Integrity Is Often More Dangerous Than a Display Bug
 
-Lỗi giao diện có thể biến mất khi reload; dữ liệu sai có thể tồn tại sau khi service đã xanh. Một timeout có thể khiến client retry trong khi transaction gốc đã commit. Một job replay có thể ghi đè trạng thái mới bằng dữ liệu cũ. Một replica lag có thể làm người dùng đọc nhầm dữ liệu stale và đưa ra quyết định sai.
+A UI glitch may vanish on reload; bad data can persist long after services turn green. A timeout can trigger client retries after the original transaction already committed. A replay job can overwrite newer state with old data. Replica lag can make users read stale data and make wrong decisions.
 
-Do đó, data integrity response cần trả lời hai câu hỏi song song:
+Therefore, data integrity response must answer two questions in parallel:
 
-1. **Làm sao ngăn thêm dữ liệu sai hoặc làm mất trạng thái đúng?**
-2. **Làm sao giữ đủ bằng chứng để xác định và sửa phần đã bị ảnh hưởng?**
+1. **How do we stop additional bad data or loss of good state?**
+2. **How do we retain enough evidence to scope and repair what is already affected?**
 
-## 2. Nhận diện tín hiệu nghi ngờ integrity
+## 2. Recognizing Signals of Suspected Integrity Issues
 
-Không cần xác nhận corruption mới chuyển cấp. Các tín hiệu sau cần được đánh giá theo policy và business context.
+You do not need confirmed corruption before escalating. Evaluate these signals against policy and business context:
 
-| Nhóm tín hiệu | Ví dụ | Câu hỏi đầu tiên |
+| Signal Group | Examples | First Questions |
 |---|---|---|
-| Missing data | Order/payment/event không xuất hiện ở nơi mong đợi | Bản ghi chưa tới, bị xóa hay chỉ chưa được project? |
-| Incorrect value | Amount, owner, status hoặc timestamp sai | Nguồn chuẩn nào xác nhận giá trị đúng? |
-| Duplicate | Hai order/payment/event cho một thao tác | Đây là retry hợp lệ hay duplicate side effect? |
-| Unauthorized mutation | Actor/role sửa dữ liệu ngoài quyền | Có cần Security/Privacy escalation ngay? |
-| Invalid transition | Trạng thái refunded trước captured hoặc closed trước created | State machine/invariant nào bị vi phạm? |
-| Partial write | Header có nhưng line items thiếu | Transaction boundary/commit path ra sao? |
-| Cross-system mismatch | Ledger khác order DB hoặc report | Hệ nào là system of record? |
-| Unexpected deletion | Record/partition/file không còn | Có TTL, retention, lifecycle hay delete event? |
-| Stale data | UI/report hiển thị trạng thái cũ | Cache/replica lag hay nguồn chuẩn cũng sai? |
-| Corrupt artifact | Backup/export/file checksum mismatch | Có bản sao độc lập và kiểm chứng được không? |
-| Audit gap | Không có actor/change record như yêu cầu | Logging bị trễ, thiếu hay bị can thiệp? |
-| Schema/encoding issue | Truncate, parse sai, timezone/currency conversion sai | Dữ liệu gốc và transform nào gây sai lệch? |
+| Missing data | Order/payment/event missing where expected | Has the record not arrived yet, was it deleted, or just not projected? |
+| Incorrect value | Wrong amount, owner, status, or timestamp | Which authoritative source confirms the right value? |
+| Duplicate | Two orders/payments/events for one operation | Is this a valid retry or a duplicate side effect? |
+| Unauthorized mutation | Actor/role edits data outside permissions | Is immediate Security/Privacy escalation required? |
+| Invalid transition | Refunded before captured or closed before created | Which state machine/invariant was violated? |
+| Partial write | Header exists without line items | What happened along the transaction boundary/commit path? |
+| Cross-system mismatch | Ledger disagrees with order DB or reports | Which system is the system of record? |
+| Unexpected deletion | Records/partitions/files disappeared | Was there a TTL, retention rule, lifecycle job, or delete event? |
+| Stale data | UI/reports display old status | Cache/replica lag, or is the authoritative source also wrong? |
+| Corrupt artifact | Backup/export/file checksum mismatch | Is there an independent verifiable copy? |
+| Audit gap | Missing required actor/change record | Was logging delayed, dropped, or tampered with? |
+| Schema/encoding issue | Truncation, bad parsing, wrong timezone/currency conversion | What raw data and transform caused the drift? |
 
-### 2.1. Tín hiệu từ business invariant
+### 2.1. Signals from Business Invariants
 
-Business invariant là quy tắc phải luôn đúng theo nghiệp vụ. Ví dụ:
+A business invariant is a rule that must always hold in the domain. Examples:
 
-- Tổng số tiền phân bổ bằng tổng tiền giao dịch, trong cùng currency và rounding rule.
-- Một logical order chỉ có một trạng thái terminal hợp lệ.
-- Tổng debit/credit cân bằng theo quy tắc ledger.
-- Một event ID chỉ được áp dụng một lần cho consumer có semantics exactly-once ở tầng nghiệp vụ.
-- Mỗi child record phải tham chiếu parent hợp lệ.
-- Inventory không âm nếu business model không cho phép.
-- Một user/tenant không thể đọc hoặc sửa object ngoài phạm vi quyền.
+- Allocated amounts equal total transaction amount under the same currency and rounding rules.
+- One logical order has only one valid terminal state.
+- Total debits and credits balance per ledger rules.
+- An event ID is applied at most once in consumers with business-level exactly-once semantics.
+- Every child record references a valid parent.
+- Inventory cannot go negative unless the business model permits it.
+- A user/tenant cannot read or modify objects outside their authorized boundary.
 
-Khi invariant vi phạm, ghi tên invariant, nguồn kiểm tra, phạm vi, thời gian và số mẫu. Đừng chỉ ghi “data looks wrong”.
+When an invariant breaks, record the invariant name, verification source, scope, time, and sample count. Never write merely "data looks wrong."
 
-### 2.2. Tín hiệu từ nhiều nguồn độc lập
+### 2.2. Signals from Multiple Independent Sources
 
-Một dashboard có thể lấy dữ liệu từ cùng projection đang lỗi. Đối chiếu với nguồn độc lập phù hợp:
+A dashboard may pull from the very projection that is broken. Cross-check against appropriate independent sources:
 
-- Primary ledger và provider settlement.
-- Source database và downstream projection.
-- Producer event log và consumer offset.
-- Audit log và business object history.
-- Snapshot/checksum và backup catalog.
-- Customer report và server-side trace.
+- Primary ledger and provider settlement.
+- Source database and downstream projections.
+- Producer event log and consumer offsets.
+- Audit log and business object history.
+- Snapshots/checksums and backup catalog.
+- Customer reports and server-side traces.
 
-Không coi hai dashboard cùng đọc một bảng là hai nguồn độc lập.
+Never treat two dashboards reading the same table as two independent sources.
 
-## 3. Phân biệt integrity issue với trạng thái chưa đồng bộ
+## 3. Distinguishing Integrity Issues from Unsynchronized State
 
-Một số tình huống trông giống corruption nhưng có thể là consistency delay. Điều này không làm giảm yêu cầu bảo vệ nếu hậu quả tiềm tàng lớn; nó chỉ giúp chọn cách kiểm tra đúng.
+Some symptoms look like corruption yet stem from consistency lag. This does not reduce protection requirements when potential consequences are high; it simply guides proper verification.
 
-| Hiện tượng | Có thể là | Cách phân biệt |
+| Symptom | Could Be | How to Distinguish |
 |---|---|---|
-| Report thiếu bản ghi mới | Projection lag | So sánh source commit, consumer lag và freshness contract |
-| UI hiện trạng thái cũ | Cache stale | Đối chiếu system of record và cache invalidation |
-| Replica chưa có write | Replication lag | Xem replication position/LSN/GTID và consistency guarantee |
-| Request timeout, không có response | Commit outcome unknown | Tra transaction/ledger/idempotency record trước khi retry |
-| Hai event giống nhau | At-least-once delivery hợp lệ | Kiểm tra event ID, deduplication key và side effect |
-| Bản ghi bị xóa theo lịch | Retention/lifecycle policy | Kiểm tra policy, actor và audit event |
-| Tổng số liệu khác nhau | Window/currency/rounding mismatch | Đồng nhất thời gian, timezone, đơn vị và quy tắc tính |
+| Report missing recent records | Projection lag | Compare source commits, consumer lag, and freshness contracts |
+| UI shows old status | Stale cache | Cross-check system of record and cache invalidation |
+| Replica lacks recent writes | Replication lag | Check replication position/LSN/GTID and consistency guarantees |
+| Request timeout, no response | Unknown commit outcome | Look up transaction/ledger/idempotency records before retrying |
+| Two identical events | Valid at-least-once delivery | Check event ID, deduplication keys, and side effects |
+| Records deleted on schedule | Retention/lifecycle policy | Check policy, actor, and audit events |
+| Totals disagree | Window/currency/rounding mismatch | Align time range, timezone, units, and calculation rules |
 
-### 3.1. Unknown commit outcome
+### 3.1. Unknown Commit Outcome
 
-Đây là trường hợp quan trọng trong payment/order:
+This is critical in payments and orders:
 
-1. Client gửi thao tác.
-2. Service ghi transaction thành công.
-3. Response bị mất hoặc timeout.
-4. Client không biết thao tác đã commit hay chưa.
-5. Retry không có idempotency có thể tạo side effect thứ hai.
+1. Client submits operation.
+2. Service commits transaction successfully.
+3. Response drops or times out.
+4. Client does not know whether the operation committed.
+5. Retrying without idempotency creates a second side effect.
 
-Vì vậy, trạng thái phải là **pending/unknown** cho tới khi tra cứu theo idempotency key, transaction ID hoặc ledger. Không biến timeout thành failed definitive và không khuyến khích retry mù.
+Therefore, state must stay **pending/unknown** until checked by idempotency key, transaction ID, or ledger. Never convert timeouts into definitive failures and never advise blind retries.
 
-### 3.2. At-least-once delivery không đồng nghĩa corruption
+### 3.2. At-Least-Once Delivery Does Not Equal Corruption
 
-Queue có thể giao lại message sau crash hoặc timeout. Đây là semantics bình thường ở nhiều hệ thống. Vấn đề integrity xuất hiện khi consumer tạo side effect trùng vì thiếu idempotency/deduplication hoặc xử lý state transition sai.
+Queues can redeliver messages after crashes or timeouts. That is normal semantics in many systems. Integrity issues arise when consumers create duplicate side effects due to missing idempotency/deduplication or flawed state transitions.
 
-Kiểm tra:
+Check:
 
-- Message ID và logical operation ID.
-- Delivery count, redelivery reason và consumer offset.
-- Idempotency key/unique constraint.
-- Side effect đã commit chưa?
-- Deduplication record còn trong retention không?
+- Message ID and logical operation ID.
+- Delivery count, redelivery reason, and consumer offset.
+- Idempotency keys/unique constraints.
+- Whether the side effect already committed.
+- Whether deduplication records remain within retention.
 
-## 4. Phân loại rủi ro và ưu tiên bảo vệ
+## 4. Classifying Risk and Prioritizing Protection
 
-Mức độ ưu tiên không chỉ phụ thuộc số bản ghi. Một thay đổi sai trên một ledger hoặc một tenant có thể có hậu quả nghiêm trọng hơn nhiều lỗi hiển thị không trọng yếu.
+Priority does not depend solely on record counts. A wrong modification on one ledger or one tenant can carry far greater consequences than many minor display glitches.
 
-Đánh giá theo:
+Evaluate by:
 
 - **Data class:** financial ledger, identity/access, personal data, health/safety, configuration, analytics, cache.
-- **Business criticality:** giao dịch, quyền lợi, fulfillment, regulatory reporting, audit.
-- **Integrity property:** sai giá trị, thiếu, trùng, unauthorized, sai thứ tự, không truy vết.
+- **Business criticality:** transactions, entitlements, fulfillment, regulatory reporting, audits.
+- **Integrity property:** wrong value, missing, duplicate, unauthorized, misordered, untraceable.
 - **Scope:** tenant, account, region, object, partition, time window.
 - **Propagation:** downstream systems, exports, notifications, external partners.
-- **Reversibility:** có thể tái tạo từ source of record hay không.
-- **Time sensitivity:** đang tiếp tục ghi sai? Backup/retention sắp bị ghi đè/hết hạn?
-- **Confidence:** nguồn nào xác nhận, phần nào còn unknown?
+- **Reversibility:** whether data can be reconstructed from a system of record.
+- **Time sensitivity:** are bad writes still ongoing? Are backups/retention about to overwrite or expire?
+- **Confidence:** which sources confirm it, and what remains unknown?
 
-### 4.1. Tình huống cần chuyển cấp ngay
+### 4.1. Situations Requiring Immediate Escalation
 
-Theo policy, gọi IC và domain owner ngay khi có dấu hiệu:
+Per policy, engage the IC and domain owners immediately when signs appear of:
 
-- Unauthorized access hoặc unauthorized mutation.
-- Financial ledger/payment/order state không rõ hoặc có duplicate.
-- Dữ liệu bị xóa/sửa hàng loạt hoặc đang tiếp diễn.
-- Mất audit trail, backup hoặc khả năng khôi phục.
-- Một job/consumer tiếp tục ghi sai lên nhiều partition/tenant.
-- Có khả năng dữ liệu sai đã được export/chia sẻ ra ngoài.
-- Safety-critical hoặc regulatory records có thể sai.
-- Primary và replica/backup có thể cùng bị ảnh hưởng.
+- Unauthorized access or unauthorized mutation.
+- Unclear financial ledger/payment/order state or duplicates.
+- Mass or ongoing deletion/modification of data.
+- Loss of audit trails, backups, or recoverability.
+- A job/consumer continuing to write bad data across partitions/tenants.
+- Potential export or external sharing of bad data.
+- Potentially inaccurate safety-critical or regulatory records.
+- Primary and replicas/backups potentially impacted together.
 
-Không chờ hoàn tất impact count. Chuyển cấp trước, tiếp tục định lượng sau.
+Do not wait to finish impact counts. Escalate first, quantify concurrently.
 
-### 4.2. Đánh giá mức độ theo policy hiện hành
+### 4.2. Assessing Severity Under Current Policy
 
-Handoff nên nêu impact, data class, business invariant bị vi phạm, scope, propagation, reversibility và confidence. IC cùng Security/Data/Payment/Privacy owner quyết định severity theo policy. Bài học này không tự đặt ngưỡng SEV hoặc thay thế quy định pháp lý/ngành.
+Handoffs should state impact, data class, violated business invariant, scope, propagation, reversibility, and confidence. The IC alongside Security/Data/Payment/Privacy owners sets severity per policy. This lesson does not set SEV thresholds or replace legal/industry regulations.
 
-## 5. Nguyên tắc ưu tiên: bảo vệ trước, sửa sau
+## 5. Priority Principle: Protect First, Repair Later
 
-Khi nghi ngờ integrity, thứ tự tư duy hữu ích là:
+When integrity is suspected, a helpful order of thinking is:
 
-1. **Stop further harm:** ngăn thao tác có khả năng tiếp tục ghi sai, xóa, nhân bản hoặc lan truyền.
-2. **Protect known-good state:** bảo vệ nguồn dữ liệu, backup, replica và checkpoint có thể còn đúng.
-3. **Preserve evidence:** giữ audit, logs, offsets, snapshots, job state và metadata.
-4. **Bound the scope:** xác định object/tenant/partition/time range và downstream propagation.
-5. **Choose a safe repair path:** reconciliation, replay, restore hoặc compensation có kiểm soát.
-6. **Verify invariants:** chứng minh dữ liệu và business outcomes đã trở lại trạng thái đúng.
+1. **Stop further harm:** block operations likely to continue writing bad data, deleting, duplicating, or propagating.
+2. **Protect known-good state:** safeguard data sources, backups, replicas, and checkpoints that may still be clean.
+3. **Preserve evidence:** retain audits, logs, offsets, snapshots, job states, and metadata.
+4. **Bound the scope:** identify objects/tenants/partitions/time ranges and downstream propagation.
+5. **Choose a safe repair path:** controlled reconciliation, replay, restore, or compensation.
+6. **Verify invariants:** prove data and business outcomes returned to valid states.
 
-Không phải lúc nào cũng thực hiện theo một chuỗi cứng. Security incident có thể cần containment tức thời; database owner có thể phải giữ nguyên hiện trạng trước một thao tác có thể làm mất evidence. IC và domain owner điều phối thứ tự theo rủi ro thực tế.
+It is not always a rigid sequence. A security incident may require immediate containment; a database owner may need to freeze state before an operation wipes evidence. The IC and domain owners coordinate sequence based on actual risk.
 
-## 6. Containment: ngăn dữ liệu sai tiếp tục phát sinh
+## 6. Containment: Stopping Further Bad Data
 
-Containment là biện pháp giới hạn thiệt hại trong lúc điều tra. Nó có thể làm giảm availability hoặc throughput tạm thời; trade-off phải được IC/owner đánh giá và truyền thông.
+Containment limits damage during investigation. It may temporarily reduce availability or throughput; trade-offs must be evaluated and communicated by the IC/owners.
 
-### 6.1. Các dạng containment thường gặp
+### 6.1. Common Containment Measures
 
-| Biện pháp | Mục đích | Điều phải xác minh |
+| Measure | Purpose | What Must Be Verified |
 |---|---|---|
-| Pause/stop writer hoặc consumer | Ngăn ghi sai tiếp tục | Phạm vi, queue retention, side effect đang chạy |
-| Quarantine một tenant/partition/object | Cô lập dữ liệu/cohort nghi ngờ | Có ảnh hưởng tenant khác hoặc shared partition không |
-| Disable feature/automation | Ngăn code path tạo mutation | Flag propagation và trạng thái runtime |
-| Disable destructive job | Ngăn delete/overwrite/backfill tiếp diễn | Job scheduler, in-flight tasks và owner |
-| Restrict write permission | Chặn actor/path nghi ngờ | Quyền break-glass, service accounts và recovery access |
-| Rate limit hoặc shed load | Giảm áp lực lên hệ thống dữ liệu | Ưu tiên critical operations, retry behavior |
-| Isolate external integration | Ngăn event/command sai lan ra ngoài | Callback, reconciliation và external state |
-| Freeze risky migration | Dừng thay đổi schema/data tiếp diễn | Transaction/lock state và compatibility |
+| Pause/stop writer or consumer | Stop bad writes from continuing | Scope, queue retention, in-flight side effects |
+| Quarantine tenant/partition/object | Isolate suspected data/cohort | Impact on other tenants or shared partitions |
+| Disable feature/automation | Block mutating code path | Flag propagation and runtime state |
+| Disable destructive job | Stop ongoing delete/overwrite/backfill | Job scheduler, in-flight tasks, and owner |
+| Restrict write permissions | Block suspected actor/path | Break-glass rights, service accounts, recovery access |
+| Rate limit or shed load | Relieve pressure on data systems | Critical operation priority, retry behavior |
+| Isolate external integration | Stop bad events/commands spreading outward | Callbacks, reconciliation, and external state |
+| Freeze risky migration | Halt ongoing schema/data changes | Transaction/lock state and compatibility |
 
-### 6.2. Chọn containment nhỏ nhất có hiệu quả
+### 6.2. Choose the Narrowest Effective Containment
 
-Ưu tiên containment giới hạn ở failure domain đã có evidence:
+Prefer containment bounded to the failure domain backed by evidence:
 
-- Một tenant bị ảnh hưởng: xem xét quarantine tenant theo policy.
-- Một consumer group tạo duplicate: pause group đó nếu an toàn, không dừng toàn broker mặc định.
-- Một batch job đang overwrite dữ liệu: dừng job/partition phù hợp sau khi xác định in-flight work.
-- Một feature flag mở code path sai: disable cohort phù hợp sau khi IC/change owner phê duyệt.
+- One tenant affected: consider quarantining that tenant per policy.
+- One consumer group creating duplicates: pause that group if safe, rather than stopping the entire broker by default.
+- One batch job overwriting data: stop that job/partition after checking in-flight work.
+- One feature flag opening a bad code path: disable the target cohort after IC/change owner approval.
 
-Nếu scope chưa rõ và mutation đang lan rộng, có thể cần biện pháp rộng hơn. Ghi rõ lý do, tác động availability và điều kiện gỡ containment.
+If scope is unclear and mutations are spreading, broader containment may be needed. Record rationale, availability impact, and lift conditions.
 
-### 6.3. Pause không có nghĩa dữ liệu đã an toàn
+### 6.3. Pausing Does Not Automatically Make Data Safe
 
-Khi dừng writer:
+When stopping a writer:
 
-- Transaction đang chạy có thể vẫn commit.
-- Worker khác có thể tiếp tục ghi.
-- Queue có thể vẫn nhận message.
-- External provider có thể đã thực hiện side effect.
-- Scheduled job hoặc retry queue có thể chạy lại.
-- Replica có thể tiếp tục apply log.
+- In-flight transactions may still commit.
+- Other workers may keep writing.
+- Queues may keep accepting messages.
+- External providers may have already executed side effects.
+- Scheduled jobs or retry queues may run again.
+- Replicas may keep applying logs.
 
-Xác minh các đường ghi liên quan và trạng thái in-flight; đừng chỉ nhìn một process đã dừng.
+Verify all related write paths and in-flight states; never assume stopping one process stops all writes.
 
-## 7. Quyền hạn và phối hợp trước thao tác bảo vệ dữ liệu
+## 7. Authority and Coordination Before Data-Protection Actions
 
-Các thao tác như pause writer, revoke credential, promote replica, restore backup, disable integration hoặc quarantine tenant có thể ảnh hưởng lớn. Phải tuân thủ authority và emergency procedure của tổ chức.
+Actions like pausing writers, revoking credentials, promoting replicas, restoring backups, disabling integrations, or quarantining tenants carry major consequences. Follow organizational authority and emergency procedures.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Incident Commander | Điều phối, ưu tiên, phân cấp và quyết định theo authority/policy |
-| Database/Data Platform Owner | Đánh giá transaction, consistency, backup, replication và recovery |
-| Service Technical Lead | Xác định code path, writers, consumers, retries và in-flight work |
-| Data Owner/Steward | Xác định system of record, invariant, data class và semantics |
-| Payment/Finance Owner | Xác minh ledger, settlement, duplicate và reconciliation |
-| Security/Privacy | Điều tra unauthorized access/mutation, bảo toàn evidence và containment |
-| SRE/Platform | Hỗ trợ hạ tầng, snapshot, storage, access và runtime controls |
-| Scribe | Ghi timeline, action, approval, evidence và ownership |
-| Comms/Support | Truyền thông theo scope đã xác minh và nội dung được duyệt |
+| Incident Commander | Coordinates, prioritizes, classifies, and decides per authority/policy |
+| Database/Data Platform Owner | Evaluates transactions, consistency, backups, replication, and recovery |
+| Service Technical Lead | Identifies code paths, writers, consumers, retries, and in-flight work |
+| Data Owner/Steward | Identifies systems of record, invariants, data classes, and semantics |
+| Payment/Finance Owner | Verifies ledgers, settlements, duplicates, and reconciliation |
+| Security/Privacy | Investigates unauthorized access/mutation, preserves evidence, handles containment |
+| SRE/Platform | Supports infrastructure, snapshots, storage, access, and runtime controls |
+| Scribe | Records timelines, actions, approvals, evidence, and ownership |
+| Comms/Support | Communicates verified scope and approved messaging |
 
-### 7.1. Câu hỏi trước khi dừng writer hoặc consumer
+### 7.1. Questions Before Stopping a Writer or Consumer
 
-- Chính xác writer/consumer/job nào đang tạo mutation?
-- Có transaction in-flight hoặc batch đang chạy không?
-- Pause có làm mất message, timeout transaction hoặc phá ordering không?
-- Queue retention/TTL đủ để chờ xử lý không?
-- Có downstream writer khác hoặc manual process không?
-- Ai phê duyệt, ai thực hiện, ai xác minh?
-- Stop condition và cách resume an toàn là gì?
+- Which exact writer/consumer/job is generating mutations?
+- Are transactions in flight or batches currently running?
+- Will pausing drop messages, time out transactions, or break ordering?
+- Is queue retention/TTL long enough to wait out the pause?
+- Are there other downstream writers or manual processes?
+- Who approves, who executes, and who verifies?
+- What are the stop conditions and safe resume procedure?
 
-### 7.2. Câu hỏi trước khi thay đổi quyền/credential
+### 7.2. Questions Before Changing Permissions/Credentials
 
-- Actor/credential nào bị nghi ngờ và evidence nào hỗ trợ?
-- Credential đó dùng chung cho service/tenant nào?
-- Có break-glass path an toàn và được audit không?
-- Rotation/revocation có làm các service khác mất khả năng hoạt động không?
-- Security/Privacy owner đã được thông báo theo quy trình chưa?
+- Which actor/credential is suspected and what evidence supports it?
+- Which services/tenants share that credential?
+- Is there a safe, audited break-glass path?
+- Could rotation/revocation cause unintended outages for other services?
+- Has the Security/Privacy owner been notified per procedure?
 
-Không đưa secret vào incident channel. Dùng secret manager và quy trình access có audit.
+Never put secrets into incident channels. Use secret managers and audited access workflows.
 
-## 8. Bảo toàn bằng chứng và trạng thái dữ liệu
+## 8. Preserving Evidence and Data State
 
-Containment không được phá hủy khả năng xác định chuyện gì đã xảy ra. Bảo toàn evidence là một workstream riêng, phối hợp với Data/Security owner.
+Containment must not destroy the ability to determine what happened. Evidence preservation is its own workstream, coordinated with Data/Security owners.
 
-### 8.1. Các loại evidence cần cân nhắc
+### 8.1. Evidence Types to Consider
 
-- Database transaction/audit logs và change history.
+- Database transaction/audit logs and change history.
 - Application logs, traces, request/correlation IDs.
-- Queue offsets, message IDs, delivery count, consumer checkpoints.
-- Job scheduler history, run IDs, input/output manifests.
-- Backup catalog, snapshot IDs, restore points và retention metadata.
-- Replication position/lag và replica topology.
-- Schema/migration version, constraint và index state.
-- IAM/access audit, actor identity và permission changes.
-- Checksums, row counts, object version IDs và manifest.
-- Provider receipts, settlement files và webhook/callback history.
+- Queue offsets, message IDs, delivery counts, consumer checkpoints.
+- Job scheduler histories, run IDs, input/output manifests.
+- Backup catalogs, snapshot IDs, restore points, and retention metadata.
+- Replication positions/lag and replica topology.
+- Schema/migration versions, constraints, and index states.
+- IAM/access audits, actor identities, and permission changes.
+- Checksums, row counts, object version IDs, and manifests.
+- Provider receipts, settlement files, and webhook/callback histories.
 
-### 8.2. Ghi metadata thay vì sao chép dữ liệu nhạy cảm
+### 8.2. Record Metadata Instead of Copying Sensitive Data
 
-Incident record nên chứa:
+Incident records should contain:
 
-- Evidence ID và vị trí lưu được phân quyền.
-- Thời điểm capture và timezone.
-- Nguồn, hệ thống, cluster, tenant/partition.
+- Evidence ID and access-controlled storage location.
+- Capture timestamp and timezone.
+- Source, system, cluster, tenant/partition.
 - Snapshot/backup/checkpoint identifier.
-- Hash/checksum và phương pháp tạo nếu áp dụng.
-- Người thu thập, người xác minh và chain-of-custody theo policy.
-- Giới hạn, retention và trạng thái access.
+- Hash/checksum and generation method if applicable.
+- Collector, verifier, and chain-of-custody per policy.
+- Limitations, retention, and access status.
 
-Không paste raw PII, payment credentials, private keys hoặc secret vào chat/ticket không được phép. Chỉ tham chiếu evidence store được phê duyệt.
+Never paste raw PII, payment credentials, private keys, or secrets into unauthorized chats/tickets. Reference only approved evidence stores.
 
-### 8.3. Snapshot không tự động là backup có thể phục hồi
+### 8.3. A Snapshot Is Not Automatically a Recoverable Backup
 
-Snapshot có thể:
+A snapshot may:
 
-- Không nhất quán nếu không phối hợp transaction/log state.
-- Không bao gồm object store, queue hoặc external system.
-- Bị lỗi quyền truy cập hoặc encryption key.
-- Đã chứa dữ liệu sai trước thời điểm capture.
-- Có retention ngắn hoặc cùng failure domain với primary.
+- Be inconsistent if not coordinated with transaction/log state.
+- Exclude object stores, queues, or external systems.
+- Have broken access permissions or missing encryption keys.
+- Already contain bad data prior to capture time.
+- Have short retention or share a failure domain with primary.
 
-Xác minh loại snapshot, consistency guarantee, restore procedure, key access và tính độc lập. Đừng tuyên bố “đã có backup an toàn” chỉ vì catalog hiển thị một snapshot.
+Verify snapshot type, consistency guarantees, restore procedures, key access, and independence. Never claim "we have a safe backup" just because the catalog lists a snapshot.
 
-## 9. Bảo vệ backup, replica và bản sao có thể còn đúng
+## 9. Protecting Backups, Replicas, and Potentially Clean Copies
 
-Khi integrity bị nghi ngờ, backup/replica cũng có thể bị ảnh hưởng bởi replication hoặc retention.
+When integrity is suspected, backups and replicas can also be endangered by replication or retention.
 
-### 9.1. Replica không phải lúc nào cũng là bản sao tốt
+### 9.1. Replicas Are Not Always Clean Copies
 
-- Synchronous replica có thể đã nhận cùng dữ liệu sai.
-- Asynchronous replica có thể chậm nhưng chứa trạng thái trước một mutation.
-- Một replica có thể đã apply delete/update sai.
-- Failover có thể promote một node chưa đủ log hoặc đã có corruption.
+- Synchronous replicas may have already received the exact same bad writes.
+- Asynchronous replicas may lag yet hold pre-mutation state.
+- A replica may have already applied bad deletes/updates.
+- Failover may promote a node missing logs or already carrying corruption.
 
-Trước promote/failover, Data Platform Owner phải xác minh replication position, consistency, write history và policy.
+Before promoting or failing over, the Data Platform Owner must verify replication position, consistency, write history, and policy.
 
-### 9.2. Bảo vệ restore points
+### 9.2. Protecting Restore Points
 
-Kiểm tra:
+Check:
 
-- Backup/snapshot trước thời điểm nghi ngờ đầu tiên.
-- Immutable/WORM retention nếu tổ chức hỗ trợ.
-- Backup catalog và quyền xóa/thay đổi.
-- Encryption key và khả năng giải mã.
-- Offsite/cross-account/cross-region copy.
-- Restore test gần nhất và known limitations.
+- Backups/snapshots taken prior to the earliest suspected time.
+- Immutable/WORM retention if supported by the organization.
+- Backup catalog and delete/modify permissions.
+- Encryption keys and decryption capability.
+- Offsite/cross-account/cross-region copies.
+- Latest restore tests and known limitations.
 
-Không tự xóa, overwrite, rotate hoặc expire bản sao có thể cần cho điều tra. Nếu nghi ngờ credential compromise, phối hợp Security/Storage owner để bảo vệ backup account và audit.
+Never delete, overwrite, rotate, or expire copies potentially needed for investigation. If credential compromise is suspected, coordinate with Security/Storage owners to protect backup accounts and audits.
 
-### 9.3. Chọn mốc dữ liệu cần giữ
+### 9.3. Choosing Data Checkpoints to Retain
 
-Ghi rõ:
+Explicitly record:
 
 - Earliest plausible corruption time.
 - Latest known-good checkpoint.
 - First known-bad observation.
-- Backup/snapshot/replica positions quanh các mốc.
-- Log/CDC/queue retention có thể mất trước khi investigation hoàn tất.
+- Backup/snapshot/replica positions around those times.
+- Log/CDC/queue retention that might expire before investigation finishes.
 
-Nếu onset chưa rõ, giữ nhiều restore points hợp lý theo policy thay vì chọn một mốc duy nhất theo phỏng đoán.
+When onset is unclear, retain multiple plausible restore points per policy rather than picking one timestamp on guesswork.
 
-## 10. Xác định phạm vi dữ liệu bị ảnh hưởng
+## 10. Defining the Scope of Affected Data
 
-Scope cần cụ thể tới đối tượng dữ liệu và đường lan truyền.
+Scope must be concrete down to data objects and propagation paths.
 
-### 10.1. Các chiều scope
+### 10.1. Scope Dimensions
 
-| Chiều | Ví dụ |
+| Dimension | Examples |
 |---|---|
 | System of record | Ledger, order DB, identity store |
 | Data object | Account, order, payment, inventory item, report |
@@ -356,301 +356,301 @@ Scope cần cụ thể tới đối tượng dữ liệu và đường lan truy�
 | Operation | Create/update/delete/transfer/refund/replay |
 | Actor/path | Service account, user role, job, API, integration |
 | Time | Event time, commit time, first bad, last known good |
-| Downstream | Export, analytics, cache, notification, partner |
+| Downstream | Exports, analytics, caches, notifications, partners |
 | Data class | Financial, personal, operational, configuration |
 
-### 10.2. Phân loại trạng thái
+### 10.2. Status Classification
 
-- **Confirmed affected:** có bằng chứng trực tiếp invariant hoặc object đã sai/mất/trùng/unauthorized.
-- **Likely affected:** thuộc cohort/path nghi ngờ với bằng chứng mạnh nhưng chưa xác minh từng object.
-- **Checked unaffected:** đã kiểm tra nguồn phù hợp trong phạm vi và cửa sổ cụ thể.
-- **Unknown/unobserved:** thiếu telemetry, retention, access hoặc định nghĩa nguồn chuẩn.
-- **Recovered/reconciled:** đã sửa hoặc đối soát và đạt recovery criteria.
+- **Confirmed affected:** direct evidence that invariants or objects are wrong/missing/duplicate/unauthorized.
+- **Likely affected:** belongs to a suspected cohort/path with strong evidence, pending per-object check.
+- **Checked unaffected:** verified via suitable sources in a specific scope and window.
+- **Unknown/unobserved:** missing telemetry, retention, access, or authoritative definition.
+- **Recovered/reconciled:** repaired or reconciled and meeting recovery criteria.
 
-Không dùng “unaffected” khi chỉ không có alert. Không gọi “recovered” khi chỉ mới replay hoặc restore mà chưa kiểm tra invariant.
+Never use "unaffected" when alerts are merely absent. Never call "recovered" after merely replaying or restoring without checking invariants.
 
-### 10.3. Định lượng mà không làm tăng rủi ro
+### 10.3. Quantifying Without Adding Risk
 
-Ưu tiên query read-only, snapshot hoặc aggregate an toàn. Tránh full-table scan gây tải trong incident nếu chưa được DB owner phê duyệt. Ghi:
+Prefer read-only queries, snapshots, or safe aggregates. Avoid load-inducing full-table scans during an incident unless approved by the DB owner. Record:
 
-- Số object kiểm tra và mẫu số.
-- Time window và timezone.
-- Filter/partition/tenant.
-- Query version và consistency level.
-- Sampling/limit và false-negative risk.
-- Có tính unique logical object hay raw event/attempt.
+- Inspected object count and denominator.
+- Time window and timezone.
+- Filters/partitions/tenants.
+- Query version and consistency level.
+- Sampling/limits and false-negative risk.
+- Whether counts reflect unique logical objects or raw events/attempts.
 
-Ví dụ:
+Example:
 
-> Đã xác nhận 42/12.400 payment ledger entries trong shard A có state transition không hợp lệ từ 08:00–09:00 UTC. Chưa kiểm tra shard B/C; không suy ra toàn hệ thống có cùng tỷ lệ.
+> Confirmed 42/12,400 payment ledger entries in shard A have invalid state transitions during 08:00–09:00 UTC. Shards B/C not yet checked; do not extrapolate the same rate system-wide.
 
-## 11. Tìm system of record và business invariant
+## 11. Identifying the System of Record and Business Invariants
 
-Khi hai hệ thống khác nhau, cần biết nguồn nào có thẩm quyền cho từng thuộc tính.
+When two systems disagree, identify which source is authoritative for each attribute.
 
-Ví dụ:
+Examples:
 
-- Payment provider xác nhận capture; internal ledger ghi nhận financial posting.
-- Order service quản lý order lifecycle; search index là projection.
-- Identity provider là nguồn token; application database lưu profile.
-- Inventory ledger quản lý stock movement; dashboard là aggregate.
+- Payment provider confirms capture; internal ledger records financial postings.
+- Order service manages order lifecycle; search index is a projection.
+- Identity provider is source of tokens; application database stores profiles.
+- Inventory ledger manages stock movements; dashboard is an aggregate.
 
-Không có một system of record duy nhất cho mọi field. Ghi:
+No single system of record owns every field. Record:
 
-- Object/attribute đang kiểm tra.
-- Authoritative source cho attribute đó.
-- Event/transaction ID liên kết các hệ thống.
-- Quy tắc thời gian, currency, rounding, timezone.
-- Invariant và trạng thái hợp lệ.
-- Owner xác nhận semantics.
+- Object/attribute under inspection.
+- Authoritative source for that attribute.
+- Event/transaction IDs linking systems.
+- Time, currency, rounding, and timezone rules.
+- Invariants and valid states.
+- Owner confirming semantics.
 
-### 11.1. Ví dụ: Order và Payment khác trạng thái
+### 11.1. Example: Order and Payment States Disagree
 
-Order hiển thị PENDING, provider trả CAPTURED, ledger chưa có posting. Không thể chỉ update order thành PAID dựa trên một response rời rạc. Cần Payment Owner đối chiếu provider reference, ledger, idempotency key và settlement semantics trước khi repair.
+Order shows PENDING, provider returns CAPTURED, ledger has no posting. You cannot just update the order to PAID based on one isolated response. The Payment Owner must reconcile provider reference, ledger, idempotency key, and settlement semantics before repairing.
 
-### 11.2. Ví dụ: report sai nhưng source đúng
+### 11.2. Example: Report Wrong While Source Is Correct
 
-Report projection thiếu event do consumer lag, trong khi source ledger và event log đầy đủ. Đây có thể là processing/reconciliation issue chứ không phải mất dữ liệu nguồn. Containment có thể là pause export/report distribution, bảo vệ event retention và xử lý consumer an toàn.
+A report projection misses events due to consumer lag, while source ledger and event log are intact. This may be a processing/reconciliation issue rather than source data loss. Containment may mean pausing report distribution/exports, protecting event retention, and safely catching up consumers.
 
-## 12. Kiểm soát retry, replay và automation
+## 12. Controlling Retries, Replays, and Automation
 
-Retry/replay có thể cứu dữ liệu bị bỏ lỡ, nhưng cũng có thể nhân bản side effect hoặc ghi đè trạng thái đúng.
+Retries/replays can rescue missed data, yet can also duplicate side effects or overwrite valid states.
 
-### 12.1. Trước khi retry
+### 12.1. Before Retrying
 
-- Có biết operation gốc đã commit chưa?
-- Có idempotency key ổn định không?
-- Key có được giữ trong toàn bộ retry window không?
-- Unique constraint/deduplication có hoạt động không?
-- Operation có side effect bên ngoài DB không?
-- Retry có thể chạy song song hoặc đổi thứ tự không?
-- Có thể query trạng thái hiện tại trước khi thử lại không?
+- Do we know whether the original operation committed?
+- Is there a stable idempotency key?
+- Is that key retained across the entire retry window?
+- Are unique constraints/deduplication functioning?
+- Does the operation have side effects outside the DB?
+- Could retries execute in parallel or out of order?
+- Can current state be queried before retrying?
 
-### 12.2. Trước khi replay queue/event
+### 12.2. Before Replaying Queues/Events
 
-- Xác định event range, offset và partition.
-- Bảo toàn checkpoint/offset hiện tại.
-- Kiểm tra consumer idempotency và schema compatibility.
-- Xác định side effects đã thực hiện.
-- Chọn replay vào isolated target/staging nếu có.
-- Giới hạn batch/rate và theo dõi duplicate/error.
-- Có stop condition và owner chịu trách nhiệm.
+- Identify event range, offsets, and partitions.
+- Preserve current checkpoints/offsets.
+- Check consumer idempotency and schema compatibility.
+- Identify side effects already executed.
+- Consider replaying into an isolated target/staging first if available.
+- Cap batch size/rate and monitor duplicates/errors.
+- Set stop conditions and an accountable owner.
 
-Không replay toàn bộ queue trong production chỉ để “xem có hết lỗi không”.
+Never replay an entire production queue just to "see if the errors clear."
 
-### 12.3. Kiểm soát scheduled job và backfill
+### 12.3. Controlling Scheduled Jobs and Backfills
 
-Khi nghi ngờ một job ghi sai:
+When suspecting a job wrote bad data:
 
-- Xác định scheduler, run ID, input manifest và output range.
-- Dừng hoặc hold các lần chạy tiếp theo theo authority.
-- Kiểm tra các task/partition đang in-flight.
-- Giữ logs, checkpoints và output artifacts.
-- Không chạy lại job trước khi biết idempotency và write semantics.
-- Tạo kế hoạch repair/rebuild với dry-run và review.
+- Identify scheduler, run ID, input manifest, and output range.
+- Hold subsequent runs or stop the job per authority.
+- Check in-flight tasks/partitions.
+- Retain logs, checkpoints, and output artifacts.
+- Do not rerun the job before confirming idempotency and write semantics.
+- Build a repair/rebuild plan with dry-runs and review.
 
-## 13. Chọn repair, reconciliation, restore hay compensation
+## 13. Choosing Repair, Reconciliation, Restore, or Compensation
 
-Các phương án này khác nhau và cần owner chuyên môn.
+These paths differ significantly and require domain owners.
 
-| Phương án | Dùng khi | Điều kiện quan trọng |
+| Approach | When to Use | Key Conditions |
 |---|---|---|
-| Reconciliation | Hai hệ thống lệch trạng thái nhưng có nguồn chuẩn | Authoritative source, matching keys, rules và exception handling |
-| Targeted repair | Phạm vi object sai đã xác định | Reviewed mapping, before/after, audit và dry-run |
-| Replay/reprocess | Event/job chưa được xử lý đúng | Idempotency, ordering, deduplication và bounded range |
-| Restore | Dữ liệu nguồn bị mất/sai và có restore point phù hợp | Consistent backup, PITR/logs, dependency coordination |
-| Compensation | Side effect đã xảy ra và không thể rollback trực tiếp | Business approval, ledger trail và idempotent compensation |
-| Rebuild projection | Source of record đúng, downstream projection sai | Reproducible inputs, versioned logic và validation |
+| Reconciliation | Two systems drifted yet an authoritative source exists | Authoritative source, matching keys, rules, and exception handling |
+| Targeted repair | Scope of bad objects is bounded and identified | Reviewed mapping, before/after, audit, and dry-run |
+| Replay/reprocess | Events/jobs were not processed properly | Idempotency, ordering, deduplication, and bounded range |
+| Restore | Source data lost/corrupted and valid restore point exists | Consistent backup, PITR/logs, dependency coordination |
+| Compensation | Side effect already occurred and cannot directly roll back | Business approval, ledger trail, and idempotent compensation |
+| Rebuild projection | System of record is valid; downstream projection is wrong | Reproducible inputs, versioned logic, and validation |
 
-### 13.1. Không sửa trực tiếp trước khi xác định semantics
+### 13.1. Never Edit Directly Before Confirming Semantics
 
-Một SQL update có thể làm một dashboard trông đúng nhưng phá ledger, audit hoặc downstream event. Repair phải có:
+A quick SQL update might make a dashboard look right while breaking ledgers, audits, or downstream events. Repairs require:
 
-- Owner nghiệp vụ xác nhận giá trị đúng.
-- Data/DB owner xác nhận cách thực hiện.
-- Scope và query xác định object.
-- Dry-run/count và expected result.
-- Approval/change record theo policy.
-- Backup/snapshot/evidence phù hợp.
-- Audit before/after và verification.
-- Kế hoạch dừng/rollback/compensation nếu kết quả lệch.
+- Business owner confirming intended values.
+- Data/DB owner confirming execution method.
+- Scope and queries identifying target objects.
+- Dry-run/counts and expected outcomes.
+- Approval/change record per policy.
+- Appropriate backups/snapshots/evidence.
+- Before/after audits and verification.
+- Stop/rollback/compensation plan if results diverge.
 
-### 13.2. Restore có thể phục hồi lỗi này nhưng làm mất thay đổi hợp lệ khác
+### 13.2. Restoring Can Fix This Fault While Losing Other Valid Writes
 
-Point-in-time restore về trước corruption có thể bỏ mất các transaction hợp lệ sau mốc đó. Cần xác định:
+A point-in-time restore prior to corruption can discard valid transactions committed afterward. Determine:
 
-- Restore scope: toàn cluster, database, table, tenant hay object.
-- Các write hợp lệ sau restore point.
-- Cách capture và replay các write hợp lệ.
-- External side effects không nằm trong database.
-- Cross-system consistency và ordering.
-- Maintenance window và user impact.
+- Restore scope: entire cluster, database, table, tenant, or object.
+- Valid writes occurring after the restore point.
+- How valid writes will be captured and replayed.
+- External side effects outside the database.
+- Cross-system consistency and ordering.
+- Maintenance window and user impact.
 
-Đừng khôi phục toàn bộ production database chỉ từ một giả thuyết hoặc một backup timestamp.
+Never restore an entire production database based solely on a hypothesis or a single backup timestamp.
 
-## 14. Recovery verification: chứng minh dữ liệu đúng trở lại
+## 14. Recovery Verification: Proving Data Is Right Again
 
-Service health xanh không phải recovery gate đủ cho integrity.
+Green service health is not a sufficient recovery gate for data integrity.
 
-### 14.1. Các lớp xác minh
+### 14.1. Verification Layers
 
-1. **Technical:** writers/consumers chạy đúng, error rate và replication state ổn.
-2. **Structural:** schema, constraints, references, checksums và object counts hợp lệ.
-3. **Business:** invariants, ledger totals, state transitions và reconciliation đạt.
-4. **Scope:** tất cả tenant/partition/region bị ảnh hưởng đã được kiểm tra.
-5. **Downstream:** cache, projections, exports, notifications và partner systems được cập nhật.
-6. **Durability:** backup/checkpoint sau repair được tạo và kiểm chứng theo policy.
-7. **Monitoring:** guardrails theo dõi recurrence trong cửa sổ phù hợp.
+1. **Technical:** writers/consumers running cleanly, error rates and replication states stable.
+2. **Structural:** schemas, constraints, references, checksums, and object counts valid.
+3. **Business:** invariants, ledger totals, state transitions, and reconciliations pass.
+4. **Scope:** all affected tenants/partitions/regions verified.
+5. **Downstream:** caches, projections, exports, notifications, and partner systems updated.
+6. **Durability:** post-repair backups/checkpoints taken and verified per policy.
+7. **Monitoring:** guardrails watching for recurrence over an appropriate window.
 
-### 14.2. Recovery criteria phải cụ thể
+### 14.2. Recovery Criteria Must Be Concrete
 
-Ví dụ:
+Examples:
 
-- Không còn unauthorized writer; access audit đã review.
-- Mọi payment operation trong phạm vi có final state được đối soát.
-- Duplicate logical orders đã được phân loại và compensation theo policy.
-- Ledger invariants cân bằng trong các partition liên quan.
-- Queue backlog đã xử lý, không còn message quá TTL ngoài kế hoạch.
-- Downstream projections đạt freshness contract.
-- Snapshot/backup sau repair có thể đọc/restore theo quy trình.
+- No unauthorized writers remain; access audits reviewed.
+- Every payment operation in scope has a reconciled final state.
+- Duplicate logical orders classified and compensated per policy.
+- Ledger invariants balance across involved partitions.
+- Queue backlog drained, no unexpected TTL expirations.
+- Downstream projections meet freshness contracts.
+- Post-repair snapshots/backups readable/restorable per procedure.
 
-### 14.3. Recovery có thể theo từng cohort
+### 14.3. Recovery Can Progress by Cohort
 
-Region A có thể đã đúng trong khi region B chưa replay xong; tenant X đã reconciliation nhưng tenant Y còn unknown. Ghi recovery theo cohort và giữ incident mở/monitoring theo policy cho tới khi các gate cần thiết đạt.
+Region A may be clean while region B is still replaying; tenant X may be reconciled while tenant Y stays unknown. Track recovery by cohort and keep the incident/monitoring open per policy until required gates pass.
 
-## 15. Phối hợp Incident Command và truyền thông
+## 15. Coordinating Incident Command and Communications
 
-### 15.1. Handoff cho IC
+### 15.1. Handoff to the IC
 
-Gói cập nhật cần có:
+An update packet needs:
 
-> **Data integrity concern:** [object/invariant]. **Confirmed facts:** [nguồn và phạm vi]. **Suspected scope:** [tenant/partition/time]. **Current risk:** [mutation/propagation/retry]. **Containment:** [proposed/approved/applied/effective]. **Evidence preserved:** [IDs]. **Unknowns:** [owner]. **Decision needed:** [pause/quarantine/permission/restore]. **Next update:** [time/trigger].
+> **Data integrity concern:** [object/invariant]. **Confirmed facts:** [sources and scope]. **Suspected scope:** [tenant/partition/time]. **Current risk:** [mutation/propagation/retry]. **Containment:** [proposed/approved/applied/effective]. **Evidence preserved:** [IDs]. **Unknowns:** [owner]. **Decision needed:** [pause/quarantine/permission/restore]. **Next update:** [time/trigger].
 
-### 15.2. Phân công workstream
+### 15.2. Assigning Workstreams
 
-- Containment: ngăn mutation/propagation.
-- Evidence: giữ logs, snapshots, audit, checkpoints.
-- Scope: định lượng object/tenant/time.
-- Data semantics: system of record và invariant.
+- Containment: stop mutations/propagation.
+- Evidence: retain logs, snapshots, audits, checkpoints.
+- Scope: quantify objects/tenants/time.
+- Data semantics: systems of record and invariants.
 - Recovery: repair/replay/restore/reconciliation plan.
 - Security/Privacy: access/actor/data exposure.
-- Communications: stakeholder/customer update.
+- Communications: stakeholder/customer updates.
 
-Một IC có thể điều phối nhiều workstream; mỗi workstream vẫn cần owner và kết quả cụ thể.
+One IC can coordinate multiple workstreams; each workstream still needs an owner and concrete deliverables.
 
-### 15.3. Truyền thông thận trọng
+### 15.3. Cautious Communications
 
-Không nói:
+Never say:
 
-- “Không mất dữ liệu” khi chưa đối soát.
-- “Mọi giao dịch an toàn” khi có pending/unknown.
-- “Đã khôi phục” chỉ vì API trả 200.
-- “Không có truy cập trái phép” khi audit chưa được review.
+- "No data was lost" before reconciliation finishes.
+- "All transactions are safe" while pending/unknown items exist.
+- "Recovered" just because the API returns 200.
+- "No unauthorized access" before audits are reviewed.
 
-Có thể nói:
+You can say:
 
-> “Chúng tôi đang điều tra sự không nhất quán trong trạng thái [loại dữ liệu/hành trình] ở [phạm vi đã xác minh]. Một số thao tác đang được giữ ở trạng thái cần đối soát. Đội đã áp dụng [containment đã xác nhận] để ngăn tác động tiếp diễn và đang kiểm tra tính toàn vẹn trước khi xác nhận hoàn tất. Cập nhật tiếp theo: [mốc].”
+> "We are investigating an inconsistency in [data type/journey] states within [verified scope]. A subset of operations are being held for reconciliation. The team has applied [confirmed containment] to prevent further impact and is verifying integrity before confirming completion. Next update: [milestone]."
 
-Thông tin công khai, nghĩa vụ thông báo và nội dung pháp lý phải do role được ủy quyền phê duyệt.
+Public statements, notification obligations, and legal wording must be approved by authorized roles.
 
-## 16. Ví dụ thực hành: payment timeout và trạng thái không xác định
+## 16. Practice Example: Payment Timeouts and Uncertain State
 
-**Bối cảnh giả định:** Checkout gửi payment request. Một số request timeout sau khi provider nhận lệnh. Internal order vẫn PENDING; provider có thể đã capture. Client tự retry.
+**Hypothetical context:** Checkout sends payment requests. Several time out after the provider receives them. Internal orders stay PENDING; the provider may have captured. Clients retry automatically.
 
-### 16.1. Rủi ro
+### 16.1. Risks
 
-- Duplicate capture nếu retry không có idempotency.
-- Order và ledger không đồng bộ.
-- Customer bị trừ tiền nhưng không thấy order.
-- Callback đến muộn hoặc lặp.
-- Support khuyên retry làm tăng duplicate.
+- Duplicate captures if retries lack idempotency.
+- Order and ledger out of sync.
+- Customers charged without seeing orders.
+- Late or duplicate callbacks.
+- Support advising retries increases duplicates.
 
-### 16.2. Hành động ưu tiên
+### 16.2. Priority Actions
 
-1. Chuyển cấp cho IC và Payment Owner theo policy.
-2. Ghi trạng thái pending/unknown, không phân loại failed definitive.
-3. Tạm dừng retry tự động hoặc giới hạn path có nguy cơ tạo duplicate, chỉ theo authority và thiết kế hệ thống.
-4. Bảo toàn request ID, idempotency key reference, provider reference, callback log và ledger evidence trong kho phù hợp.
-5. Đối soát theo logical operation với provider/ledger.
-6. Xác định transaction đã capture, declined, chưa nhận hay chưa rõ.
-7. Thực hiện compensation/refund hoặc finalize order theo business/payment policy.
-8. Xác minh mỗi logical operation chỉ có kết quả hợp lệ và audit trail đầy đủ.
+1. Escalate to IC and Payment Owner per policy.
+2. Record pending/unknown state rather than classifying definitively failed.
+3. Pause automatic retries or bound duplicate-prone paths only per authority and system design.
+4. Preserve request IDs, idempotency key references, provider references, callback logs, and ledger evidence in an appropriate store.
+5. Reconcile per logical operation against provider/ledger.
+6. Determine whether each transaction captured, declined, never arrived, or remains unclear.
+7. Execute compensation/refunds or finalize orders per business/payment policy.
+8. Verify every logical operation has a single valid outcome and full audit trail.
 
-### 16.3. Handoff mẫu
+### 16.3. Sample Handoff
 
-> “Checkout production có 70 logical payment operations pending/unknown trong snapshot 09:15 UTC sau timeout tới provider. Chưa xác nhận provider đã capture hay chưa; không được hướng dẫn retry mù. Payment Owner đang đối soát bằng provider reference và ledger. Retry automation đang được đánh giá để containment theo IC. Evidence IDs: [restricted refs]. Cần IC điều phối Payment/Checkout và quyết định giới hạn retry.”
+> "Production Checkout has 70 logical payment operations pending/unknown in the 09:15 UTC snapshot following timeouts to the provider. Unconfirmed whether provider captured; blind retries must not be advised. Payment Owner is reconciling via provider references and ledger. Retry automation is under review for containment per IC. Evidence IDs: [restricted refs]. Need IC to coordinate Payment/Checkout and decide on bounding retries."
 
-## 17. Ví dụ thực hành: job backfill ghi sai dữ liệu
+## 17. Practice Example: Backfill Job Writing Bad Data
 
-**Bối cảnh giả định:** Một backfill chạy trên tenant cohort X, cập nhật sai timezone và ghi đè effective_at của các record. Job vẫn đang chạy.
+**Hypothetical context:** A backfill running on tenant cohort X applies the wrong timezone and overwrites `effective_at` on records. The job is still running.
 
-### 17.1. Ưu tiên
+### 17.1. Priorities
 
-- Xác định job/run ID, code/config version và input range.
-- Gọi IC, Data Owner và Database Owner.
-- Hold các lần chạy tiếp theo hoặc dừng job theo authority; xác minh in-flight partitions.
-- Bảo toàn input manifest, logs, checkpoint, output và audit.
-- Xác định record range đã ghi, chưa ghi và có thể bị ghi lại.
-- Bảo vệ backup/restore point trước thời điểm đầu tiên có thể sai.
-- Không chạy lại backfill với code đã sửa trước khi xác định repair plan.
+- Identify job/run ID, code/config version, and input range.
+- Page IC, Data Owner, and Database Owner.
+- Hold subsequent runs or stop the job per authority; check in-flight partitions.
+- Preserve input manifests, logs, checkpoints, outputs, and audits.
+- Identify written, unwritten, and potentially rewritable record ranges.
+- Protect backups/restore points prior to the earliest possible bad write.
+- Do not rerun the backfill with fixed code before finalizing a repair plan.
 
-### 17.2. Repair có kiểm soát
+### 17.2. Controlled Repair
 
-- Xác định timezone semantics và authoritative source.
-- Tạo query read-only để đếm scope.
-- Tạo dry-run mapping old → new intended value.
-- Review mẫu đại diện theo tenant/timezone.
-- Phê duyệt change/repair.
-- Chạy theo batch nhỏ, có checkpoint và stop condition.
-- Đối chiếu invariant và sample sau mỗi batch.
-- Cập nhật projection/downstream sau khi source đã đúng.
+- Confirm timezone semantics and authoritative source.
+- Run read-only queries to count scope.
+- Build a dry-run mapping old → new intended values.
+- Review representative samples across tenants/timezones.
+- Approve the change/repair.
+- Execute in small batches with checkpoints and stop conditions.
+- Verify invariants and samples after each batch.
+- Update projections/downstream once the source is valid.
 
-## 18. Ví dụ thực hành: unauthorized mutation
+## 18. Practice Example: Unauthorized Mutation
 
-**Bối cảnh giả định:** Audit log cho thấy một service account sửa owner field của object ngoài tenant được cấp quyền.
+**Hypothetical context:** Audit logs show a service account modifying owner fields on objects outside its authorized tenant.
 
-### 18.1. Hành động ban đầu
+### 18.1. Initial Actions
 
-1. Kích hoạt Security/Privacy incident process và thông báo IC theo policy.
-2. Bảo toàn audit/access logs, actor ID, session/reference, object IDs trong kho restricted.
-3. Phối hợp Security để quyết định revoke/isolate credential hoặc policy; không tự thu hồi credential dùng chung gây outage ngoài dự kiến.
-4. Xác định time window, tenant boundary, object scope và downstream access/export.
-5. Ngăn mutation tiếp diễn theo phương án được phê duyệt.
-6. Giữ nguyên evidence và chain-of-custody.
-7. Đánh giá data disclosure, access và nghĩa vụ thông báo với role chuyên trách.
+1. Trigger Security/Privacy incident procedures and notify the IC per policy.
+2. Preserve audit/access logs, actor IDs, sessions/references, and object IDs in a restricted store.
+3. Coordinate with Security to revoke/isolate credentials or policies; do not revoke shared credentials unilaterally and cause unintended outages.
+4. Determine time window, tenant boundaries, object scope, and downstream access/exports.
+5. Stop further mutations via approved plan.
+6. Preserve evidence and chain-of-custody.
+7. Assess data disclosure, access, and notification obligations with specialized roles.
 
-### 18.2. Điều cần tránh
+### 18.2. What to Avoid
 
-- Xóa log hoặc sửa record để “che” trạng thái bất thường.
-- Gửi raw PII/token vào kênh incident chung.
-- Revoke một credential shared mà không đánh giá blast radius/authority.
-- Tự kết luận không có exfiltration chỉ vì chưa thấy download event.
-- Thông báo ra ngoài trước khi nội dung được role có thẩm quyền duyệt.
+- Deleting logs or editing records to "hide" abnormal state.
+- Posting raw PII/tokens in general incident channels.
+- Revoking a shared credential without assessing blast radius/authority.
+- Concluding no exfiltration occurred simply because no download event appeared yet.
+- Communicating externally before authorized roles approve wording.
 
-## 19. Mẫu runbook quyết định bảo vệ dữ liệu
+## 19. Data Protection Decision Runbook Flow
 
 ```mermaid
 flowchart TD
-    A["Có tín hiệu nghi ngờ integrity"] --> B["Ghi object, invariant, source và as-of"]
-    B --> C{"Có rủi ro đang tiếp diễn hoặc lan rộng?"}
-    C -->|Có| D["Escalate IC và domain owner ngay"]
-    C -->|Chưa rõ| D
-    D --> E["Đánh giá writer, consumer, job, retry và external side effects"]
-    E --> F{"Containment an toàn đã được authority quyết định?"}
-    F -->|Có| G["Apply bounded containment; xác minh effective state"]
-    F -->|Chưa| H["Giữ nguyên hiện trạng an toàn; xin decision"]
-    G --> I["Preserve logs, audit, snapshots, backups, checkpoints"]
+    A["Suspected integrity signal"] --> B["Record object, invariant, source, and as-of"]
+    B --> C{"Ongoing or spreading risk?"}
+    C -->|Yes| D["Escalate to IC and domain owner immediately"]
+    C -->|Unclear| D
+    D --> E["Assess writers, consumers, jobs, retries, and external side effects"]
+    E --> F{"Safe containment decided by authority?"}
+    F -->|Yes| G["Apply bounded containment; verify effective state"]
+    F -->|Not yet| H["Maintain safe status quo; request decision"]
+    G --> I["Preserve logs, audits, snapshots, backups, checkpoints"]
     H --> I
-    I --> J["Bound scope và xác định system of record/invariants"]
-    J --> K["Chọn reconciliation, repair, replay, restore hoặc compensation"]
-    K --> L["Review, dry-run, approval và controlled execution"]
-    L --> M["Verify invariants, downstream state và durability"]
-    M --> N["Theo dõi recurrence, cập nhật scope và truyền thông"]
+    I --> J["Bound scope and identify system of record/invariants"]
+    J --> K["Select reconciliation, repair, replay, restore, or compensation"]
+    K --> L["Review, dry-run, approval, and controlled execution"]
+    L --> M["Verify invariants, downstream state, and durability"]
+    M --> N["Monitor recurrence, update scope, and communicate"]
 ```
 
-## 20. Mẫu YAML cho data integrity incident intake
+## 20. YAML Template for Data Integrity Incident Intake
 
-Mẫu dưới đây là khung minh họa, không phải schema production. Các giá trị chỉ để giải thích cấu trúc; thay bằng incident system và policy thực tế.
+The template below is an illustrative framework, not a production schema. Values explain structure only; replace with your real incident system and policies.
 
 ```yaml
 incident:
@@ -748,16 +748,16 @@ audit:
   next_update: "Next IC update or reconciliation result"
 ```
 
-Không đặt credential, raw payment details hoặc PII vào file YAML nếu vị trí lưu không được phê duyệt. Dùng reference tới evidence store.
+Never place credentials, raw payment details, or PII into YAML files if the storage location is unapproved. Use references to an evidence store.
 
-## 21. Ví dụ truy vấn read-only để phát hiện bất thường
+## 21. Example Read-Only Queries for Detecting Anomalies
 
-Các ví dụ sau là pseudocode. Chúng cần được điều chỉnh theo schema, database engine, quyền truy cập và semantics thực tế. Chỉ chạy truy vấn đọc trong phạm vi được phép; query nặng cần DB owner phê duyệt.
+The following examples are pseudocode. Adjust to match real schemas, database engines, access permissions, and semantics. Run only authorized read-only queries; heavy queries require DB owner approval.
 
-### 21.1. SQL: kiểm tra duplicate logical operation
+### 21.1. SQL: Checking Duplicate Logical Operations
 
 ```sql
--- Pseudocode: chỉ đọc, dùng logical operation key đã chuẩn hóa.
+-- Pseudocode: read-only, using normalized logical operation key.
 SELECT
     tenant_id,
     logical_operation_id,
@@ -772,12 +772,12 @@ HAVING COUNT(*) > 1
 ORDER BY record_count DESC;
 ```
 
-Duplicate row chưa tự chứng minh duplicate financial side effect. Đối chiếu provider reference, ledger posting và idempotency record.
+Duplicate rows do not automatically prove duplicate financial side effects. Cross-check provider references, ledger postings, and idempotency records.
 
-### 21.2. SQL: phát hiện state transition không hợp lệ
+### 21.2. SQL: Detecting Invalid State Transitions
 
 ```sql
--- Pseudocode: transition_rules là bảng quy tắc đã được Data/Business Owner duyệt.
+-- Pseudocode: transition_rules is an approved rule table from Data/Business Owner.
 SELECT
     e.tenant_id,
     e.object_id,
@@ -794,12 +794,12 @@ WHERE e.event_time >= TIMESTAMP '2026-12-01 08:00:00 UTC'
   AND r.from_state IS NULL;
 ```
 
-Chỉ dùng nếu event stream có previous state đáng tin và rule set đúng version. Một số state machine cho phép transition đặc biệt/compensation; xác minh semantics trước khi gắn nhãn corruption.
+Use only when event streams carry reliable `previous_state` and rule sets match the right version. Some state machines allow special/compensating transitions; verify semantics before labeling corruption.
 
-### 21.3. SQL: đối soát hai nguồn
+### 21.3. SQL: Reconciling Two Sources
 
 ```sql
--- Pseudocode: đối chiếu tập operation có cùng khóa nghiệp vụ.
+-- Pseudocode: comparing operation sets sharing the same business key.
 SELECT
     COALESCE(l.logical_operation_id, p.logical_operation_id) AS operation_id,
     l.ledger_state,
@@ -819,11 +819,11 @@ WHERE COALESCE(l.last_updated_at, p.last_updated_at)
       <  TIMESTAMP '2026-12-01 10:00:00 UTC';
 ```
 
-Ví dụ này cần xử lý timezone, late-arriving records, provider state mapping, currency/amount, partial settlement và duplicate keys. Không sửa dữ liệu từ kết quả query này.
+This example must account for timezones, late-arriving records, provider state mappings, currency/amounts, partial settlements, and duplicate keys. Never modify data directly from this query's output.
 
-## 22. Mã giả kiểm tra invariant trên snapshot
+## 22. Pseudocode for Checking Invariants on a Snapshot
 
-Đoạn Python sau minh họa cách báo cáo duplicate logical IDs và trạng thái thiếu trên một tập dữ liệu đã được export an toàn. Nó không kết nối production, không sửa dữ liệu và không thay thế kiểm tra nghiệp vụ.
+The Python snippet below illustrates reporting duplicate logical IDs and missing states on a safely exported dataset. It does not connect to production, modify data, or replace business checks.
 
 ```python
 from collections import Counter, defaultdict
@@ -878,134 +878,134 @@ sample = [
 print(inspect_operations(sample))
 ```
 
-### Giới hạn
+### Limitations
 
-- Duplicate ID có thể hợp lệ trong event history nếu rows là events chứ không phải current-state records.
-- Nhiều state có thể là lifecycle history, không nhất thiết mâu thuẫn.
-- Missing state có thể do export/schema mapping.
-- Kết quả phụ thuộc logical key và semantics do domain owner xác nhận.
-- Không chạy trên raw PII/payment data nếu không có quyền và môi trường phù hợp.
+- Duplicate IDs may be valid in an event history if rows are events rather than current-state records.
+- Multiple states may reflect lifecycle history rather than conflict.
+- Missing states may stem from export/schema mappings.
+- Results depend on logical keys and semantics confirmed by the domain owner.
+- Do not run on raw PII/payment data without proper authorization and environment.
 
-## 23. Những lỗi nguy hiểm khi xử lý nghi ngờ integrity
+## 23. Dangerous Mistakes When Handling Suspected Integrity Issues
 
-| Sai lầm | Rủi ro | Cách làm tốt hơn |
+| Mistake | Risk | Better Practice |
 |---|---|---|
-| Chờ root cause mới dừng mutation | Corruption tiếp tục lan | Escalate và containment có thẩm quyền sớm |
-| Gọi timeout là failed | Retry tạo duplicate | Giữ pending/unknown và đối soát |
-| Replay queue toàn bộ ngay | Duplicate/out-of-order side effects | Preserve offsets, bounded replay, idempotency |
-| Restore backup theo timestamp gần nhất | Phục hồi cả dữ liệu đã sai hoặc mất write hợp lệ | Xác minh restore point và plan cho valid writes |
-| Promote replica mà không kiểm tra | Promote dữ liệu sai/thiếu log | Data owner xác minh consistency/replication position |
-| Sửa trực tiếp bằng SQL nhanh | Phá audit/invariants/downstream | Dry-run, review, approval và repair log |
-| Dừng một process rồi cho là đã ngăn ghi | Writer khác/in-flight transaction vẫn chạy | Inventory toàn bộ mutation paths |
-| Xóa log/dữ liệu lỗi | Mất evidence | Preserve evidence, restricted access |
-| Dùng dashboard làm nguồn chuẩn | Projection có thể chính là nơi lỗi | Xác định system of record theo attribute |
-| Gọi replica lag là data loss | Chọn containment/restore sai | So sánh replication position và source commit |
-| Gọi duplicate delivery là duplicate transaction | Đếm sai impact | Đối chiếu logical operation và side effect |
-| Không kiểm tra downstream exports | Dữ liệu sai tiếp tục lan ra ngoài | Map propagation và containment path |
-| Quên backup cùng failure domain | Mất khả năng phục hồi | Kiểm tra immutable/offsite/cross-account copies |
-| Công bố “không mất dữ liệu” quá sớm | Mất niềm tin, sai nghĩa vụ | Dùng wording theo facts và unknowns |
-| Gộp containment với recovery | Đóng incident trước reconciliation | Recovery gate theo invariants và scope |
+| Waiting for root cause before stopping mutations | Corruption keeps spreading | Escalate and apply authorized containment early |
+| Calling timeouts failed | Retries create duplicates | Keep pending/unknown and reconcile |
+| Replaying the entire queue immediately | Duplicate/out-of-order side effects | Preserve offsets, bounded replay, idempotency |
+| Restoring the latest backup timestamp | Restores corrupted data or loses valid writes | Verify restore point and plan for valid writes |
+| Promoting a replica without checking | Promotes bad data or missing logs | Data owner verifies consistency/replication position |
+| Fixing directly with quick SQL | Breaks audits/invariants/downstream | Dry-run, review, approval, and repair log |
+| Stopping one process and assuming writes halted | Other writers/in-flight transactions keep running | Inventory all mutation paths |
+| Deleting bad logs/data | Destroys evidence | Preserve evidence, restrict access |
+| Treating dashboards as authoritative | Projections may be the broken part | Identify system of record per attribute |
+| Calling replica lag data loss | Wrong containment/restore chosen | Compare replication position and source commits |
+| Calling duplicate delivery duplicate transactions | Miscounts impact | Cross-check logical operation and side effects |
+| Ignoring downstream exports | Bad data keeps spreading outward | Map propagation and containment paths |
+| Forgetting backups share a failure domain | Loses recoverability | Verify immutable/offsite/cross-account copies |
+| Announcing "no data loss" too early | Erodes trust, breaches obligations | Phrase using facts and unknowns |
+| Equating containment with recovery | Closes incident before reconciliation | Gate recovery on invariants and scope |
 
-## 24. Các tình huống thực hành
+## 24. Practice Scenarios
 
-**Tình huống A — Payment timeout nhưng provider có thể đã capture.** Client retry và một số order vẫn pending.
+**Scenario A — Payment timed out while provider may have captured.** Clients retry and some orders remain pending.
 
-*Gợi ý:* Chuyển cấp Payment/IC, giữ unknown, giới hạn retry theo authority, bảo toàn provider reference/ledger và reconciliation trước khi finalize.
+*Suggestion:* Escalate to Payment/IC, keep unknown, bound retries per authority, preserve provider references/ledger, and reconcile before finalizing.
 
-**Tình huống B — Một job xóa nhầm bản ghi.** Job vẫn chạy trên các partition khác.
+**Scenario B — A job accidentally deletes records.** The job is still running across other partitions.
 
-*Gợi ý:* Xác định job/run/partition, dừng lần chạy tiếp theo theo authority, kiểm tra in-flight tasks, bảo toàn logs/checkpoints và backup points.
+*Suggestion:* Identify job/run/partition, stop future runs per authority, check in-flight tasks, preserve logs/checkpoints and backup points.
 
-**Tình huống C — Replica lag bị hiểu nhầm là mất dữ liệu.** Primary có record nhưng read replica chưa hiển thị.
+**Scenario C — Replica lag mistaken for data loss.** Primary has the record, yet read replicas do not display it yet.
 
-*Gợi ý:* Kiểm tra commit position/replication lag và consistency guarantee. Không restore hoặc promote chỉ vì replica chậm.
+*Suggestion:* Check commit position/replication lag and consistency guarantees. Never restore or promote merely because a replica lags.
 
-**Tình huống D — Unauthorized mutation.** Một service account sửa object ngoài tenant.
+**Scenario D — Unauthorized mutation.** A service account modifies objects outside its tenant.
 
-*Gợi ý:* Security/Privacy escalation, preserve access/audit evidence, xác định scope/propagation và containment credential theo authority.
+*Suggestion:* Security/Privacy escalation, preserve access/audit evidence, scope propagation, and contain credentials per authority.
 
-**Tình huống E — Queue redelivery.** Một consumer xử lý message nhiều lần sau restart.
+**Scenario E — Queue redelivery.** A consumer processes messages multiple times after restarting.
 
-*Gợi ý:* Phân biệt delivery count với side effect; kiểm tra idempotency, deduplication, transaction boundary và logical IDs.
+*Suggestion:* Separate delivery count from side effects; check idempotency, deduplication, transaction boundaries, and logical IDs.
 
-**Tình huống F — Report sai nhưng ledger đúng.** Consumer lag khiến projection thiếu event.
+**Scenario F — Report wrong while ledger is right.** Consumer lag leaves projections missing events.
 
-*Gợi ý:* Xác định source of record, pause export nếu cần, preserve offsets và reprocess có kiểm soát sau khi kiểm tra idempotency.
+*Suggestion:* Identify system of record, pause exports if needed, preserve offsets, and reprocess safely after verifying idempotency.
 
-**Tình huống G — Backup có thể chứa corruption.** Mutation sai bắt đầu từ hôm qua nhưng backup mới nhất được tạo sáng nay.
+**Scenario G — Backups may contain corruption.** Bad mutations started yesterday, while the latest backup ran this morning.
 
-*Gợi ý:* Tìm earliest plausible corruption, last known-good point, logs/PITR và backup độc lập; không mặc định bản mới nhất là tốt.
+*Suggestion:* Find earliest plausible corruption, last known-good point, logs/PITR, and independent backups; never assume the newest copy is clean.
 
-**Tình huống H — Repair có thể ghi đè write hợp lệ.** Restore database về trước lỗi nhưng nhiều transaction hợp lệ phát sinh sau đó.
+**Scenario H — Repair could overwrite valid writes.** Restoring the DB before the fault would wipe many valid transactions committed afterward.
 
-*Gợi ý:* Lập kế hoạch capture/replay valid writes, cross-system consistency và approval trước restore.
+*Suggestion:* Plan capture/replay of valid writes, cross-system consistency, and approvals before restoring.
 
-**Tình huống I — Duplicate order nhưng payment chỉ capture một lần.**
+**Scenario I — Duplicate orders while payment captured only once.**
 
-*Gợi ý:* Phân loại duplicate object và financial side effect riêng; xác định canonical order và compensation theo business owner.
+*Suggestion:* Classify duplicate objects separately from financial side effects; pick canonical order and compensate per business owner.
 
-**Tình huống J — Một tenant bị sai timezone.** Backfill ghi đè timestamp trên một cohort.
+**Scenario J — One tenant has wrong timezone.** Backfill overwrote timestamps across a cohort.
 
-*Gợi ý:* Quarantine job/cohort, xác định timezone semantics, tạo dry-run old→new và review mẫu trước repair.
+*Suggestion:* Quarantine job/cohort, verify timezone semantics, build dry-run old→new, and review samples before repairing.
 
-**Tình huống K — Cache stale sau khi source đã sửa.**
+**Scenario K — Cache stale after source repaired.**
 
-*Gợi ý:* Xác minh source of record trước, sau đó xử lý cache invalidation/projection; không sửa source lần nữa chỉ để dashboard đổi.
+*Suggestion:* Verify system of record first, then handle cache invalidation/projections; never re-edit the source just to make dashboards update.
 
-**Tình huống L — Audit log thiếu.** Không rõ mutation do actor nào thực hiện.
+**Scenario L — Missing audit logs.** Unclear which actor performed mutations.
 
-*Gợi ý:* Preserve các nguồn độc lập như IAM, database audit, job history, access logs; kích hoạt Security nếu có trigger và ghi rõ attribution unknown.
+*Suggestion:* Preserve independent sources such as IAM, DB audits, job histories, and access logs; trigger Security if applicable and record attribution as unknown.
 
-**Tình huống M — Queue TTL sắp hết.** Consumer bị pause để bảo vệ dữ liệu, nhưng message có nguy cơ hết retention.
+**Scenario M — Queue TTL nearing expiry.** Consumer paused to protect data, yet messages risk expiring past retention.
 
-*Gợi ý:* Gọi IC/Data owner để quyết định ưu tiên; bảo toàn export/checkpoint nếu quy trình hỗ trợ, không replay tùy tiện.
+*Suggestion:* Engage IC/Data owner to decide priority; preserve exports/checkpoints if supported, and never replay carelessly.
 
-**Tình huống N — API xanh nhưng invariant chưa đạt.** Error rate bình thường nhưng ledger totals vẫn lệch.
+**Scenario N — API green while invariants fail.** Error rate is normal, yet ledger totals still do not balance.
 
-*Gợi ý:* Giữ integrity workstream/incident theo policy; API health không thay recovery gate business.
+*Suggestion:* Keep integrity workstream/incident open per policy; API health does not replace business recovery gates.
 
-**Tình huống O — Backup account có dấu hiệu bị truy cập trái phép.**
+**Scenario O — Backup account shows signs of unauthorized access.**
 
-*Gợi ý:* Security/Storage escalation; bảo toàn access audit, bảo vệ immutable/offsite copies và key access theo quy trình.
+*Suggestion:* Security/Storage escalation; preserve access audits, protect immutable/offsite copies and key access per procedure.
 
-**Tình huống P — Một external partner đã nhận file sai.**
+**Scenario P — An external partner received a bad file.**
 
-*Gợi ý:* Xác định file/version/recipient/time range, ngăn gửi tiếp, bảo toàn manifest/checksum và chuyển Comms/Legal/Privacy/Business owner theo policy trước khi thông báo.
+*Suggestion:* Identify file/version/recipient/time range, block further sends, preserve manifests/checksums, and route to Comms/Legal/Privacy/Business owners per policy before notifying.
 
-## 25. Checklist ưu tiên bảo vệ dữ liệu
+## 25. Checklist for Prioritizing Data Protection
 
-**Nhận diện và chuyển cấp**
+**Identification and Escalation**
 
-- [ ] Đã mô tả object/data class và invariant có thể bị vi phạm.
-- [ ] Phân biệt facts, hypotheses, unknowns và các trạng thái pending.
-- [ ] Đã đánh giá financial, privacy, security, safety và regulatory risk.
-- [ ] Đã gọi IC và Data/DB/Payment/Security owner theo trigger, không chờ root cause.
+- [ ] Potentially violated objects/data classes and invariants are described.
+- [ ] Facts, hypotheses, unknowns, and pending states are separated.
+- [ ] Financial, privacy, security, safety, and regulatory risks are assessed.
+- [ ] IC and Data/DB/Payment/Security owners are paged per triggers without waiting for root cause.
 
 **Containment**
 
-- [ ] Xác định mọi writer, consumer, job, retry và external mutation path liên quan.
-- [ ] Containment có authority, owner, scope, stop condition và verification.
-- [ ] Đã xem xét transaction in-flight, queue retention, side effects và shared dependencies.
-- [ ] Không tự replay, restore, promote replica, sửa SQL hoặc revoke shared credential ngoài quyền.
+- [ ] All related writers, consumers, jobs, retries, and external mutation paths are identified.
+- [ ] Containment has authority, owner, scope, stop conditions, and verification.
+- [ ] In-flight transactions, queue retention, side effects, and shared dependencies are reviewed.
+- [ ] No unauthorized replays, restores, replica promotions, SQL edits, or shared credential revocations.
 
-**Evidence và backup**
+**Evidence and Backups**
 
-- [ ] Audit/log/trace/offset/checkpoint/snapshot metadata được bảo toàn.
-- [ ] Có evidence ID, capture time, owner và restricted location.
-- [ ] Backup/replica được đánh giá về consistency, restore point, key và failure domain.
-- [ ] Không xóa/overwrite bằng chứng hoặc bản sao có thể cần thiết.
-- [ ] Secret/PII/payment data không bị đưa vào kênh không phù hợp.
+- [ ] Audit/log/trace/offset/checkpoint/snapshot metadata are preserved.
+- [ ] Evidence IDs, capture times, owners, and restricted locations are recorded.
+- [ ] Backups/replicas are evaluated for consistency, restore points, keys, and failure domains.
+- [ ] Potentially needed evidence or copies are never deleted or overwritten.
+- [ ] Secrets/PII/payment data are kept out of inappropriate channels.
 
-**Scope và recovery**
+**Scope and Recovery**
 
-- [ ] Scope theo tenant/object/partition/operation/time và downstream được ghi.
-- [ ] System of record và business invariant có owner xác nhận.
-- [ ] Repair/replay/restore/reconciliation có dry-run, review, approval và audit.
-- [ ] Recovery kiểm tra technical, structural, business, downstream và durability.
-- [ ] Unknowns có owner và next update; residual risk được ghi rõ.
+- [ ] Scope is recorded by tenant/object/partition/operation/time and downstream impact.
+- [ ] System of record and business invariants are confirmed by owners.
+- [ ] Repair/replay/restore/reconciliation has dry-run, review, approval, and audit.
+- [ ] Recovery checks technical, structural, business, downstream, and durability layers.
+- [ ] Unknowns have owners and next updates; residual risks are stated clearly.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Khi nghi ngờ mất tính toàn vẹn, ưu tiên ngăn dữ liệu sai tiếp tục phát sinh và bảo vệ trạng thái có thể còn đúng.** Chuyển cấp sớm theo policy; xác định writer/consumer/job/retry và external side effects; chọn containment có thẩm quyền; bảo toàn audit, logs, checkpoints, snapshots và backup; sau đó mới chọn reconciliation, repair, replay, restore hoặc compensation.
+**When integrity loss is suspected, prioritize stopping new bad data from being written and protecting state that may still be clean.** Escalate early per policy; identify writers/consumers/jobs/retries and external side effects; apply authorized containment; preserve audits, logs, checkpoints, snapshots, and backups; and only then select reconciliation, repair, replay, restore, or compensation.
 
-Đừng xem timeout là thất bại chắc chắn, replica lag là mất dữ liệu, API xanh là dữ liệu đã đúng, hay backup mới nhất là bản tốt. Xác định system of record, business invariant, scope và downstream propagation; thực hiện repair có kiểm soát và xác minh bằng reconciliation. Một incident chỉ được xem là phục hồi khi các tiêu chí dữ liệu và business outcome trong phạm vi liên quan đã được chứng minh, không chỉ khi dịch vụ trả lời request trở lại.
+Never treat timeouts as definitive failures, replica lag as data loss, green APIs as accurate data, or the latest backup as clean. Identify systems of record, business invariants, scope, and downstream propagation; execute controlled repairs and verify through reconciliation. An incident is recovered only when data and business outcome criteria within scope are proven—not simply when the service starts answering requests again.

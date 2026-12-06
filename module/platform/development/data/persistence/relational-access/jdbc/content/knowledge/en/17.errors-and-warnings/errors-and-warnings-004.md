@@ -1,141 +1,141 @@
-# Phân loại lỗi kết nối, cú pháp, ràng buộc và chuyển đổi dữ liệu trong JDBC
+# Classifying Connection, Syntax, Constraint, and Data Conversion Errors in JDBC
 
-## 1. Vì sao cần phân loại lỗi thay vì chỉ in `SQLException`?
+## 1. Why Classify Errors Instead of Just Printing `SQLException`?
 
-Khi ứng dụng Java truy cập cơ sở dữ liệu quan hệ qua **JDBC**, một lời gọi như `DataSource.getConnection()`, `PreparedStatement.executeUpdate()` hay `ResultSet.getInt()` có thể thất bại vì nhiều nguyên nhân khác nhau. Dù thường được biểu diễn dưới dạng `SQLException`, cách xử lý thích hợp **không giống nhau**:
+When a Java application accesses a relational database via **JDBC**, a call such as `DataSource.getConnection()`, `PreparedStatement.executeUpdate()`, or `ResultSet.getInt()` can fail for many different reasons. Although usually represented as `SQLException`, the appropriate handling **is not the same**:
 
-- Mất kết nối trong lúc thực thi: cần xem lại trạng thái connection, transaction và khả năng khôi phục.
-- Viết sai SQL hoặc tham chiếu cột không tồn tại: phải sửa câu lệnh/schema hoặc cấu hình triển khai.
-- Vi phạm khóa duy nhất, khóa ngoại, `NOT NULL` hay `CHECK`: phản ánh điều kiện dữ liệu hoặc quy tắc nghiệp vụ không được thỏa mãn.
-- Giá trị không thể chuyển sang kiểu dữ liệu SQL hoặc Java đích: phải kiểm tra hợp đồng kiểu, độ dài, miền giá trị, định dạng hoặc getter.
+- Connection loss during execution: requires reviewing connection state, transaction state, and recovery options.
+- Incorrect SQL or referencing a non-existent column: requires fixing the query/schema or deployment configuration.
+- Violating unique keys, foreign keys, `NOT NULL`, or `CHECK`: reflects unsatisfied data conditions or business rules.
+- Value cannot be converted to the target SQL or Java type: requires checking type contracts, lengths, value ranges, formats, or getters.
 
-Nếu tất cả lỗi đều bị bắt rồi `retry` giống nhau, ứng dụng có thể gửi lại những yêu cầu không bao giờ thành công, làm trùng thao tác ghi dữ liệu hoặc che giấu lỗi lập trình. Nếu mọi lỗi đều bị trả về dưới một thông báo “database error”, người vận hành khó xác định đúng vị trí để sửa.
+If every error is caught and retried identically, the application may resend requests that can never succeed, duplicate data writes, or hide programming bugs. If all errors are returned under a generic "database error" message, operators struggle to identify the exact place to fix.
 
-Bài thuộc chương **Lỗi và cảnh báo**, trong phạm vi **JDBC**: kết nối qua driver và `DataSource`, câu lệnh SQL tham số hóa qua `PreparedStatement`, đọc `ResultSet`, thực hiện CRUD, quản lý transaction, batching và theo dõi độ tin cậy. Mục tiêu là nhận diện bốn nhóm lỗi chính **kết nối, cú pháp, ràng buộc, chuyển đổi dữ liệu**, sử dụng thông tin chẩn đoán chuẩn của JDBC và lựa chọn cách xử lý phù hợp.
+This lesson belongs to the **Errors and Warnings** chapter within the scope of **JDBC**: connecting via driver and `DataSource`, parameterized SQL statements via `PreparedStatement`, reading `ResultSet`, performing CRUD, managing transactions, batching, and monitoring reliability. The objective is to identify the four main error groups—**connection, syntax, constraint, and data conversion**—use standard JDBC diagnostics, and choose appropriate handling.
 
-> **Nguyên tắc:** kiểu exception Java, mã `SQLState`, mã lỗi riêng của nhà cung cấp, thông điệp và ngữ cảnh câu SQL cần được **đọc cùng nhau**. Không trường nào bảo đảm đủ để xác định nguyên nhân trong mọi driver và hệ quản trị.
+> **Principle:** Java exception type, `SQLState` code, vendor-specific error code, message, and SQL statement context must be **read together**. No single field guarantees enough information to determine the cause across every driver and DBMS.
 
-## 2. Cấu trúc của một lỗi JDBC
+## 2. Structure of a JDBC Error
 
-Các thành phần quan trọng của `java.sql.SQLException`:
+Key components of `java.sql.SQLException`:
 
-| API | Ý nghĩa | Lưu ý |
+| API | Meaning | Notes |
 |---|---|---|
-| `getMessage()` | Thông điệp chẩn đoán do driver/DB cung cấp | Có thể chứa SQL, tên bảng/cột hoặc dữ liệu nhạy cảm; không trả nguyên văn cho người dùng cuối |
-| `getSQLState()` | Mã trạng thái SQL, thường có 5 ký tự | Hai ký tự đầu thường biểu thị lớp lỗi; một số driver có thể trả `null` hoặc mã riêng |
-| `getErrorCode()` | Mã lỗi số nguyên riêng của DB/driver | Không nên so sánh mã này giữa nhiều hệ quản trị |
-| `getNextException()` | Exception kế tiếp trong chuỗi chẩn đoán JDBC | Đặc biệt có ích với batch hoặc lỗi do DB gửi nhiều thông tin |
-| `getCause()` | Nguyên nhân Java trong chuỗi `Throwable` | Có thể chứa nguyên nhân mạng, driver hoặc exception cấp thấp |
-| `getSuppressed()` | Lỗi phát sinh khi đóng tài nguyên hoặc cleanup, nếu được gắn vào | Thường thấy khi dùng `try-with-resources`, rollback và xử lý lỗi |
-| Kiểu con của `SQLException` | Nhóm lỗi mà API JDBC biểu diễn, ví dụ `SQLDataException` | Không phải driver nào cũng phân loại cụ thể như nhau |
+| `getMessage()` | Diagnostic message provided by driver/DB | May contain SQL, table/column names, or sensitive data; do not return verbatim to end users |
+| `getSQLState()` | SQL status code, typically 5 characters | First two characters usually indicate the error class; some drivers may return `null` or proprietary codes |
+| `getErrorCode()` | Integer error code specific to DB/driver | Do not compare this code across different DBMSs |
+| `getNextException()` | Next exception in the JDBC diagnostic chain | Especially useful for batches or when the DB returns multiple errors |
+| `getCause()` | Java cause in the `Throwable` chain | May hold network, driver, or lower-level exceptions |
+| `getSuppressed()` | Errors raised during resource closing or cleanup, if attached | Common when using `try-with-resources`, rollback, and error handling |
+| Subtype of `SQLException` | Error category represented by JDBC API, e.g., `SQLDataException` | Not all drivers classify specifically in the same way |
 
-Mã `SQLState` thường được diễn giải bằng **class**, tức hai ký tự đầu. Ví dụ `23505` có class `23` (vi phạm ràng buộc toàn vẹn), còn `22003` có class `22` (lỗi dữ liệu). Các mã cụ thể như `23505` hoặc `22P02` bên dưới minh họa **PostgreSQL**; không nên coi chúng là danh sách đầy đủ hay cam kết chung cho mọi DB.
+The `SQLState` code is commonly interpreted by **class**, i.e., the first two characters. For example, `23505` has class `23` (integrity constraint violation), while `22003` has class `22` (data exception). Specific codes such as `23505` or `22P02` below illustrate **PostgreSQL**; do not treat them as a complete list or universal guarantee across all DBs.
 
-### Sơ đồ định hướng
+### Orientation Flowchart
 
 ```mermaid
 flowchart TD
-    A["Bắt được SQLException"] --> B{"Có SQLState?"}
-    B -->|Có| C["Đọc 2 ký tự đầu"]
-    C --> D{"Class SQLState"}
-    D -->|08| E["Kết nối"]
-    D -->|42| F["Cú pháp hoặc quy tắc truy cập SQL"]
-    D -->|23| G["Ràng buộc toàn vẹn"]
-    D -->|22| H["Dữ liệu và chuyển đổi"]
-    D -->|Khác| I["Phân loại khác: transaction, timeout, auth..."]
-    B -->|Không| J["Xem subclass, vendor code, nguyên nhân, ngữ cảnh"]
-    E --> K["Xác định trạng thái transaction và hành động phục hồi"]
-    F --> L["Kiểm tra SQL, tên cột/bảng, schema, quyền"]
-    G --> M["Kiểm tra bất biến dữ liệu hoặc conflict"]
-    H --> N["Kiểm tra kiểu, độ dài, miền giá trị"]
+    A["SQLException caught"] --> B{"Has SQLState?"}
+    B -->|Yes| C["Read first 2 characters"]
+    C --> D{"SQLState Class"}
+    D -->|08| E["Connection"]
+    D -->|42| F["SQL syntax or access rule"]
+    D -->|23| G["Integrity constraint"]
+    D -->|22| H["Data and conversion"]
+    D -->|Other| I["Other classification: transaction, timeout, auth..."]
+    B -->|No| J["Check subclass, vendor code, cause, context"]
+    E --> K["Determine transaction state and recovery action"]
+    F --> L["Check SQL, column/table names, schema, permissions"]
+    G --> M["Check data invariants or conflict"]
+    H --> N["Check type, length, value range"]
     I --> J
 ```
 
-## 3. Bốn nhóm lỗi chính và tín hiệu nhận diện
+## 3. Four Main Error Groups and Recognition Signals
 
-| Nhóm | Class `SQLState` thường gặp | Subclass JDBC thường liên quan | Ví dụ tình huống | Hướng xử lý chính |
+| Group | Common `SQLState` Class | Typically Related JDBC Subclass | Example Situation | Primary Handling Direction |
 |---|---|---|---|---|
-| **Kết nối** | `08` | `SQLTransientConnectionException`, `SQLNonTransientConnectionException`; đôi khi `SQLRecoverableException` | Hết số kết nối khả dụng, đường mạng đứt, DB đóng session | Kiểm tra hạ tầng/connection pool; quyết định retry có điều kiện với connection mới |
-| **Cú pháp/quy tắc truy cập SQL** | `42` | `SQLSyntaxErrorException` | Sai cú pháp `SELECT`, cột/bảng không tồn tại, một số lỗi quyền truy cập | Sửa SQL, schema, quyền; **không retry mù** |
-| **Ràng buộc toàn vẹn** | `23` | `SQLIntegrityConstraintViolationException` | Trùng `UNIQUE`, sai `FOREIGN KEY`, vi phạm `NOT NULL` hoặc `CHECK` | Báo lỗi dữ liệu/nghiệp vụ, xử lý cạnh tranh hợp lệ; không che giấu lỗi |
-| **Dữ liệu/chuyển đổi** | `22` | `SQLDataException` | Chuỗi quá dài, số vượt miền, ngày không hợp lệ, ép kiểu không thể thực hiện | Sửa đầu vào hoặc mapping, kiểm tra kiểu SQL và Java |
+| **Connection** | `08` | `SQLTransientConnectionException`, `SQLNonTransientConnectionException`; sometimes `SQLRecoverableException` | No available connections, network drop, DB closes session | Check infrastructure/connection pool; decide conditional retry with a new connection |
+| **SQL Syntax / Access Rule** | `42` | `SQLSyntaxErrorException` | Invalid `SELECT` syntax, missing column/table, certain access permission errors | Fix SQL, schema, permissions; **do not retry blindly** |
+| **Integrity Constraint** | `23` | `SQLIntegrityConstraintViolationException` | Duplicate `UNIQUE`, invalid `FOREIGN KEY`, `NOT NULL` or `CHECK` violation | Report data/business error, handle legitimate contention; do not hide the error |
+| **Data / Conversion** | `22` | `SQLDataException` | String too long, numeric overflow, invalid date, impossible cast | Fix input or mapping, check SQL and Java types |
 
-**Lưu ý quan trọng về phạm vi:**
+**Important notes on scope:**
 
-- `42` không chỉ bao gồm lỗi **gõ sai cú pháp**. Class này còn có thể chứa lỗi truy cập và tên đối tượng SQL. Chỉ nhận định chính xác sau khi xem mã đầy đủ, thông điệp và DB cụ thể.
-- `08` có thể xảy ra cả lúc lấy connection lẫn trong lúc một câu lệnh đã được gửi tới DB. Với `INSERT` hoặc `COMMIT`, trạng thái ghi **có thể chưa xác định** nếu kết nối mất trước khi client nhận kết quả.
-- Lỗi chuyển kiểu xảy ra trong **code Java** như `ClassCastException`, `NumberFormatException` hoặc `DateTimeParseException` có thể không phải `SQLException`; không nên chỉ bắt `SQLDataException` rồi cho rằng đã xử lý hết lỗi mapping.
-- JDBC còn nhiều nhóm lỗi khác như `SQLTimeoutException`, `SQLTransactionRollbackException`, `SQLInvalidAuthorizationSpecException`, `SQLFeatureNotSupportedException`. Bốn nhóm của bài là phân loại phục vụ chẩn đoán; chúng **không bao trùm mọi lỗi JDBC**.
+- `42` covers more than **syntax typos**. This class can also include access and SQL object naming errors. Draw an exact conclusion only after inspecting the full code, message, and specific DB.
+- `08` can occur both when acquiring a connection and while a statement has already been sent to the DB. For `INSERT` or `COMMIT`, the write status **may be indeterminate** if connection is lost before the client receives a response.
+- Type conversion errors occurring in **Java code** such as `ClassCastException`, `NumberFormatException`, or `DateTimeParseException` may not be `SQLException`; do not catch only `SQLDataException` and assume all mapping errors are covered.
+- JDBC also has many other error groups such as `SQLTimeoutException`, `SQLTransactionRollbackException`, `SQLInvalidAuthorizationSpecException`, and `SQLFeatureNotSupportedException`. The four groups in this lesson are a classification for diagnostics; they **do not encompass every JDBC error**.
 
-## 4. Nhóm 1: lỗi kết nối
+## 4. Group 1: Connection Errors
 
-### 4.1. Xuất hiện ở đâu?
+### 4.1. Where Do They Appear?
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
-    // Có thể lỗi ngay khi lấy connection.
+    // May fail immediately when acquiring the connection.
     try (PreparedStatement ps = connection.prepareStatement(
             "SELECT id FROM customers WHERE id = ?")) {
         ps.setLong(1, customerId);
         try (ResultSet rs = ps.executeQuery()) {
-            // Kết nối cũng có thể đứt trong executeQuery()/next().
+            // Connection may also drop during executeQuery()/next().
         }
     }
 }
 ```
 
-Ở đây `dataSource` và `customerId` là biến do code gọi cung cấp; cần import `javax.sql.DataSource` và `java.sql.*`. Kết nối có thể thất bại do tài khoản không được chấp nhận, DB không sẵn sàng, lỗi TLS, timeout mạng, cạn pool, hoặc do DB kết thúc session. **Không phải mọi nguyên nhân trong danh sách đều được driver trả về cùng SQLState `08`**: lỗi xác thực chẳng hạn có thể thuộc nhóm authorization, còn timeout chờ connection từ pool có thể dùng mã và kiểu exception của pool.
+Here `dataSource` and `customerId` are variables supplied by calling code; `javax.sql.DataSource` and `java.sql.*` need to be imported. Connections can fail due to rejected credentials, unavailable DB, TLS errors, network timeouts, pool exhaustion, or DB session termination. **Not every cause in this list is returned by the driver with the same SQLState `08`**: authentication errors, for instance, may belong to the authorization group, while timeouts waiting for a connection from a pool may use pool-specific codes and exception types.
 
-Một số subclass hữu ích:
+Useful subclasses:
 
-- `SQLTransientConnectionException`: driver biểu thị lỗi kết nối có thể là tạm thời; vẫn cần quyết định có nên thử lại thao tác hay không.
-- `SQLNonTransientConnectionException`: driver biểu thị lỗi không được kỳ vọng hết chỉ nhờ thử lại như cũ, ví dụ cấu hình không hợp lệ.
-- `SQLRecoverableException`: báo có thể phục hồi sau một hành động thích hợp, ví dụ thiết lập lại kết nối. Lớp này **không** chứng minh lỗi thực tế luôn là mạng và cũng không cho phép retry toàn bộ nghiệp vụ mà không xem xét tác động đã ghi.
+- `SQLTransientConnectionException`: driver indicates a connection error that may be temporary; you still need to decide whether the operation should be retried.
+- `SQLNonTransientConnectionException`: driver indicates an error not expected to resolve merely by retrying identically, such as invalid configuration.
+- `SQLRecoverableException`: signals recovery may be possible after an appropriate action, such as re-establishing a connection. This class **does not** prove the actual error is always network-related nor authorize retrying the entire business operation without examining committed side effects.
 
-### 4.2. Phân biệt thất bại trước và sau khi gửi SQL
+### 4.2. Distinguishing Failures Before and After Sending SQL
 
-| Thời điểm | Mức độ chắc chắn | Hành động |
+| Timing | Certainty Level | Action |
 |---|---|---|
-| `getConnection()` thất bại trước khi chạy bất kỳ SQL nào | Chưa thực hiện câu lệnh trên connection đó | Có thể cân nhắc retry cấp kết nối theo chính sách giới hạn |
-| Truy vấn chỉ đọc bị gián đoạn | Kết quả đọc không hoàn chỉnh | Đóng tài nguyên cũ, lấy connection mới và có thể thử lại khi nghiệp vụ cho phép |
-| `INSERT`/`UPDATE` mất kết nối sau khi gửi | Có thể không biết DB đã áp dụng câu lệnh tới đâu | Không tự động gửi lại khi chưa có chiến lược idempotency/transaction rõ ràng |
-| Mất kết nối ngay lúc `commit()` | Kết quả commit có thể không chắc chắn | Đối soát bằng định danh nghiệp vụ, tránh retry làm ghi trùng |
+| `getConnection()` fails before running any SQL | No statement executed on that connection | May consider connection-level retry under a bounded policy |
+| Read-only query interrupted | Incomplete read result | Close old resources, acquire new connection, and retry when business rules allow |
+| `INSERT`/`UPDATE` loses connection after sending | May not know how far DB applied the statement | Do not auto-resend without a clear idempotency/transaction strategy |
+| Connection lost right at `commit()` | Commit outcome may be uncertain | Reconcile via business identifier, avoid retries causing duplicate writes |
 
-**Ví dụ dễ sai:** gửi `INSERT orders`, DB đã commit nhưng phản hồi bị mất; client bắt SQLState `08` rồi tạo lại đơn hàng. Nếu không có khóa yêu cầu duy nhất, hệ thống có thể tạo hai đơn. Giải pháp thuộc thiết kế nghiệp vụ: mã yêu cầu ổn định, constraint `UNIQUE`, kiểm tra trạng thái đã lưu, hoặc cơ chế idempotency có kiểm soát.
+**Common mistake:** sending `INSERT orders`, the DB commits, but the response is lost; the client catches SQLState `08` and recreates the order. Without a unique request key, the system may create two orders. Solutions belong to business design: a stable request key, `UNIQUE` constraint, checking persisted state, or controlled idempotency mechanisms.
 
-Kiểm tra `connection.isValid(timeoutSeconds)` có thể hữu ích khi cần kiểm tra tình trạng connection, nhưng không phải biện pháp bảo đảm kết nối sẽ không đứt ngay sau đó. Khi pool quản lý việc kiểm tra và loại bỏ kết nối hỏng, ứng dụng nên phối hợp theo hợp đồng của pool.
+Checking `connection.isValid(timeoutSeconds)` can be useful when checking connection health, but it does not guarantee the connection will not drop immediately afterward. When a pool manages validation and eviction of broken connections, the application should cooperate according to the pool's contract.
 
-## 5. Nhóm 2: lỗi cú pháp và quy tắc truy cập SQL
+## 5. Group 2: SQL Syntax and Access Rule Errors
 
-### 5.1. Các tình huống điển hình
+### 5.1. Typical Situations
 
 ```sql
--- Sai cú pháp: thiếu FROM.
+-- Syntax error: missing FROM.
 SELEC id customers WHERE id = ?;
 
--- Tham chiếu cột không tồn tại theo schema giả định.
+-- Referencing a non-existent column under an assumed schema.
 SELECT missing_column FROM customers WHERE id = ?;
 
--- SQL hợp lệ nhưng người dùng DB không được cấp quyền
--- truy cập bảng cũng có thể gây lỗi liên quan quy tắc truy cập.
+-- Valid SQL, but DB user is not granted permission
+-- to access the table, which can also cause access rule errors.
 SELECT id FROM restricted_table;
 ```
 
-Trong PostgreSQL, `42601` là ví dụ lỗi cú pháp, `42P01` thường liên quan bảng không tồn tại, `42703` là cột không tồn tại, `42501` là lỗi thiếu quyền. Chúng thuộc hoặc có liên hệ với class `42`, nhưng cách phân mã và câu chữ khác nhau giữa DB/driver.
+In PostgreSQL, `42601` is an example of a syntax error, `42P01` typically relates to an undefined table, `42703` is an undefined column, and `42501` is insufficient privilege. They belong to or relate to class `42`, though coding schemes and wording differ across DBs/drivers.
 
-Nhóm này thường phản ánh lỗi **code hoặc triển khai**:
+This group usually reflects **code or deployment bugs**:
 
-- Đổi tên cột trong migration nhưng SQL cũ chưa được cập nhật.
-- Gõ sai tên bảng, alias hoặc cấu trúc câu lệnh.
-- Chưa chạy migration tạo bảng trước khi service khởi động.
-- Database user chưa có quyền tương ứng với thao tác.
-- Sử dụng cú pháp riêng một DB, chẳng hạn `RETURNING`, khi đang chạy trên hệ quản trị không hỗ trợ cú pháp đó.
+- Column renamed in a migration while old SQL was not updated.
+- Typo in table name, alias, or statement structure.
+- Table-creation migration not yet run before service startup.
+- Database user lacks permissions corresponding to the operation.
+- Using DB-specific syntax, such as `RETURNING`, when running on a DBMS that does not support it.
 
-**Hướng khắc phục:** sửa SQL, quy trình migration, cấu hình schema và quyền. Thử lại chính câu SQL không thay đổi thường chỉ tạo thêm tải; nếu hệ thống vừa triển khai migration bất đồng bộ, cần xử lý nguyên nhân thứ tự triển khai thay vì che lỗi bằng retry.
+**Remediation:** fix SQL, migration process, schema configuration, and permissions. Retrying the exact same unchanged SQL usually just creates extra load; if the system recently ran asynchronous migrations, address the deployment ordering cause rather than masking the error with retries.
 
-### 5.2. PreparedStatement không tự sửa câu SQL sai
+### 5.2. PreparedStatement Does Not Automatically Fix Bad SQL
 
-`PreparedStatement` tham số hóa **giá trị**, không bảo đảm cú pháp chính xác:
+`PreparedStatement` parameterizes **values**, not syntactic correctness:
 
 ```java
 String sql = "SELECT full_name FROM customers WHERE id = ?";
@@ -147,17 +147,17 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
 }
 ```
 
-Nếu cột `full_name` đã bị đổi tên hoặc bảng `customers` không tồn tại, truy vấn vẫn thất bại. Việc truyền dữ liệu qua dấu `?` giúp tránh nối trực tiếp giá trị người dùng vào SQL, nhưng không thay thế kiểm thử truy vấn, migration hoặc quyền truy cập.
+If the `full_name` column was renamed or the `customers` table does not exist, the query still fails. Passing data via `?` avoids concatenating user values directly into SQL, but it does not replace query testing, migrations, or access permissions.
 
-Các lỗi **thiếu tham số**, sai chỉ số tham số hoặc sai chế độ gọi statement cũng có thể gây `SQLException` với SQLState khác class `42`; chẩn đoán phải dựa trên lỗi thực tế.
+Errors such as **missing parameters**, wrong parameter index, or wrong statement call mode can also cause `SQLException` with an SQLState outside class `42`; diagnosis must rely on the actual error.
 
-## 6. Nhóm 3: vi phạm ràng buộc dữ liệu
+## 6. Group 3: Data Constraint Violations
 
-Cơ sở dữ liệu có thể từ chối một lệnh ghi hoàn toàn hợp lệ về cú pháp khi kết quả vi phạm bất biến của schema.
+A database can reject a syntactically valid write command when the result violates schema invariants.
 
-### 6.1. Schema ví dụ
+### 6.1. Example Schema
 
-Giả sử bảng được tạo trên PostgreSQL như sau:
+Suppose tables are created on PostgreSQL as follows:
 
 ```sql
 CREATE TABLE customers (
@@ -172,71 +172,71 @@ CREATE TABLE orders (
 );
 ```
 
-Bảng có các ràng buộc:
+The tables have these constraints:
 
-| Ràng buộc | Ví dụ lỗi | Mã minh họa PostgreSQL |
+| Constraint | Error Example | Illustrative PostgreSQL Code |
 |---|---|---|
-| `PRIMARY KEY`/`UNIQUE` | Thêm hai khách hàng có cùng `email` | `23505` |
-| `FOREIGN KEY` | Tạo đơn hàng với `customer_id` không tồn tại | `23503` |
-| `NOT NULL` | Ghi `email = NULL` | `23502` |
-| `CHECK` | Ghi `age = 12` khi yêu cầu từ 18 tuổi | `23514` |
+| `PRIMARY KEY`/`UNIQUE` | Inserting two customers with the same `email` | `23505` |
+| `FOREIGN KEY` | Creating an order with a non-existent `customer_id` | `23503` |
+| `NOT NULL` | Writing `email = NULL` | `23502` |
+| `CHECK` | Writing `age = 12` when minimum age is 18 | `23514` |
 
-Tất cả ví dụ trên thuộc class SQLState `23`. Đây là **mã cụ thể của PostgreSQL**, không phải danh mục mã bắt buộc mọi driver hoặc DB đều giống nhau.
+All examples above belong to SQLState class `23`. These are **PostgreSQL-specific codes**, not a mandatory code catalog identical across every driver or DB.
 
-### 6.2. Kiểm tra trước ở Java vẫn chưa đủ
+### 6.2. Pre-Checking in Java Is Still Not Enough
 
 ```text
-Request A: SELECT email => chưa tồn tại
-Request B: SELECT email => chưa tồn tại
-Request A: INSERT email => thành công
+Request A: SELECT email => does not exist
+Request B: SELECT email => does not exist
+Request A: INSERT email => succeeds
 Request B: INSERT email => UNIQUE violation
 ```
 
-Do cạnh tranh đồng thời, kiểm tra “email đã tồn tại hay chưa?” trước khi `INSERT` không thể thay thế constraint `UNIQUE` tại DB. Cần kiểm tra sớm ở tầng ứng dụng để có thông báo tốt, **và** xử lý lỗi ràng buộc do DB trả về.
+Due to concurrent contention, checking "does email already exist?" before `INSERT` cannot replace a `UNIQUE` constraint at the DB. Check early at the application layer for good messages, **and** handle constraint errors returned by the DB.
 
-Phản ứng phù hợp tùy loại ràng buộc:
+Appropriate responses depend on the constraint type:
 
-- Trùng email hoặc mã đơn hàng: trả kết quả xung đột tương ứng với API/nghiệp vụ; không tự đổi thành email khác.
-- Khóa ngoại không tồn tại: báo thiếu đối tượng tham chiếu hoặc xử lý thứ tự ghi dữ liệu.
-- `NOT NULL`/`CHECK`: xem lại validation hoặc logic cập nhật; nếu dữ liệu đầu vào trái quy tắc, cần sửa yêu cầu.
-- Bị vi phạm vì race condition: điều chỉnh luồng đồng thời, UPSERT có kiểm soát hoặc chiến lược xử lý conflict theo nghiệp vụ.
+- Duplicate email or order code: return the corresponding API/business conflict result; do not silently alter it to another email.
+- Missing foreign key: report the missing referenced entity or fix data write ordering.
+- `NOT NULL`/`CHECK`: review validation or update logic; if input violates rules, reject/fix the request.
+- Violated due to a race condition: adjust concurrent flow, controlled UPSERT, or business conflict-handling strategy.
 
-**Không nên retry vô hạn lỗi class `23`.** Hầu hết lỗi sẽ lặp lại cho đến khi dữ liệu, câu lệnh hoặc trạng thái nghiệp vụ thay đổi.
+**Do not infinitely retry class `23` errors.** Most errors will repeat until data, statement, or business state changes.
 
-### 6.3. Transaction có thể ở trạng thái lỗi sau một câu lệnh
+### 6.3. A Transaction Can Enter an Error State After a Statement
 
-Trong một số DB như PostgreSQL, một lệnh thất bại vì ràng buộc bên trong transaction tường minh có thể khiến **toàn transaction bị đánh dấu thất bại** cho tới khi rollback (hoặc rollback tới savepoint hợp lệ). Bắt `SQLException` rồi tiếp tục chạy SQL trên cùng connection mà không xử lý trạng thái transaction có thể gây thêm lỗi.
+In some DBs like PostgreSQL, a statement failing due to a constraint inside an explicit transaction can cause **the entire transaction to be marked failed** until rollback (or rollback to a valid savepoint). Catching `SQLException` and continuing to run SQL on the same connection without handling transaction state can cause further errors.
 
-Trong JDBC thuần, tầng sở hữu `Connection` phải chịu trách nhiệm `rollback()` hoặc cách phục hồi hợp lệ. Repository không tự ý commit/rollback nếu connection do caller cung cấp.
+In plain JDBC, the layer owning the `Connection` must take responsibility for `rollback()` or valid recovery. A repository must not commit/roll back on its own if the connection was supplied by the caller.
 
-## 7. Nhóm 4: lỗi chuyển đổi dữ liệu và kiểu SQL/Java
+## 7. Group 4: Data Conversion and SQL/Java Type Errors
 
-### 7.1. Lỗi do DB từ chối giá trị
+### 7.1. Errors Where the DB Rejects Values
 
-Class SQLState `22` thường bao gồm lỗi giá trị không phù hợp kiểu, độ dài hoặc miền:
+SQLState class `22` commonly covers errors where values do not fit type, length, or range:
 
-| Tình huống | Ví dụ | Mã minh họa PostgreSQL |
+| Situation | Example | Illustrative PostgreSQL Code |
 |---|---|---|
-| Chuỗi vượt độ dài | `VARCHAR(10)` nhận chuỗi dài hơn giới hạn | `22001` |
-| Số vượt miền giá trị | Giá trị vượt giới hạn của kiểu số/cột | `22003` |
-| Giá trị ngày/giờ không hợp lệ | Chuyển chuỗi không phải ngày hợp lệ sang `DATE` | `22007` trong các ngữ cảnh tương ứng |
-| Văn bản không chuyển được thành kiểu đích | `CAST('abc' AS INTEGER)` | `22P02` ở PostgreSQL |
+| String exceeds length | `VARCHAR(10)` receives a string longer than the limit | `22001` |
+| Numeric overflow | Value exceeds limits of the numeric type/column | `22003` |
+| Invalid date/time value | Converting a non-date string to `DATE` | `22007` in corresponding contexts |
+| Text cannot be cast to target type | `CAST('abc' AS INTEGER)` | `22P02` in PostgreSQL |
 
-Ví dụ:
+Example:
 
 ```sql
--- PostgreSQL: lỗi chuyển kiểu văn bản sang số nguyên.
+-- PostgreSQL: error casting text to integer.
 SELECT CAST('not-a-number' AS INTEGER);
 
--- Có thể gây lỗi độ dài nếu DB không áp dụng quy tắc cắt khác.
+-- May cause length error if DB does not apply another truncation rule.
 INSERT INTO products (sku) VALUES ('an-extremely-long-sku');
 ```
 
-Ví dụ thứ hai chỉ minh họa khi bảng `products.sku` có giới hạn ngắn hơn chuỗi và các cột bắt buộc khác được cung cấp hợp lệ; hành vi cắt chuỗi, cảnh báo hoặc từ chối cần xác nhận theo DB. Không nên suy luận mọi lỗi liên quan giá trị đều dùng class `22`: `NOT NULL`, `CHECK`, `UNIQUE` thuộc nhóm ràng buộc (`23`).
+The second example only applies when `products.sku` has a limit shorter than the string and other required columns are validly supplied; truncation, warning, or rejection behavior must be verified per DB. Do not infer that every value-related error uses class `22`: `NOT NULL`, `CHECK`, and `UNIQUE` belong to the constraint group (`23`).
 
-### 7.2. Lỗi đọc ResultSet có thể đến từ driver hoặc code Java
+### 7.2. ResultSet Reading Errors Can Come from the Driver or Java Code
 
-Giả sử cột `total_amount` có SQL type `DECIMAL(18,2)`. Đọc bằng `getBigDecimal` giữ được ý nghĩa số thập phân; đọc bằng `getInt` có thể mất phần lẻ, vượt miền hoặc gây `SQLException` tùy driver và dữ liệu.
+Suppose column `total_amount` has SQL type `DECIMAL(18,2)`. Reading with `getBigDecimal` preserves decimal semantics; reading with `getInt` can lose fractional digits, overflow, or cause `SQLException` depending on driver and data.
 
 ```java
 import java.math.BigDecimal;
@@ -246,25 +246,25 @@ import java.sql.SQLException;
 static BigDecimal readAmount(ResultSet rs) throws SQLException {
     BigDecimal value = rs.getBigDecimal("total_amount");
     if (value == null) {
-        throw new SQLException("total_amount không được NULL");
+        throw new SQLException("total_amount must not be NULL");
     }
     return value;
 }
 ```
 
-Đoạn trên yêu cầu `ResultSet` đang ở hàng hợp lệ. `getBigDecimal()` có thể trả `null` khi SQL là `NULL`; còn các getter primitive như `getInt()` hoặc `getLong()` trả giá trị mặc định khi gặp SQL `NULL`. Khi sử dụng getter primitive, cần gọi `rs.wasNull()` **ngay sau getter** để phân biệt giá trị 0 hợp lệ và SQL `NULL`.
+The snippet above requires `ResultSet` to be positioned on a valid row. `getBigDecimal()` can return `null` when SQL is `NULL`; meanwhile primitive getters like `getInt()` or `getLong()` return default values on SQL `NULL`. When using primitive getters, call `rs.wasNull()` **immediately after the getter** to distinguish a valid zero from SQL `NULL`.
 
-Một lỗi casting do ứng dụng gây ra có thể **không** là `SQLException`:
+A casting error caused by the application may **not** be an `SQLException`:
 
 ```java
-// Có thể gây ClassCastException nếu driver trả kiểu khác.
+// May cause ClassCastException if driver returns a different type.
 Object raw = rs.getObject("total_amount");
 Integer amount = (Integer) raw;
 ```
 
-Nếu phải parse chuỗi từ đầu vào API bằng `Integer.parseInt(...)`, giá trị không hợp lệ gây `NumberFormatException` **trước khi** JDBC thực hiện truy vấn. Nếu dùng `LocalDate.parse(...)`, lỗi định dạng thuộc nhóm `DateTimeParseException`. Đây là lỗi chuyển đổi **ở Java**, cần đặt validation và thông báo phù hợp tại ranh giới input/mapping, thay vì gộp tất cả vào “SQL data error”.
+If parsing a string from API input using `Integer.parseInt(...)`, an invalid value throws `NumberFormatException` **before** JDBC runs the query. If using `LocalDate.parse(...)`, format errors belong to `DateTimeParseException`. These are conversion errors **in Java**, requiring validation and appropriate messages at the input/mapping boundary rather than lumping everything into "SQL data error."
 
-### 7.3. Cần nhất quán khi bind tham số
+### 7.3. Be Consistent When Binding Parameters
 
 ```java
 String sql = "INSERT INTO invoices (amount, issued_on) VALUES (?, ?)";
@@ -276,15 +276,15 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
 }
 ```
 
-`setBigDecimal` và `setDate` diễn đạt rõ kiểu dữ liệu đích. Cần import `java.math.BigDecimal`. Trường hợp `LocalDate` là thông tin ngày nghiệp vụ nên cân nhắc múi giờ khi chuyển sang `TIMESTAMP` hoặc `TIMESTAMP WITH TIME ZONE`; không gộp các kiểu này vào một chuỗi ngày không rõ ngữ nghĩa.
+`setBigDecimal` and `setDate` clearly express target data types. `java.math.BigDecimal` needs to be imported. When `LocalDate` represents business date information, consider time zones if converting to `TIMESTAMP` or `TIMESTAMP WITH TIME ZONE`; do not collapse these types into an ambiguous date string.
 
-Một `PreparedStatement` **không tự kiểm tra** giá trị có vừa độ dài cột, miền `DECIMAL` hay ràng buộc của DB; nó giúp truyền tham số đúng kiểu và an toàn hơn so với nối giá trị vào SQL.
+A `PreparedStatement` **does not automatically validate** whether values fit column length, `DECIMAL` range, or DB constraints; it passes parameters strongly typed and more safely than concatenating values into SQL.
 
-## 8. Viết bộ phân loại SQLException trong ứng dụng
+## 8. Writing an SQLException Classifier in the Application
 
-### 8.1. Phân loại từ SQLState, sau đó dùng subclass làm tín hiệu phụ
+### 8.1. Classifying by SQLState, Then Using Subclass as a Secondary Signal
 
-Đoạn dưới là một bộ phân loại **đơn giản phục vụ chẩn đoán**, dựa trên bốn class phổ biến. Nó không thay thế điều kiện nghiệp vụ hoặc xử lý lỗi riêng cho driver:
+The snippet below is a **simple classifier for diagnostics**, based on the four common classes. It does not replace business conditions or driver-specific error handling:
 
 ```java
 import java.sql.SQLException;
@@ -307,11 +307,11 @@ public final class JdbcErrorClassifier {
 
     public static Group classify(SQLException failure) {
         if (failure == null) {
-            throw new IllegalArgumentException("failure không được null");
+            throw new IllegalArgumentException("failure must not be null");
         }
 
-        // Có thể có lỗi nguyên nhân nằm trong chuỗi JDBC kế tiếp.
-        // Đoạn ví dụ giả định chuỗi lỗi hợp lệ và hữu hạn.
+        // The causal error may lie in the subsequent JDBC chain.
+        // This example assumes a valid, finite error chain.
         for (SQLException e = failure;
              e != null;
              e = e.getNextException()) {
@@ -353,19 +353,19 @@ public final class JdbcErrorClassifier {
 }
 ```
 
-**Đặc điểm và giới hạn:**
+**Characteristics and limitations:**
 
-- Ưu tiên `SQLState` của lỗi đầu và các lỗi được nối bằng `getNextException()`. Nếu chỉ có subclass, dùng subclass như tín hiệu dự phòng.
-- Nếu chuỗi lỗi chứa **nhiều lỗi thuộc nhiều class**, ví dụ trong batch, một kết quả `Group` duy nhất chỉ cho biết class đầu tiên được nhận diện, **không mô tả hết các lệnh hỏng**. Tầng batch cần đọc từng lỗi và `BatchUpdateException.getUpdateCounts()`.
-- `SQLException` có thể là lỗi timeout, authorization, transaction rollback hoặc feature không hỗ trợ mà không thuộc bốn nhóm; `OTHER` là trạng thái hợp lệ, không phải lỗi của bộ phân loại.
-- Driver có thể trả `SQLState = null`, mã ngoài quy ước thông dụng, hoặc subclass chưa cụ thể. Khi đó cần phân tích thêm vendor code, nguyên nhân và bối cảnh.
-- Nếu dữ liệu exception chain đến từ một thư viện có cấu trúc bất thường, nên bảo vệ việc duyệt chuỗi bằng giới hạn số phần tử hoặc tập nhận diện đối tượng đã gặp, tránh vòng lặp không kết thúc.
+- Prioritizes `SQLState` on the first error and errors linked via `getNextException()`. If only a subclass is available, uses the subclass as a fallback signal.
+- If the error chain contains **multiple errors across multiple classes**, such as in a batch, a single `Group` result only indicates the first recognized class, **not all failed statements**. The batch layer must inspect individual errors and `BatchUpdateException.getUpdateCounts()`.
+- An `SQLException` may be a timeout, authorization, transaction rollback, or unsupported feature error outside the four groups; `OTHER` is a valid state, not a classifier bug.
+- Drivers may return `SQLState = null`, codes outside common conventions, or unspecific subclasses. In those cases, analyze vendor code, cause, and context further.
+- If an exception chain comes from a library with unusual structure, protect traversal with an element limit or a visited-object set to prevent infinite loops.
 
-**Không nên dùng giá trị `Group.CONNECTION` làm lệnh “retry ngay”.** Nó chỉ nói nhóm lỗi được chẩn đoán, không kết luận thao tác ghi có an toàn để thực hiện lại hay không.
+**Do not treat `Group.CONNECTION` as an instruction to "retry immediately."** It only names the diagnosed error group, not whether a write operation is safe to repeat.
 
-### 8.2. Dùng nhóm lỗi đúng chỗ
+### 8.2. Using the Error Group in the Right Place
 
-Ví dụ service gọi repository và chuyển một số tình huống dữ liệu thành lỗi nghiệp vụ:
+Example of a service calling a repository and converting certain data conditions into business errors:
 
 ```java
 try {
@@ -375,27 +375,27 @@ try {
             JdbcErrorClassifier.classify(failure);
 
     if (group == JdbcErrorClassifier.Group.CONSTRAINT) {
-        // Kiểm tra mã cụ thể/constraint name và nghiệp vụ
-        // trước khi kết luận chắc chắn email đã trùng.
+        // Check specific code/constraint name and business context
+        // before conclusively stating email is duplicate.
         throw new CustomerConflictException(
-                "Không thể tạo khách hàng do ràng buộc dữ liệu",
+                "Cannot create customer due to data constraint",
                 failure);
     }
 
-    // Các nhóm khác để tầng điều phối transaction xử lý.
+    // Let the transaction coordinator layer handle other groups.
     throw failure;
 }
 ```
 
-Đoạn này minh họa luồng xử lý: `customerRepository`, `connection`, `email` và `CustomerConflictException` là các thành phần ứng dụng tự định nghĩa. **Không được gộp mọi lỗi class `23` thành “email đã tồn tại”**, vì nó có thể là khóa ngoại, `CHECK` hoặc `NOT NULL`.
+This snippet illustrates the handling flow: `customerRepository`, `connection`, `email`, and `CustomerConflictException` are application-defined components. **Do not lump every class `23` error into "email already exists"**, because it could be a foreign key, `CHECK`, or `NOT NULL`.
 
-Ngoài ra, nhóm `SYNTAX_OR_ACCESS` có thể bao gồm thiếu quyền; lỗi về quyền truy cập nên được xử lý trong cấu hình bảo mật, tránh trả nguyên nội dung SQL hoặc DB schema cho người dùng.
+Additionally, the `SYNTAX_OR_ACCESS` group can include missing privileges; access permission errors should be handled in security configuration, avoiding returning raw SQL content or DB schema to users.
 
-## 9. Ghi log và thu thập chẩn đoán đúng cách
+## 9. Proper Logging and Diagnostic Collection
 
-### 9.1. Một lỗi có thể mang nhiều phần chẩn đoán
+### 9.1. One Error Can Carry Multiple Diagnostic Parts
 
-Đối với batch hoặc driver gửi nhiều lỗi, đừng chỉ log `e.getMessage()`. Có thể ghi thông tin cấu trúc cho từng exception:
+For batches or drivers sending multiple errors, do not log only `e.getMessage()`. You can log structured information for each exception:
 
 ```java
 import java.sql.SQLException;
@@ -429,26 +429,26 @@ public final class JdbcDiagnostics {
             );
         }
 
-        // Ghi stack trace theo chính sách observability:
-        // LOG.log(Level.WARNING, "JDBC operation thất bại: " + operation,
+        // Log stack trace per observability policy:
+        // LOG.log(Level.WARNING, "JDBC operation failed: " + operation,
         //         failure);
-        // Chỉ dùng khi kênh log được kiểm soát và nội dung an toàn.
+        // Use only when log channels are controlled and content is safe.
     }
 }
 ```
 
-Đoạn mã cố tình không log trực tiếp toàn bộ SQL hoặc giá trị tham số đầu vào. Trong thực tế, có thể ghi thêm request ID, tên thao tác ổn định (`createCustomer`, `findOrders`), thời gian, DB/driver version và số lượt retry. Không log mật khẩu, connection string có credentials, token hoặc giá trị cá nhân nhạy cảm.
+The snippet intentionally avoids logging full SQL or input parameter values directly. In practice, you can also log a request ID, stable operation name (`createCustomer`, `findOrders`), timestamp, DB/driver version, and retry count. Do not log passwords, connection strings with credentials, tokens, or sensitive personal values.
 
-Thông tin chẩn đoán cần giữ được **nguyên nhân gốc**:
+Diagnostics must preserve the **root cause**:
 
-- Khi bọc lại exception, truyền `failure` làm `cause`.
-- Khi rollback hoặc đóng tài nguyên cũng gặp lỗi, không ghi đè lỗi đầu; dùng `addSuppressed(...)` nếu cần.
-- Phân biệt lỗi JDBC với các exception mapping/validation ở Java.
-- Giới hạn lượng log trong vòng lặp retry để không tạo bão log khi DB không sẵn sàng.
+- When wrapping an exception, pass `failure` as `cause`.
+- When rollback or resource closing also fails, do not overwrite the first error; use `addSuppressed(...)` when needed.
+- Distinguish JDBC errors from Java mapping/validation exceptions.
+- Limit logging volume inside retry loops to avoid log storms when the DB is unavailable.
 
-### 9.2. Cảnh báo SQLWarning khác SQLException
+### 9.2. `SQLWarning` Differs from `SQLException`
 
-JDBC còn có `SQLWarning`, là một kiểu con của `SQLException` được dùng để **thông báo điều kiện cảnh báo**. Cảnh báo không đồng nghĩa với một thao tác đã thất bại. Driver có thể lưu cảnh báo trên `Connection`, `Statement` hoặc `ResultSet` và cho phép truy vấn bằng `getWarnings()` thay vì ném exception thông thường.
+JDBC also provides `SQLWarning`, a subtype of `SQLException` used to **report warning conditions**. A warning does not mean an operation failed. Drivers may store warnings on `Connection`, `Statement`, or `ResultSet` and expose them via `getWarnings()` instead of throwing a regular exception.
 
 ```java
 import java.sql.PreparedStatement;
@@ -470,15 +470,15 @@ static void inspectWarnings(PreparedStatement statement)
 }
 ```
 
-Ví dụ gọi `inspectWarnings(ps)` **sau khi statement đã thực thi** và trước khi đóng nó. `getWarnings()` có thể trả `null` khi không có cảnh báo. Khi xử lý `ResultSet`, có thể kiểm tra `rs.getWarnings()` trong thời gian result set còn mở; tương tự với connection.
+For example, call `inspectWarnings(ps)` **after the statement has executed** and before closing it. `getWarnings()` may return `null` when there are no warnings. When processing a `ResultSet`, you can check `rs.getWarnings()` while the result set remains open; similarly for connection.
 
-`clearWarnings()` xóa danh sách cảnh báo đang lưu theo hợp đồng API; không dùng nó thay việc xử lý nguyên nhân. Nhiều driver/DB không tạo cảnh báo cho cùng một tình huống, vì vậy không nên dựa vào `SQLWarning` làm cơ chế bắt buộc duy nhất để phát hiện cắt dữ liệu hoặc mất độ chính xác. Việc chuẩn hóa `SQLWarning` thành exception nghiệp vụ phải là lựa chọn có chủ đích.
+`clearWarnings()` clears the stored warning list per the API contract; do not use it in place of handling the cause. Many drivers/DBs do not generate warnings for the same situation, so do not rely on `SQLWarning` as the sole mandatory mechanism to detect data truncation or precision loss. Promoting an `SQLWarning` to a business exception must be an intentional choice.
 
-## 10. Xử lý lỗi trong transaction và batch
+## 10. Handling Errors in Transactions and Batches
 
-### 10.1. Rollback bởi tầng sở hữu Connection
+### 10.1. Rollback by the Connection-Owning Layer
 
-Giả sử service đã tắt `autoCommit` và truyền cùng một `Connection` cho nhiều repository. Khi một bước thất bại, service hoặc transaction manager phải xem xét **rollback toàn bộ**:
+Suppose the service disabled `autoCommit` and passed the same `Connection` to multiple repositories. When one step fails, the service or transaction manager must consider **rolling back the entire unit**:
 
 ```java
 import java.sql.Connection;
@@ -490,15 +490,15 @@ static void runUnitOfWork(DataSource dataSource) throws SQLException {
         boolean originalAutoCommit = connection.getAutoCommit();
         if (!originalAutoCommit) {
             throw new SQLException(
-                    "Ví dụ này cần connection ban đầu ở autoCommit=true");
+                    "This example requires an initial connection at autoCommit=true");
         }
 
         connection.setAutoCommit(false);
         boolean resolved = false;
 
         try {
-            // Thực thi các repository với cùng Connection tại đây.
-            // Không tự tạo connection mới cho từng bước.
+            // Execute repositories with the same Connection here.
+            // Do not create a new connection per step.
             executeBusinessSteps(connection);
 
             connection.commit();
@@ -520,13 +520,13 @@ static void runUnitOfWork(DataSource dataSource) throws SQLException {
 }
 ```
 
-`executeBusinessSteps(Connection)` là hàm nghiệp vụ do ứng dụng tự định nghĩa. Ví dụ minh họa quyền sở hữu transaction, không là một utility hoàn chỉnh cho mọi trạng thái pool/driver. Nếu `rollback()` thất bại, `resolved` vẫn `false`; code tránh đổi `autoCommit` vì việc bật auto-commit trong lúc transaction chưa được giải quyết có thể làm commit thay đổi còn lại. Nếu `commit()` báo lỗi do mất kết nối, trạng thái kết quả có thể không xác định, cần cơ chế đối soát/idempotency phù hợp.
+`executeBusinessSteps(Connection)` is an application-defined business method. The example illustrates transaction ownership, not a complete utility for all pool/driver states. If `rollback()` fails, `resolved` stays `false`; the code avoids changing `autoCommit` because turning on auto-commit while a transaction is unresolved can commit remaining changes. If `commit()` reports an error due to connection loss, the outcome may be indeterminate, requiring an appropriate reconciliation/idempotency mechanism.
 
-**Lưu ý:** Thêm một lệnh `SELECT` trước khi `INSERT` không tự bảo đảm loại bỏ race condition; ràng buộc và mức isolation của DB mới quyết định tính nhất quán thực tế.
+**Note:** Adding a `SELECT` before `INSERT` does not by itself eliminate race conditions; DB constraints and isolation levels determine actual consistency.
 
-### 10.2. BatchUpdateException và khả năng ghi một phần
+### 10.2. BatchUpdateException and Partial Write Possibility
 
-Khi dùng `addBatch()`/`executeBatch()`, lỗi một phần tử có thể được biểu diễn qua `BatchUpdateException`. Exception này cung cấp `getUpdateCounts()`, trong đó driver có thể trả số hàng cập nhật hoặc các hằng `Statement.SUCCESS_NO_INFO` và `Statement.EXECUTE_FAILED`; số phần tử được báo và việc driver tiếp tục sau lỗi phụ thuộc driver.
+When using `addBatch()`/`executeBatch()`, an item failure can be represented via `BatchUpdateException`. This exception provides `getUpdateCounts()`, where the driver may return updated row counts or constants `Statement.SUCCESS_NO_INFO` and `Statement.EXECUTE_FAILED`; the number of reported items and whether the driver continues after an error depend on the driver.
 
 ```java
 import java.sql.BatchUpdateException;
@@ -537,9 +537,9 @@ static void inspectBatch(BatchUpdateException failure) {
     for (int i = 0; i < counts.length; i++) {
         int value = counts[i];
         if (value == Statement.SUCCESS_NO_INFO) {
-            System.out.println("Batch index " + i + ": đã chạy, không rõ số hàng");
+            System.out.println("Batch index " + i + ": ran, row count unknown");
         } else if (value == Statement.EXECUTE_FAILED) {
-            System.out.println("Batch index " + i + ": thất bại");
+            System.out.println("Batch index " + i + ": failed");
         } else {
             System.out.println(
                     "Batch index " + i + ": updateCount=" + value);
@@ -548,72 +548,72 @@ static void inspectBatch(BatchUpdateException failure) {
 }
 ```
 
-**Không suy diễn rằng batch hoàn toàn đã rollback chỉ vì `executeBatch()` ném exception.** Khi cần tính nguyên tử, dùng transaction tường minh và thực hiện rollback theo chính sách. Nếu auto-commit còn bật, các lệnh batch đã thành công có thể đã được commit trước khi exception xảy ra.
+**Do not infer that the entire batch rolled back just because `executeBatch()` threw an exception.** When atomicity is needed, use an explicit transaction and perform rollback per policy. If auto-commit is still enabled, batch statements that succeeded may already have committed before the exception occurred.
 
-Khi làm việc với hàng nghìn bản ghi, lỗi `23` có thể chỉ liên quan một phần tử vi phạm `UNIQUE`, nhưng `08` có thể phá vỡ cả lượt xử lý. Cần lưu bối cảnh lô, số lần thực thi và mã nghiệp vụ để xác định dữ liệu nào phải xử lý lại.
+When working with thousands of records, a `23` error may involve only one item violating `UNIQUE`, whereas `08` can break the entire processing pass. Save batch context, execution attempt counts, and business keys to determine which data must be reprocessed.
 
-## 11. Khi nào nên retry?
+## 11. When Should You Retry?
 
-Bảng sau là **hướng quyết định**, không phải lệnh tự động:
+The following table is a **decision guide**, not an automatic command:
 
-| Nhóm/tình huống | Retry? | Điều kiện bắt buộc |
+| Group/Situation | Retry? | Mandatory Conditions |
 |---|---|---|
-| Lấy connection thất bại tạm thời **trước khi gửi SQL** | Có thể | Backoff, giới hạn số lần thử, kiểm soát pool và timeout |
-| Query `SELECT` chỉ đọc bị gián đoạn | Có thể | Chấp nhận thay đổi dữ liệu giữa hai lần chạy; mở connection mới |
-| `INSERT`/update mất kết nối sau khi gửi | Không mặc định | Kiểm tra transaction, idempotency và trạng thái đã lưu |
-| Lỗi cú pháp/thiếu cột `42` | Không | Sửa SQL/schema trước |
-| Vi phạm `UNIQUE`/`CHECK`/`FOREIGN KEY` `23` | Không mặc định | Chỉ thực hiện lại nếu dữ liệu hoặc chiến lược conflict đã thay đổi hợp lệ |
-| Lỗi kiểu/giá trị `22` | Không | Sửa đầu vào, kiểu dữ liệu và mapping |
-| Deadlock/serialization (thường class `40`) | Có thể | Rollback **toàn transaction**, dùng transaction mới, retry giới hạn và bảo đảm an toàn nghiệp vụ |
-| Timeout không rõ tiến trình ghi | Cần thận trọng | Phải biết thao tác đã hoàn tất hay chưa hoặc có idempotency/đối soát |
+| Transient connection acquisition failure **before sending SQL** | Possible | Backoff, retry limit, pool and timeout controls |
+| Read-only `SELECT` query interrupted | Possible | Tolerates data changes between runs; open a new connection |
+| `INSERT`/update loses connection after sending | Not by default | Check transaction, idempotency, and persisted state |
+| Syntax/missing column error `42` | No | Fix SQL/schema first |
+| `UNIQUE`/`CHECK`/`FOREIGN KEY` violation `23` | Not by default | Re-run only if data or conflict strategy has validly changed |
+| Type/value error `22` | No | Fix input, data types, and mapping |
+| Deadlock/serialization (usually class `40`) | Possible | Roll back **entire transaction**, use a new transaction, bounded retry, ensure business safety |
+| Timeout with unclear write progress | With caution | Must know whether operation completed or have idempotency/reconciliation |
 
-Không dùng `if (e instanceof SQLTransientException) retry();` như một quy tắc tuyệt đối. Subclass chỉ là tín hiệu về khả năng tạm thời của lỗi, **không xác nhận an toàn khi phát lại thao tác ghi**. Với thao tác không có idempotency, retry khi kết quả commit chưa rõ có thể gây ghi trùng.
+Do not use `if (e instanceof SQLTransientException) retry();` as an absolute rule. Subclasses are only signals of potential error transience, **not confirmation that replaying a write operation is safe**. For non-idempotent operations, retrying when commit outcome is unclear can cause duplicate writes.
 
-## 12. Bộ tình huống kiểm thử và bài tập
+## 12. Test Scenarios and Exercises
 
-### 12.1. Kiểm thử trên DB/driver mục tiêu
+### 12.1. Testing Against Target DB/Driver
 
-Có thể tạo một database thử nghiệm riêng và kiểm tra bốn nhóm:
+You can set up a dedicated test database and test the four groups:
 
-| Thử nghiệm | SQL hoặc hành động | Kỳ vọng để quan sát |
+| Test | SQL or Action | Expected Observation |
 |---|---|---|
-| Lỗi cú pháp | Thực thi SQL gõ sai `SELECT` | `SQLException`; ghi `SQLState`, subclass và error code thực tế |
-| Cột không tồn tại | Chọn tên cột sai | Xem khác biệt giữa parse error và undefined column |
-| Trùng `UNIQUE` | Thêm hai hàng có cùng email | Class `23` hoặc tín hiệu tương đương theo DB/driver |
-| Sai `FOREIGN KEY` | Tạo đơn hàng tới khách hàng không tồn tại | Lỗi ràng buộc; dữ liệu không được thêm |
-| Vi phạm `CHECK` | Thêm tuổi dưới ngưỡng của schema | Lỗi ràng buộc; không tự coi là lỗi conversion |
-| Lỗi ép kiểu | `CAST('abc' AS INTEGER)` trên DB hỗ trợ | Lỗi dữ liệu hoặc mã DB cụ thể |
-| Vượt miền kiểu số | Ghi số vượt giới hạn cột | Quan sát dữ liệu bị từ chối hay cảnh báo theo DB |
-| Đứt kết nối | Dùng môi trường thử nghiệm/fault injection được kiểm soát | Xem SQLState, trạng thái transaction và thông tin nối lỗi |
-| Batch có một phần tử lỗi | Gửi batch chứa một `UNIQUE` conflict | Quan sát `BatchUpdateException`, update counts và tình trạng rollback |
-| Java mapping sai | Ép kiểu `getObject()` sang kiểu Java không phù hợp | Có thể nhận `ClassCastException`, không phải `SQLException` |
-| Cảnh báo DB | Thực thi thao tác mà driver mục tiêu có thể cảnh báo | Kiểm tra `getWarnings()` tại scope thích hợp, kể cả trường hợp `null` |
+| Syntax error | Execute misspelled `SELECT` SQL | `SQLException`; record actual `SQLState`, subclass, and error code |
+| Non-existent column | Select wrong column name | Observe difference between parse error and undefined column |
+| `UNIQUE` duplicate | Insert two rows with same email | Class `23` or equivalent signal per DB/driver |
+| Invalid `FOREIGN KEY` | Create order for non-existent customer | Constraint error; row is not inserted |
+| `CHECK` violation | Insert age below schema threshold | Constraint error; do not treat as conversion error |
+| Cast error | `CAST('abc' AS INTEGER)` on a supporting DB | Data error or DB-specific code |
+| Numeric range overflow | Write number exceeding column limit | Observe whether data is rejected or produces a warning per DB |
+| Connection drop | Use test environment/controlled fault injection | Inspect SQLState, transaction state, and chained error info |
+| Batch with one failed item | Send batch containing a `UNIQUE` conflict | Observe `BatchUpdateException`, update counts, and rollback status |
+| Wrong Java mapping | Cast `getObject()` to incompatible Java type | May receive `ClassCastException`, not `SQLException` |
+| DB warnings | Execute operation where target driver may warn | Check `getWarnings()` in appropriate scope, including `null` cases |
 
-Kiểm thử phải chạy bằng **cùng loại DB và JDBC driver** với môi trường dự kiến, vì cách phân loại exception, độ dài SQLState, hỗ trợ cảnh báo và chính sách batch có thể khác nhau. Không coi các mã ví dụ của PostgreSQL là oracle chung cho tất cả.
+Tests must run against the **same DB type and JDBC driver** as the intended environment, because exception classification, SQLState length, warning support, and batch policies may differ. Do not treat PostgreSQL example codes as a universal oracle for everything.
 
-### 12.2. Bài tập tự thực hành
+### 12.2. Hands-On Exercise
 
-Hãy xây dựng một repository thêm khách hàng dùng:
+Build a repository that inserts customers using:
 
 ```java
 String sql = "INSERT INTO customers (email, age) VALUES (?, ?)";
 ```
 
-Yêu cầu:
+Requirements:
 
-1. Dùng `DataSource` để nhận kết nối, `PreparedStatement` và `setString`/`setInt` để truyền tham số; đóng statement/connection bằng `try-with-resources`.
-2. Bắt `SQLException`, dùng `JdbcErrorClassifier.classify` phân nhóm, ghi tối thiểu SQLState và vendor code vào log kiểm soát.
-3. Tạo thử một lỗi `UNIQUE`, một lỗi `CHECK`, một lỗi SQL sai tên cột và một lỗi ép kiểu trong truy vấn phù hợp.
-4. Với lỗi `UNIQUE`, bổ sung kiểm tra **mã cụ thể hoặc tên constraint** trước khi trả lỗi nghiệp vụ “email đã tồn tại”; không dựa duy nhất vào class `23`.
-5. Thử một thao tác ghi nhiều bước trong transaction, cố tình cho bước cuối thất bại và chứng minh rollback bằng truy vấn qua connection mới.
-6. Ghi lại sự khác nhau giữa `SQLException.getNextException()`, `Throwable.getCause()` và `getSuppressed()` ở các trường hợp có thông tin bổ sung.
+1. Use `DataSource` to obtain a connection, `PreparedStatement` and `setString`/`setInt` to pass parameters; close statement/connection using `try-with-resources`.
+2. Catch `SQLException`, classify using `JdbcErrorClassifier.classify`, and record at least SQLState and vendor code in controlled logs.
+3. Intentionally trigger a `UNIQUE` error, a `CHECK` error, an SQL invalid column name error, and a cast error in an appropriate query.
+4. For the `UNIQUE` error, add a check on **specific code or constraint name** before returning the business error "email already exists"; do not rely solely on class `23`.
+5. Try a multi-step write operation in a transaction, intentionally fail the last step, and prove rollback by querying via a new connection.
+6. Record the differences among `SQLException.getNextException()`, `Throwable.getCause()`, and `getSuppressed()` in cases with additional details.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- `SQLException` không phải một nguyên nhân duy nhất. Phân loại theo **SQLState, subclass, vendor code và bối cảnh câu lệnh**.
-- Bốn class SQLState hữu ích: **`08` kết nối**, **`42` cú pháp/quy tắc truy cập**, **`23` ràng buộc**, **`22` lỗi dữ liệu/chuyển đổi**.
-- `42` có thể là vấn đề schema hoặc quyền; `23` có thể do nhiều loại constraint; đừng suy đoán nguyên nhân chi tiết chỉ từ hai ký tự đầu.
-- Phân biệt lỗi chuyển đổi do DB/driver báo thành `SQLException` với lỗi parse/cast phát sinh trực tiếp trong Java.
-- Retry chỉ sau khi xác định **an toàn nghiệp vụ**, trạng thái transaction, mức idempotency và nguyên nhân thực tế.
-- Giữ đủ thông tin chẩn đoán nhưng không lộ dữ liệu nhạy cảm; kiểm tra `SQLWarning` khi có nhu cầu quan sát cảnh báo.
-- Kiểm thử cả thao tác thường, batch và lỗi giữa transaction trên DB/driver thực, đặc biệt tình huống kết quả commit không chắc chắn.
+- `SQLException` is not a single cause. Classify by **SQLState, subclass, vendor code, and statement context**.
+- Four useful SQLState classes: **`08` connection**, **`42` syntax/access rules**, **`23` constraints**, **`22` data/conversion errors**.
+- `42` can indicate schema or permission issues; `23` can result from multiple constraint types; do not guess detailed causes solely from the first two characters.
+- Distinguish conversion errors reported by the DB/driver as `SQLException` from parse/cast errors arising directly in Java.
+- Retry only after verifying **business safety**, transaction state, idempotency level, and actual cause.
+- Keep enough diagnostic info without exposing sensitive data; check `SQLWarning` when observing warnings is needed.
+- Test regular operations, batches, and mid-transaction errors against a real DB/driver, especially situations where commit outcome is uncertain.

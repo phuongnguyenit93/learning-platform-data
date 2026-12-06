@@ -1,6 +1,6 @@
-# Gói hoặc bỏ lớp tên gốc theo hợp đồng dữ liệu
+# Wrapping or Unwrapping the Root Name According to the Data Contract
 
-Trong JSON, object gốc thường được gửi trực tiếp:
+In JSON, the root object is usually sent directly:
 
 ```json
 {
@@ -9,7 +9,7 @@ Trong JSON, object gốc thường được gửi trực tiếp:
 }
 ```
 
-Một số API hoặc hệ thống tích hợp lại yêu cầu một lớp object bên ngoài chứa tên kiểu dữ liệu:
+Some APIs or integration systems instead require an outer object containing the data type name:
 
 ```json
 {
@@ -20,15 +20,15 @@ Một số API hoặc hệ thống tích hợp lại yêu cầu một lớp obje
 }
 ```
 
-Lớp ngoài này được gọi là **root wrapper**. Jackson hỗ trợ đóng gói và bỏ lớp root bằng `SerializationFeature.WRAP_ROOT_VALUE` và `DeserializationFeature.UNWRAP_ROOT_VALUE`. Annotation `@JsonRootName` cung cấp tên cho lớp wrapper. Ba thành phần này phối hợp để đáp ứng hợp đồng dữ liệu của API hoặc hệ thống legacy.
+This outer layer is called a **root wrapper**. Jackson supports wrapping and unwrapping the root level using `SerializationFeature.WRAP_ROOT_VALUE` and `DeserializationFeature.UNWRAP_ROOT_VALUE`. The `@JsonRootName` annotation provides the name for the wrapper layer. These three pieces work together to satisfy the data contract of an API or legacy system.
 
-Điểm cần nhớ là tên root và việc bật wrapping là hai việc riêng: `@JsonRootName` chỉ khai báo tên; nó không tự động khiến JSON được bọc. Tương tự, khai báo tên không khiến Jackson tự bỏ wrapper khi đọc. Producer và consumer phải thống nhất cấu trúc cũng như cấu hình tương ứng.
+Remember that the root name and enabling wrapping are two separate concerns: `@JsonRootName` only declares the name; it does not automatically cause JSON to be wrapped. Likewise, declaring the name does not make Jackson unwrap automatically when reading. Producer and consumer must agree on both the structure and corresponding configuration.
 
-## 1. Root wrapper là gì?
+## 1. What Is a Root Wrapper?
 
-Root là giá trị JSON ngoài cùng của một tài liệu. Nếu tài liệu bắt đầu bằng object, object đó là root object. Root wrapper là một object ngoài cùng có một property mang tên kiểu hoặc tên tài nguyên, bên trong property đó là dữ liệu thực.
+The root is the outermost JSON value of a document. If the document begins with an object, that object is the root object. A root wrapper is an outermost object with a single property bearing the type name or resource name, with the actual data inside that property.
 
-Ví dụ DTO:
+Example DTO:
 
 ```java
 public class User {
@@ -61,7 +61,7 @@ public class User {
 }
 ```
 
-Không dùng root wrapping, JSON có dạng:
+Without root wrapping, the JSON is:
 
 ```json
 {
@@ -70,7 +70,7 @@ Không dùng root wrapping, JSON có dạng:
 }
 ```
 
-Dùng root wrapping với tên `user`, JSON có dạng:
+With root wrapping using the name `user`, the JSON is:
 
 ```json
 {
@@ -81,18 +81,18 @@ Dùng root wrapping với tên `user`, JSON có dạng:
 }
 ```
 
-Trong ví dụ thứ hai:
+In the second example:
 
-- `user` là tên root wrapper.
-- Object bên trong là dữ liệu của instance `User`.
-- `id` và `name` vẫn là các property của DTO.
-- Wrapper chỉ bao quanh root value; nó không tự động được thêm vào mọi object lồng nhau.
+- `user` is the root wrapper name.
+- The inner object is the data of the `User` instance.
+- `id` and `name` remain properties of the DTO.
+- The wrapper surrounds only the root value; it is not automatically added to every nested object.
 
-Root wrapper có thể xuất hiện trong API cũ, giao thức tích hợp, định dạng message có tên resource hoặc hợp đồng cần phân biệt kiểu root. Với API JSON hiện đại, root object trực tiếp thường phổ biến hơn, nhưng Jackson cho phép hỗ trợ cả hai.
+Root wrappers may appear in legacy APIs, integration protocols, message formats containing resource names, or contracts that need to distinguish root types. For modern JSON APIs, a direct root object is more common, though Jackson lets you support both.
 
-## 2. @JsonRootName khai báo tên root
+## 2. @JsonRootName Declares the Root Name
 
-Annotation `@JsonRootName` thuộc package `com.fasterxml.jackson.annotation` trong Jackson 2.x. Nó khai báo tên được dùng khi root value được wrap hoặc unwrap:
+The `@JsonRootName` annotation belongs to package `com.fasterxml.jackson.annotation` in Jackson 2.x. It declares the name used when the root value is wrapped or unwrapped:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonRootName;
@@ -102,11 +102,11 @@ public class User {
     private long id;
     private String name;
 
-    // Constructor, getter và setter
+    // Constructor, getters, and setters
 }
 ```
 
-Khi serialize với root wrapping được bật, Jackson có thể tạo:
+When serialized with root wrapping enabled, Jackson can produce:
 
 ```json
 {
@@ -117,11 +117,11 @@ Khi serialize với root wrapping được bật, Jackson có thể tạo:
 }
 ```
 
-Khi deserialize với root unwrapping được bật, Jackson mong đợi wrapper có tên `user`.
+When deserialized with root unwrapping enabled, Jackson expects a wrapper named `user`.
 
-### 2.1. Annotation không tự bật wrapping
+### 2.1. The Annotation Does Not Enable Wrapping Automatically
 
-Chỉ thêm:
+Simply adding:
 
 ```java
 @JsonRootName("user")
@@ -130,13 +130,13 @@ public class User {
 }
 ```
 
-không làm cho lệnh:
+does not make:
 
 ```java
 String json = mapper.writeValueAsString(user);
 ```
 
-tự động sinh root wrapper. Nếu mapper chưa bật `WRAP_ROOT_VALUE`, kết quả vẫn là JSON object trực tiếp:
+automatically generate a root wrapper. If the mapper has not enabled `WRAP_ROOT_VALUE`, the result is still a direct JSON object:
 
 ```json
 {
@@ -145,19 +145,19 @@ tự động sinh root wrapper. Nếu mapper chưa bật `WRAP_ROOT_VALUE`, kế
 }
 ```
 
-Tương tự, `@JsonRootName` không tự khiến Jackson bỏ wrapper khi đọc. Cần bật `UNWRAP_ROOT_VALUE` ở mapper hoặc reader.
+Similarly, `@JsonRootName` does not automatically make Jackson strip a wrapper when reading. You must enable `UNWRAP_ROOT_VALUE` on the mapper or reader.
 
-### 2.2. Tên mặc định khi không có @JsonRootName
+### 2.2. Default Name When @JsonRootName Is Absent
 
-Nếu root wrapping được bật mà class không khai báo `@JsonRootName`, Jackson có thể dùng tên mặc định suy ra từ kiểu root, thường là tên class đơn giản. Không nên phụ thuộc vào tên suy ra nếu đó là hợp đồng tích hợp với hệ thống bên ngoài: đổi tên class Java có thể làm thay đổi tên wrapper.
+If root wrapping is enabled without `@JsonRootName` declared on the class, Jackson can use a default name derived from the root type, typically the simple class name. Do not depend on the inferred name if it is part of an external integration contract: renaming a Java class could change the wrapper name.
 
-Khi root name là một phần của API contract, hãy khai báo rõ bằng `@JsonRootName` hoặc đặt tên trên writer/reader.
+When a root name is part of an API contract, declare it explicitly with `@JsonRootName` or set the name on the writer/reader.
 
-### 2.3. Giá trị namespace
+### 2.3. Namespace Value
 
-`@JsonRootName` có thuộc tính `namespace` ngoài `value`. Namespace hữu ích với dataformat có khái niệm namespace như XML. JSON không có namespace trong cú pháp object property, vì vậy không nên kỳ vọng thuộc tính `namespace` tạo thêm một thành phần trong root JSON.
+`@JsonRootName` has a `namespace` attribute in addition to `value`. Namespaces are useful for data formats with a namespace concept such as XML. JSON has no namespaces in object property syntax, so do not expect the `namespace` attribute to add an extra component to the JSON root.
 
-Ví dụ:
+Example:
 
 ```java
 @JsonRootName(value = "user", namespace = "urn:example:users")
@@ -166,13 +166,13 @@ public class User {
 }
 ```
 
-Với JSON root wrapping, tên cần quan tâm là `user`. Nếu đang làm việc với XML, cần kiểm tra annotation và cấu hình của Jackson XML, chẳng hạn `@JacksonXmlRootElement`, vì quy tắc root element của XML có những đặc điểm riêng.
+For JSON root wrapping, the relevant name is `user`. If working with XML, check Jackson XML annotations and configurations such as `@JacksonXmlRootElement`, since XML root element rules have their own characteristics.
 
-## 3. Bật root wrapping khi serialize
+## 3. Enabling Root Wrapping During Serialization
 
-Trong Jackson 2.x, bật `SerializationFeature.WRAP_ROOT_VALUE` để đặt root value bên trong một object có property là root name.
+In Jackson 2.x, enable `SerializationFeature.WRAP_ROOT_VALUE` to place the root value inside an object whose property is the root name.
 
-### 3.1. Cấu hình trên ObjectMapper
+### 3.1. Configuring on ObjectMapper
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -183,23 +183,23 @@ User user = new User(42L, "An");
 String json = mapper.writeValueAsString(user);
 ```
 
-Với class có `@JsonRootName("user")`, kết quả:
+For a class annotated with `@JsonRootName("user")`, the result is:
 
 ```json
 {"user":{"id":42,"name":"An"}}
 ```
 
-Nếu tắt feature:
+To disable the feature:
 
 ```java
 mapper.disable(SerializationFeature.WRAP_ROOT_VALUE);
 ```
 
-Jackson ghi object trực tiếp, không có property wrapper.
+Jackson writes the object directly, without a wrapper property.
 
-### 3.2. Cấu hình bằng JsonMapper.Builder
+### 3.2. Configuring with JsonMapper.Builder
 
-Với Jackson 2.10 trở lên, có thể cấu hình ngay khi tạo mapper:
+In Jackson 2.10 and later, you can configure this when building the mapper:
 
 ```java
 ObjectMapper mapper = JsonMapper.builder()
@@ -207,11 +207,11 @@ ObjectMapper mapper = JsonMapper.builder()
         .build();
 ```
 
-Builder giúp tập trung chính sách serialization tại thời điểm khởi tạo. Sau khi cấu hình mapper xong, tái sử dụng mapper thay vì bật/tắt feature trên một mapper dùng chung theo từng request.
+The builder centralizes serialization policies at initialization time. After configuring the mapper, reuse it instead of toggling features on a shared mapper per request.
 
-### 3.3. Chỉ wrap cho một lần ghi bằng ObjectWriter
+### 3.3. Wrapping for a Single Write with ObjectWriter
 
-Nếu phần lớn API cần JSON không wrapper nhưng một endpoint legacy yêu cầu wrapper, không nhất thiết phải bật feature trên mapper dùng chung:
+If most APIs need unwrapped JSON while one legacy endpoint requires a wrapper, you do not have to enable the feature on the shared mapper:
 
 ```java
 ObjectWriter wrappedWriter = mapper.writer()
@@ -221,9 +221,9 @@ String wrappedJson = wrappedWriter.writeValueAsString(user);
 String plainJson = mapper.writeValueAsString(user);
 ```
 
-`ObjectWriter` giữ cấu hình ghi riêng cho thao tác. Mapper gốc không bị thay đổi. Đây là cách phù hợp khi chỉ một luồng xuất dữ liệu cần root wrapper.
+`ObjectWriter` keeps write settings isolated to the operation. The original mapper is not modified. This is suitable when only one output flow requires a root wrapper.
 
-Có thể đặt tên root cụ thể cho writer:
+You can specify an explicit root name on the writer:
 
 ```java
 ObjectWriter userWriter = mapper.writer()
@@ -233,15 +233,15 @@ ObjectWriter userWriter = mapper.writer()
 String json = userWriter.writeValueAsString(user);
 ```
 
-Tên được chỉ định ở writer giúp hợp đồng output không phụ thuộc tên class Java. Khi dùng root name tường minh, hãy giữ cùng tên ở phía reader.
+A name specified on the writer decouples the output contract from the Java class name. When using an explicit root name, keep the same name on the reader side.
 
-## 4. Bỏ root wrapper khi deserialize
+## 4. Unwrapping the Root Wrapper During Deserialization
 
-Khi nhận JSON đã wrap, Jackson cần biết rằng object ngoài cùng là wrapper chứ không phải property của DTO.
+When receiving wrapped JSON, Jackson needs to know that the outermost object is a wrapper rather than a property of the DTO.
 
-### 4.1. Cấu hình trên ObjectMapper
+### 4.1. Configuring on ObjectMapper
 
-Bật `DeserializationFeature.UNWRAP_ROOT_VALUE`:
+Enable `DeserializationFeature.UNWRAP_ROOT_VALUE`:
 
 ```java
 ObjectMapper mapper = JsonMapper.builder()
@@ -251,7 +251,7 @@ ObjectMapper mapper = JsonMapper.builder()
 User user = mapper.readValue(json, User.class);
 ```
 
-Với JSON:
+With JSON:
 
 ```json
 {
@@ -262,13 +262,13 @@ Với JSON:
 }
 ```
 
-Jackson kiểm tra tên wrapper mong đợi, bỏ lớp ngoài và deserialize object bên trong thành `User`.
+Jackson checks the expected wrapper name, removes the outer layer, and deserializes the inner object into `User`.
 
-Nếu JSON là object trực tiếp nhưng feature unwrapping vẫn bật, dữ liệu không khớp cấu trúc mong đợi và Jackson sẽ báo lỗi root name/wrapper thay vì tự đoán định dạng.
+If the JSON is a direct object while unwrapping is enabled, the data does not match the expected structure and Jackson reports a root name/wrapper error rather than guessing the format.
 
-### 4.2. Cấu hình bằng ObjectReader
+### 4.2. Configuring with ObjectReader
 
-Nếu chỉ một luồng đọc cần bỏ wrapper:
+If only one read flow needs unwrapping:
 
 ```java
 ObjectReader userReader = mapper.readerFor(User.class)
@@ -277,9 +277,9 @@ ObjectReader userReader = mapper.readerFor(User.class)
 User user = userReader.readValue(json);
 ```
 
-Reader có thể được tái sử dụng cho nhiều payload cùng kiểu và cùng hợp đồng. Cách này hữu ích khi một ứng dụng tích hợp cả API mới (không wrapper) và API cũ (có wrapper).
+The reader can be reused for multiple payloads of the same type and contract. This is useful when an application integrates with both modern APIs (unwrapped) and legacy APIs (wrapped).
 
-Có thể đặt root name tường minh cho reader:
+You can specify an explicit root name on the reader:
 
 ```java
 ObjectReader userReader = mapper.readerFor(User.class)
@@ -287,11 +287,11 @@ ObjectReader userReader = mapper.readerFor(User.class)
         .withRootName("user");
 ```
 
-Nếu reader mong đợi tên `user`, payload có wrapper tên khác như `customer` sẽ bị từ chối. Việc kiểm tra tên này giúp phát hiện producer gửi sai hợp đồng.
+If the reader expects the name `user`, a payload with a different wrapper name such as `customer` is rejected. Checking this name helps catch producers sending the wrong contract.
 
-## 5. Bật wrap và unwrap đồng bộ
+## 5. Enabling Wrap and Unwrap Together
 
-Một mapper có thể bật cả hai feature nếu ứng dụng muốn round-trip theo cùng một hợp đồng:
+A mapper can enable both features if the application wants round-trip behavior under the same contract:
 
 ```java
 ObjectMapper mapper = JsonMapper.builder()
@@ -343,7 +343,7 @@ String json = mapper.writeValueAsString(original);
 User restored = mapper.readValue(json, User.class);
 ```
 
-JSON trung gian:
+Intermediate JSON:
 
 ```json
 {
@@ -354,16 +354,16 @@ JSON trung gian:
 }
 ```
 
-Hai feature độc lập về chức năng:
+The two features are functionally independent:
 
-- `WRAP_ROOT_VALUE` tác động đến serialization.
-- `UNWRAP_ROOT_VALUE` tác động đến deserialization.
+- `WRAP_ROOT_VALUE` affects serialization.
+- `UNWRAP_ROOT_VALUE` affects deserialization.
 
-Bật một feature không tự động bật feature còn lại. Nếu producer và consumer nằm ở hai ứng dụng khác nhau, mỗi bên phải cấu hình đúng theo vai trò của mình.
+Enabling one feature does not automatically enable the other. If producer and consumer reside in different applications, each side must be configured according to its role.
 
-## 6. Tên wrapper không khớp sẽ gây lỗi
+## 6. Mismatched Wrapper Names Cause Errors
 
-Giả sử class khai báo:
+Suppose the class declares:
 
 ```java
 @JsonRootName("user")
@@ -372,7 +372,7 @@ public class User {
 }
 ```
 
-Reader mong đợi wrapper `user`. Nhưng producer gửi:
+The reader expects the `user` wrapper. However, the producer sends:
 
 ```json
 {
@@ -383,24 +383,24 @@ Reader mong đợi wrapper `user`. Nhưng producer gửi:
 }
 ```
 
-Khi `UNWRAP_ROOT_VALUE` bật, Jackson không coi `customer` là một alias tự động. Tên root không khớp với tên mong đợi nên quá trình deserialize thất bại.
+When `UNWRAP_ROOT_VALUE` is enabled, Jackson does not treat `customer` as an automatic alias. The root name does not match the expected name, so deserialization fails.
 
-Cần kiểm tra các nguyên nhân thường gặp:
+Check common causes:
 
-- Producer và consumer dùng tên wrapper khác nhau.
-- Annotation `@JsonRootName` chưa được khai báo hoặc bị thay đổi.
-- Writer/reader đặt `withRootName(...)` khác với hợp đồng.
-- Consumer bật `UNWRAP_ROOT_VALUE` nhưng producer gửi object trực tiếp.
-- Consumer không bật unwrapping nhưng producer gửi wrapper.
-- Class Java bị đổi tên trong khi hệ thống đang phụ thuộc tên root mặc định.
+- Producer and consumer use different wrapper names.
+- `@JsonRootName` was omitted or changed.
+- Writer/reader sets `withRootName(...)` differently from the contract.
+- Consumer enabled `UNWRAP_ROOT_VALUE` while producer sends a direct object.
+- Consumer did not enable unwrapping while producer sends a wrapper.
+- A Java class was renamed while the system relied on the default root name.
 
-Không nên xử lý lỗi bằng cách tắt strictness rồi bỏ qua wrapper tùy tiện. Hãy xác định payload nào thuộc contract nào và cấu hình reader phù hợp.
+Do not handle errors by disabling strictness and arbitrarily ignoring wrappers. Identify which payload belongs to which contract and configure the reader accordingly.
 
-## 7. Root wrapper khác với DTO envelope
+## 7. Root Wrapper vs. DTO Envelope
 
-Một điểm dễ nhầm là root wrapper do Jackson tạo ra và envelope là một phần của mô hình dữ liệu ứng dụng.
+A common source of confusion is the difference between a Jackson-generated root wrapper and an envelope that is part of the application data model.
 
-### 7.1. Root wrapper do Jackson tạo
+### 7.1. Root Wrapper Created by Jackson
 
 ```java
 @JsonRootName("user")
@@ -410,7 +410,7 @@ public class User {
 }
 ```
 
-Khi bật `WRAP_ROOT_VALUE`, JSON có dạng:
+With `WRAP_ROOT_VALUE` enabled, the JSON is:
 
 ```json
 {
@@ -421,9 +421,9 @@ Khi bật `WRAP_ROOT_VALUE`, JSON có dạng:
 }
 ```
 
-Property `user` không phải field của class `User`; nó được thêm ở tầng root serialization.
+The `user` property is not a field on the `User` class; it is added at the root serialization layer.
 
-### 7.2. Envelope là class Java thật
+### 7.2. Envelope as a Real Java Class
 
 ```java
 public class ApiResponse<T> {
@@ -431,11 +431,11 @@ public class ApiResponse<T> {
     private T data;
     private String message;
 
-    // Getter/setter
+    // Getters/setters
 }
 ```
 
-Serialize `ApiResponse<User>` sẽ tạo object có các property `success`, `data`, `message`:
+Serializing `ApiResponse<User>` produces an object with `success`, `data`, and `message` properties:
 
 ```json
 {
@@ -448,11 +448,11 @@ Serialize `ApiResponse<User>` sẽ tạo object có các property `success`, `da
 }
 ```
 
-Đây là cấu trúc nghiệp vụ thật của DTO. Nó không phụ thuộc vào `WRAP_ROOT_VALUE`.
+This is a real business structure of the DTO. It does not depend on `WRAP_ROOT_VALUE`.
 
-### 7.3. Hai cơ chế có thể cùng xuất hiện
+### 7.3. Both Mechanisms Can Appear Together
 
-Nếu vừa dùng envelope vừa bật root wrapping, JSON có thể có hai lớp:
+If you both use an envelope and enable root wrapping, the JSON can end up with two layers:
 
 ```json
 {
@@ -467,22 +467,22 @@ Nếu vừa dùng envelope vừa bật root wrapping, JSON có thể có hai l�
 }
 ```
 
-Chỉ làm vậy khi hợp đồng yêu cầu rõ cả hai lớp. Nếu không, payload sẽ bị lồng wrapper thừa và consumer có thể không đọc được.
+Only do this when the contract explicitly requires both layers. Otherwise, the payload will have a redundant wrapper and consumers may fail to read it.
 
-## 8. Root wrapper chỉ áp dụng cho root value
+## 8. Root Wrapper Applies Only to the Root Value
 
-Giả sử một DTO có object lồng nhau:
+Suppose a DTO contains a nested object:
 
 ```java
 public class Order {
     private long id;
     private User customer;
 
-    // Getter/setter
+    // Getters/setters
 }
 ```
 
-Khi bật `WRAP_ROOT_VALUE` cho một instance `Order`, Jackson chỉ bọc root:
+When `WRAP_ROOT_VALUE` is enabled for an `Order` instance, Jackson wraps only the root:
 
 ```json
 {
@@ -496,7 +496,7 @@ Khi bật `WRAP_ROOT_VALUE` cho một instance `Order`, Jackson chỉ bọc root
 }
 ```
 
-Nó không tự bọc từng object lồng nhau thành:
+It does not automatically wrap each nested object into:
 
 ```json
 {
@@ -512,11 +512,11 @@ Nó không tự bọc từng object lồng nhau thành:
 }
 ```
 
-Nếu cần wrapper cho property lồng nhau, đó là một yêu cầu cấu trúc khác. Có thể mô hình hóa bằng DTO envelope, custom serializer hoặc annotation dành cho cấu trúc property tương ứng; root wrapping không giải quyết yêu cầu đó.
+If a wrapper is needed for a nested property, that is a different structural requirement. It can be modeled with a DTO envelope, a custom serializer, or annotations for the corresponding property structure; root wrapping does not solve that requirement.
 
-## 9. Root name khi serialize collection và generic type
+## 9. Root Name When Serializing Collections and Generic Types
 
-Một tình huống cần chú ý là root value không phải một POJO đơn lẻ mà là collection:
+A case to watch is when the root value is not a single POJO, but a collection:
 
 ```java
 List<User> users = List.of(
@@ -525,9 +525,9 @@ List<User> users = List.of(
 );
 ```
 
-Khi bật root wrapping, root value là list. Jackson không tự hiểu rằng phải dùng `@JsonRootName("user")` của từng phần tử để đặt tên wrapper. Root name được xác định cho kiểu root mà mapper đang serialize, thường dựa trên kiểu container hoặc cấu hình root name.
+When root wrapping is enabled, the root value is the list. Jackson does not automatically infer that it should use `@JsonRootName("user")` from each element to name the wrapper. The root name is determined for the root type the mapper is serializing, usually based on the container type or explicit root name configuration.
 
-Nếu hợp đồng yêu cầu wrapper tên `users`, hãy đặt tên rõ trên writer:
+If the contract requires a wrapper named `users`, specify the name explicitly on the writer:
 
 ```java
 ObjectWriter usersWriter = mapper.writer()
@@ -537,7 +537,7 @@ ObjectWriter usersWriter = mapper.writer()
 String json = usersWriter.writeValueAsString(users);
 ```
 
-Kết quả mong muốn:
+Expected result:
 
 ```json
 {
@@ -554,7 +554,7 @@ Kết quả mong muốn:
 }
 ```
 
-Phía đọc phải cung cấp kiểu generic đầy đủ và tên wrapper tương ứng:
+The read side must provide the full generic type and matching wrapper name:
 
 ```java
 ObjectReader usersReader = mapper.readerFor(
@@ -565,36 +565,36 @@ ObjectReader usersReader = mapper.readerFor(
 List<User> restored = usersReader.readValue(json);
 ```
 
-Không dùng `List.class` nếu cần giữ kiểu phần tử `User`; root wrapping không thay thế metadata generic.
+Do not use `List.class` if you need to preserve the `User` element type; root wrapping does not replace generic metadata.
 
-## 10. Root wrapping và naming strategy
+## 10. Root Wrapping and Naming Strategies
 
-Naming strategy như snake_case thường điều khiển tên property bên trong object, ví dụ `firstName` thành `first_name`. Root name là một lớp tên riêng.
+Naming strategies such as snake_case typically govern property names inside an object, e.g., `firstName` becoming `first_name`. The root name is a separate naming layer.
 
-Nếu hợp đồng root name là `user-profile`, khai báo tường minh:
+If the contract's root name is `user-profile`, declare it explicitly:
 
 ```java
 @JsonRootName("user-profile")
 public class UserProfile {
     private String firstName;
 
-    // Getter/setter
+    // Getters/setters
 }
 ```
 
-Đừng giả định naming strategy của property sẽ tự chuyển root name theo cùng cách. Với root name là một phần của hợp đồng bên ngoài, hãy kiểm tra JSON thực tế hoặc đặt tên tường minh qua writer/reader.
+Do not assume a property naming strategy will automatically transform the root name in the same way. When a root name is part of an external contract, verify the actual JSON or set the name explicitly via the writer/reader.
 
-Ngoài ra, `@JsonProperty` trên field/getter đặt tên property bên trong DTO; nó không thay thế `@JsonRootName` để định nghĩa wrapper của toàn bộ tài liệu.
+Additionally, `@JsonProperty` on fields/getters names properties inside the DTO; it does not replace `@JsonRootName` for defining the wrapper of the whole document.
 
-## 11. Dùng root wrapping theo từng hợp đồng API
+## 11. Applying Root Wrapping per API Contract
 
-Một ứng dụng có thể kết nối nhiều hệ thống với quy ước khác nhau. Ví dụ:
+An application may connect to multiple systems with different conventions. For example:
 
-- API A yêu cầu JSON object trực tiếp.
-- API B yêu cầu object có wrapper `user`.
-- API C yêu cầu wrapper `customer` dù dùng cùng class Java `User`.
+- API A requires a direct JSON object.
+- API B requires an object with wrapper `user`.
+- API C requires wrapper `customer` even though it uses the same Java class `User`.
 
-Không nên liên tục bật/tắt feature trên một mapper singleton. Dùng writer/reader riêng cho từng contract:
+Do not repeatedly toggle features on a singleton mapper. Use separate writers/readers per contract:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -611,7 +611,7 @@ ObjectWriter apiCWriter = mapper.writer()
         .withRootName("customer");
 ```
 
-Phía deserialize:
+On the deserialization side:
 
 ```java
 ObjectReader apiAReader = mapper.readerFor(User.class)
@@ -626,17 +626,17 @@ ObjectReader apiCReader = mapper.readerFor(User.class)
         .withRootName("customer");
 ```
 
-Cách này làm rõ contract tại nơi tích hợp. Mỗi reader/writer có thể được tạo một lần và tái sử dụng, thay vì thay đổi trạng thái mapper dùng chung giữa các request.
+This makes the contract explicit at the integration boundary. Each reader/writer can be created once and reused, rather than changing shared mapper state between requests.
 
-Nếu contract khác nhau nhiều hơn chỉ root name, chẳng hạn module, date format, unknown field policy hoặc custom serializer, có thể cần mapper riêng cho từng boundary.
+If contracts differ in more than just the root name—such as modules, date formats, unknown field policies, or custom serializers—separate mappers per boundary may be needed.
 
-## 12. Jackson 2.x và Jackson 3.x
+## 12. Jackson 2.x and Jackson 3.x
 
-Các ví dụ ở trên sử dụng tên package Jackson 2.x như `com.fasterxml.jackson.databind`. Từ Jackson 2.10, có thể cấu hình bằng `JsonMapper.builder()`. Cách dùng `SerializationFeature.WRAP_ROOT_VALUE`, `DeserializationFeature.UNWRAP_ROOT_VALUE`, `@JsonRootName`, `ObjectWriter` và `ObjectReader` là các API quen thuộc của databind.
+The examples above use Jackson 2.x package names such as `com.fasterxml.jackson.databind`. Starting from Jackson 2.10, configuration can use `JsonMapper.builder()`. Using `SerializationFeature.WRAP_ROOT_VALUE`, `DeserializationFeature.UNWRAP_ROOT_VALUE`, `@JsonRootName`, `ObjectWriter`, and `ObjectReader` are standard databind APIs.
 
-Jackson 3 thay đổi package chính của databind sang `tools.jackson.databind` và chuyển mapper/factory sang mô hình bất biến. Vì vậy, cấu hình tùy chỉnh nên được xây dựng qua builder, sau đó chia sẻ mapper đã hoàn tất cấu hình. Annotation package vẫn thuộc hệ sinh thái `com.fasterxml.jackson.annotation`.
+Jackson 3 changes the main databind package to `tools.jackson.databind` and moves mappers/factories to an immutable model. Consequently, custom configurations should be constructed via a builder, and the finished mapper should then be shared. The annotation package remains in the `com.fasterxml.jackson.annotation` ecosystem.
 
-Ví dụ cấu hình builder theo phong cách Jackson 3:
+Example builder configuration in Jackson 3 style:
 
 ```java
 import tools.jackson.databind.SerializationFeature;
@@ -649,47 +649,47 @@ JsonMapper mapper = JsonMapper.builder()
         .build();
 ```
 
-Khi nâng cấp major version, hãy xác nhận các feature và overload đang dùng trong Javadoc của đúng phiên bản. Không trộn `ObjectMapper` từ Jackson 2 với mapper hoặc feature class từ Jackson 3 trong cùng đoạn code.
+When upgrading major versions, verify the features and overloads used in the Javadoc for that exact version. Do not mix `ObjectMapper` from Jackson 2 with mapper or feature classes from Jackson 3 in the same code.
 
-## 13. Khi nào nên wrap root và khi nào nên bỏ?
+## 13. When to Wrap vs. Unwrap the Root?
 
-| Tình huống | Cách chọn |
+| Situation | Recommended Choice |
 |---|---|
-| API yêu cầu object trực tiếp | Tắt `WRAP_ROOT_VALUE`; không bật `UNWRAP_ROOT_VALUE` |
-| API legacy yêu cầu wrapper có tên class/resource | Dùng `@JsonRootName` và bật wrap/unwrap tương ứng |
-| Cùng DTO nhưng nhiều đối tác yêu cầu tên wrapper khác nhau | Dùng `ObjectWriter`/`ObjectReader` với root name riêng |
-| Root là collection | Đặt root name rõ ràng, ví dụ `users`; truyền generic type đầy đủ khi đọc |
-| Cần envelope có metadata như success, message, data | Tạo DTO envelope thật |
-| Chỉ muốn đổi tên property bên trong object | Dùng `@JsonProperty` hoặc naming strategy |
-| Đang dùng XML | Xem xét XML root element annotation/cấu hình riêng |
+| API requires a direct object | Disable `WRAP_ROOT_VALUE`; do not enable `UNWRAP_ROOT_VALUE` |
+| Legacy API requires a wrapper with class/resource name | Use `@JsonRootName` and enable wrap/unwrap accordingly |
+| Same DTO but multiple partners require different wrapper names | Use `ObjectWriter`/`ObjectReader` with dedicated root names |
+| Root is a collection | Set root name explicitly, e.g., `users`; pass full generic type when reading |
+| Need an envelope with metadata like success, message, data | Create a real envelope DTO |
+| Only want to rename properties inside the object | Use `@JsonProperty` or a naming strategy |
+| Using XML | Consider XML-specific root element annotations/configurations |
 
-Root wrapping hữu ích khi phải tuân thủ contract đã tồn tại. Với thiết kế API mới, nên quyết định dựa trên yêu cầu consumer và tính rõ ràng của schema. Không thêm wrapper chỉ vì tên class Java cần xuất hiện trong JSON.
+Root wrapping is useful when complying with existing contracts. For new API designs, decide based on consumer requirements and schema clarity. Do not add a wrapper just to expose the Java class name in JSON.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-**Chỉ thêm @JsonRootName và chờ JSON tự được bọc.** Annotation chỉ cung cấp tên. Phải bật `WRAP_ROOT_VALUE` để serialize có wrapper.
+**Adding only @JsonRootName and expecting JSON to be wrapped automatically.** The annotation only supplies the name. `WRAP_ROOT_VALUE` must be enabled for serialization to produce a wrapper.
 
-**Bật WRAP_ROOT_VALUE nhưng không khai báo root name ổn định.** Jackson có thể suy ra tên từ kiểu root. Đổi tên class hoặc đổi kiểu root có thể làm contract thay đổi. Dùng `@JsonRootName` hoặc `withRootName()` nếu tên là một phần giao thức.
+**Enabling WRAP_ROOT_VALUE without declaring a stable root name.** Jackson can infer a name from the root type. Renaming a class or changing the root type can change the contract. Use `@JsonRootName` or `withRootName()` if the name is part of the protocol.
 
-**Bật UNWRAP_ROOT_VALUE khi input không có wrapper.** Jackson sẽ tìm wrapper theo tên mong đợi và báo lỗi nếu cấu trúc không khớp.
+**Enabling UNWRAP_ROOT_VALUE when the input has no wrapper.** Jackson looks for a wrapper with the expected name and throws an error if the structure does not match.
 
-**Tên wrapper giữa producer và consumer khác nhau.** `user`, `User` và `customer` là các tên khác nhau. Cần thống nhất chữ hoa/thường và tên chính xác.
+**Wrapper names differ between producer and consumer.** `user`, `User`, and `customer` are different names. Agree on exact casing and spelling.
 
-**Nhầm root wrapper với property envelope.** Wrapper được tạo bởi feature Jackson, còn `ApiResponse.data` là field thật trong class. Hai cơ chế có thể tạo hai lớp lồng nhau.
+**Confusing a root wrapper with a property envelope.** Wrappers are created by a Jackson feature, whereas `ApiResponse.data` is a real field on the class. Combining both creates two nested layers.
 
-**Cho rằng mọi object lồng nhau cũng được bọc.** Root feature chỉ áp dụng cho root value của lần serialize/deserialize đó.
+**Assuming every nested object is also wrapped.** The root feature applies only to the root value of that serialization/deserialization call.
 
-**Cho rằng @JsonRootName trên phần tử sẽ đặt tên wrapper của List.** Root value là collection; tên root phải được xác định cho collection, thường nên đặt tường minh.
+**Assuming @JsonRootName on an element names a List's wrapper.** The root value is the collection; the root name must be determined for the collection, usually set explicitly.
 
-**Dùng chung mapper rồi bật/tắt feature theo request.** Điều này làm cấu hình phụ thuộc thứ tự thao tác và không phù hợp khi mapper được chia sẻ nhiều luồng. Dùng reader/writer riêng.
+**Sharing a mapper and toggling features per request.** This makes configuration dependent on operation ordering and is unsafe when the mapper is shared across threads. Use dedicated readers/writers.
 
-**Dùng root wrapping để giải quyết polymorphism.** Root name không tự cung cấp subtype metadata cho abstract class/interface. Nếu cần chọn subtype, dùng `@JsonTypeInfo`, subtype registration hoặc custom deserializer.
+**Using root wrapping to solve polymorphism.** Root names do not automatically provide subtype metadata for abstract classes/interfaces. If subtype resolution is needed, use `@JsonTypeInfo`, subtype registration, or custom deserializers.
 
-## 15. Kiểm thử hợp đồng root wrapper
+## 15. Testing Root Wrapper Contracts
 
-Nên kiểm tra cả JSON đầu ra, quá trình đọc lại và hành vi khi sai tên wrapper.
+Test the JSON output, the read-back process, and behavior on mismatched wrapper names.
 
-### 15.1. Kiểm tra serialize có wrapper
+### 15.1. Testing Serialization with a Wrapper
 
 ```java
 @Test
@@ -709,9 +709,9 @@ void shouldWrapRootWithConfiguredName() throws Exception {
 }
 ```
 
-Test này giả định `User` được đánh dấu `@JsonRootName("user")`.
+This test assumes `User` is annotated with `@JsonRootName("user")`.
 
-### 15.2. Kiểm tra deserialize bỏ wrapper
+### 15.2. Testing Deserialization Unwrapping
 
 ```java
 @Test
@@ -737,7 +737,7 @@ void shouldUnwrapExpectedRootName() throws Exception {
 }
 ```
 
-### 15.3. Kiểm tra tên wrapper không khớp
+### 15.3. Testing Mismatched Wrapper Names
 
 ```java
 @Test
@@ -763,44 +763,43 @@ void shouldRejectUnexpectedRootName() {
 }
 ```
 
-Test này xác nhận reader không tự chấp nhận tên `customer` khi class mong đợi `user`.
+This test confirms that the reader does not accept `customer` when the class expects `user`.
 
-### 15.4. Kiểm tra reader/writer theo contract riêng
+### 15.4. Testing Readers/Writers per Separate Contract
 
-Nếu một class phục vụ nhiều API, hãy test mỗi writer/reader:
+If a class serves multiple APIs, test each writer/reader:
 
-- API không wrapper phải phát object trực tiếp.
-- API có wrapper phải phát đúng tên.
-- Reader của API đó chỉ chấp nhận wrapper đúng tên.
-- Payload sai cấu trúc phải trả lỗi rõ ràng.
-- Root collection phải dùng tên wrapper đã quy định và kiểu generic đầy đủ.
+- Unwrapped APIs must emit a direct object.
+- Wrapped APIs must emit the exact name.
+- That API's reader accepts only the correctly named wrapper.
+- Malformed payloads must return a clear error.
+- Root collections must use the specified wrapper name and full generic type.
 
-Test contract giúp phát hiện thay đổi vô tình khi đổi tên class, nâng Jackson hoặc thay cấu hình mapper.
+Contract tests catch accidental changes when renaming classes, upgrading Jackson, or modifying mapper configuration.
 
-## 16. Quy trình triển khai
+## 16. Implementation Process
 
-Khi tích hợp root wrapping vào một API:
+When integrating root wrapping into an API:
 
-1. **Xác định contract:** producer/consumer mong đợi object trực tiếp hay object bọc một property?
-2. **Chọn root name:** dùng tên ổn định theo schema, không phụ thuộc tên class nếu contract bên ngoài yêu cầu cố định.
-3. **Đánh dấu kiểu:** dùng `@JsonRootName` nếu tên thuộc class; dùng root name trên writer/reader nếu mỗi API cần tên riêng.
-4. **Bật đúng chiều:** serialize dùng `WRAP_ROOT_VALUE`; deserialize dùng `UNWRAP_ROOT_VALUE`.
-5. **Tách cấu hình theo contract:** dùng reader/writer riêng hoặc mapper riêng; không đổi feature động trên mapper dùng chung.
-6. **Xử lý collection:** đặt tên root cho container và truyền `TypeReference`/JavaType khi đọc generic type.
-7. **Kiểm thử cả hai chiều:** xác nhận output, input, root name sai và trường hợp không wrapper.
-8. **Kiểm tra consumer:** bảo đảm hệ thống nhận thực sự mong đợi wrapper; không thêm lớp tên chỉ vì Jackson hỗ trợ.
+1. **Identify the contract:** do producer/consumer expect a direct object or an object wrapped in a property?
+2. **Choose the root name:** use a schema-stable name, not relying on the class name if external contracts require a fixed name.
+3. **Annotate the type:** use `@JsonRootName` if the name belongs to the class; set root names on writers/readers if each API needs a distinct name.
+4. **Enable the right direction:** serialization uses `WRAP_ROOT_VALUE`; deserialization uses `UNWRAP_ROOT_VALUE`.
+5. **Isolate configuration per contract:** use separate readers/writers or separate mappers; do not dynamically mutate a shared mapper.
+6. **Handle collections:** set the container's root name and pass a `TypeReference`/JavaType when reading generic types.
+7. **Test both directions:** verify output, input, wrong root names, and unwrapped cases.
+8. **Verify the consumer:** ensure the receiving system actually expects a wrapper; do not add a name layer just because Jackson supports it.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Jackson hỗ trợ đóng gói root value bằng `SerializationFeature.WRAP_ROOT_VALUE` và bỏ wrapper khi đọc bằng `DeserializationFeature.UNWRAP_ROOT_VALUE`. `@JsonRootName` cung cấp tên root, còn `ObjectWriter` và `ObjectReader` cho phép chọn feature và root name theo từng hợp đồng tích hợp.
+Jackson supports wrapping root values with `SerializationFeature.WRAP_ROOT_VALUE` and unwrapping them on read with `DeserializationFeature.UNWRAP_ROOT_VALUE`. `@JsonRootName` supplies the root name, while `ObjectWriter` and `ObjectReader` allow choosing features and root names per integration contract.
 
-Root wrapper chỉ bao quanh giá trị ngoài cùng; nó không phải property của DTO và không thay thế một envelope class. Annotation cũng không tự bật wrap/unwrap. Khi thiết kế API, hãy chốt cấu trúc và tên wrapper rõ ràng, cấu hình producer/consumer đồng bộ, dùng tên tường minh cho collection root và kiểm thử payload thực tế. Như vậy, ứng dụng có thể đáp ứng cả contract JSON trực tiếp lẫn contract legacy có lớp tên gốc mà không làm cấu hình mapper dùng chung trở nên khó kiểm soát.
+A root wrapper surrounds only the outermost value; it is not a DTO property and does not replace an envelope class. Annotations also do not enable wrap/unwrap automatically. When designing APIs, finalize the structure and wrapper names clearly, configure producer and consumer consistently, use explicit names for collection roots, and test against real payloads. That way, the application can satisfy both direct JSON contracts and legacy contracts with a root name layer without making shared mapper configuration hard to control.
 
-## Tài liệu tham khảo
+## References
 
 - [Jackson Annotations — JsonRootName API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-annotations/latest/com/fasterxml/jackson/annotation/JsonRootName.html)
 - [Jackson Databind — SerializationFeature API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/SerializationFeature.html)
 - [Jackson Databind — DeserializationFeature API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/DeserializationFeature.html)
 - [Jackson Databind — ObjectWriter API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/ObjectWriter.html)
 - [Jackson Databind — ObjectReader API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/ObjectReader.html)
-

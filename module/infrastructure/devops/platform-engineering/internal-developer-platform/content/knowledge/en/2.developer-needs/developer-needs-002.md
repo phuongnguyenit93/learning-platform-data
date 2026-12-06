@@ -1,196 +1,196 @@
-# Khảo sát hành trình từ tạo dự án đến vận hành và ngừng dịch vụ
+# Investigating the Journey from Project Creation to Operations and Service Decommissioning
 
-## 1. Nhìn Internal Developer Platform qua toàn bộ vòng đời dịch vụ
+## 1. Viewing the Internal Developer Platform Across the Full Service Lifecycle
 
-**Internal Developer Platform (IDP)** là sản phẩm nội bộ giúp các đội phát triển tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn, đồng thời duy trì yêu cầu về bảo mật, độ tin cậy và khả năng vận hành. Để thiết kế IDP hữu ích, đội platform phải hiểu **hành trình thực tế** mà một dịch vụ trải qua: từ lúc đội sản phẩm quyết định xây dựng chức năng đến khi dịch vụ được ngừng sử dụng và tài nguyên liên quan được thu hồi.
+An **Internal Developer Platform (IDP)** is an internal product that helps development teams create services, provision resources, and deploy through standard paths while maintaining security, reliability, and operability requirements. To design a useful IDP, the platform team must understand the **actual journey** a service goes through: from the moment a product team decides to build a capability until the service is decommissioned and related resources are reclaimed.
 
-Một trải nghiệm “tạo dự án trong một phút” chưa bảo đảm trải nghiệm của người phát triển tốt. Dịch vụ có thể được tạo nhanh nhưng sau đó mất nhiều ngày để có môi trường, không ai biết ai sở hữu cảnh báo, phải yêu cầu hỗ trợ cho mỗi lần triển khai, hoặc không thể ngừng dịch vụ vì không rõ phụ thuộc dữ liệu. Những trở ngại này thường nằm **giữa** nhiều công cụ và nhiều đội, chứ không chỉ trong giao diện portal.
+An experience that "creates a project in one minute" does not guarantee a good developer experience. A service may be created quickly but then take days to get an environment, leave no one knowing who owns alerts, require support for every deployment, or become impossible to decommission because data dependencies are unclear. These obstacles usually sit **between** multiple tools and multiple teams, not just inside the portal UI.
 
-Khảo sát hành trình (*journey research*) trả lời bốn câu hỏi:
+*Journey research* answers four questions:
 
-1. **Người dùng đang cố hoàn thành công việc gì ở từng thời điểm?** Ví dụ: đưa API đầu tiên chạy được, xử lý sự cố hoặc thu hồi tài nguyên sau khi thay thế dịch vụ.
-2. **Họ thực sự đi qua những bước và hệ thống nào?** Ví dụ: service catalog, repository, ticket, CI/CD, cloud console, dashboard, chat hỗ trợ.
-3. **Điểm nào gây chờ đợi, sai sót, chuyển ngữ cảnh hoặc mất tự chủ?** Ai là người ra quyết định, và bằng chứng xác nhận hoàn thành là gì?
-4. **Lộ trình chuẩn của IDP nên thay đổi hành trình ra sao?** Năng lực nào cần chuẩn hóa, tự phục vụ, tự động hóa, hướng dẫn hoặc giữ quy trình phê duyệt rõ ràng?
+1. **What job is the user trying to get done at each point in time?** For example: getting the first API running, handling an incident, or reclaiming resources after replacing a service.
+2. **Which steps and systems do they actually go through?** For example: service catalog, repository, tickets, CI/CD, cloud console, dashboards, support chat.
+3. **Where do waiting, errors, context switching, or loss of autonomy occur?** Who makes decisions, and what evidence confirms completion?
+4. **How should the IDP's standard path change the journey?** Which capabilities should be standardized, self-service, automated, guided, or retain an explicit approval workflow?
 
-Kết quả mong đợi sau bài học là một **bản đồ hành trình đầu cuối có bằng chứng**, liên kết với những cơ hội cải thiện IDP, ranh giới trách nhiệm và chỉ số đánh giá kết quả.
+The expected outcome of this lesson is an **evidence-backed end-to-end journey map**, linked to IDP improvement opportunities, responsibility boundaries, and outcome metrics.
 
-## 2. Xác định đơn vị khảo sát: dự án, dịch vụ và vòng đời
+## 2. Defining the Units of Investigation: Project, Service, and Lifecycle
 
-Trước khi phỏng vấn, cần thống nhất các đối tượng để tránh đo nhầm:
+Before interviewing, align on definitions to avoid measuring the wrong thing:
 
-| Khái niệm | Ý nghĩa trong khảo sát | Ví dụ |
+| Concept | Meaning in Research | Example |
 | --- | --- | --- |
-| **Dự án (project)** | Nỗ lực hoặc nhóm công việc để tạo giá trị, có thể tạo nhiều thành phần | Dự án xây dựng quy trình xử lý đơn hàng |
-| **Dịch vụ (service)** | Đơn vị phần mềm có vòng đời, owner, phụ thuộc và đặc tính vận hành | `order-api` nhận yêu cầu và trả kết quả |
-| **Workload** | Đơn vị thực thi trong môi trường nhất định | Deployment HTTP API, worker, batch job |
-| **Môi trường** | Ngữ cảnh chạy với quyền, dữ liệu, độ tin cậy và chính sách cụ thể | Development, staging, production |
-| **Tài nguyên phụ thuộc** | Hạ tầng và dịch vụ được workload sử dụng | Database, queue, secret, storage, DNS |
-| **Chủ sở hữu (owner)** | Người hoặc đội có trách nhiệm xác định và duy trì vòng đời | Đội thanh toán sở hữu `payment-api` |
+| **Project** | An effort or body of work to deliver value, which may produce multiple components | Project to build an order processing workflow |
+| **Service** | A software unit with a lifecycle, owner, dependencies, and operational characteristics | `order-api` receiving requests and returning responses |
+| **Workload** | An execution unit in a given environment | HTTP API deployment, worker, batch job |
+| **Environment** | A runtime context with specific permissions, data, reliability, and policies | Development, staging, production |
+| **Dependent resource** | Infrastructure and services used by a workload | Database, queue, secret, storage, DNS |
+| **Owner** | The person or team responsible for defining and maintaining the lifecycle | Payments team owns `payment-api` |
 
-Một dự án có thể chứa nhiều dịch vụ; một dịch vụ chạy ở nhiều môi trường; một môi trường dùng nhiều tài nguyên. Không nên đồng nhất “tạo repository” với “tạo dịch vụ sẵn sàng vận hành”, hoặc “xóa deployment” với “ngừng hoàn toàn một dịch vụ”.
+A project can contain multiple services; a service runs in multiple environments; an environment uses multiple resources. Do not equate "create repository" with "create an operationally ready service," or "delete deployment" with "fully decommission a service."
 
-### 2.1. Những giai đoạn cần khảo sát
+### 2.1. Stages to Investigate
 
-Có thể dùng bản đồ vòng đời sau làm khung ban đầu. Đây là **mô hình khám phá**, không phải quy định mọi dịch vụ phải qua các bước theo một thứ tự duy nhất.
+You can use the following lifecycle map as a starting framework. This is a **discovery model**, not a rule that every service must pass through steps in a single fixed order.
 
 ```mermaid
 flowchart TD
-    A[Phát sinh nhu cầu và chọn hướng xây dựng] --> B[Khởi tạo dự án, repository và đăng ký owner]
-    B --> C[Cấp môi trường, quyền và tài nguyên phụ thuộc]
-    C --> D[Phát triển, kiểm tra và tích hợp]
-    D --> E[Triển khai và xác nhận sẵn sàng]
-    E --> F[Vận hành, quan sát và ứng phó sự cố]
-    F --> G[Thay đổi, nâng cấp và mở rộng]
+    A[Need arises and build approach chosen] --> B[Initialize project, repository, and register owner]
+    B --> C[Provision environment, permissions, and dependent resources]
+    C --> D[Develop, test, and integrate]
+    D --> E[Deploy and verify readiness]
+    E --> F[Operate, observe, and respond to incidents]
+    F --> G[Change, upgrade, and scale]
     G --> F
-    F --> H{Còn cần dịch vụ?}
-    H -->|Có| F
-    H -->|Không| I[Ngừng tiếp nhận lưu lượng và xử lý phụ thuộc]
-    I --> J[Lưu trữ, thu hồi tài nguyên và đóng hồ sơ]
+    F --> H{Service still needed?}
+    H -->|Yes| F
+    H -->|No| I[Stop receiving traffic and handle dependencies]
+    I --> J[Archive, reclaim resources, and close records]
 ```
 
-Trong thực tế, vòng đời có nhiều nhánh: thử nghiệm bị hủy sớm; dịch vụ được chuyển cho đội khác; dịch vụ được chuyển vùng; một ứng dụng được tách thành nhiều service; sự cố khẩn cấp dẫn đến quay lui; hoặc dữ liệu cần giữ lại sau khi hệ thống đã ngừng hoạt động. Vì vậy, bản đồ cần chứa cả **luồng thường gặp** và **các nhánh ngoại lệ quan trọng**.
+In practice, the lifecycle has many branches: experiments canceled early; services transferred to another team; services migrated across regions; an application split into multiple services; emergency incidents leading to rollbacks; or data retained after a system stops running. Therefore, the map must capture both **common flows** and **important exception branches**.
 
-### 2.2. Xác định điểm bắt đầu và điểm kết thúc của hành trình
+### 2.2. Defining Journey Start and End Points
 
-Hãy diễn tả phạm vi dưới dạng sự kiện quan sát được:
+Express scope as observable events:
 
-- **Bắt đầu khảo sát khởi tạo:** khi một đội đã quyết định cần dịch vụ mới và bắt đầu tìm cách tạo nó.
-- **Kết thúc khởi tạo:** khi workload đầu tiên chạy thành công trong môi trường mục tiêu, có owner và tín hiệu vận hành tối thiểu, không chỉ khi repository được tạo.
-- **Bắt đầu một chu kỳ thay đổi:** khi đội bắt đầu thay đổi đã được xác định, ví dụ cập nhật runtime hoặc điều chỉnh cấu hình.
-- **Kết thúc chu kỳ thay đổi:** khi thay đổi được áp dụng hoặc hoàn tác và tình trạng hệ thống được xác nhận.
-- **Bắt đầu ngừng dịch vụ:** khi có quyết định được phê duyệt để dừng cung cấp chức năng và lập kế hoạch xử lý phụ thuộc.
-- **Kết thúc ngừng dịch vụ:** khi traffic đã được chuyển hoặc dừng, dữ liệu được xử lý theo chính sách, tài nguyên và quyền thích hợp đã thu hồi, catalog/inventory phản ánh trạng thái cuối, và bằng chứng được lưu.
+- **Start of initialization investigation:** when a team has decided a new service is needed and begins looking for how to create it.
+- **End of initialization:** when the first workload runs successfully in the target environment, with an owner and minimal operational signals, not merely when the repository is created.
+- **Start of a change cycle:** when the team starts a defined change, such as updating a runtime or adjusting configuration.
+- **End of a change cycle:** when the change is applied or rolled back and system health is confirmed.
+- **Start of decommissioning:** when an approved decision is made to stop providing the capability and plan dependency handling.
+- **End of decommissioning:** when traffic has been shifted or stopped, data has been handled per policy, appropriate resources and permissions have been revoked, catalog/inventory reflects the final state, and evidence is stored.
 
-Các định nghĩa này giúp đo thời gian mà không che giấu những bước chờ trước hoặc sau khi sử dụng IDP.
+These definitions allow measuring duration without hiding waiting steps before or after IDP usage.
 
-## 3. Lập kế hoạch khảo sát từ công việc thật
+## 3. Planning Investigation Around Real Work
 
-**Không bắt đầu bằng câu hỏi “Anh/chị muốn nút nào trong portal?”**. Hãy bắt đầu từ một công việc người tham gia đã thực hiện và xác định hoàn cảnh, mục tiêu cùng những hành động thật.
+**Do not start by asking "What button do you want in the portal?"** Start from a real job the participant has performed and identify the context, goal, and actual actions.
 
-### 3.1. Chọn nhóm và trường hợp khảo sát
+### 3.1. Selecting Segments and Cases to Investigate
 
-Một vòng khảo sát nên có sự đa dạng có chủ đích ở hai chiều:
+A research round should have intentional diversity across two dimensions:
 
-| Chiều | Những trường hợp nên đưa vào | Vì sao cần |
+| Dimension | Cases to Include | Why It Matters |
 | --- | --- | --- |
-| Người dùng | Developer mới, developer nhiều kinh nghiệm, tech lead, SRE/on-call, platform engineer, security hoặc data owner khi liên quan | Mỗi vai trò nhìn thấy các đoạn khác nhau của hành trình và điều kiện thành công khác nhau |
-| Vòng đời | Tạo dịch vụ gần đây, triển khai thường xuyên, vận hành có sự cố, nâng cấp/di chuyển, ngừng dịch vụ hoặc thu hồi tài nguyên | Tránh thiên lệch về ngày đầu tiên và bỏ quên trách nhiệm vận hành |
-| Workload | API, worker xử lý nền, event consumer, batch và loại khác có giá trị thực tế | Kiểm tra giới hạn của các template và golden path |
-| Rủi ro | Thử nghiệm, dịch vụ nội bộ, dịch vụ xử lý dữ liệu nhạy cảm hoặc có yêu cầu độ tin cậy cao | Xem khác biệt của policy, quyền và phê duyệt |
-| Mức sử dụng nền tảng | Người dùng portal, CLI/API, người dùng script riêng, người chủ yếu gửi ticket, người bỏ dở | Tìm được cả người chưa nhận giá trị từ IDP |
+| Users | New developer, experienced developer, tech lead, SRE/on-call, platform engineer, security or data owner when relevant | Each role sees different parts of the journey and has different success conditions |
+| Lifecycle | Recent service creation, frequent deployment, operations with incidents, upgrades/migrations, service decommissioning or resource reclamation | Avoids day-one bias and neglecting operational responsibilities |
+| Workloads | APIs, background workers, event consumers, batch jobs, and other types with real value | Tests the limits of templates and golden paths |
+| Risk | Experiments, internal services, services processing sensitive data, or high-reliability systems | Reveals differences in policies, permissions, and approvals |
+| Platform usage | Portal users, CLI/API users, personal script users, ticket-heavy users, drop-offs | Captures people not yet getting value from the IDP |
 
-Không có số lượng người phỏng vấn cố định phù hợp mọi tổ chức. Có thể bắt đầu bằng một nhóm nhỏ có trải nghiệm khác nhau, sau đó bổ sung cho đến khi các rào cản quan trọng được làm rõ hoặc xuất hiện nhóm chưa được đại diện. Ghi rõ cách chọn mẫu; **một số buổi phỏng vấn không tự động đại diện cho toàn bộ công ty**.
+No fixed interviewee count fits every organization. Start with a small group representing diverse experiences, then add more until key barriers are clear or an unrepresented group emerges. Document the sampling method; **a handful of interviews does not automatically represent the entire company**.
 
-### 3.2. Chuẩn bị bằng chứng trước buổi quan sát
+### 3.2. Preparing Evidence Before Observation
 
-Với sự cho phép và giới hạn truy cập phù hợp, có thể đối chiếu:
+With proper authorization and access limits, triangulate with:
 
-- Ticket tạo môi trường, yêu cầu quyền, cấp database, DNS, certificate hoặc secret.
-- Pull request và commit liên quan đến template, pipeline, cấu hình deployment.
-- Log CI/CD, lịch sử triển khai và trạng thái request của API cấp phát.
-- Dashboard, cảnh báo, runbook, bản ghi sự cố và post-incident review.
-- Service catalog, metadata owner, quan hệ phụ thuộc và báo cáo tài nguyên.
-- Quy trình ngừng dịch vụ, quyết định giữ/xóa dữ liệu và bằng chứng thu hồi.
+- Tickets for environment creation, permission requests, database provisioning, DNS, certificates, or secrets.
+- Pull requests and commits related to templates, pipelines, and deployment configurations.
+- CI/CD logs, deployment history, and provisioning API request states.
+- Dashboards, alerts, runbooks, incident records, and post-incident reviews.
+- Service catalog, owner metadata, dependency relationships, and resource reports.
+- Decommissioning procedures, data retention/deletion decisions, and revocation evidence.
 
-Khi quan sát, **không thu thập token, private key, secret hoặc dữ liệu khách hàng**. Nên ghi mốc thời gian, trạng thái, loại lỗi và bước thao tác; với log nhạy cảm chỉ dùng định danh đã được ẩn hoặc dữ liệu tổng hợp theo quy định tổ chức.
+When observing, **do not collect tokens, private keys, secrets, or customer data**. Record timestamps, statuses, error types, and action steps; for sensitive logs, use anonymized identifiers or aggregated data in accordance with organizational rules.
 
-### 3.3. Bộ câu hỏi theo sự kiện
+### 3.3. Event-Based Question Set
 
-Một cuộc phỏng vấn có thể bắt đầu bằng: “Hãy kể lại lần gần nhất anh/chị thực hiện việc này từ lúc phát sinh nhu cầu đến lúc xác nhận xong.” Sau đó đi sâu:
+An interview can begin with: "Walk me through the last time you did this, from when the need came up to when you confirmed it was done." Then probe deeper:
 
-1. Điều gì khiến công việc phát sinh? Ai quyết định thực hiện, mức khẩn cấp ra sao?
-2. Bước đầu tiên là gì? Bạn tìm hướng dẫn, template, thông tin owner hoặc công cụ ở đâu?
-3. Bạn đã dùng những hệ thống nào? Có phải sao chép thông tin giữa các công cụ không?
-4. Ở bước nào bạn phải chờ hoặc hỏi người khác? Chờ vì thiếu quyền, chưa được duyệt hay hệ thống đang xử lý?
-5. Bạn đã gặp thông báo lỗi nào? Bạn tự khắc phục ra sao? Có quay về một cách làm không chính thức không?
-6. Bằng chứng nào khiến bạn tin rằng việc đã hoàn thành và hệ thống an toàn để sử dụng?
-7. Sau khi giao việc, ai nhận trách nhiệm giám sát, nâng cấp, khôi phục và chi phí?
-8. Nếu hệ thống không còn cần thiết, ai có thể ngừng nó? Những phụ thuộc nào khiến việc đó khó?
+1. What triggered the work? Who decided to do it, and how urgent was it?
+2. What was the first step? Where did you look for guidance, templates, owner info, or tools?
+3. Which systems did you use? Did you have to copy information between tools?
+4. At which step did you have to wait or ask someone else? Was the wait due to missing permissions, pending approval, or system processing?
+5. What error messages did you encounter? How did you resolve them? Did you fall back to an informal workaround?
+6. What evidence convinced you the job was complete and the system was safe to use?
+7. After handover, who took responsibility for monitoring, upgrades, recovery, and costs?
+8. If the system is no longer needed, who can shut it down? What dependencies make that hard?
 
-Các câu hỏi nên được nối với một tác vụ cụ thể đã diễn ra gần đây, thay vì chỉ hỏi người tham gia tưởng tượng các tính năng lý tưởng.
+Questions should be anchored to a specific recent task rather than asking participants to imagine ideal features.
 
-## 4. Kỹ thuật ghi nhận hành trình hiện tại (*as-is journey*)
+## 4. Techniques for Recording the Current Journey (*As-Is Journey*)
 
-Một bản đồ hành trình có ích cần mô tả những gì người dùng **thật sự làm**, kể cả bước ngoài phạm vi của nhóm platform. Với mỗi giai đoạn, ghi các trường sau:
+A useful journey map must describe what users **actually do**, including steps outside the platform team's scope. For each stage, record these fields:
 
-| Trường cần ghi | Câu hỏi | Ví dụ |
+| Field to Record | Question | Example |
 | --- | --- | --- |
-| Trigger | Việc gì khiến bước này bắt đầu? | Cần API mới cho một tính năng |
-| Người và trách nhiệm | Ai thực hiện, ai chịu trách nhiệm cuối cùng? | Developer tạo service, tech lead xác nhận owner |
-| Hành động | Người dùng làm gì trên thực tế? | Copy repository cũ, sửa pipeline, mở ticket |
-| Touchpoint | Dùng hệ thống hoặc kênh nào? | Git, portal, chat, service desk, cloud console |
-| Đầu vào/đầu ra | Cần gì và làm thế nào biết đã xong? | Metadata owner, URL endpoint, dashboard |
-| Thời gian | Thời gian thực hiện, chờ đợi, sửa lỗi? | Chờ ticket lâu hơn thời gian cấu hình |
-| Điểm đau / rủi ro | Mắc kẹt, không rõ quyền, bước dễ lỗi? | Không xác định được ai cấp secret |
-| Bằng chứng | Từ quan sát, log, ticket hay phỏng vấn? | Mốc log và ticket tương ứng |
-| Cảm nhận | Người dùng tự tin, bối rối hay lo ngại? | Ngại deploy vì không rõ cách rollback |
+| Trigger | What starts this step? | Need a new API for a feature |
+| People & accountability | Who executes it, and who is ultimately accountable? | Developer creates service, tech lead confirms owner |
+| Action | What does the user do in practice? | Copy an old repository, edit pipeline, open a ticket |
+| Touchpoint | Which system or channel is used? | Git, portal, chat, service desk, cloud console |
+| Inputs/outputs | What is needed and how do they know it's done? | Owner metadata, endpoint URL, dashboard |
+| Time | Execution time, wait time, rework time? | Ticket wait longer than configuration time |
+| Pain points / risks | Getting stuck, unclear permissions, error-prone steps? | Cannot identify who provisions secrets |
+| Evidence | From observation, logs, tickets, or interviews? | Corresponding log timestamps and tickets |
+| Sentiment | Is the user confident, confused, or anxious? | Hesitant to deploy because rollback is unclear |
 
-Phải phân biệt **thời gian thực thi**, **thời gian chờ**, **thời gian làm lại** và **thời gian chờ phê duyệt**. Nếu một quy trình mất 2 ngày nhưng thời gian thao tác chỉ 20 phút, cải tiến tập trung vào tự động hóa tác vụ chưa chắc giải quyết được điểm nghẽn.
+Distinguish **active execution time**, **wait time**, **rework time**, and **approval wait time**. If a process takes 2 days while hands-on work is only 20 minutes, improvements focused solely on automating the task may fail to resolve the bottleneck.
 
-### 4.1. Tách luồng hiển thị và quá trình hậu trường
+### 4.1. Separating Frontstage Flow and Backstage Processes
 
-Lập trình viên có thể thấy nút “Request environment”, trong khi phía sau có kiểm tra policy, cấp quota, tạo project cloud, cấp quyền IAM, cấu hình mạng, tạo namespace, gắn theo dõi chi phí và thông báo kết quả. Đây là lúc nên vẽ **service blueprint** với các làn:
+A developer may see only a "Request environment" button, while behind the scenes there are policy checks, quota allocation, cloud project creation, IAM grants, network setup, namespace creation, cost tracking tags, and result notifications. This is where a **service blueprint** with swimlanes helps:
 
 ```mermaid
 flowchart LR
-    A[Developer: yêu cầu môi trường] --> B[Portal hoặc CLI: xác nhận đầu vào]
-    B --> C[Self-service API: tạo request_id]
-    C --> D[Policy và quota: kiểm tra]
-    D --> E{Đủ điều kiện?}
-    E -->|Có| F[Provisioner: tạo tài nguyên]
-    E -->|Ngoại lệ| G[Quy trình xem xét và phê duyệt]
-    G -->|Được duyệt| F
-    G -->|Từ chối| H[Thông báo lý do và lựa chọn tiếp theo]
-    F --> I[Catalog, telemetry và audit: cập nhật]
-    I --> J[Developer: kiểm tra kết quả]
+    A[Developer: request environment] --> B[Portal or CLI: validate inputs]
+    B --> C[Self-service API: create request_id]
+    C --> D[Policy and quota: check]
+    D --> E{Eligible?}
+    E -->|Yes| F[Provisioner: create resources]
+    E -->|Exception| G[Review and approval workflow]
+    G -->|Approved| F
+    G -->|Rejected| H[Notify reason and next options]
+    F --> I[Catalog, telemetry, and audit: update]
+    I --> J[Developer: verify result]
 ```
 
-Khi lập blueprint, mỗi bước hậu trường cần có hệ thống phụ trách, người sở hữu lỗi, hợp đồng đầu ra và cách xử lý khi chỉ hoàn tất một phần. Trải nghiệm tốt đòi hỏi người dùng **nhìn thấy tiến trình có ý nghĩa** và biết phải làm gì khi quy trình bị từ chối hoặc gặp lỗi.
+When building the blueprint, each backstage step needs a responsible system, an error owner, an output contract, and handling for partial completion. A good experience requires users to **see meaningful progress** and know what to do when a request is rejected or fails.
 
-## 5. Giai đoạn khởi tạo: từ ý tưởng đến dịch vụ có chủ sở hữu
+## 5. Initialization Stage: From Idea to Owned Service
 
-Ở giai đoạn đầu, developer cần xác định loại dịch vụ phù hợp và khởi tạo các thành phần cần thiết. Điểm bắt đầu có thể là một yêu cầu nghiệp vụ, một sự kiện tích hợp mới, hoặc nhu cầu tách chức năng khỏi hệ thống hiện tại.
+At the initial stage, developers need to identify the right service type and initialize the necessary components. The starting point may be a business requirement, a new integration event, or the need to extract functionality from an existing system.
 
-### 5.1. Công việc người dùng muốn hoàn thành
+### 5.1. Jobs Users Want to Get Done
 
-> Khi bắt đầu xây dựng một chức năng mới cần dịch vụ riêng, tôi muốn tìm đúng lộ trình được hỗ trợ và tạo một nền tảng dịch vụ có owner rõ ràng, để nhóm có thể phát triển mà không phải tự suy đoán các tiêu chuẩn vận hành.
+> When starting to build a new feature that needs its own service, I want to find the right supported path and create a service foundation with a clear owner, so the team can develop without guessing operational standards.
 
-Nghiên cứu các thao tác sau:
+Investigate these actions:
 
-| Bước | Câu hỏi khảo sát | Dấu hiệu trải nghiệm kém |
+| Step | Discovery Question | Signs of Poor Experience |
 | --- | --- | --- |
-| Tìm chuẩn phù hợp | Người dùng quyết định chọn API, worker hay batch bằng cách nào? | Hỏi qua chat, tìm nhiều tài liệu cũ, copy service không tương thích |
-| Chọn template | Mẫu nào được khuyến nghị và có phiên bản, owner, lịch sử hỗ trợ không? | Không rõ mẫu nào còn hoạt động; mẫu thiếu các kiểm tra cần thiết |
-| Tạo repository | Tên, quyền truy cập, cấu trúc và pipeline được khởi tạo ra sao? | Phải tạo từng thành phần thủ công hoặc sửa nhiều chỗ lặp lại |
-| Đăng ký service catalog | Metadata owner, nhóm, runtime, mức quan trọng và liên kết nào được ghi nhận? | Repository tồn tại nhưng không ai tìm được service hoặc owner |
-| Xác nhận kết quả | Người dùng chạy được test, truy cập tài liệu và biết bước tiếp theo không? | “Tạo thành công” nhưng không biết cách triển khai |
+| Find right standard | How do users decide between API, worker, or batch? | Asking in chat, searching multiple outdated docs, copying incompatible services |
+| Choose template | Which template is recommended, and does it have version, owner, and support history? | Unclear which template is still active; template misses required checks |
+| Create repository | How are naming, access permissions, structure, and pipelines initialized? | Creating components manually one by one or editing multiple places repeatedly |
+| Register in service catalog | What owner, team, runtime, criticality, and link metadata are recorded? | Repository exists but nobody can find the service or owner |
+| Verify outcome | Can users run tests, access docs, and know the next step? | "Created successfully" yet no idea how to deploy |
 
-### 5.2. Đầu ra mong đợi của giai đoạn
+### 5.2. Expected Stage Outputs
 
-Đầu ra không chỉ là repository. Một dịch vụ được khởi tạo hợp lý thường có: định danh nhất quán, owner, tài liệu cách chạy, template hoặc baseline được hỗ trợ, kiểm tra đầu tiên hoạt động, vị trí tìm pipeline và hướng dẫn yêu cầu môi trường. Yêu cầu cụ thể khác nhau theo workload, nhưng phải rõ trước khi người dùng bấm tạo.
+The output is not just a repository. A properly initialized service typically has: a consistent identifier, an owner, run instructions, a supported template or baseline, working initial checks, a known pipeline location, and instructions for requesting environments. Specific requirements vary by workload, but must be clear before the user clicks create.
 
-**Thử nghiệm discovery:** yêu cầu một người mới tạo dịch vụ theo một yêu cầu mô phỏng đã chuẩn bị. Quan sát họ tìm hướng dẫn ở đâu, có hiểu các tùy chọn hay không, có gặp quyền bị từ chối và lúc nào họ xác định tác vụ hoàn tất. Đừng hướng dẫn thay nếu mục tiêu là đo khả năng tự khám phá.
+**Discovery test:** ask a newcomer to create a service based on a prepared mock requirement. Observe where they look for guidance, whether they understand the options, whether they hit permission denials, and when they consider the task finished. Do not guide them if the goal is to measure self-discoverability.
 
-## 6. Giai đoạn cấp tài nguyên: tự phục vụ có giới hạn an toàn
+## 6. Resource Provisioning Stage: Guardrailed Self-Service
 
-Dịch vụ mới thường cần môi trường, database, queue, storage, secret, identity, mạng hoặc DNS. Tình huống điển hình là developer biết mình cần phụ thuộc nhưng không biết ai có thể cấp, quyền nào phù hợp và làm sao kiểm tra trạng thái.
+A new service often needs environments, databases, queues, storage, secrets, identities, networking, or DNS. Typically, developers know they need a dependency but do not know who can provision it, which permissions apply, or how to check status.
 
-### 6.1. Công việc và các nhánh hành trình
+### 6.1. The Job and Journey Branches
 
-> Khi một dịch vụ cần tài nguyên để chạy ở môi trường được phép, tôi muốn yêu cầu tài nguyên phù hợp và biết kết quả cùng trạng thái bảo vệ của nó, để tiếp tục phát triển mà không phải phụ thuộc vào các trao đổi thủ công khó truy vết.
+> When a service needs a resource to run in an authorized environment, I want to request the appropriate resource and see its result and protection status, so I can continue development without relying on hard-to-trace manual exchanges.
 
-Ghi rõ ba nhánh:
+Document three branches:
 
-1. **Đường chuẩn:** yêu cầu nằm trong quota và policy, được tự động cấp và trả kết quả có thể kiểm chứng.
-2. **Đường bị từ chối hợp lệ:** thông tin không đúng hoặc quyền không đủ; người dùng nhận lý do và hướng sửa cụ thể.
-3. **Đường ngoại lệ:** nhu cầu có lý do nhưng vượt cấu hình chuẩn; có đầu mối duyệt, thời hạn và dấu vết quyết định.
+1. **Standard path:** request falls within quota and policy, is automatically provisioned, and returns a verifiable result.
+2. **Valid rejection path:** information is wrong or permissions are insufficient; user receives a specific reason and remediation steps.
+3. **Exception path:** need is justified but exceeds standard configuration; has an approving owner, expiration/timeline, and decision audit trail.
 
-Các câu hỏi quan trọng: Ai xác nhận quyền sở hữu workload? Khi cần tăng quota thì ai xử lý? Nếu cấp phát một phần bị lỗi, có thu hồi hoặc thử lại an toàn không? Người dùng có thể yêu cầu hủy không? Tài nguyên được gắn nhãn chi phí và thời hạn giữ lại không?
+Key questions: Who confirms workload ownership? When quota needs an increase, who handles it? If partial provisioning fails, is there safe cleanup or retry? Can users request cancellation? Are resources tagged for cost and retention?
 
-### 6.2. Quan sát trạng thái và khả năng phục hồi
+### 6.2. Status Visibility and Recoverability
 
-Một API self-service đáng tin cần làm rõ trạng thái thao tác bất đồng bộ. Ví dụ minh họa về **hợp đồng trạng thái của một request**, không phải schema bắt buộc:
+A reliable self-service API must clarify asynchronous operation status. Illustrative example of a **request status contract**, not a mandatory schema:
 
 ```json
 {
@@ -206,217 +206,217 @@ Một API self-service đáng tin cần làm rõ trạng thái thao tác bất �
 }
 ```
 
-Khi quan sát người dùng, kiểm tra họ có hiểu trạng thái, biết yêu cầu nào được phép thử lại, biết kết quả nằm ở đâu và có thể liên hệ người chịu trách nhiệm khi request quá hạn hay không. Nếu portal chỉ báo “Đã gửi yêu cầu” rồi ngừng cập nhật, nền tảng vẫn chuyển gánh nặng theo dõi sang người dùng.
+When observing users, check whether they understand the status, know which requests may be retried, know where outputs live, and can contact the responsible person if a request times out. If the portal only shows "Request submitted" and stops updating, the platform is still shifting the tracking burden onto the user.
 
-### 6.3. Những chỉ số riêng của cấp phát
+### 6.3. Provisioning-Specific Metrics
 
-Đo thời gian từ yêu cầu hợp lệ đến tài nguyên **sẵn sàng sử dụng**, tỷ lệ yêu cầu thành công, tỷ lệ thử lại, tỷ lệ tự hoàn thành không cần hỗ trợ và các nguyên nhân từ chối. Phân nhóm theo loại tài nguyên và mức rủi ro; một database production có cơ chế bảo vệ khác với queue thử nghiệm.
+Measure time from valid request to resource **ready for use**, request success rate, retry rate, unassisted completion rate, and rejection reasons. Segment by resource type and risk level; a production database has different safeguards than a test queue.
 
-## 7. Giai đoạn phát triển, kiểm tra và triển khai
+## 7. Development, Verification, and Deployment Stage
 
-Sau khi khởi tạo và cấp phụ thuộc, người dùng chuyển sang viết mã, chạy kiểm tra, tạo artifact và triển khai. Một hành trình chỉ dừng ở “pipeline chạy xanh” sẽ bỏ qua kết quả quan trọng: **dịch vụ được xác nhận hoạt động đúng trong môi trường mục tiêu**.
+After initialization and dependency provisioning, users move to writing code, running checks, building artifacts, and deploying. A journey stopping at "green pipeline" misses the critical outcome: **the service is verified working properly in the target environment**.
 
-### 7.1. Các mốc cần quan sát
+### 7.1. Milestones to Observe
 
-| Mốc | Người dùng cần làm xong điều gì? | Bằng chứng hoàn tất |
+| Milestone | What the User Needs to Finish | Completion Evidence |
 | --- | --- | --- |
-| Phát triển cục bộ | Chạy được ứng dụng và phụ thuộc cần thiết | Hướng dẫn có thể làm theo, test chạy được |
-| Kiểm tra thay đổi | Biết cần test, scan và review nào | Báo cáo kiểm tra, phản hồi lỗi có thể sửa |
-| Build artifact | Tạo artifact gắn được với commit và cấu hình | Artifact/version có định danh, nguồn gốc rõ ràng |
-| Triển khai | Chọn môi trường, thực thi quy trình hợp lệ | Deployment có trạng thái, lịch sử và người thực hiện |
-| Xác nhận | Kiểm tra sức khỏe, endpoint, metrics và lỗi | Tín hiệu xác nhận sẵn sàng theo tiêu chí định trước |
-| Khôi phục khi lỗi | Dừng, thử lại hoặc quay lui có kiểm soát | Biết phiên bản trước, kết quả rollback và người phụ trách |
+| Local development | Run the application and needed dependencies | Followable instructions, runnable tests |
+| Change verification | Know which tests, scans, and reviews are needed | Check reports, actionable error feedback |
+| Build artifact | Produce an artifact linked to commit and configuration | Artifact/version with clear identifier and provenance |
+| Deployment | Select environment, execute valid workflow | Deployment with status, history, and executor |
+| Verification | Check health, endpoints, metrics, and errors | Readiness confirmation signals against predefined criteria |
+| Error recovery | Stop, retry, or roll back in a controlled manner | Known previous version, rollback outcome, and responsible party |
 
-Hỏi developer cách họ biết “có thể deploy”, “deploy đã xong” và “deploy đã an toàn”. Quan sát các lần thất bại do permissions, secret, biến môi trường, cấu hình không đồng nhất hoặc sự khác biệt giữa pipeline mẫu và pipeline thật.
+Ask developers how they know they "can deploy," "deployment is done," and "deployment is safe." Observe failures caused by permissions, secrets, environment variables, inconsistent configurations, or differences between template pipelines and real pipelines.
 
-### 7.2. Golden path và trường hợp lệch chuẩn
+### 7.2. Golden Paths and Off-Path Cases
 
-**Golden path** là lộ trình được hỗ trợ, có các mặc định tốt và giảm công việc lặp lại cho một lớp workload thường gặp. Ví dụ: service template → CI kiểm tra → artifact được định danh → deployment pipeline → liên kết dashboard. Golden path tốt không chỉ là template tạo file; nó giúp người dùng hoàn thành công việc liên tục qua các bước.
+A **golden path** is a supported path with good defaults that reduces repetitive work for a common class of workloads. Example: service template → CI checks → identified artifact → deployment pipeline → dashboard links. A good golden path is not just a file-generating template; it helps users complete the job seamlessly across steps.
 
-Khi khảo sát, phân biệt:
+During investigation, distinguish:
 
-- Bước đang làm thủ công vì **thiếu năng lực** nền tảng.
-- Bước làm thủ công vì **mặc định không phù hợp** workload.
-- Bước được giữ có chủ đích vì **cần phê duyệt hoặc trách nhiệm con người**.
-- Bước bị bỏ qua vì **hướng dẫn kém khả năng khám phá**, dù năng lực đã có.
+- Steps done manually due to a **missing platform capability**.
+- Steps done manually because **defaults do not fit** the workload.
+- Steps kept manual intentionally because **human approval or accountability is required**.
+- Steps bypassed because **guidance has poor discoverability**, even though the capability exists.
 
-Phân loại đúng giúp đội platform lựa chọn cải tiến phù hợp: API, template, tài liệu, policy, UI phản hồi hay hỗ trợ vận hành.
+Accurate classification helps the platform team choose the right improvement: API, template, documentation, policy, UI feedback, or operational support.
 
-## 8. Giai đoạn vận hành: hành trình sau lần deploy đầu tiên
+## 8. Operations Stage: The Journey After the First Deploy
 
-Vòng đời của một dịch vụ phần lớn diễn ra **sau** khi triển khai lần đầu. Developer và SRE phải theo dõi, điều tra, thay đổi cấu hình, khắc phục cảnh báo, cập nhật dependency, diễn tập khôi phục và điều chỉnh năng lực. Nếu IDP chỉ tối ưu phần tạo mới, platform rất dễ trở thành tập hợp template ban đầu mà không hỗ trợ vận hành bền vững.
+Most of a service's lifecycle happens **after** the first deployment. Developers and SREs must monitor, investigate, change configurations, resolve alerts, update dependencies, practice recovery, and adjust capacity. If an IDP optimizes only creation, the platform easily becomes a collection of starter templates without sustainable operational support.
 
-### 8.1. Bàn giao trách nhiệm vận hành
+### 8.1. Operational Responsibility Handover
 
-Người khảo sát cần xác định rõ mô hình trách nhiệm của tổ chức: đội ứng dụng chịu trách nhiệm những gì, platform team vận hành hạ tầng chung ở mức nào, SRE có tham gia trực và ứng phó đến đâu. Không giả định rằng “có platform thì platform xử lý mọi sự cố”.
+Researchers need to clarify the organization's responsibility model: what application teams own, to what level the platform team operates shared infrastructure, and how far SRE participates in on-call and response. Do not assume that "having a platform means the platform team handles all incidents."
 
-| Tình huống | Người dùng cần biết | Điểm nghẽn thường gặp |
+| Situation | What Users Need to Know | Common Bottlenecks |
 | --- | --- | --- |
-| Cảnh báo xảy ra | Dịch vụ nào, môi trường nào, ảnh hưởng ra sao, ai trực? | Alert không gắn owner hoặc thiếu runbook |
-| Lỗi sau deploy | Thay đổi nào vừa lên, log/trace/metric nằm ở đâu? | Phải tự ghép CI, catalog và observability |
-| Hết quota / tăng tải | Giới hạn hiện tại, cách yêu cầu thay đổi và rủi ro chi phí? | Cần ticket gấp; không biết trạng thái |
-| Secret hoặc chứng chỉ sắp hết hạn | Ai được thông báo, quy trình thay thế và xác nhận? | Sở hữu mơ hồ, cảnh báo chỉ gửi cho một cá nhân |
-| Sự cố hạ tầng dùng chung | Kênh trạng thái, phạm vi ảnh hưởng, thời gian cập nhật? | Không phân biệt lỗi service và lỗi platform |
-| Bổ sung dashboard hoặc log | Có baseline cần thiết, quyền truy cập và retention nào? | Tạo thủ công thiếu chuẩn hoặc không đủ dữ liệu |
+| Alert fires | Which service, which environment, what impact, who is on-call? | Alert has no owner attached or lacks a runbook |
+| Post-deploy error | Which change just went out, where are logs/traces/metrics? | Having to manually stitch CI, catalog, and observability together |
+| Out of quota / traffic spike | Current limits, how to request changes, and cost risks? | Urgent ticket needed; status unknown |
+| Expiring secret or certificate | Who is notified, replacement and verification workflow? | Ambiguous ownership; alerts sent only to one individual |
+| Shared infrastructure incident | Status channel, impact scope, update cadence? | Cannot distinguish service failure from platform failure |
+| Adding dashboards or logs | Required baseline, access permissions, and retention? | Manual setup lacks standards or misses data |
 
-### 8.2. Một hành trình xử lý sự cố
+### 8.2. An Incident Handling Journey
 
-Tập trung vào hành trình từ **tín hiệu ban đầu đến phục hồi và học hỏi**, thay vì chỉ đếm số dashboard. Ví dụ:
+Focus on the journey from **initial signal to recovery and learning**, rather than merely counting dashboards. Example:
 
 ```mermaid
 flowchart TD
-    A[Nhận cảnh báo hoặc phản ánh lỗi] --> B[Xác định service, owner và mức ảnh hưởng]
-    B --> C[Mở dashboard, log, trace, thay đổi gần đây]
-    C --> D{Đã xác định hành động khắc phục?}
-    D -->|Có| E[Thực hiện thao tác hoặc rollback có kiểm soát]
-    D -->|Chưa| F[Phối hợp SRE, platform hoặc đội phụ thuộc]
+    A[Receive alert or error report] --> B[Identify service, owner, and impact]
+    B --> C[Open dashboards, logs, traces, recent changes]
+    C --> D{Remediation action identified?}
+    D -->|Yes| E[Execute controlled action or rollback]
+    D -->|No| F[Coordinate with SRE, platform, or dependent teams]
     F --> C
-    E --> G[Xác nhận dịch vụ phục hồi]
-    G --> H[Ghi nhận sự cố, hành động phòng ngừa và cập nhật runbook]
+    E --> G[Confirm service recovery]
+    G --> H[Record incident, preventive actions, and update runbook]
 ```
 
-Trong nghiên cứu, hãy quan sát ai chuyển ngữ cảnh, mốc nào phải xin quyền, dashboard nào thiếu nhãn môi trường, runbook có còn đúng hay không và người dùng có biết khi nào cần chuyển cấp hỗ trợ. Đo thời gian tìm owner, thời gian tìm dữ liệu chẩn đoán, thời gian chờ quyền và thời gian xác nhận phục hồi. Các chỉ số xử lý sự cố cần xét cùng mức nghiêm trọng và loại sự cố để tránh so sánh không tương đương.
+In research, observe who switches contexts, where permissions must be requested, which dashboards lack environment labels, whether runbooks are still accurate, and whether users know when to escalate. Measure time to find the owner, time to diagnostic data, permission wait time, and time to recovery confirmation. Incident metrics must be evaluated alongside severity and incident type to avoid apples-to-oranges comparisons.
 
-### 8.3. Mục tiêu độ tin cậy và sức khỏe vận hành
+### 8.3. Reliability Targets and Operational Health
 
-Với workload phù hợp, catalog có thể liên kết SLI/SLO, runbook, dashboard, lịch sử triển khai, người trực và cách escalation. Tuy nhiên, **không phải mọi service đều cần cùng một SLO hoặc cùng quy trình trực 24/7**. Hãy khảo sát mức quan trọng của dịch vụ và yêu cầu nghiệp vụ trước khi áp dụng chuẩn.
+For appropriate workloads, the catalog can link SLIs/SLOs, runbooks, dashboards, deployment history, on-call responders, and escalation paths. However, **not every service needs the same SLO or 24/7 on-call rotation**. Investigate service criticality and business requirements before applying standards.
 
-## 9. Giai đoạn thay đổi, nâng cấp và chuyển giao sở hữu
+## 9. Change, Upgrade, and Ownership Transfer Stage
 
-Hành trình vận hành còn chứa các tác vụ định kỳ và sự kiện ít gặp nhưng có rủi ro cao: nâng runtime, thay database, đổi vùng triển khai, thay đổi kiến trúc, luân chuyển secret, chuyển service sang đội khác hoặc nâng yêu cầu bảo mật.
+The operational journey also includes periodic tasks and infrequent but high-risk events: runtime upgrades, database replacements, deployment region changes, architecture shifts, secret rotation, transferring a service to another team, or raising security requirements.
 
-### 9.1. Khảo sát nâng cấp template và runtime
+### 9.1. Investigating Template and Runtime Upgrades
 
-Một template tốt ở ngày tạo service vẫn có thể trở nên lỗi thời. Cần hỏi: Các đội biết phiên bản được hỗ trợ từ đâu? Có kiểm tra lệch chuẩn? Ai cung cấp hướng dẫn migration? Có thể chạy thay đổi thử trên staging và quay lui không? Việc cập nhật có kéo theo quyền, policy hay schema dữ liệu nào không?
+A template that was good on service creation day can still become outdated. Ask: Where do teams learn which versions are supported? Is drift detection available? Who provides migration guides? Can changes be tested in staging and rolled back? Do updates affect permissions, policies, or data schemas?
 
-Ví dụ, một service được tạo từ template `http-api` phiên bản cũ. IDP có thể có scorecard hoặc thông báo về thay đổi cần thực hiện. Nhưng chỉ số thành công không phải số lượng thông báo; đó là **tỷ lệ người dùng hoàn thành nâng cấp an toàn** và thời gian cần thiết, cùng số lỗi phát sinh sau khi thay đổi.
+For example, a service was created from an older `http-api` template version. The IDP might have scorecards or notifications about required changes. Yet the success metric is not the number of notifications sent; it is the **percentage of users completing the upgrade safely**, the time required, and the number of post-change errors.
 
-### 9.2. Bàn giao owner là một hành trình riêng
+### 9.2. Ownership Transfer Is a Separate Journey
 
-Khi đội tái tổ chức, dịch vụ không tự động đổi trách nhiệm chỉ vì tên đội trong repository thay đổi. Hành trình bàn giao có thể gồm:
+When teams reorganize, a service does not automatically change responsibility just because a team name in the repository changes. A handover journey may include:
 
-1. Xác định owner cũ, owner mới và dịch vụ/phụ thuộc trong phạm vi.
-2. Kiểm tra quyền truy cập repository, pipeline, môi trường, secrets, alert và kênh trực.
-3. Chuyển runbook, lịch sử sự cố, SLO và trách nhiệm chi phí.
-4. Cập nhật catalog, đội chịu trách nhiệm phê duyệt và đường chuyển cấp hỗ trợ.
-5. Xác minh owner mới có thể thực hiện một tác vụ vận hành cần thiết.
+1. Identify old owner, new owner, and in-scope services/dependencies.
+2. Verify access permissions for repositories, pipelines, environments, secrets, alerts, and on-call channels.
+3. Transfer runbooks, incident history, SLOs, and cost accountability.
+4. Update the catalog, approving teams, and support escalation paths.
+5. Verify the new owner can perform a required operational task.
 
-Nếu bước cuối chưa được kiểm chứng, “catalog đã đổi owner” vẫn có thể là một trạng thái chưa bàn giao hoàn tất. Đây là ví dụ điển hình về khoảng cách giữa **thay đổi metadata** và **hoàn thành công việc người dùng**.
+If the last step is unverified, "catalog owner updated" may still be an incomplete handover. This is a classic example of the gap between **metadata change** and **user job completion**.
 
-## 10. Giai đoạn ngừng dịch vụ (*decommissioning*)
+## 10. Decommissioning Stage
 
-Ngừng dịch vụ thường là giai đoạn bị bỏ quên, dù nó quyết định khả năng giảm chi phí, giảm diện tấn công và giữ dữ liệu theo chính sách. **Ngừng tiếp nhận lưu lượng, xóa workload và xóa toàn bộ dữ liệu là các hành động khác nhau**. Không thể áp dụng một nút “Delete” cho mọi trường hợp.
+Decommissioning is often neglected, even though it determines cost reduction, attack surface reduction, and policy-compliant data retention. **Stopping traffic, deleting workloads, and deleting all data are distinct actions.** You cannot apply a single "Delete" button to every case.
 
-### 10.1. Công việc cần hoàn thành
+### 10.1. Job to Be Done
 
-> Khi một dịch vụ đã được thay thế hoặc không còn phục vụ nhu cầu, tôi muốn dừng nó có kiểm soát, xử lý phụ thuộc và dữ liệu đúng chính sách, thu hồi tài nguyên và cập nhật trách nhiệm, để không gây gián đoạn ngoài ý muốn hoặc giữ lại rủi ro và chi phí không cần thiết.
+> When a service has been replaced or is no longer needed, I want to shut it down in a controlled way, handle dependencies and data per policy, reclaim resources, and update accountability, so I do not cause unintended disruption or retain unnecessary risk and cost.
 
-Đối tượng khảo sát không chỉ là người dùng portal: service owner, đội phụ thuộc, SRE, security, data owner và nhóm phụ trách retention có thể cùng tham gia.
+Research participants are not just portal users: service owners, dependent teams, SREs, security, data owners, and retention teams may all be involved.
 
-### 10.2. Những câu hỏi tối thiểu trước khi ngừng
+### 10.2. Minimum Questions Before Decommissioning
 
-| Chủ đề | Câu hỏi cần xác minh | Bằng chứng/kết quả |
+| Topic | Question to Verify | Evidence / Output |
 | --- | --- | --- |
-| Quyết định | Ai có thẩm quyền xác nhận dịch vụ không còn cần thiết? | Quyết định và owner chịu trách nhiệm |
-| Phụ thuộc | Những client, event consumer, job, DNS hoặc service nào còn dùng? | Bản đồ phụ thuộc, kết quả thông báo/chuyển hướng |
-| Lưu lượng | Có thể giảm traffic, đặt chế độ read-only, canary hoặc chuyển hướng trước không? | Số liệu lưu lượng và xác nhận không còn client cần thiết |
-| Dữ liệu | Dữ liệu phải lưu, di chuyển, xuất hoặc xóa theo chính sách nào? | Quyết định retention, xác nhận từ chủ sở hữu dữ liệu |
-| Khả năng phục hồi | Trong khoảng thời gian chuyển tiếp có cần rollback hoặc backup? | Kế hoạch khôi phục và thời hạn giữ |
-| Tài nguyên | Compute, database, queue, storage, DNS, secret và identity nào cần thu hồi? | Inventory đối chiếu trạng thái thực tế |
-| Truy cập và bảo mật | Có token, account, role hay pipeline còn quyền sau khi ngừng không? | Biên bản thu hồi/đóng quyền và trạng thái policy |
-| Theo dõi và chi phí | Cảnh báo, dashboard, on-call, budget và nhãn cost được xử lý ra sao? | Dữ liệu vận hành/chi phí sau khi đóng |
-| Catalog và hồ sơ | Service có được đánh dấu ngừng và giữ liên kết lịch sử cần thiết? | Metadata vòng đời, owner và hồ sơ quyết định |
+| Decision | Who has authority to confirm the service is no longer needed? | Decision record and accountable owner |
+| Dependencies | Which clients, event consumers, jobs, DNS, or services still use it? | Dependency map, notification/redirection results |
+| Traffic | Can traffic be drained, set to read-only, canaried, or redirected first? | Traffic metrics and confirmation no required clients remain |
+| Data | Which data must be retained, migrated, exported, or deleted per policy? | Retention decision, confirmation from data owner |
+| Recoverability | During transition, is rollback or backup needed? | Recovery plan and retention period |
+| Resources | Which compute, database, queue, storage, DNS, secret, and identity resources need revocation? | Inventory reconciled against actual state |
+| Access & security | Are there tokens, accounts, roles, or pipelines retaining access after shutdown? | Access revocation record and policy state |
+| Monitoring & cost | How are alerts, dashboards, on-call, budgets, and cost tags handled? | Post-closure operational/cost data |
+| Catalog & records | Is the service marked decommissioned while preserving needed historical links? | Lifecycle metadata, owner, and decision record |
 
-### 10.3. Quy trình ngừng dịch vụ an toàn
+### 10.3. Safe Decommissioning Workflow
 
-Một hành trình mẫu gồm các cột mốc sau. Từng công ty có thể bổ sung hoặc đổi thứ tự theo mức quan trọng và chính sách dữ liệu:
+A sample journey includes the following milestones. Each company can add or reorder steps depending on criticality and data policies:
 
 ```mermaid
 flowchart TD
-    A[Đề xuất và phê duyệt kế hoạch ngừng] --> B[Kiểm tra owner, phụ thuộc, dữ liệu và thời hạn giữ]
-    B --> C[Thông báo cho các bên liên quan và lập phương án quay lui]
-    C --> D[Ngừng tạo traffic mới hoặc chuyển client sang dịch vụ thay thế]
-    D --> E{Còn phụ thuộc/traffic cần xử lý?}
-    E -->|Có| F[Điều tra và xử lý phụ thuộc còn lại]
+    A[Propose and approve decommissioning plan] --> B[Verify owner, dependencies, data, and retention period]
+    B --> C[Notify stakeholders and prepare rollback plan]
+    C --> D[Stop new traffic or migrate clients to replacement service]
+    D --> E{Dependencies or traffic still remaining?}
+    E -->|Yes| F[Investigate and handle remaining dependencies]
     F --> E
-    E -->|Không| G[Dừng workload theo kế hoạch]
-    G --> H[Lưu giữ, chuyển hoặc xóa dữ liệu theo quyết định được phê duyệt]
-    H --> I[Thu hồi resource, quyền và cấu hình còn lại]
-    I --> J[Đối soát inventory, cảnh báo, chi phí và cập nhật catalog]
-    J --> K[Lưu bằng chứng và đóng yêu cầu]
+    E -->|No| G[Shut down workload as planned]
+    G --> H[Retain, migrate, or delete data per approved decision]
+    H --> I[Reclaim remaining resources, permissions, and configs]
+    I --> J[Reconcile inventory, alerts, costs, and update catalog]
+    J --> K[Store evidence and close request]
 ```
 
-**Không dùng tự động hóa để tự quyết định xóa dữ liệu không thể khôi phục.** IDP có thể hướng dẫn, kiểm tra phụ thuộc, phối hợp phê duyệt và thực thi những thao tác đã được ủy quyền. Các chính sách retention, backup, legal hold hoặc yêu cầu nghiệp vụ phải được xác minh trước các hành động không thể đảo ngược.
+**Do not use automation to autonomously decide irreversible data deletion.** An IDP can guide, check dependencies, coordinate approvals, and execute authorized actions. Retention policies, backups, legal holds, or business requirements must be verified before irreversible actions.
 
-### 10.4. Xử lý trường hợp bất thường
+### 10.4. Handling Edge Cases
 
-Các nhánh cần nghiên cứu gồm: chủ sở hữu cũ đã rời tổ chức; client không có trong catalog vẫn gọi API; database dùng chung; queue còn message chưa xử lý; storage cần lưu theo quy định; bí mật dùng chung giữa hai workload; workload không còn chạy nhưng IAM vẫn còn quyền; hoặc tài nguyên bị tạo ngoài IDP. Với mỗi nhánh, xác định **ai quyết định, cách chứng minh an toàn và đường quay lui**.
+Branches to investigate include: former owner left the company; uncataloged clients still calling the API; shared databases; queues with unprocessed messages; storage subject to regulatory retention; secrets shared between two workloads; stopped workloads whose IAM roles still hold permissions; or resources created outside the IDP. For each branch, define **who decides, how safety is proven, and the rollback path**.
 
-Không đo thành công bằng “số service bị xóa” đơn thuần. Một lần ngừng hoàn chỉnh cần đạt mục tiêu kinh doanh, bảo vệ dữ liệu và đối soát được tài nguyên thực.
+Do not measure success simply by "number of deleted services." A complete decommissioning must satisfy business goals, data protection, and actual resource reconciliation.
 
-## 11. Bản đồ hành trình mẫu: một dịch vụ xử lý đơn hàng
+## 11. Sample Journey Map: An Order Processing Service
 
-Giả sử đội sản phẩm cần tạo `order-events-worker` để nhận sự kiện đơn hàng. Đây là **tình huống giả định**, dùng để minh họa phương pháp khảo sát, không đại diện cho quy trình của một doanh nghiệp cụ thể.
+Suppose a product team needs to create `order-events-worker` to consume order events. This is a **hypothetical scenario** used to illustrate the research method, not representative of a specific company's process.
 
-| Giai đoạn | Người dùng và mục tiêu | Hành trình hiện tại giả định | Điểm đau / rủi ro | Cơ hội IDP và dấu hiệu thành công |
+| Stage | Users and Goals | Hypothetical Current Journey | Pain Points / Risks | IDP Opportunities and Success Signals |
 | --- | --- | --- | --- | --- |
-| Khám phá | Developer chọn kiểu workload | Hỏi đội platform xem nên dùng mẫu nào | Không biết worker nào được hỗ trợ | Catalog công bố loại workload, giới hạn và người hỗ trợ; người dùng tự chọn được lộ trình |
-| Tạo | Developer và tech lead lập service | Copy repository cũ, tự sửa CI, không đăng ký owner | Cấu hình cũ, metadata thiếu | Template worker chuẩn, đăng ký owner tự động; test và pipeline đầu tiên hoạt động |
-| Cấp phụ thuộc | Developer cần queue và secret | Gửi ticket và hỏi tiến độ qua chat | Không biết SLA, quyền và cấu hình | Self-service request có trạng thái, quota, policy; queue sẵn sàng và kết nối thử thành công |
-| Triển khai | Developer triển khai staging | Sửa pipeline riêng, xem log nhiều nơi | Lỗi khó xác định; không rõ rollback | Golden path trả deployment, log và kiểm tra readiness; triển khai có thể truy vết |
-| Vận hành | On-call xử lý backlog tăng | Tìm owner, dashboard và runbook ở các hệ thống khác nhau | Chậm xác định queue và phiên bản lỗi | Catalog liên kết owner, backlog dashboard và lịch sử deploy; điều tra nhanh hơn |
-| Nâng cấp | Tech lead chuyển runtime | Mỗi service tự lên kế hoạch | Khó biết version nào còn được hỗ trợ | Trạng thái hỗ trợ, hướng dẫn migration, kiểm chứng nâng cấp thành công |
-| Ngừng | Owner thay worker bằng nền tảng sự kiện mới | Dừng deployment rồi quên queue và role IAM | Còn message, quyền, chi phí và tài liệu lỗi thời | Workflow kiểm tra consumer/message, xử lý retention, thu hồi, đối soát và cập nhật catalog |
+| Discover | Developer chooses workload type | Asks platform team which template to use | Doesn't know which workers are supported | Catalog publishes workload types, limits, and supporters; user selects path independently |
+| Create | Developer and tech lead set up service | Copies old repository, edits CI manually, skips owner registration | Stale configs, missing metadata | Standard worker template, automatic owner registration; first tests and pipeline work |
+| Provision dependencies | Developer needs queue and secret | Submits ticket and asks status in chat | Unknown SLA, permissions, and configs | Self-service request with status, quota, policy; queue ready and test connection succeeds |
+| Deploy | Developer deploys to staging | Edits custom pipeline, checks logs in multiple places | Hard to isolate errors; rollback unclear | Golden path returns deployment, logs, and readiness checks; deployments are traceable |
+| Operate | On-call handles growing backlog | Searches owner, dashboards, and runbooks in separate systems | Slow to identify failing queue and version | Catalog links owner, backlog dashboard, and deploy history; faster investigation |
+| Upgrade | Tech lead upgrades runtime | Each service plans independently | Hard to tell which versions remain supported | Support status, migration guide, verified upgrade success |
+| Decommission | Owner replaces worker with new event platform | Stops deployment and forgets queue and IAM role | Leftover messages, permissions, costs, and stale docs | Workflow checks consumers/messages, handles retention, revokes, reconciles, and updates catalog |
 
-Chính bảng này là **giả thuyết khảo sát**: các điểm đau phải được xác nhận bằng hành vi, ticket, telemetry hoặc quan sát trước khi biến thành ưu tiên phát triển. Tránh gắn nhãn “đau” cho một bước chỉ vì nó trông phức tạp theo đánh giá của đội platform.
+This table itself is a **research hypothesis**: pain points must be verified via behavior, tickets, telemetry, or observation before becoming development priorities. Avoid labeling a step as "painful" just because it looks complex to the platform team.
 
-## 12. Từ bản đồ hành trình sang thiết kế năng lực IDP
+## 12. From Journey Map to IDP Capability Design
 
-Mỗi cơ hội nên được mô tả theo **kết quả người dùng**, sau đó mới chọn giải pháp kỹ thuật. Ví dụ:
+Each opportunity should be described in terms of **user outcome** before choosing a technical solution. Example:
 
-| Phát hiện đã kiểm chứng | Nhu cầu thực | Năng lực có thể cần | Ranh giới cần giữ rõ |
+| Validated Finding | Real Need | Possible Capability Needed | Boundary to Keep Clear |
 | --- | --- | --- | --- |
-| Người mới dùng repository cũ vì không biết mẫu chuẩn | Tìm và bắt đầu một workload được hỗ trợ | Service catalog, template và hướng dẫn | Không tự ý chọn workload sai mục đích |
-| Ticket cấp queue không có trạng thái | Biết yêu cầu đang ở đâu và khi nào dùng được | Self-service API và tracking | Quyền, quota và cơ chế ngoại lệ |
-| Sau deploy không tìm được tín hiệu sức khỏe | Xác nhận kết quả, điều tra khi có lỗi | Golden path liên kết telemetry và runbook | Owner ứng dụng chịu trách nhiệm hành vi dịch vụ |
-| Đội không biết service nào đã lỗi thời | Nâng cấp an toàn và có kế hoạch | Catalog metadata, scorecard, thông báo hỗ trợ | Nâng cấp có thể ảnh hưởng API và dữ liệu |
-| Service đã ngừng nhưng tài nguyên còn tồn tại | Đóng vòng đời và đối soát | Decommission workflow, inventory, policy | Chủ sở hữu dữ liệu quyết định retention; không xóa sai dữ liệu |
+| Newcomers copy old repos because standard templates are unknown | Find and start a supported workload | Service catalog, templates, and guidance | Do not blindly pick a workload mismatched to purpose |
+| Queue provisioning tickets lack status | Know where a request stands and when it is usable | Self-service API and tracking | Permissions, quotas, and exception mechanisms |
+| Post-deploy health signals cannot be found | Verify results, investigate on failure | Golden path linking telemetry and runbooks | Application owner remains accountable for service behavior |
+| Teams do not know which services are outdated | Upgrade safely and systematically | Catalog metadata, scorecards, support notices | Upgrades can impact APIs and data |
+| Decommissioned services leave orphaned resources | Close lifecycle and reconcile | Decommissioning workflow, inventory, policy | Data owners decide retention; never delete data erroneously |
 
-Khi gán một vấn đề cho IDP, xác định **phân hệ chịu trách nhiệm**: portal hay CLI chỉ là điểm vào; API nhận request; provisioner thực thi; policy kiểm tra; catalog lưu metadata; observability cung cấp tín hiệu; con người xử lý ngoại lệ hoặc quyết định nhạy cảm. Không nên thiết kế một sản phẩm che giấu mọi ranh giới đến mức người dùng không biết liên hệ ai khi lỗi.
+When assigning a problem to the IDP, define the **responsible subsystem**: portal or CLI is only the entry point; API receives requests; provisioner executes; policy checks; catalog stores metadata; observability provides signals; humans handle exceptions or sensitive decisions. Do not design a product that hides boundaries so thoroughly that users do not know whom to contact when errors occur.
 
-### 12.1. Ưu tiên điểm nghẽn theo giá trị và mức rủi ro
+### 12.1. Prioritizing Bottlenecks by Value and Risk
 
-Có thể đánh giá mỗi điểm nghẽn theo:
+Evaluate each bottleneck by:
 
-1. **Tần suất và độ phủ:** bao nhiêu đội và lần thực hiện chịu ảnh hưởng?
-2. **Thiệt hại/ma sát:** chờ đợi, làm lại, lỗi, chuyển ngữ cảnh hoặc bỏ dở nghiêm trọng đến đâu?
-3. **Tác động vận hành và bảo mật:** có làm tăng khả năng mất dữ liệu, gián đoạn hoặc thiếu kiểm soát không?
-4. **Khả năng chuẩn hóa:** có thể cung cấp đường đi tái sử dụng cho nhiều trường hợp không?
-5. **Chi phí và phụ thuộc:** cần sửa bao nhiêu hệ thống và ai phải vận hành về sau?
+1. **Frequency and reach:** how many teams and executions are affected?
+2. **Harm/friction:** how severe are waiting, rework, errors, context switching, or abandonment?
+3. **Operational and security impact:** does it increase risk of data loss, outages, or lack of control?
+4. **Standardizability:** can a reusable path be provided for many cases?
+5. **Cost and dependencies:** how many systems must change and who will operate them long-term?
 
-Những yêu cầu chính sách bắt buộc là **ràng buộc**, không thể bỏ qua vì tần suất thấp. Điểm ưu tiên định lượng chỉ hỗ trợ trao đổi; không thay thế quyết định có trách nhiệm của các bên liên quan.
+Mandatory policy requirements are **constraints**, not to be ignored due to low frequency. Quantitative priority scores only assist discussion; they do not replace accountable decisions by stakeholders.
 
-## 13. Đo trải nghiệm xuyên suốt vòng đời
+## 13. Measuring Experience Across the Lifecycle
 
-Đo hiệu quả của IDP cần kết hợp **kết quả tác vụ**, **cảm nhận**, **độ phủ lộ trình** và **sức khỏe vận hành**. Không thể suy ra developer experience chỉ từ số lần đăng nhập portal hay số lượng service được tạo.
+Measuring IDP effectiveness requires combining **task outcomes**, **sentiment**, **path coverage**, and **operational health**. Developer experience cannot be inferred solely from portal login counts or created service counts.
 
-### 13.1. Bảng đo theo giai đoạn
+### 13.1. Measurement Table by Stage
 
-| Giai đoạn | Chỉ số kết quả tham khảo | Dữ liệu cần lấy và điểm cần cẩn trọng |
+| Stage | Reference Outcome Metrics | Data to Collect and Cautions |
 | --- | --- | --- |
-| Khởi tạo | Thời gian tới lần deploy thành công đầu tiên; tỷ lệ hoàn tất onboarding service | Bắt đầu từ lúc người dùng thực sự tạo nhu cầu; kết thúc bằng service chạy và được xác nhận |
-| Cấp phát | Thời gian request hợp lệ → tài nguyên dùng được; tỷ lệ self-service thành công | Tách xử lý kỹ thuật với chờ phê duyệt; phân loại tài nguyên |
-| Triển khai | Tỷ lệ deploy thành công; thời gian phục hồi sau deploy lỗi; số lần cần trợ giúp | Phân biệt pipeline thành công với kiểm chứng sức khỏe workload |
-| Vận hành | Thời gian tìm owner/runbook; thời gian tới dữ liệu chẩn đoán; tỷ lệ incident thiếu metadata | Phân nhóm theo mức nghiêm trọng và giờ trực |
-| Nâng cấp | Tỷ lệ workload được nâng cấp khi tới hạn; thời gian nâng cấp; tỷ lệ lỗi sau nâng cấp | Không coi toàn bộ service đều có cùng hạn hỗ trợ |
-| Ngừng dịch vụ | Thời gian từ quyết định tới đóng vòng đời; tỷ lệ đối soát đủ tài nguyên/quyền; chi phí dư sau khi đóng | Tách dịch vụ chưa được phép xóa dữ liệu khỏi tồn đọng do quy trình |
-| Toàn hành trình | Tỷ lệ tác vụ không cần hỗ trợ; sự hài lòng sau tác vụ; tổng số bước chờ và chuyển giao | Kết hợp dữ liệu đo với phỏng vấn để hiểu nguyên nhân |
+| Initialization | Time to first successful deploy; service onboarding completion rate | Start when the user genuinely initiates the need; end with running, verified service |
+| Provisioning | Time from valid request to usable resource; self-service success rate | Separate technical processing from approval waits; segment by resource type |
+| Deployment | Successful deploy rate; recovery time after failed deploy; help requests | Distinguish pipeline success from workload health verification |
+| Operations | Time to find owner/runbook; time to diagnostic data; incidents missing metadata | Segment by severity and on-call hours |
+| Upgrades | Percentage of workloads upgraded before EOL; upgrade duration; post-upgrade error rate | Do not assume all services share the same support deadline |
+| Decommissioning | Time from decision to lifecycle closure; resource/permission reconciliation rate; residual cost post-closure | Separate services barred from data deletion from workflow backlogs |
+| Whole journey | Unassisted task rate; post-task satisfaction; total wait steps and handoffs | Pair measurement data with interviews to understand causes |
 
-**Chú ý mẫu số:** “80% dịch vụ dùng template” có thể gây hiểu lầm nếu phần lớn workload không được template hỗ trợ. Cần đo độ phủ đủ điều kiện của golden path, số người bắt đầu tác vụ, số người bỏ dở và nguyên nhân thất bại.
+**Watch the denominator:** "80% of services use templates" can be misleading if most workloads are not supported by templates. Measure golden path eligibility coverage, number of tasks started, abandonments, and failure causes.
 
-### 13.2. Định nghĩa event để có thể đo phễu
+### 13.2. Defining Events for Funnel Measurement
 
-Tùy kiến trúc, IDP có thể ghi những sự kiện ở mức tác vụ; dưới đây là ví dụ phân loại mang tính tham khảo:
+Depending on architecture, an IDP can emit task-level events; below is a reference taxonomy example:
 
 ```yaml
 journey: service_creation
@@ -433,115 +433,115 @@ events:
     fields: [journey_id, reason_category, timestamp]
 ```
 
-Sử dụng `journey_id` để liên kết các bước ở nhiều hệ thống khi được phép. Ghi dữ liệu tối thiểu, áp dụng chính sách truy cập và lưu giữ phù hợp; không đưa secrets hoặc payload nghiệp vụ vào telemetry hành trình. Nếu không thể đo toàn bộ bằng event, có thể bổ sung quan sát theo mẫu và log/ticket được tổng hợp.
+Use `journey_id` to correlate steps across multiple systems where permitted. Capture minimal data, enforce appropriate access and retention policies; never put secrets or business payloads into journey telemetry. Where full event instrumentation is not possible, supplement with sampled observations and aggregated logs/tickets.
 
-Tỷ lệ hoàn tất có thể định nghĩa như sau:
+Completion rate can be defined as:
 
 \[
-\text{Tỷ lệ hoàn tất} = \frac{\text{Số hành trình bắt đầu hợp lệ và đạt mốc hoàn tất}}{\text{Số hành trình bắt đầu hợp lệ}} \times 100\%.
+\text{Completion rate} = \frac{\text{Valid started journeys reaching completion milestone}}{\text{Valid started journeys}} \times 100\%.
 \]
 
-Phải xác định cách xử lý hành trình chưa kết thúc, bị hủy có chủ đích, lặp lại vì thử nghiệm, hoặc nằm ngoài thời hạn quan sát. Nếu bỏ tất cả hành trình thất bại khỏi mẫu số, số đo sẽ đẹp lên nhưng mất ý nghĩa.
+Define how to handle unfinished journeys, intentional cancellations, test repeats, or journeys exceeding the observation window. Dropping all failed journeys from the denominator makes numbers look better while stripping them of meaning.
 
-### 13.3. Đo trước và sau một thay đổi
+### 13.3. Measuring Before and After a Change
 
-Để đánh giá một cải tiến, xác định baseline cho cùng loại workload, cùng nhóm người dùng và cùng tiêu chí hoàn tất. Theo dõi trung vị và phân vị cao của thời lượng (ví dụ P50/P90) cùng tỷ lệ thành công. Nếu tự phục vụ rút ngắn thời gian cấp queue nhưng tỷ lệ cấp sai quota tăng, cần điều chỉnh thiết kế trước khi mở rộng.
+To evaluate an improvement, establish a baseline for the same workload type, user segment, and completion criteria. Track median and high percentiles of duration (e.g., P50/P90) along with success rates. If self-service shortens queue provisioning time while increasing erroneous quota allocations, adjust the design before scaling.
 
-Chỉ số về thời gian triển khai hoặc thời gian phục hồi có thể chịu tác động của tổ chức, quy mô workload và quy trình review; không nên gán toàn bộ thay đổi cho IDP khi chưa xem xét bối cảnh.
+Deployment or recovery time metrics can be influenced by organizational factors, workload scale, and review processes; do not attribute all changes to the IDP without examining context.
 
-## 14. Kiểm chứng thiết kế hành trình tương lai (*to-be journey*)
+## 14. Validating the Future Journey Design (*To-Be Journey*)
 
-Sau khi hiểu hành trình hiện tại, đội platform có thể vẽ một hành trình mục tiêu. Bản đồ mới phải làm rõ **điểm vào, bước tự phục vụ, kiểm soát, phản hồi trạng thái, đường xử lý ngoại lệ và trách nhiệm** ở từng giai đoạn.
+After understanding the current journey, the platform team can design a target journey. The new map must clarify **entry points, self-service steps, controls, status feedback, exception handling paths, and responsibilities** at every stage.
 
-### 14.1. Ví dụ chuyển đổi trước và sau
+### 14.1. Example Before-and-After Transformation
 
-| Điểm chạm | Hiện tại giả định | Hành trình mục tiêu | Cách kiểm chứng |
+| Touchpoint | Hypothetical Current State | Target Journey | How to Verify |
 | --- | --- | --- | --- |
-| Tạo service | Copy code và hỏi nơi đăng ký owner | Chọn template phù hợp, tạo repository và catalog entry | Người mới hoàn tất và owner chính xác |
-| Cấp tài nguyên | Gửi ticket rồi hỏi qua chat | API tự phục vụ có trạng thái và hướng khắc phục lỗi | Ít thời gian chờ và ít yêu cầu hỏi tiến độ |
-| Deploy | Pipeline riêng, khó tìm log | Lộ trình có kiểm tra, kết quả và đường rollback | Deploy/test hoàn tất, lỗi có thể chẩn đoán |
-| On-call | Tìm owner bằng hỏi đồng nghiệp | Catalog liên kết owner, runbook, dashboard và deploy | Người trực tìm đúng nơi và thao tác được |
-| Ngừng | Xóa workload, để sót tài nguyên | Workflow kiểm tra phụ thuộc, dữ liệu, thu hồi và đóng hồ sơ | Đối soát không còn tài nguyên/quyền ngoài chính sách |
+| Create service | Copy code and ask where to register owner | Select suitable template, create repository and catalog entry | Newcomer completes and owner is accurate |
+| Provision resources | Submit ticket then ask in chat | Self-service API with status and error remediation guidance | Shorter wait time and fewer status inquiries |
+| Deploy | Custom pipelines, hard-to-find logs | Path with checks, outcomes, and rollback path | Deploy/tests complete, errors are diagnosable |
+| On-call | Find owner by asking colleagues | Catalog links owner, runbook, dashboards, and deploys | On-call finds right place and can act |
+| Decommission | Delete workload, leave orphaned resources | Workflow checks dependencies, data, revokes, and closes record | Reconciliation shows no out-of-policy resources/permissions |
 
-### 14.2. Thử nghiệm với người dùng trước khi mở rộng
+### 14.2. Testing with Users Before Scaling
 
-Một quy trình thử nghiệm có thể gồm: chọn một JTBD ưu tiên, tạo bản mô phỏng hoặc prototype, mời người dùng đại diện thực hiện nhiệm vụ, quan sát hành vi, ghi chướng ngại và điều chỉnh. Nếu chạy pilot thực tế, xác định đường hỗ trợ và điều kiện rollback, cùng người chịu trách nhiệm vận hành lộ trình sau khi ra mắt.
+A testing workflow can include: picking a priority JTBD, building a simulation or prototype, inviting representative users to perform the task, observing behavior, recording friction, and iterating. If running a live pilot, define support paths, rollback conditions, and who owns operating the path after launch.
 
-Ví dụ, thử nghiệm ngừng dịch vụ trong **môi trường thử nghiệm với dữ liệu không nhạy cảm** sẽ giúp kiểm tra khả năng tìm dependency và phân biệt hành động có thể đảo ngược với hành động cần phê duyệt. Không dùng dữ liệu sản xuất để chứng minh một prototype chưa được kiểm chứng.
+For example, testing service decommissioning in a **test environment with non-sensitive data** verifies dependency discovery and separates reversible actions from actions requiring approval. Do not use production data to validate an unproven prototype.
 
-### 14.3. Chấp nhận hành trình dựa trên kết quả
+### 14.3. Accepting a Journey Based on Outcomes
 
-Một hành trình mục tiêu chỉ nên được coi là cải thiện khi:
+A target journey should only be considered an improvement when:
 
-- Nhóm người dùng mục tiêu tự hoàn thành công việc dưới điều kiện quyền thực tế.
-- Các bước và thông báo lỗi đủ rõ để người dùng biết trạng thái và hành động tiếp theo.
-- Quyền, policy, quota, audit, retention và trách nhiệm vận hành được thực thi đúng nơi cần.
-- Hệ thống chịu được các nhánh lỗi quan trọng hoặc đưa ra đường hỗ trợ/ngoại lệ rõ ràng.
-- Kết quả cải thiện được xác nhận bằng dữ liệu tác vụ và phản hồi người dùng.
+- The target user segment completes the job independently under realistic permission conditions.
+- Steps and error messages are clear enough for users to know status and next actions.
+- Permissions, policies, quotas, audits, retention, and operational accountability are enforced where needed.
+- The system handles major error branches or provides clear support/exception paths.
+- Improvements are confirmed by task data and user feedback.
 
-## 15. Lỗi phổ biến khi khảo sát hành trình dịch vụ
+## 15. Common Pitfalls in Service Journey Research
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ khảo sát việc tạo repository | Không nhìn thấy việc chờ môi trường, deploy, vận hành và ngừng | Vẽ vòng đời tới khi đóng tài nguyên và trách nhiệm |
-| Chỉ hỏi người dùng hiện tại của portal | Bỏ sót người không dùng IDP hoặc đã bỏ dở | Bao gồm CLI/API, ticket, script riêng và người chưa tiếp cận |
-| Vẽ quy trình lý tưởng từ tài liệu | Bỏ qua workaround và chuyển giao thực tế | Quan sát trường hợp đã diễn ra; đối chiếu logs/tickets |
-| Chỉ thu thập cảm giác mà không ghi bằng chứng | Khó phân biệt trường hợp riêng với vấn đề phổ biến | Ghi nguồn, mốc, bối cảnh và độ tin cậy của phát hiện |
-| Chỉ đo thời gian hệ thống xử lý | Bỏ quên thời gian chờ phê duyệt và hỗ trợ | Tách active time, wait time, rework và handoff |
-| Đồng nhất self-service với không cần kiểm soát | Tăng nguy cơ sai quyền, tài nguyên và dữ liệu | Phân biệt luồng chuẩn, từ chối và ngoại lệ |
-| Tự động xóa service khi không thấy traffic | Có thể mất dữ liệu hoặc làm hỏng phụ thuộc ít dùng | Xác minh owner, dependency, retention và quyền quyết định |
-| Chỉ tính số lượng template, catalog entry hoặc nút mới | Không biết người dùng có hoàn thành được việc | Đo đầu cuối, tỷ lệ thành công, thời gian và gánh nặng hỗ trợ |
-| Không xác định người chịu trách nhiệm khi lỗi | Ticket chuyển vòng giữa app, SRE và platform | Mô tả owner của từng bước và đường escalation |
-| Không theo dõi thay đổi sau ra mắt | Golden path dần lệch nhu cầu và trở thành gánh nặng | Có cơ chế nhận phản hồi, phân tích bỏ dở và cập nhật định kỳ |
+| Investigating only repository creation | Misses waiting for environments, deployment, operations, and decommissioning | Map the lifecycle through resource and accountability closure |
+| Asking only current portal users | Misses IDP non-users or drop-offs | Include CLI/API, tickets, personal scripts, and non-adopters |
+| Drawing an ideal process from docs | Misses workarounds and actual handoffs | Observe past real cases; triangulate with logs/tickets |
+| Collecting opinions without recording evidence | Hard to distinguish isolated cases from widespread issues | Record source, timestamp, context, and finding confidence |
+| Measuring only system execution time | Overlooks approval and support wait times | Separate active time, wait time, rework, and handoffs |
+| Equating self-service with no controls | Increases risk of wrong permissions, resources, and data | Separate standard, rejected, and exception flows |
+| Auto-deleting services when no traffic is seen | Can lose data or break infrequently used dependencies | Verify owner, dependencies, retention, and decision authority |
+| Counting only templates, catalog entries, or new buttons | Unknown whether users can actually complete jobs | Measure end-to-end completion, duration, and support burden |
+| Not defining error owners | Tickets bounce between app, SRE, and platform teams | Specify step owners and escalation paths |
+| Failing to monitor post-launch changes | Golden path drifts from needs and becomes a burden | Maintain feedback mechanisms, drop-off analysis, and periodic updates |
 
-## 16. Bộ tài liệu đầu ra và bài tập thực hành
+## 16. Output Artifacts and Practice Exercise
 
-Một vòng khảo sát hoàn chỉnh nên để lại bộ dữ liệu có thể dùng cho quyết định sản phẩm, thay vì chỉ là sơ đồ trình bày:
+A complete discovery round should leave behind a dataset usable for product decisions, not just presentation diagrams:
 
-1. **Phạm vi và nhóm người dùng:** loại workload, môi trường, vai trò, thời điểm bắt đầu và tiêu chí kết thúc.
-2. **Bản đồ as-is:** các bước theo vòng đời, tác nhân, điểm chạm, thời gian thực hiện/chờ, sự cố, cảm xúc và bằng chứng.
-3. **Service blueprint:** người dùng thấy gì, phía sau hệ thống nào chạy, ai duyệt, ai hỗ trợ và lỗi được truyền như thế nào.
-4. **Danh sách điểm nghẽn:** mô tả sự kiện, tác động, tần suất, nhóm bị ảnh hưởng, giả thuyết nguyên nhân và độ tin cậy của chứng cứ.
-5. **Bản đồ to-be:** luồng chuẩn, ngoại lệ, policy, phụ thuộc, quyền quyết định và trách nhiệm của platform/service team.
-6. **Kế hoạch đo và thử nghiệm:** định nghĩa event, mẫu số, baseline, tiêu chí nghiệm thu và người tham gia pilot.
+1. **Scope and user segments:** workload types, environments, roles, start times, and completion criteria.
+2. **As-is map:** lifecycle steps, actors, touchpoints, active/wait times, incidents, sentiment, and evidence.
+3. **Service blueprint:** what users see, which backstage systems run, who approves, who supports, and how errors propagate.
+4. **Bottleneck list:** event description, impact, frequency, affected groups, root cause hypotheses, and evidence confidence.
+5. **To-be map:** standard flows, exceptions, policies, dependencies, decision rights, and platform/service team responsibilities.
+6. **Measurement and experiment plan:** event definitions, denominators, baselines, acceptance criteria, and pilot participants.
 
-### Mẫu một bản ghi phát hiện
+### Sample Finding Record
 
 ```yaml
 finding_id: journey-deploy-07
 phase: deployment
-segment: "Developer mới của đội sở hữu HTTP API"
-observed_situation: "Triển khai lần đầu vào staging"
+segment: "New developer on HTTP API-owning team"
+observed_situation: "First deployment to staging"
 observation: >
-  Người tham gia phải hỏi người trực platform để tìm
-  đúng pipeline và cách đọc lỗi quyền triển khai.
+  Participant had to ask the on-call platform engineer to locate
+  the right pipeline and interpret deployment permission errors.
 evidence:
-  - "Quan sát buổi khảo sát có sự đồng ý"
-  - "Ticket hỗ trợ có cùng loại vấn đề"
-impact: "Tăng thời gian chờ và phụ thuộc hỗ trợ"
-hypothesized_cause: "Thiếu đường đi và phản hồi lỗi dễ hiểu"
+  - "Observed research session with consent"
+  - "Support tickets with the same issue type"
+impact: "Increased wait time and support dependency"
+hypothesized_cause: "Missing path and understandable error feedback"
 proposed_experiment: >
-  Liên kết pipeline, quyền cần thiết và hướng xử lý lỗi
-  ngay trong service catalog của workload thử nghiệm.
+  Link pipeline, required permissions, and error remediation guidance
+  directly inside the service catalog for the test workload.
 success_signals:
-  - "Tăng tỷ lệ triển khai đầu tiên không cần hỗ trợ"
-  - "Giảm thời gian từ bắt đầu đến deploy được xác nhận"
-guardrail: "Giữ nguyên yêu cầu về quyền và kiểm tra bắt buộc"
+  - "Higher rate of first deployments without support"
+  - "Reduced time from start to verified deployment"
+guardrail: "Maintain existing permission requirements and mandatory checks"
 ```
 
-Đây là mẫu nghiên cứu minh họa. Nếu một nhận định chưa có log hoặc quan sát, hãy đánh dấu là giả thuyết thay vì trình bày như kết quả đã xác nhận.
+This is an illustrative research template. If a claim lacks logs or observation, mark it as a hypothesis rather than presenting it as a confirmed finding.
 
-### Bài tập: khảo sát một dịch vụ từ đầu đến cuối
+### Exercise: Investigate a Service End-to-End
 
-Chọn một dịch vụ hoặc loại workload quen thuộc trong tổ chức (có thể dùng dịch vụ mô phỏng nếu không có quyền tiếp cận hệ thống thật). Thực hiện các bước:
+Select a familiar service or workload type in your organization (or use a simulated service if lacking access to live systems). Complete these steps:
 
-1. Xác định ba người tham gia đại diện cho **tạo/triển khai**, **vận hành** và **quyết định ngừng**; một người có thể giữ nhiều vai trò nếu phù hợp.
-2. Viết ít nhất một công việc cần hoàn thành (*JTBD*) cho khởi tạo, một cho vận hành và một cho ngừng dịch vụ.
-3. Vẽ hành trình as-is từ yêu cầu ban đầu tới trạng thái đóng: từng bước, người chịu trách nhiệm, hệ thống, thời gian chờ và bằng chứng. Đánh dấu nhánh thất bại hoặc ngoại lệ.
-4. Chọn ba điểm nghẽn đáng kể; với mỗi điểm, ghi nguồn quan sát, giả thuyết nguyên nhân, tác động và rủi ro khi thay đổi.
-5. Đề xuất một lát cắt to-be đủ nhỏ để thử nghiệm: năng lực IDP nào được thêm hoặc điều chỉnh, đầu ra nào xác nhận người dùng đã xong việc, ai xử lý ngoại lệ.
-6. Xác định **hai chỉ số kết quả** và **một chỉ số bảo vệ**. Ví dụ: thời gian tới deploy đầu tiên, tỷ lệ task tự hoàn tất và tỷ lệ workload thiếu owner/runbook.
+1. Identify three participants representing **creation/deployment**, **operations**, and **decommissioning decisions**; one person may cover multiple roles if appropriate.
+2. Write at least one *JTBD* for initialization, one for operations, and one for decommissioning.
+3. Draw the as-is journey from initial request to closure: steps, responsible parties, systems, wait times, and evidence. Mark failure or exception branches.
+4. Choose three significant bottlenecks; for each, record observation source, root cause hypothesis, impact, and change risk.
+5. Propose a to-be slice small enough to test: which IDP capability is added or adjusted, what output confirms the user finished the job, and who handles exceptions.
+6. Define **two outcome metrics** and **one guardrail metric**. Example: time to first deploy, independent task completion rate, and rate of workloads missing owner/runbook.
 
-**Tự kiểm tra:** Nếu kết quả đo cho thấy tạo dịch vụ nhanh hơn nhưng việc ngừng dịch vụ vẫn để sót tài nguyên, bản đồ hiện tại đã bao phủ vòng đời chưa? Nếu người dùng nói “cấp tài nguyên chậm”, bạn đã phân biệt thời gian máy chạy, chờ quyền và chờ phê duyệt chưa? Nếu catalog đã ghi owner mới, bạn có bằng chứng rằng owner đó thật sự xử lý được một sự cố không?
+**Self-check:** If measurements show faster service creation while decommissioning still leaves orphaned resources, does the current map cover the full lifecycle? When users say "resource provisioning is slow," have you separated machine runtime, permission waits, and approval waits? If the catalog lists a new owner, do you have evidence that this owner can actually resolve an incident?
 
-Trong phạm vi **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, kết quả khảo sát này là cơ sở thiết kế service catalog, software template, self-service API, policy, hoạt động vận hành và trải nghiệm người phát triển. Một Internal Developer Platform được xem là sản phẩm nội bộ hiệu quả khi người dùng có thể **đưa dịch vụ vào hoạt động, duy trì, thay đổi và ngừng dịch vụ** với trách nhiệm rõ ràng, phản hồi minh bạch và các kiểm soát phù hợp trong toàn bộ vòng đời.
+Within **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, these investigation findings form the foundation for designing the service catalog, software templates, self-service APIs, policies, platform operations, and developer experience. An Internal Developer Platform is an effective internal product when users can **bring services into operation, maintain, evolve, and decommission them** with clear accountability, transparent feedback, and appropriate controls across the entire lifecycle.

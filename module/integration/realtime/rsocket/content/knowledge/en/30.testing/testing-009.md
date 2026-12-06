@@ -1,45 +1,45 @@
-# Kiểm thử metadata, codec, dữ liệu sai và tương thích hợp đồng
+# Testing Metadata, Codecs, Malformed Data, and Contract Compatibility
 
-RSocket truyền payload cùng metadata qua các interaction như request-response, fire-and-forget, request-stream và request-channel. Một handler có thể chạy đúng với DTO đơn giản nhưng vẫn gặp lỗi khi client gửi MIME type khác, metadata thiếu entry, JSON sai cấu trúc hoặc schema đã tiến hóa giữa hai phiên bản service. Vì vậy, kiểm thử RSocket cần bao phủ cả nội dung data, metadata, codec và hợp đồng giữa producer với consumer.
+RSocket transmits payloads alongside metadata across interactions such as request-response, fire-and-forget, request-stream, and request-channel. A handler may work properly with a simple DTO yet still fail when a client sends a different MIME type, omits a metadata entry, sends malformed JSON, or evolves a schema between two service versions. Therefore, RSocket testing must cover data contents, metadata, codecs, and the contract between producer and consumer.
 
-Metadata quyết định cách định tuyến và mang context của request; codec quyết định cách chuyển đổi bytes thành object; validation quyết định dữ liệu đã decode có hợp lệ với nghiệp vụ hay không; contract tests xác minh hai phía vẫn hiểu cùng một cấu trúc qua các lần phát hành. Các lớp này liên quan nhưng không thay thế nhau: JSON decode thành công không có nghĩa dữ liệu hợp lệ, và metadata được giải mã không có nghĩa người gửi có quyền sử dụng giá trị đó.
+Metadata determines routing and carries request context; codecs govern how bytes convert to objects; validation determines whether decoded data satisfies business rules; contract tests verify that both sides still understand the same structure across releases. These layers are related yet do not substitute for one another: successful JSON decoding does not mean the data is valid, and successfully decoding metadata does not mean the sender is authorized to use that value.
 
-Bài học này hướng dẫn xây dựng test cho metadata routing và custom metadata, JSON/CBOR codec, payload sai hoặc thiếu trường, MIME type không tương thích, cùng chiến lược kiểm thử tương thích hợp đồng khi client và server được triển khai độc lập.
+This lesson guides you through building tests for routing metadata and custom metadata, JSON/CBOR codecs, malformed or incomplete payloads, incompatible MIME types, and contract-compatibility testing strategies when clients and servers deploy independently.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt data payload, routing metadata và custom metadata.
-- Kiểm thử metadata MIME type, composite metadata và route variables.
-- Xác minh custom metadata được giải mã thành header ở server.
-- Kiểm thử JSON/CBOR codec ở cấp serialization và qua transport.
-- Phân biệt lỗi decode với lỗi validation nghiệp vụ.
-- Kiểm thử payload sai định dạng, thiếu trường, sai kiểu và MIME type không hỗ trợ.
-- Xác minh lỗi được truyền về đúng interaction mà không làm rò dữ liệu nhạy cảm.
-- Thiết kế schema evolution và compatibility matrix cho client/server khác version.
-- Dùng StepVerifier và integration tests để kiểm tra contract thực tế.
+- Distinguish data payloads, routing metadata, and custom metadata.
+- Test metadata MIME types, composite metadata, and route variables.
+- Verify custom metadata is decoded into server handler headers.
+- Test JSON/CBOR codecs at the serialization level and over the transport.
+- Distinguish decode errors from business validation errors.
+- Test malformed payloads, missing fields, wrong types, and unsupported MIME types.
+- Verify errors propagate back on the right interaction without leaking sensitive data.
+- Design schema evolution and compatibility matrices for differing client/server versions.
+- Use StepVerifier and integration tests to verify real contracts.
 
-## 1. Các lớp cần kiểm thử
+## 1. Layers to Test
 
-Một RSocket message có thể được nhìn theo bốn lớp:
+An RSocket message can be viewed across four layers:
 
-| Lớp | Nội dung | Câu hỏi kiểm thử |
+| Layer | Contents | Testing Question |
 |---|---|---|
-| Transport/protocol | TCP hoặc WebSocket, frame và interaction | Connection và interaction có được thiết lập đúng không? |
-| Metadata | Route, MIME type, authentication hoặc custom context | Server có nhận đúng metadata và route không? |
-| Data codec | JSON, CBOR hoặc biểu diễn bytes khác | Hai phía có encode/decode cùng một contract không? |
-| Application contract | DTO, required fields và business rules | Dữ liệu đã decode có hợp lệ và tương thích không? |
+| Transport/protocol | TCP or WebSocket, frames, and interactions | Are the connection and interaction established properly? |
+| Metadata | Route, MIME types, authentication, or custom context | Does the server receive the right metadata and route? |
+| Data codec | JSON, CBOR, or other byte representation | Do both sides encode/decode the same contract? |
+| Application contract | DTOs, required fields, and business rules | Is decoded data valid and compatible? |
 
-Không nên chỉ viết unit test cho service rồi kết luận RSocket contract đã đúng. Unit test không kiểm tra metadata framing, MIME type negotiation hoặc codec được sử dụng ở hai đầu transport.
+Do not write only service unit tests and conclude the RSocket contract is sound. Unit tests do not exercise metadata framing, MIME type negotiation, or the codecs used at both ends of the transport.
 
-Một test pyramid thực tế:
+A practical test pyramid:
 
-1. Unit test cho mapper, validator và business rules.
-2. Codec test cho encode/decode của DTO.
-3. Metadata test cho route, MIME type và extractor.
-4. RSocket integration test qua TCP hoặc WebSocket.
-5. Contract compatibility test giữa các phiên bản producer/consumer.
+1. Unit tests for mappers, validators, and business rules.
+2. Codec tests for DTO encoding/decoding.
+3. Metadata tests for routes, MIME types, and extractors.
+4. RSocket integration tests over TCP or WebSocket.
+5. Contract compatibility tests across producer/consumer versions.
 
 ~~~mermaid
 flowchart TD
@@ -49,15 +49,15 @@ flowchart TD
     D --> E["Cross-version contract tests"]
 ~~~
 
-## 2. Kiểm thử routing metadata
+## 2. Testing Routing Metadata
 
-Spring RSocket dùng routing metadata để ánh xạ request tới @MessageMapping. Route là một metadata entry có MIME type chuẩn:
+Spring RSocket uses routing metadata to map requests to `@MessageMapping`. A route is a metadata entry with a standard MIME type:
 
 ~~~text
 message/x.rsocket.routing.v0
 ~~~
 
-Khi client gọi:
+When a client calls:
 
 ~~~java
 requester.route("devices.lookup")
@@ -65,11 +65,11 @@ requester.route("devices.lookup")
         .retrieveMono(DeviceView.class);
 ~~~
 
-Spring requester tạo routing metadata cho route devices.lookup. Test cần xác minh route đúng được gọi, route sai không vô tình dispatch sang handler khác và route variables được giải mã chính xác.
+The Spring requester builds routing metadata for the `devices.lookup` route. Tests must verify that the expected route is invoked, invalid routes do not accidentally dispatch to another handler, and route variables are decoded accurately.
 
-### 2.1. Kiểm thử route và route variable
+### 2.1. Testing Routes and Route Variables
 
-Ví dụ handler:
+Example handler:
 
 ~~~java
 @Controller
@@ -100,38 +100,38 @@ Mono<DeviceView> response = requester
         .retrieveMono(DeviceView.class);
 ~~~
 
-Test nên xác minh:
+Tests should verify:
 
-- tenantId nhận đúng giá trị đã truyền vào route.
-- Handler tương ứng được gọi đúng một lần.
-- Route không khớp trả lỗi routing theo contract.
-- Giá trị route không hợp lệ không làm request được dispatch sang route khác.
-- Route variables không được xem là bằng chứng authorization; quyền truy cập tenant vẫn phải được kiểm tra riêng.
+- `tenantId` receives the exact value passed into the route.
+- The matching handler is called once.
+- Unmatched routes return a routing error per contract.
+- Invalid route values do not cause dispatch to another route.
+- Route variables are never treated as proof of authorization; tenant access permissions must still be checked separately.
 
-### 2.2. Route không phải business payload
+### 2.2. Routes Are Not Business Payloads
 
-Không đưa toàn bộ command vào route string. Route mô tả loại interaction hoặc đích dispatch; data payload mang nội dung nghiệp vụ. Giữ ranh giới này giúp contract ổn định và tránh tạo route động với quá nhiều biến thể.
+Do not stuff whole commands into route strings. The route describes the interaction kind or dispatch target; the data payload carries business content. Keeping that boundary preserves contract stability and avoids dynamic routes with unbounded variants.
 
-## 3. Kiểm thử custom metadata
+## 3. Testing Custom Metadata
 
-Ứng dụng có thể mang metadata riêng như tenant context, client capability hoặc correlation data. Hãy dùng MIME type riêng, ổn định và có version:
+Applications can carry custom metadata such as tenant context, client capabilities, or correlation data. Use a dedicated, stable, versioned MIME type:
 
 ~~~java
 static final MimeType TENANT_MIME_TYPE =
         MimeType.valueOf("message/vnd.acme.tenant.v1");
 ~~~
 
-Khi kết hợp routing metadata với custom metadata, metadata section thường dùng composite metadata:
+When combining routing metadata with custom metadata, the metadata section typically uses composite metadata:
 
 ~~~text
 message/x.rsocket.composite-metadata.v0
 ~~~
 
-Composite metadata chứa nhiều entry, mỗi entry có MIME type riêng. Đây là định dạng phù hợp khi một request có route cùng một hoặc nhiều custom metadata entry.
+Composite metadata holds multiple entries, each with its own MIME type. This is the right format when a request carries a route alongside one or more custom metadata entries.
 
-### 3.1. Cấu hình extractor ở server
+### 3.1. Configuring the Extractor on the Server
 
-RSocketStrategies có thể đăng ký cách giải mã custom metadata thành header:
+`RSocketStrategies` can register how custom metadata is decoded into headers:
 
 ~~~java
 RSocketStrategies strategies = RSocketStrategies.builder()
@@ -143,7 +143,7 @@ RSocketStrategies strategies = RSocketStrategies.builder()
         .build();
 ~~~
 
-Handler nhận giá trị đã giải mã:
+The handler receives the extracted value:
 
 ~~~java
 @MessageMapping("devices.lookup")
@@ -155,9 +155,9 @@ public Mono<DeviceView> lookup(
 }
 ~~~
 
-Tên header tenantId phải trùng với tên đã đăng ký trong metadata extractor. MIME type và kiểu Java cũng phải khớp với encoder phía client.
+The header name `tenantId` must match the name registered in the metadata extractor. Both the MIME type and Java type must also match the client-side encoder.
 
-### 3.2. Gửi custom metadata từ client
+### 3.2. Sending Custom Metadata from the Client
 
 ~~~java
 Mono<DeviceView> response = requester
@@ -167,28 +167,28 @@ Mono<DeviceView> response = requester
         .retrieveMono(DeviceView.class);
 ~~~
 
-Client và server cần dùng metadata MIME type tương thích. Nếu client gửi metadata theo MIME type tùy chỉnh nhưng server không đăng ký extractor, giá trị có thể không xuất hiện dưới dạng header trong handler. Test phải xác minh hành vi mong muốn khi entry bị thiếu hoặc không được hỗ trợ.
+Client and server must use compatible metadata MIME types. If the client sends metadata with a custom MIME type for which the server registered no extractor, the value may not appear as a header in the handler. Tests must verify the intended behavior when entries are missing or unsupported.
 
-### 3.3. Ma trận kiểm thử metadata
+### 3.3. Metadata Test Matrix
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Outcome |
 |---|---|
-| Route chuẩn và custom metadata hợp lệ | Handler nhận đúng route, header và payload |
-| Metadata entry bị thiếu | Handler từ chối nếu entry bắt buộc |
-| MIME type custom sai | Không giải mã thành header mong đợi |
-| Metadata có kiểu bytes thay vì String | Decoder/Extractor xử lý theo contract hoặc phát lỗi |
-| Có nhiều entry trong composite metadata | Mỗi entry được giải mã theo MIME type tương ứng |
-| Có entry không được ứng dụng biết | Bỏ qua hoặc từ chối theo chính sách đã công bố |
-| Route variable sai định dạng | Request bị từ chối hoặc validation thất bại |
-| Tenant hợp lệ về cú pháp nhưng không được phép | Authorization từ chối |
+| Standard route and valid custom metadata | Handler receives the expected route, header, and payload |
+| Missing metadata entry | Handler rejects if the entry is required |
+| Wrong custom MIME type | Not decoded into the expected header |
+| Metadata encoded as bytes instead of String | Decoder/Extractor handles per contract or signals an error |
+| Multiple entries in composite metadata | Each entry is decoded by its respective MIME type |
+| Entry unknown to the application | Ignored or rejected according to published policy |
+| Malformed route variable | Request is rejected or fails validation |
+| Syntactically valid tenant that is unauthorized | Authorization rejects the request |
 
-Không giả định metadata không biết luôn phải làm connection thất bại. Ứng dụng nên chọn chính sách rõ: bỏ qua entry mở rộng không quan trọng để hỗ trợ tương thích, hoặc từ chối entry bắt buộc/không an toàn. Test phải cố định chính sách đó.
+Do not assume unknown metadata must always fail the connection. Applications should define a clear policy: ignore non-critical extension entries for compatibility, or reject required/unsafe entries. Tests must lock down that policy.
 
-## 4. Kiểm thử data codec
+## 4. Testing Data Codecs
 
-Data MIME type cho biết cách diễn giải data section của payload trên connection. Spring RSocket có thể dùng codec từ RSocketStrategies để chuyển DTO thành JSON, CBOR hoặc kiểu dữ liệu khác.
+The data MIME type specifies how the payload's data section is interpreted on the connection. Spring RSocket uses codecs from `RSocketStrategies` to convert DTOs into JSON, CBOR, or other representations.
 
-JSON MIME type thường dùng:
+Common JSON MIME type:
 
 ~~~text
 application/json
@@ -200,11 +200,11 @@ CBOR MIME type:
 application/cbor
 ~~~
 
-Hai phía phải thống nhất data MIME type và có encoder/decoder tương thích. Nếu server chỉ đăng ký JSON nhưng client gửi CBOR, request có thể thất bại trước khi handler nhận được DTO.
+Both sides must agree on the data MIME type and have compatible encoders/decoders. If the server registers only JSON while the client sends CBOR, requests can fail before reaching the handler.
 
-### 4.1. Cấu hình JSON codec
+### 4.1. Configuring the JSON Codec
 
-Ví dụ cấu hình strategy với Jackson JSON:
+Example configuring strategies with Jackson JSON:
 
 ~~~java
 RSocketStrategies jsonStrategies =
@@ -216,9 +216,9 @@ RSocketStrategies jsonStrategies =
                 .build();
 ~~~
 
-Ví dụ này dùng Spring Framework 7 với Jackson 3. Với Spring Framework 6/Jackson 2, dùng Jackson2JsonEncoder và Jackson2JsonDecoder tương ứng. Từ Spring Framework 7, các codec Jackson2 đã deprecated để chuyển sang codec Jackson 3; không trộn encoder Jackson 2 với decoder Jackson 3 trong cùng contract.
+This example uses Spring Framework 7 with Jackson 3. With Spring Framework 6 / Jackson 2, use `Jackson2JsonEncoder` and `Jackson2JsonDecoder` instead. Starting in Spring Framework 7, Jackson 2 codecs are deprecated in favor of Jackson 3 codecs; do not mix a Jackson 2 encoder with a Jackson 3 decoder in the same contract.
 
-Dùng cùng strategy cho requester và RSocket server trong integration test để bảo đảm hai phía thống nhất:
+Use matching strategies on both the requester and the RSocket server in integration tests to guarantee both sides agree:
 
 ~~~java
 RSocketRequester requester = RSocketRequester.builder()
@@ -227,11 +227,11 @@ RSocketRequester requester = RSocketRequester.builder()
         .tcp("localhost", serverPort);
 ~~~
 
-Ví dụ dùng builder minh họa phía client; server cũng cần cấu hình RSocketMessageHandler hoặc Spring Boot RSocketStrategies bean tương ứng. Trong ứng dụng thực tế, có thể dùng auto-configuration của Spring Boot để chia sẻ codec strategy giữa messaging handler và requester builder.
+This builder snippet illustrates the client side; the server must also configure `RSocketMessageHandler` or a matching Spring Boot `RSocketStrategies` bean. In real applications, Spring Boot auto-configuration can share codec strategies between the messaging handler and requester builder.
 
-### 4.2. Cấu hình CBOR codec
+### 4.2. Configuring the CBOR Codec
 
-Với Spring Framework 7, có thể đăng ký Jackson CBOR codec:
+With Spring Framework 7, you can register Jackson CBOR codecs:
 
 ~~~java
 RSocketStrategies cborStrategies =
@@ -248,11 +248,11 @@ RSocketRequester cborRequester = RSocketRequester.builder()
         .tcp("localhost", serverPort);
 ~~~
 
-Với Spring Framework 6/Jackson 2, các lớp tương ứng là Jackson2CborEncoder và Jackson2CborDecoder. Cả client và server phải có codec cho MIME type đã chọn; chỉ đổi dataMimeType không tự cài đặt decoder ở peer.
+With Spring Framework 6 / Jackson 2, the corresponding classes are `Jackson2CborEncoder` and `Jackson2CborDecoder`. Both client and server must register codecs for the chosen MIME type; changing `dataMimeType` alone does not install a decoder on the peer.
 
-### 4.3. Kiểm thử round-trip DTO
+### 4.3. Testing DTO Round-Trips
 
-DTO mẫu:
+Sample DTOs:
 
 ~~~java
 public record DeviceQuery(
@@ -267,7 +267,7 @@ public record DeviceView(
 }
 ~~~
 
-Kiểm thử request-response:
+Testing request-response:
 
 ~~~java
 StepVerifier.create(
@@ -284,25 +284,25 @@ StepVerifier.create(
         .verifyComplete();
 ~~~
 
-Test này kiểm tra cả encode ở client, transport, decode ở server, xử lý handler, encode response và decode ở client. Nếu chỉ gọi ObjectMapper.writeValueAsBytes rồi đọc lại, test đó mới xác minh Jackson mapping; nó chưa xác minh RSocket dùng đúng MIME type và codec.
+This test exercises client encoding, transport, server decoding, handler execution, response encoding, and client decoding. Calling `ObjectMapper.writeValueAsBytes` and reading it back only checks Jackson mapping; it does not verify that RSocket uses the right MIME type and codecs.
 
-### 4.4. JSON và CBOR phải có contract tương đương
+### 4.4. JSON and CBOR Must Have Equivalent Contracts
 
-Nếu service hỗ trợ cả JSON và CBOR, cùng một DTO cần cho ra cùng ý nghĩa nghiệp vụ:
+If a service supports both JSON and CBOR, the same DTO must yield equivalent business semantics:
 
-| Nội dung | JSON | CBOR |
+| Aspect | JSON | CBOR |
 |---|---|---|
 | Device ID | String | Text string |
-| Timestamp | ISO-8601 hoặc cấu hình Jackson thống nhất | Cách biểu diễn theo CBOR codec đã chọn |
-| Nullability | Theo contract DTO | Theo contract DTO |
-| Unknown field | Theo chính sách decoder | Theo chính sách decoder |
-| Enum | Tên hoặc biểu diễn được cấu hình | Biểu diễn được cấu hình |
+| Timestamp | ISO-8601 or unified Jackson setting | Representation per chosen CBOR codec |
+| Nullability | Per DTO contract | Per DTO contract |
+| Unknown fields | Per decoder policy | Per decoder policy |
+| Enum | Configured name or representation | Configured representation |
 
-Không giả định hai codec luôn dùng cùng representation mặc định. Đặc biệt với timestamp, decimal, enum và binary field, hãy định nghĩa rõ cách biểu diễn rồi kiểm thử cả hai.
+Never assume two codecs share identical default representations. Especially for timestamps, decimals, enums, and binary fields, specify the representation explicitly and test both formats.
 
-## 5. Kiểm thử codec ở cấp đơn vị
+## 5. Unit Testing Codecs
 
-Unit test codec hữu ích để phát hiện thay đổi cấu hình Jackson trước khi chạy transport test. Ví dụ:
+Codec unit tests are useful for catching Jackson configuration drift before running transport tests. Example:
 
 ~~~java
 @Test
@@ -325,29 +325,29 @@ void serializesDeviceQueryWithStableFieldNames()
 }
 ~~~
 
-Ví dụ dùng JsonMapper của Jackson 3; findAndAddModules đăng ký các module có trên classpath, bao gồm module Java Time nếu dependency tương ứng có mặt. Với Spring Framework 6/Jackson 2, dùng ObjectMapper và findAndRegisterModules. Nếu ứng dụng dùng mapper được Spring Boot cấu hình, hãy inject mapper đó vào test thay vì tạo mapper mới với cấu hình khác.
+This example uses Jackson 3's `JsonMapper`; `findAndAddModules` registers modules present on the classpath, including the Java Time module if available. With Spring Framework 6 / Jackson 2, use `ObjectMapper` and `findAndRegisterModules`. If the application uses a mapper configured by Spring Boot, inject that mapper into the test instead of building a differently configured one.
 
-Các điểm nên kiểm tra:
+Checks to include:
 
-- Field name không vô tình đổi do rename property.
-- Timestamp có timezone và precision nhất quán.
-- Decimal không bị đổi độ chính xác.
-- Enum có biểu diễn ổn định.
-- Null và absent field có semantics được định nghĩa.
-- Unknown field tuân theo chính sách strict hoặc tolerant.
-- Binary data được mã hóa theo định dạng đã thống nhất.
+- Field names do not accidentally change from property renames.
+- Timestamps keep consistent timezone and precision.
+- Decimals do not lose precision.
+- Enums have stable representations.
+- Null and absent fields have defined semantics.
+- Unknown fields obey strict or tolerant policy.
+- Binary data encodes in the agreed format.
 
-## 6. Kiểm thử dữ liệu sai và validation
+## 6. Testing Malformed Data and Validation
 
-Có ít nhất ba nhóm lỗi khác nhau:
+There are at least three distinct error categories:
 
-1. **Decode error**: bytes không phải JSON/CBOR hợp lệ hoặc MIME type không được hỗ trợ.
-2. **Binding/validation error**: dữ liệu decode được nhưng thiếu field, sai kiểu hoặc vi phạm constraint.
-3. **Business error**: dữ liệu hợp lệ về cấu trúc nhưng không thỏa quy tắc nghiệp vụ.
+1. **Decode error**: bytes are not valid JSON/CBOR or the MIME type is unsupported.
+2. **Binding/validation error**: data decodes yet has missing fields, wrong types, or constraint violations.
+3. **Business error**: data is structurally valid yet violates business rules.
 
-Không gộp cả ba thành một lỗi BAD_REQUEST không có thông tin. Cần ánh xạ lỗi về interaction theo contract và tránh đưa payload nhạy cảm vào error message.
+Do not collapse all three into an uninformative `BAD_REQUEST` error. Map errors to the interaction per contract while keeping sensitive payload contents out of error messages.
 
-### 6.1. DTO có constraint
+### 6.1. DTOs with Constraints
 
 ~~~java
 public record DeviceCommand(
@@ -357,7 +357,7 @@ public record DeviceCommand(
 }
 ~~~
 
-Validation nên được thực hiện ở ranh giới application trước khi gọi service. Ví dụ dùng Jakarta Validator:
+Validation should run at the application boundary before calling the service. Example using Jakarta Validator:
 
 ~~~java
 public Mono<CommandReceipt> execute(DeviceCommand command) {
@@ -375,11 +375,11 @@ public Mono<CommandReceipt> execute(DeviceCommand command) {
 }
 ~~~
 
-Đặt logic validate trong pipeline để lỗi đồng bộ cũng được chuyển thành tín hiệu error. Với controller có method validation tự động, vẫn cần test cấu hình thực tế để xác minh validation được kích hoạt cho RSocket handler.
+Placing validation inside the reactive pipeline ensures synchronous errors become reactive error signals. Even with controllers using automatic method validation, test the actual configuration to verify validation is active for RSocket handlers.
 
-### 6.2. Payload JSON sai định dạng
+### 6.2. Malformed JSON Payloads
 
-Có thể gửi chuỗi sai cú pháp với MIME type JSON trong integration test:
+You can send syntactically invalid strings with a JSON MIME type in integration tests:
 
 ~~~java
 RSocketStrategies rawStrategies = RSocketStrategies.builder()
@@ -402,11 +402,11 @@ StepVerifier.create(
         .verify();
 ~~~
 
-Data MIME type được khai báo ở cấp connection trong SETUP, không phải truyền lại cho từng request. Ví dụ trên mở connection có data MIME type application/json rồi dùng ByteBufferEncoder để gửi nguyên bytes sai cú pháp. Nếu cần kiểm tra protocol payload ở mức thấp hơn, có thể dùng RSocket client và Payload fixture trực tiếp. Mục tiêu là kiểm tra decoder phía server, không phải chỉ kiểm tra Jackson client.
+The data MIME type is declared at the connection level in SETUP, not per request. The example above opens a connection with data MIME type `application/json` and uses `ByteBufferEncoder` to send raw malformed bytes. If you need lower-level protocol payload testing, use a raw RSocket client and `Payload` fixtures directly. The goal is testing the server-side decoder, not merely client-side Jackson rejection.
 
-### 6.3. Kiểm thử thiếu trường và sai kiểu
+### 6.3. Testing Missing Fields and Wrong Types
 
-Ví dụ các payload:
+Example payloads:
 
 ~~~json
 {"deviceId":"sensor-17"}
@@ -416,23 +416,23 @@ Ví dụ các payload:
 {"deviceId":42,"command":"RESTART","sequence":"first"}
 ~~~
 
-Trường hợp đầu thiếu command và sequence; trường hợp thứ hai sai kiểu của deviceId và sequence. Kết quả phụ thuộc DTO, Jackson configuration và validation policy. Hãy định nghĩa rõ field nào bắt buộc, field nào có default và test đúng hành vi đó.
+The first case omits `command` and `sequence`; the second uses wrong types for `deviceId` and `sequence`. Outcomes depend on the DTO, Jackson configuration, and validation policy. Explicitly define which fields are required and which have defaults, then test that exact behavior.
 
-### 6.4. MIME type không tương thích
+### 6.4. Incompatible MIME Types
 
-Các trường hợp cần kiểm tra:
+Cases to test:
 
-- Client gửi application/cbor, server chỉ có JSON decoder.
-- Client gửi application/json nhưng data bytes là CBOR.
-- Client và server cấu hình metadata MIME type khác nhau.
-- Custom metadata entry có MIME type đúng nhưng payload sai representation.
-- Data MIME type đúng nhưng DTO schema không tương thích.
+- Client sends `application/cbor` when the server has only a JSON decoder.
+- Client sends `application/json` while data bytes are CBOR.
+- Client and server configure different metadata MIME types.
+- Custom metadata entry has the right MIME type but wrong payload representation.
+- Data MIME type is right yet DTO schemas are incompatible.
 
-Không giả định mọi mismatch đều làm connection đóng. Lỗi có thể được phát hiện ở lúc decode một interaction và trả về như interaction error; lỗi setup hoặc lỗi protocol có thể có phạm vi ảnh hưởng lớn hơn. Test phải xác minh phạm vi lỗi thực tế của cấu hình server.
+Do not assume every mismatch closes the connection. Errors may be detected while decoding a single interaction and returned as an interaction error; setup or protocol errors may have wider scope. Tests must verify the actual error scope of the server configuration.
 
-## 7. Kiểm thử metadata sai và metadata bắt buộc
+## 7. Testing Invalid Metadata and Required Metadata
 
-Với custom metadata bắt buộc như tenant context, không chỉ kiểm tra extractor. Handler hoặc security layer phải từ chối khi giá trị thiếu, rỗng hoặc không hợp lệ:
+For required custom metadata like tenant context, test more than the extractor. Handlers or the security layer must reject missing, blank, or invalid values:
 
 ~~~java
 public Mono<DeviceView> lookup(
@@ -448,97 +448,97 @@ public Mono<DeviceView> lookup(
 }
 ~~~
 
-Test cần bao phủ:
+Tests should cover:
 
-- Metadata entry không có.
-- Metadata value rỗng.
-- Metadata sai kiểu hoặc sai encoding.
-- Metadata MIME type không khớp.
-- Nhiều entry trùng cùng một logical key.
-- Tenant hợp lệ nhưng không được Principal hiện tại truy cập.
+- Absent metadata entry.
+- Blank metadata value.
+- Wrong metadata type or encoding.
+- Mismatched metadata MIME type.
+- Multiple entries sharing the same logical key.
+- Valid tenant that the current Principal is not allowed to access.
 
-Không dùng metadata do client gửi làm bằng chứng xác thực. Tenant, user ID hoặc role trong metadata cần được đối chiếu với Authentication đã xác minh.
+Never treat client-supplied metadata as proof of authentication. Tenant, user ID, or roles in metadata must be checked against a verified `Authentication`.
 
-## 8. Kiểm thử hợp đồng giữa các phiên bản
+## 8. Cross-Version Contract Testing
 
-RSocket protocol xác định cách gửi frame, interaction và metadata; nó không tự định nghĩa schema nghiệp vụ của DTO. Hợp đồng data thường được quản lý ở tầng ứng dụng bằng JSON/CBOR schema, Avro, Protobuf hoặc versioned DTO.
+The RSocket protocol defines framing, interactions, and metadata; it does not define DTO business schemas. Data contracts are usually managed at the application layer via JSON/CBOR schemas, Avro, Protobuf, or versioned DTOs.
 
-Một contract test cần trả lời:
+A contract test should answer:
 
-- Client version N có gọi được server version N+1 không?
-- Server version N có đọc được event do client version N+1 phát không?
-- Field mới có làm consumer cũ decode thất bại không?
-- Enum mới có làm consumer cũ throw exception không?
-- MIME type hoặc metadata key có thay đổi không?
-- Default, nullability và timestamp có giữ semantics không?
+- Can a version N client call a version N+1 server?
+- Can a version N server read events emitted by a version N+1 client?
+- Does adding a new field break decoding on older consumers?
+- Does a new enum value cause older consumers to throw exceptions?
+- Did any MIME type or metadata key change?
+- Do defaults, nullability, and timestamps preserve semantics?
 
-### 8.1. Thay đổi tương thích và breaking change
+### 8.1. Compatible Changes vs. Breaking Changes
 
-| Thay đổi | Tác động thường gặp | Khuyến nghị |
+| Change | Common Impact | Recommendation |
 |---|---|---|
-| Thêm field optional | Thường tương thích nếu consumer cũ bỏ qua unknown field | Test consumer cũ với payload mới |
-| Thêm field required | Có thể làm producer cũ không cung cấp đủ dữ liệu | Version contract hoặc có default |
-| Xóa/đổi tên field | Consumer cũ có thể không tìm thấy dữ liệu | Giữ alias hoặc phát hành version mới |
-| Đổi kiểu String thành Number | Có thể làm decode thất bại | Xem là breaking change |
-| Thay đổi enum | Consumer cũ có thể không nhận enum mới | Có fallback/unknown handling hoặc version |
-| Đổi semantics của null | Có thể thay đổi nghiệp vụ dù decode thành công | Định nghĩa absent/null/default riêng |
-| Đổi timestamp/timezone | Có thể thay đổi thời điểm nghiệp vụ | Chuẩn hóa ISO-8601 UTC và precision |
-| Đổi data MIME type | Có thể làm codec phía kia không xử lý được | Thỏa thuận codec trước khi rollout |
-| Đổi custom metadata MIME type | Extractor cũ không nhận được entry | Version MIME type và rollout có kiểm soát |
+| Adding an optional field | Usually compatible if old consumers ignore unknown fields | Test old consumer against new payload |
+| Adding a required field | Old producers may omit the required data | Version the contract or provide a default |
+| Removing/renaming a field | Old consumers may fail to find expected data | Keep an alias or release a new version |
+| Changing String to Number | Likely breaks decoding | Treat as a breaking change |
+| Changing an enum | Old consumers may reject unknown enum values | Provide fallback/unknown handling or version |
+| Changing null semantics | Can alter business logic even when decoding succeeds | Define absent/null/default separately |
+| Changing timestamp/timezone | Can shift business timestamps | Standardize on ISO-8601 UTC and precision |
+| Changing data MIME type | Peer codec may be unable to parse payloads | Agree on codecs prior to rollout |
+| Changing custom metadata MIME type | Old extractors miss the entry | Version MIME types and roll out carefully |
 
-Thêm field không tự động tương thích trong mọi cấu hình. Nếu consumer bật strict unknown-property validation, field mới có thể làm consumer cũ lỗi. Ngược lại, bỏ qua unknown field giúp forward compatibility nhưng có thể che một lỗi đánh máy trong contract. Chọn strictness theo loại message và test chính sách.
+Adding a field is not automatically compatible under every configuration. If consumers enable strict unknown-property checks, a new field breaks older consumers. Conversely, ignoring unknown fields aids forward compatibility yet can mask typos in contracts. Choose strictness by message type and lock that policy down with tests.
 
-### 8.2. Chính sách unknown fields
+### 8.2. Unknown Fields Policy
 
-Với event có nhiều consumer và cần rollout độc lập, consumer thường nên bỏ qua field chưa biết nếu schema cho phép. Với command nội bộ có yêu cầu chặt, strict decoding có thể giúp phát hiện client gửi nhầm field.
+For events with multiple independently deployed consumers, consumers should usually ignore unknown fields when the schema allows. For strict internal commands, strict decoding helps catch clients sending misspelled fields.
 
-Jackson có thể cấu hình FAIL_ON_UNKNOWN_PROPERTIES hoặc annotation như JsonIgnoreProperties(ignoreUnknown = true). Không cấu hình hai nơi mâu thuẫn. Test phải dùng đúng ObjectMapper mà RSocketStrategies đang sử dụng.
+Jackson can configure `FAIL_ON_UNKNOWN_PROPERTIES` or annotations such as `@JsonIgnoreProperties(ignoreUnknown = true)`. Avoid conflicting settings in two places. Tests must use the exact `ObjectMapper` configured for `RSocketStrategies`.
 
-### 8.3. Enum evolution
+### 8.3. Enum Evolution
 
-Nếu server phát enum mới, consumer cũ có thể không deserialize được. Các lựa chọn:
+If a server emits a new enum constant, old consumers may fail to deserialize it. Options include:
 
-- Dùng string field có fallback UNKNOWN.
-- Cấu hình enum default cho giá trị không biết nếu codec hỗ trợ.
-- Thêm enum mới theo quy trình expand-contract: triển khai consumer chấp nhận trước, sau đó mới phát producer.
-- Version contract nếu semantics thay đổi không thể tương thích.
+- Use a string field with an `UNKNOWN` fallback.
+- Configure an enum default for unknown values when supported by the codec.
+- Add new enums via expand-contract: deploy consumers that accept the new value first, then update producers to emit it.
+- Version the contract when semantics change incompatibly.
 
-Không ánh xạ một enum mới sang giá trị cũ có semantics khác chỉ để tránh lỗi decode.
+Never map a new enum value onto an old value with different semantics merely to avoid a decode error.
 
-## 9. Compatibility matrix và expand-contract rollout
+## 9. Compatibility Matrix and Expand-Contract Rollouts
 
-Với client và server triển khai độc lập, kiểm tra ít nhất ma trận phiên bản:
+When clients and servers deploy independently, test at least this version matrix:
 
-| Client / Producer | Server / Consumer cũ | Server / Consumer mới |
+| Client / Producer | Old Server / Consumer | New Server / Consumer |
 |---|---|---|
-| Client cũ | Baseline hiện tại | Phải tiếp tục hỗ trợ trong giai đoạn rollout |
-| Client mới | Chỉ hỗ trợ nếu thay đổi backward-compatible | Target version |
+| Old client | Current baseline | Must remain supported during rollout |
+| New client | Supported only if change is backward-compatible | Target version |
 
-Đối với event broker, kiểm tra tương tự giữa producer cũ/mới và consumer cũ/mới. Không chỉ test cặp version mới nhất.
+For event brokers, test old/new producers against old/new consumers similarly. Do not test only the newest pair.
 
-Quy trình expand-contract:
+Expand-contract workflow:
 
-1. Mở rộng consumer để chấp nhận field hoặc enum mới nhưng chưa yêu cầu chúng.
-2. Triển khai consumer mới trên toàn bộ fleet.
-3. Bắt đầu phát field hoặc enum mới từ producer.
-4. Theo dõi lỗi decode và contract metrics.
-5. Sau thời gian tương thích, mới bỏ field cũ nếu có version boundary rõ.
+1. Expand consumers to accept the new field or enum without requiring it.
+2. Deploy the updated consumers across the fleet.
+3. Begin emitting the new field or enum from producers.
+4. Monitor decode errors and contract metrics.
+5. After the compatibility window, retire old fields across a clear version boundary.
 
-Nếu đổi data MIME type hoặc metadata MIME type ở cấp connection, cần rollout theo khả năng hỗ trợ của client/server. Không giả định một connection đã mở có thể tự đổi MIME type giữa chừng.
+When changing connection-level data MIME types or metadata MIME types, roll out according to client/server capability. Do not assume an already open connection can switch MIME types mid-session.
 
-## 10. Consumer-driven contract tests
+## 10. Consumer-Driven Contract Tests
 
-Consumer-driven contract test ghi lại những gì consumer thực sự cần từ provider. Với RSocket, contract nên bao gồm:
+Consumer-driven contract tests record what consumers genuinely require from providers. For RSocket, contracts should capture:
 
-- Route name và route variables.
-- Data MIME type và metadata MIME type.
-- Required metadata entry và MIME type của entry.
-- Request DTO và response DTO.
-- Error semantics cho invalid data và route không tồn tại.
-- Các field bắt buộc, nullable và default.
-- Schema version hoặc version negotiation nếu có.
+- Route names and route variables.
+- Data MIME type and metadata MIME type.
+- Required metadata entries and their MIME types.
+- Request DTOs and response DTOs.
+- Error semantics for invalid data and missing routes.
+- Required, nullable, and defaulted fields.
+- Schema versions or version negotiation if applicable.
 
-Ví dụ contract mô tả route:
+Example route contract specification:
 
 ~~~yaml
 interaction:
@@ -562,23 +562,23 @@ interaction:
       state: string
 ~~~
 
-Đây là mô hình contract minh họa. Trong dự án, hãy lưu contract ở định dạng schema/tool đã được nhóm thống nhất và đưa vào CI để so sánh thay đổi.
+This is an illustrative contract model. In your project, store contracts in the schema/tooling format agreed by the team and enforce diff checks in CI.
 
-Contract tests nên được chạy với:
+Contract tests should run against:
 
-- Payload mẫu được tạo từ schema hiện hành.
-- Payload lưu từ version trước.
-- Payload có field mới không biết.
-- Payload thiếu required field.
-- Metadata entry đúng và sai MIME type.
-- Client contract cũ gọi server mới.
-- Client contract mới gọi server cũ nếu chính sách rollout yêu cầu.
+- Sample payloads generated from the current schema.
+- Saved payloads from the previous version.
+- Payloads containing unknown new fields.
+- Payloads missing required fields.
+- Metadata entries with valid and wrong MIME types.
+- Old client contracts calling the new server.
+- New client contracts calling the old server when rollout policy requires it.
 
-## 11. Integration test qua RSocket transport
+## 11. Integration Tests Over RSocket Transport
 
-Unit test codec không xác minh được metadata framing và route dispatch. Integration test nên khởi động một RSocket server thật trên TCP hoặc WebSocket với cùng RSocketStrategies như production.
+Codec unit tests do not verify metadata framing or route dispatch. Integration tests should boot a real RSocket server over TCP or WebSocket using the same `RSocketStrategies` as production.
 
-Ví dụ cấu hình requester trong test:
+Example requester setup in tests:
 
 ~~~java
 RSocketRequester requester = RSocketRequester.builder()
@@ -587,11 +587,11 @@ RSocketRequester requester = RSocketRequester.builder()
         .tcp("localhost", serverPort);
 ~~~
 
-Trong test Spring Boot, serverPort nên lấy từ cổng ngẫu nhiên do test server cấp. Tránh hardcode port để nhiều test có thể chạy song song.
+In Spring Boot tests, `serverPort` should come from the dynamically assigned test port. Avoid hardcoded ports so tests can run in parallel.
 
-Một fixture server có thể dùng RSocketServer cùng RSocketMessageHandler.responder() để kiểm tra routing và handler thật. Đảm bảo controller được đăng ký với handler và strategy được cấu hình trước khi bind transport. Luôn dispose requester/connection và server trong @AfterEach hoặc try/finally để tránh test leak.
+A server fixture can combine `RSocketServer` with `RSocketMessageHandler.responder()` to test real routing and handlers. Ensure controllers are registered with the handler and strategies are configured before binding the transport. Always dispose requesters/connections and servers in `@AfterEach` or `try/finally` to prevent leaks.
 
-### 11.1. Kiểm thử metadata và data cùng lúc
+### 11.1. Testing Metadata and Data Together
 
 ~~~java
 StepVerifier.create(
@@ -604,11 +604,11 @@ StepVerifier.create(
         .verifyComplete();
 ~~~
 
-Test này xác minh metadata và DTO đi qua cùng một interaction. Để chứng minh custom header được extractor giải mã, handler test nên trả về hoặc ghi nhận tenant đã nhận, sau đó assertion kiểm tra đúng giá trị.
+This test verifies metadata and DTOs travel together in one interaction. To prove the custom header was decoded by the extractor, the test handler should return or record the received tenant, and assertions should verify the exact value.
 
-### 11.2. Kiểm thử sai payload qua transport
+### 11.2. Testing Malformed Payloads Over the Transport
 
-Test này dùng rawJsonRequester và malformedJson đã tạo ở phần 6.2:
+This test uses `rawJsonRequester` and `malformedJson` created in section 6.2:
 
 ~~~java
 StepVerifier.create(
@@ -619,11 +619,11 @@ StepVerifier.create(
         .verify();
 ~~~
 
-Nếu fixture không thể gửi ByteBuffer thô theo strategy hiện tại, dùng RSocket client cấp thấp hoặc Payload fixture để gửi raw bytes. Không thay thế test decoder phía server bằng một unit test chỉ xác minh client từ chối dữ liệu.
+If the fixture cannot send a raw `ByteBuffer` under its current strategies, use a low-level RSocket client or raw `Payload` fixture to send raw bytes. Never substitute a client-only rejection unit test for testing the server-side decoder.
 
-## 12. StepVerifier cho các trường hợp bất đồng bộ
+## 12. StepVerifier for Asynchronous Cases
 
-StepVerifier giúp kiểm tra giá trị, thứ tự signal, lỗi và cancellation:
+`StepVerifier` helps test values, signal ordering, errors, and cancellation:
 
 ~~~java
 StepVerifier.create(service.lookup(validQuery))
@@ -632,7 +632,7 @@ StepVerifier.create(service.lookup(validQuery))
         .verifyComplete();
 ~~~
 
-Kiểm thử lỗi validation:
+Testing validation errors:
 
 ~~~java
 StepVerifier.create(service.execute(invalidCommand))
@@ -640,7 +640,7 @@ StepVerifier.create(service.execute(invalidCommand))
         .verify();
 ~~~
 
-Kiểm thử thứ tự stream:
+Testing stream ordering:
 
 ~~~java
 StepVerifier.create(service.events("sensor-17"))
@@ -650,108 +650,108 @@ StepVerifier.create(service.events("sensor-17"))
         .verify();
 ~~~
 
-Với timeout, retry hoặc backoff, dùng virtual time nếu publisher được tạo bên trong supplier của StepVerifier.withVirtualTime. Không dùng Thread.sleep trong reactive tests vì test sẽ chậm và dễ flaky.
+For timeouts, retries, or backoff, use virtual time with the publisher constructed inside `StepVerifier.withVirtualTime`'s supplier. Avoid `Thread.sleep` in reactive tests because it slows execution and causes flakiness.
 
-## 13. Property-based và fuzz testing
+## 13. Property-Based and Fuzz Testing
 
-Payload đến từ mạng có thể chứa dữ liệu bất thường mà các ví dụ thủ công không bao phủ. Có thể bổ sung property-based tests để sinh:
+Network payloads can contain unusual inputs missed by hand-written examples. You can add property-based tests generating:
 
-- Chuỗi Unicode, ký tự điều khiển và chuỗi rất dài.
-- Số âm, số vượt giới hạn, số thập phân có precision cao.
-- Timestamp thiếu timezone hoặc sai format.
-- Field null, absent hoặc có kiểu không đúng.
-- Enum value chưa biết.
-- Metadata rỗng, trùng lặp hoặc bytes không hợp lệ.
-- Payload sát giới hạn và vượt giới hạn.
+- Unicode strings, control characters, and very long strings.
+- Negative numbers, out-of-range numbers, and high-precision decimals.
+- Timestamps missing timezones or using invalid formats.
+- Null, absent, or mistyped fields.
+- Unknown enum values.
+- Empty, duplicate, or invalid-byte metadata.
+- Boundary-sized and oversized payloads.
 
-Các property hữu ích:
+Useful properties:
 
-1. Payload hợp lệ encode rồi decode vẫn giữ semantics.
-2. Payload không hợp lệ bị từ chối mà không làm process crash.
-3. Parser không đọc vượt giới hạn đã cấu hình.
-4. Metadata không được phép không làm thay đổi tenant hoặc authorization context.
-5. Log/error response không chứa secret hoặc toàn bộ raw payload.
+1. Valid payloads preserve semantics across encode-then-decode.
+2. Invalid payloads are rejected without crashing the process.
+3. Parsers never read past configured limits.
+4. Unauthorized metadata never alters tenant or authorization context.
+5. Logs and error responses omit secrets and full raw payloads.
 
-Fuzz test nên chạy trong môi trường kiểm thử cô lập, có timeout và giới hạn tài nguyên để payload cực lớn không làm cạn bộ nhớ CI.
+Run fuzz tests in an isolated environment with timeouts and resource limits so huge payloads never exhaust CI memory.
 
-## 14. Bảo mật trong kiểm thử metadata và payload
+## 14. Security When Testing Metadata and Payloads
 
-Metadata có thể mang bearer token, session context hoặc tenant identifier. Payload có thể chứa dữ liệu cá nhân và thông tin nghiệp vụ. Test fixture cần dùng dữ liệu giả:
+Metadata can carry bearer tokens, session context, or tenant identifiers. Payloads can hold personal or sensitive business data. Test fixtures must use synthetic data:
 
-- Token giả và key test.
-- Email, số điện thoại và ID tổng hợp.
-- Không sao chép production payload vào repository.
-- Không ghi nguyên bytes vào assertion message hoặc test log.
-- Kiểm tra redaction ở cả error log và debug log.
+- Fake tokens and test keys.
+- Synthetic emails, phone numbers, and IDs.
+- Never copy production payloads into the repository.
+- Never dump raw bytes into assertion messages or test logs.
+- Verify redaction in both error logs and debug logs.
 
-Kiểm thử authorization riêng với metadata parsing. Một tenant ID decode thành công chỉ chứng minh bytes đã được giải mã; nó không chứng minh caller được phép truy cập tenant đó.
+Test authorization separately from metadata parsing. Decoding a tenant ID successfully only proves the bytes parsed; it does not prove the caller is authorized for that tenant.
 
-## 15. Các lỗi thường gặp
+## 15. Common Mistakes
 
-### Chỉ test DTO bằng ObjectMapper
+### Testing DTOs Only with ObjectMapper
 
-Không kiểm tra RSocket MIME type, metadata framing hoặc route dispatch. Bổ sung integration test qua transport.
+Misses RSocket MIME types, metadata framing, and route dispatch. Add integration tests over the transport.
 
-### Dùng cùng codec nhưng quên MIME type
+### Using the Same Codec Yet Forgetting MIME Types
 
-Encoder có thể tạo JSON nhưng peer không biết phải dùng decoder nào. Kiểm tra data MIME type ở cả client và server.
+An encoder may emit JSON while the peer does not know which decoder to invoke. Check data MIME types on both client and server.
 
-### Dùng custom metadata mà không đăng ký extractor
+### Using Custom Metadata Without Registering an Extractor
 
-Handler không nhận được header như mong đợi. Kiểm tra MIME type, extractor và tên header.
+Handlers never receive the expected header. Check the MIME type, extractor registration, and header name.
 
-### Cho rằng composite metadata là tùy chọn khi có nhiều entry
+### Treating Composite Metadata as Optional with Multiple Entries
 
-Route và nhiều custom metadata cần một metadata format mà cả hai phía hiểu. Dùng composite metadata theo contract.
+Routing plus multiple custom metadata entries require a format both peers understand. Use composite metadata per contract.
 
-### Chỉ test dữ liệu hợp lệ
+### Testing Only Valid Data
 
-Malformed JSON, missing field, wrong type và enum mới thường xuất hiện sau rollout. Bổ sung negative và cross-version tests.
+Malformed JSON, missing fields, wrong types, and new enums frequently appear during rollouts. Add negative and cross-version tests.
 
-### Xem decode thành công là validation thành công
+### Treating Successful Decoding as Successful Validation
 
-DTO có thể decode nhưng thiếu tenant, sequence âm hoặc command không hợp lệ. Chạy validation và test business constraints.
+A DTO can decode while missing a tenant, carrying a negative sequence, or specifying an invalid command. Run validation and test business constraints.
 
-### Bỏ qua unknown field mà không có chính sách
+### Ignoring Unknown Fields Without a Policy
 
-Tolerant decoding giúp forward compatibility nhưng có thể che lỗi đánh máy. Chọn strictness theo loại contract và cố định bằng test.
+Tolerant decoding aids forward compatibility yet can hide typos. Choose strictness per contract type and enforce it in tests.
 
-### Test chỉ với client/server cùng version
+### Testing Only Matching Client/Server Versions
 
-Không phát hiện lỗi rollout độc lập. Chạy compatibility matrix cho version cũ và mới.
+Misses independent rollout breakages. Run the compatibility matrix across old and new versions.
 
-### Test server không giải phóng connection
+### Failing to Close Server Connections in Tests
 
-Các test sau có thể fail ngẫu nhiên hoặc treo vì server/connection vẫn mở. Dispose tài nguyên trong cleanup hook.
+Subsequent tests may fail intermittently or hang because servers/connections remain open. Dispose resources in cleanup hooks.
 
-## 16. Checklist kiểm thử
+## 16. Testing Checklist
 
-Trước khi phát hành thay đổi RSocket contract, hãy xác nhận:
+Before shipping changes to an RSocket contract, confirm:
 
-1. Route và route variables được kiểm thử.
-2. Routing metadata MIME type và composite metadata được kiểm thử.
-3. Custom metadata có MIME type, extractor và tên header thống nhất.
-4. Metadata bắt buộc bị từ chối khi thiếu hoặc sai.
-5. JSON/CBOR encode-decode round-trip được kiểm thử.
-6. Timestamp, decimal, enum, null và unknown fields có contract rõ.
-7. Payload malformed, missing field và wrong type có negative tests.
-8. MIME type mismatch và unsupported codec được kiểm thử.
-9. Decode error, validation error và business error được phân biệt.
-10. Lỗi được trả về đúng interaction và không làm rò payload nhạy cảm.
-11. Client cũ/server mới và client mới/server cũ được kiểm thử theo rollout policy.
-12. Schema evolution có compatibility matrix và consumer-driven tests.
-13. Integration tests dùng transport thật và port ngẫu nhiên.
-14. Test luôn dispose requester, connection và server.
-15. Property-based/fuzz tests có giới hạn thời gian và tài nguyên.
-16. Test fixture chỉ dùng dữ liệu giả, không chứa production secret.
+1. Routes and route variables are tested.
+2. Routing metadata MIME type and composite metadata are tested.
+3. Custom metadata MIME types, extractors, and header names match.
+4. Missing or invalid required metadata is rejected.
+5. JSON/CBOR encode-decode round-trips are tested.
+6. Timestamps, decimals, enums, nulls, and unknown fields have clear contracts.
+7. Malformed, missing-field, and wrong-type payloads have negative tests.
+8. MIME type mismatches and unsupported codecs are tested.
+9. Decode errors, validation errors, and business errors are distinguished.
+10. Errors return on the expected interaction without leaking sensitive payloads.
+11. Old client / new server and new client / old server are tested per rollout policy.
+12. Schema evolution has a compatibility matrix and consumer-driven tests.
+13. Integration tests use a real transport and dynamic ports.
+14. Tests always dispose requesters, connections, and servers.
+15. Property-based/fuzz tests have time and resource bounds.
+16. Test fixtures use synthetic data only, with no production secrets.
 
-## 17. Tổng kết
+## 17. Summary
 
-Kiểm thử RSocket contract cần đi qua metadata, codec, validation và compatibility. Metadata test xác minh route, MIME type, composite entry và custom header; codec test xác minh data được encode/decode đúng; negative test xác minh payload sai hoặc thiếu trường bị từ chối có kiểm soát; contract test xác minh client và server khác phiên bản vẫn giao tiếp theo chính sách rollout.
+Testing RSocket contracts spans metadata, codecs, validation, and compatibility. Metadata tests verify routes, MIME types, composite entries, and custom headers; codec tests verify data encodes and decodes properly; negative tests verify malformed or incomplete payloads are rejected safely; contract tests verify cross-version interoperability according to rollout policy.
 
-Hãy kết hợp unit tests cho validator/mapper, codec tests cho JSON/CBOR, metadata tests cho extractor và integration tests qua TCP hoặc WebSocket. Định nghĩa rõ unknown fields, enum evolution, nullability, timestamp, required fields và MIME types. Khi có contract rõ và test cho cả phiên bản cũ lẫn mới, nhóm có thể phát hành client/server độc lập mà giảm nguy cơ lỗi decode, sai routing hoặc thay đổi semantics ngoài dự kiến.
+Combine unit tests for validators/mappers, codec tests for JSON/CBOR, metadata tests for extractors, and integration tests over TCP or WebSocket. Explicitly define unknown-field handling, enum evolution, nullability, timestamps, required fields, and MIME types. With clear contracts and tests across both old and new versions, teams can deploy clients and servers independently with far lower risk of decode errors, misrouting, or unexpected semantic shifts.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Framework Reference — RSocket](https://docs.spring.io/spring-framework/reference/rsocket.html)
 - [Spring Framework Reference — RSocketRequester](https://docs.spring.io/spring-framework/reference/rsocket.html#rsocket-requester)

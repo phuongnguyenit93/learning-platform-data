@@ -1,12 +1,12 @@
-# Kiểm thử Mono, Flux và tín hiệu lỗi bằng StepVerifier
+# Testing Mono, Flux, and Error Signals with StepVerifier
 
-Trong ứng dụng RSocket dùng Spring và Project Reactor, handler thường trả về `Mono<T>` hoặc `Flux<T>`. `Mono` biểu diễn tối đa một phần tử; `Flux` biểu diễn không, một hoặc nhiều phần tử. Cả hai đều là publisher bất đồng bộ và có thể kết thúc bằng `onComplete`, kết thúc lỗi bằng `onError` hoặc bị consumer hủy bằng `cancel`. Vì vậy, kiểm thử reactive cần xác minh cả giá trị, thứ tự tín hiệu, lỗi, demand và cancellation.
+In RSocket applications built with Spring and Project Reactor, handlers typically return `Mono<T>` or `Flux<T>`. `Mono` represents at most one element; `Flux` represents zero, one, or many elements. Both are asynchronous publishers and can end with `onComplete`, terminate with an error via `onError`, or be cancelled by the consumer via `cancel`. Therefore, reactive testing must verify values, signal ordering, errors, demand, and cancellation.
 
-`StepVerifier` thuộc thư viện `reactor-test`. Nó subscribe vào publisher, yêu cầu dữ liệu theo kịch bản và cho phép khai báo chuỗi tín hiệu mong đợi. Cách này phù hợp để kiểm tra service và RSocket handler mà không cần gọi `.block()` hoặc tự subscribe trong code production.
+`StepVerifier` belongs to the `reactor-test` library. It subscribes to a publisher, requests data according to a script, and lets you declare the expected sequence of signals. This approach is well suited for testing services and RSocket handlers without calling `.block()` or manually subscribing in production code.
 
-## 1. Thêm reactor-test vào dự án
+## 1. Adding reactor-test to the Project
 
-Với Gradle, thêm dependency test:
+With Gradle, add the test dependency:
 
 ```groovy
 dependencies {
@@ -15,9 +15,9 @@ dependencies {
 }
 ```
 
-Spring Boot dependency management thường quản lý phiên bản Reactor tương thích. Nếu dự án dùng Spring Boot, giữ version alignment giữa `reactor-core` và `reactor-test`; không tự chọn hai phiên bản khác nhau.
+Spring Boot dependency management typically manages compatible Reactor versions. If your project uses Spring Boot, keep version alignment between `reactor-core` and `reactor-test`; do not pick two different versions manually.
 
-Import thường dùng:
+Common imports:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -26,27 +26,27 @@ import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 ```
 
-`StepVerifier` là công cụ test, không phải operator dùng trong ứng dụng runtime. Không đưa `reactor-test` vào dependency production chỉ để xử lý publisher.
+`StepVerifier` is a test tool, not an operator for application runtime. Do not include `reactor-test` as a production dependency just to handle publishers.
 
-## 2. Publisher phát tín hiệu theo contract nào?
+## 2. Which Contract Governs Publisher Signals?
 
-Reactive Streams định nghĩa ba loại tín hiệu từ publisher đến subscriber:
+Reactive Streams defines three signal types from publisher to subscriber:
 
-- `onNext(value)`: phát một phần tử.
-- `onError(error)`: kết thúc bằng lỗi; sau tín hiệu này không có thêm `onNext` hoặc `onComplete`.
-- `onComplete()`: kết thúc bình thường; sau tín hiệu này không có thêm phần tử.
+- `onNext(value)`: emits one element.
+- `onError(error)`: terminates with an error; no further `onNext` or `onComplete` signals follow.
+- `onComplete()`: terminates normally; no further elements follow.
 
-Subscriber cũng gửi tín hiệu điều khiển:
+The subscriber also sends control signals:
 
-- `onSubscribe(subscription)`: nhận subscription.
-- `request(n)`: yêu cầu publisher phát tối đa thêm `n` phần tử.
-- `cancel()`: hủy subscription và báo rằng consumer không cần dữ liệu nữa.
+- `onSubscribe(subscription)`: receives the subscription.
+- `request(n)`: requests the publisher to emit at most `n` more elements.
+- `cancel()`: cancels the subscription and signals that the consumer no longer needs data.
 
-Một publisher chỉ có thể kết thúc bằng một trong hai tín hiệu terminal là `onComplete` hoặc `onError`. Cancellation là hành động từ phía subscriber; nó không phải một tín hiệu terminal mà publisher phát tới subscriber. `StepVerifier` giúp kiểm tra các hành vi này theo đúng thứ tự.
+A publisher can terminate with only one of the two terminal signals: `onComplete` or `onError`. Cancellation is an action initiated by the subscriber; it is not a terminal signal emitted by the publisher to the subscriber. `StepVerifier` helps verify these behaviors in exact sequence.
 
-## 3. Kiểm thử Mono có giá trị
+## 3. Testing a Valued Mono
 
-Với `Mono`, kịch bản phổ biến là một phần tử rồi complete:
+For `Mono`, the common scenario is one element followed by completion:
 
 ```java
 @Test
@@ -62,13 +62,13 @@ void returnsDeviceStatus() {
 }
 ```
 
-`expectNextMatches` kiểm tra điều kiện trên phần tử. Nếu muốn so sánh toàn bộ object, dùng `expectNext(expected)`; DTO/record nên có `equals` phù hợp để assertion dễ đọc.
+`expectNextMatches` checks a predicate on the element. If you want to compare the entire object, use `expectNext(expected)`; DTOs/records should implement appropriate `equals` methods so assertions stay readable.
 
-`verifyComplete()` xác nhận publisher phát đúng chuỗi phần tử đã khai báo rồi kết thúc bình thường. Nếu publisher phát thêm phần tử, phát lỗi hoặc không kết thúc, verifier sẽ thất bại (hoặc chờ đến timeout của test).
+`verifyComplete()` confirms the publisher emits the declared sequence of elements and then completes normally. If the publisher emits extra elements, emits an error, or fails to complete, the verifier fails (or waits until the test timeout).
 
-## 4. Kiểm thử Mono rỗng
+## 4. Testing an Empty Mono
 
-`Mono.empty()` hoàn tất bình thường nhưng không phát phần tử:
+`Mono.empty()` completes normally without emitting any element:
 
 ```java
 @Test
@@ -80,13 +80,13 @@ void returnsEmptyWhenDeviceDoesNotExist() {
 }
 ```
 
-Không dùng `expectNext(null)`: Reactive Streams không cho phép `null` làm phần tử. Nếu nghiệp vụ cần biểu diễn không tìm thấy, hãy dùng `Mono.empty()`, một kiểu kết quả rõ ràng hoặc lỗi domain theo contract.
+Do not use `expectNext(null)`: Reactive Streams does not allow `null` as an element. If business logic needs to represent "not found," use `Mono.empty()`, an explicit result type, or a domain error per the contract.
 
-Với service tra cứu, nên kiểm thử riêng hai trường hợp: có dữ liệu và không có dữ liệu. Một `Mono.empty()` không giống `Mono.error(...)`; client có thể cần xử lý hai trường hợp khác nhau.
+For lookup services, test both cases separately: data present and data absent. A `Mono.empty()` is not the same as `Mono.error(...)`; clients may need to handle the two cases differently.
 
-## 5. Kiểm thử Mono phát lỗi
+## 5. Testing a Mono That Emits an Error
 
-Có thể kiểm tra loại exception:
+You can verify the exception type:
 
 ```java
 @Test
@@ -100,7 +100,7 @@ void rejectsInvalidDeviceId() {
 }
 ```
 
-Khi cần kiểm tra message hoặc thuộc tính domain, dùng `expectErrorMatches` hoặc `expectErrorSatisfies`:
+When you need to check the message or domain properties, use `expectErrorMatches` or `expectErrorSatisfies`:
 
 ```java
 StepVerifier.create(service.find("unknown"))
@@ -111,11 +111,11 @@ StepVerifier.create(service.find("unknown"))
     .verify();
 ```
 
-Không chỉ kiểm tra rằng “có lỗi”. Với contract public, cần xác minh lỗi có đúng loại và không để lộ thông tin nội bộ như SQL, token hoặc stack trace cho caller.
+Do not merely assert that "an error occurred." For public contracts, verify the error has the right type and does not leak internal details such as SQL, tokens, or stack traces to the caller.
 
-## 6. Kiểm thử Flux và thứ tự phần tử
+## 6. Testing Flux and Element Ordering
 
-Với `Flux`, dùng `expectNext` để xác minh thứ tự:
+With `Flux`, use `expectNext` to verify order:
 
 ```java
 @Test
@@ -129,19 +129,19 @@ void emitsTelemetryInSequence() {
 }
 ```
 
-Các assertion hữu ích:
+Useful assertions:
 
-| Assertion | Mục đích |
+| Assertion | Purpose |
 |---|---|
-| `expectNext(value...)` | Kiểm tra giá trị và thứ tự chính xác |
-| `assertNext(consumer)` | Chạy assertion phức tạp trên phần tử kế tiếp |
-| `expectNextMatches(predicate)` | Kiểm tra phần tử theo điều kiện |
-| `expectNextCount(n)` | Bỏ qua và xác nhận có đúng `n` phần tử |
-| `expectNextSequence(iterable)` | Xác minh một chuỗi phần tử |
-| `expectComplete()` | Xác minh tín hiệu complete ở vị trí hiện tại |
-| `verifyComplete()` | Xác minh complete sau các assertion đã khai báo |
+| `expectNext(value...)` | Verify exact values and order |
+| `assertNext(consumer)` | Run complex assertions on the next element |
+| `expectNextMatches(predicate)` | Verify an element against a predicate |
+| `expectNextCount(n)` | Skip and confirm exactly `n` elements |
+| `expectNextSequence(iterable)` | Verify a sequence of elements |
+| `expectComplete()` | Verify a complete signal at the current position |
+| `verifyComplete()` | Verify completion after declared assertions |
 
-Ví dụ dùng `assertNext`:
+Example using `assertNext`:
 
 ```java
 StepVerifier.create(telemetryService.watch("device-42").take(2))
@@ -154,11 +154,11 @@ StepVerifier.create(telemetryService.watch("device-42").take(2))
     .verifyComplete();
 ```
 
-`take(2)` làm publisher hoàn tất sau hai phần tử được nhận. Nếu cần kiểm thử một stream realtime không tự complete, hãy kiểm thử cancellation và lifecycle riêng thay vì mong `verifyComplete()` tự kết thúc.
+`take(2)` causes the publisher to complete after two received elements. If you need to test a real-time stream that does not complete on its own, test cancellation and lifecycle explicitly instead of expecting `verifyComplete()` to finish on its own.
 
-## 7. Kiểm thử thứ tự và số lượng tín hiệu
+## 7. Testing Signal Order and Count
 
-Publisher có thể phát đúng các giá trị nhưng sai số lượng hoặc phát thừa. `StepVerifier` giúp phát hiện điều này:
+A publisher can emit the right values but the wrong count or extra items. `StepVerifier` helps catch this:
 
 ```java
 StepVerifier.create(Flux.range(1, 3))
@@ -167,9 +167,9 @@ StepVerifier.create(Flux.range(1, 3))
     .verify();
 ```
 
-Nếu nguồn phát thêm phần tử thứ tư, verifier sẽ báo sai vì sau `expectComplete()` nó chờ terminal signal. Nếu nguồn phát thiếu phần tử, bước `expectNext` tương ứng không thể hoàn tất và test sẽ timeout.
+If the source emits a fourth element, the verifier fails because after `expectComplete()` it expects a terminal signal. If the source emits fewer elements, the corresponding `expectNext` step cannot complete and the test will time out.
 
-Khi chỉ quan tâm số lượng:
+When only the count matters:
 
 ```java
 StepVerifier.create(Flux.range(1, 100))
@@ -177,11 +177,11 @@ StepVerifier.create(Flux.range(1, 100))
     .verifyComplete();
 ```
 
-Không dùng `expectNextCount` nếu thứ tự hoặc nội dung từng phần tử là một phần của contract; khi đó hãy kiểm tra giá trị cụ thể hoặc dùng `assertNext`.
+Do not use `expectNextCount` if the order or contents of each element are part of the contract; in that case, check concrete values or use `assertNext`.
 
-## 8. Kiểm thử demand và backpressure
+## 8. Testing Demand and Backpressure
 
-Mặc định `StepVerifier.create(publisher)` yêu cầu dữ liệu ban đầu không giới hạn. Để kiểm tra publisher có tôn trọng demand, tạo verifier với initial request bằng `0`, rồi yêu cầu từng phần tử:
+By default, `StepVerifier.create(publisher)` requests unbounded initial data. To check whether a publisher respects demand, create the verifier with an initial request of `0`, then request elements step by step:
 
 ```java
 @Test
@@ -196,9 +196,9 @@ void emitsOnlyWhenDemandArrives() {
 }
 ```
 
-`thenRequest(n)` gửi thêm demand. Test này xác minh subscriber chỉ nhận dữ liệu khi đã yêu cầu. Nó hữu ích cho `Flux` được tạo từ queue, event source hoặc adapter cần tuân thủ Reactive Streams.
+`thenRequest(n)` sends additional demand. This test verifies the subscriber receives data only after requesting it. It is useful for `Flux` instances backed by queues, event sources, or adapters that must conform to Reactive Streams.
 
-Nếu cần kiểm tra chưa có phần tử nào được phát khi demand bằng 0, có thể dùng `expectNoEvent(Duration)` sau `expectSubscription()`:
+If you need to verify no elements are emitted while demand is 0, you can use `expectNoEvent(Duration)` after `expectSubscription()`:
 
 ```java
 StepVerifier.create(Flux.range(1, 3), 0)
@@ -210,13 +210,13 @@ StepVerifier.create(Flux.range(1, 3), 0)
     .verify();
 ```
 
-Ví dụ dùng nguồn đồng bộ `range`, nên không phát phần tử khi demand vẫn bằng 0. Không dùng `Flux.interval` để minh họa tình huống này: interval có thể phát tick khi chưa có demand và kết thúc bằng lỗi overflow thay vì giữ tick trong một hàng đợi.
+The example uses the synchronous `range` source, so it emits no elements while demand remains 0. Do not use `Flux.interval` to illustrate this scenario: `interval` may emit ticks without demand and terminate with an overflow error rather than buffering ticks in a queue.
 
-Lưu ý: `expectNoEvent` xem cả subscription là một event. Vì vậy nếu dùng nó để xác minh khoảng không có tín hiệu, hãy gọi `expectSubscription()` trước. `thenAwait` chỉ chờ/tiến thời gian, không tự khẳng định rằng không có tín hiệu trong khoảng đó.
+Note: `expectNoEvent` treats subscription itself as an event. Therefore, when using it to verify a signal-free window, call `expectSubscription()` first. `thenAwait` only waits/advances time; it does not assert that no signals arrived during that interval.
 
-## 9. Kiểm thử cancellation
+## 9. Testing Cancellation
 
-Stream realtime thường chỉ kết thúc khi client hủy, connection đóng hoặc server phát lỗi. Khi client không còn quan tâm dữ liệu, cancellation cần được truyền tới nguồn để giải phóng tài nguyên.
+Real-time streams typically end only when the client cancels, the connection closes, or the server emits an error. When the client is no longer interested in the data, cancellation must propagate to the source to release resources.
 
 ```java
 @Test
@@ -235,11 +235,11 @@ void cancelsUpstreamWhenClientLeavesStream() {
 }
 ```
 
-Publisher có timer được tạo bên trong supplier để virtual scheduler thay thế scheduler thời gian trước khi subscription bắt đầu. `thenCancel()` gửi cancel thay vì chờ complete. `doOnCancel` hữu ích để kiểm tra cleanup được kích hoạt, nhưng nếu nguồn có tài nguyên bên ngoài, hãy xác minh thêm tài nguyên đó thực sự được đóng hoặc subscription downstream được dispose.
+The timed publisher is created inside the supplier so the virtual scheduler replaces the time scheduler before subscription begins. `thenCancel()` sends cancel instead of waiting for completion. `doOnCancel` is useful to check that cleanup was triggered, though if the source holds external resources, also verify that the resource is actually closed or the downstream subscription is disposed.
 
-## 10. Kiểm thử lỗi được ánh xạ và phục hồi
+## 10. Testing Mapped Errors and Recovery
 
-Service có thể chuyển lỗi kỹ thuật thành lỗi domain bằng `onErrorMap`:
+Services may translate technical errors into domain errors using `onErrorMap`:
 
 ```java
 Mono<DeviceStatus> result = repository.findById("device-42")
@@ -251,7 +251,7 @@ StepVerifier.create(result)
     .verify();
 ```
 
-Với `onErrorResume`, service có thể dùng fallback khi lỗi thuộc nhóm cho phép:
+With `onErrorResume`, a service can fall back when an error belongs to an allowed category:
 
 ```java
 Mono<DeviceStatus> result = remoteClient.status("device-42")
@@ -263,11 +263,11 @@ StepVerifier.create(result)
     .verifyComplete();
 ```
 
-Test cần xác minh fallback chỉ chạy với lỗi đã định nghĩa. Không nên fallback mọi `Throwable`, vì có thể che giấu lỗi lập trình, lỗi xác thực hoặc lỗi dữ liệu.
+Tests must verify the fallback runs only for the defined error types. Avoid falling back on every `Throwable`, as that can mask programming bugs, authentication failures, or data corruption errors.
 
-## 11. Kiểm thử retry có kiểm soát
+## 11. Testing Controlled Retries
 
-Retry tạo subscription mới cho nguồn. Hãy kiểm tra số lần gọi và loại lỗi được retry:
+Retry creates a new subscription to the source. Check both the attempt count and the types of errors eligible for retry:
 
 ```java
 AtomicInteger attempts = new AtomicInteger();
@@ -288,13 +288,13 @@ StepVerifier.create(source)
 assertThat(attempts).hasValue(3);
 ```
 
-`Mono.defer` bảo đảm counter tăng ở mỗi subscription. `Retry.max(2)` cho phép tối đa hai lần retry sau lần gọi đầu tiên, do đó tổng số attempt tối đa là ba. `filter` giới hạn retry vào lỗi transient đã chọn.
+`Mono.defer` ensures the counter increments on each subscription. `Retry.max(2)` allows up to two retries after the initial attempt, so the maximum total attempts is three. `filter` restricts retries to the selected transient errors.
 
-Không retry mặc định mọi lỗi RSocket. Lỗi authorization, invalid route, payload không hợp lệ hoặc business rejection thường không tự hết khi gọi lại. Với command có side effect, retry chỉ an toàn khi có idempotency key hoặc cơ chế tra cứu trạng thái operation.
+Do not retry all RSocket errors by default. Authorization failures, invalid routes, invalid payloads, or business rejections rarely resolve themselves on retry. For commands with side effects, retries are only safe with an idempotency key or a separate operation-status lookup mechanism.
 
-## 12. Kiểm thử timeout bằng virtual time
+## 12. Testing Timeouts with Virtual Time
 
-Không cần chờ thật nhiều giây để kiểm thử timeout. `withVirtualTime` thay scheduler thời gian của Reactor bằng virtual scheduler:
+You do not need to wait real seconds to test timeouts. `withVirtualTime` replaces Reactor's time scheduler with a virtual scheduler:
 
 ```java
 @Test
@@ -308,13 +308,13 @@ void timesOutWhenSourceDoesNotRespond() {
 }
 ```
 
-Publisher phải được tạo bên trong supplier của `withVirtualTime`. Nếu tạo `Flux.interval` hoặc `Mono.delay` trước khi gọi verifier, nó có thể đã giữ scheduler thật và không phản ứng với virtual time.
+The publisher must be created inside the `withVirtualTime` supplier. If you create `Flux.interval` or `Mono.delay` before calling the verifier, it may already hold a real scheduler and ignore virtual time.
 
-Virtual time chỉ điều khiển scheduler mà Reactor test có thể thay thế. Nó không làm cho JDBC, socket, `Thread.sleep` hoặc một thư viện blocking chạy nhanh hơn. Với các thao tác blocking, hãy mock dependency hoặc dùng timeout thật có giới hạn phù hợp trong integration test.
+Virtual time only controls schedulers that Reactor Test can replace. It does not make JDBC, sockets, `Thread.sleep`, or blocking libraries run faster. For blocking operations, mock dependencies or use bounded real-time timeouts in integration tests.
 
-## 13. Kiểm thử retry backoff bằng virtual time
+## 13. Testing Retry Backoff with Virtual Time
 
-Retry có delay cần được kiểm thử mà không chờ thời gian thực:
+Retries with delays should be tested without waiting in real time:
 
 ```java
 @Test
@@ -336,13 +336,13 @@ void retriesWithBackoffAndThenFails() {
 }
 ```
 
-Ví dụ tắt jitter để thời gian retry có thể dự đoán trong test. `Retry.backoff(2, 1s)` có một lần gọi đầu và tối đa hai lần retry với delay tăng dần. Tạo toàn bộ pipeline bên trong supplier để retry scheduler được virtualized.
+The example disables jitter so retry timings are predictable in the test. `Retry.backoff(2, 1s)` performs one initial attempt and up to two retries with increasing delays. Create the entire pipeline inside the supplier so the retry scheduler is virtualized.
 
-Nếu cấu hình retry có `onRetryExhaustedThrow`, hãy kiểm tra loại exception cuối cùng theo contract thực tế. Reactor có thể bọc lỗi gốc bằng exception biểu thị retry đã cạn nếu không cấu hình cách phát lỗi cuối.
+If your retry configuration uses `onRetryExhaustedThrow`, check the final exception type according to the actual contract. Reactor may wrap the original failure in a retry-exhausted exception unless final error emission is configured otherwise.
 
-## 14. Dùng StepVerifierOptions để đặt tên kịch bản và demand
+## 14. Using StepVerifierOptions for Scenario Names and Demand
 
-Với test phức tạp, `StepVerifierOptions` giúp đặt tên scenario và cấu hình request ban đầu:
+For complex tests, `StepVerifierOptions` lets you name the scenario and configure the initial request:
 
 ```java
 StepVerifier.create(
@@ -357,11 +357,11 @@ StepVerifier.create(
     .verify();
 ```
 
-Scenario name giúp thông báo lỗi dễ định vị trong suite lớn. `initialRequest(0)` cho phép test điều khiển demand tường minh. Khi test không liên quan backpressure, dùng initial request mặc định để kịch bản gọn hơn.
+Scenario names make error messages easier to locate in large suites. `initialRequest(0)` lets the test control demand explicitly. When a test does not concern backpressure, use the default initial request to keep the script concise.
 
-## 15. Kiểm thử Reactor Context
+## 15. Testing Reactor Context
 
-Ứng dụng reactive thường lưu tenant, security context hoặc correlation data trong Reactor Context. Đổi thread bằng `publishOn`/`subscribeOn` không có nghĩa context sẽ biến mất nếu pipeline được xây dựng theo đúng cơ chế Reactor Context.
+Reactive applications often store tenant, security context, or correlation data in the Reactor Context. Switching threads via `publishOn`/`subscribeOn` does not lose the context when the pipeline is built properly with Reactor Context.
 
 ```java
 @Test
@@ -379,11 +379,11 @@ void readsTenantFromReactorContext() {
 }
 ```
 
-`expectAccessibleContext()` xác minh context có thể được truy cập tại subscription. Có thể dùng `expectNoAccessibleContext()` khi contract yêu cầu publisher không nhận context. Với Spring Security, kiểm thử principal qua `ReactiveSecurityContextHolder` hoặc test support của Spring Security thay vì giả định `ThreadLocal` có mặt trên mọi scheduler.
+`expectAccessibleContext()` verifies the context is accessible upon subscription. You can use `expectNoAccessibleContext()` when the contract requires that a publisher receive no context. With Spring Security, test principals via `ReactiveSecurityContextHolder` or Spring Security's test support rather than assuming `ThreadLocal` is present across all schedulers.
 
-## 16. Dùng TestPublisher để điều khiển tín hiệu nguồn
+## 16. Using TestPublisher to Control Source Signals
 
-`TestPublisher` cho phép test chủ động phát phần tử, complete hoặc error. Nó hữu ích khi cần kiểm soát thời điểm nguồn phát dữ liệu:
+`TestPublisher` lets tests manually emit elements, complete, or error. It is useful when you need to control exactly when the source produces data:
 
 ```java
 @Test
@@ -400,11 +400,11 @@ void mapsValuesFromAnExternalPublisher() {
 }
 ```
 
-`emit(...)` phát các phần tử rồi complete. Nếu muốn phát từng phần tử và điều khiển terminal signal riêng, dùng `next(...)`, `complete()` hoặc `error(...)`. `TestPublisher` cũng có chế độ tuân thủ và không tuân thủ Reactive Streams; chỉ dùng chế độ non-compliant khi chủ đích kiểm thử cách code phản ứng với publisher vi phạm contract.
+`emit(...)` emits elements and then completes. If you want to emit items individually and control the terminal signal separately, use `next(...)`, `complete()`, or `error(...)`. `TestPublisher` also has compliant and non-compliant Reactive Streams modes; use non-compliant mode only when intentionally testing how code handles a contract-violating publisher.
 
-## 17. Dùng PublisherProbe kiểm tra nhánh fallback
+## 17. Using PublisherProbe to Check Fallback Branches
 
-Giá trị cuối cùng đôi khi không đủ để biết một nhánh publisher có được subscribe hay không. `PublisherProbe` cho phép xác minh nhánh được subscribe, request hoặc cancel:
+Checking the final value is sometimes not enough to know whether a publisher branch was subscribed to. `PublisherProbe` lets you verify whether a branch was subscribed, requested, or cancelled:
 
 ```java
 @Test
@@ -425,11 +425,11 @@ void subscribesToFallbackWhenPrimaryIsEmpty() {
 }
 ```
 
-Probe đặc biệt hữu ích khi test `switchIfEmpty`, `onErrorResume`, cache hoặc nhánh lazy. Nó giúp phân biệt “đã trả về đúng giá trị” với “đã đi qua đúng nhánh thực thi”.
+Probes are especially useful when testing `switchIfEmpty`, `onErrorResume`, caches, or lazy branches. They distinguish "returned the expected value" from "executed through the expected branch."
 
-## 18. Kiểm thử lỗi trong RSocket handler
+## 18. Testing Errors in RSocket Handlers
 
-Spring RSocket handler thường trả `Mono` hoặc `Flux`. Có thể gọi trực tiếp handler để kiểm tra contract reactive mà không cần mở socket:
+Spring RSocket handlers typically return `Mono` or `Flux`. You can invoke the handler directly to test its reactive contract without opening a socket:
 
 ```java
 @Test
@@ -446,9 +446,9 @@ void mapsDeviceNotFoundToDomainError() {
 }
 ```
 
-Ví dụ này giả định handler gọi service reactive và test dùng mock framework như Mockito. Nó kiểm tra logic mapping của handler; nó không kiểm tra routing metadata, serialization, transport, authentication interceptor hoặc kết nối TCP/WebSocket.
+This example assumes the handler calls a reactive service and the test uses a mock framework like Mockito. It tests the handler's mapping logic; it does not test routing metadata, serialization, transport, authentication interceptors, or TCP/WebSocket connections.
 
-Với request-stream:
+With request-stream:
 
 ```java
 @Test
@@ -463,25 +463,25 @@ void streamsTelemetryUntilCancelled() {
 }
 ```
 
-Nếu stream là vô hạn, test phải có điểm dừng rõ ràng: giới hạn bằng `take`, hủy bằng `thenCancel`, hoặc điều khiển nguồn bằng `TestPublisher`. Không gọi `verifyComplete()` với một stream được thiết kế để sống mãi.
+If a stream is infinite, the test must have a clear stopping point: bound it with `take`, cancel with `thenCancel`, or drive the source with `TestPublisher`. Never call `verifyComplete()` on a stream designed to live indefinitely.
 
-## 19. Kiểm thử lỗi transport và lỗi nghiệp vụ ở các tầng khác nhau
+## 19. Testing Transport Errors and Business Errors at Different Layers
 
-StepVerifier có thể kiểm tra publisher phát lỗi, nhưng không tự phân loại lỗi đó có đến từ transport RSocket hay từ service. Nên tách các nhóm test:
+`StepVerifier` can verify that a publisher emits an error, but it does not automatically distinguish whether that error came from RSocket transport or from a service. Separate tests into groups:
 
-| Tầng | Ví dụ | Công cụ phù hợp |
+| Layer | Examples | Appropriate Tools |
 |---|---|---|
 | Publisher/service | Validation error, empty result, fallback, retry | StepVerifier, Mockito/TestPublisher |
-| Handler | Mapping DTO và domain error thành publisher | StepVerifier với mock service |
-| Messaging/security | Route, metadata, authorization, codec | Spring integration test và RSocket client/server |
-| Transport | TCP/WebSocket connect, close, timeout, disconnect | Integration test với server thật hoặc test transport |
-| Resilience | Reconnect, resume, cancellation, retry sau lỗi mạng | Integration/fault-injection test |
+| Handler | Mapping DTOs and domain errors to publishers | StepVerifier with mock services |
+| Messaging/security | Route, metadata, authorization, codec | Spring integration tests and RSocket client/server |
+| Transport | TCP/WebSocket connect, close, timeout, disconnect | Integration tests with real server or test transport |
+| Resilience | Reconnect, resume, cancellation, retry after network failure | Integration/fault-injection tests |
 
-Nếu integration test xác minh lỗi qua `RSocketRequester`, hãy kiểm tra exception/error code mà client thực sự nhận được; lỗi domain có thể được encode thành application error theo cấu hình server. Không giả định exception class ở server luôn được truyền nguyên vẹn qua wire.
+When integration tests verify errors through `RSocketRequester`, check the exception/error code the client actually receives; domain errors may be encoded into application errors according to server configuration. Do not assume server-side exception classes are always transmitted intact over the wire.
 
-## 20. Đặt timeout cho verifier để tránh test treo
+## 20. Setting Verifier Timeouts to Prevent Hanging Tests
 
-`verify()` chờ publisher hoàn tất theo kịch bản. Với publisher không kết thúc hoặc test bị lỗi, thời gian chờ mặc định có thể khiến suite chạy lâu. Có thể đặt timeout riêng:
+`verify()` waits for the publisher to finish according to the script. For publishers that do not terminate or failing tests, the default wait can make the suite hang for a long time. You can specify an explicit timeout:
 
 ```java
 StepVerifier.create(Mono.delay(Duration.ofMillis(10)))
@@ -489,7 +489,7 @@ StepVerifier.create(Mono.delay(Duration.ofMillis(10)))
     .verifyComplete();
 ```
 
-Trong suite cần giới hạn thời gian, dùng `verify(Duration)`:
+In suites requiring bounded runtimes, use `verify(Duration)`:
 
 ```java
 StepVerifier.create(service.find("device-42"))
@@ -498,47 +498,47 @@ StepVerifier.create(service.find("device-42"))
     .verify(Duration.ofSeconds(2));
 ```
 
-Hoặc cấu hình timeout mặc định một lần trong test setup bằng `StepVerifier.setDefaultTimeout(...)`. Đừng đặt timeout quá ngắn đến mức test flaky trên CI. Timeout verifier là giới hạn thời gian test chờ; nó không thay thế timeout nghiệp vụ của service hoặc timeout của RSocket request.
+Or configure a default timeout once in test setup via `StepVerifier.setDefaultTimeout(...)`. Do not set the timeout so short that tests become flaky on CI. A verifier timeout bounds how long the test waits; it does not replace a service's business timeout or an RSocket request timeout.
 
-## 21. Những lỗi thường gặp khi dùng StepVerifier
+## 21. Common Mistakes When Using StepVerifier
 
-- Gọi `.block()` trước khi đưa publisher vào verifier, khiến test không còn kiểm tra reactive pipeline.
-- Gọi `subscribe()` thủ công trong test rồi mới dùng StepVerifier, tạo hai subscription khác nhau.
-- Mong `Mono.empty()` phát `null`.
-- Dùng `verifyComplete()` với `Flux` realtime không bao giờ complete.
-- Quên `thenCancel()` sau khi kiểm tra một phần stream vô hạn.
-- Tạo timer publisher trước `withVirtualTime`, khiến scheduler thật được sử dụng.
-- Dùng `thenAwait` rồi tưởng nó đã khẳng định không có signal; cần `expectNoEvent` khi muốn assertion đó.
-- Gọi `expectNoEvent` trước khi tiêu thụ `onSubscribe`.
-- Không đặt timeout, làm test chờ vô hạn khi publisher bị treo.
-- Chỉ kiểm tra lỗi tồn tại mà không kiểm tra loại và nội dung domain cần thiết.
-- Dùng retry cho mọi exception, kể cả lỗi không thể phục hồi hoặc command không idempotent.
-- Dùng unit test handler để kết luận transport, codec và security đã hoạt động.
+- Calling `.block()` before passing the publisher to the verifier, so the test no longer tests the reactive pipeline.
+- Calling `subscribe()` manually in the test before using `StepVerifier`, creating two separate subscriptions.
+- Expecting `Mono.empty()` to emit `null`.
+- Using `verifyComplete()` on a real-time `Flux` that never completes.
+- Forgetting `thenCancel()` after inspecting part of an infinite stream.
+- Creating a timed publisher before `withVirtualTime`, causing a real scheduler to be used.
+- Using `thenAwait` and assuming it asserted no signals arrived; use `expectNoEvent` when you want that assertion.
+- Calling `expectNoEvent` before consuming `onSubscribe`.
+- Omitting timeouts, causing tests to hang indefinitely when a publisher stalls.
+- Checking only that an error exists without verifying the type and required domain details.
+- Retrying every exception, including unrecoverable errors or non-idempotent commands.
+- Using handler unit tests to conclude that transport, codecs, and security work.
 
-## 22. Quy trình viết một StepVerifier test
+## 22. Workflow for Writing a StepVerifier Test
 
-1. Xác định contract của publisher: giá trị, số lượng, thứ tự và terminal signal.
-2. Tạo publisher lazy; mock dependency nếu cần điều khiển kết quả.
-3. Chọn `StepVerifier.create` hoặc `withVirtualTime` theo đặc tính thời gian.
-4. Đặt initial request nếu cần kiểm thử backpressure.
-5. Viết assertion cho phần tử, lỗi, complete hoặc cancellation theo thứ tự.
-6. Dùng `verifyComplete`, `verify` hoặc `verify(Duration)` để chạy kịch bản.
-7. Assert side effect, số lần gọi, nhánh fallback và cleanup bên ngoài verifier.
-8. Giữ integration test riêng cho route, metadata, security và transport.
+1. Identify the publisher contract: values, count, ordering, and terminal signal.
+2. Construct the lazy publisher; mock dependencies if you need to control outcomes.
+3. Choose `StepVerifier.create` or `withVirtualTime` depending on timing characteristics.
+4. Set an initial request if testing backpressure.
+5. Write assertions for elements, errors, completion, or cancellation in order.
+6. Use `verifyComplete`, `verify`, or `verify(Duration)` to execute the script.
+7. Assert side effects, invocation counts, fallback branches, and cleanup outside the verifier.
+8. Keep separate integration tests for routing, metadata, security, and transport.
 
-## 23. Quy tắc thiết kế
+## 23. Design Rules
 
-1. Dùng StepVerifier để kiểm tra tín hiệu reactive thay vì gọi `block()`.
-2. Phân biệt `onNext`, `onComplete`, `onError` và cancellation.
-3. Kiểm tra cả `Mono` có giá trị, rỗng và lỗi.
-4. Kiểm tra thứ tự, số lượng và nội dung phần tử của `Flux`.
-5. Dùng initial request và `thenRequest` để kiểm tra demand/backpressure.
-6. Dùng `thenCancel` để xác minh stream có thể dừng và cleanup được kích hoạt.
-7. Dùng `withVirtualTime` cho delay, interval, timeout và retry backoff; tạo publisher bên trong supplier.
-8. Dùng `expectErrorMatches`/`expectErrorSatisfies` để xác minh lỗi domain.
-9. Dùng TestPublisher và PublisherProbe khi cần điều khiển nguồn hoặc xác minh nhánh lazy.
-10. Kiểm tra Reactor Context nếu handler phụ thuộc tenant, principal hoặc trace context.
-11. Đặt timeout cho verifier để test không treo vô hạn.
-12. Kết hợp unit test publisher với integration test RSocket cho routing, codec, security và transport.
+1. Use `StepVerifier` to verify reactive signals instead of calling `block()`.
+2. Distinguish `onNext`, `onComplete`, `onError`, and cancellation.
+3. Test `Mono` with a value, empty, and error outcomes.
+4. Test ordering, count, and contents of `Flux` elements.
+5. Use initial request and `thenRequest` to test demand/backpressure.
+6. Use `thenCancel` to verify streams can stop and cleanup triggers.
+7. Use `withVirtualTime` for delays, intervals, timeouts, and retry backoff; construct publishers inside the supplier.
+8. Use `expectErrorMatches`/`expectErrorSatisfies` to verify domain errors.
+9. Use `TestPublisher` and `PublisherProbe` when you need to drive sources or verify lazy branches.
+10. Test Reactor Context if handlers depend on tenant, principal, or trace context.
+11. Set verifier timeouts so tests do not hang indefinitely.
+12. Pair publisher unit tests with RSocket integration tests for routing, codecs, security, and transport.
 
-`StepVerifier` biến contract của `Mono` và `Flux` thành một kịch bản tín hiệu có thể đọc và kiểm chứng. Khi test xác minh đúng giá trị, thứ tự, demand, lỗi, complete và cancellation, các service/handler RSocket có thể giữ hành vi reactive ổn định hơn. Những phần phụ thuộc vào protocol như routing, metadata, authentication và TCP/WebSocket vẫn cần integration test riêng để xác nhận toàn bộ đường đi trên wire.
+`StepVerifier` turns the contract of `Mono` and `Flux` into a readable, verifiable signal script. When tests accurately verify values, order, demand, errors, completion, and cancellation, RSocket services and handlers maintain far more reliable reactive behavior. Protocol-dependent pieces such as routing, metadata, authentication, and TCP/WebSocket still require dedicated integration tests to confirm the full wire path.

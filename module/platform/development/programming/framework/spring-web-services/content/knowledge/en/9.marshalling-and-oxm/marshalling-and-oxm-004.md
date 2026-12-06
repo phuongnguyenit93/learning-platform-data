@@ -1,15 +1,15 @@
-# Chọn phạm vi quét và tránh thiếu lớp trong JAXB context
+# Choosing Scan Scope and Avoiding Missing Classes in JAXB Context
 
-## 1. Vì sao chọn phạm vi JAXB context là một quyết định quan trọng?
+## 1. Why Is Choosing the JAXB Context Scope a Critical Decision?
 
-Trong dự án **Spring Web Services (Spring-WS)** theo hướng **contract-first**, XSD và WSDL định nghĩa chính xác những phần tử XML mà client và server được trao đổi. Công cụ sinh JAXB (thường gọi là XJC) biến mô hình XSD thành Java class, sau đó **Spring OXM** (*Object/XML Mapping*) hỗ trợ chuyển đổi giữa object Java và XML:
+In a **contract-first** **Spring Web Services (Spring-WS)** project, the XSD and WSDL define the exact XML elements exchanged between client and server. The JAXB code generator (commonly called XJC) turns the XSD model into Java classes, and **Spring OXM** (*Object/XML Mapping*) supports converting between Java objects and XML:
 
-- **Marshalling:** object Java → XML.
-- **Unmarshalling:** XML → object Java.
+- **Marshalling:** Java object → XML.
+- **Unmarshalling:** XML → Java object.
 
-Để làm được điều đó, JAXB cần một **`JAXBContext`** chứa thông tin về những kiểu Java, root element và metadata ánh xạ liên quan. Trong Spring, `org.springframework.oxm.jaxb.Jaxb2Marshaller` xây dựng và sử dụng context này; cùng một bean có thể đóng vai trò `Marshaller` và `Unmarshaller`.
+To accomplish this, JAXB requires a **`JAXBContext`** containing metadata about the relevant Java types, root elements, and mapping descriptors. In Spring, `org.springframework.oxm.jaxb.Jaxb2Marshaller` builds and uses this context; a single bean can act as both `Marshaller` and `Unmarshaller`.
 
-Một lỗi phổ biến là chọn phạm vi quét (*scan scope*) quá hẹp hoặc đăng ký thiếu lớp:
+A common mistake is choosing a scan scope that is too narrow or omitting required classes:
 
 ```text
 jakarta.xml.bind.JAXBException:
@@ -17,7 +17,7 @@ jakarta.xml.bind.JAXBException:
   nor any of its super class is known to this context
 ```
 
-Hoặc XML đến được server nhưng không được nhận diện:
+Or the XML reaches the server yet fails to be recognized:
 
 ```text
 jakarta.xml.bind.UnmarshalException:
@@ -26,54 +26,54 @@ jakarta.xml.bind.UnmarshalException:
   Expected elements are ...
 ```
 
-Hai lỗi trên có thể liên quan nhưng **không đồng nghĩa**: một lỗi là JAXB context chưa biết **Java class**; lỗi còn lại có thể do context chưa biết **global XML element** hoặc XML mang QName sai.
+These two errors may be related, yet they are **not identical**: one means the JAXB context does not know about the **Java class**; the other can occur because the context does not know about the **global XML element** or the XML carries the wrong QName.
 
-Trong một dịch vụ SOAP doanh nghiệp, chọn sai context không chỉ gây exception. Nó còn làm chậm khởi động, trộn phiên bản hợp đồng, sinh XML sai namespace, làm client không hiểu response hoặc khiến một cấu hình chạy ở local nhưng lỗi sau khi đóng gói/deploy. Bài này tập trung vào cách xác định phạm vi context đúng, kiểm thử đầy đủ và xử lý tình huống nhiều XSD/package.
+In an enterprise SOAP service, picking the wrong context does more than trigger exceptions. It can slow startup, mix contract versions, emit XML with wrong namespaces, prevent clients from reading responses, or work locally while failing after packaging/deployment. This lesson focuses on defining the right context scope, testing thoroughly, and handling multiple XSDs/packages.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích chính xác vai trò của `JAXBContext`, `Jaxb2Marshaller`, `ObjectFactory`, `jaxb.index` và `package-info.java`.
-2. Chọn hợp lý giữa `contextPath`, `classesToBeBound` và `packagesToScan`.
-3. Tránh thiếu global element, kiểu dùng chung, subtype, enum hoặc package ngoài phạm vi quét.
-4. Cấu hình Spring-WS SOAP client và kiểm chứng XML thực tế, kể cả `JAXBElement`.
-5. Chẩn đoán lỗi `class is not known to this context`, `unexpected element`, `IllegalAnnotationsException` và xung đột giữa `javax`/`jakarta`.
-6. Thiết kế kiểm thử tự động để phát hiện context sai trước khi phát hành.
+1. Explain the exact roles of `JAXBContext`, `Jaxb2Marshaller`, `ObjectFactory`, `jaxb.index`, and `package-info.java`.
+2. Choose appropriately among `contextPath`, `classesToBeBound`, and `packagesToScan`.
+3. Avoid missing global elements, shared types, subtypes, enums, or packages outside the scan scope.
+4. Configure a Spring-WS SOAP client and verify actual XML output, including `JAXBElement`.
+5. Diagnose `class is not known to this context`, `unexpected element`, `IllegalAnnotationsException`, and `javax`/`jakarta` conflicts.
+6. Design automated tests to catch misconfigured contexts before release.
 
-**Ví dụ xuyên suốt:** một SOAP operation `GetOrder`. Request/response dùng namespace `https://example.org/orders/v1`; XSD tách kiểu nghiệp vụ đơn hàng và kiểu địa chỉ dùng chung, còn JAXB sinh Java model vào hai package tương ứng.
+**Running example:** a SOAP operation `GetOrder`. Request/response use namespace `https://example.org/orders/v1`; the XSD separates order business types from shared address types, and JAXB generates Java models into two corresponding packages.
 
-## 2. JAXB context biết những gì và không biết những gì?
+## 2. What Does a JAXB Context Know and Not Know?
 
-### 2.1. Context là tập metadata XML binding
+### 2.1. Context as a Collection of XML Binding Metadata
 
-`JAXBContext` được khởi tạo từ tập **class** hoặc **package**. Nó phân tích annotation JAXB để nhận biết:
+A `JAXBContext` is initialized from a set of **classes** or **packages**. It inspects JAXB annotations to recognize:
 
-- Kiểu XML và ánh xạ field/property Java.
-- Tên, namespace và cấu trúc phần tử.
-- Enum, kiểu kế thừa và các kiểu được tham chiếu theo luật JAXB.
-- Khai báo global element qua `@XmlRootElement` hoặc `@XmlElementDecl` trong `ObjectFactory`.
-- Adapter ánh xạ kiểu, chẳng hạn `@XmlJavaTypeAdapter`, khi được cấu hình phù hợp.
+- XML types and Java field/property mappings.
+- Element names, namespaces, and structure.
+- Enums, inheritance hierarchies, and types referenced per JAXB rules.
+- Global element declarations via `@XmlRootElement` or `@XmlElementDecl` in `ObjectFactory`.
+- Type-mapping adapters, such as `@XmlJavaTypeAdapter`, when properly configured.
 
-**Không phải cứ class tồn tại trong classpath thì JAXBContext tự biết class đó.** Tương tự, việc biết class `GetOrderRequestType` không tự bảo đảm context biết root element `{https://example.org/orders/v1}GetOrderRequest` nếu root được khai báo trong `ObjectFactory` mà factory chưa có trong context.
+**Merely having a class on the classpath does not mean `JAXBContext` knows about it automatically.** Similarly, knowing `GetOrderRequestType` does not guarantee the context knows the root element `{https://example.org/orders/v1}GetOrderRequest` if that root is declared in `ObjectFactory` and the factory is absent from the context.
 
 ```mermaid
 flowchart LR
-    X["XSD/WSDL hợp đồng"] --> G["XJC sinh JAXB classes"]
-    G --> P["Các package Java"]
-    P --> C["Jaxb2Marshaller tạo JAXBContext"]
+    X["Contract XSD/WSDL"] --> G["XJC generates JAXB classes"]
+    G --> P["Java packages"]
+    P --> C["Jaxb2Marshaller creates JAXBContext"]
     C --> M["marshal: object → XML"]
     C --> U["unmarshal: XML → object"]
     M --> T["SOAP client/server"]
     U --> T
-    C -. "Thiếu class / root declaration" .-> E["JAXBException, UnmarshalException"]
+    C -. "Missing class / root declaration" .-> E["JAXBException, UnmarshalException"]
 ```
 
-Một JAXB context được cấu hình đúng phải **biết đủ mô hình XML cần trao đổi** và không trộn các kiểu của hợp đồng không tương thích. Nó không nhất thiết phải chứa toàn bộ class trong ứng dụng.
+A properly configured JAXB context must **cover the full XML model being exchanged** without mixing incompatible contract types. It does not need to contain every class in the entire application.
 
-### 2.2. Root element khác Java type
+### 2.2. Root Elements vs. Java Types
 
-Giả sử XSD có kiểu đặt tên và global element riêng:
+Suppose an XSD defines a named complex type and a separate global element:
 
 ```xml
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
@@ -92,7 +92,7 @@ Giả sử XSD có kiểu đặt tên và global element riêng:
 </xs:schema>
 ```
 
-Tùy cấu hình XJC, Java model có thể bao gồm:
+Depending on XJC configuration, the Java model may include:
 
 ```text
 org.example.orders.contract.v1.GetOrderRequestType
@@ -100,9 +100,9 @@ org.example.orders.contract.v1.ObjectFactory
 org.example.orders.contract.v1.package-info
 ```
 
-`GetOrderRequestType` thể hiện **kiểu**; `ObjectFactory` có thể chứa method `createGetOrderRequest(...)` được chú thích `@XmlElementDecl`, thể hiện **global element** có QName `{https://example.org/orders/v1}GetOrderRequest`.
+`GetOrderRequestType` represents the **type**; `ObjectFactory` may contain a `createGetOrderRequest(...)` method annotated with `@XmlElementDecl`, representing the **global element** with QName `{https://example.org/orders/v1}GetOrderRequest`.
 
-Ví dụ sử dụng wrapper do XJC sinh:
+Example using the XJC-generated wrapper:
 
 ```java
 GetOrderRequestType value = new GetOrderRequestType();
@@ -115,7 +115,7 @@ JAXBElement<GetOrderRequestType> root =
 ordersMarshaller.marshal(root, new StreamResult(System.out));
 ```
 
-Kết quả hợp lệ có thể là:
+Valid output may look like:
 
 ```xml
 <ord:GetOrderRequest xmlns:ord="https://example.org/orders/v1">
@@ -123,11 +123,11 @@ Kết quả hợp lệ có thể là:
 </ord:GetOrderRequest>
 ```
 
-Nếu XJC sinh class mang `@XmlRootElement`, thường có thể marshal trực tiếp class đó. Nếu generator dùng `JAXBElement` thì cần wrapper thích hợp. **Không tự suy rằng mọi class JAXB đều có `@XmlRootElement`**.
+If XJC generates a class annotated with `@XmlRootElement`, you can usually marshal that class directly. If the generator uses `JAXBElement`, you need the proper wrapper. **Do not assume every JAXB class has `@XmlRootElement`**.
 
-### 2.3. `package-info.java` và namespace
+### 2.3. `package-info.java` and Namespaces
 
-Package JAXB sinh từ XSD có thể có:
+A JAXB package generated from an XSD may contain:
 
 ```java
 @jakarta.xml.bind.annotation.XmlSchema(
@@ -138,36 +138,36 @@ Package JAXB sinh từ XSD có thể có:
 package org.example.orders.contract.v1;
 ```
 
-Annotation `@XmlSchema` giúp diễn đạt namespace mặc định của kiểu/phần tử thuộc package. Nhưng **`package-info.java` không thay cho `ObjectFactory` hoặc khai báo root element**. Nó cũng không khiến mọi class tùy ý trong package tự được đăng ký nếu context được xây từ tập class khác.
+The `@XmlSchema` annotation declares the default namespace for types/elements in the package. However, **`package-info.java` does not replace `ObjectFactory` or root element declarations**. Nor does it automatically register arbitrary classes in that package if the context is built from a different class list.
 
-QName phụ thuộc **namespace URI + local name**, không phải cách viết prefix. Kiểm thử XML phải so sánh QName, không so sánh đúng một prefix `ord` hay `ns2` cụ thể.
+A QName depends on **namespace URI + local name**, not prefix spelling. XML tests should compare QNames, not a specific hardcoded prefix like `ord` or `ns2`.
 
-## 3. Ba lựa chọn chính của `Jaxb2Marshaller`
+## 3. Three Primary Options on `Jaxb2Marshaller`
 
-Spring OXM cung cấp ba cách chọn phạm vi binding thông dụng:
+Spring OXM offers three standard ways to define the binding scope:
 
-1. `setContextPath(...)` — khai báo **package JAXB** có cơ chế bootstrap của JAXB.
-2. `setClassesToBeBound(...)` — khai báo **tập Java class cụ thể**.
-3. `setPackagesToScan(...)` — để Spring quét các **package** tìm class có annotation JAXB phù hợp.
+1. `setContextPath(...)` — specifies **JAXB packages** using JAXB bootstrap metadata.
+2. `setClassesToBeBound(...)` — specifies an **explicit set of Java classes**.
+3. `setPackagesToScan(...)` — instructs Spring to scan **packages** for classes with JAXB annotations.
 
-Đây là **ba chiến lược thay thế nhau cho một bean**, không nên gọi cả ba setter rồi hy vọng kết quả là hợp của các phạm vi. `Jaxb2Marshaller` kiểm tra cấu hình chiến lược khi khởi tạo; việc trộn nhiều chiến lược có thể dẫn đến lỗi configuration.
+These are **three mutually exclusive strategies for a single bean**; do not call all three setters expecting a union of scopes. `Jaxb2Marshaller` validates its strategy configuration at initialization, and mixing strategies can trigger configuration errors.
 
-| Tiêu chí | `contextPath` | `classesToBeBound` | `packagesToScan` |
+| Criterion | `contextPath` | `classesToBeBound` | `packagesToScan` |
 |---|---|---|---|
-| Đầu vào | Danh sách package theo quy ước JAXB | Danh sách `Class<?>` rõ ràng | Danh sách package để scan |
-| Phù hợp | JAXB model do XJC sinh đầy đủ `ObjectFactory`/`jaxb.index` | Mô hình nhỏ hoặc muốn kiểm soát chính xác class | Nhiều class JAXB đã annotate, muốn giảm danh sách thủ công |
-| Khả năng bao phủ | Theo package context JAXB có đăng ký thích hợp | Theo class tường minh và quan hệ JAXB có thể truy vết | Theo các class scanner tìm được trong phạm vi package |
-| Phụ thuộc `ObjectFactory`/`jaxb.index` | Thường **cần** ít nhất một trong hai trong từng package context | Không cần `jaxb.index` nếu khai báo class trực tiếp; vẫn cần root declaration khi dùng `JAXBElement` | Scanner có thể tìm `@XmlRegistry`/`ObjectFactory` nếu class nằm trong vùng scan |
-| Rủi ro | Sai package, package thiếu bootstrap, quên package dùng chung | Bỏ sót root declaration, subtype hoặc kiểu tham gia độc lập | Scan quá hẹp hoặc quá rộng, quét nhầm bản hợp đồng |
-| Chi phí/độ rõ ràng | Khởi tạo theo JAXB provider | Tường minh, dễ review | Có chi phí classpath scan và phụ thuộc annotation/đóng gói |
+| Input | List of packages per JAXB conventions | Explicit `Class<?>` list | List of packages to scan |
+| Best suited for | XJC-generated JAXB models with full `ObjectFactory`/`jaxb.index` | Small models or exact class-level control | Many annotated JAXB classes when avoiding manual listing |
+| Coverage | Package context registered via JAXB | Explicit classes and reachable JAXB references | Classes found by the scanner within the packages |
+| Reliance on `ObjectFactory`/`jaxb.index` | Usually **requires** at least one of the two in each context package | Does not require `jaxb.index` when classes are listed directly; still needs root declarations when using `JAXBElement` | Scanner can pick up `@XmlRegistry`/`ObjectFactory` if within scan scope |
+| Risks | Wrong package, missing bootstrap metadata, forgotten shared package | Missing root declarations, subtypes, or standalone types | Scan too narrow or too broad, picking up the wrong contract version |
+| Cost/Clarity | Initialized via JAXB provider | Explicit, easy to code-review | Carries classpath scan overhead and annotation/packaging sensitivity |
 
-**Khuyến nghị khởi đầu:** nếu XJC sinh đủ `ObjectFactory` trong các package của hợp đồng, `contextPath` là một lựa chọn trực tiếp, dễ đọc. Khi mô hình nhỏ và phải kiểm soát chặt class, dùng `classesToBeBound`. Khi JAXB model phân bố ở nhiều package có annotation rõ ràng và khó liệt kê, dùng `packagesToScan` với vùng quét đủ hẹp.
+**Starting recommendation:** when XJC generates complete `ObjectFactory` classes in contract packages, `contextPath` is direct and readable. When models are small and tightly controlled, use `classesToBeBound`. When annotated JAXB models span multiple packages that are tedious to enumerate, use `packagesToScan` with a tightly bounded scope.
 
-## 4. Lựa chọn 1: `contextPath` — dựa vào package JAXB
+## 4. Option 1: `contextPath` — Relying on JAXB Packages
 
-### 4.1. Một package do XJC sinh
+### 4.1. A Single XJC-Generated Package
 
-Giả sử contract model được sinh tại `org.example.orders.contract.v1` và package có `ObjectFactory`.
+Suppose the contract model is generated into `org.example.orders.contract.v1` and contains an `ObjectFactory`.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -186,7 +186,7 @@ public class OrdersOxMConfig {
 }
 ```
 
-Khi tạo context theo `contextPath`, JAXB tìm cơ chế khai báo các lớp gắn với package, điển hình là **`ObjectFactory.class` hoặc `jaxb.index`** trong package tương ứng. Nếu đưa tên package Java bất kỳ chưa được chuẩn bị cho JAXB vào `contextPath`, bạn có thể gặp lỗi kiểu:
+When creating a context via `contextPath`, JAXB looks for package-level class declarations—typically **`ObjectFactory.class` or `jaxb.index`** inside the package. Passing an arbitrary Java package unprepared for JAXB into `contextPath` can produce an error like:
 
 ```text
 jakarta.xml.bind.JAXBException:
@@ -194,11 +194,11 @@ jakarta.xml.bind.JAXBException:
   ObjectFactory.class or jaxb.index
 ```
 
-Lời giải đúng là xác nhận **package sinh từ XSD** và cơ chế JAXB bootstrap có mặt trong output runtime, không phải cứ đổi sang tên package cha sẽ giải quyết được.
+The proper fix is ensuring the **XSD-generated package** and its JAXB bootstrap artifacts are present in the runtime output, rather than blindly switching to a parent package name.
 
-### 4.2. Khi dùng nhiều package JAXB
+### 4.2. Using Multiple JAXB Packages
 
-Giả sử một XSD đơn hàng sử dụng kiểu địa chỉ được định nghĩa trong schema dùng chung, XJC sinh:
+Suppose an orders XSD uses an address type defined in a shared schema, and XJC generates:
 
 ```text
 org.example.orders.contract.v1/
@@ -212,7 +212,7 @@ org.example.shared.contract.v1/
   CountryCodeType.class
 ```
 
-Với cách bootstrap theo context path, dùng chuỗi **phân tách bởi dấu hai chấm** theo JAXB:
+With context path bootstrapping, pass a **colon-separated** string per JAXB syntax:
 
 ```java
 marshaller.setContextPath(
@@ -221,26 +221,26 @@ marshaller.setContextPath(
 );
 ```
 
-Không dùng dấu chấm phẩy hoặc dấu phẩy để nối package trong `contextPath`. Dấu hai chấm dùng để phân cách các package JAXB context, **không liên quan** đến dấu `:` trong tên namespace URI.
+Do not use semicolons or commas to join packages in `contextPath`. Colons separate JAXB context packages and are **unrelated** to colons in namespace URIs.
 
-Lưu ý quan trọng:
+Key notes:
 
-- Mỗi package tham gia `contextPath` cần đáp ứng quy ước bootstrap của JAXB provider.
-- Context path không phải đường dẫn thư mục vật lý như `src/main/java/...`; nó là tên **Java package** có mặt trên runtime classpath.
-- Package có tên giống namespace không mặc nhiên hợp lệ; cần kiểm tra package thực sự do XJC sinh.
-- Nếu JAXB provider phát hiện xung đột khai báo XML type/element giữa hai package, tăng phạm vi quét **không** sửa được lỗi. Phải phân tích trùng định danh và chiến lược phân vùng context.
+- Every package in `contextPath` must satisfy the JAXB provider's bootstrap rules.
+- Context path is not a physical filesystem directory like `src/main/java/...`; it is **Java package names** present on the runtime classpath.
+- A package sharing a similar name to the namespace is not automatically valid; inspect the actual XJC-generated package.
+- If the JAXB provider detects colliding XML type/element declarations across two packages, widening the scan scope will **not** fix it. You must resolve duplicate definitions and design context partitioning.
 
-### 4.3. Khi nào `contextPath` không phù hợp?
+### 4.3. When Is `contextPath` Not Suitable?
 
-Nếu mô hình JAXB tự viết chỉ có một class `@XmlRootElement` mà không có `ObjectFactory`/`jaxb.index`, việc dùng `setContextPath(...)` có thể không tạo được context theo cách JAXB yêu cầu. Khi đó, `setClassesToBeBound(MyRoot.class)` hoặc `setPackagesToScan(...)` thường đơn giản hơn.
+If a handwritten JAXB model consists solely of an `@XmlRootElement` class with no `ObjectFactory`/`jaxb.index`, `setContextPath(...)` may fail to initialize the context as JAXB expects. In such cases, `setClassesToBeBound(MyRoot.class)` or `setPackagesToScan(...)` is usually simpler.
 
-Đừng tự tạo một file `jaxb.index` với danh sách class chưa được kiểm tra chỉ để tránh lỗi startup. Nếu thực sự dùng `jaxb.index`, mỗi dòng phải tham chiếu chính xác class thuộc package và tuân thủ định dạng JAXB; sau đó phải có test marshalling và unmarshalling.
+Do not hand-author an untested `jaxb.index` file just to silence a startup error. If you genuinely use `jaxb.index`, each line must accurately reference classes in that package following JAXB formatting rules, backed by marshalling and unmarshalling tests.
 
-## 5. Lựa chọn 2: `classesToBeBound` — kiểm soát tập class cụ thể
+## 5. Option 2: `classesToBeBound` — Controlling an Explicit Class Set
 
-### 5.1. Cấu hình tường minh
+### 5.1. Explicit Configuration
 
-Với một mô hình vừa phải, có thể truyền các class cần binding:
+For a moderately sized model, you can pass the exact classes to bind:
 
 ```java
 @Bean
@@ -256,41 +256,41 @@ public Jaxb2Marshaller ordersMarshaller() {
 }
 ```
 
-Đây là **phương án thay thế** đoạn cấu hình ở mục 4.1, không được đăng ký hai bean `ordersMarshaller` cùng tên. Spring chuyển danh sách class này tới cơ chế khởi tạo JAXB context; các kiểu được tham chiếu qua metadata JAXB có thể được suy ra theo quy tắc JAXB, nhưng **không nên giả định mọi lớp độc lập hoặc subtype đều tự được khám phá**.
+This is an **alternative** to the configuration in section 4.1—do not register two `ordersMarshaller` beans with the same name. Spring passes this class list to JAXB context initialization; referenced types reachable via JAXB metadata may be discovered automatically per JAXB rules, but **do not assume every standalone class or subtype will be discovered automatically**.
 
-Trong ví dụ:
+In the example:
 
-- `ObjectFactory` của package orders đăng ký các global element declaration như `GetOrderRequest` nếu XJC sinh root qua `@XmlElementDecl`.
-- `GetOrderRequestType` và `GetOrderResponseType` là các kiểu payload.
-- `AddressType` được thêm rõ ràng khi cần kiểm soát kiểu dùng chung và tránh phụ thuộc vào suy luận gián tiếp.
+- The orders package's `ObjectFactory` registers global element declarations like `GetOrderRequest` if XJC emits roots via `@XmlElementDecl`.
+- `GetOrderRequestType` and `GetOrderResponseType` are the payload types.
+- `AddressType` is explicitly included to control shared types and avoid relying on indirect inference.
 
-Nếu shared package cũng có các global element mà client phải marshal/unmarshal **như root độc lập**, có thể phải đăng ký `org.example.shared.contract.v1.ObjectFactory.class` hoặc các root classes tương ứng. **Bổ sung cả loại Java type và root declaration được dùng thực tế**, thay vì chỉ nhìn vào các field của request.
+If the shared package also declares global elements that clients must marshal/unmarshal **as standalone roots**, you may need to register `org.example.shared.contract.v1.ObjectFactory.class` or the corresponding root classes as well. **Include both the Java types and the root declarations actually used**, rather than looking solely at request fields.
 
-### 5.2. Những lớp dễ bị bỏ sót
+### 5.2. Classes Commonly Overlooked
 
-| Nhóm | Ví dụ | Triệu chứng khi thiếu |
+| Category | Example | Symptom When Missing |
 |---|---|---|
-| **Global element declaration** | `ObjectFactory` với `@XmlElementDecl` | XML root được nhận diện không đúng hoặc JAXBElement không được marshal |
-| **Request/response root type** | `GetOrderRequestType`, `GetOrderResponseType` | `class ... is not known to this context` |
-| **Kiểu dùng chung** | `AddressType`, `MoneyType` | Lỗi binding khi context cần sử dụng kiểu ngoài phạm vi |
-| **Enum** | `OrderStatusType`, `CurrencyCodeType` | Giá trị không ánh xạ hoặc context thiếu thông tin enum khi dùng độc lập |
-| **Subtype đa hình** | `DomesticAddressType`, `InternationalAddressType` | Lỗi `xsi:type` hoặc JAXB không nhận diện subtype |
-| **Kiểu chỉ xuất hiện ở fault** | `BusinessFaultType` | Client không giải mã được fault detail theo hợp đồng |
-| **Header XML có schema riêng** | `CorrelationHeaderType` | SOAP header được xử lý tùy biến nhưng thiếu binding type |
+| **Global element declarations** | `ObjectFactory` with `@XmlElementDecl` | XML root is unrecognized or `JAXBElement` cannot be marshalled |
+| **Request/response root types** | `GetOrderRequestType`, `GetOrderResponseType` | `class ... is not known to this context` |
+| **Shared types** | `AddressType`, `MoneyType` | Binding errors when the context encounters an out-of-scope type |
+| **Enums** | `OrderStatusType`, `CurrencyCodeType` | Values fail to map or enum metadata is missing when used standalone |
+| **Polymorphic subtypes** | `DomesticAddressType`, `InternationalAddressType` | `xsi:type` errors or JAXB fails to recognize the subtype |
+| **Fault-only types** | `BusinessFaultType` | Client fails to decode contract-defined fault details |
+| **Separately schema'd XML headers** | `CorrelationHeaderType` | Custom SOAP headers lack binding types |
 
-Không phải mọi kiểu trong bảng **chắc chắn** cần được liệt kê riêng: JAXB có thể tự phát hiện các kiểu được tham chiếu qua annotation. Bảng là danh sách các **điểm phải kiểm chứng**. Một type chỉ được sử dụng độc lập hoặc chỉ xuất hiện qua subtype runtime rất dễ bị bỏ sót khi chỉ chạy test happy path.
+Not every row in this table **must** always be listed manually: JAXB can discover types referenced through annotations. The table serves as a list of **verification checkpoints**. Types used standalone or appearing only as runtime subtypes are easy to miss if you only test the happy path.
 
-### 5.3. Trade-off khi cần mở rộng mô hình
+### 5.3. Trade-Off When Extending the Model
 
-Ưu điểm lớn nhất của `classesToBeBound` là **tính tường minh**: khi thêm một global root hoặc subtype, code review thấy ngay phạm vi thay đổi. Nhược điểm là phải cập nhật danh sách khi schema phát triển; nếu bỏ quên lớp mới, ứng dụng có thể khởi động nhưng một operation ít dùng sẽ lỗi khi nhận request.
+The greatest strength of `classesToBeBound` is **explicitness**: adding a new global root or subtype makes the change immediately obvious in code review. The downside is having to update the list as schemas evolve; forgetting a new class may allow the application to start up while failing only when an infrequently used operation receives a request.
 
-Để giữ an toàn, hãy biến mọi global request/response/fault/header được công bố trong WSDL thành **test case marshalling và unmarshalling**, thay vì dựa vào cảm giác danh sách class đã đủ.
+To stay safe, turn every global request, response, fault, and header published in the WSDL into **marshalling and unmarshalling test cases**, rather than guessing the list is complete.
 
-## 6. Lựa chọn 3: `packagesToScan` — tìm annotated JAXB classes
+## 6. Option 3: `packagesToScan` — Scanning for Annotated JAXB Classes
 
-### 6.1. Cấu hình quét các package cụ thể
+### 6.1. Configuring Specific Packages to Scan
 
-Nếu JAXB model nằm trong các package có annotation phù hợp:
+If JAXB models live in packages with proper annotations:
 
 ```java
 @Bean
@@ -304,39 +304,39 @@ public Jaxb2Marshaller ordersMarshaller() {
 }
 ```
 
-Spring-WS/Spring OXM sử dụng cơ chế quét classpath để tìm các kiểu có annotation JAXB. Scanner của `Jaxb2Marshaller` nhận diện những annotation có ý nghĩa cho binding như `@XmlRootElement`, `@XmlType`, `@XmlSeeAlso`, `@XmlEnum` và `@XmlRegistry` (tùy phiên bản Spring). Với class do XJC sinh, `ObjectFactory` thường được gắn `@XmlRegistry`.
+Spring-WS/Spring OXM uses classpath scanning to locate types carrying JAXB annotations. `Jaxb2Marshaller`'s scanner recognizes binding-relevant annotations such as `@XmlRootElement`, `@XmlType`, `@XmlSeeAlso`, `@XmlEnum`, and `@XmlRegistry` (depending on the Spring version). For XJC-generated classes, `ObjectFactory` is typically annotated with `@XmlRegistry`.
 
-Điều kiện quan trọng:
+Key requirements:
 
-1. Các class **đã được biên dịch và nằm trên runtime classpath** khi scanner chạy.
-2. Package cấu hình đúng package thật của generated model và vùng cần quét.
-3. Generated classes sử dụng hệ annotation **`jakarta.xml.bind`** hoặc **`javax.xml.bind`** phù hợp với phiên bản Spring đang dùng.
-4. Những global element được biểu diễn bằng `ObjectFactory`/`@XmlElementDecl` cũng nằm trong phạm vi và được scanner nhận diện.
-5. Test thực tế xác minh mọi root QName và subtype cần dùng, kể cả khi context khởi tạo thành công.
+1. Classes **must be compiled and present on the runtime classpath** when the scanner executes.
+2. Configured packages must match the actual generated model packages and scan scope.
+3. Generated classes must use the **`jakarta.xml.bind`** or **`javax.xml.bind`** annotation family matching your Spring version.
+4. Global elements represented via `ObjectFactory`/`@XmlElementDecl` must also fall within the scanned packages and be picked up by the scanner.
+5. Practical tests must verify every required root QName and subtype, even after context initialization succeeds.
 
-**Không đánh đồng quét package với quét XML namespace.** Scanner đọc các Java class; nó không mở WSDL để tìm tất cả các operation rồi tự bổ sung loại thiếu.
+**Do not equate package scanning with XML namespace scanning.** The scanner reads Java classes; it does not inspect the WSDL to discover operations and fill in missing types.
 
-### 6.2. Phạm vi quá hẹp
+### 6.2. Scope Too Narrow
 
-Ví dụ:
+Example:
 
 ```java
 marshaller.setPackagesToScan("org.example.orders.contract.v1");
 ```
 
-Trong khi header hoặc fault DTO độc lập nằm ở `org.example.shared.contract.v1`. Nếu không có đường tham chiếu JAXB phù hợp từ các class đã quét, context có thể không biết kiểu này. Test GetOrder happy path vẫn thành công nhưng request có header mở rộng hoặc fault detail lại thất bại.
+while a standalone header or fault DTO resides in `org.example.shared.contract.v1`. Without a JAXB reference path from the scanned classes, the context may remain unaware of that type. Happy-path `GetOrder` tests pass, yet requests with extended headers or fault details fail.
 
-Cách xử lý: xác định **toàn bộ package sinh từ các XSD cấu thành hợp đồng**, sau đó thêm package thực sự cần dùng vào `packagesToScan` hoặc chọn chiến lược tường minh hơn. Kiểm thử bằng XML đại diện cho các tình huống từng bị thiếu.
+Fix: identify **all packages generated from the XSDs comprising the contract**, then include every required package in `packagesToScan` or switch to a more explicit strategy. Test with XML covering the previously missed cases.
 
-### 6.3. Phạm vi quá rộng
+### 6.3. Scope Too Broad
 
-Ví dụ không nên dùng khi repository chứa nhiều phiên bản hợp đồng:
+Example to avoid when a repository hosts multiple contract versions:
 
 ```java
 marshaller.setPackagesToScan("org.example");
 ```
 
-Trong `org.example` có thể có:
+Inside `org.example` there might be:
 
 ```text
 org.example.orders.contract.v1
@@ -346,30 +346,30 @@ org.example.audit.contract
 org.example.rest.dto
 ```
 
-Scan quá rộng làm context khởi tạo chậm, khó review và tăng nguy cơ **xung đột giữa các XML type hoặc element có cùng QName**. Các phiên bản khác nhau có thể dùng namespace khác nhau và chung tên Java, hoặc nguy hiểm hơn, giữ nguyên QName nhưng thay đổi nội dung không tương thích.
+Scanning too broadly slows context startup, hampers code review, and increases the risk of **conflicts between XML types or elements sharing a QName**. Different versions may use different namespaces with identical Java class names—or worse, keep the same QName while introducing incompatible content changes.
 
-**Một thực hành an toàn:** quét hẹp theo *hợp đồng và phiên bản*; ví dụ chỉ `org.example.orders.contract.v1` và các package dùng chung thực sự cần. Không dùng `setPackagesToScan("org")` hoặc `setPackagesToScan("com")` như giải pháp vội cho lỗi thiếu class.
+**Safe practice:** scan narrowly by *contract and version*; for example, only `org.example.orders.contract.v1` plus actually required shared packages. Never use `setPackagesToScan("org")` or `setPackagesToScan("com")` as a quick hack for a missing class error.
 
-### 6.4. Khi nào nên dùng scanner?
+### 6.4. When Should You Use the Scanner?
 
-`packagesToScan` hữu ích khi:
+`packagesToScan` is useful when:
 
-- Các class JAXB được viết hoặc sinh theo cấu trúc package rõ ràng nhưng không có một `contextPath` dễ dùng.
-- Nhiều kiểu có annotation JAXB và việc liệt kê từng class sẽ quá dài.
-- Có test bao phủ toàn bộ request/response/fault để bảo đảm phạm vi scanner đủ.
+- JAXB classes are written or generated in a clean package layout without a convenient `contextPath`.
+- Many JAXB-annotated types exist, making explicit class lists unwieldy.
+- Test coverage spans all requests, responses, and faults to guarantee the scan scope is sufficient.
 
-Nếu đối tác cung cấp một bộ generated XJC package ổn định có `ObjectFactory`, cấu hình `contextPath` thường rõ ràng hơn. Nếu cần quản trị chính xác từng kiểu, `classesToBeBound` phù hợp hơn.
+If a partner or build provides a stable XJC package with `ObjectFactory`, `contextPath` is usually clearer. If you need exact control over every type, `classesToBeBound` fits better.
 
-## 7. Một mô hình nhiều XSD: chọn context ra sao?
+## 7. Multi-XSD Models: How to Scope the Context
 
-Giả sử WSDL `OrdersService` nhập hai schema:
+Suppose the `OrdersService` WSDL imports two schemas:
 
 ```text
 orders.xsd       targetNamespace=https://example.org/orders/v1
 common.xsd       targetNamespace=https://example.org/common/v1
 ```
 
-XSD orders có `GetOrderRequest`, `GetOrderResponse` và tham chiếu `AddressType` của common. Kết quả sinh JAXB:
+The orders XSD defines `GetOrderRequest` and `GetOrderResponse`, referencing `AddressType` from common. JAXB generation yields:
 
 ```text
 org.example.orders.contract.v1/
@@ -386,11 +386,11 @@ org.example.common.contract.v1/
   package-info.java
 ```
 
-Ở ví dụ này dùng package `org.example.common.contract.v1` (thay cho tên `shared` ở các ví dụ trước), vì tên package phụ thuộc cấu hình sinh mã. **Luôn xác nhận tên package trong output thực tế, đừng suy đoán từ namespace.**
+This example uses `org.example.common.contract.v1` (rather than `shared` in earlier examples) because package names depend on codegen configuration. **Always check the generated package names in actual build output rather than guessing from namespaces.**
 
-### 7.1. Hai lựa chọn cấu hình đầy đủ, tương đương về mục tiêu
+### 7.1. Two Complete Configurations Equivalent in Goal
 
-**Phương án A — theo context path:**
+**Option A — via context path:**
 
 ```java
 Jaxb2Marshaller marshaller = new Jaxb2Marshaller();
@@ -400,7 +400,7 @@ marshaller.setContextPath(
 );
 ```
 
-**Phương án B — theo package scanner:**
+**Option B — via package scanner:**
 
 ```java
 Jaxb2Marshaller marshaller = new Jaxb2Marshaller();
@@ -410,16 +410,16 @@ marshaller.setPackagesToScan(
 );
 ```
 
-Hai ví dụ là **hai lựa chọn riêng biệt**, không cấu hình cả hai trên cùng một object. Không thể kết luận chúng tạo ra cùng tập metadata trong mọi bộ JAXB classes: vì một phương án dùng **JAXB package bootstrap**, phương án còn lại dùng **Spring classpath scanning**. Cần so sánh kết quả bằng test.
+These two snippets are **separate alternatives**—never configure both on the same bean. You cannot assume they always yield identical metadata across every JAXB class set, because one uses **JAXB package bootstrapping** while the other uses **Spring classpath scanning**. Verify equivalence with tests.
 
-### 7.2. Nếu mỗi operation sử dụng một schema version?
+### 7.2. What If Operations Use Different Schema Versions?
 
-Ví dụ:
+For example:
 
-- `OrdersV1Client` dùng `orders-v1.wsdl` và package `org.example.orders.contract.v1`.
-- `OrdersV2Client` dùng `orders-v2.wsdl` và package `org.example.orders.contract.v2`.
+- `OrdersV1Client` uses `orders-v1.wsdl` and package `org.example.orders.contract.v1`.
+- `OrdersV2Client` uses `orders-v2.wsdl` and package `org.example.orders.contract.v2`.
 
-Nên xem xét **hai `Jaxb2Marshaller` bean khác nhau**, mỗi bean quản lý một phiên bản hợp đồng:
+Consider declaring **two distinct `Jaxb2Marshaller` beans**, one per contract version:
 
 ```java
 @Bean("ordersV1Marshaller")
@@ -437,15 +437,15 @@ public Jaxb2Marshaller ordersV2Marshaller() {
 }
 ```
 
-Các `WebServiceTemplate` tương ứng phải inject đúng bean bằng tên/`@Qualifier` và dùng endpoint cùng version. Tách context giúp giảm nguy cơ dùng nhầm JAXB class hoặc XML QName giữa hai version, nhất là khi schema thay đổi phá vỡ hợp đồng.
+Each `WebServiceTemplate` must inject the matching bean via name/`@Qualifier` and target the matching endpoint version. Separating contexts reduces the risk of mixing JAXB classes or XML QNames across versions, especially on breaking schema changes.
 
-Không dùng mỗi lần gọi một JAXBContext mới để «tránh va chạm». Khởi tạo context có thể tốn tài nguyên; Spring quản lý `Jaxb2Marshaller` dưới dạng **singleton bean** để tái sử dụng cấu hình và cache JAXBContext.
+Never spin up a fresh `JAXBContext` per call to "avoid collisions." Context creation is resource-intensive; Spring manages `Jaxb2Marshaller` as a **singleton bean** to reuse configuration and cache `JAXBContext`.
 
-## 8. Kết nối `Jaxb2Marshaller` với SOAP client Spring-WS
+## 8. Connecting `Jaxb2Marshaller` to a Spring-WS SOAP Client
 
-### 8.1. Cấu hình `WebServiceTemplate`
+### 8.1. Configuring `WebServiceTemplate`
 
-Giả sử `ordersMarshaller` đã được đăng ký bằng **một** trong ba chiến lược ở trên:
+Assuming `ordersMarshaller` is registered using **one** of the three strategies above:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -468,11 +468,11 @@ public class OrdersSoapClientConfig {
 }
 ```
 
-Endpoint URL là **cấu hình môi trường** và nên được externalize qua `@ConfigurationProperties` trong ứng dụng thật. Nó **không** phải JAXB `contextPath` hay XML namespace. Cấu hình timeout, TLS và SOAP version thuộc message sender/message factory, không được tự động giải quyết nhờ marshaller.
+The endpoint URI is **environment configuration** and should be externalized via `@ConfigurationProperties` in a real application. It is **not** a JAXB `contextPath` or XML namespace. Timeouts, TLS, and SOAP version belong to the message sender/message factory and are not resolved automatically by the marshaller.
 
-### 8.2. Gửi root qua `JAXBElement`
+### 8.2. Sending a Root via `JAXBElement`
 
-Với class từ XSD kiểu đặt tên/global element riêng:
+For classes generated from an XSD separating named complex types and global elements:
 
 ```java
 GetOrderRequestType request = new GetOrderRequestType();
@@ -498,75 +498,75 @@ if (result instanceof JAXBElement<?> element
 }
 ```
 
-Đoạn này là ví dụ Java 17+ với `instanceof` pattern matching; giả định model XJC sinh `ObjectFactory#createGetOrderRequest(...)` và `JAXBElement` response. Khi class response có `@XmlRootElement`, unmarshal có thể trả trực tiếp `GetOrderResponseType`. Cần kiểm tra cả hai dạng **theo generated classes thực tế**, không coi ví dụ là kiểu trả về luôn đúng.
+This snippet uses Java 17+ `instanceof` pattern matching and assumes XJC generated `ObjectFactory#createGetOrderRequest(...)` and a `JAXBElement` response. When the response class carries `@XmlRootElement`, unmarshalling may return `GetOrderResponseType` directly. Verify both shapes **against your actual generated classes** rather than assuming this return shape universally.
 
-**Quan trọng:** `SoapActionCallback` dùng SOAP action từ WSDL binding; nó không đăng ký JAXB class và không sửa context. Nếu lỗi `class ... is not known to this context`, sửa phạm vi context/root declaration trước khi điều chỉnh SOAPAction.
+**Important:** `SoapActionCallback` sets the SOAP action from the WSDL binding; it does not register JAXB classes or fix contexts. On a `class ... is not known to this context` error, fix context scope/root declarations before adjusting `SOAPAction`.
 
-### 8.3. Endpoint SOAP không mặc nhiên dùng cùng một bean OXM
+### 8.3. SOAP Endpoints Do Not Automatically Share the Same OXM Bean
 
-Một Spring-WS `@Endpoint` dùng `@RequestPayload`/`@ResponsePayload` có thể được xử lý qua các method argument resolver/return value handler hỗ trợ JAXB, còn `WebServiceTemplate` sử dụng chính `Jaxb2Marshaller` đã cấu hình.
+A Spring-WS `@Endpoint` using `@RequestPayload`/`@ResponsePayload` may be handled by JAXB-aware method argument resolvers/return value handlers, whereas `WebServiceTemplate` uses the explicitly wired `Jaxb2Marshaller`.
 
-Vì vậy:
+Therefore:
 
-- **Tạo bean `Jaxb2Marshaller` cho SOAP client không có nghĩa mọi endpoint server tự động dùng bean đó.**
-- Khi endpoint sử dụng JAXB annotations trực tiếp, kiểm tra handler/adapter thực tế được Spring-WS chọn.
-- Nếu cần ép endpoint đi qua một OXM marshaller cụ thể, phải cấu hình adapter phù hợp (ví dụ cơ chế marshalling endpoint adapter trong phiên bản Spring-WS dự án) và kiểm thử dispatch.
-- Có thể phát sinh tình trạng **client marshal thành công nhưng endpoint không unmarshal được** hoặc ngược lại do hai đường xử lý có context/binding khác nhau.
+- **Creating a `Jaxb2Marshaller` bean for the SOAP client does not mean every server endpoint automatically uses that bean.**
+- When endpoints rely on JAXB annotations directly, verify which handler/adapter Spring-WS actually selects.
+- If you need endpoints to go through a specific OXM marshaller, configure the corresponding adapter (such as the marshalling endpoint adapter mechanism for your Spring-WS version) and test dispatch.
+- You can run into cases where **the client marshals fine, yet the endpoint fails to unmarshal** (or vice versa) because the two paths use different contexts/bindings.
 
-Kiểm thử đầy đủ phải gồm **client OXM trực tiếp**, **Spring-WS endpoint** và **wire-level SOAP integration**.
+Thorough testing must cover **direct client OXM**, **Spring-WS endpoints**, and **wire-level SOAP integration**.
 
-## 9. Chẩn đoán thiếu class, thiếu root hoặc sai namespace
+## 9. Diagnosing Missing Classes, Missing Roots, or Wrong Namespaces
 
-Khi gặp lỗi, trước tiên phân biệt **tầng lỗi**:
+When an error occurs, first identify **which layer failed**:
 
 ```mermaid
 flowchart TD
-    A["SOAP/JAXB lỗi khi chạy"] --> B{"Context tạo thành công?"}
-    B -->|Không| C["Kiểm tra chiến lược, package, ObjectFactory/jaxb.index, xung đột type"]
-    B -->|Có| D{"Marshal object Java được?"}
-    D -->|Không| E["Kiểm tra class được bind và @XmlRootElement/JAXBElement"]
-    D -->|Có| F{"Unmarshal XML được?"}
-    F -->|Không| G["Kiểm tra root QName, @XmlElementDecl, namespace, schema"]
-    F -->|Có| H["Kiểm tra schema validation, SOAP dispatch và client thực"]
+    A["Runtime SOAP/JAXB failure"] --> B{"Context created successfully?"}
+    B -->|No| C["Check strategy, packages, ObjectFactory/jaxb.index, type conflicts"]
+    B -->|Yes| D{"Can marshal Java object?"}
+    D -->|No| E["Check bound classes and @XmlRootElement/JAXBElement"]
+    D -->|Yes| F{"Can unmarshal XML?"}
+    F -->|No| G["Check root QName, @XmlElementDecl, namespace, schema"]
+    F -->|Yes| H["Check schema validation, SOAP dispatch, and real client"]
 ```
 
-### 9.1. Bảng lỗi thường gặp
+### 9.1. Common Error Reference
 
-| Thông báo/triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Message / Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `class X nor any of its super class is known to this context` | Java class hoặc subclass runtime chưa nằm trong binding scope | Xác nhận class, `@XmlSeeAlso`/referenced types; bổ sung vào scope nếu cần |
-| `doesnt contain ObjectFactory.class or jaxb.index` | `contextPath` trỏ package không có JAXB bootstrap | Xác nhận package sinh bởi XJC; chọn phương án class/scan nếu thích hợp |
-| `unable to marshal type ... as an element because it is missing @XmlRootElement` | Chỉ có JAXB **type**, không có root element tương ứng khi marshal trực tiếp | Sử dụng `ObjectFactory` tạo `JAXBElement` hoặc root class có `@XmlRootElement` |
-| `unexpected element (uri:"...", local:"...")` | Root QName khác schema hoặc global root declaration không có trong context | Kiểm tra XML namespace/local name, `ObjectFactory/@XmlElementDecl`, context |
-| `IllegalAnnotationsException` | Annotation JAXB xung đột/không hợp lệ | Xem toàn bộ nguyên nhân con; sửa generated binding hoặc class model |
-| Nhiều element/type trùng QName | Trộn hai schema/version không tương thích trong một context | Tách context, sửa mapping/namespace có kiểm soát |
-| Chỉ lỗi trên server production | Class generated không nằm trong packaged JAR, profile hoặc scan scope khác | Kiểm tra build artifact và runtime classpath của môi trường |
-| Chỉ lỗi trên Spring Boot mới | Trộn annotation `javax.xml.bind` với `jakarta.xml.bind` | Sinh lại model bằng XJC/runtime phù hợp BOM |
-| XML ra có prefix `ns2` thay vì `ord` | JAXB chọn prefix khác nhưng cùng namespace URI | So sánh QName, không so sánh prefix bằng chuỗi cố định |
-| XML thiếu optional field | Field Java null hoặc JAXB annotation/schema cho phép vắng mặt | Kiểm tra `minOccurs`/`nillable`/`JAXBElement` và ý nghĩa nghiệp vụ |
-| Đổi context scope thì khởi động chậm | Quét quá nhiều package hoặc khởi tạo nhiều context | Thu hẹp scope, dùng singleton beans, đo startup và test |
-| XML parse được nhưng sai XSD facets | JAXB unmarshal không tự validate schema trong mọi cấu hình | Bật schema validation riêng và kiểm thử XML negative cases |
+| `class X nor any of its super class is known to this context` | Java class or runtime subclass is outside the binding scope | Verify class, `@XmlSeeAlso`/referenced types; add to scope if needed |
+| `doesnt contain ObjectFactory.class or jaxb.index` | `contextPath` points to a package without JAXB bootstrap metadata | Verify XJC-generated package; use `classesToBeBound` or `packagesToScan` if appropriate |
+| `unable to marshal type ... as an element because it is missing @XmlRootElement` | Only a JAXB **type** exists without a root element when marshalling directly | Use `ObjectFactory` to build a `JAXBElement`, or a root class with `@XmlRootElement` |
+| `unexpected element (uri:"...", local:"...")` | Root QName differs from schema or global root declaration is missing from context | Verify XML namespace/local name, `ObjectFactory/@XmlElementDecl`, and context |
+| `IllegalAnnotationsException` | Conflicting or invalid JAXB annotations | Inspect all nested causes; fix generated bindings or class model |
+| Multiple elements/types with the same QName | Mixing two incompatible schemas/versions in one context | Split contexts and resolve mappings/namespaces cleanly |
+| Fails only on production server | Generated classes missing from packaged JAR, profile, or scan scope difference | Inspect build artifacts and target environment's runtime classpath |
+| Fails only on newer Spring Boot | Mixing `javax.xml.bind` annotations with `jakarta.xml.bind` | Regenerate models using XJC/runtime matching the BOM |
+| XML output uses prefix `ns2` instead of `ord` | JAXB picked another prefix for the same namespace URI | Compare QNames, not hardcoded prefix strings |
+| XML omits optional fields | Java field is null or JAXB annotation/schema permits absence | Inspect `minOccurs`/`nillable`/`JAXBElement` and business semantics |
+| Startup slows down after changing context scope | Scanning too many packages or creating multiple contexts | Narrow scan scope, use singleton beans, measure startup and test |
+| XML parses fine despite invalid XSD facets | JAXB unmarshalling does not enforce full schema validation by default | Enable schema validation explicitly and test negative XML cases |
 
-### 9.2. Quy trình điều tra thực dụng
+### 9.2. Practical Investigation Workflow
 
-1. **Đọc WSDL/XSD nguồn chuẩn:** xác định QName của tất cả request, response, fault và header nghiệp vụ.
-2. **Đọc output XJC:** xác định chính xác package, root class, `ObjectFactory`, `@XmlElementDecl`, `package-info` và các kiểu dùng chung.
-3. **Xác định bean đang dùng:** client template nào inject marshaller nào; endpoint handler/adapter có dùng JAXB/oxm thế nào.
-4. **Kiểm tra một chiến lược cấu hình:** `contextPath`, `classesToBeBound` hoặc `packagesToScan`; tránh trộn nhiều cách.
-5. **Khởi tạo context trong test:** phát hiện lỗi package/bootstrap/annotation ngay khi startup.
-6. **Marshal và unmarshal từng root:** bao gồm lỗi/fault/header khi có.
-7. **Kiểm tra XML bằng XSD:** đánh giá QName, attribute, `xsi:nil`, thứ tự và enum.
-8. **Test SOAP qua servlet/HTTP:** phân biệt OXM failure với SOAPAction, endpoint mapping, SOAP version hoặc TLS.
+1. **Read the authoritative WSDL/XSD:** list the QNames of all requests, responses, faults, and business headers.
+2. **Inspect XJC output:** check the exact packages, root classes, `ObjectFactory`, `@XmlElementDecl`, `package-info`, and shared types.
+3. **Trace active beans:** check which marshaller is injected into which client template, and how endpoint handlers/adapters resolve JAXB/OXM.
+4. **Verify a single configuration strategy:** `contextPath`, `classesToBeBound`, or `packagesToScan`; avoid mixing approaches.
+5. **Initialize the context in tests:** catch package/bootstrap/annotation errors immediately at startup.
+6. **Marshal and unmarshal every root:** including faults and headers where present.
+7. **Validate XML against the XSD:** verify QNames, attributes, `xsi:nil`, element order, and enums.
+8. **Test SOAP over servlet/HTTP:** separate OXM failures from `SOAPAction`, endpoint mapping, SOAP version, or TLS issues.
 
-Tránh sửa annotation trong generated class chỉ để che một lỗi context; khi sinh lại XJC, thay đổi đó sẽ biến mất. Nếu cần customize, dùng binding file phù hợp và quản lý nó cùng hợp đồng.
+Avoid patching annotations in generated classes just to hide a context bug; the next XJC run will wipe them out. When customizations are needed, use a proper binding file managed alongside the contract.
 
-## 10. Kiểm thử fail-fast: xây context trước khi chạy production
+## 10. Fail-Fast Testing: Building the Context Before Production
 
-### 10.1. Khởi tạo `Jaxb2Marshaller` trong Spring context
+### 10.1. Initializing `Jaxb2Marshaller` in the Spring Context
 
-Với cấu hình bean thông thường, `Jaxb2Marshaller` có vòng đời Spring khởi tạo JAXB context khi sẵn sàng, trừ khi bạn chọn lazy initialization. Nên ưu tiên kiểm tra ngay lúc startup để tránh một request ít gặp mới lộ lỗi.
+In standard bean configuration, `Jaxb2Marshaller`'s Spring lifecycle initializes the JAXB context at startup unless lazy initialization is enabled. Prefer eager startup checks so rarely invoked operations do not fail only in production.
 
-Ví dụ test cấu hình:
+Configuration test example:
 
 ```java
 @SpringBootTest
@@ -582,11 +582,11 @@ class OrdersMarshallerContextTest {
 }
 ```
 
-Đây chỉ là **smoke test** bảo đảm context Spring tạo được bean; chưa chứng minh tất cả root JAXB hoạt động. Phải bổ sung test marshal/unmarshal thực.
+This is only a **smoke test** confirming the Spring context creates the bean; it does not prove every JAXB root works. Supplement it with real marshalling/unmarshalling tests.
 
-### 10.2. Kiểm tra root QName khi marshal
+### 10.2. Verifying the Root QName on Marshalling
 
-Ví dụ kiểm tra rằng request tạo ra XML đúng namespace và local name:
+Example verifying that a marshalled request carries the expected namespace and local name:
 
 ```java
 @Test
@@ -620,11 +620,11 @@ void requestMarshallingKeepsExpectedRootQName() throws Exception {
 }
 ```
 
-Ví dụ dùng JUnit 5, `javax.xml.parsers.DocumentBuilderFactory`, `org.w3c.dom.Document`, `org.xml.sax.InputSource`, `java.io.StringReader` và `org.springframework.xml.transform.StringResult`. **DOM parser phải được harden đầy đủ trong ứng dụng thật** (giới hạn DTD/external entity và truy cập tài nguyên ngoài); ví dụ thể hiện các cài đặt cơ bản, không phải cấu hình an toàn toàn diện cho mọi parser/provider.
+This example uses JUnit 5, `javax.xml.parsers.DocumentBuilderFactory`, `org.w3c.dom.Document`, `org.xml.sax.InputSource`, `java.io.StringReader`, and `org.springframework.xml.transform.StringResult`. **DOM parsers must be fully hardened in real applications** (restricting DTDs/external entities and external resource access); the snippet shows baseline settings, not comprehensive hardening for every parser/provider.
 
-Không assert XML có đúng prefix `ord`: JAXB có thể chọn `ns2` mà QName vẫn đúng. Kiểm tra bằng DOM/XPath namespace-aware hoặc XMLUnit theo cấu trúc.
+Do not assert a hardcoded prefix like `ord`: JAXB may emit `ns2` while the QName remains identical. Assert structurally using namespace-aware DOM/XPath or XMLUnit.
 
-### 10.3. Test unmarshalling với XML chuẩn từ hợp đồng
+### 10.3. Testing Unmarshalling with Contract-Compliant XML
 
 ```java
 @Test
@@ -641,36 +641,36 @@ void responseUnmarshallingRecognizesGlobalElement() {
         new StreamSource(new StringReader(xml)));
 
     assertNotNull(result);
-    // Kiểm tra cả lớp trả về (JAXBElement hoặc root class),
-    // QName và các field đúng với schema/XJC thực tế.
+    // Verify the returned type (JAXBElement or root class),
+    // QName, and fields against the actual schema/XJC output.
 }
 ```
 
-Đây là **khung test** cần hoàn thiện theo WSDL/XSD được dùng. Nếu response class có `@XmlRootElement`, kết quả có thể là class đó; nếu global element khai báo qua `ObjectFactory`, kết quả thường là `JAXBElement<GetOrderResponseType>`. Mục tiêu là xác minh **đúng root XML và dữ liệu**, không chỉ `result != null`.
+This is a **test skeleton** to be completed for your specific WSDL/XSD. If the response class has `@XmlRootElement`, the result may be that class; if the global element is declared via `ObjectFactory`, the result is usually `JAXBElement<GetOrderResponseType>`. The goal is verifying the **exact XML root and data**, not merely `result != null`.
 
-### 10.4. Test cả tập root và subtype
+### 10.4. Testing the Full Set of Roots and Subtypes
 
-Bộ test nên có ít nhất:
+Your test suite should cover at least:
 
-| Dữ liệu kiểm thử | Điều cần chứng minh |
+| Test Data | What It Proves |
 |---|---|
-| `GetOrderRequest` | Context nhận global request element; marshal đúng QName |
-| `GetOrderResponse` | Context đọc response, enum và field theo XSD |
-| Fault detail nghiệp vụ | Kiểu lỗi dùng riêng cũng được bind |
-| SOAP Header có kiểu JAXB | Các element header nằm trong scope nếu ứng dụng sử dụng JAXB cho header |
-| Kiểu dùng chung từ XSD khác | Không thiếu class/package ngoài đơn hàng |
-| Subtype với `xsi:type` | Runtime biết subtype được phép |
-| Request sai namespace | Bị phát hiện, không âm thầm ánh xạ nhầm |
-| Giá trị enum ngoài contract | Schema validation/client xử lý lỗi rõ ràng |
-| Object thuộc version v2 gửi bằng marshaller v1 | Không được serialize thành thông điệp v1 sai hợp đồng |
+| `GetOrderRequest` | Context recognizes the global request element and marshals the right QName |
+| `GetOrderResponse` | Context reads responses, enums, and fields per the XSD |
+| Business fault detail | Dedicated fault types are bound as well |
+| JAXB-typed SOAP Headers | Header elements fall within scope if JAXB handles headers |
+| Shared types from other XSDs | No missing classes/packages outside the orders package |
+| Subtypes with `xsi:type` | Runtime recognizes permitted subtypes |
+| Request with wrong namespace | Rejected or detected rather than silently misbound |
+| Out-of-contract enum value | Schema validation/client surfaces the error clearly |
+| v2 object sent through v1 marshaller | Prevented from serializing into an invalid v1 message |
 
-Một test round-trip (Java → XML → Java) là cần thiết nhưng **chưa đủ**: cả hai chiều có thể cùng chia sẻ một sai lệch nếu dùng chung JAXB model. Cần lấy XML fixture từ hợp đồng hoặc client độc lập và kiểm tra bằng XSD.
+A round-trip test (Java → XML → Java) is necessary yet **insufficient**: both directions can share the exact same deviation when using the same JAXB model. Use XML fixtures from the contract or an independent client and validate against the XSD.
 
-## 11. Schema validation và an toàn XML sau khi context đã đúng
+## 11. Schema Validation and XML Security After Fixing the Context
 
-`JAXBContext` cung cấp metadata ánh xạ; **nó không đồng nghĩa với một schema validator đầy đủ**. Chẳng hạn, kiểu `xs:string` hạn chế bằng `xs:pattern` trong XSD có thể được JAXB biểu diễn bằng `String`, nhưng JAXB không nhất thiết kiểm tra pattern nếu không bật validation schema.
+`JAXBContext` supplies mapping metadata; **it is not equivalent to a full schema validator**. For instance, an `xs:string` constrained by `xs:pattern` in the XSD may map to `String` in JAXB, without JAXB enforcing the pattern unless schema validation is enabled.
 
-Với Spring OXM, có thể yêu cầu `Jaxb2Marshaller` sử dụng schema để validate khi marshal/unmarshal:
+With Spring OXM, you can instruct `Jaxb2Marshaller` to validate against a schema during marshalling/unmarshalling:
 
 ```java
 @Bean
@@ -686,156 +686,156 @@ public Jaxb2Marshaller ordersMarshaller() {
 }
 ```
 
-Khi XSD dùng `xs:import`/`xs:include`, phải bảo đảm resource phụ thuộc giải quyết được theo cách đã kiểm soát. Một số hợp đồng cần đăng ký nhiều schema hoặc `LSResourceResolver` thích hợp. Cấu hình schema không sửa lỗi **Java class chưa thuộc context**; phải giải quyết scope trước rồi mới kiểm tra nội dung XML.
+When an XSD uses `xs:import`/`xs:include`, ensure dependent resources resolve in a controlled way. Some contracts require registering multiple schemas or a custom `LSResourceResolver`. Setting a schema will not fix a **Java class missing from the context**; resolve context scope first, then validate XML contents.
 
-Khi triển khai endpoint Spring-WS, `PayloadValidatingInterceptor` là một lựa chọn để kiểm tra **SOAP payload** ở ranh giới server. Nó khác với schema validation của OXM marshaller; cần hiểu đường xử lý nào thực tế đang được dùng để tránh tưởng đã validate nhưng request lại đi qua một adapter khác.
+When deploying Spring-WS endpoints, `PayloadValidatingInterceptor` is an option for validating the **SOAP payload** at the server boundary. It differs from OXM marshaller schema validation; verify which execution path actually runs so you do not assume validation is active while requests flow through another adapter.
 
-### 11.1. Bảo vệ parser và giới hạn dữ liệu
+### 11.1. Hardening Parsers and Bounding Inputs
 
-SOAP là XML đến từ nguồn ngoài, vì vậy cần kiểm soát:
+SOAP carries XML from external sources, so you must control:
 
-- DTD/external entities, XXE và truy cập tài nguyên ngoài.
-- Kích thước XML, độ sâu lồng nhau, số lượng phần tử và tài nguyên xử lý.
-- Schema import/include từ nơi không tin cậy hoặc mạng tùy ý.
-- Logging payload chứa dữ liệu nhạy cảm, SOAP Security Header và chữ ký.
+- DTDs/external entities, XXE, and external resource fetches.
+- XML size, nesting depth, element counts, and processing resources.
+- Schema imports/includes from untrusted locations or arbitrary network URLs.
+- Payload logging containing sensitive data, SOAP Security Headers, and signatures.
 
-Spring OXM cung cấp các tùy chọn liên quan như `setSupportDtd(...)` và `setProcessExternalEntities(...)` trên `Jaxb2Marshaller`. Trong ứng dụng nhận XML không tin cậy, **không bật DTD/external entities** trừ khi có yêu cầu đã phân tích và biện pháp bảo vệ tương ứng. Một số XML `Source` do ứng dụng tự tạo có parser riêng, nên phải cấu hình an toàn **ngay ở nguồn tạo parser**, không chỉ ở JAXB marshaller.
+Spring OXM exposes related properties such as `setSupportDtd(...)` and `setProcessExternalEntities(...)` on `Jaxb2Marshaller`. In applications accepting untrusted XML, **do not enable DTDs/external entities** unless justified and accompanied by corresponding safeguards. Because some application-constructed XML `Source` objects use their own parsers, apply security settings **at the parser source**, not solely on the JAXB marshaller.
 
-Với yêu cầu WS-Security, chữ ký số, chứng chỉ X.509 hay mã hóa SOAP, hãy cấu hình các interceptor/bảo vệ chuyên biệt. JAXB context biết cách ánh xạ XML; nó **không xác thực danh tính người gửi** và không thay thế TLS/WS-Security.
+For WS-Security requirements such as digital signatures, X.509 certificates, or SOAP encryption, configure dedicated security interceptors and safeguards. A JAXB context knows how to map XML; it **does not authenticate callers** and does not replace TLS/WS-Security.
 
-## 12. Hiệu năng, đóng gói và bảo trì context
+## 12. Performance, Packaging, and Context Maintenance
 
-### 12.1. Khởi tạo context là công việc tốn chi phí
+### 12.1. Context Initialization Is Expensive
 
-`JAXBContext` phân tích metadata class và tạo binding model. Việc khởi tạo lặp lại cho mỗi SOAP request có thể làm tăng CPU, latency và allocation. Trong Spring:
+`JAXBContext` inspects class metadata and builds binding models. Re-creating it on every SOAP request spikes CPU, latency, and allocations. In Spring:
 
-- Tạo `Jaxb2Marshaller` một lần dưới dạng **singleton bean** cho từng phạm vi hợp đồng cần dùng.
-- Để bean/context được khởi tạo và kiểm tra lúc startup khi phù hợp.
-- Tránh tạo `new Jaxb2Marshaller()` hay `JAXBContext.newInstance(...)` trong mỗi method xử lý request.
-- Không chia sẻ trực tiếp một `jakarta.xml.bind.Marshaller` hoặc `Unmarshaller` stateful tùy ý giữa nhiều thread; `JAXBContext` được thiết kế để tái sử dụng, còn các instance marshaller/unmarshaller cần quản lý lifecycle và concurrency đúng. Spring OXM hỗ trợ mẫu sử dụng bean chung phù hợp.
+- Create `Jaxb2Marshaller` once as a **singleton bean** per contract scope.
+- Let beans/contexts initialize and validate at startup where appropriate.
+- Avoid creating `new Jaxb2Marshaller()` or `JAXBContext.newInstance(...)` inside per-request handler methods.
+- Never share a stateful `jakarta.xml.bind.Marshaller` or `Unmarshaller` directly across threads; `JAXBContext` is designed for reuse, while marshaller/unmarshaller instances require proper lifecycle and concurrency management. Spring OXM supports a shared-bean usage model safely.
 
-Với nhiều WSDL/version, tách context theo ranh giới hợp đồng có thể tăng số context nhưng giúp tránh xung đột metadata. Cần cân bằng giữa tài nguyên startup và tính cô lập; đo bằng profiling khi hệ thống thực sự gặp vấn đề.
+Across multiple WSDLs/versions, splitting contexts along contract boundaries increases the number of contexts while preventing metadata collisions. Balance startup resources against isolation, and profile when facing real bottlenecks.
 
-### 12.2. Kiểm tra generated classes có trong runtime artifact
+### 12.2. Verifying Generated Classes in Runtime Artifacts
 
-Một lỗi phổ biến là **build IDE chạy được nhưng JAR/container thiếu lớp**. Chẳng hạn plugin XJC sinh class trong `target/generated-sources` hoặc `build/generated` nhưng chưa được thêm vào source set/compile path đúng cách.
+A common issue is **IDE builds succeed while the packaged JAR/container misses classes**. For example, an XJC plugin generates classes under `target/generated-sources` or `build/generated`, yet they are not wired into the source set/compile path properly.
 
 Checklist:
 
-1. XJC/plugin chạy trước compilation và sử dụng đúng phiên bản JAXB.
-2. Generated classes được compile thành `.class` và đóng gói vào JAR hoặc dependency đúng.
-3. `ObjectFactory.class`, `package-info.class` và các enum/type cần thiết đều có trong runtime classpath.
-4. Nếu dùng `jaxb.index`, tài nguyên đó được đóng gói và có đường dẫn/định dạng đúng.
-5. Không có hai artifact cùng đưa vào classpath hai phiên bản generated model không tương thích.
-6. Spring Boot fat JAR/classloader và container image vẫn cho scanner tìm được annotation classes theo cách cấu hình; xác minh bằng smoke test trên artifact thật.
+1. XJC/plugin runs before compilation and targets the right JAXB version.
+2. Generated classes are compiled into `.class` files and packaged into the JAR or dependency.
+3. `ObjectFactory.class`, `package-info.class`, and required enums/types exist on the runtime classpath.
+4. If using `jaxb.index`, the resource is packaged at the exact path and format expected.
+5. No two artifacts on the classpath ship incompatible versions of the generated model.
+6. Spring Boot fat JAR classloaders and container images still let the scanner locate annotated classes as configured; confirm with a smoke test on the built artifact.
 
-Không thêm một bước copy file thủ công không được quản lý vào deploy. Sửa cấu hình generator/build để tạo artifact có thể tái lập trên CI.
+Do not add an unmanaged manual file-copy step to deployment. Fix the generator/build configuration so CI produces reproducible artifacts.
 
-### 12.3. `javax.xml.bind` và `jakarta.xml.bind`
+### 12.3. `javax.xml.bind` vs. `jakarta.xml.bind`
 
-Spring Boot 3/Spring Framework 6 và Spring-WS 4 sử dụng hệ JAXB **`jakarta.xml.bind`**. Dự án cũ có thể sử dụng **`javax.xml.bind`**. Khi upgrade:
+Spring Boot 3/Spring Framework 6 and Spring-WS 4 use the **`jakarta.xml.bind`** JAXB stack. Legacy projects may use **`javax.xml.bind`**. When upgrading:
 
-- Chọn XJC/generator sinh annotation phù hợp runtime mới.
-- Đổi cả JAXB API, runtime provider và phần thư viện OXM/client/endpoint liên quan.
-- Tránh trộn `@javax.xml.bind.annotation.XmlRootElement` với scanner dùng `jakarta.xml.bind.annotation.XmlRootElement`: annotation khác package là **hai loại khác nhau**.
-- Thêm test context initialization + marshal/unmarshal sau upgrade.
+- Choose an XJC/generator emitting annotations matching the target runtime.
+- Upgrade the JAXB API, runtime provider, and related OXM/client/endpoint libraries together.
+- Avoid mixing `@javax.xml.bind.annotation.XmlRootElement` with a scanner expecting `jakarta.xml.bind.annotation.XmlRootElement`: annotations in different packages are **completely distinct types**.
+- Add context initialization and marshalling/unmarshalling tests after upgrading.
 
-Không vá lỗi bằng cách import đồng thời cả hai API rồi mong một `JAXBContext` hiểu mọi annotation. Phải chọn stack nhất quán.
+Never try to work around mismatches by importing both APIs simultaneously and hoping a single `JAXBContext` understands both. Standardize on a consistent stack.
 
-## 13. Các quyết định nên ghi rõ trong thiết kế contract-first
+## 13. Decisions to Document in Contract-First Design
 
-Trước khi viết cấu hình JAXB, lập bảng đối chiếu:
+Before writing JAXB configuration, establish a checklist table:
 
-| Quyết định | Cần ghi nhận |
+| Decision | What to Record |
 |---|---|
-| Phiên bản hợp đồng | WSDL/XSD version, namespace và tài liệu được phê duyệt |
-| Phạm vi context | Những Java package và class JAXB liên quan |
-| Chiến lược | `contextPath`, `classesToBeBound` hoặc `packagesToScan` |
-| Cơ chế root | `@XmlRootElement` hay `@XmlElementDecl`/`JAXBElement` |
-| Kiểu ngoài package | Shared XSD, fault, SOAP header, subtype |
-| Cấu hình generator | XJC version, Java package mapping, binding files, `javax`/`jakarta` |
-| Validation | XSD dùng ở OXM, Spring-WS interceptor hoặc cả hai theo đường thực thi |
-| Cô lập phiên bản | Có cần nhiều `Jaxb2Marshaller` beans và client templates không |
-| Bảo mật XML | Parser hardening, hạn chế external entities, schema resolution |
-| Bằng chứng kiểm thử | Root QName, XML fixtures, negative cases, client liên thông |
+| Contract version | Approved WSDL/XSD version, namespaces, and specification docs |
+| Context scope | Relevant Java packages and JAXB classes |
+| Strategy | `contextPath`, `classesToBeBound`, or `packagesToScan` |
+| Root mechanism | `@XmlRootElement` vs. `@XmlElementDecl`/`JAXBElement` |
+| Cross-package types | Shared XSDs, faults, SOAP headers, subtypes |
+| Generator setup | XJC version, Java package mappings, binding files, `javax`/`jakarta` |
+| Validation | XSD enforced via OXM, Spring-WS interceptor, or both per execution path |
+| Version isolation | Whether separate `Jaxb2Marshaller` beans and client templates are required |
+| XML security | Parser hardening, external entity restrictions, schema resolution |
+| Test evidence | Root QNames, XML fixtures, negative cases, interoperability clients |
 
-### Lộ trình kiểm chứng theo từng mốc
+### Verification Roadmap by Milestone
 
 ```text
-M0. Đọc WSDL/XSD và liệt kê các global XML elements
+M0. Inspect WSDL/XSD and list all global XML elements
   ↓
-M1. Sinh JAXB, xác nhận package + ObjectFactory + @XmlRootElement
+M1. Run JAXB codegen; verify packages + ObjectFactory + @XmlRootElement
   ↓
-M2. Chọn một chiến lược JAXB context và tạo singleton marshaller
+M2. Pick one JAXB context strategy and define singleton marshaller
   ↓
-M3. Test marshal/unmarshal từng request, response, fault, header
+M3. Test marshalling/unmarshalling for every request, response, fault, header
   ↓
-M4. Schema validation với XML fixture độc lập
+M4. Run schema validation against independent XML fixtures
   ↓
-M5. Kết nối WebServiceTemplate / Spring-WS endpoint
+M5. Wire WebServiceTemplate / Spring-WS endpoints
   ↓
-M6. Test HTTP/SOAP thực, bảo mật và liên thông khác nền tảng
+M6. Test real HTTP/SOAP, security, and cross-platform interoperability
   ↓
-M7. CI lưu snapshot WSDL/XSD và phát hiện thay đổi scope sai
+M7. CI snapshots WSDL/XSD and catches scope regressions
 ```
 
-Nếu một test ở M3 không nhận root element, quay lại M1/M2 thay vì sửa SOAP URL hoặc SOAPAction. Nếu M3 đạt nhưng M4 sai, kiểm tra **schema/contract**; nếu M4 đạt nhưng M5 sai, kiểm tra **endpoint adapter, SOAP binding và application wiring**.
+If a test at M3 fails to recognize a root element, revisit M1/M2 instead of changing SOAP URLs or `SOAPAction`. If M3 passes but M4 fails, check the **schema/contract**; if M4 passes but M5 fails, check **endpoint adapters, SOAP bindings, and application wiring**.
 
-## 14. Bài tập thực hành: từ thiếu class đến cấu hình đúng
+## 14. Hands-On Exercise: From Missing Classes to Proper Configuration
 
-Giả sử WSDL có `GetOrder`, JAXB model được sinh thành hai package:
+Suppose a WSDL defines `GetOrder`, and the JAXB model is generated into two packages:
 
 ```text
 org.example.orders.contract.v1
 org.example.common.contract.v1
 ```
 
-`GetOrderResponseType` tham chiếu `AddressType` nằm ở package common. Hãy thực hiện:
+`GetOrderResponseType` references `AddressType` from the common package. Complete these steps:
 
-1. **Khởi tạo bản sai có chủ đích:** cấu hình một `Jaxb2Marshaller` chỉ bằng `setClassesToBeBound(GetOrderRequestType.class)`. Thử marshal global root qua `ObjectFactory` và ghi nhận lỗi thực tế; lưu ý lỗi có thể xảy ra ở pha khởi tạo hoặc marshalling tùy các annotation được XJC sinh.
-2. **Sửa bằng context path:** chọn hai package có `ObjectFactory` rồi cấu hình chuỗi `orders:common` theo tên package thực. Test marshal request và unmarshal response.
-3. **Sửa bằng classesToBeBound:** dùng một bean **khác** với danh sách class/root factory cụ thể, kiểm tra cả fault/header nếu hợp đồng có.
-4. **Sửa bằng packagesToScan:** giới hạn vào chính hai package; không quét toàn bộ application.
-5. **Kiểm tra QName:** XML marshal phải có namespace `https://example.org/orders/v1` và local name `GetOrderRequest` bất kể prefix.
-6. **Kiểm tra schema:** tạo response có status không hợp lệ hoặc thiếu phần tử bắt buộc và xác minh XSD validation từ chối.
-7. **Kiểm tra subtype và XML root độc lập:** thêm test cho kiểu chỉ xuất hiện trong fault hoặc header, không chỉ GetOrder happy path.
-8. **Kiểm tra đóng gói:** chạy test trên artifact tương tự production, đảm bảo generated model có trong classpath.
-9. **Tách version:** tạo marshaller riêng cho `v2`, chứng minh code không dùng nhầm v1/v2.
+1. **Create a deliberately broken setup:** configure a `Jaxb2Marshaller` using only `setClassesToBeBound(GetOrderRequestType.class)`. Attempt to marshal a global root via `ObjectFactory` and record the actual failure; note whether it triggers during initialization or marshalling depending on XJC annotations.
+2. **Fix with context path:** verify both packages have `ObjectFactory` and configure an `orders:common` context path string using actual package names. Test marshalling requests and unmarshalling responses.
+3. **Fix with `classesToBeBound`:** define a **separate** bean listing explicit classes and root factories, testing faults/headers as well if defined in the contract.
+4. **Fix with `packagesToScan`:** restrict scanning to those exact two packages; do not scan the entire application.
+5. **Verify QNames:** marshalled XML must carry namespace `https://example.org/orders/v1` and local name `GetOrderRequest` regardless of prefix.
+6. **Verify schema validation:** construct a response with an invalid status or missing required element and confirm XSD validation rejects it.
+7. **Test subtypes and standalone XML roots:** add tests for types appearing only in faults or headers, not just the `GetOrder` happy path.
+8. **Verify packaging:** run tests against a production-like build artifact to confirm generated models are on the classpath.
+9. **Isolate versions:** define a dedicated marshaller for `v2` and prove code does not accidentally mix v1 and v2.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `GetOrderRequestType.class` đã tồn tại trong classpath mà `JAXBContext` vẫn có thể báo «not known to this context»?
-2. Khi nào cần `JAXBElement<GetOrderRequestType>` thay vì marshal trực tiếp request class?
-3. Vì sao `contextPath` trỏ một package thiếu `ObjectFactory` và `jaxb.index` có thể không khởi tạo?
-4. `packagesToScan` khác `contextPath` về cơ chế khám phá class như thế nào?
-5. Khi XSD import một schema dùng chung, có nhất thiết mọi shared class đều phải được liệt kê thủ công không? Bạn sẽ xác minh cách JAXB nhận diện chúng bằng test nào?
-6. Vì sao không nên quét `org.example` nếu ứng dụng có cả contract v1 và v2?
-7. Vì sao XML có prefix `ns2` vẫn có thể đúng hợp đồng nếu QName đúng?
-8. Tại sao context khởi tạo thành công không chứng minh mọi facet XSD đều được kiểm tra?
-9. Vì sao một bean `Jaxb2Marshaller` dùng trong `WebServiceTemplate` không tự bảo đảm endpoint server dùng cùng context đó?
+1. Why can `JAXBContext` report "not known to this context" even when `GetOrderRequestType.class` is already on the classpath?
+2. When is `JAXBElement<GetOrderRequestType>` required instead of marshalling the request class directly?
+3. Why can a `contextPath` pointing to a package without `ObjectFactory` or `jaxb.index` fail to initialize?
+4. How does `packagesToScan` differ from `contextPath` in its class discovery mechanism?
+5. When an XSD imports a shared schema, must every shared class be listed manually? How would you test how JAXB resolves them?
+6. Why should you avoid scanning `org.example` if the application hosts both v1 and v2 contracts?
+7. Why can XML using prefix `ns2` still conform to the contract if the QName matches?
+8. Why does successful context initialization not prove all XSD facets are enforced?
+9. Why does a `Jaxb2Marshaller` bean wired into `WebServiceTemplate` not automatically guarantee the server endpoint uses that same context?
 
-## 15. Definition of Done và tài liệu tham khảo
+## 15. Definition of Done and References
 
-Trước khi bàn giao phần OXM/JAXB của một dịch vụ SOAP doanh nghiệp, xác nhận:
+Before signing off on the OXM/JAXB layer of an enterprise SOAP service, confirm:
 
-- [ ] XSD/WSDL và tập global request/response/fault/header được quản lý theo phiên bản rõ ràng.
-- [ ] Generated JAXB model có đầy đủ `ObjectFactory`, `package-info`, classes và dependencies cần dùng.
-- [ ] Mỗi `Jaxb2Marshaller` chọn **một** chiến lược xác định phạm vi; vùng quét đủ cho hợp đồng và không trộn version.
-- [ ] Root element được xử lý đúng bằng `@XmlRootElement` hoặc `JAXBElement`/`ObjectFactory`.
-- [ ] Test marshalling/unmarshalling bao phủ các root, kiểu dùng chung, enum, header/fault và subtype cần thiết.
-- [ ] XML fixtures validate theo XSD; kiểm tra QName/namespace và cấu trúc, không phụ thuộc prefix.
-- [ ] SOAP client và server endpoint được kiểm thử theo đường thực tế với cấu hình binding tương ứng.
-- [ ] Runtime build chứa đủ generated classes, sử dụng một hệ `javax` hoặc `jakarta` nhất quán.
-- [ ] XML parser được harden; không coi JAXB context là lớp xác thực hay bảo vệ WS-Security.
-- [ ] CI phát hiện lỗi context, thay đổi schema/version và sai khác khi sinh mã.
+- [ ] XSD/WSDL and the set of global requests/responses/faults/headers are clearly versioned.
+- [ ] Generated JAXB models include complete `ObjectFactory`, `package-info`, classes, and required dependencies.
+- [ ] Each `Jaxb2Marshaller` uses **one** scope strategy; scan scope covers the contract without mixing versions.
+- [ ] Root elements are handled cleanly via `@XmlRootElement` or `JAXBElement`/`ObjectFactory`.
+- [ ] Marshalling/unmarshalling tests cover all required roots, shared types, enums, headers/faults, and subtypes.
+- [ ] XML fixtures validate against the XSD; tests check QNames/namespaces and structure without depending on prefixes.
+- [ ] SOAP client and server endpoints are tested along real execution paths with their active binding configs.
+- [ ] Runtime builds include all generated classes and use a consistent `javax` or `jakarta` stack.
+- [ ] XML parsers are hardened; JAXB context is not mistaken for schema validation or WS-Security protection.
+- [ ] CI detects context errors, schema/version changes, and codegen drift.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Framework — Marshalling XML using O/X Mappers](https://docs.spring.io/spring-framework/reference/data-access/oxm.html): khái niệm OXM, marshaller và unmarshaller.
-- [Spring Framework — `Jaxb2Marshaller` API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/oxm/jaxb/Jaxb2Marshaller.html): các phương thức `setContextPath`, `setClassesToBeBound`, `setPackagesToScan`, schema validation và an toàn XML.
-- [Jakarta XML Binding Specification](https://jakarta.ee/specifications/xml-binding/): `JAXBContext`, `JAXBElement`, `ObjectFactory` và các quy tắc ánh xạ XML Schema/Java.
-- [Spring Web Services — Reference Documentation](https://docs.spring.io/spring-ws/docs/current/reference/html/): JAXB, SOAP client, endpoint, contract-first và validation.
-- [W3C — XML Schema Part 1](https://www.w3.org/TR/xmlschema-1/) và [Part 2](https://www.w3.org/TR/xmlschema-2/): kiểu dữ liệu, global element, namespace và validation.
-- [W3C — WSDL 1.1](https://www.w3.org/TR/wsdl.html): cách message/part tham chiếu XSD global elements trong hợp đồng SOAP.
+- [Spring Framework — Marshalling XML using O/X Mappers](https://docs.spring.io/spring-framework/reference/data-access/oxm.html): OXM concepts, marshallers, and unmarshallers.
+- [Spring Framework — `Jaxb2Marshaller` API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/oxm/jaxb/Jaxb2Marshaller.html): `setContextPath`, `setClassesToBeBound`, `setPackagesToScan`, schema validation, and XML security.
+- [Jakarta XML Binding Specification](https://jakarta.ee/specifications/xml-binding/): `JAXBContext`, `JAXBElement`, `ObjectFactory`, and XML Schema/Java mapping rules.
+- [Spring Web Services — Reference Documentation](https://docs.spring.io/spring-ws/docs/current/reference/html/): JAXB, SOAP clients, endpoints, contract-first, and validation.
+- [W3C — XML Schema Part 1](https://www.w3.org/TR/xmlschema-1/) and [Part 2](https://www.w3.org/TR/xmlschema-2/): data types, global elements, namespaces, and validation.
+- [W3C — WSDL 1.1](https://www.w3.org/TR/wsdl.html): how `message`/`part` elements reference XSD global elements in SOAP contracts.
 
-**Điểm cần ghi nhớ:** `JAXBContext` phải chứa **đúng phạm vi kiểu Java và khai báo root XML của hợp đồng**, không chỉ một class tình cờ chạy được ở happy path. Chọn `contextPath`, `classesToBeBound` hay `packagesToScan` theo cấu trúc model thực tế, rồi dùng test QName, schema và SOAP integration để chứng minh mọi thông điệp đều được xử lý đúng.
+**Key takeaway:** `JAXBContext` must contain **the exact scope of Java types and XML root declarations defined by the contract**, not merely a single class that happens to pass the happy path. Choose `contextPath`, `classesToBeBound`, or `packagesToScan` to match your actual model structure, then use QName, schema, and SOAP integration tests to prove every message is handled correctly.

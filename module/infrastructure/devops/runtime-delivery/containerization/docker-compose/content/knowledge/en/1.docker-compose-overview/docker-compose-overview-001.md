@@ -1,96 +1,96 @@
-# Docker Compose là gì và giải quyết bài toán ứng dụng nhiều container như thế nào
+# What Docker Compose Is and How It Solves Multi-Container Applications
 
-> **Học phần:** `DEVOPS_DOCKER_COMPOSE`  
-> **Chương:** Tổng quan Docker Compose
+> **Module:** `DEVOPS_DOCKER_COMPOSE`  
+> **Chapter:** Docker Compose Overview
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao một ứng dụng gồm API, cơ sở dữ liệu và các thành phần phụ trợ cần cơ chế phối hợp nhiều container.
-2. Phân biệt **image, container, service, project, network, volume** trong Docker Compose.
-3. Đọc và viết tệp `compose.yaml` khai báo service, mạng, lưu trữ, biến môi trường, secret và healthcheck.
-4. Dựng, quan sát, dừng và tái tạo một stack phát triển/kiểm thử bằng các lệnh `docker compose`.
-5. Xác định nguyên nhân của một số lỗi phổ biến: sai địa chỉ kết nối, service chưa sẵn sàng, xung đột cổng, thiếu biến môi trường và mất dữ liệu.
+1. Explain why an application consisting of an API, a database, and supporting components needs a multi-container coordination mechanism.
+2. Distinguish **image, container, service, project, network, volume** in Docker Compose.
+3. Read and write a `compose.yaml` file declaring services, networks, storage, environment variables, secrets, and healthchecks.
+4. Start, inspect, stop, and recreate a development/testing stack using `docker compose` commands.
+5. Identify the root causes of common errors: wrong connection address, service not ready, port conflicts, missing environment variables, and data loss.
 
-## 1. Vì sao chạy từng container riêng lẻ trở nên bất tiện?
+## 1. Why Does Running Individual Containers Separately Become Inconvenient?
 
-Một ứng dụng web hiện đại hiếm khi chỉ là một tiến trình. Ví dụ, API nhận yêu cầu HTTP, PostgreSQL lưu dữ liệu, Redis có thể làm cache, còn một reverse proxy tiếp nhận lưu lượng từ trình duyệt.
+A modern web application is rarely a single process. For example, an API handles HTTP requests, PostgreSQL stores data, Redis can act as a cache, and a reverse proxy receives traffic from the browser.
 
-Khi chỉ dùng `docker run`, người vận hành phải tự nhớ từng lệnh với nhiều tùy chọn: image nào, cổng nào mở ra máy chủ, tên mạng, biến môi trường, volume nào cần gắn, thứ tự khởi động và cách kiểm tra tình trạng sẵn sàng. Một số lệnh chạy được trên máy của người viết nhưng khó lặp lại nguyên vẹn trên máy đồng đội hoặc trong CI.
+When using only `docker run`, operators have to remember each command with many flags: which image, which port to expose on the host, the network name, environment variables, which volume to mount, startup order, and how to check readiness. Some commands work on the author's machine but are difficult to reproduce identically on a teammate's machine or in CI.
 
-| Vấn đề khi chạy từng container | Cách Compose hỗ trợ |
+| Problem when running individual containers | How Compose helps |
 | --- | --- |
-| Mỗi thành phần có lệnh chạy và tham số khác nhau | Khai báo các thành phần dưới `services` trong một tệp YAML |
-| Thành phần phải tìm được nhau | Tạo mạng chung và phân giải tên service bằng DNS nội bộ |
-| Dữ liệu database biến mất khi xóa container | Gắn **named volume** vào thư mục dữ liệu |
-| API khởi động trước khi database sẵn sàng | Kết hợp `depends_on` với `healthcheck` để chờ trạng thái ban đầu |
-| Cấu hình khác nhau giữa các môi trường | Dùng biến môi trường, tham số nội suy và tệp cấu hình theo môi trường |
-| Khó dựng và dọn cả hệ thống | Dùng lệnh `docker compose up`, `ps`, `logs`, `exec`, `down` |
+| Each component has different run commands and parameters | Declare components under `services` in a single YAML file |
+| Components must be able to find each other | Create a shared network and resolve service names via internal DNS |
+| Database data disappears when the container is removed | Mount a **named volume** to the data directory |
+| The API starts before the database is ready | Combine `depends_on` with `healthcheck` to wait for initial readiness |
+| Configuration differs across environments | Use environment variables, interpolation parameters, and environment-specific config files |
+| Difficult to bring up and tear down the entire system | Use `docker compose up`, `ps`, `logs`, `exec`, `down` commands |
 
-**Docker Compose** giải quyết vấn đề này bằng cách mô tả một **ứng dụng nhiều container** dưới dạng cấu hình khai báo. Bạn mô tả trạng thái mong muốn của các service; Docker Compose đọc cấu hình và tạo/quản lý container, mạng, volume tương ứng thông qua Docker Engine.
+**Docker Compose** solves this problem by describing a **multi-container application** as a declarative configuration. You describe the desired state of the services; Docker Compose reads the configuration and creates/manages the corresponding containers, networks, and volumes through Docker Engine.
 
-Compose phù hợp đặc biệt với **môi trường phát triển**, **kiểm thử tích hợp**, bản demo và một số triển khai đơn giản trên một máy chủ. Nó không tự cung cấp cơ chế điều phối nhiều máy, tự chuyển vùng hoặc đảm bảo tính sẵn sàng cao như các hệ thống orchestration chuyên dụng.
+Compose is especially suitable for **development environments**, **integration testing**, demos, and some simple single-host deployments. It does not inherently provide multi-host orchestration, automatic failover across zones, or high availability guarantees like dedicated orchestration systems.
 
-## 2. Các khái niệm cốt lõi
+## 2. Core Concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Image** | Khuôn mẫu chứa chương trình, thư viện và cấu hình nền | `postgres:17-alpine` |
-| **Container** | Một thực thể đang chạy (hoặc đã dừng) từ image | Container PostgreSQL do Compose tạo |
-| **Service** | Định nghĩa cách chạy một loại thành phần; có thể có một hoặc nhiều container | `api`, `db` |
-| **Project** | Nhóm tài nguyên của một ứng dụng Compose, giúp tách các stack | `compose-demo` |
-| **Network** | Không gian kết nối và phân giải tên giữa container | `backend` |
-| **Volume** | Vùng lưu trữ độc lập với vòng đời container | `pgdata` |
-| **Secret** | Dữ liệu nhạy cảm được cấp cho container theo đường dẫn tệp | `/run/secrets/db_password` |
-| **Healthcheck** | Phép kiểm tra container có đang phục vụ đúng chức năng cần thiết hay không | `pg_isready`, `GET /health` |
+| **Image** | A template containing the program, libraries, and base configuration | `postgres:17-alpine` |
+| **Container** | A running (or stopped) instance created from an image | PostgreSQL container created by Compose |
+| **Service** | Definition of how a type of component runs; can have one or more containers | `api`, `db` |
+| **Project** | A group of resources for a Compose application, keeping stacks separated | `compose-demo` |
+| **Network** | Connectivity and name resolution space between containers | `backend` |
+| **Volume** | Storage area independent of the container lifecycle | `pgdata` |
+| **Secret** | Sensitive data provided to a container as a file path | `/run/secrets/db_password` |
+| **Healthcheck** | A check verifying whether a container is serving the required functionality properly | `pg_isready`, `GET /health` |
 
-Một service có thể được tạo từ image sẵn có bằng `image:` hoặc build image từ mã nguồn bằng `build:`. Compose thường dùng một tệp `compose.yaml` (cũng hỗ trợ tên `compose.yml`) ở thư mục dự án.
+A service can be created from an existing image using `image:` or built from source code using `build:`. Compose typically uses a `compose.yaml` file (also supports the name `compose.yml`) in the project directory.
 
-### Docker Compose khác Docker Engine thế nào?
+### How Does Docker Compose Differ from Docker Engine?
 
-Docker Engine thực sự tạo và chạy container. Docker Compose là công cụ cấu hình và phối hợp **nhiều tài nguyên Docker** thành một ứng dụng. Trong CLI hiện đại, cú pháp chính là **`docker compose`** (có dấu cách); `docker-compose` là cách gọi công cụ độc lập đời cũ thường gặp trong tài liệu cũ.
+Docker Engine actually creates and runs containers. Docker Compose is a tool for configuring and coordinating **multiple Docker resources** into one application. In the modern CLI, the primary syntax is **`docker compose`** (with a space); `docker-compose` refers to the legacy standalone tool commonly seen in older documentation.
 
-### Mạng nội bộ và cổng xuất bản
+### Internal Network and Published Ports
 
-Nếu `api` và `db` cùng thuộc mạng `backend`, API kết nối PostgreSQL bằng hostname `db` và cổng **5432 bên trong mạng Docker**. Tên `db` được Docker phân giải, không cần biết IP container.
+If `api` and `db` both belong to the `backend` network, the API connects to PostgreSQL using the hostname `db` and port **5432 inside the Docker network**. The name `db` is resolved by Docker without needing to know the container IP.
 
-`localhost` bên trong container API lại chỉ **chính container API**, không trỏ tới PostgreSQL. Cấu hình `ports: ["127.0.0.1:8080:3000"]` ánh xạ cổng 8080 của máy host vào cổng 3000 của API; nó không thay đổi cổng API phải dùng khi liên lạc nội bộ. Database không cần khai báo `ports` nếu chỉ API trong cùng mạng truy cập nó.
+`localhost` inside the API container refers to **the API container itself**, not PostgreSQL. The setting `ports: ["127.0.0.1:8080:3000"]` maps port 8080 on the host machine to port 3000 of the API; it does not change the port the API must use for internal communication. The database does not need `ports` declared if only the API on the same network accesses it.
 
-## 3. Minh họa luồng chạy
+## 3. Execution Flow Illustration
 
-Sơ đồ dưới thể hiện stack hai service: một API trả lời HTTP và một PostgreSQL lưu dữ liệu.
+The diagram below shows a two-service stack: an API serving HTTP responses and a PostgreSQL instance storing data.
 
 ~~~mermaid
 flowchart LR
-    U["Trình duyệt / curl"] -->|"localhost:8080"| A["Service api<br/>Container Node.js :3000"]
-    A -->|"DNS db, TCP 5432"| D["Service db<br/>Container PostgreSQL :5432"]
+    U["Browser / curl"] -->|"localhost:8080"| A["Service api<br/>Node.js container :3000"]
+    A -->|"DNS db, TCP 5432"| D["Service db<br/>PostgreSQL container :5432"]
     D --- V[("Named volume pgdata")]
-    S["Tệp secret cục bộ"] -.-> A
+    S["Local secret file"] -.-> A
     S -.-> D
-    subgraph B["Mạng Compose: backend"]
+    subgraph B["Compose network: backend"]
       A
       D
     end
 ~~~
 
-- **Trình duyệt** chỉ truy cập API qua cổng được publish trên host.
-- **API** truy cập database bằng tên service `db` trong mạng chung.
-- **PostgreSQL** ghi dữ liệu vào volume `pgdata`, nhờ đó việc thay container không tự động xóa dữ liệu.
-- **Secret** được Compose gắn dưới dạng tệp để ứng dụng đọc lúc chạy; người viết cấu hình không cần đưa mật khẩu vào lệnh chạy container.
+- **The browser** accesses only the API through the port published on the host.
+- **The API** accesses the database using the service name `db` on the shared network.
+- **PostgreSQL** writes data to the `pgdata` volume, so replacing the container does not automatically delete the data.
+- **The secret** is mounted as a file by Compose so the application reads it at runtime; the configuration author does not need to pass the password in the container run command.
 
-## 4. Thực hành: dựng API + PostgreSQL bằng Compose
+## 4. Hands-On: Running an API + PostgreSQL Stack with Compose
 
-Ví dụ bên dưới dùng Node.js và thư viện `pg` để truy vấn PostgreSQL. Nó minh họa trực tiếp việc kết nối service, chờ database sẵn sàng, sử dụng secret, giữ dữ liệu và kiểm tra sức khỏe ứng dụng.
+The example below uses Node.js and the `pg` library to query PostgreSQL. It directly demonstrates service connectivity, waiting for database readiness, using secrets, persisting data, and checking application health.
 
-**Điều kiện:** máy đã cài Docker Engine và Docker Compose plugin (Docker Desktop thường bao gồm chúng). Kiểm tra:
+**Prerequisites:** Docker Engine and the Docker Compose plugin are installed on the machine (Docker Desktop usually includes them). Verify with:
 
 ~~~bash
 docker version
 docker compose version
 ~~~
 
-Tạo một thư mục `compose-demo` với các tệp:
+Create a `compose-demo` directory with the following files:
 
 ~~~text
 compose-demo/
@@ -103,7 +103,7 @@ compose-demo/
     └── db_password.txt
 ~~~
 
-### 4.1. Khai báo `compose.yaml`
+### 4.1. Declaring `compose.yaml`
 
 ~~~yaml
 services:
@@ -168,19 +168,19 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-Đọc cấu hình theo chiều **service → kết nối → trạng thái**:
+Read the configuration along **service → connectivity → state**:
 
-- `api.build.context: .` yêu cầu build image API từ `Dockerfile` trong thư mục hiện tại.
-- `ports` chỉ công bố API trên địa chỉ loopback của máy host; PostgreSQL không được công bố ra host.
-- `DB_HOST: db` dựa vào DNS service trong mạng `backend`.
-- `${DB_USER:-app}` và `${DB_NAME:-appdb}` là phép **nội suy của Compose**: lấy giá trị từ môi trường shell hoặc tệp `.env`; nếu chưa có thì dùng giá trị mặc định sau `:-`.
-- `secrets` cho cả API và database quyền đọc cùng tệp `/run/secrets/db_password`. PostgreSQL hỗ trợ `POSTGRES_PASSWORD_FILE`; API sẽ tự đọc `DB_PASSWORD_FILE`.
-- `depends_on.db.condition: service_healthy` chờ healthcheck của `db` báo healthy **trước khi khởi tạo API**.
-- `healthcheck` API gửi yêu cầu tới `/health` và chỉ thành công khi API truy vấn được database.
-- `pgdata:/var/lib/postgresql/data` giữ dữ liệu PostgreSQL trong named volume. Phần bên trái là tên volume; phần bên phải là đường dẫn bên trong container.
-- `restart: unless-stopped` xử lý trường hợp tiến trình container thoát; **healthcheck báo unhealthy không tự động khiến Docker khởi động lại container**.
+- `api.build.context: .` instructs Compose to build the API image from the `Dockerfile` in the current directory.
+- `ports` publishes the API only on the host machine's loopback address; PostgreSQL is not published to the host.
+- `DB_HOST: db` relies on service DNS inside the `backend` network.
+- `${DB_USER:-app}` and `${DB_NAME:-appdb}` use **Compose interpolation**: taking the value from the shell environment or `.env` file, or falling back to the default after `:-` if unset.
+- `secrets` grants both the API and database read access to the same `/run/secrets/db_password` file. PostgreSQL supports `POSTGRES_PASSWORD_FILE`; the API reads `DB_PASSWORD_FILE` directly.
+- `depends_on.db.condition: service_healthy` waits for `db`'s healthcheck to report healthy **before creating/starting the API**.
+- The API `healthcheck` sends a request to `/health` and succeeds only when the API can query the database.
+- `pgdata:/var/lib/postgresql/data` persists PostgreSQL data in a named volume. The left side is the volume name; the right side is the path inside the container.
+- `restart: unless-stopped` handles cases where the container process exits; **an unhealthy healthcheck status does not automatically cause Docker to restart the container**.
 
-### 4.2. Tạo image và mã nguồn API
+### 4.2. Building the Image and API Source Code
 
 `Dockerfile`:
 
@@ -277,16 +277,16 @@ node_modules
 secrets
 ~~~
 
-Tệp `.dockerignore` tránh đưa các dữ liệu không cần thiết, đặc biệt thư mục secret, vào **build context**. Dockerfile cài dependency khi build để máy host không cần cài Node.js.
+The `.dockerignore` file prevents unnecessary data—especially the secrets directory—from being sent into the **build context**. The Dockerfile installs dependencies during the build so the host machine does not need Node.js installed.
 
-**Tạo secret cho môi trường demo.** Trên Bash (Linux/macOS hoặc môi trường tương thích):
+**Create the secret for the demo environment.** On Bash (Linux/macOS or compatible environments):
 
 ~~~bash
 mkdir -p secrets
 printf 'dev-only-change-me' > secrets/db_password.txt
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 New-Item -ItemType Directory -Force secrets | Out-Null
@@ -297,11 +297,11 @@ New-Item -ItemType Directory -Force secrets | Out-Null
 )
 ~~~
 
-Mật khẩu ở đây chỉ dùng cho bài thực hành cục bộ. Hãy thêm `secrets/` vào `.gitignore` trong dự án thật và sử dụng cơ chế cấp phát secret được quản lý phù hợp với môi trường triển khai. **Compose secret lấy từ tệp cục bộ không tự mã hóa tệp nguồn.**
+The password here is only for local hands-on practice. Add `secrets/` to `.gitignore` in real projects and use a managed secret provisioning mechanism appropriate for your deployment environment. **A Compose secret backed by a local file does not automatically encrypt the source file.**
 
-### 4.3. Kiểm tra và khởi động stack
+### 4.3. Validating and Starting the Stack
 
-Chạy các lệnh từ thư mục `compose-demo`:
+Run these commands from the `compose-demo` directory:
 
 ~~~bash
 docker compose config --quiet
@@ -310,19 +310,19 @@ docker compose ps
 docker compose logs -f api
 ~~~
 
-- `config --quiet` kiểm tra cấu hình Compose có phân tích được hay không; nó không chứng minh ứng dụng chạy đúng.
-- `up --build -d` build image API nếu cần, tạo các tài nguyên và chạy stack ở chế độ nền.
-- `ps` hiển thị container, cổng publish, trạng thái và thông tin health.
-- `logs -f api` theo dõi log của API; nhấn Ctrl+C chỉ ngừng theo dõi log, không dừng container.
+- `config --quiet` checks whether the Compose configuration can be parsed; it does not prove that the application runs correctly.
+- `up --build -d` builds the API image if needed, creates the resources, and runs the stack in detached (background) mode.
+- `ps` displays containers, published ports, status, and health information.
+- `logs -f api` follows the API logs; pressing Ctrl+C only stops following logs and does not stop the container.
 
-Mở `http://localhost:8080/` trong trình duyệt hoặc dùng:
+Open `http://localhost:8080/` in a browser or use:
 
 ~~~bash
 curl http://localhost:8080/
 curl http://localhost:8080/health
 ~~~
 
-Kết quả mẫu của `/` có dạng:
+A sample response from `/` looks like:
 
 ~~~json
 {
@@ -331,9 +331,9 @@ Kết quả mẫu của `/` có dạng:
 }
 ~~~
 
-Giá trị `db_time` là thời điểm trả về từ PostgreSQL nên mỗi lần gọi có thể khác nhau. Endpoint `/health` trả về `ok` khi kết nối tới database hoạt động.
+The `db_time` value is the timestamp returned from PostgreSQL, so it differs on each request. The `/health` endpoint returns `ok` when the database connection succeeds.
 
-### 4.4. Quan sát từ bên trong container
+### 4.4. Inspecting from Inside the Containers
 
 ~~~bash
 docker compose exec api node -e "console.log(process.env.DB_HOST)"
@@ -341,11 +341,11 @@ docker compose exec db pg_isready -U app -d appdb
 docker compose logs --tail=50 db
 ~~~
 
-Lệnh đầu tiên in `db`, xác nhận API dùng tên service làm hostname. Lệnh thứ hai kiểm tra PostgreSQL có nhận kết nối trong container DB; nếu bạn đổi `DB_USER`/`DB_NAME`, hãy thay `app`/`appdb` tương ứng.
+The first command prints `db`, confirming that the API uses the service name as the hostname. The second command checks whether PostgreSQL is accepting connections inside the DB container; if you changed `DB_USER`/`DB_NAME`, substitute `app`/`appdb` accordingly.
 
-### 4.5. Kiểm chứng dữ liệu bền vững
+### 4.5. Verifying Data Persistence
 
-Tạo một bảng và thêm dữ liệu trực tiếp qua PostgreSQL:
+Create a table and insert data directly via PostgreSQL:
 
 ~~~bash
 docker compose exec db psql -U app -d appdb -c "CREATE TABLE IF NOT EXISTS demo (id integer PRIMARY KEY, note text);"
@@ -355,105 +355,105 @@ docker compose up -d
 docker compose exec db psql -U app -d appdb -c "SELECT * FROM demo;"
 ~~~
 
-Sau `down` và `up`, dòng `(1, persisted)` vẫn còn vì `pgdata` được giữ lại. Ở đây `down` xóa container và network do project tạo, **không xóa named volume theo mặc định**.
+After `down` and `up`, the row `(1, persisted)` is still present because `pgdata` was preserved. Here `down` removes containers and networks created by the project, **without removing named volumes by default**.
 
-**Cẩn thận:** `docker compose down -v` còn xóa các named volume của project. Chỉ dùng lệnh này khi thực sự muốn xóa dữ liệu bài thực hành; đừng dùng nó cho database cần giữ lại.
+**Caution:** `docker compose down -v` also removes the project's named volumes. Use this command only when you genuinely want to delete lab data; never run it against a database you need to keep.
 
-## 5. Compose xử lý phụ thuộc như thế nào?
+## 5. How Does Compose Handle Dependencies?
 
-Có ba mức cần phân biệt:
+There are three levels to distinguish:
 
-1. **Container được tạo/khởi động:** `depends_on` dạng ngắn chỉ thiết lập quan hệ thứ tự, không đảm bảo thành phần phụ thuộc đã nhận được kết nối.
-2. **Service sẵn sàng lúc ban đầu:** `depends_on` với `condition: service_healthy` chờ healthcheck báo thành công trước khi Compose tạo service phụ thuộc.
-3. **Service vẫn hoạt động sau khi hệ thống chạy:** database có thể mất kết nối bất cứ lúc nào do restart hoặc lỗi mạng. Ứng dụng phải xử lý timeout, reconnect/retry hợp lý và lỗi nghiệp vụ; `depends_on` không thay thế các cơ chế đó.
+1. **Container created/started:** Short-form `depends_on` only establishes ordering and does not guarantee that the dependency is already accepting connections.
+2. **Service initially ready:** `depends_on` with `condition: service_healthy` waits for the healthcheck to succeed before Compose creates/starts the dependent service.
+3. **Service remains operational after startup:** The database can lose connectivity at any time due to restarts or network errors. The application must handle timeouts, proper reconnect/retry logic, and business errors; `depends_on` does not replace those mechanisms.
 
-Healthcheck cần phản ánh **khả năng phục vụ thực sự**. Ví dụ, một kiểm tra HTTP luôn trả 200 chưa đủ nếu API cần database để xử lý yêu cầu. Trong bản demo, `/health` thực hiện `SELECT 1` nên khi database không truy cập được, endpoint trả 503. Với hệ thống lớn, thường tách **liveness** (tiến trình còn hoạt động) khỏi **readiness** (có thể nhận yêu cầu) để tránh khởi động lại tiến trình do lỗi phụ thuộc tạm thời.
+A healthcheck must reflect **actual ability to serve traffic**. For example, an HTTP check that always returns 200 is insufficient if the API depends on the database to process requests. In the demo, `/health` executes `SELECT 1`, so when the database is unreachable, the endpoint returns 503. In larger systems, **liveness** (the process is alive) is often separated from **readiness** (it can accept requests) to avoid restarting a process due to transient dependency failures.
 
-Compose cũng không tự tạo schema, chạy migration hay rollback database. Các bước đó cần được quản lý riêng bằng script, job hoặc pipeline.
+Compose also does not automatically create schemas, run migrations, or roll back databases. Those steps must be managed separately via scripts, jobs, or pipelines.
 
-## 6. Biến môi trường, secret, network và volume: các ranh giới cần nhớ
+## 6. Environment Variables, Secrets, Networks, and Volumes: Boundaries to Remember
 
-### 6.1. `.env` không giống `environment`
+### 6.1. `.env` Is Not the Same as `environment`
 
-Một tệp `.env` nằm cạnh `compose.yaml` có thể chứa:
+A `.env` file next to `compose.yaml` may contain:
 
 ~~~dotenv
 DB_USER=app
 DB_NAME=appdb
 ~~~
 
-Compose dùng các giá trị này để thay thế biểu thức như `${DB_USER:-app}` khi đọc YAML. Chỉ các biến được khai báo trong `environment` (hoặc `env_file`) mới được đưa vào môi trường tiến trình trong container. Việc biến xuất hiện trong `.env` **không có nghĩa** mọi container tự nhận biến đó.
+Compose uses these values to substitute expressions like `${DB_USER:-app}` when reading the YAML. Only variables declared in `environment` (or `env_file`) are injected into the process environment inside the container. Having a variable appear in `.env` **does not mean** every container automatically receives that variable.
 
-`env_file` là cách tiện để đưa nhiều biến vào container, nhưng cũng **không phải kho secret bảo mật**. Trong bài này, mật khẩu được đọc từ tệp secret thay vì truyền trực tiếp qua `environment`.
+`env_file` is a convenient way to pass many variables into a container, but it is also **not a secure secret store**. In this lesson, the password is read from a secret file rather than passed directly via `environment`.
 
-### 6.2. Volume khác bind mount
+### 6.2. Volumes vs. Bind Mounts
 
-- **Named volume** (`pgdata:/var/lib/postgresql/data`): Docker quản lý vị trí lưu trữ, thích hợp cho dữ liệu database cần tồn tại sau khi tạo lại container.
-- **Bind mount** (`./src:/app/src`): ánh xạ một thư mục cụ thể trên máy host vào container, tiện cho phát triển và hot reload.
-- **Dữ liệu bên trong filesystem container**: có thể mất khi xóa container; không nên đặt dữ liệu quan trọng ở đó.
+- **Named volume** (`pgdata:/var/lib/postgresql/data`): Docker manages the storage location, suitable for database data that must survive container recreation.
+- **Bind mount** (`./src:/app/src`): Maps a specific directory on the host machine into the container, convenient for development and hot reload.
+- **Data inside the container filesystem**: Can be lost when the container is removed; important data should not be placed there.
 
-Volume giúp dữ liệu bền vững khi thay container trên **cùng môi trường Docker**, nhưng không tự đồng bộ sang máy khác và **không thay thế backup**.
+Volumes keep data persistent across container replacements on **the same Docker environment**, but they do not automatically sync to other machines and **do not replace backups**.
 
-### 6.3. Network không đồng nghĩa publish port
+### 6.3. Networks Are Not Port Publishing
 
-Các service cùng mạng Compose thường có thể gọi nhau bằng tên service dù không có `ports`. `ports` chỉ cần khi cần nhận kết nối **từ bên ngoài container/network đó**, chẳng hạn từ máy host. Hạn chế publish cổng database giúp giảm bề mặt truy cập không cần thiết.
+Services on the same Compose network can usually call each other by service name even without `ports`. `ports` is only needed when accepting connections **from outside that container/network**, such as from the host machine. Avoiding publishing database ports reduces unnecessary exposure.
 
-Nếu ứng dụng có nhiều nhóm thành phần, có thể khai báo mạng riêng như `frontend` và `backend`, sau đó chỉ gắn service vào những mạng cần thiết. Không nên coi network nội bộ là cơ chế phân quyền hoàn chỉnh; vẫn cần xác thực, quản lý secret và kiểm soát kết nối ở các lớp phù hợp.
+If an application has multiple component tiers, you can declare separate networks such as `frontend` and `backend`, and attach each service only to the networks it needs. Internal networks should not be treated as a complete authorization mechanism; authentication, secret management, and connection controls are still required at the appropriate layers.
 
-### 6.4. Một stack có thể được tái tạo đến mức nào?
+### 6.4. How Reproducible Is a Stack?
 
-Tệp YAML lưu lại **cách ghép các service**, không tự đóng băng mọi dependency. Để kết quả đồng nhất giữa máy cá nhân và CI:
+A YAML file captures **how services are wired together**, not every frozen dependency automatically. To get consistent results between local machines and CI:
 
-- Commit `compose.yaml`, Dockerfile, mã nguồn và **lockfile dependency** vào Git; không commit secret thật.
-- Dùng phiên bản image cụ thể; với yêu cầu tái lập nghiêm ngặt, pin cả image digest.
-- Tách cấu hình theo môi trường và kiểm tra giá trị được Compose nội suy trước khi chạy.
-- Dùng project name khác nhau (ví dụ `docker compose -p integration_123 ...`) để các lượt kiểm thử không dùng chung container, network và named volume theo project.
-- Thiết kế dữ liệu khởi tạo, migration và bước dọn dữ liệu test rõ ràng. Nếu dùng lại volume cũ thì kết quả test có thể phụ thuộc trạng thái từ lần trước.
+- Commit `compose.yaml`, the Dockerfile, source code, and **dependency lockfiles** to Git; do not commit real secrets.
+- Use specific image versions; for strict reproducibility, pin image digests as well.
+- Separate configurations per environment and inspect the interpolated values from Compose before running.
+- Use distinct project names (for example, `docker compose -p integration_123 ...`) so test runs do not share containers, networks, and project-scoped named volumes.
+- Design seed data, migrations, and test data cleanup explicitly. Reusing an old volume can cause test results to depend on leftover state from a previous run.
 
-Trong ví dụ tối giản, Dockerfile chạy `npm install` nên dependency gián tiếp còn có thể thay đổi khi build lại. Với pipeline thực tế, tạo và commit `package-lock.json`, thay bước cài đặt thành `npm ci --omit=dev` để giảm sai khác giữa các lần build.
+In the minimal example, the Dockerfile runs `npm install`, so transitive dependencies can still change on rebuilds. In real pipelines, generate and commit `package-lock.json` and replace the install step with `npm ci --omit=dev` to reduce drift across builds.
 
-## 7. Bộ lệnh Compose thường dùng
+## 7. Common Compose Commands
 
-| Lệnh | Khi nào dùng |
+| Command | When to use |
 | --- | --- |
-| `docker compose config` | Xem cấu hình sau khi hợp nhất/nội suy biến; lưu ý đầu ra có thể lộ giá trị cấu hình nhạy cảm |
-| `docker compose up -d --build` | Dựng hoặc cập nhật stack ở chế độ nền |
-| `docker compose ps` | Xem service và trạng thái container |
-| `docker compose logs -f --tail=100 api` | Theo dõi 100 dòng log gần nhất của API |
-| `docker compose exec api sh` | Vào shell của container API đang chạy |
-| `docker compose run --rm api ...` | Chạy lệnh một lần trong một container mới theo cấu hình service |
-| `docker compose restart api` | Khởi động lại container của API |
-| `docker compose stop` / `start` | Dừng / chạy lại container hiện có |
-| `docker compose down` | Dỡ container và network của stack, giữ named volume mặc định |
-| `docker compose down -v` | Dỡ stack và **xóa cả named volume**, làm mất dữ liệu trong đó |
+| `docker compose config` | View the merged/interpolated configuration; note that output may expose sensitive config values |
+| `docker compose up -d --build` | Bring up or update the stack in detached mode |
+| `docker compose ps` | Inspect services and container status |
+| `docker compose logs -f --tail=100 api` | Follow the latest 100 log lines of the API |
+| `docker compose exec api sh` | Open a shell inside the running API container |
+| `docker compose run --rm api ...` | Run a one-off command in a new container using the service configuration |
+| `docker compose restart api` | Restart the API container |
+| `docker compose stop` / `start` | Stop / restart existing containers |
+| `docker compose down` | Tear down containers and networks of the stack, preserving named volumes by default |
+| `docker compose down -v` | Tear down the stack and **also delete named volumes**, losing the data inside them |
 
-Khi sử dụng nhiều tệp Compose, có thể chỉ định thứ tự bằng `-f compose.yaml -f compose.dev.yaml`; tệp phía sau ghi đè hoặc bổ sung cấu hình theo quy tắc merge của Compose. Hãy kiểm tra kết quả cuối bằng `docker compose config`.
+When using multiple Compose files, you can specify the order with `-f compose.yaml -f compose.dev.yaml`; later files override or supplement earlier configuration according to Compose merge rules. Always verify the final result with `docker compose config`.
 
-## 8. Xử lý sự cố thường gặp
+## 8. Troubleshooting Common Issues
 
-| Triệu chứng | Nguyên nhân đáng kiểm tra | Cách kiểm tra/xử lý |
+| Symptom | Likely cause to check | How to check / resolve |
 | --- | --- | --- |
-| `port is already allocated` | Cổng 8080 trên máy host đang được dùng | Kiểm tra tiến trình đang chiếm cổng hoặc đổi phần bên trái trong `ports`, ví dụ `127.0.0.1:8081:3000` |
-| API không kết nối được DB | Dùng `localhost` thay cho `db`; sai tên service, cổng hoặc network | Kiểm tra `DB_HOST`, danh sách `networks`, log API/DB và `docker compose ps` |
-| Container DB đã chạy nhưng API lỗi | PostgreSQL đang khởi tạo hoặc healthcheck chưa thành công | Kiểm tra `docker compose logs db` và `docker compose ps`; đảm bảo `depends_on.condition: service_healthy` |
-| `password authentication failed` | Mật khẩu không khớp; volume chứa database được tạo với mật khẩu cũ | Kiểm tra secret và thông tin khởi tạo. Đổi `POSTGRES_PASSWORD_FILE` sau khi database đã khởi tạo **không tự đổi mật khẩu role hiện có** |
-| Biến môi trường không có giá trị mong đợi | Nhầm biến dùng cho nội suy YAML với biến truyền vào container | Xem `docker compose config` và `docker compose exec api env`; tránh công khai giá trị nhạy cảm |
-| Thay image nhưng dữ liệu DB không thay đổi | Named volume vẫn chứa trạng thái cũ | Xác định có cần migration hoặc reset dữ liệu test không; không vội xóa volume |
-| Sửa mã nguồn nhưng API chưa đổi | Image được build từ mã cũ | Chạy `docker compose up -d --build`; cân nhắc bind mount và chế độ watch khi phát triển |
-| API báo `unhealthy` nhưng container vẫn chạy | Healthcheck thất bại; trạng thái unhealthy không đồng nghĩa container tự restart | Gọi endpoint health, xem log và kiểm tra phụ thuộc; điều chỉnh kiểm tra/khắc phục nguyên nhân gốc |
+| `port is already allocated` | Host port 8080 is already in use | Check which process occupies the port or change the left side in `ports`, e.g., `127.0.0.1:8081:3000` |
+| API cannot connect to DB | Using `localhost` instead of `db`; wrong service name, port, or network | Check `DB_HOST`, `networks` list, API/DB logs, and `docker compose ps` |
+| DB container is running but API errors | PostgreSQL is still initializing or healthcheck has not passed | Check `docker compose logs db` and `docker compose ps`; ensure `depends_on.condition: service_healthy` |
+| `password authentication failed` | Password mismatch; database volume was initialized with an old password | Check the secret and initialization info. Changing `POSTGRES_PASSWORD_FILE` after DB initialization **does not automatically update existing role passwords** |
+| Environment variable lacks expected value | Confusing YAML interpolation variables with container environment variables | Inspect `docker compose config` and `docker compose exec api env`; avoid exposing sensitive values |
+| Changed image but DB data did not change | Named volume still holds previous state | Determine whether migrations or a test data reset are needed; do not hastily delete the volume |
+| Edited source code but API did not change | Image was built from old code | Run `docker compose up -d --build`; consider bind mounts and watch mode during development |
+| API reports `unhealthy` but container keeps running | Healthcheck failed; unhealthy status does not trigger an automatic container restart | Call the health endpoint, inspect logs and dependencies; adjust the check or fix the root cause |
 
-**Quy trình chẩn đoán ngắn:** bắt đầu với `docker compose config --quiet`, tiếp theo `docker compose ps`, `docker compose logs --tail=100 <service>`, rồi `docker compose exec <service> ...` để kiểm tra bên trong container. Cách này giúp xác định lỗi thuộc cấu hình, quá trình khởi động, mạng hay logic ứng dụng.
+**Short diagnostic workflow:** start with `docker compose config --quiet`, then `docker compose ps`, `docker compose logs --tail=100 <service>`, and finally `docker compose exec <service> ...` to inspect inside the container. This helps pinpoint whether the fault lies in configuration, startup, networking, or application logic.
 
-## 9. Câu hỏi tự kiểm tra và bài tập thực hành
+## 9. Self-Check Questions and Practice Exercises
 
-1. Nếu API chạy trong container và database thuộc service `db`, vì sao chuỗi kết nối `localhost:5432` thường sai? Hãy nêu hostname đúng.
-2. Vì sao `depends_on` không đảm bảo ứng dụng không bao giờ gặp lỗi kết nối sau khi đã khởi động?
-3. Điều gì xảy ra với dữ liệu PostgreSQL khi chạy `docker compose down`? Điều gì khác đi nếu thêm `-v`?
-4. Hãy đổi cổng công bố API từ 8080 sang 8081 **mà không đổi cổng bên trong container**, sau đó gọi endpoint `/health` để xác nhận.
-5. Hãy chủ động dừng service `db` trong môi trường demo, quan sát HTTP 503 từ API; khởi động lại `db` và kiểm tra khả năng phục hồi. Giải thích vì sao ứng dụng vẫn cần xử lý lỗi dù đã có healthcheck.
+1. If the API runs in a container and the database belongs to the `db` service, why is the connection string `localhost:5432` usually wrong? State the correct hostname.
+2. Why does `depends_on` not guarantee that an application will never encounter connection errors after startup?
+3. What happens to PostgreSQL data when running `docker compose down`? What changes if you add `-v`?
+4. Change the published API port from 8080 to 8081 **without changing the port inside the container**, then call the `/health` endpoint to verify.
+5. Intentionally stop the `db` service in the demo environment and observe the HTTP 503 from the API; restart `db` and verify recovery. Explain why the application still needs error handling even with a healthcheck configured.
 
-**Tiêu chí hoàn thành:** bạn giải thích được vai trò từng service, chạy được `docker compose up -d --build`, truy cập API từ máy host, chỉ ra cách API kết nối DB qua tên service, xác nhận dữ liệu tồn tại sau `down`/`up` và biết khi nào tuyệt đối không dùng `down -v`.
+**Completion criteria:** you can explain the role of each service, run `docker compose up -d --build`, access the API from the host machine, explain how the API connects to the DB via service name, verify that data persists across `down`/`up`, and know when you must never use `down -v`.
 
-## Kết luận
+## Conclusion
 
-Docker Compose biến các lệnh khởi tạo container rời rạc thành một **mô tả chung có thể lưu phiên bản và tái sử dụng** cho toàn bộ stack. Giá trị chính không chỉ ở việc chạy nhiều container bằng một lệnh, mà còn ở khả năng mô tả **quan hệ giữa các service, mạng nội bộ, dữ liệu bền vững, cấu hình và điều kiện sẵn sàng**. Dùng các cơ chế này đúng cách giúp môi trường phát triển và kiểm thử tích hợp nhất quán hơn, đồng thời tạo nền tảng để chẩn đoán sự cố có hệ thống.
+Docker Compose turns scattered container startup commands into a **shared, versionable, and reusable description** for an entire stack. Its core value is not just starting multiple containers with one command, but also describing **relationships between services, internal networking, persistent data, configuration, and readiness conditions**. Using these mechanisms properly makes development and integration testing environments more consistent while providing a foundation for systematic troubleshooting.

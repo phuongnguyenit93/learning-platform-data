@@ -1,24 +1,24 @@
-# Các chiến lược lưu lịch sử và đánh đổi về truy vấn với dung lượng
+# History Storage Strategies and Trade-Offs Between Query Performance and Storage
 
-Trong một hệ thống dùng Hibernate, nhu cầu lưu lịch sử không chỉ là thêm `createdAt` và `updatedAt` vào bảng nghiệp vụ. Các câu hỏi thường gặp là: **Đơn hàng ở revision 150 có trạng thái gì? Ai đổi giá? Một entity từng bị xóa chưa? Tại ngày chốt sổ, tập bản ghi có dữ liệu như thế nào?**
+In a system using Hibernate, history storage needs go beyond adding `createdAt` and `updatedAt` to business tables. Common questions include: **What status did the order have at revision 150? Who changed the price? Was an entity ever deleted? At closing date, what did the record set contain?**
 
-Hibernate Envers là một phần mở rộng của Hibernate ORM nhằm lưu **lịch sử các phiên bản entity** khi thao tác tạo, sửa, xóa đi qua cơ chế ORM được Envers theo dõi. Khi bật audit, Envers thường lưu các trạng thái đã được audit vào bảng lịch sử, ví dụ `purchase_orders_AUD`, và liên kết với một bảng revision chung như `REVINFO`.
+Hibernate Envers is an extension of Hibernate ORM designed to store **entity version history** when create, modify, and delete operations pass through ORM paths tracked by Envers. When auditing is enabled, Envers typically saves audited states into a history table, such as `purchase_orders_AUD`, and links them to a shared revision table such as `REVINFO`.
 
-Tuy nhiên, một lịch sử có thể gồm hàng triệu hoặc hàng tỷ phiên bản. Khi quy mô tăng, ta phải đánh đổi giữa:
+However, a history can grow to millions or billions of versions. As scale grows, you face trade-offs among:
 
-- **Chi phí ghi:** mỗi entity thay đổi tạo bao nhiêu câu SQL và index updates?
-- **Chi phí lưu:** bao nhiêu bản chụp, cột audit, khóa ngoại, index và retention data?
-- **Chi phí truy vấn:** muốn biết trạng thái tại một revision phải tìm bản phù hợp bằng subquery hay kiểm tra khoảng hiệu lực?
-- **Chi phí vận hành:** partition, archive, cleanup, migration, replication, backup và kiểm toán.
-- **Độ đúng:** revision, thời gian giao dịch, actor, quan hệ, xóa, bulk updates và quyền truy cập.
+- **Write cost:** how many SQL statements and index updates does each entity change generate?
+- **Storage cost:** how many snapshots, audit columns, foreign keys, indexes, and retention data?
+- **Query cost:** to find state at a revision, must we find the matching record via a subquery or check a validity interval?
+- **Operational cost:** partitioning, archiving, cleanup, migrations, replication, backups, and auditing.
+- **Correctness:** revisions, transaction times, actors, relationships, deletions, bulk updates, and access control.
 
-Bài học thuộc chương **Lịch sử với Envers**, tập trung vào **DefaultAuditStrategy** và **ValidityAuditStrategy**, cùng những quyết định khác về snapshot/delta, phạm vi audit, modified flags và retention. Mục tiêu không phải chọn chiến lược “nhanh nhất” theo khẩu hiệu, mà là hiểu dữ liệu được lưu ra sao, SQL lịch sử thường được thực thi như thế nào và cách đánh giá trên workload thật.
+This lesson belongs to the **History with Envers** chapter and focuses on **DefaultAuditStrategy** and **ValidityAuditStrategy**, alongside other decisions on snapshots/deltas, audit scope, modified flags, and retention. The goal is not picking the "fastest" strategy by slogan, but understanding how data is stored, how historical SQL is typically executed, and how to evaluate against real workloads.
 
 ---
 
-## 1. Envers giải quyết vấn đề gì?
+## 1. What Problem Does Envers Solve?
 
-Giả sử entity:
+Suppose entity:
 
 ~~~java
 package com.example.orders;
@@ -64,7 +64,7 @@ public enum OrderStatus {
 }
 ~~~
 
-Nếu entity trải qua:
+If the entity goes through:
 
 ~~~text
 Revision 12: INSERT   Order 9001, status=DRAFT,     total=100
@@ -74,19 +74,19 @@ Revision 41: UPDATE   Order 9001, status=COMPLETED, total=120
 Revision 58: DELETE   Order 9001
 ~~~
 
-Ta muốn truy vấn:
+We want to query:
 
-- Trạng thái của Order 9001 ở revision 25.
-- Những revision đã thay đổi Order 9001.
-- Ai đã thực hiện revision 27.
-- Tại revision 35, có bao nhiêu Order ở trạng thái PAID?
-- Khi xóa ở revision 58, audit history còn thông tin nào?
+- Order 9001's status at revision 25.
+- Which revisions modified Order 9001.
+- Who performed revision 27.
+- At revision 35, how many Orders were in PAID status?
+- When deleted at revision 58, what information remains in audit history?
 
-Đó là mục tiêu của Envers: **truy vết các trạng thái của entity qua những revision**.
+That is Envers's goal: **tracing entity states across revisions**.
 
-### 1.1. Envers không thay thế bảng nghiệp vụ
+### 1.1. Envers Does Not Replace Business Tables
 
-Bảng `purchase_orders` vẫn chứa **trạng thái hiện tại** để phục vụ các yêu cầu đọc/ghi thông thường. Bảng audit ghi lại các revision đã được Envers quan sát.
+The `purchase_orders` table still holds **current state** to serve regular read/write requests. Audit tables record revisions observed by Envers.
 
 ~~~mermaid
 flowchart LR
@@ -99,27 +99,27 @@ flowchart LR
     G --> F
 ~~~
 
-Không nên thay mọi truy vấn nghiệp vụ hiện tại bằng truy vấn audit: bảng lịch sử phục vụ mục đích khác, có cardinality và index strategy khác.
+Do not replace normal business queries with audit queries: history tables serve a different purpose, with different cardinalities and index strategies.
 
-### 1.2. Revision không phải timestamp
+### 1.2. Revision Is Not a Timestamp
 
-Một revision là một **mốc thay đổi do Envers ghi nhận**. Nhiều entity được sửa trong cùng một transaction có thể thuộc cùng một revision. Revision entity có thể chứa timestamp và metadata của lần ghi.
+A revision is a **change milestone recorded by Envers**. Multiple entities modified in the same transaction can belong to the same revision. The revision entity can hold a timestamp and write metadata.
 
-Revision number không phải đồng hồ thực và không tự đảm bảo giống thứ tự commit trong mọi kịch bản concurrency. Nếu cần legal ordering theo thời điểm commit chính xác, phải xác minh contract transaction/database cụ thể; Envers không phải một global commit-order log tuyệt đối.
+Revision numbers are not a real-time clock and do not automatically match commit order across all concurrency scenarios. If legal ordering by exact commit time is required, verify specific transaction/database contracts; Envers is not an absolute global commit-order log.
 
-### 1.3. Lịch sử trạng thái khác sự kiện nghiệp vụ
+### 1.3. State History Differs from Business Events
 
-Một bản audit ghi:
+An audit record recording:
 
 ~~~text
 status: DRAFT → PAID
 ~~~
 
-không tự giải thích **vì sao** thay đổi hoặc đảm bảo đã có một PaymentSucceeded event bên ngoài DB. Envers lưu entity-state history, không phải đầy đủ event sourcing, message delivery hay immutable compliance log.
+does not itself explain **why** it changed or guarantee a `PaymentSucceeded` event happened outside the DB. Envers stores entity-state history, not full event sourcing, message delivery, or immutable compliance logs.
 
-## 2. Thiết lập Envers cơ bản
+## 2. Basic Envers Setup
 
-Trong dự án Maven dùng Hibernate ORM 6.x, thêm module Envers có phiên bản tương thích với Hibernate core (thường do BOM/dependency management quản lý):
+In a Maven project using Hibernate ORM 6.x, add the Envers module at a version compatible with Hibernate core (usually managed by BOM/dependency management):
 
 ~~~xml
 <dependency>
@@ -128,9 +128,9 @@ Trong dự án Maven dùng Hibernate ORM 6.x, thêm module Envers có phiên b�
 </dependency>
 ~~~
 
-Với Hibernate 5.x, tọa độ group/artifact và cấu hình có thể khác. Luôn giữ Envers và ORM cùng dòng phiên bản được hỗ trợ.
+With Hibernate 5.x, group/artifact coordinates and configuration may differ. Always keep Envers and ORM on the same supported release line.
 
-Annotation cơ bản:
+Basic annotation:
 
 ~~~java
 import org.hibernate.envers.Audited;
@@ -145,11 +145,11 @@ public class Customer {
 }
 ~~~
 
-Envers theo dõi các thay đổi của những entity/properties đã được cấu hình audit qua **đường ghi ORM thông thường**.
+Envers tracks changes to entities/properties configured for auditing via **normal ORM write paths**.
 
-### 2.1. Các bảng thường được tạo
+### 2.1. Tables Commonly Created
 
-Ví dụ minh họa cấu trúc, không phải DDL chính xác mọi dialect:
+Illustrative structure example, not exact DDL for every dialect:
 
 ~~~sql
 CREATE TABLE REVINFO (
@@ -168,29 +168,29 @@ CREATE TABLE purchase_orders_AUD (
 );
 ~~~
 
-Tên bảng/cột, kiểu khóa, constraints và chiến lược ID phụ thuộc naming strategies, Envers config, mapping và database. Một số schema có thêm cột quan hệ, column flags hoặc end-revision columns.
+Table/column names, key types, constraints, and ID strategies depend on naming strategies, Envers config, mappings, and the database. Some schemas add relation columns, flag columns, or end-revision columns.
 
-### 2.2. Ý nghĩa ba thành phần chung
+### 2.2. Meaning of the Three Common Components
 
-| Cột | Vai trò |
+| Column | Role |
 | --- | --- |
-| `id` | Định danh entity được audit |
-| `REV` | Revision mà phiên bản này xuất hiện |
-| `REVTYPE` | Loại thao tác ADD, MOD, DEL |
+| `id` | Identifier of the audited entity |
+| `REV` | Revision at which this version appeared |
+| `REVTYPE` | Operation type: ADD, MOD, DEL |
 
-Envers biểu diễn `RevisionType` thông thường là:
+Envers typically represents `RevisionType` as:
 
-- `ADD`: entity được tạo.
-- `MOD`: entity được sửa.
-- `DEL`: entity bị xóa.
+- `ADD`: entity was created.
+- `MOD`: entity was modified.
+- `DEL`: entity was deleted.
 
-Các mã lưu trữ thường là 0/1/2 tương ứng, nhưng application code nên dùng API/enum thay vì phụ thuộc raw number không được version hóa trong contract của mình.
+Stored codes are usually 0/1/2 respectively, yet application code should use the API/enum instead of relying on unversioned raw numbers in its contracts.
 
-## 3. Envers lưu snapshot hay delta?
+## 3. Does Envers Store Snapshots or Deltas?
 
-Một hiểu nhầm quan trọng là “Envers chỉ ghi những cột đã đổi”. Với mô hình audit entity thông thường, Envers lưu **trạng thái của các thuộc tính được audit** tại revision, tức gần với *full-state snapshot theo mỗi lần thay đổi*, không phải một diff chỉ gồm changed properties.
+An important misconception is "Envers only writes changed columns". Under normal entity auditing, Envers stores **the state of audited properties** at the revision, which is close to a *full-state snapshot per change*, not a diff containing only modified properties.
 
-Giả sử Order có:
+Suppose Order has:
 
 ~~~text
 id = 9001
@@ -200,7 +200,7 @@ customerId = 77
 shippingAddress = "A"
 ~~~
 
-Nếu chỉ đổi `totalAmount`, audit row mới vẫn thường có:
+If only `totalAmount` changes, the new audit row still typically contains:
 
 ~~~text
 id = 9001
@@ -212,19 +212,19 @@ customerId = 77
 shippingAddress = "A"
 ~~~
 
-### 3.1. Vì sao snapshot giúp truy vấn?
+### 3.1. Why Do Snapshots Help Queries?
 
-Muốn biết trạng thái entity ở revision 27, chỉ cần tìm **phiên bản audit có hiệu lực tại revision đó**. Không nhất thiết replay mọi delta từ lúc entity được tạo.
+To know the entity state at revision 27, you only need to locate **the audit version effective at that revision**. You do not have to replay every delta since the entity was created.
 
-### 3.2. Giá phải trả
+### 3.2. The Cost Paid
 
-Nếu entity có 30 audited fields, mỗi lần chỉ đổi 1 field, bản audit mới vẫn thường lưu các giá trị của nhiều field không đổi. Với hàng triệu updates, chi phí lưu trữ có thể đáng kể.
+If an entity has 30 audited fields and each edit only changes 1 field, the new audit row still repeats values of many unchanged fields. With millions of updates, storage cost can be substantial.
 
-### 3.3. Modified flags không biến Envers thành delta log
+### 3.3. Modified Flags Do Not Turn Envers into a Delta Log
 
-Khi bật modified flags, Envers bổ sung thông tin **trường nào đã thay đổi** tại revision. Cơ chế này không có nghĩa toàn bộ cột không đổi được loại bỏ khỏi audit row.
+When modified flags are enabled, Envers adds information indicating **which field changed** at the revision. This does not mean unchanged columns are omitted from the audit row.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Entity
@@ -234,7 +234,7 @@ public class PurchaseOrder {
 }
 ~~~
 
-Audit table có thể thêm các cột như:
+The audit table can gain columns such as:
 
 ~~~text
 status_MOD
@@ -242,7 +242,7 @@ totalAmount_MOD
 shippingAddress_MOD
 ~~~
 
-Một row sau khi đổi amount có thể là:
+A row after changing amount might be:
 
 ~~~text
 status_MOD = false
@@ -250,38 +250,38 @@ totalAmount_MOD = true
 shippingAddress_MOD = false
 ~~~
 
-Snapshot vẫn lưu các giá trị audited cùng những flag bổ sung. Như vậy **dễ truy vấn “đổi field nào?” hơn nhưng tốn thêm dung lượng và write overhead**.
+The snapshot still stores the audited values alongside those extra flags. Thus it is **easier to query "which field changed?" at the expense of extra storage and write overhead**.
 
-## 4. Hai chiến lược audit chính của Envers
+## 4. Envers's Two Main Audit Strategies
 
-Envers cung cấp hai chiến lược đáng chú ý:
+Envers provides two notable strategies:
 
 1. **DefaultAuditStrategy**.
 2. **ValidityAuditStrategy**.
 
-Cả hai vẫn lưu revision history; khác nhau chủ yếu ở cách **xác định phiên bản nào có hiệu lực ở một revision lịch sử**.
+Both store revision history; they differ primarily in how **they determine which version is effective at a historical revision**.
 
-### 4.1. Bảng so sánh ý tưởng
+### 4.1. Conceptual Comparison Table
 
-| Khía cạnh | DefaultAuditStrategy | ValidityAuditStrategy |
+| Aspect | DefaultAuditStrategy | ValidityAuditStrategy |
 | --- | --- | --- |
-| Audit row có `REV` | Có | Có |
-| Audit row có end revision `REVEND` | Không theo mặc định | Có |
-| Tìm state tại revision R | Chọn revision lớn nhất không vượt R | Kiểm tra khoảng `REV <= R < REVEND` |
-| Số lần ghi khi update entity | Thường INSERT audit row mới | INSERT row mới **và UPDATE** end revision của row trước |
-| Chi phí ghi | Thường thấp hơn | Thường cao hơn |
-| Chi phí lưu một row | Ít cột hơn | Có thêm end-revision metadata |
-| Query lịch sử | Có thể dùng correlated subquery | Có thể dùng range predicates |
-| Index/partition | Tối ưu theo id, revision | Tối ưu theo id, REV/REVEND và timestamp nếu bật |
-| Dùng cho bảng audit đọc nhiều | Có thể tốt nếu workload nhỏ/index hợp | Thường đáng thử khi as-of queries lớn/phổ biến |
-| Dùng cho workload ghi cực nhiều | Thường lợi về ghi | Cần đo overhead update row lịch sử |
-| Migration từ strategy khác | Không tự chuyển dữ liệu | Cần backfill end revision và kiểm thử |
+| Audit row has `REV` | Yes | Yes |
+| Audit row has end revision `REVEND` | No by default | Yes |
+| Finding state at revision R | Pick largest revision not exceeding R | Check interval `REV <= R < REVEND` |
+| Writes on entity update | Usually INSERT new audit row | INSERT new row **and UPDATE** end revision of previous row |
+| Write cost | Usually lower | Usually higher |
+| Storage cost per row | Fewer columns | Extra end-revision metadata |
+| History queries | May use correlated subquery | May use range predicates |
+| Indexes/partitions | Optimized by id, revision | Optimized by id, REV/REVEND, and timestamp if enabled |
+| Read-heavy audit tables | Can work well if workload small/indexed well | Often worth testing when as-of queries are large/frequent |
+| Extremely write-heavy workloads | Usually favors writes | Must measure overhead of updating previous row |
+| Migration from another strategy | Does not convert data automatically | Needs backfilling end revisions and testing |
 
-**Không có quy tắc “Validity luôn nhanh hơn”.** Cần xét loại query, phân bố dữ liệu, indexes, database optimizer, concurrency, storage và retention.
+**There is no rule that "Validity is always faster".** Consider query types, data distribution, indexes, database optimizer, concurrency, storage, and retention.
 
-## 5. DefaultAuditStrategy: lưu REV bắt đầu
+## 5. `DefaultAuditStrategy`: Storing Start REV
 
-Hãy theo dõi Order 9001 qua các revisions:
+Follow Order 9001 across revisions:
 
 | id | REV | REVTYPE | status | total_amount |
 | ---: | ---: | --- | --- | ---: |
@@ -289,11 +289,11 @@ Hãy theo dõi Order 9001 qua các revisions:
 | 9001 | 19 | MOD | PAID | 100 |
 | 9001 | 27 | MOD | PAID | 120 |
 | 9001 | 41 | MOD | COMPLETED | 120 |
-| 9001 | 58 | DEL | *không lưu dữ liệu chi tiết mặc định* | — |
+| 9001 | 58 | DEL | *detailed data not stored by default* | — |
 
-Muốn trả trạng thái ở revision 35, chọn revision lớn nhất `<= 35`, tức **27**.
+To return the state at revision 35, select the largest revision `<= 35`, namely **27**.
 
-### 5.1. SQL khái niệm của default strategy
+### 5.1. Conceptual SQL of Default Strategy
 
 ~~~sql
 SELECT a.*
@@ -308,38 +308,38 @@ WHERE a.id = :orderId
   AND a.REVTYPE <> 2;
 ~~~
 
-Đây là SQL **minh họa semantics**, không phải cam kết Hibernate tạo đúng từng alias hoặc subquery với mọi mapping/dialect.
+This SQL **illustrates semantics**, not a promise that Hibernate generates these exact aliases or subqueries for every mapping/dialect.
 
-Điều kiện `REVTYPE <> DEL` loại row deletion. Sau revision 58, revision lớn nhất là DEL nên entity không còn tồn tại ở snapshot tương ứng.
+The condition `REVTYPE <> DEL` excludes deletion rows. After revision 58, the largest revision is DEL, so the entity no longer exists in that snapshot.
 
-### 5.2. Truy vấn một entity theo ID có thể chấp nhận tốt
+### 5.2. Querying One Entity by ID Can Perform Well
 
-Nếu có index:
+If an index exists:
 
 ~~~sql
 CREATE INDEX idx_orders_aud_id_rev
 ON purchase_orders_AUD (id, REV DESC);
 ~~~
 
-database có thể tìm revision gần nhất của một ID tương đối hiệu quả. Với workloads chủ yếu “mở lịch sử của một đơn hàng”, default strategy vẫn có thể đáp ứng tốt.
+the database can locate the latest revision of an ID quite efficiently. For workloads primarily doing "open history of one order", default strategy can still perform well.
 
-Không suy ra default luôn chậm chỉ vì có subquery. Index phù hợp, ít revisions/entity và query planner hiện đại có thể giúp đáng kể.
+Do not assume default is always slow just because it uses a subquery. Good indexes, moderate revisions/entity, and modern query planners help significantly.
 
-### 5.3. Truy vấn as-of cho nhiều entities khó hơn
+### 5.3. As-Of Queries Across Many Entities Are Harder
 
-Một câu hỏi:
+A question:
 
-> Ở revision 50.000, tất cả đơn hàng của tenant 42 có trạng thái PAID là những đơn nào?
+> At revision 50,000, which orders belonging to tenant 42 had status PAID?
 
-Yêu cầu chọn **bản audit mới nhất <= 50.000 cho mỗi entity**, rồi lọc status/tenant phù hợp. Đây không phải chỉ một lookup theo ID, mà là bài toán nhiều key groups.
+This requires selecting **the latest audit row <= 50,000 for every entity**, then filtering status/tenant accordingly. It is not a single-ID lookup, but a multi-key-group problem.
 
-Một correlated max revision pattern trên bảng lịch sử lớn có thể tốn chi phí. Optimizer, distribution, filter selectivity và index design quyết định mức tốn thực tế.
+A correlated max-revision pattern over a huge history table can be expensive. Optimizer, distribution, filter selectivity, and index design determine actual cost.
 
-## 6. ValidityAuditStrategy: thêm end revision
+## 6. `ValidityAuditStrategy`: Adding End Revision
 
-Validity strategy tạo thêm ranh giới kết thúc hiệu lực của mỗi phiên bản.
+Validity strategy adds the end boundary of each version's validity.
 
-Ví dụ:
+Example:
 
 | id | REV | REVEND | REVTYPE | status | total_amount |
 | ---: | ---: | ---: | --- | --- | ---: |
@@ -349,28 +349,28 @@ Ví dụ:
 | 9001 | 41 | 58 | MOD | COMPLETED | 120 |
 | 9001 | 58 | NULL | DEL | — | — |
 
-Mỗi audit row nói rằng phiên bản bắt đầu ở `REV` và kết thúc **trước** `REVEND`.
+Each audit row states that the version starts at `REV` and ends **before** `REVEND`.
 
-Ví dụ row REV 27 có hiệu lực tại:
+For example, the REV 27 row is effective at:
 
 ~~~text
 27 <= targetRevision < 41
 ~~~
 
-Row mới nhất thường có `REVEND = NULL` vì chưa có revision audit tiếp theo cho entity đó. Sau DELETE, row deletion có thể là phiên bản cuối và giúp Envers biết entity không còn tồn tại.
+The newest row typically has `REVEND = NULL` because no subsequent audit revision exists yet for that entity. After DELETE, the deletion row may be the final version letting Envers know the entity no longer exists.
 
-### 6.1. Công thức khoảng nửa mở
+### 6.1. Half-Open Interval Formula
 
-Với revision R:
+For revision R:
 
 \[
 \mathrm{REV} \le R \land
 (\mathrm{REVEND} > R \lor \mathrm{REVEND\ IS\ NULL})
 \]
 
-Dạng `[REV, REVEND)` giúp mỗi revision chỉ khớp một phiên bản hợp lệ của một entity nếu dữ liệu lịch sử nhất quán.
+The `[REV, REVEND)` form ensures each revision matches at most one valid version of an entity when historical data is consistent.
 
-### 6.2. SQL khái niệm
+### 6.2. Conceptual SQL
 
 ~~~sql
 SELECT a.*
@@ -384,16 +384,16 @@ WHERE a.id = :orderId
   AND a.REVTYPE <> 2;
 ~~~
 
-SQL này thường rõ ràng hơn về hiệu lực phiên bản và có thể cho database dùng range predicates/indexes phù hợp. Nhưng predicate có `OR ... IS NULL`, độ chọn lọc và index layout vẫn cần benchmark.
+This SQL often expresses version validity more cleanly and can let the database use range predicates/indexes. Still, predicates with `OR ... IS NULL`, selectivity, and index layout require benchmarking.
 
-### 6.3. Vì sao chi phí ghi cao hơn?
+### 6.3. Why Is Write Cost Higher?
 
-Khi cập nhật Order tại revision 41, strategy cần:
+When updating Order at revision 41, the strategy must:
 
-1. Thêm audit row mới bắt đầu ở 41.
-2. Đóng row trước đó bằng `REVEND = 41`.
+1. Insert the new audit row starting at 41.
+2. Close the prior row by setting `REVEND = 41`.
 
-SQL khái niệm:
+Conceptual SQL:
 
 ~~~sql
 UPDATE purchase_orders_AUD
@@ -406,32 +406,32 @@ VALUES
     (9001, 41, NULL, 1, 'COMPLETED', 120);
 ~~~
 
-Đây là **thêm một UPDATE vào bảng lịch sử** so với chiến lược chỉ thêm audit row. Nó có thể tăng:
+This adds **an extra UPDATE on the history table** compared to an insert-only audit strategy. It can increase:
 
 - Write amplification.
-- WAL/redo/transaction log.
+- WAL/redo/transaction logs.
 - Index maintenance.
-- Row locks trên audit row trước.
-- Chi phí vacuum/bloat tùy database.
-- Độ phức tạp rollback và migration.
+- Row locks on the previous audit row.
+- Vacuum/bloat costs depending on database.
+- Rollback and migration complexity.
 
-Không nên chỉ nhìn audit table có thêm một cột rồi cho rằng storage overhead của validity chỉ là kích thước `REVEND`. UPDATE row cũ cũng có chi phí vận hành.
+Do not look solely at the extra column in the audit table and conclude validity's storage overhead is just `REVEND`'s size. Updating old rows also carries operational cost.
 
-## 7. Cấu hình Default và Validity trong Hibernate
+## 7. Configuring Default and Validity in Hibernate
 
-Cấu hình `DefaultAuditStrategy` dùng class của Envers:
+Configuring `DefaultAuditStrategy` uses the Envers class:
 
 ~~~properties
 org.hibernate.envers.audit_strategy=org.hibernate.envers.strategy.DefaultAuditStrategy
 ~~~
 
-Chuyển sang validity:
+Switching to validity:
 
 ~~~properties
 org.hibernate.envers.audit_strategy=org.hibernate.envers.strategy.ValidityAuditStrategy
 ~~~
 
-Ví dụ Spring Boot `application.yml`:
+Spring Boot `application.yml` example:
 
 ~~~yaml
 spring:
@@ -441,69 +441,69 @@ spring:
       org.hibernate.envers.audit_strategy_validity_store_revend_timestamp: true
 ~~~
 
-Tên property này thuộc cấu hình Envers của các phiên bản Hibernate tương ứng. Cần kiểm tra tài liệu cho version ORM/Envers thực tế, đặc biệt khi nâng từ Hibernate 5 sang 6/7.
+These property names belong to Envers configurations of matching Hibernate versions. Check documentation for your actual ORM/Envers version, especially when upgrading from Hibernate 5 to 6/7.
 
-### 7.1. Không coi việc đổi config là migration dữ liệu
+### 7.1. Do Not Treat Changing Config as Data Migration
 
-Nếu ứng dụng đã có bảng `_AUD` theo default strategy, chỉ đổi property sang validity **không tự điền `REVEND` cho toàn bộ audit history cũ**.
+If an application already has `_AUD` tables under the default strategy, merely switching the property to validity **does not populate `REVEND` for existing audit history**.
 
-Cần:
+You must:
 
-- Thêm các cột/schema liên quan.
-- Backfill end revisions cho từng entity key.
-- Kiểm tra thứ tự revisions và deletion rows.
-- Thực hiện migration trong điều kiện concurrency được kiểm soát.
-- Xác nhận kết quả AuditReader trước/sau.
-- Có rollback plan và backup.
+- Add the corresponding columns/schema.
+- Backfill end revisions for each entity key.
+- Verify revision ordering and deletion rows.
+- Execute the migration under controlled concurrency.
+- Validate `AuditReader` results before and after.
+- Have a rollback plan and backups.
 
-Bỏ qua bước này có thể làm as-of queries trả nhiều phiên bản hoặc kết quả sai.
+Skipping this step can cause as-of queries to return multiple versions or wrong results.
 
-### 7.2. Tùy chỉnh tên cột end revision
+### 7.2. Customizing End-Revision Column Names
 
-Envers có các properties hỗ trợ đặt tên cột end revision và timestamp trong những phiên bản thích hợp, ví dụ naming theo `REVEND`, `REVEND_TSTMP`. Nếu dùng naming strategy hoặc schema conventions riêng, xác minh DDL được tạo thực tế thay vì đoán tên cố định.
+Envers has properties to customize end-revision and end-timestamp column names in appropriate versions, such as `REVEND`, `REVEND_TSTMP` defaults. If using custom naming strategies or schema conventions, inspect generated DDL rather than guessing fixed names.
 
-### 7.3. Một persistence unit cần một chiến lược nhất quán
+### 7.3. A Persistence Unit Needs One Consistent Strategy
 
-Không nên giả định có thể tùy ý dùng default cho một audited entity và validity cho entity khác trong cùng cấu hình Envers mà không có extension/kiến trúc đặc biệt. Audit strategy được chọn ở mức cấu hình Envers của persistence unit/session factory; cần tính đến toàn bộ bảng lịch sử khi migration.
+Do not assume you can mix default for one audited entity and validity for another within the same Envers configuration without special extensions/architecture. The audit strategy is chosen at the persistence unit/session factory Envers config level; account for all history tables during migration.
 
-## 8. REVEND_TSTMP: thời điểm kết thúc cho vận hành dữ liệu
+## 8. `REVEND_TSTMP`: End Timestamp for Data Operations
 
-Validity strategy có thể lưu thêm timestamp của revision kết thúc:
+Validity strategy can also store the ending revision's timestamp:
 
 ~~~properties
 org.hibernate.envers.audit_strategy_validity_store_revend_timestamp=true
 ~~~
 
-Khi được cấu hình, mỗi audit row có thể có cột tương ứng như `REVEND_TSTMP`.
+When configured, each audit row can get a corresponding column such as `REVEND_TSTMP`.
 
-### 8.1. REVEND khác REVEND_TSTMP
+### 8.1. `REVEND` vs. `REVEND_TSTMP`
 
-- `REVEND`: số revision tiếp theo đã kết thúc phiên bản này.
-- `REVEND_TSTMP`: timestamp gắn với end revision, hữu ích cho vận hành/partitioning/retention theo thời gian.
-- `REVINFO.REVTSTMP`: timestamp của revision bắt đầu/được ghi nhận.
+- `REVEND`: the next revision number that ended this version.
+- `REVEND_TSTMP`: timestamp tied to that end revision, helpful for time-based operations/partitioning/retention.
+- `REVINFO.REVTSTMP`: timestamp of when the starting revision was recorded.
 
-`REVEND_TSTMP` không phải “thời gian entity được user sửa lần đầu” và cũng không tự là commit timestamp tuyệt đối.
+`REVEND_TSTMP` is not "when the user first edited the entity" and is not automatically an exact commit timestamp.
 
-### 8.2. Vì sao lưu thêm timestamp?
+### 8.2. Why Store the Extra Timestamp?
 
-Để quản lý bảng audit theo thời gian, có thể muốn biết những version nào **đã kết thúc hiệu lực trước một mốc cutoff**. Khi đó có thể thuận lợi hơn cho partitioning/archiving so với phải join `REVINFO` để suy timestamp end revision của từng row.
+To manage audit tables by time, you may want to identify versions **whose validity ended before a cutoff**. That can make partitioning/archiving easier than joining `REVINFO` to look up every row's end revision timestamp.
 
-### 8.3. Cái giá phải trả
+### 8.3. The Price Paid
 
-- Thêm cột cho audit rows.
-- Có thể thêm index.
-- UPDATE audit row trước phải ghi thêm timestamp khi kết thúc.
-- Timestamp conversion/precision cần nhất quán.
-- Migration backfill phải tra timestamp của revision kết thúc.
-- Các row đang còn hiệu lực có `REVEND_TSTMP = NULL`.
+- Extra column on audit rows.
+- Potential extra index.
+- Updating the previous audit row must also write the end timestamp.
+- Timestamp conversion/precision must stay consistent.
+- Migration backfills must look up the ending revision's timestamp.
+- Currently valid rows have `REVEND_TSTMP = NULL`.
 
-### 8.4. Không thể purge mọi row cũ chỉ dựa trên created timestamp
+### 8.4. Cannot Purge Old Rows Based Solely on Created Timestamp
 
-Một row bắt đầu ở revision năm 2020 nhưng vẫn là phiên bản có hiệu lực đến năm 2026. Nếu xóa vì `REVINFO.REVTSTMP` của nó quá cũ, truy vấn hiện tại hoặc truy vấn as-of gần đây có thể mất baseline.
+A row started at a 2020 revision may still be the effective version in 2026. Deleting it simply because its `REVINFO.REVTSTMP` is old can strip away the baseline for current or recent as-of queries.
 
-Retention/partitioning phải dựa trên **phạm vi phiên bản còn cần thiết**, không đơn thuần trên ngày tạo của audit row.
+Retention/partitioning must rely on **the version span still needed**, not merely the audit row's creation date.
 
-## 9. Minh họa trực quan hai chiến lược
+## 9. Visual Comparison of the Two Strategies
 
 ~~~mermaid
 flowchart TD
@@ -511,19 +511,19 @@ flowchart TD
     B --> C["Revision 27: MOD"]
     C --> D["Revision 41: MOD"]
     D --> E["Revision 58: DEL"]
-    F["Default strategy"] --> G["Mỗi lần thêm audit row REV"]
-    H["Validity strategy"] --> I["Thêm row REV + đóng row trước bằng REVEND"]
-    G --> J["Query as-of: MAX REV <= target"]
-    I --> K["Query as-of: REV <= target < REVEND"]
+    F["Default strategy"] --> G["Append audit row REV each time"]
+    H["Validity strategy"] --> I["Insert row REV + close prior row with REVEND"]
+    G --> J["As-of query: MAX REV <= target"]
+    I --> K["As-of query: REV <= target < REVEND"]
 ~~~
 
-Một kết luận quan trọng:
+An important conclusion:
 
-**Cả hai chiến lược đều có một phiên bản audit mới mỗi khi một thay đổi được audit. Validity không xóa bớt snapshots; nó thêm metadata về khoảng hiệu lực để cải thiện một số kiểu truy vấn.**
+**Both strategies write a new audit version on every audited change. Validity does not eliminate snapshots; it adds validity-interval metadata to improve certain query patterns.**
 
-## 10. AuditReader: đọc phiên bản lịch sử
+## 10. `AuditReader`: Reading Historical Versions
 
-API Envers thường bắt đầu bằng:
+Envers APIs typically start with:
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -533,31 +533,31 @@ import org.hibernate.envers.AuditReaderFactory;
 AuditReader reader = AuditReaderFactory.get(entityManager);
 ~~~
 
-### 10.1. Tìm một entity tại revision
+### 10.1. Finding One Entity at a Revision
 
 ~~~java
 PurchaseOrder stateAt27 =
     reader.find(PurchaseOrder.class, 9001L, 27);
 ~~~
 
-Kết quả biểu diễn trạng thái lịch sử của entity tại revision 27 theo Envers. Đây không phải một managed live entity để sửa rồi mong dirty checking cập nhật bảng nghiệp vụ hiện tại.
+The result represents the entity's historical state at revision 27 per Envers. It is not a managed live entity to edit expecting dirty checking to update the current business table.
 
-### 10.2. Tìm tất cả revision numbers của entity
+### 10.2. Finding All Revision Numbers of an Entity
 
 ~~~java
 List<Number> revisions =
     reader.getRevisions(PurchaseOrder.class, 9001L);
 ~~~
 
-Ví dụ có thể nhận:
+Example output:
 
 ~~~text
 [12, 19, 27, 41, 58]
 ~~~
 
-Lịch sử chính xác phụ thuộc những thay đổi nào được Envers audit. Đổi một field `@NotAudited` mà không có audited change khác có thể không tạo revision cho entity đó.
+Exact history depends on which changes were audited by Envers. Modifying an `@NotAudited` field without other audited changes may not create a revision for that entity.
 
-### 10.3. Tra revision metadata
+### 10.3. Looking Up Revision Metadata
 
 ~~~java
 import org.hibernate.envers.DefaultRevisionEntity;
@@ -566,11 +566,11 @@ DefaultRevisionEntity revision =
     reader.findRevision(DefaultRevisionEntity.class, 27);
 ~~~
 
-Khi dùng **custom revision entity**, thay `DefaultRevisionEntity.class` bằng class revision tùy biến của dự án. Timestamp/actor metadata hiện diện theo revision entity mapping tương ứng.
+When using a **custom revision entity**, replace `DefaultRevisionEntity.class` with the project's custom revision class. Timestamp/actor metadata follows that revision entity mapping.
 
-### 10.4. As-of tại thời điểm
+### 10.4. As-Of at a Point in Time
 
-Envers có API như:
+Envers has an API such as:
 
 ~~~java
 Number revisionNumber =
@@ -581,15 +581,15 @@ Number revisionNumber =
     );
 ~~~
 
-Mốc thời gian được ánh xạ sang revision theo timestamp mà Envers lưu. **Đó không phải time-travel hoàn hảo theo commit timestamp** trong mọi trường hợp concurrency hoặc dữ liệu được backfill. Cần kiểm tra semantics của API/version và xử lý trường hợp thời điểm nằm ngoài phạm vi revision history.
+The point in time maps to a revision using timestamps stored by Envers. **It is not perfect time-travel by commit timestamp** across all concurrency scenarios or backfilled data. Check API/version semantics and handle times outside revision history bounds.
 
-### 10.5. Không đo performance chỉ qua AuditReader API
+### 10.5. Do Not Measure Performance Solely Through the AuditReader API
 
-Hai hệ thống cùng gọi `reader.find()` nhưng một hệ thống dùng default strategy, hệ thống kia validity; SQL và index access paths có thể khác. Cần bật SQL log và xem execution plan để biết truy vấn thực tế.
+Two systems can both call `reader.find()`, yet one uses default strategy and the other validity; SQL and index access paths differ. Enable SQL logging and inspect execution plans to see real queries.
 
-## 11. AuditQuery: xem nhiều revisions của entity
+## 11. `AuditQuery`: Viewing Multiple Revisions of an Entity
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.hibernate.envers.query.AuditEntity;
@@ -607,9 +607,9 @@ AuditQuery query = reader.createQuery()
 List<?> results = query.getResultList();
 ~~~
 
-Trong API `forRevisionsOfEntity(EntityClass, selectEntitiesOnly, selectDeletedEntities)`, khi `selectEntitiesOnly = false`, kết quả thường là các phần tử chứa:
+In `forRevisionsOfEntity(EntityClass, selectEntitiesOnly, selectDeletedEntities)`, when `selectEntitiesOnly = false`, results are elements containing:
 
-1. Snapshot entity.
+1. Entity snapshot.
 2. Revision entity.
 3. `RevisionType`.
 
@@ -621,28 +621,28 @@ for (Object item : results) {
     org.hibernate.envers.RevisionType type =
         (org.hibernate.envers.RevisionType) tuple[2];
 
-    // Tạo DTO để trả API, không expose trực tiếp JPA graph.
+    // Map to a DTO for API response; do not expose raw JPA graphs.
 }
 ~~~
 
-Cấu trúc kết quả và khả năng truy vấn theo property phụ thuộc API/Envers version. Khi xây giao diện revision timeline, nên map thành DTO rõ ràng và giới hạn số revisions mỗi request.
+Result shapes and property-query capabilities depend on API/Envers version. When building a revision timeline UI, map cleanly to DTOs and limit revisions per request.
 
-### 11.1. Đọc tất cả versions có thể rất tốn
+### 11.1. Reading All Versions Can Be Very Expensive
 
-Nếu một entity bị cập nhật 100.000 lần, truy vấn toàn lịch sử rồi nạp vào memory không phù hợp. Phân trang/tìm theo khoảng revision, giới hạn số dòng và projection các field cần thiết.
+If an entity has been updated 100,000 times, querying the entire history into memory is unsuitable. Paginate/filter by revision range, cap row counts, and project only needed fields.
 
-### 11.2. Giao diện lịch sử thường cần hai truy vấn
+### 11.2. History UIs Often Need Two Queries
 
-Một thiết kế thường gồm:
+A typical design consists of:
 
-- List revision metadata (revision, actor, timestamp, type).
-- Khi user mở một revision, lấy snapshot chi tiết.
+- Listing revision metadata (revision, actor, timestamp, type).
+- When the user opens a revision, fetching the detailed snapshot.
 
-Cách này có thể giảm bytes và object hydration so với nạp toàn bộ entity snapshots ngay khi mở trang lịch sử.
+This reduces payload bytes and object hydration compared to loading full entity snapshots immediately on page open.
 
-## 12. Truy vấn trạng thái của một tập entity tại revision
+## 12. Querying the State of a Set of Entities at a Revision
 
-Envers hỗ trợ dạng query:
+Envers supports queries like:
 
 ~~~java
 List<?> paidOrders = reader.createQuery()
@@ -657,9 +657,9 @@ List<?> paidOrders = reader.createQuery()
     .getResultList();
 ~~~
 
-Ý nghĩa: lấy những entities được audit có trạng thái thỏa điều kiện **tại revision lịch sử được yêu cầu**.
+Meaning: fetch audited entities satisfying the condition **at the requested historical revision**.
 
-### 12.1. Khác với query bảng hiện tại
+### 12.1. Different from Querying the Current Table
 
 ~~~hql
 select o
@@ -667,40 +667,40 @@ from PurchaseOrder o
 where o.status = :status
 ~~~
 
-Query live chỉ thấy **trạng thái hiện tại**. Envers as-of query phải xác định version hợp lệ cho mỗi entity; chi phí thường lớn hơn.
+Live queries see only **current state**. Envers as-of queries must resolve the valid version for every entity; cost is usually higher.
 
-### 12.2. Default strategy có thể cần subquery cho mỗi group
+### 12.2. Default Strategy May Need a Subquery per Group
 
-Với audit history lớn, việc tìm latest revision <= R theo nhiều IDs là một workload quan trọng. Tùy database, correlated subquery/max pattern có thể tạo nhiều index lookups hoặc scan.
+With large audit histories, finding the latest revision <= R across many IDs is a heavy workload. Depending on the database, correlated subquery/max patterns can trigger many index lookups or scans.
 
-### 12.3. Validity strategy biểu diễn state bằng khoảng
+### 12.3. Validity Strategy Expresses State as an Interval
 
-Đối với mỗi row:
+For each row:
 
 ~~~text
 REV <= R
 AND (REVEND > R OR REVEND IS NULL)
 ~~~
 
-Điều kiện khoảng có thể thuận lợi hơn cho query planner trong nhiều trường hợp. Nhưng khi query lọc nhiều properties, join associations và trả hàng trăm nghìn entities, index/physical design vẫn quyết định phần lớn latency.
+Interval conditions can be friendlier to query planners in many cases. Yet when queries filter many properties, join associations, and return hundreds of thousands of entities, indexes and physical design still dominate latency.
 
-### 12.4. Query nhiều revision có thể đắt ở cả hai
+### 12.4. Querying Many Revisions Is Expensive Under Both
 
-Nếu báo cáo cần 365 snapshots theo ngày cho 5 triệu entities, kể cả validity strategy vẫn là một khối lượng tính toán lớn. Có thể cần:
+If a report needs 365 daily snapshots across 5 million entities, even validity strategy represents heavy computation. You may need:
 
 - Materialized daily snapshots.
 - Warehouse analytics.
 - Incremental aggregate tables.
 - Partitioned/cold historical storage.
-- Bounded reports theo tenant/time.
+- Bounded reports by tenant/time.
 
-Không ép mọi báo cáo phân tích lịch sử khối lượng lớn đi qua AuditReader online.
+Do not force massive analytical history reports through online `AuditReader`.
 
-## 13. Khi chỉ muốn biết “field nào thay đổi?”
+## 13. When You Only Want to Know "Which Field Changed?"
 
-Envers modified flags có thể hỗ trợ query revisions đã thay đổi một thuộc tính.
+Envers modified flags can support querying revisions that changed a specific property.
 
-### 13.1. Bật ở class
+### 13.1. Enabling on Class or Property
 
 ~~~java
 @Entity
@@ -710,14 +710,14 @@ public class PurchaseOrder {
 }
 ~~~
 
-Hoặc đánh dấu ở thuộc tính phù hợp theo API Envers version:
+Or mark individual properties per Envers version API:
 
 ~~~java
 @Audited(withModifiedFlag = true)
 private BigDecimal totalAmount;
 ~~~
 
-### 13.2. Truy vấn revisions có thay đổi thuộc tính
+### 13.2. Querying Revisions Where a Property Changed
 
 ~~~java
 List<?> changes = reader.createQuery()
@@ -733,31 +733,31 @@ List<?> changes = reader.createQuery()
     .getResultList();
 ~~~
 
-Đây là một lợi ích rõ ràng khi audit UI cần “những lần thay đổi giá”. Cần bật modified flag cho thuộc tính muốn dùng với predicate `hasChanged()` theo Envers contract.
+This is a clear win when an audit UI asks for "price changes". Modified flags must be enabled for the property used with `hasChanged()` per Envers contract.
 
-### 13.3. Chi phí của modified flags
+### 13.3. Cost of Modified Flags
 
-Giả sử một entity có 50 audited properties và bật flag cho tất cả. Audit table có thể có thêm khoảng 50 boolean columns, tăng:
+Suppose an entity has 50 audited properties and flags are enabled for all. The audit table can gain roughly 50 boolean columns, increasing:
 
-- Row width và schema complexity.
-- Data/index storage nếu cần index flags.
-- Chi phí INSERT audit rows.
-- Migration khi field mới xuất hiện.
-- Độ phức tạp truy vấn/reporting.
+- Row width and schema complexity.
+- Data/index storage if flags are indexed.
+- Cost of INSERTing audit rows.
+- Migration effort when new fields appear.
+- Query/reporting complexity.
 
-Vì vậy chỉ bật flags ở các fields phục vụ query thực tế hoặc khi product yêu cầu diff UI rộng. **Modified flag không thay thế lịch sử snapshot**, cũng không tạo một audit event đầy đủ nguyên nhân thay đổi.
+Only enable flags on fields actually queried, or when the product requires broad diff UIs. **Modified flags do not replace snapshot history**, nor do they produce an audit event explaining the cause of change.
 
-### 13.4. Có thể tính diff bằng cách so hai snapshots
+### 13.4. Computing Diffs by Comparing Two Snapshots
 
-Nếu ít revisions, UI có thể tải hai versions liền nhau rồi so các audited fields. Cách này tránh thêm columns flags nhưng tăng chi phí đọc/CPU, đặc biệt khi entity rộng hoặc nhiều requests.
+With few revisions, the UI can load two consecutive versions and compare audited fields. This avoids extra flag columns at the cost of extra read/CPU work, especially on wide entities or high request volume.
 
-Đây là một trade-off giữa **lưu trước thông tin thay đổi** và **tính khi cần**.
+This is a trade-off between **pre-storing change metadata** and **computing on read**.
 
-## 14. Phạm vi @Audited và @NotAudited ảnh hưởng dung lượng
+## 14. `@Audited` and `@NotAudited` Scope Impacts Storage
 
-Không phải mọi thuộc tính đều đáng lưu ở mọi revision.
+Not every property is worth storing at every revision.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Entity
@@ -780,41 +780,41 @@ public class Product {
 }
 ~~~
 
-Nếu `htmlDescription` rất lớn và `transientViewCounter` tăng liên tục, loại khỏi audit có thể giảm đáng kể dung lượng/tần suất history.
+If `htmlDescription` is very large and `transientViewCounter` increments continuously, excluding them from auditing can dramatically shrink history size and write frequency.
 
-### 14.1. Không audit counter kỹ thuật nếu không có giá trị nghiệp vụ
+### 14.1. Do Not Audit Technical Counters Without Business Value
 
-Các counters tần suất cao như view count, lastSeen, cache refresh timestamp thường không phải lịch sử cần bảo toàn mọi lần. Đưa chúng vào audited entity có thể tạo nhiều audit rows và làm lịch sử nghiệp vụ nhiễu.
+High-frequency counters like view count, lastSeen, or cache refresh timestamps rarely belong in permanent business history. Keeping them on audited entities generates excessive audit rows and adds noise to business history.
 
-Cân nhắc:
+Consider:
 
-- Tách counters sang bảng/entity không audited.
-- Dùng aggregate metrics riêng.
-- Ghi event sampling nếu cần analytics.
-- Audit chỉ business-critical fields.
+- Moving counters to an unaudited table/entity.
+- Using separate aggregate metrics.
+- Recording sampled events for analytics.
+- Auditing only business-critical fields.
 
-### 14.2. Đổi phạm vi audit làm thay đổi tính đầy đủ của snapshot
+### 14.2. Narrowing Audit Scope Changes Snapshot Completeness
 
-Nếu `htmlDescription` là `@NotAudited`, không được tuyên bố Envers tái tạo **toàn bộ entity** chính xác tại mọi revision. Những trường không audited không có lịch sử tương ứng.
+If `htmlDescription` is `@NotAudited`, do not claim Envers reconstructs **the entire entity** accurately at every revision. Excluded fields have no corresponding history.
 
-Một số relation target not-audited còn có semantics tra dữ liệu hiện tại thay vì lịch sử; cần review kỹ khi hiển thị “trạng thái năm ngoái”.
+Non-audited relation targets also resolve current data instead of history; review carefully before presenting "last year's state".
 
-### 14.3. Chia aggregate thành các entity phù hợp
+### 14.3. Splitting Aggregates into Well-Scoped Entities
 
-Nếu một entity có 100 fields nhưng chỉ 10 fields thay đổi thường xuyên và cần audit, có thể cân nhắc:
+If an entity has 100 fields yet only 10 change frequently and require auditing, consider:
 
-- Tách cấu trúc thành các entities/value objects với lifecycle phù hợp.
-- Audit phần business-critical.
-- Không audit dữ liệu cache/derived.
-- Không phá aggregate invariants chỉ để giảm audit rows.
+- Splitting structures into entities/value objects with appropriate lifecycles.
+- Auditing business-critical parts.
+- Leaving cached/derived data unaudited.
+- Without breaking aggregate invariants merely to reduce audit rows.
 
-Thiết kế domain đúng vẫn ưu tiên hơn tối ưu dung lượng mù quáng.
+Proper domain design still takes priority over blind storage optimization.
 
-## 15. Quan hệ thực thể và bùng nổ lịch sử
+## 15. Entity Relationships and History Explosion
 
-Envers không chỉ audit scalar properties. Associations có thể khiến số audit rows và bảng join audit tăng đáng kể.
+Envers does not audit only scalar properties. Associations can cause audit rows and audit join tables to multiply rapidly.
 
-Giả sử:
+Suppose:
 
 ~~~java
 @Entity
@@ -844,29 +844,29 @@ public class OrderLine {
 }
 ~~~
 
-Một transaction có thể thay đổi parent, thêm 10 lines và sửa 5 lines. Tùy mapping, ownership và Envers relation auditing, có thể có nhiều audit rows ở các bảng liên quan, không phải chỉ một row `PurchaseOrder_AUD`.
+One transaction might modify the parent, add 10 lines, and edit 5 lines. Depending on mapping, ownership, and Envers relation auditing, many audit rows can be written across related tables, not just one `PurchaseOrder_AUD` row.
 
-### 15.1. Khi collection change tạo revision
+### 15.1. When Collection Changes Create Revisions
 
-Envers có configuration liên quan `revision_on_collection_change` để quyết định xử lý một số thay đổi ở phía collection không sở hữu quan hệ. Default behavior và chi tiết tùy Envers version/mapping.
+Envers has `revision_on_collection_change` configuration governing how changes on non-owning collections are handled. Default behavior and details depend on Envers version/mapping.
 
-Với aggregate có collection thay đổi thường xuyên, cần đo:
+For aggregates with frequently changing collections, measure:
 
-- Số revision rows ở parent.
-- Số revision rows ở child.
-- Số rows trong audit join table.
-- Write amplification của validity.
-- SQL truy vấn tái tạo relation tại revision cũ.
+- Revision rows on parent.
+- Revision rows on children.
+- Rows in audit join tables.
+- Validity write amplification.
+- SQL queries needed to reconstruct relations at old revisions.
 
-### 15.2. @ManyToMany và audit join table
+### 15.2. `@ManyToMany` and Audit Join Tables
 
-Một association nhiều-nhiều có thể cần một audit table riêng để lưu lịch sử liên kết. Việc thêm/bỏ N links có thể tăng row count khác với số entities nghiệp vụ được thay đổi.
+A many-to-many association can require a dedicated audit table storing link history. Adding/removing N links grows row counts independently of business entity updates.
 
-Không dự đoán storage chỉ bằng “mỗi entity update = 1 audit row” nếu graph có collections.
+Do not estimate storage using "1 entity update = 1 audit row" if graphs include collections.
 
-### 15.3. Audited relation trỏ tới non-audited target
+### 15.3. Audited Relation Pointing to Non-Audited Target
 
-Trong các tình huống được hỗ trợ, Envers có API như:
+In supported scenarios, Envers provides APIs such as:
 
 ~~~java
 @Audited(
@@ -877,15 +877,15 @@ Trong các tình huống được hỗ trợ, Envers có API như:
 private Currency currency;
 ~~~
 
-Nếu relation target không audited, lịch sử có thể tham chiếu **giá trị hiện tại của target** thay vì trạng thái target ở revision cũ. Điều này có thể phù hợp cho lookup table bất biến (`Currency`), nhưng nguy hiểm nếu target thay đổi tên/thuộc tính theo thời gian.
+If the relation target is unaudited, history may reference **the target's current values** rather than its state at the older revision. This can suit immutable lookup tables (`Currency`), yet is risky if target names/attributes change over time.
 
-Dù bảng audit nhỏ hơn, lịch sử quan hệ có thể không còn biểu diễn “đúng dữ liệu tại thời điểm đó” theo nghĩa người dùng mong đợi.
+Even though the audit table is smaller, relationship history may fail to show "exact data as of that time" as users expect.
 
-## 16. Revision entity và actor metadata
+## 16. Revision Entity and Actor Metadata
 
-Envers cho phép custom revision entity để ghi actor, tenant, request ID hoặc source system.
+Envers allows custom revision entities to capture actor, tenant, request ID, or source system.
 
-Ví dụ:
+Example:
 
 ~~~java
 import jakarta.persistence.*;
@@ -939,69 +939,69 @@ public class ActorRevisionListener
 }
 ~~~
 
-`AuditActor` và `AuditActorContext` là abstraction ứng dụng phải triển khai, lấy dữ liệu từ context đã được xác thực. Không giả định Envers listener tự là Spring bean hoặc luôn inject được `SecurityContext` như service bình thường.
+`AuditActor` and `AuditActorContext` are application-implemented abstractions drawing from authenticated context. Do not assume an Envers listener is automatically a Spring bean or always able to inject `SecurityContext` like a normal service.
 
-### 16.1. Revision entity dùng chung cho nhiều entity changes
+### 16.1. Shared Revision Entity Across Multiple Entity Changes
 
-Một transaction cập nhật nhiều audited entities có thể cùng dùng một revision entity. Vì vậy actor, timestamp, request ID ở revision level phù hợp khi các changes thuộc cùng một thao tác.
+One transaction updating multiple audited entities can share one revision entity. Thus actor, timestamp, and request ID at revision level fit well when changes stem from one operation.
 
-Nếu cần **actor khác nhau cho từng thay đổi trong cùng transaction**, revision-level metadata có thể không đủ. Cần thiết kế per-change audit event hoặc metadata riêng.
+If **different actors for individual changes in the same transaction** are needed, revision-level metadata is insufficient. Design per-change audit events or dedicated metadata.
 
-### 16.2. Revision entity không nên quá rộng
+### 16.2. Keep Revision Entities Lean
 
-Nếu mỗi revision chứa payload JSON hàng KB, bảng revision cũng lớn hơn và joins trong audit queries nặng hơn.
+If every revision stores multi-KB JSON payloads, the revision table grows larger and joins in audit queries get heavier.
 
-Thường chỉ lưu định danh/correlation metadata quan trọng trong revision entity; payload chi tiết có thể nằm ở event storage riêng, với quyền truy cập/retention phù hợp.
+Usually store only key identifiers/correlation metadata in the revision entity; detailed payloads belong in separate event storage with appropriate access control and retention.
 
-### 16.3. Không dựa vào client-supplied actor
+### 16.3. Do Not Rely on Client-Supplied Actors
 
-Actor ID phải đến từ principal/job context được server xác minh. Một HTTP request gửi `updatedBy = admin` không nên có quyền quyết định audit author.
+Actor IDs must come from server-verified principal/job contexts. An HTTP request sending `updatedBy = admin` should never dictate the audit author.
 
-### 16.4. Thread và async boundaries
+### 16.4. Thread and Async Boundaries
 
-Security context hoặc custom `ThreadLocal` không tự lan sang thread khác trong job/`@Async`. Nếu audit listener chạy trong worker, cần truyền context an toàn và giải phóng sau mỗi task, tránh nhầm actor giữa requests.
+Security context or custom `ThreadLocal` does not propagate automatically to other threads in jobs/`@Async`. If an audit listener runs in a worker, pass context safely and clear it after every task to prevent misattributing actors across requests.
 
-## 17. Vì sao Validity có thể đọc nhanh hơn nhưng ghi chậm hơn?
+## 17. Why Can Validity Read Faster Yet Write Slower?
 
-### 17.1. Default: nhiều việc lúc SELECT
+### 17.1. Default: More Work at SELECT Time
 
-Default strategy thường lưu:
+Default strategy typically stores:
 
 ~~~text
 (id, REV, REVTYPE, audited fields...)
 ~~~
 
-Khi as-of query, database cần xác định row có REV lớn nhất không vượt target cho mỗi entity. Một số dạng query có thể được tối ưu nhờ index; với một tập rất nhiều entity groups, chi phí tìm MAX có thể tăng.
+During as-of queries, the database must find the row with the highest REV not exceeding target for each entity. Some queries optimize well via indexes; across large sets of entity groups, finding MAX can become costly.
 
-### 17.2. Validity: nhiều việc lúc UPDATE
+### 17.2. Validity: More Work at UPDATE Time
 
-Validity lưu:
+Validity stores:
 
 ~~~text
 (id, REV, REVEND, REVTYPE, audited fields...)
 ~~~
 
-Khi ghi version mới, end revision của row trước được cập nhật trước/đồng thời trong transaction. Công việc xác định khoảng hiệu lực được **trả trước lúc ghi**.
+When writing a new version, the prior row's end revision is updated earlier/concurrently within the transaction. The work of determining validity intervals is **paid upfront on write**.
 
-### 17.3. Quy tắc trade-off
+### 17.3. Trade-Off Rule
 
-> Default thường đánh đổi **ít work khi ghi** lấy **nhiều work khi đọc lịch sử**. Validity thường đánh đổi **thêm work khi ghi và lưu** để **đơn giản hóa một số truy vấn as-of**.
+> Default usually trades **less write work** for **more read work on history queries**. Validity usually trades **extra write and storage work** to **simplify certain as-of queries**.
 
-Đây là khuynh hướng, không phải bảo đảm tuyệt đối. Một workload chủ yếu xem revision timeline theo ID có thể không hưởng lợi rõ từ Validity; ngược lại, một báo cáo as-of nhiều entities có thể hưởng lợi.
+This is a tendency, not an absolute guarantee. A workload mostly viewing single-ID revision timelines may see little benefit from Validity; conversely, multi-entity as-of reports may benefit significantly.
 
-## 18. Mô hình ước lượng dung lượng
+## 18. Storage Estimation Model
 
-Đặt:
+Let:
 
-- `E`: số audited entities được tạo trong khoảng giữ lịch sử.
-- `U`: tổng số audited entity updates.
-- `D`: số deletes có audit rows.
-- `W`: kích thước audit row trung bình đã gồm audited columns và metadata cơ bản, **chưa tính indexes/storage overhead**.
-- `V`: dung lượng thêm trung bình cho validity end revision/timestamp.
-- `F`: dung lượng thêm cho modified flags.
-- `I`: index/WAL/TOAST/partition/storage overhead, phụ thuộc DB.
+- `E`: number of audited entities created within the retention period.
+- `U`: total audited entity updates.
+- `D`: number of deletes producing audit rows.
+- `W`: average audit row size including audited columns and basic metadata, **excluding indexes/storage overhead**.
+- `V`: average extra storage for validity end revision/timestamp.
+- `F`: extra storage for modified flags.
+- `I`: index/WAL/TOAST/partition/storage overhead, DB-dependent.
 
-Ước lượng thô:
+Rough estimate:
 
 \[
 N_{\text{audit}} \approx E + U + D
@@ -1016,114 +1016,114 @@ S_{\text{validity}} \approx
 N_{\text{audit}}\times (W+V+F) + I'
 \]
 
-`I'` có thể lớn hơn `I` vì index trên `REVEND`/timestamp và write amplification, nhưng còn tùy DB compression/physical design.
+`I'` can exceed `I` due to `REVEND`/timestamp indexes and write amplification, though DB compression and physical layout also matter.
 
-### 18.1. Ví dụ định lượng
+### 18.1. Quantitative Example
 
-Giả sử:
+Suppose:
 
-- 20 triệu Orders được tạo.
-- Tổng cộng 80 triệu lần update audited fields.
-- 5 triệu lần xóa có audit record.
-- Trung bình 500 bytes dữ liệu vật lý/audit row trong giả định đơn giản.
+- 20 million Orders created.
+- 80 million total updates to audited fields.
+- 5 million deletes with audit records.
+- Average 500 physical bytes per audit row under simple assumptions.
 
-Khi đó:
+Then:
 
 ~~~text
 Audit rows ≈ 20M + 80M + 5M = 105M rows
 
-Dữ liệu audit thô ≈ 105M × 500 bytes
-                     = 52.5 tỷ bytes
-                     ≈ 52.5 GB (decimal)
+Raw audit data ≈ 105M × 500 bytes
+               = 52.5 billion bytes
+               ≈ 52.5 GB (decimal)
 ~~~
 
-Con số **không** bao gồm index, page overhead, TOAST/LOB, WAL, replication, vacuum bloat, backup và thông tin revision table. Kích thước thực tế có thể khác rất lớn.
+This number **excludes** indexes, page overhead, TOAST/LOB, WAL, replication, vacuum bloat, backups, and the revision table. Real footprint can differ substantially.
 
-Nếu thêm 24 bytes/row cho end metadata/flags theo một giả định minh họa:
+If adding 24 bytes/row for end metadata/flags under an illustrative assumption:
 
 ~~~text
-105M × 24 bytes ≈ 2.52 GB dữ liệu thô bổ sung
+105M × 24 bytes ≈ 2.52 GB additional raw data
 ~~~
 
-Đó chỉ là **storage rows**; validity strategy còn UPDATE những row trước và có thể làm phát sinh WAL/index work, không được đánh giá chỉ bằng 2.52 GB.
+That is only **row storage**; validity strategy also UPDATEs prior rows, generating extra WAL/index work, so it cannot be evaluated by 2.52 GB alone.
 
-### 18.2. Cái quan trọng thường là update frequency
+### 18.2. What Usually Matters Most Is Update Frequency
 
-Một bảng có 50 triệu rows nhưng mỗi row gần như không đổi có thể có audit history nhỏ hơn bảng 1 triệu rows bị update hàng trăm lần.
+A 50-million-row table whose rows rarely change can have a smaller audit history than a 1-million-row table updated hundreds of times per row.
 
-Cần đo:
+Measure:
 
-- Số audited changes/entity/ngày.
-- Distribution: phần lớn entities ít sửa hay một số hot entities sửa cực nhiều?
-- Kích thước audited columns.
+- Audited changes/entity/day.
+- Distribution: are most entities rarely edited or do hot entities churn heavily?
+- Size of audited columns.
 - Collection/link churn.
 - Retention duration.
-- Số snapshots truy vấn mỗi ngày.
-- Tỷ lệ read/write trong audit workload.
+- Snapshots queried per day.
+- Read/write ratio in the audit workload.
 
-## 19. Tần suất thay đổi và hot entities
+## 19. Change Frequency and Hot Entities
 
-Một order thường chỉ đổi vài lần: DRAFT → PAID → SHIPPED → COMPLETED. Nhưng một tài khoản tổng hợp, counter hoặc mutable configuration record có thể đổi hàng nghìn lần mỗi giờ.
+An order usually changes only a few times: DRAFT → PAID → SHIPPED → COMPLETED. Yet an aggregate account, counter, or mutable config record might change thousands of times an hour.
 
-Nếu Envers audit cả hai như nhau, hot entity có thể tạo audit table rất lớn và tăng write contention.
+If Envers audits both identically, hot entities can bloat audit tables and increase write contention.
 
-### 19.1. Tách dữ liệu nhiều biến động
+### 19.1. Separate High-Churn Data
 
-Nếu `viewCounter` thay đổi 10.000 lần/ngày nhưng không cần pháp lý lưu mọi lần, tách nó khỏi audited entity hoặc đánh dấu `@NotAudited` giúp hạn chế audit churn.
+If `viewCounter` changes 10,000 times/day without legal need to track every increment, separating it from the audited entity or marking `@NotAudited` cuts audit churn.
 
-### 19.2. Validity update có thể gây contention
+### 19.2. Validity Updates Can Cause Contention
 
-Mỗi version mới cần đóng row trước; nếu nhiều transactions cùng sửa cùng entity, bản thân entity version/DB lock đã tạo contention, nhưng validity còn có thao tác trên audit row trước. Cần test hotspot scenarios với isolation và optimistic locking, không chỉ benchmark ghi các IDs độc lập.
+Every new version must close the previous row; if multiple transactions concurrently modify the same entity, entity locking/versions already create contention, while validity adds operations on the previous audit row. Test hotspot scenarios under real isolation and optimistic locking, not just benchmarks writing independent IDs.
 
-### 19.3. Bỏ audit một field cần hiểu trade-off
+### 19.3. Excluding a Field Requires Understanding the Trade-Off
 
-Nếu thay đổi chỉ ở field `@NotAudited`, Envers có thể không tạo revision mới cho entity. Điều này giúp tiết kiệm nhưng cũng có nghĩa lịch sử không phản ánh mọi write operation của entity.
+If changes touch only `@NotAudited` fields, Envers may not create a new entity revision. This saves storage yet means history does not record every write operation on the entity.
 
-Cần có hợp đồng rõ “lịch sử những trường nào”, không gắn tên “full audit” cho một tập dữ liệu đã loại nhiều fields.
+Maintain a clear contract of "which fields have history", avoiding calling a heavily excluded dataset a "full audit".
 
-## 20. Chỉ số hiệu năng cần so sánh
+## 20. Performance Metrics to Compare
 
-Không chỉ benchmark một lần gọi `reader.find()`.
+Do not benchmark just a single `reader.find()` call.
 
-| Chỉ số | Tại sao quan trọng |
+| Metric | Why It Matters |
 | --- | --- |
-| Entity writes/second | Throughput của transaction nghiệp vụ |
-| P95/P99 write latency | Validity có làm write path chậm ở tail không? |
-| JDBC statements/update | Thấy thêm UPDATE audit row không? |
-| Audit rows/transaction | Collection/relation changes tạo thêm bao nhiêu? |
-| WAL/redo bytes/second | Ước lượng write amplification |
-| Index page reads/writes | Thực tế index hoạt động ra sao |
-| P95 as-of entity lookup | Lịch sử theo một ID |
-| P95 as-of list/report | Lịch sử theo tập nhiều IDs |
-| Revision timeline latency | Đọc toàn bộ revisions hoặc khoảng revision |
-| Audit table/index size | Dung lượng và backup |
-| Deadlocks/lock waits | Hot entities và concurrency |
-| DB CPU/IO/memory | Chi phí query plans |
-| Retention/archival duration | Khả năng vận hành dữ liệu lớn |
+| Entity writes/second | Business transaction throughput |
+| P95/P99 write latency | Does validity slow down the write tail? |
+| JDBC statements/update | Reveals extra audit row UPDATEs |
+| Audit rows/transaction | How much do collection/relation changes amplify? |
+| WAL/redo bytes/second | Estimates write amplification |
+| Index page reads/writes | Actual index behavior |
+| P95 as-of entity lookup | Single-ID history |
+| P95 as-of list/report | Multi-ID history |
+| Revision timeline latency | Reading full revisions or ranges |
+| Audit table/index size | Storage and backups |
+| Deadlocks/lock waits | Hot entities and concurrency |
+| DB CPU/IO/memory | Query plan cost |
+| Retention/archival duration | Operational viability at scale |
 
-### 20.1. Đo cùng dataset và workload
+### 20.1. Measure on Identical Datasets and Workloads
 
-So sánh hai chiến lược trên dữ liệu khác nhau có thể gây sai lệch. Benchmark cần:
+Comparing two strategies across different datasets skews results. Benchmarks need:
 
-- Cùng tỷ lệ updates/deletes per entity.
-- Cùng kích thước columns/relations.
-- Cùng page caches và DB versions.
-- Cùng transactions/concurrency/isolation.
-- Cùng indexes phù hợp từng chiến lược.
-- Cùng truy vấn as-of theo ID và tập entities.
+- Same updates/deletes ratio per entity.
+- Same column/relation sizes.
+- Same page caches and DB versions.
+- Same transactions/concurrency/isolation.
+- Optimal indexes tuned for each strategy.
+- Same single-ID and multi-entity as-of queries.
 
-Kết quả nên được lưu cùng SQL EXPLAIN/metrics, không chỉ một bảng “Validity nhanh hơn 3 lần” thiếu bối cảnh.
+Save results alongside SQL EXPLAIN/metrics, never an uncontextualized table claiming "Validity is 3x faster".
 
-## 21. Index cho DefaultAuditStrategy
+## 21. Indexes for `DefaultAuditStrategy`
 
-Đối với timeline hoặc tìm phiên bản theo entity ID:
+For timelines or finding a version by entity ID:
 
 ~~~sql
 CREATE INDEX idx_orders_aud_id_rev_desc
 ON purchase_orders_AUD (id, REV DESC);
 ~~~
 
-Index này có thể hỗ trợ truy vấn:
+This index can assist queries like:
 
 ~~~sql
 SELECT *
@@ -1134,23 +1134,23 @@ ORDER BY REV DESC
 FETCH FIRST 1 ROW ONLY;
 ~~~
 
-SQL dùng `FETCH FIRST` mang tính minh họa; syntax và plan phụ thuộc DB.
+`FETCH FIRST` SQL is illustrative; syntax and plans depend on the DB.
 
-### 21.1. Index chỉ trên REV thường chưa đủ
+### 21.1. Index on `REV` Alone Is Rarely Enough
 
-Nếu workload luôn hỏi lịch sử theo một ID, composite index `(id,REV)` thường hợp lý hơn chỉ `(REV)`. Nhưng revision timeline theo thời gian hoặc audit analytics toàn hệ thống có thể cần index khác.
+If workloads consistently query history by one ID, a composite index `(id,REV)` usually makes far more sense than `(REV)` alone. Time-based timelines or system-wide audit analytics may need different indexes.
 
-### 21.2. Không index mọi audited property
+### 21.2. Do Not Index Every Audited Property
 
-Nếu audit table có 50 fields mà tạo index cho tất cả, storage/write overhead có thể vượt lợi ích. Chọn indexes theo query patterns thực, ví dụ actor/time, status tại revision hay ID/revision.
+If an audit table has 50 fields and you index all of them, storage/write overhead can outweigh benefits. Choose indexes based on real query patterns, such as actor/time, status at revision, or ID/revision.
 
-### 21.3. As-of list queries cần kế hoạch riêng
+### 21.3. Multi-Entity As-Of List Queries Need Separate Planning
 
-Một index `(id,REV)` rất tốt cho single-ID lookup chưa chắc giải quyết được báo cáo “mọi entities tại R với status X”. Có thể cần index/projection/reporting path khác; xem `EXPLAIN (ANALYZE, BUFFERS)` trên database mục tiêu.
+An `(id,REV)` index great for single-ID lookups may not solve "all entities at R with status X". Another index/projection/reporting path may be needed; inspect `EXPLAIN (ANALYZE, BUFFERS)` on the target database.
 
-## 22. Index cho ValidityAuditStrategy
+## 22. Indexes for `ValidityAuditStrategy`
 
-Validity query thường có:
+Validity queries typically have:
 
 ~~~sql
 WHERE a.id = :id
@@ -1158,14 +1158,14 @@ WHERE a.id = :id
   AND (a.REVEND > :target OR a.REVEND IS NULL)
 ~~~
 
-Ứng viên index:
+Candidate index:
 
 ~~~sql
 CREATE INDEX idx_orders_aud_id_rev_revend
 ON purchase_orders_AUD (id, REV, REVEND);
 ~~~
 
-Hoặc tách:
+Or split:
 
 ~~~sql
 CREATE INDEX idx_orders_aud_id_rev
@@ -1175,165 +1175,165 @@ CREATE INDEX idx_orders_aud_id_revend
 ON purchase_orders_AUD (id, REVEND);
 ~~~
 
-Không tạo cả hai biến thể vô điều kiện. Index selection phụ thuộc query selectivity, table size, DB capabilities và execution plans.
+Do not blindly create both variants. Index selection depends on query selectivity, table size, DB capabilities, and execution plans.
 
-### 22.1. REVEND có nhiều NULL
+### 22.1. `REVEND` Often Has Many NULLs
 
-Row hiện đang có hiệu lực có thể có `REVEND IS NULL`. Tỷ lệ NULL phụ thuộc số entities còn live và số historical versions. Index behavior với NULL khác nhau theo DB; có thể cân nhắc partial indexes khi DB hỗ trợ, nhưng phải benchmark.
+Currently active rows can have `REVEND IS NULL`. The NULL ratio depends on live entity count vs. historical version count. Index behavior with NULLs varies by DB; partial indexes can be considered where supported, after benchmarking.
 
-### 22.2. End timestamp index cho retention
+### 22.2. End-Timestamp Index for Retention
 
-Khi bật `REVEND_TSTMP`:
+When `REVEND_TSTMP` is enabled:
 
 ~~~sql
 CREATE INDEX idx_orders_aud_end_time
 ON purchase_orders_AUD (REVEND_TSTMP);
 ~~~
 
-Index này có thể giúp identify những rows đã kết thúc trước cutoff. Tuy nhiên, chi phí update/index và kế hoạch partition phải cân nhắc; với partition pruning tốt có thể không cần thêm index giống nhau trên mọi partitions.
+This index helps identify rows whose validity ended before a cutoff. Weigh update/index overhead and partitioning plans; with effective partition pruning, identical per-partition indexes may be unnecessary.
 
-## 23. Partitioning audit tables
+## 23. Partitioning Audit Tables
 
-Khi audit table lớn, partitioning có thể giúp:
+When audit tables grow huge, partitioning can help:
 
-- Prune partitions khi queries/filter phù hợp.
-- Archive/drop những partitions hết retention.
-- Giảm kích thước indexes riêng từng partition.
-- Cải thiện maintenance và backup strategy trong một số hệ thống.
+- Prune partitions when queries/filters align.
+- Archive/drop expired partitions.
+- Reduce individual partition index sizes.
+- Improve maintenance and backup strategies in some systems.
 
-### 23.1. Vì sao partition theo REV đơn giản nhưng cleanup khó?
+### 23.1. Why Is Partitioning by Start `REV` Simple Yet Hard to Clean Up?
 
-Nếu partition theo `REV` lúc bắt đầu phiên bản, một row bắt đầu năm 2020 có thể vẫn là phiên bản cần dùng cho as-of năm 2026. Xóa toàn partition 2020 có thể làm mất baseline cho các phiên bản sau.
+If partitioned by `REV` at version start, a row created in 2020 might still be the active version needed for an as-of query in 2026. Dropping the entire 2020 partition would destroy the baseline for later versions.
 
-### 23.2. REVEND_TSTMP hữu ích khi phiên bản đã kết thúc
+### 23.2. `REVEND_TSTMP` Helps Once Versions Have Ended
 
-Với ValidityAuditStrategy và end timestamp, có thể nghiên cứu partition/retention dựa trên **thời điểm kết thúc hiệu lực**, sao cho những phiên bản đã kết thúc trước cutoff được xác định dễ hơn.
+With `ValidityAuditStrategy` and end timestamps, you can explore partitioning/retention based on **when validity ended**, making expired versions prior to a cutoff easier to isolate.
 
-Nhưng thiết kế thực tế vẫn phức tạp:
+Yet practical design remains complex:
 
-- Row còn active có `REVEND_TSTMP=NULL`.
-- Partition key có thể thay đổi khi row kết thúc, kéo theo row movement tùy DB.
-- Foreign keys tới revision table có thể cản drop partitions.
-- Audit query cần baseline cho cutoff đầu tiên.
-- Lịch sử quan hệ/child tables có thể cần giữ lâu hơn root.
-- Một số revision metadata có thể dùng chung nhiều audit tables.
+- Still-active rows have `REVEND_TSTMP=NULL`.
+- Partition keys can change when a row closes, triggering row movement depending on DB.
+- Foreign keys to the revision table can block dropping partitions.
+- Audit queries need a baseline for the earliest retained cutoff.
+- Child/relationship histories may need longer retention than the root.
+- Revision metadata may be shared across multiple audit tables.
 
-Không mô tả “bật REVEND_TSTMP rồi drop partition cũ là xong” như một tính năng tự động của Envers.
+Do not describe "turn on `REVEND_TSTMP` and drop old partitions" as an effortless built-in Envers feature.
 
-### 23.3. Cold archive không giữ AuditReader hoạt động tự động
+### 23.3. Cold Archives Do Not Keep `AuditReader` Working Automatically
 
-Nếu chuyển audit rows sang object storage hoặc warehouse rồi xóa khỏi DB chính, `AuditReader` kết nối DB hiện tại sẽ không tự tìm lịch sử đã archive.
+If you move audit rows to object storage or a warehouse and delete them from the main DB, `AuditReader` connected to the live DB will not automatically search archived history.
 
-Cần một contract API rõ: dữ liệu gần đây đọc online, lịch sử cũ truy vấn archive service hoặc được restore theo quy trình. Các giới hạn này phải được sản phẩm chấp nhận.
+Establish a clear API contract: recent data queried online, older history queried via an archive service or restored through an operational workflow. Product stakeholders must accept these boundaries.
 
-### 23.4. PostgreSQL partitioning có giới hạn schema riêng
+### 23.4. PostgreSQL Partitioning Has Its Own Schema Constraints
 
-Khả năng tạo primary key/unique constraints trên partitioned tables, foreign keys, update partition key và index locality phụ thuộc database version/cấu hình. Trước khi chuyển bảng `_AUD` sang partitioning, thử migration/DDL/query Envers trên DB version thực; không chỉ viết DDL giả định.
+Support for primary keys/unique constraints on partitioned tables, foreign keys, partition key updates, and local indexes depends on database version/config. Before partitioning `_AUD` tables, test Envers migrations/DDL/queries on the real target DB version; never just write assumed DDL.
 
-## 24. Retention: giữ lịch sử bao lâu?
+## 24. Retention: How Long Should History Be Kept?
 
-Có các yêu cầu khác nhau:
+Requirements vary:
 
-- 30–90 ngày cho debug hoạt động gần đây.
-- 1–3 năm cho hỗ trợ khách hàng.
-- 5–10 năm hoặc lâu hơn cho tài chính/tuân thủ tùy quy định.
-- Legal hold yêu cầu giữ một số records lâu hơn.
-- Privacy policies có thể đòi xóa/ẩn danh dữ liệu cá nhân.
+- 30–90 days for recent operational debugging.
+- 1–3 years for customer support.
+- 5–10 years or longer for finance/compliance per regulations.
+- Legal holds requiring keeping certain records longer.
+- Privacy policies requiring erasing/anonymizing personal data.
 
-### 24.1. Envers không tự áp TTL theo entity
+### 24.1. Envers Does Not Automatically Enforce Per-Entity TTL
 
-Một entity có `@Audited` không tự được dọn sạch audit rows sau 365 ngày. Retention là quyết định vận hành/application riêng.
+An `@Audited` entity does not automatically purge its audit rows after 365 days. Retention is a separate operational/application decision.
 
-### 24.2. Không DELETE audit rows tùy tiện
+### 24.2. Never Arbitrarily `DELETE` Audit Rows
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~sql
 DELETE FROM purchase_orders_AUD
 WHERE REV < :cutoffRevision;
 ~~~
 
-Với default strategy, có thể xóa **bản audit cuối cùng trước cutoff** của một entity vẫn còn tồn tại, khiến query as-of sau cutoff không biết baseline.
+Under default strategy, this can delete **the last audit record before cutoff** of a still-existing entity, leaving post-cutoff as-of queries without a baseline.
 
-Với validity strategy, xóa rows dựa vào REV mà không xét `REVEND` và các relation cũng có thể phá tính đúng đắn.
+Under validity strategy, deleting rows by REV without considering `REVEND` and relationships also breaks correctness.
 
-### 24.3. Cần policy baseline
+### 24.3. A Baseline Policy Is Required
 
-Khi thu ngắn lịch sử, phải xác định:
+When trimming history, decide:
 
-- Có cho phép as-of queries trước cutoff không?
-- Có giữ một baseline snapshot tại cutoff cho mỗi entity không?
-- Các entities đã xóa trước cutoff được xử lý thế nào?
-- Các relationships và reference history còn phù hợp không?
-- Có cần chỉnh range boundaries hoặc revision mapping không?
-- AuditReader sẽ trả gì khi người dùng yêu cầu revision bị purge?
+- Are as-of queries before the cutoff permitted?
+- Is a baseline snapshot retained at cutoff for each entity?
+- How are entities deleted before cutoff handled?
+- Are relationships and reference histories still coherent?
+- Must range boundaries or revision mappings be adjusted?
+- What should `AuditReader` return if a user requests a purged revision?
 
-Retention có thể cần **tái tạo snapshot mốc** hoặc thiết kế archive, không chỉ xóa row cũ.
+Retention may require **re-materializing a milestone snapshot** or archiving, not merely deleting old rows.
 
-### 24.4. REVINFO chứa revisions dùng chung
+### 24.4. `REVINFO` Holds Shared Revisions
 
-Một revision có thể được tham chiếu bởi nhiều audit tables. Xóa `REVINFO` rows vì một audit table đã purge có thể phá các FK/history của entity khác.
+One revision can be referenced by many audit tables. Deleting `REVINFO` rows because one audit table purged data can break FKs/history of other entities.
 
-Phải tính reference graph của revision metadata, retention khác nhau giữa entities và delete order.
+Account for the revision metadata reference graph, per-entity retention differences, and deletion ordering.
 
-## 25. Xóa entity và store_data_at_delete
+## 25. Entity Deletion and `store_data_at_delete`
 
-Theo cấu hình thường gặp, một audit row loại DEL lưu ID và revision type, trong khi nhiều audited field values của deletion row là NULL. Vì snapshot trước deletion thường đã có dữ liệu, có thể suy trạng thái trước xóa từ revision liền trước.
+Under common setups, a DEL audit row records ID and revision type while leaving many audited field values NULL. Because the pre-deletion snapshot already holds data, pre-delete state can be read from the immediately preceding revision.
 
-Envers có property:
+Envers has the property:
 
 ~~~properties
 org.hibernate.envers.store_data_at_delete=true
 ~~~
 
-để lưu thêm entity data trong deletion revision theo khả năng/version tương ứng.
+to store additional entity data in the deletion revision per supported capability/version.
 
-### 25.1. Ưu điểm
+### 25.1. Advantages
 
-Khi xem một deletion event, audit row xóa có thể chứa dữ liệu ngay tại thời điểm xóa mà không cần truy lại row trước đó để trình bày chi tiết.
+When inspecting a deletion event, the delete audit row itself holds the data as of deletion without needing to look up the preceding row to display details.
 
-### 25.2. Chi phí
+### 25.2. Costs
 
-- Lặp lại dữ liệu đã có ở revision trước.
-- Tăng kích thước deletion audit rows.
-- Có thể tăng thời gian ghi/backup.
-- Có thể ảnh hưởng dữ liệu nhạy cảm cần retention/xóa.
+- Duplicates data already stored in the prior revision.
+- Enlarges deletion audit rows.
+- Can increase write/backup time.
+- May affect sensitive data retention/erasure requirements.
 
-Nếu deletes hiếm, chi phí có thể nhỏ. Nếu hệ thống tạo/xóa dữ liệu rất nhiều, cần cân nhắc.
+If deletes are rare, cost may be small. If the system creates/deletes data heavily, weigh carefully.
 
-### 25.3. Delete không đồng nghĩa purge audit
+### 25.3. Deletion Is Not Audit Purge
 
-Xóa entity ở bảng chính không tự xóa lịch sử Envers. Nếu cần quyền xóa dữ liệu cá nhân, phải có quy trình riêng cho audit history, ràng buộc retention/legal hold và kiểm tra tất cả copies/backups.
+Deleting an entity in the main table does not delete Envers history. If personal data erasure is required, establish a dedicated process for audit history respecting retention/legal holds and checking all copies/backups.
 
-## 26. @NotAudited và privacy
+## 26. `@NotAudited` and Privacy
 
-Audit history có thể chứa những phiên bản cũ của:
+Audit history can preserve past versions of:
 
-- Email, số điện thoại, địa chỉ.
-- Thông tin thanh toán.
-- Token/secret (không nên lưu).
-- Nội dung do người dùng tạo.
-- PII đã được sửa hoặc xóa ở bảng chính.
+- Email, phone number, address.
+- Payment details.
+- Tokens/secrets (should not be stored).
+- User-generated content.
+- PII modified or deleted in the main table.
 
-Nếu bật `@Audited` cho entity chứa dữ liệu nhạy cảm, các giá trị cũ có thể tồn tại lâu trong bảng audit.
+If `@Audited` is enabled on an entity with sensitive data, old values can linger long in audit tables.
 
-### 26.1. Không audit secrets
+### 26.1. Do Not Audit Secrets
 
-Không lưu mật khẩu, API tokens, session secrets, encryption keys hoặc dữ liệu bí mật trong audit table chỉ vì entity chứa chúng. Chọn `@NotAudited` hoặc tách storage/masking phù hợp.
+Never store passwords, API tokens, session secrets, encryption keys, or confidential secrets in audit tables simply because the entity contains them. Use `@NotAudited` or split storage/masking appropriately.
 
-### 26.2. Mã hóa không thay retention
+### 26.2. Encryption Does Not Replace Retention
 
-Encrypted audit row vẫn có thể là dữ liệu thuộc privacy policy. Cần quản trị khóa, quyền truy cập, retention và quy trình deletion/erasure có chủ đích.
+Encrypted audit rows can still be subject to privacy policies. Manage keys, access rights, retention, and intentional deletion/erasure workflows.
 
-### 26.3. Envers không tự là tamper-proof audit log
+### 26.3. Envers Is Not a Tamper-Proof Audit Log by Itself
 
-Audit tables là database tables. User có đủ quyền SQL có thể UPDATE/DELETE rows nếu không có kiểm soát. `@Audited` không tự cung cấp cryptographic integrity chain, WORM storage hay legal evidence bảo đảm chống sửa.
+Audit tables are database tables. Users with sufficient SQL privileges can UPDATE/DELETE rows unless restricted. `@Audited` does not automatically provide cryptographic integrity chains, WORM storage, or tamper-evident legal proof.
 
-Nếu cần non-repudiation/compliance, cân nhắc append-only storage, DB privileges, signed logs, external archival và monitoring độc lập.
+If non-repudiation/compliance is needed, consider append-only storage, DB privileges, signed logs, external archival, and independent monitoring.
 
-## 27. Bulk HQL, native SQL và những thay đổi không được Envers ghi lại
+## 27. Bulk HQL, Native SQL, and Changes Missed by Envers
 
-Một rủi ro nghiêm trọng đối với mọi chiến lược:
+A critical risk across all strategies:
 
 ~~~java
 int affected = em.createQuery("""
@@ -1346,9 +1346,9 @@ int affected = em.createQuery("""
     .executeUpdate();
 ~~~
 
-Bulk HQL/JPQL DML không vận hành như dirty checking trên từng managed entity, nên **không mặc định tạo audit revisions cho mỗi entity theo Envers lifecycle path**.
+Bulk HQL/JPQL DML does not operate via dirty checking on individual managed entities, so **it does not by default create per-entity audit revisions along the Envers lifecycle path**.
 
-Tương tự:
+Similarly:
 
 ~~~sql
 UPDATE purchase_orders
@@ -1356,77 +1356,77 @@ SET status = 'COMPLETED'
 WHERE status = 'PAID';
 ~~~
 
-khi chạy bằng JDBC/native SQL/script ngoài ORM không tự được Envers audit.
+when executed via JDBC/native SQL/scripts outside the ORM is not automatically audited by Envers.
 
-### 27.1. Hệ quả với tính đúng đắn lịch sử
+### 27.1. Impact on Historical Correctness
 
-Giả sử Order ở revision 27 có `status=PAID`. Một native UPDATE đổi sang COMPLETED mà Envers không ghi. Sau đó AuditReader as-of có thể vẫn thấy PAID trong lịch sử dù bảng chính đã là COMPLETED.
+Suppose Order at revision 27 had `status=PAID`. A native UPDATE changes it to COMPLETED without Envers recording it. Afterward, `AuditReader` as-of queries still see PAID in history even though the main table holds COMPLETED.
 
-Không phải do Default/Validity query sai; **đường ghi không được audit**.
+That is not a bug in Default/Validity queries; **the write path was unaudited**.
 
-### 27.2. Các cách xử lý
+### 27.2. Ways to Handle It
 
-- Với thay đổi cần Envers audit, dùng managed entity updates trong transaction phù hợp.
-- Nếu bulk DML bắt buộc, thiết kế audit strategy riêng ở DB/application level và kiểm thử.
-- Nếu nhiều writers ngoài ORM, cân nhắc DB triggers/CDC hoặc một audit service thống nhất.
-- Nếu lịch sử phải đầy đủ tuyệt đối, không tuyên bố Envers là single source of truth khi có non-ORM writers.
+- For changes needing Envers auditing, use managed entity updates inside proper transactions.
+- If bulk DML is unavoidable, design dedicated DB/application-level auditing and test it.
+- With multiple writers outside the ORM, consider DB triggers/CDC or a unified audit service.
+- If history must be strictly complete, never claim Envers is the single source of truth while non-ORM writers exist.
 
-### 27.3. Không tự INSERT vào *_AUD tùy tiện
+### 27.3. Do Not Arbitrarily `INSERT` into `*_AUD`
 
-Tự ghi vào audit table để “bù history” có thể phải tạo revision entity, xử lý revision order, REVTYPE, associations, validity REVEND update và các constraints. Không làm bằng một raw INSERT không được thiết kế; dễ phá invariants của Envers.
+Manually writing audit rows to "patch history" involves revision entities, revision ordering, REVTYPE, associations, validity REVEND updates, and constraints. Do not perform ad hoc raw INSERTs; it easily corrupts Envers invariants.
 
-Nếu phải nhập lịch sử legacy, cần migration đặc biệt có invariant checks và backup/rollback plan.
+If legacy history must be imported, run a dedicated migration with invariant checks and backup/rollback plans.
 
-## 28. Default vs Validity khi dữ liệu được xóa và tạo lại
+## 28. Default vs. Validity When Data Is Deleted and Recreated
 
-Nếu entity bị xóa rồi một entity khác được tạo với cùng identifier (ví dụ ID tái sử dụng trong legacy system), audit history có thể có nhiều chu kỳ ADD/DEL cho một ID.
+If an entity is deleted and another entity is created with the same identifier (e.g., reused IDs in a legacy system), audit history can have multiple ADD/DEL lifecycles for one ID.
 
-Hai chiến lược phải xử lý:
+Both strategies must handle:
 
-- ADD/DEL đúng revisions.
-- Snapshot null sau delete.
-- ADD mới sau đó.
-- End intervals không chồng nhau.
-- Query theo ID và revision không trộn sai các chu kỳ.
+- Accurate ADD/DEL revisions.
+- Null snapshots after deletion.
+- Subsequent new ADD.
+- Non-overlapping end intervals.
+- Queries by ID and revision not mixing lifecycles incorrectly.
 
-**Không khuyến khích tái sử dụng primary key** nếu có thể tránh, nhất là trong hệ thống cần lịch sử rõ ràng. Khi migration từ hệ thống cũ, phải kiểm tra đặc thù ID reuse và Envers data model.
+**Reusing primary keys is discouraged** wherever avoidable, especially in systems requiring clean history. When migrating from legacy systems, verify ID reuse behaviors against the Envers data model.
 
-## 29. Tối ưu query lịch sử: đọc đúng thứ cần thiết
+## 29. Optimizing History Queries: Read Only What Is Needed
 
-Các kiểu query:
+Query types:
 
-1. **Timeline theo ID:** liệt kê revision và actor của một entity.
-2. **Snapshot theo ID + revision:** lấy trạng thái tại R.
-3. **Diff hai revisions:** xem property changes.
-4. **As-of query nhiều entities:** lọc trạng thái lịch sử của một tập.
-5. **Audit activity feed:** xem thay đổi gần đây theo actor/time.
-6. **Báo cáo tuân thủ:** truy xuất nhiều năm với aggregate/cross-entity relations.
+1. **Timeline by ID:** list revisions and actors of one entity.
+2. **Snapshot by ID + revision:** fetch state at R.
+3. **Diff two revisions:** view property changes.
+4. **Multi-entity as-of query:** filter historical states of a set.
+5. **Audit activity feed:** view recent changes by actor/time.
+6. **Compliance reports:** multi-year retrieval with aggregates/cross-entity relations.
 
-Chiến lược tối ưu khác nhau cho từng kiểu.
+Optimization strategies differ per pattern.
 
-### 29.1. Với timeline: đọc revision metadata trước
+### 29.1. For Timelines: Read Revision Metadata First
 
-Thay vì hydrate 100 revisions full entity/collections, truy vấn revisions rồi chỉ tải snapshot khi user mở. Điều này giảm data transfer và heap pressure.
+Instead of hydrating 100 revisions of full entities/collections, query revisions first and load snapshots only when a user opens one. This cuts data transfer and heap pressure.
 
-### 29.2. Với diff: modified flag hay so snapshot?
+### 29.2. For Diffs: Modified Flags vs. Snapshot Comparison?
 
-- Ít diff requests: so hai snapshots có thể đủ.
-- Rất nhiều requests lọc theo changed property: modified flags có thể đáng giá.
-- Delta compression thực sự: cân nhắc audit/event storage chuyên biệt nếu Envers row snapshots quá tốn.
+- Rare diff requests: comparing two snapshots may suffice.
+- Very frequent filtering by changed property: modified flags may pay off.
+- True delta compression: consider specialized audit/event storage if Envers row snapshots cost too much.
 
-### 29.3. Với as-of report lớn: materialize
+### 29.3. For Large As-Of Reports: Materialize
 
-Nếu thường xuyên cần “trạng thái mọi hợp đồng cuối tháng”, có thể tạo monthly snapshots/materialized views riêng từ hệ thống nguồn đúng, thay vì chạy cùng một as-of query trên hàng trăm triệu audit rows mỗi lần.
+If you regularly need "state of all contracts at month-end", build dedicated monthly snapshots/materialized views from the authoritative source instead of running the same as-of query across hundreds of millions of audit rows each time.
 
-Cần kiểm soát correctness, refresh policy và khả năng truy vết snapshot source revision.
+Control correctness, refresh policies, and traceability back to source revisions.
 
-### 29.4. Không fetch toàn graph khi không cần
+### 29.4. Do Not Fetch the Whole Graph Unnecessarily
 
-Một audited entity có quan hệ sâu; việc deserialize toàn graph có thể phát sinh nhiều SQL hoặc chi phí hydrate lớn. Trả DTO projection hoặc giới hạn fields và dùng query path phù hợp. API historical query phải có pagination, timeout/limits và authorization.
+An audited entity may have deep associations; deserializing the whole graph can emit many SQL queries or heavy hydration cost. Return DTO projections or bound fields and choose suitable query paths. History query APIs must enforce pagination, timeouts/limits, and authorization.
 
-## 30. Tối ưu read bằng EXPLAIN
+## 30. Optimizing Reads with EXPLAIN
 
-Ví dụ PostgreSQL minh họa default strategy:
+Illustrative PostgreSQL example for default strategy:
 
 ~~~sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -1454,52 +1454,52 @@ WHERE a.id = 9001
   AND a.REVTYPE <> 2;
 ~~~
 
-Đây là queries minh họa semantics, không thay thế SQL thực tế do Envers sinh. Kiểm tra:
+These queries illustrate semantics, not replacing actual SQL generated by Envers. Inspect:
 
-- Index scan hoặc sequential scan?
-- Rows examined vs rows returned?
+- Index scan vs. sequential scan?
+- Rows examined vs. rows returned?
 - Nested loops/subplan executions?
-- Buffers shared hit/read?
-- Sort/hash aggregate?
-- Latency P95 trên queries đại diện?
-- Có khác biệt đáng kể khi revision cũ/mới?
-- Query có xử lý tenant/authorization scope đầy đủ không?
+- Shared buffers hit/read?
+- Sort/hash aggregates?
+- P95 latency on representative queries?
+- Significant variance between older vs. newer revisions?
+- Does the query properly enforce tenant/authorization scope?
 
-### 30.1. EXPLAIN trên dữ liệu đại diện
+### 30.1. EXPLAIN on Representative Data
 
-Benchmark một entity có 4 revisions không phản ánh một entity có 20.000 revisions. Tương tự, hệ thống có 1 triệu entities mỗi entity 2 revisions khác hệ thống có 10.000 entities mỗi entity 200 revisions.
+Benchmarking an entity with 4 revisions does not reflect an entity with 20,000 revisions. Similarly, a system with 1 million entities of 2 revisions each differs from 10,000 entities of 200 revisions each.
 
-Nên có các test populations:
+Include test populations for:
 
-- Long-tail ít thay đổi.
-- Hot entities rất nhiều revisions.
-- Tập dữ liệu đã bị xóa.
-- Relations nhiều changes.
-- Queries trả một row và queries trả hàng loạt.
+- Long-tail low-churn entities.
+- Hot entities with huge revision counts.
+- Deleted datasets.
+- High-churn relationships.
+- Single-row queries vs. bulk-row queries.
 
-### 30.2. SQL đẹp không luôn nhanh
+### 30.2. Prettier SQL Is Not Always Faster
 
-Validity predicate có vẻ đơn giản hơn, nhưng nếu database không chọn index phù hợp, có thể vẫn scan lớn. Ngược lại, correlated max query có thể được tối ưu tốt nhờ index. **Lấy kết quả đo làm quyết định.**
+Validity predicates look simpler, yet if the database picks a suboptimal index, it can still scan heavily. Conversely, correlated max queries can optimize very well with the right index. **Let measured results decide.**
 
-## 31. Migration từ Default sang Validity
+## 31. Migrating from Default to Validity
 
-Một dự án ban đầu dùng default vì muốn ghi nhanh, sau vài năm lịch sử lớn và as-of reports chậm. Việc chuyển sang validity cần kế hoạch.
+A project initially picks default for fast writes; years later history grows large and as-of reports slow down. Switching to validity requires planning.
 
-### 31.1. Phân tích trước migration
+### 31.1. Pre-Migration Analysis
 
-- Tổng audit tables và row counts.
-- Những entities có composite ID.
-- Có deletion/recreate với cùng ID không.
-- Có audit join tables/relations không.
-- Revision table chứa metadata gì.
-- DB có đủ disk/transaction log cho backfill không.
-- Có thể dừng writers hoặc chạy migration theo batches nhất quán không.
-- Ràng buộc downtime và dual-write/backfill.
-- Kết quả as-of hiện tại có baseline đủ không.
+- Total audit tables and row counts.
+- Entities with composite IDs.
+- Deletions/recreations with the same ID.
+- Audit join tables/relations.
+- Metadata stored in the revision table.
+- Whether DB has sufficient disk/transaction log space for backfill.
+- Whether writers can pause or migration can run in consistent batches.
+- Downtime and dual-write/backfill constraints.
+- Whether current as-of results have a complete baseline.
 
-### 31.2. Backfill REVEND theo revision kế tiếp
+### 31.2. Backfilling `REVEND` from Next Revision
 
-Ý tưởng quan hệ:
+Relational idea:
 
 ~~~sql
 WITH next_versions AS (
@@ -1519,121 +1519,121 @@ WHERE a.id = n.id
   AND a.REV = n.REV;
 ~~~
 
-Đây là **SQL PostgreSQL minh họa thuật toán**, không phải migration được phép chạy thẳng trên production. Có thể cần syntax khác, batching, constraints, table locks, logical IDs nhiều cột, correct delete semantics và xử lý không có next revision.
+This is **PostgreSQL SQL illustrating the algorithm**, not a migration safe to run directly in production. You may need different syntax, batching, constraints, table locks, multi-column logical IDs, proper delete semantics, and handling when no next revision exists.
 
-Nếu bật `REVEND_TSTMP`, phải join revision table để tìm timestamp tương ứng với `next_rev`, cùng precision/type mapping đúng.
+If `REVEND_TSTMP` is enabled, join the revision table to look up the timestamp for `next_rev` with matching precision/type mapping.
 
-### 31.3. Chạy thử trên bản sao DB
+### 31.3. Dry Run on a DB Clone
 
-- Backup trước.
-- Migrate trên clone production-like.
-- Compare AuditReader.find() cho một bộ IDs/revisions đủ lớn.
+- Back up first.
+- Migrate on a production-like clone.
+- Compare `AuditReader.find()` across a large sample of IDs/revisions.
 - Compare revision timelines/deletion semantics.
-- Compare relation history.
-- Run EXPLAIN và write load tests.
-- Verify không có overlapping ranges hoặc gaps bất ngờ.
-- Kiểm tra rollback migration strategy.
+- Compare relationship history.
+- Run EXPLAIN and write-load tests.
+- Verify no overlapping ranges or unexpected gaps.
+- Test the migration rollback strategy.
 
-### 31.4. Không đổi strategy giữa nhiều application nodes tùy tiện
+### 31.4. Do Not Mix Strategies Across Application Nodes
 
-Trong rolling deployment, nếu một số nodes chạy default, một số chạy validity vào cùng audit schema, các nodes có thể ghi khác invariants. Cần kế hoạch cutover có coordination rõ ràng, tránh mixed writers không tương thích.
+In a rolling deployment, if some nodes run default and others run validity against the same audit schema, nodes will write conflicting invariants. Coordinate cutover cleanly to avoid incompatible mixed writers.
 
-### 31.5. Có thể tách workload đọc thay vì đổi strategy
+### 31.5. Consider Separating Read Workloads Instead of Switching Strategy
 
-Nếu chỉ một loại báo cáo lịch sử cực nặng, đôi khi rẻ hơn khi xây materialized snapshot/reporting store, giữ default audit để giảm rủi ro migration toàn bộ audit tables.
+If only one heavy historical report struggles, building a materialized snapshot/reporting store while keeping default auditing can carry lower risk than migrating all audit tables.
 
-## 32. Migration từ Validity về Default
+## 32. Migrating from Validity Back to Default
 
-Đổi ngược cũng không chỉ là gỡ columns. Nếu ứng dụng đã dùng validity, các reporting tools, retention partitions hoặc indexes có thể phụ thuộc `REVEND`/`REVEND_TSTMP`.
+Switching back is also not just dropping columns. If the app already used validity, reporting tools, retention partitions, or indexes may depend on `REVEND`/`REVEND_TSTMP`.
 
-Trước khi chuyển về default:
+Before reverting to default:
 
-- Xác minh AuditReader query semantics với dữ liệu cũ.
-- Đánh giá hiệu năng as-of queries không có end-range.
-- Xác định retention/backfill history đã purge.
-- Giữ historical columns trong giai đoạn tương thích nếu cần.
-- Đặt lịch schema cleanup có rollback.
+- Verify `AuditReader` query semantics on existing data.
+- Evaluate as-of query performance without end-range columns.
+- Check retention/backfill of purged history.
+- Keep historical columns during a compatibility phase if needed.
+- Schedule schema cleanup with a rollback plan.
 
-Trong thực tế, đôi khi retention và storage management sẽ có tác động lớn hơn việc đổi audit strategy sau nhiều năm dữ liệu tích lũy.
+In practice, retention and storage management often matter more than switching audit strategies after years of accumulated data.
 
-## 33. Envers so với các mô hình lưu lịch sử khác
+## 33. Envers Compared to Other History Storage Models
 
-Để chọn đúng chiến lược, cần phân biệt vài kiến trúc:
+To pick the right strategy, distinguish several architectures:
 
-| Mô hình | Cách lưu | Ưu điểm | Chi phí/giới hạn |
+| Model | How It Stores | Advantages | Costs/Limits |
 | --- | --- | --- | --- |
-| Envers Default | Snapshot audited state tại REV | Ghi thường đơn giản hơn, ORM-integrated | As-of queries có thể cần max-rev subqueries |
-| Envers Validity | Snapshot + end revision | Range-as-of queries thuận lợi | Extra UPDATE, end metadata, index overhead |
-| Application diff log | Chỉ lưu những thay đổi | Dung lượng thay đổi có thể nhỏ | Reconstruct state cần replay/baseline, logic phức tạp |
-| Periodic full snapshots | Snapshot theo ngày/tháng | Báo cáo mốc định kỳ nhanh | Không đủ mọi revision, storage thêm |
-| Event sourcing | Business events append-only | Lưu nguyên nhân/nguồn hành vi, replay business events | Thiết kế domain và event evolution phức tạp |
-| DB temporal/system-versioned tables | DB tự quản lý history theo tính năng riêng | Bao phủ nhiều SQL writes tùy DB | Vendor dependence, semantics/retention khác |
-| CDC log | Capture DB changes từ log | Phù hợp streaming, analytics | Không tự có actor/domain meaning, retention/outcome khác |
-| Audit trigger | Trigger ghi before/after | Có thể bao phủ SQL writers | DB code, maintenance, auditing consistency phức tạp |
+| Envers Default | Snapshot of audited state at REV | Simpler writes, ORM-integrated | As-of queries may use max-rev subqueries |
+| Envers Validity | Snapshot + end revision | Range-as-of queries favorable | Extra UPDATE, end metadata, index overhead |
+| Application diff log | Stores only changes | Change size can be small | State reconstruction needs replay/baseline, complex logic |
+| Periodic full snapshots | Daily/monthly snapshots | Fast periodic point reports | Misses intermediate revisions, extra storage |
+| Event sourcing | Append-only business events | Preserves cause/source of behavior, business replay | Complex domain design and event evolution |
+| DB temporal/system-versioned tables | DB manages history natively | Covers many SQL writes per DB | Vendor lock-in, different semantics/retention |
+| CDC log | Captures DB changes from logs | Fits streaming, analytics | Lacks actor/domain meaning, different retention/outcomes |
+| Audit trigger | Trigger records before/after | Can cover SQL writers | DB code, maintenance, complex consistency auditing |
 
-### 33.1. Envers không phải event sourcing
+### 33.1. Envers Is Not Event Sourcing
 
-Envers audit snapshot entity state. Event sourcing lưu domain events như `PaymentCaptured`, `OrderShipped`. Một thay đổi state có thể xuất phát từ nhiều nguyên nhân nghiệp vụ và Envers không tự ghi nguyên nhân đó.
+Envers audits entity state snapshots. Event sourcing stores domain events like `PaymentCaptured`, `OrderShipped`. One state change can stem from many business causes, and Envers does not automatically record that cause.
 
-### 33.2. Envers không tự là bitemporal database
+### 33.2. Envers Is Not a Bitemporal Database
 
-Bitemporal data thường phân biệt:
+Bitemporal data distinguishes:
 
-- **Transaction time:** lúc hệ thống ghi nhận phiên bản.
-- **Valid time:** khoảng thời gian dữ liệu có hiệu lực theo nghiệp vụ, có thể khác thời điểm hệ thống ghi.
+- **Transaction time:** when the system recorded the version.
+- **Valid time:** the time span during which data is effective in business terms, which may differ from when the system recorded it.
 
-Envers revision history chủ yếu theo những mốc thay đổi được audit trong ORM. `REVEND` của validity là **kết thúc theo revision**, không tự là business valid-time end.
+Envers revision history follows audited ORM change milestones. Validity's `REVEND` is **end by revision**, not automatically business valid-time end.
 
-Nếu nghiệp vụ cần backdated contracts hoặc hiệu lực pháp lý trong quá khứ/tương lai, phải mô hình hóa `validFrom`/`validTo` hoặc temporal tables riêng với semantics rõ.
+If the business needs backdated contracts or past/future legal effectiveness, model `validFrom`/`validTo` or separate temporal tables with clear semantics.
 
-### 33.3. Kết hợp nhiều mô hình có thể hợp lý
+### 33.3. Combining Multiple Models Can Make Sense
 
-Ví dụ:
+Example:
 
-- Envers lưu lịch sử nghiệp vụ đơn hàng.
-- Outbox phát domain events.
-- Warehouse lưu daily revenue snapshots.
-- CDC đưa dữ liệu từ DB sang analytics.
-- DB trigger quản lý timestamp cho writers ngoài ORM.
+- Envers stores order business state history.
+- Outbox publishes domain events.
+- Warehouse stores daily revenue snapshots.
+- CDC streams DB data to analytics.
+- DB triggers manage timestamps for non-ORM writers.
 
-Nhưng mỗi lớp cần ownership, retention và consistency contract; không giữ 5 bản sao history vô hạn mà không có lý do.
+Give each layer clear ownership, retention, and consistency contracts; avoid retaining 5 redundant copies of history indefinitely without justification.
 
-## 34. Multi-tenant audit và quyền truy cập
+## 34. Multi-Tenant Auditing and Access Control
 
-Một hệ thống nhiều tenant có thể lưu audit rows chung. Lịch sử thường chứa dữ liệu nhạy cảm hơn bảng hiện tại vì giữ giá trị cũ.
+A multi-tenant system may store shared audit rows. History often holds more sensitive data than current tables because it keeps prior values.
 
-### 34.1. Không dựa vào việc entity live đã được filter
+### 34.1. Do Not Rely on Live Entities Already Being Filtered
 
-Một API nhận:
+An API accepting:
 
 ~~~http
 GET /orders/9001/history
 ~~~
 
-không được gọi `AuditReader.find()` rồi trả kết quả chỉ vì người dùng biết ID. Cần kiểm tra quyền xem lịch sử của đúng tenant/subject.
+must never call `AuditReader.find()` and return results merely because the caller knows the ID. Verify permission to view history for the right tenant/subject.
 
-### 34.2. Historical authorization và current authorization
+### 34.2. Historical Authorization vs. Current Authorization
 
-Cần policy:
+Define a policy:
 
-- Người dùng được phép xem order hiện tại thì có được xem mọi lịch sử của order không?
-- Nếu order đã chuyển tenant hoặc ownership, dùng quyền tại thời điểm nào?
-- Nếu record đã bị xóa, ai được phép truy xuất lịch sử?
-- Support/admin có thể xem fields đã bị ẩn ở bảng live không?
+- Can a user allowed to view the current order view all of its history?
+- If an order changed tenants or ownership, which time's permissions apply?
+- If a record was deleted, who is allowed to retrieve its history?
+- Can support/admin view fields hidden on the live table?
 
-Envers không tự quyết định câu trả lời nghiệp vụ. Đặt authorization ở service/reporting layer và kiểm thử mọi query paths.
+Envers does not decide business answers on its own. Enforce authorization in the service/reporting layer and test every query path.
 
-### 34.3. Tenant trong revision metadata chưa đủ
+### 34.3. Tenant in Revision Metadata Alone Is Insufficient
 
-Nếu revision entity có `tenantId` nhưng một transaction có thể sửa nhiều tenants (ví dụ background maintenance), một revision-level tenant field có thể không mô tả chính xác mọi audit rows. Cân nhắc tenant ở audited entity hoặc một per-change scope model phù hợp.
+If the revision entity has `tenantId` yet a transaction can touch multiple tenants (e.g., background maintenance), a revision-level tenant field cannot accurately represent all audit rows. Consider tenant on audited entities or an appropriate per-change scoping model.
 
-### 34.4. AuditReader và filters
+### 34.4. AuditReader and Filters
 
-Không giả định Hibernate filter/soft-delete/tenant restrictions của entity live được áp dụng y hệt cho mọi Envers audit query. Kiểm tra SQL thực tế và bổ sung authorization predicates/partitioning cần thiết.
+Do not assume Hibernate filters/soft-delete/tenant restrictions on live entities apply identically to all Envers audit queries. Inspect actual SQL and add necessary authorization predicates/partitioning.
 
-## 35. Truy vấn lịch sử sau schema evolution
+## 35. Querying History After Schema Evolution
 
-Entity Java thay đổi qua các phiên bản ứng dụng:
+Java entities evolve across application releases:
 
 ~~~text
 v1: Order(id, status, amount)
@@ -1641,85 +1641,85 @@ v2: Order(id, status, amount, currency)
 v3: Order(id, status, grossAmount, taxAmount, currency)
 ~~~
 
-Bảng audit cũng phải được migration theo schema mapping.
+Audit tables must also be migrated to match schema mappings.
 
-### 35.1. Thêm audited field
+### 35.1. Adding an Audited Field
 
-Nếu thêm `currency` vào audited entity, audit rows cũ không có giá trị lịch sử thực sự cho field mới. Backfill có thể chỉ suy đoán, không tạo được history thật.
+If `currency` is added to an audited entity, old audit rows lack true historical values for the new field. Backfills may only guess rather than producing real history.
 
-Cần chọn policy:
+Choose a policy:
 
-- NULL/unknown cho revisions cũ.
-- Giá trị default được gắn nhãn inferred.
-- Migration từ nguồn dữ liệu lịch sử đáng tin.
-- Tạo reporting DTO biết revision schema version.
+- NULL/unknown for older revisions.
+- Default value labeled as inferred.
+- Migration from a reliable historical data source.
+- Reporting DTOs aware of revision schema versions.
 
-### 35.2. Đổi tên hoặc kiểu field
+### 35.2. Renaming or Changing Field Types
 
-Đổi `amount` sang `grossAmount` không chỉ sửa Java; cần migration audit table, indexes, queries và history consumers. Nếu thay đổi semantics (gross khác net), không đơn giản rename rồi coi lịch sử luôn tương đương.
+Changing `amount` to `grossAmount` is not just a Java refactor; migrate audit tables, indexes, queries, and history consumers. If semantics change (gross vs. net), do not simply rename and treat history as equivalent.
 
-### 35.3. Thay đổi strategy trong lúc đổi schema càng rủi ro
+### 35.3. Switching Strategy During Schema Changes Raises Risk
 
-Đừng gộp Default→Validity, thay đổi entity inheritance, thêm modified flags và migration partition vào một deploy thiếu tests. Tách migration có thể rollback và có checkpoints độc lập.
+Do not combine Default→Validity, inheritance changes, adding modified flags, and partition migrations into one poorly tested deploy. Separate migrations so each is reversible with independent checkpoints.
 
-## 36. Sự nhất quán transaction của audit và entity
+## 36. Transactional Consistency of Audit and Entities
 
-Với ghi entity qua Hibernate/Envers đúng cách, audit rows được ghi cùng transaction với thay đổi entity; nếu transaction rollback, audit insert/update cũng rollback.
+When writing entities properly through Hibernate/Envers, audit rows are written in the same transaction as entity changes; if the transaction rolls back, audit inserts/updates roll back too.
 
-Điều này giúp tránh có audit state “thành công” cho một entity write bị rollback, **nhưng không bảo đảm mọi business side effect bên ngoài DB đều atomic**.
+This prevents "succeeded" audit states for rolled-back entity writes, **yet does not make external non-DB business side effects atomic**.
 
-### 36.1. Không gửi email trực tiếp trong Envers listener
+### 36.1. Do Not Send Emails Directly Inside an Envers Listener
 
-Ngay cả khi revision row được tạo, transaction còn có thể rollback. Gửi email/webhook trước commit có thể tạo thông báo sai.
+Even after a revision row is created, the transaction may still roll back. Sending emails/webhooks before commit can emit false notifications.
 
-Nếu cần sự kiện sau commit đáng tin, dùng outbox cùng transaction hoặc cơ chế after-commit với hiểu biết về failure window.
+If reliable post-commit events are needed, use a same-transaction outbox or after-commit hooks with awareness of failure windows.
 
-### 36.2. Envers không tự audit mọi SQL writer
+### 36.2. Envers Does Not Auto-Audit All SQL Writers
 
-Nếu administrator trực tiếp UPDATE bảng live, Envers không có một ORM transaction event để ghi bản lịch sử tương ứng. Cần kiểm soát quyền ghi DB hoặc bổ sung database-level auditing.
+If an administrator directly UPDATEs the live table, Envers has no ORM transaction event to record a corresponding historical row. Control DB write privileges or add database-level auditing.
 
-### 36.3. Retry và duplicate effects
+### 36.3. Retries and Duplicate Effects
 
-Khi transaction lỗi, caller retry thao tác trong transaction mới. Envers thường chỉ giữ committed audit changes của transactions thành công, nhưng các business events bên ngoài phải idempotent. Không coi sự tồn tại revision như chứng cứ external message chỉ được gửi một lần.
+When a transaction fails, callers retry in a new transaction. Envers generally keeps only committed audit changes of successful transactions, while external business events must still be idempotent. Do not treat revision existence as proof an external message was sent only once.
 
-## 37. Revision timestamp và lịch sử theo ngày
+## 37. Revision Timestamps and Point-in-Time History by Date
 
-Một chức năng:
+A feature:
 
-> Cho xem trạng thái đơn hàng “lúc 00:00 ngày 1/11”.
+> Show the order's state "at 00:00 on Nov 1".
 
-Cần phân biệt:
+Clarify:
 
-- Mốc thời gian theo timezone nào?
-- Revision timestamp đến từ clock nào?
-- Envers đang ghi timestamp lúc bắt đầu revision hay tại commit?
-- Có concurrency làm revision ordering lệch thứ tự wall-clock?
-- Có data migration/backfill tạo revisions theo thứ tự khác business time?
+- Which timezone defines the milestone?
+- Which clock supplies the revision timestamp?
+- Does Envers record the timestamp at revision creation or commit?
+- Can concurrency cause revision order to diverge from wall-clock order?
+- Did data migrations/backfills create revisions out of business-time order?
 
-### 37.1. Không dùng REV như một Unix timestamp
+### 37.1. Do Not Treat `REV` as a Unix Timestamp
 
-`REV = 50000` là số thứ tự revision, không phải thời gian epoch. Muốn lọc theo thời gian, dùng revision entity timestamp hoặc API time-to-revision phù hợp.
+`REV = 50000` is a revision sequence number, not epoch time. To filter by time, use the revision entity timestamp or an appropriate time-to-revision API.
 
-### 37.2. Business as-of khác transaction as-of
+### 37.2. Business As-Of Differs from Transaction As-Of
 
-Nếu hợp đồng có hiệu lực từ ngày 1/1 nhưng được nhập hệ thống ngày 5/1, Envers ghi lúc nhập; business validFrom phải là field riêng.
+If a contract took effect on Jan 1 yet was entered into the system on Jan 5, Envers records entry time; business `validFrom` must be a separate field.
 
-Một báo cáo pháp lý cần đúng business effective dates có thể phải kết hợp Envers transaction history với temporal business model.
+A legal report needing accurate business effective dates may need to combine Envers transaction history with a temporal business model.
 
-## 38. Phân trang lịch sử lớn
+## 38. Paginating Large Histories
 
-Một endpoint trả mọi revisions của entity trong một lần có thể gây:
+An endpoint returning every revision of an entity at once can cause:
 
 - Heap pressure.
-- N+1 khi truy vấn relations.
-- Response JSON lớn.
-- Query latency cao.
-- Khó giới hạn tenant/authorization.
-- Timeout và connection pool contention.
+- N+1 queries when fetching relationships.
+- Oversized JSON responses.
+- High query latency.
+- Difficulty enforcing tenant/authorization bounds.
+- Timeouts and connection pool contention.
 
-### 38.1. Phân trang theo revision
+### 38.1. Paginating by Revision
 
-Với revision timeline một entity:
+For one entity's revision timeline:
 
 ~~~sql
 SELECT REV, REVTYPE
@@ -1730,11 +1730,11 @@ ORDER BY REV DESC
 LIMIT 50;
 ~~~
 
-SQL minh họa PostgreSQL-style syntax. Nếu `REV` duy nhất trong timeline của entity, keyset pagination theo REV rất phù hợp để đọc revisions cũ mà không OFFSET sâu.
+PostgreSQL-style illustrative SQL. When `REV` is unique within an entity's timeline, keyset pagination by REV works well to read older revisions without deep OFFSETs.
 
-### 38.2. Tách metadata list và snapshot detail
+### 38.2. Separating Metadata List and Snapshot Detail
 
-Trả:
+Return:
 
 ~~~json
 {
@@ -1746,215 +1746,215 @@ Trả:
 }
 ~~~
 
-Chỉ khi client chọn revision 27 mới gọi `AuditReader.find()` để tải snapshot chi tiết. Cách này giúp giảm chi phí nạp dữ liệu.
+Only when the client selects revision 27 do you call `AuditReader.find()` to load the detailed snapshot. This significantly reduces data-loading overhead.
 
-### 38.3. Search theo field đã đổi
+### 38.3. Searching by Changed Field
 
-Nếu product yêu cầu “chỉ xem những revision đổi giá”, modified flags có thể hỗ trợ tốt hơn so hai snapshot cho mọi revision. Nhưng chỉ bật flags cho những field cần query; test query result/index/storage.
+If the product asks to "show only revisions that changed price", modified flags can outperform comparing two snapshots on every revision. Enable flags only for fields that need querying; test query results/indexes/storage.
 
-## 39. Vận hành backup, replication và disaster recovery
+## 39. Operating Backups, Replication, and Disaster Recovery
 
-Bảng audit thường lớn hơn bảng live sau vài năm. Các quyết định:
+Audit tables often outgrow live tables within a few years. Decisions:
 
-- Backup full hay incremental?
-- Có restore cả REVINFO và *_AUD đồng bộ không?
-- Audit tables có cùng replication policy với live tables không?
-- Có legal hold/retention khác live data không?
-- Rebuild indexes mất bao lâu?
-- Có thể khôi phục về thời điểm đủ gần không?
+- Full or incremental backups?
+- Are `REVINFO` and `*_AUD` restored synchronously?
+- Do audit tables share the same replication policy as live tables?
+- Are legal holds/retention different from live data?
+- How long does rebuilding indexes take?
+- Can recovery hit a tight enough RPO?
 
-### 39.1. Không restore audit và live ở hai mốc không tương thích
+### 39.1. Do Not Restore Audit and Live to Incompatible Points in Time
 
-Nếu restore bảng live tại thời điểm T nhưng audit tại T+2 giờ, AuditReader có thể hiển thị những revisions không có trạng thái live tương ứng, hoặc thiếu lịch sử một giai đoạn. Cần disaster-recovery plan cho **tập schema liên quan**.
+If live tables are restored to time T yet audit tables to T+2 hours, `AuditReader` may show revisions lacking matching live states, or miss history for a period. Plan disaster recovery for **the related schema group together**.
 
-### 39.2. Validity write amplification ảnh hưởng replica
+### 39.2. Validity Write Amplification Affects Replicas
 
-Thêm UPDATE previous audit row làm tăng WAL/redo và replication traffic. Với DB có replicas nhiều hoặc workload ghi lớn, đây là thành phần chi phí cần đo.
+Adding UPDATEs to prior audit rows increases WAL/redo and replication traffic. With many DB replicas or heavy writes, measure this cost component.
 
-### 39.3. Backup size cũng là storage cost
+### 39.3. Backup Size Is Also Storage Cost
 
-Không chỉ dung lượng đĩa chính: audit indexes, full/incremental backups, offsite copies, restore time và cold storage đều có thể quyết định total cost of ownership.
+Beyond primary disk space, audit indexes, full/incremental backups, offsite copies, restore durations, and cold storage all drive total cost of ownership.
 
-## 40. Ma trận quyết định chọn chiến lược
+## 40. Strategy Selection Matrix
 
-| Hoàn cảnh | Lựa chọn thường nên đánh giá trước | Vì sao |
+| Situation | Option to Evaluate First | Why |
 | --- | --- | --- |
-| Audit viết nhiều, hiếm khi đọc as-of | Default | Giảm work cập nhật previous audit row |
-| Lịch sử chủ yếu theo một ID | Default hoặc Validity | Index ID+REV có thể đủ; benchmark |
-| Thường xuyên truy vấn as-of hàng loạt entities | Validity | Range predicates có thể giảm subquery cost |
-| Cần partition retention dựa trên end-of-validity | Validity + REVEND_TSTMP | Có metadata end time; cần thiết kế partition thật |
-| Bảng có hot entities cập nhật liên tục | Benchmark đặc biệt | Validity thêm UPDATE/row locks/WAL |
-| Có nhiều audited LOB fields | Giảm phạm vi audit/tách data | Strategy không loại bỏ full snapshot overhead |
-| Cần query “field nào đổi?” nhiều | Modified flags có chọn lọc | Giảm so snapshot lúc đọc, tăng row width |
-| Cần legal immutable logs | Không chỉ Envers | Bảo vệ tamper/retention/provenance |
-| Nhiều SQL writers ngoài Hibernate | DB-level audit/CDC hoặc policy thống nhất | Envers không tự thấy direct SQL |
-| Báo cáo lịch sử nhiều năm, dữ liệu rất lớn | Reporting snapshots/warehouse | AuditReader online có thể quá tốn |
-| Hệ thống sắp đổi ORM/DB | Cân nhắc portability | Envers/validity là extension Hibernate |
-| Đã có history theo Default nhiều năm | Migration có kiểm thử hoặc reporting path riêng | Đổi config không tự backfill REVEND |
+| Write-heavy audit, rare as-of reads | Default | Avoids extra work updating prior audit rows |
+| History mostly by single ID | Default or Validity | Index ID+REV may suffice; benchmark |
+| Frequent as-of queries across large batches of entities | Validity | Range predicates can cut subquery cost |
+| Need retention partitioning based on end-of-validity | Validity + REVEND_TSTMP | Has end-time metadata; requires real partition design |
+| Tables with hot entities updated constantly | Benchmark carefully | Validity adds UPDATEs/row locks/WAL |
+| Many audited LOB fields | Trim audit scope/split data | Strategy alone does not remove full snapshot overhead |
+| Frequent "which field changed?" queries | Selective modified flags | Avoids read-time snapshot diffs, widens rows |
+| Need legal immutable logs | Not Envers alone | Tamper protection/retention/provenance needed |
+| Multiple non-Hibernate SQL writers | DB-level audit/CDC or unified write policy | Envers does not automatically see direct SQL |
+| Multi-year historical reports on huge datasets | Reporting snapshots/warehouse | Online AuditReader can be too expensive |
+| System planning ORM/DB migration | Consider portability | Envers/validity is a Hibernate extension |
+| Multi-year Default history already exists | Tested migration or separate reporting path | Changing config does not backfill REVEND |
 
-**Quyết định cuối phải dựa trên read/write mix, dữ liệu đại diện, chính sách giữ lịch sử và capability DB**, không chỉ số cột audit.
+**Final choices must rest on read/write mix, representative data, retention policies, and DB capabilities**, not merely column count.
 
-## 41. Checklist thiết kế Envers cho production
+## 41. Production Envers Design Checklist
 
-- [ ] Xác định entity nào và field nào thật sự cần audit.
-- [ ] Phân biệt lịch sử trạng thái với domain events/business valid time.
-- [ ] Chọn Default hoặc Validity theo workload đo được.
-- [ ] Hiểu `REV` và `REVEND` là revision numbers, không phải commit timestamps.
-- [ ] Nếu dùng Validity, hiểu extra UPDATE trước audit row và chi phí WAL/index.
-- [ ] Nếu bật `REVEND_TSTMP`, thiết kế retention/partition dựa trên khả năng DB.
-- [ ] Không nghĩ modified flags biến snapshots thành delta log.
-- [ ] Đánh giá chi phí LOB, collections, link tables và hot entities.
-- [ ] Không audit secrets hoặc fields nhạy cảm không cần thiết.
-- [ ] Query theo ID/revision có indexes phù hợp.
-- [ ] Benchmark cả as-of single ID lẫn as-of nhiều entities.
-- [ ] Đo write latency, WAL/redo và table/index size.
-- [ ] Có pagination cho revision timelines.
-- [ ] Có chính sách actor/source/correlation trong revision metadata.
-- [ ] Đảm bảo tenant/authorization cho AuditReader APIs.
-- [ ] Kiểm thử bulk HQL/native SQL writers vì chúng có thể bỏ qua Envers.
-- [ ] Kiểm thử creation, update, delete, rollback và associations.
-- [ ] Không delete audit rows cũ mà bỏ qua baseline/end interval.
-- [ ] Có retention, archive, legal hold và privacy policy.
-- [ ] Có kế hoạch migration schema/strategy, backfill và rollback.
-- [ ] Backup/restore REVINFO và audit tables nhất quán.
-- [ ] Nếu yêu cầu anti-tamper, triển khai bảo vệ độc lập.
-- [ ] Giới hạn quyền truy cập dữ liệu lịch sử chặt hơn hoặc bằng dữ liệu live.
+- [ ] Identify which entities and fields truly need auditing.
+- [ ] Distinguish state history from domain events/business valid time.
+- [ ] Choose Default or Validity based on measured workload.
+- [ ] Understand `REV` and `REVEND` are revision numbers, not commit timestamps.
+- [ ] If using Validity, account for extra prior-row UPDATEs and WAL/index costs.
+- [ ] If enabling `REVEND_TSTMP`, design retention/partitioning per DB capabilities.
+- [ ] Never mistake modified flags for turning snapshots into a delta log.
+- [ ] Assess costs of LOBs, collections, link tables, and hot entities.
+- [ ] Do not audit secrets or unnecessary sensitive fields.
+- [ ] Ensure ID/revision queries have appropriate indexes.
+- [ ] Benchmark both single-ID as-of and multi-entity as-of queries.
+- [ ] Measure write latency, WAL/redo, and table/index sizes.
+- [ ] Paginate revision timelines.
+- [ ] Establish actor/source/correlation policies in revision metadata.
+- [ ] Enforce tenant/authorization controls on `AuditReader` APIs.
+- [ ] Check bulk HQL/native SQL writers since they can bypass Envers.
+- [ ] Test creation, update, delete, rollback, and associations.
+- [ ] Never delete old audit rows ignoring baselines/end intervals.
+- [ ] Define retention, archive, legal hold, and privacy policies.
+- [ ] Plan schema/strategy migrations, backfills, and rollbacks.
+- [ ] Back up/restore `REVINFO` and audit tables consistently.
+- [ ] If anti-tampering is required, implement independent protections.
+- [ ] Restrict history data access at least as tightly as live data.
 
-## 42. Bài tập thực hành
+## 42. Practice Exercises
 
-### Bài 1 — Revision snapshot
+### Exercise 1 — Revision Snapshot
 
-Order có revisions 12 (ADD, DRAFT), 19 (MOD, PAID), 27 (MOD, PAID amount=120), 41 (MOD, COMPLETED), 58 (DEL). Trạng thái ở revision 35 là gì? Ở revision 59 còn tồn tại không?
+Order has revisions 12 (ADD, DRAFT), 19 (MOD, PAID), 27 (MOD, PAID amount=120), 41 (MOD, COMPLETED), 58 (DEL). What is the state at revision 35? Does it still exist at revision 59?
 
-### Bài 2 — Default query
+### Exercise 2 — Default Query
 
-Viết SQL minh họa dùng `MAX(REV) <= :targetRevision` để lấy phiên bản của một entity tại revision R. Vì sao `REVTYPE` cần được xét?
+Write illustrative SQL using `MAX(REV) <= :targetRevision` to fetch an entity's version at revision R. Why must `REVTYPE` be considered?
 
-### Bài 3 — Validity intervals
+### Exercise 3 — Validity Intervals
 
-Với rows `(REV=12,REVEND=19)`, `(19,27)`, `(27,41)`, `(41,58)`, row nào có hiệu lực tại R=27? Tại R=41?
+Given rows `(REV=12,REVEND=19)`, `(19,27)`, `(27,41)`, `(41,58)`, which row is effective at R=27? At R=41?
 
-### Bài 4 — Chi phí Validity ghi
+### Exercise 4 — Validity Write Cost
 
-Khi update một entity từ revision 27 sang 41, Default và Validity cần những audit SQL operations nào? Vì sao Validity có thể tốn WAL và lock hơn?
+When updating an entity from revision 27 to 41, which audit SQL operations do Default and Validity require? Why can Validity consume more WAL and locks?
 
-### Bài 5 — Nguồn REVEND_TSTMP
+### Exercise 5 — `REVEND_TSTMP` Source
 
-`REVEND` và `REVEND_TSTMP` khác nhau ra sao? Vì sao timestamp này hữu ích cho retention/partitioning nhưng không đồng nghĩa commit timestamp?
+How do `REVEND` and `REVEND_TSTMP` differ? Why is this timestamp useful for retention/partitioning yet not equal to commit timestamp?
 
-### Bài 6 — Modified flags
+### Exercise 6 — Modified Flags
 
-Một entity có 40 audited fields, bật modified flag cho tất cả. Audit rows có trở thành delta logs chỉ chứa field changed không? Phân tích storage vs query trade-off.
+An entity has 40 audited fields and enables modified flags on all of them. Do audit rows become delta logs storing only changed fields? Analyze the storage vs. query trade-off.
 
-### Bài 7 — Sizing
+### Exercise 7 — Sizing
 
-Một hệ thống có 10 triệu entities, trung bình mỗi entity thêm 8 revisions, audit row trung bình 400 bytes. Ước lượng số rows và dữ liệu thô, chưa tính indexes. Những phần chi phí nào bạn còn thiếu?
+A system has 10 million entities, each averaging 8 additional revisions, average audit row 400 bytes. Estimate row count and raw data size before indexes. Which cost components are still missing?
 
-### Bài 8 — Hot counter
+### Exercise 8 — Hot Counter
 
-Một `Product.viewCount` đổi 50.000 lần/ngày nhưng không cần truy vết từng lần. Nên làm gì để giảm audit churn? Việc dùng Validity có tự giải quyết không?
+`Product.viewCount` changes 50,000 times/day without needing per-increment traceability. What should be done to cut audit churn? Does switching to Validity solve it?
 
-### Bài 9 — As-of nhiều entities
+### Exercise 9 — Multi-Entity As-Of
 
-Báo cáo cần lấy trạng thái mọi Orders tại revision 100.000. Vì sao Default có thể đắt hơn? Khi nào Validity vẫn chưa đủ?
+A report needs the state of all Orders at revision 100,000. Why might Default be more expensive? When is Validity still insufficient?
 
-### Bài 10 — Index
+### Exercise 10 — Indexes
 
-Đề xuất index cho truy vấn revision timeline theo `id` và `REV`. Với Validity, nên kiểm tra các index ứng viên nào cho predicate `REV <= R AND (REVEND > R OR REVEND IS NULL)`?
+Propose an index for querying a revision timeline by `id` and `REV`. For Validity, which candidate indexes should be tested for `REV <= R AND (REVEND > R OR REVEND IS NULL)`?
 
-### Bài 11 — Relations
+### Exercise 11 — Relationships
 
-Order có 200 OrderLines và nhiều lần thêm/xóa line. Vì sao không thể ước tính audit storage chỉ theo số Order updates? Cần đo những audit tables nào?
+Order has 200 OrderLines with frequent line additions/removals. Why can't audit storage be estimated solely from Order update counts? Which audit tables must be measured?
 
-### Bài 12 — Not-audited target
+### Exercise 12 — Non-Audited Target
 
-Một audited Order trỏ tới non-audited Currency lookup. Nếu Currency.name thay đổi sau một năm, historical Order có thể hiện tên currency nào? Vì sao cần cân nhắc tính bất biến lookup?
+An audited Order points to a non-audited Currency lookup. If `Currency.name` changes a year later, which currency name might the historical Order show? Why consider lookup immutability?
 
-### Bài 13 — Bulk HQL
+### Exercise 13 — Bulk HQL
 
-Một job dùng HQL UPDATE đổi trạng thái 1 triệu Orders. Envers có tự tạo revisions cho từng entity không? Cách thiết kế audit nếu bắt buộc có lịch sử?
+A job uses HQL UPDATE to change 1 million Order statuses. Does Envers automatically create per-entity revisions? How should auditing be designed if history is mandatory?
 
-### Bài 14 — Cleanup
+### Exercise 14 — Cleanup
 
-Bảng audit có row của Order bắt đầu năm 2020 và không đổi đến 2026. Vì sao xóa mọi row có REV timestamp trước 2023 có thể phá as-of query năm 2025?
+An audit table has an Order row started in 2020 and unchanged until 2026. Why can deleting all rows with REV timestamps before 2023 break an as-of query for 2025?
 
-### Bài 15 — Migrate Default→Validity
+### Exercise 15 — Default→Validity Migration
 
-Liệt kê các bước chuyển strategy cho database 100 triệu audit rows. `LEAD(REV) OVER (PARTITION BY id ORDER BY REV)` giúp backfill thông tin gì?
+List the steps to switch strategy for a 100-million-row audit database. What does `LEAD(REV) OVER (PARTITION BY id ORDER BY REV)` help backfill?
 
-### Bài 16 — Revision actor
+### Exercise 16 — Revision Actor
 
-Một transaction sửa 50 entities cho một job. Revision entity lưu actor/jobId có lợi gì? Nếu cùng transaction thay đổi entities của nhiều tenants, revision-level tenantId có thể sai như thế nào?
+One transaction modifies 50 entities for a job. How does storing actor/jobId on the revision entity help? If the same transaction modifies entities across multiple tenants, how can a revision-level `tenantId` go wrong?
 
-### Bài 17 — Query timeline lớn
+### Exercise 17 — Large Timeline Queries
 
-Một entity có 500.000 revisions. Thiết kế endpoint lịch sử phân trang thay vì trả tất cả snapshots. Tại sao keyset theo REV thích hợp?
+An entity has 500,000 revisions. Design a paginated history endpoint instead of returning all snapshots. Why is keyset pagination by REV appropriate?
 
-### Bài 18 — Snapshot vs delta
+### Exercise 18 — Snapshot vs. Delta
 
-Khi nào diff log có thể tiết kiệm dung lượng hơn snapshot Envers? Đánh đổi nào xuất hiện khi cần dựng state tại một revision cũ?
+When can a diff log save more space than Envers snapshots? What trade-off emerges when reconstructing state at an old revision?
 
-### Bài 19 — Privacy
+### Exercise 19 — Privacy
 
-Một audited Customer có phone, address và password hash. Những fields nào có nên được audit không? Envers có tự ngăn DBA sửa bảng *_AUD hay tự thực hiện right-to-erasure không?
+An audited Customer has phone, address, and password hash. Which fields should be audited? Does Envers automatically stop DBAs from editing `*_AUD` tables or automatically fulfill right-to-erasure?
 
-### Bài 20 — Business valid time
+### Exercise 20 — Business Valid Time
 
-Một hợp đồng có hiệu lực từ ngày 1/1 nhưng chỉ được nhập vào DB ngày 10/1. REV/REVEND có đủ mô hình hóa hợp đồng có hiệu lực từ 1/1 không? Cần field/model nào khác?
+A contract took effect on Jan 1 yet was only entered into the DB on Jan 10. Are REV/REVEND enough to model a contract effective Jan 1? Which other fields/models are needed?
 
-### Bài 21 — Benchmark
+### Exercise 21 — Benchmark
 
-Thiết kế benchmark so Default và Validity với: 1 ID có 1.000 revisions, 1 triệu IDs có 3 revisions, 50 concurrent writers và as-of list query. Cần đo latency, buffer reads, WAL và lock waits thế nào?
+Design a benchmark comparing Default and Validity with: 1 ID having 1,000 revisions, 1 million IDs having 3 revisions, 50 concurrent writers, and an as-of list query. How should latency, buffer reads, WAL, and lock waits be measured?
 
-### Bài 22 — Outbox và Envers
+### Exercise 22 — Outbox and Envers
 
-Envers đã audit Order.status=PAID. Điều đó có bảo đảm email “đã thanh toán” chỉ được gửi đúng một lần không? Nếu không, cần cơ chế gì?
+Envers audited `Order.status=PAID`. Does that guarantee the "payment confirmed" email is sent strictly once? If not, what mechanism is needed?
 
-### Bài 23 — Schema migration
+### Exercise 23 — Schema Migration
 
-Thêm field `taxAmount` vào audited Order ở version mới. Những audit revisions cũ có taxAmount chính xác không? Nếu business cần báo cáo tax theo lịch sử, xử lý như thế nào?
+Add field `taxAmount` to audited Order in a new release. Do older audit revisions hold accurate `taxAmount`? If the business needs historical tax reporting, how should this be handled?
 
-### Bài 24 — Chọn strategy cho dự án
+### Exercise 24 — Choosing a Strategy for a Project
 
-Một hệ thống có 200.000 writes/giờ và chỉ 10 yêu cầu đọc lịch sử theo ID/ngày. Một hệ thống khác có 5.000 writes/giờ và 20.000 as-of reports/ngày. Chọn strategy khởi điểm cho mỗi hệ thống và chỉ rõ điều kiện benchmark có thể làm bạn đổi quyết định.
+System A has 200,000 writes/hour and only 10 single-ID history reads/day. System B has 5,000 writes/hour and 20,000 as-of reports/day. Choose a starting strategy for each system and specify what benchmark result would make you reverse the decision.
 
-### Gợi ý đáp án
+### Answer Hints
 
-- **Bài 1:** Revision 27; sau DEL ở 58, state sau đó không còn tồn tại.
-- **Bài 2:** Chọn MAX REV không vượt R, loại DEL nếu phiên bản cuối là xóa.
-- **Bài 3:** R=27 khớp khoảng `[27,41)`; R=41 khớp `[41,58)`.
-- **Bài 4:** Default thêm audit row; Validity thêm row và đóng REVEND của row trước.
-- **Bài 5:** REVEND là revision number; REVEND_TSTMP là timestamp gắn end revision, không tự là commit time.
-- **Bài 6:** Không; snapshots vẫn lưu audited fields, flags thêm columns.
-- **Bài 7:** Khoảng 90 triệu rows nếu “8 revisions thêm” sau creation; ~36 GB raw, chưa kể indexes/WAL/relations/backups.
-- **Bài 8:** @NotAudited hoặc tách counters; Validity không giảm số snapshots, còn thêm update overhead.
-- **Bài 9:** Default tìm latest REV theo từng entity; Validity dùng range, nhưng query nhiều dữ liệu vẫn đắt.
-- **Bài 10:** `(id, REV DESC)`, với Validity xem index có `REVEND` và EXPLAIN.
-- **Bài 11:** Child/link audit tables, collection change revisions và relations.
-- **Bài 12:** Có thể hiện current target values tùy relation audit mode; cần lookup bất biến hoặc audited target.
-- **Bài 13:** Bulk DML thường bypass Envers; cần ORM-managed updates hoặc audit path riêng.
-- **Bài 14:** Row cũ có thể là baseline còn cần cho các revision mới hơn.
-- **Bài 15:** Migration schema, LEAD để tìm next rev, backfill REVEND/timestamp, consistency tests/cutover.
-- **Bài 16:** Revision-level actor tiện cho một transaction; tenant field không thể đại diện nhiều tenant thay đổi cùng revision.
-- **Bài 17:** Trang timeline theo REV DESC với cursor beforeRevision; chỉ load snapshot detail theo yêu cầu.
-- **Bài 18:** Delta nhỏ khi ít field đổi; dựng state cũ phải replay/checkpoint và query phức tạp.
-- **Bài 19:** Tránh audit secrets; PII retention cần policy; Envers không tamper-proof.
-- **Bài 20:** Không; cần business validFrom/validTo hoặc bitemporal model.
-- **Bài 21:** So cùng dataset/DB indexes và đo write/read/IO/WAL/locks, không chỉ API duration.
-- **Bài 22:** Không; cần outbox/idempotent delivery.
-- **Bài 23:** Không tự có lịch sử thật; cần source backfill đáng tin hoặc đánh dấu unknown.
-- **Bài 24:** Hệ ghi dày/ít đọc khởi điểm Default; hệ read-heavy as-of thử Validity, nhưng benchmark quyết định.
+- **Exercise 1:** Revision 27; after DEL at 58, state no longer exists afterward.
+- **Exercise 2:** Select MAX REV not exceeding R, exclude DEL if the final version is deletion.
+- **Exercise 3:** R=27 matches `[27,41)`; R=41 matches `[41,58)`.
+- **Exercise 4:** Default inserts an audit row; Validity inserts a row and closes `REVEND` on the prior row.
+- **Exercise 5:** REVEND is a revision number; REVEND_TSTMP is the timestamp tied to end revision, not automatically commit time.
+- **Exercise 6:** No; snapshots still store audited fields, flags add columns.
+- **Exercise 7:** Roughly 90 million rows if "8 additional revisions" after creation; ~36 GB raw, excluding indexes/WAL/relations/backups.
+- **Exercise 8:** `@NotAudited` or split counters; Validity does not reduce snapshots and adds update overhead.
+- **Exercise 9:** Default finds latest REV per entity; Validity uses ranges, yet querying lots of data remains expensive.
+- **Exercise 10:** `(id, REV DESC)`; for Validity test indexes including `REVEND` and EXPLAIN.
+- **Exercise 11:** Child/link audit tables, collection change revisions, and relations.
+- **Exercise 12:** May display current target values depending on relation audit mode; need immutable lookups or audited targets.
+- **Exercise 13:** Bulk DML generally bypasses Envers; need ORM-managed updates or a separate audit path.
+- **Exercise 14:** Old row may be the baseline still needed for newer revisions.
+- **Exercise 15:** Schema migration, LEAD to find next rev, backfill REVEND/timestamp, consistency tests/cutover.
+- **Exercise 16:** Revision-level actor is handy for one transaction; tenant field cannot represent multiple tenants changed in one revision.
+- **Exercise 17:** Paginate timeline by REV DESC with `beforeRevision` cursor; load snapshot details only on demand.
+- **Exercise 18:** Deltas are small when few fields change; reconstructing old state needs replay/checkpoints and complex queries.
+- **Exercise 19:** Avoid auditing secrets; PII retention requires policy; Envers is not tamper-proof.
+- **Exercise 20:** No; need business `validFrom`/`validTo` or a bitemporal model.
+- **Exercise 21:** Compare on identical datasets/DB indexes and measure write/read/IO/WAL/locks, not just API duration.
+- **Exercise 22:** No; need outbox/idempotent delivery.
+- **Exercise 23:** No real historical data exists automatically; backfill from trusted source or mark unknown.
+- **Exercise 24:** Write-heavy/low-read starts with Default; read-heavy as-of tests Validity, yet benchmarks decide.
 
 ---
 
-## Tổng kết
+## Summary
 
-**Envers lưu lịch sử entity qua các revision, nhưng cách xác định phiên bản có hiệu lực ảnh hưởng lớn đến chi phí ghi, truy vấn và dung lượng.**
+**Envers stores entity history across revisions, yet how the effective version is determined heavily affects write cost, query latency, and storage.**
 
-- **DefaultAuditStrategy** thường chỉ thêm audit row tại mỗi revision và tìm phiên bản lịch sử bằng revision mới nhất không vượt mốc truy vấn. Nó thường thuận lợi cho write-heavy workloads hoặc timeline theo ID với index phù hợp.
-- **ValidityAuditStrategy** lưu thêm `REVEND` (và có thể `REVEND_TSTMP`), biểu diễn khoảng hiệu lực theo revision để một số as-of queries dễ tối ưu hơn. Đổi lại, mỗi phiên bản mới thường cần đóng audit row trước, làm tăng write amplification và vận hành indexes.
-- **Modified flags** giúp biết trường nào đổi nhưng không biến audit snapshots thành delta log. **@NotAudited** và cấu trúc entity/relations quyết định tốc độ tăng trưởng history.
-- **Index, partition và retention** quan trọng như chiến lược audit. Purge thiếu baseline hoặc migration REVEND thiếu kiểm soát có thể phá khả năng tái tạo trạng thái lịch sử.
-- **Envers không tự bắt mọi bulk/native SQL, không tự đảm bảo chống sửa, không tự lưu business valid time và không thay thế event sourcing/outbox.** Cần kiểm thử các đường ghi và phân quyền lịch sử chặt chẽ.
+- **DefaultAuditStrategy** usually only appends an audit row per revision and locates historical versions via the latest revision not exceeding the queried point. It generally favors write-heavy workloads or single-ID timelines with matching indexes.
+- **ValidityAuditStrategy** also stores `REVEND` (and optionally `REVEND_TSTMP`), expressing revision validity intervals to make certain as-of queries easier to optimize. In return, each new version typically closes the previous audit row, increasing write amplification and index maintenance.
+- **Modified flags** tell which fields changed without turning audit snapshots into a delta log. **`@NotAudited`** and entity/relationship structure govern history growth rate.
+- **Indexes, partitioning, and retention** matter as much as the audit strategy. Purging without baselines or migrating `REVEND` carelessly can break historical state reconstruction.
+- **Envers does not automatically capture bulk/native SQL, guarantee tamper resistance, store business valid time, or replace event sourcing/outbox.** Thoroughly test write paths and enforce strict history access controls.
 
-Quy tắc lựa chọn: **đo đồng thời throughput ghi, latency truy vấn as-of, dung lượng/IO và chi phí vận hành trên dữ liệu đại diện; sau đó chọn chiến lược phù hợp với yêu cầu lưu giữ lịch sử thực tế, thay vì giả định một strategy luôn tốt hơn strategy kia.**
+Selection rule: **measure write throughput, as-of query latency, storage/IO, and operational cost simultaneously on representative data; then pick the strategy fitting real history-retention needs rather than assuming one strategy always beats the other.**

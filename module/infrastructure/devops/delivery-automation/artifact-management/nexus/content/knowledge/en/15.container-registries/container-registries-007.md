@@ -1,38 +1,38 @@
-# Kiểm tra manifest, lớp image và dung lượng lưu trữ
+# Inspecting Manifests, Image Layers, and Storage Usage
 
-> **Chương:** Container. **Học phần:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — vận hành Sonatype Nexus Repository để quản lý, phân phối và kiểm soát artifact trong chuỗi build/phát hành, gồm hosted/proxy/group repository, Maven, npm, Docker registry, CI/CD, lưu trữ, quyền và xử lý sự cố.
+> **Chapter:** Container. **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — operating Sonatype Nexus Repository to manage, distribute, and control artifacts in build/release pipelines, including hosted/proxy/group repositories, Maven, npm, Docker registry, CI/CD, storage, permissions, and troubleshooting.
 
-## 1. Bài toán: vì sao dung lượng image không giống số liệu bạn nhìn thấy?
+## 1. Problem Statement: Why Does Image Size Not Match the Numbers You See?
 
-Một nhóm vận hành Nexus Repository có hàng trăm Docker tag. Dashboard báo component tăng nhanh, filesystem blob store gần đầy, trong khi lệnh docker image ls trên một máy developer lại hiển thị tổng dung lượng thấp hơn. Nhóm cần trả lời:
+An operations team managing Nexus Repository has hundreds of Docker tags. The dashboard reports rapid component growth and the blob store filesystem is nearly full, while `docker image ls` on a developer's machine shows a lower total size. The team needs to answer:
 
-- Một tag Docker đại diện cho component hay cho một layer?
-- Manifest và manifest list chứa thông tin gì? Digest của tag có giống digest manifest cho từng kiến trúc không?
-- Nhiều image có thể chia sẻ layer không? Nếu có, tính dung lượng thế nào để không cộng trùng?
-- Làm sao kiểm tra asset trong Nexus và đối chiếu với image đang chạy?
-- Cleanup policy xóa tag, manifest hay layer? Điều gì xảy ra với image chỉ được pull bằng digest?
+- Does a Docker tag represent a component or a layer?
+- What information do a manifest and manifest list contain? Does the tag's digest match the manifest digest for each architecture?
+- Can multiple images share layers? If so, how do you calculate size without double-counting?
+- How do you inspect assets in Nexus and correlate them with running images?
+- Do cleanup policies delete tags, manifests, or layers? What happens to images pulled only by digest?
 
-**Điểm cốt lõi:** phải tách riêng **component/tag**, **manifest**, **layer blob** và **dung lượng lưu trữ vật lý**. Mỗi đối tượng có vai trò và cách đếm khác nhau. Đếm tag không cho biết dung lượng; cộng layer size trong mọi manifest có thể đếm trùng; nhìn docker image ls cũng không phải số liệu dung lượng blob store trên Nexus.
+**Core point:** you must separate **components/tags**, **manifests**, **layer blobs**, and **physical storage usage**. Each object has a different role and counting method. Counting tags does not show storage size; summing layer sizes across every manifest can double-count; looking at `docker image ls` is not the blob store usage metric on Nexus.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Đọc cấu trúc Docker/OCI manifest, image index/manifest list, config và layer digest.
-2. Truy vấn tag, manifest, digest và platform bằng Docker CLI/Registry API.
-3. Xem components/assets của Docker repository trong Nexus và xác định layer dùng chung.
-4. Ước lượng logical size và đo physical usage của blob store đúng cách.
-5. Thiết kế cleanup/retention không xóa nhầm manifest hoặc layer đang được sử dụng.
-6. Tạo báo cáo dung lượng theo repository, image, tag, digest và thời điểm.
+1. Read Docker/OCI manifests, image indexes/manifest lists, configs, and layer digests.
+2. Query tags, manifests, digests, and platforms using Docker CLI/Registry API.
+3. Inspect components/assets of a Docker repository in Nexus and identify shared layers.
+4. Estimate logical size and measure physical blob store usage accurately.
+5. Design cleanup/retention without accidentally deleting manifests or layers in use.
+6. Build capacity reports by repository, image, tag, digest, and timestamp.
 
-Ví dụ dùng Nexus host nexus.example.internal, Docker repository docker-hosted, image team-payment/payment-api:1.8.0. Endpoint/path/port thực tế tùy connector và path-based routing của Nexus.
+Examples use Nexus host `nexus.example.internal`, Docker repository `docker-hosted`, and image `team-payment/payment-api:1.8.0`. Actual endpoints/paths/ports depend on Nexus connector and path-based routing settings.
 
-## 2. Mô hình thành phần: tag → manifest → config và layer
+## 2. Component Model: Tag → Manifest → Config and Layers
 
-Docker image được phân phối qua registry không phải một file đơn. Registry lưu manifest và các blob được manifest tham chiếu. Một manifest schema 2/OCI image manifest thường mô tả:
+Docker images distributed through a registry are not a single file. The registry stores manifests and the blobs referenced by manifests. A schema 2/OCI image manifest typically describes:
 
-- **Config descriptor:** trỏ tới JSON config chứa kiến trúc, OS, entrypoint, environment, history và cấu hình runtime.
-- **Layer descriptors:** danh sách digest, media type và kích thước từng layer.
-- **Manifest digest:** digest của nội dung manifest; thay đổi nội dung manifest tạo digest khác.
-- **Tag:** bí danh có thể thay đổi, trỏ tới manifest.
+- **Config descriptor:** points to the JSON config containing architecture, OS, entrypoint, environment, history, and runtime config.
+- **Layer descriptors:** list of digests, media types, and sizes of each layer.
+- **Manifest digest:** digest of the manifest content; changing manifest content produces a different digest.
+- **Tag:** mutable alias pointing to a manifest.
 
 ```mermaid
 flowchart TD
@@ -48,31 +48,31 @@ flowchart TD
     M2 --> L4["Layer: app update"]
 ```
 
-Trong ví dụ, hai manifest cùng tham chiếu layer base OS và runtime. Registry có thể lưu mỗi blob layer duy nhất trong repository dù nhiều manifest sử dụng nó. Layer là phần chiếm dung lượng đáng kể; tag và manifest thường nhỏ hơn nhiều.
+In the example, both manifests reference the base OS and runtime layers. The registry can store each unique layer blob once in the repository even when multiple manifests use it. Layers account for most of the storage size; tags and manifests are much smaller.
 
-### 2.1. Nexus định nghĩa component và asset
+### 2.1. How Nexus Defines Components and Assets
 
-Theo mô hình Nexus:
+Under the Nexus model:
 
-- **Docker component** được định nghĩa bởi một **tagged manifest**. Tag và layer không được tính như component độc lập.
-- **Tag** là asset/alias trỏ tới manifest; tên tag tham gia vào danh tính component.
-- **Manifest** là asset metadata liệt kê config/layer descriptors.
-- **Layer** là binary blob được nhiều manifest có thể tham chiếu; một layer dùng chung được lưu một lần trong repository.
-- **Config** là blob chứa metadata cấu hình image; không nên bỏ qua khi kiểm tra asset.
+- A **Docker component** is defined by a **tagged manifest**. Tags and layers are not counted as independent components.
+- A **Tag** is an asset/alias pointing to a manifest; the tag name participates in component identity.
+- A **Manifest** is a metadata asset listing config/layer descriptors.
+- A **Layer** is a binary blob that multiple manifests can reference; a shared layer is stored once in the repository.
+- A **Config** is a blob containing image configuration metadata; do not overlook it when inspecting assets.
 
-| Trường hợp | Component Nexus tính |
+| Case | Nexus Component Count |
 | --- | ---: |
-| Push 3 tag, mỗi tag trỏ manifest riêng | 3 |
-| Push 3 tag cùng trỏ một manifest | 1 |
-| 3 manifest dùng chung 8 layer và có 2 layer riêng | Component count do manifest/tag quyết định; layer không cộng vào component count |
+| Push 3 tags, each pointing to a distinct manifest | 3 |
+| Push 3 tags all pointing to one manifest | 1 |
+| 3 manifests sharing 8 layers with 2 unique layers | Component count is determined by manifests/tags; layers do not add to component count |
 
-Điều này giải thích vì sao số component không tỷ lệ thuận với dung lượng blob. Một image có thể chứa nhiều layer lớn nhưng chỉ được tính một component. Ngược lại, nhiều tag khác nhau có thể tạo nhiều component dù phần lớn layer đã tồn tại. <https://help.sonatype.com/en/nexus-repository-component-definitions.html>
+This explains why component count is not proportional to blob size. One image may contain many large layers yet count as a single component. Conversely, many distinct tags can create many components even when most layers already exist. <https://help.sonatype.com/en/nexus-repository-component-definitions.html>
 
-## 3. Manifest đơn và manifest list đa kiến trúc
+## 3. Single Manifest vs. Multi-Architecture Manifest List
 
-### 3.1. Image manifest đơn
+### 3.1. Single Image Manifest
 
-Một manifest cho một platform thường chứa schema/media type, config descriptor và danh sách layer descriptor. Dưới đây là ví dụ rút gọn theo dạng OCI:
+A manifest for one platform typically contains schema/media type, a config descriptor, and a list of layer descriptors. Below is an abbreviated OCI-style example:
 
 ```json
 {
@@ -98,11 +98,11 @@ Một manifest cho một platform thường chứa schema/media type, config des
 }
 ```
 
-Digest ở đây là ví dụ, không phải digest thật. Trường size trong descriptor là kích thước blob được registry mô tả theo media representation; khi tính tổng phải phân biệt compressed layer bytes với dung lượng giải nén hoặc phần runtime hiển thị.
+The digests here are examples, not real digests. The `size` field in a descriptor is the blob size described by the registry for that media representation; when summing, distinguish compressed layer bytes from uncompressed size or what runtimes display.
 
-### 3.2. Manifest list / OCI image index
+### 3.2. Manifest List / OCI Image Index
 
-Một tag đa nền tảng có thể trỏ tới **image index** (OCI) hoặc **manifest list** (Docker). Index chứa descriptor của manifest con theo platform như linux/amd64 và linux/arm64. Mỗi platform manifest lại tham chiếu config và layer riêng; một số layer có thể được chia sẻ nếu nội dung giống nhau.
+A multi-platform tag can point to an **image index** (OCI) or **manifest list** (Docker). The index contains descriptors of child manifests by platform, such as `linux/amd64` and `linux/arm64`. Each platform manifest references its own config and layers; some layers may be shared if their content is identical.
 
 ```mermaid
 flowchart TD
@@ -115,32 +115,32 @@ flowchart TD
     ARM --> RL["arm64 layers"]
 ```
 
-Digest ở index đại diện cho **toàn bộ index**, còn digest của từng manifest con là định danh platform tương ứng. Do đó:
+The index digest represents the **entire index**, whereas each child manifest's digest identifies the corresponding platform. Consequently:
 
-- docker pull image:tag chọn manifest phù hợp platform client.
-- Một node amd64 pull thành công không chứng minh node arm64 có thể pull khi upstream mất kết nối.
-- Báo cáo dung lượng image đa kiến trúc phải tính các manifest/platform cần thiết và loại layer trùng theo digest.
-- Release record nên ghi index digest cùng platform digest quan trọng nếu có triển khai đa nền tảng.
+- `docker pull image:tag` selects the manifest matching the client's platform.
+- A successful pull on an amd64 node does not prove an arm64 node can pull when upstream connectivity drops.
+- Multi-architecture image capacity reports must include all required manifests/platforms and deduplicate layers by digest.
+- Release records should capture the index digest along with key platform digests when deploying across platforms.
 
-Docker mô tả rõ manifest list/index là đối tượng cấp cao tham chiếu các platform-specific manifest digest. <https://docs.docker.com/dhi/explore/security-concepts/digests>
+Docker clearly describes manifest lists/indexes as top-level objects referencing platform-specific manifest digests. <https://docs.docker.com/dhi/explore/security-concepts/digests>
 
-## 4. Tag, digest và nội dung bất biến
+## 4. Tags, Digests, and Immutable Content
 
-Tag như latest, 1.8, 1.8.0 là tên dễ đọc; tùy policy registry, tag có thể được chuyển sang manifest khác khi push lại. Digest sha256 được tính trên bytes nội dung của manifest hoặc index; digest thay đổi khi nội dung tương ứng thay đổi.
+Tags like `latest`, `1.8`, and `1.8.0` are human-readable names; depending on registry policy, a tag can move to another manifest when re-pushed. A `sha256` digest is computed over the manifest or index bytes; the digest changes whenever the corresponding content changes.
 
-| Tham chiếu | Ví dụ | Ý nghĩa |
+| Reference | Example | Meaning |
 | --- | --- | --- |
-| Tag | payment-api:1.8.0 | Bí danh để registry phân giải manifest |
-| Manifest digest | payment-api@sha256:abc... | Định danh manifest cụ thể |
-| Index digest | payment-api@sha256:def... | Định danh manifest list đa nền tảng |
-| Platform manifest digest | payment-api@sha256:789... | Định danh image cụ thể cho một platform |
-| Layer digest | sha256:222... | Định danh blob layer |
+| Tag | payment-api:1.8.0 | Alias resolved by registry to a manifest |
+| Manifest digest | payment-api@sha256:abc... | Identifies a specific manifest |
+| Index digest | payment-api@sha256:def... | Identifies a multi-platform manifest list |
+| Platform manifest digest | payment-api@sha256:789... | Identifies a specific image for one platform |
+| Layer digest | sha256:222... | Identifies a layer blob |
 
-Trong production, giữ cả **tag phát hành** và **digest đã phê duyệt**. Tag giúp người vận hành nhận diện phiên bản; digest giúp hệ thống triển khai xác định đúng nội dung. Không mặc định tag là immutable chỉ vì tag có dạng semantic version; cần policy và quyền publish ngăn redeploy.
+In production, keep both the **release tag** and the **approved digest**. Tags help operators identify versions; digests ensure deployment systems fetch exact content. Do not assume a tag is immutable just because it follows semantic versioning; policies and publish permissions are required to prevent redeploy overwrites.
 
-## 5. Xem manifest và digest bằng Docker CLI
+## 5. Inspecting Manifests and Digests with Docker CLI
 
-Các lệnh sau cần Docker CLI/Buildx tương ứng, registry routing hoạt động và tài khoản có quyền đọc. Ví dụ dùng path-based routing:
+The following commands require matching Docker CLI/Buildx, working registry routing, and an account with read permissions. Example using path-based routing:
 
 ```bash
 docker login nexus.example.internal
@@ -149,7 +149,7 @@ docker buildx imagetools inspect \
   nexus.example.internal/docker-hosted/team-payment/payment-api:1.8.0
 ```
 
-imagetools inspect hiển thị media type, digest và manifest theo platform cho image multi-platform. Nếu chỉ cần pull một platform:
+`imagetools inspect` displays the media type, digest, and per-platform manifests for multi-platform images. To pull only one platform:
 
 ```bash
 docker pull --platform=linux/amd64 \
@@ -160,15 +160,15 @@ docker image inspect \
   --format '{{json .RepoDigests}}'
 ```
 
-Lặp lại với --platform=linux/arm64 nếu tổ chức triển khai kiến trúc đó và image có manifest tương ứng. Nếu Nexus dùng connector port hoặc subdomain thay cho path-based routing, thay image reference theo URL thực tế; không ghép đường dẫn /repository/docker-hosted/ kiểu Maven vào Docker reference khi chưa xác minh routing.
+Repeat with `--platform=linux/arm64` if the organization deploys that architecture and the image has a matching manifest. If Nexus uses a connector port or subdomain instead of path-based routing, adjust the image reference to the actual URL; do not insert Maven-style `/repository/docker-hosted/` paths into Docker references without verifying routing.
 
-### 5.1. Kiểm tra bằng Registry HTTP API V2
+### 5.1. Inspecting via Registry HTTP API V2
 
-Registry API có endpoint manifest:
+The Registry API provides a manifest endpoint:
 
 `GET /v2/<name>/manifests/<reference>`
 
-Trong đó reference có thể là tag hoặc digest. Header Accept ảnh hưởng media type manifest registry trả về. Để kiểm tra image index/manifest list, yêu cầu các media type tương ứng:
+Here, `reference` can be a tag or a digest. The `Accept` header affects which manifest media type the registry returns. To inspect an image index/manifest list, request the corresponding media types:
 
 ```bash
 curl --fail --silent --show-error \
@@ -176,9 +176,9 @@ curl --fail --silent --show-error \
   https://nexus.example.internal/v2/docker-hosted/team-payment/payment-api/manifests/1.8.0
 ```
 
-Lệnh minh họa cho môi trường anonymous-read hoặc đã cấu hình authentication header phù hợp. Với registry yêu cầu token, cần thực hiện Docker Registry authentication challenge/token flow; không hardcode bearer token vào lịch sử shell. curl trực tiếp path-based API cũng phụ thuộc cấu hình Docker connector/host mapping của Nexus. <https://docs.docker.com/reference/api/registry/latest/operations/GetImageManifest/>
+This command illustrates anonymous-read environments or ones with an appropriate authentication header configured. For registries requiring tokens, execute the Docker Registry authentication challenge/token flow; never hardcode bearer tokens in shell history. Using `curl` directly against a path-based API also depends on Nexus's Docker connector/host mapping configuration. <https://docs.docker.com/reference/api/registry/latest/operations/GetImageManifest/>
 
-Header Docker-Content-Digest có thể giúp đối chiếu digest manifest trả về. Khi cần lưu manifest để phân tích:
+The `Docker-Content-Digest` header helps cross-check the returned manifest digest. To save a manifest for analysis:
 
 ```bash
 curl --fail --silent --show-error \
@@ -190,96 +190,96 @@ curl --fail --silent --show-error \
 grep -i 'Docker-Content-Digest' manifest.headers
 ```
 
-Không sửa manifest.json rồi xem digest cũ là còn hợp lệ; digest gắn với đúng bytes representation. Nếu media type/serialization thay đổi, digest tương ứng cũng có thể khác.
+Do not edit `manifest.json` and treat the old digest as still valid; the digest is bound to the exact byte representation. If media type or serialization changes, the corresponding digest may also differ.
 
-## 6. Kiểm tra components và assets trong Nexus
+## 6. Inspecting Components and Assets in Nexus
 
-Trong Nexus UI:
+In the Nexus UI:
 
-1. Vào **Search → Docker** (nhãn/menu có thể khác giữa UI versions).
-2. Chọn repository Docker cần kiểm tra, ví dụ docker-hosted.
-3. Tìm image name và component/tag tương ứng.
-4. Mở component để xem danh sách asset: manifest, config/layer hoặc asset metadata liên quan.
-5. Chọn từng asset để xem summary, file size, checksum và đường dẫn do Nexus hiển thị.
-6. Đối chiếu tên tag, manifest digest và layer descriptors với kết quả từ Docker CLI/Registry API.
+1. Go to **Search → Docker** (labels/menus may vary across UI versions).
+2. Select the Docker repository to inspect, e.g., `docker-hosted`.
+3. Locate the image name and corresponding component/tag.
+4. Open the component to view the asset list: manifest, config/layers, or related metadata assets.
+5. Select each asset to inspect its summary, file size, checksum, and path displayed by Nexus.
+6. Cross-check the tag name, manifest digest, and layer descriptors with outputs from Docker CLI/Registry API.
 
-**Component count không đếm layer.** Nếu UI hiển thị ba component cho ba tag, điều đó không có nghĩa Nexus lưu ba bản riêng của mọi layer. Một layer giống nhau theo digest có thể được nhiều manifest tham chiếu mà chỉ được lưu một lần trong repository. <https://help.sonatype.com/en/repository-manager-concepts.html>
+**Component count does not count layers.** If the UI shows three components for three tags, that does not mean Nexus stores three separate copies of every layer. A layer with the same digest can be referenced by many manifests while being stored only once in the repository. <https://help.sonatype.com/en/repository-manager-concepts.html>
 
-### 6.1. Phân biệt Browse/Search với dữ liệu registry
+### 6.1. Distinguishing Browse/Search from Registry Data
 
-Search/Browse hữu ích để quan sát component, nhưng trong hệ thống lớn:
+Search/Browse is useful for viewing components, but in large systems:
 
-- Search index/Browse node có thể trễ so với upload hoặc cleanup; không dùng kết quả search rỗng làm bằng chứng duy nhất rằng manifest không tồn tại.
-- Kiểm tra trực tiếp hosted repository và thử docker pull bằng tài khoản consumer.
-- Nếu lỗi, lưu response status, request ID, thời gian và log Nexus liên quan.
-- Không đọc/sửa/xóa file blob trực tiếp trên filesystem để xác minh layer; Nexus quản lý metadata và blob references.
+- Search indexes/Browse nodes can lag behind uploads or cleanups; do not use an empty search result as sole proof that a manifest does not exist.
+- Check the hosted repository directly and test `docker pull` using a consumer account.
+- On errors, record the response status, request ID, timestamp, and relevant Nexus logs.
+- Never read/modify/delete blob files directly on the filesystem to verify layers; Nexus manages metadata and blob references.
 
-## 7. Tính dung lượng: logical size và physical size
+## 7. Calculating Storage: Logical Size vs. Physical Size
 
-### 7.1. Tổng size trong manifest là ước lượng logical bytes
+### 7.1. Summing Sizes in a Manifest Estimates Logical Bytes
 
-Với một manifest đơn, có thể cộng size config và layers để ước lượng nội dung image tham chiếu:
+For a single manifest, you can sum the config and layer sizes to estimate the referenced image content:
 
 ```text
 logical_size(image) ≈ config.size + sum(layer.size)
 ```
 
-Đây là **tổng size theo descriptor**. Nó hữu ích để ước lượng dữ liệu của một image, nhưng không phản ánh chính xác dung lượng tăng thêm của blob store khi push image vào Nexus.
+This is a **sum of descriptor sizes**. It is useful for estimating one image's payload, but does not accurately reflect how much blob store space increases when pushing an image to Nexus.
 
-### 7.2. Physical size phải loại phần layer dùng chung
+### 7.2. Physical Size Must Exclude Shared Layers
 
-Giả sử:
+Suppose:
 
-| Image | Layer digest | Kích thước descriptor | Ghi chú |
+| Image | Layer Digest | Descriptor Size | Notes |
 | --- | --- | ---: | --- |
-| payment-api:1.8.0 | sha256:baseA | 120 MiB | Layer nền |
+| payment-api:1.8.0 | sha256:baseA | 120 MiB | Base layer |
 | payment-api:1.8.0 | sha256:runtimeB | 35 MiB | Runtime |
 | payment-api:1.8.0 | sha256:appC | 28 MiB | Application |
-| order-api:2.3.0 | sha256:baseA | 120 MiB | Dùng chung |
-| order-api:2.3.0 | sha256:runtimeB | 35 MiB | Dùng chung |
-| order-api:2.3.0 | sha256:appD | 22 MiB | Application khác |
+| order-api:2.3.0 | sha256:baseA | 120 MiB | Shared |
+| order-api:2.3.0 | sha256:runtimeB | 35 MiB | Shared |
+| order-api:2.3.0 | sha256:appD | 22 MiB | Different application |
 
-Tổng layer size theo từng manifest là 360 MiB. Nhưng tổng **unique layer payload** chỉ là:
+The sum of layer sizes per manifest is 360 MiB. However, the total **unique layer payload** is only:
 
 `120 + 35 + 28 + 22 = 205 MiB`
 
-Chênh lệch 155 MiB là phần bị cộng trùng. Các số này chỉ minh họa thuật toán dedup, không phải benchmark Nexus.
+The 155 MiB difference is the double-counted portion. These numbers illustrate deduplication math only, not a Nexus benchmark.
 
-Đối với nhiều manifest, ước tính đúng hơn như sau:
+Across multiple manifests, estimate more accurately as follows:
 
-1. Thu thập descriptor digest và size từ tất cả manifest/index trong phạm vi.
-2. Hợp nhất theo **digest blob** (config và layer cần tính riêng theo loại).
-3. Chỉ cộng một lần cho mỗi blob digest duy nhất.
-4. Đối chiếu với dung lượng blob store và lưu ý metadata, upload tạm, blob soft-deleted, compression/backend overhead và các format khác dùng chung store.
+1. Collect descriptor digests and sizes from all manifests/indexes in scope.
+2. Deduplicate by **blob digest** (configs and layers should be tracked appropriately by type).
+3. Add each unique blob digest's size only once.
+4. Reconcile against blob store usage, noting metadata, temporary uploads, soft-deleted blobs, compression/backend overhead, and other formats sharing the store.
 
-### 7.3. Tách các số đo
+### 7.3. Separating Measurements
 
-| Số đo | Cách lấy | Trả lời câu hỏi |
+| Measurement | How to Obtain | Question Answered |
 | --- | --- | --- |
-| Component count | Nexus Search/Browse hoặc API phù hợp | Có bao nhiêu tagged manifest/component? |
-| Asset count | Mở component hoặc liệt kê asset | Manifest/config/layer asset nào được tham chiếu? |
-| Descriptor size | Manifest JSON | Image khai báo các blob kích thước bao nhiêu? |
-| Unique digest sum | Tổng hợp digest blob duy nhất | Payload theo manifest sau khi loại duplicate là bao nhiêu? |
-| Repository/store usage | Nexus blob store UI/metrics hoặc backend usage | Storage vật lý đang sử dụng bao nhiêu? |
-| Filesystem usage | df, công cụ hạ tầng hoặc storage metrics | Volume/backend còn trống bao nhiêu? |
-| Docker local image size | docker image ls, docker image inspect | Runtime local hiển thị dung lượng ra sao? |
+| Component count | Nexus Search/Browse or appropriate API | How many tagged manifests/components exist? |
+| Asset count | Open component or list assets | Which manifest/config/layer assets are referenced? |
+| Descriptor size | Manifest JSON | How large are the blobs declared by the image? |
+| Unique digest sum | Aggregate unique blob digests | What is the manifest payload after deduplication? |
+| Repository/store usage | Nexus blob store UI/metrics or backend usage | How much physical storage is consumed? |
+| Filesystem usage | `df`, infra tools, or storage metrics | How much volume/backend space remains free? |
+| Docker local image size | `docker image ls`, `docker image inspect` | How does the local runtime display size? |
 
-Các số trên **không thể thay thế lẫn nhau**. docker image ls phản ánh local engine, cách tính layer/virtual size và cache của node; Nexus blob store phản ánh dữ liệu server-side, có dedup và metadata của repository. Hai số chênh nhau là bình thường. <https://help.sonatype.com/en/repository-manager-concepts.html>
+These figures **cannot substitute for one another**. `docker image ls` reflects the local engine, expanded/virtual layer accounting, and node cache; the Nexus blob store reflects server-side storage with deduplication and repository metadata. Differences between the two are normal. <https://help.sonatype.com/en/repository-manager-concepts.html>
 
-## 8. Vì sao cộng size của nhiều manifest thường làm sai báo cáo?
+## 8. Why Summing Multiple Manifests Often Skew Reports
 
-Nexus lưu layer duy nhất trong repository dù nhiều manifest tham chiếu cùng layer. Nếu cộng size mọi layer trong mỗi manifest, layer dùng chung sẽ bị đếm nhiều lần. Ngoài ra:
+Nexus stores a layer once per repository even when many manifests reference it. If you sum every layer across every manifest, shared layers are counted repeatedly. Additionally:
 
-- Image index có thể chứa manifest theo nhiều platform; cộng size index và mọi manifest con tùy tiện có thể đếm lặp.
-- Manifest có config.size và layers[].size; không bỏ config khi báo cáo full payload.
-- Một digest có thể được nhiều tag/manifest tham chiếu.
-- Cùng nội dung layer nhưng media type/representation khác có thể có digest khác; dựa vào digest thực, không dựa tên layer.
-- Blob tạm của upload chưa hoàn tất và blob soft-deleted có thể ảnh hưởng physical usage, dù không xuất hiện như component active.
-- Blob store có thể chứa nhiều repository/format nếu được chia sẻ; usage không chỉ thuộc một image.
+- An image index can contain manifests for multiple platforms; summing the index and all child manifests carelessly can double-count.
+- A manifest includes `config.size` and `layers[].size`; do not omit configs when reporting full payloads.
+- A single digest can be referenced by multiple tags/manifests.
+- Identical layer content with different media types/representations can have different digests; rely on actual digests, not layer names.
+- Incomplete upload temporary blobs and soft-deleted blobs can impact physical usage even though they do not appear as active components.
+- A blob store may hold multiple repositories/formats if shared; usage does not belong to just one image.
 
-### 8.1. Tổng hợp unique layer bytes bằng jq
+### 8.1. Aggregating Unique Layer Bytes with jq
 
-Khi đã có manifest JSON của các image trong lab, trích descriptor layer và tính unique theo digest:
+Once manifest JSON files for lab images are collected, extract layer descriptors and sum unique bytes by digest:
 
 ```bash
 jq -r '
@@ -289,7 +289,7 @@ jq -r '
 ' manifest.json
 ```
 
-Với các manifest đã lưu thành nhiều file JSON trong manifests/:
+For multiple manifests saved as JSON files in `manifests/`:
 
 ```bash
 find manifests -name '*.json' -print0 |
@@ -302,19 +302,19 @@ find manifests -name '*.json' -print0 |
   awk -F '\t' '!seen[$1]++ { total += $2 } END { printf "unique_layer_bytes=%0.f\n", total }'
 ```
 
-Đây là phép tổng hợp **logical layer bytes** từ các manifest đã chuẩn bị. Nó chưa tính config blob, chưa tự tải manifest con của index và không đo trực tiếp blob store. Với OCI index/manifest list, trước hết trích trường manifests[].digest, gọi registry lấy từng manifest theo digest, lưu JSON đó rồi chạy unique-layer aggregation. Không tính layer list của index vì index không chứa layer descriptors trực tiếp.
+This aggregates **logical layer bytes** from the prepared manifests. It does not include config blobs, does not automatically fetch child manifests of an index, and does not measure the blob store directly. For OCI indexes/manifest lists, first extract `manifests[].digest`, call the registry to fetch each manifest by digest, save those JSONs, and then run unique-layer aggregation. Do not parse layer lists on an index directly because indexes do not hold layer descriptors.
 
-Nếu cùng một digest xuất hiện với hai size khác nhau, dừng và điều tra; digest của cùng bytes phải nhất quán. Không âm thầm chọn một giá trị.
+If the same digest appears with two different sizes, stop and investigate; the digest of identical bytes must be consistent. Never silently pick one value.
 
-## 9. Theo dõi dung lượng blob store và xu hướng tăng trưởng
+## 9. Monitoring Blob Store Capacity and Growth Trends
 
-### 9.1. Đo từ Nexus và hạ tầng
+### 9.1. Measuring from Nexus and Infrastructure
 
-Mở **Settings → Blob Stores** để kiểm tra usage/quota/trạng thái của blob store mà docker-hosted sử dụng. Nếu store được chia sẻ, số liệu là mức dùng chung, không phải riêng Docker. Trong repository/component view, kiểm tra size asset khi phân tích một image.
+Open **Settings → Blob Stores** to check usage/quotas/status of the blob store used by `docker-hosted`. If the store is shared, the metric reflects shared usage, not Docker alone. In the repository/component view, inspect asset sizes when analyzing an image.
 
-Nexus có Metrics API và thông tin hệ thống để tích hợp monitoring; đường dẫn API/tên metric tùy phiên bản. Mở REST API/metrics của instance trước khi viết exporter, tránh hardcode metric không có trong bản đang chạy. Đồng thời theo dõi filesystem hoặc object storage ở tầng hạ tầng.
+Nexus provides a Metrics API and system info for monitoring integration; API paths/metric names depend on version. Check the instance's REST API/metrics before writing exporters instead of hardcoding metrics absent in the running version. At the same time, monitor filesystem or object storage at the infrastructure layer.
 
-Ví dụ Linux chỉ đọc:
+Read-only Linux example:
 
 ```bash
 df -h /srv/nexus-data
@@ -322,80 +322,80 @@ df -i /srv/nexus-data
 findmnt -T /srv/nexus-data
 ```
 
-Không áp dụng du -sh lên thư mục nội bộ blob để chia dung lượng cho từng Docker image nếu Nexus không cung cấp mapping được hỗ trợ. Tên file blob không phải tên manifest/layer rõ nghĩa; truy cập hoặc xóa chúng có thể phá quan hệ metadata/blob.
+Do not run `du -sh` on internal blob directories to attribute storage per Docker image unless Nexus provides a supported mapping. Blob filenames are not human-readable manifest/layer names; accessing or deleting them can break metadata/blob relationships.
 
-### 9.2. Báo cáo tăng trưởng
+### 9.2. Growth Reporting
 
-| Metric | Ý nghĩa vận hành | Cách phân tích |
+| Metric | Operational Meaning | How to Analyze |
 | --- | --- | --- |
-| Blob store usage (bytes) | Physical usage tổng | Delta ngày/tuần và dự báo ngày đầy |
-| Filesystem free bytes / inode | Dư địa backend file | Cảnh báo trước ngưỡng cạn |
-| Docker component count | Số tagged manifest | Tách theo repository/image/tag |
-| Unique manifest count | Số digest manifest khác nhau | Nhận biết tag trỏ cùng nội dung |
-| Unique layer digest count | Số blob layer khác nhau | Nhận diện layer được tái sử dụng |
-| Asset size distribution | Kích thước layer/config | Tìm image/layer bất thường lớn |
-| Upload temporary files | Upload chưa hoàn tất | Theo dõi push lỗi, runner timeout |
-| Soft-deleted data | Blob không còn active nhưng chưa reclaim | Đối chiếu cleanup/compact |
+| Blob store usage (bytes) | Total physical usage | Daily/weekly delta and days-to-full forecast |
+| Filesystem free bytes / inodes | File backend headroom | Alert before exhaustion thresholds |
+| Docker component count | Number of tagged manifests | Break down by repository/image/tag |
+| Unique manifest count | Distinct manifest digests | Spot tags pointing to identical content |
+| Unique layer digest count | Distinct layer blobs | Identify reused layers |
+| Asset size distribution | Layer/config sizes | Detect abnormally large images/layers |
+| Upload temporary files | Incomplete uploads | Track failed pushes, runner timeouts |
+| Soft-deleted data | Inactive blobs awaiting reclamation | Correlate with cleanup/compact |
 
-Nên có inventory gắn owner/team, repository, image name, tag, index digest và release date. Nếu thiếu owner, cleanup policy dễ xóa nhầm image đang cần rollback.
+Maintain an inventory mapping owner/team, repository, image name, tag, index digest, and release date. Without owners, cleanup policies can easily delete images still needed for rollback.
 
-### 9.3. Dự báo capacity
+### 9.3. Capacity Forecasting
 
-Không dùng component count × average image size để tính dung lượng vì layer được dùng chung. Mô hình tốt hơn:
+Do not multiply component count × average image size to forecast storage because layers are shared. A better model is:
 
 `Projected usage = current physical usage + expected new unique blobs - reclaimed blobs + growth buffer`
 
-Ước tính new unique blobs dựa trên digest chưa tồn tại trong repository; dự trù metadata, image multi-platform, upload tạm, thời gian lưu phiên bản và tốc độ giải phóng blob. Blob store dùng chung nhiều format cần tính theo tổng tải.
+Estimate new unique blobs based on digests not yet present in the repository; budget for metadata, multi-platform images, temporary uploads, version retention windows, and blob reclamation rates. Blob stores shared across multiple formats must account for total combined load.
 
-**Ví dụ giả định:** blob store hiện 1.2 TiB, trung bình mỗi tuần thêm 45 GiB unique layer/config, cleanup reclaim trung bình 15 GiB/tuần. Tăng ròng khoảng 30 GiB/tuần, gần 120 GiB trong bốn tuần. Số này chỉ minh họa lập kế hoạch; phải dùng trend metrics và lịch release thực tế.
+**Hypothetical example:** the blob store is currently 1.2 TiB, adding an average of 45 GiB/week of unique layers/configs, with cleanup reclaiming an average of 15 GiB/week. Net growth is roughly 30 GiB/week, nearly 120 GiB in four weeks. These numbers illustrate planning math only; use actual trend metrics and release schedules.
 
-## 10. Cleanup: tag, manifest và layer có vòng đời liên kết
+## 10. Cleanup: Tags, Manifests, and Layers Have Linked Lifecycles
 
-Docker cleanup cần cấu hình theo quan hệ tham chiếu:
+Docker cleanup must be configured respecting reference relationships:
 
-1. **Docker - Delete incomplete uploads:** soft-delete upload tạm chưa hoàn tất trong temporary storage sau độ tuổi cấu hình. Dành cho upload bị restart/gián đoạn.
-2. **Admin - Cleanup repositories using their associated policies:** áp cleanup policy để soft-delete component/tag cũ phù hợp điều kiện.
-3. **Docker - Delete unused manifests and images:** soft-delete manifest/layer không còn được tag/manifest nào tham chiếu; có thể dọn blob orphan sau bước cleanup component.
-4. **Admin - Compact blob store:** với file blob store, task compact xử lý reclaim hard-deleted storage sau soft-delete theo cơ chế Nexus.
+1. **Docker - Delete incomplete uploads:** soft-deletes unfinished temporary uploads in temporary storage past a configured age. Targets restarted/interrupted uploads.
+2. **Admin - Cleanup repositories using their associated policies:** applies cleanup policies to soft-delete old components/tags matching criteria.
+3. **Docker - Delete unused manifests and images:** soft-deletes manifests/layers no longer referenced by any tag/manifest; cleans up orphaned blobs after component cleanup.
+4. **Admin - Compact blob store:** for file blob stores, the compact task reclaims hard-deleted storage after soft-deletes per Nexus mechanics.
 
-Các bước không đồng nghĩa mọi backend hoạt động giống nhau; tham khảo task/cleanup tương ứng blob store đang dùng. <https://help.sonatype.com/en/cleanup-policies.html>
+These steps do not imply every backend behaves identically; consult the tasks/cleanup behavior for the specific blob store in use. <https://help.sonatype.com/en/cleanup-policies.html>
 
-### 10.1. Cảnh báo: digest-only image
+### 10.1. Warning: Digest-Only Images
 
-Sonatype cảnh báo task **Docker - Delete unused manifests and images** có thể xóa manifest/layer được tham chiếu bằng digest nếu chúng không được tag tham chiếu. Ví dụ:
+Sonatype warns that the **Docker - Delete unused manifests and images** task can delete manifests/layers referenced solely by digest if no tag references them. Example:
 
 ```bash
 docker pull nexus.example.internal/docker-hosted/team-payment/payment-api@sha256:0123456789abcdef
 ```
 
-Digest reference không tạo tag reference. Nếu không có tag nào trỏ manifest đó, task GC có thể xem manifest/layer là không còn được tham chiếu và dọn chúng. Ở hosted repository, mất dữ liệu này có thể không khôi phục được từ upstream. <https://help.sonatype.com/en/tasks.html>
+A digest reference does not create a tag reference. If no tag points to that manifest, the GC task may treat the manifest/layers as unreferenced and remove them. In a hosted repository, this data loss may be unrecoverable from upstream. <https://help.sonatype.com/en/tasks.html>
 
-**Cách phòng ngừa:**
+**Prevention:**
 
-- Gắn tag bền vững cho image/digest còn cần triển khai hoặc rollback.
-- Duy trì inventory digest đang chạy và digest còn trong cửa sổ rollback.
-- Chạy Docker GC sau khi đánh giá tag/manifest reference và có phê duyệt retention.
-- Kiểm tra pull bằng digest sau cleanup trong lab.
-- Không dựa vào local cache của node để kết luận registry còn giữ image.
+- Keep durable tags on images/digests still needed for deployment or rollback.
+- Maintain an inventory of running digests and digests within the rollback window.
+- Run Docker GC only after reviewing tag/manifest references and receiving retention approval.
+- Test digest-based pulls after cleanup in a lab.
+- Do not rely on a node's local cache to assume the registry still holds an image.
 
-### 10.2. Age in Hours khi dọn upload dang dở
+### 10.2. Age in Hours When Cleaning Incomplete Uploads
 
-Task **Docker - Delete incomplete uploads** có tham số **Age in Hours** để chọn độ tuổi tối thiểu của file upload chưa hoàn tất trước soft-delete. Đặt ngưỡng quá thấp có thể tác động upload dài nhưng đang diễn ra; đặt quá cao làm file tạm chiếm dung lượng lâu. Dựa trên kích thước image, băng thông, timeout và thời gian push lớn nhất.
+The **Docker - Delete incomplete uploads** task has an **Age in Hours** parameter specifying the minimum age of incomplete upload files before soft-deletion. Setting the threshold too low can disrupt long-running active uploads; setting it too high lets temporary files consume space longer. Base it on image size, bandwidth, timeouts, and maximum push duration.
 
-Không dùng task dọn incomplete uploads để xử lý layer/manifest đã publish; hai nhóm dữ liệu có vòng đời khác nhau. <https://help.sonatype.com/en/tasks.html>
+Do not use the incomplete uploads task to clean published layers/manifests; the two datasets have distinct lifecycles. <https://help.sonatype.com/en/tasks.html>
 
-## 11. Kiểm tra image sau cleanup và bảo đảm khả năng rollback
+## 11. Verifying Images After Cleanup and Ensuring Rollback Capability
 
-Một quy trình kiểm chứng sau cleanup nên gồm:
+A post-cleanup verification procedure should include:
 
-1. Chọn tag đang chạy production và digest release cần rollback.
-2. Xác minh tag/digest trên Nexus hosted bằng Docker CLI hoặc Registry API.
-3. Pull từ Docker daemon mới, không dựa vào image local có sẵn.
-4. Với multi-platform image, pull hoặc inspect từng platform được hỗ trợ.
-5. So digest manifest/index với release record.
-6. Đối chiếu log cleanup task và inventory tag/digest đã giữ.
+1. Pick a tag running in production and a release digest needed for rollback.
+2. Verify the tag/digest on Nexus hosted using Docker CLI or the Registry API.
+3. Pull from a fresh Docker daemon without relying on pre-existing local images.
+4. For multi-platform images, pull or inspect every supported platform.
+5. Compare manifest/index digests against release records.
+6. Cross-check cleanup task logs and the retained tag/digest inventory.
 
-Ví dụ:
+Example:
 
 ```bash
 docker buildx imagetools inspect \
@@ -405,84 +405,84 @@ docker pull \
   nexus.example.internal/docker-hosted/team-payment/payment-api:1.8.0
 ```
 
-Nếu tổ chức deploy digest-only, bảo đảm digest còn được tham chiếu bởi tag được retention bảo vệ hoặc có cơ chế lưu trữ khác được thiết kế và kiểm thử. Backup blob store/database không thay việc kiểm soát cleanup hằng ngày; cleanup policy tốt cũng không thay backup/restore.
+If the organization deploys digest-only, ensure referenced digests are also referenced by retention-protected tags or another tested, designed retention mechanism. Blob store/database backups do not replace daily cleanup control; good cleanup policies do not replace backup/restore either.
 
-## 12. Xử lý lỗi thường gặp
+## 12. Common Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách điều tra |
+| Symptom | Possible Cause | Investigation |
 | --- | --- | --- |
-| Nexus component count thấp nhưng blob store lớn | Một component có nhiều layer lớn; layer không được tính là component | Xem asset size và blob store usage |
-| Tổng layer size trong manifest lớn hơn usage store | Nhiều manifest chia sẻ layer; tổng manifest đã cộng trùng | Tổng hợp unique digest, so physical usage |
-| docker image ls lớn hơn/nhỏ hơn Nexus usage | Khác cách tính local expanded/shared layers với server compressed/unique blobs | So cùng image/digest, không so tổng local với repository |
-| Tag có nhưng image pull lỗi | Manifest/layer thiếu, routing/auth/connector sai hoặc storage inconsistency | GET manifest, kiểm tra digest, pull daemon mới và đọc log |
-| amd64 pull được, arm64 lỗi | Index thiếu platform hoặc platform-specific manifest/layer chưa có | imagetools inspect, đọc manifest con |
-| Docker tag trỏ digest khác release record | Tag bị cập nhật/redeploy hoặc pipeline khác push trùng | Dừng deploy, xác minh owner/build, pin digest |
-| Disk vẫn lớn sau cleanup policy | Cleanup soft-delete; chưa compact hoặc blob còn reference | Xem task cleanup, unused blobs và compact |
-| Docker GC làm mất image rollback | Image chỉ được tham chiếu bằng digest, không có tag | Kiểm tra backup, bổ sung tag/retention và sửa policy |
-| Incomplete uploads tăng | Runner/network timeout, registry routing hoặc push gián đoạn | Kiểm tra push logs, Age in Hours và backend |
-| Layer giống nhau nhưng vẫn chiếm thêm | Digest không trùng do bytes/encoding khác, hoặc layer ở repository khác | So digest/media type và repository boundary |
-| API trả manifest media type không mong muốn | Header Accept hoặc client negotiation khác | Gửi Accept phù hợp OCI/Docker schema |
-| Search không thấy component mới ngay | Browse/search index có độ trễ hoặc filter sai | Kiểm tra repository trực tiếp và thử pull/GET |
+| Low Nexus component count but large blob store | One component has many large layers; layers do not count as components | Inspect asset sizes and blob store usage |
+| Sum of manifest layer sizes exceeds store usage | Multiple manifests share layers; manifest sum double-counts | Aggregate unique digests, compare to physical usage |
+| `docker image ls` larger/smaller than Nexus usage | Difference between local expanded/shared layers and server compressed/unique blobs | Compare same image/digest, not local totals vs. repository |
+| Tag exists but image pull fails | Missing manifest/layer, wrong routing/auth/connector, or storage inconsistency | `GET` manifest, check digest, pull on fresh daemon, read logs |
+| amd64 pulls, arm64 fails | Index missing platform or platform-specific manifest/layer absent | `imagetools inspect`, read child manifests |
+| Docker tag points to different digest than release record | Tag updated/redeployed or another pipeline pushed collision | Halt deploy, verify owner/build, pin digest |
+| Disk stays full after cleanup policy | Cleanup soft-deleted only; not compacted yet or blobs still referenced | Inspect cleanup tasks, unused blobs, and compact |
+| Docker GC removed rollback image | Image referenced only by digest, no tag | Check backup, add tags/retention, fix policy |
+| Incomplete uploads growing | Runner/network timeouts, registry routing, or interrupted pushes | Inspect push logs, Age in Hours, and backend |
+| Identical layers still consume extra space | Digests differ due to bytes/encoding, or layers reside in separate repos | Compare digests/media types and repository boundaries |
+| API returns unexpected manifest media type | Different `Accept` header or client negotiation | Send `Accept` matching OCI/Docker schema |
+| Search does not show new component immediately | Browse/search index lag or wrong filter | Inspect repository directly and test pull/`GET` |
 
-### Quy trình điều tra nhanh
+### Quick Investigation Workflow
 
-1. Lấy image reference đầy đủ: registry host, repository name, tag/digest, platform.
-2. Xác nhận endpoint Docker routing/TLS/auth.
-3. Đọc manifest và digest, xác định đơn hay multi-platform.
-4. Đối chiếu descriptor/config/layer asset trên Nexus.
-5. Kiểm tra logical descriptor bytes và unique digest bytes.
-6. Đo physical blob store/backend usage.
-7. Xem cleanup/incomplete upload/compact task và thời điểm chạy.
-8. Xác minh pull từ daemon sạch, ghi kết quả digest.
+1. Obtain the full image reference: registry host, repository name, tag/digest, platform.
+2. Confirm the Docker routing/TLS/auth endpoint.
+3. Read the manifest and digest; determine single vs. multi-platform.
+4. Correlate descriptor/config/layer assets in Nexus.
+5. Check logical descriptor bytes and unique digest bytes.
+6. Measure physical blob store/backend usage.
+7. Check cleanup/incomplete upload/compact tasks and run times.
+8. Verify pull from a clean daemon and record the resulting digest.
 
-Không sửa trực tiếp blob store filesystem, không xóa layer theo tên, không tắt Docker GC/cleanup toàn cục mà không đánh giá capacity và retention.
+Never modify the blob store filesystem directly, never delete layers by name, and never disable Docker GC/cleanup globally without evaluating capacity and retention.
 
-## 13. Bài thực hành: kiểm kê manifest, layer và dung lượng
+## 13. Practical Exercise: Inventorying Manifests, Layers, and Storage
 
-**Bối cảnh lab:** Nexus Repository 3 có Docker hosted docker-hosted, blob store có metrics/usage, Docker client/Buildx và hai image demo:
+**Lab context:** Nexus Repository 3 with Docker hosted `docker-hosted`, blob store with metrics/usage, Docker client/Buildx, and two demo images:
 
-- team-demo/api:1.0.0 và team-demo/api:1.0.1 chia sẻ base layer.
-- Một image multi-platform có linux/amd64 và linux/arm64.
-- Có tài khoản consumer read và publisher write riêng.
+- `team-demo/api:1.0.0` and `team-demo/api:1.0.1` sharing base layers.
+- A multi-platform image containing `linux/amd64` and `linux/arm64`.
+- Separate read consumer and write publisher accounts.
 
-### Thực hiện
+### Execution
 
-1. **Ghi inventory:** lưu repository, image name, tag, owner, ngày publish, digest và release record.
-2. **Inspect:** dùng docker buildx imagetools inspect để lấy index digest và platform manifest.
-3. **Pull:** pull từng platform vào daemon lab; dùng docker image inspect để lưu RepoDigests.
-4. **Lấy manifest:** gọi Registry API GET với Accept media types phù hợp và lưu header/body vào thư mục lab.
-5. **Đọc descriptors:** ghi config digest/size, từng layer digest/size và platform.
-6. **Tính unique bytes:** tổng hợp theo digest cho tập manifest; so với tổng descriptor bytes để chỉ ra phần được chia sẻ.
-7. **Xem Nexus:** Search → Docker, mở từng component, liệt kê assets, kích thước và checksum.
-8. **Đo store:** ghi usage/quota từ Blob Stores và free space backend; ghi thời điểm đo.
-9. **Mô phỏng cleanup:** trên lab riêng, tạo incomplete upload đủ tuổi và quan sát task Docker - Delete incomplete uploads; không chạy trên production.
-10. **Kiểm tra digest-only:** publish/pull image theo digest và đánh giá tác động của task Docker - Delete unused manifests and images; không thực thi GC trên image cần giữ.
-11. **Viết báo cáo:** component count, manifest count, unique layer count, descriptor bytes, physical usage, shared layer savings và release digest đã giữ.
+1. **Record inventory:** save repository, image name, tag, owner, publish date, digest, and release record.
+2. **Inspect:** use `docker buildx imagetools inspect` to get the index digest and platform manifests.
+3. **Pull:** pull each platform onto the lab daemon; use `docker image inspect` to record `RepoDigests`.
+4. **Fetch manifest:** call Registry API `GET` with appropriate `Accept` media types and save headers/body to a lab folder.
+5. **Read descriptors:** record config digest/size, each layer digest/size, and platform.
+6. **Compute unique bytes:** aggregate by digest across the manifest set; compare against total descriptor bytes to highlight shared savings.
+7. **Inspect Nexus:** Search → Docker, open each component, list assets, sizes, and checksums.
+8. **Measure store:** record usage/quota from Blob Stores and backend free space; record measurement timestamp.
+9. **Simulate cleanup:** in an isolated lab, create an aged incomplete upload and observe `Docker - Delete incomplete uploads`; never run on production.
+10. **Check digest-only:** publish/pull an image by digest and evaluate the impact of `Docker - Delete unused manifests and images`; do not execute GC on images that must be kept.
+11. **Write report:** component count, manifest count, unique layer count, descriptor bytes, physical usage, shared layer savings, and retained release digests.
 
-### Phiếu nghiệm thu
+### Acceptance Form
 
-| Mã | Điều kiện PASS | Bằng chứng |
+| Code | Pass Condition | Evidence |
 | --- | --- | --- |
-| CTR-01 | Phân biệt component/tag/manifest/config/layer | Sơ đồ và giải thích đúng |
-| CTR-02 | Xác định digest tag và platform manifest | Output Buildx/Registry API |
-| CTR-03 | Liệt kê asset theo component trong Nexus | UI/API và size/checksum |
-| CTR-04 | Tính unique layer bytes không đếm trùng | Bảng digest → size và phép tổng |
-| CTR-05 | Phân biệt descriptor size với physical usage | Metrics Blob Store/backend có timestamp |
-| CTR-06 | Nhận diện multi-platform image | Index và hai platform manifest |
-| CTR-07 | Hiểu tác động cleanup tag/manifest/layer | Runbook, task config và kiểm tra lab |
-| CTR-08 | Bảo vệ digest-only image cần rollback | Inventory/tag reference và quyết định retention |
-| CTR-09 | Consumer pull được image sau lab cleanup | Pull từ daemon mới, digest khớp |
+| CTR-01 | Distinguish component/tag/manifest/config/layer | Accurate diagram and explanation |
+| CTR-02 | Identify tag and platform manifest digests | Buildx/Registry API output |
+| CTR-03 | List assets per component in Nexus | UI/API and sizes/checksums |
+| CTR-04 | Calculate unique layer bytes without double-counting | Digest → size table and sum |
+| CTR-05 | Distinguish descriptor size from physical usage | Timestamped Blob Store/backend metrics |
+| CTR-06 | Identify multi-platform image | Index and two platform manifests |
+| CTR-07 | Understand tag/manifest/layer cleanup impacts | Runbook, task configs, and lab checks |
+| CTR-08 | Protect digest-only images needed for rollback | Inventory/tag references and retention decision |
+| CTR-09 | Consumers can pull images after lab cleanup | Pull from fresh daemon, digest matches |
 
-**Câu hỏi tự kiểm tra:** Vì sao Nexus đếm một Docker component theo tagged manifest thay vì mỗi layer? Vì sao ba tag cùng trỏ một manifest có thể được tính là một component? Tại sao tổng layer size từ mọi manifest lớn hơn storage thực? Digest của image index khác digest manifest linux/amd64 như thế nào? Vì sao docker image ls không thể dùng trực tiếp để báo cáo dung lượng Nexus? Task nào dọn incomplete upload và task nào xóa unused manifests/images? Vì sao image chỉ được tham chiếu bằng digest có thể bị cleanup? Cần lưu trường nào để chứng minh image đang chạy giống image đã phê duyệt?
+**Self-check questions:** Why does Nexus count one Docker component per tagged manifest rather than per layer? Why can three tags pointing to one manifest count as one component? Why is the sum of layer sizes across all manifests larger than actual storage? How does an image index digest differ from a `linux/amd64` manifest digest? Why cannot `docker image ls` be used directly to report Nexus storage usage? Which task cleans incomplete uploads and which deletes unused manifests/images? Why can an image referenced only by digest be removed by cleanup? Which fields must be saved to prove a running image matches the approved image?
 
-Người học đạt yêu cầu khi lập được inventory Docker có manifest/platform digest, tính unique layer payload, đối chiếu đúng dung lượng blob store và bảo vệ image cần rollback trước cleanup.
+Learners pass when they produce a Docker inventory with manifest/platform digests, calculate unique layer payloads, accurately reconcile blob store usage, and protect rollback images before cleanup.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official References
 
-- [Sonatype — How Components are Defined within Nexus Repository](https://help.sonatype.com/en/nexus-repository-component-definitions.html): Docker component là tagged manifest; tags/layers không tính là component; layer được chia sẻ và lưu một lần.
-- [Sonatype — Repository Manager Concepts](https://help.sonatype.com/en/repository-manager-concepts.html): tag, manifest, layer, asset size, shared layers và Docker image space consumption.
-- [Sonatype — Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html): Docker cleanup, soft delete, unused blobs và compact.
-- [Sonatype — Tasks](https://help.sonatype.com/en/tasks.html): incomplete uploads, cleanup tags/manifests/images và cảnh báo digest-only images.
-- [Docker — Get image manifest](https://docs.docker.com/reference/api/registry/latest/operations/GetImageManifest/): Registry API, tag/digest reference, Accept media types.
-- [Docker — Image digests](https://docs.docker.com/dhi/explore/security-concepts/digests): manifest list/index, platform manifests và digest.
-- [Sonatype — Nexus Repository 3.91.0–3.91.3 Release Notes](https://help.sonatype.com/en/sonatype-nexus-repository-3-91-0-release-notes.html): cải tiến Docker GC, manifest/tag integrity và hỗ trợ format.
+- [Sonatype — How Components are Defined within Nexus Repository](https://help.sonatype.com/en/nexus-repository-component-definitions.html): a Docker component is a tagged manifest; tags/layers do not count as components; layers are shared and stored once.
+- [Sonatype — Repository Manager Concepts](https://help.sonatype.com/en/repository-manager-concepts.html): tags, manifests, layers, asset sizes, shared layers, and Docker image space consumption.
+- [Sonatype — Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html): Docker cleanup, soft delete, unused blobs, and compact.
+- [Sonatype — Tasks](https://help.sonatype.com/en/tasks.html): incomplete uploads, cleaning tags/manifests/images, and digest-only image warnings.
+- [Docker — Get image manifest](https://docs.docker.com/reference/api/registry/latest/operations/GetImageManifest/): Registry API, tag/digest references, `Accept` media types.
+- [Docker — Image digests](https://docs.docker.com/dhi/explore/security-concepts/digests): manifest lists/indexes, platform manifests, and digests.
+- [Sonatype — Nexus Repository 3.91.0–3.91.3 Release Notes](https://help.sonatype.com/en/sonatype-nexus-repository-3-91-0-release-notes.html): Docker GC improvements, manifest/tag integrity, and format support.

@@ -1,19 +1,19 @@
-# `@ElementCollection` cho tập hợp giá trị không có danh tính thực thể riêng
+# `@ElementCollection` for Value Collections Without Independent Entity Identity
 
-Trong mô hình dữ liệu Hibernate/Jakarta Persistence, không phải mọi phần tử được lưu vào bảng riêng đều cần trở thành một `@Entity`. Một sản phẩm có nhiều thẻ tìm kiếm, khách hàng có nhiều địa chỉ giao hàng, tài liệu có danh sách từ khóa, hoặc một đối tượng có tập thông số `key → value`: những phần tử này thường **được nhận diện bằng giá trị và ngữ cảnh của đối tượng sở hữu**, không cần định danh entity riêng.
+In the Hibernate/Jakarta Persistence data model, not every element stored in a separate table needs to become an `@Entity`. A product has multiple search tags, a customer has multiple shipping addresses, a document has a list of keywords, or an object has a set of `key → value` attributes: these elements are typically **identified by their value and the context of the owning object**, without needing a separate entity identifier.
 
-**`@ElementCollection`** là cơ chế chuẩn của Jakarta Persistence dành cho **tập hợp kiểu cơ bản (*basic type*) hoặc kiểu nhúng (*embeddable*)**. Hibernate, với vai trò persistence provider, ánh xạ tập hợp đó sang một **collection table**, liên kết các hàng bằng khóa ngoại tới entity sở hữu.
+**`@ElementCollection`** is the standard Jakarta Persistence mechanism for **collections of basic types or embeddable types**. Hibernate, acting as the persistence provider, maps such a collection to a **collection table**, linking the rows via a foreign key to the owning entity.
 
-Bài học tập trung vào điều kiện dùng `@ElementCollection`, cấu trúc bảng, cách mapping `Set`, `List`, `Map`, `@Embeddable`, thứ tự và khóa map, vòng đời thao tác, lazy loading, hiệu năng và những dấu hiệu cho thấy nên dùng `@OneToMany` thay thế.
+This lesson focuses on when to use `@ElementCollection`, table structure, how to map `Set`, `List`, `Map`, `@Embeddable`, ordering and map keys, operational lifecycle, lazy loading, performance, and signs indicating when `@OneToMany` should be used instead.
 
-## 1. Ý nghĩa của “giá trị không có danh tính thực thể riêng”
+## 1. Meaning of "values without independent entity identity"
 
-Hãy so sánh hai khái niệm:
+Compare the two concepts:
 
-- **Entity:** có danh tính ổn định, thường là `@Id`; hai entity có thuộc tính giống nhau vẫn có thể là hai đối tượng nghiệp vụ khác nhau. Entity có thể được tìm, tham chiếu, cập nhật hay xóa độc lập.
-- **Value:** được quan tâm chủ yếu qua các thuộc tính cấu thành. Hai giá trị có nội dung giống nhau thường được xem là tương đương; vòng đời của chúng gắn với entity chứa chúng.
+- **Entity:** has a stable identity, usually `@Id`; two entities with identical attributes can still be two distinct business objects. An entity can be found, referenced, updated, or deleted independently.
+- **Value:** is primarily defined by its constituent attributes. Two values with identical content are generally considered equivalent; their lifecycle is bound to the entity containing them.
 
-Ví dụ:
+Example:
 
 ```text
 Product (entity)
@@ -21,11 +21,11 @@ Product (entity)
   sku = "MOUSE-001"
   tags = {"wireless", "office", "ergonomic"}
 
-"wireless" là một giá trị trong tập thẻ của Product 42.
-Không cần một Tag entity với ID riêng chỉ để ghi nhận chuỗi này.
+"wireless" is a value in the tag set of Product 42.
+No Tag entity with a separate ID is needed just to record this string.
 ```
 
-Một bảng quan hệ vẫn có thể cần thiết để lưu nhiều phần tử:
+A relational table may still be necessary to store multiple elements:
 
 ```text
 products                           product_tags
@@ -36,26 +36,26 @@ products                           product_tags
 |    |           |---------------> | 42         | office    |
 |    |           |---------------> | 42         | ergonomic |
 +----+-----------+                 +------------+-----------+
-                                   FK tới products.id
+                                   FK to products.id
 ```
 
-**Có bảng riêng không đồng nghĩa có entity riêng.** `product_tags` là bảng lưu giá trị thuộc `Product`, còn chỉ có `Product` được định danh bằng `@Id` và có persistence context entry của entity. Những dòng thẻ không tự có `EntityManager.find(Tag.class, ...)`, vì chúng không phải entity `Tag`.
+**Having a separate table does not mean having a separate entity.** `product_tags` is a table storing values belonging to `Product`, while only `Product` is identified by `@Id` and has an entity persistence context entry. Tag rows do not support `EntityManager.find(Tag.class, ...)`, because they are not `Tag` entities.
 
-### 1.1. Tình huống phù hợp và không phù hợp
+### 1.1. Suitable and unsuitable scenarios
 
-| Dữ liệu | `@ElementCollection` thường phù hợp? | Lý do |
+| Data | Is `@ElementCollection` usually suitable? | Reason |
 | --- | --- | --- |
-| `Set<String>` thẻ/từ khóa | Có | Chuỗi đơn giản, thuộc một entity |
-| `List<String>` bước hướng dẫn ngắn | Có, nếu cần ánh xạ thứ tự | Phần tử là giá trị, thứ tự thuộc owner |
-| `Set<Address>` địa chỉ kiểu `@Embeddable` | Có, nếu địa chỉ không có danh tính riêng | Lưu nhiều nhóm cột cho cùng owner |
-| `Map<String, String>` thông số tùy chọn nhỏ | Có | Mỗi key/value thuộc owner |
-| `List<OrderLine>` dòng hàng có ID, trạng thái, audit, quan hệ độc lập | Thường không | Cân nhắc `@OneToMany` với `OrderLine @Entity` |
-| Danh mục `Tag` dùng chung giữa hàng triệu sản phẩm và có metadata riêng | Thường không | Cân nhắc `Tag @Entity` và bảng liên kết |
-| Hàng triệu log sự kiện phải tìm/phân trang độc lập | Không nên | Nên mô hình hóa entity/bảng chuyên biệt |
+| `Set<String>` tags/keywords | Yes | Simple strings belonging to one entity |
+| `List<String>` short instruction steps | Yes, if ordering is mapped | Elements are values; order belongs to owner |
+| `Set<Address>` addresses of type `@Embeddable` | Yes, if addresses have no separate identity | Stores multiple groups of columns for the same owner |
+| `Map<String, String>` small optional attributes | Yes | Each key/value belongs to owner |
+| `List<OrderLine>` order lines with ID, status, audit, independent relationships | Usually not | Consider `@OneToMany` with `OrderLine @Entity` |
+| Shared `Tag` catalog across millions of products with its own metadata | Usually not | Consider `Tag @Entity` and a join table |
+| Millions of event logs needing independent search/pagination | Not recommended | Should be modeled as a dedicated entity/table |
 
-Tiêu chí then chốt là **danh tính và vòng đời của phần tử**, không phải kích thước Java class hay việc SQL cần `JOIN`.
+The key criterion is **the identity and lifecycle of the element**, not the size of the Java class or whether SQL needs a `JOIN`.
 
-## 2. Cấu trúc annotation cơ bản
+## 2. Basic annotation structure
 
 ```java
 @ElementCollection
@@ -67,20 +67,20 @@ Tiêu chí then chốt là **danh tính và vòng đời của phần tử**, kh
 private Set<String> tags = new HashSet<>();
 ```
 
-Bốn thành phần có nhiệm vụ khác nhau:
+The four components serve different roles:
 
-| Annotation | Vai trò |
+| Annotation | Role |
 | --- | --- |
-| `@ElementCollection` | Đánh dấu collection của giá trị basic hoặc embeddable |
-| `@CollectionTable` | Chỉ định bảng lưu giá trị của collection |
-| `@JoinColumn` trong `@CollectionTable` | Chỉ định FK từ collection table về bảng entity sở hữu |
-| `@Column` | Chỉ định cột chứa **giá trị basic** trong collection table |
+| `@ElementCollection` | Marks a collection of basic or embeddable values |
+| `@CollectionTable` | Specifies the table storing collection values |
+| `@JoinColumn` inside `@CollectionTable` | Specifies the FK from the collection table to the owning entity's table |
+| `@Column` | Specifies the column holding the **basic value** in the collection table |
 
-Nếu phần tử là `@Embeddable`, các cột nội tại đến từ các field của embeddable; có thể dùng `@AttributeOverride` để thay tên hoặc đặc điểm cột.
+If elements are `@Embeddable`, the inner columns come from the embeddable's fields; `@AttributeOverride` can be used to customize column names or characteristics.
 
-`@ElementCollection` thuộc package `jakarta.persistence.*` của các phiên bản Jakarta Persistence hiện đại. Các ví dụ Java sau dùng **field access**: annotation mapping đặt trực tiếp trên field; nếu entity chọn property access thì đặt annotation tương ứng trên getter theo quy tắc truy cập JPA.
+`@ElementCollection` belongs to the `jakarta.persistence.*` package in modern Jakarta Persistence versions. The Java examples below use **field access**: mapping annotations are placed directly on fields; if an entity chooses property access, place corresponding annotations on getters according to JPA access rules.
 
-## 3. Ví dụ hoàn chỉnh: `Set<String>` thẻ sản phẩm
+## 3. Complete example: `Set<String>` of product tags
 
 ```java
 import jakarta.persistence.CollectionTable;
@@ -119,7 +119,7 @@ public class Product {
     private Set<String> tags = new HashSet<>();
 
     protected Product() {
-        // Constructor không tham số cho JPA.
+        // No-arg constructor for JPA.
     }
 
     public Product(String sku) {
@@ -152,16 +152,16 @@ public class Product {
 }
 ```
 
-Đáng chú ý:
+Notable points:
 
-1. `Product` là entity có `@Id`; từng `String` trong `tags` **không có** `@Id`.
-2. `Set<String>` biểu diễn tập giá trị không trùng theo `String.equals()`.
-3. `@CollectionTable` mô tả bảng liên kết owner–value.
-4. `@Column(name = "tag")` định nghĩa cột chứa chuỗi; `@Column` ở đây **không** áp vào bảng `products`.
-5. Getter chỉ cung cấp view không sửa được; thao tác thay đổi thông qua phương thức nghiệp vụ giúp chuẩn hóa dữ liệu. Hibernate vẫn thao tác trên field `tags` vì dùng field access.
-6. Khởi tạo collection giúp object mới có tập rỗng thay vì `null`. Khi entity được quản lý, Hibernate có thể thay implementation collection bằng wrapper của provider.
+1. `Product` is an entity with `@Id`; each `String` in `tags` **does not have** `@Id`.
+2. `Set<String>` represents a set of unique values according to `String.equals()`.
+3. `@CollectionTable` describes the owner–value linking table.
+4. `@Column(name = "tag")` defines the column holding the string; `@Column` here does **not** apply to the `products` table.
+5. The getter exposes only an unmodifiable view; mutations go through domain methods to normalize data. Hibernate still operates on the `tags` field because field access is used.
+6. Initializing the collection gives a new object an empty set instead of `null`. Once the entity is managed, Hibernate may replace the collection implementation with a provider wrapper.
 
-Ví dụ DDL tương ứng trên PostgreSQL:
+Example corresponding DDL in PostgreSQL:
 
 ```sql
 CREATE TABLE products (
@@ -179,9 +179,9 @@ CREATE TABLE product_tags (
 );
 ```
 
-Đây là **schema chủ động thiết kế**, không khẳng định Hibernate sẽ tự tạo đúng tên constraint và PK như trên ở mọi dialect. Khóa ghép `(product_id, tag)` bảo đảm một sản phẩm không có hai hàng lưu cùng một tag; nó phù hợp với ý nghĩa của `Set`. Trong hệ thống có phân biệt chữ hoa/chữ thường hoặc chuẩn hóa dấu/Unicode, cần kiểm tra quy tắc collation của database để bảo đảm nhất quán với Java.
+This is an **intentionally designed schema**, not a claim that Hibernate will automatically generate these exact constraint names and PKs across all dialects. The composite key `(product_id, tag)` ensures one product cannot have two rows storing the same tag; this aligns with `Set` semantics. In systems with case sensitivity or Unicode/accent normalization, check the database collation rules to ensure consistency with Java.
 
-### 3.1. Persist sản phẩm và các tag
+### 3.1. Persisting the product and tags
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -210,13 +210,13 @@ try {
 }
 ```
 
-`emf` là `EntityManagerFactory` đã được cấu hình. Ví dụ sử dụng transaction **resource-local** trong Java SE; với Spring `@Transactional` hoặc môi trường JTA, transaction thường do hạ tầng quản lý.
+`emf` is a configured `EntityManagerFactory`. The example uses **resource-local** transactions in Java SE; with Spring `@Transactional` or JTA environments, transactions are typically managed by the infrastructure.
 
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
 INSERT INTO products (sku) VALUES ('MOUSE-001');
--- DB sinh product ID = 42
+-- DB generates product ID = 42
 
 INSERT INTO product_tags (product_id, tag)
 VALUES (42, 'wireless');
@@ -225,20 +225,20 @@ INSERT INTO product_tags (product_id, tag)
 VALUES (42, 'office');
 ```
 
-Thứ tự statement thực tế, batching và thời điểm gán ID phụ thuộc strategy sinh khóa, flush mode và Hibernate version. Điều cần ghi nhớ là các giá trị được lưu **theo vòng đời entity sở hữu**, không cần `em.persist("wireless")`.
+The actual statement order, batching, and timing of ID assignment depend on the key generation strategy, flush mode, and Hibernate version. What matters is that values are persisted **following the owning entity's lifecycle**, without calling `em.persist("wireless")`.
 
-## 4. Quy ước ánh xạ mặc định và vì sao nên đặt tên rõ ràng
+## 4. Default mapping conventions and why explicit naming is better
 
-Jakarta Persistence có quy tắc suy ra tên collection table, join column và value column nếu bỏ các annotation cấu hình chi tiết. Tuy nhiên tên DDL tạo ra có thể còn chịu ảnh hưởng **physical naming strategy** của Hibernate/framework.
+Jakarta Persistence defines rules to infer the collection table name, join column, and value column if detailed configuration annotations are omitted. However, generated DDL names can also be influenced by Hibernate/framework **physical naming strategies**.
 
-Ví dụ rút gọn:
+Shortened example:
 
 ```java
 @ElementCollection
 private Set<String> tags = new HashSet<>();
 ```
 
-Provider có thể suy tên bảng theo entity và tên thuộc tính, suy cột nối từ primary key của owner và cột chứa giá trị từ `tags`. Nhưng khi cơ sở dữ liệu phải được migration bằng Flyway/Liquibase hoặc dùng chung với ứng dụng khác, **đừng đoán tên cột**. Hãy khai báo tường minh:
+The provider can infer the table name from the entity and attribute name, the join column from the owner's primary key, and the value column from `tags`. Yet when the database must be migrated with Flyway/Liquibase or shared with other applications, **do not guess column names**. Declare them explicitly:
 
 ```java
 @ElementCollection
@@ -250,11 +250,11 @@ Provider có thể suy tên bảng theo entity và tên thuộc tính, suy cột
 private Set<String> tags = new HashSet<>();
 ```
 
-Với composite primary key của entity sở hữu, `@CollectionTable` có thể cần **nhiều `@JoinColumn`**; các cột FK trong collection table phải tham chiếu đúng các thành phần khóa owner. Đừng dùng một `JoinColumn` giả định owner luôn có duy nhất một ID kiểu `Long`.
+With a composite primary key on the owning entity, `@CollectionTable` may need **multiple `@JoinColumn`s**; the FK columns in the collection table must reference the owner's key components accurately. Do not use a single `JoinColumn` assuming the owner always has a single `Long` ID.
 
-## 5. Tập hợp `@Embeddable`: mỗi phần tử gồm nhiều giá trị
+## 5. Collections of `@Embeddable`: each element has multiple values
 
-Một địa chỉ giao hàng có thể bao gồm `street`, `city`, `postalCode` nhưng không nhất thiết có một `address_id` hay lifecycle riêng. Đó là trường hợp của **`@Embeddable` trong `@ElementCollection`**.
+A shipping address may include `street`, `city`, and `postalCode` without necessarily needing an `address_id` or an independent lifecycle. That is the case for **`@Embeddable` inside `@ElementCollection`**.
 
 ### 5.1. Value type `PostalAddress`
 
@@ -313,9 +313,9 @@ public class PostalAddress {
 }
 ```
 
-Đây là object giá trị, vì vậy `equals()`/`hashCode()` so sánh theo các thành phần cấu thành. Không có `@Entity` hoặc `@Id` bên trong. Các giá trị được đặt lúc khởi tạo và không công khai setter nhằm giảm nguy cơ sửa object đã nằm trong `Set`.
+This is a value object, so `equals()`/`hashCode()` compare by constituent fields. There is no `@Entity` or `@Id` inside. Values are set at construction and no setters are exposed, reducing the risk of mutating an object already inside a `Set`.
 
-### 5.2. Owner lưu nhiều địa chỉ
+### 5.2. Owner storing multiple addresses
 
 ```java
 import jakarta.persistence.CollectionTable;
@@ -365,7 +365,7 @@ public class Customer {
 }
 ```
 
-`PostalAddress` được lưu dưới dạng **các cột** trong bảng collection:
+`PostalAddress` is stored as **columns** in the collection table:
 
 ```sql
 CREATE TABLE customers (
@@ -382,11 +382,11 @@ CREATE TABLE customer_addresses (
 );
 ```
 
-Một địa chỉ không tồn tại như một JPA entity độc lập. Khi khách hàng bị xóa theo cơ chế entity lifecycle thông thường, Hibernate sẽ đồng bộ việc loại bỏ các giá trị thuộc collection; tùy cấu hình database, FK cũng có thể khai báo `ON DELETE CASCADE`.
+An address does not exist as an independent JPA entity. When the customer is deleted via normal entity lifecycle mechanisms, Hibernate synchronizes the removal of the collection's values; depending on database setup, the FK may also declare `ON DELETE CASCADE`.
 
-### 5.3. `@AttributeOverride` khi cần tên cột khác
+### 5.3. `@AttributeOverride` when different column names are needed
 
-Nếu cùng `PostalAddress` được sử dụng ở nhiều nơi, tên cột có thể khác:
+If the same `PostalAddress` is used in multiple places, column names can differ:
 
 ```java
 @ElementCollection
@@ -411,24 +411,24 @@ Nếu cùng `PostalAddress` được sử dụng ở nhiều nơi, tên cột c�
 private Set<PostalAddress> deliveryPoints = new HashSet<>();
 ```
 
-`@AttributeOverride(name = "postalCode")` dùng **tên thuộc tính Java của embeddable**, không phải `postal_code` từ schema. Cột được ghi trong `@Column(name=...)` là tên SQL. Như vậy cùng một value type có thể được tái sử dụng với bảng/cột khác nhau mà không biến nó thành entity.
+`@AttributeOverride(name = "postalCode")` uses **the Java attribute name of the embeddable**, not `postal_code` from the schema. The column specified in `@Column(name=...)` is the SQL name. Thus, the same value type can be reused across different tables/columns without turning it into an entity.
 
-## 6. `Set`, `List`, `Collection`, `Map` khác nhau ra sao?
+## 6. How do `Set`, `List`, `Collection`, and `Map` differ?
 
-`@ElementCollection` có thể dùng với các interface collection được hỗ trợ trong JPA: `Collection`, `Set`, `List`, `Map`. **Chọn interface theo ngữ nghĩa nghiệp vụ**, vì nó ảnh hưởng tới duplicate, thứ tự, khóa và cách Hibernate lưu cập nhật.
+`@ElementCollection` can be used with supported JPA collection interfaces: `Collection`, `Set`, `List`, `Map`. **Choose the interface according to domain semantics**, because it affects duplicates, ordering, keys, and how Hibernate persists updates.
 
-| Java type | Ngữ nghĩa ứng dụng | Lưu ý khi persist |
+| Java type | Application semantics | Persistence considerations |
 | --- | --- | --- |
-| `Set<E>` | Không cho phần tử trùng theo `equals()`/`hashCode()` | Equality ổn định; xem xét UNIQUE ở DB |
-| `List<E>` | Có thứ tự trong Java, có thể có giá trị lặp | Muốn thứ tự được lưu bền vững, dùng `@OrderColumn` hoặc quy tắc sắp xếp phù hợp |
-| `Collection<E>` | Không cam kết duy nhất hoặc vị trí | Hibernate có thể dùng bag semantics tùy mapping |
-| `Map<K,V>` | Mỗi key tương ứng một value | Cấu hình cột key bằng `@MapKeyColumn` hoặc mapping key phù hợp |
+| `Set<E>` | Disallows duplicates per `equals()`/`hashCode()` | Stable equality; consider UNIQUE in the DB |
+| `List<E>` | Ordered in Java, may contain duplicate values | To persist ordering reliably, use `@OrderColumn` or an appropriate ordering rule |
+| `Collection<E>` | Makes no guarantee of uniqueness or position | Hibernate may use bag semantics depending on mapping |
+| `Map<K,V>` | Each key maps to a value | Configure key column with `@MapKeyColumn` or appropriate key mapping |
 
-JPA thường cho phép dùng `HashSet`, `ArrayList`, `HashMap` để **khởi tạo trước khi entity được quản lý**, nhưng field persistent nên khai báo qua interface (`Set`, `List`, `Map`). Hibernate thường thay collection bằng implementation riêng để phát hiện thay đổi và thực hiện lazy loading.
+JPA generally allows using `HashSet`, `ArrayList`, `HashMap` to **initialize before the entity is managed**, but persistent fields should be declared with the interface (`Set`, `List`, `Map`). Hibernate usually replaces the collection with its own implementation to detect changes and perform lazy loading.
 
-### 6.1. Không phải `Set` tự tạo UNIQUE ở database
+### 6.1. A `Set` does not automatically create UNIQUE in the database
 
-Trong bộ nhớ Java:
+In Java memory:
 
 ```java
 Set<String> tags = new HashSet<>();
@@ -438,13 +438,13 @@ tags.add("office");
 System.out.println(tags.size()); // 1
 ```
 
-Nhưng bảng SQL chỉ ngăn duplicate theo **ràng buộc thực sự có trên database**. Nếu dữ liệu có thể được ghi qua script hoặc ứng dụng khác, cần PK/UNIQUE phù hợp, ví dụ `(product_id, tag)`. Collation, khoảng trắng, chữ hoa/thường có thể khiến định nghĩa trùng của database khác Java; chuẩn hóa và thiết kế constraint theo một quy tắc thống nhất.
+Yet an SQL table only prevents duplicates via **actual constraints in the database**. If data can be written by scripts or other applications, an appropriate PK/UNIQUE is needed, such as `(product_id, tag)`. Collation, whitespace, and casing can cause the database's definition of duplicate to differ from Java's; normalize and design constraints under a unified rule.
 
-## 7. `List` và thứ tự: `@OrderColumn` so với `@OrderBy`
+## 7. `List` and ordering: `@OrderColumn` vs. `@OrderBy`
 
-Một lỗi phổ biến là thấy `List<String>` rồi mặc định cho rằng **vị trí phần tử luôn được giữ sau khi reload**. Với Hibernate, một `List` không có cột index có thể được quản lý theo kiểu bag; database relation bản chất **không có thứ tự tự nhiên**. Khi nghiệp vụ cần vị trí rõ ràng, hãy khai báo.
+A common mistake is seeing `List<String>` and assuming **element positions are always preserved after reloading**. In Hibernate, a `List` without an index column may be managed with bag semantics; relational databases inherently **have no natural row order**. When the domain requires explicit positioning, declare it.
 
-### 7.1. `@OrderColumn`: lưu vị trí của từng phần tử
+### 7.1. `@OrderColumn`: persisting each element's position
 
 ```java
 @ElementCollection
@@ -457,7 +457,7 @@ Một lỗi phổ biến là thấy `List<String>` rồi mặc định cho rằn
 private List<String> steps = new ArrayList<>();
 ```
 
-Bảng tương ứng:
+Corresponding table:
 
 ```sql
 CREATE TABLE recipe_steps (
@@ -469,25 +469,25 @@ CREATE TABLE recipe_steps (
 );
 ```
 
-Dữ liệu minh họa:
+Illustrative data:
 
 | `recipe_id` | `step_position` | `instruction` |
 | ---: | ---: | --- |
-| 9 | 0 | Rửa nguyên liệu |
-| 9 | 1 | Cắt thành miếng |
-| 9 | 2 | Nấu trong 10 phút |
+| 9 | 0 | Wash ingredients |
+| 9 | 1 | Cut into pieces |
+| 9 | 2 | Cook for 10 minutes |
 
-`@OrderColumn` là một **cột quản lý bởi persistence provider**; mặc định vị trí bắt đầu từ `0`, theo thứ tự liên tục. Nó không phải field của object `String`. Khi thêm/xóa ở giữa `List`, Hibernate có thể phải cập nhật vị trí nhiều hàng. Đây là chi phí đổi lấy **thứ tự bền vững theo index**.
+`@OrderColumn` is a **column managed by the persistence provider**; by default positions start at `0`, contiguous. It is not a field of the `String` object. When inserting/removing in the middle of a `List`, Hibernate may need to update the positions of many rows. This is the cost traded for **persistent index-based ordering**.
 
 ```java
-steps.add(1, "Đun nóng chảo");
+steps.add(1, "Heat the pan");
 ```
 
-Sau thao tác này, Hibernate cần đồng bộ lại vị trí của các bước đứng sau. Không nên dùng danh sách cực dài và reorder liên tục nếu từng thay đổi gây nhiều SQL.
+After this operation, Hibernate needs to resynchronize the positions of the subsequent steps. Avoid using very long lists with frequent reordering if every change generates many SQL updates.
 
-### 7.2. `@OrderBy`: sắp xếp theo một thuộc tính đã lưu
+### 7.2. `@OrderBy`: sorting by a stored attribute
 
-Với `@Embeddable`, có thể muốn sắp xếp địa chỉ theo thành phố:
+With `@Embeddable`, you might want to sort addresses by city:
 
 ```java
 @ElementCollection
@@ -499,32 +499,32 @@ Với `@Embeddable`, có thể muốn sắp xếp địa chỉ theo thành phố
 private List<PostalAddress> addresses = new ArrayList<>();
 ```
 
-`@OrderBy` yêu cầu **sắp xếp theo giá trị thuộc tính** khi truy xuất. Nó không duy trì một cột vị trí theo thao tác kéo-thả hoặc `list.add(index, ...)`. Nếu thành phố thay đổi, thứ tự khi đọc lại có thể khác.
+`@OrderBy` requests **sorting by attribute values** when retrieving. It does not maintain a position column for drag-and-drop or `list.add(index, ...)`. If the city changes, the order on reload may change.
 
-| Tiêu chí | `@OrderColumn` | `@OrderBy` |
+| Criterion | `@OrderColumn` | `@OrderBy` |
 | --- | --- | --- |
-| Dùng cho | Thứ tự vị trí nghiệp vụ xác định bằng index | Thứ tự suy ra từ giá trị đã có |
-| Cột bổ sung | Có, ví dụ `step_position` | Không bắt buộc |
-| Tự cập nhật khi chuyển phần tử | Có, provider giữ thứ tự | Không giữ “thứ tự kéo thả”; sort lại theo giá trị |
-| Ví dụ | Các bước của công thức, ưu tiên danh sách | Địa chỉ theo thành phố, nhãn theo alphabet |
+| Used for | Business positional order defined by index | Order derived from existing values |
+| Extra column | Yes, e.g. `step_position` | Not required |
+| Updates automatically when moving elements | Yes, provider maintains order | Does not retain "drag-and-drop order"; re-sorts by value |
+| Examples | Recipe steps, priority list | Addresses by city, labels alphabetically |
 
-Theo đặc tả, **không nên kết hợp `@OrderBy` với `@OrderColumn` trên cùng collection**. Cũng cần phân biệt `@OrderBy` của JPA với các annotation ordering riêng của Hibernate.
+Per the specification, **you should not combine `@OrderBy` with `@OrderColumn` on the same collection**. Also distinguish JPA's `@OrderBy` from Hibernate-specific ordering annotations.
 
-### 7.3. Bag và giá trị lặp
+### 7.3. Bags and duplicate values
 
-`List<String>` có thể chứa:
+`List<String>` can contain:
 
 ```text
 ["repeat", "repeat", "finish"]
 ```
 
-Nếu không có index hoặc khóa hàng riêng, hai chuỗi `"repeat"` tương đương nhau tại DB và provider có thể không xác định được chính xác một hàng cần xóa. Với bag semantics, Hibernate có thể xử lý thay đổi bằng cách xóa nhiều hoặc toàn bộ hàng của collection rồi chèn lại. Nếu có `@OrderColumn`, mỗi phần tử được phân biệt qua vị trí; nhưng thêm/xóa ở giữa lại phát sinh công việc cập nhật các index liên quan.
+Without an index or separate row key, the two `"repeat"` strings are indistinguishable in the DB and the provider may not identify which specific row to delete. With bag semantics, Hibernate may handle changes by deleting many or all collection rows and reinserting them. With `@OrderColumn`, each element is distinguished by position; however, inserting/removing in the middle incurs work updating affected indexes.
 
-Chọn `Set` nếu phần tử thực sự không trùng; chọn `List` có `@OrderColumn` nếu cần thứ tự; còn nếu mỗi dòng cần được cập nhật độc lập với ID ổn định, cân nhắc `@Entity`.
+Choose `Set` if elements are genuinely unique; choose `List` with `@OrderColumn` if ordering is required; and if each row needs independent updates with a stable ID, consider `@Entity`.
 
-## 8. `Map<String, String>` và `@MapKeyColumn`
+## 8. `Map<String, String>` and `@MapKeyColumn`
 
-Một bộ thông số của sản phẩm có thể là:
+A set of product properties might look like:
 
 ```text
 {
@@ -534,7 +534,7 @@ Một bộ thông số của sản phẩm có thể là:
 }
 ```
 
-Đây là các cặp giá trị thuộc sản phẩm, không nhất thiết là entity độc lập.
+These are key–value pairs belonging to the product, not necessarily independent entities.
 
 ```java
 @ElementCollection
@@ -547,7 +547,7 @@ Một bộ thông số của sản phẩm có thể là:
 private Map<String, String> properties = new HashMap<>();
 ```
 
-Bảng mẫu:
+Sample table:
 
 ```sql
 CREATE TABLE product_properties (
@@ -559,28 +559,28 @@ CREATE TABLE product_properties (
 );
 ```
 
-Ở đây:
+Here:
 
-- `product_id` là FK tới entity sở hữu.
-- `property_key` chứa **key** của `Map`.
-- `property_value` chứa **value** của `Map`.
-- `(product_id, property_key)` là khóa ghép thiết kế theo tính duy nhất của key trong một map thuộc một product.
+- `product_id` is the FK to the owning entity.
+- `property_key` holds the `Map` **key**.
+- `property_value` holds the `Map` **value**.
+- `(product_id, property_key)` is a composite key designed around the uniqueness of a key in one product's map.
 
-Thao tác:
+Operations:
 
 ```java
 product.getProperties().put("color", "black");
-product.getProperties().put("color", "white"); // Thay value của cùng key.
+product.getProperties().put("color", "white"); // Replaces value for the same key.
 product.getProperties().remove("warranty");
 ```
 
-Trong entity production, nên cung cấp method `setProperty()`/`removeProperty()` thay vì trả trực tiếp map có thể sửa tùy ý; ví dụ trên chỉ minh họa ngữ nghĩa Java `Map`.
+In a production entity, expose methods like `setProperty()`/`removeProperty()` rather than directly returning a freely mutable map; the snippet above only illustrates Java `Map` semantics.
 
-### 8.1. Map key không phải entity ID
+### 8.1. A map key is not an entity ID
 
-`@MapKeyColumn` xác định cột key của map kiểu basic; nó không tạo entity `Property` độc lập. Một phần tử có thể được nhận diện trong bảng bằng `(owner_id, property_key)`, nhưng đó là **khóa hàng ở database**, không đồng nghĩa với có `@Id`, `EntityManager.find(Property.class, ...)` hoặc lifecycle entity riêng.
+`@MapKeyColumn` specifies the key column of a basic-keyed map; it does not create an independent `Property` entity. An element may be identified in the table by `(owner_id, property_key)`, but that is a **database row key**, not synonymous with having `@Id`, `EntityManager.find(Property.class, ...)`, or an independent entity lifecycle.
 
-### 8.2. Map có value là `@Embeddable`
+### 8.2. Maps with `@Embeddable` values
 
 ```java
 @ElementCollection
@@ -602,13 +602,13 @@ Trong entity production, nên cung cấp method `setProperty()`/`removeProperty(
 private Map<String, ContactInfo> contactByLocale = new HashMap<>();
 ```
 
-`ContactInfo` ở đây được giả định là `@Embeddable` có hai thuộc tính `phone`, `email`. Khi value là embeddable, các cột value được lấy từ mapping của lớp đó, còn key `"vi-VN"`, `"en-US"` nằm ở `locale_tag`.
+`ContactInfo` here is assumed to be an `@Embeddable` with two attributes `phone` and `email`. When the value is an embeddable, the value columns come from that class's mapping, while keys like `"vi-VN"` and `"en-US"` live in `locale_tag`.
 
-Jakarta Persistence xác định việc dùng **`@ElementCollection` hay `@OneToMany`/`@ManyToMany` cho Map chủ yếu theo kiểu value của map**: value là basic/embeddable thì có thể dùng `@ElementCollection`; value là entity thì dùng mapping quan hệ entity tương ứng.
+Jakarta Persistence determines whether a Map uses **`@ElementCollection` or `@OneToMany`/`@ManyToMany` primarily by the type of the map's value**: if the value is basic/embeddable, `@ElementCollection` can be used; if the value is an entity, use the corresponding entity relationship mapping.
 
-## 9. Enum và các kiểu basic khác
+## 9. Enums and other basic types
 
-Tập hợp enum thường thích hợp làm element collection:
+Collections of enums are often a great fit for element collections:
 
 ```java
 public enum SupportedChannel {
@@ -628,21 +628,21 @@ private Set<SupportedChannel> channels =
     EnumSet.noneOf(SupportedChannel.class);
 ```
 
-Trong entity mới, `EnumSet` có thể là cấu trúc Java phù hợp; sau khi Hibernate quản lý entity, provider có thể dùng collection wrapper của nó. Nếu muốn tránh giả định về implementation, khởi tạo `new HashSet<>()` cũng được.
+On a new entity, `EnumSet` can be an appropriate Java structure; once Hibernate manages the entity, the provider may use its own collection wrapper. If you want to avoid implementation assumptions, initializing with `new HashSet<>()` works as well.
 
-`EnumType.STRING` lưu tên hằng enum như `"EMAIL"`. Tránh `EnumType.ORDINAL` trong dữ liệu bền vững nếu việc chèn/sắp xếp lại hằng enum có thể khiến dữ liệu cũ bị hiểu thành giá trị khác. Khi cần tương thích ngược nghiêm ngặt, dùng mã ổn định và converter/schema theo chính sách của hệ thống.
+`EnumType.STRING` stores the enum constant name like `"EMAIL"`. Avoid `EnumType.ORDINAL` in persisted data if inserting/reordering enum constants could cause legacy data to be misinterpreted as different values. When strict backward compatibility is needed, use stable codes and a converter/schema according to your system's policy.
 
-Các basic type khác có thể được lưu qua mapping tương ứng, ví dụ `Integer`, `BigDecimal`, `LocalDate`, `UUID` hoặc kiểu được hỗ trợ thông qua converter. Phải chọn JDBC/SQL type và precision/scale phù hợp với dữ liệu; đặc biệt **không mặc định `double` cho số tiền**.
+Other basic types can be stored via corresponding mappings, such as `Integer`, `BigDecimal`, `LocalDate`, `UUID`, or types supported through converters. Choose JDBC/SQL types and precision/scale appropriate to the data; in particular, **never default to `double` for monetary amounts**.
 
-### 9.1. `AttributeConverter` trong element collection
+### 9.1. `AttributeConverter` inside an element collection
 
-Nếu một kiểu giá trị được biểu diễn trong database bằng dạng scalar, có thể dùng `AttributeConverter<X, Y>` hoặc `@Convert` tùy mapping. Điều này **không biến mỗi phần tử thành entity**; chỉ thay cách chuyển đổi giữa kiểu Java và cột SQL. Tránh viết converter mà toàn bộ collection bị serialize thành một chuỗi rồi mong Hibernate vẫn truy vấn được từng phần tử như collection table: đó là một mô hình lưu trữ khác.
+If a value type is represented in the database as a scalar, `AttributeConverter<X, Y>` or `@Convert` can be used depending on mapping. This **does not turn each element into an entity**; it only changes how conversion between the Java type and SQL column happens. Avoid writing a converter that serializes the entire collection into a single string and then expecting Hibernate to query individual elements like a collection table: that is a different storage model.
 
-## 10. Vòng đời dữ liệu: owner quản lý các phần tử
+## 10. Data lifecycle: the owner manages the elements
 
-`@ElementCollection` không có thuộc tính `cascade` hay `orphanRemoval` như một quan hệ entity. Nó là tập giá trị **thuộc owner**; việc thêm/xóa giá trị được đồng bộ cùng lifecycle của entity khi owner đang managed.
+`@ElementCollection` does not have `cascade` or `orphanRemoval` attributes like an entity relationship. It is a collection of values **owned by the owner**; adding or removing values is synchronized along with the entity's lifecycle while the owner is managed.
 
-Ví dụ cập nhật sản phẩm:
+Product update example:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -659,7 +659,7 @@ try {
     product.addTag("sale");
     product.removeTag("office");
 
-    tx.commit(); // Hibernate theo dõi thay đổi collection và flush.
+    tx.commit(); // Hibernate tracks collection changes and flushes.
 } catch (RuntimeException ex) {
     if (tx.isActive()) {
         tx.rollback();
@@ -670,14 +670,14 @@ try {
 }
 ```
 
-Kết quả logic:
+Logical result:
 
 ```text
-Trước: {"wireless", "office"}
-Sau:   {"wireless", "sale"}
+Before: {"wireless", "office"}
+After:  {"wireless", "sale"}
 ```
 
-Hibernate có thể phát các SQL như:
+Hibernate may emit SQL such as:
 
 ```sql
 DELETE FROM product_tags
@@ -687,29 +687,29 @@ INSERT INTO product_tags(product_id, tag)
 VALUES (42, 'sale');
 ```
 
-**SQL trên chỉ là mô hình dễ hiểu**, không bảo đảm Hibernate luôn phát đúng hai statement. Tùy loại collection, khả năng xác định hàng, database constraint và phiên bản, Hibernate có thể xóa/chèn lại nhiều hàng để đồng bộ thay đổi.
+**The SQL above is just an easy-to-understand model**, not a guarantee that Hibernate will always emit those exact two statements. Depending on collection type, row identifiability, database constraints, and version, Hibernate may delete/reinsert multiple rows to sync changes.
 
-### 10.1. Xóa một phần tử
+### 10.1. Removing an element
 
 ```java
 product.removeTag("wireless");
 ```
 
-Không cần `EntityManager.remove(tag)`; `"wireless"` là `String`, không phải entity.
+There is no `EntityManager.remove(tag)`; `"wireless"` is a `String`, not an entity.
 
-### 10.2. Xóa owner
+### 10.2. Deleting the owner
 
 ```java
 em.remove(product);
 ```
 
-Trong vòng đời remove entity thông thường, Hibernate xử lý dữ liệu collection thuộc owner để không còn các hàng con mồ côi trước/sau lệnh xóa owner tùy kế hoạch SQL, constraint và cấu hình. Có thể dùng foreign key `ON DELETE CASCADE` ở database theo yêu cầu, nhưng **đừng giả định Hibernate DDL mặc định luôn tạo `ON DELETE CASCADE`**.
+In normal entity removal lifecycle, Hibernate handles collection data belonging to the owner so no orphan child rows remain before/after the owner delete, depending on SQL plan, constraints, and configuration. Database foreign key `ON DELETE CASCADE` can be used as needed, but **do not assume Hibernate's default DDL always generates `ON DELETE CASCADE`**.
 
-**Bulk JPQL delete hoặc native SQL delete** là trường hợp khác với `em.remove(entity)`: các cơ chế này có thể bỏ qua lifecycle đồng bộ collection của persistence context, dẫn đến vi phạm FK nếu schema không có cơ chế phù hợp. Cần kiểm tra hành vi cụ thể khi dùng bulk operations.
+**Bulk JPQL deletes or native SQL deletes** differ from `em.remove(entity)`: those mechanisms can bypass persistence context collection-sync lifecycle, leading to FK violations if the schema lacks an appropriate mechanism. Verify specific behavior when using bulk operations.
 
-### 10.3. Thay toàn bộ collection
+### 10.3. Replacing the entire collection
 
-Với entity managed, thay field bằng `new HashSet<>()` tùy ý có thể làm Hibernate bỏ wrapper đang theo dõi hoặc gây nhiều SQL. Thường nên cung cấp method thay nội dung trong collection hiện có:
+On a managed entity, arbitrarily reassigning the field to `new HashSet<>()` can cause Hibernate to lose its tracked wrapper or generate excessive SQL. It is generally better to provide a method that replaces the contents of the existing collection:
 
 ```java
 public void replaceTags(Set<String> newTags) {
@@ -721,54 +721,54 @@ public void replaceTags(Set<String> newTags) {
 }
 ```
 
-Cách này thể hiện mục tiêu nghiệp vụ và giữ collection field đang được provider theo dõi. **Không có nghĩa `clear() + addAll()` luôn tối ưu SQL**; nếu collection lớn, phải đo chi phí và cân nhắc mô hình dữ liệu khác.
+This expresses domain intent and keeps the collection field tracked by the provider. **It does not mean `clear() + addAll()` is always SQL-optimal**; if the collection is large, measure the cost and consider another data model.
 
-## 11. Mutable embeddable, `Set` và equality
+## 11. Mutable embeddables, `Set`, and equality
 
-Một `Set<PostalAddress>` cần equality ổn định. Nếu chỉnh sửa field tham gia `equals/hashCode` **sau khi phần tử đã nằm trong `HashSet`**, có thể làm `remove()` hoặc `contains()` hoạt động bất ngờ.
+A `Set<PostalAddress>` requires stable equality. Modifying fields participating in `equals/hashCode` **after the element is already in a `HashSet`** can cause `remove()` or `contains()` to behave unexpectedly.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```text
-Address ban đầu: city="Da Nang", street="A"
-Được thêm vào HashSet, hashCode dựa trên city+street
+Initial Address: city="Da Nang", street="A"
+Added to HashSet, hashCode based on city+street
 
-Sau đó sửa trực tiếp city="Hue"
-→ hashCode thay đổi trong khi object vẫn nằm ở bucket cũ
-→ HashSet có thể không tìm lại được bằng contains/remove
+Later mutated directly to city="Hue"
+→ hashCode changes while object remains in old bucket
+→ HashSet may fail to find it via contains/remove
 ```
 
-Đối với collection value:
+For value collections:
 
-- Ưu tiên **bất biến từ phía API nghiệp vụ**: constructor đặt giá trị, không public setter tùy ý.
-- Nếu cần đổi nội dung một phần tử trong `Set`, cân nhắc **xóa giá trị cũ rồi thêm giá trị mới**.
-- Viết `equals()`/`hashCode()` theo tất cả thuộc tính tạo nên giá trị; cẩn thận `BigDecimal` vì `equals()` còn xét scale.
-- Chọn cách chuẩn hóa chuỗi nhất quán (trim, case, Unicode) nếu domain coi hai chuỗi khác biểu diễn là cùng một giá trị.
+- Prefer **immutability from the business API perspective**: constructor sets values, no arbitrary public setters.
+- If an element's content in a `Set` needs to change, consider **removing the old value and adding the new value**.
+- Implement `equals()`/`hashCode()` across all value-defining attributes; be careful with `BigDecimal` since `equals()` also checks scale.
+- Choose consistent string normalization (trim, case, Unicode) if the domain treats two different representations as the same value.
 
-Việc dùng `@Embeddable` không tự làm class bất biến. Provider vẫn cần khả năng khởi tạo/đọc ghi theo mô hình access; thiết kế giá trị bất biến ở API ứng dụng cần tương thích với yêu cầu ORM.
+Using `@Embeddable` does not automatically make a class immutable. The provider still needs to instantiate/read/write per the access model; designing immutable values at the application API level must remain compatible with ORM requirements.
 
-## 12. Fetch: `@ElementCollection` mặc định LAZY
+## 12. Fetching: `@ElementCollection` defaults to LAZY
 
-`@ElementCollection` có `fetch` mặc định là **`FetchType.LAZY`**. Theo Jakarta Persistence, LAZY là **hint** với provider, còn EAGER yêu cầu collection được lấy sớm; vì vậy vẫn cần quan sát hành vi thực của Hibernate.
+`@ElementCollection` defaults to `fetch = FetchType.LAZY`. Under Jakarta Persistence, LAZY is a **hint** to the provider, whereas EAGER requires the collection to be fetched eagerly; thus you should still observe Hibernate's actual behavior.
 
 ```java
 @ElementCollection(fetch = FetchType.LAZY)
 private Set<String> tags;
 ```
 
-Một truy vấn:
+A query:
 
 ```java
 Product product = em.find(Product.class, 42L);
 ```
 
-không nhất thiết tải `tags` ngay. Khi code truy cập:
+does not necessarily load `tags` immediately. When code accesses:
 
 ```java
 product.getTags().size();
 ```
 
-Hibernate có thể cần phát SQL đọc bảng `product_tags`, nếu collection chưa được khởi tạo và không có tối ưu phù hợp.
+Hibernate may need to issue SQL reading the `product_tags` table if the collection is not yet initialized and no suitable optimization was applied.
 
 ### 12.1. LazyInitializationException
 
@@ -782,13 +782,13 @@ try {
     em.close();
 }
 
-// Collection chưa được khởi tạo trong persistence context.
+// The collection was not initialized in the persistence context.
 System.out.println(product.getTags().size());
 ```
 
-Khi `tags` thực sự còn lazy và session đã đóng, Hibernate có thể ném `LazyInitializationException`. Cách xử lý là **xác định trước dữ liệu cần trả và tải nó trong phạm vi persistence context/transaction thích hợp**; không mở session dài qua tầng web chỉ để tránh lỗi.
+When `tags` is still lazy and the session has closed, Hibernate may throw `LazyInitializationException`. The way to handle this is to **determine upfront what data needs to be returned and load it within the appropriate persistence context/transaction scope**; do not keep sessions open across the web layer just to avoid the exception.
 
-### 12.2. JPQL `JOIN FETCH` có chủ đích
+### 12.2. Intentional JPQL `JOIN FETCH`
 
 ```java
 Product product = em.createQuery(
@@ -800,13 +800,13 @@ Product product = em.createQuery(
     .getSingleResult();
 ```
 
-Query này yêu cầu tải `tags` cùng owner. `distinct` mô tả mong muốn kết quả entity không trùng; mức độ Hibernate loại trùng hay đẩy `DISTINCT` xuống SQL tùy phiên bản/provider.
+This query requests loading `tags` alongside the owner. `distinct` expresses the desire for deduplicated entity results; whether Hibernate deduplicates in memory or pushes `DISTINCT` to SQL depends on version/provider.
 
-Nếu cần **nhiều collection** cùng lúc, join fetch có thể gây nhân số hàng (*cartesian product*), tăng dữ liệu truyền và đôi khi vướng `MultipleBagFetchException` với nhiều bag trong Hibernate. Tránh join-fetch mọi collection theo thói quen; chọn fetch plan theo từng use case.
+If you need **multiple collections** at once, join fetching can cause a **cartesian product** of rows, inflating transferred data and sometimes hitting `MultipleBagFetchException` with multiple bags in Hibernate. Avoid join-fetching every collection out of habit; choose fetch plans per use case.
 
-### 12.3. Query theo phần tử
+### 12.3. Querying by element
 
-Tìm sản phẩm có tag `"wireless"`:
+Finding products with the `"wireless"` tag:
 
 ```java
 List<Product> products = em.createQuery(
@@ -818,7 +818,7 @@ List<Product> products = em.createQuery(
     .getResultList();
 ```
 
-Hoặc dùng toán tử `MEMBER OF` của JPQL:
+Or using JPQL's `MEMBER OF` operator:
 
 ```java
 List<Product> products = em.createQuery(
@@ -829,141 +829,141 @@ List<Product> products = em.createQuery(
     .getResultList();
 ```
 
-Có thể **lọc theo giá trị collection** mà không cần biến các tag thành entity. Tuy nhiên với những truy vấn analytics lớn, index/cost vẫn do database quyết định.
+You can **filter by collection values** without turning tags into entities. However, for large analytical queries, indexes and costs are still decided by the database.
 
-### 12.4. EntityGraph và batch fetching
+### 12.4. EntityGraph and batch fetching
 
-Các cơ chế như `EntityGraph` hoặc fetch profile của provider có thể giúp chọn collection cần load theo use case. Hibernate còn có các tối ưu đặc thù như `@BatchSize` hoặc `@Fetch(FetchMode.SUBSELECT)` trong những tình huống phù hợp. Đây là **tối ưu của provider**, không phải thuộc tính bắt buộc của `@ElementCollection`; cần đo số SQL, tổng row và thời gian thực thi trước khi sử dụng.
+Mechanisms like `EntityGraph` or provider fetch profiles can help select which collections to load per use case. Hibernate also offers specific optimizations such as `@BatchSize` or `@Fetch(FetchMode.SUBSELECT)` in suitable situations. These are **provider optimizations**, not required properties of `@ElementCollection`; measure SQL count, total rows, and execution time before using them.
 
-## 13. Hiệu năng UPDATE/DELETE: tập hợp giá trị có cái giá riêng
+## 13. UPDATE/DELETE performance: value collections have their own cost
 
-Các phần tử `@ElementCollection` **không có entity ID riêng**. Hibernate phải định vị hàng cần sửa dựa vào owner và giá trị, cột index hoặc map key có sẵn. Điều này quyết định chiến lược SQL khi cập nhật.
+`@ElementCollection` elements **have no separate entity ID**. Hibernate must locate the rows to update based on the owner and available values, index column, or map key. This determines the SQL update strategy.
 
-### 13.1. Set với giá trị có thể định vị duy nhất
+### 13.1. Sets with uniquely identifiable values
 
-Ví dụ `Set<String>` và database có PK `(product_id, tag)`:
+For example, `Set<String>` where the database has PK `(product_id, tag)`:
 
 ```text
-Trước: {A, B, C}
-Sau:   {A, C, D}
+Before: {A, B, C}
+After:  {A, C, D}
 ```
 
-Có thể đồng bộ bằng:
+Can be synchronized with:
 
 ```sql
 DELETE FROM product_tags WHERE product_id = ? AND tag = 'B';
 INSERT INTO product_tags(product_id, tag) VALUES (?, 'D');
 ```
 
-Chiến lược thực tế có thể khác, nhưng khóa ghép giúp database định vị hàng chính xác. Nếu giá trị `@Embeddable` có nhiều cột, SQL để định vị một phần tử có thể phức tạp hơn.
+Actual strategies may vary, but the composite key helps the database pinpoint rows accurately. If an `@Embeddable` value has many columns, the SQL to locate a single element can be more complex.
 
-### 13.2. Bag không có khóa hàng ổn định
+### 13.2. Bags without a stable row key
 
-Ví dụ `List<String>` không `@OrderColumn` chứa giá trị trùng. Khi xóa một phần tử, provider có thể không biết **hàng vật lý nào** là phần tử bị xóa; Hibernate thường có chiến lược **xóa toàn bộ các hàng thuộc collection rồi insert lại các phần tử còn lại** trong nhiều trường hợp bag/element collection.
+For example, a `List<String>` without `@OrderColumn` containing duplicate values. When removing one element, the provider may not know **which physical row** corresponds to the removed element; Hibernate often uses a strategy of **deleting all rows belonging to the owner's collection and reinserting the remaining elements** in many bag/element collection cases.
 
-Điều này dễ gây vấn đề nếu:
+This easily causes issues if:
 
-- Collection có hàng nghìn/hàng triệu phần tử.
-- Người dùng sửa một phần tử rất thường xuyên.
-- Database có trigger/audit theo hàng.
-- Bảng bị khóa hoặc phát nhiều WAL/binlog vì các đợt delete/insert lại.
+- The collection has thousands or millions of elements.
+- Users modify a single element very frequently.
+- The database has row-level triggers or auditing.
+- Tables experience locking or generate excessive WAL/binlog volume from repeated delete/reinsert waves.
 
-Cải thiện có thể đến từ thay đổi mô hình collection, thêm index theo vị trí, hoặc biến phần tử thành `@Entity` nếu thực sự cần lifecycle và PK riêng. Không thể khẳng định một annotation sẽ làm mọi câu SQL cập nhật trở thành một dòng; **xem SQL Hibernate tạo ra với workload thực tế**.
+Improvements may come from changing the collection model, adding an index column, or promoting the element to an `@Entity` if an independent lifecycle and PK are truly needed. You cannot assert that a single annotation will turn every SQL update into a single-row statement; **inspect the SQL Hibernate generates under real workloads**.
 
-### 13.3. `@OrderColumn` vẫn cần cập nhật khi reorder
+### 13.3. `@OrderColumn` still requires updates on reorder
 
-Với danh sách 100 bước đánh số `0..99`, chèn một bước vào vị trí `2` có thể cần dịch nhiều index. Thêm vào cuối danh sách thường nhẹ hơn so với chèn/xóa ở đầu hoặc giữa. Nếu nghiệp vụ liên tục kéo thả danh sách dài, cân nhắc entity con có `sortOrder` riêng và một chiến lược đánh số phù hợp.
+For a list of 100 steps numbered `0..99`, inserting a step at index `2` may require shifting many indexes. Appending at the end is usually lighter than inserting/deleting at the beginning or middle. If the domain involves constant drag-and-drop reordering on long lists, consider a child entity with its own `sortOrder` and an appropriate numbering strategy.
 
-### 13.4. Index dữ liệu
+### 13.4. Data indexing
 
-Cấu trúc:
+The structure:
 
 ```sql
 CREATE INDEX idx_product_tags_tag
 ON product_tags(tag);
 ```
 
-có thể hữu ích cho câu truy vấn “tìm mọi sản phẩm có tag X”. Trong khi PK `(product_id, tag)` thường thuận tiện cho câu “tải tag của một product”. Lựa chọn index theo access pattern, volume và execution plan; tránh thêm index chỉ vì nhìn thấy một trường trong `@ElementCollection`.
+can be useful for the query "find all products with tag X". Meanwhile, the PK `(product_id, tag)` typically serves "load tags for a product". Choose indexes based on access patterns, volume, and execution plans; avoid adding indexes just because a field exists inside `@ElementCollection`.
 
-## 14. Transaction, dirty checking và detached entity
+## 14. Transactions, dirty checking, and detached entities
 
-Khi owner đang **managed**, Hibernate có thể theo dõi collection qua persistent wrapper và đồng bộ thay đổi khi `flush()`/`commit()`:
+When the owner is **managed**, Hibernate can track the collection via a persistent wrapper and synchronize changes at `flush()`/`commit()`:
 
 ```java
 Product product = em.find(Product.class, 42L);
 product.addTag("new");
-em.flush(); // Đồng bộ các thay đổi đang chờ, chưa nhất thiết commit.
+em.flush(); // Synchronizes pending changes, not necessarily committing.
 ```
 
-Trong transaction resource-local, `flush()` không đồng nghĩa `commit()`: nếu sau đó rollback, thao tác ghi có thể bị hoàn tác.
+In a resource-local transaction, `flush()` does not equal `commit()`: if a rollback happens afterward, the writes can be undone.
 
 ### 14.1. Detached state
 
-Sau `em.close()` hoặc `em.detach(product)`, owner không còn managed. Thay đổi `product`/collection trong trạng thái detached **không tự động phát SQL**. `merge()` có thể đưa trạng thái vào một managed instance mới:
+After `em.close()` or `em.detach(product)`, the owner is no longer managed. Mutating `product` or its collection while detached **does not automatically issue SQL**. `merge()` can bring the state into a new managed instance:
 
 ```java
 Product managed = em.merge(detachedProduct);
 ```
 
-`merge()` trả về **managed instance**; đối tượng được truyền vào vẫn detached. Với collection, merge có thể phải đọc/so sánh trạng thái và phát nhiều SQL. Cần cân nhắc dữ liệu hiện thời: một DTO gửi thiếu collection không nên vô tình bị hiểu là “xóa hết giá trị”.
+`merge()` returns the **managed instance**; the passed-in object remains detached. With collections, merge may need to read/compare state and emit multiple SQL statements. Account for current data: a DTO sent without a collection must not accidentally be interpreted as "delete all values".
 
-Cách cập nhật đáng tin cậy với request chỉ sửa tag thường là tải owner trong transaction rồi áp dụng **delta có chủ đích** (`addTag`/`removeTag`) trên managed instance. Điều này cũng tránh việc người dùng cũ ghi đè toàn bộ collection mới của người dùng khác.
+A reliable way to handle requests that only edit tags is to load the owner inside a transaction and apply **intentional deltas** (`addTag`/`removeTag`) on the managed instance. This also prevents a stale user request from overwriting another user's newly added collection items.
 
 ### 14.2. Optimistic locking
 
-Nếu owner có:
+If the owner has:
 
 ```java
 @Version
 private long version;
 ```
 
-Hibernate có thể đưa các thay đổi collection do owner quản lý vào cơ chế tăng version để phát hiện xung đột. Nhưng hành vi chi tiết phụ thuộc mapping, khả năng ownership và những thao tác đi qua persistence context. **Native SQL và bulk JPQL updates** có thể bỏ qua cơ chế version thông thường. Khi cần ngăn hai request ghi đè collection, thiết kế optimistic locking và kiểm thử đúng đường cập nhật, không chỉ dựa vào việc có `@Version`.
+Hibernate can factor collection changes managed by the owner into version increments to detect conflicts. However, exact behavior depends on mapping, ownership, and whether operations go through the persistence context. **Native SQL and bulk JPQL updates** can bypass normal versioning mechanisms. When preventing two requests from overwriting a collection, design optimistic locking and test the exact update path rather than relying solely on the presence of `@Version`.
 
-## 15. Ràng buộc trong `@Embeddable` dùng trong element collection
+## 15. Restrictions on `@Embeddable` inside an element collection
 
-Jakarta Persistence hỗ trợ những kiểu nhúng có giá trị basic và embedded lồng nhau, nhưng đặt **hạn chế cấu trúc** đối với embeddable nằm trong element collection.
+Jakarta Persistence supports nested basic and embedded values inside embeddables, yet places **structural restrictions** on an embeddable residing inside an element collection.
 
-Theo Jakarta Persistence 3.2:
+According to Jakarta Persistence 3.2:
 
-- Một `@Embeddable` nằm trong element collection **không được chứa `@ElementCollection` khác**.
-- Nó **không được chứa quan hệ `@OneToMany` hoặc `@ManyToMany`**.
-- Một số quan hệ `@ManyToOne` hoặc `@OneToOne` từ embeddable tới entity có thể được hỗ trợ nếu embeddable là **phía sở hữu** và quan hệ được ánh xạ bằng foreign key theo đặc tả.
+- An `@Embeddable` inside an element collection **must not contain another `@ElementCollection`**.
+- It **must not contain `@OneToMany` or `@ManyToMany` relationships**.
+- Certain `@ManyToOne` or `@OneToOne` relationships from the embeddable to an entity may be supported if the embeddable is the **owning side** and the relationship is mapped via a foreign key per the specification.
 
-Vì vậy, ví dụ:
+Thus, an example such as:
 
 ```java
 @Embeddable
 class CatalogBundle {
     @ElementCollection
-    private Set<String> options; // Không hợp lệ trong embeddable
-                                 // đang là phần tử của element collection.
+    private Set<String> options; // Invalid inside an embeddable
+                                 // that is an element of an element collection.
 }
 ```
 
-không phải mô hình JPA portable cho một collection lồng trong collection. Nếu cần nhiều cấp children với lifecycle và truy vấn riêng, nên thiết kế entity trung gian và quan hệ entity rõ ràng.
+is not a portable JPA model for a collection nested inside a collection. If you need multiple levels of children with independent lifecycles and queries, design an intermediate entity and explicit entity relationships.
 
-`@Embeddable` có thể dùng lại ở thuộc tính đơn:
+`@Embeddable` can be reused in a single-valued attribute:
 
 ```java
 @Embedded
 private PostalAddress billingAddress;
 ```
 
-hoặc trong tập:
+or inside a collection:
 
 ```java
 @ElementCollection
 private Set<PostalAddress> deliveryAddresses;
 ```
 
-Sự khác biệt là **một giá trị thuộc owner** so với **nhiều giá trị thuộc owner**, không phải cấp độ “entity hơn” của embeddable.
+The difference is **one value belonging to the owner** versus **multiple values belonging to the owner**, not making the embeddable "more entity-like".
 
-## 16. Khi nào thay bằng `@OneToMany`?
+## 16. When to replace with `@OneToMany`?
 
-Đừng dùng `@ElementCollection` nếu phần tử đã có **định danh nghiệp vụ ổn định và cần thao tác độc lập**.
+Do not use `@ElementCollection` if the element already has a **stable domain identifier and needs independent operations**.
 
-Ví dụ, một `OrderLine` chứa:
+For example, an `OrderLine` containing:
 
 ```text
 lineId
@@ -976,7 +976,7 @@ createdAt
 updatedAt
 ```
 
-Nếu mỗi line cần được cập nhật trạng thái giao hàng, audit riêng, nhận event riêng, được nhiều bảng tham chiếu hoặc phân trang độc lập, nên cân nhắc:
+If each line needs delivery status updates, separate auditing, its own events, references from multiple tables, or independent pagination, consider:
 
 ```java
 @Entity
@@ -992,162 +992,162 @@ public class OrderLine {
 }
 ```
 
-và trên `PurchaseOrder` (nếu cần quan hệ hai chiều):
+and on `PurchaseOrder` (if bidirectional navigation is needed):
 
 ```java
 @OneToMany(mappedBy = "order")
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-So sánh:
+Comparison:
 
-| Tiêu chí | `@ElementCollection` | `@OneToMany` với entity con |
+| Criterion | `@ElementCollection` | `@OneToMany` with child entity |
 | --- | --- | --- |
-| Phần tử có `@Id` riêng | Không | Có |
-| Có thể `EntityManager.find()` từng phần tử | Không | Có |
-| Vòng đời độc lập | Phụ thuộc owner | Có thể độc lập theo thiết kế |
-| Các hàng lưu ở đâu | Collection table | Bảng entity con |
-| Cập nhật một phần tử theo ID | Không có entity ID để định vị | Thuận tiện qua PK |
-| Trạng thái/version riêng của từng phần tử | Không | Có thể có |
-| Chi phí mapping | Thường đơn giản | Nhiều mapping và lifecycle hơn |
-| Phù hợp | Tags, labels, address value, thông số nhỏ | Order lines, comments, trạng thái/workflow riêng |
+| Element has its own `@Id` | No | Yes |
+| Can call `EntityManager.find()` per element | No | Yes |
+| Independent lifecycle | Dependent on owner | Can be independent by design |
+| Where rows are stored | Collection table | Child entity table |
+| Updating one element by ID | No entity ID to locate it | Convenient via PK |
+| Separate status/version per element | No | Possible |
+| Mapping overhead | Usually simpler | More mapping and lifecycle management |
+| Suitable for | Tags, labels, address values, small properties | Order lines, comments, independent states/workflows |
 
-Không phải cứ có yêu cầu audit một cột là bắt buộc tạo entity, nhưng nếu **tính độc lập của phần tử** ngày càng lớn, `@ElementCollection` có thể khiến SQL cập nhật và domain khó quản lý.
+Having a single audit column does not automatically force creating an entity, but as **the element's independence** grows, `@ElementCollection` can make SQL updates and domain logic hard to manage.
 
-## 17. `@ElementCollection` so với JSON column và chuỗi phân cách
+## 17. `@ElementCollection` vs. JSON columns and delimited strings
 
-Với dữ liệu nhỏ, đôi khi có ba cách lưu:
+For small datasets, there are sometimes three storage options:
 
-1. **Collection table:** nhiều hàng liên kết owner bằng FK, mapping `@ElementCollection`.
-2. **JSON column:** một cột JSON chứa array/object, cần mapping JSON phù hợp với provider/database.
-3. **Chuỗi phân cách:** một cột VARCHAR chứa `"a,b,c"`.
+1. **Collection table:** multiple rows linked to the owner by FK, mapped with `@ElementCollection`.
+2. **JSON column:** a JSON column holding an array/object, requiring JSON mapping compatible with the provider/database.
+3. **Delimited string:** a VARCHAR column storing `"a,b,c"`.
 
 ### 17.1. Collection table
 
-Ưu điểm: dùng cấu trúc quan hệ rõ ràng, có thể index từng giá trị, join/filter bằng SQL, quản lý constraint. Nhược điểm: cần thêm bảng và có thể nhiều statement khi cập nhật.
+Pros: uses clean relational structure, can index individual values, join/filter in SQL, enforce constraints. Cons: requires an extra table and potentially multiple statements on update.
 
 ### 17.2. JSON column
 
-Ưu điểm: lưu một cấu trúc document trong cùng hàng owner, thuận tiện với dữ liệu cấu hình lồng nhau. Nhược điểm: khả năng query/index/constraint và hành vi update phụ thuộc mạnh vào DBMS/provider, có thể phải ghi lại toàn bộ JSON. Đây **không phải** mapping `@ElementCollection` chuẩn nếu dữ liệu được đặt trong **một cột JSON**.
+Pros: stores a document structure in the same owner row, convenient for nested configuration data. Cons: querying, indexing, constraints, and update behavior depend heavily on the DBMS/provider, and may require rewriting the entire JSON. This is **not** a standard `@ElementCollection` mapping if the data is stored in **a single JSON column**.
 
-### 17.3. Chuỗi phân cách
+### 17.3. Delimited string
 
-Dễ bắt đầu nhưng khó truy vấn chính xác khi giá trị chứa dấu phân cách, khó kiểm tra uniqueness, null, escaping và migration. Không nên chọn làm thiết kế mặc định cho dữ liệu cần truy vấn và cập nhật từng phần tử.
+Easy to start with, but hard to query accurately when values contain the delimiter, and hard to handle uniqueness, nulls, escaping, and migrations. Do not choose it as a default design for data that needs element-level querying and updating.
 
-Lựa chọn dựa trên **kiểu truy vấn, vòng đời, schema và chi phí cập nhật**; dữ liệu là “value type” không có nghĩa chỉ được phép dùng một kỹ thuật lưu.
+Choose based on **query patterns, lifecycle, schema, and update cost**; data being a "value type" does not restrict you to only one storage technique.
 
-## 18. Lỗi thường gặp và cách xử lý
+## 18. Common errors and how to handle them
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách tiếp cận |
+| Symptom | Common cause | Approach |
 | --- | --- | --- |
-| `@ElementCollection` trên `List<MyEntity>` | Phần tử là entity chứ không phải basic/embeddable | Dùng `@OneToMany`/`@ManyToMany` đúng quan hệ |
-| Gọi `em.persist(tagString)` | Tưởng từng phần tử value là entity | Thêm vào collection của owner đang managed |
-| `LazyInitializationException` khi đọc tags ở controller | Session/transaction đã đóng trước khi initialize collection | Load theo fetch plan/use case trong transaction |
-| `List` bị đổi thứ tự sau khi reload | Không có `@OrderColumn`/sort bảo đảm | Chọn thứ tự index hay theo giá trị và map đúng |
-| Xóa một value mà Hibernate xóa/chèn lại nhiều hàng | Bag/element collection thiếu row identity ổn định | Kiểm tra SQL, chọn Set/index/entity khi phù hợp |
-| Hai `PostalAddress` giống nhau cùng xuất hiện | Dùng `List`, hoặc `equals/hashCode` của `Set` sai | Định nghĩa uniqueness và equality theo domain |
-| `Set.remove(address)` không tìm thấy | Embeddable mutable đã đổi field tham gia hash | Value bất biến hoặc remove/add thay vì mutation |
-| Column ở sai bảng hoặc sai tên | Nhầm `@Column` với `@CollectionTable`, naming strategy | Chỉ rõ collection table, join column, value column |
-| `@MapKeyColumn` bị nhầm với value column | Chưa tách key và value của `Map` | Dùng `@MapKeyColumn` cho key, `@Column` cho basic value |
-| Thay mới toàn bộ collection làm cập nhật bất ngờ | Mất/đổi wrapper persistent hoặc merge detached state | Sửa collection managed theo delta có chủ đích |
-| Xóa owner qua bulk SQL bị FK error | Bulk delete không đi qua lifecycle ORM thông thường | Quản lý constraint/bulk deletes ở DB và giao dịch |
-| Thao tác cực chậm khi reorder list dài | `@OrderColumn` phải cập nhật nhiều index | Đo SQL; thiết kế lại thứ tự hoặc entity child |
-| Dữ liệu khác giữa app và DB | DB thiếu UNIQUE/FK, collation khác Java | Xác định invariant và enforce ở DB |
-| Các collection bị query N+1 | Lazy access sau khi lấy nhiều owners | Chọn batch fetch, graph/query phù hợp và đo |
-| Trùng hàng khi fetch nhiều collection | Join nhiều collection làm nhân bản hàng | Giảm số join fetch, tách truy vấn hoặc batch |
+| `@ElementCollection` on `List<MyEntity>` | Element is an entity, not a basic/embeddable type | Use `@OneToMany`/`@ManyToMany` for the entity relationship |
+| Calling `em.persist(tagString)` | Mistaking each value element for an entity | Add to the managed owner's collection |
+| `LazyInitializationException` reading tags in controller | Session/transaction closed before collection was initialized | Load via fetch plan/use case inside the transaction |
+| `List` changes order after reload | No `@OrderColumn` or guaranteed sort | Choose index order or value sort and map accordingly |
+| Deleting one value makes Hibernate delete/reinsert many rows | Bag/element collection lacks stable row identity | Check SQL; choose Set, index, or child entity where appropriate |
+| Two identical `PostalAddress` entries both appear | Using `List`, or wrong `equals/hashCode` on `Set` | Define uniqueness and equality per domain |
+| `Set.remove(address)` fails to find item | Mutable embeddable modified a field participating in hash | Immutable value or remove/add instead of mutation |
+| Column in wrong table or wrong name | Confusing `@Column` with `@CollectionTable` or naming strategy | Explicitly specify collection table, join column, and value column |
+| Confusing `@MapKeyColumn` with value column | Failing to separate `Map` key and value | Use `@MapKeyColumn` for key, `@Column` for basic value |
+| Replacing entire collection causes unexpected updates | Losing/swapping persistent wrapper or merging detached state | Modify managed collection via intentional deltas |
+| Deleting owner via bulk SQL causes FK error | Bulk delete bypasses regular ORM lifecycle | Manage constraints/bulk deletes at DB and transaction level |
+| Very slow reordering on long list | `@OrderColumn` must update many indexes | Measure SQL; redesign ordering or use child entity |
+| Data differs between app and DB | DB lacks UNIQUE/FK, or collation differs from Java | Define invariants and enforce them in the DB |
+| Collections trigger N+1 queries | Lazy access after fetching multiple owners | Choose batch fetch, graph/query appropriately and measure |
+| Duplicate rows when fetching multiple collections | Joining multiple collections multiplies rows | Reduce join fetches, split queries, or batch fetch |
 
-## 19. Một quy trình lựa chọn và triển khai
+## 19. A selection and implementation workflow
 
-### Bước 1: Xác định đây là value hay entity
+### Step 1: Determine whether it is a value or an entity
 
-Hỏi: phần tử có cần URL, ID, workflow, version, quyền truy cập hoặc cập nhật độc lập không? Nếu có nhiều yêu cầu như vậy, nghiêng về entity con.
+Ask: does the element need a URL, ID, workflow, version, access control, or independent updates? If several of those apply, lean toward a child entity.
 
-### Bước 2: Chọn cấu trúc collection
+### Step 2: Choose the collection structure
 
-- Không trùng, không quan tâm thứ tự: `Set<E>`.
-- Có thứ tự do người dùng quyết định: `List<E>` với `@OrderColumn`.
-- Chỉ cần sắp xếp theo dữ liệu: cân nhắc `@OrderBy`.
-- Các cặp key/value: `Map<K,V>` với mapping key phù hợp.
+- Unique, order does not matter: `Set<E>`.
+- User-defined positional order: `List<E>` with `@OrderColumn`.
+- Only needs sorting by data values: consider `@OrderBy`.
+- Key/value pairs: `Map<K,V>` with appropriate key mapping.
 
-### Bước 3: Thiết kế collection table và constraint
+### Step 3: Design the collection table and constraints
 
-Định nghĩa FK về owner, các cột value, khóa/unique phù hợp với ngữ nghĩa Java, chỉ mục theo truy vấn dự kiến và chính sách xóa. Không mặc định JPA schema generation sẽ tạo đầy đủ constraint nghiệp vụ.
+Define the FK to the owner, value columns, keys/uniques matching Java semantics, indexes for expected queries, and deletion policy. Do not assume JPA schema generation creates all business constraints.
 
-### Bước 4: Viết mapping tường minh
+### Step 4: Write explicit mappings
 
-Với basic element, dùng `@Column`; với embeddable, dùng `@AttributeOverride` khi cần. Đặt tên `@CollectionTable` và `@JoinColumn` rõ ràng nếu quản lý schema bằng migration.
+Use `@Column` for basic elements; use `@AttributeOverride` for embeddables when needed. Name `@CollectionTable` and `@JoinColumn` explicitly if schemas are managed via migrations.
 
-### Bước 5: Định nghĩa API thay đổi giá trị
+### Step 5: Define a value-mutation API
 
-Xây method như `addTag`, `removeTag`, `replaceAddresses`, `setProperty` trên aggregate root. Chuẩn hóa và validation đầu vào tại ranh giới nghiệp vụ; tránh để tầng web thao tác collection ORM tùy ý.
+Build methods such as `addTag`, `removeTag`, `replaceAddresses`, `setProperty` on the aggregate root. Normalize and validate input at business boundaries; avoid letting the web layer manipulate ORM collections arbitrarily.
 
-### Bước 6: Thiết kế fetch theo use case
+### Step 6: Design fetching per use case
 
-Với màn hình chỉ hiển thị tên sản phẩm, không fetch tags. Với màn hình chi tiết cần tags, dùng fetch plan phù hợp trong transaction. Theo dõi SQL count và rows để tránh N+1 hoặc cartesian multiplication.
+For a screen showing only product names, do not fetch tags. For a detail screen needing tags, use an appropriate fetch plan inside the transaction. Monitor SQL counts and row counts to prevent N+1 queries or cartesian multiplication.
 
-### Bước 7: Kiểm soát migration và concurrency
+### Step 7: Control migrations and concurrency
 
-Khi thêm collection table vào hệ thống hiện có, viết migration, backfill dữ liệu nếu có và định nghĩa behavior rollback. Nếu nhiều request cùng chỉnh collection, kiểm tra version/concurrency; tránh áp nguyên bộ giá trị cũ lên dữ liệu mới.
+When adding a collection table to an existing system, write migrations, backfill data if applicable, and define rollback behavior. If multiple requests edit the collection concurrently, check versioning/concurrency; avoid blindly applying an entire stale set over newer data.
 
-## 20. Tình huống thực hành
+## 20. Practice scenarios
 
-### Bài tập A — Tags sản phẩm
+### Exercise A — Product tags
 
-Một sản phẩm có tags `{"sale", "office"}`. Người dùng bỏ `"office"` và thêm `"new"`. Có cần `TagRepository.delete()` không?
+A product has tags `{"sale", "office"}`. A user removes `"office"` and adds `"new"`. Do we need `TagRepository.delete()`?
 
-**Giải thích:** Không. Nếu tags là `Set<String>` với `@ElementCollection`, hãy lấy `Product` đang managed, gọi `removeTag("office")` và `addTag("new")`, rồi commit transaction. Hibernate đồng bộ bảng value theo handling strategy thực tế.
+**Explanation:** No. If tags is a `Set<String>` mapped with `@ElementCollection`, load the managed `Product`, call `removeTag("office")` and `addTag("new")`, and commit the transaction. Hibernate synchronizes the value table according to its handling strategy.
 
-### Bài tập B — Danh sách bước có thứ tự
+### Exercise B — Ordered list of steps
 
-Mỗi công thức có các bước được người dùng kéo-thả. Nên chọn `@OrderBy("instruction")` hay `@OrderColumn`?
+Each recipe has steps that users drag and drop to reorder. Should you choose `@OrderBy("instruction")` or `@OrderColumn`?
 
-**Giải thích:** Dùng `@OrderColumn` nếu cần lưu **vị trí kéo-thả**. `@OrderBy` sắp xếp theo giá trị `instruction`, không lưu thứ tự do người dùng định nghĩa.
+**Explanation:** Use `@OrderColumn` if you need to persist **drag-and-drop positions**. `@OrderBy` sorts by the value of `instruction` and does not store user-defined order.
 
-### Bài tập C — Địa chỉ trùng nhau
+### Exercise C — Duplicate addresses
 
-Khách hàng có hai địa chỉ cùng street/city/postalCode nhưng khác nhãn `"home"` và `"office"`. Nếu dùng `Set<PostalAddress>` mà equality chỉ gồm street/city/postalCode thì sao?
+A customer has two addresses with the same street/city/postalCode but different labels `"home"` and `"office"`. What happens if `Set<PostalAddress>` is used and equality only includes street/city/postalCode?
 
-**Giải thích:** `Set` coi hai địa chỉ là một giá trị và không giữ đủ hai mục. Phải làm rõ domain: nhãn có tạo nên danh tính của **giá trị** hay không? Có thể thêm nhãn vào embeddable/equality, chuyển sang `List` cho phép lặp hoặc dùng `AddressEntry` entity nếu mỗi mục có lifecycle riêng.
+**Explanation:** `Set` treats both addresses as one value and will not retain both entries. Clarify the domain: does the label contribute to the **value's** identity? You can include the label in the embeddable/equality, switch to a `List` allowing duplicates, or use an `AddressEntry` entity if each entry has an independent lifecycle.
 
-### Bài tập D — Map thuộc tính
+### Exercise D — Map of attributes
 
-Dữ liệu yêu cầu một sản phẩm có `{"size":"M","color":"red"}`. Cột nào là map key, cột nào là value?
+Requirements specify a product has `{"size":"M","color":"red"}`. Which column is the map key and which is the value?
 
-**Giải thích:** Dùng `Map<String,String>`, `@MapKeyColumn(name="property_key")` cho `"size"` và `"color"`, `@Column(name="property_value")` cho `"M"` và `"red"`; `@CollectionTable` chỉ định bảng và FK owner.
+**Explanation:** Use `Map<String,String>`, `@MapKeyColumn(name="property_key")` for `"size"` and `"color"`, `@Column(name="property_value")` for `"M"` and `"red"`; `@CollectionTable` specifies the table and owner FK.
 
-### Bài tập E — Comment có phản hồi và phân quyền
+### Exercise E — Comments with replies and moderation
 
-Một bình luận có tác giả, ID, ngày chỉnh sửa, phản hồi theo thread và trạng thái kiểm duyệt. Có nên dùng `@ElementCollection List<String>`?
+A comment has an author, ID, edit timestamp, threaded replies, and moderation status. Should `@ElementCollection List<String>` be used?
 
-**Giải thích:** Thường không. Comment có danh tính và lifecycle riêng; nên mô hình hóa `Comment @Entity`, liên kết tới bài viết và quan hệ với tác giả/parent comment.
+**Explanation:** Usually not. A comment has its own identity and lifecycle; model `Comment @Entity`, linked to the post and related to the author/parent comment.
 
-### Bài tập F — Hibernate xóa/chèn lại nhiều hàng
+### Exercise F — Hibernate deletes and reinserts many rows
 
-Một `List<String>` không có `@OrderColumn` chứa hàng nghìn mã. Xóa một mã mà log SQL có rất nhiều `DELETE`/`INSERT`. Nên nghĩ đến điều gì?
+A `List<String>` without `@OrderColumn` contains thousands of codes. Deleting one code produces logs full of `DELETE`/`INSERT` SQL. What should you suspect?
 
-**Giải thích:** Collection có thể được quản lý theo bag, không có row identity đáng tin cậy để định vị từng phần tử. Kiểm tra SQL và workload, xem xét `Set`, index ổn định hoặc entity con nếu cập nhật từng hàng thường xuyên.
+**Explanation:** The collection may be managed as a bag lacking reliable row identity to pinpoint individual elements. Inspect the SQL and workload, and consider `Set`, a stable index, or a child entity if single-row updates happen frequently.
 
-### Bài tập G — Lazy loading sau transaction
+### Exercise G — Lazy loading after transaction
 
-Service lấy `Product`, đóng `EntityManager`, sau đó controller duyệt `getTags()`. Hibernate báo lazy initialization. Có nên bật `EAGER` trên mọi collection?
+A service fetches `Product`, closes the `EntityManager`, and then the controller iterates `getTags()`. Hibernate throws a lazy initialization exception. Should `EAGER` be enabled on every collection?
 
-**Giải thích:** Không nên dùng EAGER hàng loạt. Service nên trả DTO đã lấy các tag cần thiết trong transaction hoặc dùng query/fetch plan cụ thể, vừa giải quyết lỗi vừa kiểm soát query count.
+**Explanation:** Do not enable EAGER across the board. The service should return a DTO containing the needed tags fetched inside the transaction or use a targeted query/fetch plan, which both fixes the error and controls query count.
 
-### Bài tập H — Bulk delete
+### Exercise H — Bulk delete
 
-Ứng dụng xóa Product bằng JPQL `delete from Product p where p.id = :id`, nhưng DB báo FK từ `product_tags`. Tại sao?
+The application deletes a Product via JPQL `delete from Product p where p.id = :id`, but the DB reports an FK error from `product_tags`. Why?
 
-**Giải thích:** Bulk delete có thể bỏ qua lifecycle xóa collection của ORM; khác `em.remove()` trên managed entity. Cần chiến lược xóa nhất quán: dùng entity lifecycle khi thích hợp, xóa các hàng collection trước trong transaction hoặc FK `ON DELETE CASCADE` do migration kiểm soát.
+**Explanation:** Bulk deletes can bypass the ORM's collection-deletion lifecycle, unlike `em.remove()` on a managed entity. Establish a consistent deletion strategy: use entity lifecycle when appropriate, delete collection rows first within the transaction, or use FK `ON DELETE CASCADE` managed by migrations.
 
-## 21. Nguồn tài liệu chính thức
+## 21. Official references
 
-- [Jakarta Persistence 3.2 — `@ElementCollection`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/elementcollection): tập hợp basic/embeddable và mặc định fetch.
-- [Jakarta Persistence 3.2 — `@CollectionTable`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/collectiontable): bảng lưu collection, join column và quy tắc mapping.
-- [Jakarta Persistence 3.2 — `@OrderColumn`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/ordercolumn): provider duy trì thứ tự `List`, đánh số vị trí.
-- [Jakarta Persistence 3.2 — `@MapKeyColumn`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/mapkeycolumn): cột key của `Map` có basic key.
-- [Jakarta Persistence 3.2 — Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): phần collection-valued attributes, embeddable, map, lifecycle và mapping.
-- [Hibernate ORM User Guide](https://docs.hibernate.org/stable/orm/userguide/html_single/): element collections, persistent collections, fetching, batch/subselect và SQL lifecycle. Chọn user guide đúng dòng Hibernate khi dự án có yêu cầu behavior cụ thể.
+- [Jakarta Persistence 3.2 — `@ElementCollection`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/elementcollection): basic/embeddable collections and default fetching.
+- [Jakarta Persistence 3.2 — `@CollectionTable`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/collectiontable): collection storage table, join columns, and mapping rules.
+- [Jakarta Persistence 3.2 — `@OrderColumn`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/ordercolumn): provider-maintained `List` ordering and positional numbering.
+- [Jakarta Persistence 3.2 — `@MapKeyColumn`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/mapkeycolumn): key column for `Map` with basic keys.
+- [Jakarta Persistence 3.2 — Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): sections on collection-valued attributes, embeddables, maps, lifecycle, and mapping.
+- [Hibernate ORM User Guide](https://docs.hibernate.org/stable/orm/userguide/html_single/): element collections, persistent collections, fetching, batch/subselect, and SQL lifecycle. Select the user guide matching your Hibernate branch when the project relies on version-specific behavior.
 
-## Kết luận
+## Conclusion
 
-`@ElementCollection` là lựa chọn phù hợp khi các phần tử chỉ là **giá trị thuộc entity sở hữu**, không có danh tính và vòng đời độc lập. Một `Set<String>`, `List<String>`, `Map<String,String>` hoặc `Set<@Embeddable>` có thể được ánh xạ tới collection table với FK về owner; Hibernate quản lý việc đọc, thêm và xóa các giá trị đó trong persistence context. Chọn `Set`, `List` và `Map` theo ngữ nghĩa thực tế; dùng `@OrderColumn` nếu phải lưu vị trí; xác định equality và constraint nhất quán; thiết kế fetch cùng chi phí SQL cập nhật. Khi phần tử cần ID ổn định, trạng thái riêng, truy vấn hoặc cập nhật độc lập, hãy chuyển sang một quan hệ entity như `@OneToMany` thay vì cố mở rộng value collection vượt quá vai trò của nó.
+`@ElementCollection` is the right choice when elements are simply **values belonging to an owning entity**, without independent identity or lifecycle. A `Set<String>`, `List<String>`, `Map<String,String>`, or `Set<@Embeddable>` can be mapped to a collection table with an FK back to the owner; Hibernate manages reading, adding, and removing those values within the persistence context. Choose `Set`, `List`, and `Map` according to real domain semantics; use `@OrderColumn` if position must be persisted; define consistent equality and constraints; and design fetching alongside SQL update costs. When elements need stable IDs, independent states, or separate querying and updating, move to an entity relationship like `@OneToMany` instead of stretching a value collection beyond its role.

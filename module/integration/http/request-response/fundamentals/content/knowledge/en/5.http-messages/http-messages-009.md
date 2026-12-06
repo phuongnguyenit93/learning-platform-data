@@ -1,45 +1,45 @@
-# Trường cuối thông điệp (trailer) và vị trí sử dụng trong HTTP
+# Trailer Fields and Where They Are Used in HTTP
 
-Thông thường, khi đọc HTTP request–response, ta thấy các trường như `Host`, `Content-Type` hoặc `ETag` nằm **trước nội dung** trong phần header. Tuy nhiên, HTTP còn hỗ trợ **trường cuối thông điệp** (*trailer fields*): các HTTP fields được chuyển **sau phần nội dung** của thông điệp, trong một vùng gọi là *trailer section*.
+Normally, when reading HTTP request–response exchanges, you see fields like `Host`, `Content-Type`, or `ETag` placed **before the content** inside the header section. However, HTTP also supports **trailer fields**: HTTP fields transmitted **after the content** of a message, in a region called the *trailer section*.
 
-Trailer hữu ích khi **giá trị của một trường chỉ có thể biết sau khi gửi hoặc xử lý hết content**, chẳng hạn số liệu thời gian xử lý một tác vụ streaming. Trailer **không** phải là một request/response mới, không phải dữ liệu JSON nằm trong body và cũng không phải “header cuối cùng” trước dòng trống thông thường.
+Trailers are useful when **a field's value can only be known after sending or processing all of the content**, such as timing metrics for a streaming task. A trailer is **not** a new request or response, not JSON data inside the body, and not a "final header" before the ordinary empty line.
 
-Trong bài này, ta sẽ xác định trailer nằm chính xác ở đâu trong HTTP/1.1, vì sao nó gắn với *chunked framing*, cách biểu diễn trailer bằng HTTP/2/HTTP/3, cách client thể hiện khả năng nhận trailer và những thông tin **không được phụ thuộc vào trailer**. Kiến thức này giúp chẩn đoán lỗi khi đọc request, response, cache, redirect, content negotiation và dữ liệu bị ngắt giữa chừng.
+In this lesson, we will locate exactly where trailers sit in HTTP/1.1, why they are tied to *chunked framing*, how trailers are represented in HTTP/2 and HTTP/3, how a client signals readiness to accept trailers, and what information **must not depend on trailers**. This helps diagnose issues when reading requests, responses, caching, redirects, content negotiation, and mid-stream truncation.
 
-## 1. Trailer nằm ở đâu? So sánh header, content và trailer
+## 1. Where Do Trailers Sit? Comparing Headers, Content, and Trailers
 
-Một HTTP message ở mức ngữ nghĩa có thể chứa:
+Semantically, an HTTP message can contain:
 
-1. **Control data:** request mang method và tài nguyên đích; response mang status code.
-2. **Header section:** những HTTP fields sẵn có từ đầu thông điệp.
-3. **Content:** các byte dữ liệu của thông điệp, nếu có.
-4. **Trailer section:** những HTTP fields được gửi ở cuối, sau content, nếu có và được phép.
+1. **Control data:** a request carries method and target resource; a response carries status code.
+2. **Header section:** HTTP fields available at the start of the message.
+3. **Content:** the message's data bytes, if any.
+4. **Trailer section:** HTTP fields sent at the end, after content, if present and permitted.
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu HTTP message"] --> B["Control data: method/target hoặc status"]
-    B --> C["Header section: thông tin biết trước"]
-    C --> D["Content: dữ liệu được truyền"]
-    D --> E["Trailer section: thông tin bổ sung biết muộn"]
-    E --> F["Kết thúc message"]
+    A["Start HTTP message"] --> B["Control data: method/target or status"]
+    B --> C["Header section: known upfront"]
+    C --> D["Content: transferred data"]
+    D --> E["Trailer section: extra info known late"]
+    E --> F["End of message"]
 ```
 
-| Thành phần | Xuất hiện khi nào? | Ví dụ | Vai trò |
+| Component | When Does It Appear? | Examples | Role |
 | --- | --- | --- | --- |
-| **Request/status line** (HTTP/1.1) | Đầu message | `GET /report HTTP/1.1`, `HTTP/1.1 200 OK` | Thông tin điều khiển, không phải trailer |
-| **Header field** | Trước content | `Content-Type: text/plain` | Metadata hoặc chỉ dẫn cần có từ đầu |
-| **Content** | Sau header, nếu có | `HelloWorld` | Byte dữ liệu của thông điệp |
-| **Trailer field** | Sau content, nếu có | `Server-Timing: db;dur=12.5` | Thông tin bổ sung được cung cấp cuối message |
+| **Request/status line** (HTTP/1.1) | Start of message | `GET /report HTTP/1.1`, `HTTP/1.1 200 OK` | Control data, not a trailer |
+| **Header field** | Before content | `Content-Type: text/plain` | Metadata or instructions needed upfront |
+| **Content** | After headers, if present | `HelloWorld` | Message data bytes |
+| **Trailer field** | After content, if present | `Server-Timing: db;dur=12.5` | Supplementary info supplied at the end of the message |
 
-Điểm cần nhớ: **header field và trailer field đều có tên/giá trị theo ngữ nghĩa HTTP field**, nhưng **khác vị trí và thời điểm có thể sử dụng**. Bên nhận không được giả định mọi thông tin ở trailer đã có sẵn khi bắt đầu xử lý content.
+Key takeaway: **header fields and trailer fields both share the name/value semantics of HTTP fields**, yet **differ in position and when they become usable**. Recipients must never assume trailer information is available when beginning to process content.
 
-## 2. HTTP/1.1: trailer xuất hiện trong thông điệp mã hóa chunked
+## 2. HTTP/1.1: Trailers Appear in Chunked-Encoded Messages
 
-Để biết chính xác chỗ đặt trailer ở HTTP/1.1, ta phải hiểu `Transfer-Encoding: chunked`. Chunked là cách đóng khung **message body trên đường truyền** thành từng đoạn có kích thước riêng. Sau đoạn cuối cùng, có thể gửi trailer section.
+To see exactly where trailers live in HTTP/1.1, you must understand `Transfer-Encoding: chunked`. Chunked framing breaks the **message body on the wire** into individual sized chunks. After the final chunk, a trailer section may be sent.
 
-### 2.1. Ví dụ response có trailer
+### 2.1. Example Response with a Trailer
 
-Client yêu cầu:
+Client requests:
 
 ```http
 GET /report HTTP/1.1
@@ -50,7 +50,7 @@ Connection: TE
 
 ```
 
-Server trả response:
+Server returns response:
 
 ```http
 HTTP/1.1 200 OK
@@ -67,25 +67,25 @@ Server-Timing: db;dur=12.5
 
 ```
 
-Trong hai code block trên, các dòng trống và xuống dòng được trình bày cho dễ đọc. Trên luồng byte HTTP/1.1 thật, dấu kết thúc các dòng cú pháp là **CRLF**.
+In the two code blocks above, blank lines and line breaks are formatted for readability. On a real HTTP/1.1 byte stream, syntactic line endings are **CRLF**.
 
-**Phân tích theo thứ tự nhận:**
+**Breakdown in order of receipt:**
 
-1. `HTTP/1.1 200 OK` là **status line** của response.
-2. `Content-Type: text/plain` là **header field** mô tả media type.
-3. `Transfer-Encoding: chunked` cho biết cách đóng khung message body HTTP/1.1.
-4. `Trailer: Server-Timing` là **header field thông báo tên trường dự kiến xuất hiện ở trailer**. Nó **không chứa giá trị** `db;dur=12.5`.
-5. Dòng trống kết thúc **header section**.
-6. Chunk kích thước `5` mang năm byte `Hello`; chunk kế tiếp mang năm byte `World`.
-7. Chunk kích thước `0` đánh dấu **kết thúc chuỗi chunk dữ liệu**, sau đó bắt đầu **trailer section**.
-8. `Server-Timing: db;dur=12.5` xuất hiện trong trailer section.
-9. Dòng trống cuối cùng kết thúc trailer section và thông điệp.
+1. `HTTP/1.1 200 OK` is the response **status line**.
+2. `Content-Type: text/plain` is a **header field** describing the media type.
+3. `Transfer-Encoding: chunked` specifies HTTP/1.1 message body framing.
+4. `Trailer: Server-Timing` is a **header field announcing the field name expected to appear in the trailers**. It **does not contain the value** `db;dur=12.5`.
+5. The empty line ends the **header section**.
+6. A chunk of size `5` carries the five bytes `Hello`; the next chunk carries five bytes `World`.
+7. A chunk of size `0` marks the **end of the data chunks**, after which the **trailer section** begins.
+8. `Server-Timing: db;dur=12.5` appears inside the trailer section.
+9. The final empty line terminates the trailer section and the message.
 
-Sau khi bỏ lớp chunked framing, **content ứng dụng chỉ là `HelloWorld`, dài 10 byte ASCII**. Các dòng `5`, `0` và trailer field **không phải ký tự thuộc content**.
+After stripping chunked framing, **the application content is solely `HelloWorld`, 10 ASCII bytes long**. The `5`, `0`, and trailer field lines **are not content characters**.
 
-### 2.2. Cách nhìn chính xác ở cấp byte
+### 2.2. Exact Byte-Level View
 
-Biểu diễn phần response body được mã hóa chunked bằng ký hiệu escape:
+The chunked-encoded response body written with escape notation:
 
 ```text
 5\r\n
@@ -97,19 +97,19 @@ Server-Timing: db;dur=12.5\r\n
 \r\n
 ```
 
-Trong ví dụ này, mỗi `\r\n` biểu diễn **hai byte CR (0D) và LF (0A)**, không phải bốn ký tự in ra màn hình.
+In this example, each `\r\n` represents **two bytes CR (0D) and LF (0A)**, not four printed characters.
 
-| Dãy byte hoặc dòng | Thuộc phần nào? | Có phải content ứng dụng? |
+| Byte Sequence or Line | Which Section? | Is It Application Content? |
 | --- | --- | --- |
-| `5\r\n` | Dòng khai báo kích thước chunk | Không |
-| `Hello` | Dữ liệu chunk 1 | **Có**, 5 byte |
-| `\r\n` sau `Hello` | Phân cách của chunked framing | Không |
-| `5\r\n` và `World\r\n` | Chunk 2 và framing của nó | Chỉ `World`, 5 byte |
-| `0\r\n` | Last-chunk | Không |
-| `Server-Timing: db;dur=12.5\r\n` | Trailer field line | Không |
-| `\r\n` cuối | Kết thúc trailer section | Không |
+| `5\r\n` | Chunk-size line | No |
+| `Hello` | Chunk 1 data | **Yes**, 5 bytes |
+| `\r\n` after `Hello` | Chunked framing delimiter | No |
+| `5\r\n` and `World\r\n` | Chunk 2 and its framing | Only `World`, 5 bytes |
+| `0\r\n` | Last-chunk | No |
+| `Server-Timing: db;dur=12.5\r\n` | Trailer field line | No |
+| Final `\r\n` | Terminates trailer section | No |
 
-Ngữ pháp rút gọn theo RFC 9112:
+Abridged grammar per RFC 9112:
 
 ```abnf
 chunked-body    = *chunk last-chunk trailer-section CRLF
@@ -118,11 +118,11 @@ last-chunk      = 1*("0") [ chunk-ext ] CRLF
 trailer-section = *( field-line CRLF )
 ```
 
-Các quy tắc này giúp trả lời câu hỏi “trailer nằm ở đâu?” một cách chính xác: **sau last-chunk `0` và trước dòng CRLF kết thúc trailer section**. Trailer có thể rỗng; một response chunked thông thường không bắt buộc phải chứa trailer.
+These rules give a precise answer to "where do trailers sit?": **after the `0` last-chunk and before the CRLF line terminating the trailer section**. The trailer section can be empty; an ordinary chunked response is not required to contain trailers.
 
-### 2.3. Trailer không phải một phần của JSON, ảnh hay tệp được tải
+### 2.3. Trailers Are Not Part of the Downloaded JSON, Image, or File
 
-Giả sử message body có JSON `{"ok":true}`. Nếu truyền bằng chunked thì chuỗi JSON có **11 byte ASCII**. Các trailer field xuất hiện sau last-chunk **không được nối vào chuỗi JSON** trước khi parse:
+Suppose a message body contains JSON `{"ok":true}`. When sent via chunked encoding, that JSON string is **11 ASCII bytes**. Any trailer fields appearing after the last-chunk **must not be appended to the JSON string** before parsing:
 
 ```text
 HTTP/1.1 200 OK\r\n
@@ -137,33 +137,33 @@ Server-Timing: app;dur=9\r\n
 \r\n
 ```
 
-`B` ở đây là số `11` trong hệ thập lục phân, chỉ đúng độ dài của JSON. JSON parser nhận **chỉ** `{"ok":true}`; các byte `B`, `0` và `Server-Timing` thuộc framing/trailer. Nếu parser nối trailer vào JSON, nó sẽ tự tạo ra dữ liệu không hợp lệ.
+`B` here is `11` in hexadecimal, matching the exact JSON length. The JSON parser receives **only** `{"ok":true}`; the `B`, `0`, and `Server-Timing` bytes belong to framing and trailers. If a parser appends trailers onto JSON, it creates invalid data itself.
 
-## 3. Ba tên rất dễ nhầm: `Trailer`, trailer field và `TE`
+## 3. Three Easily Confused Names: `Trailer`, Trailer Field, and `TE`
 
-Trong ví dụ HTTP/1.1, ta thấy cả `Trailer: Server-Timing`, `Server-Timing: db;dur=12.5` và `TE: trailers`. Chúng có **vai trò khác nhau**.
+In the HTTP/1.1 example, we saw `Trailer: Server-Timing`, `Server-Timing: db;dur=12.5`, and `TE: trailers`. They serve **distinct purposes**.
 
-| Thành phần | Ở đâu? | Ai thường gửi? | Công dụng |
+| Component | Where? | Who Typically Sends It? | Purpose |
 | --- | --- | --- | --- |
-| **`Trailer` header field** | **Header section** trước body | Bên gửi message có trailer | Báo **tên** những trường dự kiến xuất hiện sau content |
-| **Trailer field thật** | **Trailer section** sau content | Bên gửi message có trailer | Mang **giá trị** thông tin cuối cùng, ví dụ `Server-Timing: db;dur=12.5` |
-| **`TE: trailers`** | **Request header** | Client | Báo khả năng/sự sẵn sàng xử lý trailer trong response; không bắt server phải gửi |
-| **`Connection: TE`** (HTTP/1.1) | Request header | Client gửi `TE` | Đánh dấu `TE` là field chỉ có hiệu lực trên chặng kết nối hiện tại |
-| **`Transfer-Encoding: chunked`** | Header của message HTTP/1.1 | Bên gửi | Định nghĩa cách truyền từng chunk và vị trí của trailer section |
+| **`Trailer` header field** | **Header section** before body | Sender of a message with trailers | Announces the **names** of fields expected to appear after content |
+| **Actual trailer field** | **Trailer section** after content | Sender of a message with trailers | Carries the trailing **value**, e.g., `Server-Timing: db;dur=12.5` |
+| **`TE: trailers`** | **Request header** | Client | Signals willingness/ability to handle trailers in the response; does not force the server to send them |
+| **`Connection: TE`** (HTTP/1.1) | Request header | Client sending `TE` | Marks `TE` as hop-by-hop for the current connection hop |
+| **`Transfer-Encoding: chunked`** | HTTP/1.1 message header | Sender | Defines chunked transfer framing and the trailer section location |
 
-### 3.1. `Trailer: Name` là lời báo trước, không phải trailer
+### 3.1. `Trailer: Name` Is Advance Notice, Not a Trailer
 
 ```http
 Trailer: Server-Timing
 ```
 
-Dòng này thuộc **header section**. Nó chỉ cho biết *tên trường được dự kiến gửi ở cuối*; nó không thay thế cho dòng `Server-Timing: ...` sẽ xuất hiện ở cuối. Danh sách tên trong `Trailer` không phải bằng chứng chắc chắn rằng bên nhận thực sự sẽ thấy trailer đó trong mọi trường hợp: message có thể bị cắt giữa chừng, hoặc trung gian có thể loại bỏ trailer.
+This line belongs to the **header section**. It only states *which field name is expected at the end*; it does not replace the `Server-Timing: ...` line appearing at the end. A name listed in `Trailer` is no guarantee that the recipient will actually receive that trailer in every case: the message might be cut off mid-stream, or an intermediary might strip trailers.
 
-Bên gửi **nên** báo trước các tên trailer dự kiến bằng `Trailer` khi phù hợp, nhưng ứng dụng không được coi đây là cách đặt một điều kiện bắt buộc phải có trailer để request thành công.
+Senders **should** list expected trailer names via `Trailer` where appropriate, yet applications must not treat this as enforcing a hard requirement that the trailer must arrive for the request to succeed.
 
-### 3.2. `TE: trailers` là tín hiệu về khả năng tiếp nhận
+### 3.2. `TE: trailers` Is a Reception-Capability Signal
 
-Trong request HTTP/1.1:
+In an HTTP/1.1 request:
 
 ```http
 GET /report HTTP/1.1
@@ -173,28 +173,28 @@ Connection: TE
 
 ```
 
-Client đang cho biết nó có khả năng nhận trailer trong response. `TE` là field **hop-by-hop** ở HTTP/1.1, nên request cũng có `Connection: TE`. Một proxy có thể phải xử lý lại thông tin này trên **từng chặng**; không thể mặc định khả năng nhận trailer ở client đầu tiên đồng nghĩa mọi server/proxy trên đường đi đều cung cấp hoặc giữ nguyên trailer.
+The client indicates it can accept trailers in the response. `TE` is a **hop-by-hop** field in HTTP/1.1, so the request also includes `Connection: TE`. A proxy may need to handle this signal **per hop**; you cannot assume the initial client's support for trailers guarantees every server or proxy along the path will supply or preserve trailers.
 
-**Không nhầm `TE` với `Transfer-Encoding`:**
+**Do not confuse `TE` with `Transfer-Encoding`:**
 
-- `TE` mô tả khả năng/chấp nhận transfer coding và/hoặc trailer trong response ở HTTP/1.1.
-- `Transfer-Encoding` mô tả transfer coding **đang áp dụng cho message cụ thể**.
-- Giá trị `trailers` trong `TE` **không phải** một transfer coding và không có nghĩa message đang gửi chunked.
+- `TE` describes transfer coding / trailer acceptance in responses in HTTP/1.1.
+- `Transfer-Encoding` describes the transfer coding **currently applied to a specific message**.
+- The token `trailers` in `TE` **is not** a transfer coding and does not mean the message is chunked.
 
-Trong HTTP/2 và HTTP/3, `TE: trailers` có **ngoại lệ được phép**, nhưng **không gửi `Connection: TE`**, vì field `Connection` và các field chỉ dành cho kết nối HTTP/1.1 bị cấm trong HTTP/2/3.
+In HTTP/2 and HTTP/3, `TE: trailers` has an **explicitly permitted exception**, yet **never send `Connection: TE`**, because `Connection` and HTTP/1.1 connection-specific fields are forbidden in HTTP/2/3.
 
-## 4. Khi nào nên đặt thông tin ở trailer?
+## 4. When Should Information Be Placed in Trailers?
 
-Trailer phù hợp nhất khi **không thể biết giá trị cho tới gần cuối hoặc sau khi xử lý toàn bộ content**, và giá trị ấy chỉ mang tính **bổ sung**, không thiết yếu để hiểu và xử lý message an toàn.
+Trailers fit best when **a value cannot be known until near or after processing all of the content**, and that value is strictly **supplementary**, not essential to safely understanding or processing the message.
 
-| Tình huống | Vì sao gửi muộn? | Ví dụ trường | Điều phải lưu ý |
+| Scenario | Why Sent Late? | Example Field | What to Keep in Mind |
 | --- | --- | --- | --- |
-| **Đo thời gian xử lý streaming** | Tổng thời gian hoặc thời gian một công đoạn chỉ biết sau khi hoàn tất | `Server-Timing` | Client cần được hỗ trợ nhận trailer để sử dụng |
-| **Thông số tổng kết upload/download** | Số lượng bản ghi hay dữ liệu đã xử lý chỉ biết khi kết thúc | Một field ứng dụng tự định nghĩa | Không biến số tổng kết thành điều kiện bắt buộc của HTTP framing |
-| **Thông tin kiểm tra toàn vẹn được tính khi stream kết thúc** | Dữ liệu cần tính toán từ toàn bộ content | Một digest field được định nghĩa cho mục đích này, khi dùng đúng chuẩn | Không thay thế TLS hay xác thực/ủy quyền; cần kiểm tra theo đặc tả field |
-| **Thông tin phụ trợ cuối quy trình** | Chưa sẵn có lúc gửi header | Metadata bổ sung được định nghĩa rõ | Có thể bị loại bỏ, bỏ qua hoặc không xuất hiện ở API của client |
+| **Measuring streaming processing time** | Total duration or stage timing is known only upon completion | `Server-Timing` | Client must support reading trailers to use it |
+| **Upload/download summary stats** | Processed record or byte counts known only at the end | An application-defined field | Never make summary stats a prerequisite for HTTP framing |
+| **Integrity info computed as stream finishes** | Value must be computed across the full content | A digest field defined for this purpose, when used per spec | Does not replace TLS or authentication/authorization; verify per field spec |
+| **Post-workflow auxiliary info** | Unavailable when headers were emitted | Well-defined supplementary metadata | May be stripped, ignored, or unexposed in client APIs |
 
-Ví dụ server biết thời gian xử lý cơ sở dữ liệu sau khi đã stream dữ liệu:
+Example where a server learns database query duration after streaming data:
 
 ```http
 HTTP/1.1 200 OK
@@ -209,11 +209,11 @@ Server-Timing: db;dur=12.5
 
 ```
 
-Content ứng dụng là `done` (4 byte ASCII); `Server-Timing: db;dur=12.5` chỉ bổ sung số liệu hiệu năng. Kết quả chính của request không được **phụ thuộc duy nhất** vào việc client có thấy trailer này hay không.
+The application content is `done` (4 ASCII bytes); `Server-Timing: db;dur=12.5` simply adds performance telemetry. The main outcome of the request must **never depend solely** on whether the client sees this trailer.
 
-### 4.1. Trailer có thể xuất hiện ở request
+### 4.1. Trailers Can Also Appear in Requests
 
-Không chỉ response, một HTTP/1.1 **request dùng chunked** cũng có thể mang trailer:
+Not just responses—an HTTP/1.1 **chunked request** can also carry trailers:
 
 ```http
 POST /ingest HTTP/1.1
@@ -229,73 +229,73 @@ X-Upload-Stats: records=1
 
 ```
 
-`X-Upload-Stats` là **tên ví dụ do ứng dụng tự đặt**, không phải HTTP field chuẩn. Content request là bốn byte `data`; trailer chỉ cho biết thông tin phụ sau khi gửi hết content. Server/proxy có thể không hỗ trợ trailer tùy môi trường, vì vậy các dữ liệu quan trọng để xác thực hoặc quyết định có nhận request hay không **không nên nằm ở đây**.
+`X-Upload-Stats` is an **application-defined example name**, not a standard HTTP field. The request content is the four bytes `data`; the trailer supplies extra info after all content is sent. Depending on the environment, servers or proxies might not support request trailers, so critical data for authentication or deciding whether to accept a request **must not go here**.
 
-## 5. Điều gì không nên hoặc không được gửi trong trailer?
+## 5. What Should Not or Must Not Be Sent in Trailers?
 
-Trailer đến **quá muộn** để ảnh hưởng tới những bước đã phải hoàn thành khi bắt đầu xử lý message, ví dụ định tuyến, kiểm tra quyền truy cập hay quyết định cách parse byte content. RFC 9110 đặt giới hạn về các field có thể đặt trong trailer section; bên nhận còn có thể loại bỏ những field không được phép.
+Trailers arrive **too late** to affect decisions that must finish when message processing starts, such as routing, access control, or choosing how to parse content bytes. RFC 9110 restricts which fields may appear in the trailer section; recipients may also discard disallowed fields.
 
-| Nhóm thông tin | Vì sao không nên dựa vào trailer? | Ví dụ |
+| Information Group | Why Not Rely on Trailers? | Examples |
 | --- | --- | --- |
-| **Framing** | Parser phải biết ranh giới message trước khi có thể xác định trailer | `Content-Length`, `Transfer-Encoding` |
-| **Định tuyến/authority** | Server/proxy đã chọn đích xử lý từ đầu request | `Host`, thông tin định tuyến |
-| **Xác thực/ủy quyền** | Quyền nhận/xử lý dữ liệu phải được quyết định trước khi nhận hết content | `Authorization` và dữ liệu xác thực quan trọng |
-| **Response control** | Client cần biết status và hướng xử lý từ đầu | Status code, thông tin điều khiển redirect |
-| **Diễn giải content** | Bên nhận cần biết cách giải mã và phân tích dữ liệu | `Content-Type`, `Content-Encoding` |
-| **Metadata cốt lõi cho cache** | Cache hoặc proxy có thể không giữ trailer | Validator, chỉ dẫn cache cần để quyết định lưu/tái sử dụng |
+| **Framing** | Parser must know message boundaries before it can even locate trailers | `Content-Length`, `Transfer-Encoding` |
+| **Routing / authority** | Server/proxy has already chosen the destination at the start of the request | `Host`, routing metadata |
+| **Authentication / authorization** | Permission to receive/process data must be checked before ingesting the whole upload | `Authorization` and critical auth data |
+| **Response control** | Client needs status and handling direction upfront | Status code, redirect control info |
+| **Content interpretation** | Recipient needs to know how to decode and parse the data | `Content-Type`, `Content-Encoding` |
+| **Core cache metadata** | Caches or proxies may drop trailers | Validators, cache directives needed for store/reuse decisions |
 
-Những ví dụ sau **không phải mẫu hợp lệ để sử dụng**:
+These patterns **are invalid to use**:
 
 ```text
-SAI: gửi Transfer-Encoding: chunked ở cuối rồi mới mong client biết framing.
-SAI: đặt Content-Length: 500 trong trailer để xác định body đã đọc dài bao nhiêu.
-SAI: chỉ gửi Authorization trong trailer sau khi server đã nhận toàn bộ upload.
-SAI: chỉ đặt Content-Type trong trailer rồi yêu cầu client chọn parser từ đầu.
+WRONG: sending Transfer-Encoding: chunked at the end hoping the client figures out framing.
+WRONG: putting Content-Length: 500 in a trailer to state how long the already-read body was.
+WRONG: sending Authorization only in a trailer after the server received the entire upload.
+WRONG: putting Content-Type only in a trailer and expecting the client to choose a parser upfront.
 ```
 
-Trong một HTTP/1.1 message, **không gửi đồng thời `Transfer-Encoding` và `Content-Length`** để mô tả độ dài body. Các trung gian hiểu khác nhau về hai tín hiệu framing có thể gây sai ranh giới message, thậm chí dẫn đến HTTP request smuggling.
+In a single HTTP/1.1 message, **never send both `Transfer-Encoding` and `Content-Length`** to describe body length. Intermediaries disagreeing on the two framing signals can misdelimit messages and even enable HTTP request smuggling.
 
-### 5.1. Không phụ thuộc vào trailer để quyết định thành công/thất bại
+### 5.1. Do Not Rely on Trailers to Signal Success or Failure
 
-Response status như `200 OK` hay `500 Internal Server Error` nằm trong **control data ở đầu response**, không thể được sửa sau khi đã gửi. Nếu server đang stream `200 OK` rồi tác vụ phát sinh lỗi, nó không thể biến status line đã gửi thành `500` bằng cách viết một trailer mới.
+A response status like `200 OK` or `500 Internal Server Error` belongs to **control data at the start of the response** and cannot be retroactively altered once sent. If a server begins streaming `200 OK` and then encounters an error, it cannot turn the already-sent status line into `500` by writing a trailer.
 
-Ứng dụng có thể thiết kế một **trailer phụ trợ** mô tả kết quả xử lý streaming, nhưng phải định nghĩa rõ giao ước riêng và **không giả định mọi client/proxy sẽ nhận được**. Nếu sự thành công của tác vụ phụ thuộc vào việc xác nhận bắt buộc, nên dùng một cơ chế giao thức/ứng dụng được thiết kế rõ cho việc đó.
+An application can design an **auxiliary trailer** describing streaming outcome, yet must document its own convention clearly and **never assume every client/proxy will receive it**. If task success depends on mandatory acknowledgment, use a protocol or application mechanism explicitly designed for that purpose.
 
-## 6. Vì sao trailer có thể biến mất giữa các hop?
+## 6. Why Can Trailers Disappear Between Hops?
 
-Một đường đi thực tế có thể là:
+A real-world path may look like:
 
 ```mermaid
 flowchart LR
     C["Client"] --> P["Proxy / CDN / Gateway"]
     P --> S["Origin server"]
     S -->|"content + trailer"| P
-    P -->|"content; trailer có thể bị bỏ"| C
+    P -->|"content; trailer may be dropped"| C
 ```
 
-Trailer là thành phần tùy chọn và phụ thuộc khả năng xử lý của các bên:
+Trailers are optional and depend on each party's support:
 
-1. Một **trung gian** có thể nhận trailer nhưng không chuyển tiếp chúng, hoặc thay đổi framing khi chuyển phiên bản HTTP.
-2. Một thư viện HTTP có thể tự đọc body nhưng **không cung cấp API** để ứng dụng truy cập trailer fields.
-3. Một message có thể bị **ngắt truyền** trước last-chunk hoặc trước trailer section; khi đó không thể khẳng định trailer đã đến đủ.
-4. Một HTTP cache có thể quyết định **không dùng trailer metadata**, vì không được phép phụ thuộc vào thông tin chưa chắc được giữ qua các hop.
+1. An **intermediary** may receive trailers without forwarding them, or alter framing while translating HTTP versions.
+2. An HTTP library may consume the body internally yet **provide no API** for the application to read trailer fields.
+3. A message may be **aborted mid-transfer** before the last-chunk or trailer section; in that case you cannot confirm trailers arrived intact.
+4. An HTTP cache may choose to **ignore trailer metadata**, since it cannot rely on fields that might not survive across hops.
 
-Vì vậy, khi thiết kế giao tiếp client–server, hãy xem trailer là **metadata bổ sung và có khả năng không sẵn có**. Đối với thông tin cần để xác định URL đích, chọn parser, xác thực, cache hoặc redirect, dùng vị trí và cơ chế chuẩn được định nghĩa **trước** content.
+Therefore, when designing client–server interactions, treat trailers as **supplementary metadata that may be unavailable**. For data needed to determine the target URL, select a parser, authenticate, cache, or redirect, use standard mechanisms positioned **before** content.
 
-## 7. HTTP/2 và HTTP/3 đặt trailer ở đâu?
+## 7. Where Do HTTP/2 and HTTP/3 Put Trailers?
 
-Trailer vẫn là khái niệm của **HTTP semantics**, nhưng cú pháp truyền qua mạng không giống HTTP/1.1:
+Trailers remain an **HTTP semantics** concept, though their wire serialization differs from HTTP/1.1:
 
-| Khía cạnh | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Aspect | HTTP/1.1 | HTTP/2 | HTTP/3 |
 | --- | --- | --- | --- |
-| Header đầu | Start-line và các field line kết thúc CRLF | Header block trong **HEADERS frame** | Header block trong **HEADERS frame** |
-| Content | Message body, có thể dùng chunked | **DATA frames** trên HTTP/2 stream | **DATA frames** trên QUIC request stream |
-| Trailer section | Sau last-chunk khi dùng chunked | **Trailing HEADERS** ở cuối stream | **Trailing HEADERS** ở cuối request stream |
-| Kết thúc message | Theo framing và dòng trống cuối trailer | Kết thúc stream, thường cùng `END_STREAM` | Kết thúc request stream (QUIC FIN) |
-| `Transfer-Encoding: chunked` | Có thể dùng theo HTTP/1.1 | **Không được dùng** | **Không được dùng** |
-| Pseudo-header như `:status` | Không có cú pháp pseudo-header | Chỉ dùng ở vị trí được định nghĩa trong header block ban đầu, **không trong trailer** | Tương tự |
+| Leading headers | Start-line and CRLF-terminated field lines | Header block in **HEADERS frame** | Header block in **HEADERS frame** |
+| Content | Message body, optionally chunked | **DATA frames** on an HTTP/2 stream | **DATA frames** on a QUIC request stream |
+| Trailer section | After last-chunk when using chunked | **Trailing HEADERS** at stream end | **Trailing HEADERS** at request stream end |
+| End of message | Via framing and final empty line after trailers | Stream end, typically with `END_STREAM` | Request stream end (QUIC FIN) |
+| `Transfer-Encoding: chunked` | Usable per HTTP/1.1 | **Forbidden** | **Forbidden** |
+| Pseudo-headers like `:status` | No pseudo-header syntax | Allowed only in designated initial header block, **never in trailers** | Same |
 
-Ví dụ logic của response HTTP/2 (chỉ nhằm hiểu vị trí, **không phải dump byte thực**):
+Logical example of an HTTP/2 response (solely to understand placement, **not an actual byte dump**):
 
 ```text
 HEADERS
@@ -309,19 +309,19 @@ HEADERS (trailing, END_STREAM)
   server-timing: db;dur=12.5
 ```
 
-Nội dung ứng dụng vẫn là `HelloWorld`, **10 byte**; trailer `server-timing` xuất hiện trong **header block cuối**. Trong HTTP/3, cũng có một header block cuối mang trailer, nhưng stream thuộc QUIC và kết thúc bằng FIN.
+Application content remains `HelloWorld`, **10 bytes**; the `server-timing` trailer arrives in the **final header block**. HTTP/3 likewise uses a final header block carrying trailers, except the stream runs over QUIC and finishes with FIN.
 
-**Lưu ý:** HTTP/2/3 yêu cầu tên field được mã hóa chữ thường. Các pseudo-header như `:method`, `:path` hoặc `:status` **không hợp lệ trong trailer section**. Một trailing HEADERS block không tạo ra một response HTTP mới.
+**Note:** HTTP/2/3 require field names to be encoded in lowercase. Pseudo-headers like `:method`, `:path`, or `:status` **are invalid in a trailer section**. A trailing HEADERS block does not start a new HTTP response.
 
-### 7.1. Vì sao không dùng `Transfer-Encoding: chunked` trong HTTP/2/3?
+### 7.1. Why Is `Transfer-Encoding: chunked` Not Used in HTTP/2/3?
 
-HTTP/2 và HTTP/3 có **framing riêng** và biết khi nào stream kết thúc, nên không cần các dòng chunk-size và last-chunk `0\r\n` của HTTP/1.1. Trailer được chuyển trong **trailing HEADERS** thay vì theo sau chunk 0. Điều này làm thay đổi **biểu diễn trên đường truyền**, nhưng không thay đổi mục đích ngữ nghĩa của trailer fields.
+HTTP/2 and HTTP/3 have **native framing** and know when streams end, so they do not need HTTP/1.1 chunk-size lines or the `0\r\n` last-chunk. Trailers travel in **trailing HEADERS** instead of following a `0` chunk. This changes the **wire representation**, without changing the semantic purpose of trailer fields.
 
-Khi proxy chuyển HTTP/1.1 sang HTTP/2 hoặc ngược lại, nó có thể chuyển **trailer section sang trailing HEADERS** nếu hỗ trợ và được phép; không có bảo đảm mọi trường đều được giữ nguyên qua mọi proxy.
+When a proxy translates HTTP/1.1 to HTTP/2 or vice versa, it may convert an HTTP/1.1 **trailer section into trailing HEADERS** if supported and permitted; there is no guarantee every field survives every proxy.
 
-## 8. Phân biệt trailer với cache, redirect và content negotiation
+## 8. Distinguishing Trailers from Caching, Redirects, and Content Negotiation
 
-### 8.1. Cache: `304` không có content để mang trailer kiểu streaming
+### 8.1. Caching: `304` Has No Content for Streaming-Style Trailers
 
 ```http
 GET /catalog HTTP/1.1
@@ -337,9 +337,9 @@ Cache-Control: max-age=120
 
 ```
 
-Response `304` **không có content**. `ETag` và `Cache-Control` ở đây là **header fields phục vụ cache**, không phải trailer sau content. Client/cache có thể sử dụng representation đã lưu phù hợp theo quy tắc cache. Không gắn cơ chế “phải đợi trailer” vào response vốn không chuyển content.
+A `304` response **has no content**. Here `ETag` and `Cache-Control` are **header fields for caching**, not trailers after content. The client/cache can reuse a matching stored representation per caching rules. Never attach a "must wait for trailers" mechanism to a response that carries no content.
 
-### 8.2. Redirect: `Location` phải có ý nghĩa trước khi đi tiếp
+### 8.2. Redirects: `Location` Must Be Meaningful Before Proceeding
 
 ```http
 HTTP/1.1 302 Found
@@ -348,9 +348,9 @@ Content-Length: 0
 
 ```
 
-Client sử dụng status `302` và field `Location` ở **header section** để cân nhắc một request tiếp theo. Không đặt `Location` thiết yếu cho chuyển hướng vào trailer rồi yêu cầu client chỉ xác định redirect sau khi đọc xong body.
+Clients use status `302` and `Location` in the **header section** to consider a follow-up request. Do not put essential redirect `Location` data into a trailer and expect clients to discover a redirect only after reading the entire body.
 
-### 8.3. Content negotiation: `Accept` và `Content-Type` không thuộc trailer
+### 8.3. Content Negotiation: `Accept` and `Content-Type` Do Not Belong in Trailers
 
 ```http
 GET /report HTTP/1.1
@@ -359,96 +359,96 @@ Accept: application/json
 
 ```
 
-`Accept` là request field thể hiện media type client mong nhận; `Content-Type` ở response mô tả media type của representation được chọn. Client cần các thông tin này **trước khi parse content**, nên việc chỉ công bố chúng ở trailer sẽ sai vị trí sử dụng. Trailer như `Server-Timing` có thể bổ sung thông tin **sau** khi ứng dụng nhận dữ liệu, nhưng không thay thế các field điều khiển việc giải mã.
+`Accept` is a request field expressing the media type the client wants; `Content-Type` in the response describes the media type of the selected representation. Clients need this metadata **before parsing content**, so placing it only in a trailer puts it in the wrong place for use. Trailers such as `Server-Timing` can add telemetry **after** receiving the data, yet cannot replace fields governing decoding.
 
-## 9. Quy trình đọc và chẩn đoán một HTTP message có trailer
+## 9. Process for Reading and Diagnosing an HTTP Message with Trailers
 
-Nếu dùng log, công cụ bắt gói sau giải mã TLS hoặc thư viện HTTP, hãy kiểm tra theo thứ tự:
+When using logs, TLS-decrypted packet captures, or an HTTP library, inspect in this order:
 
-1. **Xác định phiên bản:** HTTP/1.1 có các dòng CRLF và chunked; HTTP/2/3 dùng frame/stream.
-2. **Đọc start-line hoặc pseudo-header:** request có method và đích; response có status. Trailer không thay đổi các giá trị này.
-3. **Đọc header section:** nếu là HTTP/1.1, xem `Transfer-Encoding: chunked`, field `Trailer` dự kiến tên gì và request có `TE: trailers` hay không.
-4. **Đọc body đúng framing:** với chunked, lần lượt đọc chunk-size, chunk-data và last-chunk; **không** chấm dứt ở dòng trống trong content.
-5. **Đọc trailer section:** sau last-chunk; với HTTP/2/3, xem trailing HEADERS ở cuối stream. Có thể có 0 hoặc nhiều field.
-6. **Phân biệt content và metadata:** không nối field trailer vào JSON/text/binary data; áp dụng định nghĩa của từng field.
-7. **Xác minh message hoàn chỉnh:** thiếu last-chunk, thiếu dòng trống kết thúc hoặc stream bị reset có thể là lỗi truyền tải.
-8. **Xem trung gian và thư viện:** một trailer có xuất hiện trên wire nhưng không xuất hiện trong object API có thể do proxy hoặc client library bỏ qua.
+1. **Identify the version:** HTTP/1.1 uses CRLF lines and chunked encoding; HTTP/2/3 use frames and streams.
+2. **Read the start-line or pseudo-headers:** request has method and target; response has status. Trailers never alter these values.
+3. **Read the header section:** in HTTP/1.1, check `Transfer-Encoding: chunked`, which field names `Trailer` announces, and whether the request sent `TE: trailers`.
+4. **Read the body per framing:** with chunked, read chunk-size, chunk-data, and last-chunk sequentially; **do not** stop at blank lines inside content.
+5. **Read the trailer section:** after last-chunk; in HTTP/2/3, inspect trailing HEADERS at stream end. There may be 0 or more fields.
+6. **Separate content from metadata:** never concatenate trailer fields into JSON/text/binary data; apply each field's definition.
+7. **Verify message completeness:** a missing last-chunk, missing terminating empty line, or reset stream indicates a transport error.
+8. **Check intermediaries and libraries:** a trailer present on the wire yet missing from your API object may have been dropped by a proxy or unexposed by the client library.
 
-| Triệu chứng | Cần kiểm tra | Không nên kết luận vội |
+| Symptom | What to Check | Conclusion to Avoid |
 | --- | --- | --- |
-| `Trailer: Server-Timing` có ở header nhưng không tìm thấy số đo | Đã đến last-chunk chưa? Server có gửi trailer thực tế không? | “Header `Trailer` đã chứa giá trị” |
-| JSON parser báo dữ liệu thừa `0` hoặc `Server-Timing` | Có đang nối raw chunk framing/trailer vào JSON không? | “Server gửi JSON sai” khi lỗi nằm ở parser chunked |
-| Download treo sau content cuối cùng | Last-chunk/trailer CRLF có bị thiếu hoặc bị cắt không? | “Body đã hoàn tất vì nhìn đủ chữ” |
-| Qua proxy thì trailer mất | Khả năng hỗ trợ trailers và chuyển phiên bản trên từng hop | “Server chắc chắn chưa từng gửi trailer” |
-| HTTP/2 không có `Transfer-Encoding: chunked` | Trailing HEADERS và DATA/stream termination | “HTTP/2 không hỗ trợ trailer” |
-| Client thấy `302` mà chưa redirect | Status, `Location` ở header, chính sách client | “Cần tìm redirect trong trailer” |
+| `Trailer: Server-Timing` in headers yet no timing values found | Did the stream reach last-chunk? Did the server actually emit the trailer? | "The `Trailer` header already holds the value" |
+| JSON parser reports stray `0` or `Server-Timing` | Are raw chunk framing/trailers being concatenated into JSON? | "The server sent invalid JSON" when the bug is in the chunked parser |
+| Download hangs after final content bytes | Is last-chunk or trailing CRLF missing or truncated? | "The body is complete because all visible text arrived" |
+| Trailers vanish behind a proxy | Trailer support and HTTP version translation on each hop | "The server definitely never sent trailers" |
+| HTTP/2 lacks `Transfer-Encoding: chunked` | Trailing HEADERS and DATA/stream termination | "HTTP/2 does not support trailers" |
+| Client sees `302` without redirecting | Status, `Location` in headers, client policy | "Look for the redirect inside trailers" |
 
-### 9.1. Thực hành với curl và server kiểm thử
+### 9.1. Practice with `curl` and a Test Server
 
-Để quan sát sự khác nhau giữa header và trailer, cần một **server kiểm thử thật sự trả chunked/trailing HEADERS**; không thể bắt một server bất kỳ tạo trailer chỉ bằng cách gửi một header.
+To observe the difference between headers and trailers, you need a **test server that genuinely sends chunked/trailing HEADERS**; you cannot force an arbitrary server to emit trailers just by sending a header.
 
 ```bash
-# Yêu cầu HTTP/1.1 và thông báo khả năng nhận trailer
+# Request HTTP/1.1 and advertise willingness to receive trailers
 curl --http1.1 -v -i \
   -H "TE: trailers" \
   -H "Connection: TE" \
   http://localhost:8080/report
 ```
 
-Địa chỉ `localhost:8080` chỉ chạy nếu có server thử nghiệm phù hợp. Khi đọc output, kiểm tra **status**, `Transfer-Encoding`, `Trailer`, phần content và các trailer nếu công cụ hiển thị. Một số client có thể tiêu thụ trailer trong giao thức nhưng **không hiển thị hoặc không cung cấp** chúng qua API thông thường.
+`localhost:8080` only works if a matching test server is running. When reading output, check **status**, `Transfer-Encoding`, `Trailer`, content, and any trailers displayed by the tool. Some clients consume trailers at the protocol level yet **do not print or expose** them through ordinary APIs.
 
-Không đăng công khai log có `Authorization`, cookie hoặc token. Với HTTPS, công cụ cần xử lý TLS trước khi hiển thị thông tin HTTP; dữ liệu HTTP thô không xuất hiện dưới dạng text rõ ràng trên đường truyền mã hóa.
+Never post logs containing `Authorization`, cookies, or tokens publicly. With HTTPS, the tool must process TLS before displaying HTTP data; raw HTTP text does not appear in plaintext on an encrypted link.
 
-## 10. Tự kiểm tra kiến thức
+## 10. Knowledge Self-Check
 
-**Câu 1.** Trong response chunked, `Trailer: Server-Timing` có phải một trailer field không?
+**Question 1.** In a chunked response, is `Trailer: Server-Timing` a trailer field?
 
-**Đáp án:** Không. Nó là **header field** thông báo *tên trường dự kiến* xuất hiện ở trailer. Trailer thật là dòng `Server-Timing: ...` nằm **sau last-chunk**.
+**Answer:** No. It is a **header field** announcing the *expected field name* to appear in the trailers. The actual trailer is `Server-Timing: ...` located **after the last-chunk**.
 
-**Câu 2.** Sau last-chunk `0\r\n` của HTTP/1.1, có thể xuất hiện gì trước dòng trống kết thúc?
+**Question 2.** After HTTP/1.1's `0\r\n` last-chunk, what can appear before the terminating empty line?
 
-**Đáp án:** Có thể có **trailer section** gồm 0 hoặc nhiều field lines, rồi một dòng trống `CRLF` cuối.
+**Answer:** A **trailer section** containing 0 or more field lines, followed by a final empty `CRLF` line.
 
-**Câu 3.** Trong ví dụ hai chunk `Hello` và `World` cùng trailer `Server-Timing`, content ứng dụng dài bao nhiêu?
+**Question 3.** In the example with two chunks `Hello` and `World` plus trailer `Server-Timing`, how long is the application content?
 
-**Đáp án:** **10 byte ASCII** `HelloWorld`. Kích thước chunk, CRLF framing và trailer không phải content.
+**Answer:** **10 ASCII bytes** `HelloWorld`. Chunk sizes, framing CRLFs, and trailers are not content.
 
-**Câu 4.** Client gửi `TE: trailers` có bắt server phải trả trailer không?
+**Question 4.** Does sending `TE: trailers` force the server to return trailers?
 
-**Đáp án:** Không. Client thông báo khả năng nhận; server có thể không sử dụng trailer. HTTP/1.1 còn cần `Connection: TE` để xác định tính hop-by-hop của field `TE`.
+**Answer:** No. The client signals willingness to accept them; the server may choose not to send trailers. HTTP/1.1 also needs `Connection: TE` to mark `TE` as hop-by-hop.
 
-**Câu 5.** Có thể đặt `Content-Length` trong trailer để quyết định độ dài message body không?
+**Question 5.** Can `Content-Length` be placed in a trailer to determine message body length?
 
-**Đáp án:** Không. Framing cần được xác định trước khi có thể tìm thấy trailer; `Content-Length` không được sử dụng theo cách đó.
+**Answer:** No. Framing must be determined before trailers can even be found; `Content-Length` cannot be used that way.
 
-**Câu 6.** HTTP/2 không có chunk `0\r\n`, vậy HTTP/2 không có trailer?
+**Question 6.** HTTP/2 has no `0\r\n` chunk, so does HTTP/2 lack trailers?
 
-**Đáp án:** Sai. HTTP/2 chuyển trailer trong **trailing HEADERS** ở cuối stream, không qua chunked framing của HTTP/1.1.
+**Answer:** False. HTTP/2 transmits trailers in **trailing HEADERS** at the end of a stream, without HTTP/1.1 chunked framing.
 
-**Câu 7.** Vì sao trailer không phù hợp để đặt `Authorization` hoặc media type cốt lõi?
+**Question 7.** Why are trailers unsuitable for `Authorization` or core media types?
 
-**Đáp án:** Các thông tin đó phải được biết **trước khi** xử lý, định tuyến, xác thực hoặc parse content. Trailer đến sau content và còn có thể bị bỏ qua giữa các hop.
+**Answer:** That information must be known **before** processing, routing, authenticating, or parsing content. Trailers arrive after content and may be dropped across hops.
 
-**Câu 8.** Response `304 Not Modified` không mang content nhưng có `ETag`; đây có phải trailer không?
+**Question 8.** A `304 Not Modified` response has no content yet includes `ETag`; is that a trailer?
 
-**Đáp án:** Không. `ETag` trong ví dụ là **header field** phục vụ cache validation; `304` không có response content để stream.
+**Answer:** No. `ETag` in that example is a **header field** for cache validation; `304` has no response content to stream.
 
-**Câu 9.** Khi HTTP/1.1 server trả chunked content xong nhưng kết nối bị cắt trước last-chunk và trailer section, có được coi message hoàn chỉnh không?
+**Question 9.** When an HTTP/1.1 server finishes sending chunked content bytes yet drops the connection before the last-chunk and trailer section, can the message be considered complete?
 
-**Đáp án:** Không. Thiếu last-chunk làm message chunked **không hoàn chỉnh**. Client phải phát hiện lỗi framing/truyền tải, không được xem trailer thiếu là dấu hiệu bình thường rằng body đã kết thúc.
+**Answer:** No. A missing last-chunk makes the chunked message **incomplete**. The client must detect a framing/transport error, never treating missing trailers as a normal end-of-body signal.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Trailer field là HTTP field xuất hiện sau content**, trong một trailer section; nó khác header field nằm trước content.
-- Với **HTTP/1.1**, trailer xuất hiện **sau last-chunk `0` và trước dòng CRLF cuối** của một message dùng `Transfer-Encoding: chunked`. Nó không thuộc content đã giải chunk.
-- `Trailer` ở header chỉ **báo tên** trường dự kiến; `TE: trailers` ở request chỉ **báo khả năng nhận** và không bắt buộc server gửi trailer.
-- Với **HTTP/2 và HTTP/3**, trailer được biểu diễn bằng **trailing HEADERS**, không dùng chunked; pseudo-header không nằm trong trailer.
-- **Không phụ thuộc vào trailer cho framing, định tuyến, xác thực, lựa chọn parser, redirect hoặc thông tin cốt lõi của cache**. Trailer có thể bị bỏ qua hoặc mất khi qua proxy.
-- Khi debug, phải xem **method/status, header, content, framing và trailer là các phần khác nhau** để hiểu đúng ngữ nghĩa của giao tiếp client–server.
+- **A trailer field is an HTTP field appearing after content**, inside a trailer section; it differs from header fields appearing before content.
+- In **HTTP/1.1**, trailers appear **after the `0` last-chunk and before the final CRLF** of a message using `Transfer-Encoding: chunked`. They do not belong to the unchunked content.
+- `Trailer` in the headers only **announces expected names**; `TE: trailers` in a request only **signals capability to accept** and does not force the server to send trailers.
+- In **HTTP/2 and HTTP/3**, trailers are sent via **trailing HEADERS** without chunked encoding; pseudo-headers cannot appear in trailers.
+- **Do not depend on trailers for framing, routing, authentication, parser selection, redirects, or core caching data.** Trailers can be ignored or dropped by proxies.
+- When debugging, treat **method/status, headers, content, framing, and trailers as distinct components** to understand client–server semantics accurately.
 
-### Tài liệu chuẩn
+### Standards References
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP fields, trailer section, `Trailer`/`TE` và giới hạn đối với trailer fields.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): §7.1 về chunked transfer coding, last-chunk, trailer section và CRLF framing.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): HEADERS/DATA frames, trailing header block và kết thúc stream.
-- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): trailing HEADERS trên QUIC request stream.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP fields, trailer section, `Trailer`/`TE`, and restrictions on trailer fields.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): §7.1 on chunked transfer coding, last-chunk, trailer section, and CRLF framing.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): HEADERS/DATA frames, trailing header blocks, and stream termination.
+- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): trailing HEADERS on QUIC request streams.

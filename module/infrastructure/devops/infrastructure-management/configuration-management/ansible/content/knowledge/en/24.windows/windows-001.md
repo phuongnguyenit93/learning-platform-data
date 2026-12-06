@@ -1,139 +1,139 @@
-# Phân biệt control node và máy Windows được quản lý
+# Distinguishing the Control Node from Managed Windows Hosts
 
-Trong Ansible, **control node** là nơi người vận hành chạy lệnh Ansible, đọc playbook, inventory và điều phối công việc. **Managed node** là máy được Ansible kết nối tới để đọc trạng thái hoặc thay đổi cấu hình. Khi managed node là **Windows**, hai vai trò này khác nhau đặc biệt rõ: control node thường chạy Ansible trong môi trường Linux/macOS, còn Windows thực hiện các tác vụ được gửi đến qua kết nối từ xa, thường là **WinRM** hoặc **PSRP**.
+In Ansible, the **control node** is where the operator runs Ansible commands, reads playbooks and inventories, and orchestrates work. A **managed node** is a machine that Ansible connects to in order to read state or change configuration. When the managed node is **Windows**, these two roles differ especially clearly: the control node typically runs Ansible in a Linux/macOS environment, while Windows executes the tasks sent to it over a remote connection, usually **WinRM** or **PSRP**.
 
-Thuộc chương **Windows** trong lộ trình tự động hóa cấu hình hạ tầng, bài học này giúp bạn tránh nhầm lẫn giữa máy chạy công cụ Ansible và máy chịu tác động của playbook. Phân biệt đúng hai phía sẽ giúp thiết kế inventory, cấu hình kết nối, chọn module, quản lý biến và Vault, thử thay đổi trước khi chạy, cũng như vận hành đồng nhất nhiều máy Linux và Windows.
+Part of the **Windows** chapter in the infrastructure configuration automation learning path, this lesson helps you avoid confusing the machine running the Ansible tool with the machine affected by the playbook. Properly distinguishing the two sides helps you design inventories, configure connections, choose modules, manage variables and Vault, test changes before running, and consistently operate multiple Linux and Windows hosts.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nêu được nhiệm vụ của **control node** và của **Windows managed node**.
-- Giải thích tại sao Ansible không cần cài đầy đủ trên mỗi máy Windows được quản lý.
-- Chỉ ra vai trò của Python trên control node, PowerShell trên Windows và các giao thức WinRM/PSRP.
-- Phân biệt module dành cho Windows với module dành cho máy Linux/Unix.
-- Đọc một inventory Windows, xác định phần kết nối và phần thông tin xác thực.
-- Chạy ví dụ kiểm tra kết nối an toàn bằng `ansible.windows.win_ping`.
-- Xử lý các lỗi cơ bản về đường mạng, xác thực, chứng chỉ và module.
+- State the responsibilities of the **control node** and the **Windows managed node**.
+- Explain why Ansible does not need a full installation on every managed Windows host.
+- Identify the roles of Python on the control node, PowerShell on Windows, and the WinRM/PSRP protocols.
+- Distinguish Windows modules from Linux/Unix modules.
+- Read a Windows inventory and identify the connection and authentication sections.
+- Run a safe connectivity test example using `ansible.windows.win_ping`.
+- Troubleshoot basic networking, authentication, certificate, and module errors.
 
-## 2. Hai vai trò cốt lõi trong kiến trúc Ansible
+## 2. The Two Core Roles in Ansible Architecture
 
-Ansible hoạt động chủ yếu theo mô hình **agentless**: control node điều phối, còn máy đích thường không phải chạy một tiến trình Ansible agent thường trú.
+Ansible operates primarily on an **agentless** model: the control node orchestrates, while target machines typically do not need to run a persistent Ansible agent process.
 
 ```mermaid
 flowchart LR
-    U["Người vận hành / CI"] --> C["Control node<br/>Ansible + Python<br/>playbook, inventory, Vault"]
-    C -->|"WinRM / PSRP<br/>thường HTTPS 5986"| W1["Windows managed node 01<br/>WinRM + PowerShell"]
+    U["Operator / CI"] --> C["Control node<br/>Ansible + Python<br/>playbook, inventory, Vault"]
+    C -->|"WinRM / PSRP<br/>typically HTTPS 5986"| W1["Windows managed node 01<br/>WinRM + PowerShell"]
     C -->|"WinRM / PSRP"| W2["Windows managed node 02<br/>WinRM + PowerShell"]
-    C -->|"SSH (ví dụ)"| L["Linux managed node<br/>SSH + Python"]
-    W1 --> R1["Dịch vụ, registry,<br/>file và packages"]
-    W2 --> R2["Dịch vụ, registry,<br/>file và packages"]
+    C -->|"SSH (example)"| L["Linux managed node<br/>SSH + Python"]
+    W1 --> R1["Services, registry,<br/>files, and packages"]
+    W2 --> R2["Services, registry,<br/>files, and packages"]
 ```
 
-Control node và managed node có thể nằm ở hai hệ điều hành khác nhau, hai vùng mạng khác nhau hoặc thuộc các môi trường khác nhau. Ansible dùng **inventory** để biết cần kết nối máy nào và dùng **connection plugin** phù hợp cho từng nhóm máy.
+The control node and managed nodes may reside on two different operating systems, in two different network zones, or belong to different environments. Ansible uses the **inventory** to know which hosts to connect to and uses the appropriate **connection plugin** for each group of hosts.
 
-| Tiêu chí | Control node | Windows managed node |
+| Criterion | Control node | Windows managed node |
 | --- | --- | --- |
-| Vai trò | Điều phối tự động hóa | Nhận và thực hiện tác vụ trên Windows |
-| Hệ điều hành thường gặp | Linux/macOS hoặc môi trường POSIX được hỗ trợ | Windows Server, Windows client phù hợp với phiên bản Ansible |
-| Thành phần chính | `ansible-core`, Python, collections và công cụ kết nối | PowerShell, cơ chế remoting và quyền hệ điều hành |
-| Chứa playbook/inventory? | Thường có, hoặc lấy từ Git/CI | Thông thường không cần |
-| Phát lệnh kết nối | Có | Nhận kết nối theo chính sách |
-| Tác động trực tiếp tới file/dịch vụ nào? | File cục bộ hoặc hành động được ủy quyền cho controller | File, registry, service và cấu hình Windows đích |
-| Có cần cài Ansible agent? | Không áp dụng; đây là nơi chạy Ansible | Thông thường **không** |
-| Có cần cài Python để chạy Windows modules? | **Có Python** cho Ansible và dependencies | Phần lớn Windows modules chạy qua PowerShell, **không yêu cầu Python trên Windows đích** |
+| Role | Orchestrates automation | Receives and executes tasks on Windows |
+| Common operating system | Linux/macOS or a supported POSIX environment | Windows Server or Windows client compatible with the Ansible version |
+| Key components | `ansible-core`, Python, collections, and connection tools | PowerShell, remoting mechanism, and OS privileges |
+| Contains playbooks/inventory? | Typically yes, or pulled from Git/CI | Typically not needed |
+| Initiates connections | Yes | Accepts connections according to policy |
+| Directly affects which files/services? | Local files or actions delegated to the controller | Files, registry, services, and configuration of the target Windows host |
+| Needs an Ansible agent installed? | Not applicable; this is where Ansible runs | Typically **no** |
+| Needs Python installed to run Windows modules? | **Requires Python** for Ansible and dependencies | Most Windows modules run via PowerShell and **do not require Python on the target Windows host** |
 
-### Control node thực sự làm gì?
+### What does the control node actually do?
 
-Control node thực hiện các việc như:
+The control node performs tasks such as:
 
-1. Đọc `ansible.cfg`, inventory, `group_vars`, `host_vars` và các biến được truyền vào.
-2. Tải playbook, roles, collections, plugins, templates Jinja2 và dữ liệu Vault.
-3. Quyết định task nào áp dụng cho host nào, theo `hosts`, `when`, tags, `serial` và các quy tắc khác.
-4. Lựa chọn connection plugin và kết nối tới máy đích.
-5. Chuyển dữ liệu và logic cần thiết để Windows thực thi task, thu kết quả, hiển thị `ok`/`changed`/`failed` và tổng hợp báo cáo.
+1. Reading `ansible.cfg`, inventory, `group_vars`, `host_vars`, and passed-in variables.
+2. Loading playbooks, roles, collections, plugins, Jinja2 templates, and Vault data.
+3. Deciding which tasks apply to which hosts based on `hosts`, `when`, tags, `serial`, and other rules.
+4. Selecting the connection plugin and connecting to target machines.
+5. Sending the data and logic required for Windows to execute the task, collecting results, displaying `ok`/`changed`/`failed`, and summarizing reports.
 
-Với tác vụ cần mã hóa/giải mã biến Ansible Vault, **Ansible xử lý dữ liệu Vault từ phía controller**, sau đó cung cấp những giá trị cần thiết cho task. Vì vậy, quyền đọc repository, Vault password client và hệ thống CI trên control node đều là phần quan trọng của mô hình bảo mật.
+For tasks that need to encrypt/decrypt Ansible Vault variables, **Ansible processes Vault data on the controller side**, then supplies the required values to the task. Therefore, repository read permissions, Vault password clients, and the CI system on the control node are all important parts of the security model.
 
-### Windows managed node thực sự làm gì?
+### What does the Windows managed node actually do?
 
-Máy Windows đích cung cấp khả năng kết nối từ xa và thực hiện tác vụ, chẳng hạn:
+The target Windows machine provides remote connectivity and executes tasks, such as:
 
-- Tạo thư mục và chép file bằng `ansible.windows.win_file`, `ansible.windows.win_copy`.
-- Render template cấu hình đến Windows bằng `ansible.windows.win_template`.
-- Quản lý dịch vụ qua `ansible.windows.win_service`.
-- Thay đổi registry bằng `ansible.windows.win_regedit`.
-- Cài gói phù hợp qua `ansible.windows.win_package`.
-- Chạy lệnh Windows bằng `ansible.windows.win_command`, `ansible.windows.win_shell` hoặc xử lý PowerShell bằng `ansible.windows.win_powershell`.
+- Creating directories and copying files with `ansible.windows.win_file` and `ansible.windows.win_copy`.
+- Rendering configuration templates to Windows with `ansible.windows.win_template`.
+- Managing services via `ansible.windows.win_service`.
+- Modifying the registry with `ansible.windows.win_regedit`.
+- Installing compatible packages via `ansible.windows.win_package`.
+- Running Windows commands with `ansible.windows.win_command`, `ansible.windows.win_shell`, or handling PowerShell with `ansible.windows.win_powershell`.
 
-Quyền hạn mà các task có được phụ thuộc tài khoản kết nối, phương thức xác thực, chính sách remoting và cơ chế nâng quyền phù hợp. **Control node không tự có quyền quản trị Windows** chỉ vì đã cài Ansible.
+The permissions available to tasks depend on the connection account, authentication method, remoting policy, and appropriate privilege escalation mechanism. **The control node does not automatically gain Windows administrative privileges** simply because Ansible is installed.
 
-## 3. Ansible chạy ở đâu khi cần quản lý Windows?
+## 3. Where Does Ansible Run When Managing Windows?
 
-Một nhầm lẫn phổ biến là cho rằng vì mục tiêu là Windows nên phải cài Ansible trên Windows rồi chạy `ansible-playbook` tại đó.
+A common misconception is thinking that because the target is Windows, Ansible must be installed on Windows and `ansible-playbook` run there.
 
-Thực tế:
+In reality:
 
-- **Ansible control node** nên là một môi trường mà phiên bản `ansible-core` của bạn hỗ trợ, thường là Linux hoặc macOS. Ansible không chạy **native** trên Windows theo cách cài và dùng như một ứng dụng Windows thông thường.
-- Một máy vật lý chạy Windows có thể cung cấp **môi trường Linux**, ví dụ WSL, để thực hành với Ansible. Khi đó Ansible thực sự chạy **bên trong Linux**, không biến Windows thành một native Ansible control node. Cần xem mức hỗ trợ WSL và giới hạn của phiên bản Ansible đang dùng; với sản xuất nên dùng môi trường controller được tài liệu chính thức hỗ trợ.
-- **Windows managed node** là một máy Windows riêng có remoting, PowerShell và quyền phù hợp; không phải máy chủ điều phối Ansible.
-- Control node có thể chạy trong VM, container hoặc CI runner, miễn môi trường đó đáp ứng yêu cầu Ansible và có thể kết nối tới các managed nodes.
+- The **Ansible control node** should be an environment supported by your `ansible-core` version, usually Linux or macOS. Ansible does not run **natively** on Windows as an application installed and used like a standard Windows program.
+- A physical Windows machine can provide a **Linux environment**, such as WSL, to practice with Ansible. In that case, Ansible actually runs **inside Linux**, which does not turn Windows into a native Ansible control node. You must check WSL support levels and limitations for the Ansible version in use; for production, use an officially documented controller environment.
+- A **Windows managed node** is a separate Windows machine with remoting, PowerShell, and appropriate permissions; it is not the Ansible orchestration host.
+- The control node can run inside a VM, container, or CI runner, as long as that environment meets Ansible requirements and can connect to the managed nodes.
 
-Ví dụ tình huống thực tế: một nhóm vận hành dùng Linux CI runner để chạy playbook từ Git, quản lý 20 Windows Server qua WinRM và 40 Linux server qua SSH. Có **một nơi điều phối**, nhưng các host sử dụng **connection plugin và module khác nhau**.
+Real-world example: an operations team uses a Linux CI runner to execute playbooks from Git, managing 20 Windows Servers over WinRM and 40 Linux servers over SSH. There is **one orchestration point**, while hosts use **different connection plugins and modules**.
 
-## 4. Giao thức: WinRM, PSRP và SSH
+## 4. Protocols: WinRM, PSRP, and SSH
 
-Ansible cần một cách giao tiếp với Windows. Hai lựa chọn thường gặp là **WinRM** và **PSRP**:
+Ansible needs a way to communicate with Windows. Two common choices are **WinRM** and **PSRP**:
 
-| Cách kết nối | Vai trò | Dependency thường cần trên control node | Lưu ý |
+| Connection method | Role | Dependency typically needed on control node | Notes |
 | --- | --- | --- | --- |
-| `ansible.builtin.winrm` | Kết nối WinRM để thực thi Windows modules | Thư viện Python `pywinrm` | Phổ biến, có nhiều lựa chọn authentication |
-| `ansible.builtin.psrp` | Kết nối dựa trên PowerShell Remoting Protocol | Thư viện Python `pypsrp` | Cấu hình authentication và options theo plugin PSRP |
-| `ansible.builtin.ssh` | SSH tới Windows có OpenSSH Server được cấu hình | SSH client và phiên bản Ansible hỗ trợ đường kết nối này | Khác biệt về shell, cấu hình host, requirements; không tự chuyển một Windows host sang SSH |
+| `ansible.builtin.winrm` | WinRM connection to execute Windows modules | Python library `pywinrm` | Widely used, with many authentication options |
+| `ansible.builtin.psrp` | Connection based on PowerShell Remoting Protocol | Python library `pypsrp` | Authentication and options configured according to the PSRP plugin |
+| `ansible.builtin.ssh` | SSH to Windows with a configured OpenSSH Server | SSH client and an Ansible version supporting this connection path | Differences in shell, host configuration, and requirements; do not blindly switch a Windows host to SSH |
 
-Trong bài này, ta dùng **WinRM qua HTTPS** vì dễ làm rõ ranh giới hai phía. Một số thông số thông dụng:
+In this lesson, we use **WinRM over HTTPS** because it makes the boundary between both sides clear. Some common parameters:
 
-| Thông số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| TCP **5985** | Cổng WinRM HTTP thường dùng, chỉ dùng nếu phương án bảo mật và chính sách tổ chức cho phép |
-| TCP **5986** | Cổng WinRM HTTPS thường dùng |
-| `ansible_connection` | Chọn connection plugin cho host |
-| `ansible_winrm_transport` | Chọn cơ chế xác thực dành cho WinRM, ví dụ `ntlm` hoặc `kerberos` khi được hỗ trợ |
-| `ansible_winrm_scheme` | Chọn `http` hoặc `https` |
-| `ansible_winrm_server_cert_validation` | Cấu hình kiểm tra chứng chỉ TLS khi dùng HTTPS |
+| TCP **5985** | Commonly used WinRM HTTP port; only use if security design and organizational policy allow |
+| TCP **5986** | Commonly used WinRM HTTPS port |
+| `ansible_connection` | Selects the connection plugin for the host |
+| `ansible_winrm_transport` | Selects the authentication mechanism for WinRM, such as `ntlm` or `kerberos` when supported |
+| `ansible_winrm_scheme` | Selects `http` or `https` |
+| `ansible_winrm_server_cert_validation` | Configures TLS certificate validation when using HTTPS |
 
-**HTTPS bảo vệ kênh truyền** và cần một chứng chỉ server có thể xác minh; các cơ chế xác thực như NTLM, Kerberos hoặc chứng chỉ client có yêu cầu riêng. Không nên chọn Basic over HTTP hoặc vô hiệu hóa kiểm tra TLS chỉ để làm cho ví dụ chạy được. Khi dùng HTTPS thực tế, cấu hình chứng chỉ đúng tên máy và trust chain phù hợp.
+**HTTPS protects the transport channel** and requires a verifiable server certificate; authentication mechanisms such as NTLM, Kerberos, or client certificates have their own requirements. Do not choose Basic over HTTP or disable TLS verification just to make an example work. In real HTTPS usage, configure a certificate matching the hostname and a proper trust chain.
 
-### Phân tách tầng kết nối và tầng thực thi
+### Separating the connection layer and the execution layer
 
-Một lời gọi như:
+An invocation such as:
 
 ```bash
 ansible -i inventories/windows/hosts.yml windows -m ansible.windows.win_ping
 ```
 
-được hiểu theo trình tự:
+is understood in sequence as:
 
-1. **Controller** đọc inventory và chọn nhóm `windows`.
-2. **Controller** dùng connection plugin cấu hình cho nhóm (ví dụ `winrm`) và thông tin xác thực tương ứng.
-3. **Máy Windows** nhận tác vụ qua dịch vụ remoting; PowerShell thực hiện module.
-4. **Controller** nhận kết quả module và tổng hợp trạng thái.
+1. **The controller** reads the inventory and selects the `windows` group.
+2. **The controller** uses the connection plugin configured for the group (for example, `winrm`) and the corresponding credentials.
+3. **The Windows machine** receives the task via the remoting service; PowerShell executes the module.
+4. **The controller** receives the module result and aggregates the status.
 
-Lệnh `ansible.windows.win_ping` **không gửi gói ICMP ping** như lệnh `ping` của hệ điều hành. Nó là bài kiểm tra khả năng Ansible kết nối và chạy module trên Windows.
+The `ansible.windows.win_ping` command **does not send ICMP ping packets** like the OS `ping` command. It is a test of Ansible's ability to connect and run a module on Windows.
 
-## 5. Yêu cầu tối thiểu ở mỗi phía
+## 5. Minimum Requirements on Each Side
 
-### Tại control node
+### On the control node
 
-Cần chuẩn bị:
+Prepare:
 
-- Python và `ansible-core` hoặc bản phân phối Ansible tương thích.
-- Collection `ansible.windows` khi dùng các module `ansible.windows.*`; nếu cài `ansible-core` đơn thuần, collection này thường cần cài riêng.
-- Dependency Python của connection plugin: `pywinrm` cho WinRM, `pypsrp` cho PSRP.
-- Truy cập mạng tới Windows remoting endpoint và cơ chế xác thực được cho phép.
-- Playbook, inventory, credentials có thể truy cập an toàn, cùng version roles/collections thích hợp.
+- Python and `ansible-core` or a compatible Ansible distribution.
+- The `ansible.windows` collection when using `ansible.windows.*` modules; if installing bare `ansible-core`, this collection usually must be installed separately.
+- The Python dependency for the connection plugin: `pywinrm` for WinRM, `pypsrp` for PSRP.
+- Network access to the Windows remoting endpoint and an allowed authentication mechanism.
+- Securely accessible playbooks, inventory, credentials, and appropriate role/collection versions.
 
-Ví dụ lệnh trên **control node Linux/macOS** (minh họa môi trường học tập):
+Example commands on a **Linux/macOS control node** (illustrating a learning environment):
 
 ```bash
 python3 -m venv .venv
@@ -145,32 +145,32 @@ ansible --version
 ansible-galaxy collection list
 ```
 
-Trong dự án thực tế, cần khóa phiên bản các dependencies và dùng execution environment phù hợp để CI và máy của người vận hành có kết quả nhất quán. Ví dụ này tập trung vào luồng kiến trúc nên không cố định một version Ansible duy nhất.
+In real-world projects, pin dependency versions and use an appropriate execution environment so CI and operators' machines produce consistent results. This example focuses on the architectural flow and therefore does not pin a single Ansible version.
 
-### Tại Windows managed node
+### On the Windows managed node
 
-Máy đích cần:
+The target machine needs:
 
-- Phiên bản Windows và PowerShell nằm trong danh sách được Ansible/collection hỗ trợ.
-- WinRM/PowerShell Remoting hoặc Windows OpenSSH được thiết lập đúng theo connection plugin đã chọn.
-- Network listener, firewall và định tuyến cho phép controller truy cập.
-- Tài khoản có quyền đăng nhập từ xa và quyền thực hiện các thay đổi được yêu cầu.
-- Chứng chỉ máy chủ và cấu hình TLS hợp lệ nếu dùng WinRM HTTPS.
+- A Windows and PowerShell version listed as supported by Ansible/the collection.
+- WinRM/PowerShell Remoting or Windows OpenSSH properly configured for the chosen connection plugin.
+- Network listener, firewall, and routing allowing access from the controller.
+- An account with remote logon rights and permissions to perform the requested changes.
+- A valid server certificate and TLS configuration if using WinRM HTTPS.
 
-**Windows không cần cài `ansible-playbook`, `ansible-galaxy` hoặc một agent Ansible thường trú** để nhận những task Windows thông thường. Không cần cài Python trên Windows chỉ để dùng `win_ping`, `win_service` hay `win_copy`.
+**Windows does not need `ansible-playbook`, `ansible-galaxy`, or a persistent Ansible agent installed** to receive normal Windows tasks. Python does not need to be installed on Windows just to use `win_ping`, `win_service`, or `win_copy`.
 
-Quản trị viên có thể kiểm tra trạng thái sẵn có của Windows Remoting trên chính máy đích bằng PowerShell:
+An administrator can check the readiness of Windows Remoting on the target machine itself using PowerShell:
 
 ```powershell
 Get-Service -Name WinRM
 winrm enumerate winrm/config/listener
 ```
 
-Hai lệnh này **chỉ xem trạng thái**. Chúng không tự tạo listener HTTPS. Nếu không có listener HTTPS, chứng chỉ thích hợp hoặc rule firewall phù hợp, phải cấu hình theo hướng dẫn quản trị Windows của tổ chức trước khi dùng ví dụ cổng 5986. Lệnh `Enable-PSRemoting -Force` thường thiết lập remoting cơ bản, **không đồng nghĩa tự tạo một HTTPS listener chuẩn có chứng chỉ tin cậy**.
+These two commands **only view status**. They do not automatically create an HTTPS listener. If there is no HTTPS listener, appropriate certificate, or suitable firewall rule, you must configure them according to your organization's Windows administration guidelines before using the port 5986 example. The `Enable-PSRemoting -Force` command typically sets up basic remoting and **does not automatically create a standard HTTPS listener with a trusted certificate**.
 
-## 6. Inventory mẫu: Windows là đích, Linux là controller
+## 6. Sample Inventory: Windows as Target, Linux as Controller
 
-Giả sử repository trên control node có:
+Suppose the repository on the control node has:
 
 ```text
 windows-lab/
@@ -180,7 +180,7 @@ windows-lab/
 │       ├── hosts.yml
 │       └── group_vars/
 │           └── windows/
-│               └── vault.yml    # được Ansible Vault mã hóa
+│               └── vault.yml    # encrypted with Ansible Vault
 └── playbooks/
     └── windows-check.yml
 ```
@@ -204,70 +204,70 @@ all:
         ansible_user: 'LAB\ansible_runner'
 ```
 
-**Giải thích các trường:**
+**Explanation of fields:**
 
-- `windows` là **tên nhóm inventory** do ta đặt, không phải cấu hình đặc biệt tự bật chế độ Windows.
-- `win-lab.example.test` là tên host **minh họa**; đổi thành DNS name có thể phân giải và phù hợp chứng chỉ HTTPS trong hệ thống thật.
-- `ansible_connection: ansible.builtin.winrm` nói với **controller** cách kết nối đến host này.
-- `ansible_port: 5986` và `ansible_winrm_scheme: https` chỉ rõ endpoint HTTPS; endpoint phải có sẵn trên Windows và firewall phải cho phép.
-- `ansible_winrm_transport: ntlm` minh họa một phương thức authentication; hệ thống dùng domain và Kerberos có thể chọn phương thức khác khi đã chuẩn bị đúng.
-- `ansible_winrm_server_cert_validation: validate` yêu cầu kiểm tra chứng chỉ; không nên tắt chỉ để bỏ qua lỗi trust.
-- `ansible_user` là tài khoản Windows đích. Ví dụ sử dụng `LAB\ansible_runner` giả định tài khoản trong domain tương ứng.
+- `windows` is an **inventory group name** we chose, not a special setting that automatically enables Windows mode.
+- `win-lab.example.test` is an **illustrative** hostname; replace it with a resolvable DNS name matching the HTTPS certificate in a real system.
+- `ansible_connection: ansible.builtin.winrm` tells the **controller** how to connect to this host.
+- `ansible_port: 5986` and `ansible_winrm_scheme: https` specify the HTTPS endpoint; the endpoint must exist on Windows and be allowed by the firewall.
+- `ansible_winrm_transport: ntlm` illustrates one authentication method; systems using a domain and Kerberos can choose another method when properly prepared.
+- `ansible_winrm_server_cert_validation: validate` requires certificate validation; do not disable it just to bypass trust errors.
+- `ansible_user` is the target Windows account. The example uses `LAB\ansible_runner`, assuming a corresponding domain account.
 
-**Không đặt mật khẩu Windows dưới dạng rõ trong inventory.** Ví dụ tiếp theo dùng Ansible Vault để cung cấp `ansible_password`.
+**Do not put Windows passwords in plaintext in the inventory.** The next example uses Ansible Vault to provide `ansible_password`.
 
-### Tách mật khẩu khỏi file inventory
+### Separating passwords from the inventory file
 
-Trên controller, tạo trước thư mục `inventories/windows/group_vars/windows/`, sau đó tạo file Vault:
+On the controller, create the `inventories/windows/group_vars/windows/` directory first, then create the Vault file:
 
 ```bash
 ansible-vault create --vault-id lab@prompt \
   inventories/windows/group_vars/windows/vault.yml
 ```
 
-Trong trình soạn thảo Vault, nhập nội dung YAML có **mật khẩu Windows thật của môi trường thử nghiệm**, chẳng hạn:
+In the Vault editor, enter YAML containing the **actual Windows password for your test environment**, for example:
 
 ```yaml
 ---
 ansible_password: "MAT_KHAU_WINDOWS_CUA_BAN"
 ```
 
-Chuỗi trên chỉ là **placeholder**, không phải mật khẩu hợp lệ. Khi lưu và thoát trình soạn thảo, Ansible Vault mã hóa nội dung file; không commit file mật khẩu Vault, không lưu mật khẩu rõ vào playbook, terminal log hoặc CI artifact.
+The string above is only a **placeholder**, not a valid password. When you save and exit the editor, Ansible Vault encrypts the file contents; do not commit a Vault password file, and do not store plaintext passwords in playbooks, terminal logs, or CI artifacts.
 
-Ở đây có **hai loại mật khẩu**:
+There are **two types of passwords** here:
 
-1. Mật khẩu **Vault** được nhập tại `lab@prompt` để Ansible đọc file biến mã hóa trên controller.
-2. Giá trị **`ansible_password`** bên trong file sau giải mã để đăng nhập Windows qua WinRM.
+1. The **Vault** password entered at `lab@prompt` so Ansible can read the encrypted variable file on the controller.
+2. The **`ansible_password`** value inside the decrypted file used to log in to Windows over WinRM.
 
-Hai mật khẩu có vai trò hoàn toàn khác nhau; việc biết mật khẩu Vault không tự tạo được tài khoản Windows.
+These two passwords have completely different roles; knowing the Vault password does not create a Windows account.
 
-Nếu không muốn nhập thủ công trong CI, có thể lấy mật khẩu Vault từ password client/secret manager được cấp quyền; đồng thời phải bảo vệ thông tin đăng nhập Windows và giới hạn phạm vi máy mà CI được phép quản lý.
+If you do not want to enter it manually in CI, you can retrieve the Vault password from an authorized password client/secret manager; at the same time, protect the Windows credentials and restrict the scope of machines CI is permitted to manage.
 
-## 7. Playbook kiểm tra Windows: chạy trên controller, tác động tới host Windows
+## 7. Windows Check Playbook: Runs on Controller, Acts on Windows Host
 
-Tạo file `playbooks/windows-check.yml` trên controller:
+Create `playbooks/windows-check.yml` on the controller:
 
 ```yaml
 ---
-- name: Kiểm tra kết nối và thông tin Windows
+- name: Check Windows connection and info
   hosts: windows
   gather_facts: false
 
   tasks:
-    - name: Kiểm tra module Ansible chạy được trên Windows
+    - name: Verify an Ansible module can run on Windows
       ansible.windows.win_ping:
 
-    - name: Đọc tên máy bằng lệnh Windows
+    - name: Read hostname using a Windows command
       ansible.windows.win_command: hostname
       register: windows_hostname
       changed_when: false
 
-    - name: Hiển thị tên máy, không in mật khẩu
+    - name: Display hostname without printing password
       ansible.builtin.debug:
-        msg: "Máy Windows trả về: {{ windows_hostname.stdout | trim }}"
+        msg: "Windows machine returned: {{ windows_hostname.stdout | trim }}"
 ```
 
-Trên **control node**, tại thư mục gốc repository:
+On the **control node**, from the repository root directory:
 
 ```bash
 ansible-inventory -i inventories/windows/hosts.yml --graph
@@ -278,127 +278,127 @@ ansible-playbook -i inventories/windows/hosts.yml \
   playbooks/windows-check.yml --vault-id lab@prompt
 ```
 
-Kết quả mong đợi khi mạng, remoting, credential và modules đều phù hợp:
+Expected results when networking, remoting, credentials, and modules are all properly configured:
 
-- `win_ping` trả về thông tin thành công (thường có `ping: pong`), chứng minh kết nối và chạy Windows module.
-- `win_command: hostname` chạy **trên máy Windows đích**, không chạy trên controller.
-- Task `debug` trình bày tên máy cho người vận hành và không in bí mật đăng nhập.
+- `win_ping` returns success (typically with `ping: pong`), proving connectivity and Windows module execution.
+- `win_command: hostname` runs **on the target Windows machine**, not on the controller.
+- The `debug` task displays the machine name to the operator and does not print login secrets.
 
-**Ví dụ không thể tự chạy trong một lab trống**: cần có một Windows host hoạt động, listener HTTPS, chứng chỉ tin cậy, đúng tài khoản và quyền kết nối. Đây là ví dụ để đọc và áp dụng trong môi trường đã chuẩn bị, không phải script tự dựng WinRM.
+**The example cannot run by itself in an empty lab**: you need a working Windows host, an HTTPS listener, a trusted certificate, the right account, and connection permissions. This is an example to read and apply in a prepared environment, not a script that sets up WinRM automatically.
 
-### Lưu ý về vị trí thực thi của các task
+### Note on where tasks execute
 
-Tên `ansible.builtin.debug` có tiền tố `ansible.builtin` nhưng **không** có nghĩa task đó được gửi như module Linux Python sang Windows. Đây là action xử lý thông điệp ở phía Ansible; nó có thể đọc kết quả của task Windows và hiển thị trên controller.
+The name `ansible.builtin.debug` has the `ansible.builtin` prefix, but that does **not** mean the task is sent to Windows like a Linux Python module. It is an action that processes messages on the Ansible side; it can read the output of a Windows task and display it on the controller.
 
-Ngược lại, `ansible.windows.win_command: hostname` thực thi lệnh ở máy Windows. Nếu ghi `ansible.builtin.command: hostname` và mong nó chạy như trên Linux, bạn có thể gặp lỗi vì module đó không phải module thực thi dành cho Windows.
+Conversely, `ansible.windows.win_command: hostname` executes the command on the Windows machine. If you write `ansible.builtin.command: hostname` and expect it to run as it does on Linux, you may encounter errors because that module is not an execution module designed for Windows.
 
-## 8. So sánh module và đường dẫn: Linux khác Windows
+## 8. Comparing Modules and Paths: Linux vs. Windows
 
-| Công việc | Linux/Unix managed node (điển hình) | Windows managed node (điển hình) |
+| Task | Linux/Unix managed node (typical) | Windows managed node (typical) |
 | --- | --- | --- |
-| Kiểm tra chạy module | `ansible.builtin.ping` | `ansible.windows.win_ping` |
-| Thực thi lệnh | `ansible.builtin.command` | `ansible.windows.win_command` |
-| Thực thi shell script | `ansible.builtin.shell` | `ansible.windows.win_shell` hoặc `win_powershell` |
-| Tạo thư mục/file | `ansible.builtin.file` | `ansible.windows.win_file` |
-| Chép file | `ansible.builtin.copy` | `ansible.windows.win_copy` |
-| Dùng template | `ansible.builtin.template` | `ansible.windows.win_template` |
-| Quản lý dịch vụ | `ansible.builtin.service` | `ansible.windows.win_service` |
-| Quản lý package | `ansible.builtin.package` | `ansible.windows.win_package` hoặc bộ công cụ Windows phù hợp |
-| Đường dẫn đích thường gặp | `/etc/example/app.conf` | `C:\ProgramData\ExampleApp\app.ini` |
+| Test module execution | `ansible.builtin.ping` | `ansible.windows.win_ping` |
+| Execute command | `ansible.builtin.command` | `ansible.windows.win_command` |
+| Execute shell script | `ansible.builtin.shell` | `ansible.windows.win_shell` or `win_powershell` |
+| Create directory/file | `ansible.builtin.file` | `ansible.windows.win_file` |
+| Copy file | `ansible.builtin.copy` | `ansible.windows.win_copy` |
+| Use template | `ansible.builtin.template` | `ansible.windows.win_template` |
+| Manage service | `ansible.builtin.service` | `ansible.windows.win_service` |
+| Manage package | `ansible.builtin.package` | `ansible.windows.win_package` or appropriate Windows toolset |
+| Common target path | `/etc/example/app.conf` | `C:\ProgramData\ExampleApp\app.ini` |
 
-Ví dụ task tạo thư mục trên Windows:
+Example task creating a directory on Windows:
 
 ```yaml
-- name: Tạo thư mục dữ liệu trên Windows
+- name: Create data directory on Windows
   ansible.windows.win_file:
     path: 'C:\ProgramData\ExampleApp'
     state: directory
 ```
 
-Nội dung sau dấu `path:` là đường dẫn **trên Windows đích**, không phải đường dẫn trên control node.
+The value after `path:` is a path **on the target Windows machine**, not a path on the control node.
 
-### Template chạy ở đâu?
+### Where do templates run?
 
-Ví dụ dưới đây thường nằm trong một role:
+The example below typically lives inside a role:
 
 ```yaml
-- name: Render cấu hình ứng dụng lên Windows
+- name: Render application config onto Windows
   ansible.windows.win_template:
     src: app.ini.j2
     dest: 'C:\ProgramData\ExampleApp\app.ini'
 ```
 
-- `src: app.ini.j2` là template được tìm từ **project/role trên controller**.
-- Jinja2 và các biến Ansible được xử lý trong luồng điều phối của Ansible.
-- `dest: 'C:\ProgramData\ExampleApp\app.ini'` là đường dẫn **file đầu ra trên Windows**.
-- Nếu template chứa token, cần thiết kế quyền file đích, `no_log: true`/`diff: false` khi phù hợp để tránh lộ dữ liệu.
+- `src: app.ini.j2` is the template looked up from the **project/role on the controller**.
+- Jinja2 and Ansible variables are processed within Ansible's orchestration flow.
+- `dest: 'C:\ProgramData\ExampleApp\app.ini'` is the **output file path on Windows**.
+- If the template contains tokens, design target file permissions and use `no_log: true`/`diff: false` where appropriate to avoid exposing data.
 
-Việc phân biệt **nguồn trên controller** và **đích trên managed node** còn áp dụng cho nhiều module khác. Tuy nhiên, một số module có tùy chọn `remote_src` cho phép nguồn nằm trên máy đích; luôn đọc tham số của module cụ thể thay vì mặc định mọi `src` đều ở controller.
+Distinguishing **source on the controller** from **destination on the managed node** also applies to many other modules. However, some modules have a `remote_src` option that allows the source to reside on the target machine; always read the specific module's parameters instead of assuming every `src` is on the controller.
 
-## 9. Một control node quản lý đồng thời Linux và Windows
+## 9. One Control Node Managing Both Linux and Windows
 
-Ansible không yêu cầu tạo một controller riêng cho mỗi hệ điều hành. Có thể phân nhóm inventory và chia play cho các loại host:
+Ansible does not require creating a separate controller for each operating system. You can group the inventory and split plays by host type:
 
 ```yaml
 ---
-- name: Kiểm tra máy Linux
+- name: Check Linux machines
   hosts: linux
   gather_facts: false
   tasks:
-    - name: Kiểm tra SSH và Python trên Linux
+    - name: Verify SSH and Python on Linux
       ansible.builtin.ping:
 
-- name: Kiểm tra máy Windows
+- name: Check Windows machines
   hosts: windows
   gather_facts: false
   tasks:
-    - name: Kiểm tra WinRM và PowerShell trên Windows
+    - name: Verify WinRM and PowerShell on Windows
       ansible.windows.win_ping:
 ```
 
-Điều kiện là inventory đã có nhóm `linux` và `windows`, mỗi nhóm có connection/authentication đúng. Ví dụ máy Linux thường có `ansible_connection: ansible.builtin.ssh` (có thể là mặc định), máy Windows của bài dùng `ansible_connection: ansible.builtin.winrm`.
+The prerequisite is that the inventory already defines `linux` and `windows` groups, each with the proper connection/authentication settings. For example, Linux hosts typically use `ansible_connection: ansible.builtin.ssh` (often the default), while Windows hosts in this lesson use `ansible_connection: ansible.builtin.winrm`.
 
-Khi quản lý nhiều môi trường, nên phân lớp thông số:
+When managing multiple environments, layer your parameters cleanly:
 
-- Inventory/`group_vars`: giao thức, host, port, tài khoản và các biến liên quan.
-- Roles/collections: nội dung task tương ứng với hệ điều hành.
-- Vault/secret manager: mật khẩu WinRM, SSH keys, tokens; không commit mật khẩu rõ.
-- Playbook: lựa chọn nhóm host và tác vụ cần áp dụng.
-- Pipeline: công cụ thực thi trên controller, quyền triển khai, log và quy trình phê duyệt.
+- Inventory/`group_vars`: protocol, host, port, account, and related variables.
+- Roles/collections: task content tailored to the operating system.
+- Vault/secret manager: WinRM passwords, SSH keys, tokens; do not commit plaintext passwords.
+- Playbooks: selection of host groups and tasks to apply.
+- Pipeline: execution tooling on the controller, deployment permissions, logs, and approval workflows.
 
-Một playbook có thể tái sử dụng logic nghiệp vụ ở mức cao, nhưng không nên ép dùng cùng module quản lý service hoặc file cho hai hệ điều hành nếu hành vi không tương thích.
+A playbook can reuse high-level business logic, but you should not force the same service or file module across both operating systems when their behavior is incompatible.
 
-## 10. Phần bảo mật nằm ở cả hai phía
+## 10. Security Responsibilities Exist on Both Sides
 
-### Bảo mật phía controller
+### Controller-side security
 
-- Giới hạn quyền đọc inventory, Vault files và secret backend; ưu tiên tài khoản CI chuyên dụng.
-- Khóa phiên bản `ansible-core`, collections và các Python dependencies của connection plugin.
-- Dùng Git/PR để kiểm tra logic thay đổi; rà soát các task có `delegate_to: localhost` hoặc `connection: local` vì chúng có thể tác động trực tiếp trên controller.
-- Tránh xuất `ansible_password`, kết quả giải mã Vault và diff có secret ra logs, ticket hoặc artifact.
+- Restrict read permissions on inventories, Vault files, and secret backends; prefer dedicated CI accounts.
+- Pin versions of `ansible-core`, collections, and connection plugin Python dependencies.
+- Use Git/PRs to review logic changes; audit tasks with `delegate_to: localhost` or `connection: local` because they can act directly on the controller.
+- Avoid outputting `ansible_password`, decrypted Vault values, or diffs containing secrets to logs, tickets, or artifacts.
 
-### Bảo mật phía Windows
+### Windows-side security
 
-- Dùng HTTPS đúng cách hoặc phương thức remoting được bảo mật theo chính sách; quản lý chứng chỉ, firewall và danh tính xác thực.
-- Chỉ cấp quyền Windows đủ để hoàn thành công việc, tách quyền lab, staging và production.
-- Giới hạn máy nào được phép kết nối vào listener WinRM, kiểm tra audit log và sự kiện remoting.
-- Hiểu rằng `become: true` trên Windows có hành vi và yêu cầu khác Unix; không mặc định mọi tài khoản Windows đều có đặc quyền như `sudo` trên Linux.
-- Với thay đổi registry, service hay package, chạy thử và đánh giá khả năng phục hồi trước rollout diện rộng.
+- Use HTTPS properly or a remoting method secured according to policy; manage certificates, firewalls, and authenticated identities.
+- Grant only the Windows permissions needed to complete the job, separating lab, staging, and production permissions.
+- Restrict which machines are permitted to connect to the WinRM listener, and review audit logs and remoting events.
+- Understand that `become: true` on Windows has different behavior and requirements than on Unix; do not assume every Windows account has privileges like `sudo` on Linux.
+- For registry, service, or package changes, test first and evaluate recovery options before rolling out widely.
 
-Vì đây là mô hình agentless, **không cài agent** không có nghĩa là **không có bề mặt tấn công**. WinRM/PSRP, tài khoản kết nối và quyền trên controller vẫn phải được quản trị.
+Because this is an agentless model, **having no agent installed** does not mean **having no attack surface**. WinRM/PSRP, connection accounts, and controller permissions must still be governed.
 
-## 11. Kiểm tra trước khi thay đổi cấu hình Windows
+## 11. Checking Before Modifying Windows Configuration
 
-Trước khi chạy các task có thể làm thay đổi máy, nên kiểm tra theo tầng:
+Before running tasks that can modify machines, verify in layers:
 
-1. **Kiểm tra inventory:** dùng `ansible-inventory --graph` và `--list-hosts` để biết sẽ chọn những host nào.
-2. **Kiểm tra cấu trúc:** dùng `--syntax-check` với playbook và collection đúng phiên bản; kiểm tra riêng các yêu cầu của Windows modules.
-3. **Kiểm tra kết nối:** chạy `ansible.windows.win_ping` trên một host thử nghiệm với đúng credential.
-4. **Chạy thử:** áp dụng `--check --diff` cho những module hỗ trợ, trên staging hoặc phạm vi nhỏ; đọc tài liệu về check mode của từng module.
-5. **Giới hạn rollout:** dùng `--limit` và cân nhắc `serial` khi cập nhật nhiều Windows servers.
-6. **Xác nhận sau chạy:** kiểm tra trạng thái dịch vụ, registry, file cấu hình và ứng dụng trên máy đích; ghi nhận phiên bản playbook đã triển khai.
+1. **Check inventory:** use `ansible-inventory --graph` and `--list-hosts` to see which hosts will be selected.
+2. **Check structure:** use `--syntax-check` with the right playbook and collection versions; verify Windows module requirements separately.
+3. **Check connectivity:** run `ansible.windows.win_ping` on a test host with the proper credentials.
+4. **Dry run:** apply `--check --diff` for modules that support it, on staging or a narrow scope; read each module's check-mode documentation.
+5. **Limit rollout:** use `--limit` and consider `serial` when updating multiple Windows servers.
+6. **Post-run verification:** check service status, registry, configuration files, and applications on the target machine; record the deployed playbook version.
 
-Ví dụ:
+Example:
 
 ```bash
 ansible-playbook -i inventories/windows/hosts.yml \
@@ -409,80 +409,80 @@ ansible-playbook -i inventories/windows/hosts.yml \
   --vault-id lab@prompt
 ```
 
-**Lưu ý:** `--check` không phải mô phỏng hoàn hảo tất cả Windows modules; module không hỗ trợ có thể bị bỏ qua hoặc không cho đủ dữ liệu dự đoán. Task được đặt `check_mode: false` có thể thực thi thật ngay cả khi gọi `--check`. `--diff` cũng có thể chứa bí mật nếu playbook render dữ liệu nhạy cảm. Đọc logic playbook trước khi dùng các tùy chọn này trên máy quan trọng.
+**Note:** `--check` is not a perfect simulation of all Windows modules; unsupported modules may be skipped or fail to provide enough predictive data. A task with `check_mode: false` can execute for real even when `--check` is passed. `--diff` can also expose secrets if the playbook renders sensitive data. Read the playbook logic before using these options on critical machines.
 
-## 12. Các lỗi thường gặp và cách xác định lỗi ở phía nào
+## 12. Common Errors and How to Identify Which Side Is at Fault
 
-| Triệu chứng | Phía cần kiểm tra trước | Nguyên nhân phổ biến |
+| Symptom | Side to check first | Common cause |
 | --- | --- | --- |
-| `ansible-playbook` không tồn tại | **Control node** | Chưa cài Ansible, chưa kích hoạt virtualenv, sai PATH |
-| `No module named winrm` hoặc lỗi Python dependency | **Control node** | Chưa cài `pywinrm` vào đúng Python environment |
-| `couldn't resolve module/action 'ansible.windows.win_ping'` | **Control node** | Chưa cài collection `ansible.windows` hoặc sai FQCN/collection path |
-| Không phân giải tên Windows host | Controller / DNS / inventory | `ansible_host` sai hoặc DNS không truy cập được |
-| `Connection timeout` tới 5986 | Mạng và **Windows managed node** | WinRM listener chưa hoạt động, firewall chặn, sai port hoặc không có route |
-| TLS certificate verify failed | Windows TLS và trust store phía controller | Chứng chỉ tự ký chưa được tin cậy, sai hostname hoặc CA |
-| HTTP 401 / authentication failed | Windows identity và WinRM | Sai tài khoản/mật khẩu, thiếu quyền hoặc transport không phù hợp |
-| `win_ping` thành công nhưng `win_service` thất bại | **Windows managed node** | Không đủ quyền, service không tồn tại, policy hoặc tham số không hợp lệ |
-| Module `ansible.builtin.command` không chạy trên Windows | Playbook/module selection | Dùng nhầm module Unix thay cho `ansible.windows.win_command` |
-| `--syntax-check` qua nhưng chạy thật lỗi | Runtime Windows hoặc dữ liệu lúc chạy | Cú pháp hợp lệ không bảo đảm listener, quyền, đường dẫn và service |
+| `ansible-playbook` not found | **Control node** | Ansible not installed, virtualenv not activated, wrong PATH |
+| `No module named winrm` or Python dependency error | **Control node** | `pywinrm` not installed in the right Python environment |
+| `couldn't resolve module/action 'ansible.windows.win_ping'` | **Control node** | `ansible.windows` collection not installed or wrong FQCN/collection path |
+| Cannot resolve Windows hostname | Controller / DNS / inventory | Wrong `ansible_host` or unreachable DNS |
+| `Connection timeout` to 5986 | Network and **Windows managed node** | WinRM listener not running, blocked by firewall, wrong port, or no route |
+| TLS certificate verify failed | Windows TLS and controller trust store | Untrusted self-signed certificate, wrong hostname, or CA issue |
+| HTTP 401 / authentication failed | Windows identity and WinRM | Wrong username/password, missing permissions, or incompatible transport |
+| `win_ping` succeeds but `win_service` fails | **Windows managed node** | Insufficient permissions, service does not exist, policy, or invalid parameters |
+| `ansible.builtin.command` module fails on Windows | Playbook/module selection | Mistakenly using a Unix module instead of `ansible.windows.win_command` |
+| `--syntax-check` passes but real run fails | Windows runtime or runtime data | Valid syntax does not guarantee listener, permissions, paths, and services |
 
-Một cách tìm nguyên nhân hiệu quả là xác định **bước lỗi xảy ra**:
+An effective root-cause method is to identify **the step where the failure occurs**:
 
-1. Không khởi động được Ansible → xem controller và môi trường Python.
-2. Không tìm được module → xem collection và cách gọi FQCN.
-3. Không kết nối được máy → xem inventory, tên host, cổng, firewall và listener.
-4. Kết nối được nhưng không xác thực → xem credential, transport, TLS và policy.
-5. Chạy được `win_ping` nhưng task cấu hình lỗi → xem module, quyền, giá trị biến và trạng thái Windows.
+1. Ansible fails to start → check the controller and Python environment.
+2. Module not found → check collections and FQCN usage.
+3. Cannot connect to host → check inventory, hostname, port, firewall, and listener.
+4. Connected but authentication fails → check credentials, transport, TLS, and policy.
+5. `win_ping` works but configuration task fails → check module, permissions, variable values, and Windows state.
 
-Trong quá trình chẩn đoán, có thể tăng mức thông tin bằng `-v`/`-vv` khi cần, nhưng tránh ghi hoặc chia sẻ output chứa thông tin nhạy cảm. Không đăng mật khẩu, secret Vault hay log authentication đầy đủ lên issue công khai.
+During diagnosis, you can increase verbosity with `-v`/`-vv` when needed, but avoid logging or sharing output containing sensitive information. Do not post passwords, Vault secrets, or full authentication logs to public issues.
 
-## 13. Bài thực hành: đọc một mô hình và dự đoán nơi thực thi
+## 13. Practice Exercise: Reading a Setup and Predicting Where Execution Happens
 
-Giả sử người vận hành đang ở máy Linux tên `automation-runner`, có Ansible và inventory cấu hình Windows host `win-lab.example.test`. Với mỗi bước, xác định **controller** hay **Windows managed node** chịu trách nhiệm.
+Suppose the operator is on a Linux machine named `automation-runner`, with Ansible and an inventory configured for the Windows host `win-lab.example.test`. For each step, determine whether the **controller** or the **Windows managed node** is responsible.
 
-| Bước | Thực hiện ở đâu? | Giải thích |
+| Step | Where does it run? | Explanation |
 | --- | --- | --- |
-| Chạy `ansible-playbook -i ...` | Controller | Người vận hành/CI khởi động Ansible |
-| Đọc `inventories/windows/hosts.yml` | Controller | Ansible xác định máy đích và transport |
-| Đọc/mở khóa file biến Vault | Controller | Cung cấp dữ liệu cần thiết cho task |
-| Dùng `pywinrm` để tạo kết nối | Controller | Python library cung cấp giao tiếp WinRM |
-| Nhận yêu cầu WinRM | Windows đích | Dịch vụ remoting xử lý yêu cầu |
-| Chạy `win_command: hostname` | Windows đích | Module chạy lệnh Windows |
-| Tạo `C:\ProgramData\ExampleApp` | Windows đích | Là thay đổi file system của host đích |
-| Tổng hợp kết quả `ok`/`changed`/`failed` | Controller | Ansible hiển thị kết quả toàn play |
+| Run `ansible-playbook -i ...` | Controller | Operator/CI starts Ansible |
+| Read `inventories/windows/hosts.yml` | Controller | Ansible determines target host and transport |
+| Read/decrypt Vault variable file | Controller | Supplies required data to the task |
+| Use `pywinrm` to establish connection | Controller | Python library provides WinRM communication |
+| Receive WinRM request | Target Windows | Remoting service processes the request |
+| Run `win_command: hostname` | Target Windows | Module executes the Windows command |
+| Create `C:\ProgramData\ExampleApp` | Target Windows | Filesystem change on the target host |
+| Aggregate `ok`/`changed`/`failed` results | Controller | Ansible displays results for the whole play |
 
-### Bài tập mở rộng
+### Extension exercises
 
-1. Dùng lệnh nào kiểm tra Ansible và Python environment ở controller?
-2. Khi `ansible.windows.win_ping` thất bại vì TLS certificate, có nên chuyển sang `ansible.builtin.ping` không? Vì sao?
-3. Vì sao có thể dùng cùng một control node để quản lý cả Windows và Linux?
-4. Trong playbook dùng `ansible.windows.win_template`, `src` và `dest` thường nằm trên hai phía nào?
-5. Khi `win_ping` đã thành công nhưng task quản lý Windows Service trả lỗi Access Denied, nên kiểm tra ở đâu?
-6. Một Windows laptop cài WSL và chạy Ansible trong Ubuntu. Hệ điều hành nào đang thực thi `ansible-playbook`?
+1. Which command checks Ansible and the Python environment on the controller?
+2. When `ansible.windows.win_ping` fails due to a TLS certificate error, should you switch to `ansible.builtin.ping`? Why or why not?
+3. Why can the same control node manage both Windows and Linux?
+4. In a playbook using `ansible.windows.win_template`, on which two sides do `src` and `dest` typically reside?
+5. When `win_ping` succeeds but a Windows Service management task returns Access Denied, where should you investigate?
+6. A Windows laptop has WSL installed and runs Ansible inside Ubuntu. Which operating system is executing `ansible-playbook`?
 
-**Đáp án gợi ý:**
+**Suggested answers:**
 
-1. Trên controller, chạy `ansible --version` và kiểm tra môi trường Python/collection cần dùng.
-2. Không. `ansible.builtin.ping` là module kiểm tra phù hợp kiểu managed node Unix; lỗi TLS là vấn đề kênh kết nối/CA/hostname, không phải lỗi lựa chọn module ping.
-3. Controller quyết định connection plugin và module theo từng host/play; Windows có thể dùng WinRM/PSRP và Linux dùng SSH.
-4. Thông thường `src` là file template trên controller; `dest` là đường dẫn Windows đích.
-5. Kiểm tra quyền và policy của tài khoản Windows, quyền cần cho dịch vụ, cùng hành vi module `win_service` trên máy đích.
-6. **Linux trong WSL** chạy Ansible. Máy chủ vật lý dùng Windows không có nghĩa tiến trình Ansible chạy như native Windows control node.
+1. On the controller, run `ansible --version` and inspect the Python environment/collections in use.
+2. No. `ansible.builtin.ping` is a test module for Unix-style managed nodes; a TLS error is a connection-channel/CA/hostname issue, not a ping module selection error.
+3. The controller chooses the connection plugin and modules per host/play; Windows can use WinRM/PSRP and Linux can use SSH.
+4. Typically `src` is a template file on the controller; `dest` is a path on the target Windows machine.
+5. Check the Windows account's privileges and policies, permissions required for the service, and `win_service` module behavior on the target machine.
+6. **Linux inside WSL** runs Ansible. Having a physical host running Windows does not mean the Ansible process runs as a native Windows control node.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- **Control node** chạy Ansible, nắm playbook/inventory, xử lý biến và điều phối kết nối; thông thường sử dụng môi trường Linux/macOS được hỗ trợ.
-- **Windows managed node** nhận task qua WinRM/PSRP hoặc kết nối phù hợp, thực thi PowerShell và thay đổi cấu hình Windows; thường **không cần Ansible agent hoặc Python**.
-- **WinRM/PSRP là tầng kết nối**, **`ansible.windows.*` là tầng module/tác vụ**. Module `win_ping` kiểm tra chạy module, không phải ICMP ping.
-- **Đường dẫn và bí mật có vị trí rõ ràng:** template thường nằm trên controller, đường dẫn `C:\...` của `dest` nằm trên Windows, mật khẩu xác thực phải được bảo vệ.
-- **Một controller có thể quản lý nhiều loại host** nếu inventory, collection, connection plugin và quyền được cấu hình đúng.
-- **Kiểm tra theo tầng:** Ansible/Python → collections → mạng/remoting → xác thực → quyền/task Windows, sau đó kiểm tra thay đổi trên phạm vi nhỏ trước khi rollout.
+- **The control node** runs Ansible, holds playbooks/inventory, processes variables, and orchestrates connections; it typically uses a supported Linux/macOS environment.
+- **The Windows managed node** receives tasks over WinRM/PSRP or an appropriate connection, executes PowerShell, and modifies Windows configuration; it typically **needs no Ansible agent or Python**.
+- **WinRM/PSRP is the connection layer**, and **`ansible.windows.*` is the module/task layer**. The `win_ping` module tests module execution, not ICMP ping.
+- **Paths and secrets have clear locations:** templates usually live on the controller, `C:\...` paths in `dest` live on Windows, and authentication passwords must be protected.
+- **One controller can manage multiple host types** if inventories, collections, connection plugins, and permissions are properly configured.
+- **Verify in layers:** Ansible/Python → collections → network/remoting → authentication → Windows permissions/tasks, then test changes on a narrow scope before rolling out.
 
-### Tài liệu tham khảo
+### References
 
-- [Ansible Documentation — Using Ansible and Windows](https://docs.ansible.com/ansible/latest/os_guide/intro_windows.html): tổng quan khả năng quản lý Windows và yêu cầu kiến trúc.
-- [Ansible Documentation — Setting up a Windows host](https://docs.ansible.com/ansible/latest/os_guide/windows_setup.html): điều kiện Windows, PowerShell và remoting.
-- [Ansible Documentation — Windows Remote Management](https://docs.ansible.com/ansible/latest/os_guide/windows_winrm.html): WinRM, authentication, HTTPS và options kết nối.
-- [Ansible Documentation — Windows SSH](https://docs.ansible.com/ansible/latest/os_guide/windows_ssh.html): lựa chọn kết nối SSH với Windows.
-- [Ansible Documentation — ansible.windows collection](https://docs.ansible.com/ansible/latest/collections/ansible/windows/index.html): các module chuyên dụng cho Windows.
-- [Ansible Documentation — Control node and managed nodes](https://docs.ansible.com/ansible/latest/getting_started/basic_concepts.html): kiến thức nền về control node, managed node và inventory.
+- [Ansible Documentation — Using Ansible and Windows](https://docs.ansible.com/ansible/latest/os_guide/intro_windows.html): overview of Windows management capabilities and architectural requirements.
+- [Ansible Documentation — Setting up a Windows host](https://docs.ansible.com/ansible/latest/os_guide/windows_setup.html): Windows prerequisites, PowerShell, and remoting.
+- [Ansible Documentation — Windows Remote Management](https://docs.ansible.com/ansible/latest/os_guide/windows_winrm.html): WinRM, authentication, HTTPS, and connection options.
+- [Ansible Documentation — Windows SSH](https://docs.ansible.com/ansible/latest/os_guide/windows_ssh.html): SSH connection option for Windows.
+- [Ansible Documentation — ansible.windows collection](https://docs.ansible.com/ansible/latest/collections/ansible/windows/index.html): dedicated modules for Windows.
+- [Ansible Documentation — Control node and managed nodes](https://docs.ansible.com/ansible/latest/getting_started/basic_concepts.html): foundational concepts on control nodes, managed nodes, and inventories.

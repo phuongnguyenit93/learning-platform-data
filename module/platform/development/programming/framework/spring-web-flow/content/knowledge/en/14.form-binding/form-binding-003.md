@@ -1,21 +1,21 @@
-# Binder và danh sách thuộc tính được phép nhận dữ liệu trong Spring Web Flow
+# Binder and the Allowed Property List in Spring Web Flow
 
-Một form nhiều bước có thể chứa hàng chục thuộc tính: tên người liên hệ, email, địa chỉ giao hàng, lựa chọn dịch vụ và ghi chú. Nhưng đối tượng Java dùng làm model đôi khi còn chứa các trường nội bộ như `accountId`, `role`, `approved`, `price` hoặc phiên bản dữ liệu. Nếu ứng dụng tự động chép mọi tham số HTTP vào model, người dùng có thể gửi thêm thuộc tính không xuất hiện trên giao diện và làm thay đổi dữ liệu ngoài ý muốn. Spring Web Flow cung cấp **binder** để quy định tường minh những thuộc tính nào của một `view-state` được phép nhận dữ liệu từ request.
+A multi-step form may hold dozens of properties: contact name, email, shipping address, service choices, and notes. Yet the Java object serving as the model sometimes also contains internal fields like `accountId`, `role`, `approved`, `price`, or a data version. If the application automatically copies every HTTP parameter onto the model, a user could send extra properties absent from the UI and alter data unintentionally. Spring Web Flow provides a **binder** to explicitly declare which properties of a `view-state` are allowed to receive request data.
 
-Trong chương **Liên kết biểu mẫu** của `SPRING_WEB_FLOW`, chúng ta tập trung vào hai phần tử **`<binder>`** và **`<binding>`**, cách chúng phối hợp với `model`, event, transition, validation và scope trong một hành trình nhiều bước. Đây là một lớp kiểm soát dữ liệu đầu vào quan trọng; kiểm tra quyền và quy tắc nghiệp vụ vẫn phải được thực hiện tại service.
+In this **Form Binding** chapter of `SPRING_WEB_FLOW`, we focus on **`<binder>`** and **`<binding>`**, and how they coordinate with `model`, events, transitions, validation, and scopes across a multi-step journey. This is a key layer of input control; authorization checks and business rules must still be enforced in services.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích quá trình **data binding** và vì sao cần một danh sách thuộc tính được phép nhận dữ liệu (*allowlist*).
-- Cấu hình `<binder>` trong `<view-state>` và khai báo các `<binding property="...">` cụ thể.
-- Phân biệt `required` của binding với validation kiểu `@NotBlank`, `@Email` và các quy tắc nghiệp vụ.
-- Thiết kế DTO/form model độc lập với entity đã lưu, kể cả thuộc tính lồng nhau.
-- Chọn `bind="false"` hoặc `validate="false"` cho event Hủy/Quay lại khi thích hợp.
-- Kiểm thử request có thêm trường trái phép, lỗi kiểu dữ liệu, form không hợp lệ và hành vi qua nhiều state.
+- Explain **data binding** and why an allowlist of bindable properties is necessary.
+- Configure `<binder>` inside `<view-state>` and declare specific `<binding property="...">` entries.
+- Distinguish binding's `required` from validation like `@NotBlank`, `@Email`, and business rules.
+- Design a DTO/form model independent of persisted entities, including nested properties.
+- Choose `bind="false"` or `validate="false"` for Cancel/Back events when appropriate.
+- Test requests containing unauthorized extra fields, type errors, invalid forms, and behavior across multiple states.
 
-## 1. Binder nằm ở đâu trong luồng xử lý form?
+## 1. Where Does the Binder Sit in Form Processing?
 
-Trong Web Flow, một `view-state` thường khai báo `model` là đối tượng dùng nhận dữ liệu người dùng gửi. Ví dụ:
+In Web Flow, a `view-state` typically declares `model` as the target object receiving user-submitted data. For example:
 
 ```xml
 <view-state id="editProfile" view="profile/edit" model="profileForm">
@@ -23,28 +23,28 @@ Trong Web Flow, một `view-state` thường khai báo `model` là đối tượ
 </view-state>
 ```
 
-Khi request mang event `next` tới execution đang ở `editProfile`, Web Flow có thể thực hiện **binding**: đọc các giá trị từ request, tìm thuộc tính trong `profileForm`, chuyển đổi kiểu và ghi các giá trị hợp lệ vào model. Sau đó cơ chế validation/transition theo cấu hình quyết định có thể rời state hay phải hiển thị lại lỗi.
+When a request carrying the `next` event arrives for an execution currently in `editProfile`, Web Flow can perform **binding**: reading values from the request, locating properties on `profileForm`, converting types, and writing valid values into the model. Configured validation/transition logic then determines whether to leave the state or redisplay errors.
 
-Nếu không giới hạn các thuộc tính có thể bind, một field không có trên HTML vẫn có thể được gửi bằng HTTP client. Browser chỉ là một client; việc “ẩn input” hay “không render nút chỉnh sửa” không bảo đảm client sẽ không tự thêm tham số.
+Without restricting bindable properties, a field absent from the HTML can still be submitted via an HTTP client. The browser is just a client; "hiding an input" or "not rendering an edit button" does not guarantee the client will not append parameters.
 
 ```mermaid
 flowchart TD
-    A["POST flowExecutionUrl + event + form fields"] --> B["Khôi phục flow execution"]
-    B --> C["Xác định view-state và model"]
-    C --> D["Binder: chỉ cho phép field đã khai báo"]
-    D --> E["Chuyển đổi kiểu / ghi model"]
+    A["POST flowExecutionUrl + event + form fields"] --> B["Restore flow execution"]
+    B --> C["Identify view-state and model"]
+    C --> D["Binder: allow only declared fields"]
+    D --> E["Convert types / write to model"]
     E --> F["Validation"]
-    F --> G{"Dữ liệu hợp lệ?"}
-    G -->|Có| H["Thực hiện transition tới state tiếp"]
-    G -->|Không| I["Giữ view-state, hiển thị lỗi"]
-    H --> J["Service kiểm tra quyền và nghiệp vụ khi lưu"]
+    F --> G{"Data valid?"}
+    G -->|Yes| H["Take transition to next state"]
+    G -->|No| I["Stay in view-state, display errors"]
+    H --> J["Service verifies permissions and rules when saving"]
 ```
 
-Sơ đồ biểu diễn **đường submit thông thường** từ một `view-state` có model. Chính sách binding/validation cụ thể có thể được điều chỉnh trên transition; không phải mọi event đều bắt buộc bind, chẳng hạn Hủy có thể dùng `bind="false"`.
+The diagram shows the **typical submit path** from a `view-state` with a model. Specific binding/validation policies can be adjusted on transitions; not every event must bind—for example, Cancel can use `bind="false"`.
 
-## 2. `<binder>` và `<binding>`: danh sách được phép
+## 2. `<binder>` and `<binding>`: The Allowlist
 
-Cách giới hạn field trực tiếp trong flow XML:
+How to restrict fields directly in flow XML:
 
 ```xml
 <view-state id="editProfile"
@@ -59,38 +59,38 @@ Cách giới hạn field trực tiếp trong flow XML:
 </view-state>
 ```
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `model="profileForm"` | Chọn form object làm đích của binding tại view-state |
-| `<binder>` | Xác định các binding được phép trong state |
-| `<binding property="displayName" />` | Cho phép request gán `profileForm.displayName` |
-| `<binding property="contactEmail" />` | Cho phép request gán `profileForm.contactEmail` |
-| `<binding property="address.city" />` | Cho phép gán thuộc tính lồng nhau khi đường dẫn và object trung gian hợp lệ |
-| `required="true"` | Đánh dấu binding cần có trong quá trình bind; không thay thế validation giá trị |
+| `model="profileForm"` | Selects the form object as the binding target in this view-state |
+| `<binder>` | Defines the bindings allowed in this state |
+| `<binding property="displayName" />` | Allows the request to set `profileForm.displayName` |
+| `<binding property="contactEmail" />` | Allows the request to set `profileForm.contactEmail` |
+| `<binding property="address.city" />` | Allows setting a nested property when the path and intermediate object are valid |
+| `required="true"` | Marks the binding as required during bind; does not replace value validation |
 
-Khi dùng binder với danh sách tường minh, những field **không nằm trong danh sách** không được đưa vào model bởi binder của view-state này. Chẳng hạn request có `role=ADMIN` hoặc `enabled=true` không làm các thuộc tính đó tự trở thành dữ liệu được bind thông qua cấu hình trên.
+When using a binder with an explicit list, fields **not on the list** are not written to the model by this view-state's binder. For example, a request containing `role=ADMIN` or `enabled=true` will not automatically bind those properties through this configuration.
 
-**Quy tắc an toàn:** hãy liệt kê đúng trường được phép nhập, không duyệt qua mọi tham số request để gán vào object bằng reflection hoặc copy tự động. Khi yêu cầu sản phẩm thay đổi, cập nhật allowlist có chủ đích cùng với UI và các bài kiểm thử.
+**Safety rule:** list the exact fields permitted for input rather than iterating over all request parameters and copying them via reflection or auto-mapping. When product requirements change, update the allowlist intentionally alongside the UI and tests.
 
-### Required binding có giống `@NotBlank` không?
+### Is Required Binding the Same as `@NotBlank`?
 
-Không. Tính chất `required` của một `<binding>` tập trung vào **sự tham gia của thuộc tính trong thao tác binding**. Nó không chứng minh chuỗi có nội dung hợp lệ, giá trị số ở đúng khoảng hoặc một địa chỉ email có định dạng đúng. Các kiểm tra này thuộc trách nhiệm của validator và service:
+No. A `<binding>`'s `required` attribute focuses on **the property's participation in the binding operation**. It does not prove a string has meaningful content, a number falls within range, or an email address is well-formed. Those checks belong to validators and services:
 
-| Kiểm soát | Câu hỏi cần trả lời | Ví dụ |
+| Control | Question to answer | Example |
 | --- | --- | --- |
-| Allowlist của binder | Trường này có được phép gửi từ client không? | Chỉ nhận `displayName`, `contactEmail`, `address.city` |
-| `required` của binding | Trường cần được cung cấp trong lượt bind không? | `contactEmail` phải có dữ liệu để bind |
-| Chuyển đổi kiểu | Chuỗi HTTP có chuyển được sang kiểu property không? | `age=abc` không đổi được sang `Integer` |
-| Validation của form | Giá trị có đúng format/constraint không? | Email hợp lệ, tên không rỗng |
-| Service/domain validation | Người dùng có quyền và dữ liệu có hợp nghiệp vụ không? | Chỉ được sửa hồ sơ của mình; không tự nâng quyền |
+| Binder allowlist | Is the client allowed to submit this field? | Accept only `displayName`, `contactEmail`, `address.city` |
+| Binding `required` | Must this field be supplied in this bind pass? | `contactEmail` must have data to bind |
+| Type conversion | Can the HTTP string convert to the property's type? | `age=abc` cannot convert to `Integer` |
+| Form validation | Does the value satisfy format/constraints? | Valid email, non-empty name |
+| Service/domain validation | Is the user authorized and is data business-valid? | Can edit only their own profile; cannot escalate privileges |
 
-Tùy phiên bản và cách cấu hình binding, lỗi thiếu trường bắt buộc hoặc lỗi conversion được phản ánh qua message/binding error thích hợp. Không nên xây dựng bảo mật chỉ dựa vào thông báo lỗi của view: service vẫn kiểm tra dữ liệu đầu vào ở ranh giới ghi.
+Depending on version and binding setup, missing required fields or conversion errors are surfaced via appropriate messages/binding errors. Do not build security solely on view error messages: services must still validate inputs at write boundaries.
 
-## 3. Ví dụ thực tế: wizard chỉnh sửa thông tin liên hệ
+## 3. Practical Example: Contact Information Edit Wizard
 
-Giả sử người dùng vào `/profile/edit?accountId=42`, sửa tên, email và thành phố, xem lại rồi mới bấm Lưu. Ứng dụng cần giữ dữ liệu giữa các state mà không cho client sửa `accountId`, `role` hoặc `emailVerified`.
+Suppose a user navigates to `/profile/edit?accountId=42`, updates their name, email, and city, reviews them, and then clicks Save. The application must retain data across states without letting the client modify `accountId`, `role`, or `emailVerified`.
 
-### 3.1. Tạo form model riêng
+### 3.1. Create a Separate Form Model
 
 ```java
 package com.example.profile;
@@ -102,7 +102,7 @@ public class ProfileEditForm implements Serializable {
     private String contactEmail;
     private AddressForm address = new AddressForm();
 
-    // Các field chỉ server quản lý, tuyệt đối không cho binder sửa.
+    // Server-managed fields; the binder must never modify these.
     private Long loadedVersion;
     private boolean emailVerified;
 
@@ -130,11 +130,11 @@ public class ProfileEditForm implements Serializable {
 }
 ```
 
-Trong ứng dụng thực tế, model nên chỉ chứa dữ liệu cần cho hành trình; có thể loại hẳn những field nhạy cảm như `emailVerified` khỏi form object để giảm bề mặt tấn công. Ở đây field chỉ server quản lý được giữ trong ví dụ để minh họa vì sao binder **không được phép** ghi chúng.
+In a real application, the model should only hold data needed for the journey; sensitive fields like `emailVerified` can be omitted from the form object entirely to shrink the attack surface. Here, server-managed fields are kept in the example to illustrate why the binder **must not** be permitted to write them.
 
-Đối với đường dẫn lồng nhau `address.city`, `getAddress()` cần trả object hợp lệ. Ví dụ khởi tạo `AddressForm` ngay trong class để binding không phụ thuộc vào một tham chiếu `null`. Khi model có danh sách hoặc cấu trúc động, phải giới hạn index, kích thước và dữ liệu hợp lệ; không mở binder vô hạn vào một object graph lớn.
+For the nested path `address.city`, `getAddress()` must return a valid object. The example initializes `AddressForm` directly in the class so binding does not depend on a `null` reference. When a model has lists or dynamic structures, bound indices, sizes, and valid entries; never open an unbounded binder over a large object graph.
 
-### 3.2. Flow XML với allowlist cụ thể
+### 3.2. Flow XML with an Explicit Allowlist
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -177,43 +177,43 @@ Trong ứng dụng thực tế, model nên chỉ chứa dữ liệu cần cho h�
 </flow>
 ```
 
-`profileService` là bean do ứng dụng viết. Trong ví dụ này, `loadEditableForm` kiểm tra quyền và trả `ProfileEditForm`, còn `saveChanges` cần trả outcome phù hợp như `"success"`/`"conflict"` nếu xử lý lỗi nghiệp vụ dự kiến bằng transition tương ứng. Các exception bảo mật hoặc lỗi hệ thống phải được xử lý rõ ràng; không giả định exception tự biến thành event `conflict`.
+`profileService` is an application-authored bean. In this example, `loadEditableForm` checks permissions and returns `ProfileEditForm`, while `saveChanges` returns an appropriate outcome such as `"success"`/`"conflict"` if expected business errors are handled via transitions. Security exceptions or system errors must be handled explicitly; never assume an exception automatically becomes a `conflict` event.
 
-**Tại sao `accountId` không nằm trong binder?** `accountId` là input được xác định lúc khởi chạy flow, dùng để chọn đối tượng nghiệp vụ trong service. Form của màn `edit` chỉ có quyền sửa đúng những trường người dùng được phép. Dù client tự gửi tham số `accountId=999` trong POST, action ghi dữ liệu phải sử dụng ngữ cảnh đã xác thực và kiểm tra quyền lại tại service.
+**Why isn't `accountId` in the binder?** `accountId` is an input determined when launching the flow, used to look up the business object in the service. The `edit` screen's form is only authorized to modify the fields the user is permitted to edit. Even if a client sends `accountId=999` in a POST, the persistence action must use the authenticated context and re-verify authorization in the service.
 
-### 3.3. JSP gửi form và event theo đúng execution
+### 3.3. JSP Submitting Form and Events to the Active Execution
 
-Ví dụ view dùng Spring form tags (cần khai báo taglib `form` trong JSP):
+Example view using Spring form tags (ensure the `form` taglib is declared in the JSP):
 
 ```jsp
 <form:form method="post" modelAttribute="profileForm"
            action="${flowExecutionUrl}">
-    <label for="displayName">Tên hiển thị</label>
+    <label for="displayName">Display Name</label>
     <form:input path="displayName" id="displayName" />
     <form:errors path="displayName" />
 
-    <label for="contactEmail">Email liên hệ</label>
+    <label for="contactEmail">Contact Email</label>
     <form:input path="contactEmail" id="contactEmail" />
     <form:errors path="contactEmail" />
 
-    <label for="city">Thành phố</label>
+    <label for="city">City</label>
     <form:input path="address.city" id="city" />
     <form:errors path="address.city" />
 
     <button type="submit" name="_eventId_next" value="1">
-        Xem lại
+        Review
     </button>
     <button type="submit" name="_eventId_cancel" value="1">
-        Hủy
+        Cancel
     </button>
 </form:form>
 ```
 
-`${flowExecutionUrl}` giúp form submit về **đúng execution**, còn `_eventId_next` và `_eventId_cancel` phát các event tương ứng. Event parameter không phải property cần thêm vào `<binder>`. Với Spring Security, phải gửi CSRF token đúng theo cấu hình; dữ liệu hiển thị và attribute HTML cần được escape phù hợp. Đoạn JSP là ví dụ về binding và event, chưa phải toàn bộ trang production.
+`${flowExecutionUrl}` submits the form to **the active execution**, while `_eventId_next` and `_eventId_cancel` trigger their respective events. Event parameters are not properties to add to `<binder>`. With Spring Security, send the CSRF token as configured; displayed data and HTML attributes must be properly escaped. This JSP snippet illustrates binding and events, not a complete production page.
 
-## 4. Điều gì xảy ra nếu client gửi field không được phép?
+## 4. What Happens If the Client Sends Disallowed Fields?
 
-Giả sử UI chỉ cho người dùng sửa tên và email, nhưng có người mở DevTools hoặc gửi request thủ công:
+Suppose the UI only lets the user edit name and email, yet someone opens DevTools or sends a crafted request:
 
 ```http
 POST /profile/edit?execution=e1s1
@@ -228,37 +228,37 @@ _eventId_next=1
 &role=ADMIN
 ```
 
-Những dòng `&...` trong ví dụ được tách ra để dễ đọc; form URL encoded thực tế có thể gửi các cặp key/value trên cùng một dòng. Binder allowlist ở `edit` chỉ chấp nhận `displayName`, `contactEmail` và `address.city`. Các trường khác không được binder này dùng để cập nhật model.
+Line breaks before `&...` in the example are for readability; real URL-encoded forms send key/value pairs on one line. The binder allowlist in `edit` accepts only `displayName`, `contactEmail`, and `address.city`. The other fields are not used by this binder to update the model.
 
-Tuy nhiên cần hiểu giới hạn của lớp bảo vệ này:
+However, understand the limits of this layer of protection:
 
-- Binder kiểm soát **thuộc tính được cập nhật qua một lần binding tại view-state**, không phải quyền nghiệp vụ chung.
-- Những API hoặc controller khác cập nhật entity vẫn phải có cơ chế bảo vệ riêng.
-- Client có thể sửa cả những trường **được phép** (ví dụ email), nên vẫn cần kiểm tra giá trị và quyền.
-- Không được dùng `requestParameters.role` ở một action khác để tự cập nhật quyền; cách đó đi vòng qua binder.
-- Form object có thể chứa field nhạy cảm bị ứng dụng tự cập nhật sai trong code Java; allowlist không ngăn lỗi nghiệp vụ đó.
+- The binder controls **properties updated during a binding pass in a view-state**, not general business authorization.
+- Other APIs or controllers that update the entity must have their own protections.
+- Clients can still modify **allowed** fields (such as email), so value and permission checks are still needed.
+- Never read `requestParameters.role` in another action to update permissions; that bypasses the binder.
+- A form object may have sensitive fields mistakenly updated elsewhere in Java code; the allowlist does not prevent that logic bug.
 
-Đối với dữ liệu quan trọng, cách an toàn là **DTO nhỏ + binder allowlist + service chỉ chép thuộc tính được phép** vào entity đã tải lại và đã xác thực quyền. Không dùng cùng một entity đầy đủ làm model editable nếu không cần.
+For sensitive data, the safe pattern is **small DTO + binder allowlist + service copying only permitted properties** onto a freshly loaded, authorization-checked entity. Avoid exposing a full domain entity directly as an editable model unless necessary.
 
-### Binder có tự loại bỏ dữ liệu nguy hiểm trong chuỗi không?
+### Does the Binder Sanitize Dangerous Content Inside Strings?
 
-Không. Allowlist không phải bộ lọc XSS, SQL injection hay kiểm tra nội dung. Chuỗi `displayName` vẫn có thể chứa ký tự đặc biệt, mã HTML hoặc dữ liệu quá dài. Tầng view phải escape đầu ra; service/validator áp dụng constraint; tầng truy cập dữ liệu dùng parameterized query hoặc ORM đúng cách.
+No. An allowlist is not an XSS filter, SQL injection defense, or content validator. A `displayName` string can still contain special characters, HTML markup, or excessive length. The view layer must escape output; services/validators enforce constraints; the data access layer uses parameterized queries or proper ORM usage.
 
-## 5. Required, type conversion và validation
+## 5. Required, Type Conversion, and Validation
 
-Khi một field được phép bind, Web Flow vẫn phải chuyển dữ liệu HTTP thành kiểu Java. Ví dụ `age=abc` không thể chuyển sang `Integer`; ngày tháng có thể cần converter/formatter theo locale; danh sách ID có thể cần converter đã cấu hình.
+Once a field is allowed to bind, Web Flow still has to convert HTTP data into Java types. For example, `age=abc` cannot convert to `Integer`; dates may need locale-aware converters/formatters; ID lists may require a configured converter.
 
-Một mô hình kiểm soát phù hợp:
+A layered control model:
 
-| Bước | Trách nhiệm | Ví dụ |
+| Step | Responsibility | Example |
 | --- | --- | --- |
-| Binder allowlist | Chọn property cho phép client gán | `contactEmail` có trong danh sách |
-| Required binding | Ràng buộc field phải tham gia binding | Thiếu `contactEmail` được báo lỗi binding theo cấu hình |
-| Type conversion | Đổi chuỗi sang kiểu dữ liệu của model | `age="21"` → `Integer 21` |
-| Bean Validation / Web Flow validation | Kiểm tra giá trị model | `@Email`, `@NotBlank`, độ dài tối đa |
-| Business validation | Kiểm tra trạng thái, quyền và quan hệ dữ liệu | Email được phép dùng, tài khoản được sửa, version không cũ |
+| Binder allowlist | Choose properties the client may assign | `contactEmail` is on the list |
+| Required binding | Require the field to participate in binding | Missing `contactEmail` triggers a binding error per configuration |
+| Type conversion | Convert string to the model's data type | `age="21"` → `Integer 21` |
+| Bean Validation / Web Flow validation | Validate model values | `@Email`, `@NotBlank`, max length |
+| Business validation | Check state, permissions, and data relationships | Email allowed, account editable, non-stale version |
 
-Ví dụ biến thể form model dùng Jakarta Bean Validation:
+Illustrative form model variant using Jakarta Bean Validation:
 
 ```java
 public class ProfileEditForm implements java.io.Serializable {
@@ -270,17 +270,17 @@ public class ProfileEditForm implements java.io.Serializable {
     @jakarta.validation.constraints.Email
     private String contactEmail;
 
-    // Các field và getter/setter khác.
+    // Other fields and getters/setters.
 }
 ```
 
-Đây là **biến thể minh họa**, không phải khai báo lớp thứ hai cần đặt trùng tên trong cùng dự án. Tùy phiên bản Spring/Bean Validation, namespace có thể là `jakarta.validation` hoặc `javax.validation`; cần cấu hình validator tương thích. Chỉ thêm annotation không bảo đảm mọi đường lưu đều được kiểm tra nếu ứng dụng bỏ qua validation ở tầng service.
+This is an **illustrative variant**, not a second class declaration to duplicate under the same name in the project. Depending on the Spring/Bean Validation version, the namespace may be `jakarta.validation` or `javax.validation`; configure a compatible validator. Adding annotations alone does not guarantee every save path is validated if the application skips validation at the service layer.
 
-**Không đánh đồng `required="true"` với `@NotBlank`**: ngay cả khi request chứa property, giá trị vẫn có thể rỗng, chỉ chứa dấu cách hoặc vi phạm định dạng. Ngoài ra, checkbox HTML không được chọn thường **không gửi tham số**; nếu khai báo binding required một cách máy móc cho mọi checkbox có thể gây lỗi không mong muốn. Cần xác định ngữ nghĩa giá trị `false`, giá trị mặc định và cách form library gửi field marker theo công nghệ view.
+**Do not equate `required="true"` with `@NotBlank`**: even when the request includes the property, its value can be empty, whitespace-only, or invalidly formatted. Additionally, unchecked HTML checkboxes usually **send no parameter**; mechanically marking every checkbox binding as required can cause unexpected errors. Define the semantics of `false`, default values, and how your view technology emits field markers.
 
-## 6. `bind="false"` và `validate="false"`: không phải cùng ý nghĩa
+## 6. `bind="false"` and `validate="false"`: Not the Same Thing
 
-Khi người dùng phát event, cấu hình transition có thể thay đổi việc có bind và validate dữ liệu hay không.
+When a user triggers an event, the transition configuration can alter whether data is bound and validated.
 
 ```xml
 <view-state id="edit" view="profile/edit" model="profileForm">
@@ -295,23 +295,23 @@ Khi người dùng phát event, cấu hình transition có thể thay đổi vi�
 </view-state>
 ```
 
-Đoạn này là **trích đoạn**: state `previous` phải được định nghĩa trong flow thực tế. Ý nghĩa:
+This snippet is an **excerpt**: the `previous` state must be defined in a real flow. Meaning:
 
-| Event | Binding | Validation | Khi nào dùng |
+| Event | Binding | Validation | When to use |
 | --- | --- | --- | --- |
-| `next` | Theo cấu hình bình thường | Theo cấu hình bình thường | Chuyển bước sau khi form hợp lệ |
-| `back` với `validate="false"` | Vẫn cố gắng bind các field được phép | Bỏ validation của transition | Muốn giữ bản nháp dù chưa đáp ứng các quy tắc validation |
-| `cancel` với `bind="false"` | Bỏ qua binding | Không thực hiện validation model cho lượt submit này | Muốn thoát không phụ thuộc dữ liệu đang nhập |
+| `next` | Normal per configuration | Normal per configuration | Advance after form is valid |
+| `back` with `validate="false"` | Still attempts to bind allowed fields | Skips transition validation | Keep draft input even if validation rules are not yet met |
+| `cancel` with `bind="false"` | Skips binding | Skips model validation for this submit | Exit regardless of currently entered data |
 
-Nếu người dùng ở bước thứ hai, đã sửa `contactEmail` nhưng bấm `back`, `validate="false"` có thể phù hợp để giữ thay đổi vừa submit. Ngược lại, `bind="false"` bỏ qua cả việc nhận giá trị đó, nên dữ liệu mới chưa bind sẽ không được giữ.
+If a user on step two has edited `contactEmail` and clicks `back`, `validate="false"` can be appropriate to retain the newly submitted change. By contrast, `bind="false"` skips receiving those values altogether, so newly typed unbound input will not be kept.
 
-**Lưu ý về lỗi chuyển kiểu:** tắt validation không đồng nghĩa mọi chuỗi HTTP đều chuyển đổi thành công. Nếu dữ liệu không thể bind vào property Java, hệ thống vẫn phải xử lý binding error theo cơ chế tương ứng. Không dùng `validate="false"` để thay cho kiểm tra dữ liệu hoặc quyền.
+**Note on conversion errors:** disabling validation does not mean every HTTP string converts cleanly. If data cannot bind to a Java property, the system still has to handle the binding error appropriately. Never use `validate="false"` as a substitute for data checks or authorization.
 
-## 7. Mỗi view-state có quyền binding riêng
+## 7. Each `view-state` Has Its Own Binding Rights
 
-Trong wizard, các màn hình có thể dùng **cùng một form model** nhưng mỗi màn hình chỉ cho phép sửa một phần thuộc tính.
+In a wizard, screens can share **the same form model** while each screen allows editing only a subset of properties.
 
-Giả sử flow đặt lịch có ba bước: `selectSlot`, `enterContact`, `review`.
+Suppose a booking flow has three steps: `selectSlot`, `enterContact`, and `review`.
 
 ```xml
 <view-state id="selectSlot" view="booking/slot" model="bookingForm">
@@ -336,56 +336,56 @@ Giả sử flow đặt lịch có ba bước: `selectSlot`, `enterContact`, `rev
 </view-state>
 ```
 
-Ở `selectSlot`, client chỉ được bind `slotId`. Ở `enterContact`, chỉ `customerName` và `phone` được bind. `review` không cần nhận lại toàn bộ dữ liệu qua hidden fields; nó hiển thị những gì đã nằm trong `flowScope.bookingForm` từ các bước trước. State `saveBooking` và service phải được định nghĩa trong flow hoàn chỉnh.
+In `selectSlot`, the client may only bind `slotId`. In `enterContact`, only `customerName` and `phone` are bindable. `review` does not need to resubmit all data via hidden fields; it renders what is already stored in `flowScope.bookingForm` from prior steps. The `saveBooking` state and service must be defined in the complete flow.
 
-Điểm mạnh của thiết kế này là quyền ghi vào model theo **ngữ cảnh state**. Nếu người dùng gửi thêm `phone` trong request của `selectSlot`, binder của state đó không cho phép sửa `phone`; những dữ liệu cần thay đổi phải đi theo đúng bước của flow.
+The strength of this design is **state-scoped** write permission on the model. If a user submits `phone` in a request to `selectSlot`, that state's binder does not allow editing `phone`; changes must occur at the proper step in the flow.
 
-Tuy nhiên, flow-state không phải ranh giới phân quyền tuyệt đối. Một request giả mạo có thể thử event không được hiển thị, gửi khóa execution cũ hoặc thao tác trực tiếp với API backend. Service lưu lịch vẫn phải kiểm tra quyền, tính khả dụng của slot, dữ liệu liên hệ và chống booking trùng.
+Even so, a flow state is not an absolute security boundary. A forged request might attempt a hidden event, replay an old execution key, or hit backend APIs directly. The booking service must still verify permissions, slot availability, contact data, and duplicate-booking prevention.
 
-## 8. Dữ liệu nằm ở scope nào?
+## 8. Which Scope Holds the Data?
 
-Binder chỉ biết **đối tượng được chọn làm model**. Việc model sống bao lâu do scope và cách flow khởi tạo quyết định.
+The binder only knows **the object selected as `model`**. How long that model lives depends on scope and how the flow initializes it.
 
-| Scope | Vòng đời | Sử dụng với biểu mẫu |
+| Scope | Lifetime | Use with forms |
 | --- | --- | --- |
-| `viewScope` | Trong một view-state đang hoạt động | Dữ liệu chỉ phục vụ một màn hình, có thể tạo lại khi vào state |
-| `flowScope` | Trong flow session qua nhiều state | Model wizard cần giữ khi người dùng đi tiếp/quay lại |
-| `conversationScope` | Qua các flow session trong cùng conversation | Chỉ khi cần chia sẻ giữa flow cha và subflow |
-| `requestScope` | Trong request hiện tại | Dữ liệu tạm chỉ dùng một lần |
-| Database | Sau transaction commit | Dữ liệu nghiệp vụ đã chấp nhận/lưu |
+| `viewScope` | Within one active view-state | Screen-only data that can be recreated when entering the state |
+| `flowScope` | Within the flow session across multiple states | Wizard models kept as the user moves forward/back |
+| `conversationScope` | Across flow sessions in the same conversation | Only when sharing between parent flow and subflow is needed |
+| `requestScope` | Within the current request | Ephemeral single-use data |
+| Database | After transaction commit | Accepted/persisted business data |
 
-Trong ví dụ profile, `profileForm` được đưa vào `flowScope` khi `on-start` chạy. Khi người dùng đi `edit → review → edit`, cùng model vẫn có thể chứa các thay đổi đã bind, miễn execution còn hợp lệ và không bị code khác ghi đè.
+In the profile example, `profileForm` is placed in `flowScope` when `on-start` runs. When the user moves `edit → review → edit`, the same model preserves bound changes as long as the execution stays valid and other code does not overwrite it.
 
-Không nhầm **lưu execution** với **lưu database**. Web Flow có thể snapshot/restore model để tiếp tục quy trình, nhưng dữ liệu người dùng nhập chưa được xem là đã commit cho tới khi service thực hiện thao tác ghi thành công. Nếu dùng JPA, tránh giữ entity đang được quản lý, proxy ORM hoặc persistence context qua nhiều request chỉ để làm model form; nên giữ DTO độc lập và tải lại entity trong transaction khi lưu.
+Do not confuse **execution persistence** with **database persistence**. Web Flow can snapshot/restore the model to continue the workflow, but user-entered data is not committed until a service write succeeds. With JPA, avoid keeping managed entities, ORM proxies, or a persistence context open across multiple requests just to serve as a form model; keep a standalone DTO and reload the entity inside a transaction when saving.
 
-### Subflow có binder riêng
+### Subflows Have Their Own Binders
 
-Nếu flow chính gọi subflow nhập địa chỉ, form/context được truyền vào subflow qua các input đã khai báo. Binder của một `view-state` trong subflow chỉ điều khiển các thuộc tính được bind tại state đó; nó không tự cấp quyền cập nhật mọi property của form cha. Cần thiết kế input/output giữa flow cha và con có mục đích, tránh chia sẻ object mutable chứa dữ liệu không được phép thay đổi mà không có kiểm tra bổ sung.
+If a main flow calls an address-entry subflow, forms/contexts are passed into the subflow via declared inputs. A `view-state`'s binder inside the subflow controls only the properties bound in that state; it does not automatically grant permission to modify every property of the parent form. Design parent/child inputs and outputs deliberately, avoiding shared mutable objects containing uneditable fields without additional checks.
 
-## 9. Service mới là ranh giới cập nhật dữ liệu đã lưu
+## 9. The Service Remains the Boundary for Persisted Updates
 
-Ngay cả khi binder đã giới hạn field, action lưu vẫn phải kiểm tra lại danh tính và dữ liệu hiện tại. Một quy trình lưu phổ biến:
+Even when the binder has restricted fields, the save action must still re-verify identity and current state. A common save workflow:
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant W as Web Flow
     participant S as ProfileService
     participant DB as Database
     U->>W: POST edit + next
-    W->>W: Bind 3 thuộc tính cho phép
+    W->>W: Bind 3 allowed properties
     W->>W: Validate form
-    W-->>U: Trang review
+    W-->>U: Review page
     U->>W: POST review + save
     W->>S: saveChanges(accountId, profileForm)
-    S->>DB: Tải entity hiện tại và kiểm tra quyền/version
-    S->>DB: Cập nhật field cho phép trong transaction
-    DB-->>S: Commit thành công
+    S->>DB: Load current entity and check permissions/version
+    S->>DB: Update allowed fields in transaction
+    DB-->>S: Commit succeeds
     S-->>W: success
-    W-->>U: Trang đã lưu
+    W-->>U: Saved page
 ```
 
-Ví dụ logic service ở mức minh họa:
+Illustrative service logic:
 
 ```java
 @Transactional
@@ -398,91 +398,91 @@ public String saveChanges(Long accountId, ProfileEditForm form) {
         return "conflict";
     }
 
-    // Chỉ chép các thuộc tính được phép sửa:
+    // Copy only the properties permitted to be edited:
     account.setDisplayName(form.getDisplayName());
     account.setContactEmail(form.getContactEmail());
     account.getAddress().setCity(form.getAddress().getCity());
 
-    // Không cập nhật account.role, account.id, account.enabled...
+    // Do not update account.role, account.id, account.enabled...
     return "success";
 }
 ```
 
-`Account`, `requireEditableAccountForCurrentUser`, `validateBusinessRules` và các getter/setter là thành phần minh họa của ứng dụng. Với JPA, nên dùng `@Version` để bắt xung đột cập nhật ở lúc flush/commit; so sánh version sớm chỉ là lớp bảo vệ bổ sung. Lỗi transaction có thể xuất hiện sau khi method trả về nhưng trước khi proxy `@Transactional` hoàn tất commit; cách ánh xạ lỗi sang outcome phải xử lý đúng ranh giới này.
+`Account`, `requireEditableAccountForCurrentUser`, `validateBusinessRules`, and the getters/setters represent application components. With JPA, use `@Version` to catch update conflicts on flush/commit; an early version comparison is only an extra guard. Transaction errors can surface after the method returns but before the `@Transactional` proxy finishes committing; error-to-outcome mapping must respect that boundary.
 
-Nếu ứng dụng không cần outcome `conflict` từ action-state, có thể thiết kế ngoại lệ nghiệp vụ và error handler riêng. **Không** tự động biến mọi ngoại lệ kỹ thuật thành sự kiện thành công.
+If the application does not need a `conflict` outcome from an action-state, you can design domain exceptions and a dedicated error handler instead. **Never** turn arbitrary technical exceptions into a success event.
 
-## 10. Các lỗi binder thường gặp
+## 10. Common Binder Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra và sửa |
+| Symptom | Likely cause | How to check and fix |
 | --- | --- | --- |
-| Submit thành công nhưng field không đổi | Tên `property` trong `<binding>` không khớp `name` của input hoặc getter/setter | So request, XML binder và JavaBean property |
-| Field bị xem là thiếu | `required="true"` nhưng browser không gửi tham số | Xem `Form Data`, nhất là checkbox và input `disabled` |
-| Lỗi binding thuộc tính lồng nhau | `address` đang `null` hoặc đường dẫn sai | Tạo object trung gian, kiểm tra getter/setter và converter |
-| Lỗi chuyển kiểu | `age=abc`, ID không đúng format, locale sai | Cấu hình formatter/converter, hiển thị binding error |
-| Nút Hủy bị chặn bởi form không hợp lệ | Transition vẫn bind/validate model | Xem xét `bind="false"` cho event Hủy |
-| Nút Quay lại làm mất dữ liệu chưa submit | Dùng `bind="false"` không đúng nhu cầu | Dùng `validate="false"` nếu cần bind bản nháp |
-| Người dùng sửa được field nhạy cảm | Không có allowlist hoặc action khác đọc raw request parameter | Khai báo binder tường minh, audit controller/action, bảo vệ tại service |
-| Quay lại state làm reset form | `on-entry` tạo lại model ở mọi lần vào | Chỉ tải form ban đầu một lần hoặc khởi tạo có điều kiện |
-| Request từ tab cũ không còn hợp lệ | Execution key/snapshot đã cũ hoặc hết hạn | Xử lý recovery rõ ràng, không lưu dữ liệu theo request lỗi |
-| Form qua AJAX khác HTML submit thường | Client không gửi đúng field/event/CSRF hoặc dùng partial render | Đối chiếu request thực tế và cấu hình tích hợp |
+| Submit succeeds but field stays unchanged | `property` in `<binding>` does not match input `name` or getter/setter | Compare request, XML binder, and JavaBean properties |
+| Field treated as missing | `required="true"` when browser did not send the parameter | Inspect `Form Data`, especially checkboxes and `disabled` inputs |
+| Nested property binding fails | `address` is `null` or path is wrong | Initialize intermediate objects; verify getters/setters and converters |
+| Type conversion failure | `age=abc`, malformed ID, wrong locale | Configure formatter/converter and display binding errors |
+| Cancel button blocked by invalid form | Transition still binds/validates the model | Consider `bind="false"` on the Cancel event |
+| Back button loses unsubmitted input | Misusing `bind="false"` | Use `validate="false"` when draft input should be bound |
+| User modifies sensitive field | Missing allowlist or another action reads raw request parameters | Declare explicit binder, audit controllers/actions, enforce in service |
+| Returning to state resets the form | `on-entry` recreates the model on every entry | Load the initial form once or initialize conditionally |
+| Request from old tab is rejected | Execution key/snapshot is stale or expired | Handle recovery cleanly; never persist data from a failed request |
+| Ajax form behaves differently from regular submit | Client omits field/event/CSRF or uses partial render | Compare actual requests and integration configuration |
 
-### Khi debug binding
+### Debugging Binding
 
-Hãy mở Developer Tools của browser, xem **Network → Request URL, Method, Form Data**. So sánh tên tham số với `<binding property="...">`, form model và transition event. Kiểm tra state thực sự đang active và error messages. Nếu dùng breakpoint, đặt ở setter của form, validator và service lưu để phân biệt:
+Open browser Developer Tools and inspect **Network → Request URL, Method, Form Data**. Compare parameter names with `<binding property="...">`, the form model, and transition events. Check which state is actually active and inspect error messages. If using breakpoints, place them on form setters, validators, and the save service to distinguish:
 
-1. Request có chứa field không?
-2. Binder có cho phép field đó không?
-3. Conversion có thành công không?
-4. Validation có chặn transition không?
-5. Service có lưu dữ liệu sau khi kiểm tra quyền/transaction không?
+1. Did the request contain the field?
+2. Did the binder allow that field?
+3. Did conversion succeed?
+4. Did validation block the transition?
+5. Did the service save after checking permissions and transaction state?
 
-Không ghi token CSRF, thông tin cá nhân, mật khẩu hoặc toàn bộ form vào log dùng chung.
+Never write CSRF tokens, personal data, passwords, or entire forms into shared logs.
 
-## 11. Kiểm thử allowlist và trường hợp bất thường
+## 11. Testing Allowlists and Edge Cases
 
-Một bộ kiểm thử tốt cần chứng minh rằng **đúng field được bind**, **field ngoài allowlist không được bind**, và **nghiệp vụ không tin client**.
+A strong test suite proves that **the right fields bind**, **disallowed fields do not bind**, and **business logic does not trust the client**.
 
-| Ca kiểm thử | Request hoặc thao tác | Kỳ vọng |
+| Test case | Request or action | Expectation |
 | --- | --- | --- |
-| Binding hợp lệ | POST `displayName`, `contactEmail`, `address.city` với event `next` | Model được cập nhật đúng và đi `edit → review` nếu valid |
-| Trường ngoài allowlist | Thêm `emailVerified=true` hoặc `loadedVersion=999` | Các property nội bộ không bị binder sửa |
-| Trường lạ | Gửi `role=ADMIN` | Không tạo quyền mới hoặc gọi nhầm setter nghiệp vụ |
-| Thiếu field required | Bỏ tham số bắt buộc | Lỗi binding/validation phù hợp theo cấu hình, không được lưu |
-| Email sai định dạng | `contactEmail=abc` | Lỗi validation, giữ view-state để sửa |
-| Giá trị sai kiểu | Form có property kiểu số nhưng gửi chuỗi bất hợp lệ | Báo lỗi conversion, không đi tiếp như dữ liệu hợp lệ |
-| Thuộc tính lồng nhau | Gửi `address.city=Hanoi` | Chỉ `city` được bind; các field khác của `address` không bị cập nhật ngoài ý muốn |
-| Nút Hủy | POST `_eventId_cancel=1` khi form sai | Không bị validation chặn nếu transition có `bind="false"` |
-| Quay lại giữ bản nháp | POST `back` với `validate="false"` | Dữ liệu bind được giữ theo thiết kế dù chưa qua validation nghiệp vụ |
-| Event ở sai state | Gửi `save` khi flow còn ở `edit` | Không tự bỏ qua chuỗi state hợp lệ |
-| Người dùng không có quyền | Gửi form hợp lệ với account của người khác | Service từ chối, database không đổi |
-| Xung đột phiên bản | Một session khác đã cập nhật hồ sơ | Phát hiện conflict; không ghi đè dữ liệu mới |
-| Nhiều tab | Hai execution độc lập cùng chỉnh form | Scope và binding không trộn model của hai execution |
+| Valid binding | POST `displayName`, `contactEmail`, `address.city` with `next` event | Model updates properly and transitions `edit → review` when valid |
+| Field outside allowlist | Include `emailVerified=true` or `loadedVersion=999` | Internal properties are not altered by the binder |
+| Unknown field | Submit `role=ADMIN` | Grants no new privilege and calls no unintended setter |
+| Missing required field | Omit a required parameter | Binding/validation error per configuration; nothing saved |
+| Invalid email format | `contactEmail=abc` | Validation error; stays in view-state to fix |
+| Wrong data type | Submit invalid string for a numeric property | Reports conversion error; does not proceed as valid data |
+| Nested property | Submit `address.city=Hanoi` | Only `city` is bound; other `address` fields are untouched |
+| Cancel button | POST `_eventId_cancel=1` while form is invalid | Not blocked by validation if transition has `bind="false"` |
+| Back keeping draft | POST `back` with `validate="false"` | Bound data is kept as designed even before passing validation |
+| Event in wrong state | Send `save` while flow is still in `edit` | Does not bypass valid state progression |
+| Unauthorized user | Submit valid form for someone else's account | Service rejects; database unchanged |
+| Version conflict | Another session already updated the profile | Conflict detected; newer data is not overwritten |
+| Multiple tabs | Two independent executions editing concurrently | Scopes and bindings do not mix models across executions |
 
-Nên kết hợp **flow test** (kiểm tra state/scope và binding), **integration test** với MVC/Web Flow (request/event/validation/CSRF) và **service/database test** (quyền, transaction, optimistic locking). Một unit test chỉ mô phỏng `ProfileEditForm` không thể chứng minh allowlist của Web Flow đã được cấu hình đúng.
+Combine **flow tests** (verifying states/scopes and binding), **integration tests** with MVC/Web Flow (requests/events/validation/CSRF), and **service/database tests** (authorization, transactions, optimistic locking). A unit test exercising `ProfileEditForm` alone cannot prove the Web Flow allowlist is configured correctly.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercise
 
-Xây dựng flow `registration` gồm `accountInfo`, `contactInfo`, `review`, `persist` và `completed`:
+Build a `registration` flow consisting of `accountInfo`, `contactInfo`, `review`, `persist`, and `completed`:
 
-1. Tạo `RegistrationForm` chứa `username`, `contactEmail`, `phone`, `address.city`; dùng DTO riêng, không bind thẳng vào entity `User`.
-2. Trong `accountInfo`, dùng `<binder>` chỉ cho phép `username`, `contactEmail`; đánh dấu những binding thật sự cần thiết.
-3. Trong `contactInfo`, chỉ cho phép `phone`, `address.city`. Sử dụng model lưu qua nhiều state.
-4. Thêm các nút `next`, `back`, `cancel`; lựa chọn `validate="false"` hoặc `bind="false"` theo hành vi muốn giữ/hủy dữ liệu.
-5. Ở `review`, hiển thị dữ liệu từ model đã bind; không cho phép client gửi lại toàn bộ form để thay đổi dữ liệu ngay tại bước xác nhận.
-6. Tại service ghi tài khoản, kiểm tra username/email hợp lệ, trùng lặp, quyền và các ràng buộc database; chỉ ghi field cho phép.
-7. Dùng HTTP client tự thêm `role=ADMIN`, `enabled=true`, `userId=1`; chứng minh các trường này không được binder sử dụng để cập nhật model hoặc database.
-8. Kiểm thử form lỗi, conversion lỗi, checkbox không gửi tham số, hai tab độc lập và execution key hết hạn.
+1. Create `RegistrationForm` with `username`, `contactEmail`, `phone`, and `address.city`; use a dedicated DTO rather than binding directly to a `User` entity.
+2. In `accountInfo`, use `<binder>` to allow only `username` and `contactEmail`; mark truly required bindings.
+3. In `contactInfo`, allow only `phone` and `address.city`. Keep the model across multiple states.
+4. Add `next`, `back`, and `cancel` buttons; pick `validate="false"` or `bind="false"` based on whether you want to preserve or discard input.
+5. In `review`, display data from the bound model; do not let the client resubmit the entire form to alter data right on the confirmation step.
+6. In the account-saving service, validate username/email rules, duplicates, permissions, and database constraints; write only allowed fields.
+7. Use an HTTP client to append `role=ADMIN`, `enabled=true`, and `userId=1`; verify these fields are not used by the binder to update the model or database.
+8. Test form errors, conversion errors, omitted checkbox parameters, two independent tabs, and an expired execution key.
 
-**Câu hỏi tự đánh giá:**
+**Self-assessment questions:**
 
-- Vì sao ẩn một input `role` trên giao diện không ngăn client gửi `role=ADMIN`?
-- Khi đã dùng binder allowlist, tại sao service vẫn phải kiểm tra quyền và giới hạn các field được ghi?
-- `required="true"` khác `@NotBlank` như thế nào?
-- Nếu người dùng bấm Hủy khi form còn lỗi, nên cân nhắc thuộc tính nào của transition?
-- Khi cần quay lại và giữ dữ liệu chưa hợp lệ, `validate="false"` có ý nghĩa gì khác `bind="false"`?
-- Với ba state cùng dùng một form model, nên khai báo một binder chung nhận mọi trường hay binder riêng theo state?
+- Why does hiding a `role` input in the UI fail to stop a client from sending `role=ADMIN`?
+- Once a binder allowlist is in place, why must the service still check permissions and restrict which fields are written?
+- How does `required="true"` differ from `@NotBlank`?
+- If a user clicks Cancel while the form has errors, which transition attribute should you consider?
+- When going back while keeping invalid input, how does `validate="false"` differ from `bind="false"`?
+- With three states sharing one form model, should you declare one shared binder accepting all fields or per-state binders?
 
-## Ghi nhớ
+## Remember
 
-`<binder>` và `<binding property="...">` giúp **giới hạn chính xác những thuộc tính mà một view-state được phép nhận từ request**. Đây là cơ chế quan trọng để giảm lỗi over-posting và mass assignment khi làm form nhiều bước bằng Spring Web Flow. Nhưng allowlist chỉ là một lớp kiểm soát: kiểu dữ liệu, required binding, validation, quyền truy cập, transaction và dữ liệu đã lưu cần được kiểm tra ở các tầng phù hợp. Nên dùng DTO/form model nhỏ, xác định binder cho từng state, thiết kế event Hủy/Quay lại có chủ đích và để service quyết định các cập nhật nghiệp vụ cuối cùng.
+`<binder>` and `<binding property="...">` let you **precisely restrict which properties a `view-state` may accept from a request**. This is a vital mechanism for reducing over-posting and mass-assignment risks in multi-step Spring Web Flow forms. Yet an allowlist is only one control layer: data types, required bindings, validation, authorization, transactions, and persisted records must be checked at their proper layers. Use small DTO/form models, define per-state binders, design Cancel/Back events deliberately, and let services govern final business updates.

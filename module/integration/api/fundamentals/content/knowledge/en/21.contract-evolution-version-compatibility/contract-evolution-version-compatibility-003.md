@@ -1,30 +1,30 @@
-# Thêm trường, thêm endpoint và giới hạn của giả định thay đổi an toàn
+# Adding Fields, Adding Endpoints, and the Limits of Safe-Change Assumptions
 
-Một API đã có người dùng hiếm khi được phép đứng yên. Đội sản phẩm cần bổ sung trường dữ liệu, công bố endpoint mới, hỗ trợ thêm trạng thái đơn hàng hoặc mở rộng khả năng lọc. Những thay đổi này thường được gọi là **additive changes** — thay đổi mang tính bổ sung, không chủ ý xóa hay sửa thành phần cũ. Vì vậy chúng thường được xem là "an toàn" và có thể triển khai mà không tăng phiên bản lớn của API.
+An API that already has users is rarely allowed to stand still. Product teams need to add data fields, publish new endpoints, support additional order statuses, or expand filtering capabilities. These changes are often called **additive changes** — additions that do not intentionally remove or modify existing parts. Consequently, they are often assumed "safe" and deployable without bumping the API's major version.
 
-Nhưng **"chỉ thêm" không đồng nghĩa "mọi client cũ đều hoạt động đúng"**. Một client có thể dùng JSON parser từ chối trường lạ; code sinh từ OpenAPI có thể map enum thành danh sách đóng; một trường mới có giá trị mặc định thay đổi hành vi tạo đơn; endpoint mới có thể va vào route động hiện có; hoặc một field nhạy cảm bị ghi vào log/cache trước khi consumer cập nhật chính sách. Tính tương thích phải được kiểm chứng theo **hành vi thực tế của từng consumer**, không chỉ theo số lượng dòng diff của schema.
+Yet **"additive-only" does not mean "every old client continues working properly"**. A client may use a JSON parser that rejects unknown fields; OpenAPI-generated code may map enums to closed lists; a new field may have a default value that alters order-creation behavior; a new endpoint may collide with an existing dynamic route; or a sensitive field may end up in logs/caches before consumers update their policies. Compatibility must be verified against the **actual behavior of each consumer**, not just the line count of a schema diff.
 
-Bài học **“Thêm trường, thêm endpoint và giới hạn của giả định thay đổi an toàn”** thuộc chương **Tiến hóa hợp đồng, phiên bản và khả năng tương thích** của module `INTEGRATION_API_FUNDAMENTALS`. Module này xây dựng nền tảng thiết kế API như **hợp đồng giao tiếp giữa các hệ thống**: dữ liệu trao đổi, request–response, HTTP, lỗi, phiên bản, bảo mật, độ tin cậy và hiệu năng. Chúng ta sẽ dùng các tình huống tích hợp đơn hàng B2B để đánh giá những thay đổi tưởng như không phá vỡ API.
+The lesson **"Adding Fields, Adding Endpoints, and the Limits of Safe-Change Assumptions"** belongs to the chapter **Contract Evolution, Versioning, and Compatibility** of the `INTEGRATION_API_FUNDAMENTALS` module. This module builds the foundation for designing APIs as **communication contracts between systems**: data exchange, request–response, HTTP, errors, versioning, security, reliability, and performance. We will use B2B order integration scenarios to evaluate changes that appear non-breaking on the surface.
 
-**Ý chính:**
+**Key takeaway:**
 
-> Một thay đổi chỉ được coi là tương thích khi **các client thuộc phạm vi hỗ trợ vẫn có thể gửi request cũ, diễn giải response mới và đạt kết quả nghiệp vụ đúng** dưới các điều kiện đã công bố. Khả năng chấp nhận thay đổi không đến từ từ khóa "optional" hay việc tăng số lượng endpoint; nó đến từ hợp đồng, hành vi parser/SDK, phụ thuộc vận hành và kiểm thử.
+> A change is considered compatible only when **clients within the supported scope can still send old requests, interpret new responses, and achieve correct business outcomes** under the published conditions. Accepting a change safely does not come from the keyword "optional" or from increasing the number of endpoints; it comes from contracts, parser/SDK behavior, operational dependencies, and testing.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **thay đổi bổ sung ở cấu trúc** với **tương thích về ngữ nghĩa và hành vi**.
-2. Đánh giá tác động khi thêm field vào response, thêm input tùy chọn, thêm enum value và thêm nested object.
-3. Nhận diện rủi ro từ `unknown fields`, `null`, giá trị mặc định, kiểu dữ liệu, validation và client code generation.
-4. Phân tích việc thêm endpoint xét route precedence, auth, rate limit, caching, version và documentation.
-5. Dùng bảng tương thích, OpenAPI diff, contract tests và consumer-driven tests để giảm rủi ro.
-6. Lập kế hoạch rollout, quan sát và rollback cho một thay đổi API qua nhiều hệ thống.
-7. Biết lúc nào nên thêm endpoint/field trong cùng version và lúc nào cần capability opt-in, version mới hoặc migration.
+1. Distinguish **structural additions** from **semantic and behavioral compatibility**.
+2. Assess the impact of adding response fields, adding optional inputs, adding enum values, and adding nested objects.
+3. Identify risks from `unknown fields`, `null`, defaults, data types, validation, and client code generation.
+4. Analyze adding endpoints considering route precedence, auth, rate limits, caching, versioning, and documentation.
+5. Use compatibility matrices, OpenAPI diffs, contract tests, and consumer-driven tests to reduce risk.
+6. Plan rollouts, observability, and rollbacks for an API change across multiple systems.
+7. Know when to add endpoints/fields within the same version and when capability opt-in, a new version, or migration is required.
 
-## 1. “Tương thích” luôn có hướng và có đối tượng
+## 1. "Compatibility" always has a direction and a target
 
-Cụm “API mới tương thích với API cũ” chưa đủ nếu không nói ai là bên tạo và ai là bên nhận dữ liệu.
+The phrase "the new API is compatible with the old API" is incomplete without stating who produces and who consumes the data.
 
-Một hệ thống tích hợp thường có:
+An integration system typically looks like:
 
 ~~~mermaid
 flowchart LR
@@ -35,29 +35,29 @@ flowchart LR
     S --> E["Webhook/Event consumers"]
 ~~~
 
-Trong quá trình triển khai, có thể tồn tại đồng thời:
+During deployment, several combinations may coexist simultaneously:
 
-- Client cũ sử dụng server mới.
-- Client mới truy cập server cũ do các vùng triển khai chưa đồng bộ.
-- Server và client dùng **cùng một schema danh nghĩa** nhưng parser hoặc business logic khác nhau.
-- Một ứng dụng trung gian chuyển tiếp dữ liệu sang service khác với quy tắc validation riêng.
-- Webhook receiver chậm cập nhật hơn provider nhiều tuần.
+- Old clients calling the new server.
+- New clients reaching an old server because deployment regions are not yet synchronized.
+- Server and client sharing **the same nominal schema** while running different parsers or business logic.
+- An intermediary application forwarding data to another service with its own validation rules.
+- Webhook receivers lagging weeks behind the provider in updates.
 
-Do đó, nên hỏi theo cặp:
+Therefore, ask by interaction pair:
 
-| Cặp tương tác | Câu hỏi |
+| Interaction pair | Question |
 | --- | --- |
-| Client v1 → Server v2 | Server mới còn hiểu request cũ và trả response client cũ xử lý được không? |
-| Client v2 → Server v1 | Client mới có tính đến môi trường server chưa hỗ trợ field/endpoint mới không? |
-| Server v2 → Consumer webhook v1 | Consumer cũ có chấp nhận event payload mới không? |
-| Gateway config v1 → Backend v2 | Route/auth/caching/timeout có thực sự cho request mới đi qua không? |
-| SDK cũ → Contract mới | Deserializer, validator, enum switch và exception mapping có còn hợp lệ không? |
+| Client v1 → Server v2 | Does the new server still understand old requests and return responses old clients can handle? |
+| Client v2 → Server v1 | Does the new client account for environments where the server does not yet support the new field/endpoint? |
+| Server v2 → Webhook consumer v1 | Does the old consumer accept the new event payload? |
+| Gateway config v1 → Backend v2 | Do routing/auth/caching/timeouts actually let the new request through? |
+| Old SDK → New contract | Do deserializers, validators, enum switches, and exception mappings remain valid? |
 
-**Backward compatibility** thường nói tới việc consumer cũ vẫn làm việc với provider mới. **Forward compatibility** thường nói tới consumer được thiết kế để chịu được những phần mở rộng mà nó chưa biết. Cụ thể tới đâu phụ thuộc giao thức và phạm vi hỗ trợ đã thỏa thuận.
+**Backward compatibility** generally refers to old consumers continuing to work with a new provider. **Forward compatibility** generally refers to consumers designed to tolerate extensions they do not yet recognize. How far each holds depends on the protocol and agreed support scope.
 
-## 2. Hình thức bổ sung và tương thích thực tế khác nhau
+## 2. Structural additions and actual compatibility are different
 
-Giả sử API ban đầu trả:
+Suppose the API initially returns:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -70,7 +70,7 @@ Content-Type: application/json
 }
 ~~~
 
-Sau một đợt phát hành, response thêm:
+After a release, the response adds:
 
 ~~~json
 {
@@ -81,54 +81,54 @@ Sau một đợt phát hành, response thêm:
 }
 ~~~
 
-Về mặt **JSON object shape**, server chỉ thêm một key. Với client bỏ qua key chưa biết, thay đổi thường không ảnh hưởng. Nhưng client có thể:
+In terms of **JSON object shape**, the server merely added one key. For a client that ignores unknown keys, the change usually has no impact. However, a client might:
 
-- Deserialize vào lớp có cài đặt `failOnUnknownProperties=true`.
-- Xác thực response bằng schema với `additionalProperties: false`.
-- So sánh toàn bộ JSON với chuỗi cố định hoặc golden snapshot.
-- Dùng HMAC/hash toàn body theo một contract không cho thay đổi.
-- Ghi mọi field vào log không có chính sách masking.
-- Map generic JSON vào database có số cột/giới hạn cố định.
-- Hiển thị tất cả thuộc tính tùy ý mà không escape nội dung.
+- Deserialize into a class configured with `failOnUnknownProperties=true`.
+- Validate responses against a schema with `additionalProperties: false`.
+- Compare the entire JSON against a fixed string or golden snapshot.
+- Compute an HMAC/hash over the full body under a contract forbidding changes.
+- Log every field without a masking policy.
+- Map generic JSON into a database with a fixed number/limit of columns.
+- Render all arbitrary properties without escaping content.
 
-Vậy tính an toàn cần xét cả **hợp đồng đã công bố** và **consumer thật**. Nếu hợp đồng cũ **bắt buộc đúng ba field và từ chối field khác**, việc thêm field có thể là breaking change, không thể chỉ yêu cầu client "phải linh hoạt" sau khi đã phát hành.
+Thus, safety requires evaluating both the **published contract** and **real consumers**. If the old contract **mandates exactly three fields and rejects any others**, adding a field can be a breaking change; you cannot simply demand that clients "be flexible" after shipping.
 
-### Ba mức đánh giá
+### Three evaluation levels
 
-1. **Structural:** JSON/OpenAPI có còn đúng kiểu, field required/optional và đường dẫn không?
-2. **Behavioral:** cùng request cũ có còn tạo ra cùng ý nghĩa và side effect hợp lệ không?
-3. **Operational/security:** giới hạn response size, quota, authorization, logging, cache, latency, lỗi và deployment có còn phù hợp không?
+1. **Structural:** do JSON/OpenAPI types, required/optional fields, and paths remain valid?
+2. **Behavioral:** do the same old requests still produce the same meanings and valid side effects?
+3. **Operational/security:** do response size limits, quotas, authorization, logging, caching, latency, errors, and deployment still fit?
 
-Chỉ đạt mức structural **chưa đủ** để khẳng định tương thích end-to-end.
+Passing only the structural level is **not enough** to claim end-to-end compatibility.
 
-## 3. Ma trận nhanh: thay đổi nào thường an toàn?
+## 3. Quick matrix: which changes are usually safe?
 
-| Thay đổi | Đánh giá mặc định | Điều kiện/rủi ro nổi bật |
+| Change | Default assessment | Key conditions/risks |
 | --- | --- | --- |
-| Thêm **response field** không bắt buộc | Thường có thể tương thích | Consumer cho phép unknown field, không phụ thuộc exact body |
-| Thêm **optional request field** | Thường có thể tương thích | Request cũ giữ nguyên ngữ nghĩa/default; service cũ có thể reject field mới |
-| Thêm endpoint hoàn toàn mới | Thường có thể tương thích | Không va route, auth, cache, resource limits, method/URI hiện có |
-| Thêm field vào **required list** của request | Thường breaking với client cũ | Client cũ không gửi field |
-| Thêm enum value ở response | Có thể breaking | Exhaustive switch, enum decoder nghiêm ngặt |
-| Mở rộng enum được chấp nhận ở request | Thường tương thích với request cũ | Nhưng server cũ có thể từ chối client mới; semantics phải rõ |
-| Thêm field với default làm thay đổi side effect | Có thể breaking | Request cũ tạo tài nguyên theo hành vi mới |
-| Đổi field từ nullable sang non-null | Có thể breaking | Response cũ có null, client/server kỳ vọng khác |
-| Đổi non-null response thành nullable | Thường breaking | Client cũ dereference trực tiếp |
-| Đổi ý nghĩa field, đơn vị tiền, timezone | Breaking về ngữ nghĩa | Schema có thể y hệt nhưng dữ liệu sai |
-| Thêm status code HTTP mới | Có thể breaking | SDK/error handler có nhánh đóng theo status |
-| Thêm lỗi validation chặt hơn | Có thể breaking | Request cũ từng hợp lệ bị từ chối |
-| Thêm limit thấp hơn | Có thể breaking | Request hợp lệ cũ nhận `413`/`429` |
-| Thêm response header | Thường tương thích | Nhưng cache/cookies/security semantics có thể đổi |
-| Thêm query parameter hỗ trợ | Thường tương thích | Nếu không thay default/filter/sort của request cũ |
-| Thêm webhook event type | Có thể breaking | Receiver không chịu event mới, retry/DLQ bão hòa |
+| Add non-required **response field** | Usually compatible | Consumers allow unknown fields, do not depend on exact body |
+| Add **optional request field** | Usually compatible | Old requests keep same semantics/default; old servers may reject new field |
+| Add a completely new endpoint | Usually compatible | Does not collide with existing routes, auth, cache, resource limits, methods/URIs |
+| Add field to request **required list** | Usually breaking for old clients | Old clients do not send the field |
+| Add enum value in response | Can be breaking | Exhaustive switch, strict enum decoder |
+| Expand accepted enum in request | Usually compatible with old requests | Yet old servers may reject new clients; semantics must be clear |
+| Add field with default altering side effects | Can be breaking | Old requests create resources under new behavior |
+| Change field from nullable to non-null | Can be breaking | Old responses had null; client/server expectations differ |
+| Change non-null response to nullable | Usually breaking | Old clients dereference directly |
+| Change field meaning, currency unit, timezone | Semantically breaking | Schema may look identical while data is wrong |
+| Add new HTTP status code | Can be breaking | SDK/error handler branches are closed over statuses |
+| Add stricter validation error | Can be breaking | Previously valid old requests get rejected |
+| Add lower limit | Can be breaking | Previously valid requests receive `413`/`429` |
+| Add response header | Usually compatible | Yet cache/cookie/security semantics may change |
+| Add supported query parameter | Usually compatible | If it does not alter defaults/filters/sorting of old requests |
+| Add webhook event type | Can be breaking | Receivers reject unknown events, saturating retries/DLQ |
 
-**Đây là ma trận sàng lọc**, không phải quy tắc tự động quyết định version. Tính tương thích còn phụ thuộc tiêu chuẩn đã cam kết, ngôn ngữ, SDK và hành vi người dùng.
+**This is a screening matrix**, not an automatic versioning rule. Compatibility still depends on committed standards, languages, SDKs, and consumer behavior.
 
-## 4. Trường response mới: phía client có chấp nhận phần chưa biết?
+## 4. New response fields: do clients accept unknown parts?
 
-Một response JSON là object có thể thêm thuộc tính theo thời gian **nếu contract cho phép**. Client nên parse những field cần dùng và bỏ qua field chưa biết khi điều đó phù hợp mô hình dữ liệu.
+A JSON object response can add properties over time **if the contract permits**. Clients should parse the fields they need and ignore unknown fields when appropriate for the data model.
 
-### Consumer khoan dung theo hợp đồng
+### Contract-tolerant consumer
 
 ~~~python
 def parse_order(body: dict) -> dict:
@@ -143,9 +143,9 @@ def parse_order(body: dict) -> dict:
     }
 ~~~
 
-Đoạn code minh họa cách **chỉ chọn field đã biết**, không phải validator sản xuất: cần kiểm tra kiểu/chính sách domain chặt chẽ hơn và không chấp nhận chuỗi tùy ý cho mọi field.
+This snippet illustrates **selecting only known fields**, not a production validator: stronger type/domain policy checks are needed, and arbitrary strings must not be accepted for every field.
 
-### Consumer strict theo schema cũ
+### Strict consumer under the old schema
 
 ~~~json
 {
@@ -160,29 +160,29 @@ def parse_order(body: dict) -> dict:
 }
 ~~~
 
-Với một JSON Schema validator thực thi `additionalProperties: false` như trên, việc thêm `fulfillmentChannel` có thể khiến response bị từ chối.
+With a JSON Schema validator enforcing `additionalProperties: false` as above, adding `fulfillmentChannel` can cause the response to be rejected.
 
-**Không tự tuyên bố "JSON chuẩn nên client buộc bỏ qua field lạ".** JSON xác định cú pháp dữ liệu, còn hành vi từ chối/cho phép unknown properties đến từ schema và parser của ứng dụng.
+**Never claim "it's standard JSON so clients must ignore unknown fields."** JSON defines data syntax, whereas rejecting/allowing unknown properties comes from the application's schema and parser.
 
-### Một hợp đồng tiến hóa tốt nên nói rõ
+### A well-evolvable contract should specify
 
-- Response object nào được phép có unknown fields?
-- Field mới là optional vì không phải mọi tài nguyên đều có, hay vì rollout chưa đầy đủ?
-- Client có được dựa vào field absence để quyết định nghiệp vụ?
-- Có phiên bản schema hoặc capability negotiation không?
-- Client nào được bảo đảm tương thích, trong khoảng thời gian bao lâu?
+- Which response objects are allowed to contain unknown fields?
+- Is a new field optional because not every resource has it, or because rollout is incomplete?
+- Are clients allowed to rely on field absence to make business decisions?
+- Is there schema versioning or capability negotiation?
+- Which clients are guaranteed compatibility, and for how long?
 
-## 5. Request và response không đối xứng về khả năng mở rộng
+## 5. Request and response are asymmetric in extensibility
 
-Thêm trường vào **response** và thêm trường vào **request** không cùng rủi ro.
+Adding a field to a **response** and adding a field to a **request** do not carry the same risk.
 
-### Server thêm response field
+### Server adds a response field
 
-Server v2 gửi dữ liệu mới cho client v1. Câu hỏi chính: client v1 có parse được body nhiều field hơn không?
+Server v2 sends new data to client v1. Main question: can client v1 parse a body with more fields?
 
-### Server chấp nhận optional request field
+### Server accepts an optional request field
 
-Server v2 nhận request từ client v1 **không có field mới**. Câu hỏi chính: server v2 còn chấp nhận input cũ và giữ hành vi mặc định không?
+Server v2 receives a request from client v1 **without the new field**. Main question: does server v2 still accept the old input and preserve default behavior?
 
 ~~~json
 {
@@ -191,7 +191,7 @@ Server v2 nhận request từ client v1 **không có field mới**. Câu hỏi c
 }
 ~~~
 
-Client v2 có thể thêm:
+Client v2 can add:
 
 ~~~json
 {
@@ -201,34 +201,34 @@ Client v2 có thể thêm:
 }
 ~~~
 
-Nếu server v1 dùng strict request schema, **client v2 → server v1** có thể bị `400`/`422` vì `deliveryPreference` chưa biết. Đó là vấn đề **forward deployment compatibility**. Vì thế server thường phải hỗ trợ field mới trước khi client bắt đầu bắt buộc gửi nó.
+If server v1 uses a strict request schema, **client v2 → server v1** may receive `400`/`422` because `deliveryPreference` is unknown. That is a **forward deployment compatibility** issue. Therefore, the server must usually support the new field before clients begin sending it routinely.
 
-### Không nên mặc nhiên bỏ qua mọi field lạ ở request
+### Do not ignore every unknown request field by default
 
-Ở request, việc bỏ qua một field client gửi có thể gây **silent failure**:
+In requests, ignoring a field sent by a client can cause **silent failure**:
 
 ~~~json
 {"shippingAddressId":"addr_17","requireSignatureOnDelivery":true}
 ~~~
 
-Nếu server cũ bỏ qua `requireSignatureOnDelivery` rồi tạo đơn giao không cần ký nhận, yêu cầu an toàn của khách không được thực thi dù API trả 201.
+If an old server ignores `requireSignatureOnDelivery` and creates an order that does not require a delivery signature, the customer's safety requirement is not enforced even though the API returns 201.
 
-Vì vậy, chính sách **strict unknown request fields** có thể là lựa chọn đúng để tránh client tưởng đã yêu cầu một thuộc tính có hiệu lực. Response thường có lý do mạnh hơn để chịu được field lạ, nhưng **quyết định phải rõ theo mỗi chiều**.
+Thus, a **strict unknown request fields** policy can be the right choice to prevent clients from believing an instruction took effect when it did not. Responses usually have stronger reasons to tolerate unknown fields, but **the decision must be explicit per direction**.
 
-## 6. “Optional” nói về cú pháp hay về ngữ nghĩa?
+## 6. Does "Optional" speak to syntax or semantics?
 
-Một field không nằm trong danh sách `required` của schema có thể là **tùy chọn về cú pháp**: client được bỏ qua field đó. Nhưng vẫn cần trả lời:
+A field omitted from a schema's `required` list may be **syntactically optional**: the client is allowed to omit it. Yet you still need to answer:
 
-- Khi field vắng mặt, server làm gì?
-- Khi field có `null`, có khác với vắng mặt không?
-- Khi field có chuỗi rỗng, 0 hoặc false, xử lý thế nào?
-- Có default không, default nằm ở contract hay code?
-- Giá trị này có thể thay đổi sau khi resource được tạo không?
-- Có phải client mới bắt buộc gửi dù schema nói optional?
-- Có thể suy từ field khác hay được kế thừa tenant policy?
-- Khi rollback, default có giữ nguyên không?
+- When the field is absent, what does the server do?
+- When the field is `null`, does that differ from being absent?
+- When the field is an empty string, 0, or false, how is it handled?
+- Is there a default, and does the default live in the contract or only in code?
+- Can this value change after the resource is created?
+- Must new clients send it even though the schema says optional?
+- Can it be inferred from another field or inherited from a tenant policy?
+- On rollback, does the default stay the same?
 
-Ví dụ bổ sung tùy chọn:
+Example of an optional addition:
 
 ~~~json
 {
@@ -237,24 +237,24 @@ Ví dụ bổ sung tùy chọn:
 }
 ~~~
 
-Nếu request cũ không có `notifyCustomer` và trước đây hệ thống **không gửi thông báo**, nhưng sau rollout server mặc định thành `true`, request cũ nay tạo ra side effect mới. Đây là **breaking behavior**, dù `notifyCustomer` optional.
+If old requests lacked `notifyCustomer` and the system previously **did not send notifications**, but after rollout the server defaults it to `true`, old requests now trigger a new side effect. This is **breaking behavior**, even though `notifyCustomer` is optional.
 
-### Đặt default trên hai mặt
+### Defining defaults on both sides
 
-| Trường hợp | Hành vi kỳ vọng theo contract |
+| Case | Expected behavior per contract |
 | --- | --- |
-| Field vắng mặt | Giữ hành vi lịch sử hoặc hành vi đã công bố |
-| Field `null` | Không nhất thiết giống vắng mặt |
-| Field `false` | Giá trị chủ ý, không coi như missing |
-| Field `0` | Có thể hợp lệ hoặc không tùy domain |
-| Field `""` | Có thể là giá trị trống, cần validate |
-| Field không được hỗ trợ | Reject rõ hoặc negotiation, tránh im lặng |
+| Field absent | Preserve historical or published behavior |
+| Field `null` | Not necessarily the same as absent |
+| Field `false` | Intentional value, not treated as missing |
+| Field `0` | May be valid or invalid depending on domain |
+| Field `""` | May be an empty value, needs validation |
+| Unsupported field | Reject clearly or negotiate, avoid silent ignoring |
 
-**Field optional chỉ có thể an toàn khi ý nghĩa khi vắng mặt cũng tương thích.**
+**An optional field is safe only if its behavior when absent is also compatible.**
 
-## 7. Phân biệt absent, null, empty và default
+## 7. Distinguishing absent, null, empty, and default
 
-Bốn input sau khác nhau:
+The following four inputs differ:
 
 ~~~json
 {}
@@ -269,21 +269,21 @@ Bốn input sau khác nhau:
 ~~~
 
 ~~~json
-{"deliveryNote": "Giao sau 18 giờ"}
+{"deliveryNote": "Deliver after 6 PM"}
 ~~~
 
-Trong một API tạo resource, hợp đồng có thể chọn:
+In a resource-creation API, the contract may choose:
 
-- **Absent:** dùng default hoặc không thiết lập.
-- **Null:** xóa/không có giá trị hoặc bị reject.
-- **Empty string:** ghi chuỗi rỗng hoặc bị reject.
-- **Non-empty string:** áp giá trị hợp lệ.
+- **Absent:** apply default or leave unset.
+- **Null:** clear/no value, or reject.
+- **Empty string:** store empty string, or reject.
+- **Non-empty string:** apply valid value.
 
-Đặc biệt với `PATCH`, khác biệt rất quan trọng.
+Especially with `PATCH`, the distinction is critical.
 
-### JSON Merge Patch có quy tắc riêng
+### JSON Merge Patch has its own rules
 
-Theo ngữ nghĩa `application/merge-patch+json`, field vắng mặt không thay đổi field đích; field `null` thường biểu thị **xóa member** khỏi object đích, không đơn thuần “gán null” theo mọi trường hợp.
+Under `application/merge-patch+json` semantics, an absent field leaves the target field untouched; a `null` field generally signals **removing the member** from the target object, rather than simply "assigning null" in every case.
 
 ~~~http
 PATCH /v1/orders/ord_517 HTTP/1.1
@@ -292,34 +292,34 @@ Content-Type: application/merge-patch+json
 {"deliveryNote": null}
 ~~~
 
-Một API dùng JSON Patch `application/json-patch+json` lại có biểu diễn thao tác khác. Do đó, không xem **null trong body PATCH** giống null trong POST/PUT hoặc ở response mà bỏ qua media type.
+An API using JSON Patch `application/json-patch+json` represents operations differently. Therefore, do not treat **null in a PATCH body** the same as null in POST/PUT or responses while ignoring media types.
 
-### OAS 3.0 và 3.1 biểu diễn null khác nhau
+### OAS 3.0 and 3.1 represent null differently
 
-OpenAPI 3.0 thường dùng:
+OpenAPI 3.0 commonly uses:
 
 ~~~yaml
 type: string
 nullable: true
 ~~~
 
-OpenAPI 3.1 bám JSON Schema 2020-12 và có thể dùng:
+OpenAPI 3.1 follows JSON Schema 2020-12 and can use:
 
 ~~~yaml
 type: [string, "null"]
 ~~~
 
-Không hoán đổi cú pháp giữa các phiên bản specification mà không xem tooling có hỗ trợ. Trong cả hai trường hợp, **nullable không làm field mặc nhiên optional** và `required` không tự cấm null.
+Do not swap syntax across specification versions without verifying tooling support. In both cases, **nullable does not make a field implicitly optional**, and `required` does not automatically forbid null.
 
-## 8. Thêm field mà client cũ có thể hiểu sai ý nghĩa
+## 8. Adding a field that old clients can misinterpret
 
-Giả sử response cũ:
+Suppose the old response is:
 
 ~~~json
 {"id":"ord_517","status":"confirmed","priceMinor":350000}
 ~~~
 
-Server thêm:
+The server adds:
 
 ~~~json
 {
@@ -330,57 +330,57 @@ Server thêm:
 }
 ~~~
 
-Nếu `priceMinor` trước đây là **số tiền phải trả sau giảm giá**, nhưng server mới bắt đầu coi `priceMinor` là **giá trước giảm** và yêu cầu client trừ `discountMinor`, đây không còn là thay đổi bổ sung. Client cũ sẽ thu sai tiền.
+If `priceMinor` previously meant **the payable amount after discount**, but the new server starts treating `priceMinor` as the **pre-discount price** and expects clients to subtract `discountMinor`, this is no longer an additive change. Old clients will collect the wrong amount.
 
-Một field mới **không được dùng để âm thầm tái định nghĩa field cũ**.
+A new field **must not be used to silently redefine an old field**.
 
-Các ví dụ khác:
+Other examples:
 
-- Thêm `timezone` rồi đổi cách hiểu `scheduledAt` cũ từ UTC sang local time.
-- Thêm `currency` rồi `amount` cũ đổi đơn vị từ cents sang đơn vị tiền chính.
-- Thêm `statusDetail` nhưng chuyển ý nghĩa `status="complete"` sang “đã nhận xử lý”.
-- Thêm `active` khiến một GET cũ lọc mặc định chỉ còn active records.
-- Thêm `version` rồi server bắt buộc `If-Match` cho mọi PATCH cũ mà chưa có lộ trình tương thích.
+- Adding `timezone` and then changing `scheduledAt` from UTC to local time.
+- Adding `currency` and then changing `amount` from cents to major currency units.
+- Adding `statusDetail` while changing `status="complete"` to mean "received for processing".
+- Adding `active` and causing an old GET endpoint to filter only active records by default.
+- Adding `version` and then requiring `If-Match` on all old PATCH requests without a compatibility path.
 
-**Bảo toàn ngữ nghĩa** là điều kiện tiên quyết trước khi gọi một thay đổi là additive-safe.
+**Semantic preservation** is a prerequisite before calling a change additive-safe.
 
-## 9. Trường mới nhạy cảm có thể tạo lỗi bảo mật
+## 9. Sensitive new fields can create security bugs
 
-Một response ban đầu:
+Initial response:
 
 ~~~json
 {
   "id": "cus_104",
-  "displayName": "Khách hàng B2B"
+  "displayName": "B2B Customer"
 }
 ~~~
 
-Server thêm:
+Server adds:
 
 ~~~json
 {
   "id": "cus_104",
-  "displayName": "Khách hàng B2B",
+  "displayName": "B2B Customer",
   "personalEmail": "customer@example.com"
 }
 ~~~
 
-Dù client không dùng `personalEmail`, việc thêm trường có thể khiến:
+Even if the client does not use `personalEmail`, adding the field can cause:
 
-- Gateway/CDN cache response chứa PII theo key cũ.
-- Client SDK log toàn bộ body vào telemetry.
-- Data warehouse ingest toàn bộ JSON mà chưa phân loại PII.
-- Field được xuất cho role không có quyền tương ứng.
-- OpenAPI/generator tạo accessor làm dữ liệu dễ lan rộng hơn.
-- Chính sách retention, export/delete dữ liệu cá nhân bị vi phạm.
+- Gateways/CDNs to cache responses containing PII under the old key.
+- Client SDKs to log the entire body into telemetry.
+- Data warehouses to ingest full JSON without PII classification.
+- The field to be returned to roles without corresponding permission.
+- OpenAPI/generators to expose accessors that spread the data further.
+- Violations of personal data retention and export/delete policies.
 
-Vì thế, **thêm field** cần security/privacy review, field-level authorization, logging redaction, cache policy và data classification, đặc biệt khi field nằm trong tài nguyên nhiều tenant.
+Therefore, **adding a field** requires security/privacy review, field-level authorization, log redaction, cache policy review, and data classification, especially for multi-tenant resources.
 
-Không được cho rằng response đã auth ở route level thì mọi field bổ sung đều có thể được trả cho tất cả principal có quyền đọc route đó.
+Do not assume that because a response is authenticated at the route level, every added field may be returned to every principal allowed to read that route.
 
-## 10. Thêm request field phải đi cùng validation và phân quyền
+## 10. Adding request fields must pair with validation and authorization
 
-Một endpoint `POST /v1/orders` trước đây cho phép:
+An endpoint `POST /v1/orders` previously allowed:
 
 ~~~json
 {
@@ -389,7 +389,7 @@ Một endpoint `POST /v1/orders` trước đây cho phép:
 }
 ~~~
 
-Product muốn thêm:
+Product wants to add:
 
 ~~~json
 {
@@ -399,18 +399,18 @@ Product muốn thêm:
 }
 ~~~
 
-Field mới không chỉ cần validator kiểu số và range `0..100`. Service phải biết:
+The new field needs more than numeric type and `0..100` range validation. The service must know:
 
-- Caller có quyền tự chọn giảm giá không?
-- Mức giảm có vượt contract của tenant không?
-- Có cần approval/role đặc biệt không?
-- Có làm thay đổi giá/side effect khi field vắng mặt không?
-- Field này có bị mass assignment vào entity nhạy cảm không?
-- Khi server v1 bỏ qua field này, client v2 có bị hiểu nhầm rằng giảm giá đã được áp không?
+- Does the caller have permission to set discounts themselves?
+- Does the discount exceed the tenant's contract?
+- Is special approval or a specific role required?
+- Does it alter price/side effects when absent?
+- Can this field suffer mass assignment onto sensitive entities?
+- When server v1 ignores this field, might client v2 mistakenly think the discount was applied?
 
-Một request có schema hợp lệ chưa chắc được phép thực thi. **Phân quyền theo field và nghiệp vụ** thuộc trách nhiệm backend có đủ ngữ cảnh.
+A schema-valid request is not necessarily authorized to execute. **Field-level and business authorization** is the responsibility of a backend with full context.
 
-### Mô hình allowlist
+### Allowlist model
 
 ~~~python
 def build_order_create_command(body, principal):
@@ -425,10 +425,11 @@ def build_order_create_command(body, principal):
     return validate_and_authorize_order_command(body, principal)
 ~~~
 
-Code trên **minh họa**, không phải thiết kế sản xuất: việc kiểm tra quyền thay đổi theo role, business policy và rollout flag. Nó cho thấy không nên tự map mọi field mới thành thuộc tính của record chỉ vì client gửi lên.
-## 11. Thêm thuộc tính lồng nhau: lưu ý object đóng và bất biến dữ liệu
+This code is **illustrative**, not production design: permission checks vary by role, business policy, and rollout flags. It shows that you should not automatically bind every new incoming field onto record attributes just because a client sent it.
 
-Một response cũ có object con:
+## 11. Adding nested properties: watch out for closed objects and data invariants
+
+An old response contains a nested object:
 
 ~~~json
 {
@@ -440,7 +441,7 @@ Một response cũ có object con:
 }
 ~~~
 
-Sau đó thêm `shipping.estimatedDeliveryAt`:
+Later, `shipping.estimatedDeliveryAt` is added:
 
 ~~~json
 {
@@ -453,21 +454,21 @@ Sau đó thêm `shipping.estimatedDeliveryAt`:
 }
 ~~~
 
-Nếu client cho phép mở rộng top-level object nhưng **strict ở object con `shipping`**, thay đổi vẫn có thể bị reject. Không thể kiểm chứng compatibility chỉ bằng cách nhìn schema cấp cao nhất.
+If the client allows top-level object extension yet is **strict on the nested `shipping` object**, the change can still be rejected. Compatibility cannot be verified just by inspecting the top-level schema.
 
-### Một số trường hợp đáng chú ý
+### Notable cases
 
-- Một object trước đây luôn là `{}` nay có các field.
-- Trường `shipping` từ vắng mặt chuyển thành object mặc định; client có thể dùng presence để quyết định có giao hàng hay không.
-- Một response chứa field `meta` hoặc `links` mà client từng coi là map khóa tùy ý; việc thêm khóa đặc biệt có thể gây xung đột.
-- Dùng `oneOf`/`anyOf` làm client chọn schema nhánh khác khi có field mới.
-- Dùng discriminator theo một thuộc tính mới khiến generator tạo kiểu union khác, code cũ có thể không xử lý.
+- An object that was always `{}` now has fields.
+- A `shipping` field changes from absent to a default object; clients may rely on presence to decide whether shipping applies.
+- A response contains `meta` or `links` that clients treated as an arbitrary-key map; adding reserved keys causes conflicts.
+- Using `oneOf`/`anyOf` causes clients to match a different schema branch when a new field appears.
+- Adding a discriminator on a new property makes generators produce a different union type that old code cannot handle.
 
-**Tính mở rộng phải được đánh giá tại mọi cấp cấu trúc**, không chỉ nơi thay đổi vừa được thêm vào.
+**Extensibility must be assessed at every structural level**, not only where the change was just added.
 
-## 12. Thay đổi tập hợp, độ dài và thứ tự cũng có thể phá client
+## 12. Changes to collections, lengths, and ordering can also break clients
 
-Một response cũ:
+An old response:
 
 ~~~json
 {
@@ -478,55 +479,55 @@ Một response cũ:
 }
 ~~~
 
-Server thêm một loại phần tử hoặc thêm metadata vào mỗi phần tử; về mặt hình thức vẫn là array. Tuy nhiên:
+The server adds a new item kind or metadata inside each element; structurally it is still an array. However:
 
-- Client có thể giả định chỉ có một loại item.
-- Code có thể dùng `items[0]` làm bản ghi quan trọng nhất.
-- Tập hợp lớn hơn gây vượt giới hạn memory/time.
-- Một trường mới kích hoạt server-side sorting khác.
-- Client dùng exact-length validation.
-- Bản ghi null hoặc missing phần tử tạo lỗi ở mapper.
-- API list có thể thêm item do chính sách filter/default thay đổi.
+- Clients may assume there is only one kind of item.
+- Code may treat `items[0]` as the most important record.
+- Larger collections may exceed memory/time limits.
+- A new field may trigger different server-side sorting.
+- Clients may apply exact-length validation.
+- Null elements or missing element fields may break mappers.
+- List APIs may return more items due to changed filter/default policies.
 
-Nếu API có phân trang, thêm dữ liệu **không được âm thầm thay đổi hợp đồng cursor, sort order, filter hoặc total count** khi cùng request cũ.
+If an API is paginated, adding data **must not silently alter cursor, sort order, filter, or total count contracts** for the same old request.
 
-### Không gán thứ tự tùy ý nếu hợp đồng chưa định nghĩa
+### Do not assign arbitrary order if the contract defines none
 
-Nếu API trả list mà không công bố thứ tự, client không nên dựa vào thứ tự nhìn thấy ngẫu nhiên. Tuy nhiên nếu lịch sử và tài liệu đã khiến khách hàng dựa vào thứ tự nhất quán, thay đổi có thể gây tác động vận hành. Nên cung cấp `sort` với giá trị và default rõ, dùng stable tie-breaker khi phân trang.
+If an API returns a list without a published order, clients should not depend on an incidental observed order. Still, if history and docs led customers to rely on consistent ordering, changing it can cause operational impact. Provide `sort` with explicit values and defaults, using a stable tie-breaker when paginating.
 
-## 13. Thêm enum value là ví dụ nổi bật của “additive nhưng phá client”
+## 13. Adding enum values is the classic example of "additive yet breaks clients"
 
-Ban đầu:
+Initially:
 
 ~~~json
 {"id":"ord_517","status":"pending"}
 ~~~
 
-Client dùng enum:
+Client uses an enum:
 
 ~~~typescript
 type OrderStatus = "pending" | "confirmed" | "cancelled";
 
 function label(status: OrderStatus): string {
   switch (status) {
-    case "pending": return "Đang chờ";
-    case "confirmed": return "Đã xác nhận";
-    case "cancelled": return "Đã hủy";
+    case "pending": return "Pending";
+    case "confirmed": return "Confirmed";
+    case "cancelled": return "Cancelled";
   }
 }
 ~~~
 
-Nếu server bổ sung `"on_hold"`, code cũ có thể:
+If the server adds `"on_hold"`, old code may:
 
-- Không deserialize được JSON vì enum parser từ chối giá trị chưa biết.
-- Chạy vào nhánh không có giá trị trả về.
-- Coi trạng thái mới là `cancelled` hoặc `confirmed` một cách sai nghiệp vụ.
-- Vô tình vô hiệu hóa nút hủy đơn.
-- Ném exception và làm toàn bộ màn hình lỗi.
+- Fail to deserialize JSON because the enum parser rejects unknown values.
+- Fall out of the switch with no return value.
+- Incorrectly treat the new status as `cancelled` or `confirmed` in business logic.
+- Accidentally disable the cancel button.
+- Throw an exception and crash the entire screen.
 
-### Thiết kế enum mở rộng có chủ đích
+### Designing intentionally extensible enums
 
-Một chiến lược là thêm trạng thái `unknown` hoặc giữ raw value:
+One strategy is to add an `unknown` state or keep the raw value:
 
 ~~~typescript
 type KnownOrderStatus = "pending" | "confirmed" | "cancelled";
@@ -543,85 +544,85 @@ function parseStatus(raw: string): ParsedOrderStatus {
 }
 ~~~
 
-Đây là **ví dụ minh họa client chịu được enum mới**; quyết định business vẫn phải an toàn: một trạng thái không hiểu rõ **không được tự cho phép ghi, thanh toán, xóa hoặc hoàn tiền**.
+This is an **illustrative example of a client tolerating new enums**; business decisions must still remain safe: an unrecognized status **must never automatically authorize writes, payments, deletions, or refunds**.
 
-### Enum ở request và response có hướng khác nhau
+### Request and response enums have different directions
 
-- **Response enum mở rộng:** client cũ cần chịu giá trị lạ hoặc được giữ trong compatibility profile.
-- **Request enum mở rộng:** server mới chấp nhận thêm giá trị thường không phá request cũ; nhưng client v2 gửi giá trị đó tới server v1 có thể nhận `400`/`422`.
-- **Thay ý nghĩa giá trị cũ:** thường breaking dù không thêm/bớt enum member.
+- **Expanded response enum:** new servers may emit new values that break old readers.
+- **Expanded request enum:** new servers accepting additional values usually do not break old requests; however, client v2 sending that value to server v1 may get `400`/`422`.
+- **Changing old value meanings:** usually breaking even without adding/removing enum members.
 
-Đừng khẳng định mọi thay đổi enum đều an toàn vì giá trị mới không nằm trong payload cũ; khi rollout, server có thể bắt đầu gửi nó ngay cho resource đã tồn tại.
+Do not claim every enum change is safe just because the new value was not in old payloads; upon rollout, the server might start emitting it immediately for existing resources.
 
-## 14. Thêm trạng thái workflow mà không phá hành vi tích hợp
+## 14. Adding workflow states without breaking integration behavior
 
-Một API job ban đầu trả:
+A job API initially returns:
 
 ~~~text
 queued → running → completed
 queued → running → failed
 ~~~
 
-Sau đó thêm:
+Later, it adds:
 
 ~~~text
 queued → running → waiting_external → running → completed
 ~~~
 
-Về cấu trúc, server chỉ thêm enum value `waiting_external`. Nhưng client cũ có thể:
+Structurally, the server only added enum value `waiting_external`. Yet old clients may:
 
-- Poll mãi vì chỉ chấp nhận `queued`/`running` là non-terminal và `completed` là terminal.
-- Xem giá trị lạ là lỗi và tạo job mới.
-- Hiểu `waiting_external` là `failed`, hiển thị thông báo sai.
-- Không biết khi nào nên tăng interval polling.
-- Tắt nút cancel vì status ngoài tập được xử lý.
+- Poll forever because they only recognize `queued`/`running` as non-terminal and `completed` as terminal.
+- Treat the unknown value as an error and create a new job.
+- Interpret `waiting_external` as `failed`, showing a wrong message.
+- Fail to back off polling intervals properly.
+- Disable the cancel button because the status is outside the handled set.
 
-Một cách tiến hóa:
+An evolution path:
 
-1. Công bố từ trước rằng status có thể có giá trị mới, với **quy tắc unknown state**.
-2. Tách field **`terminal`** hoặc `resultAvailability` ổn định nếu hợp lý.
-3. Nếu thêm status mới làm thay đổi business outcome, cân nhắc phiên bản/capability.
-4. Kiểm thử SDK cũ với body chứa trạng thái mới.
-5. Không bắt client cũ tự hiểu hành vi mà nó chưa được thiết kế.
+1. Publish upfront that statuses may gain new values, with **unknown-state rules**.
+2. Expose a stable **`terminal`** or `resultAvailability` field if appropriate.
+3. If the new status alters business outcomes, consider versioning/capabilities.
+4. Test old SDKs with bodies containing the new status.
+5. Do not force old clients to infer behavior they were never designed for.
 
-**Không nên thêm Boolean `terminal=false` rồi tự cho rằng client cũ sẽ đọc nó**: client cũ chưa biết field này, nên vẫn phải đánh giá tương thích.
+**Do not add Boolean `terminal=false` and assume old clients will read it**: old clients do not know that field exists, so compatibility still needs evaluation.
 
-## 15. Thêm endpoint mới có thể va chạm route cũ
+## 15. Adding a new endpoint can collide with old routes
 
-Giả sử API hiện có:
+Suppose the API currently has:
 
 ~~~text
 GET /v1/orders/{orderId}
 ~~~
 
-Server bổ sung:
+The server adds:
 
 ~~~text
 GET /v1/orders/search
 ~~~
 
-Về thiết kế, endpoint mới có vẻ độc lập. Nhưng gateway/router có thể đã định tuyến `/v1/orders/search` thành `orderId="search"`, đặc biệt khi route matcher hoặc precedence không rõ.
+By design, the new endpoint looks independent. However, a gateway/router may route `/v1/orders/search` as `orderId="search"`, especially when route matchers or precedence are unclear.
 
-Một va chạm khác:
+Another collision:
 
 ~~~text
 GET /v1/users/{userId}
 GET /v1/users/me
 ~~~
 
-Nếu `userId` cho phép chuỗi `"me"`, thêm endpoint `/me` thay đổi cách hiểu URI trước đây. Một client từng sử dụng một user thật có ID `me` có thể bị chuyển sang endpoint mới.
+If `userId` allowed the string `"me"`, adding `/me` changes how the URI was previously interpreted. A client using a real user whose ID is `me` would get routed to the new endpoint.
 
-### Cách giảm rủi ro
+### Ways to reduce risk
 
-- Xem route table và quy tắc precedence, không chỉ OpenAPI.
-- Tránh danh từ reserved collisions trong các path parameter hoặc thêm pattern constraint nếu phù hợp.
-- Xác định rõ **static path** và **parameter path** trước khi triển khai.
-- Kiểm thử cả route mới và route động cũ với các giá trị cạnh biên.
-- Nếu có resource ID hợp lệ trùng static segment, cân nhắc URI mới không nhập nhằng thay vì đổi precedence âm thầm.
-- Kiểm tra URL decoding, encoded slash và normalization qua proxy/gateway.
-- Đừng cho phép route mới vô tình bypass authentication hoặc tenant policy.
+- Inspect route tables and precedence rules, not just OpenAPI.
+- Avoid reserved-word collisions in path parameters, or add pattern constraints if appropriate.
+- Clearly distinguish **static paths** from **parameter paths** before deploying.
+- Test both new routes and old dynamic routes with edge-case values.
+- If valid resource IDs can match a static segment, consider a non-ambiguous URI rather than silently changing precedence.
+- Check URL decoding, encoded slashes, and proxy/gateway normalization.
+- Never let a new route accidentally bypass authentication or tenant policies.
 
-### Ví dụ khác: method và slash
+### Another example: methods and trailing slashes
 
 ~~~text
 POST /v1/orders/{id}/confirmations
@@ -629,11 +630,11 @@ POST /v1/orders/{id}/confirmation
 GET  /v1/orders/{id}/confirmations/
 ~~~
 
-Một route mới gần giống route cũ có thể bị gateway normalize path khác backend, tạo `404`/`405` hoặc policy mismatch. Cần test end-to-end đúng phương thức, path, trailing slash và encoding.
+A new route similar to an old one may be normalized differently by the gateway than the backend, producing `404`/`405` or policy mismatches. Test end-to-end with exact methods, paths, trailing slashes, and encodings.
 
-## 16. Endpoint mới không hoạt động nếu gateway chưa có hợp đồng tương ứng
+## 16. A new endpoint will not work if the gateway lacks the matching contract
 
-Thêm một controller trong service chưa chắc là công bố API thành công. Hệ thống thường có:
+Adding a controller in a service does not guarantee the API is properly published. Systems typically have:
 
 ~~~mermaid
 flowchart LR
@@ -644,26 +645,26 @@ flowchart LR
     G -.-> T["Auth / Rate / Metrics"]
 ~~~
 
-Gateway có thể cần cấu hình:
+The gateway may require configuration for:
 
 - Route/method allowlist.
-- OAuth audience/scopes hoặc API key policy.
-- Tenant identity propagation đáng tin.
-- WAF, header/body limits và content-type constraints.
-- Rate limit/quota theo operation.
-- Timeout, retry, request buffering và upstream routing.
-- Cache policy và response headers.
-- CORS/preflight nếu dùng trong browser.
-- Observability: route template, metrics và logs.
-- Error mapping `401/403/404/405/413/429/503/504` theo contract.
+- OAuth audience/scopes or API key policies.
+- Reliable tenant identity propagation.
+- WAF, header/body limits, and content-type constraints.
+- Per-operation rate limits/quotas.
+- Timeouts, retries, request buffering, and upstream routing.
+- Cache policy and response headers.
+- CORS/preflight if called from browsers.
+- Observability: route templates, metrics, and logs.
+- Error mapping for `401/403/404/405/413/429/503/504` per contract.
 
-Nếu API thêm `POST /v1/export-jobs` nhưng quên giới hạn quota, endpoint mới có thể tiêu thụ tài nguyên lớn dù endpoint cũ không đổi. Nếu quên scope, nó có thể mở đường tạo export cho caller trái quyền.
+If an API adds `POST /v1/export-jobs` yet forgets quota limits, the new endpoint can consume massive resources even though old endpoints did not change. If it forgets scopes, it can let unauthorized callers create exports.
 
-**Một endpoint mới có thể không phá mã client cũ mà vẫn gây sự cố bảo mật hoặc tính sẵn sàng trên hạ tầng dùng chung.**
+**A new endpoint can leave old client code untouched while still causing security or availability incidents on shared infrastructure.**
 
-## 17. Thêm endpoint mới làm thay đổi tài nguyên chung như thế nào?
+## 17. How does adding a new endpoint affect shared resources?
 
-Ví dụ server bổ sung:
+For example, the server adds:
 
 ~~~http
 POST /v1/orders/bulk-import HTTP/1.1
@@ -677,29 +678,29 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu endpoint mới gửi lượng ghi lớn vào cùng DB/queue với `GET /orders/{id}` và `POST /orders` cũ, những API cũ có thể gặp:
+If the new endpoint sends heavy writes to the same DB/queue as existing `GET /orders/{id}` and `POST /orders`, the old APIs may experience:
 
-- Lock contention và transaction latency tăng.
-- Connection pool exhausted.
-- Retry storm khi import làm downstream chậm.
-- Quota/rate limit chia sẻ không được phân bổ.
-- Thay đổi thứ tự cập nhật hoặc tác động event subscriptions.
-- Backpressure khiến endpoint cũ nhận `503` hoặc `504`.
+- Lock contention and higher transaction latency.
+- Connection pool exhaustion.
+- Retry storms when imports slow down downstream systems.
+- Unallocated shared quotas/rate limits.
+- Altered update ordering or pressure on event subscriptions.
+- Backpressure causing old endpoints to return `503` or `504`.
 
-Do đó, **không có xung đột đường dẫn chưa đủ để gọi việc thêm endpoint là “không ảnh hưởng client cũ”**. Cần đánh giá hiệu năng, năng lực và tính cô lập.
+Therefore, **having no path conflict is not enough to call adding an endpoint "zero impact on old clients"**. Performance, capacity, and isolation must be evaluated.
 
-Các kiểm soát:
+Controls:
 
-1. Rate/concurrency limit theo operation.
-2. Bulkhead hoặc worker pool riêng cho batch.
-3. Thử tải và kiểm tra p95/p99 latency của endpoint cũ.
-4. Quota theo tenant để một đối tác không chiếm toàn bộ tài nguyên.
-5. Hạn chế fan-out và retry có budget.
-6. Rollout theo phần trăm, canary và rollback plan.
+1. Per-operation rate/concurrency limits.
+2. Bulkheads or dedicated worker pools for batches.
+3. Load testing and checking p95/p99 latency of old endpoints.
+4. Per-tenant quotas so one partner cannot exhaust shared capacity.
+5. Limiting fan-out and enforcing retry budgets.
+6. Percentage rollouts, canaries, and rollback plans.
 
-## 18. OpenAPI biểu diễn field optional và enum ra sao?
+## 18. How does OpenAPI represent optional fields and enums?
 
-Ví dụ OpenAPI 3.0.3:
+OpenAPI 3.0.3 example:
 
 ~~~yaml
 openapi: 3.0.3
@@ -727,8 +728,8 @@ components:
         fulfillmentChannel:
           type: string
           description: >
-            Trường response mới, có thể vắng ở tài nguyên cũ
-            hoặc khi rollout chưa hoàn tất.
+            New response field; may be absent on older resources
+            or before rollout completes.
       additionalProperties: true
 
     CreateOrder:
@@ -754,14 +755,14 @@ components:
           type: string
           enum: [standard, evening]
           description: >
-            Khi vắng mặt, hành vi giống với default
-            standard đã công bố trước đó.
+            When absent, behavior matches the previously
+            published standard default.
       additionalProperties: false
 
 paths:
   /v1/orders:
     post:
-      summary: Tạo đơn
+      summary: Create order
       requestBody:
         required: true
         content:
@@ -770,11 +771,11 @@ paths:
               $ref: '#/components/schemas/CreateOrder'
       responses:
         '201':
-          description: Đơn đã tạo
+          description: Order created
 
   /v1/orders/{orderId}:
     get:
-      summary: Đọc đơn
+      summary: Read order
       parameters:
         - name: orderId
           in: path
@@ -783,26 +784,26 @@ paths:
             type: string
       responses:
         '200':
-          description: Đơn
+          description: Order
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Order'
 ~~~
 
-Điểm cần hiểu:
+Key points to understand:
 
-- `required` nằm trên schema object, không phải ở từng property.
-- `additionalProperties: true` là một chính sách mở rộng **được khai báo ở object cụ thể**; không nên chỉ thay thành true mà bỏ validation ở mọi nơi.
-- `additionalProperties: false` cho request được dùng để từ chối field không hỗ trợ, tránh silent ignore.
-- Các mô tả default/absence phải thống nhất với code và contract tests.
-- Enum ở response nếu định mở rộng thường xuyên có thể cần chiến lược client unknown handling thay vì coi `enum` là danh sách đóng tuyệt đối.
+- `required` sits on the schema object, not inside individual properties.
+- `additionalProperties: true` is an extensibility policy **declared on a specific object**; do not blindly set it to true everywhere and drop validation.
+- `additionalProperties: false` on requests rejects unsupported fields, preventing silent ignores.
+- Default/absence descriptions must match code and contract tests.
+- Response enums expected to grow frequently may need client unknown-handling strategies rather than treating `enum` as an absolutely closed list.
 
-Trích đoạn này chưa có full security schemes, error models, versioning policy, caching, idempotency và rate limits. OpenAPI diễn đạt **một phần hợp đồng**, không bảo đảm runtime/gateway tuân thủ.
+This excerpt lacks full security schemes, error models, versioning policies, caching, idempotency, and rate limits. OpenAPI expresses **part of a contract**, not a guarantee that runtime/gateways comply.
 
-## 19. Không nên tin một công cụ OpenAPI diff là đủ
+## 19. Do not rely on an OpenAPI diff tool alone
 
-Một lệnh so sánh OpenAPI cũ và mới có thể báo:
+Comparing old and new OpenAPI specs might report:
 
 ~~~text
 + property fulfillmentChannel (optional)
@@ -811,67 +812,68 @@ Một lệnh so sánh OpenAPI cũ và mới có thể báo:
 No schema breaking changes detected
 ~~~
 
-Đây chỉ là **tín hiệu cấu trúc**. Nó không thể tự chứng minh:
+This is only a **structural signal**. It cannot prove on its own that:
 
-- Client Java hoặc TypeScript có enum exhaustive switch phù hợp.
-- Request cũ có cùng side effect khi field vắng mặt.
-- Policy authz đã cấp đúng scope cho bulk import.
-- Endpoint mới không va route/regex.
-- Backend không tăng latency cũ do chia sẻ pool.
-- Gateway/WAF đã cấu hình route mới.
-- Webhook consumer không bị số lượng event tăng đột biến.
-- Cache/telemetry đã phân loại field mới chứa PII.
-- Client mới không cần field khi vẫn có server cũ đang chạy.
+- Java or TypeScript clients have compatible exhaustive enum switches.
+- Old requests preserve the same side effects when fields are absent.
+- Authz policies grant proper scopes for bulk import.
+- The new endpoint does not collide with routes/regexes.
+- Backend latency for old APIs does not increase due to shared pools.
+- Gateway/WAF already has the new route configured.
+- Webhook consumers will not face a sudden flood of events.
+- Caches/telemetry properly classify new fields containing PII.
+- New clients do not require the field while old servers are still running.
 
-**Schema diff nên là bước đầu của review**, kết hợp contract tests, kiểm tra ngữ nghĩa, vận hành và security.
+**Schema diff should be the first step of review**, combined with contract tests, semantic checks, operational reviews, and security reviews.
 
-### Không loại bỏ review chỉ vì SemVer minor
+### Do not skip review just because it is a SemVer minor bump
 
-Tăng version từ `1.2.0` lên `1.3.0` không làm thay đổi tự động an toàn. Semantic Versioning hữu ích nếu có **quy tắc công khai** về “compatible additions” và triển khai thực tuân thủ quy tắc. Client không đọc được version patch/minor chỉ vì URL chưa đổi.
+Bumping from `1.2.0` to `1.3.0` does not automatically make changes safe. Semantic Versioning is useful when backed by **public rules** on "compatible additions" and implementations following them. Clients cannot read patch/minor versions just because the URL did not change.
 
-## 20. SDK sinh mã có thể khiến đổi nhỏ thành lỗi lớn
+## 20. Code-generated SDKs can turn small changes into large errors
 
-Các client thường được tạo từ OpenAPI:
+Clients are often generated from OpenAPI:
 
-- Java/Kotlin classes hoặc sealed enum.
-- TypeScript interfaces và runtime validators.
-- C# DTO và JSON deserializers.
+- Java/Kotlin classes or sealed enums.
+- TypeScript interfaces and runtime validators.
+- C# DTOs and JSON deserializers.
 - Swift Codable types.
-- Python Pydantic/models với strict config.
-- Go structs và JSON decoding có thể cấu hình strict/lenient.
+- Python Pydantic/models with strict configs.
+- Go structs and JSON decoding configurable as strict/lenient.
 
-Khả năng chịu field lạ hoặc enum mới **phụ thuộc runtime, cấu hình và code generator**, không thể suy từ tên ngôn ngữ.
+Tolerance for unknown fields or new enums **depends on runtime, configuration, and code generator**, not just the language name.
 
-### Một số failure modes
+### Some failure modes
 
-| SDK/consumer assumption | Khi thêm field/enum |
+| SDK/consumer assumption | When adding field/enum |
 | --- | --- |
-| Strict unknown property | Parse response thất bại |
-| Enum generated là tập đóng | Giá trị mới gây exception/unknown |
-| Exhaustive switch | Thiếu nhánh hoặc fallback sai |
-| Non-null generated accessor | Server trả null khiến crash |
-| Golden JSON full equality | Unit test/snapshot gãy |
-| Model serialize lại object | Unknown field có thể bị mất khi round-trip |
-| Field name trùng keyword | Generator đổi tên hoặc build fail |
-| Field mới trùng alias case-insensitive | Hai key map vào một property |
-| Property mới có cùng tên trong base/derived schema | Code generation conflict |
-| Runtime validation strict schema | Contract mới bị từ chối |
-| SDK tự retry mã mới không nhận diện | Hành vi lỗi/retry không đúng |
+| Strict unknown property | Response parsing fails |
+| Generated enum is closed | New value causes exception/unknown |
+| Exhaustive switch | Missing branch or unsafe fallback |
+| Non-null generated accessor | Server returning null causes crash |
+| Golden JSON full equality | Unit/snapshot tests break |
+| Model re-serializes object | Unknown fields may be dropped on round-trip |
+| Field name matches keyword | Generator renames field or build fails |
+| New field collides with case-insensitive alias | Two keys map to one property |
+| New property shares name across base/derived schema | Code generation conflict |
+| Strict runtime schema validation | New contract gets rejected |
+| SDK auto-retries unrecognized new codes | Wrong error/retry behavior |
 
-### Một client bền hơn cần gì?
+### What does a more resilient client need?
 
-- Xác định phần nào của response có thể mở rộng.
-- Dùng unknown enum handling an toàn hoặc version negotiation.
-- Không tự cấp quyền hành động khi gặp state chưa biết.
-- Parse required fields chặt chẽ về kiểu và ý nghĩa.
-- Cho phép bổ sung field ở nơi contract hứa mở.
-- Có test trực tiếp bằng **payload từ provider mới**, không chỉ mock dựa trên model cũ.
-- Khi cần round-trip, quyết định chính sách preserve/drop unknown fields; không tự cho rằng mọi serializer đều bảo toàn.
+- Identify which parts of responses may expand.
+- Use safe unknown enum handling or version negotiation.
+- Never self-grant actions when encountering an unknown state.
+- Strictly validate required fields for type and semantics.
+- Allow added fields where the contract promises openness.
+- Test directly with **payloads from the new provider**, not only mocks built from old models.
+- When round-tripping, define a policy for preserving/dropping unknown fields; never assume every serializer preserves them.
 
-**Tolerant parsing không có nghĩa tolerant business authorization**. Có thể chấp nhận field không biết trong response mà vẫn từ chối một operation không hiểu trạng thái của tài nguyên.
-## 21. Các hệ thống trung gian có thể đánh rơi field mới
+**Tolerant parsing does not mean tolerant business authorization.** A client can accept unknown fields in a response while still refusing an operation when the resource state is not understood.
 
-Một luồng B2B thực tế:
+## 21. Intermediary systems can drop new fields
+
+A real-world B2B flow:
 
 ~~~mermaid
 flowchart LR
@@ -881,35 +883,35 @@ flowchart LR
     B --> P["Partner ERP"]
 ~~~
 
-Giả sử Orders API gửi field `fulfillmentChannel`. Integration Adapter vẫn deserialize vào DTO cũ và serialize lại sang ERP:
+Suppose Orders API sends `fulfillmentChannel`. The Integration Adapter still deserializes into an old DTO and re-serializes toward the ERP:
 
 ~~~text
 Orders API v2:
 { id, status, totalAmountMinor, fulfillmentChannel }
 
-Adapter v1 nhận:
+Adapter v1 receives:
 { id, status, totalAmountMinor }
 
-Adapter v1 gửi ERP:
+Adapter v1 sends to ERP:
 { id, status, totalAmountMinor }
 ~~~
 
-**Field mới bị mất ở tầng chuyển tiếp**, dù adapter không crash. Đây là một dạng **semantic compatibility failure**: tất cả HTTP requests vẫn `200` nhưng hệ thống cuối không nhận giá trị mà client mới mong muốn.
+**The new field is lost at the forwarding layer**, even though the adapter never crashes. This is a **semantic compatibility failure**: all HTTP requests still return `200`, yet the downstream system never receives the value the new client intended.
 
-### Hai kiểu adapter khác nhau
+### Two distinct types of adapters
 
-- **Projection adapter:** chỉ chuyển một tập field đã biết theo contract. Drop unknown fields có thể là chủ đích và đúng.
-- **Transparent proxy/round-trip adapter:** hứa bảo toàn payload. Nếu drop unknown fields thì vi phạm hợp đồng.
+- **Projection adapter:** forwards only a known set of fields per contract. Dropping unknown fields can be intentional and right.
+- **Transparent proxy/round-trip adapter:** promises to preserve payloads. Dropping unknown fields violates its contract.
 
-Phải biết adapter thuộc loại nào. Không nên chỉ tăng cấu hình serializer để “preserve everything”, vì điều đó có thể làm rò field nội bộ ra đối tác hoặc vượt field-level authorization.
+You must know which type an adapter is. Do not simply toggle serializer settings to "preserve everything", as that could leak internal fields to partners or bypass field-level authorization.
 
-### Kiểm thử đường đi đầy đủ
+### End-to-end path testing
 
-Một test hợp đồng nên đưa field mới vào payload ở Orders API và kiểm tra **đầu ra thật** của adapter/consumer quan trọng, không chỉ assert backend trả field. Nếu có nhiều consumer với mapping khác nhau, mỗi consumer có một mức hỗ trợ riêng.
+A contract test should inject the new field at Orders API and verify the **actual output** of key adapters/consumers, not merely assert that the backend returned the field. If multiple consumers have different mappings, each has its own support level.
 
-## 22. Webhook và event payload cũng chịu giới hạn additive changes
+## 22. Webhooks and event payloads also face additive-change limits
 
-Webhook `order.updated` ban đầu:
+Initial `order.updated` webhook:
 
 ~~~json
 {
@@ -920,7 +922,7 @@ Webhook `order.updated` ban đầu:
 }
 ~~~
 
-Provider thêm `changedFields`:
+Provider adds `changedFields`:
 
 ~~~json
 {
@@ -932,24 +934,24 @@ Provider thêm `changedFields`:
 }
 ~~~
 
-Nếu receiver cho phép extension fields, việc thêm có thể an toàn. Nhưng:
+If receivers allow extension fields, adding this can be safe. However:
 
-- Receiver validate event bằng closed schema.
-- Chữ ký webhook được xác minh sai vì một tầng serialize/normalize body.
-- Consumer coi presence của `changedFields` là điều kiện để xử lý, còn replay event cũ không có.
-- Thêm field PII khiến log hoặc DLQ lưu dữ liệu nhạy cảm.
-- Thêm event type mới khiến receiver trả `400` rồi provider retry vô hạn.
-- Thêm field làm payload lớn vượt giới hạn reverse proxy của đối tác.
+- Receivers may validate events with a closed schema.
+- Webhook signature verification may fail if an intermediate layer re-serializes/normalizes the body.
+- Consumers may require `changedFields` to process events, while replayed older events lack it.
+- Adding PII fields may cause logs or DLQs to store sensitive data.
+- Adding new event types may cause receivers to return `400` and the provider to retry endlessly.
+- Adding fields may push payload sizes past a partner's reverse proxy limit.
 
-### Event type mới là “additive” hay “breaking”?
+### Are new event types "additive" or "breaking"?
 
-Nếu provider đã cam kết gửi **một tập đóng** và consumer phải xử lý mọi event, thêm event type có thể phá receiver cũ. Nếu contract cho phép loại mới và receiver phải **ack event không quan tâm** sau xác thực/validation tối thiểu, có thể mở rộng an toàn hơn.
+If the provider committed to sending a **closed set** and consumers must process every event, adding an event type can break old receivers. If the contract permits new types and receivers must **ack uninteresting events** after minimal auth/validation, expansion is safer.
 
-Tuy nhiên một sự kiện có ý nghĩa nghiệp vụ bắt buộc, như `payment.refunded`, không thể được consumer bỏ qua âm thầm mà vẫn bảo đảm nghiệp vụ đúng. Đôi khi cần **subscription opt-in**, capability/feature flag hoặc versioned event stream.
+However, a business-critical event such as `payment.refunded` cannot be silently ignored by consumers while keeping business state accurate. Sometimes you need **opt-in subscriptions**, capability/feature flags, or versioned event streams.
 
-## 23. Tính tương thích với cache, ETag và response metadata
+## 23. Compatibility with caching, ETag, and response metadata
 
-Thêm trường ở response có thể tác động cache:
+Adding a response field can impact caching:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -964,217 +966,217 @@ Cache-Control: private, max-age=30
 }
 ~~~
 
-Nếu body đã thay đổi nhưng ETag vẫn là token của representation cũ, client dùng `If-None-Match` có thể nhận `304 Not Modified` và tiếp tục giữ body không có field mới.
+If the body changed yet the ETag remains the token of the old representation, clients sending `If-None-Match` may get `304 Not Modified` and keep using a cached body lacking the new field.
 
-### Các điểm cần kiểm tra
+### Points to check
 
-1. ETag có phản ánh **representation** theo đúng phương pháp validator không?
-2. Cache key có tách tenant/principal/locale/content negotiation khi cần không?
-3. `Vary` đã bao quát header ảnh hưởng representation chưa?
-4. Field mới có làm response riêng tư hơn trước không?
-5. CDN có cache response mang `Authorization` trái policy không?
-6. Thay đổi schema có đòi invalidation hoặc điều chỉnh TTL không?
-7. Client có fallback nếu cache giữ body không có field mới không?
+1. Does the ETag accurately reflect the **representation** per validator rules?
+2. Does the cache key isolate tenant/principal/locale/content negotiation when needed?
+3. Does `Vary` cover all headers affecting representation?
+4. Does the new field make the response more private than before?
+5. Might a CDN cache responses carrying `Authorization` against policy?
+6. Does the schema change require invalidation or TTL adjustment?
+7. Does the client have a fallback if caches serve bodies without the new field?
 
-Không tự gán `ETag = resource DB version` là luôn đúng nếu representation thay đổi theo schema hoặc quyền mà resource version không đổi. Một validator phải có ngữ nghĩa thích hợp với representation thực.
+Never assume `ETag = resource DB version` is always right when representations change by schema or permissions without the resource version changing. A validator must match the actual representation.
 
-### Thêm header cũng có thể đổi hành vi
+### Adding headers can also change behavior
 
-Bổ sung `Cache-Control`, `Vary`, `Set-Cookie`, `Content-Encoding` hoặc `Location` có thể thay caching/credential/redirect. Đó không chỉ là thêm metadata vô hại. Phải xét HTTP semantics và các proxy.
+Adding `Cache-Control`, `Vary`, `Set-Cookie`, `Content-Encoding`, or `Location` can alter caching, credentials, or redirects. That is not harmless metadata; HTTP semantics and proxies must be considered.
 
-## 24. Thêm trường có thể làm thay đổi kích thước và chi phí API
+## 24. Adding fields can change API size and cost
 
-Một response danh sách 100 đơn, mỗi đơn bổ sung một object 2 KiB, có thể tăng khoảng 200 KiB trước nén. Điều này ảnh hưởng:
+A list response of 100 orders, each adding a 2 KiB object, grows by roughly 200 KiB uncompressed. This affects:
 
-- Thời gian serialize/deserialze JSON.
-- Băng thông mobile và chi phí egress.
-- Latency p95/p99 của endpoint.
-- Kích thước cache entry.
-- Memory và CPU của client yếu.
-- Payload limit ở gateway hoặc SDK.
-- Logging/tracing nếu ghi body.
-- Thời gian đọc response và deadline của client.
+- JSON serialization/deserialization time.
+- Mobile bandwidth and egress costs.
+- Endpoint p95/p99 latency.
+- Cache entry sizes.
+- Memory and CPU on constrained clients.
+- Gateway or SDK payload limits.
+- Logging/tracing if bodies are recorded.
+- Response read duration and client deadlines.
 
-### Công thức ước lượng đơn giản
+### Simple estimation formula
 
 ~~~text
 Extra response bytes ≈ number_of_items × average_new_field_size
 
-100 items × 2 KiB ≈ 200 KiB tăng trước nén/overhead
+100 items × 2 KiB ≈ 200 KiB increase before compression/overhead
 ~~~
 
-Không phải mọi response có đúng 100 item; dữ liệu nén có tỷ lệ khác nhau. Vì vậy nên đo **serialized bytes, transfer bytes, latency và memory** trên phân phối payload thực.
+Not every response has exactly 100 items; compression ratios vary. Therefore, measure **serialized bytes, transfer bytes, latency, and memory** over real payload distributions.
 
-### Các chiến lược giảm chi phí
+### Cost-reduction strategies
 
-- Không tự thêm large nested object vào list projection khi ít consumer cần.
-- Có endpoint detail riêng hoặc tham số `fields`/`include` được công bố khi hợp lý.
-- Giới hạn page size; giữ sorting/pagination ổn định.
-- Dùng cache/ETag phù hợp dữ liệu và quyền.
-- Công bố metadata field availability thay vì gửi blob lớn không cần thiết.
-- Kiểm thử client cũ trong môi trường mạng yếu.
+- Do not automatically embed large nested objects in list projections when few consumers need them.
+- Provide a separate detail endpoint or published `fields`/`include` parameter where reasonable.
+- Limit page sizes; keep sorting/pagination stable.
+- Apply caching/ETag suited to the data and permissions.
+- Expose field availability metadata instead of sending huge blobs unnecessarily.
+- Test old clients on weak network conditions.
 
-Một field bổ sung có thể **tương thích về cấu trúc nhưng phá SLO**, từ đó tạo lỗi timeout/retry cho client cũ.
+An added field can be **structurally compatible yet violate SLOs**, inducing timeouts and retries for old clients.
 
-## 25. Thêm endpoint với scope và quota riêng
+## 25. Adding endpoints with dedicated scopes and quotas
 
-Ví dụ công bố:
+For example, publishing:
 
 ~~~text
 GET  /v1/orders/{id}           → orders:read
 POST /v1/orders                 → orders:create
-POST /v1/orders/{id}/refunds    → orders:refund   (mới)
+POST /v1/orders/{id}/refunds    → orders:refund   (new)
 ~~~
 
-Không thể giả định caller có `orders:create` tự có quyền `orders:refund`. Cần:
+Do not assume a caller with `orders:create` automatically deserves `orders:refund`. You need:
 
-- Xác thực token theo issuer/audience.
-- Coarse scope theo route.
-- Object-level authorization theo order/tenant.
-- Business rule: đơn đã thanh toán, số tiền còn hoàn, quyền phê duyệt.
-- Idempotency cho yêu cầu hoàn tiền.
-- Rate/quota để tránh bị lạm dụng.
-- Error contract `401/403/404/409/422/429/503` theo ngữ nghĩa.
-- Audit và đối soát tài chính.
+- Token verification by issuer/audience.
+- Coarse route-level scopes.
+- Object-level authorization by order/tenant.
+- Business rules: paid order, remaining refundable balance, approval rights.
+- Idempotency for refund requests.
+- Rate/quota limits to prevent abuse.
+- Error contracts `401/403/404/409/422/429/503` per semantics.
+- Auditing and financial reconciliation.
 
-Việc thêm endpoint `/refunds` có thể không ảnh hưởng API cũ ở mặt HTTP, nhưng **thay đổi bề mặt tấn công và chính sách bảo mật**. Không chỉ review route diff; review **dữ liệu, quyền và tác dụng phụ** của operation mới.
+Adding `/refunds` may leave old HTTP endpoints untouched yet **expand the attack surface and alter security policy**. Do not review only route diffs; review **data, permissions, and side effects** of the new operation.
 
-### New endpoint không nên thừa hưởng retry mặc định sai
+### New endpoints must not inherit wrong default retries
 
-Nếu gateway đã cấu hình tự retry POST đối với một số upstream errors, endpoint hoàn tiền mới có thể bị gửi lại sau timeout. Với thao tác ghi tài chính, phải có idempotency và mô hình unknown outcome. **Không lấy policy chung cho GET rồi áp lên POST mới** chỉ vì cùng một service.
+If the gateway is configured to auto-retry POSTs on certain upstream errors, a new refund endpoint might be re-sent after a timeout. For financial writes, enforce idempotency and unknown-outcome modeling. **Do not apply a generic GET policy to a new POST** simply because both share a service.
 
-## 26. Đổi mặc định lọc/sắp xếp cũng là thay đổi hợp đồng
+## 26. Changing filter/sort defaults is also a contract change
 
-Một API list cũ:
+An old list API:
 
 ~~~http
 GET /v1/orders?limit=50 HTTP/1.1
 Accept: application/json
 ~~~
 
-Server thêm optional query parameter `status` và `sort`:
+The server adds optional query parameters `status` and `sort`:
 
 ~~~http
 GET /v1/orders?limit=50&status=confirmed&sort=createdAt:desc HTTP/1.1
 ~~~
 
-Thêm khả năng lọc thường có thể tương thích **nếu request cũ không đổi behavior**. Nhưng nếu server đổi default của `status` từ “tất cả” sang “active”, hoặc default sort từ ID sang ngày, client cũ có thể:
+Adding filtering is usually compatible **if old requests keep identical behavior**. However, if the server changes the default of `status` from "all" to "active", or default sort from ID to date, old clients may:
 
-- Bỏ sót đơn bị hủy/chưa hoàn tất.
-- Thấy duplicate/missing pages khi dùng cursor cũ.
-- Đối soát sai vì `totalCount` thay đổi.
-- Hiểu `hasMore=false` sai khi query filter bị đổi.
-- Cache response cùng URI cũ nhưng ngữ nghĩa mới.
+- Miss cancelled/incomplete orders.
+- Encounter duplicate/missing pages when using old cursors.
+- Reconcile inaccurately because `totalCount` changed.
+- Misinterpret `hasMore=false` because the query filter changed.
+- Cache responses under the same old URI with new semantics.
 
-### Thiết kế evolution của query
+### Designing query evolution
 
-1. Giữ hành vi request cũ khi param vắng mặt.
-2. Khai báo filter/sort default rõ và không đổi tùy tiện.
-3. Ràng buộc cursor với filter/sort/scope.
-4. Nếu cần default mới, cân nhắc endpoint/version/capability opt-in.
-5. Đo hiệu năng query mới, index và giới hạn `limit`.
-6. Không để param mới vô tình bypass tenant filter.
+1. Keep old request behavior when parameters are omitted.
+2. Declare filter/sort defaults clearly and do not change them arbitrarily.
+3. Bind cursors to filters/sort/scope.
+4. If new defaults are needed, consider a new endpoint/version/opt-in capability.
+5. Measure new query performance, indexes, and `limit` bounds.
+6. Ensure new parameters cannot accidentally bypass tenant filters.
 
-**Một parameter mới chỉ an toàn khi phần request không dùng nó vẫn giữ đúng hợp đồng cũ.**
+**A new parameter is safe only when requests omitting it preserve the old contract.**
 
-## 27. Response fields mới không nên trở thành required quá sớm
+## 27. New response fields should not become required too early
 
-Quy trình phát hành có thể đi qua:
+A release sequence might follow:
 
 ~~~text
-T0: API v1 trả id/status
-T1: Server v2 hỗ trợ fulfillmentChannel (optional)
-T2: Client mới đọc khi field có, fallback khi thiếu
-T3: Backfill dữ liệu của resource cũ
-T4: Provider xác minh tất cả nguồn dữ liệu có field
-T5: Cân nhắc bắt buộc field trong profile/version thích hợp
+T0: API v1 returns id/status
+T1: Server v2 supports fulfillmentChannel (optional)
+T2: New clients read it when present, fall back when missing
+T3: Backfill data on old resources
+T4: Provider verifies all data sources populate the field
+T5: Consider making field required in an appropriate profile/version
 ~~~
 
-Nếu schema v2 lập tức đánh dấu `fulfillmentChannel` là required nhưng các record cũ chưa có, service có thể phát response không khớp schema hoặc tự tạo giá trị giả. Ngoài ra server instances chưa được cập nhật có thể tiếp tục trả body cũ trong rolling deployment.
+If schema v2 immediately marks `fulfillmentChannel` as required while old records lack it, the service may emit schema-invalid responses or fabricate dummy values. Moreover, un-updated server instances may keep returning the old body during rolling deployment.
 
-### Quy tắc rollout thường an toàn
+### Generally safe rollout rules
 
-- **Server hỗ trợ** field mới trước.
-- **Server chỉ gửi** field khi dữ liệu có nghĩa và có quyền.
-- **Client dùng optional read** với fallback phù hợp.
-- **Migration/backfill** trước khi nâng invariant.
-- **Contract tests** với body có và không có field.
-- Nếu có yêu cầu bắt buộc lâu dài, dùng capability/version được công bố hoặc quá trình deprecation rõ.
+- **Server supports** the new field first.
+- **Server emits** the field only when data is meaningful and authorized.
+- **Clients use optional reads** with appropriate fallbacks.
+- **Migrate/backfill** before tightening invariants.
+- **Contract tests** with bodies both containing and omitting the field.
+- If a long-term mandatory requirement is needed, use a published capability/version or a clear deprecation process.
 
-Đừng dùng `null` để che mọi khoảng trống nếu business consumer cần phân biệt “chưa biết”, “không áp dụng” và “chưa được cấp quyền”.
+Do not use `null` to mask every gap if business consumers must distinguish "unknown", "not applicable", and "not authorized".
 
-## 28. Expand–migrate–contract: lộ trình thay đổi có kiểm soát
+## 28. Expand–migrate–contract: a controlled change path
 
-Một bài toán: thay field `shippingAddressText` bằng object `shippingAddress`. Xóa field cũ ngay là breaking. Lộ trình:
+A scenario: replacing `shippingAddressText` with object `shippingAddress`. Deleting the old field immediately is breaking. The path:
 
 ~~~mermaid
 flowchart LR
-    A["Expand: hỗ trợ cả old/new"] --> B["Migrate: client opt-in, backfill"]
-    B --> C["Measure: xác minh adoption"]
-    C --> D["Contract: ngừng old theo chính sách"]
+    A["Expand: support both old/new"] --> B["Migrate: opt-in clients, backfill"]
+    B --> C["Measure: verify adoption"]
+    C --> D["Contract: retire old per policy"]
 ~~~
 
-### Giai đoạn Expand
+### Expand phase
 
-- Server trả cả field cũ và field mới hoặc hỗ trợ projection phù hợp.
-- Server có thể chấp nhận cả input cũ và mới nếu không nhập nhằng.
-- Field cũ không đổi ngữ nghĩa.
-- Tài liệu nêu precedence khi cả hai xuất hiện.
-- Monitor usage của field/SDK cũ trong giới hạn quyền riêng tư.
+- Server returns both old and new fields or supports appropriate projections.
+- Server can accept both old and new inputs if unambiguous.
+- Old field keeps its original semantics.
+- Docs define precedence if both appear.
+- Monitor usage of old fields/SDKs within privacy limits.
 
-### Giai đoạn Migrate
+### Migrate phase
 
-- Client mới chuyển sang field mới.
-- Consumer cũ vẫn chạy trong compatibility window.
-- Dataset cũ được backfill hoặc ánh xạ có căn cứ.
-- Cung cấp versioned SDK, test fixtures và migration guide.
-- Thực hiện canary và consumer-driven contract tests.
+- New clients switch to the new field.
+- Old consumers continue running within the compatibility window.
+- Old datasets are backfilled or mapped soundly.
+- Provide versioned SDKs, test fixtures, and migration guides.
+- Run canaries and consumer-driven contract tests.
 
-### Giai đoạn Contract
+### Contract phase
 
-- Thông báo deprecation và thời điểm end-of-support.
-- Chỉ ngừng field cũ sau khi chính sách/điều kiện rõ và người dùng có lộ trình.
-- Nếu cần thay đổi breaking, sử dụng phiên bản/hợp đồng mới.
-- Kiểm tra gateway, webhooks, caches, jobs và event history.
+- Announce deprecation and end-of-support dates.
+- Retire the old field only after clear policy/criteria are met and users have a path.
+- If breaking changes are required, use a new version/contract.
+- Check gateways, webhooks, caches, jobs, and event history.
 
-**Không nên gọi việc “thêm field mới rồi xóa field cũ trong cùng ngày” là additive change.** Đó là migration có bước phá tương thích cần quản trị.
+**Never call "adding a new field and deleting the old field on the same day" an additive change.** That is a migration containing a breaking step requiring governance.
 
-## 29. Versioning có thể nằm ở nhiều vị trí nhưng không tự bảo vệ client
+## 29. Versioning can live in multiple places yet does not protect clients automatically
 
-Các cách versioning:
+Versioning approaches:
 
-| Cơ chế | Ví dụ | Cần cân nhắc |
+| Mechanism | Example | Considerations |
 | --- | --- | --- |
-| URI major version | `/v1/orders`, `/v2/orders` | Dễ phân biệt route, nhưng trùng logic/maintenance |
-| Header/version negotiation | `API-Version: 2026-11-01` | Gateway/cache/Vary, khả năng phát hiện và test |
-| Media type | `Accept: application/vnd.example.order-v2+json` | Content negotiation phức tạp hơn |
-| Date-based API version | Một ngày version trong request | Quy tắc snapshot contract và thời hạn |
-| Schema/event version | `schemaVersion: 2` trong webhook | Consumer cần dispatch theo version |
-| Feature/capability opt-in | `include=fulfillmentChannel` | Hữu ích cho additive migration có kiểm soát |
+| URI major version | `/v1/orders`, `/v2/orders` | Easy route separation, but duplicates routing/maintenance |
+| Header/version negotiation | `API-Version: 2026-11-01` | Gateway/cache/`Vary`, discoverability and testing |
+| Media type | `Accept: application/vnd.example.order-v2+json` | More complex content negotiation |
+| Date-based API version | A version date in requests | Contract snapshot rules and support windows |
+| Schema/event version | `schemaVersion: 2` in webhooks | Consumers must dispatch by version |
+| Feature/capability opt-in | `include=fulfillmentChannel` | Useful for controlled additive migration |
 
-Không có chiến lược nào tự động bảo đảm tương thích. Ví dụ cùng route `/v1/orders` nhưng server đổi nghĩa field cũ vẫn có thể phá client; ngược lại một field mới có thể được thêm an toàn trong v1 nếu hợp đồng cho phép.
+No strategy automatically guarantees compatibility. For instance, keeping `/v1/orders` while changing old field meanings still breaks clients; conversely, a new field can be safely added inside v1 if the contract allows it.
 
-### Khi nào cần version mới?
+### When is a new version needed?
 
-Cân nhắc version/capability mới khi:
+Consider a new version/capability when:
 
-- Client cũ không thể hiểu response mới mà không sửa code.
-- Một field/operation cũ buộc thay ý nghĩa.
-- Phải thêm required request data.
-- Error/status behavior cũ cần đổi đột ngột.
-- Enum/workflow mới không có fallback an toàn.
-- Cần thay đổi representation lớn làm phá chi phí/performance contract.
-- Có breaking changes rõ với nhóm consumer đang được hỗ trợ.
+- Old clients cannot understand the new response without code changes.
+- An existing field/operation must change meaning.
+- Required request data must be added.
+- Old error/status behavior must change abruptly.
+- New enums/workflows have no safe fallback.
+- Major representation changes break cost/performance contracts.
+- Clear breaking changes affect supported consumer groups.
 
-Không nên mặc định “mọi field thêm vào cần v2”, nhưng cũng không né v2 khi thay đổi không thể tương thích theo hợp đồng đã cam kết.
+Do not assume "every added field needs v2", nor avoid v2 when a change cannot remain compatible under the committed contract.
 
-## 30. Có khi endpoint mới là lựa chọn an toàn hơn thêm field vào endpoint cũ
+## 30. Sometimes a new endpoint is safer than adding a field to an old endpoint
 
-Giả sử `GET /v1/orders/{id}` trả object nhỏ, phổ biến trên mobile. Nhu cầu mới là hiển thị lịch sử chi tiết giao hàng, cần gọi nhiều nguồn.
+Suppose `GET /v1/orders/{id}` returns a small object widely used on mobile. A new requirement asks for detailed delivery tracking history requiring calls to multiple sources.
 
-Hai phương án:
+Two options:
 
-**A. Thêm `trackingHistory` lớn vào response hiện có**
+**A. Add a large `trackingHistory` array to the existing response**
 
 ~~~json
 {
@@ -1187,44 +1189,45 @@ Hai phương án:
 }
 ~~~
 
-**B. Thêm endpoint riêng**
+**B. Add a separate endpoint**
 
 ~~~text
 GET /v1/orders/{id}/tracking-events
 ~~~
 
-B có thể bảo toàn kích thước và latency của endpoint cũ, cho phép pagination/quyền/retention riêng. Nhưng B cũng cần auth, quota, route, schema và lifecycle riêng.
+B preserves size and latency of the old endpoint and allows separate pagination/permissions/retention. However, B also needs its own auth, quota, routing, schema, and lifecycle.
 
-### Chọn theo mục tiêu
+### Choosing by goal
 
-| Tiêu chí | Thêm field vào response | Endpoint riêng |
+| Criterion | Add field to response | Separate endpoint |
 | --- | --- | --- |
-| Dữ liệu nhỏ, luôn cần | Thường thuận tiện | Có thể quá phân mảnh |
-| Dữ liệu lớn hoặc hiếm dùng | Có thể tăng tải vô ích | Thường kiểm soát tải tốt hơn |
-| Field có quyền truy cập khác | Dễ làm lộ nếu quên field authz | Dễ áp policy riêng hơn |
-| Cần pagination riêng | Phức tạp khi nhúng | Tự nhiên hơn |
-| Có lifecycle/TTL khác | Có thể nhập nhằng | Rõ hơn |
-| Client cần cập nhật một lần | Ít round trips | Có thêm request |
-| Cache policy khác | Khó tối ưu chung | Tách cache dễ hơn |
+| Small, always-needed data | Usually convenient | Can be overly fragmented |
+| Large or rarely used data | Can waste bandwidth/load | Usually controls load better |
+| Field with different access rights | Easy to leak if field authz is missed | Easier to enforce separate policy |
+| Needs own pagination | Awkward when embedded | More natural |
+| Different lifecycle/TTL | Can be ambiguous | Clearer |
+| Client needs single-shot updates | Fewer round trips | Extra request |
+| Different cache policy | Hard to optimize together | Easier to cache separately |
 
-Cả hai cách đều có trade-off, không có đáp án cố định. **Thay đổi an toàn là thay đổi có độ ảnh hưởng được kiểm soát**, không phải thay đổi có ít endpoint nhất.
-## 31. Consumer-driven contracts: kiểm tra nhu cầu của những client thực
+Both approaches have trade-offs; there is no fixed answer. **A safe change is one with controlled impact**, not necessarily the one with the fewest endpoints.
 
-Một OpenAPI spec nói được provider **công bố gì**, còn consumer-driven contract (CDC) giúp thấy một consumer cụ thể **đang trông đợi gì** trong tương tác.
+## 31. Consumer-driven contracts: verifying the needs of real clients
 
-Giả sử có ba consumer:
+An OpenAPI spec describes what the provider **publishes**, while consumer-driven contracts (CDC) reveal what a specific consumer **actually expects** in interactions.
 
-| Consumer | Phụ thuộc nổi bật | Rủi ro khi thêm field/endpoint |
+Suppose there are five consumers:
+
+| Consumer | Notable dependency | Risk when adding field/endpoint |
 | --- | --- | --- |
-| Mobile v1 | Strict enum status, parse 3 field | Enum mới hoặc response field lạ |
-| ERP Adapter v1 | Forward JSON qua DTO đã biết | Drop field mới, mất semantics |
-| Analytics v1 | Ingest toàn bộ JSON | Field mới làm đổi schema hoặc lưu PII |
-| Admin Web v2 | Sử dụng fulfillmentChannel mới | Server chưa triển khai hoặc field missing |
-| Partner webhook receiver | Strict schema và HMAC verification | Extra field, event type mới, size/signature |
+| Mobile v1 | Strict status enum, parses 3 fields | New enum or unknown response field |
+| ERP Adapter v1 | Forwards JSON via known DTO | Drops new field, loses semantics |
+| Analytics v1 | Ingests entire JSON | New field breaks schema or stores PII |
+| Admin Web v2 | Uses new `fulfillmentChannel` | Server not yet deployed or field missing |
+| Partner webhook receiver | Strict schema and HMAC verification | Extra field, new event type, size/signature |
 
-CDC tests có thể kiểm tra **consumer expectation** nhưng không thay thế security/performance tests. Nếu consumer vô tình phụ thuộc hành vi chưa từng được hợp đồng hứa, test CDC vẫn có thể phát hiện thực tế ấy; sau đó nhóm kỹ thuật phải **đàm phán chính sách hỗ trợ**, không tự xem một giả định bất kỳ là hợp đồng vĩnh viễn.
+CDC tests verify **consumer expectations**, though they do not replace security/performance tests. If a consumer accidentally relies on behavior never promised by the contract, CDC tests still uncover that reality; the engineering team must then **negotiate a support policy** rather than treating every accidental assumption as an eternal contract.
 
-### Mẫu test tương thích tối thiểu
+### Minimal compatibility test sample
 
 ~~~python
 def test_old_client_tolerates_new_response(old_client_parser):
@@ -1259,15 +1262,15 @@ def test_new_client_handles_old_response(new_client_parser):
     assert parsed.fulfillment_channel is None
 ~~~
 
-Mã trên là **test minh họa** với fixtures/harness giả định, không chạy trực tiếp khi chưa định nghĩa `old_client_parser`, `new_server` hoặc `new_client_parser`. Giá trị default cũng phải khớp hợp đồng thật, không sao chép máy móc.
+This code is an **illustrative test** with hypothetical fixtures/harnesses and cannot run directly without defining `old_client_parser`, `new_server`, or `new_client_parser`. Default values must also match the real contract rather than being copied blindly.
 
-### Vì sao cần cả test server cũ?
+### Why test against the old server too?
 
-Trong rolling deployment, client v2 có thể được phát hành khi một số region vẫn chạy server v1. Nếu client v2 **luôn gửi field mới** hoặc gọi endpoint chưa tồn tại, nó sẽ thất bại ở region cũ. Kiểm thử **client mới ↔ server cũ** nếu kiến trúc cho phép hai phiên bản tồn tại đồng thời.
+In rolling deployments, client v2 may release while some regions still run server v1. If client v2 **always sends the new field** or calls an undeployed endpoint, it will fail in older regions. Test **new client ↔ old server** whenever architecture permits concurrent versions.
 
-## 32. Ma trận kiểm thử một additive change
+## 32. Test matrix for an additive change
 
-Với mỗi thay đổi, nên kiểm tra ít nhất hai chiều:
+For every change, verify at least two directions:
 
 ~~~text
                  Server v1             Server v2
@@ -1275,43 +1278,43 @@ Client v1        Baseline              Backward compatibility
 Client v2        Rolling-deploy case   New feature behavior
 ~~~
 
-Trong một hệ thống lớn còn có gateway, SDK, webhook receiver, event schema và database version.
+Large systems also involve gateways, SDKs, webhook receivers, event schemas, and database versions.
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Client v1 gọi GET từ server v2 | Response mới parse được, hành vi cũ còn đúng |
-| Client v1 POST vào server v2 | Optional field vắng mặt có default không đổi |
-| Client v2 gọi server v1 | Fallback/feature detection hoặc từ chối có hướng dẫn |
-| Server v2 gửi enum mới cho client v1 | Không crash, không thực hiện operation nguy hiểm |
-| Client v1 dùng strict unknown JSON fields | Có thể cần compatibility profile/version mới |
-| Server trả field vắng mặt với record cũ | Client v2 không giả định luôn có |
-| Server trả field `null` | Client xử lý khác absent khi contract quy định |
-| Field có `false`/`0`/`""` | Không bị coi nhầm là missing |
-| Field mới chứa PII | Field-level auth, no-store/redaction phù hợp |
-| Field mới rất lớn | Bytes, memory và latency trong SLO |
-| Nested object có field mới | Validator/DTO từng cấp chịu được |
-| Enum trong array có giá trị mới | Không có partial parse crash |
-| Thêm static route cạnh `/{id}` | Không route collision |
-| Trailing slash/percent encoding | Gateway và service hiểu giống nhau |
-| Thêm POST side effect | Authorization/idempotency/timeout đầy đủ |
-| Route mới cần CORS | Preflight và actual request hoạt động |
-| Route mới có rate quota | Không làm nghẽn API cũ |
-| Cache trả ETag sau schema change | Revalidation lấy đúng representation |
-| Legacy SDK deserialize lại rồi forward | Field có được bảo toàn theo contract không |
-| OpenAPI diff báo non-breaking | Security/semantic/perf review vẫn chạy |
-| Webhook envelope thêm property | Receiver cũ xác minh và ack đúng |
-| Event type mới | Client cũ xử lý unknown an toàn hoặc subscription opt-in |
-| Field cũ chuyển deprecated | Client vẫn dùng được trong support window |
-| Multiple backend instances | Không trả schema/hành vi bất nhất ngoài policy |
-| Rollback server v2→v1 | Client mới có fallback hoặc feature bị khóa an toàn |
+| Client v1 calls GET on server v2 | New response parses, old behavior still works |
+| Client v1 POSTs to server v2 | Absent optional field keeps unchanged default |
+| Client v2 calls server v1 | Fallback/feature detection or guided rejection |
+| Server v2 sends new enum to client v1 | No crash, no dangerous operation executed |
+| Client v1 enforces strict unknown JSON fields | May need compatibility profile/new version |
+| Server omits field on old records | Client v2 does not assume always present |
+| Server returns `null` field | Client distinguishes from absent per contract |
+| Field has `false`/`0`/`""` | Not mistaken for missing |
+| New field contains PII | Field-level auth, no-store/redaction applied |
+| New field is very large | Bytes, memory, and latency stay within SLO |
+| Nested object has new field | Validators/DTOs tolerate at every level |
+| Enum inside array has new value | No partial-parse crash |
+| Add static route next to `/{id}` | No route collision |
+| Trailing slash/percent encoding | Gateway and service interpret identically |
+| Add POST with side effects | Authorization/idempotency/timeouts complete |
+| New route needs CORS | Preflight and actual requests work |
+| New route has rate quota | Does not starve old APIs |
+| Cache returns ETag after schema change | Revalidation fetches the right representation |
+| Legacy SDK deserializes then forwards | Fields preserved per contract |
+| OpenAPI diff reports non-breaking | Security/semantic/perf reviews still run |
+| Webhook envelope adds property | Old receiver verifies and acks properly |
+| New event type | Old client handles unknown safely or uses opt-in subscription |
+| Old field marked deprecated | Clients still work during support window |
+| Multiple backend instances | No inconsistent schemas/behaviors outside policy |
+| Server rollback v2→v1 | New clients fall back or feature locks safely |
 
-Ma trận này là **khung mẫu**. Có thể thêm các trục ngôn ngữ SDK, region, tenant feature flags, caching mode và những consumer chiến lược.
+This matrix is a **template framework**. Add axes for SDK languages, regions, tenant feature flags, caching modes, and strategic consumers.
 
-## 33. Negative tests: an toàn không chỉ là “vẫn trả 200”
+## 33. Negative tests: safety is more than "still returns 200"
 
-Một thay đổi bổ sung có thể làm hệ thống trả `200` nhưng dữ liệu/hiệu ứng sai. Vì vậy cần kiểm tra **trường hợp không nên được phép**.
+An additive change can let the system return `200` with wrong data or side effects. Thus, test **what must not be permitted**.
 
-### Ví dụ không hợp lệ
+### Invalid example
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -1325,122 +1328,122 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu user không có quyền tự đặt giảm giá, server phải từ chối hoặc xử lý theo một chính sách rõ, không áp giảm giá 99% chỉ vì field mới đã được thêm schema.
+If the user lacks permission to set discounts, the server must reject or handle per clear policy rather than applying a 99% discount simply because the new field exists in the schema.
 
-### Các negative assertions quan trọng
+### Important negative assertions
 
-- Token có scope route nhưng **không có quyền trên object/field**.
-- Tenant khác có ID hợp lệ nhưng không được truy cập.
-- Unknown request field báo lỗi rõ nếu contract là strict.
-- Field cũ và mới cùng xuất hiện với giá trị **mâu thuẫn**.
-- Enum giá trị lạ không tự map sang “approved”.
-- Giá trị ngoài range/overflow không được ép kiểu im lặng.
-- Client gửi body với `null` khi policy chỉ cho absent.
-- Route mới không thể vượt WAF/gateway allowlist.
-- Error body không lộ tài nguyên hoặc dữ liệu nhạy cảm.
-- Gateway timeout không khiến POST mới tự động chạy lại side effect.
-- Endpoint mới bị rate-limit/quota mà không làm lộ caller khác.
-- Cache không trả response chứa field PII cho principal khác.
+- Tokens with route scope yet **no object/field permission**.
+- Another tenant with a valid ID that must remain inaccessible.
+- Unknown request fields report clear errors if the contract is strict.
+- Old and new fields appearing together with **conflicting** values.
+- Unknown enum values never auto-map to "approved".
+- Out-of-range/overflow values are not silently coerced.
+- Clients sending `null` when policy only permits absent.
+- New routes cannot bypass WAF/gateway allowlists.
+- Error bodies do not leak resources or sensitive data.
+- Gateway timeouts do not cause new POSTs to auto-replay side effects.
+- New endpoints are rate-limited/quota-bound without starving other callers.
+- Caches never serve responses containing PII fields to other principals.
 
-**Compatibility không được đạt bằng cách bỏ qua validation và authorization.** Bảo mật, tính đúng đắn và trải nghiệm là các mặt của cùng contract.
+**Compatibility must not be achieved by bypassing validation and authorization.** Security, correctness, and usability are facets of the same contract.
 
-## 34. Rollout an toàn: triển khai khả năng trước khi sử dụng bắt buộc
+## 34. Safe rollout: deploy capability before mandatory usage
 
-Một kế hoạch theo giai đoạn:
+A phased plan:
 
 ~~~mermaid
 flowchart TD
-    A["Thiết kế contract + ADR"] --> B["Schema diff + security review"]
-    B --> C["Server hỗ trợ field/endpoint mới"]
-    C --> D["Canary + metrics ở gateway/backend"]
-    D --> E["SDK/client mới có fallback"]
-    E --> F["Opt-in / feature flag theo tenant"]
-    F --> G["Tăng adoption và theo dõi"]
-    G --> H["Bỏ phần cũ sau deprecation policy, nếu cần"]
+    A["Contract design + ADR"] --> B["Schema diff + security review"]
+    B --> C["Server supports new field/endpoint"]
+    C --> D["Canary + gateway/backend metrics"]
+    D --> E["New SDK/client with fallbacks"]
+    E --> F["Opt-in / per-tenant feature flag"]
+    F --> G["Increase adoption and monitor"]
+    G --> H["Retire old parts per deprecation policy, if needed"]
 ~~~
 
-### Giai đoạn 1 — chuẩn bị hợp đồng
+### Phase 1 — contract preparation
 
-- Nêu rõ field mới là response-only/request-only hay read-write.
-- Định nghĩa absent, null, default, schema version và quyền truy cập.
-- Đánh giá route precedence, HTTP method, status/errors.
-- Kiểm tra API consumer hiện có và generated SDKs.
-- Quyết định có cần capability opt-in/version hay không.
+- Clarify whether the new field is response-only, request-only, or read-write.
+- Define absent, null, default, schema version, and access permissions.
+- Evaluate route precedence, HTTP methods, and status/errors.
+- Check existing API consumers and generated SDKs.
+- Decide whether capability opt-in or versioning is needed.
 
-### Giai đoạn 2 — server có khả năng hiểu trước
+### Phase 2 — server understands first
 
-- Backend v2 chấp nhận body cũ và body mới hợp lệ.
-- Gateway đã có policy cho endpoint mới.
-- Schema được công bố với metadata chính xác.
-- Database migration có thể chạy với cả code cũ và code mới.
-- API không bắt client cũ gửi field mới.
+- Backend v2 accepts both old and new valid bodies.
+- Gateway has policies configured for new endpoints.
+- Schema is published with accurate metadata.
+- Database migrations run safely alongside both old and new code.
+- API does not force old clients to send the new field.
 
-### Giai đoạn 3 — client bắt đầu sử dụng có kiểm soát
+### Phase 3 — controlled client adoption
 
-- Client v2 kiểm tra capability hoặc fallback nếu server cũ còn tồn tại.
-- Feature flag cho phép giảm blast radius.
-- Dữ liệu hiện hữu được backfill khi cần.
-- Consumer webhook có chiến lược unknown event/field.
-- SDK release notes nói rõ những ngữ nghĩa mới.
+- Client v2 checks capabilities or falls back while old servers remain.
+- Feature flags limit blast radius.
+- Existing data is backfilled when needed.
+- Webhook consumers have unknown event/field strategies.
+- SDK release notes clearly explain new semantics.
 
-### Giai đoạn 4 — quan sát và mở rộng
+### Phase 4 — observe and expand
 
-- Canary theo region/tenant/partner.
-- Theo dõi tỉ lệ parser errors và lỗi enum.
-- Theo dõi `4xx/5xx` theo version, `p95/p99` latency và payload bytes.
-- Kiểm tra authorization denials, cache behavior và log redaction.
-- Có rollback có thể thực hiện mà **không xóa dữ liệu hoặc làm mất side effect**.
+- Canary by region/tenant/partner.
+- Track parser error rates and enum errors.
+- Track `4xx/5xx` by version, `p95/p99` latency, and payload bytes.
+- Check authorization denials, cache behavior, and log redaction.
+- Maintain a rollback that works **without deleting data or losing side effects**.
 
-### Rollback cũng có giới hạn
+### Rollback also has limits
 
-Nếu server v2 đã lưu field mới vào database, việc quay lại server v1 có thể làm:
+If server v2 already wrote new fields to the database, reverting to server v1 can cause:
 
-- Code cũ không đọc được enum/database value mới.
-- Client mới không tìm thấy field hoặc endpoint.
-- Webhook event mới đã được giao cho receiver.
-- Migration một chiều không thể đảo lại tức thì.
-- Một thao tác ghi mới đã có side effect không thể hủy bằng deploy rollback.
+- Old code failing to read new enum/database values.
+- New clients failing to find fields or endpoints.
+- New webhook events already delivered to receivers.
+- One-way migrations unable to reverse instantly.
+- New write operations having side effects un-cancelable by deploy rollback.
 
-Vì thế cần **rollback plan cho code và migration plan cho data/semantics**, không chỉ một nút đổi image container.
+Hence you need a **rollback plan for code and a migration plan for data/semantics**, not just a button to swap container images.
 
-## 35. Quan sát phá tương thích trước khi khách hàng báo lỗi
+## 35. Observing compatibility breakage before customers file bugs
 
-Một số tín hiệu:
+Key signals:
 
-| Metric/signal | Nguy cơ được phát hiện |
+| Metric/signal | Risk detected |
 | --- | --- |
-| Response deserialization errors trong SDK | Unknown field/enum/null |
-| `400/422` sau triển khai | Request validation/default thay đổi |
-| `404/405` ở route mới | Gateway/router policy chưa đúng |
-| `401/403` bất thường | Scope/field/object authz lệch |
-| `429` tăng | Rate limit hoặc quota mới quá chặt |
-| `503/504` tăng ở endpoint cũ | Endpoint mới đang gây resource contention |
-| Median/p99 response size | Field mới làm payload quá lớn |
-| Client latency p95/p99 | Tăng thời gian truyền/serialize |
-| Cache hit/304 anomalies | ETag/Cache-Control/Vary chưa khớp |
-| Webhook delivery failures | Consumer cũ không hiểu event mới |
-| Dead-letter queue growth | Event payload/schema không tương thích |
-| Usage của field/endpoint cũ | Đánh giá deprecation readiness |
-| Partner support tickets | Phản hồi tác động ngữ nghĩa chưa đo được |
-| Data quality/reconciliation mismatches | 200 OK nhưng dữ liệu đi sai |
+| Response deserialization errors in SDKs | Unknown field/enum/null |
+| `400/422` after deployment | Changed request validation/default |
+| `404/405` on new routes | Misconfigured gateway/router policy |
+| Unusual `401/403` | Scope/field/object authz drift |
+| Rising `429` | Overly tight new rate limit or quota |
+| Rising `503/504` on old endpoints | New endpoint causing resource contention |
+| Median/p99 response size | New field bloating payloads |
+| Client p95/p99 latency | Longer transfer/serialization times |
+| Cache hit/304 anomalies | Mismatched ETag/Cache-Control/Vary |
+| Webhook delivery failures | Old consumers failing on new events |
+| Dead-letter queue growth | Incompatible event payloads/schemas |
+| Usage of old fields/endpoints | Assessing deprecation readiness |
+| Partner support tickets | Unmeasured semantic impact feedback |
+| Data quality/reconciliation mismatches | 200 OK yet wrong data flowing |
 
-Đừng chỉ quan sát server `2xx` vì một client có thể nhận `200` rồi crash khi deserialize. **Tương thích được trải nghiệm tại client**, nên nếu có telemetry SDK/consumer được phép, nó rất hữu ích. Cần tôn trọng privacy và giới hạn nhãn metrics/cardinality.
+Do not monitor only server `2xx`, because a client can receive `200` and crash during deserialization. **Compatibility is experienced at the client**, so permitted SDK/consumer telemetry is very valuable. Respect privacy and bound metric labels/cardinality.
 
-### Alert theo release cohort
+### Alerting by release cohort
 
-Nếu có 20% client dùng SDK v1, sau canary server v2 parser errors chỉ tăng ở nhóm đó, dấu hiệu cụ thể hơn tỷ lệ lỗi toàn hệ thống. Có thể phân tách theo **SDK major version, route, region hoặc capability**, nhưng không thu thập định danh người dùng không cần thiết.
+If 20% of clients run SDK v1 and parser errors rise only in that group after a server v2 canary, the signal is sharper than a system-wide error rate. Segment by **SDK major version, route, region, or capability**, without collecting unnecessary user identifiers.
 
-## 36. Case study: bổ sung fulfillmentChannel cho Orders API
+## 36. Case study: adding fulfillmentChannel to Orders API
 
-**Bối cảnh:**
+**Context:**
 
-- `GET /v1/orders/{id}` trả ID, status, total amount.
-- `POST /v1/orders` tạo đơn với trường customer/items.
-- ERP đối tác đọc order qua một adapter cũ.
-- Một số mobile client có strict JSON deserializer.
-- Business muốn thêm `fulfillmentChannel` trong response và `deliveryPreference` optional trong request.
+- `GET /v1/orders/{id}` returns ID, status, and total amount.
+- `POST /v1/orders` creates an order with customer/items fields.
+- Partner ERP reads orders via an old adapter.
+- Some mobile clients use a strict JSON deserializer.
+- Business wants to add `fulfillmentChannel` in responses and optional `deliveryPreference` in requests.
 
-### Đề xuất thay đổi ban đầu
+### Initial proposed change
 
 ~~~diff
  {
@@ -1452,26 +1455,26 @@ Nếu có 20% client dùng SDK v1, sau canary server v2 parser errors chỉ tăn
  }
 ~~~
 
-Ở mức diff, đây là một response field mới. Nhưng preflight tìm được:
+At the diff level, this is one new response field. Yet preflight uncovers:
 
-1. Mobile SDK cũ **từ chối unknown properties**.
-2. ERP adapter **drop field** khi chuyển tiếp.
-3. Gateway có một JSON response size threshold.
-4. Một số order cũ **chưa có** fulfillmentChannel.
-5. Endpoint tạo đơn có default delivery behavior đang được khách hàng sử dụng.
+1. Old mobile SDKs **reject unknown properties**.
+2. ERP adapter **drops fields** when forwarding.
+3. The gateway enforces a JSON response size threshold.
+4. Some older orders **do not yet have** `fulfillmentChannel`.
+5. Order creation has default delivery behavior that customers rely on.
 
-### Quyết định kiến trúc
+### Architectural decisions
 
-- Không tự bật field mới cho toàn bộ client cũ ngay nếu contract/SDK hiện tại không chịu được.
-- Có thể cung cấp **capability opt-in** hoặc representation/version mới cho nhóm cần field.
-- Phát hành SDK sửa parser theo hợp đồng mở rộng rồi kiểm thử với payload có field mới.
-- Server bổ sung `deliveryPreference` optional mà **giữ nguyên default khi vắng mặt**.
-- Giữ field response optional cho đến khi backfill tài nguyên có căn cứ.
-- Bổ sung field-level authorization và privacy review.
-- Adapter v2 được triển khai nếu cần forward field tới ERP, nhưng không tự mở đường chuyển field ngoài scope.
-- Có test route/gateway, payload size và cache validators.
+- Do not turn on the new field for all old clients immediately if current contracts/SDKs cannot tolerate it.
+- Offer a **capability opt-in** or new representation/version for callers needing the field.
+- Ship an SDK updating the parser for the extensible contract and test it against payloads containing the new field.
+- Server adds optional `deliveryPreference` while **preserving the old default when absent**.
+- Keep the response field optional until resources are reliably backfilled.
+- Perform field-level authorization and privacy review.
+- Deploy Adapter v2 if forwarding the field to the ERP is needed, without opening out-of-scope field forwarding.
+- Test routes/gateways, payload sizes, and cache validators.
 
-### Một rollout mẫu
+### Sample rollout flow
 
 ~~~mermaid
 sequenceDiagram
@@ -1482,208 +1485,208 @@ sequenceDiagram
     C->>G: GET order (legacy profile)
     G->>S: Forward + trusted context
     S-->>G: Legacy-compatible representation
-    G-->>C: Response tương thích
-    Note over C,S: Client v2 opt-in thêm field
+    G-->>C: Compatible response
+    Note over C,S: Client v2 opts in for new field
     C->>G: GET order + capability request
     G->>S: Forward negotiated representation
-    S-->>G: Body có fulfillmentChannel khi có và được phép
-    G-->>C: Response mở rộng
-    S->>E: Dữ liệu theo contract riêng của adapter
+    S-->>G: Body includes fulfillmentChannel when available and authorized
+    G-->>C: Extended response
+    S->>E: Data per adapter's own contract
 ~~~
 
-**Đây là một lựa chọn minh họa**, không phải mọi API đều phải thêm header capability. Nếu ngay từ đầu hợp đồng cho phép unknown response fields và client đã được kiểm chứng, có thể chỉ phát hành field trực tiếp. Quan trọng là quyết định dựa trên **dữ kiện consumer thật**, không phải suy đoán.
+**This is an illustrative option**, not a rule that every API must add capability headers. If the contract allowed unknown response fields from day one and clients are verified, emitting the field directly can suffice. What matters is basing decisions on **real consumer facts**, not guesswork.
 
-### Bài học từ case study
+### Lessons from the case study
 
-Một field mới tưởng nhỏ đã kéo theo yêu cầu về SDK, data migration, privacy, cache, vận hành và partner adapter. Giải pháp tốt nhất không phải luôn tăng major version, mà là **chọn một đường thay đổi có hợp đồng kiểm chứng và mức ảnh hưởng được kiểm soát**.
+One seemingly small new field pulled in requirements across SDKs, data migration, privacy, caching, operations, and partner adapters. The best solution is not always bumping the major version, but **choosing a change path with a verified contract and controlled blast radius**.
 
-## 37. Quy trình ra quyết định: additive trong cùng version hay cần hợp đồng mới?
+## 37. Decision workflow: additive in the same version or new contract?
 
-Khi nhận một đề xuất “chỉ thêm field/endpoint”, có thể dùng chuỗi câu hỏi sau:
+When reviewing an "add-only field/endpoint" proposal, walk through these questions:
 
 ~~~mermaid
 flowchart TD
-    A["Đề xuất field/endpoint mới"] --> B{"Request cũ còn giữ ý nghĩa?"}
-    B -->|"Không"| V["Thiết kế migration/version/capability"]
-    B -->|"Có"| C{"Client cũ parse và xử lý được?"}
-    C -->|"Không"| V
-    C -->|"Có"| D{"Auth/privacy/cache/performance vẫn đúng?"}
-    D -->|"Không"| F["Sửa policy/kiến trúc trước rollout"]
-    D -->|"Có"| E{"Server cũ có thể cùng tồn tại?"}
-    E -->|"Không, client mới cần feature ngay"| V
-    E -->|"Có fallback hoặc deploy theo thứ tự"| T["Tests + canary + metrics"]
+    A["Proposed new field/endpoint"] --> B{"Do old requests keep their meaning?"}
+    B -->|"No"| V["Design migration/version/capability"]
+    B -->|"Yes"| C{"Can old clients parse and handle it?"}
+    C -->|"No"| V
+    C -->|"Yes"| D{"Are auth/privacy/cache/perf still intact?"}
+    D -->|"No"| F["Fix policy/architecture before rollout"]
+    D -->|"Yes"| E{"Can old servers coexist?"}
+    E -->|"No, new clients need feature immediately"| V
+    E -->|"Yes via fallback or ordered deploy"| T["Tests + canary + metrics"]
     F --> T
-    T --> R["Rollout theo hợp đồng"]
+    T --> R["Roll out per contract"]
 ~~~
 
-### Câu hỏi tối thiểu phải được trả lời
+### Minimum questions that must be answered
 
-**A. Cấu trúc:** Có thêm vào object được phép mở rộng không? Nullable/required/enum behavior có rõ không?
+**A. Structure:** Is it added to an extensible object? Are nullable/required/enum behaviors clear?
 
-**B. Ngữ nghĩa:** Cùng request trước và sau có cùng default, side effect và business rules không?
+**B. Semantics:** Do identical requests before and after share defaults, side effects, and business rules?
 
-**C. Người tiêu dùng:** SDK, adapter, webhook receiver và client cũ có hiểu hoặc bỏ qua phần mới đúng cách không?
+**C. Consumers:** Do SDKs, adapters, webhook receivers, and old clients understand or safely ignore the addition?
 
-**D. Vận hành:** Route precedence, cache, timeout, rate limit, body size và pool có giữ SLO không?
+**D. Operations:** Do route precedence, caches, timeouts, rate limits, body sizes, and pools remain within SLOs?
 
-**E. Bảo mật:** Trường/endpoint mới có làm lộ dữ liệu, vượt scope hoặc tăng bề mặt tấn công không?
+**E. Security:** Does the new field/endpoint leak data, exceed scopes, or enlarge the attack surface?
 
-**F. Migration:** Nếu rolling deployment hoặc rollback, những tổ hợp server–client nào còn tồn tại và có đường fallback không?
+**F. Migration:** Under rolling deployment or rollback, which server–client pairs coexist and do they have fallbacks?
 
-Nếu bất kỳ câu trả lời nào không rõ, **đánh dấu rủi ro cần điều tra**, không vội gán nhãn “compatible”.
+If any answer is unclear, **flag a risk requiring investigation** rather than hastily labeling it "compatible".
 
-## 38. Những ngộ nhận và lỗi thiết kế thường gặp
+## 38. Common misconceptions and design mistakes
 
-| Ngộ nhận | Vì sao nguy hiểm | Cách xử lý |
+| Misconception | Why it is dangerous | Remediation |
 | --- | --- | --- |
-| “Thêm response field luôn tương thích” | Client có strict parser/closed schema | Test với SDK/consumer cũ |
-| “JSON buộc client phải bỏ qua field lạ” | JSON không định nghĩa policy validator | Ghi rõ contract theo object/direction |
-| “Thêm optional request field luôn an toàn” | Default hoặc side effect request cũ đổi | Test absence/default |
-| “Absent và null giống nhau” | PATCH/validation có semantics khác | Định nghĩa tri-state rõ |
-| “Nullable nghĩa optional” | Có thể required nhưng null hợp lệ | Tách required/presence khỏi nullability |
-| “Thêm enum value không bao giờ breaking” | Exhaustive switch/decoder có thể crash | Unknown handling hoặc version |
-| “Field mới không dùng tới nên không sao” | Cache/log/mapper vẫn có thể xử lý | Privacy/perf review |
-| “Thêm endpoint không động vào endpoint cũ” | Route collision, pool/DB contention | Test router + shared resources |
-| “GET /users/me luôn mới và độc lập” | Có thể xung đột `/{userId}` | Check namespace/precedence |
-| “Cứ thêm endpoint ở backend là đủ” | Gateway scope, WAF, quota, CORS thiếu | Full edge-to-service policy |
-| “Client mới không cần hỗ trợ server cũ” | Rolling rollout và region lệch phiên bản | Compatibility matrix hai chiều |
-| “OpenAPI diff xanh là rollout an toàn” | Không phát hiện business/perf/security semantics | Review đa chiều |
-| “SemVer minor không thể phá client” | Version label không làm parser tự tương thích | Contract tests |
-| “Tolerant parser nên chấp nhận mọi input” | Field lạ ở request có thể bị ignore nguy hiểm | Strict input khi cần |
-| “Field optional có thể luôn trả null” | Client có thể coi null khác missing | Define field availability |
-| “Mọi generated SDK giống nhau” | Config deserializer/enum khác | Test ngôn ngữ/version thực |
-| “Thêm field không tăng latency đáng kể” | N×payload trong list có thể lớn | Đo bytes và tail latency |
-| “Đổi default filter là thêm khả năng” | Client cũ có thể mất record | Giữ request cũ semantics |
-| “Cache chỉ dựa trên resource version” | Representation quyền/schema khác nhau | ETag/cache key theo representation |
-| “Có route read quyền rồi mọi field đều đọc được” | Field-level privacy khác route | Authorization tại field/response |
-| “Bỏ field deprecated ngay sau khi thêm field mới” | Consumer chưa migrate | Expand–migrate–contract |
-| “Rollback chỉ việc deploy image cũ” | Data/event mới có thể không đọc được | Data/schema compatibility plan |
-| “200 OK chứng minh không breaking” | Dữ liệu hoặc side effect có thể sai | Assert business outcomes |
-| “Webhook thêm field/loại mới luôn an toàn” | Receiver có strict schema/unknown event | Consumer contract + opt-in |
-| “Unknown status nên coi là approved” | Có thể tạo hành động nguy hiểm | Fail safe và xử lý unknown rõ |
-| “Version lớn là giải pháp cho mọi thứ” | Trùng vận hành và tăng chi phí | Chỉ dùng khi contract đòi hỏi |
-| “Không thấy lỗi ở staging nghĩa không có consumer bị ảnh hưởng” | Staging thiếu SDK cũ/partner thật | Có inventory consumer và canary |
+| "Adding a response field is always compatible" | Clients have strict parsers/closed schemas | Test with old SDKs/consumers |
+| "JSON forces clients to ignore unknown fields" | JSON does not define validator policies | Document contract per object/direction |
+| "Adding an optional request field is always safe" | Defaults or side effects of old requests change | Test absence/defaults |
+| "Absent and null are the same" | PATCH/validation have different semantics | Define tri-state clearly |
+| "Nullable means optional" | Can be required while allowing null | Separate required/presence from nullability |
+| "Adding an enum value is never breaking" | Exhaustive switches/decoders can crash | Unknown handling or versioning |
+| "An unused new field cannot hurt" | Caches/logs/mappers still process it | Privacy/perf review |
+| "Adding an endpoint does not touch old endpoints" | Route collisions, pool/DB contention | Test router + shared resources |
+| "GET /users/me is always clean and independent" | Can collide with `/{userId}` | Check namespaces/precedence |
+| "Adding the backend endpoint is enough" | Gateway scopes, WAF, quotas, CORS missing | Full edge-to-service policy |
+| "New clients need not tolerate old servers" | Rolling rollouts and lagging regions | Two-way compatibility matrix |
+| "Green OpenAPI diff means safe rollout" | Misses business/perf/security semantics | Multi-dimensional review |
+| "SemVer minor cannot break clients" | Version labels do not make parsers compatible | Contract tests |
+| "Tolerant parsers should accept all inputs" | Unknown request fields silently ignored dangerously | Strict inputs where needed |
+| "Optional fields can always return null" | Clients may treat null differently from missing | Define field availability |
+| "All generated SDKs behave alike" | Deserializer/enum configs vary | Test real languages/versions |
+| "Adding a field barely affects latency" | N×payload in lists grows large | Measure bytes and tail latency |
+| "Changing default filter just adds capability" | Old clients can lose records | Preserve old request semantics |
+| "Caching depends only on resource version" | Permission/schema representations differ | ETag/cache keys by representation |
+| "Route read access allows reading every field" | Field-level privacy differs from routes | Field/response authorization |
+| "Drop deprecated field right after adding new one" | Consumers have not migrated | Expand–migrate–contract |
+| "Rollback just means redeploying old image" | New data/events may be unreadable | Data/schema compatibility plan |
+| "200 OK proves non-breaking" | Data or side effects can be wrong | Assert business outcomes |
+| "Adding webhook fields/types is always safe" | Receivers have strict schemas/unknown events | Consumer contracts + opt-in |
+| "Unknown statuses should map to approved" | Can trigger dangerous actions | Fail safe and handle unknown explicitly |
+| "Major version is the answer to everything" | Operational duplication and higher cost | Use only when contract demands |
+| "Zero staging errors means zero consumer impact" | Staging lacks old SDKs/real partners | Consumer inventory and canary |
 
-## 39. Checklist review trước khi hợp nhất một additive change
+## 39. Pre-merge review checklist for an additive change
 
-- [ ] Mô tả rõ field/endpoint mới và **ý nghĩa nghiệp vụ**.
-- [ ] Xác định direction: request, response, event, webhook hay cả hai.
-- [ ] Có ma trận client cũ/mới và server cũ/mới theo rollout thực tế.
-- [ ] Xác định version/SDK/partner consumers đang được hỗ trợ.
-- [ ] Field mới có type, presence, nullability và default rõ.
-- [ ] Không đổi ý nghĩa của field/enum/status cũ.
-- [ ] Response object được kiểm tra với parser strict/lenient thực tế.
-- [ ] Request không bỏ qua trường client kỳ vọng có hiệu lực một cách nguy hiểm.
-- [ ] Field `false`, `0`, `""`, `null` và absent được kiểm thử riêng.
-- [ ] Nested object, arrays, `oneOf`/discriminator và enum mở rộng được kiểm thử.
-- [ ] Event/webhook consumers chịu được payload/event type theo hợp đồng.
-- [ ] Không thêm required request field vào cùng contract cũ nếu chưa có migration.
-- [ ] Data cũ/backfill không khiến field mới vi phạm required invariant.
-- [ ] Route tĩnh và động không xung đột; method/trailing slash/encoding được test.
-- [ ] Gateway/WAF/ingress có policy đúng cho endpoint mới.
-- [ ] Scope, object/field authorization và tenant isolation đầy đủ.
-- [ ] Có review privacy khi bổ sung PII/sensitive fields.
-- [ ] Cache-Control, Vary, ETag và response logging vẫn đúng.
-- [ ] Payload bytes, response time và memory client được đo.
-- [ ] Rate limit, quota, timeout, retry và idempotency cho operation mới phù hợp.
-- [ ] Field mới không thay đổi default filter/sort/pagination của request cũ.
-- [ ] Adapter/proxy có chủ đích preserve hoặc project field mới.
-- [ ] OpenAPI diff và review ngữ nghĩa đã hoàn tất, không chỉ một trong hai.
-- [ ] Có consumer-driven tests và negative tests cho quyền/default/unknown enum.
-- [ ] Có test rolling deployment với server cũ và client mới khi cần.
-- [ ] SDK release và migration guide có ví dụ request/response thật.
-- [ ] Rollout theo feature flag/capability/canary phù hợp rủi ro.
-- [ ] Có metrics ở cả client và server để phát hiện phá tương thích.
-- [ ] Có rollback plan cho code, schema, data và side effects.
-- [ ] Nếu là breaking change, đã chọn version/migration/deprecation policy rõ.
-- [ ] Tài liệu nêu điều gì được phép thay đổi trong tương lai, không chỉ API hiện tại.
+- [ ] Clearly described the new field/endpoint and its **business meaning**.
+- [ ] Identified the direction: request, response, event, webhook, or multiple.
+- [ ] Built an old/new client and old/new server matrix matching real rollout.
+- [ ] Identified supported versions/SDKs/partner consumers.
+- [ ] Defined type, presence, nullability, and default for the new field.
+- [ ] Preserved meanings of old fields/enums/statuses.
+- [ ] Tested response objects against real strict and lenient parsers.
+- [ ] Ensured requests do not dangerously ignore fields clients expect to take effect.
+- [ ] Tested `false`, `0`, `""`, `null`, and absent separately.
+- [ ] Tested nested objects, arrays, `oneOf`/discriminators, and expanded enums.
+- [ ] Verified event/webhook consumers tolerate payloads/event types per contract.
+- [ ] Avoided adding required request fields to the same old contract without migration.
+- [ ] Ensured legacy data/backfills do not violate new required invariants.
+- [ ] Verified static and dynamic routes do not collide; tested methods/trailing slashes/encoding.
+- [ ] Configured gateway/WAF/ingress policies for new endpoints.
+- [ ] Verified scopes, object/field authorization, and tenant isolation.
+- [ ] Conducted privacy review when adding PII/sensitive fields.
+- [ ] Verified `Cache-Control`, `Vary`, `ETag`, and response logging remain accurate.
+- [ ] Measured payload bytes, response times, and client memory.
+- [ ] Configured rate limits, quotas, timeouts, retries, and idempotency for new operations.
+- [ ] Ensured new fields do not alter default filters/sorts/pagination of old requests.
+- [ ] Verified adapters/proxies intentionally preserve or project new fields.
+- [ ] Completed both OpenAPI diff and semantic review, not just one.
+- [ ] Added consumer-driven tests and negative tests for auth/defaults/unknown enums.
+- [ ] Tested rolling deployment with old servers and new clients where applicable.
+- [ ] Prepared SDK releases and migration guides with real request/response examples.
+- [ ] Planned rollout via feature flags/capabilities/canaries proportional to risk.
+- [ ] Added client and server metrics to detect compatibility breakage.
+- [ ] Defined rollback plans covering code, schemas, data, and side effects.
+- [ ] Chose clear versioning/migration/deprecation policies for any breaking changes.
+- [ ] Documented what may evolve in the future, not merely the current API.
 
-## 40. Tự luyện: đánh giá an toàn hay không và nêu bằng chứng
+## 40. Self-practice: evaluate safety and state the evidence
 
-**Tình huống A — Thêm field trong response.** API thêm `fulfillmentChannel` vào JSON. Một SDK Java cũ bật chế độ reject unknown properties. Có coi là non-breaking với SDK này được không?
+**Scenario A — Adding a response field.** The API adds `fulfillmentChannel` to JSON. An old Java SDK has reject-unknown-properties enabled. Can this be considered non-breaking for that SDK?
 
-**Gợi ý:** Không. Cần sửa/kiểm thử SDK, negotiation hoặc version/capability cho nhóm dùng nó.
+**Hint:** No. That group needs SDK updates/testing, negotiation, or versioning/capabilities.
 
-**Tình huống B — Optional default đổi.** Thêm `notifyCustomer` optional, default là true; trước đó request cũ không gửi thông báo. Thay đổi có an toàn không?
+**Scenario B — Optional default changes.** Added optional `notifyCustomer` defaulting to true; previously old requests sent no notifications. Is this change safe?
 
-**Gợi ý:** Không về behavior. Cùng request cũ đã tạo side effect mới; giữ default cũ hoặc migration được chấp nhận.
+**Hint:** Not behaviorally. Identical old requests now trigger a new side effect; preserve the old default or use an accepted migration.
 
-**Tình huống C — Enum mới.** Order status có thêm `on_hold`. SDK cũ dùng exhaustive switch và mặc định trạng thái lạ là `confirmed`. Rủi ro?
+**Scenario C — New enum.** Order status adds `on_hold`. An old SDK uses an exhaustive switch and defaults unrecognized states to `confirmed`. What is the risk?
 
-**Gợi ý:** Sai quyết định nghiệp vụ; cần unknown handling an toàn và đánh giá khả năng gửi giá trị mới cho client cũ.
+**Hint:** Wrong business decision; safe unknown handling is needed, along with evaluating whether to emit the new value to old clients.
 
-**Tình huống D — Route conflict.** Đã có `GET /users/{userId}` và user ID `me` hợp lệ. Giờ thêm `GET /users/me`. Có rủi ro không?
+**Scenario D — Route conflict.** `GET /users/{userId}` already exists and `me` is a valid user ID. Now `GET /users/me` is added. Is there a risk?
 
-**Gợi ý:** Có. URI cũ có thể đổi nghĩa; cần thiết kế đường dẫn không nhập nhằng hoặc chiến lược tương thích.
+**Hint:** Yes. Old URIs can change meaning; design an unambiguous path or compatibility strategy.
 
-**Tình huống E — Client mới và server cũ.** Web v2 bắt đầu gửi `deliveryPreference=evening`; region B vẫn chạy server v1 strict schema. Điều gì xảy ra?
+**Scenario E — New client and old server.** Web v2 starts sending `deliveryPreference=evening`; region B still runs strict-schema server v1. What happens?
 
-**Gợi ý:** Server cũ reject request; rollout server trước, hoặc capability detection/fallback có kiểm soát.
+**Hint:** Old server rejects requests; roll out servers first, or use controlled capability detection/fallbacks.
 
-**Tình huống F — Trường mới chứa PII.** Thêm `personalEmail` vào API response mà route đọc vẫn giữ nguyên. Có đủ để đánh dấu compatible không?
+**Scenario F — New field with PII.** Added `personalEmail` to an API response while keeping the read route unchanged. Is that enough to mark it compatible?
 
-**Gợi ý:** Không. Cần field authz, cache policy, log masking, retention/privacy review.
+**Hint:** No. Needs field authz, cache policy, log masking, and retention/privacy review.
 
-**Tình huống G — Cùng 200 nhưng mất dữ liệu.** Orders API trả thêm field; adapter v1 deserialize và gửi đi chỉ các field cũ. Có lỗi không?
+**Scenario G — Still 200 yet losing data.** Orders API returns an added field; adapter v1 deserializes and forwards only old fields. Is this a bug?
 
-**Gợi ý:** Phụ thuộc adapter contract. Nếu hứa round-trip full fidelity thì có; nếu là projection có chủ đích thì cần update mapping khi consumer yêu cầu field mới.
+**Hint:** Depends on the adapter contract. If it promises full-fidelity round-tripping, yes; if it is an intentional projection, update mappings when consumers need the new field.
 
-**Tình huống H — Null khác absent.** `PATCH` dạng JSON Merge Patch nhận `{"deliveryNote":null}`. Có thể coi giống body không có `deliveryNote`?
+**Scenario H — Null vs absent.** JSON Merge Patch `PATCH` receives `{"deliveryNote":null}`. Can it be treated the same as a body omitting `deliveryNote`?
 
-**Gợi ý:** Không. Merge Patch có ngữ nghĩa null xóa member; phải xét media type và contract.
+**Hint:** No. Merge Patch defines null as deleting a member; evaluate media type and contract.
 
-**Tình huống I — New endpoint nặng.** Thêm `POST /orders/bulk-import`, client cũ bắt đầu bị `504` vì connection pool cạn. Có vi phạm backward compatibility không?
+**Scenario I — Heavy new endpoint.** Added `POST /orders/bulk-import`, and old clients begin seeing `504` due to connection pool exhaustion. Does this violate backward compatibility?
 
-**Gợi ý:** Có thể vi phạm operational/SLO compatibility dù API schema cũ không đổi; cần capacity isolation/backpressure.
+**Hint:** It can violate operational/SLO compatibility even though old schemas did not change; capacity isolation/backpressure is needed.
 
-**Tình huống J — Field list lớn.** Mỗi order thêm lịch sử giao hàng 2 KiB; response có 100 đơn. Cần đo gì?
+**Scenario J — Large list field.** Each order adds 2 KiB of delivery history; responses return 100 orders. What must be measured?
 
-**Gợi ý:** Payload bytes, serialize/download time, cache size, mobile memory và latency p95/p99.
+**Hint:** Payload bytes, serialization/download time, cache size, mobile memory, and p95/p99 latency.
 
-**Tình huống K — ETag stale.** Server đổi body JSON nhưng trả cùng ETag cũ và `304` cho client. Có phù hợp không?
+**Scenario K — Stale ETag.** Server changes the JSON body yet returns the same old ETag and `304` to clients. Is this valid?
 
-**Gợi ý:** Không nếu validator không còn tương ứng representation; thiết kế ETag/cache key lại.
+**Hint:** No, if the validator no longer matches the representation; redesign ETags/cache keys.
 
-**Tình huống L — Client chịu unknown field.** SDK bỏ qua field lạ nhưng một webhook event type mới mang yêu cầu hoàn tiền bắt buộc. Có thể bỏ qua event này vĩnh viễn không?
+**Scenario L — Client tolerating unknown fields.** An SDK ignores unknown fields, yet a new webhook event type carries a mandatory refund instruction. Can this event be ignored forever?
 
-**Gợi ý:** Không nếu phá business obligations. Cần capability/opt-in, versioning hoặc migration có bảo đảm.
+**Hint:** No if doing so violates business obligations. Needs capability/opt-in, versioning, or guaranteed migration.
 
-**Tình huống M — Trường mới được đánh required ngay.** Data cũ chưa có giá trị. Rủi ro?
+**Scenario M — New field marked required immediately.** Old data lacks values. What is the risk?
 
-**Gợi ý:** Response không khớp schema, client mới crash hoặc server tạo default giả; cần optional first/backfill/migration.
+**Hint:** Schema-mismatched responses, new client crashes, or fabricated defaults; do optional-first, backfill, and migrate.
 
-**Tình huống N — Default query đổi.** Thêm filter `status`, đồng thời request không truyền filter chỉ còn trả active orders. Client cũ dùng danh sách này để đối soát. Có an toàn không?
+**Scenario N — Default query changed.** Added `status` filter, and unfiltered requests now return only active orders. Old clients use this list for reconciliation. Is it safe?
 
-**Gợi ý:** Không. Request cũ đổi ý nghĩa; nên giữ default hoặc tạo contract mới.
+**Hint:** No. Old requests changed meaning; preserve defaults or create a new contract.
 
-**Tình huống O — API diff báo không breaking.** Công cụ thấy thêm một POST mới. Có được triển khai production không cần review khác?
+**Scenario O — API diff reports non-breaking.** Tooling detects a new POST endpoint. Can it go straight to production without further review?
 
-**Gợi ý:** Chưa. Cần authn/authz, quota, route, error, idempotency, performance/capacity và consumer tests.
+**Hint:** No. Requires authn/authz, quotas, routing, errors, idempotency, performance/capacity, and consumer tests.
 
-**Tình huống P — Rollback.** Server v2 đã lưu enum mới vào DB, nhưng server v1 parser không hiểu enum này. Có thể rollback image v1 an toàn không?
+**Scenario P — Rollback.** Server v2 already stored a new enum in DB, which server v1's parser does not understand. Can image v1 be rolled back safely?
 
-**Gợi ý:** Không chắc. Cần data compatibility/dual-read/fallback/migration plan và kiểm thử.
+**Hint:** Uncertain. Needs data compatibility/dual-read/fallback/migration planning and testing.
 
-**Tình huống Q — Thêm endpoint hay field?** Dữ liệu lịch sử giao hàng lớn, hiếm dùng và cần quyền đọc riêng. Nên đặt trong `GET /orders/{id}` hay endpoint riêng?
+**Scenario Q — Endpoint or field?** Delivery history is large, rarely used, and needs separate read permissions. Should it go in `GET /orders/{id}` or a separate endpoint?
 
-**Gợi ý:** Endpoint riêng thường giảm tải và tách policy tốt hơn, nhưng cần cân nhắc round-trip và UX; quyết định dựa trên các ràng buộc đã đo.
+**Hint:** A separate endpoint usually lowers load and isolates policies better, though round trips and UX must be weighed; decide from measured constraints.
 
-**Tình huống R — Consumer không biết enum mới.** Client được thiết kế để nhận giá trị lạ mà không crash. Có được tự cho phép hành động “confirm” khi trạng thái lạ không?
+**Scenario R — Consumer unaware of new enum.** A client is built to receive unknown values without crashing. May it auto-enable the "confirm" action on an unknown status?
 
-**Gợi ý:** Không. Parser có thể khoan dung nhưng business action phải fail-safe khi không biết trạng thái.
+**Hint:** No. Parsers can be tolerant, yet business actions must fail safe when state is unknown.
 
-**Tình huống S — Deprecation.** Thêm field mới hôm nay và xóa field cũ tuần tới, trong khi đối tác chỉ cập nhật mỗi quý. Có hợp lý không?
+**Scenario S — Deprecation.** Add a new field today and remove the old field next week, while partners only update quarterly. Is that reasonable?
 
-**Gợi ý:** Chỉ nếu hợp đồng hỗ trợ điều đó, nếu không cần migration window, adoption evidence và version/deprecation policy.
+**Hint:** Only if contracts allow it; otherwise you need a migration window, adoption evidence, and versioning/deprecation policy.
 
-**Tình huống T — Xác định compatible.** Provider thử server v2 với client v2 thành công 100%. Đã đủ chứng minh không breaking với client v1 chưa?
+**Scenario T — Determining compatibility.** Provider tests server v2 against client v2 with 100% pass rate. Is that enough to prove non-breaking for client v1?
 
-**Gợi ý:** Chưa. Cần test **old client ↔ new server**, còn có adapter/webhook consumer và yếu tố vận hành.
+**Hint:** No. Must test **old client ↔ new server**, plus adapters/webhook consumers and operational factors.
 
-## Ghi nhớ
+## Key takeaways
 
-**Additive là mô tả hình thức thay đổi; compatible là kết luận về hành vi thực tế giữa các hệ thống.** Thêm response field thường an toàn **khi** contract cho phép mở rộng, consumer chịu unknown fields và ý nghĩa dữ liệu cũ không đổi. Thêm optional request field thường an toàn **khi** request cũ giữ nguyên default/side effect, đồng thời client mới không gửi field chưa được server cũ hỗ trợ một cách mù quáng.
+**Additive describes the form of a change; compatible is a conclusion about actual behavior across systems.** Adding a response field is usually safe **when** the contract permits extensions, consumers tolerate unknown fields, and existing data meanings stay intact. Adding an optional request field is usually safe **when** old requests preserve their defaults/side effects and new clients do not blindly send fields unsupported by old servers.
 
-Thêm endpoint mới cũng cần xem **route collision, gateway auth, tenant/field authorization, quota, timeout, cache, idempotency và tài nguyên chung**. Enum mới, nullability, nested objects, SDK sinh mã, webhook events và field chứa PII đều có thể biến một diff “chỉ thêm” thành breaking change.
+Adding new endpoints also requires inspecting **route collisions, gateway auth, tenant/field authorization, quotas, timeouts, caching, idempotency, and shared resources**. New enums, nullability, nested objects, generated SDKs, webhook events, and PII fields can turn an "add-only" diff into a breaking change.
 
-Hãy đánh giá theo **client cũ ↔ server mới**, **client mới ↔ server cũ**, consumer/adapter, và các điều kiện rollout thực tế. Dùng **schema diff + consumer-driven tests + kiểm thử ngữ nghĩa/bảo mật/hiệu năng**, sau đó triển khai theo **expand–migrate–contract** hoặc một version/capability rõ ràng nếu cần. Một API có khả năng tiến hóa tốt là API **thay đổi được mà bên tích hợp vẫn hiểu đúng, xử lý đúng và vận hành an toàn**.
+Evaluate across **old client ↔ new server**, **new client ↔ old server**, consumers/adapters, and real rollout conditions. Combine **schema diffs + consumer-driven tests + semantic/security/performance testing**, then deploy via **expand–migrate–contract** or an explicit version/capability when necessary. An evolvable API is one that **can change while integrators still interpret it correctly, handle it accurately, and operate safely**.

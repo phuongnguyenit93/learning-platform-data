@@ -1,28 +1,28 @@
-# Cấu trúc log segment, offset index và time index
+# Log Segment Structure, Offset Index, and Time Index
 
-Kafka lưu dữ liệu của mỗi partition dưới dạng một log được chia thành nhiều segment trên đĩa. Khi producer gửi record, broker nối dữ liệu vào segment đang hoạt động. Các segment đã đóng có thể được giữ lại theo retention hoặc được log cleaner xử lý nếu topic bật compaction.
+Kafka stores data for each partition as a log divided into multiple segments on disk. When a producer sends records, the broker appends the data to the active segment. Closed segments can be retained according to retention policies or processed by the log cleaner if the topic enables compaction.
 
-Để tìm một record theo offset hoặc timestamp, Kafka không phải đọc tuần tự toàn bộ log từ đầu. Mỗi segment có các index hỗ trợ định vị nhanh: offset index ánh xạ offset logic sang vị trí byte trong file log, còn time index hỗ trợ tìm offset tương ứng với mốc thời gian. Sau khi tìm được vị trí gần đúng, broker đọc và kiểm tra các record batch trong log để xác định kết quả chính xác.
+To find a record by offset or timestamp, Kafka does not have to sequentially read the entire log from the beginning. Each segment has indexes that support fast lookup: the offset index maps logical offsets to byte positions in the log file, while the time index helps find the offset corresponding to a point in time. After locating an approximate position, the broker reads and inspects the record batches in the log to determine the exact result.
 
-Hiểu cấu trúc này giúp giải thích vì sao Kafka có thể ghi tuần tự với throughput cao, vì sao index là sparse, vì sao retention xóa theo segment và vì sao offset của consumer khác với vị trí byte trên đĩa.
+Understanding this structure explains why Kafka can perform sequential writes with high throughput, why indexes are sparse, why retention deletes by segment, and why a consumer's offset differs from a byte position on disk.
 
-## 1. Từ topic và partition đến log trên đĩa
+## 1. From Topic and Partition to Log on Disk
 
-Topic là tên luồng dữ liệu mà producer ghi vào. Mỗi topic được chia thành một hoặc nhiều partition. Mỗi partition là một log độc lập, có thứ tự offset riêng và được một broker giữ bản sao leader hoặc follower.
+A topic is the name of the data stream that producers write to. Each topic is divided into one or more partitions. Each partition is an independent log, with its own offset ordering, and is maintained by a broker holding a leader or follower replica.
 
-Trên broker, dữ liệu partition được lưu trong các thư mục thuộc cấu hình **log.dirs**. Một thư mục partition thường có tên theo dạng:
+On the broker, partition data is stored in the directories configured under **log.dirs**. A partition directory is typically named in the format:
 
 ~~~text
 <topic>-<partition>
 ~~~
 
-Ví dụ, partition 0 của topic orders có thể được lưu tại:
+For example, partition 0 of the `orders` topic might be stored at:
 
 ~~~text
 /data/kafka/orders-0/
 ~~~
 
-Một partition log không nhất thiết là một file lớn duy nhất. Nó được chia thành nhiều log segment. Mỗi segment chứa một dải record liên tiếp theo thứ tự append và có các file index đi kèm.
+A partition log is not necessarily a single large file. It is split into multiple log segments. Each segment contains a contiguous range of records in append order and has accompanying index files.
 
 ~~~text
 log.dirs/
@@ -37,103 +37,103 @@ log.dirs/
     └── 00000000000000125000.txnindex
 ~~~
 
-Các con số trong tên file là base offset của segment, được định dạng với độ dài cố định. Ví dụ, segment bắt đầu ở offset 125000 có tên bắt đầu bằng 00000000000000125000.
+The numbers in the filenames are the base offset of the segment, zero-padded to a fixed width. For example, a segment starting at offset 125000 has filenames starting with `00000000000000125000`.
 
-Một partition thường có nhiều segment đã đóng và một segment đang hoạt động. Segment mới nhất nhận các record được append tiếp theo. Khi segment được roll, nó trở thành segment đã đóng và một segment mới bắt đầu.
+A partition typically has multiple closed segments and one active segment. The newest segment receives subsequent appended records. When a segment rolls, it becomes a closed segment and a new segment begins.
 
-## 2. Vòng đời của một log segment
+## 2. Lifecycle of a Log Segment
 
-### 2.1. Active segment và closed segment
+### 2.1. Active segment and closed segment
 
-**Active segment** là segment hiện nhận record mới. Broker ghi record batch nối tiếp vào cuối file .log của segment này. Các index tương ứng được cập nhật khi cần.
+The **active segment** is the segment currently receiving new records. The broker appends record batches sequentially to the end of this segment's `.log` file. The corresponding indexes are updated as needed.
 
-Khi segment đạt điều kiện roll, broker đóng segment hiện tại và tạo segment mới. Các điều kiện thường liên quan đến:
+When a segment meets a roll condition, the broker closes the current segment and creates a new one. Conditions typically relate to:
 
-- Kích thước segment đạt **segment.bytes**.
-- Tuổi segment đạt **segment.ms**.
-- Một số điều kiện nội bộ khác khiến segment cần được roll.
+- Segment size reaching **segment.bytes**.
+- Segment age reaching **segment.ms**.
+- Certain other internal conditions that require the segment to be rolled.
 
-Các cấu hình topic thường dùng để kiểm soát vòng đời segment:
+Common topic configurations used to control segment lifecycle:
 
-| Cấu hình | Ý nghĩa |
+| Configuration | Meaning |
 |---|---|
-| segment.bytes | Kích thước tối đa mục tiêu của một segment trước khi roll |
-| segment.ms | Thời gian tối đa trước khi segment được roll theo tuổi |
-| segment.jitter.ms | Khoảng biến thiên thời gian roll để tránh nhiều partition roll đồng thời |
-| retention.ms | Thời gian giữ dữ liệu theo chính sách delete |
-| retention.bytes | Giới hạn dung lượng log theo partition trước khi xóa segment cũ |
-| cleanup.policy | Chính sách dọn dữ liệu: delete, compact hoặc kết hợp |
+| segment.bytes | Target maximum size of a segment before rolling |
+| segment.ms | Maximum time before a segment is rolled by age |
+| segment.jitter.ms | Random jitter range for roll time to avoid many partitions rolling simultaneously |
+| retention.ms | Data retention duration under the delete policy |
+| retention.bytes | Log size limit per partition before deleting old segments |
+| cleanup.policy | Data cleanup policy: delete, compact, or combined |
 
-Giá trị mặc định của broker có thể được topic ghi đè bằng cấu hình riêng. Cần kiểm tra cấu hình hiệu lực của topic thay vì giả định mọi topic đều dùng cùng giá trị.
+Broker default values can be overridden by topic-level configurations. You should check the effective configuration of a topic instead of assuming all topics use the same values.
 
-### 2.2. Roll segment không phải xóa dữ liệu
+### 2.2. Rolling a segment does not delete data
 
-Roll chỉ chuyển segment hiện tại sang trạng thái đã đóng và bắt đầu segment tiếp theo. Record cũ vẫn còn trên đĩa.
+Rolling only transitions the current segment to the closed state and starts the next segment. Old records remain on disk.
 
-Ví dụ:
+Example:
 
 ~~~text
-Trước khi roll:
+Before roll:
   00000000000000000000.log  <- active
 
-Sau khi roll:
+After roll:
   00000000000000000000.log  <- closed
   00000000000000125000.log  <- active
 ~~~
 
-Segment đã đóng có thể được retention xóa hoặc log cleaner compact tùy cleanup policy. Vì vậy, việc xuất hiện file segment mới không có nghĩa record trong segment cũ đã bị xóa.
+A closed segment may be deleted by retention or compacted by the log cleaner depending on the cleanup policy. Therefore, the appearance of a new segment file does not mean records in the old segment have been deleted.
 
-### 2.3. Một segment gồm nhiều file
+### 2.3. A segment consists of multiple files
 
-Các file thường gặp có cùng base offset:
+Common files sharing the same base offset:
 
-| File | Vai trò |
+| File | Role |
 |---|---|
-| .log | Chứa record batch và dữ liệu thực tế của segment |
-| .index | Offset index, hỗ trợ ánh xạ offset sang vị trí byte trong .log |
-| .timeindex | Time index, hỗ trợ tìm offset theo timestamp |
-| .txnindex | Lưu thông tin transaction bị abort liên quan đến segment để hỗ trợ xử lý read_committed |
+| .log | Contains record batches and the actual segment data |
+| .index | Offset index, supporting mapping offsets to byte positions in .log |
+| .timeindex | Time index, supporting finding offsets by timestamp |
+| .txnindex | Stores information about aborted transactions related to the segment to support read_committed processing |
 
-Không phải mọi segment ở mọi thời điểm đều có đủ tất cả file phụ trợ theo cùng một trạng thái. Một số file được tạo, mở rộng hoặc phục hồi trong quá trình broker vận hành. Cấu trúc chi tiết có thể thay đổi theo phiên bản Kafka.
+Not every segment at every moment has all auxiliary files in the same state. Some files are created, expanded, or recovered during broker operation. Detailed structure may vary across Kafka versions.
 
-## 3. File log .log chứa gì?
+## 3. What does a .log file contain?
 
-File .log chứa các record batch được append theo thứ tự. Trong các phiên bản Kafka hiện đại, record thường được nhóm thành batch để giảm overhead mạng, I/O và CPU. Một batch có thể chứa nhiều record và các metadata như:
+A `.log` file contains record batches appended in order. In modern Kafka versions, records are typically grouped into batches to reduce network, I/O, and CPU overhead. A batch can contain multiple records and metadata such as:
 
-- Base offset và offset delta của các record trong batch.
-- Timestamp và timestamp type.
-- Producer ID, epoch và sequence khi batch được ghi bởi idempotent hoặc transactional producer.
-- Compression codec nếu batch được nén.
-- Control flag hoặc thông tin transaction khi phù hợp.
-- Key, value và headers của từng record.
+- Base offset and offset deltas of records in the batch.
+- Timestamp and timestamp type.
+- Producer ID, epoch, and sequence when the batch is written by an idempotent or transactional producer.
+- Compression codec if the batch is compressed.
+- Control flag or transaction information when applicable.
+- Key, value, and headers of each record.
 
-Kafka ghi dữ liệu theo hướng append vào cuối log. Mô hình này hỗ trợ ghi tuần tự hiệu quả và tận dụng page cache của hệ điều hành.
+Kafka writes data in an append-only fashion at the end of the log. This model supports efficient sequential writes and leverages the operating system's page cache.
 
-Offset là vị trí logic của record trong partition, không phải byte offset của file. Một record có offset 125010 không có nghĩa record nằm ở byte 125010 trong file .log. Vị trí byte được tra thông qua offset index.
+An offset is the logical position of a record in a partition, not the byte offset of the file. A record with offset 125010 does not mean the record is located at byte 125010 in the `.log` file. The byte position is looked up through the offset index.
 
-### Offset không nhất thiết liên tục trong dữ liệu consumer nhìn thấy
+### Offsets are not necessarily contiguous in the data seen by consumers
 
-Offset tăng theo log của partition, nhưng consumer không nên giả định rằng mọi số offset đều tương ứng với một record ứng dụng mà nó nhận được.
+Offsets increase along the partition log, but consumers should not assume that every offset number corresponds to an application record that they receive.
 
-Có thể xuất hiện khoảng trống offset do:
+Offset gaps can occur due to:
 
-- Log compaction loại bỏ các record cũ nhưng giữ lại offset của record còn tồn tại.
-- Transaction bị abort; consumer dùng read_committed không nhận các record thuộc transaction đã abort.
-- Các control batch hoặc cơ chế nội bộ của Kafka chiếm offset trong log.
-- Retention làm thay đổi log start offset và loại bỏ segment cũ.
+- Log compaction removing older records while preserving the offsets of remaining records.
+- Aborted transactions; consumers using `read_committed` do not receive records belonging to aborted transactions.
+- Control batches or internal Kafka mechanisms occupying offsets in the log.
+- Retention advancing the log start offset and removing old segments.
 
-Do đó, offset là tọa độ logic trong partition. Nó không phải số thứ tự liên tục của những message mà một consumer cụ thể đã xử lý.
+Therefore, an offset is a logical coordinate within a partition. It is not a contiguous sequence number of the messages that a specific consumer has processed.
 
-## 4. Offset index: ánh xạ offset sang vị trí byte
+## 4. Offset Index: Mapping Offsets to Byte Positions
 
-Offset index nằm trong file .index. Nó giúp broker tìm nhanh vị trí gần đúng của một offset trong file .log.
+The offset index resides in the `.index` file. It helps the broker quickly locate the approximate position of an offset in the `.log` file.
 
-Một entry của offset index về cơ bản chứa:
+An offset index entry basically contains:
 
-- Relative offset: offset tương đối so với base offset của segment.
-- Physical position: vị trí byte trong file .log nơi batch/record tương ứng bắt đầu.
+- Relative offset: offset relative to the segment's base offset.
+- Physical position: byte position in the `.log` file where the corresponding batch/record starts.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 Segment base offset = 125000
@@ -146,57 +146,57 @@ offset index:
   384             -> 24576
 ~~~
 
-Nếu broker cần đọc offset 125270, nó không cần tìm entry đúng 125270. Nó tìm entry gần nhất có relative offset không lớn hơn 270, sau đó bắt đầu đọc từ physical position tương ứng và quét tiếp các record batch cho đến khi tìm được offset cần thiết.
+If the broker needs to read offset 125270, it does not need to find an exact entry for 125270. It finds the nearest entry with a relative offset no greater than 270, then starts reading from the corresponding physical position and scans forward through the record batches until it finds the required offset.
 
-### 4.1. Vì sao offset index là sparse?
+### 4.1. Why is the offset index sparse?
 
-Kafka không ghi một entry index cho từng record. Index là sparse (thưa), nghĩa là chỉ ghi entry theo một khoảng dữ liệu nhất định.
+Kafka does not write an index entry for every record. The index is sparse, meaning it only writes an entry after a certain amount of data.
 
-Broker dùng cấu hình **log.index.interval.bytes** để kiểm soát khoảng byte append giữa các lần thêm entry vào offset index. Vì vậy:
+The broker uses the **log.index.interval.bytes** setting to control the byte append interval between adding entries to the offset index. Consequently:
 
-- Index nhỏ hơn nhiều so với file log.
-- Việc tra cứu cần hai giai đoạn: tìm entry gần nhất trong index rồi scan phần log còn lại.
-- Tăng mật độ index có thể giảm lượng dữ liệu phải scan nhưng làm index chiếm nhiều dung lượng hơn.
-- Giảm mật độ index tiết kiệm dung lượng nhưng có thể làm tăng lượng dữ liệu phải đọc khi tìm offset.
+- The index is much smaller than the log file.
+- Lookup requires two stages: finding the nearest entry in the index, then scanning the remaining portion of the log.
+- Increasing index density can reduce the amount of data that must be scanned, but causes the index to occupy more storage.
+- Decreasing index density saves space, but can increase the amount of data that must be read when looking up an offset.
 
-Đây là đánh đổi giữa không gian lưu trữ và chi phí tìm kiếm. Index không cần chứa mọi offset để việc định vị vẫn hiệu quả.
+This is a trade-off between storage space and lookup cost. The index does not need to contain every offset for lookup to remain efficient.
 
-### 4.2. Quy trình tìm record theo offset
+### 4.2. Record lookup process by offset
 
 ~~~mermaid
 flowchart TD
-    A["Consumer yêu cầu offset N"] --> B["Broker xác định segment chứa N"]
-    B --> C["Tra offset index của segment"]
-    C --> D["Tìm entry có relative offset gần nhất nhưng <= N"]
-    D --> E["Lấy physical byte position"]
-    E --> F["Đọc .log từ vị trí đó"]
-    F --> G["Scan record batch và kiểm tra offset"]
-    G --> H["Trả dữ liệu phù hợp cho consumer"]
+    A["Consumer requests offset N"] --> B["Broker identifies the segment containing N"]
+    B --> C["Look up the segment's offset index"]
+    C --> D["Find the entry with the nearest relative offset <= N"]
+    D --> E["Get the physical byte position"]
+    E --> F["Read .log from that position"]
+    F --> G["Scan record batches and check offset"]
+    G --> H["Return matching data to consumer"]
 ~~~
 
-Quy trình thực tế còn xét log start offset, log end offset, transaction visibility, replica state và các điều kiện fetch khác. Sơ đồ mô tả phần định vị cơ bản.
+The actual process also considers log start offset, log end offset, transaction visibility, replica state, and other fetch conditions. The diagram illustrates the basic lookup path.
 
-### 4.3. Base offset và relative offset
+### 4.3. Base offset and relative offset
 
-Mỗi segment có base offset riêng. Offset index lưu relative offset để giảm kích thước giá trị phải lưu.
+Each segment has its own base offset. The offset index stores relative offsets to reduce the size of the stored values.
 
-Ví dụ:
+Example:
 
-- Segment bắt đầu tại offset 125000.
-- Record cần tìm có offset 125270.
-- Relative offset tương ứng là 270.
+- The segment starts at offset 125000.
+- The target record has offset 125270.
+- The corresponding relative offset is 270.
 
-Khi tìm kiếm, broker kết hợp base offset của segment với relative offset trong index để xác định offset logic, sau đó dùng physical position để đọc file log.
+When searching, the broker combines the segment's base offset with the relative offset in the index to determine the logical offset, then uses the physical position to read the log file.
 
-## 5. Time index: tìm offset theo timestamp
+## 5. Time Index: Finding Offsets by Timestamp
 
-Offset index trả lời câu hỏi: “Offset N nằm ở đâu trong file log?”
+The offset index answers the question: "Where is offset N in the log file?"
 
-Time index trả lời một câu hỏi khác: “Từ mốc thời gian T, nên bắt đầu đọc ở offset nào?”
+The time index answers a different question: "Starting from timestamp T, which offset should reading begin at?"
 
-Time index nằm trong file .timeindex. Entry của nó lưu thông tin timestamp và offset tương ứng. Tương tự offset index, time index là sparse và giúp broker định vị một vùng log phù hợp trước khi scan record thực tế.
+The time index resides in the `.timeindex` file. Its entries store timestamp information and the corresponding offset. Like the offset index, the time index is sparse and helps the broker locate a suitable log region before scanning actual records.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 time index:
@@ -207,24 +207,24 @@ time index:
   1730000180000      -> 125540
 ~~~
 
-Khi client yêu cầu tìm offset theo timestamp, broker sử dụng metadata của segment và time index để tìm vị trí ứng viên, sau đó kiểm tra record trong log để trả offset phù hợp theo semantics của API.
+When a client requests an offset lookup by timestamp, the broker uses segment metadata and the time index to find a candidate position, then inspects records in the log to return the appropriate offset according to API semantics.
 
-### 5.1. Timestamp của record đến từ đâu?
+### 5.1. Where does a record's timestamp come from?
 
-Kafka hỗ trợ hai cách diễn giải timestamp phổ biến:
+Kafka supports two common ways of interpreting timestamps:
 
-- **CreateTime:** timestamp do producer cung cấp khi tạo record.
-- **LogAppendTime:** broker gán timestamp khi append record vào log.
+- **CreateTime:** timestamp provided by the producer when creating the record.
+- **LogAppendTime:** broker assigns the timestamp when appending the record to the log.
 
-Cấu hình **message.timestamp.type** quyết định loại timestamp được sử dụng ở phía broker/topic theo cấu hình phiên bản và môi trường.
+The **message.timestamp.type** configuration determines which timestamp type is used on the broker/topic side depending on version and environment configuration.
 
-Với CreateTime, timestamp có thể phản ánh thời điểm nghiệp vụ xảy ra nhưng phụ thuộc đồng hồ và dữ liệu do producer gửi. Với LogAppendTime, timestamp phản ánh thời điểm broker ghi record, thuận tiện hơn khi cần quan sát thời gian tiếp nhận tại Kafka.
+With CreateTime, the timestamp can reflect when the business event occurred, but depends on the producer's clock and supplied data. With LogAppendTime, the timestamp reflects when the broker wrote the record, which is more convenient when observing ingestion time at Kafka.
 
-Time index hỗ trợ tìm kiếm theo timestamp; nó không biến partition thành một cơ sở dữ liệu có thể truy vấn tùy ý theo thời gian, cũng không tạo ra một thứ tự toàn cục giữa các partition.
+The time index supports searching by timestamp; it does not turn a partition into a database arbitrarily queryable by time, nor does it establish a global ordering across partitions.
 
-### 5.2. Ví dụ tìm offset bằng KafkaConsumer
+### 5.2. Example of finding offsets with KafkaConsumer
 
-Java Kafka Consumer cung cấp **offsetsForTimes** để tra offset đầu tiên phù hợp với timestamp yêu cầu trên từng partition:
+The Java Kafka Consumer provides **offsetsForTimes** to look up the first offset matching a requested timestamp per partition:
 
 ~~~java
 import java.time.Instant;
@@ -260,62 +260,62 @@ public class TimestampSeekExample {
 }
 ~~~
 
-Nếu không tìm thấy offset có timestamp phù hợp, giá trị trả về cho partition có thể là null. Ứng dụng cần xử lý trường hợp này, ví dụ giữ vị trí hiện tại, seek đến end hoặc báo không có dữ liệu theo chính sách nghiệp vụ.
+If no offset with a matching timestamp is found, the returned value for the partition can be `null`. The application needs to handle this case, for example by keeping the current position, seeking to the end, or reporting no data according to business policy.
 
-**offsetsForTimes** là API tiện dụng cho việc tra cứu; broker thực hiện phần tìm kiếm dựa trên timestamp và log/index. API không yêu cầu ứng dụng tự đọc file .timeindex.
+**offsetsForTimes** is a convenience API for lookup; the broker performs the search based on timestamps and logs/indexes. The API does not require the application to read `.timeindex` files directly.
 
-## 6. Broker tìm record như thế nào?
+## 6. How Does the Broker Find Records?
 
-Khi consumer fetch từ một partition tại offset N, broker cần xác định segment chứa N.
+When a consumer fetches from a partition at offset N, the broker must identify the segment containing N.
 
-Một cách nhìn khái quát:
+An overview:
 
-1. Broker kiểm tra log start offset và log end offset để biết phạm vi dữ liệu hiện có.
-2. Broker xác định segment có base offset phù hợp với N.
-3. Broker dùng offset index của segment để tìm physical position gần nhất.
-4. Broker đọc file .log từ vị trí đó.
-5. Broker scan record batch, bỏ qua phần trước N và áp dụng điều kiện visibility nếu có.
-6. Broker trả các record phù hợp trong giới hạn fetch request.
+1. The broker checks the log start offset and log end offset to determine the range of currently available data.
+2. The broker identifies the segment with a base offset matching N.
+3. The broker uses the segment's offset index to find the nearest physical position.
+4. The broker reads the `.log` file from that position.
+5. The broker scans record batches, skips past records before N, and applies visibility conditions if any.
+6. The broker returns matching records within the limits of the fetch request.
 
-Với truy vấn theo timestamp, broker sử dụng time index để tìm offset ứng viên, rồi tiếp tục đọc log để xác minh.
+For timestamp-based queries, the broker uses the time index to find a candidate offset, then proceeds to read the log to verify.
 
-Hai index hỗ trợ hai loại tìm kiếm khác nhau:
+The two indexes support two different types of lookups:
 
-| Thành phần | Đầu vào | Kết quả hỗ trợ | File |
+| Component | Input | Supported Result | File |
 |---|---|---|---|
-| Offset index | Offset logic | Vị trí byte gần đúng trong segment | .index |
-| Time index | Timestamp | Offset ứng viên tương ứng | .timeindex |
-| Log segment | Vị trí byte/offset | Record batch thực tế | .log |
-| Transaction index | Thông tin transaction abort | Hỗ trợ bỏ qua vùng dữ liệu thuộc transaction abort khi đọc read_committed | .txnindex |
+| Offset index | Logical offset | Approximate byte position in segment | .index |
+| Time index | Timestamp | Corresponding candidate offset | .timeindex |
+| Log segment | Byte position/offset | Actual record batches | .log |
+| Transaction index | Aborted transaction info | Helps skip data regions belonging to aborted transactions when reading read_committed | .txnindex |
 
-Index chỉ giúp tìm nhanh. Dữ liệu record thực tế vẫn nằm trong file .log.
+Indexes only help with fast lookup. Actual record data still resides in the `.log` file.
 
-## 7. Segment rolling, retention và compaction
+## 7. Segment Rolling, Retention, and Compaction
 
-Segment là đơn vị quan trọng trong vòng đời dữ liệu. Kafka thường thao tác dọn dữ liệu theo segment thay vì cắt bỏ tùy ý từng record ở giữa file log.
+Segments are a crucial unit in the data lifecycle. Kafka generally performs data cleanup by segment rather than arbitrarily trimming individual records in the middle of a log file.
 
-### 7.1. Retention theo thời gian hoặc dung lượng
+### 7.1. Time-based or size-based retention
 
-Nếu topic dùng **cleanup.policy=delete**, Kafka có thể xóa segment cũ khi vượt **retention.ms** hoặc **retention.bytes**.
+If a topic uses **cleanup.policy=delete**, Kafka can delete old segments when they exceed **retention.ms** or **retention.bytes**.
 
-Ví dụ:
+Example:
 
 ~~~text
 orders-0/
-  segment 0: offset 0 - 124999       <- cũ, đủ điều kiện xóa
-  segment 1: offset 125000 - 249999  <- còn giữ
+  segment 0: offset 0 - 124999       <- old, eligible for deletion
+  segment 1: offset 125000 - 249999  <- retained
   segment 2: offset 250000 - ...     <- active
 ~~~
 
-Khi segment cũ bị xóa, log start offset có thể tiến lên. Consumer đang giữ committed offset thấp hơn log start offset có thể gặp OffsetOutOfRangeException hoặc cần áp dụng auto.offset.reset tùy cấu hình.
+When old segments are deleted, the log start offset may advance. A consumer holding a committed offset lower than the log start offset may encounter `OffsetOutOfRangeException` or need to apply `auto.offset.reset` depending on configuration.
 
-**retention.bytes** được áp dụng theo log partition, không phải một giới hạn tổng cho toàn bộ topic. Tổng dung lượng topic còn phụ thuộc số partition và replication factor.
+**retention.bytes** applies per partition log, not as a total limit for the entire topic. Total topic storage also depends on the partition count and replication factor.
 
 ### 7.2. Log compaction
 
-Nếu topic dùng **cleanup.policy=compact**, Kafka giữ lại trạng thái mới nhất theo key theo quá trình compact nền. Log cleaner xử lý các segment đã đóng và có thể tạo các segment đã compact. Active segment đang nhận ghi không được xem như một segment đã hoàn tất để cleaner compact ngay lập tức.
+If a topic uses **cleanup.policy=compact**, Kafka retains the latest state per key through a background compaction process. The log cleaner processes closed segments and can produce compacted segments. The active segment currently receiving writes is not treated as a completed segment for the cleaner to compact immediately.
 
-Ví dụ, cùng một key xuất hiện nhiều lần:
+For example, the same key appears multiple times:
 
 ~~~text
 offset 10: key=customer-42, value=ACTIVE
@@ -323,71 +323,71 @@ offset 25: key=customer-42, value=SUSPENDED
 offset 41: key=customer-42, value=ACTIVE
 ~~~
 
-Sau khi compaction chạy, Kafka có thể giữ record mới nhất của key trong phần log đã được compact. Việc dọn diễn ra nền nên trong một khoảng thời gian, record cũ vẫn có thể tồn tại.
+After compaction runs, Kafka can keep the latest record for the key in the compacted portion of the log. Because cleanup runs in the background, older records may still exist for some period of time.
 
-Tombstone (key khác null, value null) đánh dấu xóa trạng thái của key trong compacted topic. Tombstone được giữ trong khoảng thời gian cấu hình trước khi có thể bị loại bỏ ở lượt compaction sau.
+A tombstone (non-null key, null value) marks the deletion of a key's state in a compacted topic. Tombstones are retained for a configured duration before they can be removed in a subsequent compaction pass.
 
-### 7.3. Kết hợp compact và delete
+### 7.3. Combining compact and delete
 
-Topic có thể cấu hình **cleanup.policy=compact,delete**. Khi đó:
+A topic can be configured with **cleanup.policy=compact,delete**. In that case:
 
-- Compaction loại bỏ các phiên bản cũ theo key.
-- Retention có thể xóa các segment cũ theo thời gian hoặc dung lượng.
-- Tombstone vẫn tuân theo thời gian lưu giữ tombstone.
+- Compaction removes older versions per key.
+- Retention can delete old segments based on time or size.
+- Tombstones still follow the tombstone retention duration.
 
-Cần hiểu rõ mục tiêu lưu dữ liệu trước khi chọn cleanup policy. Event history cần giữ mọi sự kiện trong một khoảng thời gian có thể dùng delete. Topic lưu trạng thái mới nhất theo key thường dùng compact. Một topic có thể kết hợp hai cơ chế nếu yêu cầu dữ liệu phù hợp.
+You need to clearly understand the data retention objective before choosing a cleanup policy. An event history that needs to keep every event for a period of time can use `delete`. A topic storing the latest state per key typically uses `compact`. A topic can combine both mechanisms if the data requirements fit.
 
-## 8. Consumer committed offset khác offset index
+## 8. Consumer Committed Offset Differs from Offset Index
 
-Đây là điểm dễ nhầm khi tìm hiểu storage.
+This is a common point of confusion when learning about storage.
 
-**Offset index** là file phụ trợ của partition log trên broker. Nó giúp broker ánh xạ offset logic sang vị trí byte trong file segment.
+**Offset index** is an auxiliary file of a partition log on the broker. It helps the broker map logical offsets to byte positions in segment files.
 
-**Committed offset** là tiến độ mà một consumer group đã xác nhận. Kafka lưu tiến độ consumer group trong internal topic **__consumer_offsets**.
+**Committed offset** is the progress that a consumer group has confirmed. Kafka stores consumer group progress in the internal topic **__consumer_offsets**.
 
-Hai loại offset có mục đích khác nhau:
+The two types of offsets serve different purposes:
 
-| Tiêu chí | Offset index | Consumer committed offset |
+| Criterion | Offset index | Consumer committed offset |
 |---|---|---|
-| Nằm ở đâu? | File .index trong thư mục partition log | Internal topic __consumer_offsets |
-| Thuộc về ai? | Segment của một partition | Consumer group và topic partition |
-| Dùng để làm gì? | Tìm vị trí record trên đĩa | Xác định tiến độ đọc đã commit |
-| Có phải record data không? | Không, là index file | Là metadata nội bộ do Kafka lưu |
-| Ai sử dụng? | Broker khi tra cứu log | Consumer group coordinator và consumer |
+| Where is it located? | `.index` file in the partition log directory | Internal topic `__consumer_offsets` |
+| Who does it belong to? | A segment of a partition | A consumer group and topic partition |
+| What is it used for? | Finding record positions on disk | Tracking committed read progress |
+| Is it record data? | No, it is an index file | Internal metadata stored by Kafka |
+| Who uses it? | Broker when looking up logs | Consumer group coordinator and consumers |
 
-Committed offset thường biểu diễn vị trí tiếp theo mà group sẽ đọc sau khi phục hồi. Ứng dụng cần quản lý thời điểm commit phù hợp với việc xử lý nghiệp vụ để tránh mất record hoặc xử lý trùng.
+The committed offset typically represents the next position the group will read after recovery. Applications need to manage commit timing appropriately alongside business processing to avoid losing records or duplicate processing.
 
-Không nên tìm committed offset trong file .index của topic dữ liệu. Hai cơ chế này có quan hệ với nhau khi consumer tiếp tục đọc, nhưng được lưu và quản lý riêng.
+You should not look for committed offsets in the `.index` files of a data topic. These two mechanisms relate to each other when a consumer resumes reading, but they are stored and managed separately.
 
-## 9. Index được tạo, mở rộng và phục hồi như thế nào?
+## 9. How Are Indexes Created, Expanded, and Recovered?
 
-Offset index và time index được broker cập nhật trong quá trình append. Vì index là sparse, chúng có kích thước nhỏ hơn đáng kể so với log data.
+The offset index and time index are updated by the broker during appends. Because indexes are sparse, they are significantly smaller than the log data.
 
-Một số cấu hình broker có liên quan:
+Some relevant broker configurations:
 
-| Cấu hình | Tác động |
+| Configuration | Impact |
 |---|---|
-| log.dirs | Các thư mục gốc dùng lưu partition log |
-| log.index.interval.bytes | Khoảng byte append giữa các entry offset index |
-| log.index.size.max.bytes | Giới hạn kích thước offset index |
-| log.segment.bytes | Kích thước segment mặc định ở broker |
-| log.roll.ms | Thời gian roll segment mặc định ở broker |
-| log.retention.ms | Retention mặc định theo thời gian |
-| log.retention.bytes | Retention mặc định theo dung lượng |
+| log.dirs | Root directories used to store partition logs |
+| log.index.interval.bytes | Byte append interval between offset index entries |
+| log.index.size.max.bytes | Maximum size limit of the offset index |
+| log.segment.bytes | Default segment size on the broker |
+| log.roll.ms | Default segment roll time on the broker |
+| log.retention.ms | Default time-based retention |
+| log.retention.bytes | Default size-based retention |
 
-Tên cấu hình mặc định ở broker có thể có cấu hình topic tương ứng như **segment.bytes**, **segment.ms**, **retention.ms** và **retention.bytes**. Cần phân biệt broker default với topic override khi đọc cấu hình thực tế.
+Default broker configuration names may have corresponding topic configurations such as **segment.bytes**, **segment.ms**, **retention.ms**, and **retention.bytes**. Distinguish broker defaults from topic overrides when reading effective configurations.
 
-Nếu broker phát hiện index bị thiếu hoặc không nhất quán trong quá trình khởi động/recovery, Kafka có thể quét log để xây dựng lại index. Quá trình này tốn I/O và thời gian tùy kích thước dữ liệu.
+If the broker detects missing or inconsistent indexes during startup/recovery, Kafka can scan the log to rebuild the indexes. This process consumes I/O and time depending on data size.
 
-Không nên tự ý xóa hoặc sửa .index, .timeindex khi broker đang hoạt động để xử lý lỗi. Hãy đọc log broker và sử dụng quy trình phục hồi phù hợp với phiên bản Kafka, trạng thái replica và bản sao dữ liệu.
+Do not manually delete or modify `.index` or `.timeindex` files while the broker is running to troubleshoot errors. Read the broker logs and use recovery procedures appropriate for the Kafka version, replica state, and data copies.
 
-## 10. Quan sát và kiểm tra log segment
+## 10. Observing and Inspecting Log Segments
 
-### 10.1. Kiểm tra thư mục log trên broker
+### 10.1. Checking log directories on the broker
 
-Có thể dùng **log.dirs** trong cấu hình broker để xác định thư mục lưu trữ. Mỗi partition directory chứa các segment và index tương ứng.
+You can use **log.dirs** in the broker configuration to identify storage directories. Each partition directory contains its corresponding segments and indexes.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 /data/kafka/
@@ -397,11 +397,11 @@ Ví dụ cấu trúc:
   payments-1/
 ~~~
 
-Không nên suy luận toàn bộ tình trạng cluster chỉ từ một thư mục. Cần đối chiếu replica assignment, leader, ISR và log directory health.
+Do not infer the entire cluster health from a single directory. Cross-check replica assignments, leaders, ISR, and log directory health.
 
-### 10.2. Xem log directory của broker
+### 10.2. Viewing broker log directories
 
-Công cụ **kafka-log-dirs.sh** giúp xem thông tin log directory và replica được lưu trên broker:
+The **kafka-log-dirs.sh** tool helps inspect log directory information and replicas stored on a broker:
 
 ~~~bash
 kafka-log-dirs.sh \
@@ -410,11 +410,11 @@ kafka-log-dirs.sh \
   --broker-list 1
 ~~~
 
-Kết quả có thể hỗ trợ kiểm tra kích thước replica và thư mục lưu trữ. Tùy phiên bản Kafka, định dạng đầu ra và tham số có thể khác.
+The output can help check replica sizes and storage directories. Depending on the Kafka version, output format and parameters may differ.
 
-### 10.3. Đọc nội dung segment bằng kafka-dump-log
+### 10.3. Reading segment contents with kafka-dump-log
 
-Đối với file segment trên broker, công cụ **kafka-dump-log.sh** có thể giúp phân tích record batch và dữ liệu log:
+For segment files on a broker, the **kafka-dump-log.sh** tool can help analyze record batches and log data:
 
 ~~~bash
 kafka-dump-log.sh \
@@ -422,58 +422,58 @@ kafka-dump-log.sh \
   --print-data-log
 ~~~
 
-Đây là thao tác kiểm tra file trên filesystem của broker. Cần dùng đúng đường dẫn, quyền đọc và phiên bản công cụ tương thích với dữ liệu. Không sửa file segment bằng tay.
+This is an operation to inspect files on the broker's filesystem. Make sure to use the right path, read permissions, and a tool version compatible with the data. Do not edit segment files manually.
 
-### 10.4. Những chỉ số nên theo dõi
+### 10.4. Metrics to monitor
 
-| Chỉ số hoặc hiện tượng | Ý nghĩa cần xem xét |
+| Metric or symptom | Meaning to investigate |
 |---|---|
-| Disk usage tăng nhanh | Tốc độ ghi lớn, retention chưa dọn hoặc segment roll không phù hợp |
-| Nhiều segment nhỏ | Segment roll quá thường xuyên hoặc lưu lượng thấp, gây tăng metadata/file overhead |
-| Log directory gần đầy | Cần xem retention, dung lượng replica và phân bố partition |
-| Fetch latency tăng | Đĩa, page cache, broker load hoặc network có thể là nút thắt |
-| Consumer OffsetOutOfRange | Offset group đã thấp hơn log start hoặc cao hơn phạm vi hiện có |
-| Log recovery kéo dài | Broker phải scan nhiều log/index hoặc storage có vấn đề |
-| Compaction lag tăng | Cleaner không theo kịp tốc độ ghi hoặc tài nguyên cleaner hạn chế |
+| Rapidly increasing disk usage | High write rate, retention not yet cleaning up, or unsuitable segment rolling |
+| Many small segments | Segments rolling too frequently or low traffic, increasing metadata/file overhead |
+| Log directory nearly full | Need to inspect retention, replica size, and partition distribution |
+| Increasing fetch latency | Disk, page cache, broker load, or network may be the bottleneck |
+| Consumer OffsetOutOfRange | Group offset has fallen below log start or exceeded the available range |
+| Prolonged log recovery | Broker has to scan many logs/indexes or storage has issues |
+| Increasing compaction lag | Cleaner cannot keep up with write rate or cleaner resources are constrained |
 
-Một index lớn hơn không nhất thiết làm hệ thống nhanh hơn. Cần theo dõi cả lượng dữ liệu scan, cache hit, disk latency và request latency khi điều chỉnh index interval.
+A larger index does not necessarily make the system faster. Monitor scanned data volume, cache hits, disk latency, and request latency when tuning the index interval.
 
-## 11. Ví dụ tổng hợp: định vị một đơn hàng theo offset và thời gian
+## 11. End-to-End Example: Locating an Order by Offset and Time
 
-Giả sử topic orders có partition 0 và chứa nhiều segment. Một consumer cần đọc đơn hàng từ offset 250100.
+Suppose the `orders` topic has partition 0 and contains multiple segments. A consumer needs to read orders starting from offset 250100.
 
-Broker sẽ:
+The broker will:
 
-1. Xác định segment có base offset phù hợp với 250100.
-2. Tra file .index để tìm entry có relative offset gần nhất nhưng không vượt quá offset mục tiêu.
-3. Lấy physical position trong .log.
-4. Scan record batch cho đến offset 250100 và trả dữ liệu theo điều kiện fetch.
+1. Identify the segment with a base offset matching 250100.
+2. Look up the `.index` file to find the entry with the nearest relative offset not exceeding the target offset.
+3. Obtain the physical position in `.log`.
+4. Scan record batches up to offset 250100 and return data according to fetch conditions.
 
-Nếu ứng dụng muốn đọc từ 10:00 ngày 15/01/2026, nó có thể gọi **offsetsForTimes** cho partition 0. Broker tra .timeindex để tìm offset ứng viên có timestamp phù hợp, rồi scan log để xác định offset trả về.
+If the application wants to read from 10:00 on 2026-01-15, it can call **offsetsForTimes** for partition 0. The broker looks up `.timeindex` to find a candidate offset with a matching timestamp, then scans the log to determine the offset to return.
 
-Hai truy vấn khác nhau:
+The two queries are different:
 
-- Tìm theo offset là định vị theo thứ tự log của partition.
-- Tìm theo timestamp là tìm điểm bắt đầu dựa trên timestamp record.
+- Lookup by offset locates a position according to the partition's log order.
+- Lookup by timestamp finds a starting point based on record timestamps.
 
-Nếu dữ liệu được gửi với CreateTime và đồng hồ producer không đồng bộ, timestamp có thể không phản ánh chính xác thứ tự nghiệp vụ. Nếu cần thời gian tiếp nhận tại broker, cân nhắc LogAppendTime và hiểu rõ ảnh hưởng của cấu hình timestamp.
+If data is sent with `CreateTime` and producer clocks are out of sync, timestamps might not accurately reflect business ordering. If broker ingestion time is needed, consider `LogAppendTime` and understand the impact of timestamp configuration.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-- **“Offset là vị trí byte trong file.”** Offset là tọa độ logic của record trong partition; offset index mới ánh xạ nó sang vị trí byte.
-- **“Mỗi record có một entry trong offset index.”** Offset index là sparse, chỉ lưu các điểm định vị theo khoảng dữ liệu.
-- **“Time index lưu toàn bộ record theo thời gian.”** Time index chỉ lưu các entry timestamp-offset để tìm vị trí ứng viên; record vẫn nằm trong .log.
-- **“Roll segment đồng nghĩa xóa segment cũ.”** Roll chỉ đóng segment hiện tại và mở segment mới.
-- **“Retention xóa từng record chính xác theo thời điểm.”** Với cleanup policy delete, Kafka thường xóa cả segment khi segment đủ điều kiện.
-- **“Compaction xảy ra ngay khi producer gửi record mới.”** Log cleaner làm việc nền, chủ yếu trên các segment đã đóng.
-- **“Committed offset của consumer nằm trong .index.”** Committed offset được lưu trong __consumer_offsets; .index thuộc partition log dữ liệu.
-- **“Offset không liên tục nghĩa là dữ liệu bị mất.”** Compaction, transaction và control batch có thể tạo khoảng trống offset mà không đồng nghĩa broker làm mất dữ liệu.
-- **“Có thể sửa index hoặc segment bằng tay khi broker chạy.”** Thao tác trực tiếp có thể làm hỏng dữ liệu; hãy dùng công cụ và quy trình phục hồi phù hợp.
+- **"An offset is a byte position in a file."** An offset is a logical coordinate of a record in a partition; the offset index maps it to a byte position.
+- **"Every record has an entry in the offset index."** The offset index is sparse, storing lookup points only at data intervals.
+- **"The time index stores all records by time."** The time index only stores timestamp-offset entries to locate candidate positions; records remain in `.log`.
+- **"Rolling a segment means deleting the old segment."** Rolling only closes the current segment and opens a new one.
+- **"Retention deletes individual records at their exact expiration time."** With the `delete` cleanup policy, Kafka generally deletes entire segments when they become eligible.
+- **"Compaction happens immediately when a producer sends a new record."** The log cleaner runs in the background, primarily on closed segments.
+- **"Consumer committed offsets are stored in `.index`."** Committed offsets are stored in `__consumer_offsets`; `.index` belongs to the data partition log.
+- **"Non-contiguous offsets mean data loss."** Compaction, transactions, and control batches can create offset gaps without meaning the broker lost data.
+- **"You can manually edit indexes or segments while the broker is running."** Direct manipulation can corrupt data; use appropriate tools and recovery procedures.
 
-## 13. Kết luận
+## 13. Conclusion
 
-Kafka tổ chức dữ liệu partition thành các log segment để ghi tuần tự, quản lý retention và compaction theo từng phần. File .log chứa record batch; .index giúp ánh xạ offset logic sang vị trí byte; .timeindex giúp tìm offset theo timestamp; .txnindex hỗ trợ xử lý transaction bị abort trong các luồng đọc phù hợp.
+Kafka organizes partition data into log segments to enable sequential writes and manage retention and compaction in chunks. The `.log` file contains record batches; `.index` helps map logical offsets to byte positions; `.timeindex` helps find offsets by timestamp; `.txnindex` supports handling aborted transactions in appropriate read paths.
 
-Offset index và time index là các cấu trúc định vị thưa, không thay thế dữ liệu record. Broker tìm entry phù hợp trong index rồi scan log để xác định kết quả chính xác. Segment rolling tạo ranh giới cho retention và compaction; consumer committed offset lại được lưu riêng trong __consumer_offsets.
+The offset index and time index are sparse lookup structures that do not replace record data. The broker finds a matching entry in the index and then scans the log to determine the exact result. Segment rolling creates boundaries for retention and compaction, while consumer committed offsets are stored separately in `__consumer_offsets`.
 
-Khi vận hành Kafka, hãy theo dõi segment count, dung lượng log directory, retention, compaction lag, index và disk latency. Hiểu rõ mối quan hệ giữa log, segment và index giúp chẩn đoán nhanh vấn đề đọc dữ liệu, offset ngoài phạm vi, storage tăng nhanh và quá trình phục hồi broker.
+When operating Kafka, monitor segment counts, log directory usage, retention, compaction lag, indexes, and disk latency. Understanding the relationship between logs, segments, and indexes helps quickly diagnose data reading issues, out-of-range offsets, rapid storage growth, and broker recovery processes.

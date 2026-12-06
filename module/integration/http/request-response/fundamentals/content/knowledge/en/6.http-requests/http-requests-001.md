@@ -1,12 +1,12 @@
-# Phương thức, đích yêu cầu và thông tin điều khiển
+# Methods, Request Targets, and Control Information
 
-Trong hành trình **HTTP request–response**, một request phải trả lời được ba câu hỏi: **client muốn làm gì**, **muốn tác động đến tài nguyên nào** và **muốn server xử lý yêu cầu trong những điều kiện nào**. Ba nhóm thông tin tương ứng là **phương thức (method)**, **đích yêu cầu (request target)** và **thông tin điều khiển (request control information)**. Hiểu đúng chúng giúp client và server giao tiếp theo ngữ nghĩa HTTP, kể cả khi request đi qua proxy, cache hoặc dùng HTTP/2, HTTP/3.
+In the **HTTP request–response** journey, a request must answer three questions: **what the client wants to do**, **which resource it wants to act on**, and **under what conditions the server should process the request**. The three corresponding groups of information are the **method**, the **request target**, and **request control information**. Understanding them properly enables clients and servers to communicate according to HTTP semantics, even when requests pass through proxies, caches, or use HTTP/2 or HTTP/3.
 
-Đây là nền tảng của chủ đề **Yêu cầu HTTP** trong module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`: đọc thông điệp, phân tích URL, method, status code, header, body, cache, redirect và lỗi truyền tải. Bài này tập trung vào cách **mô tả và diễn giải một request**; các kỹ thuật chuyên sâu về từng phương thức, cache hay content negotiation có thể được học tiếp sau đó.
+This is the foundation of the **HTTP Requests** topic in the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module: reading messages, analyzing URLs, methods, status codes, headers, bodies, caches, redirects, and transport errors. This lesson focuses on how to **describe and interpret a request**; deeper techniques for individual methods, caching, or content negotiation can be studied subsequently.
 
-## 1. Nhìn một request như một hợp đồng giao tiếp
+## 1. Viewing a request as a communication contract
 
-Ví dụ client muốn chỉnh số lượng của một mặt hàng trong giỏ hàng. Dạng thông điệp minh họa qua HTTP/1.1:
+Suppose a client wants to update the quantity of an item in a shopping cart. An illustrative message over HTTP/1.1:
 
 ```http
 PATCH /api/v1/carts/123/items/sku-17 HTTP/1.1
@@ -19,51 +19,51 @@ Content-Length: 14
 {"quantity":2}
 ```
 
-| Thành phần | Giá trị trong ví dụ | Ý nghĩa |
+| Component | Value in example | Meaning |
 |---|---|---|
-| Method | `PATCH` | Yêu cầu sửa một phần trạng thái tài nguyên |
-| Request target | `/api/v1/carts/123/items/sku-17` | Chỉ ra tài nguyên được nhắm đến trên server |
-| Phiên bản thông điệp | `HTTP/1.1` | Cho biết cách biểu diễn request trên kết nối HTTP/1.1 |
-| `Host` | `api.example.test` | Xác định máy chủ/virtual host đích |
-| `Accept` | `application/json` | Client muốn nhận phản hồi với kiểu biểu diễn JSON |
-| `Content-Type` | `application/merge-patch+json` | Body gửi lên là một tài liệu JSON Merge Patch |
-| `If-Match` | `"item-v7"` | Chỉ áp dụng thay đổi nếu phiên bản hiện tại của tài nguyên phù hợp ETag này |
-| `Content-Length` | `14` | Body chứa đúng 14 byte trong ví dụ |
-| Body | `{"quantity":2}` | Dữ liệu để thực hiện thao tác được yêu cầu |
+| Method | `PATCH` | Requests a partial modification of the resource state |
+| Request target | `/api/v1/carts/123/items/sku-17` | Identifies the target resource on the server |
+| Message version | `HTTP/1.1` | Indicates how the request is represented over an HTTP/1.1 connection |
+| `Host` | `api.example.test` | Identifies the target host/virtual host |
+| `Accept` | `application/json` | The client wants to receive a response with a JSON representation |
+| `Content-Type` | `application/merge-patch+json` | The submitted body is a JSON Merge Patch document |
+| `If-Match` | `"item-v7"` | Apply the change only if the current version of the resource matches this ETag |
+| `Content-Length` | `14` | The body contains exactly 14 bytes in this example |
+| Body | `{"quantity":2}` | Data used to perform the requested operation |
 
-Một cách đọc nhanh: **“Hãy PATCH tài nguyên này, theo định dạng body này, với điều kiện ETag vẫn là `item-v7`; tôi muốn phản hồi JSON.”** Server kiểm tra cú pháp, định tuyến, quyền truy cập, điều kiện cập nhật, xử lý body rồi mới quyết định trả `200`, `204`, `412`, `415` hay mã phù hợp khác. Status code thuộc về **response**, không nằm trong request.
+A quick way to read this: **“Please PATCH this resource, according to this body format, on condition that the ETag is still `item-v7`; I want a JSON response.”** The server checks syntax, routing, access permissions, update preconditions, and processes the body before deciding whether to return `200`, `204`, `412`, `415`, or another appropriate code. Status codes belong to the **response**, not the request.
 
-> Các dòng hiển thị ở đây là biểu diễn dễ đọc. Trên HTTP/1.1, start-line và header được phân cách bằng CRLF (`\r\n`), một dòng trống kết thúc phần header; độ dài body được tính theo **byte**, không theo số ký tự hiển thị. Domain `example.test` là ví dụ, không phải API đang hoạt động.
+> The lines shown here are human-readable representations. Over HTTP/1.1, the start-line and headers are separated by CRLF (`\r\n`), and a blank line ends the header section; body length is measured in **bytes**, not displayed character count. The domain `example.test` is an example, not a live API.
 
-## 2. Method: client đang yêu cầu thao tác gì?
+## 2. Method: what operation is the client requesting?
 
-Method là token ở đầu request-line HTTP/1.1, chẳng hạn `GET` hoặc `POST`. Nó mô tả **ngữ nghĩa mong muốn** của thao tác, không chỉ là tên hàm do lập trình viên đặt. Client và server cần thống nhất cách dùng method để cache, proxy, trình duyệt, bộ kiểm thử và cơ chế retry có thể ứng xử đúng.
+The method is the token at the beginning of the HTTP/1.1 request-line, such as `GET` or `POST`. It describes the **intended semantics** of the operation, not merely a function name chosen by a developer. Clients and servers must agree on how methods are used so that caches, proxies, browsers, test suites, and retry mechanisms can behave properly.
 
-| Method | Mục đích thông thường | Safe? | Idempotent? | Ví dụ |
+| Method | Typical purpose | Safe? | Idempotent? | Example |
 |---|---|---|---|---|
-| `GET` | Lấy biểu diễn hiện tại của tài nguyên | Có | Có | `GET /products/42` |
-| `HEAD` | Lấy metadata như `GET`, nhưng response không có body | Có | Có | `HEAD /manual.pdf` |
-| `POST` | Gửi dữ liệu để tài nguyên đích xử lý theo quy tắc riêng | Không mặc định | Không mặc định | `POST /orders` |
-| `PUT` | Tạo/thay thế trạng thái tài nguyên đích bằng biểu diễn gửi lên | Không | Có | `PUT /profiles/42` |
-| `PATCH` | Áp dụng tập thay đổi một phần lên tài nguyên đích | Không | Không mặc định | `PATCH /profiles/42` |
-| `DELETE` | Yêu cầu xóa liên kết/trạng thái tài nguyên đích | Không | Có | `DELETE /cart/items/42` |
-| `OPTIONS` | Hỏi server về các tùy chọn giao tiếp với đích | Có | Có | `OPTIONS /orders` |
-| `TRACE` | Chẩn đoán theo cơ chế loop-back HTTP | Có | Có | `TRACE /` |
-| `CONNECT` | Yêu cầu trung gian thiết lập tunnel tới địa chỉ đích | Không | Không | `CONNECT example.test:443` |
+| `GET` | Retrieve the current representation of a resource | Yes | Yes | `GET /products/42` |
+| `HEAD` | Retrieve metadata like `GET`, but the response has no body | Yes | Yes | `HEAD /manual.pdf` |
+| `POST` | Submit data for the target resource to process according to its own rules | Not by default | Not by default | `POST /orders` |
+| `PUT` | Create/replace the target resource state with the submitted representation | No | Yes | `PUT /profiles/42` |
+| `PATCH` | Apply partial changes to the target resource | No | Not by default | `PATCH /profiles/42` |
+| `DELETE` | Request deletion of the target resource's association/state | No | Yes | `DELETE /cart/items/42` |
+| `OPTIONS` | Query the server about communication options for the target | Yes | Yes | `OPTIONS /orders` |
+| `TRACE` | Perform diagnostics via HTTP loop-back mechanism | Yes | Yes | `TRACE /` |
+| `CONNECT` | Request an intermediary to establish a tunnel to a target address | No | No | `CONNECT example.test:443` |
 
-**Safe** nghĩa là client không *yêu cầu* thay đổi trạng thái như mục đích chính. Server vẫn có thể ghi log, thống kê hoặc đo lưu lượng khi xử lý `GET`; điều đó không tự biến `GET` thành phương thức sửa dữ liệu. **Idempotent** nghĩa là thực hiện cùng một yêu cầu giống hệt nhiều lần có **hiệu ứng dự định trên trạng thái server** tương đương thực hiện một lần. Nó không yêu cầu các response phải có status hoặc body giống hệt nhau: `DELETE` lần đầu có thể trả `204`, lần sau trả `404`, trong khi trạng thái cuối cùng vẫn là “không còn tài nguyên”.
+**Safe** means the client does not *request* a state change as the primary purpose. The server may still write logs, collect statistics, or measure traffic when handling `GET`; that does not turn `GET` into a data-modifying method. **Idempotent** means executing the exact same request multiple times has the **same intended effect on server state** as executing it once. It does not require the responses to have identical statuses or bodies: the first `DELETE` may return `204` and a subsequent one `404`, while the final state remains “the resource no longer exists.”
 
-Ba phân biệt dễ nhầm:
+Three easily confused distinctions:
 
-- `POST /orders` gửi cùng body hai lần **có thể tạo hai đơn hàng**. Nếu API hỗ trợ `Idempotency-Key`, đó là hợp đồng bổ sung ở tầng ứng dụng; bản thân `POST` không tự nhiên trở thành idempotent.
-- `PUT /profiles/42` có nghĩa thay thế trạng thái tài nguyên theo hợp đồng của server; `PATCH /profiles/42` mô tả thay đổi một phần. Một lệnh `PATCH` cụ thể *có thể* được thiết kế idempotent, nhưng không nên mặc định mọi `PATCH` đều như vậy.
-- `GET /orders/42` nên dùng để đọc. Dùng `GET /orders/42/cancel` để hủy đơn vi phạm kỳ vọng về safe method, khiến crawler, prefetcher hoặc cache có thể kích hoạt thao tác ngoài ý muốn.
+- Sending `POST /orders` twice with the same body **can create two orders**. If an API supports `Idempotency-Key`, that is an additional contract at the application layer; `POST` itself does not inherently become idempotent.
+- `PUT /profiles/42` means replacing the resource state according to the server's contract; `PATCH /profiles/42` describes a partial modification. A specific `PATCH` request *can* be designed to be idempotent, but not every `PATCH` should be assumed to be so.
+- `GET /orders/42` should be used for reading. Using `GET /orders/42/cancel` to cancel an order violates expectations for a safe method, allowing crawlers, prefetchers, or caches to trigger unintended operations.
 
-Tên method **phân biệt chữ hoa/chữ thường** theo HTTP: `GET` là method chuẩn; `get` hoặc `Get` là token khác và không thể mặc nhiên xem là tương đương. Nếu server hiểu method nhưng tài nguyên đích không cho phép method đó, phản hồi thường là **`405 Method Not Allowed`** kèm `Allow` cho biết các method được hỗ trợ. Nếu server không nhận ra hoặc không hỗ trợ chức năng của method, **`501 Not Implemented`** có thể phù hợp hơn. Quyền được thực hiện thao tác là kiểm tra riêng: method hợp lệ không đồng nghĩa client được cấp quyền.
+Method names are **case-sensitive** in HTTP: `GET` is the standard method; `get` or `Get` are different tokens and cannot be assumed equivalent. If the server understands the method but the target resource does not allow it, the response is typically **`405 Method Not Allowed`** accompanied by `Allow` indicating the supported methods. If the server does not recognize or support the method's functionality, **`501 Not Implemented`** may be more appropriate. Permission to perform the operation is a separate check: a valid method does not mean the client is authorized.
 
-## 3. Request target: request đang hướng đến đâu?
+## 3. Request target: where is the request directed?
 
-Người dùng thường bắt đầu bằng URL đầy đủ, ví dụ:
+Users usually start with a full URL, for example:
 
 ```text
 https://api.example.test:443/products/42?currency=VND#reviews
@@ -71,7 +71,7 @@ https://api.example.test:443/products/42?currency=VND#reviews
  scheme       authority          path        query       fragment
 ```
 
-Phần `scheme` cho biết giao thức truy cập (`http`/`https`); `authority` chứa host và có thể có port; `path` định vị đường dẫn; `query` mang các tham số; `fragment` là mốc điều hướng ở phía client. **Fragment (`#reviews`) không được gửi trong HTTP request target**. Với một request trực tiếp dùng HTTP/1.1, client thường gửi:
+The `scheme` indicates the access protocol (`http`/`https`); `authority` contains the host and possibly a port; `path` locates the route path; `query` carries parameters; `fragment` is a client-side navigation anchor. **The fragment (`#reviews`) is not sent in the HTTP request target**. For a direct request over HTTP/1.1, the client typically sends:
 
 ```http
 GET /products/42?currency=VND HTTP/1.1
@@ -79,24 +79,24 @@ Host: api.example.test
 
 ```
 
-Đích yêu cầu không nhất thiết là toàn bộ URL. HTTP/1.1 có bốn dạng **request-target** quan trọng:
+The request target is not necessarily the entire URL. HTTP/1.1 has four important forms of **request-target**:
 
-| Dạng | Ví dụ request-line | Dùng khi nào |
+| Form | Example request-line | When used |
 |---|---|---|
-| **Origin-form** | `GET /products/42?currency=VND HTTP/1.1` | Request thông thường gửi tới origin server hoặc qua reverse proxy |
-| **Absolute-form** | `GET http://shop.example.test/products HTTP/1.1` | Request gửi đến HTTP forward proxy theo cách truyền thống |
-| **Authority-form** | `CONNECT api.example.test:443 HTTP/1.1` | Yêu cầu proxy tạo tunnel đến `host:port` |
-| **Asterisk-form** | `OPTIONS * HTTP/1.1` | Hỏi tùy chọn của server nói chung, thay vì một tài nguyên có path cụ thể |
+| **Origin-form** | `GET /products/42?currency=VND HTTP/1.1` | Typical request sent to an origin server or via a reverse proxy |
+| **Absolute-form** | `GET http://shop.example.test/products HTTP/1.1` | Request sent to an HTTP forward proxy in the traditional way |
+| **Authority-form** | `CONNECT api.example.test:443 HTTP/1.1` | Requests a proxy to create a tunnel to `host:port` |
+| **Asterisk-form** | `OPTIONS * HTTP/1.1` | Queries options for the server in general, rather than a specific resource path |
 
-Trong **origin-form**, request target bắt đầu bằng `/`; khi URL không có path, client dùng `/` làm path khi gửi request. Query bắt đầu sau dấu `?`, là một phần của request target; server có thể dùng nó để lọc, tìm kiếm, phân trang nhưng ngữ nghĩa từng tham số do ứng dụng định nghĩa. `%2F`, `%20` và các chuỗi percent-encoded cần được xử lý cẩn thận: không tự ý giải mã, ghép nối hoặc chuẩn hóa đường dẫn theo cách làm thay đổi tài nguyên đích. Dấu `+` chỉ mang nghĩa dấu cách trong một số quy ước mã hóa form/query, **không phải quy tắc chung cho mọi thành phần URI**.
+In **origin-form**, the request target begins with `/`; when a URL has no path, the client uses `/` as the path when sending the request. The query begins after `?` and is part of the request target; the server may use it for filtering, searching, or pagination, though the semantics of each parameter are defined by the application. `%2F`, `%20`, and other percent-encoded sequences must be handled carefully: do not arbitrarily decode, concatenate, or normalize paths in a way that alters the target resource. The `+` sign only means a space in certain form/query encoding conventions, **not as a general rule for all URI components**.
 
-Trong **absolute-form**, proxy nhận URI đầy đủ để biết origin cần chuyển tiếp. Với **authority-form**, `CONNECT` dùng host và port, không dùng path như một request đọc tài nguyên thông thường. Với **asterisk-form**, `OPTIONS *` nhắm đến server nói chung, còn `OPTIONS /orders` hỏi về tài nguyên `/orders`.
+In **absolute-form**, the proxy receives the full URI so it knows which origin to forward to. With **authority-form**, `CONNECT` uses host and port rather than a path as in a typical resource-reading request. With **asterisk-form**, `OPTIONS *` targets the server as a whole, whereas `OPTIONS /orders` queries the `/orders` resource.
 
-### Vai trò của `Host` và `:authority`
+### Role of `Host` and `:authority`
 
-Ở HTTP/1.1, header `Host` là bắt buộc đối với request thông thường; nó giúp server chọn đúng website khi nhiều virtual host cùng chia sẻ IP và cổng. `Host` trong ví dụ không cần ghi `:443` khi đó là cổng mặc định của HTTPS, nhưng phải thể hiện cổng nếu cổng khác mặc định là một phần của authority. Server cần xử lý thận trọng `Host` không hợp lệ hoặc xung đột với request target, nhất là sau proxy.
+In HTTP/1.1, the `Host` header is mandatory for standard requests; it helps the server select the right website when multiple virtual hosts share an IP and port. `Host` in the example does not need `:443` when that is the default HTTPS port, but must include the port if a non-default port is part of the authority. Servers must handle invalid `Host` headers or conflicts with the request target carefully, especially behind proxies.
 
-HTTP/2 và HTTP/3 **giữ nguyên ý nghĩa method, target và header**, nhưng không gửi request-line `GET /... HTTP/1.1` như một chuỗi văn bản. Thông tin điều khiển được biểu diễn qua **pseudo-header fields** trong header block, chẳng hạn:
+HTTP/2 and HTTP/3 **preserve the semantics of method, target, and headers**, but do not send a `GET /... HTTP/1.1` request-line as a text string. Control information is represented through **pseudo-header fields** in the header block, for example:
 
 ```http
 :method: GET
@@ -106,30 +106,30 @@ HTTP/2 và HTTP/3 **giữ nguyên ý nghĩa method, target và header**, nhưng 
 accept: application/json
 ```
 
-Đây là cách **minh họa logic** của header block, không phải dữ liệu văn bản nguyên trạng trên wire: HTTP/2 dùng nén header HPACK, HTTP/3 dùng QPACK. Pseudo-header phải đứng trước header thông thường. `:path` chứa path và query, không chứa fragment. `CONNECT` chuẩn là trường hợp đặc biệt về pseudo-header; không nên suy ra mọi request HTTP/2 đều có đủ bốn trường trên. Tên header thông thường phải ở dạng chữ thường trong HTTP/2/3.
+This is a **logical illustration** of a header block, not raw text data on the wire: HTTP/2 uses HPACK header compression and HTTP/3 uses QPACK. Pseudo-headers must appear before regular headers. `:path` contains both path and query, without the fragment. Standard `CONNECT` is a special case regarding pseudo-headers; one should not assume every HTTP/2 request has all four fields above. Regular header names must be lowercase in HTTP/2/3.
 
-### Request target không đồng nhất với định tuyến ứng dụng
+### Request target is not identical to application routing
 
-Client gửi `GET /products/42?currency=VND`, nhưng máy chủ vẫn cần lần lượt xác định virtual host, route, resource, quyền truy cập và cách tạo biểu diễn. Có thể cùng một path nhưng `GET /products/42` đọc sản phẩm, `DELETE /products/42` yêu cầu xóa. Một reverse proxy có thể ánh xạ URL ngoài vào path nội bộ khác; đó là **hành vi triển khai của hệ thống**, không làm thay đổi khái niệm method và request target trong thông điệp phía client.
+The client sends `GET /products/42?currency=VND`, yet the server still needs to determine the virtual host, route, resource, access permissions, and how to construct the representation. The same path can behave differently by method: `GET /products/42` reads the product, while `DELETE /products/42` requests deletion. A reverse proxy might map an external URL to a different internal path; that is **system implementation behavior** and does not alter the concepts of method and request target in the client's message.
 
-## 4. Thông tin điều khiển: các điều kiện server phải cân nhắc
+## 4. Control information: conditions the server must consider
 
-Trong HTTP, header không phải tất cả đều “điều khiển” theo cùng một cách: có header dùng để định tuyến, mô tả body, đàm phán biểu diễn, kiểm soát điều kiện truy cập, xác thực hoặc điều khiển kết nối. Điều quan trọng là hiểu **header yêu cầu server làm gì** thay vì chỉ thuộc lòng tên header.
+In HTTP, not all headers “control” things in the same way: some headers handle routing, describe the body, negotiate representations, enforce conditional access, authenticate, or manage connections. What matters is understanding **what the header asks the server to do** rather than merely memorizing header names.
 
-| Nhóm | Header request tiêu biểu | Câu hỏi mà header giải quyết |
+| Category | Typical request headers | Question the header resolves |
 |---|---|---|
-| Chọn máy chủ/nguồn gửi | `Host`, `Origin` | Request đến host nào? Request bắt nguồn từ origin nào? |
-| Đàm phán response | `Accept`, `Accept-Language`, `Accept-Encoding` | Client chấp nhận kiểu nội dung, ngôn ngữ, cách mã hóa biểu diễn nào? |
-| Mô tả request body | `Content-Type`, `Content-Encoding`, `Content-Length` | Body là loại dữ liệu gì, được mã hóa ra sao và có bao nhiêu byte? |
-| Yêu cầu có điều kiện | `If-Match`, `If-None-Match`, `If-Modified-Since`, `If-Unmodified-Since` | Chỉ xử lý nếu phiên bản/trạng thái tài nguyên thỏa điều kiện nào? |
-| Lấy một phần tài nguyên | `Range`, `If-Range` | Client muốn nhận phần byte nào của biểu diễn? |
-| Cache | `Cache-Control` | Cache phải tái xác thực hay có giới hạn lưu trữ/sử dụng gì? |
-| Danh tính/quyền | `Authorization`, `Cookie` | Client đưa thông tin xác thực hoặc trạng thái phiên nào? |
-| Tương tác với server | `Expect`, `Prefer` | Client muốn chờ tín hiệu trước khi gửi body hoặc đề xuất cách xử lý nào? |
+| Target server / origin context | `Host`, `Origin` | Which host is the request for? Which origin initiated the request? |
+| Response negotiation | `Accept`, `Accept-Language`, `Accept-Encoding` | Which content type, language, and representation encoding does the client accept? |
+| Request body description | `Content-Type`, `Content-Encoding`, `Content-Length` | What data type is the body, how is it encoded, and how many bytes is it? |
+| Conditional requests | `If-Match`, `If-None-Match`, `If-Modified-Since`, `If-Unmodified-Since` | Process only if the resource version/state satisfies which condition? |
+| Partial resource retrieval | `Range`, `If-Range` | Which byte range of the representation does the client want? |
+| Caching | `Cache-Control` | Must caches revalidate, or are there storage/usage restrictions? |
+| Identity / permissions | `Authorization`, `Cookie` | What authentication credentials or session state is the client presenting? |
+| Server interaction | `Expect`, `Prefer` | Does the client want to wait for a signal before sending the body, or suggest processing preferences? |
 
-### 4.1. `Accept` khác `Content-Type`
+### 4.1. `Accept` is different from `Content-Type`
 
-Đây là nhầm lẫn thường gây `406` và `415`:
+This confusion frequently causes `406` and `415`:
 
 ```http
 POST /reports HTTP/1.1
@@ -141,15 +141,15 @@ Content-Length: 16
 {"reportId":123}
 ```
 
-- **`Content-Type: application/json`** mô tả body client **đang gửi lên**.
-- **`Accept: application/pdf`** yêu cầu server cân nhắc trả về biểu diễn **PDF**.
-- Nếu server không hỗ trợ kiểu body JSON cho thao tác đó, `415 Unsupported Media Type` có thể phù hợp. Nếu server không tạo được biểu diễn chấp nhận được theo `Accept`, `406 Not Acceptable` có thể phù hợp (server cũng có thể lựa chọn phản hồi theo chính sách của mình).
+- **`Content-Type: application/json`** describes the body the client **is sending**.
+- **`Accept: application/pdf`** asks the server to consider returning a **PDF** representation.
+- If the server does not support a JSON body for that operation, `415 Unsupported Media Type` may be appropriate. If the server cannot produce an acceptable representation matching `Accept`, `406 Not Acceptable` may be appropriate (the server may also choose a response according to its own policy).
 
-`Accept-Encoding: gzip, br` nói về **content coding** của biểu diễn được nhận, khác với `Transfer-Encoding` dùng cho cách đóng khung/chuyển thông điệp của HTTP/1.1. `Accept-Language: vi` là một sở thích ngôn ngữ; không mặc nhiên bắt server trả tiếng Việt nếu không có bản dịch.
+`Accept-Encoding: gzip, br` refers to the **content coding** of the received representation, unlike `Transfer-Encoding` which is used for HTTP/1.1 message framing/transfer. `Accept-Language: vi` is a language preference; it does not force the server to return Vietnamese if no translation exists.
 
-### 4.2. Header điều kiện giúp đọc cache và cập nhật an toàn
+### 4.2. Conditional headers enable cache reads and safe updates
 
-Ví dụ client đã lưu tài nguyên có ETag `"product-42-v3"` và muốn hỏi liệu dữ liệu đã thay đổi chưa:
+Suppose a client has stored a resource with ETag `"product-42-v3"` and wants to ask whether the data has changed:
 
 ```http
 GET /products/42 HTTP/1.1
@@ -158,7 +158,7 @@ If-None-Match: "product-42-v3"
 
 ```
 
-Nếu biểu diễn hiện tại vẫn trùng với ETag đã biết, server có thể trả:
+If the current representation still matches the known ETag, the server may respond:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -167,58 +167,58 @@ Cache-Control: max-age=60
 
 ```
 
-`304` không có response body; client dùng biểu diễn cũ đã lưu theo quy tắc cache. Nếu tài nguyên đã thay đổi, server thường trả `200 OK` cùng biểu diễn mới. Đây là cơ chế **conditional GET**, khác với thao tác sửa dữ liệu.
+`304` has no response body; the client reuses the previously cached representation according to caching rules. If the resource has changed, the server typically returns `200 OK` with the new representation. This is the **conditional GET** mechanism, distinct from data-modification operations.
 
-Ngược lại, khi client **cập nhật** một tài nguyên, `If-Match: "item-v7"` yêu cầu điều kiện về phiên bản hiện tại phải đúng. Nếu người khác đã sửa tài nguyên khiến ETag đổi thành `"item-v8"`, server có thể trả **`412 Precondition Failed`** để tránh ghi đè thay đổi. `If-Match` dùng cơ chế so khớp ETag mạnh; `If-None-Match` dùng so khớp yếu theo ngữ nghĩa HTTP. Với các method khác `GET`/`HEAD`, một `If-None-Match` không thỏa thường dẫn đến `412` thay vì `304`. Header thời gian như `If-Modified-Since` phụ thuộc độ chính xác mốc thời gian, nên ETag thường là lựa chọn tốt hơn khi cần kiểm soát phiên bản.
+Conversely, when a client **updates** a resource, `If-Match: "item-v7"` requires the condition on the current version to hold. If someone else modified the resource and changed the ETag to `"item-v8"`, the server can return **`412 Precondition Failed`** to avoid overwriting changes. `If-Match` uses strong ETag comparison; `If-None-Match` uses weak comparison per HTTP semantics. For methods other than `GET`/`HEAD`, an unsatisfied `If-None-Match` typically results in `412` rather than `304`. Time-based headers like `If-Modified-Since` depend on timestamp granularity, so ETags are usually the better choice for version control.
 
-**`Range: bytes=0-1023`** yêu cầu lấy 1.024 byte đầu của một biểu diễn. Nếu server hỗ trợ và có thể đáp ứng, response có thể là `206 Partial Content` kèm `Content-Range`; nếu không xử lý range, server có thể trả `200 OK` với toàn bộ biểu diễn. Nếu range không thể thỏa, `416 Range Not Satisfiable` có thể xuất hiện. `If-Range` cho phép chỉ lấy một phần nếu phiên bản tài nguyên vẫn phù hợp, nếu không thì lấy toàn bộ.
+**`Range: bytes=0-1023`** requests the first 1,024 bytes of a representation. If the server supports and can satisfy it, the response may be `206 Partial Content` with `Content-Range`; if it does not process ranges, the server may return `200 OK` with the full representation. If the range cannot be satisfied, `416 Range Not Satisfiable` may occur. `If-Range` allows retrieving a partial range only if the resource version still matches, otherwise retrieving the whole representation.
 
-### 4.3. Cache, quyền truy cập và điều khiển truyền tải
+### 4.3. Caching, access control, and transport control
 
-- **`Cache-Control: no-cache`** trong request yêu cầu cache tái xác thực thành công trước khi dùng phản hồi đã lưu; tên gọi không có nghĩa tuyệt đối “cấm lưu cache”. **`no-store`** hướng tới việc không lưu request hoặc response theo quy tắc cache. Chính sách cache còn phụ thuộc response, loại request và trung gian.
-- **`Authorization: Bearer ...`** gửi thông tin chứng thực theo cơ chế ứng dụng hỗ trợ; cookie có thể giữ phiên người dùng. Server vẫn phải tự kiểm tra quyền trên *từng tài nguyên và thao tác*. **`Origin`** liên quan đến ngữ cảnh bảo mật trình duyệt/CORS, không phải bằng chứng danh tính hoặc quyền truy cập.
-- **`Expect: 100-continue`** trong HTTP/1.1 cho phép client chờ phản hồi tạm thời `100 Continue` trước khi gửi body lớn (hoặc nhận phản hồi lỗi sớm). Client/server phải tuân theo thời gian chờ và quy tắc xử lý cụ thể; đây không phải đảm bảo server sẽ chấp nhận body.
-- **`Content-Length`** là số **octet/byte** của body. HTTP/1.1 còn có `Transfer-Encoding: chunked` để đóng khung body chưa biết trước độ dài; không được gửi `Content-Length` song song với `Transfer-Encoding` trong cùng một thông điệp. HTTP/2/3 dùng framing của giao thức và không dùng `Transfer-Encoding: chunked`.
-- **`Connection`** trong HTTP/1.1 biểu đạt một số tùy chọn cho kết nối hiện tại, là header **hop-by-hop**. Header đặc thù kết nối như `Connection` không được dùng theo cách tương tự trong HTTP/2/3. `Content-Encoding: gzip` lại mô tả mã hóa **nội dung biểu diễn**, không phải mã hóa kết nối hay TLS.
+- **`Cache-Control: no-cache`** in a request asks caches to successfully revalidate before using a stored response; the name does not strictly mean “forbid caching.” **`no-store`** directs caches not to store the request or response according to caching rules. Caching behavior also depends on the response, request type, and intermediaries.
+- **`Authorization: Bearer ...`** sends authentication credentials according to the mechanism supported by the application; cookies can hold user sessions. The server must still independently check permissions on *each resource and operation*. **`Origin`** relates to browser security context / CORS, not proof of identity or access rights.
+- **`Expect: 100-continue`** in HTTP/1.1 lets the client wait for an interim `100 Continue` response before sending a large body (or receive an early error response). Clients/servers must follow specific timeouts and handling rules; this does not guarantee the server will accept the body.
+- **`Content-Length`** is the number of **octets/bytes** in the body. HTTP/1.1 also has `Transfer-Encoding: chunked` to frame a body whose length is not known upfront; `Content-Length` must not be sent alongside `Transfer-Encoding` in the same message. HTTP/2/3 use protocol framing and do not use `Transfer-Encoding: chunked`.
+- **`Connection`** in HTTP/1.1 expresses options for the current connection and is a **hop-by-hop** header. Connection-specific headers like `Connection` are not used in the same way in HTTP/2/3. Meanwhile, `Content-Encoding: gzip` describes **representation content coding**, not connection encryption or TLS.
 
-Chỉ thêm header khi hiểu tác dụng của nó. Ví dụ gửi `Content-Type: application/json` mà body thực tế là chuỗi văn bản tùy ý, hay gửi `Content-Length` không khớp số byte, có thể khiến server từ chối hoặc các lớp trung gian diễn giải không nhất quán.
+Only add a header when you understand its effect. For example, sending `Content-Type: application/json` when the actual body is an arbitrary plain string, or sending a `Content-Length` that does not match the byte count, can cause the server to reject the request or intermediaries to interpret it inconsistently.
 
-## 5. Ghép ba nhóm thông tin thành một luồng xử lý
+## 5. Putting the three groups together into a processing flow
 
 ```mermaid
 flowchart TD
-    A[Client chọn URL, method, header và body] --> B[Biểu diễn request qua HTTP/1.1 hoặc HTTP/2/3]
-    B --> C[Server/proxy xác định authority và request target]
-    C --> D[Định tuyến theo path và method]
-    D --> E[Kiểm tra xác thực, quyền và precondition]
-    E --> F[Đọc body và thực thi ngữ nghĩa method]
-    F --> G[Chọn biểu diễn response phù hợp]
-    G --> H[Trả status, response headers và body nếu có]
+    A[Client selects URL, method, headers, and body] --> B[Represent request over HTTP/1.1 or HTTP/2/3]
+    B --> C[Server/proxy determines authority and request target]
+    C --> D[Route by path and method]
+    D --> E[Check authentication, authorization, and preconditions]
+    E --> F[Read body and execute method semantics]
+    F --> G[Select appropriate response representation]
+    G --> H[Return status, response headers, and body if any]
 ```
 
-Đây là sơ đồ **khái niệm**, không phải thứ tự kiểm tra bắt buộc của mọi server: hệ thống có thể xác thực sớm, trả lỗi trước khi đọc body hoặc kiểm tra `Accept` trước khi thực thi nghiệp vụ. Điều luôn cần giữ là phân biệt **ý định** (`method`), **đối tượng** (`target`) và **ràng buộc** (`headers/conditions`). Body mang dữ liệu thao tác, còn status và body trả về thuộc về response.
+This is a **conceptual** diagram, not a mandatory check order for every server: a system may authenticate early, return an error before reading the body, or check `Accept` before executing business logic. What must always be maintained is the distinction between **intent** (`method`), **target** (`target`), and **constraints** (`headers/conditions`). The body carries the operation payload, while the returned status and body belong to the response.
 
-Xét tình huống cập nhật giỏ hàng từ đầu bài:
+Consider the cart update scenario from the start of the lesson:
 
-1. Client `PATCH /api/v1/carts/123/items/sku-17`: yêu cầu thay đổi mặt hàng `sku-17`, không phải tạo đơn hàng mới.
-2. `Host: api.example.test` chọn dịch vụ đích; path chọn tài nguyên, còn method giúp router chọn hành động được hỗ trợ.
-3. `If-Match: "item-v7"` chỉ cho cập nhật nếu phiên bản đang lưu còn phù hợp; nếu khác, trả `412` mà không thực hiện thay đổi được yêu cầu.
-4. `Content-Type: application/merge-patch+json` cho phép parser biết cách diễn giải `{"quantity":2}` theo hợp đồng endpoint. Nếu kiểu body không được hỗ trợ, có thể trả `415`.
-5. Nếu thay đổi thành công, server có thể trả `200 OK` kèm biểu diễn mới hoặc `204 No Content` nếu không gửi body. Response nên thể hiện ETag mới khi ứng dụng dùng cơ chế phiên bản tương ứng.
+1. Client `PATCH /api/v1/carts/123/items/sku-17`: requests modifying item `sku-17`, not creating a new order.
+2. `Host: api.example.test` selects the target service; path selects the resource, while method helps the router choose a supported action.
+3. `If-Match: "item-v7"` allows updating only if the stored version still matches; if different, return `412` without applying the requested change.
+4. `Content-Type: application/merge-patch+json` tells the parser how to interpret `{"quantity":2}` per the endpoint contract. If the body type is unsupported, `415` may be returned.
+5. If the change succeeds, the server may return `200 OK` with the new representation or `204 No Content` if no body is sent. The response should include the new ETag when the application uses a corresponding versioning mechanism.
 
-## 6. Phân tích request bằng `curl` và log
+## 6. Inspecting requests with `curl` and logs
 
-Bạn có thể thay `api.example.test` bằng API thử nghiệm của chính mình. Ví dụ sau minh họa cách chủ động chỉ định target, method và header:
+You can replace `api.example.test` with your own test API. The following example illustrates how to explicitly specify target, method, and headers:
 
 ```bash
-# -i hiển thị response header; -v cho thấy thêm chi tiết request/response
+# -i displays response headers; -v shows additional request/response details
 curl -i -v \
   -H 'Accept: application/json' \
   -H 'If-None-Match: "product-42-v3"' \
   'https://api.example.test/products/42?currency=VND'
 ```
 
-Khi đọc trace hoặc log, lần lượt tìm **method**, **scheme/authority**, **path + query**, **header điều kiện/đàm phán**, rồi đối chiếu với **status và response headers**. `curl -v` trên HTTP/2 có thể hiển thị thông tin ở dạng dễ đọc; đó không có nghĩa HTTP/2 thực sự truyền request-line kiểu HTTP/1.1. Nếu muốn kiểm tra gửi body, có thể dùng:
+When reading traces or logs, look sequentially for **method**, **scheme/authority**, **path + query**, **conditional/negotiation headers**, and then compare against **status and response headers**. `curl -v` over HTTP/2 may display information in a readable format; that does not mean HTTP/2 actually transmits an HTTP/1.1-style request-line. To test sending a body, you can use:
 
 ```bash
 curl -i \
@@ -230,37 +230,37 @@ curl -i \
   'https://api.example.test/api/v1/carts/123/items/sku-17'
 ```
 
-`curl` sẽ tự tạo các header truyền tải cần thiết, chẳng hạn `Content-Length`; không cần tự điền khi công cụ đã tính đúng. Chỉ dùng các lệnh với API được phép thử nghiệm vì request `PATCH` có thể sửa dữ liệu thật.
+`curl` will automatically generate the required transport headers, such as `Content-Length`; there is no need to specify it manually when the tool already computes it accurately. Only run commands against APIs you are authorized to test, because a `PATCH` request can modify real data.
 
-### Tình huống thường gặp khi debug
+### Common debugging scenarios
 
-| Triệu chứng | Kiểm tra method/target/header trước tiên |
+| Symptom | Check method/target/headers first |
 |---|---|
-| `400 Bad Request` | Cú pháp target, `Host`, header sai định dạng, độ dài body hoặc framing không nhất quán |
-| `404 Not Found` | Host, path, chữ hoa/chữ thường của route, cách proxy rewrite path; cũng có thể do chính sách che tài nguyên |
-| `405 Method Not Allowed` | Resource tồn tại nhưng method không được cho phép; kiểm tra response `Allow` |
-| `406 Not Acceptable` | `Accept` quá hạn chế so với các biểu diễn mà endpoint có thể trả |
-| `415 Unsupported Media Type` | `Content-Type` hoặc content coding của body không được endpoint chấp nhận |
-| `304 Not Modified` | `GET`/`HEAD` có điều kiện, ETag hoặc mốc sửa đổi chưa thay đổi; sử dụng cache hợp lệ |
-| `412 Precondition Failed` | `If-Match`, `If-None-Match` hoặc điều kiện khác không còn đúng với tài nguyên hiện tại |
-| `206 Partial Content` / `416 Range Not Satisfiable` | Header `Range`, phạm vi byte hợp lệ và điều kiện `If-Range` |
-| `421 Misdirected Request` | Authority/host được gửi đến kết nối hoặc server không phù hợp |
+| `400 Bad Request` | Target syntax, `Host`, malformed headers, body length, or inconsistent framing |
+| `404 Not Found` | Host, path, route case-sensitivity, proxy path rewriting; could also be due to resource-hiding policy |
+| `405 Method Not Allowed` | Resource exists, but method is not permitted; check response `Allow` header |
+| `406 Not Acceptable` | `Accept` is too restrictive compared to the representations the endpoint can return |
+| `415 Unsupported Media Type` | Body `Content-Type` or content coding is not accepted by the endpoint |
+| `304 Not Modified` | Conditional `GET`/`HEAD`, unchanged ETag or modification timestamp; use valid cache |
+| `412 Precondition Failed` | `If-Match`, `If-None-Match`, or another precondition no longer holds for the current resource |
+| `206 Partial Content` / `416 Range Not Satisfiable` | `Range` header, valid byte range, and `If-Range` condition |
+| `421 Misdirected Request` | Authority/host sent to an inappropriate connection or server |
 
-Không suy ra nguyên nhân chỉ từ một status code: `404` có thể đến từ sai đường dẫn hoặc chính sách bảo mật, còn timeout, mất kết nối và lỗi TLS **có thể không có HTTP response**. Khi xử lý retry, method idempotent giúp đánh giá rủi ro lặp lại thao tác, nhưng vẫn phải xét chính sách API, body và việc request trước đó đã được server xử lý đến đâu.
+Do not infer a cause solely from a single status code: `404` can stem from a wrong path or a security policy, while timeouts, dropped connections, and TLS errors **may produce no HTTP response at all**. When handling retries, idempotent methods help assess the risk of repeating an operation, but you must still consider API policy, the body, and how far the server processed the previous request.
 
-## 7. Lỗi thiết kế và cách tránh
+## 7. Design mistakes and how to avoid them
 
-1. **Giấu hành động sửa dữ liệu trong `GET`.** Dùng method thể hiện đúng ý định, chẳng hạn `POST` cho tạo đơn hoặc `DELETE` cho yêu cầu xóa.
-2. **Coi path và query là một chuỗi tùy tiện.** Xây dựng URL bằng thư viện URI, encode từng thành phần đúng chỗ; không tự giải mã `%2F` hoặc bỏ query khi cache/định tuyến nếu ứng dụng phân biệt chúng.
-3. **Nhầm `Accept` với `Content-Type`.** Một header nói về response client muốn nhận, header kia nói về request body được gửi.
-4. **Tin rằng mọi lần retry đều vô hại.** Kiểm tra safe/idempotent, token chống lặp ở tầng ứng dụng và kết quả đã xử lý trước khi tự động gửi lại `POST`/`PATCH`.
-5. **Chỉ kiểm tra URL mà bỏ qua `Host`/`:authority`.** Cấu hình reverse proxy, virtual host và xác thực authority nhất quán; không tin vô điều kiện vào `Host` hay các `X-Forwarded-*` do client tùy ý tự đặt.
-6. **Dùng `If-Match` như cơ chế phân quyền.** ETag ngăn xung đột cập nhật; authorization vẫn cần được kiểm tra độc lập.
-7. **Mang nguyên quy tắc HTTP/1.1 sang HTTP/2/3.** Các giao thức mới giữ ngữ nghĩa request nhưng thay đổi framing, pseudo-header và xử lý header đặc thù kết nối.
+1. **Hiding state-modifying actions inside `GET`.** Use a method that expresses the true intent, such as `POST` for creating an order or `DELETE` for requesting deletion.
+2. **Treating path and query as an arbitrary string.** Build URLs using a URI library and encode each component in the right place; do not manually decode `%2F` or strip queries during caching/routing if the application distinguishes them.
+3. **Confusing `Accept` with `Content-Type`.** One header describes the response the client wants to receive; the other describes the request body being sent.
+4. **Assuming every retry is harmless.** Check safe/idempotent semantics, application-layer deduplication tokens, and previously processed outcomes before automatically resending `POST`/`PATCH`.
+5. **Checking only the URL while ignoring `Host`/`:authority`.** Configure reverse proxies, virtual hosts, and authority validation consistently; do not unconditionally trust `Host` or `X-Forwarded-*` headers arbitrarily set by clients.
+6. **Using `If-Match` as an authorization mechanism.** ETags prevent update conflicts; authorization must still be checked independently.
+7. **Carrying HTTP/1.1 rules verbatim into HTTP/2/3.** Newer protocols preserve request semantics but change framing, pseudo-headers, and connection-specific header handling.
 
-## 8. Tự kiểm tra khả năng đọc request
+## 8. Self-check on reading requests
 
-**Tình huống A**
+**Scenario A**
 
 ```http
 GET /search?q=http%20cache&page=2 HTTP/1.1
@@ -270,11 +270,11 @@ If-None-Match: "results-v5"
 
 ```
 
-Hãy xác định method, request target, authority, query, ý nghĩa hai header và hai khả năng phản hồi khi ETag khớp/không khớp.
+Identify the method, request target, authority, query, meaning of the two headers, and the two possible responses when the ETag matches/does not match.
 
-**Đáp án:** Method là `GET` (safe, idempotent); origin-form target là `/search?q=http%20cache&page=2`; authority được xác định từ `Host: docs.example.test`. Query gồm `q=http%20cache` và `page=2`; `Accept-Language: vi` thể hiện sở thích về ngôn ngữ; `If-None-Match` dùng kiểm tra biểu diễn đã lưu. Khi ETag khớp, server có thể trả `304 Not Modified`; khi dữ liệu khác, server thường trả `200 OK` cùng kết quả mới, tùy điều kiện còn lại.
+**Answer:** The method is `GET` (safe, idempotent); the origin-form target is `/search?q=http%20cache&page=2`; the authority is determined from `Host: docs.example.test`. The query contains `q=http%20cache` and `page=2`; `Accept-Language: vi` expresses a language preference; `If-None-Match` checks a previously stored representation. When the ETag matches, the server may return `304 Not Modified`; when the data differs, the server typically returns `200 OK` with the new results, depending on remaining conditions.
 
-**Tình huống B**
+**Scenario B**
 
 ```http
 PUT /profiles/42 HTTP/1.1
@@ -286,12 +286,12 @@ Content-Length: 15
 {"name":"Minh"}
 ```
 
-Giả sử ETag hiện tại là `"profile-v4"`. Server có nên thay thế profile ngay không? Nếu retry request này, `PUT` có luôn trả cùng status không?
+Suppose the current ETag is `"profile-v4"`. Should the server replace the profile immediately? If this request is retried, does `PUT` always return the same status?
 
-**Đáp án:** Không. Vì `If-Match` không thỏa, server phải ưu tiên ngữ nghĩa điều kiện và thường trả `412 Precondition Failed`, không áp dụng phép thay thế được yêu cầu. `PUT` là idempotent về **hiệu ứng dự định** nhưng không bảo đảm mọi lần gọi trả cùng status hoặc response body. Trong ví dụ, `Content-Length: 15` đúng với chuỗi JSON ASCII đã hiển thị; với nội dung Unicode, phải tính lại theo byte thực tế sau encoding.
+**Answer:** No. Because `If-Match` is not satisfied, the server must prioritize conditional semantics and typically return `412 Precondition Failed` without applying the requested replacement. `PUT` is idempotent regarding its **intended effect**, but it does not guarantee every call returns the same status or response body. In this example, `Content-Length: 15` matches the ASCII JSON string shown; for Unicode content, it must be recalculated according to actual encoded bytes.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Method** trả lời *“làm gì?”*; **request target + authority** trả lời *“với tài nguyên nào, trên server nào?”*; **header điều khiển** trả lời *“với định dạng, điều kiện, quyền và cách trao đổi nào?”*. Đọc ba nhóm đó cùng body mới hiểu được ý nghĩa thực sự của HTTP request. Dù chuyển từ HTTP/1.1 sang HTTP/2 hoặc HTTP/3, ngữ nghĩa request vẫn được bảo toàn, chỉ cách đóng gói trên đường truyền thay đổi.
+**Method** answers *“what to do?”*; **request target + authority** answer *“to which resource, on which server?”*; **control headers** answer *“with what format, conditions, permissions, and exchange rules?”*. Reading those three groups together with the body reveals the true meaning of an HTTP request. Even when moving from HTTP/1.1 to HTTP/2 or HTTP/3, request semantics are preserved; only the packaging on the wire changes.
 
-**Tài liệu chuẩn để tra cứu:** RFC 9110 (*HTTP Semantics*: methods, request target, header fields, conditional requests); RFC 9112 (*HTTP/1.1*: request-line và framing); RFC 9113 (*HTTP/2*) và RFC 9114 (*HTTP/3*); RFC 5789 (`PATCH`) và RFC 7396 (JSON Merge Patch).
+**Authoritative references:** RFC 9110 (*HTTP Semantics*: methods, request target, header fields, conditional requests); RFC 9112 (*HTTP/1.1*: request-line and framing); RFC 9113 (*HTTP/2*) and RFC 9114 (*HTTP/3*); RFC 5789 (`PATCH`) and RFC 7396 (JSON Merge Patch).

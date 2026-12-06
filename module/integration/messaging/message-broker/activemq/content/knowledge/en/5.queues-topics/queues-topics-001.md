@@ -1,48 +1,48 @@
-# Queue và mô hình nhiều consumer cạnh tranh xử lý
+# Queues and the Competing Consumers Pattern
 
-> **Chương:** Queue và Topic  
-> **Phạm vi bài:** Cơ chế **queue** và **competing consumers** trong Apache ActiveMQ Classic/Artemis: một hàng đợi, nhiều worker độc lập, phân phối công việc, acknowledgment, giao lại, thứ tự, điều phối tải và thực hành Java JMS.  
-> **Trọng tâm:** Hiểu chính xác điều gì xảy ra khi nhiều consumer cùng đọc **một queue**, thay vì học lại kiến trúc broker tổng quát hoặc triển khai mô hình topic.
+> **Chapter:** Queues and Topics  
+> **Scope:** **Queue** and **competing consumers** mechanics in Apache ActiveMQ Classic/Artemis: one queue, multiple independent workers, work distribution, acknowledgment, redelivery, ordering, load coordination, and hands-on Java JMS.  
+> **Focus:** Understand precisely what happens when multiple consumers read from **one queue**, rather than revisiting general broker architecture or implementing the topic model.
 
-## 1. Sau bài học, bạn làm được gì?
+## 1. Learning Objectives
 
-- Diễn giải được quy tắc **một message của queue được giao cho một consumer tại một thời điểm** và phân biệt **đã giao** với **đã xử lý thành công/đã ACK**.
-- Tạo được **hai hoặc nhiều JMS consumer** độc lập cùng đăng ký một queue trên ActiveMQ Artemis, sau đó quan sát message được chia cho các worker.
-- Giải thích vì sao chia tải **không bảo đảm round-robin**, ảnh hưởng của thời gian xử lý, message in-flight, prefetch/consumer window và tốc độ ACK.
-- Chọn giữa **AUTO_ACKNOWLEDGE** và **transacted session** khi xử lý công việc; xử lý tình huống rollback, consumer chết và **redelivery**.
-- Xây dựng consumer **idempotent**, hiểu giới hạn thứ tự xử lý với nhiều worker và biết khi nào cần **message group**.
-- Ước lượng quy mô worker bằng tốc độ nhận/xử lý, giám sát backlog và thiết kế đường xử lý message lỗi không gây kẹt toàn hệ thống.
+- Explain the rule that **one queue message is delivered to one consumer at a time** and distinguish **delivered** from **successfully processed/ACKed**.
+- Create **two or more independent JMS consumers** subscribed to the same queue on ActiveMQ Artemis, then observe messages being distributed across workers.
+- Explain why load distribution **does not guarantee round-robin**, and how processing time, in-flight messages, prefetch/consumer window, and ACK speed affect it.
+- Choose between **AUTO_ACKNOWLEDGE** and a **transacted session** when processing work; handle rollbacks, consumer crashes, and **redelivery**.
+- Build an **idempotent** consumer, understand ordering limits with multiple workers, and know when **message groups** are needed.
+- Estimate worker capacity using arrival/processing rates, monitor backlogs, and design an error-message handling path that does not stall the entire system.
 
-## 2. Queue và competing consumers: ngữ nghĩa cốt lõi
+## 2. Queues and Competing Consumers: Core Semantics
 
-Giả sử hệ thống tiếp nhận yêu cầu tạo chứng từ. Mỗi yêu cầu là một công việc có `taskId` riêng; nhóm worker chạy nhiều bản sao của cùng một ứng dụng. Producer gửi lần lượt `job-001` đến `job-006` vào queue `lab.worker.jobs`.
+Suppose a system receives requests to generate documents. Each request is a job with its own `taskId`; a worker group runs multiple replicas of the same application. The producer sends `job-001` through `job-006` sequentially to the queue `lab.worker.jobs`.
 
 ```mermaid
 flowchart LR
-    P["Producer<br/>gửi 6 job"] --> Q[("Queue<br/>lab.worker.jobs")]
+    P["Producer<br/>sends 6 jobs"] --> Q[("Queue<br/>lab.worker.jobs")]
     Q -->|"dispatch"| A["Consumer A"]
     Q -->|"dispatch"| B["Consumer B"]
     Q -->|"dispatch"| C["Consumer C"]
-    A --> DB[("Hệ thống nghiệp vụ")]
+    A --> DB[("Business system")]
     B --> DB
     C --> DB
 ```
 
-Ba consumer **cạnh tranh nhận message từ cùng một queue** (*competing consumers*). Khi một message được phân phối cho A, broker không đồng thời phát bản sao của message đó cho B và C như mô hình broadcast. Sau khi A xử lý và xác nhận thành công theo chế độ JMS đang dùng, message được xem là hoàn tất và broker có thể loại khỏi hàng đợi.
+The three consumers **compete to receive messages from the same queue** (*competing consumers*). When a message is dispatched to A, the broker does not simultaneously broadcast copies of that message to B and C as in a broadcast model. After A processes and successfully acknowledges it according to the active JMS mode, the message is considered complete and the broker can remove it from the queue.
 
-Tuy nhiên, **không được diễn giải quy tắc này thành “nghiệp vụ chắc chắn chạy đúng một lần”**. Nếu A chết, rollback hoặc mất kết nối trước lúc broker ghi nhận ACK/commit, message có thể được giao lại cho A hoặc consumer khác. Nếu A đã ghi vào database nhưng ACK thất bại, lần giao lại sẽ gây xử lý trùng nếu thiếu cơ chế idempotency.
+However, **do not interpret this rule as “business logic is guaranteed to execute exactly once”**. If A crashes, rolls back, or loses connection before the broker records the ACK/commit, the message may be redelivered to A or another consumer. If A has already written to the database but the ACK fails, redelivery will cause duplicate processing if idempotency is missing.
 
-### 2.1 Ba trạng thái cần phân biệt
+### 2.1 Three States to Distinguish
 
-| Trạng thái logic | Message đang ở đâu? | Ý nghĩa thực tế |
+| Logical state | Where is the message? | Practical meaning |
 |---|---|---|
-| **Ready / pending** | Nằm trong queue, chưa được giao đến consumer. | Một consumer đủ điều kiện có thể nhận công việc. |
-| **Dispatched / in-flight** | Đã chuyển cho consumer hoặc nằm trong bộ đệm phía client, chờ xử lý/xác nhận. | Không nên tính nó là đã xử lý xong; có thể được giao lại khi consumer lỗi. |
-| **Acknowledged / committed** | Broker đã ghi nhận hoàn tất thao tác nhận theo chế độ JMS. | Message được giải phóng khỏi queue; trạng thái ở database ngoài JMS vẫn cần tự bảo đảm. |
+| **Ready / pending** | Sitting in the queue, not yet delivered to a consumer. | An eligible consumer can pick up the job. |
+| **Dispatched / in-flight** | Sent to a consumer or sitting in the client-side buffer, awaiting processing/acknowledgment. | Should not be counted as finished; may be redelivered if the consumer fails. |
+| **Acknowledged / committed** | The broker has recorded completion of the receive operation per the JMS mode. | The message is released from the queue; external database state outside JMS still requires its own guarantees. |
 
-Tên metric trong web console có thể khác giữa Classic và Artemis. Ví dụ, Artemis thường hiển thị **message count**, **delivering count** và **consumer count** để phản ánh số message trong queue, số đang giao và số consumer, nhưng ý nghĩa chính xác và cách đếm cần đối chiếu với phiên bản broker khi giám sát.
+Metric names in the web console can differ between Classic and Artemis. For example, Artemis typically displays **message count**, **delivering count**, and **consumer count** to reflect the number of messages in the queue, the number currently being delivered, and the number of consumers, respectively, though exact meanings and counting rules should be checked against the broker version when monitoring.
 
-### 2.2 Một timeline phân phối minh họa
+### 2.2 An Illustrative Dispatch Timeline
 
 ```mermaid
 sequenceDiagram
@@ -53,32 +53,32 @@ sequenceDiagram
     P->>B: Send job-001, job-002, job-003
     B->>A: Dispatch job-001
     B->>C: Dispatch job-002
-    A->>A: Xử lý job-001 (chậm)
-    C->>C: Xử lý job-002 (nhanh)
+    A->>A: Process job-001 (slow)
+    C->>C: Process job-002 (fast)
     C->>B: ACK/commit job-002
     B->>C: Dispatch job-003
     C->>B: ACK/commit job-003
     A->>B: ACK/commit job-001
 ```
 
-Đây là **một tình huống khả dĩ**, không phải lịch phân phối bắt buộc. Thứ tự gửi là 001 → 002 → 003, nhưng thứ tự **hoàn tất** có thể là 002 → 003 → 001. Broker không hứa sẽ chia số job tuyệt đối bằng nhau cho các consumer.
+This is **one possible scenario**, not a mandated dispatch schedule. The send order is 001 → 002 → 003, but the **completion** order can be 002 → 003 → 001. The broker does not promise to divide the number of jobs strictly equally across consumers.
 
-### 2.3 Khác biệt ngắn với topic
+### 2.3 Brief Difference from Topics
 
-Để quyết định đúng mô hình, chỉ cần nhớ: **nhiều consumer trên cùng queue** thường **chia** tập công việc; **nhiều subscription topic** thường **nhận bản sao riêng** của cùng sự kiện. Chạy thêm worker cho một queue không tạo thêm bản sao công việc để mọi worker cùng xử lý. Nếu cả Kho và Kế toán đều phải xử lý riêng một sự kiện, cần thiết kế nhiều subscription/queue phù hợp thay vì đăng ký hai hệ thống vào cùng một queue và kỳ vọng cả hai đều nhận.
+To choose the right model, just remember: **multiple consumers on the same queue** normally **split** a set of jobs; **multiple topic subscriptions** normally **receive separate copies** of the same event. Running more workers for a queue does not create additional copies of a job for every worker to process. If both Warehouse and Accounting must each process an event independently, design multiple appropriate subscriptions/queues rather than attaching both systems to the same queue and expecting both to receive it.
 
-## 3. Một queue trên Classic và Artemis được biểu diễn thế nào?
+## 3. How Is a Queue Represented in Classic and Artemis?
 
-Ở lớp **JMS**, Java khai báo `Queue queue = context.createQueue("lab.worker.jobs")`. Cả ActiveMQ Classic và Artemis đều hỗ trợ khái niệm này. Điểm khác là cấu hình phía broker:
+At the **JMS** layer, Java declares `Queue queue = context.createQueue("lab.worker.jobs")`. Both ActiveMQ Classic and Artemis support this concept. The difference lies in broker-side configuration:
 
 | ActiveMQ Classic | ActiveMQ Artemis |
 |---|---|
-| JMS queue tương ứng một destination kiểu Queue, ví dụ `lab.worker.jobs`. | JMS queue thông thường được ánh xạ đến một **address** có routing **ANYCAST** và một **queue** gắn với address đó. |
-| Nhiều consumer cùng lắng nghe một destination queue để chia message. | Nhiều consumer cùng lắng nghe **cùng một queue** trên address ANYCAST để chia message. |
-| Có cơ chế **prefetch** phía consumer có thể ảnh hưởng phân phối công việc. | Có **consumer credit/window** và message delivery/in-flight có thể ảnh hưởng phân phối công việc. |
-| Chính sách redelivery/DLQ thường liên quan `RedeliveryPolicy` và `deadLetterStrategy`. | Broker hỗ trợ `address-settings` cho redelivery, max-delivery-attempts và dead-letter-address. |
+| A JMS queue corresponds to a Queue-type destination, e.g. `lab.worker.jobs`. | A JMS queue is typically mapped to an **address** with **ANYCAST** routing and a **queue** bound to that address. |
+| Multiple consumers listen on the same queue destination to share messages. | Multiple consumers listen on **the same queue** on an ANYCAST address to share messages. |
+| Has a consumer-side **prefetch** mechanism that can affect work distribution. | Has **consumer credit/window** and message delivery/in-flight tracking that can affect work distribution. |
+| Redelivery/DLQ policies typically involve `RedeliveryPolicy` and `deadLetterStrategy`. | The broker supports `address-settings` for redelivery, max-delivery-attempts, and dead-letter-address. |
 
-Ví dụ một phần cấu hình **`broker.xml` của Artemis** cho queue công việc được tạo trước:
+Example partial **`broker.xml` configuration for Artemis** for a pre-created job queue:
 
 ```xml
 <addresses>
@@ -90,58 +90,58 @@ Ví dụ một phần cấu hình **`broker.xml` của Artemis** cho queue công
 </addresses>
 ```
 
-Đây là **đoạn con** đặt trong vị trí `<addresses>` thích hợp của cấu hình broker hiện có, không phải toàn bộ file `broker.xml`. Nếu queue đã được tạo tự động, không khai báo trùng mà không kiểm tra cấu hình. `durable="true"` nói về queue; để message tồn tại qua khởi động lại còn phụ thuộc **persistent delivery**, cơ chế lưu trữ và chính sách broker.
+This is a **snippet** placed inside the appropriate `<addresses>` section of an existing broker configuration, not a complete `broker.xml` file. If the queue is already auto-created, do not declare a duplicate without checking the configuration. `durable="true"` refers to the queue; whether messages survive a restart also depends on **persistent delivery**, the storage mechanism, and broker policies.
 
-Trong ví dụ này, một địa chỉ có một queue nên những consumer cùng đọc `lab.worker.jobs` là competing consumers. Artemis cũng cho phép mô hình address/queue phong phú hơn; **nhiều queue dưới một address** không đồng nghĩa với nhiều consumer dưới **cùng một queue**. Khi chẩn đoán, cần đối chiếu đúng tên **address**, **queue** và **routing type**.
+In this example, one address has one queue, so consumers reading `lab.worker.jobs` are competing consumers. Artemis also allows richer address/queue models; **multiple queues under one address** does not mean multiple consumers under **the same queue**. When troubleshooting, verify the exact **address**, **queue** name, and **routing type**.
 
-## 4. Cơ chế phân phối công việc và các yếu tố làm thay đổi kết quả
+## 4. Work Distribution Mechanism and Factors That Change Results
 
-### 4.1 Không có bảo đảm chia đều
+### 4.1 No Guarantee of Even Distribution
 
-Giả sử A xử lý mỗi job trong 100 ms, B mất 1 giây. Khi queue có nhiều việc, A có thể hoàn thành nhiều job hơn B. Số lượng nhận còn phụ thuộc:
+Suppose A processes each job in 100 ms, while B takes 1 second. When the queue has many jobs, A can complete more jobs than B. The number received also depends on:
 
-1. **Thời điểm consumer kết nối.** Consumer đến trước có thể được broker giao sẵn nhiều message.
-2. **Prefetch/consumer window.** Message đã cấp phát cho một consumer có thể đang chờ trong buffer client dù worker chưa xử lý.
-3. **Tốc độ xác nhận.** Worker commit nhanh thường sớm có khả năng nhận thêm công việc.
-4. **Message selector, priority và grouping.** Các quy tắc lọc, ưu tiên và giữ nhóm có thể hạn chế consumer nào được nhận.
-5. **Redelivery, lỗi mạng hoặc consumer disconnect.** Công việc đang giao có thể trở lại để worker khác xử lý.
+1. **When consumers connect.** A consumer that arrives first may be pre-dispatched multiple messages by the broker.
+2. **Prefetch/consumer window.** Messages already allocated to a consumer may be waiting in the client buffer even though the worker has not processed them yet.
+3. **Acknowledgment speed.** A worker that commits quickly usually becomes eligible to receive more work sooner.
+4. **Message selectors, priority, and grouping.** Filtering, priority, and grouping rules can restrict which consumer receives a message.
+5. **Redelivery, network errors, or consumer disconnects.** In-flight work may return to be processed by another worker.
 
-Ví dụ kết quả quan sát có thể là:
+An example of observed results might be:
 
-| Worker | Tác vụ hoàn tất | Số tác vụ |
+| Worker | Completed tasks | Task count |
 |---|---|---:|
 | A | 001, 003, 005, 006 | 4 |
 | B | 002, 004 | 2 |
 
-Đây chỉ là **một kết quả minh họa**, không phải phân phối tất định. Chạy lại có thể cho tỉ lệ khác, kể cả khi số worker không đổi.
+This is only **one illustrative result**, not deterministic distribution. Running again can yield a different ratio, even with the same number of workers.
 
-### 4.2 Prefetch và consumer window
+### 4.2 Prefetch and Consumer Window
 
-Trong **ActiveMQ Classic**, prefetch có thể cho phép broker dispatch nhiều message tới một consumer trước khi consumer ACK từng message. Trong **Artemis**, cơ chế cấp tín dụng nhận theo **consumer window** kiểm soát lượng dữ liệu in-flight, thường tính theo kích thước dữ liệu chứ không đơn giản là số message.
+In **ActiveMQ Classic**, prefetch can allow the broker to dispatch multiple messages to a consumer before the consumer ACKs each message. In **Artemis**, receive credit allocation via **consumer window** controls the amount of in-flight data, usually measured by data size rather than simply message count.
 
-Nếu consumer A giữ sẵn nhiều message nhưng xử lý rất chậm, B có thể rảnh trong khi một số job vẫn nằm ở bộ đệm của A. Khi giảm prefetch/window, phân phối có thể công bằng và phản hồi tải nhanh hơn nhưng tăng tương tác mạng, giảm throughput trong một số tình huống. Khi tăng quá cao, thông lượng có thể tốt hơn với message nhỏ nhưng tác động của worker chậm hoặc chết có thể lớn hơn.
+If consumer A buffers many messages ahead but processes very slowly, B may sit idle while some jobs remain in A's buffer. Lowering prefetch/window can make distribution fairer and respond faster to load changes, at the cost of more network round-trips and lower throughput in some scenarios. Setting it too high can improve throughput for small messages, but the impact of a slow or crashed worker becomes larger.
 
-**Không có một giá trị tối ưu chung.** Thử tải với kích cỡ message, RTT, thời gian xử lý và số worker thực tế; theo dõi queue depth, in-flight, processing latency trước khi điều chỉnh. Tránh lấy cấu hình `queuePrefetch` của Classic áp nguyên văn vào Artemis vì hai cơ chế và client API khác nhau.
+**There is no universal optimal value.** Load-test with realistic message sizes, RTT, processing times, and worker counts; monitor queue depth, in-flight counts, and processing latency before tuning. Avoid copying Classic's `queuePrefetch` settings verbatim into Artemis because the two mechanisms and client APIs differ.
 
-### 4.3 Thêm consumer không luôn tăng throughput
+### 4.3 Adding Consumers Does Not Always Increase Throughput
 
-Nếu 1 worker có thể xử lý 60 job/phút và dữ liệu đầu vào đến ở mức 240 job/phút, ba worker chỉ đạt khoảng 180 job/phút trong điều kiện lý tưởng: backlog vẫn tăng khoảng 60 job/phút. Bốn worker có thể theo kịp tốc độ đầu vào về mặt toán học, nhưng **không có dư công suất để xóa backlog cũ**. Năm worker có năng lực lý tưởng 300 job/phút, tạo dư 60 job/phút để xử lý backlog đang tồn, nếu database/API phía sau đáp ứng được.
+If 1 worker can process 60 jobs/minute and incoming traffic arrives at 240 jobs/minute, three workers only reach about 180 jobs/minute under ideal conditions: the backlog still grows by about 60 jobs/minute. Four workers can mathematically match the arrival rate, but have **no spare capacity to drain the existing backlog**. Five workers have an ideal capacity of 300 jobs/minute, creating 60 jobs/minute of headroom to drain the pending backlog, provided the downstream database/API can keep up.
 
-Một ước lượng ban đầu:
+An initial estimate:
 
 \[
-\mu_{\text{hệ thống}} \approx \min(N\times\mu_{\text{worker}},\ \mu_{\text{phụ thuộc}})
+\mu_{\text{system}} \approx \min(N\times\mu_{\text{worker}},\ \mu_{\text{dependency}})
 \]
 
-Trong đó \(N\) là số worker, \(\mu_{\text{worker}}\) là tốc độ xử lý trung bình của một worker, \(\mu_{\text{phụ thuộc}}\) là giới hạn từ database/API/CPU/IO phía sau. Nếu tốc độ vào \(\lambda\) lớn hơn tốc độ ra thực tế, backlog sẽ tăng; tăng worker vượt giới hạn phụ thuộc chỉ có thể làm hệ thống quá tải hơn.
+Where \(N\) is the number of workers, \(\mu_{\text{worker}}\) is the average processing rate of one worker, and \(\mu_{\text{dependency}}\) is the limit imposed by downstream database/API/CPU/IO. If the arrival rate \(\lambda\) exceeds the actual exit rate, the backlog will grow; adding workers beyond the dependency limit will only overload the system further.
 
-## 5. Thực hành Java JMS: hai worker cùng tiêu thụ một queue
+## 5. Hands-On Java JMS: Two Workers Consuming One Queue
 
-Mục tiêu của lab là **thấy được competing consumers**, vì vậy producer sẽ gửi 12 message độc lập, hai process consumer cùng lắng nghe `lab.worker.jobs`, mỗi consumer commit message sau khi xử lý xong.
+The goal of this lab is to **observe competing consumers**, so the producer sends 12 independent messages, two consumer processes listen on `lab.worker.jobs`, and each consumer commits a message after finishing processing.
 
-**Điều kiện của ví dụ:** JDK 17, Gradle 8.x và **Apache ActiveMQ Artemis** đang cho phép kết nối JMS TCP tại `tcp://localhost:61616`. Mặc định minh họa user `labuser` và password `labpass123` của môi trường thử nghiệm; thay bằng cấu hình thật của lab nếu khác. Broker cần cho phép tạo queue tự động hoặc đã khai báo `lab.worker.jobs` như ở phần 3.
+**Example prerequisites:** JDK 17, Gradle 8.x, and **Apache ActiveMQ Artemis** accepting JMS TCP connections at `tcp://localhost:61616`. The example defaults to lab credentials user `labuser` and password `labpass123`; replace with your actual lab configuration if different. The broker must allow auto-creation of queues or have `lab.worker.jobs` declared as in Section 3.
 
-### 5.1 Tạo cấu trúc dự án nhỏ
+### 5.1 Create a Small Project Structure
 
 ```text
 queue-competing/
@@ -189,11 +189,11 @@ application {
 }
 ```
 
-Ví dụ chọn **Jakarta Messaging** (import `jakarta.jms.*`) và client Artemis phù hợp; các phiên bản thư viện được cố định để người học có đầu vào cụ thể, không đại diện cho bản mới nhất. **ActiveMQ Classic 5.x** thường dùng `activemq-client` với `javax.jms.*`; đổi broker/client cần kiểm tra API, dependency và cấu hình, không chỉ đổi URL.
+The example uses **Jakarta Messaging** (importing `jakarta.jms.*`) and the matching Artemis client; library versions are pinned to give learners concrete inputs and do not represent the latest releases. **ActiveMQ Classic 5.x** typically uses `activemq-client` with `javax.jms.*`; switching brokers/clients requires checking APIs, dependencies, and configuration, not just changing the URL.
 
-### 5.2 Mã producer và consumer
+### 5.2 Producer and Consumer Code
 
-Tạo file **`src/main/java/lab/CompetingConsumersLab.java`**:
+Create **`src/main/java/lab/CompetingConsumersLab.java`**:
 
 ```java
 package lab;
@@ -202,7 +202,6 @@ import jakarta.jms.DeliveryMode;
 import jakarta.jms.JMSConsumer;
 import jakarta.jms.JMSContext;
 import jakarta.jms.JMSException;
-import jakarta.jms.JMSProducer;
 import jakarta.jms.Message;
 import jakarta.jms.Queue;
 import jakarta.jms.TextMessage;
@@ -226,7 +225,7 @@ public final class CompetingConsumersLab {
         ActiveMQConnectionFactory factory =
                 new ActiveMQConnectionFactory(brokerUrl);
 
-        // Mỗi process có JMSContext/transaction RIÊNG.
+        // Each process has its OWN JMSContext/transaction.
         try (JMSContext context = factory.createContext(
                 user, password, JMSContext.SESSION_TRANSACTED)) {
             Queue queue = context.createQueue(QUEUE_NAME);
@@ -255,7 +254,7 @@ public final class CompetingConsumersLab {
             message.setStringProperty("taskId", taskId);
             producer.send(queue, message);
         }
-        // Commit cả lô message trong transaction của producer.
+        // Commit the entire batch of messages in the producer's transaction.
         context.commit();
         System.out.println("SENT " + count + " jobs to " + QUEUE_NAME);
     }
@@ -275,7 +274,7 @@ public final class CompetingConsumersLab {
         while (true) {
             Message message = consumer.receive(5_000);
             if (message == null) {
-                // Queue trống tạm thời; worker tiếp tục chờ.
+                // Queue temporarily empty; worker keeps waiting.
                 continue;
             }
 
@@ -285,10 +284,10 @@ public final class CompetingConsumersLab {
                 System.out.println(workerName + " PROCESSING " + taskId
                         + ", redelivered=" + message.getJMSRedelivered());
 
-                // Thay bằng nghiệp vụ idempotent trong ứng dụng thực.
+                // Replace with idempotent business logic in a real application.
                 Thread.sleep(processingMs);
 
-                // Commit session JMS xác nhận message đã nhận.
+                // Commit JMS session to acknowledge message receipt.
                 context.commit();
                 System.out.println(workerName + " COMMITTED " + taskId);
             } catch (InterruptedException interrupted) {
@@ -296,7 +295,7 @@ public final class CompetingConsumersLab {
                 Thread.currentThread().interrupt();
                 throw interrupted;
             } catch (Exception error) {
-                // Rollback để broker có thể giao lại theo chính sách.
+                // Roll back so the broker can redeliver per policy.
                 context.rollback();
                 System.err.println(workerName + " FAILED " + taskId
                         + ": " + error.getMessage());
@@ -312,25 +311,25 @@ public final class CompetingConsumersLab {
 }
 ```
 
-**Các quyết định quan trọng trong code:**
+**Key decisions in the code:**
 
-1. Cả hai consumer tạo destination cùng tên **`lab.worker.jobs`**; mỗi process kết nối riêng nên cạnh tranh nhận từ **cùng queue**.
-2. Mỗi consumer có một `JMSContext` ở chế độ **`SESSION_TRANSACTED`**, commit **sau mỗi job**. `JMSContext`/session không được tùy tiện dùng đồng thời từ nhiều thread; nếu chạy nhiều consumer trong cùng một JVM, cấp session/context riêng cho từng worker.
-3. Producer dùng `PERSISTENT` và commit sau khi gửi hết lô. Consumer không dùng `AUTO_ACKNOWLEDGE` để tránh ACK trước bước giả lập xử lý.
-4. `taskId` là **định danh nghiệp vụ ổn định** phục vụ đối soát/idempotency; `JMSMessageID` là ID do provider cấp, không nên coi là khóa nghiệp vụ cho mọi lần producer thử gửi lại.
-5. `Thread.sleep` chỉ mô phỏng thời gian xử lý, **không đại diện cho transaction database**. Nếu business logic thực sự ghi dữ liệu ngoài broker, phải có chiến lược commit/idempotency riêng.
+1. Both consumers create a destination with the same name **`lab.worker.jobs`**; each process connects separately, so they compete to receive from **the same queue**.
+2. Each consumer has a `JMSContext` in **`SESSION_TRANSACTED`** mode, committing **after each job**. A `JMSContext`/session must not be used concurrently from multiple threads; if running multiple consumers in the same JVM, give each worker its own session/context.
+3. The producer uses `PERSISTENT` and commits after sending the entire batch. The consumer does not use `AUTO_ACKNOWLEDGE` to avoid ACKing before the simulated processing step.
+4. `taskId` is a **stable business identifier** for reconciliation/idempotency; `JMSMessageID` is a provider-assigned ID and should not be treated as the business key across producer retries.
+5. `Thread.sleep` only simulates processing time and **does not represent a database transaction**. If real business logic writes data outside the broker, it must have its own commit/idempotency strategy.
 
-### 5.3 Chạy hai worker và quan sát chia tải
+### 5.3 Run Two Workers and Observe Load Sharing
 
-Từ thư mục chứa `build.gradle`, nếu dự án chưa có wrapper, có thể tạo bằng `gradle wrapper --gradle-version 8.10.2` sau khi cài Gradle tương thích. Tạo bản phân phối ứng dụng một lần:
+From the directory containing `build.gradle`, if the project does not yet have a wrapper, you can generate it with `gradle wrapper --gradle-version 8.10.2` after installing a compatible Gradle version. Build the application distribution once:
 
 ```bash
 ./gradlew installDist
 ```
 
-Trên Windows PowerShell, dùng `.\gradlew.bat installDist`. Lệnh `installDist` sinh script và runtime dependencies để các terminal chạy **các Java process độc lập**; điều này giúp quan sát cạnh tranh nhận rõ hơn so với chạy nhiều Gradle build song song.
+On Windows PowerShell, use `.\gradlew.bat installDist`. The `installDist` command generates scripts and runtime dependencies so terminals can run **independent Java processes**; this makes competing consumption clearer to observe than running multiple Gradle builds in parallel.
 
-**Linux/macOS — mở ba terminal:**
+**Linux/macOS — open three terminals:**
 
 ```bash
 # Terminal A (worker A):
@@ -339,11 +338,11 @@ Trên Windows PowerShell, dùng `.\gradlew.bat installDist`. Lệnh `installDist
 # Terminal B (worker B):
 ./build/install/queue-competing/bin/queue-competing work B
 
-# Terminal C (producer, chạy sau khi A và B đã sẵn sàng):
+# Terminal C (producer, run after A and B are ready):
 ./build/install/queue-competing/bin/queue-competing send 12
 ```
 
-**Windows PowerShell — ba terminal tương tự:**
+**Windows PowerShell — three similar terminals:**
 
 ```powershell
 # Terminal A:
@@ -356,9 +355,9 @@ Trên Windows PowerShell, dùng `.\gradlew.bat installDist`. Lệnh `installDist
 .\build\install\queue-competing\bin\queue-competing.bat send 12
 ```
 
-Nếu broker yêu cầu thông tin đăng nhập/URL khác, đặt `BROKER_URL`, `BROKER_USER`, `BROKER_PASSWORD` cho **từng terminal** trước khi chạy. Tài khoản/password hardcode mặc định chỉ để dùng trong môi trường lab cục bộ, không đưa vào mã production.
+If the broker requires different credentials/URL, set `BROKER_URL`, `BROKER_USER`, and `BROKER_PASSWORD` in **each terminal** before running. Hardcoded default username/password values are only for local lab use, never for production code.
 
-Kết quả minh họa (thứ tự thay đổi tùy tải):
+Illustrative output (order varies with load):
 
 ```text
 # Terminal C
@@ -381,65 +380,65 @@ B COMMITTED job-004
 ...
 ```
 
-Không nên kỳ vọng chính xác “A nhận số lẻ, B nhận số chẵn”. Sau khi hai worker đã nhận và commit hết 12 công việc, **mỗi `taskId` nên xuất hiện đúng một lần trong tập log `COMMITTED` của một lần chạy bình thường không có sự cố**. Nếu worker bị gián đoạn trong lúc xử lý hoặc nhà sản xuất phát lại cùng `taskId`, có thể nhìn thấy `PROCESSING` trùng; log chỉ hỗ trợ quan sát, không chứng minh **exactly-once** ở tầng nghiệp vụ.
+Do not expect an exact "A gets odd numbers, B gets even numbers" split. After both workers have received and committed all 12 jobs, **each `taskId` should appear exactly once in the `COMMITTED` log set of a normal, failure-free run**. If a worker is interrupted during processing or the producer resends the same `taskId`, duplicate `PROCESSING` entries may appear; logs help observation and do not prove **exactly-once** at the business layer.
 
-**Thí nghiệm phân phối không đều:** ở terminal A, trước khi chạy worker, đặt `LAB_WORK_MS=3000`, còn B để mặc định 500 ms. Trong PowerShell:
+**Uneven distribution experiment:** in terminal A, before starting the worker, set `LAB_WORK_MS=3000`, while leaving B at the default 500 ms. In PowerShell:
 
 ```powershell
 $env:LAB_WORK_MS = "3000"
 ```
 
-Trong Bash/Zsh:
+In Bash/Zsh:
 
 ```bash
 export LAB_WORK_MS=3000
 ```
 
-Chạy lại hai worker với queue trống rồi gửi 12 công việc. Worker A xử lý chậm hơn, nhưng phân phối thực tế vẫn chịu ảnh hưởng prefetch/consumer window, lịch dispatch và ACK. Không dùng kết quả một lần chạy để kết luận thuật toán phân phối của broker.
+Run both workers again on an empty queue and send 12 jobs. Worker A processes slower, but actual distribution is still affected by prefetch/consumer window, dispatch scheduling, and ACKs. Do not use the result of a single run to conclude the broker's distribution algorithm.
 
-## 6. ACK, transaction và lỗi khi worker đang giữ message
+## 6. ACK, Transactions, and Failures While a Worker Holds a Message
 
-### 6.1 Chính xác khi nào broker coi job đã hoàn tất?
+### 6.1 When Exactly Does the Broker Consider a Job Complete?
 
-Với consumer dùng `SESSION_TRANSACTED`, broker coi các message đã nhận trong phiên giao dịch JMS được xác nhận khi `context.commit()` thành công. Nếu `rollback()`, giao dịch nhận chưa hoàn tất và message có thể được broker giao lại theo redelivery policy.
+For a consumer using `SESSION_TRANSACTED`, the broker considers messages received in the JMS transaction acknowledged when `context.commit()` succeeds. On `rollback()`, the receive transaction is not completed and the message can be redelivered by the broker according to the redelivery policy.
 
 ```mermaid
 flowchart TD
-    Q[("Queue: lab.worker.jobs")] --> W["Worker nhận job"]
-    W --> X["Thực hiện nghiệp vụ"]
-    X --> O{"Thành công?"}
-    O -->|"Có"| C["Commit JMS transaction"]
-    C --> D["Broker ghi nhận message hoàn tất"]
-    O -->|"Không"| R["Rollback / session bị ngắt"]
-    R --> P{"Còn lượt giao lại?"}
-    P -->|"Có"| Q
-    P -->|"Hết và có DLQ policy"| L[("Dead Letter Queue")]
+    Q[("Queue: lab.worker.jobs")] --> W["Worker receives job"]
+    W --> X["Execute business logic"]
+    X --> O{"Success?"}
+    O -->|"Yes"| C["Commit JMS transaction"]
+    C --> D["Broker marks message complete"]
+    O -->|"No"| R["Rollback / session disconnected"]
+    R --> P{"Redelivery attempts left?"}
+    P -->|"Yes"| Q
+    P -->|"Exhausted and DLQ policy exists"| L[("Dead Letter Queue")]
 ```
 
-`AUTO_ACKNOWLEDGE` phù hợp ứng dụng đơn giản nhưng thường không kiểm soát chính xác thời điểm ACK gắn với việc ghi database khi sử dụng API receive đồng bộ. Transacted session tạo được ranh giới ACK rõ ràng cho phần JMS, tuy vậy **JMS transaction không tự bao gồm giao dịch database/JPA/REST phía ngoài**.
+`AUTO_ACKNOWLEDGE` suits simple applications, but when using synchronous receive APIs it usually cannot precisely tie the timing of the ACK to database writes. A transacted session establishes a clear ACK boundary on the JMS side, yet **a JMS transaction does not automatically encompass external database/JPA/REST transactions**.
 
-### 6.2 Bốn kịch bản cần phân tích
+### 6.2 Four Scenarios to Analyze
 
-| Tình huống | Broker có thể làm gì? | Điều kiện để nghiệp vụ vẫn đúng |
+| Scenario | What can the broker do? | Condition for business correctness |
 |---|---|---|
-| Worker chưa nhận job và bị dừng | Job còn pending trong queue nếu lưu giữ đúng. | Worker khác tiếp tục xử lý khi sẵn sàng. |
-| Worker nhận job nhưng chết **trước commit** | Job có thể được broker giao lại sau khi xác định phiên nhận không còn hợp lệ. | Không dựa vào giả định job chưa từng chạy; consumer phải idempotent. |
-| Worker ghi DB thành công nhưng chết **trước JMS commit** | Job có thể được giao lại dù DB đã thay đổi. | Lưu `taskId` đã xử lý và chống lặp trong transaction database. |
-| Worker commit JMS thành công rồi lỗi ứng dụng | Theo ngữ nghĩa JMS, job đã ACK nên broker thường không tự giao lại. | Chỉ commit sau khi hiệu ứng nghiệp vụ đã được lưu chắc chắn. |
+| Worker has not received the job and stops | Job remains pending in the queue if stored properly. | Another worker picks it up when ready. |
+| Worker receives the job but dies **before commit** | The job may be redelivered by the broker after determining the receive session is no longer valid. | Do not assume the job never ran; the consumer must be idempotent. |
+| Worker writes to DB successfully but dies **before JMS commit** | The job may be redelivered even though the DB has already changed. | Record processed `taskId` and deduplicate inside the database transaction. |
+| Worker commits JMS successfully, then application errors | Under JMS semantics, the job is ACKed so the broker normally will not redeliver it automatically. | Commit only after business effects have been safely persisted. |
 
-Việc broker phát hiện mất kết nối có thể có độ trễ; worker cũ và worker mới trong tình huống network partition có thể có **thời gian chồng lấn** về xử lý. Vì vậy điều kiện không trừ tiền hai lần hoặc không tạo hai chứng từ phải được bảo vệ ở **tầng dữ liệu nghiệp vụ**, không chỉ ở cơ chế queue.
+Broker detection of a lost connection can have latency; during a network partition, the old worker and a new worker may have **overlapping processing windows**. Therefore, invariants like not charging twice or not generating two documents must be enforced at the **business data layer**, not solely by queue mechanics.
 
-### 6.3 Thử nghiệm redelivery có chủ đích
+### 6.3 Intentional Redelivery Experiment
 
-Để quan sát (chỉ trên môi trường lab), có thể đặt `LAB_WORK_MS=20000` cho worker A, chạy worker B bình thường và gửi một nhóm công việc. Khi A in `PROCESSING job-... ` mà chưa in `COMMITTED`, dừng cưỡng bức **đúng process worker A** để giả lập crash, rồi theo dõi B/queue trên console. Broker có thể giao lại job chưa commit khi phát hiện kết nối mất, và lúc đó `JMSRedelivered` thường sẽ là `true`.
+To observe this (only in a lab environment), you can set `LAB_WORK_MS=20000` for worker A, run worker B normally, and send a batch of jobs. When A prints `PROCESSING job-...` before printing `COMMITTED`, forcibly terminate **only worker A's process** to simulate a crash, then monitor B/the queue in the console. The broker can redeliver the uncommitted job once it detects the lost connection, and at that point `JMSRedelivered` will typically be `true`.
 
-Đây không phải phép thử bảo đảm kết quả xảy ra theo một mốc thời gian cố định: message có thể đang được prefetch, broker cần thời gian nhận biết ngắt kết nối và số lượt redelivery phụ thuộc cấu hình. Thử nghiệm không nên thực hiện trên queue production hoặc dùng lệnh xóa dữ liệu broker.
+This test does not guarantee the outcome happens on a fixed timer: messages may be prefetched, the broker needs time to detect disconnect, and the number of redelivery attempts depends on configuration. Never run this experiment on a production queue or use commands that wipe broker data.
 
-## 7. Idempotency: bảo vệ nghiệp vụ khi nhận trùng
+## 7. Idempotency: Protecting Business Logic on Duplicate Delivery
 
-Giả sử worker tạo hóa đơn từ `job-007`. Một lần thực thi đã lưu thành công hóa đơn vào database, nhưng kết nối JMS chết trước commit. Broker giao lại `job-007` cho worker khác. Nếu mỗi lần nhận lại gọi `INSERT invoice` mới không kiểm tra khóa, khách hàng có thể nhận hai hóa đơn.
+Suppose a worker creates an invoice from `job-007`. One execution successfully saves the invoice to the database, but the JMS connection drops before commit. The broker redelivers `job-007` to another worker. If every delivery unconditionally runs a new `INSERT invoice` without checking keys, the customer could receive two invoices.
 
-Một cách xây dựng consumer idempotent là đặt **unique constraint** lên định danh job đã xử lý và ghi dấu xử lý **trong cùng transaction database với thay đổi nghiệp vụ**. Ví dụ với PostgreSQL:
+One way to build an idempotent consumer is to place a **unique constraint** on the processed job identifier and record completion **in the same database transaction as the business change**. Example with PostgreSQL:
 
 ```sql
 CREATE TABLE processed_jobs (
@@ -448,15 +447,15 @@ CREATE TABLE processed_jobs (
 );
 ```
 
-Quy trình xử lý một job:
+Processing flow for a job:
 
-1. Bắt đầu transaction database.
-2. Thử ghi `taskId` vào `processed_jobs`. Nếu đã tồn tại, xem job là đã xử lý và không tạo lại hiệu ứng nghiệp vụ.
-3. Nếu đây là job mới, thực hiện thay đổi nghiệp vụ (ví dụ ghi chứng từ) **trong cùng transaction database**.
-4. Commit database.
-5. **Sau khi database commit thành công**, commit phiên JMS để ACK message.
+1. Start a database transaction.
+2. Attempt to insert `taskId` into `processed_jobs`. If it already exists, treat the job as already processed and do not reapply business effects.
+3. If this is a new job, perform the business changes (e.g. writing the document) **in the same database transaction**.
+4. Commit the database.
+5. **After the database commit succeeds**, commit the JMS session to ACK the message.
 
-Minh họa phần transaction PostgreSQL cho một `taskId` mới:
+PostgreSQL transaction illustration for a new `taskId`:
 
 ```sql
 BEGIN;
@@ -466,32 +465,32 @@ VALUES (:task_id)
 ON CONFLICT (task_id) DO NOTHING
 RETURNING task_id;
 
--- Chỉ tạo/sửa dữ liệu nghiệp vụ nếu INSERT trả về một dòng.
--- Các thao tác nghiệp vụ tiếp theo nằm trong CÙNG transaction này.
+-- Only create/modify business data if INSERT returns a row.
+-- Subsequent business operations stay inside THIS SAME transaction.
 
 COMMIT;
--- Ứng dụng Java mới gọi context.commit() cho JMS SAU bước trên.
+-- The Java application calls context.commit() for JMS AFTER the step above.
 ```
 
-Đoạn SQL mô tả một cơ chế; trong Java cần kiểm tra số dòng thực sự insert và dùng connection/transaction database thống nhất. Nếu transaction DB thất bại, rollback DB và rollback JMS. Nếu DB đã commit nhưng JMS commit thất bại, lần redelivery được nhận biết qua `processed_jobs` và có thể ACK lại mà không thực hiện nghiệp vụ lần thứ hai.
+The SQL shows the mechanism; in Java, check the actual inserted row count and use a unified database connection/transaction. If the DB transaction fails, roll back the DB and roll back JMS. If the DB committed but the JMS commit failed, a redelivery is recognized via `processed_jobs` and can be ACKed without running the business logic a second time.
 
-**Lưu ý định danh:** nếu producer retry gửi **cùng công việc**, `taskId` phải giữ nguyên. Nếu mỗi lần retry lại tạo ID mới, bảng dedupe không phát hiện được sự kiện trùng nghiệp vụ. Nếu một task hợp lệ cần chạy nhiều lần theo lịch, hãy định nghĩa khóa theo **lần thực hiện dự kiến**, tránh chặn nhầm.
+**Identifier note:** if the producer retries sending **the same job**, `taskId` must remain the same. Generating a new ID on every retry prevents the deduplication table from detecting the business duplicate. If a legitimate task is meant to run repeatedly on a schedule, define the key per **scheduled execution**, so valid runs are not blocked.
 
-## 8. Thứ tự, đồng thời và message grouping
+## 8. Ordering, Concurrency, and Message Grouping
 
-### 8.1 Queue FIFO không đồng nghĩa hoàn tất theo FIFO
+### 8.1 FIFO Queue Does Not Mean FIFO Completion
 
-Với một producer và một consumer xử lý tuần tự, các message thông thường có thể được nhận theo thứ tự enqueue trong điều kiện không có ưu tiên, selector hoặc redelivery làm thay đổi. Khi có nhiều consumer:
+With one producer and one sequential consumer, normal messages can be received in enqueue order provided priorities, selectors, or redeliveries do not alter it. With multiple consumers:
 
-- `job-001` có thể do A xử lý trong 10 giây;
-- `job-002` do B xử lý trong 100 ms;
-- `job-002` hoàn tất trước `job-001`.
+- `job-001` might be processed by A in 10 seconds;
+- `job-002` might be processed by B in 100 ms;
+- `job-002` finishes before `job-001`.
 
-Các cơ chế priority, prefetch, rollback và multiple producers cũng có thể ảnh hưởng thứ tự quan sát. Nếu nghiệp vụ bắt buộc `OrderUpdated(version=2)` chỉ chạy **sau** version 1, không được chỉ dựa vào “cùng queue” và “đã gửi đúng thứ tự”.
+Priorities, prefetch, rollbacks, and multiple producers can also affect observed order. If business logic requires `OrderUpdated(version=2)` to run strictly **after** version 1, do not rely solely on "same queue" and "sent in order".
 
-### 8.2 Giải pháp: group theo khóa nghiệp vụ
+### 8.2 Solution: Group by Business Key
 
-ActiveMQ Classic và Artemis hỗ trợ cơ chế **message groups** để giữ các message cùng nhóm gắn với một consumer nhất định trong một khoảng thời gian, tùy implementation/cấu hình. Từ producer, đặt property chuẩn thường dùng `JMSXGroupID` theo khóa nghiệp vụ:
+ActiveMQ Classic and Artemis support **message groups** to keep messages sharing a group pinned to a given consumer over a period of time, depending on implementation/configuration. On the producer, set the standard commonly used property `JMSXGroupID` to the business key:
 
 ```java
 TextMessage message = context.createTextMessage("Update order");
@@ -500,30 +499,30 @@ message.setStringProperty("JMSXGroupID", "ORD-101");
 producer.send(queue, message);
 ```
 
-Các cập nhật cho `ORD-101` dùng cùng `JMSXGroupID`; các đơn hàng khác có group khác nên vẫn có thể được xử lý song song. Cơ chế này nhằm giữ **affinity** khi dispatch, không tạo transaction giữa nhiều message, không loại trùng và không bảo đảm hệ thống ngoài JMS quan sát đúng thứ tự nếu worker tự chạy nhiều tác vụ đồng thời trong một group.
+Updates for `ORD-101` use the same `JMSXGroupID`; other orders have different groups and can still be processed in parallel. This mechanism preserves **dispatch affinity**, does not create multi-message transactions, does not deduplicate, and does not guarantee external systems observe strict order if a worker runs multiple tasks concurrently within one group.
 
-**Đánh đổi:** một nhóm quá “nóng” có thể khiến một worker bị quá tải trong khi worker khác rảnh. Với yêu cầu nhất quán mạnh hơn, cân nhắc thêm **version check**, optimistic locking, deduplication hoặc tổ chức lại khóa grouping.
+**Trade-off:** a "hot" group can overload one worker while other workers remain idle. For stronger consistency requirements, consider adding **version checks**, optimistic locking, deduplication, or reorganizing the grouping key.
 
-### 8.3 Consumer selector và chia việc theo loại
+### 8.3 Consumer Selectors and Splitting Work by Type
 
-Trong JMS, `MessageSelector` cho phép consumer chỉ nhận message khớp property, ví dụ:
+In JMS, a `MessageSelector` allows a consumer to receive only messages matching a property filter, for example:
 
 ```java
 JMSConsumer northConsumer =
         context.createConsumer(queue, "region = 'north'");
 ```
 
-Nếu consumer chỉ nhận `region='north'` mà queue tồn nhiều job `region='south'`, những job `south` có thể ở lại backlog nếu không có consumer phù hợp. Đây là **lọc trên cùng queue**, không tạo ra các subscription độc lập kiểu topic. Với nhu cầu tách quyền sở hữu, độ ưu tiên hoặc SLO, đôi khi nên tạo **nhiều queue riêng** thay vì lạm dụng selector trên một queue lớn.
+If consumers only accept `region='north'` while the queue accumulates `region='south'` jobs, those `south` jobs can remain in the backlog if no matching consumer exists. This is **filtering on the same queue**, not creating independent topic-style subscriptions. When you need separate ownership, priorities, or SLOs, it is often better to create **separate queues** rather than overusing selectors on one large queue.
 
-## 9. Redelivery, retry và DLQ khi nhiều consumer cùng xử lý
+## 9. Redelivery, Retry, and DLQ with Multiple Consumers
 
-Một message có payload không hợp lệ có thể khiến **mọi worker đều thất bại**. Nếu rollback rồi giao lại vô hạn, hệ thống tiêu tốn CPU/log và có thể làm chậm các job lành mạnh. Cần phân biệt:
+A message with an invalid payload can cause **every worker to fail**. Rolling back and redelivering indefinitely wastes CPU/logs and can slow down healthy jobs. Distinguish:
 
-- **Lỗi tạm thời:** timeout database, phụ thuộc ngoài chưa sẵn sàng → retry có giới hạn, backoff.
-- **Lỗi vĩnh viễn:** message thiếu trường bắt buộc, mã không hợp lệ → chuyển DLQ sớm để điều tra.
-- **Lỗi do concurrency:** hai worker tranh chấp cùng aggregate hoặc tài nguyên → dùng khóa/version, giới hạn đồng thời, retry có kiểm soát.
+- **Transient errors:** database timeouts, external dependency unavailable → bounded retries with backoff.
+- **Permanent errors:** message missing required fields, invalid codes → move to DLQ early for investigation.
+- **Concurrency errors:** two workers contending over the same aggregate or resource → use locking/versioning, limit concurrency, and apply controlled retries.
 
-Một phần cấu hình **Artemis `broker.xml`** minh họa cho queue demo:
+Illustrative **Artemis `broker.xml`** configuration snippet for the demo queue:
 
 ```xml
 <address-settings>
@@ -535,7 +534,7 @@ Một phần cấu hình **Artemis `broker.xml`** minh họa cho queue demo:
 </address-settings>
 ```
 
-Đây chỉ là **đoạn cấu hình** để chèn vào phần `address-settings` hiện có; không tạo thêm phần tử cùng tên nếu cấu hình đã có. Để xử lý message sau khi vượt ngưỡng và đưa vào DLQ, **DLQ address/queue phải tồn tại hoặc được cấu hình tự tạo thích hợp**. Có thể khai báo ví dụ:
+This is only a **configuration snippet** to insert into the existing `address-settings` section; do not create duplicate elements with the same name if already present. For messages to be routed to the DLQ after exceeding the threshold, **the DLQ address/queue must exist or be configured for auto-creation appropriately**. An example declaration:
 
 ```xml
 <addresses>
@@ -547,85 +546,85 @@ Một phần cấu hình **Artemis `broker.xml`** minh họa cho queue demo:
 </addresses>
 ```
 
-Trong cấu hình thực, phần `<addresses>` còn chứa queue `lab.worker.jobs` và các address khác; hai đoạn ở đây không phải hai file broker độc lập. Cấu hình này cần kiểm tra tương thích với phiên bản Artemis hiện chạy, khởi động lại/reload theo tài liệu broker và thử nghiệm chỉ trên môi trường lab.
+In a real configuration, the `<addresses>` section also contains `lab.worker.jobs` and other addresses; the two snippets here are not two separate broker files. Check compatibility with your running Artemis version, restart/reload per broker documentation, and test only in a lab environment.
 
-Trên **ActiveMQ Classic**, chính sách redelivery và DLQ sử dụng cơ chế khác (ví dụ client `RedeliveryPolicy`, broker `deadLetterStrategy`); không sao chép trực tiếp XML Artemis vào `activemq.xml` Classic. Sau khi message vào DLQ, quy trình vận hành nên lưu nguyên nhân, phân loại, sửa dữ liệu/code, rồi replay **có giới hạn và chống trùng**. Không phát lại toàn bộ DLQ vô điều kiện.
+In **ActiveMQ Classic**, redelivery and DLQ policies use different mechanisms (e.g., client `RedeliveryPolicy`, broker `deadLetterStrategy`); do not copy Artemis XML directly into Classic's `activemq.xml`. Once a message enters the DLQ, operations procedures should record the cause, triage, fix data/code, and then replay **in bounded batches with deduplication**. Never replay the entire DLQ unconditionally.
 
-## 10. Thiết kế worker chạy production
+## 10. Designing Workers for Production
 
-### 10.1 Concurrency và tài nguyên
+### 10.1 Concurrency and Resources
 
-Một worker process có thể chạy nhiều consumer trong cùng JVM, nhưng mỗi session/context JMS phải được sử dụng theo quy tắc đồng thời của JMS; cách dễ quản lý nhất là **mỗi luồng worker có session/context riêng**. Thay vì tăng số consumer cho đến khi CPU bão hòa, hãy đo cả độ trễ database, số kết nối, I/O và throughput toàn hệ thống.
+A worker process can run multiple consumers in the same JVM, but each JMS session/context must follow JMS concurrency rules; the simplest approach to manage is **one dedicated session/context per worker thread**. Instead of increasing consumers until CPU saturates, measure database latency, connection counts, I/O, and end-to-end system throughput.
 
-Ví dụ cùng máy chạy 8 consumer, mỗi consumer mở tối đa 5 connection database riêng có thể làm cạn pool nhanh hơn một cấu hình 4 consumer có backpressure phù hợp. Không tính năng lực chỉ theo số message/s ở broker; theo dõi **thời gian hoàn tất tác vụ nghiệp vụ**.
+For example, running 8 consumers on one host where each opens up to 5 separate database connections can exhaust the pool faster than 4 consumers with proper backpressure. Do not size capacity solely by broker messages/sec; track **business task completion time**.
 
-### 10.2 Cơ chế dừng worker và xử lý lỗi
+### 10.2 Graceful Worker Shutdown and Error Handling
 
-Một worker tốt cần:
+A well-behaved worker should:
 
-1. Dừng nhận message mới khi được yêu cầu shutdown, hoàn thành hoặc rollback các job đang xử lý rồi mới đóng kết nối.
-2. Phân loại lỗi để không rollback vòng lặp vô hạn; phải có redelivery/DLQ và cảnh báo.
-3. Ghi log `taskId`, worker ID, thời gian xử lý, correlation ID và thông tin redelivery; hạn chế log dữ liệu nhạy cảm.
-4. Áp timeout cho dependency và quản lý giới hạn concurrent requests để tránh worker bị treo vô thời hạn.
-5. Sẵn sàng xử lý lại cùng `taskId` sau failover, reconnect và crash.
+1. Stop accepting new messages upon receiving a shutdown signal, finish or roll back in-progress jobs, and only then close connections.
+2. Classify errors to prevent infinite rollback loops; configure redelivery/DLQ and alerts.
+3. Log `taskId`, worker ID, processing duration, correlation ID, and redelivery metadata; avoid logging sensitive data.
+4. Enforce timeouts on dependencies and cap concurrent requests to keep workers from hanging indefinitely.
+5. Be ready to reprocess the same `taskId` after failover, reconnect, and crashes.
 
-Ví dụ `while (true)` ở phần lab chỉ để quan sát cạnh tranh phân phối và cần dừng thủ công. Production nên chạy worker dưới service/container orchestrator có tín hiệu shutdown, health check và lifecycle quản lý riêng.
+The `while (true)` loop in the lab is only for observing competing dispatch and requires manual termination. In production, run workers under a service/container orchestrator with proper shutdown signals, health checks, and lifecycle management.
 
-### 10.3 Những metric nên xem trước khi scale
+### 10.3 Metrics to Check Before Scaling
 
-| Metric | Khi tăng hoặc bất thường thì nghĩ đến |
+| Metric | When elevated or abnormal, consider |
 |---|---|
-| Ready messages / queue backlog | Tốc độ nhận nhanh hơn tốc độ xử lý; consumer ít hoặc bị nghẽn. |
-| In-flight / delivering messages | Nhiều message đã dispatch nhưng chưa ACK, có thể do worker chậm/prefetch cao. |
-| Consumer count / disconnect rate | Thiếu worker, worker crash liên tục hoặc mạng không ổn định. |
-| Enqueue và acknowledged/dequeue rate | Đầu vào/đầu ra mất cân bằng; cần đo xu hướng theo thời gian. |
-| Processing latency và oldest message age | Người dùng chịu độ trễ, có thể có job bị kẹt dù backlog nhỏ. |
-| Rollback/redelivery rate | Lỗi lặp, xung đột dữ liệu, phụ thuộc ngoài chập chờn. |
-| DLQ depth và tốc độ tăng DLQ | Message độc, schema sai, code consumer lỗi hoặc chính sách retry chưa phù hợp. |
-| DB connection, CPU, memory, I/O | Xác định giới hạn thực sự trước khi tăng số worker. |
+| Ready messages / queue backlog | Arrival rate exceeds processing rate; too few consumers or a bottleneck. |
+| In-flight / delivering messages | Many messages dispatched but not ACKed, possibly due to slow workers or high prefetch. |
+| Consumer count / disconnect rate | Missing workers, crash loops, or unstable networking. |
+| Enqueue and acknowledged/dequeue rate | Input/output imbalance; measure trends over time. |
+| Processing latency and oldest message age | Users experience delay; a job may be stuck even when backlog is small. |
+| Rollback/redelivery rate | Repeated errors, data contention, flaky downstream dependencies. |
+| DLQ depth and DLQ growth rate | Poison messages, bad schemas, consumer bugs, or misconfigured retry policies. |
+| DB connections, CPU, memory, I/O | Identify actual bottlenecks before adding more workers. |
 
-Với Artemis, kiểm tra queue/address bằng web console hoặc management API; với Classic dùng console/JMX và metric exporter thích hợp. Tên metric cụ thể phụ thuộc phiên bản và công cụ giám sát. Nên đặt cảnh báo theo **độ tuổi message**, **tỉ lệ lỗi** và **thời gian hoàn tất**, không chỉ theo queue depth.
+With Artemis, inspect queues/addresses via the web console or management API; with Classic, use the console/JMX and appropriate metric exporters. Exact metric names depend on version and monitoring tools. Alert on **message age**, **error rates**, and **completion latency**, not just queue depth.
 
-## 11. Những hiểu nhầm hay gây lỗi
+## 11. Common Misconceptions That Cause Bugs
 
-| Hiểu nhầm | Điều đúng cần nhớ |
+| Misconception | What to remember instead |
 |---|---|
-| “Có hai consumer thì mỗi message đến cả hai.” | Cùng **một queue** thì các consumer cạnh tranh nhận; một message không được broadcast như một topic có nhiều subscription. |
-| “Hai worker chia đúng 50–50.” | Phân phối chịu ảnh hưởng tốc độ xử lý, prefetch/consumer credit, kết nối và lịch dispatch; không có bảo đảm chia đều. |
-| “Queue bảo đảm đúng một lần.” | Redelivery có thể gây chạy lại; idempotency ở nghiệp vụ là bắt buộc khi hiệu ứng không được lặp. |
-| “ACK nghĩa là database chắc chắn đã commit.” | ACK/commit JMS chỉ liên quan ngữ nghĩa messaging nếu không có giao dịch phân tán được cấu hình cụ thể. |
-| “Queue có thứ tự FIFO nên việc hoàn thành luôn FIFO.” | Nhiều worker có thể hoàn tất không theo thứ tự; redelivery/priority còn làm tình hình phức tạp hơn. |
-| “Thêm consumer sẽ luôn nhanh hơn.” | Có giới hạn CPU/IO/DB; quá nhiều consumer làm tăng contention và latency. |
-| “Tăng prefetch càng cao càng tốt.” | Prefetch/window lớn có thể gây phân phối không đều hoặc tăng message in-flight khi worker chậm. |
-| “Retry lỗi mãi rồi sẽ thành công.” | Poison message cần được phát hiện và chuyển DLQ, với quy trình xử lý riêng. |
+| “With two consumers, every message goes to both.” | On **one queue**, consumers compete to receive; a message is not broadcast like a topic with multiple subscriptions. |
+| “Two workers split load strictly 50–50.” | Distribution is affected by processing speed, prefetch/consumer credit, connection timing, and dispatch scheduling; even split is not guaranteed. |
+| “Queues guarantee exactly-once.” | Redelivery can cause re-execution; business-layer idempotency is mandatory whenever side effects must not repeat. |
+| “ACK means the database definitely committed.” | JMS ACK/commit applies only to messaging semantics unless distributed transactions are explicitly configured. |
+| “A FIFO queue means completion is always FIFO.” | Multiple workers can finish out of order; redelivery and priority complicate ordering further. |
+| “Adding consumers is always faster.” | CPU/IO/DB limits exist; too many consumers increase contention and latency. |
+| “Higher prefetch is always better.” | Large prefetch/window can cause uneven load sharing or leave more in-flight messages stranded on slow workers. |
+| “Retrying errors forever will eventually succeed.” | Poison messages must be detected and routed to a DLQ with a separate handling workflow. |
 
-## 12. Bài tập kiểm chứng và câu hỏi tự đánh giá
+## 12. Verification Exercises and Self-Assessment Questions
 
-### Thực hành quan sát
+### Hands-On Observation
 
-1. Khởi động **hai worker** độc lập với `LAB_WORK_MS=500`, gửi 12 message, ghi lại phân phối theo worker và kiểm tra các `taskId` đã commit.
-2. Đổi worker A thành `LAB_WORK_MS=3000`; thử lại khi queue trống, so sánh số job hoàn tất theo worker. Giải thích tại sao kết quả không thể suy chỉ từ số worker.
-3. Khởi động **ba worker**, gửi 30 message; so sánh throughput/latency với hai worker. Quan sát backlog và in-flight trong broker console.
-4. Với queue lab không chứa dữ liệu quan trọng, cố tình dừng một worker trước khi `COMMITTED`. Quan sát redelivery và nhận diện vì sao cùng `taskId` có thể xuất hiện nhiều lần trong log xử lý.
-5. Sửa producer để gửi hai message có `JMSXGroupID="ORD-101"` và hai message `JMSXGroupID="ORD-102"`; kiểm tra worker nào nhận các message cùng group và giải thích giới hạn về thứ tự hoàn tất.
+1. Start **two independent workers** with `LAB_WORK_MS=500`, send 12 messages, record the per-worker distribution, and verify the committed `taskId` values.
+2. Change worker A to `LAB_WORK_MS=3000`; repeat on an empty queue and compare completed job counts per worker. Explain why results cannot be inferred from worker count alone.
+3. Start **three workers**, send 30 messages; compare throughput/latency against two workers. Observe backlog and in-flight counts in the broker console.
+4. On a lab queue with non-critical data, intentionally kill one worker before `COMMITTED`. Observe redelivery and explain why the same `taskId` can appear multiple times in processing logs.
+5. Modify the producer to send two messages with `JMSXGroupID="ORD-101"` and two with `JMSXGroupID="ORD-102"`; check which worker receives messages in each group and explain the limits on completion ordering.
 
-### Câu hỏi phân tích
+### Analysis Questions
 
-1. Nếu broker báo **100 ready** và **20 delivering**, bạn có thể kết luận 20 message đã xử lý thành công chưa? Vì sao?
-2. Một job đã ghi database nhưng worker chết trước JMS commit. Vì sao broker có thể giao lại? Thiết kế `processed_jobs` xử lý vấn đề này thế nào?
-3. Khi worker A chậm nhưng B còn rảnh, những yếu tố nào ngoài CPU có thể khiến A vẫn giữ nhiều message?
-4. Khi nghiệp vụ yêu cầu cập nhật cùng một order đúng thứ tự, tại sao chỉ thêm consumer không giải quyết? Bạn chọn grouping hay version check trong điều kiện nào?
-5. Khi backlog tăng 60 message/phút, vì sao thêm một worker đôi khi không giúp gì nếu database đã bão hòa?
+1. If the broker reports **100 ready** and **20 delivering**, can you conclude that 20 messages have been successfully processed? Why or why not?
+2. A job wrote to the database, then the worker crashed before JMS commit. Why can the broker redeliver it? How does the `processed_jobs` design handle this?
+3. When worker A is slow while B is idle, what factors besides CPU could keep A holding many messages?
+4. When business rules require updates to the same order to execute in order, why doesn't simply adding consumers solve it? Under what conditions would you pick grouping vs. version checks?
+5. When a backlog grows by 60 messages/minute, why might adding another worker do nothing if the database is already saturated?
 
-### Checklist trước khi ứng dụng vào hệ thống thật
+### Pre-Production Checklist
 
-- [ ] Producer gửi đúng **queue** cần chia việc, không nhầm với topic/subscription.
-- [ ] Mỗi worker có kết nối/session JMS độc lập và định danh để truy vết.
-- [ ] Consumer chỉ ACK/commit sau khi nghiệp vụ đạt trạng thái an toàn.
-- [ ] Có khóa idempotency ổn định qua các lần gửi lại và ràng buộc dữ liệu chống trùng.
-- [ ] Có chính sách redelivery/backoff/DLQ đã thử với lỗi tạm thời và lỗi vĩnh viễn.
-- [ ] Đã đo backlog, in-flight, processing latency và giới hạn tài nguyên trước khi scale.
-- [ ] Nếu cần bảo đảm thứ tự theo khóa, đã có grouping/versioning thay vì mặc định trông chờ FIFO hoàn tất.
-- [ ] Đã kiểm tra chênh lệch cấu hình giữa Classic và Artemis nếu hệ thống phải hỗ trợ cả hai.
+- [ ] Producers send to the right **queue** for load sharing, not confused with a topic/subscription.
+- [ ] Each worker has an independent JMS connection/session and an identifier for tracing.
+- [ ] Consumers ACK/commit only after business state reaches a safe point.
+- [ ] A stable idempotency key across retries and a data-layer deduplication constraint are in place.
+- [ ] Redelivery/backoff/DLQ policies are tested for both transient and permanent errors.
+- [ ] Backlog, in-flight count, processing latency, and resource limits are measured before scaling.
+- [ ] If per-key ordering is required, grouping/versioning is implemented instead of relying on FIFO completion.
+- [ ] Configuration differences between Classic and Artemis are verified if both must be supported.
 
-**Kết luận:** Mô hình **competing consumers** cho phép nhiều worker chia việc trên **cùng một queue** và tăng khả năng xử lý bằng cách bổ sung năng lực tiêu thụ. Giá trị của mô hình đến từ việc kết hợp đúng dispatch, ACK/commit, redelivery, idempotency, kiểm soát thứ tự và điều tiết tải. **Một message được giao cho một consumer trong một lần phân phối không đồng nghĩa một thao tác nghiệp vụ chỉ chạy đúng một lần**; đó là ranh giới quan trọng nhất khi đưa ActiveMQ vào quy trình có trạng thái và dữ liệu thật.
+**Conclusion:** The **competing consumers** pattern enables multiple workers to share work from **one queue** and scale processing by adding consumer capacity. Its reliability comes from properly combining dispatch, ACK/commit, redelivery, idempotency, ordering control, and load throttling. **Delivering a message to one consumer in a single delivery attempt does not mean a business operation runs only once**; that is the most important boundary when integrating ActiveMQ into stateful workflows with real data.

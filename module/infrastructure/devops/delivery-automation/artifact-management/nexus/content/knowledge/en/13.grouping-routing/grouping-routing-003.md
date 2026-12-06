@@ -1,127 +1,127 @@
-# Phân biệt quyền truy cập qua group và truy cập trực tiếp thành viên trong Nexus Repository
+# Distinguishing Group Access Permissions from Direct Member Access in Nexus Repository
 
-## 1. Bối cảnh: cùng một artifact, hai URL, hai kết quả
+## 1. Context: One Artifact, Two URLs, Two Outcomes
 
-Trong hệ thống **Sonatype Nexus Repository**, các **group repository** thường là điểm truy cập duy nhất để Maven, Gradle, npm hoặc Docker tải dependency từ nhiều **hosted** và **proxy repository**. Nhờ group, developer không phải cấu hình từng kho riêng lẻ; quản trị viên có thể thay đổi danh sách thành viên, thứ tự tra cứu và upstream mà không sửa hàng loạt pipeline.
+In **Sonatype Nexus Repository**, **group repositories** often act as the single entry point for Maven, Gradle, npm, or Docker to download dependencies from multiple **hosted** and **proxy repositories**. Thanks to groups, developers do not have to configure each repository individually; administrators can update membership, lookup order, and upstreams without modifying dozens of pipelines.
 
-Tuy nhiên, group còn tạo ra một quy tắc **phân quyền rất quan trọng**:
+However, groups also establish a **critical authorization rule**:
 
-> **Quyền được cấp trên group cho phép truy cập nội dung của các member thông qua endpoint của group, kể cả member lồng nhau; nhưng không tự cấp quyền dùng endpoint trực tiếp của member.**
+> **Permissions granted on a group allow access to member content through the group endpoint, including nested members; they do not automatically grant access to a member's direct endpoint.**
 
-Ví dụ, user `dev-a` chỉ được cấp quyền `read` trên `maven-team-a`. Group này chứa `team-a-releases` và `maven-central`. User có thể tải JAR đang nằm trong `team-a-releases` qua:
+For example, user `dev-a` only has `read` permission on `maven-team-a`. This group contains `team-a-releases` and `maven-central`. The user can download a JAR residing in `team-a-releases` via:
 
 ```text
 GET https://nexus.example.com/repository/maven-team-a/com/acme/team-a/sdk/1.2.0/sdk-1.2.0.jar
 ```
 
-Nhưng khi dùng URL trực tiếp:
+Yet when calling the direct URL:
 
 ```text
 GET https://nexus.example.com/repository/team-a-releases/com/acme/team-a/sdk/1.2.0/sdk-1.2.0.jar
 ```
 
-user này **không đương nhiên được phép đọc**. Nếu không có privilege khác cấp quyền trực tiếp, thao tác sẽ bị từ chối. Trái lại, nếu một user đã có quyền đọc member nhưng không có quyền đọc group, không thể suy ra họ được phép dùng URL group.
+this user is **not automatically permitted to read**. Without another privilege granting direct access, the request is denied. Conversely, if a user has direct read permission on a member but lacks read permission on the group, you cannot infer they are allowed to use the group URL.
 
-**Vì sao phải hiểu điều này?** Việc vô tình đặt một repository bí mật vào group mà nhiều người được đọc có thể khiến artifact bí mật xuất hiện qua group **mặc dù người dùng không thể tải trực tiếp từ repository đó**. Đây là hệ quả thiết kế của quyền group, không phải cơ chế “member luôn ưu tiên chặn” như nhiều người tưởng.
+**Why does this matter?** Accidentally placing a confidential repository into a widely readable group can expose confidential artifacts through the group **even though users cannot download directly from that repository**. This is an intentional consequence of group permissions, not a "member permissions always override to block" mechanism as many people assume.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Mô tả cách group repository tìm kiếm component và cách quyền group có hiệu lực với các **member trực tiếp và gián tiếp**.
-2. Phân biệt `read`, `browse`, `add`, `edit`, `delete` và quyền quản trị repository.
-3. Dự đoán kết quả khi user gọi **URL group** hoặc **URL member** với những role khác nhau.
-4. Thiết kế group riêng theo nhóm người dùng để tránh lộ repository nội bộ.
-5. Kiểm thử quyền qua API/client Maven, npm và Docker, phân biệt lỗi quyền với lỗi group order, URL hoặc cache.
-6. Nhận diện các vấn đề bảo mật từng được Sonatype công bố đối với quyền group/member và áp dụng bản vá thích hợp.
+1. Describe how a group repository locates components and how group permissions apply to **direct and transitive members**.
+2. Distinguish `read`, `browse`, `add`, `edit`, `delete`, and repository admin privileges.
+3. Predict outcomes when users call a **group URL** or **member URL** with different roles.
+4. Design separate groups per user audience to prevent exposing internal repositories.
+5. Test permissions via API/Maven, npm, and Docker clients, separating permission errors from group order, URL, or cache issues.
+6. Recognize security advisories previously published by Sonatype regarding group/member permissions and apply appropriate patches.
 
-> **Phạm vi:** Tài liệu áp dụng cho Sonatype Nexus Repository 3 trong chuỗi artifact/CI-CD. Tên kho, URL và người dùng đều là ví dụ. Những tính năng đặc thù format, edition hoặc Nexus Cloud có thể khác nhau; đối chiếu tài liệu và bản đang triển khai trước khi thay đổi quyền production.
+> **Scope:** Applies to Sonatype Nexus Repository 3 in artifact/CI-CD pipelines. Repository names, URLs, and users are examples. Format-specific features, editions, or Nexus Cloud may behave differently; verify against documentation and your deployed version before changing production permissions.
 
-## 2. Group repository thực sự hoạt động thế nào?
+## 2. How Does a Group Repository Actually Work?
 
-Một **group repository** tập hợp các repository **cùng format tương thích** thành một endpoint để tải nội dung. Thành viên có thể là hosted, proxy hoặc một group khác khi format và cấu hình cho phép. Ví dụ Maven:
+A **group repository** combines repositories of **compatible formats** into a single download endpoint. Members can be hosted, proxy, or another group where format and configuration allow. Maven example:
 
 ```mermaid
 flowchart TD
     C["Maven / Gradle / CI"] -->|"GET /repository/maven-team-a/..."| G["maven-team-a<br/>group"]
-    G -->|"1. tìm trước"| H["team-a-releases<br/>hosted"]
-    G -->|"2. tìm tiếp"| P["maven-central<br/>proxy"]
+    G -->|"1. search first"| H["team-a-releases<br/>hosted"]
+    G -->|"2. search next"| P["maven-central<br/>proxy"]
     P --> UP["Maven Central upstream"]
     CI["Publisher CI"] -->|"PUT /repository/team-a-releases/..."| H
 ```
 
-**Thứ tự member** có ý nghĩa: khi các thành viên chứa cùng một tọa độ/path, thành viên được ưu tiên có thể quyết định phiên bản mà group trả về. Phân quyền và thứ tự tra cứu là **hai chiều độc lập**. User có thể được đọc group nhưng vẫn nhận artifact không mong đợi nếu group member order hoặc cache không đúng.
+**Member order** matters: when members contain the same coordinate/path, higher-priority members can determine which copy the group returns. Authorization and lookup order are **two independent dimensions**. A user may be permitted to read a group yet still receive an unexpected artifact if group member order or caching is misconfigured.
 
-### 2.1. Ba lớp URL
+### 2.1. Three URL Layers
 
-| Loại | Ví dụ NXRM3 | Mục đích |
+| Type | NXRM3 example | Purpose |
 |---|---|---|
-| Group endpoint | `/repository/maven-team-a/` | Download dependency từ nhiều member |
-| Hosted member endpoint | `/repository/team-a-releases/` | Download trực tiếp khi được cấp quyền, thường cũng là đích publish |
-| Proxy member endpoint | `/repository/maven-central/` | Download trực tiếp qua proxy nếu được cấp quyền |
+| Group endpoint | `/repository/maven-team-a/` | Download dependencies from multiple members |
+| Hosted member endpoint | `/repository/team-a-releases/` | Direct download when permitted; typically also the publish target |
+| Proxy member endpoint | `/repository/maven-central/` | Direct download via proxy when permitted |
 
-Tên endpoint nằm sau `/repository/` do cấu hình Nexus quyết định. Nếu triển khai có reverse proxy hoặc context path, đường dẫn public phải được điều chỉnh đúng. Docker có cơ chế registry routing riêng, không thể áp dụng nguyên vẹn cách ghép URL Maven cho Docker image.
+The endpoint name after `/repository/` is determined by Nexus configuration. If deployments use a reverse proxy or context path, public paths must be adjusted accordingly. Docker uses its own registry routing; Maven URL patterns cannot be applied verbatim to Docker images.
 
-### 2.2. Group không phải bản sao của member
+### 2.2. A Group Is Not a Copy of Its Members
 
-Group không tự nhân bản mọi artifact về một blob store riêng rồi cấp quyền lên bản sao đó. Đường tải qua group thực chất truy xuất dữ liệu của các member theo thứ tự/định tuyến hiện hữu. Vì vậy:
+A group does not replicate every artifact into a separate blob store and enforce permissions on that copy. Downloads via a group actually retrieve member data according to current order/routing. Therefore:
 
-- Sửa **membership/order** của group có thể thay đổi ngay tập nội dung mà user được đọc qua URL group.
-- Xóa một member khỏi group **không tự xóa artifact** đang nằm trong hosted/proxy member đó.
-- Cấp quyền đọc member **không tự cấp quyền đọc group**.
-- Cấp quyền đọc group làm cho nội dung của member có thể truy cập **qua group**, ngay cả khi user không được gọi trực tiếp URL member.
+- Editing group **membership/order** can immediately change the set of content users can read via the group URL.
+- Removing a member from a group **does not delete artifacts** stored inside that hosted/proxy member.
+- Granting read access on a member **does not grant read access on the group**.
+- Granting read access on a group makes member content accessible **via the group**, even if users cannot call the member URL directly.
 
-## 3. Quy tắc cốt lõi: quyền group có hiệu lực theo đường request
+## 3. Core Rule: Group Permissions Apply Along the Request Path
 
-Theo tài liệu **Privileges** và **Repository Types** của Sonatype:
+According to Sonatype's **Privileges** and **Repository Types** documentation:
 
-1. User được cấp `read`/`browse` trên group có thể thực hiện hành động tương ứng với **nội dung của các member** khi request **đi qua endpoint group**.
-2. Quyền này áp dụng cho các member **trực tiếp và gián tiếp** (transitive members), nghĩa là member trong group lồng nhau cũng có thể được truy xuất qua group cha.
-3. **Quyền group không tự cấp quyền gọi trực tiếp member endpoint.** Direct request phải được cấp privilege hợp lệ cho member đó, hoặc có một privilege rộng hơn khác thật sự cho phép.
-4. Quyền kiểm soát theo **endpoint và privilege** được dùng trong request. Không thể chỉ nhìn tên repository đang giữ blob rồi kết luận user được/không được tải.
+1. A user granted `read`/`browse` on a group can perform those actions against **member content** when requests **go through the group endpoint**.
+2. This permission applies to both **direct and transitive members**, meaning members inside nested groups can also be accessed through the parent group.
+3. **Group permissions do not grant direct access to a member endpoint.** Direct requests require a valid privilege for that member, or another broader privilege that permits it.
+4. Permissions are evaluated per **endpoint and privilege** used in the request. You cannot look solely at the repository holding the blob to conclude whether a user can download it.
 
-### 3.1. Ma trận ba tài khoản
+### 3.1. Three-Account Matrix
 
-Giả sử có:
+Suppose we have:
 
 ```text
 maven-team-a (group)
   - team-a-releases (hosted)
   - maven-central   (proxy)
 
-Các URL cần thử:
+URLs to test:
   Group : /repository/maven-team-a/...
   Member: /repository/team-a-releases/...
 ```
 
-Và ba user lab:
+And lab users:
 
-| User / role | Quyền `read` trên group | Quyền `read` trên member | GET qua group | GET trực tiếp member |
+| User / role | `read` on group | `read` on member | GET via group | Direct member GET |
 |---|---:|---:|---|---|
-| `group-reader` | Có | Không | **Được phép** nếu artifact tồn tại | **Không được phép**, nếu không có quyền khác |
-| `member-reader` | Không | Có | **Không mặc nhiên được phép** | **Được phép** nếu artifact tồn tại |
-| `both-reader` | Có | Có | **Được phép** | **Được phép** |
-| `no-reader` | Không | Không | **Không được phép** | **Không được phép** |
+| `group-reader` | Yes | No | **Allowed** if artifact exists | **Denied**, unless granted elsewhere |
+| `member-reader` | No | Yes | **Not automatically allowed** | **Allowed** if artifact exists |
+| `both-reader` | Yes | Yes | **Allowed** | **Allowed** |
+| `no-reader` | No | No | **Denied** | **Denied** |
 
-Các kết quả trên giả định đã **xác thực thành công**, đúng version/URL, artifact có thật, không có privilege bổ sung, không có content selector hạn chế đường dẫn, anonymous role không vô tình cấp quyền và không có tình trạng lỗi mạng. Một số endpoint có thể trả HTTP **401, 403 hoặc 404** khi từ chối; không dùng duy nhất mã HTTP để suy ra chắc chắn nguyên nhân nếu chưa xem log/quyền.
+These outcomes assume **successful authentication**, valid version/URL, existing artifact, no extra privileges, no restricting content selector, no accidental anonymous role grant, and no network errors. Some endpoints return HTTP **401, 403, or 404** when denying access; do not rely solely on the HTTP code to diagnose the cause without inspecting logs and permissions.
 
-### 3.2. Group lồng nhau
+### 3.2. Nested Groups
 
 ```mermaid
 flowchart TD
-    GA["team-a-public<br/>group cha"] --> GH["team-a-internal<br/>group con"]
+    GA["team-a-public<br/>parent group"] --> GH["team-a-internal<br/>child group"]
     GA --> MC["maven-central<br/>proxy"]
     GH --> HR["team-a-releases<br/>hosted"]
     GH --> HS["team-a-snapshots<br/>hosted"]
 ```
 
-Nếu user có quyền đọc `team-a-public`, theo cơ chế quyền group họ có thể đọc nội dung từ `team-a-releases` và `team-a-snapshots` **qua URL của `team-a-public`**, dù không có quyền trực tiếp vào hai hosted member. Không nên coi group con hay quyền trực tiếp trên member là một lớp “chặn cuối” đối với user đã được quyền đọc group cha.
+If a user has read permission on `team-a-public`, under the group permission model they can read content from `team-a-releases` and `team-a-snapshots` **via the `team-a-public` URL**, even without direct permissions on those two hosted members. Never treat a child group or direct member permissions as a "final barrier" against users who already hold read access to the parent group.
 
-### 3.3. Privilege của Nexus là quyền cho phép, không phải lệnh từ chối
+### 3.3. Nexus Privileges Are Additive Grants, Not Deny Rules
 
-Nexus sử dụng mô hình **role-based access control (RBAC)**. Privilege gắn vào role, role gắn cho user/group. Một user có nhiều role sẽ nhận **hợp quyền được cấp**.
+Nexus uses **role-based access control (RBAC)**. Privileges attach to roles, and roles attach to users/groups. A user with multiple roles receives the **union of granted permissions**.
 
-Ví dụ:
+Example:
 
 ```text
 Role A:
@@ -130,29 +130,29 @@ Role A:
 Role B:
   nx-repository-view-maven2-*-read
 
-User có cả hai role:
-  Role A không thể "thu hồi" quyền wildcard đã được Role B cấp.
+User with both roles:
+  Role A cannot "revoke" the wildcard privilege granted by Role B.
 ```
 
-Vì vậy, nếu user tải trực tiếp một member “dù chỉ được cấp group read trong role vừa xem”, hãy kiểm tra **toàn bộ role, wildcard privilege và anonymous access** của tài khoản đó. Một privilege hẹp không giới hạn được privilege rộng hơn đã cấp ở role khác.
+Thus, if a user downloads directly from a member "even though the role I checked only granted group read," inspect **all roles, wildcard privileges, and anonymous access** for that account. A narrow privilege never restricts a broader privilege granted in another role.
 
-Nguồn: [Privileges](https://help.sonatype.com/en/privileges.html), [Repository Types](https://help.sonatype.com/en/repository-types.html), [Access Control](https://help.sonatype.com/en/access-control.html).
+Sources: [Privileges](https://help.sonatype.com/en/privileges.html), [Repository Types](https://help.sonatype.com/en/repository-types.html), [Access Control](https://help.sonatype.com/en/access-control.html).
 
-## 4. Hiểu đúng từng action và các loại privilege
+## 4. Understanding Actions and Privilege Types
 
-Quyền đọc artifact, duyệt cây thư mục và quản trị cấu hình repository là các khả năng khác nhau.
+Reading artifacts, browsing directory trees, and administering repository configurations are distinct capabilities.
 
-| Action / privilege | Ý nghĩa thường gặp | Cần lưu ý khi dùng group |
+| Action / privilege | Typical meaning | Group considerations |
 |---|---|---|
-| `read` trong `nx-repository-view` | Tải nội dung artifact qua URL repository | Group read cho phép tải nội dung member **thông qua group** |
-| `browse` trong `nx-repository-view` | Xem nội dung qua Browse/tree phù hợp quyền | Không đồng nghĩa tải được JAR; Browse có thể cần quyền xem thư mục trung gian |
-| `add` trong `nx-repository-view` | Thêm artifact mới vào repository có cơ chế ghi phù hợp | Nên cấp trực tiếp cho hosted publish; không mặc định mọi group nhận publish |
-| `edit` trong `nx-repository-view` | Chỉnh nội dung đã có khi format/policy cho phép | Không vượt qua deployment policy hoặc biến group thành hosted |
-| `delete` trong `nx-repository-view` | Xóa nội dung nếu được phép | Hạn chế cho operator; không cấp rộng trên group |
-| `nx-repository-admin-...` | Xem/sửa/tạo/xóa **cấu hình repository** tùy action | Đặc biệt nhạy cảm với **thêm/sửa group membership** |
-| `nx-search-read` | Cho phép sử dụng chức năng search theo cơ chế bản đang chạy | Không đồng nghĩa có quyền download toàn bộ artifact |
+| `read` in `nx-repository-view` | Download artifact content via repository URL | Group read allows downloading member content **through the group** |
+| `browse` in `nx-repository-view` | View content via Browse/tree per permissions | Does not imply ability to download JARs; Browse may require permissions on intermediate folders |
+| `add` in `nx-repository-view` | Add new artifacts to a writable repository | Should be granted directly to the hosted publish target; do not assume groups accept publishes |
+| `edit` in `nx-repository-view` | Modify existing content when format/policy allows | Does not bypass deployment policies or turn a group into a hosted repo |
+| `delete` in `nx-repository-view` | Delete content if permitted | Restrict to operators; do not grant broadly on groups |
+| `nx-repository-admin-...` | View/edit/create/delete **repository config** per action | Especially sensitive for **adding/editing group membership** |
+| `nx-search-read` | Allows using Search per running version's behavior | Does not imply permission to download all artifacts |
 
-Ví dụ tên privilege (tùy repository/format):
+Example privilege names (vary by repository/format):
 
 ```text
 nx-repository-view-maven2-maven-team-a-read
@@ -162,15 +162,15 @@ nx-repository-view-maven2-team-a-releases-read
 nx-repository-admin-maven2-maven-team-a-edit
 ```
 
-**Khác biệt quan trọng:** `nx-repository-view-...-edit` cho phép sửa **nội dung** theo format/quyền; `nx-repository-admin-...-edit` liên quan sửa **cấu hình repository**, bao gồm khả năng thay membership của group. Không cấp nhầm quyền quản trị group cho người chỉ cần đọc dependency.
+**Critical distinction:** `nx-repository-view-...-edit` permits editing **content** per format/policy; `nx-repository-admin-...-edit` controls editing **repository configuration**, including changing group membership. Do not accidentally grant group admin privileges to users who only need to read dependencies.
 
-Trong các bản Nexus có thay đổi quy định search/browse, quyền `nx-search-read` và `browse` có thể cần để tìm kiếm trong UI; xem hành vi theo release đang chạy. Sonatype ghi nhận từ **3.76.0** search/browse không bắt buộc cấp `read` download như một số bản 3.57–3.75, nên không cấp thêm download chỉ vì user cần tra cứu metadata.
+In Nexus versions where search/browse rules changed, `nx-search-read` and `browse` may be needed for UI search; verify behavior for your running release. Sonatype notes that starting in **3.76.0**, search/browse no longer requires granting `read` download as in some 3.57–3.75 versions, so avoid granting download access just so users can look up metadata.
 
-Nguồn: [Privileges](https://help.sonatype.com/en/privileges.html), [Creating Repositories](https://help.sonatype.com/en/creating-repositories.html).
+Sources: [Privileges](https://help.sonatype.com/en/privileges.html), [Creating Repositories](https://help.sonatype.com/en/creating-repositories.html).
 
-## 5. Trường hợp nguy hiểm: private member trong public group
+## 5. Dangerous Case: Private Member Inside a Public Group
 
-Giả sử nhóm Security có `security-private` (hosted) chứa package nội bộ, chỉ cấp direct read cho nhóm Security. Quản trị viên đưa kho này vào group `maven-public` vốn được tất cả developer đọc.
+Suppose the Security team has `security-private` (hosted) holding internal packages, with direct read granted only to Security. An administrator adds this repo into `maven-public`, which all developers can read.
 
 ```mermaid
 flowchart LR
@@ -180,13 +180,13 @@ flowchart LR
     SOC["Security team only"] -->|"direct read"| SEC
 ```
 
-**Kết quả:** Developer không có direct read của `security-private` vẫn có thể tải các artifact của kho đó **thông qua group**. Vì vậy một repo được gắn nhãn “private” hoặc có role direct hạn chế **không còn thực sự riêng tư** đối với các tài khoản đã được quyền đọc group chứa nó.
+**Result:** Developers without direct read on `security-private` can still download its artifacts **through the group**. A repo labeled "private" or given a restricted direct role **is no longer private** to accounts allowed to read a group containing it.
 
-Đây là **quy tắc cấp quyền được thiết kế** trên group; không nên dựa vào một permission “deny” trên member để kỳ vọng ghi đè quyền group. Cũng không nên cho rằng đổi thứ tự member sẽ bảo đảm bảo mật: nếu một artifact không có ở member trước, group có thể tìm sang member sau.
+This is **by-design group authorization behavior**; do not rely on a "deny" permission on the member hoping to override group permissions. Nor does reordering members ensure security: if an artifact is absent from earlier members, the group can search subsequent members.
 
-### 5.1. Thiết kế nhóm theo phạm vi nhìn thấy
+### 5.1. Designing Groups by Visibility Scope
 
-Một phương án Sonatype khuyến nghị là tạo **group theo team** để giới hạn member mà từng nhóm được thấy:
+A Sonatype-recommended pattern is creating **per-team groups** to bound which members each group can see:
 
 ```text
 common-dependencies (group)
@@ -202,78 +202,78 @@ maven-team-b (group)
   └── common-dependencies (group)
 ```
 
-| Tài khoản | Group URL được cấp `read` | Có thể thấy private member nào qua group? |
+| Account | Group URL granted `read` | Which private member is visible via group? |
 |---|---|---|
-| Developer Team A | `maven-team-a` | `team-a-private`, không mặc định thấy `team-b-private` |
-| Developer Team B | `maven-team-b` | `team-b-private`, không mặc định thấy `team-a-private` |
-| CI shared chỉ cần OSS | `common-dependencies` | Chỉ những kho nằm trong `common-dependencies` |
-| Admin/operator | Theo quyền thực tế | Có thể có quyền rộng; phải kiểm thử bằng tài khoản thường |
+| Team A developer | `maven-team-a` | `team-a-private`; does not see `team-b-private` by default |
+| Team B developer | `maven-team-b` | `team-b-private`; does not see `team-a-private` by default |
+| Shared CI needing only OSS | `common-dependencies` | Only repos inside `common-dependencies` |
+| Admin/operator | Per actual permissions | May hold broad rights; always test with a standard account |
 
-**Nguyên tắc:** Nếu hai nhóm có yêu cầu bí mật khác nhau, không nên cho cả hai cùng đọc một group chứa toàn bộ kho private. Group là **ranh giới cấp quyền đọc** theo đường truy cập; cách phân vùng group phải phản ánh đúng phân loại dữ liệu.
+**Principle:** If two groups have different confidentiality requirements, never let both read a single group containing all private repositories. A group is a **read-access boundary** along the request path; group partitioning must match data classification.
 
-### 5.2. Đánh đổi số lượng group và hiệu năng
+### 5.2. Balancing Group Count and Performance
 
-Không tạo hàng nghìn group/member một cách máy móc. Số lượng lớn có thể làm phức tạp quản trị và tăng chi phí vận hành. Nếu nhu cầu phân chia theo namespace/path lớn, cân nhắc **content selector**, kiến trúc repository partitioning hoặc thiết kế lại package namespace, sau khi phân tích quyền đọc thực tế.
+Do not mechanically create thousands of groups/members. Large counts complicate administration and increase operational overhead. If fine-grained namespace/path partitioning is needed at scale, consider **content selectors**, repository partitioning architecture, or package namespace redesign after analyzing actual read permissions.
 
-### 5.3. Content selector không phải một quyền từ chối
+### 5.3. Content Selectors Are Not Deny Rules
 
-Content selector cho phép cấp quyền đối với **một tập path/namespace** trong repository. Chuỗi áp dụng là:
+Content selectors grant permissions to **a set of paths/namespaces** in a repository. The chain is:
 
 ```text
 Content selector → Repository content-selector privilege → Role → User/group
 ```
 
-Ví dụ điều kiện minh họa muốn giới hạn một namespace Maven:
+Illustrative condition intended to scope a Maven namespace:
 
 ```text
 format == "maven2" and path =^ "/com/acme/team-a/"
 ```
 
-Điều kiện trên là **ví dụ để hiểu cơ chế**, không bảo đảm đã bao quát metadata, thư mục cha, tên file và cách format được Nexus đánh giá. Trước khi dùng trong production:
+This is an **illustrative example** to explain the mechanism; it does not guarantee coverage of metadata, parent folders, filenames, and format evaluation details. Before production use:
 
-1. Dùng giao diện **Preview** selector với đúng repository.
-2. Thử `read` và `browse` bằng tài khoản chỉ có privilege selector, bao gồm thư mục trung gian.
-3. Kiểm tra cả URL group và URL member.
-4. Loại bỏ các wildcard/unrestricted privilege khác có thể cấp quyền rộng hơn.
+1. Use the selector **Preview** UI against the exact repository.
+2. Test `read` and `browse` with an account holding only the selector privilege, including intermediate directories.
+3. Test both the group URL and member URL.
+4. Remove any wildcard/unrestricted privileges that could grant broader access.
 
-**Quan trọng:** Content selector **không thu hồi quyền** mà role khác đã cấp. Nếu user có `read` toàn bộ group thì một selector chỉ đọc Team A trên member không thể hạn chế quyền group này. Sonatype khuyến nghị dùng **separate private hosted repositories** nếu mục tiêu là hạn chế đọc dữ liệu bí mật.
+**Important:** Content selectors **do not revoke permissions** granted by another role. If a user holds full `read` on a group, a selector allowing only Team A on a member cannot restrict that group access. Sonatype recommends **separate private hosted repositories** when the goal is restricting reads of confidential data.
 
-Với Docker, selector có thêm phức tạp vì CLI và REST API có cách ánh xạ path khác nhau, bao gồm request `/v2/`. Không sao chép nguyên biểu thức selector Maven vào Docker registry.
+For Docker, selectors add complexity because CLI and REST API map paths differently, including `/v2/` requests. Never copy Maven selector expressions verbatim into a Docker registry.
 
-Nguồn: [How can I create private repositories in Nexus Repository?](https://support.sonatype.com/hc/en-us/articles/221279107-How-can-I-create-private-repositories-in-Nexus-Repository), [Content Selectors](https://help.sonatype.com/en/content-selectors.html), [Content Selectors and Docker](https://help.sonatype.com/en/content-selectors-and-docker.html).
+Sources: [How can I create private repositories in Nexus Repository?](https://support.sonatype.com/hc/en-us/articles/221279107-How-can-I-create-private-repositories-in-Nexus-Repository), [Content Selectors](https://help.sonatype.com/en/content-selectors.html), [Content Selectors and Docker](https://help.sonatype.com/en/content-selectors-and-docker.html).
 
-## 6. Bài thực hành: cùng một JAR, gọi hai endpoint
+## 6. Hands-on Lab: One JAR, Two Endpoints
 
-Mục tiêu lab là chứng minh **đường request quyết định quyền được kế thừa**, không phải chỉ kiểm tra “user có role nào”. Thử trên Nexus **staging**, dùng artifact **không nhạy cảm**, không đổi quyền production.
+The lab goal is to prove **the request path determines inherited permissions**, not just "which role the user has." Test on Nexus **staging** using a **non-sensitive** artifact without altering production permissions.
 
-### 6.1. Chuẩn bị repository và artifact
+### 6.1. Preparing Repositories and Artifact
 
-Tạo hoặc sử dụng ba repository Maven2 trên staging:
+Create or use three Maven2 repositories on staging:
 
-| Tên | Type | Nội dung |
+| Name | Type | Content |
 |---|---|---|
-| `team-a-releases` | Hosted | JAR/POM thử nghiệm `com.acme.team-a:hello-lib:1.0.0` |
-| `maven-central` | Proxy | Các dependency công cộng |
-| `maven-team-a` | Group | Member theo thứ tự: `team-a-releases`, `maven-central` |
+| `team-a-releases` | Hosted | Test JAR/POM `com.acme.team-a:hello-lib:1.0.0` |
+| `maven-central` | Proxy | Public dependencies |
+| `maven-team-a` | Group | Members in order: `team-a-releases`, `maven-central` |
 
-Artifact thử nghiệm phải được publish bằng tài khoản CI riêng có quyền ghi hosted. **Không dùng user admin để kiểm tra quyền đọc**. Xác minh trước rằng JAR và POM thực sự tồn tại khi truy cập bằng một principal có quyền đọc hợp lệ.
+Publish the test artifact using a dedicated CI account with hosted write permission. **Do not use an admin user to test read permissions.** Verify beforehand that the JAR and POM exist when accessed by a principal with valid read rights.
 
-Đường dẫn Maven đến JAR:
+Maven path to the JAR:
 
 ```text
 com/acme/team-a/hello-lib/1.0.0/hello-lib-1.0.0.jar
 ```
 
-Hai URL cần thử:
+Two URLs to test:
 
 ```text
 https://nexus.example.com/repository/maven-team-a/com/acme/team-a/hello-lib/1.0.0/hello-lib-1.0.0.jar
 https://nexus.example.com/repository/team-a-releases/com/acme/team-a/hello-lib/1.0.0/hello-lib-1.0.0.jar
 ```
 
-### 6.2. Tạo role và tài khoản lab
+### 6.2. Creating Lab Roles and Accounts
 
-Trong **Security → Privileges / Roles / Users** hoặc khu vực tương ứng trên Nexus One UI, tạo:
+In **Security → Privileges / Roles / Users** (or the corresponding Nexus One UI area), create:
 
 **Role `lab-group-reader`**
 
@@ -289,13 +289,13 @@ nx-repository-view-maven2-team-a-releases-read
 nx-repository-view-maven2-team-a-releases-browse
 ```
 
-Tạo user `group-only` và `member-only`, mỗi người chỉ có role tương ứng. Nếu chỉ thử HTTP GET, `read` là privilege quan trọng nhất. Với Browse hoặc Search UI có thể cần thêm `browse` và `nx-search-read`.
+Create users `group-only` and `member-only`, each assigned only their respective role. For HTTP GET tests, `read` is the critical privilege. Browse or Search UI may also require `browse` and `nx-search-read`.
 
-Kiểm tra **Anonymous Access** và role của anonymous user. Nếu anonymous được đọc mọi repository, kết quả lab **không thể hiện** sự khác nhau của group/member: cả hai URL có thể thành công dù tài khoản không được cấp trực tiếp. Loại bỏ các privilege wildcard, role admin, role read từ group khác hoặc anonymous read không mong muốn trên môi trường kiểm thử.
+Check **Anonymous Access** and the anonymous user's roles. If anonymous can read all repositories, the lab **cannot demonstrate** the difference between group and member access: both URLs may succeed even without direct grants. Remove unwanted wildcard privileges, admin roles, cross-group read roles, or anonymous read in the test environment.
 
-### 6.3. Thử bằng HTTP GET
+### 6.3. Testing with HTTP GET
 
-Trên máy lab có `curl`, trong phiên Bash:
+On a lab machine with `curl`, in a Bash session:
 
 ```bash
 export NEXUS_BASE="https://nexus.example.com"
@@ -304,7 +304,7 @@ export JAR_PATH="com/acme/team-a/hello-lib/1.0.0/hello-lib-1.0.0.jar"
 GROUP_URL="$NEXUS_BASE/repository/maven-team-a/$JAR_PATH"
 MEMBER_URL="$NEXUS_BASE/repository/team-a-releases/$JAR_PATH"
 
-# Đăng nhập với user lab, không dùng admin.
+# Log in with the lab user, never admin.
 export NEXUS_USER="group-only"
 read -r -s -p "Nexus password/token: " NEXUS_PASSWORD
 printf '\n'
@@ -322,46 +322,46 @@ curl --silent --show-error \
   "$MEMBER_URL"
 ```
 
-**Điều cần quan sát:**
+**What to observe:**
 
 | Principal | Group GET | Direct member GET |
 |---|---|---|
-| `group-only` (chỉ group read) | Dự kiến 200 | Dự kiến bị từ chối, có thể 401/403/404 theo auth/gateway |
-| `member-only` (chỉ member read) | Dự kiến bị từ chối nếu không có quyền khác | Dự kiến 200 |
+| `group-only` (group read only) | Expect 200 | Expect denied; may be 401/403/404 depending on auth/gateway |
+| `member-only` (member read only) | Expect denied if no other privileges exist | Expect 200 |
 
-Để thử `member-only`, thay `NEXUS_USER` và nhập lại secret của tài khoản đó, sau đó chạy lại cả hai lệnh. Không so checksum nội dung phản hồi lỗi; đó có thể là một trang HTML. Trong lab, dọn những file download thử nghiệm sau khi hoàn tất.
+To test `member-only`, change `NEXUS_USER`, enter that account's secret, and rerun both commands. Do not compute checksums on error responses; they may be HTML error pages. Clean up temporary lab downloads after finishing.
 
-Lệnh `curl` ở trên cố ý **không thêm `--fail`** để còn quan sát mã 401/403/404 trong output. Khi test thực tế, mã 200 cần kèm **checksum đúng**. Mã 404 có thể do asset không tồn tại hoặc cách che giấu quyền, nên cần đối chiếu với principal có quyền trước khi kết luận.
+The `curl` commands intentionally **omit `--fail`** so 401/403/404 status codes appear in output. In real testing, HTTP 200 must also be paired with the **correct checksum**. A 404 can mean either a missing asset or permission-hiding behavior, so cross-check with an authorized principal before concluding.
 
-### 6.4. Kiểm chứng checksum và sự hiện diện
+### 6.4. Verifying Checksums and Presence
 
-Với account được phép đọc qua group:
+With an account permitted to read via the group:
 
 ```bash
 sha256sum /path/to/original/hello-lib-1.0.0.jar \
           /tmp/group-download.bin
 ```
 
-Hai giá trị SHA-256 phải giống nhau, với điều kiện cả hai tệp là cùng bản build. Nếu group GET trả 200 nhưng checksum khác direct member, kiểm tra **trùng tọa độ trong member khác**, thứ tự group và cache. Đây không mặc nhiên là lỗi permission.
+Both SHA-256 values must match, assuming both come from the same build. If group GET returns 200 with a different checksum from the direct member, check for **duplicate coordinates in another member**, group order, and caching. That is not automatically a permissions bug.
 
-### 6.5. Thử Browse và Search riêng
+### 6.5. Testing Browse and Search Separately
 
-Thử đăng nhập giao diện Nexus bằng `group-only`:
+Log into the Nexus UI as `group-only`:
 
-1. Duyệt cây `maven-team-a` nếu user có quyền `browse`.
-2. Thử duyệt `team-a-releases` trực tiếp; đừng mặc định nó hiển thị chỉ vì có quyền trên group.
-3. Với chức năng Search, kiểm tra `nx-search-read` và hành vi phiên bản đang chạy.
-4. Nếu dùng content selector, kiểm tra cả **thư mục cha** của namespace. Selector chỉ khớp file nhưng không khớp thư mục trung gian có thể làm Browse hiển thị rỗng dù GET theo path chính xác vẫn thành công.
+1. Browse the `maven-team-a` tree if the user has `browse` permission.
+2. Try browsing `team-a-releases` directly; do not assume it appears just because group access is granted.
+3. For Search, check `nx-search-read` and your running version's behavior.
+4. If using content selectors, verify **parent folders** in the namespace. A selector matching only files without matching intermediate folders can make Browse appear empty even when direct-path GETs succeed.
 
-**Không coi “không thấy Browse” là bằng chứng không tải được file**, hoặc “search thấy metadata” là bằng chứng chắc chắn có thể download. `read`, `browse` và `search` là những phép kiểm tra khác nhau.
+**Do not treat "missing from Browse" as proof a file cannot be downloaded**, or "Search shows metadata" as proof it can definitely be downloaded. `read`, `browse`, and `search` are separate checks.
 
-## 7. Mô hình CI: đọc qua group, publish trực tiếp hosted
+## 7. CI Model: Read via Group, Publish Directly to Hosted
 
-Với CI của Team A:
+For Team A's CI:
 
-- **Download dependencies** qua `maven-team-a` bằng quyền `read` trên group.
-- **Publish release** vào `team-a-releases` bằng quyền `add` trên hosted và các quyền bổ sung thực sự cần cho Maven metadata, tùy deployment policy.
-- **Không cấp** `repository-admin-edit` cho pipeline chỉ cần deploy; pipeline không cần sửa member/group.
+- **Download dependencies** via `maven-team-a` using group `read` permission.
+- **Publish releases** to `team-a-releases` using hosted `add` permission plus any extra permissions required for Maven metadata, depending on deployment policy.
+- **Never grant** `repository-admin-edit` to pipelines that only deploy; pipelines do not need to edit group membership.
 
 ```mermaid
 flowchart LR
@@ -371,9 +371,9 @@ flowchart LR
     CI -->|"mvn deploy / hosted add"| H
 ```
 
-### 7.1. Cấu hình Maven client
+### 7.1. Maven Client Configuration
 
-Ví dụ `settings.xml` có mirror để đọc dependency qua group. Đây là fragment đặt trong `<settings>`:
+Example `settings.xml` with a mirror to read dependencies through the group. This fragment goes inside `<settings>`:
 
 ```xml
 <mirrors>
@@ -385,7 +385,7 @@ Ví dụ `settings.xml` có mirror để đọc dependency qua group. Đây là 
 </mirrors>
 ```
 
-Khi group yêu cầu authentication, credential **đọc** nằm trong phần `servers` với `server.id = team-a-mirror`. Trong project/parent POM, URL **publish** phải trỏ hosted:
+When the group requires authentication, **read** credentials live under `servers` with `server.id = team-a-mirror`. In the project/parent POM, the **publish** URL must point to hosted:
 
 ```xml
 <distributionManagement>
@@ -396,103 +396,103 @@ Khi group yêu cầu authentication, credential **đọc** nằm trong phần `s
 </distributionManagement>
 ```
 
-Trong `settings.xml`, thêm `server` có ID `team-a-publish` và credential **ghi** phù hợp. Maven lấy credential theo **ID của endpoint** mà client kết nối; không dựa vào tên member đang giữ blob. Nếu project dùng snapshot, khai báo thêm `snapshotRepository` trỏ hosted snapshot và role publish tương ứng.
+In `settings.xml`, add a `server` with ID `team-a-publish` and appropriate **write** credentials. Maven looks up credentials by the **ID of the endpoint** the client connects to, not by the name of the member holding blobs. If the project uses snapshots, also declare `snapshotRepository` pointing to the hosted snapshot repo with the corresponding publish role.
 
-**Kết luận:** Cùng một JAR có thể được **đọc** bằng credential chỉ có group read nhưng phải **publish** bằng credential có quyền ghi hosted. Đây là mô hình ủy quyền theo đường request.
+**Conclusion:** The exact same JAR can be **read** with credentials having only group read, yet must be **published** with credentials having hosted write permissions. This is request-path-based authorization.
 
-### 7.2. Gradle, npm và Docker
+### 7.2. Gradle, npm, and Docker
 
-Trong Gradle, `repositories { ... }` dùng để **resolve**, còn `publishing.repositories { ... }` dùng để **publish**. Group endpoint nên phục vụ phía đọc; Maven hosted trực tiếp làm đích ghi, kèm credential riêng.
+In Gradle, `repositories { ... }` is used to **resolve**, whereas `publishing.repositories { ... }` is used to **publish**. The group endpoint should serve reads, and the direct Maven hosted repo should be the write target with separate credentials.
 
-Với npm, client có thể cài package qua `npm-group` rồi publish trực tiếp vào `npm-hosted`. Một số cấu hình npm group có **Writable Repository** cho phép chuyển request ghi đến một hosted target, nhưng phải cấu hình/kiểm thử cụ thể và phụ thuộc format. **Không suy ra quyền read group tự cho phép publish.** Docker cũng có writable group trong format được hỗ trợ; endpoint phụ thuộc registry routing, không giống Maven URL.
+With npm, clients can install packages through `npm-group` and publish directly to `npm-hosted`. Some npm group configurations offer a **Writable Repository** setting to forward writes to a hosted target, though this must be explicitly configured/tested and depends on format support. **Never assume group read permission enables publishing.** Docker also supports writable groups in supported formats; endpoints depend on registry routing rather than Maven-style URLs.
 
-Docker còn yêu cầu hiểu đường `/v2/`, Docker Bearer Token Realm và cách content selector được đánh giá khác nhau giữa CLI và REST API. Không dùng nguyên biểu thức selector Maven hoặc cấu trúc URL Maven cho Docker.
+Docker also requires understanding `/v2/` paths, Docker Bearer Token Realm, and how content selectors evaluate differently between CLI and REST API. Never apply Maven selector expressions or Maven URL structures directly to Docker.
 
-Nguồn: [Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html), [Content Selectors and Docker](https://help.sonatype.com/en/content-selectors-and-docker.html).
+Sources: [Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html), [Content Selectors and Docker](https://help.sonatype.com/en/content-selectors-and-docker.html).
 
-## 8. Phân biệt group membership, routing rule và security privilege
+## 8. Distinguishing Group Membership, Routing Rules, and Security Privileges
 
-| Cơ chế | Áp dụng ở đâu | Trả lời câu hỏi | Không có tác dụng gì |
+| Mechanism | Where it applies | Question it answers | What it does NOT do |
 |---|---|---|---|
-| **Group membership/order** | Group repository | “Những member nào được tra cứu và theo thứ tự nào?” | Không tự cấp quyền trực tiếp vào member |
-| **Routing rule** | Rule dùng chung được gắn vào **proxy repository** | “Path/namespace nào được phép truy vấn upstream?” | Không thay thế privilege hay role của user |
-| **RBAC + content selector** | Security, repository và namespace | “Ai được đọc/ghi nội dung theo endpoint/path nào?” | Không tự thay đổi group member order |
+| **Group membership/order** | Group repository | "Which members are searched and in what order?" | Does not grant direct access to members |
+| **Routing rule** | Shared rule attached to a **proxy repository** | "Which paths/namespaces may query upstream?" | Does not replace user privileges or roles |
+| **RBAC + content selector** | Security, repositories, and namespaces | "Who can read/write content at which endpoint/path?" | Does not change group member order |
 
-Ví dụ, routing rule chặn namespace `com/acme/private` không được proxy ra Maven Central. Điều này giúp kiểm soát **lưu lượng tới upstream** và giảm rủi ro dependency confusion, nhưng **không phải quyền từ chối** đối với một hosted member có cùng namespace. Nếu muốn ngăn user đọc package private, cần thiết kế membership và role đúng.
+For example, a routing rule blocks `com/acme/private` from being proxied to Maven Central. This controls **upstream traffic** and reduces dependency confusion risks, yet it is **not a deny rule** on a hosted member sharing that namespace. To stop users from reading private packages, design membership and roles properly.
 
-Tương tự, nếu `group-only` bị từ chối khi gọi trực tiếp member, đổi routing rule sẽ không tự tạo direct privilege.
+Similarly, if `group-only` is denied when calling a member directly, changing routing rules will not grant direct privileges.
 
-### Trùng cùng một GAV ở hai member
+### Same GAV in Two Members
 
-Nếu `com.acme:utils:1.0.0` xuất hiện trong cả `team-a-releases` và `maven-central`:
+If `com.acme:utils:1.0.0` exists in both `team-a-releases` and `maven-central`:
 
-- Group ưu tiên **thứ tự member**, có thể trả bản từ hosted trước.
-- Privilege group quyết định user có thể tải **qua group**.
-- Version policy, cache và metadata có thể ảnh hưởng bản client thấy.
-- Direct member URL được kiểm tra quyền **riêng** và có thể trả bản khác.
+- The group follows **member order**, potentially returning the hosted copy first.
+- Group privileges determine whether the user can download **via the group**.
+- Version policies, caches, and metadata can affect what the client receives.
+- Direct member URLs are checked against **separate** permissions and may return a different copy.
 
-Nếu checksum group khác checksum direct member, điều tra trùng GAV, order và cache; **không tự kết luận có lỗ hổng phân quyền**. Nên quản lý namespace/GAV để tránh xung đột với nguồn công cộng.
+If the group checksum differs from the direct member checksum, investigate GAV collisions, ordering, and caching; **do not jump to assuming an authorization vulnerability**. Manage namespaces/GAVs to avoid conflicts with public sources.
 
-Nguồn: [Routing Rules](https://help.sonatype.com/en/routing-rules.html), [Repository Types](https://help.sonatype.com/en/repository-types.html).
+Sources: [Routing Rules](https://help.sonatype.com/en/routing-rules.html), [Repository Types](https://help.sonatype.com/en/repository-types.html).
 
-## 9. Lưu ý bảo mật và bản vá: quyền group/member năm 2026
+## 9. Security Notes and Patches: Group/Member Permissions in 2026
 
-**Phân biệt hai loại hiện tượng:**
+**Distinguish two categories of behavior:**
 
-- **Hành vi có chủ đích:** người đã được quyền đọc group có thể tải nội dung member **qua group endpoint**. Vì thế đưa repository private vào group public là sai sót thiết kế nhóm/role dù phần mềm không có lỗ hổng.
-- **Lỗ hổng phân quyền:** ở một số release cũ, user có thể thực hiện hành động mà mô hình permission **không cho phép**, chẳng hạn thêm member vào group khi không được quyền đọc member hoặc truy xuất metadata nội bộ qua API.
+- **Intended behavior:** users with read access on a group can download member content **through the group endpoint**. Putting a private repository inside a public group is therefore a group/role design mistake, even without any software bug.
+- **Authorization vulnerabilities:** in certain older releases, users could perform actions **forbidden by the permission model**, such as adding a member to a group without read/browse permissions on that member, or retrieving internal member metadata via API.
 
-Sonatype đã công bố những advisory có liên quan trực tiếp:
+Sonatype published directly relevant advisories:
 
-| Advisory | Phạm vi ảnh hưởng được công bố | Bản đã sửa | Vấn đề bảo mật |
+| Advisory | Disclosed affected range | Fixed in | Security issue |
 |---|---|---|---|
-| **CVE-2026-113368**, 04/11/2026 | Nexus Repository 3 CE/Pro **3.0.0 đến trước 3.98.0** | **3.98.0** | User có quyền **add/edit group repository** có thể thêm member mà họ không có quyền read/browse, rồi đọc nội dung member qua group |
-| **CVE-2026-77122**, 02/09/2026 | Nexus Repository 3 CE/Pro **3.38.0 đến trước 3.96.0** | **3.96.0** | User có quyền read/browse group nhưng không có direct member permission có thể lấy **metadata cấu hình member** qua API, gồm remote URL của proxy trong một số trường hợp |
+| **CVE-2026-113368**, 2026-11-04 | Nexus Repository 3 CE/Pro **3.0.0 to before 3.98.0** | **3.98.0** | Users with **add/edit group repository** permission could add members they lacked read/browse access on, then read member content via the group |
+| **CVE-2026-77122**, 2026-09-02 | Nexus Repository 3 CE/Pro **3.38.0 to before 3.96.0** | **3.96.0** | Users with group read/browse but without direct member permission could fetch **member configuration metadata** via API, including proxy remote URLs in some cases |
 
-**CVE-2026-113368 không đồng nghĩa “group read là lỗ hổng”.** Vấn đề nằm ở quyền **thay đổi membership** khi user đáng lẽ không được phép đưa member nhạy cảm vào group. Sonatype cho biết bản vá 3.98.0 kiểm tra **thành viên mới được thêm**, không tự sửa những group có member không phù hợp đã được tạo trước đó. Vì vậy:
+**CVE-2026-113368 does not mean "group read is a vulnerability."** The flaw was in **modifying membership** when a user should not have been allowed to add a sensitive member to a group. Sonatype states the 3.98.0 patch validates **newly added members**, and does not automatically clean up improperly populated groups created beforehand. Therefore:
 
-1. **Nâng cấp** các instance CE/Pro bị ảnh hưởng lên bản đã sửa hoặc bản mới được hỗ trợ.
-2. **Rà soát các group hiện hữu sau nâng cấp**, đặc biệt group public/team shared có member private; loại bỏ member không nên được các user group thấy.
-3. Chỉ cấp `nx-repository-admin-<format>-<group>-add/edit` cho người quản trị thực sự đáng tin cậy; không cấp các quyền này cho anonymous hoặc CI chỉ cần read/publish.
-4. Theo dõi thay đổi membership qua quy trình change control; kiểm tra người có quyền sửa group có được phép đọc các member mà họ thêm vào.
+1. **Upgrade** affected CE/Pro instances to the patched release or a newer supported version.
+2. **Audit existing groups after upgrading**, especially public/team-shared groups containing private members; remove members that group users should not see.
+3. Grant `nx-repository-admin-<format>-<group>-add/edit` only to trusted administrators; never grant these to anonymous or read/publish-only CI accounts.
+4. Track membership changes under change control; verify users allowed to edit groups are also authorized to read any members they add.
 
-**CVE-2026-77122 khác với việc download artifact.** Lỗ hổng liên quan **metadata về cấu hình repository member**, không phải việc group read bình thường cho phép client đọc blob qua group. Khi điều tra user đọc được remote URL của proxy bằng API trên một bản cũ, không nên coi đó là hành vi direct member read được cho phép theo thiết kế.
+**CVE-2026-77122 differs from artifact downloads.** It involves **metadata about member repository configurations**, not normal group read allowing clients to download blobs through a group. When investigating a user who read a proxy's remote URL via API on an older release, do not assume direct member read was permitted by design.
 
-**Phiên bản Cloud:** Nexus Repository Cloud có lịch phát hành/sửa lỗi khác self-hosted. Không tự áp dụng mã phiên bản CE/Pro ở bảng để kết luận Cloud đã vá hay chưa; xem security advisory và release notes tương ứng với deployment.
+**Cloud version:** Nexus Repository Cloud follows a different release/patching cadence from self-hosted. Do not apply CE/Pro version numbers in the table to determine whether Cloud is patched; check the security advisories and release notes for your deployment.
 
-Nguồn:
+Sources:
 
 - [Sonatype Security Advisory – CVE-2026-113368](https://support.sonatype.com/hc/en-us/articles/56599581299987-CVE-2026-113368-Nexus-Repository-3-Group-Repository-Member-Authorization-Bypass-2026-11-04).
 - [Sonatype Security Advisory – CVE-2026-77122](https://support.sonatype.com/hc/en-us/articles/54637328224019-CVE-2026-77122-Nexus-Repository-3-Authorization-Bypass-Exposes-Member-Repository-Metadata-2026-09-02).
 
-## 10. Quy trình kiểm toán trước khi mở group cho một nhóm mới
+## 10. Audit Workflow Before Opening a Group to a New Audience
 
-### 10.1. Kiểm kê cấu hình liên quan
+### 10.1. Inventory Relevant Configuration
 
-Trước khi cấp read/browse trên group, cần ghi nhận:
+Before granting read/browse on a group, document:
 
-| Đối tượng | Câu hỏi cần trả lời |
+| Subject | Questions to answer |
 |---|---|
-| Group định cấp | Tên, format, endpoint công khai, member hiện tại, thứ tự, có group lồng nhau không? |
-| Member trực tiếp/gián tiếp | Kho nào là hosted private, proxy private, hosted release, snapshot, proxy public? |
-| Người nhận quyền | User/team/CI nào sẽ đọc được group? Có anonymous không? |
-| Quyền hiện có | Role, wildcard, `read`/`browse` và content selector nào đã cấp? |
-| Quyền cấu hình group | Ai có `repository-admin-add/edit`? Có account CI hay người dùng không phù hợp không? |
-| Luồng publish | Ai được ghi vào hosted; có group writable npm/Docker hoặc đường ghi khác không? |
-| Client | Maven settings, Gradle repositories, npm registry, Docker registry đang dùng endpoint nào? |
-| Phiên bản/vá lỗi | Nexus CE/Pro/Cloud, phiên bản và advisory có liên quan |
+| Target group | Name, format, public endpoint, current members, order, any nested groups? |
+| Direct/transitive members | Which are private hosted, private proxy, release hosted, snapshot, or public proxy? |
+| Permission recipients | Which users/teams/CI will read the group? Is anonymous included? |
+| Existing permissions | Which roles, wildcards, `read`/`browse`, and content selectors are already granted? |
+| Group admin rights | Who holds `repository-admin-add/edit`? Are any CI accounts or inappropriate users included? |
+| Publish flows | Who can write to hosted; are there writable npm/Docker groups or other write paths? |
+| Clients | Which endpoints do Maven settings, Gradle repositories, npm registries, and Docker registries use? |
+| Version/patches | Nexus CE/Pro/Cloud, installed version, and relevant advisories |
 
-**Không chỉ nhìn membership cấp đầu:** group có thể chứa một group khác và quyền theo đường group có thể lan tới **transitive members**. Cần duyệt toàn bộ cây group trước khi cấp group read cho một nhóm mới.
+**Do not check only top-level membership:** groups can contain other groups, and group-path permissions extend to **transitive members**. Walk the entire group tree before granting group read to a new audience.
 
-### 10.2. Kiểm kê qua API chỉ đọc
+### 10.2. Read-Only Inventory via API
 
-REST API của Nexus Repository 3 cho phép liệt kê repository bằng:
+Nexus Repository 3 REST API lists repositories via:
 
 ```http
 GET /service/rest/v1/repositories
 ```
 
-Ví dụ từ Bash, dùng một service account **được phép xem cấu hình**:
+Bash example using a service account **permitted to view configuration**:
 
 ```bash
 NEXUS_BASE="https://nexus.example.com"
@@ -502,152 +502,152 @@ curl --fail --silent --show-error \
   "$NEXUS_BASE/service/rest/v1/repositories"
 ```
 
-Danh sách tổng quát có thể chỉ chứa name/format/type/url, **không nhất thiết có member list đầy đủ**. Khi cần kiểm tra cấu hình group Maven cụ thể, API chi tiết thường có endpoint theo format:
+The general listing may return only name/format/type/url, **not necessarily the full member list**. To inspect a specific Maven group's config, the detail API typically uses a format-specific endpoint:
 
 ```http
 GET /service/rest/v1/repositories/maven/group/maven-team-a
 ```
 
-Lưu ý **tên format trong đường API** có thể là `maven`, trong khi privilege dùng `maven2`. Hãy mở OpenAPI/Swagger của phiên bản Nexus hiện có để xác nhận endpoint và field (như `group.memberNames`). Chỉ dùng tài khoản có quyền xem cấu hình; đừng vì tài khoản thường bị 403 mà cấp toàn quyền quản trị.
+Note that the **format name in the API path** may be `maven`, while privileges use `maven2`. Open OpenAPI/Swagger on your running Nexus instance to confirm exact endpoints and fields (such as `group.memberNames`). Use only an account with configuration-view permissions; never grant full admin just because a standard account got 403.
 
-Không dùng response của API một bản bị ảnh hưởng bởi **CVE-2026-77122** làm bằng chứng quyền direct member đã hợp lệ. Metadata endpoint có cơ chế phân quyền và lịch sử vá lỗi riêng; thao tác **download artifact** phải được kiểm chứng qua đường content URL.
+Never use an API response from a version affected by **CVE-2026-77122** as proof that direct member permissions are valid. Metadata endpoints have their own authorization checks and patch history; **artifact downloads** must be verified via content URLs.
 
-### 10.3. Thử nghiệm phân quyền có chủ đích
+### 10.3. Deliberate Authorization Testing
 
-Trước và sau thay đổi membership/role, dùng ma trận kiểm thử:
+Before and after membership/role changes, run a test matrix:
 
-| Kịch bản | Group A GET | Group B GET | Direct Team A member GET | Điều cần xác nhận |
+| Scenario | Group A GET | Group B GET | Direct Team A member GET | What to confirm |
 |---|---|---|---|---|
-| Developer Team A | Cho phép | Từ chối | Từ chối nếu không có direct privilege | Team A chỉ lấy được namespace/kho đã cấp |
-| Developer Team B | Từ chối | Cho phép | Từ chối | Không có quyền qua group A |
-| Team A publisher | Cho phép nếu cần resolve | Từ chối | Direct **upload** được phép vào hosted đích | Quyền publish khác với read |
-| Anonymous | Theo chính sách công khai | Theo chính sách công khai | Không mặc định được phép | Không có wildcard public ngoài ý muốn |
-| Audit account | Chỉ theo vai trò được cấp | Chỉ theo vai trò được cấp | Theo vai trò được cấp | Không sử dụng admin làm principal thử quyền |
+| Team A developer | Allow | Deny | Deny unless direct privilege granted | Team A accesses only granted namespaces/repos |
+| Team B developer | Deny | Allow | Deny | No access via Group A |
+| Team A publisher | Allow if resolution needed | Deny | Direct **upload** allowed to target hosted | Publish rights differ from read |
+| Anonymous | Per public policy | Per public policy | Denied by default | No unintended public wildcards |
+| Audit account | Strictly per assigned role | Strictly per assigned role | Strictly per assigned role | Never use admin as a test principal |
 
-Trong kiểm thử, nếu server trả 401/403/404, xác minh trạng thái xác thực, content selector, artifact tồn tại và logs. Không cố khẳng định mọi trường hợp từ chối phải trả đúng **403**, vì registry client và reverse proxy có thể xử lý response khác nhau.
+During testing, if the server returns 401/403/404, verify authentication status, content selectors, artifact existence, and logs. Do not assume every denial must return **403**, as registry clients and reverse proxies handle responses differently.
 
-### 10.4. Thay đổi và hoàn nguyên
+### 10.4. Change and Rollback
 
-1. Chụp lại member list/order, role privilege và URL client trước thay đổi.
-2. Thực hiện ở staging nếu có thể; dùng một principal hạn chế quyền để thử cả group và direct member.
-3. Thêm/xóa member theo phiếu change, **kiểm tra lại cây nested group** sau khi lưu.
-4. Thử GET chính xác một artifact đã biết từ từng member; so checksum/digest với bản chuẩn.
-5. Thử **negative assertions**: user Team A **không** đọc được private artifact Team B qua bất kỳ group nào họ đã được cấp.
-6. Kiểm tra pipeline Maven/Gradle/npm/Docker còn giải quyết dependency đúng, không bị ảnh hưởng bởi thứ tự member hoặc cache.
-7. Nếu kết quả không đạt, hoàn nguyên **membership/role** về trạng thái trước, không xóa artifact hay chỉnh blob store để “khôi phục quyền”.
+1. Snapshot member list/order, role privileges, and client URLs beforehand.
+2. Test in staging when possible; use a least-privilege principal to test both group and direct member access.
+3. Add/remove members per change ticket, then **recheck the nested group tree** after saving.
+4. Test exact GET of a known artifact from each member; compare checksums/digests with the reference copy.
+5. Run **negative assertions**: Team A users **cannot** read Team B private artifacts through any group they hold access to.
+6. Verify Maven/Gradle/npm/Docker pipelines still resolve dependencies properly without interference from member order or caches.
+7. If tests fail, revert **membership/roles** to the prior state; never delete artifacts or modify blob stores to "fix permissions."
 
-Lưu ý: rút bớt quyền hoặc xóa member khỏi group không xóa bản copy mà client đã tải trước đó. Nếu artifact nhạy cảm đã bị truy cập trái ý định, đây còn là sự cố **quản lý dữ liệu và bảo mật**, cần đánh giá log, rotation của secret nằm trong artifact (nếu có), thông báo và quy trình ứng phó tương ứng.
+Note: revoking permissions or removing a member from a group does not delete copies clients already downloaded. If sensitive artifacts were unintentionally accessed, treat it as a **data management and security incident**—review logs, rotate any embedded secrets (if applicable), notify stakeholders, and follow incident response procedures.
 
-## 11. Xử lý lỗi thường gặp
+## 11. Common Troubleshooting
 
-| Hiện tượng | Nguyên nhân cần kiểm tra trước | Phương án |
+| Symptom | Cause to check first | Action |
 |---|---|---|
-| User GET qua group được nhưng GET member bị 403 | Chỉ có group read, thiếu direct read | Đúng thiết kế; chỉ cấp direct read nếu công việc thật sự cần |
-| User GET member được nhưng GET group bị từ chối | Chỉ có member read, thiếu group privilege | Cấp group read nếu mục đích sử dụng group được phê duyệt |
-| Không có direct read nhưng vẫn thấy private artifact qua group | Private member nằm trong group được phép đọc | Rà soát membership/nested group; tách group theo team |
-| Cấm direct member read trong một role nhưng user vẫn tải được | Role khác hoặc wildcard/anonymous đã cấp read | Kiểm kê tất cả role; privilege chỉ cho phép, không có “deny” |
-| Read thành công nhưng UI Browse rỗng | Có `read` nhưng thiếu `browse` hoặc selector không khớp thư mục cha | Thử GET chính xác, kiểm tra Browse/selector |
-| Search ra package nhưng download lỗi | Search privilege khác read; kết quả có thể được lọc khác | Kiểm tra `nx-search-read` và download privilege trên endpoint |
-| Một artifact qua group khác byte direct member | GAV trùng giữa member, order, metadata/proxy cache | So member order, GET từng member và checksum |
-| Sau thêm member, người dùng đọc được package ngoài dự kiến | Quyền group mở rộng theo membership | Hoàn nguyên member, đánh giá phạm vi dữ liệu đã lộ |
-| User chỉ có quyền `add/edit` cấu hình group vẫn thêm được member nhạy cảm trên bản cũ | Có thể liên quan CVE-2026-113368 | Kiểm tra phiên bản; nâng cấp lên bản đã vá và rà soát group cũ |
-| User không có direct member read vẫn lấy được metadata cấu hình member qua API trên bản cũ | Có thể liên quan CVE-2026-77122 | Kiểm tra phiên bản/advisory, cập nhật bản vá, đánh giá phạm vi lộ metadata |
-| npm/Docker publish qua group bị từ chối | Thiếu writable member hoặc thiếu quyền ghi thích hợp | Kiểm tra tính năng và đích ghi, không dùng group read để publish |
-| Nexus trả 401/404 khi pull Docker | Realm, token, path/port routing và privilege | Kiểm tra Docker registry endpoint/realm trước khi thay đổi membership |
-| Artifact từ proxy không được tìm thấy qua group | Group order, routing rule, cache/blocked upstream hoặc URL sai | Kiểm tra từng member và upstream, không mặc định do privilege |
+| User can GET via group but gets 403 on member | Holds only group read, lacks direct read | Expected by design; grant direct read only if genuinely needed |
+| User can GET member but is denied on group | Holds only member read, lacks group privilege | Grant group read if group usage is approved |
+| Lacks direct read yet still sees private artifact via group | Private member sits inside a readable group | Review membership/nested groups; split groups by team |
+| Denied direct member read in one role yet user still downloads | Another role or wildcard/anonymous grants read | Audit all roles; privileges are additive, no "deny" exists |
+| Read succeeds but UI Browse is empty | Has `read` without `browse` or selector misses parent folders | Test exact GET, inspect Browse/selector |
+| Search finds package but download fails | Search privilege differs from read; results filtered differently | Check `nx-search-read` and endpoint download privileges |
+| Artifact via group differs in bytes from direct member | Colliding GAV across members, ordering, metadata/proxy cache | Check member order, GET each member, compare checksums |
+| After adding member, users read unexpected packages | Group access expanded with membership | Revert member, assess data exposure scope |
+| User with only group config `add/edit` added sensitive member on old release | Possibly related to CVE-2026-113368 | Check version; upgrade to patched release and audit legacy groups |
+| User without direct member read retrieved member config metadata via API on old release | Possibly related to CVE-2026-77122 | Check version/advisory, apply patch, assess metadata exposure |
+| npm/Docker publish via group rejected | Missing writable member or write permissions | Check feature support and write target; group read does not allow publish |
+| Nexus returns 401/404 on Docker pull | Realm, token, path/port routing, and privileges | Check Docker registry endpoint/realm before changing membership |
+| Proxy artifact not found via group | Group order, routing rule, cache/blocked upstream, or wrong URL | Check each member and upstream; do not assume permissions |
 
-## 12. Ba tình huống phân tích
+## 12. Three Analysis Scenarios
 
-### 12.1. Tình huống A — Tài khoản CI resolve được nhưng deploy lỗi
+### 12.1. Scenario A — CI Account Resolves Dependencies But Deploy Fails
 
-**Hiện trạng:** CI có quyền `read` group `maven-team-a` và download dependency bình thường. `mvn deploy` trả 403 khi gửi vào `team-a-releases`.
+**Current state:** CI has `read` on group `maven-team-a` and downloads dependencies normally. `mvn deploy` returns 403 against `team-a-releases`.
 
-**Phân tích:** Không có mâu thuẫn: group read không tự cấp direct hosted `add`. Cần kiểm tra ID credential deploy trong Maven settings, role `add`/`edit` phù hợp và hosted Version/Deployment Policy.
+**Analysis:** No contradiction: group read does not grant direct hosted `add`. Verify the deploy credential ID in Maven settings, appropriate `add`/`edit` roles, and hosted Version/Deployment Policy.
 
-**Hướng giải quyết:** Chỉ cấp quyền publish cho service account được bảo vệ, không cấp quyền admin hoặc read all repositories để “chữa” 403.
+**Resolution:** Grant publish privileges strictly to a protected service account; never grant admin or read-all-repositories just to "fix" a 403.
 
-### 12.2. Tình huống B — Team B thấy artifact nhạy cảm qua group chung
+### 12.2. Scenario B — Team B Sees Sensitive Artifacts via Shared Group
 
-**Hiện trạng:** `team-a-private` chỉ cấp direct read cho Team A, nhưng cả Team A và B đều đọc group `all-dependencies` có chứa `team-a-private`.
+**Current state:** `team-a-private` grants direct read only to Team A, yet both Team A and B read group `all-dependencies`, which contains `team-a-private`.
 
-**Phân tích:** Team B có thể tải artifact của Team A qua `all-dependencies` theo mô hình quyền group. Direct read bị từ chối trên `team-a-private` **không bảo vệ nội dung** khi group chung vẫn cấp quyền rộng.
+**Analysis:** Team B can download Team A's artifacts via `all-dependencies` under the group permission model. Denying direct read on `team-a-private` **does not protect content** while the shared group grants broad access.
 
-**Hướng giải quyết:** Tách group Team A/Team B; nhóm shared chỉ chứa những kho mà hai bên được phép đọc. Kiểm thử bằng principal Team B và xem lịch sử truy cập để đánh giá lộ dữ liệu.
+**Resolution:** Separate Team A and Team B groups; shared groups must contain only repositories both teams are permitted to read. Verify with a Team B principal and review access logs to assess exposure.
 
-### 12.3. Tình huống C — Sau nâng cấp vẫn có member không mong muốn
+### 12.3. Scenario C — Unwanted Member Remains After Upgrade
 
-**Hiện trạng:** Nexus self-hosted đã nâng từ bản chịu ảnh hưởng của CVE-2026-113368 lên 3.98.0+, nhưng một group có member private được thêm từ trước.
+**Current state:** Self-hosted Nexus was upgraded from a release affected by CVE-2026-113368 to 3.98.0+, yet a group still contains a private member added beforehand.
 
-**Phân tích:** Theo Sonatype, bản vá kiểm tra **member mới được thêm**, không tự xóa member đã tồn tại. Nâng cấp đơn lẻ chưa bảo đảm group hiện tại đúng chính sách.
+**Analysis:** Per Sonatype, the patch checks **newly added members**, and does not automatically remove existing ones. Upgrading alone does not ensure existing groups comply with policy.
 
-**Hướng giải quyết:** Audit toàn bộ member trực tiếp/gián tiếp, phân biệt nhóm người dùng được read group, gỡ member vượt phạm vi và giới hạn quyền admin-edit. Sau đó thử negative assertions và ghi lại change evidence.
+**Resolution:** Audit all direct/transitive members, identify audiences with group read access, remove out-of-scope members, and restrict admin-edit rights. Then run negative assertions and record change evidence.
 
-## 13. Checklist bảo mật trước khi vận hành
+## 13. Pre-Operations Security Checklist
 
-### Mô hình group
+### Group Model
 
-- [ ] Group chứa đúng hosted/proxy/group member mà user được phép xem, kể cả các **nested members**.
-- [ ] Thứ tự member hợp lý, không có GAV trùng dẫn đến dependency confusion hoặc trả bản không mong muốn.
-- [ ] Repository private không nằm trong group đọc rộng, trừ khi đó là chủ đích đã được phê duyệt.
-- [ ] Group cho từng team nếu chính sách đọc khác nhau; shared group chỉ chứa thành phần công khai nội bộ.
-- [ ] Routing rule giới hạn upstream proxy khi cần, không được sử dụng thay cho RBAC.
+- [ ] Groups contain only hosted/proxy/group members users are authorized to view, including **nested members**.
+- [ ] Member order is intentional, without colliding GAVs causing dependency confusion or unexpected versions.
+- [ ] Private repositories are excluded from broadly readable groups unless explicitly approved.
+- [ ] Separate groups exist per team when read policies differ; shared groups hold only internally public components.
+- [ ] Routing rules restrict proxy upstreams where needed and are never used in place of RBAC.
 
-### Quyền và principal
+### Permissions and Principals
 
-- [ ] `read` cho dependency group, `add` cho hosted publish, `admin-edit` chỉ cho operator phù hợp.
-- [ ] Không có wildcard read/admin hoặc anonymous role cấp quyền trái ý định.
-- [ ] Đã kiểm tra content selector không bị role rộng hơn làm mất ý nghĩa.
-- [ ] Có test cho cả endpoint group và direct member với các tài khoản độc lập.
-- [ ] Browse/Search và HTTP download được kiểm tra riêng.
+- [ ] `read` on dependency groups, `add` on hosted publish targets, `admin-edit` strictly for authorized operators.
+- [ ] No wildcard read/admin or anonymous roles granting unintended access.
+- [ ] Content selectors verified not to be undermined by broader roles.
+- [ ] Tests cover both group and direct member endpoints with independent accounts.
+- [ ] Browse/Search and HTTP downloads are tested separately.
 
-### Phiên bản và vận hành
+### Version and Operations
 
-- [ ] Xác minh Nexus edition, version, bản vá/security advisory hiện hành.
-- [ ] Đã rà soát group tồn tại trước khi vá CVE-2026-113368; không chỉ thử tạo group mới.
-- [ ] Không dùng API metadata từ bản bị ảnh hưởng bởi CVE-2026-77122 để suy quyền member trực tiếp.
-- [ ] CI Maven/Gradle/npm/Docker sử dụng endpoint/credential theo luồng đọc–ghi thực tế.
-- [ ] Có log, thời điểm, principal, repository URL và kết quả checksum cho test được phép.
-- [ ] Có kế hoạch hoàn nguyên group member/role và xử lý nếu từng lộ artifact nhạy cảm.
+- [ ] Nexus edition, version, and current patches/security advisories verified.
+- [ ] Groups existing prior to patching CVE-2026-113368 audited; didn't test only new group creation.
+- [ ] Metadata APIs from versions affected by CVE-2026-77122 not used to infer direct member permissions.
+- [ ] Maven/Gradle/npm/Docker CI uses endpoints/credentials matching actual read–write flows.
+- [ ] Logs, timestamps, principals, repository URLs, and checksum results recorded for authorized tests.
+- [ ] Rollback plan exists for group members/roles and incident handling if sensitive artifacts were exposed.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** User chỉ có `read` trên group `maven-public`, group chứa `maven-releases`. User có thể download JAR qua `maven-public` không? Có quyền download trực tiếp từ `maven-releases` không?
+**Question 1.** A user has only `read` on group `maven-public`, which contains `maven-releases`. Can the user download a JAR via `maven-public`? Do they have permission to download directly from `maven-releases`?
 
-**Gợi ý:** Có qua group nếu artifact tồn tại và không có rào cản khác; không mặc nhiên được qua URL trực tiếp của member.
+**Hint:** Yes via the group if the artifact exists and no other barriers apply; not automatically via the member's direct URL.
 
-**Câu 2.** User chỉ có quyền `read` trên `team-a-releases`. Liệu họ luôn dùng được `maven-team-a` đang chứa kho đó?
+**Question 2.** A user has only `read` on `team-a-releases`. Can they always use `maven-team-a`, which contains that repository?
 
-**Gợi ý:** Không. Quyền đọc member không tự cấp quyền gọi group.
+**Hint:** No. Member read permission does not automatically grant access to the group.
 
-**Câu 3.** Một hosted private được thêm vào group mà mọi developer có `read`. Đặt role direct của hosted thành “chỉ Security” có đủ bảo vệ không?
+**Question 3.** A private hosted repository is added to a group where all developers have `read`. Is setting the hosted repo's direct role to "Security only" sufficient protection?
 
-**Gợi ý:** Không; group read có thể đưa nội dung private tới người dùng qua URL group. Cần sửa membership/thiết kế nhóm.
+**Hint:** No; group read can expose private content to users via the group URL. Membership/group design must be fixed.
 
-**Câu 4.** Quyền `nx-repository-view-...-edit` và `nx-repository-admin-...-edit` có tương đương?
+**Question 4.** Are `nx-repository-view-...-edit` and `nx-repository-admin-...-edit` equivalent?
 
-**Gợi ý:** Không. Một quyền liên quan nội dung artifact; quyền kia sửa cấu hình repository/group và có thể thay membership.
+**Hint:** No. One governs artifact content; the other modifies repository/group configuration and can alter membership.
 
-**Câu 5.** Sau khi lên 3.98.0, có thể bỏ qua kiểm toán group đã tồn tại trước khi cập nhật?
+**Question 5.** After upgrading to 3.98.0, can you skip auditing groups that already existed before the update?
 
-**Gợi ý:** Không. Bản vá CVE-2026-113368 kiểm tra member mới, không tự thay các group cũ.
+**Hint:** No. The CVE-2026-113368 fix validates newly added members and does not automatically modify legacy groups.
 
-**Câu 6.** Tại sao GET qua group trả khác checksum so với GET direct member chưa đủ chứng minh lỗi phân quyền?
+**Question 6.** Why is a group GET returning a different checksum from a direct member GET insufficient proof of an authorization bug?
 
-**Gợi ý:** Có thể do trùng GAV, thứ tự member hoặc cache; phải tách **đúng content** và **đúng quyền** thành hai phép thử.
+**Hint:** It could be caused by colliding GAVs, member order, or caching; separate **content correctness** and **permission correctness** into two distinct tests.
 
-### Ghi nhớ cuối bài
+### Key Takeaways
 
-**Group repository là một ranh giới ủy quyền theo endpoint.** Privilege trên group cho phép truy cập nội dung member **khi đi qua group**, kể cả member lồng nhau, nhưng không tự cấp direct permission cho member. Các role của Nexus có hiệu lực cộng dồn; một privilege hẹp không thể phủ định wildcard privilege hoặc quyền khác đã được cấp. Muốn bảo vệ repository private, phải thiết kế **membership và group riêng đúng đối tượng**, kiểm tra cả đường đọc và đường publish, giới hạn quyền sửa group và áp dụng đầy đủ các bản vá bảo mật.
+**A group repository is an endpoint-based authorization boundary.** Privileges on a group grant access to member content **when accessed through the group**, including nested members, without granting direct permissions on the members. Nexus roles are additive; a narrow privilege cannot negate a wildcard privilege or another granted permission. To protect private repositories, design **audience-appropriate memberships and separate groups**, verify both read and publish paths, restrict group-editing permissions, and apply all relevant security patches.
 
-### Tài liệu tham khảo Sonatype
+### Sonatype References
 
-1. [Privileges](https://help.sonatype.com/en/privileges.html) — quyền trên group, quyền trực tiếp member và sự kết hợp privilege.
-2. [Repository Types](https://help.sonatype.com/en/repository-types.html) — group repository, transitive members và member order.
-3. [Access Control](https://help.sonatype.com/en/access-control.html) — mô hình RBAC, nguyên tắc cấp quyền tối thiểu.
-4. [Content Selectors](https://help.sonatype.com/en/content-selectors.html) — phân quyền namespace và giới hạn của selector.
-5. [How can I create private repositories in Nexus Repository?](https://support.sonatype.com/hc/en-us/articles/221279107-How-can-I-create-private-repositories-in-Nexus-Repository) — thiết kế nhóm theo team để bảo vệ kho private.
-6. [Routing Rules](https://help.sonatype.com/en/routing-rules.html) — quy tắc giới hạn request tới proxy upstream.
-7. [Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html) — writable group với npm/Docker, khác Maven.
-8. [Content Selectors and Docker](https://help.sonatype.com/en/content-selectors-and-docker.html) — phân quyền đường `/v2/`.
+1. [Privileges](https://help.sonatype.com/en/privileges.html) — group permissions, direct member permissions, and privilege combinations.
+2. [Repository Types](https://help.sonatype.com/en/repository-types.html) — group repositories, transitive members, and member order.
+3. [Access Control](https://help.sonatype.com/en/access-control.html) — RBAC model and least-privilege principles.
+4. [Content Selectors](https://help.sonatype.com/en/content-selectors.html) — namespace permissions and selector limitations.
+5. [How can I create private repositories in Nexus Repository?](https://support.sonatype.com/hc/en-us/articles/221279107-How-can-I-create-private-repositories-in-Nexus-Repository) — per-team group design to protect private repositories.
+6. [Routing Rules](https://help.sonatype.com/en/routing-rules.html) — rules limiting requests to proxy upstreams.
+7. [Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html) — writable groups for npm/Docker vs. Maven.
+8. [Content Selectors and Docker](https://help.sonatype.com/en/content-selectors-and-docker.html) — permissions on `/v2/` paths.
 9. [CVE-2026-113368 – Group Repository Member Authorization Bypass](https://support.sonatype.com/hc/en-us/articles/56599581299987-CVE-2026-113368-Nexus-Repository-3-Group-Repository-Member-Authorization-Bypass-2026-11-04).
 10. [CVE-2026-77122 – Authorization Bypass Exposes Member Repository Metadata](https://support.sonatype.com/hc/en-us/articles/54637328224019-CVE-2026-77122-Nexus-Repository-3-Authorization-Bypass-Exposes-Member-Repository-Metadata-2026-09-02).

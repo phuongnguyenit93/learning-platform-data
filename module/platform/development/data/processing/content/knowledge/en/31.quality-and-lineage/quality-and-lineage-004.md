@@ -1,118 +1,118 @@
-# Đếm dữ liệu đọc, loại bỏ, cách ly và công bố
+# Counting Read, Discarded, Quarantined, and Published Records
 
-## 1. Vì sao pipeline cần bốn nhóm số đếm?
+## 1. Why Does a Pipeline Need Four Counter Groups?
 
-Trong chương **Chất lượng và truy vết** của module **DATA_PROCESSING**, mục tiêu của một pipeline không chỉ là chuẩn hóa, lọc, biến đổi, gom nhóm, join rồi tạo kết quả. Hệ thống còn phải giải thích được: **đã nhận bao nhiêu dữ liệu, dữ liệu nào bị bỏ qua, dữ liệu nào phải xử lý riêng và dữ liệu nào thực sự đến được đích**.
+In the **Quality and Lineage** chapter of the **DATA_PROCESSING** module, a pipeline's goal is not merely to normalize, filter, transform, group, join, and produce results. The system must also explain: **how much data was received, which data was intentionally skipped, which data required separate handling, and which data actually reached the destination**.
 
-Giả sử hệ thống xử lý giao dịch từ một nguồn dữ liệu. Một giao dịch có thể:
+Suppose a system processes transactions from a data source. A transaction can be:
 
-1. Được đọc thành công từ file, bảng, API hoặc message broker.
-2. Bị **loại bỏ** vì chính sách nghiệp vụ xác định không cần xử lý (ví dụ giao dịch thử nghiệm, dữ liệu trùng đã được xác nhận).
-3. Bị **cách ly** vì không đủ điều kiện để xử lý an toàn (ví dụ thiếu khóa khách hàng, sai định dạng số tiền).
-4. Được **công bố** vào bảng kết quả, kho dữ liệu, API hoặc topic downstream sau khi nơi nhận xác nhận thao tác thành công.
+1. Successfully read from a file, table, API, or message broker.
+2. **Discarded** because business policy specifies it does not need processing (e.g., test transactions, confirmed duplicate data).
+3. **Quarantined** because it fails the conditions for safe processing (e.g., missing customer key, invalid amount format).
+4. **Published** to a target table, data warehouse, API, or downstream topic after the receiver confirms the operation succeeded.
 
-Nếu chỉ đo số kết quả cuối cùng, ta không biết chênh lệch đến từ bộ lọc hợp lệ, chất lượng dữ liệu, lỗi hạ tầng hay tác vụ còn đang chạy. Bốn phép đếm là điểm khởi đầu để kiểm chứng đầu vào–đầu ra, điều tra sai lệch và thiết kế đường truy vết (*data lineage*).
+Measuring only final output counts hides whether discrepancies come from valid filters, data quality issues, infrastructure failures, or still-running tasks. These four counter groups are the starting point for input–output verification, discrepancy investigation, and *data lineage* design.
 
 ```mermaid
 flowchart TD
-    A["Nguồn dữ liệu"] --> B["Đọc và gắn định danh đầu vào"]
-    B --> C{"Phân loại bản ghi"}
-    C -->|"Không thuộc phạm vi xử lý"| D["Loại bỏ có lý do"]
-    C -->|"Không hợp lệ / cần rà soát"| E["Cách ly và lưu lý do"]
-    C -->|"Đủ điều kiện"| F["Chuẩn hóa, join, tổng hợp"]
-    F --> G["Ghi kết quả tới đích"]
-    G -->|"Đã xác nhận"| H["Công bố"]
-    G -->|"Lỗi / chờ retry"| I["Chờ / thất bại kỹ thuật"]
-    D --> J["Báo cáo số lượng và lineage"]
+    A["Data source"] --> B["Read and assign input identity"]
+    B --> C{"Classify record"}
+    C -->|"Out of processing scope"| D["Discard with reason"]
+    C -->|"Invalid / needs review"| E["Quarantine and store reason"]
+    C -->|"Eligible"| F["Normalize, join, aggregate"]
+    F --> G["Write results to sink"]
+    G -->|"Confirmed"| H["Publish"]
+    G -->|"Error / pending retry"| I["Pending / technical failure"]
+    D --> J["Count and lineage report"]
     E --> J
     H --> J
     I --> J
 ```
 
-**Nguyên tắc:** tên chỉ số, đơn vị đếm và mốc ghi nhận phải được định nghĩa trước khi lập trình. Một phép đếm thiếu hợp đồng sẽ không giúp đối soát đáng tin cậy, dù dashboard hiển thị rất đẹp.
+**Principle:** metric names, counting units, and recording points must be defined before coding. Counting without a contract will not provide reliable reconciliation, no matter how polished the dashboard looks.
 
-## 2. Định nghĩa bốn nhóm số đếm
+## 2. Defining the Four Counter Groups
 
-| Nhóm | Ký hiệu | Khi nào tăng? | Ví dụ |
+| Group | Symbol | When Does It Increment? | Example |
 | --- | --- | --- | --- |
-| **Đã đọc** (*read*) | `R` | Một bản ghi/đơn vị đầu vào được hệ thống tiếp nhận đủ để gán định danh theo quy ước đã chọn | Đọc được dòng CSV, nhận được message kèm topic/partition/offset |
-| **Loại bỏ** (*discarded*) | `D` | Bản ghi được xác định **không cần đưa tiếp** theo quy tắc có chủ đích, và quyết định đã được ghi nhận | Lọc giao dịch thử nghiệm, bỏ bản ghi trùng đã xác thực |
-| **Cách ly** (*quarantined*) | `Q` | Bản ghi không thể xử lý theo hợp đồng và thông tin cách ly đã **được lưu/xác nhận** để điều tra hoặc xử lý lại | Thiếu mã khách hàng, schema không hợp lệ, giá trị không thể parse |
-| **Công bố** (*published*) | `P` | Đầu ra đã được hệ thống đích **xác nhận nhận/ghi** theo hợp đồng công bố | Ghi thành công bảng kết quả, broker xác nhận nhận message |
+| **Read** | `R` | An input record/unit is received completely enough to be assigned an identity under the chosen convention | Reading a CSV line, receiving a message with topic/partition/offset |
+| **Discarded** | `D` | The record is determined **not to proceed** under an intentional rule, and the decision is recorded | Filtering out test transactions, skipping verified duplicates |
+| **Quarantined** | `Q` | The record cannot be processed under the contract and quarantine info is **stored/confirmed** for investigation or reprocessing | Missing customer ID, invalid schema, unparseable value |
+| **Published** | `P` | The output is **confirmed received/written** by the target system under the publication contract | Successful write to target table, broker ack for sent message |
 
-Các khái niệm cần phân biệt:
+Key distinctions to keep clear:
 
-- **Đọc thành công** khác **thử đọc**. Nếu kết nối tới nguồn lỗi trước khi nhận được bản ghi, ghi `read_error` hoặc `fetch_failure`, không tự cộng `R`. Nếu đã nhận đầy đủ payload nhưng parse không được, bản ghi có thể vẫn thuộc `R` và cần `Q`, miễn có đủ thông tin để cách ly.
-- **Loại bỏ** là quyết định nghiệp vụ dự kiến trước. **Cách ly** là quyết định giữ lại bằng chứng để sửa, xem xét hoặc tái xử lý. Không nên đưa dữ liệu lỗi vào nhóm loại bỏ chỉ để làm tỷ lệ chất lượng trông tốt hơn.
-- **Đã đưa vào hàng đợi gửi** không đồng nghĩa **đã công bố**. Với kết quả cần bảo đảm, chỉ tăng `P` khi nhận được xác nhận ghi/ack đáp ứng hợp đồng. Xác nhận từ broker cũng không nhất thiết có nghĩa consumer cuối đã xử lý thành công.
-- **Lỗi kỹ thuật** như mất kết nối, hết timeout hoặc không ghi được nơi cách ly cần trạng thái `RETRY_PENDING`/`FAILED`. Chưa được tự tính là `Q` hoặc `P` khi hành động lưu chưa được xác nhận.
-- **Đếm theo lần thử** và **đếm bản ghi duy nhất** có ý nghĩa khác nhau. Phải ghi rõ mỗi metric dùng đơn vị nào, đặc biệt trong hệ thống giao hàng *at-least-once*.
+- **Successful read** differs from **read attempt**. If the source connection fails before receiving a record, record `read_error` or `fetch_failure`; do not increment `R`. If the full payload was received but fails parsing, the record may still belong in `R` and require `Q`, provided there is enough metadata to quarantine it.
+- **Discarding** is an expected business decision. **Quarantining** is retaining evidence for correction, review, or reprocessing. Do not lump bad data into the discarded bucket just to make quality ratios look cleaner.
+- **Queued for sending** does not mean **published**. For guaranteed outputs, increment `P` only after receiving a write confirmation/ack that satisfies the contract. Even a broker acknowledgment does not necessarily mean the final consumer succeeded.
+- **Technical failures** such as connection drops, timeouts, or inability to write to quarantine require a `RETRY_PENDING`/`FAILED` state. They must not be counted as `Q` or `P` before the storage action is confirmed.
+- **Attempt counts** and **unique record counts** mean different things. State clearly which unit each metric uses, especially under *at-least-once* delivery.
 
-Một bản ghi lỗi định dạng có thể thuộc nhóm cách ly; nó không nên đồng thời bị ghi vào nhóm loại bỏ chỉ vì cũng không xuất hiện ở đầu ra. Mỗi bản ghi đầu vào cần có **một trạng thái phân loại cuối cùng** tại một mốc đối soát cụ thể.
+A malformed record may belong in quarantine; it should not simultaneously be counted as discarded just because it also does not appear in the output. Each input record should have **one final classification state** at any specific reconciliation checkpoint.
 
-## 3. Thiết kế quy tắc phân loại trước khi tăng bộ đếm
+## 3. Designing Classification Rules Before Incrementing Counters
 
-Một tập quy tắc đơn giản cho dữ liệu giao dịch bán hàng:
+A simple rule set for sales transaction data:
 
-| Điều kiện | Quyết định | Mã lý do minh họa | Hành động |
+| Condition | Decision | Illustrative Reason Code | Action |
 | --- | --- | --- | --- |
-| Bản ghi phục vụ thử nghiệm, không được phép đưa vào báo cáo | Loại bỏ | `TEST_TRANSACTION` | Ghi nhận `D`, lưu lý do trong nhật ký kiểm soát |
-| Đã xác định là bản ghi lặp theo khóa idempotency | Loại bỏ hoặc bỏ qua tái xử lý theo hợp đồng | `DUPLICATE_INPUT` | Không công bố lại; tách metric lần thử và lần đọc duy nhất |
-| Thiếu định danh khách hàng bắt buộc | Cách ly | `MISSING_CUSTOMER_ID` | Ghi vào khu vực cách ly và xác nhận trước khi tăng `Q` |
-| Số tiền không parse được hoặc vượt quy định về độ chính xác | Cách ly | `INVALID_AMOUNT` | Giữ đủ bằng chứng và lý do phục vụ điều tra |
-| Dữ liệu hợp lệ, vượt qua bộ lọc | Chấp nhận để xử lý tiếp | `ACCEPTED` | Chuẩn hóa, join hoặc tổng hợp; công bố khi đầu ra sẵn sàng |
-| Ghi xuống sink thất bại tạm thời | Chờ retry | `WRITE_RETRY_PENDING` | Giữ trạng thái chưa hoàn tất; retry có giới hạn và idempotency |
+| Test record not permitted in reports | Discard | `TEST_TRANSACTION` | Record `D`, store reason in audit log |
+| Identified as duplicate by idempotency key | Discard or skip reprocessing per contract | `DUPLICATE_INPUT` | Do not republish; separate attempt vs. unique read metrics |
+| Missing required customer identifier | Quarantine | `MISSING_CUSTOMER_ID` | Write to quarantine and confirm before incrementing `Q` |
+| Unparseable amount or precision out of bounds | Quarantine | `INVALID_AMOUNT` | Retain sufficient evidence and reason for investigation |
+| Valid data passing filters | Accept for further processing | `ACCEPTED` | Normalize, join, or aggregate; publish when output is ready |
+| Transient failure writing to sink | Pending retry | `WRITE_RETRY_PENDING` | Keep unfinished state; bounded retry with idempotency |
 
-Chính sách **loại bỏ số tiền bằng 0** hay **coi số tiền âm là lỗi** là quyết định nghiệp vụ tùy nguồn dữ liệu. Ví dụ bên dưới giả định chỉ nhận *giao dịch bán hàng dương*; số tiền bằng 0 bị lọc, còn số tiền không đúng định dạng hoặc thiếu định danh bắt buộc bị cách ly. Không áp dụng quy tắc này một cách máy móc cho hoàn tiền, điều chỉnh sổ cái hay nguồn dữ liệu khác.
+Whether to **discard zero-amount records** or **treat negative amounts as errors** is a business decision depending on the data source. The example below assumes only *positive sales transactions* are accepted; zero amounts are filtered out, while malformed amounts or missing required IDs are quarantined. Do not apply this rule mechanically to refunds, ledger adjustments, or other data sources.
 
-Nên mô tả mỗi rule qua ít nhất bốn trường: `ruleId`, `ruleVersion`, `disposition` và `reasonCode`. Mã lý do dạng tập giá trị đóng giúp tổng hợp tỷ lệ lỗi ổn định hơn việc nhóm theo chuỗi exception không kiểm soát.
+Each rule should be described with at least four fields: `ruleId`, `ruleVersion`, `disposition`, and `reasonCode`. A closed set of reason codes makes error-rate aggregation far more stable than grouping by arbitrary exception strings.
 
-## 4. Công thức đối soát: chỉ đúng khi xác định cùng một đơn vị
+## 4. Reconciliation Formulas: Valid Only Under a Shared Unit
 
-### 4.1. Pipeline một đầu vào → tối đa một đầu ra
+### 4.1. One-Input to At-Most-One-Output Pipelines
 
-Giả sử pipeline không fan-out, mỗi bản ghi đã đọc được phân loại thành một trong các trạng thái loại bỏ, cách ly, công bố hoặc chưa hoàn tất. Nếu **cùng đếm theo bản ghi đầu vào duy nhất** và ghi nhận nhất quán, tại một thời điểm:
+Suppose a pipeline has no fan-out, and each read record is classified into discarded, quarantined, published, or unfinished. When **counting consistently by unique input record**, at any point in time:
 
 \[
 R = D + Q + P + W
 \]
 
-Trong đó `W` là số bản ghi đang xử lý, đang retry, chờ xác nhận hoặc lỗi kỹ thuật chưa được giải quyết. Sau khi một batch kết thúc hoàn toàn, mọi bản ghi đều có trạng thái cuối và không còn tồn đọng:
+Where `W` is the number of records in flight, retrying, awaiting confirmation, or in unresolved technical failure. Once a batch finishes completely, every record has a terminal state and none remain pending:
 
 \[
 R = D + Q + P \quad (W=0)
 \]
 
-Ví dụ batch gồm 1.000 bản ghi: 80 bản ghi bỏ theo chính sách, 15 bản ghi cách ly, 905 bản ghi được công bố thành công. Đối soát `1.000 = 80 + 15 + 905` đạt. Nhưng nếu ghi nhận `R=1.000`, `D=80`, `Q=15`, `P=880`, thì còn 25 bản ghi chưa có trạng thái cuối; cần tra cứu những bản ghi đang chờ, chưa có ack hoặc bị lỗi, thay vì tùy tiện “sửa” một bộ đếm.
+For example, in a 1,000-record batch: 80 records discarded by policy, 15 quarantined, and 905 successfully published. Reconciliation `1,000 = 80 + 15 + 905` passes. However, if `R=1,000`, `D=80`, `Q=15`, `P=880`, then 25 records lack a terminal state; investigate pending, unacknowledged, or failed records rather than arbitrarily "fixing" a counter.
 
-> Công thức `R = D + Q + P + W` là **hợp đồng đối soát theo bản ghi đầu vào trong pipeline một–một**; nó không áp dụng trực tiếp cho mọi phép join, group hoặc retry. Đếm theo lần nhận message cũng khác đếm theo bản ghi logic duy nhất.
+> The formula `R = D + Q + P + W` is a **reconciliation contract per input record in a one-to-one pipeline**; it does not apply directly to all joins, groupings, or retries. Counting message deliveries also differs from counting unique logical records.
 
-### 4.2. Pipeline có `groupingBy`, join, window hoặc fan-out
+### 4.2. Pipelines with `groupingBy`, Joins, Windows, or Fan-Out
 
-Trong module DATA_PROCESSING, một bản ghi đầu vào có thể tạo ra **không, một hoặc nhiều** đầu ra:
+In the DATA_PROCESSING module, a single input record can produce **zero, one, or many** outputs:
 
-- 100 giao dịch được đọc; loại bỏ 10, cách ly 5, chấp nhận 85; `groupingBy(customerId)` tạo ra **12 hàng tổng hợp** được công bố.
-- Một phép `join` một–nhiều có thể biến 10 sự kiện thành 30 hàng kết quả.
-- Tính tổng theo cửa sổ thời gian có thể tạo kết quả mới, cập nhật hoặc thay thế kết quả cũ.
+- 100 transactions read; 10 discarded, 5 quarantined, 85 accepted; `groupingBy(customerId)` produces **12 aggregated rows** published.
+- A one-to-many `join` can turn 10 events into 30 output rows.
+- Windowed aggregation can create new outputs, update existing ones, or replace old results.
 
-Khi đó cần **tách hai hệ thống đếm**:
+In such cases, **separate the two counting systems**:
 
-| Đối tượng đếm | Ví dụ tên metric | Ý nghĩa |
+| Subject Counted | Example Metric Name | Meaning |
 | --- | --- | --- |
-| Đầu vào được tiếp nhận | `input_read_total` | Số bản ghi nguồn theo đơn vị đã chọn |
-| Đầu vào bị loại | `input_discarded_total` | Số bản ghi kết thúc ở quy tắc loại |
-| Đầu vào bị cách ly | `input_quarantined_total` | Số bản ghi đã lưu cách ly thành công |
-| Đầu vào được chấp nhận | `input_accepted_total` | Số bản ghi hợp lệ được đưa vào các phép biến đổi tiếp |
-| Đầu ra được công bố | `output_published_total` | Số **đơn vị đầu ra** mà sink đã xác nhận |
-| Đầu vào còn tồn đọng | `input_pending` | Số bản ghi chưa có quyết định cuối theo trạng thái lưu bền |
+| Accepted inputs read | `input_read_total` | Number of source records in the chosen unit |
+| Discarded inputs | `input_discarded_total` | Number of records terminating in a discard rule |
+| Quarantined inputs | `input_quarantined_total` | Number of records successfully saved to quarantine |
+| Accepted inputs | `input_accepted_total` | Number of valid records entering downstream transforms |
+| Published outputs | `output_published_total` | Number of **output units** confirmed by the sink |
+| Pending inputs | `input_pending` | Number of records without a final decision in durable state |
 
-Với ví dụ 100 giao dịch ở trên, công thức phân loại **đầu vào** là `100 = 10 + 5 + 85`; số **đầu ra công bố** là `12`. Không được so `100 = 10 + 5 + 12`. Cần lineage hoặc khóa nhóm để giải thích 85 giao dịch hợp lệ đã đóng góp vào 12 đầu ra như thế nào.
+In the 100-transaction example above, the **input** classification equation is `100 = 10 + 5 + 85`; the number of **published outputs** is `12`. Never compare `100 = 10 + 5 + 12`. You need lineage or grouping keys to explain how the 85 valid transactions contributed to the 12 outputs.
 
-Phân biệt `input_accepted_total` với trạng thái **đã xử lý xong đầu vào**: nếu một đầu vào hợp lệ nhưng chưa được đưa tới cửa sổ/chưa đến hạn phát, còn phải theo dõi trạng thái hoặc checkpoint của nó. Đối soát đầu vào tại các thời điểm khác nhau cần xác định rõ bản ghi nào đã quyết định, bản ghi nào còn đang xử lý.
+Distinguish `input_accepted_total` from **fully processed inputs**: if a valid input has not yet entered a window or reached emission time, its state or checkpoint must still be tracked. Reconciling inputs across different points in time requires clearly identifying which records have final decisions and which are still in flight.
 
-## 5. Ví dụ Java 17: đếm trên pipeline xử lý lô
+## 5. Java 17 Example: Counting in a Batch Pipeline
 
-Ví dụ sau dùng **Java Collections** và các record của Java 17. Dữ liệu được đọc từ `List<RawEvent>` đại diện cho một batch. Mỗi bản ghi nhận quyết định phân loại, ghi vào sink trong bộ nhớ, sau đó tăng bộ đếm tương ứng. Hai sink dùng `ArrayList` chỉ để minh họa, **không phải lưu trữ bền vững** và không thể thay thế xác nhận ghi từ DB hoặc message broker.
+The example below uses **Java Collections** and Java 17 records. Data is read from a `List<RawEvent>` representing a batch. Each record receives a classification decision, is written to an in-memory sink, and then increments the corresponding counter. The two `ArrayList` sinks are illustrative only, **not durable storage**, and cannot replace write acknowledgments from a DB or message broker.
 
 ```java
 import java.math.BigDecimal;
@@ -182,7 +182,7 @@ public class DataQualityCounters {
             return Outcome.quarantine("INVALID_AMOUNT");
         }
 
-        // Quy tắc minh họa: chỉ xử lý doanh số bán dương.
+        // Illustrative rule: process positive sales only.
         if (amount.signum() <= 0) {
             return Outcome.discard("NON_POSITIVE_SALE");
         }
@@ -207,21 +207,21 @@ public class DataQualityCounters {
         Counters counters = new Counters();
 
         for (RawEvent raw : input) {
-            // Trong ví dụ, một phần tử List tương ứng một bản ghi
-            // đầu vào duy nhất và đã đọc thành công.
+            // In this example, each List element is one unique
+            // input record already read successfully.
             counters.read++;
 
             Outcome outcome = classify(raw);
             switch (outcome.decision()) {
                 case DISCARD -> counters.discarded++;
                 case QUARANTINE -> {
-                    // Chỉ tăng sau thao tác ghi sink thành công.
+                    // Increment only after sink write succeeds.
                     quarantineSink.add(new QuarantineEntry(
                         raw.key(), outcome.reasonCode()));
                     counters.quarantined++;
                 }
                 case PUBLISH -> {
-                    // Thao tác add() ở đây chỉ mô phỏng ghi đích.
+                    // add() here only simulates a sink write.
                     publishedSink.add(outcome.accepted());
                     counters.published++;
                 }
@@ -241,7 +241,7 @@ public class DataQualityCounters {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 read=7 discarded=2 quarantined=3 published=2 pending=0
@@ -249,34 +249,34 @@ Published records = 2
 Quarantine records = 3
 ```
 
-Ở đây:
-- Dữ liệu offset `101` và `107` được công bố.
-- Offset `102` bị loại vì doanh số bằng 0, offset `104` nằm ngoài phạm vi theo cờ `permitted`.
-- Offset `103` sai định dạng số, `105` thiếu mã khách hàng và `106` có hơn hai chữ số thập phân nên bị cách ly.
-- `pending() == 0` vì mọi bản ghi trong ví dụ đều đã đi đến một nhánh cuối; trường hợp ghi sink thực bị lỗi phải quản lý thêm trạng thái chưa hoàn tất.
+Here:
+- Offsets `101` and `107` are published.
+- Offset `102` is discarded because sales amount is zero; offset `104` is out of scope per the `permitted` flag.
+- Offset `103` has an invalid number format, `105` lacks a customer ID, and `106` has more than two decimal places, so they are quarantined.
+- `pending() == 0` because every record in the example reaches a terminal branch; when real sink writes fail, unfinished state must also be managed.
 
-**Lưu ý về bảo mật và nghiệp vụ:** cờ `permitted` trong dữ liệu giả định chỉ để mô phỏng chính sách. Hệ thống thật phải xác thực quyền từ nguồn tin cậy, kiểm tra truy cập ở khâu đọc/ghi và không dựa trên một cờ do client tự khai báo.
+**Security and business note:** the `permitted` flag in this mock data only simulates policy. A real system must verify authorization from a trusted source, enforce read/write access control, and never rely on a self-reported client flag.
 
-### 5.1. Vì sao không dùng một biến `count` cho mọi việc?
+### 5.1. Why Not Use a Single `count` Variable for Everything?
 
-Bốn chỉ số trả lời những câu hỏi riêng:
+The four metrics answer distinct questions:
 
-- `read`: hệ thống đã nhận bao nhiêu bản ghi theo đơn vị định nghĩa?
-- `discarded`: có bao nhiêu bản ghi được bỏ theo quy tắc, và **quy tắc nào**?
-- `quarantined`: có bao nhiêu bản ghi được lưu cách ly để điều tra/reprocess?
-- `published`: bao nhiêu đầu ra được nơi nhận xác nhận thành công?
+- `read`: how many records did the system receive in the defined unit?
+- `discarded`: how many records were dropped by rule, and **which rule**?
+- `quarantined`: how many records were stored in quarantine for investigation/reprocessing?
+- `published`: how many outputs were confirmed successful by the receiver?
 
-Chỉ ghi `processed_count` sẽ trộn lẫn thành công, bỏ qua và lỗi dữ liệu; người vận hành không thể giải thích độ lệch giữa source và sink.
+Recording only `processed_count` mixes successes, skips, and data errors together; operators cannot explain discrepancies between source and sink.
 
-### 5.2. Đưa Java Stream API vào công đoạn phân loại
+### 5.2. Using the Java Stream API in Classification
 
-Nếu muốn dùng `Stream API`, có thể biểu diễn phần **phân loại thuần** bằng `map`, sau đó `collect(groupingBy(..., counting()))` để tính thống kê cho một batch đã có đủ dữ liệu. Ví dụ với hàm `classify` ở trên:
+To use the `Stream API`, you can express the **pure classification** step with `map`, followed by `collect(groupingBy(..., counting()))` to compute statistics for a complete batch. Using `classify` from above:
 
 ```java
 import java.util.Map;
 import java.util.stream.Collectors;
 
-// Minh họa đặt trong phạm vi có biến List<RawEvent> input:
+// Illustrated within a scope having List<RawEvent> input:
 Map<Decision, Long> classifiedCounts = input.stream()
     .map(DataQualityCounters::classify)
     .collect(Collectors.groupingBy(
@@ -285,25 +285,25 @@ Map<Decision, Long> classifiedCounts = input.stream()
     ));
 ```
 
-Đoạn này dùng các kiểu lồng trong `DataQualityCounters`; khi đặt ở lớp ngoài cần import hoặc khai báo tên kiểu đầy đủ cho phù hợp. Nó tính số quyết định **đề xuất**, chưa xác minh kết quả ghi sink. Trong hệ thống thật, **không tăng `published` hoặc `quarantined` chỉ vì `classify` trả về quyết định tương ứng**. Những bộ đếm đó phải phản ánh thao tác ghi đã thành công theo hợp đồng.
+This snippet uses nested types from `DataQualityCounters`; when placed in an outer class, import or qualify type names accordingly. It counts **proposed** decisions without verifying sink write results. In a real system, **do not increment `published` or `quarantined` merely because `classify` returned that decision**. Those counters must reflect confirmed write operations under the contract.
 
-Khi xử lý `parallelStream()`, tránh vừa phân loại vừa tăng các biến `long` dùng chung trong `forEach` vì sẽ gây race condition. Có thể dùng collector cho thống kê thuần, hoặc cập nhật bộ đếm an toàn khi thao tác sink hoàn tất. `LongAdder` phù hợp cho metric thông lượng dưới tranh chấp cao, nhưng **không thay thế nhật ký trạng thái bền vững và giao dịch nguyên tử**.
+When using `parallelStream()`, avoid classifying and incrementing shared `long` variables inside `forEach`, as that introduces race conditions. Use collectors for pure statistics, or safely update counters once sink operations finish. `LongAdder` works well for high-contention throughput metrics, but **does not replace a durable state ledger and atomic transactions**.
 
-## 6. Cách ly là một luồng dữ liệu có quản lý
+## 6. Quarantine Is a Managed Data Flow
 
-**Quarantine** không đơn giản là `catch (Exception) { ... }` rồi bỏ qua lỗi. Để có thể điều tra và tái xử lý, một bản ghi cách ly nên mang metadata có cấu trúc:
+**Quarantine** is not simply `catch (Exception) { ... }` and ignoring errors. To support investigation and reprocessing, a quarantined record should carry structured metadata:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `inputRecordId` | Khóa đầu vào ổn định: nguồn + partition + offset hoặc khóa bản ghi |
-| `sourceId`, `batchId` / `jobId` | Xác định nơi và lần xử lý |
-| `eventTime`, `ingestTime` | Phân biệt thời gian phát sinh và thời gian nhận |
-| `schemaVersion`, `ruleVersion` | Biết bản ghi bị kiểm tra theo hợp đồng nào |
-| `reasonCode`, `ruleId` | Nhóm nguyên nhân có thể thống kê |
-| `payloadReference` hoặc dữ liệu được kiểm soát | Đủ thông tin sửa hoặc replay mà không lan truyền dữ liệu nhạy cảm |
-| `quarantinedAt`, `retryCount`, `resolutionStatus` | Theo dõi vòng đời và thao tác khắc phục |
+| `inputRecordId` | Stable input key: source + partition + offset or record key |
+| `sourceId`, `batchId` / `jobId` | Identifies origin and processing run |
+| `eventTime`, `ingestTime` | Distinguishes occurrence time from receipt time |
+| `schemaVersion`, `ruleVersion` | Identifies which contract checked the record |
+| `reasonCode`, `ruleId` | Groups causes for statistical aggregation |
+| `payloadReference` or controlled data | Enough info to fix or replay without leaking sensitive data |
+| `quarantinedAt`, `retryCount`, `resolutionStatus` | Tracks lifecycle and remediation actions |
 
-Ví dụ bản ghi cách ly:
+Example quarantine record:
 
 ```json
 {
@@ -317,20 +317,20 @@ Ví dụ bản ghi cách ly:
 }
 ```
 
-`protected-store://...` ở đây chỉ là **giá trị minh họa**, không phải lược đồ lưu trữ cần triển khai. Nơi cách ly phải có phân quyền, chính sách giữ/xóa dữ liệu, mã hóa phù hợp và giới hạn thông tin hiển thị trong log. Không nên đưa toàn bộ thông tin cá nhân hoặc credential vào metric label hay cảnh báo.
+`protected-store://...` here is an **illustrative value**, not a storage scheme to implement verbatim. The quarantine store must enforce access control, retention/deletion policies, appropriate encryption, and limits on what appears in logs. Do not put full PII or credentials into metric labels or alerts.
 
-Khi sửa dữ liệu và chạy lại:
+When fixing data and re-running:
 
-1. Xác định bản ghi cách ly ban đầu, lý do và phiên bản quy tắc.
-2. Tạo một lần xử lý lại có `reprocessRunId` riêng nhưng **giữ liên kết** tới `inputRecordId` gốc.
-3. Dùng khóa idempotency để không công bố trùng nếu lần trước đã thành công nhưng mất xác nhận.
-4. Ghi trạng thái bản ghi cách ly đã xử lý, giữ lịch sử. **Không âm thầm trừ bộ đếm `quarantined_total` của lần chạy cũ**; đây là counter lịch sử, không phải số bản ghi cách ly đang mở.
+1. Identify the original quarantined record, reason, and rule version.
+2. Create a reprocessing run with its own `reprocessRunId` while **retaining the link** to the original `inputRecordId`.
+3. Use idempotency keys to avoid duplicate publication if a previous attempt succeeded but lost its acknowledgment.
+4. Record that the quarantined entry has been resolved while preserving history. **Do not silently subtract from the old run's `quarantined_total` counter**; that is a historical counter, not the count of currently open quarantined items.
 
-Nên có cả hai loại chỉ số: `quarantined_total` cho số trường hợp phát sinh trong khoảng thời gian, và `quarantine_open` cho số trường hợp đang chờ giải quyết.
+Track both metrics: `quarantined_total` for occurrences over time, and `quarantine_open` for cases currently awaiting resolution.
 
-## 7. Lineage giúp đối chiếu từ đầu vào đến đầu ra
+## 7. Lineage Connects Inputs to Outputs for Reconciliation
 
-Đếm số lượng cho biết **có chênh lệch**, còn lineage giúp tìm **chênh lệch xuất phát từ đâu**. Mỗi thao tác cần giữ được các mối liên hệ cần thiết:
+Counts show **there is a discrepancy**, while lineage helps find **where the discrepancy came from**. Each operation must preserve the necessary links:
 
 ```mermaid
 flowchart LR
@@ -342,17 +342,17 @@ flowchart LR
     E["Input sales/0/103"] --> Q["Quarantine INVALID_AMOUNT"]
 ```
 
-Một bản ghi audit/lineage có thể chứa `runId`, `inputRecordId`, `sourceSnapshot`, `transformationVersion`, `referenceDatasetVersion`, `outputRecordId`, `sinkCommitId` và quyết định phân loại. Đây là **thông tin logic cần thiết**; cách triển khai bảng audit, event log, manifest hoặc hệ thống lineage tùy kiến trúc.
+An audit/lineage record may contain `runId`, `inputRecordId`, `sourceSnapshot`, `transformationVersion`, `referenceDatasetVersion`, `outputRecordId`, `sinkCommitId`, and the classification decision. This is the **required logical information**; whether it is implemented via audit tables, event logs, manifests, or a lineage system depends on architecture.
 
-Ví dụ join với dữ liệu khách hàng: nếu 5 bản ghi đầu vào hợp lệ không có đối tượng join, đừng mặc định chúng “biến mất”. Quy tắc phải nêu rõ: loại bỏ có chủ đích, cách ly do thiếu dữ liệu tham chiếu, giữ lại với `left join`, hoặc chờ dữ liệu đến muộn. Ghi lại `joinMatchStatus` hoặc lý do tương ứng giúp truy ra nguyên nhân giảm số hàng.
+For example, when joining with customer data: if 5 valid input records lack a join match, do not assume they "vanished". Rules must specify: intentionally discarded, quarantined for missing reference, kept via `left join`, or awaiting late arrival. Recording `joinMatchStatus` or the corresponding reason makes row-count drops traceable.
 
-Đối với xử lý cửa sổ (*windowing*), theo dõi `windowId`, `windowStart`, `windowEnd` và quy tắc xử lý sự kiện đến muộn. Nếu hệ thống xuất cập nhật thay thế bản tổng hợp cũ, cần phân biệt **số lần publish sự kiện cập nhật** với **số bản ghi kết quả hiện tồn tại** trong sink.
+For *windowing*, track `windowId`, `windowStart`, `windowEnd`, and late-event handling rules. If the system emits updates that replace prior aggregates, distinguish **the number of update publish events** from **the number of result records currently existing** in the sink.
 
-## 8. Giao dịch, retry và tính chính xác của bộ đếm
+## 8. Transactions, Retries, and Counter Accuracy
 
-### 8.1. At-least-once có thể làm bộ đếm tăng lặp
+### 8.1. At-Least-Once Delivery Can Inflate Counters
 
-Trong xử lý streaming hoặc batch có checkpoint, cùng một message có thể được giao lại sau khi consumer lỗi hoặc ack thất bại. Khi đó:
+In streaming or checkpointed batch processing, the same message may be redelivered after a consumer failure or lost ack. In that case:
 
 ```text
 input_read_attempts_total = 1020
@@ -362,9 +362,9 @@ input_quarantined          =   15
 input_published_once       =  905
 ```
 
-Ví dụ cho thấy số **lần nhận** là 1.020 nhưng chỉ có 1.000 **bản ghi logic duy nhất**. Hai mươi lần nhận lại không được cộng vào vế đối soát theo bản ghi duy nhất. Nên dùng khóa `sourceId + partition + offset` khi giao thức bảo đảm khóa này ổn định và duy nhất trong phạm vi cần đếm; với nguồn có khả năng reset offset hay thay thế snapshot, cần bổ sung định danh phiên bản thích hợp.
+This shows 1,020 **delivery attempts** for only 1,000 **unique logical records**. The 20 redeliveries must not be added to the unique-record reconciliation equation. Use `sourceId + partition + offset` as the key when the protocol guarantees stability and uniqueness within the counting scope; for sources where offsets can reset or snapshots can be replaced, include appropriate version identifiers.
 
-Cơ chế thông dụng là lưu một bảng trạng thái hoặc sổ cái theo `inputRecordId`:
+A common mechanism is maintaining a state table or ledger keyed by `inputRecordId`:
 
 ```text
 RECEIVED -> CLASSIFIED -> PUBLISH_PENDING -> PUBLISHED
@@ -372,117 +372,116 @@ RECEIVED -> CLASSIFIED -> PUBLISH_PENDING -> PUBLISHED
                      \-> DISCARDED
 ```
 
-Chỉ có một quyết định cuối cho mỗi đầu vào trong cùng phạm vi xử lý. Một lần retry có thể tạo thêm bản ghi **attempt** trong nhật ký kỹ thuật, nhưng không tạo thêm bản ghi logic đã công bố nếu thao tác đích đã thành công trước đó.
+There is only one terminal decision per input within the same processing scope. A retry may append another **attempt** entry in technical logs, but does not create another published logical record if the target operation already succeeded.
 
-### 8.2. Không tăng counter trước khi kết quả ghi được xác nhận
+### 8.2. Never Increment Counters Before Write Confirmation
 
-Một chống mẫu:
+An anti-pattern:
 
 ```java
 publishedCounter.increment();
-sink.write(record); // Nếu thất bại, metric báo thừa.
+sink.write(record); // If this fails, the metric over-reports.
 ```
 
-Phần minh họa ở đây dùng tên hàm giả định. Thứ tự phù hợp hơn về mặt ý nghĩa là:
+This illustration uses hypothetical method names. A semantically sounder order is:
 
 ```java
-sink.write(record);           // Chỉ khi có xác nhận thành công
-publishedCounter.increment(); // mới ghi nhận kết quả publish.
+sink.write(record);           // Only upon success confirmation
+publishedCounter.increment(); // record the published result.
 ```
 
-Tuy nhiên, ngay cả thứ tự thứ hai vẫn có một **khoảng hở khi crash**: sink có thể ghi xong nhưng tiến trình chết trước khi tăng metric. Vì vậy, đối với yêu cầu đối soát chính xác, không coi counter trong RAM là nguồn sự thật. Có thể dùng:
-- Sổ cái trạng thái lưu bền theo khóa idempotency cùng giao dịch với bản ghi đích nếu cùng cơ sở dữ liệu.
-- Transactional outbox khi cần công bố event sau khi ghi nghiệp vụ; lưu ý phần chuyển tiếp vẫn cần idempotency ở nơi tiêu thụ.
-- Checkpoint hoặc manifest có phiên bản để tái lập số đếm và đối soát sau khôi phục.
-- Đối chiếu bản ghi thực tế ở sink với trạng thái audit trong trường hợp phát hiện chênh lệch.
+Even with the second ordering, there is a **crash window**: the sink may finish writing, yet the process crashes before incrementing the metric. Therefore, for exact reconciliation, never treat in-memory counters as the source of truth. Options include:
+- A durable state ledger keyed by idempotency key in the same database transaction as the target record.
+- A transactional outbox when events must be published after a business write; note that downstream consumers still require idempotency.
+- Checkpoints or versioned manifests to restore counts and reconcile after recovery.
+- Comparing actual sink records against audit state when discrepancies appear.
 
-Không thể bảo đảm chính xác một lần (*exactly-once*) chỉ bằng cách đặt `AtomicLong`, `LongAdder`, `CompletableFuture` hay retry nhiều lần.
+You cannot guarantee *exactly-once* semantics merely by using `AtomicLong`, `LongAdder`, `CompletableFuture`, or multiple retries.
 
-### 8.3. Đếm khi có nhiều worker song song
+### 8.3. Counting Across Multiple Parallel Workers
 
-Nếu nhiều worker cùng xử lý, có thể thu thập metric ở từng worker và cộng theo `runId`, `partitionId`, `windowId`. Bộ đếm đồng thời giúp **quan sát**, nhưng các cập nhật metric và thay đổi dữ liệu phải được xem xét riêng.
+When multiple workers process concurrently, metrics can be collected per worker and summed by `runId`, `partitionId`, and `windowId`. Concurrent counters assist **observability**, but metric updates and data mutations must be considered separately.
 
-Cần quy định:
-- Mỗi worker sở hữu phạm vi khóa/partition nào? Bản ghi có thể được xử lý trùng giữa hai worker không?
-- Trạng thái bản ghi được ghi lúc nào để worker khác khôi phục sau sự cố?
-- Kết quả merge/gom nhóm có đảm bảo quy tắc kết hợp và không mất hay đếm đôi?
-- Nếu một window đã công bố được cập nhật, metric đếm theo lần công bố hay trạng thái hiện hành?
+Specify clearly:
+- Which key/partition range does each worker own? Can two workers process the same record concurrently?
+- When is record state persisted so another worker can recover after failure?
+- Does merging/grouping guarantee associativity without drops or double-counting?
+- If an already published window is updated, do metrics count publication events or current active state?
 
-Nếu theo dõi throughput bằng Prometheus, dùng counter tăng dần như `input_read_total`, `input_discarded_total`, `input_quarantined_total`, `output_published_total` với nhãn có số lượng giá trị giới hạn, ví dụ `pipeline`, `stage`, `reason_code`. Đừng đưa `recordId`, `requestId` hoặc mọi `customerId` vào nhãn metric vì sẽ gây **cardinality bùng nổ**; cần truy vết từng bản ghi qua log/audit riêng.
+When tracking throughput with Prometheus, use monotonic counters like `input_read_total`, `input_discarded_total`, `input_quarantined_total`, and `output_published_total` with bounded-value labels such as `pipeline`, `stage`, and `reason_code`. Do not put `recordId`, `requestId`, or every `customerId` into metric labels, as that causes **cardinality explosion**; trace individual records in dedicated logs/audit stores.
 
-## 9. Kiểm chứng chất lượng bằng tỷ lệ và chênh lệch
+## 9. Verifying Quality with Rates and Discrepancies
 
-Sau khi thống nhất mẫu số, có thể tính:
+Once the denominator is agreed upon, you can compute:
 
 \[
 \text{discardRate} = \frac{D}{R}, \qquad
 \text{quarantineRate} = \frac{Q}{R}
 \]
 
-Với phép xử lý một–một đã hoàn tất và cùng đơn vị, `publishRate = P/R`. Đối với xử lý có group hoặc join, **không lấy số đầu ra công bố chia cho đầu vào** rồi gọi đó là tỷ lệ thành công của bản ghi; thay bằng tỷ lệ đầu vào được chấp nhận hoặc tỷ lệ công bố thành công trên số đầu ra dự kiến.
+For a completed one-to-one pipeline sharing the same unit, `publishRate = P/R`. For pipelines with grouping or joins, **never divide published output rows by input rows** and call it a record success rate; instead, use the accepted-input rate or the ratio of successfully published outputs to expected outputs.
 
-Một bảng tổng hợp nên biểu diễn ít nhất:
+A summary report should show at least:
 
-| Chỉ số | Ví dụ | Cách diễn giải |
+| Metric | Example | Interpretation |
 | --- | ---: | --- |
-| Input đã đọc | 100.000 | Theo bản ghi duy nhất trong batch |
-| Bị loại | 8.000 | Chính sách loại bỏ có chủ đích |
-| Bị cách ly | 1.500 | Cần điều tra/reprocess |
-| Được chấp nhận | 90.500 | Đầu vào hợp lệ đi tiếp vào phép xử lý |
-| Chờ xử lý | 0 | Không còn quyết định đầu vào dang dở |
-| Đầu ra công bố | 12.400 | Số hàng tổng hợp sau `groupingBy` |
-| Tỷ lệ cách ly | 1,5% | `1.500 / 100.000` |
-| Tỷ lệ loại bỏ | 8% | `8.000 / 100.000` |
+| Inputs read | 100,000 | Per unique record in the batch |
+| Discarded | 8,000 | Intentional discard policy |
+| Quarantined | 1,500 | Needs investigation/reprocessing |
+| Accepted | 90,500 | Valid inputs continuing into transforms |
+| Pending | 0 | No unfinished input decisions remain |
+| Published outputs | 12,400 | Aggregated rows after `groupingBy` |
+| Quarantine rate | 1.5% | `1,500 / 100,000` |
+| Discard rate | 8% | `8,000 / 100,000` |
 
-Báo cáo nên có thời điểm chốt (*cutoff*), `runId`, tập dữ liệu nguồn, phiên bản quy tắc và thời gian lấy snapshot. Nếu truy vấn source và sink tại hai thời điểm khác nhau, chênh lệch có thể do dữ liệu còn đang cập nhật chứ chưa chắc có lỗi.
+The report should include the *cutoff* time, `runId`, source dataset, rule version, and snapshot timestamp. Querying source and sink at different points in time may show differences due to in-flight updates rather than an actual bug.
 
-**Cảnh báo chất lượng** có thể dựa trên tỷ lệ cách ly tăng bất thường, số lượng pending vượt ngưỡng, tốc độ publish giảm, backlog quarantine tăng hoặc tập mã lỗi mới xuất hiện. Ngưỡng cần dựa trên đặc điểm nguồn và giai đoạn vận hành; không có một ngưỡng chung phù hợp mọi pipeline.
+**Quality alerts** can trigger on sudden quarantine-rate spikes, pending counts exceeding thresholds, falling publish rates, growing quarantine backlogs, or new error codes. Thresholds depend on source characteristics and operational stage; no single threshold fits every pipeline.
 
-## 10. Mở rộng theo batch, streaming và phân tán
+## 10. Scaling Across Batch, Streaming, and Distributed Systems
 
-### Batch hữu hạn
+### Finite Batch
 
-- Chốt phạm vi dữ liệu theo `fileId`, `snapshotId`, `batchId`, giới hạn thời gian hoặc manifest.
-- Lưu tổng số đầu vào và các quyết định cuối; đối soát trước khi đánh dấu batch thành công.
-- Nếu dừng giữa chừng, ghi trạng thái `PARTIAL` và vị trí đã xử lý; tránh công bố “batch thành công” chỉ vì công đoạn đọc đã xong.
-- Có thể dùng Java Collections và Stream API cho biến đổi/gom nhóm khi khối lượng cho phép; đếm theo batch và công đoạn.
+- Pin data scope via `fileId`, `snapshotId`, `batchId`, time bounds, or manifest.
+- Persist total input counts and terminal decisions; reconcile before marking a batch successful.
+- If interrupted mid-run, record `PARTIAL` status and processed position; avoid declaring "batch succeeded" just because the read step finished.
+- Java Collections and the Stream API can handle transformations/grouping when volume permits; count by batch and stage.
 
-### Streaming liên tục
+### Continuous Streaming
 
-- Không chờ `R = D + Q + P` cho toàn bộ stream vì sẽ luôn có phần tử đang đi qua các công đoạn.
-- Đối soát theo partition/offset đã checkpoint, khoảng thời gian sự kiện, window hoặc các tập input đã đóng.
-- Theo dõi watermark và dữ liệu đến muộn; xác định cách phân loại sự kiện bị bỏ qua do quá hạn.
-- Dùng backpressure, giới hạn tác vụ đang chạy và chính sách retry/dead-letter để tránh tồn đọng vô hạn.
+- Do not expect `R = D + Q + P` across the entire stream, as elements are always moving through stages.
+- Reconcile by checkpointed partition/offset, event-time intervals, windows, or closed input sets.
+- Track watermarks and late data; define how events dropped for lateness are classified.
+- Use backpressure, bounded in-flight work, and retry/dead-letter policies to prevent unbounded backlogs.
 
-### Xử lý phân tán
+### Distributed Processing
 
-- Tổng hợp metric theo các partition hoặc worker **không trùng phạm vi**; tránh cộng lần thử lại làm số bản ghi logic tăng.
-- Có kế hoạch khôi phục trạng thái phân loại và checkpoint khi worker chuyển chủ sở hữu partition.
-- Lưu lineage từ `sourceId` và `inputRecordId` đến `outputId`/sink để truy ra ảnh hưởng khi thay đổi một quy tắc hoặc dữ liệu tham chiếu.
-- Đối soát theo một snapshot hoặc checkpoint nhất quán; phép cộng số đếm từ các worker đang ở các mốc khác nhau có thể cho sai lệch tạm thời.
+- Aggregate metrics across **non-overlapping** partitions or workers; avoid adding retries into logical record counts.
+- Plan how classification state and checkpoints recover when partition ownership shifts between workers.
+- Store lineage from `sourceId` and `inputRecordId` to `outputId`/sink to trace impact when a rule or reference dataset changes.
+- Reconcile against a consistent snapshot or checkpoint; summing counters from workers at different points in time yields transient mismatches.
 
-## 11. Các lỗi triển khai thường gặp
+## 11. Common Implementation Mistakes
 
-| Lỗi | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Tăng `published` ngay khi gọi API ghi bất đồng bộ | Bản ghi đang retry hoặc ghi thất bại vẫn bị tính thành công | Chỉ ghi nhận sau ack phù hợp, đồng thời duy trì audit bền |
-| Lấy `R - P` và gọi tất cả là “bản ghi lỗi” | Gộp cả loại bỏ hợp lệ, cách ly và pending | Phân loại theo trạng thái cuối cùng và lý do |
-| Dùng `R = D + Q + P` sau `groupingBy` | Báo sai lệch giả vì số đầu ra không bằng số đầu vào | Tách `input_accepted` và `output_published` |
-| Trùng message sau retry nhưng đếm là đầu vào mới | Số lượng và tỷ lệ chất lượng méo | Tách attempt count và unique count, dùng idempotency |
-| Quarantine bằng log rồi bỏ payload | Không thể rà soát hoặc chạy lại | Lưu bản ghi/quy chiếu được bảo vệ và mã lý do có cấu trúc |
-| Sửa `LongAdder` và tưởng đó là transaction | Crash làm counter khác dữ liệu thật | Sổ cái trạng thái, checkpoint, đối soát sink |
-| Dùng collection mutable dùng chung trong `parallelStream` | Race condition, kết quả không ổn định | Collector hoặc thao tác đồng thời có bảo đảm rõ |
-| Gắn `recordId` lên mọi metric label | Metric tăng số chuỗi thời gian quá lớn | Metric nhãn thấp cardinality, truy vết chi tiết ở audit |
+| Incrementing `published` right upon calling an async write API | Retrying or failed records get counted as successful | Record only after appropriate ack, while maintaining durable audit |
+| Taking `R - P` and calling all of them "failed records" | Mixes valid discards, quarantined items, and pending records | Classify by terminal state and reason |
+| Applying `R = D + Q + P` after `groupingBy` | False discrepancy alerts because output rows do not equal input rows | Separate `input_accepted` and `output_published` |
+| Counting redelivered messages after retry as new inputs | Skewed counts and quality ratios | Separate attempt count from unique count; use idempotency |
+| Quarantining by logging and dropping payload | Cannot review or reprocess | Store protected record/reference and structured reason code |
+| Updating `LongAdder` and treating it as a transaction | Crashes leave counters out of sync with actual data | State ledger, checkpoints, sink reconciliation |
+| Sharing mutable collections inside `parallelStream` | Race conditions, unstable results | Thread-safe collectors or explicitly synchronized concurrency |
+| Attaching `recordId` to every metric label | Unbounded growth in metric time series | Low-cardinality metric labels; detailed tracing in audit store |
 
-## 12. Bài thực hành và tiêu chí kiểm chứng
+## 12. Exercises and Verification Criteria
 
-**Bài tập 1 — Batch một–một:** Từ ví dụ Java 17, thêm nhóm `reason_code` cho từng bản ghi loại bỏ và cách ly. Thử các tình huống thiếu customer ID, số tiền lỗi, giao dịch ngoài phạm vi, rồi xác nhận `R = D + Q + P` khi không có pending.
+**Exercise 1 — One-to-one batch:** Starting from the Java 17 example, add `reason_code` grouping for discarded and quarantined records. Test missing customer IDs, invalid amounts, and out-of-scope transactions, then confirm `R = D + Q + P` when no records are pending.
 
-**Bài tập 2 — Retry an toàn:** Mô phỏng sink thất bại ở một bản ghi đã hợp lệ. Để bản ghi ở trạng thái chờ; chạy lại mà không tăng `P` hai lần nếu sink đã ghi thành công trước đó. Xây dựng một sổ cái giả lập theo khóa đầu vào để kiểm tra idempotency.
+**Exercise 2 — Safe retries:** Simulate a sink failure on an otherwise valid record. Leave it in a pending state; re-run without incrementing `P` twice if the sink already succeeded earlier. Build a simulated ledger keyed by input key to test idempotency.
 
-**Bài tập 3 — Gom nhóm và lineage:** Với 100 giao dịch, cho `D=10`, `Q=5`, `A=85`, sau đó group theo khách hàng thành 12 dòng công bố. Tạo bảng ánh xạ các `inputRecordId` hợp lệ đến từng `outputGroupId`, giải thích vì sao không dùng công thức `100 = 10 + 5 + 12`.
+**Exercise 3 — Grouping and lineage:** With 100 transactions, let `D=10`, `Q=5`, `A=85`, then group by customer into 12 published rows. Build a mapping table linking valid `inputRecordId` values to each `outputGroupId`, and explain why `100 = 10 + 5 + 12` does not hold.
 
-**Bài tập 4 — Streaming:** Mô phỏng một nguồn có thể phát lại message. Đếm riêng số lần nhận và số đầu vào duy nhất theo khóa offset; tạo thống kê theo checkpoint và thử restart worker. Kiểm tra số liệu vẫn đối soát được ở mốc đã chốt.
+**Exercise 4 — Streaming:** Simulate a source that can replay messages. Count delivery attempts separately from unique inputs by offset key; generate checkpoint-based statistics and simulate a worker restart. Verify that numbers still reconcile at committed checkpoints.
 
-Một bài làm đạt yêu cầu phải xác định **đơn vị đếm, trạng thái cuối, mốc ghi nhận, chính sách retry và đường truy vết**. Nhờ đó, pipeline DATA_PROCESSING có thể chứng minh rõ dữ liệu nào đã đọc, loại bỏ, cách ly hoặc công bố, đồng thời giải thích được những trường hợp còn chờ và chênh lệch do biến đổi một–nhiều.
-
+A satisfactory solution must specify **counting units, terminal states, recording points, retry policies, and lineage paths**. This allows a DATA_PROCESSING pipeline to clearly prove which data was read, discarded, quarantined, or published, while accounting for pending items and discrepancies from one-to-many transformations.

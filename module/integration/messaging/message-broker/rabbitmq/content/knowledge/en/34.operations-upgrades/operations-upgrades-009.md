@@ -1,26 +1,26 @@
-# Nâng cấp tuần tự khi được hỗ trợ và điều kiện dừng triển khai
+# Supported Rolling Upgrades and Deployment Stop Conditions
 
-## 1. Tình huống: ba node vẫn online nhưng nâng cấp sai thứ tự có thể làm mất quorum
+## 1. Scenario: all three nodes are online, yet upgrading in the wrong order can lose quorum
 
-Một hệ thống bán hàng dùng RabbitMQ làm message broker cho `OrderCreated`, `PaymentCaptured` và `InventoryReserved`. Ba node `mq-1`, `mq-2`, `mq-3` chạy trong một cluster; một số queue là **quorum queue ba voting members**, ứng dụng Java/Spring AMQP dùng publisher confirms, manual/automatic consumer acknowledgement và retry/DLQ.
+An e-commerce system uses RabbitMQ as the message broker for `OrderCreated`, `PaymentCaptured`, and `InventoryReserved`. Three nodes `mq-1`, `mq-2`, `mq-3` form a cluster; critical queues are **three-voting-member quorum queues**, and Java/Spring AMQP apps use publisher confirms, manual/automatic consumer acknowledgements, and retry/DLQ.
 
-Đội vận hành chuẩn bị nâng cấp RabbitMQ. Kế hoạch sơ sài là “đổi image rồi lần lượt restart ba pod, mỗi pod chạy lại được là tiếp tục”. Tuy nhiên, sau khi `mq-3` khởi động lại, replica của `payments.q` chưa catch up, một node khác vừa có disk alarm, publisher confirm p99 tăng cao. Nếu ngay lập tức dừng `mq-2`, queue có thể thiếu majority và không xử lý được ghi.
+The ops team prepares a RabbitMQ upgrade. The naive plan is "swap the image and restart the three pods one by one; once each pod comes up, move on". However, after `mq-3` restarts, `payments.q`'s replica has not caught up, another node just hit a disk alarm, and publisher confirm p99 is spiking. If `mq-2` stops immediately, the queue can lose majority and stop accepting writes.
 
-**Rolling upgrade (nâng cấp tuần tự)** là quy trình nâng cấp **từng node một** khi đường nâng cấp, trạng thái cluster và kiểu queue cho phép. Nó **không đồng nghĩa zero-downtime tuyệt đối**, không bảo đảm mọi queue luôn sẵn sàng trong mọi lỗi, và không phải lý do để bỏ qua health checks giữa các bước.
+**A rolling upgrade** upgrades **one node at a time** when the upgrade path, cluster state, and queue types permit. It **does not mean absolute zero downtime**, does not guarantee every queue survives arbitrary failures, and is never an excuse to skip health checks between steps.
 
-Bài thuộc chương **Vận hành và nâng cấp** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. Phạm vi module gồm messaging bất đồng bộ với exchange, queue, binding, routing, Java/Spring AMQP và thực hành publisher confirms, consumer ACK, retry, DLQ, quorum queues, bảo mật, giới hạn tải và vận hành cluster.
+This lesson belongs to the **Operations and Upgrades** chapter of module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. Module scope covers asynchronous messaging with exchanges, queues, bindings, routing, Java/Spring AMQP, plus publisher confirms, consumer ACKs, retries, DLQ, quorum queues, security, load limits, and cluster operations.
 
-**Sau bài học, bạn sẽ có thể:**
+**After this lesson, you will be able to:**
 
-1. Phân biệt rolling in-place upgrade với blue-green migration, full-stop maintenance và thay node.
-2. Xác minh cặp phiên bản RabbitMQ/Erlang, feature flags, plugins, queue types và giới hạn mixed-version trước khi nâng cấp.
-3. Tính được điều kiện majority/quorum trước và sau khi một node tạm offline.
-4. Thiết kế runbook **mỗi lần chỉ một node**, có drain/stop/restart/rejoin/catch-up/GO gate.
-5. Xác định điều kiện **HOLD** (tạm dừng), **STOP** (dừng rollout) và **ROLL FORWARD/RECOVERY** với các tín hiệu đo được.
-6. Xử lý client reconnect, unknown publisher confirms, redeliveries, retries và idempotency khi node bị restart.
-7. Kiểm chứng RTO/RPO, nghiệp vụ, bảo mật, monitoring và tính tương thích trước khi đóng change.
+1. Distinguish rolling in-place upgrades from blue-green migrations, full-stop maintenance, and node replacements.
+2. Verify RabbitMQ/Erlang version pairs, feature flags, plugins, queue types, and mixed-version limits before upgrading.
+3. Calculate majority/quorum conditions before and after taking one node offline temporarily.
+4. Design a **one-node-at-a-time** runbook with drain/stop/restart/rejoin/catch-up/GO gates.
+5. Define **HOLD** (pause), **STOP** (halt rollout), and **ROLL FORWARD/RECOVERY** conditions with measurable signals.
+6. Handle client reconnects, unknown publisher confirms, redeliveries, retries, and idempotency across node restarts.
+7. Verify RTO/RPO, business outcomes, security, monitoring, and compatibility before closing the change.
 
-## 2. Rolling upgrade thực sự thay đổi những gì?
+## 2. What does a rolling upgrade actually change?
 
 ```mermaid
 flowchart LR
@@ -36,62 +36,62 @@ flowchart LR
     C --> Q
 ```
 
-Một lượt nâng cấp khả thi có dạng:
+A viable upgrade pass looks like:
 
 ```text
-Trước:         mq-1=old, mq-2=old, mq-3=old
-Lượt 1:        mq-1=new, mq-2=old, mq-3=old
-  -> đợi rejoin, replica catch-up, quorum/alerts/client SLO ổn
-Lượt 2:        mq-1=new, mq-2=new, mq-3=old
-  -> đợi rejoin, replica catch-up, quorum/alerts/client SLO ổn
-Lượt 3:        mq-1=new, mq-2=new, mq-3=new
-  -> kiểm tra toàn cluster và ứng dụng
-Sau cùng:      xét bật stable feature flags mới, theo tài liệu phiên bản
+Before:        mq-1=old, mq-2=old, mq-3=old
+Turn 1:        mq-1=new, mq-2=old, mq-3=old
+  -> wait for rejoin, replica catch-up, healthy quorum/alerts/client SLO
+Turn 2:        mq-1=new, mq-2=new, mq-3=old
+  -> wait for rejoin, replica catch-up, healthy quorum/alerts/client SLO
+Turn 3:        mq-1=new, mq-2=new, mq-3=new
+  -> verify entire cluster and applications
+Finally:       consider enabling new stable feature flags per version docs
 ```
 
-Khoảng thời gian có cả node cũ và mới gọi là **mixed-version window**. Chỉ tồn tại an toàn nếu RabbitMQ chính thức cho phép các phiên bản ấy coexist trong **cùng một cluster**; không thể suy từ việc image cũ và image mới tự khởi động thành công khi chạy độc lập.
+The interval hosting both old and new nodes is the **mixed-version window**. It is safe only if RabbitMQ officially supports those versions coexisting in **the same cluster**; never infer coexistence merely because old and new images start cleanly on their own.
 
-### 2.1. Các loại thao tác thường bị nhầm
+### 2.1. Operations commonly confused
 
-| Chiến lược | Bản chất | Ưu điểm | Điều kiện/rủi ro |
+| Strategy | Nature | Pros | Conditions/risks |
 | --- | --- | --- | --- |
-| **Rolling in-place** | Stop → upgrade → start **mỗi node**, tiếp tục sau khi health gate đạt. | Giữ nguyên cluster và hạ tầng chính, có thể duy trì dịch vụ khi đủ redundancy. | Version path hỗ trợ, majority, headroom, clients recover; có mixed-version window. |
-| **Blue-green** | Dựng cluster mới, migrate topology/messages và chuyển clients theo kế hoạch. | Tách môi trường mới và cũ, có phương án chuyển ngược traffic rõ hơn. | Tốn hạ tầng, chuyển message/order, consistency, duplicate/idempotency và rủi ro cutover. |
-| **Full-stop** | Dừng dịch vụ/cluster có kế hoạch rồi nâng cấp/khôi phục. | Thích hợp khi vận hành chấp nhận downtime hoặc môi trường đơn node. | Không làm cặp phiên bản **không hỗ trợ in-place** trở thành tương thích; downtime và phục hồi dữ liệu phải có kế hoạch. |
-| **Grow-then-shrink** | Thêm node mới, di chuyển replica/leader rồi loại node cũ. | Có thể phù hợp thay **một** node cần decommission. | Cluster-wide upgrade có thể gây chuyển dữ liệu lớn và rủi ro replica identity; không mặc định chọn thay rolling. |
+| **Rolling in-place** | Stop → upgrade → start **each node**, advancing after health gates pass. | Keeps existing cluster and core infra; can maintain service given enough redundancy. | Supported version path, majority, headroom, client recovery; mixed-version window. |
+| **Blue-green** | Provision new cluster, migrate topology/messages, switch clients per plan. | Isolates old and new environments; cleaner traffic fallback path. | Extra infra cost, message/order transfer, consistency, duplicates/idempotency, cutover risk. |
+| **Full-stop** | Stop service/cluster deliberately, then upgrade/recover. | Fits when downtime is acceptable or in single-node setups. | Does not make **incompatible in-place** versions compatible; downtime and data recovery need plans. |
+| **Grow-then-shrink** | Add new nodes, move replicas/leaders, then remove old nodes. | Suits replacing **a single** node slated for decommission. | Cluster-wide upgrades risk heavy data movement and replica identity issues; not the default over rolling. |
 
-**Nguyên tắc:** không có một lệnh CLI đơn lẻ tự biến mọi nâng cấp RabbitMQ thành rolling upgrade an toàn. **Chọn chiến lược sau khi kiểm tra version support matrix, release notes, Erlang runtime và trạng thái cluster thực tế.**
+**Principle:** no single CLI command turns every RabbitMQ upgrade into a safe rolling upgrade. **Select the strategy after checking the version support matrix, release notes, Erlang runtime, and live cluster state.**
 
-### 2.2. Nếu chỉ có một node?
+### 2.2. What if there is only one node?
 
-Với RabbitMQ **single-node**, không có node còn lại phục vụ trong lúc dừng tiến trình. Nâng cấp từng node lúc này thực chất có một **maintenance window với downtime**. Nếu không chấp nhận downtime, phải thiết kế kiến trúc khác (replicas/cluster, blue-green hay chuyển tải) và kiểm chứng semantics dữ liệu. Không viết “rolling” vào kế hoạch rồi tuyên bố không gián đoạn.
+On a **single-node** RabbitMQ instance, no peer remains to serve traffic while the process stops. Upgrading "one node at a time" is actually a **maintenance window with downtime**. If zero downtime is required, redesign the architecture (replicas/cluster, blue-green, or load shedding) and verify data semantics. Never write "rolling" on the ticket and claim zero interruption.
 
-## 3. Gate số 0: cặp phiên bản phải có đường rolling upgrade được hỗ trợ
+## 3. Gate 0: the version pair must have a supported rolling upgrade path
 
-Trước khi quyết định số node dừng cùng lúc, hãy lập **version compatibility sheet**:
+Before deciding how many nodes can stop at once, build a **version compatibility sheet**:
 
-| Mục cần xác minh | Ghi nhận | Điều kiện GO |
+| Item to verify | Record | GO condition |
 | --- | --- | --- |
-| RabbitMQ hiện tại | Version đầy đủ, release series, package/container digest. | Xác định chính xác, không chỉ “đang chạy 4.x”. |
-| RabbitMQ mục tiêu | Version đích/digest đã kiểm thử, release notes liên quan. | Có trong **version upgradability matrix** của tài liệu RabbitMQ cho cặp source/target. |
-| Erlang/OTP | Version đang chạy và phiên bản cài trong image/package mới. | Được hỗ trợ bởi **cả các giai đoạn tương ứng** và phù hợp target RabbitMQ. |
-| Plugins | Plugins đi kèm và community/custom plugins. | Tất cả plugins cần thiết có bản tương thích, startup và hành vi đã test. |
-| Feature flags | Stable flags hiện hành, flags bắt buộc trước upgrade. | Trạng thái đáp ứng đúng điều kiện của cặp version; không enable flags mới giữa mixed-version window. |
-| Metadata store | Mnesia/Khepri theo release và deployment đang dùng. | Không vướng incompatibility/migration restrictions của version đích. |
-| Queue types | Classic/quorum/streams, phiên bản client/protocol. | Không dùng các tính năng bị gỡ bỏ hoặc chuyển semantics bất ngờ. |
-| Operator/chart | RabbitMQ Cluster Operator/Helm chart/StatefulSet, hooks. | Hỗ trợ target version và có safe-stop/readiness logic được thử nghiệm. |
+| Current RabbitMQ | Full version, release series, package/container digest. | Exact identification, not just "running 4.x". |
+| Target RabbitMQ | Tested target version/digest, relevant release notes. | Present in RabbitMQ's **version upgradability matrix** for the source/target pair. |
+| Erlang/OTP | Running version and version in the new image/package. | Supported across **all intermediate stages** and matching target RabbitMQ. |
+| Plugins | Bundled and community/custom plugins. | All required plugins have compatible builds with tested startup and behavior. |
+| Feature flags | Current stable flags, pre-upgrade required flags. | State satisfies pair requirements; do not enable new flags mid-mixed-version window. |
+| Metadata store | Mnesia/Khepri per release and deployment. | Free of target incompatibility/migration blockers. |
+| Queue types | Classic/quorum/streams, client/protocol versions. | No removed features or unexpected semantic shifts. |
+| Operator/chart | RabbitMQ Cluster Operator/Helm chart/StatefulSet, hooks. | Supports target version with tested safe-stop/readiness logic. |
 
-### 3.1. Không suy luận “cứ tăng một minor là hợp lệ”
+### 3.1. Never assume "incrementing by one minor is always valid"
 
-Các dòng RabbitMQ hiện đại có **bảng đường nâng cấp cụ thể**. Patch upgrades thường có đường đi trong cùng release series, nhưng **việc bỏ qua một release series chỉ được phép nếu upgradability matrix ghi rõ**.
+Modern RabbitMQ lines publish **explicit upgrade path tables**. Patch upgrades typically step freely within the same release series, while **skipping a release series is permitted only if the upgradability matrix explicitly lists it**.
 
-Ví dụ **minh họa theo tài liệu RabbitMQ 4.3**: khi đang ở `4.2.x` có đường nâng lên `4.3.x`, trong khi một triển khai cũ hơn có thể cần các release trung gian. Không áp một ví dụ cũ cho mọi thời điểm: trước change phải tra đúng bảng hiện hành ở `https://www.rabbitmq.com/docs/upgrade` và bản tài liệu tương ứng với target release.
+For example (**illustrative per RabbitMQ 4.3 docs**): `4.2.x` can upgrade directly to `4.3.x`, whereas older deployments may require intermediate releases. Never extrapolate an old example indefinitely: before a change, consult the current table at `https://www.rabbitmq.com/docs/upgrade` and the docs matching your target release.
 
-Đặc biệt, từng có ràng buộc riêng cho **RabbitMQ 3.13 bật experimental Khepri** khi đi lên các bản 4.x. Vì vậy cần ghi nhận **metadata store và feature flags**, không chỉ số phiên bản.
+Notably, **RabbitMQ 3.13 with experimental Khepri enabled** carried specific restrictions moving to 4.x. Always record **metadata store and feature flags**, not just version numbers.
 
-### 3.2. Kiểm tra version tại node
+### 3.2. Checking versions on a node
 
-Các lệnh **chỉ đọc** chạy trong máy/container được ủy quyền:
+**Read-only** commands run from an authorized host/container:
 
 ```bash
 rabbitmq-diagnostics status
@@ -99,178 +99,178 @@ rabbitmqctl cluster_status
 rabbitmqctl list_feature_flags
 ```
 
-Tìm RabbitMQ version, Erlang/OTP, nodes đang running, cluster membership, resource alarms và feature flags. Trên Kubernetes, còn phải kiểm tra image digest và bản ứng dụng thực tế bên trong các pod, không chỉ giá trị mong muốn trong YAML.
+Look for RabbitMQ version, Erlang/OTP, running nodes, cluster membership, resource alarms, and feature flags. On Kubernetes, verify actual image digests and running application versions inside pods, not just YAML desired state.
 
-### 3.3. Feature flags: xử lý hai thời điểm khác nhau
+### 3.3. Feature flags: handle two distinct moments
 
-1. **Trước nâng cấp:** những **stable flags được yêu cầu bởi đường nâng cấp** phải được bật và cluster phải có trạng thái nhất quán; kiểm tra `rabbitmqctl list_feature_flags` và tài liệu version.
-2. **Trong mixed-version window:** **không** tự bật những feature flags mới chỉ được node bản mới hỗ trợ, vì node cũ có thể không join/rejoin được.
-3. **Sau khi toàn bộ nodes chạy bản mới và healthy:** xét bật **stable flags mới** theo tài liệu và change approval, ví dụ `rabbitmqctl enable_feature_flag all` ở phiên bản có hỗ trợ. Việc bật có thể **không hoàn tác được** và không bảo đảm downgrade.
+1. **Pre-upgrade:** **stable flags required by the upgrade path** must be enabled and consistent across the cluster; verify via `rabbitmqctl list_feature_flags` and version docs.
+2. **During mixed-version window:** **do not** enable new feature flags supported only by the new node, or old nodes may fail to join/rejoin.
+3. **After all nodes run the new version cleanly:** consider enabling **new stable flags** per docs and change approval, e.g., `rabbitmqctl enable_feature_flag all` where supported. Enabling can be **irreversible** and does not preserve downgrade paths.
 
 ```bash
 # Read-only preflight:
 rabbitmqctl list_feature_flags
 
-# THAO TÁC THAY ĐỔI CÓ THỂ KHÔNG HOÀN TÁC:
-# Chỉ thực hiện ở đúng giai đoạn, sau approval và kiểm tra version.
+# POTENTIALLY IRREVERSIBLE MUTATING OPERATION:
+# Run ONLY at the proper phase, after approval and version checks.
 # rabbitmqctl enable_feature_flag all
 ```
 
-**Không bật feature flags “all” giữa chừng** chỉ để sửa một node mới không join được. Nếu đã bật một flag mà node cũ không hỗ trợ, không được giả định có lệnh tắt nó. Đây có thể là điểm **không thể rollback bằng package downgrade**.
+**Never run feature flags "all" mid-upgrade** just to force a new node to join. Once a flag unsupported by old nodes is enabled, assume no command can turn it back off. That marks a **point of no return via package downgrade**.
 
-### 3.4. Downgrade không phải rollback mặc định
+### 3.4. Downgrade is not a default rollback
 
-Theo hướng dẫn RabbitMQ, **downgrades không được bảo đảm hỗ trợ chính thức**; metadata format, feature flags và data layout có thể đã thay đổi. Kế hoạch rollback không được viết đơn giản “đổi image về bản cũ” rồi dùng lại data directory.
+Per RabbitMQ guidance, **downgrades are not officially supported**; metadata formats, feature flags, and on-disk layouts may have changed. Rollback plans must never read simply "swap image back to old tag" against the existing data directory.
 
-Thay vào đó phải chọn trước: **pause rollout + giữ cluster mixed-version nếu đường đó cho phép**, khắc phục bản mới để tiếp tục (**forward recovery**) hoặc **blue-green** có môi trường cũ được giữ và kế hoạch đồng bộ/cutover dữ liệu. Mọi phương án phải được kiểm thử, không suy diễn từ khái niệm rollback của ứng dụng stateless.
+Instead, choose upfront: **pause rollout + remain in mixed-version if supported for that pair**, fix forward on the new release (**forward recovery**), or use **blue-green** keeping the old environment intact with a data sync/cutover plan. Every option must be tested, not extrapolated from stateless app rollbacks.
 
-## 4. Gate số 1: đủ quorum và redundancy cho từng queue quan trọng
+## 4. Gate 1: sufficient quorum and redundancy for every critical queue
 
-Quorum queue dựa trên replicated log và majority. Khi một voting member bị dừng, tính khả dụng phụ thuộc **thành viên voting của queue ấy**, không chỉ số broker nodes còn trả TCP.
+Quorum queues rely on replicated logs and majority. When a voting member stops, availability depends on **that queue's voting members**, not merely how many broker nodes accept TCP.
 
 \[
 \text{majority}(N)=\left\lfloor \frac{N}{2}\right\rfloor+1
 \]
 
-| Voting members | Majority | Chịu được số member không khả dụng tối đa khi còn kết nối | Hệ quả khi nâng cấp |
+| Voting members | Majority | Max unavailable members tolerated while connected | Upgrade implication |
 | ---: | ---: | ---: | --- |
-| 1 | 1 | 0 | Dừng member là dừng availability queue đó. |
-| 2 | 2 | 0 | Dừng một member sẽ thiếu majority; không thích hợp kỳ vọng bảo trì node không gián đoạn. |
-| 3 | 2 | 1 | Có thể dừng **một** member nếu hai member còn lại healthy và kết nối. |
-| 4 | 3 | 1 | Không chịu được hai thành viên lỗi cùng lúc. |
-| 5 | 3 | 2 | Có headroom chịu hai lỗi member nhưng phải tính vị trí/health thực. |
+| 1 | 1 | 0 | Stopping the member stops queue availability. |
+| 2 | 2 | 0 | Stopping one member breaks majority; unsuitable for zero-downtime maintenance. |
+| 3 | 2 | 1 | Can stop **one** member if the other two are healthy and connected. |
+| 4 | 3 | 1 | Cannot tolerate two simultaneous member failures. |
+| 5 | 3 | 2 | Headroom for two member failures, subject to actual placement/health. |
 
-**Bẫy phổ biến:** cluster có 5 broker nodes, nhưng `payments.q` chỉ có ba voting members `mq-1`, `mq-2`, `mq-3`. Việc `mq-4`/`mq-5` vẫn chạy **không** làm queue tự có 5 replicas.
+**Common trap:** the cluster has 5 broker nodes, yet `payments.q` has only three voting members `mq-1`, `mq-2`, `mq-3`. Keeping `mq-4`/`mq-5` online **does not** give that queue 5 replicas.
 
-### 4.1. “Đủ majority” chưa chắc “đủ dự phòng cho bước tiếp theo”
+### 4.1. "Having majority" does not mean "ready for the next step"
 
-Giả sử queue có N=3:
+Suppose a queue has N=3:
 
 ```text
-Ban đầu:  A online, B online, C online   = 3/3, majority=2
-Dừng C:   A online, B online, C offline  = 2/3, vẫn đủ majority
-Khởi C:   A online, B online, C đang catch-up = có thể chưa đủ healthy 3/3
-Dừng B ngay: A online, B offline, C chưa bắt kịp
-  => rủi ro queue không commit được, failover khó hoặc backlog tăng.
+Initial:  A online, B online, C online      = 3/3, majority=2
+Stop C:   A online, B online, C offline     = 2/3, majority still holds
+Start C:  A online, B online, C catching up = not necessarily healthy 3/3 yet
+Stop B immediately: A online, B offline, C lagging
+  => risk of queue failing commits, bumpy failover, or backlog spike.
 ```
 
-Vì thế: sau khi C trở lại, phải xác minh **C đã đồng bộ và phục vụ đúng** trước khi cho phép dừng B. Một lệnh `rabbitmq-diagnostics ping` trả thành công cho C không chứng minh queue member của C đã catch up.
+Thus after C returns, verify **C has caught up and is serving properly** before stopping B. `rabbitmq-diagnostics ping` succeeding on C does not prove C's queue member has caught up.
 
-### 4.2. Kiểm tra queue-specific
+### 4.2. Per-queue checks
 
 ```bash
 rabbitmqctl cluster_status
 rabbitmqctl list_queues -p orders \
   name type messages_ready messages_unacknowledged consumers
 
-# Kiểm tra CLI đúng version trước khi dùng:
+# Check CLI help for your exact version first:
 rabbitmq-queues help quorum_status
-# Nếu subcommand được hỗ trợ:
+# If the subcommand is supported:
 rabbitmq-queues quorum_status -p orders payments.q
 ```
 
-Không chỉ nhìn `cluster_status` mà bỏ qua leader, online members, stream replicas hoặc replica synchronization. Đối với streams, replica/leader và lưu trữ theo kiểu stream có semantics riêng, cần kiểm tra theo tooling/version hỗ trợ.
+Never look only at `cluster_status` while ignoring leaders, online members, stream replicas, or replica sync. For streams, replica/leader and log storage have distinct semantics; check with version-appropriate tooling.
 
-### 4.3. Lệnh kiểm tra an toàn trước khi stop node
+### 4.3. Safety check command before stopping a node
 
-Một số bản RabbitMQ và workflow của **RabbitMQ Cluster Operator** dùng:
+Some RabbitMQ versions and **RabbitMQ Cluster Operator** workflows use:
 
 ```bash
-# Chỉ quan sát hướng dẫn trước:
+# Read help first:
 rabbitmq-upgrade help await_online_quorum_plus_one
 
-# PreStop gate trong môi trường được hỗ trợ; không thay thế mọi health checks:
+# PreStop gate in supported environments; does not replace full health checks:
 # rabbitmq-upgrade await_online_quorum_plus_one
 ```
 
-Tên lệnh này đề cập điều kiện “online quorum plus one” cho các queues liên quan trước khi node được dừng; nó không tự xác minh tất cả business SLO, storage, streams, external integrations hay thành công của lần nâng cấp. Khi không có binary/subcommand tương ứng, **không tự đoán tên lệnh khác**; dùng tooling/operator đã được version hỗ trợ.
+This checks the "online quorum plus one" condition across relevant queues before stopping the node; it does not verify business SLOs, storage, streams, external integrations, or upgrade success. If your version lacks this binary/subcommand, **do not guess alternate command names**; use tooling/operators supported by your version.
 
-## 5. Gate số 2: có đủ capacity khi mất tạm một node
+## 5. Gate 2: sufficient capacity while temporarily losing one node
 
-Khi một node rời cluster, các connections có thể nối lại tới nodes khác; queue leaders có thể chuyển, replication/consumer traffic tăng và backlog tích lũy. Rolling upgrade an toàn phải chịu được tải trong cấu hình **N-1 broker nodes đang phục vụ**.
+When a node leaves the cluster, connections reconnect to peers, queue leaders shift, replication/consumer traffic concentrates, and backlogs build. Safe rolling upgrades must sustain load on **N-1 serving broker nodes**.
 
-| Nguồn áp lực | Điều cần đo trước | Vì sao ảnh hưởng bước tiếp |
+| Pressure source | Measure beforehand | Why it affects the next turn |
 | --- | --- | --- |
-| CPU/GC | P95 CPU, GC pause, scheduler/load. | Node còn lại phải tiếp nhận thêm connections/leadership. |
-| Memory / file descriptors | Headroom, memory alarm, FD/socket count. | Reconnect storm gây thêm channels, connections. |
-| Disk free / IOPS / latency | Disk alarm margin, oldest backlog, write/flush p99. | Replication và catch-up tăng I/O, ảnh hưởng publisher confirm. |
-| Inter-node network | RTT, packet loss, bandwidth, partition. | Quorum consensus và replica catch-up phụ thuộc network. |
-| Connections/channels | Số kết nối từng node, LB target distribution. | Đột biến reconnect gây tải khi stop/drain. |
-| Quorum/stream members | Online members, lag/catch-up status. | Member chưa đồng bộ có thể làm mất headroom cho node tiếp theo. |
-| Application throughput | Published/confirmed/s, consumed/committed/s, error rate. | Tải nghiệp vụ vẫn phải tiến triển khi một node offline. |
-| Backlog/freshness | Ready/unacked, oldest event age, DLQ trend. | “Broker chạy” nhưng event đang trễ hơn SLA. |
+| CPU/GC | P95 CPU, GC pauses, scheduler/load. | Remaining nodes absorb extra connections/leadership. |
+| Memory / file descriptors | Headroom, memory alarms, FD/socket count. | Reconnect storms open fresh channels and connections. |
+| Disk free / IOPS / latency | Disk alarm margin, oldest backlog, write/flush p99. | Replication and catch-up add I/O, impacting publisher confirms. |
+| Inter-node network | RTT, packet loss, bandwidth, partitions. | Quorum consensus and replica catch-up depend on network. |
+| Connections/channels | Per-node connection count, LB distribution. | Reconnect bursts spike load during stop/drain. |
+| Quorum/stream members | Online members, lag/catch-up status. | Lagging members strip headroom for the next stop. |
+| Application throughput | Published/confirmed/s, consumed/committed/s, error rate. | Business flow must keep progressing while one node is offline. |
+| Backlog/freshness | Ready/unacked, oldest event age, DLQ trends. | Broker may be "up" while events breach freshness SLAs. |
 
-Ví dụ tính tải đơn giản (giả định phân bố tương đối đều): cluster 3 nodes xử lý `9.000 publish/s`, tức bình quân `3.000/s` trên mỗi node. Khi một node mất, hai nodes còn lại có thể phải phục vụ tổng `9.000/s`, tương đương `4.500/s` mỗi node **nếu tải phân bố đều**. Thực tế queue leader placement và per-node I/O có thể rất lệch nên phép tính chỉ là **ước tính định hướng**, không thay load test N-1.
+Simple load illustration (assuming roughly even distribution): a 3-node cluster handles `9,000 publish/s`, averaging `3,000/s` per node. Losing one node forces the remaining two to carry `9,000/s`, or `4,500/s` each **if evenly balanced**. Actual queue leader placement and per-node I/O are often skewed, so this is only a **directional estimate**, not a substitute for N-1 load testing.
 
-**Điều kiện HOLD:** nếu node còn lại đã sát disk alarm/CPU saturation, đang có partition hoặc replica catch-up quá lâu, **đừng bắt đầu lượt tiếp theo** dù node vừa nâng cấp đã ping thành công.
+**HOLD condition:** if surviving nodes sit near disk alarms/CPU saturation, have partitions, or face slow replica catch-up, **do not start the next turn** even if the just-upgraded node responds to ping.
 
-## 6. Preflight: bảng quyết định GO / HOLD / STOP trước khi thay đổi node đầu tiên
+## 6. Preflight: GO / HOLD / STOP decision matrix before touching node 1
 
-Một change ticket thực tế nên có **đủ ba nhóm tín hiệu**: tính tương thích, mức an toàn hiện tại và kế hoạch hồi phục. Mục tiêu là có **quyền nói “không nâng cấp”** dựa trên bằng chứng, ngay cả khi lịch bảo trì đã được đặt.
+A practical change ticket requires **all three signal groups**: compatibility, live safety, and recovery planning. The goal is retaining **the authority to say "do not upgrade"** based on evidence, even when a maintenance window is booked.
 
-| Điều kiện | GO — cho phép bắt đầu | HOLD — chưa đủ thông tin hoặc chưa đạt | STOP — không tiếp tục theo rolling |
+| Condition | GO — cleared to start | HOLD — missing info or unready | STOP — do not continue rolling |
 | --- | --- | --- | --- |
-| Version path | Source → target xuất hiện trong support matrix, release notes đã review. | Chưa chắc cặp phiên bản/Erlang/plugin tương thích. | Matrix nói không hỗ trợ coexist/migration có ràng buộc không đáp ứng. |
-| Feature flags | Stable flags yêu cầu trước upgrade đã bật, cluster nhất quán. | Flags chưa được rà soát hoặc chưa hoàn tất enabling theo kế hoạch. | Node mới không thể join do flag incompatibility; không tự bật/tắt giữa lượt. |
-| Cluster | Running nodes đủ, không partitions, không disk/memory alarms. | Có cảnh báo chưa được giải thích, node đang catch-up. | Mất majority của queue quan trọng, đang có partition nghiêm trọng. |
-| Replica placement | Mỗi queue/stream quan trọng còn availability khi một node tạm offline. | Chưa kiểm kê membership hoặc một replica đang lag. | Dừng node dự kiến sẽ làm mất quorum theo topology thật. |
-| N-1 capacity | Test/tính toán cho thấy còn headroom CPU/IO/network/FD/disk. | N-1 chưa được thử, tải cao bất thường, storage margin thấp. | Alarm, quá tải hoặc confirm/consumer SLIs đã vượt ngưỡng dừng. |
-| Client recovery | App Java/Spring nối lại được, idempotency/outbox đã thử. | Client connection list, publisher confirm windows chưa được xác minh. | Restart một node làm ứng dụng mất message/side effect sai theo thử nghiệm. |
-| Recovery | Có bản snapshot/backup phù hợp, runbook forward recovery/blue-green. | Chưa thử restore hoặc kế hoạch đối soát. | Không có cách xử lý dữ liệu nếu node nâng cấp lỗi hoặc metadata không tương thích. |
-| Observability | Metrics, logs, queue status, synthetic test sẵn sàng. | Dashboard im lặng/metrics trễ, chưa có baseline. | Không thể biết sản xuất còn phục vụ đúng hay không. |
+| Version path | Source → target in support matrix; release notes reviewed. | Uncertain version/Erlang/plugin compatibility. | Matrix forbids coexistence or unmet migration constraints. |
+| Feature flags | Pre-upgrade stable flags enabled; cluster consistent. | Flags unreviewed or enabling still incomplete. | New node cannot join due to flag incompatibility; never force mid-rollout. |
+| Cluster | Expected nodes running, zero partitions, zero alarms. | Unexplained warnings, node catching up. | Critical queue lost majority; severe partition active. |
+| Replica placement | Critical queues/streams keep availability if one node stops. | Uninventoried membership or lagging replica. | Stopping target node breaks quorum in real topology. |
+| N-1 capacity | Tests/math prove CPU/IO/network/FD/disk headroom. | N-1 untested, high load, tight storage margin. | Alarms, saturation, or confirm/consumer SLIs already breaching stop limits. |
+| Client recovery | Java/Spring apps reconnect; idempotency/outbox tested. | Host lists, publisher confirm windows unverified. | Single-node restart loses messages/corrupts side effects in testing. |
+| Recovery | Valid snapshot/backup, forward-recovery/blue-green runbook. | Restore or reconciliation unrehearsed. | No way to handle failed upgraded node or incompatible metadata. |
+| Observability | Metrics, logs, queue status, synthetic tests ready. | Quiet dashboards/lagging metrics, missing baseline. | Blind to whether production still serves accurately. |
 
-### 6.1. Mẫu ngưỡng có thể đo (chỉ là ví dụ)
+### 6.1. Illustrative measurable thresholds (examples only)
 
-**Không** dùng những ngưỡng sau làm mặc định RabbitMQ. Chúng là mẫu để đội SRE thay bằng SLO, baseline và capacity thực tế trước change:
+**Never** treat these numbers as RabbitMQ defaults. They are templates for SREs to replace with real SLOs, baselines, and capacities before a change:
 
-| SLI | Baseline ví dụ | GO/HOLD đề xuất trong lab | STOP ví dụ cần điều tra |
+| SLI | Example baseline | Lab GO/HOLD guide | Example STOP requiring triage |
 | --- | --- | --- | --- |
-| Publisher valid confirm success | `≥99,99%` trong cửa sổ đo. | Không giảm có ý nghĩa so baseline. | Confirm unknown/NACK/returned tăng ngoài error budget. |
-| Confirm p99 | `45 ms` dưới offered load chuẩn. | ≤ ngưỡng SLO đã phê duyệt. | Vượt `100 ms` liên tục `5 phút` sau reconnect, không hồi phục. |
-| Oldest pending business event | `<30 s`. | Không vượt freshness SLO. | Vượt `120 s` và backlog tiếp tục tăng. |
-| DLQ new messages/s | Gần 0 ở nhóm sự kiện thử. | Không có spike bất thường. | DLQ tăng theo rollout hoặc schema mismatch. |
-| Quorum queue replica health | Đủ online members và không catch-up tồn đọng. | Có đủ redundancy cho lần stop kế tiếp. | Member không bắt kịp hoặc mất majority. |
-| Broker alarms/partitions | 0. | 0. | Có disk/memory alarm mới hoặc partition. |
-| Client reconnection | Spike ngắn rồi giảm. | Tất cả ứng dụng cần thiết hồi phục theo RTO. | Reconnect storm kéo dài / client không chuyển backend. |
+| Valid publisher confirm success | `≥99.99%` in measurement window. | No meaningful drop vs. baseline. | Unknown/NACK/returned breaches error budget. |
+| Confirm p99 | `45 ms` under standard offered load. | ≤ approved SLO threshold. | Exceeds `100 ms` continuously for `5 min` post-reconnect without recovery. |
+| Oldest pending business event | `<30 s`. | Within freshness SLO. | Exceeds `120 s` while backlog keeps growing. |
+| DLQ new messages/s | Near 0 for test event set. | No unexplained spike. | DLQ surges alongside rollout or schema mismatch. |
+| Quorum queue replica health | Expected online members, zero pending catch-up. | Enough redundancy for next stop. | Member fails to catch up or majority lost. |
+| Broker alarms/partitions | 0. | 0. | Any new disk/memory alarm or partition. |
+| Client reconnection | Brief spike then settles. | Required apps recover within RTO. | Prolonged reconnect storm / clients stuck on dead backend. |
 
-**Cửa sổ đo** phải đủ dài để phân biệt dao động nhỏ với sự cố nhưng đủ ngắn để dừng trước khi vượt giới hạn lưu trữ/RTO. Quyết định có thể có nhiều mức: ngay lập tức STOP nếu thiếu quorum, còn p99 tăng nhẹ trong 10 giây có thể HOLD để quan sát. Phải ghi rõ **ai có quyền ra quyết định** trước giờ chạy.
+**Measurement windows** must be long enough to filter brief jitter yet short enough to stop before blowing storage/RTO limits. Decisions can be tiered: immediate STOP on lost quorum, vs. brief HOLD to observe a 10-second p99 blip. Document **who holds decision authority** before starting.
 
-### 6.2. Không được chỉ nhìn `cluster_status`
+### 6.2. Do not look solely at `cluster_status`
 
-Một cluster có ba running nodes vẫn có thể gặp:
+A cluster showing three running nodes can still suffer:
 
-- Một quorum queue thiếu online voting member hoặc queue leader đang phục hồi.
-- Stream replica lag, không đủ headroom cho lượt nâng cấp tiếp.
-- RabbitMQ Management API healthy nhưng consumers đang không ACK do DB lỗi.
-- Có tính năng/cấu hình của plugin bị thay đổi khiến Spring AMQP publish trả confirm/return khác mong đợi.
-- App đã reconnect thành công nhưng phát lại cùng event làm duplicate side effects.
+- A quorum queue missing an online voting member or recovering its leader.
+- Stream replica lag leaving insufficient headroom for the next upgrade turn.
+- Healthy Management API while consumers stop ACKing due to a broken DB.
+- Changed plugin behavior/config causing Spring AMQP publish confirms/returns to diverge.
+- Apps reconnecting cleanly yet replaying events into duplicate side effects.
 
-Vì vậy **bằng chứng GO** phải bao gồm cả node/queue/application và business SLIs.
+Therefore, **GO evidence** must span node, queue, application, and business SLIs.
 
-## 7. Trình tự chuẩn cho mỗi node: drain → stop → upgrade → start → verify
+## 7. Standard per-node sequence: drain → stop → upgrade → start → verify
 
-Một lượt nâng cấp mẫu, **chỉ khi đường version đã được duyệt**:
+An illustrative turn, **only when the version path is approved**:
 
 ```mermaid
 flowchart TD
     A["Preflight version + cluster + queue + N-1"] --> B{"GO?"}
-    B -->|Không| X["HOLD / STOP: không thay đổi node"]
-    B -->|Có| C["Chọn 1 node, kiểm tra replica placement"]
-    C --> D["Drain/maintenance theo version/operator"]
-    D --> E["Stop đúng node, không xóa volume/identity"]
-    E --> F["Cập nhật RabbitMQ/Erlang/plugins tương thích"]
-    F --> G["Start và rejoin mixed-version cluster"]
-    G --> H["Queue/stream replica catch-up và health tests"]
-    H --> I{"GO gate cho node tiếp theo?"}
-    I -->|Không| J["HOLD, điều tra, không stop node khác"]
-    I -->|Có| K["Lượt node tiếp theo hoặc hoàn tất cluster"]
+    B -->|No| X["HOLD / STOP: do not touch node"]
+    B -->|Yes| C["Select 1 node, verify replica placement"]
+    C --> D["Drain/maintenance per version/operator"]
+    D --> E["Stop target node; keep volume/identity"]
+    E --> F["Update compatible RabbitMQ/Erlang/plugins"]
+    F --> G["Start and rejoin mixed-version cluster"]
+    G --> H["Queue/stream replica catch-up and health tests"]
+    H --> I{"GO gate for next node?"}
+    I -->|No| J["HOLD, investigate, do not stop other nodes"]
+    I -->|Yes| K["Next node turn or finalize cluster"]
 ```
 
-### Bước 1 — Chọn node canary, không chọn ngẫu nhiên
+### Step 1 — Pick a canary node deliberately, not randomly
 
-Chọn một node mà việc tạm dừng **không làm bất kỳ queue quan trọng nào mất majority**. Kiểm kê queue leaders, streams, online replicas và phân bổ client connections. Cân nhắc chọn node ít tải hơn, nhưng **không** chỉ nhìn CPU: một node ít connections vẫn có thể giữ leader/member quan trọng.
+Choose a node whose temporary stop **does not strip any critical queue of majority**. Inventory queue leaders, streams, online replicas, and client connection distributions. Picking a lower-traffic node helps, yet **never** rely solely on CPU: a low-connection node can still host a vital leader/member.
 
-Trước thao tác phải lưu:
+Record before acting:
 
 ```text
 Change ID / operator / time window:
@@ -283,42 +283,42 @@ Baseline publisher confirm / consumer throughput / DLQ / backlog:
 Recovery option, incident lead, abort contact:
 ```
 
-### Bước 2 — Drain traffic bằng công cụ được phiên bản hỗ trợ
+### Step 2 — Drain traffic using version-supported tools
 
-RabbitMQ có **maintenance mode** và các lệnh hỗ trợ nâng cấp như `rabbitmq-upgrade` trong những phiên bản phù hợp. Drain có thể ngừng nhận kết nối mới, đóng client connections và chuyển một số trách nhiệm/leadership khi an toàn. **Phạm vi chính xác phụ thuộc phiên bản, kiểu queue và operator.**
+RabbitMQ offers **maintenance mode** and upgrade commands like `rabbitmq-upgrade` on supporting releases. Drain stops accepting new connections, closes existing client connections, and transfers leadership where safe. **Exact behavior varies by version, queue type, and operator.**
 
 ```bash
-# Trên đúng broker, trước khi làm gì:
+# On the exact broker, before doing anything:
 rabbitmq-upgrade --help
 rabbitmq-upgrade help drain
 rabbitmq-upgrade help revive
 ```
 
-**Không dùng** một câu lệnh mẫu để bật maintenance trên production khi chưa review bản RabbitMQ/Operator; trong môi trường Kubernetes Operator, thay đổi thủ công có thể bị reconcile ngược. Với LB, loại node khỏi danh sách nhận **new connections** chưa chắc đã kết thúc long-lived AMQP connections. Chọn cơ chế drain phù hợp và kiểm tra clients thực sự reconnect.
+**Never run a sample maintenance command directly in production without reviewing your RabbitMQ/Operator version**; under the Kubernetes Operator, manual mutations may be reconciled back. With an LB, pulling a node from **new connections** does not terminate long-lived AMQP sockets. Choose the proper drain mechanism and verify clients actually reconnect.
 
-### Bước 3 — Dừng đúng một node
+### Step 3 — Stop exactly one node
 
-Stop node bằng **cơ chế service/packaging được triển khai chính thức**: systemd/service manager, container orchestration hoặc RabbitMQ Cluster Operator. Không dùng lệnh xóa dữ liệu/cluster membership để mô phỏng stop.
+Stop the node using the **official deployment mechanism**: systemd/service manager, container orchestration, or RabbitMQ Cluster Operator. Never use commands that wipe data or membership to simulate a stop.
 
-- **Không** chạy `rabbitmqctl reset`, `force_reset` hay `forget_cluster_node` như thao tác nâng cấp chuẩn.
-- **Không** xóa PVC/data directory, đổi `RABBITMQ_NODENAME` hoặc Erlang cookie trong lượt nâng cấp.
-- **Không** dừng node thứ hai trước khi node đầu tiên đã rejoin và dữ liệu/replicas bắt kịp theo gate.
+- **Never** run `rabbitmqctl reset`, `force_reset`, or `forget_cluster_node` as standard upgrade steps.
+- **Never** delete PVCs/data directories, rename `RABBITMQ_NODENAME`, or change the Erlang cookie mid-upgrade.
+- **Never** stop a second node before the first rejoins and replicas catch up past the gate.
 
-Với queue N=3 có một member trên node đang dừng, các member còn lại cần majority 2/3; nếu một trong hai member ấy cũng lỗi, availability có thể mất. Vì vậy **giám sát ngay trong lúc một node offline** và có ngưỡng STOP riêng.
+With an N=3 queue having one member on the stopped node, the remaining two need 2/3 majority; if one of those two also fails, availability drops. **Monitor actively while one node is offline** with explicit STOP triggers.
 
-### Bước 4 — Thay phần mềm, không thay identity vô ý
+### Step 4 — Upgrade software without accidentally changing identity
 
-- Cài RabbitMQ target và Erlang version đã được xác nhận tương thích.
-- Với plugins ngoài distribution, cài bản tương thích; tránh tự copy binary plugin cũ sang broker mới.
-- Bảo toàn persistent data, đúng permissions/owner của volume, nodename, Erlang cookie và hostname resolution.
-- So sánh `rabbitmq.conf`, environment/secret mounts, TLS certificates, listeners, feature flag state với kế hoạch.
-- Trong Kubernetes, kiểm tra image digest/operator version, StatefulSet update strategy, PVC mounting và các hooks.
+- Install verified compatible target RabbitMQ and Erlang versions.
+- For non-bundled plugins, install target-compatible builds; avoid copying old plugin binaries blindly.
+- Preserve persistent data, volume permissions/ownership, nodename, Erlang cookie, and hostname resolution.
+- Reconcile `rabbitmq.conf`, environment/secret mounts, TLS certificates, listeners, and feature-flag state against the plan.
+- On Kubernetes, verify image digest/operator version, StatefulSet update strategy, PVC mounts, and hooks.
 
-**Không coi “pod Running” là RabbitMQ đã phục hồi.** Liveness/readiness pod, RabbitMQ application, Erlang peer membership, queue/stream members và business result là các tầng khác nhau.
+**Never equate "pod Running" with RabbitMQ recovered.** Pod liveness/readiness, RabbitMQ app, Erlang peer membership, queue/stream members, and business results are distinct layers.
 
-### Bước 5 — Start và chờ rejoin
+### Step 5 — Start and wait for rejoin
 
-Các kiểm tra chủ yếu **chỉ đọc**:
+Mostly **read-only** checks:
 
 ```bash
 rabbitmq-diagnostics -q ping
@@ -329,48 +329,48 @@ rabbitmqctl cluster_status
 rabbitmqctl list_feature_flags
 ```
 
-Kiểm tra nodename target được liệt kê là **running**, không có partition, resource alarms, lỗi plugin/metadata/feature flags và TLS/listener đã khôi phục. Nếu node không rejoin, **HOLD ngay**; đừng sửa bằng cách `reset` hay bật flags mới bừa bãi.
+Confirm the target nodename lists as **running**, with zero partitions, resource alarms, plugin/metadata/flag errors, and restored TLS/listeners. If the node fails to rejoin, **HOLD immediately**; never "fix" via `reset` or hastily enabling new flags.
 
-### Bước 6 — Đợi queue/stream members catch up
+### Step 6 — Wait for queue/stream members to catch up
 
-Node mới join cluster rồi vẫn có thể cần thời gian để sync metadata và replicas. Kiểm tra:
+Once the node rejoins, syncing metadata and replicas still takes time. Verify:
 
-- Các queue/stream leaders và online voting members trở lại mức dự phòng yêu cầu.
-- Không còn các catch-up operations ảnh hưởng khả năng stop node kế tiếp.
-- Replication/network/storage IO không vượt safe budget.
-- Publisher confirm latency và consumer throughput quay về baseline/SLO.
-- Ready/unacked backlog đang ổn định hoặc giảm, oldest event age không vượt SLO.
+- Queue/stream leaders and online voting members returned to required redundancy.
+- No ongoing catch-up blocks safely stopping the next node.
+- Replication/network/storage I/O stays within safe budgets.
+- Publisher confirm latency and consumer throughput returned to baseline/SLO.
+- Ready/unacked backlog is stable or draining, with oldest event age within SLO.
 
-**Lưu ý:** không lấy việc “thấy đủ số nodes trong `cluster_status`” làm bằng chứng các queue đã an toàn trước lần restart tiếp theo.
+**Note:** seeing all node names in `cluster_status` is not proof that queues are safe before the next restart.
 
-### Bước 7 — Đưa node trở lại nhận client connections
+### Step 7 — Return the node to client connections
 
-Khi node và queue healthy, thực hiện **revive/return-to-LB** theo runbook/version. Xác minh:
+Once node and queues are healthy, execute **revive/return-to-LB** per runbook/version. Verify:
 
-- New AMQP connections có thể tới đúng endpoint với TLS/hostname verification và account/vhost.
-- Clients Java/Spring AMQP phục hồi, listener consumers đăng ký lại và publishers tiếp tục confirms.
-- Không còn reconnect storm hoặc queue leader thrashing.
-- App không duplicate business side effects khi redeliveries/retries sau restart.
+- New AMQP connections reach the endpoint with TLS/hostname verification and valid account/vhost.
+- Java/Spring AMQP clients recover, listener consumers re-register, and publishers continue confirms.
+- No reconnect storm or queue leader thrashing occurs.
+- Apps avoid duplicate business side effects on post-restart redeliveries/retries.
 
-Mỗi lượt chỉ được đánh dấu **GO for next node** sau khi các bước 5–7 đạt đủ điều kiện và được ghi lại vào change record.
+Mark a turn **GO for next node** only after steps 5–7 pass and are logged in the change record.
 
-## 8. Bằng chứng kỹ thuật tối thiểu sau từng node
+## 8. Minimum technical evidence after each node
 
-| Cấp | Kiểm tra | Kết quả phải ghi |
+| Level | Check | Outcome to record |
 | --- | --- | --- |
-| Runtime | `rabbitmq-diagnostics ping` / `check_running` | Node có phản hồi, app đang chạy. |
-| Listeners | `rabbitmq-diagnostics listeners` | AMQP/AMQPS/Management endpoints đúng, không lộ port mới. |
-| Cluster | `rabbitmqctl cluster_status` | Node target running, không partitions, nodes còn lại khỏe. |
-| Feature flags | `rabbitmqctl list_feature_flags` | Không xuất hiện flag incompatibility. |
-| Queue/stream | `rabbitmq-queues`/Management API/stream tools phiên bản hỗ trợ | Majority, leaders/replicas và catch-up đạt mức dự phòng. |
-| Resources | Alarm checks, disk/CPU/memory/network metrics | Không có alarm và đủ N-1 headroom. |
-| Publisher | Correlated confirms, returns, pending age và p99 | Valid ACK rate/SLO, unknown/NACK không spike. |
-| Consumer | Ready/unacked, committed/s, redelivery/DLQ | Business processing đang tiến triển; không duplicate side effects. |
-| Business | Synthetic event, outbox/processed-event ledger | Event test đã đến đúng queue và được commit ở đích. |
+| Runtime | `rabbitmq-diagnostics ping` / `check_running` | Node responsive; app running. |
+| Listeners | `rabbitmq-diagnostics listeners` | AMQP/AMQPS/Management endpoints right; no unintended open ports. |
+| Cluster | `rabbitmqctl cluster_status` | Target node running; zero partitions; peers healthy. |
+| Feature flags | `rabbitmqctl list_feature_flags` | Zero flag incompatibilities. |
+| Queue/stream | Version-supported `rabbitmq-queues`/Management API/stream tools | Majority, leaders/replicas, and catch-up meet redundancy. |
+| Resources | Alarm checks, disk/CPU/memory/network metrics | Zero alarms and sufficient N-1 headroom. |
+| Publisher | Correlated confirms, returns, pending age, p99 | Valid ACK rate/SLO; no unknown/NACK spikes. |
+| Consumer | Ready/unacked, committed/s, redelivery/DLQ | Business processing progressing; zero duplicate side effects. |
+| Business | Synthetic event, outbox/processed-event ledger | Test event reached queue and committed downstream. |
 
-### 8.1. Mẫu canary kiểm tra event sau rejoin
+### 8.1. Post-rejoin canary event verification pattern
 
-Ví dụ một sự kiện test có `eventId=upgrade-check-2026-001` được publish vào một **vhost/queue synthetic an toàn** rồi chờ consumer ghi kết quả nghiệp vụ. Trong Java/Spring AMQP:
+Suppose a synthetic test event `eventId=upgrade-check-2026-001` publishes to a **safe synthetic vhost/queue** and waits for the consumer to record business completion. In Java/Spring AMQP:
 
 ```text
 Publisher:
@@ -380,167 +380,167 @@ Publisher:
   mandatory = true, publisher confirms = correlated
 
 Consumer:
-  nhận eventId, xử lý trong transaction
-  deduplicate bằng (consumer, eventId)
-  ACK sau processing/commit theo contract
+  receives eventId, processes in transaction
+  deduplicates by (consumer, eventId)
+  ACKs after processing/commit per contract
 
 Validation:
   confirm ACK + no returned
-  processed-event ledger có eventId đúng một lần
-  latency end-to-end trong SLO
-  không tăng terminal DLQ
+  processed-event ledger holds eventId exactly once
+  end-to-end latency within SLO
+  zero terminal DLQ growth
 ```
 
-**Không dùng canary event làm phát sinh thanh toán/hủy đơn thật**. Trong production cần topology synthetic hoặc quy trình có kiểm soát để đo end-to-end mà không tạo side effect thực.
+**Never use canary events that trigger real payments or cancel real orders.** Production needs synthetic topology or controlled sandboxes measuring end-to-end without real side effects.
 
-## 9. Điều kiện dừng triển khai: phân biệt HOLD, STOP và RECOVERY
+## 9. Deployment stop conditions: distinguishing HOLD, STOP, and RECOVERY
 
-Trong incident, “dừng rollout” phải được hiểu chính xác: **không stop thêm nodes, không enable features mới, không xóa dữ liệu**, nhưng tiếp tục các hoạt động an toàn nhằm khôi phục dịch vụ đã ảnh hưởng.
+During an incident, "stop the rollout" means strictly: **stop touching further nodes, enable no new features, delete no data**, while continuing safe operations to restore impacted services.
 
-### 9.1. Ba trạng thái quyết định
+### 9.1. Three decision states
 
-| Quyết định | Ý nghĩa | Hành động tiếp theo |
+| Decision | Meaning | Next action |
 | --- | --- | --- |
-| **GO** | Tất cả hard gates đạt, SLIs đúng ngưỡng và còn đủ redundancy để dừng node kế tiếp. | Ghi bằng chứng, người duyệt, tiếp tục đúng **một** node. |
-| **HOLD** | Có chỉ số/điều kiện chưa đạt hoặc chưa rõ nguyên nhân, nhưng chưa có sự cố nghiêm trọng. | Không thay node tiếp; tăng quan sát, đợi catch-up/khắc phục nguyên nhân, đặt deadline xem xét. |
-| **STOP / ABORT ROLLOUT** | Có điều kiện ảnh hưởng availability, an toàn dữ liệu, support compatibility hoặc SLO nghiêm trọng. | Dừng các bước nâng cấp, kích hoạt incident/change rollback/forward recovery theo phương án được phê duyệt. |
+| **GO** | All hard gates pass, SLIs within thresholds, sufficient redundancy to stop next node. | Record evidence and approver; advance to **one** node. |
+| **HOLD** | Metrics/conditions not yet met or root cause unclear, without severe incident. | Do not touch next node; intensify observation, wait for catch-up/fix, set review deadline. |
+| **STOP / ABORT ROLLOUT** | Severe impact on availability, data safety, support compatibility, or SLOs. | Halt upgrade steps; invoke approved incident/rollback/forward-recovery plan. |
 
-### 9.2. Hard STOP không được thay bằng “theo dõi thêm”
+### 9.2. Hard STOPs never replaced by "wait and watch"
 
-Các dấu hiệu này thường là **hard STOP** cho rolling deployment:
+These signals normally trigger a **hard STOP** for rolling deployments:
 
-1. **Không có đường rolling upgrade hỗ trợ:** phát hiện target version/Erlang/plugin/metadata store không thể coexist; chưa được phép mixed-version.
-2. **Node mới không rejoin cluster**, báo lỗi feature flags, metadata schema, nodename/cookie hoặc plugin incompatible.
-3. **Mất majority** của quorum queue quan trọng hoặc dừng node tiếp theo chắc chắn làm mất majority.
-4. **Network partition** hoặc inter-node connectivity mất ổn định; leader elections lặp lại.
-5. **Disk/memory alarm** mới, storage free margin dưới ngưỡng an toàn, queue/stream data không phục vụ.
-6. **Publisher confirmed outcomes suy giảm nghiêm trọng:** unknown/NACK tăng, valid confirms không đáp ứng error budget.
-7. **Business event loss/duplicate side effect không chấp nhận được**, DLQ tăng vọt hoặc xử lý sai schema.
-8. **Không có telemetry đáng tin cậy** khi đang trải mixed-version/maintaining availability và không thể xác minh trạng thái.
-9. **Security regression:** TLS/listener/permissions/secret bị thay đổi làm lộ endpoint hoặc client auth fail trên diện rộng.
-10. **Thời gian phục hồi vượt RTO hoặc deadline maintenance**, backlog/freshness vượt business SLO mà không có cách giảm tải.
+1. **No supported rolling upgrade path:** discovered target version/Erlang/plugin/metadata store cannot coexist; mixed-version unauthorized.
+2. **New node fails to rejoin cluster**, logging feature flag, metadata schema, nodename/cookie, or plugin incompatibilities.
+3. **Lost majority** on a critical quorum queue, or stopping the next node will inevitably break majority.
+4. **Network partition** or unstable inter-node connectivity; repeated leader elections.
+5. **New disk/memory alarm**, free storage below safe margin, or unavailable queue/stream data.
+6. **Severe publisher confirm degradation:** unknown/NACK rising, valid confirms breaching error budget.
+7. **Unacceptable business event loss/duplicate side effects**, DLQ surging, or schema parse failures.
+8. **Blind telemetry** during mixed-version maintenance leaving state unverifiable.
+9. **Security regression:** TLS/listener/permissions/secrets changes exposing endpoints or breaking client auth broadly.
+10. **Recovery time exceeding RTO or maintenance deadline**, backlog/freshness breaching SLO with no load-shedding path.
 
-Không có nghĩa phải tắt toàn bộ cluster ngay khi thấy STOP. Thường đúng nhất là **giữ các nodes còn lại tiếp tục phục vụ**, cô lập lượt nâng cấp đang lỗi và xử lý theo playbook. “STOP deployment” khác hoàn toàn “STOP RabbitMQ”.
+STOP does not mean shutting down the whole cluster. Usually the right response is **keeping healthy nodes serving**, isolating the failing upgrade turn, and recovering per playbook. "STOP deployment" differs completely from "STOP RabbitMQ".
 
-### 9.3. Soft HOLD cần timebox
+### 9.3. Timeboxed soft HOLD
 
-Ví dụ sau khi nâng cấp `mq-3`:
+For example, after upgrading `mq-3`:
 
-- Node đã rejoin, nhưng stream replica còn catch-up với lag giảm dần.
-- P99 publisher confirm tăng 20% trong một phút rồi dần phục hồi, vẫn dưới SLO.
-- Oldest event age tăng nhưng vẫn trong business budget.
-- Có một số connection reestablish/consumer redelivery nhưng idempotency hoạt động đúng.
+- Node rejoined, yet stream replicas are catching up with shrinking lag.
+- Publisher confirm p99 rose 20% for one minute then began recovering, staying inside SLO.
+- Oldest event age rose slightly yet stays inside business budget.
+- Some connection resets/consumer redeliveries occurred while idempotency handled them cleanly.
 
-Trong trường hợp đó, **HOLD** để theo dõi một cửa sổ đã quy định; không nâng cấp node tiếp theo cho tới khi replica redundancy trở lại và SLI không xấu thêm. Nếu lag không giảm hoặc vượt deadline, **nâng mức thành STOP** và mở incident.
+In that case, **HOLD** for a defined window; do not upgrade the next node until replica redundancy returns and SLIs stop degrading. If lag stalls or breaches the deadline, **escalate to STOP** and open an incident.
 
-### 9.4. Mẫu decision record
+### 9.4. Decision record template
 
 ```text
-Window: 2026-11-28T08:00Z... (ví dụ)
+Window: 2026-11-28T08:00Z... (example)
 Change ID: RMQ-UPG-LAB-42
-Node vừa nâng cấp: mq-3
-Old -> new RabbitMQ/Erlang: <ghi thực tế>
+Just-upgraded node: mq-3
+Old -> new RabbitMQ/Erlang: <record actual>
 Rolling compatibility: VERIFIED / NOT_VERIFIED
 Node rejoin: YES / NO
 Queue majority (critical queues): HEALTHY / DEGRADED / LOST
 Replica catch-up: DONE / IN_PROGRESS / STALLED
 Disk/memory/partition alerts: NONE / PRESENT
-Confirmed publish rate + p99: <giá trị đo>
-Oldest event age / DLQ change: <giá trị đo>
+Confirmed publish rate + p99: <measured values>
+Oldest event age / DLQ change: <measured values>
 Synthetic business flow: PASS / FAIL / NOT_RUN
 Decision: GO / HOLD / STOP
 Decider / timestamp / next checkpoint / reason:
 ```
 
-Không viết “node Up” thay cho cả bộ evidence. Record phải cho phép người trực ca sau hiểu **tại sao** có quyền nâng cấp node kế tiếp hoặc phải dừng.
+Never write "node Up" in place of the full evidence set. The record must let the next shift see **why** advancing to the next node or halting was justified.
 
-## 10. Khi một node nâng cấp thất bại: khôi phục mà không phá dữ liệu
+## 10. When a node upgrade fails: recover without destroying data
 
-### 10.1. Node mới không start hoặc không rejoin
+### 10.1. New node fails to start or rejoin
 
-Sơ đồ điều tra:
+Investigation flow:
 
 ```mermaid
 flowchart TD
-    A["Node mới không rejoin"] --> B["STOP rollout, không stop nodes còn lại"]
-    B --> C{"Có majority cho queues quan trọng?"}
-    C -->|Không| D["Incident: bảo toàn bản sao, phục hồi network/node theo playbook"]
-    C -->|Có| E["Giữ cluster phục vụ ở trạng thái hiện tại"]
-    E --> F["Thu thập logs, version, Erlang, flags, nodename, cookie, plugins"]
-    F --> G{"Có fix tương thích được hỗ trợ?"}
-    G -->|Có| H["Forward repair trên node lỗi, start lại, verify rejoin"]
-    G -->|Không| I["Mở phương án recovery/migration đã phê duyệt"]
+    A["New node fails to rejoin"] --> B["STOP rollout; do not stop surviving nodes"]
+    B --> C{"Critical queues keep majority?"}
+    C -->|No| D["Incident: preserve replicas, recover network/node per playbook"]
+    C -->|Yes| E["Keep cluster serving in current state"]
+    E --> F["Collect logs, versions, Erlang, flags, nodename, cookie, plugins"]
+    F --> G{"Supported compatible fix exists?"}
+    G -->|Yes| H["Forward repair on failed node, restart, verify rejoin"]
+    G -->|No| I["Execute approved recovery/migration plan"]
 ```
 
-Các kiểm tra không phá dữ liệu:
+Non-destructive checks:
 
 ```bash
 rabbitmq-diagnostics status
 rabbitmqctl cluster_status
 rabbitmqctl list_feature_flags
 
-# Chạy trên đúng host/pod và phiên bản tool; xem application logs theo môi trường.
+# Run on exact host/pod with matching tool version; inspect environment logs.
 ```
 
-Đối chiếu release notes, Erlang requirement, plugin startup logs, certificates, hostname resolution, `RABBITMQ_NODENAME` và Erlang cookie. **Không chạy `rabbitmqctl reset` / `force_reset` hoặc xóa PVC** chỉ để khiến process “sạch” vì chúng có thể phá khả năng phục hồi state/replica.
+Check release notes, Erlang requirements, plugin startup logs, certificates, hostname resolution, `RABBITMQ_NODENAME`, and Erlang cookie. **Never run `rabbitmqctl reset` / `force_reset` or delete PVCs** just to make the process "clean", as that can destroy recoverable state/replicas.
 
-### 10.2. Quorum queue mất majority
+### 10.2. Quorum queue loses majority
 
-Đây là sự cố **dữ liệu/availability**, không chỉ readiness. Ưu tiên:
+This is a **data/availability incident**, not merely readiness. Priorities:
 
-1. Dừng nâng cấp thêm nodes.
-2. Giữ nguyên các data volumes của voting members, kể cả member đang offline.
-3. Xác định queue nào thiếu majority, online members nào còn khả dụng và có partition/disk lỗi không.
-4. Khôi phục **thành viên cũ hoặc đường mạng** bằng quy trình an toàn để lấy lại majority.
-5. Không cố “force promote” một minority replica nếu chưa đánh giá consistency/data loss và chưa theo playbook chính thức.
-6. Sau khi quorum hồi phục, đo confirmed publishes, queue leader, consumers và reconciliation.
+1. Halt upgrading further nodes.
+2. Preserve all voting members' data volumes, including offline members.
+3. Identify which queues lack majority, which members remain online, and any partition/disk errors.
+4. Recover **the original member or network path** safely to regain majority.
+5. Never attempt to "force promote" a minority replica without consistency/data-loss assessment and an official playbook.
+6. Once quorum returns, verify confirmed publishes, queue leaders, consumers, and reconciliation.
 
-Một node thêm mới vào cluster chưa chắc là voting member của queue thiếu quorum. Không chỉ tăng số broker pods để sửa sự cố majority.
+Adding a brand-new node to the cluster does not make it a voting member of a queue missing quorum. Never scale up broker pods expecting that to fix majority loss.
 
-### 10.3. Có thể downgrade bằng đổi image không?
+### 10.3. Can you downgrade simply by swapping the image?
 
-**Không mặc định.** RabbitMQ không cam kết hỗ trợ downgrade data/metadata state. Khi package mới đã khởi động, feature flags hoặc storage/metadata migrations có thể khiến binary cũ không đọc/join an toàn.
+**Not by default.** RabbitMQ does not commit to supporting downgrades of data/metadata state. Once the new package boots, feature flags or storage/metadata migrations can prevent older binaries from reading or joining safely.
 
-Phương án khả thi phải được **chọn và thử trước change**, ví dụ:
+Viable options must be **chosen and tested pre-change**, such as:
 
-- Khắc phục vấn đề cấu hình/plugin ở bản mới rồi tiếp tục rolling (**forward recovery**).
-- Dừng rollout và vận hành tạm mixed-version cluster **chỉ trong giới hạn support của cặp version**.
-- Blue-green: cutover trở lại cluster cũ nếu dữ liệu/traffic đã được đồng bộ theo contract và không tạo split-brain.
-- Restore từ **backup/snapshot được version hỗ trợ** theo RPO/RTO (có thể mất dữ liệu sau snapshot, cần replay/outbox).
+- Fixing config/plugin issues on the new release and continuing rolling (**forward recovery**).
+- Pausing rollout and temporarily running a mixed-version cluster **strictly within that pair's supported window**.
+- Blue-green: routing traffic back to the old cluster if data/traffic remained synced per contract without split-brain.
+- Restoring from a **version-supported backup/snapshot** per RPO/RTO (data post-snapshot may need replay/outbox).
 
-**Không lấy image rollback của Deployment stateless làm kế hoạch rollback RabbitMQ stateful.**
+**Never use stateless Deployment image rollback as a rollback plan for stateful RabbitMQ.**
 
-### 10.4. Blue-green là migration, không phải DNS đổi một dòng
+### 10.4. Blue-green is a migration, not a one-line DNS flip
 
-Khi rolling không hỗ trợ hoặc rủi ro quá lớn, blue-green có thể sử dụng hai cluster độc lập:
+When rolling is unsupported or too risky, blue-green uses two independent clusters:
 
 ```text
-Old cluster A (source of truth trước migration)
-  | exports definitions/creates target topology
-  | replication/forwarding theo Shovel/Federation/application bridge
+Old cluster A (source of truth pre-migration)
+  | export definitions / build target topology
+  | replication/forwarding via Shovel/Federation/app bridge
   v
 New cluster B (target version)
 
-Switch consumers/publishers theo một kế hoạch có gate và đối soát
-Giữ A trong thời gian rollback window theo policy
+Switch consumers/publishers under gated plan and reconciliation
+Retain A during policy rollback window
 ```
 
-Cần thiết kế **event ordering, exactly-once illusion, at-least-once duplicates, idempotency, cutover routing, backlog catch-up, topology/permissions và end-to-end business state**. Definitions export **không chứa toàn bộ message data**. Chỉ đổi DNS cho tất cả Java clients từ A sang B không làm các queues ở B tự có dữ liệu của A.
+You must design **event ordering, handling the exactly-once illusion, at-least-once duplicates, idempotency, routing cutover, backlog catch-up, topology/permissions, and end-to-end business state**. Definitions export **excludes message data**. Flipping DNS for all Java clients from A to B does not put A's queued messages onto B.
 
-## 11. Spring AMQP/Java Client chịu được việc node được dừng thế nào?
+## 11. How do Spring AMQP/Java Clients survive node stops?
 
-Rolling upgrade khiến clients đang giữ TCP connection tới node bị dừng **mất kết nối và phải phục hồi**. Đây là sự kiện bình thường trong một kế hoạch rolling nhưng không có nghĩa không có tác động:
+Rolling upgrades drop TCP connections attached to each restarting node, forcing clients to recover. That is normal in rolling upgrades yet still carries real impacts:
 
-- Connection/channel cũ đóng; publisher future confirms còn pending có thể chuyển thành **unknown outcome**.
-- Consumer đã nhận message chưa ACK có thể bị broker redeliver sau khi connection đóng và queue phục vụ trở lại.
-- Auto topology recovery của client/connection factory có thể khôi phục consumers/bindings được app khai báo, nhưng không thay thế topology provisioning owner.
-- Long-running listener có side effects ngoài DB transaction vẫn cần idempotency để xử lý redelivery.
-- In-flight RPC request có thể timeout; response đến muộn cần correlation ID/pending map cleanup.
+- Old connections/channels close; pending publisher confirm futures may become **unknown outcomes**.
+- UnACKed consumer deliveries may be redelivered once connections close and queues resume serving.
+- Client/connection-factory automatic topology recovery can recreate app-declared consumers/bindings, yet does not replace topology provisioning ownership.
+- Long-running listeners with side effects outside DB transactions still require idempotency for redeliveries.
+- In-flight RPC calls may time out; late responses need correlation ID/pending-map cleanup.
 
-### 11.1. Spring Boot cấu hình một endpoint LB ổn định
+### 11.1. Spring Boot configuring a stable LB endpoint
 
 ```yaml
-# Ví dụ Spring Boot 3.x/Spring AMQP; cần AMQPS listener + trust CA thực.
+# Spring Boot 3.x/Spring AMQP example; requires real AMQPS listener + trusted CA.
 spring:
   rabbitmq:
     host: orders-mq.internal.example
@@ -563,9 +563,9 @@ spring:
         acknowledge-mode: auto
 ```
 
-Địa chỉ `orders-mq.internal.example` là **AMQP client-facing endpoint**, không phải `rabbit@mq-1`. LB cần health/drain policy phù hợp; AMQPS phải có cert SAN hợp lệ với hostname client và trust chain. Secrets chỉ được lấy từ secret manager/env injection.
+`orders-mq.internal.example` is an **AMQP client-facing endpoint**, not `rabbit@mq-1`. The LB needs proper health/drain policies; AMQPS needs a cert SAN matching the client hostname and trust chain. Secrets come only from secret managers/env injection.
 
-Nếu client sử dụng danh sách node addresses, cần đảm bảo tất cả addresses thuộc **cùng cluster và vhost/topology**:
+If clients configure a list of node addresses, ensure all addresses belong to the **same cluster and vhost/topology**:
 
 ```yaml
 spring:
@@ -573,126 +573,126 @@ spring:
     addresses: "mq-1.internal.example:5671,mq-2.internal.example:5671,mq-3.internal.example:5671"
 ```
 
-Hai mô hình trên là **các lựa chọn**; không nên đặt `host/port` và `addresses` không nhất quán rồi không kiểm tra effective configuration. Không trộn addresses của hai RabbitMQ clusters độc lập như một kiểu failover trong cùng data store.
+These two forms are **alternatives**; never configure conflicting `host/port` and `addresses` without verifying effective config. Never mix addresses from two separate RabbitMQ clusters as fake failover across one data store.
 
-### 11.2. Publisher confirms và cửa sổ kết quả không rõ
+### 11.2. Publisher confirms and unknown-outcome windows
 
 ```mermaid
 sequenceDiagram
-    participant P as Publisher Java/Spring
+    participant P as Java/Spring Publisher
     participant A as RabbitMQ node A
     participant Q as Quorum queue
     P->>A: basic.publish(eventId=evt-101)
-    A->>Q: Route + commit theo queue type
-    Note over A: Node được drain/restart
-    A-xP: Connection đóng trước confirm đến client
+    A->>Q: Route + commit per queue type
+    Note over A: Node drained/restarted
+    A-xP: Connection closes before confirm reaches client
     Note over P: Outcome UNKNOWN
-    P->>Q: Retry evt-101 qua node khác
-    Note over Q: Có thể có hai deliveries của evt-101
+    P->>Q: Retry evt-101 via another node
+    Note over Q: Two deliveries of evt-101 may exist
 ```
 
-**Không suy “không nhận confirm = broker chưa lưu”.** Lần gửi đầu có thể đã commit nhưng ACK bị mất. Do đó:
+**Never assume "no confirm received = broker didn't save it".** The first publish may have committed right before the ACK vanished. Therefore:
 
-1. Persist event vào **transactional outbox** khi yêu cầu không mất sự kiện.
-2. Publisher confirm ACK hợp lệ (và không returned theo routing contract) mới là tín hiệu xác nhận broker accepted.
-3. Nếu timeout/disconnect, giữ logical `eventId`, tạo `attemptId` mới khi retry.
-4. Consumer deduplicate bằng unique constraint/processed-event ledger trước business side effect.
-5. Không retry nóng vô hạn khi node đang restart; backoff/jitter và outstanding confirm limit.
+1. Persist events in a **transactional outbox** when zero event loss is required.
+2. Only a valid publisher confirm ACK (with zero mandatory return per routing contract) confirms broker acceptance.
+3. On timeout/disconnect, keep the logical `eventId` and generate a fresh `attemptId` for retries.
+4. Consumers deduplicate via unique constraints/processed-event ledgers before applying business side effects.
+5. Never spin tight infinite retries while nodes restart; use backoff/jitter and bounded outstanding confirms.
 
-### 11.3. Consumer redelivery và ACK
+### 11.3. Consumer redelivery and ACK
 
 ```text
-Listener nhận eventId=evt-101
-  -> ghi processed_event(consumer, eventId) bằng transaction
-  -> thực hiện business update trong cùng transaction phù hợp
+Listener receives eventId=evt-101
+  -> write processed_event(consumer, eventId) in transaction
+  -> execute business update within matching transaction
   -> transaction COMMIT
-  -> listener hoàn tất, container ACK theo AcknowledgeMode
+  -> listener completes; container ACKs per AcknowledgeMode
 
-Node/client connection đóng trước ACK được broker ghi nhận:
-  -> broker có thể redeliver evt-101
-  -> unique constraint cho biết event đã xử lý
-  -> không thực hiện side effect trùng, ACK theo policy
+Node/client connection closes before broker records ACK:
+  -> broker may redeliver evt-101
+  -> unique constraint detects event already processed
+  -> skip duplicate side effect; ACK per policy
 ```
 
-Trong Spring listener `acknowledge-mode: auto`, container thường ACK sau khi handler thành công theo quy tắc cấu hình; **không nhầm** với Java method tự ACK business DB. Với manual ACK, chỉ gọi `basicAck` sau khi đủ điều kiện nghiệp vụ, dùng delivery tag đúng channel; `basicAck` không có confirm hồi đáp giống publisher confirm.
+In Spring listeners with `acknowledge-mode: auto`, the container generally ACKs after the handler completes cleanly per config; **do not confuse** this with a Java method auto-ACKing the business DB. With manual ACKs, call `basicAck` only after business conditions finish, using the delivery tag of the matching channel; `basicAck` receives no return confirmation like publisher confirms.
 
-### 11.4. Những dấu hiệu app không chịu được rolling
+### 11.4. Signs an application cannot survive rolling upgrades
 
-| Dấu hiệu | Ảnh hưởng | Cách xử lý |
+| Symptom | Impact | Fix |
 | --- | --- | --- |
-| App chỉ biết một pod IP/nodename không thay đổi. | Reconnect về endpoint đã dừng. | Dùng LB/Service hoặc node list đúng cluster, kiểm tra recovery. |
-| Khi connection closed app crash loop. | SLO downtime kéo dài dù cluster còn khỏe. | Bounded reconnect/backoff/jitter và readiness phù hợp. |
-| Producer báo success ngay khi `convertAndSend` trả về. | Mất/unknown publish không được nhận biết. | Correlated confirms, returns, outbox/attempt ledger. |
-| Consumer không idempotent. | Redelivery có thể trừ tiền/trừ kho hai lần. | Unique constraint/transaction và logical event ID. |
-| Listener retry requeue ngay mãi. | Retry storm khi broker failover. | Backoff, retry budget, terminal DLQ. |
-| Tăng prefetch không giới hạn. | Nhiều unacked in-flight và replay sau reconnect. | Bounded prefetch/concurrency theo processing capacity. |
-| RPC pending map không có timeout cleanup. | Memory leak/late response ghép sai. | Correlation ID, bounded timeout, cleanup và idempotency. |
-| Spring RabbitAdmin được cấp admin và tự redeclare topology sai version. | Declaration mismatch/`PRECONDITION_FAILED`. | Tách topology owner/provisioning, kiểm tra converter/arguments trước rollout. |
+| App knows only one static pod IP/nodename. | Reconnects to the stopped endpoint. | Use LB/Service or cluster node list; verify recovery. |
+| App crash-loops when connection closes. | Extended SLO downtime despite healthy cluster. | Bounded reconnect/backoff/jitter and proper readiness. |
+| Producer reports success as soon as `convertAndSend` returns. | Lost/unknown publishes go undetected. | Correlated confirms, returns, outbox/attempt ledger. |
+| Non-idempotent consumer. | Redeliveries double-charge or double-deduct inventory. | Unique constraints/transactions and logical event IDs. |
+| Listener retries immediate requeues forever. | Retry storm during broker failover. | Backoff, retry budget, terminal DLQ. |
+| Unbounded prefetch. | Massive unacked in-flight counts and replay post-reconnect. | Bound prefetch/concurrency to processing capacity. |
+| RPC pending map lacks timeout cleanup. | Memory leaks/late replies miscorrelated. | Correlation IDs, bounded timeouts, cleanup, and idempotency. |
+| Spring `RabbitAdmin` has admin rights and redeclares wrong-version topology. | Declaration mismatch/`PRECONDITION_FAILED`. | Separate topology owner/provisioning; verify converters/arguments pre-rollout. |
 
-## 12. Nâng cấp trên Kubernetes/Operator so với VM/systemd
+## 12. Upgrading on Kubernetes/Operator vs. VM/systemd
 
-### 12.1. RabbitMQ Cluster Operator trên Kubernetes
+### 12.1. RabbitMQ Cluster Operator on Kubernetes
 
-Nếu broker được quản lý qua RabbitMQ Cluster Operator, thay đổi desired state (ví dụ image RabbitMQ) có thể kích hoạt `StatefulSet` rolling update. Operator/StatefulSet hooks có thể kiểm tra an toàn trước khi stop pod, trong những phiên bản/workflow hỗ trợ.
+When managed via the RabbitMQ Cluster Operator, updating desired state (such as RabbitMQ image) triggers a `StatefulSet` rolling update. Operator/StatefulSet hooks can perform pre-stop safety checks in supporting versions/workflows.
 
-**Không mặc định** mọi deployment Kubernetes đều tự gọi `rabbitmq-upgrade await_online_quorum_plus_one`. Cần kiểm tra manifest/Operator version/release notes và test preStop behavior. Dùng operator làm **nguồn quản lý desired state**, tránh vừa chỉnh thủ công pod vừa để operator ghi đè.
+**Never assume** every Kubernetes deployment automatically invokes `rabbitmq-upgrade await_online_quorum_plus_one`. Inspect live manifests, Operator versions, release notes, and test `preStop` behavior. Treat the Operator as the **owner of desired state**, avoiding manual Pod edits that fight reconciliation.
 
-Một ví dụ lệnh **chỉ quan sát**:
+**Observation-only** commands example:
 
 ```bash
-# Thay namespace và tên resource bằng môi trường đã được cấp quyền.
+# Replace namespace and resource names for your authorized environment.
 kubectl -n messaging get rabbitmqclusters
 kubectl -n messaging get statefulsets
 kubectl -n messaging get pods -o wide
 kubectl -n messaging get events --sort-by=.metadata.creationTimestamp
 ```
 
-Kiểm tra readiness, `StatefulSet` update strategy, PodDisruptionBudget, replica count, PVC và resource limits. Không đặt `maxUnavailable`/parallel restarts tùy tiện cho RabbitMQ quorum queue cluster. **PDB chỉ là một lớp phòng vệ:** không tự kiểm chứng mọi quorum/stream members hay business SLO, và không thay thế readiness/change gate.
+Inspect readiness, `StatefulSet` update strategy, PodDisruptionBudgets, replica counts, PVCs, and resource limits. Never set arbitrary `maxUnavailable`/parallel restarts on a quorum-queue RabbitMQ cluster. **PDBs are only one defensive layer:** they do not verify per-queue/stream members or business SLOs, and never replace readiness/change gates.
 
-### 12.2. VM/systemd hoặc container orchestration khác
+### 12.2. VM/systemd or other container orchestration
 
-Trên VM/physical host, việc dừng RabbitMQ service, cài package, nâng Erlang và khởi động lại được thực hiện theo service manager và OS packaging. Các lệnh điều hành minh họa:
+On VMs/bare-metal hosts, stopping the RabbitMQ service, installing packages, upgrading Erlang, and restarting follow your service manager and OS packaging. Illustrative operational commands:
 
 ```bash
-# Read-only: xác minh đơn vị systemd hoặc OS release (nếu dùng systemd).
+# Read-only: verify systemd unit or OS release (if using systemd).
 systemctl status rabbitmq-server
 rabbitmq-diagnostics status
 rabbitmqctl cluster_status
 
-# Thao tác stop/start/cập nhật package là MUTATING:
-# chỉ dùng quy trình đã duyệt, đúng OS/version và đúng một node.
+# Stop/start/package updates are MUTATING operations:
+# follow approved procedures for exact OS/version on one node at a time.
 ```
 
-**Không đưa một bộ `apt/yum/docker/kubectl` “upgrade tất cả nodes” vào script copy-paste** nếu chưa có pre/post gates. Thứ tự restart, cách giữ nodename/cookie/volume và migration dependencies khác nhau theo packaging.
+**Never copy-paste an "upgrade all nodes" `apt/yum/docker/kubectl` loop** without pre/post gates. Restart order, nodename/cookie/volume preservation, and dependency migrations differ by packaging.
 
-### 12.3. Khi dùng load balancer
+### 12.3. Behind load balancers
 
-- LB drain thường ngừng **new connections**; existing AMQP connections vẫn có thể tồn tại lâu.
-- RabbitMQ maintenance/drain có thể chủ động đóng connections để clients reconnect; kiểm tra tính tương thích của phiên bản.
-- Đừng để backend unhealthy vừa rejoin nhận toàn bộ connections đột ngột; quan sát alarms/leader/catch-up trước.
-- Trong upgrade window, điều chỉnh clients để retry có jitter và tránh reconnect đồng loạt.
-- Connection health ở TCP chưa đủ: một node nhận TCP có thể không phục vụ queue thiếu majority.
+- LB draining typically halts **new connections**; existing long-lived AMQP connections can persist.
+- RabbitMQ maintenance/drain can actively close connections to force reconnects; check version compatibility.
+- Do not dump all connections onto a freshly rejoined backend immediately; check alarms/leaders/catch-up first.
+- During upgrade windows, configure clients with retry jitter to prevent thundering reconnect storms.
+- TCP health does not guarantee data health: a node accepting TCP might still fail to serve a queue lacking majority.
 
-## 13. Giám sát phải bao phủ từ RabbitMQ đến kết quả nghiệp vụ
+## 13. Monitoring must span from RabbitMQ to business outcomes
 
-### 13.1. Tập metrics dành cho rollout gate
+### 13.1. Rollout gate metric set
 
-| Nhóm | Chỉ số | Điều kiện cần quan sát |
+| Group | Metric | Condition to watch |
 | --- | --- | --- |
-| Broker node | Running nodes, partitions, Erlang/RabbitMQ versions. | Các phiên bản pha trộn phải nằm trong hỗ trợ; node nâng cấp rejoin đúng. |
-| Alarms | Memory, disk free, file descriptor/socket pressure. | Không phát sinh alarm mới; vẫn đủ headroom N-1. |
-| Queue/stream | Online members, leader, replica lag/catch-up. | Đủ majority và redundancy cho **lượt stop kế tiếp**. |
-| Publishers | Attempts/s, valid confirms/s, returned/NACK/unknown. | Throughput ổn định; lỗi không vượt budget. |
-| Confirm tail latency | P50/p95/p99, oldest outstanding confirm. | Không tăng kéo dài sau reconnect/catch-up. |
-| Consumers | Consume/commit/s, redelivery rate, unacked. | Tiến trình nghiệp vụ còn hoạt động, không retry storm. |
-| Backlog | Messages ready/unacked, oldest event age. | Backlog tăng do maintenance nằm trong budget và có tốc độ xả đủ. |
-| DLQ | New DLQ rate, poison/schema mismatch. | Không có spike mới do upgrade/plugin/converter thay đổi. |
-| Java client | Reconnect count, open channels, listener registered. | Kết nối phục hồi theo RTO và không duplicate side effects. |
-| E2E business | Order/payment state, idempotency ledger, synthetic transactions. | SLO nghiệp vụ đạt, không có event không đối soát được. |
+| Broker node | Running nodes, partitions, Erlang/RabbitMQ versions. | Mixed versions stay within supported range; upgraded node rejoins cleanly. |
+| Alarms | Memory, free disk, file descriptor/socket pressure. | Zero new alarms; sufficient N-1 headroom remains. |
+| Queue/stream | Online members, leaders, replica lag/catch-up. | Sufficient majority and redundancy for **next stop turn**. |
+| Publishers | Attempts/s, valid confirms/s, returned/NACK/unknown. | Steady throughput; errors within budget. |
+| Confirm tail latency | P50/p95/p99, oldest outstanding confirm. | No sustained spike post-reconnect/catch-up. |
+| Consumers | Consume/commit/s, redelivery rate, unacked. | Business pipeline advancing without retry storms. |
+| Backlog | Messages ready/unacked, oldest event age. | Maintenance backlog fits budget with adequate drain rate. |
+| DLQ | New DLQ rate, poison/schema mismatches. | No new spikes from upgrade/plugin/converter changes. |
+| Java client | Reconnect counts, open channels, registered listeners. | Connections recover within RTO without duplicate side effects. |
+| E2E business | Order/payment states, idempotency ledger, synthetic transactions. | Business SLOs pass; zero unreconciled events. |
 
-Không đặt `eventId`, `traceId` hoặc `attemptId` của từng message làm **Prometheus label**: cardinality có thể tăng không giới hạn. Những ID này nên ở logs/traces hoặc durable ledger; metrics dùng labels ổn định như `service`, `vhost`, `queue` và `outcome` với giới hạn phù hợp.
+Never use per-message `eventId`, `traceId`, or `attemptId` as **Prometheus labels**: cardinality will explode unboundedly. Keep those IDs in logs/traces or durable ledgers; use low-cardinality labels like `service`, `vhost`, `queue`, and `outcome` on metrics.
 
-### 13.2. Ba chuỗi đo độc lập
+### 13.2. Three independent measurement chains
 
 ```text
 Broker health:
@@ -700,17 +700,17 @@ Broker health:
 
 Producer reliability:
   outbox event -> publish attempt -> confirm ACK/no return
-  hoặc -> UNKNOWN/NACK/returned -> retry policy
+  or -> UNKNOWN/NACK/returned -> retry policy
 
 Business progress:
   event routed -> delivery -> consumer commit -> ACK
 ```
 
-Nếu chỉ có `cluster_status` healthy nhưng `business progress` không thay đổi, **không GO**. Nếu publisher confirm ACK tốt nhưng consumer commit/s giảm một nửa, backlog sẽ tăng và end-to-end RTO có thể không đạt.
+If `cluster_status` looks healthy yet `business progress` stalls, **do not GO**. If publisher confirm ACKs look fine yet consumer commits/s halve, backlogs grow and end-to-end RTO can fail.
 
-### 13.3. Logs có ngữ cảnh theo thay đổi
+### 13.3. Change-correlated contextual logs
 
-Nên lưu mỗi dòng thay đổi/kiểm tra với:
+Record every check/change line with:
 
 ```json
 {
@@ -725,154 +725,154 @@ Nên lưu mỗi dòng thay đổi/kiểm tra với:
 }
 ```
 
-Đây là **log minh họa**, không phải RabbitMQ tự xuất ra fields như trên. Tránh log secret, Erlang cookie, full config hoặc payload nhạy cảm. Dùng change ID để nối deployment events, broker logs và application traces.
+This is an **illustrative log format**, not automatic RabbitMQ output. Avoid logging secrets, Erlang cookies, full configs, or sensitive payloads. Use `changeId` to join deployment events, broker logs, and application traces.
 
-## 14. Dự báo capacity và backlog trong cửa sổ nâng cấp
+## 14. Forecasting capacity and backlog during upgrade windows
 
-### 14.1. Dùng tốc độ ròng, không chỉ số lượng queue ready
+### 14.1. Use net rates, not just queue ready counts
 
-Gọi:
+Let:
 
-- `λ`: số event/giây producer tiếp tục tạo.
-- `μ`: số event/giây consumer có thể commit trong giai đoạn nâng cấp.
-- `Q`: backlog đang chờ xử lý.
-- `D`: thời gian một thành phần bị gián đoạn.
-
-```text
-Nếu μ < λ:
-  backlog tăng khoảng (λ - μ) × D.
-
-Nếu μ = 0:
-  backlog tăng khoảng λ × D.
-
-Khi hồi phục có μ > λ:
-  tốc độ xả backlog ròng = μ - λ.
-  thời gian xả backlog gần đúng = Q / (μ - λ).
-```
-
-**Ví dụ đo thử**: producer tiếp tục tạo `1.200 event/s`; consumer capacity giảm từ `1.500` xuống `700 event/s` trong `20 phút` do một node bảo trì:
+- `λ`: producer arrival rate (events/s).
+- `μ`: sustainable consumer commit rate during upgrade (events/s).
+- `Q`: pending backlog.
+- `D`: duration of degraded/paused component.
 
 ```text
-Backlog mới ≈ (1.200 - 700) × (20 × 60)
-             = 500 × 1.200
-             = 600.000 events
+If μ < λ:
+  new backlog grows by roughly (λ - μ) × D.
 
-Sau phục hồi, nếu consumer xử lý 1.500 event/s:
-  tốc độ xả = 1.500 - 1.200 = 300 event/s
-  thời gian xả ≈ 600.000 / 300 = 2.000 s ≈ 33 phút 20 giây
+If μ = 0:
+  new backlog grows by roughly λ × D.
+
+Upon recovery when μ > λ:
+  net drain rate = μ - λ.
+  approximate drain time = Q / (μ - λ).
 ```
 
-Vậy dù maintenance chỉ `20 phút`, freshness của một số events có thể trễ thêm **hơn 30 phút**. Nếu business SLO chỉ cho phép 5 phút lag, quy trình nâng cấp **chưa đủ điều kiện GO** nếu không giảm nguồn, tăng consumer headroom, tách tuyến hoặc dùng chiến lược khác.
-
-### 14.2. Disk capacity trong giai đoạn mất replica
-
-Nếu payload trung bình `2 KiB`, backlog mới 600.000 events có khoảng:
+**Trial calculation**: producers continue emitting `1,200 events/s`; consumer capacity drops from `1,500` to `700 events/s` for `20 minutes` during one node's maintenance:
 
 ```text
-600.000 × 2 KiB = 1.200.000 KiB ≈ 1,14 GiB
+New backlog ≈ (1,200 - 700) × (20 × 60)
+            = 500 × 1,200
+            = 600,000 events
+
+Post-recovery, if consumers process 1,500 events/s:
+  drain rate = 1,500 - 1,200 = 300 events/s
+  drain time ≈ 600,000 / 300 = 2,000 s ≈ 33 minutes 20 seconds
 ```
 
-Đây là **payload thô**; phải cộng overhead lưu trữ, message metadata, WAL/log segments, replication factor, retained history của stream, DLQ và headroom. Không lấy “1,14 GiB × N” làm công thức chính xác cho mọi queue type mà chưa đo. Trong lúc replica catch-up, network/disk có thể phải đọc/ghi thêm dữ liệu tồn đọng.
+Even though maintenance lasted only `20 minutes`, event freshness lags for **over 30 extra minutes**. If the business SLO permits only 5 minutes of lag, the upgrade **fails GO readiness** unless you throttle intake, add consumer headroom, split traffic, or switch strategies.
 
-**GO gate capacity** nên trả lời:
+### 14.2. Disk capacity during lost-replica windows
 
-1. Broker còn đủ disk margin để giữ backlog trong thời gian bảo trì **và catch-up** không?
-2. Khi chuyển leaders, hai nodes còn lại có đủ CPU/IO/network để nhận tải?
-3. Sau khi node quay lại, `μ` có lớn hơn `λ` để backlog thực sự giảm?
-4. Queue TTL/retention có khiến messages hết hạn trước khi catch-up hoàn tất?
-5. DLQ và retry queues có đủ dung lượng nếu error rate tăng?
-6. Tại điểm nào phải tạm dừng upstream ingest/backpressure để không vượt giới hạn?
+With `2 KiB` average payloads, 600,000 new backlog events carry roughly:
 
-**STOP** nếu số liệu cho thấy sẽ chạm disk alarm/retention deadline trước khi replica phục hồi, ngay cả khi current messages_ready chưa quá lớn.
+```text
+600,000 × 2 KiB = 1,200,000 KiB ≈ 1.14 GiB
+```
 
-### 14.3. Phân bổ workload không đều
+That is **raw payload only**; add storage overhead, message metadata, WAL/log segments, replication factor, retained stream history, DLQs, and headroom. Never take `1.14 GiB × N` as an exact universal formula without measuring. During replica catch-up, network/disk must handle additional read/write traffic for backlog sync.
 
-Quorum queue có một leader; không thể giả định mỗi node xử lý đúng `1/N` của mọi queue. Nếu hot queue leader nằm trên node sắp dừng, lúc failover một node còn lại có thể chịu nhiều write load hơn dự báo trung bình. Nên ghi **leader placement** và xem metrics per-node trước/sau từng lượt.
+**Capacity GO gates** should verify:
 
-## 15. Runbook một change cụ thể: cluster ba node với quorum queues
+1. Does the broker have disk margin to absorb maintenance **and catch-up** backlogs?
+2. When leaders move, do the remaining two nodes have CPU/IO/network for the load?
+3. Once the node returns, does `μ` exceed `λ` enough for backlog to actually shrink?
+4. Could queue TTL/retention expire messages before catch-up finishes?
+5. Do DLQs and retry queues have capacity if error rates spike?
+6. At what threshold must upstream ingest be throttled/backpressured?
 
-Giả định lab:
+**STOP** if projections show hitting disk alarms or retention deadlines before replicas recover, even if current `messages_ready` looks modest.
+
+### 14.3. Uneven workload distribution
+
+Each quorum queue has one leader; never assume every node handles exactly `1/N` of every queue. If a hot queue's leader sits on the node being stopped, failover can shift disproportionate write load onto one surviving node. Record **leader placement** and watch per-node metrics before/after each turn.
+
+## 15. Concrete change runbook: three-node cluster with quorum queues
+
+Lab assumptions:
 
 ```text
 Cluster:     mq-1, mq-2, mq-3
 Queues:      orders.created.q, payments.confirmed.q
-Queue type:  quorum; mỗi queue có 3 voting members
+Queue type:  quorum; each queue has 3 voting members
 Vhost:       orders
 Clients:     Spring Boot 3 / Java AMQP 0-9-1
-Strategy:    rolling, chỉ vì pair version đã được support matrix xác nhận
-Plan order:  mq-3 -> mq-2 -> mq-1 (ví dụ, không phải quy tắc toàn cầu)
+Strategy:    rolling, solely because version pair was confirmed in support matrix
+Plan order:  mq-3 -> mq-2 -> mq-1 (example, not a universal rule)
 ```
 
 ### 15.1. Preflight change record
 
-| Kiểm tra | Lệnh/nguồn dữ liệu | PASS khi |
+| Check | Command/data source | PASS when |
 | --- | --- | --- |
-| Source/target support | Official RabbitMQ upgrade docs + release notes. | Version pair cho phép rolling. |
-| Erlang/plugin | `rabbitmq-diagnostics status`, package inventory. | Bản mới tương thích, dependencies sẵn. |
-| Feature flags | `rabbitmqctl list_feature_flags`. | Các stable flags được yêu cầu đã enable. |
-| Nodes/alarms | `rabbitmqctl cluster_status`, diagnostics. | 3/3 running, không partition/alarms. |
-| Queue members | `rabbitmq-queues`/Management API theo version. | 3/3 online và có khả năng mất một member. |
-| Backlog/performance | Metrics p99, ready/unacked, DLQ, consumer committed/s. | Trong SLO và còn headroom. |
-| Recovery | Snapshot/backup + replay/outbox plan. | Đã thử trên staging, RPO/RTO chấp nhận. |
-| Client | Canary restart/reconnect test. | Producers/consumers phục hồi, không duplicate effects. |
+| Source/target support | Official RabbitMQ upgrade docs + release notes. | Version pair allows rolling. |
+| Erlang/plugins | `rabbitmq-diagnostics status`, package inventory. | New version compatible; dependencies staged. |
+| Feature flags | `rabbitmqctl list_feature_flags`. | Required stable flags already enabled. |
+| Nodes/alarms | `rabbitmqctl cluster_status`, diagnostics. | 3/3 running, zero partitions/alarms. |
+| Queue members | Version-matched `rabbitmq-queues`/Management API. | 3/3 online and able to lose one member. |
+| Backlog/performance | p99 metrics, ready/unacked, DLQ, consumer committed/s. | Within SLO with headroom. |
+| Recovery | Snapshot/backup + replay/outbox plan. | Rehearsed in staging; RPO/RTO acceptable. |
+| Client | Canary restart/reconnect test. | Producers/consumers recover, zero duplicate effects. |
 
-Nếu bất kỳ hard gate FAIL, không được chỉ tick “acknowledged” rồi bắt đầu. Mọi ngoại lệ cần được phê duyệt ở cấp phù hợp và có bằng chứng rủi ro được kiểm soát; với unsupported version path hoặc mất majority, phải **đổi chiến lược**.
+If any hard gate FAILS, never tick "acknowledged" and proceed. Any exception requires appropriate-level approval with controlled risk evidence; for unsupported version paths or lost majority, **change strategy**.
 
-### 15.2. Lượt `mq-3`
+### 15.2. Turn `mq-3`
 
-1. Chụp metrics/status trong 5–15 phút baseline phù hợp workload.
-2. Kiểm tra `mq-3` không phải single điểm giữ data/leader quan trọng không thể chuyển và dừng nó không làm mất majority.
-3. Drain/maintenance theo bản RabbitMQ/Operator được hỗ trợ; giảm new connections/đợi clients chuyển.
-4. Stop `mq-3` đúng service/Operator; không reset/đổi nodename/volume.
-5. Cài bản RabbitMQ/Erlang/plugins đã khóa phiên bản; start `mq-3`.
-6. Kiểm tra logs, running cluster status, queue/stream members và data catch-up.
-7. Chạy synthetic event và quan sát confirm ACK/no return + consumer commit/idempotency.
-8. Đặt **GO/HOLD/STOP** dựa trên SLO và queue redundancy. Ghi decision.
+1. Capture 5–15 minutes of workload-representative baseline metrics/status.
+2. Verify `mq-3` holds no unmovable critical data/leaders and stopping it keeps majority.
+3. Drain/maintenance per supported RabbitMQ/Operator method; stop new connections/wait for clients to shift.
+4. Stop `mq-3` via service manager/Operator; never reset or alter nodename/volume.
+5. Install pinned RabbitMQ/Erlang/plugins; start `mq-3`.
+6. Inspect logs, running cluster status, queue/stream members, and data catch-up.
+7. Send a synthetic event verifying confirm ACK/no return + consumer commit/idempotency.
+8. Issue **GO/HOLD/STOP** based on SLOs and queue redundancy. Log decision.
 
-### 15.3. Lượt `mq-2` và `mq-1`
+### 15.3. Turns `mq-2` and `mq-1`
 
-**Chỉ bắt đầu** khi lần trước có bằng chứng GO và cluster đã trở về mức headroom đủ cho node tiếp theo. Lặp đúng các bước 1–8. **Không đặt cron tự restart tất cả mỗi 30 giây** mà không có health gate. Trong Kubernetes, xác minh rolling controller và preStop/readiness đảm bảo từng lượt không phá quorum.
+**Begin only** after the previous turn recorded GO evidence and the cluster regained headroom for the next node. Repeat steps 1–8 identically. **Never script a cron restarting all nodes every 30 seconds** without health gates. On Kubernetes, verify rolling controllers and preStop/readiness hooks enforce single-node safety without breaking quorum.
 
-### 15.4. Kết thúc cluster và feature flags
+### 15.4. Finalizing cluster and feature flags
 
-Khi cả ba nodes ở target version và hệ thống ổn định:
+Once all three nodes run target and stabilize:
 
-1. Kiểm tra cluster healthy, plugin/feature flags compatibility, replica catch-up hoàn tất.
-2. So sánh baseline với confirm p99/throughput, consumer rates, DLQ/oldest lag, TLS/permissions.
-3. Chạy lại test event/endpoint theo business contract.
-4. Bật stable feature flags **mới** nếu tài liệu và change plan yêu cầu, **sau** khi không còn old nodes; hiểu rằng bật flags có thể không đảo ngược.
-5. Reread feature flags, kiểm tra sau thay đổi và cập nhật runbook/alert thresholds.
-6. Đóng change khi đủ bằng chứng RPO/RTO/SLO, không chỉ số nodes upgraded.
+1. Verify healthy cluster, plugin/feature-flag compatibility, and complete replica catch-up.
+2. Compare baseline vs. post-upgrade confirm p99/throughput, consumer rates, DLQ/oldest lag, TLS/permissions.
+3. Re-run end-to-end test events/endpoints per business contract.
+4. Enable **new** stable feature flags if required by docs and change plan, **after** zero old nodes remain—knowing enabling may be irreversible.
+5. Re-read feature flags, verify post-change behavior, and update runbooks/alert thresholds.
+6. Close change only with RPO/RTO/SLO evidence, not just upgraded node counts.
 
-### 15.5. Quy trình dừng giữa chừng
+### 15.5. Aborting mid-rollout
 
-Nếu sau `mq-3` consumer lag tăng vượt SLO:
+If consumer lag climbs past SLO after `mq-3`:
 
 ```text
 HOLD:
-  không dừng mq-2/mq-1
-  kiểm tra queue/stream catch-up, disk IO và reconnect
-  áp backpressure nếu backlog tăng nhanh
-  đo lại trong cửa sổ có deadline
+  do not stop mq-2/mq-1
+  inspect queue/stream catch-up, disk IO, and reconnects
+  apply backpressure if backlog grows rapidly
+  re-measure inside a timeboxed deadline
 
-Nếu chuyển thành hard STOP:
-  giữ các nodes còn khỏe phục vụ
-  kích hoạt incident lead và recovery plan
-  bảo toàn data volumes, outbox và logs
-  không enable feature flags mới
-  không force_reset/forget_cluster_node
-  chỉ tiếp tục/đổi chiến lược sau khi có approval & evidence
+If escalated to hard STOP:
+  keep surviving healthy nodes serving
+  activate incident lead and recovery plan
+  preserve data volumes, outbox, and logs
+  do not enable new feature flags
+  do not run force_reset/forget_cluster_node
+  resume/change strategy only with approval & evidence
 ```
 
-Điểm mấu chốt: **dừng rollout để bảo vệ hệ thống, không phải làm hệ thống dừng theo rollout**.
+Key point: **stop the rollout to protect the system, rather than letting the rollout stop the system**.
 
-## 16. Tự động hóa gate: script quan sát khác script nâng cấp
+## 16. Automating gates: observation scripts vs. upgrade scripts
 
-Một automation tốt **thu thập dữ liệu, báo HOLD/STOP và yêu cầu người chịu trách nhiệm duyệt** trước bước thay đổi. Nó không nên tự gọi `stop_app`/`reset`/`forget_cluster_node` hay xóa data directory khi bất kỳ health check nào thất bại.
+Good automation **collects data, flags HOLD/STOP, and prompts an accountable human approver** before mutating steps. It must never run `stop_app`/`reset`/`forget_cluster_node` or delete data directories whenever a health check fails.
 
-### 16.1. Preflight chỉ đọc trên một broker
+### 16.1. Read-only preflight on one broker
 
-Ví dụ Bash chạy ở host/container có RabbitMQ CLI và quyền phù hợp:
+Bash example run on a host/container with RabbitMQ CLI and proper permissions:
 
 ```bash
 #!/usr/bin/env bash
@@ -903,11 +903,11 @@ rabbitmqctl -n "$NODE" list_queues -p "$VHOST" \
 echo "[COLLECTED] Manual quorum/stream, version and business gates remain"
 ```
 
-**Giới hạn quan trọng:** script trên **không** chứng minh support matrix, actual queue voting members/stream lag, data catch-up, SLO của applications, khả năng rollback hoặc việc stop `mq-3` có an toàn. Nó chỉ thu thập **một phần read-only evidence**, không thể tự phát hành GO.
+**Important limitations:** this script **does not** prove the support matrix, real queue voting members/stream lag, data catch-up, application SLOs, rollback feasibility, or safety of stopping `mq-3`. It collects **partial read-only evidence** and cannot emit GO alone.
 
-Nếu tool versions khác nhau có cú pháp/field names khác, kiểm tra `rabbitmqctl help`/`rabbitmq-diagnostics help` trước khi đưa script vào pipeline. Một số lệnh liệt kê rất nhiều queues/connections có thể gây tải đáng kể; đặt frequency/timeout phù hợp, không chạy mỗi vài giây trên cluster lớn.
+If tool versions vary in syntax/field names, check `rabbitmqctl help`/`rabbitmq-diagnostics help` before putting scripts into pipelines. Listing huge queue/connection counts adds load; set sane frequencies and timeouts rather than polling every few seconds on big clusters.
 
-### 16.2. Logic decision engine (pseudocode)
+### 16.2. Decision engine logic (pseudocode)
 
 ```text
 function approveNextNode(state):
@@ -941,58 +941,58 @@ function approveNextNode(state):
     return GO("record approval and proceed with exactly one node")
 ```
 
-Pseudocode không phải RabbitMQ command, không tính majority tự động, và phải được thay bằng kiểm tra supported API/version-specific tooling. Khi metrics unavailable, **fail closed**: HOLD chứ không tự coi `null` là giá trị 0/healthy.
+Pseudocode is not a RabbitMQ command, does not calculate majority automatically, and must be backed by supported version-specific APIs/tooling. When metrics are unavailable, **fail closed**: return HOLD instead of treating `null` as 0/healthy.
 
-### 16.3. Tách trách nhiệm
+### 16.3. Separation of duties
 
-| Vai trò | Quyền cần thiết | Phạm vi |
+| Role | Required permissions | Scope |
 | --- | --- | --- |
-| Monitoring/collector | Read-only metrics/API/CLI trong giới hạn. | Thu số liệu, lưu artifacts, phát cảnh báo. |
-| Change controller | Quyền approve, gate transitions. | Quyết định GO/HOLD/STOP theo policy. |
-| Broker operator | Quyền drain/upgrade node được ủy quyền. | Thao tác **một node**, báo trạng thái. |
-| Application owner | Quan sát confirms, consumer SLA và business state. | Chấp nhận/không chấp nhận tác động nghiệp vụ. |
-| Incident lead | Quyền kích hoạt recovery/rollback plan. | Dừng rollout và điều phối xử lý sự cố. |
+| Monitoring/collector | Read-only metrics/API/CLI within limits. | Collect data, archive artifacts, alert. |
+| Change controller | Approve gates and state transitions. | Issue GO/HOLD/STOP per policy. |
+| Broker operator | Authorized node drain/upgrade permissions. | Operate **one node**, report status. |
+| Application owner | Observe confirms, consumer SLAs, and business state. | Accept/reject business impact. |
+| Incident lead | Trigger recovery/rollback plans. | Halt rollout and coordinate incident response. |
 
-Không trao Erlang cookie, cluster admin hoặc Kubernetes quyền xóa PVC cho mọi pipeline chỉ để chạy vài lệnh kiểm tra.
+Never hand out Erlang cookies, cluster admin, or Kubernetes PVC-delete rights to every pipeline just to run read checks.
 
-## 17. Ma trận kiểm thử trước khi cho phép nâng cấp production
+## 17. Pre-production upgrade test matrix
 
-Thử nghiệm trên **cluster lab/staging độc lập**, không phá mạng hoặc dừng voting members của broker production để “xem chịu lỗi tốt không”. Tất cả test events phải có logical `eventId` riêng, giới hạn tải/timeouts và cleanup được thiết kế an toàn.
+Test in an **isolated lab/staging cluster**; never break networking or kill real voting members on a production broker to "test fault tolerance". Every test event needs a distinct logical `eventId`, bounded load/timeouts, and clean teardown.
 
-| Case | Mục tiêu | Kích hoạt trong lab | Tiêu chí PASS |
+| Case | Objective | Lab trigger | PASS criteria |
 | --- | --- | --- | --- |
-| **T01 — Supported version pair** | Version gate | Tra support matrix/release notes cho cặp source→target. | Có supported rolling path, Erlang/plugins/flags phù hợp. |
-| **T02 — Unsupported version pair** | Hard STOP | Dùng một source/target *được ghi rõ* không hỗ trợ coexist. | Change controller từ chối rolling trước khi dừng node. |
-| **T03 — Missing stable feature flag** | Preflight gate | Tạo tình huống stable prerequisite chưa bật ở lab. | HOLD/STOP theo runbook; không nâng node trước khi sửa theo tài liệu. |
-| **T04 — Old node chưa hỗ trợ new flag** | Mixed-version safety | Giả lập yêu cầu enable flag mới khi old node còn tồn tại. | Không bật flags mới; không khiến old node mất khả năng rejoin. |
-| **T05 — Erlang incompatible** | Runtime compatibility | Chọn package/image test không khớp requirements. | Pipeline chặn trước khi install/start production. |
-| **T06 — Plugin incompatible** | Startup/dependency | Mock một third-party plugin không tương thích target version. | Canary fail và STOP, không rolling tiếp. |
-| **T07 — Baseline healthy** | Read-only evidence | Chạy diagnostics/ctl, quorum queue health, app synthetic event. | 0 alarms/partitions, queue members healthy, SLO pass. |
-| **T08 — Queue N=3 stop một member** | Majority gate | Stop một member trong lab có healthy 3/3 trước đó. | Queue còn majority 2/3, publisher/consumer behavior theo SLO. |
-| **T09 — Stop node thứ hai quá sớm** | Hard STOP | Một member còn down/catch-up, lên kế hoạch stop member nữa. | Gate chặn vì mất redundancy/majority risk. |
-| **T10 — Quorum N=2** | Hiểu số members | Tạo queue N=2 lab rồi xét stop một member. | Gate không tuyên bố HA; majority 2/2, không chịu lỗi member. |
-| **T11 — Leader failover** | Confirm/consumer continuity | Stop queue leader test khi còn majority. | Clients recover, unknown outcomes được ghi, dữ liệu/side effects đối soát. |
-| **T12 — Replica catch-up slow** | HOLD timebox | Giới hạn network/IO của một member trong lab có kiểm soát. | HOLD khi chưa sync; chỉ GO sau healthy/catch-up. |
-| **T13 — Disk alarm** | Hard STOP | Trong test giả lập/storage pressure an toàn có budget, hoặc inject trạng thái gate. | STOP trước rollout tiếp; không purge dữ liệu để giảm alert. |
-| **T14 — Partition** | Hard STOP | Fault injection network partition **chỉ trong staging**. | Gate không tiếp tục; giữ volumes/restore connectivity theo playbook. |
-| **T15 — Publisher confirm unknown** | Retry/correctness | Đứt connection sau broker nhận publish nhưng trước client nhận confirm. | Retry cùng event ID, consumer không double business commit. |
-| **T16 — Consumer redelivery** | Idempotency | Stop node/consumer khi delivery unacked. | Redelivered message xử lý đúng, unique constraint chặn duplicate side effects. |
-| **T17 — Returned message** | Routing proof | Mandatory publish tới exchange không có binding. | Confirm ACK và returned được phân biệt; không đánh dấu đã giao vào queue. |
-| **T18 — DLQ growth** | Business stop gate | Fault injection schema/processing errors trong lab. | Ghi rejected/retry/DLQ, STOP nếu vượt budget. |
-| **T19 — Client reconnect storm** | Capacity under N-1 | Restart một node với nhiều clients test. | Backoff/jitter, connections ổn định, FD/memory không vượt ngân sách. |
-| **T20 — N-1 capacity** | Performance gate | Gửi offered load chuẩn khi chỉ còn hai node phục vụ. | Confirm p99, consumer throughput, disk/CPU/network vẫn đạt SLO. |
-| **T21 — Backlog catch-up** | Recovery time | Bảo trì node 20 phút giả lập và phục hồi. | Backlog giảm, oldest age đạt deadline, μ vượt λ. |
-| **T22 — TLS/permissions** | Security gate | Cập nhật image/plugin liên quan, test AMQPS/auth. | Certificate SAN, CA, vhost/least privilege unchanged. |
-| **T23 — Operator rolling behavior** | StatefulSet safety | Test image upgrade với RabbitMQ Cluster Operator version thực. | Mỗi lần đúng một pod theo runbook, preStop/readiness/gates phù hợp. |
-| **T24 — Node fails rejoin** | STOP & recover | Cố ý dùng config/plugin sai ở canary lab. | Không dừng nodes còn lại; điều tra lỗi, forward repair an toàn. |
-| **T25 — CLI/Management API changed** | Versioned observability | Nâng Management plugin/CLI trong lab. | Metrics/automation còn hoạt động; cú pháp/trường output được cập nhật. |
-| **T26 — Feature flags post-upgrade** | Finalization gate | Chỉ sau khi tất cả nodes target healthy mới xét enable flags mới. | Feature flags đúng trạng thái; biết đây có thể là điểm không thể downgrade. |
-| **T27 — Blue-green alternative** | Unsupported rolling path | Dựng hai clusters test, chuyển event/consumer/publisher. | Message ledger, route/cutover/idempotency và rollback window được kiểm chứng. |
-| **T28 — Business SLO under mixed versions** | End-to-end gate | Synthetic event qua publish, queue, consumer DB khi 1/3 nodes mới. | Valid confirm, no return, consumer commit, trong SLO, không duplicate. |
+| **T01 — Supported version pair** | Version gate | Check support matrix/release notes for source→target pair. | Supported rolling path, compatible Erlang/plugins/flags. |
+| **T02 — Unsupported version pair** | Hard STOP | Supply a source/target explicitly documented as incompatible to coexist. | Change controller rejects rolling before stopping any node. |
+| **T03 — Missing stable feature flag** | Preflight gate | Leave a required stable prerequisite disabled in lab. | HOLD/STOP per runbook; do not upgrade node until fixed per docs. |
+| **T04 — Old node lacks new flag support** | Mixed-version safety | Attempt/request enabling new flag while old node remains. | New flags stay off; old nodes never blocked from rejoining. |
+| **T05 — Erlang incompatible** | Runtime compatibility | Supply test package/image mismatched with requirements. | Pipeline blocks before installing/starting in production. |
+| **T06 — Plugin incompatible** | Startup/dependency | Mock a third-party plugin incompatible with target version. | Canary fails and STOPs; no further rolling. |
+| **T07 — Healthy baseline** | Read-only evidence | Run diagnostics/ctl, quorum queue health, synthetic app event. | 0 alarms/partitions, healthy queue members, SLO passes. |
+| **T08 — N=3 queue stops one member** | Majority gate | Stop one member in a healthy 3/3 lab cluster. | Queue keeps 2/3 majority; publisher/consumer meet SLO. |
+| **T09 — Stopping second node too early** | Hard STOP | While one member stays down/catching up, plan stopping another. | Gate blocks due to lost redundancy/majority risk. |
+| **T10 — Quorum N=2** | Understand member counts | Create N=2 lab queue then evaluate stopping one member. | Gate denies HA claim; 2/2 majority tolerates zero member loss. |
+| **T11 — Leader failover** | Confirm/consumer continuity | Stop test queue leader while keeping majority. | Clients recover, unknown outcomes logged, data/side effects reconciled. |
+| **T12 — Slow replica catch-up** | Timeboxed HOLD | Throttle network/IO of one lab member safely. | HOLD while syncing; GO only after healthy/caught up. |
+| **T13 — Disk alarm** | Hard STOP | Safely induce storage pressure with budget, or inject gate state. | STOP further rollout; never purge data to silence alarm. |
+| **T14 — Partition** | Hard STOP | Network partition fault injection **in staging only**. | Gate halts; preserve volumes/restore connectivity per playbook. |
+| **T15 — Unknown publisher confirm** | Retry/correctness | Drop connection after broker accepts publish yet before client sees confirm. | Retry same event ID; consumer avoids double DB commits. |
+| **T16 — Consumer redelivery** | Idempotency | Stop node/consumer while delivery unacked. | Redelivered message processed cleanly; unique constraint blocks duplicate side effects. |
+| **T17 — Returned message** | Routing proof | Mandatory publish to exchange with missing binding. | Confirm ACK and returned separated; never marked delivered to queue. |
+| **T18 — DLQ growth** | Business stop gate | Inject schema/processing errors in lab. | Record rejects/retries/DLQ; STOP if exceeding budget. |
+| **T19 — Client reconnect storm** | N-1 capacity | Restart one node hosting many test clients. | Backoff/jitter applied, connections stabilize, FD/memory stay in budget. |
+| **T20 — N-1 capacity** | Performance gate | Drive standard offered load across two remaining nodes. | Confirm p99, consumer throughput, disk/CPU/network stay within SLO. |
+| **T21 — Backlog catch-up** | Recovery duration | Simulate 20-min node maintenance then recover. | Backlog shrinks, oldest age meets deadline, μ exceeds λ. |
+| **T22 — TLS/permissions** | Security gate | Update relevant images/plugins; test AMQPS/auth. | Cert SAN, CA, vhost/least privilege unchanged. |
+| **T23 — Operator rolling behavior** | StatefulSet safety | Test image upgrade on real RabbitMQ Cluster Operator version. | Strictly one pod per turn per runbook; proper preStop/readiness/gates. |
+| **T24 — Node fails rejoin** | STOP & recover | Intentionally put bad config/plugin on lab canary. | Surviving nodes stay untouched; diagnose error, safe forward repair. |
+| **T25 — Changed CLI/Management API** | Versioned observability | Upgrade Management plugin/CLI in lab. | Metrics/automation keep working; syntax/output fields updated. |
+| **T26 — Post-upgrade feature flags** | Finalization gate | Consider new flags only after all nodes run target cleanly. | Feature flags healthy; documented as non-downgradeable checkpoint. |
+| **T27 — Blue-green alternative** | Unsupported rolling path | Build two test clusters; migrate events/consumers/publishers. | Message ledger, route/cutover/idempotency, and rollback window verified. |
+| **T28 — Business SLO under mixed versions** | End-to-end gate | Synthetic event across publish, queue, consumer DB with 1/3 nodes upgraded. | Valid confirm, zero return, consumer commit, within SLO, zero duplicates. |
 
-### 17.1. Không dùng `sleep` làm bằng chứng
+### 17.1. Never use `sleep` as evidence
 
-Trong integration tests, nếu chờ node/consumer readiness, hãy **poll điều kiện** với deadline và kết quả lỗi rõ ràng thay vì `Thread.sleep(30000)` rồi đánh dấu success. Ví dụ pseudocode:
+In integration tests, when waiting for node/consumer readiness, **poll explicit conditions** with deadlines and clear failure reports instead of `Thread.sleep(30000)` followed by passing blindly. Pseudocode:
 
 ```text
 deadline = now + recoveryBudget
@@ -1014,9 +1014,9 @@ if deadline exceeded:
     HOLD or STOP according to explicit runbook
 ```
 
-Các lời gọi `read...()` là **pseudocode**, không phải API có sẵn của RabbitMQ. Cần hỗ trợ cho queue types, APIs và tool versions thật. Giới hạn poll frequency để không tạo overload trên Management API/CLI trong giai đoạn phục hồi.
+These `read...()` calls are **pseudocode**, not built-in RabbitMQ APIs. Adapt to real queue types, APIs, and tool versions. Bound polling frequency so recovery windows are not overloaded by Management API/CLI polls.
 
-### 17.2. Kết quả test cần có số liệu
+### 17.2. Test reports must record quantitative metrics
 
 ```text
 Test ID:
@@ -1034,181 +1034,181 @@ Decision: PASS / HOLD / STOP
 Evidence links in approved incident storage:
 ```
 
-**Không** đưa passwords, Erlang cookie, private keys hoặc raw payload nhạy cảm vào test report.
+**Never** place passwords, Erlang cookies, private keys, or sensitive raw payloads into test reports.
 
-## 18. Bài tập thực hành
+## 18. Practice exercises
 
-### Bài A — Quyết định version path
+### Exercise A — Version path decision
 
-Đội vận hành có RabbitMQ `4.1.x` và muốn nâng lên một release series mới hơn. Hãy:
+Operations runs RabbitMQ `4.1.x` and wants to upgrade to a newer release series. Do the following:
 
-1. Ghi phiên bản source/target **chính xác** và tra `https://www.rabbitmq.com/docs/upgrade` ở bản tài liệu đích.
-2. Đánh dấu đường rolling có được hỗ trợ **trực tiếp** hay phải qua intermediate release.
-3. Kiểm tra Erlang/OTP requirements, plugins, release notes và stable feature flags.
-4. Trình bày tình huống khi nên **không** rolling mà chọn blue-green.
-5. Viết một câu quyết định GO/STOP có dẫn căn cứ từ support matrix, không chỉ “cùng major version”.
+1. Record **exact** source/target versions and inspect `https://www.rabbitmq.com/docs/upgrade` for the target documentation.
+2. Mark whether rolling is supported **directly** or requires an intermediate release.
+3. Verify Erlang/OTP requirements, plugins, release notes, and stable feature flags.
+4. Describe scenarios where you must **avoid** rolling and choose blue-green instead.
+5. Write a GO/STOP decision statement backed by the support matrix, never merely "same major version".
 
-**Tiêu chí:** không được suy từ việc một Docker image mới chạy được rằng nó sẽ join mixed-version cluster cũ.
+**Pass criteria:** never assume a new Docker image that boots alone will join an older mixed-version cluster.
 
-### Bài B — Majority và thứ tự stop node
+### Exercise B — Majority and node stop order
 
-Cluster gồm năm broker nodes `A,B,C,D,E` nhưng:
+A cluster has five broker nodes `A,B,C,D,E`, while:
 
-- `payments.q` có voting members `A,B,C`.
-- `shipping.q` có voting members `B,D,E`.
-- `orders.q` có voting members `A,C,E`.
+- `payments.q` has voting members `A,B,C`.
+- `shipping.q` has voting members `B,D,E`.
+- `orders.q` has voting members `A,C,E`.
 
-Với từng queue, xác định majority, tình trạng online members và node nào có thể dừng **nếu giả định tất cả hiện tại healthy**. Sau đó giả lập một member đang catch-up/unhealthy. Hãy giải thích vì sao tập nodes có thể stop sẽ thay đổi, và vì sao không được dừng hai nodes song song chỉ vì cluster có hơn ba members.
+For each queue, identify majority, online member state, and which node may safely stop **assuming all are currently healthy**. Next, simulate one member catching up/unhealthy. Explain why the set of stoppable nodes changes, and why two nodes must never stop concurrently just because the cluster has over three nodes.
 
-**Biến thể:** nếu bản inventory đột nhiên ghi queue `orders.q` có voting member `F` nhưng cluster chỉ có A–E, phải điều tra dữ liệu bất nhất và **HOLD** thay vì tính majority bằng một bảng chưa được xác minh.
+**Variant:** if an inventory suddenly lists `orders.q` with voting member `F` while the cluster only has A–E, investigate the inconsistent data and **HOLD** rather than computing majority from unverified tables.
 
-### Bài C — N-1 load budget
+### Exercise C — N-1 load budget
 
-Cluster ba node xử lý `9.000 publish/s` với p99 confirmed latency baseline `40 ms`. Theo load test, hai nodes còn lại chỉ giữ được `7.500 publish/s` trong SLO. Nếu vẫn nâng cấp khi producer tiếp tục `9.000/s`:
+A three-node cluster handles `9,000 publish/s` at a `40 ms` p99 confirm baseline. Load tests show two remaining nodes sustain only `7,500 publish/s` within SLO. If upgrading while producers continue at `9,000/s`:
 
-1. Tốc độ backlog có thể tăng bao nhiêu theo mô hình đơn giản khi consumer không bù được?
-2. Sau 20 phút, backlog mới là bao nhiêu?
-3. Nếu sau maintenance có capacity `11.000/s`, thời gian xả ròng mất bao lâu khi producer vẫn tạo `9.000/s`?
-4. Đề xuất GO/HOLD/STOP và các biện pháp giảm tải không làm mất event bắt buộc.
+1. How fast can the backlog grow under the simple model when consumers fall behind?
+2. After 20 minutes, how large is the new backlog?
+3. If post-maintenance capacity reaches `11,000/s`, how long does net drain take while producers continue at `9,000/s`?
+4. Propose GO/HOLD/STOP and load-shedding measures that lose zero mandatory events.
 
-**Lời giải định hướng:** mức thiếu `1.500/s` tạo `1.800.000` events sau 1.200 giây; tốc độ xả ròng sau đó `2.000/s` cho thời gian lý thuyết khoảng `900 giây = 15 phút`, trước khi cộng retry/overhead. Dù có thể xả, vẫn phải kiểm tra disk/retention/freshness SLO.
+**Directional answer:** a `1,500/s` deficit builds `1,800,000` events over 1,200 seconds; a `2,000/s` net drain afterwards clears it theoretically in `900 seconds = 15 minutes`, before factoring retries/overhead. Even if drainable, verify disk/retention/freshness SLOs.
 
-### Bài D — Viết runbook với hard STOP
+### Exercise D — Writing a runbook with hard STOP
 
-Cho tình huống `mq-3` đã nâng xong nhưng:
+Given `mq-3` finished upgrading yet:
 
-- `rabbitmq-diagnostics ping` PASS.
-- `cluster_status` báo ba nodes running.
-- `payments.q` replica trên `mq-3` đang catch-up.
-- Publisher confirm p99 đang tăng; oldest pending event age gần SLO.
+- `rabbitmq-diagnostics ping` PASSES.
+- `cluster_status` shows three nodes running.
+- `payments.q` replica on `mq-3` is still catching up.
+- Publisher confirm p99 is rising; oldest pending event age nears SLO.
 
-Hãy viết một decision record theo mục 9, nêu lý do **HOLD**, điều kiện chuyển GO và ngưỡng nào biến thành **STOP**. Không được viết “chờ thêm 10 phút rồi tự động nâng cấp `mq-2`” nếu chưa có bằng chứng replica/queue healthy.
+Write a decision record per Section 9 stating the reason for **HOLD**, criteria to advance to GO, and exact thresholds escalating to **STOP**. Never write "wait 10 minutes then automatically upgrade `mq-2`" without evidence of healthy replicas/queues.
 
-### Bài E — Thử cửa sổ confirm không rõ kết quả
+### Exercise E — Testing ambiguous confirm windows
 
-Trong RabbitMQ cluster lab có publisher Java/Spring AMQP:
+In a RabbitMQ lab cluster with Java/Spring AMQP publishers:
 
-1. Publish một message có `eventId=evt-upgrade-test-101` vào durable/quorum queue test với correlated confirms.
-2. Trong một test được thiết kế an toàn, làm publisher mất kết nối khi confirm còn pending.
-3. Đánh dấu outcome `UNKNOWN` thay vì “không gửi được”.
-4. Retry cùng `eventId`, tạo `attemptId` mới.
-5. Tại consumer, dùng unique constraint `(consumer, eventId)` và transaction để chứng minh side effect chỉ xảy ra một lần dù có redelivery/duplicate.
-6. Ghi lại queue state, confirms, redelivery, database outcome và thời gian recovery.
+1. Publish a message with `eventId=evt-upgrade-test-101` to a durable/quorum test queue using correlated confirms.
+2. In a safely designed test, drop the publisher connection while the confirm stays pending.
+3. Mark the outcome `UNKNOWN` instead of "failed to send".
+4. Retry with the **same `eventId`**, generating a new `attemptId`.
+5. On the consumer, use unique constraint `(consumer, eventId)` and a transaction to prove the side effect applies once despite redelivery/duplicates.
+6. Record queue state, confirms, redeliveries, database outcomes, and recovery duration.
 
-**Không** thử lỗi bằng cách kill broker production hoặc làm đứt network giữa voting members thật.
+**Never** inject faults by killing production brokers or severing networking between real voting members.
 
-### Bài F — Thiết kế blue-green thay thế
+### Exercise F — Designing a blue-green alternative
 
-Giả sử support matrix xác nhận cặp phiên bản **không thể rolling trực tiếp**, nhưng hệ thống không chấp nhận downtime dài:
+Suppose the support matrix confirms your version pair **cannot rolling-upgrade directly**, yet the system cannot accept long downtime:
 
-- Dựng cluster mới với queue/exchange/binding/policies và credentials đúng contract.
-- Xây đường đồng bộ messages qua Shovel/Federation/bridge được hỗ trợ; làm rõ at-least-once/duplicate/order.
-- Xác định thứ tự switch consumers và publishers theo kế hoạch có kiểm chứng.
-- Thiết kế đối soát missing/duplicate messages và cutover checkpoint.
-- Viết điều kiện STOP khi backlog sync không giảm, RPO tăng hoặc consumer DB xảy ra lỗi.
-- Định nghĩa khoảng thời gian giữ cluster cũ và điều kiện có thể switch back một cách an toàn.
+- Build a new cluster with contract-compliant queues/exchanges/bindings/policies and credentials.
+- Set up supported Shovel/Federation/bridge message sync; clarify at-least-once/duplicates/ordering.
+- Define the verified switch order for consumers and publishers.
+- Design missing/duplicate reconciliation and cutover checkpoints.
+- Write STOP criteria if backlog sync stalls, RPO grows, or consumer DB errors appear.
+- Define the old-cluster retention window and safe failback conditions.
 
-Điểm quan trọng: **definitions export không chứa toàn bộ messages trong queues**; DNS cutover không phải phép đồng bộ dữ liệu.
+Key point: **definitions exports omit queue messages**; DNS cutover does not synchronize data.
 
-## 19. Checklist sản xuất: 1 trang để duyệt GO
+## 19. Production checklist: 1-page GO approval
 
-### Version và dependency
+### Versions and dependencies
 
-- [ ] Source/target RabbitMQ **exact versions** được ghi lại; cặp có supported rolling path.
-- [ ] Erlang/OTP requirements và hệ điều hành/image/packaging được xác minh.
-- [ ] Đã đọc mọi release notes liên quan, removed/deprecated features và migration caveats.
-- [ ] Stable feature flags bắt buộc **trước nâng cấp** đã bật và thống nhất.
-- [ ] Không bật new feature flags trong mixed-version window.
-- [ ] Third-party plugins, metadata store, queue type và Management API/metrics tương thích.
-- [ ] Có image/package digests cố định và staging/canary thử đúng cặp version.
+- [ ] **Exact** source/target RabbitMQ versions recorded; pair has a supported rolling path.
+- [ ] Erlang/OTP requirements and OS/image/packaging verified.
+- [ ] All relevant release notes, removed/deprecated features, and migration caveats reviewed.
+- [ ] Required **pre-upgrade** stable feature flags enabled and consistent.
+- [ ] Zero new feature flags enabled during mixed-version window.
+- [ ] Third-party plugins, metadata store, queue types, and Management API/metrics compatible.
+- [ ] Pinned image/package digests and staging/canary verified on exact version pair.
 
-### Cluster/queue
+### Cluster/queues
 
-- [ ] Mọi nodes dự kiến running, không network partition, resource alarm hoặc cluster inconsistency.
-- [ ] Đã kiểm kê leader/voting members và replica placement **theo từng queue/stream quan trọng**.
-- [ ] Planned node stop không phá majority của bất kỳ queue bắt buộc nào.
-- [ ] Node vừa nâng trước đã rejoin, replica/stream members catch-up hoàn tất.
-- [ ] Có N-1 CPU/disk/network/memory/FD headroom và retry capacity.
-- [ ] Backlog, retention/TTL và oldest event age còn trong business budget.
-- [ ] Không có các lỗi storage/replica sync hiện hữu chưa điều tra.
+- [ ] Expected nodes running; zero network partitions, resource alarms, or cluster inconsistencies.
+- [ ] Leaders/voting members and replica placement inventoried **per critical queue/stream**.
+- [ ] Planned node stop leaves every mandatory queue with majority.
+- [ ] Previously upgraded node rejoined and replica/stream catch-up finished.
+- [ ] N-1 CPU/disk/network/memory/FD headroom and retry capacity verified.
+- [ ] Backlog, retention/TTL, and oldest event age remain within business budget.
+- [ ] No unresolved existing storage/replica sync errors.
 
-### Client/ứng dụng
+### Clients/applications
 
-- [ ] Java/Spring AMQP có endpoint LB/Service hoặc node list thực sự reachable và TLS đúng.
-- [ ] Reconnect/backoff/jitter và listener recovery đã thử khi một node restart.
-- [ ] Publisher confirms/returns được theo dõi, unknown outcomes không bị coi là thất bại chắc chắn.
-- [ ] Outbox/retry giữ logical event IDs, consumers có durable idempotency.
-- [ ] Consumer ACK/DB transaction/retry/DLQ hoạt động sau redelivery.
-- [ ] Synthetic test phát sự kiện không có side effect thật và xác minh business commit.
-- [ ] End-to-end SLA được đo riêng với broker health.
+- [ ] Java/Spring AMQP configures reachable LB/Service endpoints or cluster node lists with valid TLS.
+- [ ] Reconnect/backoff/jitter and listener recovery tested across single-node restarts.
+- [ ] Publisher confirms/returns monitored; unknown outcomes never treated as guaranteed failures.
+- [ ] Outbox/retries keep logical event IDs; consumers enforce durable idempotency.
+- [ ] Consumer ACK/DB transactions/retry/DLQ work post-redelivery.
+- [ ] Synthetic tests emit side-effect-free events and verify business commits.
+- [ ] End-to-end SLAs measured separately from broker health.
 
-### Change và điểm dừng
+### Change and stop controls
 
-- [ ] Có incident lead, decision owner, cửa sổ bảo trì, change ID và điều kiện rollback/forward recovery.
-- [ ] Có preflight read-only snapshot, backup/restore test và RPO/RTO đã thỏa thuận.
-- [ ] Drain/maintenance/stop/start dùng đúng service/Operator và đúng **một node**.
-- [ ] Không tự reset node, xóa PVC, đổi Erlang cookie/nodename hoặc forget member.
-- [ ] Có hard STOP khi mất quorum, unsupported path, alarm, client SLO breach hoặc dữ liệu sai.
-- [ ] Có HOLD có deadline cho replica catch-up, metrics missing hoặc reconnect chưa ổn.
-- [ ] Có quyết định GO được lưu **sau mỗi node**, không chỉ sau toàn bộ deployment.
-- [ ] Feature flags mới chỉ được xét sau khi tất cả nodes target khỏe; hiểu tác động không thể downgrade.
-- [ ] Thu hồi node/LB backend cũ chỉ sau khi queue membership, client connections và monitoring đúng.
+- [ ] Incident lead, decision owner, maintenance window, change ID, and rollback/forward-recovery criteria assigned.
+- [ ] Pre-flight read-only snapshots, tested backup/restore, and agreed RPO/RTO ready.
+- [ ] Drain/maintenance/stop/start use exact service/Operator mechanisms on **one node** at a time.
+- [ ] Zero ad-hoc node resets, PVC deletions, Erlang cookie/nodename edits, or member forgets.
+- [ ] Hard STOP defined for lost quorum, unsupported paths, alarms, client SLO breaches, or corrupted data.
+- [ ] Timeboxed HOLD defined for replica catch-up, missing metrics, or settling reconnects.
+- [ ] GO decision logged **after every single node**, not just at end of rollout.
+- [ ] New feature flags considered only once all target nodes are healthy; irreversibility understood.
+- [ ] Old nodes/LB backends retired only after verifying queue membership, client connections, and monitoring.
 
-### Kết thúc change
+### Change closure
 
-- [ ] Baseline và post-upgrade performance có thể so sánh theo cùng workload.
-- [ ] Quorum/stream replicas và leader distribution đáp ứng SLO.
-- [ ] Publisher valid confirms/s, timeout/NACK/returned, p95/p99 trở lại ngưỡng.
-- [ ] Ready/unacked backlog giảm, DLQ không có spike, business freshness ổn.
-- [ ] Đối soát outbox/event ledger không có mất data hoặc duplicate side effect ngoài contract.
-- [ ] TLS/user/vhost/permissions/feature flags/monitoring không có regression.
-- [ ] Change record mô tả đúng mọi HOLD/STOP, workarounds và những rủi ro còn lại.
+- [ ] Baseline and post-upgrade performance comparable under equivalent workloads.
+- [ ] Quorum/stream replicas and leader distribution meet SLO.
+- [ ] Publisher valid confirms/s, timeouts/NACK/returned, p95/p99 back within bounds.
+- [ ] Ready/unacked backlog shrinking, zero DLQ spikes, healthy business freshness.
+- [ ] Outbox/event ledger reconciled with zero unexpected data loss or duplicate side effects.
+- [ ] TLS/users/vhosts/permissions/feature flags/monitoring regression-free.
+- [ ] Change record documents all HOLD/STOPs, workarounds, and residual risks.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-check questions
 
-1. Rolling upgrade RabbitMQ khác một đợt restart toàn bộ cluster như thế nào?
-2. Vì sao không thể khẳng định “cứ nâng minor version là rolling được” mà phải tra version support matrix?
-3. Một RabbitMQ 1-node có thể nâng cấp không gián đoạn chỉ bằng “rolling strategy” không?
-4. Vì sao Erlang/OTP version và third-party plugins phải được kiểm tra trước khi nâng RabbitMQ?
-5. Feature flags giúp mixed-version clusters ở những khía cạnh nào?
-6. Tại sao không nên bật new feature flags khi old nodes còn đang chạy?
-7. Vì sao package/image downgrade có thể không phục hồi được cluster đã thay đổi metadata/feature flags?
-8. N=3 quorum queue cần majority bao nhiêu; nếu một voting member offline, có thể dừng tiếp một member khác không?
-9. Vì sao cluster có năm RabbitMQ nodes không tự chứng minh một quorum queue có năm voting members?
-10. Node đã `ping` và `cluster_status` running nhưng stream replica còn catch-up; quyết định GO hay HOLD?
-11. `rabbitmq-upgrade await_online_quorum_plus_one` có thể hỗ trợ điều gì; nó có thay thế được business health checks không?
-12. Trong một rolling upgrade, stop node và `rabbitmqctl forget_cluster_node` có giống nhau không?
-13. Load balancer drain có đóng mọi AMQP connections lâu dài chưa?
-14. Nếu N-1 capacity nhỏ hơn offered load, backlog tăng theo công thức nào?
-15. Tại sao p99 publisher confirm vẫn có thể đẹp khi một số publishes đang pending rất lâu?
-16. Publisher mất connection khi confirm còn pending, kết quả publish là thất bại chắc chắn hay unknown?
-17. Vì sao consumer cần durable idempotency sau khi broker/node được nâng cấp?
-18. Confirm ACK có chứng minh message đã route tới queue hoặc được consumer commit không?
-19. Vì sao một DLQ spike sau upgrade có thể là điều kiện STOP thay vì chỉ cảnh báo chung?
-20. GO/HOLD/STOP khác nhau thế nào, và ai cần chịu trách nhiệm quyết định?
-21. Trong trường hợp mất majority, tại sao không dùng `force_reset` tùy tiện?
-22. Cần ghi gì trong decision record sau mỗi node?
-23. Có thể tin vào `kubectl get pods` tất cả Running để cho phép nâng node tiếp theo không?
-24. Khi RabbitMQ Cluster Operator có preStop hooks, vẫn cần kiểm tra gì ở cấp business?
-25. Definitions backup có chứa message data không? Phương án khôi phục dữ liệu cần bổ sung gì?
-26. Khi nào nên cân nhắc blue-green thay vì rolling in-place?
-27. Tại sao grow-then-shrink không phải lựa chọn mặc định cho cluster-wide upgrades?
-28. Những rủi ro nào có thể xuất hiện khi bật feature flags mới sau khi cả cluster đã nâng cấp?
-29. Một change đã nâng xong package tất cả nodes nhưng backlog tăng và oldest age vượt SLO; có được đóng change không?
-30. Những bằng chứng nào xác nhận **an toàn dữ liệu và tính liên tục nghiệp vụ** thay vì chỉ package upgrade thành công?
+1. How does a RabbitMQ rolling upgrade differ from restarting the entire cluster at once?
+2. Why can't you assume "minor version bumps always support rolling", instead of checking the support matrix?
+3. Can a single-node RabbitMQ achieve zero-downtime upgrades purely by calling it a "rolling strategy"?
+4. Why must Erlang/OTP versions and third-party plugins be verified before upgrading RabbitMQ?
+5. In what ways do feature flags assist mixed-version clusters?
+6. Why avoid enabling new feature flags while older nodes remain running?
+7. Why might a package/image downgrade fail to recover a cluster whose metadata/feature flags changed?
+8. What majority does an N=3 quorum queue require; if one voting member is offline, can you stop another?
+9. Why does having five RabbitMQ nodes in a cluster not prove a quorum queue has five voting members?
+10. A node passes `ping` and shows running in `cluster_status`, yet stream replicas are still catching up: GO or HOLD?
+11. What does `rabbitmq-upgrade await_online_quorum_plus_one` help with; does it replace business health checks?
+12. During a rolling upgrade, are stopping a node and `rabbitmqctl forget_cluster_node` equivalent?
+13. Does load balancer draining automatically close long-lived AMQP connections?
+14. When N-1 capacity is below offered load, by what formula does the backlog grow?
+15. Why can publisher confirm p99 look artificially good while several publishes hang pending indefinitely?
+16. If a publisher loses its connection while confirms are pending, is the publish definitely failed or unknown?
+17. Why do consumers require durable idempotency across broker/node upgrades?
+18. Does confirm ACK prove the message routed to a queue or committed at the consumer?
+19. Why can a post-upgrade DLQ spike trigger a STOP condition rather than just a routine warning?
+20. How do GO/HOLD/STOP differ, and who must own the decision?
+21. During majority loss, why must you never run `force_reset` arbitrarily?
+22. What belongs in the decision record after each node?
+23. Can you trust `kubectl get pods` showing all Running to authorize upgrading the next node?
+24. Even when RabbitMQ Cluster Operator configures `preStop` hooks, what must still be verified at the business layer?
+25. Do definitions backups contain message data? What must accompany them for data recovery?
+26. When should blue-green be preferred over rolling in-place?
+27. Why is grow-then-shrink not the default choice for cluster-wide upgrades?
+28. What risks arise when enabling new feature flags after the full cluster upgrades?
+29. A change upgraded packages on all nodes, yet backlog is growing and oldest age breaches SLO: may you close the change?
+30. Which pieces of evidence verify **data safety and business continuity** beyond a successful package upgrade?
 
-## 21. Nguồn tham khảo chính thức và điều kiện áp dụng
+## 21. Official references and applicability conditions
 
-RabbitMQ nâng cấp và compatibility là lĩnh vực **phụ thuộc phiên bản**. Trước mỗi lần triển khai, đối chiếu với tài liệu chính thức của **target release**, không copy mù quáng các lệnh hoặc chính sách từ bài học:
+RabbitMQ upgrades and compatibility are **version-dependent**. Before every deployment, consult official documentation for **your exact target release** rather than copying commands or policies blindly from lessons:
 
-- **Upgrading RabbitMQ — strategies và version upgradability:** https://www.rabbitmq.com/docs/upgrade
+- **Upgrading RabbitMQ — strategies and version upgradability:** https://www.rabbitmq.com/docs/upgrade
 - **Rolling (in-place) Upgrade — preflight/stop-start/rejoin:** https://www.rabbitmq.com/docs/rolling-upgrade
-- **Feature Flags — prerequisites và tính không thể đảo ngược:** https://www.rabbitmq.com/docs/feature-flags
+- **Feature Flags — prerequisites and irreversibility:** https://www.rabbitmq.com/docs/feature-flags
 - **Erlang Version Requirements:** https://www.rabbitmq.com/docs/which-erlang
-- **Quorum Queues — leader/members/majority:** https://www.rabbitmq.com/docs/quorum-queues
+- **Quorum Queues — leaders/members/majority:** https://www.rabbitmq.com/docs/quorum-queues
 - **Monitoring:** https://www.rabbitmq.com/docs/monitoring
 - **RabbitMQ Cluster Operator:** https://www.rabbitmq.com/kubernetes/operator/operator-overview
 
-Các URLs là nơi **xác minh thông tin hiện hành**; nếu website chuyển hướng hoặc thay đổi version selector, hãy chọn đúng bản tài liệu tương ứng. Ví dụ CLI hoặc biểu đồ trong bài không phải một SOP áp dụng trực tiếp cho mọi phiên bản RabbitMQ/Operator.
+These URLs are where to **verify current specifications**; if the site redirects or shows a version selector, pick your exact release. CLI examples or diagrams in this lesson are not universal SOPs across all RabbitMQ/Operator releases.
 
-**Tiêu chí hoàn thành:** người học chứng minh được **cặp version được hỗ trợ rolling**, xác minh Erlang/plugins/feature flags trước khi nâng cấp, kiểm kê quorum queue/stream replicas theo từng queue, đo N-1 capacity, và điều hành từng lượt drain → stop → upgrade → start → rejoin → catch-up → ứng dụng kiểm chứng. Người học đưa ra quyết định **GO / HOLD / STOP** dựa trên số liệu và có phương án forward recovery/blue-green khi không an toàn; xử lý publisher confirm unknown và consumer redelivery bằng outbox/idempotency; và chỉ đóng change khi **publisher, consumer, queue và kết quả nghiệp vụ** đạt SLO, không phải khi “tất cả pod đều Running”.
+**Completion criteria:** the learner demonstrates **a rolling-supported version pair**, verifies Erlang/plugins/feature flags pre-upgrade, inventories quorum queue/stream replicas per queue, measures N-1 capacity, and executes turn-by-turn drain → stop → upgrade → start → rejoin → catch-up → application verification. The learner makes **GO / HOLD / STOP** calls backed by metrics with forward-recovery/blue-green fallbacks when unsafe; handles unknown publisher confirms and consumer redeliveries via outbox/idempotency; and closes changes only once **publishers, consumers, queues, and business outcomes** meet SLO—never merely when "all pods are Running".

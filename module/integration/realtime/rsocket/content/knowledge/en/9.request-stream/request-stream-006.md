@@ -1,29 +1,29 @@
-# Xử lý bên nhận chậm, gián đoạn và lỗi giữa luồng
+# Handling Slow Consumers, Interruptions, and Mid-Stream Errors
 
-Một request-stream có thể hoạt động trong thời gian dài và phát ra nhiều phần tử. Trong thực tế, consumer có thể xử lý chậm hơn tốc độ producer, kết nối có thể bị gián đoạn hoặc một lỗi nghiệp vụ có thể xuất hiện sau khi stream đã phát một số phần tử. Nếu không có chính sách rõ ràng, hệ thống dễ tích lũy dữ liệu trong bộ nhớ, làm mất cập nhật hoặc kết thúc stream theo cách khó dự đoán.
+A request-stream can remain active for a long period and emit many items. In practice, a consumer may process slower than the producer's rate, the connection may drop, or a business error may appear after the stream has already emitted several items. Without clear policies, the system can easily accumulate data in memory, lose updates, or terminate the stream unpredictably.
 
-RSocket cung cấp flow control dựa trên demand để điều tiết số payload được gửi; Reactive Streams và Reactor truyền tín hiệu nhu cầu qua pipeline. Tuy vậy, backpressure không tự giải quyết mọi tình huống: nguồn phát có thể không dừng được, ứng dụng vẫn có thể tạo buffer nội bộ, và lỗi hoặc mất kết nối vẫn cần chiến lược xử lý. Bài học này trình bày cách thiết kế consumer chậm, xử lý gián đoạn và quyết định nên tiếp tục, khôi phục hay bắt đầu lại một stream.
+RSocket provides demand-based flow control to regulate how many payloads are sent; Reactive Streams and Reactor propagate demand signals through the pipeline. Still, backpressure alone does not solve every scenario: an emitter may be unstoppable, the application can still create internal buffers, and errors or disconnections still need handling strategies. This lesson explains how to design for slow consumers, handle interruptions, and decide whether to continue, recover, or restart a stream.
 
-## 1. Vì sao consumer có thể bị chậm?
+## 1. Why Can a Consumer Become Slow?
 
-Consumer là thành phần nhận và xử lý các phần tử của stream. Tốc độ xử lý có thể giảm vì:
+A consumer is the component receiving and processing stream items. Processing speed can drop because:
 
-- Mỗi phần tử cần truy vấn database hoặc gọi dịch vụ bên ngoài.
-- Một tác vụ tính toán tiêu tốn CPU hoặc bộ nhớ.
-- Nhiều stream cùng chia sẻ thread, connection pool hoặc scheduler.
-- Consumer xử lý tuần tự trong khi producer phát dữ liệu theo burst.
-- Mạng hoặc thiết bị phía client có thông lượng thấp.
-- Một phần tử lớn hoặc phức tạp mất nhiều thời gian giải mã và xử lý.
+- Each item requires a database query or an external service call.
+- A computation task consumes heavy CPU or memory.
+- Multiple streams share threads, connection pools, or schedulers.
+- The consumer processes sequentially while the producer emits data in bursts.
+- The network or client device has low throughput.
+- A large or complex item takes longer to decode and process.
 
-Giả sử producer phát 1.000 sự kiện/giây trong khi consumer chỉ xử lý được 600 sự kiện/giây. Nếu mọi sự kiện tiếp tục được nhận và xếp hàng, backlog tăng khoảng 400 sự kiện mỗi giây. Sau 30 giây, có thể có khoảng 12.000 sự kiện đang chờ. Bộ nhớ tăng và dữ liệu được xử lý ngày càng muộn.
+Suppose a producer emits 1,000 events/second while the consumer can only process 600 events/second. If every event continues to be received and queued, the backlog grows by roughly 400 events per second. After 30 seconds, around 12,000 events may be waiting. Memory grows and data is processed increasingly late.
 
-Mục tiêu không chỉ là giữ cho kết nối còn mở. Hệ thống cần kiểm soát lượng công việc đang chờ, biết khi nào phải giảm tốc, và xác định rõ điều gì xảy ra khi không thể theo kịp.
+The goal is not merely keeping the connection open. The system must control pending work, know when to slow down, and clearly define what happens when it cannot keep up.
 
-## 2. Demand và backpressure giúp điều tiết stream
+## 2. Demand and Backpressure Regulate the Stream
 
-Trong Reactive Streams, subscriber yêu cầu số phần tử nó sẵn sàng nhận bằng Subscription.request(n). Publisher chỉ được phát trong phạm vi tổng demand chưa được đáp ứng.
+In Reactive Streams, a subscriber requests the number of items it is ready to receive via Subscription.request(n). The publisher may only emit within the total unfulfilled demand.
 
-RSocket áp dụng cơ chế flow control này cho request-stream. Khi requester mở stream, nó gửi initial request N; sau đó có thể gửi REQUEST_N để cấp thêm nhu cầu. Responder chỉ được phát số payload nằm trong lượng demand đã cấp.
+RSocket applies this flow-control mechanism to request-stream. When a requester opens a stream, it sends initial request N; afterwards, it can send REQUEST_N to grant additional demand. The responder may only emit payloads within the granted demand.
 
 ~~~mermaid
 sequenceDiagram
@@ -32,38 +32,38 @@ sequenceDiagram
     C->>R: REQUEST_STREAM (initial N = 2)
     R-->>C: PAYLOAD 1
     R-->>C: PAYLOAD 2
-    Note over C: Xử lý hai phần tử
+    Note over C: Process two items
     C->>R: REQUEST_N (N = 1)
     R-->>C: PAYLOAD 3
-    Note over C: Chưa yêu cầu thêm
+    Note over C: No more requested yet
 ~~~
 
-Khi consumer xử lý chậm và chưa yêu cầu thêm phần tử, responder phải chờ demand mới. Điều này giúp áp lực từ downstream truyền ngược về upstream, giảm việc gửi dữ liệu mà consumer chưa sẵn sàng nhận.
+When the consumer processes slowly and has not requested more items, the responder must wait for new demand. This lets downstream pressure propagate upstream, reducing data sent before the consumer is ready to receive it.
 
-Với request-channel, hai peer có thể cùng gửi stream. Demand được quản lý cho từng hướng dữ liệu; consumer ở mỗi phía điều tiết lượng payload mà phía kia gửi đến. Một hướng tạm ngừng yêu cầu không nhất thiết kết thúc hướng còn lại.
+With request-channel, both peers can send streams simultaneously. Demand is managed per data direction; the consumer on each side throttles how many payloads the other side sends. One direction pausing requests does not necessarily end the other direction.
 
-Backpressure hoạt động tốt khi các thành phần trong pipeline tuân thủ demand. Nếu nguồn là callback, cảm biến hoặc thư viện không thể tạm dừng, cần một chính sách ở ranh giới nhận dữ liệu như buffer hữu hạn, lấy mẫu hoặc loại bỏ phần tử.
+Backpressure works well when pipeline components honor demand. If the source is a callback, sensor, or library that cannot pause, a policy is needed at the ingestion boundary, such as bounded buffering, sampling, or dropping items.
 
-## 3. Buffer và chính sách khi consumer không theo kịp
+## 3. Buffering and Policies When Consumers Fall Behind
 
-Buffer giữ tạm các phần tử đã được nhận nhưng chưa được xử lý. Nó hữu ích để hấp thụ burst ngắn, nhưng không làm tăng năng lực xử lý lâu dài của consumer.
+A buffer temporarily holds items that have been received but not yet processed. It is useful for absorbing brief bursts, but it does not increase the consumer's sustained processing capacity.
 
-Nếu tốc độ đầu vào trung bình luôn lớn hơn tốc độ xử lý, mọi buffer hữu hạn cuối cùng đều có thể đầy. Vì vậy, cần quyết định trước hành vi khi đầy.
+If the average input rate persistently exceeds the processing rate, any finite buffer can eventually fill up. Therefore, decide in advance how to behave when full.
 
-| Chính sách | Hành vi | Khi phù hợp |
+| Policy | Behavior | When Suitable |
 |---|---|---|
-| Backpressure | Giảm hoặc tạm dừng phát theo demand | Nguồn phát có thể tuân thủ demand |
-| Buffer hữu hạn | Giữ phần tử trong giới hạn, overflow thì báo lỗi hoặc áp dụng handler | Burst ngắn, cần giữ dữ liệu trong một khoảng giới hạn |
-| Drop | Bỏ một số phần tử khi consumer không theo kịp | Dữ liệu trung gian có thể mất |
-| Latest | Chỉ giữ giá trị mới nhất trong lúc downstream bận | Trạng thái hiện tại quan trọng hơn lịch sử |
-| Sample/window | Lấy mẫu hoặc gom nhóm dữ liệu theo thời gian | Telemetry tần suất cao, dashboard |
-| Durable queue/log | Ghi sự kiện vào hệ thống lưu trữ bền vững | Cần đọc lại sau khi consumer gián đoạn |
+| Backpressure | Slows or pauses emission based on demand | Emitter can honor demand |
+| Bounded buffer | Holds items within a limit; on overflow, errors or invokes a handler | Short bursts where data must be kept within a bounded window |
+| Drop | Discards some items when consumer cannot keep up | Intermediate data can be lost |
+| Latest | Keeps only the latest value while downstream is busy | Current state matters more than history |
+| Sample/window | Samples or aggregates data over time | High-frequency telemetry, dashboards |
+| Durable queue/log | Writes events to durable storage | Must replay after consumer interruption |
 
-Ví dụ, dashboard hiển thị nhiệt độ hiện tại thường có thể bỏ các giá trị trung gian và chỉ giữ giá trị mới nhất. Ngược lại, sự kiện thanh toán hoặc audit không được âm thầm loại bỏ; cần backpressure, lưu bền vững hoặc một cơ chế xác nhận và xử lý lại.
+For example, a dashboard displaying the current temperature can usually discard intermediate values and keep only the latest value. Conversely, payment or audit events must not be silently dropped; they require backpressure, durable storage, or an acknowledgment and reprocessing mechanism.
 
-### Buffer hữu hạn trong Reactor
+### Bounded Buffers in Reactor
 
-Có thể đặt giới hạn cho buffer và xử lý overflow:
+You can set a buffer limit and handle overflow:
 
 ~~~java
 Flux<Reading> readings = sensorSource
@@ -73,52 +73,52 @@ Flux<Reading> readings = sensorSource
     );
 ~~~
 
-Với overload này, callback được gọi khi buffer tràn và luồng kết thúc bằng lỗi overflow. Nó không âm thầm bỏ phần tử rồi tiếp tục. Nếu nghiệp vụ cho phép drop và tiếp tục, hãy chọn operator hoặc overload có chính sách drop rõ ràng, đồng thời ghi nhận số phần tử bị loại. Callback cũng không thay thế việc lưu lại sự kiện ở một nguồn bền vững nếu nghiệp vụ yêu cầu không mất dữ liệu.
+With this overload, the callback runs when the buffer overflows and the stream terminates with an overflow error. It does not silently drop items and continue. If business rules allow dropping and continuing, choose an operator or overload with an explicit drop policy and track the dropped item count. The callback also does not replace persisting events in durable storage when zero data loss is required.
 
-Với nguồn phát không thể bị điều tiết, operator onBackpressureBuffer có thể hấp thụ chênh lệch trong giới hạn đã đặt. Nếu nguồn tiếp tục phát vượt quá tốc độ xử lý, buffer sẽ đầy và ứng dụng phải thực hiện chính sách đã chọn.
+For emitters that cannot be throttled, `onBackpressureBuffer` can absorb discrepancies within the configured limit. If the source continues emitting faster than processing speed, the buffer will fill and the application must execute its chosen policy.
 
-### Giữ trạng thái mới nhất
+### Keeping the Latest State
 
-Với dữ liệu mà chỉ giá trị gần nhất có ý nghĩa:
+For data where only the most recent value matters:
 
 ~~~java
 Flux<Temperature> latestTemperature = sensorSource
     .onBackpressureLatest();
 ~~~
 
-Operator này giữ giá trị mới nhất khi downstream chưa sẵn sàng nhận. Các giá trị trung gian có thể bị bỏ. Không dùng cách này cho sự kiện mà mỗi phần tử đều có ý nghĩa nghiệp vụ.
+This operator retains the latest value while downstream is not ready to receive. Intermediate values may be discarded. Do not use this for events where every item carries business significance.
 
-### Điều tiết theo lô và giới hạn công việc đồng thời
+### Batch Throttling and Limiting Concurrent Work
 
-limitRate chia demand thành các lô nhỏ hơn khi truyền upstream:
+limitRate splits demand into smaller batches when propagating upstream:
 
 ~~~java
 Flux<Event> events = eventSource
     .limitRate(128);
 ~~~
 
-limitRate điều tiết số phần tử được yêu cầu theo lô, không phải giới hạn tốc độ theo giây. Nếu cần giới hạn 100 sự kiện/giây, phải dùng rate limiter hoặc cơ chế điều tiết theo thời gian.
+limitRate regulates the number of items requested in batches, not a per-second rate limit. If you need a limit of 100 events/second, use a rate limiter or time-based throttling mechanism.
 
-Nếu mỗi sự kiện cần ghi database và phải giữ thứ tự, có thể xử lý tuần tự:
+If each event requires a database write and order must be preserved, process sequentially:
 
 ~~~java
 Flux<WriteResult> results = events
     .concatMap(event -> repository.save(event), 32);
 ~~~
 
-concatMap đợi tác vụ hiện tại hoàn tất trước khi xử lý tác vụ tiếp theo. Prefetch giới hạn lượng phần tử lấy trước để chờ xử lý. Nếu cho phép xử lý song song, có thể dùng flatMap với concurrency giới hạn và cân nhắc thứ tự kết quả.
+concatMap waits for the current task to complete before processing the next one. Prefetch bounds how many items are fetched ahead to wait for processing. If parallel processing is allowed, use flatMap with bounded concurrency and consider result ordering.
 
-## 4. Tránh tạo backlog ở những ranh giới bất đồng bộ
+## 4. Avoiding Backlogs at Asynchronous Boundaries
 
-Ngay cả khi RSocket flow control hoạt động đúng, ứng dụng vẫn có thể tích lũy queue trong pipeline. Các vị trí thường gặp:
+Even when RSocket flow control works properly, an application can still accumulate queues inside its pipeline. Common locations:
 
-- publishOn chuyển xử lý sang scheduler khác và có hàng đợi cùng prefetch.
-- flatMap giữ nhiều publisher con và kết quả đang chờ.
-- buffer và window gom phần tử theo số lượng hoặc thời gian.
-- Client database, HTTP hoặc executor có queue riêng.
-- Bộ giải mã, transport và ứng dụng có thể giữ các bản sao của payload.
+- publishOn switches execution to another scheduler and maintains a queue with prefetch.
+- flatMap holds multiple inner publishers and pending results.
+- buffer and window accumulate items by count or time.
+- Database clients, HTTP clients, or executors have their own queues.
+- Decoders, transport, and the application may retain copies of payloads.
 
-Ví dụ, publishOn có thể tách tốc độ đọc và tốc độ xử lý:
+For example, publishOn decouples reading speed from processing speed:
 
 ~~~java
 Flux<EnrichedEvent> enriched = incoming
@@ -126,25 +126,25 @@ Flux<EnrichedEvent> enriched = incoming
     .map(this::enrich);
 ~~~
 
-Prefetch 64 giới hạn lượng phần tử được lấy trước tại ranh giới này theo cơ chế của operator. Nếu công việc trong map quá nặng hoặc scheduler bị nghẽn, cần theo dõi queue và latency. Tăng prefetch không làm tăng năng lực xử lý thực tế.
+Prefetch 64 bounds how many items are prefetched at this boundary according to the operator's mechanics. If work in map is too heavy or the scheduler is saturated, monitor queue depth and latency. Increasing prefetch does not increase actual processing capacity.
 
-Nên đo tổng số phần tử đang chờ và kích thước byte của chúng. Giới hạn theo số phần tử chưa đủ nếu payload có kích thước rất khác nhau.
+Measure both the total number of queued items and their byte size. Bounding by item count alone is insufficient if payload sizes vary widely.
 
-## 5. Phân biệt lỗi của một phần tử với lỗi kết thúc stream
+## 5. Distinguishing Single-Item Errors from Stream-Terminating Errors
 
-Trong Reactive Streams, onError là tín hiệu terminal: sau khi publisher phát lỗi, stream đó không tiếp tục phát thêm phần tử. RSocket biểu đạt lỗi của tương tác bằng frame ERROR theo Stream ID.
+In Reactive Streams, onError is a terminal signal: once a publisher emits an error, that stream does not emit any further items. RSocket represents interaction errors with an ERROR frame per Stream ID.
 
-Điều này khác với trường hợp một phần tử có dữ liệu không hợp lệ nhưng stream vẫn có thể tiếp tục. Ứng dụng cần quyết định lỗi đó là lỗi của cả stream hay chỉ là kết quả thất bại của một sự kiện.
+This differs from when a single item has invalid data while the stream can still continue. The application must decide whether an error belongs to the entire stream or is simply a failure result for one event.
 
-| Tình huống | Cách biểu diễn phù hợp |
+| Situation | Appropriate Representation |
 |---|---|
-| Kết nối database bị lỗi, không thể tiếp tục stream | Kết thúc stream bằng lỗi |
-| Một bản ghi sai định dạng, các bản ghi sau vẫn xử lý được | Trả kết quả lỗi cho riêng phần tử hoặc bỏ qua có ghi nhận |
-| Người gọi không có quyền truy cập stream | Từ chối tương tác |
-| Nguồn dữ liệu đã phát hết | Hoàn tất bình thường |
-| Client không còn cần dữ liệu | Hủy stream |
+| Database connection failed; stream cannot continue | Terminate stream with error |
+| One record is malformed; subsequent records can still be processed | Return a per-item error result or skip with logging |
+| Caller lacks permission to access the stream | Reject the interaction |
+| Data source is exhausted | Complete normally |
+| Client no longer needs data | Cancel the stream |
 
-Nếu cần tiếp tục sau lỗi của một phần tử, có thể biểu diễn kết quả theo từng sự kiện:
+To continue after a single-item error, represent results per event:
 
 ~~~java
 public record EventResult(
@@ -154,7 +154,7 @@ public record EventResult(
 ) {}
 ~~~
 
-Sau đó xử lý lỗi trong từng tác vụ con thay vì để lỗi thoát ra toàn bộ Flux:
+Then handle errors inside each subtask instead of letting errors escape the entire Flux:
 
 ~~~java
 Flux<EventResult> results = incomingEvents
@@ -168,13 +168,13 @@ Flux<EventResult> results = incomingEvents
     , 8);
 ~~~
 
-Trong ví dụ này, lỗi của một lần process được chuyển thành EventResult thất bại; stream ngoài có thể tiếp tục với phần tử sau. Cần giới hạn concurrency và quyết định rõ thứ tự xử lý nếu thứ tự sự kiện có ý nghĩa.
+In this example, a failure in one `process` call turns into a failed `EventResult`; the outer stream continues with subsequent items. Bound concurrency and clearly decide processing order if event ordering matters.
 
-## 6. Xử lý lỗi giữa stream bằng Reactor
+## 6. Handling Mid-Stream Errors with Reactor
 
-Khi lỗi thực sự làm publisher kết thúc, Reactor cung cấp các operator để chọn cách phản ứng. Không có một cách xử lý phù hợp với mọi lỗi.
+When an error genuinely terminates a publisher, Reactor provides operators to choose how to react. No single handling pattern fits all errors.
 
-### Chuyển sang nguồn dự phòng
+### Switching to a Fallback Source
 
 ~~~java
 Flux<Quote> quotes = primaryQuoteFeed()
@@ -184,18 +184,18 @@ Flux<Quote> quotes = primaryQuoteFeed()
     });
 ~~~
 
-onErrorResume đăng ký publisher dự phòng sau khi nguồn chính phát lỗi. Nguồn dự phòng có thể phát dữ liệu tiếp tục cho subscriber, nhưng không có nghĩa stream gốc đã được nối lại từ đúng vị trí bị ngắt. Nếu cần không mất dữ liệu, phải có cursor, sequence hoặc nguồn lưu trữ có thể đọc lại.
+onErrorResume subscribes to a backup publisher after the primary source emits an error. The backup source can keep emitting data to the subscriber, but that does not mean the original stream was spliced seamlessly from the exact point of failure. To avoid losing data, you need a cursor, sequence, or replayable storage.
 
-### Chuyển lỗi thành giá trị
+### Converting Errors to Values
 
 ~~~java
 Mono<Quote> quote = loadQuote(symbol)
     .onErrorReturn(Quote.unavailable(symbol));
 ~~~
 
-Cách này phù hợp khi có giá trị thay thế rõ ràng. Không nên biến mọi lỗi thành dữ liệu mặc định nếu điều đó che giấu lỗi hệ thống hoặc làm client hiểu nhầm dữ liệu là chính xác.
+This approach fits when a clear replacement value exists. Do not turn every error into default data if doing so hides system failures or misleads clients into treating fallback data as accurate.
 
-### Retry có giới hạn
+### Bounded Retries
 
 ~~~java
 Flux<Quote> quotes = quoteFeed()
@@ -206,20 +206,20 @@ Flux<Quote> quotes = quoteFeed()
     );
 ~~~
 
-Retry chỉ nên áp dụng cho lỗi tạm thời có thể phục hồi. Với request-stream, retry có thể tạo subscription mới và bắt đầu một stream mới. Nếu không có resume token, sequence hoặc cursor, dữ liệu đã nhận trước lỗi có thể bị phát lại hoặc bị bỏ qua tùy nguồn.
+Retry should apply only to recoverable transient errors. With request-stream, retry can create a new subscription and start a new stream. Without a resume token, sequence, or cursor, data received prior to the error may be replayed or skipped depending on the source.
 
-Không retry vô hạn. Cần giới hạn số lần, backoff, jitter và tổng deadline để tránh tạo vòng lặp gây quá tải.
+Never retry indefinitely. Bound attempts, backoff, jitter, and total deadline to avoid overload loops.
 
-## 7. Xử lý mất kết nối và gián đoạn phiên
+## 7. Handling Disconnections and Session Interruptions
 
-Mất kết nối transport có thể làm các tương tác đang chạy gặp lỗi. Ứng dụng cần phân biệt hai tình huống:
+Transport connection loss can cause active interactions to fail. Applications need to distinguish two cases:
 
-- **Phiên không hỗ trợ resume hoặc resume thất bại:** client phải xử lý lỗi và quyết định có mở stream mới hay không.
-- **Phiên hỗ trợ RSocket Resumption và còn đủ trạng thái để khôi phục:** hai peer có thể tiếp tục phiên đã gián đoạn theo cơ chế resume của protocol.
+- **Session does not support resume or resume fails:** the client must handle the error and decide whether to open a new stream.
+- **Session supports RSocket Resumption and still holds enough state to recover:** both peers can continue the interrupted session per the protocol's resume mechanism.
 
-Resumption là tính năng tùy chọn. Hai phía phải hỗ trợ và cấu hình phù hợp; phía responder cần giữ trạng thái phiên và dữ liệu frame đã gửi trong khoảng thời gian cần thiết. Khi kết nối được thiết lập lại, peer dùng resume token và vị trí frame để thương lượng tiếp tục phiên.
+Resumption is optional. Both sides must support and configure it appropriately; the responder must retain session state and sent frame data for the required window. When the connection is re-established, peers use a resume token and frame position to negotiate continuing the session.
 
-Resumption giúp khôi phục việc truyền frame trong phạm vi trạng thái còn được giữ. Nó không phải một event log bền vững, không đảm bảo dữ liệu nghiệp vụ được lưu qua việc tiến trình server bị mất hoàn toàn, và không tự cung cấp exactly-once processing cho các tác dụng phụ của ứng dụng.
+Resumption restores frame transmission within the limits of retained state. It is not a durable event log, does not guarantee business data survives complete server process loss, and does not automatically provide exactly-once processing for application side effects.
 
 ~~~mermaid
 sequenceDiagram
@@ -228,42 +228,42 @@ sequenceDiagram
     C->>S: REQUEST_STREAM
     S-->>C: PAYLOAD 1
     S-->>C: PAYLOAD 2
-    Note over C,S: Transport bị gián đoạn
-    C->>S: RESUME (nếu phiên hỗ trợ)
+    Note over C,S: Transport interrupted
+    C->>S: RESUME (if session supports it)
     S-->>C: RESUME_OK
-    S-->>C: Tiếp tục frame chưa được xác nhận
-    S-->>C: PAYLOAD tiếp theo
+    S-->>C: Replay unacknowledged frames
+    S-->>C: Next PAYLOAD
 ~~~
 
-Nếu resume không khả thi, client có thể tạo stream mới. Để tránh bỏ sót dữ liệu, API nên hỗ trợ cursor hoặc sequence number:
+If resume is unavailable, the client can create a new stream. To avoid missing data, the API should support a cursor or sequence number:
 
-- Mỗi sự kiện có ID hoặc sequence tăng đơn điệu trong phạm vi phù hợp.
-- Client lưu vị trí cuối cùng đã xử lý thành công.
-- Khi kết nối lại, client yêu cầu dữ liệu sau vị trí đó.
-- Server xác định khoảng dữ liệu còn khả dụng và trả lời nếu cursor đã quá cũ.
-- Client xử lý trùng bằng idempotency hoặc deduplication.
+- Each event has a monotonically increasing ID or sequence within an appropriate scope.
+- The client persists the last successfully processed position.
+- On reconnect, the client requests data after that position.
+- The server checks the available data range and responds if the cursor is too old.
+- The client handles duplicates using idempotency or deduplication.
 
-Cơ chế cursor phụ thuộc vào ứng dụng và nguồn dữ liệu; RSocket không tự tạo lịch sử sự kiện cho một stream.
+Cursor mechanisms depend on the application and data source; RSocket does not automatically build event history for a stream.
 
-## 8. KEEPALIVE, timeout và phục hồi
+## 8. KEEPALIVE, Timeouts, and Recovery
 
-RSocket có frame KEEPALIVE để peer kiểm tra trạng thái phiên và phát hiện kết nối không còn phản hồi. Cấu hình keepalive gồm chu kỳ gửi và thời gian tối đa không nhận được keepalive hợp lệ trước khi xem kết nối là đã mất.
+RSocket has KEEPALIVE frames so peers can check session health and detect unresponsive connections. Keepalive configuration consists of a send interval and the maximum time without receiving a valid keepalive before treating the connection as lost.
 
-Keepalive hỗ trợ phát hiện kết nối chết, nhưng không cho biết một truy vấn nghiệp vụ có đang tiến triển hay không. Một peer có thể trả keepalive trong khi một route bị nghẽn hoặc database downstream bị chậm.
+Keepalive helps detect dead connections, but it does not indicate whether a business query is making progress. A peer may respond to keepalive while a route is stalled or a downstream database is slow.
 
-Vì vậy cần kết hợp:
+Therefore, combine:
 
-- Keepalive cho sức khỏe của phiên transport.
-- Timeout hoặc deadline cho từng request và stream.
-- Metrics cho thời gian xử lý và độ trễ giữa các phần tử.
-- Chính sách reconnect hoặc resume.
-- Cursor và sequence nếu ứng dụng cần tiếp tục từ vị trí đã xử lý.
+- Keepalive for transport session health.
+- Timeouts or deadlines for each request and stream.
+- Metrics for processing time and inter-item latency.
+- Reconnect or resume policies.
+- Cursors and sequences when the application must continue from a processed position.
 
-Không nên đặt keepalive quá ngắn khiến kết nối bình thường bị coi là mất khi mạng có jitter. Cũng không nên dùng keepalive thay cho timeout nghiệp vụ.
+Do not set keepalive too short, which causes healthy connections to be treated as lost during network jitter. Also do not use keepalive as a substitute for business timeouts.
 
-## 9. Cancellation khi consumer không còn theo dõi
+## 9. Cancellation When Consumers Stop Watching
 
-Khi client đóng màn hình, đổi bộ lọc hoặc không còn cần stream, nó nên hủy subscription. Với tương tác RSocket đang hoạt động, cancellation được truyền bằng frame CANCEL theo Stream ID.
+When a client closes a screen, changes filters, or no longer needs the stream, it should cancel the subscription. For an active RSocket interaction, cancellation propagates via a CANCEL frame on the Stream ID.
 
 ~~~java
 Disposable subscription = requester
@@ -272,44 +272,44 @@ Disposable subscription = requester
     .retrieveFlux(Event.class)
     .subscribe(this::renderEvent, this::showError);
 
-// Khi người dùng rời màn hình hoặc bỏ theo dõi:
+// When the user leaves the screen or stops watching:
 subscription.dispose();
 ~~~
 
-Server cần để publisher phản ứng với cancellation và giải phóng cursor, subscription tới nguồn, buffer hoặc tài nguyên khác. Cancellation không rollback một giao dịch đã commit và cũng không bảo đảm một tác vụ blocking đã dừng ngay lập tức.
+The server must ensure the publisher reacts to cancellation and releases cursors, source subscriptions, buffers, or other resources. Cancellation does not roll back a committed transaction, nor does it guarantee an immediate stop of a blocking operation.
 
-Nếu nguồn không thể hủy, cần giới hạn công việc phát sinh và dừng ở các điểm an toàn. Không để một stream đã bị client bỏ theo dõi tiếp tục tạo tác vụ nền không giới hạn.
+If a source cannot be canceled, limit generated work and stop at safe checkpoints. Do not let a stream abandoned by a client keep spawning unbounded background tasks.
 
-## 10. Thiết kế chiến lược phục hồi theo loại dữ liệu
+## 10. Designing Recovery Strategies by Data Type
 
-Không nên dùng cùng một chính sách cho mọi stream. Hãy dựa vào ý nghĩa dữ liệu và khả năng đọc lại.
+Do not apply the same policy to every stream. Base your choice on data semantics and replayability.
 
-| Loại stream | Khi consumer chậm | Khi mất kết nối |
+| Stream Type | When Consumer Is Slow | When Connection Drops |
 |---|---|---|
-| Giá hiện tại hoặc trạng thái thiết bị | Latest hoặc sample | Đăng ký lại và lấy snapshot mới |
-| Telemetry có thể tổng hợp | Batch/window, drop có kiểm soát | Đọc lại từ cursor nếu có lưu trữ |
-| Audit hoặc sự kiện tài chính | Backpressure và lưu bền vững | Resume hoặc replay từ sequence đã xác nhận |
-| Thông báo tạm thời | Buffer hữu hạn, giới hạn tuổi dữ liệu | Có thể bỏ thông báo cũ theo nghiệp vụ |
-| Lệnh điều khiển | Giới hạn tốc độ, xác nhận, idempotency | Tra cứu trạng thái lệnh trước khi gửi lại |
+| Current price or device status | Latest or sample | Re-subscribe and fetch a fresh snapshot |
+| Aggregatable telemetry | Batch/window, controlled drop | Re-read from cursor if stored |
+| Audit or financial events | Backpressure and durable storage | Resume or replay from acknowledged sequence |
+| Ephemeral notifications | Bounded buffer, age limit | Old notifications may be skipped per business rules |
+| Control commands | Rate limiting, acknowledgments, idempotency | Query command status before resending |
 
-Đối với dữ liệu có thể mất, chính sách latest hoặc drop giúp giữ độ trễ thấp. Đối với dữ liệu không được mất, cần lưu bền vững và xác nhận tiến độ xử lý. Một stream RSocket đang mở không thay thế message broker hoặc event store.
+For loss-tolerant data, latest or drop policies keep latency low. For zero-loss data, durable storage and processing-progress acknowledgments are necessary. An open RSocket stream does not replace a message broker or event store.
 
-## 11. Quan sát và kiểm thử slow consumer
+## 11. Observing and Testing Slow Consumers
 
-Cần theo dõi các chỉ số để phát hiện consumer đang tụt lại:
+Track metrics to detect when consumers fall behind:
 
-- Số phần tử được phát và số phần tử được xử lý mỗi giây.
-- Demand hiện tại hoặc mức độ thường xuyên requester cấp REQUEST_N.
-- Độ sâu buffer và số lần overflow.
-- Số phần tử bị drop hoặc thay thế bởi latest.
-- Độ trễ từ lúc phát đến lúc xử lý.
-- Số stream đang hoạt động, số cancellation và số lỗi.
-- Số lần disconnect, reconnect, resume thành công và resume thất bại.
-- Số sự kiện được replay và số sự kiện trùng bị loại bỏ.
+- Items emitted and items processed per second.
+- Current demand or how often the requester grants REQUEST_N.
+- Buffer depth and overflow counts.
+- Items dropped or replaced by latest.
+- Latency from emission to processing.
+- Active stream count, cancellations, and error counts.
+- Disconnects, reconnects, successful resumes, and failed resumes.
+- Replayed events and deduplicated duplicate events.
 
-### Kiểm thử demand có kiểm soát
+### Testing Controlled Demand
 
-StepVerifier có thể xác nhận publisher chỉ phát phần tử khi test cấp demand:
+StepVerifier can assert that a publisher emits items only when the test grants demand:
 
 ~~~java
 StepVerifier.create(eventSource, 0)
@@ -322,9 +322,9 @@ StepVerifier.create(eventSource, 0)
     .verify();
 ~~~
 
-Bài test bắt đầu với demand bằng 0, yêu cầu hai phần tử rồi yêu cầu thêm một phần tử. Sau đó subscriber hủy stream. Đây là kiểm thử publisher ở tầng Reactive Streams; cần thêm kiểm thử tích hợp RSocket để xác nhận flow control và cancellation được ánh xạ đúng qua transport.
+The test starts with zero demand, requests two items, and then requests one more item. Afterwards, the subscriber cancels the stream. This tests the publisher at the Reactive Streams layer; add RSocket integration tests to verify that flow control and cancellation map properly across the transport.
 
-### Kiểm thử lỗi giữa stream
+### Testing Mid-Stream Errors
 
 ~~~java
 StepVerifier.create(
@@ -336,39 +336,38 @@ StepVerifier.create(
     .verify();
 ~~~
 
-Test này xác nhận hai phần tử được phát trước khi stream kết thúc bằng lỗi. Có thể bổ sung test cho onErrorResume, retry giới hạn và chính sách kết quả lỗi theo từng phần tử.
+This test verifies two items are emitted before the stream terminates with an error. Add tests for onErrorResume, bounded retries, and per-item error result policies.
 
-### Kiểm thử gián đoạn và phục hồi
+### Testing Interruptions and Recovery
 
-Ở mức tích hợp client/server, nên mô phỏng:
+At the client/server integration level, simulate:
 
-1. Consumer xử lý chậm hơn producer và xác nhận demand giảm hoặc buffer tăng trong giới hạn.
-2. Buffer đầy và kiểm tra đúng chính sách overflow.
-3. Một phần tử lỗi nhưng stream vẫn tiếp tục theo kiểu kết quả từng phần tử.
-4. Lỗi nguồn làm stream kết thúc và retry chỉ xảy ra theo giới hạn đã đặt.
-5. Transport disconnect khi stream đang hoạt động.
-6. Resume khi cả hai peer còn trạng thái cần thiết.
-7. Resume thất bại rồi đăng ký lại từ cursor.
-8. Sự kiện được phát lại không gây tác dụng phụ trùng.
-9. Client hủy stream và server giải phóng tài nguyên.
+1. Consumer processing slower than producer, verifying demand drops or buffer grows within bounds.
+2. Buffer filling up and verifying the correct overflow policy.
+3. One item failing while the stream continues via per-item results.
+4. Source error terminating the stream and retries occurring only within configured limits.
+5. Transport disconnect while a stream is active.
+6. Resume when both peers still retain required state.
+7. Failed resume followed by re-subscribing from a cursor.
+8. Replayed events causing no duplicate side effects.
+9. Client canceling the stream and server releasing resources.
 
-## 12. Quy trình xử lý sự cố giữa luồng
+## 12. Mid-Stream Troubleshooting Workflow
 
-Khi một stream realtime chậm, lỗi hoặc bị gián đoạn, có thể kiểm tra theo thứ tự:
+When a real-time stream slows down, errors, or drops, inspect in order:
 
-1. **Xác định phạm vi:** chỉ một stream, một route hay toàn bộ kết nối bị ảnh hưởng?
-2. **Kiểm tra tốc độ:** producer phát nhanh hơn consumer hay nguồn đã ngừng phát?
-3. **Kiểm tra demand và queue:** consumer có cấp thêm demand không, buffer nào đang tăng?
-4. **Phân loại kết thúc:** stream hoàn tất, bị hủy, phát ERROR hay transport disconnect?
-5. **Chọn phục hồi:** tiếp tục phiên bằng resume, retry nguồn, hay tạo stream mới từ cursor?
-6. **Bảo vệ dữ liệu:** dùng sequence, idempotency và deduplication nếu có replay.
-7. **Xác minh tài nguyên:** đảm bảo subscription cũ, queue, cursor và tác vụ nền đã được dọn dẹp.
+1. **Determine scope:** is only one stream, one route, or the entire connection affected?
+2. **Check rates:** is the producer emitting faster than the consumer, or has the source stopped emitting?
+3. **Check demand and queues:** is the consumer granting more demand, and which buffer is growing?
+4. **Classify termination:** did the stream complete, get canceled, emit ERROR, or suffer a transport disconnect?
+5. **Choose recovery:** continue the session via resume, retry the source, or open a new stream from a cursor?
+6. **Protect data:** use sequences, idempotency, and deduplication if replay occurs.
+7. **Verify resources:** ensure old subscriptions, queues, cursors, and background tasks were cleaned up.
 
-Không nên retry ngay mọi lỗi. Một lỗi validation hoặc authorization thường không tự hết khi thử lại. Một lỗi tạm thời của mạng hoặc dịch vụ downstream có thể retry, nhưng phải có backoff, giới hạn và ngân sách thời gian.
+Do not immediately retry every error. Validation or authorization errors usually do not resolve on retry. Transient network or downstream service errors can be retried, but must include backoff, attempt limits, and a time budget.
 
-## 13. Kết luận
+## 13. Conclusion
 
-Khi consumer chậm, demand và backpressure giúp điều tiết lượng payload được gửi; buffer hữu hạn hấp thụ burst ngắn và cần chính sách rõ khi đầy. Khi một phần tử lỗi, hãy quyết định lỗi đó chỉ ảnh hưởng phần tử hay phải kết thúc toàn bộ stream. Khi transport gián đoạn, có thể dùng RSocket Resumption nếu phiên được cấu hình và còn trạng thái, hoặc mở stream mới từ cursor/sequence do ứng dụng quản lý.
+When a consumer is slow, demand and backpressure regulate payload delivery; bounded buffers absorb brief bursts and require clear policies when full. When an item fails, decide whether the failure affects only that item or must terminate the entire stream. When transport drops, use RSocket Resumption if the session is configured and still holds state, or open a new stream from an application-managed cursor/sequence.
 
-Một hệ thống RSocket realtime ổn định cần phối hợp flow control, giới hạn queue, xử lý lỗi, cancellation, timeout, keepalive và phục hồi dữ liệu. Hãy chọn chính sách dựa trên việc dữ liệu có thể mất hay cần lưu bền vững; đo backlog và độ trễ; đồng thời kiểm thử consumer chậm, lỗi giữa luồng và reconnect để tránh mất dữ liệu hoặc xử lý trùng.
-
+A reliable real-time RSocket system coordinates flow control, queue bounds, error handling, cancellation, timeouts, keepalive, and data recovery. Choose policies based on whether data may be lost or must be durably stored; measure backlogs and latency; and test slow consumers, mid-stream errors, and reconnects to avoid lost data or duplicate processing.

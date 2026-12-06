@@ -1,69 +1,69 @@
-# __consumer_offsets và vòng đời offset đã commit
+# __consumer_offsets and the Committed Offset Lifecycle
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Kafka consumer group cần lưu tiến độ đọc để consumer có thể khởi động lại hoặc tham gia rebalance mà không phải tự ghi nhớ vị trí đã xử lý. Khi ứng dụng commit offset, group coordinator lưu thông tin đó trong internal topic __consumer_offsets. Đây là topic nội bộ của Kafka, được quản lý bằng cơ chế replication và log compaction.
+A Kafka consumer group needs to persist its read progress so that consumers can restart or participate in a rebalance without having to remember processed positions themselves. When an application commits offsets, the group coordinator stores that information in the internal topic `__consumer_offsets`. This is an internal Kafka topic managed through replication and log compaction.
 
-Bài học giải thích __consumer_offsets lưu những loại metadata nào, group coordinator ghi và đọc committed offset ra sao, offset được giữ trong bao lâu, và điều gì xảy ra khi consumer restart. Người học cũng thực hành kiểm tra, reset và replay offset bằng Kafka CLI, Java Consumer API và Spring Kafka.
+This lesson explains what metadata `__consumer_offsets` stores, how the group coordinator writes and reads committed offsets, how long offsets are retained, and what happens when a consumer restarts. You will also practice inspecting, resetting, and replaying offsets using the Kafka CLI, the Java Consumer API, and Spring Kafka.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của internal topic __consumer_offsets.
-- Mô tả mối quan hệ giữa group ID, group coordinator và partition của offsets topic.
-- Phân biệt consumer position, committed offset và log end offset.
-- Giải thích vòng đời commit và fetch offset khi consumer restart.
-- Hiểu log compaction, tombstone và retention của committed offset.
-- Cấu hình replication và retention cho internal offsets topic.
-- Kiểm tra consumer group và reset offset an toàn để replay dữ liệu.
-- Quản lý commit offset trong Java và Spring Kafka, kể cả khi dùng transaction.
+- Explain the role of the internal topic `__consumer_offsets`.
+- Describe the relationship between group ID, group coordinator, and partitions of the offsets topic.
+- Distinguish between consumer position, committed offset, and log end offset.
+- Explain the commit and offset fetch lifecycle when a consumer restarts.
+- Understand log compaction, tombstones, and retention of committed offsets.
+- Configure replication and retention for the internal offsets topic.
+- Inspect consumer groups and safely reset offsets to replay data.
+- Manage offset commits in Java and Spring Kafka, including when using transactions.
 
-## 1. Vì sao Kafka cần lưu committed offset?
+## 1. Why Does Kafka Need to Store Committed Offsets?
 
-Consumer đọc record theo offset của từng partition. Nếu consumer dừng rồi khởi động lại, nó cần biết vị trí tiếp tục đọc. Kafka cho phép consumer group commit offset lên broker để tiến độ đọc được lưu bền vững và dùng chung giữa các instance của cùng group.
+A consumer reads records by offset within each partition. If a consumer stops and restarts, it needs to know where to resume reading. Kafka allows a consumer group to commit offsets to the broker so that read progress is stored durably and shared across instances of the same group.
 
-Ví dụ, group order-projection đọc topic orders, partition 0. Consumer đã xử lý các record đến offset 41. Vị trí tiếp theo cần đọc là 42, vì vậy group commit offset 42.
+For example, the group `order-projection` reads the topic `orders`, partition 0. The consumer has processed records up to offset 41. The next position to read is 42, so the group commits offset 42.
 
 ~~~mermaid
 flowchart LR
-    A[Consumer xử lý record offset 41] --> B[Commit next offset 42]
+    A[Consumer processes record at offset 41] --> B[Commit next offset 42]
     B --> C[Group coordinator]
     C --> D[Internal topic __consumer_offsets]
-    D --> E[Offset được lưu và replicate]
-    E --> F[Consumer restart]
+    D --> E[Offset is stored and replicated]
+    E --> F[Consumer restarts]
     F --> G[OffsetFetch]
-    G --> H[Tiếp tục từ offset 42]
+    G --> H[Resumes from offset 42]
 ~~~
 
-Committed offset là tiến độ do consumer group lưu. Nó không phải vị trí cuối cùng mà broker đã ghi, cũng không phải bằng chứng tự động rằng mọi side effect nghiệp vụ đã thành công. Ứng dụng phải commit sau khi xử lý đúng phần record mà offset đại diện.
+Committed offset is the progress saved by the consumer group. It is neither the last position written by the broker nor automatic proof that all business side effects succeeded. The application must commit only after properly processing the records that the offset represents.
 
-## 2. __consumer_offsets là gì?
+## 2. What Is __consumer_offsets?
 
-__consumer_offsets là internal topic Kafka dùng để lưu metadata liên quan đến consumer group, đặc biệt là committed offset theo từng group, topic và partition. Nó cũng lưu thông tin group metadata cần cho việc quản lý membership và trạng thái group.
+`__consumer_offsets` is an internal Kafka topic used to store metadata related to consumer groups, specifically committed offsets per group, topic, and partition. It also stores group metadata required for managing group membership and group state.
 
-Đây là topic do Kafka tự tạo và quản lý. Ứng dụng không publish event nghiệp vụ vào topic này và không nên thao tác trực tiếp lên file log hoặc record nội bộ của nó.
+This topic is automatically created and managed by Kafka. Applications must not publish business events into this topic and should not directly manipulate its internal log files or records.
 
-### 2.1. Những thông tin được lưu
+### 2.1. Information Stored
 
-Ở mức khái niệm, dữ liệu trong __consumer_offsets gồm:
+At a conceptual level, the data in `__consumer_offsets` includes:
 
-| Nhóm dữ liệu | Nội dung |
+| Data Category | Contents |
 |---|---|
-| Committed offset | Offset tiếp theo mà group dự định đọc cho một topic-partition |
-| Offset metadata | Metadata tùy chọn đi kèm committed offset, do ứng dụng/client cung cấp |
-| Commit timestamp/expiration data | Thông tin thời gian phục vụ quản lý vòng đời offset |
-| Group metadata | Thông tin membership, generation/protocol và trạng thái group cần cho điều phối |
+| Committed offset | The next offset the group intends to read for a topic-partition |
+| Offset metadata | Optional metadata accompanying the committed offset, provided by the application/client |
+| Commit timestamp/expiration data | Timing information used for managing the offset lifecycle |
+| Group metadata | Membership, generation/protocol, and group state information needed for coordination |
 
-Định dạng key/value nhị phân của internal topic là chi tiết triển khai theo phiên bản Kafka. Không nên tự parse, ghi hoặc sửa trực tiếp record nội bộ. Dùng Consumer API, Admin API, Kafka CLI và metrics để quan sát.
+The binary key/value format of the internal topic is an implementation detail dependent on the Kafka version. Do not parse, write, or modify internal records directly. Use the Consumer API, Admin API, Kafka CLI, and metrics for observation.
 
-### 2.2. Cấu trúc logic của một committed offset
+### 2.2. Logical Structure of a Committed Offset
 
-Một committed offset gắn với bộ ba:
+A committed offset is associated with a tuple of three elements:
 
 - Consumer group ID.
 - Topic name.
 - Partition number.
 
-Ví dụ:
+For example:
 
 | Group | Topic | Partition | Committed offset |
 |---|---|---:|---:|
@@ -71,35 +71,35 @@ Ví dụ:
 | order-projection | orders | 1 | 38 |
 | billing-service | orders | 0 | 17 |
 
-Hai group có thể commit offset khác nhau cho cùng một partition. Offset của partition 0 trong group order-projection không ảnh hưởng offset partition 0 của group billing-service.
+Two groups can commit different offsets for the same partition. The offset of partition 0 in group `order-projection` does not affect the offset of partition 0 in group `billing-service`.
 
-### 2.3. Vì sao đây là internal compacted topic?
+### 2.3. Why Is This an Internal Compacted Topic?
 
-Kafka cấu hình __consumer_offsets để sử dụng log compaction. Với cùng một key đại diện cho group/topic/partition, Kafka có thể giữ lại giá trị mới nhất và loại các phiên bản commit cũ trong quá trình cleaner chạy.
+Kafka configures `__consumer_offsets` to use log compaction. For the same key representing a group/topic/partition, Kafka can retain the latest value and remove older commit versions when the cleaner runs.
 
-Ví dụ một group commit nhiều lần:
+For example, a group commits multiple times:
 
-| Thời điểm | Group/topic/partition | Offset được commit |
+| Time | Group/topic/partition | Committed offset |
 |---|---|---:|
 | T1 | order-projection / orders / 0 | 20 |
 | T2 | order-projection / orders / 0 | 30 |
 | T3 | order-projection / orders / 0 | 42 |
 
-Các commit mới cập nhật trạng thái tiến độ cho cùng key. Sau compaction, Kafka có thể loại các phiên bản cũ và giữ giá trị mới nhất. Việc compact diễn ra nền, không nhất thiết xóa record cũ ngay sau mỗi lần commit.
+New commits update the progress state for the same key. After compaction, Kafka can discard older versions and keep the latest value. Compaction happens in the background and does not necessarily delete old records immediately after every commit.
 
-Khi offset hoặc group metadata hết hạn, Kafka có thể ghi tombstone cho key tương ứng. Tombstone báo cho log cleaner rằng key đó cần được loại bỏ trong quá trình compaction. Vì vậy, internal topic vừa lưu trạng thái mới nhất vừa có thể dọn metadata không còn hiệu lực.
+When an offset or group metadata expires, Kafka can write a tombstone for the corresponding key. The tombstone tells the log cleaner that the key should be removed during compaction. Therefore, the internal topic both stores the latest state and cleans up metadata that is no longer valid.
 
-## 3. Group coordinator và partition của __consumer_offsets
+## 3. Group Coordinator and Partitions of __consumer_offsets
 
-Mỗi consumer group được một group coordinator quản lý. Kafka xác định coordinator dựa trên partition của __consumer_offsets tương ứng với group ID. Broker đang làm leader của partition nội bộ đó đảm nhiệm vai trò coordinator cho các group được ánh xạ vào partition.
+Each consumer group is managed by a group coordinator. Kafka determines the coordinator based on the partition of `__consumer_offsets` corresponding to the group ID. The broker serving as the leader of that internal partition acts as the coordinator for the groups mapped to that partition.
 
-Quy trình khái quát:
+High-level flow:
 
-1. Consumer dùng bootstrap server để tìm coordinator cho group ID.
-2. Consumer gửi các request membership/offset đến coordinator.
-3. Coordinator xử lý commit và fetch offset cho group.
-4. Committed offset được ghi vào partition tương ứng của __consumer_offsets.
-5. Partition nội bộ được replicate theo replication factor của internal topic.
+1. The consumer uses bootstrap servers to discover the coordinator for the group ID.
+2. The consumer sends membership/offset requests to the coordinator.
+3. The coordinator handles offset commits and fetches for the group.
+4. Committed offsets are written to the corresponding partition of `__consumer_offsets`.
+5. The internal partition is replicated according to the internal topic's replication factor.
 
 ~~~mermaid
 flowchart TB
@@ -122,25 +122,25 @@ flowchart TB
     O -->|Replication| B3
 ~~~
 
-Sơ đồ minh họa một partition của internal topic. Trong cụm thực tế, __consumer_offsets có nhiều partition và các partition được phân bố trên broker. Các group khác nhau có thể do các coordinator khác nhau quản lý.
+The diagram illustrates a single partition of the internal topic. In a real cluster, `__consumer_offsets` has multiple partitions distributed across brokers. Different groups may be managed by different coordinators.
 
 ### 3.1. offsets.topic.num.partitions
 
-offsets.topic.num.partitions xác định số partition của __consumer_offsets khi internal topic được tạo. Nhiều group được phân tán qua các partition này để chia tải coordinator và lưu trữ.
+`offsets.topic.num.partitions` determines the number of partitions of `__consumer_offsets` when the internal topic is created. Groups are distributed across these partitions to balance coordinator load and storage.
 
-Giá trị mặc định phụ thuộc phiên bản/cấu hình Kafka; hãy kiểm tra cấu hình broker thay vì giả định một con số. Số partition của internal topic là quyết định hạ tầng quan trọng, không nên tùy tiện thay đổi sau khi cụm đã hoạt động vì việc ánh xạ group đến partition phụ thuộc cấu trúc này.
+The default value depends on the Kafka version and configuration; check the broker configuration rather than assuming a fixed number. The partition count of the internal topic is an important infrastructure decision and should not be changed arbitrarily after the cluster is in operation because mapping groups to partitions depends on this structure.
 
 ### 3.2. offsets.topic.replication.factor
 
-offsets.topic.replication.factor xác định replication factor của internal topic. Với production, cần đủ replica để committed offset chịu được lỗi broker theo yêu cầu độ bền.
+`offsets.topic.replication.factor` determines the replication factor of the internal topic. In production, enough replicas are needed so committed offsets can survive broker failures according to durability requirements.
 
-Nếu replication factor lớn hơn số broker đang có, Kafka có thể không tạo được internal topic khi group bắt đầu sử dụng. Trong lab một broker, có thể đặt replication factor bằng một; cấu hình đó không có khả năng chịu lỗi broker.
+If the replication factor is greater than the number of available brokers, Kafka may fail to create the internal topic when groups start using it. In a single-broker lab, the replication factor can be set to 1; that configuration has no broker fault tolerance.
 
-Committed offset là dữ liệu quan trọng. Nếu mất offset, consumer có thể đọc lại từ vị trí cũ hoặc áp dụng auto.offset.reset khi không còn offset hợp lệ, dẫn đến replay ngoài dự kiến.
+Committed offsets are critical data. If offsets are lost, consumers may re-read from an old position or apply `auto.offset.reset` when no valid offset exists, leading to unexpected replays.
 
-## 4. Vòng đời commit offset
+## 4. Offset Commit Lifecycle
 
-Khi consumer commit offset, nó gửi OffsetCommit request đến group coordinator. Coordinator xác thực trạng thái membership và ghi dữ liệu offset vào partition tương ứng của __consumer_offsets. Sau khi điều kiện lưu/replication theo cấu hình nội bộ được đáp ứng, coordinator phản hồi kết quả commit.
+When a consumer commits an offset, it sends an `OffsetCommit` request to the group coordinator. The coordinator validates membership state and writes the offset data to the corresponding partition of `__consumer_offsets`. Once the internal storage/replication conditions are satisfied per configuration, the coordinator returns the commit result.
 
 ~~~mermaid
 sequenceDiagram
@@ -148,108 +148,108 @@ sequenceDiagram
     participant G as Group Coordinator
     participant O as __consumer_offsets
     C->>G: OffsetCommit(group, topic, partition, nextOffset)
-    G->>G: Kiểm tra membership/generation
+    G->>G: Validate membership/generation
     G->>O: Append offset commit record
-    O-->>G: Ghi/replication hoàn tất theo điều kiện
+    O-->>G: Write/replication completed per requirements
     G-->>C: OffsetCommit response
 ~~~
 
-Nếu consumer nhận commit success, committed offset đã được coordinator chấp nhận theo giao thức. Nếu response bị mất, kết quả commit có thể không rõ với client; commit cùng một next offset lần nữa thường không làm thay đổi ý nghĩa tiến độ, nhưng ứng dụng vẫn phải quản lý lỗi và trạng thái group.
+If the consumer receives commit success, the committed offset has been accepted by the coordinator according to the protocol. If the response is lost, the commit outcome may be unknown to the client; committing the same next offset again usually does not change the progress meaning, though the application must still handle errors and group state.
 
-### 4.1. Offset commit là vị trí tiếp theo
+### 4.1. Committed Offset Is the Next Position
 
-Một điểm dễ nhầm: ConsumerRecord.offset() là offset của record vừa đọc, còn offset commit thường là vị trí tiếp theo cần đọc.
+A common point of confusion: `ConsumerRecord.offset()` is the offset of the record just read, whereas the committed offset is normally the next position to read.
 
-Ví dụ:
+For example:
 
 ~~~text
-Đã xử lý record offset 41
+Processed record at offset 41
 Committed offset = 42
-Lần đọc tiếp theo bắt đầu từ offset 42
+Next read starts from offset 42
 ~~~
 
-Nếu commit 41 sau khi đã xử lý record 41, consumer có thể đọc lại record 41 sau restart. Với commit thủ công theo record, cần dùng record.offset() + 1.
+If you commit 41 after processing record 41, the consumer may re-read record 41 after a restart. For manual per-record commits, use `record.offset() + 1`.
 
-### 4.2. Consumer position và committed offset
+### 4.2. Consumer Position and Committed Offset
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Consumer position | Vị trí tiếp theo client sẽ fetch trong phiên hiện tại |
-| Committed offset | Vị trí tiếp theo đã được group lưu trên broker |
-| Log end offset | Vị trí cuối log; offset tiếp theo mà record mới có thể nhận |
-| High watermark | Ranh giới dữ liệu đã replicate đủ điều kiện để consumer đọc theo chế độ thông thường |
+| Consumer position | The next position the client will fetch in the current session |
+| Committed offset | The next position stored by the group on the broker |
+| Log end offset | The end of the log; the next offset a new record can receive |
+| High watermark | The boundary of data sufficiently replicated to be readable by consumers in normal mode |
 
-Consumer position có thể đi trước committed offset vì ứng dụng đã fetch hoặc xử lý record nhưng chưa commit. Khi restart, consumer thường quay lại committed offset chứ không khôi phục vị trí tạm thời trong RAM của process cũ.
+Consumer position can move ahead of the committed offset because the application has fetched or processed records without committing yet. On restart, a consumer normally returns to the committed offset rather than restoring the transient position in the old process's RAM.
 
-## 5. Vòng đời fetch offset khi consumer restart
+## 5. Offset Fetch Lifecycle When a Consumer Restarts
 
-Khi consumer khởi động lại và tham gia group:
+When a consumer restarts and joins a group:
 
-1. Consumer tìm group coordinator.
-2. Consumer tham gia group và nhận assignment.
-3. Consumer gửi OffsetFetch request cho các topic-partition được giao.
-4. Coordinator trả committed offset nếu còn tồn tại và hợp lệ.
-5. Consumer tiếp tục đọc từ committed offset.
-6. Nếu không có committed offset hợp lệ, client áp dụng auto.offset.reset.
+1. The consumer locates the group coordinator.
+2. The consumer joins the group and receives partition assignments.
+3. The consumer sends an `OffsetFetch` request for the assigned topic-partitions.
+4. The coordinator returns the committed offset if it still exists and is valid.
+5. The consumer resumes reading from the committed offset.
+6. If there is no valid committed offset, the client applies `auto.offset.reset`.
 
-auto.offset.reset không phải chính sách được áp dụng mỗi lần consumer restart. Nó chỉ được dùng khi group không có committed offset hợp lệ cho partition, ví dụ group mới hoặc offset đã nằm ngoài phạm vi log hiện còn.
+`auto.offset.reset` is not a policy applied on every consumer restart. It is only used when the group has no valid committed offset for a partition—for example, a new group or an offset that has fallen outside the currently retained log range.
 
-Các giá trị phổ biến:
+Common values:
 
-| Giá trị | Hành vi khi không có offset hợp lệ |
+| Value | Behavior when no valid offset exists |
 |---|---|
-| earliest | Đọc từ offset sớm nhất còn có thể đọc |
-| latest | Bắt đầu từ cuối log, bỏ qua dữ liệu cũ hiện có |
-| none | Ném lỗi để ứng dụng quyết định rõ ràng |
+| earliest | Read from the earliest offset still available to read |
+| latest | Start from the end of the log, skipping existing old data |
+| none | Throw an error so the application makes an explicit decision |
 
-Ví dụ:
+Example:
 
 ~~~properties
 auto.offset.reset=earliest
 ~~~
 
-Nếu group đã commit offset 500 và offset đó còn hợp lệ, consumer tiếp tục từ 500 dù auto.offset.reset=earliest. Nếu offset 500 không còn tồn tại do retention, Kafka có thể áp dụng reset policy theo tình huống offset out of range.
+If the group already committed offset 500 and that offset is still valid, the consumer resumes from 500 even with `auto.offset.reset=earliest`. If offset 500 no longer exists due to retention, Kafka may apply the reset policy according to the offset-out-of-range scenario.
 
-## 6. Retention của committed offset
+## 6. Retention of Committed Offsets
 
-Committed offset không được giữ vô thời hạn trong mọi trường hợp. Broker có cấu hình offsets.retention.minutes để quản lý thời gian lưu offset của group không còn hoạt động. Khi group không còn member hoạt động trong khoảng thời gian retention và không commit mới, offset có thể hết hạn rồi được dọn khỏi internal topic qua tombstone/compaction.
+Committed offsets are not retained indefinitely in all cases. The broker has the `offsets.retention.minutes` setting to manage how long offsets of inactive groups are kept. When a group has no active members for the retention duration and makes no new commits, the offsets can expire and be cleaned from the internal topic via tombstones and compaction.
 
-Các cấu hình liên quan:
+Related settings:
 
-| Cấu hình broker | Vai trò |
+| Broker Setting | Role |
 |---|---|
-| offsets.retention.minutes | Thời gian lưu committed offset cho group không hoạt động theo chính sách broker |
-| offsets.retention.check.interval.ms | Chu kỳ broker kiểm tra offset đã hết hạn |
-| offsets.topic.replication.factor | Replication factor của internal offsets topic |
-| offsets.topic.num.partitions | Số partition của internal offsets topic khi được tạo |
-| offsets.commit.timeout.ms | Thời gian coordinator chờ thao tác ghi offset nội bộ hoàn tất trước khi trả lỗi timeout |
+| offsets.retention.minutes | How long committed offsets are retained for inactive groups per broker policy |
+| offsets.retention.check.interval.ms | Interval at which the broker checks for expired offsets |
+| offsets.topic.replication.factor | Replication factor of the internal offsets topic |
+| offsets.topic.num.partitions | Number of partitions of the internal offsets topic when created |
+| offsets.commit.timeout.ms | Time the coordinator waits for internal offset write operations to complete before returning a timeout error |
 
-Giá trị mặc định và giới hạn có thể thay đổi theo phiên bản Kafka. Kiểm tra cấu hình broker thực tế trước khi áp dụng.
+Default values and limits may vary by Kafka version. Check the actual broker configuration before applying changes.
 
-### 6.1. Group đang hoạt động và group không hoạt động
+### 6.1. Active Groups vs. Inactive Groups
 
-Khi group còn consumer hoạt động, committed offset tiếp tục được cập nhật theo tiến độ đọc. Chính sách retention chủ yếu quan trọng khi group không còn member và không commit trong thời gian dài.
+While a group has active consumers, committed offsets continue to be updated with reading progress. The retention policy matters mainly when a group has no members and does not commit for an extended period.
 
-Ví dụ:
+For example:
 
-- Một service chạy liên tục và commit offset thường xuyên: offset của group được duy trì khi group hoạt động.
-- Một batch job chạy một lần rồi kết thúc: group trở thành empty; nếu không chạy lại trong thời gian retention, offset có thể hết hạn.
-- Một group bị bỏ quên trong môi trường staging: committed offset có thể được dọn, và lần chạy sau sẽ phụ thuộc auto.offset.reset.
+- A continuously running service that commits offsets regularly: the group's offsets are maintained while the group is active.
+- A batch job that runs once and terminates: the group becomes empty; if it does not run again within the retention period, offsets may expire.
+- An abandoned group in a staging environment: committed offsets may be cleaned up, and a subsequent run will depend on `auto.offset.reset`.
 
-Điều này quan trọng với batch consumer chạy theo lịch. Nếu muốn giữ tiến độ qua khoảng nghỉ dài hơn retention, cần cấu hình retention phù hợp hoặc lưu checkpoint nghiệp vụ riêng.
+This is important for scheduled batch consumers. If progress must survive pauses longer than the retention period, configure an appropriate retention or persist a separate business checkpoint.
 
-### 6.2. Retention và compaction phối hợp
+### 6.2. How Retention and Compaction Work Together
 
-Offset record được compact theo key để giữ giá trị mới nhất. Khi offset hết hạn, Kafka có thể ghi tombstone cho key. Tombstone được giữ trong khoảng thời gian cần thiết rồi có thể bị cleaner loại bỏ. Vì vậy, quan sát file log vật lý ngay sau khi offset hết hạn không nhất thiết thấy dung lượng giảm tức thì.
+Offset records are compacted by key to retain the latest value. When an offset expires, Kafka can write a tombstone for the key. The tombstone is kept for the required period and can then be removed by the cleaner. Consequently, inspecting physical log files immediately after an offset expires does not necessarily show an immediate drop in disk usage.
 
-Không nên tự xóa record hoặc file của __consumer_offsets để ép group reset. Dùng Admin API hoặc kafka-consumer-groups.sh để thay đổi committed offset theo cách được hỗ trợ.
+Do not manually delete records or files of `__consumer_offsets` to force a group reset. Use the Admin API or `kafka-consumer-groups.sh` to alter committed offsets in a supported way.
 
-## 7. Cấu hình internal offsets topic
+## 7. Configuring the Internal Offsets Topic
 
-Một số broker setting minh họa:
+Illustrative broker settings:
 
 ~~~properties
-# Giá trị ví dụ cho cụm production có ít nhất ba broker.
+# Example values for a production cluster with at least three brokers.
 offsets.topic.num.partitions=50
 offsets.topic.replication.factor=3
 offsets.retention.minutes=10080
@@ -257,41 +257,41 @@ offsets.retention.check.interval.ms=600000
 offsets.commit.timeout.ms=5000
 ~~~
 
-10080 phút tương đương bảy ngày. Đây chỉ là ví dụ cấu hình; cần xem workload, batch schedule và yêu cầu giữ offset của tổ chức.
+10080 minutes corresponds to seven days. This is only a configuration example; consider workload, batch schedules, and organizational offset retention requirements.
 
-Với lab một broker, cấu hình replication factor phải phù hợp:
+For a single-broker lab, configure an appropriate replication factor:
 
 ~~~properties
 offsets.topic.replication.factor=1
 ~~~
 
-Không dùng replication factor bằng một cho production nếu cần khả năng chịu lỗi broker. Với cụm hiện hữu, kiểm tra internal topic đã được tạo với số partition/replica nào trước khi thay đổi cấu hình broker; thay đổi default không tự động tái cấu trúc topic đã tồn tại.
+Do not use a replication factor of 1 in production if broker fault tolerance is needed. For an existing cluster, check what partition count and replication factor the internal topic was created with before changing broker settings; changing defaults does not automatically restructure an already-created topic.
 
-## 8. Kiểm tra committed offset bằng Kafka CLI
+## 8. Inspecting Committed Offsets with the Kafka CLI
 
-### 8.1. Xem offset và lag của group
+### 8.1. Viewing Group Offsets and Lag
 
 ~~~bash
 kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
   --describe --group order-projection
 ~~~
 
-Kết quả thường có các cột:
+The output typically includes these columns:
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 |---|---|
-| TOPIC | Topic consumer group đang đọc |
-| PARTITION | Partition tương ứng |
-| CURRENT-OFFSET | Committed offset hiện tại |
-| LOG-END-OFFSET | Vị trí cuối log |
-| LAG | Chênh lệch giữa log end offset và committed offset theo cách CLI tính |
-| CONSUMER-ID | Consumer đang được gán partition |
-| HOST | Host của consumer |
+| TOPIC | Topic the consumer group is reading |
+| PARTITION | Corresponding partition |
+| CURRENT-OFFSET | Current committed offset |
+| LOG-END-OFFSET | End position of the log |
+| LAG | Difference between log end offset and committed offset as calculated by the CLI |
+| CONSUMER-ID | Consumer currently assigned the partition |
+| HOST | Host of the consumer |
 | CLIENT-ID | Client ID |
 
-Lag cao có thể do consumer xử lý chậm, không commit, group đang rebalance hoặc producer ghi nhanh hơn tốc độ xử lý. Đọc committed offset cùng log end offset để phân biệt tiến độ xử lý với tốc độ phát sinh dữ liệu.
+High lag can result from slow consumer processing, failure to commit, ongoing group rebalances, or producers writing faster than processing speed. Read the committed offset alongside the log end offset to distinguish processing progress from data ingestion rate.
 
-### 8.2. Xem trạng thái group và member
+### 8.2. Viewing Group State and Members
 
 ~~~bash
 kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
@@ -303,35 +303,35 @@ kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
   --describe --group order-projection --members --verbose
 ~~~
 
-Các tùy chọn hiển thị phụ thuộc phiên bản Kafka. Dùng script cùng phiên bản với cluster và kiểm tra --help khi cần.
+Display options depend on the Kafka version. Use the CLI script matching your cluster version and check `--help` when needed.
 
-### 8.3. Xem internal topic
+### 8.3. Inspecting the Internal Topic
 
-Quản trị viên có thể mô tả topic nội bộ để kiểm tra partition, leader, replica và ISR:
+Administrators can describe the internal topic to inspect partitions, leaders, replicas, and ISRs:
 
 ~~~bash
 kafka-topics.sh --bootstrap-server localhost:9092 \
   --describe --topic __consumer_offsets
 ~~~
 
-Đây là thao tác quan sát. Không dùng console producer/consumer để ghi trực tiếp vào internal topic và không thay đổi cấu trúc key/value nội bộ.
+This is an observation-only operation. Do not use a console producer/consumer to write directly to the internal topic, and do not alter the internal key/value structure.
 
-## 9. Reset offset để replay dữ liệu
+## 9. Resetting Offsets to Replay Data
 
-Reset offset thay đổi committed position của consumer group. Nó không xóa record trong topic và cũng không tạo bản sao record. Khi consumer đọc lại từ offset cũ, ứng dụng sẽ xử lý lại các record đó; side effect có thể lặp nếu consumer không idempotent.
+Resetting offsets changes the committed position of a consumer group. It does not delete records in the topic and does not create duplicate records. When consumers re-read from an older offset, the application will reprocess those records; side effects may repeat if the consumer is not idempotent.
 
-### 9.1. Điều kiện trước khi reset
+### 9.1. Prerequisites Before Resetting
 
-- Dừng tất cả consumer đang thuộc group cần reset.
-- Xác nhận đúng group ID, topic và partition.
-- Kiểm tra retention: offset đích phải còn nằm trong phạm vi dữ liệu có thể đọc.
-- Xem xét tác động lặp lên database, API, email hoặc hệ thống downstream.
-- Ghi lại offset hiện tại để có thể phục hồi.
-- Chạy --dry-run trước khi dùng --execute.
+- Stop all consumers belonging to the group being reset.
+- Confirm the exact group ID, topic, and partition.
+- Check retention: the target offset must still fall within the readable data range.
+- Assess duplicate impact on databases, APIs, emails, or downstream systems.
+- Record current offsets so you can restore them if needed.
+- Run `--dry-run` before using `--execute`.
 
-### 9.2. Reset về earliest
+### 9.2. Resetting to Earliest
 
-Xem trước thay đổi:
+Preview the change:
 
 ~~~bash
 kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
@@ -340,7 +340,7 @@ kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
   --reset-offsets --to-earliest --dry-run
 ~~~
 
-Thực thi sau khi xác nhận:
+Execute after confirmation:
 
 ~~~bash
 kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
@@ -349,7 +349,7 @@ kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
   --reset-offsets --to-earliest --execute
 ~~~
 
-### 9.3. Reset theo offset cụ thể
+### 9.3. Resetting to a Specific Offset
 
 ~~~bash
 kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
@@ -358,7 +358,7 @@ kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
   --reset-offsets --to-offset 100 --dry-run
 ~~~
 
-Sau khi kiểm tra kết quả:
+After verifying the result:
 
 ~~~bash
 kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
@@ -367,17 +367,17 @@ kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
   --reset-offsets --to-offset 100 --execute
 ~~~
 
-### 9.4. Reset theo thời gian hoặc dịch chuyển tương đối
+### 9.4. Resetting by Time or Relative Shift
 
-Kafka CLI ở các phiên bản hỗ trợ có thể reset theo timestamp (--to-datetime), dịch chuyển offset (--shift-by) hoặc các lựa chọn khác. Kiểm tra kafka-consumer-groups.sh --help của phiên bản đang dùng trước khi chạy.
+In supported versions, the Kafka CLI can reset by timestamp (`--to-datetime`), shift offsets (`--shift-by`), or use other options. Check `kafka-consumer-groups.sh --help` for your version before running.
 
-Reset offset là thao tác ảnh hưởng dữ liệu nghiệp vụ ở downstream vì record có thể được xử lý lại. Không chạy reset trên group đang hoạt động; consumer đang chạy có thể tiếp tục dùng position trong bộ nhớ và commit đè lên offset vừa reset.
+Resetting offsets affects downstream business data because records may be reprocessed. Do not run a reset on an active group; running consumers may continue using in-memory positions and commit over the newly reset offsets.
 
-## 10. Commit offset bằng Java Consumer API
+## 10. Committing Offsets with the Java Consumer API
 
-### 10.1. Commit đồng bộ
+### 10.1. Synchronous Commit
 
-Với enable.auto.commit=false, ứng dụng chủ động commit sau khi xử lý record thành công:
+With `enable.auto.commit=false`, the application explicitly commits after successfully processing records:
 
 ~~~java
 Properties props = new Properties();
@@ -402,11 +402,11 @@ while (running) {
 }
 ~~~
 
-commitSync() commit các offset hiện tại của consumer. Ví dụ này giả định tất cả record trả về trong poll đã xử lý thành công. Nếu một record lỗi và ứng dụng vẫn commit toàn bộ batch, record lỗi có thể bị bỏ qua sau restart.
+`commitSync()` commits the consumer's current offsets. This example assumes all records returned in `poll()` were processed successfully. If one record fails and the application still commits the entire batch, the failed record may be skipped after a restart.
 
-### 10.2. Commit offset cụ thể theo partition
+### 10.2. Committing Specific Offsets per Partition
 
-Ứng dụng có thể tự tạo map offset:
+The application can construct an offset map directly:
 
 ~~~java
 TopicPartition partition = new TopicPartition("orders", 0);
@@ -420,9 +420,9 @@ Map<TopicPartition, OffsetAndMetadata> offsets = Map.of(
 consumer.commitSync(offsets);
 ~~~
 
-Giá trị 42 là vị trí tiếp theo cần đọc. Nếu record vừa xử lý có offset 41, commit offset 42.
+The value 42 is the next position to read. If the record just processed has offset 41, commit offset 42.
 
-### 10.3. Commit bất đồng bộ
+### 10.3. Asynchronous Commit
 
 ~~~java
 consumer.commitAsync((offsets, exception) -> {
@@ -435,9 +435,9 @@ consumer.commitAsync((offsets, exception) -> {
 });
 ~~~
 
-commitAsync() không chặn thread chờ broker phản hồi. Ứng dụng cần xử lý lỗi trong callback và tránh gửi các commit cũ có thể ghi đè tiến độ mới hơn. Khi shutdown hoặc tại ranh giới cần chắc chắn commit cuối, có thể dùng commitSync() theo lifecycle thích hợp.
+`commitAsync()` does not block the thread waiting for the broker response. The application needs to handle errors in the callback and avoid sending stale commits that could overwrite newer progress. On shutdown or at boundaries where a final commit must be guaranteed, `commitSync()` can be used according to the appropriate lifecycle.
 
-### 10.4. Kiểm tra committed offset bằng API
+### 10.4. Checking Committed Offsets via API
 
 ~~~java
 Set<TopicPartition> partitions = Set.of(
@@ -455,24 +455,24 @@ if (metadata != null) {
 }
 ~~~
 
-Consumer API cũng cung cấp position(partition) để đọc position hiện tại trong phiên consumer. So sánh position() và committed() giúp phát hiện consumer đã fetch/xử lý tiến xa hơn mức đã lưu hay chưa.
+The Consumer API also provides `position(partition)` to read the current position in the consumer session. Comparing `position()` and `committed()` helps detect whether the consumer has fetched/processed further ahead than what has been saved.
 
-## 11. Spring Kafka và commit lifecycle
+## 11. Spring Kafka and the Commit Lifecycle
 
-Spring Kafka listener container quản lý vòng poll và offset commit. AckMode xác định thời điểm container commit offset dựa trên xử lý listener.
+The Spring Kafka listener container manages the poll loop and offset commits. `AckMode` determines when the container commits offsets based on listener processing.
 
-Một số chế độ phổ biến:
+Common modes:
 
-| AckMode | Hành vi tổng quát |
+| AckMode | General Behavior |
 |---|---|
-| RECORD | Commit sau khi listener xử lý thành công từng record |
-| BATCH | Commit sau khi xử lý thành công toàn bộ batch được poll |
-| TIME | Commit theo thời gian khi có record đã xử lý |
-| COUNT | Commit sau số lượng record đã xử lý được cấu hình |
-| MANUAL | Listener chủ động acknowledge; container thực hiện commit theo semantics của mode |
-| MANUAL_IMMEDIATE | Commit ngay khi acknowledge trong điều kiện phù hợp với thread/container |
+| RECORD | Commit after the listener successfully processes each individual record |
+| BATCH | Commit after successfully processing the entire polled batch |
+| TIME | Commit on a time interval when records have been processed |
+| COUNT | Commit after a configured number of processed records |
+| MANUAL | The listener explicitly acknowledges; the container performs the commit according to the mode's semantics |
+| MANUAL_IMMEDIATE | Commit immediately upon acknowledgment when thread/container conditions allow |
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~yaml
 spring:
@@ -493,15 +493,15 @@ public void consume(ConsumerRecord<String, String> record) {
 }
 ~~~
 
-Với AckMode.RECORD, container commit sau khi listener xử lý record thành công theo cơ chế quản lý lỗi của container. Nếu listener ném exception, error handler và retry policy sẽ quyết định record được thử lại, recover hay chuyển sang dead-letter topic.
+With `AckMode.RECORD`, the container commits after the listener successfully processes a record according to the container's error handling mechanism. If the listener throws an exception, the error handler and retry policy determine whether the record is retried, recovered, or sent to a dead-letter topic.
 
-Không bật enable.auto.commit=true đồng thời kỳ vọng Spring listener container hoàn toàn kiểm soát commit. Hãy để container quản lý commit theo AckMode trong cấu hình thông thường của Spring Kafka.
+Do not enable `enable.auto.commit=true` while expecting the Spring listener container to fully control commits. Let the container manage commits via `AckMode` in standard Spring Kafka configurations.
 
-## 12. Kafka transaction và committed offset
+## 12. Kafka Transactions and Committed Offsets
 
-Với consume-transform-produce, Kafka có thể commit output record và input offset trong cùng một Kafka transaction. Điều này giúp consumer downstream không thấy output đã commit nếu transaction chưa hoàn tất.
+For consume-transform-produce flows, Kafka can commit output records and input offsets within the same Kafka transaction. This prevents downstream consumers from seeing committed output if the transaction has not completed.
 
-Ví dụ khái niệm với Kafka Java client:
+Conceptual example with the Kafka Java client:
 
 ~~~java
 producer.beginTransaction();
@@ -515,88 +515,88 @@ producer.sendOffsetsToTransaction(offsets, consumer.groupMetadata());
 producer.commitTransaction();
 ~~~
 
-Consumer input cần tắt auto commit và consumer downstream thường dùng isolation.level=read_committed để chỉ đọc record thuộc transaction đã commit. Producer cần transactional.id được cấu hình đúng và được khởi tạo transaction theo API.
+The input consumer should disable auto commit, and downstream consumers typically use `isolation.level=read_committed` to read only records from committed transactions. The producer requires a properly configured `transactional.id` and transaction initialization via the API.
 
-Transaction Kafka có thể phối hợp output topic và committed offset trong Kafka. Nó không tự bao gồm database bên ngoài; nếu listener cập nhật database, hãy xem xét outbox/inbox hoặc cơ chế idempotency riêng.
+A Kafka transaction can coordinate output topics and committed offsets within Kafka. It does not automatically include external databases; if the listener updates a database, consider outbox/inbox or a separate idempotency mechanism.
 
-## 13. Sự cố thường gặp liên quan đến __consumer_offsets
+## 13. Common Issues Related to __consumer_offsets
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Investigation Direction |
 |---|---|---|
-| Consumer restart đọc lại nhiều record | Offset chưa commit hoặc commit sau xử lý bị lỗi | So sánh committed offset với position và log nghiệp vụ |
-| Consumer bỏ qua record | Commit offset quá sớm hoặc commit vượt qua record chưa xử lý | Kiểm tra commit logic, batch và async processing |
-| Group không tìm được coordinator | Broker giữ coordinator hoặc partition offsets topic gặp sự cố | Kiểm tra broker availability, leader/ISR của internal topic |
-| Offset commit timeout | Coordinator quá tải, replication chậm hoặc internal topic thiếu ISR | Kiểm tra broker request latency, ISR và disk/network |
-| Group mới đọc từ đầu/cuối ngoài dự kiến | Không có committed offset hợp lệ và auto.offset.reset được áp dụng | Kiểm tra retention, group ID và reset policy |
-| Batch job chạy lại không tiếp tục tiến độ cũ | Offset group đã hết retention | Kiểm tra offsets.retention.minutes và lịch chạy |
-| Lag tăng dù consumer vẫn xử lý | Commit chậm hoặc không commit | Kiểm tra AckMode, commit callback và exception |
-| Reset offset không có tác dụng như mong đợi | Consumer group vẫn đang hoạt động hoặc consumer commit lại position cũ | Dừng toàn bộ member, reset rồi xác minh trước khi restart |
+| Consumer restarts and re-reads many records | Offsets were not committed or post-processing commit failed | Compare committed offset with position and business logs |
+| Consumer skips records | Committed offset too early or committed past unprocessed records | Inspect commit logic, batching, and async processing |
+| Group cannot find coordinator | Broker holding coordinator or offsets topic partition has issues | Check broker availability and internal topic leader/ISR |
+| Offset commit timeout | Coordinator overloaded, slow replication, or internal topic missing ISR | Check broker request latency, ISR, and disk/network |
+| New group reads from start/end unexpectedly | No valid committed offset and `auto.offset.reset` was applied | Check retention, group ID, and reset policy |
+| Re-run batch job does not resume old progress | Group offsets expired past retention | Check `offsets.retention.minutes` and run schedule |
+| Lag grows even though consumer is still processing | Slow commits or not committing | Check `AckMode`, commit callbacks, and exceptions |
+| Offset reset does not take effect as expected | Consumer group is still active or consumer overwrote with old position | Stop all members, reset, then verify before restarting |
 
-Không xóa hoặc sửa trực tiếp __consumer_offsets để xử lý các lỗi trên. Hãy kiểm tra coordinator, internal topic replication, commit response và consumer group bằng công cụ hỗ trợ.
+Do not delete or edit `__consumer_offsets` directly to fix these issues. Inspect the coordinator, internal topic replication, commit responses, and consumer group using supported tools.
 
-## 14. Quy trình vận hành an toàn khi replay
+## 14. Safe Operational Workflow for Replay
 
-Trước khi replay một group:
+Before replaying a group:
 
-1. Xác định chính xác group ID, topic và partition cần đọc lại.
-2. Kiểm tra committed offset hiện tại và log end offset.
-3. Xác nhận dữ liệu từ offset đích vẫn còn trong retention.
-4. Dừng tất cả consumer thuộc group.
-5. Xuất/lưu lại offset hiện tại hoặc ghi lại kết quả dry-run.
-6. Chạy reset với --dry-run.
-7. Đánh giá side effect lặp ở database, API và hệ thống downstream.
-8. Thực thi reset bằng --execute.
-9. Kiểm tra lại committed offset sau reset.
-10. Khởi động consumer và giám sát lag, throughput, lỗi xử lý.
+1. Identify the exact group ID, topic, and partitions to re-read.
+2. Check current committed offsets and log end offsets.
+3. Confirm data from the target offset is still within retention.
+4. Stop all consumers belonging to the group.
+5. Export/save current offsets or record the dry-run output.
+6. Run the reset with `--dry-run`.
+7. Evaluate duplicate side effects on databases, APIs, and downstream systems.
+8. Execute the reset with `--execute`.
+9. Verify committed offsets again after the reset.
+10. Start the consumers and monitor lag, throughput, and processing errors.
 
-Nếu cần replay mà vẫn giữ luồng production hoạt động, cân nhắc tạo consumer group mới với group ID riêng. Group mới có tiến độ độc lập và không làm thay đổi committed offset của group production. Tuy nhiên, downstream vẫn có thể nhận lại cùng sự kiện và cần idempotency.
+If you need to replay while keeping the production stream running, consider creating a new consumer group with a separate group ID. The new group has independent progress and does not alter the production group's committed offsets. However, downstream systems may still receive the same events again and require idempotency.
 
-## 15. Bài tập thực hành và câu hỏi tự kiểm tra
+## 15. Hands-on Exercises and Self-Check Questions
 
-### Bài tập 1: Quan sát vòng đời committed offset
+### Exercise 1: Observe the Committed Offset Lifecycle
 
-1. Tạo topic orders-lab có hai partition.
-2. Chạy consumer group offset-lab với auto commit tắt.
-3. Đọc và xử lý một số record rồi commit.
-4. Dừng consumer và dùng CLI xem committed offset.
-5. Khởi động lại cùng group và xác nhận consumer tiếp tục từ offset đã commit.
+1. Create a topic `orders-lab` with two partitions.
+2. Run a consumer group `offset-lab` with auto commit disabled.
+3. Read and process several records, then commit.
+4. Stop the consumer and use the CLI to inspect committed offsets.
+5. Restart the same group and confirm the consumer resumes from the committed offset.
 
-### Bài tập 2: So sánh position và committed offset
+### Exercise 2: Compare Position and Committed Offset
 
-1. Đọc nhiều record nhưng chỉ commit một phần.
-2. Ghi log consumer.position(partition) và consumer.committed(partitions).
-3. Dừng process trước commit tiếp theo.
-4. Khởi động lại và quan sát record được đọc lại.
-5. Giải thích sự khác nhau giữa position trong RAM và offset lưu trong broker.
+1. Read multiple records but commit only partially.
+2. Log `consumer.position(partition)` and `consumer.committed(partitions)`.
+3. Stop the process before the next commit.
+4. Restart and observe which records are re-read.
+5. Explain the difference between position in RAM and offsets stored on the broker.
 
-### Bài tập 3: Reset và replay
+### Exercise 3: Reset and Replay
 
-1. Dừng toàn bộ consumer của group offset-lab.
-2. Chạy reset về earliest với --dry-run.
-3. Kiểm tra topic, partition và offset đích.
-4. Thực thi reset trong môi trường lab.
-5. Khởi động consumer và quan sát dữ liệu được đọc lại.
-6. Kiểm tra downstream có xử lý trùng hay không.
+1. Stop all consumers in group `offset-lab`.
+2. Run a reset to earliest with `--dry-run`.
+3. Verify the target topic, partitions, and offsets.
+4. Execute the reset in the lab environment.
+5. Start the consumer and observe the data being re-read.
+6. Check whether downstream exhibits duplicate processing.
 
-### Bài tập 4: Retention của group không hoạt động
+### Exercise 4: Retention of an Inactive Group
 
-1. Dùng môi trường lab và cấu hình offsets retention ngắn.
-2. Chạy batch consumer, commit offset rồi dừng group.
-3. Quan sát trạng thái group và committed offset qua thời gian.
-4. Khởi động lại sau khi offset hết hạn nếu có thể quan sát trong phiên bản đang dùng.
-5. Giải thích vai trò của auto.offset.reset.
+1. Use a lab environment configured with short offsets retention.
+2. Run a batch consumer, commit offsets, and stop the group.
+3. Observe group state and committed offsets over time.
+4. Restart after offsets expire if observable in your version.
+5. Explain the role of `auto.offset.reset`.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. __consumer_offsets lưu những loại metadata nào?
-2. Group coordinator được liên kết với partition offsets topic ra sao?
-3. Vì sao committed offset là vị trí tiếp theo cần đọc?
-4. Consumer position khác committed offset như thế nào?
-5. Log compaction giúp internal offsets topic quản lý dữ liệu ra sao?
-6. Khi nào committed offset của group không hoạt động có thể hết hạn?
-7. auto.offset.reset có được áp dụng mỗi lần consumer restart không?
-8. Vì sao phải dừng consumer trước khi reset offset?
-9. Reset offset có xóa record trong topic không?
-10. Kafka transaction có thể commit output record và input offset cùng nhau như thế nào?
+1. What types of metadata does `__consumer_offsets` store?
+2. How is the group coordinator associated with a partition of the offsets topic?
+3. Why is the committed offset the next position to read?
+4. How does consumer position differ from committed offset?
+5. How does log compaction help the internal offsets topic manage data?
+6. When can committed offsets of an inactive group expire?
+7. Is `auto.offset.reset` applied on every consumer restart?
+8. Why must consumers be stopped before resetting offsets?
+9. Does resetting offsets delete records in the topic?
+10. How can a Kafka transaction commit output records and input offsets together?
 
-Khi hiểu __consumer_offsets là nơi Kafka lưu tiến độ và metadata của consumer group, người vận hành có thể kiểm tra commit, khôi phục consumer sau restart và replay dữ liệu có kiểm soát mà không can thiệp trực tiếp vào internal log.
+Understanding `__consumer_offsets` as the place where Kafka stores consumer group progress and metadata allows operators to inspect commits, recover consumers after restarts, and perform controlled data replays without directly touching internal logs.

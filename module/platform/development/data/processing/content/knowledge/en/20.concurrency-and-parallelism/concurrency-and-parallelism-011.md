@@ -1,25 +1,25 @@
-# Hủy tác vụ và thu hồi tài nguyên khi một nhánh lỗi
+# Canceling Tasks and Reclaiming Resources When One Branch Fails
 
-> **Chương:** Đồng thời và song song  
+> **Chapter:** Concurrency and Parallelism  
 > **Module:** DATA_PROCESSING  
-> **Mục tiêu:** Thiết kế pipeline có nhiều nhánh đồng thời để khi một nhánh lỗi, hệ thống quyết định đúng phạm vi thất bại, yêu cầu các nhánh liên quan dừng có kiểm soát, giải phóng tài nguyên, không công bố kết quả thiếu và có thể phục hồi từ ranh giới dữ liệu đã commit.
+> **Goal:** Design pipelines with multiple concurrent branches so that when one branch fails, the system determines the exact failure scope, signals related branches to stop cleanly, releases resources, never publishes incomplete results, and recovers cleanly from committed data boundaries.
 
-Trong DATA_PROCESSING, một lô giao dịch có thể được chia theo ngày, productId hoặc shard rồi xử lý song song bằng Java Collections, Stream API và nhiều worker. Sau khi các nhánh hoàn thành, pipeline ghép kết quả, group và aggregate để công bố báo cáo. Nhưng điều gì xảy ra nếu **nhánh C phát hiện một dòng số tiền không hợp lệ** trong khi nhánh A và B vẫn đang tính?
+In DATA_PROCESSING, a transaction batch may be split by date, `productId`, or shard and processed in parallel using Java Collections, the Stream API, and multiple workers. Once branches finish, the pipeline merges results, groups, and aggregates to publish a report. Yet what happens if **branch C encounters an invalid monetary amount** while branches A and B are still computing?
 
-Một cách xử lý sai là bắt exception ở C, cho A và B chạy tiếp rồi công bố tổng của hai nhánh như thể toàn bộ lô đã thành công. Cách xử lý sai khác là bỏ qua exception, không hủy các tác vụ đã chạy, khiến thread, kết nối, cursor hoặc memory buffer tiếp tục tồn tại sau khi coordinator trả lỗi.
+One wrong response is catching C's exception, letting A and B finish, and publishing their two-branch total as if the entire batch succeeded. Another wrong response is letting exceptions propagate without canceling active tasks, leaving threads, connections, cursors, or memory buffers dangling after the coordinator errors out.
 
-Bài toán có hai vế độc lập nhưng phải phối hợp:
+The problem has two distinct halves that must work together:
 
-1. **Hủy công việc đúng phạm vi:** Những tác vụ nào phải dừng, những tác vụ nào vẫn có thể tiếp tục và ở thời điểm nào được coi là hoàn thành?
-2. **Thu hồi tài nguyên và giữ nhất quán:** Ai có trách nhiệm đóng kết nối, file, stream, transaction, lock, buffer; kết quả đã ghi phải được xử lý thế nào khi hủy?
+1. **Scoped cancellation:** Which tasks must stop, which may continue, and when is termination actually reached?
+2. **Resource cleanup and consistency:** Who is responsible for closing connections, files, streams, transactions, locks, and buffers; and how should already-written outputs be handled on cancellation?
 
-Một lời gọi cancel() không thay thế được rollback, checkpoint, idempotency, hay bằng chứng worker đã thực sự dừng.
+Calling `cancel()` does not substitute for rollbacks, checkpoints, idempotency, or verification that workers actually stopped.
 
-## 1. Đồng thời, song song và các nhánh phụ thuộc nhau
+## 1. Concurrency, Parallelism, and Dependent Branches
 
-**Concurrency** cho phép nhiều công việc cùng tiến triển theo cách xen kẽ. **Parallelism** cho phép nhiều công việc thực thi thực sự cùng lúc trên nhiều lõi hoặc worker. Trong cả hai trường hợp, một sự cố phải được lan truyền đúng tới những công việc có quan hệ phụ thuộc.
+**Concurrency** lets multiple tasks progress by interleaving. **Parallelism** executes multiple tasks truly simultaneously on multiple cores or workers. In both cases, a failure must propagate cleanly to dependent tasks.
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart TD
@@ -36,46 +36,46 @@ flowchart TD
     K --> Q["Record failure or quarantine"]
 ~~~
 
-Với một báo cáo cần đầy đủ cả ba shard, A, B và C là **ba thành phần của một đơn vị hoàn tất**. Nếu C không thể tạo kết quả hợp lệ, coordinator không được coi A+B là báo cáo cuối.
+For a report requiring all three shards, A, B, and C form **three parts of a single unit of completion**. If C cannot produce a valid result, the coordinator must never treat A+B as the final report.
 
-Tuy nhiên, không phải mọi nhánh trong hệ thống đều có cùng mức phụ thuộc. Một nhánh metrics bổ sung thất bại có thể không cần hủy nhánh thanh toán chính, miễn hợp đồng cho phép bỏ nhánh đó. Vì thế bước đầu tiên không phải gọi cancel toàn bộ; trước hết phải **định nghĩa failure domain**.
+However, not every branch shares the same dependency level. An auxiliary metrics branch failing might not require canceling the main payment pipeline, provided the contract allows dropping that branch. Therefore, the first step is not canceling everything; first **define the failure domain**.
 
-### Bốn trạng thái cần tách riêng
+### Four states to keep distinct
 
-| Thuật ngữ | Ý nghĩa | Không đồng nghĩa với |
+| Term | Meaning | Does NOT mean |
 | --- | --- | --- |
-| Task failed | Một tác vụ không hoàn thành công việc dự kiến | Mọi sibling đã dừng |
-| Cancellation requested | Coordinator đã yêu cầu dừng | Tác vụ đã kết thúc |
-| Resource released | Tài nguyên không còn bị giữ | Side effect ngoài hệ đã rollback |
-| Batch/revision failed | Đơn vị nghiệp vụ chưa đạt điều kiện công bố | Mọi kết quả staging đã tự động bị xóa |
+| Task failed | A task failed to complete its intended work | All siblings have stopped |
+| Cancellation requested | Coordinator asked tasks to stop | Tasks have finished executing |
+| Resource released | Resource is no longer held | External side effects were rolled back |
+| Batch/revision failed | Business unit failed publication conditions | All staging outputs were automatically deleted |
 
-Một Future báo isCancelled không chứng minh tác vụ đang chạy đã kịp giải phóng file hoặc ngừng gọi API. Phải có quy trình **yêu cầu hủy → tác vụ hợp tác dừng → đóng tài nguyên → quan sát hoàn tất → quyết định publish/retry**.
+A `Future` reporting `isCancelled` does not prove a running task has closed files or stopped calling APIs. You need a lifecycle: **request cancel → cooperative task stop → close resources → confirm termination → decide publish/retry**.
 
-## 2. Chọn chính sách lỗi cho từng dạng pipeline
+## 2. Choosing Failure Policies per Pipeline Type
 
-| Chính sách | Khi phù hợp | Điều kiện không được bỏ qua |
+| Policy | When suitable | Condition never to skip |
 | --- | --- | --- |
-| **Fail-fast toàn bộ lô** | Báo cáo yêu cầu đủ mọi shard | Không publish partial; cancel siblings và giữ nguồn để retry |
-| **Fail-isolated theo shard** | Mỗi partition có output độc lập | Shard lỗi không được đánh dấu thành công; upstream/downstream biết phần thiếu |
-| **Partial result có nhãn** | Dashboard chấp nhận số tạm | Ghi rõ coverage, missing shard, revision/provisional |
-| **Quarantine từng bản ghi** | Contract cho phép bỏ dòng sai, có quyết định bền vững | Không nhầm lỗi parse với lỗi hạ tầng; đối soát đủ raw |
-| **Retry có giới hạn** | Timeout mạng, lỗi DB tạm thời | Backoff, deadline, idempotency, tránh retry storm |
-| **Fallback/degraded mode** | Một enrichment phụ không bắt buộc | Output phải ghi trạng thái thiếu enrichment, không bịa giá trị đúng |
-| **Compensation/saga** | Nhiều side effects đã commit ở hệ khác nhau | Có operationId và thao tác bù theo nghiệp vụ, không gọi cancel thay rollback |
+| **Fail-fast entire batch** | Report requires every shard | Never publish partials; cancel siblings and preserve source for retry |
+| **Shard-isolated failure** | Each partition produces independent output | Failed shard never marked succeeded; upstream/downstream aware of gap |
+| **Labeled partial result** | Dashboard tolerates interim numbers | Explicitly tag coverage, missing shards, and revision/provisional |
+| **Per-record quarantine** | Contract permits dropping invalid rows with durable audit | Never confuse parse errors with infra errors; reconcile raw totals |
+| **Bounded retry** | Network timeouts, transient DB errors | Backoff, deadlines, idempotency, avoid retry storms |
+| **Fallback/degraded mode** | Optional enrichment fails | Output marks missing enrichment; never fabricate valid values |
+| **Compensation/saga** | Side effects already committed across systems | Use `operationId` and business compensation; cancel is not rollback |
 
-Trong ví dụ chính, ta chọn **fail-fast và all-or-nothing ở mức publish**: chỉ khi cả A, B, C thành công, tổng và số dòng mới được hợp nhất và công bố. Một tác vụ lỗi sẽ làm coordinator yêu cầu dừng những tác vụ còn lại.
+In our main example, we pick **fail-fast and publish-level all-or-nothing**: only when A, B, and C all succeed are totals and counts merged and published. Any branch failure triggers coordinator cancellation of remaining tasks.
 
-**All-or-nothing ở mức publish** không có nghĩa một transaction đã bao trùm tất cả worker. Có thể đã có output staging của A và B; chúng chỉ không được chuyển thành bản đang phục vụ nếu validation toàn lô thất bại.
+**Publish-level all-or-nothing** does not mean one transaction spans every worker. Staging outputs from A and B may already exist; they simply must not promote to serving status if batch validation fails.
 
-### Định nghĩa rõ các nhánh tùy chọn
+### Clearly defining optional branches
 
-Giả sử nhánh gửi email báo cáo thất bại nhưng tính và ghi doanh thu vẫn thành công. Có thể không cần hủy tính toán nếu email là tác vụ **downstream retryable** và kết quả đã được lưu cùng một outbox. Trái lại, nếu nhánh kiểm tra tính hợp lệ khoản tiền phát hiện conflict, mọi kết quả được tổng hợp từ số tiền ấy phải bị chặn công bố.
+Suppose a report-emailing branch fails after revenue computation and persistence succeeded. You might not cancel computation if emailing is a **downstream retryable** task backed by an outbox. Conversely, if a payment-amount validation branch detects a conflict, every aggregate incorporating that amount must be blocked from publication.
 
-Không có chính sách hủy hợp lệ nào được suy ra chỉ từ tên class hoặc việc dùng CompletableFuture. Chính **hợp đồng kết quả** quyết định điều gì là lỗi fatal, recoverable hay optional.
+No valid cancellation policy follows from a class name or merely using `CompletableFuture`. The **output contract** dictates which errors are fatal, recoverable, or optional.
 
-## 3. Sự kiện lỗi phải dẫn tới một chu trình đóng có điểm kết thúc
+## 3. Failures Must Drive a Closed Lifecycle with a Terminal State
 
-Một chu trình lỗi tối thiểu có thể được biểu diễn:
+A minimal failure lifecycle:
 
 ~~~mermaid
 stateDiagram-v2
@@ -92,26 +92,26 @@ stateDiagram-v2
     ESCALATED --> FAILED: Isolate or fence remaining tasks
 ~~~
 
-**CANCELLING** là một trạng thái quá độ, không phải kết quả cuối cùng. Nếu một nhánh bị kẹt trong I/O không phản hồi interruption, hệ thống phải có deadline cho shutdown và biện pháp cách ly/fencing ở tầng hệ thống.
+**CANCELLING** is a transitional state, not a final outcome. If a branch stalls in I/O ignoring interruption, enforce a shutdown deadline plus system-level isolation/fencing.
 
-### Những điều coordinator phải quản lý
+### What the coordinator must track
 
-- **Nhóm tác vụ:** Tác vụ thuộc input snapshot, batchId, chunkId và output revision nào?
-- **Điều kiện thành công:** Có cần cả ba shard và đầy đủ các side outputs hay không?
-- **Nguyên nhân đầu tiên:** Nhánh nào thất bại, do dữ liệu hay hạ tầng?
-- **Các lỗi thứ cấp:** Sibling bị interrupt, close() lỗi hoặc sink timeout; cần giữ dấu vết không che nguyên nhân chính.
-- **Danh sách tài nguyên:** Executor, connection, transaction, file reader, stream, queue, memory buffer và state store.
-- **Ranh giới tiến độ:** Offset/chunk nào đã commit an toàn trước lỗi?
-- **Trạng thái đầu ra:** Staging nào được phép reuse, phải discard, hoặc cần replay?
-- **Deadline hủy:** Có cho phép worker cũ ghi tiếp sau khi coordinator đã tuyên bố thất bại không?
+- **Task group:** which input snapshot, `batchId`, `chunkId`, and output revision do tasks belong to?
+- **Success criteria:** are all three shards and all required side outputs mandatory?
+- **Root cause:** which branch failed, and was it data or infrastructure?
+- **Secondary errors:** sibling interrupts, `close()` errors, or sink timeouts; preserve traces without masking the root cause.
+- **Resource inventory:** executors, connections, transactions, file readers, streams, queues, memory buffers, and state stores.
+- **Progress boundary:** which offsets/chunks committed safely before failure?
+- **Output status:** which staging outputs are reusable, must be discarded, or need replay?
+- **Cancellation deadline:** could an old worker write after the coordinator declared failure?
 
-Khi kết thúc, log cần nêu một outcome rõ: SUCCESS, FAILED, CANCELLED hoặc PARTIAL theo đúng policy. Tránh vừa trả FAILED cho caller vừa cho worker cũ tiếp tục publish sau vài giây.
+Upon completion, logs must report one clear outcome: `SUCCESS`, `FAILED`, `CANCELLED`, or `PARTIAL` per policy. Never return `FAILED` to the caller while an old worker publishes output seconds later.
 
-## 4. Cancellation là hợp tác, không phải cưỡng bức mọi thao tác
+## 4. Cancellation Is Cooperative, Not Forcible Everywhere
 
-Trong Java, **Thread.interrupt()** là một yêu cầu hợp tác dừng. Nó không cưỡng bức một thread phải chết ngay lập tức. Tác vụ cần thường xuyên kiểm tra cờ gián đoạn hoặc thực hiện những lời gọi blocking có thể bị ngắt.
+In Java, **`Thread.interrupt()`** is a cooperative stop request. It does not forcibly kill a thread immediately. Tasks must periodically check the interrupt flag or execute interruptible blocking calls.
 
-Ví dụ điểm kiểm tra:
+Checkpoint example:
 
 ~~~java
 static void checkCancellation() throws InterruptedException {
@@ -130,16 +130,16 @@ static void processRows(List<String> rows)
 }
 ~~~
 
-Việc kiểm tra thường xuyên giúp giới hạn **cancellation latency**. Tần suất kiểm tra phù hợp với số dòng, chi phí xử lý và SLA dừng; tránh kiểm tra duy nhất một lần lúc task bắt đầu.
+Checking frequently bounds **cancellation latency**. Tune check frequency to row counts, processing cost, and stop SLAs; avoid checking only once at task startup.
 
-### Phân biệt interrupt flag với InterruptedException
+### Distinguishing interrupt flag vs. `InterruptedException`
 
-- **isInterrupted():** Kiểm tra cờ interrupt của thread hiện tại, không xóa cờ.
-- **Thread.interrupted():** Kiểm tra **và xóa** cờ interrupt của thread hiện tại.
-- **InterruptedException:** Một số thao tác blocking có thể ném exception này và xóa trạng thái interrupt khi ném.
-- **Future.cancel(true):** Đánh dấu future bị hủy và **có thể** interrupt thread đang thực thi nếu executor triển khai hỗ trợ; tác vụ vẫn phải hợp tác.
+- **`isInterrupted()`:** checks the current thread's interrupt flag without clearing it.
+- **`Thread.interrupted()`:** checks **and clears** the current thread's interrupt flag.
+- **`InterruptedException`:** blocking operations may throw this and clear the interrupt flag when throwing.
+- **`Future.cancel(true)`:** marks the future canceled and **may** interrupt the executing thread if supported by the executor; the task must still cooperate.
 
-Nếu một tầng xử lý bắt InterruptedException nhưng không thể kết thúc ngay, thông thường cần **khôi phục interrupt flag** rồi trả điều khiển cho tầng gọi có trách nhiệm quản lý vòng đời:
+If a layer catches `InterruptedException` and cannot exit immediately via the method signature, typically **restore the interrupt flag** and return control to lifecycle management:
 
 ~~~java
 try {
@@ -152,28 +152,28 @@ try {
 }
 ~~~
 
-Ví dụ này phù hợp khi API ở tầng hiện tại không khai báo throws InterruptedException. Nếu API cho phép, ưu tiên truyền InterruptedException lên caller sau khi cleanup. Không bắt Exception rồi tiếp tục vòng lặp như thể sự kiện chưa bị hủy.
+This fits when the current API does not declare `throws InterruptedException`. When allowed, propagate `InterruptedException` after cleanup. Never catch `Exception` and continue looping as if nothing were canceled.
 
-**Lưu ý:** Một số thao tác blocking I/O hoặc thư viện bên thứ ba không dừng kịp theo interruption. Cần cấu hình connect/read/request timeout, đóng nguồn I/O khi hợp lệ, hoặc dùng API có cancellation thật sự. Không xây SLA dừng trên giả định mọi lời gọi mạng đều interruptible.
+**Note:** some blocking I/O or third-party libraries do not stop promptly on interruption. Configure connect/read/request timeouts, close underlying I/O handles cleanly, or use APIs with genuine cancellation. Never base stop SLAs on assuming every network call is interruptible.
 
-## 5. Resource ownership và thứ tự cleanup
+## 5. Resource Ownership and Cleanup Ordering
 
-Mọi tài nguyên cần có **chủ sở hữu rõ ràng**. Tác vụ tạo một cursor riêng phải đóng cursor đó trong finally hoặc try-with-resources. Coordinator tạo executor phải chịu trách nhiệm shutdown và đợi dừng. Một sink transaction có thể do coordinator/transaction manager sở hữu; worker không nên tự commit kết quả toàn lô khi chưa được chấp thuận.
+Every resource needs a **clear owner**. A task opening a cursor must close it in `finally` or `try-with-resources`. A coordinator creating an executor must shut it down and await termination. A sink transaction may be owned by the coordinator/transaction manager; individual workers should not commit batch-wide results prematurely.
 
-| Tài nguyên | Ai nên sở hữu? | Dọn khi lỗi thế nào? |
+| Resource | Who should own it? | Cleanup on failure |
 | --- | --- | --- |
-| File reader/InputStream | Task/chunk đã mở | try-with-resources, đóng dù parse lỗi |
-| JDBC Connection/Statement/ResultSet | Task hoặc transaction scope | Đóng theo thứ tự; rollback nếu còn transaction chưa commit |
-| HTTP response/body | Task gọi API | Đóng response; timeout request |
-| Semaphore permit | Bên đã acquire thành công | Release đúng một lần trong finally |
-| Lock | Thread đã lock | unlock trong finally, không unlock thay thread khác |
-| ExecutorService | Coordinator của nhóm task | Cancel outstanding futures, shutdown và awaitTermination |
-| Queue/buffer | Stage được gán trách nhiệm | Đưa terminal decision, drain/clear có kiểm soát |
-| Checkpoint/state store | Engine/operator owner | Chỉ commit state và source position nhất quán |
-| Staging output | Job/revision manager | Giữ riêng, purge/reuse theo runId và validation |
-| Outbox side effects | Transaction/outbox manager | Retry giao thông điệp với idempotency key |
+| File reader/InputStream | Opening task/chunk | `try-with-resources`; close even on parse error |
+| JDBC Connection/Statement/ResultSet | Task or transaction scope | Close in order; roll back uncommitted transactions |
+| HTTP response/body | Calling task | Close response; enforce request timeouts |
+| Semaphore permit | Caller that succeeded `acquire` | Release exactly once in `finally` |
+| Lock | Locking thread | Unlock in `finally`; never unlock on another thread |
+| `ExecutorService` | Task-group coordinator | Cancel outstanding futures, `shutdown`, and `awaitTermination` |
+| Queue/buffer | Assigned stage | Emit terminal decisions; controlled drain/clear |
+| Checkpoint/state store | Engine/operator owner | Commit state and source position consistently only |
+| Staging output | Job/revision manager | Keep isolated; purge/reuse by `runId` and validation |
+| Outbox side effects | Transaction/outbox manager | Retry delivery with idempotency keys |
 
-### Try-with-resources cho tài nguyên theo task
+### Try-with-resources for task-scoped resources
 
 ~~~java
 static void readOneFile(java.nio.file.Path path)
@@ -188,15 +188,15 @@ static void readOneFile(java.nio.file.Path path)
             }
             // Parse line and hand the result to a staging buffer.
         }
-    } // reader.close() kể cả khi exception xảy ra.
+    } // reader.close() runs even when an exception occurs.
 }
 ~~~
 
-Trong code thực tế, không nên tự ném InterruptedIOException mà làm mất nguyên nhân từ I/O; ví dụ chỉ minh họa đóng file khi hủy. Hãy giữ thông tin exception và áp chính sách retry của nguồn.
+In production code, avoid throwing `InterruptedIOException` in ways that mask real I/O causes; this snippet merely illustrates closing files on cancellation. Preserve exception causes and apply source retry policies.
 
-### Semaphore permit và lock
+### Semaphore permits and locks
 
-Một thread chỉ release semaphore nếu nó **thực sự acquire được**. Không viết finally release() vô điều kiện nếu acquire() ném InterruptedException trước khi lấy permit; nếu làm thế, số permit có thể tăng sai:
+A thread must release a semaphore only if it **actually acquired** a permit. Never put an unconditional `release()` in `finally` if `acquire()` throws `InterruptedException` before obtaining a permit, or permit counts silently inflate:
 
 ~~~java
 Semaphore slots = new Semaphore(4);
@@ -212,7 +212,7 @@ try {
 }
 ~~~
 
-Tương tự với ReentrantLock:
+Similarly with `ReentrantLock`:
 
 ~~~java
 lock.lockInterruptibly();
@@ -223,44 +223,44 @@ try {
 }
 ~~~
 
-**Không giữ lock quanh lệnh I/O chờ không có timeout.** Khi worker bị hủy, lock dài có thể làm cả nhóm không thoát. Nên tách phần tính/đọc từ nguồn ngoài với phần cập nhật state chia sẻ trong critical section ngắn.
+**Never hold locks across timeout-less external I/O.** When workers get canceled, long-held locks stall siblings trying to exit. Separate external I/O from brief critical sections updating shared state.
 
-## 6. Vì sao không được công bố kết quả của các nhánh còn lại?
+## 6. Why Must Remaining Branches Not Publish?
 
-Giả sử một batch gồm ba shard:
+Consider a three-shard batch:
 
-| Shard | Thanh toán đầu vào | Tổng hợp đúng nếu shard thành công | Kết quả trong lần chạy lỗi |
+| Shard | Input payments | Valid total if shard succeeds | Outcome in failed run |
 | --- | --- | ---: | --- |
-| A | 100 + 20 + 30 USD | 150.00 USD | Có thể hoàn tất hoặc bị hủy |
-| B | 50 + 70 USD | 120.00 USD | Có thể hoàn tất hoặc bị hủy |
-| C | 90 USD, thêm một bản ghi amount không hợp lệ | Không đủ điều kiện | FAILED |
-| **Báo cáo** | Tất cả shard bắt buộc | Chưa công bố được | **Không có final output** |
+| A | 100 + 20 + 30 USD | 150.00 USD | May finish or get canceled |
+| B | 50 + 70 USD | 120.00 USD | May finish or get canceled |
+| C | 90 USD, plus one invalid-amount record | Ineligible | FAILED |
+| **Report** | All required shards | Cannot publish yet | **No final output** |
 
-Nếu pipeline chỉ dùng A+B và phát 270.00 USD như một **kết quả cuối**, báo cáo sai vì bỏ shard C. Nếu nghiệp vụ chấp nhận **partial**, có thể phát 270.00 với nhãn PARTIAL, coverage 2/3 shard và danh sách shard thiếu, nhưng điều đó là **một hợp đồng khác**.
+If the pipeline emits A+B = 270.00 USD as a **final result**, the report is wrong for omitting C. If business allows **partial**, it could publish 270.00 tagged `PARTIAL`, coverage 2/3 shards, and missing-shard metadata—which is a **different contract**.
 
-Với dữ liệu C được sửa về một giao dịch hợp lệ 90 USD và không còn bản ghi lỗi, tổng của cả ba nhánh là:
+Once C is corrected to one valid 90 USD transaction with no errors, the three-branch total is:
 
 \[
-150{,}00+120{,}00+90{,}00=360{,}00\ \mathrm{USD}.
+150.00+120.00+90.00=360.00\ \mathrm{USD}.
 \]
 
-Một aggregate đã tính được trong RAM từ A hoặc B chưa đủ điều kiện để nâng tiến độ của toàn batch. Ranh giới commit và publish chỉ được tiến khi mọi điều kiện chất lượng của đơn vị bắt buộc đều đạt.
+An in-RAM aggregate from A or B is insufficient to advance batch-wide progress. Commit and publish boundaries advance only when every quality check across all required units passes.
 
-**Tính đúng từng nhánh không kéo theo tính đầy đủ toàn lô.** Đây là bất biến quan trọng khi thiết kế fan-out/fan-in.
+**Per-branch correctness does not imply whole-batch completeness.** This is a vital invariant for fan-out/fan-in designs.
 
-## 7. Java 17: Fan-out/fan-in có hủy nhánh còn lại khi một nhánh lỗi
+## 7. Java 17: Fan-Out/Fan-In Canceling Siblings on Failure
 
-Ví dụ này mô phỏng một batch chia thành ba shard độc lập. Mỗi shard tạo một kết quả cục bộ, không ghi trực tiếp vào nơi công bố. Coordinator dùng **ExecutorCompletionService** để nhận kết quả theo **thứ tự hoàn tất**, nên phát hiện nhánh lỗi mà không bắt buộc đợi nhánh A trước rồi mới xem được nhánh C.
+This example simulates a batch split into three independent shards. Each shard builds a local result without writing directly to published storage. The coordinator uses **`ExecutorCompletionService`** to collect results in **completion order**, detecting failures promptly without waiting for A before checking C.
 
-Quy tắc:
+Rules:
 
-- Mọi shard đều là **required**.
-- Khi một shard lỗi, coordinator gọi cancel(true) cho các Future còn lại, yêu cầu dừng executor và chờ worker kết thúc trong thời gian hữu hạn.
-- Mỗi task mở một tài nguyên mô phỏng và **try-with-resources** đảm bảo đóng khi task hoàn thành, lỗi hoặc bị ngắt.
-- Chỉ hợp nhất Map kết quả **sau khi tất cả shard trả về thành công và việc đóng worker được xác nhận**.
-- Một lần chạy đầu có amount không hợp lệ tại shard C và phải thất bại, không trả output. Sau đó chạy lại trên snapshot đã sửa minh họa kết quả đúng 360.00 USD.
+- Every shard is **required**.
+- When any shard fails, the coordinator calls `cancel(true)` on remaining `Future`s, stops the executor, and awaits worker termination within a finite timeout.
+- Each task opens a simulated resource with **`try-with-resources`**, ensuring closure across normal completion, errors, and interruption.
+- Result maps merge **only after all shards succeed and worker cleanup is confirmed**.
+- The first run has an invalid amount in shard C and must fail with no output. Re-running on a corrected snapshot demonstrates the right 360.00 USD result.
 
-Code dùng **Java 17**, không cần structured concurrency preview. Thread.sleep trong task chỉ mô phỏng công việc có thể bị interrupt; nó không phải chiến lược xử lý dữ liệu thực.
+Code targets **Java 17** without preview structured concurrency. `Thread.sleep` inside tasks simulates interruptible work only; it is not a real processing strategy.
 
 ~~~java
 import java.math.BigDecimal;
@@ -295,7 +295,7 @@ public class CancelSiblingTasksDemo {
         }
     }
 
-    // Chỉ dùng để kiểm chứng vòng đời resource trong demo.
+    // Used solely to verify resource lifecycle in the demo.
     static final AtomicInteger LIVE_RESOURCES =
         new AtomicInteger();
 
@@ -318,7 +318,7 @@ public class CancelSiblingTasksDemo {
     static Part calculateShard(Shard shard)
             throws InterruptedException {
 
-        // Resource do task tạo; task tự đóng trong mọi đường thoát.
+        // Resource created by task; task closes it along all exit paths.
         try (ShardResource resource =
                      new ShardResource(shard.shardId())) {
 
@@ -356,7 +356,7 @@ public class CancelSiblingTasksDemo {
                     );
                 }
 
-                // Minh họa blocking work có thể bị interrupt.
+                // Illustrates interruptible blocking work.
                 Thread.sleep(80);
 
                 partial.merge(
@@ -402,7 +402,7 @@ public class CancelSiblingTasksDemo {
                 ));
             }
 
-            // Dùng completion order để nhận lỗi sớm.
+            // Use completion order to catch failures early.
             for (int i = 0; i < shards.size(); i++) {
                 Future<Part> ready = completion.take();
                 parts.add(ready.get());
@@ -458,7 +458,7 @@ public class CancelSiblingTasksDemo {
             }
         }
 
-        // Không bao giờ publish partial Part nếu một nhánh lỗi.
+        // Never publish partial Parts when any branch fails.
         if (failure != null) {
             throw new IllegalStateException(
                 "Required-shard batch FAILED", failure
@@ -484,7 +484,7 @@ public class CancelSiblingTasksDemo {
             );
         }
 
-        // Đây là candidate report; chưa ghi sink thật.
+        // Candidate report; not yet persisted to a real sink.
         return new Report(totals, accepted);
     }
 
@@ -531,7 +531,7 @@ public class CancelSiblingTasksDemo {
             );
         }
 
-        // Chạy lại với snapshot đã sửa và có revision riêng.
+        // Re-run with corrected snapshot and its own revision.
         Shard correctedC = shard(
             "C", payment("E06", "C", "90.00")
         );
@@ -568,7 +568,7 @@ public class CancelSiblingTasksDemo {
 }
 ~~~
 
-Kết quả chính được kỳ vọng:
+Expected key output:
 
 ~~~text
 failedRunPublished=false
@@ -578,60 +578,60 @@ grandTotal=360.00
 liveResources=0
 ~~~
 
-### Vì sao không dự đoán nhánh nào bị cancel?
+### Why not predict which specific branch gets canceled?
 
-Lịch chạy thread phụ thuộc scheduler và tải máy. Khi C lỗi, A và B có thể vẫn đang chạy, đã xong hoặc chưa bắt đầu. Vì vậy demo **không khẳng định chính xác số task bị hủy**. Điều được kiểm chứng là **khi một nhánh bắt buộc lỗi, không có Report được trả về**; khi worker đã dừng, tài nguyên mô phỏng không còn bị giữ.
+Thread scheduling depends on the OS scheduler and host load. When C fails, A and B may still be running, already finished, or not yet started. Thus the demo **never asserts an exact number of canceled tasks**. What is verified is that **when a required branch fails, no Report is returned**; once workers stop, simulated resources are zeroed out.
 
-Trong production, nếu task không đáp ứng interruption, awaitTermination có thể hết hạn. Khi đó coordinator phải giữ trạng thái FAILED/ESCALATED và áp dụng **isolation/fencing** trước khi cho một run mới công bố kết quả. Không được coi việc pool.shutdownNow() đã gọi là bằng chứng tài nguyên được thu hồi hết.
+In production, if a task ignores interruption, `awaitTermination` can time out. The coordinator must remain in `FAILED/ESCALATED` and apply **isolation/fencing** before letting a new run publish. Never treat calling `pool.shutdownNow()` as proof all resources were freed.
 
-### Đọc ý nghĩa của code
+### Understanding the code
 
-1. **ExecutorCompletionService:** Nhận task nào xong trước, không chặn ở task chậm theo thứ tự submit trong khi task khác đã lỗi.
-2. **ExecutionException.getCause():** Giữ nguyên nguyên nhân nghiệp vụ để phân loại lỗi; không đánh đồng tất cả là timeout.
-3. **Future.cancel(true):** Gửi yêu cầu ngắt các tác vụ còn chạy. Task có Thread.sleep và điểm kiểm tra interruption nên hợp tác dừng.
-4. **try-with-resources:** Đóng resource của shard cho cả đường success, invalid amount và cancellation.
-5. **shutdownNow + awaitTermination:** Yêu cầu dừng và chờ xác nhận; nếu quá deadline, không trả Report.
-6. **Hợp nhất sau success:** Không để một shard ghi trực tiếp vào tổng đang publish.
-7. **BigDecimal:** Cộng tiền theo decimal; không dùng double làm quy tắc tính tiền.
-8. **Stream API:** Chỉ dùng reduce trên collection hữu hạn để kiểm chứng báo cáo cuối; không giả định đây là một engine streaming.
-9. **Corrected snapshot:** Lần chạy lại trên input đã sửa là một công việc/revision mới; production cần giữ input snapshot, ruleVersion và lineage để biết tại sao kết quả khác.
+1. **`ExecutorCompletionService`:** collects whichever task finishes first, without blocking behind slow tasks in submission order when another task fails.
+2. **`ExecutionException.getCause()`:** preserves the underlying business cause to classify errors rather than treating everything as a timeout.
+3. **`Future.cancel(true)`:** requests interrupting remaining running tasks. Tasks with `Thread.sleep` and interrupt checks stop cooperatively.
+4. **`try-with-resources`:** closes shard resources across success, invalid amounts, and cancellation paths.
+5. **`shutdownNow + awaitTermination`:** requests shutdown and awaits confirmation; if the deadline expires, refuses to return a `Report`.
+6. **Merge after success:** never lets one shard mutate the published total directly.
+7. **`BigDecimal`:** sums money in decimal rather than `double`.
+8. **Stream API:** reduces over finite collections only to verify the final report; not a streaming engine.
+9. **Corrected snapshot:** re-running over fixed input is a distinct run/revision; production tracks input snapshots, `ruleVersion`, and lineage explaining why results changed.
 
-**Giới hạn:** Code không có broker, JDBC transaction, source offset, checkpoint hoặc sink bền vững. Đếm LIVE_RESOURCES chỉ kiểm chứng đối tượng Resource mô phỏng, không đo file descriptor/thread handle thật. Đường chạy lại được minh họa bằng invocation mới, không phải cơ chế resume tại checkpoint của hệ thống phân tán.
+**Limitations:** no brokers, JDBC transactions, source offsets, checkpoints, or durable sinks. `LIVE_RESOURCES` tracks only simulated objects, not OS file descriptors or thread handles. Recovery is modeled as a fresh invocation rather than distributed checkpoint resumption.
 
-## 8. Hai cạm bẫy Java: Future và CompletableFuture
+## 8. Two Java Traps: `Future` and `CompletableFuture`
 
-### Future.cancel(true) không cam kết tác vụ đã kết thúc
+### `Future.cancel(true)` does not guarantee the task has ended
 
-Một Future có thể chuyển sang trạng thái cancelled, khiến get() ném CancellationException. Điều đó **không đủ** chứng minh mọi lệnh I/O đang chạy đã dừng hoặc các finally đã chạy xong. Sau cancel phải chờ vòng đời worker và quan sát tài nguyên được đóng; nếu không chờ được, phải có timeout/fencing.
+A `Future` can transition to canceled so `get()` throws `CancellationException`. That **does not prove** active I/O stopped or `finally` blocks finished running. After canceling, wait on worker lifecycle and confirm resources closed; if waiting fails, enforce timeouts/fencing.
 
-Với cancel(false), không yêu cầu interrupt một tác vụ đang thực thi. Nó có thể ngăn task chưa bắt đầu chạy nhưng không phải cơ chế đáng tin để dừng một vòng lặp CPU đang hoạt động.
+With `cancel(false)`, running tasks are not interrupted. It may stop a queued task from starting, yet never halts an active CPU loop.
 
-### CompletableFuture.allOf không tự hủy các nhánh còn lại
+### `CompletableFuture.allOf` does not cancel remaining branches
 
-Ví dụ:
+Example:
 
 ~~~java
 CompletableFuture<Void> all =
     CompletableFuture.allOf(futureA, futureB, futureC);
 ~~~
 
-allOf tạo một future tổng hợp hoàn tất khi **tất cả** các future đầu vào hoàn tất; nếu bất kỳ thành phần nào thất bại, tổng hợp có thể hoàn thành theo trạng thái exceptional. **allOf không được hiểu là một nhóm task tự động fail-fast, tự interrupt siblings hoặc tự rollback side effects**.
+`allOf` builds a composite future completing when **all** input futures complete; if any component fails, the composite future completes exceptionally. **`allOf` must not be mistaken for a task group that automatically fails fast, interrupts siblings, or rolls back side effects**.
 
-Đặc biệt, CompletableFuture.cancel(true) trong Java không có nghĩa giống Future của ExecutorService: tham số mayInterruptIfRunning **không được CompletableFuture dùng để điều khiển thực thi bằng interrupt**. Một CompletableFuture bị cancel vẫn có thể có công việc underlying tiếp tục chạy, tùy cách tạo và quản lý.
+Notably, `CompletableFuture.cancel(true)` in Java behaves differently from `ExecutorService`'s `Future`: the `mayInterruptIfRunning` flag **is not used by `CompletableFuture` to interrupt running work**. Underlying tasks can keep running after cancellation depending on how they were created and managed.
 
-Nếu cần fail-fast thật sự với CompletableFuture, phải xây **failure coordination** riêng:
+For true fail-fast with `CompletableFuture`, build dedicated **failure coordination**:
 
-- Theo dõi những tác vụ underlying thực sự.
-- Phát cancellation token/deadline đến các nhánh.
-- Yêu cầu dừng hoặc đóng handle I/O theo API tương ứng.
-- Chờ kết thúc trong giới hạn, xử lý các nhánh không đáp ứng.
-- Không publish nếu một required branch lỗi hoặc chưa được xác nhận.
+- Track the actual underlying tasks.
+- Propagate cancellation tokens/deadlines to branches.
+- Request stops or close I/O handles via their respective APIs.
+- Await completion within bounds and isolate unresponsive branches.
+- Never publish if any required branch fails or remains unconfirmed.
 
-Dùng CompletableFuture để biểu diễn kết quả bất đồng bộ vẫn hữu ích, nhưng **đừng coi một future tổng hợp là cơ chế sở hữu và dọn tài nguyên**.
+`CompletableFuture` remains helpful for representing async results, yet **never treat a composite future as a resource-ownership and cleanup mechanism**.
 
-### parallelStream không phải nhóm tác vụ có vòng đời độc lập
+### `parallelStream` is not a group of independently managed tasks
 
-Một biểu thức như:
+An expression like:
 
 ~~~java
 List<Result> outputs = inputs.parallelStream()
@@ -639,57 +639,57 @@ List<Result> outputs = inputs.parallelStream()
     .toList();
 ~~~
 
-có thể chạy các phần tử song song. Nhưng nó không cho bạn cùng mức kiểm soát rõ ràng để hủy toàn bộ một công việc phân tán, giới hạn tài nguyên bên ngoài, theo dõi task ownership hay rollback kết quả sink. Nó có thể sử dụng common ForkJoinPool và có những tác vụ còn chạy trong các tình huống lỗi/cancellation phức tạp.
+can execute elements concurrently, yet lacks explicit controls to cancel an entire distributed group, cap external resources, track task ownership, or roll back sink effects. It often uses the common `ForkJoinPool`, leaving tasks running under complex failure/cancellation conditions.
 
-Khi cần **bounded concurrency, timeout, task-level cancellation và cleanup**, nên cân nhắc ExecutorService với quản lý Future rõ ràng hoặc thư viện có structured lifecycle đã được xác minh tương thích với phiên bản Java đang dùng. Với bài học này dùng API ổn định của **Java 17**, không dựa vào structured concurrency preview ở các JDK đời sau.
+When you need **bounded concurrency, timeouts, task-level cancellation, and cleanup**, prefer `ExecutorService` with explicit `Future` management or a library with structured lifecycle verified on your Java version. This lesson sticks to stable **Java 17** APIs rather than preview structured concurrency from newer JDKs.
 
-## 9. Race giữa thất bại, hủy và kết quả về muộn
+## 9. Race Between Failure, Cancellation, and Late Completion
 
-Một nhánh có thể hoàn thành đúng lúc coordinator phát lệnh cancel. Từ góc nhìn worker:
+A branch may finish right as the coordinator dispatches cancel. From the worker's view:
 
 ~~~text
-t0: worker A bắt đầu
-t1: worker C báo lỗi
-t2: coordinator gửi cancel(A, B)
-t3: worker A trả kết quả thành công
-t4: worker B nhận interruption và đóng resource
+t0: worker A starts
+t1: worker C reports failure
+t2: coordinator sends cancel(A, B)
+t3: worker A returns a successful result
+t4: worker B receives interrupt and closes resources
 ~~~
 
-Đây không nhất thiết là bug. Một cancel có thể không thắng race với completion. Cần phân biệt **task result có thể được trả về** với **report toàn lô được phép publish**. Vì C là nhánh required đã lỗi, A thành công lúc t3 vẫn không đủ để phát final output.
+This is not necessarily a bug. Cancellation does not always win the race against completion. Distinguish **a task returning a result** from **the batch report being eligible to publish**. Since required branch C failed, A succeeding at t3 still forbids publishing final output.
 
-### Guard chống late commit
+### Guards against late commits
 
-Nếu worker tự ghi thẳng vào sink, một worker đã bị hủy có thể kịp commit sau khi coordinator chọn FAILED. Để tránh:
+If workers write directly to the sink, a canceled worker might commit after the coordinator already marked `FAILED`. Prevent this by:
 
-- Ghi **staging riêng theo runId/revision**, không trực tiếp vào view production.
-- Dùng **epoch/fencing token** để worker cũ không được commit khi mất ownership.
-- Ghi theo **idempotent output key**, không append vô điều kiện.
-- Đặt **publish gate** phía coordinator: chỉ chuyển con trỏ sau khi toàn bộ required stages PASS.
-- Kiểm tra **transaction outcome** nếu timeout xảy ra sau khi sink có thể đã commit.
+- Writing to **staging isolated by `runId/revision`**, never directly to production views.
+- Using **epochs/fencing tokens** so stale workers fail to commit after losing ownership.
+- Writing by **idempotent output key**, never appending unconditionally.
+- Enforcing a coordinator **publish gate**: flip pointers only after all required stages PASS.
+- Checking **transaction outcomes** if timeouts occur after the sink might already have committed.
 
-Một boolean cancelled trong RAM không thể thay fencing khi có nhiều tiến trình/máy. Worker có thể mất kết nối với coordinator nhưng vẫn tiếp tục gửi output; bên nhận cần bảo vệ bằng khóa/version/lease phù hợp.
+An in-RAM `cancelled` boolean cannot fence multiple processes or machines. A worker disconnected from the coordinator can keep writing; receivers must guard writes via keys, versions, or leases.
 
-### Lỗi thứ cấp trong cleanup
+### Secondary errors during cleanup
 
-Đôi khi một task lỗi parse, rồi close() cũng ném lỗi. **try-with-resources** của Java có thể giữ exception ban đầu làm nguyên nhân chính và thêm lỗi close dưới dạng **suppressed exception**. Đó là điều có ích cho điều tra: không nên chỉ ghi "failed to close" rồi xóa mất "invalid amount".
+Sometimes a task fails parsing and then `close()` throws too. Java **`try-with-resources`** preserves the primary failure while attaching close failures as **suppressed exceptions**. That is vital for debugging: never log "failed to close" while discarding "invalid amount."
 
-Nếu tự viết finally, hãy giữ nguyên nguyên nhân chính và ghi nhận lỗi dọn dẹp; nếu không, việc thay exception có thể khiến incident khó xác định.
+If writing `finally` manually, retain the primary exception and attach cleanup errors; otherwise replacing the exception hides the true incident root cause.
 
-## 10. Deadline, timeout và thời gian hủy
+## 10. Deadlines, Timeouts, and Cancellation Grace Periods
 
-Ba khoảng thời gian khác nhau:
+Three distinct time intervals:
 
-| Thời hạn | Ý nghĩa | Dùng để |
+| Interval | Meaning | Used for |
 | --- | --- | --- |
-| Request/task deadline | Toàn bộ yêu cầu có thể hoàn tất tối đa trong bao lâu | Dừng pipeline trước khi vi phạm SLA |
-| I/O timeout | Một lệnh kết nối/đọc/ghi được chờ tối đa bao lâu | Tránh task kẹt trong API ngoài |
-| Cancellation grace period | Sau yêu cầu hủy cho phép cleanup trong bao lâu | Đợi finally, rollback, release |
-| Source lease/fencing timeout | Worker còn được quyền ghi không | Ngăn worker cũ commit sau rebalance |
-| Checkpoint timeout | Lưu state/progress tối đa bao lâu | Phát hiện pipeline không phục hồi an toàn |
+| Request/task deadline | Max total time allowed for completion | Stop pipeline before breaching SLA |
+| I/O timeout | Max wait per connect/read/write operation | Keep tasks from hanging in external APIs |
+| Cancellation grace period | Max time allowed for cleanup after cancel | Wait for `finally`, rollbacks, releases |
+| Source lease/fencing timeout | How long worker keeps write authority | Stop old workers committing post-rebalance |
+| Checkpoint timeout | Max time to save state/progress | Detect unrecoverable pipeline stalls |
 
-**Không dùng một timeout duy nhất cho mọi thứ.** Nếu deadline toàn job là 30 giây mà mỗi request con được quyền chờ 60 giây, việc cancel có thể không đạt SLA. Khi có nhiều tầng nested, nên truyền xuống **remaining time budget**, giới hạn các lời gọi con.
+**Never use one flat timeout everywhere.** If the job deadline is 30 seconds while each sub-request waits up to 60 seconds, cancellation misses the SLA. Across nested layers, propagate **remaining time budget** to cap child calls.
 
-Một mẫu timeout với Future:
+A timeout pattern with `Future`:
 
 ~~~java
 Future<Result> future = pool.submit(task);
@@ -697,43 +697,43 @@ try {
     Result result = future.get(
         2, TimeUnit.SECONDS
     );
-    // Chỉ dùng nếu result hợp lệ và cần mọi sibling thành công.
+    // Use only if result is valid and all siblings succeed.
 } catch (TimeoutException ex) {
     future.cancel(true);
-    // Phát trạng thái FAILED/RETRYABLE; dọn và đợi dừng.
+    // Emit FAILED/RETRYABLE status; clean up and await stop.
 }
 ~~~
 
-**Timeout ở caller không chứng minh tác vụ đã ngừng.** Nó chỉ là bằng chứng caller đã đợi quá hạn. Sau đó vẫn cần đóng tài nguyên, chờ terminate hoặc cô lập tác vụ không hợp tác. Với nhiều Future, tự gọi get(timeout) tuần tự cho từng future có thể làm tổng thời gian chờ lên tới nhiều lần timeout; hãy dùng **deadline tổng** hoặc CompletionService và đo remaining budget cho từng lần chờ.
+**Caller timeout does not prove the task stopped.** It only proves the caller timed out waiting. Still close resources, await termination, or isolate uncooperative tasks. Across multiple `Future`s, calling sequential `get(timeout)` per future can multiply wait times up to `N × timeout`; track an **overall deadline** or use `CompletionService` with remaining budget per wait.
 
-### Không bỏ qua interrupt để tiếp tục retry
+### Never swallow interrupts to keep retrying
 
-Khi một nhóm task đã bị cancel, việc catch InterruptedException rồi tự retry ngay thường phá hợp đồng hủy và có thể tạo thêm side effect. Nếu retry cần thiết, một **run mới** với task key và deadline mới nên do coordinator lên lịch, sau khi run cũ được cách ly/thu hồi.
+Once a task group is canceled, catching `InterruptedException` and immediately retrying breaks the cancellation contract and creates extra side effects. If retry is warranted, schedule a **new run** with fresh task keys and deadlines after the old run is isolated and reclaimed.
 
-## 11. Thu hồi kết nối, file, stream, transaction và buffer
+## 11. Reclaiming Connections, Files, Streams, Transactions, and Buffers
 
-Cách dọn dẹp phụ thuộc tài nguyên cụ thể; một lời gọi closeAll() chung không chứng minh mọi nguồn và sink đã ở trạng thái an toàn.
+Cleanup depends on the specific resource; a generic `closeAll()` proves nothing about source and sink safety.
 
-### File và stream
+### Files and streams
 
-- Đặt InputStream, Reader, OutputStream trong try-with-resources của đúng task/chunk sở hữu.
-- Nếu ghi file tạm, không rename thành artifact final trước khi close và validate.
-- Định danh file staging theo runId/taskKey để retry có thể thay thế, không append không kiểm soát.
-- Khi hủy, chỉ xóa dữ liệu tạm thuộc run đã thất bại và sau khi xác minh không còn worker cũ đang ghi.
-- Không sử dụng xóa theo wildcard rộng có thể ảnh hưởng output của một run khác.
+- Wrap `InputStream`, `Reader`, and `OutputStream` in `try-with-resources` owned by the task/chunk.
+- When writing temp files, never rename to final artifacts before closing and validating.
+- Key staging files by `runId/taskKey` so retries overwrite cleanly instead of appending blindly.
+- On cancel, delete temporary files belonging only to the failed run and only after confirming no old writer remains active.
+- Never run broad wildcard deletes that could wipe outputs from another run.
 
-Một output file đang ghi dở **không tự biến mất** khi Future bị cancel. Cleanup và publish cần là hai quyết định riêng.
+A half-written output file **does not vanish** when its `Future` is canceled. Cleanup and publication are separate decisions.
 
-### JDBC transaction
+### JDBC transactions
 
-Một mẫu transaction do task sở hữu:
+Task-owned transaction pattern:
 
 ~~~java
 try (Connection connection = dataSource.getConnection()) {
     connection.setAutoCommit(false);
     try {
-        // Upsert bản ghi với khóa idempotent.
-        // Ghi quyết định xử lý và vị trí tiến độ an toàn.
+        // Upsert records with idempotent keys.
+        // Persist processing decisions and safe progress position.
         connection.commit();
     } catch (Exception failure) {
         try {
@@ -746,23 +746,23 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ~~~
 
-Đây là ví dụ **khái niệm**, giả định dataSource và các câu lệnh xử lý đã khai báo. Cần kiểm tra driver, isolation level, transaction ownership và cơ chế đóng connection của pool.
+This is a **conceptual** example assuming `dataSource` and statements exist. Verify driver behavior, isolation levels, transaction ownership, and pool connection-closing semantics.
 
-**Rollback chỉ có nghĩa với transaction chưa commit.** Nếu commit thành công nhưng client mất ACK, gọi rollback không thể đảo ngược dữ liệu đã lưu. Phải kiểm tra transaction ID hoặc thực hiện retry idempotent/compensation đúng nghiệp vụ.
+**Rollback applies only to uncommitted transactions.** If commit succeeded before the client lost its ACK, rollback cannot undo persisted rows. Verify transaction IDs or execute idempotent retries / business compensation.
 
-Không chia sẻ một Connection có mutable transaction giữa nhiều worker một cách tùy tiện. Một task bị cancel phải đảm bảo connection không được trả về pool với transaction dở dang.
+Never share a single stateful `Connection` carelessly across workers. A canceled task must never return a connection to the pool with an open, dangling transaction.
 
-### Lock, semaphore, buffer
+### Locks, semaphores, buffers
 
-- **Lock:** Unlock trong finally bởi thread sở hữu; tránh giữ lock khi gọi mạng lâu.
-- **Semaphore:** Chỉ release permit nếu acquire đã thành công, tránh tăng sai số permit.
-- **Buffer/queue:** Khi hủy, không clear các message đã ack source nhưng chưa ghi output. Cần retry hoặc lưu trạng thái pending bền vững.
-- **State store:** Chỉ checkpoint trạng thái và source position tương ứng với cùng ranh giới.
-- **External API:** Request timeout, idempotency key, cancellation handle và retry policy phải được xác định.
+- **Locks:** unlock in `finally` on the owning thread; never hold locks across unbounded network calls.
+- **Semaphores:** release permits only when `acquire` succeeded to avoid inflating permit counts.
+- **Buffers/queues:** on cancellation, never clear messages already acked from the source without writing output. Retry or persist pending state durably.
+- **State stores:** checkpoint state and source positions only at matching boundaries.
+- **External APIs:** specify request timeouts, idempotency keys, cancellation handles, and retry policies.
 
-Một lỗi cleanup như close() thất bại cần được ghi nhận bên cạnh exception chính, không làm mất dấu vết lỗi nghiệp vụ gây hủy ban đầu.
+Cleanup failures such as `close()` exceptions must be recorded alongside the primary failure rather than overwriting the business failure that triggered cancellation.
 
-## 12. Hủy phải phối hợp với checkpoint và tiến độ nguồn
+## 12. Cancellation Must Coordinate with Checkpoints and Source Progress
 
 ~~~mermaid
 flowchart LR
@@ -776,19 +776,19 @@ flowchart LR
     Y --> Z["Replay from safe boundary"]
 ~~~
 
-Phân biệt:
+Distinguish:
 
-| Vị trí/trạng thái | Câu hỏi |
+| Position/state | Question |
 | --- | --- |
-| Fetched cursor | Đã nhận bản tin tới đâu? |
-| Processed cursor | Đã chạy logic tới đâu, kể cả còn trong RAM? |
-| Durable state position | Trạng thái toán tử đã lưu bền vững tới đâu? |
-| Sink commit position | Đầu ra bắt buộc đã ghi thành công tới đâu? |
-| Published revision | Phiên bản nào đã qua validation và được phục vụ? |
+| Fetched cursor | How far have records been pulled from the source? |
+| Processed cursor | How far has logic run, including in-RAM results? |
+| Durable state position | How far is operator state durably saved? |
+| Sink commit position | How far have required outputs succeeded? |
+| Published revision | Which revision passed validation and is serving? |
 
-**Không đẩy source offset lên chỉ vì Future đã hoàn thành hoặc đã nhận yêu cầu cancel.** Một Future success có thể chỉ chứa một bản Part trong RAM, chưa được ghi state/sink.
+**Never advance source offsets merely because a `Future` finished or cancel was requested.** A succeeded `Future` may hold only an in-RAM `Part`, not yet persisted to state or sink.
 
-### Hủy một trong bốn chunk song song
+### Canceling one of four parallel chunks
 
 | Chunk | Source range | State |
 | --- | --- | --- |
@@ -797,66 +797,66 @@ Phân biệt:
 | C2 | [200,300) | COMMITTED |
 | C3 | [300,400) | CANCELLATION_REQUESTED |
 
-Nếu C1 lỗi nhưng C2 đã commit, **contiguous frontier** vẫn là **100**, không phải 300. Lấy max committed end làm cursor sẽ bỏ sót [100,200). Lưu bảng committed ranges để có thể reuse C2 mà không tuyên bố toàn bộ [0,300) hoàn tất.
+If C1 failed while C2 committed, the **contiguous frontier** stays at **100**, not 300. Picking max committed end as the cursor skips `[100,200)`. Persist a table of committed ranges so C2 can be reused without falsely declaring `[0,300)` complete.
 
-Với báo cáo cần đủ toàn batch, dù C0/C2 đã ghi staging, **không publish revision** cho đến khi C1 và mọi nhánh required thành công, các quyết định invalid/replay được ghi và kiểm chứng đủ.
+For reports needing the entire batch, even with C0/C2 staged, **do not publish a revision** until C1 and all required branches succeed and invalid/replay decisions are durably recorded and verified.
 
-### Streaming cửa sổ và dữ liệu đến muộn
+### Windowed streaming and late data
 
-Khi một task window aggregate lỗi, phải khôi phục cả sum/count, dedup IDs, pending join, watermark/timer và source positions đúng ranh giới. Nếu offset đã commit qua một payment nhưng sum chưa được lưu, restart sẽ làm thiếu tiền.
+When a window-aggregation task fails, recover sums/counts, dedup IDs, pending joins, watermarks/timers, and source positions at the exact same boundary. If offsets commit past a payment before its sum persists, restarts lose money.
 
-Cancellation không phải một event-time trigger. Không được tăng watermark giả để chốt cửa sổ sớm sau lỗi; late events và correction phải đi theo policy riêng. Nếu state của window đã final và cần backfill, dùng revision hoặc retraction với khóa idempotent.
+Cancellation is not an event-time trigger. Never artificially advance watermarks to close windows early after an error; handle late events and corrections under their own policy. If window state already finalized and needs backfilling, emit a revision or retraction with idempotent keys.
 
-## 13. Không phải mọi lỗi nhánh đều buộc hủy toàn bộ pipeline
+## 13. Not Every Branch Failure Forces Canceling the Whole Pipeline
 
-| Tình huống | Phạm vi lỗi hợp lý | Cách xử lý |
+| Situation | Sensible failure scope | Handling |
 | --- | --- | --- |
-| Report yêu cầu đủ mọi shard | Cả run/revision | Fail-fast và giữ bản published cũ |
-| Các tenant hoàn toàn độc lập | Một tenant | Isolate tenant lỗi, ghi coverage |
-| Dòng dữ liệu sai schema nhưng cho quarantine | Một event | Ghi invalid decision, tiếp tục theo policy |
-| JOIN chờ đối ứng | Một pending key | Chờ/timeout có nghĩa, không coi là lỗi toàn job |
-| State store không khôi phục được | Operator/key partition | Dừng và phục hồi tương ứng checkpoint |
-| Notification ngoài nghiệp vụ chính lỗi | Delivery task | Retry/outbox, giữ nghiệp vụ đã commit |
-| External API chung bị outage | Nhóm dùng chung dependency | Circuit breaker, bulkhead, backoff |
-| Dashboard cho phép kết quả tạm | Window/partition | PARTIAL/PROVISIONAL có nhãn và revision |
+| Report requires all shards | Whole run/revision | Fail-fast and retain prior published revision |
+| Completely isolated tenants | Single tenant | Isolate failed tenant, record coverage |
+| Schema-invalid row when quarantine allowed | Single event | Persist invalid decision, continue per policy |
+| Join waiting on counterpart | Single pending key | Meaningful wait/timeout; not a job-wide failure |
+| Unrecoverable state store | Operator/key partition | Stop and recover from matching checkpoint |
+| Non-critical auxiliary notification fails | Delivery task | Retry/outbox; keep committed business data |
+| Shared external API outage | Dependent task group | Circuit breaker, bulkhead, backoff |
+| Dashboard permits provisional results | Window/partition | `PARTIAL/PROVISIONAL` labeled with revision |
 
-**Quarantine khác cancel.** Nếu một event amount=abc được phép đưa vào nhánh INVALID và đối soát đầy đủ, pipeline không nhất thiết phải dừng. Nếu chính sách yêu cầu không được bỏ giao dịch khỏi báo cáo tài chính, cùng dòng này có thể khiến cả run FAILED.
+**Quarantine differs from cancellation.** If an `amount=abc` event routes to an `INVALID` branch with full reconciliation, the pipeline may keep running. If policy forbids omitting any transaction from financial reports, the same row fails the entire run.
 
-**Fail-fast khác wait-all.** Fail-fast dừng sớm để giảm lãng phí; wait-all thu đầy đủ lỗi của các shard độc lập, phù hợp với một lượt kiểm tra dữ liệu tổng thể. Cả hai cần deadline và không được tự công bố kết quả thiếu. Không bắt mọi exception rồi đổi thành INVALID_INPUT: timeout DB hoặc state store lỗi là vấn đề hạ tầng cần được xử lý khác.
+**Fail-fast differs from wait-all.** Fail-fast stops early to save work; wait-all gathers every error across independent shards, ideal for full data-quality audits. Both need deadlines and must never publish missing results. Never rewrite all exceptions as `INVALID_INPUT`: DB timeouts or state-store failures are infrastructure problems needing separate handling.
 
-## 14. Bounded concurrency và backpressure khi hủy
+## 14. Bounded Concurrency and Backpressure During Cancellation
 
-Một hệ thống có thể có hàng nghìn partitions; không nên tạo một thread cho mỗi event hoặc hàng nghìn Future/inflight buffers không giới hạn.
+A system may span thousands of partitions; never spawn one thread per event or hold unbounded `Future`s and in-flight buffers.
 
-Các biện pháp:
+Safeguards:
 
-- Fixed-size worker pool và bounded task queue.
-- Semaphore giới hạn request mạng/DB đồng thời.
-- Connection pool có giới hạn và timeout.
-- Hạn mức theo số chunk, byte trong buffer và thời gian giữ state.
-- Deadline toàn batch, per-I/O timeout và cancellation grace.
-- Retry có exponential backoff, jitter, quota và idempotency.
-- Metrics về active workers, queued tasks, shutdown lag và leaked resources.
+- Fixed-size worker pools and bounded task queues.
+- Semaphores limiting concurrent network/DB calls.
+- Bounded connection pools with timeouts.
+- Limits on chunks, buffer bytes, and state retention age.
+- Separate job deadlines, per-I/O timeouts, and cancellation grace periods.
+- Retries with exponential backoff, jitter, quotas, and idempotency.
+- Metrics for active workers, queued tasks, shutdown lag, and leaked resources.
 
-### Minh họa tồn đọng
+### Backlog illustration
 
-Nguồn nhận **10.000 event/s**, sink chỉ commit **8.000 event/s**. Nếu không điều tiết, backlog có thể tăng 2.000 event/s, tương đương **120.000 event sau 60 giây**. Không có lời gọi cancel nào biến các event chưa được lưu thành event đã xử lý.
+Source ingests **10,000 events/s** while sink commits **8,000 events/s**. Without throttling, backlog grows at 2,000 events/s—reaching **120,000 events after 60 seconds**. No `cancel()` call turns unpersisted queued events into processed data.
 
-Nếu hủy stage, các message trong queue phải còn đường replay hoặc được lưu bền vững. Không clear queue đồng thời commit cursor vượt qua dữ liệu chưa có hiệu lực.
+When canceling a stage, queued messages must remain replayable or be durably saved. Never clear queues while advancing cursors past unapplied records.
 
 ### Cancellation storm
 
-Khi một dependency chung lỗi, hàng trăm task có thể cancel rồi retry gần như cùng lúc, khiến dịch vụ ngoài tiếp tục quá tải.
+When a shared dependency fails, hundreds of tasks may cancel and immediately retry together, hammering the recovering service.
 
-- **Circuit breaker:** Ngừng phát thêm request tới dependency lỗi trong khoảng ngắn.
-- **Bulkhead:** Tách tài nguyên giữa các nhóm, tránh một nhánh chiếm hết worker.
-- **Retry budget và jitter:** Không khởi động mọi attempt lại cùng thời điểm.
-- **Failure scope:** Chỉ hủy tập tác vụ phụ thuộc, không hủy hệ thống độc lập.
-- **Fencing:** Worker cũ có thể còn chạy khi attempt mới được tạo; chỉ chủ sở hữu hợp lệ được commit.
+- **Circuit breaker:** temporarily halt requests to failing dependencies.
+- **Bulkhead:** isolate resources per group so one branch cannot starve others.
+- **Retry budgets and jitter:** stagger retry attempts instead of firing simultaneously.
+- **Failure scope:** cancel only dependent tasks, leaving independent subsystems running.
+- **Fencing:** old workers may still run when new attempts launch; only the valid owner commits.
 
-## 15. Phân tán: Interrupt một thread không dừng được worker ở máy khác
+## 15. Distributed: Interrupting One Thread Does Not Stop Remote Workers
 
-Trong nhiều JVM/container, coordinator không thể dùng Thread.interrupt() cục bộ để dừng một task remote. Phải có giao thức hủy:
+Across multiple JVMs/containers, a coordinator cannot use local `Thread.interrupt()` to stop a remote task. You need a distributed cancellation protocol:
 
 ~~~mermaid
 sequenceDiagram
@@ -874,80 +874,80 @@ sequenceDiagram
     C->>C: Plan retry with new attempt
 ~~~
 
-Thường cần:
+Typically required:
 
-- **RunId:** Định danh cả lượt xử lý.
-- **TaskKey:** Định danh logic của chunk hoặc partition.
-- **AttemptId:** Phân biệt những lần thử khi retry.
-- **Epoch/fencing token:** Chặn worker cũ ghi sau khi mất quyền sở hữu.
-- **Heartbeat/lease:** Phát hiện worker còn hợp lệ hay không.
-- **Cancellation ACK:** Xác nhận đã ngừng và báo safe progress.
-- **Terminal decision:** FAILED/CANCELLED/COMPLETED kèm nguyên nhân.
+- **`RunId`:** identifies the entire execution run.
+- **`TaskKey`:** logical identifier of a chunk or partition.
+- **`AttemptId`:** distinguishes retry attempts.
+- **Epoch/fencing token:** blocks old workers from writing after losing ownership.
+- **Heartbeat/lease:** detects whether a worker remains alive and valid.
+- **Cancellation ACK:** confirms stop and reports safe progress.
+- **Terminal decision:** `FAILED/CANCELLED/COMPLETED` with reason.
 
-Một lệnh hủy có thể bị mất trên mạng. Không đợi vô hạn; coordinator phải có deadline, hết lease, fencing và khả năng reschedule. Worker cũ có thể vẫn tính trong RAM, nhưng **sink phải từ chối late commit** của epoch không hợp lệ.
+Cancel commands can drop on the network. Never wait forever; coordinators enforce deadlines, lease expirations, fencing, and rescheduling. Old workers may still compute in RAM, yet **sinks must reject late commits** from stale epochs.
 
-### Rebalance và recovery
+### Rebalance and recovery
 
-Sau khi đổi worker sở hữu key/partition, state và source positions phải được restore từ cùng một checkpoint hợp lệ. Hai worker cùng ghi một aggregate do race ownership có thể tạo double count hoặc ghi đè revision mới bằng bản cũ.
+When partition/key ownership shifts, state and source positions must restore from one consistent checkpoint. Two workers writing the same aggregate due to ownership races cause double counts or stale overwrites.
 
-Không suy rằng việc tạo lại task trên host khác tự mang đến exactly-once effect. Cần source dedup, state consistency, fencing và sink idempotency theo hợp đồng.
+Never assume respawning a task on another host gives exactly-once effects by itself. Source dedup, state consistency, fencing, and sink idempotency must hold per contract.
 
-## 16. Cancel không đảo được side effect đã commit
+## 16. Cancel Cannot Undo Committed Side Effects
 
-Phân biệt ba loại tác động:
+Distinguish three kinds of effects:
 
-1. **Kết quả chỉ ở RAM:** Có thể bỏ candidate nếu nhánh lỗi.
-2. **Staging chưa publish:** Có thể giữ/retry hoặc cleanup theo runId sau khi xác minh không còn writer cũ.
-3. **Side effect đã commit:** Ghi DB, phát event, gọi API, gửi email hoặc giao dịch nghiệp vụ; cancellation không tự thu hồi.
+1. **In-RAM results only:** safe to discard candidates on branch failure.
+2. **Unpublished staging:** retain/retry or clean up by `runId` after verifying no old writers remain.
+3. **Committed side effects:** DB commits, emitted events, API calls, emails, or business transactions; cancellation cannot recall them.
 
-| Side effect | Chiến lược kiểm soát |
+| Side effect | Control strategy |
 | --- | --- |
-| Upsert dữ liệu theo logical key | Version check + idempotent retry |
-| Append log | OperationId và materialization không tính lặp |
-| Nhiều bảng trong cùng DB | Transaction nếu được hỗ trợ |
-| DB thay đổi rồi cần phát event | Transactional outbox + consumer idempotency |
-| Hệ thống phân tán nhiều dịch vụ | Saga/compensation có trạng thái |
-| Báo cáo batch | Staging + validation + atomic publish |
-| Notification | Delivery record, idempotency key nếu provider hỗ trợ |
+| Keyed data upserts | Version checks + idempotent retries |
+| Append logs | `OperationId` and deduped materialization |
+| Multi-table same-DB updates | Single ACID transaction where supported |
+| DB mutation needing event emission | Transactional outbox + consumer idempotency |
+| Multi-service distributed workflows | Stateful sagas / compensation |
+| Batch reports | Staging + validation + atomic publish |
+| Notifications | Delivery records, provider idempotency keys |
 
-### Transactional outbox và cancellation
+### Transactional outbox and cancellation
 
-Nếu worker commit nghiệp vụ cùng một bản ghi outbox rồi bị cancel trước khi phát thông điệp, **không được xóa outbox đã commit** khi cleanup: publisher độc lập phải tiếp tục gửi để downstream biết nghiệp vụ đã xảy ra.
+If a worker commits a business mutation alongside an outbox record and then gets canceled before publishing the message, **never delete committed outbox rows** during cleanup: an independent publisher must still forward them so downstream stays consistent with committed state.
 
-Nếu publisher gửi thành công nhưng mất ACK, lần retry có thể gửi thêm một bản; consumer vẫn cần idempotency. Đó không phải lỗi của hủy tác vụ mà là đặc điểm của giao thức giao hàng.
+If the publisher sends successfully yet loses the ACK, a retry sends a second message; consumers still need idempotency. That is a delivery-protocol property, not a cancellation bug.
 
-### Rollback và compensation khác nhau
+### Rollback vs. compensation
 
-**Rollback** tác động đến transaction **chưa commit** trong ranh giới atomicity của DB. **Compensation** là một hành động nghiệp vụ mới để bù tác động đã commit, có thể cần retry và ghi vết. Không tự suy rằng trừ một khoản tiền hoặc gửi một sự kiện hủy sẽ đảo ngược mọi side effect khác.
+**Rollback** aborts an **uncommitted** transaction within a DB's atomicity boundary. **Compensation** is a new forward business action offsetting an already-committed effect, which may need retries and auditing. Never assume subtracting an amount or firing a cancel event automatically reverses all side effects.
 
-Trong pipeline có thanh toán thật, compensation phải theo quy tắc nghiệp vụ và quyền thực thi đã phê duyệt; bài học chỉ minh họa cách phân biệt các ngữ nghĩa.
+In pipelines handling real payments, compensation must follow approved business rules and authorization; this lesson only distinguishes the operational semantics.
 
-## 17. Đo lường và cảnh báo vòng đời hủy
+## 17. Measuring and Alerting on the Cancellation Lifecycle
 
-Không nên chỉ đo số Exception. Khi một branch failed, câu hỏi vận hành còn là **mất bao lâu để dừng**, **có tài nguyên nào bị giữ**, **có tác động nào thoát ra ngoài sau cancel** và **có chunk nào bị bỏ qua**.
+Do not count only exceptions. When a branch fails, operators need to know **how long stopping took**, **which resources stayed held**, **whether side effects leaked post-cancel**, and **whether chunks were skipped**.
 
-| Metric/trường | Đo gì? | Lưu ý |
+| Metric/field | What it measures | Notes |
 | --- | --- | --- |
-| task_started_total | Số attempts bắt đầu | Không phải logical tasks duy nhất |
-| task_succeeded_total | Số attempts hoàn thành | Chưa chắc report được publish |
-| task_failed_total{reason} | Số attempts thất bại | reason có tập giá trị hữu hạn |
-| task_cancel_requested_total | Số lần yêu cầu hủy | Không dùng như số task đã dừng |
-| task_cancel_confirmed_total | Số lần worker xác nhận dừng | Cần phân biệt termination và cleanup |
-| task_cancel_latency_seconds | Thời gian request → task stopped | Theo p50, p95, p99 |
-| task_unresponsive_after_cancel | Task vượt cancellation deadline | Cần alert và fencing |
-| open_resources{type} | Connection/file/permit đang giữ | Chú ý resource ownership |
-| executor_active_workers | Số worker còn chạy | So với số task đã kết thúc |
-| executor_queued_tasks | Số task đợi trong queue | Phục vụ backpressure |
-| output_rejected_stale_epoch_total | Lần sink từ chối writer cũ | Phát hiện race |
-| batch_incomplete_shards | Số required shards chưa PASS | Cảnh báo trước publish |
-| checkpoint_failures_total | Số checkpoint không thành công | Không suy ra state đã commit |
-| sink_retry_total | Số lần ghi lại | Có thể lớn hơn logical effects |
-| state_restore_duration_seconds | Thời gian phục hồi | Theo dõi recovery SLO |
-| staging_orphaned_bytes | Dung lượng output tạm không còn owner | Cần cleanup có kiểm soát |
+| `task_started_total` | Attempts started | Not unique logical tasks |
+| `task_succeeded_total` | Attempts completed | Does not mean report published |
+| `task_failed_total{reason}` | Attempts failed | Keep `reason` bounded in cardinality |
+| `task_cancel_requested_total` | Cancel requests sent | Not equivalent to stopped tasks |
+| `task_cancel_confirmed_total` | Workers confirming stop | Distinguish termination from cleanup |
+| `task_cancel_latency_seconds` | Request → task stopped | Track p50, p95, p99 |
+| `task_unresponsive_after_cancel` | Tasks breaching cancel deadline | Trigger alert and fencing |
+| `open_resources{type}` | Held connections/files/permits | Track resource ownership |
+| `executor_active_workers` | Workers still running | Compare against finished task counts |
+| `executor_queued_tasks` | Tasks waiting in queue | Drives backpressure |
+| `output_rejected_stale_epoch_total` | Sink rejections of old writers | Detects ownership races |
+| `batch_incomplete_shards` | Required shards not yet PASS | Gate before publishing |
+| `checkpoint_failures_total` | Failed checkpoints | Never assume state committed |
+| `sink_retry_total` | Write retries | May exceed logical effects |
+| `state_restore_duration_seconds` | Recovery duration | Track recovery SLOs |
+| `staging_orphaned_bytes` | Unowned temp output volume | Clean up in a controlled manner |
 
-**Tách attempt khỏi logical effect:** Hai attempts có thể xử lý cùng chunk do retry, nhưng chỉ một kết quả logic được publish. Số task_cancel_requested có thể lớn hơn task_cancel_confirmed trong một thời điểm; không báo rò rỉ tài nguyên chỉ từ chênh lệch tức thời mà không tính grace period, nhưng phải cảnh báo nếu chênh lệch kéo dài.
+**Separate attempts from logical effects:** two attempts may process the same chunk under retry, yet only one logical result publishes. `task_cancel_requested` can transiently exceed `task_cancel_confirmed`; do not alert on leaks from an instantaneous gap without a grace period, yet alert if the gap persists.
 
-### Một record lỗi nên có gì?
+### What an error record should contain
 
 ~~~text
 runId
@@ -970,26 +970,26 @@ publishState: NOT_PUBLISHED
 retryPolicyDecision
 ~~~
 
-Không đưa raw payment payload, credentials hoặc định danh khách hàng vào metric label. Dữ liệu chi tiết cho điều tra nên nằm ở log/audit có phân quyền và retention. Giữ nguyên nguyên nhân chính và các suppressed exceptions khi cleanup lỗi.
+Never put raw payment payloads, credentials, or customer IDs in metric labels. Detailed investigative fields belong in access-controlled audit logs with retention. Preserve primary causes plus suppressed cleanup exceptions.
 
-## 18. Bất biến và ma trận kiểm thử lỗi
+## 18. Invariants and Failure Test Matrix
 
-### Bất biến 1 — Báo cáo toàn lô chỉ có khi đủ required shards
+### Invariant 1 — Batch report publishes only when all required shards pass
 
-Gọi R là tập shard bắt buộc, S là tập shard đã thành công và được xác nhận ở cùng input snapshot/ruleVersion. Với chính sách toàn lô:
+Let R be the required shard set and S the confirmed successful shards for the exact same input snapshot and `ruleVersion`. Under all-or-nothing batch policy:
 
 \[
 \mathrm{publishAllowed}
 \iff R\subseteq S\ \land\ \mathrm{validation}=PASS.
 \]
 
-Trong fixture có R={A,B,C}. Lần chạy lỗi C: chưa được publish dù A và B có thể đã thành công. Lần chạy với C đã sửa: cả ba shard PASS thì tổng là 360.00 USD.
+In the fixture, R={A,B,C}. On the bad-C run, publication stays blocked even if A and B succeeded. On the fixed-C run, all three pass and total is 360.00 USD.
 
-Một Future bị cancel không nằm trong S. Một kết quả Part trong RAM có thể cần staging/commit và validation trước khi được đánh dấu là thành công tại ranh giới dữ liệu bền vững.
+A canceled `Future` is not in S. An in-RAM `Part` may still need staging/commit and validation before counting as succeeded at the durable boundary.
 
-### Bất biến 2 — Không rò rỉ resource đã được quản lý
+### Invariant 2 — Zero leaked managed resources
 
-Khi nhóm task đã **xác nhận dừng hoàn toàn**:
+Once a task group has **fully confirmed termination**:
 
 \[
 N_{\mathrm{resourcesOpened}}
@@ -999,17 +999,17 @@ N_{\mathrm{resourcesClosed}}
 N_{\mathrm{resourcesStillOwned}}.
 \]
 
-Với demo, sau mỗi run kết thúc và mọi worker terminate, số resource mô phỏng đang sống phải bằng **0**. Nếu awaitTermination hết hạn, hệ thống **chưa thể** khẳng định vế phải bằng 0; cần đánh dấu ESCALATED hoặc cách ly thay vì tuyên bố cleanup thành công.
+In the demo, after every run ends and all workers terminate, live simulated resources must equal **0**. If `awaitTermination` times out, the system **cannot** claim the right-hand side is 0; mark `ESCALATED` or isolate rather than faking a clean PASS.
 
-### Bất biến 3 — Hủy không làm tiến độ vượt đầu ra đã bền vững
+### Invariant 3 — Cancellation never advances progress past durable output
 
-Một source range [start,end) chỉ được commit là complete sau khi tất cả tác động bắt buộc đã đạt trạng thái bền vững hoặc có quyết định terminal hợp lệ theo policy. Không dùng max processed index của worker đã lỗi làm committed cursor.
+A source range `[start,end)` commits as complete only after all mandatory effects reach durability or receive valid terminal decisions per policy. Never use a failed worker's highest processed index as the committed cursor.
 
-Với các chunk song song, frontier chỉ đi qua **dải committed liên tiếp**, không vượt chunk lỗi còn nằm giữa.
+Across parallel chunks, the frontier advances strictly across the **contiguous committed prefix**, never jumping over a failed middle chunk.
 
-### Bất biến 4 — Retry không nhân logical effects
+### Invariant 4 — Retries never multiply logical effects
 
-Nếu một task có khóa logic K và chạy lần thứ hai sau crash:
+If task key K runs a second time after a crash:
 
 \[
 \mathrm{effects}(\mathrm{retry}(K))
@@ -1017,138 +1017,134 @@ Nếu một task có khóa logic K và chạy lần thứ hai sau crash:
 \mathrm{effects}(K)
 \]
 
-theo view nghiệp vụ cuối, dù processing attempts có thể nhiều hơn 1. Điều này đòi stable output key, idempotent/transactional sink hoặc cơ chế dedup thích hợp; không đến từ Thread.interrupt().
+in the final business view, even though processing attempts exceed 1. This relies on stable output keys, idempotent/transactional sinks, or dedup—not `Thread.interrupt()`.
 
-### Ma trận kiểm thử bắt buộc
+### Mandatory test matrix
 
-| Tình huống | Kỳ vọng |
-| --- | --- |
-| Ba shard thành công | Merge đúng 150+120+90=360 USD |
-| C có amount=abc | C lỗi, không có final Report |
-| A/B còn đang chạy khi C lỗi | Gửi cancellation; task hợp tác dừng, close resource |
-| A xong ngay lúc C lỗi | Không publish partial A |
-| C lỗi trước khi A/B bắt đầu | Future còn queued không được tạo tác động |
-| Future.cancel(true) đã trả về | Vẫn phải kiểm tra worker termination/cleanup |
-| Task bỏ qua interruption | Cancellation deadline vượt; báo ESCALATED và fence |
-| Thread.sleep bị ngắt | Cleanup chạy và không tiếp tục xử lý hàng kế tiếp |
-| I/O blocking không interruptible | Request timeout/close/circuit breaker hoặc isolate |
-| close() cũng lỗi | Giữ nguyên failure gốc và suppressed cleanup error |
-| Semaphore.acquire bị interrupt | Không release permit khi chưa acquire |
-| Lock bị giữ khi task lỗi | Unlock trong finally bởi owner |
-| Cancellation trước DB COMMIT | Rollback hoặc không có durable output |
-| Cancellation sau DB COMMIT nhưng trước ACK | Retry idempotent; không rollback tưởng tượng |
-| Consumer source ack trước sink | Test phát hiện nguy cơ mất logical effect |
-| Worker cũ ghi sau mất lease | Sink từ chối stale epoch |
-| Hai attempts cùng taskKey | Một logical output, conflict/fencing có kiểm soát |
-| Chunk giữa thất bại, chunk sau đã commit | Contiguous frontier không vượt lỗ hổng |
-| Quarantine sink thất bại | Không ack input invalid như đã ghi quyết định thành công |
-| Một optional metrics branch lỗi | Policy vẫn cho nghiệp vụ chính tiếp tục nếu không phụ thuộc |
-| Một required validation branch lỗi | Không publish final |
-| Shutdown chưa hoàn tất trước deadline | Không tuyên bố resources đều đã released |
-| Backpressure làm queue đầy | Không mất dữ liệu đã ack; có retry/bounded buffering |
-| Watermark chậm và task bị cancel | Không chốt giả một window chưa đủ điều kiện |
-| Rebalance trong lúc cancel | Keyed state/offset và fencing đúng epoch |
-| Full replay từ checkpoint | Kết quả logic như bản chạy liên tục trên cùng snapshot |
-| Thay ruleVersion sau thất bại | Run mới có provenance rõ, không trộn state không tương thích |
+| Scenario | Expectation |
+|---|---|
+| All three shards succeed | Merges cleanly to 150+120+90=360 USD |
+| C has `amount=abc` | C fails; zero final Report returned |
+| A/B still running when C fails | Cancellation sent; tasks stop cooperatively and close resources |
+| A finishes right as C fails | Never publishes partial A |
+| C fails before A/B start | Queued futures never create effects |
+| `Future.cancel(true)` returned | Still verifies worker termination/cleanup |
+| Task ignores interruption | Cancel deadline expires; marks ESCALATED and fences |
+| `Thread.sleep` interrupted | Cleanup runs and loop stops before next row |
+| Uninterruptible blocking I/O | Request timeout/close/circuit breaker or isolation triggers |
+| `close()` also throws | Preserves original failure with suppressed cleanup error |
+| `Semaphore.acquire` interrupted | Never releases permit when acquire failed |
+| Lock held when task fails | Unlocked in `finally` by owner |
+| Cancel before DB COMMIT | Rollback or zero durable output |
+| Cancel after DB COMMIT, before ACK | Idempotent retry; no imaginary rollback |
+| Consumer acks source before sink | Test flags risk of lost logical effects |
+| Old worker writes after lease loss | Sink rejects stale epoch |
+| Two attempts for same `taskKey` | Single logical output; controlled conflict/fencing |
+| Middle chunk fails, later chunk commits | Contiguous frontier stops before gap |
+| Quarantine sink fails | Never acks invalid input as cleanly decided |
+| Optional metrics branch fails | Main business flow proceeds per policy |
+| Required validation branch fails | Blocks final publish |
+| Shutdown incomplete before deadline | Refuses to report all resources released |
+| Backpressure fills queue | No silent drop of acked data; bounded buffering/retry |
+| Slow watermark and canceled task | Never falsely finalizes incomplete windows |
+| Rebalance during cancellation | Keyed state/offsets and fencing respect epochs |
+| Full replay from checkpoint | Logical result matches uninterrupted run on same snapshot |
+| `ruleVersion` shifts after failure | New run tracks provenance without mixing incompatible state |
 
-### Fault injection theo thứ tự
+### Ordered fault injection
 
-Để kiểm chứng vòng đời thực tế:
+To test realistic lifecycles:
 
-1. Cho một shard lỗi **trước khi mở resource**.
-2. Cho lỗi ngay **sau khi mở resource**, trước khi đọc dữ liệu.
-3. Cho lỗi trong parse/normalize sau vài dòng.
-4. Cho lỗi sau khi tính xong nhưng trước khi trả Future result.
-5. Cho coordinator bị interrupt trong lúc đợi completion.
-6. Cho một task không hợp tác dừng và vượt cancellation deadline.
-7. Cho sink timeout khi transaction có thể đã commit.
-8. Cho failure trong close/rollback, kiểm tra exception chính không bị mất.
-9. Cho worker cũ gửi output sau khi epoch đổi.
-10. Khôi phục lại cùng source range, xác nhận logical result đúng và không bị nhân.
+1. Fail a shard **before opening resources**.
+2. Fail immediately **after opening resources**, before reading rows.
+3. Fail mid-parse/normalize after several rows.
+4. Fail after computing results, before returning the `Future` value.
+5. Interrupt the coordinator while awaiting completion.
+6. Run an uncooperative task that ignores interrupts past the cancel deadline.
+7. Time out the sink when the transaction may already have committed.
+8. Fail inside `close()`/`rollback()`, verifying the primary exception survives.
+9. Have an old worker submit output after the epoch advances.
+10. Replay the same source range, verifying exact logical output with zero duplication.
 
-Test cần kiểm tra **output nghiệp vụ, resource lifecycle, source progress và state ở sink**; một test chỉ đợi exception được ném là chưa đủ.
+Tests must verify **business outputs, resource lifecycles, source progress, and sink state**; asserting only that an exception was thrown is insufficient.
 
-## 19. Bài thực hành theo mức độ tăng dần
+## 19. Progressive Practice Exercises
 
-### Bài 1 — Phân biệt failure domain
+### Exercise 1 — Separating failure domains
 
-Cho một pipeline có ba nhánh: normalize payments, join product category và gửi metric phụ. Hãy phân loại nhánh nào required, optional, retryable hoặc quarantine-able theo một hợp đồng đầu ra được đưa ra.
+Given a pipeline with three branches: normalize payments, join product category, and emit auxiliary metrics. Classify each as required, optional, retryable, or quarantinable under a defined output contract.
 
-**Đạt khi:** Không áp một chính sách cancel-all máy móc cho mọi nhánh, đồng thời không publish dữ liệu thiếu nhánh required như bản đầy đủ.
+**Pass criteria:** avoids blanket cancel-all across every branch, while never publishing results missing required branches as complete.
 
-### Bài 2 — Xử lý InterruptedException đúng cách
+### Exercise 2 — Handling `InterruptedException` properly
 
-Viết một loop xử lý 10.000 dòng. Thêm điểm check interruption theo chunk, phép sleep giả lập và finally đóng tài nguyên. Sau đó thử catch InterruptedException nhưng không restore/propagate.
+Write a 10,000-row processing loop. Add chunk-level interrupt checks, simulated sleep, and `finally` resource cleanup. Then try catching `InterruptedException` without restoring or propagating it.
 
-**Đạt khi:** Giải thích vì sao phiên bản nuốt interrupt có thể không dừng đúng hạn, và có cách truyền yêu cầu hủy lên coordinator.
+**Pass criteria:** explains why swallowing interrupts prevents timely stops and shows how cancellation signals propagate back to the coordinator.
 
-### Bài 3 — Chạy demo Java 17
+### Exercise 3 — Running the Java 17 demo
 
-Biên dịch CancelSiblingTasksDemo và chạy hai lượt: C lỗi amount=abc và C đã sửa 90.00. Thay thời gian sleep của A/B để tạo các thứ tự hoàn tất khác nhau.
+Compile `CancelSiblingTasksDemo` and run both passes: C failing on `amount=abc` and fixed C at `90.00`. Vary A/B sleep durations to trigger different completion orders.
 
-**Đạt khi:** Lượt lỗi không trả Report, không phụ thuộc thứ tự thread; lượt thành công có 6 event, tổng 360.00, liveResources=0 sau khi tất cả worker dừng.
+**Pass criteria:** failed run yields no `Report` regardless of thread order; successful run counts 6 events totaling `360.00` with `liveResources=0` after all workers terminate.
 
-### Bài 4 — Thử timeout của một nhánh
+### Exercise 4 — Testing branch timeouts
 
-Tạo một Callable ngủ lâu hơn deadline của nhóm. Thử Future.get(timeout) và cancel(true). Quan sát trạng thái canceled của Future và thời điểm finally của worker thực sự chạy.
+Build a `Callable` sleeping past the group deadline. Test `Future.get(timeout)` and `cancel(true)`. Observe the `Future`'s canceled state versus when the worker's `finally` block actually executes.
 
-**Đạt khi:** Không coi cancel requested là cleanup confirmed; có deadline, awaitTermination và trạng thái ESCALATED nếu chưa dừng.
+**Pass criteria:** never equates cancel-requested with cleanup-confirmed; enforces deadlines, `awaitTermination`, and `ESCALATED` when workers fail to stop.
 
-### Bài 5 — Thiết kế transaction và cursor
+### Exercise 5 — Transactions and cursors
 
-Một chunk từ file chứa 500 dòng, DB transaction ghi normalized records và processed_chunk. Cho crash sau ghi DB nhưng trước khi đánh dấu cursor, rồi sau cursor nhưng trước ghi DB trong một thiết kế lỗi.
+A file chunk holds 500 rows; a DB transaction writes normalized records and `processed_chunk`. Inject a crash after DB write before advancing cursor, and after cursor before DB write in a broken design.
 
-**Đạt khi:** Chỉ ra nguy cơ double count và data loss; đề xuất transaction/idempotent retry và ranh giới commit an toàn.
+**Pass criteria:** identifies double-count and data-loss risks; proposes transactional or idempotent retry boundaries.
 
-### Bài 6 — Resource pool và permit
+### Exercise 6 — Resource pools and permits
 
-Dùng Semaphore giới hạn tối đa 4 request đến catalog API. Cố tình hủy task trong lúc chờ acquire, sau khi đã acquire, và khi API timeout.
+Use a `Semaphore` capping catalog API calls at 4. Deliberately cancel tasks while waiting on `acquire`, after acquiring, and during API timeouts.
 
-**Đạt khi:** Không mất hoặc tăng sai permit; có backoff, timeout, close và metric open handles.
+**Pass criteria:** never leaks or inflates permits; includes backoff, timeouts, closes, and open-handle metrics.
 
-### Bài 7 — Worker phân tán bị mất liên lạc
+### Exercise 7 — Partitioned distributed worker
 
-Worker A vẫn ghi staging sau khi coordinator đã nhận lỗi từ worker C và tăng epoch. Thiết kế khóa (runId, taskKey, attemptId, epoch) và kiểm tra bên sink.
+Worker A still writes staging after the coordinator received C's failure and bumped the epoch. Design `(runId, taskKey, attemptId, epoch)` keys and sink validation.
 
-**Đạt khi:** Stale writer bị từ chối; run mới không trộn output của worker cũ, dù cancel ACK bị mất.
+**Pass criteria:** stale writer is rejected; fresh run never mixes stale worker outputs even when cancel ACKs drop.
 
-### Bài 8 — Kết hợp streaming và checkpoint
+### Exercise 8 — Combining streaming and checkpoints
 
-Một event payment đã cập nhật window aggregate nhưng sink chưa ghi revision. Worker crash; event được replay. Thiết kế keyed state, eventId dedup, checkpoint, source ack và idempotent output để không cộng tiền hai lần.
+A payment event updated a window aggregate before the sink wrote the revision. Worker crashes and the event replays. Design keyed state, `eventId` dedup, checkpoints, source acks, and idempotent outputs so money never doubles.
 
-**Đạt khi:** Window total sau restore giống bản chạy liên tục, side outputs cũng được xác nhận bền vững hoặc có thể retry.
+**Pass criteria:** restored window total matches uninterrupted runs, and side outputs stay durably confirmed or retryable.
 
-## 20. Checklist hủy tác vụ và thu hồi tài nguyên khi một nhánh lỗi
+## 20. Checklist for Canceling Tasks and Reclaiming Resources on Branch Failure
 
-- [ ] Xác định rõ required/optional branches và failure domain.
-- [ ] Nêu chính sách fail-fast, wait-all, quarantine hoặc partial có nhãn.
-- [ ] Không publish một report thiếu required shard như kết quả đầy đủ.
-- [ ] Ghi runId, taskKey, attemptId, input snapshot, ruleVersion và output revision.
-- [ ] Có coordinator sở hữu vòng đời của executor và các Future.
-- [ ] Task hợp tác kiểm tra interrupt/cancellation token tại điểm an toàn.
-- [ ] Không nuốt InterruptedException rồi tiếp tục xử lý như chưa có gì.
-- [ ] Không coi Future.cancel(true) là bằng chứng thread đã kết thúc.
-- [ ] Không kỳ vọng CompletableFuture.allOf tự hủy các nhánh còn lại.
-- [ ] Có deadline tổng, I/O timeout và cancellation grace period riêng.
-- [ ] Resource owner dùng try-with-resources/finally cho file, stream, DB, permit và lock.
-- [ ] Không release permit khi acquire thất bại; không unlock thay owner.
-- [ ] Không giữ lock quanh I/O không giới hạn thời gian.
-- [ ] Giữ lỗi gốc và suppressed errors của cleanup.
-- [ ] Đóng/drain queue có chính sách để không làm mất dữ liệu đã ack.
-- [ ] Commit source progress không vượt output/state đã bền vững.
-- [ ] Checkpoint chứa state/progress và window/join metadata nhất quán.
-- [ ] Staging tách khỏi published revision; có quality gate trước publish.
-- [ ] Sink dùng idempotent output key hoặc transaction phù hợp khi retry.
-- [ ] Dùng outbox/compensation cho side effect ngoài ranh giới transaction.
-- [ ] Phân tán có lease/epoch/fencing để worker cũ không late commit.
-- [ ] Bounded concurrency, backpressure và retry budget bảo vệ tài nguyên.
-- [ ] Monitoring tách cancellation requested với stopped/cleaned confirmed.
-- [ ] Test crash và race ở trước/sau COMMIT, ACK, publish và close().
-- [ ] Nếu worker không dừng, đánh dấu ESCALATED; không tuyên bố cleanup PASS giả.
-- [ ] Khi mọi nhánh required thành công, kết quả phải đối soát đúng trên cùng snapshot.
+- [ ] Defined required vs. optional branches and explicit failure domains.
+- [ ] Specified fail-fast, wait-all, quarantine, or labeled-partial policies.
+- [ ] Never publish a report missing a required shard as complete.
+- [ ] Recorded `runId`, `taskKey`, `attemptId`, input snapshot, `ruleVersion`, and output revision.
+- [ ] Coordinator owns executor and `Future` lifecycles.
+- [ ] Tasks cooperatively check interrupt/cancellation tokens at safe points.
+- [ ] Never swallow `InterruptedException` and keep processing as if nothing happened.
+- [ ] Never treat `Future.cancel(true)` as proof the thread has exited.
+- [ ] Never expect `CompletableFuture.allOf` to cancel sibling branches.
+- [ ] Separate overall deadlines, I/O timeouts, and cancellation grace periods.
+- [ ] Resource owners wrap files, streams, DB handles, permits, and locks in `try-with-resources`/`finally`.
+- [ ] Never release permits on failed `acquire`; never unlock another thread's lock.
+- [ ] Never hold locks across unbounded I/O.
+- [ ] Preserve root exceptions alongside suppressed cleanup errors.
+- [ ] Close/drain queues with policies that never drop acked data.
+- [ ] Commit source progress no further than durable output/state.
+- [ ] Checkpoints capture consistent state, progress, and window/join metadata.
+- [ ] Isolate staging from published revisions; enforce quality gates before publishing.
+- [ ] Sinks use idempotent output keys or transactions for safe retries.
+- [ ] Use outbox/compensation for side effects outside transaction boundaries.
+- [ ] Distributed runs enforce leases/epochs/fencing against late stale commits.
+- [ ] Bounded concurrency, backpressure, and retry budgets protect resources.
+- [ ] Monitoring separates cancel requested from stopped/cleaned confirmed.
+- [ ] Tested crashes and races before/after COMMIT, ACK, publish, and `close()`.
+- [ ] Mark `ESCALATED` when workers fail to stop; never fake a cleanup PASS.
+- [ ] Reconcile results over the same snapshot once all required branches pass.
 
-**Điểm cốt lõi:** **Hủy tác vụ** là yêu cầu dừng một đơn vị công việc theo phạm vi lỗi đã định; **thu hồi tài nguyên** là trách nhiệm của task/coordinator và có thể cần thời gian, timeout hoặc fencing để hoàn tất. Trong DATA_PROCESSING, một nhánh lỗi không chỉ đòi bắt exception: còn phải bảo vệ source progress, state, transaction, sink và bản công bố. Java 17 ExecutorService, Future, try-with-resources và Java Collections/Stream API giúp thể hiện cơ chế này ở một JVM; ở batch, streaming và xử lý phân tán, cần thêm checkpoint, idempotency, backpressure, ownership và kiểm thử lỗi để vừa **không công bố dữ liệu thiếu** vừa **không mất hoặc tính lặp dữ liệu khi phục hồi**.
-
-
-
-
+**Key point:** **Task cancellation** requests stopping a unit of work within a defined failure domain; **resource reclamation** is the responsibility of tasks and coordinators and may need time, deadlines, or fencing to complete. In DATA_PROCESSING, a failing branch requires more than catching exceptions: you must safeguard source progress, state, transactions, sinks, and publication. Java 17 `ExecutorService`, `Future`, `try-with-resources`, and Collections/Stream API express these mechanics within one JVM; across batch, streaming, and distributed processing, add checkpoints, idempotency, backpressure, ownership, and fault testing to **neither publish incomplete data** nor **lose or duplicate data during recovery**.

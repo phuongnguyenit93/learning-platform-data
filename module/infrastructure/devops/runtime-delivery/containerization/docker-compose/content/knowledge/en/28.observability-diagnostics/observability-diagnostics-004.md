@@ -1,60 +1,60 @@
-# Đọc cấu hình hiệu lực và kiểm tra biến môi trường phục vụ điều tra
+# Reading Effective Configuration and Inspecting Environment Variables for Investigation
 
-Trong chương **Quan sát và chẩn đoán**, một lỗi phổ biến khi vận hành Docker Compose là nhìn vào một dòng trong `compose.yaml` rồi kết luận “ứng dụng chắc chắn đã nhận giá trị này”. Trên thực tế, **giá trị được khai báo**, **giá trị Compose tính ra sau khi ghép file và nội suy**, và **giá trị tiến trình đang chạy nhìn thấy bên trong container** có thể khác nhau. Sự khác biệt đến từ biến môi trường của shell, file `.env`, `--env-file`, `env_file` của service, các lớp override `-f`, Dockerfile `ENV`, lệnh `docker compose run -e`, và việc container có được tạo lại sau khi cấu hình thay đổi hay chưa.
+In the **Observability and Diagnostics** chapter, a common mistake when operating Docker Compose is reading a line in `compose.yaml` and concluding "the application definitely received this value." In reality, **declared values**, **values computed by Compose after merging files and interpolation**, and **values seen by the running process inside the container** can differ. Differences arise from shell environment variables, `.env`, `--env-file`, service-level `env_file`, `-f` override layers, Dockerfile `ENV`, `docker compose run -e`, and whether the container has been recreated after configuration changes.
 
-Ví dụ, người vận hành sửa `LOG_LEVEL=warn` trong `.env` rồi chạy `docker compose restart api`, sau đó vẫn thấy log debug. Nguyên nhân có thể không nằm ở framework: **restart một container hiện có không cấp lại environment mới**. Hoặc người vận hành thấy `FEATURE_FLAG=true` trong container dù `compose.debug.yaml` không còn nhắc đến nó: biến ấy có thể vẫn được kế thừa từ `env_file` hoặc một lớp cấu hình khác. Có lúc `docker compose config` hiển thị một giá trị, nhưng service đang chạy lại sử dụng giá trị cũ vì chưa được recreate.
+For example, an operator changes `LOG_LEVEL=warn` in `.env` and runs `docker compose restart api`, yet still sees debug logs. The issue may not be in the framework at all: **restarting an existing container does not re-inject a new environment**. Or an operator sees `FEATURE_FLAG=true` inside the container even though `compose.debug.yaml` no longer mentions it: that variable might still be inherited from `env_file` or another config layer. Sometimes `docker compose config` prints one value, while the running service still uses an older value because it has not been recreated.
 
-Bài này hướng dẫn một quy trình điều tra có hệ thống:
+This lesson walks through a systematic investigation workflow:
 
-1. **Xác định đúng bộ file Compose, project, profile và nguồn biến được dùng trong lệnh.**
-2. **Đọc cấu hình hiệu lực** bằng `docker compose config` và các tùy chọn phù hợp.
-3. **Phân biệt biến dùng để nội suy Compose** với biến thực sự được đưa vào container.
-4. **Đối chiếu với runtime** qua `docker compose ps`, `exec`, `inspect`, log và endpoint ứng dụng.
-5. **Áp dụng thay đổi đúng vòng đời**, tránh nhầm `restart` với `up`/recreate.
-6. **Giữ bí mật an toàn:** không dump toàn bộ environment, password, token, file secret hoặc bản cấu hình chứa giá trị nhạy cảm vào log/issue công khai.
+1. **Identify the exact Compose files, project, profile, and variable sources used in the command.**
+2. **Read the effective configuration** using `docker compose config` and appropriate flags.
+3. **Distinguish variables used for Compose interpolation** from variables actually injected into the container.
+4. **Cross-check against runtime** via `docker compose ps`, `exec`, `inspect`, logs, and application endpoints.
+5. **Apply changes using the proper lifecycle**, avoiding confusing `restart` with `up`/recreate.
+6. **Keep secrets safe:** never dump full environments, passwords, tokens, secret files, or configs containing sensitive values into public logs/issues.
 
-Lab thực hành dùng **Python API + PostgreSQL** trong Docker Compose, có service network, named volume, file-backed secret, healthcheck, file `.env`, `env_file` của API và một override tùy chọn. Mục tiêu chính là quan sát **giá trị cấu hình đi qua từng lớp**, không phải xây một hệ thống giám sát phức tạp.
+The hands-on lab uses **Python API + PostgreSQL** in Docker Compose, with a service network, named volume, file-backed secret, healthcheck, `.env` file, API `env_file`, and an optional override. The primary goal is to observe **configuration values passing through each layer**, not to build a complex monitoring system.
 
-## 1. Ba lớp “sự thật” cần phân biệt
+## 1. Three Layers of "Truth" to Distinguish
 
 ~~~mermaid
 flowchart TD
-    A["Nguồn cấu hình<br/>shell, .env, --env-file,<br/>compose.yaml, -f override, env_file"]
-    B["Cấu hình hiệu lực<br/>docker compose config"]
-    C["Container đã được tạo<br/>Docker Engine Config.Env / HostConfig"]
-    D["Tiến trình thực thi<br/>os.environ / printenv / logs"]
-    E["Hành vi ứng dụng<br/>HTTP response, kết nối DB, healthcheck"]
-    A -->|"nội suy + merge + chuẩn hóa"| B
+    A["Configuration sources<br/>shell, .env, --env-file,<br/>compose.yaml, -f override, env_file"]
+    B["Effective configuration<br/>docker compose config"]
+    C["Created container<br/>Docker Engine Config.Env / HostConfig"]
+    D["Running process<br/>os.environ / printenv / logs"]
+    E["Application behavior<br/>HTTP responses, DB connection, healthcheck"]
+    A -->|"interpolation + merge + normalization"| B
     B -->|"up / create / recreate"| C
-    C -->|"khởi động tiến trình"| D
+    C -->|"process startup"| D
     D --> E
-    F["Thay đổi file nguồn"] -.-> A
-    F -.->|"Không tự đổi environment<br/>của container đang chạy"| C
-    B --> Q{"Bằng chứng ở các lớp có khớp?"}
+    F["Source file change"] -.-> A
+    F -.->|"Does not automatically alter env<br/>of running container"| C
+    B --> Q{"Does evidence across layers match?"}
     C --> Q
     D --> Q
     E --> Q
 ~~~
 
-| Lớp | Công cụ quan sát | Trả lời câu hỏi nào? | Không chứng minh được điều gì? |
+| Layer | Inspection Tool | Question Answered | What It Does Not Prove |
 | --- | --- | --- | --- |
-| **Nguồn** | Xem giá trị dự kiến từ shell, `.env`, `env_file` và file Compose được phép kiểm tra | Giá trị do đâu cung cấp? | Compose đã chọn giá trị đó hay chưa. |
-| **Cấu hình hiệu lực** | `docker compose -f ... config` | Mô hình Compose được tính ra khi **chạy lệnh này** là gì? | Container hiện có đã được recreate theo mô hình mới hay chưa. |
-| **Container runtime** | `docker compose ps`, `docker inspect` | Container nào đang tồn tại, có image, mounts, networks, environment nào lúc được tạo? | Application có đọc/sử dụng tất cả giá trị đó hay không. |
-| **Tiến trình** | `docker compose exec api ...`, log an toàn | Lệnh/tiến trình trong container có thể nhìn thấy giá trị nào? | Giá trị một subprocess được sửa tạm có giống giá trị process chính không. |
-| **Hành vi** | HTTP, healthcheck, smoke/integration test | Ứng dụng thực sự trả kết quả hoặc dùng dependency ra sao? | Toàn bộ cấu hình đúng chỉ từ một request thành công. |
+| **Source** | Inspect expected values from shell, `.env`, `env_file`, and authorized Compose files | Where is the value supplied from? | Whether Compose actually selected that value. |
+| **Effective configuration** | `docker compose -f ... config` | What Compose model is computed when **running this command**? | Whether existing containers have been recreated with the new model. |
+| **Container runtime** | `docker compose ps`, `docker inspect` | Which container exists, with what image, mounts, networks, and environment at creation time? | Whether the application actually reads/uses all those values. |
+| **Process** | `docker compose exec api ...`, safe logs | Which values can a command/process inside the container see? | Whether a temporary subprocess override matches the main process's values. |
+| **Behavior** | HTTP, healthchecks, smoke/integration tests | How does the application actually respond or use dependencies? | That the whole config is right based on one successful request. |
 
-**Quy tắc:** `config` là bằng chứng về **mô hình mong muốn tại thời điểm gọi lệnh**, còn `exec`/`inspect` là bằng chứng về **container đang tồn tại**. Hai thứ khác nhau không mặc nhiên có nghĩa Docker Compose bị lỗi; có thể bạn đang kiểm tra hai thời điểm, hai project hoặc hai tập file khác nhau.
+**Rule:** `config` is evidence of the **desired model at command invocation time**, whereas `exec`/`inspect` is evidence of the **currently existing container**. A mismatch does not automatically mean Docker Compose is broken; you may be looking at two different points in time, two projects, or two sets of files.
 
-## 2. Bắt đầu bằng đúng project và đúng tập Compose file
+## 2. Start with the Right Project and Right Set of Compose Files
 
-Một lệnh rất cơ bản:
+A very basic command:
 
 ~~~bash
 docker compose config
 ~~~
 
-Nó đọc bộ Compose file được chọn theo ngữ cảnh hiện tại, thực hiện nội suy/merge và xuất mô hình hiệu lực đã chuẩn hóa theo khả năng phiên bản CLI. Khi project có nhiều môi trường, hãy **ghi rõ và giữ nguyên** bộ file khi điều tra:
+It reads the Compose files selected by the current context, performs interpolation/merging, and prints the normalized effective model as supported by your CLI version. When a project spans multiple environments, **explicitly specify and keep consistent** the file set during investigation:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.debug.yaml config
@@ -62,24 +62,24 @@ docker compose -f compose.yaml -f compose.debug.yaml ps -a
 docker compose -f compose.yaml -f compose.debug.yaml logs --tail=50 api
 ~~~
 
-**Không so sánh** output của `docker compose -f compose.yaml -f compose.debug.yaml config` với container được tạo từ `docker compose up -d` mà không kiểm tra liệu lệnh thứ hai có cùng tập file hay không.
+**Do not compare** the output of `docker compose -f compose.yaml -f compose.debug.yaml config` against a container started by `docker compose up -d` without checking whether the second command used the exact same files.
 
-Bảng yếu tố làm bạn nhìn nhầm project:
+Factors that cause you to look at the wrong project:
 
-| Yếu tố | Ví dụ | Ảnh hưởng |
+| Factor | Example | Impact |
 | --- | --- | --- |
-| Thứ tự file `-f` | `-f compose.yaml -f compose.debug.yaml` | File sau bổ sung/ghi đè theo quy tắc từng trường. |
-| `COMPOSE_FILE` | Biến môi trường chọn file | Có thể khiến một lệnh không ghi `-f` dùng tập file khác mong đợi. |
-| Project name | `-p test_a`, top-level `name:` | Tạo các container/network/volume khác nhau. |
-| Working directory/project directory | Thư mục hiện tại, `--project-directory` | Có thể ảnh hưởng tìm file, đường dẫn tương đối và nguồn `.env`. |
-| Profile | `--profile test` | Bật một số service không chạy mặc định. |
-| Biến shell | `LOG_LEVEL=trace` | Có thể ghi đè giá trị nội suy từ file `.env`. |
-| Env source | `--env-file ./config/ci.env` | Chọn giá trị nội suy khác môi trường mặc định. |
-| Docker context | `docker context show` | Có thể điều khiển Engine khác với máy bạn đang nhìn. |
+| Order of `-f` files | `-f compose.yaml -f compose.debug.yaml` | Later files supplement/override according to field-specific rules. |
+| `COMPOSE_FILE` | Environment variable selecting files | Can make a command without `-f` use an unexpected set of files. |
+| Project name | `-p test_a`, top-level `name:` | Creates separate containers, networks, and volumes. |
+| Working / project directory | Current directory, `--project-directory` | Can affect file discovery, relative paths, and `.env` source. |
+| Profile | `--profile test` | Enables optional services that do not run by default. |
+| Shell variables | `LOG_LEVEL=trace` | Can override interpolated values from `.env`. |
+| Env source | `--env-file ./config/ci.env` | Selects a different interpolation source than the default environment. |
+| Docker context | `docker context show` | May control a different Engine than the machine you think you are inspecting. |
 
-Với Compose nhiều file, đường dẫn tương đối của các mục mount/env_file thường được phân giải theo **project directory/base file** theo quy tắc ghép file `-f`; đừng mặc định mỗi đường dẫn tương đối luôn theo thư mục của file override. Khi nghi ngờ, xem `docker compose config` đã chuẩn hóa `source`/`path`.
+With multi-file Compose setups, relative paths in mounts and `env_file` are typically resolved relative to the **project directory/base file** under `-f` merging rules; do not assume every relative path resolves relative to the override file's directory. When in doubt, inspect the normalized `source`/`path` in `docker compose config`.
 
-### Nhóm lệnh đọc mô hình hiệu lực
+### Commands for Reading the Effective Model
 
 ~~~bash
 docker compose config -q
@@ -89,17 +89,17 @@ docker compose config --profiles
 docker compose config --format json
 ~~~
 
-- `-q`/`--quiet`: xác nhận mô hình hợp lệ theo trình kiểm tra của Compose, thường không in toàn bộ nội dung.
-- `config`: xem services, ports, volumes, networks, environment và những giá trị đã được giải quyết.
-- `--services`: liệt kê tên service trong mô hình.
-- `--profiles`: xem profiles mà mô hình khai báo.
-- `--format json`: biểu diễn có cấu trúc, thuận tiện cho assertion/CI khi phiên bản hỗ trợ.
+- `-q`/`--quiet`: validates the model with Compose's checker, normally without printing the full content.
+- `config`: displays services, ports, volumes, networks, environment, and resolved values.
+- `--services`: lists service names in the model.
+- `--profiles`: views profiles declared by the model.
+- `--format json`: structured representation, convenient for CI assertions when supported by your version.
 
-**Cảnh báo:** output `config` và JSON có thể chứa giá trị nhạy cảm nếu bạn đưa password/token vào `environment` hoặc source nội suy. Chỉ chia sẻ bản đã **loại bỏ/redact giá trị nhạy cảm**, không copy nguyên vào ticket, chat nhóm hay artifact công khai.
+**Warning:** `config` and JSON outputs can contain sensitive values if you put passwords/tokens into `environment` or interpolation sources. Share only **scrubbed/redacted** versions; never copy raw output into tickets, group chats, or public artifacts.
 
-### Xem vì sao nội suy ra giá trị đó
+### Checking Why Interpolation Produced a Given Value
 
-Trên phiên bản Docker Compose hỗ trợ:
+On Docker Compose versions that support them:
 
 ~~~bash
 docker compose config --environment
@@ -108,21 +108,21 @@ docker compose config --no-interpolate
 docker compose config --no-env-resolution
 ~~~
 
-| Tùy chọn | Góc quan sát | Lưu ý |
+| Option | Observation Angle | Notes |
 | --- | --- | --- |
-| `--environment` | Các biến môi trường đầu vào dùng cho **nội suy Compose** | Không phải toàn bộ environment của container; có thể chứa secret nên phải kiểm soát output. |
-| `--variables` | Những biến được mô hình tham chiếu/nội suy và thông tin liên quan | Không phải danh sách mọi biến runtime hoặc mọi biến image. |
-| `--no-interpolate` | Không nội suy các biểu thức biến; hữu ích để thấy chỗ đặt `${NAME}` | Output có thể không phải mô hình chạy thực tế. |
-| `--no-env-resolution` | Không giải quyết nội dung service `env_file` ở bước render | Không làm file env biến mất khỏi tác động runtime khi khởi động. |
-| `--format json` | Output máy có thể phân tích bằng JSON parser | Phải kiểm tra phiên bản CLI và không in dữ liệu nhạy cảm. |
+| `--environment` | Input environment variables used for **Compose interpolation** | Not the full container environment; may contain secrets, so control output carefully. |
+| `--variables` | Variables referenced/interpolated by the model and related info | Not a list of every runtime variable or image variable. |
+| `--no-interpolate` | Skips variable interpolation; useful for seeing `${NAME}` placeholders | Output may not match the actual runtime model. |
+| `--no-env-resolution` | Skips resolving service `env_file` contents during rendering | Does not remove the env file's runtime effect at container startup. |
+| `--format json` | Output parseable by a JSON parser | Verify CLI version and avoid printing sensitive data. |
 
-Các option có thể khác nhau theo phiên bản Docker Compose CLI; kiểm tra `docker compose version` và `docker compose config --help` trên runner thực. Khi một tùy chọn không được hỗ trợ, **đừng tự suy rằng tính năng nội suy/env_file không tồn tại**; dùng quan sát phù hợp với CLI hiện có.
+Supported options vary by Docker Compose CLI version; check `docker compose version` and `docker compose config --help` on your actual runner. If an option is unsupported, **do not assume interpolation or `env_file` features do not exist**; use observations suited to your CLI.
 
-## 3. Phân biệt hai khái niệm dễ nhầm nhất: nội suy và environment runtime
+## 3. Distinguishing the Two Most Confused Concepts: Interpolation vs. Runtime Environment
 
-### 3.1. File `.env` thường là nguồn **nội suy Compose**
+### 3.1. `.env` Is Typically the Source for **Compose Interpolation**
 
-Ví dụ `.env`:
+Example `.env`:
 
 ~~~dotenv
 API_PORT=8080
@@ -130,7 +130,7 @@ APP_MODE=development
 LOG_LEVEL=info
 ~~~
 
-Ví dụ Compose:
+Example Compose:
 
 ~~~yaml
 services:
@@ -142,17 +142,17 @@ services:
       LOG_LEVEL: "${LOG_LEVEL:-info}"
 ~~~
 
-Compose dùng `API_PORT` để tạo port binding; dùng `APP_MODE` và `LOG_LEVEL` để tính giá trị dưới `services.api.environment`. **Không phải mọi biến ghi trong `.env` đều tự động được truyền vào container**.
+Compose uses `API_PORT` to construct the port binding, and uses `APP_MODE` and `LOG_LEVEL` to compute values under `services.api.environment`. **Not every variable written in `.env` is automatically passed into the container.**
 
-Nếu thêm:
+If you add:
 
 ~~~dotenv
 UNUSED_LOCAL_HINT=only-for-cli
 ~~~
 
-mà không tham chiếu tới `UNUSED_LOCAL_HINT` trong Compose hoặc cấp qua nguồn environment runtime khác, ứng dụng **không tự nhận** biến này chỉ vì nó có mặt trong `.env`.
+without referencing `UNUSED_LOCAL_HINT` in Compose or providing it via another runtime environment source, the application **will not automatically receive** this variable merely because it is present in `.env`.
 
-### 3.2. `env_file` của service là nguồn environment **cho container**
+### 3.2. A Service's `env_file` Is an Environment Source **for the Container**
 
 ~~~yaml
 services:
@@ -161,72 +161,72 @@ services:
       - ./env/api.env
 ~~~
 
-File `./env/api.env` chứa những key-value dự kiến được truyền vào environment của service. Đây là **thuộc tính service**, không đồng nghĩa với file `.env` tự động dùng cho nội suy CLI.
+`./env/api.env` holds key-value pairs intended to be passed into the service's container environment. This is a **service attribute**, distinct from the `.env` file automatically used for CLI interpolation.
 
-Hai file có thể mang tên giống nhau hoặc thậm chí trỏ cùng một đường dẫn, nhưng **vai trò vẫn khác**:
+Two files might have similar names or even point to the exact same path, yet **their roles remain distinct**:
 
-| Nguồn | Được chọn bởi | Vai trò chính |
+| Source | Selected By | Primary Role |
 | --- | --- | --- |
-| Shell environment | Terminal/process gọi Compose | Cung cấp giá trị nội suy theo precedence của CLI. |
-| `.env` của Compose | Cơ chế tìm/đọc biến nội suy của CLI | Đầu vào thay `${VARIABLE}`. |
-| `docker compose --env-file FILE` | Option của Compose CLI | Chọn file nguồn nội suy CLI; không tự thay thế service `env_file`. |
-| `services.api.env_file` | Thuộc tính của một service trong YAML | Đưa key-value vào environment lúc tạo container của service ấy. |
-| `services.api.environment` | Thuộc tính service | Đặt/ghi đè biến runtime; có thể chứa biểu thức nội suy. |
-| Dockerfile `ENV` | Image build | Giá trị mặc định của image, có thể bị Compose override. |
-| `docker compose run -e` | Lệnh tạo one-off container | Override environment của **container run đó**. |
-| `docker compose exec -e` | Lệnh chạy process trong container đang tồn tại | Override cho **process exec mới**, không thay environment của process chính. |
+| Shell environment | Terminal/process invoking Compose | Supplies interpolation values per CLI precedence. |
+| Compose `.env` | CLI variable discovery/reading mechanism | Input for substituting `${VARIABLE}`. |
+| `docker compose --env-file FILE` | Compose CLI option | Selects CLI interpolation source file; does not automatically replace service `env_file`. |
+| `services.api.env_file` | Service attribute in YAML | Injects key-value pairs into the environment when creating that service's container. |
+| `services.api.environment` | Service attribute | Sets/overrides runtime variables; may contain interpolation expressions. |
+| Dockerfile `ENV` | Image build | Image defaults, which Compose can override. |
+| `docker compose run -e` | One-off container command | Overrides environment for **that specific `run` container**. |
+| `docker compose exec -e` | Command running inside an existing container | Overrides only for **the new `exec` process**, not the main process's environment. |
 
-### 3.3. Precedence phải được hiểu đúng từng giai đoạn
+### 3.3. Precedence Must Be Understood Stage by Stage
 
-**Giai đoạn A — chọn giá trị để nội suy `${NAME}`:**
+**Stage A — Selecting values to interpolate `${NAME}`:**
 
-- Biến shell có thể thắng giá trị cùng tên trong `.env`/`--env-file`.
-- `.env` hoặc `--env-file` cung cấp nguồn khi không có biến shell ưu tiên tương ứng.
-- Các biểu thức `${NAME:-default}` có giá trị mặc định theo cú pháp Compose nếu biến không được cấp hoặc rỗng theo quy tắc `:-`.
-- Nếu dùng nhiều đường dẫn `--env-file` theo CLI hỗ trợ, cần hiểu thứ tự nguồn và xác minh output; đừng suy từ tên file rằng “production luôn thắng”.
+- Shell variables can override same-named values in `.env`/`--env-file`.
+- `.env` or `--env-file` provides values when no higher-precedence shell variable applies.
+- Expressions like `${NAME:-default}` use the Compose fallback if the variable is unset or empty per `:-` rules.
+- If multiple `--env-file` paths are supported and used, understand source order and verify output; never assume from a filename that "production always wins."
 
-**Giai đoạn B — tạo environment thực tế cho service:**
+**Stage B — Building the actual service environment:**
 
-- `services.<service>.environment` được ưu tiên hơn `env_file` của service khi cùng tên key, kể cả những trường hợp value rỗng/không xác định có ngữ nghĩa riêng.
-- Khi khai báo nhiều `env_file`, thứ tự file có ý nghĩa; file sau có thể ghi đè giá trị của file trước.
-- Các biến từ image `ENV` là lớp mặc định thấp hơn giá trị được Compose cấp rõ.
-- `docker compose run -e KEY=value` có thể ghi đè cho one-off container được tạo bằng lệnh đó; không sửa container API đang chạy.
-- Không phải mọi biến hiển thị bởi `docker compose config --environment` đều sẽ xuất hiện trong service container.
+- `services.<service>.environment` takes precedence over the service's `env_file` for matching keys, including specific semantics for empty/undefined values.
+- When multiple `env_file` entries are listed, file order matters; later files can override earlier ones.
+- Image `ENV` variables serve as lower-precedence defaults under values explicitly supplied by Compose.
+- `docker compose run -e KEY=value` overrides only the one-off container created by that command; it does not modify a running API container.
+- Not every variable displayed by `docker compose config --environment` will appear inside the service container.
 
-**Ví dụ phản chứng:** shell có `FEATURE_FLAG=true` nhưng YAML không tham chiếu `${FEATURE_FLAG}` và service cũng không có `FEATURE_FLAG` từ `env_file`/`environment`: giá trị shell này **không tự tràn vào container**. Ngược lại, file service `env_file` có `FEATURE_FLAG=true` vẫn có thể cấp biến dù file `.env` không chứa key đó.
+**Counterexample:** The shell has `FEATURE_FLAG=true`, yet YAML neither references `${FEATURE_FLAG}` nor defines `FEATURE_FLAG` via `env_file`/`environment`: that shell value **does not automatically spill into the container**. Conversely, a service `env_file` containing `FEATURE_FLAG=true` can still inject the variable even if `.env` lacks that key.
 
-## 4. Chọn cách quan sát theo câu hỏi đang điều tra
+## 4. Choose the Observation Method Based on the Question Being Investigated
 
-| Câu hỏi | Công cụ ưu tiên | Bằng chứng cần tìm |
+| Question | Preferred Tool | Evidence to Look For |
 | --- | --- | --- |
-| Compose đang định chạy service nào? | `docker compose config --services` | Tên `api`, `db` và service profile. |
-| Compose đã tính `LOG_LEVEL` thành gì? | `docker compose config` | `services.api.environment.LOG_LEVEL` trong mô hình cuối. |
-| Biến nội suy tới từ đâu? | `config --environment` + kiểm tra shell/`.env` cục bộ có quyền | Có shell override không, có nguồn file khác không. |
-| `env_file` có được áp vào service? | `config`/`config --no-env-resolution` | Key được giải quyết sau khi đọc env file. |
-| Container API đang chạy thuộc project nào? | `docker compose ps -a` và inspect labels | ID/service/project, trạng thái và thời điểm tạo. |
-| Tiến trình mới trong API thấy `LOG_LEVEL` nào? | `docker compose exec api printenv LOG_LEVEL` | Giá trị hiện có trong environment của container exec. |
-| API có thực sự sử dụng biến? | HTTP endpoint/ứng dụng log có whitelist | Behavior có thay theo value không. |
-| Port API đang publish ở đâu? | `config`, `docker compose port api 8000`, inspect | Host IP và published port thực. |
-| DB healthy có nghĩa SQL auth đúng không? | Healthcheck + integration test SQL riêng | `pg_isready` chỉ kiểm tra readiness, không thay auth SQL. |
-| Tại sao sửa YAML mà runtime vẫn cũ? | Compare config/inspect; xem thao tác `restart`/`up` | Container chưa được recreate theo cấu hình mới. |
+| Which services does Compose intend to run? | `docker compose config --services` | Names like `api`, `db`, and profiled services. |
+| What did Compose compute `LOG_LEVEL` to? | `docker compose config` | `services.api.environment.LOG_LEVEL` in the final model. |
+| Where did the interpolated variable come from? | `config --environment` + authorized check of shell/`.env` | Whether a shell override or another file source exists. |
+| Was `env_file` applied to the service? | `config`/`config --no-env-resolution` | Keys resolved after reading the env file. |
+| Which project does the running API belong to? | `docker compose ps -a` and inspect labels | ID/service/project, status, and creation time. |
+| Which `LOG_LEVEL` does a new API process see? | `docker compose exec api printenv LOG_LEVEL` | Value present in the exec'd container environment. |
+| Is the API actually using the variable? | HTTP endpoint / allowlisted application logs | Whether behavior changes with the value. |
+| Where is the API port published? | `config`, `docker compose port api 8000`, inspect | Actual host IP and published port. |
+| Does DB healthy mean SQL auth works? | Healthcheck + separate SQL integration test | `pg_isready` checks readiness only, not SQL auth. |
+| Why did YAML edits leave runtime unchanged? | Compare config/inspect; check `restart` vs `up` | Container has not been recreated with the new config. |
 
-Nếu cần đọc `inspect` ở hệ thống thật, chỉ trích những trường và giá trị không nhạy cảm. **`docker inspect` có thể hiển thị biến môi trường nhạy cảm**; công cụ chẩn đoán tự nó không che password cho bạn.
+When reading `inspect` on a real system, extract only non-sensitive fields and values. **`docker inspect` can display sensitive environment variables**; diagnostic tools do not mask passwords for you.
 
-## 5. Lab có thể tái tạo: Python API + PostgreSQL + ba nguồn biến
+## 5. Reproducible Lab: Python API + PostgreSQL + Three Variable Sources
 
-Lab cần đủ các thành phần của một Compose stack thực tế:
+The lab includes all components of a realistic Compose stack:
 
-- **`db`:** PostgreSQL 16 trên network `backend`, có healthcheck `pg_isready`, named volume `db_data` và file-backed secret.
-- **`api`:** Python HTTP server trên cổng container `8000`, có healthcheck và gọi TCP tới `db:5432`.
-- **`.env`:** nguồn biến **nội suy Compose**, như host port, mode, log level và release label.
-- **`env/api.env`:** file environment **của service api**, cố ý chứa vài giá trị khác với `.env` để quan sát precedence.
-- **`compose.yaml`:** ghép các nguồn bằng `environment`, `env_file`, mounts, network, secret.
-- **`compose.debug.yaml`:** override tùy chọn để chứng minh merge nhiều file và rằng key vắng mặt không nhất thiết bị xóa.
-- **Endpoint `/info`:** chỉ trả một tập biến **không nhạy cảm được allowlist** để so mô hình với tiến trình thực thi.
+- **`db`:** PostgreSQL 16 on network `backend`, with `pg_isready` healthcheck, named volume `db_data`, and file-backed secret.
+- **`api`:** Python HTTP server on container port `8000`, with a healthcheck and TCP check to `db:5432`.
+- **`.env`:** **Compose interpolation** source for host port, mode, log level, and release label.
+- **`env/api.env`:** **API service** environment file, deliberately containing a few values differing from `.env` to demonstrate precedence.
+- **`compose.yaml`:** Combines sources with `environment`, `env_file`, mounts, network, and secret.
+- **`compose.debug.yaml`:** Optional override demonstrating multi-file merging and that omitted keys are not automatically deleted.
+- **`/info` endpoint:** Returns only a **non-sensitive allowlisted set** of variables to compare the model against the running process.
 
-**Lab không thực hiện truy vấn SQL hoặc xác thực PostgreSQL bằng password từ API.** API chỉ thử TCP tới `db:5432`. Secret được cấp riêng cho DB, phù hợp với yêu cầu tối thiểu của ví dụ. Nếu chuyển sang API có câu lệnh SQL, cần credential riêng cho API và driver thực hiện auth/SQL thật.
+**The lab does not execute SQL queries or PostgreSQL password authentication from the API.** The API only tests TCP connectivity to `db:5432`. The secret is provisioned exclusively for the DB, matching least-privilege requirements for the example. If extending the API to run SQL statements, provision a separate API credential and a real SQL driver.
 
-### 5.1. Cấu trúc
+### 5.1. Structure
 
 ~~~text
 effective-config-lab/
@@ -241,11 +241,11 @@ effective-config-lab/
     └── db_password.txt
 ~~~
 
-Tạo đủ các thư mục và file trên trước khi chạy. File secret `secrets/db_password.txt` cần chứa một **mật khẩu lab riêng, mạnh, một dòng, không rỗng**; không sử dụng credential sản xuất. Thêm `secrets/` vào `.gitignore` và không in nội dung secret khi debug.
+Create all directories and files above before running. `secrets/db_password.txt` should hold a **lab-only, strong, single-line, non-empty password**; never use production credentials. Add `secrets/` to `.gitignore` and never print secret contents while debugging.
 
-Các ví dụ tiếp theo giả định đang ở **thư mục gốc lab**. Nếu bạn dùng Docker context remote, đường dẫn bind mount trên host có thể thuộc máy chạy daemon, không phải máy điều khiển; cần kiểm tra môi trường thực.
+The commands below assume you are in the **lab root directory**. If using a remote Docker context, host bind mount paths belong to the daemon machine, not the controller machine; verify your actual environment.
 
-### 5.2. Nguồn nội suy `.env`
+### 5.2. Interpolation Source `.env`
 
 ~~~dotenv
 API_PORT=8080
@@ -254,11 +254,11 @@ LOG_LEVEL=info
 RELEASE_LABEL=lab-v1
 ~~~
 
-Các biến trong file này có thể được Compose CLI dùng để giải quyết `${API_PORT:-8080}`, `${APP_MODE:-development}`, `${LOG_LEVEL:-info}` và `${RELEASE_LABEL:-local}`.
+These variables can be used by the Compose CLI to resolve `${API_PORT:-8080}`, `${APP_MODE:-development}`, `${LOG_LEVEL:-info}`, and `${RELEASE_LABEL:-local}`.
 
-**Đừng suy rằng bốn biến ấy đều được truyền tự động vào container.** Trong lab, `APP_MODE`, `LOG_LEVEL` và `RELEASE_LABEL` được truyền nhờ `services.api.environment`; `API_PORT` chỉ được dùng cho `ports`, **không khai báo trong environment của API**.
+**Do not assume all four variables are automatically passed into the container.** In the lab, `APP_MODE`, `LOG_LEVEL`, and `RELEASE_LABEL` are passed via `services.api.environment`; `API_PORT` is used only in `ports` and **is not declared in the API's environment**.
 
-### 5.3. Environment file của service `env/api.env`
+### 5.3. Service Environment File `env/api.env`
 
 ~~~dotenv
 APP_MODE=from-service-env-file
@@ -268,17 +268,17 @@ LEGACY_ENDPOINT=http://legacy.invalid:9090
 CUSTOM_NOTE=from-api-env-file
 ~~~
 
-Ở đây, hai key `APP_MODE` và `LOG_LEVEL` **cố ý trùng tên** với `environment` sẽ được đặt trong YAML. Kết quả mong đợi:
+Here, `APP_MODE` and `LOG_LEVEL` **intentionally collide** with keys set in YAML `environment`. Expected results:
 
-- `APP_MODE` cuối cùng: `development`, lấy qua nội suy `.env` rồi được `environment` của service áp vào container.
-- `LOG_LEVEL` cuối cùng: `info`, tương tự.
-- `FEATURE_FLAG`: `true`, giữ từ `env_file` vì Compose YAML không đặt lại nó.
-- `LEGACY_ENDPOINT`: `http://legacy.invalid:9090`, giữ từ `env_file`.
-- `CUSTOM_NOTE`: `from-api-env-file`, giữ từ `env_file`.
+- Final `APP_MODE`: `development`, resolved from `.env` interpolation and applied to the container via service `environment`.
+- Final `LOG_LEVEL`: `info`, similarly.
+- `FEATURE_FLAG`: `true`, kept from `env_file` because Compose YAML does not redefine it.
+- `LEGACY_ENDPOINT`: `http://legacy.invalid:9090`, kept from `env_file`.
+- `CUSTOM_NOTE`: `from-api-env-file`, kept from `env_file`.
 
-**Đây là dữ liệu demo không nhạy cảm.** Trong ứng dụng thật, `LEGACY_ENDPOINT` có thể chứa nội bộ nhạy cảm, còn `env_file` có thể chứa token; không mặc định công khai toàn bộ giá trị khi làm observability.
+**This is non-sensitive demo data.** In real applications, `LEGACY_ENDPOINT` could be a sensitive internal URL and `env_file` could hold tokens; never expose all values by default during observability.
 
-### 5.4. API Python `api/server.py`
+### 5.4. Python API `api/server.py`
 
 ~~~python
 import json
@@ -288,7 +288,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 
-# Chỉ cho phép quan sát các biến demo không nhạy cảm.
+# Allow observing only non-sensitive demo variables.
 SAFE_KEYS = (
     "APP_MODE",
     "LOG_LEVEL",
@@ -353,11 +353,11 @@ if __name__ == "__main__":
     server.serve_forever()
 ~~~
 
-API chỉ trả các key có trong `SAFE_KEYS`. **Không dùng `dict(os.environ)` hay in `os.environ` toàn bộ** trong API thật: nó có thể chứa token, password, cloud credentials và các giá trị nội bộ khác.
+The API returns only keys listed in `SAFE_KEYS`. **Never return `dict(os.environ)` or print all of `os.environ`** in a real API: it may contain tokens, passwords, cloud credentials, and other internal secrets.
 
-`/health` và `db_tcp_reachable` chỉ thử mở TCP tới PostgreSQL. Một kết quả `true` không chứng minh user/password SQL đúng, quyền đọc bảng, migration hoặc schema. Điều này giúp giữ lab tập trung vào **cấu hình hiệu lực** thay vì biến nó thành bài kiểm thử database.
+`/health` and `db_tcp_reachable` only open a TCP connection to PostgreSQL. A `true` result does not prove valid SQL username/password, table permissions, migrations, or schema. This keeps the lab focused on **effective configuration** rather than turning it into a database test.
 
-### 5.5. `compose.yaml` hoàn chỉnh
+### 5.5. Complete `compose.yaml`
 
 ~~~yaml
 name: effective-config-lab
@@ -429,28 +429,28 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-Trong healthcheck DB, `$$POSTGRES_USER` được Compose escape thành `$POSTGRES_USER` để **shell chạy trong container** mở rộng nó. Nếu dùng một dấu `$` trực tiếp trong Compose YAML, Compose có thể nội suy từ host trước. Không nhầm biến cho shell của healthcheck với biến được ứng dụng Python đọc.
+In the DB healthcheck, `$$POSTGRES_USER` is escaped by Compose into `$POSTGRES_USER` so **the shell running inside the container** expands it. Using a single `$` directly in Compose YAML causes Compose to try interpolating from the host beforehand. Do not confuse variables meant for the healthcheck shell with variables read by the Python app.
 
-### Bảng kiểm tra sự phân vai
+### Role Separation Verification Table
 
-| Nguồn cấu hình | Trường trong YAML | Giá trị mặc định của lab | Nơi sử dụng |
+| Config Source | Field in YAML | Lab Default Value | Where Used |
 | --- | --- | --- | --- |
-| `.env: API_PORT` | `api.ports` | `8080` | **Host port**, không tự thành biến `API_PORT` trong container. |
-| `.env: APP_MODE` | `api.environment.APP_MODE` | `development` | Runtime API; thắng `APP_MODE` trong `env/api.env`. |
-| `.env: LOG_LEVEL` | `api.environment.LOG_LEVEL` | `info` | Runtime API; thắng `LOG_LEVEL=debug` từ service env file. |
-| `.env: RELEASE_LABEL` | `api.environment.RELEASE_LABEL` | `lab-v1` | Runtime API nhờ được tham chiếu rõ. |
-| `env/api.env: FEATURE_FLAG` | `api.env_file` | `true` | Runtime API, không có override cùng key. |
-| `env/api.env: LEGACY_ENDPOINT` | `api.env_file` | `http://legacy.invalid:9090` | Runtime API, giữ nguyên nếu không xóa/override. |
-| `env/api.env: CUSTOM_NOTE` | `api.env_file` | `from-api-env-file` | Runtime API. |
-| `DB_HOST/DB_PORT` | `api.environment` | `db`/`5432` | Kết nối TCP từ API sang DB qua Docker network. |
-| File secret | `secrets.db_password.file` | Nội dung do người vận hành cấp | DB đọc qua `/run/secrets/db_password`; API không được cấp secret. |
-| Docker image | `image: python:3.12-alpine` | Runtime Python trong container | Không phụ thuộc Python cài trên host. |
+| `.env: API_PORT` | `api.ports` | `8080` | **Host port**, does not automatically become container variable `API_PORT`. |
+| `.env: APP_MODE` | `api.environment.APP_MODE` | `development` | API runtime; overrides `APP_MODE` in `env/api.env`. |
+| `.env: LOG_LEVEL` | `api.environment.LOG_LEVEL` | `info` | API runtime; overrides `LOG_LEVEL=debug` from service env file. |
+| `.env: RELEASE_LABEL` | `api.environment.RELEASE_LABEL` | `lab-v1` | API runtime because it is explicitly referenced. |
+| `env/api.env: FEATURE_FLAG` | `api.env_file` | `true` | API runtime, no matching override key. |
+| `env/api.env: LEGACY_ENDPOINT` | `api.env_file` | `http://legacy.invalid:9090` | API runtime, retained unless removed or overridden. |
+| `env/api.env: CUSTOM_NOTE` | `api.env_file` | `from-api-env-file` | API runtime. |
+| `DB_HOST/DB_PORT` | `api.environment` | `db`/`5432` | TCP connection from API to DB over Docker network. |
+| Secret file | `secrets.db_password.file` | Operator-provided content | DB reads via `/run/secrets/db_password`; API is not granted the secret. |
+| Docker image | `image: python:3.12-alpine` | Python runtime in container | Independent of Python installed on the host. |
 
-**Quan sát trọng tâm:** một file có thể **cung cấp dữ liệu nội suy**, file khác có thể **đưa trực tiếp giá trị vào container**, và `environment` có thể **ghi đè theo key**. Cần biết key nào được dùng ở bước nào.
+**Key takeaway:** One file may **supply interpolation data**, another may **inject values directly into the container**, and `environment` can **override key by key**. Know which key is consumed at which stage.
 
-## 6. Preflight: xác nhận nguồn trước khi dựng container
+## 6. Preflight: Verify Sources Before Launching Containers
 
-Từ thư mục lab, dùng shell POSIX:
+From the lab directory, using a POSIX shell:
 
 ~~~bash
 test -f ./compose.yaml
@@ -462,9 +462,9 @@ docker compose config -q
 docker compose config
 ~~~
 
-Lệnh `test` trả mã exit khác 0 nếu file không đúng điều kiện; trong shell tương tác, nó **không tự dừng các lệnh bạn gõ sau đó**. Trong CI/script, hãy kiểm tra mã lỗi từng bước hoặc dùng `set -e` phù hợp để tránh chạy `up` khi thiếu file.
+`test` returns a non-zero exit code if a condition fails; in an interactive shell, it **does not automatically stop subsequent commands you type**. In CI/scripts, check exit codes at each step or use `set -e` appropriately to avoid running `up` with missing files.
 
-Với PowerShell, có thể kiểm tra:
+With PowerShell, check:
 
 ~~~powershell
 Test-Path -LiteralPath .\api\server.py -PathType Leaf
@@ -474,19 +474,19 @@ Test-Path -LiteralPath .\secrets\db_password.txt -PathType Leaf
 docker compose config -q
 ~~~
 
-Các biểu thức `Test-Path` trả `True/False`, không tự chặn pipeline. Nếu muốn fail CI, cần kiểm tra kết quả/`$LASTEXITCODE` có chủ đích.
+`Test-Path` returns `True/False` without halting a script on its own. To fail CI, check the result/`$LASTEXITCODE` explicitly.
 
-**Không in `cat secrets/db_password.txt`** để xác minh mật khẩu. Việc file tồn tại/không rỗng chưa chứng minh password hợp lệ, nhưng không có lý do xuất plaintext secret ra terminal hoặc artifact chia sẻ.
+**Never run `cat secrets/db_password.txt`** to verify a password. File existence/non-emptiness does not prove the password is valid, and there is no reason to print plaintext secrets to terminals or shared artifacts.
 
-### Cách đọc `config` trước khi `up`
+### How to Read `config` Before `up`
 
-Chạy:
+Run:
 
 ~~~bash
 docker compose config
 ~~~
 
-Ở phần `services.api.environment` của output, mong đợi thấy các giá trị **tương đương**:
+Under `services.api.environment` in the output, expect values **equivalent to**:
 
 ~~~yaml
 environment:
@@ -500,19 +500,19 @@ environment:
   CUSTOM_NOTE: from-api-env-file
 ~~~
 
-Đây chỉ là **trích đoạn diễn giải**. Docker Compose có thể sắp xếp key, chuẩn hóa port và đường dẫn, in giá trị theo dạng khác hoặc giữ cấu trúc `env_file` tùy phiên bản/tùy chọn render. Điều cần xác nhận là **ý nghĩa của từng giá trị**, không phải thứ tự dòng.
+This is an **illustrative excerpt**. Docker Compose may sort keys, normalize ports and paths, format values differently, or preserve `env_file` structure depending on CLI version and flags. Confirm the **meaning of each value**, not exact line ordering.
 
-Trong một số bản CLI, `config` mặc định giải quyết service `env_file` vào environment của service. Khi cần so sánh, dùng `--no-env-resolution` trên CLI hỗ trợ. **Đừng dùng output có `--no-env-resolution` làm bằng chứng key từ env_file không được cấp khi container thực sự chạy.**
+In some CLI versions, `config` resolves service `env_file` entries into the service's `environment` by default. When comparing, use `--no-env-resolution` where supported. **Never treat `--no-env-resolution` output as proof that keys from `env_file` are absent when the container actually runs.**
 
-### Kiểm tra input nội suy
+### Inspecting Interpolation Inputs
 
 ~~~bash
 docker compose config --environment
 ~~~
 
-Tìm các giá trị `API_PORT`, `APP_MODE`, `LOG_LEVEL` và `RELEASE_LABEL` đã dùng khi Compose dựng mô hình. Nếu biến môi trường shell đang ghi đè `LOG_LEVEL`, output có thể khác `.env`. Nhưng **không dùng lệnh này để công khai nguồn env thật**, bởi output có thể bao gồm những giá trị cần bảo vệ.
+Look for the `API_PORT`, `APP_MODE`, `LOG_LEVEL`, and `RELEASE_LABEL` values used when Compose built the model. If a shell environment variable overrides `LOG_LEVEL`, the output may differ from `.env`. However, **do not use this command to publish real env sources**, because output can include values that need protection.
 
-## 7. Khởi động và đối chiếu kết quả với tiến trình
+## 7. Start and Cross-Check Results Against the Process
 
 ~~~bash
 docker compose up -d --wait db api
@@ -521,9 +521,9 @@ docker compose logs --tail=60 db
 docker compose logs --tail=60 api
 ~~~
 
-Trên Compose CLI hỗ trợ `--wait`, lệnh đợi trạng thái running/healthy; nếu bản CLI cũ không có, dùng `docker compose up -d db api` và đọc `ps`/`logs`. PostgreSQL dùng named volume: lần khởi tạo đầu có thể mất thêm thời gian trước khi healthy.
+On Compose CLIs supporting `--wait`, the command waits for running/healthy state; on older CLIs, use `docker compose up -d db api` and inspect `ps`/`logs`. PostgreSQL uses a named volume: initial startup may take extra time before becoming healthy.
 
-Từ máy host:
+From the host:
 
 ~~~bash
 curl http://127.0.0.1:8080/health
@@ -531,7 +531,7 @@ curl http://127.0.0.1:8080/info
 docker compose port api 8000
 ~~~
 
-Khi thành công, `/info` dự kiến trả JSON dạng:
+When successful, `/info` is expected to return JSON like:
 
 ~~~json
 {
@@ -549,9 +549,9 @@ Khi thành công, `/info` dự kiến trả JSON dạng:
 }
 ~~~
 
-Đây là ví dụ khi **shell không ghi đè các biến nội suy** và API đã được tạo từ mô hình lab. Nếu `curl` trả khác, đừng sửa ngay source code: trước hết kiểm tra `docker compose config`, `docker compose ps -q api` và giá trị runtime.
+This applies when **the shell is not overriding interpolated variables** and the API was created from the lab model. If `curl` returns something else, do not edit source code immediately: first check `docker compose config`, `docker compose ps -q api`, and runtime values.
 
-### Kiểm tra một nhóm biến an toàn bằng `exec`
+### Safely Checking a Group of Variables via `exec`
 
 ~~~bash
 docker compose exec api printenv APP_MODE
@@ -561,34 +561,34 @@ docker compose exec api printenv RELEASE_LABEL
 docker compose exec api printenv DB_HOST
 ~~~
 
-Không in `printenv` không tham số trên container thật nếu bạn chưa kiểm tra những key được cấp. Biến mật khẩu, token, endpoint quản trị hay connection string có thể nằm trong environment.
+Do not run `printenv` with no arguments on a real container unless you have audited which keys are injected. Passwords, tokens, admin endpoints, or connection strings may sit in the environment.
 
-Nếu không muốn phụ thuộc command `printenv` có sẵn trong image:
+If you do not want to depend on `printenv` being installed in the image:
 
 ~~~bash
 docker compose exec api python -c "import os; print(os.environ.get('LOG_LEVEL', '(unset)'))"
 ~~~
 
-**Hai loại bằng chứng bổ sung cho nhau**: API `/info` cho thấy code ứng dụng đã đọc một allowlist, còn `exec ... printenv LOG_LEVEL` xác nhận giá trị mà một process mới trong container nhìn thấy. Nếu bạn dùng `exec -e LOG_LEVEL=...`, kết quả chỉ phản ánh process exec được override, không chứng minh server chính đã nhận biến ấy.
+**The two kinds of evidence complement each other**: `/info` shows what the application code read on an allowlist, while `exec ... printenv LOG_LEVEL` confirms what a new process inside the container sees. If you pass `exec -e LOG_LEVEL=...`, the result reflects only the overridden exec process, not what the main server received.
 
-## 8. Cố tình thay shell variable để phân biệt nguồn nội suy
+## 8. Intentionally Overriding a Shell Variable to Distinguish Interpolation Sources
 
-Giả sử `.env` có `LOG_LEVEL=info`. Trên terminal POSIX, chỉ chạy:
+Suppose `.env` has `LOG_LEVEL=info`. On a POSIX terminal, run only:
 
 ~~~bash
 LOG_LEVEL=trace docker compose config
 ~~~
 
-Trong lần gọi này, Compose thường dùng **`LOG_LEVEL=trace` của shell command** để nội suy:
+In this invocation, Compose typically uses **the shell command's `LOG_LEVEL=trace`** for interpolation:
 
 ~~~yaml
 environment:
   LOG_LEVEL: trace
 ~~~
 
-Đây là trích đoạn minh họa. Không phải file `.env` đã bị sửa: giá trị shell thắng ở **lần nội suy này**. Nếu sau đó chạy `docker compose config` trong một terminal không có override, mô hình có thể quay về `LOG_LEVEL=info`.
+This is an illustrative excerpt. `.env` was not modified: the shell value won for **this interpolation pass**. If you subsequently run `docker compose config` in a terminal without the override, the model reverts to `LOG_LEVEL=info`.
 
-Với PowerShell:
+With PowerShell:
 
 ~~~powershell
 $env:LOG_LEVEL = "trace"
@@ -596,68 +596,68 @@ docker compose config
 Remove-Item Env:\LOG_LEVEL
 ~~~
 
-Ví dụ giả định trước đó không có giá trị shell `LOG_LEVEL` cần giữ. Nếu máy làm việc đã có giá trị trước, hãy **lưu và khôi phục giá trị cũ** thay vì xóa tùy tiện environment của phiên làm việc.
+This example assumes there was no pre-existing shell `LOG_LEVEL` value to preserve. If your workstation already had a value, **save and restore the old value** instead of deleting session environment variables carelessly.
 
-### Chạy với env file nội suy khác
+### Running with a Different Interpolation Env File
 
-Một project thực có thể dùng:
+A real project might run:
 
 ~~~bash
 docker compose --env-file ./config/staging.env config
 ~~~
 
-Khi đó nguồn nội suy được chọn theo CLI và đường dẫn đã khai báo; shell vẫn có thể có precedence cao hơn các giá trị trong file. Đây là **ví dụ cú pháp**, không phải file có sẵn trong lab — đừng chạy trước khi bạn thực sự tạo `./config/staging.env`.
+Here the interpolation source is chosen by the CLI and given path; shell variables can still take higher precedence than values inside the file. This is a **syntax example**, not a file pre-created in the lab—do not run it before actually creating `./config/staging.env`.
 
-**Điểm then chốt:** `--env-file` của CLI **không tự thay thế** `services.api.env_file: ./env/api.env`. Một file phục vụ nội suy CLI, file còn lại cấp biến runtime cho service, trừ khi Compose model cố ý dùng chung hoặc chỉ định khác.
+**Key point:** The CLI `--env-file` **does not automatically replace** `services.api.env_file: ./env/api.env`. One serves CLI interpolation, while the other supplies service runtime variables, unless the Compose model intentionally shares or specifies otherwise.
 
-## 9. Thay `.env` rồi chỉ restart: mô hình mới nhưng container cũ
+## 9. Editing `.env` Then Only Running `restart`: New Model, Old Container
 
-Đây là tình huống điều tra phổ biến nhất.
+This is the single most common diagnostic scenario.
 
-### Bước A — tạo container với `LOG_LEVEL=info`
+### Step A — Create the Container with `LOG_LEVEL=info`
 
-Ban đầu:
+Initially:
 
 ~~~dotenv
 # .env
 LOG_LEVEL=info
 ~~~
 
-Kiểm tra:
+Check:
 
 ~~~bash
 docker compose config
 docker compose exec api printenv LOG_LEVEL
 ~~~
 
-Kỳ vọng cả model lẫn container hiện có đều thấy `info`.
+Expect both the model and the existing container to show `info`.
 
-### Bước B — sửa file nội suy
+### Step B — Edit the Interpolation File
 
-Đổi trong `.env`:
+Change in `.env`:
 
 ~~~dotenv
 LOG_LEVEL=warn
 ~~~
 
-Sau đó:
+Then:
 
 ~~~bash
 docker compose config
 ~~~
 
-Mô hình mong muốn bây giờ có `LOG_LEVEL=warn` nếu shell không ghi đè. Nhưng container **đang chạy** có thể vẫn giữ `info` vì environment đã được cấp khi container được tạo.
+The desired model now has `LOG_LEVEL=warn` unless the shell overrides it. However, the **running** container still holds `info` because its environment was assigned at creation time.
 
-### Bước C — chỉ chạy `restart`
+### Step C — Run Only `restart`
 
 ~~~bash
 docker compose restart api
 docker compose exec api printenv LOG_LEVEL
 ~~~
 
-Kỳ vọng container **vẫn có `LOG_LEVEL=info`**: `restart` khởi động lại process/container hiện có, không tái tạo environment của container từ cấu hình Compose mới. `docker compose config` và `exec` lúc này **khác nhau một cách có thể giải thích được**.
+Expect the container to **still have `LOG_LEVEL=info`**: `restart` restarts the existing process/container without rebuilding the container environment from the new Compose config. `docker compose config` and `exec` now **explainably disagree**.
 
-### Bước D — áp dụng cấu hình mới
+### Step D — Apply the New Configuration
 
 ~~~bash
 docker compose up -d api
@@ -665,21 +665,21 @@ docker compose exec api printenv LOG_LEVEL
 curl http://127.0.0.1:8080/info
 ~~~
 
-Khi Compose nhận ra cấu hình service thay đổi, `up` sẽ điều chỉnh hoặc recreate container để cấp environment mới. Nếu vẫn không thay đổi, kiểm tra Docker context, project, tập `-f`, nguồn biến shell, logs và container ID. Có thể dùng `docker compose up -d --force-recreate api` trong **lab** để buộc tạo lại khi cần điều tra, nhưng không dùng bừa bãi trên môi trường có giao dịch đang chạy.
+Once Compose detects that the service config changed, `up` adjusts or recreates the container to supply the new environment. If it still does not change, check Docker context, project, `-f` set, shell variables, logs, and container ID. You can use `docker compose up -d --force-recreate api` in the **lab** to force recreation during investigation, but avoid using it indiscriminately in environments handling live transactions.
 
-**Không xem `restart` là lệnh “reload YAML”.** Thay `ports`, `environment`, `volumes`, `networks` hoặc resource limits thường cần áp dụng qua `up`/recreate phù hợp. Đổi source file bind mount lại có vòng đời riêng: file có thể thay ngay nhưng ứng dụng phải reload/restart process nếu code không có watcher.
+**Do not treat `restart` as a "reload YAML" command.** Changing `ports`, `environment`, `volumes`, `networks`, or resource limits generally requires `up`/recreate. Changing a bind-mounted source file follows a separate lifecycle: the file changes immediately, yet the application must reload/restart its process if the code lacks a watcher.
 
-### Kiểm tra container ID trước và sau
+### Check Container ID Before and After
 
 ~~~bash
 docker compose ps -q api
 ~~~
 
-Ghi lại ID trước và sau `up`. Nếu ID khác, Compose đã thay container; nếu ID không đổi, đừng tự suy đã áp dụng mọi thay đổi. Đối chiếu `docker compose config`, runtime environment an toàn và `docker inspect` những trường liên quan.
+Record the ID before and after `up`. If the ID changed, Compose replaced the container; if the ID stayed the same, do not assume every change took effect. Cross-check `docker compose config`, safe runtime environment checks, and relevant `docker inspect` fields.
 
-## 10. Thay service `env_file`: điều gì được kế thừa?
+## 10. Changing Service `env_file`: What Is Inherited?
 
-Ở lab, `env/api.env` chứa:
+In the lab, `env/api.env` contains:
 
 ~~~dotenv
 FEATURE_FLAG=true
@@ -687,44 +687,44 @@ LEGACY_ENDPOINT=http://legacy.invalid:9090
 CUSTOM_NOTE=from-api-env-file
 ~~~
 
-Khi YAML `services.api.environment` **không** đặt lại ba key này, chúng vẫn có thể xuất hiện trong container nhờ `env_file`. Thử đổi:
+When `services.api.environment` in YAML **does not** re-declare these three keys, they can still appear inside the container via `env_file`. Try changing:
 
 ~~~dotenv
 FEATURE_FLAG=false
 ~~~
 
-trong `env/api.env` rồi kiểm tra:
+in `env/api.env` and check:
 
 ~~~bash
 docker compose config
 docker compose exec api printenv FEATURE_FLAG
 ~~~
 
-Nếu model đã cập nhật thành `false` nhưng container vẫn thấy `true`, nguyên nhân tương tự `.env`: **container hiện tại được tạo trước khi đổi file**. Dùng `docker compose up -d api` để Compose áp dụng thay đổi rồi kiểm tra lại.
+If the model updated to `false` yet the container still sees `true`, the cause mirrors `.env`: **the current container was created before the file edit**. Run `docker compose up -d api` so Compose applies the change, then re-verify.
 
-### Chỉ bỏ một biến khỏi `environment` không luôn xóa được nó
+### Simply Omitting a Variable from `environment` Does Not Always Remove It
 
-Giả sử bạn viết `FEATURE_FLAG` trong `env_file` và file override không nhắc lại biến. **Không khai báo lại** biến không đồng nghĩa xóa nó.
+Suppose you put `FEATURE_FLAG` in `env_file` and the override file omits the variable. **Not re-declaring** a variable does not mean deleting it.
 
-Tương tự, nếu Compose base đã cấp:
+Similarly, if the base Compose file sets:
 
 ~~~yaml
 environment:
   DEBUG_MODE: "true"
 ~~~
 
-rồi override chỉ viết:
+and the override writes only:
 
 ~~~yaml
 environment:
   APP_MODE: production
 ~~~
 
-mapping được merge theo key; `DEBUG_MODE` có thể vẫn còn. Bài học là **phải xem mô hình đã ghép đầy đủ**, không chỉ xem file override cuối cùng.
+mappings merge by key; `DEBUG_MODE` can remain present. The lesson is to **inspect the fully merged model**, not only the final override file.
 
-### Trị rỗng, không có value và unset
+### Empty Values, Value-less Keys, and Unset
 
-Cần phân biệt:
+Distinguish:
 
 ~~~yaml
 environment:
@@ -741,28 +741,28 @@ environment:
   FEATURE_FLAG: !reset null
 ~~~
 
-- `""` là **chuỗi rỗng**. Code có thể thấy biến tồn tại nhưng value bằng rỗng.
-- Key không có giá trị cụ thể có cơ chế lấy từ environment hoặc bị unset tùy nguồn/cách biểu diễn; **đừng coi nó như một câu lệnh xóa tuyệt đối** trong mọi tình huống.
-- `!reset null` là custom Compose YAML tag được hỗ trợ trên các bản CLI phù hợp để loại/reset giá trị kế thừa khi merge; không phải YAML parser nào cũng hiểu.
-- Trên phiên bản Compose hỗ trợ, `!override` có thể thay toàn bộ một mapping/list thay vì merge; cần review kỹ các key bắt buộc và xác minh output.
+- `""` is an **empty string**. Code sees the variable present with an empty value.
+- A key with no value can pull from the environment or be unset depending on source and representation; **do not treat it as an absolute delete command** in all cases.
+- `!reset null` is a custom Compose YAML tag supported on compatible CLI versions to drop/reset an inherited value during merge; not every YAML parser understands it.
+- On Compose versions supporting it, `!override` replaces an entire mapping or list instead of merging; carefully review required keys and verify output.
 
-**Để xác định biến thực sự vắng mặt**, kiểm tra ở mô hình cuối và trong container mới:
+**To verify a variable is truly absent**, check both the final model and a fresh container:
 
 ~~~bash
 docker compose exec api sh -c 'if printenv FEATURE_FLAG >/dev/null; then echo present; else echo absent; fi'
 ~~~
 
-Trong một bài học môi trường khác có thể dùng Python:
+In another lesson or environment, you can use Python:
 
 ~~~bash
 docker compose exec api python -c "import os; print('present' if 'FEATURE_FLAG' in os.environ else 'absent')"
 ~~~
 
-Không dùng điều kiện `[ -z "$FEATURE_FLAG" ]` làm bằng chứng chắc chắn rằng biến vắng mặt: nó có thể đúng khi biến **tồn tại nhưng rỗng**.
+Do not use `[ -z "$FEATURE_FLAG" ]` as conclusive proof a variable is absent: it also evaluates true when the variable is **present but empty**.
 
-## 11. Thêm file `compose.debug.yaml` để quan sát merge nhiều lớp
+## 11. Adding `compose.debug.yaml` to Observe Multi-Layer Merging
 
-Tạo file override **của lab**:
+Create the **lab** override file:
 
 ~~~yaml
 services:
@@ -775,23 +775,23 @@ services:
       - "127.0.0.1:8081:8000"
 ~~~
 
-Lệnh đọc model:
+Command to inspect the model:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.debug.yaml config -q
 docker compose -f compose.yaml -f compose.debug.yaml config
 ~~~
 
-Hãy tìm:
+Look for:
 
-- `APP_MODE=debug`: override sau ghi đè giá trị trước.
-- `LOG_LEVEL=trace`: override sau ghi đè.
-- `FEATURE_FLAG=false`: `environment` có key trùng nên ưu tiên hơn `env_file`.
-- `LEGACY_ENDPOINT` và `CUSTOM_NOTE`: **vẫn tồn tại** vì override không xóa chúng.
-- **Cả hai host port** `8080` và `8081` có thể cùng xuất hiện: `ports` của Compose có quy tắc ghép theo khóa định danh, nên port mới khác `published` không tự thay port cũ.
-- `DB_HOST=db` và `DB_PORT=5432` vẫn được cấp dù file debug không nhắc lại.
+- `APP_MODE=debug`: later override replaces earlier value.
+- `LOG_LEVEL=trace`: later override replaces earlier value.
+- `FEATURE_FLAG=false`: `environment` wins over `env_file` for the matching key.
+- `LEGACY_ENDPOINT` and `CUSTOM_NOTE`: **still present** because the override did not remove them.
+- **Both host ports** `8080` and `8081` can appear together: Compose `ports` merge by key identity, so a new port with a different `published` value does not replace the old port.
+- `DB_HOST=db` and `DB_PORT=5432` remain present even though the debug file did not mention them.
 
-### Ví dụ output đã chuẩn hóa
+### Normalized Output Example
 
 ~~~yaml
 services:
@@ -816,13 +816,13 @@ services:
         protocol: tcp
 ~~~
 
-Đây là **trích đoạn tương đương, không phải output nguyên văn**. Thứ tự và định dạng chuẩn hóa có thể khác tùy CLI. Đặc biệt, tên volume/network có thể mang tiền tố project.
+This is an **equivalent excerpt, not verbatim output**. Ordering and normalization format may vary by CLI. In particular, volume and network names may include the project prefix.
 
-**Không chạy ngay `up` nếu mô hình cuối giữ một port hoặc biến không được phép.** Bước `config` là cơ hội chặn lỗi trước triển khai.
+**Never run `up` right away if the final model retains a disallowed port or variable.** The `config` step is your chance to catch errors before deployment.
 
-### Lệnh runtime phải dùng cùng bộ file
+### Runtime Commands Must Use the Same Set of Files
 
-Nếu bạn đã quyết định chạy lab theo override:
+If you choose to run the lab with the override:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.debug.yaml up -d --wait db api
@@ -831,25 +831,25 @@ docker compose -f compose.yaml -f compose.debug.yaml exec api printenv APP_MODE
 docker compose -f compose.yaml -f compose.debug.yaml exec api printenv FEATURE_FLAG
 ~~~
 
-Không dùng `docker compose exec api ...` trần nếu có khả năng project/file selection khác. Trong trường hợp lab chỉ có một project và default file như nhau, có thể vẫn trỏ đúng container, nhưng **đó không phải giả định nên mang sang CI hoặc môi trường nhiều project**.
+Do not run bare `docker compose exec api ...` if project or file selection could differ. In a single-project lab with identical default files, it might still hit the right container, but **that is not an assumption to carry into CI or multi-project environments**.
 
-### Tại sao bỏ `ports` trong override không đóng được host port cũ?
+### Why Omitting `ports` in an Override Does Not Close the Old Host Port
 
-Compose merge không đơn giản “file sau thay service trước”. Với `ports`, những mapping khác key có thể được **giữ thêm**. Với `volumes` của service, merge có quy tắc dựa vào mount target; với `environment`, merge theo key. Nếu muốn xóa hẳn hoặc thay toàn bộ danh sách, cần thiết kế file nền tối thiểu, hoặc dùng custom tags như `!reset`/`!override` trên CLI hỗ trợ rồi kiểm tra `config`.
+Compose merge is not a simple "later file replaces the whole service." For `ports`, mappings with different keys are **retained and added**. For service `volumes`, merging keys off the mount target; for `environment`, merging occurs per key. To remove or replace an entire list, keep the base file minimal or use custom tags like `!reset`/`!override` on supported CLIs and verify with `config`.
 
-Một output `config` có host port cũ là **bằng chứng mô hình chưa được làm sạch**; đừng đợi tới lúc container publish nó rồi mới phát hiện.
+A `config` output showing an old host port is **proof the model is not clean yet**; do not wait until the container publishes it to discover the mistake.
 
-## 12. Phân biệt `exec -e`, `run -e` và environment của service đang chạy
+## 12. Distinguishing `exec -e`, `run -e`, and the Running Service's Environment
 
-Ba thao tác rất dễ bị dùng sai khi debug:
+Three operations frequently misused when debugging:
 
-| Lệnh | Nơi biến được đặt | Có thay process API chính đang chạy? |
+| Command | Where the Variable Is Set | Changes the Running Main API Process? |
 | --- | --- | --- |
-| `docker compose exec -e LOG_LEVEL=trace api ...` | Process **mới** do `exec` khởi tạo trong container hiện có | **Không.** |
-| `docker compose run --rm -e LOG_LEVEL=trace api ...` | **One-off container** do `run` tạo | **Không.** |
-| Sửa Compose YAML rồi `docker compose up -d api` | Config dùng để tạo/recreate service container | Có thể thay environment của **process API mới** sau recreate. |
+| `docker compose exec -e LOG_LEVEL=trace api ...` | **New** process started by `exec` inside the existing container | **No.** |
+| `docker compose run --rm -e LOG_LEVEL=trace api ...` | **One-off container** created by `run` | **No.** |
+| Edit Compose YAML then `docker compose up -d api` | Config used to create/recreate the service container | Can change the environment of the **new API process** after recreate. |
 
-### Thử `exec -e`
+### Testing `exec -e`
 
 ~~~bash
 docker compose exec -e LOG_LEVEL=temporary api printenv LOG_LEVEL
@@ -857,26 +857,26 @@ docker compose exec api printenv LOG_LEVEL
 curl http://127.0.0.1:8080/info
 ~~~
 
-Lệnh đầu có thể in `temporary`, nhưng lệnh thứ hai và API endpoint vẫn thấy giá trị thật của container đã được tạo. Điều đó chứng minh `exec -e` **không sửa environment của server Python đang chạy**. Nếu bạn chỉ nhìn dòng đầu mà kết luận “đã bật log trace cho API”, bạn sẽ chẩn đoán sai.
+The first command prints `temporary`, yet the second command and the API endpoint still see the true value of the created container. This proves `exec -e` **does not alter the running Python server's environment**. Looking only at the first line and concluding "trace logging is enabled on the API" leads to a false diagnosis.
 
-### Thử `run -e` cho one-off container
+### Testing `run -e` for a One-Off Container
 
 ~~~bash
 docker compose run --rm --no-deps -e LOG_LEVEL=one-off \
   api python -c "import os; print(os.environ.get('LOG_LEVEL'))"
 ~~~
 
-Lệnh này tạo một **container khác** từ cấu hình service `api`, chạy một command ngắn, rồi xóa container sau khi kết thúc. `--no-deps` ngăn Compose khởi động dependency trong lần run thử, nhưng không làm thay đổi network/volume/environment đã khai báo cho container run. Vì lệnh chỉ đọc biến, không cần database.
+This creates a **separate container** from the `api` service config, runs a short command, and removes the container afterward. `--no-deps` prevents Compose from starting dependencies during the test run without changing the networks, volumes, or environment declared for the run container. Because it only prints a variable, no database is needed.
 
-Container API dài hạn **không bị cập nhật** bởi `run -e`. Khi đọc trạng thái, phải phân biệt ID/container name của one-off run với service container của `up`.
+The long-running API container **is not updated** by `run -e`. When checking state, distinguish the ID/name of a one-off `run` container from the `up` service container.
 
-**Không dùng `run -e PASSWORD=...` để nhập secret thật nếu không có quy trình bảo vệ đầu ra/command history phù hợp.** Ở lab chỉ dùng biến demo `LOG_LEVEL`.
+**Never use `run -e PASSWORD=...` to supply real secrets without proper output and command-history protection.** The lab uses only the demo variable `LOG_LEVEL`.
 
-## 13. Xem image default và container environment một cách an toàn
+## 13. Safely Inspecting Image Defaults and Container Environments
 
-Docker image có thể khai báo `ENV` trong Dockerfile, và một số entrypoint có thể bổ sung environment cho tiến trình con. Khi Compose không ghi đè, image `ENV` có thể trở thành giá trị mặc định của container.
+A Docker image can declare `ENV` in its Dockerfile, and an entrypoint can inject extra environment variables for child processes. When Compose does not override them, image `ENV` values serve as container defaults.
 
-Ví dụ minh họa (không phải Dockerfile của lab):
+Illustrative example (not the lab Dockerfile):
 
 ~~~dockerfile
 FROM python:3.12-alpine
@@ -884,35 +884,35 @@ ENV APP_MODE=image-default
 CMD ["python", "-m", "http.server", "8000"]
 ~~~
 
-Nếu Compose đặt `APP_MODE: staging` cho service, environment khi tạo container thường dùng `staging` thay vì `image-default`. Nếu Compose không cấp key, image default có thể được dùng. Một process shell/entrypoint cũng có thể thực hiện `export APP_MODE=...` rồi chạy ứng dụng, tạo khác biệt so với ENV ban đầu trong container metadata.
+If Compose sets `APP_MODE: staging` for the service, the container environment at creation uses `staging` instead of `image-default`. If Compose omits the key, the image default applies. A shell/entrypoint script can also run `export APP_MODE=...` before launching the app, creating differences from the initial `ENV` recorded in container metadata.
 
-Vì thế:
+Therefore:
 
-- **`docker image inspect`** có thể cho biết image-level ENV mặc định (cần tránh công khai nội dung nhạy cảm).
-- **`docker container inspect`** có thể cho biết environment gắn lúc Docker tạo container (cũng nhạy cảm).
-- **`docker compose exec api printenv KEY`** cho biết environment của process được exec vào container.
-- **Log/endpoint allowlist** có thể cho thấy ứng dụng thực tế đọc/sử dụng biến nào.
+- **`docker image inspect`** shows image-level default `ENV` (avoid exposing sensitive contents).
+- **`docker container inspect`** shows the environment attached when Docker created the container (also sensitive).
+- **`docker compose exec api printenv KEY`** shows the environment of a process exec'd into the container.
+- **Allowlisted logs/endpoints** show which values the application actually reads and uses.
 
-### Đối chiếu đúng container ID
+### Matching the Exact Container ID
 
 ~~~bash
 docker compose ps -q api
 docker compose ps -a
 ~~~
 
-Với container ID thật:
+With the actual container ID:
 
 ~~~bash
 docker container inspect <API_CONTAINER_ID>
 ~~~
 
-Tìm `Config.Env`, `Config.Image`, `HostConfig.PortBindings`, `NetworkSettings.Networks`, `Mounts` và trạng thái container. **Không copy nguyên output inspect vào chỗ công khai**; phần `Config.Env` có thể có token/password, các đường dẫn mount hoặc mạng nội bộ cũng có thể nhạy cảm.
+Look at `Config.Env`, `Config.Image`, `HostConfig.PortBindings`, `NetworkSettings.Networks`, `Mounts`, and container state. **Never copy raw inspect output to public places**; `Config.Env` may hold tokens/passwords, and mount paths or internal networks can also be sensitive.
 
-Để chẩn đoán một biến **không nhạy cảm** như `LOG_LEVEL`, lệnh allowlist `docker compose exec api printenv LOG_LEVEL` thường an toàn và nhanh hơn dump toàn bộ `Config.Env`. Nếu ứng dụng sử dụng một cơ chế cấu hình không dựa trên environment (config file, CLI flag, secret file), phải xác minh ở **nguồn đó** thay vì giả định mọi giá trị đều nằm trong `printenv`.
+To check a **non-sensitive** variable like `LOG_LEVEL`, the allowlisted command `docker compose exec api printenv LOG_LEVEL` is typically safer and faster than dumping all of `Config.Env`. If an app uses non-environment configuration (config files, CLI flags, secret files), verify **that source** rather than assuming every setting lives in `printenv`.
 
-## 14. Secret file là một nguồn cấu hình khác environment
+## 14. Secret Files Are a Different Configuration Source from Environment Variables
 
-Lab dùng:
+The lab uses:
 
 ~~~yaml
 services:
@@ -927,39 +927,39 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-Ở đây:
+Here:
 
-- `POSTGRES_PASSWORD_FILE` là **chuỗi đường dẫn** trong environment, không phải mật khẩu.
-- `db_password` được Compose cấp cho service `db` thành file theo target của secret.
-- Entry point của official PostgreSQL image biết cách đọc `POSTGRES_PASSWORD_FILE` khi khởi tạo theo quy ước của image.
-- Service `api` **không được cấp secret DB** trong lab, vì nó chỉ dùng TCP probe.
-- `docker compose config` có thể hiển thị đường dẫn source của file secret; nó **không nhất thiết tiết lộ nội dung**, nhưng đường dẫn cũng có thể là metadata nhạy cảm.
+- `POSTGRES_PASSWORD_FILE` is a **path string** in the environment, not the password itself.
+- `db_password` is provided by Compose to `db` as a file at the secret target.
+- The official PostgreSQL image entrypoint knows how to read `POSTGRES_PASSWORD_FILE` during initialization per image convention.
+- Service `api` **is not granted the DB secret** in the lab, because it only uses a TCP probe.
+- `docker compose config` can display the source path of the secret file; it **does not necessarily reveal the content**, though the path itself can still be sensitive metadata.
 
-**Đừng dùng:**
+**Never use:**
 
 ~~~bash
 docker compose exec db cat /run/secrets/db_password
 ~~~
 
-làm một bước điều tra bình thường. Thay vào đó, khi cần kiểm tra file tại runtime, chỉ xác minh sự hiện diện/khả năng đọc mà **không in nội dung**; đồng thời giới hạn ai được phép `exec` vào database.
+as a routine diagnostic step. Instead, when checking the file at runtime, verify only presence/readability **without printing its contents**, and restrict who may `exec` into the database.
 
-Một ví dụ kiểm tra không lộ plaintext:
+A non-leaking check example:
 
 ~~~bash
 docker compose exec db sh -c 'test -s /run/secrets/db_password && echo secret-file-present'
 ~~~
 
-Kết quả chỉ nói rằng file có dữ liệu theo kiểm tra của tiến trình shell, không xác minh password hiện tại có khớp role PostgreSQL đã được khởi tạo trên named volume hay không.
+This confirms only that the file is non-empty from the shell process's view, not whether the current password matches a PostgreSQL role already initialized in the named volume.
 
-### Thay file secret không đồng nghĩa đổi credential database
+### Changing a Secret File Does Not Update Database Credentials
 
-Nếu PostgreSQL đã khởi tạo cluster trong `db_data`, thay `secrets/db_password.txt` không tự thay password role `labuser` đã lưu trong database. Lúc ấy, `POSTGRES_PASSWORD_FILE` của image chủ yếu phục vụ giai đoạn initialization; rotation password của cluster đang chạy cần thao tác SQL/quy trình quản trị phù hợp.
+Once PostgreSQL has initialized a cluster inside `db_data`, editing `secrets/db_password.txt` does not automatically update the `labuser` role password stored inside the database. At that stage, the image's `POSTGRES_PASSWORD_FILE` applies primarily during initialization; rotating passwords on a running cluster requires SQL or proper admin procedures.
 
-Đó là một ví dụ điển hình về **cấu hình nguồn đã thay nhưng trạng thái dữ liệu bền vững không thay theo**. Không xóa named volume để “làm cho secret có hiệu lực” trên DB chứa dữ liệu cần giữ.
+This is a classic case of **changing a configuration source while persistent state remains unchanged**. Never delete a named volume to "make a secret take effect" on a DB holding data you need to keep.
 
-## 15. Log và healthcheck bổ sung gì cho kiểm tra biến?
+## 15. How Logs and Healthchecks Supplement Variable Checks
 
-Sau khi xác nhận biến runtime, tiếp tục:
+After confirming runtime variables, continue with:
 
 ~~~bash
 docker compose ps -a
@@ -969,22 +969,22 @@ curl -i http://127.0.0.1:8080/health
 curl -i http://127.0.0.1:8080/info
 ~~~
 
-Mỗi phép kiểm tra trả lời câu hỏi khác nhau:
+Each check answers a different question:
 
-| Phép kiểm tra | Chứng minh điều gì? | Cảnh báo |
+| Check | What Does It Prove? | Caveat |
 | --- | --- | --- |
-| `ps -a` | Container running/exited/unhealthy, service name và ports | Không chứng minh APP_MODE/LOG_LEVEL đã được app sử dụng. |
-| `logs api` | Process API đã khởi động, có lỗi Python hoặc bind mount không | Log có thể chứa dữ liệu nhạy cảm từ ứng dụng thật. |
-| `logs db` | Khởi tạo PostgreSQL, health/connection errors | Không in password; đừng chia sẻ log chưa kiểm tra. |
-| `/health` | API có thể trả HTTP 200/503 dựa trên TCP tới DB | Không thay phép thử đăng nhập SQL. |
-| `/info` | Code Python đọc các biến allowlist nào | Chỉ phù hợp demo; production không nên expose endpoint debug dạng này công khai. |
-| `docker compose exec api printenv KEY` | Key runtime cụ thể có giá trị gì | Key có thể là secret; phải chọn lọc cẩn thận. |
+| `ps -a` | Container running/exited/unhealthy, service name, and ports | Does not prove `APP_MODE`/`LOG_LEVEL` are used by the app. |
+| `logs api` | Whether the API process started, Python or bind errors | Real apps' logs may contain sensitive data. |
+| `logs db` | PostgreSQL initialization, health/connection errors | Do not print passwords; do not share unreviewed logs. |
+| `/health` | API can return HTTP 200/503 based on TCP to DB | Does not replace SQL login tests. |
+| `/info` | Which allowlisted variables the Python code read | Suitable for demos only; never expose debug endpoints publicly in production. |
+| `docker compose exec api printenv KEY` | Runtime value of a specific key | Key might be a secret; select carefully. |
 
-Một lỗi như “API healthy nhưng `LOG_LEVEL` không đổi” không thể sửa bằng việc thêm `depends_on`: dependency readiness không quyết định khi nào environment mới được cấp cho container. Ngược lại, `LOG_LEVEL` đúng nhưng API không kết nối DB có thể là lỗi network/hostname/port hoặc PostgreSQL chưa sẵn sàng; phải tách từng lớp.
+An error like "API is healthy yet `LOG_LEVEL` didn't change" cannot be fixed by adding `depends_on`: dependency readiness does not control when a new environment is injected into a container. Conversely, `LOG_LEVEL` being right while API fails to connect to DB may point to network/hostname/port or PostgreSQL readiness; keep the layers separate.
 
-### Healthcheck và startup dependency
+### Healthchecks and Startup Dependencies
 
-Lab khai báo:
+The lab declares:
 
 ~~~yaml
 depends_on:
@@ -992,132 +992,132 @@ depends_on:
     condition: service_healthy
 ~~~
 
-Điều này giúp Compose chờ DB healthy khi khởi động API, nhưng **không tự retry mọi request lỗi sau đó**. Healthcheck PostgreSQL dùng `pg_isready` để nhận biết server sẵn sàng kết nối, **không kiểm thử đầy đủ user/password/schema**. Khi cần xác minh DB integration thật, dùng client SQL với quyền/credential được cấp có chủ đích.
+This makes Compose wait for DB to become healthy when starting the API, yet **does not automatically retry subsequent failed requests**. PostgreSQL's healthcheck uses `pg_isready` to detect connection readiness, **not full user/password/schema validation**. To verify real DB integration, use a SQL client with deliberately scoped credentials.
 
-## 16. Workflow điều tra có thể lặp lại
+## 16. A Repeatable Investigation Workflow
 
-Một quy trình nên theo thứ tự từ **cấu hình → container → tiến trình → hành vi**:
+Follow the sequence **configuration → container → process → behavior**:
 
 ~~~mermaid
 flowchart TD
-    S["Ghi nhận triệu chứng<br/>giá trị expected/actual"]
-    C["Xác định -f, -p, profile,<br/>Docker context, --env-file"]
-    M["docker compose config<br/>giá trị đã merge/nội suy"]
-    Q{"Model đúng?"}
-    F["Xem shell, .env, env_file,<br/>environment, file order"]
+    S["Record symptom<br/>expected vs. actual value"]
+    C["Identify -f, -p, profile,<br/>Docker context, --env-file"]
+    M["docker compose config<br/>merged/interpolated values"]
+    Q{"Is model right?"}
+    F["Check shell, .env, env_file,<br/>environment, file order"]
     R["docker compose ps -q<br/>container ID / created state"]
-    E["exec printenv KEY<br/>chỉ key không nhạy cảm"]
-    Z{"Runtime khớp model?"}
-    U["up -d/recreate theo kế hoạch<br/>không chỉ restart"]
-    H["Endpoint/health/logs<br/>đúng behavior?"]
-    T["Lưu bằng chứng đã redact<br/>và kết luận nguyên nhân"]
+    E["exec printenv KEY<br/>non-sensitive keys only"]
+    Z{"Does runtime match model?"}
+    U["Planned up -d/recreate<br/>not just restart"]
+    H["Endpoints/health/logs<br/>expected behavior?"]
+    T["Save redacted evidence<br/>and conclude root cause"]
     S --> C --> M --> Q
-    Q -->|"Không"| F --> M
-    Q -->|"Có"| R --> E --> Z
-    Z -->|"Không"| U --> R
-    Z -->|"Có"| H --> T
+    Q -->|"No"| F --> M
+    Q -->|"Yes"| R --> E --> Z
+    Z -->|"No"| U --> R
+    Z -->|"Yes"| H --> T
 ~~~
 
-### Checklist tuần tự
+### Step-by-Step Checklist
 
-1. **Xác nhận triệu chứng:** key nào sai, giá trị kỳ vọng và giá trị quan sát; có phải process của service đang chạy thực sự dùng key ấy?
-2. **Chọn đúng đích:** `docker context show`, `-p`, project `name`, bộ `-f` và profiles.
-3. **Chọn đúng nguồn biến:** shell, `.env`/`--env-file`, `services.env_file`, `services.environment`, image `ENV`; không công khai bí mật.
-4. **Render mô hình:** `docker compose config`. Nếu model sai, **chưa cần vào container**; sửa nguồn/merge trước.
-5. **Xác định container hiện tại:** `ps -q`, trạng thái, thời điểm recreate, image và mounts.
-6. **Kiểm tra runtime key được phép:** `exec printenv KEY`; phân biệt `exec -e`/`run -e` với environment của service chính.
-7. **Nếu stale, áp dụng lại cấu hình:** `up -d` với đúng args/ý định, kiểm tra recreations. Không xóa dữ liệu DB.
-8. **Nếu runtime đúng mà app sai:** xem code đọc config, default trong framework, file config, command-line args, secret mounts hoặc cache ứng dụng.
-9. **Đánh giá hành vi:** HTTP response, log đã redact, healthcheck, integration test.
-10. **Ghi kết luận có bằng chứng:** ghi command và nguồn đã dùng, nhưng che token/password; tránh chỉ ghi “restart lại thì được”.
+1. **Confirm the symptom:** which key is wrong, expected vs. observed value, and whether the running service process actually uses that key.
+2. **Target the right scope:** `docker context show`, `-p`, project `name`, `-f` list, and profiles.
+3. **Check the right variable sources:** shell, `.env`/`--env-file`, `services.env_file`, `services.environment`, image `ENV`; never expose secrets.
+4. **Render the model:** `docker compose config`. If the model is wrong, **do not enter the container yet**; fix the sources/merge first.
+5. **Identify the live container:** `ps -q`, status, recreate time, image, and mounts.
+6. **Check authorized runtime keys:** `exec printenv KEY`; distinguish `exec -e`/`run -e` from the main service environment.
+7. **If stale, reapply configuration:** `up -d` with the right arguments/intent and verify recreation. Never delete DB data.
+8. **If runtime matches yet app misbehaves:** inspect config-loading code, framework defaults, config files, CLI flags, secret mounts, or application caches.
+9. **Evaluate behavior:** HTTP responses, redacted logs, healthchecks, integration tests.
+10. **Record an evidence-backed conclusion:** note commands and sources used while redacting tokens/passwords; avoid vague notes like "fixed by restarting."
 
-Một kết luận tốt có dạng:
+A good conclusion looks like:
 
-> `compose.yaml` dùng `LOG_LEVEL: "${LOG_LEVEL:-info}"`. Shell runner đang cấp `LOG_LEVEL=trace`, vì vậy `docker compose config` ra `trace`. Container được tạo ở lần chạy trước có `info`, chưa recreate. Sau khi xác nhận nguồn và chạy `up -d api` với đúng project/file, `exec printenv LOG_LEVEL` và endpoint demo cùng ra `trace`.
+> `compose.yaml` uses `LOG_LEVEL: "${LOG_LEVEL:-info}"`. The runner shell exported `LOG_LEVEL=trace`, so `docker compose config` rendered `trace`. The container created in an earlier run still held `info` without being recreated. After confirming the source and running `up -d api` with the matching project/files, both `exec printenv LOG_LEVEL` and the demo endpoint returned `trace`.
 
-Kết luận này chỉ ra **nguồn, tầng sai lệch, thao tác và phép kiểm chứng**, tốt hơn câu “đã sửa env”.
+This identifies **the source, the mismatched layer, the action, and the verification**, which is far better than "fixed env."
 
-## 17. Các kịch bản lỗi thường gặp
+## 17. Common Failure Scenarios
 
-| Triệu chứng | Khả năng cao | Lệnh/điểm kiểm tra |
+| Symptom | Likely Cause | Check / Inspection Point |
 | --- | --- | --- |
-| `.env` có `LOG_LEVEL=info` nhưng `config` ra `trace` | Shell đang có `LOG_LEVEL=trace` hoặc dùng nguồn nội suy khác | Kiểm tra shell và `config --environment` an toàn. |
-| `config` đúng nhưng `exec` vẫn ra giá trị cũ | Container chưa recreate sau thay đổi | `ps -q api`, `up -d api`, kiểm tra lại. |
-| `restart api` không cập nhật environment | Restart container cũ | Dùng `up` để áp dụng Compose model mới. |
-| Biến chỉ nằm trong `.env` nhưng không thấy ở container | Chưa tham chiếu/khai báo runtime | Xem `environment`/`env_file` của service. |
-| Biến từ `env/api.env` còn dù override không nhắc | Service env_file vẫn cấp key | Xem mô hình đã merge và nguồn `env_file`. |
-| `environment` và `env_file` cùng có `APP_MODE` | Environment thắng env_file theo key | Xem `config`, kiểm tra đúng lớp. |
-| `FEATURE_FLAG=""` nhưng code nhận “có biến” | Chuỗi rỗng khác key vắng mặt | Kiểm tra membership trong `os.environ`. |
-| `config --no-env-resolution` không thấy value | Đang yêu cầu không resolve env_file | Dùng `config` thường/kiểm tra runtime. |
-| `config --environment` có key nhưng `exec` không có | Key chỉ dùng cho nội suy, không cấp container | Xem nơi key được tham chiếu trong YAML. |
-| `exec -e LOG_LEVEL=x` in x nhưng API vẫn cũ | Chỉ override process exec | Đừng nhầm với process chính, dùng `up` nếu cần sửa service env. |
-| `run -e` test được nhưng service `up` không đổi | One-off container độc lập | Xem service container hiện tại. |
-| `compose.debug.yaml` thêm host port 8081 nhưng 8080 vẫn tồn tại | Compose merge danh sách `ports` | Xem toàn bộ `config.ports`, loại port kế thừa có chủ đích. |
-| Container API khác project so với file đang xem | Sai `-p`/`COMPOSE_FILE`/context | Ghi đầy đủ args, xem container labels/names. |
-| Sửa `DB_HOST=db` mà API vẫn lỗi | Container stale hoặc sai network/DNS/DB readiness | `config` → `exec` → `ps`/logs/health. |
-| Container có ENV đúng nhưng app dùng default | Code/framework không đọc key hoặc bị CLI/config file override | Xem app config precedence/log safe, không chỉ `printenv`. |
-| Log debug vẫn bật dù `LOG_LEVEL=warn` | App logger không đọc biến hoặc chỉ đọc lúc start | Kiểm tra app startup/config, cần reload/restart đúng cách. |
-| PostgreSQL password file mới nhưng auth thất bại | DB role password đã khởi tạo trong volume cũ | Kiểm tra rotation SQL, không xóa volume. |
-| `config` lộ credential trong CI log | In toàn bộ rendered environment/inputs | Không log raw config, dùng redaction và restricted access. |
-| Thay file bind mount nhưng app không reload | Runtime không có watcher hoặc chưa restart process | Kiểm tra file trong container và command của app. |
-| Database healthy nhưng API báo auth fail | `pg_isready` không test SQL credential ứng dụng | Tạo phép thử SQL/auth riêng. |
-| `docker compose config -q` PASS nhưng host port bị chiếm | Cấu hình hợp lệ nhưng runtime host đang có process khác | `ps`, logs, Engine error, chọn host port đúng. |
+| `.env` has `LOG_LEVEL=info` yet `config` outputs `trace` | Shell exports `LOG_LEVEL=trace` or another interpolation source is active | Check shell and safe `config --environment`. |
+| `config` is right yet `exec` still returns the old value | Container was not recreated after the edit | `ps -q api`, `up -d api`, re-check. |
+| `restart api` does not update environment | Restarted the old container | Use `up` to apply the new Compose model. |
+| Variable is in `.env` yet absent inside container | Not referenced/declared for runtime | Check service `environment`/`env_file`. |
+| Variable from `env/api.env` remains though omitted in override | Service `env_file` still supplies the key | Check merged model and `env_file` source. |
+| Both `environment` and `env_file` define `APP_MODE` | `environment` overrides `env_file` per key | Check `config`, inspect the right layer. |
+| `FEATURE_FLAG=""` yet code treats variable as "present" | Empty string differs from absent key | Check key membership in `os.environ`. |
+| `config --no-env-resolution` hides values | Explicitly instructed not to resolve `env_file` | Use standard `config` or check runtime. |
+| `config --environment` shows key yet `exec` lacks it | Key is used only for interpolation, not passed into container | Check where the key is referenced in YAML. |
+| `exec -e LOG_LEVEL=x` prints `x` yet API stays unchanged | Overrides only the `exec` process | Do not confuse with the main process; use `up` to update service env. |
+| `run -e` test works yet `up` service stays unchanged | Independent one-off container | Inspect the live service container. |
+| `compose.debug.yaml` adds host port 8081 yet 8080 persists | Compose merges `ports` lists | Check full `config.ports`, drop inherited port deliberately. |
+| API container belongs to a different project than the file being viewed | Wrong `-p`/`COMPOSE_FILE`/context | Specify full args; inspect container labels/names. |
+| Fixed `DB_HOST=db` yet API still fails | Stale container or wrong network/DNS/DB readiness | `config` → `exec` → `ps`/logs/health. |
+| Container has right `ENV` yet app uses default | Code/framework ignores key or overrides via CLI/config file | Inspect app config precedence/safe logs, not only `printenv`. |
+| Debug logs stay on despite `LOG_LEVEL=warn` | App logger ignores var or reads only at startup | Check app startup/config; reload/restart properly. |
+| New PostgreSQL password file yet auth fails | DB role password already initialized in old volume | Follow SQL rotation procedure; do not delete the volume. |
+| `config` leaked credentials in CI logs | Printed full rendered environment/inputs | Never log raw config; use redaction and restricted access. |
+| Edited bind-mounted file yet app did not reload | Runtime has no watcher or process was not restarted | Verify file inside container and app command. |
+| Database healthy yet API reports auth fail | `pg_isready` does not test application SQL credentials | Run a dedicated SQL/auth check. |
+| `docker compose config -q` PASS yet host port is occupied | Config is valid while another host process holds the port | `ps`, logs, Engine error, pick an available host port. |
 
-### Sai lớp chẩn đoán dễ gây tốn thời gian
+### Diagnosing the Wrong Layer Wastes Time
 
-Khi `LOG_LEVEL` sai, thay network hoặc thêm `ports` hầu như không giúp. Khi API không phân giải được `db`, việc sửa `.env` chưa chắc hữu ích nếu network membership sai. Khi DB auth fail do password cũ trong named volume, `docker compose down --volumes` có thể xóa dữ liệu và **che nguyên nhân**, không phải giải pháp bền vững.
+When `LOG_LEVEL` is wrong, changing networks or adding `ports` rarely helps. When the API cannot resolve `db`, editing `.env` will not help if network membership is broken. When DB auth fails due to an old password in a named volume, `docker compose down --volumes` can wipe data and **mask the cause** rather than providing a durable fix.
 
-Hãy sửa **đúng tầng** nơi phép kiểm tra đầu tiên bắt đầu khác kỳ vọng.
+Fix **the exact layer** where checks first diverge from expectations.
 
-## 18. An toàn khi đọc environment và chia sẻ bằng chứng
+## 18. Security When Inspecting Environments and Sharing Evidence
 
-**Environment không phải kho bí mật mặc định.** Trong thực tế nó có thể chứa API keys, mật khẩu, token, DSN, header nội bộ và thông tin nhận dạng hệ thống. Các công cụ chẩn đoán rất dễ vô tình làm lộ chúng.
+**Environments are not secure secret stores by default.** In practice they often hold API keys, passwords, tokens, DSNs, internal headers, and system identifiers. Diagnostic tools can easily expose them by accident.
 
-### Không làm
+### Do Not
 
 ~~~bash
-# Không nên dùng để gửi vào log/ticket công khai:
+# Do not send raw output of these into public logs/tickets:
 docker compose config
 docker compose config --environment
 docker compose exec api env
 docker container inspect <CONTAINER_ID>
 ~~~
 
-Bốn lệnh này **không phải bị cấm sử dụng**, nhưng output có thể chứa dữ liệu nhạy cảm. Hãy chỉ chạy trong phạm vi quyền cho phép, không stream nguyên văn lên hệ thống logging công cộng. Lệnh `docker compose config` vẫn cực kỳ hữu ích để điều tra, chỉ cần có **kỷ luật xử lý output**.
+These four commands **are not forbidden to use**, yet their output can contain sensitive data. Run them only within authorized access boundaries and never stream raw output into public logging systems. `docker compose config` remains extremely useful for investigation, provided you enforce **output discipline**.
 
-### Nên làm
+### Do
 
-- Chọn đúng key **không nhạy cảm** khi `exec`, ví dụ `APP_MODE`, `LOG_LEVEL`, `DB_HOST`, `DB_PORT`.
-- Với key nhạy cảm, xác nhận **sự tồn tại, quyền đọc và nguồn cấp** mà không in giá trị; tuyệt đối không chèn secret vào câu thông báo lỗi của app.
-- Thu config trong môi trường có kiểm soát; chia sẻ **mô hình đã redact** và tên key, không chia sẻ raw password/token.
-- Tránh bật shell tracing `set -x` quanh những lệnh có thể đưa credential vào arguments.
-- Không in toàn bộ `os.environ` vào HTTP debug endpoint; lab chỉ dùng `SAFE_KEYS` và phải tắt hoặc bảo vệ endpoint trong hệ thống thật.
-- Không để log CI lưu connection string chứa username/password hoặc raw `docker inspect`.
-- Với secret manager, dùng policy truy cập/rotation của tổ chức; không sao chép secret sang `.env` chỉ để tiện debug.
-- Đánh giá lại các biến “không nhạy cảm” trước khi public: hostname nội bộ, địa chỉ legacy, tên môi trường và version có thể là metadata cần bảo vệ.
-- Nếu đã lỡ chia sẻ secret, thực hiện quy trình thu hồi/rotation và xử lý incident; xóa một dòng log không luôn loại bỏ mọi bản sao.
+- Select specific **non-sensitive** keys when running `exec`, such as `APP_MODE`, `LOG_LEVEL`, `DB_HOST`, `DB_PORT`.
+- For sensitive keys, confirm **existence, readability, and source** without printing values; never embed secrets into app error messages.
+- Collect configs in controlled environments; share **redacted models** and key names rather than raw passwords/tokens.
+- Avoid enabling shell tracing `set -x` around commands that could place credentials into arguments.
+- Never dump all of `os.environ` in an HTTP debug endpoint; the lab uses `SAFE_KEYS` and any such endpoint must be disabled or protected in real systems.
+- Never let CI logs store connection strings containing usernames/passwords or raw `docker inspect`.
+- With a secret manager, follow organizational access/rotation policies; do not copy secrets into `.env` merely for debugging convenience.
+- Re-evaluate "non-sensitive" variables before publishing: internal hostnames, legacy URLs, environment names, and versions may be metadata worth protecting.
+- If a secret has already been exposed, trigger revocation/rotation and incident response; deleting one log line rarely removes all copies.
 
-### Một bản báo cáo điều tra nên ghi gì?
+### What Should an Investigation Report Contain?
 
 ~~~text
 Service: api
 Project: effective-config-lab
-Compose inputs: compose.yaml, .env (có nguồn override shell? có/không)
+Compose inputs: compose.yaml, .env (any shell override? yes/no)
 Expected LOG_LEVEL: warn
 Rendered LOG_LEVEL: warn
 Running container LOG_LEVEL: info
-Observed app behavior: vẫn dùng info
-Cause: chưa recreate sau khi đổi .env
+Observed app behavior: still using info
+Cause: not recreated after editing .env
 Action: docker compose up -d api
 Result: new container / runtime LOG_LEVEL=warn
-Secrets: không ghi giá trị; chỉ xác minh file/grants phù hợp
+Secrets: values omitted; verified file/grants only
 ~~~
 
-Những thông tin này đủ để một đồng đội tái hiện **lý do sai lệch** mà không cần được xem mật khẩu DB.
+This information is enough for a teammate to reproduce **why the discrepancy happened** without needing to see the DB password.
 
-## 19. CI: kiểm tra mô hình cuối trước khi tạo container
+## 19. CI: Checking the Final Model Before Creating Containers
 
-Trong pipeline, có thể kiểm tra cấu hình đã tính ra cho đúng tập file, profile và nguồn env:
+In a pipeline, validate the computed configuration for the exact file set, profiles, and env sources:
 
 ~~~bash
 docker compose -f compose.yaml config -q
@@ -1125,20 +1125,20 @@ docker compose -f compose.yaml config --services
 docker compose -f compose.yaml config --format json
 ~~~
 
-**Không chạy `config --format json` rồi upload nguyên output nếu environment chứa secrets.** Với những key không nhạy cảm, parser JSON của CI có thể xác nhận:
+**Never run `config --format json` and upload raw output if the environment contains secrets.** For non-sensitive keys, CI JSON parsers can verify:
 
-- `services.api.environment.APP_MODE` thuộc tập giá trị cho phép.
-- `services.api.environment.DB_HOST` đúng tên service `db`.
-- `services.api.environment.DB_PORT` đúng port nội bộ `5432`.
-- `services.db.ports` vắng mặt khi DB chỉ phục vụ container.
-- `services.api.ports` bind host IP được phép.
-- `db.secrets` và volume được khai báo đúng phạm vi.
-- Không còn `FEATURE_FLAG` hay `LEGACY_ENDPOINT` khi môi trường production cấm chúng.
-- Mô hình không vô ý giữ port/mount từ một file override khác.
+- `services.api.environment.APP_MODE` is in an allowlisted set.
+- `services.api.environment.DB_HOST` equals service name `db`.
+- `services.api.environment.DB_PORT` equals internal port `5432`.
+- `services.db.ports` is absent when DB serves containers only.
+- `services.api.ports` binds only allowed host IPs.
+- `db.secrets` and volumes are declared within the right scope.
+- `FEATURE_FLAG` or `LEGACY_ENDPOINT` are absent when disallowed in production.
+- The model does not inadvertently retain ports/mounts from another override file.
 
-**Lưu ý:** kiểm tra config là điều kiện **cần nhưng chưa đủ**. CI vẫn phải dựng container, chạy healthcheck và test hành vi/credential khi phù hợp. Nếu shell của runner có biến khác laptop, `config` sẽ phản ánh môi trường runner; nên kiểm tra ngay trong runner thay vì chỉ dựa vào file render ở laptop.
+**Note:** Config validation is **necessary but not sufficient**. CI must still bring up containers, run healthchecks, and test behavior/credentials as appropriate. If the runner's shell sets different variables than a laptop, `config` reflects the runner environment; run checks on the runner rather than relying solely on files rendered on a laptop.
 
-### Script POSIX minh họa với điều kiện dừng
+### Illustrative POSIX Script with Fail-Fast Guards
 
 ~~~sh
 #!/bin/sh
@@ -1146,67 +1146,67 @@ set -eu
 
 docker compose -f compose.yaml config -q
 
-# Đọc allowlist các biến không nhạy cảm sau khi API đã được tạo.
+# Read an allowlist of non-sensitive variables after the API is created.
 docker compose -f compose.yaml up -d --wait db api
 docker compose -f compose.yaml exec -T api python -c \
   'import os; assert os.environ.get("DB_HOST") == "db"'
 
-# Việc cleanup cần phù hợp nhu cầu giữ volume dữ liệu.
+# Cleanup must match data-retention needs for volumes.
 docker compose -f compose.yaml down
 ~~~
 
-Đây chỉ là **ví dụ bước kiểm tra môi trường**, chưa phải một CI pipeline production đầy đủ. Nếu assertion hoặc lệnh `up` lỗi khi `set -e` đang bật, dòng `down` phía sau có thể **không được chạy**. Pipeline thật cần cleanup trong finally/trap/job teardown, giữ exit code test và quản lý project name/volume theo phạm vi riêng. Không dùng `down --volumes` mặc định với dữ liệu cần giữ.
+This is only an **illustrative environment check step**, not a complete production CI pipeline. If an assertion or `up` fails under `set -e`, the trailing `down` **may not execute**. Real pipelines need cleanup in `finally`/trap/job teardown, preserve the test exit code, and scope project names and volumes cleanly. Never use `down --volumes` by default when data must be kept.
 
-### Đừng hiểu “không có secret trong config” là “không cần bảo vệ config”
+### Do Not Treat "No Secrets in Config" as "No Need to Protect Config"
 
-Một số chiến lược cấp secret cho file chỉ thể hiện target path trong `config`, nhưng vẫn có thể lộ đường dẫn host, tên secret hoặc cấu trúc nội bộ. Các service khác có thể đã đưa token vào `environment`. Do đó hãy xử lý config và inspect như **artifact có thể nhạy cảm**, áp dụng redaction và quyền truy cập thích hợp.
+Some file-based secret strategies display only the target path in `config`, yet may still expose host paths, secret names, or internal topology. Other services might place tokens in `environment`. Treat `config` and `inspect` outputs as **potentially sensitive artifacts**, applying redaction and proper access controls.
 
-## 20. Bài tập thực hành
+## 20. Practice Exercises
 
-**Bài 1 — Ba lớp quan sát.** Giải thích sự khác nhau giữa giá trị trong `.env`, giá trị từ `docker compose config` và giá trị mà `docker compose exec api printenv LOG_LEVEL` trả về. Khi nào ba giá trị có thể không trùng?
+**Exercise 1 — Three observation layers.** Explain the difference between a value in `.env`, a value from `docker compose config`, and a value returned by `docker compose exec api printenv LOG_LEVEL`. When can the three values disagree?
 
-**Bài 2 — Dựng lab.** Tạo `compose.yaml`, `.env`, `env/api.env`, `api/server.py` và file secret. Chạy `config -q`, `up -d --wait db api`, rồi đọc `/info`. Ghi lại nguồn của mỗi key trong `environment_allowlist`.
+**Exercise 2 — Build the lab.** Create `compose.yaml`, `.env`, `env/api.env`, `api/server.py`, and the secret file. Run `config -q`, `up -d --wait db api`, and fetch `/info`. Document the source of every key in `environment_allowlist`.
 
-**Bài 3 — Biến chỉ dùng cho nội suy.** `API_PORT=8080` trong `.env` dùng tạo host port. Vì sao `docker compose exec api printenv API_PORT` có thể báo key vắng mặt? Lệnh nào xác minh port publish thật?
+**Exercise 3 — Interpolation-only variable.** `API_PORT=8080` in `.env` sets the host port. Why can `docker compose exec api printenv API_PORT` report the key absent? Which command verifies the actual published port?
 
-**Bài 4 — Key bị ghi đè.** `APP_MODE` và `LOG_LEVEL` có cả trong `env/api.env` lẫn `services.api.environment`. Hãy dự đoán giá trị cuối và dùng `config`/`exec` xác minh precedence.
+**Exercise 4 — Overridden keys.** `APP_MODE` and `LOG_LEVEL` exist in both `env/api.env` and `services.api.environment`. Predict the final values and verify precedence using `config` and `exec`.
 
-**Bài 5 — Key từ env_file còn lại.** Vì sao `FEATURE_FLAG=true` và `LEGACY_ENDPOINT` vẫn tồn tại dù `services.api.environment` không nhắc tới? Điều gì xảy ra khi dùng một override chỉ đổi `APP_MODE`?
+**Exercise 5 — Retained keys from `env_file`.** Why do `FEATURE_FLAG=true` and `LEGACY_ENDPOINT` remain even though `services.api.environment` omits them? What happens when an override changes only `APP_MODE`?
 
-**Bài 6 — Shell precedence.** Dùng `LOG_LEVEL=trace docker compose config` trên shell POSIX hoặc cơ chế tương đương trong PowerShell. Vì sao kết quả có thể khác `LOG_LEVEL=info` trong `.env` mà không cần sửa file?
+**Exercise 6 — Shell precedence.** Run `LOG_LEVEL=trace docker compose config` in a POSIX shell or equivalent in PowerShell. Why can the result differ from `LOG_LEVEL=info` in `.env` without editing any file?
 
-**Bài 7 — Xem input nội suy.** So `docker compose config --environment` với `docker compose exec api printenv LOG_LEVEL`. Hai lệnh có cùng mục đích không? Vì sao không được dump nguyên output vào CI log?
+**Exercise 7 — Inspecting interpolation inputs.** Compare `docker compose config --environment` with `docker compose exec api printenv LOG_LEVEL`. Do they serve the same purpose? Why must you not dump full output into CI logs?
 
-**Bài 8 — Không nội suy.** Dùng `docker compose config --no-interpolate` trên phiên bản hỗ trợ. Tìm các biểu thức `${APP_MODE:-development}` và `${API_PORT:-8080}`, rồi giải thích vì sao output này không phải mô hình cuối dùng để chạy app.
+**Exercise 8 — Skipping interpolation.** Run `docker compose config --no-interpolate` on a supported version. Locate `${APP_MODE:-development}` and `${API_PORT:-8080}`, and explain why this output is not the final model used to run the app.
 
-**Bài 9 — Không resolve env_file.** So `docker compose config` với `--no-env-resolution`. Việc key `FEATURE_FLAG` không được expand trong một dạng output có chứng minh container không nhận nó không?
+**Exercise 9 — Skipping `env_file` resolution.** Compare `docker compose config` against `--no-env-resolution`. Does `FEATURE_FLAG` not being expanded in that output prove the container will not receive it?
 
-**Bài 10 — Restart không áp dụng environment mới.** Đổi `LOG_LEVEL=info` thành `LOG_LEVEL=warn` trong `.env`. Chạy `config`, `restart api` và `exec`. Ghi nhận sự khác biệt và cách áp dụng bằng `up -d api`.
+**Exercise 10 — Restart does not apply new environments.** Change `LOG_LEVEL=info` to `LOG_LEVEL=warn` in `.env`. Run `config`, `restart api`, and `exec`. Record the discrepancy and apply it properly with `up -d api`.
 
-**Bài 11 — Recreate và ID.** Ghi ID container API trước và sau khi đổi một key trong Compose rồi chạy `up -d api`. Khi nào ID thay? Vì sao ID giống nhau không đủ chứng minh mọi cấu hình mới đã có hiệu lực?
+**Exercise 11 — Recreate and IDs.** Record the API container ID before and after changing a key in Compose and running `up -d api`. When does the ID change? Why is an identical ID insufficient proof that all new settings took effect?
 
-**Bài 12 — Override nhiều file.** Tạo `compose.debug.yaml` theo lab. Dùng `-f compose.yaml -f compose.debug.yaml config`. Giải thích vì sao hai host port `8080` và `8081` có thể cùng tồn tại và `LEGACY_ENDPOINT` vẫn còn.
+**Exercise 12 — Multi-file override.** Create `compose.debug.yaml` per the lab. Run `-f compose.yaml -f compose.debug.yaml config`. Explain why both host ports `8080` and `8081` can coexist and why `LEGACY_ENDPOINT` remains.
 
-**Bài 13 — `exec -e`.** Chạy `docker compose exec -e LOG_LEVEL=temporary api printenv LOG_LEVEL` rồi kiểm tra `/info`. Vì sao endpoint không cần thay theo giá trị `temporary`?
+**Exercise 13 — `exec -e`.** Run `docker compose exec -e LOG_LEVEL=temporary api printenv LOG_LEVEL` and then query `/info`. Why does the endpoint not switch to `temporary`?
 
-**Bài 14 — `run -e`.** Tạo one-off container bằng `docker compose run --rm --no-deps -e LOG_LEVEL=one-off ...`. So với service container đang chạy. Tại sao test one-off không phải một cách cập nhật môi trường của API dài hạn?
+**Exercise 14 — `run -e`.** Launch a one-off container with `docker compose run --rm --no-deps -e LOG_LEVEL=one-off ...`. Compare against the running service container. Why is a one-off run not a way to update a long-running API's environment?
 
-**Bài 15 — Empty so với absent.** So key `FEATURE_FLAG: ""`, key không có value và `!reset null` khi CLI hỗ trợ. Viết phép thử Python để phân biệt key không tồn tại với key tồn tại nhưng là chuỗi rỗng.
+**Exercise 15 — Empty vs. absent.** Compare `FEATURE_FLAG: ""`, a key with no value, and `!reset null` where supported. Write a Python check distinguishing an absent key from a key present with an empty string.
 
-**Bài 16 — Secret không nằm trong environment plaintext.** Trong lab, `POSTGRES_PASSWORD_FILE` chứa gì? Tại sao không dùng `printenv` toàn bộ hoặc `cat /run/secrets/db_password` để gửi kết quả debug? Điều gì xảy ra nếu đổi file secret trên PGDATA đã khởi tạo?
+**Exercise 16 — Secrets outside plaintext environment.** In the lab, what does `POSTGRES_PASSWORD_FILE` contain? Why must you not run full `printenv` or `cat /run/secrets/db_password` to share debug output? What happens if you edit the secret file on an already initialized `PGDATA`?
 
-**Bài 17 — Sửa sai project.** Một người dùng `-p staging` cho `up` nhưng dùng `docker compose ps` không có `-p` khi điều tra. Những dấu hiệu nào giúp phát hiện đang đọc container của project khác?
+**Exercise 17 — Wrong project.** Someone runs `up` with `-p staging` and then investigates using `docker compose ps` without `-p`. What signs reveal they are viewing containers from another project?
 
-**Bài 18 — Image ENV.** Cho một image có `ENV APP_MODE=image-default`. Nếu Compose cấp `APP_MODE=production`, tiến trình container thấy gì? Nếu app entrypoint tự override biến, bạn kiểm tra ở tầng nào?
+**Exercise 18 — Image `ENV`.** Given an image with `ENV APP_MODE=image-default`. If Compose sets `APP_MODE=production`, what does the container process see? If the app entrypoint overrides the variable itself, which layer do you inspect?
 
-**Bài 19 — Runtime đúng, app sai.** `exec printenv LOG_LEVEL` trả `warn` nhưng log ứng dụng vẫn verbose. Hãy nêu ít nhất bốn khả năng ở lớp ứng dụng/framework, ví dụ hard-coded logger, command flag, config file, cache cấu hình hoặc một process khác đang chạy.
+**Exercise 19 — Right runtime, wrong app behavior.** `exec printenv LOG_LEVEL` returns `warn`, yet app logs remain verbose. Name at least four possibilities at the application/framework layer—such as hard-coded logger, CLI flag, config file, cached config, or another running process.
 
-**Bài 20 — Báo cáo incident.** Viết một báo cáo ngắn cho lỗi môi trường: expected `FEATURE_FLAG=false`, rendered `true`, container `true`, API trả `true`. Chỉ ra nguồn cần sửa và phép thử xác nhận mà **không đưa các secrets khác vào báo cáo**.
+**Exercise 20 — Incident report.** Write a short report for an environment bug: expected `FEATURE_FLAG=false`, rendered `true`, container `true`, API returns `true`. Identify the source to fix and the verification check **without including other secrets in the report**.
 
-**Bài 21 — Policy CI.** Thiết kế những assertion đọc mô hình Compose JSON đã render: API host port chỉ loopback, DB không publish host port, `DB_HOST=db`, `APP_MODE` thuộc allowlist, không có biến debug bị cấm, secret grants chỉ cấp đúng service. Vì sao vẫn phải chạy integration tests ở runtime?
+**Exercise 21 — CI policy.** Design assertions over the rendered Compose JSON model: API host port is loopback-only, DB publishes no host port, `DB_HOST=db`, `APP_MODE` is allowlisted, disallowed debug variables are absent, and secret grants target only the intended service. Why must you still run runtime integration tests?
 
-**Tiêu chí đạt:** bạn biết phân biệt **nguồn nội suy CLI**, **environment do service nhận khi tạo container**, và **cấu hình mà ứng dụng thực sự sử dụng**; dùng đúng `docker compose config`/`--environment`/`--no-interpolate`/`--no-env-resolution` trên phiên bản hỗ trợ; biết cách kiểm tra từng key bằng `exec` an toàn; hiểu merge nhiều file, precedence `environment` so với `env_file`, khác biệt `exec -e`/`run -e` và lý do `restart` không cấp environment mới; đồng thời biết giữ secrets/inspect/config ngoài kênh công khai.
+**Completion criteria:** You can distinguish **CLI interpolation sources**, **service environments injected at container creation**, and **configs actually used by the application**; use `docker compose config`/`--environment`/`--no-interpolate`/`--no-env-resolution` properly where supported; safely check individual keys via `exec`; understand multi-file merging, `environment` vs. `env_file` precedence, `exec -e`/`run -e` differences, and why `restart` does not inject new environments; and keep secrets/inspect/config outputs out of public channels.
 
-## Ghi nhớ
+## Remember
 
-**“Compose YAML ghi thế nào” không phải lúc nào cũng là “container đang chạy thấy thế ấy”.** Khi điều tra Docker Compose, hãy xác nhận đúng bộ file `-f`, project, profile và nguồn nội suy; dùng `docker compose config` để đọc **mô hình hiệu lực** rồi so với **runtime container** qua `ps`/`exec`/`inspect` và hành vi ứng dụng. `.env`/`--env-file` chủ yếu cung cấp giá trị **nội suy**, còn `services.env_file` và `environment` cấp biến **cho container**; `environment` có thể ghi đè theo key, và một key vắng mặt trong override không nhất thiết bị xóa. `docker compose restart` không phải lệnh cấp lại environment mới; cần `up`/recreate khi cấu hình tạo container thay đổi. `exec -e` và `run -e` chỉ đổi môi trường của process/container thử nghiệm tương ứng. Cuối cùng, **không in toàn bộ environment, config hoặc inspect chứa secrets** chỉ để giải quyết một lỗi: hãy kiểm tra allowlist, đọc đúng tầng và ghi kết luận có bằng chứng đã được bảo vệ.
+**"What Compose YAML says" is not always "what the running container sees."** When investigating Docker Compose, verify the exact `-f` file set, project, profiles, and interpolation sources; use `docker compose config` to read the **effective model**, then compare against **container runtime** via `ps`/`exec`/`inspect` and application behavior. `.env`/`--env-file` primarily supply **interpolation** values, whereas `services.env_file` and `environment` supply variables **to the container**; `environment` overrides key by key, and omitting a key in an override does not necessarily delete it. `docker compose restart` does not inject a new environment; `up`/recreate is required when container-creation config changes. `exec -e` and `run -e` change only their respective test process or one-off container. Finally, **never print full environments, configs, or inspects containing secrets** just to debug a single variable: use allowlisted checks, inspect the right layer, and write properly safeguarded evidence-based conclusions.

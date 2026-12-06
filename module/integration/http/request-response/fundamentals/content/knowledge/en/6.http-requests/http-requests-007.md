@@ -1,20 +1,20 @@
-# Thông tin nguồn gọi, loại dữ liệu mong muốn và thông tin xác thực
+# Caller Context, Desired Data Types, and Authentication Information
 
-Khi một HTTP request đến server, không chỉ **method** và **URL** quyết định cách xử lý. Client còn có thể gửi thông tin về **ngữ cảnh bắt đầu yêu cầu**, **kiểu biểu diễn muốn nhận** và **thông tin chứng thực**. Đây là ba nhóm dữ liệu rất dễ bị lẫn lộn: `Origin` không phải danh tính người dùng; `Accept` không mô tả body client đang gửi; và `Authorization` không bảo đảm người dùng có quyền đối với mọi tài nguyên.
+When an HTTP request arrives at a server, more than just the **method** and **URL** determine how it is handled. The client can also send information about **the context that initiated the request**, **the desired representation type**, and **authentication credentials**. These three groups of data are easily confused: `Origin` is not user identity; `Accept` does not describe the body the client is sending; and `Authorization` does not guarantee the user has permission for every resource.
 
-Trong chương **Yêu cầu HTTP** của module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`, bài này nối cách đọc URL, method, header và body với những vấn đề thường gặp trong hành trình request–response: **content negotiation**, **CORS**, **authentication/authorization**, **cache**, **redirect**, khác biệt giữa phiên bản giao thức và lỗi khi request đi qua proxy. Mục đích là hiểu ngữ nghĩa thực sự của các HTTP fields và giới hạn tin cậy của chúng.
+Within the **HTTP Requests** chapter of the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module, this lesson connects reading URLs, methods, headers, and bodies with common issues in the request–response journey: **content negotiation**, **CORS**, **authentication/authorization**, **caching**, **redirects**, protocol version differences, and errors when requests traverse proxies. The goal is to understand the true semantics of HTTP fields and their trust limits.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định **máy chủ đích** và **ngữ cảnh nguồn gọi** mà không nhầm `Host` với `Origin`, `Referer` hoặc địa chỉ IP của kết nối.
-- Đọc `Accept`, `Accept-Language`, `Accept-Encoding` và phân biệt chúng với `Content-Type`, `Content-Encoding`.
-- Giải thích vai trò của `Authorization`, cookie phiên, các phản hồi `401`, `403`, `407` và trường thách thức xác thực.
-- Phân tích một yêu cầu CORS có preflight, hiểu giới hạn của CORS và các header `Sec-Fetch-*`.
-- Chẩn đoán những lỗi do proxy, cache, xác thực hoặc thương lượng nội dung bằng các ví dụ HTTP và `curl`.
+- Identify the **target server** and **calling context** without confusing `Host` with `Origin`, `Referer`, or the connection's IP address.
+- Read `Accept`, `Accept-Language`, and `Accept-Encoding` and distinguish them from `Content-Type` and `Content-Encoding`.
+- Explain the roles of `Authorization`, session cookies, `401`, `403`, and `407` responses, and authentication challenge fields.
+- Analyze a CORS request with preflight, and understand the limits of CORS and `Sec-Fetch-*` headers.
+- Diagnose errors caused by proxies, caching, authentication, or content negotiation using HTTP examples and `curl`.
 
-## 1. Đọc tổng thể một request có ba nhóm thông tin
+## 1. Reading a complete request with all three groups of information
 
-Giả sử một ứng dụng web tại `https://app.example.test` gọi API `https://api.example.test` để lấy báo cáo:
+Suppose a web app at `https://app.example.test` calls the API `https://api.example.test` to fetch a report:
 
 ```http
 GET /v1/reports/r-42 HTTP/1.1
@@ -28,21 +28,21 @@ Authorization: Bearer TOKEN_REDACTED
 
 ```
 
-Ví dụ này mô phỏng một request điển hình từ **trình duyệt có cấu hình cho phép gửi bearer token**; header thực tế phụ thuộc loại request, chính sách trình duyệt và ứng dụng. `TOKEN_REDACTED` chỉ là giá trị thay thế, không phải token dùng được.
+This example models a typical request from a **browser configured to send a bearer token**; actual headers depend on request type, browser policies, and the application. `TOKEN_REDACTED` is only a placeholder, not a usable token.
 
-| Nhóm | HTTP field | Ý nghĩa |
+| Group | HTTP field | Meaning |
 |---|---|---|
-| Đích | `Host: api.example.test` | Request nhắm đến máy chủ logic nào; với HTTP/1.1, đây là trường bắt buộc. |
-| Nguồn/ngữ cảnh | `Origin: https://app.example.test` | Origin của ngữ cảnh bắt đầu request, đặc biệt quan trọng với CORS. |
-| Nguồn/ngữ cảnh | `Referer: https://app.example.test/` | URI hoặc phần URI của tài liệu trước đó theo chính sách referrer, nếu có. |
-| Phản hồi mong muốn | `Accept: application/json` | Client thích nhận biểu diễn thuộc media type JSON. |
-| Phản hồi mong muốn | `Accept-Language: vi, en;q=0.7` | Client ưu tiên tiếng Việt, sau đó tiếng Anh với mức ưu tiên thấp hơn. |
-| Phản hồi mong muốn | `Accept-Encoding: br, gzip` | Client thông báo các content coding có thể giải mã. |
-| Chứng thực | `Authorization: Bearer ...` | Client trình thông tin xác thực để server kiểm tra. |
+| Target | `Host: api.example.test` | Which logical server the request targets; mandatory in HTTP/1.1. |
+| Source/context | `Origin: https://app.example.test` | Origin of the context initiating the request, especially important for CORS. |
+| Source/context | `Referer: https://app.example.test/` | URI or partial URI of the previous document per referrer policy, if sent. |
+| Desired response | `Accept: application/json` | Client prefers receiving a JSON media type representation. |
+| Desired response | `Accept-Language: vi, en;q=0.7` | Client prefers Vietnamese, then English at lower preference. |
+| Desired response | `Accept-Encoding: br, gzip` | Client advertises content codings it can decode. |
+| Credentials | `Authorization: Bearer ...` | Client presents authentication credentials for the server to verify. |
 
-**Method `GET` và path `/v1/reports/r-42`** vẫn cho biết thao tác và tài nguyên. Các trường bổ sung giúp server quyết định **có cho phép truy cập không**, **trả biểu diễn nào** và **trình duyệt gọi từ origin khác có được đọc phản hồi không**.
+**Method `GET` and path `/v1/reports/r-42`** still specify the operation and resource. The additional fields help the server decide **whether access is allowed**, **which representation to return**, and **whether a browser calling from another origin may read the response**.
 
-Một response thành công *có thể* trông như sau:
+A successful response *might* look like:
 
 ```http
 HTTP/1.1 200 OK
@@ -56,15 +56,15 @@ Content-Length: 29
 {"id":"r-42","name":"Report"}
 ```
 
-Trong ví dụ, JSON ASCII ở body có 29 byte. `Cache-Control: no-store` là lựa chọn minh họa cho dữ liệu báo cáo riêng tư; không có nghĩa mọi response xác thực đều bắt buộc dùng `no-store`. Nếu server trả `Access-Control-Allow-Origin` khác nhau theo `Origin`, `Vary: Origin` giúp cache phân biệt các phiên bản header CORS. Nếu media type hoặc ngôn ngữ thay đổi theo request, `Vary` có thể cần liệt kê những request fields tương ứng.
+In this example, the ASCII JSON body is 29 bytes. `Cache-Control: no-store` is an illustrative choice for private report data; it does not mean every authenticated response must use `no-store`. If the server varies `Access-Control-Allow-Origin` by `Origin`, `Vary: Origin` helps caches distinguish CORS header variants. If media type or language varies by request, `Vary` may need to list those corresponding request fields.
 
-> **Ba câu hỏi riêng biệt:** “Request đi tới đâu?” — target URI và `Host`; “Ngữ cảnh nào đã khởi tạo request?” — `Origin`/`Referer` và tín hiệu khác khi có; “Người gửi được phép làm gì?” — hệ thống xác thực, phân quyền và tài nguyên cụ thể. Không thay câu trả lời cho câu hỏi này bằng câu trả lời cho câu hỏi khác.
+> **Three separate questions:** “Where is the request going?” — target URI and `Host`; “Which context initiated the request?” — `Origin`/`Referer` and other signals when present; “What is the sender allowed to do?” — authentication, authorization, and the specific resource. Never substitute the answer to one question for another.
 
-## 2. Thông tin nguồn gọi: đích không phải nguồn
+## 2. Caller context: target is not source
 
-### 2.1. `Host` hoặc `:authority` chỉ máy chủ **đích**
+### 2.1. `Host` or `:authority` indicates the **target** server
 
-Với HTTP/1.1:
+In HTTP/1.1:
 
 ```http
 GET /v1/profile HTTP/1.1
@@ -72,7 +72,7 @@ Host: api.example.test
 
 ```
 
-`Host` là authority của target URI; nó **không** nói trang web nào đã khởi tạo yêu cầu. Với HTTP/2 và HTTP/3, request thông thường biểu diễn đích qua pseudo-header:
+`Host` is the target URI's authority; it does **not** state which web page initiated the request. In HTTP/2 and HTTP/3, standard requests express the target via pseudo-headers:
 
 ```text
 :method: GET
@@ -81,23 +81,23 @@ Host: api.example.test
 :path: /v1/profile
 ```
 
-Đây là cách hiển thị logic của header block, không phải dạng byte truyền trên wire. `:authority` tương ứng với máy chủ **nhận** request; nó không thay thế `Origin` của **nguồn gọi**.
+This is a logical display of the header block, not raw bytes on the wire. `:authority` corresponds to the server **receiving** the request; it does not replace the **caller's** `Origin`.
 
-### 2.2. `Origin`: scheme, host, port của ngữ cảnh khởi tạo
+### 2.2. `Origin`: scheme, host, and port of the initiating context
 
-Một **origin** trên web được xác định chủ yếu bằng bộ ba **scheme + host + port** sau chuẩn hóa. Vì thế:
+A web **origin** is defined primarily by the normalized triple **scheme + host + port**. Thus:
 
-| URL | Có cùng origin với `https://app.example.test`? |
+| URL | Same origin as `https://app.example.test`? |
 |---|---|
-| `https://app.example.test/dashboard` | Có — khác path không làm đổi origin. |
-| `https://app.example.test:443/settings` | Có — cổng mặc định HTTPS được chuẩn hóa tương đương. |
-| `http://app.example.test/dashboard` | Không — khác scheme. |
-| `https://api.example.test/profile` | Không — khác hostname. |
-| `https://app.example.test:8443/dashboard` | Không — khác port. |
+| `https://app.example.test/dashboard` | Yes — different paths do not change the origin. |
+| `https://app.example.test:443/settings` | Yes — default HTTPS port normalizes identically. |
+| `http://app.example.test/dashboard` | No — different scheme. |
+| `https://api.example.test/profile` | No — different hostname. |
+| `https://app.example.test:8443/dashboard` | No — different port. |
 
-Trình duyệt thường gửi `Origin` trong các yêu cầu CORS và nhiều yêu cầu có khả năng thay đổi trạng thái; nhưng **không phải mọi request đều bắt buộc có `Origin`**. Giá trị còn có thể là `null` trong những ngữ cảnh có opaque origin; đây không phải hostname có tên “null”.
+Browsers typically send `Origin` on CORS requests and many state-changing requests, though **not every request is required to include `Origin`**. Its value can also be `null` in contexts with an opaque origin; that is not a hostname named “null.”
 
-Ví dụ:
+Example:
 
 ```http
 GET /v1/profile HTTP/1.1
@@ -106,11 +106,11 @@ Origin: https://app.example.test
 
 ```
 
-Request nhắm tới **`api.example.test`**, được khởi tạo từ **`app.example.test`**. Header `Origin` **không phải chứng cứ xác thực danh tính**: client ngoài trình duyệt có thể tự tạo/chỉnh header này. Server có thể dùng nó cho chính sách CORS hoặc bổ sung kiểm tra CSRF, nhưng **không được cấp quyền truy cập chỉ vì `Origin` khớp một domain cho phép**.
+The request targets **`api.example.test`**, initiated from **`app.example.test`**. The `Origin` header **is not proof of identity**: non-browser clients can craft or modify this header at will. The server can use it for CORS policies or supplementary CSRF checks, but **must never grant access solely because `Origin` matches an allowed domain**.
 
-### 2.3. `Referer`: URI tham chiếu, không phải token xác thực
+### 2.3. `Referer`: reference URI, not an auth token
 
-Tên field chuẩn được viết là **`Referer`** (lỗi chính tả lịch sử của “referrer”). Nó có thể cung cấp địa chỉ tài liệu khởi tạo điều hướng hoặc request, ví dụ:
+The standard field name is spelled **`Referer`** (a historical misspelling of “referrer”). It can provide the address of the document initiating the navigation or request, for example:
 
 ```http
 GET /assets/chart.svg HTTP/1.1
@@ -119,15 +119,15 @@ Referer: https://app.example.test/dashboard
 
 ```
 
-`Referer` có thể **bị lược bỏ hoặc rút gọn** do `Referrer-Policy`, chính sách riêng tư, loại request hoặc trình duyệt; không được mặc định có đường dẫn đầy đủ. Server nên tránh ghi/log hoặc suy diễn dữ liệu cá nhân không cần thiết từ field này. Client không phải trình duyệt cũng có thể tự đặt giá trị tùy ý.
+`Referer` may be **omitted or truncated** due to `Referrer-Policy`, privacy policies, request types, or browser rules; do not assume the full path is always present. Servers should avoid logging or inferring unnecessary personal data from this field. Non-browser clients can also set it to any arbitrary value.
 
-**Phân biệt nhanh:** `Origin` chỉ mang **origin**, không mang path/query; `Referer` có thể mang **URI tham chiếu** hoặc chỉ origin theo chính sách; `Host` mang **authority đích**.
+**Quick distinction:** `Origin` carries only the **origin** without path/query; `Referer` can carry a **reference URI** or only the origin depending on policy; `Host` carries the **target authority**.
 
-### 2.4. `User-Agent` và Fetch Metadata là thông tin ngữ cảnh
+### 2.4. `User-Agent` and Fetch Metadata are contextual info
 
-`User-Agent` mô tả phần mềm client theo cách tự công bố. Nó hữu ích cho khả năng tương thích và chẩn đoán nhưng có thể bị sửa, bị làm giả hoặc bị giảm thông tin bởi trình duyệt.
+`User-Agent` is a self-declared description of client software. It helps with compatibility and diagnostics, yet can be altered, spoofed, or reduced by browsers.
 
-Trình duyệt hiện đại có thể gửi những **Fetch Metadata request headers** như:
+Modern browsers can send **Fetch Metadata request headers** such as:
 
 ```http
 Sec-Fetch-Site: cross-site
@@ -136,46 +136,46 @@ Sec-Fetch-Dest: empty
 
 ```
 
-`Sec-Fetch-Site` cho biết mối quan hệ giữa nguồn khởi tạo và đích theo khái niệm *site* (ví dụ `same-origin`, `same-site`, `cross-site` hoặc `none`); `Sec-Fetch-Mode` và `Sec-Fetch-Dest` cung cấp thêm ngữ cảnh request. **Same-site khác same-origin**: hai subdomain có thể cùng site nhưng khác origin. Header này hỗ trợ chính sách phòng vệ cho web server, nhưng không thay thế xác thực, phân quyền hay token chống CSRF.
+`Sec-Fetch-Site` indicates the relationship between initiator and target by *site* (e.g., `same-origin`, `same-site`, `cross-site`, or `none`); `Sec-Fetch-Mode` and `Sec-Fetch-Dest` provide additional request context. **Same-site differs from same-origin**: two subdomains can share a site while having different origins. These headers support defense-in-depth policies for web servers, yet do not replace authentication, authorization, or anti-CSRF tokens.
 
-Không phải client nào cũng gửi `Sec-Fetch-*`. Một client server-to-server hoặc `curl` có thể không gửi chúng; server không được mặc nhiên kết luận request thiếu những header ấy là request hợp lệ hay bất hợp lệ nếu chưa có chính sách cụ thể.
+Not every client sends `Sec-Fetch-*`. Server-to-server clients or `curl` may omit them; a server must not blindly conclude a request missing these headers is valid or invalid without a deliberate policy.
 
-### 2.5. IP nguồn và header chuyển tiếp qua proxy
+### 2.5. Source IP and forwarding headers through proxies
 
-Kết nối TCP/QUIC có địa chỉ peer, nhưng nếu client đi qua CDN, reverse proxy hoặc load balancer thì **server ứng dụng thường thấy IP của proxy**, không trực tiếp là IP người dùng.
+A TCP/QUIC connection has a peer address, but when a client passes through a CDN, reverse proxy, or load balancer, **the application server usually sees the proxy's IP**, not directly the end user's IP.
 
 ```mermaid
 flowchart LR
     A[Browser / HTTP client] --> B[CDN / Load balancer]
     B --> C[Reverse proxy]
     C --> D[Application]
-    B -. Thông tin nguồn được chuẩn hóa bởi proxy .-> C
-    C -. Forwarded / X-Forwarded-For nếu được cấu hình .-> D
+    B -. Source info normalized by proxy .-> C
+    C -. Forwarded / X-Forwarded-For if configured .-> D
 ```
 
-Các hệ thống có thể sử dụng:
+Systems may use:
 
-- `Forwarded: for=192.0.2.10;proto=https;host=api.example.test` — field chuẩn hóa để mô tả một số thông tin của chặng trước.
-- `X-Forwarded-For: 192.0.2.10, 198.51.100.20` — quy ước phổ biến có thể chứa một chuỗi địa chỉ qua nhiều proxy.
-- `X-Forwarded-Proto`, `X-Forwarded-Host` — quy ước phổ biến về scheme và host phía client.
+- `Forwarded: for=192.0.2.10;proto=https;host=api.example.test` — standardized field describing prior-hop details.
+- `X-Forwarded-For: 192.0.2.10, 198.51.100.20` — common convention that can hold an address chain across proxies.
+- `X-Forwarded-Proto`, `X-Forwarded-Host` — common conventions for client-facing scheme and host.
 
-**Không được tin các giá trị này nếu client có thể tự đặt chúng**. Ứng dụng cần biết **những proxy tin cậy nào** được phép bổ sung/sửa header, cách loại bỏ giá trị giả tại ranh giới, và cách chọn đúng hop. IP nguồn còn có thể đại diện cho NAT/VPN hoặc người dùng chung mạng; chỉ IP không chứng minh danh tính hay quyền của một tài khoản.
+**Never trust these values if clients can supply them directly**. The application must know **which trusted proxies** are allowed to add/modify headers, how to strip spoofed values at the edge, and how to select the right hop. A source IP may also represent NAT/VPN or shared networks; IP alone never proves an account's identity or permissions.
 
-## 3. Loại dữ liệu mong muốn: content negotiation
+## 3. Desired data types: content negotiation
 
-**Content negotiation** là cơ chế client mô tả đặc điểm biểu diễn mà nó chấp nhận, còn server lựa chọn biểu diễn phù hợp cho response. Các header quan trọng gồm:
+**Content negotiation** is the mechanism by which the client describes characteristics of representations it accepts, and the server picks a suitable representation for the response. Key headers include:
 
-| Request field | Mô tả điều gì? | Ví dụ |
+| Request field | What does it describe? | Example |
 |---|---|---|
-| `Accept` | Media type của **response** được chấp nhận. | `application/json`, `text/html` |
-| `Accept-Language` | Ngôn ngữ ưu tiên của biểu diễn. | `vi, en;q=0.7` |
-| `Accept-Encoding` | Content coding client có thể giải mã. | `br, gzip` |
-| `Content-Type` | Media type của **request content** nếu client gửi body. | `application/json` |
-| `Content-Encoding` | Content coding được áp dụng cho content client gửi. | `gzip` |
+| `Accept` | Accepted media types for the **response**. | `application/json`, `text/html` |
+| `Accept-Language` | Preferred language(s) for the representation. | `vi, en;q=0.7` |
+| `Accept-Encoding` | Content codings the client can decode. | `br, gzip` |
+| `Content-Type` | Media type of **request content** if the client sends a body. | `application/json` |
+| `Content-Encoding` | Content coding applied to content sent by the client. | `gzip` |
 
-Hai dòng cuối mô tả **dữ liệu gửi lên**, không phải sự lựa chọn response. Đừng nhầm `Accept: application/json` với `Content-Type: application/json`.
+The last two rows describe **uploaded data**, not response selection. Never confuse `Accept: application/json` with `Content-Type: application/json`.
 
-### 3.1. `Accept` và media ranges
+### 3.1. `Accept` and media ranges
 
 ```http
 GET /v1/reports/r-42 HTTP/1.1
@@ -184,15 +184,15 @@ Accept: application/json, text/html;q=0.8, */*;q=0.1
 
 ```
 
-Giải nghĩa:
+Meaning:
 
-- `application/json`: được chấp nhận, mức ưu tiên mặc định `q=1`.
-- `text/html;q=0.8`: cũng chấp nhận HTML, với trọng số thấp hơn.
-- `*/*;q=0.1`: có thể chấp nhận media type khác với mức ưu tiên thấp.
+- `application/json`: accepted, default preference `q=1`.
+- `text/html;q=0.8`: HTML also accepted, with lower weight.
+- `*/*;q=0.1`: other media types accepted at low preference.
 
-Giá trị `q` thường từ **0 đến 1**, với `q=0` có nghĩa **không chấp nhận** lựa chọn tương ứng. Server phải xét độ cụ thể của media range và các quy tắc so khớp, không đơn thuần sắp xếp chuỗi theo thứ tự chữ. Nếu `Accept` vắng mặt, client không nêu giới hạn media type trong field này; server có thể lựa chọn theo mặc định hoặc quy tắc endpoint.
+Values of `q` range from **0 to 1**, where `q=0` means **not acceptable** for that option. The server must evaluate media range specificity and matching rules, rather than simply sorting strings alphabetically. If `Accept` is absent, the client specifies no media type restriction in this field; the server can choose based on defaults or endpoint rules.
 
-Ví dụ hai client có thể yêu cầu **cùng target URI** nhưng thích hai biểu diễn:
+For example, two clients can request the **same target URI** while preferring two representations:
 
 ```http
 GET /v1/reports/r-42 HTTP/1.1
@@ -208,9 +208,9 @@ Accept: text/csv
 
 ```
 
-Nếu endpoint hỗ trợ cả JSON và CSV, server có thể trả media type tương ứng. Nếu không thể cung cấp loại biểu diễn đáp ứng ràng buộc, server có thể trả **`406 Not Acceptable`**. Theo ngữ nghĩa HTTP, server cũng có thể không tuân theo sở thích của client và trả một biểu diễn khác; hành vi cụ thể cần được tài liệu hóa và kiểm thử.
+If the endpoint supports both JSON and CSV, the server can return the corresponding media type. If it cannot supply a representation meeting the constraints, it can return **`406 Not Acceptable`**. Under HTTP semantics, a server may also disregard client preferences and return another representation; specific behavior should be documented and tested.
 
-### 3.2. `Accept-Language` và sở thích ngôn ngữ
+### 3.2. `Accept-Language` and language preferences
 
 ```http
 GET /docs/getting-started HTTP/1.1
@@ -219,7 +219,7 @@ Accept-Language: vi-VN, vi;q=0.9, en;q=0.5
 
 ```
 
-Client ưu tiên tiếng Việt vùng Việt Nam, sau đó tiếng Việt nói chung, rồi tiếng Anh. Đây là **sở thích thương lượng**, không phải cam kết server bắt buộc có bản dịch. Response có thể mang:
+The client prioritizes Vietnamese for Vietnam, then general Vietnamese, then English. This is a **negotiation preference**, not a guarantee that the server has a translation. The response might include:
 
 ```http
 HTTP/1.1 200 OK
@@ -229,9 +229,9 @@ Vary: Accept-Language
 
 ```
 
-Khối trên chỉ minh họa **các response headers**, chưa hiển thị body và framing đầy đủ. `Content-Language` mô tả ngôn ngữ dự kiến của biểu diễn; `Vary: Accept-Language` hướng dẫn cache phân biệt response khi server chọn bản ngôn ngữ dựa trên field này.
+The block above illustrates **response headers only**, omitting the body and full framing. `Content-Language` describes the intended audience language of the representation; `Vary: Accept-Language` instructs caches to differentiate responses when language selection depends on this field.
 
-### 3.3. `Accept-Encoding` và nén nội dung
+### 3.3. `Accept-Encoding` and content compression
 
 ```http
 GET /assets/app.js HTTP/1.1
@@ -240,13 +240,13 @@ Accept-Encoding: br, gzip
 
 ```
 
-Server có thể chọn `Content-Encoding: br` (Brotli), `gzip` hoặc trả không nén tùy khả năng và quy tắc thương lượng. `Accept-Encoding` **không phải TLS**, và `Content-Encoding` là cách mã hóa **biểu diễn**, khác với `Transfer-Encoding: chunked` dùng cho **framing của HTTP/1.1**.
+The server may choose `Content-Encoding: br` (Brotli), `gzip`, or return uncompressed content depending on capability and negotiation rules. `Accept-Encoding` **is not TLS**, and `Content-Encoding` describes **representation** coding, unlike `Transfer-Encoding: chunked` which handles **HTTP/1.1 framing**.
 
-Nếu content coding được dùng để chọn biến thể có thể cache, response thường cần thông tin `Vary: Accept-Encoding` phù hợp. Với các công cụ dòng lệnh, hãy dùng khả năng giải nén của client thay vì coi body nén là văn bản có thể đọc trực tiếp.
+If content coding is used to pick a cacheable variant, the response generally needs `Vary: Accept-Encoding`. With command-line tools, rely on client decompression capabilities rather than treating compressed body bytes as directly readable text.
 
-### 3.4. `Content-Type` của request và lỗi `415`
+### 3.4. Request `Content-Type` and `415` errors
 
-Giả sử endpoint nhận JSON để tạo báo cáo:
+Suppose an endpoint accepts JSON to generate a report:
 
 ```http
 POST /v1/reports HTTP/1.1
@@ -258,13 +258,13 @@ Content-Length: 16
 {"query":"http"}
 ```
 
-`Content-Type: application/json` nói về **body đang gửi lên**; `Accept: application/pdf` nói về **response mong nhận**. Body JSON ASCII có 16 byte.
+`Content-Type: application/json` describes the **submitted body**; `Accept: application/pdf` describes the **desired response**. The ASCII JSON body is 16 bytes.
 
-Nếu API không hỗ trợ JSON làm request content, server có thể trả **`415 Unsupported Media Type`**. Nếu server hỗ trợ request content nhưng không tạo được response PDF theo ràng buộc client, có thể trả **`406 Not Acceptable`**. Hai tình huống không thể chẩn đoán chỉ bằng cách nhìn `Content-Type` hoặc `Accept` riêng rẽ.
+If the API does not support JSON as request content, the server can return **`415 Unsupported Media Type`**. If the server supports the request content yet cannot generate a PDF response matching the client's constraint, it can return **`406 Not Acceptable`**. Neither case can be diagnosed by looking at `Content-Type` or `Accept` in isolation.
 
-## 4. Content negotiation ảnh hưởng thế nào đến cache?
+## 4. How does content negotiation affect caching?
 
-Khi response thay đổi dựa trên request headers, cache cần biết các trường nào đã tham gia lựa chọn biểu diễn. `Vary` là **response field** giúp phân biệt các response được thương lượng:
+When responses vary based on request headers, caches need to know which fields participated in representation selection. `Vary` is a **response field** that helps distinguish negotiated responses:
 
 ```http
 GET /docs/start HTTP/1.1
@@ -274,7 +274,7 @@ Accept-Language: vi
 
 ```
 
-Response có thể chứa:
+The response may contain:
 
 ```http
 HTTP/1.1 200 OK
@@ -285,19 +285,19 @@ Vary: Accept-Language, Accept
 
 ```
 
-Ví dụ chỉ hiển thị response headers. Một client khác yêu cầu `Accept-Language: en` có thể nhận nội dung khác nếu server có bản dịch tiếng Anh. **`Vary` không thay đổi target URI**; nó mô tả những request fields cần xét khi quyết định một response đã lưu có thể tái sử dụng hay không.
+This example shows response headers only. Another client requesting `Accept-Language: en` may receive different content if the server has an English version. **`Vary` does not change the target URI**; it specifies which request fields must be checked when deciding whether a stored response can be reused.
 
-Nếu server trả `Access-Control-Allow-Origin` phụ thuộc `Origin`, có thể cần thêm **`Vary: Origin`** để tránh phục vụ nhầm response headers CORS qua shared cache. Khi response cá nhân hóa theo token/cookie, phải áp dụng **chính sách cache riêng tư phù hợp**; không cho rằng chỉ cần `Vary: Authorization` là dữ liệu người dùng đã được bảo vệ. Có thể chọn `Cache-Control: private` hoặc `no-store` theo yêu cầu nghiệp vụ và chính sách HTTP.
+If the server returns `Access-Control-Allow-Origin` depending on `Origin`, it may need **`Vary: Origin`** to avoid serving the wrong CORS headers from a shared cache. When responses are personalized by token/cookie, apply **appropriate private caching policies**; never assume `Vary: Authorization` alone protects user data. Choose `Cache-Control: private` or `no-store` per business needs and HTTP policy.
 
-## 5. Thông tin xác thực: ai đang gọi và có quyền gì?
+## 5. Authentication information: who is calling and what are they allowed to do?
 
-**Authentication (xác thực)** trả lời “người gửi hoặc thực thể được nhận diện là ai?”. **Authorization (phân quyền)** trả lời “thực thể đó được phép thực hiện thao tác nào đối với tài nguyên nào?”.
+**Authentication** answers “who is the recognized sender or entity?”. **Authorization** answers “which operations on which resources is that entity allowed to perform?”.
 
-Ví dụ: một token hợp lệ cho user A không đồng nghĩa user A được đọc `/users/B/transactions`. Server phải kiểm tra quyền **trên từng tài nguyên và thao tác**, kể cả khi request đã vượt qua bước authentication.
+For instance, a valid token for user A does not mean user A can read `/users/B/transactions`. The server must check permissions **on each resource and operation**, even after the request passes authentication.
 
-### 5.1. `Authorization` mang credentials của client
+### 5.1. `Authorization` carries client credentials
 
-Thông thường:
+Typically:
 
 ```http
 GET /v1/me HTTP/1.1
@@ -307,20 +307,20 @@ Accept: application/json
 
 ```
 
-`Authorization` truyền thông tin chứng thực cho origin server theo một **authentication scheme**. Hai scheme thường gặp:
+`Authorization` transmits credentials to the origin server under an **authentication scheme**. Two common schemes:
 
-| Scheme | Hình thức | Lưu ý |
+| Scheme | Format | Notes |
 |---|---|---|
-| **Bearer** | `Authorization: Bearer <token>` | Ai sở hữu token hợp lệ có thể sử dụng quyền gắn với token trong phạm vi hệ thống; phải bảo vệ token như bí mật. |
-| **Basic** | `Authorization: Basic <base64-credentials>` | Base64 **không phải mã hóa bảo mật**; chỉ dùng trên kết nối được bảo vệ thích hợp, thường là HTTPS. |
+| **Bearer** | `Authorization: Bearer <token>` | Anyone holding a valid token can exercise its associated rights within system scope; protect tokens like secrets. |
+| **Basic** | `Authorization: Basic <base64-credentials>` | Base64 **is not security encryption**; use only over properly protected connections, usually HTTPS. |
 
-Không phải mọi access token đều là JWT: token có thể là chuỗi opaque hoặc có định dạng khác. Chỉ đọc chuỗi token hoặc decode payload JWT **không xác minh được chữ ký, hiệu lực, issuer, audience hay quyền**. Server phải xác thực token theo giao thức/hợp đồng của hệ thống, kiểm tra hạn dùng và quy tắc phân quyền.
+Not every access token is a JWT: tokens can be opaque strings or other formats. Merely reading a token string or decoding a JWT payload **does not verify signature, validity, issuer, audience, or permissions**. The server must validate tokens according to system protocol/contract, checking expiration and authorization rules.
 
-**Tránh đưa bearer token vào path, query hoặc body chỉ vì tiện truyền.** URL dễ xuất hiện trong lịch sử, proxy access log hoặc liên kết được chia sẻ. Header cũng có thể bị log nếu cấu hình sai, nên cần HTTPS, redaction, giới hạn thời hạn token và cách thu hồi/đổi token phù hợp.
+**Avoid placing bearer tokens in path, query, or body just for convenience.** URLs easily surface in history, proxy access logs, or shared links. Headers can also be logged if misconfigured, so enforce HTTPS, redaction, token lifetimes, and proper revocation/rotation.
 
-### 5.2. Phản hồi `401` là một authentication challenge
+### 5.2. A `401` response is an authentication challenge
 
-Nếu tài nguyên yêu cầu credentials và request chưa có hoặc credentials không hợp lệ, server thường trả **`401 Unauthorized`** với một hoặc nhiều challenge trong `WWW-Authenticate`:
+If a resource requires credentials and the request lacks them or presents invalid ones, the server typically returns **`401 Unauthorized`** with one or more challenges in `WWW-Authenticate`:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -329,20 +329,20 @@ Content-Length: 0
 
 ```
 
-`401` có tên lịch sử “Unauthorized” nhưng về ngữ nghĩa nói rằng request **thiếu credentials hợp lệ để xác thực** cho tài nguyên đích. Server trả `401` phải kèm một `WWW-Authenticate` challenge áp dụng cho tài nguyên. Với bearer token, response có thể kèm thêm chi tiết lỗi phù hợp cơ chế Bearer, nhưng tránh tiết lộ thông tin nhạy cảm.
+`401` has the historical name “Unauthorized,” yet semantically it states the request **lacks valid authentication credentials** for the target resource. A server returning `401` must include an applicable `WWW-Authenticate` challenge. For bearer tokens, the response may add Bearer error details, while avoiding sensitive leaks.
 
-**`403 Forbidden`** có nghĩa server hiểu request nhưng **từ chối thực hiện**. Nó thường được dùng khi client đã được nhận diện nhưng không đủ quyền, hoặc bị chính sách từ chối; không có yêu cầu rằng mọi `403` đều phải đi sau xác thực thành công.
+**`403 Forbidden`** means the server understood the request but **refuses to authorize it**. It is typically used when the client is identified yet lacks permission, or is blocked by policy; there is no requirement that every `403` follow successful authentication.
 
-| Tình huống | Status thường gặp | Client nên làm gì? |
+| Scenario | Typical status | What should the client do? |
 |---|---|---|
-| Không có credentials khi endpoint yêu cầu Bearer | `401` + `WWW-Authenticate` | Thực hiện quy trình đăng nhập/lấy token thích hợp. |
-| Token đã hết hạn hoặc không hợp lệ | `401` (có thể kèm mô tả Bearer challenge) | Làm mới/đăng nhập lại theo hợp đồng, tránh retry vô hạn. |
-| Token hợp lệ nhưng không được đọc tài nguyên | `403` hoặc `404` theo chính sách ẩn tài nguyên | Kiểm tra quyền và đối tượng đích; không tự đổi Host/Origin để vượt quyền. |
-| HTTP forward proxy yêu cầu xác thực riêng | `407 Proxy Authentication Required` | Dùng challenge `Proxy-Authenticate` và credentials cho proxy theo chính sách. |
+| No credentials when endpoint requires Bearer | `401` + `WWW-Authenticate` | Perform the appropriate login/token-acquisition flow. |
+| Token expired or invalid | `401` (may include Bearer challenge details) | Refresh/re-authenticate per contract; avoid infinite retries. |
+| Valid token but unauthorized to read resource | `403`, or `404` under resource-hiding policy | Check permissions and target object; never change Host/Origin to bypass checks. |
+| HTTP forward proxy requires separate authentication | `407 Proxy Authentication Required` | Use `Proxy-Authenticate` challenge and proxy credentials per policy. |
 
-### 5.3. Xác thực proxy khác xác thực origin server
+### 5.3. Proxy authentication differs from origin server authentication
 
-Khi client đi qua HTTP forward proxy cần xác thực, proxy có thể phản hồi:
+When a client passes through an authenticating HTTP forward proxy, the proxy may respond:
 
 ```http
 HTTP/1.1 407 Proxy Authentication Required
@@ -351,11 +351,11 @@ Content-Length: 0
 
 ```
 
-Client sử dụng **`Proxy-Authorization`** để trình credentials cho proxy, khác với `Authorization` dành cho origin server. Không trộn lẫn hai phạm vi; đặc biệt khi dùng HTTPS qua `CONNECT`, proxy và origin là hai bên có trách nhiệm khác nhau. Proxy phải xử lý credentials của mình an toàn và không tùy tiện chuyển chúng thành credentials cho origin.
+The client uses **`Proxy-Authorization`** to present credentials to the proxy, distinct from `Authorization` intended for the origin server. Never mix the two scopes; especially when using HTTPS over `CONNECT`, proxy and origin have separate responsibilities. Proxies must handle their own credentials safely and not arbitrarily forward them as origin credentials.
 
-### 5.4. Cookie phiên và CSRF
+### 5.4. Session cookies and CSRF
 
-Nhiều ứng dụng web không gửi Bearer token bằng JavaScript mà sử dụng **cookie phiên**:
+Many web applications do not send Bearer tokens via JavaScript, instead using **session cookies**:
 
 ```http
 GET /account HTTP/1.1
@@ -364,23 +364,23 @@ Cookie: session=SESSION_REDACTED
 
 ```
 
-Browser tự gửi cookie phù hợp theo domain, path, bảo mật và chính sách `SameSite`/credentials. Server dùng cookie để tra cứu hoặc xác minh phiên, sau đó kiểm tra quyền. Phần lớn ứng dụng nên dùng thuộc tính cookie như **`Secure`**, **`HttpOnly`**, **`SameSite`** theo nhu cầu, nhưng chúng phục vụ các cơ chế khác nhau:
+Browsers automatically attach matching cookies based on domain, path, security, and `SameSite`/credentials policies. The server uses the cookie to look up or verify the session, then checks permissions. Most apps should apply cookie attributes such as **`Secure`**, **`HttpOnly`**, and **`SameSite`** as needed, though they serve different mechanisms:
 
-- `Secure` hạn chế cookie gửi qua kết nối không bảo vệ theo chính sách trình duyệt.
-- `HttpOnly` hạn chế JavaScript truy cập cookie; không ngăn việc browser gửi cookie trong HTTP request.
-- `SameSite` giúp giới hạn cookie trong một số ngữ cảnh cross-site; phải hiểu cách hoạt động của `Lax`, `Strict`, `None` và hành vi trình duyệt.
+- `Secure` restricts sending cookies over unprotected connections per browser policy.
+- `HttpOnly` restricts JavaScript access to cookies; it does not stop the browser from sending cookies in HTTP requests.
+- `SameSite` helps constrain cookies in some cross-site contexts; you must understand `Lax`, `Strict`, `None`, and browser behavior.
 
-Với xác thực dựa trên cookie, cần thiết kế phòng vệ **CSRF** cho các thao tác thay đổi trạng thái (ví dụ CSRF token, kiểm tra Origin/Referer đáng tin cậy và SameSite tùy mô hình). **CORS không phải cơ chế xác thực và không thay thế CSRF protection**: chặn JavaScript đọc response không đồng nghĩa đã ngăn browser gửi request gây tác động.
+With cookie-based authentication, design **CSRF** defenses for state-changing operations (such as CSRF tokens, trusted Origin/Referer verification, and SameSite depending on the model). **CORS is not an authentication mechanism and does not replace CSRF protection**: blocking JavaScript from reading responses does not prevent the browser from sending state-altering requests.
 
-## 6. CORS: server có cho phép JavaScript từ một origin khác đọc response?
+## 6. CORS: does the server allow JavaScript from another origin to read the response?
 
-Giả sử frontend tại `https://app.example.test` gọi API `https://api.example.test`. Hai URL khác **origin** vì hostname khác, dù có thể cùng **site** theo quy tắc đăng ký miền.
+Suppose a frontend at `https://app.example.test` calls the API `https://api.example.test`. The two URLs have different **origins** because their hostnames differ, even if they belong to the same **site** under domain registration rules.
 
-**CORS (Cross-Origin Resource Sharing)** là giao thức phối hợp giữa browser và server để quyết định **script chạy từ origin này có được truy cập response của origin khác hay không**. CORS **không kiểm tra quyền người dùng**, và client ngoài browser như `curl` không tự động bị browser CORS policy giới hạn.
+**CORS (Cross-Origin Resource Sharing)** is a coordination protocol between browser and server to decide **whether script running on one origin may access the response from another origin**. CORS **does not check user permissions**, and non-browser clients like `curl` are not automatically restricted by browser CORS policy.
 
-### 6.1. Một request CORS đơn giản
+### 6.1. A simple CORS request
 
-Browser có thể gửi:
+The browser may send:
 
 ```http
 GET /v1/public-catalog HTTP/1.1
@@ -390,7 +390,7 @@ Accept: application/json
 
 ```
 
-Server cho phép frontend đọc response bằng header như:
+The server allows the frontend to read the response via headers like:
 
 ```http
 HTTP/1.1 200 OK
@@ -402,13 +402,13 @@ Content-Length: 11
 {"ok":true}
 ```
 
-Nếu response thiếu header CORS phù hợp, browser có thể **không cho JavaScript đọc response**, dù server đã xử lý request và trả status ở tầng mạng. Vì vậy một thông báo “CORS error” trong DevTools **không tự chứng minh request chưa đến backend**.
+If the response lacks matching CORS headers, the browser may **block JavaScript from reading the response**, even though the server already processed the request and returned a network-level status. Thus, a “CORS error” in DevTools **does not by itself prove the request never reached the backend**.
 
-Nếu response CORS dùng `Access-Control-Allow-Origin: *`, nó phù hợp với một số tài nguyên công khai **không có credentialed CORS access**. Với request dùng cookies hoặc cơ chế browser credentials cần cho phép đọc response, **không được kết hợp wildcard `*` với credentials**. Server cần chỉ định origin cụ thể và `Access-Control-Allow-Credentials: true` khi sử dụng credentials theo quy tắc CORS.
+If a CORS response uses `Access-Control-Allow-Origin: *`, it suits certain public resources **without credentialed CORS access**. For requests using cookies or browser credentials that need response readability, **wildcard `*` cannot be combined with credentials**. The server must specify the exact origin and `Access-Control-Allow-Credentials: true` when using credentials under CORS rules.
 
-### 6.2. Preflight với `OPTIONS`
+### 6.2. Preflight with `OPTIONS`
 
-Một cross-origin request gửi JSON với `Authorization` có thể cần **preflight**. Browser gửi `OPTIONS` trước:
+A cross-origin request sending JSON with `Authorization` may trigger a **preflight**. The browser sends `OPTIONS` first:
 
 ```http
 OPTIONS /v1/orders HTTP/1.1
@@ -419,7 +419,7 @@ Access-Control-Request-Headers: authorization, content-type
 
 ```
 
-Server có thể cho phép bằng:
+The server can permit it with:
 
 ```http
 HTTP/1.1 204 No Content
@@ -431,7 +431,7 @@ Vary: Origin
 
 ```
 
-Sau khi browser xác định preflight hợp lệ, nó mới gửi request thực tế:
+Only after the browser confirms the preflight is valid does it send the actual request:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -444,51 +444,51 @@ Content-Length: 13
 {"name":"An"}
 ```
 
-Preflight hỏi **method/header có được dùng cho cross-origin request hay không**, không chứng minh user có quyền tạo đơn. Server vẫn phải kiểm tra Bearer token và quyền đối với request POST. Preflight thường **không mang credentials của request thực tế** theo quy tắc browser; API gateway phải xử lý OPTIONS theo chính sách CORS mà không đòi cùng credentials từ preflight.
+Preflight asks **whether the method/headers are permitted for a cross-origin request**; it does not prove the user has permission to create an order. The server must still validate the Bearer token and permissions on the POST request. Preflights typically **do not carry the actual request's credentials** under browser rules; API gateways must handle OPTIONS per CORS policy without requiring those credentials on preflight.
 
-**Đừng nhầm `OPTIONS` trong CORS preflight với mọi request OPTIONS khác**: đây là một trường hợp dùng `OPTIONS` với `Origin` và `Access-Control-Request-*` do browser tạo. `OPTIONS *` trong HTTP/1.1 lại là yêu cầu ở cấp server nói chung, không phải preflight cho một API path.
+**Do not confuse CORS preflight `OPTIONS` with all other OPTIONS requests**: this is a specific browser-generated `OPTIONS` with `Origin` and `Access-Control-Request-*`. `OPTIONS *` in HTTP/1.1 is a server-wide inquiry, not a preflight for an API path.
 
-### 6.3. CORS và cookie
+### 6.3. CORS and cookies
 
-Nếu JavaScript dùng `fetch` với `credentials: "include"` để gửi cookie tới API khác origin, server phải cho phép credentialed cross-origin access bằng cách trả **`Access-Control-Allow-Credentials: true`** và **`Access-Control-Allow-Origin` là origin cụ thể**, không phải wildcard. Cookie còn phải phù hợp với `SameSite`, `Secure`, domain/path và chính sách browser; chỉ thêm header CORS chưa đủ làm cookie được gửi.
+If JavaScript uses `fetch` with `credentials: "include"` to send cookies to a cross-origin API, the server must allow credentialed cross-origin access by returning **`Access-Control-Allow-Credentials: true`** and an explicit **`Access-Control-Allow-Origin`** origin—never wildcard. Cookies must also satisfy `SameSite`, `Secure`, domain/path, and browser policies; adding CORS headers alone is not enough to make cookies transmit.
 
-Trường hợp API dùng Bearer token trong `Authorization`, request thường cần preflight do header này không thuộc danh sách CORS-safelisted request headers. Server phải cho phép header tương ứng bằng `Access-Control-Allow-Headers`; **không nên suy luận mọi yêu cầu Bearer token luôn cần cookie credentials**.
+When an API uses a Bearer token in `Authorization`, requests usually require preflight because that header is not in the CORS-safelisted request headers list. The server must allow the header via `Access-Control-Allow-Headers`; **do not infer that every Bearer-token request always requires cookie credentials**.
 
-## 7. Một luồng xử lý request tổng hợp
+## 7. An integrated request-processing flow
 
 ```mermaid
 sequenceDiagram
-    participant B as Browser tại app.example.test
+    participant B as Browser at app.example.test
     participant P as CDN / Gateway
-    participant A as API tại api.example.test
+    participant A as API at api.example.test
     B->>P: GET /v1/reports/r-42, Origin, Accept, Authorization
-    P->>A: Chuyển request hợp lệ đến API
-    Note over A: Xác định target URI và route
-    Note over A: Xác thực credentials, kiểm tra quyền tài nguyên
-    Note over A: Chọn media type/ngôn ngữ được hỗ trợ
+    P->>A: Forward valid request to API
+    Note over A: Determine target URI and route
+    Note over A: Authenticate credentials, check resource permissions
+    Note over A: Select supported media type/language
     A-->>P: HTTP status + response fields + content
-    P-->>B: Response có/không có CORS headers phù hợp
-    Note over B: Browser áp dụng CORS trước khi script truy cập response
+    P-->>B: Response with/without matching CORS headers
+    Note over B: Browser enforces CORS before script accesses response
 ```
 
-Sơ đồ là **luồng khái niệm**; thứ tự kiểm tra thực tế có thể thay đổi theo framework/gateway. Một API có thể từ chối request không có quyền **trước** khi thương lượng media type; nó cũng có thể trả lỗi CORS vì response lỗi thiếu header cần thiết. Khi debug, phải kiểm tra **đường đi mạng, server status và giới hạn đọc response của browser** riêng biệt.
+The diagram shows a **conceptual flow**; actual check order can vary by framework/gateway. An API can reject unauthorized requests **before** media-type negotiation; it can also trigger a CORS error because an error response lacks necessary CORS headers. When debugging, inspect **network path, server status, and browser response-access restrictions** separately.
 
-| Câu hỏi | Nơi thường tìm câu trả lời |
+| Question | Where the answer is usually found |
 |---|---|
-| Request đang đến server nào? | Target URI, `Host`/`:authority`, cấu hình proxy/TLS. |
-| Request được khởi tạo từ trang nào? | `Origin`, `Referer` khi có, `Sec-Fetch-*`. |
-| Nguồn IP thực ở đâu? | Địa chỉ peer, log proxy, `Forwarded` đáng tin cậy. |
-| Client thích định dạng nào? | `Accept`, `Accept-Language`, `Accept-Encoding`. |
-| Request body là loại gì? | `Content-Type`, `Content-Encoding` và schema API. |
-| Người gửi đã được xác thực chưa? | `Authorization`, cookie/phiên hoặc phương thức xác thực được hệ thống hỗ trợ. |
-| Người gửi có được đọc/sửa tài nguyên không? | Chính sách phân quyền ở API; header tự gửi không đủ. |
-| JavaScript có được đọc response cross-origin không? | `Origin` và các `Access-Control-Allow-*` trong response, cùng browser policy. |
+| Which server is the request going to? | Target URI, `Host`/`:authority`, proxy/TLS configuration. |
+| Which page initiated the request? | `Origin`, `Referer` when present, `Sec-Fetch-*`. |
+| What is the real source IP? | Peer address, proxy logs, trusted `Forwarded`. |
+| What format does the client prefer? | `Accept`, `Accept-Language`, `Accept-Encoding`. |
+| What type is the request body? | `Content-Type`, `Content-Encoding`, and API schema. |
+| Is the sender authenticated? | `Authorization`, session/cookie, or system-supported auth method. |
+| Is the sender allowed to read/modify the resource? | API authorization policy; self-declared headers are insufficient. |
+| Can JavaScript read the cross-origin response? | `Origin` and `Access-Control-Allow-*` in response, plus browser policy. |
 
-## 8. Thực hành với `curl`
+## 8. Practice with `curl`
 
-Các ví dụ dùng API thử nghiệm do bạn kiểm soát tại `http://localhost:8080`. Không có server sẵn đồng nghĩa lệnh sẽ không thành công; đây là các mẫu để đọc cách client tạo request. Không dùng token thật trong lệnh ví dụ hoặc đầu ra được chia sẻ.
+Examples use a test API you control at `http://localhost:8080`. Without a running server, commands will fail; these patterns demonstrate how clients construct requests. Never put real tokens in sample commands or shared outputs.
 
-### 8.1. Thương lượng response
+### 8.1. Negotiating the response
 
 ```bash
 curl --http1.1 -i -v \
@@ -497,9 +497,9 @@ curl --http1.1 -i -v \
   'http://localhost:8080/v1/reports/r-42'
 ```
 
-Quan sát request headers và response `Content-Type`, `Content-Language`, `Vary`. Nếu server luôn trả JSON, có thể endpoint chỉ hỗ trợ JSON chứ không thực hiện thương lượng nhiều media type.
+Inspect request headers and response `Content-Type`, `Content-Language`, and `Vary`. If the server always returns JSON, the endpoint may only support JSON rather than performing multi-type negotiation.
 
-### 8.2. Truyền Bearer credentials qua header
+### 8.2. Passing Bearer credentials via header
 
 ```bash
 curl --http1.1 -i \
@@ -508,9 +508,9 @@ curl --http1.1 -i \
   'http://localhost:8080/v1/me'
 ```
 
-Token `TEST_TOKEN_ONLY` là placeholder, nên kết quả có thể là `401` nếu backend đang yêu cầu xác thực thật. Khi kiểm tra hệ thống thực tế, không đưa token vào lịch sử shell, tài liệu, ảnh chụp hoặc log vô tình; ưu tiên cách cung cấp secrets an toàn của môi trường.
+`TEST_TOKEN_ONLY` is a placeholder, so the result may be `401` if the backend enforces real authentication. When testing real systems, keep tokens out of shell history, documentation, screenshots, or logs; prefer secure environment secret injection.
 
-### 8.3. Minh họa Origin/CORS và giới hạn của curl
+### 8.3. Demonstrating Origin/CORS and curl's limits
 
 ```bash
 curl --http1.1 -i -v \
@@ -519,9 +519,9 @@ curl --http1.1 -i -v \
   'http://localhost:8080/v1/public-catalog'
 ```
 
-Bạn có thể quan sát `Access-Control-Allow-Origin` nếu server được cấu hình CORS. **`curl` không thực thi chính sách CORS giống browser**: dù thiếu header cho phép, curl vẫn có thể đọc response bình thường. Muốn kiểm tra đầy đủ CORS cần kiểm tra thêm luồng browser.
+You can observe `Access-Control-Allow-Origin` if the server is configured for CORS. **`curl` does not enforce browser CORS policies**: even without allowing headers, curl reads the response normally. To verify CORS fully, test the browser flow as well.
 
-### 8.4. Mô phỏng preflight
+### 8.4. Simulating preflight
 
 ```bash
 curl --http1.1 -i -X OPTIONS \
@@ -531,9 +531,9 @@ curl --http1.1 -i -X OPTIONS \
   'http://localhost:8080/v1/orders'
 ```
 
-Đọc các field `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers`, `Access-Control-Allow-Origin` trong response. `curl` chỉ **mô phỏng** preflight; nó không tự thực hiện bước gửi POST tiếp theo sau khi phân tích CORS.
+Read `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers`, and `Access-Control-Allow-Origin` in the response. `curl` only **simulates** the preflight; it does not automatically issue the subsequent POST after evaluating CORS.
 
-### 8.5. Xem chi tiết một response `401`
+### 8.5. Inspecting a `401` response
 
 ```bash
 curl --http1.1 -i \
@@ -541,22 +541,22 @@ curl --http1.1 -i \
   'http://localhost:8080/v1/me'
 ```
 
-Với endpoint bảo vệ bằng Bearer, server có thể trả `401` và `WWW-Authenticate: Bearer ...`. Nếu server trả `403` hoặc `404`, cần đối chiếu chính sách bảo mật và định tuyến; không suy đoán ngay đó là lỗi CORS hay sai `Accept`.
+On a Bearer-protected endpoint, the server may return `401` and `WWW-Authenticate: Bearer ...`. If it returns `403` or `404`, check security policy and routing; do not jump to blaming CORS or `Accept`.
 
-## 9. Java Spring Boot: trách nhiệm của từng lớp
+## 9. Java Spring Boot: responsibilities of each layer
 
-Trong một dịch vụ Spring Boot, các yêu cầu liên quan bài này thường được xử lý ở **các lớp khác nhau**:
+In a Spring Boot service, the concerns covered in this lesson are usually handled across **different layers**:
 
-| Chức năng | Thành phần ứng dụng thường dùng |
+| Responsibility | Typical application component |
 |---|---|
-| Chọn route và media type response | Spring MVC `@GetMapping` với `produces`, message converters. |
-| Đọc sở thích ngôn ngữ | `Accept-Language`, locale resolver hoặc `Locale` theo cấu hình. |
-| Xác thực Bearer/cookie và kiểm tra quyền | Spring Security filter chain, authentication provider, authorization rules. |
-| Áp dụng CORS | CORS configuration tích hợp với Spring Security và MVC. |
-| Tin các header proxy | Cấu hình forwarding và danh sách trusted proxies ở gateway/ứng dụng. |
-| Cache biến thể response | Cache-Control, Vary và cấu hình các tầng CDN/proxy. |
+| Selecting route and response media type | Spring MVC `@GetMapping` with `produces`, message converters. |
+| Reading language preferences | `Accept-Language`, locale resolver, or configured `Locale`. |
+| Validating Bearer/cookies and checking permissions | Spring Security filter chain, authentication providers, authorization rules. |
+| Enforcing CORS | CORS configuration integrated with Spring Security and MVC. |
+| Trusting proxy headers | Forwarding config and trusted proxy list at gateway/application. |
+| Caching response variants | Cache-Control, Vary, and CDN/proxy layer configurations. |
 
-Ví dụ controller minh họa việc **đọc ngôn ngữ** và **chọn media type response**:
+Controller example showing **reading language** and **selecting response media type**:
 
 ```java
 @RestController
@@ -578,37 +578,37 @@ class ReportController {
 }
 ```
 
-`ReportService` và `ReportView` là các kiểu ứng dụng giả định. Cách chọn locale chỉ từ một chuỗi header cần được triển khai theo parser/policy phù hợp, không nên tự tách `Accept-Language` bằng phép cắt chuỗi đơn giản. **`produces = "application/json"` không tự thêm bản dịch**, và controller **không thực hiện xác thực/phân quyền** chỉ nhờ đọc header. Một ứng dụng thật cần Spring Security hoặc cơ chế tương đương, kiểm tra user/token trong service, cấu hình CORS và cache tương thích.
+`ReportService` and `ReportView` are hypothetical application types. Locale selection from a header string should rely on an appropriate parser/policy rather than naive string splitting of `Accept-Language`. **`produces = "application/json"` does not automatically add translations**, and the controller **performs no authentication/authorization** merely by reading headers. A real application needs Spring Security or equivalent, user/token checks in the service, CORS configuration, and compatible caching.
 
-**Không tự phân quyền dựa trên `Origin`, `Referer` hoặc `User-Agent`**. Đối với Spring Security, hãy cấu hình thứ tự xử lý CORS phù hợp để browser preflight được tiếp nhận đúng; các request thực tế vẫn phải đi qua authentication và authorization.
+**Never authorize based on `Origin`, `Referer`, or `User-Agent`**. In Spring Security, configure CORS processing order appropriately so browser preflights are handled properly; actual requests must still pass authentication and authorization.
 
-## 10. Chẩn đoán lỗi theo nhóm thông tin
+## 10. Troubleshooting by information group
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Lưu ý |
+| Symptom | Causes to inspect | Notes |
 |---|---|---|
-| Browser báo “CORS error” nhưng curl đọc được response | Thiếu/sai `Access-Control-Allow-Origin`, preflight thất bại, credentials policy. | Server có thể **đã xử lý request**; kiểm tra DevTools Network và response thực. |
-| Request gửi POST JSON bị `415` | `Content-Type` sai hoặc server không hỗ trợ kiểu request content. | `Accept` không thay thế `Content-Type`. |
-| Request nhận `406` | `Accept` không phù hợp các media type endpoint có thể trả. | Server cũng có thể chọn trả biểu diễn khác theo policy. |
-| Endpoint trả `401` | Thiếu/sai/hết hạn credentials; kiểm tra `WWW-Authenticate`. | Không sửa bằng cách thay `Origin`. |
-| Endpoint trả `403` | Bị chính sách từ chối hoặc thiếu quyền trên tài nguyên. | Token hợp lệ không bảo đảm quyền với mọi object. |
-| Proxy trả `407` | Proxy yêu cầu chứng thực qua `Proxy-Authenticate`. | Phân biệt với `401` của origin server. |
-| Hai người dùng thấy sai dữ liệu từ cache | Cache key, `Vary`, chính sách `private`/`no-store`, Authorization/cookie. | Không cache nhầm dữ liệu riêng tư trong shared cache. |
-| Server ghi IP của load balancer thay vì client | Cấu hình `Forwarded`/`X-Forwarded-For` và trusted proxy. | Không tin IP từ header tùy ý của client. |
-| Chỉ một số ngôn ngữ được hiển thị | `Accept-Language`, `Content-Language`, bản dịch có sẵn và `Vary`. | Language preference không buộc server có mọi bản dịch. |
-| Không nhận được HTTP status | DNS, TLS, timeout hoặc lỗi truyền tải. | Lỗi xảy ra trước response không phải lúc nào cũng là auth/CORS. |
+| Browser reports “CORS error” but curl reads response | Missing/mismatched `Access-Control-Allow-Origin`, failed preflight, credentials policy. | Server may **have processed the request**; check DevTools Network and actual response. |
+| POST JSON gets `415` | Wrong `Content-Type` or server does not support request content type. | `Accept` does not replace `Content-Type`. |
+| Request receives `406` | `Accept` does not match media types the endpoint can return. | Server may also return another representation by policy. |
+| Endpoint returns `401` | Missing/invalid/expired credentials; check `WWW-Authenticate`. | Cannot fix by changing `Origin`. |
+| Endpoint returns `403` | Denied by policy or lacking permission on resource. | A valid token does not guarantee access to every object. |
+| Proxy returns `407` | Proxy requires authentication via `Proxy-Authenticate`. | Distinguish from origin server `401`. |
+| Two users see wrong cached data | Cache key, `Vary`, `private`/`no-store` policy, Authorization/cookie. | Never accidentally cache private data in shared caches. |
+| Server logs load balancer IP instead of client IP | `Forwarded`/`X-Forwarded-For` configuration and trusted proxies. | Do not trust arbitrary client-supplied IP headers. |
+| Only some languages display | `Accept-Language`, `Content-Language`, available translations, and `Vary`. | Language preference does not force translations to exist. |
+| No HTTP status received | DNS, TLS, timeout, or transport error. | Failures before a response are not always auth/CORS. |
 
-Một quy trình debug thực tế:
+A practical debugging workflow:
 
-1. Xác định **target URI, method và authority**; kiểm tra client có gọi đúng API và proxy route không.
-2. Xác định **nguồn/ngữ cảnh**: browser hay server-to-server, `Origin` có được gửi hay không, có preflight không.
-3. Xem **`Accept`/`Content-Type`/`Content-Encoding`**, đối chiếu với loại request body và response được hỗ trợ.
-4. Kiểm tra **authentication/authorization**: `Authorization` hoặc cookie, response `401`/`403`/`407` và các challenge.
-5. Kiểm tra **status thực từ mạng**, CORS response headers và khả năng browser truy cập response như hai bước riêng.
-6. Nếu request qua CDN/proxy, xem **`Vary`, cache directives, trusted forwarding headers**; che token, cookie và dữ liệu riêng tư trước khi chia sẻ trace.
+1. Identify **target URI, method, and authority**; check whether the client called the right API and proxy route.
+2. Identify **source/context**: browser or server-to-server, whether `Origin` is sent, whether preflight occurs.
+3. Inspect **`Accept`/`Content-Type`/`Content-Encoding`** against supported request body and response formats.
+4. Check **authentication/authorization**: `Authorization` or cookies, `401`/`403`/`407` responses, and challenges.
+5. Check **actual network status**, CORS response headers, and browser response access as two separate steps.
+6. If traversing CDN/proxy, inspect **`Vary`, cache directives, and trusted forwarding headers**; redact tokens, cookies, and private data before sharing traces.
 
-## 11. Bài tập áp dụng và đáp án
+## 11. Practice exercises and answers
 
-### Bài 1 — Phân biệt nguồn và đích
+### Exercise 1 — Distinguishing source and target
 
 ```http
 GET /v1/me HTTP/1.1
@@ -618,77 +618,77 @@ Referer: https://portal.example.test/home
 
 ```
 
-Đâu là đích HTTP? Đâu là nguồn ngữ cảnh? Có thể từ đây xác thực người dùng không?
+Which is the HTTP target? Which is the contextual source? Can user authentication be derived from this?
 
-**Đáp án:** Đích là `api.example.test`; nguồn ngữ cảnh được khai báo là origin `https://portal.example.test`, còn `Referer` cho biết URI tham chiếu theo policy. Không đủ để xác thực hay phân quyền; đó là các HTTP fields có thể thiếu hoặc bị client ngoài browser giả mạo.
+**Answer:** The target is `api.example.test`; the declared contextual source is origin `https://portal.example.test`, and `Referer` supplies the reference URI per policy. None of these suffice for authentication or authorization; they are HTTP fields that can be absent or forged by non-browser clients.
 
-### Bài 2 — Gửi JSON nhưng muốn nhận PDF
+### Exercise 2 — Sending JSON while wanting PDF
 
-Client gửi JSON yêu cầu tạo báo cáo và muốn nhận PDF. Đặt media type nào vào `Accept` và media type nào vào `Content-Type`?
+A client sends JSON to request generating a report and wants a PDF back. Which media type goes in `Accept` and which in `Content-Type`?
 
-**Đáp án:** `Content-Type: application/json` mô tả request body; `Accept: application/pdf` mô tả response client mong muốn. `415` thường liên quan media type của request không được hỗ trợ; `406` thường liên quan response không phù hợp thương lượng.
+**Answer:** `Content-Type: application/json` describes the request body; `Accept: application/pdf` describes the response the client desires. `415` typically involves an unsupported request media type; `406` typically involves an unsatisfiable response negotiation.
 
-### Bài 3 — Language negotiation và cache
+### Exercise 3 — Language negotiation and caching
 
-Hai người dùng gọi cùng `GET /docs/start` nhưng một người gửi `Accept-Language: vi`, người kia gửi `Accept-Language: en`. Server trả hai ngôn ngữ khác nhau. Cần kiểm tra response field nào để cache không trộn hai bản?
+Two users call the same `GET /docs/start`, one sending `Accept-Language: vi` and the other `Accept-Language: en`. The server returns two different languages. Which response field must be checked so caches do not mix the two copies?
 
-**Đáp án:** `Vary: Accept-Language` khi biểu diễn phụ thuộc field này. `Content-Language` giúp mô tả ngôn ngữ response nhưng **không thay thế `Vary`**.
+**Answer:** `Vary: Accept-Language` when the representation depends on this field. `Content-Language` describes the response's language, yet **does not replace `Vary`**.
 
-### Bài 4 — `401` khác `403` và `407`
+### Exercise 4 — `401` vs. `403` and `407`
 
-Hãy ghép ba tình huống: token chưa được cung cấp cho API, token hợp lệ nhưng thiếu quyền đọc báo cáo, proxy yêu cầu client xác thực trước khi chuyển request.
+Match the three cases: missing token for the API, valid token lacking permission to read a report, and a proxy demanding client authentication before forwarding.
 
-**Đáp án:** Thiếu credentials API thường nhận `401` và `WWW-Authenticate`; không đủ quyền thường nhận `403` theo policy; proxy cần credentials riêng thường trả `407` và `Proxy-Authenticate`.
+**Answer:** Missing API credentials typically yield `401` and `WWW-Authenticate`; insufficient permissions typically yield `403` per policy; a proxy requiring its own credentials typically returns `407` and `Proxy-Authenticate`.
 
-### Bài 5 — CORS có phải xác thực không?
+### Exercise 5 — Is CORS authentication?
 
-Server trả `Access-Control-Allow-Origin: https://app.example.test`. JavaScript trên origin này gọi `GET /v1/admin`. Chỉ header CORS đó có đủ cho phép đọc dữ liệu admin không?
+A server returns `Access-Control-Allow-Origin: https://app.example.test`. JavaScript on that origin calls `GET /v1/admin`. Is that CORS header alone enough to allow reading admin data?
 
-**Đáp án:** Không. Header CORS quyết định điều kiện browser cho script truy cập response cross-origin; server vẫn phải xác thực người dùng và kiểm tra quyền đối với `/v1/admin`. Origin được phép không đồng nghĩa user được phép.
+**Answer:** No. CORS headers govern browser rules for scripts accessing cross-origin responses; the server must still authenticate the user and verify permissions for `/v1/admin`. An allowed origin does not mean an authorized user.
 
-### Bài 6 — CORS preflight
+### Exercise 6 — CORS preflight
 
-Browser chuẩn bị gửi cross-origin `POST` với `Content-Type: application/json` và `Authorization: Bearer ...`. Browser có thể gửi request nào trước? Request đó chứng minh token hợp lệ chưa?
+A browser is about to send a cross-origin `POST` with `Content-Type: application/json` and `Authorization: Bearer ...`. Which request may the browser send first? Does that request prove the token is valid?
 
-**Đáp án:** Có thể gửi `OPTIONS` preflight với `Origin`, `Access-Control-Request-Method: POST` và `Access-Control-Request-Headers: authorization, content-type`. Preflight chỉ xin phép dùng method/headers qua CORS; nó không xác thực token của request thực tế.
+**Answer:** It may send an `OPTIONS` preflight with `Origin`, `Access-Control-Request-Method: POST`, and `Access-Control-Request-Headers: authorization, content-type`. Preflight only asks permission to use the method/headers via CORS; it does not validate the actual request's token.
 
-### Bài 7 — Địa chỉ IP qua proxy
+### Exercise 7 — Client IP through proxy
 
-Ứng dụng thấy `X-Forwarded-For: 192.0.2.10` và dùng ngay để quyết định người dùng có ở mạng nội bộ không. Rủi ro là gì?
+An application sees `X-Forwarded-For: 192.0.2.10` and immediately uses it to decide whether the user is on the internal network. What is the risk?
 
-**Đáp án:** Nếu header không do proxy tin cậy kiểm soát, client có thể làm giả IP. Cần định nghĩa trusted proxy hops, loại bỏ header đầu vào không đáng tin và kiểm soát quyền bằng xác thực phù hợp thay vì dựa vào IP tự khai.
+**Answer:** If the header is not controlled by trusted proxies, clients can spoof the IP. Define trusted proxy hops, strip untrusted inbound headers, and enforce access control via proper authentication rather than self-reported IPs.
 
-### Bài 8 — Bearer token trong query
+### Exercise 8 — Bearer token in query
 
-Một client gửi `GET /v1/me?token=secret123` để tiện test. Có nên chuyển token vào `Origin` hoặc `Referer` để tránh URL không?
+A client sends `GET /v1/me?token=secret123` for quick testing. Should the token be moved into `Origin` or `Referer` to keep it out of the URL?
 
-**Đáp án:** Không. `Origin` và `Referer` phục vụ ngữ cảnh nguồn gọi, không dùng để mang credentials. Với API sử dụng Bearer, gửi token trong `Authorization` qua HTTPS và che dữ liệu nhạy cảm trong log. Tránh lưu token thật trong URL hoặc lệnh test được chia sẻ.
+**Answer:** No. `Origin` and `Referer` convey caller context, not credentials. For Bearer-based APIs, send tokens in `Authorization` over HTTPS and redact sensitive data in logs. Never store real tokens in URLs or shared test commands.
 
-### Bài 9 — Cookie, CORS và CSRF
+### Exercise 9 — Cookies, CORS, and CSRF
 
-Một SPA dùng cookie phiên và gọi cross-origin API bằng `fetch` với `credentials: "include"`. Có chỉ cần `Access-Control-Allow-Origin: *` để đọc dữ liệu và chống CSRF?
+An SPA uses session cookies and calls a cross-origin API via `fetch` with `credentials: "include"`. Is `Access-Control-Allow-Origin: *` alone sufficient to read data and prevent CSRF?
 
-**Đáp án:** Không. Credentialed CORS access cần origin được cho phép cụ thể, `Access-Control-Allow-Credentials: true` và cookie phù hợp với chính sách browser. Bảo vệ CSRF cần biện pháp riêng phù hợp cho thao tác thay đổi trạng thái; CORS không tự ngăn request gây tác động.
+**Answer:** No. Credentialed CORS access requires a specific allowed origin, `Access-Control-Allow-Credentials: true`, and cookies compliant with browser policy. CSRF protection requires dedicated defenses for state-changing actions; CORS does not stop state-altering requests.
 
-## 12. Checklist khi thiết kế và đọc HTTP request
+## 12. Checklist when designing and reading HTTP requests
 
-| Câu hỏi | Kỳ vọng đúng |
+| Question | Correct expectation |
 |---|---|
-| Có phân biệt **đích** với **nguồn** không? | `Host`/`:authority` là đích; `Origin`/`Referer` cung cấp ngữ cảnh nguồn nếu có. |
-| Có xem các header nguồn là chứng cứ danh tính không? | Không; authentication và authorization được kiểm tra riêng. |
-| Có tin IP chuyển tiếp từ bất kỳ client nào không? | Không; chỉ tin metadata được quản lý bởi proxy đã xác định. |
-| Có dùng đúng media type field? | `Accept` cho response mong muốn; `Content-Type` cho request content gửi lên. |
-| Cache có phân biệt các biến thể thương lượng không? | `Vary` và cache policy phản ánh `Accept`/language/encoding/Origin khi có ảnh hưởng. |
-| Credentials được gửi bằng cơ chế phù hợp không? | Bearer/Basic/cookie theo chính sách, dùng TLS và không log secrets. |
-| Có phân biệt `401`, `403` và `407` không? | Có; challenge origin/proxy và chính sách phân quyền không bị lẫn. |
-| Browser CORS có được kiểm tra ở cả preflight lẫn actual response không? | Có; yêu cầu thực tế vẫn được xác thực và phân quyền. |
-| Có bảo vệ CSRF khi xác thực qua cookie không? | Có; CORS một mình không thay thế phòng vệ CSRF. |
-| HTTP/1.1 và HTTP/2/3 có cùng ngữ nghĩa header không? | Có, dù request-line, pseudo-header và framing khác nhau. |
+| Are **target** and **source** distinguished? | `Host`/`:authority` is target; `Origin`/`Referer` supply source context if present. |
+| Are source headers treated as proof of identity? | No; authentication and authorization are checked separately. |
+| Are forwarded IPs trusted from any client? | No; trust only metadata managed by identified proxies. |
+| Are media type fields used accurately? | `Accept` for desired response; `Content-Type` for submitted request content. |
+| Do caches distinguish negotiated variants? | `Vary` and cache policy reflect `Accept`/language/encoding/Origin when relevant. |
+| Are credentials sent through appropriate mechanisms? | Bearer/Basic/cookies per policy, using TLS and no secret logging. |
+| Are `401`, `403`, and `407` distinguished? | Yes; origin/proxy challenges and authorization policies are not mixed. |
+| Is browser CORS verified on both preflight and actual response? | Yes; the actual request is still authenticated and authorized. |
+| Is CSRF protected when authenticating via cookies? | Yes; CORS alone does not replace CSRF defense. |
+| Do HTTP/1.1 and HTTP/2/3 share header semantics? | Yes, even though request-line, pseudo-headers, and framing differ. |
 
-## Ghi nhớ
+## Key Takeaways
 
-**Thông tin nguồn gọi** (`Origin`, `Referer`, `Sec-Fetch-*`, metadata proxy) giúp nhận diện ngữ cảnh; nó **không thay thế xác thực**. **Thông tin loại dữ liệu mong muốn** (`Accept`, `Accept-Language`, `Accept-Encoding`) là cơ sở thương lượng response; `Content-Type` lại mô tả request content. **Thông tin xác thực** (`Authorization` hoặc cookie phiên) giúp server nhận diện người gọi, nhưng **phân quyền vẫn phải được kiểm tra trên từng tài nguyên**.
+**Caller context** (`Origin`, `Referer`, `Sec-Fetch-*`, proxy metadata) helps identify context; it **does not replace authentication**. **Desired data types** (`Accept`, `Accept-Language`, `Accept-Encoding`) drive response negotiation; `Content-Type` instead describes request content. **Authentication info** (`Authorization` or session cookies) helps the server identify the caller, yet **authorization must still be checked on every resource**.
 
-Đọc các nhóm thông tin này cùng **method, target URI, response status, cache policy và ngữ cảnh browser/proxy** mới có thể giải thích đầy đủ hành trình HTTP request–response. Khi có vấn đề, hãy tách **HTTP status từ server**, **chính sách CORS của browser**, **lựa chọn biểu diễn** và **kiểm tra quyền** thành những nguyên nhân độc lập để chẩn đoán chính xác.
+Reading these groups together with **method, target URI, response status, cache policy, and browser/proxy context** is necessary to fully explain the HTTP request–response journey. When problems arise, isolate **server HTTP status**, **browser CORS policy**, **representation selection**, and **permission checks** as independent causes to diagnose accurately.
 
-**Tài liệu chuẩn tham khảo:** RFC 9110 (*HTTP Semantics*: fields, content negotiation, authentication và status codes); RFC 9111 (*HTTP Caching*); RFC 9112 (*HTTP/1.1*); RFC 9113 (*HTTP/2*); RFC 9114 (*HTTP/3*); RFC 6454 (*The Web Origin Concept*); RFC 7239 (*Forwarded HTTP Extension*); RFC 6750 (*OAuth 2.0 Bearer Token Usage*); RFC 7617 (*Basic HTTP Authentication*); RFC 6265 (*HTTP State Management Mechanism*). Với CORS và Fetch Metadata, xem thêm đặc tả Fetch của WHATWG.
+**Authoritative references:** RFC 9110 (*HTTP Semantics*: fields, content negotiation, authentication, and status codes); RFC 9111 (*HTTP Caching*); RFC 9112 (*HTTP/1.1*); RFC 9113 (*HTTP/2*); RFC 9114 (*HTTP/3*); RFC 6454 (*The Web Origin Concept*); RFC 7239 (*Forwarded HTTP Extension*); RFC 6750 (*OAuth 2.0 Bearer Token Usage*); RFC 7617 (*Basic HTTP Authentication*); RFC 6265 (*HTTP State Management Mechanism*). For CORS and Fetch Metadata, also consult the WHATWG Fetch specification.

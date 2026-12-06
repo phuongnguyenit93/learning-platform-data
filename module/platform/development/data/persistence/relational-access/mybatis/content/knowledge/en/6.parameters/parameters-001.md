@@ -1,47 +1,47 @@
-# Truyền một giá trị đơn vào câu lệnh
+# Passing a Single Value into a Statement
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong chương **Tham số** của module **MYBATIS**, trường hợp khởi đầu là một phương thức Mapper nhận một giá trị đơn, chẳng hạn ID kiểu `Long`, email kiểu `String` hoặc một ngưỡng tiền kiểu `BigDecimal`.
+In the **Parameters** chapter of the **MYBATIS** module, the starting case is a Mapper method that accepts a single value, such as a `Long` ID, a `String` email, or a `BigDecimal` monetary threshold.
 
-MyBatis cho phép lập trình viên chủ động viết SQL, đồng thời đảm nhiệm việc lấy giá trị Java, chuyển đổi bằng TypeHandler và bind vào câu lệnh JDBC. Với giá trị đầu vào, cách biểu đạt thông thường là `#{...}` để giữ SQL và dữ liệu tham số ở hai vai trò riêng.
+MyBatis lets developers write SQL directly while taking care of extracting the Java value, converting it with a `TypeHandler`, and binding it to the JDBC statement. For input values, the standard notation is `#{...}` to keep SQL and parameter data in two separate roles.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Khai báo Mapper nhận đúng một giá trị đơn.
-- Viết placeholder tham số mà không tự thêm dấu nháy.
-- Giải thích tên bên trong `#{...}` khi tham số đơn được truyền trực tiếp.
-- Phân biệt trường hợp không có `@Param` với trường hợp có `@Param`.
-- Xử lý đầu vào NULL và phân biệt với truy vấn không tìm thấy dòng.
-- Tránh nhầm `parameterType`, tên biến Java, tên cột và tên tham số.
+- Declare a Mapper method that accepts a single value.
+- Write parameter placeholders without manually adding quotes.
+- Explain what the name inside `#{...}` means when a single parameter is passed directly.
+- Distinguish between cases without `@Param` and cases with `@Param`.
+- Handle `NULL` inputs and distinguish them from queries that return no rows.
+- Avoid confusing `parameterType`, Java variable names, column names, and parameter names.
 
-Bài tập trung vào tham số đầu vào của câu lệnh chuẩn bị sẵn theo cách dùng thông thường của MyBatis 3. Các ví dụ không yêu cầu SQL động phức tạp, batch hoặc kiểu dữ liệu tùy chỉnh.
+This lesson focuses on input parameters of prepared statements in standard MyBatis 3 usage. The examples do not require complex dynamic SQL, batching, or custom data types.
 
-## 2. Thế nào là một giá trị đơn?
+## 2. What Is a Single Value?
 
-Một giá trị đơn thường là giá trị có thể được một TypeHandler phù hợp chuyển trực tiếp thành một tham số JDBC.
+A single value is typically a value that a suitable `TypeHandler` can convert directly into a single JDBC parameter.
 
-| Giá trị Java | Nhu cầu minh họa |
+| Java Value | Illustrative Use Case |
 | --- | --- |
-| `Long` hoặc `Integer` | ID, số lượng hoặc mã dạng số |
-| `String` | Email, trạng thái hoặc từ khóa |
-| `BigDecimal` | Giá trị tiền hoặc ngưỡng số thập phân |
-| Kiểu thời gian được hỗ trợ | Mốc thời gian lọc dữ liệu |
-| Enum có handler thích hợp | Trạng thái được biểu diễn theo quy ước lưu trữ |
+| `Long` or `Integer` | ID, quantity, or numeric code |
+| `String` | Email, status, or keyword |
+| `BigDecimal` | Monetary amount or decimal threshold |
+| Supported date/time types | Timestamp or date boundary for filtering data |
+| Enum with an appropriate handler | Status represented according to a storage contract |
 
-Không nên đồng nhất “một đối số Java” với “một giá trị đơn”. Một phương thức nhận một DTO có nhiều thuộc tính vẫn chỉ có một đối số, nhưng SQL sẽ đọc các thuộc tính của DTO. Danh sách hoặc mảng cũng có cách bọc và truy cập riêng.
+Do not equate "one Java argument" with "one single value." A method that accepts a DTO with multiple properties still has only one argument, but the SQL will read the DTO's properties. Lists or arrays also have their own wrapping and access rules.
 
-Trong bài này, ví dụ chính dùng `Long` và `String` để làm rõ cách bind một giá trị mà không có đối tượng yêu cầu bao ngoài.
+In this lesson, the main examples use `Long` and `String` to clarify how a single value is bound without a wrapping request object.
 
-## 3. Luồng từ đối số đến placeholder JDBC
+## 3. Flow from Argument to JDBC Placeholder
 
-Xét Mapper:
+Consider the Mapper:
 
 ```java
 UserRow findById(Long id);
 ```
 
-và SQL:
+and the SQL:
 
 ```xml
 SELECT id, display_name
@@ -49,34 +49,34 @@ FROM app_user
 WHERE id = #{id}
 ```
 
-Khi gọi:
+When calling:
 
 ```java
 mapper.findById(101L);
 ```
 
-luồng khái niệm là:
+the conceptual flow is:
 
 ```text
-Đối số Java: Long có giá trị 101
-    -> Mapper/SqlSession nhận đối tượng tham số
-    -> MyBatis xác định giá trị và TypeHandler
-    -> SQL chuẩn bị: WHERE id = ?
-    -> JDBC bind giá trị 101 vào placeholder
-    -> Database thực thi câu lệnh
+Java argument: Long with value 101
+    -> Mapper/SqlSession receives the parameter object
+    -> MyBatis resolves the value and TypeHandler
+    -> Prepared SQL: WHERE id = ?
+    -> JDBC binds value 101 to the placeholder
+    -> Database executes the statement
 ```
 
-MyBatis không thay `#{id}` bằng chuỗi `101` trong mã SQL theo kiểu nối chuỗi ứng dụng. Nó tạo placeholder và gán giá trị qua cơ chế JDBC tương ứng.
+MyBatis does not replace `#{id}` with the string `101` inside the SQL text via application-side string concatenation. It generates a placeholder and assigns the value through the corresponding JDBC mechanism.
 
-TypeHandler là mắt xích chuyển Java sang JDBC. Ví dụ với kiểu Long thích hợp, đường xử lý thông thường có thể sử dụng thao tác như `PreparedStatement.setLong`.
+The `TypeHandler` is the bridge that converts Java values to JDBC values. For an appropriate `Long` type, for example, the normal execution path can use an operation such as `PreparedStatement.setLong`.
 
-Quyết định commit hoặc rollback, lấy kết quả và đóng SqlSession thuộc các trách nhiệm khác. Tham số được bind thành công không có nghĩa một thao tác ghi đã được commit.
+Deciding whether to commit or roll back, retrieving results, and closing the `SqlSession` belong to other responsibilities. Successfully binding a parameter does not mean a write operation has been committed.
 
-## 4. Ví dụ đầy đủ với một tham số trực tiếp
+## 4. Complete Example with a Direct Single Parameter
 
-Giả sử bảng `app_user` có các cột `id`, `display_name`, `email`, `status`. Cột `id` là khóa chính và email được thiết kế duy nhất theo hợp đồng của ví dụ.
+Suppose the `app_user` table has columns `id`, `display_name`, `email`, and `status`. The `id` column is the primary key, and `email` is unique by the contract of this example.
 
-### 4.1. Đối tượng kết quả
+### 4.1. Result Object
 
 ```java
 package example.persistence;
@@ -112,7 +112,7 @@ public class UserRow {
 }
 ```
 
-### 4.2. Mapper interface
+### 4.2. Mapper Interface
 
 ```java
 package example.persistence;
@@ -128,7 +128,7 @@ public interface UserMapper {
 }
 ```
 
-Mỗi phương thức ở đây nhận một giá trị đơn trực tiếp và chưa dùng `@Param`.
+Each method here accepts a single value directly and does not use `@Param`.
 
 ### 4.3. Mapper XML
 
@@ -173,9 +173,9 @@ Mỗi phương thức ở đây nhận một giá trị đơn trực tiếp và 
 </mapper>
 ```
 
-`parameterType` được ghi tường minh để người học thấy loại đầu vào. Trong nhiều trường hợp thông thường có thể bỏ thuộc tính này vì MyBatis có thể xác định kiểu qua ngữ cảnh và giá trị thực tế. Không cần tạo một Map hoặc DTO chỉ để truyền ID duy nhất.
+`parameterType` is written explicitly so learners can see the input type. In many ordinary cases, this attribute can be omitted because MyBatis can determine the type from the context and actual value. There is no need to create a `Map` or DTO just to pass a single ID.
 
-### 4.4. Gọi Mapper
+### 4.4. Calling the Mapper
 
 ```java
 try (SqlSession session = factory.openSession()) {
@@ -187,59 +187,59 @@ try (SqlSession session = factory.openSession()) {
 }
 ```
 
-Ví dụ cần import `SqlSession`, `List` và các lớp tương ứng. Factory phải được xây dựng, Mapper/XML phải được nạp và bảng phải có sẵn.
+The example requires importing `SqlSession`, `List`, and the corresponding classes. The factory must be built, the Mapper/XML must be loaded, and the table must exist.
 
-Một phương thức trả nhiều kết quả vẫn có thể chỉ nhận một giá trị đầu vào. Số lượng tham số và số lượng kết quả là hai khía cạnh độc lập.
+A method that returns multiple results can still accept only a single input value. The number of parameters and the number of results are two independent concerns.
 
-## 5. Tên bên trong #{...} có ý nghĩa gì với scalar trực tiếp?
+## 5. What Does the Name Inside #{...} Mean for a Direct Scalar?
 
-Đây là điểm dễ gây hiểu nhầm nhất ở trường hợp một tham số đơn.
+This is the most common source of misunderstanding in the single-parameter case.
 
-Với một scalar trực tiếp không có `@Param`, nếu MyBatis có TypeHandler phù hợp cho chính kiểu đối tượng đầu vào, nó có thể bind cả giá trị tham số mà không cần đọc một thuộc tính Java tên `id` trên đối tượng Long.
+For a direct scalar without `@Param`, if MyBatis has a suitable `TypeHandler` for the input object type itself, it can bind the entire parameter value without reading a Java property named `id` on the `Long` object.
 
-Vì vậy, đối với câu SQL thông thường:
+Therefore, for ordinary SQL like:
 
 ```java
 UserRow findById(Long id);
 ```
 
-các placeholder như `#{id}` hoặc một tên khác có thể vẫn bind cùng giá trị Long trong trường hợp trực tiếp này. Điều đó không có nghĩa Long có một thuộc tính Java tên `id`, và cũng không có nghĩa MyBatis luôn đối chiếu placeholder với tên biến nguồn Java.
+placeholders such as `#{id}` or another name may still bind the same `Long` value in this direct case. That does not mean `Long` has a Java property named `id`, nor does it mean MyBatis always matches placeholders against Java source variable names.
 
-Nên vẫn dùng tên có ý nghĩa:
+You should still use a meaningful name:
 
 ```xml
 WHERE id = #{id}
 ```
 
-thay vì một tên tùy tiện:
+instead of an arbitrary name:
 
 ```xml
 WHERE id = #{someValue}
 ```
 
-Lý do là hợp đồng sẽ dễ đọc hơn và ít gây bất ngờ khi chuyển sang `@Param`, thêm đối số hoặc bọc đầu vào bằng DTO.
+The reason is that the contract will be easier to read and less surprising when switching to `@Param`, adding another argument, or wrapping the input in a DTO.
 
-### 5.1. Không mở rộng quy tắc này sang mọi kiểu đầu vào
+### 5.1. Do Not Generalize This Rule to All Input Types
 
-| Đầu vào | Cách hiểu tên thường gặp |
+| Input | Typical Name Resolution |
 | --- | --- |
-| Một scalar trực tiếp có handler phù hợp | Có thể bind chính giá trị đối tượng đầu vào |
-| Scalar có `@Param("id")` | Tìm giá trị theo tên `id` trong đối tượng tham số được đặt tên |
-| Một DTO trực tiếp | Đọc thuộc tính của DTO |
-| Một Map trực tiếp | Đọc entry tương ứng của Map |
-| Nhiều đối số | Cần hiểu bộ tên tham số do MyBatis tạo hoặc do @Param đặt |
+| A direct scalar with a suitable handler | Can bind the input object's own value |
+| A scalar with `@Param("id")` | Looks up the value by the name `id` in the named parameter object |
+| A direct DTO | Reads a property of the DTO |
+| A direct Map | Reads the corresponding entry of the Map |
+| Multiple arguments | Requires understanding the parameter names generated by MyBatis or defined by `@Param` |
 
-Một placeholder tình cờ hoạt động với scalar không phải bằng chứng nó sẽ tiếp tục hoạt động khi thay chữ ký phương thức.
+A placeholder that happens to work with a scalar is not proof that it will keep working when the method signature changes.
 
-### 5.2. Tên tham số Java thực không phải điều kiện bắt buộc của ví dụ scalar
+### 5.2. Actual Java Parameter Names Are Not Required for the Scalar Example
 
-Metadata tên đối số từ trình biên dịch và cấu hình `useActualParamName` quan trọng trong những tình huống phân giải tên thích hợp. Tuy nhiên, đừng giải thích việc bind một Long trực tiếp đơn giản bằng giả định bắt buộc rằng trình biên dịch đã giữ tên biến `id`.
+Compiler parameter-name metadata and the `useActualParamName` setting matter in situations where name resolution applies. However, do not explain binding a simple direct `Long` by assuming the compiler had to preserve the variable name `id`.
 
-Chính sự khác nhau này giải thích vì sao một phương thức có thể hoạt động khi chỉ có một scalar, nhưng bắt đầu báo lỗi tên tham số sau khi thêm đối số thứ hai.
+This difference explains why a method may work when it has only a single scalar, yet start reporting a parameter-name error as soon as a second argument is added.
 
-## 6. Dùng @Param để đặt tên tường minh
+## 6. Using @Param for Explicit Naming
 
-Có thể thay chữ ký bằng:
+You can change the signature to:
 
 ```java
 import org.apache.ibatis.annotations.Param;
@@ -247,7 +247,7 @@ import org.apache.ibatis.annotations.Param;
 UserRow findById(@Param("id") Long id);
 ```
 
-SQL tương ứng:
+Corresponding SQL:
 
 ```xml
 <select id="findById" resultMap="userRowMap">
@@ -257,176 +257,176 @@ SQL tương ứng:
 </select>
 ```
 
-Đây là lựa chọn thay thế cho phương thức cùng tên ở ví dụ trước, không phải overload để khai báo song song.
+This is an alternative to the method of the same name in the previous example, not an overload to be declared alongside it.
 
-Khi có `@Param`, MyBatis tổ chức tham số với tên được đặt. Nếu đổi thành:
+When `@Param` is present, MyBatis organizes the parameter under the given name. If you change it to:
 
 ```java
 UserRow findById(@Param("userId") Long id);
 ```
 
-thì SQL nên đổi thành:
+then the SQL should change to:
 
 ```xml
 WHERE id = #{userId}
 ```
 
-Không tiếp tục dựa vào tính chất “tên placeholder nào cũng lấy cùng scalar” của trường hợp truyền trực tiếp.
+Do not continue relying on the "any placeholder name grabs the same scalar" behavior of the direct-argument case.
 
-`@Param` không đổi statement ID. Phương thức vẫn liên kết với `example.persistence.UserMapper.findById`; annotation chỉ thay cách truy cập giá trị đầu vào.
+`@Param` does not change the statement ID. The method still maps to `example.persistence.UserMapper.findById`; the annotation only changes how the input value is accessed.
 
-### 6.1. Có bắt buộc dùng @Param cho một scalar không?
+### 6.1. Is @Param Mandatory for a Single Scalar?
 
-Không bắt buộc cho ví dụ đơn giản. Một quy ước hợp lý có thể là:
+It is not mandatory for simple examples. A reasonable convention is:
 
-- Dùng scalar trực tiếp cho thao tác rất nhỏ, một đầu vào rõ ràng.
-- Dùng `@Param` nếu muốn tên truy cập tường minh và ổn định trong Mapper.
-- Khi chữ ký thay đổi, kiểm tra lại placeholder và biểu thức SQL động.
+- Use a direct scalar for very small operations with one obvious input.
+- Use `@Param` if you want an explicit, stable access name in the Mapper.
+- Whenever a signature changes, recheck placeholders and dynamic SQL expressions.
 
-Nếu thêm `@Param` vào một statement đang ghi `parameterType` của scalar, nên xem lại cấu hình đó vì đối tượng tham số chuyển qua Mapper nay đã có lớp tên bao ngoài. Thường có thể bỏ `parameterType` để MyBatis phân giải theo ngữ cảnh, hoặc khai báo thông tin kiểu cho mapping tham số cụ thể khi cần.
+If you add `@Param` to a statement that currently specifies the scalar's `parameterType`, review that configuration because the parameter object passed into the Mapper now has a named wrapper layer. You can usually omit `parameterType` so MyBatis resolves it from context, or declare type information on the specific parameter mapping when needed.
 
-Không cần thêm `@Param` chỉ để chữa một lỗi thực chất là XML chưa được nạp hoặc statement ID không khớp.
+Do not add `@Param` just to fix an error whose real cause is an unloaded XML file or a mismatched statement ID.
 
-## 7. Không đặt dấu nháy quanh #{...}
+## 7. Do Not Put Quotes Around #{...}
 
-Cách đúng với chuỗi:
+Correct way with strings:
 
 ```xml
 WHERE email = #{email}
 ```
 
-Cách không phù hợp:
+Incorrect way:
 
 ```xml
 WHERE email = '#{email}'
 ```
 
-MyBatis chuyển placeholder thành `?`. Nếu bọc trong dấu nháy, SQL có thể trở thành:
+MyBatis converts the placeholder into `?`. If wrapped in quotes, the SQL can become:
 
 ```sql
 WHERE email = '?'
 ```
 
-Ký tự `?` lúc này nằm trong literal SQL, không còn là placeholder theo nghĩa mong muốn. Driver có thể báo lỗi số lượng tham số hoặc câu lệnh có hành vi không đúng.
+The `?` character is now inside a SQL literal rather than being an actual placeholder. The driver may report a parameter count error, or the statement may behave incorrectly.
 
-Không tự thêm dấu nháy cho String, không tự escape dấu nháy đơn rồi đưa chuỗi đó vào `#{...}`. Hãy truyền giá trị nguyên bản và để binding xử lý ranh giới dữ liệu.
+Do not manually add quotes to a `String`, and do not manually escape single quotes before passing the string into `#{...}`. Pass the raw value and let parameter binding handle data boundaries.
 
-Ví dụ:
+For example:
 
 ```java
 mapper.findByEmail("o'hara@example.com");
 ```
 
-Dấu nháy đơn là một phần giá trị email được bind. Bạn không cần biến nó thành hai dấu nháy trước khi truyền vào Mapper theo cơ chế prepared statement thông thường.
+The single quote is part of the bound email value. You do not need to double it into two single quotes before passing it to the Mapper under normal prepared-statement execution.
 
-## 8. #{...} và ${...} phục vụ hai việc khác nhau
+## 8. #{...} and ${...} Serve Two Different Purposes
 
-| Cú pháp | Vai trò chính trong SQL Mapper |
+| Syntax | Primary Role in SQL Mapper |
 | --- | --- |
-| `#{value}` | Tạo placeholder và bind giá trị qua JDBC |
-| `${value}` | Thay nội dung trực tiếp vào văn bản SQL |
+| `#{value}` | Creates a placeholder and binds the value via JDBC |
+| `${value}` | Substitutes the content directly into the SQL text |
 
-Đối với ID, email, trạng thái và các giá trị lọc thông thường, hãy dùng `#{...}`.
+For IDs, emails, statuses, and ordinary filter values, use `#{...}`.
 
-Ví dụ không nên dùng cho dữ liệu đầu vào tùy ý:
+Example to avoid for arbitrary input data:
 
 ```xml
 WHERE email = '${email}'
 ```
 
-Cách này ghép nội dung vào SQL, có thể làm thay đổi cấu trúc câu lệnh và tạo lỗi hoặc SQL injection. Nó cũng không phải cùng đường bind giá trị và TypeHandler như `#{...}`.
+This splices content into the SQL text, which can alter statement structure and cause errors or SQL injection. It also does not go through the same value-binding and `TypeHandler` path as `#{...}`.
 
-Ngược lại, placeholder JDBC không dùng để thay mọi thành phần cấu trúc SQL. Ví dụ:
+Conversely, a JDBC placeholder cannot replace every structural part of SQL. For example:
 
 ```xml
 ORDER BY #{columnName}
 ```
 
-không có nghĩa giá trị chuỗi sẽ trở thành tên cột để sắp xếp theo ý muốn. Nếu cần lựa chọn tên cột hoặc chiều sắp xếp, phải thiết kế danh sách lựa chọn được kiểm soát hoặc SQL động phù hợp. Đó là bài toán cấu trúc câu lệnh, khác với bind một giá trị.
+does not mean the string value will become a column name to sort by as intended. If you need to choose a column name or sort direction, you must design a controlled allowlist or appropriate dynamic SQL. That is a statement-structure problem, distinct from binding a value.
 
-## 9. parameterType, kiểu Java và kiểu JDBC
+## 9. parameterType, Java Type, and JDBC Type
 
-### 9.1. parameterType không đặt tên cho tham số
+### 9.1. parameterType Does Not Name a Parameter
 
 ```xml
 parameterType="java.lang.Long"
 ```
 
-mô tả kiểu đầu vào của statement trong ngữ cảnh cấu hình thích hợp. Nó không tạo ra một tham số tên `Long`, không đổi tên `id` và không quyết định cột nào được lọc.
+describes the statement's input type in the appropriate configuration context. It does not create a parameter named `Long`, does not rename `id`, and does not decide which column is filtered.
 
-Câu SQL mới quyết định điều đó:
+The SQL statement decides that:
 
 ```xml
 WHERE id = #{id}
 ```
 
-### 9.2. Kiểu Java nên phù hợp với ý nghĩa dữ liệu
+### 9.2. Java Types Should Match Data Semantics
 
-Nếu khóa của ứng dụng là Long, nên truyền Long thay vì truyền chuỗi số rồi trông chờ database ép kiểu:
+If the application's key is a `Long`, pass a `Long` rather than passing a numeric string and expecting the database to cast it:
 
 ```java
 mapper.findById(101L);
 ```
 
-Cách này làm hợp đồng Java rõ ràng và giảm khác biệt hành vi chuyển kiểu giữa các hệ quản trị.
+This keeps the Java contract clear and reduces conversion differences across database engines.
 
-Với tiền, `BigDecimal` thường phù hợp hơn một phép chuyển chuỗi tùy ý hoặc giá trị dấu phẩy động khi nghiệp vụ cần độ chính xác thập phân. Tuy nhiên, quy tắc scale, làm tròn và đơn vị tiền tệ vẫn phải được thiết kế riêng.
+For money, `BigDecimal` is usually more suitable than arbitrary string conversions or floating-point types when business logic requires decimal precision. However, scale, rounding, and currency rules must still be designed separately.
 
-### 9.3. Chỉ định jdbcType khi cần
+### 9.3. Specifying jdbcType When Needed
 
-Có thể ghi:
+You can write:
 
 ```xml
 WHERE id = #{id, jdbcType=BIGINT}
 ```
 
-hoặc:
+or:
 
 ```xml
 WHERE email = #{email, jdbcType=VARCHAR}
 ```
 
-Thông tin JDBC giúp xác định cách bind trong những trường hợp cần thiết, đặc biệt khi giá trị có thể null và driver cần kiểu SQL thích hợp.
+JDBC type metadata helps determine how to bind when needed, especially when the value may be `null` and the driver requires an explicit SQL type.
 
-`jdbcType=BIGINT` không phải lệnh `CAST` trong SQL, cũng không tự biến một đầu vào không hợp lệ thành ID hợp lệ. `TypeHandler` thực hiện chuyển đổi theo hợp đồng kiểu, còn kiểm tra đầu vào thuộc logic ứng dụng.
+`jdbcType=BIGINT` is not a SQL `CAST` command, nor does it turn an invalid input into a valid ID. The `TypeHandler` performs conversion according to the type contract, while input validation belongs to application logic.
 
-## 10. NULL: bind được không có nghĩa điều kiện có ngữ nghĩa đúng
+## 10. NULL: Binding Successfully Does Not Guarantee Correct Condition Semantics
 
-### 10.1. Phân biệt ba tình huống
+### 10.1. Distinguish Three Situations
 
 ```text
-Tham số đầu vào null
-    -> Ứng dụng chưa có giá trị để tìm.
+Null input parameter
+    -> The application has no value to search with.
 
-Cột database là SQL NULL
-    -> Bản ghi có giá trị rỗng tại cột đó.
+Database column is SQL NULL
+    -> The record has an empty/null value in that column.
 
-SELECT không tìm thấy dòng
-    -> Không có kết quả thỏa điều kiện.
+SELECT finds no rows
+    -> No record matches the condition.
 ```
 
-Ba tình huống này không đồng nghĩa và không nên bị xử lý chung chỉ vì Java có thể biểu diễn một số trường hợp bằng null.
+These three situations are not synonymous and should not be conflated just because Java can represent several cases with `null`.
 
-### 10.2. So sánh bằng với NULL
+### 10.2. Equality Comparison with NULL
 
-Nếu `email` đầu vào là null, câu:
+If the input `email` is `null`, the clause:
 
 ```xml
 WHERE email = #{email, jdbcType=VARCHAR}
 ```
 
-có thể bind SQL NULL đúng kỹ thuật, nhưng phép so sánh bằng với NULL không có nghĩa “tìm các dòng email IS NULL”.
+may bind SQL `NULL` technically, but comparing with `NULL` using `=` does not mean "find rows where `email IS NULL`."
 
-Muốn tìm cột rỗng cần SQL có ngữ nghĩa `IS NULL`. Muốn null nghĩa là “không lọc theo email” cần thiết kế điều kiện tùy chọn khác. MyBatis không tự suy ra một trong các ý nghĩa đó từ một giá trị null.
+To find null columns, you need SQL with `IS NULL` semantics. To treat `null` as "do not filter by email," you need a different optional-condition design. MyBatis does not infer either meaning from a `null` value on its own.
 
-### 10.3. Chặn null khi tham số bắt buộc
+### 10.3. Rejecting Null for Required Parameters
 
-Với API tìm theo ID bắt buộc:
+For an API that looks up by a required ID:
 
 ```java
 public UserRow findRequiredById(Long id) {
     if (id == null || id <= 0L) {
-        throw new IllegalArgumentException("ID phải là số dương");
+        throw new IllegalArgumentException("ID must be positive");
     }
 
     try (SqlSession session = factory.openSession()) {
@@ -436,13 +436,13 @@ public UserRow findRequiredById(Long id) {
 }
 ```
 
-Ví dụ đặt trong lớp đã có trường `factory` và các import phù hợp. Tên phương thức ở đây biểu thị ID đầu vào bắt buộc; việc không tìm thấy người dùng vẫn cần hợp đồng riêng nếu ứng dụng muốn ném lỗi thay vì trả null.
+This example sits in a class that already has a `factory` field and the necessary imports. The method name here indicates a required input ID; handling the case where no user is found still needs its own contract if the application wants to throw an error instead of returning `null`.
 
-Dùng kiểu nguyên thủy `long` có thể ngăn việc truyền Java null ở chữ ký thông thường, nhưng nó không tự chứng minh ID dương hoặc bản ghi tồn tại.
+Using the primitive `long` type prevents passing Java `null` in a normal signature, but it does not by itself prove the ID is positive or that the record exists.
 
-## 11. Một scalar được dùng nhiều lần trong SQL
+## 11. Reusing One Scalar Multiple Times in SQL
 
-Bạn có thể sử dụng cùng giá trị đầu vào ở nhiều vị trí:
+You can use the same input value in multiple places:
 
 ```xml
 <select id="findInvolvedTransfers" resultType="map">
@@ -454,7 +454,7 @@ Bạn có thể sử dụng cùng giá trị đầu vào ở nhiều vị trí:
 </select>
 ```
 
-Phương thức minh họa:
+Illustrative method:
 
 ```java
 List<Map<String, Object>> findInvolvedTransfers(
@@ -462,23 +462,23 @@ List<Map<String, Object>> findInvolvedTransfers(
 );
 ```
 
-Cần có bảng `money_transfer`, các import và đăng ký statement tương ứng để thực thi. Ví dụ chỉ nhấn mạnh cách tái sử dụng một giá trị.
+To execute this, the `money_transfer` table, imports, and statement registration must be in place. The example only highlights reusing a single value.
 
-SQL chuẩn bị có hai placeholder, và cả hai được bind cùng accountId:
+The prepared SQL has two placeholders, and both are bound to the same `accountId`:
 
 ```sql
 WHERE sender_id = ? OR receiver_id = ?
 ```
 
-Số placeholder JDBC không bắt buộc bằng số đối số của phương thức Java. Một giá trị có thể xuất hiện nhiều lần; MyBatis vẫn thiết lập từng vị trí cần thiết.
+The number of JDBC placeholders does not have to equal the number of Java method arguments. One value can appear multiple times; MyBatis still sets each required position.
 
-## 12. Khi có SQL động hoặc gọi SqlSession trực tiếp
+## 12. With Dynamic SQL or Direct SqlSession Calls
 
-### 12.1. Tham chiếu đối tượng gốc trong SQL động
+### 12.1. Referencing the Root Object in Dynamic SQL
 
-Với một scalar trực tiếp không có `@Param`, `_parameter` là cách tham chiếu đối tượng tham số gốc trong ngữ cảnh SQL động của MyBatis.
+For a direct scalar without `@Param`, `_parameter` is how you reference the root parameter object in MyBatis dynamic SQL context.
 
-Ví dụ ý tưởng kiểm tra scalar gốc:
+Conceptual example of checking the root scalar:
 
 ```xml
 <if test="_parameter != null">
@@ -486,9 +486,9 @@ Ví dụ ý tưởng kiểm tra scalar gốc:
 </if>
 ```
 
-Đoạn này chỉ minh họa cách kiểm tra; cần đặt trong một câu SQL có cấu trúc đúng. Nếu null làm điều kiện lọc biến mất, truy vấn có thể trả nhiều dữ liệu hơn dự kiến. Chỉ dùng hành vi đó khi hợp đồng nghiệp vụ thật sự muốn điều kiện tùy chọn.
+This snippet only illustrates how to check; it must be placed inside a properly structured SQL statement. If `null` makes the filter disappear, the query may return more data than expected. Only use that behavior when the business contract genuinely wants an optional condition.
 
-Với `@Param("status")`, nên viết biểu thức theo tên đã đặt:
+With `@Param("status")`, write the expression using the assigned name:
 
 ```xml
 <if test="status != null">
@@ -496,11 +496,11 @@ Với `@Param("status")`, nên viết biểu thức theo tên đã đặt:
 </if>
 ```
 
-Không dùng `_parameter != null` như phép kiểm tra giá trị status trong mọi trường hợp, vì đối tượng gốc lúc này có thể là cấu trúc chứa các tham số được đặt tên và vẫn tồn tại dù status bên trong là null.
+Do not use `_parameter != null` as a check for the `status` value in all cases, because the root object may now be a structure holding named parameters and will still be non-null even when `status` inside it is `null`.
 
-### 12.2. Truyền scalar qua SqlSession
+### 12.2. Passing a Scalar via SqlSession
 
-Không bắt buộc gọi statement qua Mapper interface:
+You do not have to invoke statements only through a Mapper interface:
 
 ```java
 UserRow user = session.selectOne(
@@ -509,64 +509,64 @@ UserRow user = session.selectOne(
 );
 ```
 
-Lời gọi này truyền trực tiếp Long vào statement. Annotation `@Param` nằm trên một phương thức Mapper không tự được áp dụng cho lời gọi SqlSession bằng chuỗi, vì lời gọi không đi qua bước xử lý đối số của phương thức đó.
+This call passes the `Long` directly to the statement. A `@Param` annotation on a Mapper method does not automatically apply to a string-based `SqlSession` call, because that call does not go through the Mapper method's argument-processing step.
 
-Nếu SQL được thiết kế cho một cấu trúc tham số có tên hoặc đường dẫn, bên gọi trực tiếp phải cung cấp đối tượng tương ứng. Không suy ra rằng mọi cách gọi cùng statement đều có cùng lớp bao tham số.
+If the SQL is designed for a named parameter structure or property path, the direct caller must supply the corresponding object. Do not assume every way of calling the same statement shares the same parameter wrapper.
 
-## 13. Các lỗi thường gặp và cách phân biệt
+## 13. Common Errors and How to Distinguish Them
 
-| Biểu hiện | Điều cần kiểm tra |
+| Symptom | What to Check |
 | --- | --- |
-| Lỗi không tìm thấy statement | Namespace, ID và tài nguyên Mapper; chưa phải lỗi bind scalar |
-| Lỗi không tìm thấy tên tham số sau khi thêm @Param | Placeholder có khớp tên đã đặt không |
-| Lỗi tên tham số sau khi thêm đối số thứ hai | Quy tắc tham số đã thay đổi; cần đặt tên tường minh |
-| Driver báo vị trí/số lượng tham số không hợp lệ | Có đặt dấu nháy quanh `#{...}` hoặc sửa SQL sai không |
-| ID nhìn giống số nhưng SQL ép kiểu bất ngờ | Kiểu Java và kiểu cột có thống nhất không |
-| Truyền null không tìm thấy các hàng cột NULL | Phân biệt `=` với `IS NULL` |
-| Chuỗi có dấu nháy làm SQL lỗi | Có dùng `${...}` hoặc tự ghép chuỗi không |
-| Tên đúng nhưng chuyển đổi kiểu thất bại | TypeHandler, JDBC type và dữ liệu thực tế |
-| Một đầu vào trả nhiều dòng nhưng phương thức trả một đối tượng | Điều kiện SQL và tính duy nhất của kết quả |
+| Statement not found error | Namespace, ID, and Mapper resources; not a scalar binding error yet |
+| Parameter name not found after adding `@Param` | Does the placeholder match the assigned name? |
+| Parameter name error after adding a second argument | Parameter rules changed; explicit naming is needed |
+| Driver reports invalid parameter index/count | Were quotes placed around `#{...}` or was SQL malformed? |
+| Numeric-looking ID causes unexpected SQL casting | Are the Java type and column type consistent? |
+| Passing `null` fails to find rows with `NULL` columns | Distinguish `=` from `IS NULL` |
+| String with quotes breaks SQL | Was `${...}` or manual string concatenation used? |
+| Name is right, but type conversion fails | `TypeHandler`, JDBC type, and actual data |
+| One input returns multiple rows, but method returns a single object | SQL conditions and uniqueness of results |
 
-Nên điều tra theo thứ tự: statement đã được chọn chưa, đối tượng tham số thật là gì, giá trị được lấy theo tên nào, handler nào chuyển đổi và SQL có đúng ngữ nghĩa không.
+Investigate in order: was the statement resolved, what is the actual parameter object, by what name is the value retrieved, which handler converts it, and does the SQL have the right semantics?
 
-Đừng đổi resultMap để chữa lỗi không tìm được tham số. ResultMap điều khiển chiều nhận kết quả; lỗi đầu vào cần được xử lý ở hợp đồng tham số hoặc mapping tham số.
+Do not change `resultMap` to fix a parameter-not-found error. `resultMap` controls the output direction; input errors must be fixed in the parameter contract or parameter mapping.
 
-## 14. Những tình huống cần kiểm chứng khi áp dụng
+## 14. Cases to Verify When Applying
 
-Một kiểm thử tích hợp cho scalar nên có dữ liệu xác định trước và kiểm tra:
+An integration test for a scalar should use predetermined data and verify:
 
-1. ID tồn tại trả đúng người dùng.
-2. ID không tồn tại trả kết quả theo hợp đồng một dòng.
-3. String có ký tự đặc biệt vẫn được bind như dữ liệu.
-4. Trạng thái lọc trả đúng tập kết quả, không chỉ đúng số lượng.
-5. Null bị từ chối hoặc được xử lý theo chính sách đã thiết kế.
-6. Khi thêm `@Param`, placeholder và biểu thức động vẫn dùng đúng tên.
-7. Kiểu Java của giá trị phù hợp với schema và driver mục tiêu.
+1. An existing ID returns the right user.
+2. A non-existent ID returns the expected single-row contract result.
+3. A `String` with special characters is still bound as data.
+4. Status filtering returns the exact expected result set, not just the right row count.
+5. `null` is rejected or handled according to the designed policy.
+6. When `@Param` is added, placeholders and dynamic expressions use the right name.
+7. The Java type of the value fits the target schema and driver.
 
-Không chỉ kiểm tra một chuỗi log trông như SQL đã ghép giá trị. Log có thể là biểu diễn hỗ trợ quan sát; cơ chế thực thi cần được hiểu theo SQL có placeholder và thao tác bind JDBC.
+Do not inspect only a log string that looks like SQL with values interpolated. Logs may just be a human-readable representation; the execution mechanism must be understood in terms of SQL with placeholders and JDBC bind operations.
 
-Mock Mapper hữu ích cho logic service nhưng không chứng minh placeholder, TypeHandler hoặc driver đã hoạt động đúng. Các ví dụ trong bài là tài liệu hướng dẫn, chưa phải xác nhận đã chạy kiểm thử trong môi trường hiện tại.
+Mocking a Mapper is useful for testing service logic, but it does not prove that placeholders, `TypeHandler`s, or the driver work properly. The examples in this lesson are instructional material, not confirmation that tests have been run in the current environment.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-1. Một phương thức nhận `Long` trực tiếp có bắt buộc tạo DTO chỉ chứa ID không?
-2. Vì sao `#{id}` có thể dùng với Long dù Long không có thuộc tính id?
-3. Sau khi đặt `@Param("userId")`, SQL nên tham chiếu tên nào?
-4. Vì sao không viết `WHERE email = '#{email}'`?
-5. Bind Java null có tự biến `=` thành `IS NULL` không?
-6. `parameterType="java.lang.Long"` có đặt tên tham số là Long không?
-7. Một đối số có thể được bind vào hai placeholder không?
-8. Tại sao `_parameter != null` chưa chắc kiểm tra được giá trị bên trong @Param?
+1. Must a method that accepts a `Long` directly create a DTO containing only the ID?
+2. Why can `#{id}` be used with `Long` even though `Long` has no `id` property?
+3. After adding `@Param("userId")`, which name should the SQL reference?
+4. Why should you not write `WHERE email = '#{email}'`?
+5. Does binding Java `null` automatically turn `=` into `IS NULL`?
+6. Does `parameterType="java.lang.Long"` name the parameter `Long`?
+7. Can one argument be bound to two placeholders?
+8. Why is `_parameter != null` not guaranteed to check the value inside `@Param`?
 
-**Gợi ý trả lời:**
+**Suggested Answers:**
 
-1. Không. Scalar có handler phù hợp có thể được truyền trực tiếp.
-2. Trong trường hợp scalar trực tiếp, MyBatis có thể dùng chính giá trị đối tượng đầu vào thay vì đọc thuộc tính theo tên placeholder.
-3. Dùng `#{userId}` và tên tương ứng trong các biểu thức động.
-4. Placeholder JDBC không được đặt trong literal chuỗi; MyBatis và driver đảm nhiệm bind giá trị String.
-5. Không. Ngữ nghĩa SQL phải được thiết kế riêng.
-6. Không. Nó mô tả kiểu, không tạo tên hoặc điều kiện lọc.
-7. Có. Cùng một giá trị có thể được gán vào từng vị trí JDBC cần thiết.
-8. Đối tượng gốc có thể là cấu trúc chứa tham số; cấu trúc đó khác null trong khi giá trị mang tên bên trong vẫn null.
+1. No. A scalar with a suitable handler can be passed directly.
+2. In the direct scalar case, MyBatis can use the input object's own value instead of reading a property matching the placeholder name.
+3. Use `#{userId}` and the matching name in dynamic expressions.
+4. A JDBC placeholder must not be placed inside a string literal; MyBatis and the driver handle binding the `String` value.
+5. No. SQL semantics must be designed explicitly.
+6. No. It describes the type; it does not create a parameter name or a filter condition.
+7. Yes. The same value can be assigned to each required JDBC position.
+8. The root object may be a parameter-holder structure; that structure is non-null even while the named value inside it is `null`.
 
-Với một giá trị đơn, hãy giữ rõ ba quyết định: **giá trị Java nào được truyền, MyBatis lấy nó trực tiếp hay qua tên nào, và câu SQL dùng nó với ngữ nghĩa gì**. Khi ba điểm này nhất quán, Mapper có thể giữ chữ ký gọn mà vẫn bind tham số rõ ràng và an toàn.
+With a single value, keep three decisions clear: **which Java value is passed, whether MyBatis reads it directly or by what name, and what semantics the SQL uses it with**. When these three align, a Mapper can keep a concise signature while binding parameters clearly and safely.

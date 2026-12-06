@@ -1,177 +1,177 @@
-# Chọn truy cập đồng bộ, bất đồng bộ hoặc phản ứng theo luồng xử lý
+# Choosing Synchronous, Asynchronous, or Reactive Access by Execution Flow
 
-## 1. Câu hỏi kiến trúc cần giải quyết
+## 1. The Architectural Question to Solve
 
-Khi ứng dụng Java truy cập MongoDB, Redis, Cassandra hay Neo4j, lập trình viên thường gặp ba kiểu API:
+When a Java application accesses MongoDB, Redis, Cassandra, or Neo4j, developers typically encounter three API styles:
 
-- Gọi một phương thức và **đợi nó trả về dữ liệu**.
-- Gửi một thao tác rồi **nhận kết quả ở thời điểm sau** qua callback hoặc \`CompletionStage\`.
-- Mô tả **một luồng dữ liệu và các phép biến đổi** bằng \`Publisher\`, \`Mono\`, \`Flux\` rồi kích hoạt xử lý khi có subscriber.
+- Call a method and **wait for it to return data**.
+- Submit an operation and **receive the result later** via a callback or `CompletionStage`.
+- Declare **a data stream and transformations** using `Publisher`, `Mono`, or `Flux`, then trigger processing when subscribed.
 
-Ba kiểu này tương ứng với truy cập **đồng bộ**, **bất đồng bộ** và **phản ứng (reactive)**. Chúng có thể phục vụ cùng một nhu cầu nghiệp vụ, nhưng khác nhau về cách chiếm dụng thread, tổ chức luồng điều khiển, truyền lỗi, quản lý tải và độ phức tạp. Không có kiểu nào nhanh hơn trong mọi tình huống.
+These three styles correspond to **synchronous**, **asynchronous**, and **reactive** access. They can serve the same business need, yet differ in how they occupy threads, structure control flow, propagate errors, manage load, and introduce complexity. No style is faster in every situation.
 
-Trong chương **Kiến trúc tích hợp** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, mục tiêu không chỉ là biết dùng API của driver. Bạn cần chọn mô hình truy cập phù hợp với **luồng xử lý từ đầu đến cuối**, đặc điểm đọc/ghi, độ trễ, thông lượng, giao dịch, tính nhất quán, khả năng mở rộng và cách xử lý lỗi. Các ví dụ dưới đây đặt trong ứng dụng Java có tầng application và tầng adapter/repository.
+In the **Integration Architecture** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, the goal is not merely knowing driver APIs. You must choose an access model fitting the **end-to-end execution flow**, read/write characteristics, latency, throughput, transactions, consistency, scalability, and error handling. The examples below sit inside a Java application with application and adapter/repository layers.
 
-Sau bài học, bạn có thể giải thích:
+After this lesson, you will be able to explain:
 
-1. Truy cập đồng bộ, bất đồng bộ và reactive khác nhau ở **thời điểm hoàn tất, cách biểu diễn kết quả và cách sử dụng tài nguyên**.
-2. Tại sao \`CompletableFuture\` không bảo đảm non-blocking và \`Flux\` không tự tạo backpressure xuyên suốt tới mọi nguồn dữ liệu.
-3. Trường hợp nào nên giữ repository đồng bộ, dùng client bất đồng bộ hoặc xây dựng đường xử lý reactive trọn vẹn.
-4. Những điều kiện phải kiểm tra về timeout, cancellation, transaction, retry và áp lực tải.
-5. Cách chọn driver và mô hình API cho MongoDB, Redis, Cassandra, Neo4j bằng bằng chứng đo được.
+1. How synchronous, asynchronous, and reactive access differ in **completion timing, result representation, and resource usage**.
+2. Why `CompletableFuture` does not guarantee non-blocking execution and `Flux` does not automatically create end-to-end backpressure across every data source.
+3. When to keep repositories synchronous, use async clients, or build a full reactive pipeline.
+4. What conditions must be checked for timeouts, cancellation, transactions, retries, and load pressure.
+5. How to choose drivers and API models for MongoDB, Redis, Cassandra, and Neo4j based on measured evidence.
 
-## 2. Ba mô hình là ba hợp đồng hoàn tất thao tác
+## 2. Three Models Are Three Completion Contracts
 
-### 2.1. Đồng bộ: gọi và nhận kết quả
+### 2.1. Synchronous: Call and Receive the Result
 
 ~~~java
 OrderView order = orderStore.findById(orderId);
 ~~~
 
-Thông thường, lời gọi chỉ trả về khi có kết quả hoặc ném exception. Với **blocking database API**, thread gọi phải chờ I/O. Phương pháp này có luồng điều khiển tuyến tính, dễ đọc, dễ debug và phù hợp nhiều luồng HTTP request-response.
+Typically, the call returns only once a result is ready or throws an exception. With a **blocking database API**, the calling thread waits for I/O. This style has linear control flow, is easy to read and debug, and fits many HTTP request-response flows.
 
-Tuy nhiên, **đồng bộ** (một bước hoàn tất trước bước tiếp theo) và **blocking** (thread bị giữ lại khi chờ) là hai tính chất khác nhau. Một hệ thống có thể xử lý yêu cầu HTTP theo trình tự đồng bộ dù adapter bên trong dùng I/O bất đồng bộ rồi chờ kết quả; ngược lại, luồng nghiệp vụ có thể thực hiện tuần tự bằng \`thenCompose\` mà không giữ thread trong lúc I/O chờ.
+However, **synchronous** (one step completes before the next starts) and **blocking** (a thread is held while waiting) are distinct properties. A system can process HTTP requests sequentially in a synchronous style even if the adapter internally performs async I/O and awaits the result; conversely, a business flow can run sequentially via `thenCompose` without holding a thread while I/O waits.
 
-### 2.2. Bất đồng bộ: nhận đại diện cho kết quả tương lai
+### 2.2. Asynchronous: Receive a Handle to a Future Result
 
 ~~~java
 CompletionStage<OrderView> pending = orderStore.findByIdAsync(orderId);
 pending.thenAccept(order -> render(order));
 ~~~
 
-Lời gọi trả về trước khi thao tác hoàn tất và cung cấp một **completion signal**. Với Java, \`CompletionStage<T>\` hoặc \`CompletableFuture<T>\` thường biểu diễn **một kết quả hoặc một lỗi**. Phần tiếp theo được gắn bằng \`thenApply\`, \`thenCompose\`, \`handle\`, \`whenComplete\`...
+The call returns before the operation finishes and provides a **completion signal**. In Java, `CompletionStage<T>` or `CompletableFuture<T>` typically represents **a single result or an error**. Follow-up steps are attached using `thenApply`, `thenCompose`, `handle`, `whenComplete`, and so on.
 
-Điều quan trọng: \`CompletableFuture.supplyAsync(() -> blockingDriver.find(...))\` chỉ **chuyển việc blocking sang thread khác**; nó không biến driver thành I/O non-blocking. Kết quả có thể có ích nếu quản lý executor giới hạn tốt, nhưng tiêu thụ thread khi chờ database.
+Crucially, `CompletableFuture.supplyAsync(() -> blockingDriver.find(...))` merely **offloads blocking onto another thread**; it does not turn the driver into non-blocking I/O. That can still be useful if backed by a well-bounded executor, yet it still consumes threads while waiting on the database.
 
-### 2.3. Reactive: khai báo pipeline với tín hiệu luồng
+### 2.3. Reactive: Declare a Pipeline with Stream Signals
 
 ~~~java
 Mono<OrderView> pending = orderStore.findByIdReactive(orderId);
 Mono<OrderView> response = pending.map(this::decorate);
 ~~~
 
-\`Mono<T>\` biểu diễn tối đa một giá trị, hoàn tất rỗng hoặc lỗi. \`Flux<T>\` biểu diễn chuỗi từ 0 đến nhiều giá trị, có thể hữu hạn hoặc kéo dài liên tục. Trong Project Reactor, các pipeline thông thường **chưa chạy trước khi được subscribe**; framework như Spring WebFlux thường thực hiện subscription thay cho controller.
+`Mono<T>` represents zero or one value, completing empty or with an error. `Flux<T>` represents a sequence of zero to many values, either finite or continuous. In Project Reactor, typical pipelines **do not execute until subscribed**; frameworks like Spring WebFlux usually perform subscription on behalf of controllers.
 
-Reactive Streams có giao thức **request(n)** để subscriber biểu thị nhu cầu nhận thêm phần tử. Cơ chế này hỗ trợ **backpressure** nếu nguồn và các tầng trung gian thực sự tuân thủ. Không thể suy ra mọi driver, broker hoặc API bên ngoài đều chậm lại đúng theo \`request(n)\` nếu không kiểm chứng.
+Reactive Streams defines a **request(n)** protocol allowing subscribers to signal demand for more items. This supports **backpressure** provided the source and intermediate stages actually honor it. Never assume every driver, broker, or external API slows down properly according to `request(n)` without verifying.
 
-### 2.4. So sánh ngay trên hợp đồng repository
+### 2.4. Direct Comparison on Repository Contracts
 
-| Tiêu chí | Đồng bộ (blocking thường gặp) | Bất đồng bộ | Reactive |
+| Criterion | Synchronous (commonly blocking) | Asynchronous | Reactive |
 |---|---|---|---|
-| Kết quả | \`T\`, \`Optional<T>\` hoặc exception | \`CompletionStage<T>\`, callback | \`Mono<T>\`, \`Flux<T>\`, \`Publisher<T>\` |
-| Thời điểm trả về lời gọi | Sau khi xong thao tác | Trả về handle kết quả tương lai | Thường trả về mô tả pipeline |
-| Số kết quả tự nhiên | Một lần gọi/một collection đã lấy | Chủ yếu một completion; có thể kết hợp nhiều lần | 0..1 hoặc 0..N, có luồng dài |
-| Thread chờ I/O | Có, nếu API blocking | Không nhất thiết; phụ thuộc driver và triển khai | Có thể tránh nếu toàn bộ đường I/O non-blocking |
-| Điều phối | \`try/catch\`, gọi tuần tự | \`thenCompose\`, \`allOf\`, \`handle\` | \`map\`, \`flatMap\`, \`concatMap\`, \`onErrorResume\` |
-| Quản lý lưu lượng | Bounded executor/pool, queue, timeout | Giới hạn in-flight, queue, executor | Demand, bounded concurrency, prefetch, backpressure |
-| Độ phức tạp | Thấp đến vừa | Vừa, tăng khi ghép nhiều tác vụ | Cao hơn nếu cả pipeline, transaction và tracing chưa quen |
+| Result | `T`, `Optional<T>`, or exception | `CompletionStage<T>`, callback | `Mono<T>`, `Flux<T>`, `Publisher<T>` |
+| When call returns | After operation finishes | Returns a handle to future completion | Usually returns a pipeline description |
+| Natural result count | Single call / already-fetched collection | Primarily one completion; composable across multiple | 0..1 or 0..N, including long-lived streams |
+| Thread waits on I/O | Yes, if API is blocking | Not necessarily; depends on driver and implementation | Avoidable if the entire I/O path is non-blocking |
+| Composition | `try/catch`, sequential calls | `thenCompose`, `allOf`, `handle` | `map`, `flatMap`, `concatMap`, `onErrorResume` |
+| Load management | Bounded executor/pool, queues, timeouts | In-flight limits, queues, executors | Demand, bounded concurrency, prefetch, backpressure |
+| Complexity | Low to moderate | Moderate, grows when composing many tasks | Higher if team is unfamiliar with pipelines, transactions, and tracing |
 
-**Async không đồng nghĩa với reactive.** Một \`CompletionStage\` phản ánh một kết quả tương lai; một \`Publisher\` còn định nghĩa việc phát nhiều phần tử, nhu cầu từ subscriber, hoàn tất và hủy subscription. Đồng thời, “event-driven” qua Kafka/Redis Streams/broker là một vấn đề kiến trúc khác: việc có thông điệp và consumer độc lập **không tự bắt buộc** mã Java phải dùng Reactor.
+**Async is not synonymous with reactive.** A `CompletionStage` models a single future result; a `Publisher` additionally defines multi-item emission, subscriber demand, completion, and subscription cancellation. Meanwhile, “event-driven” messaging via Kafka/Redis Streams/brokers is a separate architectural concern: having independent messages and consumers **does not compel** Java code to use Reactor.
 
-## 3. Điều xảy ra với thread trong mỗi mô hình
+## 3. What Happens to Threads in Each Model
 
 ~~~mermaid
 flowchart TB
-    subgraph S["Đồng bộ với blocking driver"]
-        S1["HTTP worker thread"] --> S2["Gọi repository"]
-        S2 --> S3["Chờ database I/O trên thread đó"]
-        S3 --> S4["Xử lý kết quả và trả response"]
+    subgraph S["Synchronous with blocking driver"]
+        S1["HTTP worker thread"] --> S2["Call repository"]
+        S2 --> S3["Wait for database I/O on that thread"]
+        S3 --> S4["Process result and return response"]
     end
-    subgraph A["Bất đồng bộ với non-blocking driver"]
-        A1["HTTP handler"] --> A2["Khởi tạo thao tác async"]
-        A2 --> A3["Thread handler có thể trả về pool"]
+    subgraph A["Asynchronous with non-blocking driver"]
+        A1["HTTP handler"] --> A2["Initiate async operation"]
+        A2 --> A3["Handler thread can return to pool"]
         A2 --> A4["I/O completion callback"]
-        A4 --> A5["Tiếp tục xử lý kết quả"]
+        A4 --> A5["Continue processing result"]
     end
     subgraph R["Reactive end-to-end"]
-        R1["HTTP handler tạo Publisher"] --> R2["Framework subscribe"]
-        R2 --> R3["Driver phát dữ liệu theo tín hiệu"]
-        R3 --> R4["Operator biến đổi / giới hạn demand"]
-        R4 --> R5["Framework trả response / stream"]
+        R1["HTTP handler creates Publisher"] --> R2["Framework subscribes"]
+        R2 --> R3["Driver emits data per demand"]
+        R3 --> R4["Operators transform / bound demand"]
+        R4 --> R5["Framework writes response / stream"]
     end
 ~~~
 
-Sơ đồ cho thấy mô hình điều phối, không quy định chính xác mỗi callback chạy trên thread nào. Với reactive, **operator không mặc định chạy trên thread riêng**; \`publishOn\` và \`subscribeOn\` ảnh hưởng scheduling theo quy tắc của framework. Java virtual threads cũng có thể làm cách viết blocking chịu tải đồng thời hiệu quả hơn trong một số ứng dụng, nhưng không xóa giới hạn connection pool, database capacity hoặc hành vi pinning/blocking của thư viện.
+The diagram illustrates orchestration models rather than prescribing which exact thread runs each callback. In reactive code, **operators do not run on separate threads by default**; `publishOn` and `subscribeOn` affect scheduling per framework rules. Java virtual threads can also allow blocking code to handle higher concurrency in some applications, yet they do not remove connection pool limits, database capacity bounds, or library pinning/blocking behavior.
 
-**Tài nguyên thường là nút thắt thực:** connection tới database, RAM cho kết quả, CPU deserialization, disk I/O, network, số truy vấn cùng lúc và queue. Việc giảm số thread đang chờ có thể cải thiện mật độ đồng thời, nhưng không tăng vô hạn năng lực xử lý của database.
+**Real bottlenecks are usually shared resources:** database connections, RAM for results, deserialization CPU, disk I/O, network, concurrent queries, and queues. Reducing waiting threads improves concurrency density, not infinite database throughput.
 
-### 3.1. Ví dụ quy đổi năng lực đồng thời
+### 3.1. Example Concurrency Capacity Calculation
 
-Giả sử hệ thống ổn định hoàn tất 2.000 thao tác đọc/giây; mỗi thao tác tồn tại trung bình 75 ms trong phạm vi đo.
+Suppose a steady-state system completes 2,000 reads/second, and each operation remains in the measured boundary for 75 ms on average.
 
 \[
-N \approx \lambda W = 2.000 \times 0{,}075 = 150
+N \approx \lambda W = 2,000 \times 0.075 = 150
 \]
 
-Theo định luật Little, có khoảng **150 thao tác đang ở trong hệ thống trung bình**. Với blocking driver, số thao tác có thể bị giới hạn bởi worker và connection. Với async/reactive, số thread đang chờ có thể ít hơn nhưng **150 thao tác vẫn chiếm tài nguyên ở driver và database**. Đây là quan hệ của giá trị trung bình khi hệ ổn định, không phải cách dự đoán p99 hoặc cấu hình chính xác pool size.
+By Little's Law, roughly **150 operations are in flight in the system on average**. With a blocking driver, concurrent operations may be capped by workers and connections. With async/reactive, fewer threads may be parked waiting, yet **150 operations still occupy resources in the driver and database**. This relates steady-state averages; it does not predict p99 latency or give an exact pool-size formula.
 
-Nếu tăng từ 2.000 lên 10.000 thao tác/giây mà database chỉ hoàn tất được 3.000, hàng đợi sẽ tăng hoặc yêu cầu bị từ chối. Chuyển sang \`Flux\` không tự làm biến mất giới hạn này; cần **admission control, bounded concurrency và backpressure**.
+If traffic jumps from 2,000 to 10,000 operations/second while the database can complete only 3,000, queues will grow or requests will be rejected. Switching to `Flux` does not erase that limit; you need **admission control, bounded concurrency, and backpressure**.
 
-## 4. Chọn theo luồng nghiệp vụ thay vì theo tên framework
+## 4. Choosing by Business Flow Rather Than Framework Name
 
-### 4.1. Trường hợp thường phù hợp với đồng bộ
+### 4.1. When Synchronous Often Fits Best
 
-Ví dụ một API quản trị nội bộ có vài trăm request/s; mỗi request đọc một bản ghi theo ID, kiểm tra quyền và cập nhật một aggregate qua transaction đơn giản. Spring MVC + repository đồng bộ có thể phù hợp vì:
+Consider an internal admin API handling a few hundred requests/s, where each request reads one record by ID, checks permissions, and updates an aggregate via a straightforward transaction. Spring MVC + synchronous repositories fit well because:
 
-- Mã tuần tự tương ứng trực tiếp với trình tự nghiệp vụ.
-- Transaction, exception handling, tracing và debugging được tổ chức theo call stack quen thuộc.
-- Nhóm phát triển đã có vận hành và kiểm thử cho đường đồng bộ.
-- Tải thực tế vẫn đạt SLO với pool và số kết nối phù hợp.
+- Sequential code mirrors business sequencing directly.
+- Transactions, exception handling, tracing, and debugging follow familiar call stacks.
+- The team already has operational and testing practices for synchronous paths.
+- Real traffic meets SLOs with appropriate pool and connection settings.
 
-Tối ưu nên bắt đầu từ **khóa/index, số round trip, kết quả trả về, timeout và pool**. Chọn reactive chỉ vì muốn giảm vài mili giây của một truy vấn vốn đã nhanh thường không giải quyết đúng vấn đề.
+Optimization should start with **keys/indexes, round-trip counts, payload size, timeouts, and pools**. Picking reactive just to shave a few milliseconds off an already fast query rarely solves the real problem.
 
-### 4.2. Trường hợp bất đồng bộ có lợi
+### 4.2. When Asynchronous Helps
 
-Một use case cần gọi nhiều hệ lưu trữ **độc lập** để dựng một màn hình tổng hợp. Dùng async client cho phép các I/O xảy ra chồng lấp, rồi ghép kết quả khi tất cả hoàn tất.
+A use case needs to query multiple **independent** stores to assemble a composite view. Using an async client allows I/O calls to overlap, then merges results once all finish.
 
-Ví dụ: lấy tồn kho từ một service và giá tham khảo từ một cache trong cùng yêu cầu. Nếu hai lượt đọc không phụ thuộc nhau, \`thenCombine\` có thể giảm thời gian chờ so với gọi nối tiếp. Tuy nhiên:
+For example: fetching stock from one service and reference pricing from a cache in the same request. If the two reads are independent, `thenCombine` can lower wait latency compared to sequential calls. However:
 
-- Phải xác định phần nào **thật sự độc lập**; nếu dữ liệu cần cùng thời điểm nhất quán, gọi song song có thể sai nghiệp vụ.
-- Mỗi nhánh phải có timeout và phân loại lỗi.
-- Concurrency phải có giới hạn; tạo vô hạn future có thể gây quá tải.
-- Nếu cả hai nhánh blocking nhưng được đưa lên pool riêng, cần đo lợi ích sau khi tính chi phí thread và queue.
+- Verify which parts are **truly independent**; if data must reflect the same consistent point in time, parallel reads may be wrong for the business.
+- Every branch needs a timeout and error classification.
+- Concurrency must be bounded; spawning unbounded futures can overload systems.
+- If both branches are blocking and offloaded to separate pools, measure net gains after accounting for thread and queue overhead.
 
-### 4.3. Trường hợp reactive có lợi
+### 4.3. When Reactive Helps
 
-Reactive phù hợp khi **đường xử lý** có nhiều công việc I/O non-blocking, lượng yêu cầu đồng thời cao, hoặc cần xử lý kết quả **theo luồng**:
+Reactive fits when the **execution path** involves heavy non-blocking I/O, high concurrency, or **streaming** data processing:
 
-- HTTP streaming/SSE/WebSocket nhận các cập nhật liên tục.
-- Tiêu thụ một change stream từ MongoDB hoặc một nguồn sự kiện có thể cung cấp Publisher.
-- Truy vấn nhiều trang dữ liệu, xử lý từng phần và truyền kết quả dần thay vì gom tất cả vào RAM.
-- Một dịch vụ WebFlux đã dùng reactive end-to-end, với các adapter có driver reactive tương ứng.
+- HTTP streaming/SSE/WebSockets pushing continuous updates.
+- Consuming a MongoDB change stream or event source exposing a Publisher.
+- Querying multi-page datasets, processing incrementally, and streaming results instead of buffering everything in RAM.
+- A WebFlux service already running reactive end-to-end with adapters backed by matching reactive drivers.
 
-Những tình huống này **có thể** được giải bằng async hoặc kiến trúc sự kiện khác; reactive là lựa chọn tốt khi hợp đồng Publisher và backpressure đem lại lợi ích thực, đồng thời nhóm có năng lực quản lý cancellation, lỗi và quan sát pipeline.
+These scenarios **can** also be solved with async or other event-driven architectures; reactive shines when Publisher contracts and backpressure bring tangible benefits and the team can handle cancellation, errors, and pipeline observability.
 
-### 4.4. Bảng định hướng lựa chọn
+### 4.4. Selection Guide Table
 
-| Nhu cầu / ràng buộc | Hướng ưu tiên ban đầu | Cần xác minh trước khi chốt |
+| Requirement / constraint | Initial preference | Verify before committing |
 |---|---|---|
-| CRUD đơn giản, tải vừa, transaction tuyến tính | **Đồng bộ** | p99, pool, query plan và khả năng vận hành |
-| Nhiều I/O độc lập cần ghép một kết quả | **Async** | Driver thật sự non-blocking hay dùng worker pool, giới hạn in-flight |
-| HTTP streaming hoặc change stream lâu dài | **Reactive/streaming** | Demand, cancellation, resume token, độ bền và backlog |
-| Workload batch lớn cần giới hạn đồng thời | **Async có giới hạn** hoặc **reactive** | Tổng thao tác hữu ích/giây, memory, lỗi từng phần, retry |
-| Tầng HTTP và repository đã reactive toàn bộ | **Reactive end-to-end** | Không có blocking ẩn, transaction/context propagation |
-| Phụ thuộc SDK chỉ có API blocking | **Đồng bộ** hoặc bridge có bounded scheduler | Queue, timeout, worker capacity; không gọi blocking trên event loop |
-| Cần phát sự kiện sau commit và cập nhật read model | **Event-driven**, bên trong consumer tùy sync/async/reactive | Outbox, delivery semantics, idempotency, thứ tự, replay |
+| Simple CRUD, moderate load, linear transactions | **Synchronous** | p99, pools, query plans, and operability |
+| Multiple independent I/O calls merged into one result | **Async** | Whether driver is truly non-blocking or uses worker pools, in-flight bounds |
+| HTTP streaming or long-lived change streams | **Reactive/streaming** | Demand, cancellation, resume tokens, durability, and backlogs |
+| Large batch workloads needing bounded concurrency | **Bounded async** or **reactive** | Useful ops/sec, memory, partial failures, retries |
+| HTTP and repository layers already fully reactive | **Reactive end-to-end** | Zero hidden blocking, transaction/context propagation |
+| Dependent on an SDK with blocking-only APIs | **Synchronous** or bounded-scheduler bridge | Queues, timeouts, worker capacity; never block event loops |
+| Post-commit event emission and read-model updates | **Event-driven**, consumer internal style sync/async/reactive | Outbox, delivery semantics, idempotency, ordering, replay |
 
-Đây là **điểm xuất phát**, không phải quy tắc bắt buộc. Một ứng dụng có thể dùng repository đồng bộ cho phần command và reactive read model cho một luồng dữ liệu khác nếu ranh giới được thiết kế rõ và kiểm thử đầy đủ.
+These are **starting points**, not rigid mandates. An application can use synchronous repositories for commands and reactive read models for another stream if boundaries are cleanly designed and thoroughly tested.
 
-## 5. Chọn driver/API cho từng kho NoSQL
+## 5. Choosing Drivers/APIs for Each NoSQL Store
 
-Một database có thể có nhiều kiểu client. Điều quan trọng là chọn đúng **API, phiên bản thư viện, tính năng cần dùng và cơ chế thực thi**.
+A database can have multiple client styles. What matters is choosing the right **API, library version, needed features, and execution model**.
 
-| Kho dữ liệu | Đồng bộ | Bất đồng bộ | Reactive/streaming | Lưu ý thiết kế |
+| Datastore | Synchronous | Asynchronous | Reactive/streaming | Design notes |
 |---|---|---|---|---|
-| **MongoDB** | MongoDB Java Sync Driver, Spring Data \`MongoTemplate\` | Async interface/callback tùy driver và thế hệ API; có thể dùng bridge nếu cần | MongoDB Reactive Streams Driver, Spring Data \`ReactiveMongoTemplate\` | Tách rõ sync client và reactive client; kiểm tra transaction/session, change stream, pool và mức read/write concern |
-| **Redis** | Jedis hoặc Lettuce sync API, Spring Data Redis | Lettuce async API (\`RedisFuture\` / \`CompletionStage\`) | Lettuce reactive API, Spring Data Reactive Redis | Redis command có thể nhanh nhưng hot key, eviction và cache miss vẫn ảnh hưởng p99 |
-| **Cassandra** | Java Driver với \`CqlSession.execute\` | \`CqlSession.executeAsync\` trả \`CompletionStage<AsyncResultSet>\` | Reactive API hoặc adapter Reactor tùy driver/thư viện | Prepared statement, paging, partition key, consistency level và giới hạn in-flight |
-| **Neo4j** | Neo4j Java Driver sync API | API bất đồng bộ theo phiên bản driver và abstraction sử dụng | Neo4j reactive API hoặc Spring Data Neo4j reactive repository | Giữ transaction/session đúng vòng đời; consume đầy đủ kết quả và đo chi phí duyệt đồ thị |
+| **MongoDB** | MongoDB Java Sync Driver, Spring Data `MongoTemplate` | Async interfaces/callbacks depending on driver and API generation; bridge if needed | MongoDB Reactive Streams Driver, Spring Data `ReactiveMongoTemplate` | Keep sync and reactive clients clearly separated; check transactions/sessions, change streams, pools, and read/write concerns |
+| **Redis** | Jedis or Lettuce sync API, Spring Data Redis | Lettuce async API (`RedisFuture` / `CompletionStage`) | Lettuce reactive API, Spring Data Reactive Redis | Redis commands are fast, yet hot keys, eviction, and cache misses still impact p99 |
+| **Cassandra** | Java Driver with `CqlSession.execute` | `CqlSession.executeAsync` returning `CompletionStage<AsyncResultSet>` | Reactive APIs or Reactor adapters depending on driver/library | Prepared statements, paging, partition keys, consistency levels, and in-flight limits |
+| **Neo4j** | Neo4j Java Driver sync API | Async APIs per driver version and chosen abstraction | Neo4j reactive API or Spring Data Neo4j reactive repositories | Manage transaction/session lifecycles properly; consume full results and measure graph traversal costs |
 
-Tính năng cụ thể thay đổi theo **phiên bản driver**. Khi triển khai, kiểm tra tài liệu API của phiên bản đang dùng và khả năng tích hợp với Spring Framework/Boot trong dự án; bảng chỉ nêu các hướng công nghệ, không phải cam kết mọi phương thức đều có trong mọi phiên bản.
+Exact features vary by **driver version**. During implementation, consult API documentation for your exact version and Spring Framework/Boot integration support; the table highlights technological directions rather than guaranteeing every method exists in every release.
 
-### Ranh giới kiến trúc nên bộc lộ hợp đồng hoàn tất
+### Architectural Boundaries Should Expose Completion Contracts
 
-Ví dụ cùng nhu cầu đọc một đơn hàng:
+Example for the same need to read an order:
 
 ~~~java
 import java.util.Optional;
@@ -193,13 +193,13 @@ interface ReactiveOrderReader {
 }
 ~~~
 
-Ba port tách riêng để minh họa **semantics**; không cần tạo đồng thời cả ba trong mỗi dự án. \`Optional.empty()\` biểu diễn không tìm thấy trong API đồng bộ/async; \`Mono.empty()\` tương ứng ở reactive. Lỗi I/O phải giữ là lỗi I/O, không được bị chuyển thành “không tìm thấy”.
+These three separate ports illustrate **semantics**; you do not create all three in every project. `Optional.empty()` represents not-found in sync/async APIs; `Mono.empty()` corresponds to it in reactive. I/O errors must remain I/O errors rather than being converted into “not found.”
 
-Nếu controller trả \`Mono<ResponseEntity<OrderView>>\`, một port trả \`Mono<OrderView>\` sẽ tích hợp trực tiếp hơn. Nếu command handler cần thực thi transaction đồng bộ với \`MongoTemplate\`, chọn blocking port có thể đơn giản và ít chuyển đổi hơn.
+If a controller returns `Mono<ResponseEntity<OrderView>>`, a port returning `Mono<OrderView>` integrates more directly. If a command handler executes synchronous transactions with `MongoTemplate`, choosing a blocking port can be simpler with fewer conversions.
 
-## 6. Ví dụ Java: truy cập đồng bộ bằng MongoDB
+## 6. Java Example: Synchronous Access with MongoDB
 
-Đoạn minh họa dùng Spring Data MongoDB, với \`MongoTemplate\` và entity ánh xạ từ collection. Lời gọi \`findById\` là **blocking**; phương thức chỉ trả về khi có kết quả hoặc lỗi.
+This illustration uses Spring Data MongoDB with `MongoTemplate` and an entity mapped to a collection. Calling `findById` is **blocking**; the method returns only when a result or error arrives.
 
 ~~~java
 import java.util.Optional;
@@ -228,15 +228,15 @@ final class MongoBlockingOrderReader implements BlockingOrderReader {
 }
 ~~~
 
-Ưu điểm: luồng điều khiển ngắn; exception được truyền theo call stack. Driver và connection pool nên được **tạo một lần, quản lý qua dependency injection**, không tạo \`MongoClient\` mới cho mỗi request.
+Advantages: short control flow; exceptions propagate naturally up the call stack. Drivers and connection pools should be **created once and managed via dependency injection**, never instantiating a new `MongoClient` per request.
 
-Một ứng dụng phục vụ 5.000 request/s bằng blocking driver có thể vẫn đáp ứng tốt nếu thread pool, tài nguyên database và truy vấn phù hợp. Nếu hàng đợi connection tăng, tối ưu \`_id\` lookup hoặc kích thước pool có thể tác động lớn hơn việc đổi sang reactive.
+An application serving 5,000 requests/s with a blocking driver can still perform well if thread pools, database resources, and queries are sized properly. If connection wait queues grow, optimizing `_id` lookups or pool sizes often helps more than switching to reactive.
 
-**Chú ý transaction:** với nhiều thao tác MongoDB cần nguyên tử cùng nhau, transaction phải được quản lý bằng session/transaction manager đúng cấu hình. Việc một phương thức Java gọi tuần tự hai lệnh \`save\` **không tự khiến chúng cùng một transaction**.
+**Transaction note:** for multiple MongoDB operations needing atomicity together, transactions must be managed via properly configured sessions/transaction managers. Calling two `save` commands sequentially in a Java method **does not automatically place them in one transaction**.
 
-## 7. Ví dụ Java: bất đồng bộ thật sự qua Redis Lettuce
+## 7. Java Example: True Asynchronous Access via Redis Lettuce
 
-Lettuce cung cấp các lệnh bất đồng bộ trả về \`RedisFuture\` (tương thích \`CompletionStage\`). Ví dụ sau đọc tóm tắt đơn theo key, xử lý rỗng và ánh xạ thành kết quả nghiệp vụ:
+Lettuce provides async commands returning `RedisFuture` (compatible with `CompletionStage`). The following reads an order summary by key, handles empty values, and maps to a business result:
 
 ~~~java
 import java.util.Optional;
@@ -262,9 +262,9 @@ final class RedisAsyncOrderStatusReader {
 }
 ~~~
 
-Ở đây \`commands.get(key)\` bắt đầu thao tác bất đồng bộ thông qua client. \`thenApply\` được gọi khi có kết quả, không cần một thread riêng chỉ để đợi Redis. Hãy quản lý kết nối Lettuce như một dependency dùng chung phù hợp với cấu hình ứng dụng.
+Here `commands.get(key)` initiates an async operation via the client. `thenApply` runs when the result arrives, without needing a dedicated thread parked waiting on Redis. Manage the Lettuce connection as a shared dependency aligned with application configuration.
 
-**Ghép nhiều I/O độc lập** có thể dùng \`thenCombine\`:
+**Combining independent I/O operations** can use `thenCombine`:
 
 ~~~java
 CompletionStage<Optional<OrderView>> fromCache =
@@ -280,24 +280,24 @@ CompletionStage<String> combined = fromCache.thenCombine(
 );
 ~~~
 
-Đoạn ghép là minh họa **chỉ hợp lệ nếu hai nguồn không cần được đọc tại cùng một thời điểm nhất quán**. Không nên dùng bản tóm tắt từ cache để đưa ra quyết định nghiệp vụ về thanh toán, phân quyền hoặc tồn kho khi nguồn mới là nơi có thẩm quyền.
+This snippet is valid **only if the two sources do not need to be read at the same consistent point in time**. Never use a cached summary to make business decisions on payments, permissions, or inventory when an authoritative source must be consulted.
 
-### 7.1. Chuỗi bất đồng bộ dễ gặp lỗi ở đâu?
+### 7.1. Where Do Async Chains Commonly Go Wrong?
 
-\`thenApply\` biến đổi giá trị ngay trên một completion; \`thenCompose\` phù hợp khi bước sau cũng trả một \`CompletionStage\`. Tránh dùng \`join()\`/\`get()\` trong đoạn async điều phối vì nó biến nơi gọi thành điểm chờ blocking.
+`thenApply` transforms a value directly upon completion; `thenCompose` fits when the next step also returns a `CompletionStage`. Avoid calling `join()`/`get()` inside async orchestration, as that turns the caller into a blocking wait point.
 
-Đặc biệt:
+In particular:
 
-- **Timeout** của Future thường là quyết định phía client. Việc hoàn tất exceptionally hoặc cancel không bảo đảm lệnh server đã bị hủy; một lệnh ghi có thể đã được áp dụng.
-- **Retry** chỉ an toàn khi phân loại lỗi và kiểm tra tính idempotent. Đừng tự động thử lại lệnh tăng bộ đếm, chuyển tiền hoặc ghi tạo mới không có khóa chống lặp.
-- **Callback nặng CPU** có thể chiếm thread callback hoặc event loop của driver. Cần tách tác vụ CPU nặng sang executor phù hợp và kiểm soát hàng đợi.
-- **Gộp nhiều Future** phải giới hạn số thao tác đang chờ. Tạo 100.000 future không tương đương với xử lý 100.000 lệnh hữu ích cùng lúc.
+- **Timeouts** on a Future are typically client-side decisions. Completing exceptionally or cancelling does not guarantee the server command was aborted; a write command may already have been applied.
+- **Retries** are safe only after classifying errors and verifying idempotency. Never auto-retry counter increments, transfers, or new-record creates lacking deduplication keys.
+- **CPU-heavy callbacks** can stall driver callback threads or event loops. Offload heavy CPU work to dedicated executors and bound queues.
+- **Fanning out many Futures** must bound in-flight operations. Creating 100,000 futures does not equate to usefully executing 100,000 commands simultaneously.
 
-Lettuce \`RedisAsyncCommands\` là ví dụ về client async, nhưng **không phải mọi phương thức trả Future đều dùng I/O non-blocking**; phải xem cách driver thực thi.
+Lettuce `RedisAsyncCommands` is an example of an async client, yet **not every method returning a Future uses non-blocking I/O**; always verify how the driver executes it.
 
-## 8. Ví dụ Java: truy cập reactive bằng Spring Data MongoDB
+## 8. Java Example: Reactive Access with Spring Data MongoDB
 
-Giả sử API dùng Spring WebFlux và truy vấn đơn hàng từ MongoDB thông qua \`ReactiveMongoTemplate\`. Adapter trả về \`Mono<OrderView>\`:
+Suppose an API uses Spring WebFlux and queries orders from MongoDB through `ReactiveMongoTemplate`. The adapter returns `Mono<OrderView>`:
 
 ~~~java
 import java.time.Duration;
@@ -320,9 +320,9 @@ final class MongoReactiveOrderReader implements ReactiveOrderReader {
 }
 ~~~
 
-Với MongoDB Reactive Streams Driver bên dưới, pipeline không cần chặn HTTP event loop để chờ kết quả. \`Mono.empty()\` cho biết không có đơn tương ứng; \`timeout\` phát lỗi khi vượt thời gian quy định, nhưng **không khẳng định database chưa thực thi xong**.
+With the MongoDB Reactive Streams Driver underneath, the pipeline avoids blocking the HTTP event loop waiting for results. `Mono.empty()` signals no matching order; `timeout` emits an error once the duration elapses, yet **does not prove the database stopped executing**.
 
-Controller có thể diễn giải đầy đủ thành HTTP response:
+The controller can translate it directly into an HTTP response:
 
 ~~~java
 import org.springframework.http.ResponseEntity;
@@ -350,13 +350,13 @@ final class OrderController {
 }
 ~~~
 
-Framework sẽ subscribe vào \`Mono\` trả về. **Không gọi \`subscribe()\` thủ công bên trong service** để tạo tác vụ “chạy nền” không được quản lý: làm vậy dễ mất error handling, trace, transaction context và khả năng trả tín hiệu hoàn tất lên caller.
+The framework subscribes to the returned `Mono`. **Never call `subscribe()` manually inside a service** to spawn unmanaged “background” tasks: doing so loses error handling, tracing, transaction context, and completion signaling back to callers.
 
-Đoạn mã ở các phần 5–8 là các mảnh ví dụ để so sánh; khi tích hợp cần khai báo dependency, cấu hình driver/bean, xác thực dữ liệu đầu vào và xử lý exception thành HTTP status phù hợp.
+The snippets in sections 5–8 are fragments for comparison; real integration requires declaring dependencies, configuring drivers/beans, validating input data, and mapping exceptions to appropriate HTTP statuses.
 
-### 8.1. Phân biệt Mono và Flux
+### 8.1. Distinguishing Mono and Flux
 
-\`Mono<OrderView>\` đại diện cho tối đa một đơn, phù hợp \`findById\`. Một truy vấn danh sách có thể trả \`Flux<OrderView>\`, cho phép tiêu thụ theo từng phần:
+`Mono<OrderView>` represents at most one order, fitting `findById`. A list query can return `Flux<OrderView>`, allowing incremental consumption:
 
 ~~~java
 import org.springframework.data.domain.Sort;
@@ -379,15 +379,15 @@ Flux<OrderView> recentOrders(
 }
 ~~~
 
-Ví dụ giả định collection \`orders\` có trường \`customerId\`, \`createdAt\` và index phù hợp; entity cần khai báo/ánh xạ các trường cần thiết trong ứng dụng thật. \`limit(100)\` giữ kích thước kết quả hữu hạn. Khi yêu cầu phân trang ổn định, nên thêm khóa phụ (chẳng hạn \`_id\`) vào sort và xây cursor phù hợp.
+This example assumes the `orders` collection has `customerId`, `createdAt`, and a supporting index; real entities must declare/map all required fields. `limit(100)` keeps result sizes finite. When stable pagination is required, add a tie-breaker key (such as `_id`) to the sort and design an appropriate cursor.
 
-\`Flux\` **không tự làm truy vấn rẻ hơn**. Database vẫn phải thực hiện phần việc cần thiết để lọc/sắp xếp; driver có thể fetch theo batch và duy trì buffer. Cần đo memory, lượng dữ liệu fetch và độ trễ đến phần tử đầu tiên cũng như tổng thời gian hoàn tất.
+`Flux` **does not make queries cheaper by itself**. The database still performs all work needed to filter/sort; the driver fetches in batches and maintains buffers. Measure memory, bytes fetched, time-to-first-item, and total completion time.
 
-## 9. Backpressure: kiểm soát khi nguồn nhanh hơn nơi tiêu thụ
+## 9. Backpressure: Controlling Flow When Producers Outpace Consumers
 
-Giả sử MongoDB change stream hoặc luồng sự kiện đưa dữ liệu đến nhanh hơn khả năng ghi projection vào Cassandra. Nếu consumer cứ nhận không giới hạn rồi giữ mọi phần tử trong RAM, hàng đợi có thể phình to và hệ thống cạn bộ nhớ.
+Suppose a MongoDB change stream or event stream emits items faster than projections can be written to Cassandra. If the consumer keeps pulling unboundedly and holding every item in RAM, queues grow and memory exhausts.
 
-Reactive Streams cung cấp cơ chế subscriber **yêu cầu số lượng phần tử**, còn Reactor có các operator để giới hạn hoạt động đang diễn ra:
+Reactive Streams allows subscribers to **request specific item counts**, and Reactor offers operators to bound in-flight work:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -396,7 +396,7 @@ import reactor.core.publisher.Mono;
 record OrderEvent(String eventId, String orderId, String status) {}
 
 interface ReactiveProjectionWriter {
-    // Adapter phải chống ghi lặp theo eventId hoặc version.
+    // Adapter must guard against duplicate writes by eventId or version.
     Mono<Void> upsertIdempotently(OrderEvent event);
 }
 
@@ -411,110 +411,110 @@ final class ProjectionPipeline {
         return events.flatMap(
             event -> writer.upsertIdempotently(event)
                 .thenReturn(event),
-            16, // số inner publisher đang chạy tối đa
-            1   // prefetch cho mỗi inner publisher
+            16, // max concurrent inner publishers
+            1   // prefetch per inner publisher
         );
     }
 }
 ~~~
 
-Ở đây \`flatMap\` cho phép nhiều ghi cùng lúc và có thể phát kết quả **khác thứ tự input**. Nếu thứ tự theo từng aggregate có ý nghĩa, cần tổ chức partition/key, hoặc dùng \`concatMap\`/điều phối theo key khi phù hợp. \`flatMapSequential\` giữ thứ tự kết quả nhưng vẫn có bộ nhớ đệm và các đánh đổi khác.
+Here `flatMap` permits concurrent writes and may emit results **out of input order**. If per-aggregate ordering matters, partition/key streams or use `concatMap`/keyed dispatch where appropriate. `flatMapSequential` preserves emission order at the cost of buffering and other trade-offs.
 
-**Giới hạn 16** chỉ quản lý số inner publisher đồng thời trong pipeline; nó không tự bảo đảm broker, socket hay database có cùng giới hạn. Cần kiểm tra:
+**The limit of 16** bounds only concurrent inner publishers inside the pipeline; it does not automatically mean the broker, socket, or database shares that bound. Verify:
 
-- Nguồn có tôn trọng demand hay tiếp tục đẩy dữ liệu vào một queue riêng?
-- Driver writer có giới hạn connection/in-flight requests riêng không?
-- Buffer, prefetch, concurrency và chính sách xử lý overflow được thiết lập thế nào?
-- Khi consumer chết, offset/resume token/ack đã được ghi bền ở đâu?
-- Nếu ghi một phần rồi mất kết nối, retry có idempotent không?
+- Does the source honor demand, or does it keep pushing into an internal queue?
+- Does the writer driver have its own connection/in-flight request bounds?
+- How are buffers, prefetch, concurrency, and overflow policies configured?
+- If the consumer crashes, where are offsets/resume tokens/acks durably stored?
+- If a write partially completes before disconnect, are retries idempotent?
 
-**Không dùng \`onBackpressureBuffer()\` không giới hạn như biện pháp mặc định.** Một buffer chỉ dời vấn đề từ tốc độ xử lý sang tiêu thụ RAM; cần giới hạn, chính sách từ chối hoặc cơ chế giữ backlog bền vững ở broker/nguồn.
+**Never use unbounded `onBackpressureBuffer()` as a default fix.** An unbounded buffer merely shifts the bottleneck from throughput into RAM exhaustion; establish limits, rejection policies, or durable backlogs at the broker/source.
 
-### 9.1. Luồng kết quả khác luồng sự kiện
+### 9.1. Query Result Streams Differ from Event Streams
 
-Hai dạng dễ bị nhầm:
+Two forms easily confused:
 
-1. **Streaming query result:** database đã có dữ liệu; client nhận từng batch/phần tử. Ví dụ truy vấn danh sách đơn hàng thành \`Flux<OrderView>\`. Luồng có điểm kết thúc.
-2. **Change/event stream:** client nhận các thay đổi liên tục theo thời gian. Ví dụ MongoDB change stream hoặc consumer Redis Streams. Luồng có thể không kết thúc và cần lưu mốc tiêu thụ để tiếp tục sau sự cố.
+1. **Streaming query results:** data already sits in the database; client receives batches/items—e.g., querying orders as `Flux<OrderView>`. The stream has an end.
+2. **Change/event streams:** client receives continuous changes over time—e.g., MongoDB change streams or Redis Streams consumers. The stream may be unbounded and requires durable consumption checkpoints to resume after failures.
 
-Với change stream, **subscription không thay thế chiến lược checkpoint/resume token**. Nếu stream phục vụ projection bền vững, phải xác định lúc nào tiến độ được xác nhận so với lúc nào ghi projection thành công.
+For change streams, **subscription alone does not replace a checkpoint/resume-token strategy**. If a stream feeds durable projections, define when progress is committed relative to when projection writes succeed.
 
-## 10. Giao dịch và tính nhất quán trong các luồng
+## 10. Transactions and Consistency Across Flows
 
-### 10.1. Ranh giới transaction
+### 10.1. Transaction Boundaries
 
-Trong Java truyền thống, một transaction đồng bộ có thể được quản lý bằng JDBC hoặc transaction manager gắn với thread. Với MongoDB, Neo4j hoặc các kho có cơ chế transaction, cần dùng **transaction/session tương thích với driver và mô hình thực thi đang chọn**.
+In traditional Java, a synchronous transaction can be managed via JDBC or a thread-bound transaction manager. With MongoDB, Neo4j, or transaction-capable stores, use a **transaction/session compatible with your chosen driver and execution model**.
 
-Reactive có thể lưu ngữ cảnh transaction trong **Reactor Context** thay vì \`ThreadLocal\`. Vì vậy:
+Reactive stacks often store transaction context in **Reactor Context** rather than `ThreadLocal`. Therefore:
 
-- Không giả định \`@Transactional\` với imperative transaction manager sẽ tự bao phủ các thao tác reactive.
-- Dùng transaction manager/reactive operator phù hợp với kho và Spring configuration.
-- Không tạo subscription độc lập trong một transaction pipeline; làm thế có thể tách thao tác ra khỏi ngữ cảnh transaction dự kiến.
-- Với Cassandra, xác định đúng semantics về atomicity/consistency và lightweight transaction nếu dùng điều kiện ghi; không suy ra hành vi ACID đa bản ghi theo mẫu JDBC.
-- Với Redis, một số lệnh là nguyên tử ở cấp lệnh, còn multi-command transaction/script có semantics riêng; async/reactive API không tạo giao dịch xuyên nhiều kho.
+- Do not assume `@Transactional` backed by an imperative transaction manager automatically covers reactive operations.
+- Use reactive transaction managers/operators matching the store and Spring configuration.
+- Never spawn detached subscriptions inside a transaction pipeline; doing so detaches work from the intended transaction context.
+- For Cassandra, understand exact atomicity/consistency semantics and lightweight transactions when using conditional writes; do not assume JDBC-style multi-row ACID behavior.
+- For Redis, individual commands have per-command atomicity, while multi-command transactions/scripts follow Redis semantics; async/reactive APIs do not create cross-store transactions.
 
-**Bất đồng bộ không có nghĩa giao dịch phân tán.** Ghi MongoDB rồi gửi broker hoặc cập nhật Redis là hai nguồn kết quả độc lập nếu không có giao thức phối hợp. Với nhu cầu phát sự kiện sau commit, có thể dùng transactional outbox và consumer idempotent.
+**Asynchronous does not mean distributed transactions.** Writing MongoDB and then sending to a broker or updating Redis are two independent outcomes without a coordination protocol. To emit events post-commit, use transactional outbox and idempotent consumers.
 
-### 10.2. Đọc song song có thể vi phạm bất biến nghiệp vụ
+### 10.2. Parallel Reads Can Violate Business Invariants
 
-Ví dụ dựng một trang dashboard từ số dư và hạn mức. Chạy hai truy vấn async song song có thể rút ngắn thời gian chờ, nhưng nếu dữ liệu phải đại diện cho **cùng một snapshot**, kết quả có thể sai khi hai nguồn cập nhật lệch thời điểm. Cần thiết kế snapshot/version hoặc đường đọc có nguồn chịu trách nhiệm phù hợp.
+Suppose a dashboard combines balance and credit limit. Running two async queries in parallel shortens wait time, yet if both figures must reflect **the exact same snapshot**, diverging update times across sources can produce inconsistent views. Design snapshots/versions or read paths backed by a consistent authoritative source.
 
-Mô hình thực thi **không quyết định** write concern, read concern, consistency level, isolation hoặc phiên bản dữ liệu. Các bảo đảm đó đến từ kho lưu trữ, topology, cấu hình thao tác và hợp đồng nghiệp vụ.
+Execution models **do not determine** write concern, read concern, consistency level, isolation, or data versioning. Those guarantees come from the storage engine, topology, operation configuration, and business contracts.
 
-## 11. Timeout, cancellation, retry và lỗi: quy định theo kết quả nghiệp vụ
+## 11. Timeouts, Cancellation, Retries, and Errors: Defined by Business Outcomes
 
-### 11.1. Trước tiên phân biệt trạng thái
+### 11.1. Distinguish States First
 
-| Tình huống | Nghĩa của kết quả | Hướng xử lý |
+| Situation | Meaning of outcome | Handling approach |
 |---|---|---|
-| Không tìm thấy dữ liệu | Query hoàn tất, không có bản ghi | \`Optional.empty()\`, \`Mono.empty()\`; có thể trả 404 theo API |
-| Timeout | Client không nhận completion trong hạn | Chưa biết lệnh đã thực thi ở server hay chưa; quan sát và xử lý lại có điều kiện |
-| Mất kết nối | Client không liên lạc được với server | Retry bounded với backoff nếu an toàn, kiểm tra trạng thái khi cần |
-| Xung đột cập nhật/version | Dữ liệu đã đổi hoặc điều kiện không còn đúng | Trả conflict, làm mới dữ liệu hoặc yêu cầu người dùng thử lại |
-| Quá tải | Pool/queue/concurrency vượt ngưỡng | Backpressure, rate limit, từ chối sớm hoặc degrade có kiểm soát |
-| Sai kiểu/schema | Adapter không ánh xạ được dữ liệu | Báo lỗi dữ liệu, kiểm soát migration; không retry vô hạn |
+| Data not found | Query completed, no matching record | `Optional.empty()`, `Mono.empty()`; return 404 per API |
+| Timeout | Client received no completion within budget | Unknown whether server executed command; observe and handle conditionally |
+| Connection lost | Client cannot reach server | Bounded retry with backoff if safe; verify state when needed |
+| Update/version conflict | Data changed or condition no longer holds | Return conflict, refresh data, or prompt user retry |
+| Overload | Pools/queues/concurrency exceeded | Backpressure, rate limiting, fail fast, or controlled degradation |
+| Type/schema mismatch | Adapter cannot map data | Emit data error, manage migrations; do not retry infinitely |
 
-**Cancellation** là tín hiệu không còn quan tâm đến kết quả; nó không chắc chắn rollback một lệnh đã gửi đến database. Nếu client HTTP đóng kết nối giữa lúc ghi đơn hàng, server vẫn có thể đã commit.
+**Cancellation** signals lack of further interest in the result; it does not reliably roll back a command already sent to the database. If an HTTP client closes its connection mid-order-write, the server may still commit.
 
-### 11.2. Retry phải dựa trên idempotency
+### 11.2. Retries Must Rely on Idempotency
 
-Một ví dụ rủi ro:
+A risky example:
 
 ~~~text
-Client -> tăng số lượt xem bằng Redis INCR -> timeout
-Client -> retry INCR                      -> lượt xem có thể tăng hai lần
+Client -> increment view count with Redis INCR -> timeout
+Client -> retry INCR                            -> view count may increment twice
 ~~~
 
-Để tránh lỗi, có thể xác định event ID/command ID và cơ chế deduplication, hoặc chuyển sang thao tác có điều kiện và kết quả có thể kiểm chứng. Với truy vấn read-only, retry thường đơn giản hơn nhưng vẫn cần timeout tổng, giới hạn số lần và tránh tạo tải đột biến khi hệ đang lỗi.
+To avoid this bug, introduce an event ID/command ID with deduplication, or switch to conditional operations with verifiable outcomes. For read-only queries, retries are usually simpler yet still need overall timeouts, attempt caps, and protection against retry storms during outages.
 
-Khi dùng Reactor, \`retryWhen\` hay \`onErrorResume\` **không nên bắt mọi exception để trả dữ liệu mặc định**. Phải phân loại lỗi tạm thời, giới hạn lần retry, có backoff và không biến mất thông tin chẩn đoán. Với \`CompletionStage\`, một stage hoàn tất exceptionally cần được xử lý và gắn vào vòng đời request.
+When using Reactor, `retryWhen` or `onErrorResume` **must not swallow all exceptions to return default data**. Classify transient errors, cap retry counts, apply backoff, and preserve diagnostic details. With `CompletionStage`, handle exceptional completions and bind them to the request lifecycle.
 
-### 11.3. Timeout ở nhiều tầng cần ngân sách chung
+### 11.3. Multi-Layer Timeouts Need a Shared Budget
 
-Giả sử API có SLA 500 ms và cần hai lệnh database nối tiếp. Đặt timeout 500 ms cho từng lệnh có thể khiến tổng thời gian vượt ngân sách. Hãy truyền **deadline hoặc budget còn lại** từ API qua application tới adapter khi cơ chế sử dụng cho phép.
+Suppose an API has a 500 ms SLA and runs two sequential database commands. Setting a 500 ms timeout on each command lets total latency exceed the budget. Propagate a **deadline or remaining budget** from the API through the application to adapters when supported by your stack.
 
-Trong hệ phân tán, cần tách:
+In distributed systems, separate:
 
-- **Server operation timeout** (nếu driver/database hỗ trợ).
+- **Server operation timeout** (where supported by driver/database).
 - **Client request deadline / read timeout**.
 - **Connection acquisition timeout**.
-- **Timeout của toàn bộ API**.
+- **End-to-end API timeout**.
 
-Chúng tác động khác nhau; chỉ tăng timeout để “chữa” p99 thường làm tăng số yêu cầu đang chờ và áp lực tài nguyên.
+Each behaves differently; merely raising timeouts to “fix” p99 increases in-flight wait queues and resource exhaustion.
 
-## 12. Ngăn blocking ẩn khi dùng reactive
+## 12. Preventing Hidden Blocking in Reactive Code
 
-Một lỗi nguy hiểm là gọi repository blocking ngay trên HTTP event-loop:
+A dangerous bug is calling a blocking repository straight on the HTTP event loop:
 
 ~~~java
-// Sai khi blockingStore.findById(...) chạy ngay tại đây:
+// Wrong: blockingStore.findById(...) executes immediately right here:
 Mono<Optional<OrderView>> wrong =
     Mono.just(blockingStore.findById(orderId));
 ~~~
 
-\`Mono.just\` nhận một **giá trị đã được tính**, do đó lời gọi DB được thực hiện ngay trước lúc pipeline được dựng. Nếu mã này chạy trên event loop, nó chặn event loop.
+`Mono.just` accepts an **already computed value**, so the DB call executes eagerly before the pipeline is even assembled. If this code runs on an event loop, it blocks the event loop.
 
-Nếu chưa thể thay driver, có thể tạo bridge có giới hạn:
+If the driver cannot yet be replaced, build a bounded bridge:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -526,117 +526,117 @@ Mono<Optional<OrderView>> bridged = Mono.fromCallable(
     .subscribeOn(Schedulers.boundedElastic());
 ~~~
 
-Đây là cách **dời blocking I/O sang scheduler phù hợp**, vẫn dùng worker thread trong lúc chờ database và chịu giới hạn capacity/queue của scheduler. Cần đo số lượng task đang chờ, timeout và áp lực lên database. Không coi đây là tương đương với một reactive driver thật.
+This **offloads blocking I/O onto a suitable scheduler**, still consuming a worker thread while waiting on the database and subject to scheduler capacity/queue bounds. Monitor queued tasks, timeouts, and database pressure. Never treat this as equivalent to a true reactive driver.
 
-Tương tự, gọi \`.block()\` hoặc \`.toFuture().join()\` trong pipeline WebFlux phá vỡ ý nghĩa non-blocking ở vị trí đó. Trường hợp cần chuyển từ reactive sang imperative nên thực hiện ở **ranh giới rõ ràng**, hiểu tác động đến scheduling, transaction và error propagation.
+Similarly, calling `.block()` or `.toFuture().join()` inside a WebFlux pipeline breaks non-blocking execution at that point. Crossing between reactive and imperative worlds should happen at **explicit boundaries**, with full awareness of scheduling, transactions, and error propagation.
 
-Một số CPU-bound conversion hoặc mã hóa lớn cũng có thể làm bận event loop dù không gọi I/O. Cần profiling trước khi đổi scheduler: việc chuyển thread không miễn phí, và mỗi scheduler có mục đích riêng.
+Heavy CPU-bound conversions or large cryptographic operations can also stall event loops even without I/O. Profile before shifting schedulers: thread switches are not free, and each scheduler serves a specific purpose.
 
-## 13. Quan sát, kiểm thử và đánh giá hiệu quả
+## 13. Observability, Testing, and Performance Evaluation
 
-### 13.1. Mỗi mô hình cần đo cùng kết quả nghiệp vụ
+### 13.1. Compare Models Against Equivalent Business Outcomes
 
-Để so sánh sync, async và reactive công bằng, hãy giữ:
+To compare sync, async, and reactive fairly, hold constant:
 
-- **Cùng workload**: tỷ lệ đọc/ghi, hot key, kích thước payload, phân bố khóa, số thao tác mỗi request và trường hợp cache hit/miss.
-- **Cùng ràng buộc dữ liệu**: độ mới, read/write concern, consistency level, mức bền và giao dịch tương đương về yêu cầu.
-- **Cùng phạm vi latency**: p50/p95/p99 ở API, repository; đo throughput *hoàn tất*, không chỉ request gửi vào.
-- **Cùng topology**: số nút, khu vực, network, TLS, replica và loại instance tương đương.
-- **Cùng tình huống lỗi**: node mất, timeout, mất kết nối, consumer chậm, retry và overload.
+- **Same workload:** read/write ratio, hot keys, payload sizes, key distributions, operations per request, and cache hit/miss ratios.
+- **Same data constraints:** freshness, read/write concern, consistency levels, durability, and equivalent transactional guarantees.
+- **Same latency scope:** API and repository p50/p95/p99; measure *completed* throughput, not merely submitted requests.
+- **Same topology:** node counts, regions, networking, TLS, replicas, and comparable instance sizes.
+- **Same failure scenarios:** node loss, timeouts, disconnects, slow consumers, retries, and overload.
 
-Không so một Redis cache hit trong bộ nhớ với một transaction MongoDB phải ghi bền rồi kết luận rằng “async nhanh hơn sync”.
+Never compare an in-memory Redis cache hit against a durable MongoDB transaction and conclude “async is faster than sync.”
 
-### 13.2. Metrics đặc biệt hữu ích
+### 13.2. Particularly Useful Metrics
 
-| Chỉ số | Vì sao cần |
+| Metric | Why it matters |
 |---|---|
-| API và repository **p95/p99** | Phân biệt trải nghiệm người dùng với thời gian I/O |
-| **Completed RPS**, error rate | Đo công việc có kết quả đúng |
-| **In-flight requests/operations** | Nhìn thấy áp lực đồng thời |
-| **Queue length, pool acquisition time** | Phát hiện nghẽn ở client/driver |
-| **Event-loop delay và blocked threads** | Phát hiện blocking ẩn trong reactive |
-| **Buffer/prefetch, backlog, oldest message age** | Phát hiện nguồn nhanh hơn consumer |
-| **Retry/timeout/cancel count** | Xác định retry storm và deadline không phù hợp |
-| **Database execution, scan/index và size trả về** | Tìm nguyên nhân gốc ở đường truy vấn |
+| API and repository **p95/p99** | Distinguishes user experience from I/O time |
+| **Completed RPS**, error rate | Measures successfully finished work |
+| **In-flight requests/operations** | Reveals concurrency pressure |
+| **Queue length, pool acquisition time** | Detects client/driver saturation |
+| **Event-loop delay and blocked threads** | Exposes hidden blocking in reactive stacks |
+| **Buffer/prefetch, backlog, oldest message age** | Spots producers outpacing consumers |
+| **Retry/timeout/cancel counts** | Flags retry storms and misconfigured deadlines |
+| **Database execution, scan/index usage, returned size** | Pinpoints root causes in query paths |
 
-Khi instrumentation, nên dùng tag hữu hạn như \`operation\`, \`database\`, \`outcome\`; tránh dùng \`userId\`, \`orderId\` làm tag vì cardinality lớn và có nguy cơ lộ dữ liệu. Với async/reactive, trace context có thể đi qua nhiều thread; cần integration đúng cho context propagation thay vì dựa vào \`ThreadLocal\` một cách ngầm định.
+When instrumenting, use bounded tags like `operation`, `database`, and `outcome`; avoid `userId` or `orderId` tags that explode cardinality and risk data leaks. In async/reactive paths, trace contexts jump threads; integrate proper context propagation rather than relying implicitly on `ThreadLocal`.
 
-### 13.3. Kiểm thử theo hành vi, không chỉ output
+### 13.3. Test Behavior, Not Just Outputs
 
-Ngoài test giá trị trả về, hãy kiểm tra:
+Beyond checking return values, verify:
 
-1. **Timeout và cancel**: client dừng chờ thì có rò rỉ connection hoặc task không?
-2. **Error propagation**: 404 khác exception, exception không bị nuốt mất.
-3. **Bounded concurrency**: khi 10.000 event đến nhanh, lượng công việc đồng thời có giới hạn.
-4. **Order/idempotency**: consumer nhận event lặp hoặc sai thứ tự xử lý đúng theo domain.
-5. **Transaction scope**: các thao tác cần cùng transaction thật sự dùng đúng manager/session/context.
-6. **Replay/stream restart**: lỗi giữa chừng có resume/checkpoint hợp lệ.
+1. **Timeouts and cancellation:** when clients abort, do connections or tasks leak?
+2. **Error propagation:** 404 differs from exceptions, and exceptions are never swallowed.
+3. **Bounded concurrency:** when 10,000 events arrive quickly, concurrent work stays bounded.
+4. **Ordering/idempotency:** consumers handle duplicate or out-of-order events properly per domain rules.
+5. **Transaction scope:** operations requiring a shared transaction truly use the right manager/session/context.
+6. **Replay/stream restart:** mid-stream failures resume/checkpoint cleanly.
 
-Với Reactor, \`StepVerifier\` thích hợp để xác nhận thứ tự tín hiệu, kết quả rỗng, lỗi và hoàn tất. Với \`CompletionStage\`, test nên kiểm tra completion success/failure và timeout. Test tải cần công cụ tạo **arrival rate** đại diện, có tính đến tail latency và tránh coordinated omission.
+With Reactor, `StepVerifier` helps assert signal ordering, empty results, errors, and completion. With `CompletionStage`, test success/failure completions and timeouts. Load tests need tools generating representative **arrival rates**, tracking tail latency, and avoiding coordinated omission.
 
-## 14. Một quy trình ra quyết định có thể áp dụng
+## 14. A Practical Decision Process
 
 ~~~mermaid
 flowchart TD
-    A["Mô tả use case và access pattern"] --> B{"Có luồng nhiều phần tử kéo dài hoặc streaming thật?"}
-    B -- "Có" --> C{"Nguồn/driver hỗ trợ Publisher và demand phù hợp?"}
-    C -- "Có" --> D["Đánh giá reactive end-to-end"]
-    C -- "Không" --> E["Đánh giá streaming/consumer có bounded queue và checkpoint"]
-    B -- "Không" --> F{"Có nhiều I/O độc lập hoặc concurrency cao?"}
-    F -- "Có" --> G{"Có client non-blocking và giới hạn in-flight?"}
-    G -- "Có" --> H["Đánh giá async hoặc reactive theo kiến trúc hiện có"]
-    G -- "Không" --> I["Giữ đồng bộ hoặc bridge có bounded executor"]
-    F -- "Không" --> J["Ưu tiên thiết kế đồng bộ đơn giản"]
-    D --> K["Benchmark với SLO, correctness, lỗi và vận hành"]
+    A["Describe use case and access pattern"] --> B{"Long-lived multi-item stream or true streaming?"}
+    B -- "Yes" --> C{"Does source/driver support Publisher and proper demand?"}
+    C -- "Yes" --> D["Evaluate reactive end-to-end"]
+    C -- "No" --> E["Evaluate streaming/consumer with bounded queue and checkpoints"]
+    B -- "No" --> F{"Many independent I/Os or high concurrency?"}
+    F -- "Yes" --> G{"Non-blocking client and bounded in-flight available?"}
+    G -- "Yes" --> H["Evaluate async or reactive fitting current architecture"]
+    G -- "No" --> I["Keep synchronous or bridge with bounded executor"]
+    F -- "No" --> J["Prefer simple synchronous design"]
+    D --> K["Benchmark against SLOs, correctness, failures, and ops"]
     E --> K
     H --> K
     I --> K
     J --> K
-    K --> L["Chọn phương án đạt yêu cầu và chi phí phù hợp"]
+    K --> L["Select option meeting requirements at right cost"]
 ~~~
 
-Ở bước đầu tiên, hãy thống nhất **hợp đồng nghiệp vụ** trước khi bàn API:
+First, agree on **business contracts** before debating APIs:
 
-1. Có bao nhiêu thao tác đọc/ghi? Đọc một bản ghi, truy vấn nhiều bản ghi hay stream liên tục?
-2. Kết quả phải chính xác và mới đến mức nào? Giao dịch cần bao phủ những bước nào?
-3. SLA/SLO đo ở đâu; cần p99 bao nhiêu dưới tải đỉnh?
-4. Mỗi lời gọi có thể chờ tới khi nào? Ai chịu trách nhiệm retry/cancel và idempotency?
-5. Nút thắt hiện tại là thread chờ I/O, connection, database, network hay bản thân truy vấn?
-6. Đội ngũ có thể vận hành và debug mô hình nào một cách tin cậy?
+1. How many read/write operations occur? Single-record lookup, multi-record query, or continuous stream?
+2. How accurate and fresh must results be? Which steps must a transaction cover?
+3. Where are SLAs/SLOs measured; what p99 is required under peak load?
+4. How long may each call wait? Who handles retries, cancellation, and idempotency?
+5. Is the current bottleneck threads waiting on I/O, connections, the database, the network, or the query itself?
+6. Which model can the team reliably operate and debug?
 
-Chỉ đổi mô hình thực thi khi điều đó giải quyết được nút thắt hoặc hỗ trợ một kiểu luồng xử lý cụ thể.
+Change execution models only when doing so solves a real bottleneck or supports a specific processing flow.
 
-## 15. Bài tập tổng hợp
+## 15. Comprehensive Exercise
 
-**Bối cảnh:** Một nền tảng thương mại điện tử viết bằng Java có bốn thành phần:
+**Context:** A Java e-commerce platform has four components:
 
-- **MongoDB:** nguồn dữ liệu đơn hàng; API ghi đơn và cập nhật trạng thái.
-- **Redis:** cache tóm tắt đơn theo \`orderId\`; TTL 30 giây.
-- **Cassandra:** nhận sự kiện hành vi với tốc độ cao, lưu theo \`customerId\` và khoảng thời gian.
-- **Neo4j:** truy vấn đường đi quan hệ người dùng–sản phẩm cho tính năng gợi ý.
+- **MongoDB:** authoritative orders store; API creates orders and updates statuses.
+- **Redis:** order summary cache by `orderId`; 30-second TTL.
+- **Cassandra:** high-throughput behavioral event ingestion stored by `customerId` and time range.
+- **Neo4j:** user–product relationship path queries for recommendations.
 
-Các yêu cầu giả định: API đọc đơn phải trả trong 150 ms ở p99 khi tải đỉnh 2.000 RPS; cập nhật đơn cần bảo đảm quy tắc trạng thái; sự kiện hành vi đến theo burst và có thể xử lý trễ ít phút; giao diện hiển thị thay đổi đơn ngay sau khi người dùng bấm lưu.
+Assumed requirements: order-read API must respond within 150 ms at p99 under 2,000 RPS peak load; order updates must enforce state transition rules; behavioral events arrive in bursts and may be processed with a few minutes of lag; UI displays order changes immediately after the user clicks save.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Chọn sync, async hoặc reactive cho **bốn đường truy cập**: cập nhật trạng thái đơn; đọc cache đơn; nhận/batch sự kiện hành vi; streaming cập nhật cho dashboard. Nêu lý do và điều kiện để đổi lựa chọn.
-2. Vẽ chuỗi controller → application → port → adapter → driver → database và xác định nơi đánh dấu thời gian bắt đầu/kết thúc để tính p99.
-3. Mô tả xử lý khi Redis timeout sau khi yêu cầu GET đã được gửi, khi Cassandra consumer ghi xong nhưng chưa ack và khi MongoDB cập nhật đã commit nhưng HTTP client mất kết nối.
-4. Thiết kế một giới hạn concurrency/backpressure cho đường nhận sự kiện để không tạo hàng đợi vô hạn.
-5. Nêu **ba chỉ số kỹ thuật** giúp phân biệt “thiếu thread” với “database quá tải” và “consumer xử lý chậm”.
+1. Choose sync, async, or reactive for **four access paths**: updating order status; reading order cache; ingesting/batching behavioral events; streaming dashboard updates. Justify choices and state conditions that would change them.
+2. Trace controller → application → port → adapter → driver → database and mark start/end timing points to measure p99.
+3. Describe handling when Redis times out after sending GET, when a Cassandra consumer finishes writing before acking, and when a MongoDB update commits but the HTTP client disconnects.
+4. Design a concurrency/backpressure limit for event ingestion to avoid unbounded queues.
+5. Name **three technical metrics** distinguishing “thread starvation” from “overloaded database” and “slow consumer.”
 
-**Gợi ý lời giải có điều kiện:**
+**Conditional solution hints:**
 
-- **Cập nhật đơn:** một command handler đồng bộ với transaction/session rõ ràng là điểm khởi đầu hợp lý. Có thể dùng reactive transaction nếu toàn bộ ứng dụng vốn reactive và driver hỗ trợ đúng semantics. Cả hai cần version/idempotency và nguồn có thẩm quyền.
-- **Redis cache:** đường đọc sync đơn giản có thể đủ nhanh; Lettuce async thuận tiện nếu API điều phối nhiều I/O và đang thiếu tài nguyên do chờ. Cache miss cần fallback nguồn với timeout/budget rõ ràng.
-- **Cassandra event ingest:** dùng async có giới hạn in-flight hoặc reactive với concurrency bounded; nếu qua broker cần checkpoint, retry, xử lý event lặp, kiểm soát backlog và phân vùng phù hợp.
-- **Dashboard streaming:** \`Flux\`/SSE hoặc một cơ chế stream tương đương có ích nếu có nhiều cập nhật liên tục. Cần dọn subscription, resume khi mất kết nối và giới hạn tốc độ đẩy tới client.
-- **Hiển thị ngay sau cập nhật:** client có thể dùng giá trị trạng thái vừa commit được trả từ command, hoặc đọc nguồn/đợi projection đạt version yêu cầu. Không được giả định Redis đã kịp đồng bộ.
+- **Order updates:** a synchronous command handler with clear transactions/sessions is a sensible starting point. Reactive transactions can work if the whole app is reactive and the driver supports exact semantics. Both need versioning/idempotency and an authoritative source.
+- **Redis cache:** a simple sync read path may be fast enough; Lettuce async helps if the API fans out multiple I/Os and runs short on waiting threads. Cache misses need source fallback with explicit timeouts/budgets.
+- **Cassandra event ingest:** use async with bounded in-flight requests or reactive with bounded concurrency; if backed by a broker, ensure checkpoints, retries, duplicate-event handling, backlog monitoring, and suitable partitioning.
+- **Dashboard streaming:** `Flux`/SSE or an equivalent streaming mechanism helps if continuous updates occur. Handle subscription cleanup, reconnect resumption, and client push-rate limits.
+- **Immediate post-update display:** the client can use the committed state returned by the command, or read the authoritative source / wait until projections reach the required version. Never assume Redis has synced instantly.
 
-Những đề xuất này cần được kiểm tra với tải thật, index, kích thước payload, transaction/consistency level và tài nguyên thực tế của từng driver.
+These proposals must be validated under realistic loads, indexes, payload sizes, transaction/consistency levels, and actual driver resources.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**Đồng bộ** thuận tiện cho luồng nghiệp vụ tuyến tính và thường là phương án hợp lý khi đáp ứng tải. **Bất đồng bộ** giúp điều phối công việc I/O mà không cần thread chờ cho mỗi thao tác nếu driver thật sự non-blocking. **Reactive** thêm hợp đồng luồng, tín hiệu nhu cầu, phép biến đổi và khả năng quản lý streaming, nhưng yêu cầu kiểm soát backpressure, cancellation và context xuyên suốt.
+**Synchronous** suits linear business flows and is often the right choice when it meets load targets. **Asynchronous** coordinates I/O work without parking a thread per operation when the driver is genuinely non-blocking. **Reactive** adds stream contracts, demand signaling, transformations, and streaming control, while requiring end-to-end handling of backpressure, cancellation, and context.
 
-Chọn mô hình truy cập bằng **ngữ nghĩa nghiệp vụ, đặc điểm workload, hỗ trợ thực của driver, khả năng vận hành và số liệu đo**. MongoDB, Redis, Cassandra và Neo4j có những cách truy cập khác nhau, song nguyên tắc chung vẫn là: đường đọc/ghi phải giữ tính đúng, giới hạn tài nguyên, truyền lỗi trung thực và đáp ứng độ trễ, thông lượng, mở rộng cùng chi phí mà ứng dụng Java cần.
+Choose an access model based on **business semantics, workload shape, real driver support, operability, and measured data**. MongoDB, Redis, Cassandra, and Neo4j offer different access mechanisms, yet the core principle holds across all of them: read/write paths must preserve correctness, bound resources, surface errors faithfully, and meet the latency, throughput, scalability, and cost needs of the Java application.

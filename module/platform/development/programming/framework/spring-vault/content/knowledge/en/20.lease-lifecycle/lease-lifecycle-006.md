@@ -1,27 +1,27 @@
-# RequestedSecret với chế độ gia hạn hoặc xoay vòng
+# RequestedSecret with Renew or Rotate Mode
 
-Trong một ứng dụng Java sử dụng **Spring Vault**, đọc một secret từ HashiCorp Vault mới chỉ là bước đầu. Nếu secret là thông tin đăng nhập động cho PostgreSQL, MySQL, MongoDB hoặc một dịch vụ khác, Vault thường gắn với nó một **lease**: thời hạn sử dụng, mã định danh lease và khả năng gia hạn. Khi lease hết hạn hoặc bị thu hồi, credential có thể không còn hợp lệ dù ứng dụng vẫn giữ nguyên username/password trong bộ nhớ.
+In a Java application using **Spring Vault**, reading a secret from HashiCorp Vault is only the first step. If the secret is dynamic login credentials for PostgreSQL, MySQL, MongoDB, or another service, Vault typically attaches a **lease**: a usage duration, a lease identifier, and renewal capability. Once the lease expires or is revoked, the credential may no longer be valid even though the application still holds the same username/password in memory.
 
-Spring Vault cung cấp `RequestedSecret` để mô tả **đường dẫn secret cần quản lý và cách xử lý sau khi lease hết hạn**. Có hai chế độ là **`RENEW` (gia hạn)** và **`ROTATE` (xoay vòng)**. `SecretLeaseContainer` nhận yêu cầu này, lấy secret, lên lịch renew và phát sự kiện để ứng dụng biết khi nào credential mới xuất hiện hoặc lease có vấn đề.
+Spring Vault provides `RequestedSecret` to describe **the secret path to manage and how to handle it once the lease expires**. There are two modes: **`RENEW`** and **`ROTATE`**. `SecretLeaseContainer` accepts this request, fetches the secret, schedules renewals, and publishes events so the application knows when a new credential arrives or a lease encounters issues.
 
-Bài học thuộc chương **Vòng đời lease**, trong module **SPRING_VAULT**: dùng `VaultTemplate` truy cập Vault, xác thực theo workload, cấp quyền tối thiểu và quản lý an toàn vòng đời token/lease. Trọng tâm là **lựa chọn và vận hành `RequestedSecret`**, với database credentials làm ví dụ xuyên suốt; các tác vụ Transit encryption và PKI có vòng đời riêng cần phân biệt.
+This lesson belongs to the **Lease Lifecycle** chapter in the **SPRING_VAULT** module: using `VaultTemplate` to access Vault, workload authentication, least-privilege permissions, and safely managing token/lease lifecycles. The focus is on **selecting and operating `RequestedSecret`**, using database credentials as the running example; Transit encryption and PKI tasks have their own lifecycles that must be kept distinct.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **secret value**, **secret lease**, **Vault login token**, **TTL**, **renew** và **rotation**.
-2. Tạo `RequestedSecret.renewable(path)` hoặc `RequestedSecret.rotating(path)` và đọc ý nghĩa của `RequestedSecret.Mode.RENEW`/`ROTATE`.
-3. Đăng ký `RequestedSecret` với `SecretLeaseContainer`, quan sát sự kiện tạo mới, gia hạn, hết hạn và xoay vòng.
-4. Nắm điểm khác nhau giữa **gia hạn cùng một credential** và **lấy credential mới rồi cập nhật ứng dụng**.
-5. Phân tích lỗi do lease/token hết hạn, chính sách Vault, kết nối mạng hoặc database pool vẫn dùng credential cũ.
-6. Thiết kế kiểm thử tích hợp cho cả hai mode mà không làm lộ thông tin xác thực.
+1. Distinguish **secret value**, **secret lease**, **Vault login token**, **TTL**, **renew**, and **rotation**.
+2. Create `RequestedSecret.renewable(path)` or `RequestedSecret.rotating(path)` and understand the meaning of `RequestedSecret.Mode.RENEW`/`ROTATE`.
+3. Register `RequestedSecret` with `SecretLeaseContainer` and observe creation, renewal, expiration, and rotation events.
+4. Grasp the difference between **renewing the same credential** and **fetching a new credential and updating the application**.
+5. Diagnose errors caused by expired leases/tokens, Vault policies, network connectivity, or database pools still holding old credentials.
+6. Design integration tests for both modes without exposing authentication data.
 
-## 2. Những khái niệm nền tảng
+## 2. Foundational Concepts
 
-### 2.1. Secret có lease trông như thế nào?
+### 2.1. What Does a Leased Secret Look Like?
 
-Với Vault Database secrets engine được mount tại `database/`, một ứng dụng có quyền có thể yêu cầu credential tại `database/creds/reporting`. Phản hồi HTTP minh họa (giá trị thật đã được thay bằng placeholder):
+With the Vault Database secrets engine mounted at `database/`, an authorized application can request credentials at `database/creds/reporting`. Illustrative HTTP response (real values replaced with placeholders):
 
 ```json
 {
@@ -36,37 +36,37 @@ Với Vault Database secrets engine được mount tại `database/`, một ứn
 }
 ```
 
-Ba trường quan trọng:
+Three key fields:
 
-- `lease_id`: định danh mà Vault dùng để quản lý vòng đời **credential động được cấp**. Đây không phải `Vault token`.
-- `lease_duration`: TTL được cấp, thường tính bằng **giây**; ví dụ `3600` tương ứng một giờ.
-- `renewable`: cho biết lease **có khả năng được yêu cầu gia hạn**. Gia hạn thực tế còn chịu giới hạn engine, role, max TTL và trạng thái token.
+- `lease_id`: identifier Vault uses to manage the lifecycle of the **issued dynamic credential**. This is not a `Vault token`.
+- `lease_duration`: granted TTL, typically in **seconds**; for example, `3600` equals one hour.
+- `renewable`: indicates whether the lease **is eligible for renewal requests**. Actual renewal remains subject to engine, role, max TTL, and token status constraints.
 
-Khi lease được gia hạn thành công, Vault cập nhật thời hạn lease; **username/password thường giữ nguyên**. Khi ứng dụng **lấy một bộ credential mới**, Vault có thể trả username/password và `lease_id` khác. Đây mới là một lần **rotation** ở cấp credential.
+When a lease is renewed successfully, Vault updates the lease expiration; **username/password usually stay the same**. When the application **fetches a new set of credentials**, Vault can return a different username/password and `lease_id`. Only that constitutes a credential-level **rotation**.
 
-### 2.2. Lease của secret khác Vault login token
+### 2.2. Secret Leases Differ from Vault Login Tokens
 
-| Đối tượng | Lấy từ đâu? | Dùng để làm gì? | Vòng đời |
+| Object | Where Does It Come From? | What Is It Used For? | Lifecycle |
 | --- | --- | --- | --- |
-| **Vault login token** | AppRole, Kubernetes, AWS, Token auth... | Cho phép ứng dụng gọi `VaultTemplate` với các ACL policies | TTL, renew, re-login, revoke riêng |
-| **Secret lease** | Vault phát hành cùng dynamic secret | Theo dõi và giới hạn thời gian sống của credential | TTL, renew, expire, revoke riêng |
-| **Dynamic credential** | Ví dụ `database/creds/reporting` | Đăng nhập vào database đích | Chỉ còn tin cậy khi lease còn hợp lệ |
-| **RequestedSecret** | Ứng dụng Spring Vault tạo | Mô tả secret nào cần theo dõi và mode xử lý | Không tự là token, credential hoặc lease |
+| **Vault login token** | AppRole, Kubernetes, AWS, Token auth, etc. | Allows the app to call `VaultTemplate` with ACL policies | Separate TTL, renew, re-login, revoke |
+| **Secret lease** | Issued by Vault alongside a dynamic secret | Tracks and bounds the lifetime of the credential | Separate TTL, renew, expire, revoke |
+| **Dynamic credential** | E.g., `database/creds/reporting` | Logs into the target database | Only trustworthy while the lease remains valid |
+| **RequestedSecret** | Created by the Spring Vault application | Describes which secret to track and the handling mode | Not itself a token, credential, or lease |
 
-**Đừng nhầm renew Vault token với renew secret lease.** Token đăng nhập có thể được `LifecycleAwareSessionManager` quản lý; secret lease được `SecretLeaseContainer` quản lý. Nếu Vault token cấp ra lease hết hiệu lực hoặc bị thu hồi, các lease gắn với nó cũng có thể bị thu hồi, khiến việc gia hạn secret riêng lẻ không thể cứu credential.
+**Do not confuse renewing a Vault token with renewing a secret lease.** Login tokens may be managed by `LifecycleAwareSessionManager`; secret leases are managed by `SecretLeaseContainer`. If the Vault token that issued the lease expires or is revoked, leases tied to it may also be revoked, rendering individual secret renewal unable to save the credential.
 
-### 2.3. Khi nào có lease?
+### 2.3. When Does a Secret Have a Lease?
 
-Các secrets engine tạo credential động, như Database, thường trả lease có khả năng gia hạn. Trái lại, đọc một giá trị KV v2 tĩnh không có nghĩa Vault sẽ tạo **renewable dynamic lease** cho giá trị đó. Không giả định mọi secret đều có `lease_id` hay có thể được renew/rotate theo cùng cơ chế.
+Secrets engines that generate dynamic credentials, such as Database, typically return a renewable lease. Conversely, reading a static KV v2 value does not mean Vault creates a **renewable dynamic lease** for that value. Do not assume every secret has a `lease_id` or can be renewed/rotated by the same mechanism.
 
-## 3. `RequestedSecret` là gì?
+## 3. What Is `RequestedSecret`?
 
-Lớp `org.springframework.vault.core.lease.domain.RequestedSecret` là **đặc tả bất biến về một secret cần theo dõi**. Nó gồm:
+The class `org.springframework.vault.core.lease.domain.RequestedSecret` is an **immutable specification of a secret to track**. It contains:
 
-- **`path`**: đường dẫn Vault để lấy secret, ví dụ `database/creds/reporting`, **không bắt đầu bằng dấu `/`**.
-- **`mode`**: chiến lược khi lease không thể kéo dài nữa, là `RENEW` hoặc `ROTATE`.
+- **`path`**: the Vault path to fetch the secret from, e.g., `database/creds/reporting`, **without a leading `/`**.
+- **`mode`**: the strategy when the lease can no longer be extended, either `RENEW` or `ROTATE`.
 
-Spring Vault cung cấp các factory:
+Spring Vault provides these factories:
 
 ```java
 import org.springframework.vault.core.lease.domain.RequestedSecret;
@@ -82,74 +82,74 @@ RequestedSecret explicit =
                              "database/creds/reporting");
 ```
 
-Trong ví dụ trên có **ba lựa chọn minh họa độc lập**. Ứng dụng thực thường chỉ đăng ký **một mode cho một nguồn credential** để tránh quản lý hai vòng đời cạnh tranh trên cùng đường dẫn.
+The snippet above shows **three independent illustrative options**. Real applications usually register **only one mode per credential source** to avoid managing two competing lifecycles on the same path.
 
-Bạn có thể kiểm tra `requestedSecret.getPath()`, `requestedSecret.getMode()`. Các constant đúng tên Java là `RequestedSecret.Mode.RENEW` và `RequestedSecret.Mode.ROTATE`.
+You can inspect `requestedSecret.getPath()` and `requestedSecret.getMode()`. The exact Java enum constants are `RequestedSecret.Mode.RENEW` and `RequestedSecret.Mode.ROTATE`.
 
-**Lưu ý:** đối tượng `RequestedSecret` chỉ ghi nhận yêu cầu. Chỉ gọi `RequestedSecret.rotating(...)` sẽ **không** tạo credential, gia hạn lease hay chạy job nền. Cần đăng ký nó với một `SecretLeaseContainer` đang hoạt động.
+**Note:** a `RequestedSecret` object only captures the request. Calling `RequestedSecret.rotating(...)` alone will **not** create credentials, renew leases, or start background jobs. It must be registered with an active `SecretLeaseContainer`.
 
-## 4. So sánh `RENEW` và `ROTATE`
+## 4. Comparing `RENEW` and `ROTATE`
 
-Hai mode **đều thử gia hạn** nếu lease đủ điều kiện renewal. Sự khác nhau quan trọng nằm ở **hành vi khi lease đạt giới hạn và hết hạn**:
+Both modes **attempt renewal** if the lease is eligible. The key difference lies in **behavior once the lease hits its limit and expires**:
 
-| Tiêu chí | `RequestedSecret.Mode.RENEW` | `RequestedSecret.Mode.ROTATE` |
+| Criterion | `RequestedSecret.Mode.RENEW` | `RequestedSecret.Mode.ROTATE` |
 | --- | --- | --- |
-| Ý nghĩa | Cố giữ lease/credential hiện có sống lâu nhất có thể | Cố giữ lease hiện có, sau đó lấy secret mới |
-| Khi bắt đầu container | Lấy secret lần đầu | Lấy secret lần đầu |
-| Khi `renewable=true` và còn khả năng renew | Gửi yêu cầu renew | Gửi yêu cầu renew |
-| Khi lease hết hạn tối đa | Phát hiện hết hạn; **không tự lấy credential thay thế** theo mode | Phát hiện hết hạn và **yêu cầu secret mới kèm lease mới** |
-| Username/password lúc renew thành công | Thường không đổi | Thường không đổi |
-| Username/password sau một rotation thành công | Không có vòng lấy mới tự động | Có thể thay đổi hoàn toàn |
-| Khi service phải chạy lâu hơn max TTL | Cần một cơ chế khác xử lý hết hạn | Có thể tự tiếp tục bằng credential mới nếu consumer áp dụng được |
-| Bài toán phù hợp | Workflow có điểm kết thúc rõ, credential cần ổn định trong lease | Database/service cần thay credential liên tục trong runtime |
+| Meaning | Keep the existing lease/credential alive as long as possible | Keep the existing lease alive, then acquire a new secret |
+| On container start | Fetches initial secret | Fetches initial secret |
+| When `renewable=true` and renewable | Sends renewal requests | Sends renewal requests |
+| When lease reaches max expiration | Detects expiry; **does not automatically fetch replacement credentials** per mode | Detects expiry and **requests a new secret with a new lease** |
+| Username/password on successful renew | Usually unchanged | Usually unchanged |
+| Username/password after successful rotation | No automatic re-acquisition loop | May change completely |
+| When service must outlive max TTL | Needs another mechanism to handle expiration | Can continue automatically with new credentials if consumers apply them |
+| Suitable use case | Workflows with clear end points where credential must remain stable during lease | Databases/services needing continuous credential replacement at runtime |
 
-**`ROTATE` không đồng nghĩa “không renew”.** Chính xác hơn: với lease có thể gia hạn, `ROTATE` **vẫn renew trước**, nhưng khi không thể kéo dài nữa và lease hết hạn, container tìm cách **lấy secret mới**. Không có bảo đảm rotation xảy ra vào thời điểm nhất định hoặc không có khoảng trống giữa hai credential; điều đó còn phụ thuộc Vault, scheduler, mạng và consumer.
+**`ROTATE` does not mean "never renew."** More precisely: for a renewable lease, `ROTATE` **still renews first**, and once it can no longer extend and the lease expires, the container attempts to **fetch a new secret**. There is no guarantee rotation happens at an exact instant or with zero gap between credentials; that depends on Vault, scheduler, network, and consumers.
 
-### Timeline minh họa
+### Illustrative Timeline
 
-Giả sử Vault cấp một database credential `A` lúc 09:00, TTL 30 phút, có thể renew nhưng tổng vòng đời bị giới hạn đến 11:00:
+Suppose Vault issues a database credential `A` at 09:00 with a 30-minute TTL, renewable, but with total lifetime capped until 11:00:
 
-| Mốc | `RENEW` | `ROTATE` |
+| Milestone | `RENEW` | `ROTATE` |
 | --- | --- | --- |
-| 09:00 | Nhận credential A và lease L1 | Nhận credential A và lease L1 |
-| 09:25 | Container có thể renew L1 khi đủ điều kiện | Container có thể renew L1 khi đủ điều kiện |
-| 10:30 | Tiếp tục renew A nếu Vault cho phép | Tiếp tục renew A nếu Vault cho phép |
-| Khoảng 11:00 | L1 hết hạn, A không còn được đảm bảo hợp lệ | L1 hết hạn; container cố lấy credential B và lease L2 |
-| Sau giới hạn | Phải có cơ chế cấp lại riêng nếu vẫn cần kết nối | Consumer nhận thông báo đổi sang B, chuẩn bị kết nối mới |
+| 09:00 | Receives credential A and lease L1 | Receives credential A and lease L1 |
+| 09:25 | Container may renew L1 while eligible | Container may renew L1 while eligible |
+| 10:30 | Continues renewing A if Vault permits | Continues renewing A if Vault permits |
+| Around 11:00 | L1 expires; A is no longer guaranteed valid | L1 expires; container attempts to fetch credential B and lease L2 |
+| After limit | Needs a separate re-issuance mechanism if connectivity is still required | Consumer receives notice to switch to B and prepares new connections |
 
-Các mốc này chỉ minh họa **cơ chế**, không phải lịch mặc định của Spring Vault. Một số secrets engine, role hoặc token áp giới hạn khác; sự kiện expiry có thể được phát muộn hơn thời điểm hết hạn thực tế.
+These timestamps only illustrate the **mechanism**, not a default Spring Vault schedule. Different secrets engines, roles, or tokens impose different caps; expiry events may be emitted later than the actual expiration timestamp.
 
 ```mermaid
 flowchart TD
-    A["Đăng ký RequestedSecret"] --> B["SecretLeaseContainer.start()"]
-    B --> C["Vault cấp secret + Lease"]
-    C --> D{"Lease đủ điều kiện renew?"}
-    D -- "Có" --> E["Gửi sys/leases/renew"]
-    E --> F{"Renew thành công?"}
-    F -- "Có" --> D
-    F -- "Không / đạt max TTL" --> G["Lease hết hạn hoặc không còn gia hạn được"]
-    D -- "Không" --> G
+    A["Register RequestedSecret"] --> B["SecretLeaseContainer.start()"]
+    B --> C["Vault issues secret + Lease"]
+    C --> D{"Lease eligible for renewal?"}
+    D -- "Yes" --> E["Send sys/leases/renew"]
+    E --> F{"Renew succeeded?"}
+    F -- "Yes" --> D
+    F -- "No / reached max TTL" --> G["Lease expired or no longer renewable"]
+    D -- "No" --> G
     G --> H{"RequestedSecret.Mode"}
-    H -- "RENEW" --> I["Phát sự kiện hết hạn; không tự yêu cầu secret mới"]
-    H -- "ROTATE" --> J["Yêu cầu secret mới từ path ban đầu"]
-    J --> K["Lease mới + SecretLeaseRotatedEvent"]
-    K --> L["Consumer thay credential đang sử dụng"]
+    H -- "RENEW" --> I["Emit expired event; do not automatically request new secret"]
+    H -- "ROTATE" --> J["Request new secret from original path"]
+    J --> K["New lease + SecretLeaseRotatedEvent"]
+    K --> L["Consumer swaps in-use credential"]
 ```
 
-Trên thực tế, lỗi mạng tạm thời trong quá trình renew có thể được xử lý theo `LeaseStrategy` thay vì lập tức coi là hết hạn. Sơ đồ cố ý rút gọn nhánh lỗi để dễ phân biệt hai mode.
+In practice, transient network errors during renewal may be handled by `LeaseStrategy` rather than immediately treating the lease as expired. The diagram intentionally simplifies error branches to contrast the two modes clearly.
 
-## 5. `SecretLeaseContainer` thực thi những gì?
+## 5. What Does `SecretLeaseContainer` Execute?
 
-`org.springframework.vault.core.lease.SecretLeaseContainer` là thành phần có lifecycle của Spring (triển khai `SmartLifecycle`) quản lý nhiều `RequestedSecret`. Container:
+`org.springframework.vault.core.lease.SecretLeaseContainer` is a Spring lifecycle component (implementing `SmartLifecycle`) managing multiple `RequestedSecret` entries. The container:
 
-1. Nhận đăng ký secret cần theo dõi.
-2. Khi `start()`, lấy secret và thông tin lease từ Vault.
-3. Lên lịch renew trên thread của `TaskScheduler` khi lease đủ điều kiện.
-4. Áp dụng `minRenewal`, `expiryThreshold` và `LeaseStrategy` để xử lý thời gian/lỗi.
-5. Phát sự kiện cho `LeaseListener` và `LeaseErrorListener`.
-6. Với mode `ROTATE`, yêu cầu secret mới sau khi lease cũ hết hạn, tiếp tục theo dõi lease mới.
+1. Accepts registrations of secrets to track.
+2. On `start()`, fetches secrets and lease metadata from Vault.
+3. Schedules renewals on a `TaskScheduler` thread when leases qualify.
+4. Applies `minRenewal`, `expiryThreshold`, and `LeaseStrategy` to handle timing/errors.
+5. Dispatches events to `LeaseListener` and `LeaseErrorListener`.
+6. In `ROTATE` mode, requests a new secret after the old lease expires and continues tracking the new lease.
 
-### Cách đăng ký
+### Registration Pattern
 
 ```java
 import org.springframework.vault.core.VaultOperations;
@@ -157,7 +157,7 @@ import org.springframework.vault.core.lease.SecretLeaseContainer;
 import org.springframework.vault.core.lease.domain.RequestedSecret;
 import org.springframework.scheduling.TaskScheduler;
 
-// vaultOperations và scheduler được inject từ Spring configuration.
+// vaultOperations and scheduler are injected from Spring configuration.
 SecretLeaseContainer container =
         new SecretLeaseContainer(vaultOperations, scheduler);
 
@@ -169,9 +169,9 @@ container.afterPropertiesSet();
 container.start();
 ```
 
-**Chỉ dùng đoạn code trên khi tự quản lý lifecycle** của container. Nếu container là bean của Spring hoặc Spring Cloud Vault đã tự cấu hình một bean, để framework phụ trách initialization/start/stop và tránh dựng thêm container song song. Sau khi `start()`, container có thể phát sự kiện lấy secret đầu tiên ngay; listener phải đăng ký trước thời điểm đó.
+**Only use the code above when managing the container's lifecycle manually.** If the container is a Spring bean or Spring Cloud Vault auto-configured one, let the framework handle initialization/start/stop and avoid creating a parallel container. Once `start()` runs, the container may emit the initial secret event immediately; listeners must be registered beforehand.
 
-Container còn có các phương thức thuận tiện:
+The container also offers convenience methods:
 
 ```java
 RequestedSecret s1 =
@@ -181,29 +181,29 @@ RequestedSecret s2 =
         container.requestRotatingSecret("database/creds/reporting");
 ```
 
-Hai lời gọi trên **đăng ký secret** và trả về `RequestedSecret` đã được theo dõi; không cần gọi thêm `addRequestedSecret(...)` cho chính những object đó.
+These two calls **register the secret** and return the tracked `RequestedSecret`; you do not need to call `addRequestedSecret(...)` again for those same objects.
 
-Ở Spring Vault 4.1+, còn có API `register(RequestedSecret, LeaseListener)` và `unregister(RequestedSecret)` qua `SecretsRegistry`. Đăng ký trùng một `RequestedSecret` được container coi là một registration, nhưng không nên dựa vào đó để tự tạo nhiều vòng đời khác mode cho cùng path.
+In Spring Vault 4.1+, there are also `register(RequestedSecret, LeaseListener)` and `unregister(RequestedSecret)` APIs via `SecretsRegistry`. Registering a duplicate `RequestedSecret` is treated by the container as one registration, though you should not rely on that to attach conflicting modes for the same path.
 
-## 6. Nhận biết sự kiện để cập nhật credential
+## 6. Handling Events to Update Credentials
 
-Các sự kiện thường gặp:
+Common events:
 
-| Event | Khi nào phát? | Ứng dụng nên làm gì? |
+| Event | When Emitted? | What Should the Application Do? |
 | --- | --- | --- |
-| `SecretLeaseCreatedEvent` | Container nhận secret lần đầu | Nhận và áp dụng credential ban đầu |
-| `AfterSecretLeaseRenewedEvent` | Renew lease thành công | Cập nhật trạng thái TTL/metric, không tự giả định credential đã đổi |
-| `SecretLeaseExpiredEvent` | Container xác định lease hết hạn | Đánh dấu credential cũ không đáng tin cậy |
-| `SecretLeaseRotatedEvent` | Lấy secret mới theo mode `ROTATE` | Đổi credential và làm mới tài nguyên phụ thuộc |
-| `SecretNotFoundEvent` | Không tìm thấy secret ở path | Cảnh báo sai path/role hoặc secret bị xóa |
-| `SecretLeaseErrorEvent` | Vault trả lỗi hoặc I/O lỗi khi lấy/renew/revoke secret | Ghi nhận lỗi, xử lý theo chính sách vận hành |
-| `BeforeSecretLeaseRevocationEvent` / `AfterSecretLeaseRevocationEvent` | Trước/sau revoke | Theo dõi cleanup, điều phối ngắt kết nối nếu cần |
+| `SecretLeaseCreatedEvent` | Container receives secret initially | Accept and apply initial credential |
+| `AfterSecretLeaseRenewedEvent` | Lease renewal succeeds | Update TTL/metric state; do not assume credential changed |
+| `SecretLeaseExpiredEvent` | Container determines lease expired | Mark old credential untrustworthy |
+| `SecretLeaseRotatedEvent` | New secret acquired in `ROTATE` mode | Swap credential and refresh dependent resources |
+| `SecretNotFoundEvent` | Secret not found at path | Alert on invalid path/role or deleted secret |
+| `SecretLeaseErrorEvent` | Vault or I/O error fetching/renewing/revoking secret | Record error and act per operational policy |
+| `BeforeSecretLeaseRevocationEvent` / `AfterSecretLeaseRevocationEvent` | Before/after revoke | Track cleanup, coordinate connection closing if needed |
 
-**Chú ý:** `SecretLeaseRotatedEvent` **kế thừa** `SecretLeaseCreatedEvent`. Nếu code kiểm tra `instanceof SecretLeaseCreatedEvent` trước, sự kiện rotation cũng khớp điều kiện và dễ bị đếm hai lần hoặc xử lý nhầm là lần cấp đầu tiên.
+**Caution:** `SecretLeaseRotatedEvent` **extends** `SecretLeaseCreatedEvent`. If code checks `instanceof SecretLeaseCreatedEvent` first, rotation events will match that branch too and risk being double-counted or treated as initial issuance.
 
-### Ví dụ Java nhận credential và sự kiện renew/rotate
+### Java Example Receiving Credentials and Renew/Rotate Events
 
-Đoạn code này dùng Java 11+ và API Spring Vault trong nhóm `org.springframework.vault.core.lease`. Callback nhận map secret, **không ghi nội dung map ra log**:
+This snippet uses Java 11+ and Spring Vault APIs under `org.springframework.vault.core.lease`. The callback receives the secret map—**never write the map contents to logs**:
 
 ```java
 import java.util.Map;
@@ -235,29 +235,29 @@ public final class DatabaseSecretLifecycle {
                     return;
                 }
                 if (event instanceof SecretLeaseRotatedEvent) {
-                    // Credential mới sau khi lease trước kết thúc.
+                    // New credential after previous lease ended.
                     applyCredentials.accept(
                             ((SecretLeaseRotatedEvent) event).getSecrets());
                 } else if (event instanceof SecretLeaseCreatedEvent) {
-                    // Credential ban đầu; RotatedEvent đã xử lý ở trên.
+                    // Initial credential; RotatedEvent already handled above.
                     applyCredentials.accept(
                             ((SecretLeaseCreatedEvent) event).getSecrets());
                 } else if (event instanceof SecretLeaseExpiredEvent) {
-                    // Đánh dấu credential cũ hết hiệu lực, kích hoạt cảnh báo.
+                    // Mark old credential invalid, trigger alert.
                 } else if (event instanceof AfterSecretLeaseRenewedEvent) {
-                    // Cập nhật metrics; credential vẫn là bộ hiện hành.
+                    // Update metrics; credential remains the current set.
                 }
             }
 
             @Override
             public void onLeaseError(SecretLeaseEvent event, Exception error) {
                 if (requested.equals(event.getSource())) {
-                    // Alert theo loại lỗi; tránh log token/password hay response body.
+                    // Alert by error type; avoid logging tokens/passwords or response bodies.
                 }
             }
         };
 
-        // Register listeners TRƯỚC khi container chạy.
+        // Register listeners BEFORE starting the container.
         container.addLeaseListener(listener);
         container.addErrorListener(listener);
         container.addRequestedSecret(requested);
@@ -268,86 +268,86 @@ public final class DatabaseSecretLifecycle {
 }
 ```
 
-`applyCredentials` là callback **do ứng dụng hiện thực**, ví dụ tạo một connection pool mới rồi chuyển traffic sang pool mới. Đoạn code trên minh họa phần quản lý lease, **không bảo đảm tự động cập nhật mọi DataSource hay connection hiện hữu**. Đối với chương trình dùng Spring Boot, có thể dùng cơ chế `ManagedSecret.rotating(...)` ở Spring Vault mới để đăng ký và áp dụng dữ liệu rõ ràng hơn; cần kiểm tra API theo version.
+`applyCredentials` is a callback **implemented by the application**, for example creating a new connection pool and routing traffic to it. The snippet demonstrates lease management and **does not guarantee automatic updates to every existing DataSource or connection**. In Spring Boot applications, you can use `ManagedSecret.rotating(...)` in newer Spring Vault versions to register and apply secrets more cleanly; check API availability for your version.
 
-## 7. Gia hạn không đồng nghĩa xoay vòng
+## 7. Renewal Does Not Equal Rotation
 
-Xét credential `A` có username/password do Vault tạo:
+Consider credential `A` with a Vault-generated username/password:
 
 ### Renewal
 
 ```text
-09:00  Vault cấp credential A, lease L1, TTL 1 giờ
-09:50  Spring Vault yêu cầu renew L1
-09:50  Vault gia hạn L1 thành công
-       Ứng dụng tiếp tục dùng credential A
+09:00  Vault issues credential A, lease L1, 1-hour TTL
+09:50  Spring Vault requests renewal of L1
+09:50  Vault renews L1 successfully
+       Application keeps using credential A
 ```
 
-Renew không làm xuất hiện một bộ username/password mới; ý nghĩa của nó là **kéo dài hiệu lực lease nếu Vault cho phép**.
+Renewal does not produce a new username/password; its purpose is to **extend the lease validity while Vault permits**.
 
 ### Rotation
 
 ```text
-09:00  Vault cấp credential A, lease L1
-...    Gia hạn L1 khi còn được phép
-11:00  L1 đến giới hạn hiệu lực
-11:00+ Container nhận credential B, lease L2
-       Ứng dụng cập nhật nơi đang giữ credential
+09:00  Vault issues credential A, lease L1
+...    Renews L1 while permitted
+11:00  L1 reaches its lifetime limit
+11:00+ Container receives credential B, lease L2
+       Application updates wherever the credential is held
 ```
 
-Trong trường hợp database credentials, Vault có thể đã xóa/revoke user cũ khi lease hết hạn. Kết nối đang tồn tại có hành vi phụ thuộc database và cấu hình connection pool; không được giả định tất cả kết nối cũ biến mất ngay, hoặc mọi kết nối mới sẽ tự nhận credential B.
+For database credentials, Vault may have already deleted/revoked the old user upon lease expiration. Existing connections behave according to database and connection pool settings; never assume all old connections vanish instantly or that all new connections automatically adopt credential B.
 
-Với `ROTATE`, yêu cầu **mới** có thể cần quyền `read` lên path cấp credential và sử dụng Vault token còn hợp lệ. Nếu request mới bị lỗi sau khi lease cũ hết hạn, ứng dụng phải xử lý khoảng thời gian không có credential hợp lệ.
+With `ROTATE`, the **new** request requires `read` permission on the credential issuance path and a still-valid Vault token. If the new request fails after the old lease expires, the application must handle the window without valid credentials.
 
-## 8. Tích hợp database pool: nơi rotation thực sự có tác dụng
+## 8. Database Pool Integration: Where Rotation Actually Matters
 
-Với ứng dụng Java sử dụng HikariCP/JDBC:
+For a Java application using HikariCP/JDBC:
 
-1. Container lấy credential A và phát `SecretLeaseCreatedEvent`.
-2. Thành phần cấu hình DataSource khởi tạo pool A bằng credential A.
-3. Khi `SecretLeaseRotatedEvent` xuất hiện với credential B, ứng dụng chuẩn bị pool B và **xác minh kết nối B thành công**.
-4. Chuyển traffic sang pool B một cách có kiểm soát.
-5. Drain/đóng pool A, theo dõi lỗi xác thực và cleanup lease.
+1. Container fetches credential A and emits `SecretLeaseCreatedEvent`.
+2. DataSource configuration initializes pool A with credential A.
+3. When `SecretLeaseRotatedEvent` arrives with credential B, the application prepares pool B and **verifies B connects successfully**.
+4. Shifts traffic to pool B in a controlled way.
+5. Drains/closes pool A, monitors authentication errors, and cleans up the lease.
 
-Chỉ gọi `dataSource.setUsername(...)`/`setPassword(...)` lên một object đã có pool không nhất thiết thay credential cho những connection đang tồn tại. Rotation thành công ở Vault **không bảo đảm service đã dùng credential mới**.
+Merely calling `dataSource.setUsername(...)`/`setPassword(...)` on an existing pooled object does not necessarily change credentials on already open connections. Successful rotation in Vault **does not guarantee the service is using the new credential**.
 
 ```mermaid
 sequenceDiagram
     participant Vault as HashiCorp Vault
     participant Container as SecretLeaseContainer
-    participant App as Ứng dụng Java
+    participant App as Java Application
     participant DB as Database
     Container->>Vault: GET database/creds/reporting
     Vault-->>Container: Credential A, lease L1
     Container-->>App: SecretLeaseCreatedEvent(A)
-    App->>DB: Tạo pool với A
-    loop Khi L1 có thể renew
+    App->>DB: Create pool with A
+    loop While L1 is renewable
         Container->>Vault: Renew L1
-        Vault-->>Container: TTL mới
+        Vault-->>Container: New TTL
         Container-->>App: AfterSecretLeaseRenewedEvent
     end
-    Note over Vault,Container: L1 đến giới hạn và hết hạn
+    Note over Vault,Container: L1 reaches limit and expires
     Container->>Vault: GET database/creds/reporting
     Vault-->>Container: Credential B, lease L2
     Container-->>App: SecretLeaseRotatedEvent(B)
-    App->>DB: Tạo và kiểm tra pool mới với B
-    App->>App: Chuyển sang pool B, drain pool A
+    App->>DB: Create and verify new pool with B
+    App->>App: Switch to pool B, drain pool A
 ```
 
-Để giảm gián đoạn, hệ thống cần đánh giá **thời điểm chuyển pool, thời gian kết nối, timeout, grace period**, chính sách revoke và khả năng cấp credential mới trước khi credential cũ mất hiệu lực. Mode `ROTATE` tự động lấy secret mới sau expiry nhưng **không tự tạo khoảng chồng lấp an toàn**; nếu cần zero-downtime thực sự, phải thiết kế consumer/rotation strategy phù hợp với database.
+To minimize disruption, evaluate **pool cutover timing, connection establishment time, timeouts, grace periods**, revocation policies, and the ability to issue new credentials before old ones lose validity. `ROTATE` mode automatically requests a new secret after expiry, **but does not create a safe overlap window by itself**; if true zero-downtime is required, design a consumer/rotation strategy tailored to the database.
 
-## 9. TTL tuning: `expiryThreshold` và `minRenewal`
+## 9. TTL Tuning: `expiryThreshold` and `minRenewal`
 
-`SecretLeaseContainer` cần quyết định **khi nào** renew. Nó dùng `TaskScheduler` và thời gian còn lại trên lease.
+`SecretLeaseContainer` must decide **when** to renew. It uses `TaskScheduler` and the remaining lease duration.
 
-| Tham số | Vai trò | Mặc định theo Spring Vault reference 4.1 |
+| Parameter | Role | Default per Spring Vault 4.1 Reference |
 | --- | --- | --- |
-| `expiryThreshold` | Mốc renew trước thời điểm lease hết hạn | Khoảng **1 phút** |
-| `minRenewal` | Tránh thực hiện renew dồn dập khi TTL quá ngắn | Khoảng **10 giây** |
-| `LeaseStrategy` | Xử lý lease khi lỗi renew | Phụ thuộc cấu hình chiến lược |
-| `TaskScheduler` | Lên lịch thao tác chạy nền | Dùng clock/scheduler của ứng dụng |
+| `expiryThreshold` | Renewal lead time before lease expiration | About **1 minute** |
+| `minRenewal` | Prevents rapid-fire renewals when TTL is very short | About **10 seconds** |
+| `LeaseStrategy` | Handles leases on renewal errors | Depends on configured strategy |
+| `TaskScheduler` | Schedules background tasks | Uses application clock/scheduler |
 
-Ví dụ chỉnh tham số khi tự tạo container:
+Example configuring parameters on a manually constructed container:
 
 ```java
 import java.time.Duration;
@@ -356,13 +356,13 @@ container.setExpiryThreshold(Duration.ofSeconds(30));
 container.setMinRenewal(Duration.ofSeconds(10));
 ```
 
-Các giá trị trên **chỉ minh họa**; cần căn cứ TTL thực tế, thời gian network, độ ổn định Vault, tải scheduler và thời gian tạo DataSource. Nếu role chỉ cấp TTL 20 giây thì đặt `expiryThreshold=1m` có thể khiến việc xác định renew/expiry xảy ra quá sớm; cần thử nghiệm với TTL thực tế.
+These values are **illustrative only**; base them on real TTLs, network latency, Vault stability, scheduler load, and DataSource creation time. If a role only grants a 20-second TTL, setting `expiryThreshold=1m` may trigger renewal/expiry determination too early; test with realistic TTLs.
 
-**Không suy ra “chắc chắn renew đúng phút 25”** từ `expiryThreshold`: tác vụ có thể bị hoãn vì scheduler bận, clock lệch, I/O chậm hoặc Vault bị mất kết nối. Thiết kế health/readiness dựa trên tình trạng credential thực tế thay vì chỉ dựa vào lịch dự kiến.
+**Do not infer "guaranteed renewal at exact minute 25"** from `expiryThreshold`: tasks can be delayed by a busy scheduler, clock drift, slow I/O, or unreachable Vault. Design health/readiness around actual credential state rather than projected schedule times alone.
 
-### Spring Cloud Vault cấu hình ví dụ
+### Spring Cloud Vault Configuration Example
 
-Nếu ứng dụng dùng Spring Cloud Vault, có các thuộc tính lifecycle riêng cho secret:
+If the application uses Spring Cloud Vault, there are dedicated lifecycle properties for secrets:
 
 ```yaml
 spring:
@@ -381,42 +381,42 @@ spring:
           expiry-threshold: 7s
 ```
 
-`spring.cloud.vault.config.lifecycle.*` quản lý **secret lease**, còn `spring.cloud.vault.session.lifecycle.*` quản lý **login token**. Đây là hai nhóm cấu hình độc lập. Khi dùng Spring Cloud Vault auto-configuration, tránh tạo trùng `SecretLeaseContainer` cho cùng secret trong application code nếu framework đã đăng ký.
+`spring.cloud.vault.config.lifecycle.*` manages **secret leases**, while `spring.cloud.vault.session.lifecycle.*` manages **login tokens**. These are two independent configuration groups. When using Spring Cloud Vault auto-configuration, avoid declaring a duplicate `SecretLeaseContainer` for the same secret in application code if the framework already registered it.
 
-## 10. Lỗi renewal và `LeaseStrategy`
+## 10. Renewal Errors and `LeaseStrategy`
 
-Renew có thể thất bại vì nhiều lý do không liên quan đến việc hết TTL:
+Renewals can fail for many reasons unrelated to normal TTL expiration:
 
-| Lỗi | Có thể do | Hướng xử lý |
+| Error | Possible Cause | Handling Approach |
 | --- | --- | --- |
-| HTTP timeout khi renew | Network/TLS, Vault quá tải | Retry có giới hạn, cảnh báo và kiểm tra TTL còn lại |
-| Lease không tìm thấy | Lease đã bị revoke, hết hạn hoặc ID sai | Không tiếp tục dùng credential như còn hợp lệ |
-| Renew bị từ chối | Role/lease không renewable, đạt max TTL | `ROTATE` sẽ cần xin secret mới khi lease hết hạn |
-| Token không còn quyền | Vault login token hết hạn/thu hồi, ACL sai | Khôi phục session, xác minh các lease phụ thuộc |
-| Fetch credential mới thất bại | Path sai, backend database lỗi, thiếu `read` | Giữ trạng thái lỗi, báo động, không tuyên bố rotation thành công |
-| Pool tiếp tục lỗi sau rotate | Consumer chưa cập nhật credential hoặc pool chưa thay | Kiểm tra việc chuyển pool và kết nối mới |
+| HTTP timeout on renew | Network/TLS issue, overloaded Vault | Bounded retry, alert, and check remaining TTL |
+| Lease not found | Lease already revoked, expired, or wrong ID | Do not keep using credential as if valid |
+| Renewal rejected | Role/lease non-renewable, reached max TTL | `ROTATE` will need to request a new secret once lease expires |
+| Token lost permissions | Vault login token expired/revoked, ACL error | Recover session, verify dependent leases |
+| Fetching new credential fails | Wrong path, DB backend failure, missing `read` | Maintain error state, alert, never claim rotation succeeded |
+| Pool keeps failing after rotate | Consumer didn't update credential or pool wasn't swapped | Check pool cutover and new connections |
 
-Spring Vault có `LeaseStrategy` để quyết định **giữ hay loại bỏ trạng thái lease sau lỗi renew**. Các chiến lược khác nhau (`DropOnError`, `RetainOnError`, `RetainOnIoError` trong những phiên bản phù hợp) có thể thay đổi cách container phản ứng với lỗi. Chọn chiến lược dựa trên mục tiêu sẵn sàng và quy tắc an toàn: **giữ lease trong state không đồng nghĩa credential còn hợp lệ ở Vault**.
+Spring Vault provides `LeaseStrategy` to decide whether to **retain or drop lease state after a renewal error**. Different strategies (`DropOnError`, `RetainOnError`, `RetainOnIoError` in applicable versions) change how the container reacts to errors. Choose a strategy based on availability goals and safety rules: **retaining a lease in local state does not mean the credential is still valid in Vault**.
 
-Ví dụ, khi gặp lỗi mạng tạm thời, giữ trạng thái rồi thử lại có thể hợp lý nếu lease còn thời gian. Với lỗi lease đã bị thu hồi, tiếp tục dùng credential cũ có thể gây 403/DB authentication failure. Cần xử lý `LeaseErrorListener` và kiểm tra expiry thực tế, không phụ thuộc duy nhất vào exception message.
+For example, on transient network errors, retaining state and retrying can make sense if time remains on the lease. If the lease was revoked, continuing to use the old credential can trigger 403/DB authentication failures. Handle `LeaseErrorListener` and verify actual expiration rather than relying solely on exception messages.
 
-## 11. Tương tác với vòng đời Vault token
+## 11. Interaction with the Vault Token Lifecycle
 
-Giả sử `database/creds/reporting` được lấy bằng Vault token `T1` với TTL ngắn. Secret lease `L1` có thể có TTL dài hơn, nhưng nếu `T1` hết hiệu lực và Vault thu hồi các lease gắn với `T1`, `L1` cũng có thể mất hiệu lực.
+Suppose `database/creds/reporting` is fetched using Vault token `T1` with a short TTL. Secret lease `L1` may have a longer TTL, yet if `T1` expires and Vault revokes leases attached to `T1`, `L1` may become invalid as well.
 
-Điều này có ba hệ quả:
+This has three implications:
 
-1. Renewal của `L1` và renewal của `T1` là hai công việc khác nhau, cần cùng hoạt động.
-2. Sau re-login với Vault token `T2`, application có thể cần lấy lại dynamic secret và bắt đầu lease mới; không mặc định `L1` còn sử dụng được.
-3. `SecretLeaseContainer` có các `AuthenticationListener`/`AuthenticationErrorListener` để phối hợp với session manager trong các phiên bản Spring Vault phù hợp. Khi tự cấu hình, kiểm tra wiring để secret được quản lý lại sau sự kiện re-login.
+1. Renewing `L1` and renewing `T1` are two separate jobs that must both function.
+2. After re-logging in with Vault token `T2`, the application may need to re-fetch dynamic secrets and start fresh leases; do not assume `L1` remains usable.
+3. `SecretLeaseContainer` provides `AuthenticationListener`/`AuthenticationErrorListener` support to coordinate with the session manager in compatible Spring Vault versions. When configuring manually, verify wiring so secrets are re-managed after re-login events.
 
-Tài liệu Spring Vault mô tả `SessionLeaseContainer` cung cấp listener xác thực để hỗ trợ restart secret sau re-login. Trong thiết kế production, phải kiểm tra hành vi của đúng phiên bản thư viện và role/token policy.
+Spring Vault documentation describes `SessionLeaseContainer` providing authentication listeners to support restarting secrets after re-login. In production designs, verify behavior for your exact library version and role/token policies.
 
-**Không đánh đồng lease của database secret với Transit encryption:** Transit thường thực hiện phép mã hóa/giải mã qua API và không cấp database-style dynamic credential lease cho mỗi kết quả mã hóa. Với PKI certificate, có thể cần `CertificateContainer` hoặc cơ chế tái phát hành theo thời hạn chứng thư; chứng thư không mặc nhiên có lease renewable giống database credentials.
+**Do not equate database secret leases with Transit encryption:** Transit performs encrypt/decrypt operations via API and does not issue a database-style dynamic credential lease per ciphertext. For PKI certificates, you may need `CertificateContainer` or time-based re-issuance mechanisms; certificates do not inherently carry renewable leases like database credentials.
 
-## 12. ACL tối thiểu và thao tác kiểm tra
+## 12. Least-Privilege ACLs and Inspection Commands
 
-Một workload chỉ cần lấy dynamic credential từ một role:
+A workload that only needs dynamic credentials from one role:
 
 ```hcl
 path "database/creds/reporting" {
@@ -424,85 +424,85 @@ path "database/creds/reporting" {
 }
 ```
 
-Khi container cần thao tác quản lý lease, xác định quyền phù hợp cho các API renew/revoke trong Vault và policy của môi trường. Ví dụ endpoint hiện đại là `sys/leases/renew` và `sys/leases/revoke`; quyền có thể cần `update` trên đường dẫn tương ứng. Không cấp `sys/leases/*` hoặc toàn bộ `database/*` chỉ vì cần renew một lease.
+When the container needs lease management operations, determine appropriate permissions for Vault renew/revoke APIs and environment policies. For example, modern endpoints are `sys/leases/renew` and `sys/leases/revoke`; policies may need `update` on the corresponding paths. Do not grant `sys/leases/*` or all of `database/*` merely to renew one lease.
 
-Ví dụ CLI để **quan sát** trong môi trường thử nghiệm:
+CLI examples to **inspect** in a test environment:
 
 ```bash
-# Lấy dữ liệu động. Lệnh có thể in password; không chạy trong log chia sẻ.
+# Fetch dynamic data. Command may print passwords; never run into shared logs.
 vault read database/creds/reporting
 
-# Thay <lease-id> bằng lease_id thực từ phản hồi Vault.
+# Replace <lease-id> with the actual lease_id from Vault's response.
 vault lease lookup <lease-id>
 vault lease renew <lease-id>
 ```
 
-**Không đưa lệnh cấp credential trên vào CI logs công khai**. `vault lease revoke <lease-id>` sẽ thu hồi credential có lease tương ứng; chỉ dùng trong bài lab với lease do bạn kiểm soát, không thử trên credential của dịch vụ production.
+**Do not put the credential-issuing command above in public CI logs.** `vault lease revoke <lease-id>` revokes the corresponding credential; only run it in lab environments on leases you control, never against production service credentials.
 
-Thông thường path `RequestedSecret` là **đường đọc secret**, không phải path `sys/leases/renew`. Chính container dùng lease ID để gọi endpoint renewal, trong khi Vault ACL chịu trách nhiệm kiểm tra quyền.
+Typically, the `RequestedSecret` path is the **secret read path**, not `sys/leases/renew`. The container itself uses the lease ID to call the renewal endpoint while Vault ACLs enforce permissions.
 
-## 13. Lifecycle khi khởi động, dừng và hủy container
+## 13. Lifecycle During Container Startup, Stop, and Destruction
 
-Một chuỗi vận hành đúng cần xét cả startup/shutdown:
+Proper operation must account for both startup and shutdown:
 
-- **Trước `start()`:** đăng ký `RequestedSecret`, listener và error listener. Đảm bảo token đăng nhập đã sẵn sàng.
-- **Trong `start()`:** container có thể fetch secret và phát sự kiện ngay. Thành phần cần credential tại `@PostConstruct` phải xử lý thứ tự khởi tạo: có thể chưa có dữ liệu nếu sự kiện chưa được phát.
-- **Khi đang chạy:** theo dõi renew và rotate bằng event, không mặc định secret sẽ được cập nhật trong mọi bean đã được khởi tạo.
-- **`stop()`:** dừng lịch renew/rotation và event publishing; **không có nghĩa toàn bộ lease hiện hoạt lập tức hết hiệu lực**.
-- **`destroy()`:** dọn container và **revoke những lease được quản lý** theo lifecycle/điều kiện phù hợp. Cần kiểm tra shutdown policy vì việc revoke có thể vô hiệu hóa database account ngay.
-- **`unregister(...)` (API mới):** bỏ một đăng ký để dừng theo dõi renew/rotation cho secret đó. Không nên hiểu unregister là lệnh revoke lease vô điều kiện.
+- **Before `start()`:** register `RequestedSecret`, listeners, and error listeners. Ensure the login token is ready.
+- **During `start()`:** the container can fetch secrets and emit events immediately. Components needing credentials in `@PostConstruct` must manage initialization order: data may not exist yet if the event has not fired.
+- **While running:** track renewals and rotations via events; do not assume secrets automatically update inside already-initialized beans.
+- **`stop()`:** halts renewal/rotation schedules and event publishing; **does not mean all active leases immediately expire**.
+- **`destroy()`:** cleans up the container and **revokes managed leases** per lifecycle/conditions. Review shutdown policies since revocation can immediately disable database accounts.
+- **`unregister(...)` (newer APIs):** removes a registration to stop renew/rotation tracking for that secret. Do not interpret unregister as an unconditional lease revocation command.
 
-Trong một deployment có nhiều replica, mỗi replica thường nên có lease/credential riêng. Không dùng một dynamic credential cấp cho replica A làm secret chia sẻ vô hạn cho toàn cụm nếu muốn giữ tính cô lập và kiểm soát revoke theo workload.
+In a multi-replica deployment, each replica should generally hold its own lease/credential. Never share one dynamic credential issued to replica A across the entire cluster indefinitely if you want workload isolation and per-workload revocation control.
 
-## 14. Bộ kiểm thử tích hợp theo hành vi
+## 14. Behavioral Integration Test Suite
 
-Nên chạy với **Vault thử nghiệm** và một database test instance dùng role cấp credential động. Rút ngắn TTL/max TTL hợp lý để quan sát renewal/rotation; không test trực tiếp trên credential đang phục vụ production.
+Run against a **test Vault** and an isolated test database instance with a dynamic credential role. Shorten TTL/max TTL reasonably to observe renewal/rotation; never test directly against credentials serving production.
 
-| Ca kiểm thử | Thiết lập/thao tác | Kỳ vọng |
+| Test Case | Setup / Action | Expectation |
 | --- | --- | --- |
-| 1. RENEW khởi tạo | `RequestedSecret.renewable(path)`, Vault token hợp lệ | Container lấy secret lần đầu, phát `SecretLeaseCreatedEvent` |
-| 2. ROTATE khởi tạo | `RequestedSecret.rotating(path)` | Lấy một credential và lease ban đầu |
-| 3. Renew được | Lease renewable, chưa đạt max TTL | `AfterSecretLeaseRenewedEvent`, credential không bị coi là đã đổi |
-| 4. RENEW hết hạn | Chờ max TTL | Phát `SecretLeaseExpiredEvent`, không tự cấp bộ credential mới |
-| 5. ROTATE hết hạn | Chờ max TTL, backend vẫn hoạt động | `SecretLeaseRotatedEvent`, secret và lease mới được lấy |
-| 6. Non-renewable | Vault trả lease không renewable | Không có renew thành công; ứng xử sau expiry theo mode |
-| 7. Token hết hạn | Token bị revoke hoặc chạm max TTL | Lease phụ thuộc có thể bị revoke; cảnh báo và recovery session |
-| 8. Vault mất kết nối | Chặn tạm thời network khi renew | Event lỗi được xử lý; không log secret |
-| 9. Path sai | `database/creds/no-role` | `SecretNotFoundEvent` hoặc lease error phù hợp, không có credential mới |
-| 10. ACL thiếu | Token thiếu quyền đọc path | Request thất bại, không che giấu bằng credential cũ |
-| 11. Database pool đổi credential | Consumer thay pool trên `SecretLeaseRotatedEvent` | Kết nối mới dùng credential mới; pool cũ được drain |
-| 12. Sự kiện nhanh ở startup | Register listener trước `start()` | Không bỏ qua `SecretLeaseCreatedEvent` đầu tiên |
-| 13. Shutdown | Dừng/hủy theo contract | Renew dừng; kiểm tra trạng thái lease/revoke theo vòng đời được chọn |
-| 14. Đăng ký trùng | Đăng ký lại cùng `RequestedSecret` | Container chỉ quản lý một registration tương đương |
+| 1. RENEW init | `RequestedSecret.renewable(path)`, valid Vault token | Container fetches initial secret, emits `SecretLeaseCreatedEvent` |
+| 2. ROTATE init | `RequestedSecret.rotating(path)` | Fetches initial credential and lease |
+| 3. Renew succeeds | Renewable lease, below max TTL | `AfterSecretLeaseRenewedEvent`, credential not treated as changed |
+| 4. RENEW expires | Wait for max TTL | Emits `SecretLeaseExpiredEvent`, does not automatically fetch new credential |
+| 5. ROTATE expires | Wait for max TTL, backend healthy | `SecretLeaseRotatedEvent`, new secret and lease fetched |
+| 6. Non-renewable | Vault returns non-renewable lease | No successful renewal; post-expiry behavior matches mode |
+| 7. Token expires | Token revoked or hits max TTL | Dependent leases may be revoked; alert and session recovery |
+| 8. Vault disconnected | Temporarily block network during renewal | Error event handled; no secret logged |
+| 9. Invalid path | `database/creds/no-role` | `SecretNotFoundEvent` or appropriate lease error; no new credential |
+| 10. Missing ACL | Token lacks read permission on path | Request fails; not masked by stale credential |
+| 11. DB pool swaps credential | Consumer swaps pool on `SecretLeaseRotatedEvent` | New connections use new credential; old pool drained |
+| 12. Fast startup event | Register listener before `start()` | First `SecretLeaseCreatedEvent` is not missed |
+| 13. Shutdown | Stop/destroy per contract | Renewals stop; verify lease/revoke state per chosen lifecycle |
+| 14. Duplicate registration | Re-register same `RequestedSecret` | Container tracks only one equivalent registration |
 
-Chỉ dùng assertions về **event type, lease ID/TTL, timestamp, kết nối DB thành công/thất bại**. Không so sánh bằng cách in plaintext password vào test report. Nên kiểm thử thực tế khi thiết kế chuyển pool, vì API lease có thể đúng trong khi kết nối ứng dụng vẫn giữ credential đã hết hạn.
+Use assertions on **event types, lease ID/TTL, timestamps, and DB connection success/failure** only. Never compare by printing plaintext passwords into test reports. Test real pool cutover behavior, since lease APIs may succeed while application connections still retain expired credentials.
 
-## 15. Các lựa chọn thường gặp
+## 15. Common Choices
 
-| Nhu cầu | Lựa chọn | Ghi chú |
+| Need | Choice | Notes |
 | --- | --- | --- |
-| Job ngắn hạn cần giữ credential ổn định cho tới hết lease | `RequestedSecret.renewable(path)` | Job phải xử lý khi lease cuối cùng hết hạn |
-| Service sống lâu, secret dynamic cần thay định kỳ | `RequestedSecret.rotating(path)` | Cần listener/consumer áp dụng credential mới |
-| Chỉ đọc một secret KV v2 tĩnh | `VaultTemplate.opsForKeyValue(...)` | Không giả định có renewable lease |
-| Muốn quản lý secret dưới dạng cấu hình Spring Cloud Vault | Bật `spring.cloud.vault.config.lifecycle.*` | Cần hiểu thời điểm property/source và bean được refresh |
-| Dùng Spring Vault 4.1+ với API quản lý secret tiện hơn | `ManagedSecret.rotating(...)` | Có callback áp secret vào component, giảm code event thủ công |
-| Quản lý chứng thư PKI | `CertificateContainer`/cơ chế phát hành lại | X.509 validity khác lease của database dynamic secret |
+| Short-lived job needing a stable credential until lease ends | `RequestedSecret.renewable(path)` | Job must handle final lease expiration |
+| Long-running service needing periodic dynamic secret replacement | `RequestedSecret.rotating(path)` | Requires listener/consumer to apply new credentials |
+| Reading a static KV v2 secret only | `VaultTemplate.opsForKeyValue(...)` | Do not assume a renewable lease exists |
+| Managing secrets as Spring Cloud Vault configuration | Enable `spring.cloud.vault.config.lifecycle.*` | Understand when property sources and beans refresh |
+| Using Spring Vault 4.1+ with a cleaner secret management API | `ManagedSecret.rotating(...)` | Provides callbacks to push secrets to consumers, reducing boilerplate listener code |
+| Managing PKI certificates | `CertificateContainer` / re-issuance flow | X.509 validity differs from database dynamic secret leases |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. `RequestedSecret.rotating(path)` có yêu cầu secret mới mỗi khi `expiryThreshold` được chạm tới không? Vì sao?
-2. Khi mode `RENEW` đến max lease TTL, container có tự tạo username/password mới cho database hay không?
-3. Vì sao `SecretLeaseRotatedEvent` cần được kiểm tra trước `SecretLeaseCreatedEvent` trong listener?
-4. Nếu listener nhận credential B nhưng Hikari pool vẫn dùng A, hệ thống có thực sự rotate thành công ở tầng ứng dụng không?
-5. Vault token T1 hết hạn có thể tác động thế nào tới secret lease L1?
-6. `stop()`, `destroy()` và `unregister(...)` khác nhau như thế nào?
-7. Vì sao không nên thử nghiệm renew/revoke trên một lease production?
+1. Does `RequestedSecret.rotating(path)` request a new secret every time `expiryThreshold` is reached? Why or why not?
+2. In `RENEW` mode, when the lease hits max TTL, does the container automatically generate a new database username/password?
+3. Why should `SecretLeaseRotatedEvent` be checked before `SecretLeaseCreatedEvent` in a listener?
+4. If the listener receives credential B while the Hikari pool still uses A, has the system truly rotated at the application layer?
+5. How can expiration of Vault token T1 affect secret lease L1?
+6. How do `stop()`, `destroy()`, and `unregister(...)` differ?
+7. Why should you never test renew/revoke on a production lease?
 
-**Ghi nhớ:** `RequestedSecret` mô tả **path + mode**, `SecretLeaseContainer` mới thực hiện công việc lấy/renew/rotate và phát sự kiện. **`RENEW` giữ credential hiện tại cho tới khi lease hết hạn; `ROTATE` cũng gia hạn khi có thể, rồi yêu cầu credential mới sau khi lease hết hạn.** Muốn ứng dụng tiếp tục chạy ổn định, phải cập nhật các thành phần thực sự dùng credential, bảo đảm Vault login token còn hợp lệ và xử lý lỗi/TTL đúng cách.
+**Notes:** `RequestedSecret` describes **path + mode**, while `SecretLeaseContainer` performs fetching/renewing/rotating and emits events. **`RENEW` keeps the current credential until the lease expires; `ROTATE` also renews while possible, and then requests a new credential after the lease expires.** To keep the application running reliably, you must update the components actually using the credential, keep the Vault login token valid, and handle errors/TTLs properly.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Vault Reference — Credential Rotation và SecretLeaseContainer](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html)
+- [Spring Vault Reference — Credential Rotation and SecretLeaseContainer](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html)
 - [Spring Vault Javadoc — RequestedSecret](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/domain/RequestedSecret.html)
 - [Spring Vault Javadoc — RequestedSecret.Mode](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/domain/RequestedSecret.Mode.html)
 - [Spring Vault Javadoc — SecretLeaseContainer](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/SecretLeaseContainer.html)

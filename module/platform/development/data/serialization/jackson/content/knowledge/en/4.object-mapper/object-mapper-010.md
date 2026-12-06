@@ -1,36 +1,36 @@
-# Tách cấu hình thư viện khỏi logic nghiệp vụ
+# Separating Library Configuration from Business Logic
 
-`ObjectMapper` là trung tâm của Jackson Databind: nó đọc JSON thành dữ liệu Java và ghi dữ liệu Java thành JSON. Trong ứng dụng nhỏ, việc tạo một `ObjectMapper` ngay tại nơi cần chuyển đổi có vẻ thuận tiện. Nhưng khi ứng dụng phát triển, nhiều nơi có thể cần cùng một quy ước về ngày giờ, tên thuộc tính, giá trị `null`, trường không xác định, enum hoặc cách xử lý kiểu dữ liệu đặc thù. Nếu mỗi service tự tạo và cấu hình mapper, hành vi chuyển đổi sẽ phân tán và khó kiểm soát.
+`ObjectMapper` sits at the center of Jackson Databind: it reads JSON into Java data and writes Java data into JSON. In a small application, instantiating an `ObjectMapper` right where conversion is needed might seem convenient. Yet as the application grows, many places end up needing the same conventions for dates/times, property names, `null` values, unknown fields, enums, or special data types. If each service creates and configures its own mapper, conversion behavior becomes scattered and hard to control.
 
-Một thiết kế dễ bảo trì đặt cấu hình Jackson ở ranh giới hạ tầng, hoàn tất cấu hình khi ứng dụng khởi động, sau đó cung cấp mapper hoặc các đối tượng đọc/ghi đã cấu hình cho thành phần cần dùng. Logic nghiệp vụ tập trung vào quy tắc của miền: kiểm tra dữ liệu, quyết định trạng thái, tính toán và lưu trữ. Nó không cần biết JSON được parse bằng Jackson hay thư viện nào.
+A maintainable design places Jackson configuration at the infrastructure boundary, finalizes configuration at startup, and supplies the configured mapper or reader/writer objects to consumers. Business logic focuses on domain rules: validating data, deciding state transitions, performing calculations, and persisting state. It does not need to know whether JSON is parsed by Jackson or another library.
 
-Tách biệt này có ba mục tiêu:
+This separation serves three goals:
 
-- **Một nơi quản lý quy ước chuyển đổi:** cấu hình module, annotation, naming strategy, định dạng ngày giờ và chính sách parse được tổ chức tập trung.
-- **Hành vi ổn định trong suốt vòng đời ứng dụng:** mapper được cấu hình trước khi dùng và không bị thay đổi tùy tiện giữa các request.
-- **Nghiệp vụ ít phụ thuộc hạ tầng:** service không phải tạo mapper, xử lý chi tiết ngoại lệ Jackson hoặc chứa logic định dạng JSON.
+- **One place to manage conversion conventions:** modules, annotations, naming strategies, date/time formats, and parsing policies are organized centrally.
+- **Stable behavior throughout the application lifecycle:** the mapper is configured before use and never mutated arbitrarily between requests.
+- **Low infrastructure coupling in business logic:** services do not instantiate mappers, handle low-level Jackson exceptions, or embed JSON formatting logic.
 
-## 1. Phân biệt cấu hình Jackson và logic nghiệp vụ
+## 1. Distinguishing Jackson Configuration from Business Logic
 
-Hai loại trách nhiệm này thường xuất hiện cạnh nhau nhưng giải quyết những vấn đề khác nhau.
+These two responsibilities often appear side by side but solve different problems.
 
-| Cấu hình xử lý dữ liệu | Logic nghiệp vụ |
+| Data Processing Configuration | Business Logic |
 |---|---|
-| Đăng ký `JavaTimeModule` để đọc/ghi kiểu ngày giờ Java | Quyết định thời điểm nào đơn hàng được xem là quá hạn |
-| Ánh xạ khóa `customer_id` vào thuộc tính `customerId` | Kiểm tra khách hàng có được phép đặt đơn hay không |
-| Quy định có chấp nhận trường JSON không biết trước hay không | Quyết định một trường mới có được chấp nhận theo chính sách sản phẩm hay không |
-| Quy định cách biểu diễn enum trong JSON | Quyết định trạng thái đơn hàng nào được phép chuyển sang trạng thái tiếp theo |
-| Bỏ qua thuộc tính kỹ thuật khi serialize DTO | Quyết định người dùng có quyền xem dữ liệu nhạy cảm hay không |
-| Định dạng số hoặc ngày giờ trên hợp đồng API | Tính thuế, chiết khấu, phí giao hàng hoặc số dư |
-| Chuyển đổi token JSON thành kiểu Java | Kiểm tra bất biến của đối tượng miền và thực hiện giao dịch |
+| Registering `JavaTimeModule` to read/write Java date/time types | Deciding when an order is considered overdue |
+| Mapping key `customer_id` to property `customerId` | Checking whether a customer is permitted to place an order |
+| Specifying whether unknown JSON fields are accepted | Deciding whether a new field is accepted under product policy |
+| Specifying how enums are represented in JSON | Deciding which order status transitions are allowed |
+| Omitting technical properties when serializing DTOs | Deciding whether a user has permission to view sensitive data |
+| Formatting numbers or dates on the API contract | Calculating taxes, discounts, shipping fees, or balances |
+| Converting JSON tokens into Java types | Enforcing domain invariants and executing transactions |
 
-Jackson có thể thực hiện chuyển đổi cú pháp và kiểu dữ liệu, nhưng không nên trở thành nơi quyết định quy tắc sản phẩm. Ví dụ, serializer có thể định dạng `Instant` thành chuỗi ISO 8601; nó không nên tự truy vấn database để tìm múi giờ của khách hàng rồi quyết định ngày giao hàng có hợp lệ hay không.
+Jackson can handle syntactic and type conversions, but should not become the place where product rules are decided. For example, a serializer can format an `Instant` as an ISO 8601 string; it should not query the database for a customer's timezone and decide whether a delivery date is valid.
 
-Một cách nhận biết hữu ích là hỏi: “Nếu ứng dụng thay Jackson bằng một thư viện JSON khác, quy tắc này có còn đúng và cần được giữ nguyên không?” Nếu câu trả lời là có, quy tắc đó thường thuộc nghiệp vụ hoặc hợp đồng ứng dụng. Nếu quy tắc chỉ mô tả cách dữ liệu được biểu diễn trên dây truyền hoặc trong tệp, nó thường thuộc lớp chuyển đổi dữ liệu.
+A helpful litmus test is asking: "If the application replaced Jackson with a different JSON library, would this rule still hold true and need to be preserved?" If yes, that rule usually belongs to business logic or the application contract. If the rule merely describes how data is represented on the wire or in a file, it usually belongs to the data conversion layer.
 
-## 2. Vì sao không nên tạo và cấu hình ObjectMapper ở khắp nơi?
+## 2. Why Avoid Creating and Configuring ObjectMapper Everywhere?
 
-Một cách viết dễ gặp là:
+A common anti-pattern looks like this:
 
 ```java
 public class OrderService {
@@ -42,20 +42,20 @@ public class OrderService {
 }
 ```
 
-Đoạn code có thể hoạt động trong một ví dụ nhỏ, nhưng gây ra nhiều vấn đề khi được lặp lại ở nhiều service:
+This snippet may work in a small example, but causes multiple problems when repeated across services:
 
-1. **Cấu hình bị trùng lặp:** mỗi nơi phải nhớ đăng ký module, đặt naming strategy và bật/tắt các feature giống nhau.
-2. **Hành vi không nhất quán:** hai service có thể đọc cùng một JSON nhưng xử lý `null`, ngày giờ hoặc trường lạ khác nhau.
-3. **Chi phí khởi tạo không cần thiết:** tạo mapper mới cho từng lần gọi làm lặp lại quá trình xây dựng cấu hình và cache nội bộ.
-4. **Khó thay đổi chính sách:** khi hợp đồng API đổi, nhóm phát triển phải tìm mọi nơi tạo mapper để cập nhật.
-5. **Khó kiểm thử:** test service vô tình phụ thuộc vào cấu hình Jackson cục bộ, khiến lỗi chuyển đổi và lỗi nghiệp vụ bị trộn lẫn.
-6. **Ranh giới trách nhiệm mờ:** service vừa xử lý đơn hàng vừa quyết định JSON được biểu diễn ra sao.
+1. **Duplicated configuration:** every call site must remember to register modules, set naming strategies, and toggle the same features.
+2. **Inconsistent behavior:** two services can read the same JSON yet handle `null`, dates/times, or unknown fields differently.
+3. **Unnecessary initialization cost:** creating a new mapper per call repeats configuration construction and internal caching.
+4. **Hard-to-change policies:** when the API contract changes, developers must hunt down every mapper creation site to update it.
+5. **Harder testing:** service tests accidentally depend on local Jackson settings, mixing conversion errors with business errors.
+6. **Blurred boundaries of responsibility:** a service both processes orders and decides how JSON is represented.
 
-Một `ObjectMapper` được cấu hình đầy đủ có thể được tái sử dụng giữa nhiều luồng. Tài liệu Jackson khuyến nghị cấu hình mapper hoàn tất trước khi các thao tác đọc/ghi bắt đầu. Sau khi đưa mapper vào sử dụng, không nên tiếp tục thay đổi cấu hình dùng chung. Nếu mỗi request lại gọi `configure`, `registerModule` hoặc thay đổi feature, kết quả có thể phụ thuộc thời điểm và thứ tự xử lý.
+A fully configured `ObjectMapper` can be reused across multiple threads. Jackson documentation recommends finalizing mapper configuration before read/write operations begin. Once the mapper enters service, do not continue changing shared configuration. Calling `configure`, `registerModule`, or toggling features per request can cause results to depend on execution timing and order.
 
-## 3. Đặt cấu hình ở một điểm khởi tạo rõ ràng
+## 3. Centralizing Configuration at a Clear Initialization Point
 
-Trong ứng dụng Java thuần, có thể tạo một lớp chuyên trách xây dựng mapper:
+In a plain Java application, you can create a dedicated class responsible for building the mapper:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -79,7 +79,7 @@ public final class JacksonConfiguration {
 }
 ```
 
-Ứng dụng gọi `createObjectMapper()` ở giai đoạn khởi tạo, sau đó chia sẻ instance đã hoàn tất cấu hình:
+The application invokes `createObjectMapper()` during initialization and then shares the fully configured instance:
 
 ```java
 public class Application {
@@ -89,20 +89,20 @@ public class Application {
         StudentJsonAdapter adapter = new StudentJsonAdapter(mapper);
         StudentApplicationService service = new StudentApplicationService();
 
-        // Lắp ghép các thành phần và khởi động ứng dụng.
+        // Assemble components and start the application.
     }
 }
 ```
 
-Các feature trong ví dụ chỉ minh họa chính sách có thể tập trung tại một nơi. Không nên mặc định mọi dự án đều phải bỏ qua trường không biết hoặc loại bỏ tất cả giá trị `null`. Chọn chính sách theo hợp đồng dữ liệu và yêu cầu tương thích của hệ thống.
+The features in the example merely illustrate a centralized policy. Do not assume every project should ignore unknown fields or omit all `null` values. Pick policies based on your data contracts and system compatibility requirements.
 
-Một nguyên tắc quan trọng: **không tạo mapper mới trong mỗi request hoặc mỗi lần gọi service**. Mapper nên được tạo và cấu hình một lần cho mỗi bộ quy tắc chuyển đổi, rồi được tái sử dụng. Nếu có nhiều hợp đồng JSON thực sự khác nhau, có thể tạo các mapper riêng ở giai đoạn khởi động, mỗi mapper có tên và mục đích rõ ràng.
+A vital principle: **do not create a new mapper per request or per service invocation**. A mapper should be created and configured once per conversion rule set, then reused. If multiple genuinely distinct JSON contracts exist, separate mappers can be created at startup, each with a clear name and purpose.
 
-## 4. ObjectMapper dùng chung và tính an toàn đa luồng
+## 4. Shared ObjectMapper and Thread Safety
 
-`ObjectMapper` là đối tượng có cấu hình. Nó có thể được sử dụng đồng thời bởi nhiều thread khi việc cấu hình đã hoàn tất trước khi mapper được dùng. Điều này làm cho một instance dùng chung trong ứng dụng thường là lựa chọn hợp lý.
+`ObjectMapper` is a configurable object. It can be used concurrently by multiple threads once configuration is completed prior to use. This makes a shared application instance a sensible default.
 
-Ví dụ một adapter nhận mapper qua constructor:
+Example of an adapter receiving a mapper via constructor:
 
 ```java
 public final class StudentJsonAdapter {
@@ -122,9 +122,9 @@ public final class StudentJsonAdapter {
 }
 ```
 
-Các thành phần khác nhận adapter hoặc mapper thông qua constructor injection, thay vì tự tạo mapper. Không sửa cấu hình của mapper sau khi adapter đã bắt đầu phục vụ request.
+Other components receive the adapter or mapper via constructor injection instead of creating their own mappers. Never mutate the mapper's configuration after the adapter has begun serving requests.
 
-Ví dụ không nên làm:
+Example of what to avoid:
 
 ```java
 public String write(Object value, boolean pretty) throws JsonProcessingException {
@@ -133,18 +133,18 @@ public String write(Object value, boolean pretty) throws JsonProcessingException
 }
 ```
 
-Hai request đồng thời có thể cần hai cách ghi khác nhau. Việc thay đổi feature trên mapper dùng chung khiến một request có khả năng ảnh hưởng request khác. Hãy tạo `ObjectWriter` riêng cho mỗi chính sách ghi hoặc cấu hình writer ngay khi khởi tạo adapter.
+Two concurrent requests may need different output styles. Mutating a feature on the shared mapper allows one request to affect another. Create a separate `ObjectWriter` for each write policy or configure writers during adapter initialization.
 
-## 5. Dùng ObjectReader và ObjectWriter cho chính sách theo từng thao tác
+## 5. Using ObjectReader and ObjectWriter for Per-Operation Policies
 
-Jackson cung cấp `ObjectReader` và `ObjectWriter` để tạo các cách đọc/ghi chuyên biệt từ một `ObjectMapper`.
+Jackson provides `ObjectReader` and `ObjectWriter` to derive specialized read/write behaviors from an `ObjectMapper`.
 
-- `ObjectReader` giữ kiểu đích và các tùy chọn giải tuần tự hóa.
-- `ObjectWriter` giữ kiểu nguồn và các tùy chọn tuần tự hóa.
-- Cả hai là đối tượng bất biến theo cách sử dụng thông thường: các phương thức `with` hoặc `without` trả về cấu hình reader/writer mới, không sửa mapper gốc.
-- Reader/writer đã tạo có thể được tái sử dụng, giúp tránh phải thay đổi cấu hình mapper chung cho từng request.
+- `ObjectReader` holds the target type and deserialization options.
+- `ObjectWriter` holds the source type and serialization options.
+- Both are immutable under normal usage: `with` or `without` methods return a new reader/writer configuration without mutating the base mapper.
+- Created readers/writers can be reused, avoiding per-request changes to the shared mapper.
 
-Ví dụ hai chính sách đọc khác nhau:
+Example of two distinct read policies:
 
 ```java
 ObjectReader strictReader = mapper.readerFor(PartnerEvent.class)
@@ -154,7 +154,7 @@ ObjectReader compatibleReader = mapper.readerFor(LegacyEvent.class)
     .without(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 ```
 
-Một chính sách ghi có định dạng dễ đọc cho tác vụ xuất báo cáo:
+A human-readable write policy for report exports:
 
 ```java
 ObjectWriter reportWriter = mapper.writerFor(Report.class)
@@ -163,16 +163,16 @@ ObjectWriter reportWriter = mapper.writerFor(Report.class)
 String reportJson = reportWriter.writeValueAsString(report);
 ```
 
-Trong khi đó, writer mặc định của API có thể giữ JSON gọn:
+Meanwhile, the default API writer can keep JSON compact:
 
 ```java
 ObjectWriter apiWriter = mapper.writerFor(ApiResponse.class)
     .without(SerializationFeature.INDENT_OUTPUT);
 ```
 
-Các reader/writer này nên được tạo tại nơi lắp ghép adapter hoặc trong constructor của adapter, rồi tái sử dụng. Nếu mỗi request cần một lựa chọn khác nhau, tạo reader/writer mới từ mapper thường rõ ràng và an toàn hơn việc thay đổi mapper dùng chung.
+These readers/writers should be created when assembling adapters or inside adapter constructors, and then reused. If individual requests need different options, creating a new reader/writer from the mapper is cleaner and safer than mutating the shared mapper.
 
-Ví dụ adapter giữ reader/writer riêng:
+Example of an adapter holding dedicated reader/writer instances:
 
 ```java
 public final class PartnerEventCodec {
@@ -195,21 +195,21 @@ public final class PartnerEventCodec {
 }
 ```
 
-## 6. Tổ chức ranh giới giữa ứng dụng và Jackson
+## 6. Organizing the Boundary Between Application and Jackson
 
-Một kiến trúc phân lớp thường có thể chia thành các vùng trách nhiệm:
+A layered architecture can divide responsibilities cleanly:
 
 ```text
                  HTTP / Message / File
                          |
                          v
-              Adapter nhận dữ liệu ngoài
+              Inbound Data Adapter
                          |
                          v
                DTO / Request Model
                          |
                          v
-              Chuyển thành Command
+              Convert to Command
                          |
                          v
                Application Service
@@ -223,11 +223,11 @@ Một kiến trúc phân lớp thường có thể chia thành các vùng trách
        Jackson Adapter / Framework
 ```
 
-Jackson được dùng ở ranh giới đọc/ghi. Application Service nhận command hoặc kiểu dữ liệu của ứng dụng, thực hiện use case và gọi domain. Domain model không cần biết JSON có tên khóa nào, được parse bởi `ObjectMapper` nào hoặc serializer nào được đăng ký.
+Jackson operates at the read/write boundary. The Application Service receives commands or application-level types, executes the use case, and invokes the domain. The domain model does not need to know which JSON keys exist, which `ObjectMapper` parsed them, or which serializers are registered.
 
-### 6.1. Dùng DTO cho hợp đồng trao đổi
+### 6.1. Using DTOs for Exchange Contracts
 
-Ví dụ request từ bên ngoài:
+Example external request:
 
 ```json
 {
@@ -236,7 +236,7 @@ Ví dụ request từ bên ngoài:
 }
 ```
 
-DTO có thể phản ánh tên khóa của hợp đồng:
+The DTO can reflect the contract's key names:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -249,7 +249,7 @@ public record CreateOrderRequest(
 }
 ```
 
-Sau khi Jackson tạo DTO, adapter hoặc controller chuyển nó thành command của ứng dụng:
+After Jackson constructs the DTO, an adapter or controller maps it to an application command:
 
 ```java
 public record CreateOrderCommand(CustomerId customerId, int quantity) {
@@ -265,7 +265,7 @@ public final class CreateOrderMapper {
 }
 ```
 
-Application Service làm việc với command:
+The Application Service works with the command:
 
 ```java
 public final class CreateOrderService {
@@ -274,33 +274,33 @@ public final class CreateOrderService {
             throw new IllegalArgumentException("Quantity must be positive");
         }
 
-        // Kiểm tra khách hàng, giá, tồn kho và tạo đơn hàng.
+        // Validate customer, pricing, inventory, and create the order.
         return createOrder(command);
     }
 }
 ```
 
-Service không cần import `ObjectMapper`, `JsonProperty` hoặc `JsonProcessingException`. Quy tắc số lượng phải lớn hơn không vẫn đúng nếu command đến từ HTTP, message queue, batch job hoặc một test trực tiếp.
+The service needs no imports for `ObjectMapper`, `JsonProperty`, or `JsonProcessingException`. The rule that quantity must be positive holds equally whether the command originates from HTTP, a message queue, a batch job, or a direct unit test.
 
-### 6.2. Không để serializer thực hiện nghiệp vụ
+### 6.2. Keep Business Logic Out of Serializers
 
-Custom serializer/deserializer hữu ích khi cần chuyển đổi biểu diễn đặc thù, chẳng hạn kiểu `Money` được biểu diễn thành một object gồm `amount` và `currency`, hoặc một kiểu ID được biểu diễn thành chuỗi. Tuy nhiên, serializer nên thực hiện chuyển đổi xác định và không có tác dụng phụ.
+Custom serializers/deserializers are helpful when converting specialized representations, such as formatting a `Money` type as an object with `amount` and `currency`, or representing an ID type as a string. However, serializers should perform deterministic conversions with no side effects.
 
-Một serializer không nên:
+A serializer should not:
 
-- Truy vấn database để lấy dữ liệu bổ sung.
-- Gọi HTTP service hoặc message broker.
-- Kiểm tra quyền truy cập của người dùng.
-- Thay đổi trạng thái entity hoặc thực hiện giao dịch.
-- Quyết định quy tắc chiết khấu, phí hoặc trạng thái đơn hàng.
+- Query a database for supplemental data.
+- Call an HTTP service or message broker.
+- Perform user authorization checks.
+- Mutate entity state or execute transactions.
+- Decide discount, fee, or order-status rules.
 
-Những hành vi đó làm serialization khó dự đoán, khó test và có thể phát sinh N+1 query hoặc side effect khi chỉ cần ghi JSON. Hãy chuẩn bị dữ liệu cần thiết ở application/service layer, sau đó chuyển thành DTO có cấu trúc rõ ràng để Jackson serialize.
+Such behaviors make serialization unpredictable, hard to test, and prone to N+1 queries or hidden side effects during simple JSON output. Prepare required data in the application/service layer, then map it to a well-structured DTO for Jackson to serialize.
 
-## 7. Tích hợp trong ứng dụng Spring Boot
+## 7. Integration in Spring Boot Applications
 
-Trong Spring Boot, Jackson thường đã được tích hợp với HTTP message converter. Khi controller khai báo `@RequestBody` hoặc trả về một DTO, framework sử dụng mapper được cấu hình trong application context. Vì vậy, không nên tạo một `ObjectMapper` riêng trong từng controller hoặc service nếu muốn tuân theo cấu hình chung của ứng dụng.
+In Spring Boot, Jackson is typically already wired into HTTP message converters. When a controller declares `@RequestBody` or returns a DTO, the framework uses the mapper configured in the application context. Therefore, do not instantiate a separate `ObjectMapper` inside controllers or services when following global application settings.
 
-Có thể tùy chỉnh cấu hình tập trung bằng `Jackson2ObjectMapperBuilderCustomizer`:
+You can customize configuration centrally via `Jackson2ObjectMapperBuilderCustomizer`:
 
 ```java
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -319,11 +319,11 @@ public class JacksonConfiguration {
 }
 ```
 
-Customizer cho phép điều chỉnh builder mà Spring Boot dùng để tạo mapper. Đây là nơi thích hợp để đặt chính sách chung của ứng dụng. Cần kiểm tra phiên bản Spring Boot đang dùng vì cách tích hợp và các module được auto-configure có thể khác nhau giữa các phiên bản.
+The customizer adjusts the builder Spring Boot uses to build the mapper. This is the appropriate place for application-wide policies. Verify your Spring Boot version, as integration details and auto-configured modules can differ across releases.
 
-Nếu cần đăng ký serializer, deserializer hoặc module riêng, có thể cung cấp bean `Module` hoặc cấu hình builder theo cơ chế mà phiên bản Spring Boot hỗ trợ. Nên ưu tiên cơ chế mở rộng của framework để giữ một mapper nhất quán cho MVC, WebFlux hoặc các thành phần khác đang dùng mapper đó.
+To register custom serializers, deserializers, or modules, expose a `Module` bean or configure the builder using the mechanism supported by your Spring Boot version. Prefer framework extension points to keep one consistent mapper across MVC, WebFlux, and other consumers.
 
-Controller có thể chỉ tập trung vào việc nhận request, gọi use case và trả response:
+Controllers can then focus on accepting requests, invoking use cases, and returning responses:
 
 ```java
 @RestController
@@ -350,21 +350,21 @@ public class OrderController {
 }
 ```
 
-Trong luồng này, Spring/Jackson chuyển body thành `CreateOrderRequest`; controller chuyển DTO thành command; service thực hiện nghiệp vụ. Cấu hình JSON nằm trong application context và không cần xuất hiện trong code xử lý đơn hàng.
+In this flow, Spring/Jackson deserializes the body into `CreateOrderRequest`; the controller converts the DTO to a command; the service executes business logic. JSON configuration lives in the application context and stays out of order-processing code.
 
-## 8. Khi nào cần nhiều ObjectMapper?
+## 8. When Are Multiple ObjectMappers Needed?
 
-Một mapper dùng chung là lựa chọn mặc định hợp lý khi toàn ứng dụng tuân theo một hợp đồng JSON thống nhất. Tuy nhiên, có trường hợp nhiều tích hợp bên ngoài có quy ước khác nhau:
+A single shared mapper is a sensible default when the application follows one unified JSON contract. However, multiple external integrations sometimes follow different conventions:
 
-- API nội bộ yêu cầu trường không xác định phải gây lỗi.
-- Một đối tác cũ cho phép bỏ qua trường mới để duy trì tương thích.
-- Một định dạng file lịch sử dùng ngày giờ hoặc enum theo quy ước riêng.
-- Một giao thức yêu cầu tên thuộc tính khác với API công khai.
-- Một hệ thống cần serializer đặc thù cho một kiểu dữ liệu.
+- Internal APIs require unknown fields to fail.
+- A legacy partner requires ignoring new fields for compatibility.
+- A historical file format uses custom date/time or enum conventions.
+- A protocol requires property names differing from the public API.
+- One system needs a specialized serializer for a specific data type.
 
-Không nên sửa mapper toàn cục theo từng đối tác. Hãy tạo cấu hình riêng cho từng hợp đồng và đặt tên rõ ràng, ví dụ `internalApiMapper`, `legacyPartnerMapper` hoặc `auditFileMapper`. Mỗi mapper cần được tạo và cấu hình một lần khi khởi động.
+Do not alter the global mapper for individual partners. Create separate configurations per contract with clear names, such as `internalApiMapper`, `legacyPartnerMapper`, or `auditFileMapper`. Each mapper must be created and configured once at startup.
 
-Ví dụ hai mapper có chính sách đọc khác nhau:
+Example of two mappers with different read policies:
 
 ```java
 public final class JsonMapperRegistry {
@@ -397,33 +397,33 @@ public final class JsonMapperRegistry {
 }
 ```
 
-`copy()` tạo một mapper độc lập dựa trên cấu hình hiện có. Không nên gọi `copy()` cho mỗi request; nếu cần nhiều chính sách ổn định, hãy tạo các instance đó ở giai đoạn khởi tạo. Với khác biệt chỉ nằm ở một vài tùy chọn cho một kiểu đích, `ObjectReader` hoặc `ObjectWriter` thường nhẹ và rõ ràng hơn việc tạo thêm mapper.
+`copy()` creates an independent mapper based on the existing configuration. Do not call `copy()` per request; if multiple stable policies are needed, construct those instances during initialization. When differences involve only a few options for a target type, `ObjectReader` or `ObjectWriter` is usually lighter and clearer than adding another mapper.
 
-Mỗi mapper riêng cần có phạm vi sử dụng rõ ràng. Nếu mapper của đối tác A vô tình được dùng để đọc request nội bộ, chính sách bỏ qua trường lạ hoặc định dạng ngày giờ có thể làm thay đổi hành vi ngoài dự kiến.
+Each separate mapper must have a well-defined usage scope. If partner A's mapper is accidentally used to read an internal request, lenient unknown-field handling or date/time formats can unexpectedly alter behavior.
 
-## 9. Quản lý module, annotation và naming strategy
+## 9. Managing Modules, Annotations, and Naming Strategies
 
-Cấu hình Jackson tập trung thường bao gồm các nhóm sau:
+Centralized Jackson configuration typically covers the following categories:
 
-| Nhóm | Ví dụ | Vị trí quản lý phù hợp |
+| Category | Examples | Appropriate Management Location |
 |---|---|---|
-| Module | `JavaTimeModule`, module tự viết | Cấu hình mapper hoặc builder |
-| Feature đọc | `FAIL_ON_UNKNOWN_PROPERTIES`, coercion | Cấu hình mapper hoặc reader theo hợp đồng |
-| Feature ghi | `INDENT_OUTPUT`, cách xử lý giá trị rỗng | Cấu hình mapper hoặc writer theo mục đích |
-| Inclusion | Bỏ qua `null`, `NON_EMPTY` | Cấu hình chung hoặc DTO/kiểu có hợp đồng riêng |
-| Naming strategy | `SNAKE_CASE`, `LOWER_CAMEL_CASE` | Mapper dành cho hợp đồng tương ứng |
-| Annotation | `@JsonProperty`, `@JsonAlias`, `@JsonIgnore` | DTO hoặc kiểu dữ liệu được kiểm soát |
-| Mix-in | Gắn quy tắc Jackson vào kiểu không thể sửa mã nguồn | Cấu hình adapter/mapper |
-| Serializer/deserializer | Chuyển đổi kiểu đặc thù | Module hoặc package hạ tầng JSON |
-| Read constraints | Độ sâu, độ dài chuỗi/số | `JsonFactory`/mapper ở biên nhận dữ liệu |
+| Modules | `JavaTimeModule`, custom modules | Mapper or builder configuration |
+| Read features | `FAIL_ON_UNKNOWN_PROPERTIES`, coercion | Mapper or reader configuration per contract |
+| Write features | `INDENT_OUTPUT`, empty value handling | Mapper or writer configuration per purpose |
+| Inclusion | Omit `null`, `NON_EMPTY` | Global configuration or contract-specific DTO/type |
+| Naming strategy | `SNAKE_CASE`, `LOWER_CAMEL_CASE` | Mapper dedicated to the corresponding contract |
+| Annotations | `@JsonProperty`, `@JsonAlias`, `@JsonIgnore` | Controlled DTOs or data types |
+| Mix-ins | Attach Jackson rules to types whose source cannot be edited | Adapter/mapper configuration |
+| Serializers/deserializers | Custom type conversions | JSON infrastructure module or package |
+| Read constraints | Nesting depth, string/number length limits | `JsonFactory`/mapper at data ingestion boundary |
 
-Không phải mọi quy tắc đều nên đặt ở cấu hình toàn cục. Ví dụ, một DTO public API có thể dùng `@JsonProperty` vì tên khóa là một phần hợp đồng riêng của DTO. Một naming strategy chỉ nên áp dụng cho mapper nếu toàn bộ hợp đồng do mapper đó xử lý cùng tuân theo quy ước.
+Not every rule belongs in global configuration. For example, a public API DTO can use `@JsonProperty` because key names are part of that DTO's specific contract. A naming strategy should only be applied to a mapper if every contract handled by that mapper shares that convention.
 
-Nếu dùng `@JsonIgnore` để bỏ một trường, hãy chắc chắn trường đó thực sự không thuộc hợp đồng. Nếu cùng một model cần hiển thị khác nhau ở nhiều API, DTO riêng thường dễ hiểu hơn việc tích lũy nhiều annotation hoặc view phức tạp trên một entity.
+If using `@JsonIgnore` to exclude a field, ensure that field truly falls outside the contract. When one model must look different across multiple APIs, separate DTOs are usually easier to understand than piling complex annotations or views onto a single entity.
 
-### 9.1. Dùng mix-in khi không sở hữu lớp nguồn
+### 9.1. Using Mix-ins When You Do Not Own the Source Class
 
-Đôi khi cần cấu hình Jackson cho lớp từ thư viện bên ngoài mà không thể thêm annotation vào mã nguồn của lớp đó. Mix-in cho phép khai báo annotation ở một lớp khác:
+Sometimes you need to configure Jackson for a class from an external library whose source code cannot be annotated. Mix-ins let you declare annotations on a separate class:
 
 ```java
 abstract class ExternalUserMixin {
@@ -435,13 +435,13 @@ ObjectMapper mapper = new ObjectMapper();
 mapper.addMixIn(ExternalUser.class, ExternalUserMixin.class);
 ```
 
-Mix-in nên được đăng ký trong cấu hình mapper tương ứng. Tránh thêm mix-in tùy tiện tại nơi xử lý nghiệp vụ, vì quy tắc ánh xạ sẽ trở nên khó tìm và có thể ảnh hưởng nhiều luồng sử dụng cùng mapper.
+Mix-ins should be registered in the corresponding mapper configuration. Avoid adding mix-ins ad hoc inside business logic, as mapping rules become hard to locate and can affect multiple flows sharing that mapper.
 
-## 10. Xử lý lỗi tại ranh giới dữ liệu
+## 10. Handling Errors at the Data Boundary
 
-Jackson có thể phát hiện JSON sai cú pháp, kiểu không thể chuyển đổi, trường không được phép theo cấu hình hoặc dữ liệu vượt giới hạn parser. Những lỗi này thường phát sinh trước khi use case nghiệp vụ được gọi.
+Jackson can detect malformed JSON, unconvertible types, disallowed fields under current settings, or payloads exceeding parser limits. These errors usually arise before business use cases are invoked.
 
-Ở tầng adapter, có thể chuyển lỗi thư viện thành lỗi của lớp tích hợp:
+At the adapter layer, you can translate library exceptions into integration-layer exceptions:
 
 ```java
 public final class JacksonPartnerEventAdapter {
@@ -464,28 +464,28 @@ public final class JacksonPartnerEventAdapter {
 }
 ```
 
-Với đầu vào là `String`, ví dụ chuyển `JsonProcessingException` thành lỗi tích hợp vì lỗi chính thường là nội dung không khớp định dạng mong đợi. Nếu adapter đọc trực tiếp từ `InputStream`, cần xử lý thêm lỗi I/O do nguồn đọc có thể thất bại độc lập với lỗi JSON. `InvalidPartnerPayloadException` là kiểu ngoại lệ minh họa do ứng dụng định nghĩa.
+With a `String` input, the example translates `JsonProcessingException` into an integration exception because the primary error is content failing to match the expected format. If the adapter reads directly from an `InputStream`, also handle I/O errors since the stream itself can fail independently of JSON syntax. `InvalidPartnerPayloadException` is an illustrative application-defined exception type.
 
-Tầng HTTP có thể chuyển `InvalidPartnerPayloadException` thành phản hồi 400 hoặc mã lỗi tích hợp phù hợp. Service nghiệp vụ không cần phụ thuộc vào `JsonMappingException` để quyết định trạng thái đơn hàng.
+The HTTP layer can map `InvalidPartnerPayloadException` to a 400 response or an appropriate integration error code. Business services do not need to depend on `JsonMappingException` to decide order states.
 
-Khi ghi log, tránh ghi toàn bộ JSON đầu vào nếu payload có token, mật khẩu, dữ liệu cá nhân hoặc thông tin thanh toán. Nên log mã tương quan, nguồn tích hợp, loại lỗi và vị trí lỗi cần thiết; dữ liệu nhạy cảm phải được che hoặc loại bỏ theo chính sách log của ứng dụng.
+When logging, avoid dumping the entire input JSON if payloads contain tokens, passwords, personal data, or payment details. Log correlation IDs, integration source, error category, and necessary error location; sensitive data must be masked or omitted per the application's logging policy.
 
-## 11. Kiểm thử cấu hình và kiểm thử nghiệp vụ độc lập
+## 11. Testing Configuration and Business Logic Independently
 
-Tách cấu hình giúp xác định đúng nơi cần kiểm thử.
+Separating configuration clarifies where tests belong.
 
-### 11.1. Kiểm thử hợp đồng JSON ở lớp adapter
+### 11.1. Contract Testing JSON at the Adapter Layer
 
-Kiểm thử adapter nên xác nhận JSON thực tế được chuyển đổi đúng theo hợp đồng:
+Adapter tests should verify that real JSON converts according to the contract:
 
-- Tên khóa được ánh xạ đúng.
-- Ngày giờ được đọc/ghi đúng quy ước múi giờ và định dạng.
-- Chính sách trường lạ hoạt động như mong muốn.
-- Giá trị `null`, trường thiếu và enum được xử lý theo hợp đồng.
-- Serializer/deserializer tùy chỉnh tạo ra biểu diễn mong đợi.
-- JSON sai cú pháp hoặc sai kiểu được chuyển thành lỗi tích hợp phù hợp.
+- Key names map accurately.
+- Dates/times are read/written per timezone and format conventions.
+- Unknown-field policies behave as intended.
+- `null` values, missing fields, and enums follow the contract.
+- Custom serializers/deserializers produce the expected representation.
+- Malformed or mismatched JSON translates into appropriate integration errors.
 
-Ví dụ kiểm thử đơn giản:
+Simple test example:
 
 ```java
 class StudentJsonAdapterTest {
@@ -510,11 +510,11 @@ class StudentJsonAdapterTest {
 }
 ```
 
-Với hợp đồng quan trọng, nên có các mẫu JSON cố định (golden files hoặc fixture) đại diện cho request/response đã thống nhất. Không nên chỉ kiểm tra round-trip `Java -> JSON -> Java`, vì nếu cả hai chiều cùng dùng sai quy ước thì round-trip vẫn có thể thành công.
+For critical contracts, maintain fixed JSON samples (golden files or fixtures) representing agreed request/response shapes. Do not rely solely on `Java -> JSON -> Java` round-trip tests, because if both directions share the same wrong convention, round-trip tests can still pass.
 
-### 11.2. Kiểm thử nghiệp vụ không cần Jackson
+### 11.2. Testing Business Logic Without Jackson
 
-Nếu application service nhận command hoặc domain object, unit test của nó có thể tạo trực tiếp các kiểu đó:
+If the application service accepts commands or domain objects, its unit tests can instantiate those types directly:
 
 ```java
 class CreateOrderServiceTest {
@@ -534,13 +534,13 @@ class CreateOrderServiceTest {
 }
 ```
 
-Test này kiểm tra quy tắc nghiệp vụ mà không cần tạo JSON, mapper hoặc fixture serialization. Khi hợp đồng JSON thay đổi nhưng quy tắc số lượng vẫn giữ nguyên, test nghiệp vụ không phải thay đổi theo.
+This test verifies business rules without constructing JSON, mappers, or serialization fixtures. When the JSON contract changes while the quantity rule stays unchanged, business tests do not break.
 
-Nếu một thành phần ứng dụng thực sự cần một cổng chuyển đổi JSON, có thể kiểm thử nó qua interface và dùng implementation giả trong unit test. Tuy nhiên, không cần tạo abstraction chỉ để che mọi lần gọi Jackson. Hãy tạo ranh giới khi nó làm rõ trách nhiệm, hỗ trợ nhiều adapter hoặc giúp phần nghiệp vụ không phụ thuộc thư viện hạ tầng.
+If an application component genuinely requires a JSON conversion port, it can be tested through an interface with a fake implementation in unit tests. Still, do not create abstractions merely to wrap every Jackson call. Introduce a boundary when it clarifies responsibilities, supports multiple adapters, or keeps business code decoupled from infrastructure libraries.
 
-## 12. Những anti-pattern cần tránh
+## 12. Anti-Patterns to Avoid
 
-### 12.1. Tạo ObjectMapper trong từng phương thức
+### 12.1. Creating ObjectMapper Inside Every Method
 
 ```java
 public Result handle(String json) throws JsonProcessingException {
@@ -549,25 +549,25 @@ public Result handle(String json) throws JsonProcessingException {
 }
 ```
 
-Việc này phân tán cấu hình và lặp lại khởi tạo. Hãy inject mapper đã cấu hình hoặc inject adapter chuyên trách.
+This scatters configuration and repeats initialization. Inject a configured mapper or inject a dedicated adapter.
 
-### 12.2. Dùng static mutable mapper cho toàn ứng dụng
+### 12.2. Using a Static Mutable Mapper Application-Wide
 
-Một biến static có thể tạo cảm giác dùng chung đơn giản, nhưng ai cũng có thể thay đổi feature hoặc đăng ký module trên cùng instance. Khi nhiều package cùng sửa mapper, khó xác định cấu hình cuối cùng. Ưu tiên dependency injection hoặc một registry có quyền sở hữu và cấu hình rõ ràng.
+A static variable may feel convenient for sharing, yet anyone can toggle features or register modules on the same instance. When multiple packages modify the mapper, the final configuration becomes hard to determine. Prefer dependency injection or a registry with clear ownership and finalized configuration.
 
-### 12.3. Thay đổi mapper dùng chung theo từng request
+### 12.3. Mutating a Shared Mapper per Request
 
-Không bật/tắt `SerializationFeature` hoặc `DeserializationFeature` trên mapper singleton trong lúc request đang chạy. Tạo `ObjectReader`/`ObjectWriter` riêng hoặc mapper riêng cho hợp đồng có chính sách độc lập.
+Do not toggle `SerializationFeature` or `DeserializationFeature` on a singleton mapper during request handling. Create dedicated `ObjectReader`/`ObjectWriter` instances, or a separate mapper for a contract with an independent policy.
 
-### 12.4. Để domain entity trở thành hợp đồng JSON mặc định
+### 12.4. Making Domain Entities the Default JSON Contract
 
-Serialize trực tiếp entity persistence có thể làm lộ trường nội bộ, kích hoạt lazy loading, gây vòng tham chiếu hoặc làm API phụ thuộc cấu trúc database. DTO giúp kiểm soát rõ dữ liệu công khai và cho phép thay đổi persistence model độc lập với API.
+Serializing persistence entities directly can leak internal fields, trigger lazy loading, cause circular references, or couple the API to database schemas. DTOs clearly control public data and allow persistence models to evolve independently from APIs.
 
-### 12.5. Đặt quy tắc nghiệp vụ trong custom serializer
+### 12.5. Putting Business Rules Inside Custom Serializers
 
-Serializer có side effect hoặc truy cập service khiến việc ghi JSON trở thành một thao tác nghiệp vụ ẩn. Hãy chuẩn bị dữ liệu trước khi serialize và giữ serializer ở phạm vi chuyển đổi biểu diễn.
+Serializers with side effects or service calls turn JSON writing into a hidden business operation. Prepare data prior to serialization and keep serializers scoped to representation conversion.
 
-### 12.6. Nuốt lỗi parse hoặc trả về đối tượng rỗng
+### 12.6. Swallowing Parse Errors or Returning Empty Objects
 
 ```java
 try {
@@ -577,48 +577,48 @@ try {
 }
 ```
 
-Đoạn code này biến dữ liệu sai thành một request có vẻ hợp lệ, khiến lỗi khó truy tìm và có thể tạo hành vi sai trong nghiệp vụ. Hãy chuyển lỗi thành kết quả lỗi rõ ràng tại biên tích hợp và để tầng gọi quyết định phản hồi phù hợp.
+This turns invalid data into an apparently valid request, making bugs hard to trace and risking corrupt business behavior. Translate errors into explicit failures at the integration boundary and let callers decide the appropriate response.
 
-## 13. Quy trình thiết kế cấu hình Jackson
+## 13. Process for Designing Jackson Configuration
 
-Khi thêm một tích hợp JSON mới, có thể thực hiện theo trình tự sau:
+When adding a new JSON integration, follow this sequence:
 
-1. Xác định hợp đồng dữ liệu: tên trường, kiểu, giá trị thiếu/null, ngày giờ, enum, trường mở rộng và phiên bản.
-2. Xác định phạm vi chính sách: dùng chung toàn ứng dụng, riêng một API hay riêng một đối tác.
-3. Chọn mô hình DTO cho dữ liệu vào/ra; không để cấu trúc persistence quyết định hợp đồng ngoài.
-4. Đặt cấu hình Jackson tại composition root, framework configuration hoặc module hạ tầng tương ứng.
-5. Hoàn tất mapper trước khi chia sẻ; dùng reader/writer cho khác biệt theo thao tác.
-6. Đặt chuyển đổi DTO sang command/domain ở adapter hoặc assembler; để service và domain giữ logic nghiệp vụ.
-7. Chuyển lỗi Jackson thành lỗi ở ranh giới tích hợp; không làm lộ dữ liệu nhạy cảm trong log hoặc response.
-8. Kiểm thử hợp đồng JSON riêng với kiểm thử use case; bổ sung fixture cho các trường hợp tương thích quan trọng.
-9. Khi thay đổi cấu hình chung, đánh giá ảnh hưởng tới tất cả adapter đang dùng mapper đó.
+1. Define the data contract: field names, types, missing/null values, dates/times, enums, extension fields, and versioning.
+2. Determine policy scope: application-wide, API-specific, or partner-specific.
+3. Design DTOs for inbound/outbound data; do not let persistence structures dictate external contracts.
+4. Place Jackson configuration in the composition root, framework configuration, or infrastructure module.
+5. Finalize the mapper before sharing; use readers/writers for per-operation variations.
+6. Place DTO-to-command/domain mapping in adapters or assemblers; keep services and domain models focused on business logic.
+7. Translate Jackson errors into integration-boundary errors; avoid leaking sensitive data in logs or responses.
+8. Test JSON contracts separately from use-case tests; include fixtures for critical compatibility cases.
+9. When changing shared configuration, assess the impact on every adapter using that mapper.
 
-## 14. Bảng phân công trách nhiệm tham khảo
+## 14. Reference Responsibility Matrix
 
-| Thành phần | Nên chịu trách nhiệm | Không nên chịu trách nhiệm |
+| Component | Should Be Responsible For | Should Not Be Responsible For |
 |---|---|---|
-| Jackson configuration | Tạo mapper, đăng ký module, feature, naming strategy và constraints | Quyết định quyền truy cập hoặc trạng thái nghiệp vụ |
-| JSON adapter / HTTP converter | Đọc/ghi JSON, ánh xạ DTO, chuyển lỗi thư viện thành lỗi tích hợp | Tự thực hiện giao dịch nghiệp vụ hoặc truy vấn dữ liệu tùy tiện trong serializer |
-| DTO / request-response model | Mô tả hợp đồng dữ liệu ngoài, annotation cần thiết cho biểu diễn | Chứa toàn bộ logic nghiệp vụ và persistence behavior |
-| Assembler / mapper ứng dụng | Chuyển DTO thành command hoặc domain input, chuyển kết quả thành response | Quản lý cấu hình toàn cục của Jackson |
-| Application service | Điều phối use case, kiểm tra quy tắc ứng dụng và gọi domain/repository | Tạo mapper hoặc tự xử lý token JSON |
-| Domain model | Bảo vệ invariant, hành vi và quy tắc miền | Phụ thuộc annotation hoặc exception của Jackson |
-| Repository / persistence adapter | Đọc ghi dữ liệu lưu trữ theo hợp đồng persistence | Quyết định định dạng JSON công khai của API |
+| Jackson configuration | Creating mappers, registering modules, features, naming strategies, and constraints | Deciding access permissions or business state |
+| JSON adapter / HTTP converter | Reading/writing JSON, mapping DTOs, translating library errors into integration errors | Executing business transactions or issuing arbitrary queries inside serializers |
+| DTO / request-response model | Describing external data contract, annotations needed for representation | Containing full business logic and persistence behavior |
+| Assembler / application mapper | Mapping DTOs to commands or domain inputs, mapping results to responses | Managing global Jackson configuration |
+| Application service | Orchestrating use cases, enforcing application rules, invoking domain/repositories | Creating mappers or directly parsing JSON tokens |
+| Domain model | Protecting invariants, domain behaviors, and domain rules | Depending on Jackson annotations or exceptions |
+| Repository / persistence adapter | Reading/writing stored data per persistence contract | Dictating public API JSON formatting |
 
-Tùy quy mô ứng dụng, một controller có thể đồng thời đóng vai trò adapter và assembler đơn giản. Điều quan trọng là ranh giới vẫn rõ: phần nghiệp vụ nhận dữ liệu đã được chuyển thành kiểu ứng dụng, còn cấu hình thư viện được quản lý ở nơi khởi tạo hạ tầng.
+Depending on application scale, a controller may act as both a simple adapter and assembler. What matters is keeping the boundary clear: business logic receives data already converted into application types, while library configuration is managed at infrastructure initialization.
 
-## 15. Khi nào nên tạo abstraction cho JSON?
+## 15. When Should an Abstraction for JSON Be Created?
 
-Nếu toàn bộ ứng dụng chỉ dùng Jackson tại một vài adapter, việc inject `ObjectMapper` trực tiếp vào adapter có thể đủ rõ ràng. Không cần tạo interface cho mọi thư viện chỉ vì muốn áp dụng nguyên tắc dependency inversion.
+If the entire application only uses Jackson in a few adapters, injecting `ObjectMapper` directly into adapters may be clear enough. There is no need to create an interface for every library purely to satisfy dependency inversion.
 
-Một interface riêng hữu ích khi:
+A dedicated interface is useful when:
 
-- Nhiều module ứng dụng cần một hợp đồng chuyển đổi độc lập với thư viện cụ thể.
-- Ứng dụng có nhiều implementation, ví dụ Jackson cho JSON và một adapter khác cho định dạng trao đổi khác.
-- Muốn mock hoặc thay thế adapter ở kiểm thử mà không cần kéo dependency Jackson vào lớp ứng dụng.
-- Muốn chuẩn hóa cách chuyển lỗi và cách ghi nhận dữ liệu tích hợp.
+- Multiple application modules need a conversion contract independent of a specific library.
+- The application has multiple implementations, such as Jackson for JSON and another adapter for a different exchange format.
+- You want to mock or swap the adapter in tests without pulling Jackson dependencies into application classes.
+- You want to standardize error translation and integration payload logging.
 
-Ví dụ cổng chuyển đổi đơn giản:
+Example of a simple conversion port:
 
 ```java
 public interface JsonCodec {
@@ -627,7 +627,7 @@ public interface JsonCodec {
 }
 ```
 
-Implementation dùng Jackson nằm trong package hạ tầng:
+The Jackson implementation lives in the infrastructure package:
 
 ```java
 public final class JacksonJsonCodec implements JsonCodec {
@@ -657,12 +657,12 @@ public final class JacksonJsonCodec implements JsonCodec {
 }
 ```
 
-`JsonCodecException` là ngoại lệ do ứng dụng định nghĩa. Nếu cần hỗ trợ kiểu tổng quát phức tạp như `List<Order>`, hãy thiết kế hợp đồng type token của ứng dụng hoặc các phương thức cụ thể cho use case; tránh đưa `TypeReference` của Jackson vào interface nếu mục tiêu là tách phụ thuộc thư viện.
+`JsonCodecException` is an application-defined exception. If complex generic types like `List<Order>` must be supported, design an application type-token contract or use-case-specific methods; avoid leaking Jackson's `TypeReference` into the interface if the goal is decoupling library dependencies.
 
-Không nên dùng `JsonCodec` ở mọi nơi một cách máy móc. Với Spring MVC, framework đã chuyển request body thành DTO trước khi gọi controller; việc tạo thêm một tầng codec trong controller có thể không mang lại lợi ích. Dùng abstraction ở nơi nó thể hiện một ranh giới tích hợp thật sự.
+Do not apply `JsonCodec` mechanically everywhere. With Spring MVC, the framework already converts request bodies into DTOs before calling controllers; adding another codec layer inside controllers may add no value. Introduce abstractions where they represent a real integration boundary.
 
-## 16. Tổng kết
+## 16. Summary
 
-`ObjectMapper` nên được xem là thành phần hạ tầng có cấu hình và vòng đời rõ ràng. Hãy xây dựng mapper tại giai đoạn khởi động, hoàn tất module và feature trước khi chia sẻ, rồi tái sử dụng trong adapter. Với khác biệt nhỏ theo từng kiểu hoặc thao tác, dùng `ObjectReader` và `ObjectWriter`; với nhiều hợp đồng độc lập, tạo mapper riêng cho từng hợp đồng thay vì thay đổi mapper toàn cục theo request.
+`ObjectMapper` should be treated as an infrastructure component with clear configuration and lifecycle. Construct mappers at startup, finalize modules and features before sharing, and reuse them inside adapters. For minor differences per type or operation, use `ObjectReader` and `ObjectWriter`; for multiple independent contracts, create dedicated mappers per contract instead of mutating a global mapper per request.
 
-JSON adapter chịu trách nhiệm chuyển đổi biểu diễn và xử lý lỗi parse. DTO mô tả hợp đồng bên ngoài. Assembler chuyển DTO thành command hoặc domain input. Application service và domain model giữ quy tắc nghiệp vụ. Cách phân chia này giúp thay đổi Jackson, thay đổi định dạng JSON hoặc thêm một kênh tích hợp mà không kéo theo việc sửa các quy tắc cốt lõi của ứng dụng.
+JSON adapters handle representation conversion and parse error handling. DTOs describe external contracts. Assemblers translate DTOs into commands or domain inputs. Application services and domain models retain business rules. This separation allows changing Jackson, updating JSON formats, or adding new integration channels without modifying core application rules.

@@ -1,86 +1,86 @@
-# Sử dụng allow, deny và conditional decisions
+# Using Allow, Deny, and Conditional Decisions
 
-> **Học phần:** DEVOPS_BACKSTAGE  
-> **Chương:** Phân quyền  
-> **Mục tiêu:** Hiểu và sử dụng ba dạng quyết định của Backstage Permission Framework để kiểm soát hành động trên Software Catalog, Software Templates và các plugin DevOps. Bài học tập trung vào ý nghĩa của ALLOW, DENY, CONDITIONAL, cách plugin thực thi quyết định và cách kiểm thử để tránh lộ dữ liệu hoặc cho phép thao tác ngoài ý muốn.
+> **Module:** DEVOPS_BACKSTAGE  
+> **Chapter:** Authorization  
+> **Objective:** Understand and use the three decision types of the Backstage Permission Framework to control actions on Software Catalog, Software Templates, and DevOps plugins. This lesson focuses on the meaning of `ALLOW`, `DENY`, and `CONDITIONAL`, how plugins enforce decisions, and how to test to avoid data leaks or unintended operations.
 
-## 1. Ba quyết định trong mô hình authorization
+## 1. Three Decisions in the Authorization Model
 
-Backstage Permission Framework nhận yêu cầu phân quyền từ plugin, chuyển yêu cầu tới permission policy và trả quyết định để plugin thực thi. Policy xác định người dùng có được phép thực hiện hành động hay không; plugin backend chịu trách nhiệm áp dụng quyết định lên dữ liệu hoặc thao tác thật.
+The Backstage Permission Framework receives authorization requests from plugins, forwards them to the permission policy, and returns decisions for plugins to enforce. The policy determines whether a user is allowed to perform an action; the plugin backend is responsible for applying that decision to real data or operations.
 
-Có ba dạng kết quả quan trọng:
+There are three key result types:
 
-| Quyết định | Ý nghĩa | Khi nào dùng |
+| Decision | Meaning | When to use |
 | --- | --- | --- |
-| ALLOW | Cho phép hành động theo permission được hỏi | Policy đã đủ thông tin để xác định người dùng được phép |
-| DENY | Từ chối hành động | Policy xác định người dùng không được phép hoặc không đáp ứng yêu cầu |
-| CONDITIONAL | Giao điều kiện cho plugin sở hữu resource đánh giá trên từng resource | Quyền phụ thuộc thuộc tính của resource như owner, trạng thái hoặc nhãn |
+| `ALLOW` | Allow the action for the queried permission | Policy already has enough information to confirm the user is permitted |
+| `DENY` | Deny the action | Policy determines the user is not allowed or fails requirements |
+| `CONDITIONAL` | Delegate conditions to the resource-owning plugin to evaluate per resource | Access depends on resource attributes such as owner, status, or label |
 
-CONDITIONAL không phải một lời cho phép hoàn tất. Nó là một quyết định có điều kiện: plugin phải áp dụng điều kiện lên resource trước khi trả dữ liệu hoặc thực hiện hành động.
+`CONDITIONAL` is not an unconditional approval. It is a conditional decision: the plugin must apply the conditions to resources before returning data or executing an action.
 
-Ví dụ, policy có thể chưa biết một component cụ thể thuộc Group nào khi nhận yêu cầu. Thay vì tải component vào policy để tự quyết định, policy trả điều kiện “chỉ cho phép nếu người dùng là owner”. Catalog plugin sẽ áp dụng điều kiện đó lên entity và chỉ trả về entity phù hợp.
+For example, a policy may not know which Group a specific component belongs to when receiving a request. Instead of loading the component inside the policy to decide itself, the policy returns the condition “allow only if the user is the owner.” The Catalog plugin applies that condition to entities and returns only matching ones.
 
 ~~~mermaid
 flowchart TD
   Request["Request<br/>principal + permission"] --> Policy["Permission policy"]
   Policy --> Decision{"Policy decision"}
-  Decision -->|"ALLOW"| Allow["Cho phép theo permission"]
-  Decision -->|"DENY"| Deny["Từ chối"]
+  Decision -->|"ALLOW"| Allow["Allow per permission"]
+  Decision -->|"DENY"| Deny["Deny"]
   Decision -->|"CONDITIONAL"| Condition["Rule + parameters"]
-  Condition --> Plugin["Plugin sở hữu resource"]
-  Plugin --> Evaluate{"Resource thỏa điều kiện?"}
-  Evaluate -->|"Có"| ResourceAllow["Cho phép resource này"]
-  Evaluate -->|"Không"| ResourceDeny["Ẩn hoặc từ chối resource"]
+  Condition --> Plugin["Resource-owning plugin"]
+  Plugin --> Evaluate{"Resource satisfies condition?"}
+  Evaluate -->|"Yes"| ResourceAllow["Allow this resource"]
+  Evaluate -->|"No"| ResourceDeny["Hide or deny resource"]
 ~~~
 
-## 2. Hiểu đúng trách nhiệm: policy quyết định, plugin thực thi
+## 2. Understanding Responsibilities: Policy Decides, Plugin Enforces
 
-Permission Framework tách hai trách nhiệm:
+The Permission Framework separates two responsibilities:
 
-- **Decision:** policy trả lời yêu cầu dựa trên principal và permission.
-- **Enforcement:** plugin backend bảo đảm dữ liệu hoặc thao tác thực tế tuân theo quyết định.
+- **Decision:** the policy answers requests based on principal and permission.
+- **Enforcement:** the plugin backend ensures actual data or operations obey the decision.
 
-Ví dụ, policy trả DENY cho quyền xóa entity Catalog. Catalog backend phải kiểm tra quyền trước khi xóa entity. Nếu plugin chỉ hỏi policy nhưng vẫn thực hiện thao tác khi nhận DENY, chính sách không có tác dụng.
+For example, the policy returns `DENY` for the Catalog entity delete permission. The Catalog backend must check the permission before deleting the entity. If the plugin queries the policy yet still performs the action upon receiving `DENY`, the policy has no effect.
 
-Ngược lại, policy trả CONDITIONAL cho quyền đọc entity chỉ có ý nghĩa khi Catalog plugin lọc entity theo điều kiện trước khi trả kết quả. Nếu backend trả toàn bộ entity rồi để frontend tự ẩn một số hàng, dữ liệu đã bị tiết lộ qua API.
+Conversely, a policy returning `CONDITIONAL` for reading entities is meaningful only when the Catalog plugin filters entities by those conditions before returning results. If the backend returns all entities and lets the frontend hide rows, data has already been exposed via the API.
 
 ~~~mermaid
 sequenceDiagram
-  participant User as Người dùng
+  participant User as User
   participant UI as Frontend
   participant Plugin as Plugin Backend
   participant Permission as Permission Backend
   participant Policy as Policy
   participant Data as Data Store
 
-  User->>UI: Yêu cầu xem hoặc thay đổi resource
-  UI->>Plugin: Gọi API
+  User->>UI: Request to view or modify resource
+  UI->>Plugin: Call API
   Plugin->>Permission: authorize(permission, credentials)
-  Permission->>Policy: Đánh giá policy
+  Permission->>Policy: Evaluate policy
   Policy-->>Permission: ALLOW / DENY / CONDITIONAL
   Permission-->>Plugin: Decision
   alt ALLOW
-    Plugin->>Data: Đọc hoặc thay đổi dữ liệu
-    Data-->>Plugin: Kết quả
-    Plugin-->>UI: Trả kết quả
+    Plugin->>Data: Read or modify data
+    Data-->>Plugin: Result
+    Plugin-->>UI: Return result
   else DENY
-    Plugin-->>UI: Từ chối truy cập
+    Plugin-->>UI: Deny access
   else CONDITIONAL
-    Plugin->>Data: Áp dụng rule/condition
-    Data-->>Plugin: Chỉ resource thỏa điều kiện
-    Plugin-->>UI: Trả dữ liệu đã lọc
+    Plugin->>Data: Apply rule/condition
+    Data-->>Plugin: Only matching resources
+    Plugin-->>UI: Return filtered data
   end
 ~~~
 
-Permission Framework không tự bảo vệ mọi endpoint trong Backstage. Plugin cần khai báo permission và tích hợp enforcement tại các điểm cần bảo vệ. Endpoint của plugin chưa tích hợp permission check vẫn cần được xem xét riêng.
+The Permission Framework does not automatically protect every endpoint in Backstage. Plugins must declare permissions and integrate enforcement at protected points. Plugin endpoints that have not integrated permission checks still require separate review.
 
-## 3. ALLOW: quyết định cho phép dứt khoát
+## 3. ALLOW: Definitive Permission Decision
 
-ALLOW phù hợp khi policy đã đủ thông tin để cho phép hành động mà không cần kiểm tra thêm trên từng resource.
+`ALLOW` fits when the policy already has sufficient information to allow an action without further checks on individual resources.
 
-Ví dụ, tổ chức cho phép mọi nhân viên nội bộ đọc một danh mục service công khai nội bộ. Nếu policy đã xác định principal thuộc nhóm nhân viên hợp lệ, có thể trả ALLOW cho permission đọc danh mục đó.
+For example, an organization lets all internal employees read an internal public service catalog. Once the policy verifies the principal belongs to a valid employee group, it can return `ALLOW` for reading that catalog.
 
-Ví dụ policy đơn giản:
+Simple policy example:
 
 ~~~typescript
 import {
@@ -111,25 +111,25 @@ export class CustomPolicy implements PermissionPolicy {
 }
 ~~~
 
-Đây là ví dụ minh họa cách trả decision. Trong ứng dụng thật, không nên dùng điều kiện “có user là cho phép đọc mọi entity” nếu Catalog có dữ liệu giới hạn theo nhóm, môi trường hoặc phân loại. Cần kiểm tra loại permission, danh tính và chính sách dữ liệu thực tế.
+This example illustrates how to return a decision. In a real application, do not allow “any authenticated user to read every entity” if the Catalog contains data restricted by group, environment, or classification. Inspect the permission type, identity, and actual data policy.
 
-### 3.1. ALLOW không có nghĩa là mọi hành động đều được phép
+### 3.1. ALLOW Does Not Mean Every Action Is Permitted
 
-Một principal có thể được cho phép đọc nhưng bị từ chối cập nhật hoặc xóa. Ví dụ:
+A principal may be allowed to read yet denied updates or deletions. For example:
 
-| Permission | Decision ví dụ |
+| Permission | Example decision |
 | --- | --- |
-| catalog.entity.read | ALLOW |
-| catalog.entity.update | CONDITIONAL theo owner |
-| catalog.entity.delete | DENY |
-| scaffolder.task.create | ALLOW với template được duyệt |
-| platform.deployment.production | DENY nếu thiếu release role |
+| `catalog.entity.read` | `ALLOW` |
+| `catalog.entity.update` | `CONDITIONAL` by owner |
+| `catalog.entity.delete` | `DENY` |
+| `scaffolder.task.create` | `ALLOW` for approved templates |
+| `platform.deployment.production` | `DENY` if lacking release role |
 
-Hãy tách permission theo hành động. Một quyết định cho phép đọc không được dùng lại để suy ra quyền ghi, xóa, chạy template hoặc deploy.
+Separate permissions by action. A decision allowing read must never be reused to infer write, delete, template execution, or deploy permissions.
 
-### 3.2. Tránh allow-by-default ngoài chủ đích
+### 3.2. Avoid Unintentional Allow-by-Default
 
-Một policy có thể viết:
+A policy might be written as:
 
 ~~~typescript
 if (request.permission.name === 'catalog.entity.delete') {
@@ -139,9 +139,9 @@ if (request.permission.name === 'catalog.entity.delete') {
 return { result: AuthorizeResult.ALLOW };
 ~~~
 
-Đoạn code này chỉ chặn xóa entity; mọi permission khác đều được cho phép. Đây là mô hình **allow-by-default**. Nó hữu ích trong ví dụ học tập hoặc khi policy chủ ý chỉ hạn chế một hành động, nhưng có thể tạo lỗ hổng khi plugin mới bổ sung permission mà policy chưa biết.
+This snippet only blocks entity deletion; every other permission is allowed. That is an **allow-by-default** model. It is handy in learning examples or when a policy intentionally restricts only one action, but it can create security gaps when new plugins add permissions the policy does not know about yet.
 
-Với các thao tác nhạy cảm, thường nên dùng allowlist permission và mặc định từ chối:
+For sensitive operations, it is usually better to use a permission allowlist and deny by default:
 
 ~~~typescript
 const explicitlyAllowed = new Set([
@@ -156,19 +156,19 @@ if (explicitlyAllowed.has(request.permission.name)) {
 return { result: AuthorizeResult.DENY };
 ~~~
 
-Đây vẫn chỉ là ví dụ cơ bản. Policy thực tế cần xét principal, resource type, environment và các điều kiện nghiệp vụ. Khi thêm plugin hoặc nâng cấp Backstage, phải rà soát các permission mới để quyết định có cấp hay không.
+This is still a basic example. Real policies must consider principal, resource type, environment, and business conditions. When adding plugins or upgrading Backstage, review new permissions to decide whether to grant them.
 
-## 4. DENY: từ chối dứt khoát
+## 4. DENY: Definitive Denial
 
-DENY được dùng khi policy đã biết hành động không được phép. Ví dụ:
+`DENY` is used when the policy knows the action is not permitted. For example:
 
-- Người dùng không có role release không được deploy production.
-- Người dùng không được xóa entity nếu tổ chức cấm xóa trực tiếp.
-- Tài khoản khách không được tạo repository nội bộ.
-- Principal không xác thực hoặc không được ánh xạ không được thực hiện hành động cần danh tính.
-- Permission chưa được policy nhận diện không được tự động cấp trong mô hình default-deny.
+- A user without the release role cannot deploy to production.
+- Users cannot delete entities if the organization forbids direct deletion.
+- Guest accounts cannot create internal repositories.
+- Unauthenticated or unmapped principals cannot perform actions requiring identity.
+- Permissions unrecognized by the policy are not automatically granted under a default-deny model.
 
-Ví dụ chặn quyền xóa entity Catalog:
+Example blocking Catalog entity deletion:
 
 ~~~typescript
 if (request.permission.name === 'catalog.entity.delete') {
@@ -178,81 +178,81 @@ if (request.permission.name === 'catalog.entity.delete') {
 }
 ~~~
 
-Trong policy đầy đủ, nên dùng permission constant và helper type guard của package tương ứng nếu plugin cung cấp, thay vì phụ thuộc chuỗi tên permission viết tay. Điều này giúp kiểm tra kiểu và giảm lỗi khi permission được đổi tên hoặc package cập nhật.
+In a full policy, prefer permission constants and type-guard helpers exported by the corresponding packages when plugins provide them, rather than relying on hand-written permission name strings. This provides type checking and reduces bugs when permissions are renamed or packages updated.
 
-### 4.1. DENY khác với lỗi hệ thống
+### 4.1. DENY Differs from System Errors
 
-Không nên biến mọi lỗi kỹ thuật thành ALLOW để giữ giao diện hoạt động. Cũng không nên nhầm một lỗi mạng tới permission backend với một quyết định DENY hợp lệ.
+Do not turn technical errors into `ALLOW` just to keep the UI working. Nor should you confuse a network error talking to the permission backend with a valid `DENY` decision.
 
-| Tình huống | Cách hiểu |
+| Situation | Interpretation |
 | --- | --- |
-| Policy trả DENY | Quyết định từ chối có chủ đích |
-| Permission backend timeout | Không nhận được quyết định; xử lý theo fail-safe của plugin/hệ thống |
-| Không xác định được principal | Thiếu danh tính tin cậy; không tự suy ra quyền |
-| Resource không tồn tại | Trả lỗi tài nguyên phù hợp; không dùng ALLOW để bỏ qua kiểm tra |
-| Plugin chưa đăng ký permission | Lỗi tích hợp/cấu hình cần điều tra |
+| Policy returns `DENY` | Intentional denial decision |
+| Permission backend timeout | No decision received; handle per system/plugin fail-safe |
+| Principal cannot be determined | Missing trusted identity; do not infer permissions |
+| Resource does not exist | Return appropriate resource error; do not use `ALLOW` to skip checks |
+| Plugin has not registered permission | Integration/configuration error to investigate |
 
-Đối với hành động có side effect như tạo repository, xóa entity, cấp secret hoặc deploy, khi không thể xác minh quyền thì không thực hiện hành động. Ghi log đủ để điều tra nhưng không ghi token hoặc dữ liệu nhạy cảm.
+For actions with side effects such as creating repositories, deleting entities, issuing secrets, or deploying, do not execute the action when permissions cannot be verified. Log enough to investigate without logging tokens or sensitive data.
 
-## 5. CONDITIONAL: quyết định dựa trên thuộc tính resource
+## 5. CONDITIONAL: Decision Based on Resource Attributes
 
-Conditional decision được dùng khi policy cần plugin kiểm tra một điều kiện trên resource cụ thể.
+Conditional decisions are used when the policy needs the plugin to check a condition on a specific resource.
 
-Ví dụ:
+For example:
 
-- Chỉ cho phép sửa component nếu người dùng là owner.
-- Chỉ cho phép đọc deployment nếu component thuộc nhóm được phép.
-- Chỉ cho phép cập nhật bản ghi nếu người dùng là tác giả.
-- Chỉ hiển thị entity có annotation phân loại phù hợp.
-- Chỉ cho phép deploy khi resource thuộc môi trường staging.
+- Allow editing a component only if the user is the owner.
+- Allow reading deployments only if the component belongs to an authorized group.
+- Allow updating a record only if the user is the author.
+- Show only entities with a matching classification annotation.
+- Allow deploying only when the resource belongs to the staging environment.
 
-Một conditional decision gồm:
+A conditional decision consists of:
 
-1. **Permission:** hành động đang được yêu cầu.
-2. **Rule:** phép kiểm tra trên resource, ví dụ isEntityOwner.
-3. **Parameters:** dữ liệu để rule đánh giá, ví dụ danh sách ownership claims.
-4. **Resource:** đối tượng mà plugin sở hữu và có thể kiểm tra.
+1. **Permission:** the action being requested.
+2. **Rule:** the check against a resource, e.g., `isEntityOwner`.
+3. **Parameters:** data for the rule to evaluate, e.g., a list of ownership claims.
+4. **Resource:** the object owned and inspectable by the plugin.
 
-Policy không nhất thiết phải tải resource hoặc biết cấu trúc dữ liệu riêng của plugin. Plugin nhận condition và áp dụng nó trên dữ liệu của mình.
+The policy does not necessarily have to load the resource or know the plugin's private data structures. The plugin receives the condition and applies it to its own data.
 
-### 5.1. Conditional không phải là approval workflow
+### 5.1. Conditional Is Not an Approval Workflow
 
-Conditional decision không có nghĩa “đang chờ quản lý phê duyệt” hoặc “được phép nếu sau này ai đó đồng ý”. Nó là một điều kiện logic có thể đánh giá được ngay trên resource.
+A conditional decision does not mean “waiting for manager approval” or “allowed if someone agrees later.” It is a logical condition immediately evaluable against the resource.
 
-Nếu nghiệp vụ cần approval, ví dụ deployment production cần hai người phê duyệt, hãy mô hình hóa approval workflow riêng. Permission policy có thể kiểm tra trạng thái approval đã được lưu và xác thực, rồi trả ALLOW, DENY hoặc một conditional decision phù hợp.
+If business logic requires approval—such as two approvers for production deployments—model an approval workflow separately. The permission policy can inspect stored, verified approval state and then return `ALLOW`, `DENY`, or an appropriate conditional decision.
 
-### 5.2. Nhiều điều kiện
+### 5.2. Multiple Conditions
 
-Một policy có thể kết hợp nhiều rule, ví dụ:
+A policy can combine multiple rules, for example:
 
-- Người dùng thuộc Group owner.
-- Resource có lifecycle là production.
-- Environment của request là staging.
-- Entity không bị đánh dấu archived.
+- User belongs to the owner Group.
+- Resource has lifecycle `production`.
+- Request environment is `staging`.
+- Entity is not marked `archived`.
 
-Kết quả chỉ được chấp nhận khi logic kết hợp điều kiện cho kết quả đúng. Hãy thiết kế rule và tổ hợp điều kiện rõ ràng, kiểm tra trường hợp thiếu dữ liệu và tránh dùng giá trị mặc định để vô tình cấp quyền.
+Access is granted only when the combined conditional logic evaluates to true. Design rules and condition combinations clearly, test missing-data cases, and avoid defaults that accidentally grant access.
 
-## 6. Basic permission và resource permission
+## 6. Basic Permissions and Resource Permissions
 
-Backstage phân biệt permission cơ bản và permission gắn với resource.
+Backstage distinguishes basic permissions from resource-attached permissions.
 
-| Loại | Đặc điểm | Decision phù hợp |
+| Type | Characteristics | Appropriate decision |
 | --- | --- | --- |
-| Basic permission | Không phụ thuộc vào một resource cụ thể | ALLOW hoặc DENY |
-| Resource permission | Hành động trên resource cụ thể; quyền có thể phụ thuộc thuộc tính resource | ALLOW, DENY hoặc CONDITIONAL |
+| Basic permission | Does not depend on a specific resource | `ALLOW` or `DENY` |
+| Resource permission | Action on a specific resource; access may depend on resource attributes | `ALLOW`, `DENY`, or `CONDITIONAL` |
 
-Ví dụ:
+For example:
 
-- Tạo một Scaffolder task có thể là basic permission vì task chưa tồn tại.
-- Cập nhật một entity Catalog là resource permission vì policy cần xét entity cụ thể.
-- Đọc một danh sách entity là resource permission dạng collection; plugin có thể áp dụng condition để lọc danh sách.
-- Deploy một component cụ thể có thể là resource permission nếu policy xét owner, lifecycle hoặc environment của component.
+- Creating a Scaffolder task can be a basic permission because the task does not exist yet.
+- Updating a Catalog entity is a resource permission because the policy needs to examine a specific entity.
+- Reading a list of entities is a collection-style resource permission; the plugin can apply conditions to filter the list.
+- Deploying a specific component can be a resource permission if the policy inspects the component's owner, lifecycle, or environment.
 
-Một permission được khai báo với resourceType để biểu thị nó được kiểm tra trong ngữ cảnh resource type tương ứng. Plugin phải đăng ký resource type và rule tương ứng để conditional decision có thể được thực thi.
+A permission is declared with `resourceType` to indicate it is checked in the context of that resource type. The plugin must register the resource type and corresponding rules so conditional decisions can be enforced.
 
-## 7. Ví dụ Catalog: chỉ owner được unregister entity
+## 7. Catalog Example: Only Owners Can Unregister Entities
 
-Một ví dụ điển hình trong Backstage là giới hạn quyền unregister entity theo ownership. Policy lấy ownership claims của user rồi trả conditional decision để Catalog kiểm tra owner trên entity.
+A classic Backstage example is restricting entity unregistration by ownership. The policy retrieves the user's ownership claims and returns a conditional decision so Catalog checks the owner on the entity.
 
 ~~~typescript
 import {
@@ -300,38 +300,38 @@ export class CustomPolicy implements PermissionPolicy {
 }
 ~~~
 
-Ví dụ dựa trên Catalog condition exports hiện được tài liệu Backstage đặt trong alpha package. Kiểm tra API và package của phiên bản đang dùng trước khi áp dụng. Chính sách trên có chủ ý mặc định từ chối mọi permission không phải resource permission của Catalog; ứng dụng thật cần bổ sung các permission hợp lệ khác theo yêu cầu.
+This example relies on Catalog condition exports currently placed in the `alpha` package in Backstage documentation. Verify the API and packages for your version before applying. The policy above intentionally defaults to denying any permission that is not a Catalog resource permission; real applications must add other valid permissions as needed.
 
-### 7.1. Điều gì xảy ra khi user không có ownership claims?
+### 7.1. What Happens When a User Has No Ownership Claims?
 
-Ví dụ dùng mảng rỗng khi không có user hoặc không lấy được ownership claims. Khi đó điều kiện owner không khớp với entity, nên không cấp quyền theo ownership.
+The example uses an empty array when there is no user or ownership claims cannot be obtained. The owner condition will then match no entities, granting no ownership-based access.
 
-Đây là hành vi an toàn hơn việc coi thiếu danh tính là owner. Cần kiểm tra identity resolver và Group membership để bảo đảm ownership claims được tạo đúng.
+This is safer than treating missing identity as an owner. Check the identity resolver and Group memberships to ensure ownership claims are generated accurately.
 
-### 7.2. Permission tạo entity không thể dùng cùng condition owner
+### 7.2. Entity Creation Permissions Cannot Use the Same Owner Condition
 
-Một entity chưa được tạo chưa có owner field để kiểm tra. Vì vậy, các permission tạo entity thường cần definitive decision. Có thể dựa trên principal, role, template allowlist hoặc giới hạn namespace/tổ chức để quyết định tạo entity.
+An entity not yet created has no owner field to inspect. Therefore, entity creation permissions usually require definitive decisions. They can rely on principal, role, template allowlist, or namespace/organization restrictions to decide entity creation.
 
-Không cố tạo condition is owner cho resource chưa tồn tại. Hãy kiểm tra permission có resource type hay không và dùng decision tương ứng.
+Do not attempt to build an `isEntityOwner` condition for a resource that does not exist yet. Check whether the permission has a resource type and use the corresponding decision.
 
-## 8. Plugin phải hỗ trợ conditional decision như thế nào?
+## 8. How Must Plugins Support Conditional Decisions?
 
-Khi xây dựng backend plugin riêng, chỉ khai báo permission là chưa đủ. Plugin cần cung cấp các thành phần để framework biết resource là gì và đánh giá condition ra sao.
+When building a custom backend plugin, merely declaring permissions is not enough. The plugin must provide the components so the framework knows what the resource is and how to evaluate conditions.
 
-Các bước khái quát:
+General steps:
 
-1. Khai báo permission bằng createPermission.
-2. Với resource permission, khai báo resourceType.
-3. Đăng ký permission trong PermissionsRegistryService.
-4. Định nghĩa PermissionResourceRef cho resource type.
-5. Định nghĩa rule bằng createPermissionRule.
-6. Cung cấp apply để đánh giá một resource.
-7. Cung cấp toQuery nếu muốn chuyển condition thành filter ở datastore.
-8. Đăng ký getResources, danh sách permissions và rules với registry.
-9. Export condition helpers để policy module có thể tạo conditional decision.
-10. Gọi authorization trong backend route trước khi trả dữ liệu hoặc thực thi hành động.
+1. Declare permissions with `createPermission`.
+2. For resource permissions, declare `resourceType`.
+3. Register permissions in `PermissionsRegistryService`.
+4. Define `PermissionResourceRef` for the resource type.
+5. Define rules with `createPermissionRule`.
+6. Provide `apply` to evaluate a single resource.
+7. Provide `toQuery` if you want to translate conditions into datastore filters.
+8. Register `getResources`, the permissions list, and rules with the registry.
+9. Export condition helpers so policy modules can build conditional decisions.
+10. Call authorization in backend routes before returning data or executing actions.
 
-Ví dụ rule owner cho một resource Todo:
+Example owner rule for a Todo resource:
 
 ~~~typescript
 export const isOwner = createPermissionRule({
@@ -351,20 +351,20 @@ export const isOwner = createPermissionRule({
 });
 ~~~
 
-- apply đánh giá một resource cụ thể.
-- toQuery biểu diễn điều kiện thành filter có thể áp dụng trong truy vấn.
-- paramsSchema kiểm tra cấu trúc tham số của rule.
-- resourceRef liên kết rule với plugin và resource type.
+- `apply` evaluates a specific resource.
+- `toQuery` expresses the condition as a filter usable in queries.
+- `paramsSchema` validates the rule's parameter structure.
+- `resourceRef` binds the rule to the plugin and resource type.
 
-Không phải datastore nào cũng hỗ trợ cùng kiểu query. toQuery phải tương ứng với filter mà repository/data layer thực sự hiểu. Nếu không thể chuyển điều kiện thành query, plugin phải có cách lọc an toàn và không làm lộ dữ liệu qua pagination.
+Not every datastore supports the same query shapes. `toQuery` must match filters that the repository/data layer actually understands. If a condition cannot be translated into a query, the plugin must filter safely without leaking data via pagination.
 
-## 9. Authorize một resource và authorize một collection
+## 9. Authorizing One Resource vs. Authorizing a Collection
 
-Cách plugin gọi permission service phụ thuộc vào việc đang thao tác một resource cụ thể hay danh sách resource.
+How a plugin calls the permission service depends on whether it is operating on a single specific resource or a list of resources.
 
-### 9.1. Một resource cụ thể
+### 9.1. A Specific Resource
 
-Ví dụ một route cập nhật Todo gửi resource reference để framework biết resource nào đang được kiểm tra:
+Example of a Todo update route sending a resource reference so the framework knows which resource is being checked:
 
 ~~~typescript
 const decision = (
@@ -386,11 +386,11 @@ if (decision.result !== AuthorizeResult.ALLOW) {
 await todoList.update(todoId, input);
 ~~~
 
-Ví dụ này minh họa một luồng mà resource type/rules đã được đăng ký và plugin cung cấp resource lookup. Trong triển khai thật, cần dùng đúng kiểu resource reference và cơ chế conditional evaluation của phiên bản Backstage. Không tự coi một conditional result là ALLOW nếu plugin chưa đánh giá rule.
+This example illustrates a flow where resource type/rules are registered and the plugin provides a resource lookup. In real implementations, use the exact resource reference type and conditional evaluation mechanism of your Backstage version. Never treat a conditional result as `ALLOW` if the plugin has not evaluated the rules.
 
-### 9.2. Một collection hoặc danh sách phân trang
+### 9.2. A Collection or Paginated List
 
-Với collection, plugin có thể gọi authorizeConditional để nhận condition rồi chuyển condition xuống data layer:
+For collections, a plugin can call `authorizeConditional` to obtain conditions and pass them down to the data layer:
 
 ~~~typescript
 const decision = (
@@ -413,61 +413,61 @@ const result = await todoList.listTodos(
 res.json(result);
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- DENY: không trả danh sách.
-- ALLOW: truy vấn theo phạm vi dữ liệu mà permission cho phép.
-- CONDITIONAL: chuyển conditions thành filter để chỉ lấy resource thỏa điều kiện.
+- `DENY`: do not return the list.
+- `ALLOW`: query within the data scope permitted by the permission.
+- `CONDITIONAL`: convert `conditions` into a filter so only matching resources are fetched.
 
-Tên hàm list và cách truyền filter là ví dụ của plugin. Data layer cần thực sự áp dụng filter; không được bỏ qua conditions.
+The list function name and how filters are passed are plugin examples. The data layer must actually apply the filter; never ignore `conditions`.
 
-### 9.3. Vì sao cần lọc trước khi phân trang?
+### 9.3. Why Filter Before Pagination?
 
-Giả sử người dùng chỉ được xem 10 component thuộc Group của họ. Nếu backend lấy 20 component đầu tiên, phân trang rồi mới lọc ở bộ nhớ, người dùng có thể nhận ít hơn 10 kết quả dù còn component được phép ở trang tiếp theo. Metadata phân trang cũng có thể tiết lộ tổng số entity ngoài quyền.
+Suppose a user is only allowed to view 10 components owned by their Group. If the backend fetches the first 20 components, paginates, and then filters in memory, the user may receive fewer than 10 results even though permitted components exist on the next page. Pagination metadata may also leak the total number of unauthorized entities.
 
-Tốt nhất, plugin chuyển condition thành query filter ở datastore trước khi tính tổng số bản ghi, phân trang và trả kết quả. Đây là lý do toQuery quan trọng với collection lớn.
+Ideally, the plugin translates conditions into datastore query filters before counting total records, paginating, and returning results. This is why `toQuery` matters for large collections.
 
-## 10. Áp dụng decisions trong Backstage
+## 10. Applying Decisions in Backstage
 
-| Tính năng | Ví dụ ALLOW | Ví dụ DENY | Ví dụ CONDITIONAL |
+| Feature | `ALLOW` example | `DENY` example | `CONDITIONAL` example |
 | --- | --- | --- | --- |
-| Software Catalog | Cho đọc metadata nội bộ | Cấm unregister entity | Chỉ xem entity do Group của user sở hữu |
-| Software Templates | Cho chạy template tạo project dev | Cấm template tạo cluster production | Chỉ chạy template cho namespace/team được phép |
-| TechDocs | Cho đọc docs nội bộ | Chặn docs nhạy cảm | Chỉ đọc docs của entity thuộc domain được cấp |
-| CI/CD plugin | Cho xem pipeline | Cấm deploy production | Chỉ deploy service thuộc team và environment phù hợp |
-| Kubernetes plugin | Cho xem cluster status | Cấm xóa namespace | Chỉ thao tác resource trong namespace được cấp |
+| Software Catalog | Allow reading internal metadata | Forbid unregistering entities | View only entities owned by user's Group |
+| Software Templates | Allow running dev project template | Forbid production cluster template | Run template only for allowed namespaces/teams |
+| TechDocs | Allow reading internal docs | Block sensitive docs | Read docs only for entities in granted domains |
+| CI/CD plugin | Allow viewing pipelines | Forbid production deploy | Deploy only services belonging to the right team and environment |
+| Kubernetes plugin | Allow viewing cluster status | Forbid deleting namespaces | Act only on resources in granted namespaces |
 
-Bảng này là ví dụ thiết kế. Các plugin chỉ được bảo vệ khi chúng khai báo permission và thực thi permission check. Không suy luận rằng bật Permission Framework sẽ tự động áp dụng quyền cho mọi plugin.
+This table shows design examples. Plugins are only protected when they declare permissions and enforce permission checks. Do not infer that enabling the Permission Framework automatically applies permissions to every plugin.
 
-### 10.1. Software Templates có thể yêu cầu nhiều permission
+### 10.1. Software Templates May Require Multiple Permissions
 
-Một lần chạy template có thể gồm nhiều hành động:
+One template run can involve multiple actions:
 
-- Đọc template.
-- Tạo Scaffolder task.
-- Đọc skeleton từ repository.
-- Tạo repository hoặc pull request.
-- Gọi action nội bộ hoặc hệ thống cloud.
-- Ghi thông tin vào Catalog.
+- Reading the template.
+- Creating a Scaffolder task.
+- Reading skeleton files from a repository.
+- Creating a repository or pull request.
+- Calling an internal or cloud system action.
+- Writing information into the Catalog.
 
-Một decision ALLOW cho việc tạo task không đồng nghĩa mọi action trong template đều được phép. Plugin/action có thể cần permission riêng và phải kiểm tra tại thời điểm thực thi.
+An `ALLOW` decision for creating a task does not mean every action inside the template is permitted. Plugins/actions may require separate permissions and must check them at execution time.
 
-### 10.2. TechDocs và plugin đọc dữ liệu
+### 10.2. TechDocs and Data-Reading Plugins
 
-Nếu policy giới hạn entity hoặc tài liệu theo owner/domain, plugin cần bảo đảm cả API metadata và nội dung tài liệu tuân theo chính sách. Chỉ ẩn liên kết TechDocs ở frontend là chưa đủ nếu endpoint nội dung vẫn có thể được gọi trực tiếp.
+If a policy restricts entities or documentation by owner/domain, the plugin must ensure both metadata APIs and document content obey the policy. Hiding TechDocs links on the frontend is insufficient if content endpoints can still be called directly.
 
-## 11. Bật Permission Framework và kiểm tra policy thực sự được dùng
+## 11. Enabling the Permission Framework and Verifying the Active Policy
 
-Trong cấu hình Backstage, cần bật permission framework theo cấu hình của phiên bản:
+In Backstage configuration, enable the permission framework per your version's configuration:
 
 ~~~yaml
 permission:
   enabled: true
 ~~~
 
-Backend cần đăng ký permission backend và policy module tương ứng. Các ứng dụng khởi tạo từ template có thể đang đăng ký allow-all policy mặc định. Khi đưa custom policy vào sử dụng, kiểm tra backend registration để custom policy thực sự thay thế allow-all policy.
+The backend must register the permission backend and the corresponding policy module. Apps bootstrapped from templates may already register the default allow-all policy. When introducing a custom policy, check backend registration so the custom policy actually replaces the allow-all policy.
 
-Ví dụ cấu trúc backend hiện đại:
+Modern backend structure example:
 
 ~~~typescript
 backend.add(import('@backstage/plugin-permission-backend'));
@@ -476,158 +476,158 @@ backend.add(
 );
 ~~~
 
-Tên package và cách đăng ký module phụ thuộc workspace. Đối chiếu scaffold và tài liệu phiên bản hiện tại.
+Package names and module registration depend on the workspace. Verify against your scaffold and current version docs.
 
-Một checklist cấu hình:
+A configuration checklist:
 
-- Permission backend được đăng ký.
-- Custom policy module được đăng ký.
-- Allow-all policy mặc định không còn ghi đè policy mong muốn.
-- permission.enabled được bật theo hướng dẫn triển khai.
-- Identity resolver cung cấp User/Group claims phù hợp.
-- Plugin khai báo permission và tích hợp enforcement.
-- Policy có nhánh xử lý permission chưa biết.
-- Có kiểm thử cả ALLOW, DENY và CONDITIONAL.
+- Permission backend is registered.
+- Custom policy module is registered.
+- Default allow-all policy no longer overrides the intended policy.
+- `permission.enabled` is turned on per deployment guidelines.
+- Identity resolver provides appropriate User/Group claims.
+- Plugins declare permissions and integrate enforcement.
+- Policy has a branch handling unknown permissions.
+- `ALLOW`, `DENY`, and `CONDITIONAL` are all tested.
 
-**Lưu ý:** Permission framework không tự bảo vệ các endpoint của plugin chưa tích hợp. Cần kiểm tra plugin nào đã hỗ trợ permission và plugin nào còn phải bổ sung enforcement.
+**Note:** The Permission framework does not automatically protect endpoints of plugins that have not integrated it. Check which plugins support permissions and which still need enforcement added.
 
-## 12. Kiểm thử decision và enforcement
+## 12. Testing Decisions and Enforcement
 
-Một policy cần được kiểm thử từ cả hai phía: decision trả về và hành vi thực tế của plugin.
+A policy must be tested from both sides: the decision returned and the actual plugin behavior.
 
-### 12.1. Ma trận kiểm thử cơ bản
+### 12.1. Basic Test Matrix
 
-| Principal | Permission | Resource | Decision mong đợi | Kết quả thực thi |
+| Principal | Permission | Resource | Expected decision | Execution outcome |
 | --- | --- | --- | --- | --- |
-| User nội bộ | catalog.entity.read | Entity công khai | ALLOW | Trả entity |
-| User ngoài owner group | catalog.entity.delete | Component Payments | DENY | Không xóa |
-| Thành viên owner group | catalog.entity.delete | Component Payments | CONDITIONAL | Catalog kiểm tra owner rồi mới cho xóa |
-| User không có identity | Permission owner-based | Component bất kỳ | CONDITIONAL với claims rỗng hoặc DENY theo policy | Không được cấp quyền do thiếu danh tính |
-| Developer | deployment.production | payments-api | DENY | Không gọi CI/CD |
-| Release manager | deployment.production | payments-api | ALLOW khi đủ điều kiện | Cho phép theo workflow |
-| User | Permission chưa được policy nhận diện | Resource bất kỳ | DENY theo default-deny | Không thực thi |
+| Internal user | `catalog.entity.read` | Public entity | `ALLOW` | Entity returned |
+| User outside owner group | `catalog.entity.delete` | Payments component | `DENY` | Not deleted |
+| Member of owner group | `catalog.entity.delete` | Payments component | `CONDITIONAL` | Catalog checks owner before deleting |
+| User without identity | Owner-based permission | Any component | `CONDITIONAL` with empty claims or `DENY` per policy | Not granted due to missing identity |
+| Developer | `deployment.production` | `payments-api` | `DENY` | Does not invoke CI/CD |
+| Release manager | `deployment.production` | `payments-api` | `ALLOW` when conditions met | Allowed per workflow |
+| User | Permission unrecognized by policy | Any resource | `DENY` per default-deny | Not executed |
 
-### 12.2. Test các đường gọi API trực tiếp
+### 12.2. Testing Direct API Call Paths
 
-- Gọi API khi UI đã ẩn nút thao tác.
-- Gọi API bằng user không thuộc owner group.
-- Gọi API với entity reference thuộc nhóm khác.
-- Gọi API khi thiếu identity hoặc session hết hạn.
-- Gọi API với resource không tồn tại.
-- Gọi API khi permission backend timeout.
-- Gọi API qua pagination để kiểm tra filter không làm lộ entity.
+- Call the API when the UI hides the action button.
+- Call the API as a user outside the owner group.
+- Call the API with an entity reference belonging to another group.
+- Call the API with missing identity or an expired session.
+- Call the API with a non-existent resource.
+- Call the API when the permission backend times out.
+- Call the API with pagination to confirm filters do not leak entities.
 
-Kết quả phải giống nhau dù request đến từ nút UI, curl, script hoặc một client khác.
+Results must be identical whether the request comes from a UI button, `curl`, a script, or another client.
 
-### 12.3. Test condition và query translation
+### 12.3. Testing Conditions and Query Translation
 
-Nếu plugin dùng toQuery, kiểm tra:
+If a plugin uses `toQuery`, verify:
 
-- Query chỉ trả resource thỏa rule.
-- Tổng số bản ghi phản ánh tập dữ liệu được phép.
-- Offset/limit không bỏ sót resource được phép.
-- Filter được kết hợp đúng với filter nghiệp vụ.
-- Condition rỗng hoặc tham số sai không tạo query mở rộng quyền.
-- Query planner và index vẫn đáp ứng tải thực tế.
+- The query returns only resources satisfying the rule.
+- Total record counts reflect the permitted dataset.
+- Offset/limit does not omit permitted resources.
+- Filters combine properly with business filters.
+- Empty conditions or invalid parameters do not produce a query that widens access.
+- Query planner and indexes handle production load.
 
-## 13. Những sai lầm phổ biến
+## 13. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Coi CONDITIONAL là ALLOW | Plugin có thể trả toàn bộ dữ liệu | Bắt buộc áp dụng condition trên resource |
-| Chỉ kiểm tra permission ở frontend | API trực tiếp vẫn thực hiện được thao tác | Enforce ở backend |
-| Policy mặc định ALLOW mọi permission chưa biết | Plugin mới có thể vô tình được cấp quyền | Default-deny cho action nhạy cảm |
-| Dùng condition cho permission không có resource | Không có đối tượng để đánh giá | Dùng definitive decision |
-| Policy tự tải mọi resource | Tăng coupling và tải lớn | Trả condition để plugin sở hữu resource đánh giá |
-| Lọc collection sau pagination | Sai tổng số, thiếu kết quả và có thể rò rỉ metadata | Dịch condition thành datastore query |
-| Quên đăng ký resource type/rules | Conditional decision không được đánh giá đúng | Đăng ký resource reference, rules và getResources |
-| Không kiểm tra permission backend timeout | Hành vi có thể không nhất quán | Thiết kế fail-safe và kiểm thử lỗi dịch vụ |
-| Cho phép khi thiếu user claims | Anonymous hoặc user lỗi ánh xạ có thể được cấp quyền | Xử lý claims rỗng theo default-deny |
-| Nghĩ framework tự bảo vệ mọi plugin | Endpoint chưa tích hợp vẫn mở | Inventory plugin và xác minh enforcement |
+| Treating `CONDITIONAL` as `ALLOW` | Plugin may return all data | Enforce applying conditions to resources |
+| Checking permissions only on the frontend | Direct API calls still perform the operation | Enforce on the backend |
+| Policy defaults to `ALLOW` for unknown permissions | New plugins may accidentally grant access | Default-deny for sensitive actions |
+| Using conditions for non-resource permissions | No target object to evaluate | Use definitive decisions |
+| Policy loads all resources itself | Increases coupling and load | Return conditions for the resource-owning plugin to evaluate |
+| Filtering collections after pagination | Wrong totals, missing results, potential metadata leak | Translate conditions into datastore queries |
+| Forgetting to register resource type/rules | Conditional decisions are not evaluated properly | Register resource reference, rules, and `getResources` |
+| Failing to test permission backend timeout | Behavior may be inconsistent | Design fail-safe and test service failures |
+| Allowing access when user claims are missing | Anonymous or mis-mapped users could gain access | Handle empty claims with default-deny |
+| Assuming the framework protects all plugins automatically | Unintegrated endpoints remain open | Inventory plugins and verify enforcement |
 
-## 14. Bài thực hành: chỉ owner được xóa entity Catalog
+## 14. Hands-On Exercise: Only Owners Can Delete Catalog Entities
 
-### Mục tiêu
+### Objective
 
-Thiết lập policy để chỉ người có ownership claim phù hợp mới được unregister entity. Các permission khác được xử lý theo quy tắc rõ ràng của bài lab.
+Configure a policy so only users with matching ownership claims can unregister entities. Other permissions are handled according to explicit lab rules.
 
-### Bước 1 — Kiểm tra identity và owner
+### Step 1 — Check Identity and Owner
 
-- Tạo Group Payments và User thành viên.
-- Đảm bảo sign-in resolver ánh xạ đúng User entity.
-- Đảm bảo UserInfoService trả ownership claims chứa User/Group phù hợp.
-- Tạo Component payments-api có owner là Group Payments.
+- Create the Payments Group and member Users.
+- Ensure the sign-in resolver maps to the right User entity.
+- Ensure `UserInfoService` returns ownership claims containing the appropriate User/Group.
+- Create Component `payments-api` owned by Group Payments.
 
-### Bước 2 — Cấu hình Permission Framework
+### Step 2 — Configure Permission Framework
 
-- Bật permission framework.
-- Đăng ký permission backend.
-- Đăng ký custom permission policy module.
-- Kiểm tra allow-all policy mặc định không còn được sử dụng thay custom policy.
-- Xác nhận Catalog plugin có tích hợp permission check.
+- Enable the permission framework.
+- Register the permission backend.
+- Register the custom permission policy module.
+- Verify the default allow-all policy is no longer used in place of the custom policy.
+- Confirm the Catalog plugin has permission checks integrated.
 
-### Bước 3 — Tạo policy
+### Step 3 — Create the Policy
 
-- Nhận permission request và principal.
-- Dùng isResourcePermission để xác định resource type catalog-entity.
-- Lấy ownershipEntityRefs từ UserInfoService.
-- Tạo conditional decision với Catalog condition isEntityOwner.
-- Với permission không nằm trong phạm vi bài lab, trả decision theo allowlist/default-deny đã chọn.
+- Receive the permission request and principal.
+- Use `isResourcePermission` to match resource type `catalog-entity`.
+- Retrieve `ownershipEntityRefs` from `UserInfoService`.
+- Create a conditional decision using Catalog condition `isEntityOwner`.
+- For permissions outside the lab scope, return decisions according to your chosen allowlist/default-deny.
 
-### Bước 4 — Kiểm thử
+### Step 4 — Test
 
-1. Thành viên Payments mở payments-api và thử unregister.
-2. User ngoài Payments thử unregister cùng entity.
-3. User không có ownership claims thử unregister.
-4. User thử unregister một entity thuộc nhóm khác.
-5. Gọi API trực tiếp để xác minh backend enforcement.
+1. A Payments member opens `payments-api` and tries to unregister it.
+2. A non-Payments user tries to unregister the same entity.
+3. A user without ownership claims tries to unregister.
+4. A user tries to unregister an entity owned by another team.
+5. Call the API directly to verify backend enforcement.
 
-### Kết quả mong đợi
+### Expected Results
 
-| Người dùng | Entity | Kết quả |
+| User | Entity | Result |
 | --- | --- | --- |
-| Thành viên Payments có ownership claim | payments-api | Được phép sau khi Catalog đánh giá condition |
-| User ngoài Payments | payments-api | Bị từ chối |
-| User không có claims | payments-api | Bị từ chối |
-| Thành viên Payments | Component của nhóm khác | Bị từ chối |
-| Anonymous | Entity bất kỳ | Không được cấp quyền owner-based |
+| Payments member with ownership claim | `payments-api` | Allowed after Catalog evaluates condition |
+| Non-Payments user | `payments-api` | Denied |
+| User without claims | `payments-api` | Denied |
+| Payments member | Another team's Component | Denied |
+| Anonymous | Any entity | Not granted owner-based access |
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Policy trả đúng decision cho từng permission.
-- Conditional decision chứa rule và parameters phù hợp.
-- Catalog backend thực sự áp dụng rule trên entity.
-- UI và API trực tiếp có cùng kết quả.
-- User ngoài owner không đọc/xóa được resource ngoài phạm vi policy.
-- Collection query không làm lộ entity hoặc tổng số bản ghi ngoài quyền.
+- Policy returns the right decision for each permission.
+- Conditional decisions contain appropriate rules and parameters.
+- Catalog backend actually applies the rules to entities.
+- UI and direct API calls produce identical results.
+- Non-owners cannot read/delete resources outside policy scope.
+- Collection queries do not leak unauthorized entities or record counts.
 
-## 15. Checklist trước khi đưa policy vào production
+## 15. Pre-Production Policy Checklist
 
-- [ ] Phân loại rõ basic permission và resource permission.
-- [ ] Mỗi permission có tên, action và resource type phù hợp.
-- [ ] Policy xử lý rõ ALLOW, DENY và CONDITIONAL.
-- [ ] Permission chưa biết được xử lý theo default-deny khi phù hợp.
-- [ ] Không coi CONDITIONAL là quyền đã được cấp.
-- [ ] Plugin backend thực thi decision tại mọi endpoint cần bảo vệ.
-- [ ] Resource permission có resource reference và rules được đăng ký.
-- [ ] Rule có apply đúng và toQuery tương ứng datastore khi cần.
-- [ ] Collection được lọc trước pagination và tính tổng.
-- [ ] Principal và ownership claims đến từ identity đáng tin cậy.
-- [ ] Anonymous hoặc thiếu claims không nhận quyền owner-based.
-- [ ] Permission backend và custom policy module được đăng ký đúng.
-- [ ] Allow-all policy mặc định không ghi đè policy dự kiến.
-- [ ] Đã kiểm thử API trực tiếp, lỗi permission backend và resource không tồn tại.
-- [ ] Có audit log cho principal, permission, resource, decision và request ID.
-- [ ] Log không chứa token, cookie hoặc secret.
+- [ ] Clearly separate basic permissions and resource permissions.
+- [ ] Each permission has an appropriate name, action, and resource type.
+- [ ] Policy explicitly handles `ALLOW`, `DENY`, and `CONDITIONAL`.
+- [ ] Unknown permissions are handled with default-deny where appropriate.
+- [ ] Never treat `CONDITIONAL` as already-granted permission.
+- [ ] Plugin backends enforce decisions on all protected endpoints.
+- [ ] Resource permissions have registered resource references and rules.
+- [ ] Rules have accurate `apply` and datastore-matching `toQuery` when needed.
+- [ ] Collections are filtered before pagination and counting totals.
+- [ ] Principal and ownership claims come from trusted identity.
+- [ ] Anonymous or missing claims receive no owner-based permissions.
+- [ ] Permission backend and custom policy module are registered properly.
+- [ ] Default allow-all policy does not override the intended policy.
+- [ ] Direct API calls, permission backend errors, and non-existent resources are tested.
+- [ ] Audit logs record principal, permission, resource, decision, and request ID.
+- [ ] Logs contain no tokens, cookies, or secrets.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Permission Concepts](https://backstage.io/docs/permissions/concepts/): permission, policy, resource, rule, conditional decision và decision/enforcement.
-- [Backstage — Permission Overview](https://backstage.io/docs/permissions/overview/): kiến trúc và luồng hoạt động Permission Framework.
-- [Backstage — Getting Started](https://backstage.io/docs/permissions/getting-started/): bật framework, đăng ký policy module và kiểm tra allow-all policy.
-- [Backstage — Writing a Permission Policy](https://backstage.io/docs/permissions/writing-a-policy/): ALLOW, DENY, conditional decision và Catalog owner conditions.
-- [Backstage — Adding a Resource Permission Check](https://backstage.io/docs/permissions/plugin-authors/03-adding-a-resource-permission-check/): resource type, permission rules, resource registry và conditional enforcement.
-- [Backstage — Authorizing Access to Paginated Data](https://backstage.io/docs/permissions/plugin-authors/04-authorizing-access-to-paginated-data/): chuyển condition thành query filter khi phân trang.
-- [Backstage — Frontend Integration](https://backstage.io/docs/permissions/frontend/): dùng permission ở frontend để điều chỉnh trải nghiệm giao diện.
+- [Backstage — Permission Concepts](https://backstage.io/docs/permissions/concepts/): permissions, policies, resources, rules, conditional decisions, and decision/enforcement.
+- [Backstage — Permission Overview](https://backstage.io/docs/permissions/overview/): architecture and workflow of the Permission Framework.
+- [Backstage — Getting Started](https://backstage.io/docs/permissions/getting-started/): enabling the framework, registering a policy module, and checking the allow-all policy.
+- [Backstage — Writing a Permission Policy](https://backstage.io/docs/permissions/writing-a-policy/): `ALLOW`, `DENY`, conditional decisions, and Catalog owner conditions.
+- [Backstage — Adding a Resource Permission Check](https://backstage.io/docs/permissions/plugin-authors/03-adding-a-resource-permission-check/): resource types, permission rules, resource registry, and conditional enforcement.
+- [Backstage — Authorizing Access to Paginated Data](https://backstage.io/docs/permissions/plugin-authors/04-authorizing-access-to-paginated-data/): translating conditions into query filters during pagination.
+- [Backstage — Frontend Integration](https://backstage.io/docs/permissions/frontend/): using permissions on the frontend to tailor UI experience.
 
-> **Lưu ý phiên bản:** API permission, resource registry, condition exports và Catalog alpha package có thể thay đổi giữa các phiên bản Backstage. Ví dụ code minh họa theo tài liệu Permission Framework hiện hành; hãy đối chiếu package, type và backend wiring của phiên bản được repository khóa trước khi áp dụng.
+> **Version note:** Permission APIs, resource registry, condition exports, and Catalog alpha packages may change across Backstage versions. Code examples reflect current Permission Framework documentation; verify packages, types, and backend wiring against the version pinned in your repository before applying.

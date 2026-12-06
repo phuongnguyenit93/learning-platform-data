@@ -1,74 +1,74 @@
-# Chọn cache theo yêu cầu độ mới và cách dữ liệu bị cập nhật
+# Choosing Caching Based on Freshness Requirements and Update Paths
 
-Một truy vấn đọc chậm chưa đủ để kết luận rằng nên bật cache. Cache chỉ phù hợp khi ứng dụng có thể trả lời hai câu hỏi: **kết quả được phép cũ đến mức nào** và **những thao tác nào có thể làm kết quả đó thay đổi**.
+A slow read query is not enough to conclude that caching should be enabled. Caching is only appropriate when the application can answer two questions: **how stale may results be** and **which operations can cause those results to change**.
 
-Trong MyBatis, local cache của session và cache cấp hai theo namespace có phạm vi, vòng đời và cách vô hiệu hóa khác nhau. Một cấu hình tăng hit ratio nhưng trả dữ liệu quá cũ vẫn là một cấu hình không đáp ứng yêu cầu.
+In MyBatis, session local cache and namespace second-level cache differ in scope, lifecycle, and invalidation behavior. A configuration that increases hit ratio while serving overly stale data is still a configuration that fails requirements.
 
-Bài học thuộc chương **Hiệu năng** của **MYBATIS**, hướng dẫn chọn cache theo hợp đồng độ mới, nguồn cập nhật và phạm vi triển khai. Các ví dụ liên hệ mapper, `SqlSession`, transaction và Spring Boot để tránh nhầm việc “đã cập nhật database” với việc “mọi nơi đọc đã thấy dữ liệu mới”.
+This lesson belongs to the **Performance** chapter of **MYBATIS**, showing how to choose caching based on freshness contracts, update sources, and deployment scope. Examples connect mappers, `SqlSession`, transactions, and Spring Boot to avoid confusing “the database was updated” with “every reader already sees the new data”.
 
-## 1. Định nghĩa độ mới trước khi chọn cơ chế
+## 1. Define Freshness Before Choosing a Mechanism
 
-Các yêu cầu thường gặp:
+Common requirements:
 
-| Yêu cầu | Câu hỏi cần làm rõ |
+| Requirement | Question to Clarify |
 |---|---|
-| Sau khi ghi thành công phải đọc thấy giá trị vừa ghi | Cùng request, cùng người dùng hay mọi người đọc? |
-| Được phép cũ trong một khoảng thời gian | Khoảng thời gian tính từ lúc cập nhật hay từ lúc cache được tạo? |
-| Dữ liệu tham khảo ít thay đổi | Ai cập nhật và làm thế nào để biết có thay đổi? |
-| Kết quả phải nhất quán trong một thao tác | Phạm vi là một statement, một transaction hay một công việc dài? |
-| Có thể hiển thị dữ liệu cũ nhưng hành động phải kiểm tra lại | Nơi nào thực hiện kiểm tra quyết định cuối cùng? |
+| After a successful write, reads must see the newly written value | Same request, same user, or every reader? |
+| May be stale for a time window | Is the window measured from update time or cache creation time? |
+| Reference data changes infrequently | Who updates it and how do we know a change happened? |
+| Results must be consistent within one operation | Is the scope one statement, one transaction, or a long job? |
+| Display may be stale, yet actions must re-verify | Where does the final authoritative check execute? |
 
-“Dữ liệu ít thay đổi” không đồng nghĩa “dữ liệu cũ không gây vấn đề”. Một cấu hình quyền truy cập có thể ít được cập nhật nhưng yêu cầu thu hồi hiệu lực nhanh. Ngược lại, một thống kê hiển thị có thể thay đổi liên tục nhưng được phép trễ theo một khoảng xác định.
+“Data changes infrequently” does not mean “stale data causes no harm”. An access-permission setting may update rarely yet demand rapid revocation. Conversely, a display statistic may change continuously while tolerating a defined delay.
 
-Cần ghi rõ hợp đồng, chẳng hạn:
+Write the contract explicitly, for example:
 
 ```text
-Danh sách nhãn hiển thị: chấp nhận chậm cập nhật theo chính sách của sản phẩm.
-Đọc chi tiết ngay sau sửa: người thực hiện phải thấy thay đổi vừa lưu.
-Kiểm tra điều kiện ghi: quyết định dựa trên dữ liệu có thẩm quyền tại database.
+Display label list: tolerates update lag per product policy.
+Detail read right after edit: the actor must see the saved change.
+Write precondition check: decisions rely on authoritative data at the database.
 ```
 
-Đây là ví dụ cách mô tả yêu cầu, không phải quy định chung cho mọi hệ thống.
+This illustrates how to express requirements, not a universal rule across all systems.
 
-## 2. Hai tầng cache của MyBatis
+## 2. Two Cache Layers in MyBatis
 
 ```mermaid
 flowchart LR
-    A[Lời gọi mapper] --> B[Cache cấp hai nếu statement và namespace cho phép]
-    B --> C[Executor và local cache của session]
-    C --> D[JDBC và database]
+    A[Mapper call] --> B[Second-level cache if statement and namespace permit]
+    B --> C[Executor and session local cache]
+    C --> D[JDBC and database]
 ```
 
-Sơ đồ đơn giản hóa đường đọc để thể hiện hai phạm vi cache. Đường đi cụ thể còn phụ thuộc cấu hình, loại statement, transaction và plugin.
+The diagram simplifies the read path to highlight the two cache scopes. The exact path also depends on configuration, statement type, transactions, and plugins.
 
-| Thuộc tính | Local cache, cấp một | Cache cấp hai |
+| Property | Local Cache (First-Level) | Second-Level Cache |
 |---|---|---|
-| Phạm vi thông thường | Một `SqlSession` | Namespace cache trong một `Configuration` |
-| Trạng thái mặc định | Có, với scope `SESSION` | Cần cache được cấu hình cho namespace và statement cho phép sử dụng |
-| Chia sẻ giữa session | Không | Có thể có |
-| Chia sẻ giữa các JVM mặc định | Không | Cache trong bộ nhớ mặc định cũng không tự chia sẻ |
-| Điều khiển thường gặp | `localCacheScope`, vòng đời session, `clearCache()` | `<cache>`, `<cache-ref>`, `useCache`, `flushCache` |
-| Nhận biết cập nhật ngoài MyBatis | Không tự nhận biết | Không tự nhận biết |
+| Typical scope | One `SqlSession` | Namespace cache within one `Configuration` |
+| Default state | Enabled, with `SESSION` scope | Requires cache configured on namespace and allowed by statement |
+| Shared across sessions | No | Possibly |
+| Shared across JVMs by default | No | Default in-memory cache does not auto-share across JVMs either |
+| Common controls | `localCacheScope`, session lifecycle, `clearCache()` | `<cache>`, `<cache-ref>`, `useCache`, `flushCache` |
+| Detects updates outside MyBatis | Not automatically | Not automatically |
 
-`cacheEnabled` là setting liên quan cache cấp hai; tắt setting này không có nghĩa local cache của session cũng biến mất.
+`cacheEnabled` is a setting related to second-level cache; turning it off does not eliminate session local cache.
 
-## 3. Local cache và độ mới trong một session
+## 3. Local Cache and Freshness Within One Session
 
-Với `localCacheScope=SESSION`, các truy vấn tương ứng trong cùng session có thể sử dụng lại kết quả đã đọc. Điều này tiết kiệm công việc khi một thao tác cần cùng dữ liệu nhiều lần, nhưng session dài cũng kéo dài phạm vi tái sử dụng.
+With `localCacheScope=SESSION`, matching queries within the same session can reuse previously read results. This saves work when one operation needs the same data multiple times, yet long sessions also extend the reuse window.
 
-Ví dụ:
+For example:
 
 ```text
-Session A đọc user 42: tên cũ.
-Session B cập nhật user 42 và commit.
-Session A đọc lại cùng truy vấn trong local cache: có thể vẫn nhận tên cũ.
+Session A reads user 42: old name.
+Session B updates user 42 and commits.
+Session A runs the same query again in local cache: may still receive old name.
 ```
 
-Không nên kết luận driver không đọc được dữ liệu mới trước khi xác nhận lần đọc sau có thực sự xuống database không.
+Do not conclude the driver failed to read fresh data before confirming whether the second read actually went to the database.
 
-### 3.1 Các thao tác ảnh hưởng local cache
+### 3.1 Operations Affecting Local Cache
 
-Những thao tác như update qua executor, commit, rollback, đóng session hoặc gọi `clearCache()` ảnh hưởng vòng đời local cache theo cơ chế MyBatis. Với một yêu cầu cần giảm tái sử dụng giữa các statement, có thể cấu hình:
+Operations such as updates via the executor, commit, rollback, closing the session, or calling `clearCache()` affect local cache lifecycle per MyBatis mechanics. If a requirement needs to reduce reuse across statements, you can configure:
 
 ```xml
 <settings>
@@ -76,33 +76,33 @@ Những thao tác như update qua executor, commit, rollback, đóng session ho�
 </settings>
 ```
 
-`STATEMENT` giới hạn vòng đời sử dụng local cache ở phạm vi statement. Nó không phải cam kết rằng toàn bộ MyBatis không dùng cấu trúc cache nội bộ nào trong lúc xử lý một statement hoặc nested mapping.
+`STATEMENT` limits local cache reuse scope to a single statement. It is not a promise that MyBatis uses no internal caching structures while processing a single statement or nested mapping.
 
-Cũng cần lưu ý:
+Also note:
 
 ```java
 sqlSession.clearCache();
 ```
 
-xóa local cache của session đó, không phải một API xóa toàn bộ cache cấp hai của mọi namespace hoặc mọi instance ứng dụng.
+clears only that session's local cache; it is not an API that wipes second-level caches across every namespace or application instance.
 
-### 3.2 Đối tượng lấy từ local cache có thể được tái sử dụng
+### 3.2 Objects From Local Cache May Be Reused
 
-Trong phạm vi session, các lần đọc có thể trả lại cùng những đối tượng đã được cache. Nếu mã gọi sửa trực tiếp đối tượng đó, lần đọc tiếp có thể quan sát trạng thái Java đã bị sửa, dù database chưa có thay đổi tương ứng.
+Within session scope, repeated reads may return the exact same cached object instances. If calling code mutates that object directly, subsequent reads may observe the mutated Java state even though no corresponding change exists in the database.
 
-Không dùng một đối tượng đọc được như nơi lưu dữ liệu tạm của request rồi kỳ vọng local cache luôn cung cấp một bản sao độc lập. DTO có hợp đồng rõ ràng hoặc cách quản lý thay đổi đối tượng nhất quán giúp tránh hiểu nhầm này.
+Do not use a fetched object as request scratch space while expecting local cache to always supply an independent copy. Clear-contract DTOs or consistent object mutation discipline help avoid this surprise.
 
-### 3.3 Trong Spring Boot
+### 3.3 In Spring Boot
 
-`SqlSessionTemplate` tham gia cơ chế session và transaction do Spring quản lý. Trong một transaction, các lời gọi mapper có thể dùng session gắn với transaction đó; ngoài transaction, vòng đời sử dụng session có thể ngắn hơn theo từng thao tác.
+`SqlSessionTemplate` participates in Spring-managed session and transaction mechanisms. Inside a transaction, mapper calls can share the session bound to that transaction; outside a transaction, session lifecycle may be shorter per operation.
 
-Vì vậy, cùng một mapper có thể thể hiện mức tái sử dụng local cache khác nhau giữa một service transactional và nhiều lời gọi độc lập.
+Thus, the same mapper can exhibit different local cache reuse between a transactional service and multiple independent calls.
 
-Không giữ một `SqlSession` thông thường trong singleton hoặc chia sẻ nó giữa các luồng để cố tăng hit ratio. Session đó không phải một cache ứng dụng dùng chung an toàn; `SqlSessionTemplate` và raw `SqlSession` có hợp đồng vòng đời khác nhau.
+Never hold a plain `SqlSession` in a singleton or share it across threads to boost hit ratio. That session is not a safe shared application cache; `SqlSessionTemplate` and raw `SqlSession` have different lifecycle contracts.
 
-## 4. Cache cấp hai: phạm vi là namespace, không phải bảng
+## 4. Second-Level Cache: Scope Is Namespace, Not Table
 
-Một namespace có thể cấu hình cache:
+A namespace can configure a cache:
 
 ```xml
 <mapper namespace="example.persistence.CatalogMapper">
@@ -111,50 +111,50 @@ Một namespace có thể cấu hình cache:
            size="256"
            readOnly="false"/>
 
-    <!-- Các statement của namespace. -->
+    <!-- Namespace statements. -->
 </mapper>
 ```
 
-Trong ví dụ:
+In this example:
 
-- `LRU` là chính sách loại bỏ theo mức sử dụng gần đây.
-- `size` giới hạn số entry, không phải số dòng SQL hay số byte.
-- `flushInterval` cấu hình khoảng thời gian dọn cache của cơ chế tương ứng.
-- `readOnly="false"` dùng cơ chế sao chép qua serialization của cache mặc định được trang trí theo cấu hình này.
+- `LRU` is the least-recently-used eviction policy.
+- `size` bounds entry count, not SQL row count or byte count.
+- `flushInterval` configures the clearing interval of the corresponding cache decorator.
+- `readOnly="false"` uses serialization-based copying in the default cache decorated under this configuration.
 
-Một entry có thể chứa cả danh sách rất lớn. `size="256"` không có nghĩa bộ nhớ chỉ tương đương 256 thực thể.
+One entry can hold a very large list. `size="256"` does not mean memory equals 256 entities.
 
-### 4.1 Result phải phù hợp cơ chế sao chép
+### 4.1 Results Must Fit the Copying Mechanism
 
-Với cache mặc định ở chế độ đọc ghi `readOnly=false`, các đối tượng kết quả cần phù hợp với Java serialization, bao gồm các đối tượng nằm trong graph được cache.
+With the default read-write cache (`readOnly=false`), result objects must support Java serialization, including objects nested inside the cached graph.
 
-Nếu đặt `readOnly=true`, các bên đọc có thể dùng chung tham chiếu đối tượng từ cache. Chế độ đó chỉ phù hợp khi ứng dụng thực sự coi kết quả là bất biến và không sửa chúng.
+If `readOnly=true` is set, readers can share object references straight from the cache. That mode fits only when the application genuinely treats results as immutable and never mutates them.
 
-Đổi sang `readOnly=true` chỉ để tránh lỗi serialization mà vẫn cho mã gọi sửa đối tượng có thể làm các request ảnh hưởng lẫn nhau.
+Switching to `readOnly=true` just to dodge serialization errors while callers still mutate objects lets concurrent requests corrupt each other's state.
 
-Nếu dùng cache provider tùy chỉnh, kiểm tra cơ chế sao chép, lưu trữ và vòng đời của provider đó; không mặc định mọi provider có hành vi giống cache bộ nhớ mặc định.
+If using a custom cache provider, verify its copying, storage, and lifecycle behavior; do not assume every provider behaves like the default in-memory cache.
 
-### 4.2 MyBatis không theo dõi phụ thuộc bảng tự động
+### 4.2 MyBatis Does Not Track Table Dependencies Automatically
 
-Giả sử:
+Suppose:
 
 ```text
 CatalogReadMapper.findProductSummary
-    đọc product và category.
+    reads product and category.
 
 CategoryWriteMapper.renameCategory
-    cập nhật category.
+    updates category.
 ```
 
-Hai namespace khác nhau không tự được liên kết chỉ vì SQL dùng chung bảng `category`. Cache của truy vấn đọc có thể không bị vô hiệu hóa khi statement ở namespace ghi chạy.
+Two distinct namespaces are not automatically linked merely because their SQL references the `category` table. The read query's cache may not be invalidated when the write statement in the other namespace executes.
 
-Đây là một nguyên nhân phổ biến khiến dữ liệu database đã đúng nhưng một truy vấn vẫn trả tên danh mục cũ.
+This is a common reason why database data is already correct while a query still returns an old category name.
 
-## 5. Invalidation qua write cần đúng phạm vi
+## 5. Write Invalidation Must Have the Right Scope
 
-Theo mặc định thông thường, statement insert, update và delete yêu cầu flush cache; select không yêu cầu flush và có thể sử dụng cache cấp hai khi namespace đã cấu hình cache.
+Under typical defaults, insert, update, and delete statements request cache flushing; select statements do not request flushing and may use second-level cache when the namespace configures one.
 
-Có thể khai báo tường minh:
+You can declare explicitly:
 
 ```xml
 <select id="findSummary"
@@ -173,126 +173,126 @@ Có thể khai báo tường minh:
 </update>
 ```
 
-Nếu hai statement cùng sử dụng cache của namespace phù hợp, write sẽ yêu cầu vô hiệu hóa cache theo cơ chế transaction của MyBatis. Việc đó không dựa trên phân tích “dòng nào trong bảng nào đã đổi”; thường phạm vi là cache liên quan namespace.
+When both statements share the appropriate namespace cache, writes request cache invalidation per MyBatis's transaction mechanics. This is not based on analyzing “which row in which table changed”; typically the scope is the namespace-associated cache.
 
-Không đặt `flushCache=false` cho write chỉ để tăng hit ratio nếu không có một thiết kế invalidation thay thế đã được chứng minh.
+Never set `flushCache=false` on a write solely to raise hit ratio without a proven alternative invalidation design.
 
-### 5.1 Chia sẻ một cache bằng cache-ref
+### 5.1 Sharing One Cache With cache-ref
 
-Nếu các namespace liên quan cần cùng phạm vi vô hiệu hóa, có thể dùng:
+If related namespaces need the same invalidation scope, you can use:
 
 ```xml
 <mapper namespace="example.persistence.CategoryWriteMapper">
     <cache-ref namespace="example.persistence.CatalogReadMapper"/>
 
-    <!-- Các statement ghi có flushCache phù hợp. -->
+    <!-- Write statements with appropriate flushCache. -->
 </mapper>
 ```
 
-Ví dụ giả định `CatalogReadMapper` đã định nghĩa cache đích và cấu hình đã nạp đầy đủ các mapper.
+The example assumes `CatalogReadMapper` defines the target cache and configuration has loaded all mappers completely.
 
-`cache-ref` giúp các namespace dùng cùng cache trong cấu hình tương ứng. Nó không tự phát hiện mọi bảng phụ thuộc, không tự truyền sự kiện sang JVM khác và không làm các writer bên ngoài MyBatis trở nên được theo dõi.
+`cache-ref` lets namespaces share the same cache within that configuration. It does not auto-detect all table dependencies, broadcast events to other JVMs, or make writers outside MyBatis tracked.
 
-Gộp phạm vi cache cũng có chi phí: một cập nhật nhỏ có thể làm mất nhiều kết quả đọc không trực tiếp liên quan. Với dữ liệu thay đổi thường xuyên, invalidation rộng có thể khiến lợi ích cache rất thấp.
+Broadening cache scope also has a cost: one small update can wipe many unrelated read results. For frequently changing data, coarse invalidation can leave very little caching benefit.
 
-## 6. Transaction quyết định khi nào cache được công bố hoặc xóa
+## 6. Transactions Determine When Cache Entries Are Published or Cleared
 
-Cache cấp hai của MyBatis có cơ chế phối hợp với vòng đời transaction/session. Kết quả đọc mới và yêu cầu clear được xử lý qua transactional cache thay vì đơn giản ghi/xóa toàn bộ ngay tại mỗi dòng mã gọi mapper.
+MyBatis second-level caching coordinates with session/transaction lifecycles. Newly read results and clear requests go through a transactional cache rather than unconditionally writing/clearing immediately at every mapper call line.
 
-Thông thường cần xét những thời điểm như commit hoặc kết thúc session theo đường không rollback. Một session chỉ đọc khi đóng cũng có thể công bố dữ liệu cache theo cơ chế quản lý của MyBatis; không nên coi chỉ một lệnh SQL `COMMIT` vật lý mới có thể ảnh hưởng cache.
+Typically, consider boundaries like commit or non-rollback session close. A read-only session upon closing can also publish cached entries per MyBatis management mechanics; do not assume only a physical SQL `COMMIT` can affect the cache.
 
-Những hệ quả quan trọng:
+Important consequences:
 
-- Một writer chưa commit không nên được hiểu là đã công bố dữ liệu mới cho người đọc khác.
-- Rollback phải được xem xét khi kiểm tra các entry hoặc yêu cầu clear còn chờ.
-- Đọc ngay trong session khác không nhất thiết có cùng trạng thái cache với session vừa ghi.
-- Ranh giới session và transaction của framework tích hợp là một phần của hành vi cache thực tế.
+- An uncommitted writer must not be treated as having published new data to other readers.
+- Rollbacks must be considered when checking pending entries or clear requests.
+- Reading immediately in another session does not necessarily see the same cache state as the writing session.
+- Integration framework session and transaction boundaries are part of actual cache behavior.
 
-### 6.1 Invalidation tại commit chưa bảo đảm độ mới tuyệt đối
+### 6.1 Invalidation at Commit Does Not Guarantee Absolute Freshness
 
-Một tình huống đồng thời cần kiểm tra:
+A concurrency scenario to test:
 
 ```text
-Reader R đọc dữ liệu cũ và chưa hoàn tất vòng đời cache của mình.
-Writer W cập nhật dữ liệu, commit và làm cache liên quan bị clear.
-Reader R hoàn tất sau đó và có thể công bố kết quả đã đọc trước đó.
+Reader R reads old data and has not yet finished its cache lifecycle.
+Writer W updates data, commits, and triggers clearing of the related cache.
+Reader R finishes afterward and may publish the older result it read earlier.
 ```
 
-Đường đua này cho thấy chỉ có “write sẽ clear cache” chưa đủ để cam kết rằng không bao giờ có kết quả cũ được đưa lại vào cache. Cần xét lịch thực thi, snapshot dữ liệu và cơ chế chống ghi lại dữ liệu cũ nếu hợp đồng đòi hỏi mức nhất quán mạnh.
+This race shows that “writes clear the cache” alone is insufficient to guarantee stale results can never be written back into the cache. Consider execution schedules, data snapshots, and stale-write prevention if the contract demands strong consistency.
 
-Cache cấp hai mặc định không nên được coi là một hệ thống tự cung cấp bảo đảm đọc mới nhất cho mọi lịch thực thi đồng thời.
+Default second-level caching should not be assumed to provide read-your-latest-write guarantees across all concurrent schedules.
 
-## 7. flushInterval không phải một lời hứa độ mới tuyệt đối
+## 7. flushInterval Is Not an Absolute Freshness Promise
 
-Trong ví dụ `flushInterval="30000"`, 30.000 ms là cấu hình khoảng dọn cache của cơ chế MyBatis tương ứng. Nó không có nghĩa:
+In the example `flushInterval="30000"`, 30,000 ms is a clearing-interval setting for the corresponding MyBatis cache decorator. It does not mean:
 
-- Mỗi entry có một TTL riêng đúng 30 giây kể từ lần cập nhật database.
-- Có một worker nền tự đọc lại database sau mỗi 30 giây.
-- Mọi local cache trong mọi session cũng bị xóa cùng lúc.
-- Dữ liệu đọc từ một snapshot cũ không thể được đưa lại vào cache.
+- Each entry has an exact individual 30-second TTL from when the database changed.
+- A background worker proactively re-queries the database every 30 seconds.
+- Every local cache in every session is cleared at the same time.
+- Data read from an older snapshot cannot be inserted back into the cache.
 
-Cơ chế dọn theo khoảng thời gian được kiểm tra khi cache được tương tác; nó không phải một dịch vụ đồng bộ dữ liệu nền.
+The interval check happens when the cache is interacted with; it is not a background data-sync service.
 
-Nếu sản phẩm yêu cầu “không được trả giá trị cũ hơn một giới hạn xác định”, phải thiết kế và kiểm chứng chính sách độ mới đầy đủ, gồm nguồn cập nhật, thời điểm tạo dữ liệu, đồng thời và các tầng cache. Chỉ đặt một con số tương tự vào `flushInterval` chưa chứng minh đạt yêu cầu đó.
+If the product requires “never return values staler than a defined bound”, design and verify a complete freshness policy covering update sources, data creation timestamps, concurrency, and all cache layers. Putting a similar number into `flushInterval` alone does not prove that requirement is met.
 
-## 8. Writer nằm ở đâu quyết định khả năng dùng cache
+## 8. Where Writers Live Determines Cacheability
 
-Lập danh sách tất cả nguồn cập nhật của dữ liệu truy vấn:
+List all update sources for the queried data:
 
-| Nguồn cập nhật | Cache cấp hai MyBatis mặc định tự biết không? |
+| Update Source | Does Default MyBatis Second-Level Cache Know Automatically? |
 |---|---|
-| Mapper write dùng cùng cache và flush đúng | Có cơ chế invalidation tương ứng trong vòng đời quản lý |
-| Mapper khác namespace không chia sẻ cache | Không tự suy ra phụ thuộc |
-| JDBC trực tiếp hoặc một ORM khác | Không tự nhận biết |
-| Job ETL hoặc ứng dụng khác | Không tự nhận biết |
-| Script vận hành chạy trên database | Không tự nhận biết |
-| Trigger cập nhật thêm dữ liệu mà cache khác phụ thuộc | Không tự xây dựng đồ thị phụ thuộc để clear cache đó |
-| Instance ứng dụng khác với cache bộ nhớ riêng | Không tự nhận sự kiện chỉ vì cùng dùng MyBatis |
+| Write mapper sharing cache with proper flush | Has corresponding invalidation in managed lifecycle |
+| Mapper in another namespace not sharing cache | Does not infer dependency automatically |
+| Direct JDBC or another ORM | Does not detect automatically |
+| ETL job or another application | Does not detect automatically |
+| Operational script run against the database | Does not detect automatically |
+| Trigger updating additional data another cache depends on | Does not build a dependency graph to clear that cache |
+| Another application instance with its own in-memory cache | Does not receive events just from using MyBatis |
 
-Nếu writer không nằm trong phạm vi invalidation, các hướng lựa chọn có thể là:
+If writers fall outside invalidation scope, options may include:
 
-- Không dùng cache cấp hai cho truy vấn đó.
-- Dùng cơ chế hết hạn phù hợp với yêu cầu độ mới có thể chấp nhận.
-- Thiết kế cache ứng dụng hoặc provider có invalidation liên instance.
-- Dùng version hoặc một cơ chế xác thực độ mới phù hợp khi đọc.
+- Not using second-level cache for that query.
+- Using expiration aligned with an acceptable freshness bound.
+- Designing an application cache or provider with cross-instance invalidation.
+- Using versioning or a freshness validation check on read.
 
-Đây là các chiến lược khác nhau; cần chọn theo hợp đồng, không áp dụng tất cả theo mặc định.
+These are distinct strategies; choose according to the contract rather than applying all by default.
 
-### 8.1 Nếu dùng sự kiện để invalidation
+### 8.1 If Using Events for Invalidation
 
-Sự kiện cần phản ánh một cập nhật đã commit. Phát clear trước khi transaction hoàn tất có thể cho phép reader tải lại giá trị cũ, rồi writer mới commit mà không còn một invalidation tương ứng.
+Events should reflect a committed update. Emitting a clear before the transaction completes can allow a reader to reload the old value, after which the writer commits with no matching invalidation left.
 
-Một thiết kế dựa trên sự kiện còn phải xử lý độ trễ, retry, sự kiện trùng và mất sự kiện. Transactional outbox có thể hỗ trợ phối hợp việc ghi dữ liệu với việc phát sự kiện theo thiết kế, nhưng vẫn cần cơ chế xử lý và đo độ trễ đầu cuối.
+An event-driven design must also handle latency, retries, duplicates, and lost events. A transactional outbox can help coordinate database writes with event emission by design, though end-to-end latency still needs handling and measurement.
 
-Trong khoảng từ commit đến lúc invalidation được áp dụng, dữ liệu cũ vẫn có thể được đọc. Vì vậy invalidation bất đồng bộ thường phải được mô tả bằng một hợp đồng độ mới phù hợp, không tự động là “đọc mới ngay lập tức”.
+Between commit and when invalidation takes effect, stale data can still be read. Thus asynchronous invalidation usually must be described by an appropriate freshness contract rather than automatically promising “immediate fresh reads”.
 
-## 9. Cache key phải phản ánh dữ liệu mà truy vấn phụ thuộc
+## 9. Cache Keys Must Reflect Everything the Query Depends On
 
-Cache key của MyBatis dựa trên những yếu tố như statement ID, SQL, phân trang và các giá trị tham số dùng cho câu lệnh, cùng ngữ cảnh cấu hình liên quan. Nó không tự bao gồm mọi thông tin tùy ý trong ứng dụng.
+MyBatis cache keys derive from factors such as statement ID, SQL, pagination, parameter values passed to the statement, and relevant configuration context. They do not automatically include arbitrary application state.
 
-Cần đặc biệt kiểm tra:
+Check specifically:
 
-- Tenant có được thể hiện trong SQL và tham số không?
-- Kết quả có phụ thuộc role hoặc ngữ cảnh được giữ trong `ThreadLocal` không?
-- Một routing datasource có làm cùng SQL và cùng tham số đọc các nguồn dữ liệu khác nhau không?
-- Plugin có thay đổi SQL hoặc kết quả theo ngữ cảnh mà cache key chưa phản ánh không?
+- Is the tenant expressed in SQL and parameters?
+- Does the result depend on roles or context stored in `ThreadLocal`?
+- Does a routing datasource make identical SQL and parameters read different data sources?
+- Do plugins alter SQL or results based on context not yet reflected in the cache key?
 
-Ví dụ hai tenant cùng gọi `findByCode("A01")` nhưng tenant chỉ được chọn ẩn qua ngữ cảnh routing. Nếu cùng phạm vi cache và key không phân biệt được tenant, một cache hit có thể không tương ứng nguồn dữ liệu cần đọc.
+For example, two tenants both call `findByCode("A01")`, yet tenant selection happens implicitly via routing context. If they share cache scope and keys do not distinguish tenants, a cache hit may come from the wrong data source.
 
-Không mặc định rằng cache key tự hiểu mọi ngữ cảnh phân quyền hoặc định tuyến. Phải giữ phạm vi cache và các yếu tố tạo key nhất quán với hợp đồng dữ liệu.
+Do not assume cache keys automatically understand every authorization or routing context. Keep cache scopes and key components aligned with the data contract.
 
-## 10. Một số chính sách phù hợp với các kiểu dữ liệu
+## 10. Policies Suited to Different Data Patterns
 
-| Kiểu workload | Hướng cân nhắc | Điều kiện cần kiểm tra |
+| Workload Pattern | Direction to Consider | Conditions to Verify |
 |---|---|---|
-| Dữ liệu tham khảo đọc nhiều, ít cập nhật, một nguồn ghi rõ | Cache cấp hai có thể phù hợp | Invalidation bao phủ nguồn ghi, kết quả nhỏ và có hợp đồng bất biến/copy rõ |
-| Dữ liệu có nhiều writer ngoài MyBatis | Tránh L2 mặc định hoặc thiết kế invalidation khác | Độ mới cho phép, lan truyền cập nhật và lỗi sự kiện |
-| Chi tiết cần đọc lại ngay sau sửa | Đường đọc có thẩm quyền và kiểm soát cache | L1, L2, transaction, replica và phạm vi “đọc thấy ghi” |
-| Kết quả tìm kiếm biến thiên lớn, ít lặp lại | Có thể không đáng cache | Hit ratio, dung lượng entry và chi phí miss |
-| Thống kê chấp nhận trễ theo hợp đồng | Cache hoặc dữ liệu tổng hợp theo chính sách riêng | Độ trễ thực tế từ cập nhật đến hiển thị |
-| Điều kiện quyết định ghi như số lượng còn lại | Quyết định tại database với cơ chế đồng thời phù hợp | Không dựa duy nhất vào một giá trị cache có thể cũ |
+| Read-heavy reference data, rare updates, one clear writer | Second-level cache may fit | Invalidation covers the writer, results are small, clear immutability/copy contract |
+| Data with many writers outside MyBatis | Avoid default L2 or design different invalidation | Tolerable staleness, update propagation, and event failures |
+| Detail requiring immediate read-after-write | Authoritative read path and cache control | L1, L2, transactions, replicas, and “read-your-writes” scope |
+| Highly variable search results, low repetition | May not be worth caching | Hit ratio, entry size, and miss cost |
+| Statistics tolerating lag by contract | Cache or pre-aggregated data under dedicated policy | Actual lag from update to display |
+| Write-gating preconditions like remaining stock | Decide at the database with proper concurrency control | Never rely solely on a possibly stale cached value |
 
-Ví dụ với tồn kho, một giao diện có thể hiển thị số lượng tham khảo theo chính sách, nhưng thao tác giữ hàng cần kiểm tra điều kiện bằng dữ liệu có thẩm quyền. Một câu update có điều kiện là một cách thể hiện quy tắc ở database:
+For inventory as an example, a UI may display reference stock per policy, yet reserving stock must check conditions against authoritative data. A conditional update is one way to enforce the rule in the database:
 
 ```sql
 UPDATE stock
@@ -301,11 +301,11 @@ WHERE sku = ?
   AND available >= ?;
 ```
 
-Mã gọi phải kiểm tra số dòng tác động và xử lý transaction theo thiết kế. Việc trước đó đọc một số lượng từ cache không thay thế điều kiện ghi này.
+Calling code must check affected row counts and handle transactions as designed. A prior cached stock reading does not replace this write guard.
 
-## 11. Khi cần bỏ qua cache cho một đường đọc
+## 11. When a Read Path Must Bypass Cache
 
-Khai báo:
+Declaration:
 
 ```xml
 <select id="findForDecision"
@@ -317,97 +317,97 @@ Khai báo:
 </select>
 ```
 
-`useCache=false` điều khiển việc sử dụng cache cấp hai của statement. Nó không tự vô hiệu local cache của session.
+`useCache=false` controls second-level cache usage for that statement. It does not automatically disable session local cache.
 
-Nếu yêu cầu là không dùng lại kết quả giữa các statement trong cùng session, cần xem xét `localCacheScope=STATEMENT` hoặc một cách quản lý session/local cache có chủ đích. Không thay đổi toàn factory mà không đánh giá các mapper khác chịu ảnh hưởng.
+If the requirement is not reusing results across statements within one session, consider `localCacheScope=STATEMENT` or deliberate session/local-cache management. Do not change factory-wide settings without evaluating other mappers affected.
 
-`flushCache=true` trên select là một công cụ khác: nó có thể làm clear cache liên quan khi thực thi theo cơ chế MyBatis. Dùng nó cho mọi select để “luôn mới” có thể tạo invalidation rộng và làm cache mất ý nghĩa, trong khi vẫn chưa giải quyết độ mới của replica hoặc snapshot transaction.
+`flushCache=true` on a select is a different tool: it can clear related caches upon execution per MyBatis mechanics. Putting it on every select to stay “always fresh” can cause broad invalidation and defeat caching while still not solving replica lag or transaction snapshot semantics.
 
-Ngay cả khi bỏ qua cache MyBatis, độ mới còn phụ thuộc database đang đọc, mức cô lập và transaction. “Đã xuống database” không luôn có nghĩa “thấy mọi commit mới nhất ở mọi nguồn dữ liệu”.
+Even when bypassing MyBatis caches, freshness still depends on the database node being read, isolation level, and transactions. “Reached the database” does not always mean “sees every latest commit across all data sources”.
 
-## 12. Kiểm thử cache theo lịch đọc và cập nhật
+## 12. Test Caching Against Read and Update Schedules
 
-Một kiểm thử chỉ gọi cùng mapper hai lần và thấy câu thứ hai nhanh hơn chưa xác nhận chính sách cache.
+A test that merely calls the same mapper twice and sees the second call run faster does not verify a caching policy.
 
-### 12.1 Phân biệt local cache và cache cấp hai
+### 12.1 Distinguish Local Cache and Second-Level Cache
 
-Để kiểm tra local cache, dùng cùng session và quan sát việc tái sử dụng.
+To test local cache, use the same session and observe reuse.
 
-Để kiểm tra cache cấp hai, dùng các session khác nhau, với vòng đời commit/close phù hợp. Nếu dùng cùng session, local cache có thể che mất việc L2 có được sử dụng hay không.
+To test second-level cache, use separate sessions with appropriate commit/close lifecycles. Using the same session lets local cache mask whether L2 is actually working.
 
-Nên quan sát số lần SQL thật được thực thi cùng với kết quả nhận được; thời gian chạy riêng lẻ dễ bị nhiễu bởi cache database và tải máy.
+Observe actual SQL execution counts alongside returned results; raw timings alone are easily noisy from database caches and machine load.
 
-### 12.2 Những kịch bản cần có
+### 12.2 Scenarios That Should Be Covered
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to Verify |
 |---|---|
-| Đọc, đóng session đọc, rồi đọc ở session mới | L2 có hoạt động đúng cấu hình không? |
-| Ghi và commit qua cùng phạm vi cache | Reader mới có nhận giá trị theo chính sách không? |
-| Ghi rồi rollback | Không công bố dữ liệu chưa commit hoặc làm sai hợp đồng cache |
-| Ghi từ namespace liên quan | Invalidation có bao phủ dependency không? |
-| Ghi trực tiếp ngoài MyBatis | Hệ thống có chấp nhận độ cũ hoặc có cơ chế xử lý không? |
-| Hai instance ứng dụng | Invalidation có đi qua ranh giới process không? |
-| Reader cũ hoàn tất sau writer | Có khả năng ghi lại kết quả cũ vào cache không? |
-| Sửa đối tượng đã đọc | Có ảnh hưởng tới lần đọc khác ngoài ý định không? |
-| Cùng tham số ở hai tenant/ngữ cảnh | Cache key có phân biệt đúng dữ liệu không? |
-| Qua khoảng dọn cache | Hành vi thực tế có khớp cách sản phẩm mô tả độ mới không? |
+| Read, close read session, then read in a new session | Does L2 work as configured? |
+| Write and commit within the same cache scope | Do new readers receive updated values per policy? |
+| Write then rollback | Uncommitted data is not published and cache contract holds |
+| Write from a related namespace | Does invalidation cover the dependency? |
+| Direct write outside MyBatis | Does the system tolerate staleness or handle it? |
+| Two application instances | Does invalidation cross process boundaries? |
+| Older reader finishes after writer | Can a stale result get written back into cache? |
+| Mutate a fetched object | Does it unintentionally affect other reads? |
+| Identical parameters across two tenants/contexts | Do cache keys isolate data properly? |
+| Across cache clearing intervals | Does actual behavior match product freshness descriptions? |
 
-Với bài kiểm tra độ mới, dùng dữ liệu có version hoặc giá trị thay đổi rõ ràng để xác định reader thấy phiên bản nào. Một assertion “không null” không phát hiện việc kết quả đã cũ.
+For freshness tests, use versioned data or clearly changing values to check which version the reader observes. A “not null” assertion will not catch stale reads.
 
-Khi kiểm thử đồng thời, dùng cơ chế đồng bộ hóa của test để tạo lịch đọc/ghi cần kiểm tra, thay vì chỉ thêm thời gian ngủ rồi hy vọng các luồng chạy đúng thứ tự.
+When testing concurrency, use test synchronization primitives to force the read/write schedule under test rather than adding sleep delays and hoping threads interleave properly.
 
-## 13. Đo lợi ích và đo cả dữ liệu cũ
+## 13. Measure Benefits and Measure Stale Reads
 
-Các chỉ số nên theo dõi:
+Metrics to monitor:
 
-- Hit/miss theo namespace hoặc nhóm truy vấn phù hợp.
-- Chi phí truy vấn khi cache miss và độ lớn mỗi entry.
-- Tần suất invalidation và tốc độ nạp lại sau clear.
-- Bộ nhớ hoặc dung lượng lưu trữ, serialization và allocation.
-- Latency từ cập nhật đã commit đến khi reader thấy version mới.
-- Tỷ lệ vi phạm hợp đồng độ mới trong các phép đo có kiểm soát.
+- Hits/misses by namespace or meaningful query group.
+- Query cost on cache miss and size per entry.
+- Invalidation frequency and reload rate after clears.
+- Memory or storage footprint, serialization, and allocations.
+- Latency from committed update until readers see the new version.
+- Rate of freshness-contract violations in controlled checks.
 
-Hit ratio cao không đủ để đánh giá hiệu quả. Cache một truy vấn rất rẻ có thể tiết kiệm ít hơn chi phí sao chép và giữ dữ liệu. Một cache bị clear liên tục sau write có thể tạo nhiều miss và các đợt truy vấn đồng thời khi cần nạp lại.
+A high hit ratio alone does not prove efficiency. Caching a very cheap query may save less than the cost of copying and retaining data. A cache constantly cleared by writes can produce frequent misses and concurrent reload bursts.
 
-Ngược lại, một hit ratio đẹp có thể đến từ việc giữ dữ liệu cũ lâu hơn yêu cầu. Cần đánh giá hiệu năng cùng tính đúng đắn, không dùng một chỉ số thay cho cả hai.
+Conversely, a great hit ratio can come from keeping stale data longer than permitted. Evaluate performance together with correctness rather than letting one metric stand for both.
 
-## 14. Quy trình chọn cache cho một truy vấn
+## 14. Process for Selecting Caching for a Query
 
-### Bước 1: Ghi hợp đồng độ mới
+### Step 1: Write Down the Freshness Contract
 
-Xác định ai cần đọc thấy cập nhật, vào thời điểm nào và có thể chấp nhận trễ đến đâu.
+Define who must see updates, when, and how much lag is acceptable.
 
-### Bước 2: Liệt kê dependency và writer
+### Step 2: List Dependencies and Writers
 
-Ghi các bảng hoặc nguồn dữ liệu mà kết quả phụ thuộc, các namespace ghi, ứng dụng khác, job và thao tác vận hành có thể cập nhật chúng.
+Document tables or data sources the result depends on, write namespaces, other applications, jobs, and operational tasks that can update them.
 
-### Bước 3: Xác định phạm vi triển khai
+### Step 3: Identify Deployment Scope
 
-Một hay nhiều instance, một hay nhiều factory, datasource và tenant. Kiểm tra cache key có phản ánh phạm vi dữ liệu không.
+Single or multiple instances, single or multiple factories, datasources, and tenants. Verify cache keys reflect data scope.
 
-### Bước 4: Chọn cơ chế nhỏ nhất đáp ứng yêu cầu
+### Step 4: Pick the Smallest Mechanism Meeting Requirements
 
-Có thể chỉ cần local cache ngắn theo transaction, L2 của một nhóm mapper có dependency rõ, một cache ứng dụng với invalidation riêng hoặc không cache truy vấn đó.
+This may be short transaction-scoped local cache, L2 on a mapper group with clear dependencies, an application cache with custom invalidation, or no caching for that query.
 
-### Bước 5: Kiểm thử lịch đọc/ghi và đo
+### Step 5: Test Read/Write Schedules and Measure
 
-Xác nhận commit, rollback, writer ngoài phạm vi, đồng thời và hành vi nhiều instance. Sau đó đo throughput, latency, dung lượng và độ mới.
+Verify commits, rollbacks, external writers, concurrency, and multi-instance behavior. Then measure throughput, latency, memory footprint, and freshness.
 
-### Bước 6: Kiểm tra lại khi cách ghi thay đổi
+### Step 6: Re-Verify Whenever Write Paths Change
 
-Thêm job import, thêm service ghi hoặc tách một mapper sang namespace khác có thể làm chính sách cache cũ không còn đúng. Dependency cập nhật là một phần của thiết kế cache, không phải thông tin phụ.
+Adding an import job, adding a write service, or moving a mapper to another namespace can invalidate an old cache policy. Update dependencies are part of cache design, not side notes.
 
-## 15. Các nhầm lẫn cần tránh
+## 15. Misunderstandings to Avoid
 
-| Nhầm lẫn | Điều cần nhớ |
+| Misunderstanding | What to Remember |
 |---|---|
-| `useCache=false` tắt mọi cache | Nó không tự tắt local cache của session |
-| `clearCache()` xóa cache mọi nơi | Nó chỉ tác động local cache của session tương ứng |
-| Write một bảng sẽ clear mọi truy vấn đọc bảng đó | MyBatis không tự theo dõi dependency bảng xuyên namespace |
-| cache-ref là cache phân tán | Nó chia sẻ cache trong phạm vi cấu hình liên quan, không tự đồng bộ JVM |
-| flushInterval là TTL chính xác từ lúc database đổi | Nó là cơ chế dọn theo khoảng, không phải cam kết độ mới đầu cuối |
-| Dữ liệu ít đổi thì stale không quan trọng | Yêu cầu nghiệp vụ mới quyết định mức độ mới cần có |
-| readOnly=true chỉ là cách tránh serialization | Nó còn có hợp đồng chia sẻ tham chiếu và bất biến |
-| Cache được clear khi commit thì không thể stale | Reader đồng thời và writer ngoài phạm vi vẫn cần được xét |
+| `useCache=false` turns off all caches | It does not automatically disable session local cache |
+| `clearCache()` clears caches everywhere | It affects only the corresponding session's local cache |
+| Writing to a table clears all queries reading that table | MyBatis does not track table dependencies across namespaces |
+| cache-ref is a distributed cache | It shares a cache within related configuration scope; it does not sync JVMs |
+| flushInterval is an exact TTL from database change | It is an interval-based cleanup mechanism, not an end-to-end freshness guarantee |
+| Infrequently changing data makes staleness harmless | Business requirements decide needed freshness |
+| readOnly=true is just a way to skip serialization | It also implies a reference-sharing and immutability contract |
+| Cache cleared at commit can never be stale | Concurrent readers and out-of-scope writers still matter |
 
-Chọn cache bắt đầu từ luồng cập nhật và yêu cầu độ mới. Khi biết ai có thể làm dữ liệu thay đổi, khi nào thay đổi được công bố và người đọc nào phải thấy nó, mới có thể xác định local cache, cache namespace hoặc một cơ chế khác có phù hợp hay không.
+Caching starts from update flows and freshness requirements. Only once you know who can mutate data, when changes are published, and which readers must see them can you tell whether local cache, namespace cache, or another mechanism fits.

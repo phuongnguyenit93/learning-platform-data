@@ -1,50 +1,50 @@
-# Chọn Java HttpClient, RestClient hoặc WebClient theo nhu cầu
+# Choosing Java HttpClient, RestClient, or WebClient Based on Requirements
 
-## 1. Bài toán: chọn HTTP client theo luồng xử lý
+## 1. Problem: choosing an HTTP client based on processing flow
 
-Một dịch vụ đặt hàng cần gọi Catalog API để đọc sản phẩm, Payment API để thanh toán và hệ thống vận chuyển để nhận cập nhật liên tục. Cả ba dùng HTTP nhưng khác nhau về thời gian phản hồi, số lượng request đồng thời, khả năng retry và mô hình thực thi.
+An order service needs to call the Catalog API to read products, the Payment API to process payments, and the shipping system to receive continuous updates. All three use HTTP, but they differ in response time, number of concurrent requests, retry capability, and execution model.
 
-Java có **HttpClient** trong JDK; Spring cung cấp **RestClient** cho HTTP đồng bộ và **WebClient** cho mô hình reactive. Cả ba đều gửi được GET/POST, nhưng chọn client chỉ vì cú pháp sẽ dễ dẫn đến **blocking event-loop, thiếu timeout, tràn kết nối hoặc xử lý nhầm HTTP status**.
+Java has **HttpClient** in the JDK; Spring provides **RestClient** for synchronous HTTP and **WebClient** for the reactive model. All three can send GET/POST, but choosing a client solely for its syntax can easily lead to **blocking the event loop, missing timeouts, connection exhaustion, or mishandling HTTP statuses**.
 
-Bài thuộc chương **Client Java**, module **INTEGRATION_API_REST**: tích hợp REST API theo resource, URI, phương thức/mã HTTP, hợp đồng dữ liệu, cache, idempotency, OpenAPI, xác thực/phân quyền và kiểm thử. Ví dụ sử dụng **Java 17+**, **Spring Framework 6.1+/Spring Boot 3.2+** cho RestClient và Spring WebFlux/Reactor cho WebClient.
+This lesson belongs to the **Java Clients** chapter of the **INTEGRATION_API_REST** module: integrating REST APIs by resources, URIs, HTTP methods/statuses, data contracts, caching, idempotency, OpenAPI, authentication/authorization, and testing. Examples use **Java 17+**, **Spring Framework 6.1+/Spring Boot 3.2+** for RestClient, and Spring WebFlux/Reactor for WebClient.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **synchronous**, **asynchronous** và **reactive** về luồng thực thi.
-2. Chọn HttpClient, RestClient hoặc WebClient dựa trên yêu cầu thực.
-3. Viết client có DTO, timeout, status handling, bảo mật và retry có giới hạn.
-4. Quyết định khi nào cần streaming/SSE và khi nào blocking là phù hợp.
-5. Kiểm thử HTTP contract bằng mock server và test tích hợp.
+1. Distinguish **synchronous**, **asynchronous**, and **reactive** execution flows.
+2. Choose HttpClient, RestClient, or WebClient based on actual requirements.
+3. Write a client with DTOs, timeouts, status handling, security, and bounded retries.
+4. Decide when streaming/SSE is needed and when blocking is appropriate.
+5. Test HTTP contracts with a mock server and integration tests.
 
-## 2. Bảng quyết định ban đầu
+## 2. Initial decision table
 
-| Tiêu chí | Java HttpClient (JDK) | Spring RestClient | Spring WebClient |
+| Criterion | Java HttpClient (JDK) | Spring RestClient | Spring WebClient |
 | --- | --- | --- | --- |
-| Dependency | JDK, package **java.net.http** | **spring-web** | **spring-webflux** và Reactor |
-| Kiểu API | Request builder; send/sendAsync | Fluent **đồng bộ** | Fluent, trả **Mono/Flux** |
-| Đồng bộ | **send** chặn thread | **retrieve().body** chặn thread | Chỉ chặn nếu caller ép **block()** |
-| Bất đồng bộ | **CompletableFuture** từ sendAsync | Tự phối hợp executor nếu cần | Reactive stream/non-blocking I/O với connector phù hợp |
-| JSON binding | Tự dùng Jackson/Gson | Spring HttpMessageConverters | Spring codecs |
-| HTTP error | Tự kiểm tra status | Mặc định raise khi 4xx/5xx với retrieve | Mặc định signal error khi 4xx/5xx với retrieve |
-| Streaming | Có BodyHandlers/InputStream/Publisher, tự quản lý | Có thể đọc stream đồng bộ | Flux/SSE/NDJSON thuận tiện |
-| Bối cảnh phù hợp | SDK độc lập, CLI, ứng dụng không Spring | **Spring MVC** gọi API đồng bộ | **Spring WebFlux**, nhiều I/O hoặc stream dài |
+| Dependency | JDK, package **java.net.http** | **spring-web** | **spring-webflux** and Reactor |
+| API style | Request builder; send/sendAsync | Fluent **synchronous** | Fluent, returns **Mono/Flux** |
+| Synchronous | **send** blocks thread | **retrieve().body** blocks thread | Only blocks if caller forces **block()** |
+| Asynchronous | **CompletableFuture** from sendAsync | Coordinate executor manually if needed | Reactive streams/non-blocking I/O with appropriate connector |
+| JSON binding | Use Jackson/Gson manually | Spring HttpMessageConverters | Spring codecs |
+| HTTP error | Check status manually | Raises by default on 4xx/5xx with retrieve | Signals error by default on 4xx/5xx with retrieve |
+| Streaming | Has BodyHandlers/InputStream/Publisher, managed manually | Can read streams synchronously | Convenient for Flux/SSE/NDJSON |
+| Suitable context | Standalone SDK, CLI, non-Spring apps | **Spring MVC** calling APIs synchronously | **Spring WebFlux**, high I/O or long-lived streams |
 
-**Quy tắc chọn nhanh:** Với backend Spring MVC chủ yếu request/response JSON, bắt đầu từ **RestClient**. Với WebFlux pipeline hoặc luồng dữ liệu streaming, xem xét **WebClient**. Với thư viện Java không phụ thuộc Spring, dùng **JDK HttpClient**.
+**Quick selection rule:** For a Spring MVC backend mostly doing JSON request/response, start with **RestClient**. For a WebFlux pipeline or streaming data flows, consider **WebClient**. For Java libraries without Spring dependencies, use **JDK HttpClient**.
 
-**WebClient không tự động nhanh hơn RestClient.** Độ trễ phụ thuộc hệ thống đích, pool, timeout, serialization, thread và mức tải. Thêm Reactor vào ứng dụng blocking để làm một GET đơn giản có thể chỉ tăng độ phức tạp.
+**WebClient is not automatically faster than RestClient.** Latency depends on the target system, pool, timeouts, serialization, threads, and load. Adding Reactor to a blocking application just to do a simple GET may only increase complexity.
 
-### Các yêu cầu cần hỏi trước khi chọn
+### Questions to ask before choosing
 
-- Endpoint được gọi là **một request ngắn**, nhiều request song song hay stream kéo dài?
-- Dịch vụ hiện tại vận hành **Spring MVC/servlet**, **WebFlux** hay Java thuần?
-- Có bao nhiêu lời gọi đồng thời; bao nhiêu connection/thread được phép giữ?
-- Client phải nhận **200/201/202/204**, **ETag/Location/Retry-After**, Problem Details?
-- HTTP call có tác dụng phụ như thanh toán, cần **Idempotency-Key**?
-- Có yêu cầu proxy, mTLS, OAuth2, audit, monitoring và test hạ tầng chung?
+- Is the called endpoint a **single short request**, many parallel requests, or a long-lived stream?
+- Does the current service run **Spring MVC/servlet**, **WebFlux**, or plain Java?
+- How many concurrent calls will there be; how many connections/threads are allowed to be held?
+- Must the client handle **200/201/202/204**, **ETag/Location/Retry-After**, and Problem Details?
+- Does the HTTP call have side effects like payment, requiring **Idempotency-Key**?
+- Are there requirements for proxy, mTLS, OAuth2, audit, monitoring, and shared infrastructure testing?
 
-## 3. Một REST contract dùng cho cả ba client
+## 3. One REST contract used across all three clients
 
-Lấy thông tin sản phẩm:
+Fetching product information:
 
 ~~~http
 GET /api/v1/products/prod-42 HTTP/1.1
@@ -54,7 +54,7 @@ Accept: application/json
 X-Request-Id: req-781
 ~~~
 
-Phản hồi thành công:
+Successful response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -69,7 +69,7 @@ Cache-Control: private, max-age=30
 }
 ~~~
 
-Khi không tìm thấy:
+When not found:
 
 ~~~http
 HTTP/1.1 404 Not Found
@@ -83,19 +83,19 @@ Content-Type: application/problem+json
 }
 ~~~
 
-DTO Java:
+Java DTO:
 
 ~~~java
 public record ProductView(String id, String name, long priceVnd) {}
 ~~~
 
-**Không dùng một DTO success để parse body lỗi.** HTTP status, response headers, Content-Type và JSON schema cùng tạo thành hợp đồng. Response 404 từ Catalog có thể được mapping thành lỗi domain ở service gọi; không nhất thiết phải trả nguyên vẹn 404 đến client của API tổng hợp.
+**Do not use a success DTO to parse an error body.** The HTTP status, response headers, Content-Type, and JSON schema together form the contract. A 404 response from Catalog can be mapped to a domain error in the calling service; it is not necessarily passed through as a 404 to the aggregator API's client.
 
-Các loại **ProductNotFoundException**, **UpstreamHttpException**, **CatalogProperties** bên dưới là thành phần ứng dụng tự xây dựng; ví dụ tập trung vào cơ chế client.
+Types such as **ProductNotFoundException**, **UpstreamHttpException**, and **CatalogProperties** below are application-defined components; the examples focus on client mechanics.
 
-## 4. Java HttpClient: không phụ thuộc Spring
+## 4. Java HttpClient: no Spring dependency
 
-JDK **java.net.http.HttpClient** cung cấp HTTP/1.1 và HTTP/2 nếu thương lượng được, hỗ trợ **send** đồng bộ và **sendAsync** bất đồng bộ. JSON mapping do bạn quản lý.
+JDK **java.net.http.HttpClient** provides HTTP/1.1 and HTTP/2 if negotiated, supporting synchronous **send** and asynchronous **sendAsync**. You manage JSON mapping yourself.
 
 ~~~java
 public final class JdkCatalogClient {
@@ -115,7 +115,7 @@ public final class JdkCatalogClient {
     public ProductView find(String productId, String token)
             throws IOException, InterruptedException {
 
-        // Chỉ nhận ID đã validate theo allowlist.
+        // Only accept IDs validated against an allowlist.
         URI uri = baseUri.resolve(
             "/api/v1/products/" + productId);
 
@@ -142,11 +142,11 @@ public final class JdkCatalogClient {
 }
 ~~~
 
-**Cảnh báo URI:** nối ID vào path như trên chỉ an toàn khi ID được xác minh là một path segment đơn giản (ví dụ chữ, số, gạch nối, gạch dưới). Nếu ID có slash, dấu hỏi hoặc ký tự đặc biệt, phải **encode path segment**, không để client kiểm soát endpoint URL. **baseUri** phải đến từ cấu hình tin cậy, không lấy trực tiếp từ người dùng.
+**URI warning:** concatenating an ID into the path as shown above is only safe when the ID is verified to be a simple path segment (e.g., letters, digits, hyphens, underscores). If the ID contains slashes, question marks, or special characters, you must **encode the path segment**, and never let the client control the endpoint URL. **baseUri** must come from trusted configuration, not directly from the user.
 
-**connectTimeout** giới hạn kết nối; **HttpRequest.timeout** giới hạn thời gian request theo JDK API. Đây là hai timeout có ý nghĩa khác nhau. **send** chặn thread hiện tại; nếu nhận InterruptedException, caller cần xử lý interrupt đúng chính sách.
+**connectTimeout** bounds connection establishment; **HttpRequest.timeout** bounds request duration per the JDK API. These are two timeouts with different meanings. **send** blocks the current thread; if InterruptedException is received, the caller must handle the interrupt according to policy.
 
-### Không đồng bộ với sendAsync
+### Asynchronous with sendAsync
 
 ~~~java
 public CompletableFuture<ProductView> findAsync(
@@ -181,11 +181,11 @@ public CompletableFuture<ProductView> findAsync(
 }
 ~~~
 
-**CompletableFuture không phải Reactive Streams Publisher**. Dùng sendAsync giúp caller không đợi đồng bộ nhưng không tự tạo backpressure, circuit breaker hoặc giới hạn số request đồng thời. Với nhiều cuộc gọi, dùng semaphore/bulkhead hoặc executor phù hợp. Dùng lại **một HttpClient** thay vì tạo mới liên tục để tránh quản lý tài nguyên thừa.
+**CompletableFuture is not a Reactive Streams Publisher.** Using sendAsync keeps the caller from waiting synchronously, but it does not automatically provide backpressure, a circuit breaker, or a limit on concurrent requests. For many calls, use a semaphore/bulkhead or an appropriate executor. Reuse **a single HttpClient** instead of creating new ones repeatedly to avoid unnecessary resource management.
 
-## 5. Spring RestClient: fluent và đồng bộ
+## 5. Spring RestClient: fluent and synchronous
 
-**RestClient** có từ Spring Framework 6.1, phù hợp service **Spring MVC** đang dùng luồng request thông thường.
+**RestClient**, available since Spring Framework 6.1, fits **Spring MVC** services using normal request flows.
 
 ~~~java
 @Configuration
@@ -224,9 +224,9 @@ public class RestCatalogClient {
 }
 ~~~
 
-Spring **HttpMessageConverters** ánh xạ JSON với DTO. Với **retrieve**, phản hồi 4xx/5xx mặc định thường gây exception khi chưa được custom handler xử lý. **RestClient vẫn blocking:** lời gọi **body(...)** chờ HTTP và deserialize trước khi trở về.
+Spring **HttpMessageConverters** map JSON to DTOs. With **retrieve**, 4xx/5xx responses normally raise an exception by default when not handled by a custom handler. **RestClient is still blocking:** calling **body(...)** waits for HTTP and deserialization before returning.
 
-Nếu cần headers:
+If headers are needed:
 
 ~~~java
 ResponseEntity<ProductView> response = client.get()
@@ -238,11 +238,11 @@ String etag = response.getHeaders().getETag();
 ProductView product = response.getBody();
 ~~~
 
-ETag/Cache-Control của downstream không tự trở thành metadata đúng của resource tổng hợp ở service hiện tại. Phải tính lại theo representation, quyền và trạng thái nghiệp vụ của API mình.
+Downstream ETag/Cache-Control headers do not automatically become valid metadata for the aggregated resource in the current service. They must be recomputed based on your API's representation, permissions, and business state.
 
-## 6. Spring WebClient: non-blocking và reactive
+## 6. Spring WebClient: non-blocking and reactive
 
-**WebClient** thuộc WebFlux, trả **Mono** (không quá một giá trị) hoặc **Flux** (nhiều giá trị). Với connector I/O non-blocking như Reactor Netty, nó cho phép quản lý nhiều request đang chờ mà không giữ một platform thread cho mỗi request.
+**WebClient** belongs to WebFlux and returns **Mono** (at most one value) or **Flux** (multiple values). With a non-blocking I/O connector like Reactor Netty, it manages many pending requests without holding one platform thread per request.
 
 ~~~java
 @Configuration
@@ -280,9 +280,9 @@ public class ReactiveCatalogClient {
 }
 ~~~
 
-**Mono chỉ bắt đầu HTTP khi có subscription**. Re-subscribe cùng một Mono lạnh có thể gửi lại request, đặc biệt nguy hiểm với POST có side effect. Không gọi **.block()** bên trong Reactor event-loop: việc đó có thể làm nghẽn hoặc gây lỗi runtime. Nếu một MVC service dùng .block() ở ranh giới imperative, thao tác đó vẫn **blocking** và cần timeout rõ.
+**A Mono only initiates HTTP upon subscription.** Re-subscribing to the same cold Mono can resend the request, which is especially dangerous for POSTs with side effects. Do not call **.block()** inside a Reactor event loop: doing so can stall it or cause runtime errors. If an MVC service uses .block() at an imperative boundary, that operation is still **blocking** and needs an explicit timeout.
 
-Hai I/O độc lập có thể ghép:
+Two independent I/O calls can be combined:
 
 ~~~java
 Mono<Tuple2<ProductView, InventoryView>> together = Mono.zip(
@@ -290,20 +290,20 @@ Mono<Tuple2<ProductView, InventoryView>> together = Mono.zip(
     inventoryClient.read(productId, token));
 ~~~
 
-Mono.zip thường cho phép hai nguồn chạy đồng thời khi subscribe. Cần quyết định hành vi nếu một nguồn lỗi hoặc hoàn thành rỗng. Không giấu lỗi/biến kết quả rỗng thành dữ liệu hợp lệ nếu contract không cho phép.
+Mono.zip usually lets both sources run concurrently on subscription. You must decide the behavior if one source errors or completes empty. Do not hide errors or turn an empty result into valid data if the contract forbids it.
 
-## 7. Streaming, SSE và payload lớn
+## 7. Streaming, SSE, and large payloads
 
-Với JSON ngắn, cả ba client đều đáp ứng tốt. Nhưng file lớn, NDJSON hoặc SSE cần xử lý **theo phần**, không luôn đưa cả body vào một String/byte[].
+For short JSON, all three clients work well. However, large files, NDJSON, or SSE need to be processed **incrementally**, without always loading the entire body into a single String/byte[].
 
-| Nhu cầu | JDK HttpClient | RestClient | WebClient |
+| Need | JDK HttpClient | RestClient | WebClient |
 | --- | --- | --- | --- |
-| JSON ngắn | ofString + ObjectMapper | body(DTO.class) | bodyToMono(DTO.class) |
-| Tải file lớn | BodyHandlers.ofFile/ofInputStream | Đọc stream theo request factory | Flux/DataBuffer |
-| NDJSON | Tự parse stream | Stream đồng bộ | bodyToFlux(DTO.class) |
-| SSE có id/event/data | Tự parse hoặc thư viện hỗ trợ | Có thể nhưng kém thuận tiện | Flux của ServerSentEvent |
+| Short JSON | ofString + ObjectMapper | body(DTO.class) | bodyToMono(DTO.class) |
+| Large file download | BodyHandlers.ofFile/ofInputStream | Stream via request factory | Flux/DataBuffer |
+| NDJSON | Parse stream manually | Synchronous stream | bodyToFlux(DTO.class) |
+| SSE with id/event/data | Parse manually or use helper library | Possible but less convenient | Flux of ServerSentEvent |
 
-WebClient đọc SSE và giữ metadata:
+WebClient reading SSE while preserving metadata:
 
 ~~~java
 Flux<ServerSentEvent<ProductEvent>> stream = client.get()
@@ -314,15 +314,15 @@ Flux<ServerSentEvent<ProductEvent>> stream = client.get()
         ServerSentEvent<ProductEvent>>() {});
 ~~~
 
-**SSE không tự bảo đảm client nhận mọi event.** Khi mất mạng cần reconnect, Last-Event-ID nếu server hỗ trợ durable replay và **GET trạng thái** làm fallback. Khi không cần id/cursor, có thể đọc bodyToFlux(ProductEvent.class); nhưng như vậy mất metadata của frame cần cho resume.
+**SSE does not guarantee the client receives every event.** On network drop, you need reconnect, Last-Event-ID if the server supports durable replay, and a **state GET** as fallback. When id/cursor is not needed, you can read bodyToFlux(ProductEvent.class); however, that loses the frame metadata needed for resume.
 
-**Tránh collectList trên Flux vô hạn**: nó chờ kết thúc stream và tích trữ dữ liệu trong RAM. Dùng xử lý từng event, giới hạn size/time, checkpoint hoặc lưu theo lô có giới hạn. Reactor backpressure giúp phối hợp trong pipeline, không cam kết server HTTP từ xa luôn phát chậm lại.
+**Avoid collectList on an unbounded Flux**: it waits for the stream to end and accumulates data in RAM. Use per-event processing, size/time bounds, checkpoints, or bounded batch persistence. Reactor backpressure helps coordinate within the pipeline; it does not guarantee a remote HTTP server will slow down emission.
 
-Với file lớn, kiểm tra Content-Length khi có, giới hạn bytes thực nhận, đóng stream/cancel subscription và không tin filename ngoài từ Content-Disposition. Với CSV/PDF cần schema/media type phù hợp; không deserialize nhầm file lỗi Problem Details thành DTO thành công.
+For large files, check Content-Length when available, limit actual bytes received, close the stream/cancel the subscription, and do not trust external filenames from Content-Disposition. For CSV/PDF, use the appropriate schema/media type; do not mistakenly deserialize a Problem Details error file into a success DTO.
 
-## 8. Timeout, pool, concurrency và kết nối
+## 8. Timeouts, pools, concurrency, and connections
 
-Phân biệt **connect timeout** (tạo kết nối), **response/read timeout** (đọc), **overall deadline** (ngân sách toàn workflow), **pool acquire timeout** (chờ connection) và **idle timeout** (kết nối không hoạt động). Một connect timeout 2 giây **không** ngăn downstream giữ connection quá lâu sau khi kết nối đã thành công.
+Distinguish **connect timeout** (creating a connection), **response/read timeout** (reading), **overall deadline** (budget for the entire workflow), **pool acquire timeout** (waiting for a connection), and **idle timeout** (inactive connection). A 2-second connect timeout does **not** prevent downstream from holding a connection too long after the connection succeeds.
 
 ### JDK HttpClient
 
@@ -337,9 +337,9 @@ HttpRequest req = HttpRequest.newBuilder(uri)
     .GET().build();
 ~~~
 
-Request timeout của JDK không thay tổng deadline của chuỗi retry. Không tạo HttpClient mới cho từng request; tái sử dụng để tận dụng quản lý kết nối.
+The JDK request timeout does not replace the total deadline of a retry chain. Do not create a new HttpClient per request; reuse it to leverage connection management.
 
-### RestClient dùng JDK request factory
+### RestClient using JDK request factory
 
 ~~~java
 HttpClient transport = HttpClient.newBuilder()
@@ -357,9 +357,9 @@ RestClient rest = RestClient.builder()
     .build();
 ~~~
 
-Spring có nhiều ClientHttpRequestFactory; timeout, TLS, proxy và connection pooling **phụ thuộc transport thực tế**. Không giả định một cấu hình RestClient tự áp cho mọi factory. Với tải lớn, xem giới hạn kết nối và thời gian acquire pool.
+Spring has multiple ClientHttpRequestFactory implementations; timeouts, TLS, proxy, and connection pooling **depend on the actual transport**. Do not assume one RestClient setting applies automatically to all factories. Under high load, review connection limits and pool acquire time.
 
-### WebClient dùng Reactor Netty
+### WebClient using Reactor Netty
 
 ~~~java
 reactor.netty.http.client.HttpClient netty =
@@ -373,28 +373,28 @@ WebClient web = WebClient.builder()
     .build();
 ~~~
 
-Ví dụ cần Reactor Netty, **ChannelOption** và **ReactorClientHttpConnector**. Với connector khác, cấu hình timeout khác. **responseTimeout** ở transport và **Mono.timeout(Duration)** theo thời gian phát tín hiệu không hoàn toàn giống nhau. SSE có heartbeat thưa có thể bị ngắt sai nếu đặt read/response timeout quá ngắn.
+The example requires Reactor Netty, **ChannelOption**, and **ReactorClientHttpConnector**. With another connector, timeout configuration differs. Transport **responseTimeout** and **Mono.timeout(Duration)** based on signal emission time are not completely identical. SSE with infrequent heartbeats can be falsely disconnected if read/response timeout is set too short.
 
-**Concurrency limit quan trọng không kém timeout:** nếu downstream chỉ xử lý 30 request cùng lúc, cho 5.000 request cùng dồn vào pool sẽ gây queue/trễ. Dùng semaphore/bulkhead hoặc concurrency limit, queue bounded, connection pool phù hợp và metrics. Reactive không vô hiệu hóa giới hạn CPU, socket hoặc quota downstream.
+**Concurrency limits are as important as timeouts:** if downstream can only handle 30 concurrent requests, letting 5,000 requests pile into the pool will cause queuing/delays. Use a semaphore/bulkhead or concurrency limit, bounded queue, appropriate connection pool, and metrics. Reactive does not eliminate CPU, socket, or downstream quota limits.
 
-## 9. HTTP status, Problem Details và lỗi mạng
+## 9. HTTP status, Problem Details, and network errors
 
-Ba client khác nhau về exception, nhưng **hợp đồng HTTP giống nhau**:
+The three clients differ in exceptions, but **the HTTP contract is the same**:
 
-| Kết quả | Cách hiểu |
+| Outcome | Interpretation |
 | --- | --- |
-| 200/201 | Đọc success DTO và metadata theo schema |
-| 202 | Tác vụ đã nhận; tra operation status, không coi là hoàn tất |
-| 204/304 | Không body; không cố parse JSON |
-| 400/404/409/422 | Đọc lỗi hợp đồng, thường không retry tự động |
-| 401/403 | Cần xử lý authentication/authorization, không retry mù |
-| 429/503 | Có thể retry có giới hạn, tôn trọng Retry-After nếu hợp lệ |
-| Timeout/connection reset | **Không rõ** đã có tác dụng phụ hay chưa, nhất là POST |
-| Body 200 sai schema | Lỗi protocol của upstream, không âm thầm dùng DTO rỗng |
+| 200/201 | Read success DTO and metadata according to schema |
+| 202 | Task accepted; poll operation status, do not treat as complete |
+| 204/304 | No body; do not try to parse JSON |
+| 400/404/409/422 | Read contract error, normally do not auto-retry |
+| 401/403 | Needs authentication/authorization handling, do not retry blindly |
+| 429/503 | May retry with bounds, respecting Retry-After if valid |
+| Timeout/connection reset | **Unclear** whether side effects occurred, especially for POST |
+| 200 body with wrong schema | Upstream protocol error, do not silently use an empty DTO |
 
-**JDK HttpClient không tự ném exception cho status 404/500**; phải tự đọc statusCode. Với **RestClient.retrieve** mặc định 4xx/5xx thường thành **RestClientResponseException**; với **WebClient.retrieve** thành **WebClientResponseException** hoặc tín hiệu error. Không bắt exception tổng rồi trả success mặc định.
+**JDK HttpClient does not automatically throw an exception for 404/500 statuses**; you must read statusCode yourself. With **RestClient.retrieve**, 4xx/5xx normally become **RestClientResponseException** by default; with **WebClient.retrieve**, they become **WebClientResponseException** or an error signal. Do not catch a broad exception and return a default success.
 
-Ví dụ WebClient chuyển 404 và 429 sang lỗi domain:
+WebClient example converting 404 and 429 into domain errors:
 
 ~~~java
 Mono<ProductView> product = web.get()
@@ -409,22 +409,22 @@ Mono<ProductView> product = web.get()
     .bodyToMono(ProductView.class);
 ~~~
 
-Nếu downstream trả **application/problem+json**, map qua **type/code** thay vì so chuỗi **detail/title**. Có thể decode ProblemDetail trong **onStatus**, nhưng phải giới hạn body và có fallback nếu upstream gửi HTML/JSON sai. Đừng ghi raw body lỗi vào log khi có PII.
+If downstream returns **application/problem+json**, map by **type/code** instead of matching **detail/title** strings. You can decode ProblemDetail inside **onStatus**, but must cap the body size and provide a fallback if upstream sends HTML/malformed JSON. Do not log raw error bodies when they may contain PII.
 
-Đặc biệt, **HTTP 5xx sau POST không chứng minh DB chưa commit**. Server có thể commit rồi mất kết nối lúc trả response. Phải phối hợp với cơ chế idempotency/đối soát.
+In particular, **HTTP 5xx after a POST does not prove the DB did not commit**. The server may have committed and then lost the connection while returning the response. This must be paired with idempotency/reconciliation mechanisms.
 
-## 10. Retry và idempotency: quy tắc không phụ thuộc client
+## 10. Retry and idempotency: client-independent rules
 
-Một retry policy phải chỉ rõ **điều kiện**, **số lần thử tối đa**, **backoff + jitter**, **tổng deadline** và **idempotency**.
+A retry policy must specify **conditions**, **maximum attempts**, **backoff + jitter**, **overall deadline**, and **idempotency**.
 
-- **GET/HEAD** có ngữ nghĩa safe; retry lỗi tạm thời khi có ngân sách và giới hạn tải.
-- **PUT/DELETE** idempotent theo HTTP nhưng implementation/downstream side effects vẫn cần kiểm tra; response lần lặp không nhất thiết giống lần đầu.
-- **POST** mặc định không idempotent; muốn tự động retry cần hợp đồng **Idempotency-Key** hoặc business reference.
-- **400/401/403/409/422** không retry mù. **429/503** có thể retry với Retry-After và giới hạn.
-- **Retry-After** có thể là **số giây** hoặc **HTTP-date**; cần parse đúng và không vượt deadline.
-- Không retry vô hạn nhiều tầng: SDK + gateway + service retry chồng nhau có thể khuếch đại tải.
+- **GET/HEAD** have safe semantics; retry transient failures when budget and load limits allow.
+- **PUT/DELETE** are idempotent by HTTP, but implementation/downstream side effects still need checking; a repeated response need not match the first.
+- **POST** is not idempotent by default; automatic retries require an **Idempotency-Key** contract or business reference.
+- **400/401/403/409/422** must not be retried blindly. **429/503** may be retried with Retry-After and bounds.
+- **Retry-After** can be **seconds** or an **HTTP-date**; parse it properly and do not exceed the deadline.
+- Do not retry infinitely across multiple layers: overlapping SDK + gateway + service retries can amplify load.
 
-Ví dụ thanh toán:
+Payment example:
 
 ~~~http
 POST /api/v1/payment-intents HTTP/1.1
@@ -435,56 +435,56 @@ Idempotency-Key: order-501-charge-v1
 {"orderId":"ord-501","amountMinor":180000,"currency":"VND"}
 ~~~
 
-Nếu timeout, retry **cùng key và cùng payload** trong cửa sổ mà server công bố. **Không tạo key mới mỗi lần thử lại**, có thể sinh nhiều giao dịch. Nếu key đã hết TTL, dùng business reference hoặc tra trạng thái để đối soát.
+On timeout, retry with the **same key and same payload** within the server's published window. **Do not generate a new key on each retry**, which can create multiple transactions. If the key TTL has expired, use the business reference or query status to reconcile.
 
-Một thuật toán:
+An algorithm:
 
 ~~~text
 deadline = now + 8s
 attempts <= 3
-success 200/201/202 -> xử lý theo đúng status
-429/503 -> backoff có jitter, cân nhắc Retry-After
-network timeout -> chỉ retry nếu request an toàn/idempotent
-400/401/403/409 -> dừng và phân loại
-trước mỗi retry -> kiểm tra deadline và cancellation
+success 200/201/202 -> handle according to exact status
+429/503 -> backoff with jitter, consider Retry-After
+network timeout -> retry only if request is safe/idempotent
+400/401/403/409 -> stop and classify
+before each retry -> check deadline and cancellation
 ~~~
 
-Với WebClient, **retryWhen** phải lọc loại lỗi cần retry, không bắt mọi Throwable. Với JDK/RestClient, đặt chính sách retry ở lớp riêng dễ kiểm thử. Đối với payment, nếu kết quả chưa rõ, ưu tiên truy vấn operation/payment status trước khi làm thêm việc có side effect.
+With WebClient, **retryWhen** must filter retryable error types rather than catching every Throwable. With JDK/RestClient, place the retry policy in a separate testable layer. For payments, when the outcome is unclear, prefer querying operation/payment status before performing another action with side effects.
 
-## 11. Security: client là biên giới truyền dữ liệu và credential
+## 11. Security: the client is a data and credential boundary
 
-Các rủi ro chính:
+Key risks:
 
-1. **SSRF và URL động:** base URL phải đến từ config tin cậy/allowlist. Nếu bắt buộc nhận endpoint động, kiểm tra scheme HTTPS, host, port, DNS rebinding, redirect và IP private/loopback/link-local/metadata; dùng egress policy.
-2. **Redirect làm lộ token:** không tự chuyển Authorization qua origin khác. JDK ví dụ dùng Redirect.NEVER; Spring transport phải có redirect policy tương ứng.
-3. **Bearer token:** không hard-code, không ghi log hoặc đặt trong query. Token phải đúng audience/scope/tenant; không dùng token T1 cho T2.
-4. **Connection/TLS:** kiểm tra certificate/hostname, cấu hình trust store và mTLS nếu có; không tắt TLS verification để “sửa lỗi”.
-5. **Response giả/malicious:** đặt giới hạn body size, JSON nesting, thời gian, connection, redirect. Không dùng dữ liệu upstream trực tiếp để dựng URL/callback/file path.
-6. **Cô lập tenant:** client bean dùng chung được, nhưng Authorization và correlation context phải theo **từng request**, không lưu token trong mutable singleton field.
-7. **Logs/observability:** chỉ log endpoint template, status, latency, requestId an toàn; redaction Authorization, cookies và payload nhạy cảm.
+1. **SSRF and dynamic URLs:** base URLs must come from trusted config/allowlist. If dynamic endpoints are unavoidable, validate HTTPS scheme, host, port, DNS rebinding, redirects, and private/loopback/link-local/metadata IPs; enforce an egress policy.
+2. **Redirects leaking tokens:** do not automatically forward Authorization to another origin. The JDK example uses Redirect.NEVER; Spring transports must have a corresponding redirect policy.
+3. **Bearer tokens:** never hard-code, log, or put in query strings. Tokens must match the audience/scope/tenant; never use tenant T1's token for T2.
+4. **Connections/TLS:** verify certificates/hostnames, configure trust stores and mTLS if applicable; never disable TLS verification to "fix errors".
+5. **Forged/malicious responses:** set limits on body size, JSON nesting, time, connections, and redirects. Never use upstream data directly to construct URLs/callbacks/file paths.
+6. **Tenant isolation:** client beans can be shared, but Authorization and correlation context must be **per-request**; never store tokens in mutable singleton fields.
+7. **Logs/observability:** log only endpoint templates, status, latency, and safe requestIds; redact Authorization, cookies, and sensitive payloads.
 
-Nếu Spring dùng OAuth2 client credentials, token service-to-service và token người dùng **không mặc nhiên thay thế nhau**. Đừng forward user token sang downstream không cùng audience. Interceptor/ExchangeFilterFunction phải an toàn khi nhiều request đồng thời và không làm rò token qua retries hoặc tracing.
+If Spring uses OAuth2 client credentials, service-to-service tokens and user tokens **are not implicitly interchangeable**. Do not forward a user token to a downstream with a different audience. Interceptors/ExchangeFilterFunctions must be safe under concurrent requests and never leak tokens through retries or tracing.
 
-## 12. Quyết định theo kiến trúc đang chạy
+## 12. Deciding based on the running architecture
 
-| Bối cảnh | Khởi đầu phù hợp | Vì sao |
+| Context | Suitable starting point | Why |
 | --- | --- | --- |
-| Spring MVC đọc JSON rồi xử lý ngay | **RestClient** | Đồng bộ rõ, Jackson/HTTP integration của Spring |
-| Java CLI/SDK không dùng Spring | **JDK HttpClient** | Ít dependency, có sync và CompletableFuture |
-| Spring WebFlux gọi 3 API song song | **WebClient** | Mono/Flux và non-blocking I/O |
-| Nhận SSE/NDJSON dài | **WebClient** hoặc stream JDK | Xử lý tăng dần, không gom body |
-| Spring MVC trên Java 21 virtual threads | **RestClient/HttpClient** | Blocking vẫn dễ hiểu, có thể mở rộng thread chờ I/O |
-| POST thanh toán với retry | **Bất kỳ lựa chọn nào** | Cốt lõi là idempotency, timeout, retry contract |
+| Spring MVC reading JSON and processing immediately | **RestClient** | Clear synchronous flow, Spring Jackson/HTTP integration |
+| Java CLI/SDK without Spring | **JDK HttpClient** | Minimal dependencies, supports sync and CompletableFuture |
+| Spring WebFlux calling 3 APIs in parallel | **WebClient** | Mono/Flux and non-blocking I/O |
+| Receiving long SSE/NDJSON | **WebClient** or JDK stream | Incremental processing without buffering full body |
+| Spring MVC on Java 21 virtual threads | **RestClient/HttpClient** | Blocking stays easy to understand and scales I/O-waiting threads |
+| Payment POST with retry | **Any choice** | The core is idempotency, timeouts, and retry contract |
 
-**Virtual threads (Java 21)** giúp blocking code quản lý nhiều luồng chờ I/O thuận tiện hơn, nhưng không tăng giới hạn connection, throughput downstream hay thay thế rate limit. Đừng chuyển toàn ứng dụng MVC sang reactive chỉ vì WebClient có Mono. Một WebFlux handler gọi JDBC hoặc thư viện blocking ngay trong event-loop vẫn có thể làm nghẽn hệ thống.
+**Virtual threads (Java 21)** make it easier for blocking code to manage many I/O-waiting threads, but they do not increase connection limits, downstream throughput, or replace rate limits. Do not rewrite an entire MVC application to reactive just because WebClient has Mono. A WebFlux handler calling JDBC or blocking libraries directly on the event loop can still stall the system.
 
-## 13. Kiểm thử client: đừng chỉ mock service method
+## 13. Testing the client: don't just mock service methods
 
-Kiểm thử HTTP client cần chứng minh **URI, method, headers, JSON schema, status, timeout và retry**. Unit test của service dùng mock client không thấy được lỗi thực tế khi serialize request hoặc đọc response.
+HTTP client tests must prove **URI, method, headers, JSON schema, status, timeout, and retry**. Service unit tests using a mocked client cannot catch real bugs when serializing requests or reading responses.
 
-### 13.1. RestClient với MockRestServiceServer
+### 13.1. RestClient with MockRestServiceServer
 
-Spring Test có thể gắn **MockRestServiceServer** vào **RestClient.Builder** để không phải gọi mạng thật. Ví dụ:
+Spring Test can bind **MockRestServiceServer** to **RestClient.Builder** without making real network calls. Example:
 
 ~~~java
 @Test
@@ -519,15 +519,15 @@ void restClientSendsExpectedRequestAndReadsJson() {
 }
 ~~~
 
-Ví dụ cần import JUnit, AssertJ và Spring Test MockRestServiceServer, các request matchers/response creators. **Đừng đưa bearer token thật vào assertion/log**; dùng token giả ở test hoặc xác nhận header tồn tại mà không hiển thị secret.
+The example requires importing JUnit, AssertJ, and Spring Test MockRestServiceServer, along with request matchers/response creators. **Do not put real bearer tokens in assertions/logs**; use fake tokens in tests or verify header presence without exposing secrets.
 
-Một test riêng phải trả **404 application/problem+json** và xác nhận **onStatus** tạo ProductNotFoundException; test khác trả 503, kiểm tra rằng retry policy (nếu cấu hình) được thực thi **đúng số lần**, không chỉ nuốt exception.
+A separate test must return **404 application/problem+json** and verify **onStatus** produces ProductNotFoundException; another test returns 503 and checks that the retry policy (if configured) executes the **exact number of times**, rather than just swallowing exceptions.
 
-### 13.2. HttpClient và WebClient với local mock HTTP server
+### 13.2. HttpClient and WebClient with a local mock HTTP server
 
-Với **JDK HttpClient** hoặc **WebClient**, dùng HTTP server giả lập như **OkHttp MockWebServer**, WireMock hoặc một server test nội bộ. Chọn port động, trả status/headers/body có kiểm soát và kiểm tra request thực được gửi.
+For **JDK HttpClient** or **WebClient**, use a mock HTTP server like **OkHttp MockWebServer**, WireMock, or an internal test server. Choose a dynamic port, return controlled statuses/headers/bodies, and inspect the actual sent request.
 
-Ví dụ ý tưởng với MockWebServer:
+Illustrative example with MockWebServer:
 
 ~~~java
 @Test
@@ -559,7 +559,7 @@ void jdkClientHandlesNotFound() throws Exception {
 }
 ~~~
 
-Dependency mock server là test-only; sử dụng URI loopback **chỉ trong test**, không cho phép URL bất kỳ trong production. Với WebClient, test bằng **StepVerifier**:
+The mock server dependency is test-only; use loopback URIs **only in tests**, never allow arbitrary URLs in production. For WebClient, test with **StepVerifier**:
 
 ~~~java
 StepVerifier.create(
@@ -568,59 +568,54 @@ StepVerifier.create(
     .verifyComplete();
 ~~~
 
-Trước test cần cấu hình mock server trả JSON phù hợp. **StepVerifier** phải subscribe vào Mono/Flux, vì không subscribe có thể không có HTTP request nào được gửi. Với SSE, mock server phát nhiều frame **id/event/data** và ngắt kết nối giữa chừng để test reconnect/cursor hoặc fallback.
+Before the test, configure the mock server to return matching JSON. **StepVerifier** must subscribe to the Mono/Flux, because without subscribing no HTTP request may be sent. For SSE, have the mock server emit multiple **id/event/data** frames and disconnect mid-stream to test reconnect/cursor or fallback.
 
-### 13.3. Ma trận kiểm thử chung
+### 13.3. Common testing matrix
 
-| Tình huống | Bằng chứng |
+| Scenario | Evidence |
 | --- | --- |
-| 200 JSON / 404 Problem Details | Đọc đúng DTO hoặc lỗi, kiểm tra Content-Type |
-| 204/304 | Không đọc body giả |
-| Timeout / reset | Phân loại lỗi, không dùng DTO mặc định |
-| 429/503 + Retry-After | Backoff và attempt/deadline giới hạn |
-| POST retry | Giữ nguyên Idempotency-Key và payload |
-| Token T1/T2, redirect host lạ | Không lộ credential giữa tenant/origin |
-| Body quá lớn, stream bị ngắt | Giới hạn memory, cancellation và reconnect |
-| Nhiều request đồng thời | Giới hạn concurrency, connection và thread |
-| Metrics/log | Không xuất token hoặc PII |
+| 200 JSON / 404 Problem Details | Reads expected DTO or error, verifies Content-Type |
+| 204/304 | Does not read a fake body |
+| Timeout / reset | Classifies error, does not use default DTO |
+| 429/503 + Retry-After | Bounded backoff and attempts/deadline |
+| POST retry | Preserves Idempotency-Key and payload |
+| Tokens T1/T2, foreign host redirect | No credential leak across tenants/origins |
+| Oversized body, interrupted stream | Memory limit, cancellation, and reconnect |
+| Many concurrent requests | Concurrency, connection, and thread limits |
+| Metrics/logs | No tokens or PII emitted |
 
-Khi đo hiệu năng, so **latency p95/p99, số socket, thread, memory, queue wait và throughput** dưới cùng workload; đừng kết luận dựa trên microbenchmark chỉ đo cú pháp gọi HTTP.
+When measuring performance, compare **p95/p99 latency, socket count, threads, memory, queue wait, and throughput** under the same workload; do not draw conclusions from microbenchmarks measuring only HTTP call syntax.
 
-## 14. Bài tập: chọn client cho ba tích hợp
+## 14. Exercise: choosing clients for three integrations
 
-Bạn xây dựng hệ thống đặt hàng Java:
+You are building a Java ordering system:
 
-- **Catalog:** Spring MVC đọc Catalog GET, kỳ vọng độ trễ thấp.
-- **Payment:** POST tạo payment intent; có thể mất response **sau commit**, cần chống tạo trùng.
-- **Delivery:** dashboard theo dõi SSE, có thể mất kết nối.
+- **Catalog:** Spring MVC reading Catalog GET, expecting low latency.
+- **Payment:** POST creating a payment intent; may lose response **after commit**, needs duplicate prevention.
+- **Delivery:** dashboard tracking SSE, may lose connection.
 
-Yêu cầu:
+Requirements:
 
-1. Chọn **HttpClient/RestClient/WebClient** cho từng mục theo stack, blocking, mức đồng thời, streaming và chi phí vận hành.
-2. Viết HTTP transcript GET Catalog 200/404 và POST Payment dùng **Idempotency-Key**.
-3. Cài một client với URI template, bearer token theo request, DTO, timeout, xử lý 404/429/503.
-4. Thiết kế **retry có deadline, backoff+jitter**, giữ nguyên key/payload; nêu cách đối soát khi payment timeout.
-5. Xử lý SSE bằng Flux và **Last-Event-ID + GET fallback**, không collectList vô hạn.
-6. Viết tối thiểu **8 HTTP tests**: success, status lỗi, timeout, retry, tenant, redirect, stream bị ngắt và giới hạn tải.
+1. Choose **HttpClient/RestClient/WebClient** for each item based on stack, blocking, concurrency, streaming, and operational cost.
+2. Write HTTP transcripts for Catalog GET 200/404 and Payment POST using **Idempotency-Key**.
+3. Implement one client with URI template, per-request bearer token, DTO, timeout, and 404/429/503 handling.
+4. Design **retry with deadline, backoff+jitter**, preserving key/payload; state how to reconcile on payment timeout.
+5. Process SSE using Flux and **Last-Event-ID + GET fallback**, without unbounded collectList.
+6. Write at least **8 HTTP tests**: success, error status, timeout, retry, tenant, redirect, interrupted stream, and load limit.
 
-**Sản phẩm:** bảng quyết định, mã Java/Spring, contract HTTP, chính sách timeout/retry/security, kết quả test và nhận xét hiệu năng.
+**Deliverables:** decision table, Java/Spring code, HTTP contract, timeout/retry/security policy, test results, and performance notes.
 
-## 15. Checklist trước khi đưa vào production
+## 15. Pre-production checklist
 
-- Client phù hợp với **mô hình thread hiện có**, không blocking event-loop.
-- Có **connect, read/response timeout** và tổng deadline; đặt connection/concurrency limit.
-- Base URL và path **được validate/encode**, không nhận arbitrary endpoint từ client.
-- TLS, OAuth2/Bearer, audience/scope, tenant và redirect policy đã được kiểm tra.
-- Dựa vào **status + Content-Type + schema**, không parse lỗi thành DTO thành công.
-- **404/409/429/503/timeout** có mapping và retry rule cụ thể.
-- **POST retry** chỉ khi có idempotency/business reference và cơ chế đối soát.
-- **SSE/file lớn** không tích lũy vô hạn, có cancellation/fallback.
-- Đã có mock HTTP tests, HTTP integration tests và kiểm thử security.
-- Có metrics theo endpoint, status và latency; log không chứa secrets.
+- Client fits the **existing thread model**, never blocking the event loop.
+- Has **connect, read/response timeout**, and overall deadline; sets connection/concurrency limits.
+- Base URL and path **are validated/encoded**, never accepting arbitrary endpoints from clients.
+- TLS, OAuth2/Bearer, audience/scope, tenant, and redirect policies have been verified.
+- Relies on **status + Content-Type + schema**, never parsing errors into success DTOs.
+- **404/409/429/503/timeout** have explicit mappings and retry rules.
+- **POST retry** only with idempotency/business reference and reconciliation mechanism.
+- **SSE/large files** do not accumulate unboundedly, with cancellation/fallback.
+- Mock HTTP tests, HTTP integration tests, and security tests are in place.
+- Metrics exist per endpoint, status, and latency; logs contain no secrets.
 
-**Kết luận:** **Java HttpClient** phù hợp nơi cần một HTTP client chuẩn JDK, độc lập Spring; **RestClient** là lựa chọn thực dụng cho phần lớn ứng dụng Spring MVC đồng bộ; **WebClient** có lợi khi hệ thống đã reactive hoặc cần pipeline nhiều I/O và streaming. Nhưng client nào cũng phải tuân **HTTP contract, timeout, security, idempotency và giới hạn tài nguyên**. Công cụ phù hợp nhất là công cụ giữ cho hệ thống đúng, dễ kiểm thử và vận hành được dưới tải thực tế.
-
-
-
-
-
+**Conclusion:** **Java HttpClient** fits where a standard JDK HTTP client independent of Spring is needed; **RestClient** is the pragmatic choice for most synchronous Spring MVC apps; **WebClient** pays off when the system is already reactive or needs multi-I/O pipelines and streaming. Still, any client must obey the **HTTP contract, timeouts, security, idempotency, and resource limits**. The right tool is the one that keeps the system correct, testable, and operable under real load.

@@ -1,73 +1,73 @@
-# Phân tách schema hoặc nguồn dữ liệu theo phạm vi người dùng
+# Isolating Schemas or Data Sources by User Scope
 
-> **Chương:** Bảo mật truy cập  
-> **Ngữ cảnh:** Ứng dụng Java sử dụng **JDBC** qua `DataSource`, `Connection`, `PreparedStatement`, `ResultSet` và transaction để truy cập dữ liệu quan hệ cho nhiều người dùng, tổ chức hoặc khách hàng (*tenant*). Ví dụ chính dùng Java 17+ và PostgreSQL; các cơ chế SQL như Row-Level Security và `search_path` là đặc thù DBMS.
+> **Chapter:** Access Security  
+> **Context:** Java applications using **JDBC** via `DataSource`, `Connection`, `PreparedStatement`, `ResultSet`, and transactions to access relational data for multiple users, organizations, or customers (*tenants*). Primary examples use Java 17+ and PostgreSQL; SQL mechanisms such as Row-Level Security and `search_path` are DBMS-specific.
 
-Một hệ thống quản lý tài liệu phục vụ nhiều công ty. Alice thuộc công ty A, Bob thuộc công ty B. Cả hai đều có tài liệu mang ID `42` theo hệ thống nội bộ của mình. Khi Alice gọi API tải tài liệu, làm sao đảm bảo SQL không lấy nhầm tài liệu của B? Nếu chương trình dùng pool JDBC, một connection từng phục vụ A có thể được cấp cho B; có cách nào bảo đảm trạng thái schema hoặc tenant cũ không bị giữ lại?
+A document management system serves multiple companies. Alice belongs to Company A, Bob belongs to Company B. Both have a document with internal ID `42`. When Alice calls the API to download a document, how do we guarantee the SQL does not mistakenly fetch Bob's document? If the program uses a JDBC pool, a connection that previously served A may be handed to B; is there a way to guarantee old schema or tenant state does not linger?
 
-Đây là bài toán **phân tách dữ liệu theo phạm vi truy cập** (*tenant isolation/data isolation*). Một phương án là dùng chung bảng rồi lọc bằng `tenant_id`. Phương án khác tạo **schema riêng** cho từng tenant. Một phương án nữa cấp **nguồn kết nối (`DataSource`) riêng** đến database hoặc tài khoản cơ sở dữ liệu tương ứng với tenant. Mỗi lựa chọn có chi phí vận hành và mức phòng vệ khác nhau; không có phép đổi `Connection.setSchema()` nào tự động thay thế bước kiểm tra phân quyền.
+This is the problem of **data isolation by access scope** (*tenant isolation / data isolation*). One approach uses shared tables filtered by `tenant_id`. Another creates a **separate schema** per tenant. A third provisions a **separate connection source (`DataSource`)** pointing to a database or database account corresponding to the tenant. Each option has different operational costs and defense strength; no `Connection.setSchema()` call automatically replaces authorization checks.
 
-Bài học tập trung vào việc kết hợp lựa chọn phân tách với **quyền sở hữu connection/transaction, tham số hóa SQL, cấu hình connection pool, quyền DBMS và kiểm thử truy cập chéo**. Mục tiêu không chỉ là truy vấn “đúng dữ liệu” trong trường hợp bình thường, mà còn **không truy cập nhầm khi thiếu tenant context, truyền sai ID, driver/pool tái sử dụng connection hoặc phát sinh lỗi giữa giao dịch**.
+This lesson focuses on combining the isolation model with **connection/transaction ownership, SQL parameterization, connection pool configuration, DBMS privileges, and cross-access testing**. The goal is not only querying "the right data" in the normal case, but **never accessing the wrong data when tenant context is missing, wrong IDs are passed, the driver/pool reuses connections, or errors occur mid-transaction**.
 
-## 1. Phân biệt người dùng, tenant, schema và DataSource
+## 1. Distinguishing User, Tenant, Schema, and DataSource
 
-Các khái niệm thường bị gộp làm một:
+These concepts are often conflated:
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 |---|---|---|
-| **Principal/người dùng** | Alice đã đăng nhập | Danh tính từ authentication |
-| **Tenant** | Công ty A hoặc workspace A | Phạm vi dữ liệu/đơn vị quản trị; một người có thể thuộc nhiều tenant |
-| **Authorization** | Alice có quyền đọc tài liệu của A | Quyết định được thực hiện sau khi xác thực danh tính |
-| **Schema** | `tenant_a.documents` | Namespace chứa bảng, view, function… bên trong database; không tự chứng minh cách ly quyền |
-| **Database** | Database riêng cho A | Đơn vị lưu trữ/logical database tùy DBMS |
-| **DataSource** | Một `javax.sql.DataSource` được cấu hình cho A | Factory cấp JDBC `Connection`; có thể có hoặc không có pool |
-| **Connection pool** | Pool giữ 10 connection đến database | Cơ chế tái sử dụng kết nối vật lý; **không tự đảm bảo tenant isolation** |
-| **Database role/user** | `app_a_reader` | Danh tính/quyền mà DBMS áp dụng cho SQL trên session |
+| **Principal / user** | Logged-in Alice | Identity from authentication |
+| **Tenant** | Company A or Workspace A | Data scope / administrative unit; one user may belong to multiple tenants |
+| **Authorization** | Alice has permission to read A's documents | Decision made after authenticating identity |
+| **Schema** | `tenant_a.documents` | Namespace holding tables, views, functions… inside a database; does not prove privilege isolation on its own |
+| **Database** | Dedicated database for A | Storage unit / logical database depending on DBMS |
+| **DataSource** | A `javax.sql.DataSource` configured for A | Factory issuing JDBC `Connection`s; may or may not be pooled |
+| **Connection pool** | Pool holding 10 connections to the database | Mechanism reusing physical connections; **does not automatically guarantee tenant isolation** |
+| **Database role/user** | `app_a_reader` | Identity/privileges enforced by the DBMS for SQL in a session |
 
-**Authentication trả lời “ai đang gọi?”; authorization trả lời “người này được vào phạm vi nào?”; isolation trả lời “SQL và DBMS ngăn dữ liệu phạm vi khác bị đọc/ghi bằng cách nào?”**
+**Authentication answers "who is calling?"; authorization answers "which scope may this person enter?"; isolation answers "how do SQL and the DBMS prevent data of other scopes from being read or modified?"**
 
-Đừng suy ra từ `userId` rằng mỗi người cần một database hoặc một pool riêng. Với hàng trăm nghìn người, cách này thường tạo số kết nối và đối tượng hạ tầng không thể quản lý. Phân tách thường được thiết kế **theo tenant/tổ chức/workspace**, còn quyền từng người được kiểm tra bên trong tenant bằng ACL, role hoặc policy của ứng dụng/database.
+Do not infer from `userId` that every individual needs a separate database or pool. With hundreds of thousands of users, that creates unmanageable numbers of connections and infrastructure objects. Isolation is usually designed **per tenant/organization/workspace**, while per-user rights are checked within the tenant via ACLs, roles, or application/database policies.
 
-### Quy tắc an toàn quan trọng nhất
+### Most Important Security Rule
 
-**Tenant ID dùng để định tuyến hoặc lọc dữ liệu phải đến từ ngữ cảnh đã xác thực và được kiểm tra quyền**, không được tin trực tiếp một query parameter như `?tenantId=...`.
+**The Tenant ID used to route or filter data must come from an authenticated and authorized context**, never directly trusted from a query parameter such as `?tenantId=...`.
 
-Nếu người dùng được phép chọn workspace trong request, backend phải xác minh người đó là thành viên có quyền với workspace ấy **trước khi lấy DataSource, chọn schema hoặc chạy SQL**. Sau đó truyền một định danh tenant đã được chấp thuận xuyên suốt use case.
+If users are allowed to select a workspace in a request, the backend must verify that the user is an authorized member of that workspace **before obtaining a DataSource, selecting a schema, or running SQL**. Then pass an approved tenant identifier throughout the use case.
 
-## 2. Các mô hình phân tách dữ liệu phổ biến
+## 2. Common Data Isolation Models
 
-| Mô hình | Tổ chức vật lý | Ưu điểm | Rủi ro và chi phí |
+| Model | Physical organization | Pros | Risks and costs |
 |---|---|---|---|
-| **Một bảng chung có `tenant_id`** | `documents(tenant_id, document_id, ...)` | Ít schema/pool, migration đơn giản, vận hành tập trung | Thiếu điều kiện tenant ở một SQL có thể gây lộ dữ liệu; cần RLS/chính sách bổ sung |
-| **Schema riêng theo tenant** | `tenant_a.documents`, `tenant_b.documents` cùng database | Namespace rõ ràng, có thể quản lý một phần quyền/schema độc lập | Phải chạy migration trên nhiều schema; `search_path`/pool state và quyền DB dễ cấu hình sai |
-| **Database riêng theo tenant** | `db_a`, `db_b` | Ranh giới quản trị/backup/resource rõ hơn tùy hạ tầng; có thể cấp user riêng | Nhiều database, migration, monitoring, backup và pool kết nối |
-| **Cluster/instance riêng cho nhóm tenant** | Nhóm A trên cluster 1, nhóm B trên cluster 2 | Phù hợp nhu cầu cách ly tài nguyên cao | Chi phí/độ phức tạp điều phối lớn, bài toán routing và failover |
-| **Lai/hybrid** | Tenant nhỏ dùng chung; tenant lớn ở database riêng | Cân bằng chi phí và yêu cầu cách ly | Di chuyển tenant, routing/version migration phức tạp hơn |
+| **Shared table with `tenant_id`** | `documents(tenant_id, document_id, ...)` | Fewer schemas/pools, simple migrations, centralized ops | Missing tenant filter in one SQL query leaks data; needs RLS/extra policies |
+| **Schema per tenant** | `tenant_a.documents`, `tenant_b.documents` in same DB | Clear namespaces, partial independence of schema/privileges | Must run migrations across many schemas; `search_path`/pool state and DB privileges are error-prone |
+| **Database per tenant** | `db_a`, `db_b` | Clearer admin/backup/resource boundaries depending on infra; separate users possible | Many databases, migrations, monitoring, backups, and connection pools |
+| **Dedicated cluster/instance per tenant group** | Group A on cluster 1, Group B on cluster 2 | Fits strict resource-isolation needs | High orchestration complexity/cost, routing and failover challenges |
+| **Hybrid** | Small tenants shared; large tenants in dedicated DBs | Balances cost and isolation needs | Tenant migration, routing, and version migrations are more complex |
 
-**Mức cô lập mạnh yếu không chỉ phụ thuộc tên mô hình.** Nếu tất cả tenant dùng chung một DB role có quyền `SELECT` trên mọi schema, một lỗi SQL hoặc lỗ hổng injection có thể vẫn đọc chéo dù bảng đã tách schema. Ngược lại, bảng chung có **Row-Level Security (RLS)** và quyền DB thích hợp có thể phòng thủ tốt hơn nhiều so với chỉ nhớ thêm `WHERE tenant_id = ?` trong ứng dụng.
+**Isolation strength does not depend solely on the model name.** If all tenants share a DB role with `SELECT` across all schemas, a SQL bug or injection can still read across tenants despite separate schemas. Conversely, a shared table with **Row-Level Security (RLS)** and proper DB privileges can defend far better than merely remembering to write `WHERE tenant_id = ?` in the application.
 
-Các tiêu chí lựa chọn còn bao gồm số tenant, dữ liệu/tenant, nhu cầu sao lưu/phục hồi độc lập, yêu cầu tuân thủ, khả năng chuyển vùng, độ trễ, chi phí migration, mức cô lập tài nguyên và mô hình vận hành hiện có.
+Selection criteria also include tenant count, data per tenant, independent backup/restore needs, compliance requirements, region portability, latency, migration cost, resource isolation needs, and existing operational models.
 
-## 3. Điểm cần chặn: từ request tới JDBC
+## 3. Where to Enforce: From Request to JDBC
 
-Một đường đi an toàn về mặt kiến trúc:
+An architecturally sound path:
 
 ```mermaid
 flowchart TD
-    A["HTTP request / message"] --> B["Authentication: xác định principal"]
-    B --> C["Authorization: kiểm tra tenant membership và quyền action"]
-    C --> D{"Tenant được cho phép?"}
-    D -->|Không| X["Từ chối trước khi truy cập DB"]
-    D -->|Có| E["Tạo AuthorizedTenantContext"]
-    E --> F["Chọn DataSource / schema / tenant predicate"]
-    F --> G["Một Connection cho use case/transaction"]
-    G --> H["PreparedStatement và ResultSet"]
-    H --> I["Commit / rollback và close"]
+    A["HTTP request / message"] --> B["Authentication: identify principal"]
+    B --> C["Authorization: verify tenant membership and action permission"]
+    C --> D{"Tenant permitted?"}
+    D -->|No| X["Reject before DB access"]
+    D -->|Yes| E["Create AuthorizedTenantContext"]
+    E --> F["Select DataSource / schema / tenant predicate"]
+    F --> G["One Connection for use case/transaction"]
+    G --> H["PreparedStatement and ResultSet"]
+    H --> I["Commit / rollback and close"]
 ```
 
-Không nên cho DAO tự đoán tenant bằng một thread-local có thể bị quên xóa hoặc lấy giá trị trực tiếp từ request. Cần **hợp đồng tường minh**: một thành phần đáng tin cậy xác định tenant, service sử dụng đúng tenant đó, DAO không nhận hai định danh tenant mâu thuẫn.
+Do not let DAOs guess the tenant from a thread-local that might be forgotten to be cleared, or take values directly from requests. Establish an **explicit contract**: a trusted component determines the tenant, the service uses that exact tenant, and the DAO never receives two conflicting tenant identifiers.
 
-Ví dụ khái niệm Java:
+Conceptual Java example:
 
 ```java
 record AuthorizedTenantContext(
@@ -75,7 +75,7 @@ record AuthorizedTenantContext(
     java.util.UUID principalId
 ) {}
 
-// Ví dụ ý tưởng: phương thức requireAccess phải kiểm tra quyền thật.
+// Conceptual example: requireAccess must perform real permission checks.
 AuthorizedTenantContext context =
     authorizationService.requireAccess(
         authenticatedPrincipal,
@@ -86,13 +86,13 @@ AuthorizedTenantContext context =
 documentService.create(context, newDocument);
 ```
 
-`authorizationService`, `authenticatedPrincipal` và `newDocument` ở đây là tên minh họa cho các thành phần của ứng dụng; chúng **không phải** class hoặc biến do JDBC cung cấp.
+`authorizationService`, `authenticatedPrincipal`, and `newDocument` here are illustrative names for application components; they are **not** JDBC-provided classes or variables.
 
-Một `AuthorizedTenantContext` chỉ có ý nghĩa bảo mật nếu **không được khởi tạo tùy tiện từ dữ liệu chưa xác thực**. Trong ứng dụng thật, giới hạn nơi tạo context và bắt buộc kiểm tra membership, role, trạng thái tenant và quyền đối với đối tượng cụ thể trước khi sử dụng.
+An `AuthorizedTenantContext` has security meaning only if it **cannot be arbitrarily instantiated from unverified data**. In real applications, restrict where the context can be created and enforce membership, role, tenant status, and object-level permission checks before use.
 
-## 4. Mô hình một bảng chung: khóa ghép và điều kiện tenant
+## 4. Shared-Table Model: Composite Keys and Tenant Predicates
 
-Giả sử hệ thống có một database PostgreSQL chung, mỗi tài liệu thuộc một tenant:
+Suppose the system has a shared PostgreSQL database where each document belongs to a tenant:
 
 ```sql
 CREATE SCHEMA app_data;
@@ -112,7 +112,7 @@ CREATE INDEX documents_by_tenant_created
     ON app_data.documents (tenant_id, created_at DESC, document_id);
 ```
 
-**Khóa chính ghép** cho phép cùng một `document_id` tồn tại ở hai tenant khác nhau, đồng thời tạo cách định danh không mơ hồ. Nếu có bảng con như `document_comments`, nên cân nhắc khóa ngoại bao gồm tenant:
+The **composite primary key** allows the same `document_id` to exist in two different tenants while ensuring unambiguous identification. With child tables such as `document_comments`, consider foreign keys including the tenant:
 
 ```sql
 CREATE TABLE app_data.document_comments (
@@ -127,45 +127,45 @@ CREATE TABLE app_data.document_comments (
 );
 ```
 
-Khóa ngoại ghép giúp ngăn một bản ghi comment của tenant A tham chiếu tài liệu của tenant B chỉ thông qua `document_id`. Ràng buộc ở DBMS bổ sung phòng vệ cho logic Java; nó không thay thế authorization đối với người đọc/ghi.
+The composite foreign key prevents a comment record in tenant A from referencing a document in tenant B via `document_id` alone. DBMS constraints supplement Java-layer defenses; they do not replace reader/writer authorization.
 
-### Câu SQL đúng phạm vi
+### Properly Scoped SQL Statements
 
 ```sql
--- Đọc một tài liệu mà tenant hiện tại được phép truy cập.
+-- Read a document the current tenant is allowed to access.
 SELECT document_id, title
 FROM app_data.documents
 WHERE tenant_id = ?
   AND document_id = ?;
 
--- Sửa đúng một hàng trong cùng tenant.
+-- Update exactly one row within the same tenant.
 UPDATE app_data.documents
 SET title = ?
 WHERE tenant_id = ?
   AND document_id = ?;
 
--- Xóa đúng một hàng trong tenant.
+-- Delete exactly one row within the tenant.
 DELETE FROM app_data.documents
 WHERE tenant_id = ?
   AND document_id = ?;
 ```
 
-**Mọi thao tác** đọc, update, delete, batch, join, export và aggregate phải tuân thủ ranh giới tenant. Các query `SELECT COUNT(*)` hoặc `SELECT EXISTS(...)` cũng có thể tiết lộ thông tin về tenant khác nếu thiếu điều kiện.
+**Every operation**—reads, updates, deletes, batches, joins, exports, and aggregates—must respect tenant boundaries. Queries like `SELECT COUNT(*)` or `SELECT EXISTS(...)` can also disclose information about other tenants if predicates are missing.
 
-Một thiết kế rủi ro:
+A risky design:
 
 ```sql
--- Sai: không xét tenant, có thể đọc hoặc sửa tài liệu tenant khác.
+-- Wrong: ignores tenant; may read or modify another tenant's document.
 SELECT document_id, title
 FROM app_data.documents
 WHERE document_id = ?;
 ```
 
-Ngay cả khi `document_id` là UUID ngẫu nhiên khó đoán, **không coi sự khó đoán là cơ chế authorization**. Hãy kiểm tra tenant/role và áp dụng ràng buộc trong DBMS.
+Even when `document_id` is a hard-to-guess random UUID, **never treat unpredictability as an authorization mechanism**. Check tenant/roles and enforce constraints in the DBMS.
 
-## 5. DAO JDBC với tenant predicate tường minh
+## 5. JDBC DAO with Explicit Tenant Predicates
 
-DAO sau nhận connection do caller sở hữu, bind giá trị bằng `PreparedStatement` và trả kết quả có phạm vi rõ ràng:
+The following DAO receives a caller-owned connection, binds values with `PreparedStatement`, and returns explicitly scoped results:
 
 ```java
 import java.sql.Connection;
@@ -259,27 +259,27 @@ final class DocumentDao {
 }
 ```
 
-Ví dụ sử dụng **PostgreSQL JDBC** để bind và đọc kiểu `UUID` bằng `setObject`/`getObject(..., UUID.class)`. Khả năng mapping kiểu vendor phải được kiểm chứng trên driver mục tiêu; với DBMS lưu UUID dưới `CHAR/BINARY`, cách bind có thể khác.
+This example uses **PostgreSQL JDBC** to bind and read `UUID` types with `setObject`/`getObject(..., UUID.class)`. Vendor type mapping must be verified on the target driver; for DBMSs storing UUIDs as `CHAR/BINARY`, binding may differ.
 
-DAO **không** tự `getConnection()` khi được service truyền connection cho transaction chung; không gọi `commit()`, `rollback()` hoặc `close()` connection của caller. DAO chỉ đóng statement/result set do nó tạo.
+The DAO **does not** call `getConnection()` itself when given a connection by the service for a shared transaction; it never calls `commit()`, `rollback()`, or `close()` on the caller's connection. The DAO closes only the statements/result sets it creates.
 
-**Không được hiểu `0` hàng cập nhật là “chắc chắn tài liệu không tồn tại”.** Với chính sách RLS, một hàng thuộc tenant khác có thể bị che và trông như không tồn tại. API nên trả thông báo phù hợp hợp đồng bảo mật, tránh tiết lộ sự tồn tại của bản ghi ở tenant khác.
+**Do not interpret `0` updated rows as "the document definitely does not exist."** With RLS policies, a row belonging to another tenant may be hidden and appear non-existent. The API should return a message aligned with the security contract, avoiding disclosing the existence of records in other tenants.
 
-## 6. Tăng phòng vệ bằng PostgreSQL Row-Level Security
+## 6. Strengthening Defense with PostgreSQL Row-Level Security
 
-Điều kiện `tenant_id = ?` phụ thuộc từng câu SQL của ứng dụng. Một lỗi lập trình trong một query mới có thể làm lộ dữ liệu. PostgreSQL hỗ trợ **Row-Level Security (RLS)** để DBMS áp dụng policy theo hàng, bổ sung lớp phòng thủ.
+A `tenant_id = ?` predicate depends on every application SQL statement. One coding mistake in a new query can leak data. PostgreSQL supports **Row-Level Security (RLS)** so the DBMS enforces row-level policies as an added layer of defense.
 
-Ví dụ chính sách: database chỉ cho phép thao tác trên hàng có `tenant_id` trùng với tenant context được thiết lập trong transaction.
+Example policy: the database allows operations only on rows whose `tenant_id` matches the tenant context set in the transaction.
 
-### 6.1. Bật RLS và khai báo policy
+### 6.1. Enabling RLS and Declaring the Policy
 
-Giả định hạ tầng đã tạo role ứng dụng **`app_runtime` không sở hữu bảng, không có `BYPASSRLS`, không phải superuser**. Việc tạo role và cấp quyền đăng nhập được quản lý ở bước provisioning, không thực hiện trong mỗi request.
+Assume infrastructure created an application role **`app_runtime` that does not own tables, lacks `BYPASSRLS`, and is not a superuser**. Role creation and login provisioning are handled at provisioning time, not per request.
 
 ```sql
 ALTER TABLE app_data.documents ENABLE ROW LEVEL SECURITY;
 
--- Buộc cả table owner thông thường cũng áp dụng RLS.
--- Superuser / role BYPASSRLS vẫn là ngoại lệ theo PostgreSQL.
+-- Force regular table owners to also be subject to RLS.
+-- Superuser / BYPASSRLS roles remain exceptions per PostgreSQL.
 ALTER TABLE app_data.documents FORCE ROW LEVEL SECURITY;
 
 CREATE POLICY document_tenant_isolation
@@ -302,40 +302,40 @@ GRANT SELECT, INSERT, UPDATE, DELETE
 ON app_data.documents TO app_runtime;
 ```
 
-Giải thích:
+Explanation:
 
-- `USING` lọc các hàng ứng dụng được **nhìn thấy/được thao tác**, tùy loại câu SQL.
-- `WITH CHECK` giới hạn dữ liệu **được chèn hoặc trạng thái mới sau UPDATE**, không cho chuyển hàng sang tenant khác ngoài policy.
-- `current_setting('app.tenant_id', true)` lấy biến context của PostgreSQL; tham số `true` cho phép trả `NULL` khi setting không tồn tại.
-- `NULLIF(..., '')::UUID` tránh lỗi ép kiểu khi một transaction-local setting đã kết thúc và PostgreSQL trả chuỗi rỗng trong một số trường hợp. Nếu setting vắng/NULL, so sánh với tenant UUID không đúng, nên không mở quyền.
-- `FORCE ROW LEVEL SECURITY` giúp giảm nguy cơ owner vô tình bỏ qua policy, nhưng không thay thế nguyên tắc dùng role runtime không sở hữu bảng.
-- **RLS là chính sách bổ sung cho quyền bảng**. Runtime role vẫn cần `GRANT` phù hợp, và không được có quyền quản trị giúp vô hiệu hóa policy.
+- `USING` filters which rows the application can **see / operate on**, depending on statement type.
+- `WITH CHECK` restricts data **inserted or new state after UPDATE**, preventing moving a row to another tenant outside the policy.
+- `current_setting('app.tenant_id', true)` fetches PostgreSQL's context variable; `true` allows returning `NULL` when the setting is unset.
+- `NULLIF(..., '')::UUID` prevents cast errors when a transaction-local setting has ended and PostgreSQL returns an empty string in certain cases. If the setting is absent/NULL, comparing against tenant UUID does not succeed, so no access opens.
+- `FORCE ROW LEVEL SECURITY` reduces the risk of an owner accidentally bypassing policy, yet does not replace using a non-owner runtime role.
+- **RLS is a policy layered on top of table privileges.** The runtime role still needs appropriate `GRANT`s and must not hold admin rights that disable policies.
 
-Để kiểm thử không có context, dùng đúng role runtime trong transaction thử nghiệm. Nếu không thiết lập tenant, query `SELECT` sẽ không thấy hàng theo policy trên; thao tác chèn hàng không khớp policy bị từ chối. Không tự kiểm thử bằng superuser hoặc role có `BYPASSRLS`, vì chúng không phản ánh ranh giới ứng dụng.
+To test missing context, use the actual runtime role inside a test transaction. With no tenant set, `SELECT` sees no rows per the policy above; inserting a row not matching the policy is rejected. Never test solely with a superuser or `BYPASSRLS` role, as they do not reflect application boundaries.
 
-### RLS với biến do ứng dụng đặt có giới hạn bảo mật
+### RLS with Application-Set Variables Has Security Limits
 
-**Biến `app.tenant_id` không phải một bằng chứng xác thực do PostgreSQL tự tạo.** Nếu kẻ tấn công có khả năng chạy SQL tùy ý dưới cùng role `app_runtime`, họ có thể thử đổi biến context bằng SQL và đọc tenant khác. Vì vậy:
+**The `app.tenant_id` variable is not a PostgreSQL-generated authentication proof.** If an attacker can run arbitrary SQL under the same `app_runtime` role, they can attempt changing the context variable via SQL and reading another tenant. Therefore:
 
-1. **Tenant context phải xuất phát từ authorization tin cậy**, không từ input chưa xác thực.
-2. Dùng `PreparedStatement` với tham số hóa và không ghép SQL tùy ý.
-3. Runtime role có quyền tối thiểu; không cấp quyền DDL/`BYPASSRLS`/owner không cần thiết.
-4. Nếu threat model đòi cách ly ngay cả khi code SQL của ứng dụng bị lạm dụng, cân nhắc **DB role/credential tách tenant hoặc database riêng**; custom setting của cùng một DB role không tự đáp ứng ranh giới này.
-5. Với dữ liệu cực kỳ nhạy cảm, xây chính sách đầy đủ cho bảng con, view, function `SECURITY DEFINER`, export và quyền chạy routine; chỉ bật RLS trên một bảng chưa đủ.
+1. **Tenant context must originate from trusted authorization**, never untrusted input.
+2. Use `PreparedStatement` with parameterization and never concatenate arbitrary SQL.
+3. Keep the runtime role least-privilege; do not grant unneeded DDL/`BYPASSRLS`/owner rights.
+4. If the threat model demands isolation even if application SQL code is abused, consider **separate DB roles/credentials per tenant or separate databases**; a custom setting on a shared DB role does not establish that boundary alone.
+5. For highly sensitive data, build complete policies covering child tables, views, `SECURITY DEFINER` functions, exports, and routine execution rights; enabling RLS on a single table is not enough.
 
-## 7. Thiết lập tenant context trong transaction JDBC đúng cách
+## 7. Setting Tenant Context Properly in a JDBC Transaction
 
-Với PostgreSQL, có thể đặt context **chỉ trong transaction hiện tại** qua `set_config(name, value, is_local=true)`. Điều này tốt hơn việc đặt một biến session kéo dài qua nhiều lần mượn connection, vì connection pool có thể tái sử dụng physical connection cho tenant tiếp theo.
+In PostgreSQL, context can be set **only for the current transaction** via `set_config(name, value, is_local=true)`. This is superior to a session variable persisting across connection borrows, since a connection pool can reuse a physical connection for the next tenant.
 
-Tuy nhiên, `is_local=true` chỉ có ý nghĩa dự kiến khi có transaction rõ ràng. Do đó trình tự bắt buộc trong ví dụ là:
+However, `is_local=true` only behaves as intended inside an explicit transaction. Thus the mandatory sequence in the example is:
 
-1. Service nhận **tenant đã được authorization chấp thuận**.
-2. Mượn một `Connection`.
-3. `setAutoCommit(false)` trước khi chạy câu SQL thiết lập context.
-4. Gọi `SELECT set_config('app.tenant_id', ?, true)` **trên connection đó**.
-5. Gọi nhiều DAO với **chính connection đó**.
-6. Commit hoặc rollback. PostgreSQL tự kết thúc phạm vi transaction-local setting.
-7. Đóng/hoàn trả connection về pool, không giữ reference dùng lại.
+1. Service receives an **authorization-approved tenant**.
+2. Borrow a `Connection`.
+3. `setAutoCommit(false)` before running the SQL setting context.
+4. Execute `SELECT set_config('app.tenant_id', ?, true)` **on that connection**.
+5. Invoke multiple DAOs with **that exact connection**.
+6. Commit or roll back. PostgreSQL automatically ends the transaction-local setting scope.
+7. Close/return the connection to the pool without retaining references for reuse.
 
 ```java
 import java.sql.Connection;
@@ -369,8 +369,8 @@ public final class TenantJdbc {
         Objects.requireNonNull(work, "work");
 
         try (Connection connection = dataSource.getConnection()) {
-            // Phương thức này chủ động sở hữu transaction JDBC local.
-            // Không nhận connection đã tham gia transaction của caller.
+            // This method explicitly owns the local JDBC transaction.
+            // It does not accept a connection already in a caller transaction.
             if (!connection.getAutoCommit()) {
                 throw new SQLException("Expected an idle auto-commit connection");
             }
@@ -402,7 +402,7 @@ public final class TenantJdbc {
                 throw failure;
 
             } finally {
-                // Không bật autoCommit khi rollback không rõ kết quả.
+                // Do not re-enable autoCommit when rollback outcome is uncertain.
                 if (transactionEnded) {
                     try {
                         connection.setAutoCommit(true);
@@ -439,13 +439,13 @@ public final class TenantJdbc {
 }
 ```
 
-Gọi DAO trong scope đã được cấp quyền:
+Calling the DAO inside the authorized scope:
 
 ```java
 DocumentDao dao = new DocumentDao();
 TenantJdbc tenantJdbc = new TenantJdbc(dataSource);
 
-// authorizedTenantId phải được xác minh ở authorization layer.
+// authorizedTenantId must be verified at the authorization layer.
 Optional<DocumentSummary> document =
     tenantJdbc.inTenantTransaction(
         authorizedTenantId,
@@ -455,43 +455,43 @@ Optional<DocumentSummary> document =
     );
 ```
 
-Đoạn gọi giả định `authorizedTenantId` và `requestedDocumentId` đã được xác định từ ngữ cảnh/đầu vào phù hợp; chỉ `authorizedTenantId` bắt buộc là kết quả đã qua authorization. Để thực hiện `INSERT`, callback cũng nhận connection đó và gọi `dao.insert(...)` rồi trở về; `TenantJdbc` sẽ commit nếu toàn bộ callback thành công.
+The call snippet assumes `authorizedTenantId` and `requestedDocumentId` come from appropriate context/input; only `authorizedTenantId` must be the output of authorization. To perform an `INSERT`, the callback also receives that connection, calls `dao.insert(...)`, and returns; `TenantJdbc` commits if the entire callback succeeds.
 
-**Phạm vi áp dụng:** `TenantJdbc` dành cho JDBC local transaction khi service tự làm chủ `Connection`. Trong Spring/JTA hoặc môi trường container-managed transaction, phải dùng transaction manager/connection tham gia đúng transaction của framework; không tự gọi `dataSource.getConnection()` và `commit()` như một transaction độc lập.
+**Scope of applicability:** `TenantJdbc` is for local JDBC transactions where the service owns the `Connection`. In Spring/JTA or container-managed transaction environments, use the framework's transaction manager and transaction-participating connection; do not call `dataSource.getConnection()` and `commit()` as an independent transaction.
 
-### Vì sao không dùng `SET app.tenant_id = 'A'` trên connection pooled?
+### Why Not Use `SET app.tenant_id = 'A'` on Pooled Connections?
 
-Một biến **session-level** có thể còn tồn tại sau `Connection.close()` nếu pool không reset chính biến tùy biến đó. Request của B có thể mượn lại physical connection của A và nhìn thấy context A nếu code quên đặt context hoặc đặt thất bại.
+A **session-level** variable can persist after `Connection.close()` if the pool does not reset that custom variable. Request B might borrow A's physical connection and see A's context if code forgets to set context or setting fails.
 
-Với `set_config(..., true)` trong explicit transaction, PostgreSQL giới hạn giá trị trong transaction; khi commit/rollback, giá trị local hết hiệu lực. Dù vậy **đừng biến điều đó thành bảo đảm mọi thuộc tính session đều được pool reset**: `setSchema()`, `search_path`, role và session variables khác có thể có quy tắc khác. Kiểm thử reuse connection và luôn **fail closed** khi không có tenant context.
+With `set_config(..., true)` inside an explicit transaction, PostgreSQL scopes the value to the transaction; on commit/rollback, the local value expires. Still, **do not treat that as a guarantee that all session attributes are reset by the pool**: `setSchema()`, `search_path`, roles, and other session variables may follow different rules. Test connection reuse and always **fail closed** when tenant context is absent.
 
-### Nếu rollback hoặc close cũng thất bại?
+### What If Rollback or Close Also Fails?
 
-Khi một DAO ném `SQLException`, mã trên cố rollback và giữ lỗi rollback dưới dạng `suppressed`. Nếu rollback thất bại, nó **không bật lại auto-commit**, vì đổi từ false sang true có thể xác nhận transaction đang còn mở. Connection được đóng/trả về pool theo implementation; pool phải loại bỏ hoặc reset connection lỗi đúng chính sách.
+When a DAO throws `SQLException`, the code above attempts rollback and attaches any rollback error via `suppressed`. If rollback fails, it **does not re-enable auto-commit**, because flipping false to true can commit an open transaction. The connection is closed/returned to the pool per implementation; the pool must discard or reset broken connections per policy.
 
-Nếu `commit()` lỗi gần lúc database đã xử lý, kết quả có thể **không rõ**, bất kể rollback sau đó báo gì. Các thao tác ghi nên dùng request/document ID ổn định và đối soát với một connection mới trước khi retry. Việc set tenant context đúng không thay thế thiết kế idempotency.
+If `commit()` fails close to database execution, the outcome may be **indeterminate**, regardless of what rollback subsequently reports. Write operations should use stable request/document IDs and reconcile via a fresh connection before retrying. Setting tenant context properly does not replace idempotency design.
 
-## 8. RLS không phải là cách duy nhất ngăn truy cập chéo
+## 8. RLS Is Not the Only Way to Prevent Cross-Tenant Access
 
-Một mô hình nhiều lớp thường tốt hơn một lớp đơn độc:
+A multi-layered model is usually stronger than a single layer alone:
 
-| Lớp | Ví dụ | Phòng ngừa gì? |
+| Layer | Example | What does it prevent? |
 |---|---|---|
-| Authentication | Xác nhận principal | Ngăn truy cập ẩn danh/giả danh ở tầng ứng dụng |
-| Authorization | Kiểm tra principal có quyền vào tenant và tài liệu | Ngăn người dùng tự chọn tenant khác |
-| Tenant predicate | `WHERE tenant_id = ?` trong SQL | Tránh thao tác nhầm khi viết DAO đúng hợp đồng |
-| Composite PK/FK | `(tenant_id, document_id)` | Ngăn tham chiếu dữ liệu chéo tenant ở quan hệ bảng |
-| RLS | PostgreSQL `USING`/`WITH CHECK` | Chặn một số truy vấn thiếu tenant filter |
-| DB role/GRANT | Role runtime ít quyền, không `BYPASSRLS` | Thu hẹp phạm vi SQL được phép chạy |
-| Routing riêng | Pool/DB credential riêng mỗi tenant | Củng cố ranh giới khi cần cách ly hạ tầng/role |
-| Audit/test/observability | Test Alice/A và Bob/B, log tenant ID | Phát hiện regression và sự cố truy cập chéo |
+| Authentication | Verify principal | Prevents anonymous/spoofed access at application layer |
+| Authorization | Check principal has access to tenant and document | Prevents users from picking another tenant |
+| Tenant predicate | `WHERE tenant_id = ?` in SQL | Avoids accidental operations when DAO follows contract |
+| Composite PK/FK | `(tenant_id, document_id)` | Prevents cross-tenant references in table relationships |
+| RLS | PostgreSQL `USING`/`WITH CHECK` | Blocks some queries missing tenant filters |
+| DB role/GRANT | Low-privilege runtime role, no `BYPASSRLS` | Narrows allowed SQL scope |
+| Separate routing | Separate pool/DB credentials per tenant | Strengthens boundaries when infra/role isolation is needed |
+| Audit/test/observability | Alice/A and Bob/B tests, log tenant IDs | Detects regressions and cross-access incidents |
 
-RLS thường áp dụng theo bảng, vì vậy phải rà soát **các bảng mới, view, function, routine, join và đường xuất dữ liệu**. Một view hoặc function có quyền nâng cao có thể thay đổi ngữ nghĩa security theo DBMS và cấu hình; kiểm thử bằng đúng role runtime, không chỉ bằng role owner.
+RLS typically applies per table, so audit **new tables, views, functions, routines, joins, and export paths**. A view or function with elevated privileges can alter security semantics per DBMS and configuration; test with the actual runtime role, not just the owner role.
 
-Khi join hai bảng có `tenant_id`, cần bảo đảm điều kiện join mang cả tenant:
+When joining two tables that both have `tenant_id`, ensure the join condition includes the tenant too:
 
 ```sql
--- Giả sử bảng document_comments có tenant_id và document_id.
+-- Assume document_comments has tenant_id and document_id.
 SELECT d.document_id, d.title, c.comment_id, c.content
 FROM app_data.documents AS d
 JOIN app_data.document_comments AS c
@@ -501,11 +501,11 @@ WHERE d.tenant_id = ?
   AND d.document_id = ?;
 ```
 
-Việc chỉ join bằng `document_id` có thể ghép nhầm dữ liệu khi ID chỉ duy nhất **trong từng tenant**, kể cả khi query chính đã lọc theo tenant. Chính sách RLS cũng cần được triển khai cho `document_comments` thay vì giả định policy trên bảng cha tự bảo vệ bảng con.
+Joining on `document_id` alone can mismatch rows when IDs are only unique **within each tenant**, even if the main query filters by tenant. RLS policies must also be deployed on `document_comments` rather than assuming a parent table's policy automatically protects child tables.
 
-## 9. Mô hình schema riêng theo tenant
+## 9. Schema-Per-Tenant Model
 
-Nếu mỗi tenant có schema riêng, database có thể tổ chức:
+If each tenant has its own schema, the database can be organized as:
 
 ```text
 database: multi_tenant_app
@@ -519,10 +519,10 @@ database: multi_tenant_app
         └── schema_migrations
 ```
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
--- Thực hiện ở bước provisioning/migration, không làm mỗi request.
+-- Run at provisioning/migration time, never per request.
 CREATE SCHEMA tenant_alpha;
 CREATE SCHEMA tenant_beta;
 
@@ -537,11 +537,11 @@ CREATE TABLE tenant_beta.documents (
 );
 ```
 
-Ưu điểm là tên bảng tách theo namespace, có thể dùng chính sách quyền khác nhau và hỗ trợ một số tác vụ sao lưu/migration theo schema. Nhưng **schema không mặc nhiên là ranh giới bảo mật**: quyền `USAGE` trên schema và quyền đọc/ghi bảng do DB role quyết định. Nếu role ứng dụng có toàn quyền trên `tenant_alpha` lẫn `tenant_beta`, một câu SQL đủ quyền vẫn có thể truy cập cả hai bằng tên đầy đủ.
+Advantages include separating table names by namespace, allowing distinct permission policies, and supporting certain schema-level backup/migration workflows. However, **a schema is not inherently a security boundary**: `USAGE` on schemas and table read/write rights are governed by DB roles. If the application role has full access on both `tenant_alpha` and `tenant_beta`, a sufficiently privileged SQL query can still access both via qualified names.
 
-### 9.1. Hai cách chọn schema từ JDBC
+### 9.1. Two Ways to Select a Schema from JDBC
 
-**Cách 1 — viết tên schema đầy đủ trong SQL** sau khi tra cứu từ một registry đáng tin cậy:
+**Approach 1 — write the schema-qualified name in SQL** after looking it up from a trusted registry:
 
 ```java
 import java.sql.Connection;
@@ -551,8 +551,8 @@ import java.sql.SQLException;
 import java.util.regex.Pattern;
 
 static String safeTenantSchema(String schemaFromRegistry) {
-    // Policy minh họa: chỉ tên đã được hệ thống cấp phát.
-    // Validation cú pháp KHÔNG thay thế kiểm tra tenant ownership.
+    // Illustrative policy: only system-allocated names.
+    // Syntax validation does NOT replace tenant ownership checks.
     if (schemaFromRegistry == null ||
         !Pattern.matches("tenant_[a-z0-9_]{1,50}", schemaFromRegistry)) {
         throw new IllegalArgumentException("Invalid schema name");
@@ -568,8 +568,8 @@ static String readTitle(
 
     String schema = safeTenantSchema(trustedSchema);
 
-    // PostgreSQL identifier được quote. schema chỉ tới từ registry
-    // của tenant đã được authorization chấp thuận.
+    // PostgreSQL identifier quoted. schema comes only from registry
+    // of an authorization-approved tenant.
     String sql = "SELECT title FROM \"" + schema
         + "\".documents WHERE document_id = ?";
 
@@ -583,66 +583,66 @@ static String readTitle(
 }
 ```
 
-**Không dùng tên schema do client gửi trực tiếp.** `PreparedStatement` không cho phép bind identifier như tên bảng/schema bằng dấu `?`. Điều kiện regex ở trên chỉ giúp tránh cú pháp identifier nguy hiểm; **authorization và mapping tenant → schema trong registry mới xác định schema nào hợp lệ đối với request**. Một registry đáng tin cậy cũng phải cấm schema hệ thống, tên trùng và cấu hình bị sửa trái phép.
+**Never use a client-supplied schema name directly.** `PreparedStatement` does not allow binding identifiers such as table/schema names with `?`. The regex check above only avoids dangerous identifier syntax; **authorization and the tenant → schema mapping in the registry determine which schema is valid for the request**. A trusted registry must also forbid system schemas, duplicate names, and unauthorized config mutations.
 
-**Cách 2 — thay đổi schema/search path của connection** bằng API `Connection.setSchema(String)` khi driver hỗ trợ:
+**Approach 2 — change the connection's schema/search path** using `Connection.setSchema(String)` where supported by the driver:
 
 ```java
-// Minh họa riêng phần thao tác trạng thái connection.
-// Không dùng độc lập như một phương thức transaction hoàn chỉnh.
+// Illustrates only connection-state manipulation.
+// Not a standalone complete transaction method.
 String original = connection.getSchema();
 
 try {
     connection.setSchema(trustedSchemaFromAuthorizedRegistry);
-    // Chỉ thực hiện SQL sau khi đã kiểm tra quyền tenant.
+    // Execute SQL only after tenant permissions are verified.
 } finally {
     connection.setSchema(original);
 }
 ```
 
-**Rủi ro của cách 2:** trạng thái schema là **trạng thái connection/session**, có thể bị giữ lại khi pooled physical connection được tái sử dụng, tùy driver/pool. `setSchema()` có thể không được hỗ trợ hoặc ánh xạ khác nhau theo DBMS. Câu `setSchema(original)` trong `finally` cũng có thể lỗi và che lỗi SQL đầu tiên nếu không quản lý suppressed exception.
+**Risks of Approach 2:** schema state is **connection/session state**, which can linger when a pooled physical connection is reused, depending on driver/pool. `setSchema()` may be unsupported or map differently across DBMSs. Calling `setSchema(original)` in `finally` can also fail and mask the primary SQL exception unless suppressed exceptions are managed.
 
-Nếu dùng cách 2, service phải quản lý toàn bộ ranh giới:
+If using Approach 2, the service must manage the entire boundary:
 
-1. Xác minh tenant và schema từ registry.
-2. Lưu schema ban đầu trên connection mới mượn.
-3. Đặt schema rồi chạy SQL trong scope chỉ dành cho tenant đó.
-4. Hoàn tất transaction, phục hồi schema trước khi trả connection.
-5. Nếu không thể phục hồi hoặc connection hỏng, **không tiếp tục dùng handle**, để pool loại bỏ/reset theo chính sách.
-6. Kiểm thử chính xác DBMS/driver/pool để bảo đảm không có trạng thái schema cũ rò sang request mới.
+1. Verify tenant and schema from the registry.
+2. Save the initial schema on the newly borrowed connection.
+3. Set the schema and run SQL within a scope dedicated strictly to that tenant.
+4. Complete the transaction and restore the schema before returning the connection.
+5. If restoration fails or the connection is broken, **stop using the handle** so the pool discards/resets it per policy.
+6. Test against the exact DBMS/driver/pool to ensure no old schema state leaks to new requests.
 
-**Không dùng `setSchema` như một “kiểm tra quyền”.** Database vẫn áp dụng quyền của role kết nối; nếu role có thể truy cập schema khác qua tên đầy đủ hoặc thay đổi `search_path`, đây chỉ là cách chọn namespace mặc định.
+**Never treat `setSchema` as an "authorization check."** The database still applies the connected role's privileges; if the role can access other schemas via qualified names or alter `search_path`, this merely picks a default namespace.
 
-### 9.2. `search_path` và tên đối tượng không đầy đủ
+### 9.2. `search_path` and Unqualified Object Names
 
-Với PostgreSQL, `search_path` ảnh hưởng cách phân giải tên bảng, function và một số đối tượng không có schema prefix. Nếu cho người dùng tác động vào `search_path` hoặc một schema nơi họ có quyền tạo object, câu SQL dùng tên không đủ điều kiện có thể bị phân giải sang đối tượng không mong muốn.
+In PostgreSQL, `search_path` affects resolution of unqualified table, function, and object names. If users can influence `search_path` or a schema where they hold object-creation rights, SQL using unqualified names can resolve to unintended objects.
 
-Khi xây ranh giới bảo mật, ưu tiên:
+When building security boundaries, prefer:
 
-- Không cấp quyền `CREATE` trong schema dùng làm đường tìm kiếm cho runtime role khi không cần.
-- Không lấy `search_path` từ input client.
-- Cân nhắc **schema-qualified SQL** cho các đối tượng quan trọng.
-- Kiểm tra các function có quyền nâng cao (`SECURITY DEFINER`), vì cách phân giải object có thể ảnh hưởng đường thực thi có đặc quyền.
-- Kiểm thử hành vi sau khi trả connection về pool và khi một request thiếu tenant context.
+- Never granting `CREATE` on schemas in the search path to runtime roles unnecessarily.
+- Never taking `search_path` from client input.
+- Considering **schema-qualified SQL** for critical objects.
+- Auditing functions with elevated privileges (`SECURITY DEFINER`), since object resolution can affect privileged execution paths.
+- Testing behavior after returning a connection to the pool and when a request lacks tenant context.
 
-## 10. Mô hình DataSource hoặc database riêng theo tenant
+## 10. Separate DataSource or Database per Tenant Model
 
-Khi tenant cần database/credential riêng, ứng dụng có thể có một **bộ định tuyến DataSource** (*DataSource router*):
+When tenants need dedicated databases/credentials, the application can use a **DataSource router**:
 
 ```mermaid
 flowchart TD
     A["Authenticated + AuthorizedTenantContext"] --> B["TenantDataSourceRouter"]
-    B --> C{"Tenant ID được phép"}
+    B --> C{"Permitted Tenant ID"}
     C -->|A| D["DataSource A / Pool A"]
     C -->|B| E["DataSource B / Pool B"]
-    C -->|Không được cấu hình| F["Fail closed"]
+    C -->|Unconfigured| F["Fail closed"]
     D --> G["Database/role A"]
     E --> H["Database/role B"]
 ```
 
-Mã nghiệp vụ không tự chế URL database từ `tenantId`. Bootstrap/provisioning tạo những `DataSource` đã được cấu hình sẵn và router tra cứu theo ID tenant **đã qua authorization**.
+Business code must never synthesize database URLs from `tenantId`. Bootstrap/provisioning creates preconfigured `DataSource`s and the router looks them up by an **authorized** tenant ID.
 
-### 10.1. Ví dụ router đơn giản
+### 10.1. Simple Router Example
 
 ```java
 import java.util.Map;
@@ -672,7 +672,7 @@ public final class TenantDataSourceRouter {
 }
 ```
 
-Sử dụng ở service:
+Usage in a service:
 
 ```java
 DataSource selected =
@@ -686,236 +686,236 @@ try (Connection connection = selected.getConnection();
     ps.setObject(1, requestedDocumentId);
 
     try (ResultSet rs = ps.executeQuery()) {
-        // Map kết quả và đóng resource khi còn trong scope.
+        // Map results and close resources while still in scope.
     }
 }
 ```
 
-Mã này giả định **mỗi DataSource được nối tới database chỉ chứa dữ liệu được cấp cho tenant tương ứng**, hoặc ít nhất role của pool đã bị giới hạn vào đúng phạm vi tenant. Nếu hai DataSource cùng trỏ tới database và role có toàn quyền trên mọi tenant, việc chọn router đúng **chưa tạo ra ranh giới DBMS mạnh**.
+This code assumes **each `DataSource` connects to a database holding only data provisioned for that tenant**, or at least the pool's role is restricted to that exact tenant scope. If two `DataSource`s point to the same database and role with full privileges across all tenants, selecting the right router entry **does not yet establish a strong DBMS boundary**.
 
-Điểm lưu ý: `forAuthorizedTenant` được đặt tên theo contract, nhưng method **không tự xác thực người dùng**. Caller phải kiểm tra quyền trước đó và truyền đúng tenant; không coi tên method là kiểm soát truy cập.
+Note: `forAuthorizedTenant` is named after its contract, yet the method **does not authenticate users itself**. Callers must verify permissions beforehand and pass the right tenant; never mistake a method name for access control.
 
-### 10.2. Chi phí pool khi có nhiều DataSource
+### 10.2. Pool Cost with Many DataSources
 
-Nếu mỗi tenant có một pool riêng, tổng số connection có thể tăng rất nhanh:
+If each tenant has a dedicated pool, total connections can grow rapidly:
 
 ```text
-Số tenant hoạt động        = 200
+Active tenants             = 200
 Maximum pool size / tenant = 10
-Tổng slot tối đa           = 2.000
+Maximum total slots        = 2,000
 ```
 
-Nếu có nhiều instance ứng dụng, con số cấu hình tổng còn phải nhân theo số instance. Ngay cả khi idle pool không mở đủ tối đa, **giới hạn và vòng đời connection vẫn cần quản lý**. Không tạo `new HikariDataSource(...)` cho **mỗi request** hoặc mỗi lần gọi DAO.
+With multiple application instances, the configured total multiplies across instances. Even when idle pools do not open the full maximum, **connection limits and lifecycles must still be managed**. Never instantiate `new HikariDataSource(...)` **per request** or per DAO call.
 
-Các chiến lược thực tế:
+Practical strategies:
 
-- Tạo pool cho nhóm tenant hoạt động với số lượng giới hạn, có lifecycle rõ ràng.
-- Chọn kích thước pool theo workload và giới hạn database, không mặc định 10 cho mọi tenant.
-- Cân nhắc chia nhóm tenant trên nhiều database/pool với role và row policy thích hợp.
-- Đóng pool khi tenant bị deprovision hoặc ứng dụng shutdown; đừng đóng pool sau mỗi request.
-- Ghi nhận active/idle/pending/acquisition timeouts theo tenant và database.
-- Giới hạn số pool/tenant được kích hoạt đồng thời; xác định chính sách xử lý tenant chưa có route.
+- Create pools for bounded sets of active tenants with explicit lifecycles.
+- Size pools based on workload and database limits rather than defaulting to 10 for every tenant.
+- Consider grouping tenants across shared databases/pools with appropriate roles and row policies.
+- Close pools when tenants are deprovisioned or the app shuts down; never close a pool after every request.
+- Monitor active/idle/pending/acquisition timeouts per tenant and database.
+- Cap simultaneously active pools/tenants; define handling for unrouted tenants.
 
-**Không đánh đồng “mỗi user một DataSource” với “bảo mật hơn”.** Nếu mỗi người dùng có một pool, hệ thống lớn dễ cạn kết nối và khó vận hành. Bảo mật đến từ xác thực, authorization, database privileges, cô lập credential/schema/DB và kiểm thử; số lượng pool không phải thước đo bảo mật.
+**Do not equate "one DataSource per user" with "more secure."** If every user gets a pool, large systems quickly exhaust connections and become unmanageable. Security comes from authentication, authorization, database privileges, credential/schema/DB isolation, and testing; pool count is not a security metric.
 
-## 11. Kết hợp schema isolation với DB role/GRANT
+## 11. Combining Schema Isolation with DB Roles/GRANTs
 
-Với schema-per-tenant, có thể dùng **role khác nhau** để thực thi giới hạn ở tầng DBMS thay vì chỉ dựa vào việc ứng dụng chọn đúng schema.
+With schema-per-tenant, **distinct roles** can enforce limits at the DBMS layer instead of relying solely on the application choosing the right schema.
 
-Ví dụ PostgreSQL theo ý tưởng:
+Conceptual PostgreSQL example:
 
 ```sql
--- Giả định role tenant_alpha_app đã được provisioning tạo.
+-- Assume role tenant_alpha_app was created during provisioning.
 GRANT USAGE ON SCHEMA tenant_alpha TO tenant_alpha_app;
 GRANT SELECT, INSERT, UPDATE, DELETE
 ON ALL TABLES IN SCHEMA tenant_alpha
 TO tenant_alpha_app;
 
--- Không GRANT quyền trên tenant_beta cho tenant_alpha_app.
--- Dùng role tenant_beta_app có quyền riêng với tenant_beta.
+-- Do NOT GRANT privileges on tenant_beta to tenant_alpha_app.
+-- Use a separate tenant_beta_app role with privileges on tenant_beta.
 ```
 
-Một số điểm dễ bỏ sót:
+Easily missed details:
 
-- `USAGE` trên schema và quyền bảng là các quyền **khác nhau**.
-- Quyền đối với bảng mới tạo sau migration có thể cần `ALTER DEFAULT PRIVILEGES` hoặc bước GRANT riêng; kiểm tra ai là object owner và migration role.
-- Một role có quyền của role khác qua membership/inheritance hoặc được cấp thông qua view/function có đặc quyền có thể mở rộng phạm vi truy cập.
-- Nếu runtime role sở hữu bảng/schema hoặc có quyền quản trị rộng, các ranh giới thiết kế có thể bị vô hiệu hóa.
-- Pool thường gắn với credential/role cố định; muốn mỗi tenant dùng role riêng có thể cần DataSource riêng hoặc cơ chế quản lý vai trò đã được kiểm thử nghiêm ngặt.
+- `USAGE` on a schema and table privileges are **different** privileges.
+- Privileges on tables created in later migrations may need `ALTER DEFAULT PRIVILEGES` or explicit GRANT steps; check who owns objects and who runs migrations.
+- A role inheriting privileges of another role via membership/inheritance, or invoked through privileged views/functions, can expand access scope.
+- If the runtime role owns tables/schemas or holds broad admin rights, designed boundaries can be bypassed.
+- Pools typically bind to fixed credentials/roles; giving each tenant a separate role may require separate DataSources or strictly tested role-switching mechanisms.
 
-Việc cấp quyền tại database có thể tạo hàng rào chặn ngay cả khi một câu query đã bỏ quên điều kiện tenant. Nhưng **quyền database không thay thế authorization theo tài liệu/đối tượng** trong cùng tenant. Ví dụ Alice và một đồng nghiệp đều thuộc A nhưng chỉ Alice được đọc một tài liệu mật; role chung cho A chưa đủ phân biệt hai người.
+Granting privileges at the database creates a barrier even when a query omits a tenant filter. However, **database privileges do not replace per-document/object authorization** within the same tenant. For instance, Alice and a colleague both belong to A, yet only Alice may read a confidential document; a shared role for A cannot distinguish the two users.
 
-## 12. Transaction, connection pool và nguy cơ rò rỉ tenant context
+## 12. Transactions, Connection Pools, and Tenant Context Leakage Risks
 
-JDBC transaction thông thường gắn với **một `Connection`**. Các DAO trong cùng use case phải sử dụng connection đã chọn cho tenant đó.
+A standard JDBC transaction is tied to **one `Connection`**. DAOs within the same use case must use the connection selected for that tenant.
 
 ```text
 Request A
   - authorize tenant A
   - borrow connection #17
   - set tenant/schema context for A
-  - DAO 1 + DAO 2 + DAO 3 (cùng connection)
+  - DAO 1 + DAO 2 + DAO 3 (same connection)
   - commit/rollback
   - cleanup/close -> pool
 
 Request B
   - authorize tenant B
-  - borrow logical connection (có thể dùng physical #17)
-  - set tenant/schema context for B, không kế thừa A
+  - borrow logical connection (may reuse physical #17)
+  - set tenant/schema context for B, never inheriting A
   - query + commit/rollback
   - cleanup/close -> pool
 ```
 
-Các lỗi điển hình:
+Typical bugs:
 
-| Lỗi thiết kế | Hậu quả tiềm ẩn | Hướng phòng vệ |
+| Design flaw | Potential consequence | Safeguard |
 |---|---|---|
-| DAO tự `getConnection()` trong transaction đã có tenant context | Connection mới không có context hoặc không thuộc transaction, có thể truy vấn sai/không nhất quán | Service truyền một connection xuyên suốt |
-| `setSchema(A)` rồi trả pooled connection mà không reset | Request B có thể dùng namespace A | Cleanup chắc chắn và test reuse; ưu tiên route/SQL-qualified khi phù hợp |
-| Dùng session-level tenant variable | Giá trị có thể sống qua lần mượn tiếp theo | Transaction-local context và fail closed |
-| Lấy tenant từ HTTP header mà không verify | Người dùng đổi header để thử tenant khác | Authorization trước routing |
-| Cache chỉ theo `document_id`, thiếu tenant | Trả kết quả A từ cache cho B | Cache key có tenant + quyền phù hợp |
-| Batch có item của nhiều tenant nhưng chỉ thiết lập một context | Ghi/đọc sai phạm vi, lỗi policy hoặc dữ liệu lẫn | Phân batch theo tenant và kiểm tra từng item |
-| Background job không có auth context | Truy vấn thiếu tenant hoặc dùng context cũ | Service/job principal được cấp quyền rõ và context tường minh |
-| Gọi `setAutoCommit(true)` khi rollback lỗi | Có thể vô tình commit transaction còn mở | Chỉ reset sau khi transaction đã kết thúc |
-| Transaction đọc/ghi qua hai DataSource khác nhau | `rollback()` của connection A không rollback B | Thiết kế distributed transaction/saga/outbox nếu thật sự cần |
+| DAO calls `getConnection()` inside a transaction already holding tenant context | New connection lacks context or leaves transaction, causing wrong/inconsistent queries | Service passes one connection throughout |
+| `setSchema(A)` then returning pooled connection without reset | Request B may use namespace A | Guaranteed cleanup and reuse tests; prefer routing/schema-qualified SQL where suitable |
+| Using session-level tenant variable | Value may survive into the next borrow | Transaction-local context and fail closed |
+| Taking tenant from HTTP header without verification | User modifies header to probe another tenant | Authorization before routing |
+| Caching only by `document_id`, missing tenant | Serves A's cached result to B | Tenant-scoped cache keys + proper authorization |
+| Batch has items from multiple tenants while setting one context | Reads/writes wrong scope, policy error, or mixed data | Partition batches by tenant and check each item |
+| Background job lacks auth context | Queries without tenant or reuses stale context | Properly privileged service/job principal and explicit context |
+| Calling `setAutoCommit(true)` when rollback failed | Can accidentally commit an open transaction | Reset only after transaction has cleanly ended |
+| Transaction reads/writes across two different DataSources | `rollback()` on connection A does not roll back B | Design distributed transaction/saga/outbox if genuinely needed |
 
-**Không cố “khôi phục” kết nối hỏng bằng việc đổi tenant/schema rồi chạy lại SQL.** Sau lỗi mạng, abort hoặc rollback thất bại, hãy chấm dứt sử dụng handle, để pool kiểm tra/loại physical connection theo policy và sử dụng connection mới cho nỗ lực tiếp theo.
+**Do not try to "recover" a broken connection by switching tenant/schema and rerunning SQL.** After a network failure, abort, or failed rollback, stop using the handle, let the pool check/discard the physical connection per policy, and use a fresh connection for the next attempt.
 
-### Ranh giới không chắc chắn khi commit
+### Uncertainty Boundary on Commit
 
-Nếu commit mất phản hồi, có thể database đã commit nhưng Java thấy `SQLException`. Nếu request dùng `document_id` mới mỗi lần retry, có thể tạo bản sao ngoài ý muốn. Hãy lưu ID/idempotency key ổn định **trong phạm vi tenant** và truy vấn đối soát trên đúng DataSource/schema/RLS context trước khi quyết định retry. Không đối soát qua route khác vì có thể dẫn đến kết luận sai hoặc rò dữ liệu.
+If commit loses its response, the database may have committed while Java sees `SQLException`. If the request uses a new `document_id` on every retry, unintended duplicates can be created. Store a stable ID/idempotency key **scoped to the tenant** and query to reconcile on the exact DataSource/schema/RLS context before deciding to retry. Never reconcile across a different route, as that can lead to wrong conclusions or data leaks.
 
-## 13. Khi nào nên chọn mô hình nào?
+## 13. When to Choose Which Model?
 
-| Điều kiện dự án | Phương án thường đáng cân nhắc | Cần kiểm chứng |
+| Project conditions | Option often worth considering | What to verify |
 |---|---|---|
-| Rất nhiều tenant nhỏ, dữ liệu cùng schema, tối ưu chi phí | Bảng chung với `tenant_id`, khóa ghép và RLS nếu DBMS hỗ trợ | Policy cho mọi bảng/role, fail closed, giới hạn truy cập chéo |
-| Nhiều tenant cần namespace và migration riêng | Schema-per-tenant | Privileges/search path, chi phí migration, rollback schema/session |
-| Tenant lớn có nhu cầu backup/phục hồi hoặc tài nguyên riêng | Database-per-tenant hoặc nhóm tenant | Pool count, provisioning, credential, migration, monitoring |
-| Phân tách nghiêm ngặt khi có lỗi SQL ở ứng dụng | DB/role/credential riêng; kết hợp kiểm tra authorization | Mức isolation thực tế của hạ tầng, shared admin/backup paths |
-| Một người dùng có quyền ở nhiều tenant | Context tenant được chọn sau authz cho mỗi request | Mỗi request chỉ dùng một tenant đã xác minh; tránh cache/context rò |
-| Job cross-tenant hợp lệ | Quyền job admin chuyên biệt, đường thực thi riêng | Audit, giới hạn quyền, không dùng runtime role mặc định với BYPASSRLS |
-| Khối lượng tenant biến động nhiều | Router/pool lifecycle có giới hạn | Tránh tạo pool vô hạn và chặn tenant chưa provisioning |
+| Very many small tenants, uniform schema, cost optimization | Shared table with `tenant_id`, composite keys, and RLS if supported | Policies on all tables/roles, fail closed, cross-access tests |
+| Many tenants needing separate namespaces and migrations | Schema-per-tenant | Privileges/search path, migration cost, schema/session rollback |
+| Large tenants needing dedicated backup/restore or resources | Database-per-tenant or tenant groups | Pool counts, provisioning, credentials, migrations, monitoring |
+| Strict isolation even under app SQL bugs | Separate DB/role/credentials; combined with authorization checks | Actual infra isolation level, shared admin/backup paths |
+| One user authorized across multiple tenants | Tenant context selected after authz per request | Each request uses only one verified tenant; avoid cache/context leaks |
+| Legitimate cross-tenant job | Dedicated admin job privilege, separate execution path | Auditing, privilege limits, never give default runtime role BYPASSRLS |
+| Highly dynamic tenant count | Bounded router/pool lifecycle | Prevent unbounded pool creation and block unprovisioned tenants |
 
-**Không có mô hình nào loại bỏ yêu cầu kiểm thử.** Bảng chung có thể được bảo vệ bằng policy tốt; database riêng vẫn có thể bị định tuyến sai; schema riêng vẫn có thể dùng role quá rộng. Quan trọng là xác định threat model và đặt ranh giới ở **cả ứng dụng lẫn DBMS**.
+**No model eliminates the need for testing.** Shared tables can be guarded by strong policies; dedicated databases can still be misrouted; separate schemas can still use overly broad roles. What matters is defining the threat model and placing boundaries in **both the application and the DBMS**.
 
-## 14. Kiểm thử truy cập chéo: phần bắt buộc của thiết kế
+## 14. Cross-Access Testing: A Mandatory Part of the Design
 
-Một vài test chỉ chứng minh “Alice đọc được tài liệu A” là chưa đủ. Cần kiểm tra **người dùng sai, tenant sai, object trùng ID, pool reuse và dữ liệu thay đổi đồng thời**.
+A few tests proving "Alice can read Document A" are insufficient. You must test **wrong users, wrong tenants, colliding IDs, pool reuse, and concurrently changing data**.
 
-### Ma trận integration test
+### Integration Test Matrix
 
-| Tình huống | Chuẩn bị | Kết quả phải thấy |
+| Scenario | Setup | Expected result |
 |---|---|---|
-| Đọc trong tenant được phép | Alice có quyền A, `document_id = X` ở A | Trả tài liệu A |
-| Đọc chéo tenant | Alice chỉ thuộc A, yêu cầu tenant B | Bị chặn ở authorization **trước SQL** |
-| Tham chiếu ID của B trong A | Alice chọn A, gửi ID chỉ có ở B | Không trả bản ghi B |
-| Trùng ID giữa A/B | Hai tenant cùng `document_id = X` | Đúng bản ghi theo tenant, không đọc lẫn |
-| UPDATE/DELETE chéo | Alice gửi ID chỉ ở B khi đang ở A | Không sửa/xóa B, số hàng hoặc policy phù hợp |
-| INSERT giả tenant | Context A nhưng SQL thử chèn `tenant_id=B` | Bị RLS `WITH CHECK` từ chối |
-| Thiếu tenant context | Runtime role truy vấn RLS khi không đặt `app.tenant_id` | Không nhìn thấy hàng/không được ghi |
-| Sai role DB | Role A thử SELECT từ schema B | Database từ chối theo GRANT |
-| Pool reuse A → B | Hai request liên tiếp, cố tái dùng physical session | B không thấy tenant context/schema của A |
-| Lỗi giữa transaction | SQL đầu thành công, SQL sau lỗi | Rollback mọi thay đổi, không rò context |
-| Background job | Chạy job không có principal/tenant hợp lệ | Fail closed hoặc dùng job principal được cấp quyền riêng |
-| Cache chéo tenant | Cùng document ID với payload khác | Cache key/context không trả dữ liệu A cho B |
-| Reporting/export | `COUNT(*)`, join, batch và export | Chỉ thấy dữ liệu trong phạm vi được cấp |
-| Cập nhật policy/migration | Thêm bảng hoặc cột liên quan tenant | Test bảo mật tiếp tục đạt trên schema mới |
+| Read within permitted tenant | Alice authorized for A, `document_id = X` in A | Returns Document A |
+| Cross-tenant read | Alice belongs only to A, requests tenant B | Blocked at authorization **before SQL** |
+| Referencing B's ID while in A | Alice picks A, sends ID existing only in B | Does not return B's record |
+| Colliding IDs across A/B | Both tenants have `document_id = X` | Exact record per tenant, no mix-up |
+| Cross-tenant UPDATE/DELETE | Alice sends ID existing only in B while in A | Does not modify/delete B, matching row count or policy |
+| INSERT spoofing tenant | Context A while SQL tries inserting `tenant_id=B` | Rejected by RLS `WITH CHECK` |
+| Missing tenant context | Runtime role queries RLS without setting `app.tenant_id` | Sees no rows / cannot write |
+| Wrong DB role | Role A attempts SELECT from schema B | Database rejects via GRANT |
+| Pool reuse A → B | Two sequential requests, forcing physical session reuse | B does not see A's tenant context/schema |
+| Mid-transaction error | First SQL succeeds, second SQL fails | Rolls back all changes, leaks no context |
+| Background job | Run job without valid principal/tenant | Fails closed or uses dedicated authorized job principal |
+| Cross-tenant cache | Same document ID with different payloads | Cache key/context never serves A's data to B |
+| Reporting/export | `COUNT(*)`, joins, batches, and exports | Sees only data within granted scope |
+| Policy/migration update | Add tenant-related table or column | Security tests continue passing on new schema |
 
-### Test PostgreSQL RLS thiếu context
+### Testing PostgreSQL RLS Without Context
 
-Khi muốn thử cơ chế **fail closed**, hãy dùng một connection đăng nhập bằng role runtime thực tế và đảm bảo không có tenant setting đang còn hiệu lực:
+When testing **fail-closed** behavior, use a connection logged in as the real runtime role and ensure no tenant setting remains active:
 
 ```sql
 BEGIN;
 
--- Với policy ở mục 6, không có app.tenant_id hợp lệ
--- thì câu SELECT này không thấy dữ liệu tenant.
+-- With the policy in Section 6, without a valid app.tenant_id
+-- this SELECT returns no tenant data.
 SELECT document_id, title
 FROM app_data.documents;
 
 ROLLBACK;
 ```
 
-Trong môi trường test, lưu ý nếu connection trước đó đã đặt **session-level** setting thì test không còn thực sự ở trạng thái “thiếu context”. Chạy trên session sạch hoặc reset đúng setting và kiểm tra trạng thái. Với cách đặt `set_config(..., true)`, chỉ dùng trong explicit transaction; xác nhận không còn context sau khi kết thúc transaction.
+In test environments, note that if the connection previously set a **session-level** setting, the test is no longer truly "missing context." Run on a clean session or properly reset settings and verify state. With `set_config(..., true)`, use only inside an explicit transaction; confirm no context remains once the transaction ends.
 
-### Test hai tenant dùng lại connection
+### Testing Two Tenants Reusing a Connection
 
-Một bộ test cần chạy các bước sau trên pool cấu hình nhỏ:
+A test suite should run these steps on a small-sized pool:
 
-1. Dùng runtime principal A, xác thực tenant A; đặt RLS context A trong transaction và đọc tài liệu A.
-2. Commit/rollback và đóng logical connection.
-3. Dùng runtime principal B, xác thực tenant B; mượn connection mới từ pool.
-4. **Trước khi đặt B**, nếu chính sách RLS chỉ dựa vào transaction-local context, thử một câu đọc bảo mật trong transaction sạch: **không được nhìn thấy dữ liệu A**.
-5. Đặt B, truy vấn cùng `document_id` và xác nhận chỉ trả bản ghi B; không được trả A.
-6. Lặp lại với nhánh exception/rollback và kiểm tra pool không tái cấp connection với trạng thái không an toàn.
+1. Use runtime principal A, verify tenant A; set RLS context A in a transaction and read document A.
+2. Commit/roll back and close the logical connection.
+3. Use runtime principal B, verify tenant B; borrow a connection from the pool.
+4. **Before setting B**, if the RLS policy relies strictly on transaction-local context, attempt a protected read in a clean transaction: **must not see A's data**.
+5. Set B, query the same `document_id`, and confirm only record B is returned; never A.
+6. Repeat along exception/rollback paths and confirm the pool never re-issues a connection with unsafe state.
 
-Không dùng `Connection.toString()` hoặc object identity làm bằng chứng đã tái sử dụng đúng physical session. Có thể dùng cấu hình test/pool instrumentation hoặc cơ chế session ID được DBMS cung cấp để ghi nhận thực tế; kết luận quan trọng nhất vẫn là **không có truy cập dữ liệu chéo**, bất kể session vật lý được cấp.
+Do not use `Connection.toString()` or object identity as proof the same physical session was reused. You may use test/pool instrumentation or a DBMS-provided session ID to observe it directly; the ultimate proof remains **zero cross-tenant data access**, regardless of which physical session is handed out.
 
-## 15. Vận hành, migration và quan sát an toàn
+## 15. Operations, Migrations, and Safe Observability
 
-Tách dữ liệu theo tenant không kết thúc ở một câu SQL:
+Isolating tenant data does not end at a SQL statement:
 
-- **Provisioning:** tenant mới được cấp ID, schema/database/role đúng mức; cấp quyền và chạy migration theo trình tự có kiểm soát.
-- **Migration:** với schema-per-tenant, theo dõi version của từng schema; tránh tenant A có cột mà B chưa có khiến router/DAO chạy sai.
-- **Deprovisioning:** thu hồi route/credential/pool, xử lý dữ liệu lưu trữ và backup theo chính sách; không tái sử dụng định danh tenant cũ thiếu kiểm soát.
-- **Backup/restore:** database chung có thể khó phục hồi riêng một tenant; database riêng dễ quản lý hơn ở một số hạ tầng nhưng tăng số bản sao.
-- **Pool management:** khi có nhiều DataSource, tổng maximum connections phải nằm trong ngân sách DBMS của toàn bộ application instance.
-- **Observability:** log request ID, principal/tenant ID đã được phê duyệt, route ID, SQL operation, duration và số hàng; **không log dữ liệu nhạy cảm** hoặc thông tin credential.
-- **Security testing:** bổ sung test cross-tenant trong CI cho từng endpoint/DAO, kể cả batch, job và reporting.
-- **Schema/role audit:** định kỳ kiểm tra runtime role không có quyền DDL, owner, `BYPASSRLS` hoặc quyền chéo tenant không mong muốn.
+- **Provisioning:** new tenants receive IDs, schemas/databases/roles at the right tier; grant privileges and run migrations in a controlled sequence.
+- **Migrations:** with schema-per-tenant, track each schema's version; avoid tenant A having a column B lacks, breaking routers/DAOs.
+- **Deprovisioning:** revoke routes/credentials/pools, handle stored data and backups per policy; never reuse old tenant identifiers carelessly.
+- **Backup/restore:** a shared database can make restoring a single tenant harder; separate databases simplify that in some setups while multiplying backup artifacts.
+- **Pool management:** with multiple DataSources, total maximum connections across all application instances must fit within the DBMS budget.
+- **Observability:** log request ID, approved principal/tenant ID, route ID, SQL operation, duration, and row counts; **never log sensitive data** or credentials.
+- **Security testing:** add cross-tenant tests in CI for every endpoint/DAO, including batches, jobs, and reporting.
+- **Schema/role audits:** periodically verify runtime roles hold no DDL, owner, `BYPASSRLS`, or unintended cross-tenant privileges.
 
-**Đừng suy từ log chứa tenant ID đúng rằng database chắc chắn dùng đúng tenant.** Muốn xác minh cần kết hợp kiểm thử truy vấn, ràng buộc DB, policy, route thực tế và audit log của tầng dữ liệu.
+**Do not infer from a log showing the right tenant ID that the database actually used the right tenant.** Verification requires combining query tests, DB constraints, policies, actual routing, and data-layer audit logs.
 
-## 16. Các lỗi phổ biến và hướng khắc phục
+## 16. Common Mistakes and Fixes
 
-| Sai lầm | Vì sao nguy hiểm? | Cách khắc phục |
+| Mistake | Why is it dangerous? | Fix |
 |---|---|---|
-| Dùng `tenantId` từ request mà không kiểm tra membership | User có thể chọn tenant khác | Authorization trước mọi routing/query |
-| Chỉ dùng UUID khó đoán mà bỏ tenant predicate | ID là định danh, không phải quyền | Composite key, RLS/ACL và kiểm tra quyền |
-| Dùng `WHERE document_id = ?` cho bảng chia sẻ | Có thể truy cập/sửa hàng khác tenant | Luôn dùng `tenant_id` và khóa ghép |
-| Join chỉ theo `document_id` | Ghép sai dữ liệu có ID trùng giữa tenant | Join thêm `tenant_id` |
-| Bật RLS nhưng test bằng superuser | Kết quả test có thể bypass policy | Test bằng runtime role không BYPASSRLS |
-| Cho user tự chọn `search_path` hoặc schema | Có thể trỏ sang namespace không được phép | Registry tin cậy, quyền tối thiểu, không SQL identifier injection |
-| Xem `setSchema()` là authorization | Nó chỉ đổi namespace mặc định | DB GRANT/role riêng và authz |
-| Lưu schema/tenant variable qua pool mà không reset | Request sau nhận context trước | Transaction-local context, cleanup và test reuse |
-| Tạo DataSource/pool cho mỗi user/request | Quá nhiều physical connections | Router quản lý pool có giới hạn theo tenant/nhóm |
-| DAO mỗi lần tự mượn connection trong transaction | Context/transaction rơi mất | Service truyền cùng connection |
-| Cache theo document ID mà quên tenant | Cross-tenant leak dù SQL đúng | Tenant-aware cache key và authz |
-| Dùng RLS custom setting làm chống SQL injection | Arbitrary SQL có thể tự đổi setting | PreparedStatement, quyền DB chặt, cân nhắc role/DB isolation |
-| Bỏ qua đường export, batch, job | Những đường ít dùng vẫn đọc/ghi chéo | Phạm vi tenant ở mọi đường dữ liệu |
-| Retry commit lỗi với ID mới/route sai | Duplicates hoặc đối soát nhầm tenant | ID ổn định, đối soát trên đúng tenant |
+| Using `tenantId` from request without checking membership | User can pick another tenant | Authorize before all routing/queries |
+| Relying only on hard-to-guess UUIDs and skipping tenant predicate | ID is an identifier, not permission | Composite keys, RLS/ACL, and authorization checks |
+| Using `WHERE document_id = ?` on shared tables | Can read/edit rows of other tenants | Always include `tenant_id` and composite keys |
+| Joining only on `document_id` | Mismatches colliding IDs across tenants | Include `tenant_id` in join condition |
+| Enabling RLS yet testing as superuser | Tests bypass policies | Test using runtime role without BYPASSRLS |
+| Letting users pick `search_path` or schema | Can target unauthorized namespaces | Trusted registry, least privilege, no SQL identifier injection |
+| Treating `setSchema()` as authorization | It only changes default namespace | Separate DB GRANT/roles and authz |
+| Leaving schema/tenant variables across pool without reset | Next request inherits prior context | Transaction-local context, cleanup, and reuse tests |
+| Creating a DataSource/pool per user/request | Too many physical connections | Router managing bounded pools per tenant/group |
+| DAO borrowing its own connection inside a transaction | Context/transaction gets dropped | Service passes the same connection |
+| Caching by document ID without tenant | Cross-tenant leak despite valid SQL | Tenant-aware cache keys and authz |
+| Using RLS custom setting as SQL injection defense | Arbitrary SQL can overwrite setting | PreparedStatement, tight DB rights, consider role/DB isolation |
+| Skipping exports, batches, and background jobs | Infrequent paths still read/write across tenants | Enforce tenant scope on every data path |
+| Retrying failed commit with new ID / wrong route | Duplicates or cross-tenant reconciliation errors | Stable IDs, reconcile on exact tenant |
 
-## 17. Bài thực hành
+## 17. Practice Exercises
 
-1. **Phân loại:** mô tả điểm khác nhau giữa một bảng chung có `tenant_id`, schema-per-tenant và database/DataSource-per-tenant. Nêu mức cách ly và chi phí pool/migration của từng cách.
-2. **Tạo bảng chia sẻ:** triển khai `app_data.documents` với `PRIMARY KEY (tenant_id, document_id)` và `document_comments` có khóa ngoại ghép.
-3. **Viết DAO an toàn:** cài đặt `find`, `insert`, `rename` với `PreparedStatement` và `tenant_id` được truyền từ service đã kiểm tra quyền. Kiểm thử hai tenant dùng cùng `document_id`.
-4. **Bật RLS:** tạo runtime role tối thiểu, bật `ENABLE/FORCE ROW LEVEL SECURITY` và policy `USING/WITH CHECK`; kiểm tra đọc khi thiếu context và chèn hàng tenant khác.
-5. **Gắn tenant transaction-local:** dùng `TenantJdbc.inTenantTransaction()` với `set_config(..., true)` để thực hiện hai DAO trên một connection rồi commit/rollback. Đọc dữ liệu sau rollback để xác nhận không có partial commit.
-6. **Thử rò rỉ pool:** tạo hai request A → B qua pool nhỏ; xác nhận transaction B không kế thừa context A, cả ở nhánh thành công và lỗi.
-7. **Schema riêng:** tạo `tenant_alpha.documents` và `tenant_beta.documents`. Viết router lấy schema từ registry, không nối input client vào SQL; thử `setSchema()` trong môi trường test và kiểm tra cleanup.
-8. **Role riêng:** tạo role thử nghiệm chỉ có quyền trên `tenant_alpha`, chạy câu `SELECT` tới `tenant_beta.documents` và xác nhận bị từ chối.
-9. **DataSource routing:** tạo hai DataSource thử nghiệm trỏ tới hai database/role khác nhau; triển khai `TenantDataSourceRouter`, bảo đảm tenant thiếu route bị chặn, và tính tổng connection budget khi số tenant tăng.
-10. **Kiểm tra đường ít thấy:** viết test cross-tenant cho `COUNT(*)`, join, batch update, export và cache cùng document ID.
-11. **Thiết kế threat model:** phân tích trường hợp attacker đoán được UUID, tự sửa tenant header, gây SQL injection, hoặc lợi dụng pool state. Chọn tầng phòng vệ phù hợp cho từng kịch bản.
-12. **Kế hoạch migration:** đề xuất cách thêm một cột cho 500 tenant khi mỗi tenant có schema riêng; nêu quản lý version, rollback migration, monitoring và kiểm soát quyền.
+1. **Classification:** describe differences among shared-table with `tenant_id`, schema-per-tenant, and database/DataSource-per-tenant. State each approach's isolation strength and pool/migration cost.
+2. **Create shared tables:** implement `app_data.documents` with `PRIMARY KEY (tenant_id, document_id)` and `document_comments` with a composite foreign key.
+3. **Write a safe DAO:** implement `find`, `insert`, `rename` using `PreparedStatement` and `tenant_id` passed from an authorization-checked service. Test two tenants using the same `document_id`.
+4. **Enable RLS:** create a least-privilege runtime role, enable `ENABLE/FORCE ROW LEVEL SECURITY` and `USING/WITH CHECK` policy; verify reads without context and inserts for another tenant.
+5. **Bind transaction-local tenant:** use `TenantJdbc.inTenantTransaction()` with `set_config(..., true)` to run two DAOs on one connection and commit/roll back. Read data after rollback to confirm no partial commit.
+6. **Test pool leaks:** run two requests A → B through a small pool; verify transaction B inherits none of A's context on both success and failure paths.
+7. **Separate schemas:** create `tenant_alpha.documents` and `tenant_beta.documents`. Write a router fetching schemas from a registry without concatenating client input into SQL; test `setSchema()` in a test environment and verify cleanup.
+8. **Separate roles:** create a test role with privileges only on `tenant_alpha`, run `SELECT` against `tenant_beta.documents`, and verify rejection.
+9. **DataSource routing:** create two test DataSources pointing to two distinct databases/roles; implement `TenantDataSourceRouter`, ensure unrouted tenants are blocked, and calculate total connection budgets as tenants scale.
+10. **Check less-obvious paths:** write cross-tenant tests for `COUNT(*)`, joins, batch updates, exports, and caching with colliding document IDs.
+11. **Design threat model:** analyze cases where an attacker guesses UUIDs, tampers with tenant headers, triggers SQL injection, or exploits pool state. Pick appropriate defense layers per scenario.
+12. **Migration plan:** propose how to add a column across 500 tenants when each has its own schema; address version tracking, migration rollback, monitoring, and privilege controls.
 
-### Checklist trước khi đưa vào production
+### Pre-Production Checklist
 
-- [ ] Tenant ID được xác định từ authentication **và** authorization, không tin input trực tiếp.
-- [ ] Đã chọn rõ shared-table, schema-per-tenant hay database/DataSource-per-tenant theo threat model.
-- [ ] Mỗi DAO, JOIN, aggregate, batch, export và background job xử lý đúng tenant scope.
-- [ ] `PreparedStatement` dùng bind cho giá trị; tên schema/bảng nếu động phải từ registry/allowlist tin cậy.
-- [ ] Schema riêng có quyền `USAGE`/quyền bảng/role được cấu hình chặt, không chỉ dựa vào `search_path`.
-- [ ] Nếu dùng RLS, policy được kiểm thử bằng role runtime thật, không `BYPASSRLS`.
-- [ ] RLS context được thiết lập trong scope transaction rõ ràng, không rò sang lần mượn pool sau.
-- [ ] Service quyết định ranh giới transaction, các DAO cùng connection khi cần nguyên tử.
-- [ ] Không reset auto-commit hoặc schema tùy tiện khi rollback/connection đã hỏng.
-- [ ] Router không tạo pool cho mỗi request và có ngân sách tổng connection.
-- [ ] Cache key, idempotency key, log/audit và reconciliation có đủ tenant scope.
-- [ ] Có integration test truy cập chéo cho cả trường hợp trùng object ID và pool reuse.
-- [ ] Có quy trình provisioning, migration, backup, credential rotation và deprovisioning.
+- [ ] Tenant ID is determined from authentication **and** authorization, never trusting direct input.
+- [ ] Shared-table, schema-per-tenant, or database/DataSource-per-tenant is explicitly chosen per threat model.
+- [ ] Every DAO, JOIN, aggregate, batch, export, and background job enforces the right tenant scope.
+- [ ] `PreparedStatement` binds values; dynamic schema/table names come solely from a trusted registry/allowlist.
+- [ ] Separate schemas have tightly configured `USAGE`/table/role privileges, not relying only on `search_path`.
+- [ ] If using RLS, policies are tested with the real runtime role, without `BYPASSRLS`.
+- [ ] RLS context is set within an explicit transaction scope, never leaking to subsequent pool borrows.
+- [ ] Services own transaction boundaries, sharing one connection across DAOs when atomicity is needed.
+- [ ] Auto-commit or schema is never arbitrarily reset when rollback fails or connections break.
+- [ ] Routers never create pools per request and maintain a total connection budget.
+- [ ] Cache keys, idempotency keys, logs/audits, and reconciliation include full tenant scope.
+- [ ] Cross-access integration tests exist for colliding object IDs and pool reuse.
+- [ ] Provisioning, migration, backup, credential rotation, and deprovisioning procedures exist.
 
-**Tiêu chí hoàn thành:** người học phân biệt được user, tenant, schema, database, `DataSource` và pool; chọn mô hình phân tách phù hợp yêu cầu bảo mật/vận hành; dùng tenant context đã được authorization, khóa ghép và SQL tham số hóa; triển khai được PostgreSQL RLS với transaction-local context hoặc định tuyến schema/DataSource theo registry tin cậy; bảo đảm connection pooled không rò trạng thái tenant; và xây dựng được bộ kiểm thử ngăn đọc/ghi chéo tenant trong ứng dụng JDBC.
+**Completion criteria:** the learner distinguishes user, tenant, schema, database, `DataSource`, and pool; chooses an isolation model fitting security and operational requirements; uses authorized tenant context, composite keys, and parameterized SQL; implements PostgreSQL RLS with transaction-local context or trusted-registry schema/DataSource routing; ensures pooled connections do not leak tenant state; and builds tests preventing cross-tenant reads and writes in JDBC applications.

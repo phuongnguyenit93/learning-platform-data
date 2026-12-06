@@ -1,10 +1,10 @@
-# Biểu diễn số nguyên lớn và giới hạn chính xác giữa các nền tảng
+# Representing Large Integers and Precision Limits Across Platforms
 
-## 1. Vì sao số nguyên lớn là vấn đề của hợp đồng API?
+## 1. Why Are Large Integers an API Contract Issue?
 
-Khi thiết kế API tích hợp, ta thường ghi một trường là **integer** rồi cho rằng mọi hệ thống sẽ nhận được cùng một số. Nhưng JSON, ngôn ngữ lập trình, thư viện phân tích cú pháp, cơ sở dữ liệu và công cụ sinh SDK có thể dùng **các mô hình số khác nhau**. Một giá trị nguyên hoàn toàn hợp lệ ở hệ thống gửi có thể bị làm tròn, tràn phạm vi hoặc đổi định dạng ở hệ thống nhận.
+When designing an integration API, we often mark a field as **integer** and assume every system will receive the same number. However, JSON, programming languages, parsing libraries, databases, and SDK generators can use **different numeric models**. An integer value that is completely valid in the sending system may be rounded, overflow its range, or change format in the receiving system.
 
-Xét hai mã giao dịch chỉ khác nhau một đơn vị:
+Consider two transaction IDs that differ by only one unit:
 
 ~~~json
 {
@@ -13,65 +13,65 @@ Xét hai mã giao dịch chỉ khác nhau một đơn vị:
 }
 ~~~
 
-Một backend dùng số nguyên 64 bit hoặc số nguyên tùy ý có thể phân biệt chính xác hai giá trị này. Nhưng một client JavaScript thông thường phân tích cả hai JSON number thành kiểu **Number** có thể nhận được **cùng một giá trị 9007199254740992**. Khi dùng chúng làm khóa tra cứu, liên kết bản ghi, phân quyền hoặc phát lệnh cập nhật, lỗi có thể gây va chạm định danh hoặc tham chiếu nhầm giao dịch.
+A backend using 64-bit integers or arbitrary-precision integers can distinguish these two values accurately. Yet a standard JavaScript client parsing both JSON numbers into the **Number** type may obtain the **same value `9007199254740992`**. When used as lookup keys, record links, authorization checks, or update targets, this bug can cause identifier collisions or reference the wrong transaction.
 
-Đây không chỉ là vấn đề hiển thị. **API là hợp đồng giao tiếp giữa các hệ thống**, nên hợp đồng phải chỉ rõ:
+This is not merely a display issue. **An API is a communication contract between systems**, so the contract must specify:
 
-- Trường mang ý nghĩa **định danh**, **đại lượng**, **số đếm**, **phiên bản**, **tiền** hay **thời gian**?
-- Phạm vi giá trị tối đa/tối thiểu là bao nhiêu?
-- Biểu diễn trên đường truyền là **JSON number** hay **JSON string**?
-- Mỗi client/server phải parse, lưu trữ, so sánh và serialize bằng kiểu gì để **không mất độ chính xác**?
-- Khi mở rộng phạm vi số hoặc đổi kiểu trường, phiên bản client cũ còn tương thích không?
+- Does the field represent an **identifier**, **quantity**, **count**, **version**, **money**, or **timestamp**?
+- What are the minimum and maximum value bounds?
+- Is the wire representation a **JSON number** or a **JSON string**?
+- Which types must each client/server use to parse, store, compare, and serialize **without losing precision**?
+- When expanding numeric range or changing a field's type, will older client versions remain compatible?
 
-**Mục tiêu bài học:** hiểu chính xác ngưỡng an toàn của các nền tảng, chọn biểu diễn dữ liệu phù hợp cho API dùng chung, triển khai chuyển đổi không mất dữ liệu và lập bộ kiểm thử cho các số ở ranh giới.
+**Lesson goal:** understand the exact safety thresholds of platforms, choose appropriate data representations for shared APIs, implement lossless conversions, and build a test suite for boundary numbers.
 
-## 2. Có ít nhất ba lớp biểu diễn khác nhau
+## 2. At Least Three Distinct Layers of Representation
 
-Cần phân biệt **văn bản JSON trên đường truyền**, **giá trị đã parse trong ứng dụng** và **kiểu dữ liệu lưu trữ**.
+We must distinguish **JSON text on the wire**, **parsed values in the application**, and **storage data types**.
 
 ~~~text
-Dịch vụ A                      JSON/HTTP                         Dịch vụ B
-+----------------+          +------------------+             +-----------------+
+Service A                       JSON/HTTP                          Service B
++----------------+           +------------------+             +------------------+
 | int64/BigInteger| --serialize--> | 9007199254740993 | --parse--> | Number / int64 / |
-| trong bộ nhớ    |          | hoặc "900..."    |             | BigInt / string  |
-+----------------+          +------------------+             +-----------------+
+| in memory       |           | or "900..."      |             | BigInt / string  |
++----------------+           +------------------+             +------------------+
        |                                                               |
        v                                                               v
- CSDL BIGINT/NUMERIC                                            CSDL, cache, log,
-                                                                SDK, hệ thống C...
+  DB BIGINT/NUMERIC                                            DB, cache, logs,
+                                                               SDK, system C...
 ~~~
 
-**Lớp 1 — JSON.** JSON có một loại giá trị **number**, không phân biệt riêng **int32**, **int64**, **uint64** hay **float64**. Cú pháp JSON cho phép số nguyên dài hơn 16 chữ số, nhưng không buộc mọi trình xử lý phải giữ nguyên mọi chữ số của số đó. Số được đặt trong dấu ngoặc kép là **string**, một kiểu JSON khác.
+**Layer 1 — JSON.** JSON has a single **number** value kind and does not distinguish **int32**, **int64**, **uint64**, or **float64**. JSON syntax permits integers longer than 16 digits, but does not require every processor to preserve every digit of that number. A number enclosed in quotes is a **string**, a different JSON type.
 
-**Lớp 2 — Runtime và parser.** JavaScript **Number** thường dùng biểu diễn IEEE 754 binary64; Java có **int**, **long**, **BigInteger**; Python có **int** độ chính xác tùy ý; Go có **int64**, **uint64**, **math/big.Int** và một số nhánh parse JSON mặc định thành **float64**. Cùng nội dung JSON có thể tạo ra giá trị nội bộ khác nhau.
+**Layer 2 — Runtime and parser.** JavaScript **Number** typically uses IEEE 754 binary64 representation; Java has **int**, **long**, **BigInteger**; Python has arbitrary-precision **int**; Go has **int64**, **uint64**, **math/big.Int** and some JSON parsing paths that default to **float64**. The same JSON text can produce different internal values.
 
-**Lớp 3 — Lưu trữ và tích hợp tiếp.** Một cột SQL **BIGINT** thường là số nguyên 64 bit có dấu; **NUMERIC/DECIMAL** có thể biểu diễn phạm vi lớn hơn tùy cấu hình. Cache, công cụ log, hệ thống phân tích, trình duyệt và thư viện SDK có thể lại chuyển kiểu khác. Đúng ở backend đầu tiên **chưa đủ** để bảo đảm đúng ở cuối chuỗi.
+**Layer 3 — Storage and downstream integrations.** An SQL **BIGINT** column is typically a signed 64-bit integer; **NUMERIC/DECIMAL** can represent a larger range depending on configuration. Caches, logging tools, analytics systems, browsers, and SDK libraries may convert types differently again. Being correct in the first backend **is not enough** to guarantee correctness at the end of the chain.
 
-Vì vậy, mọi phép chuyển kiểu đều là một điểm cần xác nhận: **serialize → parse → validate → transform → persist → read → serialize**.
+Therefore, every type conversion is a point to verify: **serialize → parse → validate → transform → persist → read → serialize**.
 
-## 3. Ngưỡng quan trọng nhất: JavaScript Number và 2^53 − 1
+## 3. The Most Critical Threshold: JavaScript Number and 2^53 − 1
 
-### 3.1. “An toàn” khác “có thể biểu diễn”
+### 3.1. “Safe” Differs from “Representable”
 
-JavaScript **Number** là dạng số dấu phẩy động nhị phân 64 bit (*binary64*). Kiểu này có 53 bit độ chính xác phần trị hiệu dụng. Nó có thể biểu diễn chính xác mọi số nguyên trong khoảng:
+JavaScript **Number** is a 64-bit binary floating-point format (*binary64*). This type has 53 bits of significand precision. It can accurately represent every integer in the range:
 
-**−(2^53 − 1) đến +(2^53 − 1)**
+**−(2^53 − 1) to +(2^53 − 1)**
 
-Hay cụ thể:
+Specifically:
 
 ~~~text
 Number.MIN_SAFE_INTEGER = -9007199254740991
 Number.MAX_SAFE_INTEGER =  9007199254740991
 ~~~
 
-Đây là **khoảng số nguyên an toàn**: mọi số nguyên trong khoảng có thể biểu diễn chính xác và phân biệt với số nguyên kề bên. Không nên hiểu sai rằng mọi số nguyên ngoài khoảng đều không biểu diễn được: chẳng hạn **2^53 = 9007199254740992** vẫn biểu diễn chính xác. Vấn đề là **số liền sau 9007199254740993 không còn phân biệt được** bằng Number thông thường.
+This is the **safe integer range**: every integer within it can be represented exactly and distinguished from adjacent integers. Do not misunderstand this to mean every integer outside the range is unrepresentable: for instance, **2^53 = 9007199254740992** is still represented exactly. The issue is that **the very next number, `9007199254740993`, can no longer be distinguished** using regular `Number`.
 
 ~~~javascript
 console.log(Number.MAX_SAFE_INTEGER);
 // 9007199254740991
 
 console.log(9007199254740992 === 9007199254740993);
-// true: literal thứ hai bị làm tròn khi tạo Number
+// true: the second literal is rounded when creating the Number
 
 const fromJson = JSON.parse('{"id":9007199254740993}');
 console.log(fromJson.id);
@@ -81,9 +81,9 @@ console.log(Number.isSafeInteger(fromJson.id));
 // false
 ~~~
 
-Điều cần nhớ: **Number.isSafeInteger** chỉ phát hiện rằng giá trị đang nằm ngoài phạm vi an toàn. Hàm này **không khôi phục số ban đầu** sau khi parse đã làm tròn.
+Remember: **Number.isSafeInteger** only detects that a value lies outside the safe range. It **does not recover the original number** after parsing has rounded it.
 
-Nếu cần biểu diễn chính xác số trên, JavaScript có thể dùng **BigInt**:
+To represent that number accurately, JavaScript can use **BigInt**:
 
 ~~~javascript
 const exact = 9007199254740993n;
@@ -91,45 +91,45 @@ console.log(exact.toString());    // "9007199254740993"
 console.log(exact + 1n);          // 9007199254740994n
 ~~~
 
-Nhưng **BigInt không tự tuần tự hóa được bằng JSON.stringify** nếu không có chính sách chuyển đổi:
+However, **BigInt does not automatically serialize with JSON.stringify** without a conversion policy:
 
 ~~~javascript
 JSON.stringify({ id: 9007199254740993n });
 // TypeError: Do not know how to serialize a BigInt
 ~~~
 
-Nếu hợp đồng quy định ID là chuỗi thập phân, hãy chuyển **BigInt sang string trước khi tạo JSON**, rồi parse ngược từ string.
+If the contract specifies IDs as decimal strings, convert **BigInt to string before building JSON**, and parse back from string.
 
-### 3.2. So sánh các miền số thường gặp
+### 3.2. Comparison of Common Numeric Ranges
 
-| Kiểu / giới hạn | Miền giá trị liên quan | Đặc điểm khi tích hợp |
+| Type / Limit | Relevant Value Range | Integration Characteristics |
 | --- | --- | --- |
-| Số nguyên 32 bit có dấu | −2,147,483,648 đến 2,147,483,647 | Phổ biến trong SDK và hệ thống cũ; dễ tràn khi ID lớn |
-| JavaScript Number (số nguyên an toàn) | −9,007,199,254,740,991 đến +9,007,199,254,740,991 | An toàn cho mọi số nguyên trong khoảng; ngoài khoảng cần xét cách biểu diễn |
-| Số nguyên 64 bit có dấu (*int64*) | −9,223,372,036,854,775,808 đến +9,223,372,036,854,775,807 | Chứa nhiều ID, bộ đếm và số nguyên lớn hơn ngưỡng Number an toàn |
-| Số nguyên 64 bit không dấu (*uint64*) | 0 đến 18,446,744,073,709,551,615 | Lớn hơn cả miền dương của int64 |
-| BigInt / BigInteger | Độ chính xác tùy ý, bị giới hạn bởi tài nguyên và chính sách ứng dụng | Giữ số nguyên rất lớn, cần quy ước rõ khi trao đổi JSON |
-| SQL DECIMAL/NUMERIC | Phụ thuộc hệ quản trị và khai báo precision/scale | Thích hợp khi cần số thập phân chính xác hoặc số nguyên vượt BIGINT |
+| Signed 32-bit integer | −2,147,483,648 to 2,147,483,647 | Common in SDKs and legacy systems; prone to overflow with large IDs |
+| JavaScript Number (safe integer) | −9,007,199,254,740,991 to +9,007,199,254,740,991 | Safe for all integers inside range; outside range requires careful representation |
+| Signed 64-bit integer (*int64*) | −9,223,372,036,854,775,808 to +9,223,372,036,854,775,807 | Holds many IDs, counters, and integers larger than the safe Number threshold |
+| Unsigned 64-bit integer (*uint64*) | 0 to 18,446,744,073,709,551,615 | Exceeds even the positive range of `int64` |
+| BigInt / BigInteger | Arbitrary precision, bounded by resources and application policy | Preserves very large integers; requires clear conventions when exchanging JSON |
+| SQL DECIMAL/NUMERIC | Depends on DBMS and declared precision/scale | Suitable when exact decimals or integers exceeding `BIGINT` are needed |
 
-Một **int64 hợp lệ** có thể vượt xa miền **Number an toàn**. Ngay cả khi mã nguồn server, schema API hoặc database đều ghi **int64**, điều đó **không tự bảo đảm** client trình duyệt nhận được số nguyên chính xác.
+A valid **int64** can far exceed the **safe Number** range. Even if server source code, API schemas, and databases all state **int64**, that **does not automatically guarantee** a browser client will receive the exact integer.
 
-### 3.3. “Số nguyên” không đồng nghĩa với “số thực chính xác”
+### 3.3. “Integer” Is Not Synonymous with “Exact Real Number”
 
-Đây là hai bài toán có liên quan nhưng không giống nhau:
+These are two related but distinct problems:
 
-- **Số nguyên lớn:** vấn đề nằm ở giới hạn chữ số chính xác hoặc phạm vi của kiểu biểu diễn, ví dụ ID **9007199254740993**.
-- **Số thập phân:** phần lớn phân số thập phân như **0.1** không có biểu diễn hữu hạn trong binary64; phép tính có thể xuất hiện sai số dù số rất nhỏ.
+- **Large integers:** the issue lies in exact-digit limits or range of the representation type, e.g., ID **9007199254740993**.
+- **Decimal numbers:** most decimal fractions like **0.1** have no finite representation in binary64; arithmetic can exhibit errors even for very small numbers.
 
 ~~~javascript
 console.log(0.1 + 0.2 === 0.3);
 // false
 ~~~
 
-Với tiền, tỷ giá và đại lượng cần tính toán chính xác, phải chọn **đơn vị nhỏ nhất** dạng số nguyên được bảo toàn hoặc **kiểu thập phân chính xác**. Đổi mọi số thành BigInt không tự giải quyết phép tính với phần thập phân; BigInt **không biểu diễn phân số**.
+For money, exchange rates, and quantities requiring exact arithmetic, choose a preserved integer **minor unit** or an **exact decimal type**. Converting every number to `BigInt` does not solve arithmetic with fractional parts; `BigInt` **does not represent fractions**.
 
-## 4. Ví dụ tích hợp: định danh, tiền, bộ đếm và thời gian
+## 4. Integration Example: Identifiers, Money, Counters, and Time
 
-Giả sử hệ thống thanh toán A phát sự kiện sang cổng API, ứng dụng web, dịch vụ đối soát B và kho dữ liệu.
+Suppose payment system A emits events to an API gateway, web app, reconciliation service B, and data warehouse.
 
 ~~~json
 {
@@ -142,25 +142,25 @@ Giả sử hệ thống thanh toán A phát sự kiện sang cổng API, ứng d
 }
 ~~~
 
-Trong hợp đồng ví dụ này, các trường số nguyên lớn được mã hóa thành **chuỗi thập phân** để truyền an toàn qua cả client JavaScript.
+In this example contract, large integer fields are encoded as **decimal strings** for safe transmission even through JavaScript clients.
 
-| Trường | Ý nghĩa | Cách xử lý khuyến nghị |
+| Field | Meaning | Recommended Handling |
 | --- | --- | --- |
-| **eventId** | Định danh sự kiện, có thể rất dài | Coi là chuỗi/ID opaque; không thực hiện phép cộng, trừ |
-| **accountId** | Mã tài khoản trong miền uint64 | Truyền nguyên vẹn dưới dạng string; validate theo miền được công bố |
-| **amountMinorUnits** | Số lượng đơn vị tiền nhỏ nhất | Parse bằng BigInt/BigInteger hoặc Decimal phù hợp; định nghĩa đơn vị theo currency |
-| **revision** | Bộ đếm phiên bản tăng dần | Parse số nguyên chính xác để so sánh/thực hiện kiểm tra đồng thời |
-| **occurredAt** | Thời điểm xảy ra sự kiện | Dùng chuỗi thời gian có múi giờ rõ ràng theo RFC 3339/ISO 8601 thay cho số nanosecond không an toàn |
+| **eventId** | Event identifier, potentially very long | Treat as an opaque string/ID; do not perform addition or subtraction |
+| **accountId** | Account code in the `uint64` range | Transmit intact as a string; validate against published range |
+| **amountMinorUnits** | Count of smallest currency units | Parse with `BigInt`/`BigInteger` or an appropriate `Decimal`; define unit per currency |
+| **revision** | Monotonically increasing version counter | Parse as exact integer for comparison/concurrency checks |
+| **occurredAt** | Timestamp when the event occurred | Use a timezone-explicit RFC 3339/ISO 8601 string instead of an unsafe nanosecond number |
 
-**Lưu ý:** đây là một **hợp đồng ví dụ**, không phải quy tắc toàn cầu cho mọi API. Một dịch vụ chỉ có các client hỗ trợ int64 chính xác có thể chọn JSON number. Nhưng một hợp đồng dùng chung cho web, backend và nhiều ngôn ngữ nên thiết kế theo **nền tảng có nguy cơ mất dữ liệu**.
+**Note:** this is an **example contract**, not a universal rule for all APIs. A service whose clients all support exact `int64` might choose JSON number. However, a shared contract for web, backend, and multiple languages should be designed around **platforms at risk of data loss**.
 
-Cũng không nên mặc định mọi mã định danh là số nguyên. ID có thể có tiền tố, số 0 ở đầu, dấu gạch nối hoặc thay đổi định dạng về sau. Nếu không cần phép tính số học, **kiểu string là biểu diễn tự nhiên và bền vững hơn cho ID**.
+One should also not assume every identifier is an integer. IDs may have prefixes, leading zeros, hyphens, or format changes later. If arithmetic is not needed, **string is a more natural and durable representation for IDs**.
 
-## 5. Quyết định: JSON number hay chuỗi thập phân?
+## 5. Decision: JSON Number or Decimal String?
 
-### 5.1. JSON number khi nào phù hợp?
+### 5.1. When Is JSON Number Appropriate?
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -170,13 +170,13 @@ Ví dụ:
 }
 ~~~
 
-Các giá trị này có miền nhỏ, được ràng buộc cụ thể và có thể được xử lý chính xác trên những nền tảng thông dụng. JSON number đơn giản, thuận tiện cho validation và phép tính trực tiếp.
+These values have small ranges, explicit bounds, and can be processed accurately on common platforms. JSON number is simple and convenient for validation and direct arithmetic.
 
-**Chỉ chọn JSON number cho số nguyên lớn khi** đã xác nhận mọi bên trong chuỗi tích hợp, bao gồm parser, SDK, middleware, database và công cụ vận hành, giữ chính xác toàn bộ miền giá trị. Không nên suy ra điều đó chỉ từ nhãn **format: int64** trong tài liệu.
+**Choose JSON number for large integers only when** you have verified that every party in the integration chain—including parsers, SDKs, middleware, databases, and operational tools—preserves the entire value range accurately. Do not infer this solely from a **format: int64** label in documentation.
 
-### 5.2. Chuỗi thập phân cho số nguyên lớn
+### 5.2. Decimal Strings for Large Integers
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -185,44 +185,44 @@ Ví dụ:
 }
 ~~~
 
-Khi dùng chuỗi thập phân có quy tắc nhất quán, client nhận đúng từng ký tự và có thể tự chọn kiểu số nguyên chính xác nếu cần tính toán. Đổi lại, phải có **validation về cú pháp và phạm vi**, đồng thời không được so sánh thứ tự số bằng phép so sánh chuỗi thông thường.
+When using decimal strings with consistent rules, clients receive every character intact and can choose an exact integer type if calculation is needed. In return, **syntax and range validation** are required, and numeric ordering must not be done via plain string comparison.
 
-**Đề xuất quy ước chuỗi số nguyên có dấu ở hệ thập phân:**
+**Recommended convention for signed decimal integer strings:**
 
-- Chỉ sử dụng chữ số ASCII **0–9** và có thể có một dấu **-** đứng đầu.
-- Cho phép **"0"** nhưng không cho phép **"-0"**, **"+0"**, **"00"**, **"01"** hay **"-01"** trong dạng chuẩn.
-- Không dùng dấu phân cách hàng nghìn, khoảng trắng, dấu phẩy thập phân hoặc ký hiệu mũ.
-- Xác định rõ giá trị min/max và số chữ số tối đa.
-- Parse bằng kiểu nguyên chính xác; định dạng đầu ra trở lại dạng chuẩn.
-- Với ID opaque, áp dụng quy ước ID riêng: **"00123"** có thể là ID hợp lệ khác **"123"**, nên không tự chuẩn hóa nếu hợp đồng không yêu cầu.
+- Use only ASCII digits **0–9** and an optional leading **-** sign.
+- Allow **"0"** but disallow **"-0"**, **"+0"**, **"00"**, **"01"**, or **"-01"** in canonical form.
+- Do not use thousands separators, whitespace, decimal points, or scientific exponent notation.
+- Explicitly define min/max values and maximum digit count.
+- Parse with an exact integer type; format output back into canonical form.
+- For opaque IDs, apply separate ID conventions: **"00123"** may be a valid ID distinct from **"123"**, so do not normalize unless required by the contract.
 
-Bảng minh họa:
+Illustration table:
 
-| Giá trị trên wire | Nếu trường là chuỗi số nguyên chuẩn | Nếu trường là ID opaque |
+| Value on the Wire | If Field Is a Canonical Integer String | If Field Is an Opaque ID |
 | --- | --- | --- |
-| **"0"** | Hợp lệ nếu miền cho phép 0 | Hợp lệ nếu quy tắc ID cho phép |
-| **"-12"** | Hợp lệ nếu miền có số âm | Tùy quy ước ID |
-| **"00012"** | Không hợp lệ do số 0 ở đầu | Có thể hợp lệ và phải giữ nguyên |
-| **"1e6"** | Không hợp lệ theo quy ước chuỗi thập phân này | Có thể là mã ký tự bình thường |
-| **"9223372036854775808"** | Sai nếu trường giới hạn ở int64 có dấu | Có thể hợp lệ nếu miền ID cho phép |
+| **"0"** | Valid if domain permits 0 | Valid if ID rules permit |
+| **"-12"** | Valid if domain includes negative numbers | Depends on ID convention |
+| **"00012"** | Invalid due to leading zeros | May be valid and must be preserved intact |
+| **"1e6"** | Invalid under this decimal string convention | May be a normal character code |
+| **"9223372036854775808"** | Invalid if field is bounded to signed `int64` | May be valid if ID domain permits |
 
-### 5.3. Bảng lựa chọn ngắn
+### 5.3. Quick Selection Table
 
-| Nhu cầu | Biểu diễn wire thường phù hợp | Điều phải định nghĩa thêm |
+| Need | Typically Suitable Wire Representation | Additional Definitions Required |
 | --- | --- | --- |
-| Số đếm nhỏ, chắc chắn trong miền an toàn | JSON number | min/max, integer, giới hạn nghiệp vụ |
-| Số nguyên lớn xuyên nền tảng | JSON string thập phân | signed/unsigned, phạm vi, cú pháp chuẩn |
-| ID phân tán, mã đơn, token định danh | JSON string | Độ dài, ký tự hợp lệ, tính opaque, phân biệt chữ hoa/thường |
-| Tiền theo đơn vị nhỏ nhất | JSON string thập phân nếu có thể vượt miền an toàn | currency, đơn vị, chiều âm/dương, quy tắc làm tròn khi chuyển đổi |
-| Tiền/thước đo có phần thập phân chính xác | JSON string thập phân với quy tắc scale hoặc cấu trúc amount/scale | precision, scale, rounding, giới hạn |
-| Mốc thời gian cần múi giờ và độ chính xác cao | Chuỗi RFC 3339 với độ chính xác được thống nhất | UTC/offset, số chữ số phần giây, múi giờ, quy tắc chuẩn hóa |
-| Phiên bản dùng cho optimistic locking | ETag opaque hoặc chuỗi số nguyên chính xác | Cách so sánh, tính đơn điệu, xung đột cập nhật |
+| Small counts, guaranteed within safe range | JSON number | `min`/`max`, integer, business limits |
+| Cross-platform large integers | Decimal JSON string | Signed/unsigned, range, canonical syntax |
+| Distributed IDs, order codes, identifier tokens | JSON string | Length, allowed characters, opacity, case sensitivity |
+| Money in smallest currency unit | Decimal JSON string if safe range may be exceeded | Currency, unit, sign meaning, rounding rules on conversion |
+| Money/measurements with exact decimal places | Decimal JSON string with scale rules or amount/scale structure | Precision, scale, rounding, limits |
+| Timestamps requiring timezone and high precision | RFC 3339 string with agreed precision | UTC/offset, fractional second digits, timezone, normalization rules |
+| Version for optimistic locking | Opaque ETag or exact integer string | Comparison method, monotonicity, update conflicts |
 
-Quyết định về biểu diễn wire cần đứng trong **hợp đồng API**, không chỉ trong chú thích kiểu dữ liệu của backend.
+Wire representation decisions belong in the **API contract**, not just in backend type annotations.
 
-## 6. Ví dụ mất chính xác qua một vòng JSON
+## 6. Example of Precision Loss Across a Single JSON Round-Trip
 
-### 6.1. Lỗi bắt đầu trước khi kiểm tra nghiệp vụ
+### 6.1. The Bug Starts Before Business Validation
 
 ~~~javascript
 const source = '{"id":9007199254740993}';
@@ -235,17 +235,17 @@ console.log(JSON.stringify(parsed));
 // {"id":9007199254740992}
 ~~~
 
-Dù nguồn phát đã viết đúng số, một lần parse bằng **Number** rồi serialize có thể làm giá trị đổi. Nếu dịch vụ chuyển tiếp nhận JSON rồi gửi lại JSON, lỗi này có thể xuất hiện mà không có phép toán nào trong nghiệp vụ.
+Even if the producer wrote the exact number, a single parse into **Number** followed by serialization alters the value. If a forwarding service receives JSON and re-emits JSON, this corruption can occur without any arithmetic in business logic.
 
-Không thể sửa bằng cách gọi **BigInt(parsed.id)** sau đó: giá trị đã bị làm tròn ở **parsed.id**. Khi đó BigInt chỉ chuyển **giá trị sai** sang kiểu có độ chính xác cao hơn.
+Calling **BigInt(parsed.id)** afterward cannot fix it: the value was already rounded in **parsed.id**. At that point `BigInt` merely converts the **wrong value** to a higher-precision type.
 
 ~~~javascript
 const damaged = JSON.parse('{"id":9007199254740993}').id;
 console.log(BigInt(damaged).toString());
-// "9007199254740992" — dữ liệu gốc không thể khôi phục
+// "9007199254740992" — original data cannot be recovered
 ~~~
 
-### 6.2. Đúng: nhận chuỗi, xác thực, parse bằng BigInt
+### 6.2. Correct: Receive String, Validate, Parse with BigInt
 
 ~~~json
 {
@@ -265,30 +265,30 @@ console.log(wire);
 // {"id":"9007199254740993"}
 ~~~
 
-Luồng này bảo toàn chữ số. Tuy nhiên, **BigInt(...)** có thể chấp nhận một số dạng chuỗi khác ngoài quy ước hợp đồng. Vì vậy trong API thực tế nên **kiểm tra cú pháp bằng quy tắc đã công bố trước khi parse**, rồi **kiểm tra miền giá trị**.
+This flow preserves digits. However, **BigInt(...)** accepts some string forms outside the contract convention (such as leading whitespace or `"0x..."`). Therefore, real APIs should **validate syntax against published rules before parsing**, then **validate the value range**.
 
-### 6.3. Sai lầm khi so sánh chuỗi số
+### 6.3. Pitfall When Comparing Numeric Strings
 
 ~~~javascript
 console.log("20" > "100");
-// true: so sánh từ điển, không phải giá trị số
+// true: lexicographical comparison, not numeric value
 
 console.log(BigInt("20") > BigInt("100"));
 // false
 ~~~
 
-Nếu số cần **sắp xếp theo giá trị**, so sánh bằng số nguyên chính xác ở backend hoặc client. Nếu chỉ dùng làm **ID**, không nên suy ra thứ tự hay tính liên tục từ các chữ số trong ID.
+If numbers must be **sorted by value**, compare using exact integers on the backend or client. If used purely as **IDs**, do not infer ordering or continuity from the digits inside the ID.
 
-## 7. Kiểm tra cú pháp và phạm vi bằng JavaScript/TypeScript
+## 7. Syntax and Range Validation in JavaScript/TypeScript
 
-Ví dụ dưới đây nhận một **chuỗi số nguyên có dấu theo dạng chuẩn**, trong miền **int64**. Giá trị đầu ra là **BigInt**, giúp giữ nguyên số mà không phụ thuộc miền an toàn của Number.
+The example below accepts a **canonical signed integer string** within the **int64** range. The output is a **BigInt**, preserving the number independently of `Number`'s safe range.
 
 ~~~typescript
 const MIN_INT64 = -(1n << 63n);
 const MAX_INT64 = (1n << 63n) - 1n;
 
-// "0" hoặc số nguyên khác 0, tùy chọn dấu âm.
-// Loại bỏ -0, +1, 01, -01, số mũ, khoảng trắng...
+// "0" or non-zero integer, optional minus sign.
+// Rejects -0, +1, 01, -01, exponents, whitespace...
 const CANONICAL_INTEGER = /^(0|-?[1-9][0-9]*)$/;
 
 function parseInt64String(input: unknown): bigint {
@@ -296,7 +296,7 @@ function parseInt64String(input: unknown): bigint {
     throw new Error("expected_decimal_string");
   }
 
-  // int64 có dấu dài tối đa 20 ký tự, kể cả dấu âm.
+  // Signed int64 is at most 20 characters long, including the minus sign.
   if (input.length === 0 || input.length > 20 ||
       !CANONICAL_INTEGER.test(input)) {
     throw new Error("invalid_integer_syntax");
@@ -314,23 +314,23 @@ const largest = parseInt64String("9223372036854775807");
 console.log(largest.toString());
 // "9223372036854775807"
 
-// Các trường hợp sai:
-// parseInt64String("9223372036854775808");  // vượt max int64
-// parseInt64String("-9223372036854775809"); // dưới min int64
-// parseInt64String("0005");                 // không chuẩn
-// parseInt64String(9223372036854775807);    // không phải string
+// Invalid cases:
+// parseInt64String("9223372036854775808");  // exceeds max int64
+// parseInt64String("-9223372036854775809"); // below min int64
+// parseInt64String("0005");                 // non-canonical
+// parseInt64String(9223372036854775807);    // not a string
 ~~~
 
-Lưu ý: hàm này dành cho **một kiểu trường cụ thể**. Không dùng cùng quy tắc cho ID opaque nếu ID cho phép số 0 ở đầu hoặc ký tự khác chữ số.
+Note: this function is for **one specific field type**. Do not apply the same rule to opaque IDs if the ID allows leading zeros or non-digit characters.
 
-Nếu hợp đồng là **uint64**, miền cần kiểm tra là:
+If the contract is **uint64**, the range to check is:
 
 ~~~text
 MIN_UINT64 = 0
 MAX_UINT64 = 18446744073709551615
 ~~~
 
-Khi chuyển đổi **BigInt → Number**, chỉ làm nếu đã kiểm tra **giá trị nằm trong miền số nguyên an toàn**, nếu không hãy giữ BigInt hoặc string:
+When converting **BigInt → Number**, do so only after verifying **the value lies within the safe integer range**; otherwise keep `BigInt` or string:
 
 ~~~javascript
 function toSafeNumber(value) {
@@ -342,22 +342,22 @@ function toSafeNumber(value) {
 }
 ~~~
 
-**Không sử dụng** **parseInt(...)** hoặc **Number(...)** để chuyển chuỗi số nguyên lớn sang Number rồi mới kiểm tra, vì thông tin có thể đã mất ở bước chuyển đầu tiên.
+**Do not use** **parseInt(...)** or **Number(...)** to convert a large integer string to `Number` before checking, because information may already be lost in the initial conversion step.
 
-## 8. Khác biệt giữa các ngôn ngữ và thư viện
+## 8. Differences Across Languages and Libraries
 
-| Nền tảng | Kiểu/đường parse thường gặp | Nguy cơ chính | Cách xử lý |
+| Platform | Common Types / Parse Paths | Primary Risk | Handling |
 | --- | --- | --- | --- |
-| JavaScript/TypeScript | JSON number → **Number** | Mất chính xác ở ngoài miền safe integer | Truyền string và dùng **BigInt**/thư viện số nguyên chính xác |
-| Java | **int**, **long**, **BigInteger** | Tràn int/long, chọn DTO quá hẹp | Chọn **BigInteger** nếu vượt long; kiểm tra miền rồi mới ép kiểu |
-| Python | **int** tùy ý khi json parser đọc token nguyên | Bản thân Python đọc đúng nhưng có thể gửi JSON number cho client không an toàn | Phân biệt JSON wire và kiểu Python; xuất string nếu hợp đồng yêu cầu |
-| Go | **int64**, **uint64**, **math/big.Int** | Decode JSON vào **map[string]any** có thể cho number dạng float64 | Dùng struct với kiểu phù hợp, **json.Number/UseNumber**, hoặc string theo hợp đồng |
-| C#/.NET | **int**, **long**, **BigInteger**, **decimal** | Giới hạn kiểu và chuyển đổi qua JavaScript/DTO | Khai báo kiểu chính xác, kiểm tra miền, cấu hình serialize tương thích |
-| SQL | **INTEGER**, **BIGINT**, **DECIMAL/NUMERIC** | Giới hạn cột, lỗi chèn dữ liệu, ép kiểu ngầm | Khớp schema dữ liệu với miền API và kiểm thử giá trị ranh giới |
+| JavaScript/TypeScript | JSON number → **Number** | Precision loss outside safe integer range | Transmit string and use **BigInt**/exact integer library |
+| Java | **int**, **long**, **BigInteger** | `int`/`long` overflow, overly narrow DTO choice | Choose **BigInteger** if exceeding `long`; validate range before casting |
+| Python | Arbitrary **int** when JSON parser reads integer token | Python itself reads accurately, yet may emit unsafe JSON numbers for clients | Distinguish JSON wire from Python type; emit string if contract requires |
+| Go | **int64**, **uint64**, **math/big.Int** | Decoding JSON into **map[string]any** turns numbers into `float64` | Use structs with exact types, **json.Number/UseNumber**, or string per contract |
+| C#/.NET | **int**, **long**, **BigInteger**, **decimal** | Type limits and JavaScript/DTO interop | Declare exact types, check ranges, configure compatible serialization |
+| SQL | **INTEGER**, **BIGINT**, **DECIMAL/NUMERIC** | Column limits, insert errors, implicit casting | Match database schema to API domain and test boundary values |
 
-### 8.1. Backend có kiểu lớn vẫn có thể phát dữ liệu không an toàn
+### 8.1. A Backend with Large Types Can Still Emit Unsafe Data
 
-Một API Java có trường **long transactionId** có thể serialize thành:
+A Java API with a **long transactionId** field can serialize to:
 
 ~~~json
 {
@@ -365,7 +365,7 @@ Một API Java có trường **long transactionId** có thể serialize thành:
 }
 ~~~
 
-Đây là JSON hợp lệ. Java có thể giữ đúng giá trị, nhưng client JavaScript dùng **JSON.parse** thông thường có thể làm tròn. Nhãn **long** trong code Java không tự bảo vệ client khác. Nếu hợp đồng dùng chung đã chọn string, response nên là:
+This is valid JSON. Java can hold the exact value, but a JavaScript client using standard **JSON.parse** may round it. The **long** annotation in Java code does not protect other clients. If the shared contract chose string, the response should be:
 
 ~~~json
 {
@@ -373,9 +373,9 @@ Một API Java có trường **long transactionId** có thể serialize thành:
 }
 ~~~
 
-### 8.2. Python không đảm bảo an toàn cho client JavaScript
+### 8.2. Python Does Not Guarantee Safety for JavaScript Clients
 
-Python thường đọc token JSON số nguyên thành **int** chính xác:
+Python normally reads JSON integer tokens into exact **int**:
 
 ~~~python
 import json
@@ -383,43 +383,43 @@ import json
 data = json.loads('{"id":9007199254740993}')
 assert data["id"] == 9007199254740993
 
-# Vẫn phát JSON number nếu không có quy tắc wire riêng:
+# Still emits JSON number without a separate wire rule:
 print(json.dumps(data))
 # {"id": 9007199254740993}
 
-# Theo hợp đồng string:
+# Under string contract:
 data["id"] = str(data["id"])
 print(json.dumps(data))
 # {"id": "9007199254740993"}
 ~~~
 
-Tính chính xác trong bộ nhớ Python là cần thiết nhưng **không đủ** cho tính tương thích toàn chuỗi.
+In-memory accuracy in Python is necessary but **not sufficient** for end-to-end compatibility.
 
-### 8.3. Go và map dữ liệu động
+### 8.3. Go and Dynamic Data Maps
 
-Trong Go, khi decode JSON number vào một giá trị **interface{} / any** mặc định qua **encoding/json**, số thường trở thành **float64**. Đây là rủi ro đáng kể nếu proxy hoặc dịch vụ xử lý JSON qua map động. Có thể dùng **Decoder.UseNumber** để giữ chữ số dạng **json.Number**, rồi parse có kiểm tra bằng **strconv** hoặc **math/big**; hoặc dùng DTO có trường string/int64 cụ thể theo hợp đồng.
+In Go, decoding a JSON number into **interface{} / any** by default via **encoding/json** turns the number into **float64**. This is a significant risk if a proxy or service processes JSON through dynamic maps. Use **Decoder.UseNumber** to preserve digits as **json.Number** and then parse with validation using **strconv** or **math/big**; or use DTOs with explicit string/`int64` fields per contract.
 
-Bất kể ngôn ngữ nào, hãy tránh kiểu trung gian có độ chính xác thấp hơn miền giá trị của dữ liệu.
+Regardless of language, avoid intermediate types with lower precision than the data's value domain.
 
-## 9. Mô tả bằng OpenAPI và JSON Schema
+## 9. Describing Contracts in OpenAPI and JSON Schema
 
-### 9.1. JSON number với giới hạn an toàn đã công bố
+### 9.1. JSON Number with Published Safe Bounds
 
-Nếu một trường số đếm luôn nằm trong miền an toàn, có thể khai báo là integer với giới hạn:
+If a count field always stays within the safe range, it can be declared as an integer with bounds:
 
 ~~~yaml
 type: integer
 minimum: 0
 maximum: 9007199254740991
-description: Số đếm không âm, nằm trong miền an toàn của JavaScript Number.
+description: Non-negative count within the JavaScript Number safe range.
 example: 1000
 ~~~
 
-Bộ kiểm tra schema vẫn cần hoạt động trên giá trị chưa bị biến đổi sai. Nếu luồng dữ liệu có thể bị làm tròn **trước khi validate**, chỉ kiểm tra min/max không giúp khôi phục số ban đầu.
+Schema validators still need to run on untransformed values. If the data flow can round values **before validation**, min/max checks alone cannot recover the original number.
 
-### 9.2. Chuỗi số nguyên lớn trong OpenAPI 3.1
+### 9.2. Large Integer Strings in OpenAPI 3.1
 
-Ví dụ một hợp đồng response/sự kiện cho phép ID dạng chuỗi, phiên bản int64 và số đơn vị tiền lớn. Hợp đồng bên dưới dùng **string** trên wire, không dùng **type: integer** cho các trường này:
+Example response/event contract allowing string IDs, `int64` versions, and large currency minor units. The contract below uses **string** on the wire, not **type: integer**, for these fields:
 
 ~~~yaml
 openapi: 3.1.0
@@ -441,21 +441,21 @@ components:
           type: string
           minLength: 1
           maxLength: 64
-          description: ID opaque; không parse sang number.
+          description: Opaque ID; do not parse as number.
           examples:
             - "9007199254740993"
         revision:
           type: string
           pattern: '^(0|[1-9][0-9]*)$'
           maxLength: 19
-          description: Chuỗi số nguyên không âm, giới hạn trong signed int64.
+          description: Non-negative integer string, bounded within signed int64.
           examples:
             - "9223372036854775807"
         amountMinorUnits:
           type: string
           pattern: '^(0|-?[1-9][0-9]*)$'
           maxLength: 40
-          description: Số đơn vị tiền nhỏ nhất; miền giá trị do nghiệp vụ quy định.
+          description: Number of smallest currency units; range defined by business rules.
           examples:
             - "12500000000000001"
         currency:
@@ -465,30 +465,30 @@ components:
             - VND
 ~~~
 
-**Giới hạn của schema trên:** pattern và **maxLength** chỉ chặn cú pháp/độ dài, **không chứng minh** một chuỗi số nằm trong miền int64. Chuỗi **"9999999999999999999"** có 19 chữ số và khớp pattern nhưng lớn hơn **9223372036854775807**. Dịch vụ phải parse chính xác và kiểm tra **min/max** ở tầng nghiệp vụ hoặc sử dụng validator tùy biến phù hợp. Tương tự, **currency** đúng ba chữ cái chưa đồng nghĩa mã tiền hợp lệ; cần kiểm tra danh mục mã tiền được hỗ trợ.
+**Limitations of the schema above:** `pattern` and **maxLength** only restrict syntax/length; they **do not prove** a numeric string lies within `int64`. The string **"9999999999999999999"** has 19 digits and matches the pattern, yet exceeds **9223372036854775807**. The service must parse accurately and check **min/max** at the business layer or use an appropriate custom validator. Likewise, a three-letter **currency** does not guarantee a valid currency code; validate against supported currency catalogs.
 
-**format: int64** khi đi cùng **type: integer** trong OpenAPI là thông tin định dạng cho công cụ sinh client. Nó **không thay đổi** kiểu JSON number thành chuỗi và **không bắt buộc** mọi client dùng BigInt. Với chuỗi số nguyên lớn, hãy khai báo **type: string** và ràng buộc rõ, rồi kiểm tra SDK sinh ra có giữ kiểu string hay không.
+**format: int64** paired with **type: integer** in OpenAPI is formatting guidance for client generators. It **does not change** the JSON number type into a string and **does not force** every client to use `BigInt`. For large integer strings, declare **type: string** with explicit constraints, and verify that generated SDKs preserve the string type.
 
-### 9.3. Hợp đồng phải nói cả về giá trị, không chỉ kiểu
+### 9.3. The Contract Must Specify Values, Not Just Types
 
-Mô tả tốt cho một trường lớn nên nêu:
+A good description for a large-value field should state:
 
-- Kiểu wire: JSON string, cơ số 10, không ký hiệu mũ hoặc dấu phân tách.
-- Signed/unsigned, ranh giới chính xác, có cho phép 0 và số âm hay không.
-- Đơn vị nghiệp vụ, chẳng hạn **minor units**, số phần tử hoặc số nanosecond.
-- Có phải **ID opaque** không; nếu đúng, client không suy ra thứ tự số.
-- Biểu diễn sai sẽ trả mã lỗi nào, phản hồi có chứa path/mã lỗi ổn định không.
-- Cách cập nhật phiên bản và chính sách tương thích với client cũ.
+- Wire type: JSON string, base 10, no scientific notation or separators.
+- Signed/unsigned, exact boundaries, whether `0` and negative numbers are allowed.
+- Business unit, such as **minor units**, item count, or nanoseconds.
+- Whether it is an **opaque ID**; if so, clients must not infer numeric ordering.
+- Which error code is returned for invalid representations, and whether the response includes stable paths/error codes.
+- Versioning and backward-compatibility policies for older clients.
 
-Không ghi mơ hồ “64-bit ID” trong tài liệu rồi trông chờ mỗi nhóm tự chọn kiểu tương thích.
+Do not vaguely write “64-bit ID” in documentation and expect each team to pick compatible types independently.
 
-## 10. Tiền, thời gian, ID và số phiên bản: bốn vấn đề khác nhau
+## 10. Money, Time, IDs, and Version Numbers: Four Different Problems
 
-### 10.1. Tiền và các đơn vị nhỏ nhất
+### 10.1. Money and Smallest Units
 
-Khi biểu diễn số tiền bằng **amountMinorUnits**, cần xác định đơn vị nhỏ nhất theo **currency** và quy tắc của hệ thống thanh toán. Chẳng hạn với một hợp đồng quy định 1 đơn vị là 1 đồng VND, giá trị **"125000"** có nghĩa **125.000 VND**. Với đồng tiền khác, số chữ số thập phân và đơn vị có thể khác. Không tự suy ra một hệ số nhân chung cho mọi loại tiền.
+When representing money via **amountMinorUnits**, define the smallest unit per **currency** and payment system rules. For example, under a contract where 1 unit equals 1 VND, the value **"125000"** means **125,000 VND**. Other currencies may have different decimal places and minor units. Do not assume a single multiplier across all currencies.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -497,11 +497,11 @@ Ví dụ:
 }
 ~~~
 
-Nếu tổng tiền có thể vượt miền Number an toàn, parse **amountMinorUnits** bằng BigInt hoặc kiểu decimal chính xác. Khi tính tiền có phép chia, thuế hay tỷ giá, phải quy định **precision/scale và làm tròn**, không chỉ đổi các số nguyên sang BigInt. Một kết quả tiền không thể làm tròn tùy tiện ở từng dịch vụ.
+If monetary totals can exceed the safe `Number` range, parse **amountMinorUnits** with `BigInt` or an exact decimal type. When money calculations involve division, taxes, or FX rates, specify **precision/scale and rounding**, rather than merely converting integers to `BigInt`. Monetary results cannot be rounded arbitrarily by individual services.
 
-### 10.2. Thời gian: mili giây có thể an toàn, nano giây có thể không
+### 10.2. Time: Milliseconds May Be Safe, Nanoseconds May Not
 
-Giá trị Unix timestamp tính bằng **mili giây** trong thời đại hiện tại thường ở bậc **10^12**, vẫn nhỏ hơn **2^53 − 1**. Nhưng timestamp tính bằng **nano giây** thường ở bậc **10^18**, vượt miền Number an toàn.
+Unix timestamps in **milliseconds** in the current era are on the order of **10^12**, still below **2^53 − 1**. However, timestamps in **nanoseconds** are on the order of **10^18**, exceeding the safe `Number` range.
 
 ~~~json
 {
@@ -509,13 +509,13 @@ Giá trị Unix timestamp tính bằng **mili giây** trong thời đại hiện
 }
 ~~~
 
-Một chuỗi RFC 3339 thể hiện rõ thời điểm và độ chính xác được gửi. Tuy nhiên, **nhiều thư viện thời gian mặc định chỉ giữ mili giây hoặc micro giây**; parse một chuỗi có chín chữ số phần giây không có nghĩa backend mặc nhiên lưu đủ chín chữ số. Hợp đồng cần định nghĩa độ phân giải chấp nhận được và kiểm tra thư viện thật sự bảo toàn.
+An RFC 3339 string clearly conveys the instant and transmitted precision. However, **many time libraries retain only milliseconds or microseconds by default**; parsing a string with nine fractional second digits does not imply the backend preserves all nine digits by default. The contract must define acceptable resolution and verify that libraries actually preserve it.
 
-Nếu API dùng **epochNanoseconds** làm số nguyên, nên truyền dưới dạng chuỗi thập phân và xác định quy tắc tính epoch, múi giờ, phạm vi và kiểu parse.
+If an API uses **epochNanoseconds** as an integer, transmit it as a decimal string and specify epoch rules, timezone, range, and parse type.
 
-### 10.3. ID: thường không phải số để làm toán
+### 10.3. IDs: Usually Not Numbers for Arithmetic
 
-Giả sử hai định danh:
+Consider two identifiers:
 
 ~~~json
 {
@@ -524,15 +524,15 @@ Giả sử hai định danh:
 }
 ~~~
 
-Nếu ID là opaque, đây có thể là **hai giá trị khác nhau**. Chuyển cả hai sang số 123 sẽ mất thông tin và có thể làm sai ánh xạ đối tượng. Cũng không nên dùng ID để tính khoảng cách, dự đoán ID tiếp theo hoặc xếp thứ tự nghiệp vụ trừ khi hợp đồng tuyên bố rõ.
+If IDs are opaque, these can be **two distinct values**. Converting both to the number `123` loses information and can corrupt entity mapping. Nor should IDs be used to compute distances, predict the next ID, or sort business order unless explicitly stated by the contract.
 
-ID lớn còn liên quan trực tiếp đến **an toàn truy cập**: làm tròn ID trước khi so sánh quyền hoặc khi tạo đường dẫn tài nguyên có thể dẫn đến truy vấn nhầm đối tượng. Nên dùng chuỗi nguyên vẹn tại tất cả lớp phân quyền, cache key và truy xuất dữ liệu.
+Large IDs also directly impact **access security**: rounding an ID before checking permissions or constructing resource paths can lead to querying the wrong object. Keep strings intact across all authorization layers, cache keys, and data access calls.
 
-### 10.4. Version, sequence và optimistic concurrency
+### 10.4. Versions, Sequences, and Optimistic Concurrency
 
-Trường phiên bản tăng dần như **revision** là số có ý nghĩa thứ tự. Nếu bị làm tròn, hai phiên bản khác nhau có thể bị xem là giống nhau; kiểm tra thay đổi đồng thời có thể thất bại.
+Monotonically increasing version fields such as **revision** carry ordering semantics. If rounded, two different versions can appear identical, causing concurrent modification checks to fail.
 
-Trong HTTP, có thể dùng **ETag** như một giá trị opaque và gửi điều kiện qua **If-Match**:
+In HTTP, **ETag** can be used as an opaque value sent conditionally via **If-Match**:
 
 ~~~http
 GET /v1/accounts/acc_42 HTTP/1.1
@@ -555,29 +555,29 @@ If-Match: "rev-9223372036854775807"
 Content-Type: application/json
 
 {
-  "displayName": "Khách hàng An"
+  "displayName": "Customer An"
 }
 ~~~
 
-Ví dụ ETag trên chỉ minh họa. **ETag không bắt buộc chứa version** và client nên xem nó như token opaque, không tự parse hay tăng phiên bản. Khi tiền điều kiện không khớp, máy chủ có thể trả **412 Precondition Failed** theo semantics HTTP.
+The ETag example above is illustrative. An **ETag is not required to contain a version**, and clients should treat it as an opaque token rather than parsing or incrementing it. When a precondition fails, the server may return **412 Precondition Failed** per HTTP semantics.
 
-## 11. Những đường chuyển đổi âm thầm gây sai dữ liệu
+## 11. Silent Conversion Paths That Corrupt Data
 
-### 11.1. Đi qua gateway, SDK hoặc hệ thống log
+### 11.1. Passing Through Gateways, SDKs, or Logging Systems
 
-Một gateway có thể đọc body thành map động, chèn thêm trường rồi serialize lại. Nếu bước đầu dùng binary64, số lớn đã thay đổi. Tương tự, bảng tính, hệ thống phân tích, message consumer hoặc công cụ ETL có thể tự suy kiểu số và làm mất chữ số.
+A gateway might read a body into a dynamic map, inject a field, and re-serialize it. If the first step uses binary64, large numbers are already altered. Likewise, spreadsheets, analytics systems, message consumers, or ETL tools may auto-infer numeric types and drop digits.
 
-Cần kiểm thử **vòng lặp qua các thành phần trung gian**, không chỉ gọi trực tiếp server.
+Test **round-trips through intermediate components**, not just direct server calls.
 
-### 11.2. Ép kiểu số hẹp và tràn
+### 11.2. Narrow Casting and Overflow
 
-Một giá trị nằm trong uint64 nhưng vượt int64 như **18446744073709551615** không thể biểu diễn bằng **signed int64**. Tùy ngôn ngữ hoặc framework, ép kiểu có thể trả lỗi, tràn hoặc cho kết quả không mong muốn.
+A value within `uint64` that exceeds `int64`, such as **18446744073709551615**, cannot be represented by **signed int64**. Depending on language or framework, casting may error, overflow, or yield unexpected results.
 
-Chỉ ép kiểu sau khi đã kiểm tra miền. Đừng cắt bớt chữ số, làm tròn hoặc áp dụng modulo để “cho vừa” phạm vi nếu hợp đồng không định nghĩa cách xử lý.
+Cast only after validating the range. Do not truncate digits, round, or apply modulo to “fit” a range if the contract defines no such handling.
 
-### 11.3. Chuỗi số nguyên không chuẩn
+### 11.3. Non-Canonical Integer Strings
 
-Các giá trị sau cần quyết định rõ có được chấp nhận:
+Decide explicitly whether the following values are accepted:
 
 ~~~json
 {
@@ -590,30 +590,30 @@ Các giá trị sau cần quyết định rõ có được chấp nhận:
 }
 ~~~
 
-Trong **quy ước chuỗi số nguyên chuẩn** ở phần 5, tất cả đều **bị từ chối**. Điều này giảm nhiều cách viết tương đương cho cùng giá trị, giúp kiểm tra chữ ký, so sánh chuỗi sau khi chuẩn hóa và log nhất quán.
+Under the **canonical integer string convention** in Section 5, all of these are **rejected**. This eliminates multiple equivalent spellings for the same value, helping signature verification, normalized string comparisons, and consistent logging.
 
-Nếu sử dụng **JSON number** trực tiếp, cú pháp JSON có thể cho phép dạng số mũ như **1e3**, nhưng **"1e3"** vẫn chỉ là chuỗi, không tự được phép trong một trường string thập phân chuẩn.
+If using **JSON number** directly, JSON syntax allows exponent forms like **1e3**, whereas **"1e3"** is still just a string and is not automatically allowed in a canonical decimal string field.
 
-### 11.4. Thứ tự so sánh và phân trang
+### 11.4. Comparison Order and Pagination
 
-Sắp xếp chuỗi số theo thứ tự chữ cái sẽ cho kết quả khác sắp xếp số. Nếu các khóa phân trang có ý nghĩa thứ tự số, hãy so sánh bằng số nguyên chính xác hoặc dùng dạng khóa có quy tắc thứ tự đã thiết kế từ trước.
+Sorting numeric strings alphabetically produces different results from numeric sorting. If pagination keys carry numeric ordering semantics, compare using exact integers or use keys with a pre-designed ordering scheme.
 
-Trong API phân trang, đừng dùng so sánh chuỗi ID làm thay thế cho so sánh số chỉ vì ID chứa toàn chữ số. Với ID opaque, hãy dùng cursor do server tạo và định nghĩa rõ thứ tự phân trang.
+In paginated APIs, do not substitute string ID comparison for numeric comparison merely because IDs consist solely of digits. For opaque IDs, use server-generated cursors and explicitly define pagination order.
 
-### 11.5. Dữ liệu quá dài hoặc cực lớn
+### 11.5. Overly Long or Extreme Payloads
 
-Dùng chuỗi không có nghĩa là cho phép mọi độ dài. Một request chứa hàng triệu chữ số có thể tiêu tốn CPU/bộ nhớ khi parse thành BigInt. Nên:
+Using strings does not mean permitting arbitrary lengths. A request containing millions of digits can consume excessive CPU/memory when parsed into `BigInt`. You should:
 
-- Giới hạn độ dài **trước khi parse**.
-- Giới hạn phạm vi theo kiểu nghiệp vụ, ví dụ signed int64 hoặc uint64.
-- Giới hạn dung lượng request chung, kích thước message và tốc độ xử lý theo chính sách hệ thống.
-- Trả lỗi rõ ràng khi chuỗi không đúng cú pháp hoặc vượt phạm vi.
+- Limit string length **before parsing**.
+- Limit range to the business type, such as signed `int64` or `uint64`.
+- Limit overall request size, message size, and processing rate per system policy.
+- Return clear errors when syntax is invalid or range is exceeded.
 
-Đây vừa là kiểm tra dữ liệu vừa là quyết định về **độ tin cậy và hiệu năng** của API tích hợp.
+This is both data validation and a **reliability and performance** decision for integration APIs.
 
-## 12. Chuyển từ trường số cũ sang chuỗi mới mà vẫn tương thích
+## 12. Migrating from Legacy Numeric Fields to Strings Compatibly
 
-Giả sử API phiên bản đầu trả:
+Suppose v1 of an API returns:
 
 ~~~json
 {
@@ -621,31 +621,31 @@ Giả sử API phiên bản đầu trả:
 }
 ~~~
 
-Các ứng dụng cũ mặc định **orderId** là JSON number. Khi hệ thống chuyển sang ID 64 bit lớn, sửa âm thầm thành **"orderId": "9007199254740993"** trong cùng hợp đồng có thể làm client cũ lỗi vì **đã đổi kiểu JSON**. Ngược lại, giữ kiểu number nhưng tăng miền giá trị có thể khiến client JavaScript **chạy tiếp mà sai dữ liệu**. Cả hai đều là thay đổi ảnh hưởng tương thích.
+Older apps expect **orderId** as a JSON number. When moving to large 64-bit IDs, silently changing it to **"orderId": "9007199254740993"** within the same contract can break old clients because the **JSON type changed**. Conversely, keeping `number` while expanding the range can cause JavaScript clients to **keep running with corrupted data**. Both are compatibility-impacting changes.
 
-Một lộ trình có thể là:
+A possible migration path:
 
-1. **Kiểm kê client và luồng dữ liệu:** xác định SDK, gateway, ứng dụng web, ETL, lưu trữ và các bộ parser có hỗ trợ int64/BigInt hay không.
-2. **Định nghĩa hợp đồng mới:** công bố **orderId** dạng chuỗi thập phân, miền giá trị và quy ước ID trong phiên bản API mới hoặc trường mới có tên rõ ràng.
-3. **Hỗ trợ giai đoạn chuyển tiếp nếu cần:** ví dụ thêm **orderIdText** dạng string trong response cũ để client di chuyển dần, trong khi không phát giá trị mất chính xác vào trường số cũ. Phải quy định rõ trường nào là nguồn chuẩn và chính sách giới hạn giá trị cũ.
-4. **Chuyển đổi client:** sửa DTO, so sánh ID, cache key, URL, log, schema và kiểm thử. Thay đổi một trường JSON mà không sửa các đường dùng dữ liệu có thể chưa giải quyết được lỗi.
-5. **Giám sát và loại bỏ nhánh cũ theo chính sách phiên bản:** đo việc dùng phiên bản cũ, công bố thời hạn chuyển đổi và chỉ ngừng hỗ trợ theo cam kết tương thích.
+1. **Inventory clients and data flows:** identify whether SDKs, gateways, web apps, ETL, storage, and parsers support `int64`/`BigInt`.
+2. **Define the new contract:** publish **orderId** as a decimal string, along with its range and ID conventions, in a new API version or a clearly named new field.
+3. **Support a transition period if needed:** for example, add a string **orderIdText** field in the old response so clients can migrate gradually, while never emitting precision-lost values into the old numeric field. Clearly define which field is canonical and the range-limit policy for the legacy field.
+4. **Migrate clients:** update DTOs, ID comparisons, cache keys, URLs, logs, schemas, and tests. Changing a single JSON field without updating downstream data paths may leave bugs unresolved.
+5. **Monitor and retire legacy paths per versioning policy:** measure legacy usage, announce transition deadlines, and deprecate only according to compatibility commitments.
 
-Nếu dữ liệu hiện tại đã bị làm tròn, **chuyển kiểu sang string không tự phục hồi ID gốc**. Phải đối chiếu với nguồn dữ liệu chính xác đáng tin cậy để phát hiện và sửa sai.
+If existing data has already been rounded, **converting the type to string does not automatically restore the original ID**. Reconcile against an authoritative, accurate data source to detect and repair errors.
 
-### 12.1. Kiểu số trong đường dẫn và query parameter
+### 12.1. Numbers in Paths and Query Parameters
 
-Giá trị trên URL vốn ở dạng **văn bản**, ví dụ:
+Values in URLs are inherently **textual**, for example:
 
 ~~~http
 GET /v1/transactions/9007199254740993 HTTP/1.1
 ~~~
 
-Server nên kiểm tra path ID như chuỗi theo quy tắc định danh. Client **không cần và không nên** chuyển ID path thành Number trước khi ghép URL. Tương tự, query parameter dùng biểu diễn văn bản và phải được parse theo hợp đồng, không suy ra từ cách framework gắn kiểu mặc định.
+The server should validate the path ID as a string against identifier rules. Clients **do not need to and should not** convert path IDs to `Number` before constructing the URL. Similarly, query parameters use text representation and must be parsed per contract rather than relying on default framework type inference.
 
-## 13. Phản hồi lỗi và kiểm soát độ chính xác
+## 13. Error Responses and Precision Controls
 
-Khi client gửi sai biểu diễn hoặc vượt phạm vi, API nên trả mã lỗi có thể xử lý bằng máy. Ví dụ endpoint yêu cầu **revision** dạng chuỗi số nguyên trong miền int64 nhưng nhận:
+When a client sends an invalid representation or out-of-range value, the API should return machine-readable error codes. For example, an endpoint requiring **revision** as an integer string in `int64` range receives:
 
 ~~~json
 {
@@ -653,7 +653,7 @@ Khi client gửi sai biểu diễn hoặc vượt phạm vi, API nên trả mã 
 }
 ~~~
 
-Một phản hồi mẫu:
+Sample response:
 
 ~~~http
 HTTP/1.1 422 Unprocessable Content
@@ -661,87 +661,87 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/invalid-integer",
-  "title": "Giá trị số nguyên không hợp lệ",
+  "title": "Invalid integer value",
   "status": 422,
   "errors": [
     {
       "path": "/revision",
       "code": "integer_out_of_range",
-      "message": "revision phải nằm trong khoảng 0..9223372036854775807."
+      "message": "revision must be in range 0..9223372036854775807."
     }
   ]
 }
 ~~~
 
-Trường **errors** là phần mở rộng của API ví dụ, không phải trường bắt buộc trong chuẩn Problem Details. HTTP **400** hoặc **422** là lựa chọn tùy quy ước lỗi của dịch vụ; quan trọng là **nhất quán và được tài liệu hóa**.
+The **errors** field is an extension of the example API, not a required field of Problem Details. HTTP **400** or **422** is a choice depending on the service's error convention; what matters is being **consistent and documented**.
 
-Nên tách rõ các lỗi:
+Clearly separate error codes:
 
-- **expected_decimal_string:** truyền JSON number thay vì string.
-- **invalid_integer_syntax:** có dấu cộng, số 0 đầu, khoảng trắng, số mũ hoặc ký tự khác quy tắc.
-- **integer_out_of_range:** chuỗi đúng cú pháp nhưng vượt miền đã công bố.
-- **unsafe_number_conversion:** một thành phần nội bộ cố chuyển số ngoài miền an toàn sang Number.
-- **unsupported_currency_or_unit:** số nguyên đúng nhưng thiếu hoặc sai quy tắc đơn vị nghiệp vụ.
+- **expected_decimal_string:** JSON number passed instead of string.
+- **invalid_integer_syntax:** contains plus sign, leading zeros, whitespace, exponent, or disallowed characters.
+- **integer_out_of_range:** syntactically valid string exceeding published range.
+- **unsafe_number_conversion:** an internal component attempted to convert an out-of-safe-range number to `Number`.
+- **unsupported_currency_or_unit:** valid integer missing or violating business unit rules.
 
-Trong nhật ký và telemetry, nếu cần ghi giá trị phục vụ truy vết thì **giữ dạng string chính xác**; tránh cho hệ thống log tự ép thành float. Với thông tin định danh hoặc tài chính nhạy cảm, áp dụng giới hạn ghi log/redaction và quyền truy cập phù hợp.
+In logs and telemetry, if values must be logged for tracing, **keep them in exact string form**; avoid letting log pipelines coerce them into floats. For sensitive identifiers or financial data, apply appropriate logging limits/redaction and access controls.
 
-## 14. Ma trận kiểm thử liên nền tảng
+## 14. Cross-Platform Test Matrix
 
-Một API nhận chuỗi **revision** không âm, tối đa **int64 signed**, nên có tối thiểu các trường hợp sau. Với từng trường hợp, kiểm tra **body JSON thô**, đối tượng sau parse, dữ liệu lưu trữ và JSON trả về sau một vòng ghi/đọc.
+An API accepting a non-negative **revision** string up to **signed int64** should include at least the following cases. For each case, inspect the **raw JSON body**, parsed object, stored data, and JSON returned after a write/read round-trip.
 
-| # | Đầu vào của **revision** | Kỳ vọng |
+| # | Input for **revision** | Expectation |
 | --- | --- | --- |
-| 1 | **"0"** | Hợp lệ, giá trị 0 |
-| 2 | **"1"** | Hợp lệ |
-| 3 | **"2147483647"** | Hợp lệ; ranh giới max int32 |
-| 4 | **"2147483648"** | Hợp lệ; lớn hơn int32 nhưng vẫn trong int64 |
-| 5 | **"9007199254740991"** | Hợp lệ; đúng ngưỡng Number safe |
-| 6 | **"9007199254740992"** | Hợp lệ dưới dạng string; ngoài miền Number safe |
-| 7 | **"9007199254740993"** | Hợp lệ dưới dạng string; phải phân biệt với dòng 6 |
-| 8 | **"9223372036854775807"** | Hợp lệ; max int64 |
-| 9 | **"9223372036854775808"** | Từ chối: vượt max int64 |
-| 10 | **"-1"** | Từ chối: revision chỉ cho phép không âm |
-| 11 | **"01"** | Từ chối: không chuẩn vì số 0 đầu |
-| 12 | **"-0"** | Từ chối: không chuẩn |
-| 13 | **"1e3"** | Từ chối: chuỗi số mũ |
-| 14 | **"1.0"** | Từ chối: có dấu thập phân |
-| 15 | **" 12 "** | Từ chối: có khoảng trắng |
-| 16 | **""** hoặc **null** | Từ chối: rỗng/không đúng kiểu |
-| 17 | JSON number **9007199254740993** | Từ chối: sai kiểu wire trước khi chạm tới Number |
-| 18 | JSON Boolean **true** | Từ chối: sai kiểu |
-| 19 | **"9999999999999999999999999999"** | Từ chối: vượt phạm vi hoặc độ dài |
-| 20 | Hai lần truyền qua gateway với giá trị **"9007199254740993"** | Phải giữ nguyên chuỗi sau parse/serialize, không biến thành **"9007199254740992"** |
+| 1 | **"0"** | Valid, value 0 |
+| 2 | **"1"** | Valid |
+| 3 | **"2147483647"** | Valid; max `int32` boundary |
+| 4 | **"2147483648"** | Valid; larger than `int32` yet within `int64` |
+| 5 | **"9007199254740991"** | Valid; exact safe `Number` threshold |
+| 6 | **"9007199254740992"** | Valid as string; outside safe `Number` range |
+| 7 | **"9007199254740993"** | Valid as string; must remain distinct from row 6 |
+| 8 | **"9223372036854775807"** | Valid; max `int64` |
+| 9 | **"9223372036854775808"** | Reject: exceeds max `int64` |
+| 10 | **"-1"** | Reject: `revision` only permits non-negative values |
+| 11 | **"01"** | Reject: non-canonical due to leading zero |
+| 12 | **"-0"** | Reject: non-canonical |
+| 13 | **"1e3"** | Reject: exponent string |
+| 14 | **"1.0"** | Reject: contains decimal point |
+| 15 | **" 12 "** | Reject: contains whitespace |
+| 16 | **""** or **null** | Reject: empty / wrong type |
+| 17 | JSON number **9007199254740993** | Reject: wrong wire type before reaching `Number` |
+| 18 | JSON Boolean **true** | Reject: wrong type |
+| 19 | **"9999999999999999999999999999"** | Reject: exceeds range or length |
+| 20 | Two passes through gateway with **"9007199254740993"** | Must preserve exact string after parse/serialize, not turn into **"9007199254740992"** |
 
-Bổ sung các bộ kiểm thử tương tự cho **uint64**, số tiền có dấu, ID opaque và timestamp độ chính xác nano. Đừng dùng chính Number của JavaScript để tạo **giá trị kỳ vọng** cho test số nguyên lớn, vì test oracle cũng có thể đã bị làm tròn. Nên dùng **chuỗi literal** hoặc BigInt.
+Add similar test suites for **uint64**, signed monetary amounts, opaque IDs, and nanosecond-precision timestamps. Do not use JavaScript `Number` itself to construct **expected values** for large-integer tests, because the test oracle could also be rounded. Use **string literals** or `BigInt`.
 
-### 14.1. Ba bài kiểm thử đối chiếu
+### 14.1. Three Reference Integration Tests
 
-**A. Va chạm ID:** tạo hai đối tượng có ID **"9007199254740992"** và **"9007199254740993"**. Sau khi đi qua API và cache, chúng phải vẫn là **hai khóa khác nhau**.
+**A. ID collision:** create two objects with IDs **"9007199254740992"** and **"9007199254740993"**. After passing through the API and cache, they must remain **two distinct keys**.
 
-**B. Sắp xếp phiên bản:** xác nhận **"100"** lớn hơn **"20"** bằng so sánh số nguyên chính xác; không so sánh chuỗi từ điển.
+**B. Version ordering:** verify that **"100"** is greater than **"20"** using exact integer comparison, not lexicographical string comparison.
 
-**C. Chuyển tiếp qua SDK và gateway:** đưa **"9223372036854775807"** qua JS SDK → HTTP gateway → Java/Go service → message queue → Python consumer → API response. Ở mọi chặng, chuỗi và ý nghĩa số phải được giữ nguyên. Nếu một chặng chuyển thành JSON number, phải xác minh miền an toàn hoặc coi là lỗi hợp đồng.
+**C. Forwarding across SDK and gateway:** pass **"9223372036854775807"** through JS SDK → HTTP gateway → Java/Go service → message queue → Python consumer → API response. At every hop, the string and numeric meaning must remain intact. If any hop converts it into a JSON number, verify safe range or treat it as a contract violation.
 
-## 15. Câu hỏi quyết định khi thiết kế API
+## 15. Design Questions for API Authors
 
-Trước khi công bố một trường có kiểu số, nhóm tích hợp nên trả lời:
+Before publishing a numeric-looking field, the integration team should answer:
 
-1. **Giá trị này dùng làm phép tính hay chỉ để định danh?** Nếu là ID, ưu tiên chuỗi opaque.
-2. **Miền giá trị hiện tại và tương lai lớn nhất là bao nhiêu?** Xét 32 bit, 53 bit an toàn, 64 bit có dấu/không dấu và mở rộng tương lai.
-3. **Có client JavaScript hoặc lớp trung gian dùng Number không?** Nếu có, số nguyên lớn nên dùng string trên wire.
-4. **Dữ liệu có phần thập phân hoặc đơn vị tiền/thời gian không?** Xác định scale, precision, rounding và múi giờ.
-5. **Schema có mô tả đúng kiểu JSON trên đường truyền không?** Phân biệt **type: integer** và **type: string**; không dựa vào mỗi **format: int64**.
-6. **Có kiểm tra cú pháp, miền và độ dài trước khi parse không?** Không để tràn kiểu hoặc tiêu tốn tài nguyên không giới hạn.
-7. **Có chuyển đổi nào qua Number/float64 hoặc ép kiểu ngầm không?** Kiểm tra cả gateway, log, ETL, SDK và database.
-8. **Nếu đổi wire type hoặc mở rộng miền số, client cũ xử lý thế nào?** Lập kế hoạch phiên bản và migration.
-9. **Đã có test sát ranh giới và test round-trip chưa?** Đặc biệt kiểm tra các số liền nhau quanh **2^53** và hai đầu **int64/uint64**.
+1. **Is this value used for arithmetic or only identification?** If it is an ID, prefer an opaque string.
+2. **What are the current and largest future value ranges?** Consider 32-bit, 53-bit safe, signed/unsigned 64-bit, and future growth.
+3. **Are there JavaScript clients or intermediate layers using `Number`?** If yes, large integers should use strings on the wire.
+4. **Does the data have fractional parts or monetary/time units?** Define scale, precision, rounding, and timezone.
+5. **Does the schema describe the exact JSON wire type?** Distinguish **type: integer** from **type: string**; do not rely solely on **format: int64**.
+6. **Are syntax, range, and length validated before parsing?** Prevent type overflow or unbounded resource consumption.
+7. **Are there any conversions through `Number`/`float64` or implicit casts?** Inspect gateways, logs, ETL, SDKs, and databases.
+8. **If changing wire types or expanding ranges, how will old clients handle it?** Plan versioning and migration.
+9. **Are there boundary and round-trip tests?** Specifically test adjacent numbers around **2^53** and both ends of **int64/uint64**.
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-- JSON **number** không cam kết mọi runtime sẽ giữ đúng số nguyên 64 bit; mỗi runtime và parser có miền hỗ trợ riêng.
-- JavaScript **Number.MAX_SAFE_INTEGER = 9007199254740991**. Số **9007199254740993** có thể bị đọc thành **9007199254740992**, và dữ liệu mất ở bước parse không thể phục hồi bằng cách ép sang BigInt.
-- **BigInt/BigInteger** hỗ trợ số nguyên lớn trong bộ nhớ, nhưng hợp đồng JSON vẫn phải chọn kiểu biểu diễn. Dùng **chuỗi thập phân** là một cách phổ biến, rõ ràng và dễ kiểm soát khi tích hợp đa nền tảng.
-- **ID, số tiền, version và timestamp** có ngữ nghĩa khác nhau. Không dùng một lựa chọn kiểu chỉ vì chúng đều chứa chữ số.
-- **OpenAPI, validation, SDK và database** phải cùng tuân theo hợp đồng về kiểu wire, phạm vi và đơn vị. Với số nguyên lớn, hãy kiểm thử đường đi đầy đủ qua các nền tảng để bảo đảm không mất chữ số.
+- JSON **number** does not guarantee every runtime will preserve 64-bit integers; each runtime and parser has its own supported range.
+- JavaScript **Number.MAX_SAFE_INTEGER = 9007199254740991**. The number **9007199254740993** may be read as **9007199254740992**, and data lost during parsing cannot be recovered by casting to `BigInt`.
+- **BigInt/BigInteger** supports large integers in memory, yet the JSON contract must still choose a wire representation. Using **decimal strings** is a common, explicit, and controllable approach for cross-platform integration.
+- **IDs, money, versions, and timestamps** have different semantics. Do not reuse a single type choice merely because they all contain digits.
+- **OpenAPI, validation, SDKs, and databases** must all adhere to the contract regarding wire type, range, and unit. For large integers, test the full end-to-end path across platforms to ensure no digits are lost.
 
-Một hợp đồng API tốt không dừng ở chữ **integer**: nó định nghĩa **một giá trị nguyên được biểu diễn, kiểm tra, truyền đi và diễn giải thế nào mà mọi bên vẫn nhận đúng cùng một giá trị**.
+A good API contract does not stop at the word **integer**: it defines **how an integer value is represented, validated, transmitted, and interpreted so that every party receives the exact same value**.

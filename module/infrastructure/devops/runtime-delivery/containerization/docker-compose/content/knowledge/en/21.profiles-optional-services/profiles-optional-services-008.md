@@ -1,60 +1,60 @@
-# Thiết kế bộ profile phát triển, kiểm thử và vận hành dễ sử dụng trong Docker Compose
+# Designing Easy-to-Use Development, Testing, and Operations Profile Sets in Docker Compose
 
 > **Module:** `DEVOPS_DOCKER_COMPOSE`  
-> **Chương:** Profiles và dịch vụ tùy chọn  
-> **Bài học:** Thiết kế bộ profile phát triển, kiểm thử và vận hành dễ sử dụng
+> **Chapter:** Profiles and Optional Services  
+> **Lesson:** Designing Easy-to-Use Development, Testing, and Operations Profile Sets
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `profiles` điều khiển **service tùy chọn nào được đưa vào lần chạy Compose**, và vì sao service lõi thường không nên bị gắn profile.
-2. Thiết kế ba nhóm mục đích rõ ràng: **`dev`** cho công cụ phát triển, **`test`** cho phép kiểm thử tích hợp và **`ops`** cho công cụ chẩn đoán/vận hành có kiểm soát.
-3. Kích hoạt profile bằng `--profile` và `COMPOSE_PROFILES`, phân biệt chọn profile với **chỉ định đích service** trên CLI.
-4. Dự đoán những service nào được chạy khi không bật profile, khi bật một hoặc nhiều profile, và khi gọi thẳng một service có profile.
-5. Thiết kế `depends_on` sao cho service lõi không phụ thuộc vào một service chỉ có trong profile tùy chọn, tránh mô hình profile không nhất quán.
-6. Phân biệt **chọn service bằng profile** với **thay cấu hình qua nhiều file `-f`**: profile không tự thay `ports`, `volumes` hay `environment` của service đang chạy.
-7. Viết và vận hành stack dev/test/ops có API, PostgreSQL, named volume, network, secret và healthcheck; thêm dev proxy/Adminer, job smoke test và diagnostics theo profile.
-8. Chạy job dùng một lần bằng `docker compose run --rm` hoặc luồng `up --exit-code-from`, kiểm tra exit code và dọn tài nguyên đúng project.
-9. Review rủi ro bảo mật, xung đột cổng, dữ liệu bền vững, CI song song và sự khác biệt giữa laptop, runner và môi trường vận hành.
-10. Viết runbook ngắn để đồng đội dùng đúng profile mà không phải ghi nhớ một tổ hợp lệnh khó đoán.
+1. Explain how `profiles` controls **which optional services are included in a Compose run**, and why core services should usually not be given profiles.
+2. Design three clear purpose-driven groups: **`dev`** for development tools, **`test`** for integration tests, and **`ops`** for controlled diagnostic/operational tools.
+3. Activate profiles via `--profile` and `COMPOSE_PROFILES`, distinguishing profile selection from **explicit service targeting** on the CLI.
+4. Predict which services run when no profile is enabled, when one or more profiles are enabled, and when directly calling a profiled service.
+5. Design `depends_on` so core services do not depend on a service present only in an optional profile, avoiding inconsistent profile models.
+6. Distinguish **selecting services via profiles** from **changing configuration across multiple `-f` files**: profiles do not automatically alter `ports`, `volumes`, or `environment` of running services.
+7. Write and operate a dev/test/ops stack with an API, PostgreSQL, named volume, networks, secrets, and healthchecks; add dev proxy/Adminer, a smoke test job, and diagnostics via profiles.
+8. Run one-off jobs with `docker compose run --rm` or `up --exit-code-from` flows, check exit codes, and clean up resources for the right project.
+9. Review security risks, port conflicts, persistent data, parallel CI, and differences between laptops, runners, and operational environments.
+10. Write a short runbook so teammates use the right profiles without having to memorize an unpredictable combination of commands.
 
-## 1. Vấn đề: Một stack nhưng không phải lúc nào cũng cần mọi service
+## 1. The Problem: One Stack, Yet Not Every Service Is Always Needed
 
-Một ứng dụng có thể có các thành phần:
+An application can have these components:
 
-- **Bắt buộc:** API và PostgreSQL. Chúng phục vụ luồng chính, luôn cần khi khởi động stack.
-- **Phát triển:** proxy publish API ra loopback host, Adminer để xem database, shell tiện kiểm tra mạng.
-- **Kiểm thử:** một container chạy smoke test rồi **thoát** với exit code thành công/thất bại.
-- **Vận hành:** công cụ chẩn đoán DNS/HTTP một lần, không cần chạy lâu dài.
+- **Mandatory:** API and PostgreSQL. They serve the primary flow and are always needed when starting the stack.
+- **Development:** a proxy publishing the API on host loopback, Adminer to inspect the database, and a convenient shell for network checks.
+- **Testing:** a container that runs smoke tests and then **exits** with a pass/fail exit code.
+- **Operations:** a one-off DNS/HTTP diagnostic tool that does not need to run long-term.
 
-Nếu nhét tất cả vào `compose.yaml` mà không phân biệt, lệnh:
+If you dump everything into `compose.yaml` without separation, running:
 
 ~~~bash
 docker compose up -d
 ~~~
 
-có thể khởi động cả Adminer, công cụ chẩn đoán và container chạy test chỉ một lần. Điều đó gây những vấn đề:
+can launch Adminer, diagnostic tools, and a one-off test container together. That causes several issues:
 
-- Host ports của công cụ debug bị publish khi không cần.
-- Một job test thoát `0` khiến người mới tưởng container đang lỗi.
-- CI hoặc developer kéo những image không dùng tới, khiến vòng chạy chậm và phụ thuộc vào nhiều dịch vụ hơn.
-- Trạng thái `ps` chứa nhiều thành phần không liên quan đến mục tiêu hiện tại.
-- Một môi trường vận hành có thể vô tình mở UI quản trị mà không có quy trình cấp quyền thích hợp.
+- Host ports for debug tools are published unnecessarily.
+- A test job exiting `0` makes newcomers think a container crashed.
+- CI or developers pull unused images, slowing down runs and coupling workflows to extra services.
+- `ps` output becomes cluttered with components unrelated to the current task.
+- An operational environment could accidentally expose an admin UI without proper authorization procedures.
 
-**Compose profiles** giải quyết phần **chọn service**: chỉ những service cần thiết cho một mục đích mới được đưa vào luồng `up` hoặc một lệnh liên quan.
+**Compose profiles** solve the **service selection** part: only services needed for a given purpose are included in `up` or related commands.
 
-Tuy nhiên, profile **không phải** tường lửa, vai trò người dùng hoặc cơ chế bảo mật. Nó làm giảm khả năng khởi chạy ngoài ý muốn, nhưng người có quyền dùng Docker/Compose vẫn có thể chủ động chạy service tùy chọn.
+However, profiles are **not** a firewall, user role, or security mechanism. They reduce accidental startup, yet anyone with Docker/Compose privileges can still intentionally run optional services.
 
-### Nguyên tắc thiết kế đầu tiên
+### First Design Principle
 
-> **Core luôn sẵn, optional được bật theo mục đích, one-off job chạy bằng lệnh có điểm kết thúc rõ.**
+> **Core is always ready, optional is enabled by purpose, and one-off jobs run via commands with a clear endpoint.**
 
-Phần còn lại của bài giải thích cách biến nguyên tắc đó thành mô hình có thể kiểm chứng.
+The rest of this lesson shows how to turn that principle into a verifiable model.
 
-## 2. `profiles` là gì và hoạt động theo phạm vi nào?
+## 2. What Is `profiles` and What Scope Does It Operate In?
 
-Khai báo profile nằm **bên trong một service**:
+Profile declarations live **inside a service**:
 
 ~~~yaml
 services:
@@ -68,30 +68,30 @@ services:
       - dev
 ~~~
 
-Ở đây:
+Here:
 
-- `api` **không có `profiles`** nên thuộc nhóm service lõi/không gắn profile.
-- `debugger` chỉ thuộc tập service đang được kích hoạt khi profile `dev` có hiệu lực **hoặc khi chính service đó được chọn trực tiếp** trong các thao tác CLI có hỗ trợ.
-- `profiles` là **danh sách tên profile**. Tên thường dùng chữ và dấu gạch nối/ngắn dễ đọc như `dev`, `test`, `ops`.
-- Profile **không đổi tên service**. Service vẫn là `debugger`, không có service mới tên `dev_debugger`.
+- `api` **has no `profiles`**, so it belongs to the core/unprofiled service group.
+- `debugger` belongs to the active service set only when the `dev` profile is effective **or when that service itself is directly targeted** in supporting CLI operations.
+- `profiles` is a **list of profile names**. Names typically use readable lowercase words and hyphens such as `dev`, `test`, `ops`.
+- Profiles **do not rename services**. The service remains `debugger`; there is no new service named `dev_debugger`.
 
-Chạy:
+Running:
 
 ~~~bash
 docker compose up -d
 ~~~
 
-Trong lệnh `up` toàn stack bình thường, `api` được chọn còn `debugger` không thuộc các profile đang bật nên không được khởi động.
+In a normal full-stack `up`, `api` is selected while `debugger` does not belong to any active profile and is not started.
 
-Chạy:
+Running:
 
 ~~~bash
 docker compose --profile dev up -d
 ~~~
 
-Cả `api` và `debugger` đều được đưa vào mô hình service đang hoạt động theo profile `dev`.
+Both `api` and `debugger` are brought into the active service model via the `dev` profile.
 
-### 2.1. Một service có nhiều profile nghĩa là “HOẶC”
+### 2.1. Multiple Profiles on One Service Mean "OR"
 
 ~~~yaml
 services:
@@ -103,29 +103,29 @@ services:
       - ops
 ~~~
 
-Service `inspector` đủ điều kiện khi **`dev` hoặc `ops`** được bật. Nó **không đòi cả hai profile cùng bật**.
+The `inspector` service is eligible when **`dev` or `ops`** is enabled. It **does not require both profiles to be enabled together**.
 
-Đừng đặt cả `dev` và `ops` vì nghĩ đây là “chỉ dành cho developer có quyền ops”. Profile không có ngữ nghĩa phân quyền, không cung cấp điều kiện AND và không xác thực người dùng.
+Do not assign both `dev` and `ops` thinking it means "only for developers with ops rights." Profiles have no authorization semantics, provide no AND condition, and perform no user authentication.
 
-### 2.2. Service không profile không có nghĩa luôn khởi động trong mọi lệnh
+### 2.2. Unprofiled Services Do Not Mean Always Starting in Every Command
 
-Một service lõi không gắn profile là **đối tượng đủ điều kiện** trong lần `docker compose up` toàn stack. Nhưng nếu bạn gọi cụ thể:
+A core service without a profile is **eligible** during a full-stack `docker compose up`. Yet if you specifically run:
 
 ~~~bash
 docker compose up -d api
 ~~~
 
-Compose ưu tiên service được chỉ định và các phụ thuộc cần thiết của nó, không bắt buộc khởi động mọi service lõi không liên quan. Hãy phân biệt:
+Compose prioritizes the specified service and its required dependencies rather than necessarily starting every unrelated core service. Distinguish:
 
-- **Eligibility**: service có bị loại bởi profile hay không?
-- **Target selection**: lệnh có yêu cầu toàn bộ tập service hay chỉ một tên service?
-- **Dependency graph**: service được chọn cần những service nào để khởi động?
+- **Eligibility**: is the service excluded by a profile?
+- **Target selection**: does the command request the entire service set or a single service name?
+- **Dependency graph**: which services does the selected service need to start?
 
-Đây là ba yếu tố khác nhau.
+These are three distinct factors.
 
-### 2.3. Profile áp dụng cho service, không phải mọi tài nguyên cấp gốc
+### 2.3. Profiles Apply to Services, Not All Top-Level Resources
 
-Những phần như:
+Sections such as:
 
 ~~~yaml
 networks:
@@ -139,30 +139,30 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-không có trường `profiles` tương tự service. Profile quyết định **service nào tham gia**, còn Compose tạo/sử dụng network, volume và secret theo tham chiếu/cơ chế vòng đời tương ứng.
+do not have a `profiles` field like services do. Profiles decide **which services participate**, while Compose creates/uses networks, volumes, and secrets according to references and their respective lifecycle rules.
 
-Không thêm `profiles` dưới `volumes.dbdata` rồi kỳ vọng “volume chỉ tồn tại khi bật dev”: đó không phải cách tổ chức profile chuẩn.
+Do not add `profiles` under `volumes.dbdata` expecting "the volume exists only when dev is enabled": that is not how standard profile organization works.
 
-## 3. Thiết kế bộ profile dễ nhớ: dev / test / ops
+## 3. Designing an Easy-to-Remember Profile Set: `dev` / `test` / `ops`
 
-Một quy ước dùng được trong nhóm:
+A practical team convention:
 
-| Nhóm | Profile | Service nên thuộc nhóm | Lệnh thường dùng | Nguyên tắc |
+| Group | Profile | Services that belong here | Common command | Principle |
 | --- | --- | --- | --- | --- |
-| Lõi | *Không khai báo* | `api`, `db` và dependency bắt buộc | `docker compose up -d` | Đủ để stack hoạt động ở chế độ tối thiểu |
-| Phát triển | `dev` | Dev proxy, Adminer, debug shell | `docker compose --profile dev up -d` | Tiện tương tác, không mặc định bật ở CI/vận hành |
-| Kiểm thử | `test` | Smoke/integration test job | `docker compose --profile test run --rm integration-test` hoặc `up --exit-code-from` | Có exit code rõ; không giả vờ là daemon |
-| Vận hành | `ops` | Diagnostics/maintenance có kiểm soát | `docker compose --profile ops run --rm diagnostics` | Chạy theo tác vụ, giới hạn quyền và phạm vi |
+| Core | *Undeclared* | `api`, `db`, and required dependencies | `docker compose up -d` | Enough for the stack to run in minimal mode |
+| Development | `dev` | Dev proxy, Adminer, debug shell | `docker compose --profile dev up -d` | Interactive convenience; never enabled by default in CI/ops |
+| Testing | `test` | Smoke/integration test jobs | `docker compose --profile test run --rm integration-test` or `up --exit-code-from` | Clear exit code; do not pretend to be a daemon |
+| Operations | `ops` | Controlled diagnostics/maintenance | `docker compose --profile ops run --rm diagnostics` | Task-driven; restrict privileges and scope |
 
-### 3.1. Đặt tên mô tả mục đích, không đặt tên theo người dùng
+### 3.1. Name by Purpose, Not by User Role
 
-`dev` có nghĩa là **mục đích phát triển**, không phải “service chỉ developer được quyền dùng”. `ops` có nghĩa là **thao tác vận hành**, không có nghĩa “chỉ SRE mới bật được”.
+`dev` means **development purpose**, not "a service only developers may use." `ops` means **operational task**, not "only SREs can turn it on."
 
-Quyền thực tế đến từ Docker daemon access, hệ thống CI/CD, secret store, image registry, policy ở host/orchestrator và xác thực ứng dụng.
+Real permissions come from Docker daemon access, CI/CD systems, secret stores, image registries, host/orchestrator policies, and application authentication.
 
-### 3.2. Không dùng profile để thay toàn bộ cấu hình môi trường
+### 3.2. Do Not Use Profiles to Replace Full Environment Configuration
 
-Một profile chỉ chọn service. Nó **không tự biến**:
+A profile only selects services. It **does not automatically turn**:
 
 ~~~yaml
 services:
@@ -171,30 +171,30 @@ services:
       LOG_LEVEL: info
 ~~~
 
-thành `LOG_LEVEL=debug` khi bật `dev`, trừ khi bạn chủ động thiết kế một service/override khác. Nếu cần cùng service `api` có cấu hình khác ở dev và CI, sử dụng **Compose file override `-f`**, interpolation hoặc cơ chế cấu hình riêng.
+into `LOG_LEVEL=debug` when `dev` is enabled, unless you explicitly design a different service/override. If the same `api` service needs different settings in dev and CI, use **Compose `-f` override files**, interpolation, or dedicated configuration mechanisms.
 
-Ví dụ có thể kết hợp:
+For example, they can be combined:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.dev.yaml --profile dev up -d
 ~~~
 
-Ở đây:
+Here:
 
-- `-f` quyết định **mô hình cuối sau merge các file**.
-- `--profile dev` quyết định **những service theo profile nào được kích hoạt**.
+- `-f` determines **the final model after merging files**.
+- `--profile dev` determines **which profiled services are activated**.
 
-Đừng coi hai tính năng là đồng nghĩa.
+Do not treat the two features as synonymous.
 
-### 3.3. Đặt tên service một công việc theo hành động
+### 3.3. Name Single-Task Services by Action
 
-Các tên `integration-test`, `diagnostics` hoặc `migrate` dễ hiểu hơn `helper1` hay `extra`. Nếu là job một lần, cần có command trả mã thoát rõ, không thêm `sleep infinity` chỉ để `up -d` trông đẹp.
+Names like `integration-test`, `diagnostics`, or `migrate` are clearer than `helper1` or `extra`. If it is a one-shot job, give it a command that returns a clear exit code instead of adding `sleep infinity` just to make `up -d` look pretty.
 
-Đối với công cụ quản trị có khả năng sửa dữ liệu, ngoài profile còn cần quy trình phê duyệt, sao lưu, cấp quyền tối thiểu và audit.
+For administrative tools capable of modifying data, beyond profiles you need approval workflows, backups, least privilege, and auditing.
 
-## 4. Bật profile bằng CLI và biến môi trường
+## 4. Enabling Profiles via CLI and Environment Variables
 
-### 4.1. Cờ `--profile`
+### 4.1. The `--profile` Flag
 
 ~~~bash
 docker compose --profile dev up -d
@@ -202,40 +202,40 @@ docker compose --profile test config
 docker compose --profile ops run --rm diagnostics
 ~~~
 
-Đặt `--profile` ở cấp lệnh `docker compose` trước subcommand là hình thức dễ đọc và nhất quán.
+Placing `--profile` at the `docker compose` command level before the subcommand is readable and consistent.
 
-Bạn có thể bật nhiều profile:
+You can enable multiple profiles:
 
 ~~~bash
 docker compose --profile dev --profile test config
 ~~~
 
-Điều này kích hoạt **tập hợp các profile** cho thao tác đó. Hãy cẩn trọng khi dùng `up` với nhiều profile vì một one-off service trong `test` có thể được chạy đồng thời cùng các công cụ dev.
+This activates **the set of profiles** for that operation. Be careful when using `up` with multiple profiles because a one-off service in `test` could be run alongside dev tools.
 
-### 4.2. Biến `COMPOSE_PROFILES`
+### 4.2. The `COMPOSE_PROFILES` Variable
 
-Trên Bash/Zsh:
+In Bash/Zsh:
 
 ~~~bash
 export COMPOSE_PROFILES=dev
 docker compose up -d
 ~~~
 
-Nếu muốn bật nhiều profile, dùng danh sách tách bằng dấu phẩy:
+To enable multiple profiles, use a comma-separated list:
 
 ~~~bash
 export COMPOSE_PROFILES=dev,test
 docker compose config --quiet
 ~~~
 
-Trên PowerShell:
+In PowerShell:
 
 ~~~powershell
 $env:COMPOSE_PROFILES = "dev"
 docker compose up -d
 ~~~
 
-Khi đã hoàn tất, **xóa biến** để các lệnh Compose sau không tiếp tục mang profile ngoài ý muốn.
+When finished, **unset the variable** so subsequent Compose commands do not keep pulling in unintended profiles.
 
 Bash/Zsh:
 
@@ -249,41 +249,41 @@ PowerShell:
 Remove-Item Env:COMPOSE_PROFILES -ErrorAction SilentlyContinue
 ~~~
 
-**Khuyến nghị:** dùng `--profile` tường minh trong README, CI job hoặc runbook để người đọc thấy ngay profile nào đang được dùng. `COMPOSE_PROFILES` hữu ích cho phiên terminal làm việc liên tục, nhưng giá trị còn sót trong shell dễ khiến lần `up` sau khởi động thêm service.
+**Recommendation:** Use explicit `--profile` flags in READMEs, CI jobs, or runbooks so readers immediately see which profiles are active. `COMPOSE_PROFILES` is handy for continuous terminal sessions, yet leftover shell values easily cause later `up` commands to start extra services.
 
-### 4.3. Kiểm tra profile được định nghĩa
+### 4.3. Inspecting Defined Profiles
 
 ~~~bash
 docker compose config --profiles
 ~~~
 
-Lệnh này hữu ích để xem **tên profile được khai báo trong mô hình**. Danh sách profile có trong cấu hình **không đồng nghĩa tất cả đang được bật**.
+This command is useful for viewing **profile names declared in the model**. A profile appearing in the configuration **does not mean all of them are enabled**.
 
-Để xem mô hình chuẩn hóa:
+To inspect the normalized model:
 
 ~~~bash
 docker compose config
 docker compose --profile dev config
 ~~~
 
-Sau khi chạy một stack, xác minh **container nào đã được tạo và trạng thái thực tế** bằng:
+After starting a stack, verify **which containers were created and their actual status** with:
 
 ~~~bash
 docker compose ps -a
 docker compose --profile dev ps -a
 ~~~
 
-Đừng chỉ suy từ danh sách tên profile hoặc chỉ từ sự tồn tại của image đã pull.
+Do not infer solely from profile name lists or merely from pulled images.
 
-### 4.4. Bật mọi profile không phải cách chạy mặc định an toàn
+### 4.4. Enabling All Profiles Is Not a Safe Default
 
-Các phiên bản Compose hỗ trợ cú pháp kích hoạt tất cả profile bằng `--profile "*"`. Điều đó có thể bao gồm tool debug, one-off test và maintenance service cùng lúc.
+Compose versions support wildcard activation via `--profile "*"`. That can include debug tools, one-off tests, and maintenance services all at once.
 
-Không dùng nó như shortcut để khởi động development stack, nhất là ở môi trường có Adminer hoặc tool chẩn đoán mang quyền cao. Hãy bật **những profile thật sự cần**.
+Do not use it as a shortcut to boot a development stack, especially in environments with Adminer or highly privileged diagnostic tools. Enable only **the profiles genuinely needed**.
 
-## 5. Chỉ định trực tiếp service có profile: trường hợp dễ hiểu nhầm nhất
+## 5. Directly Targeting a Profiled Service: The Most Misunderstood Case
 
-Giả sử:
+Suppose:
 
 ~~~yaml
 services:
@@ -300,55 +300,55 @@ services:
     profiles: ["dev"]
 ~~~
 
-Khi chạy:
+When running:
 
 ~~~bash
 docker compose up -d devshell
 ~~~
 
-Compose cho phép **chọn trực tiếp `devshell` dù không truyền `--profile dev`** trong những thao tác service targeting tương ứng. Các phụ thuộc do service này khai báo vẫn được xét theo quy tắc Compose.
+Compose allows **directly selecting `devshell` even without passing `--profile dev`** in matching service-targeting operations. Dependencies declared by that service are still evaluated per Compose rules.
 
-Điều **không nên suy ra**: lệnh chỉ định `devshell` sẽ tự khởi động `admin-ui` chỉ vì cả hai cùng profile `dev`.
+What **must not be inferred**: a command targeting `devshell` will automatically start `admin-ui` just because both share the `dev` profile.
 
-Đó là khác biệt giữa:
+That is the difference between:
 
 ~~~bash
 docker compose up -d devshell
 ~~~
 
-và:
+and:
 
 ~~~bash
 docker compose --profile dev up -d
 ~~~
 
-Lệnh đầu là **chọn service mục tiêu**. Lệnh thứ hai là **kích hoạt toàn bộ nhóm đủ điều kiện của profile dev** khi `up` toàn stack.
+The first is **targeting a specific service**. The second is **activating the entire eligible group of the `dev` profile** for a full-stack `up`.
 
-### 5.1. Tương tự với job test
+### 5.1. Same Behavior for Test Jobs
 
 ~~~bash
 docker compose run --rm integration-test
 ~~~
 
-Khi `integration-test` khai báo profile `test`, việc gọi đúng service bằng tên có thể cho phép chạy nó mà không cần bật cả profile `test`. Những service khác cùng profile sẽ không mặc nhiên được khởi chạy chỉ vì có tên profile trùng.
+When `integration-test` declares the `test` profile, calling the service by name lets you run it without enabling the entire `test` profile. Other services in the same profile will not automatically launch merely for sharing the profile name.
 
-Đối với smoke test, đó là lựa chọn tiện: bạn chỉ cần gọi job cần chạy, tránh bật các job kiểm thử khác nếu sau này thêm chúng.
+For smoke tests, that is a convenient option: you only invoke the job you want to run, avoiding starting other test jobs added later.
 
-### 5.2. Không nhầm “nhắm trực tiếp” với “mọi service trong profile”
+### 5.2. Do Not Confuse "Direct Targeting" with "Every Service in the Profile"
 
-| Lệnh | Ý định | Điều cần lưu ý |
+| Command | Intent | What to watch for |
 | --- | --- | --- |
-| `docker compose up -d` | Stack lõi | Bỏ service chỉ ở profile chưa bật |
-| `docker compose --profile dev up -d` | Cả nhóm dev + lõi | Có thể bật nhiều service debug cùng lúc |
-| `docker compose up -d devshell` | Chỉ định devshell và phụ thuộc | Không tự bật admin-ui cùng profile |
-| `docker compose run --rm integration-test` | Chạy job một lần | Không có nghĩa mọi test service được chạy |
-| `docker compose --profile test up` | Chạy tập service của profile test | Có thể khiến one-off job thoát trong khi core còn chạy |
+| `docker compose up -d` | Core stack | Skips services present only in inactive profiles |
+| `docker compose --profile dev up -d` | Entire dev group + core | Can start multiple debug services at once |
+| `docker compose up -d devshell` | Target `devshell` and dependencies | Does not auto-start `admin-ui` in the same profile |
+| `docker compose run --rm integration-test` | Run a one-off job | Does not mean every test service runs |
+| `docker compose --profile test up` | Run services in the `test` profile | Can cause one-off jobs to exit while core keeps running |
 
-## 6. `depends_on` với profiles: thiết kế sao cho mô hình hợp lệ
+## 6. `depends_on` with Profiles: Designing a Valid Model
 
-Profile có thể làm một service không được chọn, nhưng dependency vẫn là **quan hệ có thật** trong cấu hình. Đây là nơi nhiều thiết kế ban đầu bị lỗi.
+Profiles can exclude a service from selection, yet dependencies remain **real relationships** in the configuration. This is where many initial designs break.
 
-### 6.1. Mẫu tốt: optional phụ thuộc core
+### 6.1. Good Pattern: Optional Depends on Core
 
 ~~~yaml
 services:
@@ -367,15 +367,15 @@ services:
       - db
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `db` và `api` thuộc nhóm lõi, không gắn profile.
-- `adminer` thuộc dev và phụ thuộc `db`.
-- Khi bật dev, DB vẫn được chọn như service lõi, nên phụ thuộc này có hướng rõ ràng.
+- `db` and `api` belong to core, with no profiles.
+- `adminer` belongs to `dev` and depends on `db`.
+- When `dev` is enabled, the DB is still selected as a core service, so the dependency direction is clear.
 
-Lưu ý: đây là minh họa **đồ thị dependency**, không phải cấu hình DB hoàn chỉnh có password/volume/healthcheck.
+Note: this illustrates the **dependency graph**, not a complete DB configuration with passwords/volumes/healthchecks.
 
-### 6.2. Anti-pattern: core phụ thuộc một service chỉ có trong dev
+### 6.2. Anti-Pattern: Core Depends on a `dev`-Only Service
 
 ~~~yaml
 services:
@@ -389,18 +389,18 @@ services:
     profiles: ["dev"]
 ~~~
 
-Không bật profile dev thì `mock-gateway` không thuộc tập service được chọn theo profile, trong khi `api` vẫn yêu cầu phụ thuộc đó. Mô hình có thể bị coi là **không nhất quán/không hợp lệ** khi dùng theo cách mặc định.
+Without enabling `dev`, `mock-gateway` is absent from the profile-selected service set while `api` still requires that dependency. The model can be treated as **inconsistent/invalid** when run in default mode.
 
-Không kỳ vọng `depends_on` sẽ tự bật mọi profile bị thiếu để sửa cấu hình này. Hướng cải thiện:
+Do not expect `depends_on` to automatically enable missing profiles to fix this configuration. Ways to improve it:
 
-- Nếu `mock-gateway` luôn bắt buộc, **bỏ profile** để đưa nó vào nhóm lõi.
-- Nếu API cần một backend thật ngoài dev, cấu hình theo môi trường thông qua override để thay dependency/config một cách rõ ràng.
-- Nếu chỉ dev mới cần một dịch vụ mock, đặt mô hình sao cho **service tùy chọn phụ thuộc core**, hoặc thiết kế các service/profile có tập phụ thuộc nhất quán.
-- Xem lại logic application-level: một API có thể chịu được backend tạm vắng mặt thay vì biến toàn bộ startup thành phụ thuộc cứng.
+- If `mock-gateway` is always required, **remove its profile** to move it into core.
+- If the API needs a real backend outside dev, configure per environment via overrides to swap dependencies/configs explicitly.
+- If a mock service is needed only in dev, structure the model so **optional services depend on core**, or design services/profiles with consistent dependency sets.
+- Revisit application-level logic: an API can tolerate a temporarily absent backend rather than turning its entire startup into a hard dependency.
 
-### 6.3. Hai service optional phụ thuộc nhau
+### 6.3. Two Optional Services Depending on Each Other
 
-Giả sử `integration-test` thuộc `test` và cần `mock`:
+Suppose `integration-test` belongs to `test` and needs `mock`:
 
 ~~~yaml
 services:
@@ -415,66 +415,66 @@ services:
       - mock
 ~~~
 
-Cả hai thuộc cùng profile `test`. Khi bật profile test, chúng cùng nằm trong mô hình hợp lệ theo điều kiện này.
+Both belong to the same `test` profile. When `test` is enabled, they both sit inside a valid model under this condition.
 
-Nếu `mock` chỉ thuộc `ops`, còn `integration-test` chỉ thuộc `test`, bật riêng test có thể không thỏa dependency. Nên xác định **bộ profile nào phải hoạt động đồng thời** thay vì dựa vào “Compose chắc sẽ tự thêm”.
+If `mock` belonged only to `ops` while `integration-test` belonged only to `test`, enabling `test` alone could fail to satisfy the dependency. Specify **which set of profiles must be active together** rather than relying on "Compose will probably add it automatically."
 
-### 6.4. Tránh chuỗi phụ thuộc lồng profile khó đoán
+### 6.4. Avoid Unpredictable Cross-Profile Dependency Chains
 
-Một mô hình quá nhiều nhóm như `dev` → `test` → `ops` có thể khiến lệnh chạy đơn giản trở thành khó đọc, đặc biệt khi các service một lần và service chạy nền nằm lẫn.
+A model with tangled chains like `dev` → `test` → `ops` makes simple commands hard to read, especially when one-off jobs and background services are mixed.
 
-Quy tắc dễ bảo trì:
+Maintainable rules:
 
-1. Core không phụ thuộc optional.
-2. Optional có thể phụ thuộc core.
-3. Optional phụ thuộc optional khác thì chúng phải có **cấu hình profile tương thích** hoặc workflow kích hoạt được ghi rõ và kiểm thử.
-4. Dependency readiness dùng `healthcheck` và `depends_on.condition` khi thích hợp, không dùng profile để mô phỏng healthcheck.
-5. Nếu phép kiểm thử cần một dependency chỉ xuất hiện trong test, hãy đặt cả hai vào test profile hoặc xây test fixture rõ ràng.
+1. Core does not depend on optional.
+2. Optional may depend on core.
+3. If optional depends on another optional, they must have **compatible profile settings** or a documented, tested activation workflow.
+4. Dependency readiness uses `healthcheck` and `depends_on.condition` where appropriate; never use profiles to simulate healthchecks.
+5. If a test requires a test-only dependency, place both in the `test` profile or build explicit test fixtures.
 
-## 7. Phân biệt profile với `--scale`, `-f` và project name
+## 7. Distinguishing Profiles from `--scale`, `-f`, and Project Name
 
-| Tính năng | Trả lời câu hỏi | Ví dụ |
+| Feature | Answers the question | Example |
 | --- | --- | --- |
-| `profiles` | **Service nào** được chọn theo mục đích? | `dev`, `test`, `ops` |
-| `-f` file merging | **Cấu hình cuối** của service/resource là gì? | `-f compose.yaml -f compose.ci.yaml` |
-| `--scale` | Có bao nhiêu container replicas của một service? | `--scale worker=2` |
-| `-p` / `COMPOSE_PROJECT_NAME` | Tài nguyên thuộc **project nào**? | `-p shop_ci_42` |
-| `depends_on` | Service cần đợi/phụ thuộc service nào khi khởi tạo? | `condition: service_healthy` |
-| `healthcheck` | Service có đáp ứng probe sức khỏe không? | HTTP `/ready` hoặc `pg_isready` |
-| `ports` | Cổng container có publish ra host không? | `127.0.0.1:8088:80` |
+| `profiles` | **Which services** are selected by purpose? | `dev`, `test`, `ops` |
+| `-f` file merging | What is the **final configuration** of services/resources? | `-f compose.yaml -f compose.ci.yaml` |
+| `--scale` | How many container replicas of a service? | `--scale worker=2` |
+| `-p` / `COMPOSE_PROJECT_NAME` | Which **project** do resources belong to? | `-p shop_ci_42` |
+| `depends_on` | Which services must be waited on/depended on at startup? | `condition: service_healthy` |
+| `healthcheck` | Does the service pass its health probe? | HTTP `/ready` or `pg_isready` |
+| `ports` | Is a container port published to the host? | `127.0.0.1:8088:80` |
 
-Ví dụ một pipeline có thể dùng:
+A pipeline might use:
 
 ~~~bash
 docker compose -p shop_ci_42 -f compose.yaml -f compose.ci.yaml --profile test up --abort-on-container-exit --exit-code-from integration-test
 ~~~
 
-Trong lệnh đó:
+In that command:
 
-- `-p` đặt namespace project riêng.
-- Hai file `-f` tạo cấu hình theo nhu cầu CI.
-- `--profile test` đưa integration-test vào tập service.
-- `--exit-code-from integration-test` yêu cầu Compose trả exit code của job được chỉ định khi dùng chế độ `up` có điều kiện kết thúc tương ứng.
+- `-p` sets an isolated project namespace.
+- Two `-f` files build the CI-tailored configuration.
+- `--profile test` adds `integration-test` to the service set.
+- `--exit-code-from integration-test` tells Compose to return the specified job's exit code when using `up` with the matching exit condition.
 
-Profile không thay thế bất kỳ phần còn lại.
+Profiles do not replace any of the other features.
 
-## 8. Lab đầy đủ: API + PostgreSQL với dev, test và ops tùy chọn
+## 8. Complete Lab: API + PostgreSQL with Optional `dev`, `test`, and `ops`
 
-Bài lab chủ ý có **lõi tối thiểu** và ba nhóm tùy chọn:
+The lab intentionally features a **minimal core** and three optional groups:
 
-<text color="secondary" size="sm">Môi trường giả định: Linux containers trên Docker Engine hoặc Docker Desktop có Docker Compose plugin. Lệnh và đường dẫn của Windows containers cần được thiết kế riêng.</text>
+<text color="secondary" size="sm">Assumed environment: Linux containers on Docker Engine or Docker Desktop with the Docker Compose plugin. Commands and paths for Windows containers must be designed separately.</text>
 
-| Service | Profile | Vai trò | Vòng đời |
+| Service | Profile | Role | Lifecycle |
 | --- | --- | --- | --- |
-| `db` | Không | PostgreSQL, secret, named volume, healthcheck | Chạy nền |
-| `api` | Không | Python HTTP API, healthcheck, hai network nội bộ | Chạy nền |
-| `dev-proxy` | `dev` | Nginx publish API lên host loopback | Chạy nền khi phát triển |
-| `adminer` | `dev` | Giao diện DB qua host loopback | Chạy nền có kiểm soát |
-| `devshell` | `dev` | Shell/trình kiểm tra mạng | Chạy nền khi cần |
-| `integration-test` | `test` | Smoke test HTTP và TCP DB | Chạy một lần, thoát |
-| `diagnostics` | `ops` | Kiểm tra DNS và HTTP qua mạng Compose | Chạy một lần, thoát |
+| `db` | None | PostgreSQL, secret, named volume, healthcheck | Background |
+| `api` | None | Python HTTP API, healthcheck, two internal networks | Background |
+| `dev-proxy` | `dev` | Nginx publishing API on host loopback | Background during dev |
+| `adminer` | `dev` | DB UI via host loopback | Controlled background |
+| `devshell` | `dev` | Shell/network inspection utility | Background when needed |
+| `integration-test` | `test` | HTTP and DB TCP smoke test | One-shot, exits |
+| `diagnostics` | `ops` | DNS and HTTP checks over Compose network | One-shot, exits |
 
-### 8.1. Cấu trúc thư mục
+### 8.1. Directory Structure
 
 ~~~text
 profiles-lab/
@@ -492,7 +492,7 @@ profiles-lab/
     └── db_password.txt
 ~~~
 
-Tạo các thư mục trên Bash/Zsh:
+Create directories in Bash/Zsh:
 
 ~~~bash
 mkdir -p profiles-lab/{api,dev,tests,secrets}
@@ -500,7 +500,7 @@ cd profiles-lab
 printf '%s' 'local-lab-secret-change-me' > secrets/db_password.txt
 ~~~
 
-Trên PowerShell:
+In PowerShell:
 
 ~~~powershell
 New-Item -ItemType Directory -Force profiles-lab\api | Out-Null
@@ -515,14 +515,14 @@ Set-Location profiles-lab
 )
 ~~~
 
-Tệp `.gitignore`:
+`.gitignore` file:
 
 ~~~gitignore
 secrets/
 .env
 ~~~
 
-Mật khẩu là **demo local**, không dùng cho production. Không đưa secret thật vào Git hay CI log; việc có `profiles` không giới hạn ai đọc được file source nếu họ đã có quyền host.
+The password is a **local demo value**, never for production. Never put real secrets into Git or CI logs; having `profiles` does not restrict who can read source files if they already have host access.
 
 ### 8.2. `api/Dockerfile`
 
@@ -541,9 +541,9 @@ EXPOSE 8000
 CMD ["python", "-u", "/app/app.py"]
 ~~~
 
-`EXPOSE 8000` là metadata về cổng trong container; **không tự publish** cổng đó ra host. Ở đây `api` không khai báo `ports`, và dev profile sẽ cung cấp đường host thông qua một service proxy riêng.
+`EXPOSE 8000` is metadata about the container port; it **does not publish** that port to the host. Here `api` declares no `ports`, and the `dev` profile provides the host path via a separate proxy service.
 
-Tệp `api/.dockerignore`:
+`api/.dockerignore` file:
 
 ~~~dockerignore
 .git
@@ -553,7 +553,7 @@ __pycache__
 secrets/
 ~~~
 
-### 8.3. `api/app.py`: hai endpoint sức khỏe
+### 8.3. `api/app.py`: Two Health Endpoints
 
 ~~~python
 import json
@@ -599,15 +599,15 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-Giải thích:
+Explanation:
 
-- `/live` chứng minh HTTP server còn trả lời request.
-- `/ready` kiểm tra khả năng mở **TCP** tới `db:5432`, không tự xác thực mật khẩu hoặc chứng minh SQL chạy thành công.
-- API lắng nghe `0.0.0.0:8000` trong container để các container cùng network truy cập.
-- Không cần copy DB password vào image API chỉ để minh họa một phép thử TCP.
-- Trong ứng dụng thật, readiness phải phản ánh yêu cầu nghiệp vụ với timeout hợp lý.
+- `/live` proves the HTTP server is answering requests.
+- `/ready` tests opening a **TCP** connection to `db:5432`, without authenticating the password or proving SQL execution succeeds.
+- The API listens on `0.0.0.0:8000` inside the container so containers on the same network can reach it.
+- There is no need to copy the DB password into the API image just to illustrate a TCP check.
+- In real applications, readiness should reflect actual business requirements with reasonable timeouts.
 
-### 8.4. `dev/nginx.conf` cho dev proxy
+### 8.4. `dev/nginx.conf` for the Dev Proxy
 
 ~~~nginx
 server {
@@ -622,7 +622,7 @@ server {
 }
 ~~~
 
-Nginx đứng **trước API** trên network `frontend`. File nginx.conf được mount read-only từ host. Phần `$host` và `$proxy_add_x_forwarded_for` là biến **của Nginx**, không phải biến Compose: nội dung file này không phải một giá trị YAML cần Compose interpolation.
+Nginx sits **in front of the API** on the `frontend` network. `nginx.conf` is bind-mounted read-only from the host. `$host` and `$proxy_add_x_forwarded_for` are **Nginx** variables, not Compose variables: this file's contents are not YAML values subject to Compose interpolation.
 
 ### 8.5. `tests/smoke.py`
 
@@ -653,15 +653,15 @@ except Exception as exc:
 print("PASS integration smoke")
 ~~~
 
-Smoke test kiểm tra:
+The smoke test verifies:
 
-- API phân giải được bằng service name `api` qua Docker DNS.
-- `/live` và `/ready` trả HTTP 200.
-- PostgreSQL có TCP listener trên cổng container `5432`.
+- The API resolves via service name `api` on Docker DNS.
+- `/live` and `/ready` return HTTP 200.
+- PostgreSQL has a TCP listener on container port `5432`.
 
-**Giới hạn:** TCP tới Postgres không phải xác thực hoặc SQL integration test đầy đủ. Muốn kiểm tra truy vấn thực, bổ sung client/driver, tài khoản test giới hạn quyền và dữ liệu test được cô lập.
+**Limitation:** TCP to Postgres is not authentication or a full SQL integration test. To test real queries, add a client/driver, a scoped test account, and isolated test data.
 
-### 8.6. `compose.yaml`: core + ba bộ profile
+### 8.6. `compose.yaml`: Core + Three Profile Sets
 
 ~~~yaml
 name: profiles_lab
@@ -798,37 +798,37 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-### 8.7. Vì sao khai báo theo cách này?
+### 8.7. Why Is It Declared This Way?
 
-**Nhóm lõi:**
+**Core group:**
 
-- `db` và `api` không có `profiles` → được chọn trong `up` mặc định.
-- PostgreSQL có volume `pgdata` để giữ dữ liệu qua recreate; secret file được cấp theo cấu hình.
-- API dùng `depends_on.condition: service_healthy` để chờ DB đạt healthcheck khi khởi tạo.
-- API có hai network; DB chỉ ở backend. Chỉ các service được gắn backend mới có đường kết nối trực tiếp nội bộ tới DB theo topology này.
-- `backend.internal: true` tăng mức cô lập mạng ngoài theo driver/Engine, nhưng không chặn các container **cùng backend** truy cập DB.
+- `db` and `api` have no `profiles` → selected in default `up`.
+- PostgreSQL has the `pgdata` volume to persist data across recreation; the secret file is granted per config.
+- The API uses `depends_on.condition: service_healthy` to wait for DB healthcheck at initialization.
+- The API has two networks; DB is only on `backend`. Only services attached to `backend` have a direct internal path to the DB in this topology.
+- `backend.internal: true` increases external network isolation per driver/Engine, yet does not stop containers **on the same `backend`** from reaching the DB.
 
-**Nhóm `dev`:**
+**`dev` group:**
 
-- `dev-proxy` là service riêng publish API trên `127.0.0.1:8088` của host, không cần sửa `ports` trong `api`.
-- `adminer` publish giao diện DB trên `127.0.0.1:8089`. Đây là công cụ debug nhạy cảm, nên không bật tùy tiện ở môi trường vận hành.
-- `devshell` giúp chạy `wget`/`nslookup` hoặc thăm dò TCP giữa các service trong lab.
+- `dev-proxy` is a separate service publishing the API on host `127.0.0.1:8088`, without needing to alter `ports` on `api`.
+- `adminer` publishes the DB UI on `127.0.0.1:8089`. This is a sensitive debug tool, so never enable it casually in operational environments.
+- `devshell` helps run `wget`/`nslookup` or probe TCP between services in the lab.
 
-**Nhóm `test`:**
+**`test` group:**
 
-- `integration-test` là job một lần, **thoát với exit code 0 hoặc 1**.
-- Các dependency của test là `api` và `db` không profile, nên tương thích khi chỉ bật `test`.
-- Test có hai network để kiểm tra cả HTTP API và TCP DB, nhưng không cần host published port.
+- `integration-test` is a one-shot job, **exiting with code 0 or 1**.
+- The test's dependencies are unprofiled `api` and `db`, so it is compatible when enabling only `test`.
+- The test joins both networks to verify both HTTP API and DB TCP, without needing any host-published ports.
 
-**Nhóm `ops`:**
+**`ops` group:**
 
-- `diagnostics` là lệnh một lần; chạy kiểm tra DNS/HTTP trên frontend, **không mount docker.sock, DB secret hay host filesystem**.
-- Không được thiết kế thành daemon chạy mãi hoặc có quyền sửa database.
-- Nếu cần backup/restore thật, xây runbook riêng có backup target, RBAC, hạn mức và phép kiểm chứng restore; không chỉ thêm profile và coi là đã được phân quyền.
+- `diagnostics` is a one-shot command; it runs DNS/HTTP checks on `frontend`, **without mounting `docker.sock`, DB secrets, or the host filesystem**.
+- It is not designed as a forever-running daemon or with privileges to modify the database.
+- If real backup/restore is needed, build a dedicated runbook with backup targets, RBAC, quotas, and restore verification checks; never just slap on a profile and consider it authorized.
 
-## 9. Thực hành 1 — Khởi động chỉ phần lõi
+## 9. Exercise 1 — Starting Only the Core
 
-Đảm bảo bạn đang ở thư mục `profiles-lab` và chưa đặt `COMPOSE_PROFILES`:
+Ensure you are in `profiles-lab` and `COMPOSE_PROFILES` is unset:
 
 Bash/Zsh:
 
@@ -852,31 +852,31 @@ docker compose up -d
 docker compose ps -a
 ~~~
 
-**Quan sát kỳ vọng:**
+**Expected observations:**
 
-- `db` và `api` được tạo/chạy trong project `profiles_lab`.
-- `dev-proxy`, `adminer`, `devshell`, `integration-test` và `diagnostics` **không được khởi động chỉ bởi lệnh `up -d` mặc định**.
-- `docker compose config --profiles` vẫn có thể in `dev`, `test`, `ops` vì đó là **profile được định nghĩa**, không phải bằng chứng chúng đang bật.
-- API chưa có published host port; điều đó không ngăn API và DB giao tiếp qua Docker network.
+- `db` and `api` are created/running in project `profiles_lab`.
+- `dev-proxy`, `adminer`, `devshell`, `integration-test`, and `diagnostics` **are not started by the default `up -d` command alone**.
+- `docker compose config --profiles` may still print `dev`, `test`, `ops` because those are **defined profiles**, not proof they are active.
+- The API has no published host port yet; that does not stop API and DB from communicating over the Docker network.
 
-Kiểm tra logs:
+Check logs:
 
 ~~~bash
 docker compose logs --tail=30 db
 docker compose logs --tail=30 api
 ~~~
 
-Đợi các service healthy. Nếu Compose plugin hỗ trợ `--wait`:
+Wait for services to become healthy. If your Compose plugin supports `--wait`:
 
 ~~~bash
 docker compose up -d --wait
 ~~~
 
-Không coi `up -d` thành công là bằng chứng database đã sẵn sàng xử lý SQL; healthcheck và phép thử nghiệp vụ mới cung cấp tín hiệu đó.
+Do not treat `up -d` succeeding as proof the database is ready to process SQL; healthchecks and application-level checks provide that signal.
 
-## 10. Thực hành 2 — Bật nhóm phát triển
+## 10. Exercise 2 — Enabling the Development Group
 
-### 10.1. Kích hoạt dev profile
+### 10.1. Activating the `dev` Profile
 
 ~~~bash
 docker compose --profile dev config --quiet
@@ -884,11 +884,11 @@ docker compose --profile dev up -d
 docker compose --profile dev ps -a
 ~~~
 
-Các service `dev-proxy`, `adminer` và `devshell` được đưa vào cùng `db` và `api`. Khởi động core lần đầu có thể cần pull/build và chờ DB healthy; lần chạy sau thường tận dụng tài nguyên hiện có.
+`dev-proxy`, `adminer`, and `devshell` are brought in alongside `db` and `api`. Starting core the first time may require pulling/building and waiting for DB health; subsequent runs normally reuse existing resources.
 
-### 10.2. Kiểm tra API từ host qua proxy
+### 10.2. Testing the API from the Host Through the Proxy
 
-Bash/Zsh với curl:
+Bash/Zsh with `curl`:
 
 ~~~bash
 curl -fsS http://127.0.0.1:8088/live
@@ -902,7 +902,7 @@ Invoke-RestMethod http://127.0.0.1:8088/live
 Invoke-RestMethod http://127.0.0.1:8088/ready
 ~~~
 
-Đây là đường:
+This is the path:
 
 ~~~text
 Host 127.0.0.1:8088
@@ -917,9 +917,9 @@ api:8000
 db:5432
 ~~~
 
-Khi tắt `dev` và chỉ chạy lõi, API vẫn có thể trả lời từ các container thuộc frontend, nhưng host không còn cổng 8088 do dev-proxy không chạy.
+When `dev` is turned off and only core runs, the API can still respond to containers on `frontend`, yet the host no longer has port 8088 because `dev-proxy` is not running.
 
-### 10.3. Kiểm tra từ devshell
+### 10.3. Inspecting from `devshell`
 
 ~~~bash
 docker compose --profile dev exec devshell nslookup api
@@ -927,67 +927,67 @@ docker compose --profile dev exec devshell wget -qO- http://api:8000/live
 docker compose --profile dev exec devshell wget -qO- http://api:8000/ready
 ~~~
 
-Ở đây dùng **cổng container 8000**, không dùng host port 8088. Không cần publish API ra host để hai container cùng network gọi nhau.
+Here, **container port 8000** is used, not host port 8088. The API does not need to publish a host port for two containers on the same network to call each other.
 
-### 10.4. Kiểm tra giao diện Adminer
+### 10.4. Checking the Adminer UI
 
-Trên **máy host**, mở:
+On the **host machine**, open:
 
 ~~~text
 http://127.0.0.1:8089
 ~~~
 
-Nếu dùng Adminer với PostgreSQL demo:
+If using Adminer with the demo PostgreSQL instance:
 
-| Trường | Giá trị |
+| Field | Value |
 | --- | --- |
-| Hệ quản trị | PostgreSQL |
+| System | PostgreSQL |
 | Server | `db` |
 | Username | `app` |
 | Database | `appdb` |
-| Password | Nội dung secret file demo trên host |
+| Password | Contents of the demo secret file on the host |
 
-Adminer kết nối DB qua mạng `backend`; host không cần publish `5432`. Trong môi trường thật, quyền truy cập Adminer phải được kiểm soát và có audit; loopback binding **không phải cơ chế xác thực**.
+Adminer connects to the DB via the `backend` network; the host does not need to publish `5432`. In real environments, Adminer access must be controlled and audited; loopback binding **is not an authentication mechanism**.
 
-### 10.5. Chỉ chọn một service dev thay vì cả profile
+### 10.5. Selecting Only One `dev` Service Instead of the Whole Profile
 
-Để thấy khác biệt, trên một project lab đã dọn các service dev trước đó, bạn có thể chạy:
+To see the difference, on a lab project where earlier `dev` services have been cleaned up, you can run:
 
 ~~~bash
 docker compose up -d dev-proxy
 ~~~
 
-Compose có thể chọn `dev-proxy` trực tiếp và những phụ thuộc cần thiết dù không có `--profile dev`, **nhưng điều đó không có nghĩa Adminer/devshell cùng profile được tự bật**.
+Compose can select `dev-proxy` directly along with required dependencies even without `--profile dev`, **yet that does not mean Adminer/`devshell` in the same profile automatically start**.
 
-Nếu trước đó bạn đã chạy toàn bộ `dev`, các service dev khác có thể vẫn đang tồn tại, nên phải bắt đầu từ trạng thái sạch hoặc dùng `ps`/`logs` và lịch sử lệnh để giải thích kết quả. Tránh kết luận “targeting đã bật cả profile” chỉ từ những container cũ vẫn đang chạy.
+If you previously ran all of `dev`, other `dev` services may still exist, so start from a clean state or use `ps`/`logs` and command history to explain results. Avoid concluding "targeting enabled the whole profile" just from old containers still running.
 
-## 11. Thực hành 3 — Chạy smoke test đúng kiểu one-off
+## 11. Exercise 3 — Running the Smoke Test as a Proper One-Off
 
-### 11.1. Chạy core trước, rồi gọi test bằng `run --rm`
+### 11.1. Start Core First, Then Invoke the Test with `run --rm`
 
-Bảo đảm DB và API khỏe:
+Ensure DB and API are healthy:
 
 ~~~bash
 docker compose up -d --wait
 ~~~
 
-Nếu CLI chưa hỗ trợ `--wait`, thay bằng `docker compose ps` và polling có timeout.
+If your CLI lacks `--wait`, substitute `docker compose ps` and polling with a timeout.
 
-Sau đó:
+Then:
 
 ~~~bash
 docker compose run --rm --no-deps integration-test
 ~~~
 
-Điều cần quan sát:
+What to observe:
 
-- `integration-test` được **chọn trực tiếp** dù không truyền `--profile test`.
-- `--no-deps` trong lệnh này có ý nghĩa: **không khởi động dependency**, vì chúng đã được chuẩn bị ở bước trước. Bỏ `--no-deps` nếu bạn muốn Compose tự xét khởi động dependency theo ngữ nghĩa của `run`.
-- `--rm` xóa container job tạm sau khi chạy; không phải lệnh xóa `pgdata`.
-- `smoke.py` kiểm tra `/live`, `/ready` và TCP tới PostgreSQL, rồi trả exit code.
-- Trạng thái chạy lại API/DB không bị quyết định bởi việc test script kết thúc.
+- `integration-test` is **selected directly** even though `--profile test` was not passed.
+- `--no-deps` here means **do not start dependencies**, because they were already prepared in the previous step. Omit `--no-deps` if you want Compose to evaluate starting dependencies per `run` semantics.
+- `--rm` removes the temporary job container after execution; it is not a command to delete `pgdata`.
+- `smoke.py` checks `/live`, `/ready`, and TCP to PostgreSQL, then returns an exit code.
+- Whether API/DB remain running is unaffected by the test script exiting.
 
-Output kỳ vọng:
+Expected output:
 
 ~~~text
 PASS HTTP /live: 200
@@ -996,48 +996,48 @@ PASS TCP db:5432
 PASS integration smoke
 ~~~
 
-Nếu mất kết nối, test sẽ in `FAIL` và thoát non-zero; công cụ CI nên dùng exit code đó để đánh dấu job thất bại.
+If connectivity fails, the test prints `FAIL` and exits non-zero; CI tools should use that exit code to mark the job failed.
 
-### 11.2. Bật test profile để chạy kiểu `up` có exit code
+### 11.2. Enabling the `test` Profile for an Exit-Code `up` Run
 
-Trong một môi trường **CI cô lập**, thay vì chạy core trước rồi `run`, có thể dùng:
+In an **isolated CI environment**, instead of starting core first and then `run`, you can use:
 
 ~~~bash
 docker compose --profile test up --build --abort-on-container-exit --exit-code-from integration-test
 ~~~
 
-Cách này:
+This approach:
 
-1. Khởi động `db` và `api` theo phụ thuộc/healthcheck.
-2. Chạy `integration-test` thuộc profile `test`.
-3. Khi container kết thúc, chế độ `--abort-on-container-exit` làm Compose dừng các service liên quan trong phiên `up`.
-4. `--exit-code-from integration-test` khiến kết quả lệnh phản ánh mã thoát của job test.
+1. Starts `db` and `api` per dependencies/healthchecks.
+2. Runs `integration-test` from the `test` profile.
+3. When a container exits, `--abort-on-container-exit` tells Compose to stop related services in the `up` session.
+4. `--exit-code-from integration-test` causes the command's exit status to reflect the test job's exit code.
 
-Chọn cách này cho **runner/test environment**, không dùng nó để chạy stack dev chung mà bạn muốn duy trì suốt ngày. Nếu có một job khác cũng được bật bởi cùng profile và kết thúc sớm, luồng abort có thể ảnh hưởng thời điểm dừng; thiết kế profile test phải có một mục tiêu thoát rõ.
+Choose this for a **runner/test environment**; do not use it on a shared dev stack you intend to keep up all day. If another job enabled by the same profile exits early, abort handling can affect stop timing; design the `test` profile with one clear exit target.
 
-### 11.3. Vì sao không `up -d` cho mọi job test?
+### 11.3. Why Not Use `up -d` for Every Test Job?
 
 ~~~bash
 docker compose --profile test up -d
 ~~~
 
-Lệnh này có thể khởi động integration-test rồi job thoát `0`. Một người xem `ps -a` sẽ thấy container `Exited (0)` và có thể tưởng môi trường lỗi. Quan trọng hơn, exit code của job **không tự trở thành exit code của lệnh `up -d`** để CI biết phép kiểm thử đạt hay thất bại.
+This command can start `integration-test` and have the job exit `0`. Someone looking at `ps -a` sees an `Exited (0)` container and may think the environment broke. More importantly, the job's exit code **does not automatically become the exit code of `up -d`** so CI knows whether tests passed or failed.
 
-Vì vậy:
+Therefore:
 
-- One-off test đơn lẻ: ưu tiên `run --rm` và kiểm tra exit code.
-- Pipeline kiểm thử toàn stack: dùng `up --abort-on-container-exit --exit-code-from ...` trong môi trường cô lập.
-- Daemon thật: dùng `up -d`, healthcheck và restart policy phù hợp.
+- Single one-off test: prefer `run --rm` and check its exit code.
+- Full-stack test pipeline: use `up --abort-on-container-exit --exit-code-from ...` in an isolated environment.
+- Real daemon: use `up -d`, healthchecks, and an appropriate restart policy.
 
-## 12. Thực hành 4 — Chạy diagnostics theo profile ops
+## 12. Exercise 4 — Running Diagnostics via the `ops` Profile
 
-### 12.1. Gọi job được chỉ định
+### 12.1. Invoking the Designated Job
 
 ~~~bash
 docker compose --profile ops run --rm diagnostics
 ~~~
 
-Lệnh yêu cầu `diagnostics` thực hiện:
+The command asks `diagnostics` to execute:
 
 ~~~text
 nslookup api
@@ -1045,109 +1045,109 @@ wget -qO- http://api:8000/live
 wget -qO- http://api:8000/ready
 ~~~
 
-Đây là phép kiểm tra từ **bên trong network Compose**, không cần publish API ra host. Container diagnostics không được cấp file secret database hoặc quyền Docker daemon trong cấu hình lab.
+This check runs **from inside the Compose network**, without needing to publish the API to the host. The `diagnostics` container receives no database secret file or Docker daemon privileges in the lab config.
 
-Có thể gọi trực tiếp:
+It can be invoked directly:
 
 ~~~bash
 docker compose run --rm diagnostics
 ~~~
 
-Trong các thao tác target service được Compose hỗ trợ, việc chỉ định đúng tên có thể kích hoạt service mang profile mà không cần bật cả `ops`. Tuy nhiên, dùng `--profile ops` tường minh trong runbook giúp người đọc dễ hiểu mục đích của lệnh.
+In service-targeting operations supported by Compose, specifying the exact name can activate a profiled service without enabling all of `ops`. Still, using `--profile ops` explicitly in runbooks helps readers immediately understand the command's intent.
 
-### 12.2. Vì sao không cho diagnostics chạy mặc định?
+### 12.2. Why Keep Diagnostics Off by Default?
 
-Một công cụ chẩn đoán có thể:
+A diagnostic tool can:
 
-- Tạo traffic hoặc log không cần thiết.
-- Dùng thêm image, network hoặc tài nguyên.
-- Chứa lệnh maintenance nếu bạn mở rộng nó về sau.
-- Có quyền/secret vượt mức của một service ứng dụng thông thường.
+- Generate unnecessary traffic or logs.
+- Consume additional images, networks, or resources.
+- Contain maintenance commands if expanded later.
+- Hold privileges/secrets exceeding those of a normal application service.
 
-Giữ nó trong `ops` giúp **không tự khởi chạy** khi người dùng chỉ cần core, nhưng **không biến nó thành công cụ được bảo vệ bằng quyền**. Trong production, vận hành cần thêm phân quyền, auditing và approval.
+Keeping it in `ops` prevents **automatic startup** when users only need core, yet **does not turn it into a permission-protected tool**. In production, operations still require authorization, auditing, and approvals.
 
-### 12.3. Lưu ý: `up -d --profile ops` không biến job một lần thành daemon
+### 12.3. Note: `up -d --profile ops` Does Not Turn a One-Off Job into a Daemon
 
-Nếu bạn chạy:
+If you run:
 
 ~~~bash
 docker compose --profile ops up -d
 ~~~
 
-`diagnostics` sẽ chạy lệnh một lần rồi kết thúc. Đó là hành vi đúng theo command của job. Không “sửa” bằng `restart: always` để ép công cụ chẩn đoán chạy lặp vô tận.
+`diagnostics` runs its command once and exits. That is the right behavior for the job's command. Never "fix" it with `restart: always` to force a diagnostic tool into an endless loop.
 
-Nếu cần một **agent giám sát chạy lâu dài**, đó là một service khác có command, resource limits và healthcheck được thiết kế cho daemon, không phải thay ngữ nghĩa của job diagnostics.
+If a **long-running monitoring agent** is needed, that is a separate service with a command, resource limits, and healthcheck designed for a daemon—not changing the semantics of a diagnostics job.
 
-## 13. Một profile không phải một môi trường độc lập
+## 13. A Profile Is Not an Isolated Environment
 
-### 13.1. Profile không tạo Docker Compose project riêng
+### 13.1. Profiles Do Not Create Separate Docker Compose Projects
 
-Cả:
+Both:
 
 ~~~bash
 docker compose up -d
 docker compose --profile dev up -d
 ~~~
 
-thường sử dụng cùng project name trong `compose.yaml` nếu bạn không thay `-p` hoặc `COMPOSE_PROJECT_NAME`.
+normally use the same project name from `compose.yaml` unless you change `-p` or `COMPOSE_PROJECT_NAME`.
 
-Hệ quả:
+Consequences:
 
-- `db` và `api` có thể được dùng lại giữa hai lần gọi.
-- Named volume `pgdata` cũng thuộc cùng project.
-- Bật dev profile bổ sung service, **không tự nhân bản toàn bộ stack**.
-- Test và ops có thể nhìn thấy môi trường dữ liệu hiện tại nếu được kết nối vào mạng tương ứng.
+- `db` and `api` can be reused across the two invocations.
+- Named volume `pgdata` also belongs to the same project.
+- Enabling the `dev` profile adds services; it **does not clone the whole stack**.
+- `test` and `ops` can see the existing data environment if connected to the corresponding networks.
 
-Nếu muốn một database test **tách biệt** với database dev, cần project name/network/volume/secret phù hợp, ví dụ qua `-p` và seed/test data theo CI. Chỉ thêm profile `test` không tự tách dữ liệu.
+If you want a test database **isolated** from the dev database, use appropriate project names/networks/volumes/secrets—such as `-p` and CI-managed seed/test data. Simply adding the `test` profile does not isolate data.
 
-### 13.2. Profile không override cấu hình của service lõi
+### 13.2. Profiles Do Not Override Core Service Configuration
 
-Giả sử bạn muốn API:
+Suppose you want the API to use:
 
-- `LOG_LEVEL=debug` khi phát triển.
-- `LOG_LEVEL=warn` khi vận hành.
-- Dùng mock endpoint khi kiểm thử.
+- `LOG_LEVEL=debug` in development.
+- `LOG_LEVEL=warn` in operations.
+- A mock endpoint during testing.
 
-Bật `--profile dev` **không tự thay các biến đó**. Cần file override, biến môi trường hoặc service được thiết kế riêng. Ví dụ:
+Enabling `--profile dev` **does not change those variables automatically**. You need override files, environment variables, or dedicated service designs. For example:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.dev.yaml --profile dev config
 ~~~
 
-File dev có thể override `api.environment.LOG_LEVEL`; profile dev đưa thêm proxy/Adminer. Hai cơ chế bổ sung nhau, không thay thế nhau.
+The dev file can override `api.environment.LOG_LEVEL`; the `dev` profile brings in the proxy/Adminer. The two mechanisms complement each other rather than replacing one another.
 
-### 13.3. Profile không làm service “không thể truy cập”
+### 13.3. Profiles Do Not Make Services "Unreachable"
 
-Ngay cả khi Adminer không được chạy, database `db` vẫn có thể được truy cập từ các container đã nối cùng backend network nếu ứng dụng và chính sách mạng cho phép.
+Even when Adminer is not running, the `db` database can still be reached by containers attached to the `backend` network if application and network policies allow.
 
-Khi Adminer được bật, việc host port chỉ bind `127.0.0.1` giúp giảm phạm vi publish so với mọi interface, nhưng **không thay thế authentication, firewall hoặc segmentation**. Dùng profile như hàng rào bảo mật duy nhất là sai.
+When Adminer is enabled, binding its host port only to `127.0.0.1` reduces exposure compared to all interfaces, yet **does not replace authentication, firewalls, or segmentation**. Using profiles as the sole security fence is wrong.
 
-### 13.4. Profile không giải quyết availability hay restart
+### 13.4. Profiles Do Not Solve Availability or Restarts
 
-Healthcheck/restart và profile thuộc các lớp khác nhau:
+Healthchecks/restarts and profiles belong to different layers:
 
-- Profile quyết định một service có được **chọn để tạo/chạy** hay không.
-- Healthcheck quyết định một container đang chạy có đáp ứng probe hay không.
-- Restart policy quyết định hành vi Engine khi tiến trình thoát theo điều kiện chính sách.
-- `depends_on` điều phối thứ tự/điều kiện khởi động trong application model, không phải service discovery hay tự hồi phục toàn diện.
+- Profiles decide whether a service is **selected to be created/started**.
+- Healthchecks decide whether a running container passes its probes.
+- Restart policies decide Engine behavior when the main process exits per policy conditions.
+- `depends_on` coordinates startup order/conditions inside the application model, not service discovery or comprehensive self-healing.
 
-Đừng thêm `profiles: [ops]` vào một service chỉ để chữa restart loop hoặc `unhealthy`.
+Never add `profiles: [ops]` to a service just to cure a restart loop or `unhealthy` state.
 
-## 14. CI và vận hành: thiết kế workflow tái tạo được
+## 14. CI and Operations: Designing Reproducible Workflows
 
-### 14.1. CI nên gọi đúng profile và nhận exit code
+### 14.1. CI Should Invoke the Right Profile and Capture Exit Codes
 
-Một pipeline kiểm thử tích hợp thường cần:
+An integration testing pipeline typically needs to:
 
-1. Tạo project name riêng cho job, ví dụ `-p shop_ci_42`.
-2. Cấp secret file và những biến cần nội suy trong môi trường runner.
-3. Chạy `docker compose config --quiet` với **cùng tập file/profile** chuẩn bị dùng.
-4. Build image có tag/digest/platform đã được kiểm soát.
-5. Bật chỉ `test`, chạy `up --exit-code-from integration-test` hoặc dùng `run --rm`.
-6. Thu logs/health/inspect khi test fail, không log secret.
-7. Dọn đúng project và xử lý named volume theo chính sách test data.
+1. Create a job-specific project name, e.g., `-p shop_ci_42`.
+2. Provide secret files and variables needing interpolation in the runner environment.
+3. Run `docker compose config --quiet` with **the exact file/profile set** about to be used.
+4. Build images with controlled tags/digests/platforms.
+5. Enable only `test`, running `up --exit-code-from integration-test` or `run --rm`.
+6. Collect logs/health/inspect on test failure without logging secrets.
+7. Clean up the exact project and handle named volumes per test data policy.
 
-Ví dụ trên một runner có Docker và script dừng khi gặp exit code non-zero:
+Example on a runner with Docker and a script that exits on non-zero status:
 
 ~~~bash
 docker compose -p shop_ci_42 --profile test config --quiet
@@ -1155,175 +1155,175 @@ docker compose -p shop_ci_42 --profile test up --build --abort-on-container-exit
 docker compose -p shop_ci_42 --profile test down
 ~~~
 
-**Quan trọng:** lệnh dọn sau cùng có thể không chạy nếu shell CI dừng ngay ở lệnh test thất bại. Trong pipeline thật, đặt cleanup ở bước `finally`/`always` hoặc trap được thiết kế đúng, và giữ lại logs/artifacts trước khi cleanup.
+**Important:** the final cleanup command may not execute if the CI shell exits immediately on the failed test command. In real pipelines, place cleanup in a `finally`/`always` step or a properly designed trap, and preserve logs/artifacts before cleanup.
 
-Không dùng `down -v` trên dữ liệu cần giữ; nếu database chỉ dùng một lần và runner cô lập, có thể xóa volume theo chính sách riêng sau khi xác định ownership.
+Never run `down -v` on data that must be kept; if the database is ephemeral on an isolated runner, volumes may be removed under a clear policy after verifying ownership.
 
-### 14.2. Project name không tự tách host ports
+### 14.2. Project Names Do Not Isolate Host Ports
 
-Hai job có tên project khác nhau nhưng cùng bật `dev` sẽ cùng cố publish:
+Two jobs with different project names that both enable `dev` will both try to publish:
 
 ~~~text
 127.0.0.1:8088:80
 127.0.0.1:8089:8080
 ~~~
 
-trên **cùng Docker Engine**, gây conflict. Đó là một lý do CI chỉ nên bật profile `test` khi không cần UI phát triển.
+on **the same Docker Engine**, causing a conflict. That is one reason CI should enable only the `test` profile when development UIs are unneeded.
 
-Nếu cần host port trong CI, chọn cổng duy nhất theo job hoặc chạy test client bên trong network mà không publish port.
+If host ports are needed in CI, assign unique per-job ports or run test clients inside the network without publishing ports.
 
-### 14.3. Ops profile không được mặc nhiên bật trong production
+### 14.3. The `ops` Profile Must Not Be Enabled by Default in Production
 
-Một runbook vận hành tốt:
+A good operational runbook:
 
-- Ghi rõ lệnh một lần, ví dụ `docker compose --profile ops run --rm diagnostics`.
-- Giới hạn kết nối network, file mount, secret và quyền runtime của diagnostics.
-- Thu log/sự kiện có lọc và có hạn sử dụng.
-- Không mount `/var/run/docker.sock` vào tool diagnostics trừ khi có lý do, quyền và biện pháp bảo vệ rõ.
-- Nếu tool có quyền ghi/migration/backup, thêm kế hoạch rollback và approval ngoài Compose.
-- Không dùng `COMPOSE_PROFILES=ops` toàn cục trong shell rồi quên xóa.
+- States exact one-off commands, e.g., `docker compose --profile ops run --rm diagnostics`.
+- Limits network connections, file mounts, secrets, and runtime privileges of `diagnostics`.
+- Collects filtered, retention-bounded logs/events.
+- Never mounts `/var/run/docker.sock` into diagnostic tools without clear justification, permissions, and safeguards.
+- Adds rollback plans and approvals outside Compose if any tool has write/migration/backup capabilities.
+- Never leaves `COMPOSE_PROFILES=ops` exported globally in a shell.
 
-### 14.4. Kết hợp `-f` khi cần thật sự đổi cấu hình
+### 14.4. Combining `-f` When Configuration Genuinely Needs to Change
 
-Một thiết kế nâng cao có thể dùng:
+An advanced layout might use:
 
 ~~~text
-compose.yaml        ─ core và optional profiles
-compose.dev.yaml    ─ override API ở dev (bind source, log level)
-compose.ci.yaml     ─ override test timeout, image digest hoặc test data
+compose.yaml        ─ core and optional profiles
+compose.dev.yaml    ─ API overrides in dev (bind source, log level)
+compose.ci.yaml     ─ overrides for test timeout, image digest, or test data
 ~~~
 
-Với dev:
+For dev:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.dev.yaml --profile dev up -d
 ~~~
 
-Với CI:
+For CI:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.ci.yaml --profile test up --abort-on-container-exit --exit-code-from integration-test
 ~~~
 
-Khi ghép file, thứ tự `-f` có ý nghĩa; `docker compose config` là điểm kiểm tra mô hình cuối. Nếu profile được định nghĩa trong file override, phải đảm bảo tên service và đồ thị dependencies nhất quán sau merge.
+When merging files, `-f` order matters; `docker compose config` is the checkpoint for the final model. If profiles are defined in an override file, ensure service names and the dependency graph remain consistent after merging.
 
-## 15. Troubleshooting: khi profile “không hoạt động” như mong đợi
+## 15. Troubleshooting: When Profiles "Don't Behave" as Expected
 
-| Triệu chứng | Nguyên nhân có thể | Cách điều tra |
+| Symptom | Possible cause | Investigation step |
 | --- | --- | --- |
-| `up -d` không tạo Adminer | Adminer nằm trong profile `dev` chưa được bật | `docker compose config --profiles`; chạy `--profile dev` |
-| `up -d devshell` không tạo Adminer | Đã target service cụ thể, không kích hoạt mọi peer cùng profile | Dùng `--profile dev up -d` khi muốn cả nhóm |
-| Vừa `up` đã có integration-test `Exited (0)` | Profile test đang được bật hoặc job đã được chạy trước | Kiểm tra `COMPOSE_PROFILES`, flags, lịch sử lệnh |
-| `depends_on` báo service không tồn tại/không hợp lệ | Core phụ thuộc optional bị profile loại hoặc profiles không tương thích | Review dependency graph và profile của cả hai service |
-| `config --profiles` liệt kê ops nhưng diagnostics không chạy | Lệnh liệt kê profile được **định nghĩa**, không phải profile đang bật | Xem command đã chạy và target/profile thực |
-| Bật dev nhưng host `8088` bị chiếm | Có tiến trình/project khác publish cùng cổng | `docker compose ps`, điều chỉnh mapping/giải phóng cổng đúng quyền |
-| Đã bật dev mà `dev-proxy` trả 502 | API chưa ready, sai DNS/cổng hoặc Nginx config | `docker compose logs dev-proxy api`, test `api:8000` từ devshell |
-| Adminer mở được nhưng không login DB | Sai mật khẩu, DB chưa ready, network/auth sai | Check DB health, secret và DB logs; không tăng retry mù |
-| Test thành công mà CI vẫn không phát hiện khi test fail | Dùng `up -d` thay vì `run`/`--exit-code-from` | Xem exit code của lệnh CI |
-| Bật test làm dừng cả core | Dùng `up --abort-on-container-exit` trong project dev chung | Chạy test trong CI project riêng hoặc dùng `run --rm` |
-| Bật ops nhưng diagnostics thoát ngay | Job được thiết kế chạy một lần | Xem exit code/log, không ép `restart: always` |
-| Data test trùng data dev | Profiles dùng chung project/volume | Đặt `-p` riêng, seed/cleanup test data |
-| Cùng file chạy khác giữa shell và CI | `COMPOSE_PROFILES`, `-f`, project name hoặc biến môi trường khác | Ghi lại lệnh, `docker compose config` và version |
-| Service optional cũ còn sau đổi profile | Container đã tạo trong lần trước chưa được dọn | Inspect project containers; dọn đúng profile/project |
-| `docker compose --profile "*" up` khởi chạy quá nhiều | Đã bật tất cả profile, kể cả one-off/tool nhạy cảm | Bật profile cụ thể, không dùng wildcard mặc định |
-| Secret hoặc volume không như kỳ vọng | Cùng project khác context/path, model merge hoặc mount sai | `docker context show`, `docker compose config`, inspect mount/secret |
-| CI hai job xung đột | Trùng project name, host port hoặc volume có tên cố định | Tách namespace project và hạn chế publish |
+| `up -d` does not create Adminer | Adminer sits in the disabled `dev` profile | `docker compose config --profiles`; run `--profile dev` |
+| `up -d devshell` does not create Adminer | Targeted a specific service without activating peers in the same profile | Use `--profile dev up -d` when you want the whole group |
+| Immediately after `up`, `integration-test` is `Exited (0)` | The `test` profile is enabled or the job ran earlier | Check `COMPOSE_PROFILES`, flags, command history |
+| `depends_on` reports missing/invalid service | Core depends on optional excluded by profile, or incompatible profiles | Review dependency graph and profiles of both services |
+| `config --profiles` lists `ops` yet `diagnostics` does not run | Command lists **defined** profiles, not active ones | Check command run and actual targets/profiles |
+| Enabling `dev` fails because host `8088` is occupied | Another process/project publishes the same port | `docker compose ps`; adjust mapping or free port with proper authorization |
+| `dev` is enabled yet `dev-proxy` returns 502 | API not ready, wrong DNS/port, or Nginx config | `docker compose logs dev-proxy api`; test `api:8000` from `devshell` |
+| Adminer opens yet cannot log into DB | Wrong password, DB not ready, network/auth error | Check DB health, secret, and DB logs; do not blindly increase retries |
+| Test fails yet CI still misses the failure | Used `up -d` instead of `run`/`--exit-code-from` | Check CI command's exit code capture |
+| Enabling `test` stops core too | Used `up --abort-on-container-exit` in a shared dev project | Run tests in a separate CI project or use `run --rm` |
+| Enabling `ops` causes `diagnostics` to exit immediately | Job is designed to run once | Check exit code/logs; do not force `restart: always` |
+| Test data collides with dev data | Profiles share the same project/volume | Use a separate `-p`; seed/clean up test data |
+| Same file behaves differently between shell and CI | Different `COMPOSE_PROFILES`, `-f`, project name, or env vars | Log exact command, `docker compose config`, and version |
+| Old optional services persist after changing profiles | Containers created in an earlier run were never cleaned up | Inspect project containers; clean up right profile/project |
+| `docker compose --profile "*" up` starts too much | Enabled all profiles, including sensitive tools/one-offs | Enable specific profiles; never use wildcard by default |
+| Secret or volume behaves unexpectedly | Same project with different context/path, merged model, or wrong mount | `docker context show`, `docker compose config`, inspect mounts/secrets |
+| Two CI jobs collide | Same project name, host port, or fixed-name volume | Separate project namespaces and minimize port publishing |
 
-### Luồng chẩn đoán nhanh
+### Quick Diagnostic Flow
 
 ~~~text
-Xác nhận lệnh thực tế + COMPOSE_PROFILES + Docker context
+Confirm exact command + COMPOSE_PROFILES + Docker context
                            │
                            ▼
 docker compose config --profiles
                            │
                            ▼
-Đọc profiles và depends_on của các service liên quan
+Inspect profiles and depends_on of relevant services
                            │
                            ▼
 docker compose --profile X config --quiet / config
                            │
                            ▼
-Nếu dùng -f, kiểm tra model đã merge và các biến nội suy
+If using -f, inspect merged model and interpolated variables
                            │
                            ▼
-docker compose --profile X up/run theo loại service
+docker compose --profile X up/run according to service type
                            │
                            ▼
 docker compose ps -a + logs + healthcheck
                            │
                            ▼
-Kiểm tra network, ports, secret, volume và exit code
+Verify network, ports, secrets, volumes, and exit code
 ~~~
 
-Không đổi `profiles`, `restart`, `depends_on` và `ports` cùng lúc khi chưa biết lỗi thuộc tầng nào. Mỗi thay đổi cần một phép thử riêng.
+Do not change `profiles`, `restart`, `depends_on`, and `ports` simultaneously before knowing which layer failed. Each change needs its own isolated check.
 
-## 16. Checklist thiết kế profile cho một dự án thật
+## 16. Profile Design Checklist for Real Projects
 
-| Câu hỏi | Tiêu chí đạt |
+| Question | Passing criteria |
 | --- | --- |
-| Không bật profile, stack tối thiểu có dùng được không? | Core API/DB và dependency bắt buộc khởi động được |
-| Core có phụ thuộc optional không? | **Không**, hoặc có thiết kế override/dependency rõ |
-| Mỗi profile có mục đích ngắn gọn? | `dev`, `test`, `ops` với mô tả trong README |
-| Optional có phụ thuộc vào core đúng cách? | `depends_on` hợp lệ và có healthcheck khi cần |
-| One-off có exit code rõ? | Test/diagnostics trả non-zero khi fail |
-| Có đang dùng `up -d` cho job một lần? | Chuyển sang `run --rm` hoặc `--exit-code-from` |
-| Debug UI có tự bật khi up mặc định? | Không |
-| Debug UI có publish rộng không cần thiết? | Chỉ loopback khi phù hợp, vẫn cần auth |
-| Ops tool có quá nhiều quyền? | Không mount docker.sock/secret không cần |
-| Profile có bị dùng như security policy? | Không; quyền thuộc hạ tầng/ứng dụng |
-| Dev và test có cần DB tách biệt? | Dùng project name/volume/seed riêng |
-| Có host port trùng giữa jobs? | Không; test nội bộ network nếu có thể |
-| CI có cố định lệnh và file order? | Có, `config --quiet` trước chạy |
-| `COMPOSE_PROFILES` có được dọn khỏi shell không? | Có hoặc dùng cờ tường minh |
-| Cleanup có bảo vệ named volume không? | Không dùng `down -v` tùy tiện |
-| Có test startup/readiness không? | DB/API health và integration test |
-| Có hướng dẫn chọn từng service khi debug? | Lệnh targeting cụ thể, hiểu dependency behavior |
-| Có cần nhiều profile trên cùng service? | Nếu có, hiểu đó là OR, không phải AND |
-| Có runbook dừng/khôi phục? | Có, không nhầm `restart` với chọn profile |
+| With no profile enabled, is the minimal stack usable? | Core API/DB and mandatory dependencies start cleanly |
+| Does core depend on optional? | **No**, or explicit override/dependency design exists |
+| Does each profile have a concise purpose? | `dev`, `test`, `ops` documented in README |
+| Do optionals depend properly on core? | Valid `depends_on` with healthchecks where needed |
+| Do one-offs have clear exit codes? | Test/diagnostics return non-zero on failure |
+| Are you using `up -d` for one-shot jobs? | Switch to `run --rm` or `--exit-code-from` |
+| Do debug UIs start automatically on default `up`? | No |
+| Do debug UIs publish broadly without need? | Loopback only when appropriate, still requiring auth |
+| Do `ops` tools hold excessive privileges? | Never mount `docker.sock`/unneeded secrets |
+| Are profiles used as security policy? | No; permissions live in infra/app layers |
+| Do dev and test need separate DBs? | Use distinct project names/volumes/seeding |
+| Are there host port collisions across jobs? | No; test internally over network when possible |
+| Does CI pin command and file order? | Yes, `config --quiet` before running |
+| Is `COMPOSE_PROFILES` cleared from the shell? | Yes, or explicit CLI flags are used |
+| Does cleanup protect named volumes? | Never use `down -v` carelessly |
+| Are startup/readiness checks present? | DB/API health and integration tests |
+| Are instructions clear for targeting single debug services? | Specific targeting commands and dependency behavior understood |
+| Are multiple profiles on one service needed? | If used, understood as OR, not AND |
+| Is there a stop/recovery runbook? | Yes, without confusing `restart` with profile selection |
 
-Với module `DEVOPS_DOCKER_COMPOSE`, checklist giúp đảm bảo các service, network, volume, biến môi trường, secrets và healthcheck được sử dụng **phù hợp mục đích**, nhưng chỉ có một tập cấu hình lõi dễ tái tạo.
+Within the `DEVOPS_DOCKER_COMPOSE` module, this checklist ensures services, networks, volumes, environment variables, secrets, and healthchecks are used **appropriately for their purpose**, backed by a single reproducible core configuration.
 
-## 17. Câu hỏi và bài tập thực hành
+## 17. Questions and Practice Exercises
 
-**Bài 1 — Nhận diện core/optional.** Một ứng dụng có API, PostgreSQL, Adminer và một container backup one-off. Service nào nên không có `profiles`? Service nào nên thuộc `dev` hoặc `ops`? Giải thích.
+**Exercise 1 — Identifying core/optional.** An application has an API, PostgreSQL, Adminer, and a one-off backup container. Which services should have no `profiles`? Which should belong to `dev` or `ops`? Explain.
 
-**Bài 2 — Dự đoán hành vi.** Trong cấu hình có `api` không profile, `devshell` và `adminer` cùng `profiles: [dev]`. So sánh `docker compose up -d`, `docker compose --profile dev up -d` và `docker compose up -d devshell`.
+**Exercise 2 — Predicting behavior.** A config has unprofiled `api`, plus `devshell` and `adminer` both with `profiles: [dev]`. Compare `docker compose up -d`, `docker compose --profile dev up -d`, and `docker compose up -d devshell`.
 
-**Bài 3 — Một service nhiều profile.** `inspector.profiles: [dev, ops]` có yêu cầu cùng bật dev và ops mới chạy không? Nếu mục tiêu là hạn chế người có quyền dùng inspector, profile có giải quyết được không?
+**Exercise 3 — One service with multiple profiles.** Does `inspector.profiles: [dev, ops]` require enabling both `dev` and `ops` to run? If the goal is restricting who is allowed to use `inspector`, can profiles solve that?
 
-**Bài 4 — COMPOSE_PROFILES.** Viết cách bật profile dev bằng Bash và PowerShell, rồi cách xóa biến sau khi sử dụng. Vì sao biến tồn tại trong shell có thể làm những lần `up` sau bất ngờ bật thêm dịch vụ?
+**Exercise 4 — COMPOSE_PROFILES.** Write how to enable the `dev` profile in Bash and PowerShell, and how to clear the variable afterward. Why can a lingering variable in the shell cause subsequent `up` commands to unexpectedly start extra services?
 
-**Bài 5 — Depends_on hợp lệ.** Vì sao một service core `api` có `depends_on: [mock]` trong khi `mock` chỉ thuộc dev profile là rủi ro? Đề xuất cách sửa mà không buộc production cần một mock service.
+**Exercise 5 — Valid `depends_on`.** Why is a core `api` service having `depends_on: [mock]` risky when `mock` belongs only to the `dev` profile? Propose a fix without forcing production to run a mock service.
 
-**Bài 6 — One-off test.** Viết lệnh chạy `integration-test` một lần sau khi API/DB đã khỏe, nhận exit code và xóa container test. Vì sao `up -d` không phải cách tốt nhất để kiểm soát pass/fail trong CI?
+**Exercise 6 — One-off test.** Write the command to run `integration-test` once after API/DB are healthy, obtain its exit code, and delete the test container. Why is `up -d` not the best way to check pass/fail in CI?
 
-**Bài 7 — Full-stack test.** Viết lệnh bật profile test, dùng `--exit-code-from integration-test` để CI nhận exit code và dừng các service liên quan khi job hoàn tất. Giải thích khi nào không nên chạy kiểu này trên stack dev đang được dùng chung.
+**Exercise 7 — Full-stack test.** Write the command enabling the `test` profile using `--exit-code-from integration-test` so CI receives the exit code and stops related services when the job finishes. Explain when you must not run this style against a shared dev stack.
 
-**Bài 8 — Thực hành lab.** Tạo tất cả tệp ở mục 8. Chạy `docker compose up -d` khi không có `COMPOSE_PROFILES`, ghi lại service đang chạy; bật `dev`, kiểm tra API qua Nginx proxy và so sánh kết quả.
+**Exercise 8 — Lab practice.** Create all files in section 8. Run `docker compose up -d` with `COMPOSE_PROFILES` unset and record running services; enable `dev`, inspect the API via the Nginx proxy, and compare results.
 
-**Bài 9 — Network và ports.** Vì sao devshell dùng `http://api:8000/live` thay vì `http://api:8088/live`? Khi không bật dev, API còn truy cập được từ container trong network phù hợp không?
+**Exercise 9 — Networks and ports.** Why does `devshell` use `http://api:8000/live` instead of `http://api:8088/live`? When `dev` is off, is the API still reachable from containers on the right network?
 
-**Bài 10 — Adminer và security.** Nêu ba rủi ro nếu Adminer bị bật nhầm trong môi trường vận hành. Vì sao `profiles: [dev]` và `127.0.0.1` chưa đủ thay cho authentication và quyền truy cập Docker?
+**Exercise 10 — Adminer and security.** Name three risks if Adminer is enabled by mistake in an operational environment. Why are `profiles: [dev]` and `127.0.0.1` insufficient to replace authentication and Docker access controls?
 
-**Bài 11 — Ops workflow.** Chạy `diagnostics` một lần, kiểm tra DNS và HTTP rồi nhận mã thoát. Vì sao không nên ép job diagnostics chạy mãi bằng `restart: always`?
+**Exercise 11 — Ops workflow.** Run `diagnostics` once, check DNS and HTTP, and inspect its exit code. Why should you not force the `diagnostics` job to run forever with `restart: always`?
 
-**Bài 12 — Profile không tách dữ liệu.** Khi chạy `--profile test` trên cùng project với dev, liệu `pgdata` có tự đổi thành một volume mới không? Nếu test cần dữ liệu riêng, bạn sẽ dùng `-p` và cơ chế seed/cleanup thế nào?
+**Exercise 12 — Profiles do not split data.** When running `--profile test` in the same project as dev, does `pgdata` automatically switch to a new volume? If tests need separate data, how would you use `-p` and seeding/cleanup?
 
-**Bài 13 — Profile hay override file.** Muốn Adminer chỉ có trong dev và muốn API đổi `LOG_LEVEL` ở CI, bạn sẽ dùng `profiles` hay file `-f` cho từng yêu cầu? Viết một cặp lệnh minh họa.
+**Exercise 13 — Profiles vs. override files.** To have Adminer only in dev and change `api`'s `LOG_LEVEL` in CI, would you use `profiles` or `-f` files for each requirement? Write an illustrative pair of commands.
 
-**Bài 14 — Lỗi dependency.** Một test service thuộc `test` phụ thuộc mock thuộc `ops`, nhưng bạn chỉ bật test. Hãy giải thích mô hình có thể không nhất quán thế nào và cách thiết kế lại.
+**Exercise 14 — Dependency error.** A `test`-profiled service depends on a mock in `ops`, yet you enable only `test`. Explain how the model can become inconsistent and how to redesign it.
 
-**Bài 15 — CI song song.** Hai job dùng `-p` khác nhau nhưng đều bật dev và publish port 8088 trên cùng Engine. Vì sao còn xung đột? Đề xuất cách không publish host port cho test.
+**Exercise 15 — Parallel CI.** Two jobs use different `-p` names yet both enable `dev` and publish port 8088 on the same Engine. Why do they still collide? Propose how to avoid publishing host ports for tests.
 
-**Bài 16 — Lifecycle.** Khi đã bật dev và sau đó chạy lệnh không profile, những container dev được tạo trước đó có chắc tự bị xóa không? Hãy nêu cách quan sát state và dọn đúng project mà không xóa `pgdata`.
+**Exercise 16 — Lifecycle.** After enabling `dev` and later running a command with no profile, are previously created `dev` containers guaranteed to be deleted automatically? State how to observe state and clean up the right project without deleting `pgdata`.
 
-**Bài 17 — Review profile.** Viết checklist tối thiểu để một teammate lần đầu dùng module biết: chạy core, bật dev, chạy test one-off, chạy ops diagnostics, xem logs/ps và dọn an toàn.
+**Exercise 17 — Profile review.** Write a minimal checklist so a teammate using the module for the first time knows how to: run core, enable dev, run a one-off test, run ops diagnostics, inspect logs/ps, and clean up safely.
 
-**Bài 18 — Kịch bản sự cố.** CI báo pass nhưng người dùng phát hiện integration-test thực tế chưa được chạy. Hãy điều tra `COMPOSE_PROFILES`, `--profile test`, lệnh `up -d`/`run`, exit code và log. Nêu thay đổi cần có để pipeline fail đúng khi smoke test fail.
+**Exercise 18 — Incident scenario.** CI reports pass yet users discover `integration-test` never actually ran. Investigate `COMPOSE_PROFILES`, `--profile test`, `up -d`/`run`, exit codes, and logs. Specify what must change so the pipeline properly fails whenever the smoke test fails.
 
-**Tiêu chí hoàn thành:** Bạn biết giữ core **không profile**, thiết kế dev/test/ops theo mục đích, phân biệt profile activation với service targeting, đảm bảo dependency graph hợp lệ, chạy one-off job bằng lệnh có exit code và chứng minh stack core vẫn hoạt động khi tắt các công cụ tùy chọn.
+**Completion criteria:** You keep core **unprofiled**, design `dev`/`test`/`ops` by purpose, distinguish profile activation from service targeting, keep the dependency graph valid, run one-off jobs with commands that expose exit codes, and demonstrate the core stack still works when optional tools are turned off.
 
-## Kết luận
+## Conclusion
 
-Docker Compose profiles là cách gọn gàng để **chọn nhóm service theo mục đích** mà không cần sao chép toàn bộ stack cho phát triển, kiểm thử và vận hành. Thiết kế dễ dùng thường có **API/DB lõi không gắn profile**, `dev` cho proxy/UI/debug shell, `test` cho job kiểm thử có exit code và `ops` cho diagnostics một lần. `--profile` và `COMPOSE_PROFILES` kích hoạt nhóm; việc **chọn trực tiếp một service** chỉ nhắm service đó và các phụ thuộc cần thiết, không mặc nhiên bật mọi service cùng profile. Đặc biệt, `depends_on` phải phù hợp với tập service đang được chọn. Profile **không tự đổi cấu hình hoặc tách dữ liệu**, không phải cơ chế phân quyền và không thay healthcheck/secret/network segmentation. Khi kết hợp profile đúng với project name, file override, healthcheck, named volume và CI cleanup, nhóm có một stack Docker Compose có thể tái tạo, dễ thao tác và ít rủi ro bật nhầm công cụ tùy chọn.
+Docker Compose profiles are a clean way to **select service groups by purpose** without duplicating the entire stack for development, testing, and operations. An ergonomic design typically keeps **core API/DB unprofiled**, `dev` for proxy/UI/debug shell, `test` for exit-code test jobs, and `ops` for one-off diagnostics. `--profile` and `COMPOSE_PROFILES` activate groups; **directly targeting a single service** selects only that service and its required dependencies rather than automatically enabling every service in the same profile. In particular, `depends_on` must match the selected service set. Profiles **do not automatically alter configs or separate data**, are not an authorization mechanism, and do not replace healthchecks/secrets/network segmentation. When combined properly with project names, override files, healthchecks, named volumes, and CI cleanup, teams get a reproducible, easy-to-use Docker Compose stack with low risk of accidentally enabling optional tools.

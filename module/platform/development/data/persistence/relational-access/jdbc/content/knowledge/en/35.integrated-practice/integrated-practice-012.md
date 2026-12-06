@@ -1,51 +1,51 @@
-# Đưa DAO vào ứng dụng Spring với ranh giới giao dịch đúng
+# Integrating DAOs into a Spring Application with Proper Transaction Boundaries
 
-Khi một ứng dụng Java bắt đầu bằng JDBC thuần, từng DAO (*Data Access Object*) thường tự gọi `DataSource.getConnection()`, tạo `PreparedStatement`, chạy SQL rồi đóng tài nguyên. Cách viết này có thể phù hợp với một thao tác đọc độc lập. Nhưng khi phát triển thành một ứng dụng Spring có nhiều DAO phối hợp để hoàn thành **một nghiệp vụ nguyên tử**, mỗi DAO tự mở và commit một kết nối riêng sẽ trở thành rủi ro: một bước thành công có thể được lưu vĩnh viễn dù bước tiếp theo thất bại.
+When a Java application starts with plain JDBC, each DAO (*Data Access Object*) typically calls `DataSource.getConnection()`, creates a `PreparedStatement`, runs SQL, and closes resources. That works well for standalone read calls. Yet once it evolves into a Spring application where multiple DAOs collaborate to execute **one atomic business operation**, having each DAO open and commit its own connection becomes dangerous: an earlier step may persist permanently even if a later step fails.
 
-Trong bài thực hành tổng hợp này, ta **chuyển một luồng đăng ký khóa học sang Spring JDBC**, bảo đảm ba thao tác sau cùng thuộc **một transaction**:
+In this integrated practice lab, we **migrate a course enrollment flow onto Spring JDBC**, ensuring all three steps share **one transaction**:
 
-1. Giữ một chỗ trống trong khóa học.
-2. Tạo bản ghi đăng ký cho học viên.
-3. Ghi sự kiện vào bảng outbox để một worker có thể xử lý sau commit.
+1. Reserve an open seat in the course.
+2. Create an enrollment record for the student.
+3. Write an event to an outbox table so a worker can process it after commit.
 
-Ta sử dụng `JdbcTemplate` cho hai DAO đầu, cố ý giữ một DAO dùng **JDBC thuần** để luyện cách tham gia transaction bằng `DataSourceUtils`, rồi đặt ranh giới `@Transactional` tại Service. Cuối cùng, integration test xác minh **commit khi thành công**, **rollback khi thất bại**, không rò rỉ dữ liệu giữa các lần chạy và không mắc bẫy rollback tự động của test framework.
+We use `JdbcTemplate` for the first two DAOs, intentionally keep the third DAO in **plain JDBC** to practice participating in transactions via `DataSourceUtils`, and place the `@Transactional` boundary on the Service. Finally, integration tests verify **commit on success**, **rollback on failure**, clean isolation between runs, and avoiding the test framework's auto-rollback trap.
 
-Bài thuộc module **JDBC**: vẫn thực hành driver, `DataSource`, `PreparedStatement`, `ResultSet`, SQL tham số hóa, CRUD, transaction, số hàng cập nhật, ràng buộc quan hệ và xử lý lỗi. **Spring là lớp điều phối trên JDBC**, không thay thế việc hiểu cách kết nối và SQL hoạt động.
+This lesson belongs to the **JDBC** module: it still exercises drivers, `DataSource`, `PreparedStatement`, `ResultSet`, parameterized SQL, CRUD, transactions, affected row counts, relational constraints, and error handling. **Spring is an orchestration layer atop JDBC**, not a replacement for understanding how connections and SQL behave.
 
-## 1. Mục tiêu, phạm vi và kết quả cần đạt
+## 1. Objectives, scope, and expected outcomes
 
-Sau bài thực hành, bạn có thể:
+After this lab, you will be able to:
 
-- Xác định **DAO chỉ quản lý SQL** và **Service quản lý transaction của use case**.
-- Đọc một ví dụ DAO JDBC cũ và chỉ ra vì sao `autoCommit = true` có thể gây ghi dữ liệu một phần.
-- Đưa DAO vào các Spring bean qua constructor injection, dùng cùng `DataSource` và transaction manager.
-- Kết hợp `JdbcTemplate` với `PreparedStatement` thuần mà vẫn dùng **cùng connection do Spring quản lý**.
-- Biết khi nào dùng `@Transactional(rollbackFor = SQLException.class)` với checked exception.
-- Phân biệt lỗi `DataAccessException` của Spring JDBC với `SQLException` của JDBC thuần.
-- Xử lý an toàn việc giữ chỗ đồng thời bằng `UPDATE` có điều kiện, kiểm tra update count và unique constraint.
-- Viết integration test quan sát dữ liệu đã commit sau lời gọi Service, test rollback khi trùng đăng ký hoặc hết chỗ.
-- Nhận diện các giới hạn của proxy `@Transactional`, self-invocation, `REQUIRES_NEW`, `@Async` và commit không rõ kết quả.
+- Define **DAOs as SQL executors** and the **Service as the use case's transaction manager**.
+- Inspect a legacy JDBC DAO and explain why `autoCommit = true` risks partial writes.
+- Wire DAOs as Spring constructor-injected beans sharing one `DataSource` and transaction manager.
+- Combine `JdbcTemplate` with plain `PreparedStatement` code while sharing the **same Spring-managed connection**.
+- Know when to configure `@Transactional(rollbackFor = SQLException.class)` for checked exceptions.
+- Distinguish Spring JDBC's `DataAccessException` from plain JDBC's `SQLException`.
+- Handle concurrent seat reservations safely with conditional `UPDATE`s, update-count checks, and unique constraints.
+- Write integration tests observing committed DB state after Service calls and verifying rollbacks on duplicate enrollments or full courses.
+- Recognize proxy `@Transactional` limitations: self-invocation, `REQUIRES_NEW`, `@Async`, and indeterminate commit outcomes.
 
-**Phạm vi:** Một cơ sở dữ liệu quan hệ có hỗ trợ transaction. Không dùng JPA/Hibernate, không tự dựng XA/distributed transaction, không giả định tất cả DBMS có cùng cú pháp tự sinh khóa. Ví dụ hướng tới **Java 17+ và Spring Boot 3.x/Spring JDBC**; khi dùng phiên bản khác, kiểm tra tài liệu API tương ứng.
+**Scope:** One relational database supporting transactions. No JPA/Hibernate, no XA/distributed transactions, and no assumption that every DBMS shares identical generated-key syntax. Examples target **Java 17+ and Spring Boot 3.x/Spring JDBC**; check API docs when using other versions.
 
-### Tiêu chí hoàn thành bài lab
+### Lab completion criteria
 
-| Tiêu chí | Kiểm chứng |
+| Criterion | Verification |
 | --- | --- |
-| Đăng ký hợp lệ | Số ghế giảm đúng một, có một đăng ký và một outbox event |
-| Đăng ký trùng cùng học viên/khóa học | Unique constraint báo lỗi; số ghế **không** bị trừ thêm |
-| Khóa học hết chỗ | Không tạo đăng ký hoặc outbox event |
-| DAO JDBC thuần tham gia Spring transaction | Nếu DAO cuối lỗi, hai DAO trước cũng rollback |
-| Lời gọi đi qua Spring proxy | `@Transactional` thực sự được áp dụng |
-| Test độc lập | Fixture có định danh riêng và cleanup; không dùng DB sản xuất |
-| Không tự quản lý transaction trong DAO | Không có `commit()`, `rollback()` hoặc `setAutoCommit(false)` trong ba DAO |
+| Valid enrollment | Available seats drop by 1; one enrollment row and one outbox event exist |
+| Duplicate student/course enrollment | Unique constraint fails; available seats are **not** decremented |
+| Course has no seats left | Neither enrollment nor outbox event is created |
+| Plain JDBC DAO joins Spring transaction | If the last DAO fails, the first two roll back as well |
+| Calls traverse Spring proxy | `@Transactional` is genuinely applied |
+| Independent tests | Fixtures use unique identifiers and clean up; never touch production DB |
+| Zero manual tx management in DAOs | No `commit()`, `rollback()`, or `setAutoCommit(false)` in any of the three DAOs |
 
-## 2. Bắt đầu từ vấn đề của thiết kế DAO cũ
+## 2. Starting from the legacy DAO problem
 
-Một phiên bản đơn giản hóa của hệ thống trước khi đưa vào Spring:
+A simplified version before integrating with Spring:
 
 ```java
-// Ví dụ KHÔNG phù hợp khi nghiệp vụ phải nguyên tử qua nhiều DAO.
+// UNSUITABLE when a business flow must be atomic across multiple DAOs.
 public void reserveSeatLegacy(DataSource dataSource, long courseId)
         throws SQLException {
 
@@ -56,38 +56,38 @@ public void reserveSeatLegacy(DataSource dataSource, long courseId)
                  + "WHERE course_id = ? AND available_seats > 0")) {
 
         ps.setLong(1, courseId);
-        ps.executeUpdate(); // Thậm chí chưa kiểm tra update count.
-        // Connection có thể vẫn ở autoCommit=true.
+        ps.executeUpdate(); // Doesn't even check update count yet.
+        // Connection may still have autoCommit=true.
     }
 }
 ```
 
-Nếu sau khi trừ ghế, một DAO khác tự lấy connection và chèn đăng ký gặp lỗi unique constraint, bước giảm ghế **có thể đã được commit**. Việc các DAO cùng nhận một đối tượng `DataSource` không bảo đảm chúng cùng dùng một physical connection hoặc một transaction.
+If, after decrementing seats, another DAO borrows a connection and hits a unique-key error inserting the enrollment, the seat deduction **may already have committed**. Sharing one `DataSource` instance across DAOs does not make them share a physical connection or a transaction.
 
 ```text
-THIẾT KẾ CŨ
+OLD DESIGN
 RegistrationService
     +-- CourseDao.getConnection()       -> UPDATE -> auto-commit
-    +-- EnrollmentDao.getConnection()   -> INSERT -> lỗi
-    +-- OutboxDao.getConnection()       -> chưa chạy
+    +-- EnrollmentDao.getConnection()   -> INSERT -> fails
+    +-- OutboxDao.getConnection()       -> never runs
 
-Hậu quả: số ghế có thể đã giảm dù học viên không được đăng ký.
+Consequence: available seats dropped even though enrollment failed.
 
-THIẾT KẾ MỚI
+NEW DESIGN
 Spring proxy -> @Transactional RegistrationService
     +-- CourseSeatDao (JdbcTemplate)       \
-    +-- EnrollmentDao (JdbcTemplate)        > cùng Spring transaction
+    +-- EnrollmentDao (JdbcTemplate)        > same Spring transaction
     +-- RegistrationOutboxDao (raw JDBC)   /
            |
-       Thành công -> Spring commit
-       Thất bại   -> Spring rollback
+       Success -> Spring commits
+       Failure -> Spring rolls back
 ```
 
-Điểm thay đổi quan trọng nhất là **quyền sở hữu transaction được chuyển khỏi từng DAO**. Trong Spring imperative transaction management, Service được gọi qua proxy, Spring mở hoặc tham gia transaction và liên kết connection phù hợp với thread xử lý lời gọi.
+The fundamental shift is **moving transaction ownership out of individual DAOs**. In Spring imperative transaction management, the Service is invoked via a proxy, and Spring opens or joins a transaction and binds the underlying connection to the calling thread.
 
-## 3. Chuẩn bị ứng dụng Spring JDBC
+## 3. Setting up the Spring JDBC application
 
-Với một dự án Spring Boot Maven có quản lý phiên bản qua Spring Boot parent/BOM, các phụ thuộc liên quan:
+In a Spring Boot Maven project inheriting versions from Spring Boot parent/BOM, relevant dependencies:
 
 ```xml
 <dependencies>
@@ -100,14 +100,14 @@ Với một dự án Spring Boot Maven có quản lý phiên bản qua Spring Bo
         <artifactId>spring-boot-starter-test</artifactId>
         <scope>test</scope>
     </dependency>
-    <!-- Thêm JDBC driver tương ứng DBMS test/prod của bạn.
-         Version lấy từ BOM hoặc khai báo theo dự án. -->
+    <!-- Add the JDBC driver for your test/prod DBMS.
+         Version comes from BOM or project management. -->
 </dependencies>
 ```
 
-Đây là phần **dependencies minh họa**, chưa phải toàn bộ `pom.xml` chạy độc lập; dự án cần cấu hình Java 17+, phiên bản Spring Boot phù hợp, JDBC driver và thông số kết nối. Spring Boot thường tự tạo `JdbcTemplate` và transaction manager khi chỉ có một `DataSource` phù hợp và điều kiện auto-configuration được đáp ứng; **không tự đăng ký manager thứ hai** nếu ứng dụng đã có manager được Boot cấu hình.
+These are **illustrative dependencies**, not a complete standalone `pom.xml`; configure Java 17+, an appropriate Spring Boot version, JDBC driver, and connection properties. Spring Boot normally auto-configures `JdbcTemplate` and a transaction manager when a single `DataSource` is present and auto-configuration conditions match; **do not register a duplicate second manager** if Boot already provides one.
 
-Nếu dùng Spring Framework không qua Boot, có thể khai báo transaction manager JDBC rõ ràng:
+When using Spring Framework without Boot, declare the JDBC transaction manager explicitly:
 
 ```java
 import javax.sql.DataSource;
@@ -135,11 +135,11 @@ public class JdbcTransactionConfig {
 }
 ```
 
-`DataSource` ở đây phải được tạo bởi cấu hình của ứng dụng hoặc connection pool. Spring Boot đã auto-configure các bean tương ứng thì **không copy thêm `JdbcTransactionConfig` một cách máy móc**.
+`DataSource` here is created by application config or a connection pool. If Spring Boot auto-configures these beans, **do not copy `JdbcTransactionConfig` blindly**.
 
-Với một database và JDBC local transaction, `JdbcTransactionManager` hoặc `DataSourceTransactionManager` đều là những lựa chọn phù hợp. Một transaction manager chỉ quản lý những thao tác **tham gia đúng `DataSource` của nó**; cùng JDBC URL nhưng hai DataSource/pool độc lập không phải tự nhiên cùng một transaction.
+For a single database with local JDBC transactions, `JdbcTransactionManager` or `DataSourceTransactionManager` are both suitable. A transaction manager governs only operations **using its bound `DataSource`**; two separate `DataSource`/pool instances pointing at the exact same JDBC URL do not automatically share transactions.
 
-### Cách bố trí mã tham khảo
+### Reference package layout
 
 ```text
 application
@@ -155,15 +155,15 @@ application
     └── RegistrationServiceIT.java
 ```
 
-Đây là **sơ đồ tổ chức**, không phải yêu cầu phải tạo thêm các file trong bài học. Các snippet bên dưới giả định cùng package hoặc import đầy đủ lớp tương ứng; Java source thực tế phải có `package` và vị trí thư mục theo dự án.
+This is an **organizational sketch**, not a mandate to create extra files in the lesson. Snippets below assume matching packages or proper imports; real Java source files require `package` declarations matching directory layout.
 
-## 4. DDL và ràng buộc dữ liệu của bài thực hành
+## 4. DDL and data constraints for the lab
 
-Thiết kế ba bảng:
+Three tables:
 
 ```sql
--- DDL minh họa gần SQL chuẩn.
--- GENERATED ALWAYS AS IDENTITY / CHECK cần điều chỉnh theo DBMS.
+-- Illustrative DDL close to standard SQL.
+-- GENERATED ALWAYS AS IDENTITY / CHECK need adapting per DBMS.
 CREATE TABLE classroom_course (
     course_id       BIGINT PRIMARY KEY,
     title           VARCHAR(120) NOT NULL,
@@ -192,34 +192,34 @@ CREATE TABLE registration_outbox (
 );
 ```
 
-Mục đích của từng ràng buộc:
+Purpose of each constraint:
 
-| Ràng buộc | Bảo vệ điều gì? |
+| Constraint | What it protects |
 | --- | --- |
-| `classroom_course.course_id` là khóa chính | Một khóa học chỉ có một bản ghi số ghế |
-| `CHECK (available_seats >= 0)` | Không cho phép ghi số ghế âm khi engine hỗ trợ constraint |
-| `UNIQUE (course_id, student_id)` | Một học viên không thể có hai đăng ký cùng khóa học |
-| FK enrollment → course | Không đăng ký vào khóa học không tồn tại |
-| FK outbox → enrollment | Event nội bộ liên quan tới một đăng ký có thật |
-| `event_id` là khóa duy nhất | Có thể nhận diện event khi worker xử lý lại |
+| `classroom_course.course_id` primary key | One seat-count record per course |
+| `CHECK (available_seats >= 0)` | Blocks negative seat counts on engines enforcing check constraints |
+| `UNIQUE (course_id, student_id)` | Prevents a student from enrolling twice in the same course |
+| FK enrollment → course | Prevents enrolling into a nonexistent course |
+| FK outbox → enrollment | Ensures internal events reference a real enrollment |
+| `event_id` unique key | Identifies events if workers reprocess them |
 
-Một số DBMS yêu cầu cú pháp tự sinh ID khác (ví dụ `IDENTITY`/`AUTO_INCREMENT` hoặc sequence). Driver cũng có khác biệt khi lấy generated keys. **Hãy chạy migration bằng dialect đúng với DBMS**, không cố dùng nguyên DDL minh họa trên mọi hệ.
+Some DBMSs require different identity syntax (`IDENTITY`, `AUTO_INCREMENT`, or sequences), and drivers differ in generated-key support. **Write migrations in your target DBMS dialect** rather than assuming the illustrative DDL works identically everywhere.
 
-### Giao ước nghiệp vụ
+### Business contract
 
-Một yêu cầu `register(courseId, studentId)`:
+A `register(courseId, studentId)` call:
 
-1. Chỉ nhận `courseId > 0` và `studentId` khác rỗng, độ dài hợp lệ.
-2. Chỉ đăng ký được khi `available_seats > 0`.
-3. Một cặp `(courseId, studentId)` chỉ tồn tại một lần.
-4. Đăng ký thành công phải tạo một event `ENROLLED` trong **cùng DB transaction**.
-5. Nếu bất kỳ bước nào thất bại, không được giữ số ghế đã giảm hoặc một nửa bản ghi đăng ký.
+1. Accepts only `courseId > 0` and non-blank `studentId` within length bounds.
+2. Succeeds only when `available_seats > 0`.
+3. Allows at most one `(courseId, studentId)` pair.
+4. On success, records an `ENROLLED` event in the **same DB transaction**.
+5. If any step fails, leaves neither a decremented seat count nor a partial enrollment record.
 
-Để giữ lab tập trung, một học viên chưa có bảng riêng; `student_id` là chuỗi định danh được ứng dụng cung cấp. Bài production có thể thêm bảng học viên, điều kiện thời gian, phân quyền, trạng thái học phí và các unique constraints bổ sung.
+To keep the lab focused, students do not have their own table; `student_id` is an app-supplied identifier string. Production systems may add a students table, scheduling windows, authorization, tuition status, and extra unique constraints.
 
-## 5. DAO thứ nhất: giữ chỗ bằng `JdbcTemplate.update`
+## 5. First DAO: reserving a seat via `JdbcTemplate.update`
 
-Không viết `SELECT available_seats` rồi lấy kết quả Java để tính và ghi lại số ghế mới; hai transaction có thể cùng đọc giá trị cũ và cùng ghi đè. Thay vào đó, thực hiện một câu **`UPDATE` có điều kiện**:
+Do not run `SELECT available_seats`, compute the new count in Java, and write it back; two concurrent transactions could read the same stale count and overwrite each other. Use an **atomic conditional `UPDATE`**:
 
 ```sql
 UPDATE classroom_course
@@ -227,7 +227,7 @@ SET available_seats = available_seats - 1
 WHERE course_id = ? AND available_seats > 0;
 ```
 
-**Tệp `NoSeatAvailableException.java`:**
+**`NoSeatAvailableException.java`:**
 
 ```java
 public class NoSeatAvailableException extends RuntimeException {
@@ -237,7 +237,7 @@ public class NoSeatAvailableException extends RuntimeException {
 }
 ```
 
-**Tệp `CourseSeatDao.java`:**
+**`CourseSeatDao.java`:**
 
 ```java
 import java.util.Objects;
@@ -271,23 +271,23 @@ public class CourseSeatDao {
 }
 ```
 
-**Vì sao `JdbcTemplate` tham gia transaction?** Khi được cấu hình với `DataSource` phù hợp, `JdbcTemplate` sử dụng cơ chế lấy connection của Spring, có khả năng dùng connection đã được transaction manager liên kết với thread. DAO không tự gọi `commit()` hay `rollback()`; `jdbc.update(...)` trả update count và Spring quản lý statement/connection theo phạm vi thao tác.
+**Why does `JdbcTemplate` join the transaction?** When wired to the same `DataSource`, `JdbcTemplate` acquires connections through Spring's mechanism, reusing the connection bound to the current thread by the transaction manager. The DAO never calls `commit()` or `rollback()`; `jdbc.update(...)` returns the update count while Spring manages statement and connection scopes.
 
-### Kiểm tra update count trước khi đi bước tiếp
+### Check the update count before proceeding
 
-| `jdbc.update` trả về | Diễn giải |
+| `jdbc.update` return value | Interpretation |
 | ---: | --- |
-| `1` | Đã giảm đúng một hàng **trong transaction hiện tại** |
-| `0` | Không có khóa học hoặc không còn ghế |
-| Khác `0`/`1` | Bất thường với điều kiện theo khóa chính; cần báo lỗi |
+| `1` | Decremented one row **inside the current transaction** |
+| `0` | Course missing or no seats remaining |
+| Other than `0` or `1` | Anomalous for a primary-key predicate; fail loudly |
 
-**Giảm ghế thành công không đồng nghĩa đã commit**. Nếu DAO đăng ký học viên hoặc outbox thất bại về sau, transaction phải rollback cả lần giảm ghế này. Với nhiều đăng ký đồng thời, DB cần dùng cơ chế locking/MVCC thích hợp và kiểm tra điều kiện tại thời điểm cập nhật; cần integration test trên đúng DBMS/isolation level.
+**Decrementing a seat does not mean it is committed.** If the enrollment DAO or outbox DAO fails later, the transaction rolls back the seat decrement too. Under concurrent registrations, the DB uses row locking/MVCC and checks `available_seats > 0` at update time; test this against your target DBMS and isolation level.
 
-## 6. DAO thứ hai: chèn đăng ký và lấy khóa sinh
+## 6. Second DAO: inserting enrollment and retrieving generated key
 
-DAO sử dụng `JdbcTemplate` với `GeneratedKeyHolder` để nhận `enrollment_id`, sau đó Service sẽ truyền khóa cho outbox DAO.
+This DAO uses `JdbcTemplate` with `GeneratedKeyHolder` to capture `enrollment_id`, which the Service then passes to the outbox DAO.
 
-**Tệp `EnrollmentDao.java`:**
+**`EnrollmentDao.java`:**
 
 ```java
 import java.sql.PreparedStatement;
@@ -335,24 +335,24 @@ public class EnrollmentDao {
 }
 ```
 
-`JdbcTemplate` đóng statement và quản lý connection của callback. **Không đóng `connection` trong `PreparedStatementCreator`**, vì connection thuộc về cơ chế giao dịch Spring.
+`JdbcTemplate` closes the statement and manages the connection around the callback. **Never close `connection` inside `PreparedStatementCreator`**, because Spring owns that connection for the active transaction.
 
-Lưu ý các giới hạn:
+Limitations to note:
 
-- `prepareStatement(sql, columnNames)` và `GeneratedKeyHolder` phụ thuộc khả năng generated keys của JDBC driver. Với một số driver/DB, cần overload `Statement.RETURN_GENERATED_KEYS` hoặc cú pháp trả khóa chuyên biệt.
-- `keys.getKey()` kỳ vọng **một khóa số duy nhất**. Nếu DB trả nhiều khóa hoặc kiểu khác, hãy dùng contract thích hợp và kiểm tra chính xác.
-- Unique constraint `(course_id, student_id)` là bảo vệ cuối cùng chống đăng ký trùng; một câu `SELECT` kiểm tra trước đó **không đủ** dưới concurrency.
-- Nếu unique constraint bị vi phạm, `JdbcTemplate` thường dịch `SQLException` thành `DataAccessException` unchecked như `DataIntegrityViolationException` (phân loại chính xác tùy DB/translator).
+- `prepareStatement(sql, columnNames)` and `GeneratedKeyHolder` depend on JDBC driver generated-key support. Some drivers/DBs need `Statement.RETURN_GENERATED_KEYS` or vendor-specific key-return syntax.
+- `keys.getKey()` expects a **single numeric key**. If a DB returns multiple keys or another type, handle the key map/type explicitly.
+- `UNIQUE (course_id, student_id)` is the final safeguard against duplicate enrollments; a pre-check `SELECT` **never** suffices under concurrency.
+- On unique constraint violations, `JdbcTemplate` typically translates `SQLException` into an unchecked `DataAccessException` such as `DataIntegrityViolationException` (exact subclass depends on DB/translator).
 
-**Không dùng `SELECT MAX(enrollment_id)`** để tìm ID vừa tạo: đó có thể là ID của transaction khác. Sequence/identity cũng có thể tạo khoảng trống sau rollback; test không được giả định ID phải liên tiếp.
+**Never use `SELECT MAX(enrollment_id)`** to find the newly inserted ID: that could belong to another transaction. Sequences/identities can also leave gaps after rollbacks; tests must never expect gapless IDs.
 
-## 7. DAO thứ ba: JDBC thuần nhưng vẫn trong Spring transaction
+## 7. Third DAO: plain JDBC still inside Spring's transaction
 
-Đây là phần luyện tập quan trọng: giữ cách viết JDBC nguyên bản với `Connection`/`PreparedStatement`, nhưng **không** tự `getConnection()` từ `DataSource` một cách tùy ý khi đang có Spring transaction.
+Here is the key exercise: preserve plain JDBC `Connection`/`PreparedStatement` code, yet **never** call `dataSource.getConnection()` directly while a Spring transaction is active.
 
-Spring cung cấp `DataSourceUtils.getConnection(dataSource)` và `DataSourceUtils.releaseConnection(connection, dataSource)`. Khi có transaction JDBC imperative đang hoạt động trên cùng thread và cùng DataSource, `DataSourceUtils` tìm connection được **Spring liên kết với transaction**. Nó không đóng physical connection của transaction khi DAO hoàn thành.
+Spring provides `DataSourceUtils.getConnection(dataSource)` and `DataSourceUtils.releaseConnection(connection, dataSource)`. When an imperative Spring JDBC transaction is active on the current thread for that `DataSource`, `DataSourceUtils` returns the **Spring-bound transactional connection** and refrains from closing the physical connection when the DAO finishes.
 
-**Tệp `RegistrationOutboxDao.java`:**
+**`RegistrationOutboxDao.java`:**
 
 ```java
 import java.sql.Connection;
@@ -378,7 +378,7 @@ public class RegistrationOutboxDao {
                 Objects.requireNonNull(dataSource, "dataSource");
     }
 
-    // Đây là checked SQLException từ JDBC thuần.
+    // Checked SQLException from plain JDBC.
     public void insert(
             String eventId, long enrollmentId,
             String eventType) throws SQLException {
@@ -405,30 +405,30 @@ public class RegistrationOutboxDao {
 }
 ```
 
-### Vì sao không dùng `try (Connection connection = dataSource.getConnection())`?
+### Why not use `try (Connection connection = dataSource.getConnection())`?
 
-Đoạn sau là **anti-pattern** trong DAO phải tham gia transaction của Service:
+This is an **anti-pattern** in a DAO meant to participate in the Service's transaction:
 
 ```java
 try (Connection connection = dataSource.getConnection();
      PreparedStatement ps = connection.prepareStatement(SQL)) {
-    // Có thể đang dùng connection mới ngoài transaction của Service.
+    // May grab a brand-new connection outside the Service's transaction.
 }
 ```
 
-Nếu đó là connection khác với connection mà Spring đã bind, outbox có thể commit riêng, không thấy `classroom_enrollment` chưa commit hoặc gây lỗi FK. `try-with-resources` vẫn được dùng để **đóng `PreparedStatement`**, nhưng connection lấy từ `DataSourceUtils` phải được **release qua `DataSourceUtils.releaseConnection`**, không tùy ý đóng trong DAO.
+If it grabs a different connection than the one Spring bound, the outbox write can commit independently, fail to see the uncommitted `classroom_enrollment` row, or violate the foreign key. Still use `try-with-resources` to **close `PreparedStatement`**, while obtaining and releasing the connection through **`DataSourceUtils.getConnection` and `DataSourceUtils.releaseConnection`** rather than closing it manually inside the DAO.
 
-**Ngoại lệ:** Có những lớp proxy như `TransactionAwareDataSourceProxy` được Spring cung cấp để code JDBC bên thứ ba gọi `DataSource.getConnection()/close()` vẫn có thể tham gia transaction. Nhưng không được giả định một `DataSource` bất kỳ là proxy đó. Khi tự viết DAO, dùng `JdbcTemplate` hoặc `DataSourceUtils` là cách rõ ràng hơn.
+**Exception:** Spring provides `TransactionAwareDataSourceProxy` so third-party JDBC code calling `DataSource.getConnection()/close()` can still join transactions. However, never assume an arbitrary `DataSource` is wrapped in that proxy. For your own DAOs, `JdbcTemplate` or `DataSourceUtils` is explicit and unambiguous.
 
-### Outbox không có nghĩa event đã được gửi
+### Writing to outbox does not mean the event was delivered
 
-`RegistrationOutboxDao.insert` chỉ ghi một **bản ghi DB** trong cùng transaction; nó **không gửi** message ra broker hoặc email. Worker bên ngoài chỉ nên đọc outbox **đã commit**, gửi event rồi cập nhật trạng thái theo thiết kế riêng. Worker cũng cần xử lý gửi lặp/idempotency; DB transaction không biến broker và database thành một giao dịch phân tán.
+`RegistrationOutboxDao.insert` writes a **database row** inside the transaction; it **does not send** anything to a broker or email server. External workers should read only **committed** outbox rows, publish events, and update delivery state per their own design. Workers also need idempotency/deduplication; a DB transaction does not turn a broker and database into a distributed transaction.
 
-## 8. Service là nơi đặt ranh giới `@Transactional`
+## 8. The Service is where `@Transactional` boundaries live
 
-Đến đây, cả ba DAO **không** tự mở transaction và không gọi `commit()`. Service điều phối nghiệp vụ, kiểm tra đầu vào, giữ chỗ, tạo đăng ký rồi ghi outbox. Spring transaction interceptor xác nhận hoặc rollback toàn bộ theo kết quả method.
+By now, none of the three DAOs start transactions or call `commit()`. The Service coordinates business validation, seat reservation, enrollment creation, and outbox recording, while Spring's transaction interceptor commits or rolls back the whole method.
 
-**Tệp `RegistrationService.java`:**
+**`RegistrationService.java`:**
 
 ```java
 import java.sql.SQLException;
@@ -455,7 +455,7 @@ public class RegistrationService {
                 Objects.requireNonNull(outboxDao, "outboxDao");
     }
 
-    // Checked SQLException từ JDBC thuần cũng phải rollback.
+    // Checked SQLException from plain JDBC must also trigger rollback.
     @Transactional(rollbackFor = SQLException.class)
     public long register(long courseId, String studentId)
             throws SQLException {
@@ -470,28 +470,28 @@ public class RegistrationService {
                     "studentId must contain 1..64 characters");
         }
 
-        // Bước 1: giảm số ghế trong transaction hiện tại.
+        // Step 1: decrement seat inside current transaction.
         courseSeatDao.reserveOne(courseId);
 
-        // Bước 2: tạo đăng ký; unique constraint chống đăng ký trùng.
+        // Step 2: create enrollment; unique constraint blocks duplicates.
         long enrollmentId = enrollmentDao.insert(
                 courseId, studentId);
 
-        // Bước 3: ghi outbox trong cùng transaction JDBC.
+        // Step 3: record outbox event in the same JDBC transaction.
         outboxDao.insert(
                 UUID.randomUUID().toString(),
                 enrollmentId,
                 "ENROLLED");
 
-        // Không gọi connection.commit() ở đây.
-        // Spring proxy chỉ trả kết quả cho caller sau khi
-        // transaction interceptor đã xử lý commit/rollback.
+        // Never call connection.commit() here.
+        // Spring proxy returns to caller only after the transaction
+        // interceptor completes commit or rollback.
         return enrollmentId;
     }
 }
 ```
 
-Ví dụ caller lấy Service từ Spring container, không dùng `new RegistrationService(...)` ngoài container:
+Caller obtains the Service from Spring's container, never `new RegistrationService(...)` outside the container:
 
 ```java
 long enrollmentId = registrationService.register(
@@ -499,14 +499,14 @@ long enrollmentId = registrationService.register(
 System.out.println("Enrollment: " + enrollmentId);
 ```
 
-Trong một Spring MVC controller, có thể inject Service qua constructor, gọi `register(...)` và chuyển kết quả thành HTTP response. **Không tự bắt mọi exception bên trong Service rồi trả `-1`** nếu nghiệp vụ phải rollback. Hãy để lỗi đi ra ngoài transaction method, sau đó xử lý thành mã phản hồi HTTP ở tầng ngoài hoặc exception handler.
+In a Spring MVC controller, constructor-inject the Service, invoke `register(...)`, and translate outcomes into HTTP responses. **Never catch all exceptions inside the Service and return `-1`** when the transaction must roll back. Let exceptions propagate out of the transactional method, then map them to HTTP statuses in an outer controller or exception handler.
 
-### Vòng đời một lời gọi `register`
+### Lifecycle of a `register` invocation
 
 ```text
 Controller -> RegistrationService Spring proxy
                   |
-              Bắt đầu transaction
+              Begin transaction
                   |
           CourseSeatDao.reserveOne
                   |
@@ -516,47 +516,47 @@ Controller -> RegistrationService Spring proxy
                   |
            +------+-------+
            |              |
-      Thành công        Exception
+       Success        Exception
            |              |
         commit          rollback
            |              |
-      Trả enrollmentId  Ném lỗi ra caller
+     Return enrollmentId  Rethrow to caller
 ```
 
-| Giai đoạn | Trạng thái DB trước commit |
+| Stage | Pre-commit DB state |
 | --- | --- |
-| Sau `reserveOne` | Một ghế đã giảm nhưng **chưa commit** |
-| Sau `EnrollmentDao.insert` | Đăng ký tồn tại trong transaction của Service; kết nối khác có thể chưa thấy |
-| Sau `RegistrationOutboxDao.insert` | Event tồn tại trong cùng transaction; worker khác chưa nên thấy trước commit |
-| Sau commit thành công | Cả ba thay đổi được xác nhận cùng nhau |
-| Một bước ném lỗi thỏa rollback rule | Spring yêu cầu rollback toàn bộ transaction chưa commit |
+| After `reserveOne` | One seat decremented, **uncommitted** |
+| After `EnrollmentDao.insert` | Enrollment exists inside Service's tx; other connections may not see it |
+| After `RegistrationOutboxDao.insert` | Event exists in same tx; workers should not see it before commit |
+| After successful commit | All three changes become visible together |
+| Any step throws matching rollback rule | Spring rolls back the entire uncommitted transaction |
 
-Nếu DAO outbox dùng connection ngoài transaction, bài toán nguyên tử sẽ hỏng. Vì vậy, việc viết đúng `DataSourceUtils` ở phần trước **không phải một chi tiết tùy chọn**.
+If the outbox DAO opened an outside connection, atomicity would fail. Writing `DataSourceUtils` properly in Section 7 is **not optional**.
 
-## 9. Vì sao `rollbackFor = SQLException.class` quan trọng?
+## 9. Why is `rollbackFor = SQLException.class` critical?
 
-Spring có quy tắc rollback mặc định truyền thống:
+Spring's classic default rollback rules:
 
-- **`RuntimeException` và `Error`:** yêu cầu rollback.
-- **Checked exception** như `SQLException`: không tự yêu cầu rollback theo mặc định nếu chưa cấu hình khác.
+- **`RuntimeException` and `Error`:** trigger rollback.
+- **Checked exceptions** like `SQLException`: do **not** trigger rollback by default unless configured otherwise.
 
-Trong lab:
+In this lab:
 
-| Nguồn lỗi | Kiểu lỗi thường gặp | Có rollback không? |
+| Error source | Typical exception | Rolls back? |
 | --- | --- | --- |
-| `CourseSeatDao` không còn ghế | `NoSeatAvailableException` unchecked | Có, theo quy tắc mặc định |
-| `EnrollmentDao` vi phạm unique constraint | `DataIntegrityViolationException`/`DataAccessException` unchecked | Có, theo quy tắc mặc định |
-| `RegistrationOutboxDao` JDBC thuần báo lỗi | `SQLException` checked, hoặc được tầng Spring dịch lỗi | Có theo `rollbackFor = SQLException.class` hoặc unchecked rule tương ứng |
-| Đầu vào `studentId` không hợp lệ | `IllegalArgumentException` unchecked | Có rollback rule, nhưng chưa có DML nên không có thay đổi |
+| `CourseSeatDao` finds no seats | `NoSeatAvailableException` (unchecked) | Yes, by default rule |
+| `EnrollmentDao` violates unique key | `DataIntegrityViolationException`/`DataAccessException` (unchecked) | Yes, by default rule |
+| Plain JDBC `RegistrationOutboxDao` fails | Checked `SQLException`, or translated by Spring | Yes, via `rollbackFor = SQLException.class` or unchecked rule |
+| Invalid `studentId` input | `IllegalArgumentException` (unchecked) | Matches rule, though no DML ran yet |
 
-Nếu bỏ `rollbackFor` mà DAO cuối ném `SQLException` sau khi hai DAO trước đã thay đổi DB, Spring có thể **cố commit** nếu lỗi checked được truyền lên và transaction chưa bị đánh dấu rollback-only. Một DB có thể tự đánh dấu transaction lỗi trong một số trường hợp, nhưng đó **không phải chiến lược rollback ứng dụng đáng tin cậy**.
+Omitting `rollbackFor` when the final DAO throws `SQLException` after the first two DAOs modified the DB can cause Spring to **attempt committing** if a checked exception escapes and the transaction isn't marked rollback-only. Some DBs mark transactions aborted on SQL errors, yet relying on that is **not a trustworthy application rollback strategy**.
 
-Một lựa chọn thiết kế khác là để DAO JDBC thuần chuyển `SQLException` sang `DataAccessException` của Spring bằng bộ dịch ngoại lệ tương ứng. Khi đó, Service có thể dựa trên quy tắc unchecked; tuy nhiên, cần giữ thông tin nguyên nhân và phân loại lỗi chính xác, không tùy tiện biến tất cả lỗi thành một `RuntimeException` chung.
+An alternative design has the plain JDBC DAO translate `SQLException` into Spring's `DataAccessException` via an exception translator. Then the Service can rely on unchecked rules—just preserve root causes and exact error classification rather than wrapping everything in a generic `RuntimeException`.
 
-### Không bắt rồi nuốt exception trong method có transaction
+### Never catch and swallow exceptions inside a transactional method
 
 ```java
-// Anti-pattern minh họa:
+// Illustrative anti-pattern:
 @Transactional
 public boolean registerQuietly(...) {
     try {
@@ -564,18 +564,18 @@ public boolean registerQuietly(...) {
         // enrollmentDao.insert(...);
         return true;
     } catch (RuntimeException failure) {
-        return false; // Proxy có thể thấy một return thành công.
+        return false; // Proxy sees a normal return!
     }
 }
 ```
 
-Đoạn này không biên dịch nguyên trạng vì `...` là ký hiệu lược bỏ. Nguy cơ thật là một method `@Transactional` bắt hết lỗi rồi trả về bình thường: Spring có thể coi đó là thành công để commit **nếu transaction chưa được đánh dấu rollback-only**. Trong những trường hợp một nhánh bên trong đã đánh dấu rollback-only, caller còn có thể nhận `UnexpectedRollbackException` khi interceptor cố commit ngoài.
+This snippet will not compile verbatim because of `...` placeholders. The real danger is a `@Transactional` method catching exceptions and returning normally: Spring treats a normal return as success and tries to commit **if the transaction wasn't already marked rollback-only**. Where an inner call already marked rollback-only, the caller gets `UnexpectedRollbackException` when the outer interceptor tries to commit.
 
-Phương án rõ ràng là **để exception phù hợp đi ra khỏi transaction method**, hoặc khi thiết kế yêu cầu bắt lỗi và vẫn rollback, dùng cơ chế đánh dấu rollback-only một cách có chủ đích và kiểm thử. Không dựa vào `return false` để thay thế rollback.
+The clean approach is **letting the right exception exit the transactional method**, or when design requires catching and still rolling back, explicitly marking rollback-only and testing it. Never rely on `return false` as a substitute for rollback.
 
-## 10. Khi nào `@Transactional` bị bỏ qua?
+## 10. When is `@Transactional` bypassed?
 
-Annotation chỉ có hiệu lực nếu Spring thực sự áp dụng transaction advice. Với proxy mode phổ biến, lời gọi phải đi qua **Spring-managed proxy**.
+The annotation takes effect only when Spring applies transaction advice. Under standard proxy mode, calls must pass through the **Spring-managed proxy**.
 
 ### Self-invocation
 
@@ -583,64 +583,64 @@ Annotation chỉ có hiệu lực nếu Spring thực sự áp dụng transactio
 @Service
 public class RegistrationFacade {
     public void handle() throws SQLException {
-        // Gọi trực tiếp trên this, không qua proxy của registerInternal.
+        // Direct call on `this`, bypassing registerInternal's proxy.
         registerInternal();
     }
 
     @Transactional(rollbackFor = SQLException.class)
     public void registerInternal() throws SQLException {
-        // ... nhiều DAO ...
+        // ... multiple DAOs ...
     }
 }
 ```
 
-Nếu `handle()` không có transaction, annotation của `registerInternal()` **không tự được áp dụng** cho lời gọi nội bộ trong proxy mode. Cách giải quyết thường rõ ràng nhất là đưa method transaction sang **một bean riêng** rồi inject bean đó vào caller. Hoặc đặt ranh giới transaction ngay trên public entry point được gọi từ bean khác qua proxy.
+If `handle()` has no transaction, `@Transactional` on `registerInternal()` **will not activate** for an internal `this` call in proxy mode. The clearest fix is moving the transactional method into a **separate bean** injected into the caller, or placing `@Transactional` on the public entry point called via proxy from another bean.
 
-Các trường hợp cần lưu ý thêm:
+Other pitfalls to watch:
 
-- Tạo Service bằng `new` bên ngoài Spring container khiến Spring không thể intercept lời gọi.
-- Method `private`, `final`, một số kiểu visibility hoặc kiểu proxy có thể không được advice như kỳ vọng. Ví dụ lab dùng **public method không final**.
-- Nếu project có **nhiều transaction manager**, `@Transactional` phải chọn đúng manager cho DataSource của các DAO, ví dụ `@Transactional(transactionManager = "registrationTxManager")`.
-- Với Spring imperative/JDBC, transaction context thông thường gắn với thread. DAO chạy trên thread mới qua `@Async` hoặc `CompletableFuture` **không tự tham gia transaction của thread ban đầu**.
-- Không chuyển một `Connection` mutable đang giữ transaction cho nhiều thread để cố “ép” chia sẻ transaction.
+- Constructing the Service with `new` outside the Spring container bypasses Spring interception.
+- `private`, `final`, and certain visibility/proxy configurations may prevent advice from applying. The lab uses a **non-final public method**.
+- When a project defines **multiple transaction managers**, specify the right one for your DAOs' DataSource, e.g., `@Transactional(transactionManager = "registrationTxManager")`.
+- In imperative Spring JDBC, transaction context binds to the thread. DAOs invoked on another thread via `@Async` or `CompletableFuture` **do not automatically join the caller's transaction**.
+- Never pass a single mutable transaction-holding `Connection` across multiple threads to force-share a transaction.
 
-### Một DataSource có cấu hình sai cũng phá ranh giới
+### A mismatched DataSource also breaks boundaries
 
-`JdbcTemplate` dùng `DataSource A`, còn `RegistrationOutboxDao` dùng `DataSource B` có cùng JDBC URL **không** chứng minh chúng cùng connection. Muốn phối hợp các DAO trong một JDBC local transaction phải đảm bảo chúng dùng **đúng DataSource gắn với transaction manager**, hoặc một lớp proxy được Spring hỗ trợ.
+`JdbcTemplate` using `DataSource A` while `RegistrationOutboxDao` uses `DataSource B` with the same JDBC URL **does not** share a connection. All DAOs participating in a local JDBC transaction must use the **exact DataSource registered with the transaction manager**, or a supported Spring proxy.
 
-Không đồng nhất `@Transactional` với distributed transaction. Nếu một phần ghi sang database khác hoặc gửi message broker, cần cơ chế riêng như saga, outbox, idempotency hoặc transaction phân tán khi hạ tầng hỗ trợ và thật sự cần.
+Never equate `@Transactional` with distributed transactions. Writing to a second database or publishing to a message broker requires dedicated patterns like sagas, outboxes, idempotency, or distributed transactions where supported and justified.
 
-## 11. Propagation: mặc định `REQUIRED` khác `REQUIRES_NEW`
+## 11. Propagation: default `REQUIRED` vs. `REQUIRES_NEW`
 
-Spring `@Transactional` mặc định dùng `Propagation.REQUIRED`: nếu đã có transaction thì method tham gia, nếu chưa có thì mở transaction mới.
+Spring `@Transactional` defaults to `Propagation.REQUIRED`: join an existing transaction if present, otherwise start a new one.
 
-| Propagation | Hành vi | Ảnh hưởng đến bài lab |
+| Propagation | Behavior | Impact on this lab |
 | --- | --- | --- |
-| `REQUIRED` | Tham gia transaction hiện tại hoặc mở mới | Phù hợp với một Service phối hợp các DAO |
-| `MANDATORY` | Phải có transaction hiện tại, nếu không thì lỗi | Có thể dùng ở API nội bộ bắt buộc được gọi trong transaction |
-| `REQUIRES_NEW` | Tạm ngưng transaction đang có, tạo transaction độc lập | **Không phù hợp** nếu outbox hoặc enrollment phải rollback cùng Service |
-| `NESTED` | Khi được hỗ trợ, dùng savepoint trong một physical transaction | Không phải commit độc lập; phụ thuộc driver/manager |
-| `SUPPORTS` | Có transaction thì tham gia, không có thì chạy không transaction | Không bảo đảm use case ghi nguyên tử nếu gọi độc lập |
+| `REQUIRED` | Joins active tx or starts a new one | Ideal for a Service orchestrating DAOs |
+| `MANDATORY` | Requires an active tx; throws if none | Useful for internal APIs that must run inside a tx |
+| `REQUIRES_NEW` | Suspends outer tx, starts an independent tx | **Wrong** when outbox or enrollment must roll back with Service |
+| `NESTED` | When supported, uses a savepoint inside one physical tx | Not an independent commit; depends on driver/manager |
+| `SUPPORTS` | Joins if active, otherwise runs non-transactionally | Does not guarantee atomic writes when called standalone |
 
-Nếu `RegistrationOutboxDao` chạy trong một Service khác với `REQUIRES_NEW`, event có thể commit độc lập hoặc **không thấy enrollment chưa commit** vì nó ở một transaction khác. Cả hai đều phá vỡ kỳ vọng “ghế + đăng ký + event là một đơn vị”.
+If `RegistrationOutboxDao` ran in another Service marked `REQUIRES_NEW`, the event could commit on its own—or **fail to see the uncommitted enrollment** because it runs in a separate transaction. Either breaks “seat + enrollment + event are one unit.”
 
-`REQUIRES_NEW` còn có thể yêu cầu thêm connection trong pool: transaction ngoài vẫn giữ connection, transaction trong cần một connection khác. Khi pool nhỏ và nhiều request đồng thời, việc này gây chờ hoặc timeout. Không giải quyết lỗi bằng cách đặt `REQUIRES_NEW` ở mọi DAO.
+`REQUIRES_NEW` also demands an extra pool connection: the outer transaction keeps its connection while the inner transaction borrows another. Under small pools and high concurrency, this causes waits or deadlocks. Never slap `REQUIRES_NEW` on DAOs to “be safer.”
 
-## 12. Kiểm thử tích hợp: quan sát commit và rollback thật
+## 12. Integration testing: observing real commits and rollbacks
 
-Unit test với mock DAO giúp xác nhận thứ tự gọi nhưng **không chứng minh** tất cả SQL dùng một transaction. Integration test phải chạy trên **database thật hoặc database test có transaction/constraint tương đương**, kết nối bằng cùng driver/transaction manager dự kiến.
+Unit tests with mocked DAOs verify call order yet **cannot prove** all SQL ran in one transaction. Integration tests must run against a **real database or test database with matching transaction/constraint semantics**, wired through the intended driver and transaction manager.
 
-Một bẫy thường gặp: nếu method test mang `@Transactional`, Spring Test có thể tự mở transaction trước test rồi rollback cuối test. Service mặc định `REQUIRED` khi ấy **tham gia transaction của test**, nên việc test xanh không chứng minh Service đã **commit riêng như trong production**.
+A common trap: annotating a test method with `@Transactional` makes Spring Test open a transaction before the test and roll back afterward. With default `REQUIRED`, the Service **joins the test's transaction**, so a green test fails to prove the Service **actually commits on its own in production**.
 
-Để kiểm tra commit/rollback của chính Service, ví dụ sau:
+To test the Service's own commit and rollback, the example below:
 
-- Dùng `@SpringBootTest` nhưng **không dùng `@Transactional` trên test**.
-- Mỗi test tạo một khóa học với ID riêng và `studentId` riêng.
-- `@AfterEach` xóa **outbox → enrollment → course** theo khóa fixture, đúng thứ tự foreign key.
-- Gọi Service được **inject từ Spring**, không tự `new`.
-- Đọc lại DB qua `JdbcTemplate` sau khi lời gọi Service đã hoàn thành.
+- Uses `@SpringBootTest` **without `@Transactional` on the test**.
+- Creates a unique `courseId` and `studentId` per test.
+- Cleans up in `@AfterEach` in reverse foreign-key order: **outbox → enrollment → course**.
+- Invokes the **Spring-injected** Service, never `new`.
+- Queries the DB again via `JdbcTemplate` after the Service call returns.
 
-**Tệp minh họa `RegistrationServiceIT.java`** (JUnit Jupiter):
+**Illustrative `RegistrationServiceIT.java`** (JUnit Jupiter):
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -735,16 +735,16 @@ class RegistrationServiceIT {
     void duplicateEnrollmentRollsBackReservedSeat()
             throws SQLException {
 
-        // Lần đầu đã commit, ghế từ 2 còn 1.
+        // First call commits; seats drop from 2 to 1.
         long firstId = service.register(courseId, studentId);
         assertTrue(firstId > 0L);
 
-        // Lần hai: DAO ghế trừ 1 xuống 0 CHƯA COMMIT;
-        // unique(course_id, student_id) ở DAO enrollment báo lỗi.
+        // Second call: seat DAO drops 1 to 0 UNCOMMITTED;
+        // unique(course_id, student_id) in enrollment DAO fails.
         assertThrows(DataIntegrityViolationException.class,
                 () -> service.register(courseId, studentId));
 
-        // Rollback phải khôi phục số ghế về 1, không giữ 0.
+        // Rollback must restore seats to 1, not leave 0.
         Integer seats = jdbc.queryForObject(
                 "SELECT available_seats FROM classroom_course "
                 + "WHERE course_id = ?",
@@ -793,25 +793,25 @@ class RegistrationServiceIT {
 }
 ```
 
-### Điều kiện để test trên thực tế
+### Real-world test prerequisites
 
-Đây là ví dụ **Spring Boot Test + JUnit 5**, không phải chương trình Java SE độc lập. Dự án phải có application context, `DataSource`/transaction manager đúng, driver phù hợp và **migration đã tạo ba bảng**. Trong database của test, cần kiểm tra engine có hỗ trợ transaction, unique constraint, foreign key và generated keys.
+This is a **Spring Boot Test + JUnit 5** example, not a standalone Java SE program. The project needs an application context, proper `DataSource`/transaction manager, JDBC driver, and **migrations creating the three tables**. Confirm the test database supports transactions, unique constraints, foreign keys, and generated keys.
 
-`ThreadLocalRandom` giúp giảm khả năng trùng `course_id` giữa test chạy đồng thời nhưng **không chứng minh tuyệt đối** không thể trùng; database vẫn phải thực thi unique constraint. `UUID` tạo `studentId`/event ID có xác suất va chạm rất thấp, không thay thế kiểm soát dữ liệu. Đặc biệt, các bảng test không được là bảng production.
+`ThreadLocalRandom` reduces `course_id` collisions across parallel tests yet **does not prove** uniqueness unconditionally; the database still enforces primary keys. `UUID` gives `studentId`/event IDs negligible collision risk, not a replacement for data controls. Above all, test tables must never be production tables.
 
-Với vài driver hoặc DB, Spring exception translator có thể phân loại lỗi unique constraint khác `DataIntegrityViolationException` cụ thể. Khi port test sang DBMS mới, cần xác minh loại ngoại lệ thực tế và SQLState, thay vì im lặng bắt một lỗi bất kỳ rồi kết luận hệ thống đã xử lý đúng unique constraint.
+Across drivers and DBs, Spring's exception translator may map unique violations to a subclass other than `DataIntegrityViolationException`. When porting tests to a new DBMS, verify the actual exception type and SQLState instead of blindly catching any exception and declaring unique handling works.
 
-Cleanup có thể thất bại nếu DB ngắt kết nối hoặc tiến trình CI bị hủy trước `@AfterEach`. Vì thế, **database/schema test riêng cho job** là biện pháp bổ sung quan trọng: có thể hủy toàn bộ môi trường thử nghiệm nếu có dữ liệu sót lại.
+Cleanup can fail if the DB drops or CI kills the process before `@AfterEach`. Thus, a **job-dedicated test database/schema** is an essential extra safeguard so leftover fixtures can be wiped cleanly.
 
-## 13. Thử riêng rollback với checked `SQLException`
+## 13. Testing rollback specifically for checked `SQLException`
 
-Integration test ở trên chứng minh rollback khi lỗi từ `JdbcTemplate` hoặc lỗi nghiệp vụ unchecked. Nhưng `@Transactional(rollbackFor = SQLException.class)` còn nhằm xử lý **checked exception**. Muốn kiểm chứng quy tắc này một cách có chủ đích, ta có thể tạo một bean thử nghiệm: nó giảm ghế, rồi ném `SQLException` **sau khi UPDATE đã thành công**.
+The integration tests above verify rollback on `JdbcTemplate` exceptions and unchecked business errors. Yet `@Transactional(rollbackFor = SQLException.class)` specifically guards **checked exceptions**. To verify this rule deliberately, add a test-only bean that decrements a seat and then throws `SQLException` **after the UPDATE succeeded**.
 
-Bean thử nghiệm này **không phải logic production**, và không dùng để giả lập toàn bộ DB/driver. Nó chỉ xác minh transaction advice nhận một checked exception đã đi ra khỏi phương thức qua Spring proxy.
+This test bean **is not production logic** and does not simulate full DB/driver faults. It verifies that transaction advice rolls back when a checked exception escapes through the Spring proxy.
 
 ```java
-// Đặt trong một lớp top-level hoặc nested public static class
-// của test, có đăng ký làm Spring bean để được proxy.
+// Place in a top-level or nested public static class in tests,
+// registered as a Spring bean so it gets proxied.
 public static class CheckedRollbackProbe {
     private final CourseSeatDao seats;
 
@@ -827,7 +827,7 @@ public static class CheckedRollbackProbe {
 }
 ```
 
-Test có thể import một cấu hình chỉ dành cho kiểm thử:
+Tests can import a test-only configuration:
 
 ```java
 @TestConfiguration
@@ -840,7 +840,7 @@ public static class ProbeConfig {
 }
 ```
 
-Đoạn trên giả định import từ Spring Boot Test `org.springframework.boot.test.context.TestConfiguration`, Spring `@Bean`, `@Transactional` và `java.sql.SQLException`. Khi sử dụng trong một lớp test cụ thể, dùng `@Import(ProbeConfig.class)` và `@Autowired CheckedRollbackProbe probe` để lấy **bean đã qua Spring proxy**. Một phương thức thử nghiệm:
+This assumes Spring Boot Test `@TestConfiguration`, Spring `@Bean`, `@Transactional`, and `java.sql.SQLException` imports. In the test class, use `@Import(ProbeConfig.class)` and `@Autowired CheckedRollbackProbe probe` to inject the **proxied bean**. Test method:
 
 ```java
 @Test
@@ -869,52 +869,52 @@ void checkedSQLExceptionRollsBackSeat() {
 }
 ```
 
-Đây là **mảnh test bổ sung**, không phải một class JUnit hoàn chỉnh: `probe` và `jdbc` cần được inject từ Spring, test không được mang `@Transactional`, và môi trường phải có bảng `classroom_course`. Nếu bỏ `rollbackFor` ở bean probe, hành vi có thể thay đổi: Spring có thể không tự yêu cầu rollback chỉ vì `SQLException` checked. Trong một hệ thống thật, các DAO có thể chuyển lỗi thành `DataAccessException` hoặc DB có thể đánh dấu transaction lỗi; vì vậy test riêng này giúp cô lập **quy tắc rollback của Spring** khỏi các tác động khác.
+This is a **supplementary test snippet**, not a complete standalone JUnit class: `probe` and `jdbc` must be Spring-injected, the test must not carry `@Transactional`, and `classroom_course` must exist. Omitting `rollbackFor` on the probe can change behavior: Spring might not trigger rollback for a checked `SQLException`. In real systems, DAOs may translate errors to `DataAccessException` or the DB may abort the transaction; this focused test isolates **Spring's rollback rule** from side effects.
 
-**Không tạo test bằng cách làm hỏng schema production để gây lỗi.** Dùng fixture, cấu hình test và lỗi được điều khiển; không chỉnh `@Transactional` của nghiệp vụ chỉ để một ca test tình cờ xanh.
+**Never break a production schema to induce test errors.** Use isolated fixtures, test configs, and controlled faults—never alter production `@Transactional` settings just to make a test pass.
 
-## 14. Lỗi commit chưa rõ và API đăng ký trùng
+## 14. Ambiguous commit failures and duplicate-enrollment APIs
 
-Một transaction đúng vẫn còn trường hợp khó: DB đã thực hiện commit, nhưng mạng bị ngắt trước khi ứng dụng nhận được xác nhận. Khi ấy caller có thể nhận exception trong lúc commit, nhưng **không thể kết luận đăng ký chắc chắn chưa tồn tại**.
+Even a sound transaction still faces a hard edge case: the DB committed, yet the network dropped before the app received confirmation. The caller receives an exception during commit and **cannot be sure the enrollment was not created**.
 
-Ví dụ:
+Illustration:
 
 ```text
-Client gửi register(course=42, student=A)
+Client sends register(course=42, student=A)
        |
        v
-Spring transaction -> ghi ghế, enrollment, outbox
+Spring transaction -> writes seat, enrollment, outbox
        |
        v
-DB COMMIT hoàn tất
+DB COMMIT completes
        |
-      Mất kết nối trước khi server trả ACK
+      Network drops before server returns ACK
        |
        v
-Client thấy lỗi, thử lại?
+Client sees error; retries?
 ```
 
-Ở ví dụ lab, unique constraint `(course_id, student_id)` ngăn tạo **hai đăng ký** cho cùng cặp. Nhưng đây **chưa phải một API idempotent hoàn chỉnh**:
+In this lab, `UNIQUE (course_id, student_id)` prevents **two enrollments** for the same pair. Still, that alone **is not a complete idempotent API**:
 
-- Lần gọi lặp có thể nhận lỗi “hết ghế” do `reserveOne` chạy **trước** khi DAO chèn đăng ký, dù đăng ký trước đã thành công.
-- Nếu còn ghế, lần gọi lặp sẽ trừ ghế tạm thời rồi gặp unique constraint và rollback. Điều này giữ dữ liệu nhất quán nhưng trả lỗi, không tự trả lại `enrollment_id` cũ.
-- Một API idempotent phải xác định rõ **request key**, kết quả đã xử lý và cách đối soát khi commit không rõ trạng thái.
+- A retry could hit “no seats available” because `reserveOne` runs **before** the enrollment insert, even though the first registration already succeeded.
+- If seats remain, the retry temporarily decrements a seat, hits the unique constraint, and rolls back—keeping data consistent yet returning an error instead of the original `enrollment_id`.
+- A true idempotent API needs an explicit **request key**, persisted outcome, and reconciliation path for ambiguous commits.
 
-Trong production, có thể thêm bảng `registration_request` hoặc cột `request_id` với unique constraint để liên kết một yêu cầu nghiệp vụ duy nhất với kết quả của nó. Các lần gọi lặp cùng key phải được xử lý theo một hợp đồng đã định nghĩa: trả kết quả cũ nếu đã hoàn tất, hoặc chờ/đối soát trạng thái nếu yêu cầu đang xử lý. Không retry mọi `DataAccessException` vô hạn.
+In production, add a `registration_request` table or unique `request_id` column linking each unique business request to its result. Repeated calls with the same key follow an explicit contract: return the stored result if complete, or wait/reconcile if in progress. Never retry `DataAccessException`s blindly forever.
 
-### Đừng retry bên trong transaction đã lỗi
+### Never retry inside a failed transaction
 
-Khi một câu `INSERT` bị DB từ chối vì unique constraint hoặc deadlock, không nên tiếp tục chèn outbox trên **cùng transaction bị lỗi**. Với một số DB, transaction đã bị đánh dấu không thể tiếp tục. Nếu lỗi là *transient* và việc retry an toàn, phải kết thúc/rollback transaction hiện tại rồi thực hiện lại **toàn use case trong transaction mới**, với giới hạn số lần và backoff thích hợp.
+When an `INSERT` is rejected by a unique constraint or deadlock, do not try to continue writing to the outbox on **that same failed transaction**. In several DBs, the transaction is already marked aborted. For *transient* errors safe to retry, roll back/end the current transaction first, then rerun the **entire use case in a fresh transaction** with bounded attempts and backoff.
 
-Lỗi thiếu ghế hoặc đăng ký trùng là kết quả nghiệp vụ/constraint có ý nghĩa, **không phải lỗi tạm thời nên thử lại vô hạn**.
+Full courses or duplicate enrollments are meaningful business/constraint rejections, **not transient glitches to retry infinitely**.
 
-## 15. Phân biệt atomicity, concurrency và outbox
+## 15. Separating atomicity, concurrency, and outbox delivery
 
-`@Transactional` giải quyết **nguyên tử** giữa các lệnh tham gia cùng một DB transaction; nó không tự bảo vệ mọi xung đột đồng thời hoặc external side effect.
+`@Transactional` ensures **atomicity** across statements in one DB transaction; it does not automatically prevent all concurrent races or cover external side effects.
 
-### Nhiều học viên cùng đăng ký khi chỉ còn một ghế
+### Multiple students enrolling for the last seat
 
-Giả sử `available_seats = 1`. Hai transaction đồng thời chạy:
+Suppose `available_seats = 1`. Two concurrent transactions run:
 
 ```sql
 UPDATE classroom_course
@@ -922,18 +922,18 @@ SET available_seats = available_seats - 1
 WHERE course_id = ? AND available_seats > 0;
 ```
 
-Với database có cơ chế khóa hàng và isolation phù hợp, chỉ một transaction nên giảm ghế thành công; transaction còn lại có thể chờ rồi nhận update count `0`, hoặc gặp một lỗi concurrency cần xử lý theo chính sách DB. `CHECK available_seats >= 0` bổ sung hàng rào dữ liệu. **Không dùng một câu `SELECT` ngoài transaction rồi tin rằng kết quả số ghế không thay đổi**.
+With proper row locking and isolation, at most one transaction decrements the seat; the other waits and gets update count `0`, or hits a concurrency error handled per DB policy. `CHECK available_seats >= 0` adds a data guardrail. **Never run an unguarded `SELECT` outside the transaction assuming the seat count won't change.**
 
-Muốn thử concurrency, có thể chạy hai tác vụ với hai student ID khác nhau trên cùng course chỉ có một ghế và kiểm tra:
+To test concurrency, run two tasks with distinct student IDs against a 1-seat course and verify:
 
-1. Có nhiều nhất **một đăng ký được commit**.
-2. `available_seats` không âm.
-3. Số outbox event được commit đúng bằng số đăng ký thành công.
-4. Các connection được trả về pool; không có deadlock chờ vô hạn.
+1. At most **one enrollment commits**.
+2. `available_seats` stays non-negative.
+3. Committed outbox events equal successful enrollments.
+4. Connections return to the pool with no infinite deadlock wait.
 
-Các phép thử cần có thời gian chờ giới hạn và đồng bộ bằng `CountDownLatch`/barrier thay vì đoán thứ tự thread qua `Thread.sleep(...)`. Một pool chỉ có một connection không tái hiện được hai transaction DB chạy đồng thời như kỳ vọng.
+Bound tests with timeouts and synchronize via `CountDownLatch`/barriers rather than guessing timing with `Thread.sleep(...)`. A 1-connection pool cannot run two concurrent DB transactions as needed.
 
-### Outbox được commit cùng đăng ký, việc gửi xảy ra sau
+### Outbox commits with enrollment; delivery happens afterward
 
 ```text
 RegistrationService @Transactional
@@ -943,122 +943,111 @@ RegistrationService @Transactional
          |
        COMMIT
          |
-   Worker đọc outbox đã commit
+   Worker reads committed outbox
          |
-   Gửi event tới broker (có thể retry)
+   Sends event to broker (may retry)
          |
-   Consumer cần deduplication/idempotency
+   Consumer needs deduplication/idempotency
 ```
 
-Nếu đăng ký rollback, outbox insert cũng rollback. Tuy nhiên, worker có thể gửi event thành công rồi gặp lỗi trước khi đánh dấu “đã gửi”, nên lần chạy sau có thể gửi trùng. Outbox **không bảo đảm exactly-once delivery** chỉ nhờ transaction JDBC. Thiết kế event ID, trạng thái xử lý, retry và idempotent consumer vẫn cần thiết.
+If enrollment rolls back, the outbox insert rolls back too. Yet a worker may publish the event and crash before marking it “sent,” causing a duplicate send on restart. Outbox **does not guarantee exactly-once delivery** via JDBC transactions alone. Event IDs, delivery tracking, retries, and idempotent consumers are still necessary.
 
-### Khi nào cần một transaction khác?
+### When is another transaction needed?
 
-Nếu nghiệp vụ phải cập nhật **hai database khác nhau**, một `JdbcTransactionManager` chỉ quản lý transaction trên **một `DataSource`**. Muốn đảm bảo tính nguyên tử trên nhiều tài nguyên có thể cần JTA/XA khi hạ tầng phù hợp, hoặc một workflow saga/outbox có bước bù và khả năng phục hồi.
+If a business flow updates **two separate databases**, a single `JdbcTransactionManager` manages transactions on **one `DataSource`** only. Cross-resource atomicity requires JTA/XA where supported, or a saga/outbox workflow with compensating steps and recovery.
 
-Không đổi `@Transactional` thành `REQUIRES_NEW` ở từng DAO để “tăng độ an toàn”; đó là cách dễ tạo **commit một phần** và cần thêm connection từ pool.
+Never switch individual DAOs to `@Transactional(REQUIRES_NEW)` thinking it “improves safety”; it easily causes **partial commits** and consumes extra pool connections.
 
-## 16. Gỡ lỗi khi `@Transactional` không hoạt động
+## 16. Debugging when `@Transactional` does not work
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng kiểm tra |
+| Symptom | Cause to check | How to investigate |
 | --- | --- | --- |
-| Ghế giảm dù `EnrollmentDao.insert` lỗi | DAO tự commit hoặc khác transaction | Kiểm tra `DataSource`, `DataSourceUtils`, `JdbcTemplate` và transaction manager |
-| Spring không rollback một `SQLException` | Checked exception không thuộc rollback rule | `rollbackFor` hoặc exception translation |
-| Test xanh nhưng production commit khác | Test `@Transactional` đã bọc bên ngoài Service | Chạy test không có transaction test, quan sát commit thật |
-| `@Transactional` dường như không chạy | Service tạo bằng `new`, self-invocation, proxy không áp dụng | Lấy bean từ Spring, gọi qua proxy, kiểm tra cấu hình |
-| Outbox nhìn thấy enrollment “chưa tồn tại” | DAO dùng connection/transaction độc lập | Dùng cùng DataSource và Spring-bound connection |
-| `getGeneratedKeys` không trả ID | Driver/DB không hỗ trợ overload đã chọn | Kiểm tra generated-key API/cú pháp DB |
-| Có hai đăng ký cùng học viên | Thiếu unique constraint ở DB | Tạo unique key `(course_id, student_id)` và test concurrency |
-| Tồn kho âm hoặc số ghế âm | SQL kiểm tra rồi ghi tách rời, thiếu constraint | Atomic conditional UPDATE và ràng buộc DB |
-| Transaction giữ connection quá lâu | Gọi I/O mạng hoặc xử lý nặng trong Service | Giữ transaction ngắn, chuyển side effect ra worker |
-| Pool hết connection khi `REQUIRES_NEW` | Transaction lồng cần connection độc lập | Dùng `REQUIRED` cho một use case nguyên tử |
-| DAO chạy ở `@Async` không rollback cùng Service | Transaction context gắn với thread | Thiết kế transaction riêng và outbox |
-| Client thấy lỗi nhưng DB có bản ghi | Lỗi hoặc mất phản hồi tại commit | Request ID, đối soát, retry có kiểm soát |
+| Seats drop despite `EnrollmentDao.insert` failing | DAO self-commits or uses another tx | Check `DataSource`, `DataSourceUtils`, `JdbcTemplate`, and tx manager |
+| Spring skips rollback on `SQLException` | Checked exception excluded by default rule | Add `rollbackFor` or translate exception |
+| Test passes yet production commits differently | Test `@Transactional` wrapped the Service | Run test without test tx; verify real commits |
+| `@Transactional` seems ignored | Service created with `new`, self-invocation, proxy skipped | Inject bean from Spring, call through proxy, verify config |
+| Outbox sees enrollment as “missing” | DAO opened independent connection/tx | Share `DataSource` and Spring-bound connection |
+| `getGeneratedKeys` returns no ID | Driver/DB dislikes chosen overload | Check generated-key API/SQL syntax |
+| Duplicate enrollments for same student | Missing DB unique constraint | Add `UNIQUE (course_id, student_id)` and test concurrency |
+| Negative inventory or seats | Separate read-then-write SQL, missing constraint | Atomic conditional UPDATE and DB constraints |
+| Transaction holds connection too long | Network I/O or heavy work inside Service | Keep tx short; move side effects to worker |
+| Pool exhausted under `REQUIRES_NEW` | Nested tx holds extra connection | Use `REQUIRED` for one atomic use case |
+| DAO on `@Async` fails to roll back with Service | Tx context is thread-bound | Use separate tx and outbox |
+| Client sees error yet DB wrote record | Commit error or lost reply | Request ID, reconciliation, bounded retry |
 
-### Quan sát trạng thái transaction khi chẩn đoán
+### Observing active transaction state during diagnostics
 
-Trong môi trường test hoặc diagnostic, Spring có các API như `TransactionSynchronizationManager.isActualTransactionActive()` để kiểm tra liệu một transaction Spring có đang hoạt động trên thread hay không. Có thể in giá trị này ở Service và DAO để phát hiện lời gọi bỏ qua proxy.
+In tests or diagnostics, APIs like `TransactionSynchronizationManager.isActualTransactionActive()` reveal whether a Spring transaction is active on the current thread. Logging this in the Service and DAOs catches calls bypassing proxies.
 
-Nhưng **boolean “transaction active” không chứng minh mọi DAO dùng cùng physical connection**. Nếu DAO mở một DataSource khác, transaction trên thread vẫn có thể tồn tại mà câu SQL của DAO không tham gia. Bằng chứng có giá trị hơn là **integration test rollback xuyên qua tất cả DAO** và xác minh DB sau khi lời gọi kết thúc.
+However, **a `true` “transaction active” boolean does not prove every DAO shares the same physical connection**. If a DAO queries a second `DataSource`, a thread-local transaction still exists while that DAO's SQL runs outside it. Stronger proof is an **integration test forcing rollback across all DAOs** and querying DB state afterward.
 
-Không ghi toàn bộ JDBC URL, mật khẩu, token hoặc dữ liệu cá nhân vào log để chẩn đoán. Có thể ghi `SQLState`, mã lỗi nhà cung cấp, tên thao tác và correlation ID không nhạy cảm, kèm metrics của connection pool để hiểu lỗi.
+Never log full JDBC URLs, passwords, tokens, or personal data in diagnostics. Log `SQLState`, vendor error codes, operation names, non-sensitive correlation IDs, and connection pool metrics.
 
-## 17. Checklist khi refactor DAO JDBC cũ sang Spring
+## 17. Checklist for refactoring legacy JDBC DAOs to Spring
 
-1. **Xác định nghiệp vụ nguyên tử.** Liệt kê các lệnh SQL phải thành công cùng nhau, kể cả audit/outbox.
+1. **Identify atomic business units.** List every SQL statement that must succeed together, including audit/outbox writes.
+2. **Pick one `DataSource`.** Wire the transaction manager and all participating DAOs to the same source.
+3. **Place transaction boundaries on the Service.** Public methods invoked via Spring bean/proxy—never internal `this` calls.
+4. **Remove commit/rollback from DAOs.** Use `JdbcTemplate` or accept the active transactional connection; never manage whole-use-case lifecycles inside DAOs.
+5. **Upgrade plain JDBC deliberately.** For DAOs not yet ported to `JdbcTemplate`, use `DataSourceUtils.getConnection/releaseConnection`; close statements/result sets in `try-with-resources`.
+6. **Audit parameterized SQL.** Every value passes through `?` placeholders; never concatenate user input.
+7. **Validate update counts and constraints.** An `UPDATE` returning `0` can be a business rejection, not success.
+8. **Configure rollback rules.** Handle checked `SQLException` per contract; never swallow errors or overuse `REQUIRES_NEW`.
+9. **Write integration tests that don't mask commits.** Cover success, mid/end-DAO failures, duplicates, full courses, generated keys, and concurrency.
+10. **Reconcile external side effects.** Use outbox/idempotency or compensation; never send emails/HTTP calls expecting DB rollback to undo them.
+11. **Prepare operational observability.** Monitor pool metrics, SQL exceptions, transaction latency, hold times, and explicit retry rules.
+12. **Verify on target DBMS/driver.** Catch DDL, unique constraint, isolation, and generated-key differences before production.
 
-2. **Chọn một nguồn `DataSource`.** Dùng cùng nguồn phù hợp cho transaction manager và các DAO của use case.
+## 18. Exercises and self-check questions
 
-3. **Đặt transaction boundary tại Service.** Method public được gọi qua Spring bean/proxy, không phải gọi nội bộ `this`.
+**Exercise 1 — Identify the transaction owner.** Three DAOs reserve seats, create enrollments, and log events. Which DAO should call `Connection.commit()` under `@Transactional`?
 
-4. **Bỏ commit/rollback khỏi DAO.** DAO dùng `JdbcTemplate` hoặc nhận đúng connection đang thuộc transaction; không tự quản lý vòng đời toàn use case.
+**Answer:** None of them. The boundary lives on the Service; Spring's transaction manager commits/rolls back the whole use case.
 
-5. **Nâng cấp JDBC thuần có chủ đích.** Với DAO chưa chuyển sang `JdbcTemplate`, dùng `DataSourceUtils.getConnection/releaseConnection`; đóng statement/result set trong `try-with-resources`.
+**Exercise 2 — Is matching JDBC URL enough?** `EnrollmentDao` uses `DataSource A` and `RegistrationOutboxDao` uses `DataSource B` pointing to the same URL. Are they guaranteed to share one transaction?
 
-6. **Kiểm tra SQL tham số hóa.** Mọi giá trị đi qua placeholder `?`, không ghép input người dùng vào SQL.
+**Answer:** No. Two `DataSource`s can yield two separate connections/transactions. Use the Spring-managed connection or an appropriate abstraction.
 
-7. **Kiểm tra update counts và constraints.** `UPDATE` trả `0` có thể là kết quả nghiệp vụ, không phải thành công.
+**Exercise 3 — `DataSourceUtils`.** Why should a plain JDBC DAO call `releaseConnection(...)` in `finally` instead of `connection.close()` directly?
 
-8. **Chọn rollback rules.** Checked `SQLException` phải được xử lý theo hợp đồng; tránh nuốt lỗi và tránh `REQUIRES_NEW` không cần thiết.
+**Answer:** Because the connection may belong to Spring's ongoing transaction. `releaseConnection` respects ownership and avoids closing the transactional connection before the Service finishes.
 
-9. **Viết integration tests không che commit.** Bao gồm thành công, lỗi ở DAO giữa/cuối, duplicate, thiếu ghế, generated keys, concurrency.
+**Exercise 4 — Checked exceptions.** `RegistrationOutboxDao` throws `SQLException` after seats were decremented and enrollment inserted. With plain `@Transactional` defaults, what risk exists?
 
-10. **Đối soát tài nguyên ngoài DB.** Dùng outbox/idempotency hoặc chính sách bù cho side effect; không gửi email/HTTP rồi hy vọng rollback DB có thể thu hồi.
+**Answer:** Checked exceptions do not trigger rollback by default. Use `rollbackFor = SQLException.class` or translate into unchecked `DataAccessException`.
 
-11. **Đưa vào vận hành an toàn.** Có metrics pool, SQL exceptions, transaction latency, thời gian giữ connection và chính sách retry rõ ràng.
+**Exercise 5 — Duplicate enrollment.** Enrollment 1 succeeds leaving 1 seat. A second attempt with the same `studentId` decrements the seat temporarily and then hits the unique constraint. After rollback, how many seats remain?
 
-12. **Kiểm tra trên đúng DBMS/driver.** Khác biệt DDL, unique constraint, isolation và generated keys phải được phát hiện trước production.
+**Answer:** Still 1 seat, because the second decrement and failed insert share the same transaction and roll back together.
 
-## 18. Bài tập và câu hỏi tự kiểm tra
+**Exercise 6 — Self-invocation.** A Service calls its own `@Transactional` method via `this`. In proxy mode, will transaction advice apply to that inner call?
 
-**Bài 1 — Xác định transaction owner.** Có ba DAO giữ ghế, tạo đăng ký và ghi event. DAO nào nên gọi `Connection.commit()` khi dùng `@Transactional`?
+**Answer:** No. Place the boundary on an entry point called through the Spring proxy, or extract into another bean.
 
-**Đáp án:** Không DAO nào. Ranh giới tại Service; Spring transaction manager commit/rollback toàn use case.
+**Exercise 7 — `REQUIRES_NEW`.** If the outbox insert runs in its own separate transaction, will it roll back together with enrollment?
 
-**Bài 2 — Cùng JDBC URL là đủ?** `EnrollmentDao` dùng `DataSource A`, `RegistrationOutboxDao` dùng `DataSource B` có cùng URL. Có chắc cùng transaction không?
+**Answer:** No. The separate transaction can commit independently or fail to see the uncommitted enrollment, breaking atomicity between outbox and enrollment.
 
-**Đáp án:** Không. Hai DataSource có thể cấp hai connection/transaction riêng. Cần dùng đúng connection do Spring manager quản lý hoặc abstraction hỗ trợ thích hợp.
+**Exercise 8 — Test transactions.** Why can putting `@Transactional` on a test class with auto-rollback mask Service commit bugs?
 
-**Bài 3 — `DataSourceUtils`.** Vì sao DAO thuần nên gọi `releaseConnection(...)` trong `finally` thay vì `connection.close()` trực tiếp?
+**Answer:** A `REQUIRED` Service simply joins the test's transaction. To prove the Service commits/rolls back on its own, invoke it outside a test transaction and clean up fixtures separately.
 
-**Đáp án:** Vì connection có thể được Spring giữ cho transaction hiện tại. `releaseConnection` tôn trọng quyền sở hữu và không đóng connection transaction trước khi Service hoàn tất.
+**Exercise 9 — One seat, two students.** When two transactions try enrolling into a course with 1 seat left, why is `UPDATE ... WHERE available_seats > 0` better than read-then-write?
 
-**Bài 4 — Checked exception.** `RegistrationOutboxDao` ném `SQLException` sau khi ghế đã giảm và enrollment đã chèn. Nếu chỉ dùng `@Transactional` mặc định, có thể có rủi ro gì?
+**Answer:** The condition executes atomically with the update in the DB, preventing lost updates and overbooking under proper transaction/isolation settings. Always test on the real DB.
 
-**Đáp án:** Checked exception không tự kích hoạt rollback theo quy tắc truyền thống. Dùng `rollbackFor = SQLException.class` hoặc chuyển lỗi phù hợp sang unchecked `DataAccessException`.
+**Exercise 10 — Duplicate delivered events.** Outbox commits, yet a worker publishes the event and crashes before marking it sent. Can the worker send it again on restart?
 
-**Bài 5 — Duplicate enrollment.** Đăng ký lần đầu thành công còn một ghế. Lần thứ hai cùng `studentId` cố đăng ký, ghế giảm tạm thời rồi unique constraint thất bại. Sau rollback còn mấy ghế?
+**Answer:** Yes. Workers/consumers still need idempotency or deduplication by event ID; a JDBC transaction does not guarantee broker-level exactly-once delivery.
 
-**Đáp án:** Vẫn còn một ghế, vì lần giảm thứ hai và insert thất bại nằm trong cùng transaction và được rollback.
+**Exercise 11 — Indeterminate commit.** A client hits a network error right as Spring commits. Can you assume the DB definitely rolled back and blindly call `register` again?
 
-**Bài 6 — Self-invocation.** Một Service gọi method `@Transactional` của chính nó qua `this`. Proxy mode có chắc advice transaction riêng cho method bên trong không?
+**Answer:** No. The server may have committed with a lost reply. Use request IDs and state reconciliation.
 
-**Đáp án:** Không. Nên đặt transaction boundary ở entry point đi qua Spring proxy hoặc tách thành bean khác.
+**Exercise 12 — Upgrade the lab.** Convert `RegistrationOutboxDao` to `JdbcTemplate.update(...)`. What must remain unchanged?
 
-**Bài 7 — `REQUIRES_NEW`.** Nếu outbox insert chạy transaction riêng, nó có chắc rollback cùng enrollment không?
+**Hint:** Parameterized SQL, update count check, sharing `DataSource` and transaction manager with the other two DAOs, no manual commits, letting errors escape `@Transactional`, and integration tests verifying commit/rollback across all three steps.
 
-**Đáp án:** Không. Transaction riêng có thể commit độc lập hoặc không thấy enrollment chưa commit; không phù hợp với yêu cầu outbox và đăng ký nguyên tử.
+## Summary
 
-**Bài 8 — Test transaction.** Vì sao test class có `@Transactional` rồi tự rollback cuối mỗi test có thể che giấu commit thực của Service?
-
-**Đáp án:** Service `REQUIRED` có thể chỉ tham gia transaction của test. Muốn kiểm tra Service commit/rollback, hãy gọi Service ngoài test transaction và cleanup fixture riêng.
-
-**Bài 9 — Một ghế, hai học viên.** Nếu hai transaction cùng đăng ký khóa còn một ghế, tại sao một câu `UPDATE ... WHERE available_seats > 0` tốt hơn mô hình đọc rồi ghi?
-
-**Đáp án:** Điều kiện được kiểm tra cùng thao tác cập nhật trên DB, giúp chống mất cập nhật và bán vượt chỗ trong điều kiện transaction/isolation phù hợp. Cần kiểm thử DB thật.
-
-**Bài 10 — Sự kiện bị gửi lặp.** Outbox đã commit nhưng worker gửi event rồi lỗi trước khi đánh dấu hoàn tất. Lần sau worker có thể gửi lại không?
-
-**Đáp án:** Có. Worker/consumer cần idempotency hoặc deduplication theo event ID; một JDBC transaction không đảm bảo exactly-once trên broker.
-
-**Bài 11 — Commit không rõ trạng thái.** Client nhận lỗi mạng đúng lúc Spring commit. Có thể kết luận DB chắc chắn rollback và gọi lại `register` vô điều kiện?
-
-**Đáp án:** Không. Server có thể đã commit nhưng phản hồi bị mất. Phải thiết kế request ID và đối soát trạng thái.
-
-**Bài 12 — Nâng cấp lab.** Hãy đổi `RegistrationOutboxDao` sang `JdbcTemplate.update(...)`. Điều gì phải giữ nguyên?
-
-**Gợi ý:** SQL tham số hóa, kiểm tra update count, cùng `DataSource` và transaction manager với hai DAO kia, không tự commit, lỗi phải đi ra khỏi `@Transactional` và integration test vẫn chứng minh rollback/commit xuyên cả ba bước.
-
-## Tổng kết
-
-**Đưa DAO vào ứng dụng Spring với ranh giới giao dịch đúng** không chỉ là đặt `@Transactional` lên một phương thức. Phải xác định **Service là transaction owner**, bảo đảm mọi DAO dùng **cùng DataSource/connection do Spring quản lý**, không tự commit hoặc đóng kết nối của transaction, và xử lý ngoại lệ theo rollback rules. Bài lab đăng ký khóa học sử dụng `CourseSeatDao` với atomic conditional `UPDATE`, `EnrollmentDao` với generated keys và unique constraint, `RegistrationOutboxDao` với JDBC thuần qua `DataSourceUtils`, được điều phối bằng một `RegistrationService.register` có `@Transactional(rollbackFor = SQLException.class)`. Các integration test không có transaction test bao ngoài giúp kiểm tra commit và rollback thật. Khi triển khai, còn phải chú ý proxy/self-invocation, propagation, thread context, contention, commit không rõ trạng thái và idempotency/outbox cho tác động ngoài database. Đây là nền tảng để kết hợp **JDBC chuẩn và Spring** mà vẫn giữ đúng tính nhất quán dữ liệu trong những use case nhiều DAO.
+**Integrating DAOs into a Spring application with proper transaction boundaries** takes more than slapping `@Transactional` on a method. You must establish **the Service as transaction owner**, ensure every DAO shares the **same Spring-managed `DataSource`/connection**, avoid manual commits or premature closes, and align exception handling with rollback rules. The course-enrollment lab pairs `CourseSeatDao` (atomic conditional `UPDATE`), `EnrollmentDao` (generated keys and unique constraints), and `RegistrationOutboxDao` (plain JDBC via `DataSourceUtils`), orchestrated by `RegistrationService.register` with `@Transactional(rollbackFor = SQLException.class)`. Integration tests without an outer test transaction verify real commits and rollbacks. In real deployments, also account for proxies/self-invocation, propagation, thread context, contention, ambiguous commit outcomes, and idempotency/outbox handling for external side effects—giving you a rock-solid foundation for combining **standard JDBC and Spring** across multi-DAO use cases.

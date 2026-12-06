@@ -1,10 +1,10 @@
-# Phân biệt thuộc tính tài nguyên với tài nguyên con độc lập
+# Distinguishing Resource Attributes from Independent Sub-Resources
 
-## 1. Một quyết định nhỏ trên JSON có thể làm thay đổi cả hợp đồng API
+## 1. A small JSON decision can reshape the entire API contract
 
-Một ứng dụng thương mại điện tử cần quản lý địa chỉ nhận hàng và những sản phẩm trong giỏ. Nhìn từ giao diện, cả hai đều có thể được hiển thị bên trong thông tin của người mua hoặc giỏ hàng. Nhưng câu hỏi thiết kế API rất khác nhau: **nên để chúng là trường trong JSON của tài nguyên cha, hay công bố thành những tài nguyên con có URI và vòng đời riêng?**
+An e-commerce application needs to manage shipping addresses and items in a shopping cart. From the UI perspective, both may appear inside the buyer's profile or the cart view. Yet the API design question is very different: **should they remain fields inside the parent resource's JSON, or be exposed as sub-resources with their own URIs and lifecycles?**
 
-Ví dụ, các phương án dưới đây có thể đều trả dữ liệu cho màn hình:
+For instance, either option below can supply data to the screen:
 
 ```http
 GET /v1/customers/c_17 HTTP/1.1
@@ -15,15 +15,15 @@ Accept: application/json
 ```json
 {
   "id": "c_17",
-  "name": "Nguyễn An",
+  "name": "Nguyen An",
   "contactAddress": {
-    "city": "Hà Nội",
+    "city": "Ha Noi",
     "country": "VN"
   }
 }
 ```
 
-Hoặc:
+Or:
 
 ```http
 GET /v1/customers/c_17/addresses/a_8 HTTP/1.1
@@ -31,27 +31,27 @@ Host: api.example.test
 Accept: application/json
 ```
 
-Cả hai cách đều có thể phù hợp, tùy **ý nghĩa nghiệp vụ, quyền thay đổi và cách sử dụng**. Nếu `contactAddress` chỉ là một giá trị duy nhất được quản lý cùng hồ sơ khách hàng, nó thường phù hợp với một thuộc tính hoặc *value object* được nhúng. Nếu khách có nhiều địa chỉ đã lưu, mỗi địa chỉ có định danh, nhãn, quyền và quy trình riêng, một tập tài nguyên con `addresses` có thể phù hợp hơn.
+Both approaches can be appropriate, depending on **business meaning, mutation rights, and usage patterns**. If `contactAddress` is just a single value managed alongside the customer profile, it usually fits an embedded attribute or *value object*. If customers save multiple addresses, each with its own identifier, label, permissions, and workflow, a sub-resource collection `addresses` may fit better.
 
-Bài này thuộc chương **Mô hình tài nguyên và thiết kế URI**, trong module `INTEGRATION_API_FUNDAMENTALS`. Mục tiêu là thiết kế API như **hợp đồng giao tiếp giữa các hệ thống**, gắn quyết định mô hình tài nguyên với phương thức HTTP, cấu trúc dữ liệu, mã lỗi, quyền truy cập, độ tin cậy, hiệu năng, phiên bản và khả năng tương thích.
+This lesson belongs to the **Resource Modeling and URI Design** chapter in the `INTEGRATION_API_FUNDAMENTALS` module. The goal is to design APIs as **communication contracts between systems**, tying resource modeling decisions to HTTP methods, data structures, error codes, access control, reliability, performance, versioning, and compatibility.
 
-Sau khi học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nêu được sự khác nhau giữa **thuộc tính**, **đối tượng giá trị được nhúng**, **tài nguyên con** và **tài nguyên liên quan độc lập**.
-- Sử dụng tiêu chí định danh, vòng đời, thao tác, phân quyền, nhất quán, cache và nhu cầu truy vấn để quyết định cách mô hình hóa.
-- Chọn URI, method và representation nhất quán cho thao tác trên tài nguyên cha hoặc con.
-- Phân biệt quan hệ URL dạng lồng nhau với **quyền sở hữu dữ liệu và trách nhiệm nghiệp vụ**.
-- Nhận ra các bẫy như API quá vụn, client tự sửa trường tính toán, cập nhật thiếu điều kiện phiên bản và thay đổi hợp đồng làm gãy client.
+- State the differences between an **attribute**, an **embedded value object**, a **sub-resource**, and an **independent related resource**.
+- Use criteria of identity, lifecycle, operations, authorization, consistency, caching, and query needs to decide how to model data.
+- Choose consistent URIs, methods, and representations for operations on parent or child resources.
+- Distinguish nested URL relationships from **data ownership and business responsibility**.
+- Recognize pitfalls such as overly chatty APIs, clients modifying computed fields, unversioned concurrent updates, and breaking contract changes.
 
-## 2. Tài nguyên là gì, thuộc tính là gì?
+## 2. What is a resource, and what is an attribute?
 
-### 2.1. Tài nguyên là một khái niệm được định danh
+### 2.1. A resource is an identified concept
 
-Trong cách tiếp cận lấy tài nguyên làm trung tâm, **tài nguyên** là đối tượng hoặc tập hợp mà dịch vụ cho phép client nhận diện và tương tác thông qua hợp đồng công khai. Tài nguyên có thể là đơn hàng, danh sách đơn hàng, giỏ hàng, một dòng giỏ hàng, một yêu cầu hoàn tiền hoặc bản báo cáo đã tạo.
+In a resource-centric approach, a **resource** is an object or collection that a service allows clients to identify and interact with through a public contract. A resource can be an order, a list of orders, a shopping cart, a cart line item, a refund request, or a generated report.
 
-URI xác định đích giao tiếp, ví dụ `/v1/carts/cart_44`. Nó **không bắt buộc tương ứng một bảng trong database** và không cho biết trực tiếp service được triển khai như monolith hay microservice.
+A URI specifies the communication target, such as `/v1/carts/cart_44`. It **does not have to map one-to-one to a database table** and does not directly reveal whether the service runs as a monolith or microservices.
 
-Khi client gọi:
+When a client calls:
 
 ```http
 GET /v1/carts/cart_44 HTTP/1.1
@@ -59,30 +59,30 @@ Host: api.example.test
 Accept: application/json
 ```
 
-Response chứa một **biểu diễn** (*representation*) của giỏ hàng ở thời điểm đọc. Không được đồng nhất tài nguyên với một JSON cụ thể: server có thể thay đổi biểu diễn theo phiên bản, media type, quyền của người xem hoặc trạng thái hiện hành.
+The response contains a **representation** of the cart at read time. Never equate a resource with one specific JSON payload: the server can vary the representation by version, media type, viewer permissions, or current state.
 
-### 2.2. Thuộc tính là dữ kiện trong biểu diễn hoặc mô hình nghiệp vụ
+### 2.2. An attribute is a piece of data within a representation or business model
 
-Một **thuộc tính** mô tả đặc điểm của tài nguyên, ví dụ `currency`, `createdAt`, `displayName` hoặc `status`. Thuộc tính có thể là giá trị đơn giản, mảng hay đối tượng lồng:
+An **attribute** describes a characteristic of a resource, such as `currency`, `createdAt`, `displayName`, or `status`. Attributes can be primitive values, arrays, or nested objects:
 
 ```json
 {
   "id": "cart_44",
   "currency": "VND",
   "shippingAddress": {
-    "recipient": "Nguyễn An",
-    "city": "Hà Nội",
+    "recipient": "Nguyen An",
+    "city": "Ha Noi",
     "country": "VN"
   },
   "totalAmount": 350000
 }
 ```
 
-`shippingAddress` có nhiều trường nhưng vẫn có thể là **một đối tượng giá trị (value object)** thuộc trạng thái giỏ hàng. Việc nó là object trong JSON **không buộc** phải có `/shipping-address` độc lập. Ngược lại, `totalAmount` chỉ là số nhưng có thể cần quy tắc tính toán và kiểm soát ghi phức tạp. Độ phức tạp dữ liệu không tự quyết định ranh giới tài nguyên.
+`shippingAddress` has multiple fields yet can still be **a value object** belonging to the cart's state. Being a JSON object **does not force** an independent `/shipping-address` endpoint. Conversely, `totalAmount` is just a number yet may involve complex calculation rules and write restrictions. Data shape complexity alone does not determine resource boundaries.
 
-### 2.3. Tài nguyên con là đích có hợp đồng truy cập riêng
+### 2.3. A sub-resource is a target with its own access contract
 
-Giả sử từng dòng của giỏ hàng có `lineItemId`, số lượng, giá niêm yết tham chiếu và các quy tắc cập nhật:
+Suppose each line of the cart has a `lineItemId`, quantity, referenced list price, and update rules:
 
 ```http
 GET /v1/carts/cart_44/items/li_02 HTTP/1.1
@@ -90,88 +90,88 @@ Host: api.example.test
 Accept: application/json
 ```
 
-Ở đây `li_02` là một **tài nguyên con** trong tập `/v1/carts/cart_44/items`. Client có thể truy cập và yêu cầu sửa dòng đó theo hợp đồng; nó có một danh tính riêng **trong ngữ cảnh giỏ hàng**. Điều này không bắt buộc dòng hàng được phép tồn tại khi giỏ hàng đã bị xóa, không bắt buộc nó có database riêng và cũng không có nghĩa người dùng được sửa mọi trường.
+Here `li_02` is a **sub-resource** within `/v1/carts/cart_44/items`. Clients can access and request edits to that line per contract; it holds its own identity **within the cart context**. This neither requires line items to survive once the cart is deleted, nor requires a separate database, nor means callers can edit every field.
 
-### 2.4. Tài nguyên con và tài nguyên liên quan không giống nhau
+### 2.4. Sub-resources and related resources are not the same
 
-Một đơn hàng có thể **liên quan** đến thanh toán:
+An order may **relate** to a payment:
 
 ```text
 /v1/orders/o_204
 /v1/payments/pay_501
 ```
 
-Payments có thể có vòng đời, quyền, số tham chiếu và hệ thống có thẩm quyền độc lập với Orders. Chỉ vì giao diện hiển thị thanh toán bên dưới đơn hàng **không có nghĩa** Payments là tài nguyên con do Orders API sở hữu. Orders có thể trả link đến payment, hoặc công bố một `paymentSummary` chỉ đọc, trong khi hành động thu/hoàn tiền thuộc Payments API.
+Payments may have lifecycles, permissions, reference numbers, and an authoritative system independent of Orders. Simply because a UI displays payment details under an order **does not mean** Payments are sub-resources owned by the Orders API. Orders can return a link to the payment or expose a read-only `paymentSummary`, while capture/refund actions belong to the Payments API.
 
-## 3. Tiêu chí quyết định: thuộc tính hay tài nguyên con?
+## 3. Decision criteria: attribute or sub-resource?
 
-Không có quy tắc máy móc “object là tài nguyên, scalar là thuộc tính”. Hãy xem tổng thể các dấu hiệu:
+There is no mechanical rule that "objects become resources, scalars remain attributes". Consider the full picture of signals:
 
-| Tiêu chí | Nghiêng về **thuộc tính/đối tượng nhúng** | Nghiêng về **tài nguyên con** |
+| Criterion | Favors **attribute/embedded object** | Favors **sub-resource** |
 |---|---|---|
-| **Định danh** | Không cần nhận diện riêng ngoài tài nguyên cha | Có ID/URI cần được client lưu, trỏ đến hoặc tham chiếu |
-| **Vòng đời** | Tạo, thay đổi, xóa chủ yếu cùng tài nguyên cha | Có thể thêm, sửa, xóa, đóng hoặc theo dõi riêng |
-| **Số lượng** | Thường một giá trị hoặc nhóm nhỏ đơn giản | Là một tập có thể tăng, có định danh từng phần tử |
-| **Thao tác nghiệp vụ** | Thay giá trị là một phần cập nhật tài nguyên cha | Có hành động, quy tắc kiểm tra hoặc trạng thái riêng |
-| **Quyền truy cập** | Chính sách thường đi cùng tài nguyên cha | Có khác biệt đáng kể về quyền xem/sửa từng phần tử |
-| **Đồng thời** | Có thể dùng một phiên bản/ETag của tài nguyên cha | Muốn kiểm soát phiên bản hoặc xung đột riêng |
-| **Cache, truy vấn** | Thường luôn đọc cùng tài nguyên cha | Cần đọc riêng, phân trang, lọc, cache riêng hoặc tải theo nhu cầu |
-| **Kích thước** | Nhúng không làm response quá lớn | Danh sách dài hoặc nội dung nặng cần truy cập tách biệt |
-| **Sở hữu nghiệp vụ** | Cùng một chủ thể chịu trách nhiệm về quy tắc của cha | Có ranh giới xử lý riêng; đôi khi là tài nguyên ở dịch vụ khác |
-| **Ổn định hợp đồng** | Client chỉ cần giá trị để hiển thị/tính toán | Client cần bookmark, liên kết, audit hoặc tham chiếu lâu dài |
+| **Identity** | Needs no separate identification outside parent resource | Has ID/URI clients need to store, point to, or reference |
+| **Lifecycle** | Created, modified, deleted mostly alongside parent | Can be added, edited, deleted, closed, or tracked separately |
+| **Cardinality** | Usually a single value or small simple group | A potentially growing set with per-element identity |
+| **Business operations** | Changing value is part of updating parent | Has distinct actions, validation rules, or states |
+| **Access permissions** | Policy typically matches parent resource | Significant differences in view/edit permissions per item |
+| **Concurrency** | Can share parent's single version/ETag | Needs independent version or conflict control |
+| **Caching, querying** | Almost always read together with parent | Needs separate reads, pagination, filtering, caching, or on-demand loading |
+| **Size** | Embedding does not bloat response | Long lists or heavy content needing separate access |
+| **Business ownership** | Same owner responsible for parent rules | Separate processing boundary; sometimes owned by another service |
+| **Contract stability** | Clients only need value for display/calculation | Clients need bookmarks, links, audits, or long-term references |
 
-**Dấu hiệu là cơ sở để cân nhắc, không phải các điều kiện bắt buộc.** Một thuộc tính vẫn có thể được cập nhật một phần bằng PATCH. Một tài nguyên con vẫn có thể phụ thuộc hoàn toàn vào cha và phải kiểm tra cùng bất biến nghiệp vụ. Việc một thực thể cần phân trang không có nghĩa mọi thuộc tính của nó đều phải thành API riêng.
+**Signals guide judgment; they are not rigid prerequisites.** An attribute can still be partially updated via PATCH. A sub-resource can still depend entirely on its parent and enforce the same business invariants. Needing pagination on an entity does not mean every attribute of it needs its own API.
 
-### Những câu hỏi nên hỏi đội nghiệp vụ
+### Questions to ask business stakeholders
 
-1. Phần dữ liệu này có ý nghĩa gì khi tách khỏi tài nguyên cha? Người dùng có gọi tên hoặc tham chiếu riêng không?
-2. Ai có quyền tạo, sửa, xóa nó? Quyền này có khác quyền sửa tài nguyên cha không?
-3. Khi tài nguyên cha thay đổi hoặc bị xóa, phần dữ liệu này có tiếp tục tồn tại không?
-4. Cần cập nhật đồng thời với phần khác để bảo vệ bất biến nào?
-5. Có cần đọc riêng, phân trang, theo dõi lịch sử hay điều khiển cache riêng không?
-6. Nó thuộc quyền quyết định của cùng một miền nghiệp vụ hay miền khác?
-7. Việc tách thành tài nguyên có làm tăng số request, điểm lỗi hoặc chi phí client quá mức lợi ích không?
+1. What meaning does this data hold if separated from the parent resource? Do users name or reference it individually?
+2. Who has permission to create, edit, or delete it? Do those permissions differ from editing the parent?
+3. When the parent changes or is deleted, does this data continue to exist?
+4. What invariants require updating this data atomically with other parts?
+5. Is there a need for separate reads, pagination, history tracking, or independent cache control?
+6. Does it fall under the same business domain authority or a different one?
+7. Does splitting it into a resource add more request, failure-point, and client overhead than benefit?
 
-## 4. Một sơ đồ hỗ trợ quyết định
+## 4. A decision-support flowchart
 
 ```mermaid
 flowchart TD
-    A[Phân tích dữ kiện cần công bố] --> B{Có ý nghĩa và định danh riêng đối với client?}
-    B -- Không --> C{Có vòng đời/thao tác riêng đáng kể?}
-    B -- Có --> D{Có thuộc cùng ranh giới nghiệp vụ của cha?}
-    C -- Không --> E[Ưu tiên thuộc tính hoặc value object]
-    C -- Có --> D
-    D -- Có --> F{Lợi ích truy cập riêng vượt chi phí API vụn?}
-    D -- Không --> G[Tài nguyên liên quan ở hợp đồng của hệ thống sở hữu]
-    F -- Có --> H[Công bố tài nguyên con với URI, method và quyền rõ ràng]
-    F -- Không --> I[Giữ nhúng hoặc công bố view tổng hợp theo nhu cầu]
-    E --> J[Kiểm tra quyền ghi, schema và bất biến]
+    A[Analyze data to publish] --> B{Has separate meaning and identity to clients?}
+    B -- No --> C{Has significant separate lifecycle/operations?}
+    B -- Yes --> D{Within parent's business boundary?}
+    C -- No --> E[Prefer attribute or value object]
+    C -- Yes --> D
+    D -- Yes --> F{Does separate access outweigh chatty API cost?}
+    D -- No --> G[Related resource in owning system's contract]
+    F -- Yes --> H[Publish sub-resource with clear URI, methods, permissions]
+    F -- No --> I[Keep embedded or publish summary view as needed]
+    E --> J[Check write permissions, schema, and invariants]
     G --> J
     H --> J
     I --> J
 ```
 
-Sơ đồ này là **công cụ review**, không phải thuật toán tự động tạo endpoint. Việc một ứng dụng ban đầu chỉ xem giá trị như thuộc tính không cản trở server bổ sung URI cho nó về sau; nhưng nếu client đã phụ thuộc vào cấu trúc cũ, thay đổi vẫn cần chiến lược tương thích.
+This diagram is a **review tool**, not an automatic endpoint generator. Treating a value initially as an attribute does not prevent the server from adding a URI for it later; however, if clients already depend on the old structure, changes still require a compatibility strategy.
 
-## 5. Ví dụ địa chỉ: cùng hình dạng dữ liệu, ba ngữ nghĩa khác nhau
+## 5. Address example: same data shape, three different meanings
 
-### 5.1. Địa chỉ liên hệ hiện tại là value object của khách hàng
+### 5.1. Current contact address as a customer value object
 
-Một hệ thống CRM chỉ lưu một địa chỉ liên hệ chính. Địa chỉ này không có ID riêng, không có quy trình riêng và được thay theo hồ sơ:
+A CRM system stores only one primary contact address. This address has no separate ID, no separate workflow, and changes along with the profile:
 
 ```json
 {
   "id": "c_17",
-  "name": "Nguyễn An",
+  "name": "Nguyen An",
   "contactAddress": {
-    "street": "12 Phố Hoa",
-    "city": "Hà Nội",
+    "street": "12 Hoa Street",
+    "city": "Ha Noi",
     "country": "VN"
   }
 }
 ```
 
-Một phương án phù hợp là cập nhật qua customer resource:
+A suitable approach is updating through the customer resource:
 
 ```http
 PATCH /v1/customers/c_17 HTTP/1.1
@@ -182,20 +182,20 @@ If-Match: "customer-c_17-v8"
 
 {
   "contactAddress": {
-    "street": "18 Phố Hoa",
-    "city": "Hà Nội",
+    "street": "18 Hoa Street",
+    "city": "Ha Noi",
     "country": "VN"
   }
 }
 ```
 
-Đây là **JSON Merge Patch** theo RFC 7396, trong đó object được merge theo quy tắc của media type và `null` có ý nghĩa loại bỏ trường. Nếu muốn **thay trọn đối tượng** mà không giữ các trường cũ không xuất hiện, API phải quy định cách thực hiện phù hợp: dùng PUT cho representation tài nguyên theo hợp đồng, JSON Patch (RFC 6902) hoặc ngữ nghĩa riêng được công bố. **Không dùng một JSON mẫu rồi mặc định mọi PATCH đều có cùng quy tắc.**
+This uses **JSON Merge Patch** per RFC 7396, where objects merge according to the media type's rules and `null` removes fields. To **replace the whole object** without preserving omitted old fields, the API must define the proper mechanism: PUT on the resource representation per contract, JSON Patch (RFC 6902), or custom documented semantics. **Do not assume from a JSON sample that every PATCH follows identical rules.**
 
-Nếu server đặt kiểm soát phiên bản bằng ETag và `If-Match`, request có ETag cũ có thể bị từ chối `412 Precondition Failed`; client đọc lại dữ liệu rồi quyết định cập nhật trên phiên bản mới.
+When the server enforces versioning via ETag and `If-Match`, a request carrying a stale ETag may be rejected with `412 Precondition Failed`; the client re-reads the data and decides how to update against the latest version.
 
-### 5.2. Sổ địa chỉ gồm nhiều mục có định danh riêng
+### 5.2. Address book with multiple individually identified entries
 
-Khách hàng có thể lưu nhiều địa chỉ, đặt nhãn “Nhà”, “Công ty” và lựa chọn địa chỉ mặc định. Mỗi địa chỉ có ID, thời điểm tạo, có thể xóa riêng và được client liên kết tới:
+Customers can save multiple addresses, label them "Home" or "Work", and pick a default address. Each address has an ID, creation timestamp, can be deleted independently, and can be linked by clients:
 
 ```text
 GET    /v1/customers/c_17/addresses
@@ -205,7 +205,7 @@ PATCH  /v1/customers/c_17/addresses/a_8
 DELETE /v1/customers/c_17/addresses/a_8
 ```
 
-Ví dụ tạo một mục mới:
+Example creating a new entry:
 
 ```http
 POST /v1/customers/c_17/addresses HTTP/1.1
@@ -214,14 +214,14 @@ Authorization: Bearer <access_token>
 Content-Type: application/json
 
 {
-  "label": "Công ty",
-  "recipient": "Nguyễn An",
-  "city": "Hồ Chí Minh",
+  "label": "Work",
+  "recipient": "Nguyen An",
+  "city": "Ho Chi Minh City",
   "country": "VN"
 }
 ```
 
-Phản hồi có thể là:
+Possible response:
 
 ```http
 HTTP/1.1 201 Created
@@ -231,33 +231,33 @@ ETag: "address-a_8-v1"
 
 {
   "id": "a_8",
-  "label": "Công ty",
-  "recipient": "Nguyễn An",
-  "city": "Hồ Chí Minh",
+  "label": "Work",
+  "recipient": "Nguyen An",
+  "city": "Ho Chi Minh City",
   "country": "VN",
   "isDefault": false
 }
 ```
 
-Dù `isDefault` hiển thị trong từng address, **bất biến “mỗi khách hàng tối đa một địa chỉ mặc định”** có thể cần được kiểm soát ở tập địa chỉ của khách, không chỉ trong một hàng. API phải công bố thao tác chọn mặc định và bảo vệ tính nhất quán khi hai client cập nhật đồng thời; không chỉ cho mọi client PATCH `isDefault: true` vào nhiều phần tử mà bỏ qua quy tắc.
+Even though `isDefault` appears inside each address, **the invariant "each customer has at most one default address"** must be enforced across the customer's address set, not just within one row. The API must publish how the default is chosen and protect consistency under concurrent updates; do not simply let clients PATCH `isDefault: true` on multiple entries while ignoring the rule.
 
-### 5.3. Địa chỉ giao hàng của một đơn là snapshot
+### 5.3. An order's delivery address is a snapshot
 
-Đơn `o_204` có thể lưu `deliveryAddress` tại thời điểm đặt hàng:
+Order `o_204` may store `deliveryAddress` at order placement time:
 
 ```json
 {
   "id": "o_204",
   "deliveryAddress": {
-    "recipient": "Nguyễn An",
-    "city": "Hà Nội",
+    "recipient": "Nguyen An",
+    "city": "Ha Noi",
     "country": "VN"
   },
   "status": "CONFIRMED"
 }
 ```
 
-Đây có thể là **snapshot thuộc đơn hàng**, khác `contactAddress` hiện tại trong CRM và khác bản ghi `addresses/a_8` trong sổ địa chỉ. Khi khách sửa địa chỉ mặc định, không tự động ghi đè địa chỉ trên đơn đã xác nhận. Nếu doanh nghiệp cho phép đổi địa chỉ giao hàng trước một mốc xử lý, có thể công bố **yêu cầu thay đổi** có vòng đời riêng:
+This may be an **order-owned snapshot**, distinct from `contactAddress` in CRM and distinct from `addresses/a_8` in the address book. When a customer edits their default address, confirmed orders are not automatically overwritten. If the business allows changing the delivery address before a cutoff stage, it can publish a **change request** with its own lifecycle:
 
 ```http
 POST /v1/orders/o_204/delivery-address-change-requests HTTP/1.1
@@ -267,20 +267,20 @@ Authorization: Bearer <access_token>
 
 {
   "newAddress": {
-    "recipient": "Nguyễn An",
-    "city": "Hải Phòng",
+    "recipient": "Nguyen An",
+    "city": "Hai Phong",
     "country": "VN"
   }
 }
 ```
 
-Khi đó resource mới là **yêu cầu đổi địa chỉ**, không nhất thiết là chính địa chỉ snapshot. Dịch vụ đơn hàng áp dụng quy tắc: đã bàn giao cho hãng vận chuyển thì có thể từ chối. Ví dụ cho thấy mô hình tài nguyên cần dựa vào **hành vi nghiệp vụ**, không chỉ dựa vào trường JSON có cùng tên.
+In that case the new resource is the **address change request**, not necessarily the snapshot address itself. The order service enforces rules: once handed off to the carrier, it may reject changes. This example shows that resource modeling must follow **business behavior**, not merely similarly named JSON fields.
 
-## 6. Ví dụ giỏ hàng: khi dòng hàng nên là tài nguyên con
+## 6. Shopping cart example: when line items should be sub-resources
 
-Giỏ hàng là tài nguyên cha, còn từng dòng hàng có thể được thêm, điều chỉnh số lượng hoặc xóa trước khi chốt đơn. Tài nguyên `cart item` có định danh và thao tác riêng nên có thể phù hợp với URI con.
+The cart is the parent resource, while individual line items can be added, adjusted in quantity, or removed before checkout. `cart item` has its own identifier and operations, making child URIs a good fit.
 
-### 6.1. Biểu diễn giỏ hàng ở mức tổng quan
+### 6.1. Overview representation of the cart
 
 ```http
 GET /v1/carts/cart_44 HTTP/1.1
@@ -308,9 +308,9 @@ ETag: "cart-cart_44-v9"
 }
 ```
 
-Giỏ hàng công bố số dòng và tổng tiền, cùng link đến tập dòng hàng. Trường `_links` chỉ là ví dụ thiết kế riêng: client cần hợp đồng về cách diễn giải; không mặc định đây là một biểu diễn HAL hoàn chỉnh nếu media type chưa được công bố theo HAL.
+The cart publishes its line count and total amount, along with links to the item collection. The `_links` field is just an illustrative design choice: clients need a contract on how to interpret it; do not assume this is a complete HAL representation unless the HAL media type is explicitly published.
 
-### 6.2. Truy cập tập và từng phần tử
+### 6.2. Accessing the collection and individual items
 
 ```http
 GET /v1/carts/cart_44/items HTTP/1.1
@@ -338,9 +338,9 @@ Accept: application/json
 }
 ```
 
-Có thể dùng `GET /v1/carts/cart_44/items/li_02` để lấy riêng một dòng, nếu contract thực sự cần điều đó. Với giỏ hàng rất nhỏ và client luôn cần toàn bộ dòng, việc nhúng danh sách ngay trong GET giỏ hàng cũng hợp lý. **Tạo URI con không bắt buộc phải loại bỏ mọi biểu diễn nhúng hoặc summary.**
+`GET /v1/carts/cart_44/items/li_02` can be used to fetch a single line separately if the contract truly needs it. For very small carts where clients always need all lines, embedding the list directly in the cart GET is also sensible. **Creating sub-resource URIs does not require eliminating all embedded representations or summaries.**
 
-### 6.3. Cập nhật một dòng
+### 6.3. Updating a line item
 
 ```http
 PATCH /v1/carts/cart_44/items/li_02 HTTP/1.1
@@ -352,7 +352,7 @@ If-Match: "line-li_02-v4"
 {"quantity":3}
 ```
 
-Giả sử dòng hàng còn được phép chỉnh, server kiểm tra quyền với giỏ `cart_44`, ETag, giới hạn số lượng, khả dụng và quy tắc định giá. Phản hồi minh họa:
+Assuming edits are still permitted, the server checks permissions on `cart_44`, ETag, quantity limits, availability, and pricing rules. Illustrative response:
 
 ```http
 HTTP/1.1 200 OK
@@ -368,19 +368,19 @@ Cache-Control: private, no-store
 }
 ```
 
-Tổng giỏ sau thay đổi cũng phải được cập nhật theo mô hình nghiệp vụ. **ETag của riêng dòng không tự bảo đảm bất biến toàn giỏ**, chẳng hạn tối đa 10 sản phẩm hoặc hạn mức ngân sách: server còn phải bảo vệ những quy tắc ở mức cha trong một giao dịch hoặc cơ chế nhất quán phù hợp. ETag của biểu diễn giỏ hàng cũng có thể cần thay đổi nếu tổng tiền hoặc số dòng thay đổi.
+The cart total after the change must also update per the business model. **An individual line's ETag does not automatically protect cart-wide invariants**, such as a maximum of 10 products or budget limits: the server must also enforce parent-level rules within a transaction or suitable consistency mechanism. The cart representation's ETag may also need to change if total amount or line count changes.
 
-### 6.4. Khi nào không nên tách từng dòng?
+### 6.4. When not to split individual items
 
-Với một cấu hình nhỏ chỉ có hai thuộc tính `theme` và `locale`, tạo hai URI `/preferences/theme` và `/preferences/locale` có thể làm client phải gửi nhiều request để đọc một màn hình đơn giản, không tạo giá trị nghiệp vụ tương xứng. Một resource `/preferences` với JSON chứa cả hai trường có thể dễ dùng, dễ kiểm soát phiên bản và nhất quán hơn.
+For a tiny configuration with only `theme` and `locale` attributes, creating two URIs `/preferences/theme` and `/preferences/locale` forces clients to send multiple requests to load a simple screen without commensurate business value. A single `/preferences` resource with JSON containing both fields can be easier to use, version, and keep consistent.
 
-Ngược lại, nếu giỏ có hàng nghìn dòng, cần phân trang, tra cứu từng dòng hoặc các dòng có vòng đời riêng, tài nguyên con trở nên hữu ích. Tiêu chí là **nhu cầu thực và chi phí tích hợp**, không phải quy tắc “cứ có mảng là làm endpoint con”.
+Conversely, if a cart holds thousands of lines requiring pagination, per-line lookup, or independent item lifecycles, sub-resources become valuable. The criterion is **real need and integration cost**, not a rule that "every array must become a child endpoint".
 
-## 7. Thuộc tính chỉ đọc, dữ liệu tính toán và những hành động cần tài nguyên riêng
+## 7. Read-only attributes, computed data, and actions needing separate resources
 
-Một nhầm lẫn phổ biến: thấy trường trong response thì cho phép client cập nhật trường đó.
+A common confusion: seeing a field in a response and allowing clients to update it directly.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -394,38 +394,38 @@ Ví dụ:
 }
 ```
 
-Các dữ liệu cần phân biệt:
+Data to distinguish:
 
-- `totalAmount` là **thuộc tính tính toán** của đơn hàng; có thể không được phép PATCH trực tiếp vì phụ thuộc dòng hàng, thuế và giảm giá.
-- `status` có thể là thuộc tính của đơn nhưng thay đổi chỉ thông qua **command nghiệp vụ** (xác nhận, hủy, hoàn tất), với kiểm tra quy tắc.
-- `paymentSummary` có thể là **bản tóm tắt chỉ đọc** lấy từ hệ thống thanh toán, không phải tài nguyên thanh toán do Orders sở hữu.
-- Nếu cần hoàn tiền, API có thể công bố `POST /v1/refund-requests` ở miền chịu trách nhiệm thay vì sửa `paymentSummary.status` thành `REFUNDED`.
+- `totalAmount` is a **computed attribute** of the order; direct PATCH may be disallowed because it derives from line items, taxes, and discounts.
+- `status` may be an attribute of the order yet changes only via **business commands** (confirm, cancel, complete), subject to rule validation.
+- `paymentSummary` may be a **read-only summary** pulled from the payment system, not a payment resource owned by Orders.
+- If a refund is needed, the API can publish `POST /v1/refund-requests` in the responsible domain instead of editing `paymentSummary.status` to `REFUNDED`.
 
-Một trường có thể là thuộc tính về **dữ liệu** nhưng không có quyền ghi; một thao tác thay đổi thuộc tính có thể xứng đáng được mô hình hóa bằng **tài nguyên yêu cầu** để lưu tiến trình, kết quả từ chối, lịch sử và cơ chế chống trùng. Đừng suy ra cách cập nhật chỉ từ hình dạng của response.
+A field can be an attribute in **data terms** without being writable; an operation modifying an attribute may merit modeling as a **request resource** to record progress, rejection outcomes, history, and deduplication. Never deduce update mechanics solely from response shapes.
 
-## 8. URI lồng nhau biểu thị quan hệ, không tự quyết định quyền sở hữu
+## 8. Nested URIs express relationships, not automatic ownership
 
-### 8.1. Quan hệ chứa và định danh trong ngữ cảnh cha
+### 8.1. Containment relationships and identity in parent context
 
-`/v1/carts/cart_44/items/li_02` cho biết dòng `li_02` nằm trong ngữ cảnh giỏ `cart_44`. Cách viết này hữu ích vì client phải biết cha khi thao tác. Khi truy cập, server phải kiểm tra **dòng thực sự thuộc giỏ được chỉ định** và caller có quyền với cả giỏ/dòng cần thao tác. Không chỉ kiểm tra `li_02` tồn tại rồi trả dữ liệu bất kể `cart_44` có khớp hay không.
+`/v1/carts/cart_44/items/li_02` indicates that line `li_02` sits in the context of cart `cart_44`. This structure is useful because clients must identify the parent when operating. On access, the server must verify **the line actually belongs to the specified cart** and the caller has permissions for both the cart and line. Do not merely check that `li_02` exists and return data regardless of whether `cart_44` matches.
 
-Một tài nguyên con có thể vẫn có ID toàn cục và URI khác, ví dụ `/v1/cart-items/li_02`; việc chọn một hay cả hai dạng cần dựa vào ngữ nghĩa truy cập, độ ổn định và cách bảo vệ tài nguyên. Không nên mở hai cách ghi không nhất quán cho cùng một đối tượng mà không xác định rõ canonical resource.
+A sub-resource may still possess a global ID and another URI, such as `/v1/cart-items/li_02`; choosing one or both depends on access semantics, stability, and protection mechanisms. Avoid exposing two inconsistent write paths for the same object without clearly defining the canonical resource.
 
-### 8.2. Tài nguyên được chuyển sang cha khác thì sao?
+### 8.2. What if a resource moves to a different parent?
 
-Nếu một tài nguyên có thể đổi cha (ví dụ một tài liệu được chuyển từ dự án A sang B), URI `/projects/A/documents/d_5` chứa thông tin quan hệ dễ thay đổi. Khi chuyển dự án, URL cũ có thể không còn chính xác; các liên kết client đã lưu có nguy cơ gãy.
+If a resource can switch parents (for instance, a document moved from project A to B), the URI `/projects/A/documents/d_5` embeds mutable relationship info. When moving projects, the old URL may become inaccurate and saved client links risk breaking.
 
-Có thể chọn URI độc lập như `/v1/documents/d_5` làm định danh bền vững, rồi biểu diễn quan hệ `projectId` hoặc cung cấp link đến dự án. Nếu URI lồng là phần bắt buộc, hãy định nghĩa rõ hành vi khi di chuyển: có redirect thích hợp không, thời gian hỗ trợ URL cũ bao lâu, quyền truy cập thay đổi như thế nào. **Đừng coi mọi URI lồng nhau đều là định danh ổn định vĩnh viễn.**
+An independent URI such as `/v1/documents/d_5` can serve as a durable identifier, expressing the `projectId` relationship or linking to the project. If a nested URI is required, clearly define move behavior: appropriate redirects, legacy URL support duration, and how permissions change. **Do not treat all nested URIs as permanently immutable identifiers.**
 
-### 8.3. Tránh lồng URI quá sâu
+### 8.3. Avoid overly deep URI nesting
 
-Một đường dẫn như:
+A path such as:
 
 ```text
 /v1/customers/c_17/orders/o_204/items/li_02/shipments/s_11/events/e_9
 ```
 
-buộc client mang theo rất nhiều danh tính cha, trong khi `shipment` hoặc `event` có thể có nguồn quản lý, vòng đời và quyền riêng. Có thể dùng:
+forces clients to carry numerous parent identifiers, even though `shipment` or `event` may have its own managing source, lifecycle, and permissions. Instead, consider:
 
 ```text
 /v1/orders/o_204
@@ -434,100 +434,100 @@ buộc client mang theo rất nhiều danh tính cha, trong khi `shipment` hoặ
 /v1/shipments/s_11/events
 ```
 
-và cung cấp các link/ID liên kết. Không có quy tắc cố định “được lồng tối đa hai mức”; mục tiêu là **đường dẫn rõ nghĩa, ổn định, dễ phân quyền và phù hợp ranh giới nghiệp vụ**.
+and provide linking fields/links. There is no fixed rule saying "maximum two nesting levels"; the goal is **clear, stable, easily authorizable paths aligned with business boundaries**.
 
-### 8.4. Tên URI và cách dùng phương thức
+### 8.4. URI naming and method usage
 
-Nên ưu tiên danh từ mô tả tài nguyên, tên tập hợp nhất quán (ví dụ `orders`, `items`, `addresses`). Đừng dùng GET để thực hiện hành động làm thay đổi nghiệp vụ chỉ vì dễ biểu diễn dưới dạng URL `/orders/{id}/cancel`.
+Prefer nouns describing resources and consistent collection names (e.g., `orders`, `items`, `addresses`). Never use GET to perform state-changing business actions simply because `/orders/{id}/cancel` looks convenient as a URL.
 
-Một API có thể đặt tài nguyên yêu cầu dưới cha, chẳng hạn `POST /orders/{id}/cancellation-requests`, rồi trả `Location` của yêu cầu. Điều này cho phép theo dõi vòng đời của **yêu cầu hủy** riêng với bản thân đơn hàng.
+An API can place a request resource under a parent, such as `POST /orders/{id}/cancellation-requests`, returning the request's `Location`. This enables tracking the **cancellation request** lifecycle separately from the order itself.
 
-## 9. Hợp đồng HTTP khác nhau khi cập nhật thuộc tính và khi thao tác tài nguyên con
+## 9. Different HTTP contracts for updating attributes vs. operating on sub-resources
 
-| Mục tiêu | Ví dụ API | Điều cần xác định rõ |
+| Goal | API example | What must be specified clearly |
 |---|---|---|
-| Xem hồ sơ cùng địa chỉ liên hệ nhúng | `GET /v1/customers/c_17` | Representation, quyền, cache, fields có thể vắng mặt. |
-| Sửa thuộc tính được phép của khách | `PATCH /v1/customers/c_17` | Patch media type, field được ghi, precondition, lỗi validation. |
-| Xem sổ địa chỉ | `GET /v1/customers/c_17/addresses` | Bộ lọc, phân trang, giới hạn, quyền xem. |
-| Tạo mục địa chỉ | `POST /v1/customers/c_17/addresses` | Quy tắc tạo, validation, `201` và `Location`. |
-| Xem một địa chỉ | `GET /v1/customers/c_17/addresses/a_8` | Kiểm tra thuộc cha, ETag, cache. |
-| Sửa một địa chỉ | `PATCH /v1/customers/c_17/addresses/a_8` | Quyền, ETag, ngữ nghĩa cập nhật một phần, bất biến liên quan. |
-| Xóa một mục được phép | `DELETE /v1/customers/c_17/addresses/a_8` | Khi nào được xóa; xử lý địa chỉ mặc định/đang được dùng. |
-| Yêu cầu đổi địa chỉ đơn hàng | `POST /v1/orders/o_204/delivery-address-change-requests` | Trạng thái, quy tắc từ chối, retry/idempotency, URI theo dõi. |
-| Xem liên kết đến tài nguyên thanh toán | `GET /v1/orders/o_204` | Trả summary/link; nguồn có thẩm quyền là Payments. |
+| View profile with embedded contact address | `GET /v1/customers/c_17` | Representation, permissions, caching, potentially absent fields. |
+| Edit allowed customer attributes | `PATCH /v1/customers/c_17` | Patch media type, writable fields, preconditions, validation errors. |
+| View address book | `GET /v1/customers/c_17/addresses` | Filters, pagination, limits, view permissions. |
+| Create address entry | `POST /v1/customers/c_17/addresses` | Creation rules, validation, `201` and `Location`. |
+| View single address | `GET /v1/customers/c_17/addresses/a_8` | Parent-ownership check, ETag, caching. |
+| Edit single address | `PATCH /v1/customers/c_17/addresses/a_8` | Permissions, ETag, partial-update semantics, related invariants. |
+| Delete permitted entry | `DELETE /v1/customers/c_17/addresses/a_8` | When deletion is allowed; handling default/in-use addresses. |
+| Request order address change | `POST /v1/orders/o_204/delivery-address-change-requests` | States, rejection rules, retry/idempotency, tracking URI. |
+| View link to payment resource | `GET /v1/orders/o_204` | Returns summary/link; authoritative source is Payments. |
 
-Một số quy tắc phản hồi thông dụng:
+Common response rules:
 
-- `200 OK`: trả representation hiện tại hoặc sau cập nhật.
-- `201 Created`: tài nguyên mới được tạo; `Location` có thể cung cấp URI mới, cần ổn định trong phạm vi hợp đồng.
-- `202 Accepted`: yêu cầu được nhận để xử lý bất đồng bộ, **chưa bảo đảm thao tác nghiệp vụ đã thành công cuối cùng**.
-- `204 No Content`: xử lý thành công và không gửi body; client dùng header/GET lại theo hợp đồng nếu cần dữ liệu mới.
-- `400 Bad Request` hoặc `422 Unprocessable Content`: request có lỗi cú pháp hoặc không thể xử lý theo ngữ nghĩa đầu vào; phải mô tả rõ.
-- `401 Unauthorized`, `403 Forbidden`, `404 Not Found`: xác thực, quyền và tình trạng tài nguyên; không coi URL lồng tự cấp quyền.
-- `409 Conflict`: xung đột trạng thái/quy tắc nghiệp vụ; ví dụ không thể xóa địa chỉ mặc định đang được dùng.
-- `412 Precondition Failed`: điều kiện như `If-Match` không còn đúng; phù hợp để giải quyết vấn đề lost update.
-- `428 Precondition Required`: API có thể yêu cầu client gửi precondition khi cập nhật.
+- `200 OK`: returns current or post-update representation.
+- `201 Created`: new resource created; `Location` can supply the new URI, stable within contract scope.
+- `202 Accepted`: request accepted for asynchronous processing, **not yet guaranteeing final business success**.
+- `204 No Content`: processed successfully without sending a body; clients use headers or re-GET per contract if fresh data is needed.
+- `400 Bad Request` or `422 Unprocessable Content`: request has syntax errors or cannot be processed semantically; must be documented clearly.
+- `401 Unauthorized`, `403 Forbidden`, `404 Not Found`: authentication, permissions, and resource existence; never treat nested URLs as granting permissions.
+- `409 Conflict`: state/business rule conflict; e.g., cannot delete an in-use default address.
+- `412 Precondition Failed`: conditions like `If-Match` no longer hold; suited for preventing lost updates.
+- `428 Precondition Required`: API may require clients to send preconditions on updates.
 
-**Không được tự động xem `404` là bằng chứng chắc chắn tài nguyên đã bị xóa**: một số API cố tình che giấu sự tồn tại của tài nguyên mà caller không có quyền, và read model có thể đồng bộ trễ. Mọi trường hợp phải theo chính sách cụ thể của API.
+**Never treat `404` automatically as proof a resource was deleted**: some APIs deliberately hide the existence of resources the caller lacks permission to view, and read models may lag behind. Every case must follow the API's specific policy.
 
-## 10. Tính nhất quán và cập nhật đồng thời
+## 10. Consistency and concurrent updates
 
-### 10.1. Khi cập nhật thuộc tính cha, một ETag có thể bảo vệ nhiều trường
+### 10.1. Updating parent attributes: one ETag can guard multiple fields
 
-Nếu `shippingAddress` là thuộc tính của cart, cập nhật qua `PATCH /carts/cart_44` thường làm thay đổi version/ETag của cart. Hai người cùng sửa cart có thể phát sinh xung đột; `If-Match` với strong ETag giúp client tránh ghi đè thay đổi chưa thấy, nếu server thực thi đúng conditional requests.
+If `shippingAddress` is an attribute of the cart, updating via `PATCH /carts/cart_44` typically changes the cart's version/ETag. Two actors editing the cart simultaneously can conflict; `If-Match` with a strong ETag helps clients avoid overwriting unseen changes when the server properly enforces conditional requests.
 
-### 10.2. Khi tách tài nguyên con, bảo vệ từng phần tử chưa phải bảo vệ toàn bộ tập
+### 10.2. When splitting sub-resources, guarding items alone does not guard the set
 
-Hai client cùng muốn đặt địa chỉ mặc định:
+Two clients simultaneously try to set a default address:
 
-- Client A cập nhật `a_8.isDefault = true`.
-- Client B cập nhật `a_9.isDefault = true`.
+- Client A updates `a_8.isDefault = true`.
+- Client B updates `a_9.isDefault = true`.
 
-Nếu mỗi địa chỉ có ETag riêng và backend chỉ kiểm tra ETag của từng mục, cả hai có thể cùng thành công, vi phạm bất biến chỉ có **một địa chỉ mặc định**. Server cần thực thi quy tắc tại aggregate/tập địa chỉ hoặc mô hình hóa một thao tác như `PUT /v1/customers/c_17/default-address` với input được định nghĩa rõ.
+If each address has its own ETag and the backend checks only the individual item's ETag, both might succeed, violating the invariant of **only one default address**. The server must enforce the rule at the aggregate/address-set level or model an operation like `PUT /v1/customers/c_17/default-address` with well-defined input.
 
-Tách URI để cập nhật riêng **không tách rời mọi quy tắc nhất quán nghiệp vụ**. Cần xác định ranh giới giao dịch và cách xử lý xung đột trên toàn bộ aggregate liên quan.
+Splitting URIs for separate updates **does not split apart business consistency rules**. Transaction boundaries and conflict handling must be defined across the entire affected aggregate.
 
-### 10.3. Nếu tài nguyên con thuộc miền khác, giao dịch càng cần rõ
+### 10.3. When sub-resources belong to another domain, transactions need extra clarity
 
-Orders có thể giữ `paymentSummary`, còn Payments xác định trạng thái thu tiền. Khi Orders gửi lệnh và timeout, không được tự gán trạng thái `FAILED` chỉ vì không nhận response. Cần định danh ý định, idempotency, endpoint theo dõi kết quả và đối soát nếu kết quả chưa xác định. Mô hình URI và quyền sở hữu phải giúp người triển khai biết **nơi nào có thẩm quyền quyết định kết quả**.
+Orders may hold `paymentSummary`, while Payments determines capture status. When Orders sends a command and times out, it must not mark `FAILED` merely because no response arrived. Intent identification, idempotency, result-tracking endpoints, and reconciliation for uncertain outcomes are needed. URI models and ownership must let implementers see **who holds authority to decide outcomes**.
 
-## 11. Bảo mật và cache của tài nguyên con
+## 11. Security and caching of sub-resources
 
-### 11.1. Không suy ra quyền từ đường dẫn
+### 11.1. Do not infer permissions from paths
 
-Một client được phép gọi `GET /v1/customers/c_17` không mặc nhiên được phép chỉnh mọi địa chỉ hoặc xem dữ liệu nhạy cảm trong tất cả tài nguyên con. Khi gọi `/customers/c_17/addresses/a_8`, server cần kiểm tra:
+A client permitted to call `GET /v1/customers/c_17` is not automatically permitted to edit every address or view sensitive data across all sub-resources. On `/customers/c_17/addresses/a_8`, the server must verify:
 
-1. Danh tính và phạm vi quyền của caller.
-2. Quyền truy cập đối với khách `c_17` và địa chỉ `a_8`.
-3. `a_8` thực sự thuộc `c_17` trong ngữ cảnh API.
-4. Có được thực hiện **phương thức và hành động** đang yêu cầu không.
-5. Việc trả schema/metadata có làm lộ thông tin không cần thiết không.
+1. Caller identity and permission scopes.
+2. Access permissions for customer `c_17` and address `a_8`.
+3. `a_8` actually belongs to `c_17` in the API context.
+4. Whether the requested **method and action** are permitted.
+5. Whether returning schemas/metadata exposes unnecessary info.
 
-Một API lồng nhau dễ gặp lỗi kiểm soát quyền ở mức đối tượng (IDOR/BOLA) nếu backend chỉ lấy địa chỉ theo `a_8` rồi bỏ qua quan hệ với `c_17`. Kiểm thử với ID của người dùng khác là yêu cầu thực tế.
+Nested APIs are prone to object-level authorization bugs (IDOR/BOLA) if the backend fetches the address solely by `a_8` and skips checking its relationship to `c_17`. Testing with another user's IDs is essential in practice.
 
-### 11.2. Cache theo đúng tài nguyên, biến thể và quyền
+### 11.2. Cache according to resource, variance, and permissions
 
-Nếu thông tin sản phẩm công khai thay đổi ít, `GET /v1/products/p_204` hoặc một tài nguyên con đọc riêng có thể dùng cache với `Cache-Control` và `ETag` phù hợp. Nhưng địa chỉ khách hàng và giỏ hàng thường là dữ liệu riêng tư: cân nhắc `Cache-Control: private` hoặc `no-store` theo yêu cầu bảo mật; shared cache không được trộn dữ liệu giữa tenant.
+If public product details change rarely, `GET /v1/products/p_204` or a separately read sub-resource can use caching with suitable `Cache-Control` and `ETag`. However, customer addresses and carts are usually private data: consider `Cache-Control: private` or `no-store` per security requirements; shared caches must never mix data across tenants.
 
-Tách tài nguyên con có thể giúp cache từng phần độc lập, nhưng cũng tăng số request/round-trip. Nếu server trả summary của tài nguyên con trong cha, cần định nghĩa **độ mới** của summary. Ví dụ `itemsCount` phải được làm mới nhất quán với việc tạo/xóa item theo cam kết của API; nếu là read model cuối cùng nhất quán, hợp đồng cần mô tả độ trễ.
+Splitting sub-resources allows caching parts independently, yet also increases request/round-trip counts. If the server returns sub-resource summaries inside the parent, define **freshness** of summaries. For example, `itemsCount` must refresh consistently with item creation/deletion per API commitments; if backed by an eventually consistent read model, document the expected lag.
 
-### 11.3. Tránh đưa dữ liệu nhạy cảm vào URI
+### 11.3. Avoid placing sensitive data in URIs
 
-Không đặt mật khẩu, token hoặc thông tin cá nhân nhạy cảm vào path/query chỉ vì muốn một thuộc tính có URL riêng: URI có thể xuất hiện trong log, history, analytics và các hệ thống trung gian. Dùng định danh opaque, kiểm soát truy cập và truyền dữ liệu nhạy cảm qua kênh/representation được bảo vệ.
+Do not place passwords, tokens, or sensitive personal data in paths/queries just to give an attribute its own URL: URIs can appear in logs, history, analytics, and intermediaries. Use opaque identifiers, enforce access controls, and transmit sensitive data over protected channels/representations.
 
-## 12. Cân nhắc hiệu năng và độ lớn hợp đồng
+## 12. Performance considerations and contract size
 
-Một API tách quá nhiều tài nguyên thường gây **chatty interface**: để vẽ một màn hình phải gọi khách hàng, địa chỉ, từng dòng giỏ, từng cấu hình, từng ảnh, từng trạng thái. Ngược lại, nhúng mọi thứ trong một response khổng lồ có thể tăng băng thông, gây chậm và khó cache.
+An API that splits too many resources creates a **chatty interface**: rendering one screen requires calling customer, addresses, each cart line, each setting, each image, and each status. Conversely, embedding everything into one giant response increases bandwidth, causes latency, and complicates caching.
 
-| Giải pháp | Khi có ích | Đánh đổi |
+| Solution | When helpful | Trade-off |
 |---|---|---|
-| Thuộc tính nhúng trong parent representation | Dữ liệu nhỏ, cùng quyền, luôn được đọc cùng cha | Có thể kéo theo thay đổi ETag lớn và tải nhiều dữ liệu không dùng. |
-| Tài nguyên con với URI riêng | Có ID, vòng đời và thao tác riêng; cần phân trang hoặc cache tách | Tăng số endpoint và request; cần quản lý nhất quán giữa cha/con. |
-| Parent summary + link đến subresource | Màn hình cần tổng quan trước, truy vấn chi tiết khi cần | Client phải xử lý độ mới, tải bổ sung và link không khả dụng. |
-| Embedded projection theo tùy chọn | Client cần nội dung con nhưng muốn ít round-trip | Phải giới hạn độ sâu/kích thước; kiểm soát phân quyền và cache khó hơn. |
-| Endpoint tổng hợp cho read model | Màn hình cần dữ liệu từ nhiều nguồn, ưu tiên trải nghiệm | Dễ phát sinh dữ liệu trễ; không biến gateway thành nơi sở hữu nghiệp vụ. |
+| Embedded attribute in parent representation | Small data, same permissions, always read with parent | May cause frequent ETag changes and fetch unused data. |
+| Sub-resource with its own URI | Separate ID, lifecycle, and operations; needs pagination or separate caching | Increases endpoint and request count; requires parent/child consistency. |
+| Parent summary + link to sub-resource | Screen needs overview first, details queried on demand | Clients must handle freshness, extra loads, and unavailable links. |
+| Optional embedded projection | Clients need child content with fewer round-trips | Must bound depth/size; harder authorization and caching control. |
+| Composite endpoint for read model | Screen needs multi-source data, prioritizing UX | Prone to stale data; avoid turning gateways into business owners. |
 
-Ví dụ:
+Example:
 
 ```http
 GET /v1/orders/o_204?include=items,deliverySummary HTTP/1.1
@@ -535,101 +535,101 @@ Host: api.example.test
 Accept: application/json
 ```
 
-Cú pháp `include` trên là **quy ước tự định nghĩa của ví dụ**, không phải tham số bắt buộc trong HTTP. Nếu áp dụng, cần mô tả trường hợp không hợp lệ, kích thước tối đa, quyền của dữ liệu mở rộng, cách cache theo query và mức bảo đảm về độ mới.
+The `include` syntax above is a **custom convention of the example**, not a mandatory HTTP parameter. If used, document invalid inputs, maximum sizes, permissions on expanded data, query-based caching, and freshness guarantees.
 
-**Nguyên tắc:** chọn ranh giới tài nguyên dựa trên nghiệp vụ và quyền thao tác trước; chọn cách nhúng dữ liệu và tối ưu truy vấn như một quyết định về **biểu diễn** sau đó. Hai quyết định liên quan nhưng không đồng nhất.
+**Principle:** establish resource boundaries based on business semantics and manipulation rights first; choose data embedding and query optimizations as **representation** decisions afterward. The two decisions are related, not identical.
 
-## 13. Tiến hóa từ thuộc tính thành tài nguyên con mà không làm gãy client
+## 13. Evolving an attribute into a sub-resource without breaking clients
 
-API ban đầu có:
+The API initially has:
 
 ```json
 {
   "id": "c_17",
   "contactAddress": {
-    "city": "Hà Nội",
+    "city": "Ha Noi",
     "country": "VN"
   }
 }
 ```
 
-Sau này sản phẩm có sổ địa chỉ nhiều mục với API `/v2/customers/c_17/addresses`. Một cách chuyển tiếp có kiểm soát:
+Later the product adds a multi-entry address book with `/v2/customers/c_17/addresses`. A controlled transition:
 
-1. **Định nghĩa nghĩa mới trước:** `contactAddress` ban đầu là địa chỉ liên hệ; sổ địa chỉ mới là tập mục đã lưu hay địa chỉ giao hàng mặc định? Không âm thầm đổi nghĩa.
-2. **Công bố tập tài nguyên và URI:** thêm `addresses`, `addressId`, link/quan hệ tương ứng và quy tắc thao tác.
-3. **Duy trì biểu diễn cũ trong thời gian đã thỏa thuận:** có thể giữ `contactAddress` như projection hoặc alias chỉ đọc, nói rõ nó lấy từ mục nào.
-4. **Quy định nguồn ghi chính thức:** tránh việc client cũ sửa `contactAddress` trong khi client mới PATCH một mục address tạo hai nguồn thay đổi xung đột; nếu hỗ trợ cả hai, phải đồng bộ về cùng một quy tắc.
-5. **Kiểm thử hai thế hệ client:** đọc/ghi, idempotency, ETag, quyền, cache, danh sách rỗng, địa chỉ mặc định và thay đổi đồng thời.
-6. **Thông báo deprecation/version:** chỉ bỏ trường/hành vi cũ theo chính sách đã công bố; không dựa vào “client sẽ tự thích ứng”.
+1. **Define the new semantics first:** `contactAddress` originally meant contact address; is the new address book a set of saved entries or a default delivery address? Never silently alter meaning.
+2. **Publish the resource collection and URIs:** add `addresses`, `addressId`, corresponding links/relationships, and operation rules.
+3. **Maintain the legacy representation for an agreed window:** keep `contactAddress` as a read-only projection or alias, clarifying which entry it reflects.
+4. **Establish the authoritative write source:** prevent old clients editing `contactAddress` while new clients PATCH an address entry and cause conflicting updates; if both are supported, synchronize them under one rule.
+5. **Test both generations of clients:** read/write, idempotency, ETags, permissions, caching, empty lists, default addresses, and concurrent edits.
+6. **Announce deprecation/versioning:** remove legacy fields/behavior only per published policy; never rely on "clients will just adapt".
 
-Trong OpenAPI, có thể mô tả schema, operation, status, media type và liên kết như một phần tài liệu triển khai. Tuy vậy, OpenAPI **không tự quyết định ranh giới nghiệp vụ** và không thay thế thỏa thuận về ai có thẩm quyền ghi, tính nhất quán và chuyển đổi dữ liệu.
+In OpenAPI, schemas, operations, statuses, media types, and links can be documented as part of implementation docs. Still, OpenAPI **does not decide business boundaries on its own** and does not replace agreements on write authority, consistency, and data migration.
 
-## 14. Những mẫu thiết kế dễ sai
+## 14. Error-prone design patterns
 
-| Anti-pattern | Vấn đề | Hướng xử lý |
+| Anti-pattern | Problem | How to handle |
 |---|---|---|
-| Mỗi trường JSON có một endpoint riêng | API quá vụn, nhiều round-trip và hợp đồng phức tạp | Nhóm thuộc tính có cùng vòng đời trong parent representation. |
-| Một mảng lớn luôn nhúng toàn bộ vào parent | Body rất lớn, không phân trang, khó cập nhật phần tử | Cân nhắc collection con và URI từng phần tử. |
-| Có object lồng là tự tạo nested resource | Phân chia máy móc theo cấu trúc JSON, không theo nghiệp vụ | Dựa vào định danh, hành vi, quyền và vòng đời. |
-| Có ID trong database là tạo URI public | Lộ chi tiết lưu trữ, tạo hợp đồng không cần thiết | Chỉ công bố resource có ý nghĩa với client. |
-| Client PATCH `totalAmount` hoặc `paymentStatus` trực tiếp | Vượt qua quy tắc tính tiền hoặc quyền của hệ thống sở hữu | Trả read-only field; thay đổi qua command hợp lệ. |
-| Tên URL lồng là bằng chứng quyền truy cập | Dễ đọc/sửa đối tượng của tenant khác | Kiểm tra quyền và quan hệ thực sự cho từng request. |
-| Mỗi subresource có ETag nên bỏ qua invariant của parent | Tạo trạng thái tổng thể không hợp lệ | Xác định aggregate boundary và điều kiện đồng thời ở đúng cấp. |
-| Khi đổi địa chỉ CRM thì sửa snapshot mọi đơn | Mất ý nghĩa dữ liệu lịch sử, sai nghiệp vụ | Phân biệt địa chỉ hiện tại với địa chỉ tại thời điểm đặt đơn. |
-| Dùng URI quá sâu cho đối tượng di chuyển được | Link dễ gãy, khó định tuyến | Chọn URI ổn định và biểu diễn quan hệ qua link/field. |
-| Tách resource nhưng cho hai API cùng ghi không có chủ sở hữu | Xung đột, khó audit và đối soát | Quy định nguồn có thẩm quyền và điểm thực thi bất biến. |
+| One separate endpoint per JSON field | Overly chatty API, excessive round-trips, complex contract | Group attributes sharing a lifecycle in the parent representation. |
+| Always embedding a large array in parent | Huge bodies, no pagination, hard to update items | Consider child collection and per-item URIs. |
+| Creating a nested resource for every nested object | Mechanical split by JSON shape rather than business semantics | Base decisions on identity, behavior, permissions, and lifecycle. |
+| Creating a public URI for every database ID | Leaks storage details, creates unnecessary contract surface | Publish only resources meaningful to clients. |
+| Clients PATCHing `totalAmount` or `paymentStatus` directly | Bypasses pricing logic or owning system authority | Return read-only fields; mutate via valid commands. |
+| Treating nested URLs as proof of access permission | Easy to read/edit other tenants' objects | Verify permissions and actual relationships on every request. |
+| Ignoring parent invariants because sub-resources have ETags | Produces invalid overall states | Define aggregate boundaries and concurrency checks at the right level. |
+| Editing CRM address overwrites all order snapshots | Corrupts historical data and breaks business logic | Distinguish current profile address from order-time address. |
+| Using overly deep URIs for movable objects | Links break easily, hard to route | Pick stable URIs and express relationships via links/fields. |
+| Splitting resources while allowing two APIs to write without an owner | Conflicts, hard to audit and reconcile | Designate authoritative source and invariant enforcement point. |
 
-## 15. Kiểm thử hợp đồng ở cả cấp thuộc tính và tài nguyên
+## 15. Contract testing at both attribute and resource levels
 
-Khi review một thiết kế mới, hãy kiểm tra các nhóm tình huống:
+When reviewing a new design, verify these scenario groups:
 
-- **Định danh:** URI con `/customers/c_17/addresses/a_8` có thực sự trỏ đến đúng khách và đúng address không? Khi đổi cha hoặc xóa cha, URI cũ có ý nghĩa gì?
-- **Schema và biểu diễn:** dữ liệu nhúng có nhất quán với endpoint đọc riêng không? Những trường tổng hợp như `itemsCount` có ý nghĩa rõ?
-- **Phương thức:** GET an toàn; POST tạo mới có kết quả/`Location`; PATCH tuân đúng media type; DELETE xử lý điều kiện nghiệp vụ và mã lỗi.
-- **Quyền:** caller được đọc cha nhưng không được chỉnh con; caller khác tenant không được đọc hoặc thay đổi address chỉ bằng đoán ID.
-- **Đồng thời:** hai client sửa cùng address dùng ETag cũ; hai client đặt hai địa chỉ mặc định; server giữ đúng invariant.
-- **Thất bại mạng:** POST tạo địa chỉ hoặc tạo yêu cầu đổi địa chỉ đã commit nhưng response bị mất; client có cơ chế nhận diện ý định khi retry.
-- **Cache:** thay đổi item khiến parent summary/validator có cập nhật theo hợp đồng; dữ liệu riêng tư không được phát qua shared cache.
-- **Hiệu năng:** khi tập con có hàng nghìn phần tử, API có giới hạn trang, thứ tự ổn định và thời gian đáp ứng phù hợp.
-- **Tương thích:** client dùng schema cũ và client dùng URI con mới có thể cùng vận hành theo chính sách chuyển đổi.
+- **Identity:** does child URI `/customers/c_17/addresses/a_8` genuinely point to that exact customer and address? When parent changes or is deleted, what does the old URI mean?
+- **Schema and representation:** does embedded data match dedicated read endpoints? Are summary fields like `itemsCount` clearly defined?
+- **Methods:** GET is safe; POST creates with clear outcome/`Location`; PATCH obeys media type; DELETE handles business conditions and error codes.
+- **Permissions:** caller permitted to read parent cannot edit child; cross-tenant callers cannot read or modify addresses simply by guessing IDs.
+- **Concurrency:** two clients editing the same address with stale ETags; two clients setting two default addresses; server preserves invariants.
+- **Network failures:** POST creating an address or address-change request commits yet response is lost; client has an intent-recognition mechanism on retry.
+- **Caching:** modifying an item updates parent summaries/validators per contract; private data never served through shared caches.
+- **Performance:** when sub-collections contain thousands of items, the API enforces page caps, stable ordering, and adequate latency.
+- **Compatibility:** clients on old schemas and clients on new child URIs can coexist per transition policy.
 
-Một contract test có giá trị nên kiểm tra **trạng thái nghiệp vụ thực sự** ngoài HTTP status. Ví dụ, sau hai PATCH đồng thời chọn địa chỉ mặc định, hệ thống không được có hai mục mặc định dù cả hai request có thể đã nhận những response khác nhau.
+A valuable contract test verifies **actual business state** beyond HTTP status codes. For example, after two concurrent PATCHes setting a default address, the system must never end up with two defaults regardless of the differing HTTP responses returned.
 
-## 16. Bài tập tình huống: mô hình API cho nền tảng học trực tuyến
+## 16. Case study: API modeling for an e-learning platform
 
-Một nền tảng học tập có các dữ kiện sau:
+A learning platform has the following requirements:
 
-- `Course.title` và `Course.description` được cập nhật cùng nội dung khóa học.
-- `Course.lessons` có thể gồm hàng trăm bài, mỗi bài có ID, video, trạng thái xuất bản và quyền chỉnh sửa riêng.
-- `Enrollment.progressPercent` được tính từ tiến độ hoàn thành; ứng dụng học viên muốn sửa trực tiếp thành 100%.
-- `Enrollment.certificate` chỉ xuất hiện sau khi đạt điều kiện, có số chứng nhận, ngày cấp và có thể tải PDF.
-- `Course.tags` là tập nhỏ các nhãn không có danh tính riêng, luôn quản lý cùng khóa học.
-- Dịch vụ thanh toán độc lập sở hữu `Invoice` cho việc mua khóa học.
+- `Course.title` and `Course.description` are updated together with course content.
+- `Course.lessons` may contain hundreds of lessons, each with an ID, video, publish status, and distinct edit permissions.
+- `Enrollment.progressPercent` is calculated from completion progress; the learner app wants to PATCH it directly to 100%.
+- `Enrollment.certificate` appears only after meeting criteria, has a certificate number, issue date, and downloadable PDF.
+- `Course.tags` is a small set of labels with no separate identity, always managed with the course.
+- An independent billing service owns `Invoice` for course purchases.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Dữ kiện nào nên là thuộc tính của course/enrollment, dữ kiện nào đáng cân nhắc tài nguyên con hay tài nguyên liên quan?
-2. Đề xuất một nhóm URI cho khóa học, bài học, ghi danh và chứng nhận.
-3. Học viên có nên được `PATCH /enrollments/{id}` với `{"progressPercent":100}` không? API thay thế cần dựa vào sự kiện/quy tắc nào?
-4. Certificate có thể vẫn được biểu diễn dưới dạng link trong enrollment không, dù có URI riêng?
-5. Nếu Invoice ở dịch vụ thanh toán, vì sao không nên cho Courses API trực tiếp sửa `invoice.status`?
-6. Kịch bản kiểm thử bảo mật và cập nhật đồng thời nào quan trọng?
+1. Which items should be attributes of course/enrollment, and which merit consideration as sub-resources or related resources?
+2. Propose a set of URIs for courses, lessons, enrollments, and certificates.
+3. Should learners be allowed to `PATCH /enrollments/{id}` with `{"progressPercent":100}`? What events/rules should the alternative API rely on?
+4. Can Certificate still be represented as a link inside Enrollment even with its own URI?
+5. If Invoice lives in the billing service, why should the Courses API not directly modify `invoice.status`?
+6. Which security and concurrent-update test scenarios are critical?
 
-**Gợi ý giải quyết:**
+**Suggested answers:**
 
-- `Course.title`, `description` và `tags` phù hợp làm **thuộc tính/đối tượng giá trị** trong representation khóa học; quyền sửa được giới hạn cho người biên tập.
-- `Lesson` có định danh, vòng đời, xuất bản và nội dung riêng nên phù hợp làm resource, ví dụ `/v1/courses/course_1/lessons` và `/v1/courses/course_1/lessons/lesson_9`. Nếu bài học cần dùng ở nhiều khóa, cân nhắc URI ổn định `/v1/lessons/lesson_9` và quan hệ liên kết.
-- `progressPercent` là trường **dẫn xuất chỉ đọc**. Ghi tiến độ qua các thao tác được nghiệp vụ cho phép, chẳng hạn `POST /v1/enrollments/enr_7/lesson-completions` với `lessonId` và cơ chế chống trùng, rồi tính lại tiến độ.
-- `Certificate` có số/ID, lịch sử và file để tải, nên có thể có URI `/v1/certificates/cert_15`; enrollment cung cấp `certificate` link khi đã cấp. Client không thể tự cấp chứng nhận bằng cách PATCH một cờ.
-- Invoice là **tài nguyên liên quan thuộc Payments/Billing**; Courses có thể hiển thị `invoiceSummary` được đồng bộ hoặc link đến invoice, không sở hữu quy tắc ghi nhận thanh toán.
-- Kiểm thử quyền học viên với chứng chỉ của người khác, ETag khi biên tập bài học, yêu cầu hoàn thành bài trùng và thay đổi nội dung khóa trong lúc đang có người học.
+- `Course.title`, `description`, and `tags` fit as **attributes/value objects** inside the course representation; edit rights are restricted to editors.
+- `Lesson` has its own identity, lifecycle, publishing, and content, making it a strong resource candidate, e.g., `/v1/courses/course_1/lessons` and `/v1/courses/course_1/lessons/lesson_9`. If lessons can be shared across courses, consider a stable URI `/v1/lessons/lesson_9` and linking relationships.
+- `progressPercent` is a **read-only derived field**. Record progress through business-permitted operations, such as `POST /v1/enrollments/enr_7/lesson-completions` with `lessonId` and deduplication, then recalculate progress.
+- `Certificate` has a number/ID, history, and downloadable file, so it can have `/v1/certificates/cert_15`; enrollment provides a `certificate` link once issued. Clients cannot self-issue certificates by PATCHing a flag.
+- Invoice is a **related resource owned by Payments/Billing**; Courses can display a synced `invoiceSummary` or link to the invoice, without owning payment recording rules.
+- Test learner permissions against another learner's certificate, ETags during lesson editing, duplicate lesson-completion requests, and course content changes while learners are active.
 
-Bài tập mở rộng: viết một ma trận gồm **dữ kiện – nguồn sở hữu – URI hoặc property – quyền ghi – tính nhất quán – mã lỗi** cho sáu nhóm trên. Sau đó mô tả một thay đổi yêu cầu: khóa học cho phép chuyển bài học sang khóa khác; lựa chọn URI đã đề xuất có còn ổn định không?
+Extension exercise: write a matrix covering **data item – authoritative owner – URI or property – write permissions – consistency – error codes** for these six groups. Then describe a requirement change: the platform allows moving a lesson to another course; is your proposed URI still stable?
 
-## 17. Ghi nhớ
+## 17. Summary
 
-**Thuộc tính** là phần thông tin mô tả tài nguyên trong biểu diễn; **tài nguyên con** có ý nghĩa định danh và hợp đồng tương tác riêng trong ngữ cảnh cha. Một object trong JSON không tự động là resource, cũng như một resource không nhất thiết phải là bảng dữ liệu riêng. Ranh giới nên được quyết định theo **ngữ nghĩa nghiệp vụ, danh tính, vòng đời, quyền, bất biến, nhu cầu đọc và chi phí tích hợp**.
+An **attribute** is descriptive information inside a resource representation; a **sub-resource** carries distinct identifying meaning and its own interaction contract within the parent context. A JSON object does not automatically become a resource, just as a resource does not have to map to a separate database table. Boundaries should be decided by **business semantics, identity, lifecycle, permissions, invariants, read patterns, and integration cost**.
 
-Tài nguyên con có thể dùng URI lồng để thể hiện quan hệ, nhưng **URI lồng không tự cấp quyền và không xác lập hệ thống sở hữu dữ liệu**. Hãy giữ đúng ngữ nghĩa HTTP khi đọc và thay đổi, kiểm soát cập nhật đồng thời, bảo vệ dữ liệu riêng tư, định nghĩa cache và xử lý tình huống mất response. Một hợp đồng API tốt cho phép client sử dụng mô hình đúng mà không cần biết cách server tổ chức database, đồng thời có chiến lược tiến hóa tránh làm gãy tích hợp hiện có.
+Sub-resources can use nested URIs to express relationships, yet **nested URIs do not grant permissions and do not establish data ownership**. Uphold proper HTTP semantics for reads and mutations, control concurrent updates, protect private data, define caching, and handle lost responses. A strong API contract lets clients use the model cleanly without knowing how the server organizes its database, while providing an evolution strategy that avoids breaking existing integrations.
 
-**Tham khảo:** [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) (resource, representation, method, status, conditional requests); [RFC 3986 — URI Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986) (cấu trúc và tham chiếu URI); [RFC 5789 — PATCH Method for HTTP](https://www.rfc-editor.org/rfc/rfc5789); [RFC 6902 — JSON Patch](https://www.rfc-editor.org/rfc/rfc6902); [RFC 7396 — JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396); [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111); [OpenAPI Specification](https://spec.openapis.org/oas/latest.html) (mô tả contract HTTP).
+**References:** [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) (resources, representations, methods, statuses, conditional requests); [RFC 3986 — URI Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986) (URI syntax and references); [RFC 5789 — PATCH Method for HTTP](https://www.rfc-editor.org/rfc/rfc5789); [RFC 6902 — JSON Patch](https://www.rfc-editor.org/rfc/rfc6902); [RFC 7396 — JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396); [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111); [OpenAPI Specification](https://spec.openapis.org/oas/latest.html) (describing HTTP contracts).

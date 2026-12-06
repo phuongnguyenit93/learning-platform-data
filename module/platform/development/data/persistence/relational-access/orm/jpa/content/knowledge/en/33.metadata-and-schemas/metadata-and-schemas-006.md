@@ -1,11 +1,11 @@
-# Tác động của tên bảng, cột, catalog và schema
+# Impact of Table, Column, Catalog, and Schema Names
 
-> **Chủ đề:** Data Persistence Relational Access ORM JPA  
-> **Nhóm kiến thức:** Siêu dữ liệu và lược đồ
+> **Topic:** Data Persistence Relational Access ORM JPA  
+> **Knowledge Group:** Metadata and Schemas
 
-Một entity Java không tự biết dữ liệu của nó nằm trong bảng nào. **JPA mapping metadata** mô tả cách tên lớp, thuộc tính và quan hệ Java được nối với **tên bảng, tên cột, catalog và schema** của hệ quản trị cơ sở dữ liệu. Khi các tên này bị khai báo sai, ứng dụng có thể không đọc được dữ liệu, ghi nhầm bảng, tạo SQL không hợp lệ, tạo ràng buộc tại vị trí không mong muốn hoặc mất tính tương thích khi triển khai sang môi trường khác.
+A Java entity does not automatically know which database table holds its data. **JPA mapping metadata** describes how Java class names, properties, and relationships connect to **table names, column names, catalogs, and schemas** in a database management system. When these names are misconfigured, an application may fail to read data, write to the wrong table, generate invalid SQL, create constraints in the wrong location, or lose compatibility when deployed across environments.
 
-Ví dụ một hệ thống PostgreSQL lưu đơn hàng tại bảng **sales.purchase_orders**, với các cột **order_id**, **customer_id**, **order_status**. Lớp Java là **PurchaseOrder**, nhưng tên SQL không bắt buộc giống Java:
+For example, consider a PostgreSQL system storing orders in table **sales.purchase_orders**, with columns **order_id**, **customer_id**, and **order_status**. The Java class is **PurchaseOrder**, yet SQL names do not have to match Java names:
 
 ~~~java
 @Entity(name = "PurchaseOrder")
@@ -21,7 +21,7 @@ public class PurchaseOrder {
 }
 ~~~
 
-JPA entity có thể được truy vấn bằng:
+The JPA entity can be queried with:
 
 ~~~java
 em.createQuery(
@@ -32,7 +32,7 @@ em.createQuery(
 .getResultList();
 ~~~
 
-Trong khi SQL tương ứng có thể giống:
+While the corresponding SQL might resemble:
 
 ~~~sql
 SELECT o.order_id, o.order_status
@@ -40,27 +40,27 @@ FROM sales.purchase_orders o
 WHERE o.order_status = 'PAID';
 ~~~
 
-Đây là **minh họa**, không phải SQL bắt buộc provider phải sinh chính xác. Điểm cần nhận ra:
+This is **illustrative**, not the exact SQL a provider is strictly required to emit. Key takeaways:
 
-- **PurchaseOrder** và **status** ở JPQL là **tên entity/thuộc tính Java**, không phải bảng/cột SQL.
-- **sales** là schema trong ví dụ PostgreSQL.
-- **purchase_orders**, **order_id** và **order_status** là những tên vật lý trong database.
-- **catalog** có ý nghĩa phụ thuộc database; không thể đánh đồng với schema trên mọi RDBMS.
+- **PurchaseOrder** and **status** in JPQL are **Java entity/property names**, not SQL tables/columns.
+- **sales** is the schema in this PostgreSQL example.
+- **purchase_orders**, **order_id**, and **order_status** are physical names inside the database.
+- **catalog** has database-dependent semantics; it cannot be equated with schema across every RDBMS.
 
-Bài học sẽ giải thích metadata mapping, default naming, schema/catalog qualification, names của relationships và auxiliary tables, tác động lên SQL/DDL/migration, tính portable, bảo mật đa tenant, lỗi thường gặp và kiểm thử tích hợp.
+This lesson explains mapping metadata, default naming, schema/catalog qualification, names for relationships and auxiliary tables, effects on SQL/DDL/migrations, portability, multi-tenant security, common pitfalls, and integration testing.
 
-## 1. Hai hệ thống tên: mô hình Java và lược đồ quan hệ
+## 1. Two Naming Systems: Object Model vs Relational Schema
 
-### 1.1. Tên phía Java/JPA
+### 1.1. Names on the Java/JPA side
 
-Một entity có:
-- **Tên lớp Java:** com.example.sales.PurchaseOrder;
-- **Tên entity JPA:** mặc định thường là tên lớp không có package, hoặc tên chỉ định trong @Entity(name=...);
-- **Tên thuộc tính Java:** id, customer, status, totalAmount;
-- **Tên relationship:** customer hoặc orderLines;
-- **Tên persistence unit:** định danh cấu hình riêng, không phải tên bảng.
+An entity has:
+- **Java class name:** com.example.sales.PurchaseOrder;
+- **JPA entity name:** defaults to the unqualified class name, or the name specified in @Entity(name=...);
+- **Java property names:** id, customer, status, totalAmount;
+- **Relationship names:** customer or orderLines;
+- **Persistence unit name:** a configuration identifier, not a table name.
 
-Những tên này được dùng khi viết Java và JPQL.
+These names are used when writing Java code and JPQL.
 
 ~~~java
 @Entity(name = "OrderRecord")
@@ -72,23 +72,23 @@ public class PurchaseOrder {
 }
 ~~~
 
-JPQL phù hợp dùng:
+Valid JPQL uses:
 
 ~~~sql
 select o from OrderRecord o where o.status = :status
 ~~~
 
-chứ không phải:
+not:
 
 ~~~sql
 select o from purchase_orders o where o.order_status = :status
 ~~~
 
-Câu thứ hai không phải JPQL chuẩn chỉ vì nó trông giống SQL. Entity name được khai báo là OrderRecord, còn thuộc tính Java vẫn là status.
+The second statement is not valid JPQL merely because it resembles SQL. The entity name is declared as OrderRecord, and the Java property remains status.
 
-### 1.2. Tên phía database
+### 1.2. Names on the database side
 
-Một database row được xác định qua những thành phần như:
+A database column/table reference is identified through components such as:
 
 ~~~text
 [catalog].[schema].[table].[column]
@@ -96,12 +96,12 @@ Một database row được xác định qua những thành phần như:
         \       \       \       +-- order_status
          \       \       +---------- purchase_orders
           \       +------------------ sales
-           +-------------------------- tùy DBMS
+           +-------------------------- DBMS-dependent
 ~~~
 
-Không phải DB nào cũng cho phép hoặc yêu cầu đủ bốn phần. Một SQL SELECT thường nêu table identifier và column references; catalog/schema có thể được ngầm suy ra từ connection/session.
+Not every DB permits or requires all four parts. An SQL SELECT typically names a table identifier and column references; catalog/schema may be implicitly inferred from the connection/session.
 
-### 1.3. Tên entity không phải tên table
+### 1.3. Entity name is not table name
 
 ~~~java
 @Entity(name = "SalesOrder")
@@ -111,14 +111,14 @@ public class PurchaseOrder {
 }
 ~~~
 
-Có ba tên độc lập:
+There are three independent names:
 - Java class: PurchaseOrder;
 - JPQL entity: SalesOrder;
 - SQL table: purchase_orders.
 
-Nếu đổi @Entity(name="...") mà không đổi @Table, JPQL đã viết trước có thể hỏng trong khi database table không đổi. Nếu đổi @Table mà không đổi @Entity, SQL mapping có thể hỏng trong khi JPQL giữ nguyên tên entity.
+Changing @Entity(name="...") without changing @Table can break existing JPQL while leaving the database table unchanged. Changing @Table without changing @Entity can break SQL mapping while keeping JPQL entity names intact.
 
-### 1.4. Tên thuộc tính không phải tên column
+### 1.4. Property name is not column name
 
 ~~~java
 @Column(name = "order_status")
@@ -128,25 +128,25 @@ private String status;
 - Java/JPQL: status;
 - Database SQL: order_status.
 
-Đổi tên Java field **status → state** đòi cập nhật JPQL và code sử dụng property, nhưng không bắt buộc đổi tên cột nếu vẫn giữ @Column(name="order_status"). Ngược lại, đổi cột DB order_status → current_status phải được phản ánh trong mapping/migration dù tên Java không đổi.
+Renaming Java field **status → state** requires updating JPQL and code referencing the property, without necessarily renaming the column if @Column(name="order_status") stays intact. Conversely, renaming DB column order_status → current_status must be reflected in mappings/migrations even if the Java name stays unchanged.
 
-### 1.5. Ý nghĩa trong production
+### 1.5. Significance in production
 
-Mapping sai có thể gây:
-- SQL lỗi “table/relation does not exist”;
-- SQL lỗi “column does not exist/invalid column name”;
-- Truy vấn đọc nhầm schema;
-- Foreign key tham chiếu bảng/cột sai;
-- Database migration và entity metadata bị lệch;
-- Hai entity vô tình ánh xạ cùng bảng;
-- Truy vấn không chạy do quyền với schema/catalog;
-- Test pass trên H2 nhưng fail trên PostgreSQL/Oracle.
+Misconfigured naming can cause:
+- SQL errors such as "table/relation does not exist";
+- SQL errors such as "column does not exist/invalid column name";
+- Queries reading from the wrong schema;
+- Foreign keys referencing the wrong table or column;
+- Drift between database migrations and entity metadata;
+- Two entities accidentally mapping to the same table;
+- Queries failing due to schema/catalog permissions;
+- Tests passing on H2 yet failing on PostgreSQL or Oracle.
 
-Vì thế naming metadata không chỉ là thẩm mỹ; nó tác động đến **tính đúng đắn dữ liệu, độ ổn định deploy và boundary bảo mật**.
+Therefore, naming metadata is not purely cosmetic; it directly impacts **data correctness, deployment stability, and security boundaries**.
 
-## 2. @Table: ánh xạ entity vào bảng
+## 2. @Table: Mapping an Entity to a Table
 
-Annotation **jakarta.persistence.Table** mô tả tên, schema, catalog và một số metadata DDL cho primary table của entity.
+The annotation **jakarta.persistence.Table** specifies the table name, schema, catalog, and certain DDL metadata for an entity's primary table.
 
 ~~~java
 import jakarta.persistence.Entity;
@@ -162,33 +162,33 @@ public class PurchaseOrder {
 }
 ~~~
 
-### 2.1. Thuộc tính name
+### 2.1. The name attribute
 
 ~~~java
 @Table(name = "purchase_orders")
 ~~~
 
-đặt tên table. Nếu không chỉ định name, JPA có default table naming dựa trên entity name và naming rules của provider. SQL thực tế còn có thể đi qua implicit/physical naming strategies, đặc biệt trong Hibernate/Spring Boot.
+sets the table name. When omitted, JPA applies default table naming derived from the entity name and provider naming rules. Actual SQL identifiers may also pass through implicit/physical naming strategies, especially in Hibernate/Spring Boot.
 
-Không mặc định rằng bỏ @Table sẽ luôn sinh ra đúng chuỗi **purchase_order** hoặc **purchase_orders** trên mọi stack. Phải nhìn generated SQL/schema thực tế.
+Never assume omitting @Table produces **purchase_order** vs **purchase_orders** across every stack. Inspect the actual generated SQL and schema.
 
-### 2.2. Thuộc tính schema
+### 2.2. The schema attribute
 
 ~~~java
 @Table(name = "purchase_orders", schema = "sales")
 ~~~
 
-ý nghĩa trên PostgreSQL: bảng được ánh xạ vào **schema sales** thuộc database đang kết nối.
+means on PostgreSQL that the table maps to **schema sales** within the connected database.
 
-Provider có thể phát SQL tương tự:
+The provider may emit SQL similar to:
 
 ~~~sql
 SELECT ... FROM sales.purchase_orders ...
 ~~~
 
-Nếu schema sales không tồn tại, role kết nối không có quyền hoặc table nằm ở public, query có thể thất bại. Schema không được tạo tự động chỉ vì tên xuất hiện trong @Table ở mọi cấu hình. Việc provisioning schema là trách nhiệm triển khai/migration.
+If schema `sales` does not exist, the connected role lacks privileges, or the table lives in `public`, queries can fail. Schemas are not automatically created just because their name appears in @Table across all configurations. Schema provisioning is a deployment/migration responsibility.
 
-### 2.3. Thuộc tính catalog
+### 2.3. The catalog attribute
 
 ~~~java
 @Table(
@@ -198,11 +198,11 @@ Nếu schema sales không tồn tại, role kết nối không có quyền hoặ
 )
 ~~~
 
-**catalog** là thành phần định danh namespace cấp cao theo mô hình metadata SQL/JDBC. Nhưng mỗi DBMS dùng và hỗ trợ nó khác nhau; ví dụ này **không phải cấu hình portable để copy qua PostgreSQL, Oracle, MySQL và SQL Server**.
+**catalog** is a top-level namespace identifier in the SQL/JDBC metadata model. However, different DBMSs interpret and support it differently; this example is **not a portable configuration you can copy unchanged across PostgreSQL, Oracle, MySQL, and SQL Server**.
 
-Catalog có thể đồng nghĩa database trong một số hệ, không được hỗ trợ trong SQL identifier qualification của hệ khác, hoặc chỉ phù hợp với JDBC metadata chứ không phải một cú pháp cross-database query.
+Catalog may correspond to a database in some systems, be unsupported for SQL identifier qualification in others, or only apply to JDBC metadata rather than arbitrary cross-database query syntax.
 
-### 2.4. Không đặt schema/catalog khi cần dựa vào connection
+### 2.4. Omitting schema/catalog to rely on the connection
 
 ~~~java
 @Entity
@@ -210,32 +210,32 @@ Catalog có thể đồng nghĩa database trong một số hệ, không được
 public class PurchaseOrder { /* ... */ }
 ~~~
 
-Lúc đó table thường được xác định trong **default namespace** của connection/provider. Điều này giúp mapping linh hoạt giữa các môi trường nếu DB search path/default schema được cấu hình nhất quán, nhưng cũng có rủi ro ứng dụng đọc **nhầm** bảng cùng tên trong schema khác.
+Here the table is typically resolved in the **default namespace** of the connection or provider. This keeps mappings flexible across environments when DB `search_path`/default schema is configured consistently, yet carries the risk of reading the **wrong** identically named table in another schema.
 
-### 2.5. @Table không đổi tên dữ liệu tồn tại
+### 2.5. @Table does not rename existing data
 
-Nếu database đang có bảng:
+If the database currently has:
 
 ~~~sql
 sales.orders
 ~~~
 
-và developer đổi Java mapping:
+and a developer changes the Java mapping to:
 
 ~~~java
 @Table(name = "purchase_orders", schema = "sales")
 ~~~
 
-điều đó **không bảo đảm** bảng sales.orders trong production được rename. Với schema migrations đang dùng, phải có DDL tương thích, chẳng hạn:
+that **does not guarantee** `sales.orders` is renamed in production. With proper schema migrations, compatible DDL is required, for example:
 
 ~~~sql
 ALTER TABLE sales.orders
 RENAME TO purchase_orders;
 ~~~
 
-Đây là cú pháp minh họa cho PostgreSQL. Không dùng auto-ddl update làm thay thế một quy trình rename/migrate đã được review, nhất là khi dữ liệu, indexes, views, stored procedures và các services khác đang tham chiếu tên cũ.
+This is illustrative PostgreSQL syntax. Never use auto-DDL updates as a substitute for a reviewed rename/migration process, especially when data, indexes, views, stored procedures, and external services reference the old name.
 
-### 2.6. Những thuộc tính DDL khác của @Table
+### 2.6. Other DDL attributes of @Table
 
 ~~~java
 @Table(
@@ -256,9 +256,9 @@ RENAME TO purchase_orders;
 )
 ~~~
 
-**columnNames/columnList ở ví dụ này dùng tên cột database**, không phải Java field names. Các metadata này hỗ trợ schema generation; không mặc nhiên tạo UNIQUE/INDEX trên bảng production đã có nếu ứng dụng không sinh/cập nhật DDL.
+**columnNames/columnList in this example use database column names**, not Java field names. This metadata assists schema generation; it does not automatically add UNIQUE constraints or INDEXes onto an existing production table unless DDL generation/updates are active.
 
-## 3. @Column: ánh xạ thuộc tính đến cột vật lý
+## 3. @Column: Mapping a Property to a Physical Column
 
 ~~~java
 @Entity
@@ -277,38 +277,38 @@ public class PurchaseOrder {
 }
 ~~~
 
-### 3.1. Tên cột ảnh hưởng SQL đọc và ghi
+### 3.1. Column names govern read and write SQL
 
-Nếu @Column(name="order_status"), provider tìm hoặc cập nhật SQL column **order_status** cho thuộc tính Java **status**. Nếu schema thực tế chỉ có cột status, SQL có thể lỗi khi prepare/execute.
+With `@Column(name="order_status")`, the provider selects or updates SQL column **order_status** for Java property **status**. If the actual schema only has column `status`, SQL execution can fail during prepare/execute.
 
-Bảng mapping:
+Mapping table:
 
-| Java property | SQL column | Kiểu Java | SQL type minh họa |
+| Java property | SQL column | Java type | Illustrative SQL type |
 |---|---|---|---|
 | id | order_id | Long | BIGINT |
 | status | order_status | String | VARCHAR(24) |
 | totalAmount | total_amount | BigDecimal | NUMERIC(19,2) |
 
-### 3.2. Mặc định tên cột
+### 3.2. Default column naming
 
-Nếu chỉ:
+With only:
 
 ~~~java
 private BigDecimal totalAmount;
 ~~~
 
-provider có thể dùng tên logic tương ứng property và naming strategy biến thành **total_amount** hoặc giữ **totalAmount** tùy cấu hình.
+the provider derives a logical name from the property, and a naming strategy may turn it into **total_amount** or keep **totalAmount** depending on configuration.
 
-Vì vậy trong project dùng snake_case, phải phân biệt:
-- JPA mapping không chỉ định @Column(name=...);
+Therefore, in projects using `snake_case`, distinguish among:
+- JPA mapping omitting `@Column(name=...)`;
 - Hibernate implicit naming strategy;
 - Hibernate physical naming strategy;
 - Spring Boot conventions;
 - Database identifier folding.
 
-Không khẳng định một Java field camelCase mặc nhiên thành snake_case trong Jakarta Persistence specification.
+Do not assume a `camelCase` Java field defaults to `snake_case` in the Jakarta Persistence specification itself.
 
-### 3.3. @Column không dùng cho mọi association
+### 3.3. @Column is not used for all associations
 
 ~~~java
 @ManyToOne
@@ -316,27 +316,27 @@ Không khẳng định một Java field camelCase mặc nhiên thành snake_case
 private Customer customer;
 ~~~
 
-Đây là foreign-key relationship, dùng **@JoinColumn** chứ không phải đặt @Column lên thuộc tính association chỉ vì trong DB nó tương ứng customer_id.
+This is a foreign-key relationship and uses **@JoinColumn**, rather than placing `@Column` on an association attribute simply because the DB holds `customer_id`.
 
-### 3.4. Cột có tên khác do migration
+### 3.4. Column renamed via migration
 
-Một migration:
+A migration:
 
 ~~~sql
 ALTER TABLE sales.purchase_orders
 RENAME COLUMN order_status TO status_code;
 ~~~
 
-đòi sửa mapping:
+requires updating the mapping:
 
 ~~~java
 @Column(name = "status_code")
 private String status;
 ~~~
 
-Các JPQL queries vẫn dùng **o.status**. Những native SQL queries, database views, reports, triggers và scripts chứa **order_status** phải được điều chỉnh riêng.
+JPQL queries continue using **o.status**. Native SQL queries, database views, reports, triggers, and scripts referencing **order_status** must be updated separately.
 
-### 3.5. Tên cột cũng xuất hiện trong Index/UNIQUE
+### 3.5. Column names also appear in Index/UNIQUE
 
 ~~~java
 @Table(
@@ -350,29 +350,29 @@ Các JPQL queries vẫn dùng **o.status**. Những native SQL queries, database
 )
 ~~~
 
-**customer_id, order_status** là tên SQL columns. Nếu nhập nhầm **customer, status** (tên Java fields), DDL generation có thể tạo SQL không hợp lệ hoặc trỏ sai columns.
+**customer_id, order_status** are SQL column names. Mistakenly entering **customer, status** (Java field names) can produce invalid DDL or target the wrong columns.
 
-### 3.6. @Column(table=...) cho secondary table
+### 3.6. @Column(table=...) for secondary tables
 
-Khi thuộc tính được lưu ở một secondary table đã khai báo, @Column có thể chỉ định table chứa column:
+When an attribute is stored in a declared secondary table, `@Column` specifies which table holds the column:
 
 ~~~java
 @Column(name = "notes", table = "order_details")
 private String notes;
 ~~~
 
-Điều này **khác** với property table name của @Table: nó lựa chọn bảng thứ cấp cho column, và cần mapping @SecondaryTable phù hợp. Ví dụ đầy đủ ở phần sau.
+This **differs** from the `name` property of `@Table`: it selects the secondary table for the column and requires a matching `@SecondaryTable` mapping. A full example appears later.
 
-## 4. Catalog và schema: hai khái niệm dễ bị nhầm
+## 4. Catalog and Schema: Two Easily Confused Concepts
 
-### 4.1. Phân cấp tên mang tính khái niệm
+### 4.1. Conceptual naming hierarchy
 
-Một mô hình tổng quát:
+A general model:
 
 ~~~text
 Database server / cluster
        |
-       +-- Catalog (tùy DBMS)
+       +-- Catalog (DBMS-dependent)
               |
               +-- Schema
                      |
@@ -381,18 +381,18 @@ Database server / cluster
                             +-- Column
 ~~~
 
-Không phải mọi SQL dialect sử dụng đúng hệ phân cấp hoặc cú pháp này. Có hệ xem catalog và database là gần tương đương; có hệ tập trung vào user-owned schema.
+Not every SQL dialect follows this exact hierarchy or syntax. Some treat catalog and database as roughly equivalent; others emphasize user-owned schemas.
 
 ### 4.2. PostgreSQL
 
-Trong PostgreSQL:
-- Connection thường chọn **một database**.
-- Database chứa nhiều schemas, ví dụ **public**, **sales**, **audit**.
-- Bảng có thể được tham chiếu bằng **schema.table**, ví dụ **sales.purchase_orders**.
-- **search_path** ảnh hưởng cách tìm table khi không ghi schema.
-- Không thể dùng catalog qualification như một cách truy vấn tùy ý tới một database PostgreSQL khác trên cùng connection.
+In PostgreSQL:
+- A connection typically selects **one database**.
+- A database holds multiple schemas, e.g., **public**, **sales**, **audit**.
+- Tables can be referenced as **schema.table**, e.g., **sales.purchase_orders**.
+- **search_path** governs unqualified table lookup.
+- Catalog qualification cannot be used to arbitrarily query across different PostgreSQL databases on the same connection.
 
-Ví dụ:
+Example:
 
 ~~~sql
 CREATE SCHEMA IF NOT EXISTS sales;
@@ -406,65 +406,65 @@ SELECT order_id
 FROM sales.purchase_orders;
 ~~~
 
-Với PostgreSQL, nhiều ứng dụng chỉ cần @Table(schema="sales"), **không nhất thiết cần đặt catalog**.
+With PostgreSQL, many applications only need `@Table(schema="sales")` and **do not need to set catalog**.
 
 ### 4.3. SQL Server
 
-Trong SQL Server, cú pháp thường gặp:
+In SQL Server, common syntax is:
 
 ~~~sql
 SELECT order_id
 FROM SalesDb.sales.purchase_orders;
 ~~~
 
-Trong ví dụ:
-- **SalesDb** là database/catalog;
-- **sales** là schema;
-- **purchase_orders** là table.
+In this example:
+- **SalesDb** is the database/catalog;
+- **sales** is the schema;
+- **purchase_orders** is the table.
 
-Default schema thường liên quan DB user/role và không nên mặc định luôn là dbo trong mọi tài khoản. Quyền đọc/ghi có thể khác nhau theo database/schema/table.
+Default schemas are tied to DB users/roles and should not be assumed to always be `dbo` for every account. Read/write permissions can differ per database, schema, or table.
 
-### 4.4. MySQL và MariaDB
+### 4.4. MySQL and MariaDB
 
-Trong MySQL, **database** và **schema** thường gần đồng nghĩa trong tên SQL:
+In MySQL, **database** and **schema** are nearly synonymous in SQL naming:
 
 ~~~sql
 SELECT order_id
 FROM sales_db.purchase_orders;
 ~~~
 
-Chỉ thấy một thành phần namespace trước table không có nghĩa hệ đang triển khai một schema bên trong catalog theo cách PostgreSQL.
+Seeing a single namespace component before the table name does not imply a nested schema inside a catalog in the PostgreSQL sense.
 
-Provider/JDBC có thể biểu diễn **database** qua catalog metadata, nhưng việc kết hợp @Table(schema=..., catalog=...) cần kiểm tra dialect và driver.
+Providers/JDBC may represent a **database** through catalog metadata, so combining `@Table(schema=..., catalog=...)` requires verifying the dialect and driver.
 
 ### 4.5. Oracle Database
 
-Oracle dùng **schema** gắn với database user/owner trong cách đặt tên object:
+Oracle ties **schema** to the database user/owner in object naming:
 
 ~~~sql
 SELECT order_id
 FROM SALES.PURCHASE_ORDERS;
 ~~~
 
-Nhiều object names không được quote sẽ được Oracle xử lý theo quy tắc chữ hoa. Catalog trong JPA/JDBC không nên bị coi là một database qualifier có thể sử dụng tương tự SQL Server ba phần.
+Unquoted object names are generally folded to uppercase by Oracle. Catalog in JPA/JDBC should not be assumed to act as a three-part cross-database qualifier like SQL Server.
 
-### 4.6. Bảng so sánh
+### 4.6. Comparison table
 
-| DBMS | Namespace thường gặp | Ví dụ SQL | Lưu ý |
+| DBMS | Typical Namespace | SQL Example | Notes |
 |---|---|---|---|
-| PostgreSQL | database + schema | sales.purchase_orders | search_path; catalog không dùng để cross-DB tùy ý |
-| SQL Server | database/catalog + schema | SalesDb.sales.purchase_orders | multi-part names, default schema, quyền |
-| MySQL | database/schema gần đồng nghĩa | sales_db.purchase_orders | Cách provider ánh xạ catalog/schema cần kiểm tra |
-| Oracle | owner/schema | SALES.PURCHASE_ORDERS | Chữ hoa thường gặp khi không quote |
-| H2/test DB | Tùy mode/cấu hình | PUBLIC.PURCHASE_ORDERS | Không suy ra production dialect |
+| PostgreSQL | database + schema | sales.purchase_orders | `search_path`; catalog not for arbitrary cross-DB queries |
+| SQL Server | database/catalog + schema | SalesDb.sales.purchase_orders | Multi-part names, default schema, permissions |
+| MySQL | database/schema nearly synonymous | sales_db.purchase_orders | Verify how provider maps catalog/schema |
+| Oracle | owner/schema | SALES.PURCHASE_ORDERS | Uppercase folding when unquoted |
+| H2/test DB | Mode/config-dependent | PUBLIC.PURCHASE_ORDERS | Do not extrapolate production dialect |
 
-**Kết luận:** @Table(catalog=...) và @Table(schema=...) là metadata có ý nghĩa, nhưng **SQL cụ thể và mức hỗ trợ phụ thuộc database/provider**.
+**Conclusion:** `@Table(catalog=...)` and `@Table(schema=...)` are meaningful metadata, yet **exact SQL generation and support depend on the database and provider**.
 
-## 5. Default schema và default catalog tác động thế nào?
+## 5. How Do Default Schema and Default Catalog Affect Behavior?
 
-### 5.1. Không ghi schema không đồng nghĩa bảng nằm trong public
+### 5.1. Omitting schema does not mean the table lives in public
 
-Với PostgreSQL:
+On PostgreSQL:
 
 ~~~java
 @Entity
@@ -474,21 +474,21 @@ public class PurchaseOrder {
 }
 ~~~
 
-Provider có thể phát SQL không có schema:
+The provider may emit unqualified SQL:
 
 ~~~sql
 SELECT ... FROM purchase_orders ...
 ~~~
 
-Database sẽ tìm bảng theo **search_path** của connection. Nếu search_path là **sales, public**, bảng **sales.purchase_orders** có thể được chọn trước **public.purchase_orders**.
+The database resolves the table using the connection's **search_path**. If `search_path` is **sales, public**, **sales.purchase_orders** may be resolved before **public.purchase_orders**.
 
-Ngược lại, nếu connection dùng search_path **public**, query có thể:
-- Không tìm thấy bảng; hoặc
-- Tìm thấy bảng cùng tên ở public, nhưng đó **không phải bảng muốn truy cập**.
+Conversely, if the connection uses `search_path` **public**, the query may:
+- Fail to find the table; or
+- Find an identically named table in `public`, which is **not the intended table**.
 
-### 5.2. search_path là cấu hình session, không phải thuộc tính Java
+### 5.2. search_path is session configuration, not a Java attribute
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 SHOW search_path;
@@ -499,45 +499,45 @@ SELECT order_id
 FROM purchase_orders;
 ~~~
 
-Phần SQL trên có thể tìm **sales.purchase_orders** tùy các schemas/tables thực sự tồn tại. Nếu dùng application connection pool, việc sửa **session search_path** cần lifecycle management để không rò cấu hình sang request khác.
+This SQL resolves **sales.purchase_orders** depending on which schemas and tables actually exist. With connection pools, modifying **session search_path** requires proper lifecycle cleanup so settings do not leak into subsequent requests.
 
-### 5.3. Default schema của Hibernate
+### 5.3. Hibernate default schema
 
-Hibernate có các cấu hình provider-specific, thường gặp:
+Hibernate offers provider-specific settings, commonly:
 
 ~~~properties
 hibernate.default_schema=sales
 ~~~
 
-Với Spring Boot có thể được chuyển qua property namespace:
+In Spring Boot, this can be passed via property namespace:
 
 ~~~properties
 spring.jpa.properties.hibernate.default_schema=sales
 ~~~
 
-Vì đây là **cấu hình Hibernate**, không phải annotation/setting portable của mọi JPA provider, cần kiểm tra phiên bản, dialect và cách provider dùng default schema trong SQL/DDL/metadata.
+Because this is a **Hibernate configuration** and not a portable setting across every JPA provider, verify the version, dialect, and how the provider applies `default_schema` in SQL, DDL, and metadata.
 
-### 5.4. Default catalog cũng phụ thuộc provider/dialect
+### 5.4. Default catalog also depends on provider/dialect
 
-Một cấu hình Hibernate thường gặp:
+A common Hibernate setting:
 
 ~~~properties
 hibernate.default_catalog=SalesDb
 ~~~
 
-Không dùng tùy tiện **SalesDb** như default catalog khi deploy PostgreSQL, vì catalog/database semantics khác SQL Server. Dự án nên xác định rõ DBMS và tránh hard-code một namespace không cần thiết.
+Do not arbitrarily leave **SalesDb** as a default catalog when deploying on PostgreSQL, because catalog/database semantics differ from SQL Server. Explicitly target the chosen DBMS and avoid unnecessary hard-coded namespaces.
 
-### 5.5. Tên được đặt rõ trong @Table và cấu hình mặc định
+### 5.5. Explicit names in @Table vs default configuration
 
 ~~~java
 @Table(name = "purchase_orders", schema = "sales")
 ~~~
 
-biểu diễn schema tường minh. Khi có cả explicit metadata và default schema, cần kiểm tra **effective mapping** mà provider sinh ra. Đừng cho rằng default schema sẽ luôn override explicit schema hoặc rằng SQL không bao giờ có qualification.
+expresses an explicit schema. When both explicit metadata and a default schema exist, check the **effective mapping** produced by the provider. Do not assume a default schema always overrides an explicit schema or that SQL will never include qualification.
 
-### 5.6. JDBC connection có current catalog/schema
+### 5.6. JDBC connections hold current catalog/schema
 
-JDBC cung cấp các khả năng như:
+JDBC exposes calls such as:
 
 ~~~java
 Connection connection = dataSource.getConnection();
@@ -550,27 +550,27 @@ try {
 }
 ~~~
 
-Kết quả phụ thuộc driver/DB và có thể là null. **getSchema()** không bắt buộc phản ánh toàn bộ PostgreSQL search_path; nó là JDBC API metadata/state, không phải mô tả portable của thứ tự tìm bảng trong mọi dialect.
+Results depend on the driver/DB and may be `null`. **`getSchema()`** does not necessarily reflect the full PostgreSQL `search_path`; it is JDBC state/metadata rather than a portable description of table resolution order across every dialect.
 
-### 5.7. Tên namespace ảnh hưởng quyền
+### 5.7. Namespace names affect permissions
 
-Giả sử role chỉ có quyền với **sales.purchase_orders**:
+Suppose a role only holds privileges on **sales.purchase_orders**:
 
 ~~~sql
 SELECT ... FROM sales.purchase_orders;
 ~~~
 
-Nếu ứng dụng đổi default schema sang **audit** hoặc dùng role không có quyền USAGE/SELECT phù hợp, query có thể bị từ chối dù bảng sales vẫn tồn tại.
+If the application changes the default schema to **audit** or uses a role lacking `USAGE`/`SELECT` permissions, the query may be denied even though the `sales` table still exists.
 
-**Object tồn tại** và **connection có quyền dùng object** là hai điều kiện khác nhau. Khi gặp lỗi truy vấn, đừng tự động đổi @Table name nếu nguyên nhân là database authorization.
+**Object existence** and **connection permission on that object** are two separate requirements. When a query fails, do not blindly alter `@Table` names if the root cause is database authorization.
 
-## 6. Chữ hoa/chữ thường, quoted identifiers và từ khóa SQL
+## 6. Case Sensitivity, Quoted Identifiers, and SQL Keywords
 
-Cùng một chuỗi Java có thể được database hiểu khác nhau khi **identifier** có hoặc không được quote.
+The same Java string may be interpreted differently by the database depending on whether an **identifier** is quoted or unquoted.
 
-### 6.1. Unquoted và quoted names trong PostgreSQL
+### 6.1. Unquoted vs quoted names in PostgreSQL
 
-PostgreSQL thường gấp unquoted identifiers về chữ thường:
+PostgreSQL folds unquoted identifiers to lowercase:
 
 ~~~sql
 CREATE TABLE SalesOrders (
@@ -578,9 +578,9 @@ CREATE TABLE SalesOrders (
 );
 ~~~
 
-Table thực tế mang tên **salesorders** và column **orderid** theo cách PostgreSQL xử lý unquoted names.
+The resulting table is actually named **salesorders** with column **orderid** under PostgreSQL's unquoted identifier rules.
 
-Trong khi:
+Whereas:
 
 ~~~sql
 CREATE TABLE "SalesOrders" (
@@ -588,31 +588,31 @@ CREATE TABLE "SalesOrders" (
 );
 ~~~
 
-tạo identifiers có chữ hoa/chữ thường phân biệt theo dấu nháy. Sau đó query:
+creates case-sensitive identifiers due to double quotes. Subsequent queries:
 
 ~~~sql
 SELECT "OrderId"
 FROM "SalesOrders";
 ~~~
 
-không tương đương với:
+are not equivalent to:
 
 ~~~sql
 SELECT OrderId
 FROM SalesOrders;
 ~~~
 
-nếu chỉ bảng quoted mixed-case tồn tại.
+if only the quoted mixed-case table exists.
 
-### 6.2. Oracle có quy tắc folding khác
+### 6.2. Oracle has different case folding rules
 
-Nhiều unquoted identifiers trong Oracle được xử lý thành chữ hoa, còn quoted identifiers giữ nguyên cách viết. Vì vậy việc dùng quoted identifiers kiểu camelCase có thể khiến migration/SQL clients phải quote liên tục.
+Unquoted identifiers in Oracle are folded to uppercase, while quoted identifiers preserve exact casing. Using quoted mixed-case camelCase identifiers forces migrations and SQL clients to quote consistently.
 
-**Không khẳng định** PostgreSQL, Oracle, SQL Server và MySQL có một quy tắc case sensitivity duy nhất.
+**Never assume** PostgreSQL, Oracle, SQL Server, and MySQL share one universal case-sensitivity rule.
 
 ### 6.3. Reserved words
 
-Một entity có bảng tên SQL **order** hoặc cột tên **user** có thể va chạm keywords/chức năng đặc biệt của database.
+An entity mapped to SQL table **order** or column **user** can collide with database reserved keywords or built-in functions.
 
 ~~~java
 @Entity
@@ -622,13 +622,13 @@ public class Order {
 }
 ~~~
 
-Nếu DB coi ORDER là reserved word, provider có thể sinh SQL lỗi khi identifier không được quote.
+If the DB treats `ORDER` as a reserved word, the provider can generate failing SQL when the identifier is unquoted.
 
-Chiến lược thường đơn giản nhất: chọn tên không xung đột, ví dụ **purchase_orders**, **account_users** thay vì order/user.
+The simplest strategy is usually picking non-colliding names, such as **purchase_orders** and **account_users** instead of `order`/`user`.
 
-### 6.4. Quoting trong metadata
+### 6.4. Quoting in metadata
 
-Cách đặt quoted identifiers ở mapping là **phụ thuộc cú pháp mà JPA/provider chấp nhận** và quy tắc dialect. Ví dụ dùng double quote làm tên:
+How quoted identifiers are expressed in mapping metadata **depends on the syntax accepted by the JPA provider** and dialect rules. For example, embedding double quotes in the name:
 
 ~~~java
 @Table(name = "\"SalesOrders\"")
@@ -637,49 +637,49 @@ public class SalesOrder {
 }
 ~~~
 
-Phải kiểm tra exact SQL thực tế do provider sinh và cách database hiểu tên. Một số provider hỗ trợ cú pháp/backticks/setting global identifier quoting riêng.
+Check the exact SQL generated by the provider and how the database resolves the name. Some providers support specific quoting syntax, backticks, or global identifier quoting flags.
 
-Không trộn Java string escaping với SQL identifier escaping: Java chuỗi "\"SalesOrders\"" chứa dấu quote thực, không phải tên table không-quoted SalesOrders.
+Do not confuse Java string escaping with SQL identifier escaping: the Java string `"\"SalesOrders\""` holds literal quote characters, rather than an unquoted table name `SalesOrders`.
 
-### 6.5. Ưu và nhược của quoting
+### 6.5. Pros and cons of quoting
 
-| Cách đặt tên | Ưu điểm | Rủi ro |
+| Naming Style | Pros | Risks |
 |---|---|---|
-| lower_snake_case, unquoted | Thường dễ dùng trên PostgreSQL, phù hợp SQL scripts | Phụ thuộc naming strategy nếu Java camelCase |
-| UPPERCASE unquoted | Phổ biến ở một số schema Oracle | Khác khi chuyển DB |
-| CamelCase quoted | Giữ chính xác chữ hoa/chữ thường | SQL phải quote nhất quán |
-| Tên trùng keyword quoted | Có thể dùng tên bắt buộc | Query/migration/tools phải luôn quote |
-| Tên không trùng keyword | Ít phải quote | Đôi khi cần migration legacy schema |
+| lower_snake_case, unquoted | Ergonomic on PostgreSQL, friendly for SQL scripts | Depends on naming strategy when Java uses camelCase |
+| UPPERCASE unquoted | Common in some Oracle schemas | Differences when switching DBs |
+| Quoted CamelCase | Preserves exact casing | All SQL must quote consistently |
+| Quoted reserved word | Allows mandatory legacy names | Queries/migrations/tools must always quote |
+| Non-keyword names | Rarely requires quoting | Sometimes requires migrating legacy schemas |
 
-**Khuyến nghị kỹ thuật:** Khi thiết kế schema mới, ưu tiên một quy ước đơn giản, nhất quán, không trùng reserved words; chỉ dùng quoted mixed-case khi tương thích với một schema legacy hoặc có yêu cầu rõ.
+**Engineering recommendation:** For new schemas, prefer a simple, consistent convention avoiding reserved words; use quoted mixed-case only for legacy compatibility or explicit requirements.
 
-### 6.6. Giới hạn độ dài identifier
+### 6.6. Identifier length limits
 
-Database thường giới hạn độ dài tên bảng/cột/index/constraint. Quy tắc tính byte/ký tự và mức giới hạn khác nhau; một tên như **uk_tenant_products_historical_external_reference_identifier** có thể bị cắt hoặc từ chối tùy DB.
+Databases enforce maximum byte/character limits on table, column, index, and constraint names. Rules and limits vary; a name like **uk_tenant_products_historical_external_reference_identifier** may be truncated or rejected depending on the DB.
 
-Nếu nhiều constraints có tên dài và bị truncate thành giống nhau, migration có thể thất bại hoặc khó debug. Nên dùng naming convention với prefix ngắn và uniqueness có chủ đích.
+If multiple long constraint names truncate to identical prefixes, migrations can fail or become difficult to debug. Use short, meaningful prefixes and intentional uniqueness.
 
-### 6.7. Identifier không phải dữ liệu bind parameter
+### 6.7. Identifiers are not bind parameter values
 
-Có thể bind **giá trị**:
+You can bind **values**:
 
 ~~~java
 query.setParameter("status", "PAID");
 ~~~
 
-Nhưng không thể dùng JPQL/JDBC parameter bình thường để bind **schema/table/column identifiers** kiểu:
+However, you cannot use ordinary JPQL/JDBC bind parameters for **schema/table/column identifiers** like:
 
 ~~~sql
 SELECT * FROM :schema.:table
 ~~~
 
-Các identifiers phải được xác định qua mapping/SQL generation hoặc các cơ chế driver/dialect riêng. Nếu cần chọn tenant schema động, phải dùng **cơ chế multi-tenancy an toàn**, không nối trực tiếp input HTTP vào SQL.
+Identifiers must be resolved through mappings, SQL generation, or safe driver/dialect mechanisms. When selecting tenant schemas dynamically, use a **secure multi-tenancy mechanism**, never raw concatenation of HTTP input into SQL.
 
-## 7. Implicit naming và physical naming strategy
+## 7. Implicit Naming and Physical Naming Strategies
 
-### 7.1. Default JPA mapping không phải một chính sách snake_case portable
+### 7.1. Default JPA mapping is not a portable snake_case policy
 
-Nếu không chỉ định:
+When left unspecified:
 
 ~~~java
 @Entity
@@ -691,49 +691,49 @@ public class PurchaseOrder {
 }
 ~~~
 
-naming mặc định và SQL thực tế có thể khác giữa:
-- Provider;
-- Phiên bản provider;
-- Spring Boot configuration;
-- Database dialect;
-- Physical naming strategy;
-- Cách database xử lý identifier case.
+the default names and actual SQL can vary across:
+- Providers;
+- Provider versions;
+- Spring Boot configurations;
+- Database dialects;
+- Physical naming strategies;
+- Database identifier case folding.
 
-Đừng viết migration với **created_at** chỉ vì Java có createdAt mà chưa xác định actual naming rule.
+Do not write a migration with **created_at** purely because Java has `createdAt` without verifying the active naming rule.
 
-### 7.2. Implicit naming strategy là gì?
+### 7.2. What is an implicit naming strategy?
 
-Trong Hibernate, implicit naming strategy định hình **logical name** khi mapping không khai báo tên rõ. Ví dụ entity PurchaseOrder không có @Table name, property createdAt không có @Column name.
+In Hibernate, the implicit naming strategy determines the **logical name** when mappings omit an explicit name—for instance, entity `PurchaseOrder` without `@Table(name=...)` or property `createdAt` without `@Column(name=...)`.
 
-### 7.3. Physical naming strategy là gì?
+### 7.3. What is a physical naming strategy?
 
-Physical naming strategy trong Hibernate chuyển logical identifiers sang **physical database identifiers**. Một strategy có thể chuyển:
-- PurchaseOrder → purchase_order;
-- createdAt → created_at;
-- customerID → customer_id, tùy thuật toán.
+In Hibernate, the physical naming strategy translates logical identifiers into **physical database identifiers**. A strategy may convert:
+- `PurchaseOrder` → `purchase_order`;
+- `createdAt` → `created_at`;
+- `customerID` → `customer_id`, depending on the algorithm.
 
-Đây là behavior của Hibernate/configuration cụ thể, không phải phần của tên @Column theo mọi implementation JPA.
+This is behavior of Hibernate and its specific configuration, not part of `@Column` semantics mandated across every JPA implementation.
 
-### 7.4. Vì sao hai strategy dễ làm schema lệch?
+### 7.4. Why can these strategies cause schema drift?
 
-Một project từng chạy Hibernate với strategy tạo snake_case. Khi thay framework/provider configuration, SQL có thể chuyển từ **order_status** sang **orderStatus** hoặc ngược lại.
+Suppose a project ran Hibernate with a strategy generating `snake_case`. When framework or provider configuration changes, SQL may shift from **order_status** to **orderStatus** or vice versa.
 
-Nếu migration vẫn dùng bảng/cột cũ, sẽ có lỗi ở startup/first query. Không thay naming strategy mà không kiểm tra metadata và SQL generated.
+If migrations still expect the old table/column names, failures occur at startup or on the first query. Never alter naming strategies without verifying effective metadata and generated SQL.
 
-### 7.5. Explicit names có được physical strategy biến đổi không?
+### 7.5. Can physical strategies transform explicit names?
 
-Tùy provider và physical naming strategy, **tên tường minh** trong annotations có thể vẫn được đưa qua giai đoạn physical naming. Vì thế:
+Depending on the provider and physical naming strategy, even **explicit names** in annotations may still pass through the physical naming step. Therefore:
 
 ~~~java
 @Column(name = "OrderStatus")
 private String status;
 ~~~
 
-không nên bị hiểu là cam kết vật lý luôn chính xác **OrderStatus** trên mọi Hibernate configuration. Kiểm tra generated SQL và quoting behavior. Nếu cần giữ tên legacy case-sensitive, thiết kế quoting/naming strategy tương thích.
+should not be taken as a guarantee that every Hibernate setup emits exact **OrderStatus**. Check generated SQL and quoting behavior. If exact legacy case-sensitive names are required, configure compatible quoting or naming strategies.
 
-### 7.6. Đặt tên tường minh cho schema legacy
+### 7.6. Use explicit names for legacy schemas
 
-Khi database đã tồn tại:
+When integrating with an existing database:
 
 ~~~java
 @Table(name = "legacy_ord_hdr", schema = "legacy_sales")
@@ -748,24 +748,24 @@ public class PurchaseOrder {
 }
 ~~~
 
-thường dễ kiểm soát hơn việc dựa vào implicit naming strategy để suy ra các abbreviations như **ord_hdr_id** và **ord_sts_cd**.
+is far easier to control than relying on implicit naming strategies to guess abbreviations like **ord_hdr_id** and **ord_sts_cd**.
 
-### 7.7. Quy trình đổi naming strategy
+### 7.7. Process for changing a naming strategy
 
-Khi cần đổi quy ước:
-1. Liệt kê entity/table mappings đang dùng trong deployment;
-2. Xác định mọi implicit columns và relationships;
-3. Mô tả tên SQL cũ và mới;
-4. Thiết kế migration/compatibility strategy;
-5. Kiểm tra SQL/DDL trên DB mục tiêu;
-6. Kiểm tra native SQL và views/procedures dùng tên cũ;
-7. Chuyển ứng dụng theo trình tự deploy an toàn.
+When migrating conventions:
+1. Inventory active entity/table mappings in deployment;
+2. Identify all implicit columns and relationships;
+3. Map old vs new SQL names;
+4. Design a migration and compatibility strategy;
+5. Verify SQL/DDL on the target database;
+6. Audit native SQL, views, and procedures referencing old names;
+7. Roll out the application in a safe sequence.
 
-Đừng chỉ thay class strategy rồi hy vọng ORM tự tìm đúng bảng production.
+Do not just swap a strategy class hoping the ORM magically finds existing production tables.
 
-## 8. @JoinColumn: tên khóa ngoại và referenced column
+## 8. @JoinColumn: Foreign Key Names and Referenced Columns
 
-Giả sử Order trỏ tới Customer qua cột SQL **customer_id**.
+Suppose `Order` references `Customer` via SQL column **customer_id**.
 
 ~~~java
 @Entity
@@ -801,17 +801,17 @@ public class PurchaseOrder {
 }
 ~~~
 
-### 8.1. name là cột FK phía owning table
+### 8.1. name is the FK column on the owning table
 
-**@JoinColumn(name="customer_id")** là cột của bảng **purchase_orders** đang chứa foreign key, không phải tên Java property customer.
+**@JoinColumn(name="customer_id")** specifies the column on **purchase_orders** storing the foreign key, not the Java property name `customer`.
 
-### 8.2. referencedColumnName là cột phía referenced table
+### 8.2. referencedColumnName is the column on the referenced table
 
-**referencedColumnName="customer_id"** trỏ tới column trong **customers**. Nếu Customer.id thực sự ánh xạ @Column(name="customer_id"), thì có thể dùng default referenced primary key behavior khi phù hợp, không nhất thiết viết nó ở mọi relationship.
+**referencedColumnName="customer_id"** points to the column in **customers**. If `Customer.id` maps `@Column(name="customer_id")`, default primary key referencing behavior can be used where appropriate instead of specifying it on every relationship.
 
-**Không dùng tên Java id** trong referencedColumnName nếu cột vật lý được đặt là customer_id, trừ khi mapping/provider định nghĩa trường hợp khác.
+**Do not enter Java name `id`** in `referencedColumnName` when the physical column is `customer_id`, unless mapping/provider rules specifically require otherwise.
 
-### 8.3. Tên FK constraint là chuyện khác với tên FK column
+### 8.3. FK constraint name is separate from FK column name
 
 ~~~java
 @JoinColumn(
@@ -820,19 +820,19 @@ public class PurchaseOrder {
 )
 ~~~
 
-- **customer_id:** SQL column trong orders;
-- **fk_order_customer:** tên database FOREIGN KEY constraint;
+- **customer_id:** SQL column in orders;
+- **fk_order_customer:** database `FOREIGN KEY` constraint name;
 - **customer:** Java relationship field.
 
-Ba tên độc lập. Đổi tên FK constraint không đồng nghĩa đổi tên column.
+These three names are independent. Renaming an FK constraint does not rename the column.
 
-### 8.4. @JoinColumn không tự sửa bảng đã tạo
+### 8.4. @JoinColumn does not modify existing tables automatically
 
-Nếu bảng production thiếu column customer_id hoặc FK constraint, thêm @JoinColumn không đảm bảo migration sẽ tự áp đúng thay đổi. DB cần DDL tương ứng.
+If a production table lacks `customer_id` or the FK constraint, adding `@JoinColumn` does not ensure migrations automatically apply the change. Proper DDL is required.
 
-### 8.5. @JoinColumns khi khóa kép
+### 8.5. @JoinColumns for composite keys
 
-Nếu Customer có primary key phức hợp gồm tenant_id và customer_number, relationship có thể cần nhiều join columns:
+If `Customer` has a composite primary key consisting of `tenant_id` and `customer_number`, the relationship requires multiple join columns:
 
 ~~~java
 @ManyToOne
@@ -849,28 +849,28 @@ Nếu Customer có primary key phức hợp gồm tenant_id và customer_number,
 private Customer customer;
 ~~~
 
-Mapping này cần Customer composite ID hợp lệ (ví dụ @EmbeddedId) và cặp columns trong DB tương ứng. **Thứ tự/cặp referenced columns phải chính xác**; nếu trỏ nhầm tenant_id, có nguy cơ liên kết cross-tenant hoặc SQL lỗi.
+This mapping requires a valid `Customer` composite ID (e.g., `@EmbeddedId`) and matching DB columns. **The order and pairing of referenced columns must be exact**; misaligning `tenant_id` risks cross-tenant associations or SQL errors.
 
-### 8.6. @OneToMany(mappedBy) và tên SQL
+### 8.6. @OneToMany(mappedBy) and SQL names
 
 ~~~java
 @OneToMany(mappedBy = "customer")
 private List<PurchaseOrder> orders;
 ~~~
 
-**mappedBy="customer"** là **tên Java relationship property ở PurchaseOrder**, không phải SQL column customer_id. Nếu đổi PurchaseOrder.customer → buyer nhưng chưa đổi mappedBy, mapping có thể fail startup.
+**mappedBy="customer"** refers to the **Java relationship property on `PurchaseOrder`**, not the SQL column `customer_id`. Refactoring `PurchaseOrder.customer` → `buyer` without updating `mappedBy` can cause startup failure.
 
-### 8.7. @PrimaryKeyJoinColumn và joined inheritance
+### 8.7. @PrimaryKeyJoinColumn and joined inheritance
 
-Các chiến lược như **@Inheritance(strategy = JOINED)** hoặc @SecondaryTable có thể dùng @PrimaryKeyJoinColumn để chỉ rõ names của cột khóa chính/khóa ngoại trong bảng phụ. Các names này ảnh hưởng join SQL và DDL, không tự được suy ra đúng nếu legacy schema sử dụng tên khác mặc định.
+Strategies such as **@Inheritance(strategy = JOINED)** or `@SecondaryTable` can use `@PrimaryKeyJoinColumn` to specify the primary/foreign key column names in secondary or subclass tables. These names govern join SQL and DDL, and are not automatically inferred correctly if legacy schemas deviate from defaults.
 
-## 9. @JoinTable: đặt tên bảng liên kết và các cột của quan hệ
+## 9. @JoinTable: Naming Link Tables and Relationship Columns
 
-Với một quan hệ many-to-many, JPA thường dùng **join table**. Nếu không khai báo tên tường minh, provider có thể tạo tên dựa trên hai entity và naming strategy. Trong legacy schema, default này thường không khớp.
+For a many-to-many relationship, JPA commonly uses a **join table**. When omitted, providers derive names from the two entities and active naming strategy—which often fails to match legacy schemas.
 
-Giả sử **Product** và **Tag** liên kết qua bảng **catalog.product_tags**.
+Suppose **Product** and **Tag** link through table **catalog.product_tags**.
 
-### 9.1. Ví dụ ManyToMany
+### 9.1. ManyToMany example
 
 ~~~java
 @Entity
@@ -918,9 +918,9 @@ public class Tag {
 }
 ~~~
 
-Đây là mapping minh họa; để biên dịch cần các imports Jakarta Persistence, java.util.Set/HashSet và constructors/accessors thích hợp.
+This is an illustrative mapping; compilation requires Jakarta Persistence imports, `java.util.Set`/`HashSet`, and appropriate constructors/accessors.
 
-### 9.2. DDL minh họa
+### 9.2. Illustrative DDL
 
 ~~~sql
 CREATE TABLE catalog.product_tags (
@@ -940,40 +940,40 @@ CREATE TABLE catalog.product_tags (
 );
 ~~~
 
-**@JoinTable(name="product_tags", schema="catalog")** ảnh hưởng bảng ở giữa; **joinColumns/inverseJoinColumns** điều khiển tên và hướng FK columns.
+**@JoinTable(name="product_tags", schema="catalog")** targets the link table; **joinColumns/inverseJoinColumns** govern FK column names and directions.
 
-### 9.3. Phân biệt owning side và inverse side
+### 9.3. Distinguish owning side from inverse side
 
-Nếu Tag khai báo quan hệ hai chiều:
+If `Tag` declares the bidirectional inverse side:
 
 ~~~java
 @ManyToMany(mappedBy = "tags")
 private Set<Product> products;
 ~~~
 
-**mappedBy="tags"** trỏ tới Java property Product.tags, không phải table product_tags. Tên table vật lý thuộc mapping ở owning side theo ví dụ.
+**mappedBy="tags"** references the Java property `Product.tags`, not the `product_tags` table. The physical table mapping belongs on the owning side in this example.
 
-### 9.4. Sai schema của join table
+### 9.4. Wrong join table schema
 
-Một lỗi phổ biến:
+A common bug:
 
 ~~~java
 @Table(name = "products", schema = "catalog")
 ~~~
 
-nhưng:
+paired with:
 
 ~~~java
 @JoinTable(name = "product_tags")
 ~~~
 
-không chỉ định schema, trong khi bảng thực tế là **catalog.product_tags**. Tùy default schema/provider, JPA có thể tìm **public.product_tags** hoặc schema khác.
+omitting `schema`, even though the real table is **catalog.product_tags**. Depending on default schema and provider, JPA may search **public.product_tags** or another schema.
 
-**Schema của entity table không nên được xem là bằng chứng mọi join table mặc nhiên ở cùng schema.** Hãy xác định default/explicit metadata và generated SQL.
+**An entity table's schema should not be assumed to automatically place every join table in the same schema.** Verify default/explicit metadata and generated SQL.
 
-### 9.5. Join table ở schema khác
+### 9.5. Join table in a different schema
 
-Có thể có bảng:
+Tables might reside as:
 
 ~~~text
 catalog.products
@@ -981,17 +981,17 @@ catalog.tags
 relations.product_tags
 ~~~
 
-Khi đó @JoinTable(schema="relations") giúp trỏ tới namespace khác. Tuy nhiên cross-schema foreign keys và privileges phụ thuộc DB. Người vận hành cần cấp quyền cho cả schema **relations** và referenced tables.
+Here `@JoinTable(schema="relations")` targets the separate namespace. Cross-schema foreign keys and privileges depend on the DB, so operators must grant permissions on both **relations** and the referenced tables.
 
-### 9.6. Khi join table thành entity riêng
+### 9.6. When a join table becomes its own entity
 
-Nếu product_tags có thêm **created_at**, **assigned_by**, **priority** hoặc trạng thái nghiệp vụ, nên cân nhắc ánh xạ **ProductTag** thành entity riêng với @Table(schema=..., name=...). Khi đó các join columns và entity names không còn chỉ là tự động @ManyToMany nữa.
+If `product_tags` gains **created_at**, **assigned_by**, **priority**, or business state, consider mapping **ProductTag** as its own entity with `@Table(schema=..., name=...)`. Join columns and entity names are then no longer handled implicitly by `@ManyToMany`.
 
-Thay đổi này đòi migration và API compatibility khi DB table đã được dùng bởi SQL writers khác.
+Such a shift requires migration planning and API compatibility if other SQL writers already use that table.
 
-## 10. @CollectionTable cho ElementCollection
+## 10. @CollectionTable for ElementCollection
 
-Một entity có danh sách các mã alias không nhất thiết ánh xạ alias thành entity riêng. JPA cho phép **@ElementCollection** lưu giá trị trong collection table.
+An entity holding a list of alias codes does not necessarily need aliases modeled as separate entities. JPA supports **@ElementCollection** stored in a collection table.
 
 ~~~java
 @Entity
@@ -1013,7 +1013,7 @@ public class Product {
 }
 ~~~
 
-SQL table tương ứng:
+Corresponding SQL table:
 
 ~~~sql
 CREATE TABLE catalog.product_aliases (
@@ -1026,20 +1026,20 @@ CREATE TABLE catalog.product_aliases (
 );
 ~~~
 
-### 10.1. Có hai tên cột khác nhau
+### 10.1. Two distinct column names
 
-- **product_id** từ @CollectionTable.joinColumns: FK trỏ tới Product.
-- **alias_name** từ @Column trên element collection: cột lưu String value.
+- **product_id** from `@CollectionTable.joinColumns`: FK pointing to `Product`.
+- **alias_name** from `@Column` on the element collection: column storing the `String` value.
 
-Không nhầm collection Java name **aliases** với SQL column alias_name.
+Do not confuse the Java collection field **aliases** with the SQL column `alias_name`.
 
-### 10.2. Default collection table naming có thể không khớp legacy
+### 10.2. Default collection table naming may miss legacy tables
 
-Nếu bỏ @CollectionTable, provider sẽ suy ra table name theo rules. Với schema legacy đã có **catalog.product_aliases**, đặt name/schema tường minh tránh phụ thuộc naming strategy.
+Omitting `@CollectionTable` causes the provider to derive table names from rules. When legacy schemas already have **catalog.product_aliases**, declaring `name` and `schema` explicitly avoids naming strategy surprises.
 
-### 10.3. @AttributeOverride trong Embeddable collection
+### 10.3. @AttributeOverride in Embeddable collections
 
-Khi @ElementCollection chứa embeddables, các @AttributeOverride có thể đổi tên cột của properties nhúng trong collection table.
+When `@ElementCollection` holds embeddables, `@AttributeOverride` can rename columns of embedded properties inside the collection table.
 
 ~~~java
 @Embeddable
@@ -1049,7 +1049,7 @@ public class Dimension {
 }
 ~~~
 
-Ví dụ dùng:
+Usage example:
 
 ~~~java
 @ElementCollection
@@ -1071,17 +1071,17 @@ Ví dụ dùng:
 private List<Dimension> dimensions = new ArrayList<>();
 ~~~
 
-**name="width"** trong AttributeOverride là Java embeddable property path; **@Column(name="dimension_width")** là SQL column. Mapping nhầm hai namespace dẫn tới lỗi tìm column hoặc ghi nhầm.
+**name="width"** in `AttributeOverride` is the Java embeddable property path; **@Column(name="dimension_width")** is the SQL column. Confusing the two namespaces causes column lookup errors or writes to the wrong column.
 
-## 11. @SecondaryTable và một entity trên nhiều bảng
+## 11. @SecondaryTable and Mapping One Entity Across Multiple Tables
 
-Đôi khi một entity logic được chia thành:
-- Bảng chính **sales.purchase_orders** chứa ID, customer_id, status;
-- Bảng phụ **sales.order_details** chứa note dài hoặc metadata bổ sung.
+Sometimes a single logical entity is split across:
+- Primary table **sales.purchase_orders** storing ID, `customer_id`, `status`;
+- Secondary table **sales.order_details** storing long notes or supplemental metadata.
 
-JPA hỗ trợ @SecondaryTable cho trường hợp này.
+JPA supports `@SecondaryTable` for this case.
 
-### 11.1. Mapping minh họa
+### 11.1. Illustrative mapping
 
 ~~~java
 @Entity
@@ -1111,9 +1111,9 @@ public class PurchaseOrder {
 }
 ~~~
 
-Ở đây Java class chỉ là **một entity** nhưng state của nó nằm ở hai SQL tables, được liên kết qua primary key.
+Here the Java class is **a single entity**, yet its state lives across two SQL tables joined by primary key.
 
-### 11.2. DDL minh họa
+### 11.2. Illustrative DDL
 
 ~~~sql
 CREATE TABLE sales.purchase_orders (
@@ -1131,25 +1131,25 @@ CREATE TABLE sales.order_details (
 );
 ~~~
 
-### 11.3. @Column(table=...) có thể ảnh hưởng nơi ghi dữ liệu
+### 11.3. @Column(table=...) determines where data is written
 
-Nếu quên **table="order_details"** cho internalNotes, provider có thể mặc định cột nằm ở primary table. Nếu DB chỉ có column đó ở secondary table, SQL sẽ lỗi. Ngược lại đặt sai secondary table name làm provider phát JOIN/INSERT/UPDATE tới bảng không tồn tại.
+Forgetting **table="order_details"** on `internalNotes` lets the provider assume the column belongs on the primary table. If the DB only has that column in the secondary table, SQL fails. Conversely, specifying a nonexistent secondary table name emits JOIN/INSERT/UPDATE targeting an invalid table.
 
-### 11.4. Các quy tắc schema/catalog vẫn áp cho secondary table
+### 11.4. Schema/catalog rules still apply to secondary tables
 
-@SecondaryTable có thể có schema/catalog riêng. Không mặc định vì @Table(schema="sales") mà mọi secondary table luôn ở sales trong mọi cấu hình.
+`@SecondaryTable` can declare its own `schema`/`catalog`. Do not assume `@Table(schema="sales")` puts every secondary table in `sales` under every configuration.
 
-### 11.5. @SecondaryTables khi có nhiều bảng phụ
+### 11.5. @SecondaryTables when multiple auxiliary tables exist
 
-Một entity có thể sử dụng nhiều secondary tables. Tên secondary tables phải đủ rõ để phân biệt @Column(table=...). Khi schema có những bảng phụ cùng tên ở nhiều namespaces, cần kiểm tra cách provider resolve tên table trong metadata và SQL qualification.
+An entity can declare multiple secondary tables. Secondary table names must unambiguously match `@Column(table=...)`. If similarly named auxiliary tables exist in multiple namespaces, verify how the provider resolves table names in metadata and SQL qualification.
 
-### 11.6. Secondary table khác OneToOne entity
+### 11.6. Secondary table differs from a OneToOne entity
 
-@SecondaryTable nói **một entity mapping qua nhiều tables**. @OneToOne nói **hai entity có identity/lifecycle riêng** được liên kết. Khi có hai bảng với quan hệ 1:1, không tự kết luận hai cách ánh xạ này tương đương về cascade, locking, versioning và semantics.
+`@SecondaryTable` maps **one entity across multiple tables**. `@OneToOne` links **two entities with independent identities and lifecycles**. Given two tables in a 1:1 relation, do not treat these two approaches as equivalent in cascade, locking, versioning, or semantics.
 
-## 12. Tên của sequences và table generators
+## 12. Sequence and Table Generator Names
 
-Khi primary key được sinh từ database, namespace của object cấp ID cũng quan trọng.
+When primary keys are database-generated, the namespace of the ID-generating object matters just as much.
 
 ### 12.1. Sequence generator
 
@@ -1168,9 +1168,9 @@ Khi primary key được sinh từ database, namespace của object cấp ID cũ
 private Long id;
 ~~~
 
-Một số thuộc tính/khả năng của generator khác nhau theo phiên bản Jakarta Persistence/provider. Ví dụ minh họa dùng các thành phần phổ biến: **generator name** trong Java metadata khác **SQL sequenceName**, và **schema** xác định namespace cho database sequence khi được hỗ trợ.
+Certain attributes and capabilities of generators vary across Jakarta Persistence and provider versions. This example uses common parts: the Java metadata **generator name** differs from **SQL sequenceName**, and **schema** identifies the database sequence namespace where supported.
 
-### 12.2. DDL PostgreSQL minh họa
+### 12.2. Illustrative PostgreSQL DDL
 
 ~~~sql
 CREATE SEQUENCE sales.purchase_order_seq
@@ -1178,25 +1178,25 @@ CREATE SEQUENCE sales.purchase_order_seq
     INCREMENT BY 50;
 ~~~
 
-**INCREMENT BY** trong SQL và **allocationSize** trong JPA cần tương thích với strategy/provider đang dùng. Không mặc định cứ allocationSize=50 thì mọi DB sequence DDL phải viết y hệt trong mọi phiên bản Hibernate; cần kiểm tra generator optimizer và migration.
+**INCREMENT BY** in SQL and **allocationSize** in JPA must be compatible with the active strategy and provider. Do not assume `allocationSize=50` implies identical DB sequence DDL across every Hibernate version; check the generator optimizer and migrations.
 
-### 12.3. Sequence không nằm ở schema của table một cách mặc nhiên
+### 12.3. Sequences do not automatically inherit the table's schema
 
-Một entity @Table(schema="sales") không bảo đảm sequence auto-generated mặc định cũng mang namespace sales nếu generator/provider config khác. Việc lookup sequence ở schema sai có thể khiến INSERT thất bại ngay cả khi SELECT trên bảng chính hoạt động.
+An entity with `@Table(schema="sales")` does not guarantee an auto-generated or default sequence uses namespace `sales` if generator/provider configs differ. Looking up a sequence in the wrong schema causes `INSERT` failures even when `SELECT` on the primary table works.
 
-### 12.4. TableGenerator cũng có namespace
+### 12.4. TableGenerator also has a namespace
 
-Một @TableGenerator dùng bảng lưu giá trị ID (ví dụ **sales.id_generators**) cũng cần table name/schema/catalog/column metadata đúng. Đây là **bảng phụ trợ để sinh khóa**, không phải bảng entity chính.
+A `@TableGenerator` using a table to hold ID values (e.g., **sales.id_generators**) likewise requires valid table name, schema, catalog, and column metadata. It is an **auxiliary ID generation table**, not the primary entity table.
 
-Nếu generator table không được deploy hoặc quyền không đủ, provider có thể không cấp được ID. Vấn đề không nằm ở @Table của entity dù exception xuất hiện khi persist.
+If the generator table is missing or lacks privileges, the provider fails to allocate IDs. The fault lies outside the entity's `@Table` even though the exception occurs on `persist`.
 
-### 12.5. Không lạm dụng fully qualified sequence name trong sequenceName
+### 12.5. Avoid cramming qualified names into sequenceName
 
-Một vài developers ghi sequenceName="sales.purchase_order_seq" đồng thời schema="sales". Tùy provider/dialect có thể tạo qualification lặp hoặc quoting khó đoán. Ưu tiên dùng metadata schema tách riêng khi provider hỗ trợ và kiểm tra generated SQL.
+Some developers put `sequenceName="sales.purchase_order_seq"` alongside `schema="sales"`. Depending on provider and dialect, that can cause double qualification or unexpected quoting. Prefer separating `schema` metadata where supported and verify generated SQL.
 
-## 13. @AttributeOverride, @AssociationOverride và tên nhúng
+## 13. @AttributeOverride, @AssociationOverride, and Embedded Names
 
-### 13.1. Embeddable dùng lại với tên cột khác
+### 13.1. Reusing an Embeddable with different column names
 
 ~~~java
 @Embeddable
@@ -1209,7 +1209,7 @@ public class Money {
 }
 ~~~
 
-Một Order có hai Money fields:
+An `Order` holds two `Money` fields:
 
 ~~~java
 @Embedded
@@ -1239,19 +1239,19 @@ private Money total;
 private Money shipping;
 ~~~
 
-Nếu không override phù hợp, hai embeddable properties có thể muốn ánh xạ đến cùng SQL columns **amount/currency**, gây mapping collision hoặc nhầm giá trị.
+Without proper overrides, both embeddable properties attempt to map to the same **amount/currency** SQL columns, causing mapping collisions or overwritten values.
 
-### 13.2. Java property paths và SQL column names
+### 13.2. Java property paths vs SQL column names
 
-Trong @AttributeOverride:
-- **name="amount"** là thuộc tính Java của embeddable;
-- **column = @Column(name="total_amount")** là cột vật lý.
+In `@AttributeOverride`:
+- **name="amount"** is the embeddable's Java property;
+- **column = @Column(name="total_amount")** is the physical column.
 
-Đối với nested embeddables, property path có thể gồm nhiều mức theo mapping, và cú pháp path/behavior phải theo provider/spec hỗ trợ.
+For nested embeddables, property paths span multiple levels per the mapping rules, and path syntax/behavior must match spec and provider support.
 
 ### 13.3. AssociationOverride
 
-Nếu một embeddable chứa association cần tham chiếu cột FK khác nhau khi được dùng nhiều lần, **@AssociationOverride** cho phép chỉ định join columns tương ứng.
+If an embeddable contains an association needing different FK columns across multiple uses, **@AssociationOverride** specifies the respective join columns.
 
 ~~~java
 @AssociationOverride(
@@ -1262,15 +1262,15 @@ Nếu một embeddable chứa association cần tham chiếu cột FK khác nhau
 )
 ~~~
 
-**contact** là Java property path, **billing_contact_id** là SQL FK column. Không đảo hai tên.
+**contact** is the Java property path, and **billing_contact_id** is the SQL FK column. Do not swap them.
 
-### 13.4. Chuyển tên embeddable không nhất thiết đổi DB
+### 13.4. Renaming an embeddable field does not necessarily change the DB
 
-Nếu Java refactor **total** thành **grandTotal**, nhưng @AttributeOverrides vẫn chỉ tới các physical columns cũ đúng cách, bảng DB không bắt buộc đổi tên. Ngược lại refactor Java property trong Money **amount → value** đòi cập nhật override paths, dù SQL column vẫn là total_amount.
+Refactoring Java field **total** to **grandTotal** while keeping `@AttributeOverrides` pointed at the same physical columns does not force a DB rename. Conversely, refactoring Java property **amount → value** inside `Money` requires updating override paths even if the SQL column remains `total_amount`.
 
-## 14. JPQL, Criteria API và native SQL chịu tác động khác nhau
+## 14. JPQL, Criteria API, and Native SQL Are Affected Differently
 
-### 14.1. JPQL đi qua entity metadata
+### 14.1. JPQL goes through entity metadata
 
 ~~~java
 List<PurchaseOrder> orders = em.createQuery(
@@ -1285,9 +1285,9 @@ List<PurchaseOrder> orders = em.createQuery(
 .getResultList();
 ~~~
 
-Provider dùng mapping @Entity/@Table/@Column để chuyển **PurchaseOrder.status** thành đúng SQL table/column. Nếu rename SQL column trong DB và cập nhật mapping đúng, JPQL có thể giữ nguyên.
+The provider uses `@Entity`/`@Table`/`@Column` mappings to translate **PurchaseOrder.status** into the right SQL table/column. Renaming an SQL column in the DB while updating the mapping lets JPQL remain unchanged.
 
-### 14.2. Criteria API dùng metamodel attributes
+### 14.2. Criteria API uses metamodel attributes
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1305,11 +1305,11 @@ List<PurchaseOrder> result =
     em.createQuery(cq).getResultList();
 ~~~
 
-**root.get("status")** là tên Java persistent attribute. Không thay bằng **"order_status"** trừ khi entity thực sự có property đó.
+**root.get("status")** is the Java persistent attribute name. Do not replace it with **"order_status"** unless the entity actually defines a property by that name.
 
-Với static JPA metamodel, có thể dùng typed attributes để giảm lỗi string refactor.
+With the static JPA metamodel, typed attributes reduce string refactoring mistakes.
 
-### 14.3. Native SQL dùng physical names
+### 14.3. Native SQL uses physical names
 
 ~~~java
 List<?> rows = em.createNativeQuery(
@@ -1323,22 +1323,22 @@ List<?> rows = em.createNativeQuery(
 .getResultList();
 ~~~
 
-Trong native SQL phải dùng đúng syntax/qualification của DB. @Column(name="order_status") **không tự rewrite một SQL string sai**.
+Native SQL must follow exact DB syntax and qualification. `@Column(name="order_status")` **does not rewrite an incorrect native SQL string**.
 
-### 14.4. Các chỗ dễ quên khi rename DB column
+### 14.4. Places easily missed when renaming a DB column
 
-Khi đổi **order_status → status_code**:
-- JPQL dùng o.status có thể giữ nguyên nếu mapping update;
-- Criteria root.get("status") có thể giữ nguyên;
-- Native SQL phải đổi order_status → status_code;
-- Views, reports, stored procedures, functions và triggers cần review;
-- Index/constraint definitions cần review;
-- DTO projection qua native SQL aliases có thể thay đổi;
-- Data migration/backfill có thể cần dual-column compatibility.
+When renaming **order_status → status_code**:
+- JPQL using `o.status` can stay unchanged if mappings update;
+- Criteria `root.get("status")` can stay unchanged;
+- Native SQL must change `order_status` → `status_code`;
+- Views, reports, stored procedures, functions, and triggers need review;
+- Index and constraint definitions need review;
+- DTO projections via native SQL aliases may change;
+- Data migrations/backfills may need dual-column compatibility.
 
-### 14.5. Native result mapping và aliases
+### 14.5. Native result mapping and aliases
 
-Nếu dùng SQL projection:
+When using SQL projections:
 
 ~~~sql
 SELECT o.order_id AS id,
@@ -1346,17 +1346,17 @@ SELECT o.order_id AS id,
 FROM sales.purchase_orders o;
 ~~~
 
-**AS id/status** là output aliases; chúng có thể được DTO/result mappings sử dụng và không đồng nghĩa với tên cột thật. Đừng nhầm alias của SELECT với @Column(name) khi chẩn đoán lỗi.
+**AS id/status** are output aliases; they may be consumed by DTO/result mappings and are not synonymous with real column names. Do not confuse a `SELECT` alias with `@Column(name)` when diagnosing failures.
 
-### 14.6. Tên schema/cột không được bind bằng :param
+### 14.6. Schema/column names cannot be bound via :param
 
-Trong JPQL hoặc native SQL, bind parameters đại diện **giá trị**, không phải table/column identifier. Dynamic SQL tự ghép raw user input vào schema/table name tạo nguy cơ SQL injection và truy cập cross-tenant. Cần định nghĩa allowlist/metadata/multi-tenancy strategy riêng.
+In JPQL or native SQL, bind parameters represent **values**, not table/column identifiers. Building dynamic SQL by concatenating raw user input into schema/table names introduces SQL injection and cross-tenant access risks. Use explicit allowlists, metadata, and multi-tenancy strategies instead.
 
-## 15. Tên vật lý tác động tới DDL, constraints và indexes
+## 15. Physical Names Impact DDL, Constraints, and Indexes
 
-Metadata JPA không chỉ giúp SELECT/UPDATE. Khi provider tạo schema, tên của **tables, columns, foreign keys, unique constraints và indexes** có thể xuất hiện trong DDL.
+JPA metadata does more than serve `SELECT`/`UPDATE`. When a provider generates schemas, names of **tables, columns, foreign keys, unique constraints, and indexes** appear in the DDL.
 
-### 15.1. Ví dụ metadata tổng hợp
+### 15.1. Combined metadata example
 
 ~~~java
 @Entity(name = "PurchaseOrder")
@@ -1400,9 +1400,9 @@ public class PurchaseOrder {
 }
 ~~~
 
-Đây là mapping minh họa; Customer phải được khai báo entity và imports tương ứng phải có. **Các tên physical identifiers** tại @UniqueConstraint, @Index, @JoinColumn khác với tên Java **externalReference/status/customer**.
+This is an illustrative mapping; `Customer` must be declared as an entity with matching imports. **Physical identifiers** in `@UniqueConstraint`, `@Index`, and `@JoinColumn` differ from Java names **externalReference/status/customer**.
 
-### 15.2. DDL tương ứng về mặt ý tưởng
+### 15.2. Conceptual corresponding DDL
 
 ~~~sql
 CREATE TABLE sales.purchase_orders (
@@ -1426,67 +1426,67 @@ ON sales.purchase_orders (
 );
 ~~~
 
-Provider/database có thể sinh DDL với kiểu cột, indexes và constraint order khác. Đây không phải script được JPA bảo đảm 100%.
+Providers and databases may emit different column types, index syntax, or constraint ordering. This script is not 100% guaranteed across all JPA implementations.
 
-### 15.3. Đặt lại tên constraint không làm dữ liệu đổi
+### 15.3. Renaming a constraint does not alter data
 
-Nếu đổi **uk_orders_external_ref** thành **uk_purchase_orders_external_reference**, dữ liệu/column vẫn có thể như cũ; chỉ tên object constraint thay đổi. Nhưng migration tool và database metadata phải phản ánh tên mới, và error handler nào dựa vào constraint name cũng cần cập nhật.
+Renaming **uk_orders_external_ref** to **uk_purchase_orders_external_reference** keeps data and columns intact; only the constraint object name changes. Still, migration tools, database metadata, and any error handlers matching constraint names must be updated.
 
-### 15.4. Constraint/index name có phạm vi uniqueness riêng
+### 15.4. Constraint/index names have their own uniqueness scope
 
-Trong một số databases, index names cần unique trong schema/database namespace chứ không chỉ trong từng table; databases khác có quy tắc khác. Nếu mọi entity đều dùng tên **ix_status**, schema generation có thể gặp collision. Dùng prefix có ý nghĩa như ix_orders_status, ix_invoices_status và kiểm tra identifier length.
+In some databases, index names must be unique across the schema/database namespace rather than solely within each table; other databases enforce different rules. Naming every index **ix_status** across entities can cause schema generation collisions. Use descriptive prefixes like `ix_orders_status` and `ix_invoices_status`, and check identifier length limits.
 
-### 15.5. Tên tables/columns trong SQL migration phải khớp mapping
+### 15.5. Table/column names in SQL migrations must match mappings
 
-Nếu Java:
+If Java specifies:
 
 ~~~java
 @Column(name = "external_ref")
 private String externalReference;
 ~~~
 
-nhưng migration lại tạo **external_reference**, startup với schema validation có thể lỗi; hoặc ứng dụng chỉ lỗi khi chạy SQL đầu tiên nếu không validate.
+while the migration creates **external_reference**, startup schema validation can fail; or if unvalidated, the app fails on the first SQL statement.
 
-Quy trình review nên so **mapping và migration**, không chỉ so Java field names.
+Reviews should compare **mappings against migrations**, not merely Java field names.
 
-### 15.6. DDL generation không đồng nghĩa migration engine
+### 15.6. DDL generation is not a migration engine
 
-JPA/Hibernate schema generation hữu ích trong môi trường dev/test, nhưng production thường có migration đã được kiểm soát bởi Flyway, Liquibase hoặc pipeline khác.
+JPA/Hibernate schema generation is helpful in dev/test, whereas production normally relies on migrations managed by Flyway, Liquibase, or dedicated pipelines.
 
-**Thêm @Index/@UniqueConstraint/@Table(schema=...) không bảo đảm thay đổi tự được áp lên bảng production.** Cần deploy và xác minh SQL migration.
+**Adding `@Index`, `@UniqueConstraint`, or `@Table(schema=...)` does not guarantee production tables automatically update.** SQL migrations must be deployed and verified.
 
-## 16. Schema drift và đổi tên bảng/cột an toàn
+## 16. Schema Drift and Safe Table/Column Renaming
 
-**Schema drift** xảy ra khi mapping của ứng dụng, database thực tế và scripts/tools khác không còn nói cùng một ngôn ngữ về tên.
+**Schema drift** happens when application mappings, the live database, and external scripts/tools stop agreeing on object names.
 
-### 16.1. Một đổi tên nhỏ có thể ảnh hưởng nhiều thành phần
+### 16.1. A minor rename can affect many components
 
-Giả sử đổi:
+Suppose you change:
 
 ~~~text
 sales.orders → sales.purchase_orders
 sales.orders.status → sales.purchase_orders.order_status
 ~~~
 
-Những thành phần có thể phải cập nhật:
-- @Table và @Column;
-- @JoinColumn/@JoinTable trong các entity liên quan;
-- DDL migration;
-- Views và materialized views;
-- Triggers/stored procedures/functions;
-- Native SQL trong application;
+Components that may require updates:
+- `@Table` and `@Column`;
+- `@JoinColumn`/`@JoinTable` in related entities;
+- DDL migrations;
+- Views and materialized views;
+- Triggers, stored procedures, and functions;
+- Native SQL inside the application;
 - ETL/batch scripts;
 - DB grants;
-- Index/constraint names nếu quy ước yêu cầu;
+- Index/constraint names if conventions require;
 - Reports/dashboards;
-- CDC configurations và downstream consumers;
-- Tests/fixtures và monitoring queries.
+- CDC configurations and downstream consumers;
+- Tests, fixtures, and monitoring queries.
 
-Đổi tên mapping trong Java chưa có nghĩa tất cả dependencies được sửa.
+Renaming mappings in Java does not fix all downstream dependencies.
 
-### 16.2. Rename tại chỗ
+### 16.2. In-place rename
 
-Một migration PostgreSQL minh họa:
+Illustrative PostgreSQL migration:
 
 ~~~sql
 ALTER TABLE sales.orders
@@ -1496,68 +1496,68 @@ ALTER TABLE sales.purchase_orders
 RENAME COLUMN status TO order_status;
 ~~~
 
-Nếu chỉ một version application chạy và có maintenance window, cách này có thể đủ sau khi kiểm tra tất cả phụ thuộc. Với rolling deploy nhiều versions, **version cũ có thể vẫn tìm sales.orders** trong lúc migration đã rename table.
+If only a single application version runs within a maintenance window, this may suffice after checking all dependencies. In multi-version rolling deployments, **the old version may still query `sales.orders`** after the migration has renamed the table.
 
-### 16.3. Expand-and-contract cho rolling deployments
+### 16.3. Expand-and-contract for rolling deployments
 
-Khi old app và new app cùng tồn tại:
-1. **Expand:** bổ sung cột/bảng/mapping tương thích với cả hai phiên bản, hoặc compatibility view/dual-write được thiết kế.
-2. **Backfill:** đồng bộ dữ liệu cũ sang cấu trúc mới.
-3. **Deploy:** chuyển reads và writes sang tên mới.
-4. **Observe:** kiểm tra không còn clients dùng tên cũ.
-5. **Contract:** loại cột/bảng/view cũ sau khi bảo đảm không còn phụ thuộc.
+When old and new app versions coexist:
+1. **Expand:** add columns/tables/mappings compatible with both versions, or establish compatibility views/designed dual-writes.
+2. **Backfill:** synchronize legacy data into the new structure.
+3. **Deploy:** switch reads and writes to the new names.
+4. **Observe:** confirm no clients remain on the old names.
+5. **Contract:** remove old columns/tables/views once no dependencies remain.
 
-Không phải mọi rename chỉ cần thêm một column; có thể cần trigger/sync protocol để tránh dữ liệu lệch trong giai đoạn hai schema versions.
+Not every rename only needs an extra column; triggers or sync protocols may be required to keep data consistent while two schema versions are active.
 
-### 16.4. Đổi schema của bảng
+### 16.4. Changing a table's schema
 
-Với PostgreSQL:
+In PostgreSQL:
 
 ~~~sql
 ALTER TABLE public.purchase_orders
 SET SCHEMA sales;
 ~~~
 
-Đây là thay đổi namespace của table, không phải câu lệnh tạo một bản sao ở sales. Phải xét:
+This moves the table's namespace; it does not create a copy in `sales`. Consider:
 - Privileges;
-- Foreign keys và các object phụ thuộc;
-- Search path của sessions;
-- Migration order;
-- Các SQL scripts dùng public.purchase_orders;
+- Foreign keys and dependent objects;
+- Session `search_path`;
+- Migration ordering;
+- SQL scripts still referencing `public.purchase_orders`;
 - Rollback strategy;
-- Downtime hoặc lock behavior.
+- Downtime or lock behavior.
 
-**Đừng chỉ sửa @Table(schema="sales") rồi kỳ vọng production tự di chuyển bảng từ public sang sales.**
+**Never simply edit `@Table(schema="sales")` expecting production to move the table from `public` to `sales` on its own.**
 
-### 16.5. Kiểm tra sau deploy
+### 16.5. Post-deploy verification
 
-Một verification thực tế:
-- Kết nối bằng **đúng DB role** của ứng dụng;
-- Xem table/column và schema/catalog thực tế;
-- Chạy JPA find và một query JPQL;
-- Chạy join relationships thường dùng;
-- Kiểm tra ID generators;
-- Kiểm tra native SQL;
-- Kiểm tra quyền SELECT/INSERT/UPDATE;
-- Kiểm tra cả multi-node/multi-version nếu rollout chưa kết thúc.
+Practical verification steps:
+- Connect using the **actual application DB role**;
+- Inspect actual tables, columns, schemas, and catalogs;
+- Execute a JPA `find` and a JPQL query;
+- Execute common relationship joins;
+- Test ID generators;
+- Test native SQL queries;
+- Verify SELECT/INSERT/UPDATE privileges;
+- Check across multiple nodes/versions if rollout is still underway.
 
-### 16.6. Schema validation không phải chứng minh mọi thứ đều đúng
+### 16.6. Schema validation does not prove everything works
 
-Hibernate hỗ trợ các chế độ như **validate** để đối chiếu một phần mapping/schema:
+Hibernate supports modes like **validate** to cross-check parts of mappings against schemas:
 
 ~~~properties
 spring.jpa.hibernate.ddl-auto=validate
 ~~~
 
-Nhưng khả năng kiểm tra indexes, CHECK constraints, privileges, triggers, stored procedures, cross-schema associations và naming behavior phụ thuộc provider. Một startup validate thành công **không bảo đảm** mọi SQL path/ràng buộc business đều đúng. Cần integration tests cho những đường truy cập quan trọng.
+However, checking indexes, `CHECK` constraints, privileges, triggers, stored procedures, cross-schema associations, and naming behavior depends on the provider. A clean startup validation **does not guarantee** all SQL paths and business constraints are valid. Integration tests covering critical access paths remain necessary.
 
-### 16.7. Không dùng một rename migration để đổi ý nghĩa nghiệp vụ
+### 16.7. Do not disguise a semantic change as a rename migration
 
-Nếu bảng **orders** hiện lưu purchase orders, đổi thành **purchase_orders** có thể chỉ là đổi tên. Nếu chuyển một phần rows sang bảng khác và thay đổi constraints, đó là **data migration**, không chỉ naming metadata. Phải định nghĩa semantics, row identities, backfills và transaction consistency.
+If table **orders** currently stores purchase orders, renaming it to **purchase_orders** is purely a rename. Moving a subset of rows to another table while altering constraints is a **data migration**, not just naming metadata. Define semantics, row identities, backfills, and transaction consistency clearly.
 
-## 17. Multi-tenancy và schema-per-tenant
+## 17. Multi-Tenancy and Schema-per-Tenant
 
-Một thiết kế multi-tenant có thể dùng cùng các table names nhưng tách schema:
+A multi-tenant design may share table names while isolating schemas:
 
 ~~~text
 Database: app_db
@@ -1574,9 +1574,9 @@ Database: app_db
         +-- currencies
 ~~~
 
-Mỗi tenant có bảng **purchase_orders**, nhưng chúng không phải cùng bảng. **Tên schema là một phần của identity của SQL object**.
+Each tenant owns a **purchase_orders** table, yet they are distinct tables. **The schema name is part of an SQL object's identity**.
 
-### 17.1. Hard-code schema trong @Table không phù hợp với đổi tenant động
+### 17.1. Hard-coding schema in @Table does not fit dynamic tenant switching
 
 ~~~java
 @Table(
@@ -1585,39 +1585,39 @@ Mỗi tenant có bảng **purchase_orders**, nhưng chúng không phải cùng b
 )
 ~~~
 
-là mapping trỏ rõ tới schema tenant_acme. Nếu service xử lý tenant_beta, không thể chỉ đổi một Java variable tenantId rồi mong annotation tự thay schema trong mọi query.
+explicitly binds the mapping to `tenant_acme`. When handling `tenant_beta`, changing a Java `tenantId` variable will not make the annotation rewrite schemas across queries.
 
-Một mapping có schema cố định phù hợp ứng dụng/scope cố định; với dynamic schema-per-tenant cần cơ chế quản lý tenant-aware connections hoặc SQL identifier qualification.
+Fixed-schema mappings suit single-tenant or shared-table scopes; dynamic schema-per-tenant requires tenant-aware connection management or SQL identifier qualification mechanisms.
 
-### 17.2. Hibernate multi-tenancy là khả năng provider-specific
+### 17.2. Hibernate multi-tenancy is provider-specific
 
-Hibernate có các cơ chế chọn tenant, quản lý connections, điều chỉnh namespace hoặc datasource tùy phiên bản và chiến lược. Những tên interface/config có thể thay đổi giữa các phiên bản; cần sử dụng tài liệu đúng Hibernate release.
+Hibernate provides mechanisms to resolve tenants, manage connections, and adjust namespaces or datasources depending on version and strategy. Interface and property names vary across versions; consult the exact Hibernate release documentation.
 
-**Đừng coi multi-tenancy strategy của Hibernate là API chuẩn của mọi Jakarta Persistence provider.**
+**Do not treat Hibernate's multi-tenancy strategy as a portable standard across all Jakarta Persistence providers.**
 
-### 17.3. Thay đổi search_path trong pooled connection phải được quản lý
+### 17.3. Changing search_path on pooled connections must be managed carefully
 
-Một cách DB-specific có thể là đặt PostgreSQL search_path phù hợp với tenant:
+One DB-specific approach sets PostgreSQL `search_path` for a tenant:
 
 ~~~sql
 SET search_path TO tenant_acme, public;
 ~~~
 
-Nếu connection này được trả về pool mà search_path không reset đúng, request tiếp theo của tenant_beta có thể vô tình đọc **tenant_acme.purchase_orders**.
+If that connection returns to the pool without resetting `search_path`, the next request for `tenant_beta` may inadvertently read **tenant_acme.purchase_orders**.
 
-Đây là lỗi **rò dữ liệu giữa tenants** chứ không chỉ lỗi “table not found”.
+This is a **cross-tenant data leak**, not merely a "table not found" bug.
 
-Cần:
-- Chọn tenant từ thông tin xác thực và server-side authorization;
-- Chỉ dùng schema names từ allowlist do server quản lý;
-- Thiết lập namespace trước mọi SQL của transaction;
-- Reset/restore connection state khi connection được trả về pool;
-- Test concurrency giữa tenants;
-- Dùng provider multi-tenancy/connection management đáng tin cậy thay vì tự rải SET search_path ở mỗi repository.
+Safeguards required:
+- Derive the tenant from authenticated identity and server-side authorization;
+- Allow only schema names from a server-managed allowlist;
+- Set the namespace before any SQL executes in the transaction;
+- Reset/restore connection state upon return to the pool;
+- Test concurrency across tenants;
+- Use reliable provider multi-tenancy/connection management instead of scattering `SET search_path` across repositories.
 
-### 17.4. SET LOCAL trong PostgreSQL
+### 17.4. SET LOCAL in PostgreSQL
 
-Khi phù hợp với transaction, một lựa chọn là:
+Where transaction-scoped behavior applies, an option is:
 
 ~~~sql
 BEGIN;
@@ -1626,87 +1626,87 @@ SELECT * FROM purchase_orders;
 COMMIT;
 ~~~
 
-**SET LOCAL** có phạm vi transaction trong PostgreSQL, giúp giảm nguy cơ rò session state nếu được sử dụng đúng. Nhưng:
-- Không giải quyết injection nếu tenant name đến từ input không đáng tin;
-- Không tự tạo transaction khi application chưa bắt đầu;
-- Không tự bảo vệ connection pool hay queries phát trước SET LOCAL;
-- Không thay tenant authorization;
-- Không portable sang mọi DB.
+**SET LOCAL** scopes the setting to the PostgreSQL transaction, lowering session leakage risk when used properly. Still, it:
+- Does not prevent injection if tenant names come from untrusted input;
+- Does not begin a transaction if the app hasn't started one;
+- Does not protect connection pools or queries run prior to `SET LOCAL`;
+- Does not replace tenant authorization;
+- Is not portable across all databases.
 
-### 17.5. Không nối raw tenantId vào SQL
+### 17.5. Never concatenate raw tenantId into SQL
 
-Rất nguy hiểm:
+Extremely dangerous:
 
 ~~~java
 String sql = "select * from " +
     request.getTenantId() + ".purchase_orders";
 ~~~
 
-Tenant identifier có thể bị dùng để chèn SQL hoặc truy cập schema khác nếu không được validate. JDBC bind parameters không thể bind table/schema identifiers như một value thông thường.
+An unvalidated tenant identifier can inject SQL or access arbitrary schemas. JDBC bind parameters cannot bind table/schema identifiers as regular values.
 
-Cần ánh xạ **tenant identity được xác thực → schema định nghĩa sẵn**; sử dụng identifier quoting/whitelisting và provider/driver controls phù hợp.
+Map **authenticated tenant identity → predefined schema**; enforce identifier quoting/allowlisting and appropriate provider/driver controls.
 
-### 17.6. Schema không tự thay row-level authorization
+### 17.6. Separate schemas do not replace row-level authorization
 
-Ngay cả khi mỗi tenant có schema riêng, application vẫn phải xác minh:
-- Caller được phép truy cập tenant đó;
-- Chỉ đúng datasource/schema được chọn;
-- Shared tables áp tenant constraints nếu có;
-- Background jobs và cache keys phân biệt tenant;
-- Migrations được chạy cho đúng tenants.
+Even with per-tenant schemas, the application must verify:
+- Caller is authorized for that tenant;
+- Only the matching datasource/schema is selected;
+- Shared tables enforce tenant constraints where applicable;
+- Background jobs and cache keys isolate tenants;
+- Migrations execute against the right tenants.
 
-Một user biết chuỗi schema tenant_acme không có nghĩa họ được quyền truy vấn hoặc cập nhật nó.
+Merely knowing the string `tenant_acme` must never grant permission to query or modify it.
 
-### 17.7. Multi-tenancy và sequence names
+### 17.7. Multi-tenancy and sequence names
 
-Nếu các tenants có tables/sequences riêng:
-- tenant_acme.purchase_order_seq;
-- tenant_beta.purchase_order_seq;
+When tenants own separate tables/sequences:
+- `tenant_acme.purchase_order_seq`;
+- `tenant_beta.purchase_order_seq`;
 
-thì generator phải tham chiếu đúng tenant namespace. Nếu sequence dùng chung ngoài ý muốn, ID allocation/permission có thể khác kỳ vọng; nếu sequence tenant-specific không tồn tại, persist thất bại dù table có tồn tại.
+generators must target the active tenant namespace. Accidentally sharing one sequence alters ID allocation/permissions; a missing tenant-specific sequence fails `persist` even if the table exists.
 
-### 17.8. Migrations theo tenant
+### 17.8. Per-tenant migrations
 
-Một migration tạo cột order_status trên tenant_acme.purchase_orders nhưng quên tenant_beta làm schema drift. Cần:
-- Migration orchestration cho từng tenant;
-- Tracking phiên bản schema per tenant;
-- Backward compatibility khi rolling deploy;
+Adding `order_status` on `tenant_acme.purchase_orders` while skipping `tenant_beta` creates schema drift. Required practices:
+- Migration orchestration per tenant;
+- Tracking schema versions per tenant;
+- Backward compatibility during rolling deployments;
 - Monitoring tenant migration failures;
-- Chặn requests vào tenant chưa được migration khi không tương thích.
+- Blocking requests to unmigrated tenants when incompatible.
 
-### 17.9. Alternatives: tenant_id và database-per-tenant
+### 17.9. Alternatives: tenant_id and database-per-tenant
 
-Schema-per-tenant không phải lựa chọn duy nhất:
+Schema-per-tenant is not the only pattern:
 
-| Chiến lược | Cách phân tách | Tác động metadata |
+| Strategy | Isolation Approach | Metadata Impact |
 |---|---|---|
-| Shared tables + tenant_id | Một table, tenant_id phân biệt | Cần tenant predicates/RLS và constraints |
-| Schema-per-tenant | Tên table giống nhau ở schemas khác | Namespace chọn theo tenant, migrations từng schema |
-| Database-per-tenant | Database/catalog/connection riêng | Routing datasource/catalog, quản trị nhiều DB |
-| Hybrid | Tables shared và tenant-specific | Cần mapping rõ cho từng nhóm |
+| Shared tables + `tenant_id` | Single table, `tenant_id` discriminator | Needs tenant predicates/RLS and constraints |
+| Schema-per-tenant | Identical table names across schemas | Namespace picked per tenant; per-schema migrations |
+| Database-per-tenant | Dedicated databases/catalogs/connections | Datasource/catalog routing; multi-DB operations |
+| Hybrid | Mixed shared and tenant-specific tables | Clear per-group mapping boundaries |
 
-Một ứng dụng có thể dùng schema cố định cho shared tables và tenant schema động cho business tables. Phải hiểu scope mỗi mapping và SQL context, không đặt mọi @Table(schema=...) giống nhau.
+An application may use a fixed schema for shared tables and dynamic tenant schemas for business tables. Understand each mapping's scope and SQL context instead of setting identical `@Table(schema=...)` everywhere.
 
-## 18. Security: tên bảng/schema không phải chỉ là metadata vô hại
+## 18. Security: Table and Schema Names Are Not Harmless Metadata
 
 ### 18.1. Least privilege
 
-DB role chạy ứng dụng nên chỉ có:
-- Quyền connect tới DB phù hợp;
-- Quyền USAGE/CREATE trong schema khi thực sự cần;
-- SELECT/INSERT/UPDATE/DELETE trên tables cần thiết;
-- Quyền dùng sequences cần thiết;
-- Không có quyền truy cập audit/private schemas nếu không phục vụ nghiệp vụ.
+The application DB role should hold only:
+- Connect rights to the appropriate DB;
+- `USAGE`/`CREATE` privileges on schemas only when genuinely required;
+- `SELECT`/`INSERT`/`UPDATE`/`DELETE` on necessary tables;
+- Usage privileges on necessary sequences;
+- No access to `audit` or private schemas unless required by business function.
 
-Không cấp quyền rộng chỉ để “chữa” một lỗi @Table(schema=...) bị đặt nhầm.
+Never grant broad privileges just to "fix" a misconfigured `@Table(schema=...)`.
 
-### 18.2. Default search path đáng tin
+### 18.2. Trusted default search path
 
-Ở PostgreSQL, search_path liên quan cách lookup SQL objects. Nếu một schema trong search_path cho phép một role không đáng tin tạo functions/objects, điều đó có thể tạo rủi ro name resolution, không chỉ chọn nhầm table.
+In PostgreSQL, `search_path` governs SQL object lookup. If a schema in `search_path` lets untrusted roles create functions or objects, that creates name-resolution security risks beyond reading the wrong table.
 
-Cần tránh search_path bao gồm các namespaces không đáng tin trong những thao tác nhạy cảm; sử dụng schema qualification/permission management thích hợp.
+Keep untrusted namespaces out of `search_path` during sensitive operations, and apply explicit schema qualification and privilege management.
 
-### 18.3. SQL injection qua identifier khác injection qua value
+### 18.3. SQL injection via identifiers vs via values
 
 Binding:
 
@@ -1714,62 +1714,62 @@ Binding:
 query.setParameter("status", userInput);
 ~~~
 
-giúp xử lý **giá trị** an toàn hơn so với nối chuỗi. Nhưng userInput chứa **schema/table name** không thể được bảo vệ bằng cách đặt vào :status; cần mapping/allowlist identifiers và không cho client điều khiển schema raw.
+handles **values** safely compared to string concatenation. However, `userInput` carrying a **schema/table name** cannot be protected by binding `:status`; enforce identifier allowlists/mappings and never let clients specify raw schema names.
 
-### 18.4. Logging cũng có thể làm lộ namespace
+### 18.4. Logging can leak namespaces too
 
-SQL logs có thể lộ tên schema tenant, bảng nhạy cảm, column names hoặc bind values. Trong production, đừng bật debug SQL/parameter logging không kiểm soát. Với hệ đa tenant, logs nên bảo vệ identifiers chứa thông tin nhạy cảm và có correlation IDs.
+SQL logs can expose tenant schema names, sensitive tables, column names, or bind parameters. Avoid uncontrolled debug SQL/parameter logging in production. In multi-tenant systems, sanitize sensitive identifiers in logs and include correlation IDs.
 
-### 18.5. Tên schema không thay data security
+### 18.5. Schema names do not replace data security
 
-Một lỗi authorization có thể làm role/query chọn sai tenant schema ngay cả khi @Table hoàn toàn đúng. Bài toán bảo mật cần test per-tenant isolation, quyền database và application authorization, không chỉ schema naming convention.
+An authorization bug can select the wrong tenant schema even when `@Table` is spotless. Security requires testing per-tenant isolation, DB grants, and application authorization—not merely schema naming conventions.
 
-## 19. Chẩn đoán lỗi table/column/catalog/schema
+## 19. Troubleshooting Table, Column, Catalog, and Schema Errors
 
-Khi một lời gọi JPA thất bại vì tên SQL, đừng vội kết luận entity hoặc database hỏng. Xác định **tên Java**, **tên physical identifier**, **namespace connection**, **SQL do provider sinh** và **quyền DB**.
+When a JPA call fails over an SQL name, do not jump straight to assuming the entity or database is corrupt. Determine the **Java name**, **physical identifier**, **connection namespace**, **provider-generated SQL**, and **DB privileges**.
 
-### 19.1. “relation/table does not exist”
+### 19.1. "relation/table does not exist"
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~text
 ERROR: relation "purchase_orders" does not exist
 ~~~
 
-Các nguyên nhân:
-- @Table(name="purchase_orders") nhưng DB dùng orders;
-- Table tồn tại ở sales, query tìm public;
-- Search_path của connection không chứa sales;
-- Migration chưa chạy ở database hiện tại;
-- Application đang kết nối sai database;
-- Quoted mixed-case table khác unquoted identifier;
-- Role không có quyền/khả năng nhìn thấy object phù hợp;
-- Multi-tenant routing chọn schema sai.
+Possible causes:
+- `@Table(name="purchase_orders")` while DB uses `orders`;
+- Table exists in `sales`, query searches `public`;
+- Connection `search_path` omits `sales`;
+- Migration hasn't run on this database;
+- Application connected to the wrong database;
+- Quoted mixed-case table differs from unquoted identifier;
+- Role lacks visibility/privileges on the object;
+- Multi-tenant routing picked the wrong schema.
 
-Quy trình:
-1. Xác nhận JDBC URL/database/user hiện tại;
-2. Xem generated SQL;
-3. Xem schema và table trong DB catalog;
-4. Kiểm tra search_path/default schema;
-5. Kiểm tra quoting/case;
-6. Kiểm tra migration history và grants.
+Checklist:
+1. Confirm current JDBC URL, database, and user;
+2. Inspect generated SQL;
+3. Inspect schemas and tables in DB catalog;
+4. Check `search_path`/default schema;
+5. Check quoting and casing;
+6. Check migration history and grants.
 
-### 19.2. “column does not exist / invalid column name”
+### 19.2. "column does not exist / invalid column name"
 
-Có thể do:
-- Java field camelCase nhưng physical strategy kỳ vọng snake_case khác;
-- @Column(name=...) cũ sau migration rename;
-- @JoinColumn dùng sai FK column;
-- @AttributeOverride đặt nhầm tên;
-- @Column(table=...) trỏ sai secondary table;
-- @Index.columnList/uniqueConstraint.columnNames dùng Java property thay DB column;
-- Native SQL vẫn dùng tên cũ.
+Possible causes:
+- `camelCase` Java field while physical strategy expects a different `snake_case`;
+- Stale `@Column(name=...)` after a rename migration;
+- `@JoinColumn` specifies wrong FK column;
+- Typo in `@AttributeOverride`;
+- `@Column(table=...)` targets wrong secondary table;
+- `@Index.columnList` or `@UniqueConstraint.columnNames` uses Java property instead of DB column;
+- Native SQL still references old column names.
 
-Đọc SQL thật để xác định **provider đang tìm cột ở bảng nào**, không chỉ so tên với Java source.
+Read the actual SQL to see **which table the provider expects that column on**, rather than comparing names only against Java source.
 
-### 19.3. Foreign key mapping lỗi
+### 19.3. Broken foreign key mapping
 
-Ví dụ @JoinColumn:
+Example `@JoinColumn`:
 
 ~~~java
 @JoinColumn(
@@ -1778,94 +1778,94 @@ Ví dụ @JoinColumn:
 )
 ~~~
 
-nhưng Customer entity ánh xạ @Column(name="id"). Nếu database FK reference thực tế tới **customers.id**, giá trị referencedColumnName sai có thể khiến provider không resolve mapping/DDL hoặc query join. Kiểm tra cả **owning table column** và **referenced table column**.
+while `Customer` maps its ID as `@Column(name="id")`. If the DB FK actually references **customers.id**, the wrong `referencedColumnName` breaks provider mapping/DDL resolution or joins. Check both the **owning table column** and **referenced table column**.
 
-### 19.4. Lỗi khi startup trước khi có SQL SELECT
+### 19.4. Startup failures before any SQL SELECT executes
 
-Provider có thể phát lỗi metadata tại bootstrap nếu:
-- Duplicate logical/physical columns;
-- mappedBy trỏ tới property không tồn tại;
-- AttributeOverride path sai;
-- @Column(table="...") không trỏ bảng mapped;
-- Relationship join references không hợp lệ;
-- Một entity mâu thuẫn giữa @Table và inheritance mapping.
+Providers may throw metadata errors at bootstrap if:
+- Duplicate logical or physical columns exist;
+- `mappedBy` points to a nonexistent property;
+- An `AttributeOverride` path is invalid;
+- `@Column(table="...")` points to an unmapped table;
+- Relationship join references are invalid;
+- An entity conflicts between `@Table` and inheritance mapping.
 
-Không đổ lỗi toàn bộ cho “table chưa tồn tại”. Một lỗi boot mapping có thể chỉ liên quan Java metadata.
+Do not blame everything on "missing tables." Bootstrap mapping errors can stem purely from Java metadata.
 
-### 19.5. Lỗi permission denied
+### 19.5. Permission denied errors
 
 ~~~text
 permission denied for schema sales
 ~~~
 
-cần xử lý grant/role/schema access; **đổi @Table(schema="public") để query chạy được** có thể khiến ứng dụng truy cập sai dữ liệu. Ưu tiên sửa role/privileges hoặc đúng schema theo thiết kế.
+requires fixing grants, roles, and schema access; **changing `@Table(schema="public")` just to get a query running** can make the app access the wrong data. Fix roles/privileges or target the designed schema.
 
-### 19.6. “sequence does not exist”
+### 19.6. "sequence does not exist"
 
-Nếu entity mapped sales.purchase_orders nhưng generator dùng sequence ở public, INSERT có thể fail vì không tìm thấy sequence/không có USAGE, dù SELECT trên table hoạt động.
+If an entity maps `sales.purchase_orders` while the generator looks for a sequence in `public`, `INSERT` can fail due to missing sequence or missing `USAGE` grant even when `SELECT` works.
 
-Cần xác nhận sequence name/schema và generator configuration, không chỉ @Table.
+Verify sequence name, schema, and generator configuration—not only `@Table`.
 
-### 19.7. Quoted mixed-case lookup
+### 19.7. Quoted mixed-case lookups
 
-Nếu table thực tế là PostgreSQL **"PurchaseOrders"**, SQL:
+If the actual PostgreSQL table is **"PurchaseOrders"**, SQL:
 
 ~~~sql
 SELECT * FROM purchaseorders;
 ~~~
 
-không tương đương:
+is not equivalent to:
 
 ~~~sql
 SELECT * FROM "PurchaseOrders";
 ~~~
 
-Không sửa tên Java class bằng cách đổi chữ hoa tùy tiện; phải xác định quoted physical identifier và mapping/dialect.
+Do not arbitrarily mutate Java class casing; verify the quoted physical identifier, mapping, and dialect.
 
-### 19.8. Multi-node khác nhau nhưng mapping giống nhau
+### 19.8. Identical mappings behaving differently across nodes
 
-Nếu node A và B dùng cùng code nhưng:
-- A kết nối database đúng;
-- B dùng JDBC URL khác;
-- A search_path=sales;
-- B search_path=public;
-- A migration mới;
-- B migration cũ;
+If node A and node B run identical code yet:
+- A connects to the right DB;
+- B uses a different JDBC URL;
+- A has `search_path=sales`;
+- B has `search_path=public`;
+- A has newer migrations;
+- B has older migrations;
 
-cùng query Java có thể cho kết quả khác. Cần log configuration fingerprint an toàn, schema version và tenant routing, không chỉ diff source code.
+the exact same Java query produces different outcomes. Log safe configuration fingerprints, schema versions, and tenant routing—don't just diff source code.
 
-### 19.9. Bảng khắc phục nhanh
+### 19.9. Quick troubleshooting table
 
-| Triệu chứng | Tầng cần xem | Kiểm tra đầu tiên |
+| Symptom | Layer to Inspect | First Check |
 |---|---|---|
-| JPQL lỗi “unknown entity” | JPA entity naming | @Entity(name), persistence unit scanning |
-| JPQL lỗi “could not resolve property” | Java attribute naming | status hay orderStatus? |
-| SQL “table not found” | @Table/default schema | effective schema.table, DB connection |
-| SQL “column not found” | @Column/naming strategy | physical column actual |
-| @ManyToOne SQL join sai | @JoinColumn | FK/PK physical names |
-| @OneToMany(mappedBy) bootstrap lỗi | Java property reference | mappedBy là tên field Java |
-| Join table không tồn tại | @JoinTable/default namespace | schema của bảng liên kết |
-| ElementCollection lỗi | @CollectionTable/@Column | FK và element value column |
-| Secondary table lỗi | @SecondaryTable/@Column(table) | table/PK join names |
-| Cannot obtain generated ID | @SequenceGenerator/TableGenerator | generator object schema/permission |
-| Quoted identifiers fail | SQL case sensitivity | double-quotes, actual case |
-| Query chạy ở dev, lỗi prod | Migration/dialect/default naming | schema actual và SQL |
-| Không đọc được tenant B | Tenant schema routing | tenant identifier → schema mapping |
-| Đọc dữ liệu tenant khác | Search_path leakage/security | Connection reset, auth, tests |
-| Schema đổi nhưng API query lỗi | Native SQL còn tên cũ | grep SQL strings và views |
-| Index DDL lỗi | @Index columnList | physical column names; index namespace |
-| Provider validate pass, runtime vẫn lỗi | Validation không bao phủ toàn bộ | Run integration queries |
-| DB object tồn tại nhưng permission denied | DB grants/owner | Role, schema privileges |
-| Table trong public thay vì sales | Default schema/DDL | migration và @Table mapping |
-| Schema tên đúng, data sai | Wrong database/replica/tenant | JDBC connection/transaction routing |
+| JPQL "unknown entity" | JPA entity naming | `@Entity(name)`, persistence unit scanning |
+| JPQL "could not resolve property" | Java attribute naming | `status` vs `orderStatus`? |
+| SQL "table not found" | `@Table`/default schema | Effective `schema.table`, DB connection |
+| SQL "column not found" | `@Column`/naming strategy | Actual physical column |
+| Wrong `@ManyToOne` SQL join | `@JoinColumn` | Physical FK/PK names |
+| `@OneToMany(mappedBy)` bootstrap error | Java property reference | `mappedBy` is Java field name |
+| Join table does not exist | `@JoinTable`/default namespace | Schema of link table |
+| `ElementCollection` fails | `@CollectionTable`/`@Column` | FK and element value column |
+| Secondary table fails | `@SecondaryTable`/`@Column(table)` | Table and PK join names |
+| Cannot obtain generated ID | `@SequenceGenerator`/`TableGenerator` | Generator object schema/permission |
+| Quoted identifiers fail | SQL case sensitivity | Double quotes, exact case |
+| Works in dev, fails in prod | Migration/dialect/default naming | Actual schema and SQL |
+| Cannot read tenant B | Tenant schema routing | Tenant ID → schema mapping |
+| Reads another tenant's data | `search_path` leak/security | Connection reset, auth, tests |
+| Schema changed yet API fails | Native SQL still uses old names | Search SQL strings and views |
+| Index DDL error | `@Index` `columnList` | Physical column names; index namespace |
+| Provider validate passes, runtime fails | Validation doesn't cover everything | Run integration queries |
+| DB object exists yet permission denied | DB grants/owner | Role, schema privileges |
+| Table in `public` instead of `sales` | Default schema/DDL | Migration and `@Table` mapping |
+| Right schema name, wrong data | Wrong DB/replica/tenant | JDBC connection/transaction routing |
 
-## 20. Quy trình kiểm chứng ánh xạ trên database thực
+## 20. Verification Workflow Against a Real Database
 
-Một kiểm thử mapping nên trả lời: **JPA đang đọc/ghi đúng SQL object trong đúng namespace hay không?** Không chỉ test em.persist trả về ID.
+A mapping test should answer: **Is JPA reading/writing the right SQL object in the right namespace?** Do not merely test that `em.persist` returns an ID.
 
-### 20.1. Thiết lập fixture hai schema cùng table name
+### 20.1. Setting up a two-schema fixture with identical table names
 
-Trên PostgreSQL:
+On PostgreSQL:
 
 ~~~sql
 CREATE SCHEMA IF NOT EXISTS sales;
@@ -1888,9 +1888,9 @@ INSERT INTO archive.purchase_orders(order_id, order_status)
 VALUES (42, 'ARCHIVED');
 ~~~
 
-Trong môi trường test, bảo đảm schema/rows được tạo bằng migrations/fixtures cách ly, không chạy DDL hủy dữ liệu trong database production.
+In tests, ensure schemas and fixture rows are provisioned cleanly in isolated test databases, never running destructive DDL in production.
 
-### 20.2. Entity mapping chỉ rõ schema
+### 20.2. Entity mapping specifying explicit schema
 
 ~~~java
 import jakarta.persistence.*;
@@ -1913,7 +1913,7 @@ public class PurchaseOrder {
 }
 ~~~
 
-### 20.3. Test đọc đúng table sales
+### 20.3. Test reading from the sales table, not archive
 
 ~~~java
 @Test
@@ -1932,9 +1932,9 @@ void readsSalesSchemaNotArchive() {
 }
 ~~~
 
-Fixture có cùng ID nhưng status khác trong archive giúp phát hiện **đọc nhầm schema** nếu có misconfiguration. Chỉ có một table duy nhất sẽ khó chứng minh provider đã qualify đúng namespace.
+Having the same ID with different statuses in `archive` catches **wrong-schema reads** caused by misconfiguration. A fixture with only one table makes it hard to prove the provider qualified the namespace correctly.
 
-### 20.4. Test JPQL dùng entity/property names
+### 20.4. Test JPQL using entity and property names
 
 ~~~java
 @Test
@@ -1961,11 +1961,11 @@ void jpqlUsesEntityAndAttributeNames() {
 }
 ~~~
 
-Test dùng **PurchaseOrder** (entity name) và **status** (Java property), không phải sales.purchase_orders/order_status trong JPQL.
+The test uses **PurchaseOrder** (entity name) and **status** (Java property), not `sales.purchase_orders`/`order_status` inside JPQL.
 
-### 20.5. Test SQL namespace độc lập với JPA
+### 20.5. Test SQL namespace independently of JPA
 
-Dùng JDBC DataSource:
+Using JDBC `DataSource`:
 
 ~~~java
 try (Connection c = dataSource.getConnection();
@@ -1986,17 +1986,17 @@ try (Connection c = dataSource.getConnection();
 }
 ~~~
 
-Đây là SQL đọc database trực tiếp; nó chứng minh fixture ở sales có giá PAID nhưng không chứng minh JPA mapping đúng. **Ghép cả hai tests** mới có cơ sở kết luận JPA đọc đúng object.
+This queries the database directly via SQL; it proves the `sales` fixture contains `PAID` without proving JPA mapping correctness. **Combining both tests** gives confidence that JPA reads the intended object.
 
-### 20.6. Test default schema bị bỏ trống
+### 20.6. Test omitted default schema
 
-Có thể tạo **một test persistence unit/mapping riêng** không dùng @Table(schema=...), rồi cấu hình connection search_path cố ý tới archive để quan sát nó đọc archive.purchase_orders. Test này minh họa sự phụ thuộc namespace.
+You can configure **a dedicated test persistence unit/mapping** omitting `@Table(schema=...)`, then deliberately set the connection `search_path` to `archive` to observe it reading `archive.purchase_orders`. This demonstrates namespace dependency.
 
-Không sửa một mapped entity đang chạy để thay schema trong cùng EntityManagerFactory rồi kỳ vọng provider tự rebuild mapping. Mapping thường được thiết lập khi tạo EntityManagerFactory.
+Never try mutating a running mapped entity to swap schemas inside the same `EntityManagerFactory` expecting the provider to rebuild mappings. Mappings are normally fixed when creating the `EntityManagerFactory`.
 
-### 20.7. Kiểm tra database metadata
+### 20.7. Inspecting database metadata
 
-JDBC DatabaseMetaData có APIs như:
+JDBC `DatabaseMetaData` provides APIs such as:
 
 ~~~java
 DatabaseMetaData md = connection.getMetaData();
@@ -2016,11 +2016,11 @@ try (ResultSet tables = md.getTables(
 }
 ~~~
 
-Các tham số **catalog** và **schemaPattern** phụ thuộc JDBC driver/DB; database identifier folding có thể ảnh hưởng kết quả. Có thể cần điều chỉnh case/pattern tùy DB. Metadata lookup không thay phép thử truy vấn JPA.
+The **catalog** and **schemaPattern** arguments depend on the JDBC driver and DB; database identifier case folding affects matching. Adjust casing/patterns per DB. Metadata lookup does not replace actual JPA query testing.
 
-### 20.8. Test @JoinColumn và join SQL
+### 20.8. Test @JoinColumn and SQL joins
 
-Tạo Customer#100 trong sales.customers và Order#42 có customer_id=100. Test:
+Create `Customer#100` in `sales.customers` and `Order#42` with `customer_id=100`. Test:
 
 ~~~java
 PurchaseOrder order =
@@ -2032,79 +2032,79 @@ assertEquals(
 );
 ~~~
 
-Ví dụ yêu cầu PurchaseOrder có field/getter **customer** theo mapping đã khai báo ở bài; không copy riêng test sang lớp không có association.
+This example assumes `PurchaseOrder` has the **customer** field/getter defined earlier; do not copy the test verbatim onto a class lacking that association.
 
-Bật SQL logs để biết provider đang dùng **sales.customers** với **customer_id**, không phải một table/cột khác do implicit naming.
+Enable SQL logging to verify the provider joins **sales.customers** on **customer_id**, rather than another table or column chosen by implicit naming.
 
-### 20.9. Test association table và secondary table
+### 20.9. Test association tables and secondary tables
 
-Với @JoinTable, @CollectionTable và @SecondaryTable, nên có fixture chứa:
-- Sản phẩm có ít nhất một tag;
-- Alias element collection có dữ liệu;
-- Order có internalNotes ở secondary table;
-- IDs tồn tại ở đúng schema.
+For `@JoinTable`, `@CollectionTable`, and `@SecondaryTable`, populate fixtures with real data:
+- A product having at least one tag;
+- Non-empty alias element collection;
+- An order with `internalNotes` in the secondary table;
+- IDs existing in the expected schema.
 
-Nếu chỉ test empty collections, nhiều mapping sai có thể chưa thực sự truy cập bảng liên kết.
+Testing only empty collections can leave broken link-table mappings untested.
 
 ### 20.10. Test generator schema
 
-Tạo entity mới bằng @SequenceGenerator(sequenceName="purchase_order_seq", schema="sales") và gọi persist/flush trong transaction test. Nếu sequence sai namespace hoặc quyền, lỗi có thể xuất hiện tại thời điểm cấp ID. Kiểm tra sequence/schema hiện hữu bằng SQL riêng để phân biệt permission và naming.
+Create a new entity using `@SequenceGenerator(sequenceName="purchase_order_seq", schema="sales")` and call `persist`/`flush` inside a test transaction. Namespace or privilege mistakes on sequences surface during ID allocation. Check sequence existence and schema separately via SQL to distinguish permission errors from naming errors.
 
 ### 20.11. Test explicit quoted identifiers
 
-Nếu schema có legacy quoted table **"SalesOrders"**, tạo test mapping tương ứng rồi xác minh:
-- Generated SQL có quote đúng;
-- Connection role có quyền;
-- JPQL entity name vẫn độc lập SQL table name;
-- Migration có đúng quoted identifier.
+If a schema contains a legacy quoted table **"SalesOrders"**, create a matching test mapping and verify:
+- Generated SQL quotes properly;
+- Connection role holds permissions;
+- JPQL entity name remains independent of SQL table name;
+- Migrations use identical quoted identifiers.
 
-Không dùng H2 mặc định làm bằng chứng case folding giống PostgreSQL/Oracle.
+Do not use H2 defaults as proof of PostgreSQL or Oracle case folding.
 
-### 20.12. Test native SQL sau rename
+### 20.12. Test native SQL after renames
 
-Khi migration đổi order_status → status_code, nên test cả:
-- JPQL o.status qua updated @Column;
-- Native SQL gọi status_code;
-- DTO mapping/aliases;
-- Stored procedure hoặc report SQL có liên quan.
+When a migration renames `order_status` → `status_code`, test:
+- JPQL `o.status` via updated `@Column`;
+- Native SQL querying `status_code`;
+- DTO mappings and aliases;
+- Any affected stored procedures or reporting SQL.
 
-Chỉ test repository.findById chưa phát hiện một native SQL string cũ nằm ở endpoint ít gọi.
+Calling only `repository.findById` will not catch stale native SQL strings inside infrequently used endpoints.
 
 ### 20.13. Test multi-tenant isolation
 
-Với schema-per-tenant:
-1. Tenant A có Order#42 status=PAID;
-2. Tenant B có Order#42 status=DRAFT;
-3. Request A đọc PAID;
-4. Request B đọc DRAFT;
-5. Dùng connection pool và chạy chuỗi A → B → A;
-6. Xác minh không có search_path/session leak;
-7. Kiểm tra request giả mạo tenant name bị từ chối;
-8. Kiểm tra quyền DB và schema migration versions.
+For schema-per-tenant:
+1. Tenant A holds `Order#42` `status=PAID`;
+2. Tenant B holds `Order#42` `status=DRAFT`;
+3. Request A reads `PAID`;
+4. Request B reads `DRAFT`;
+5. Reuse connections from the pool across sequence A → B → A;
+6. Confirm no `search_path`/session leakage occurs;
+7. Verify forged tenant names are rejected;
+8. Verify DB grants and schema migration versions.
 
-Một test chạy một tenant ở một JVM không chứng minh isolation của schema switching.
+Running a single tenant in a single JVM test does not prove schema-switching isolation.
 
-### 20.14. SQL logging và security
+### 20.14. SQL logging and security
 
-Trong test có thể bật SQL logging của provider để quan sát generated SQL. Nhưng không dùng SQL debug logs trong production một cách không kiểm soát khi queries chứa thông tin nhạy cảm.
+In tests, enable provider SQL logging to observe generated SQL. In production, never turn on unrestricted SQL debug logging when queries carry sensitive data.
 
-### 20.15. Kết luận của integration tests
+### 20.15. Summary of integration verification
 
-Một mapping đáng tin nên được kiểm chứng bằng:
-- Database schema thực đã có table/columns;
-- JPA entity truy cập đúng row/namespace;
-- JPQL sử dụng đúng entity/property names;
-- Native SQL dùng đúng physical identifiers;
-- Relationships và auxiliary tables hoạt động;
-- Generators và grants hợp lệ;
-- Tenant routing không làm rò dữ liệu;
-- Migration tương thích deployment.
+A trustworthy mapping should be verified for:
+- Real database schema having tables and columns;
+- JPA entities accessing the right row and namespace;
+- JPQL using proper entity/property names;
+- Native SQL using accurate physical identifiers;
+- Relationships and auxiliary tables functioning end-to-end;
+- Valid generators and permissions;
+- Tenant routing preventing data leaks;
+- Migrations matching deployment order.
 
-Không chỉ nhìn annotations mà cho rằng metadata đã chính xác ở runtime.
+Never rely solely on reading annotations to conclude runtime metadata is right.
 
-## 21. Một ví dụ chuyển đổi từ schema cũ sang schema mới
+## 21. Example: Migrating from a Legacy Schema to a Modern Schema
 
-Giả sử hệ thống legacy có:
+Suppose a legacy system has:
 
 ~~~text
 Database: sales_db
@@ -2113,7 +2113,7 @@ Table: ORD_HDR
 Columns: ORD_ID, CUST_ID, STS_CD, TOT_AMT
 ~~~
 
-Java code mới dùng tên thân thiện:
+Modern Java code uses clean domain names:
 
 ~~~java
 @Entity(name = "PurchaseOrder")
@@ -2139,52 +2139,52 @@ public class PurchaseOrder {
 }
 ~~~
 
-### 21.1. Không cần đổi SQL table khi refactor Java class
+### 21.1. No need to alter SQL tables when refactoring Java classes
 
-Trong JPQL:
+In JPQL:
 
 ~~~sql
 select o from PurchaseOrder o where o.status = :status
 ~~~
 
-Vẫn có thể truy cập bảng legacy. Lợi ích: code Java có tên dễ hiểu mà không buộc đổi schema production ngay.
+still accesses the legacy table cleanly. Benefit: Java code stays readable without forcing an immediate production schema rename.
 
-### 21.2. Nhưng legacy uppercase có thể cần quy tắc case rõ
+### 21.2. Legacy uppercase may require clear case rules
 
-Nếu DB là Oracle với unquoted identifiers, uppercase convention có thể là bình thường. Nếu PostgreSQL có quoted legacy table **"ORD_HDR"**, mapping và SQL dialect phải quote chính xác. Không đánh đồng mọi uppercase strings với quoted identifiers.
+On Oracle with unquoted identifiers, uppercase conventions are normal. On PostgreSQL with a quoted legacy table **"ORD_HDR"**, mapping and SQL dialect must quote accurately. Never equate every uppercase string with quoted identifiers.
 
-### 21.3. Khi quyết định rename DB sau đó
+### 21.3. When deciding to rename the DB later
 
-Giả sử muốn chuyển legacy.ORD_HDR → sales.purchase_orders:
-1. Xác định owner của schema, quyền và dependencies;
-2. Thiết kế migration/backfill;
-3. Xử lý compatibility old/new apps;
-4. Sửa @Table/@Column và các joins/secondary/generators;
-5. Kiểm tra SQL native và ETL;
-6. Test cùng database và role production;
-7. Theo dõi errors sau rollout.
+Suppose you move `legacy.ORD_HDR` → `sales.purchase_orders`:
+1. Identify schema owner, grants, and dependencies;
+2. Plan migration and backfill;
+3. Handle old/new app compatibility;
+4. Update `@Table`/`@Column`, joins, secondary tables, and generators;
+5. Update native SQL and ETL jobs;
+6. Test against a production-like database and role;
+7. Monitor errors post-rollout.
 
-### 21.4. Refactor Java và DB là hai công việc có thể tách rời
+### 21.4. Java refactoring and DB changes can be decoupled
 
-| Thay đổi | Bắt buộc sửa SQL schema ngay? | Nơi khác cần xem |
+| Change | Requires Immediate SQL Schema Edit? | Other Places to Inspect |
 |---|---|---|
-| Java class PurchaseOrder → SalesOrder, giữ @Entity name | Không nhất thiết | Imports, Java APIs |
-| @Entity(name="PurchaseOrder") → "SalesOrder" | Không nhất thiết | JPQL entity references |
-| Java field status → state, giữ @Column | Không nhất thiết | JPQL paths, Criteria, getters |
-| @Column(name="STS_CD") → "order_status" | Có nếu DB thực tế vẫn STS_CD | Migration/native SQL |
-| @Table(schema="legacy") → "sales" | Có nếu table chưa chuyển | Namespace, grants, migration |
-| SQL table ORD_HDR → purchase_orders | Có | @Table, scripts, views, grants |
-| SQL column CUST_ID → customer_id | Có | @JoinColumn, FK, SQL |
-| Đổi constraint name | Có nếu muốn đổi vật lý | Migration, error handling |
-| Đổi Hibernate physical naming strategy | Có thể | Effective mapping, migration, SQL logs |
+| Java class `PurchaseOrder` → `SalesOrder`, keeping `@Entity` name | Not necessarily | Imports, Java APIs |
+| `@Entity(name="PurchaseOrder")` → `"SalesOrder"` | Not necessarily | JPQL entity references |
+| Java field `status` → `state`, keeping `@Column` | Not necessarily | JPQL paths, Criteria, getters |
+| `@Column(name="STS_CD")` → `"order_status"` | Yes if DB still has `STS_CD` | Migration/native SQL |
+| `@Table(schema="legacy")` → `"sales"` | Yes if table hasn't moved | Namespace, grants, migration |
+| SQL table `ORD_HDR` → `purchase_orders` | Yes | `@Table`, scripts, views, grants |
+| SQL column `CUST_ID` → `customer_id` | Yes | `@JoinColumn`, FK, SQL |
+| Rename constraint | Yes if physical change desired | Migration, error handling |
+| Change Hibernate physical naming strategy | Potentially | Effective mapping, migration, SQL logs |
 
-## 22. Bài tập thực hành
+## 22. Practice Exercises
 
-Các bài tập giúp người học xác định **tên nào thuộc Java/JPA metadata, tên nào thuộc SQL database**, đồng thời đánh giá hệ quả khi đổi table, column, catalog và schema. Mỗi bài nên trả lời cả hai câu: “Mapping/SQL nào đúng?” và “Cần kiểm chứng điều gì trên database thực tế?”.
+These exercises help identify **which names belong to Java/JPA metadata vs the SQL database**, and evaluate consequences when changing tables, columns, catalogs, and schemas. For each exercise, answer both: "Which mapping/SQL is right?" and "What must be verified against a real database?"
 
-### Bài 1. Phân biệt ba tên của entity
+### Exercise 1. Distinguish an entity's three names
 
-Cho:
+Given:
 
 ~~~java
 @Entity(name = "OrderRecord")
@@ -2195,15 +2195,15 @@ public class PurchaseOrder {
 }
 ~~~
 
-Hãy ghi:
+Identify:
 - Java class name;
 - JPQL entity name;
 - SQL table name;
 - SQL schema;
-- Một JPQL SELECT đúng;
-- Một SQL SELECT đúng cho PostgreSQL.
+- A valid JPQL SELECT;
+- A valid SQL SELECT for PostgreSQL.
 
-### Bài 2. Tên property khác tên column
+### Exercise 2. Property name differs from column name
 
 Field:
 
@@ -2212,65 +2212,65 @@ Field:
 private String status;
 ~~~
 
-Viết JPQL WHERE lọc theo trạng thái PAID và SQL WHERE tương đương. Vì sao JPQL o.order_status không đúng nếu entity không có Java property order_status?
+Write a JPQL WHERE filtering for status `PAID` and the equivalent SQL WHERE. Why is `o.order_status` invalid in JPQL if the entity has no Java property named `order_status`?
 
-### Bài 3. Đổi Java field nhưng giữ database column
+### Exercise 3. Renaming a Java field while keeping the DB column
 
-Developer refactor field **status → state** và giữ @Column(name="order_status"). Những gì cần đổi:
+A developer refactors field **status → state** while retaining `@Column(name="order_status")`. Which items must change:
 - Java accessors;
 - JPQL;
-- Criteria root.get(...);
+- Criteria `root.get(...)`;
 - SQL migration;
 - Native SQL?
 
-Giải thích vì sao DB column có thể giữ nguyên.
+Explain why the DB column can stay unchanged.
 
-### Bài 4. Đổi @Entity(name) nhưng giữ @Table
+### Exercise 4. Changing @Entity(name) while keeping @Table
 
-Đổi:
+Change:
 
 ~~~java
 @Entity(name = "PurchaseOrder")
 ~~~
 
-thành:
+to:
 
 ~~~java
 @Entity(name = "SalesOrder")
 ~~~
 
-nhưng giữ @Table(name="purchase_orders"). Điều gì xảy ra với JPQL dùng FROM PurchaseOrder? Bảng SQL có bắt buộc đổi không?
+while keeping `@Table(name="purchase_orders")`. What happens to existing JPQL using `FROM PurchaseOrder`? Must the SQL table change?
 
-### Bài 5. Default table naming
+### Exercise 5. Default table naming
 
-Bỏ @Table khỏi class PurchaseOrder. Có chắc provider tạo/đọc table purchase_order không? Trình bày vai trò implicit và physical naming strategies.
+Remove `@Table` from `PurchaseOrder`. Can you be sure the provider creates/reads table `purchase_order`? Explain the roles of implicit and physical naming strategies.
 
-### Bài 6. @Column mặc định
+### Exercise 6. Default @Column
 
-Field Java **createdAt** không có @Column. Có chắc database column là created_at? Thiết kế test/quan sát generated SQL để xác định physical name.
+Java field **createdAt** lacks `@Column`. Is the database column guaranteed to be `created_at`? Design a test and SQL log check to confirm the physical name.
 
-### Bài 7. catalog khác schema
+### Exercise 7. catalog vs schema
 
-So sánh namespace trong PostgreSQL, SQL Server, MySQL và Oracle:
-- Mỗi hệ dùng catalog/database/schema như thế nào?
-- Cú pháp qualification thường gặp?
-- Vì sao không copy nguyên @Table(catalog="SalesDb", schema="sales") qua cả bốn DB?
+Compare namespaces in PostgreSQL, SQL Server, MySQL, and Oracle:
+- How does each DBMS use catalog/database/schema?
+- Common qualification syntax?
+- Why shouldn't `@Table(catalog="SalesDb", schema="sales")` be copied verbatim across all four DBs?
 
-### Bài 8. PostgreSQL search_path
+### Exercise 8. PostgreSQL search_path
 
-Có hai bảng:
-- public.purchase_orders, status=TEST;
-- sales.purchase_orders, status=PAID.
+Two tables exist:
+- `public.purchase_orders`, `status=TEST`;
+- `sales.purchase_orders`, `status=PAID`.
 
-Entity chỉ khai báo @Table(name="purchase_orders"). Khi search_path là public, sales, kết quả có thể là gì? Nếu đổi thành sales, public thì sao? Đề xuất cách tránh accidental table selection.
+The entity only declares `@Table(name="purchase_orders")`. When `search_path` is `public, sales`, what result might return? What if changed to `sales, public`? Suggest ways to avoid accidental table selection.
 
-### Bài 9. SQL Server database và schema
+### Exercise 9. SQL Server database and schema
 
-Viết một SQL SELECT dùng SalesDb.sales.purchase_orders. Xác định catalog/database, schema và table. Những quyền nào có thể khiến query lỗi dù object tồn tại?
+Write an SQL SELECT querying `SalesDb.sales.purchase_orders`. Identify the catalog/database, schema, and table. Which permissions can fail the query even when the object exists?
 
-### Bài 10. Quoted identifier PostgreSQL
+### Exercise 10. Quoted identifiers in PostgreSQL
 
-Database tạo:
+Database created:
 
 ~~~sql
 CREATE TABLE "SalesOrders" (
@@ -2278,28 +2278,28 @@ CREATE TABLE "SalesOrders" (
 );
 ~~~
 
-Tại sao SELECT * FROM SalesOrders có thể thất bại? Viết SQL đúng và mô tả cách mapping JPA cần tương thích quoting/case.
+Why might `SELECT * FROM SalesOrders` fail? Write the correct SQL and describe how JPA mappings must align with quoting and casing.
 
-### Bài 11. Reserved word
+### Exercise 11. Reserved words
 
-Một entity @Table(name="order") gây syntax error. Đề xuất hai giải pháp:
-- Rename table thành tên không trùng keyword;
-- Quote identifier theo dialect/provider.
+An entity `@Table(name="order")` causes a syntax error. Propose two solutions:
+- Rename the table to avoid the keyword;
+- Quote the identifier per dialect/provider.
 
-Nêu đánh đổi khi portable qua nhiều databases.
+Discuss portability trade-offs across databases.
 
-### Bài 12. Tên index/constraint
+### Exercise 12. Index and constraint names
 
-Cho:
+Given:
 
 ~~~java
 @Column(name = "external_ref")
 private String externalReference;
 ~~~
 
-Khi khai báo @UniqueConstraint(columnNames=...), nên dùng external_ref hay externalReference? Viết ví dụ @Index cho customer_id và order_status.
+When writing `@UniqueConstraint(columnNames=...)`, should you pass `external_ref` or `externalReference`? Write an `@Index` example covering `customer_id` and `order_status`.
 
-### Bài 13. Tên khóa ngoại
+### Exercise 13. Foreign key names
 
 ~~~java
 @ManyToOne
@@ -2307,139 +2307,139 @@ Khi khai báo @UniqueConstraint(columnNames=...), nên dùng external_ref hay ex
 private Customer customer;
 ~~~
 
-Hãy phân biệt:
-- customer;
-- customer_id;
-- fk_order_customer.
+Distinguish among:
+- `customer`;
+- `customer_id`;
+- `fk_order_customer`.
 
-Cột nào thuộc bảng orders? Tên nào là constraint nếu dùng @ForeignKey?
+Which column sits in the `orders` table? Which name identifies the constraint when using `@ForeignKey`?
 
-### Bài 14. referencedColumnName
+### Exercise 14. referencedColumnName
 
-Customer.id mapped @Column(name="customer_pk"). Order.customer dùng @JoinColumn(name="customer_id"). Nếu viết referencedColumnName="id", có thể sai thế nào? Khi nào có thể bỏ referencedColumnName để dựa vào referenced primary key mặc định?
+`Customer.id` maps `@Column(name="customer_pk")`. `Order.customer` uses `@JoinColumn(name="customer_id")`. If you add `referencedColumnName="id"`, how can it break? When can you omit `referencedColumnName` to rely on the default referenced primary key?
 
-### Bài 15. mappedBy
+### Exercise 15. mappedBy
 
-Parent có:
+Parent declares:
 
 ~~~java
 @OneToMany(mappedBy = "customer")
 private List<PurchaseOrder> orders;
 ~~~
 
-Nếu child đổi Java field customer thành buyer mà SQL column vẫn customer_id, phải sửa mappedBy thành gì? Vì sao không đổi mappedBy thành customer_id?
+If the child renames Java field `customer` to `buyer` while the SQL column remains `customer_id`, what should `mappedBy` become? Why should `mappedBy` not become `customer_id`?
 
-### Bài 16. Composite FK qua tenant_id
+### Exercise 16. Composite FK including tenant_id
 
-Customer có khóa kép tenant_id/customer_number. PurchaseOrder có customer_tenant_id/customer_number. Hãy viết @JoinColumns và phân tích rủi ro cross-tenant nếu bỏ tenant_id trong join.
+`Customer` has composite key `tenant_id`/`customer_number`. `PurchaseOrder` has `customer_tenant_id`/`customer_number`. Write `@JoinColumns` and analyze cross-tenant risks if `tenant_id` were dropped from the join.
 
-### Bài 17. JoinTable schema
+### Exercise 17. JoinTable schema
 
-Product và Tag dùng many-to-many qua catalog.product_tags. Tạo @JoinTable với schema/catalog phù hợp, joinColumns product_id, inverseJoinColumns tag_id. Nếu quên schema mà connection default=public, lỗi gì có thể xảy ra?
+`Product` and `Tag` share a many-to-many via `catalog.product_tags`. Write `@JoinTable` with appropriate schema/catalog, `joinColumns` `product_id`, and `inverseJoinColumns` `tag_id`. If `schema` is omitted while the connection defaults to `public`, what errors can occur?
 
-### Bài 18. ElementCollection
+### Exercise 18. ElementCollection
 
-Một Product có Set<String> aliases, DB lưu ở catalog.product_aliases(product_id, alias_name). Viết @ElementCollection, @CollectionTable và @Column. Phân biệt FK column với value column.
+A `Product` holds `Set<String> aliases`, persisted in `catalog.product_aliases(product_id, alias_name)`. Write `@ElementCollection`, `@CollectionTable`, and `@Column`. Distinguish the FK column from the value column.
 
-### Bài 19. Secondary table
+### Exercise 19. Secondary table
 
-Order lưu status ở sales.purchase_orders và notes ở sales.order_details. Viết @SecondaryTable và @Column(name="internal_notes", table="order_details"). Điều gì xảy ra nếu quên thuộc tính table?
+`Order` stores `status` in `sales.purchase_orders` and `notes` in `sales.order_details`. Write `@SecondaryTable` and `@Column(name="internal_notes", table="order_details")`. What happens if the `table` attribute is omitted?
 
-### Bài 20. Embeddable overrides
+### Exercise 20. Embeddable overrides
 
-Order có Money total và Money shipping, mỗi Money có amount/currency. Hãy viết @AttributeOverrides sao cho columns không trùng nhau. Tên bên trái name và tên @Column có thuộc cùng namespace không?
+`Order` holds `Money total` and `Money shipping`, each `Money` containing `amount` and `currency`. Write `@AttributeOverrides` so columns do not collide. Do the left-hand `name` attribute and the nested `@Column` name live in the same namespace?
 
-### Bài 21. Sequence namespace
+### Exercise 21. Sequence namespace
 
-Order table nằm sales.purchase_orders, sequence nằm sales.purchase_order_seq. Viết @SequenceGenerator. Nếu provider tìm public.purchase_order_seq, INSERT có thể thất bại khi nào? Lỗi có nhất thiết thuộc @Table không?
+The order table sits in `sales.purchase_orders`, and the sequence sits in `sales.purchase_order_seq`. Write `@SequenceGenerator`. If the provider searches `public.purchase_order_seq`, when might `INSERT` fail? Does the fault necessarily lie in `@Table`?
 
-### Bài 22. Physical naming strategy đổi
+### Exercise 22. Changing physical naming strategy
 
-Một phiên bản Spring Boot/Hibernate tạo order_status, phiên bản sau sinh orderStatus. DB vẫn có order_status. Hãy đề xuất một quy trình an toàn để đổi strategy hoặc giữ compatibility mapping.
+An older Spring Boot/Hibernate release produced `order_status`, while a newer version generates `orderStatus`. The DB still has `order_status`. Propose a safe plan for switching strategies or preserving mapping compatibility.
 
-### Bài 23. Native SQL không được metadata rewrite
+### Exercise 23. Native SQL is not rewritten by metadata
 
-JPA field status mapped order_status. Một native query dùng WHERE status = :status và DB chỉ có order_status. Tại sao @Column không tự rewrite native SQL string? Viết query đúng.
+Java field `status` maps to `order_status`. A native query uses `WHERE status = :status`, while the DB only has `order_status`. Why doesn't `@Column` automatically rewrite native SQL strings? Write the corrected query.
 
-### Bài 24. JPQL và criteria
+### Exercise 24. JPQL and Criteria
 
-Viết cùng một điều kiện lọc order.status="PAID" bằng JPQL và Criteria API. Trong Criteria root.get(...), sử dụng status hay order_status? Vì sao?
+Write the same filter `order.status="PAID"` in both JPQL and Criteria API. In Criteria `root.get(...)`, do you pass `status` or `order_status`? Why?
 
-### Bài 25. Đổi table trong production
+### Exercise 25. Renaming a table in production
 
-Đổi sales.orders thành sales.purchase_orders. Nêu các thành phần phải review: mappings, migrations, grants, views, ETL, native SQL, sequences, constraints, rolling deploy. Vì sao đổi annotation không phải database migration?
+Rename `sales.orders` to `sales.purchase_orders`. List all components to review: mappings, migrations, grants, views, ETL, native SQL, sequences, constraints, and rolling deployments. Why isn't changing an annotation a database migration?
 
-### Bài 26. Thay schema của bảng
+### Exercise 26. Moving a table between schemas
 
-Bảng public.purchase_orders được chuyển sang sales.purchase_orders. Viết DDL PostgreSQL minh họa và kế hoạch cập nhật @Table, default schema, grants và services dùng table cũ.
+Move `public.purchase_orders` to `sales.purchase_orders`. Write illustrative PostgreSQL DDL plus a plan to update `@Table`, default schemas, grants, and services using the old table.
 
-### Bài 27. Schema drift
+### Exercise 27. Schema drift
 
-Ứng dụng có @Column(name="external_ref") nhưng database cột external_reference. Hibernate validate có thể phát hiện gì? Cần kiểm chứng thêm những gì nếu validate pass nhưng runtime query lỗi?
+The app has `@Column(name="external_ref")`, while the DB column is `external_reference`. What can Hibernate `validate` catch? What further checks remain necessary if validation passes yet runtime queries fail?
 
-### Bài 28. Multi-tenancy schema-per-tenant
+### Exercise 28. Schema-per-tenant multi-tenancy
 
-Hai tenants A/B cùng có table purchase_orders và Order#42 khác dữ liệu. Đề xuất kiến trúc selection tenant schema và ít nhất năm tests chứng minh một request tenant B không đọc được dữ liệu tenant A.
+Tenants A and B both have `purchase_orders`, with differing data for `Order#42`. Propose a tenant schema selection architecture and at least five tests proving a tenant B request cannot read tenant A's data.
 
-### Bài 29. Connection pool search_path leak
+### Exercise 29. Connection pool search_path leakage
 
-Request A đặt search_path=tenant_acme, trả connection về pool mà không reset. Request B nhận connection ấy. Mô tả một kịch bản dữ liệu bị lộ và cách tránh bằng transaction-local settings/provider multi-tenancy/connection cleanup.
+Request A sets `search_path=tenant_acme` and returns the connection to the pool without resetting it. Request B checks out that connection. Describe a data-leak scenario and mitigations using transaction-local settings, provider multi-tenancy, and connection cleanup.
 
-### Bài 30. SQL injection qua tên schema
+### Exercise 30. SQL injection via schema names
 
-Một endpoint nhận tenantSchema từ query parameter rồi nối:
+An endpoint reads `tenantSchema` from a query parameter and concatenates:
 
 ~~~java
 "SELECT * FROM " + tenantSchema + ".purchase_orders"
 ~~~
 
-Vì sao :param binding không giải quyết thay thế SQL identifier? Đề xuất allowlist mappings và tenant authorization từ authenticated context.
+Why doesn't `:param` binding solve dynamic SQL identifiers? Propose allowlist mappings and tenant authorization derived from the authenticated context.
 
-### Bài 31. Database metadata
+### Exercise 31. Database metadata
 
-Dùng JDBC DatabaseMetaData.getTables(...) để liệt kê bảng ở schema sales. Những khác biệt catalog/schemaPattern/case có thể khiến cùng code trả kết quả khác trên PostgreSQL và MySQL?
+Using JDBC `DatabaseMetaData.getTables(...)` to list tables in schema `sales`, what differences in `catalog`, `schemaPattern`, and case can make identical code return different results on PostgreSQL vs MySQL?
 
-### Bài 32. Test hai schemas cùng tên bảng
+### Exercise 32. Testing two schemas with identical table names
 
-Tạo:
-- sales.purchase_orders(order_id=42, order_status=PAID);
-- archive.purchase_orders(order_id=42, order_status=ARCHIVED).
+Create:
+- `sales.purchase_orders(order_id=42, order_status=PAID)`;
+- `archive.purchase_orders(order_id=42, order_status=ARCHIVED)`.
 
-Viết entity @Table(schema="sales") và integration test assert find(42).status == PAID. Giải thích tại sao fixture này kiểm chứng schema mapping tốt hơn khi chỉ có một table.
+Write an entity `@Table(schema="sales")` and an integration test asserting `find(42).status == PAID`. Explain why this fixture verifies schema mapping better than testing with a single table.
 
-### Bài 33. Schema catalog không cùng DB
+### Exercise 33. Schema/catalog across PostgreSQL databases
 
-Một developer gán catalog="inventory_db" cho entity PostgreSQL với hy vọng đọc database khác. Tại sao cách này không portable và thường không phù hợp cross-database query trên PostgreSQL? Hãy đề xuất datasource/service boundary nếu thật sự có hai databases.
+A developer assigns `catalog="inventory_db"` on a PostgreSQL entity hoping to read another database. Why is this non-portable and usually unsuitable for cross-database queries in PostgreSQL? Propose datasource/service boundaries if two separate databases truly exist.
 
-### Bài 34. Roles và quyền trên schema
+### Exercise 34. Roles and schema permissions
 
-Table sales.purchase_orders tồn tại, nhưng ứng dụng nhận permission denied. Liệt kê các bước kiểm tra DB role, quyền schema và table, sequence permission, connection current user. Vì sao đổi @Table(schema="public") chỉ để query chạy là nguy hiểm?
+`sales.purchase_orders` exists, yet the application gets permission denied. List checks for DB roles, schema/table grants, sequence permissions, and connection current user. Why is switching `@Table(schema="public")` just to make the query run dangerous?
 
-### Bài 35. Tổng hợp mapping legacy
+### Exercise 35. Legacy mapping synthesis
 
-Thiết kế các mappings cho hệ legacy:
+Design mappings for a legacy system:
 - Tables **legacy.ORD_HDR**, **legacy.CUST**, **legacy.ORD_DETAIL**;
-- PK **ORD_ID**, **CUST_ID**;
-- Order có Java properties **id/status/customer/notes**;
+- PKs **ORD_ID**, **CUST_ID**;
+- `Order` has Java properties **id/status/customer/notes**;
 - SQL columns **ORD_ID/STS_CD/CUST_ID/NOTE_TEXT**;
-- Notes ở secondary table;
-- Orders dùng sequence **legacy.ORD_SEQ**;
-- JPQL vẫn dùng entity name **PurchaseOrder**;
-- Có reporting native SQL cần SELECT từ legacy.ORD_HDR.
+- Notes stored in a secondary table;
+- Orders use sequence **legacy.ORD_SEQ**;
+- JPQL still uses entity name **PurchaseOrder**;
+- Reporting native SQL needs to SELECT from `legacy.ORD_HDR`.
 
-Viết @Entity/@Table/@Column/@JoinColumn/@SecondaryTable/@SequenceGenerator và SQL/JPQL minh họa. Chỉ rõ những điểm không portable nếu database dùng quoted uppercase identifiers.
+Write `@Entity`/`@Table`/`@Column`/`@JoinColumn`/`@SecondaryTable`/`@SequenceGenerator` plus illustrative SQL and JPQL. Highlight portability issues if the DB uses quoted uppercase identifiers.
 
-### Bài 36. Migrate khi nhiều versions cùng chạy
+### Exercise 36. Migrating with multiple versions live
 
-Old app truy vấn sales.orders, new app truy vấn sales.purchase_orders. Deploy theo rolling strategy, không được downtime. Hãy thiết kế expand-and-contract/compatibility view hoặc phương án chuyển đổi khác, bảo đảm cả hai versions đọc/ghi đúng trong cửa sổ rollout.
+Old app queries `sales.orders`, new app queries `sales.purchase_orders`. Using rolling deployments with zero downtime, design an expand-and-contract / compatibility view strategy ensuring both versions read and write accurately during the rollout window.
 
-### Bài 37. Tác động đổi tên đối với cache
+### Exercise 37. Rename impact on caching
 
-Nếu entity mapping chuyển từ table sales.orders sang sales.purchase_orders mà EntityManagerFactory/provider cache còn state cũ từ deployment trước, cần cân nhắc gì về schema migrations, cache regions, invalidation và compatibility? Có thể kết luận chỉ đổi @Table là mọi cache tự sạch không?
+If an entity mapping switches from `sales.orders` to `sales.purchase_orders` while `EntityManagerFactory` or provider caches still hold prior-deployment state, what must be considered regarding schema migrations, cache regions, invalidation, and compatibility? Can you assume editing `@Table` automatically clears caches?
 
-### Bài 38. Test provider migration
+### Exercise 38. Testing provider migration
 
-Ứng dụng chuyển Hibernate sang một JPA provider khác. Những implicit naming assumptions nào cần kiểm thử:
+An application migrates from Hibernate to another JPA provider. Which implicit naming assumptions require testing:
 - Default table/column names;
 - Quoting;
 - Join tables;
@@ -2448,200 +2448,200 @@ Nếu entity mapping chuyển từ table sales.orders sang sales.purchase_orders
 - Sequences;
 - Generated DDL?
 
-Vì sao explicit mapping và integration tests quan trọng hơn việc chỉ compile?
+Why do explicit mappings and integration tests matter more than clean compilation?
 
-### Bài 39. Mismatch index column list
+### Exercise 39. Index column list mismatch
 
-@Table(indexes=@Index(columnList="createdAt")) nhưng DB physical column là created_at. Sửa ra sao? Giải thích vì sao @Index.columnList dùng physical column identifiers, không phải JPQL property paths.
+`@Table(indexes=@Index(columnList="createdAt"))` while the physical DB column is `created_at`. How should this be fixed? Explain why `@Index.columnList` expects physical column identifiers rather than JPQL property paths.
 
-### Bài 40. Thiết kế naming convention
+### Exercise 40. Designing a naming convention
 
-Một project mới dùng PostgreSQL và JPA:
-- Chọn naming convention cho tables, columns, indexes, foreign keys và sequences;
-- Chọn cách biểu diễn schema names;
-- Quy định quoting/reserved words;
-- Quy định explicit mapping với legacy tables;
-- Quy định schema migration ownership;
-- Quy định cách kiểm thử JPQL/native SQL/multi-tenancy.
+A new project uses PostgreSQL and JPA:
+- Choose conventions for tables, columns, indexes, foreign keys, and sequences;
+- Decide how schema names are specified;
+- Define quoting and reserved-word rules;
+- Define explicit mapping policy for legacy tables;
+- Define schema migration ownership;
+- Define testing standards for JPQL, native SQL, and multi-tenancy.
 
-Trình bày tradeoff giữa implicit naming để giảm annotation và explicit naming để giảm phụ thuộc framework configuration.
+Discuss trade-offs between implicit naming (fewer annotations) and explicit naming (less coupling to framework configuration).
 
-## 23. Bảng tra cứu nhanh về tên và phạm vi
+## 23. Quick Reference on Names and Scope
 
-| Cấu hình/API | Tên thuộc Java/JPA hay SQL? | Ví dụ | Ghi nhớ |
+| Configuration / API | Java/JPA or SQL Name? | Example | Reminder |
 |---|---|---|---|
-| Java class | Java | PurchaseOrder | Không nhất thiết là SQL table |
-| @Entity(name) | JPQL entity | PurchaseOrder | Dùng sau FROM trong JPQL |
-| Java field | Java/JPQL property | status | Dùng o.status |
-| @Table(name) | SQL table | purchase_orders | Primary table của entity |
-| @Table(schema) | SQL schema | sales | Phụ thuộc DB/dialect |
-| @Table(catalog) | Catalog/database metadata | SalesDb | Không portable như nhau |
-| @Column(name) | SQL column | order_status | Khác tên property |
-| @JoinColumn(name) | SQL FK column phía owning table | customer_id | Không phải relationship property |
-| @JoinColumn(referencedColumnName) | SQL referenced column | customer_id | Cần đúng target column |
-| @ForeignKey(name) | SQL constraint | fk_order_customer | Không phải FK column |
-| @JoinTable(name) | SQL association table | product_tags | Có schema riêng nếu khai báo |
-| @CollectionTable(name) | SQL collection table | product_aliases | ElementCollection |
-| @SecondaryTable(name) | SQL secondary table | order_details | Một entity nhiều bảng |
-| @Column(table) | SQL secondary table selector | order_details | Không phải column name |
-| @AttributeOverride(name) | Java property path | amount | @Column bên trong chọn SQL column |
-| @AssociationOverride(name) | Java association path | contact | JoinColumn bên trong là SQL |
-| @OneToMany(mappedBy) | Java owner-side field | customer | Không phải SQL FK column |
-| @SequenceGenerator(name) | JPA generator name | order_seq_gen | Dùng bởi @GeneratedValue(generator=...) |
-| @SequenceGenerator(sequenceName) | SQL sequence | purchase_order_seq | Cần đúng namespace |
-| @UniqueConstraint(columnNames) | SQL column names | external_ref | DDL metadata |
-| @Index(columnList) | SQL column identifiers | customer_id,order_status | Không dùng Java fields |
-| JPQL FROM/WHERE | JPA entity/property | PurchaseOrder/status | Provider chuyển sang SQL |
-| Criteria root.get | Java persistent attribute | status | Không dùng physical column name |
-| Native SQL | SQL identifiers | sales.purchase_orders | Không được mapping rewrite tùy ý |
-| Default schema | JDBC/provider/DB session | sales | Không đồng nhất mọi DB |
-| Hibernate naming strategies | Provider-specific naming | camelCase → snake_case | Phải test effective SQL |
-| search_path | PostgreSQL namespace resolution | sales,public | Có rủi ro pool/tenant leak |
-| Quoted identifier | DB physical exact name | "SalesOrders" | Case/keyword semantics |
+| Java class | Java | PurchaseOrder | Not necessarily the SQL table |
+| `@Entity(name)` | JPQL entity | PurchaseOrder | Used after `FROM` in JPQL |
+| Java field | Java/JPQL property | status | Used as `o.status` |
+| `@Table(name)` | SQL table | purchase_orders | Entity's primary table |
+| `@Table(schema)` | SQL schema | sales | DBMS/dialect dependent |
+| `@Table(catalog)` | Catalog/database metadata | SalesDb | Not uniformly portable |
+| `@Column(name)` | SQL column | order_status | Distinct from property name |
+| `@JoinColumn(name)` | Owning table FK SQL column | customer_id | Not relationship property |
+| `@JoinColumn(referencedColumnName)` | SQL referenced column | customer_id | Must match target column |
+| `@ForeignKey(name)` | SQL constraint | fk_order_customer | Not FK column |
+| `@JoinTable(name)` | SQL association table | product_tags | Has its own schema if declared |
+| `@CollectionTable(name)` | SQL collection table | product_aliases | For ElementCollection |
+| `@SecondaryTable(name)` | SQL secondary table | order_details | One entity across tables |
+| `@Column(table)` | SQL secondary table selector | order_details | Not column name |
+| `@AttributeOverride(name)` | Java property path | amount | Nested `@Column` picks SQL column |
+| `@AssociationOverride(name)` | Java association path | contact | Nested `JoinColumn` is SQL |
+| `@OneToMany(mappedBy)` | Owning-side Java field | customer | Not SQL FK column |
+| `@SequenceGenerator(name)` | JPA generator name | order_seq_gen | Referenced by `@GeneratedValue(generator=...)` |
+| `@SequenceGenerator(sequenceName)` | SQL sequence | purchase_order_seq | Needs right namespace |
+| `@UniqueConstraint(columnNames)` | SQL column names | external_ref | DDL metadata |
+| `@Index(columnList)` | SQL column identifiers | customer_id,order_status | Never use Java fields |
+| JPQL `FROM`/`WHERE` | JPA entity/property | PurchaseOrder/status | Provider translates to SQL |
+| Criteria `root.get` | Java persistent attribute | status | Never use physical column name |
+| Native SQL | SQL identifiers | sales.purchase_orders | Not rewritten by mapping |
+| Default schema | JDBC/provider/DB session | sales | Inconsistent across DBs |
+| Hibernate naming strategies | Provider-specific naming | camelCase → snake_case | Must test effective SQL |
+| `search_path` | PostgreSQL namespace resolution | sales,public | Carries pool/tenant leak risk |
+| Quoted identifier | Exact physical DB name | "SalesOrders" | Case/keyword semantics |
 
-## 24. Checklist triển khai mapping tên bảng, cột, catalog và schema
+## 24. Checklist for Mapping Table, Column, Catalog, and Schema Names
 
-### 24.1. Xác nhận metadata Java/JPA
+### 24.1. Verify Java/JPA metadata
 
-1. **Entity class Java và @Entity(name) đã được phân biệt chưa?** JPQL dùng tên nào?
-2. **@Table(name) có khớp physical table thực tế không?**
-3. **@Table(schema) có cần khai báo tường minh không?**
-4. **@Table(catalog) có phù hợp DBMS đang dùng không?**
-5. **@Column(name) có khớp column đã migration không?**
-6. **Có hiểu default names không phải luôn snake_case không?**
-7. **Implicit và physical naming strategies của provider đã được xác định chưa?**
-8. **Nếu upgrade Hibernate/Spring Boot, naming strategy có bị đổi không?**
-9. **Có quoted identifiers và case-sensitive names nào không?**
-10. **Có table/column names trùng reserved keywords không?**
-11. **Những tên quá dài có vượt identifier limit không?**
-12. **Có hai entities vô tình mapping cùng physical table không?**
-13. **Có multi-persistence-unit metadata với defaults khác nhau không?**
+1. **Have you separated Java class name from `@Entity(name)`?** Which name does JPQL use?
+2. **Does `@Table(name)` match the real physical table?**
+3. **Should `@Table(schema)` be declared explicitly?**
+4. **Does `@Table(catalog)` fit the target DBMS?**
+5. **Does `@Column(name)` match migrated columns?**
+6. **Do you keep in mind default names aren't always `snake_case`?**
+7. **Have provider implicit and physical naming strategies been identified?**
+8. **Did a Hibernate or Spring Boot upgrade change the naming strategy?**
+9. **Are there quoted identifiers or case-sensitive names?**
+10. **Do any table/column names collide with reserved keywords?**
+11. **Do long names exceed database identifier length limits?**
+12. **Do two entities accidentally map to the same physical table?**
+13. **Are there multiple persistence units with differing defaults?**
 
-### 24.2. Quan hệ và bảng phụ
+### 24.2. Relationships and auxiliary tables
 
-14. **@JoinColumn.name có đúng FK column phía owning table không?**
-15. **referencedColumnName có đúng column phía referenced table không?**
-16. **@ManyToOne(optional=false) và FK NOT NULL có phản ánh domain không?**
-17. **mappedBy có dùng Java property name, không dùng SQL column không?**
-18. **Composite @JoinColumns có đủ các thành phần PK/FK không?**
-19. **@JoinTable có chỉ đúng name/schema/catalog cho association table không?**
-20. **joinColumns và inverseJoinColumns có đúng hướng không?**
-21. **@CollectionTable có trỏ đúng bảng chứa element collection không?**
-22. **@Column trên ElementCollection có đặt đúng value column không?**
-23. **@SecondaryTable có đúng tên và PK join không?**
-24. **@Column(table=...) có gắn đúng secondary table không?**
-25. **@AttributeOverride.name là Java embeddable path đúng không?**
-26. **@AssociationOverride có đúng association property và FK columns không?**
-27. **Inheritance JOINED/PK join columns có phù hợp schema không?**
+14. **Does `@JoinColumn.name` match the FK column on the owning table?**
+15. **Does `referencedColumnName` match the column on the referenced table?**
+16. **Do `@ManyToOne(optional=false)` and FK `NOT NULL` reflect the domain?**
+17. **Does `mappedBy` use the Java property name rather than an SQL column?**
+18. **Do composite `@JoinColumns` cover every PK/FK component?**
+19. **Does `@JoinTable` specify the right name/schema/catalog for the link table?**
+20. **Are `joinColumns` and `inverseJoinColumns` oriented properly?**
+21. **Does `@CollectionTable` point to the table storing the element collection?**
+22. **Does `@Column` on an `ElementCollection` name the value column correctly?**
+23. **Does `@SecondaryTable` specify the right table name and PK join?**
+24. **Does `@Column(table=...)` target the right secondary table?**
+25. **Is `@AttributeOverride.name` the right Java embeddable path?**
+26. **Does `@AssociationOverride` target the right association property and FK columns?**
+27. **Do `JOINED` inheritance and PK join columns fit the schema?**
 
-### 24.3. ID generators, DDL và database namespace
+### 24.3. ID generators, DDL, and database namespaces
 
-28. **Sequence/table generator có đúng SQL object name không?**
-29. **Sequence schema/catalog có tương thích entity table và dialect không?**
-30. **GeneratedValue.generator có khớp @SequenceGenerator.name không?**
-31. **allocationSize/sequence increment được cấu hình tương thích chưa?**
-32. **Role có quyền dùng sequence/generator table không?**
-33. **@Index.columnList dùng physical column names không?**
-34. **@UniqueConstraint.columnNames có đúng columns không?**
-35. **Foreign key/unique/index constraint names có tránh collision không?**
-36. **Schema/table đã được tạo bằng migrations, không chỉ annotations chưa?**
-37. **Có so đúng DDL thực tế của test/staging/production không?**
-38. **Có migration history và rollback plan khi rename không?**
-39. **Có data backfill/compatibility strategy cho rolling deploy không?**
-40. **Có views, procedures, triggers, reports, ETL và native SQL dùng tên cũ không?**
+28. **Does the sequence/table generator specify the exact SQL object name?**
+29. **Are sequence schema/catalog aligned with the entity table and dialect?**
+30. **Does `GeneratedValue.generator` match `@SequenceGenerator.name`?**
+31. **Are `allocationSize` and sequence increment configured compatibly?**
+32. **Does the DB role hold privileges on the sequence/generator table?**
+33. **Does `@Index.columnList` use physical column names?**
+34. **Does `@UniqueConstraint.columnNames` match actual columns?**
+35. **Do FK/unique/index constraint names avoid collisions?**
+36. **Were schemas/tables created via migrations rather than annotations alone?**
+37. **Has actual DDL been compared across test, staging, and production?**
+38. **Are migration history and rollback plans prepared for renames?**
+39. **Are data backfill and compatibility strategies ready for rolling deployments?**
+40. **Were views, procedures, triggers, reports, ETL, and native SQL audited for old names?**
 
-### 24.4. Catalog/schema và bảo mật
+### 24.4. Catalog/schema and security
 
-41. **Đang kết nối đúng database/catalog/server/role không?**
-42. **Default schema/search_path có được xác định rõ không?**
-43. **Có table cùng tên trong nhiều schemas không?**
-44. **Có kiểm tra app role được quyền trên đúng schema/table không?**
-45. **Có tránh cấp quyền rộng để che mapping sai không?**
-46. **Nếu multi-tenant, schema được suy ra từ authenticated tenant không?**
-47. **Schema name có đi qua allowlist, không nối raw user input không?**
-48. **Connection pool có reset search_path/session state không?**
-49. **Mỗi tenant có migrations/schema versions được theo dõi không?**
-50. **Các ID generators/shared tables có scope đúng tenant không?**
-51. **Logging có tránh tiết lộ sensitive schema/table/parameter details không?**
-52. **Có test tenant A → B → A trên reused connections không?**
+41. **Are you connected to the intended database, catalog, server, and role?**
+42. **Are default schemas/`search_path` explicitly defined?**
+43. **Are there identically named tables across multiple schemas?**
+44. **Have app role privileges been verified on the exact schema and table?**
+45. **Have you avoided over-granting permissions just to mask bad mappings?**
+46. **If multi-tenant, is schema derived strictly from authenticated tenant identity?**
+47. **Are schema names validated via an allowlist rather than concatenated user input?**
+48. **Does the connection pool reset `search_path`/session state?**
+49. **Are migrations/schema versions tracked per tenant?**
+50. **Are ID generators and shared tables properly scoped per tenant?**
+51. **Do logs avoid leaking sensitive schema/table/parameter details?**
+52. **Was tenant A → B → A tested over reused pooled connections?**
 
-### 24.5. Runtime và kiểm thử
+### 24.5. Runtime and verification
 
-53. **Đã bật generated SQL logging hợp lý trong test chưa?**
-54. **Đã test JPQL entity/property names độc lập physical names chưa?**
-55. **Đã test native SQL với actual SQL table/column names chưa?**
-56. **Đã test relationships, JOIN FETCH và associated join tables chưa?**
-57. **Đã test secondary tables và element collections có dữ liệu chưa?**
-58. **Đã test persist/flush với ID generator chưa?**
-59. **Đã test table cùng tên ở hai schemas để phát hiện schema sai chưa?**
-60. **Đã test mixed-case/quoted legacy table trên đúng DB dialect chưa?**
-61. **Đã test permission bằng đúng production-like DB user chưa?**
-62. **Đã xác minh schema validate không bỏ sót query SQL đặc thù chưa?**
-63. **Đã kiểm tra identifier length/collisions trong indexes và constraints chưa?**
-64. **Có versioned migration tests trên database giống production không?**
-65. **Có tránh lấy H2 naming behavior làm bằng chứng cho PostgreSQL/Oracle không?**
-66. **Có kiểm thử sau nâng cấp provider/driver/database không?**
-67. **Có phân biệt lỗi mapping với lỗi DB privilege/connection không?**
-68. **Có kiểm tra thực tế SQL object mà ứng dụng đọc/ghi khi deploy không?**
+53. **Is generated SQL logging reasonably enabled during tests?**
+54. **Were JPQL entity/property names tested independently of physical names?**
+55. **Was native SQL tested with actual SQL table/column names?**
+56. **Were relationships, `JOIN FETCH`, and join tables tested?**
+57. **Were secondary tables and element collections tested with populated data?**
+58. **Were `persist`/`flush` tested with active ID generators?**
+59. **Were two schemas holding the same table name tested to catch wrong schema access?**
+60. **Were mixed-case/quoted legacy tables tested on the real target dialect?**
+61. **Were permissions tested using a production-like DB user?**
+62. **Did you verify schema `validate` hasn't skipped specific SQL query quirks?**
+63. **Were identifier lengths and name collisions checked across indexes and constraints?**
+64. **Do versioned migration tests run on a production-like database?**
+65. **Did you avoid treating H2 naming behavior as proof for PostgreSQL/Oracle?**
+66. **Did you test after provider, driver, or database upgrades?**
+67. **Did you distinguish mapping errors from DB privilege or connection errors?**
+68. **Did you confirm which actual SQL object the deployed app reads and writes?**
 
-### 24.6. Cây quyết định cho một lỗi liên quan tên
+### 24.6. Decision tree for naming-related errors
 
 ~~~text
-JPA query/persist phát sinh lỗi liên quan SQL object
+JPA query/persist throws an SQL object naming error
                          |
                          v
-               Lỗi ở JPQL parsing?
+               Failed during JPQL parsing?
                   /            \
-                Có             Không
+                Yes             No
                 |                |
-      Kiểm tra @Entity(name)     v
-      và Java property paths   SQL đã được sinh chưa?
+      Inspect @Entity(name)      v
+      and Java property paths  Has SQL been generated yet?
                                 /             \
-                              Chưa             Rồi
-                               |                |
-                     Mapping bootstrap        v
-                     (mappedBy/override)   SQL tên gì?
-                                              |
-                         +--------------------+----------------+
-                         |                    |                |
-                     Table lỗi           Column lỗi       Sequence lỗi
-                         |                    |                |
-                  @Table name           @Column/Join      @SequenceGenerator
-                  schema/catalog        naming strategy   privileges/schema
-                         |                    |                |
-                         +--------------------+----------------+
-                                              |
-                                              v
-                         Object có thật trong đúng DB/schema?
-                                 /               \
-                               Không              Có
-                                |                  |
-                           Migration/DDL        Quyền/case/
-                           hoặc connection      quoting/search_path
-                                |                  |
-                                +--------+---------+
-                                         |
-                                         v
-                          Test JPA + native SQL + DB metadata
-                                         |
-                                         v
-                              Multi-tenant routing đúng?
-                                         |
-                                         v
+                               No             Yes
+                                |                |
+                      Mapping bootstrap        v
+                      (mappedBy/override)   What is the SQL name?
+                                               |
+                          +--------------------+----------------+
+                          |                    |                |
+                      Table error         Column error    Sequence error
+                          |                    |                |
+                    @Table name          @Column/Join      @SequenceGenerator
+                   schema/catalog        naming strategy   privileges/schema
+                          |                    |                |
+                          +--------------------+----------------+
+                                               |
+                                               v
+                          Does the object exist in the right DB/schema?
+                                  /               \
+                                No                Yes
+                                 |                  |
+                            Migration/DDL       Permissions/case/
+                            or connection       quoting/search_path
+                                 |                  |
+                                 +--------+---------+
+                                          |
+                                          v
+                           Test JPA + native SQL + DB metadata
+                                          |
+                                          v
+                              Is multi-tenant routing accurate?
+                                          |
+                                          v
                             Rollout + migration + monitoring
 ~~~
 
-## 25. Tổng kết
+## 25. Summary
 
-Trong JPA, **tên bảng, cột, catalog và schema** là phần nối giữa mô hình đối tượng Java và lược đồ quan hệ, không chỉ là chi tiết trang trí của annotation.
+In JPA, **table, column, catalog, and schema names** form the bridge between the Java object model and the relational database schema, rather than acting as mere annotation decorations.
 
-Ba nhóm tên phải được tách bạch:
+Three naming groups must stay distinct:
 
-1. **Java/JPA names:** tên entity trong @Entity, tên thuộc tính Java, mappedBy và property paths trong JPQL/Criteria.
-2. **Database physical names:** @Table.name, @Column.name, @JoinColumn.name, @JoinTable.name, @SecondaryTable, sequences, constraint/index names.
-3. **Database namespaces:** catalog và schema, cũng như default namespace của connection/session, phụ thuộc DBMS/dialect.
+1. **Java/JPA names:** entity names in `@Entity`, Java attribute names, `mappedBy`, and property paths in JPQL/Criteria.
+2. **Database physical names:** `@Table.name`, `@Column.name`, `@JoinColumn.name`, `@JoinTable.name`, `@SecondaryTable`, sequences, and constraint/index names.
+3. **Database namespaces:** catalog and schema, plus connection/session defaults, dependent on the DBMS and dialect.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Entity(name = "PurchaseOrder")
@@ -2665,7 +2665,7 @@ from PurchaseOrder o
 where o.status = :status
 ~~~
 
-SQL minh họa trên PostgreSQL:
+Illustrative SQL on PostgreSQL:
 
 ~~~sql
 SELECT order_id, order_status
@@ -2673,16 +2673,16 @@ FROM sales.purchase_orders
 WHERE order_status = 'PAID';
 ~~~
 
-**Những khác biệt cần nhớ:**
+**Key distinctions to remember:**
 
-- **@Entity(name)** đổi tên entity trong JPQL, **không tự đổi table vật lý**.
-- **@Table(name/schema/catalog)** xác định đối tượng SQL ở namespace phù hợp, nhưng các thành phần catalog/schema **không portable y hệt** giữa PostgreSQL, SQL Server, MySQL và Oracle.
-- **@Column(name)** đặt physical column cho property Java; JPQL vẫn dùng **property name**, còn native SQL phải dùng **SQL identifier thực tế**.
-- **@JoinColumn, @JoinTable, @CollectionTable, @SecondaryTable và generators** cũng có names/schema riêng; chỉ mapping @Table chính là chưa đủ.
-- **Implicit/physical naming strategies, identifier quoting, case folding, default schema/search_path** có thể thay kết quả SQL thực tế. Cần kiểm tra generated SQL, migration và database metadata.
-- **Đổi annotation không tự rename database production**. Migration cần đồng bộ với old/new applications, SQL scripts, views, constraints và quyền truy cập.
-- **Trong multi-tenancy**, sai schema hoặc search_path/session cleanup có thể thành **lỗi rò dữ liệu giữa tenants**, không chỉ lỗi SQL syntax.
-- **Kiểm thử bằng database thật** với hai schemas có cùng table names giúp xác nhận ứng dụng thực sự đọc đúng SQL object.
+- **`@Entity(name)`** renames the entity in JPQL; it **does not change the physical table**.
+- **`@Table(name/schema/catalog)`** selects the SQL object in the matching namespace, yet catalog/schema behavior is **not identically portable** across PostgreSQL, SQL Server, MySQL, and Oracle.
+- **`@Column(name)`** specifies the physical column for a Java property; JPQL continues using the **property name**, whereas native SQL must use the **actual SQL identifier**.
+- **`@JoinColumn`, `@JoinTable`, `@CollectionTable`, `@SecondaryTable`, and generators** carry their own names and schemas; mapping only the primary `@Table` is insufficient.
+- **Implicit/physical naming strategies, identifier quoting, case folding, and default schema/`search_path`** can alter runtime SQL. Always verify generated SQL, migrations, and database metadata.
+- **Editing annotations does not automatically rename production databases**. Migrations must stay synchronized with old/new app versions, SQL scripts, views, constraints, and privileges.
+- **In multi-tenancy**, misconfigured schemas or `search_path`/session cleanup bugs can escalate into **cross-tenant data leaks**, not just SQL syntax failures.
+- **Testing against a real database** with identically named tables in two schemas confirms the application accesses the exact SQL object intended.
 
 ~~~text
 Java PurchaseOrder.status
@@ -2706,17 +2706,4 @@ JDBC connection namespace + DB role
 Actual database row
 ~~~
 
-**Nguyên tắc thực hành:** Trước khi quy một lỗi truy vấn cho JPA, hãy xác định **tên Java, tên SQL vật lý, schema/catalog thực tế, naming strategy và database connection hiện hành**. Khi năm yếu tố này nhất quán với migrations và quyền truy cập, metadata mới thực sự giúp ứng dụng JPA truy vấn chính xác và vận hành ổn định.
-
-
-
-
-
-
-
-
-
-
-
-
-
+**Practical principle:** Before attributing a query error to JPA, inspect **Java names, physical SQL names, active schema/catalog, naming strategies, and the live database connection**. Only when all five align with migrations and access grants does mapping metadata reliably power accurate queries and stable production operations.

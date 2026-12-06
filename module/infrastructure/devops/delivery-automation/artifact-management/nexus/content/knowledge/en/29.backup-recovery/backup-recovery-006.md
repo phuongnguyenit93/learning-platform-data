@@ -1,208 +1,208 @@
-# Phân biệt snapshot hạ tầng, sao chép lưu trữ và bản sao lưu độc lập
+# Distinguishing Infrastructure Snapshots, Storage Replication, and Independent Backups
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Nexus Repository lưu metadata và nội dung artifact trên các thành phần lưu trữ khác nhau. Khi cần khôi phục sau lỗi host, lỗi volume, xóa nhầm, hỏng dữ liệu hoặc ransomware, đội vận hành phải biết bản sao hiện có thực sự phục hồi được điều gì.
+Nexus Repository stores metadata and artifact contents across different storage components. When recovering from a host failure, volume failure, accidental deletion, data corruption, or ransomware, operations teams must know what existing copies can actually recover.
 
-Ba cơ chế thường được gọi chung là “backup” nhưng có mục tiêu và giới hạn khác nhau:
+Three mechanisms are often collectively referred to as "backups" yet serve different goals and carry different limitations:
 
-- **Snapshot hạ tầng:** ghi lại trạng thái volume, disk, VM hoặc hệ thống tại một thời điểm để rollback nhanh về trạng thái đó.
-- **Sao chép lưu trữ (replication/mirroring):** duy trì bản sao dữ liệu ở storage khác hoặc site khác để tăng availability và giảm rủi ro mất dữ liệu khi một storage/node gặp sự cố.
-- **Bản sao lưu độc lập (independent backup):** tạo bản lưu có vòng đời, quyền truy cập và failure domain tách khỏi hệ thống đang chạy; có thể giữ phiên bản lịch sử và phục hồi ngay cả khi nguồn bị xóa, hỏng hoặc bị chiếm quyền.
+- **Infrastructure snapshot:** captures the state of a volume, disk, VM, or system at a point in time for rapid rollback to that state.
+- **Storage replication (replication/mirroring):** maintains a data copy on another storage system or site to increase availability and reduce data loss risk if one storage/node fails.
+- **Independent backup:** creates a recovery copy with a lifecycle, access permissions, and failure domain separated from the running system; capable of retaining historical versions and recovering even if the source is deleted, corrupted, or compromised.
 
-Không cơ chế nào tự động thay thế hai cơ chế còn lại. Snapshot có thể quay lại nhanh nhưng thường chia sẻ hạ tầng/quyền quản trị với nguồn. Replication có thể làm dữ liệu sẵn sàng ở nơi khác nhưng thường truyền cả thay đổi xấu, lệnh xóa hoặc mã hóa. Backup độc lập bảo vệ lịch sử và recovery path, nhưng chỉ có giá trị khi restore đã được thử.
+None of these three mechanisms automatically replaces the other two. Snapshots allow fast rollbacks but typically share infrastructure/administrative permissions with the source. Replication keeps data available elsewhere but usually propagates bad changes, delete commands, or encryption. Independent backups protect history and recovery paths, yet hold value only once restores are tested.
 
-Bài này đặt các cơ chế trên vào bối cảnh Sonatype Nexus Repository: metadata/database, blob store, cấu hình, identity/secrets, repository formats, RPO/RTO và diễn tập phục hồi.
+This lesson places these mechanisms in the context of Sonatype Nexus Repository: metadata/database, blob stores, configuration, identities/secrets, repository formats, RPO/RTO, and recovery drills.
 
-**Phạm vi:** Cách backup database, snapshot, replication, object storage versioning, blob store và restore phụ thuộc Nexus Repository version/edition, database architecture, blob store backend và nền tảng hạ tầng. Kiểm tra tài liệu đúng phiên bản và quy trình được Sonatype hỗ trợ. Không tự copy database đang hoạt động hoặc sửa blob/database trực tiếp để tạo bản backup ad hoc.
+**Scope:** Database backup methods, snapshots, replication, object storage versioning, blob stores, and restores depend on Nexus Repository version/edition, database architecture, blob store backend, and underlying infrastructure. Check version-specific documentation and Sonatype-supported procedures. Do not copy live running databases or edit blobs/databases directly to create ad hoc backups.
 
-## 2. Ba cơ chế khác nhau theo failure domain
+## 2. How the Three Mechanisms Differ by Failure Domain
 
-| Tiêu chí | Snapshot hạ tầng | Replication/mirroring | Backup độc lập |
+| Criterion | Infrastructure Snapshot | Replication/Mirroring | Independent Backup |
 | --- | --- | --- | --- |
-| Mục tiêu chính | Rollback/clone nhanh về trạng thái tại thời điểm | Availability và bản sao gần nguồn | Khôi phục lịch sử sau mất dữ liệu/thảm họa |
-| Độ mới | Theo lịch hoặc sự kiện snapshot | Gần realtime hoặc theo chu kỳ | Theo lịch backup và retention |
-| Lịch sử | Có thể chỉ giữ ít snapshot | Thường ưu tiên trạng thái mới nhất hoặc lịch sử giới hạn | Giữ nhiều recovery point theo policy |
-| Failure domain | Thường cùng account/region/storage control plane | Có thể khác node/site nhưng vẫn cùng identity/control plane | Cần tách quyền, vị trí và control plane khi có thể |
-| Xóa nhầm | Snapshot trước thao tác có thể giúp rollback | Delete có thể replicate sang đích | Có thể phục hồi từ recovery point trước khi xóa |
-| Ransomware | Snapshot online có thể bị attacker xóa/mã hóa | Replication có thể nhân bản dữ liệu đã mã hóa | Bản immutable/offline với quyền riêng có thể còn an toàn |
-| Phục hồi | Thường nhanh ở mức volume/VM | Failover hoặc chuyển endpoint | Restore có kiểm soát, có thể lâu hơn |
-| Kiểm chứng | Boot/attach và kiểm tra consistency | Failover và kiểm tra lag/consistency | Restore drill end-to-end và đối chiếu dữ liệu |
+| Primary goal | Fast rollback/clone to a point-in-time state | Availability and near-source copy | Historical recovery after data loss/disaster |
+| Currency | Scheduled or event-triggered snapshots | Near real-time or periodic | Per backup schedule and retention |
+| History | May retain only a few snapshots | Usually prioritizes latest state or limited history | Retains multiple recovery points per policy |
+| Failure domain | Often shares account/region/storage control plane | May span nodes/sites yet share identity/control plane | Must separate permissions, location, and control plane where possible |
+| Accidental deletion | Pre-change snapshot may enable rollback | Deletions can replicate to destination | Can recover from a recovery point prior to deletion |
+| Ransomware | Online snapshots may be deleted/encrypted by attackers | Replication may propagate encrypted data | Immutable/offline copies with separate permissions may remain safe |
+| Recovery | Usually fast at volume/VM level | Failover or endpoint cutover | Controlled restore, potentially slower |
+| Verification | Boot/attach and verify consistency | Failover and verify lag/consistency | End-to-end restore drill and data cross-check |
 
-Một hệ thống bền vững thường dùng nhiều lớp: snapshot hỗ trợ thao tác nhanh, replication hỗ trợ continuity và backup độc lập bảo vệ khả năng phục hồi lịch sử.
+A resilient system typically uses layered protection: snapshots for fast operational rollbacks, replication for continuity, and independent backups to safeguard historical recoverability.
 
-### 2.1. Failure domain cần được tách
+### 2.1. Failure Domains That Must Be Separated
 
-Một bản sao chỉ thực sự độc lập khi không cùng chịu một sự cố với hệ thống chính. Hãy xem xét:
-- Cloud account/subscription hoặc tenant.
+A copy is truly independent only when it does not share a single failure mode with the primary system. Consider:
+- Cloud account/subscription or tenant.
 - Region/availability zone/site.
 - Storage account/bucket/project.
-- IAM/administrator group và credential.
-- Network route và control plane.
-- KMS/encryption key và quyền xóa key.
-- Backup catalog, retention policy và deletion protection.
+- IAM/administrator groups and credentials.
+- Network routes and control planes.
+- KMS/encryption keys and key deletion permissions.
+- Backup catalogs, retention policies, and deletion protection.
 
-Hai bucket trong cùng account, dùng cùng admin credential và cùng policy xóa có thể vẫn bị một sự cố quản trị hoặc tài khoản bị chiếm quyền ảnh hưởng đồng thời.
+Two buckets in the same account, using the same admin credentials and same deletion policies, can still be compromised simultaneously by an administrative mistake or account takeover.
 
-## 3. Snapshot hạ tầng là gì?
+## 3. What Is an Infrastructure Snapshot?
 
-Snapshot thường ghi lại trạng thái block volume, filesystem, VM disk hoặc storage object theo cơ chế của hạ tầng. Nó hữu ích để:
-- Quay lại trạng thái trước một thay đổi lớn.
-- Clone môi trường để điều tra hoặc thử upgrade.
-- Phục hồi nhanh volume bị lỗi thao tác.
-- Tạo recovery point ngắn hạn trước migration hoặc maintenance.
+Snapshots typically capture block volumes, filesystems, VM disks, or storage objects via infrastructure mechanisms. They are useful for:
+- Rolling back to the state prior to a major change.
+- Cloning environments for investigation or upgrade testing.
+- Quickly recovering a volume damaged by operational error.
+- Creating short-term recovery points before migrations or maintenance.
 
-Snapshot không tự chứng minh ứng dụng đã ở trạng thái nhất quán. Một snapshot volume trong khi database đang ghi có thể chỉ đạt crash-consistent state; database cần recovery journal khi khởi động. Nếu metadata database và blob store nằm ở các volume/backend khác nhau, snapshot không đồng bộ có thể tạo hai mốc thời gian khác nhau.
+Snapshots do not automatically guarantee application consistency. A volume snapshot taken while a database is writing may yield only a crash-consistent state; the database needs its recovery journal at startup. If the metadata database and blob stores sit on separate volumes/backends, unsynchronized snapshots can produce two different timestamps.
 
-### 3.1. Crash-consistent và application-consistent
+### 3.1. Crash-Consistent vs. Application-Consistent
 
-- **Crash-consistent:** tương tự trạng thái sau khi máy bị mất điện đột ngột. Filesystem/storage có thể nhất quán ở cấp block, nhưng ứng dụng vẫn cần recovery.
-- **Application-consistent:** ứng dụng hoặc quy trình backup đã flush/quiesce dữ liệu để snapshot phản ánh trạng thái có thể phục hồi theo thiết kế.
-- **Coordinated multi-volume snapshot:** nhiều volume được snapshot tại cùng một recovery point hoặc qua cơ chế freeze/quiesce phù hợp; tính năng này tùy nền tảng.
+- **Crash-consistent:** similar to a machine losing power abruptly. Filesystem/storage may be block-level consistent, yet the application still requires recovery.
+- **Application-consistent:** the application or backup workflow has flushed/quiesced data so snapshots reflect a designed recoverable state.
+- **Coordinated multi-volume snapshot:** multiple volumes snapped at the same recovery point or via appropriate freeze/quiesce mechanisms; support depends on the platform.
 
-Đối với Nexus, không chỉ snapshot volume chứa blob store mà quên database/config. Metadata có thể tham chiếu asset chưa được snapshot hoặc bản database có metadata của blob chưa tồn tại ở storage snapshot. Cần một quy trình được hỗ trợ để đồng bộ các thành phần.
+For Nexus, do not snapshot only the volume holding the blob store while forgetting the database/configuration. Metadata may reference un-snapped assets, or the database may contain metadata for blobs absent in the storage snapshot. A supported procedure is needed to synchronize components.
 
-### 3.2. Snapshot không phải bản lưu lịch sử dài hạn mặc định
+### 3.2. Snapshots Are Not Default Long-Term Historical Archives
 
-Snapshot thường phụ thuộc storage account, subscription, IAM và control plane của nguồn. Attacker có quyền quản trị đủ lớn có thể xóa cả volume và snapshot. Retention snapshot quá dài cũng tạo chi phí và khó kiểm soát quan hệ giữa snapshot, backup và source.
+Snapshots typically depend on the source's storage account, subscription, IAM, and control plane. An attacker with sufficient administrative rights can delete both volumes and snapshots. Retaining snapshots too long also drives up costs and obscures relationships among snapshots, backups, and the source.
 
-Dùng snapshot cho mục tiêu rollback nhanh với retention ngắn, có owner và lịch kiểm tra. Bản cần bảo vệ trước tài khoản nguồn bị xâm nhập phải được chuyển/giữ trong backup domain độc lập theo policy.
+Use snapshots for fast rollbacks with short retention, defined owners, and verification schedules. Copies protecting against source account compromise must be transferred/held inside an independent backup domain per policy.
 
-## 4. Replication và mirroring là gì?
+## 4. What Are Replication and Mirroring?
 
-Replication duy trì bản sao dữ liệu từ nguồn sang đích. Tùy công nghệ, replication có thể:
-- Đồng bộ (synchronous) hoặc bất đồng bộ (asynchronous).
-- Theo block, file, object hoặc application layer.
-- One-way hoặc multi-way.
-- Gần realtime hoặc theo batch.
-- Giữ trạng thái mới nhất hoặc có version/history.
+Replication maintains a copy of data from source to destination. Depending on technology, replication can be:
+- Synchronous or asynchronous.
+- Block-, file-, object-, or application-layer.
+- One-way or multi-way.
+- Near real-time or batched.
+- Latest-state only or versioned/with history.
 
-Replication có giá trị cho availability: khi storage/site nguồn hỏng, hệ thống có thể chuyển sang bản sao đích nếu dữ liệu và ứng dụng được cấu hình để failover.
+Replication adds value for availability: when source storage/site fails, the system can switch to the destination copy if data and applications are configured for failover.
 
-### 4.1. Replication có thể nhân bản lỗi
+### 4.1. Replication Can Propagate Errors
 
-Nếu người dùng xóa nhầm artifact, replication có thể truyền thao tác xóa sang đích. Nếu ransomware mã hóa dữ liệu nguồn, bản mã hóa có thể được replicate. Nếu application ghi metadata sai, replica có thể nhận dữ liệu sai giống nguồn.
+If a user accidentally deletes an artifact, replication may propagate that deletion to the destination. If ransomware encrypts source data, encrypted payloads can replicate. If the application writes corrupted metadata, replicas may receive the same corrupted data.
 
-Vì vậy, replication không đảm bảo có thể quay về trạng thái trước sự cố. Kết hợp versioning/point-in-time history hoặc backup độc lập có retention và deletion protection.
+Therefore, replication alone does not guarantee returning to a pre-incident state. Combine it with versioning/point-in-time history or independent backups with retention and deletion protection.
 
-### 4.2. Replication lag và consistency
+### 4.2. Replication Lag and Consistency
 
-Với asynchronous replication, dữ liệu đích có thể chậm hơn nguồn. Ghi nhận:
-- Replication lag theo thời gian/bytes/objects.
-- Queue/backlog và lỗi truyền.
-- Retry và throttling.
-- Consistency giữa metadata và blob.
-- Trạng thái failover/reverse replication.
-- Khả năng đọc dữ liệu sau khi failover.
+With asynchronous replication, destination data can lag behind the source. Track:
+- Replication lag by time/bytes/objects.
+- Queues/backlogs and transfer errors.
+- Retries and throttling.
+- Consistency between metadata and blobs.
+- Failover/reverse replication status.
+- Data readability after failover.
 
-RPO khi dùng replica phụ thuộc lag thực tế ở thời điểm sự cố, không phải chỉ con số cấu hình. Một replica lag 20 phút có thể làm mất những publish mới nhất khi failover.
+RPO when using replicas depends on actual lag at incident time, not merely the configured target. A replica lagging 20 minutes can lose the most recent publishes upon failover.
 
-## 5. Backup độc lập là gì?
+## 5. What Is an Independent Backup?
 
-Backup độc lập là recovery copy được quản lý theo policy riêng và có thể tồn tại khi hệ thống nguồn bị hỏng hoặc bị chiếm quyền. Đặc điểm nên có:
-- Destination khác failure domain hoặc account quản trị.
-- Credential backup khác credential quản trị Nexus/source.
-- Quyền write-only/append-only hoặc cơ chế tách quyền xóa nếu nền tảng hỗ trợ.
-- Retention/versioning và immutable/WORM control phù hợp.
-- Encryption in transit và at rest; key management không phụ thuộc hoàn toàn nguồn.
-- Backup catalog/manifest đủ để biết dữ liệu, thời điểm và version.
-- Integrity check và restore drill định kỳ.
+An independent backup is a recovery copy managed under a separate policy that survives even if the source system is damaged or compromised. Desirable traits:
+- Destination in a separate failure domain or administrative account.
+- Backup credentials distinct from Nexus/source admin credentials.
+- Write-only/append-only permissions or separated deletion rights if supported by the platform.
+- Appropriate retention/versioning and immutable/WORM controls.
+- Encryption in transit and at rest; key management not wholly dependent on the source.
+- Sufficient backup catalog/manifest to identify contents, timestamps, and versions.
+- Periodic integrity checks and restore drills.
 
-Không gọi một thư mục copy trong cùng volume Nexus là backup độc lập. Cũng không coi export được lưu ở cùng filesystem rồi bị xóa cùng nguồn là bản bảo vệ thảm họa.
+Do not call a copied folder on the same Nexus volume an independent backup. Nor treat exports stored on the same filesystem—wiped alongside the source—as disaster protection.
 
-### 5.1. Backup phải có thể phục hồi
+### 5.1. Backups Must Be Restorable
 
-Backup job báo thành công chỉ chứng minh dữ liệu đã được ghi theo tiêu chí của job. Nó chưa chứng minh:
-- File/object backup đọc được.
-- Database và blob store có cùng recovery point.
-- Encryption key còn dùng được.
-- Catalog và restore instructions còn tồn tại.
-- Nexus version tương thích dữ liệu backup.
-- Role/config/secrets cần thiết để khởi động service có thể được khôi phục.
-- Artifact tải xuống sau restore có digest đúng.
+A backup job reporting success only proves data was written per the job's criteria. It does not prove:
+- Backup files/objects are readable.
+- Database and blob stores share the same recovery point.
+- Encryption keys are still usable.
+- Catalogs and restore instructions still exist.
+- The Nexus version is compatible with the backed-up data.
+- Roles/configs/secrets needed to start the service can be restored.
+- Artifacts downloaded post-restore have accurate digests.
 
-Giá trị thực của backup được xác nhận khi khôi phục vào môi trường cô lập, khởi động Nexus, kiểm tra repository và download artifact đại diện.
+True backup value is confirmed only by restoring into an isolated environment, starting Nexus, inspecting repositories, and downloading representative artifacts.
 
-## 6. Các thành phần Nexus cần bảo vệ
+## 6. Nexus Components Requiring Protection
 
-Một recovery plan Nexus cần inventory các thành phần liên quan:
+A Nexus recovery plan must inventory all related components:
 
-| Thành phần | Nội dung | Rủi ro nếu thiếu |
+| Component | Contents | Risk if Missing |
 | --- | --- | --- |
-| Database/metadata | Component, asset, repository metadata và quan hệ | Nexus không biết artifact/asset hoặc metadata lệch |
-| Blob store | Byte nội dung Maven/npm/Docker/Raw và format khác | Metadata tồn tại nhưng download lỗi/mất dữ liệu |
-| Application configuration | Repository config, storage references, keystore/config tùy triển khai | Nexus khởi động sai hoặc không tìm thấy storage |
-| Security/identity integration | Realm, role mapping, external auth references | Không đăng nhập hoặc quyền sai sau restore |
-| TLS/certificate references | Certificate, truststore, key theo policy | Client/proxy kết nối thất bại |
-| Secrets and encryption keys | Credential/keys do tổ chức quản lý | Không giải mã hoặc không kết nối backend |
-| Operational records | Backup manifest, version, restore steps, change records | Không biết khôi phục thứ tự nào |
+| Database/metadata | Components, assets, repository metadata, and relationships | Nexus loses knowledge of artifacts/assets or metadata drifts |
+| Blob store | Bytes for Maven/npm/Docker/Raw and other formats | Metadata exists but downloads fail/data is lost |
+| Application configuration | Repository configs, storage references, keystores/deployment configs | Nexus starts improperly or cannot locate storage |
+| Security/identity integration | Realms, role mappings, external auth references | Cannot log in or permissions break post-restore |
+| TLS/certificate references | Certificates, truststores, keys per policy | Clients/proxies fail to connect |
+| Secrets and encryption keys | Organization-managed credentials/keys | Cannot decrypt or connect to backends |
+| Operational records | Backup manifests, versions, restore steps, change records | Unclear recovery order |
 
-Không phải mọi thành phần đều được backup theo cùng một công cụ. Một số secret không nên export nguyên dạng vào backup chung; cần inventory và quy trình cấp lại an toàn. Giữ config template và reference tới secret manager nếu phù hợp.
+Not every component is backed up with the same tool. Certain secrets should not be exported raw into a shared backup; maintain an inventory and secure reissuance workflow. Keep config templates and secret manager references where appropriate.
 
-## 7. Database và blob store phải khớp recovery point
+## 7. Database and Blob Stores Must Match Recovery Points
 
-Nexus metadata và blob content có quan hệ tham chiếu. Phục hồi database từ thời điểm T1 nhưng blob store từ T2 có thể tạo trạng thái không nhất quán:
-- Database chứa asset record nhưng blob bytes chưa tồn tại ở snapshot.
-- Blob store có bytes mà database không còn tham chiếu.
-- Repository/component metadata không tương ứng với nội dung thực.
-- Task đang chạy dở làm thay đổi dữ liệu trong lúc snapshot.
+Nexus metadata and blob contents have referential relationships. Restoring a database from T1 alongside a blob store from T2 can create an inconsistent state:
+- Database holds asset records while blob bytes do not yet exist in the snapshot.
+- Blob store holds bytes no longer referenced by the database.
+- Repository/component metadata does not align with physical content.
+- In-flight tasks modified data mid-snapshot.
 
-Vì vậy, backup/restore cần tuân thủ procedure cụ thể của Nexus version và loại database/blob store. Xác định cách sản phẩm hỗ trợ backup online/offline, quiesce, snapshot phối hợp hoặc export/backup tương ứng. Nếu cần dừng/quiesce service, thực hiện qua change window và runbook được phê duyệt.
+Therefore, backup/restore must follow specific procedures for the Nexus version and database/blob store types. Determine how the product supports online/offline backups, quiescing, coordinated snapshots, or exports. If stopping/quiescing the service is required, execute via an approved change window and runbook.
 
-### 7.1. Không tự tạo consistency bằng copy file đang mở
+### 7.1. Do Not Fabricate Consistency by Copying Open Files
 
-Tránh:
-- Copy thư mục database đang có transaction hoạt động như file thông thường.
-- Copy một phần blob store vào thời điểm khác với database.
-- Snapshot từng volume rời rạc mà không biết consistency group.
-- Dùng database dump tự phát không theo engine/vendor procedure.
-- Sửa database hoặc blob store trực tiếp khi restore chưa hoàn tất.
+Avoid:
+- Copying a database directory with active transactions as plain files.
+- Copying part of a blob store at a different time than the database.
+- Snapping disparate volumes individually without understanding consistency groups.
+- Using improvised database dumps outside engine/vendor procedures.
+- Modifying databases or blob stores directly before restore completes.
 
-Dùng cơ chế được hỗ trợ và ghi lại thời điểm bắt đầu/kết thúc, Nexus version, database version, blob backend, task đang chạy và recovery point.
+Use supported mechanisms and record start/end times, Nexus version, database version, blob backend, running tasks, and recovery points.
 
-## 8. So sánh snapshot, replication và backup trong các tình huống
+## 8. Comparing Snapshots, Replication, and Backups Across Scenarios
 
-| Sự cố | Snapshot | Replication | Backup độc lập |
+| Incident | Snapshot | Replication | Independent Backup |
 | --- | --- | --- | --- |
-| Host/volume hỏng | Khôi phục volume nhanh nếu snapshot còn nguyên | Chuyển sang replica nếu thiết kế hỗ trợ | Restore sang storage mới |
-| Xóa nhầm component | Quay về snapshot trước thao tác nếu có | Delete có thể đã replicate | Khôi phục recovery point trước khi xóa |
-| Ransomware chiếm quyền nguồn | Snapshot online có thể bị ảnh hưởng | Dữ liệu mã hóa có thể replicate | Immutable/offline copy có cơ hội còn nguyên |
-| Region/site outage | Snapshot cùng region có thể không truy cập | Replica site khác hỗ trợ failover | Restore ở site khác |
-| Corruption phát hiện muộn | Snapshot cũ có thể còn nếu retention đủ | Corruption có thể đã truyền | Chọn recovery point lịch sử sạch |
-| Upgrade lỗi | Rollback snapshot phù hợp có thể nhanh | Replica không tự cung cấp rollback version | Restore bản trước theo quy trình |
-| Auditor yêu cầu lịch sử | Snapshot retention thường hạn chế | Mirror không phải archive | Backup policy có thể giữ lịch sử theo yêu cầu |
+| Host/volume failure | Fast volume recovery if snapshots are intact | Fail over to replica if architecture supports | Restore to new storage |
+| Accidental component deletion | Revert to pre-action snapshot if available | Deletions may have replicated | Restore pre-deletion recovery point |
+| Ransomware compromises source | Online snapshots may be impacted | Encrypted data may replicate | Immutable/offline copies stand a chance of surviving |
+| Region/site outage | Same-region snapshots may be unreachable | Cross-site replicas support failover | Restore in another site |
+| Late-discovered corruption | Older snapshots may survive if retention allows | Corruption may have propagated | Select a clean historical recovery point |
+| Failed upgrade | Suitable snapshot rollback can be fast | Replicas do not inherently provide version rollback | Restore previous version per procedure |
+| Auditor requests history | Snapshot retention is typically limited | Mirrors are not archives | Backup policies can retain required history |
 
-Không có cơ chế nào tự động giải quyết mọi trường hợp. Thiết kế dựa vào threat model, RPO/RTO và khả năng kiểm chứng.
+No single mechanism solves every scenario automatically. Design based on threat models, RPO/RTO, and verifiability.
 
-## 9. Đặt RPO và RTO cho Nexus
+## 9. Setting RPO and RTO for Nexus
 
-- **RPO (Recovery Point Objective):** lượng dữ liệu tối đa có thể chấp nhận mất, thường diễn đạt bằng thời gian.
-- **RTO (Recovery Time Objective):** thời gian mục tiêu để khôi phục dịch vụ về mức có thể sử dụng.
+- **RPO (Recovery Point Objective):** maximum acceptable data loss, usually expressed in time.
+- **RTO (Recovery Time Objective):** target time to restore the service to a usable level.
 
-Ví dụ giả định:
-- RPO 1 giờ: recovery point gần nhất không cũ hơn một giờ trong điều kiện vận hành bình thường.
-- RTO 4 giờ: mục tiêu phục hồi repository service trong bốn giờ sau khi kích hoạt DR.
+Hypothetical examples:
+- 1-hour RPO: the latest recovery point is no older than one hour under normal operations.
+- 4-hour RTO: target to restore repository service within four hours after DR activation.
 
-Các giá trị này chỉ là ví dụ. Nexus production có thể cần RPO/RTO khác theo SLA, tần suất publish, kích thước blob store, database, network và quy trình approval.
+These values are examples only. Production Nexus may need different RPO/RTO based on SLAs, publish frequency, blob store size, database, network, and approval workflows.
 
-### 9.1. RPO/RTO cần tính toàn bộ chuỗi
+### 9.1. RPO/RTO Must Account for the Entire Chain
 
-Không chỉ tính thời gian copy bytes. RTO thực tế gồm:
-- Phát hiện và quyết định declare incident.
-- Cấp hạ tầng/storage/database.
-- Restore database và blob store.
-- Khôi phục cấu hình, secrets/certificate references.
-- Start Nexus và kiểm health.
-- Reconcile/verify repository metadata.
-- Smoke test download/publish.
-- Chuyển DNS/load balancer/client endpoint.
-- Thông báo và mở quyền consumer.
+Do not count only byte copy duration. Actual RTO includes:
+- Detecting and deciding to declare an incident.
+- Provisioning infrastructure/storage/database.
+- Restoring the database and blob stores.
+- Restoring configuration, secrets/certificate references.
+- Starting Nexus and checking health.
+- Reconciling/verifying repository metadata.
+- Smoke testing downloads/publishes.
+- Switching DNS/load balancers/client endpoints.
+- Notifying and enabling consumers.
 
-RPO phải xét database và blob store đồng thời. Nếu DB backup mỗi giờ nhưng blob backup mỗi ngày, recovery point toàn dịch vụ có thể bị giới hạn bởi thành phần chậm hơn hoặc không tương thích.
+RPO must consider both the database and blob stores simultaneously. If the DB backs up hourly while blobs back up daily, service-wide recovery points may be constrained by the slower or incompatible component.
 
-## 10. Thiết kế backup topology nhiều lớp
+## 10. Designing a Multi-Layer Backup Topology
 
-Một topology mẫu:
+Sample topology:
 
 ```mermaid
 flowchart TD
@@ -216,53 +216,53 @@ flowchart TD
     T --> V["Verify DB + blob + artifact digests"]
 ```
 
-Các lớp có thể gồm:
-- Snapshot ngắn hạn trước maintenance/upgrade.
-- Replication cho continuity nếu yêu cầu availability cao.
-- Independent backup theo lịch với retention và khóa xóa tách biệt.
-- Restore environment định kỳ để kiểm chứng.
+Layers may include:
+- Short-term snapshots prior to maintenance/upgrades.
+- Replication for continuity if high availability is required.
+- Scheduled independent backups with retention and separated delete locks.
+- Periodic restore environments for verification.
 
-Không để cả ba lớp dùng chung một credential admin hoặc chung một bucket/volume chỉ đổi folder. Phân tách account, role, key, network và approval phù hợp.
+Do not let all three layers share one admin credential or a single bucket/volume separated only by folder names. Separate accounts, roles, keys, networks, and approvals appropriately.
 
-## 11. Quy tắc bảo vệ bản backup độc lập
+## 11. Rules for Protecting Independent Backups
 
-Thiết kế backup domain với:
-- Tài khoản/role backup riêng, không có quyền quản trị Nexus.
-- Tách người tạo backup khỏi người được phép xóa/expire backup.
-- Immutable retention/object lock hoặc offline copy nếu backend và policy hỗ trợ.
-- Versioning và delete protection; kiểm behavior thực tế khi object được overwrite/delete.
-- Encryption at rest/in transit và key recovery được diễn tập.
-- Backup catalog/manifest lưu ở vị trí khác.
-- Alert khi backup bị xóa, retention thay đổi hoặc job không chạy.
-- Network egress/access hạn chế từ Nexus production sang vault.
-- Review access định kỳ và MFA/approval cho thao tác phá hủy.
+Design the backup domain with:
+- Separate backup accounts/roles without Nexus administrative privileges.
+- Separation between backup creators and users authorized to delete/expire backups.
+- Immutable retention/object lock or offline copies where supported by backend and policy.
+- Versioning and delete protection; test actual behavior upon object overwrite/delete.
+- Encryption at rest/in transit and rehearsed key recovery.
+- Backup catalogs/manifests stored in a separate location.
+- Alerts when backups are deleted, retention changes, or jobs miss schedules.
+- Restricted network egress/access from production Nexus to the vault.
+- Periodic access reviews and MFA/approvals for destructive operations.
 
-Immutable/object lock không phải checkbox chung cho mọi storage backend. Xác minh mode, retention behavior, API compatibility với backup software và cách legal hold/privileged deletion hoạt động. Nếu không hỗ trợ, dùng offline copy hoặc control khác được phê duyệt.
+Immutability/object lock is not a universal checkbox across storage backends. Verify modes, retention behavior, API compatibility with backup software, and how legal hold/privileged deletion behave. If unsupported, use offline copies or other approved controls.
 
-### 11.1. 3-2-1 như một điểm khởi đầu
+### 11.1. 3-2-1 as a Starting Point
 
-Một cách lập kế hoạch phổ biến:
-- Có nhiều bản sao dữ liệu.
-- Dùng ít nhất hai loại storage hoặc failure domain khác nhau.
-- Có ít nhất một bản sao tách vị trí/offline/immutable theo threat model.
+A common planning heuristic:
+- Maintain multiple copies of data.
+- Use at least two different storage types or failure domains.
+- Keep at least one copy off-site/offline/immutable per the threat model.
 
-Con số cụ thể cần theo policy tổ chức. Quan trọng là kiểm tra các bản copy không cùng bị xóa bởi một credential, một lỗi automation hoặc một sự cố site.
+Exact numbers must follow organizational policy. Crucially, verify that copies cannot all be deleted by a single credential, an automation bug, or a single site outage.
 
-## 12. Quy trình backup vận hành
+## 12. Operational Backup Procedure
 
-Một runbook backup cho Nexus nên:
-1. Xác nhận Nexus version/edition, database architecture và blob backend.
-2. Kiểm tra health, disk headroom, task đang chạy và maintenance window.
-3. Chọn procedure backup được hỗ trợ cho version/DB/blob store.
-4. Đồng bộ recovery point của metadata và blob content.
-5. Backup config/reference cần thiết và version information.
-6. Tạo manifest gồm backup ID, thời gian, version, source, database/blob set, checksum và encryption key reference (không lưu secret).
-7. Copy sang independent backup destination.
-8. Xác minh object/file size, checksum hoặc integrity check.
-9. Kiểm retention/immutability và quyền truy cập.
-10. Ghi kết quả vào catalog và gửi alert nếu bất kỳ phần nào thất bại.
+A Nexus backup runbook should:
+1. Confirm Nexus version/edition, database architecture, and blob backend.
+2. Check health, disk headroom, running tasks, and maintenance windows.
+3. Select the supported backup procedure for the version/DB/blob store.
+4. Synchronize recovery points of metadata and blob contents.
+5. Back up required configurations/references and version information.
+6. Generate a manifest containing backup ID, timestamps, version, source, database/blob sets, checksums, and encryption key references (no secrets).
+7. Copy to an independent backup destination.
+8. Verify object/file sizes, checksums, or integrity checks.
+9. Verify retention/immutability and access permissions.
+10. Record results in the catalog and alert if any part fails.
 
-Ví dụ manifest khái niệm:
+Conceptual manifest example:
 
 ```yaml
 backup_id: nexus-prod-2026-11-30T020000Z
@@ -279,137 +279,136 @@ destination: "independent-backup-vault"
 restore_test: "pending"
 ```
 
-Manifest trên là ví dụ do tổ chức thiết kế, không phải schema Nexus chuẩn. Chỉ đánh dấu backup hoàn chỉnh khi tất cả thành phần bắt buộc đã thành công và recovery point tương thích.
+The manifest above is an organization-designed example, not a standard Nexus schema. Mark a backup complete only after all mandatory components succeed and recovery points are compatible.
 
-## 13. Quy trình restore và thứ tự phục hồi
+## 13. Restore Procedure and Recovery Order
 
-Restore phải thực hiện trong môi trường recovery được kiểm soát, tránh ghi đè production hoặc tạo hai Nexus instance cùng ghi vào một storage.
+Restores must execute in a controlled recovery environment, avoiding overwriting production or letting two Nexus instances write simultaneously to the same storage.
 
-Quy trình tổng quát:
-1. Declare incident và chọn recovery point theo RPO.
-2. Cấp host/network/storage/database phù hợp với Nexus version.
-3. Chọn đúng bộ backup metadata và blob store cùng recovery point.
-4. Khôi phục database theo procedure của engine/version.
-5. Khôi phục/attach blob store theo procedure backend.
-6. Khôi phục application configuration và secret references.
-7. Xác minh quyền file/storage/network và database connectivity.
-8. Khởi động Nexus theo thứ tự tài liệu yêu cầu.
-9. Kiểm application health, repository listing và task state.
-10. Download artifact đại diện và so digest với release manifest.
-11. Kiểm Maven/npm/NuGet/Docker/Raw client theo endpoint.
-12. Chuyển traffic khi approver xác nhận và ghi recovery event.
+General workflow:
+1. Declare incident and select a recovery point per RPO.
+2. Provision hosts/networks/storage/databases matching the Nexus version.
+3. Select matching metadata and blob store backups from the same recovery point.
+4. Restore the database per engine/version procedure.
+5. Restore/attach blob stores per backend procedure.
+6. Restore application configuration and secret references.
+7. Verify file/storage/network permissions and database connectivity.
+8. Start Nexus in the documented sequence.
+9. Check application health, repository listings, and task states.
+10. Download representative artifacts and compare digests with release manifests.
+11. Test Maven/npm/NuGet/Docker/Raw clients against endpoints.
+12. Switch traffic upon approver confirmation and log the recovery event.
 
-Thứ tự chính xác giữa database, blob store và application phụ thuộc quy trình restore được hỗ trợ. Danh sách này là checklist điều phối, không phải chỉ dẫn thay thế tài liệu recovery của Nexus version cụ thể.
+Exact sequencing among database, blob stores, and application depends on the supported restore procedure. This list is an orchestration checklist, not a replacement for official Nexus version-specific recovery documentation.
 
-### 13.1. Kiểm tra sau restore
+### 13.1. Post-Restore Checks
 
-Kiểm tra tối thiểu:
-- Nexus khởi động và health ổn định.
-- Database không báo recovery/consistency error.
-- Blob store mounted/accessible và đủ dung lượng.
-- Repository configuration và group membership đúng.
-- Role/realm/service account hoạt động.
-- Artifact mẫu tải được qua consumer endpoint.
-- Checksum/digest khớp manifest độc lập.
-- CI read/publish thử ở repository test đúng scope.
-- Task scheduler và monitoring hoạt động.
-- Không có duplicate writer hoặc endpoint cũ tiếp tục nhận traffic.
+Minimum checks:
+- Nexus starts and health stabilizes.
+- Database reports no recovery/consistency errors.
+- Blob stores mounted/accessible with sufficient space.
+- Repository configurations and group memberships are accurate.
+- Roles/realms/service accounts function.
+- Sample artifacts download via consumer endpoints.
+- Checksums/digests match independent manifests.
+- CI read/publish tests succeed in properly scoped test repositories.
+- Task scheduler and monitoring operate.
+- No duplicate writers or legacy endpoints continue receiving traffic.
 
-Một dashboard xanh không thay thế kiểm chứng byte artifact. Chọn mẫu theo format và kích thước, gồm artifact gần nhất và artifact lịch sử cần giữ.
+A green dashboard does not replace verifying artifact bytes. Select samples across formats and sizes, including both recent artifacts and historical artifacts that must be retained.
 
-## 14. Diễn tập restore và bằng chứng
+## 14. Restore Drills and Evidence
 
-Backup chỉ được xem là đáng tin sau khi restore test. Lập lịch diễn tập:
-- Restore một artifact đơn lẻ từ backup nếu quy trình cho phép.
-- Restore toàn bộ Nexus vào môi trường cô lập.
-- Test failover sang replica/site khác.
-- Test phục hồi sau xóa nhầm.
-- Test lấy bản trước khi có corruption hoặc retention event.
-- Test quyền truy cập backup vault và key recovery khi người quản trị nguồn không khả dụng.
+Backups are considered reliable only after restore testing. Schedule drills for:
+- Restoring a single artifact from backup if supported by the procedure.
+- Restoring full Nexus into an isolated environment.
+- Testing failover to another replica/site.
+- Testing recovery after accidental deletion.
+- Retrieving a clean copy prior to corruption or a retention event.
+- Testing backup vault access and key recovery when source administrators are unavailable.
 
-Ghi lại:
-- Backup ID và recovery point.
+Record:
+- Backup ID and recovery point.
 - Nexus/DB/blob backend versions.
-- RPO thực tế và RTO thực tế.
-- Các bước thủ công và thời gian chờ.
-- Lỗi gặp phải và correction.
-- Artifact digest trước/sau restore.
-- Approver và người tham gia.
-- Bài học và ngày diễn tập tiếp theo.
+- Actual RPO and actual RTO.
+- Manual steps and wait times.
+- Errors encountered and corrections.
+- Artifact digests pre/post-restore.
+- Approvers and participants.
+- Lessons learned and next drill date.
 
-Không chỉ thử restore file vào cùng máy đang chạy; môi trường isolated giúp phát hiện dependency ẩn vào source account, DNS, secrets, license hoặc network.
+Do not merely test restoring files onto the same live host; isolated environments uncover hidden dependencies on source accounts, DNS, secrets, licenses, or networks.
 
-## 15. Những lỗi thường gặp
+## 15. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Snapshot restore nhưng Nexus không mở repository | Database/blob snapshot không cùng recovery point | Kiểm consistency và procedure phối hợp |
-| Replica đã chuyển nhưng artifact mới nhất thiếu | Asynchronous lag | Xác định lag tại thời điểm failover và RPO thực |
-| Xóa nhầm bị replicate | Replication truyền delete | Dùng version/backup recovery point trước thao tác |
-| Backup job xanh nhưng restore lỗi | Chưa test hoặc thiếu config/key/blob | Kiểm manifest và diễn tập end-to-end |
-| Metadata có nhưng download 404/500 | Blob content thiếu hoặc sai recovery point | Đối chiếu DB/blob set và digest |
-| Blob bytes có nhưng component không hiện | Metadata backup không tương ứng | Restore bộ đồng bộ, không tạo DB bằng tay |
-| Backup bị xóa cùng production | Cùng account/credential/control plane | Tách vault identity, immutable/offline copy |
-| Object lock không bảo vệ object | Chưa bật đúng mode/retention hoặc role vẫn bypass | Kiểm backend semantics và thử delete |
-| Restore chậm vượt RTO | Kích thước data/throughput thấp, thiếu automation | Benchmark restore và chuẩn bị capacity trước |
-| Không giải mã được backup | Key/certificate không sẵn hoặc mất quyền | Kiểm key escrow/recovery và quyền |
-| Version Nexus khác môi trường restore | Compatibility không được xác nhận | Dùng version/upgrade path được hỗ trợ |
-| Backup database và blob hoàn thành lệch giờ | Quy trình không tạo recovery point chung | Phối hợp backup theo hướng dẫn sản phẩm |
+| Snapshot restored but Nexus fails to open repositories | DB/blob snapshots do not share the same recovery point | Check consistency and coordination procedures |
+| Replica switched over but latest artifacts missing | Asynchronous lag | Determine lag at failover and actual RPO |
+| Accidental deletion replicated | Replication propagates deletes | Use versioning/backup recovery point prior to deletion |
+| Backup job green but restore fails | Untested or missing config/keys/blobs | Check manifest and run end-to-end drills |
+| Metadata present but downloads return 404/500 | Missing blob content or wrong recovery point | Cross-check DB/blob set and digests |
+| Blob bytes exist but components do not appear | Metadata backup mismatched | Restore a synchronized set; never craft DB records manually |
+| Backups deleted alongside production | Shared account/credentials/control plane | Separate vault identity, use immutable/offline copies |
+| Object lock fails to protect objects | Wrong mode/retention or roles can bypass | Check backend semantics and test deletion |
+| Slow restore exceeds RTO | Data size/low throughput, lack of automation | Benchmark restores and pre-provision capacity |
+| Unable to decrypt backups | Keys/certificates unavailable or access lost | Check key escrow/recovery and permissions |
+| Nexus version differs from restore environment | Unverified compatibility | Use supported versions/upgrade paths |
+| Database and blob backups finish hours apart | Process lacks a shared recovery point | Coordinate backups per product guidance |
 
-### 15.1. Runbook khi nghi bản sao không nhất quán
+### 15.1. Runbook When Suspecting Copy Inconsistency
 
-1. Không chuyển traffic sang bản phục hồi.
-2. Ghi backup/snapshot/replication ID và timestamp.
-3. Kiểm Nexus, database và blob backend version.
-4. Đối chiếu recovery point của database và từng blob store.
-5. Khôi phục vào môi trường cô lập để đánh giá.
-6. Kiểm DB integrity/health bằng công cụ được hỗ trợ.
-7. Kiểm artifact mẫu và checksum từ release manifest độc lập.
-8. Chọn recovery point nhất quán khác nếu cần.
-9. Không sửa database/blob trực tiếp để làm khớp dữ liệu.
-10. Chỉ failover khi technical owner và incident commander xác nhận.
+1. Do not route traffic to the restored instance.
+2. Record backup/snapshot/replication IDs and timestamps.
+3. Verify Nexus, database, and blob backend versions.
+4. Cross-check recovery points of the database and each blob store.
+5. Restore into an isolated environment for evaluation.
+6. Check DB integrity/health using supported tools.
+7. Check sample artifacts and checksums against independent release manifests.
+8. Select another consistent recovery point if necessary.
+9. Do not edit the database/blobs directly to force alignment.
+10. Fail over only once the technical owner and incident commander confirm.
 
-## 16. Chính sách giữ và kiểm soát truy cập
+## 16. Retention Policies and Access Control
 
-Retention backup cần khác retention artifact trong Nexus. Cleanup policy của repository không được xóa backup vault; lifecycle của object store backup cần được quản lý độc lập.
+Backup retention should differ from Nexus artifact retention. Repository cleanup policies must not purge backup vaults; object store backup lifecycles must be managed independently.
 
-Ví dụ tier minh họa:
-- Snapshot hạ tầng: ngắn hạn để rollback maintenance.
-- Replica: giữ current state/lag theo HA design.
-- Backup độc lập: daily/weekly/monthly recovery points theo RPO, RTO, legal và cost policy.
-- Long-term archive: release/evidence cần giữ lâu theo contract/compliance.
+Illustrative tiers:
+- Infrastructure snapshots: short-term for maintenance rollbacks.
+- Replicas: hold current state/lag per HA design.
+- Independent backups: daily/weekly/monthly recovery points per RPO, RTO, legal, and cost policies.
+- Long-term archives: releases/evidence needing extended retention per contracts/compliance.
 
-Phân tách role:
-- Backup operator: tạo backup, không tự xóa bản immutable.
-- Backup custodian: quản retention/delete theo approval.
-- Restore operator: đọc và restore vào recovery environment.
-- Nexus admin: quản application; không mặc định có quyền xóa backup vault.
-- Security/auditor: xem audit evidence theo scope.
+Role separation:
+- Backup operator: creates backups; cannot delete immutable copies.
+- Backup custodian: manages retention/deletions upon approval.
+- Restore operator: reads and restores into recovery environments.
+- Nexus admin: administers the application; does not hold default delete rights on the backup vault.
+- Security/auditor: reviews audit evidence within scope.
 
-Kiểm tra định kỳ quyền delete, retention override, key disable và khả năng đăng nhập bằng identity break-glass. Bảo vệ backup manifest/catalog như một tài sản quan trọng.
+Periodically test deletion permissions, retention overrides, key disabling, and break-glass identity logins. Protect backup manifests/catalogs as critical assets.
 
-## 17. Checklist nghiệm thu
+## 17. Acceptance Checklist
 
-- [ ] Đã lập sơ đồ database, blob store, config, proxy và storage dependencies.
-- [ ] Snapshot, replication và backup được phân biệt rõ theo mục tiêu/failure domain.
-- [ ] Snapshot có consistency model được ghi rõ (crash/application/coordinated).
-- [ ] Database và blob store có recovery point tương thích.
-- [ ] Replication lag và delete/corruption propagation được theo dõi.
-- [ ] Có backup độc lập ở account/site/control plane tách biệt phù hợp.
-- [ ] Backup vault có retention, access separation và deletion protection/immutability khi hỗ trợ.
-- [ ] Encryption key và credential recovery có owner/runbook.
-- [ ] Backup manifest ghi version, recovery point, thành phần và integrity.
-- [ ] Backup status không chỉ dựa trên exit code của job.
-- [ ] Có restore test định kỳ vào môi trường cô lập.
-- [ ] Restore kiểm Nexus, DB, blob, config, identity và sample artifact checksum.
-- [ ] RPO/RTO được đo qua diễn tập, không chỉ đặt trên giấy.
-- [ ] Có quy trình failover và rollback DNS/traffic.
-- [ ] Alert cho backup failure, stale backup, replication lag và retention change.
-- [ ] Có runbook xóa nhầm, corruption, ransomware và site outage.
+- [ ] Architecture diagram of database, blob stores, config, proxies, and storage dependencies established.
+- [ ] Snapshots, replication, and backups clearly distinguished by purpose and failure domain.
+- [ ] Snapshot consistency models documented (crash/application/coordinated).
+- [ ] Database and blob stores have compatible recovery points.
+- [ ] Replication lag and delete/corruption propagation monitored.
+- [ ] Independent backups exist in an appropriately separated account/site/control plane.
+- [ ] Backup vault has retention, access separation, and deletion protection/immutability where supported.
+- [ ] Encryption keys and credential recovery have owners/runbooks.
+- [ ] Backup manifests record versions, recovery points, components, and integrity.
+- [ ] Backup status does not rely solely on job exit codes.
+- [ ] Periodic restore tests run in an isolated environment.
+- [ ] Restores verify Nexus, DB, blobs, config, identity, and sample artifact checksums.
+- [ ] RPO/RTO measured through drills, not merely written on paper.
+- [ ] Failover and DNS/traffic rollback procedures exist.
+- [ ] Alerts configured for backup failures, stale backups, replication lag, and retention changes.
+- [ ] Runbooks exist for accidental deletion, corruption, ransomware, and site outages.
 
-## 18. Kết luận
+## 18. Conclusion
 
-Snapshot hạ tầng, replication và backup độc lập phục vụ ba nhu cầu khác nhau. Snapshot hỗ trợ rollback nhanh nhưng thường nằm trong failure domain của nguồn; replication cải thiện availability nhưng có thể nhân bản xóa nhầm hoặc dữ liệu bị mã hóa; backup độc lập giữ recovery point lịch sử trong một miền quản trị tách biệt và cần được kiểm chứng bằng restore.
+Infrastructure snapshots, replication, and independent backups serve three distinct needs. Snapshots support fast rollbacks but generally sit inside the source's failure domain; replication improves availability but can propagate accidental deletions or encrypted data; independent backups preserve historical recovery points in a separate administrative domain and must be proven by restores.
 
-Với Nexus Repository, database metadata và blob content phải khớp cùng recovery point, đồng thời cần bảo vệ cấu hình và các phụ thuộc như identity, certificate, secret reference và storage key. Hãy đặt RPO/RTO theo yêu cầu thực tế, phân tách quyền backup, giữ manifest/integrity evidence và diễn tập phục hồi end-to-end. Chỉ khi restore thực sự khởi động được Nexus và tải ra artifact có digest đúng, tổ chức mới có bằng chứng rằng chiến lược bảo vệ dữ liệu hoạt động.
-
+For Nexus Repository, database metadata and blob contents must align at the same recovery point, alongside protecting configuration and dependencies such as identities, certificates, secret references, and storage keys. Set RPO/RTO from real requirements, separate backup permissions, maintain manifest/integrity evidence, and rehearse end-to-end recovery. Only when a restore actually starts Nexus and downloads artifacts with verified digests does an organization have proof that its data protection strategy works.

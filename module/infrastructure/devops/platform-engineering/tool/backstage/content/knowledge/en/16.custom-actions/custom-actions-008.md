@@ -1,133 +1,133 @@
-# Hỗ trợ dry-run khi action có thể mô phỏng an toàn
+# Supporting Dry-Run When Actions Can Simulate Safely
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học thuộc chương **Custom actions** của **DEVOPS_BACKSTAGE**, bạn có thể:
+After this lesson in the **Custom actions** chapter of **DEVOPS_BACKSTAGE**, you will be able to:
 
-1. Giải thích dry-run của Scaffolder dùng để xem trước kết quả workflow mà không tạo thay đổi thật ở hệ thống đích.
-2. Phân biệt kiểm tra cú pháp template, Template Editor dry-run, dry-run của từng custom action và một lần chạy Scaffolder thật.
-3. Xác định action nào có thể mô phỏng an toàn, action nào cần dùng API plan/validate và action nào không nên tham gia dry-run.
-4. Bật hỗ trợ dry-run bằng thuộc tính supportsDryRun và xử lý cờ ctx.isDryRun trong handler.
-5. Trả về output giả lập có chủ đích để các bước tiếp theo có thể kiểm tra luồng dữ liệu.
-6. Viết unit test chứng minh nhánh dry-run không gọi API tạo, sửa hoặc xóa tài nguyên.
-7. Phân quyền endpoint dry-run, bảo vệ secrets, ghi audit và điều tra kết quả mô phỏng.
+1. Explain how Scaffolder dry-run previews workflow outcomes without making real changes in target systems.
+2. Distinguish template syntax checks, Template Editor dry-run, individual custom action dry-run, and a real Scaffolder task run.
+3. Determine which actions can simulate safely, which should use target plan/validate APIs, and which should not participate in dry-run.
+4. Enable dry-run support with `supportsDryRun` and handle the `ctx.isDryRun` flag inside the handler.
+5. Return intentional mock outputs so downstream steps can validate data flow.
+6. Write unit tests proving the dry-run branch does not invoke resource creation, modification, or deletion APIs.
+7. Authorize the dry-run endpoint, protect secrets, record audit events, and inspect simulation results.
 
-## 1. Vì sao custom action cần dry-run?
+## 1. Why Do Custom Actions Need Dry-Run?
 
-Trong developer portal DEVOPS_BACKSTAGE, Software Templates và Scaffolder giúp developer tự tạo repository, đăng ký Component, cấp namespace, tạo pipeline hoặc yêu cầu hạ tầng. Những action này thường tương tác với GitHub, GitLab, Kubernetes, cloud provider hoặc API nội bộ.
+In the DEVOPS_BACKSTAGE developer portal, Software Templates and Scaffolder let developers self-provision repositories, register Components, create namespaces, set up pipelines, or request infrastructure. These actions routinely interact with GitHub, GitLab, Kubernetes, cloud providers, or internal APIs.
 
-Trước khi cho phép workflow chạy thật, Platform Engineering cần biết:
+Before allowing a workflow to execute for real, Platform Engineering needs to know:
 
-- Form có thu thập đúng dữ liệu không?
-- Placeholder trong skeleton có được render đúng không?
-- Action nhận đúng input và tạo output như dự kiến không?
-- Các step có truyền dữ liệu đúng cho nhau không?
-- Repository, namespace hoặc cấu hình sẽ được tạo ở đâu?
-- Có bước nào vô tình tác động lên production không?
+- Does the form collect the right data?
+- Are placeholders in the skeleton rendered properly?
+- Do actions receive the expected inputs and produce the expected outputs?
+- Do steps pass data to one another accurately?
+- Where will repositories, namespaces, or configurations be created?
+- Does any step accidentally touch production?
 
-**Dry-run** cho phép kiểm tra workflow và xem trước những kết quả mà action hỗ trợ mô phỏng. Ví dụ, action có thể báo rằng nó sẽ tạo namespace payments-dev cho Group Payments, nhưng không gọi API để tạo namespace thật.
+**Dry-run** lets you verify a workflow and preview the outcomes of actions that support simulation. For instance, an action can report that it would create namespace `payments-dev` for Group Payments without actually calling the API to create the namespace.
 
-Đây là khả năng opt-in ở cấp action. Backstage không thể tự suy ra một hàm tùy chỉnh có an toàn hay không. Người viết action phải chủ động thiết kế nhánh mô phỏng và chứng minh nhánh đó không gây side effect.
+This is an opt-in capability at the action level. Backstage cannot infer on its own whether a custom function is safe. Action authors must intentionally design the simulation branch and prove that it causes zero side effects.
 
-## 2. Phân biệt các cách kiểm tra template
+## 2. Distinguishing Template Verification Methods
 
-Không phải mọi thao tác mang tên dry-run đều thực hiện cùng một việc.
+Not every operation named "dry-run" does the same thing.
 
-| Cách kiểm tra | Dùng để làm gì? | Có chạy action không? | Có tạo thay đổi ở hệ thống đích? |
+| Verification method | What is it for? | Runs actions? | Modifies target systems? |
 | --- | --- | --- | --- |
-| Kiểm tra YAML/schema | Phát hiện template sai cú pháp hoặc không hợp lệ | Không | Không |
-| CLI template dry-run | Kiểm tra file template cục bộ và dữ liệu đầu vào | Không thực thi workflow action | Không |
-| Template Editor | Render template, xem file kết quả và log của action hỗ trợ dry-run | Có, với action đã opt-in | Không nếu action thực hiện đúng hợp đồng dry-run |
-| API /v2/dry-run | Gửi inline template và nhận kết quả mô phỏng đồng bộ | Có, với action hỗ trợ dry-run | Không nếu action thực hiện đúng hợp đồng dry-run |
-| Task chạy thật | Thực thi workflow theo cấu hình production | Có | Có thể có |
+| YAML/schema validation | Detect invalid syntax or malformed templates | No | No |
+| CLI template dry-run | Validate local template files and input data | Does not run workflow actions | No |
+| Template Editor | Render template, inspect output files and logs of dry-run-enabled actions | Yes, for opted-in actions | No, if actions honor the dry-run contract |
+| `/v2/dry-run` API | Submit an inline template and receive synchronous simulation results | Yes, for actions supporting dry-run | No, if actions honor the dry-run contract |
+| Real task execution | Execute workflow against production configuration | Yes | Yes |
 
-### 2.1. CLI chỉ kiểm tra template
+### 2.1. CLI Only Validates the Template
 
-Scaffolder CLI có lệnh:
+The Scaffolder CLI provides the command:
 
 ~~~bash
 yarn backstage-cli template dry-run ./template.yaml --value name=my-app
 ~~~
 
-Có thể truyền nhiều giá trị bằng cách lặp lại tùy chọn value. Dùng dấu gạch ngang làm file đầu vào nếu muốn đọc template từ standard input:
+Multiple values can be supplied by repeating the `value` option. Pass a hyphen as the input file to read the template from standard input:
 
 ~~~bash
 cat template.yaml | yarn backstage-cli template dry-run - --value name=my-app
 ~~~
 
-Trên PowerShell có thể dùng Get-Content thay cho cat:
+On PowerShell, use `Get-Content` instead of `cat`:
 
 ~~~powershell
 Get-Content template.yaml | yarn backstage-cli template dry-run - --value name=my-app
 ~~~
 
-Lệnh này đọc và kiểm tra template, in kết quả JSON và trả exit code 1 nếu YAML không hợp lệ. Nó hữu ích trong local development hoặc CI để chặn template sai cú pháp trước khi merge. Nó không gọi các action publish/provision để tạo bản mô phỏng hệ thống đích.
+This command reads and validates the template, prints JSON output, and exits with code 1 if the YAML is invalid. It is useful in local development or CI to catch malformed templates before merging. It does not invoke publish/provision actions to simulate target systems.
 
-### 2.2. Template Editor chạy workflow ở chế độ dry-run
+### 2.2. Template Editor Runs Workflows in Dry-Run Mode
 
-Backstage có Template Editor tại đường dẫn mặc định:
+Backstage provides the Template Editor at the default path:
 
 ~~~text
 /create/edit
 ~~~
 
-Template Editor có thể:
+The Template Editor can:
 
-- Load một thư mục template trên máy developer.
-- Xem và chỉnh form parameters để thử trải nghiệm nhập liệu.
-- Thử các custom field extension đã cài.
-- Chạy template ở chế độ dry-run.
-- Xem file system results và log của từng action trong bảng kết quả.
+- Load a template directory from a developer's local machine.
+- Preview and edit parameter forms to test the input experience.
+- Test installed custom field extensions.
+- Run the template in dry-run mode.
+- Inspect filesystem results and per-action logs in the result panel.
 
-Khi load một template từ Catalog rồi chỉnh form trong Template Editor, thay đổi chỉ phục vụ thử nghiệm và không tự ghi ngược vào template gốc. Sau khi kiểm tra, hãy cập nhật file template.yaml trong repository nguồn bằng pull request như quy trình bình thường.
+When loading a template from the Catalog and tweaking the form in the Template Editor, changes exist only for testing and are not automatically written back to the source template. After testing, update `template.yaml` in the source repository via the standard pull request process.
 
-### 2.3. API dry-run
+### 2.3. Dry-Run API
 
-Scaffolder backend cung cấp endpoint đồng bộ:
+The Scaffolder backend exposes a synchronous endpoint:
 
 ~~~text
 POST /api/scaffolder/v2/dry-run
 ~~~
 
-Đường dẫn đầy đủ phụ thuộc backend.baseUrl và plugin base path của ứng dụng. Endpoint nhận inline template, values, secrets và directory contents; kết quả trả về log, trạng thái step, file được tạo và output.
+The full path depends on your application's `backend.baseUrl` and plugin base path. The endpoint accepts an inline template, values, secrets, and directory contents; it returns logs, step statuses, generated files, and outputs.
 
-Khác với tạo task thật, endpoint này phục vụ việc mô phỏng một template ngay trong request. Nó phù hợp cho Template Editor hoặc công cụ kiểm thử tích hợp muốn xem kết quả trước khi tạo task production.
+Unlike creating a real task, this endpoint simulates a template directly within the request. It is suited for the Template Editor or integration test tools wanting to preview results before launching production tasks.
 
-### 2.4. Dry-run không phải unit test
+### 2.4. Dry-Run Is Not a Replacement for Unit Tests
 
-Dry-run kiểm tra sự phối hợp của template và action trong môi trường Backstage đang chạy. Unit test vẫn cần để xác minh nhánh logic của action, input validation, output và việc không gọi API ghi dữ liệu.
+Dry-run verifies how templates and actions work together inside a running Backstage environment. Unit tests are still required to verify action logic branches, input validation, outputs, and the absence of write API calls.
 
-Một dry-run thành công không chứng minh mọi hệ thống đích đều sẵn sàng, credential production hợp lệ hoặc deployment sẽ thành công. Hãy dùng đúng loại kiểm thử cho từng câu hỏi.
+A passing dry-run does not prove all target systems are reachable, production credentials are valid, or real deployments will succeed. Use the right test type for each question.
 
-## 3. Hợp đồng dry-run của một custom action
+## 3. The Dry-Run Contract of a Custom Action
 
-Một custom action được tạo bằng createTemplateAction. Để cho phép Scaffolder gọi handler trong dry-run, thêm:
+A custom action is created with `createTemplateAction`. To allow Scaffolder to run its handler during dry-run, add:
 
 ~~~ts
 supportsDryRun: true
 ~~~
 
-Bên trong handler, kiểm tra:
+Inside the handler, check:
 
 ~~~ts
 if (ctx.isDryRun) {
-  // Trả kết quả mô phỏng và kết thúc trước side effect.
+  // Return simulated results and exit before any side effects.
   return;
 }
 ~~~
 
-Hai phần này có vai trò khác nhau:
+These two parts play distinct roles:
 
-- supportsDryRun khai báo action có cung cấp hành vi mô phỏng an toàn.
-- ctx.isDryRun cho handler biết lần gọi hiện tại đang ở chế độ dry-run.
+- `supportsDryRun` declares that the action implements safe simulation behavior.
+- `ctx.isDryRun` tells the handler whether the current invocation is running in dry-run mode.
 
-Action chỉ nên khai báo supportsDryRun khi handler thực sự phân biệt hai chế độ và nhánh mô phỏng không thực hiện thay đổi bên ngoài. Việc thêm thuộc tính này mà không xử lý ctx.isDryRun có thể khiến action chạy logic thật trong lúc người dùng tưởng họ đang preview.
+An action should declare `supportsDryRun` only when the handler genuinely separates both modes and the simulation branch makes no external mutations. Setting this property without handling `ctx.isDryRun` causes the action to run real logic while users think they are previewing.
 
-Action không opt-in không cung cấp hợp đồng mô phỏng. Không dựa vào dry-run để giả định một action bất kỳ đã được vô hiệu hóa side effect. Hãy kiểm tra trạng thái step trong kết quả và thiết kế template sao cho action không hỗ trợ được xử lý rõ ràng.
+Actions that do not opt in provide no simulation contract. Never assume arbitrary actions have side effects disabled during dry-run. Inspect step statuses in results and design templates so unsupported actions are handled explicitly.
 
-### 3.1. Quy tắc đặt nhánh dry-run ở đầu handler
+### 3.1. Rule: Place the Dry-Run Branch at the Start of the Handler
 
-Với action có khả năng tạo hoặc sửa tài nguyên, hãy xử lý dry-run trước đoạn gọi API ghi dữ liệu:
+For actions capable of creating or modifying resources, handle dry-run before any write API calls:
 
 ~~~ts
 async handler(ctx) {
@@ -142,42 +142,42 @@ async handler(ctx) {
 }
 ~~~
 
-Có thể thực hiện kiểm tra thuần hoặc truy vấn read-only trước nhánh này nếu điều đó an toàn và cần thiết. Tuy nhiên, không được gọi create/update/delete, gửi email, mở PR, publish repository hoặc deploy trước khi kiểm tra cờ dry-run.
+Pure validation or read-only lookups may run before this branch if safe and necessary. However, never invoke create/update/delete calls, send emails, open PRs, publish repositories, or deploy before checking the dry-run flag.
 
-### 3.2. Không mô phỏng bằng cách tạo thật rồi xóa
+### 3.2. Do Not Simulate by Creating and Deleting Immediately
 
-Không nên gọi API tạo tài nguyên rồi xóa ngay sau đó để tạo cảm giác dry-run. Cách làm này vẫn tạo side effect: webhook có thể kích hoạt, audit event được phát, người dùng khác có thể nhìn thấy tài nguyên, chi phí có thể phát sinh hoặc cleanup có thể thất bại.
+Never call a resource-creation API and immediately delete it afterward to mimic a dry-run. That still causes side effects: webhooks can fire, audit events are emitted, other users can observe the transient resource, costs may accrue, or cleanup might fail.
 
-Nếu hệ thống đích có API plan, validate, preview hoặc dry-run riêng, hãy gọi API đó. Nếu không có, hãy tạo kết quả mô phỏng cục bộ từ input và quy tắc đã biết, rồi ghi rõ phần nào chưa được kiểm chứng với hệ thống đích.
+If the target system provides a dedicated plan, validate, preview, or dry-run API, call that API. Otherwise, construct the simulated result locally from inputs and known rules, and clearly note what remains unverified against the target system.
 
-## 4. Phân loại action theo mức độ an toàn
+## 4. Classifying Actions by Safety Level
 
-Trước khi bật supportsDryRun, hãy phân loại những thao tác mà action thực hiện.
+Before enabling `supportsDryRun`, classify the operations your action performs.
 
-| Loại action | Ví dụ | Hướng xử lý |
+| Action category | Examples | Recommended handling |
 | --- | --- | --- |
-| Thuần, không side effect | Chuẩn hóa tên, tính URL, render nội dung | Có thể hỗ trợ dry-run trực tiếp |
-| Chỉ đọc | Đọc Catalog entity, kiểm tra project hoặc namespace tồn tại | Có thể hỗ trợ nếu truy vấn không gây thay đổi và quyền đọc phù hợp |
-| Có API preview/plan | Terraform plan, Kubernetes server-side dry-run, API validate | Dùng preview API của hệ thống đích và mô tả giới hạn |
-| Ghi tài nguyên | Tạo repository, namespace, cloud resource | Chỉ hỗ trợ nếu nhánh dry-run không gọi API ghi và trả output giả lập |
-| Xóa hoặc thay đổi trạng thái | Xóa repo, rotate credential, cập nhật production | Mặc định không bật nếu không có preview an toàn được hệ thống đích hỗ trợ |
-| Gửi thông báo | Email, chat message, webhook event | Không gửi thật trong dry-run; dùng log mô phỏng |
-| Tác động không thể đảo ngược | Phát hành package, thanh toán, cấp quyền production | Không hỗ trợ nếu không có cơ chế preview chính thức |
+| Pure, no side effects | Normalize names, compute URLs, render content | Can support dry-run directly |
+| Read-only | Read Catalog entity, check if project or namespace exists | Can support if queries cause no mutations and read permissions fit |
+| Has preview/plan API | Terraform plan, Kubernetes server-side dry-run, validate API | Use target system's preview API and document limitations |
+| Writes resources | Create repository, namespace, cloud resource | Support only if dry-run skips write APIs and emits mock outputs |
+| Deletes or mutates state | Delete repo, rotate credentials, update production | Disabled by default unless safe target-supported preview exists |
+| Sends notifications | Emails, chat messages, webhook events | Never send for real in dry-run; log simulation instead |
+| Irreversible effects | Package publishing, billing, granting production access | Do not support unless an official preview mechanism exists |
 
-Một action có thể vừa đọc vừa ghi. Ví dụ ensureNamespace có thể đọc namespace hiện tại rồi tạo nếu chưa tồn tại. Trong dry-run, action có thể thực hiện bước đọc để báo namespace đã có hay chưa, nhưng phải bỏ qua lệnh tạo.
+An action may perform both reads and writes. For example, `ensureNamespace` might read the current namespace and create it if missing. During dry-run, the action can perform the read step to report whether the namespace already exists while skipping the creation call.
 
-### 4.1. Đặt ranh giới giữa preview và validation
+### 4.1. Drawing the Line Between Preview and Validation
 
-Hai kết quả cần phân biệt:
+Two outcomes must be distinguished:
 
-- **Validated:** input hợp lệ theo schema và quy tắc cục bộ.
-- **Would change:** nếu chạy thật, action dự kiến sẽ tạo hoặc cập nhật tài nguyên nào.
+- **Validated:** inputs satisfy the schema and local business rules.
+- **Would change:** if executed for real, which resources the action expects to create or update.
 
-Nếu action không truy cập hệ thống đích, đừng ghi rằng tài nguyên chắc chắn chưa tồn tại hoặc chắc chắn sẽ tạo thành công. Hãy diễn đạt kết quả là dự kiến dựa trên dữ liệu đầu vào.
+If the action does not query the target system, never report that a resource definitely does not exist or will definitely succeed. Phrase outputs as projections based on the provided inputs.
 
-## 5. Ví dụ custom action mô phỏng tạo namespace
+## 5. Example Custom Action Simulating Namespace Creation
 
-Giả sử Platform team có API tạo namespace cho các môi trường developer. Action thật gọi client.ensureExists; nhánh dry-run chỉ ghi log và trả output dự kiến.
+Suppose the Platform team has an API to create developer environment namespaces. The real run calls `client.ensureExists`; the dry-run branch logs the intent and returns projected outputs.
 
 ~~~ts
 import { createTemplateAction } from '@backstage/plugin-scaffolder-node';
@@ -227,36 +227,36 @@ export const createNamespaceAction = (client: NamespaceClient) =>
   });
 ~~~
 
-Phần quan trọng là lệnh client.ensureExists chỉ nằm sau nhánh dry-run. Trong chế độ mô phỏng, action trả tên namespace dự kiến và đánh dấu preview=true. Trong lần chạy thật, action gọi API và trả tên do hệ thống đích xác nhận với preview=false.
+Crucially, `client.ensureExists` executes only after the dry-run branch. In simulation mode, the action returns the expected namespace name and sets `preview=true`. In a real run, it calls the API and returns the confirmed name with `preview=false`.
 
-Output giả lập hữu ích khi step sau cần kiểm tra biểu thức hoặc hiển thị summary. Nhưng các step tiếp theo cũng phải hỗ trợ dry-run. Không truyền namespace giả vào một action deploy thật hoặc một API ghi dữ liệu khác.
+Mock outputs are helpful when subsequent steps need to verify expressions or display summaries. However, downstream steps must also support dry-run. Never feed a mock namespace into a real deploy action or another mutating API.
 
-### 5.1. Dùng output mô phỏng một cách nhất quán
+### 5.1. Using Simulated Outputs Consistently
 
-Nếu action trả output trong cả hai chế độ, hãy giữ cùng kiểu dữ liệu để template có thể tham chiếu:
+When an action emits outputs in both modes, preserve the exact data types so templates can reference them cleanly:
 
-| Output | Dry-run | Chạy thật |
+| Output | Dry-run | Real run |
 | --- | --- | --- |
-| namespace | Tên dự kiến từ input | Tên namespace do API trả về |
-| preview | true | false |
+| `namespace` | Projected name from input | Namespace name returned by API |
+| `preview` | `true` | `false` |
 
-Không trả ID giả có vẻ giống ID production nếu downstream có thể nhầm nó với resource thật. Nếu cần trả ID giả để test biểu thức, hãy đánh dấu preview=true và chỉ dùng ID đó trong các bước cũng có hỗ trợ dry-run.
+Do not return fake IDs that look like production IDs if downstream steps could mistake them for real resources. If a mock ID is needed to test expressions, flag `preview=true` and use that ID only in steps that also support dry-run.
 
-## 6. Dùng action dry-run trong Template
+## 6. Using Dry-Run Actions in Templates
 
-Template có thể gọi custom action như action thông thường. Không cần thêm một parameter dryRun riêng nếu mục đích là dùng cơ chế dry-run của Scaffolder:
+Templates invoke the custom action like any ordinary action. There is no need to add a custom `dryRun` parameter if the goal is to use Scaffolder's native dry-run mechanism:
 
 ~~~yaml
 apiVersion: scaffolder.backstage.io/v1beta3
 kind: Template
 metadata:
   name: developer-namespace
-  title: Tạo namespace developer
+  title: Create developer namespace
 spec:
   owner: group:default/platform
   type: infrastructure
   parameters:
-    - title: Thông tin namespace
+    - title: Namespace details
       required:
         - name
         - owner
@@ -269,42 +269,42 @@ spec:
           type: string
   steps:
     - id: ensureNamespace
-      name: Kiểm tra hoặc tạo namespace
+      name: Check or create namespace
       action: acme:namespace:ensureExists
       input:
         name: ${{ parameters.name }}
         owner: ${{ parameters.owner }}
   output:
     text:
-      - title: Kết quả namespace
+      - title: Namespace result
         content: |
           Namespace: ${{ steps.ensureNamespace.output.namespace }}
           Preview: ${{ steps.ensureNamespace.output.preview }}
 ~~~
 
-Khi mở Template Editor và chạy dry-run, action trả output mô phỏng. Khi developer bấm Create trong luồng chạy thật, action gọi API và thực hiện thao tác.
+When opened in the Template Editor and run as a dry-run, the action returns simulated outputs. When a developer clicks Create in the normal flow, the action calls the API and performs the operation.
 
-### 6.1. Không tự tạo parameter dryRun để thay thế cơ chế chuẩn
+### 6.1. Do Not Invent a Custom dryRun Parameter to Replace the Standard Mechanism
 
-Một số template cũ có parameter boolean tên dryRun rồi dùng if để bỏ qua publish step. Cách này là logic riêng của template; nó không thay thế ctx.isDryRun và supportsDryRun.
+Some older templates define a boolean parameter named `dryRun` and use `if` conditions to skip publish steps. That is custom template logic; it does not replace `ctx.isDryRun` and `supportsDryRun`.
 
-Parameter dryRun có thể vẫn hữu ích cho nghiệp vụ, chẳng hạn người dùng chọn chỉ tạo plan thay vì deploy. Nhưng không dùng nó như biện pháp bảo vệ chung vì người dùng có thể truyền giá trị khác, template có thể quên điều kiện ở một step hoặc custom action vẫn thực hiện side effect.
+A `dryRun` parameter can still serve a business purpose, such as letting a user choose plan-only instead of deploy. However, never rely on it as a general safety barrier because users might pass a different value, templates can miss a condition on a step, or custom actions may still produce side effects.
 
-Nếu cần lựa chọn plan/apply ở production, hãy định nghĩa permission, approval và hành vi của hai chế độ rõ ràng. Dry-run của Scaffolder vẫn là một cơ chế preview riêng.
+If you need a plan/apply choice in production, define explicit permissions, approvals, and behavior for both modes. Scaffolder's dry-run remains a separate preview mechanism.
 
-## 7. Một ví dụ có sẵn từ Backstage
+## 7. A Built-in Example from Backstage
 
-GitLab Scaffolder module có action gitlab:group:ensureExists hỗ trợ dry-run. Trong nhánh ctx.isDryRun, action không gọi API tạo group mà trả groupId giả lập là 42 rồi kết thúc.
+The GitLab Scaffolder module includes the `gitlab:group:ensureExists` action supporting dry-run. Inside its `ctx.isDryRun` branch, the action skips calling the API to create a group, returns a mocked `groupId` of `42`, and finishes.
 
-Ví dụ này cho thấy output mô phỏng có thể giúp template tiếp tục kiểm tra biểu thức phụ thuộc step output. Giá trị 42 chỉ là dữ liệu preview; không được xem là ID group thật hoặc dùng để gọi một action ghi dữ liệu trong hệ thống đích.
+This example shows how mock outputs help templates test expressions depending on step outputs. The value `42` is purely preview data; it must never be treated as a real group ID or passed to a write action in the target system.
 
-Một số built-in actions khác có thể có hỗ trợ dry-run riêng, số khác thì không. Hãy kiểm tra action documentation, source/schema và danh sách action đã cài của phiên bản Backstage đang chạy. Không suy luận mọi action cùng module đều hỗ trợ chỉ vì một action trong module có hỗ trợ.
+Some other built-in actions have their own dry-run support while others do not. Check the action documentation, source/schemas, and the installed action list for your running Backstage version. Never assume every action in a module supports dry-run just because one action in that module does.
 
-## 8. Kiểm thử nhánh dry-run của action
+## 8. Unit Testing an Action's Dry-Run Branch
 
-Unit test phải chứng minh action không gọi phương thức ghi dữ liệu khi ctx.isDryRun=true. Đồng thời cần xác minh output mô phỏng và nhánh chạy thật.
+Unit tests must prove the action does not call write methods when `ctx.isDryRun=true`. They should also verify simulated outputs and the real execution branch.
 
-Ví dụ kiểm thử:
+Test example:
 
 ~~~ts
 it('does not create a namespace during dry run', async () => {
@@ -332,7 +332,7 @@ it('does not create a namespace during dry run', async () => {
 });
 ~~~
 
-Bổ sung test cho lần chạy thật:
+Add a test for the real execution path:
 
 ~~~ts
 it('creates the namespace outside dry run', async () => {
@@ -362,30 +362,30 @@ it('creates the namespace outside dry run', async () => {
 });
 ~~~
 
-### 8.1. Các trường hợp nên kiểm thử
+### 8.1. Cases to Test
 
-- Input không hợp lệ bị từ chối trước khi gọi client.
-- Dry-run không gọi bất kỳ hàm create/update/delete nào.
-- Dry-run trả output có cùng schema với lần chạy thật.
-- Output giả lập được đánh dấu preview.
-- Lần chạy thật gọi client đúng một lần với input đã validate.
-- Client lỗi thì action phát lỗi phù hợp, không giả báo thành công.
-- Log không chứa token, mật khẩu hoặc secret.
-- Action hỗ trợ dry-run có test riêng cho cả nhánh true và false.
+- Invalid inputs are rejected before calling the client.
+- Dry-run invokes no create/update/delete methods.
+- Dry-run emits outputs matching the same schema as a real run.
+- Simulated outputs are clearly flagged as preview.
+- Real run calls the client exactly once with validated inputs.
+- Client errors cause the action to fail appropriately rather than reporting false success.
+- Logs contain no tokens, passwords, or secrets.
+- Every dry-run-capable action has dedicated tests for both `true` and `false` branches.
 
-Nếu action có nhiều API call, hãy mock tất cả client method có thể ghi dữ liệu và xác minh không method nào được gọi trong dry-run. Chỉ kiểm tra một hàm create chính có thể bỏ sót side effect phụ như gửi event hoặc cấp credential.
+If an action makes multiple API calls, mock every client method capable of writing data and assert none are called during dry-run. Checking only a single primary create method can miss secondary side effects like emitting events or provisioning credentials.
 
-## 9. Kiểm thử Template Editor và toàn workflow
+## 9. Testing in the Template Editor and End-to-End Workflows
 
-Sau unit test, hãy chạy Template Editor để kiểm tra các action kết hợp với nhau.
+After unit tests pass, run the Template Editor to verify how actions compose together.
 
-### Bước 1 — Load template directory
+### Step 1 — Load Template Directory
 
-Mở /create/edit, chọn Load Template Directory và trỏ tới thư mục chứa template.yaml cùng skeleton. Kiểm tra template được parse và form hiển thị đúng.
+Open `/create/edit`, select Load Template Directory, and point it to the folder containing `template.yaml` and the skeleton. Verify the template parses and the form renders properly.
 
-### Bước 2 — Nhập dữ liệu thử
+### Step 2 — Enter Test Data
 
-Dùng giá trị sandbox, ví dụ:
+Use sandbox values, such as:
 
 ~~~yaml
 name: payments-dev
@@ -393,41 +393,41 @@ owner: group:default/payments
 region: ap-southeast-1
 ~~~
 
-Không dùng credential production hoặc secret thật chỉ để kiểm tra form. Nếu action cần secret cho một truy vấn read-only, hãy dùng credential thử nghiệm có phạm vi nhỏ.
+Never use production credentials or real secrets just to test a form. If an action requires a secret for a read-only lookup, use a narrowly scoped test credential.
 
-### Bước 3 — Chạy dry-run
+### Step 3 — Run Dry-Run
 
-Bấm Create trong Template Editor. Kiểm tra bảng Dry-run result:
+Click Create in the Template Editor. Inspect the Dry-run result panel:
 
-- File được render có đúng tên và nội dung không?
-- Các step được chạy, bỏ qua hoặc báo lỗi có đúng không?
-- Log có mô tả dự kiến và không làm lộ dữ liệu nhạy cảm không?
-- Output mô phỏng có đúng kiểu và giá trị không?
-- Có action nào bất ngờ gọi hệ thống đích không?
+- Do rendered files have the expected names and contents?
+- Did steps run, skip, or error as expected?
+- Do logs describe projected actions without leaking sensitive data?
+- Do simulated outputs have the right types and values?
+- Did any action unexpectedly call a target system?
 
-### Bước 4 — Kiểm tra downstream step
+### Step 4 — Verify Downstream Steps
 
-Nếu step A trả output giả lập cho step B, xác minh B cũng đang ở nhánh dry-run và không dùng giá trị giả để tạo resource thật. Thử cả trường hợp A trả lỗi hoặc không có output để đảm bảo workflow dừng theo cách dễ hiểu.
+If step A returns simulated outputs to step B, verify step B also stays on its dry-run path and does not use mock values to create real resources. Also test cases where step A errors or omits output to confirm the workflow stops cleanly.
 
-### Bước 5 — Chạy thật trong môi trường sandbox
+### Step 5 — Run for Real in a Sandbox Environment
 
-Sau khi dry-run đạt, chạy task thật với namespace, repository hoặc project thử nghiệm. Kiểm tra side effect thực tế trên hệ thống đích, rồi so sánh với kết quả preview. Đây là bước xác minh hành vi thực; dry-run không thay thế nó.
+Once dry-run succeeds, run a real task against a test namespace, repository, or project. Inspect actual side effects in the target system and compare them against the preview results. This is the true behavioral verification; dry-run does not replace it.
 
-## 10. Phân quyền cho dry-run
+## 10. Permissions for Dry-Run
 
-Dry-run vẫn là một hoạt động của Scaffolder và cần được kiểm soát. Đặc biệt, inline template dry-run cho phép client gửi template và values trực tiếp tới backend.
+Dry-run is still a Scaffolder operation and must be governed. In particular, inline template dry-run lets clients submit arbitrary templates and values directly to the backend.
 
-Permission Framework cung cấp:
+The Permission Framework provides:
 
-| Permission | Vai trò |
+| Permission | Role |
 | --- | --- |
-| templateDryRunPermission | Kiểm soát ai được gửi inline template dry-run |
-| taskCreatePermission | Cần cho request dry-run trực tiếp tới endpoint |
-| actionExecutePermission | Vẫn kiểm tra từng action được thực thi trong dry-run |
+| `templateDryRunPermission` | Controls who may submit inline template dry-runs |
+| `taskCreatePermission` | Required for direct dry-run endpoint requests |
+| `actionExecutePermission` | Still checks each individual action executed during dry-run |
 
-Permission templateDryRunPermission áp dụng cho endpoint /v2/dry-run và action backend scaffolder:dry-run-template. Backend action gọi cùng endpoint với credentials của caller. Không cấp quyền dry-run rộng hơn quyền chạy action nếu action có thể đọc dữ liệu nhạy cảm hoặc thực hiện truy vấn có chi phí.
+`templateDryRunPermission` applies to the `/v2/dry-run` endpoint and the `scaffolder:dry-run-template` backend action. The backend action calls the same endpoint using the caller's credentials. Never grant broader dry-run permissions than action execution permissions if actions can read sensitive data or perform expensive queries.
 
-Ví dụ policy giới hạn inline dry-run cho một người dùng:
+Illustrative policy restricting inline dry-run to a specific user:
 
 ~~~ts
 import { templateDryRunPermission } from '@backstage/plugin-scaffolder-common/alpha';
@@ -445,166 +445,166 @@ if (isPermission(request.permission, templateDryRunPermission)) {
 }
 ~~~
 
-Đây là nhánh minh họa bên trong PermissionPolicy.handle; cần giữ các nhánh xử lý permission khác của policy hiện tại. Thay user:default/alice bằng quy tắc Group hoặc service identity phù hợp với tổ chức.
+This is an illustrative branch inside `PermissionPolicy.handle`; retain all other permission branches in your existing policy. Replace `user:default/alice` with an appropriate Group rule or service identity for your organization.
 
-### 10.1. Kiểm soát step và action nhạy cảm
+### 10.1. Controlling Sensitive Steps and Actions
 
-Scaffolder còn có thể phân quyền đọc parameters, steps và thực thi action. Điều này quan trọng vì dry-run không nên trở thành cách xem thông tin nội bộ hoặc gọi action mà người dùng không được phép sử dụng.
+Scaffolder can also restrict reading parameters, steps, and executing actions. This matters because dry-run must not become a backdoor for viewing internal metadata or invoking actions a user is unauthorized to use.
 
-- Dùng actionExecutePermission để giới hạn action.
-- Dùng templateParameterReadPermission để ẩn parameter nhạy cảm.
-- Dùng templateStepReadPermission để kiểm soát step.
-- Giới hạn ai có thể gửi inline template dry-run.
-- Giới hạn quyền truy cập Template entity và nguồn Catalog chứa template.
+- Use `actionExecutePermission` to restrict actions.
+- Use `templateParameterReadPermission` to hide sensitive parameters.
+- Use `templateStepReadPermission` to control step visibility.
+- Restrict who can submit inline template dry-runs.
+- Restrict access to Template entities and the Catalog locations hosting templates.
 
-Dry-run không bỏ qua permission check của action.
+Dry-run does not bypass action permission checks.
 
-## 11. Secrets, logs và audit
+## 11. Secrets, Logs, and Auditing
 
-Dry-run vẫn có thể xử lý input nhạy cảm nếu template hoặc client gửi chúng. Không log toàn bộ ctx.input để tiện debug.
+Dry-run can still process sensitive inputs if submitted by templates or clients. Never log the entire `ctx.input` for debugging convenience.
 
-Một số điểm cần lưu ý:
+Key points to keep in mind:
 
-- Default environment secrets không được đưa vào action input trong luồng dry-run hiện hành.
-- Task secrets được gửi tường minh vẫn có thể được truyền vào action; không giả định tất cả secrets đều bị loại bỏ.
-- Không gọi ctx.output với token, password, private key hoặc secret.
-- Log chỉ nên chứa tên resource, owner ref, trạng thái validation và thông tin preview không nhạy cảm.
-- Dùng credential sandbox/read-only nếu cần gọi API kiểm tra.
-- Không ghi secret vào file preview, task output hoặc audit payload.
+- Default environment secrets are omitted from action inputs in the current dry-run flow.
+- Explicitly submitted task secrets can still reach actions; never assume all secrets are stripped.
+- Never call `ctx.output` with tokens, passwords, private keys, or secrets.
+- Logs should only include resource names, owner refs, validation status, and non-sensitive preview info.
+- Use sandbox/read-only credentials if read checks against an API are needed.
+- Never write secrets into preview files, task outputs, or audit payloads.
 
-Scaffolder phát audit event cho dry-run. Các event liên quan được đánh dấu meta.isDryLog=true; event execute ghi nhận việc bắt đầu/kết thúc task thật không phát sinh trong dry-run. Điều này giúp phân biệt preview với thao tác thực khi điều tra audit trail.
+Scaffolder emits audit events for dry-runs. Related events carry `meta.isDryLog=true`; the `execute` event recording real task start/completion is not emitted during dry-run. This lets auditors distinguish previews from real executions.
 
 ## 12. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Action không chạy trong dry-run | Action không khai báo supportsDryRun | Kiểm tra action definition và trạng thái step |
-| ctx.isDryRun không true | Action chưa opt-in hoặc đang chạy task thật | Kiểm tra supportsDryRun và loại endpoint được gọi |
-| Dry-run vẫn tạo resource | Nhánh kiểm tra nằm sau API write hoặc một side effect phụ không được chặn | Đưa guard lên đầu handler và mock toàn bộ write methods |
-| Output step sau bị thiếu | Nhánh dry-run return mà không gọi ctx.output | Trả output giả lập đúng schema |
-| Step sau dùng ID giả để tạo resource thật | Downstream action không có nhánh dry-run hoặc phụ thuộc output chưa đánh dấu preview | Propagate trạng thái preview và bảo vệ từng action |
-| Template Editor không load local directory | Trình duyệt không hỗ trợ File System Access API hoặc quyền truy cập file bị từ chối | Dùng trình duyệt tương thích và cấp quyền thư mục |
-| CLI dry-run thành công nhưng Template Editor thất bại | CLI chỉ validate file; action/schema/runtime có thể lỗi | Chạy Template Editor và xem log action |
-| API trả 403 | Thiếu templateDryRunPermission, taskCreatePermission hoặc actionExecutePermission | Kiểm tra policy và identity caller |
-| Action không thấy secret trong dry-run | Environment secrets bị loại khỏi input hoặc task secret chưa được gửi | Dùng dữ liệu giả, kiểm tra secret schema và request |
-| Log lộ thông tin nhạy cảm | Handler ghi toàn bộ input hoặc response từ hệ thống đích | Mask/redact dữ liệu và chỉ log field an toàn |
-| Preview báo thành công nhưng chạy thật thất bại | Preview không kiểm chứng quyền, quota hoặc trạng thái thật của hệ thống đích | Chạy sandbox test và kiểm tra API/credential thực tế |
+| Action does not run in dry-run | Action does not declare `supportsDryRun` | Inspect action definition and step status |
+| `ctx.isDryRun` is not `true` | Action has not opted in or is running a real task | Check `supportsDryRun` and which endpoint was called |
+| Dry-run still creates resources | Check sits after write API call or a secondary side effect is unguarded | Move guard to top of handler and mock all write methods |
+| Downstream step output is missing | Dry-run branch returns without calling `ctx.output` | Emit schema-compliant simulated outputs |
+| Subsequent step uses mock ID to create real resource | Downstream action lacks dry-run branch or relies on unflagged output | Propagate preview state and protect every action |
+| Template Editor fails to load local directory | Browser lacks File System Access API support or directory permission was denied | Use a compatible browser and grant directory access |
+| CLI dry-run passes but Template Editor fails | CLI only validates the file; action/schema/runtime may fail | Run Template Editor and inspect action logs |
+| API returns 403 | Missing `templateDryRunPermission`, `taskCreatePermission`, or `actionExecutePermission` | Check policy and caller identity |
+| Action cannot see secret during dry-run | Environment secrets stripped from input or task secret not supplied | Use dummy test data; verify secret schema and request |
+| Logs leak sensitive information | Handler logs full input or upstream responses | Mask/redact data and log only safe fields |
+| Preview succeeds but real run fails | Preview does not verify real permissions, quotas, or target state | Run sandbox tests and verify real APIs/credentials |
 
-### 12.1. Dry-run không trả output
+### 12.1. Dry-Run Emits No Output
 
-Nếu nhánh ctx.isDryRun return ngay mà không gọi ctx.output, biểu thức step sau tham chiếu output đó sẽ nhận giá trị rỗng hoặc undefined. Hãy quyết định output nào có thể mô phỏng hợp lý và trả cùng kiểu với output thật.
+If the `ctx.isDryRun` branch returns immediately without calling `ctx.output`, downstream step expressions referencing that output evaluate to empty or `undefined`. Decide which outputs can be sensibly simulated and emit the same types as real outputs.
 
-Nếu không thể tạo output giả có ý nghĩa, hãy để workflow kết thúc ở bước đó hoặc thiết kế step tiếp theo có điều kiện. Không tạo ID giả ngẫu nhiên chỉ để tránh lỗi template.
+If no meaningful mock output can be synthesized, end the workflow at that step or make subsequent steps conditional. Never generate random fake IDs merely to silence template errors.
 
-### 12.2. Dry-run thành công nhưng có side effect
+### 12.2. Dry-Run Succeeds Yet Causes Side Effects
 
-Kiểm tra mọi đoạn code chạy trước guard:
+Inspect everything executing before the guard:
 
-- Khởi tạo client có tự ghi dữ liệu hoặc đăng ký resource không?
-- Hàm helper có tạo directory, lock hoặc file ngoài workspace không?
-- Có gửi event/notification trước khi kiểm tra cờ không?
-- Có gọi một custom action khác không hỗ trợ dry-run không?
-- Có callback hoặc background job được khởi chạy không?
+- Does client initialization write data or register resources automatically?
+- Does a helper create directories, locks, or files outside the workspace?
+- Are events/notifications sent before checking the flag?
+- Does it call another custom action that does not support dry-run?
+- Are callbacks or background jobs spawned?
 
-Một action an toàn phải kiểm soát toàn bộ call graph, không chỉ một dòng gọi API chính.
+A safe action controls its entire call graph, not merely a single primary API line.
 
-## 13. Ví dụ ứng dụng trong DEVOPS_BACKSTAGE
+## 13. Example Application in DEVOPS_BACKSTAGE
 
-Platform team cung cấp workflow tạo dịch vụ Spring Boot:
+The Platform team offers a Spring Boot service creation workflow:
 
-1. Validate tên service và Group owner.
-2. Render skeleton và catalog-info.yaml.
-3. Kiểm tra namespace Kubernetes dự kiến.
-4. Tạo repository trên GitHub Enterprise.
-5. Tạo namespace và cấu hình quota.
-6. Đăng ký Component vào Software Catalog.
+1. Validate service name and owner Group.
+2. Render skeleton and `catalog-info.yaml`.
+3. Check expected Kubernetes namespace.
+4. Create repository on GitHub Enterprise.
+5. Create namespace and configure quotas.
+6. Register Component in Software Catalog.
 
-Khi dry-run:
+During dry-run:
 
-- Bước validate thực hiện kiểm tra dữ liệu cục bộ.
-- fetch:template render file vào workspace tạm.
-- Action kiểm tra namespace có thể thực hiện truy vấn read-only và trả trạng thái preview.
-- Action publish repository không được tạo repository thật; nếu không có preview mode an toàn thì action không được đánh dấu supportsDryRun.
-- Action tạo namespace chỉ trả output dự kiến, không gọi API ghi.
-- catalog:register không nên tạo Catalog location thật trong preview; cần dùng hành vi mô phỏng phù hợp hoặc không thực hiện bước đó.
+- Validation step performs local data checks.
+- `fetch:template` renders files into a temporary workspace.
+- Namespace-check action can run a read-only query and return preview status.
+- Repository publish action must not create a real repository; without a safe preview mode, that action is not marked `supportsDryRun`.
+- Namespace creation action returns only projected outputs without calling write APIs.
+- `catalog:register` should not create a real Catalog location during preview; use appropriate simulation behavior or skip that step.
 
-Khi chạy thật trong sandbox:
+During a real run in sandbox:
 
-- Publish repository thử nghiệm.
-- Tạo namespace thử nghiệm.
-- Đăng ký Component.
-- Đối chiếu các tài nguyên thực tế với output preview.
+- Publish a test repository.
+- Create a test namespace.
+- Register the Component.
+- Compare actual created resources against the preview outputs.
 
-Tách preview và execution theo từng action giúp Platform team biết bước nào đã được mô phỏng, bước nào chưa được kiểm chứng và bước nào sẽ tạo side effect khi chạy thật.
+Separating preview and execution per action shows the Platform team which steps were simulated, which remain unverified, and which will produce real side effects when executed.
 
-## 14. Checklist triển khai dry-run production
+## 14. Production Dry-Run Rollout Checklist
 
-- [ ] Xác định mục đích dry-run và loại kết quả cần xem trước.
-- [ ] Phân biệt CLI validation, Template Editor dry-run, API dry-run và task chạy thật.
-- [ ] Kiểm tra phiên bản Backstage hỗ trợ các API dry-run đang dùng.
-- [ ] Chỉ khai báo supportsDryRun cho action có nhánh mô phỏng an toàn.
-- [ ] Kiểm tra ctx.isDryRun ở đầu handler trước mọi side effect.
-- [ ] Chỉ gọi API read-only hoặc API plan/validate khi phù hợp.
-- [ ] Không tạo rồi xóa resource để giả lập.
-- [ ] Trả output giả lập có cùng schema và có dấu preview rõ ràng.
-- [ ] Bảo đảm downstream action cũng xử lý dry-run.
-- [ ] Unit test xác minh mọi write method không được gọi.
-- [ ] Test nhánh chạy thật riêng biệt.
-- [ ] Test Template Editor với input hợp lệ và không hợp lệ.
-- [ ] Kiểm tra permission dry-run và action execution.
-- [ ] Không log hoặc output secret.
-- [ ] Kiểm tra audit event có meta.isDryLog.
-- [ ] Chạy integration test trong sandbox trước khi bật workflow cho developer.
-- [ ] Ghi rõ phần nào đã preview và phần nào vẫn cần kiểm tra ở hệ thống đích.
+- [ ] Defined dry-run goals and what results need to be previewed.
+- [ ] Distinguished CLI validation, Template Editor dry-run, API dry-run, and real task runs.
+- [ ] Verified your Backstage version supports the dry-run APIs used.
+- [ ] Declared `supportsDryRun` only on actions with safe simulation branches.
+- [ ] Checked `ctx.isDryRun` at the top of the handler before any side effects.
+- [ ] Invoked only read-only APIs or plan/validate APIs where appropriate.
+- [ ] Avoided create-then-delete simulation tricks.
+- [ ] Emitted simulated outputs matching the real schema with explicit preview flags.
+- [ ] Verified downstream actions also handle dry-run safely.
+- [ ] Unit tests confirm no write methods are invoked.
+- [ ] Real execution branch is tested separately.
+- [ ] Tested Template Editor with both valid and invalid inputs.
+- [ ] Verified dry-run and action execution permissions.
+- [ ] Confirmed no secrets are logged or emitted in outputs.
+- [ ] Checked audit events carry `meta.isDryLog`.
+- [ ] Ran integration tests in sandbox before enabling the workflow for developers.
+- [ ] Documented what preview covers and what still requires verification on target systems.
 
-## 15. Bài tập thực hành
+## 15. Hands-on Exercise
 
-Team Platform muốn xây dựng custom action acme:namespace:ensureExists để tạo namespace developer trong Kubernetes. Action nhận name và owner, gọi Namespace API để tạo namespace nếu chưa tồn tại, sau đó trả namespaceName và namespaceId.
+The Platform team wants to build a custom action `acme:namespace:ensureExists` to create developer namespaces in Kubernetes. The action takes `name` and `owner`, calls the Namespace API to create the namespace if missing, and returns `namespaceName` and `namespaceId`.
 
-Hãy thực hiện:
+Implement the following:
 
-1. Khai báo input/output schema của action.
-2. Xác định phần validation nào có thể chạy trong dry-run.
-3. Thêm supportsDryRun và nhánh ctx.isDryRun.
-4. Trong dry-run, trả namespaceName dự kiến, preview=true và không gọi API tạo.
-5. Trong lần chạy thật, gọi client và trả ID thật với preview=false.
-6. Viết unit test xác minh client.createNamespace không được gọi khi dry-run.
-7. Viết test cho lần chạy thật và trường hợp API trả lỗi.
-8. Tạo Template gọi action và hiển thị output preview.
-9. Kiểm tra permission để chỉ Group Platform được gửi inline dry-run nếu tổ chức yêu cầu.
-10. Chạy Template Editor, kiểm tra log và file kết quả; sau đó chạy task thật trong namespace sandbox.
+1. Declare the action's input/output schemas.
+2. Identify which validations can run during dry-run.
+3. Add `supportsDryRun` and the `ctx.isDryRun` branch.
+4. During dry-run, return projected `namespaceName`, `preview=true`, and skip calling the create API.
+5. During a real run, call the client and return the real ID with `preview=false`.
+6. Write a unit test proving `client.createNamespace` is not called during dry-run.
+7. Write tests for the real run and API error cases.
+8. Create a Template calling the action and displaying preview outputs.
+9. Configure permissions so only the Platform Group can submit inline dry-runs if required by policy.
+10. Run the Template Editor, inspect logs and output files, and then run a real task in a sandbox namespace.
 
-**Gợi ý đối chiếu:**
+**Reference hints:**
 
-- Action ID nên dùng namespace theo tổ chức và camelCase, ví dụ acme:namespace:ensureExists.
-- Nhánh dry-run không được gọi client.createNamespace.
-- Output giả lập phải có cùng kiểu dữ liệu với output thật và đánh dấu preview.
-- Không đưa namespaceId giả vào action deploy thật.
-- Unit test phải kiểm tra không có side effect, không chỉ kiểm tra log.
-- Template Editor là nơi xem kết quả mô phỏng; CLI template dry-run chỉ kiểm tra file template.
-- Endpoint dry-run vẫn áp dụng permission cho dry-run và từng action.
+- Action IDs should use organizational namespacing and camelCase, e.g., `acme:namespace:ensureExists`.
+- The dry-run branch must never call `client.createNamespace`.
+- Simulated outputs must share the same data types as real outputs and carry a preview marker.
+- Never feed a mock `namespaceId` into a real deploy action.
+- Unit tests must assert zero side effects, not just log messages.
+- The Template Editor shows simulation results; CLI `template dry-run` only checks the template file.
+- The dry-run endpoint still enforces dry-run and per-action permissions.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- Dry-run cho phép xem trước kết quả workflow, nhưng chỉ an toàn khi từng action triển khai nhánh mô phỏng đúng.
-- CLI template dry-run kiểm tra template file; Template Editor và API /v2/dry-run thực hiện workflow ở chế độ dry-run.
-- Custom action cần khai báo supportsDryRun=true và kiểm tra ctx.isDryRun trong handler.
-- Đặt guard trước API write, publish, deploy, notification hoặc bất kỳ side effect nào.
-- Có thể trả output giả lập để kiểm tra step tiếp theo, nhưng phải đánh dấu preview và không dùng ID giả như resource thật.
-- Nếu không có cách mô phỏng an toàn, không bật supportsDryRun cho action đó.
-- Dry-run không thay thế unit test, integration test hoặc lần chạy sandbox.
-- templateDryRunPermission, taskCreatePermission và actionExecutePermission vẫn có vai trò trong kiểm soát truy cập.
-- Không ghi secret vào log/output; task secrets có thể vẫn được truyền cho action.
-- Theo dõi audit event dry-run riêng và ghi rõ giới hạn của kết quả preview.
+- Dry-run previews workflow results, but it is safe only when each action properly implements a simulation branch.
+- CLI `template dry-run` validates template files; Template Editor and the `/v2/dry-run` API run workflows in dry-run mode.
+- Custom actions must declare `supportsDryRun=true` and inspect `ctx.isDryRun` inside their handler.
+- Place the guard before any write API, publish, deploy, notification, or side effect.
+- You can return simulated outputs to test downstream steps, provided they are marked as preview and mock IDs are never treated as real resources.
+- If no safe simulation exists, do not enable `supportsDryRun` for that action.
+- Dry-run does not replace unit tests, integration tests, or sandbox runs.
+- `templateDryRunPermission`, `taskCreatePermission`, and `actionExecutePermission` remain essential for access control.
+- Never write secrets to logs or outputs; task secrets may still be passed to actions.
+- Track dry-run audit events separately and document the limits of preview results.
 
-## Tài liệu tham khảo
+## References
 
-1. [Backstage — Dry Run Testing](https://backstage.io/docs/features/software-templates/dry-run-testing/) — supportsDryRun, ctx.isDryRun và kiểm thử action.
-2. [Backstage — Writing Templates](https://backstage.io/docs/features/software-templates/writing-templates/) — Template Editor, load local directory, dry-run result, file output và action logs.
-3. [Backstage — Authorizing Scaffolder Tasks, Parameters, Steps, and Actions](https://backstage.io/docs/features/software-templates/authorizing-scaffolder-template-details/) — templateDryRunPermission, taskCreatePermission và actionExecutePermission.
-4. [Backstage — Scaffolder CLI Module](https://backstage.io/docs/tooling/cli/module-scaffolder/) — template dry-run để validate template file.
-5. [Backstage — Scaffolder DryRun API](https://backstage.io/docs/features/software-templates/api/dry-run/) — endpoint POST /v2/dry-run và cấu trúc kết quả.
-6. [Backstage — Writing Custom Actions](https://backstage.io/docs/features/software-templates/writing-custom-actions/) — createTemplateAction, schema, handler và action context.
-7. [Backstage — Audit Events](https://backstage.io/docs/features/software-templates/audit-events/) — audit event cho dry-run và task execution.
-8. [Backstage — GitLab Scaffolder Module](https://backstage.io/api/next/modules/_backstage_plugin-scaffolder-backend-module-gitlab.html) — action gitlab:group:ensureExists và ví dụ dry-run trong module.
-9. [Backstage — Scaffolder Workflow Runner Tests](https://github.com/backstage/backstage/blob/master/plugins/scaffolder-backend/src/scaffolder/tasks/NunjucksWorkflowRunner.test.ts) — kiểm tra ctx.isDryRun, output và cách xử lý secrets trong dry-run.
+1. [Backstage — Dry Run Testing](https://backstage.io/docs/features/software-templates/dry-run-testing/) — `supportsDryRun`, `ctx.isDryRun`, and action testing.
+2. [Backstage — Writing Templates](https://backstage.io/docs/features/software-templates/writing-templates/) — Template Editor, loading local directories, dry-run results, file outputs, and action logs.
+3. [Backstage — Authorizing Scaffolder Tasks, Parameters, Steps, and Actions](https://backstage.io/docs/features/software-templates/authorizing-scaffolder-template-details/) — `templateDryRunPermission`, `taskCreatePermission`, and `actionExecutePermission`.
+4. [Backstage — Scaffolder CLI Module](https://backstage.io/docs/tooling/cli/module-scaffolder/) — `template dry-run` for validating template files.
+5. [Backstage — Scaffolder DryRun API](https://backstage.io/docs/features/software-templates/api/dry-run/) — `POST /v2/dry-run` endpoint and response structure.
+6. [Backstage — Writing Custom Actions](https://backstage.io/docs/features/software-templates/writing-custom-actions/) — `createTemplateAction`, schemas, handlers, and action context.
+7. [Backstage — Audit Events](https://backstage.io/docs/features/software-templates/audit-events/) — audit events for dry-run and task execution.
+8. [Backstage — GitLab Scaffolder Module](https://backstage.io/api/next/modules/_backstage_plugin-scaffolder-backend-module-gitlab.html) — `gitlab:group:ensureExists` action and dry-run example in a module.
+9. [Backstage — Scaffolder Workflow Runner Tests](https://github.com/backstage/backstage/blob/master/plugins/scaffolder-backend/src/scaffolder/tasks/NunjucksWorkflowRunner.test.ts) — testing `ctx.isDryRun`, outputs, and secret handling in dry-run.

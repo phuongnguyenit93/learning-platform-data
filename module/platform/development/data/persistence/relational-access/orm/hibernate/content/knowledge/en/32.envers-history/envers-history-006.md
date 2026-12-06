@@ -1,27 +1,27 @@
-# Theo dõi quan hệ và ranh giới giữa dữ liệu có với không có kiểm toán
+# Tracking Relationships and the Boundary Between Audited and Non-Audited Data
 
-Hibernate Envers là mô-đun ghi nhận **lịch sử phiên bản của các entity được đánh dấu kiểm toán**. Khi một entity được thêm, thay đổi hoặc xóa qua những thao tác ORM mà Envers hỗ trợ, Envers lưu lại trạng thái lịch sử vào các bảng audit để ứng dụng có thể hỏi: “Ở revision R, bản ghi này trông như thế nào?”.
+Hibernate Envers is a module that records **the version history of entities marked for auditing**. When an entity is added, modified, or deleted via ORM operations supported by Envers, Envers saves the historical state into audit tables so the application can ask: "At revision R, what did this record look like?".
 
-Với các basic attributes như `name`, `status`, `total`, câu trả lời khá trực quan. Nhưng khi entity liên kết tới entity khác, câu hỏi trở nên khó hơn:
+For basic attributes like `name`, `status`, `total`, the answer is straightforward. But when an entity links to other entities, questions become harder:
 
-- **Một đơn hàng đã đổi customer ở revision nào?**
-- **Danh sách OrderLine của đơn hàng tại revision R gồm những dòng nào?**
-- **Nếu Customer được audit nhưng ProductCategory không được audit, việc đọc đơn hàng cũ sẽ thấy tên danh mục cũ hay tên hiện tại?**
-- **Nếu entity đích đã bị xóa thì lịch sử quan hệ còn đọc được không?**
-- **`@NotAudited` trên một field khác gì `@Audited(targetAuditMode = NOT_AUDITED)` trên một association?**
-- **Một thay đổi qua bulk SQL hoặc ngoài Hibernate có đi vào lịch sử Envers không?**
+- **At which revision did an order change its customer?**
+- **Which lines belonged to the order's `OrderLine` list at revision R?**
+- **If Customer is audited but ProductCategory is not audited, will reading an old order show the old category name or the current name?**
+- **If the target entity was deleted, can relationship history still be read?**
+- **How does `@NotAudited` on a field differ from `@Audited(targetAuditMode = NOT_AUDITED)` on an association?**
+- **Does a change via bulk SQL or outside Hibernate enter Envers history?**
 
-Đây là bài toán về **ranh giới kiểm toán** (*audit boundary*): phần nào của object graph được tái dựng theo lịch sử, phần nào chỉ được lấy từ dữ liệu hiện hành, phần nào bị bỏ khỏi audit hoàn toàn.
+This is the problem of the **audit boundary**: which parts of the object graph are reconstructed historically, which parts come only from live data, and which parts are excluded from auditing altogether.
 
-Bài học tập trung vào cách Envers ghi nhận quan hệ `@ManyToOne`, `@OneToMany`, `@OneToOne`, `@ManyToMany`, collection membership và join tables; cách dùng `@Audited`, `@NotAudited`, `RelationTargetAuditMode.NOT_AUDITED`, `@AuditJoinTable`, `@AuditMappedBy`; cách đọc snapshot bằng `AuditReader`; cũng như các giới hạn về consistency, delete, transaction, migration, bảo mật và kiểm thử.
+This lesson focuses on how Envers records `@ManyToOne`, `@OneToMany`, `@OneToOne`, `@ManyToMany`, collection membership, and join tables; how to use `@Audited`, `@NotAudited`, `RelationTargetAuditMode.NOT_AUDITED`, `@AuditJoinTable`, `@AuditMappedBy`; how to read snapshots with `AuditReader`; as well as limitations around consistency, deletions, transactions, migrations, security, and testing.
 
-> **Nguyên tắc cốt lõi:** Có lịch sử của entity A không tự động có nghĩa ứng dụng sở hữu một “ảnh chụp bất biến của toàn bộ graph A” tại thời điểm đó. Lịch sử của quan hệ chỉ chính xác khi bạn biết cả **mối liên kết** và **trạng thái entity đích** được audit theo mô hình nào.
+> **Core principle:** Having history for entity A does not automatically mean the application owns an "immutable snapshot of the entire graph of A" at that time. Relationship history is accurate only when you know how both **the link** and **the target entity state** are audited.
 
 ---
 
-## 1. Envers lưu điều gì khi một entity được audit?
+## 1. What Does Envers Store When an Entity Is Audited?
 
-Khai báo cơ bản:
+Basic declaration:
 
 ```java
 import jakarta.persistence.Entity;
@@ -41,19 +41,19 @@ public class Customer {
 }
 ```
 
-Khi Hibernate/Envers được cấu hình đúng, entity `Customer` có bảng dữ liệu chính và một bảng lịch sử, thường có hậu tố `_AUD`.
+When Hibernate/Envers is properly configured, entity `Customer` has a main data table and a history table, usually suffixed with `_AUD`.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
 customers
   id | display_name
-  42 | "An Nguyễn"
+  42 | "An Nguyen"
 
 customers_AUD
   id | REV | REVTYPE | display_name
   42 |  7  |  ADD    | "An"
-  42 | 12  |  MOD    | "An Nguyễn"
+  42 | 12  |  MOD    | "An Nguyen"
 
 REVINFO
   REV | REVTSTMP
@@ -61,16 +61,16 @@ REVINFO
   12  | ...
 ```
 
-`REVTYPE` trong DB là các mã Envers sử dụng cho `ADD`, `MOD`, `DEL`; chữ ở bảng chỉ là ký hiệu giải thích. Tên bảng/cột/khóa chính thực tế phụ thuộc naming strategy, Envers settings và audit strategy.
+`REVTYPE` in the DB contains codes Envers uses for `ADD`, `MOD`, `DEL`; the words in the table are explanatory labels. Actual table/column/primary-key names depend on naming strategy, Envers settings, and audit strategy.
 
-Envers ghi lịch sử theo **revision**, không phải copy toàn bộ database mỗi lần:
+Envers records history by **revision**, rather than copying the entire database each time:
 
-- Revision là mốc thay đổi do Envers quản lý, thường gắn với một transaction có thay đổi audited state.
-- Nhiều entity cùng thay đổi trong một transaction có thể cùng revision.
-- Với mỗi audited entity, audit tables chứa những dòng cần thiết để truy hồi trạng thái ở revision đó.
-- Một entity không được audit **không tự có audit rows**, dù nó được tham chiếu từ entity khác.
+- A revision is a change milestone managed by Envers, typically bound to a transaction with audited state changes.
+- Multiple entities modified in the same transaction can share a revision.
+- For each audited entity, audit tables contain the rows needed to retrieve state at that revision.
+- A non-audited entity **does not automatically gain audit rows**, even if referenced by another entity.
 
-### 1.1. Dependency và cấu hình cơ bản
+### 1.1. Dependency and Basic Setup
 
 Gradle:
 
@@ -80,36 +80,36 @@ dependencies {
 }
 ```
 
-Trong dự án thật nên quản lý phiên bản bằng Hibernate BOM / dependency management để `hibernate-core` và `hibernate-envers` cùng major/minor tương thích.
+In a real project, manage versions with a Hibernate BOM / dependency management so `hibernate-core` and `hibernate-envers` share compatible major/minor versions.
 
-Với các phiên bản Hibernate hiện đại, Envers đăng ký listeners qua tích hợp mô-đun; thông thường không cần tự cấu hình event listeners Envers theo cách Hibernate rất cũ.
+In modern Hibernate versions, Envers registers listeners via module integration; typically there is no need to manually configure Envers event listeners as in very old Hibernate releases.
 
-Envers được áp cho các entity/fields được đánh dấu `@Audited`. Nó **không tự bật audit cho toàn bộ persistence unit**.
+Envers applies to entities/fields annotated with `@Audited`. It **does not automatically enable auditing for the entire persistence unit**.
 
-### 1.2. Envers không phải database audit log toàn cục
+### 1.2. Envers Is Not a Global Database Audit Log
 
-Envers dựa vào những entity lifecycle actions mà Hibernate xử lý. Nó không tự thấy:
+Envers relies on entity lifecycle actions processed by Hibernate. It does not automatically see:
 
-- `UPDATE`/`DELETE` do script DBA chạy trực tiếp.
-- JDBC statements từ service khác.
-- SQL triggers sửa những cột mà ORM không quản lý theo event phù hợp.
-- Bulk JPQL/HQL/native SQL làm thay đổi hàng loạt mà không đi qua per-entity lifecycle.
-- Thao tác trên external data store.
+- `UPDATE`/`DELETE` run directly by DBA scripts.
+- JDBC statements from other services.
+- SQL triggers modifying columns not managed by the ORM through matching events.
+- Bulk JPQL/HQL/native SQL mutating rows in bulk without going through per-entity lifecycles.
+- Operations on external data stores.
 
-Nếu yêu cầu kiểm toán **mọi writer** trên database, Envers có thể không đủ; cần cân nhắc database triggers, CDC, transaction log hoặc một write boundary duy nhất được thực thi nghiêm ngặt.
+If auditing **every writer** to the database is required, Envers may be insufficient; consider database triggers, CDC, transaction logs, or a strictly enforced single write boundary.
 
-## 2. Phân biệt bốn mức “có lịch sử”
+## 2. Distinguishing Four Levels of "Having History"
 
-Trong hệ thống có `Order`, `Customer`, `Product` và `OrderLine`, không nên hỏi chung “quan hệ này đã được audit chưa?” mà tách:
+In a system with `Order`, `Customer`, `Product`, and `OrderLine`, do not ask broadly "is this relationship audited?" — separate four levels:
 
-1. **Lịch sử thuộc tính của chủ thể**: ở revision R, `Order.status` và `Order.total` là gì?
-2. **Lịch sử khóa liên kết**: ở revision R, `Order.customer_id` trỏ tới ID nào?
-3. **Lịch sử thành viên collection**: ở revision R, `Order.lines` có những line IDs nào?
-4. **Lịch sử nội dung đối tượng đích**: ở revision R, `Customer.displayName`, `Product.price`, `OrderLine.quantity` là gì?
+1. **Owner attribute history**: at revision R, what were `Order.status` and `Order.total`?
+2. **Association key history**: at revision R, which ID did `Order.customer_id` point to?
+3. **Collection membership history**: at revision R, which line IDs were in `Order.lines`?
+4. **Target object content history**: at revision R, what were `Customer.displayName`, `Product.price`, `OrderLine.quantity`?
 
-Mức 2 có thể tồn tại trong khi mức 4 không tồn tại.
+Level 2 can exist while level 4 does not.
 
-Ví dụ:
+Example:
 
 ```text
 Revision R=5:
@@ -119,24 +119,24 @@ Revision R=10:
   Order#1000.customer_id -> Customer#43
 ```
 
-Nếu `Order` được audit thì việc thay FK có thể được lưu trong `Order_AUD`. Nhưng muốn biết *tên Customer#42 ở R=5*, bản thân Customer cũng cần audit, hoặc bạn phải lưu tên đó như dữ liệu snapshot độc lập.
+If `Order` is audited, the FK change can be stored in `Order_AUD`. Yet to know *Customer#42's name at R=5*, Customer itself must also be audited, or you must store that name as independent snapshot data.
 
-### 2.1. Bảng quyết định ranh giới
+### 2.1. Boundary Decision Table
 
-| Chủ thể | Quan hệ | Entity đích | Có thể đọc lại điều gì? |
+| Owner | Relationship | Target Entity | What Can Be Read Back? |
 | --- | --- | --- | --- |
-| Audited | Audited, target audited | Audited | Quan hệ và dữ liệu đích theo revision |
-| Audited | Audited, target `NOT_AUDITED` | Không audited | Khóa quan hệ lịch sử, dữ liệu đích hiện tại |
-| Audited | Audited, target `NOT_AUDITED` | Audited nhưng ép current-target | Quan hệ lịch sử và trạng thái hiện tại của đích theo semantics phiên bản |
-| Audited | `@NotAudited` | Bất kỳ | Không có contract lịch sử cho thuộc tính/quan hệ đó |
-| Không audited | Association bình thường | Audited | Chủ thể không có lịch sử Envers chỉ vì đích audited |
-| Không audited | Association bình thường | Không audited | Không có lịch sử Envers |
+| Audited | Audited, audited target | Audited | Relationship and target data by revision |
+| Audited | Audited, target `NOT_AUDITED` | Not audited | Historical relationship key, current target data |
+| Audited | Audited, target `NOT_AUDITED` | Audited yet forced to current-target | Historical relationship and target's current state per version semantics |
+| Audited | `@NotAudited` | Any | No historical contract for that property/relationship |
+| Not audited | Normal association | Audited | Owner does not get Envers history just because target is audited |
+| Not audited | Normal association | Not audited | No Envers history |
 
-Một liên kết lịch sử tới **ID đích** không bằng một bản sao đầy đủ của đích.
+A historical link to a **target ID** is not equal to a full copy of the target.
 
-## 3. Mô hình ví dụ: Order – Customer – Category – OrderLine
+## 3. Example Model: Order – Customer – Category – OrderLine
 
-Ta dùng bốn entity:
+We use four entities:
 
 ```text
 PurchaseOrder (audited)
@@ -155,13 +155,13 @@ PurchaseOrder (audited)
 OrderLine (audited)
 ```
 
-Ý định nghiệp vụ:
+Business intent:
 
-- Đơn hàng cần lịch sử trạng thái, tổng tiền, customer đang được gán.
-- Customer có thể đổi tên; báo cáo lịch sử cần tên theo revision.
-- ProductCategory là dữ liệu tham chiếu mang tính danh mục, được phép hiển thị **tên hiện tại** (nếu chấp nhận semantics này).
-- OrderLine cần lưu giá, số lượng và membership tại từng revision.
-- Một field mang tính kỹ thuật như `lastViewedAt` không cần lưu lịch sử.
+- Orders need history of status, total amount, and assigned customer.
+- Customers can change names; historical reports need the name as of the revision.
+- ProductCategory is catalog reference data, allowed to show **its current name** (if those semantics are acceptable).
+- OrderLine needs to record price, quantity, and membership at each revision.
+- A technical field such as `lastViewedAt` does not need history.
 
 ### 3.1. Audited Customer
 
@@ -191,7 +191,7 @@ public class Customer {
 }
 ```
 
-### 3.2. ProductCategory không audited
+### 3.2. Non-Audited ProductCategory
 
 ```java
 import jakarta.persistence.*;
@@ -217,7 +217,7 @@ public class ProductCategory {
 }
 ```
 
-Không có `@Audited` trên `ProductCategory`: Envers không tự tạo `product_categories_AUD` cho entity này.
+Without `@Audited` on `ProductCategory`, Envers does not create `product_categories_AUD` for this entity.
 
 ### 3.3. Audited OrderLine
 
@@ -256,9 +256,9 @@ public class OrderLine {
 }
 ```
 
-`unitPrice` là **giá đã chốt tại thời điểm bán**, không phải giá catalog hiện tại. Đây là một thiết kế quan trọng: dữ liệu tài chính không nên phụ thuộc vào việc đọc lại một product catalog đang thay đổi.
+`unitPrice` is **the price finalized at sale time**, not the current catalog price. This is an important design choice: financial data should not depend on re-reading a changing product catalog.
 
-### 3.4. Audited PurchaseOrder với ba loại quan hệ
+### 3.4. Audited PurchaseOrder with Three Relationship Types
 
 ```java
 import jakarta.persistence.*;
@@ -320,22 +320,22 @@ public class PurchaseOrder {
         line.attachTo(this);
     }
 
-    // Setters, guards và các invariants còn lại...
+    // Remaining setters, guards, and invariants...
 }
 ```
 
-Điểm cần nhìn ở đây:
+Points to note here:
 
-- Cả `PurchaseOrder` và `Customer` được audit: mặc định một audited relation có thể trỏ tới **Customer lịch sử**.
-- `ProductCategory` **không được audit**. Quan hệ `category` phải khai báo `targetAuditMode = NOT_AUDITED` nếu muốn theo dõi relation reference mà không yêu cầu lịch sử của category.
-- `OrderLine` được audit và là owning side của FK `order_id`. Collection `lines` ở `PurchaseOrder` là inverse side thông thường.
-- `lastViewedAt` là thuộc tính loại khỏi audit bằng `@NotAudited`.
+- Both `PurchaseOrder` and `Customer` are audited: by default an audited relation can point to **historical Customer**.
+- `ProductCategory` is **not audited**. The `category` relation must declare `targetAuditMode = NOT_AUDITED` if you want to track the relation reference without requiring category history.
+- `OrderLine` is audited and is the owning side of FK `order_id`. The `lines` collection on `PurchaseOrder` is the standard inverse side.
+- `lastViewedAt` is excluded from auditing via `@NotAudited`.
 
-Các entity đang dùng assigned IDs để ví dụ dễ đọc; production có thể dùng sequence/identity phù hợp và migrations tạo bảng audit. Snippets là một mô hình minh họa để giải thích annotation, không phải toàn bộ source compile-ready của một ứng dụng.
+The entities use assigned IDs for readability in examples; production can use appropriate sequence/identity generators and migrations creating audit tables. Snippets illustrate annotations, not a complete compile-ready application codebase.
 
-## 4. `@Audited` trên class và trên field khác nhau
+## 4. Class-Level vs. Field-Level `@Audited`
 
-Nếu:
+If:
 
 ```java
 @Entity
@@ -345,9 +345,9 @@ public class PurchaseOrder {
 }
 ```
 
-Envers xem các persistent properties của entity là audited theo quy tắc mapping/hỗ trợ của nó, trừ những properties được loại bằng `@NotAudited` hoặc được cấu hình override phù hợp.
+Envers treats the entity's persistent properties as audited per its mapping/support rules, except those excluded via `@NotAudited` or configured with appropriate overrides.
 
-Ngược lại, nếu chỉ muốn một số field:
+Conversely, if you only want certain fields:
 
 ```java
 @Entity
@@ -363,11 +363,11 @@ public class Customer {
 }
 ```
 
-cần phân biệt phần audited với phần không audited. Việc áp annotation ở mức property phải tương thích với kiểu access (field/property) và cấu trúc entity thực tế.
+separate the audited part from the non-audited part. Property-level annotations must match the entity's access type (field/property) and actual structure.
 
-### 4.1. `@NotAudited` là “không lưu lịch sử thuộc tính này”
+### 4.1. `@NotAudited` Means "Do Not Store History for This Property"
 
-Ví dụ:
+Example:
 
 ```java
 @Audited
@@ -384,19 +384,19 @@ public class Customer {
 }
 ```
 
-Khi `cachedSearchText` thay đổi nhưng các audited properties khác không đổi, không có lý do để coi đó là một biến đổi lịch sử nghiệp vụ của `Customer` theo audit mapping đã chọn.
+When `cachedSearchText` changes while other audited properties remain unchanged, there is no reason to treat that as a business history change of `Customer` under the chosen audit mapping.
 
-**Không dùng `@NotAudited` để nói “entity đích không cần audit nhưng vẫn muốn lịch sử mối quan hệ”**. Điều đó thuộc `targetAuditMode`, không phải `@NotAudited`.
+**Do not use `@NotAudited` to mean "the target entity need not be audited yet I still want relationship history"**. That belongs to `targetAuditMode`, not `@NotAudited`.
 
-## 5. Ba annotation dễ bị nhầm nhất
+## 5. The Three Most Commonly Confused Annotations
 
-| Annotation | Đặt ở đâu | Ý nghĩa đúng |
+| Annotation | Where Placed | Correct Meaning |
 | --- | --- | --- |
-| `@Audited` | Entity/class hoặc persistent property | Ghi lịch sử cho entity/property |
-| `@NotAudited` | Property/association | Loại property/association đó khỏi audit |
-| `@Audited(targetAuditMode = NOT_AUDITED)` | Association property | Theo dõi quan hệ nhưng resolve **đích ở current state** thay vì audited target state |
+| `@Audited` | Entity/class or persistent property | Record history for the entity/property |
+| `@NotAudited` | Property/association | Exclude that property/association from auditing |
+| `@Audited(targetAuditMode = NOT_AUDITED)` | Association property | Track the relationship, yet resolve **target at current state** instead of audited target state |
 
-Hai cách sau **không tương đương**:
+These two forms **are not equivalent**:
 
 ```java
 @NotAudited
@@ -404,7 +404,7 @@ Hai cách sau **không tương đương**:
 private ProductCategory category;
 ```
 
-và:
+and:
 
 ```java
 @Audited(
@@ -414,15 +414,15 @@ và:
 private ProductCategory category;
 ```
 
-Cách thứ nhất: `category` không thuộc audit contract; bạn không thể đòi hỏi lịch sử category association từ Envers.
+First form: `category` is outside the audit contract; you cannot ask Envers for category association history.
 
-Cách thứ hai: Envers theo dõi relation reference của order, nhưng khi đọc `ProductCategory` từ một order lịch sử, nó lấy **bản ghi hiện tại** của category.
+Second form: Envers tracks the order's relation reference, yet when reading `ProductCategory` from a historical order, it fetches **the current record** of the category.
 
-## 6. Tại sao Envers cần `targetAuditMode = NOT_AUDITED`?
+## 6. Why Does Envers Need `targetAuditMode = NOT_AUDITED`?
 
-Một audited association mặc định được hiểu trong mô hình audit: đích của quan hệ cũng có lịch sử để truy hồi tại revision tương ứng.
+An audited association defaults in the audit model to expecting the target of the relationship also has history to retrieve at the corresponding revision.
 
-Nếu:
+If:
 
 ```java
 @Audited
@@ -434,9 +434,9 @@ class PurchaseOrder {
 }
 ```
 
-mà `ProductCategory` không audited, Envers có thể không dựng được relation mapping theo audit semantics mặc định và báo lỗi cấu hình khi bootstrap.
+while `ProductCategory` is not audited, Envers cannot build the relation mapping under default audit semantics and will report a configuration error at bootstrap.
 
-Để thể hiện rõ ranh giới:
+To state the boundary explicitly:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -447,44 +447,44 @@ mà `ProductCategory` không audited, Envers có thể không dựng được re
 private ProductCategory category;
 ```
 
-Đây không phải “tắt audit của PurchaseOrder”. Nó chỉ chọn cách Envers resolve **target entity** của một association được audit.
+This is not "turning off auditing for PurchaseOrder". It only chooses how Envers resolves **the target entity** of an audited association.
 
-### 6.1. Tình huống phù hợp
+### 6.1. Suitable Scenarios
 
-- Bảng `country_codes` có mã quốc gia ổn định, ít đổi.
-- Bảng taxonomy có ID cố định và chỉ cần đọc label hiện tại.
-- Bảng loại hình tài liệu không yêu cầu tái dựng nội dung cũ.
-- Reference entities được quản lý bởi hệ thống riêng nhưng business chấp nhận current representation.
+- `country_codes` table with stable country codes that rarely change.
+- Taxonomy table with fixed IDs where reading the current label is enough.
+- Document type tables that do not require reconstructing old descriptions.
+- Reference entities managed by another system where the business accepts current representations.
 
-### 6.2. Tình huống không nên dùng
+### 6.2. Scenarios Where Not to Use It
 
-- Giá sản phẩm tại ngày mua.
-- Tỷ lệ thuế/phí tính vào giao dịch cũ.
-- Thông tin quyền truy cập được yêu cầu cho điều tra lịch sử.
-- Mô tả pháp lý/hợp đồng phải giữ nguyên khi đã ký.
-- Tỷ giá đã áp cho giao dịch.
-- Nhãn phân loại mà việc đổi nhãn làm thay đổi ý nghĩa báo cáo cũ.
+- Product price on the purchase date.
+- Tax/fee rates applied to past transactions.
+- Access permissions required for historical investigation.
+- Legal/contract clauses that must remain as signed.
+- Exchange rates applied to a transaction.
+- Classification labels where renaming changes the meaning of old reports.
 
-Ở những trường hợp này, audit target hoặc lưu **immutable snapshot/value** vào audited entity theo domain là lựa chọn phù hợp hơn.
+In those cases, auditing the target or storing an **immutable snapshot/value** on the audited entity per domain design is the better choice.
 
-## 7. Đọc quan hệ tới target không audited: hiện tại và lịch sử trộn nhau
+## 7. Reading Relations to Non-Audited Targets: Mixing Present and Past
 
-Giả sử:
+Suppose:
 
 ```text
 R1:
   PurchaseOrder#100.category_id = 9
-  ProductCategory#9.displayName = "Điện tử"
+  ProductCategory#9.displayName = "Electronics"
 
 R2:
-  ProductCategory#9.displayName đổi thành "Thiết bị số"
-  (ProductCategory không được audit)
+  ProductCategory#9.displayName renamed to "Digital Devices"
+  (ProductCategory is not audited)
 
 R3:
-  PurchaseOrder#100.status đổi từ DRAFT -> PAID
+  PurchaseOrder#100.status changed from DRAFT -> PAID
 ```
 
-Đọc order ở R1:
+Reading the order at R1:
 
 ```java
 AuditReader reader = AuditReaderFactory.get(entityManager);
@@ -495,9 +495,9 @@ PurchaseOrder orderAtR1 =
 String name = orderAtR1.getCategory().getDisplayName();
 ```
 
-Kết quả có thể là `"Thiết bị số"` — **tên hiện tại**, không phải `"Điện tử"` tại R1 — vì category là non-audited target.
+The result can be `"Digital Devices"` — **the current name**, not `"Electronics"` at R1 — because category is a non-audited target.
 
-Sơ đồ:
+Diagram:
 
 ```text
 PurchaseOrder_AUD (as of R1)
@@ -507,18 +507,18 @@ PurchaseOrder_AUD (as of R1)
       v
 ProductCategory (live table, CURRENT)
   id=9
-  display_name="Thiết bị số"
+  display_name="Digital Devices"
 ```
 
-Đó là một historical owner cùng **live referenced entity**.
+That is a historical owner paired with a **live referenced entity**.
 
-### 7.1. Không gọi kết quả này là “snapshot nguyên vẹn của toàn bộ graph”
+### 7.1. Do Not Call This Result an "Intact Snapshot of the Entire Graph"
 
-Nó chỉ chính xác trong phạm vi contract đã chọn. Nếu hiển thị màn hình “Chi tiết đơn hàng ngày mua” mà dùng tên category hiện tại, phải hiểu và chấp nhận hậu quả, hoặc nêu rõ UI dùng **nhãn danh mục hiện tại**.
+It is accurate only within the chosen contract. If displaying an "Order details on purchase date" screen using the current category name, understand and accept the consequence, or explicitly label that the UI shows **the current category label**.
 
-### 7.2. Lưu snapshot thuộc tính quan trọng khi cần
+### 7.2. Storing Important Attribute Snapshots When Needed
 
-Ví dụ OrderLine có:
+For example, OrderLine has:
 
 ```java
 @Audited
@@ -530,13 +530,13 @@ private String productNameAtPurchase;
 private BigDecimal unitPrice;
 ```
 
-Ngay cả khi `Product` trong catalog đổi tên/giá, dữ liệu giao dịch lịch sử vẫn có thông tin đúng tại thời điểm mua.
+Even if `Product` in the catalog changes name or price, historical transaction data still holds the exact information at purchase time.
 
-Không cần duplicate toàn bộ Product entity nếu chỉ cần một số giá trị bất biến cho chứng từ. Hãy chọn **business snapshot fields** rõ ràng.
+There is no need to duplicate the whole Product entity if only a few immutable values are needed for invoices/receipts. Choose explicit **business snapshot fields**.
 
-## 8. Quan hệ giữa hai audited entities
+## 8. Relationships Between Two Audited Entities
 
-Nếu cả `PurchaseOrder` và `Customer` đều `@Audited`, quan hệ:
+If both `PurchaseOrder` and `Customer` are `@Audited`, the relation:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -544,17 +544,17 @@ Nếu cả `PurchaseOrder` và `Customer` đều `@Audited`, quan hệ:
 private Customer customer;
 ```
 
-theo mặc định có audited target semantics.
+defaults to audited target semantics.
 
-Ví dụ:
+Example:
 
 ```text
 R4: Customer#42.displayName = "An"
 R6: Order#100.customer_id = 42
-R9: Customer#42.displayName = "An Nguyễn"
+R9: Customer#42.displayName = "An Nguyen"
 ```
 
-Đọc Order#100 tại R6:
+Reading Order#100 at R6:
 
 ```java
 PurchaseOrder oldOrder =
@@ -564,17 +564,17 @@ String customerName =
     oldOrder.getCustomer().getDisplayName();
 ```
 
-Với audited relation được mapping hỗ trợ, Envers resolve **Customer lịch sử tại R6**, thường là `"An"`, thay vì tên mới ở R9. Quan hệ có FK lịch sử, target có audit rows, nên có thể dựng lại một lát cắt lịch sử theo revision.
+With a supported audited relation mapping, Envers resolves **the historical Customer at R6**, typically `"An"`, rather than the new name at R9. The relationship has a historical FK and the target has audit rows, so a historical slice at the revision can be reconstructed.
 
-### 8.1. Cùng revision không có nghĩa cùng timestamp tuyệt đối
+### 8.1. Same Revision Does Not Mean Same Absolute Timestamp
 
-Envers revision thường đại diện những thay đổi audited state trong transaction. Một graph lịch sử “as-of R” có nghĩa chọn state áp dụng tại revision đó.
+Envers revisions typically represent audited state changes within transactions. A historical graph "as-of R" means selecting states effective at that revision.
 
-Không tự suy revision numbers tuần tự tuyệt đối theo wall-clock giữa mọi database/node, hoặc giả định không có gaps. Revision identifiers và timestamps là metadata, có thể chịu ảnh hưởng transaction concurrency, ID allocation và clock policy.
+Do not assume revision numbers are strictly sequential by wall-clock across all databases/nodes, or gapless. Revision identifiers and timestamps are metadata subject to transaction concurrency, ID allocation, and clock policies.
 
-## 9. Một thay đổi trong Hibernate 7.3 cần biết
+## 9. A Change in Hibernate 7.3 You Need to Know
 
-Trước Hibernate 7.3, có trường hợp:
+Before Hibernate 7.3, there was a case:
 
 ```java
 @ManyToOne
@@ -584,62 +584,62 @@ Trước Hibernate 7.3, có trường hợp:
 private Customer customer;
 ```
 
-trong đó **Customer thực ra cũng được `@Audited`**. Dù developer yêu cầu `NOT_AUDITED`, Hibernate cũ có thể bỏ qua chế độ này và vẫn resolve **Customer lịch sử**.
+where **Customer was actually also `@Audited`**. Even though the developer specified `NOT_AUDITED`, older Hibernate could ignore that setting and still resolve **historical Customer**.
 
-Theo Hibernate ORM **7.3 Migration Guide**, từ Hibernate 7.3, setting `NOT_AUDITED` được tôn trọng: khi đọc owner lịch sử, `Customer` được lấy từ **current state**, kể cả khi Customer có bảng audit riêng.
+According to the Hibernate ORM **7.3 Migration Guide**, starting in Hibernate 7.3, `NOT_AUDITED` is respected: when reading the historical owner, `Customer` is fetched from **current state**, even when Customer has its own audit table.
 
-Điều đó dẫn đến khác biệt quan sát:
+That leads to an observable difference:
 
-| Cấu hình | Hibernate trước 7.3 (trường hợp được migration guide nêu) | Hibernate 7.3+ |
+| Configuration | Pre-7.3 Hibernate (case noted in migration guide) | Hibernate 7.3+ |
 | --- | --- | --- |
-| Owner audited, target audited, `targetAuditMode=NOT_AUDITED` | Có thể resolve target lịch sử vì setting bị bỏ qua | Resolve target hiện tại |
-| Owner audited, target audited, mặc định `AUDITED` | Target lịch sử | Target lịch sử |
-| Owner audited, target không audited, `NOT_AUDITED` | Target hiện tại | Target hiện tại |
+| Owner audited, target audited, `targetAuditMode=NOT_AUDITED` | Could resolve historical target because setting was ignored | Resolves current target |
+| Owner audited, target audited, default `AUDITED` | Historical target | Historical target |
+| Owner audited, target not audited, `NOT_AUDITED` | Current target | Current target |
 
-Đây là lý do **khi nâng Hibernate phải chạy lại integration test về historical association**, không chỉ kiểm tra compile.
+This is why **when upgrading Hibernate you must re-run integration tests for historical associations**, not just verify compilation.
 
-Tham khảo chính thức: [Hibernate ORM 7.3 Migration Guide — Envers association not-audited target mode](https://docs.hibernate.org/orm/7.3/migration-guide/).
+Official reference: [Hibernate ORM 7.3 Migration Guide — Envers association not-audited target mode](https://docs.hibernate.org/orm/7.3/migration-guide/).
 
-## 10. Đích hiện tại đã bị xóa: rủi ro của NOT_AUDITED
+## 10. Current Target Already Deleted: Risk of NOT_AUDITED
 
-Giả sử audit row của Order#100 ở R1 vẫn chứa:
+Suppose Order#100's audit row at R1 still holds:
 
 ```text
 category_id = 9
 ```
 
-Nhưng `ProductCategory#9` đã bị xóa khỏi bảng live:
+Yet `ProductCategory#9` was deleted from the live table:
 
 ```sql
 DELETE FROM product_categories WHERE id = 9;
 ```
 
-Quan hệ lịch sử vẫn biết ID=9, nhưng target hiện tại không còn.
+The historical relation still knows ID=9, but the current target no longer exists.
 
-Tùy cấu hình Envers và mapping, khi truy cập association có thể xảy ra:
+Depending on Envers configuration and mapping, accessing the association can cause:
 
-- `EntityNotFoundException` hoặc lỗi load tương ứng.
-- `null` nếu đã chọn chế độ bỏ qua target không tồn tại.
-- Khác biệt lazy/eager loading và query behavior.
+- `EntityNotFoundException` or equivalent loading error.
+- `null` if a missing-target-ignore mode was selected.
+- Differences in lazy/eager loading and query behavior.
 
-**Không mặc định historical relation luôn có thể traverse được khi target không audited đã hard-delete.**
+**Never assume a historical relation can always be traversed when a non-audited target has been hard-deleted.**
 
-### 10.1. Cách 1: giữ reference data, không hard-delete
+### 10.1. Approach 1: Keep Reference Data, Do Not Hard-Delete
 
-Với bảng dictionary, có thể dùng:
+For dictionary tables, you can use:
 
 ```java
 @Column(nullable = false)
 private boolean active;
 ```
 
-Thay vì DELETE, đánh dấu `active=false` và giữ row để historical references còn resolve được.
+Instead of DELETE, mark `active=false` and keep the row so historical references can still resolve.
 
-Điều này giúp giữ identity, nhưng không tự giải quyết vấn đề label đã đổi; historical owner vẫn nhìn current label.
+This preserves identity, though it does not solve renamed labels; the historical owner still sees the current label.
 
-### 10.2. Cách 2: chỉ rõ missing-target policy
+### 10.2. Approach 2: Specify Missing-Target Policy
 
-Hibernate Envers các phiên bản hiện đại có thuộc tính trong `@Audited`:
+Modern Hibernate Envers versions have an attribute on `@Audited`:
 
 ```java
 @Audited(
@@ -651,9 +651,9 @@ Hibernate Envers các phiên bản hiện đại có thuộc tính trong `@Audit
 private ProductCategory category;
 ```
 
-Ý định: khi target không tìm thấy, bỏ qua thay vì ném exception trong hoàn cảnh Envers áp dụng policy này. Cần kiểm chứng version chính xác vì API/policy có thành phần `@Incubating` và cài đặt/legacy behavior có thay đổi.
+Intent: when the target is not found, ignore instead of throwing an exception in circumstances where Envers applies this policy. Verify the exact version because the API/policy includes `@Incubating` elements and legacy settings/behavior have evolved.
 
-Cách khác được Hibernate documentation mô tả:
+Another approach described in Hibernate documentation:
 
 ```java
 @org.hibernate.annotations.NotFound(
@@ -661,15 +661,15 @@ Cách khác được Hibernate documentation mô tả:
 )
 ```
 
-Với to-one association, `@NotFound(IGNORE)` có thể dẫn đến **implicit eager fetching**, ảnh hưởng performance. Không bật `IGNORE` như cách che một lỗi dữ liệu đáng lẽ phải được báo.
+For to-one associations, `@NotFound(IGNORE)` can cause **implicit eager fetching**, hurting performance. Do not enable `IGNORE` as a way to hide data errors that ought to be reported.
 
-### 10.3. Không biến “đích đã bị xóa” thành null mà bỏ qua nghiệp vụ
+### 10.3. Do Not Turn "Target Deleted" into Null and Ignore Business Rules
 
-Nếu chứng từ pháp lý buộc hiển thị tên đối tác tại thời điểm ký, `null` không phải lịch sử đúng. Cần audit đối tác hoặc lưu immutable snapshot, không chỉ đổi exception thành null.
+If legal records must display the partner name at signing time, `null` is not accurate history. Audit the partner or store an immutable snapshot rather than just turning exceptions into null.
 
-## 11. `@NotAudited` trên một quan hệ nghĩa là gì?
+## 11. What Does `@NotAudited` on a Relationship Mean?
 
-Ví dụ:
+Example:
 
 ```java
 @Audited
@@ -682,25 +682,25 @@ class SupportTicket {
 }
 ```
 
-Trường `lastViewer` không thuộc history contract của SupportTicket. Lịch sử của ticket không hứa biết ai là người cuối xem ở một revision trước đó.
+The `lastViewer` field is not part of SupportTicket's history contract. Ticket history does not promise to know who last viewed it at an earlier revision.
 
-Điều này phù hợp với:
-- Thông tin cache/technical.
+This suits:
+- Cache/technical information.
 - Last-viewed, last-indexed.
-- Association phục vụ presentation nhưng không liên quan audit.
-- Dữ liệu dễ gây dư thừa hoặc thay đổi rất thường xuyên.
+- Presentation associations unrelated to auditing.
+- Redundant or very frequently changing data.
 
-Không nên dùng `@NotAudited` cho:
-- Owner của hợp đồng cần audit.
-- Người phê duyệt giao dịch.
-- Tài khoản được charge.
-- Quan hệ nguồn ảnh hưởng số tiền đã ghi nhận.
+Do not use `@NotAudited` for:
+- Owners of contracts requiring audit.
+- Transaction approvers.
+- Charged accounts.
+- Source relationships affecting recorded monetary amounts.
 
-Nếu business vẫn cần biết historical relationship ID, `@NotAudited` không phải lựa chọn đúng.
+If the business still needs the historical relationship ID, `@NotAudited` is not the right choice.
 
-## 12. `@AuditOverride`: thay đổi phạm vi trên superclass/embeddable
+## 12. `@AuditOverride`: Changing Scope on Superclasses/Embeddables
 
-Một application có các shared fields:
+An application has shared fields:
 
 ```java
 @MappedSuperclass
@@ -714,7 +714,7 @@ public abstract class AuditableBase {
 }
 ```
 
-Nếu subclass được `@Audited`, có thể muốn override auditing một thuộc tính thừa hưởng:
+If a subclass is `@Audited`, you may want to override auditing for an inherited property:
 
 ```java
 @Entity
@@ -729,24 +729,24 @@ public class PurchaseOrder extends AuditableBase {
 }
 ```
 
-Ví dụ tập trung vào `@AuditOverride`; class thực tế vẫn cần `@Id` và các mappings khác.
+The example focuses on `@AuditOverride`; the real class still needs `@Id` and other mappings.
 
-Annotation này còn hữu ích cho attributes trong `@Embeddable` theo cách Hibernate Envers hỗ trợ. Không cần đưa toàn bộ superclass vào audit chỉ vì một field trong đó quan trọng.
+This annotation is also useful for attributes inside `@Embeddable` as supported by Hibernate Envers. There is no need to put the entire superclass into audit history just because one field in it is important.
 
-### 12.1. Ranh giới audit nên được review như schema contract
+### 12.1. Audit Boundaries Should Be Reviewed Like a Schema Contract
 
-Nếu một superclass thêm `metadataJson` chứa thông tin nhạy cảm, việc mọi subclass đều annotated `@Audited` có thể vô tình đưa nội dung đó vào audit tables.
+If a superclass adds `metadataJson` containing sensitive info, having every subclass annotated `@Audited` can inadvertently bring that content into audit tables.
 
-Hãy review fields mới theo chính sách:
-- Có cần lịch sử không?
-- Có chứa PII/secrets không?
-- Có retention requirement không?
-- Có ảnh hưởng kích thước audit tables không?
-- Có migration audit schema tương ứng không?
+Review new fields by policy:
+- Is history needed?
+- Does it contain PII/secrets?
+- Are there retention requirements?
+- Does it impact audit table sizes?
+- Is there a corresponding audit schema migration?
 
-## 13. `@ManyToOne`: FK và target version
+## 13. `@ManyToOne`: FK and Target Version
 
-Một `Order` có:
+An `Order` has:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -754,7 +754,7 @@ Một `Order` có:
 private Customer customer;
 ```
 
-Nếu `Order` và `Customer` audited:
+If `Order` and `Customer` are audited:
 
 ```text
 Order_AUD:
@@ -764,31 +764,31 @@ Customer_AUD:
   customer_id, revision, display_name, ...
 ```
 
-Đọc `Order` ở R20 thường cần:
+Reading `Order` at R20 typically requires:
 
-1. Xác định phiên bản Order hiện hành tại R20 từ `Order_AUD`.
-2. Lấy `customer_id` ở phiên bản đó.
-3. Resolve phiên bản Customer có hiệu lực tại R20.
-4. Khi association được truy cập, hydrate Customer history state, không phải `customers` current row.
+1. Determining the effective Order version at R20 from `Order_AUD`.
+2. Getting `customer_id` from that version.
+3. Resolving the Customer version effective at R20.
+4. When the association is accessed, hydrating Customer history state, not `customers` current row.
 
-Nếu `targetAuditMode = NOT_AUDITED`, bước 3 đổi thành **đọc current Customer**.
+If `targetAuditMode = NOT_AUDITED`, step 3 changes to **reading current Customer**.
 
-### 13.1. Association FK thay đổi cũng là thay đổi lịch sử
+### 13.1. Association FK Changes Are Also History Changes
 
-Giả sử:
+Suppose:
 
 ```text
 R10: Order#100.customer_id = 42
 R14: Order#100.customer_id = 43
 ```
 
-Muốn điều tra “khách hàng nào được gán đơn trước khi chuyển?”, history của FK là thông tin có giá trị.
+To investigate "which customer was assigned to the order before reassignment?", FK history is valuable data.
 
-Nhưng nếu `Order.customer` bị `@NotAudited`, Envers không bảo đảm lưu chuyển đổi này.
+But if `Order.customer` has `@NotAudited`, Envers does not guarantee storing this transition.
 
-## 14. `@OneToOne`: cần phân biệt owning và inverse side
+## 14. `@OneToOne`: Must Distinguish Owning and Inverse Sides
 
-Một quan hệ one-to-one:
+A one-to-one relationship:
 
 ```java
 @Entity
@@ -804,26 +804,26 @@ public class OrderPayment {
 }
 ```
 
-Nếu cả OrderPayment và PurchaseOrder đều audited, FK `order_id` trên owning side là một phần thông tin quan hệ cần kiểm tra khi dựng history.
+If both OrderPayment and PurchaseOrder are audited, the FK `order_id` on the owning side is part of the relationship information to check when reconstructing history.
 
-Với inverse side:
+On the inverse side:
 
 ```java
 @OneToOne(mappedBy = "order")
 private OrderPayment payment;
 ```
 
-Hibernate có thể cần query/audit metadata để dựng quan hệ tại revision. Không giả định tất cả các biến thể one-to-one đều có cùng performance hoặc schema audit.
+Hibernate may need queries/audit metadata to reconstruct the relationship at a revision. Do not assume all one-to-one variants have identical performance or audit schemas.
 
-### 14.1. Shared primary key one-to-one
+### 14.1. Shared Primary Key One-to-One
 
-`@MapsId` có thể khiến ID của dependent entity được chia sẻ với principal. Nếu dependent audited mà principal không audited, khi reconstruct history vẫn phải quyết định target audited/current và khả năng principal bị xóa.
+`@MapsId` can cause the dependent entity's ID to be shared with the principal. If the dependent is audited while the principal is not, reconstructing history still requires deciding target audited/current semantics and handling potential principal deletion.
 
-Không dùng việc “PK giống nhau” như một cơ chế thay thế auditing of relationship meaning.
+Do not use "same PK" as a substitute for auditing relationship meaning.
 
-## 15. `@OneToMany(mappedBy=...)`: inverse collection và owning side
+## 15. `@OneToMany(mappedBy=...)`: Inverse Collection and Owning Side
 
-Quan hệ thường gặp:
+Common relationship:
 
 ```java
 @Entity
@@ -850,7 +850,7 @@ public class OrderLine {
 }
 ```
 
-`OrderLine.order` là **owning side của FK**. Việc thay đổi quan hệ cần được thực hiện nhất quán trên cả hai phía của Java object graph.
+`OrderLine.order` is the **owning side of the FK**. Modifying the relationship must be kept consistent on both sides of the Java object graph.
 
 ```java
 public void addLine(OrderLine line) {
@@ -859,17 +859,17 @@ public void addLine(OrderLine line) {
 }
 ```
 
-Nếu chỉ:
+If you only write:
 
 ```java
 order.getLines().add(line);
 ```
 
-mà không cập nhật owning side, Hibernate có thể không lưu FK như application mong muốn. Envers không thể “ghi đúng lịch sử” cho một quan hệ mà ORM mapping được sử dụng sai.
+without updating the owning side, Hibernate may not persist the FK as the application expects. Envers cannot "record accurate history" for a relationship whose ORM mapping is misused.
 
-### 15.1. History của collection membership
+### 15.1. History of Collection Membership
 
-Khi thêm line:
+When adding lines:
 
 ```text
 R1: Order#100 lines = {Line#1}
@@ -877,52 +877,52 @@ R5: Order#100 lines = {Line#1, Line#2}
 R8: Order#100 lines = {Line#2}
 ```
 
-Với mapping/Envers configuration hỗ trợ, đọc order ở R5 cần cho phép xác định tập lines tương ứng với R5.
+With supported mapping/Envers configuration, reading order at R5 allows determining the line set corresponding to R5.
 
-Quan hệ history không phải List Java được serialize nguyên vẹn vào một cell; Envers dựng nó từ các audit rows/audit association metadata liên quan.
+Relationship history is not a Java List serialized whole into one cell; Envers reconstructs it from related audit rows/audit association metadata.
 
-### 15.2. Collection change có thể tạo revision ở inverse side
+### 15.2. Collection Changes Can Create Revisions on the Inverse Side
 
-Hibernate Envers có setting:
+Hibernate Envers has a setting:
 
 ```properties
 org.hibernate.envers.revision_on_collection_change=true
 ```
 
-mặc định thường là `true`, quy định revision generation khi một relation field không sở hữu được thay đổi theo các trường hợp Envers theo dõi.
+usually `true` by default, governing revision generation when a non-owning relation field changes in cases Envers tracks.
 
-Không suy từ “parent không đổi scalar fields” rằng parent không thể có audit revision liên quan collection. Ngược lại, cấu hình này không bảo đảm mọi thao tác thay đổi Java List sai owning side đều có SQL/ history hợp lệ.
+Do not infer from "parent did not change scalar fields" that the parent cannot have an audit revision related to the collection. Conversely, this setting does not guarantee valid SQL/history if Java List mutations violate the owning side.
 
-## 16. `orphanRemoval` và `CascadeType.REMOVE` trong history
+## 16. `orphanRemoval` and `CascadeType.REMOVE` in History
 
-Ví dụ:
+Example:
 
 ```java
 order.removeLine(line);
 ```
 
-với `orphanRemoval=true`, Hibernate có thể xóa OrderLine entity khi flush. Với audited OrderLine, Envers thường ghi revision kiểu DELETE của child theo những entity lifecycle actions được xử lý.
+with `orphanRemoval=true`, Hibernate can delete the OrderLine entity on flush. For audited OrderLine, Envers typically records a DELETE-type revision for the child per processed entity lifecycle actions.
 
-Điều cần phân biệt:
+Distinguish between:
 
-- **Xóa membership** khỏi collection.
-- **Xóa entity đích**.
-- **Chuyển entity đích sang parent khác**.
-- **Đánh dấu inactive mà không hard-delete**.
+- **Removing membership** from a collection.
+- **Deleting the target entity**.
+- **Moving the target entity to another parent**.
+- **Marking inactive without hard-deleting**.
 
-Bốn nghiệp vụ có lịch sử khác nhau.
+These four business actions have different histories.
 
-Nếu một Line chuyển từ Order A sang Order B, lịch sử cần ghi **old FK/new FK** theo owning side. Nếu orphan removal lỡ xóa Line thay vì move, không còn đúng business event, dù audit tables có nhiều rows.
+If a Line moves from Order A to Order B, history should record **old FK/new FK** via the owning side. If orphan removal accidentally deletes Line instead of moving it, it no longer reflects the business event, even though audit tables contain many rows.
 
-### 16.1. Đừng dùng cascade remove qua shared reference
+### 16.1. Do Not Cascade Remove Across Shared References
 
-Một `ManyToMany` hay `ManyToOne` tới entity dùng chung không nên cascade REMOVE tùy tiện. Điều đó có thể xóa dữ liệu của người khác và tạo lịch sử khó giải thích.
+A `ManyToMany` or `ManyToOne` to a shared entity should not casually cascade REMOVE. Doing so can delete someone else's data and create hard-to-explain history.
 
-Lịch sử Envers ghi lại cái ORM đã làm; nó không xác nhận thao tác đó đúng nghiệp vụ.
+Envers history records what the ORM did; it does not validate that the operation makes business sense.
 
-## 17. `@OneToMany + @JoinColumn` và `@AuditJoinTable`
+## 17. `@OneToMany + @JoinColumn` and `@AuditJoinTable`
 
-Có một kiểu mapping:
+There is a mapping style:
 
 ```java
 @Entity
@@ -938,9 +938,9 @@ public class Organization {
 }
 ```
 
-Trường hợp **unidirectional `@OneToMany` có `@JoinColumn`** dùng FK column trên bảng child, nhưng association được quản lý từ phía collection. Envers documentation giải thích trong một số mapping này, Envers cần thêm **audit join table** để giữ history chính xác của membership, nhất là khi child entity state không tạo revision tương ứng với mọi membership change.
+In a **unidirectional `@OneToMany` with `@JoinColumn`**, the FK column resides on the child table, yet the association is managed from the collection side. Envers documentation explains that in some of these mappings, Envers needs an additional **audit join table** to keep accurate membership history, especially when child entity state does not create corresponding revisions for every membership change.
 
-Có thể cấu hình tên audit join table:
+You can configure the audit join table name:
 
 ```java
 @OneToMany
@@ -951,49 +951,49 @@ Có thể cấu hình tên audit join table:
 private List<Office> offices;
 ```
 
-`@AuditJoinTable` thuộc:
+`@AuditJoinTable` is in:
 
 ```java
 org.hibernate.envers.AuditJoinTable
 ```
 
-Mẫu này minh họa annotation và mục đích; `Office` có audited hay không, FK ownership, schema, collection type và cấu hình Envers cần được xác định rõ trong mô hình thực tế.
+This sample illustrates the annotation and its purpose; whether `Office` is audited, FK ownership, schema, collection type, and Envers configuration must be explicitly defined in the actual model.
 
-### 17.1. Audit join table không đồng nghĩa bảng join nghiệp vụ
+### 17.1. Audit Join Table Is Not the Same as a Business Join Table
 
-Có thể database nghiệp vụ chỉ có:
+The live business database may only have:
 
 ```text
 office.organization_id
 ```
 
-nhưng Envers vẫn dùng một bảng lịch sử liên kết như:
+yet Envers still uses an association history table such as:
 
 ```text
 organization_offices_AUD
 ```
 
-để phục vụ truy hồi collection membership theo revision.
+to reconstruct collection membership by revision.
 
-**Không tự thêm `@JoinTable` vào JPA mapping chỉ vì thấy Envers có audit join table.** Hai quyết định này độc lập: một bên là relational mapping hiện tại, bên kia là storage của lịch sử.
+**Do not add `@JoinTable` to your JPA mapping just because you see Envers has an audit join table.** The two decisions are independent: one is current relational mapping, the other is history storage.
 
-### 17.2. Vì sao không chọn `@AuditJoinTable` cho mọi collection?
+### 17.2. Why Not Put `@AuditJoinTable` on Every Collection?
 
-Không phải mọi `@OneToMany(mappedBy=...)` hoặc `@ManyToMany` đều cần annotation này. Dùng khi mô hình Envers thực sự tạo audit join table bổ sung và bạn cần cấu hình name/schema/inverse join columns.
+Not every `@OneToMany(mappedBy=...)` or `@ManyToMany` needs this annotation. Use it when Envers actually creates an extra audit join table and you need to configure its name/schema/inverse join columns.
 
-Trước khi thêm, hãy kiểm tra generated Envers schema cho **đúng collection mapping**, test revision membership và migrations thật.
+Before adding it, inspect the generated Envers schema for **that exact collection mapping**, test revision membership, and check real migrations.
 
-## 18. `@AuditMappedBy`: “fake bidirectional” và giới hạn
+## 18. `@AuditMappedBy`: "Fake Bidirectional" and Its Limits
 
-Một kiểu mapping ít gặp dùng:
+A less common mapping pattern uses:
 
-- `@OneToMany` + `@JoinColumn` trên one side.
-- `@ManyToOne` ở many side với mapping FK read-only (`insertable=false, updatable=false`).
-- Trong ngữ nghĩa JPA/Hibernate, collection vẫn là owning side, còn many side giống một association read-only theo FK.
+- `@OneToMany` + `@JoinColumn` on the one side.
+- `@ManyToOne` on the many side with read-only FK mapping (`insertable=false, updatable=false`).
+- In JPA/Hibernate semantics, the collection remains the owning side, while the many side behaves like a read-only association over the FK.
 
-Hibernate Envers có `@AuditMappedBy` để mô tả reverse property cho trường hợp “fake bidirectional” này, giúp audit membership theo cách gần với bidirectional relation thông thường.
+Hibernate Envers provides `@AuditMappedBy` to describe the reverse property for this "fake bidirectional" case, enabling membership auditing closer to standard bidirectional relations.
 
-Ví dụ cấu trúc:
+Structural example:
 
 ```java
 @OneToMany
@@ -1002,17 +1002,17 @@ Ví dụ cấu trúc:
 private List<Office> offices;
 ```
 
-`Office.organization` trong trường hợp đặc biệt này phải được mapping theo yêu cầu của `@AuditMappedBy`; không áp dụng annotation này tùy tiện cho **bidirectional standard** vốn đã có `mappedBy` ở collection.
+In this special case, `Office.organization` must be mapped as required by `@AuditMappedBy`; do not apply this annotation arbitrarily to **standard bidirectional** mappings that already use `mappedBy` on the collection.
 
-### 18.1. `@AuditMappedBy` là Hibernate-specific và experimental
+### 18.1. `@AuditMappedBy` Is Hibernate-Specific and Experimental
 
-Theo Hibernate Javadoc, annotation này được coi là experimental. Một số biến thể có `positionMappedBy` cho indexed collections dùng `@OrderColumn`.
+According to Hibernate Javadoc, this annotation is marked experimental. Some variants include `positionMappedBy` for indexed collections using `@OrderColumn`.
 
-Nếu không thật sự có “fake bidirectional” mapping, hãy ưu tiên association mapping JPA tiêu chuẩn. Dùng `@AuditMappedBy` nghĩa là phải kiểm thử rất kỹ trên đúng Hibernate major version.
+Unless you actually have a "fake bidirectional" mapping, prefer standard JPA association mapping. Using `@AuditMappedBy` requires thorough testing on your exact Hibernate major version.
 
-## 19. `@ManyToMany`: lịch sử của bảng liên kết
+## 19. `@ManyToMany`: History of the Link Table
 
-Ví dụ Customer và Tag đều audited:
+Example where both Customer and Tag are audited:
 
 ```java
 @Entity
@@ -1044,7 +1044,7 @@ public class Tag {
 }
 ```
 
-Trong database live:
+In the live database:
 
 ```text
 customer_tags
@@ -1053,47 +1053,47 @@ customer_tags
         42    |  9
 ```
 
-Khi membership thay đổi, audit storage cần thể hiện mối liên kết tại các revisions. Envers có thể dùng audit join table cho loại relation này theo mapping/config.
+When membership changes, audit storage must represent the link at each revision. Envers can use an audit join table for this kind of relation per mapping/config.
 
-Cần phân biệt:
-- Tag#7 tồn tại và có label `VIP`.
-- Customer#42 có Tag#7 tại R10.
-- Tag#7 đổi label tại R15.
-- Customer#42 bỏ Tag#7 tại R20.
+Distinguish:
+- Tag#7 exists with label `VIP`.
+- Customer#42 has Tag#7 at R10.
+- Tag#7 renames its label at R15.
+- Customer#42 removes Tag#7 at R20.
 
-Nếu **Tag audited**, historical graph ở R10 có thể truy hồi label Tag ở R10.
+If **Tag is audited**, the historical graph at R10 can retrieve Tag's label at R10.
 
-Nếu **Tag không audited** và association dùng `targetAuditMode=NOT_AUDITED`, lịch sử membership có thể vẫn xác định tag ID, nhưng label được lấy từ Tag live hiện tại.
+If **Tag is not audited** and the association uses `targetAuditMode=NOT_AUDITED`, membership history can still identify the tag ID, while the label is fetched from the current live Tag.
 
-### 19.1. Không cascade remove trên ManyToMany dùng chung
+### 19.1. Do Not Cascade Remove on Shared ManyToMany
 
 ```java
 @ManyToMany(cascade = CascadeType.REMOVE)
 ```
 
-rất dễ xóa `Tag` dùng chung bởi nhiều Customer. Xóa một link không nên đồng nghĩa xóa Tag entity.
+easily deletes a `Tag` shared by many Customers. Removing a link should not mean deleting the Tag entity.
 
-Đây là quy tắc relational/business, không chỉ quy tắc Envers.
+This is a relational/business rule, not only an Envers rule.
 
-## 20. Collection có phần tử không audited
+## 20. Collections with Non-Audited Elements
 
-Giả sử `ProductCategory` là dictionary không audited, còn `Product` audited có nhiều category tags.
+Suppose `ProductCategory` is a non-audited dictionary, while an audited `Product` has multiple category tags.
 
-Có thể cần audit **tập category IDs gắn với product**, nhưng không audit từng row ProductCategory.
+You may need to audit **the set of category IDs attached to the product**, without auditing every ProductCategory row.
 
-Để thiết kế đúng, cần:
-1. Cho collection association thuộc audit contract.
-2. Chọn `targetAuditMode=NOT_AUDITED` nơi được Envers hỗ trợ.
-3. Bảo đảm storage lịch sử membership/ join table phù hợp.
-4. Không hard-delete reference rows nếu historical traversal còn cần chúng.
-5. Test các thao tác add/remove/reassign ở những revisions cụ thể.
-6. Kiểm tra version behavior và các mapping exceptions với collection type.
+To design this properly:
+1. Keep the collection association inside the audit contract.
+2. Choose `targetAuditMode=NOT_AUDITED` where supported by Envers.
+3. Ensure appropriate membership/join-table history storage.
+4. Do not hard-delete reference rows if historical traversal still needs them.
+5. Test add/remove/reassign operations at specific revisions.
+6. Check version behavior and mapping exceptions for the collection type.
 
-Không suy luận rằng “target không audit thì collection không thể audit” hoặc “target không audit thì tất cả mọi kiểu collection tự hoạt động”. Hỗ trợ phụ thuộc mapping cụ thể.
+Do not assume "non-audited target means collection cannot be audited" or "non-audited target means every collection type works automatically". Support depends on the specific mapping.
 
-## 21. Element collection và value objects
+## 21. Element Collections and Value Objects
 
-`@ElementCollection` không có identity entity riêng, ví dụ:
+`@ElementCollection` has no independent entity identity, for example:
 
 ```java
 @ElementCollection
@@ -1105,43 +1105,43 @@ Không suy luận rằng “target không audit thì collection không thể aud
 private Set<String> labels = new HashSet<>();
 ```
 
-Nếu owner được audit và mapping được Envers hỗ trợ, collection values/membership có thể được lưu trong audit collection table tương ứng.
+If the owner is audited and the mapping is supported by Envers, collection values/membership can be stored in the corresponding audit collection table.
 
-Khác với một relation tới non-audited entity:
+Unlike a relation to a non-audited entity:
 
-- `String` trong element collection là **giá trị**, không có row entity riêng để resolve current state.
-- Một `@Embeddable` có các basic fields được xem là value object snapshot theo mapping hỗ trợ.
-- Một entity trong `@ManyToOne` có identity/lifecycle độc lập và cần target resolution.
+- A `String` in an element collection is a **value**, with no separate entity row to resolve current state from.
+- An `@Embeddable` with basic fields is treated as a value object snapshot per supported mapping.
+- An entity in `@ManyToOne` has independent identity/lifecycle and requires target resolution.
 
-Vì vậy, nếu chỉ cần giữ một số nhãn/giá trị bất biến theo phiên bản, element collection hoặc field snapshot có thể đơn giản hơn một lịch sử quan hệ phức tạp.
+Therefore, if you only need to keep some immutable labels/values per version, an element collection or snapshot field may be simpler than complex relationship history.
 
-### 21.1. Equality của value objects ảnh hưởng membership
+### 21.1. Value Object Equality Affects Membership
 
-Với `Set<Embeddable>`, cách Hibernate theo dõi thay đổi và Envers audit collection phụ thuộc equals/hashCode, mutability và collection semantics. Không thay đổi một key/hash field sau khi object đã nằm trong HashSet.
+With `Set<Embeddable>`, how Hibernate tracks changes and Envers audits the collection depends on `equals`/`hashCode`, mutability, and collection semantics. Never mutate a key/hash field after an object has been placed in a HashSet.
 
-## 22. `@OrderColumn` và collection order history
+## 22. `@OrderColumn` and Collection Order History
 
-Một `List<OrderLine>` có:
+A `List<OrderLine>` with:
 
 ```java
 @OrderColumn(name = "line_position")
 private List<OrderLine> lines;
 ```
 
-thì **vị trí** có thể là dữ liệu persistent. Thay đổi thứ tự danh sách có thể tạo collection DML và lịch sử position tương ứng theo mapping Envers.
+means **position** is persistent data. Reordering the list can trigger collection DML and corresponding position history per Envers mapping.
 
-Điều cần xác định:
-- Order có ý nghĩa nghiệp vụ hay chỉ UI sort?
-- Position nằm ở column nào?
-- Kéo thả thứ tự có phải tạo revision không?
-- Một xóa line có reindex các line còn lại?
-- Audit join table/collection mapping có ghi position đúng không?
+Questions to clarify:
+- Does order have business meaning or is it only UI sorting?
+- Which column stores position?
+- Should drag-and-drop reordering create a revision?
+- Does deleting a line reindex the remaining lines?
+- Does the audit join table/collection mapping record positions properly?
 
-Không dùng vị trí tự nhiên của SQL rows để suy ra thứ tự lịch sử: SQL không cam kết row order nếu không có `ORDER BY`.
+Do not rely on natural SQL row order to infer historical order: SQL guarantees no row order without `ORDER BY`.
 
-## 23. Revision lịch sử không phải “mọi trạng thái trung gian”
+## 23. Historical Revisions Are Not "Every Intermediate State"
 
-Ví dụ trong một transaction:
+For example, within one transaction:
 
 ```java
 order.setStatus("DRAFT");
@@ -1153,13 +1153,13 @@ em.flush();
 tx.commit();
 ```
 
-Envers thường nhóm các audited changes theo revision/transaction semantics của nó. Không nên kỳ vọng mỗi lệnh setter hoặc mỗi lần flush đều trở thành một revision **độc lập và có thể truy vấn**.
+Envers typically groups audited changes according to its revision/transaction semantics. Do not expect every setter call or every flush call to become an **independent, queryable** revision.
 
-Nếu nghiệp vụ cần lưu mọi chuyển trạng thái `DRAFT -> VALIDATING -> PAID` dù chúng diễn ra trong một transaction, nên có một **domain event/history model** riêng ghi nhận từng hành động.
+If the business needs to record every state transition `DRAFT -> VALIDATING -> PAID` even when occurring in a single transaction, create a separate **domain event/history model** recording each action.
 
-Envers chủ yếu phục vụ database entity versioning theo transaction revision, không thay thế event sourcing.
+Envers mainly serves database entity versioning per transaction revision, not replacing event sourcing.
 
-## 24. Revision number và thời điểm: khác nhau
+## 24. Revision Number and Point in Time Differ
 
 AuditReader:
 
@@ -1170,37 +1170,37 @@ import org.hibernate.envers.AuditReaderFactory;
 AuditReader reader = AuditReaderFactory.get(em);
 ```
 
-Một revision number là mốc logic của Envers. Nó không nhất thiết là timestamp của một entity riêng.
+A revision number is an Envers logical milestone. It is not necessarily an entity-specific timestamp.
 
-Để lấy các revisions cho một entity:
+To get revisions for an entity:
 
 ```java
 List<Number> revisions =
     reader.getRevisions(PurchaseOrder.class, 100L);
 ```
 
-Để đọc state as-of một revision:
+To read state as-of a revision:
 
 ```java
 PurchaseOrder historical =
     reader.find(PurchaseOrder.class, 100L, revision);
 ```
 
-`find()` thường chọn phiên bản có hiệu lực tại revision chỉ định, không bắt buộc phải có một audit row với `REV` **bằng chính xác** revision đó.
+`find()` usually selects the version effective at the specified revision, not requiring an audit row with `REV` **strictly equal** to that revision.
 
-### 24.1. Khi nào không tìm thấy entity?
+### 24.1. When Is an Entity Not Found?
 
-Nếu entity chưa tồn tại ở revision được hỏi hoặc đã bị delete tại/before revision đó, `find()` có thể trả null theo contract/history semantics. Không coi null là “không có audit table” khi không có bằng chứng.
+If the entity did not yet exist at the queried revision or was deleted at/before that revision, `find()` may return null per contract/history semantics. Do not treat null as "audit table missing" without evidence.
 
-### 24.2. Lấy revision timestamp
+### 24.2. Getting Revision Timestamp
 
-Envers có API lấy revision date/number mappings và có revision entity chứa timestamp. Đừng lấy `Instant.now()` tại thời điểm đọc rồi gắn cho lịch sử.
+Envers provides APIs for revision date/number mappings and has a revision entity containing a timestamp. Do not grab `Instant.now()` at read time and attach it to history.
 
-Tính nhất quán **theo revision** khác yêu cầu pháp lý “snapshot đúng UTC timestamp T” khi transaction overlap/multiple databases; cần xem business requirement và metadata recording.
+Consistency **by revision** differs from a legal requirement for "exact snapshot at UTC timestamp T" when transactions overlap or span multiple databases; check business requirements and metadata recording.
 
-## 25. Dựng historical graph bằng `AuditReader`
+## 25. Reconstructing a Historical Graph with `AuditReader`
 
-Ví dụ:
+Example:
 
 ```java
 AuditReader reader = AuditReaderFactory.get(em);
@@ -1216,18 +1216,18 @@ if (oldOrder != null) {
 }
 ```
 
-Ý nghĩa mong muốn:
+Intended semantics:
 
-- `oldOrder` là historical PurchaseOrder snapshot.
-- `historicalCustomer` được resolve theo revision khi relation audited mặc định.
-- `currentCategory` là ProductCategory **live** vì `targetAuditMode=NOT_AUDITED`.
-- `historicalLines` phản ánh collection history nếu mapping audited và được hỗ trợ.
+- `oldOrder` is the historical PurchaseOrder snapshot.
+- `historicalCustomer` is resolved by revision because the relation is audited by default.
+- `currentCategory` is **live** ProductCategory because `targetAuditMode=NOT_AUDITED`.
+- `historicalLines` reflects collection history if the mapping is audited and supported.
 
-**Không xem kết quả của `AuditReader.find()` như một entity managed bình thường để tiếp tục cập nhật.** Nó đại diện history state, không phải một transactional aggregate hiện tại. Nếu cần sửa current order, dùng `em.find(PurchaseOrder.class, id)` trong unit of work mới phù hợp.
+**Do not treat the result of `AuditReader.find()` as a normal managed entity for further updates.** It represents historical state, not a current transactional aggregate. To edit the current order, use `em.find(PurchaseOrder.class, id)` in a new appropriate unit of work.
 
-### 25.1. Lazy loading và N+1 với lịch sử
+### 25.1. Lazy Loading and N+1 with History
 
-Historical associations có thể phát thêm SQL truy vấn audit tables hoặc live tables. Lặp:
+Historical associations can emit extra SQL querying audit tables or live tables. Looping:
 
 ```java
 for (PurchaseOrder order : histories) {
@@ -1236,15 +1236,15 @@ for (PurchaseOrder order : histories) {
 }
 ```
 
-có nguy cơ N+1, đặc biệt khi non-audited target cần đọc live rows. Cần đo SQL thực tế, có thể dùng revisions query/projection và ánh xạ DTO phù hợp.
+risks N+1 queries, especially when non-audited targets read live rows. Measure actual SQL, and consider revision queries/projections mapped to appropriate DTOs.
 
-Đừng vội coi graph lịch sử của Envers tương đương với một `JOIN FETCH` JPQL thông thường; AuditQuery có giới hạn API/traversal riêng.
+Do not assume an Envers historical graph behaves like a standard JPQL `JOIN FETCH`; AuditQuery has its own API/traversal limits.
 
-## 26. Truy vấn lịch sử theo khóa liên kết
+## 26. Querying History by Association Key
 
-Nếu muốn tìm các revisions/order snapshots có Customer ID cụ thể, Envers `AuditEntity` có các toán tử cho association ID.
+To find revisions/order snapshots with a specific Customer ID, Envers `AuditEntity` provides operators for association IDs.
 
-Ví dụ định hướng:
+Directional example:
 
 ```java
 import org.hibernate.envers.query.AuditEntity;
@@ -1258,69 +1258,69 @@ var auditQuery = reader.createQuery()
 List<?> raw = auditQuery.getResultList();
 ```
 
-Khi dùng `forRevisionsOfEntity(entityClass, false, true)`, mỗi result thường có dạng tuple `Object[]` gồm entity snapshot, revision entity và `RevisionType`; với `selectEntitiesOnly=true` thì result shape khác.
+When using `forRevisionsOfEntity(entityClass, false, true)`, each result usually has the form `Object[]` tuple containing entity snapshot, revision entity, and `RevisionType`; with `selectEntitiesOnly=true` the result shape differs.
 
-### 26.1. `relatedId()` không có nghĩa join toàn bộ graph lịch sử
+### 26.1. `relatedId()` Does Not Mean Joining the Whole Historical Graph
 
-`relatedId("customer")` so association key, không tự đọc mọi audited properties của Customer và không tự bảo đảm hỗ trợ mọi quan hệ phức tạp.
+`relatedId("customer")` compares the association key; it does not automatically read all audited properties of Customer and does not guarantee support for all complex relationships.
 
-Khả năng truy vấn qua association (*relation traversal*) đã được mở rộng ở một số Hibernate versions, nhưng vẫn có mapping/operator limits. Khi cần lọc tên Customer tại revision R, phải thử đúng AuditQuery API/SQL của phiên bản triển khai.
+Querying across associations (*relation traversal*) has expanded in newer Hibernate versions, yet mapping/operator limits remain. When filtering by Customer's name at revision R, test the exact AuditQuery API/SQL on your target version.
 
-### 26.2. Kiểm tra cả owner revision và target revision
+### 26.2. Check Both Owner Revisions and Target Revisions
 
-Nếu một Customer đổi tên R11 mà PurchaseOrder không thay đổi, `getRevisions(PurchaseOrder, id)` không nhất thiết chứa R11.
+If a Customer renames at R11 while PurchaseOrder does not change, `getRevisions(PurchaseOrder, id)` does not necessarily contain R11.
 
-Tuy nhiên, đọc **PurchaseOrder tại R11** với audited target có thể trả Customer name ở R11, vì target history được chọn theo revision. Đây là khác biệt quan trọng giữa:
-- **Các revision của owner**.
-- **Trạng thái của graph owner + target as-of một revision**.
+However, reading **PurchaseOrder at R11** with an audited target can return Customer's name at R11, because target history is resolved at the revision. This is an important distinction between:
+- **Revisions of the owner**.
+- **State of the owner + target graph as-of a revision**.
 
-## 27. Chênh lệch giữa owner revisions và associated revisions
+## 27. Divergence Between Owner Revisions and Associated Revisions
 
-Ví dụ:
+Example:
 
 ```text
-R1: Order#100 được tạo với Customer#42 ("An")
-R2: Customer#42 đổi tên thành "An Nguyễn"
-R3: Order#100 đổi status thành PAID
+R1: Order#100 created with Customer#42 ("An")
+R2: Customer#42 renamed to "An Nguyen"
+R3: Order#100 status changed to PAID
 ```
 
-Audit tables có thể là:
+Audit tables may look like:
 
 ```text
 Order_AUD:
   R1, R3
 
 Customer_AUD:
-  R1 (hoặc revision riêng trước đó), R2
+  R1 (or an earlier revision), R2
 ```
 
-Truy vấn:
+Querying:
 
 ```java
 reader.getRevisions(PurchaseOrder.class, 100L);
 ```
 
-có thể trả `[R1, R3]`, không bao gồm R2 vì Order không có thay đổi trong transaction R2.
+may return `[R1, R3]`, excluding R2 because Order had no change in transaction R2.
 
-Nhưng:
+Yet:
 
 ```java
 PurchaseOrder asOfR2 =
     reader.find(PurchaseOrder.class, 100L, R2);
 ```
 
-có thể trả Order version R1 và resolve Customer version R2.
+can return Order version R1 and resolve Customer version R2.
 
-Đây là lý do “owner không tạo revision mới” không đồng nghĩa “historical graph không thể thay đổi giữa hai revision numbers toàn cục”, nếu target audited thay đổi.
+This is why "the owner did not create a new revision" does not mean "the historical graph cannot change between two global revision numbers" when an audited target changes.
 
-## 28. Audit strategy: Default vs Validity
+## 28. Audit Strategy: Default vs. Validity
 
-Hibernate Envers hỗ trợ các audit strategies chính:
+Hibernate Envers supports two main audit strategies:
 
-1. **DefaultAuditStrategy**: dùng revision bắt đầu; query lịch sử thường cần subquery để tìm bản ghi có REV lớn nhất không vượt quá revision mục tiêu.
-2. **ValidityAuditStrategy**: lưu revision bắt đầu và **revision kết thúc** (`REVEND` theo mặc định) để xác định interval hiệu lực.
+1. **DefaultAuditStrategy**: uses start revision; history queries often need subqueries to find the record with the largest REV not exceeding the target revision.
+2. **ValidityAuditStrategy**: stores start revision and **end revision** (`REVEND` by default) to define validity intervals.
 
-Minh họa:
+Illustration:
 
 ```text
 Default:
@@ -1328,68 +1328,68 @@ Default:
   id=100, REV=9, status=PAID
 
 Validity:
-  id=100, REV=1, REVEND=9,  status=DRAFT
+  id=100, REV=1, REVEND=9,    status=DRAFT
   id=100, REV=9, REVEND=NULL, status=PAID
 ```
 
-`ValidityAuditStrategy` có thể giúp một số historical range queries và joins, nhưng tăng chi phí cập nhật audit rows khi phiên bản mới xuất hiện. Nó không làm non-audited target có lịch sử.
+`ValidityAuditStrategy` can help certain historical range queries and joins, yet increases the cost of updating audit rows when new versions arrive. It does not give non-audited targets history.
 
-### 28.1. Chọn strategy trước khi triển khai lâu dài
+### 28.1. Choose Strategy Before Long-Term Rollout
 
-Chuyển giữa Default và Validity sau khi đã có audit history cần migration/backfill audit metadata hợp lệ. Không chỉ thay:
+Switching between Default and Validity after audit history already exists requires migrating/backfilling valid audit metadata. Do not just change:
 
 ```properties
 org.hibernate.envers.audit_strategy=...
 ```
 
-rồi mong Hibernate tự chuyển đổi hàng triệu audit rows.
+and expect Hibernate to convert millions of existing audit rows automatically.
 
-### 28.2. Chi phí khi nhiều quan hệ được audit
+### 28.2. Cost When Many Relationships Are Audited
 
-Historical graph query có thể cần:
-- Một audit query cho owner.
-- Audit queries cho các to-one targets.
+A historical graph query may require:
+- An audit query for the owner.
+- Audit queries for to-one targets.
 - Audit join/collection queries.
-- Entity audit queries cho children.
-- Live table queries cho non-audited targets.
+- Entity audit queries for children.
+- Live table queries for non-audited targets.
 
-Thêm nhiều audited associations có thể làm storage, write amplification và read latency tăng đáng kể. Cần thiết kế scope dựa trên yêu cầu thực tế.
+Adding many audited associations can significantly increase storage, write amplification, and read latency. Design scope based on actual requirements.
 
-## 29. Delete revision và `store_data_at_delete`
+## 29. Delete Revisions and `store_data_at_delete`
 
-Với entity audited bị xóa, Envers thường ghi audit row có `RevisionType.DEL`.
+When an audited entity is deleted, Envers typically writes an audit row with `RevisionType.DEL`.
 
-Theo cấu hình mặc định phổ biến:
+Under the common default configuration:
 
 ```properties
 org.hibernate.envers.store_data_at_delete=false
 ```
 
-những thuộc tính khác ID ở delete revision có thể không được lưu lại đầy đủ trong chính row DEL. Có thể bật:
+attributes other than ID in the delete revision may not be fully stored in the DEL row itself. You can enable:
 
 ```properties
 org.hibernate.envers.store_data_at_delete=true
 ```
 
-để ghi các giá trị entity khi delete theo Envers configuration.
+to record entity values upon deletion per Envers configuration.
 
-Hệ quả:
+Consequences:
 
-- Tăng storage ở delete events.
-- Dễ truy vấn một số thông tin tại revision xóa.
-- Không tự đảm bảo associated non-audited target còn tồn tại.
-- Không tự giải quyết retention hoặc privacy requirements.
-- Không biến Envers thành immutable forensic log nếu DBA có quyền sửa bảng audit.
+- Increases storage on delete events.
+- Simplifies querying some data at the delete revision.
+- Does not guarantee associated non-audited targets still exist.
+- Does not automatically satisfy retention or privacy requirements.
+- Does not turn Envers into an immutable forensic log if DBAs can alter audit tables.
 
-### 29.1. Hard delete và historical foreign keys
+### 29.1. Hard Delete and Historical Foreign Keys
 
-Một bảng `Order_AUD` có thể lưu `customer_id=42` dù bảng `customers` hiện tại không còn row #42. Điều này **bình thường với lịch sử**, vì historical reference không nhất thiết phải có foreign key constraint sang bảng live.
+An `Order_AUD` table may store `customer_id=42` even when the current `customers` table no longer has row #42. This is **normal for history**, because historical references should not require foreign key constraints into live tables.
 
-Đừng áp FK từ mọi audit association tới live target mà không xét khả năng target bị xóa hợp lệ. Với audited target, lịch sử của nó có thể vẫn tồn tại; với non-audited target, cần policy preserve row/soft-delete/snapshot.
+Do not enforce FKs from every audit association to live targets without considering valid target deletion. For audited targets, their own history can still exist; for non-audited targets, use row-preservation/soft-delete/snapshot policies.
 
-## 30. Dùng `withModifiedFlag` để biết field nào đã đổi
+## 30. Using `withModifiedFlag` to Know Which Field Changed
 
-Một entity audited:
+An audited entity:
 
 ```java
 @Audited(withModifiedFlag = true)
@@ -1399,9 +1399,9 @@ public class PurchaseOrder {
 }
 ```
 
-cho phép Envers lưu các modified flags cho những properties được audit theo cấu hình hỗ trợ, thường dưới dạng columns có hậu tố `_MOD`.
+allows Envers to store modified flags for audited properties per supported configuration, typically as columns suffixed with `_MOD`.
 
-Ý tưởng:
+Concept:
 
 ```text
 Order_AUD:
@@ -1411,9 +1411,9 @@ Order_AUD:
    8  |      43     |     false    | PAID   |    true
 ```
 
-Các tên `_MOD` và cột thực tế tùy naming strategy/config.
+Actual `_MOD` names and columns depend on naming strategy/config.
 
-Bạn có thể query:
+You can query:
 
 ```java
 reader.createQuery()
@@ -1422,17 +1422,17 @@ reader.createQuery()
     .getResultList();
 ```
 
-### 30.1. Modified flags không thay dữ liệu lịch sử
+### 30.1. Modified Flags Do Not Replace Historical Data
 
-Flag nói một property được coi là thay đổi ở revision tương ứng, không phải tự lưu một bảng “oldValue/newValue” cho mọi field. Muốn biết giá trị trước/sau, so các snapshots ở những revisions thích hợp.
+A flag indicates a property was considered changed at the corresponding revision, not storing an "oldValue/newValue" table for every field. To know before/after values, compare snapshots at appropriate revisions.
 
-Với collection, modified flags và revision-on-collection-change có semantics đặc thù; phải test trên đúng mapping nếu dùng flags để kết luận có thêm/bớt phần tử.
+For collections, modified flags and `revision_on_collection_change` have specific semantics; test on the exact mapping if using flags to infer element additions/removals.
 
-## 31. Bảng lịch sử và migration schema
+## 31. History Tables and Schema Migrations
 
-Dự án dùng Flyway/Liquibase không nên để Hibernate `ddl-auto=update` tự tạo/sửa audit tables trên production không qua review.
+Projects using Flyway/Liquibase should not let Hibernate `ddl-auto=update` create/alter audit tables in production without review.
 
-Một sơ đồ cơ bản:
+A basic layout:
 
 ```text
 purchase_orders
@@ -1445,69 +1445,69 @@ product_categories
 REVINFO
 ```
 
-Thực tế có thể có thêm:
-- Audit join table.
-- Audit collection table.
-- Sequence/index/constraint phục vụ revision metadata.
-- `REVEND`, `REVEND_TSTMP` cho Validity strategy.
-- Các modified flag columns.
-- Audit tables cho secondary tables/embeddables.
+In practice there may also be:
+- Audit join tables.
+- Audit collection tables.
+- Sequences/indexes/constraints for revision metadata.
+- `REVEND`, `REVEND_TSTMP` for Validity strategy.
+- Modified flag columns.
+- Audit tables for secondary tables/embeddables.
 
-### 31.1. Migration phải cập nhật cả bảng live và bảng audit
+### 31.1. Migrations Must Update Both Live and Audit Tables
 
-Nếu thêm audited field:
+If adding an audited field:
 
 ```java
 @Column(name = "approved_by")
 private String approvedBy;
 ```
 
-thì schema cần có column mới trong bảng entity **và cấu trúc audit tương ứng** theo Envers mapping.
+the schema needs the new column in the entity table **and the matching audit structure** per Envers mapping.
 
-Nếu chuyển field sang `@NotAudited`, không tự xóa các audit columns/history cũ. Muốn drop historical data, cần migration/retention decision có review.
+If switching a field to `@NotAudited`, do not automatically drop old audit columns/history. Dropping historical data requires a reviewed migration/retention decision.
 
-### 31.2. Test tạo schema từ Envers để tham khảo, không auto-apply prod
+### 31.2. Generate Reference Schema from Envers to Inspect, Not Auto-Apply to Prod
 
-Có thể tạo reference schema bằng Hibernate schema tooling trên database test riêng để nhận diện những audit objects cần thiết, rồi viết/review Flyway migrations tương ứng.
+You can generate a reference schema using Hibernate schema tooling on a separate test database to identify needed audit objects, then write/review corresponding Flyway migrations.
 
-Không thay `ddl-auto=validate` thành `create-drop` trên database có dữ liệu thật. Schema generated có thể thay đổi theo Hibernate version/naming strategy; cần snapshot/diff trước upgrade.
+Do not switch `ddl-auto=validate` to `create-drop` on a database with real data. Generated schemas can change across Hibernate versions/naming strategies; snapshot/diff before upgrading.
 
-## 32. Bắt đầu audit một entity đã có hàng triệu rows
+## 32. Starting to Audit an Entity with Millions of Existing Rows
 
-Nếu trước đây `PurchaseOrder` không audited, rồi hôm nay thêm `@Audited`, Envers **không tự dựng lại lịch sử đã xảy ra trước hôm nay**.
+If `PurchaseOrder` was previously not audited and `@Audited` is added today, Envers **cannot retroactively reconstruct history from before today**.
 
-Ví dụ:
+Example:
 
 ```text
-2019–2025: Order được cập nhật nhiều lần, không audit
-2026:    Bật Envers
-2026+:   Các thay đổi ORM-supported bắt đầu được ghi
+2019–2025: Order updated many times, unaudited
+2026:      Envers enabled
+2026+:     ORM-supported changes begin recording
 ```
 
-Không thể từ bảng current suy ra mọi customer reassignment, price changes, deleted rows của quá khứ.
+You cannot deduce past customer reassignments, price changes, or deleted rows from the current table.
 
-Những lựa chọn:
+Options:
 
-- Chấp nhận “audit starts at deployment date”.
-- Tạo **baseline revision** thể hiện current state tại thời điểm bắt đầu (cần thiết kế carefully).
-- Import dữ liệu từ một nguồn lịch sử đáng tin cậy khác nếu có.
-- Dùng domain event log/CDC sẵn có để backfill khi có đầy đủ dữ liệu.
+- Accept "audit starts at deployment date".
+- Create a **baseline revision** representing current state at start time (needs careful design).
+- Import data from another reliable historical source if one exists.
+- Use existing domain event logs/CDC to backfill if data is complete.
 
-Không tự INSERT vào các audit tables/REVINFO một cách tùy tiện mà không hiểu revision number, composite keys, revision type và audit strategy.
+Do not arbitrarily INSERT into audit tables/`REVINFO` without understanding revision numbers, composite keys, revision types, and audit strategy.
 
-### 32.1. Có thể audit owner trước, target sau không?
+### 32.1. Can You Audit Owner First and Target Later?
 
-Nếu Order được audit từ R1 nhưng Customer bắt đầu audited từ R10:
+If Order is audited from R1 yet Customer starts being audited at R10:
 
-- Quan hệ ở R5 có thể chứa customer ID.
-- Customer không có history trước R10.
-- Historical target resolution ở R5 có thể thất bại hoặc không có snapshot theo semantics.
+- The relation at R5 may contain a customer ID.
+- Customer has no history before R10.
+- Historical target resolution at R5 may fail or lack snapshots depending on semantics.
 
-Không giả định chỉ cần thêm `@Audited` sau này là toàn bộ historical graph trước đó trở nên đầy đủ.
+Do not assume adding `@Audited` later makes the entire earlier historical graph complete.
 
-## 33. Những thay đổi Envers không nhìn thấy
+## 33. Changes Envers Does Not See
 
-Một bulk update:
+A bulk update:
 
 ```java
 em.createQuery("""
@@ -1520,44 +1520,44 @@ em.createQuery("""
     .executeUpdate();
 ```
 
-có thể sửa nhiều rows trực tiếp bằng SQL mà không phát lifecycle events cho từng entity.
+can modify many rows directly via SQL without firing lifecycle events per entity.
 
-**Envers không ghi nhận đầy đủ các bulk JPQL/HQL/CriteriaUpdate/Delete/native SQL như những managed entity changes thông thường.**
+**Envers does not fully record bulk JPQL/HQL/CriteriaUpdate/Delete/native SQL like normal managed entity changes.**
 
-Nếu yêu cầu mọi trạng thái phải có lịch sử:
-- Tránh bulk DML cho audited data, hoặc
-- Ghi audit manually bằng một cơ chế được thiết kế, hoặc
-- Dùng database triggers/CDC, hoặc
-- Đưa tất cả writes qua một service layer có audit contract được kiểm soát.
+If every state must have history:
+- Avoid bulk DML for audited data, or
+- Write audit records manually via a designed mechanism, or
+- Use database triggers/CDC, or
+- Route all writes through a service layer with a controlled audit contract.
 
-### 33.1. Lifecycle với database cascades
+### 33.1. Lifecycle with Database Cascades
 
-Nếu database dùng `ON DELETE CASCADE`, một parent DELETE có thể làm database tự xóa child rows. Hibernate Envers không nhất thiết nhận entity delete events cho từng child bị database xóa.
+If the database uses `ON DELETE CASCADE`, deleting a parent can make the database delete child rows automatically. Hibernate Envers does not necessarily receive entity delete events for each child deleted by the database.
 
-Không dựa vào audit listeners của Hibernate để chứng minh mọi DB-side cascade delete có đầy đủ child audit records.
+Do not rely on Hibernate's audit listeners to prove every DB-side cascade delete has complete child audit records.
 
-## 34. Envers là versioning, không phải event sourcing
+## 34. Envers Is Versioning, Not Event Sourcing
 
-So sánh:
+Comparison:
 
-| Khía cạnh | Envers | Event sourcing |
+| Aspect | Envers | Event Sourcing |
 | --- | --- | --- |
-| Đơn vị cơ bản | Entity snapshots/changes theo revision | Domain events |
-| Câu hỏi mạnh | Entity trông thế nào ở revision R? | Những hành động nghiệp vụ nào đã xảy ra? |
-| Ý nghĩa transaction | Revision gắn với audited changes | Event append/stream semantics |
-| Ranh giới | Các entities/properties được audit | Các events được domain định nghĩa |
-| Quan hệ tới target non-audited | Có thể trỏ current state | Phụ thuộc event payload và projection |
-| Bulk/external writes | Không tự bao phủ | Nếu bypass event store cũng không bao phủ |
-| Tái dựng trạng thái | Envers AuditReader | Replay events/projectors |
-| Yêu cầu thiết kế | ORM mapping và audit schema | Event schema, ordering, idempotency |
+| Fundamental unit | Entity snapshots/changes by revision | Domain events |
+| Strongest question | What did the entity look like at revision R? | Which business actions occurred? |
+| Transaction meaning | Revision tied to audited changes | Event append/stream semantics |
+| Boundary | Audited entities/properties | Domain-defined events |
+| Relation to non-audited target | Can point to current state | Depends on event payload and projections |
+| Bulk/external writes | Not auto-covered | Also uncovered if bypassing event store |
+| State reconstruction | Envers AuditReader | Replay events/projectors |
+| Design requirements | ORM mapping and audit schema | Event schema, ordering, idempotency |
 
-Nếu bài toán chỉ cần xem lại entity state và lịch sử thay đổi qua Hibernate, Envers là giải pháp phù hợp. Nếu cần biết “ai phê duyệt”, “vì sao chuyển trạng thái”, “thao tác đã được yêu cầu rồi bị từ chối” hoặc “đã gửi email chưa”, cần domain events/audit log riêng.
+If the problem only needs reviewing entity state and change history through Hibernate, Envers is a good fit. If you need "who approved", "why did status change", "an action was requested then rejected", or "was an email sent", a separate domain event/audit log is needed.
 
-## 35. Ranh giới bảo mật và dữ liệu nhạy cảm
+## 35. Security Boundaries and Sensitive Data
 
-Không nên `@Audited` vô điều kiện mọi field.
+Do not unconditionally `@Audited` every field.
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -1577,125 +1577,125 @@ public class Account {
 }
 ```
 
-`@NotAudited` cho password/reset token là một lựa chọn cơ bản để tránh lịch sử hóa bí mật. Tuy nhiên còn phải kiểm tra:
-- Value có được nhúng vào một field khác/JSON payload được audit không?
-- Logs/CDC/backup có giữ thông tin đó không?
-- Envers audit tables từ **trước khi thêm `@NotAudited`** có còn chứa dữ liệu nhạy cảm không?
-- Chính sách retention và xóa dữ liệu có áp dụng lên audit tables không?
-- Ai được quyền query AuditReader hoặc xem audit schema trực tiếp?
+`@NotAudited` for password/reset token is a basic choice to avoid historizing secrets. Still, verify:
+- Is the value embedded in another audited field/JSON payload?
+- Do logs/CDC/backups retain that information?
+- Do Envers audit tables from **before `@NotAudited` was added** still hold sensitive data?
+- Do retention and data erasure policies apply to audit tables?
+- Who is authorized to query AuditReader or view the audit schema directly?
 
-### 35.1. `@NotAudited` mới không xóa lịch sử cũ
+### 35.1. Adding `@NotAudited` Does Not Delete Old History
 
-Nếu trước đây field `secret` đã audited, việc thêm:
+If a `secret` field was previously audited, adding:
 
 ```java
 @NotAudited
 private String secret;
 ```
 
-hôm nay chỉ thay audit contract tương lai. Các audit rows đã lưu trước đó có thể vẫn giữ secret. Muốn xử lý dữ liệu lịch sử phải có remediation/retention migration riêng, tùy yêu cầu pháp lý và nghiệp vụ.
+today only changes the future audit contract. Previously stored audit rows can still retain the secret. Addressing historical data requires a separate remediation/retention migration depending on legal and business requirements.
 
-### 35.2. Kiểm tra quyền khi xem lịch sử
+### 35.2. Checking Permissions When Viewing History
 
-Người không được quyền xem current Order không đương nhiên được xem historical Order. AuditReader query vẫn cần authorization và tenant scoping.
+Someone not authorized to view the current Order is certainly not authorized to view the historical Order. AuditReader queries still need authorization and tenant scoping.
 
-Không cho phép một API kiểu:
+Never allow an API like:
 
 ```text
 GET /orders/{id}/revisions/{revision}
 ```
 
-trả dữ liệu chỉ dựa vào ID+revision mà bỏ qua permission checks. Lịch sử có thể chứa thông tin đã bị chỉnh sửa/xóa khỏi UI hiện tại vì lý do bảo mật.
+to return data based solely on ID+revision while skipping permission checks. History may hold information edited out or hidden from the current UI for security reasons.
 
-## 36. Multi-tenant và revision namespace
+## 36. Multi-Tenancy and Revision Namespaces
 
-Envers revision number thường liên quan persistence unit/schema/database audit metadata. Với multi-tenant hệ thống:
+Envers revision numbers typically relate to persistence unit/schema/database audit metadata. In multi-tenant systems:
 
-- Tenants dùng database/schema riêng có thể có `REVINFO` riêng.
-- Tenants dùng shared tables cần audit rows và query isolation đúng theo tenant model.
-- Một revision number **không nhất thiết là định danh toàn cục** giữa nhiều databases/persistence units.
-- Không xây API lấy revision của tenant A rồi đọc audit rows của tenant B.
-- Audit table partitioning, retention và index design cần tính đến tenant cardinality.
+- Tenants using separate databases/schemas may have separate `REVINFO` tables.
+- Tenants sharing tables need proper audit row and query isolation per tenant model.
+- A revision number **is not necessarily a global identifier** across multiple databases/persistence units.
+- Do not build an API taking tenant A's revision to read tenant B's audit rows.
+- Audit table partitioning, retention, and index design must account for tenant cardinality.
 
-### 36.1. Non-audited target có thể gây cross-tenant leakage
+### 36.1. Non-Audited Targets Can Cause Cross-Tenant Leakage
 
-Một historical Order của tenant A trỏ `category_id=9`. Nếu live Category có ID trùng tenant hoặc một custom resolver quên tenant key, `NOT_AUDITED` lookup có thể trả sai dữ liệu tenant.
+A historical Order of tenant A points to `category_id=9`. If live Category has IDs colliding across tenants or a custom resolver forgets the tenant key, a `NOT_AUDITED` lookup may return the wrong tenant's data.
 
-Không tự suy Envers/association mapping đã xử lý đầy đủ mọi application-specific tenant isolation. Test thực tế phải bao gồm hai tenants có trùng logical IDs nếu model cho phép.
+Do not assume Envers/association mapping handles all application-specific tenant isolation. Real tests must include two tenants with colliding logical IDs if the model permits them.
 
-## 37. Lịch sử có thể không đồng nhất qua nhiều databases
+## 37. History May Not Be Consistent Across Multiple Databases
 
-Nếu PurchaseOrder ở DB A được audit, nhưng ProductCatalog ở DB B không audited, `Order.category` có thể chỉ được ứng dụng join/resolve bằng service call chứ không phải JPA association trong một persistence unit.
+If PurchaseOrder in DB A is audited, yet ProductCatalog in DB B is not audited, `Order.category` may only be joined/resolved by the application via a service call rather than a JPA association in one persistence unit.
 
-Ngay cả khi các nguồn đều có lịch sử, “R10” ở DB A không có nghĩa tương đương “R10” ở DB B.
+Even if both sources have history, "R10" in DB A is not equivalent to "R10" in DB B.
 
-Nếu yêu cầu một **cross-service consistent snapshot**, cần:
-- Temporal versioning/version IDs có thể tương quan.
+If a **cross-service consistent snapshot** is required, you need:
+- Temporal versioning/correlatable version IDs.
 - Event/transaction ordering metadata.
-- Immutable snapshots theo aggregate/business document.
-- Distributed consistency model rõ ràng.
-- Không giả định AuditReader giải quyết nhất quán phân tán.
+- Immutable snapshots per aggregate/business document.
+- An explicit distributed consistency model.
+- Do not assume AuditReader solves distributed consistency.
 
-## 38. Hiệu năng và kích thước audit tables
+## 38. Performance and Audit Table Size
 
-Một system có 10 triệu Orders, 5 Lines/Order và cập nhật thường xuyên có thể sinh nhiều audit rows theo thời gian.
+A system with 10 million Orders, 5 Lines/Order, and frequent updates can produce many audit rows over time.
 
-Chi phí gồm:
-- Additional INSERTs vào audit tables khi audited state thay đổi.
+Costs include:
+- Additional INSERTs into audit tables when audited state changes.
 - Revision entity rows.
-- Indexes và storage cho revision-based queries.
+- Indexes and storage for revision-based queries.
 - Audit join tables/collection histories.
-- SQL khi resolve graph lịch sử.
+- SQL when resolving historical graphs.
 - VACUUM/archival/partitioning/retention.
 - L2 cache/query-cache interactions.
 
-### 38.1. Không audit collection rất lớn theo mặc định
+### 38.1. Do Not Audit Huge Collections by Default
 
-Nếu một entity có collection hàng trăm nghìn members thay đổi thường xuyên, audit membership có thể tốn nhiều hơn giá trị nó mang lại.
+If an entity has a collection with hundreds of thousands of members changing frequently, membership auditing may cost more than the value it brings.
 
-Hãy hỏi:
-- Có cần biết chính xác thành viên tại từng revision không?
-- Có cần nội dung từng member tại revision không?
-- Có thể lưu business events hoặc một snapshot tóm tắt nhỏ hơn không?
-- Có yêu cầu retention bao lâu?
-- AuditQuery chủ yếu đọc 1 entity hay báo cáo số lượng lớn?
-- Có cần archive older revisions?
+Ask:
+- Do we need exact membership at every revision?
+- Do we need every member's contents at each revision?
+- Could we store business events or a smaller summary snapshot?
+- How long is retention required?
+- Does AuditQuery mostly read 1 entity or bulk reports?
+- Should older revisions be archived?
 
-### 38.2. Query lịch sử cũng cần index
+### 38.2. History Queries Need Indexes Too
 
-Index phù hợp thường liên quan các cột như:
+Appropriate indexes typically involve columns such as:
 - Entity identifier.
 - `REV`.
-- `REVEND` với Validity strategy.
-- FK/join keys của audit association tables.
+- `REVEND` with Validity strategy.
+- FK/join keys of audit association tables.
 
-Cấu hình index/DDL cụ thể phụ thuộc generated audit schema và query plan của DB. Không sao chép index blind; đo `EXPLAIN` với dữ liệu thực tế.
+Exact index/DDL configuration depends on the generated audit schema and DB query plan. Do not copy indexes blindly; measure `EXPLAIN` on realistic data.
 
-## 39. Integration tests: nên kiểm tra ranh giới như thế nào?
+## 39. Integration Tests: How Should Boundaries Be Tested?
 
-Một bộ kiểm thử có giá trị phải có **ít nhất hai transactions độc lập**, một lượt thay đổi current target và một lượt truy vấn historical revisions.
+A valuable test suite must have **at least two independent transactions**, one updating the current target and one querying historical revisions.
 
-Fixture đề xuất:
+Suggested fixture:
 
 ```text
 R1: Create Customer#42 ("An")
-R2: Create ProductCategory#9 ("Điện tử") [không audited]
+R2: Create ProductCategory#9 ("Electronics") [not audited]
 R3: Create Order#100 with Customer#42, Category#9
-R4: Customer#42 rename -> "An Nguyễn"
-R5: ProductCategory#9 rename -> "Thiết bị số"
+R4: Customer#42 rename -> "An Nguyen"
+R5: ProductCategory#9 rename -> "Digital Devices"
 R6: Order#100 change status
 R7: Add Line#1
 R8: Add Line#2
 R9: Remove Line#1 (orphanRemoval)
 ```
 
-Chú ý R2/R5 không nhất thiết tạo **Envers revision** vì chúng chỉ thay non-audited Category. Ký hiệu R2/R5 ở đây nên hiểu là **mốc thời gian nghiệp vụ**, không mặc định có revision number tương ứng trong `REVINFO`.
+Note R2/R5 do not necessarily create **Envers revisions** because they only change non-audited Category. The R2/R5 labels here should be understood as **business timeline points**, not guaranteed to have matching revision numbers in `REVINFO`.
 
-Test thực tế nên lưu `Number orderCreationRev`, `Number orderUpdateRev` bằng `reader.getRevisions(...)` **sau khi transaction commit**, thay vì hard-code các revision numbers 1,2,3.
+Actual tests should save `Number orderCreationRev`, `Number orderUpdateRev` via `reader.getRevisions(...)` **after transactions commit**, instead of hardcoding revision numbers 1, 2, 3.
 
-### 39.1. Test owner audited + target audited
+### 39.1. Test Audited Owner + Audited Target
 
-Sau khi Customer đổi tên, đọc Order ở revision tạo trước đó:
+After Customer renames, read Order at the earlier creation revision:
 
 ```java
 PurchaseOrder old =
@@ -1707,68 +1707,68 @@ assertEquals(
 );
 ```
 
-Điều kiện: Customer audited từ trước, relation mapping audited, audit schema đúng, context không có stale managed references, và test dữ liệu transaction/revision được cô lập.
+Preconditions: Customer was already audited, relation mapping is audited, audit schema is valid, context has no stale managed references, and test transactions/revisions are isolated.
 
-### 39.2. Test owner audited + target non-audited
+### 39.2. Test Audited Owner + Non-Audited Target
 
-Sau khi Category đổi tên và commit:
+After Category renames and commits:
 
 ```java
 PurchaseOrder old =
     reader.find(PurchaseOrder.class, 100L, creationRevision);
 
 assertEquals(
-    "Thiết bị số",
+    "Digital Devices",
     old.getCategory().getDisplayName()
 );
 ```
 
-Đây là behavior cần được thẩm định theo `NOT_AUDITED` target mode: old Order + current Category.
+This behavior must be validated under `NOT_AUDITED` target mode: old Order + current Category.
 
-Nếu test này thất bại sau upgrade, kiểm tra Hibernate version, category cache/L1, transaction isolation và đặc biệt thay đổi behavior trong Hibernate 7.3 khi target thật ra cũng audited.
+If this test fails after an upgrade, check Hibernate version, category cache/L1, transaction isolation, and specifically the Hibernate 7.3 behavior change when the target is actually also audited.
 
-### 39.3. Test `@NotAudited` không bảo đảm history
+### 39.3. Test `@NotAudited` Guarantees No History
 
-Thay đổi `lastViewedAt` nhiều lần nhưng không thay audited properties:
+Change `lastViewedAt` multiple times without modifying audited properties:
 
-- Xem Envers có tạo revision nào từ thay đổi đó không trong model/config đã chọn.
-- Đọc lịch sử rồi xác nhận ứng dụng **không phụ thuộc** vào historical value của `lastViewedAt`.
-- Không assert một giá trị mặc định/null cụ thể nếu không phải contract được provider hỗ trợ.
+- Observe whether Envers creates any revision from that change under the chosen model/config.
+- Read history and confirm the application **does not depend** on `lastViewedAt`'s historical value.
+- Do not assert a specific default/null value unless it is a provider-supported contract.
 
-### 39.4. Test membership qua collection revisions
+### 39.4. Test Membership Across Collection Revisions
 
-Thực hiện:
-1. Tạo Order với Line#1, commit.
-2. Thêm Line#2, commit.
-3. Remove Line#1 với orphanRemoval, commit.
-4. Đọc Order as-of ba revisions có thay đổi.
-5. Assert sets of line IDs bằng `{1}`, `{1,2}`, `{2}` tương ứng.
-6. Assert state của Line#1 ở revision trước khi delete vẫn được truy hồi theo supported semantics.
+Execute:
+1. Create Order with Line#1, commit.
+2. Add Line#2, commit.
+3. Remove Line#1 with orphanRemoval, commit.
+4. Read Order as-of the three revisions where changes occurred.
+5. Assert line ID sets equal `{1}`, `{1,2}`, `{2}` respectively.
+6. Assert Line#1's state at the revision before deletion is still retrieved per supported semantics.
 
-Nếu owning side không được cập nhật, test có thể phơi bày bug trong helper method trước cả Envers.
+If the owning side was not updated, the test may expose a bug in the helper method before even reaching Envers.
 
-## 40. Integration test: xóa target non-audited
+## 40. Integration Test: Deleting a Non-Audited Target
 
 Flow:
 
-1. Tạo Order audited trỏ Category#9 non-audited.
-2. Commit, lấy creation revision của Order.
-3. Xóa Category#9 theo quy trình cho phép (nếu FK live không chặn).
-4. Mở EntityManager mới, đọc historical Order.
-5. Truy cập `old.getCategory()`.
-6. Kiểm tra behavior theo `targetNotFoundAction`/`@NotFound`/provider version.
+1. Create audited Order pointing to non-audited Category#9.
+2. Commit, capture Order's creation revision.
+3. Delete Category#9 via an allowed process (if live FKs do not block it).
+4. Open a new EntityManager, read historical Order.
+5. Access `old.getCategory()`.
+6. Check behavior per `targetNotFoundAction`/`@NotFound`/provider version.
 
-Đây là test rất quan trọng vì:
-- Schema live FK có thể chặn delete Category#9 nếu Order vẫn trỏ tới nó.
-- Muốn hard-delete Category, business thường phải gỡ current Order relation hoặc dùng soft-delete.
-- Audit row vẫn có category ID lịch sử.
-- Truy cập historical target có thể ném exception hoặc trả null theo policy.
+This test is crucial because:
+- Live schema FKs may block deleting Category#9 if Order still points to it.
+- To hard-delete Category, business logic usually detaches current Order relations or uses soft delete.
+- The audit row still holds the historical category ID.
+- Accessing the historical target may throw an exception or return null per policy.
 
-Không thiết kế test bằng cách tắt FK constraints rồi kết luận workflow production có thể xóa target hợp lệ.
+Do not design tests by disabling FK constraints and concluding production workflows can legally delete targets.
 
-### 40.1. Test rollback không có lịch sử commit
+### 40.1. Test Rollback Leaves No Committed History
 
-Tạo Order và flush rồi rollback:
+Create Order and flush then roll back:
 
 ```java
 tx.begin();
@@ -1777,18 +1777,18 @@ em.flush();
 tx.rollback();
 ```
 
-Sau đó trong EntityManager khác, kiểm tra:
-- Order live row không có.
-- Audit rows tương ứng với transaction rollback cũng không được commit.
-- Revision IDs có thể có gaps tùy generator/DB; không assert số revision liên tục.
+Then in another EntityManager, check:
+- Live Order row does not exist.
+- Audit rows for the rolled-back transaction were not committed either.
+- Revision IDs may have gaps depending on generator/DB; do not assert contiguous revision numbers.
 
-**`flush()` không phải `commit()`** đối với cả entity data và audit data.
+**`flush()` is not `commit()`** for both entity data and audit data.
 
-## 41. Testcontainers và migrations audit schema
+## 41. Testcontainers and Audit Schema Migrations
 
-Một project dùng PostgreSQL production nên test Hibernate + Envers với PostgreSQL trong Testcontainers thay vì chỉ H2.
+A project using PostgreSQL in production should test Hibernate + Envers against PostgreSQL in Testcontainers rather than H2 alone.
 
-Kế hoạch integration suite:
+Integration suite plan:
 
 ```text
 Start PostgreSQL container
@@ -1817,224 +1817,224 @@ Assertions for owner, target, membership,
 missing target, delete, rollback
 ```
 
-Test phải dùng chính audit strategy/naming/version production. Khi đổi từ Default sang ValidityAuditStrategy, hoặc đổi target audit mode, cần test migration/dữ liệu cũ chứ không chỉ test database mới hoàn toàn.
+Tests must use the exact production audit strategy/naming/versions. When switching from Default to ValidityAuditStrategy, or changing target audit mode, test migrations/existing data rather than only fresh databases.
 
-### 41.1. Đừng dùng cùng Persistence Context cho mọi bước
+### 41.1. Do Not Reuse the Same Persistence Context for All Steps
 
-Khi test current target đổi nhưng historical owner dùng non-audited relation, một EntityManager vẫn giữ Category trước khi đổi trong L1 có thể khiến assertion sai/khó hiểu.
+When testing a current target changing while a historical owner uses a non-audited relation, an EntityManager holding the pre-change Category in L1 can make assertions wrong or confusing.
 
-Dùng transaction/context mới ở từng bước, clear/close đúng lifecycle, và kiểm tra cache/config nếu muốn xác nhận current target semantics.
+Use a fresh transaction/context for each step, clear/close lifecycle properly, and inspect cache/config when verifying current-target semantics.
 
-## 42. Troubleshooting: khi lịch sử quan hệ không như kỳ vọng
+## 42. Troubleshooting: When Relationship History Does Not Match Expectations
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Envers bootstrap lỗi vì relation target non-audited | Audited relation mặc định cần target audit | Cân nhắc `targetAuditMode=NOT_AUDITED` hoặc audit target |
-| Historical Order hiện tên Category mới | Target được resolve từ live table | Đây là semantics của `NOT_AUDITED`; cần snapshot/audit nếu muốn tên cũ |
-| Historical relation đột ngột trả current target sau nâng Hibernate | Hibernate 7.3 sửa behavior `NOT_AUDITED` với target audited | Xem migration guide và chỉnh expectation/test |
-| `EntityNotFoundException` khi mở relation cũ | Current target non-audited đã bị xóa | Soft-delete, snapshot, hoặc missing-target policy có chủ đích |
-| `@NotFound(IGNORE)` làm query nhiều hơn | To-one association bị eager checking | Đo N+1, thiết kế lại missing target |
-| `@NotAudited` làm mất lịch sử FK | Loại property khỏi audit | Dùng audited relation nếu cần history |
-| Thêm child nhưng history không đổi | Chưa cập nhật owning side FK | Helper đồng bộ hai phía, test SQL |
-| OneToMany `@JoinColumn` cho lịch sử membership sai | Cần audit join table trong mapping đặc thù | Xem `@AuditJoinTable` và schema |
-| ManyToMany thiếu member khi đọc R cũ | Audit join table/schema/mapping lệch | Test add/remove/roles/migrations |
-| Customer đổi tên nhưng Order không có revision mới | Target đổi, owner không đổi | Dùng as-of global revision; không đòi owner revision |
-| Bulk UPDATE không có audit history | Không đi qua entity listeners | Tránh bulk hoặc bổ sung audit layer khác |
-| DB cascade xóa child không có DEL audit | Database-side work không qua entity events | Trigger/CDC hoặc ORM-controlled delete |
-| AuditQuery historical graph quá chậm | Subqueries/joins/N+1/audit growth | Index, Validity strategy, DTO queries |
-| `@NotAudited` không xóa secret cũ | Chỉ ảnh hưởng future audit | Data retention/remediation audit table |
-| Envers revision bị gap | ID generator/rollback/concurrency | Không đòi revision number liên tục |
-| Historical entity bị dùng để UPDATE | Nhầm snapshot với current managed entity | Dùng `em.find()` current và domain command |
-| Tenant A thấy lịch sử tenant B | Scope/authorization thiếu | RLS/security/query scoping và tests |
-| Audit tables thiếu cột mới | Migration chỉ sửa live schema | Migration audit schema và validate |
-| Missing target chỉ xuất hiện trên production | Dữ liệu hard-deleted/constraints khác test | Test real DB + retention policy |
-| `AuditReader` lấy R không có audit row chính xác | `find` đọc phiên bản có hiệu lực as-of R | Hiểu revision semantics |
-| FK audit row trỏ entity không còn live | History giữ reference, live lifecycle khác | Không ràng FK audit tới live một cách máy móc |
+| Envers bootstrap error due to non-audited relation target | Audited relation defaults to requiring audited target | Consider `targetAuditMode=NOT_AUDITED` or audit target |
+| Historical Order shows new Category name | Target resolved from live table | This is `NOT_AUDITED` semantics; snapshot/audit if old name needed |
+| Historical relation suddenly returns current target after Hibernate upgrade | Hibernate 7.3 fixed `NOT_AUDITED` behavior on audited targets | Review migration guide and adjust expectations/tests |
+| `EntityNotFoundException` when opening old relation | Current non-audited target was deleted | Soft-delete, snapshot, or intentional missing-target policy |
+| `@NotFound(IGNORE)` emits extra queries | To-one association triggers eager checking | Measure N+1, redesign missing target handling |
+| `@NotAudited` loses FK history | Excluded property from auditing | Use audited relation if history is needed |
+| Added child yet history unchanged | Did not update owning-side FK | Helper syncing both sides, test SQL |
+| OneToMany `@JoinColumn` gives wrong membership history | Needs audit join table in that mapping | Check `@AuditJoinTable` and schema |
+| ManyToMany misses members when reading old R | Audit join table/schema/mapping mismatch | Test add/remove/roles/migrations |
+| Customer renamed yet Order has no new revision | Target changed, owner unchanged | Use as-of global revision; do not require owner revision |
+| Bulk UPDATE has no audit history | Bypassed entity listeners | Avoid bulk or add another audit layer |
+| DB cascade deletes child with no DEL audit | Database-side work bypassed entity events | Triggers/CDC or ORM-controlled deletion |
+| AuditQuery historical graph too slow | Subqueries/joins/N+1/audit growth | Indexes, Validity strategy, DTO queries |
+| `@NotAudited` did not remove old secrets | Only affects future auditing | Data retention/remediation on audit table |
+| Envers revisions have gaps | ID generator/rollback/concurrency | Do not require contiguous revision numbers |
+| Historical entity used to UPDATE | Confused snapshot with current managed entity | Use `em.find()` current and domain commands |
+| Tenant A sees tenant B's history | Missing scope/authorization | RLS/security/query scoping and tests |
+| Audit tables missing new columns | Migration only updated live schema | Migrate audit schema and validate |
+| Missing target appears only in production | Hard-deleted data/constraints differ from tests | Test real DB + retention policy |
+| `AuditReader` accepts R without exact audit row | `find` reads version effective as-of R | Understand revision semantics |
+| Audit row FK points to no-longer-live entity | History retains reference, live lifecycle differs | Do not blindly enforce FKs from audit to live |
 
-## 43. Checklist thiết kế ranh giới audit
+## 43. Audit Boundary Design Checklist
 
-Trước khi đưa một association vào mô hình được audit, hãy trả lời:
+Before adding an association to an audited model, answer:
 
-1. **Tại sao cần lịch sử?** Điều tra, hóa đơn, khôi phục state, compliance hay chỉ debug?
-2. **Cần biết relationship ID hay thuộc tính lịch sử của target?** Hai yêu cầu khác nhau.
-3. **Owner có audited không? Target có audited không?**
-4. **Association có cần audited không hay là field kỹ thuật `@NotAudited`?**
-5. **Nếu target không audited, việc thấy current target có chấp nhận được không?**
-6. **Nếu target audited nhưng muốn current semantics, Hibernate version có tôn trọng `NOT_AUDITED` không?**
-7. **Target có thể bị hard-delete?** Nếu có, lịch sử resolve ra sao?
-8. **Dữ liệu tài chính/pháp lý có cần immutable snapshot không?**
-9. **Collection membership có phải business history?**
-10. **Owning side của JPA association được cập nhật đúng không?**
-11. **Có mapping `@OneToMany@JoinColumn` hoặc fake bidirectional cần special audit table không?**
-12. **Có các write paths bulk/native/JDBC bypass Envers không?**
-13. **Có database cascades/triggers ảnh hưởng entity history không?**
-14. **Có cần quan sát mọi trạng thái trung gian, không chỉ transaction revisions?**
-15. **Có yêu cầu retention/xóa PII trong audit tables không?**
-16. **Audit schema có nằm trong migrations và CI tests không?**
-17. **Historical queries có thể chạy với dữ liệu lớn không?**
-18. **Có multi-tenancy/cross-service consistency không?**
-19. **Khi nâng Hibernate, có regression tests cho relation target mode không?**
-20. **Ai được quyền đọc lịch sử, và log/exports có vô tình tiết lộ dữ liệu cũ không?**
+1. **Why is history needed?** Investigation, invoicing, state restore, compliance, or just debugging?
+2. **Need the relationship ID or target's historical attributes?** Two different requirements.
+3. **Is owner audited? Is target audited?**
+4. **Does the association need auditing or is it a technical `@NotAudited` field?**
+5. **If target is not audited, is seeing the current target acceptable?**
+6. **If target is audited yet current semantics are desired, does your Hibernate version respect `NOT_AUDITED`?**
+7. **Can the target be hard-deleted?** If yes, how does history resolve?
+8. **Does financial/legal data need immutable snapshots?**
+9. **Is collection membership business history?**
+10. **Is the JPA association's owning side updated properly?**
+11. **Are there `@OneToMany@JoinColumn` or fake bidirectional mappings needing special audit tables?**
+12. **Do any bulk/native/JDBC write paths bypass Envers?**
+13. **Do database cascades/triggers affect entity history?**
+14. **Need to observe every intermediate state, not just transaction revisions?**
+15. **Are there retention/PII erasure requirements for audit tables?**
+16. **Is the audit schema in migrations and CI tests?**
+17. **Can historical queries run at large data volumes?**
+18. **Are there multi-tenancy/cross-service consistency issues?**
+19. **When upgrading Hibernate, are there regression tests for relation target mode?**
+20. **Who is authorized to read history, and could logs/exports accidentally leak old data?**
 
-Một ranh giới audit tốt là ranh giới **được lựa chọn vì yêu cầu nghiệp vụ**, không phải do đặt `@Audited` hàng loạt rồi hy vọng mọi quan hệ tự giữ đúng lịch sử.
+A good audit boundary is one **chosen for business requirements**, not from slapping `@Audited` everywhere and hoping every relation preserves accurate history automatically.
 
-## 44. Bài tập tình huống
+## 44. Case-Study Exercises
 
-### Bài 1 — Phân biệt hai annotation
+### Exercise 1 — Distinguishing Two Annotations
 
-Một audited `Order` trỏ `Category` non-audited. So sánh:
+An audited `Order` points to non-audited `Category`. Compare:
 
 ```java
 @NotAudited
 private Category category;
 ```
 
-và:
+and:
 
 ```java
 @Audited(targetAuditMode = RelationTargetAuditMode.NOT_AUDITED)
 private Category category;
 ```
 
-**Đáp án:** Trường hợp đầu loại quan hệ khỏi audit contract. Trường hợp sau audit reference nhưng resolve Category hiện tại.
+**Answer:** The first excludes the relationship from the audit contract. The second audits the reference yet resolves the current Category.
 
-### Bài 2 — Label đã thay đổi
+### Exercise 2 — Label Changed
 
-Order ở R1 trỏ Category#9 khi tên là `"Điện tử"`. Category không audited, hiện tên `"Thiết bị số"`. Đọc Order R1 nhận tên nào?
+Order at R1 pointed to Category#9 when its name was `"Electronics"`. Category is not audited, now named `"Digital Devices"`. Reading Order R1 yields which name?
 
-**Đáp án:** Với `NOT_AUDITED` target mode và Category live còn tồn tại, tên hiện tại `"Thiết bị số"`.
+**Answer:** With `NOT_AUDITED` target mode and live Category still existing, the current name `"Digital Devices"`.
 
-### Bài 3 — Giá hàng tại thời điểm bán
+### Exercise 3 — Price at Time of Sale
 
-OrderLine trỏ ProductCatalog không audited, giá catalog thay đổi hằng ngày. Dùng historical ProductCatalog current price để in hóa đơn cũ có đúng không?
+OrderLine points to non-audited ProductCatalog whose catalog prices change daily. Is using historical ProductCatalog's current price to print old invoices right?
 
-**Đáp án:** Không. Lưu `unitPrice` và dữ liệu chứng từ đã chốt dưới dạng audited/immutable snapshot.
+**Answer:** No. Store `unitPrice` and finalized invoice data as audited/immutable snapshots.
 
-### Bài 4 — Entity đích cũng audited
+### Exercise 4 — Target Entity Also Audited
 
-Order.Customer và Customer đều audited, nhưng relation có `NOT_AUDITED`. Tại sao bản nâng Hibernate 7.3 có thể thay đổi output?
+Order.Customer and Customer are both audited, yet the relation has `NOT_AUDITED`. Why could upgrading to Hibernate 7.3 change the output?
 
-**Đáp án:** Hibernate 7.3 sửa việc bỏ qua setting này trong trường hợp target cũng audited; từ đó truy vấn target hiện tại thay vì lịch sử.
+**Answer:** Hibernate 7.3 fixed ignoring this setting when the target is also audited; from then on it queries the current target instead of history.
 
-### Bài 5 — Target đã xóa
+### Exercise 5 — Deleted Target
 
-Historical Order có `category_id=9`; Category#9 live đã bị delete. Lỗi nào có thể gặp?
+Historical Order has `category_id=9`; live Category#9 was deleted. What errors might occur?
 
-**Đáp án:** Historical target lookup không tìm thấy, có thể ném exception hoặc null theo policy/version. Cần giữ reference data, snapshot hoặc missing-target strategy có chủ đích.
+**Answer:** Historical target lookup fails to find it, potentially throwing an exception or returning null per policy/version. Preserve reference data, use snapshots, or set an intentional missing-target strategy.
 
-### Bài 6 — `@NotAudited` field
+### Exercise 6 — `@NotAudited` Field
 
-Đổi `lastViewedAt` 100 lần mà không sửa audited properties. Có nên coi đó là 100 revisions nghiệp vụ?
+Changing `lastViewedAt` 100 times without modifying audited properties. Should that be treated as 100 business revisions?
 
-**Đáp án:** Không. Field này bị loại khỏi audit; không dùng Envers để theo dõi nó.
+**Answer:** No. That field is excluded from auditing; do not use Envers to track it.
 
-### Bài 7 — Inverse collection
+### Exercise 7 — Inverse Collection
 
-Bạn gọi `order.getLines().add(line)` nhưng không `line.setOrder(order)`. Lịch sử membership chắc chính xác không?
+You call `order.getLines().add(line)` without `line.setOrder(order)`. Is membership history guaranteed accurate?
 
-**Đáp án:** Không. Owning side FK chưa được cập nhật đúng; cần helper đồng bộ quan hệ trước khi xét Envers.
+**Answer:** No. The owning-side FK was not properly updated; you need a relationship-syncing helper before even considering Envers.
 
-### Bài 8 — `@AuditJoinTable`
+### Exercise 8 — `@AuditJoinTable`
 
-Tại sao Envers có thể cần thêm audit join table cho `@OneToMany + @JoinColumn`?
+Why might Envers need an extra audit join table for `@OneToMany + @JoinColumn`?
 
-**Đáp án:** Để lưu lịch sử membership đúng khi JPA relation không dùng join table live và không thể suy membership từ audit state của child trong mọi mapping.
+**Answer:** To accurately store membership history when the JPA relation lacks a live join table and membership cannot be inferred from child audit state across all mappings.
 
-### Bài 9 — `@AuditMappedBy`
+### Exercise 9 — `@AuditMappedBy`
 
-Có nên đặt `@AuditMappedBy` lên mọi bidirectional `@OneToMany(mappedBy=...)`?
+Should `@AuditMappedBy` be placed on every bidirectional `@OneToMany(mappedBy=...)`?
 
-**Đáp án:** Không. Đây là annotation experimental cho fake bidirectional mapping đặc thù, không phải thay `mappedBy` chuẩn.
+**Answer:** No. It is an experimental annotation for specific fake bidirectional mappings, not a replacement for standard `mappedBy`.
 
-### Bài 10 — Owner không đổi nhưng target đổi
+### Exercise 10 — Owner Unchanged Yet Target Changed
 
-Customer rename ở R7, Order không đổi từ R5. `getRevisions(Order.class,id)` có phải thêm R7 không?
+Customer renames at R7, Order unchanged since R5. Does `getRevisions(Order.class,id)` have to include R7?
 
-**Đáp án:** Không nhất thiết. Owner revisions và global as-of graph snapshot là hai khái niệm khác nhau.
+**Answer:** Not necessarily. Owner revisions and global as-of graph snapshots are two distinct concepts.
 
-### Bài 11 — Bulk SQL
+### Exercise 11 — Bulk SQL
 
-Một job dùng JPQL bulk UPDATE đổi 10.000 Order statuses. Envers có 10.000 audited updates tự động không?
+A job uses JPQL bulk UPDATE to change 10,000 Order statuses. Does Envers automatically record 10,000 audited updates?
 
-**Đáp án:** Không. Bulk DML không đi qua per-entity lifecycle callbacks; cần alternative audit path nếu yêu cầu lịch sử đầy đủ.
+**Answer:** No. Bulk DML bypasses per-entity lifecycle callbacks; an alternative audit path is required if full history is mandated.
 
-### Bài 12 — ON DELETE CASCADE
+### Exercise 12 — ON DELETE CASCADE
 
-Xóa parent bằng native DELETE khiến database cascade xóa children. Envers có chắc lưu mọi child DEL history không?
+Deleting a parent via native DELETE causes the database to cascade-delete children. Is Envers guaranteed to save DEL history for every child?
 
-**Đáp án:** Không. Database-side cascades không tự phát Hibernate entity events từng child.
+**Answer:** No. Database-side cascades do not emit per-child Hibernate entity events.
 
-### Bài 13 — `store_data_at_delete`
+### Exercise 13 — `store_data_at_delete`
 
-Bật `org.hibernate.envers.store_data_at_delete=true` có làm non-audited ProductCategory lịch sử xuất hiện không?
+Does enabling `org.hibernate.envers.store_data_at_delete=true` make historical non-audited ProductCategory appear?
 
-**Đáp án:** Không. Setting liên quan dữ liệu audited entity tại delete revision, không tạo history cho target non-audited.
+**Answer:** No. The setting relates to audited entity data at its delete revision; it creates no history for non-audited targets.
 
-### Bài 14 — Chuyển sang Validity
+### Exercise 14 — Switching to Validity
 
-Hệ thống đã có hàng triệu audit rows với Default strategy. Đổi property sang Validity có tự động chuyển toàn bộ history không?
+A system already has millions of audit rows under Default strategy. Does changing the property to Validity automatically convert all history?
 
-**Đáp án:** Không. Cần migration/backfill audit metadata phù hợp và test historical queries.
+**Answer:** No. Appropriate audit metadata migration/backfill and historical query testing are required.
 
-### Bài 15 — Bảo mật
+### Exercise 15 — Security
 
-Trước đây password reset token từng được audited, nay thêm `@NotAudited`. Token cũ còn trong audit DB không?
+Previously a password reset token was audited; now `@NotAudited` is added. Does the old token remain in the audit DB?
 
-**Đáp án:** Có thể còn. Phải xử lý retention/remediation riêng; annotation mới không xóa lịch sử cũ.
+**Answer:** Potentially yes. Separate retention/remediation is needed; the new annotation does not erase old history.
 
-### Bài 16 — Khởi động audit muộn
+### Exercise 16 — Late Audit Adoption
 
-Order có lịch sử giao dịch từ 2020 nhưng Envers mới bật từ 2026. Có thể tự dựng lịch sử customer assignment 2020 không?
+Order has transaction history since 2020, yet Envers was only enabled in 2026. Can 2020 customer assignment history be reconstructed automatically?
 
-**Đáp án:** Không nếu thiếu nguồn lịch sử độc lập. Chỉ có thể baseline current state hoặc import từ nguồn cũ đáng tin cậy.
+**Answer:** No, unless an independent historical source exists. You can only baseline current state or import from a reliable legacy source.
 
-### Bài 17 — Transaction rollback
+### Exercise 17 — Transaction Rollback
 
-`em.persist(order); em.flush(); tx.rollback();`. Envers có audit row đã commit không?
+`em.persist(order); em.flush(); tx.rollback();`. Does Envers have a committed audit row?
 
-**Đáp án:** Không, nếu audit writes và entity writes cùng transaction DB rollback thành công.
+**Answer:** No, if audit writes and entity writes share the same DB transaction and roll back cleanly.
 
-### Bài 18 — One revision, nhiều entity
+### Exercise 18 — One Revision, Multiple Entities
 
-Một transaction đổi Order và Customer. Có phải hai revision numbers riêng?
+One transaction modifies Order and Customer. Must there be two separate revision numbers?
 
-**Đáp án:** Thông thường chúng có thể cùng revision do Envers ghi nhận các audited changes theo transaction, không theo từng entity.
+**Answer:** Usually they can share one revision because Envers records audited changes per transaction, not per entity.
 
-### Bài 19 — Tìm orders của Customer cũ
+### Exercise 19 — Finding Orders of an Old Customer
 
-Muốn query historical Orders có `customer_id=42`. Có thể dùng `AuditEntity.relatedId("customer").eq(42L)` không?
+Want to query historical Orders with `customer_id=42`. Can `AuditEntity.relatedId("customer").eq(42L)` be used?
 
-**Đáp án:** Đây là cách Envers hỗ trợ filter theo association identifier trong các mapping phù hợp; cần test query API/version và lựa chọn revision conditions đúng.
+**Answer:** This is how Envers supports filtering by association identifier in suitable mappings; verify with the query API/version and choose proper revision conditions.
 
-### Bài 20 — L2 cache
+### Exercise 20 — L2 Cache
 
-Historical Order trỏ non-audited Category, nhưng EntityManager hiện tại đang giữ Category cũ trong L1. Có thể nhìn thấy label cũ dù DB đã cập nhật không?
+Historical Order points to non-audited Category, yet the current EntityManager holds an older Category in L1. Could it show the old label even though the DB was updated?
 
-**Đáp án:** Có thể. Current-target semantics không vượt qua L1 cache/transaction isolation; dùng context mới và caching policy phù hợp để test.
+**Answer:** Yes. Current-target semantics do not bypass L1 cache/transaction isolation; use fresh contexts and appropriate caching policies when testing.
 
-## 45. Tài liệu tham khảo chính thức
+## 45. Official References
 
-- [Hibernate Envers — trang giới thiệu chính thức](https://hibernate.org/orm/envers/): revision model, historical entity/association snapshots, module dependency và overview.
-- [Hibernate ORM 7.1 User Guide — Envers](https://docs.hibernate.org/orm/7.1/userguide/html_single/#envers): basics, relation auditing, audit strategies, AuditReader, mapping exceptions, collection change và configuration.
-- [Hibernate ORM 7.3 Migration Guide — NOT_AUDITED target mode](https://docs.hibernate.org/orm/7.3/migration-guide/): thay đổi quan trọng khi association target thực ra cũng audited.
-- [Hibernate ORM 7.1 Javadocs — `Audited`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/envers/Audited.html): entity/property auditing, target audit mode, target missing action và modified flags.
-- [Hibernate ORM 7.1 Javadocs — `NotAudited`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/envers/NotAudited.html): loại property khỏi audit.
+- [Hibernate Envers — Official Overview](https://hibernate.org/orm/envers/): revision model, historical entity/association snapshots, module dependency, and overview.
+- [Hibernate ORM 7.1 User Guide — Envers](https://docs.hibernate.org/orm/7.1/userguide/html_single/#envers): basics, relation auditing, audit strategies, AuditReader, mapping exceptions, collection changes, and configuration.
+- [Hibernate ORM 7.3 Migration Guide — NOT_AUDITED target mode](https://docs.hibernate.org/orm/7.3/migration-guide/): important change when an association target is actually also audited.
+- [Hibernate ORM 7.1 Javadocs — `Audited`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/envers/Audited.html): entity/property auditing, target audit mode, target missing action, and modified flags.
+- [Hibernate ORM 7.1 Javadocs — `NotAudited`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/envers/NotAudited.html): excluding properties from audit.
 - [Hibernate ORM 7.1 Javadocs — `RelationTargetAuditMode`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/envers/RelationTargetAuditMode.html): audited/non-audited target semantics.
-- [Hibernate ORM 7.1 Javadocs — `AuditJoinTable`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/envers/AuditJoinTable.html): cấu hình join table lịch sử.
+- [Hibernate ORM 7.1 Javadocs — `AuditJoinTable`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/envers/AuditJoinTable.html): configuring historical join tables.
 - [Hibernate ORM 7.1 Javadocs — `AuditMappedBy`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/envers/AuditMappedBy.html): fake bidirectional relation; experimental.
-- [Hibernate ORM 7.1 Javadocs — `AuditOverride`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/envers/AuditOverride.html): thay audit behavior của inherited/embedded properties.
-- [Hibernate ORM 7.1 Javadocs — `AuditReader`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/envers/AuditReader.html): `find`, `getRevisions` và metadata.
-- [Hibernate ORM 7.1 Javadocs — `AuditEntity`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/envers/query/AuditEntity.html): query historical attributes/relation identifiers.
-- [Hibernate ORM 7.1 Javadocs — `EnversSettings`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/envers/configuration/EnversSettings.html): audit strategy, collection change, modified flags và delete behavior.
+- [Hibernate ORM 7.1 Javadocs — `AuditOverride`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/envers/AuditOverride.html): changing audit behavior of inherited/embedded properties.
+- [Hibernate ORM 7.1 Javadocs — `AuditReader`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/envers/AuditReader.html): `find`, `getRevisions`, and metadata.
+- [Hibernate ORM 7.1 Javadocs — `AuditEntity`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/envers/query/AuditEntity.html): querying historical attributes/relation identifiers.
+- [Hibernate ORM 7.1 Javadocs — `EnversSettings`](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/envers/configuration/EnversSettings.html): audit strategy, collection changes, modified flags, and delete behavior.
 - [Hibernate ORM User Guide — Hibernate associations](https://docs.hibernate.org/orm/7.1/userguide/html_single/#associations): owning/inverse sides, collection mapping, join tables.
 - [Jakarta Persistence 3.2 Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): entity lifecycle, relationship mapping, cascade, transaction semantics.
 
-**Ghi chú phiên bản:** Envers là Hibernate-specific; `@AuditMappedBy` experimental; `@Audited(targetNotFoundAction=...)` và relation target behavior có các thay đổi theo version. Đặc biệt phải đọc migration guide khi nâng từ Hibernate 6/7.2 lên 7.3+, vì một audited target với `NOT_AUDITED` có thể chuyển từ historical resolution sang current resolution. Các ví dụ dùng mapping JPA/Hibernate hiện đại và cần được xác nhận trên đúng Hibernate, DBMS, migrations và caching configuration của dự án.
+**Version note:** Envers is Hibernate-specific; `@AuditMappedBy` is experimental; `@Audited(targetNotFoundAction=...)` and relation target behavior change across versions. In particular, read the migration guide when upgrading from Hibernate 6/7.2 to 7.3+, because an audited target with `NOT_AUDITED` may switch from historical resolution to current resolution. Examples use modern JPA/Hibernate mappings and must be verified against your project's exact Hibernate, DBMS, migrations, and caching configuration.
 
-## Kết luận
+## Conclusion
 
-Ranh giới kiểm toán quyết định điều một bản ghi lịch sử **có thể tái dựng**. `@Audited` ghi lịch sử entity/property; `@NotAudited` loại một property khỏi audit; `@Audited(targetAuditMode=NOT_AUDITED)` giữ lịch sử tham chiếu nhưng **đọc entity đích ở trạng thái hiện tại**, không tự tạo history cho target. Vì vậy, một “Order ở revision R” có thể là hỗn hợp của Order/Customer lịch sử và ProductCategory hiện tại.
+The audit boundary determines what a historical record **can reconstruct**. `@Audited` records entity/property history; `@NotAudited` excludes a property from auditing; `@Audited(targetAuditMode=NOT_AUDITED)` keeps reference history yet **reads the target entity in its current state**, without creating history for the target. Thus, an "Order at revision R" can be a mix of historical Order/Customer and current ProductCategory.
 
-Với collections, phải hiểu owning side của JPA, membership history, audit join table và các mapping đặc biệt như `@AuditJoinTable`/`@AuditMappedBy`. Với dữ liệu tài chính, pháp lý hoặc nghĩa vụ phải chính xác theo thời điểm, hãy audit target thật sự hoặc lưu immutable snapshot những giá trị quan trọng thay vì dựa vào current reference data.
+For collections, you must understand JPA owning sides, membership history, audit join tables, and special mappings like `@AuditJoinTable`/`@AuditMappedBy`. For financial, legal, or point-in-time-accurate data, truly audit the target or store immutable snapshots of critical values rather than relying on current reference data.
 
-Cuối cùng, Envers không tự bao phủ bulk/native SQL, database cascades, external writers hoặc mọi trạng thái trung gian trong một transaction. Hãy thiết kế rõ audit boundary, bảo vệ lịch sử theo tenant/permission, quản lý migrations/retention, và dùng integration tests qua nhiều revisions/transactions để xác nhận **cả quan hệ lẫn trạng thái của entity đích** trước khi coi historical graph là nguồn dữ liệu đáng tin cậy.
+Finally, Envers does not automatically cover bulk/native SQL, database cascades, external writers, or every intermediate state within a transaction. Clearly design the audit boundary, protect history by tenant/permission, manage migrations/retention, and write integration tests spanning multiple revisions/transactions to verify **both the relationship and the target entity's state** before trusting historical graphs as a reliable data source.

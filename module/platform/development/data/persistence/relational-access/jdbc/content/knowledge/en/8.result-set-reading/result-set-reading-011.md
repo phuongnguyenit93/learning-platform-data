@@ -1,40 +1,40 @@
-# Quản lý thời gian tồn tại của dữ liệu đọc theo luồng từ ResultSet
+# Managing the Lifetime of Data Streamed from a ResultSet
 
-Trong chương **Đọc ResultSet**, một vấn đề quan trọng của **JDBC (Java Database Connectivity API for relational database access)** là quản lý **vòng đời dữ liệu đang được đọc theo luồng** (*streaming*). Thay vì lấy toàn bộ BLOB hoặc CLOB thành một mảng byte hay chuỗi Java, ứng dụng có thể nhận một `InputStream` hoặc `Reader` từ `ResultSet` và tiêu thụ dữ liệu từng phần.
+In the **ResultSet Reading** chapter, an important concern in **JDBC (Java Database Connectivity API for relational database access)** is managing the **lifetime of streamed data** (*streaming*). Rather than materializing an entire BLOB or CLOB into a Java byte array or string, an application can obtain an `InputStream` or `Reader` from `ResultSet` and consume data in chunks.
 
-Cách đọc này phù hợp với tệp đính kèm, ảnh, tài liệu văn bản dài, nhật ký lớn hoặc các cột lưu dữ liệu nhị phân và ký tự. Tuy nhiên, **luồng lấy từ `ResultSet` thường phụ thuộc vào hàng hiện tại, `ResultSet`, `Statement`, `Connection` và đôi khi cả transaction**. Nếu ứng dụng đóng một tài nguyên cha, chuyển sang hàng khác hoặc gọi getter không đúng thời điểm, luồng có thể không còn sử dụng được.
+This reading style suits attachments, images, long text documents, large logs, or columns storing binary and character data. However, **streams obtained from a `ResultSet` typically depend on the current row, `ResultSet`, `Statement`, `Connection`, and sometimes the transaction**. If the application closes a parent resource, moves to another row, or calls a getter at the wrong time, the stream may become unusable.
 
-Mục tiêu của bài là biết **khi nào luồng còn hiệu lực**, cách tiêu thụ và đóng nó an toàn, cách tránh trả về một luồng đã mất nguồn dữ liệu, và cách kết hợp streaming với quản lý kết nối, hiệu năng và lỗi I/O.
+The goal of this lesson is to know **when a stream remains valid**, how to consume and close it safely, how to avoid returning a stream whose data source is gone, and how to combine streaming with connection management, performance, and I/O errors.
 
-## 1. “Đọc theo luồng” trong JDBC nghĩa là gì?
+## 1. What Does "Streaming" Mean in JDBC?
 
-Một truy vấn JDBC thông thường có thể lấy giá trị của cột bằng:
+A typical JDBC query can retrieve a column's value using:
 
 ```java
 String title = resultSet.getString("title");
 byte[] payload = resultSet.getBytes("payload");
 ```
 
-`getString()` tạo ra giá trị Java kiểu `String`, còn `getBytes()` trả về mảng `byte[]`. Với dữ liệu lớn, việc đưa toàn bộ giá trị vào bộ nhớ ứng dụng có thể không phù hợp.
+`getString()` creates a Java `String`, while `getBytes()` returns a `byte[]` array. For large payloads, bringing the entire value into application memory may be unsuitable.
 
-JDBC cung cấp các phương thức đọc theo luồng:
+JDBC provides streaming read methods:
 
-| Phương thức JDBC | Kiểu Java trả về | Sử dụng tiêu biểu |
+| JDBC method | Java return type | Typical usage |
 | --- | --- | --- |
-| `ResultSet.getBinaryStream(...)` | `InputStream` | Dữ liệu nhị phân như ảnh, PDF, BLOB. |
-| `ResultSet.getAsciiStream(...)` | `InputStream` | Dữ liệu ký tự dạng ASCII; ít phù hợp khi nội dung có Unicode. |
-| `ResultSet.getCharacterStream(...)` | `Reader` | Dữ liệu văn bản/CLOB dưới dạng ký tự Java. |
-| `ResultSet.getNCharacterStream(...)` | `Reader` | Dữ liệu ký tự quốc gia/Unicode theo hỗ trợ của driver. |
-| `ResultSet.getBlob(...)` | `Blob` | Đối tượng biểu diễn giá trị BLOB, có thể mở `InputStream`. |
-| `ResultSet.getClob(...)` | `Clob` | Đối tượng biểu diễn giá trị CLOB, có thể mở `Reader`. |
+| `ResultSet.getBinaryStream(...)` | `InputStream` | Binary data such as images, PDFs, BLOBs. |
+| `ResultSet.getAsciiStream(...)` | `InputStream` | ASCII character data; poorly suited when content includes Unicode. |
+| `ResultSet.getCharacterStream(...)` | `Reader` | Text/CLOB data as Java characters. |
+| `ResultSet.getNCharacterStream(...)` | `Reader` | National/Unicode character data as supported by the driver. |
+| `ResultSet.getBlob(...)` | `Blob` | Object representing a BLOB value, from which an `InputStream` can be opened. |
+| `ResultSet.getClob(...)` | `Clob` | Object representing a CLOB value, from which a `Reader` can be opened. |
 
-Các phương thức có dạng nhận **chỉ số cột** (bắt đầu từ 1) hoặc **nhãn cột**. Với cột chứa SQL `NULL`, những getter trả đối tượng như `getBinaryStream()` và `getCharacterStream()` thường trả về `null`. Cần xử lý trường hợp này trước khi đọc.
+These methods accept either a **column index** (starting at 1) or a **column label**. For columns holding SQL `NULL`, object-returning getters such as `getBinaryStream()` and `getCharacterStream()` normally return `null`. Handle that case before reading.
 
-**Streaming không đồng nghĩa dữ liệu chắc chắn chưa nằm trong bộ nhớ.** JDBC driver có thể tải trước toàn bộ hoặc một phần giá trị; việc có truyền/đệm theo từng khối thực sự hay không tùy driver, cấu hình fetch và loại dữ liệu. Dù thế, đọc từ `InputStream` hoặc `Reader` giúp code ứng dụng **không bắt buộc** phải xây dựng một `byte[]` hoặc `String` lớn.
+**Streaming does not guarantee the data is not already in memory.** A JDBC driver may prefetch all or part of the value; whether true chunked transfer/buffering occurs depends on the driver, fetch configuration, and data type. Even so, reading from an `InputStream` or `Reader` avoids **requiring** application code to construct a huge `byte[]` or `String`.
 
-## 2. Vì sao vòng đời luồng gắn với `ResultSet`?
+## 2. Why Is a Stream's Lifetime Tied to `ResultSet`?
 
-Giả sử database có bảng:
+Suppose the database has a table:
 
 ```sql
 CREATE TABLE attachments (
@@ -45,9 +45,9 @@ CREATE TABLE attachments (
 );
 ```
 
-`BLOB` ở đây là kiểu dữ liệu mang tính minh họa; cú pháp lưu trữ nhị phân khác nhau giữa hệ quản trị, chẳng hạn PostgreSQL có thể dùng `BYTEA`. Khi dùng ví dụ trên, cần điều chỉnh DDL theo database đang chạy.
+`BLOB` here is an illustrative data type; binary storage syntax varies across DBMSs—for example, PostgreSQL may use `BYTEA`. When adapting the example, adjust DDL to match your running database.
 
-Với một truy vấn:
+With a query:
 
 ```sql
 SELECT file_name, content_type, payload
@@ -55,60 +55,60 @@ FROM attachments
 WHERE id = ?;
 ```
 
-ứng dụng có thể gọi:
+the application can call:
 
 ```java
 InputStream input = resultSet.getBinaryStream("payload");
 ```
 
-`input` không nhất thiết là bản sao hoàn chỉnh, độc lập của giá trị trong database. Nó có thể là một **luồng đọc trực tiếp hoặc gián tiếp qua driver** từ kết quả của hàng hiện tại.
+`input` is not necessarily a complete, standalone copy of the database value. It may be a **stream reading directly or indirectly through the driver** from the current row's result.
 
-Hãy hình dung quan hệ:
+Visualize the relationship:
 
 ```mermaid
 flowchart TD
-    A[Connection đang mở] --> B[PreparedStatement đang mở]
-    B --> C[ResultSet ở hàng hiện tại]
-    C --> D[InputStream / Reader từ một cột]
-    D --> E[Đọc hết hoặc xử lý đủ dữ liệu]
-    E --> F[Đóng stream]
-    F --> G[Chuyển hàng hoặc đóng ResultSet]
-    G --> H[Đóng Statement]
-    H --> I[Đóng / trả Connection]
+    A[Open Connection] --> B[Open PreparedStatement]
+    B --> C[ResultSet on current row]
+    C --> D[InputStream / Reader from a column]
+    D --> E[Read completely or process needed data]
+    E --> F[Close stream]
+    F --> G[Move to next row or close ResultSet]
+    G --> H[Close Statement]
+    H --> I[Close / return Connection]
 ```
 
-Điều kiện an toàn để tiêu thụ stream là:
+Safe conditions for consuming a stream are:
 
-1. `ResultSet` và `Statement` tạo ra nó còn mở.
-2. `Connection` còn thuộc quyền sử dụng của đoạn mã đọc.
-3. Con trỏ `ResultSet` vẫn ở **hàng chứa dữ liệu**.
-4. Không gọi phương thức JDBC làm vô hiệu hóa hoặc đóng stream hiện tại.
-5. Với dữ liệu dựa trên locator/cursor phía server, transaction và phiên database vẫn còn phù hợp.
+1. The `ResultSet` and `Statement` that created it are still open.
+2. The `Connection` still belongs to the reading code's scope.
+3. The `ResultSet` cursor is still positioned on **the row containing the data**.
+4. No JDBC method is called that invalidates or closes the active stream.
+5. For server-side locator/cursor data, the transaction and database session remain valid.
 
-Vì vậy, **đừng coi `InputStream`/`Reader` lấy từ `ResultSet` là đối tượng được phép sống độc lập** với các tài nguyên JDBC.
+Therefore, **do not treat an `InputStream`/`Reader` obtained from a `ResultSet` as an object allowed to outlive** its parent JDBC resources.
 
-## 3. Những hành động có thể làm luồng mất hiệu lực
+## 3. Actions That Can Invalidate a Stream
 
-### 3.1. Chuyển sang hàng kế tiếp bằng `next()`
+### 3.1. Moving to the Next Row with `next()`
 
-Một luồng được lấy từ hàng hiện tại không nên tiếp tục được đọc **sau khi gọi `ResultSet.next()`**. Theo hợp đồng JDBC, việc chuyển hàng có thể đóng các stream đang mở trên hàng trước.
+A stream obtained from the current row must not continue to be read **after calling `ResultSet.next()`**. Per the JDBC contract, moving rows can close open streams from the previous row.
 
-Ví dụ sai:
+Wrong example:
 
 ```java
 if (rs.next()) {
     InputStream stream = rs.getBinaryStream("payload");
 
-    rs.next(); // Chuyển con trỏ trước khi đọc xong payload.
+    rs.next(); // Moves cursor before finishing reading payload.
 
-    // SAI: stream có thể đã bị đóng / không còn hợp lệ.
+    // WRONG: stream may already be closed / no longer valid.
     byte[] data = stream.readAllBytes();
 }
 ```
 
-`InputStream.readAllBytes()` xuất hiện từ Java 9 và còn có nguy cơ đưa toàn bộ BLOB vào bộ nhớ. Đoạn này cố ý minh họa **lỗi vòng đời**, không phải cách đọc nên dùng.
+`InputStream.readAllBytes()` was introduced in Java 9 and also risks pulling an entire BLOB into memory. This snippet intentionally illustrates a **lifetime bug**, not a recommended read pattern.
 
-Cách đúng là **đọc và đóng stream trước khi chuyển hàng**:
+The right approach is to **read and close the stream before moving to the next row**:
 
 ```java
 while (rs.next()) {
@@ -116,42 +116,42 @@ while (rs.next()) {
         if (stream != null) {
             byte[] buffer = new byte[8192];
             while (stream.read(buffer) != -1) {
-                // Xử lý từng khối byte của HÀNG HIỆN TẠI.
+                // Process each byte chunk of the CURRENT ROW.
             }
         }
     }
-    // Đến đây stream đã được tiêu thụ và đóng.
-    // Lượt tiếp theo mới gọi rs.next().
+    // By here the stream has been consumed and closed.
+    // Only on the next iteration is rs.next() called.
 }
 ```
 
-Đoạn trên chỉ minh họa vòng đời; trong ứng dụng cần xử lý thực tế các byte đã đọc, gồm số lượng byte trả về từ `read()`, thay vì bỏ qua nội dung.
+This snippet illustrates lifecycle only; in an actual application, process the bytes read—using the byte count returned by `read()`—rather than discarding them.
 
-### 3.2. Gọi getter khác trên cùng `ResultSet`
+### 3.2. Calling Another Getter on the Same `ResultSet`
 
-Với các streaming getter như `getBinaryStream()` hoặc `getCharacterStream()`, hợp đồng JDBC cảnh báo rằng **lần gọi getter tiếp theo có thể tự động đóng stream đang mở**. Vì vậy, cần đọc đầy đủ stream của một cột **trước khi đọc một cột khác bằng getter**.
+For streaming getters such as `getBinaryStream()` or `getCharacterStream()`, the JDBC contract warns that **the next getter call can automatically close an open stream**. Therefore, fully read one column's stream **before reading another column with a getter**.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
 InputStream payload = rs.getBinaryStream("payload");
 
-// Có thể làm stream payload bị đóng trước khi đọc hết.
+// May cause the payload stream to close before being fully read.
 String fileName = rs.getString("file_name");
 
 copyPayload(payload);
 ```
 
-`copyPayload(...)` là phương thức minh họa, không phải API có sẵn của JDBC. Ngoài ra, luồng cũng có thể bị vô hiệu hóa khi statement được thực thi lại hoặc result set bị đóng.
+`copyPayload(...)` is an illustrative method, not a built-in JDBC API. In addition, a stream may be invalidated if the statement is re-executed or the result set is closed.
 
-Cách an toàn hơn:
+Safer approach:
 
 ```java
-// Đọc cột nhỏ bằng getter trước.
+// Read small columns with getters first.
 String fileName = rs.getString("file_name");
 String contentType = rs.getString("content_type");
 
-// Lấy stream cuối cùng và tiêu thụ hết trước getter/next tiếp theo.
+// Open the stream last and consume it completely before the next getter/next().
 try (InputStream payload = rs.getBinaryStream("payload")) {
     if (payload != null) {
         byte[] buffer = new byte[8192];
@@ -163,15 +163,15 @@ try (InputStream payload = rs.getBinaryStream("payload")) {
 }
 ```
 
-`consumeBytes(...)` là hàm do ứng dụng tự xây dựng, ví dụ ghi `count` byte đầu trong buffer ra tệp hoặc gửi tới một đích phù hợp.
+`consumeBytes(...)` is an application-defined method, such as writing the first `count` bytes of the buffer to a file or sending them to an appropriate destination.
 
-**Quy tắc thực hành:** lấy các cột metadata nhỏ trước, rồi lấy stream và đọc hết nó trước khi gọi `next()` hoặc getter khác. Không nên dựa vào việc một JDBC driver cụ thể “vẫn cho đọc tiếp” để xây dựng một API có thể mang sang driver khác.
+**Practical rule:** fetch small metadata columns first, then open the stream and read it completely before calling `next()` or another getter. Do not rely on one specific JDBC driver "still allowing reads afterward" when building code meant to be portable across drivers.
 
-### 3.3. Đóng `ResultSet`, `Statement` hoặc `Connection`
+### 3.3. Closing `ResultSet`, `Statement`, or `Connection`
 
-Nếu ứng dụng gọi `resultSet.close()`, `statement.close()` hoặc `connection.close()` trước khi kết thúc việc đọc, luồng gắn với dữ liệu của `ResultSet` không còn có vòng đời được bảo đảm.
+If the application calls `resultSet.close()`, `statement.close()`, or `connection.close()` before finishing reading, the stream tied to `ResultSet` data no longer has a guaranteed lifetime.
 
-Ví dụ:
+Example:
 
 ```java
 InputStream input;
@@ -190,15 +190,15 @@ try (PreparedStatement statement =
     }
 }
 
-// SAI: rs và statement đã đóng trước khi đọc input.
+// WRONG: rs and statement are already closed before reading input.
 input.transferTo(output);
 ```
 
-`input.transferTo(output)` (Java 9+) và `output` trong đoạn trên chỉ minh họa tình huống sai; đoạn mã giả định `connection`, `id` và `output` đã có. Dù một driver tải sẵn dữ liệu và tình cờ cho phép đọc sau khi đóng `ResultSet`, **không nên xem đó là hợp đồng portable**.
+`input.transferTo(output)` (Java 9+) and `output` in the snippet above illustrate only the buggy pattern; the code assumes `connection`, `id`, and `output` exist. Even if one driver prefetches data and happens to allow reads after closing `ResultSet`, **never treat that as a portable contract**.
 
-### 3.4. Thực thi lại cùng một `Statement`
+### 3.4. Re-Executing the Same `Statement`
 
-Theo JDBC, một `Statement` thường chỉ quản lý một `ResultSet` hiện tại; thực thi câu SQL mới trên cùng statement có thể đóng kết quả hiện tại. Luồng phụ thuộc vào kết quả cũ cũng không nên được tiếp tục dùng:
+In JDBC, a `Statement` normally manages only one current `ResultSet`; executing a new SQL query on the same statement can close the current result. Any stream depending on the previous result should also no longer be used:
 
 ```java
 ResultSet first = statement.executeQuery(
@@ -207,28 +207,28 @@ ResultSet first = statement.executeQuery(
 first.next();
 InputStream input = first.getBinaryStream(1);
 
-// Lệnh mới có thể làm ResultSet cũ bị đóng.
+// The new query may close the old ResultSet.
 ResultSet second = statement.executeQuery(
         "SELECT payload FROM attachments WHERE id = 2");
 
-// Không đọc tiếp input từ ResultSet first ở đây.
+// Do not continue reading input from ResultSet first here.
 ```
 
-Đọc và đóng kết quả đầu tiên trước khi tái thực thi. Nếu thật sự cần kết quả đồng thời, cân nhắc statement riêng và xác minh khả năng của driver/database.
+Read and close the first result before re-executing. If concurrent results are genuinely needed, consider separate statements and verify driver/database capabilities.
 
-### 3.5. Commit hoặc rollback khi kết quả còn đang đọc
+### 3.5. Committing or Rolling Back While Still Reading Results
 
-Một số cơ sở dữ liệu sử dụng **cursor phía server** để đọc `ResultSet` theo từng nhóm hàng. Commit, rollback hoặc thay đổi trạng thái transaction có thể làm cursor mất hiệu lực tùy *holdability* và driver.
+Some databases use **server-side cursors** to fetch a `ResultSet` in batches of rows. Committing, rolling back, or changing transaction state can invalidate the cursor depending on *holdability* and the driver.
 
-JDBC có các chế độ như `ResultSet.CLOSE_CURSORS_AT_COMMIT` và `ResultSet.HOLD_CURSORS_OVER_COMMIT`, nhưng khả năng hỗ trợ và hành vi thực tế khác nhau. Những chế độ này không phải giấy phép để giữ một `InputStream`/`Reader` và tiếp tục đọc tùy ý sau khi transaction kết thúc.
+JDBC defines modes such as `ResultSet.CLOSE_CURSORS_AT_COMMIT` and `ResultSet.HOLD_CURSORS_OVER_COMMIT`, though support and actual behavior vary. Those modes are not a license to hold an `InputStream`/`Reader` and read from it arbitrarily after the transaction ends.
 
-**Nguyên tắc an toàn:** hoàn thành việc tiêu thụ stream và đóng `ResultSet` trước khi kết thúc transaction liên quan, trừ khi bạn có hợp đồng cụ thể và kiểm thử đầy đủ cho driver/database đang dùng.
+**Safe principle:** finish consuming streams and close the `ResultSet` before ending the associated transaction, unless you have a specific contract and thorough tests for the driver/database in use.
 
-## 4. Ví dụ đầy đủ: sao chép dữ liệu nhị phân ra tệp
+## 4. Complete Example: Copying Binary Data to a File
 
-Đây là tình huống phổ biến: đọc cột `payload` chứa nội dung nhị phân và ghi ra đĩa **theo từng khối**, không tạo một `byte[]` chứa toàn bộ tệp.
+This is a common scenario: reading a `payload` column containing binary content and writing it to disk **in chunks**, without creating a `byte[]` holding the entire file.
 
-Ví dụ sử dụng bảng `attachments` nói trên, JDBC `DataSource` đã cấu hình và Java 15+ (vì sử dụng text block):
+The example uses the `attachments` table above, a configured JDBC `DataSource`, and Java 15+ (since it uses text blocks):
 
 ```java
 import java.io.IOException;
@@ -268,7 +268,7 @@ public final class AttachmentDownloader {
                     return false;
                 }
 
-                // Đọc metadata TRƯỚC khi mở stream.
+                // Read metadata BEFORE opening the stream.
                 String fileName = rows.getString("file_name");
                 String contentType = rows.getString("content_type");
 
@@ -276,16 +276,16 @@ public final class AttachmentDownloader {
                              rows.getBinaryStream("payload")) {
 
                     if (input == null) {
-                        return false; // Cột payload chứa SQL NULL.
+                        return false; // payload column contains SQL NULL.
                     }
 
-                    // Files.copy đọc theo luồng, không đóng input thay ta.
-                    // target phải là đường dẫn do ứng dụng đã kiểm soát.
+                    // Files.copy streams data; it does not close input for us.
+                    // target must be an application-controlled path.
                     Files.copy(input, target);
                 }
 
                 System.out.println(
-                        "Đã tải: " + fileName + ", type=" + contentType);
+                        "Downloaded: " + fileName + ", type=" + contentType);
                 return true;
             }
         }
@@ -293,42 +293,42 @@ public final class AttachmentDownloader {
 }
 ```
 
-Ghi chú: text block `"""` yêu cầu Java 15+; thay bằng chuỗi thường nếu dự án dùng Java 11. Ví dụ chỉ minh họa cách đọc, không khai báo một API HTTP hoặc hệ thống lưu trữ tệp hoàn chỉnh.
+Note: `"""` text blocks require Java 15+; replace with a regular string if the project uses Java 11. This example illustrates reading only, not a complete HTTP API or file-storage system.
 
-**Vòng đời được bảo đảm bởi cấu trúc khối:**
+**Lifetime guaranteed by block structure:**
 
-1. `Connection` được mượn trước, `PreparedStatement` được tạo tiếp.
-2. `ResultSet` còn mở và con trỏ đang đứng ở hàng cần đọc.
-3. Các cột `file_name` và `content_type` được đọc **trước** `payload`.
-4. `InputStream` được mở, `Files.copy` đọc đến EOF, rồi `InputStream.close()` được gọi.
-5. `ResultSet`, `PreparedStatement`, `Connection` lần lượt đóng khi ra khỏi các khối.
-6. Nếu `DataSource` có connection pool, `Connection.close()` thường trả handle được mượn về pool.
+1. `Connection` is borrowed first, then `PreparedStatement` is created.
+2. `ResultSet` is open and the cursor stands on the row to read.
+3. `file_name` and `content_type` columns are read **before** `payload`.
+4. `InputStream` is opened, `Files.copy` reads until EOF, and then `InputStream.close()` is called.
+5. `ResultSet`, `PreparedStatement`, and `Connection` close in turn upon exiting their blocks.
+6. If `DataSource` uses a connection pool, `Connection.close()` typically returns the borrowed handle to the pool.
 
-`Files.copy(input, target)` ném `FileAlreadyExistsException` khi đích đã tồn tại (nếu không truyền lựa chọn thay thế). Đó là hành vi hợp lý nếu cần tránh ghi đè nhầm. Không dùng trực tiếp `file_name` do người dùng cung cấp để tạo đường dẫn: tên tệp có thể chứa `../` hoặc ký tự đặc biệt. Hãy lưu vào thư mục do ứng dụng kiểm soát và xây tên đích theo ID hoặc quy tắc kiểm tra chặt chẽ.
+`Files.copy(input, target)` throws `FileAlreadyExistsException` if the target already exists (unless replace options are passed). That is sensible behavior when preventing accidental overwrites. Never use a user-supplied `file_name` directly to build a path: filenames can contain `../` or special characters. Save into an application-controlled directory and construct the target name from an ID or strict validation rules.
 
-### Khi nào bài toán cần tệp tạm?
+### When Does the Problem Need a Temporary File?
 
-Nếu có lỗi mạng hoặc lỗi đọc giữa chừng, `Files.copy` có thể để lại **tệp đích chỉ có một phần nội dung**. Với dữ liệu quan trọng, nên ghi vào tệp tạm, chỉ công bố tệp chính sau khi sao chép thành công và dọn tệp tạm khi thất bại.
+If a network or read error occurs partway through, `Files.copy` may leave **a destination file with only partial content**. For important data, write to a temporary file, publish the final file only after copying succeeds, and clean up the temporary file on failure.
 
-Mô hình:
+Pattern:
 
 ```text
-ResultSet còn mở
+ResultSet still open
     -> getBinaryStream
-    -> ghi vào temporary file
-    -> đóng InputStream
-    -> đóng ResultSet/Statement
-    -> nếu đủ dữ liệu và xác minh thành công:
-       đổi tên/move tệp tạm thành tệp đích
-    -> nếu lỗi:
-       xóa tệp tạm, báo lỗi
+    -> write to temporary file
+    -> close InputStream
+    -> close ResultSet/Statement
+    -> if data is complete and verified:
+       rename/move temporary file to target file
+    -> on error:
+       delete temporary file, report error
 ```
 
-Nếu cần thay thế tệp một cách nguyên tử, có thể cân nhắc `Files.move` với `StandardCopyOption.ATOMIC_MOVE` trên cùng filesystem **khi filesystem hỗ trợ**. Không mặc định mọi hệ tệp đều hỗ trợ atomic move; cũng cần cân nhắc quyền tệp, dung lượng đĩa, checksum và chính sách tránh ghi đè.
+If atomic file replacement is needed, consider `Files.move` with `StandardCopyOption.ATOMIC_MOVE` on the same filesystem **when the filesystem supports it**. Do not assume every filesystem supports atomic moves; also account for file permissions, disk space, checksums, and overwrite policies.
 
-## 5. Đọc nhiều hàng có BLOB: chỉ chuyển hàng sau khi hoàn tất stream
+## 5. Reading Multiple Rows with BLOBs: Advance Rows Only After Finishing the Stream
 
-Với truy vấn trả về nhiều bản ghi, hãy đặt khối `try-with-resources` của stream **bên trong từng lần `rs.next()`**.
+For queries returning multiple records, place the stream's `try-with-resources` block **inside each `rs.next()` iteration**.
 
 ```java
 import java.io.IOException;
@@ -354,7 +354,7 @@ public final class AttachmentBatchExport {
              ResultSet rows = statement.executeQuery()) {
 
             while (rows.next()) {
-                long id = rows.getLong("id"); // Getter metadata trước.
+                long id = rows.getLong("id"); // Read metadata first.
                 Path target = outputDirectory.resolve(
                         "attachment-" + id + ".bin");
 
@@ -374,37 +374,37 @@ public final class AttachmentBatchExport {
                         }
                     }
                 }
-                // Đã đóng stream của hàng hiện tại trước rs.next() tiếp.
+                // Current row's stream is closed before the next rs.next().
             }
         }
     }
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `Connection` do caller truyền vào, nên **caller sở hữu việc đóng** kết nối.
-- `PreparedStatement` và `ResultSet` được tạo trong phương thức nên phương thức đóng chúng.
-- `InputStream` và `OutputStream` được đóng trước khi con trỏ chuyển hàng.
-- Khi sử dụng `newOutputStream`, ứng dụng cần có chính sách xử lý tệp đã tồn tại, quyền ghi, lỗi từng bản ghi và việc dọn tệp khi xuất thất bại.
+- `Connection` is passed in by the caller, so **the caller owns closing** the connection.
+- `PreparedStatement` and `ResultSet` are created inside the method, so the method closes them.
+- `InputStream` and `OutputStream` are closed before the cursor moves to the next row.
+- When using `newOutputStream`, the application needs policies for existing files, write permissions, per-record errors, and cleaning up files on failed exports.
 
-Đoạn mã sử dụng ID kiểu số để xây tên tệp, tránh dùng tên tệp chưa kiểm soát từ database. Nó không tự tạo `outputDirectory`: thư mục phải tồn tại và do ứng dụng cho phép ghi.
+The code uses numeric IDs to build filenames, avoiding untrusted filenames from the database. It does not create `outputDirectory` itself: the directory must already exist and be writable by the application.
 
-### Vì sao cần dùng số byte thực tế?
+### Why Must You Use the Actual Byte Count?
 
-Trong vòng đọc:
+In the read loop:
 
 ```java
 int count = input.read(buffer);
 ```
 
-`count` có thể nhỏ hơn kích thước buffer. Khi ghi dữ liệu, phải gọi `output.write(buffer, 0, count)`, không phải luôn ghi toàn bộ `buffer`. Nếu ghi cả buffer khi lượt đọc cuối chỉ có vài byte hợp lệ, đầu ra sẽ có byte dư và tệp có thể bị hỏng.
+`count` can be smaller than the buffer size. When writing data, you must call `output.write(buffer, 0, count)`, not always write the entire `buffer`. Writing the whole buffer when the final read returned only a few valid bytes introduces trailing garbage bytes and can corrupt the file.
 
-Nên đọc cho đến khi `read()` trả về `-1` (EOF); **không sử dụng `available()` làm kích thước toàn bộ dữ liệu**. `InputStream.available()` chỉ ước lượng số byte có thể đọc ngay mà không bị chặn, không phải độ dài BLOB.
+Read until `read()` returns `-1` (EOF); **do not use `available()` as the total data size**. `InputStream.available()` only estimates how many bytes can be read immediately without blocking, not the BLOB's length.
 
-## 6. Đọc dữ liệu ký tự lớn bằng `getCharacterStream()`
+## 6. Reading Large Character Data with `getCharacterStream()`
 
-Cột văn bản dài có thể được đọc dưới dạng `Reader` thay vì tạo một `String` lớn:
+Long text columns can be read as a `Reader` instead of allocating a large `String`:
 
 ```java
 import java.io.IOException;
@@ -457,7 +457,7 @@ public final class DocumentExporter {
                     }
                 }
 
-                System.out.println("Đã xuất văn bản: " + title);
+                System.out.println("Exported document: " + title);
                 return true;
             }
         }
@@ -465,33 +465,33 @@ public final class DocumentExporter {
 }
 ```
 
-Giả định có bảng `documents(id, title, body)`, trong đó `body` là cột văn bản dài mà driver hỗ trợ `getCharacterStream()`.
+Assume a `documents(id, title, body)` table where `body` is a long text column supporting `getCharacterStream()` in the driver.
 
-`Reader` trả về **ký tự**, không phải byte thô. `Files.newBufferedWriter(..., UTF_8)` biến ký tự thành byte UTF-8 ở tệp đích, giúp giữ nội dung tiếng Việt và ký tự Unicode mà không phải tự đoán byte encoding của cột nguồn.
+`Reader` returns **characters**, not raw bytes. `Files.newBufferedWriter(..., UTF_8)` encodes characters into UTF-8 bytes in the destination file, preserving Vietnamese text and Unicode characters without guessing the source column's byte encoding.
 
-Không chọn `getAsciiStream()` cho nội dung có dấu hoặc Unicode trừ khi đã xác định rõ yêu cầu mã hóa và hỗ trợ của driver. Với nội dung nhị phân, dùng `getBinaryStream()` và `OutputStream` thay vì xử lý như text.
+Do not pick `getAsciiStream()` for accented or Unicode content unless encoding requirements and driver support have been explicitly verified. For binary content, use `getBinaryStream()` and `OutputStream` rather than treating it as text.
 
-### SQL `NULL` và nội dung rỗng
+### SQL `NULL` and Empty Content
 
-- Nếu cột `body` chứa SQL `NULL`, `getCharacterStream("body")` có thể trả về `null`.
-- Nếu cột là chuỗi rỗng hợp lệ, `Reader` có thể được tạo nhưng ngay lần `read()` đầu trả về `-1`.
-- Nếu truy vấn không có hàng, `rs.next()` trả về `false`.
+- If `body` contains SQL `NULL`, `getCharacterStream("body")` may return `null`.
+- If the column is a valid empty string, a `Reader` may be returned whose very first `read()` returns `-1`.
+- If the query returns no rows, `rs.next()` returns `false`.
 
-Ba tình huống này khác nhau về mặt nghiệp vụ; ứng dụng nên quyết định rõ có tạo tệp rỗng, bỏ qua hay báo thiếu dữ liệu.
+These three cases differ in business meaning; the application should clearly decide whether to create an empty file, skip it, or report missing data.
 
-## 7. Phân biệt `getBinaryStream()`, `getBlob()` và `getBytes()`
+## 7. Comparing `getBinaryStream()`, `getBlob()`, and `getBytes()`
 
-Đây là ba cách thường dùng khi đọc dữ liệu nhị phân:
+These are three common ways to read binary data:
 
-| Cách đọc | Dữ liệu nhận được | Hệ quả cần quan tâm |
+| Read method | Data received | Consequences to consider |
 | --- | --- | --- |
-| `rs.getBytes("payload")` | `byte[]` độc lập với ResultSet sau khi đã nhận. | Có thể tiêu tốn bộ nhớ lớn; không phù hợp với BLOB lớn chưa giới hạn. |
-| `rs.getBinaryStream("payload")` | `InputStream`. | Phải tiêu thụ khi row/result set/connection còn hợp lệ; đóng stream đúng lúc. |
-| `rs.getBlob("payload")` | `Blob`. | Có thể là locator hoặc dữ liệu đã vật hóa; quản lý `InputStream` và `Blob.free()`. |
+| `rs.getBytes("payload")` | `byte[]` independent of ResultSet once received. | Can consume large memory; unsuitable for unbounded large BLOBs. |
+| `rs.getBinaryStream("payload")` | `InputStream`. | Must be consumed while row/result set/connection are valid; close stream promptly. |
+| `rs.getBlob("payload")` | `Blob`. | May be a locator or materialized data; manage `InputStream` and `Blob.free()`. |
 
-`Blob` là giao diện JDBC có các phương thức như `length()`, `getBinaryStream()`, `getBytes(position, length)` và `free()`. Một số driver dùng locator BLOB phía server, nên dữ liệu vẫn cần phiên hoặc transaction còn hiệu lực; driver khác có thể vật hóa dữ liệu vào bộ nhớ.
+`Blob` is a JDBC interface offering methods like `length()`, `getBinaryStream()`, `getBytes(position, length)`, and `free()`. Some drivers use server-side BLOB locators, so data still requires an active session or transaction; others may materialize the payload into memory.
 
-### Ví dụ dùng `Blob` đúng vòng đời
+### Example Using `Blob` with Proper Lifecycle
 
 ```java
 import java.io.InputStream;
@@ -513,22 +513,22 @@ if (blob != null) {
 }
 ```
 
-Đây là **một đoạn mã trong phạm vi `ResultSet` đang mở**; giả định biến `rs` và `target` đã có, phương thức gọi khai báo hoặc xử lý `SQLException`, `IOException`. `Blob` **không tự động tham gia `try-with-resources`** như một `InputStream`; cần gọi `free()` khi đã xong, theo khả năng hỗ trợ của JDBC driver. Với `Clob`, cơ chế tương tự là `getCharacterStream()` và `Clob.free()`.
+This is **a snippet inside an open `ResultSet` scope**; it assumes `rs` and `target` exist, and the enclosing method declares or handles `SQLException` and `IOException`. `Blob` **does not participate in `try-with-resources` automatically** like an `InputStream`; you must call `free()` when done, as supported by the JDBC driver. For `Clob`, the analogous mechanism is `getCharacterStream()` and `Clob.free()`.
 
-Sau `free()`, không tiếp tục dùng `Blob`/`Clob` đó. Đừng lưu một `Blob` locator trong DTO để đọc sau khi connection đã đóng rồi giả định luôn hoạt động.
+After `free()`, do not continue using that `Blob`/`Clob`. Never store a `Blob` locator in a DTO to read after the connection closes and assume it will always work.
 
-### Khi nên materialize thành dữ liệu độc lập
+### When Should You Materialize into Independent Data?
 
-Nếu cần truyền dữ liệu ra khỏi ranh giới JDBC mà nội dung **nhỏ và đã có giới hạn rõ ràng**, có thể đọc toàn bộ vào `byte[]` hoặc `String` **trước khi đóng `ResultSet`**. Lúc đó DTO/giá trị Java không còn phụ thuộc vào luồng của driver.
+If you need to pass data across a JDBC boundary and the payload is **small with a clearly bounded size**, you can read it fully into a `byte[]` or `String` **before closing `ResultSet`**. The DTO or Java value then no longer depends on driver streams.
 
-Ngược lại, với tệp vài trăm MB hoặc hàng GB, vật hóa toàn bộ có thể làm ứng dụng hết bộ nhớ. Khi cần dữ liệu sống lâu hơn `ResultSet`, hãy **copy stream sang một nơi do ứng dụng sở hữu**, chẳng hạn tệp tạm hoặc object storage, rồi chuyển đường dẫn/identifier của bản sao đó cho lớp khác.
+Conversely, for files of hundreds of MB or several GB, materializing everything can exhaust application memory. When data must outlive the `ResultSet`, **copy the stream to an application-owned destination**, such as a temporary file or object storage, and pass the path or identifier of that copy to other layers.
 
-## 8. Anti-pattern: trả về stream đã mất nguồn dữ liệu
+## 8. Anti-Pattern: Returning a Stream Whose Data Source Is Gone
 
-Một lỗi phổ biến là repository mở kết nối trong `try-with-resources` rồi **trả thẳng stream** cho caller:
+A common mistake is opening a connection in `try-with-resources` inside a repository and **returning the stream directly** to the caller:
 
 ```java
-// KHÔNG NÊN DÙNG: stream bị lệ thuộc vào tài nguyên đã đóng.
+// DO NOT USE: the stream depends on already-closed resources.
 public InputStream findPayload(DataSource dataSource, long id)
         throws SQLException {
 
@@ -545,15 +545,15 @@ public InputStream findPayload(DataSource dataSource, long id)
 
             return rs.getBinaryStream("payload");
         }
-    } // Đến đây ResultSet/Statement/Connection đã đóng.
+    } // ResultSet/Statement/Connection are closed here.
 }
 ```
 
-Phương thức có thể trả ra một đối tượng `InputStream`, nhưng **caller nhận được sau khi JDBC resources đã bị đóng**. Nếu driver cần tiếp tục đọc từ database, việc đọc về sau có thể thất bại.
+The method may return an `InputStream` object, but **the caller receives it after the JDBC resources have closed**. If the driver needs to continue reading from the database, subsequent reads may fail.
 
-### Cách sửa 1: tiêu thụ stream bên trong repository
+### Fix 1: Consume the Stream Inside the Repository
 
-Thiết kế API theo yêu cầu nghiệp vụ:
+Design the API around the business goal:
 
 ```java
 public boolean savePayload(
@@ -584,30 +584,30 @@ public boolean savePayload(
 }
 ```
 
-Phương thức hoàn thành việc ghi trước khi đóng `Connection`. Bên ngoài chỉ nhận thông tin rằng thao tác đã lưu hay chưa, không nhận một stream có lifetime khó xác định.
+The method completes writing before closing `Connection`. Callers simply receive whether the save succeeded, not a stream with an indeterminate lifetime.
 
-### Cách sửa 2: callback đồng bộ với ranh giới sở hữu rõ ràng
+### Fix 2: Synchronous Callback with Explicit Ownership Boundaries
 
-Một API có thể cho caller **xử lý stream ngay khi repository còn giữ kết nối mở**, ví dụ callback được gọi đồng bộ trong khối `try`. Khi callback kết thúc, repository mới đóng các tài nguyên.
+An API can let the caller **process the stream while the repository keeps the connection open**, such as a callback invoked synchronously inside the `try` block. Once the callback finishes, the repository closes the resources.
 
-Hợp đồng phải ghi rõ:
+The contract must state clearly:
 
-- Callback **không giữ lại** `InputStream`/`Reader` để đọc sau.
-- Callback không gửi stream sang thread nền hay future bất đồng bộ rồi trả về sớm.
-- Ngoại lệ từ callback phải được xử lý/truyền tiếp, và resource luôn được đóng.
-- Việc đọc cần có timeout, giới hạn dung lượng và chính sách hủy nếu caller ngừng tiêu thụ.
+- The callback **must not retain** the `InputStream`/`Reader` to read later.
+- The callback must not hand the stream off to a background thread or async future and return early.
+- Exceptions from the callback must be handled/propagated, and resources must always be closed.
+- Reading needs timeouts, size limits, and a cancellation policy if the caller stops consuming.
 
-Nếu API của framework yêu cầu streaming response bất đồng bộ, **không được đóng JDBC connection trước khi quá trình truyền thực sự hoàn tất**. Điều đó cần thiết kế ownership khác, theo cơ chế streaming của framework; không thể chỉ dùng một khối `try-with-resources` kết thúc ngay khi trả về response wrapper.
+If a framework API requires an asynchronous streaming response, **do not close the JDBC connection before transfer actually completes**. That requires a different ownership design following the framework's streaming model; you cannot simply wrap it in a `try-with-resources` block that exits as soon as a response wrapper is returned.
 
-## 9. Mối liên hệ giữa fetch size, cursor và thời gian giữ kết nối
+## 9. Relationship Between Fetch Size, Cursors, and Connection Hold Time
 
-Đọc luồng từ một cột BLOB/CLOB và **fetch nhiều hàng của `ResultSet` theo từng nhóm** là hai khái niệm liên quan nhưng **không đồng nhất**:
+Streaming from a BLOB/CLOB column and **fetching multiple `ResultSet` rows in batches** are related concepts, yet **not the same**:
 
-- `getBinaryStream()`/`getCharacterStream()` là API đọc **giá trị một cột** qua luồng.
-- `setFetchSize(n)` là **gợi ý** cho driver về số hàng có thể tải mỗi lần khi duyệt `ResultSet`; không đảm bảo database chỉ giữ đúng n hàng trong RAM.
-- Cursor phía server có thể giúp tránh tải toàn bộ `ResultSet` vào bộ nhớ, nhưng khả năng kích hoạt phụ thuộc driver, loại result set, cấu hình kết nối và transaction.
+- `getBinaryStream()`/`getCharacterStream()` is an API for reading **a single column's value** as a stream.
+- `setFetchSize(n)` is a **hint** to the driver on how many rows to fetch per round-trip while iterating `ResultSet`; it does not guarantee the database or driver keeps only n rows in RAM.
+- Server-side cursors can help avoid loading the entire `ResultSet` into memory, but enabling them depends on the driver, result set type, connection settings, and transaction.
 
-Ví dụ cấu trúc xử lý từng hàng:
+Example structure for row-by-row processing:
 
 ```java
 String sql = "SELECT id, payload FROM attachments ORDER BY id";
@@ -625,7 +625,7 @@ try (PreparedStatement ps = connection.prepareStatement(
 
             try (InputStream stream = rs.getBinaryStream("payload")) {
                 if (stream != null) {
-                    // Tiêu thụ toàn bộ dữ liệu của id trước rs.next() tiếp.
+                    // Consume all data for id before the next rs.next().
                 }
             }
         }
@@ -633,28 +633,28 @@ try (PreparedStatement ps = connection.prepareStatement(
 }
 ```
 
-Ví dụ cần `import java.sql.ResultSet;`, `import java.io.InputStream;`. Lời gọi `setFetchSize(100)` **không đảm bảo** mỗi tệp được chia thành khối 100 byte hoặc chỉ có 100 hàng trong bộ nhớ; ý nghĩa của nó là gợi ý về fetch **hàng**.
+The example needs `import java.sql.ResultSet;` and `import java.io.InputStream;`. Calling `setFetchSize(100)` **does not mean** each file is split into 100-byte chunks or only 100 rows exist in memory; it is a hint for fetching **rows**.
 
-Với PostgreSQL JDBC, hành vi dùng cursor để fetch nhiều đợt phụ thuộc các điều kiện như chế độ auto-commit và result set phù hợp. Những điều kiện này phải được kiểm tra theo phiên bản driver thực tế; không thể áp dụng một mẫu cấu hình chung cho PostgreSQL, MySQL, Oracle và SQL Server.
+With PostgreSQL JDBC, cursor-based batched fetching depends on conditions such as auto-commit mode and a compatible result set type. Those conditions must be verified for the actual driver version; you cannot apply one universal configuration pattern across PostgreSQL, MySQL, Oracle, and SQL Server.
 
-### Stream lâu có thể làm cạn connection pool
+### Long Streams Can Exhaust the Connection Pool
 
-Khi một request mượn `Connection` và đọc BLOB lớn trong nhiều giây hoặc phút, connection đó có thể tiếp tục bị giữ cho đến khi stream được tiêu thụ và các tài nguyên JDBC đóng xong. Một pool có 10 connection sẽ không thể phục vụ tùy ý nhiều request streaming chậm đồng thời.
+When a request borrows a `Connection` and reads a large BLOB over several seconds or minutes, that connection may remain held until the stream is consumed and the JDBC resources close. A pool of 10 connections cannot simultaneously serve arbitrarily many slow streaming requests.
 
-Không giữ connection mở trong lúc thực hiện các công việc không liên quan như xử lý ảnh CPU nặng hoặc gọi HTTP API khác nếu có thể tách các công việc đó khỏi thời điểm truy cập dữ liệu. Tuy nhiên, **không được đóng connection quá sớm khi stream vẫn cần nó**.
+Avoid keeping a connection open while doing unrelated work like CPU-heavy image processing or calling external HTTP APIs if those steps can be separated from data access. However, **never close the connection prematurely while the stream still needs it**.
 
-Nếu lưu lượng tải tệp lớn, cân nhắc tách BLOB sang object storage hoặc một thiết kế staging/caching phù hợp; JDBC vẫn có thể lưu metadata trong cơ sở dữ liệu. Đây là quyết định kiến trúc phụ thuộc yêu cầu nhất quán, bảo mật và lưu lượng.
+If file download traffic is high, consider offloading BLOBs to object storage or a suitable staging/caching design while keeping metadata in the database via JDBC. This is an architectural decision driven by consistency, security, and throughput requirements.
 
-## 10. Transaction và holdability khi streaming
+## 10. Transactions and Holdability During Streaming
 
-Với một `ResultSet` đang được duyệt bằng cursor, thời gian tồn tại của cursor có thể gắn với transaction. Java định nghĩa hai hằng:
+For a `ResultSet` traversed via a cursor, the cursor's lifetime may be tied to the transaction. Java defines two constants:
 
-- `ResultSet.CLOSE_CURSORS_AT_COMMIT`: đóng cursor khi commit.
-- `ResultSet.HOLD_CURSORS_OVER_COMMIT`: có thể giữ cursor qua commit khi driver/database hỗ trợ.
+- `ResultSet.CLOSE_CURSORS_AT_COMMIT`: closes cursors on commit.
+- `ResultSet.HOLD_CURSORS_OVER_COMMIT`: may keep cursors open across commit when supported by the driver/database.
 
-Có thể kiểm tra khả năng hỗ trợ qua `DatabaseMetaData.supportsResultSetHoldability(...)` và cấu hình nếu có hợp đồng rõ ràng. Nhưng giữ cursor qua commit **không nhất thiết bảo đảm mọi stream đã lấy từ một cột còn đọc được sau commit**.
+Support can be checked via `DatabaseMetaData.supportsResultSetHoldability(...)` and configured when an explicit contract exists. However, holding a cursor across commit **does not necessarily guarantee every column stream already obtained remains readable after commit**.
 
-### Mẫu an toàn khi cần transaction để duyệt cursor
+### Safe Pattern When a Transaction Is Required for Cursor Iteration
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
@@ -688,7 +688,7 @@ try (Connection connection = dataSource.getConnection()) {
             }
         }
 
-        // Commit sau khi đã đọc/đóng các stream và result set.
+        // Commit after reading and closing streams and the result set.
         connection.commit();
     } catch (SQLException | IOException error) {
         try {
@@ -701,99 +701,99 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ```
 
-Đoạn mã đọc hết stream để **đếm byte**, không lưu nội dung; trong ứng dụng thật cần ghi phần dữ liệu đọc được vào đích phù hợp khi nghiệp vụ yêu cầu. Lời gọi `input.read(buffer)` có thể ném `IOException`, do đó nhánh `catch (SQLException | IOException)` có ý nghĩa và cả hai loại lỗi đều dẫn đến cố gắng rollback.
+The snippet reads the entire stream to **count bytes** without storing content; in a real application, write the read data to an appropriate target when business logic requires it. Calling `input.read(buffer)` can throw `IOException`, so `catch (SQLException | IOException)` makes sense and both error types trigger a rollback attempt.
 
-Điểm chính là kết thúc việc đọc **trước** `commit()` và không mặc định `close()` tự xử lý transaction đúng ý. Nếu rollback/commit thất bại do lỗi mạng, trạng thái transaction có thể không chắc chắn; cần đánh giá theo nghiệp vụ.
+The key point is finishing all reads **before** `commit()` and not assuming `close()` automatically handles the transaction as intended. If rollback or commit fails due to a network error, transaction state may be uncertain and must be evaluated per business rules.
 
-## 11. Xử lý `IOException`, `SQLException` và kết quả xuất không hoàn chỉnh
+## 11. Handling `IOException`, `SQLException`, and Partial Exports
 
-Đọc theo luồng nối **hai vùng lỗi**:
+Streaming spans **two failure domains**:
 
-1. **JDBC:** mở connection, thực thi SQL, chuyển con trỏ, tạo stream có thể ném `SQLException`.
-2. **I/O:** `InputStream.read()`, `Reader.read()`, `OutputStream.write()`, `Files.copy()` có thể ném `IOException`.
+1. **JDBC:** opening a connection, executing SQL, moving the cursor, and obtaining the stream can throw `SQLException`.
+2. **I/O:** `InputStream.read()`, `Reader.read()`, `OutputStream.write()`, and `Files.copy()` can throw `IOException`.
 
-Một phương thức xuất dữ liệu nên khai báo hoặc xử lý **cả hai** ngoại lệ:
+An export method should declare or handle **both** exceptions:
 
 ```java
 public boolean exportOne(long id, Path target)
         throws SQLException, IOException {
-    // Truy vấn, mở stream và ghi tệp trong các khối try-with-resources.
+    // Query, open stream, and write file inside try-with-resources blocks.
     return true;
 }
 ```
 
-`try-with-resources` sẽ gọi `close()` kể cả khi xử lý gặp lỗi. Nếu body phát sinh ngoại lệ rồi `close()` cũng lỗi, Java thường giữ lỗi khi đóng trong danh sách **suppressed exceptions** của lỗi chính.
+`try-with-resources` calls `close()` even when an error occurs during processing. If the body throws an exception and `close()` also throws, Java records the closing error in the primary exception's **suppressed exceptions** list.
 
-Ví dụ ghi nhận:
+Logging example:
 
 ```java
 try {
     downloader.download(id, target);
 } catch (SQLException | IOException error) {
-    System.err.println("Không xuất được dữ liệu: "
+    System.err.println("Failed to export data: "
             + error.getClass().getSimpleName());
 
     for (Throwable suppressed : error.getSuppressed()) {
-        System.err.println("Lỗi bổ sung khi đóng: "
+        System.err.println("Additional error while closing: "
                 + suppressed.getClass().getSimpleName());
     }
 }
 ```
 
-Không ghi mật khẩu, JDBC URL có secret hoặc dữ liệu nhạy cảm vào log công khai. Với `SQLException`, có thể xem `getSQLState()`, `getErrorCode()` và `getNextException()` để chẩn đoán theo database.
+Do not write passwords, JDBC URLs with secrets, or sensitive data into public logs. For `SQLException`, inspect `getSQLState()`, `getErrorCode()`, and `getNextException()` for database diagnostics.
 
-### Đọc được một phần không đồng nghĩa “đã xuất thành công”
+### A Partial Read Does Not Mean "Export Succeeded"
 
-Nếu stream bị cắt giữa chừng, ứng dụng có thể đã ghi vài MB trước khi gặp lỗi. Đừng coi tệp hoặc HTTP response đó là dữ liệu hoàn chỉnh.
+If a stream cuts off mid-transfer, the application may already have written several megabytes before failing. Never treat that file or HTTP response as complete data.
 
-Tùy nghiệp vụ, cần:
+Depending on business logic, you should:
 
-- Ghi staging file trước, chỉ công bố khi đọc và kiểm tra xong.
-- Kiểm tra byte count/chunk count hoặc checksum nếu có thông tin đáng tin cậy.
-- Hủy tệp tạm hoặc đánh dấu bản xuất thất bại khi có lỗi.
-- Không tự động retry một phần tải mà không xác định được cách tiếp tục, vì rất dễ trùng byte hoặc trộn các phiên bản dữ liệu.
-- Khi phát nội dung qua HTTP, phản hồi có thể đã gửi header và một phần body: cách báo lỗi lúc đó phụ thuộc giao thức và framework.
+- Write to a staging file first, publishing only after reading and validation finish.
+- Check byte counts, chunk counts, or checksums when reliable metadata exists.
+- Delete temporary files or mark the export as failed on error.
+- Never automatically retry a partial download without a defined resume protocol, as doing so easily duplicates bytes or mixes data versions.
+- When streaming over HTTP, headers and part of the body may already have been sent: how to signal errors then depends on the protocol and framework.
 
-Nếu có transaction ghi dữ liệu hoặc hiệu ứng phụ liên quan, việc hoàn tất I/O không tự động chứng minh transaction đã commit.
+If there is a write transaction or related side effect, completing I/O does not automatically prove the transaction committed.
 
-## 12. Các nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-| Nhầm lẫn | Điều đúng cần nhớ |
+| Misconception | Correct fact to remember |
 | --- | --- |
-| “Đã nhận `InputStream` nên nó độc lập với JDBC.” | Stream có thể phụ thuộc vào hàng hiện tại và các tài nguyên JDBC còn mở. |
-| “Có thể `rs.next()` rồi đọc nốt stream của hàng trước.” | Không an toàn; việc chuyển hàng có thể đóng stream của hàng trước. |
-| “Gọi `rs.getString()` sau `getBinaryStream()` không ảnh hưởng gì.” | Getter tiếp theo có thể tự đóng stream hiện tại theo hợp đồng JDBC. |
-| “Đóng `ResultSet` rồi trả stream ra ngoài repository là được.” | Không nên; caller có thể nhận stream đã mất nguồn dữ liệu. |
-| “`getBytes()` và `getBinaryStream()` giống nhau về bộ nhớ.” | `getBytes()` tạo mảng dữ liệu; streaming cho phép tiêu thụ theo từng phần nhưng còn phụ thuộc driver. |
-| “`setFetchSize(100)` đọc BLOB theo khối 100 byte.” | Fetch size gợi ý số **hàng**, không phải kích thước byte của BLOB. |
-| “Chỉ cần đóng `InputStream`, không cần đóng JDBC.” | Cần đóng stream, `ResultSet`, statement và connection theo ownership. |
-| “Đọc stream hết rồi connection pool tự trả connection ngay.” | Chỉ khi application gọi `close()`/giải phóng handle theo hợp đồng pool. |
-| “Có thể luôn dùng `getAsciiStream()` cho văn bản tiếng Việt.” | ASCII không phù hợp cho đầy đủ ký tự Unicode; dùng `getCharacterStream()` khi cần dữ liệu ký tự. |
-| “`Files.copy()` bảo đảm đầu ra hoàn chỉnh dù có lỗi.” | Lỗi giữa chừng có thể để lại tệp không đầy đủ; cần staging/cleanup. |
-| “Đã bật `HOLD_CURSORS_OVER_COMMIT` thì mọi BLOB stream sống qua commit.” | Không được bảo đảm cho mọi driver, locator và stream; phải kiểm thử hỗ trợ thực tế. |
+| "Once I have an `InputStream`, it is independent of JDBC." | The stream may depend on the current row and still-open JDBC resources. |
+| "I can call `rs.next()` and finish reading the previous row's stream." | Unsafe; moving rows can close the previous row's stream. |
+| "Calling `rs.getString()` after `getBinaryStream()` has no effect." | A subsequent getter can automatically close the active stream per the JDBC contract. |
+| "Closing `ResultSet` and returning the stream from the repository is fine." | Avoid this; callers may receive a stream whose source is closed. |
+| "`getBytes()` and `getBinaryStream()` have identical memory profiles." | `getBytes()` allocates a byte array; streaming allows chunked consumption, though driver behavior varies. |
+| "`setFetchSize(100)` reads BLOBs in 100-byte chunks." | Fetch size hints the number of **rows**, not BLOB byte chunk sizes. |
+| "I only need to close `InputStream`, not JDBC objects." | Close stream, `ResultSet`, statement, and connection according to ownership. |
+| "Once the stream hits EOF, the connection pool immediately reclaims the connection." | Only once the application calls `close()` / releases the handle per pool contract. |
+| "`getAsciiStream()` can always be used for Vietnamese text." | ASCII cannot represent full Unicode characters; use `getCharacterStream()` for character data. |
+| "`Files.copy()` guarantees complete output even on error." | Mid-stream errors can leave partial files; use staging and cleanup. |
+| "Enabling `HOLD_CURSORS_OVER_COMMIT` lets every BLOB stream survive commit." | Not guaranteed across all drivers, locators, and streams; test actual support. |
 
-## 13. Checklist thiết kế API đọc dữ liệu lớn
+## 13. Checklist for Designing Large-Data Reading APIs
 
-Trước khi đưa tính năng streaming vào production, kiểm tra các câu hỏi:
+Before putting a streaming feature into production, check these questions:
 
-1. **Dữ liệu lớn đến mức nào?** Có giới hạn độ dài, dung lượng đĩa, network và bộ nhớ không?
-2. **Ai sở hữu connection?** Request, repository, service hay framework? Ai đóng và trả về pool?
-3. **Stream được đọc ở đâu?** Toàn bộ quá trình tiêu thụ có diễn ra **trước khi đóng `ResultSet`** không?
-4. **Có gọi getter sau khi mở stream?** Nếu có, hãy sắp xếp lại để đọc metadata trước.
-5. **Có đổi hàng hoặc thực thi statement mới khi stream chưa xong?** Nếu có, thiết kế lại.
-6. **Có giữ transaction/cursor cần thiết trong suốt thời gian đọc?** Quy tắc commit, holdability, driver như thế nào?
-7. **Có xử lý `NULL` và kết quả không có hàng?** Phân biệt với nội dung rỗng.
-8. **Có đóng cả tài nguyên JDBC và tài nguyên I/O?** Sử dụng `try-with-resources` theo đúng thứ tự.
-9. **Nếu đọc lỗi giữa chừng, tệp đích có bị hỏng/không đầy đủ không?** Có chiến lược dọn dẹp và thông báo lỗi không?
-10. **Nếu stream rất chậm, connection pool có bị cạn không?** Theo dõi active/idle/pending, timeout và lưu lượng đồng thời.
-11. **Đường dẫn/tên tệp có được kiểm soát?** Tránh path traversal, truy cập ngoài vùng được phép và ghi đè tệp quan trọng.
-12. **Đã kiểm thử trên database/driver thật chưa?** Streaming và fetch size có thể rất khác nhau giữa các triển khai.
+1. **How large is the data?** Are there length, disk space, network, and memory limits?
+2. **Who owns the connection?** Request, repository, service, or framework? Who closes and returns it to the pool?
+3. **Where is the stream read?** Does all consumption happen **before closing `ResultSet`**?
+4. **Is any getter called after opening the stream?** If so, reorder to read metadata first.
+5. **Do you advance rows or re-execute the statement before finishing the stream?** If so, redesign.
+6. **Are required transactions/cursors kept alive throughout reading?** What are the commit, holdability, and driver rules?
+7. **Are `NULL` and empty-result cases handled?** Distinguish them from empty content.
+8. **Are both JDBC and I/O resources closed?** Use `try-with-resources` in the proper order.
+9. **If reading fails mid-way, is the target file left corrupted/incomplete?** Is there a cleanup and error-reporting strategy?
+10. **If streams are very slow, can the connection pool run dry?** Monitor active/idle/pending counts, timeouts, and concurrent traffic.
+11. **Are paths/filenames controlled?** Prevent path traversal, writes outside allowed areas, and overwriting critical files.
+12. **Was it tested on the real database/driver?** Streaming and fetch size can differ dramatically across implementations.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-### Bài 1: Chỉ ra lỗi vòng đời
+### Exercise 1: Identify the Lifetime Bug
 
-Cho đoạn mã:
+Given the snippet:
 
 ```java
 InputStream input;
@@ -812,72 +812,72 @@ try (Connection connection = dataSource.getConnection();
 byte[] allBytes = input.readAllBytes();
 ```
 
-Hãy chỉ ra vì sao `input` không còn được bảo đảm hợp lệ ở dòng cuối. Viết lại để đọc hoặc sao chép trong khi `ResultSet` vẫn mở; kiểm tra cả trường hợp `rs.next() == false`.
+Explain why `input` is no longer guaranteed valid on the last line. Rewrite it to read or copy while `ResultSet` is still open; also handle `rs.next() == false`.
 
-### Bài 2: Thứ tự getter
+### Exercise 2: Getter Ordering
 
-Với hai cột `file_name` và `payload`, giải thích vì sao nên gọi `rs.getString("file_name")` **trước** `rs.getBinaryStream("payload")`. Sau đó đọc stream đến EOF và mới chuyển hàng.
+With two columns `file_name` and `payload`, explain why you should call `rs.getString("file_name")` **before** `rs.getBinaryStream("payload")`, then read the stream to EOF before moving rows.
 
-### Bài 3: Sao chép BLOB theo khối
+### Exercise 3: Chunked BLOB Copy
 
-Viết phương thức `exportAttachment(Connection, long, Path)` dùng `PreparedStatement`, `ResultSet`, `InputStream` và `OutputStream` với buffer 8192 byte. Bảo đảm:
+Write an `exportAttachment(Connection, long, Path)` method using `PreparedStatement`, `ResultSet`, `InputStream`, and `OutputStream` with an 8192-byte buffer. Ensure:
 
-- Không gọi `next()` trong khi stream chưa đọc xong.
-- Ghi đúng `count` byte của từng lần `read()`.
-- Đóng đủ các tài nguyên do phương thức sở hữu.
+- `next()` is not called before the stream finishes reading.
+- Exactly `count` bytes from each `read()` are written.
+- All resources owned by the method are properly closed.
 
-### Bài 4: CLOB và tiếng Việt
+### Exercise 4: CLOB and Vietnamese Text
 
-Tạo một bản ghi văn bản có ký tự tiếng Việt; đọc bằng `getCharacterStream()` và ghi ra UTF-8 với `Writer`. So sánh với việc lấy `String` bằng `getString()` khi dữ liệu lớn.
+Create a text record containing Vietnamese characters; read it with `getCharacterStream()` and write UTF-8 with a `Writer`. Compare this with reading a `String` via `getString()` when payloads are large.
 
-### Bài 5: SQL `NULL`
+### Exercise 5: SQL `NULL`
 
-Thử ba trường hợp: không có hàng, hàng có cột `payload IS NULL`, hàng có dữ liệu nhị phân rỗng. Viết kết quả ứng dụng mong đợi cho từng trường hợp.
+Test three cases: no rows, a row with `payload IS NULL`, and a row with empty binary data. Write down the expected application outcome for each case.
 
-### Bài 6: Stream bị ngắt giữa chừng
+### Exercise 6: Interrupted Stream
 
-Mô phỏng `IOException` sau khi đã ghi một phần tệp. Thiết kế phương án staging file và cleanup sao cho ứng dụng không công bố bản tải chưa hoàn chỉnh.
+Simulate an `IOException` after writing part of a file. Design a staging-file and cleanup approach so the application never publishes an incomplete download.
 
-### Bài 7: Fetch size và connection pool
+### Exercise 7: Fetch Size and Connection Pool
 
-Đo số lượng connection active trong khi tải nhiều BLOB lớn đồng thời từ database thử nghiệm. So sánh với việc sao chép nhanh vào tệp tạm rồi giải phóng connection trước khi phục vụ công việc khác. Giải thích các đánh đổi về độ trễ và dung lượng đĩa.
+Measure active connection counts while downloading multiple large BLOBs concurrently from a test database. Compare with quickly copying to a temporary file and releasing the connection before performing other work. Explain the latency and disk-space trade-offs.
 
-### Bài 8: Holdability
+### Exercise 8: Holdability
 
-Tìm hiểu khả năng `supportsResultSetHoldability()` của driver đang dùng, thử đóng/mở transaction khi đang duyệt `ResultSet` trong môi trường kiểm thử. Không dựa vào kết quả với một driver để suy ra mọi JDBC driver đều giống nhau.
+Inspect `supportsResultSetHoldability()` on your driver and test committing/opening transactions while iterating a `ResultSet` in a test environment. Do not generalize behavior observed on one driver to all JDBC drivers.
 
-## 15. Tự kiểm tra kiến thức
+## 15. Self-Check Knowledge
 
-**Hỏi:** Có nên trả `InputStream` từ một repository nếu repository đã đóng `ResultSet` trước khi return không?
+**Q:** Should a repository return an `InputStream` if the repository closes `ResultSet` before returning?
 
-**Đáp:** Không. Stream có thể phụ thuộc vào `ResultSet`/connection đã đóng; nên đọc hoặc sao chép trong phạm vi JDBC còn hiệu lực.
+**A:** No. The stream may depend on the closed `ResultSet`/connection; read or copy it within the valid JDBC scope.
 
-**Hỏi:** Khi nào nên gọi `ResultSet.next()` nếu đang đọc dữ liệu từ `getBinaryStream()`?
+**Q:** When should `ResultSet.next()` be called if reading data from `getBinaryStream()`?
 
-**Đáp:** Sau khi đã tiêu thụ và đóng stream của hàng hiện tại.
+**A:** After the current row's stream has been consumed and closed.
 
-**Hỏi:** `getBinaryStream()` có luôn giảm lượng dữ liệu mà driver giữ trong RAM xuống đúng một buffer 8 KB không?
+**Q:** Does `getBinaryStream()` always cap the memory held by the driver to an 8 KB buffer?
 
-**Đáp:** Không. Code có thể đọc với buffer 8 KB, nhưng driver và database có thể đệm trước dữ liệu theo cách riêng.
+**A:** No. Application code may read with an 8 KB buffer, while the driver and database may buffer data internally in their own ways.
 
-**Hỏi:** `getCharacterStream()` phù hợp hơn `getAsciiStream()` cho văn bản Unicode vì sao?
+**Q:** Why is `getCharacterStream()` better suited than `getAsciiStream()` for Unicode text?
 
-**Đáp:** Vì nó cung cấp `Reader` để làm việc với ký tự Java; không giới hạn nội dung ở bảng mã ASCII.
+**A:** Because it provides a `Reader` for working with Java characters, rather than restricting content to the ASCII encoding.
 
-**Hỏi:** Nếu `Files.copy()` ném `IOException` giữa chừng, có thể xem tệp đích là dữ liệu đã tải đầy đủ không?
+**Q:** If `Files.copy()` throws `IOException` mid-way, can the destination file be treated as a complete download?
 
-**Đáp:** Không. Cần đánh dấu lỗi và xử lý tệp chưa hoàn chỉnh; dùng staging file nếu cần tránh công bố bản xuất dở.
+**A:** No. Flag the error and handle the incomplete file; use a staging file to avoid publishing partial exports.
 
-**Hỏi:** `setFetchSize(100)` có nghĩa đọc 100 byte mỗi lần từ BLOB không?
+**Q:** Does `setFetchSize(100)` mean reading 100 bytes at a time from a BLOB?
 
-**Đáp:** Không. Đây là gợi ý về số hàng cần fetch cho `ResultSet`, không quy định kích thước byte của luồng.
+**A:** No. It is a hint for the number of rows to fetch for the `ResultSet`, not the byte chunk size of a stream.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **`InputStream`/`Reader` từ `ResultSet` có vòng đời phụ thuộc JDBC**; không coi chúng là dữ liệu độc lập sau khi đóng `ResultSet` hoặc `Connection`.
-- **Đọc metadata nhỏ trước**, sau đó mở và **tiêu thụ hết stream trước getter hoặc `next()` tiếp theo**.
-- Sử dụng **`try-with-resources` lồng nhau** để đóng stream, `ResultSet`, statement và connection theo thứ tự hợp lệ.
-- Đọc BLOB bằng `getBinaryStream()`/`InputStream`, đọc văn bản dài bằng `getCharacterStream()`/`Reader`; kiểm tra SQL `NULL`.
-- Không trả stream chưa đọc ra ngoài scope JDBC đã đóng; muốn dùng lâu hơn phải **sao chép sang tài nguyên do ứng dụng sở hữu** hoặc thiết kế callback/streaming response có ownership rõ ràng.
-- **Fetch size, cursor, transaction và connection pool** ảnh hưởng thời gian giữ tài nguyên, nhưng chi tiết phụ thuộc driver/database.
-- Đọc theo luồng có thể thất bại giữa chừng: xử lý cả **`SQLException` và `IOException`**, dọn dữ liệu xuất một phần và kiểm tra đầu ra khi cần.
+- **`InputStream`/`Reader` from `ResultSet` have a JDBC-dependent lifetime**; do not treat them as independent data after closing `ResultSet` or `Connection`.
+- **Read small metadata first**, then open and **consume the entire stream before the next getter or `next()`**.
+- Use **nested `try-with-resources`** to close stream, `ResultSet`, statement, and connection in the proper order.
+- Read BLOBs with `getBinaryStream()`/`InputStream` and long text with `getCharacterStream()`/`Reader`; check for SQL `NULL`.
+- Never return an unread stream outside a closed JDBC scope; if it must live longer, **copy it to an application-owned resource** or design a callback/streaming response with explicit ownership.
+- **Fetch size, cursors, transactions, and connection pools** affect resource hold times, with details depending on the driver and database.
+- Streaming can fail mid-transfer: handle both **`SQLException` and `IOException`**, clean up partial outputs, and validate results when needed.

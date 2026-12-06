@@ -1,79 +1,79 @@
-# Phát hiện rò rỉ kết nối, câu lệnh và tập kết quả trong JDBC
+# Detecting Connection, Statement, and ResultSet Leaks in JDBC
 
-## 1. Rò rỉ tài nguyên JDBC là gì?
+## 1. What Is a JDBC Resource Leak?
 
-JDBC (Java Database Connectivity) cung cấp API chuẩn của Java để truy cập cơ sở dữ liệu quan hệ. Mỗi yêu cầu SQL có thể sử dụng nhiều tài nguyên ở ứng dụng, driver JDBC và hệ quản trị cơ sở dữ liệu (DBMS): kết nối mạng, phiên làm việc, statement, cursor, bộ đệm dữ liệu hoặc trạng thái giao dịch.
+JDBC (Java Database Connectivity) provides Java's standard API for accessing relational databases. Each SQL request can use multiple resources across the application, JDBC driver, and database management system (DBMS): network connections, sessions, statements, cursors, data buffers, or transaction state.
 
-**Rò rỉ tài nguyên JDBC** xảy ra khi ứng dụng đã sử dụng xong một tài nguyên nhưng không đóng hoặc trả nó về đúng nơi quản lý. Những tài nguyên quan trọng nhất cần theo dõi là:
+A **JDBC resource leak** occurs when the application finishes using a resource but fails to close or return it to the proper managing layer. The most critical resources to monitor are:
 
-- **`Connection`:** đại diện cho một phiên truy cập cơ sở dữ liệu. Kết nối mở trực tiếp thường giữ socket và phiên DBMS; kết nối lấy từ pool là một lượt *mượn* tài nguyên cần được trả lại.
-- **`Statement`, `PreparedStatement`, `CallableStatement`:** đại diện cho đối tượng thực thi SQL. Driver/DBMS có thể giữ trạng thái hoặc tài nguyên khi statement còn mở.
-- **`ResultSet`:** đại diện cho các hàng do truy vấn trả về. Tùy driver, nó có thể liên quan đến cursor phía máy chủ, bộ đệm và tài nguyên cần giải phóng khi đã đọc xong.
+- **`Connection`:** represents a database access session. A directly opened connection typically holds a socket and DBMS session; a connection obtained from a pool is a resource *lease* that must be returned.
+- **`Statement`, `PreparedStatement`, `CallableStatement`:** represent SQL execution objects. The driver/DBMS may retain state or resources while a statement remains open.
+- **`ResultSet`:** represents rows returned by a query. Depending on the driver, it may involve a server-side cursor, buffers, and resources that need releasing when reading finishes.
 
-Một phương thức Java kết thúc không đồng nghĩa mọi tài nguyên do phương thức đó mượn đã được đóng. Garbage collector chủ yếu quản lý bộ nhớ Java; **không nên dựa vào GC, finalizer hoặc thời điểm thu gom rác để giải phóng tài nguyên JDBC**. Vòng đời tài nguyên cần được quản lý chủ động.
+A Java method returning does not mean every resource borrowed by that method has been closed. The garbage collector primarily manages Java memory; **do not rely on GC, finalizers, or garbage-collection timing to release JDBC resources**. Resource lifecycles must be actively managed.
 
-Ví dụ một API có thể hoạt động bình thường khi ít người truy cập, nhưng sau vài giờ xuất hiện lỗi hết kết nối: nếu mỗi request mượn một connection từ pool rồi quên gọi `close()`, các kết nối sẽ dần không còn sẵn cho request mới.
+For example, an API may work normally under light traffic, then after several hours start throwing connection exhaustion errors: if every request borrows a connection from the pool and forgets to call `close()`, connections gradually cease to be available for new requests.
 
-## 2. Chuỗi tài nguyên và quan hệ đóng
+## 2. Resource Chain and Closing Relationships
 
-Thông thường, ứng dụng mở kết nối, tạo statement, chạy SQL và nhận `ResultSet`. Mỗi đối tượng có phạm vi sử dụng riêng:
+Typically, an application opens a connection, creates a statement, runs SQL, and obtains a `ResultSet`. Each object has its own usage scope:
 
 ```mermaid
 flowchart TD
-    A["DataSource hoặc DriverManager"] --> B["Connection"]
+    A["DataSource or DriverManager"] --> B["Connection"]
     B --> C["PreparedStatement / Statement"]
     C --> D["ResultSet"]
-    D --> E["Xử lý từng hàng"]
+    D --> E["Process each row"]
     E --> F["close ResultSet"]
     F --> G["close Statement"]
-    G --> H["close Connection / trả về pool"]
+    G --> H["close Connection / return to pool"]
 ```
 
-**Quy tắc tổng quát:** tài nguyên được tạo sau thường nên được đóng trước. Java hỗ trợ quy tắc này bằng `try-with-resources`; các biến resource được tự động đóng theo **thứ tự ngược với thứ tự khai báo**.
+**General rule:** a resource created later should normally be closed earlier. Java supports this rule via `try-with-resources`; resource variables are automatically closed in **the reverse order of declaration**.
 
-Một số hành vi trong JDBC giúp giải phóng tài nguyên liên quan:
+Several JDBC actions help release associated resources:
 
-| Hành động | Ý nghĩa theo JDBC |
+| Action | Meaning in JDBC |
 | --- | --- |
-| `ResultSet.close()` | Giải phóng tài nguyên gắn với tập kết quả đó khi không còn dùng |
-| `Statement.close()` | Giải phóng tài nguyên của statement; các `ResultSet` hiện tại do nó tạo ra cũng được đóng |
-| Thực thi một SQL mới trên cùng `Statement` | Thông thường `ResultSet` hiện tại của statement sẽ bị đóng; không phù hợp nếu vẫn cần đọc nó |
-| `Connection.close()` | Giải phóng tài nguyên JDBC của kết nối; với pool thường trả lượt mượn về pool |
-| `commit()` / `rollback()` | Kết thúc giao dịch; **không thay thế** việc đóng các handle JDBC đang sử dụng |
+| `ResultSet.close()` | Releases resources attached to that result set when no longer needed |
+| `Statement.close()` | Releases statement resources; the current `ResultSet` created by it is also closed |
+| Executing new SQL on the same `Statement` | Normally the statement's current `ResultSet` is closed; unsuitable if you still need to read it |
+| `Connection.close()` | Releases JDBC connection resources; with a pool, usually returns the borrow lease to the pool |
+| `commit()` / `rollback()` | Ends the transaction; **does not replace** closing the active JDBC handles in use |
 
-Mặc dù việc đóng statement hoặc connection có thể làm các resource bên dưới được đóng, **vẫn nên đóng rõ ràng từng `ResultSet`, `Statement` và `Connection` mà mã đang sở hữu**. Điều này làm vòng đời dễ đọc, giải phóng tài nguyên sớm hơn và giảm phụ thuộc vào những chi tiết cụ thể của driver.
+Although closing a statement or connection may cause underlying resources to close, **you should still explicitly close each `ResultSet`, `Statement`, and `Connection` that your code owns**. This makes lifecycles readable, releases resources sooner, and reduces reliance on driver-specific details.
 
-## 3. Phân biệt rò rỉ thật với tài nguyên đang được sử dụng hợp lệ
+## 3. Distinguishing Real Leaks from Legitimately Active Resources
 
-Không phải mọi connection đang mở đều là rò rỉ. Hệ thống có thể giữ nhiều kết nối **idle trong pool** để tái sử dụng, hoặc có truy vấn dài thực sự đang chạy. Cần phân biệt:
+Not every open connection is a leak. A system may keep multiple **idle connections in a pool** for reuse, or have legitimately slow queries currently executing. You must distinguish:
 
-| Tình huống | Có phải rò rỉ? | Lý do |
+| Situation | Is it a leak? | Reason |
 | --- | --- | --- |
-| Pool có 10 kết nối rảnh, có thể phục vụ request | Không nhất thiết | Đây có thể là số connection vật lý được pool giữ theo cấu hình |
-| Một request đang xử lý SQL chậm và vẫn mượn connection | Chưa thể kết luận | Có thể là công việc hợp lệ, truy vấn chậm hoặc transaction giữ quá lâu |
-| Method đã return nhưng vẫn giữ connection đã mượn mà không còn người sở hữu | Thường là có | Không có đường đóng/trả lại tài nguyên rõ ràng |
-| Request ném exception trước khi gọi `connection.close()` | Có nguy cơ cao | Nhánh lỗi có thể bỏ qua thao tác đóng |
-| Duyệt một `ResultSet` lớn trong nhiều phút | Chưa thể kết luận | Có thể là streaming hợp lệ nhưng cần theo dõi thời gian giữ cursor |
-| Mỗi lần gọi API làm số connection được mượn tăng, không giảm khi request kết thúc | Dấu hiệu mạnh | Cần kiểm tra đường acquire/release và hoạt động thực tế |
+| Pool has 10 idle connections ready to serve requests | Not necessarily | This may simply be the physical connection count maintained by pool configuration |
+| One request is running slow SQL and still borrowing a connection | Inconclusive | Could be valid work, a slow query, or a transaction held too long |
+| Method returned while still holding a borrowed connection with no owner left | Usually yes | There is no clear path closing/returning the resource |
+| Request threw an exception before calling `connection.close()` | High risk | The error branch may have skipped the closing operation |
+| Iterating a large `ResultSet` for several minutes | Inconclusive | Could be valid streaming, though cursor hold time must be monitored |
+| Every API call increases borrowed connections without dropping when requests finish | Strong signal | Must inspect acquire/release paths and actual activity |
 
-Các dấu hiệu dưới đây là **triệu chứng**, không phải bằng chứng duy nhất của leak:
+The following signs are **symptoms**, not solitary proof of a leak:
 
-- Request chờ lấy connection từ pool, sau đó timeout dù DBMS chưa hẳn đạt giới hạn kết nối vật lý.
-- Số connection đang được mượn (*active/in-use*) tăng dần và không trở về mức thông thường sau khi tải giảm.
-- Số phiên/cursor/statement mở ở DBMS tăng bất thường, nếu hệ quản trị hỗ trợ quan sát các chỉ số này.
-- Bộ nhớ driver hoặc tài nguyên phía DBMS tăng theo thời gian; ứng dụng có hiện tượng GC nhiều hoặc truy vấn mới chậm.
-- Khi restart ứng dụng, triệu chứng tạm biến mất rồi tái xuất hiện sau lượng request tương đương.
+- Requests wait to acquire a connection from the pool and then time out, even though the DBMS has not necessarily hit its physical connection limit.
+- The number of borrowed (*active/in-use*) connections rises steadily and fails to return to normal levels after load drops.
+- Open sessions/cursors/statements in the DBMS grow abnormally, if the DBMS supports observing those metrics.
+- Driver memory or DBMS-side resources increase over time; the application experiences frequent GC or new queries slow down.
+- Restarting the application makes symptoms temporarily disappear, only to reappear after a comparable number of requests.
 
-Ngược lại, một pool được cấu hình giữ sẵn nhiều kết nối vật lý không nhất thiết có vấn đề, vì số **kết nối vật lý đang mở** khác với số **lượt mượn chưa trả**.
+Conversely, a pool configured to keep many physical connections pre-opened does not necessarily have a problem, since **open physical connections** differ from **unreturned borrow leases**.
 
-## 4. Mẫu gây rò rỉ `Connection` thường gặp
+## 4. Common Patterns That Leak `Connection`
 
-### 4.1. Bỏ qua `close()` trên đường thành công
+### 4.1. Omitting `close()` on the success path
 
-Đoạn mã sau mượn một connection mới mỗi lần gọi và không trả lại:
+The following snippet borrows a new connection on every call and never returns it:
 
 ```java
-// VÍ DỤ SAI: không đóng connection được lấy từ DataSource.
+// BAD EXAMPLE: does not close connection acquired from DataSource.
 public int countOrders(DataSource dataSource) throws SQLException {
     Connection connection = dataSource.getConnection();
     try (PreparedStatement statement = connection.prepareStatement(
@@ -85,9 +85,9 @@ public int countOrders(DataSource dataSource) throws SQLException {
 }
 ```
 
-`PreparedStatement` và `ResultSet` đã được đóng tự động, nhưng **`Connection` không nằm trong resource list**, nên vẫn được giữ sau khi method return. Nếu sử dụng connection pool, mỗi request có thể tiêu thụ thêm một lượt mượn.
+`PreparedStatement` and `ResultSet` are closed automatically, yet **`Connection` is not in the resource list**, so it stays held after the method returns. When using a connection pool, every request can consume another borrow lease.
 
-Cách sửa: đưa connection vào `try-with-resources` để nó được trả lại trên cả đường thành công và đường ném exception:
+Fix: place the connection inside `try-with-resources` so it is returned on both the success path and exception path:
 
 ```java
 import java.sql.Connection;
@@ -105,7 +105,7 @@ public class OrderCounter {
              PreparedStatement statement = connection.prepareStatement(sql);
              ResultSet rows = statement.executeQuery()) {
             if (!rows.next()) {
-                throw new SQLException("Truy vấn COUNT không trả về hàng");
+                throw new SQLException("COUNT query returned no rows");
             }
             return rows.getInt(1);
         }
@@ -113,12 +113,12 @@ public class OrderCounter {
 }
 ```
 
-Khi kết thúc block, Java lần lượt gọi `rows.close()`, `statement.close()`, rồi `connection.close()`. Nếu mã trong block ném exception, các lời gọi đóng vẫn được thử thực hiện.
+At the end of the block, Java sequentially calls `rows.close()`, `statement.close()`, and then `connection.close()`. If code inside the block throws an exception, those close calls are still attempted.
 
-### 4.2. Chỉ đóng ở đường thành công, quên nhánh lỗi
+### 4.2. Closing only on the success path, forgetting the error branch
 
 ```java
-// VÍ DỤ SAI: một SQLException có thể bỏ qua close().
+// BAD EXAMPLE: a SQLException can skip close().
 Connection connection = dataSource.getConnection();
 PreparedStatement statement = connection.prepareStatement(sql);
 statement.executeUpdate();
@@ -126,14 +126,14 @@ statement.close();
 connection.close();
 ```
 
-Nếu `prepareStatement()` hoặc `executeUpdate()` ném lỗi, các dòng `close()` phía dưới sẽ không được thực thi. `try-with-resources` là giải pháp cơ bản. Với code legacy bắt buộc dùng `finally`, cần đóng từng resource trong các nhánh an toàn và không để lỗi đóng resource thứ nhất ngăn việc đóng những resource còn lại.
+If `prepareStatement()` or `executeUpdate()` throws an error, the `close()` lines below will not run. `try-with-resources` is the fundamental solution. In legacy code forced to use `finally`, close each resource in safe branches and ensure a close error on the first resource does not prevent closing remaining resources.
 
-## 5. Rò rỉ `Statement` và `PreparedStatement`
+## 5. `Statement` and `PreparedStatement` Leaks
 
-Khi một service dùng chung connection do tầng trên quản lý, nó vẫn có trách nhiệm đóng những statement do chính nó tạo:
+When a service shares a connection managed by an upper layer, it is still responsible for closing statements it creates itself:
 
 ```java
-// VÍ DỤ SAI: không đóng statement.
+// BAD EXAMPLE: statement is not closed.
 public void updateStatus(Connection connection, long id)
         throws SQLException {
     PreparedStatement statement = connection.prepareStatement(
@@ -144,9 +144,9 @@ public void updateStatus(Connection connection, long id)
 }
 ```
 
-Nếu service chạy nhiều lần trong một giao dịch dài hoặc trên connection tồn tại lâu, statement có thể tích tụ tài nguyên trước khi connection được đóng.
+If the service runs repeatedly inside a long transaction or on a long-lived connection, statements can accumulate resources before the connection closes.
 
-Sửa bằng cách **đóng statement tại nơi tạo** mà vẫn giữ nguyên quyền sở hữu connection của tầng gọi:
+Fix by **closing the statement where it is created** while preserving the caller's ownership of the connection:
 
 ```java
 public void updateStatus(Connection connection, long id)
@@ -161,33 +161,33 @@ public void updateStatus(Connection connection, long id)
 }
 ```
 
-Trong ví dụ này, service **không đóng `connection`** vì connection được truyền vào từ caller. Caller hoặc transaction manager phải quyết định khi nào đóng/trả connection về pool. Đây là phân chia ownership quan trọng: một lớp chỉ đóng tài nguyên mà nó sở hữu, tránh để repository đóng nhầm transaction đang được dùng ở lớp trên.
+In this example, the service **does not close `connection`** because the connection was passed in by the caller. The caller or transaction manager must decide when to close/return the connection to the pool. This is an important ownership split: each layer closes only the resources it owns, avoiding having a repository accidentally close a transaction still in use at a higher layer.
 
-Các lỗi thường gặp khác:
+Other common mistakes:
 
-- Tạo statement trong vòng lặp nhưng chỉ đóng statement cuối cùng; mỗi vòng lặp cần vòng đời rõ ràng.
-- Không đóng statement khi thoát sớm bằng `return`, `break` hoặc exception.
-- Giữ statement trong singleton/service dùng chung cho các request; JDBC statement không được mặc định là an toàn để dùng đồng thời từ nhiều luồng.
-- Nhầm việc đóng `ResultSet` với việc statement đã được đóng; hai tài nguyên có vòng đời riêng.
+- Creating statements in a loop but closing only the last one; each iteration needs a clear lifecycle.
+- Failing to close a statement on early exit via `return`, `break`, or exception.
+- Keeping a statement in a singleton/service shared across requests; JDBC statements are not safe by default for concurrent use from multiple threads.
+- Confusing closing `ResultSet` with the statement already being closed; the two resources have separate lifecycles.
 
-## 6. Rò rỉ `ResultSet` và cursor
+## 6. `ResultSet` and Cursor Leaks
 
-Một `ResultSet` có thể gắn với cursor và bộ đệm phía driver/DBMS. Nếu mã chỉ đọc vài hàng rồi bỏ tham chiếu mà không đóng `ResultSet`, tài nguyên liên quan có thể tồn tại lâu hơn mong muốn.
+A `ResultSet` can be tied to a cursor and buffers on the driver/DBMS side. If code reads only a few rows and drops the reference without closing `ResultSet`, associated resources may persist longer than intended.
 
-Ví dụ có rủi ro:
+Risky example:
 
 ```java
-// VÍ DỤ SAI: ResultSet không được đóng rõ ràng.
+// BAD EXAMPLE: ResultSet is not explicitly closed.
 PreparedStatement statement =
         connection.prepareStatement("SELECT id FROM orders");
 ResultSet rows = statement.executeQuery();
 if (rows.next()) {
     System.out.println(rows.getLong("id"));
 }
-// Không có close() cho rows hoặc statement.
+// No close() for rows or statement.
 ```
 
-Sửa bằng resource lồng nhau để xử lý `ResultSet` ngay sau khi dùng:
+Fix using nested resources to process `ResultSet` right away:
 
 ```java
 String sql = "SELECT id FROM orders ORDER BY id";
@@ -200,16 +200,16 @@ try (PreparedStatement statement = connection.prepareStatement(sql);
 }
 ```
 
-Trong ví dụ, `processOrder(long)` đại diện cho xử lý nghiệp vụ do ứng dụng định nghĩa. Connection vẫn thuộc sở hữu caller và không bị đóng ở block này.
+In this example, `processOrder(long)` represents business processing defined by the application. The connection remains owned by the caller and is not closed in this block.
 
-**Lưu ý:** JDBC quy định việc đóng `Statement` sẽ đóng `ResultSet` hiện tại mà statement đó tạo ra. Tuy nhiên, điều này không phải lý do bỏ qua việc quản lý `ResultSet`: đóng ngay khi không còn dùng giúp rút ngắn thời gian giữ cursor và làm rõ phạm vi tài nguyên.
+**Note:** JDBC specifies that closing a `Statement` closes the current `ResultSet` created by that statement. However, that is no reason to skip managing `ResultSet`: closing promptly when no longer needed shortens cursor hold time and clarifies resource scope.
 
-### 6.1. Không trả một `ResultSet` sống ra khỏi phạm vi đã đóng statement
+### 6.1. Do not return a live `ResultSet` outside the scope that closed the statement
 
-Một lỗi ngược lại với rò rỉ là **đóng quá sớm**:
+The opposite bug to a leak is **closing too early**:
 
 ```java
-// VÍ DỤ SAI: ResultSet được return nhưng statement đã bị đóng.
+// BAD EXAMPLE: ResultSet is returned, yet statement has been closed.
 public ResultSet findOrders(Connection connection) throws SQLException {
     try (PreparedStatement statement = connection.prepareStatement(
             "SELECT id FROM orders")) {
@@ -218,13 +218,13 @@ public ResultSet findOrders(Connection connection) throws SQLException {
 }
 ```
 
-Khi rời block, `statement.close()` sẽ đóng `ResultSet`. Caller nhận một đối tượng không còn dùng được. Nếu muốn truyền dữ liệu qua ranh giới service, hãy ánh xạ hàng thành DTO/record hoặc callback xử lý trong phạm vi đang mở; không truyền một `ResultSet` sống cho lớp khác mà không xác định rõ ownership của statement và connection.
+When exiting the block, `statement.close()` closes `ResultSet`. The caller receives an unusable object. If you want to pass data across service boundaries, map rows into DTOs/records or use a callback executing within the open scope; do not pass a live `ResultSet` to another layer without clearly defining ownership of the statement and connection.
 
-## 7. `try-with-resources`: Biện pháp phòng ngừa quan trọng nhất
+## 7. `try-with-resources`: The Most Important Preventive Measure
 
-Trong Java, các tài nguyên triển khai `AutoCloseable` có thể được khai báo trong `try-with-resources`. `Connection`, `Statement` và `ResultSet` đều thỏa điều kiện này.
+In Java, resources implementing `AutoCloseable` can be declared in `try-with-resources`. `Connection`, `Statement`, and `ResultSet` all satisfy this condition.
 
-Ví dụ có đầy đủ vòng đời:
+Example with a complete lifecycle:
 
 ```java
 import java.sql.Connection;
@@ -258,121 +258,121 @@ public class CustomerLookup {
 }
 ```
 
-Các đặc điểm an toàn:
+Safety properties:
 
-1. Kết nối được đóng ngay cả khi không có khách hàng tương ứng và code `return null` sớm.
-2. Nếu `prepareStatement` hoặc `executeQuery` ném `SQLException`, những resource đã được tạo trước vẫn được đóng.
-3. `ResultSet` được đóng trước `PreparedStatement` và `Connection`.
-4. Mỗi lần gọi phương thức sở hữu một lượt mượn connection độc lập; không lưu connection trong field của singleton.
+1. The connection closes even when there is no matching customer and the code returns `null` early.
+2. If `prepareStatement` or `executeQuery` throws `SQLException`, resources created beforehand are still closed.
+3. `ResultSet` closes before `PreparedStatement` and `Connection`.
+4. Each method invocation owns an independent connection borrow; no connection is stored in a singleton field.
 
-### 7.1. Nếu vừa xử lý SQL lỗi vừa đóng tài nguyên lỗi thì sao?
+### 7.1. What if both SQL execution and resource closing fail?
 
-Java giữ exception xảy ra trong thân `try` làm lỗi chính và lưu các lỗi trong quá trình đóng resource dưới dạng **suppressed exceptions**. Có thể xem bằng `Throwable.getSuppressed()`:
+Java keeps the exception thrown inside the `try` body as the primary error and stores errors occurring during resource closing as **suppressed exceptions**. They can be inspected via `Throwable.getSuppressed()`:
 
 ```java
 try (Connection connection = dataSource.getConnection();
      PreparedStatement statement = connection.prepareStatement(sql)) {
     statement.executeUpdate();
 } catch (SQLException error) {
-    System.err.println("Lỗi chính: " + error.getMessage());
+    System.err.println("Primary error: " + error.getMessage());
     for (Throwable suppressed : error.getSuppressed()) {
-        System.err.println("Lỗi khi đóng tài nguyên: "
+        System.err.println("Error closing resource: "
                 + suppressed.getMessage());
     }
     throw error;
 }
 ```
 
-Đoạn này giả định `sql` và `dataSource` có sẵn. Khi quan sát lỗi, không log tham số chứa dữ liệu nhạy cảm hoặc thông tin đăng nhập database. Suppressed exceptions có ích vì một lỗi đóng connection có thể che lấp thông tin nếu code legacy tự dùng `finally` thiếu cẩn thận.
+This snippet assumes `sql` and `dataSource` are available. When inspecting errors, do not log parameters containing sensitive data or database credentials. Suppressed exceptions help because a connection-close error could mask information if legacy code used a careless `finally` block.
 
-## 8. Theo dõi connection pool để nhận biết rò rỉ
+## 8. Monitoring the Connection Pool to Spot Leaks
 
-Trong ứng dụng production, connection pool thường là điểm quan sát đầu tiên. Các thư viện pool khác nhau đặt tên metric khác nhau, nhưng có thể nhóm chỉ số như sau:
+In production applications, the connection pool is often the first observation point. Different pool libraries name metrics differently, yet metrics can be grouped as follows:
 
-| Chỉ số | Ý nghĩa | Cách diễn giải |
+| Metric | Meaning | Interpretation |
 | --- | --- | --- |
-| Active / in-use connections | Kết nối đang được ứng dụng mượn | Tăng theo tải là bình thường; không giảm khi tải đã về thấp thì cần điều tra |
-| Idle / available connections | Kết nối đang rảnh để cấp cho request | Idle giảm về 0 trong lúc active chạm giới hạn báo hiệu thiếu khả năng cấp thêm |
-| Pending / waiting requests | Số request đang đợi lấy connection | Tăng cao có thể do leak, SQL chậm, transaction dài hoặc pool quá nhỏ |
-| Acquisition wait time | Thời gian chờ lấy connection | Phản ánh áp lực lên pool và tốc độ hoàn trả |
-| Connection usage / borrow duration | Thời gian giữ một lượt mượn | Bất thường nếu request kết thúc nhanh nhưng vẫn giữ connection lâu |
-| Timeout acquiring connection | Lần mượn không có connection sẵn trong thời hạn | Triệu chứng của pool cạn, chưa chỉ ra nguyên nhân cuối cùng |
+| Active / in-use connections | Connections currently borrowed by the application | Rising with load is normal; failing to drop once load recedes requires investigation |
+| Idle / available connections | Connections free to serve requests | Idle dropping to 0 while active hits the limit signals exhaustion of capacity |
+| Pending / waiting requests | Requests waiting to acquire a connection | Spikes may come from leaks, slow SQL, long transactions, or an undersized pool |
+| Acquisition wait time | Time spent waiting to borrow a connection | Reflects pool pressure and return rate |
+| Connection usage / borrow duration | How long a single borrow lease is held | Abnormal if requests finish quickly yet connections stay held long |
+| Timeout acquiring connection | Borrow found no connection available within timeout | Symptom of pool exhaustion, does not yet identify root cause |
 
-**Cảnh báo cần thiết:** “Pool active đạt maximum” chưa đủ để kết luận leak. Nếu database chậm hoặc lưu lượng tăng đột biến, rất nhiều connection có thể đang phục vụ công việc hợp lệ. Cần kết hợp metric của pool với tốc độ request, thời gian SQL, thời gian transaction và trạng thái phiên tại DBMS.
+**Necessary warning:** "Pool active reached maximum" is not enough to conclude a leak. If the database is slow or traffic spikes, many connections may be serving legitimate work. Combine pool metrics with request rate, SQL execution time, transaction duration, and session state in the DBMS.
 
-### 8.1. Dùng tính năng phát hiện leak của pool
+### 8.1. Using the pool's leak detection feature
 
-Một số connection pool có tính năng **leak detection**: khi connection được mượn lâu hơn một ngưỡng, pool ghi cảnh báo kèm stack trace của vị trí mượn. Ví dụ với **HikariCP**, cấu hình thường có tên `leakDetectionThreshold`, tính bằng mili giây:
+Some connection pools include **leak detection**: when a connection is borrowed longer than a threshold, the pool logs a warning with the stack trace of where it was borrowed. For example, with **HikariCP**, the setting is typically named `leakDetectionThreshold`, in milliseconds:
 
 ```properties
-# Ví dụ minh họa khi điều tra; điều chỉnh theo workload thực tế.
+# Illustrative example while investigating; tune for actual workload.
 leakDetectionThreshold=30000
 ```
 
-Giá trị trên minh họa ngưỡng 30 giây và chỉ có ý nghĩa khi được đưa vào đúng cấu hình của phiên bản HikariCP đang sử dụng. Thời gian chờ thực tế của các báo cáo dài có thể hợp lệ; cảnh báo sau 30 giây là **nghi vấn cần điều tra**, không phải bằng chứng leak. Việc log nhiều stack trace cũng có chi phí vận hành, nên cấu hình theo môi trường và mục tiêu chẩn đoán.
+The value above illustrates a 30-second threshold and only applies when placed in the proper configuration for your HikariCP version. Actual runtimes of long reports may be legitimate; a warning after 30 seconds is a **lead to investigate**, not proof of a leak. Logging many stack traces also carries operational overhead, so configure it according to environment and diagnostic goals.
 
-Đặc biệt, leak detection ở mức pool giúp quan sát **connection chưa được trả**. Nó không tự chỉ ra mọi `Statement` hay `ResultSet` bị giữ lâu bên trong một connection vẫn đang được dùng hợp lệ.
+Specifically, pool-level leak detection observes **unreturned connections**. It does not automatically pinpoint every `Statement` or `ResultSet` held too long inside a connection still legitimately in use.
 
-## 9. Quan sát statement, cursor và phiên ở cơ sở dữ liệu
+## 9. Observing Statements, Cursors, and Sessions in the Database
 
-Khi pool metric không giải thích hết triệu chứng, cần đối chiếu thông tin phía DBMS:
+When pool metrics do not fully explain symptoms, cross-check DBMS-side information:
 
-- Số session đang hoạt động và đang chờ.
-- Truy vấn đang chạy lâu, đang đợi lock hoặc đang ở trạng thái transaction còn mở.
-- Số cursor/statement đang mở nếu DBMS cung cấp chỉ số hoặc view hệ thống tương ứng.
-- Thời gian giữ transaction, tài nguyên tạm và hoạt động I/O có liên quan.
+- Active and waiting sessions.
+- Long-running queries, queries waiting on locks, or sessions in an open-transaction state.
+- Open cursor/statement counts if the DBMS provides corresponding metrics or system views.
+- Transaction duration, temporary resources, and related I/O activity.
 
-Mỗi DBMS có công cụ giám sát riêng; không thể giả định cùng một câu lệnh quan sát hoạt động trên PostgreSQL, Oracle, MySQL và SQL Server. Ví dụ, PostgreSQL có các view hệ thống như `pg_stat_activity` để theo dõi session/trạng thái truy vấn; các DBMS khác có các bảng/view hoặc công cụ tương đương.
+Every DBMS has its own monitoring tools; you cannot assume the same inspection query works across PostgreSQL, Oracle, MySQL, and SQL Server. For example, PostgreSQL provides system views such as `pg_stat_activity` to inspect sessions and query states; other DBMSs have equivalent tables, views, or tools.
 
-Đối chiếu theo **thời điểm, request ID và connection/session ID** khi có thể. Chẳng hạn, một request đã kết thúc ở application log nhưng phiên DBMS vẫn giữ transaction mở nhiều phút có thể chỉ ra đường đóng/rollback thiếu hoặc một thành phần khác đang sở hữu phiên đó.
+Correlate by **timestamp, request ID, and connection/session ID** whenever possible. For instance, a request that already ended in application logs while the DBMS session still holds an open transaction for minutes may point to a missing close/rollback path or another component owning that session.
 
-Không tự ý đóng/kết thúc toàn bộ session đang mở chỉ dựa trên một biểu đồ tăng: kết nối idle trong pool và giao dịch nghiệp vụ hợp lệ có thể bị ảnh hưởng. Cần định vị session bị lỗi rồi xác định cách xử lý phù hợp với vận hành.
+Do not blindly terminate all open sessions based solely on a rising chart: idle pooled connections and valid business transactions can be disrupted. Locate the faulty session first and determine an operationally safe handling plan.
 
-## 10. Quy trình chẩn đoán từng bước khi nghi có rò rỉ
+## 10. Step-by-Step Diagnostic Workflow When a Leak Is Suspected
 
-Một quy trình điều tra thực tế nên bắt đầu từ dấu hiệu đo được, sau đó thu hẹp đến đường code chịu trách nhiệm:
+A practical investigation workflow starts from measurable symptoms and narrows down to the responsible code path:
 
-### Bước 1 — Xác nhận hiện tượng và thời điểm
+### Step 1 — Confirm the symptom and timing
 
-Ghi nhận thời gian lỗi, endpoint/tác vụ liên quan, thông báo timeout lấy connection, lượng request, độ trễ SQL và số connection in-use/idle. Xem sự cố xảy ra khi tải tăng hay sau khi tải đã giảm.
+Record error timestamps, affected endpoints/jobs, connection-acquisition timeout messages, request volume, SQL latency, and in-use/idle connection counts. Note whether the issue occurs as load rises or persists after load drops.
 
-### Bước 2 — Phân biệt rò rỉ với công việc chạy lâu
+### Step 2 — Distinguish leaks from long-running work
 
-Nếu có nhiều truy vấn chậm, lock hoặc transaction dài đang thực sự hoạt động, ưu tiên xác định vì sao chúng giữ connection lâu. Nếu số active chỉ tăng sau mỗi đợt request và **không hoàn trả** khi các request đã xong, dấu hiệu leak mạnh hơn.
+If many slow queries, locks, or long transactions are genuinely active, prioritize determining why they hold connections so long. If active count climbs with every batch of requests and **is not returned** once requests complete, the evidence for a leak is much stronger.
 
-### Bước 3 — Xác định nguồn cấp connection
+### Step 3 — Locate connection acquisition sources
 
-Tìm call site của `DataSource.getConnection()` hoặc `DriverManager.getConnection()`. Kiểm tra mọi đường kết thúc: thành công, `return` sớm, lỗi validation, lỗi SQL, timeout, hủy tác vụ và callback bất đồng bộ. Kiểm tra ai là chủ sở hữu connection trong mỗi đường code.
+Find call sites of `DataSource.getConnection()` or `DriverManager.getConnection()`. Inspect every exit path: success, early `return`, validation errors, SQL errors, timeouts, task cancellations, and asynchronous callbacks. Verify who owns the connection on each code path.
 
-### Bước 4 — Kiểm tra statement và result set
+### Step 4 — Inspect statements and result sets
 
-Với mỗi `prepareStatement` / `createStatement` và `executeQuery`, tìm phạm vi `try-with-resources` hoặc cách đóng tương đương. Chú ý statement tạo trong vòng lặp, cursor trả về lớp khác và kết quả chưa duyệt hết.
+For every `prepareStatement` / `createStatement` and `executeQuery`, locate its `try-with-resources` scope or equivalent closing mechanism. Watch for statements created inside loops, cursors returned to other layers, and partially read results.
 
-### Bước 5 — Kiểm tra transaction và pool
+### Step 5 — Check transactions and the pool
 
-Xác minh `commit()` / `rollback()`, thời gian giữ transaction, connection có bị chia sẻ giữa nhiều luồng không và pool có báo stack trace mượn connection quá lâu hay không. Nếu lỗi chỉ xảy ra khi connection được mượn từ pool, kiểm tra cả cấu hình pool và cách framework quản lý giao dịch.
+Verify `commit()` / `rollback()`, transaction duration, whether a connection is shared across threads, and whether the pool logs stack traces for overly long borrows. If errors occur only with pooled connections, check pool configuration and how the framework manages transactions.
 
-### Bước 6 — Tái hiện có kiểm soát và xác minh
+### Step 6 — Reproduce under control and verify
 
-Chạy lặp lại các request thành công và thất bại trong môi trường kiểm thử. Quan sát active connection tăng khi đang chạy rồi trở về mức ổn định sau khi request kết thúc. Xác minh số statement/cursor ổn định trong giới hạn hợp lý của driver/DBMS. Không chỉ kiểm tra một request thành công: nhiều leak chỉ xuất hiện ở nhánh exception hiếm.
+Repeatedly execute both successful and failing requests in a test environment. Observe active connections rising during execution and returning to baseline after requests end. Verify statement/cursor counts stabilize within reasonable driver/DBMS limits. Do not test only a happy-path request: many leaks appear exclusively on rare exception branches.
 
 ```mermaid
 flowchart TD
-    A["Pool timeout / cursor tăng / tài nguyên không trả"] --> B["Đo active, idle, pending và độ trễ"]
-    B --> C{"Có truy vấn hay transaction hợp lệ đang chạy lâu?"}
-    C -- "Có" --> D["Điều tra SQL, lock, transaction, tốc độ xử lý"]
-    C -- "Không / chưa giải thích được" --> E["Truy vết nơi getConnection, executeQuery"]
-    E --> F["Kiểm tra các đường thành công và exception"]
-    F --> G["Sửa ownership và try-with-resources"]
-    G --> H["Tái hiện tải, xác minh tài nguyên được trả"]
+    A["Pool timeout / rising cursors / unreturned resources"] --> B["Measure active, idle, pending, and latency"]
+    B --> C{"Are valid queries or transactions genuinely running long?"}
+    C -- "Yes" --> D["Investigate SQL, locks, transactions, processing speed"]
+    C -- "No / unexplained" --> E["Trace getConnection, executeQuery call sites"]
+    E --> F["Check success and exception paths"]
+    F --> G["Fix ownership and try-with-resources"]
+    G --> H["Replay load, verify resources are returned"]
     D --> H
 ```
 
-## 11. Chú ý với truy vấn lớn, streaming và xử lý bất đồng bộ
+## 11. Notes on Large Queries, Streaming, and Asynchronous Processing
 
-Đọc `ResultSet` theo từng hàng có thể tiết kiệm bộ nhớ ứng dụng, nhưng **có thể giữ connection và cursor trong suốt quá trình đọc**. Nếu mỗi hàng lại gọi HTTP bên ngoài, ghi file chậm hoặc chờ người dùng, một connection có thể bị giữ quá lâu dù ứng dụng không quên đóng.
+Reading a `ResultSet` row by row can save application memory, yet **can hold the connection and cursor throughout the entire reading process**. If each row calls an external HTTP API, writes slowly to a file, or waits on a user, a connection can be held far too long even though the application did not forget to close it.
 
-Ví dụ có vấn đề về thời gian giữ tài nguyên:
+Example with a resource-hold-time issue:
 
 ```java
 try (Connection connection = dataSource.getConnection();
@@ -385,42 +385,42 @@ try (Connection connection = dataSource.getConnection();
 }
 ```
 
-Ví dụ giả định `callSlowExternalService(long)` là một thao tác I/O chậm. Resource ở đây **được đóng đúng** nhưng chỉ sau khi xử lý xong toàn bộ hàng; áp lực lên pool có thể vẫn lớn.
+This example assumes `callSlowExternalService(long)` is a slow I/O operation. Resources here **are closed properly**, yet only after processing every single row; pressure on the pool can still be severe.
 
-Các hướng cải thiện tùy bài toán:
+Improvements depend on the problem:
 
-- Chỉ truy vấn những cột cần thiết, giới hạn kết quả hoặc chia công việc thành các trang/khối SQL nhỏ khi phù hợp.
-- Chuyển dữ liệu từ `ResultSet` thành DTO/batch nhỏ, đóng JDBC resource, rồi mới gọi hệ thống bên ngoài.
-- Dùng `setFetchSize` và cursor/streaming theo tài liệu driver khi có số lượng hàng lớn; hiểu rằng fetch size là **gợi ý**, không tự giới hạn tổng hàng hoặc rút ngắn thời gian sở hữu kết nối.
-- Đặt timeout cho truy vấn, giới hạn thời gian giao dịch và thiết kế cơ chế hủy tác vụ; đóng tài nguyên trên cả nhánh bị hủy.
+- Query only needed columns, limit results, or split work into smaller SQL pages/chunks where appropriate.
+- Convert `ResultSet` data into small DTOs/batches, close JDBC resources, and only then call external systems.
+- Use `setFetchSize` and cursors/streaming per driver documentation for large row counts; understand that fetch size is a **hint**, and does not automatically cap total rows or shorten connection ownership.
+- Set query timeouts, bound transaction duration, and design task cancellation; close resources on cancelled branches too.
 
-### 11.1. Không đưa handle JDBC sống qua ranh giới bất đồng bộ
+### 11.1. Do not pass live JDBC handles across asynchronous boundaries
 
-Nếu một phương thức trả `Stream<T>` hoặc callback dùng trực tiếp `ResultSet` bên trong, caller phải biết rõ **khi nào stream được tiêu thụ và ai đóng nó**. Một stream được tạo từ cursor rồi trả ra ngoài mà không có hợp đồng đóng rõ ràng rất dễ giữ connection trong pool quá lâu.
+If a method returns a `Stream<T>` or callback using `ResultSet` directly inside, the caller must clearly know **when the stream is consumed and who closes it**. A cursor-backed stream returned outward without an explicit closing contract very easily holds pool connections too long.
 
-Trong code sử dụng thread pool hoặc reactive API, tránh giữ `Connection` hoặc `ResultSet` mở rồi chuyển cho nhiều luồng độc lập. Driver JDBC truyền thống thường có API blocking và không mặc định an toàn cho truy cập đồng thời trên một connection.
+In code using thread pools or reactive APIs, avoid keeping a `Connection` or `ResultSet` open and handing it off to multiple independent threads. Traditional JDBC drivers typically expose blocking APIs and are not safe by default for concurrent access on a single connection.
 
-## 12. Quyền sở hữu tài nguyên trong các kiến trúc thường gặp
+## 12. Resource Ownership in Common Architectures
 
-| Kiến trúc | Ai đóng `Connection`? | Ai đóng `Statement` / `ResultSet`? |
+| Architecture | Who closes `Connection`? | Who closes `Statement` / `ResultSet`? |
 | --- | --- | --- |
-| Script Java gọi `DriverManager.getConnection()` | Đoạn code tạo và sở hữu connection | Code tạo statement/result set |
-| Service tự gọi `DataSource.getConnection()` | Service trả connection về pool bằng `close()` | Service hoặc helper trực tiếp tạo handle |
-| Repository nhận `Connection` từ caller | Caller/transaction manager | Repository đóng statement/result set mình tạo |
-| Framework transaction management | Framework/transaction manager theo hợp đồng framework | Framework hoặc data-access layer theo hợp đồng tương ứng |
-| API trả DTO từ một truy vấn | Thành phần sở hữu query scope | Đóng toàn bộ JDBC resource trước khi return DTO |
+| Java script calling `DriverManager.getConnection()` | Code that creates and owns the connection | Code creating statement/result set |
+| Service calling `DataSource.getConnection()` itself | Service returns connection to pool via `close()` | Service or helper directly creating handles |
+| Repository receiving `Connection` from caller | Caller/transaction manager | Repository closes statement/result set it creates |
+| Framework transaction management | Framework/transaction manager per framework contract | Framework or data-access layer per corresponding contract |
+| API returning DTO from a single query | Component owning the query scope | Close all JDBC resources before returning DTO |
 
-Không nên tạo một `Connection` tại constructor của singleton rồi chia sẻ cho mọi request; như vậy quyền sở hữu và trạng thái giao dịch dễ bị trộn lẫn. Với pool, hãy mượn kết nối trong phạm vi cần thiết và trả sớm nhất có thể sau khi công việc database kết thúc.
+Do not create a `Connection` in a singleton's constructor and share it across all requests; doing so easily mixes ownership and transaction state. With a pool, borrow connections for the required scope and return them as soon as database work ends.
 
-### 12.1. Giao dịch phải kết thúc trước khi đóng kết nối
+### 12.1. Transactions must end before closing the connection
 
-Nếu ứng dụng tự đặt `connection.setAutoCommit(false)`, cần `commit()` khi thành công hoặc `rollback()` khi thất bại, **trước** khi đóng connection. Theo JDBC, việc đóng connection khi còn giao dịch đang hoạt động có kết quả phụ thuộc triển khai; không mặc định luôn rollback.
+If the application sets `connection.setAutoCommit(false)` itself, it must `commit()` on success or `rollback()` on failure **before** closing the connection. Per JDBC, closing a connection with an active transaction has implementation-dependent behavior; do not assume it always rolls back.
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
     connection.setAutoCommit(false);
     try {
-        // Chạy các statement trong cùng transaction.
+        // Run statements in the same transaction.
         performDatabaseWork(connection);
         connection.commit();
     } catch (SQLException | RuntimeException failure) {
@@ -434,52 +434,52 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ```
 
-Ví dụ giả định `performDatabaseWork(Connection)` thực hiện SQL và **không tự đóng connection**. Phương thức hiện tại sở hữu connection riêng lấy từ `DataSource`; nếu chạy trong framework đã quản lý transaction, không tự gọi `setAutoCommit`, `commit` hoặc `rollback` trên connection của framework.
+This example assumes `performDatabaseWork(Connection)` runs SQL and **does not close the connection itself**. The current method owns its own connection obtained from `DataSource`; if running inside a framework already managing transactions, do not call `setAutoCommit`, `commit`, or `rollback` yourself on the framework's connection.
 
-Ngay cả khi rollback gặp lỗi, block `try-with-resources` vẫn thử đóng connection. Kết nối gặp lỗi có thể cần bị pool loại bỏ hoặc đặt lại trạng thái; điều này thuộc hợp đồng và cơ chế kiểm tra sức khỏe của pool cụ thể.
+Even when rollback fails, the `try-with-resources` block still attempts to close the connection. A failed connection may need to be evicted or reset by the pool; this belongs to the specific pool's contract and health-check mechanism.
 
-## 13. Các nhầm lẫn phổ biến
+## 13. Common Misconceptions
 
-| Hiểu lầm | Giải thích đúng |
+| Misconception | Accurate explanation |
 | --- | --- |
-| Java có GC nên không cần đóng connection | GC không bảo đảm giải phóng kịp thời socket, session và cursor |
-| Chỉ cần đóng `Connection`, không cần quan tâm `ResultSet` | Đóng từng handle ở đúng phạm vi giúp giải phóng sớm và dễ xác minh |
-| Pool còn 20 connection mở nghĩa là đang rò rỉ 20 connection | Pool có thể giữ sẵn 20 kết nối vật lý để tái sử dụng |
-| Pool active cao chắc chắn do leak | SQL chậm, transaction dài hoặc tăng tải cũng có thể gây active cao |
-| Có leak warning là chắc chắn quên `close()` | Cảnh báo theo thời gian mượn; truy vấn hợp lệ chạy lâu cũng kích hoạt |
-| Duyệt `ResultSet.next()` từng hàng không dùng nhiều tài nguyên | Driver có thể đệm dữ liệu và kết nối/cursor vẫn giữ đến khi đóng |
-| `Statement.close()` không tác động tới `ResultSet` | Đóng statement sẽ đóng ResultSet hiện tại do nó tạo ra |
-| Có `commit()` tức đã trả connection về pool | Commit kết thúc transaction, không tự thay `Connection.close()` |
-| Exception ở giữa method hiếm nên không cần quản lý | Nhánh exception là nguồn leak thường gặp; dùng `try-with-resources` |
-| Đóng connection trong repository luôn đúng | Nếu connection do caller/framework sở hữu, repository không được tự đóng |
-| Tăng kích thước pool là cách sửa leak | Pool lớn chỉ trì hoãn lúc cạn tài nguyên nếu code vẫn không trả connection |
+| Java has GC so connections do not need closing | GC does not guarantee timely release of sockets, sessions, and cursors |
+| Only `Connection` needs closing, `ResultSet` does not matter | Closing each handle in its proper scope releases resources earlier and eases verification |
+| Pool having 20 open connections means 20 leaked connections | Pool may intentionally keep 20 physical connections pre-opened for reuse |
+| High pool active definitely means a leak | Slow SQL, long transactions, or traffic spikes can also cause high active counts |
+| A leak warning definitely means `close()` was forgotten | Warnings are based on borrow duration; valid long-running queries also trigger them |
+| Iterating `ResultSet.next()` row by row uses few resources | Driver may buffer data and connection/cursor remain held until closed |
+| `Statement.close()` does not affect `ResultSet` | Closing a statement closes the current `ResultSet` it created |
+| Calling `commit()` returns the connection to the pool | Commit ends the transaction, and does not replace `Connection.close()` |
+| Mid-method exceptions are rare so don't need handling | Exception branches are a common leak source; use `try-with-resources` |
+| Closing the connection in a repository is always right | If the connection is owned by caller/framework, the repository must not close it |
+| Increasing pool size fixes a leak | A larger pool only delays resource exhaustion if code still fails to return connections |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** Một method dùng `try-with-resources` cho `PreparedStatement` và `ResultSet` nhưng mượn `Connection` ngoài block rồi không đóng. Method có thể rò rỉ tài nguyên gì?
+**Question 1.** A method uses `try-with-resources` for `PreparedStatement` and `ResultSet` but borrows `Connection` outside the block and forgets to close it. What resource can the method leak?
 
-**Trả lời:** Lượt mượn connection không được trả, đặc biệt rõ khi dùng connection pool. Statement/result set được đóng không thay thế `connection.close()`.
+**Answer:** The unreturned connection borrow lease, especially noticeable with a connection pool. Closing statements/result sets does not substitute for `connection.close()`.
 
-**Câu 2.** Pool báo active chạm maximum và nhiều request timeout lấy connection. Có thể kết luận ngay có connection leak không?
+**Question 2.** The pool reports active hitting maximum and many requests time out acquiring a connection. Can you immediately conclude there is a connection leak?
 
-**Trả lời:** Chưa. Cần đối chiếu request load, truy vấn chậm, transaction dài, thời gian giữ connection và việc active có giảm khi công việc kết thúc hay không.
+**Answer:** Not yet. You must correlate request load, slow queries, long transactions, connection hold times, and whether active counts drop when work finishes.
 
-**Câu 3.** Vì sao code trả `ResultSet` ra khỏi method trong khi `PreparedStatement` nằm trong `try-with-resources` là sai?
+**Question 3.** Why is returning a `ResultSet` out of a method while `PreparedStatement` is inside `try-with-resources` wrong?
 
-**Trả lời:** Statement bị đóng khi method thoát, kéo theo ResultSet hiện tại bị đóng. Caller nhận cursor đã hết hiệu lực. Nên đọc và ánh xạ dữ liệu trong scope còn mở.
+**Answer:** The statement closes when the method exits, causing the current `ResultSet` to close as well. The caller receives an invalidated cursor. Read and map data while the scope is open.
 
-**Câu 4.** Một truy vấn duyệt 1 triệu hàng gọi API HTTP bên ngoài cho từng hàng. Code đóng resource đầy đủ, nhưng pool thường xuyên cạn. Đây có nhất thiết là leak không?
+**Question 4.** A query iterates over 1 million rows and calls an external HTTP API for each row. The code closes all resources properly, yet the pool frequently runs dry. Is this necessarily a leak?
 
-**Trả lời:** Không. Đây có thể là tình trạng giữ connection quá lâu vì công việc chậm. Cần chia batch, tách xử lý ngoài DB và rút ngắn thời gian mở cursor.
+**Answer:** No. This may be holding connections too long due to slow work. Split into batches, move non-DB processing outside, and shorten cursor open time.
 
-**Câu 5.** Trong phương thức nhận `Connection` từ transaction manager, có nên gọi `connection.close()` khi vừa chạy xong một `PreparedStatement` không?
+**Question 5.** In a method receiving a `Connection` from a transaction manager, should you call `connection.close()` right after finishing a `PreparedStatement`?
 
-**Trả lời:** Không tự ý. Đóng statement/result set do mình tạo, còn connection thuộc trách nhiệm của transaction manager.
+**Answer:** Not unilaterally. Close the statement/result set you created yourself, while the connection remains the transaction manager's responsibility.
 
-**Câu 6.** Khi đã dùng `try-with-resources` nhưng cả câu SQL và `close()` đều ném lỗi, làm sao xem lỗi đóng tài nguyên?
+**Question 6.** When using `try-with-resources` and both the SQL statement and `close()` throw errors, how do you inspect the resource-closing error?
 
-**Trả lời:** Xem `Throwable.getSuppressed()` trên exception chính; Java lưu các lỗi xảy ra khi đóng resource dưới dạng suppressed exceptions.
+**Answer:** Inspect `Throwable.getSuppressed()` on the primary exception; Java records errors thrown while closing resources as suppressed exceptions.
 
-## 15. Nguyên tắc ghi nhớ
+## 15. Principles to Remember
 
-**Phát hiện rò rỉ JDBC cần kết hợp dấu hiệu vận hành với kiểm tra quyền sở hữu tài nguyên trong mã nguồn.** `Connection` phải được đóng/trả về pool ở đúng tầng sở hữu; `Statement` và `ResultSet` cần đóng ngay sau khi hoàn tất. `try-with-resources` là lựa chọn mặc định, nhưng vẫn phải chú ý transaction, xử lý lỗi, streaming và framework quản lý tài nguyên. Một tài nguyên mở lâu có thể là leak hoặc công việc hợp lệ bị chậm: hãy dựa vào metric pool, trạng thái DBMS và các nhánh thực thi để xác định nguyên nhân.
+**Detecting JDBC leaks requires combining operational signals with checking resource ownership in source code.** `Connection` must be closed/returned to the pool at the right owning layer; `Statement` and `ResultSet` should be closed immediately after finishing. `try-with-resources` is the default choice, yet you must still mind transactions, error handling, streaming, and resource-managing frameworks. A long-open resource can be a leak or legitimate slow work: rely on pool metrics, DBMS status, and execution branches to identify the cause.

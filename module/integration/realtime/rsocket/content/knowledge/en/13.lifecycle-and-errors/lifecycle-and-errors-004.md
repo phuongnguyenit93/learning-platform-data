@@ -1,77 +1,77 @@
-# Các mã lỗi tiêu biểu: APPLICATION_ERROR, REJECTED, CANCELED, INVALID
+# Representative Error Codes: APPLICATION_ERROR, REJECTED, CANCELED, INVALID
 
-RSocket dùng frame ERROR để thông báo một tương tác không thể tiếp tục bình thường. Mỗi ERROR mang một mã lỗi và thông tin mô tả. Mã lỗi giúp bên nhận phân biệt nguyên nhân ở cấp giao thức hoặc ứng dụng, từ đó quyết định hiển thị lỗi, ghi log, thử lại hay dừng xử lý.
+RSocket uses the ERROR frame to notify that an interaction cannot continue normally. Each ERROR carries an error code and descriptive information. Error codes help the receiver distinguish causes at the protocol or application level, deciding whether to display an error, log it, retry, or stop processing.
 
-Trong nhóm lỗi ở cấp ứng dụng, bốn mã thường gặp là APPLICATION_ERROR, REJECTED, CANCELED và INVALID. Chúng đều có thể kết thúc một stream, nhưng ý nghĩa khác nhau: lỗi khi xử lý nghiệp vụ, từ chối nhận yêu cầu, hủy yêu cầu và yêu cầu không hợp lệ. Chọn đúng mã giúp client xử lý nhất quán và giúp đội vận hành phân tích lỗi chính xác hơn.
+Within the application-level error group, four common codes are APPLICATION_ERROR, REJECTED, CANCELED, and INVALID. All of them can terminate a stream, but their meanings differ: error during business processing, request rejected, request cancelled, and invalid request. Choosing the right code helps clients handle errors consistently and helps operations teams analyze failures accurately.
 
-## 1. Mã lỗi và phạm vi ảnh hưởng
+## 1. Error Codes and Impact Scope
 
-RSocket phân biệt lỗi ở cấp stream với lỗi ở cấp connection. Lỗi stream kết thúc một tương tác cụ thể; những stream khác trên cùng connection có thể tiếp tục. Lỗi connection làm phiên giao tiếp không thể tiếp tục và ảnh hưởng tới các stream đang dùng connection đó.
+RSocket distinguishes stream-level errors from connection-level errors. A stream error terminates one specific interaction; other streams on the same connection can continue. A connection error makes the communication session unable to continue and affects all streams using that connection.
 
-ERROR frame ở cấp stream được gắn với stream ID tương ứng. ERROR frame ở cấp connection sử dụng stream ID bằng 0. Bốn mã trong bài thuộc nhóm lỗi ứng dụng ở cấp stream:
+A stream-level ERROR frame carries the corresponding stream ID. A connection-level ERROR frame uses stream ID 0. The four codes in this lesson belong to the stream-level application error group:
 
-| Mã lỗi | Giá trị hexadecimal | Ý nghĩa khái quát |
+| Error code | Hexadecimal value | General meaning |
 | --- | --- | --- |
-| APPLICATION_ERROR | <code>0x00000201</code> | Ứng dụng gặp lỗi khi xử lý tương tác. |
-| REJECTED | <code>0x00000202</code> | Bên nhận từ chối yêu cầu. |
-| CANCELED | <code>0x00000203</code> | Tương tác bị hủy và được báo bằng ERROR. |
-| INVALID | <code>0x00000204</code> | Yêu cầu không hợp lệ. |
+| APPLICATION_ERROR | <code>0x00000201</code> | Application encountered an error while processing the interaction. |
+| REJECTED | <code>0x00000202</code> | Receiver rejected the request. |
+| CANCELED | <code>0x00000203</code> | Interaction was cancelled and reported via ERROR. |
+| INVALID | <code>0x00000204</code> | Request is invalid. |
 
-Các mã này không phải HTTP status code. Ví dụ, không nên ánh xạ máy móc REJECTED thành HTTP 429 hoặc INVALID thành HTTP 400 nếu chưa xét ngữ nghĩa nghiệp vụ và chính sách của hệ thống.
+These codes are not HTTP status codes. For example, do not mechanically map REJECTED to HTTP 429 or INVALID to HTTP 400 without considering business semantics and system policies.
 
-Một số mã khác thuộc phạm vi connection, chẳng hạn CONNECTION_ERROR và CONNECTION_CLOSE. Khi nhận lỗi connection, client cần xử lý vòng đời session và các stream bị ảnh hưởng; khi nhận lỗi stream, client thường chỉ cần xử lý tương tác tương ứng.
+Other codes belong to connection scope, such as CONNECTION_ERROR and CONNECTION_CLOSE. When receiving a connection error, the client needs to handle the session lifecycle and affected streams; when receiving a stream error, the client typically only needs to handle the corresponding interaction.
 
-## 2. APPLICATION_ERROR — lỗi trong quá trình xử lý ứng dụng
+## 2. APPLICATION_ERROR — Error During Application Processing
 
-APPLICATION_ERROR biểu thị một lỗi ở tầng ứng dụng khiến tương tác hiện tại không thể hoàn tất bình thường. Nguyên nhân có thể là lỗi nghiệp vụ, exception không dự kiến, lỗi khi gọi dependency hoặc một điều kiện xử lý thất bại mà ứng dụng muốn thông báo cho peer.
+APPLICATION_ERROR indicates an application-layer failure that prevents the current interaction from completing normally. The cause may be a business error, an unexpected exception, a dependency call failure, or a processing failure condition that the application wants to report to the peer.
 
-Ví dụ:
+Examples:
 
-- Service đọc dữ liệu gặp lỗi cơ sở dữ liệu.
-- Một bước tính toán nghiệp vụ phát sinh exception.
-- Dịch vụ phụ thuộc trả về lỗi và ứng dụng không có phương án dự phòng.
-- Một tác vụ xử lý dữ liệu realtime thất bại sau khi stream đã bắt đầu.
+- Data reading service encounters a database error.
+- A business calculation step throws an exception.
+- A dependent service returns an error and the application has no fallback.
+- A realtime data processing task fails after the stream has started.
 
-APPLICATION_ERROR là mã tổng quát. Nếu ứng dụng có nhiều loại lỗi nghiệp vụ, nên đưa một mã lỗi miền ổn định vào nội dung mô tả hoặc payload lỗi theo hợp đồng riêng. Không nên phụ thuộc vào stack trace hoặc câu chữ exception nội bộ vì chúng có thể thay đổi theo phiên bản triển khai.
+APPLICATION_ERROR is a general-purpose code. If the application has multiple types of business errors, include a stable domain error code in the error description or error payload according to a dedicated contract. Do not rely on stack traces or internal exception wording, as they can change across deployment versions.
 
-Ví dụ một handler trả về lỗi khi service không thể xử lý:
+Example of a handler returning an error when the service cannot process:
 
 ~~~java
 @MessageMapping("reports.generate")
 public Mono<Report> generate(ReportRequest request) {
     return reportService.generate(request)
         .doOnError(error ->
-            log.error("Không thể tạo report {}", request.reportId(), error));
+            log.error("Cannot generate report {}", request.reportId(), error));
 }
 ~~~
 
-Khi Publisher trả về kết thúc bằng lỗi, framework RSocket chuyển lỗi đó thành ERROR frame theo quy tắc ánh xạ lỗi của thư viện và ứng dụng. Cần cấu hình hoặc kiểm thử lớp ánh xạ nếu muốn bảo đảm exception miền cụ thể được truyền thành mã APPLICATION_ERROR. Không nên giả định mọi exception Java đều tự động có cùng mã trên dây ở mọi phiên bản framework.
+When the returned Publisher terminates with an error, the RSocket framework converts that error into an ERROR frame according to the library and application's error mapping rules. Configure or test the mapping layer if you need to guarantee that a specific domain exception is transmitted as APPLICATION_ERROR. Do not assume every Java exception automatically maps to the same wire code across all framework versions.
 
-Ở client, APPLICATION_ERROR thường cần được phân loại theo nguyên nhân. Lỗi nghiệp vụ vĩnh viễn không nên retry; lỗi dependency tạm thời có thể retry nếu thao tác an toàn và còn trong ngân sách thời gian.
+On the client, APPLICATION_ERROR usually needs to be classified by cause. Permanent business errors should not be retried; transient dependency errors may be retried if the operation is safe and within the time budget.
 
-## 3. REJECTED — yêu cầu bị từ chối
+## 3. REJECTED — Request Was Rejected
 
-REJECTED biểu thị bên nhận không chấp nhận xử lý yêu cầu. Việc từ chối có thể xuất phát từ chính sách, quyền truy cập, tình trạng tài nguyên hoặc điều kiện vận hành.
+REJECTED indicates that the receiver refuses to accept the request for processing. The rejection can stem from policy, access permissions, resource conditions, or operational constraints.
 
-Ví dụ:
+Examples:
 
-- Server đang quá tải và không nhận thêm stream mới.
-- Client không được phép sử dụng chức năng được yêu cầu.
-- Một tenant đã vượt giới hạn tài nguyên được cấp.
-- Hệ thống từ chối một yêu cầu theo chính sách nghiệp vụ.
+- Server is overloaded and cannot accept new streams.
+- Client is not permitted to use the requested feature.
+- A tenant has exceeded its allocated resource limit.
+- The system rejects a request due to a business policy.
 
-REJECTED không nhất thiết có nghĩa payload sai định dạng. Một yêu cầu có thể hợp lệ về cấu trúc nhưng server vẫn từ chối vì không đủ quyền hoặc không đủ tài nguyên. Đây là điểm khác với INVALID.
+REJECTED does not necessarily mean the payload is malformed. A request can be structurally valid, yet the server rejects it due to insufficient permissions or insufficient resources. This is what differentiates it from INVALID.
 
-Khi từ chối do tải tạm thời, server có thể cung cấp thông tin retry phù hợp trong hợp đồng ứng dụng, chẳng hạn thời gian chờ đề xuất. Client chỉ nên retry sau backoff và khi biết yêu cầu có thể được chấp nhận sau đó. Nếu bị từ chối vì quyền truy cập hoặc chính sách cố định, retry liên tục không giúp ích và có thể làm tăng tải.
+When rejecting due to temporary load, the server can provide appropriate retry guidance in the application contract, such as a suggested wait duration. The client should only retry after backoff and when it knows the request may be accepted later. If rejected due to permissions or a fixed policy, repeated retries do not help and can increase load.
 
-Ví dụ kiểm tra điều kiện trước khi mở stream:
+Example of checking conditions before opening a stream:
 
 ~~~java
 @MessageMapping("telemetry.watch")
 public Flux<Telemetry> watch(WatchRequest request) {
     if (!capacityManager.canOpenStream(request.deviceId())) {
         return Flux.error(
-            new StreamCapacityRejectedException("Không đủ capacity")
+            new StreamCapacityRejectedException("Insufficient capacity")
         );
     }
 
@@ -79,55 +79,55 @@ public Flux<Telemetry> watch(WatchRequest request) {
 }
 ~~~
 
-Đây là exception miền minh họa. Lớp tích hợp RSocket cần ánh xạ nó sang REJECTED nếu đó là hợp đồng đã chọn. Việc chỉ trả về một exception Java không bảo đảm mã giao thức sẽ là REJECTED nếu chưa cấu hình hoặc xác nhận mapping.
+This is an illustrative domain exception. The RSocket integration layer needs to map it to REJECTED if that is the chosen contract. Simply returning a Java exception does not guarantee the protocol code will be REJECTED unless mapping is configured or verified.
 
-Không nên tiết lộ chi tiết nội bộ trong thông báo từ chối. Ví dụ, thay vì trả thông tin về tên node hoặc trạng thái cluster, hãy trả một lý do công khai như <code>RESOURCE_LIMIT</code> hoặc <code>ACCESS_DENIED</code> theo hợp đồng ứng dụng.
+Do not expose internal details in rejection messages. For instance, instead of returning node names or cluster state, return a public reason such as <code>RESOURCE_LIMIT</code> or <code>ACCESS_DENIED</code> per the application contract.
 
-## 4. CANCELED — tương tác bị hủy
+## 4. CANCELED — Interaction Was Cancelled
 
-CANCELED biểu thị một tương tác bị hủy và được báo bằng ERROR frame. Cần phân biệt mã lỗi CANCELED với frame điều khiển CANCEL:
+CANCELED indicates that an interaction was cancelled and is reported via an ERROR frame. Distinguish the CANCELED error code from the CANCEL control frame:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| CANCEL frame | Requester chủ động thông báo không còn cần stream đang hoạt động. |
-| CANCELED error code | Một bên kết thúc tương tác bằng ERROR để biểu đạt rằng yêu cầu đã bị hủy. |
+| CANCEL frame | Requester proactively signals it no longer needs an active stream. |
+| CANCELED error code | One side terminates the interaction with ERROR to indicate the request was cancelled. |
 
-Trong trường hợp thông thường, khi người dùng rời màn hình và client không còn muốn nhận dữ liệu, client dispose subscription. RSocket gửi CANCEL cho stream tương ứng; server nhận cancellation và nên dừng công việc liên quan. Không cần gửi thêm ERROR với mã CANCELED chỉ để xác nhận CANCEL.
+In the normal case, when a user leaves a screen and the client no longer wants to receive data, the client disposes the subscription. RSocket sends CANCEL for the corresponding stream; the server receives the cancellation and should stop related work. There is no need to send an additional ERROR with CANCELED merely to acknowledge CANCEL.
 
-CANCELED hữu ích khi tầng ứng dụng cần biểu đạt một yêu cầu đã bị hủy theo chính sách, ví dụ tác vụ bị hủy do hết thời gian chờ hoặc do một quy trình quản lý tác vụ quyết định dừng. Nếu client đã nhận CANCELED, nó nên kết thúc xử lý stream đó và giải phóng tài nguyên.
+CANCELED is useful when the application layer needs to express that a request was cancelled by policy, for example a task cancelled due to timeout or stopped by a task management workflow. If the client receives CANCELED, it should stop processing that stream and release resources.
 
-Ví dụ quan sát cancellation trong Reactor:
+Example of observing cancellation in Reactor:
 
 ~~~java
 @MessageMapping("jobs.progress")
 public Flux<JobProgress> progress(JobRequest request) {
     return jobService.progress(request.jobId())
         .doOnCancel(() ->
-            log.info("Client đã hủy theo dõi job {}", request.jobId()))
+            log.info("Client cancelled watching job {}", request.jobId()))
         .doFinally(signal ->
-            log.debug("Job stream kết thúc với signal {}", signal));
+            log.debug("Job stream ended with signal {}", signal));
 }
 ~~~
 
-<code>doOnCancel</code> quan sát việc upstream bị hủy. <code>doFinally</code> quan sát các kiểu kết thúc như complete, error hoặc cancel. Khi nguồn có listener, subscription tới broker hoặc tác vụ nền, cần gắn logic cleanup vào vòng đời Publisher để tài nguyên được giải phóng khi cancellation lan truyền.
+<code>doOnCancel</code> observes upstream cancellation. <code>doFinally</code> observes termination types such as complete, error, or cancel. When a source holds listeners, broker subscriptions, or background tasks, attach cleanup logic to the Publisher lifecycle so resources are released when cancellation propagates.
 
-Không nên retry tự động một tương tác chỉ vì nhận CANCELED. Trước tiên cần xác định ai hủy, lý do hủy và liệu người dùng hoặc quy trình nghiệp vụ có còn muốn tiếp tục hay không.
+Do not automatically retry an interaction just because CANCELED was received. First determine who cancelled it, why it was cancelled, and whether the user or business workflow still wants to proceed.
 
-## 5. INVALID — yêu cầu không hợp lệ
+## 5. INVALID — Request Is Invalid
 
-INVALID biểu thị yêu cầu không hợp lệ về cấu trúc, định dạng hoặc ngữ nghĩa giao thức/ứng dụng. Server không thể xử lý yêu cầu theo hợp đồng hiện tại.
+INVALID indicates that the request is invalid in structure, format, or protocol/application semantics. The server cannot process the request under the current contract.
 
-Ví dụ:
+Examples:
 
-- Payload không giải mã được theo data MIME type đã thỏa thuận.
-- Trường bắt buộc bị thiếu hoặc có kiểu dữ liệu không đúng.
-- Giá trị tham số nằm ngoài miền hợp lệ.
-- Metadata bắt buộc bị thiếu hoặc không đúng định dạng.
-- Client gửi một dạng yêu cầu mà endpoint không hỗ trợ.
+- Payload cannot be decoded according to the negotiated data MIME type.
+- Required field is missing or has the wrong data type.
+- Parameter value is outside the valid domain.
+- Required metadata is missing or malformed.
+- Client sends a request form that the endpoint does not support.
 
-Không phải mọi lỗi nghiệp vụ đều là INVALID. Ví dụ, mã đơn hàng có định dạng đúng nhưng không tồn tại có thể được biểu diễn bằng lỗi miền như NOT_FOUND; payload thiếu trường hoặc mã có định dạng sai mới là trường hợp phù hợp hơn với INVALID.
+Not every business error is INVALID. For example, a well-formed order ID that does not exist can be represented by a domain error such as NOT_FOUND; a payload missing a field or having a malformed ID is a better fit for INVALID.
 
-Ví dụ kiểm tra dữ liệu trước khi gọi service:
+Example of validating data before calling the service:
 
 ~~~java
 @MessageMapping("orders.find")
@@ -135,7 +135,7 @@ public Mono<OrderView> find(OrderQuery query) {
     if (query == null || query.orderId() == null
             || query.orderId().isBlank()) {
         return Mono.error(
-            new InvalidRequestException("orderId là bắt buộc")
+            new InvalidRequestException("orderId is required")
         );
     }
 
@@ -143,71 +143,71 @@ public Mono<OrderView> find(OrderQuery query) {
 }
 ~~~
 
-<code>InvalidRequestException</code> là exception miền minh họa. Lớp tích hợp cần ánh xạ lỗi xác thực đầu vào này thành INVALID theo hợp đồng RSocket của ứng dụng. Với dữ liệu JSON hoặc Protobuf, lỗi giải mã có thể xảy ra trước khi method handler được gọi; khi đó cần xử lý ở tầng codec hoặc error mapping của framework.
+<code>InvalidRequestException</code> is an illustrative domain exception. The integration layer needs to map this input validation error to INVALID according to the application's RSocket contract. With JSON or Protobuf data, decoding failures can occur before the handler method is called; in that case, handle them in the framework's codec or error-mapping layer.
 
-INVALID thường là lỗi không thể khắc phục bằng retry nguyên trạng. Client cần sửa payload, metadata hoặc phiên bản contract trước khi gửi lại.
+INVALID is usually an error that cannot be fixed by retrying as-is. The client must fix the payload, metadata, or contract version before resending.
 
-## 6. So sánh bốn mã lỗi
+## 6. Comparing the Four Error Codes
 
-| Mã | Câu hỏi chẩn đoán | Nguyên nhân thường gặp | Hướng xử lý phía client |
+| Code | Diagnostic question | Common causes | Client-side handling |
 | --- | --- | --- | --- |
-| APPLICATION_ERROR | Ứng dụng gặp lỗi gì khi xử lý? | Exception nghiệp vụ hoặc dependency thất bại. | Phân loại nguyên nhân; chỉ retry lỗi tạm thời và thao tác an toàn. |
-| REJECTED | Vì sao server không nhận yêu cầu? | Capacity, quyền truy cập hoặc chính sách. | Tôn trọng chính sách; backoff nếu từ chối tạm thời. |
-| CANCELED | Ai hoặc điều kiện nào đã hủy tương tác? | Người dùng dừng, timeout hoặc quy trình hủy tác vụ. | Dừng stream và giải phóng tài nguyên; chỉ mở lại khi có nhu cầu mới. |
-| INVALID | Thành phần nào của request không hợp lệ? | Payload, metadata hoặc tham số sai hợp đồng. | Sửa request; không retry nguyên trạng. |
+| APPLICATION_ERROR | What error did the application hit while processing? | Business exception or dependency failure. | Classify cause; only retry transient errors and safe operations. |
+| REJECTED | Why did the server refuse the request? | Capacity, access permissions, or policy. | Respect policy; back off if rejection is temporary. |
+| CANCELED | Who or what condition cancelled the interaction? | User stopped, timeout, or task cancellation workflow. | Stop stream and release resources; reopen only when newly needed. |
+| INVALID | Which part of the request is invalid? | Payload, metadata, or parameter violates the contract. | Fix the request; do not retry as-is. |
 
-Một cách nhớ ngắn:
+A quick mnemonic:
 
-- APPLICATION_ERROR: đã nhận xử lý nhưng gặp lỗi.
-- REJECTED: không chấp nhận xử lý.
-- CANCELED: tương tác bị hủy.
-- INVALID: request không hợp lệ.
+- APPLICATION_ERROR: accepted for processing, then failed.
+- REJECTED: refused to accept for processing.
+- CANCELED: interaction was cancelled.
+- INVALID: request is invalid.
 
-## 7. Phân biệt lỗi stream và lỗi connection
+## 7. Distinguishing Stream Errors from Connection Errors
 
-Một lỗi stream chỉ kết thúc tương tác mang stream ID tương ứng. Ví dụ, client theo dõi ba thiết bị trên ba request-stream; một stream nhận INVALID do mã thiết bị sai không nhất thiết làm hai stream còn lại dừng.
+A stream error terminates only the interaction carrying the corresponding stream ID. For example, a client monitors three devices on three request-streams; one stream receiving INVALID due to a bad device ID does not necessarily stop the remaining two streams.
 
-Lỗi connection có phạm vi lớn hơn. Khi connection kết thúc, các stream đang chạy trên connection đó đều bị ảnh hưởng và client cần xem xét reconnect. Các mã CONNECTION_ERROR và CONNECTION_CLOSE thuộc nhóm connection-level; chúng khác với bốn mã ứng dụng trong bài.
+A connection error has a broader scope. When the connection terminates, all active streams on that connection are affected and the client needs to consider reconnecting. CONNECTION_ERROR and CONNECTION_CLOSE belong to the connection-level group; they differ from the four application codes in this lesson.
 
-| Tiêu chí | Lỗi stream | Lỗi connection |
+| Criterion | Stream error | Connection error |
 | --- | --- | --- |
-| Phạm vi | Một tương tác | Toàn bộ RSocket session/connection |
-| Stream ID trong ERROR | ID khác 0 | 0 |
-| Stream khác trên connection | Có thể tiếp tục | Bị ảnh hưởng bởi connection đóng |
-| Hành động thường gặp | Xử lý lỗi request, có thể đăng ký stream mới | Reconnect và phục hồi các tương tác cần thiết |
+| Scope | One interaction | Entire RSocket session/connection |
+| Stream ID in ERROR | Non-zero ID | 0 |
+| Other streams on connection | Can continue | Affected by connection closure |
+| Typical action | Handle request error, optionally open a new stream | Reconnect and recover needed interactions |
 
-Không nên reconnect toàn bộ connection chỉ vì một stream trả APPLICATION_ERROR, REJECTED, CANCELED hoặc INVALID. Trước tiên hãy xác định phạm vi ERROR và trạng thái session.
+Do not reconnect the entire connection just because one stream returns APPLICATION_ERROR, REJECTED, CANCELED, or INVALID. First determine the ERROR scope and session state.
 
-## 8. Xây dựng chính sách ánh xạ lỗi ở server
+## 8. Building an Error Mapping Policy on the Server
 
-Ứng dụng nên có một lớp phân loại lỗi miền trước khi chuyển thành lỗi giao thức. Điều này giúp controller không phải tự quyết định mã RSocket ở mọi method và tránh việc vô tình gửi exception nội bộ ra ngoài.
+The application should have a layer that classifies domain errors before converting them into protocol errors. This keeps controllers from having to decide RSocket codes in every method and prevents accidentally leaking internal exceptions externally.
 
-Ví dụ bảng ánh xạ ở tầng ứng dụng:
+Example application-layer mapping table:
 
-| Exception miền | Mã RSocket dự kiến | Lý do |
+| Domain exception | Expected RSocket code | Reason |
 | --- | --- | --- |
-| <code>InvalidRequestException</code> | INVALID | Dữ liệu đầu vào không đáp ứng hợp đồng. |
-| <code>StreamCapacityRejectedException</code> | REJECTED | Server chưa thể nhận thêm stream. |
-| <code>JobCanceledException</code> | CANCELED | Tác vụ đã bị hủy theo chính sách. |
-| Exception xử lý không dự kiến | APPLICATION_ERROR | Lỗi ứng dụng chưa có mã chuyên biệt. |
+| <code>InvalidRequestException</code> | INVALID | Input data does not meet the contract. |
+| <code>StreamCapacityRejectedException</code> | REJECTED | Server cannot accept more streams yet. |
+| <code>JobCanceledException</code> | CANCELED | Task was cancelled by policy. |
+| Unexpected processing exception | APPLICATION_ERROR | Application error without a specialized code. |
 
-Đây là chính sách ví dụ, không phải ánh xạ bắt buộc của mọi framework. Cùng một exception có thể cần mã khác tùy ngữ cảnh. Chẳng hạn, lỗi quyền truy cập có thể được biểu diễn bằng REJECTED; lỗi xác thực ở bước SETUP có thể dùng mã setup-level thay vì mã stream-level.
+This is an example policy, not a mandatory mapping across all frameworks. The same exception may need different codes depending on context. For example, an access permission error may be represented by REJECTED; an authentication error at the SETUP step may use a setup-level code instead of a stream-level code.
 
-Một bộ phân loại nên:
+A classifier should:
 
-1. Nhận diện các lỗi đầu vào có thể công khai an toàn.
-2. Phân biệt từ chối do quyền, capacity và chính sách.
-3. Nhận diện cancellation để không ghi nhận như lỗi ứng dụng thông thường.
-4. Chuyển lỗi chưa phân loại thành APPLICATION_ERROR.
-5. Ghi log đầy đủ ở server nhưng chỉ trả thông báo an toàn cho client.
+1. Identify input errors that can be safely exposed publicly.
+2. Distinguish rejections caused by permissions, capacity, and policy.
+3. Recognize cancellations so they are not recorded as normal application errors.
+4. Convert unclassified errors into APPLICATION_ERROR.
+5. Log full details on the server while returning only safe messages to the client.
 
-Không nên bắt mọi exception rồi chuyển thành REJECTED hoặc INVALID. Việc đó làm mất thông tin quan trọng và khiến client áp dụng sai chính sách retry.
+Do not catch every exception and turn it into REJECTED or INVALID. That loses important information and causes clients to apply the wrong retry policy.
 
-## 9. Xử lý lỗi ở client bằng Reactor
+## 9. Handling Errors on the Client with Reactor
 
-Ở phía client, lỗi RSocket thường xuất hiện dưới dạng terminal error của <code>Mono</code> hoặc <code>Flux</code>. Có thể dùng <code>doOnError</code> để quan sát, <code>onErrorMap</code> để chuẩn hóa lỗi và <code>onErrorResume</code> để chọn luồng dự phòng.
+On the client side, RSocket errors usually appear as a terminal error on a <code>Mono</code> or <code>Flux</code>. You can use <code>doOnError</code> to observe, <code>onErrorMap</code> to standardize errors, and <code>onErrorResume</code> to select a fallback flow.
 
-Ví dụ xử lý một request-response:
+Example handling a request-response:
 
 ~~~java
 Mono<OrderView> result = requester
@@ -219,9 +219,9 @@ Mono<OrderView> result = requester
     .onErrorResume(this::isKnownMissingOrder, error -> Mono.empty());
 ~~~
 
-Ví dụ trên minh họa cách phục hồi một lỗi miền đã được nhận diện. Trong ứng dụng thật, hãy phân biệt lỗi không tìm thấy với INVALID hoặc lỗi transport; không nên biến mọi lỗi thành kết quả rỗng vì như vậy sẽ che giấu lỗi giao thức và lỗi vận hành.
+The example above illustrates recovering from a recognized domain error. In real applications, distinguish not-found errors from INVALID or transport errors; do not turn every error into an empty result, as doing so hides protocol and operational errors.
 
-Với retry, chỉ áp dụng cho loại lỗi có khả năng tạm thời và thao tác có thể lặp lại an toàn:
+For retries, apply them only to error types that are likely transient and operations that can be safely repeated:
 
 ~~~java
 Flux<PriceUpdate> prices = requester
@@ -235,27 +235,27 @@ Flux<PriceUpdate> prices = requester
     );
 ~~~
 
-Hàm <code>isTransientFailure</code> cần kiểm tra loại exception hoặc mã giao thức sau khi được thư viện giải mã. Không nên retry INVALID, cancellation do người dùng hoặc REJECTED do chính sách cố định. REJECTED do quá tải tạm thời có thể retry sau backoff nếu server cho phép. APPLICATION_ERROR cũng cần được phân loại theo nguyên nhân.
+The <code>isTransientFailure</code> function should check the exception type or protocol code after library decoding. Do not retry INVALID, user-initiated cancellation, or permanent policy REJECTED. REJECTED due to temporary overload can be retried after backoff if the server permits. APPLICATION_ERROR also needs to be classified by root cause.
 
-Khi dùng <code>retryWhen</code> trên request-stream, mỗi lần retry có thể tạo một subscription mới. Nếu nguồn phát lại dữ liệu, client cần cursor, sequence number hoặc event ID để xử lý trùng. Retry không tự khôi phục chính xác vị trí đã đọc.
+When using <code>retryWhen</code> on a request-stream, each retry attempt can create a new subscription. If the source replays data, the client needs a cursor, sequence number, or event ID to handle duplicates. Retry does not automatically restore the exact read position.
 
-## 10. Thông điệp lỗi và bảo mật
+## 10. Error Messages and Security
 
-ERROR frame mang mã lỗi cùng thông tin mô tả dạng văn bản. Thông điệp này hữu ích cho chẩn đoán nhưng có thể được gửi tới client bên ngoài hệ thống. Vì vậy:
+An ERROR frame carries an error code along with a textual description. This message is useful for diagnostics but may be sent to clients outside the system. Therefore:
 
-- Không gửi stack trace, câu truy vấn SQL hoặc đường dẫn file nội bộ.
-- Không đưa token, mật khẩu, thông tin cá nhân hoặc dữ liệu nhạy cảm vào error message.
-- Dùng mã lỗi miền ổn định như <code>ORDER_NOT_FOUND</code> hoặc <code>RESOURCE_LIMIT</code> trong hợp đồng ứng dụng nếu cần.
-- Ghi stack trace và correlation ID ở server; gửi correlation ID an toàn cho client để hỗ trợ tra cứu.
-- Không dùng nội dung message để phân loại lỗi nếu có thể dùng mã giao thức hoặc mã miền ổn định.
+- Do not send stack traces, SQL queries, or internal file paths.
+- Do not include tokens, passwords, personal data, or sensitive information in error messages.
+- Use stable domain error codes such as <code>ORDER_NOT_FOUND</code> or <code>RESOURCE_LIMIT</code> in the application contract when needed.
+- Log stack traces and correlation IDs on the server; send a safe correlation ID to the client to aid lookup.
+- Do not rely on message text to classify errors when stable protocol codes or domain codes can be used.
 
-Mã giao thức cho biết nhóm lỗi; message text giúp con người hiểu chi tiết. Không nên dùng message text làm API contract vì câu chữ có thể thay đổi theo ngôn ngữ hoặc phiên bản.
+The protocol code indicates the error category; the message text helps humans understand details. Do not treat message text as an API contract, since wording can change by locale or version.
 
-## 11. Kiểm thử các mã lỗi
+## 11. Testing Error Codes
 
-Kiểm thử nên xác nhận cả hành vi Publisher và mã lỗi thực tế được truyền qua RSocket. Unit test cho service có thể xác nhận exception miền; integration test cần khởi chạy client/server để xác nhận lớp mapping tạo đúng ERROR code.
+Tests should verify both Publisher behavior and the actual error code transmitted over RSocket. Unit tests for services can assert domain exceptions; integration tests need to run a client/server to verify the mapping layer produces the right ERROR code.
 
-Với Reactor, có thể kiểm tra nhánh lỗi bằng <code>StepVerifier</code>:
+With Reactor, you can test error branches using <code>StepVerifier</code>:
 
 ~~~java
 StepVerifier.create(
@@ -264,39 +264,39 @@ StepVerifier.create(
     .verify();
 ~~~
 
-Đây mới là unit test cho exception miền. Để xác nhận mã INVALID trên dây, cần integration test đi qua RSocket responder và kiểm tra exception hoặc error code mà client nhận được theo API của phiên bản thư viện đang dùng.
+This is only a unit test for the domain exception. To verify the INVALID code on the wire, you need an integration test going through an RSocket responder and inspecting the exception or error code the client receives according to the API of the library version in use.
 
-Ma trận kiểm thử nên có:
+The test matrix should include:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Handler gặp lỗi ứng dụng | Stream kết thúc bằng APPLICATION_ERROR theo mapping đã cấu hình. |
-| Server từ chối do capacity | Stream kết thúc bằng REJECTED; stream khác vẫn hoạt động. |
-| Ứng dụng hủy tác vụ | Cancellation được truyền tới nguồn; nếu biểu đạt qua ERROR thì dùng CANCELED theo hợp đồng. |
-| Payload sai cấu trúc | Request bị từ chối bằng INVALID. |
-| Một stream lỗi trong connection dùng chung | Các stream không liên quan tiếp tục hoạt động nếu connection còn khỏe. |
-| Connection-level failure | Session đóng và client chạy quy trình reconnect. |
-| Client chủ động dispose subscription | Server quan sát cancellation; không yêu cầu ERROR CANCELED để xác nhận. |
+| Handler encounters application error | Stream ends with APPLICATION_ERROR per configured mapping. |
+| Server rejects due to capacity | Stream ends with REJECTED; other streams continue operating. |
+| Application cancels task | Cancellation propagates to source; if expressed via ERROR, uses CANCELED per contract. |
+| Malformed payload | Request is rejected with INVALID. |
+| One stream errors on shared connection | Unrelated streams keep operating if connection is healthy. |
+| Connection-level failure | Session closes and client runs reconnect procedure. |
+| Client actively disposes subscription | Server observes cancellation; no ERROR CANCELED required for acknowledgment. |
 
-Ngoài ra, cần kiểm tra client không retry vô hạn với INVALID hoặc REJECTED vĩnh viễn, thông báo lỗi không chứa dữ liệu nhạy cảm và log có correlation ID để truy vết.
+Additionally, verify that the client does not retry infinitely on INVALID or permanent REJECTED, error messages contain no sensitive data, and logs include a correlation ID for tracing.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể có | Cách xử lý |
+| Symptom | Possible cause | How to fix |
 | --- | --- | --- |
-| Client retry liên tục khi payload sai | INVALID bị phân loại nhầm là lỗi tạm thời. | Sửa request và loại INVALID khỏi retry policy. |
-| Server quá tải hơn sau khi từ chối | Client retry REJECTED ngay lập tức. | Dùng backoff, jitter và giới hạn số lần thử. |
-| Một lỗi stream làm client reconnect toàn bộ | Không phân biệt stream-level và connection-level ERROR. | Kiểm tra stream ID và mã lỗi trước khi đóng session. |
-| Client không dừng khi người dùng rời màn hình | Subscription không được dispose hoặc nguồn không nhận cancellation. | Quản lý Disposable theo stream và nối cancellation tới nguồn. |
-| Mọi lỗi đều hiện thành APPLICATION_ERROR | Lớp mapping gom tất cả exception vào một mã. | Phân loại INVALID, REJECTED, CANCELED và lỗi ứng dụng riêng. |
-| Error message làm lộ thông tin nội bộ | Trả trực tiếp exception message hoặc stack trace. | Chuẩn hóa thông báo công khai và giữ chi tiết trong log server. |
+| Client retries continuously on bad payload | INVALID was misclassified as transient. | Fix the request and exclude INVALID from the retry policy. |
+| Server gets more overloaded after rejecting | Client retries REJECTED immediately. | Use backoff, jitter, and an attempt limit. |
+| One stream error triggers full client reconnect | Failure to distinguish stream-level and connection-level ERROR. | Check stream ID and error code before closing the session. |
+| Client does not stop when user leaves screen | Subscription not disposed or source does not receive cancellation. | Manage Disposable per stream and wire cancellation to the source. |
+| Every error appears as APPLICATION_ERROR | Mapping layer collapses all exceptions into one code. | Classify INVALID, REJECTED, CANCELED, and application errors separately. |
+| Error message leaks internal info | Returning raw exception message or stack trace. | Standardize public messages and keep details in server logs. |
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- APPLICATION_ERROR biểu thị lỗi trong quá trình xử lý ở tầng ứng dụng.
-- REJECTED biểu thị bên nhận từ chối yêu cầu dù request có thể hợp lệ về cấu trúc.
-- CANCELED là mã lỗi biểu đạt tương tác bị hủy; frame CANCEL là tín hiệu điều khiển để requester hủy stream.
-- INVALID biểu thị request không hợp lệ về cấu trúc, định dạng hoặc ngữ nghĩa hợp đồng.
-- Bốn mã trên thuộc nhóm lỗi stream; cần phân biệt với CONNECTION_ERROR và CONNECTION_CLOSE.
-- Chỉ retry lỗi có khả năng tạm thời và thao tác an toàn; không retry nguyên trạng INVALID hoặc cancellation do người dùng.
-- Error mapping phải ổn định, thông điệp gửi ra ngoài phải an toàn và integration test cần xác nhận mã thực tế trên wire.
+- APPLICATION_ERROR indicates an error during application-layer processing.
+- REJECTED indicates the receiver refused the request even though the request may be structurally valid.
+- CANCELED is the error code expressing a cancelled interaction; the CANCEL frame is the control signal for a requester to cancel a stream.
+- INVALID indicates the request is invalid in structure, format, or contract semantics.
+- The four codes above belong to stream errors; distinguish them from CONNECTION_ERROR and CONNECTION_CLOSE.
+- Only retry errors that are likely transient and operations that are safe; do not retry INVALID as-is or user-initiated cancellation.
+- Error mapping must be consistent, outbound messages must be safe, and integration tests must verify the actual codes on the wire.

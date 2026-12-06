@@ -1,58 +1,58 @@
-# Kiểm chứng trường hợp được phép và bị từ chối trong bài thực hành
+# Verifying Allowed and Denied Cases in Practice
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Khi ứng dụng Java kết nối HashiCorp Vault bằng Spring Vault, kết nối thành công chưa có nghĩa là ứng dụng có quyền đọc hoặc ghi mọi secret. Vault kiểm tra **danh tính đã xác thực**, **policy gắn với token** và **đường dẫn API thực tế** của từng yêu cầu trước khi quyết định cho phép hay từ chối.
+When a Java application connects to HashiCorp Vault using Spring Vault, a successful connection does not mean the application is permitted to read or write every secret. Vault checks the **authenticated identity**, the **policies attached to the token**, and the **actual API path** of each request before deciding whether to allow or deny it.
 
-Bài này thực hành phân quyền theo nguyên tắc **đặc quyền tối thiểu** trên KV secrets engine phiên bản 2 (KV v2). Ta kiểm chứng cùng một secret bằng các token có quyền khác nhau, rồi đối chiếu kết quả qua HTTP API và VaultTemplate.
+This lesson practices **least-privilege** authorization on the KV secrets engine version 2 (KV v2). We verify the same secret using tokens with different permissions, then compare the results across the HTTP API and `VaultTemplate`.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Tạo policy chỉ đọc, policy chỉ ghi và token không có quyền trên secret.
-2. Xác nhận thao tác được phép trả về phản hồi thành công, thao tác bị cấm trả về HTTP **403 Forbidden**.
-3. Phân biệt **403** (không được phép) với **404** (không tìm thấy) và lỗi token hết hạn hoặc bị thu hồi.
-4. Gọi secret bằng **VaultTemplate** trong Java với đúng đường dẫn KV v2.
-5. Xây dựng bảng kiểm thử quyền truy cập có thể lặp lại và nhận diện nguyên nhân khi kết quả khác kỳ vọng.
+1. Create a read-only policy, a write-only policy, and a token with no permissions on the secret.
+2. Confirm that allowed operations return a success response and forbidden operations return HTTP **403 Forbidden**.
+3. Distinguish **403** (forbidden) from **404** (not found) and expired or revoked token errors.
+4. Access a secret using **VaultTemplate** in Java with the right KV v2 path.
+5. Build a repeatable access-control verification matrix and identify root causes when outcomes differ from expectations.
 
-**Phạm vi:** Vault server ở chế độ development chạy trên máy cá nhân. Token root chỉ dùng để chuẩn bị dữ liệu, policy và token thử nghiệm. Ứng dụng thực tế cần xác thực theo workload (ví dụ Kubernetes hoặc AppRole), gắn policy phù hợp và tránh sử dụng root token.
+**Scope:** A Vault server in development mode running on a local machine. The root token is used solely to prepare test data, policies, and tokens. Production applications must authenticate by workload (for example Kubernetes or AppRole), attach appropriate policies, and avoid using root tokens.
 
-## 2. Mô hình quyền trong bài thực hành
+## 2. Permission Model in This Lab
 
-Giả sử ứng dụng cần một cấu hình dưới đường dẫn logic:
+Suppose the application needs a configuration under the logical path:
 
 ~~~text
 secret/                    KV v2 mount
-└── lab/ac-011             Đường dẫn secret dùng trong ứng dụng
+└── lab/ac-011             Secret path used in the application
 ~~~
 
-KV v2 phân biệt đường dẫn người dùng và đường dẫn API:
+KV v2 distinguishes user paths from API paths:
 
-| Mục đích | Đường dẫn |
+| Purpose | Path |
 | --- | --- |
-| Gọi qua Spring Vault KV v2 | Mount `secret`, key `lab/ac-011` |
-| Đọc/ghi nội dung qua HTTP | `/v1/secret/data/lab/ac-011` |
-| Đường dẫn ACL cho đọc/ghi nội dung | `secret/data/lab/ac-011` |
-| Đường dẫn ACL để liệt kê hoặc thao tác metadata | `secret/metadata/lab/*` |
+| Call via Spring Vault KV v2 | Mount `secret`, key `lab/ac-011` |
+| Read/write content over HTTP | `/v1/secret/data/lab/ac-011` |
+| ACL path for reading/writing content | `secret/data/lab/ac-011` |
+| ACL path for listing or operating on metadata | `secret/metadata/lab/*` |
 
-Trong bài này ta chỉ đọc/ghi **nội dung** của đúng một secret; không cấp quyền trên toàn bộ mount và không cấp quyền liệt kê metadata.
+In this lab, we only read/write the **contents** of a single secret; we do not grant permissions across the entire mount and do not grant metadata-listing permissions.
 
-Ba nhóm danh tính:
+Three identity groups:
 
-- **Reader:** được đọc secret, không được tạo hay cập nhật.
-- **Writer:** được tạo/cập nhật secret, không được đọc nội dung.
-- **Outsider:** chỉ mang policy mặc định, không có quyền truy cập secret của bài.
+- **Reader:** may read the secret, cannot create or update it.
+- **Writer:** may create/update the secret, cannot read its contents.
+- **Outsider:** carries only the `default` policy, with no access to the lab's secret.
 
-Vault kết hợp các capability được cấp qua policy của token. Khi đường dẫn không khớp quy tắc cho phép, mặc định thao tác bị từ chối. Các quyền thông dụng là `create`, `read`, `update`, `delete`, `list`, `sudo` và `patch`; mỗi API yêu cầu capability phù hợp.
+Vault combines the capabilities granted by the token's policies. When a path does not match an allowing rule, the operation is denied by default. Common capabilities are `create`, `read`, `update`, `delete`, `list`, `sudo`, and `patch`; each API requires the appropriate capability.
 
-## 3. Chuẩn bị Vault và secret mẫu
+## 3. Preparing Vault and a Sample Secret
 
-Cài sẵn Vault CLI và cURL. Các lệnh shell trong bài dùng **Bash** (Linux, macOS hoặc Git Bash). Chạy Vault development server ở cửa sổ terminal thứ nhất:
+Have the Vault CLI and cURL installed. Shell commands in this lesson use **Bash** (Linux, macOS, or Git Bash). Start the Vault development server in the first terminal window:
 
 ~~~bash
 vault server -dev -dev-root-token-id=root
 ~~~
 
-Mở terminal thứ hai, cấu hình kết nối:
+Open a second terminal and configure the connection:
 
 ~~~bash
 export VAULT_ADDR="http://127.0.0.1:8200"
@@ -62,13 +62,13 @@ vault status
 vault secrets list -detailed
 ~~~
 
-Chế độ dev thông thường có KV v2 tại mount `secret/`. Hãy kiểm tra kết quả lệnh `vault secrets list -detailed`: dòng `secret/` phải có type `kv`, version `2`. Nếu môi trường dev riêng của bạn chưa có mount đó, tạo bằng lệnh sau **chỉ sau khi xác nhận `secret/` chưa tồn tại**:
+Standard dev mode includes KV v2 at mount `secret/`. Check the output of `vault secrets list -detailed`: the `secret/` row should have type `kv` and version `2`. If your own dev environment does not have that mount yet, create it with the following command **only after confirming `secret/` does not already exist**:
 
 ~~~bash
 vault secrets enable -path=secret -version=2 kv
 ~~~
 
-Dùng root token để tạo một secret dành riêng cho bài thực hành:
+Use the root token to create a secret dedicated to this lab:
 
 ~~~bash
 vault kv put -mount=secret lab/ac-011 \
@@ -76,13 +76,13 @@ vault kv put -mount=secret lab/ac-011 \
   mode="initial"
 ~~~
 
-Secret trên được lưu ở KV v2, có phiên bản. Khả năng đọc được nội dung bằng root token **không** chứng minh policy Reader hoặc Writer đúng, vì root token có quyền đặc biệt. Phần kiểm chứng phải dùng các token giới hạn quyền.
+The secret above is stored in KV v2 and versioned. Being able to read its contents with the root token **does not** prove the Reader or Writer policies are right, because the root token holds special privileges. Verification must use the restricted tokens.
 
-## 4. Tạo policy và token độc lập
+## 4. Creating Independent Policies and Tokens
 
-### 4.1. Policy Reader
+### 4.1. Reader Policy
 
-Tạo policy chỉ cho phép đọc một đường dẫn API nội dung:
+Create a policy allowing reads on only the single content API path:
 
 ~~~bash
 vault policy write lab-ac011-reader - <<'HCL'
@@ -92,11 +92,11 @@ path "secret/data/lab/ac-011" {
 HCL
 ~~~
 
-Policy không chứa `create` hay `update`, nên Reader không được ghi secret.
+The policy contains neither `create` nor `update`, so Reader cannot write the secret.
 
-### 4.2. Policy Writer
+### 4.2. Writer Policy
 
-Tạo policy cho phép tạo mới hoặc cập nhật tại đúng đường dẫn đó:
+Create a policy allowing creation or updates on that exact path:
 
 ~~~bash
 vault policy write lab-ac011-writer - <<'HCL'
@@ -106,11 +106,11 @@ path "secret/data/lab/ac-011" {
 HCL
 ~~~
 
-Policy Writer không chứa `read`. Một API ghi thành công không có nghĩa token có quyền đọc lại dữ liệu.
+The Writer policy does not include `read`. A successful write API call does not mean the token can read the data back.
 
-### 4.3. Cấp ba token thử nghiệm
+### 4.3. Issuing Three Test Tokens
 
-Dùng root token tạo các token ngắn hạn, lưu trong biến shell để tránh phải sao chép token vào tài liệu:
+Use the root token to create short-lived tokens, storing them in shell variables to avoid copying tokens into documentation:
 
 ~~~bash
 READER_TOKEN="$(vault token create -policy=lab-ac011-reader -ttl=15m -field=token)"
@@ -118,15 +118,15 @@ WRITER_TOKEN="$(vault token create -policy=lab-ac011-writer -ttl=15m -field=toke
 OUTSIDER_TOKEN="$(vault token create -policy=default -ttl=15m -field=token)"
 ~~~
 
-Vault thường gắn cả policy `default` vào token mới. Policy mặc định không cấp quyền đối với `secret/data/lab/ac-011` của bài này, nên không làm sai mục tiêu kiểm chứng. Nếu token hết hạn trong lúc thực hành, tạo lại token bằng các lệnh trên.
+Vault normally also attaches the `default` policy to new tokens. The default policy grants no permissions on this lab's `secret/data/lab/ac-011`, so it does not skew our verification goal. If a token expires during the lab, recreate it with the commands above.
 
-**Lưu ý:** Không in các biến token ra màn hình dùng chung, đẩy token lên Git hay đặt token thật trong source Java. Nếu môi trường có namespace hoặc chính sách mặc định tùy chỉnh, cần kiểm tra policy thực tế của token trước khi kết luận.
+**Note:** Never print token variables onto a shared screen, push tokens to Git, or place real tokens in Java source code. If the environment has namespaces or customized default policies, inspect the token's actual policies before drawing conclusions.
 
-## 5. Kiểm chứng trực tiếp qua HTTP API
+## 5. Verifying Directly via the HTTP API
 
-Dùng HTTP API để quan sát rõ **mã trạng thái**, không phải dựa vào lời thông báo của CLI. Trong các lệnh dưới đây, cURL gửi token ở header `X-Vault-Token`.
+Use the HTTP API to observe **status codes** clearly, rather than relying only on CLI messages. In the commands below, cURL sends the token in the `X-Vault-Token` header.
 
-### Trường hợp A — Reader được đọc: HTTP 200
+### Case A — Reader Allowed to Read: HTTP 200
 
 ~~~bash
 curl -sS -i \
@@ -134,7 +134,7 @@ curl -sS -i \
   "$VAULT_ADDR/v1/secret/data/lab/ac-011"
 ~~~
 
-Kỳ vọng: **200 OK**. JSON trả về theo cấu trúc KV v2, dữ liệu nghiệp vụ ở `data.data`, ví dụ:
+Expected: **200 OK**. The returned JSON follows the KV v2 structure, with business data under `data.data`, for example:
 
 ~~~json
 {
@@ -150,9 +150,9 @@ Kỳ vọng: **200 OK**. JSON trả về theo cấu trúc KV v2, dữ liệu ngh
 }
 ~~~
 
-Đây là **hình dạng rút gọn** của phản hồi; Vault còn trả thêm các trường metadata và thông tin request. Giá trị `version` phụ thuộc số lần ghi thực tế.
+This is an **abbreviated form** of the response; Vault also returns additional metadata fields and request info. The `version` value depends on the actual number of writes.
 
-### Trường hợp B — Reader bị cấm ghi: HTTP 403
+### Case B — Reader Denied Write: HTTP 403
 
 ~~~bash
 curl -sS -i -X POST \
@@ -162,9 +162,9 @@ curl -sS -i -X POST \
   "$VAULT_ADDR/v1/secret/data/lab/ac-011"
 ~~~
 
-Kỳ vọng: **403 Forbidden** với phản hồi lỗi dạng `permission denied`. Vault từ chối thao tác do Reader không có capability `create`/`update`. Secret đang tồn tại vẫn giữ nguyên dữ liệu và phiên bản sau yêu cầu bị từ chối.
+Expected: **403 Forbidden** with an error response like `permission denied`. Vault rejects the operation because Reader lacks `create`/`update` capabilities. The existing secret preserves its data and version after the denied request.
 
-### Trường hợp C — Writer được cập nhật: HTTP 2xx
+### Case C — Writer Allowed to Update: HTTP 2xx
 
 ~~~bash
 curl -sS -i -X POST \
@@ -174,9 +174,9 @@ curl -sS -i -X POST \
   "$VAULT_ADDR/v1/secret/data/lab/ac-011"
 ~~~
 
-Kỳ vọng: **thành công (thông thường HTTP 200)** và KV v2 tạo một phiên bản mới. Nếu cần xem dữ liệu mới, sử dụng Reader hoặc root token; Writer không được cấp quyền đọc.
+Expected: **success (normally HTTP 200)** and KV v2 creates a new version. To inspect the new data, use Reader or the root token; Writer is not granted read permission.
 
-### Trường hợp D — Writer bị cấm đọc: HTTP 403
+### Case D — Writer Denied Read: HTTP 403
 
 ~~~bash
 curl -sS -i \
@@ -184,9 +184,9 @@ curl -sS -i \
   "$VAULT_ADDR/v1/secret/data/lab/ac-011"
 ~~~
 
-Kỳ vọng: **403 Forbidden**. Policy có `create` và `update` không tự động bao gồm `read`.
+Expected: **403 Forbidden**. A policy with `create` and `update` does not automatically include `read`.
 
-### Trường hợp E — Outsider bị cấm đọc: HTTP 403
+### Case E — Outsider Denied Read: HTTP 403
 
 ~~~bash
 curl -sS -i \
@@ -194,23 +194,23 @@ curl -sS -i \
   "$VAULT_ADDR/v1/secret/data/lab/ac-011"
 ~~~
 
-Kỳ vọng: **403 Forbidden**. Token đã được xác thực nhưng không có policy cho đường dẫn secret tương ứng.
+Expected: **403 Forbidden**. The token is authenticated, yet has no policy for the corresponding secret path.
 
-### Bảng kết quả cần ghi nhận
+### Results Table to Record
 
-| Token | Yêu cầu | Capability cần có | Kỳ vọng |
+| Token | Request | Required capability | Expected |
 | --- | --- | --- | --- |
-| Reader | GET nội dung secret | `read` | **200**, thấy nội dung |
-| Reader | POST cập nhật secret | `create` hoặc `update` theo thao tác | **403**, không thay đổi dữ liệu |
-| Writer | POST cập nhật secret | `update` | **2xx**, tạo phiên bản mới |
-| Writer | GET nội dung secret | `read` | **403** |
-| Outsider | GET nội dung secret | `read` | **403** |
+| Reader | GET secret content | `read` | **200**, sees content |
+| Reader | POST update secret | `create` or `update` depending on operation | **403**, data unchanged |
+| Writer | POST update secret | `update` | **2xx**, creates new version |
+| Writer | GET secret content | `read` | **403** |
+| Outsider | GET secret content | `read` | **403** |
 
-Bạn có thể đọc lại bằng Reader sau trường hợp B và C, so sánh `data.data.mode` và `data.metadata.version`: thao tác Reader bị từ chối không tạo phiên bản; thao tác Writer thành công tạo phiên bản mới.
+You can read again with Reader after Cases B and C, comparing `data.data.mode` and `data.metadata.version`: the denied Reader write did not create a version; the successful Writer write created a new version.
 
-## 6. Kiểm tra tự động các mã trạng thái
+## 6. Automated Status Code Verification
 
-Để tránh kiểm chứng thủ công nhầm lẫn, có thể dùng một hàm Bash đơn giản. Hàm chỉ in **mã trạng thái**, không in secret hay token:
+To avoid mistakes during manual verification, you can use a simple Bash function. The function prints only the **status code**, never secrets or tokens:
 
 ~~~bash
 assert_status() {
@@ -245,15 +245,15 @@ assert_status 403 "$WRITER_TOKEN" GET
 assert_status 403 "$OUTSIDER_TOKEN" GET
 ~~~
 
-Chạy khi cả ba token còn hiệu lực. Hàm trả mã lỗi nếu bất kỳ trường hợp nào sai kỳ vọng; trong CI, có thể dùng `set -e` để dừng sớm. **Không** thay trạng thái kỳ vọng bằng `200` cho mọi token: như vậy sẽ bỏ qua chính mục tiêu kiểm thử phân quyền.
+Run while all three tokens are still valid. The function returns a non-zero exit code if any case misses expectations; in CI, you can use `set -e` to fail fast. **Never** change the expected status to `200` for all tokens: doing so defeats the entire purpose of authorization testing.
 
-## 7. Đối chiếu bằng Spring Vault và VaultTemplate
+## 7. Cross-Checking with Spring Vault and VaultTemplate
 
-Ở phía ứng dụng Java, Spring Vault có `VaultTemplate` để thao tác Vault và `VaultKeyValueOperations` để truy cập KV. Chọn rõ backend **KV_2**, vì policy và API của KV v2 có thêm phân đoạn `data/`.
+On the Java application side, Spring Vault provides `VaultTemplate` to interact with Vault and `VaultKeyValueOperations` to access KV. Explicitly select the **KV_2** backend, because KV v2 policies and APIs include the extra `data/` segment.
 
-Nếu dự án chưa có thư viện, bổ sung `org.springframework.vault:spring-vault-core` với phiên bản tương thích với Spring Boot/Spring Framework của dự án (thường thông qua BOM quản lý dependency).
+If the project does not yet include the library, add `org.springframework.vault:spring-vault-core` at a version compatible with your project's Spring Boot/Spring Framework (typically via dependency management BOMs).
 
-Ví dụ Java sau dùng Reader token đã tạo ở bước 4. Trước khi chạy, truyền token vào biến môi trường `LAB_VAULT_TOKEN`; đây chỉ là cách mô phỏng danh tính trong bài lab:
+The following Java example uses the Reader token created in step 4. Before running, pass the token into the `LAB_VAULT_TOKEN` environment variable; this only simulates identity in the lab:
 
 ~~~java
 import java.net.URI;
@@ -293,29 +293,29 @@ public class VaultAccessControlCheck {
             throw new IllegalStateException("Secret is missing");
         }
 
-        // Chỉ xác nhận có dữ liệu; tránh in giá trị secret vào log.
+        // Only confirm data is present; avoid logging secret values.
         System.out.println("READ_ALLOWED: " + secret.getData().keySet());
 
         try {
             kv.put("lab/ac-011", Map.of("app", "unauthorized-update"));
             throw new IllegalStateException("WRITE_UNEXPECTEDLY_ALLOWED");
         } catch (VaultException ex) {
-            // Trong bài lab, đối chiếu lỗi này với HTTP 403 ở bước 5.
-            // Trong kiểm thử thực tế, cần xác minh status HTTP, không
-            // mặc định mọi VaultException đều có nghĩa là bị cấm.
+            // In this lab, cross-check this error with HTTP 403 from step 5.
+            // In real tests, verify the HTTP status rather than assuming
+            // every VaultException means permission denied.
             System.out.println("WRITE_REJECTED: " + ex.getMessage());
         }
     }
 }
 ~~~
 
-Với Reader token: `get` thành công và `put` bị Vault từ chối. Kết quả `VaultException` có thể bao bọc lỗi HTTP từ tầng client, do đó bài kiểm chứng chính xác phải xác nhận mã **403** ở HTTP hoặc kiểm tra status từ exception/cause trong lớp kiểm thử thích hợp. Nếu ứng dụng dùng Writer token, chiều kết quả sẽ đảo ngược: ghi thành công còn đọc bị từ chối.
+With the Reader token: `get` succeeds and `put` is rejected by Vault. The `VaultException` may wrap the client-layer HTTP error, so rigorous tests must verify HTTP status **403** or inspect the status from the exception/cause in an appropriate test layer. If the application uses the Writer token, the outcome flips: write succeeds while read is rejected.
 
-**Về cách quản lý token:** `TokenAuthentication` trong ví dụ dùng token tĩnh để học. Trong ứng dụng thật, cấu hình phương thức xác thực theo workload và quản lý vòng đời session/token phù hợp; không cấp root token cho VaultTemplate. Việc token hết hạn hoặc bị revoke có thể làm thao tác từng chạy thành công chuyển sang lỗi 403.
+**On token management:** `TokenAuthentication` in the example uses a static token for learning purposes. In real applications, configure workload-based authentication and proper session/token lifecycle management; never pass a root token to `VaultTemplate`. Token expiration or revocation can turn an operation that previously succeeded into a 403 error.
 
-## 8. Thử token bị thu hồi và nhận diện lỗi
+## 8. Testing a Revoked Token and Identifying Errors
 
-Sau khi đã hoàn thành các kiểm chứng với Reader, thu hồi token bằng root token:
+After completing the checks with Reader, revoke the token using the root token:
 
 ~~~bash
 vault token revoke "$READER_TOKEN"
@@ -325,41 +325,41 @@ curl -sS -i \
   "$VAULT_ADDR/v1/secret/data/lab/ac-011"
 ~~~
 
-Kỳ vọng yêu cầu tiếp theo bị từ chối, thông thường trả **403 Forbidden** do token không còn hợp lệ. Tuy cùng là 403, nguyên nhân ở đây là **vòng đời token**, không phải thiếu capability trên policy. Bạn có thể tạo Reader token mới và thử lại để xác nhận.
+Expect subsequent requests to be rejected, normally returning **403 Forbidden** because the token is no longer valid. Although it is also 403, the cause here is **token lifecycle**, not a missing capability in the policy. You can create a new Reader token and retry to confirm.
 
-Phân biệt các trường hợp thường gặp:
+Distinguishing common cases:
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Cách xác minh |
+| Symptom | Cause to check | How to verify |
 | --- | --- | --- |
-| 200/2xx đúng kỳ vọng | Token hợp lệ và policy cho phép | Kiểm tra nội dung/phiên bản thay đổi đúng thao tác |
-| 403 khi token đang hoạt động | Thiếu capability, sai ACL path, policy không gắn đúng danh tính | Kiểm tra policy/token và đường dẫn thực tế `secret/data/...` |
-| 403 sau khi hết hạn hoặc revoke | Token không còn hợp lệ | Tạo token mới theo cùng policy và thử lại |
-| 404 khi đọc | Key không tồn tại, đã bị xóa, phiên bản không có hoặc path sai | Đối chiếu mount, key và version bằng tài khoản có quyền |
-| 5xx hoặc không kết nối được | Vault service, seal state, mạng hoặc TLS | Kiểm tra `vault status`, URL và log máy chủ |
+| Expected 200/2xx | Valid token and permitting policy | Verify content/version changed as intended |
+| 403 while token is active | Missing capability, wrong ACL path, or policy not bound to right identity | Check policy/token and actual path `secret/data/...` |
+| 403 after expiration or revocation | Token is no longer valid | Issue a new token with the same policy and retry |
+| 404 when reading | Key does not exist, was deleted, version unavailable, or wrong path | Verify mount, key, and version with an authorized account |
+| 5xx or connection failure | Vault service, seal state, network, or TLS | Check `vault status`, URL, and server logs |
 
-**403 không đồng nghĩa 404.** Khi một token không được quyền đọc, không được suy diễn rằng secret không tồn tại. Tương tự, ứng dụng không nên xử lý mọi lỗi Vault thành `null` hay tự động fallback về một secret khác vì có thể che giấu lỗi phân quyền.
+**403 does not mean 404.** When a token lacks permission to read, never infer that the secret does not exist. Likewise, applications should not turn every Vault error into `null` or silently fall back to another secret, which masks authorization failures.
 
-Nếu token có quyền đọc dữ liệu mà gọi `vault kv list` thất bại, đó chưa chắc là lỗi: thao tác `list` của KV v2 yêu cầu capability `list` ở đường dẫn **`secret/metadata/...`**, khác với quyền `read` ở `secret/data/...`. Tương tự, chính sách Transit encryption và PKI có các API path/capability riêng; không thể dùng policy KV ở bài này để suy ra quyền trên các secrets engine đó.
+If a token permitted to read data fails when calling `vault kv list`, that is not necessarily a bug: KV v2 `list` requires the `list` capability on **`secret/metadata/...`**, which differs from `read` on `secret/data/...`. Similarly, Transit encryption and PKI policies have their own API paths/capabilities; you cannot infer permissions on those secrets engines from the KV policy in this lab.
 
-## 9. Nguyên tắc kiểm thử và vận hành
+## 9. Testing and Operational Principles
 
-Để kết quả có giá trị trong hệ thống thực tế:
+For results to hold value in real systems:
 
-1. **Mỗi trường hợp dùng đúng danh tính:** kiểm thử bằng token Reader/Writer/Outsider; không dùng root token để kết luận về quyền ứng dụng.
-2. **Kiểm tra cả chiều cho phép và từ chối:** chỉ có trường hợp đọc thành công thì chưa chứng minh ứng dụng được giới hạn đúng.
-3. **Kiểm tra tác dụng phụ:** yêu cầu ghi bị từ chối phải giữ nguyên dữ liệu và version; yêu cầu ghi thành công phải tạo phiên bản mới phù hợp.
-4. **Giới hạn đường dẫn:** cấp quyền tới đúng key hoặc nhóm key cần thiết; wildcard rộng như `secret/data/*` có thể trao thêm quyền ngoài mục tiêu.
-5. **Quản lý danh tính và vòng đời:** trong triển khai thật, xác thực bằng workload, kiểm soát TTL/renewal/revocation, giám sát lỗi 403 và dùng audit log của Vault theo chính sách bảo mật.
-6. **Bảo vệ dữ liệu trong kiểm thử:** không ghi token hoặc giá trị secret thật vào log, báo cáo, ảnh chụp màn hình và hệ thống theo dõi lỗi.
+1. **Use the exact identity per case:** test with Reader/Writer/Outsider tokens; never use a root token to validate application permissions.
+2. **Test both allowed and denied paths:** a passing read alone does not prove the application is properly constrained.
+3. **Verify side effects:** a denied write must leave data and versions intact; an allowed write must create the expected new version.
+4. **Scope paths narrowly:** grant permissions only to the required key or key group; broad wildcards like `secret/data/*` can grant unintended access.
+5. **Manage identities and lifecycles:** in real deployments, authenticate by workload, control TTL/renewal/revocation, monitor 403 errors, and use Vault audit logs per security policy.
+6. **Protect data during testing:** never write tokens or real secret values into logs, reports, screenshots, or issue trackers.
 
-Khi đã xong bài lab, có thể thu hồi các token thử nghiệm còn hoạt động:
+Once finished with the lab, you can revoke the remaining active test tokens:
 
 ~~~bash
 vault token revoke "$WRITER_TOKEN"
 vault token revoke "$OUTSIDER_TOKEN"
 ~~~
 
-Trong **Vault dev server dành riêng cho bài này**, nếu muốn xóa cả dữ liệu và policy thử nghiệm:
+In the **Vault dev server dedicated to this lab**, if you also want to remove the test data and policies:
 
 ~~~bash
 vault kv metadata delete -mount=secret lab/ac-011
@@ -367,10 +367,10 @@ vault policy delete lab-ac011-reader
 vault policy delete lab-ac011-writer
 ~~~
 
-Xóa metadata KV v2 là xóa vĩnh viễn các phiên bản của secret tương ứng; chỉ làm trên môi trường dev đã xác nhận đúng key.
+Deleting KV v2 metadata permanently deletes all versions of the corresponding secret; do this only in a dev environment after confirming the exact key.
 
-## 10. Tiêu chí hoàn thành
+## 10. Completion Criteria
 
-Bài thực hành được xem là **đạt yêu cầu kỹ thuật** khi bạn có bằng chứng cho cả năm hàng trong bảng kết quả: Reader GET **200**, Reader POST **403**, Writer POST **2xx**, Writer GET **403** và Outsider GET **403**; Reader POST không thay đổi secret; Writer POST tạo phiên bản mới; sau revoke, Reader token cũ không còn truy cập được.
+This lab is **technically complete** when you have evidence for all five rows in the results table: Reader GET **200**, Reader POST **403**, Writer POST **2xx**, Writer GET **403**, and Outsider GET **403**; Reader POST does not alter the secret; Writer POST creates a new version; and after revocation, the old Reader token can no longer access the secret.
 
-Từ đó có thể rút ra quy tắc quan trọng khi tích hợp Spring Vault: **quyền truy cập gắn với danh tính, capability, đường dẫn API và trạng thái token tại thời điểm yêu cầu**. Mỗi nhánh được phép hoặc bị từ chối đều cần được kiểm chứng bằng cùng một thao tác thực tế mà ứng dụng Java sẽ gọi.
+From this emerges a vital rule when integrating Spring Vault: **access rights depend on identity, capability, API path, and token state at request time**. Every branch that must be allowed or denied needs verification using the exact real operation the Java application will invoke.

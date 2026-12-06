@@ -1,16 +1,16 @@
-# Chạy, dừng, tạo lại và xóa stack với các lệnh Compose
+# Starting, Stopping, Recreating, and Removing a Stack with Compose Commands
 
-> **Chương:** Chạy ứng dụng nhiều container bằng Docker Compose
+> **Chapter:** Running Multi-Container Applications with Docker Compose
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Một ứng dụng thường gồm nhiều thành phần như web server, API, worker, database và cache. Docker Compose giúp mô tả các thành phần đó trong một cấu hình thống nhất và quản lý vòng đời của chúng theo một project.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, and managing networking, storage, resources, security, and the deployment lifecycle. An application typically consists of multiple components such as a web server, API, worker, database, and cache. Docker Compose allows describing those components in a unified configuration and managing their lifecycle as a single project.
 
-Vận hành một stack Compose không chỉ là chạy `docker compose up`. Người triển khai cần biết kiểm tra cấu hình, tải hoặc build image, khởi chạy service, theo dõi log, dừng và tiếp tục container, tạo lại khi cấu hình thay đổi, mở rộng số replica và xóa tài nguyên khi kết thúc môi trường. Đặc biệt, cần hiểu rõ lệnh nào giữ lại container, lệnh nào xóa container và lệnh nào có thể xóa volume chứa dữ liệu.
+Operating a Compose stack involves more than running `docker compose up`. Operators must know how to validate configuration, pull or build images, start services, follow logs, stop and resume containers, recreate them when configuration changes, scale replica counts, and remove resources when tearing down an environment. In particular, it is essential to know which commands preserve containers, which remove containers, and which can delete volumes containing data.
 
-## 1. Stack Compose và project
+## 1. Compose Stacks and Projects
 
-Docker Compose đọc một hoặc nhiều file cấu hình, thường là `compose.yaml` hoặc `docker-compose.yml`, rồi quản lý các service được mô tả trong đó. Một service có thể tạo một hoặc nhiều container. Compose cũng quản lý network và volume được khai báo cho project.
+Docker Compose reads one or more configuration files—typically `compose.yaml` or `docker-compose.yml`—and manages the services described within them. A service can create one or more containers. Compose also manages the networks and volumes declared for the project.
 
-Ví dụ cấu trúc:
+Example directory layout:
 
 ```text
 orders-platform/
@@ -23,7 +23,7 @@ orders-platform/
     └── Dockerfile
 ```
 
-File Compose có thể mô tả API và worker:
+A Compose file might describe an API and worker:
 
 ```yaml
 services:
@@ -52,29 +52,29 @@ volumes:
   db-data:
 ```
 
-Đây là ví dụ minh họa cấu trúc. Trong môi trường thật, password cần được cấp qua secret phù hợp; không lưu mật khẩu production trực tiếp trong file Compose hoặc repository.
+This example illustrates structure only. In real environments, passwords should be supplied via appropriate secrets; never store production passwords directly in Compose files or repositories.
 
-Compose nhóm tài nguyên theo **project name**. Các container, network và volume do Compose tạo thường mang tên dựa trên project và resource name. Nhờ đó, hai project có thể dùng cùng tên service như `api` hoặc `db` mà vẫn được tách biệt nếu project name khác nhau.
+Compose groups resources by **project name**. Containers, networks, and volumes created by Compose typically carry names derived from the project and resource name. As a result, two projects can use the same service names like `api` or `db` while remaining isolated if their project names differ.
 
-Project name có thể được xác định bằng:
+The project name can be determined by:
 
-- Tùy chọn `-p` hoặc `--project-name`.
-- Biến môi trường `COMPOSE_PROJECT_NAME`.
-- Trường `name` trong Compose file ở các phiên bản hỗ trợ.
-- Tên thư mục project theo quy tắc mặc định của Compose.
+- The `-p` or `--project-name` option.
+- The `COMPOSE_PROJECT_NAME` environment variable.
+- The `name` field in the Compose file on supporting versions.
+- The project directory name under Compose's default rules.
 
-Khi thao tác với stack, cần dùng nhất quán project name và các file cấu hình. Nếu chạy `up` với project name này nhưng chạy `down` với project name khác, lệnh có thể tác động đến một nhóm tài nguyên khác hoặc không tìm thấy stack cần quản lý.
+When operating on a stack, use the project name and configuration files consistently. Running `up` with one project name and `down` with another can affect a different set of resources or fail to locate the intended stack.
 
-## 2. Chọn Compose file và project trước khi chạy lệnh
+## 2. Selecting Compose Files and Project Before Running Commands
 
-Nếu thư mục hiện tại chứa `compose.yaml`, Compose thường tự tìm file đó. Có thể chỉ định file tường minh bằng `-f`:
+If the current directory contains `compose.yaml`, Compose usually discovers it automatically. You can specify files explicitly using `-f`:
 
 ```bash
 docker compose -f compose.yaml config
 docker compose -f compose.yaml up -d
 ```
 
-Có thể kết hợp nhiều file. Compose hợp nhất các file theo thứ tự chỉ định; file sau bổ sung hoặc ghi đè cấu hình theo quy tắc merge:
+Multiple files can be combined. Compose merges files in the order specified; later files supplement or override settings according to merge rules:
 
 ```bash
 docker compose \
@@ -83,347 +83,347 @@ docker compose \
   config
 ```
 
-File override có thể thay image tag, environment, port hoặc resource limit cho môi trường cụ thể. Khi dùng nhiều file, hãy chạy các lệnh vận hành với cùng danh sách `-f` theo cùng thứ tự để bảo đảm chúng thao tác trên cùng cấu hình hiệu lực.
+An override file can change image tags, environment variables, ports, or resource limits for a specific environment. When using multiple files, invoke operational commands with the same `-f` list in the same order to ensure they operate on the same effective configuration.
 
-Đặt project name rõ ràng:
+Specify the project name explicitly:
 
 ```bash
 docker compose -p orders-staging -f compose.yaml up -d
 ```
 
-Dùng cùng project name khi xem trạng thái hoặc dừng stack:
+Use the same project name when checking status or stopping the stack:
 
 ```bash
 docker compose -p orders-staging -f compose.yaml ps
 docker compose -p orders-staging -f compose.yaml stop
 ```
 
-Trong CI/CD, nên đặt project name theo môi trường hoặc theo một định danh triển khai đã được quy ước. Tránh để nhiều pipeline cùng thao tác vào một project name nếu chúng có thể chạy đồng thời.
+In CI/CD, assign project names by environment or an established deployment identifier. Avoid having multiple pipelines operate on the same project name if they can run concurrently.
 
-## 3. Kiểm tra cấu hình trước khi thay đổi stack
+## 3. Validating Configuration Before Modifying the Stack
 
-Trước khi chạy, xác nhận Compose file hợp lệ và các giá trị nội suy đã được cung cấp:
+Before running, verify that the Compose file is valid and interpolated values are provided:
 
 ```bash
 docker compose config
 ```
 
-Lệnh này hiển thị cấu hình sau khi Compose đã hợp nhất file và nội suy biến. Để chỉ kiểm tra tính hợp lệ mà không cần in toàn bộ cấu hình, các phiên bản Compose hỗ trợ có thể dùng:
+This command displays the configuration after Compose merges files and interpolates variables. To validate syntax without printing the full configuration, supporting Compose versions can use:
 
 ```bash
 docker compose config -q
 ```
 
-Cần cẩn thận khi chia sẻ output `docker compose config`: giá trị biến được nội suy có thể chứa endpoint nội bộ hoặc thông tin nhạy cảm. Không đưa output có secret vào ticket, log CI công khai hoặc chat không được phép.
+Exercise caution when sharing `docker compose config` output: interpolated variable values may contain internal endpoints or sensitive data. Do not paste outputs containing secrets into tickets, public CI logs, or unauthorized chats.
 
-Kiểm tra các service Compose nhận diện:
+Verify which services Compose recognizes:
 
 ```bash
 docker compose config --services
 ```
 
-Kiểm tra project đang chọn:
+Check active projects:
 
 ```bash
 docker compose ls
 ```
 
-`docker compose ls` liệt kê các Compose project mà Docker CLI nhận diện. Nếu có nhiều môi trường, dùng project name rõ ràng để tránh thao tác nhầm.
+`docker compose ls` lists Compose projects known to the Docker CLI. When multiple environments exist, pass an explicit project name to avoid acting on the wrong stack.
 
-## 4. Tải image và build service
+## 4. Pulling Images and Building Services
 
-Một service có thể dùng image đã có trên registry hoặc được build từ Dockerfile.
+A service can use an existing image from a registry or be built from a Dockerfile.
 
-### 4.1. Pull image trước khi chạy
+### 4.1. Pulling Images Before Running
 
-Tải image được khai báo trong Compose file:
+Pull images declared in the Compose file:
 
 ```bash
 docker compose pull
 ```
 
-Chỉ tải image của một service:
+Pull the image for a single service:
 
 ```bash
 docker compose pull api
 ```
 
-`pull` tải image nhưng không tạo hoặc khởi chạy container. Lệnh hữu ích khi muốn chuẩn bị image trước một đợt triển khai hoặc kiểm tra khả năng truy cập registry.
+`pull` downloads images without creating or starting containers. This command is useful for staging images ahead of a deployment or checking registry reachability.
 
-Nếu file dùng tag thay đổi như `latest`, nội dung image có thể thay đổi giữa các lần pull. Với triển khai cần khả năng tái lập, nên dùng tag version rõ ràng hoặc digest theo chính sách phát hành.
+If the file uses mutable tags like `latest`, image contents may change between pulls. For deployments requiring reproducibility, use explicit version tags or digests per release policy.
 
-### 4.2. Build image từ Compose
+### 4.2. Building Images from Compose
 
-Build các service có trường `build`:
+Build services that specify `build`:
 
 ```bash
 docker compose build
 ```
 
-Build một service:
+Build a single service:
 
 ```bash
 docker compose build api
 ```
 
-Có thể yêu cầu build lại mà không dùng cache:
+You can rebuild without using the cache:
 
 ```bash
 docker compose build --no-cache api
 ```
 
-`--no-cache` làm build lại các bước mà không tái sử dụng build cache thông thường; nó không tự xóa cache của builder. Chỉ dùng khi cần kiểm tra build sạch hoặc khi cache gây vấn đề.
+`--no-cache` rebuilds steps without reusing standard build cache; it does not automatically prune the builder's cache. Use it only when testing a clean build or troubleshooting cache issues.
 
-### 4.3. Build và khởi chạy cùng lúc
+### 4.3. Building and Starting Together
 
-Lệnh:
+The command:
 
 ```bash
 docker compose up -d --build
 ```
 
-yêu cầu Compose build các service có cấu hình build rồi tạo hoặc cập nhật container và chạy chúng ở chế độ nền. Đây là lựa chọn thường dùng trong môi trường phát triển và triển khai đơn giản.
+instructs Compose to build services that have a build configuration, then create or update containers and run them in detached mode. This is a common choice in development and simple deployments.
 
-Nếu service dùng `image` nhưng không có `build`, Compose cần image tương ứng đã có hoặc có thể pull theo cấu hình và tùy chọn đang dùng. Có thể tải image trước bằng `docker compose pull`, sau đó mới chạy `up`.
+If a service specifies `image` without `build`, Compose requires the image to already exist or be pullable under current settings and flags. You can pull images beforehand with `docker compose pull` and then run `up`.
 
-## 5. Khởi chạy stack bằng docker compose up
+## 5. Starting a Stack with `docker compose up`
 
-`up` là lệnh chính để tạo và khởi chạy các service:
+`up` is the primary command for creating and starting services:
 
 ```bash
 docker compose up
 ```
 
-Ở chế độ foreground, Compose gắn với output của các container để hiển thị log. Nhấn Ctrl+C sẽ yêu cầu các container dừng theo quy trình stop của Compose; lệnh kết thúc sau khi quá trình dừng hoàn tất.
+In foreground mode, Compose attaches to container output to stream logs. Pressing Ctrl+C signals the containers to stop via Compose's shutdown sequence; the command exits once stopping completes.
 
-Để chạy stack ở chế độ nền:
+To run the stack in the background:
 
 ```bash
 docker compose up -d
 ```
 
-Tùy chọn `-d` hoặc `--detach` trả quyền điều khiển terminal sau khi các container được tạo và khởi chạy. Có thể xem log riêng bằng `docker compose logs`.
+The `-d` or `--detach` flag returns terminal control after containers are created and started. Logs can be viewed separately with `docker compose logs`.
 
-Khởi chạy một service và các dependency được Compose quản lý:
+Start a single service along with its Compose-managed dependencies:
 
 ```bash
 docker compose up -d api
 ```
 
-Mặc định, Compose có thể khởi chạy các service mà service được chọn phụ thuộc vào thông qua `depends_on`. Nếu muốn chỉ thao tác service mà không khởi chạy dependency, có thể dùng `--no-deps` khi hiểu rõ các dependency đã sẵn sàng.
+By default, Compose may start services that the target service depends on via `depends_on`. To act only on the specified service without starting its dependencies, use `--no-deps` once you know dependencies are already ready.
 
-### 5.1. Compose quyết định tạo lại container khi nào?
+### 5.1. When Does Compose Recreate Containers?
 
-Khi chạy `up`, Compose so sánh cấu hình service và image với container hiện tại. Nếu phát hiện thay đổi cần áp dụng, Compose có thể dừng và tạo lại container liên quan. Các volume được mount vẫn được giữ theo cấu hình, nên dữ liệu nằm trong volume thường tồn tại qua lần recreate.
+When running `up`, Compose compares service configurations and images against existing containers. If changes requiring application are detected, Compose can stop and recreate the affected containers. Mounted volumes remain attached according to configuration, so data stored in volumes generally survives recreation.
 
-Ví dụ thay đổi:
+Examples of changes:
 
-- Image tag hoặc image ID.
-- Environment.
-- Port mapping.
-- Volume mount.
-- Network hoặc một số thuộc tính service.
-- Cấu hình command hoặc entrypoint.
+- Image tag or image ID.
+- Environment variables.
+- Port mappings.
+- Volume mounts.
+- Networks or certain service attributes.
+- `command` or `entrypoint` settings.
 
-`up` không đơn giản là khởi động lại mọi container. Nó có thể giữ container không thay đổi và tạo lại container bị ảnh hưởng.
+`up` does not simply restart every container. It can leave unchanged containers running and recreate only affected ones.
 
-### 5.2. Không tạo lại container đang tồn tại
+### 5.2. Avoiding Recreation of Existing Containers
 
-Tùy chọn `--no-recreate` yêu cầu Compose không tạo lại container đã tồn tại, ngay cả khi cấu hình service hoặc image có thay đổi:
+The `--no-recreate` option tells Compose not to recreate existing containers even if service configuration or images have changed:
 
 ```bash
 docker compose up -d --no-recreate
 ```
 
-Tùy chọn này hữu ích khi cần khởi chạy service còn thiếu nhưng muốn giữ nguyên các container hiện có. Tuy nhiên, cấu hình mới có thể chưa được áp dụng vào những container đang tồn tại.
+This flag is useful when you need to start missing services while keeping existing containers untouched. However, new configurations will not be applied to existing containers.
 
-### 5.3. Buộc tạo lại container
+### 5.3. Forcing Container Recreation
 
-Dùng `--force-recreate` khi cần thay container hiện tại:
+Use `--force-recreate` when you must replace existing containers:
 
 ```bash
 docker compose up -d --force-recreate
 ```
 
-Có thể áp dụng cho một service:
+It can also target a single service:
 
 ```bash
 docker compose up -d --force-recreate api
 ```
 
-Compose dừng và tạo lại container theo cấu hình hiện tại. Dữ liệu trong volume được giữ nếu volume vẫn được mount như cũ. Dữ liệu chỉ nằm trong writable layer của container có thể mất khi container bị xóa và tạo mới.
+Compose stops and recreates containers using the current configuration. Data inside volumes is preserved if those volumes remain mounted as before. Data stored only in a container's writable layer can be lost when the container is deleted and recreated.
 
-Nếu cần thay anonymous volume cùng container, xem xét `--renew-anon-volumes` (`-V`). Không dùng tùy chọn này khi chưa hiểu ứng dụng đang lưu dữ liệu ở đâu.
+If anonymous volumes need to be replaced alongside the container, consider `--renew-anon-volumes` (`-V`). Do not use this option without knowing where the application stores its data.
 
-### 5.4. Loại bỏ container mồ côi
+### 5.4. Removing Orphan Containers
 
-Khi một service bị xóa khỏi Compose file, container cũ có thể vẫn còn trong project. Dùng:
+When a service is removed from the Compose file, old containers from that service may still linger in the project. Run:
 
 ```bash
 docker compose up -d --remove-orphans
 ```
 
-Compose sẽ loại bỏ các container thuộc project nhưng không còn được khai báo trong cấu hình hiện tại. Trước khi dùng ở môi trường có nhiều file override hoặc profile, xác nhận cấu hình render đúng để tránh xóa service mà bạn vẫn cần.
+Compose removes containers belonging to the project that are no longer declared in the current configuration. Before using this in environments with multiple override files or profiles, verify that the configuration renders as expected so you do not delete services you still need.
 
-## 6. Theo dõi trạng thái sau khi khởi chạy
+## 6. Monitoring Status After Startup
 
-Xem trạng thái các service:
+Check service status:
 
 ```bash
 docker compose ps
 ```
 
-Xem cả container đã dừng:
+Include stopped containers:
 
 ```bash
 docker compose ps --all
 ```
 
-Xem log của toàn project:
+View logs for the entire project:
 
 ```bash
 docker compose logs
 ```
 
-Theo dõi log liên tục:
+Follow logs continuously:
 
 ```bash
 docker compose logs -f
 ```
 
-Chỉ xem log của API, giới hạn số dòng:
+View only API logs, limiting line count:
 
 ```bash
 docker compose logs --tail=100 -f api
 ```
 
-Xem các tiến trình bên trong container:
+View running processes inside containers:
 
 ```bash
 docker compose top
 ```
 
-Mở shell hoặc chạy lệnh trong container đang chạy:
+Open a shell or execute a command inside a running container:
 
 ```bash
 docker compose exec api sh
 ```
 
-Nếu image không có shell, dùng executable có sẵn trong image hoặc lệnh chẩn đoán mà ứng dụng hỗ trợ. `exec` yêu cầu container đang chạy; nếu container đã dừng, cần điều tra log và trạng thái trước.
+If the image lacks a shell, run an executable available inside the image or a diagnostic command supported by the application. `exec` requires a running container; if the container has stopped, inspect logs and status first.
 
-Để xem port đã publish:
+Check published ports:
 
 ```bash
 docker compose port api 8080
 ```
 
-Các lệnh quan sát giúp xác nhận service đã tạo, process còn chạy, log có lỗi và port được công bố như mong đợi.
+Observation commands verify that services were created, processes are running, logs show no errors, and ports are published as expected.
 
-## 7. Dừng stack mà vẫn giữ container
+## 7. Stopping a Stack While Keeping Containers
 
-Dùng `stop` để dừng service nhưng giữ lại container:
+Use `stop` to halt services while preserving containers:
 
 ```bash
 docker compose stop
 ```
 
-Dừng một service:
+Stop a single service:
 
 ```bash
 docker compose stop worker
 ```
 
-Dừng với thời gian chờ cụ thể:
+Stop with a specific timeout:
 
 ```bash
 docker compose stop --timeout 30
 ```
 
-Compose gửi stop signal đến tiến trình trong container và chờ trong thời gian cho phép. Nếu tiến trình chưa thoát, runtime có thể cưỡng bức kết thúc theo cơ chế stop timeout.
+Compose sends a stop signal to processes inside containers and waits up to the allotted timeout. If a process has not exited, the runtime may forcefully terminate it according to the stop timeout mechanism.
 
-Container sau khi stop vẫn tồn tại. Có thể xem bằng `docker compose ps --all` và khởi chạy lại bằng `docker compose start`.
+Stopped containers still exist. They can be inspected with `docker compose ps --all` and started again with `docker compose start`.
 
-`stop` phù hợp khi cần tạm ngừng ứng dụng, bảo trì hoặc giữ nguyên container để tiếp tục sau đó. Nó không xóa container, network hay volume.
+`stop` is useful when pausing an application, performing maintenance, or preserving containers to resume later. It does not remove containers, networks, or volumes.
 
-## 8. Khởi động lại container đã dừng
+## 8. Starting Stopped Containers Again
 
-Dùng `start` để khởi chạy các container đã tồn tại nhưng đang dừng:
+Use `start` to run existing containers that are currently stopped:
 
 ```bash
 docker compose start
 ```
 
-Khởi chạy một service:
+Start a single service:
 
 ```bash
 docker compose start api
 ```
 
-`start` không tạo container mới và không áp dụng các thay đổi mới trong Compose file. Nếu vừa sửa environment, image, port hoặc volume trong file, hãy dùng `docker compose up -d` để Compose đánh giá và áp dụng cấu hình.
+`start` does not create new containers and does not apply recent changes made to the Compose file. If you have edited environment variables, images, ports, or volumes in the file, use `docker compose up -d` so Compose evaluates and applies the configuration.
 
-### 8.1. Phân biệt start và up
+### 8.1. `start` vs. `up`
 
-| Lệnh | Mục đích | Tạo container mới? | Áp dụng thay đổi cấu hình? |
+| Command | Purpose | Creates New Containers? | Applies Config Changes? |
 |---|---|---:|---:|
-| `docker compose start` | Khởi động container đã tồn tại và đang dừng | Không | Không |
-| `docker compose up -d` | Tạo và khởi chạy stack theo cấu hình | Có khi cần | Có, bằng cách recreate service bị ảnh hưởng |
-| `docker compose restart` | Restart container hiện tại | Không | Không |
-| `docker compose stop` | Dừng nhưng giữ container | Không | Không |
+| `docker compose start` | Start existing stopped containers | No | No |
+| `docker compose up -d` | Create and start the stack per config | When needed | Yes, by recreating affected services |
+| `docker compose restart` | Restart existing containers | No | No |
+| `docker compose stop` | Stop while keeping containers | No | No |
 
-Nếu container chưa từng được tạo hoặc đã bị xóa, `start` không thể tạo lại nó. Dùng `up` để tạo container từ cấu hình.
+If a container has never been created or was previously removed, `start` cannot recreate it. Use `up` to create containers from the configuration.
 
-## 9. Restart service và giới hạn của lệnh restart
+## 9. Restarting Services and Limits of the `restart` Command
 
-Dùng:
+Run:
 
 ```bash
 docker compose restart
 ```
 
-Hoặc restart một service:
+Or restart a single service:
 
 ```bash
 docker compose restart api
 ```
 
-Có thể đặt timeout:
+You can specify a timeout:
 
 ```bash
 docker compose restart --timeout 30 api
 ```
 
-`restart` dừng rồi khởi động lại container hiện tại. Nó không đọc lại và áp dụng thay đổi trong Compose file như một lần recreate. Ví dụ, nếu sửa `environment` trong `compose.yaml`, chạy `restart` không làm container nhận environment mới. Dùng `docker compose up -d` để áp dụng thay đổi cấu hình.
+`restart` stops and starts existing containers again. It does not reread and apply changes from the Compose file like a recreate does. For example, if you edit `environment` in `compose.yaml`, running `restart` will not give containers the new environment. Use `docker compose up -d` to apply configuration changes.
 
-Restart có ích khi cần khởi động lại process sau một sự cố tạm thời hoặc sau thao tác quản trị bên trong container. Không dùng restart như một cách thay thế cho quy trình triển khai phiên bản image mới.
+Restarting is useful for restarting a process after a transient issue or administrative action inside a container. Do not use `restart` as a substitute for deploying a new image version.
 
-## 10. Dừng cưỡng bức bằng kill
+## 10. Forcefully Stopping with `kill`
 
-`docker compose kill` gửi signal trực tiếp đến container:
+`docker compose kill` sends a signal directly to containers:
 
 ```bash
 docker compose kill api
 ```
 
-Mặc định, lệnh thường gửi `SIGKILL`. Có thể chỉ định signal khác:
+By default, the command usually sends `SIGKILL`. You can specify a different signal:
 
 ```bash
 docker compose kill --signal SIGTERM api
 ```
 
-Đây là thao tác mạnh, đặc biệt khi dùng SIGKILL vì ứng dụng không có cơ hội xử lý graceful shutdown. Ưu tiên `stop` trong vận hành bình thường để ứng dụng có thời gian đóng kết nối và hoàn tất công việc. Dùng `kill` khi cần gửi tín hiệu cụ thể hoặc xử lý tình huống khẩn cấp.
+This is a forceful action, especially with `SIGKILL` because the application gets no chance to perform graceful shutdown. Prefer `stop` in routine operations so applications can close connections and finish in-flight work. Use `kill` when you need to send a specific signal or handle emergencies.
 
-## 11. Tạo lại service sau khi thay đổi image hoặc cấu hình
+## 11. Recreating Services After Image or Configuration Changes
 
-Một quy trình cập nhật thường gồm:
+A standard update workflow involves:
 
-1. Sửa mã nguồn hoặc cấu hình.
-2. Build image mới hoặc pull image mới.
-3. Kiểm tra Compose config.
-4. Chạy `up -d` để Compose tạo lại container bị ảnh hưởng.
-5. Kiểm tra trạng thái, log và health.
-6. Xác nhận ứng dụng phục vụ đúng phiên bản.
+1. Modifying source code or configuration.
+2. Building a new image or pulling a new image.
+3. Validating the Compose config.
+4. Running `up -d` so Compose recreates affected containers.
+5. Checking status, logs, and health.
+6. Confirming the application serves the expected version.
 
-Ví dụ build và cập nhật API:
+Example building and updating the API:
 
 ```bash
 docker compose config -q
@@ -433,127 +433,127 @@ docker compose ps
 docker compose logs --tail=100 api
 ```
 
-Nếu image nằm trên registry:
+If the image lives in a registry:
 
 ```bash
 docker compose pull api
 docker compose up -d api
 ```
 
-Nếu cần chắc chắn container API được tạo lại:
+To ensure the API container is recreated:
 
 ```bash
 docker compose up -d --force-recreate api
 ```
 
-Compose có thể tạo lại service phụ thuộc nếu cấu hình hoặc dependency yêu cầu. Để tránh tác động không mong muốn, hiểu rõ `depends_on` và dùng `--no-deps` chỉ khi dependency đã được quản lý riêng và sẵn sàng.
+Compose may also recreate dependent services if configuration or dependencies require it. To avoid unintended impact, understand `depends_on` and use `--no-deps` only when dependencies are managed separately and already ready.
 
-### 11.1. Tạo container mà chưa chạy
+### 11.1. Creating Containers Without Starting Them
 
-`create` tạo container cho các service nhưng không khởi chạy:
+`create` creates containers for services without starting them:
 
 ```bash
 docker compose create
 ```
 
-Sau đó có thể chạy:
+You can then run:
 
 ```bash
 docker compose start
 ```
 
-Cách này hữu ích trong một số quy trình chuẩn bị hoặc kiểm tra, nhưng phần lớn thao tác thông thường có thể dùng `up` để tạo và chạy trong một bước.
+This can be useful in certain preparation or inspection workflows, though most routine operations use `up` to create and start in one step.
 
-### 11.2. Chạy lệnh một lần với run
+### 11.2. Running a One-Off Command with `run`
 
-`run` tạo container tạm cho một service để chạy lệnh riêng:
+`run` creates a temporary container for a service to execute a specific command:
 
 ```bash
 docker compose run --rm api npm run migrate
 ```
 
-Container one-off được tạo theo cấu hình service nhưng chạy command được chỉ định. `--rm` xóa container one-off sau khi lệnh kết thúc. Theo mặc định, `run` không publish các port của service để tránh xung đột; nếu cần port, có thể dùng `--service-ports`.
+The one-off container is created using the service's configuration while running the specified command. `--rm` removes the one-off container after the command finishes. By default, `run` does not publish the service's ports to avoid conflicts; if ports are needed, pass `--service-ports`.
 
-Không nhầm `run` với `up`: `run` dành cho tác vụ một lần như migration, import dữ liệu hoặc lệnh quản trị; `up` quản lý các service chạy lâu dài của project.
+Do not confuse `run` with `up`: `run` is for one-time tasks such as migrations, data imports, or administrative commands; `up` manages the project's long-running services.
 
-## 12. Xóa container và stack
+## 12. Removing Containers and Stacks
 
-Có nhiều mức độ xóa khác nhau. Chọn lệnh theo tài nguyên cần loại bỏ và kiểm tra tác động đến dữ liệu trước khi thực hiện.
+There are multiple levels of removal. Choose the command matching the resources you want to remove and check data impact before proceeding.
 
-### 12.1. Xóa container đã dừng bằng rm
+### 12.1. Removing Stopped Containers with `rm`
 
-`docker compose rm` xóa các container service đang dừng:
+`docker compose rm` removes stopped service containers:
 
 ```bash
 docker compose rm
 ```
 
-Có thể yêu cầu xác nhận tự động:
+You can skip interactive confirmation:
 
 ```bash
 docker compose rm -f
 ```
 
-Nếu container chưa dừng, có thể dùng `-s` để stop trước khi xóa:
+If containers are not yet stopped, pass `-s` to stop them before removal:
 
 ```bash
 docker compose rm -s -f api
 ```
 
-Tùy chọn `-v` yêu cầu xóa anonymous volume được gắn với container bị xóa. Đọc kỹ danh sách container và volume trước khi dùng. `rm` không xóa các named volume được khai báo trong top-level `volumes` theo mặc định.
+The `-v` flag requests deletion of anonymous volumes attached to removed containers. Review container and volume lists carefully before using it. `rm` does not remove named volumes declared in top-level `volumes` by default.
 
-### 12.2. Xóa stack bằng down
+### 12.2. Removing a Stack with `down`
 
-Dùng:
+Run:
 
 ```bash
 docker compose down
 ```
 
-Lệnh này dừng và xóa container của project cùng các network do Compose tạo và quản lý trong project. Nó không xóa image theo mặc định và không xóa named volume theo mặc định.
+This command stops and removes the project's containers along with networks created and managed by Compose in the project. It does not remove images or named volumes by default.
 
-Có thể xóa container mồ côi của project:
+You can remove orphan containers belonging to the project:
 
 ```bash
 docker compose down --remove-orphans
 ```
 
-Các network hoặc volume được khai báo là `external` không bị Compose xóa. Bind mount trỏ đến thư mục hoặc file trên host cũng không bị `down` xóa.
+Networks or volumes declared as `external` are not removed by Compose. Bind mounts pointing to host directories or files are also not deleted by `down`.
 
-### 12.3. Xóa volume với down -v
+### 12.3. Deleting Volumes with `down -v`
 
-Tùy chọn `-v` hoặc `--volumes` yêu cầu Compose xóa named volume được khai báo trong Compose file và anonymous volume gắn với container:
+The `-v` or `--volumes` option instructs Compose to delete named volumes declared in the Compose file and anonymous volumes attached to containers:
 
 ```bash
 docker compose down --volumes
 ```
 
-Đây là thao tác có thể xóa dữ liệu database, file upload hoặc dữ liệu ứng dụng. Chỉ dùng khi chủ đích loại bỏ dữ liệu của môi trường, đã xác nhận volume thuộc đúng project và có backup nếu cần.
+This operation can delete database data, uploaded files, or application state. Use it only when intentionally removing an environment's data, after verifying the volumes belong to the right project and ensuring backups exist if needed.
 
-Compose không xóa external volume. Bind mount cũng không bị xóa; dữ liệu trong thư mục host vẫn tồn tại.
+Compose does not delete external volumes. Bind mounts are also left untouched; data in host directories remains intact.
 
-Trước khi xóa, xem volume:
+Before deleting, inspect volumes:
 
 ```bash
 docker volume ls
 docker compose config
 ```
 
-Không suy ra rằng dữ liệu đã an toàn chỉ vì container đã bị xóa. Dữ liệu có thể nằm trong named volume, anonymous volume, bind mount hoặc storage bên ngoài.
+Never assume data is safe merely because a container was removed. Data may reside in named volumes, anonymous volumes, bind mounts, or external storage.
 
-### 12.4. Xóa image cùng stack
+### 12.4. Removing Images Along with the Stack
 
-`down` không xóa image theo mặc định. Compose có tùy chọn `--rmi` để xóa image được dùng bởi service:
+`down` does not delete images by default. Compose provides `--rmi` to remove images used by services:
 
 ```bash
 docker compose down --rmi local
 ```
 
-Giá trị `local` giới hạn việc xóa các image không có custom tag theo quy tắc của Compose; `all` có phạm vi rộng hơn và có thể xóa image được service tham chiếu. Chỉ dùng khi đã xác nhận image không cần cho container hoặc project khác. Image có thể được chia sẻ bởi nhiều container/project.
+`local` restricts removal to images without custom tags per Compose rules; `all` has a broader scope and can delete images referenced by services. Use it only after confirming those images are not needed by other containers or projects, as images may be shared across multiple containers/projects.
 
-## 13. Profiles và chạy một phần stack
+## 13. Profiles and Running Part of a Stack
 
-Compose profiles cho phép nhóm service tùy chọn. Ví dụ:
+Compose profiles allow grouping optional services. Example:
 
 ```yaml
 services:
@@ -569,45 +569,45 @@ services:
       - debug
 ```
 
-Chạy stack mặc định:
+Run the default stack:
 
 ```bash
 docker compose up -d
 ```
 
-Chạy thêm service thuộc profile `debug`:
+Also run services in the `debug` profile:
 
 ```bash
 docker compose --profile debug up -d
 ```
 
-Profiles hữu ích cho công cụ debug, migration UI hoặc dịch vụ chỉ dùng trong development. Trước khi chạy `down`, `up` hoặc `--remove-orphans`, hãy bảo đảm đang chọn đúng project, file và profile để tránh nhầm môi trường.
+Profiles are useful for debug tools, migration UIs, or development-only services. Before running `down`, `up`, or `--remove-orphans`, make sure the correct project, files, and profiles are selected to avoid acting on the wrong environment.
 
-## 14. Mở rộng số lượng container của service
+## 14. Scaling the Container Count of a Service
 
-Nếu service phù hợp để chạy nhiều replica, có thể dùng `--scale`:
+If a service is suitable for running multiple replicas, use `--scale`:
 
 ```bash
 docker compose up -d --scale worker=3
 ```
 
-Lệnh trên yêu cầu Compose chạy ba container cho service `worker`. Khi scale, mỗi replica cần có tên và tài nguyên riêng. Tránh khai báo `container_name` cố định cho service cần scale vì nhiều container không thể cùng dùng một tên.
+This command tells Compose to run three containers for the `worker` service. When scaling, each replica needs its own name and resources. Avoid declaring a fixed `container_name` on services that need scaling because multiple containers cannot share one name.
 
-Không phải service nào cũng có thể scale an toàn. Cần xem xét:
+Not every service can be safely scaled. Evaluate:
 
-- Ứng dụng có hỗ trợ nhiều instance không?
-- Các instance có dùng chung volume ghi hay không?
-- Job có cơ chế khóa hoặc phân phối để tránh xử lý trùng không?
-- Host port có bị xung đột giữa các replica không?
-- Load balancer hoặc service discovery có phân phối traffic không?
+- Does the application support multiple instances?
+- Do instances share a writable volume?
+- Do jobs have locking or distribution mechanisms to avoid duplicate processing?
+- Will host ports conflict across replicas?
+- Does a load balancer or service discovery distribute traffic?
 
-Một service có `ports` host cố định có thể không scale được nhiều replica trên cùng host vì tất cả container tranh cùng host port. Dùng reverse proxy, load balancer hoặc cơ chế publish phù hợp để phân phối traffic.
+A service with fixed host `ports` cannot scale to multiple replicas on the same host because every container competes for the same host port. Use a reverse proxy, load balancer, or appropriate publishing scheme to distribute traffic.
 
-## 15. Chu trình vận hành stack mẫu
+## 15. Sample Stack Operational Lifecycle
 
-Giả sử project có service `api`, `worker` và `db`.
+Suppose a project has `api`, `worker`, and `db` services.
 
-### Khởi chạy lần đầu
+### Initial Startup
 
 ```bash
 docker compose config -q
@@ -615,9 +615,9 @@ docker compose pull
 docker compose up -d
 ```
 
-Nếu có service dùng `build`, có thể dùng `docker compose up -d --build` thay cho pull các image đó.
+If any service uses `build`, you can run `docker compose up -d --build` instead of pulling those images.
 
-### Kiểm tra sau khi chạy
+### Post-Startup Verification
 
 ```bash
 docker compose ps
@@ -625,21 +625,21 @@ docker compose logs --tail=100
 docker compose top
 ```
 
-Kiểm tra health status, log lỗi, port mapping và khả năng kết nối giữa các service. `depends_on` kiểm soát thứ tự tạo/khởi chạy theo cấu hình nhưng không tự bảo đảm mọi dependency đã sẵn sàng phục vụ nếu không có health condition phù hợp và ứng dụng retry kết nối.
+Check health status, error logs, port mappings, and connectivity between services. `depends_on` controls creation/startup order per configuration, but does not automatically guarantee every dependency is ready to serve without suitable health conditions and application connection retries.
 
-### Tạm dừng môi trường
+### Pausing the Environment
 
 ```bash
 docker compose stop
 ```
 
-Container vẫn còn và có thể được khởi động lại:
+Containers remain intact and can be started again:
 
 ```bash
 docker compose start
 ```
 
-### Cập nhật API
+### Updating the API
 
 ```bash
 docker compose build api
@@ -647,42 +647,42 @@ docker compose up -d api
 docker compose logs --tail=100 -f api
 ```
 
-Compose tạo lại container API nếu image hoặc cấu hình cần cập nhật. Xác nhận health và log trước khi kết luận triển khai thành công.
+Compose recreates the API container if the image or configuration requires an update. Verify health and logs before concluding the deployment succeeded.
 
-### Xóa môi trường thử nghiệm
+### Removing a Test Environment
 
 ```bash
 docker compose down
 ```
 
-Lệnh này xóa container và network do project quản lý, giữ lại named volume mặc định. Nếu mục tiêu là xóa cả dữ liệu thử nghiệm, kiểm tra volume và chỉ sau khi xác nhận mới dùng:
+This removes project-managed containers and networks while preserving named volumes by default. If the goal is to erase test data as well, verify the volumes and only after confirmation run:
 
 ```bash
 docker compose down -v
 ```
 
-Không dùng `down -v` trên môi trường production nếu chưa có phê duyệt và kế hoạch bảo vệ dữ liệu.
+Never run `down -v` in production without formal approval and a data protection plan.
 
-## 16. Tác động của các lệnh đến container, network, volume và image
+## 16. Impact of Commands on Containers, Networks, Volumes, and Images
 
-| Lệnh | Container | Network của project | Named volume | Image |
+| Command | Containers | Project Networks | Named Volumes | Images |
 |---|---|---|---|---|
-| `up -d` | Tạo/chạy; có thể recreate khi cần | Tạo nếu thiếu | Tạo nếu thiếu, giữ volume hiện có | Dùng image hiện tại; có thể build/pull theo tùy chọn |
-| `stop` | Dừng, giữ lại | Giữ | Giữ | Giữ |
-| `start` | Chạy container đã tồn tại | Giữ | Giữ | Giữ |
-| `restart` | Restart container hiện tại | Giữ | Giữ | Giữ |
-| `rm` | Xóa container đã dừng | Giữ | Named volume thường giữ | Giữ |
-| `down` | Dừng và xóa container project | Xóa network project do Compose quản lý | Giữ mặc định | Giữ |
-| `down -v` | Dừng và xóa container | Xóa network project | Xóa named/anonymous volume thuộc phạm vi lệnh | Giữ mặc định |
-| `down --rmi local` | Dừng và xóa container | Xóa network project | Giữ mặc định | Xóa image local theo quy tắc tùy chọn |
+| `up -d` | Create/run; recreate when needed | Create if missing | Create if missing; keep existing | Use current image; build/pull per options |
+| `stop` | Stop, keep | Keep | Keep | Keep |
+| `start` | Start existing containers | Keep | Keep | Keep |
+| `restart` | Restart current containers | Keep | Keep | Keep |
+| `rm` | Remove stopped containers | Keep | Named volumes usually kept | Keep |
+| `down` | Stop and remove project containers | Remove Compose-managed project networks | Keep by default | Keep |
+| `down -v` | Stop and remove containers | Remove project networks | Remove named/anonymous volumes in command scope | Keep by default |
+| `down --rmi local` | Stop and remove containers | Remove project networks | Keep by default | Remove local images per option rules |
 
-Bảng mô tả hành vi thường gặp của Docker Compose. External resource, bind mount, profile, phiên bản Compose và các tùy chọn bổ sung có thể làm thay đổi phạm vi. Luôn kiểm tra cấu hình hiệu lực và tên project trước khi thực hiện thao tác xóa.
+This table summarizes typical Docker Compose behavior. External resources, bind mounts, profiles, Compose versions, and additional flags can alter scope. Always verify the effective configuration and project name before performing deletions.
 
-## 17. Phân biệt Compose với Docker Swarm stack
+## 17. Compose vs. Docker Swarm Stacks
 
-`docker compose` quản lý ứng dụng Compose trên Docker context hiện tại. Trong khi đó, `docker stack deploy`, `docker stack services` và `docker stack rm` thuộc mô hình Docker Swarm.
+`docker compose` manages Compose applications on the current Docker context. By contrast, `docker stack deploy`, `docker stack services`, and `docker stack rm` belong to the Docker Swarm model.
 
-Ví dụ lệnh Swarm:
+Example Swarm commands:
 
 ```bash
 docker stack deploy -c compose.yaml orders
@@ -690,53 +690,52 @@ docker stack services orders
 docker stack rm orders
 ```
 
-Đây là các lệnh khác với `docker compose up` và `docker compose down`. Swarm triển khai service theo cluster, scheduler và desired state trên các node; Compose CLI thông thường quản lý project trên một Docker context. Không dùng lẫn lộn lệnh của hai mô hình khi chưa xác định nền tảng triển khai.
+These commands differ from `docker compose up` and `docker compose down`. Swarm deploys services across a cluster with a scheduler and desired state across nodes; the standard Compose CLI manages a project on a single Docker context. Do not mix commands from the two models without confirming the deployment platform.
 
-Một số thuộc tính trong Compose file có thể được hỗ trợ khác nhau giữa Compose local và Swarm stack. Trước khi chuyển file, cần kiểm tra compatibility và cách nền tảng diễn giải cấu hình.
+Some attributes in a Compose file may be supported differently between local Compose and Swarm stacks. Before reusing a file, verify compatibility and how the target platform interprets the settings.
 
-## 18. Lỗi thường gặp khi vận hành
+## 18. Common Operational Pitfalls
 
-**Chạy `start` nhưng container không có thay đổi cấu hình mới.** `start` chỉ chạy container đã tồn tại. Dùng `up -d` để Compose áp dụng cấu hình và recreate khi cần.
+**Running `start` does not pick up new configuration changes.** `start` only runs existing containers. Use `up -d` so Compose applies changes and recreates when necessary.
 
-**Chạy `restart` sau khi sửa env nhưng ứng dụng vẫn dùng giá trị cũ.** `restart` không tái tạo container environment. Dùng `up -d` sau khi cập nhật cấu hình.
+**Running `restart` after editing env still uses old values.** `restart` does not recreate the container environment. Use `up -d` after updating configuration.
 
-**`up` không dùng image mới vừa build.** Kiểm tra service có trường `build` hay chỉ dùng `image`, tag đang tham chiếu và kết quả build. Dùng `docker compose build` hoặc `pull` phù hợp, rồi chạy `up`.
+**`up` does not use a newly built image.** Check whether the service has a `build` section or only `image`, which tag is referenced, and build results. Run `docker compose build` or `pull` appropriately, then `up`.
 
-**Không thấy service trong `ps`.** Kiểm tra project name, file `-f`, profile và thư mục hiện tại. Dùng `docker compose ls` để xác định project đang tồn tại.
+**Services missing from `ps`.** Check project name, `-f` files, profiles, and current directory. Use `docker compose ls` to identify existing projects.
 
-**`down` không xóa dữ liệu database.** Named volume được giữ mặc định. Xác định volume và backup trước khi quyết định xóa bằng `down -v`.
+**`down` does not delete database data.** Named volumes are preserved by default. Identify volumes and back them up before deciding to delete with `down -v`.
 
-**Sau `down`, lần `up` sau không thấy dữ liệu trong anonymous volume cũ.** Anonymous volume không được bảo đảm tự gắn lại vào container mới. Dữ liệu quan trọng nên dùng named volume hoặc storage được quản lý rõ ràng.
+**After `down`, the next `up` does not see old data in an anonymous volume.** Anonymous volumes are not guaranteed to reattach automatically to new containers. Important data should use named volumes or explicitly managed storage.
 
-**Không xóa được network.** Network có thể là external hoặc đang được container ngoài project sử dụng. Kiểm tra resource ownership và container đang kết nối.
+**Unable to remove a network.** The network may be external or still used by containers outside the project. Check resource ownership and connected containers.
 
-**Không thể scale service.** Kiểm tra `container_name`, host port cố định, volume dùng chung và khả năng chạy nhiều instance của ứng dụng.
+**Unable to scale a service.** Check `container_name`, fixed host ports, shared volumes, and whether the application supports multiple instances.
 
-**Container bị xóa ngoài ý muốn khi dùng `--remove-orphans`.** Cấu hình đang dùng có thể thiếu service được khai báo ở file khác hoặc profile khác. Kiểm tra đầy đủ các file `-f` và project name trước khi chạy.
+**Containers removed unexpectedly when using `--remove-orphans`.** The active configuration may omit services defined in another file or profile. Verify the full `-f` file list and project name before running.
 
-**Log bị trộn giữa nhiều môi trường.** Dùng project name riêng, chọn service cụ thể và dùng `--tail` hoặc timestamp để giới hạn log cần xem.
+**Logs mixed across environments.** Use distinct project names, target specific services, and apply `--tail` or timestamps to narrow log output.
 
-## 19. Checklist vận hành an toàn
+## 19. Safe Operations Checklist
 
-Trước mỗi thao tác vòng đời stack, xác nhận:
+Before every stack lifecycle operation, verify:
 
-- [ ] Đang đứng ở đúng thư mục Compose project.
-- [ ] Đã chọn đúng project name bằng `-p` hoặc `COMPOSE_PROJECT_NAME`.
-- [ ] Đã chỉ định đầy đủ file `-f` và đúng thứ tự merge.
-- [ ] Đã kiểm tra cấu hình render bằng `docker compose config`.
-- [ ] Đã xác nhận image cần pull hoặc build.
-- [ ] Đã xem trạng thái service, log và health sau khi chạy.
-- [ ] Hiểu khác biệt giữa `stop`, `start`, `restart`, `up` và `down`.
-- [ ] Biết service nào sẽ bị recreate khi chạy `up`.
-- [ ] Dữ liệu quan trọng nằm trong named volume hoặc storage bền vững.
-- [ ] Đã kiểm tra external volume, bind mount và volume sẽ bị xóa.
-- [ ] Không dùng `down -v` nếu chưa xác nhận chủ đích xóa dữ liệu.
-- [ ] Đã kiểm tra profile và orphan trước khi dọn stack.
-- [ ] Đã xác nhận lệnh đang dùng là Compose local hay Swarm.
+- [ ] You are in the right Compose project directory.
+- [ ] The right project name is set via `-p` or `COMPOSE_PROJECT_NAME`.
+- [ ] All `-f` files are specified in the correct merge order.
+- [ ] Rendered configuration has been validated with `docker compose config`.
+- [ ] Images to pull or build are confirmed.
+- [ ] Service status, logs, and health are inspected after running.
+- [ ] Differences between `stop`, `start`, `restart`, `up`, and `down` are understood.
+- [ ] You know which services will be recreated on `up`.
+- [ ] Important data resides in named volumes or durable storage.
+- [ ] External volumes, bind mounts, and volumes slated for deletion have been checked.
+- [ ] `down -v` is not used unless data deletion is explicitly intended.
+- [ ] Profiles and orphans have been verified before cleaning up the stack.
+- [ ] You confirmed whether the commands target local Compose or Swarm.
 
-## 20. Kết luận
+## 20. Conclusion
 
-Docker Compose cung cấp các lệnh riêng cho từng giai đoạn vòng đời: `up` tạo và chạy stack, `stop` dừng nhưng giữ container, `start` chạy lại container đã có, `restart` khởi động lại container hiện tại, `rm` xóa container đã dừng và `down` dừng rồi xóa container cùng network của project. Khi cấu hình hoặc image thay đổi, `up` là lệnh dùng để áp dụng thay đổi và tạo lại service cần thiết.
+Docker Compose provides dedicated commands for each lifecycle phase: `up` creates and starts the stack, `stop` halts while keeping containers, `start` resumes existing containers, `restart` restarts current containers, `rm` deletes stopped containers, and `down` stops and removes project containers and networks. When configuration or images change, `up` is the command used to apply updates and recreate affected services.
 
-Cần phân biệt rõ vòng đời container với vòng đời dữ liệu. Named volume được giữ khi chạy `down` thông thường và chỉ bị xóa khi dùng tùy chọn volume tương ứng; bind mount trên host vẫn tồn tại. Trước mỗi thao tác, kiểm tra project name, Compose file, trạng thái service và phạm vi tài nguyên. Vận hành đúng các lệnh này giúp triển khai, bảo trì và thu dọn stack có thể dự đoán được mà vẫn bảo vệ dữ liệu cần giữ.
-
+Always separate container lifecycle from data lifecycle. Named volumes are preserved during a normal `down` and are deleted only when the corresponding volume flag is specified; host bind mounts remain intact. Before every operation, verify the project name, Compose files, service state, and resource scope. Using these commands accurately makes deploying, maintaining, and tearing down stacks predictable while safeguarding data that must persist.

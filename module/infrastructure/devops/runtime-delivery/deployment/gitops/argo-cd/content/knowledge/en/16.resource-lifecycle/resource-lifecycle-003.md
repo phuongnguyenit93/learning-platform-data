@@ -1,49 +1,49 @@
-# Tách installationID khi nhiều Argo CD instance cùng quản lý cluster
+# Separating installationID When Multiple Argo CD Instances Manage a Cluster
 
-Một cluster Kubernetes có thể nhận ứng dụng từ nhiều Argo CD instance: một instance của platform, một instance của đội sản phẩm hoặc một instance mới đang được chuẩn bị cho migration. Những hệ thống này có thể dùng tên Application giống nhau. Nếu chỉ nhìn thấy tên `catalog`, người vận hành chưa biết đó là Application của bên nào.
+A Kubernetes cluster can receive applications from multiple Argo CD instances: a platform instance, a product team's instance, or a new instance being prepared for migration. These systems may use identical Application names. Seeing only the name `catalog`, an operator cannot immediately tell which side owns that Application.
 
-`installationID` bổ sung danh tính của bản cài Argo CD vào cơ chế resource tracking bằng annotation. Cấu hình này giúp phân biệt quan hệ quản lý khi nhiều instance nhìn vào cùng cluster. Nó cần đi cùng phạm vi tài nguyên rõ ràng và kế hoạch chuyển giao khi thay đổi chủ sở hữu.
+`installationID` adds the Argo CD installation's identity into annotation-based resource tracking. This configuration helps distinguish management relationships when multiple instances look at the same cluster. It must accompany clear resource boundaries and a handover plan whenever ownership changes.
 
-Bài thuộc chương **Vòng đời tài nguyên** của module **DEVOPS_ARGO_CD**. Mục tiêu là thiết lập danh tính ổn định cho từng instance, đọc bằng chứng trên tài nguyên và xử lý thay đổi mà vẫn giữ Git là nguồn trạng thái mong muốn.
+This lesson belongs to the **Resource Lifecycle** chapter of the **DEVOPS_ARGO_CD** module. The goal is to establish a stable identity per instance, read evidence on resources, and handle changes while keeping Git as the source of desired state.
 
-## 1. Hai loại trùng tên cần được phân biệt
+## 1. Two Types of Name Collisions to Distinguish
 
-Giả sử có hai instance độc lập:
+Suppose there are two independent instances:
 
-| Thành phần | Instance platform | Instance sản phẩm |
+| Component | Platform Instance | Product Instance |
 |---|---|---|
-| Namespace control plane | argocd-platform | argocd-product |
-| installationID dự kiến | platform-main | product-main |
-| Tên Application | catalog | catalog |
-| Namespace đích | platform-catalog | product-catalog |
-| ConfigMap ứng dụng | app-settings | app-settings |
+| Control plane namespace | argocd-platform | argocd-product |
+| Planned installationID | platform-main | product-main |
+| Application name | catalog | catalog |
+| Target namespace | platform-catalog | product-catalog |
+| Application ConfigMap | app-settings | app-settings |
 
-Hai ConfigMap có tên giống nhau nhưng ở namespace khác nhau. Chúng là hai object khác nhau; mỗi instance có thể quản lý object của mình.
+The two ConfigMaps have the same name but reside in different namespaces. They are two separate objects; each instance can manage its own object.
 
-Một tình huống khác:
+Another scenario:
 
 ```text
-Instance platform → Service / catalog-prod / api
-Instance sản phẩm → Service / catalog-prod / api
+Platform instance → Service / catalog-prod / api
+Product instance  → Service / catalog-prod / api
 ```
 
-Nếu cả hai nguồn đều khai báo cùng Service trong cùng cluster và namespace, chúng cùng nhắm đến một object. Đặt hai installationID khác nhau không tạo ra hai Service độc lập.
+If both sources declare the same Service in the same cluster and namespace, they target the same object. Setting two different installationIDs does not create two independent Services.
 
-Kubernetes xác định object theo loại tài nguyên, namespace khi có phạm vi namespace và tên; UID phân biệt các lần tồn tại của object. Installation ID không tham gia vào danh tính API đó. [Object Names and IDs](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/).
+Kubernetes identifies an object by resource type, namespace when namespaced, and name; UID distinguishes lifetimes of the object. Installation ID does not participate in that API identity. [Object Names and IDs](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/).
 
-### Câu hỏi đầu tiên khi thiết kế
+### First Question When Designing
 
-Hãy viết danh tính tài nguyên mà mỗi nguồn định quản lý:
+Write down the resource identity each source intends to manage:
 
 ```text
 cluster + API group + kind + namespace + name
 ```
 
-Với tài nguyên cấp cluster, không dùng namespace để tạo cảm giác đã tách biệt. Hai bản khai báo cùng CRD vẫn trùng danh tính dù Application nằm trong hai namespace control plane khác nhau.
+For cluster-scoped resources, do not use namespaces to create a false sense of separation. Two declarations of the same CRD still collide in identity even if the Applications reside in two different control plane namespaces.
 
-## 2. installationID nằm ở đâu trong resource tracking?
+## 2. Where Does installationID Live in Resource Tracking?
 
-Với tracking bằng annotation, một object được Argo CD áp dụng có thể mang metadata như sau:
+With annotation-based tracking, an object applied by Argo CD may carry metadata like this:
 
 ```yaml
 metadata:
@@ -54,26 +54,26 @@ metadata:
     argocd.argoproj.io/tracking-id: catalog:/ConfigMap:product-catalog/app-settings
 ```
 
-Đọc hai annotation theo hai câu hỏi:
+Read the two annotations against two questions:
 
-| Metadata | Câu hỏi được hỗ trợ |
+| Metadata | Question Supported |
 |---|---|
-| installation-id | Quan hệ tracking này thuộc bản cài Argo CD nào? |
-| tracking-id | Application và danh tính resource được liên kết là gì? |
+| installation-id | Which Argo CD installation does this tracking relationship belong to? |
+| tracking-id | What are the linked Application and resource identity? |
 
-`installationID` được cấu hình trong ConfigMap Argo CD; annotation trên resource là kết quả của quá trình tracking. Tài liệu mô tả cách này để nhiều instance có thể dùng Application trùng tên. [Resource Tracking — Installation ID](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/#installation-id).
+`installationID` is configured in the Argo CD ConfigMap; the annotation on the resource is the output of tracking. Documentation describes this approach so multiple instances can use identical Application names. [Resource Tracking — Installation ID](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/#installation-id).
 
-Không cần thêm tiền tố installationID vào chuỗi tracking-id bằng tay. Cũng không thêm `spec.installationID` vào từng Application: đó không phải vị trí cấu hình được dùng trong bài.
+Do not manually prepend the installationID to the `tracking-id` string. Also do not add `spec.installationID` to individual Applications: that is not the configuration location used in this lesson.
 
-### Metadata phục vụ việc nhận diện, không thay toàn bộ hồ sơ ownership
+### Metadata Aids Identification, Not the Entire Ownership Record
 
-Một annotation hiện có cần được đối chiếu với cấu hình instance, Application, manifest mong muốn và những writer khác. Nếu ai đó vừa patch metadata hoặc restore một object cũ, annotation không tự kể được lịch sử đó.
+An existing annotation must be cross-checked against instance configuration, Application, desired manifest, and other writers. If someone recently patched metadata or restored an old object, the annotation does not narrate that history on its own.
 
-Khi điều tra một resource, ghi cả thời điểm quan sát và UID. Nếu object bị xóa rồi tạo lại cùng tên, một ảnh chụp metadata từ hôm trước có thể đang nói về object khác.
+When investigating a resource, record both the observation timestamp and UID. If an object was deleted and recreated with the same name, a metadata snapshot from yesterday may refer to a different object.
 
-## 3. Chọn tracking method tương thích với mục tiêu
+## 3. Choosing a Tracking Method Compatible with the Goal
 
-Cấu hình cần được đọc cùng nhau:
+The configuration must be read together:
 
 ```yaml
 data:
@@ -81,54 +81,54 @@ data:
   installationID: product-main
 ```
 
-Các phương án:
+Options:
 
-| Tracking method | Cách áp dụng trong thiết kế này |
+| Tracking Method | How It Applies in This Design |
 |---|---|
-| annotation | Dùng annotation làm căn cứ tracking; lựa chọn trực tiếp cho lab |
-| annotation+label | Vẫn tracking bằng annotation; label bổ sung phục vụ công cụ khác |
-| label | Không suy rằng chỉ thêm installationID đã tạo cùng sự phân tách như hai mode trên |
+| annotation | Uses annotation as the tracking basis; straightforward choice for the lab |
+| annotation+label | Still tracks via annotation; supplemental label serves other tools |
+| label | Do not assume adding installationID creates the same separation as the two modes above |
 
-Mã nguồn hiện hành đọc installation-id trong nhánh xử lý tracking annotation. Nhánh `label` lấy tên ứng dụng từ label; thao tác ghi của nhánh đó cũng không đi qua phần gắn installation-id của annotation. Đây là lý do cần kiểm tra mode thật, không chỉ tìm một dòng installationID trong ConfigMap. [Resource tracking implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/util/argo/resource_tracking.go).
+Current source code reads `installation-id` in the annotation tracking branch. The `label` branch reads the application name from a label; that branch's write path also does not pass through the annotation `installation-id` attachment logic. That is why checking the actual mode is necessary rather than just looking for an `installationID` line in the ConfigMap. [Resource tracking implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/util/argo/resource_tracking.go).
 
-Đọc tài liệu/mã nguồn tương ứng phiên bản đang cài khi thực hiện thay đổi. Không giả định default của một phiên bản mới chính là cấu hình của môi trường đã nâng cấp qua nhiều đời.
+Read the documentation/source matching the installed version when making changes. Do not assume a new version's default is the configuration of an environment upgraded across multiple releases.
 
-### Nếu còn công cụ dùng app.kubernetes.io/instance
+### If Tools Still Use app.kubernetes.io/instance
 
-Trước khi chuyển mode, tìm những dashboard, policy, script hoặc selector đang đọc label đó. Với `annotation+label`, label vẫn có vai trò tương thích nhưng annotation mới là căn cứ tracking.
+Before switching modes, find dashboards, policies, scripts, or selectors reading that label. With `annotation+label`, the label retains a compatibility role, while the annotation is the tracking basis.
 
-Phân biệt một quy ước lọc inventory với selector vận hành thực tế. Đổi giá trị label mà Service hoặc controller đang phụ thuộc có thể ảnh hưởng hành vi ứng dụng; kế hoạch tracking phải tính những consumer này.
+Distinguish an inventory filtering convention from an active operational selector. Changing a label value that a Service or controller depends on can affect application behavior; the tracking plan must account for those consumers.
 
-## 4. Đặt ID cho một bản cài logic
+## 4. Naming IDs for a Logical Installation
 
-Nên coi ID là định danh bền vững của một bản cài Argo CD có trách nhiệm vận hành rõ ràng.
+Treat the ID as a durable identifier for an Argo CD installation with clear operational responsibility.
 
-Ví dụ một sổ đăng ký nội bộ:
+Example internal registry:
 
-| installationID | Control plane | Phạm vi chính | Chủ vận hành |
+| installationID | Control Plane | Primary Scope | Operational Owner |
 |---|---|---|---|
-| platform-main | argocd-platform | Hạ tầng dùng chung | Platform |
-| product-main | argocd-product | Namespace sản phẩm | Nhóm sản phẩm |
-| delivery-lab-a | argocd-lab-a | Bài thực hành A | Đào tạo |
-| delivery-lab-b | argocd-lab-b | Bài thực hành B | Đào tạo |
+| platform-main | argocd-platform | Shared infrastructure | Platform |
+| product-main | argocd-product | Product namespaces | Product team |
+| delivery-lab-a | argocd-lab-a | Lab exercise A | Training |
+| delivery-lab-b | argocd-lab-b | Lab exercise B | Training |
 
-Chọn chuỗi dễ đọc, ổn định và không trùng giữa những instance có phạm vi cluster giao nhau. Một quy ước duy nhất trong fleet thường dễ kiểm kê hơn nhiều quy ước địa phương.
+Pick readable, stable strings that do not collide across instances with overlapping cluster scopes. A single convention across the fleet is usually easier to inventory than many local conventions.
 
-Không dùng những giá trị thay đổi theo mỗi lần triển khai như Pod UID, tên ReplicaSet, build number hoặc thời điểm khởi động. Chúng khiến quan hệ tracking thay đổi dù trách nhiệm quản lý chưa đổi.
+Do not use values that change per deployment such as Pod UID, ReplicaSet name, build number, or startup timestamp. Those cause tracking relationships to change even when management responsibility has not.
 
-### Một instance quản lý nhiều cluster
+### One Instance Managing Multiple Clusters
 
-ID thuộc bản cài Argo CD. Không cần đặt một ID mới cho mỗi Application hoặc mỗi cluster mà bản cài đó quản lý. Hồ sơ resource vẫn phải ghi cluster để phân biệt những tài nguyên cùng tên ở hai nơi.
+The ID belongs to the Argo CD installation. You do not need a new ID for every Application or every cluster managed by that installation. Resource records must still note the cluster to distinguish same-named resources in two places.
 
-### Replica HA không phải những instance độc lập
+### HA Replicas Are Not Independent Instances
 
-Nhiều replica hoặc shard trong một hệ thống HA phục vụ cùng bản cài logic không nên được gán installationID riêng theo từng Pod. Chúng cần cùng cách hiểu về danh tính của bản cài đó.
+Multiple replicas or shards in an HA setup serving the same logical installation should not be given per-Pod installationIDs. They must share the same understanding of that installation's identity.
 
-Thiết kế HA có cấu trúc controller, phân phối và thành phần riêng; đừng dùng ID để thay cơ chế HA. [Argo CD High Availability](https://argo-cd.readthedocs.io/en/stable/operator-manual/high_availability/).
+HA design has its own controller, distribution, and component structure; do not use IDs to replace HA mechanisms. [Argo CD High Availability](https://argo-cd.readthedocs.io/en/stable/operator-manual/high_availability/).
 
-## 5. Cấu hình tại đúng nguồn sở hữu argocd-cm
+## 5. Configuring at the Exact Source Owning argocd-cm
 
-Ví dụ phần cấu hình của instance platform:
+Example configuration snippet for the platform instance:
 
 ```yaml
 apiVersion: v1
@@ -143,7 +143,7 @@ data:
   installationID: platform-main
 ```
 
-Instance sản phẩm có cấu hình tương ứng:
+The product instance has a corresponding configuration:
 
 ```yaml
 apiVersion: v1
@@ -158,24 +158,24 @@ data:
   installationID: product-main
 ```
 
-Đây là ví dụ thể hiện các field liên quan. Không thay toàn bộ ConfigMap đang có bằng bản rút gọn này. Hãy thêm/sửa hai key trong nguồn đang quản lý cấu hình và giữ các thiết lập khác cần thiết. Vị trí key được mô tả trong [argocd-cm.yaml example](https://argo-cd.readthedocs.io/en/stable/operator-manual/argocd-cm-yaml/).
+These examples show the relevant fields. Do not replace an existing ConfigMap with this abbreviated snippet. Add or edit the two keys in the source managing configuration and keep other required settings. Key locations are described in [argocd-cm.yaml example](https://argo-cd.readthedocs.io/en/stable/operator-manual/argocd-cm-yaml/).
 
-### Khi Argo CD được cài bằng Helm, Kustomize hoặc operator
+### When Argo CD Is Installed via Helm, Kustomize, or an Operator
 
-Xác định lớp nào tạo ConfigMap thực tế. Với Helm, dùng schema/values của đúng chart version rồi đọc manifest render để xác nhận hai key đi vào `data` của ConfigMap đúng namespace. Với Kustomize, đọc kết quả build của overlay thật. Với operator, dùng cơ chế cấu hình mà operator hỗ trợ.
+Identify which layer creates the actual ConfigMap. With Helm, use the schema/values for the exact chart version and inspect rendered manifests to confirm the two keys land in the ConfigMap's `data` in the right namespace. With Kustomize, inspect the build output of the actual overlay. With an operator, use the configuration mechanism the operator supports.
 
-Một patch live không được giữ trong nguồn có thể mất khi controller cấp trên đối soát. Khi đó đội vận hành tưởng ID đã ổn định nhưng lần nâng cấp sau lại phục hồi ID cũ hoặc làm nó rỗng.
+A live patch not persisted in source may be lost when a parent controller reconciles. Operators then think the ID is stable, only for the next upgrade to restore the old ID or clear it.
 
-Không cần thay nguồn ứng dụng Helm/Kustomize chỉ để lặp lại installationID trong mọi template. Trách nhiệm gắn tracking nằm ở bản cài Argo CD thực hiện operation.
+You do not need to modify application Helm/Kustomize sources just to repeat `installationID` in every template. Responsibility for attaching tracking belongs to the Argo CD installation executing the operation.
 
-### Đọc cấu hình live có mục tiêu
+### Targeted Live Configuration Read
 
-Ví dụ PowerShell cho một control plane đã biết:
+PowerShell example for a known control plane:
 
 ```powershell
 $cdConfig = kubectl --context management-prod get configmap argocd-cm `
     -n argocd-product -o json | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0) { throw 'Không đọc được cấu hình instance sản phẩm' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to read product instance configuration' }
 [PSCustomObject]@{
     Namespace = $cdConfig.metadata.namespace
     TrackingMethod = $cdConfig.data.'application.resourceTrackingMethod'
@@ -183,49 +183,49 @@ if ($LASTEXITCODE -ne 0) { throw 'Không đọc được cấu hình instance s�
 }
 ```
 
-Nếu tên context khác, thay bằng context đã xác minh. Khi Argo CD chạy ở cluster quản trị riêng, lệnh này trỏ vào cluster control plane, còn lệnh kiểm tra resource ứng dụng phải trỏ vào cluster đích.
+If the context name differs, substitute the verified context. When Argo CD runs in a separate management cluster, this command targets the control plane cluster, whereas commands checking application resources must target the destination cluster.
 
-## 6. Tách nhận diện và giới hạn quyền thao tác
+## 6. Separating Recognition and Operational Permissions
 
-Một thiết kế nhiều instance nên mô tả từng lớp:
+A multi-instance design should describe each layer:
 
-| Lớp | Việc cần quyết định |
+| Layer | Decision Required |
 |---|---|
-| Installation identity | Mỗi bản cài logic có ID nào? |
-| Application discovery | Controller nào được phép đọc/xử lý những Application nào? |
-| Project policy | Nguồn, destination và loại resource nào được phép? |
-| Kubernetes authorization | Credential của instance được thực hiện những API operation nào? |
-| Resource ownership | Nguồn nào là nơi quyết định cấu hình của từng object? |
-| Điều phối thay đổi | Ai bảo đảm không có hai writer hoạt động trong lúc chuyển giao? |
+| Installation identity | What ID does each logical installation have? |
+| Application discovery | Which controller is allowed to read/process which Applications? |
+| Project policy | Which sources, destinations, and resource types are permitted? |
+| Kubernetes authorization | Which API operations are the instance's credentials allowed to perform? |
+| Resource ownership | Which source is authoritative for each object's configuration? |
+| Change coordination | Who ensures two writers are not active during a handover? |
 
-AppProject cung cấp chính sách nguồn/destination/tài nguyên ở lớp Argo CD. Nó cần được cấu hình trên từng instance theo phạm vi tương ứng. [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
+AppProject provides source/destination/resource policies at the Argo CD layer. It must be configured on each instance according to its scope. [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
 
-Quyền Kubernetes được đánh giá bằng danh tính và các quyền được cấp qua cơ chế authorization, chẳng hạn RBAC. Một annotation installation-id không tự thu hồi quyền patch/delete của credential đang có. [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+Kubernetes permissions are evaluated using identities and rights granted via an authorization mechanism, such as RBAC. An `installation-id` annotation does not revoke patch/delete permissions of existing credentials. [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-### Không dùng một lớp để che lỗ hổng ở lớp khác
+### Do Not Use One Layer to Mask a Gap in Another
 
-Nếu instance A và B đều có quyền rộng, đều render `catalog-prod/api`, ID khác nhau không biến thiết kế đó thành an toàn. Hãy chọn một nguồn quản lý Service và để nguồn còn lại sử dụng nó qua hợp đồng rõ ràng.
+If instances A and B both have broad permissions and both render `catalog-prod/api`, having different IDs does not make that design safe. Pick one source to manage the Service and have the other consume it via a clear contract.
 
-Tương tự, ID không phân chia các Application nếu hai controller vốn đang cấu hình để xử lý cùng tập Application CR. Phải làm rõ phạm vi discovery và mô hình cài đặt độc lập trước.
+Similarly, an ID does not partition Applications if two controllers are configured to watch and process the same set of Application CRs. Clarify discovery scope and independent installation boundaries first.
 
-## 7. Tài nguyên dùng chung vẫn cần một nguồn quyết định
+## 7. Shared Resources Still Need a Single Authoritative Source
 
-Một cluster có thể dùng chung CRD, ingress controller, policy hoặc namespace nền tảng. Nhiều ứng dụng sử dụng các thành phần này không có nghĩa mỗi instance phải áp dụng lại cùng một manifest.
+A cluster may share CRDs, an ingress controller, policies, or platform namespaces. Multiple applications consuming these components does not mean each instance should apply the same manifest again.
 
 ```mermaid
 flowchart LR
-    P[Argo CD platform<br/>platform-main] --> S[CRD và operator dùng chung]
-    A[Argo CD sản phẩm A<br/>product-a] --> RA[Custom resource A]
-    B[Argo CD sản phẩm B<br/>product-b] --> RB[Custom resource B]
+    P[Platform Argo CD<br/>platform-main] --> S[Shared CRDs and operator]
+    A[Product A Argo CD<br/>product-a] --> RA[Custom resource A]
+    B[Product B Argo CD<br/>product-b] --> RB[Custom resource B]
     S --> RA
     S --> RB
 ```
 
-Ở thiết kế minh họa, platform sở hữu API/controller chung; các instance sản phẩm sở hữu những CR có danh tính riêng. Cần thống nhất thứ tự cung cấp API, quyền và yêu cầu tương thích trước khi triển khai CR.
+In the illustrated design, platform owns the shared API/controller; product instances own CRs with distinct identities. Agree on API provisioning order, permissions, and compatibility requirements before deploying CRs.
 
-### FailOnSharedResource là một kiểm tra có phạm vi
+### FailOnSharedResource Is a Scoped Check
 
-Argo CD có tùy chọn làm sync thất bại khi phát hiện tài nguyên đã do Application khác áp dụng:
+Argo CD has an option to fail a sync when detecting a resource already applied by another Application:
 
 ```yaml
 spec:
@@ -234,34 +234,34 @@ spec:
       - FailOnSharedResource=true
 ```
 
-Đọc hành vi chính thức tại [Fail the sync if a shared resource is found](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#fail-the-sync-if-a-shared-resource-is-found).
+Read the official behavior at [Fail the sync if a shared resource is found](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#fail-the-sync-if-a-shared-resource-is-found).
 
-Không suy từ tùy chọn này thành một khóa phân tán giữa mọi instance. Khi tracking được phân tách theo ID, một instance có thể không nhận resource mang ID khác như resource do một Application của chính nó quản lý. Do đó phải kiểm thử phạm vi nhận diện của phiên bản thực tế; không dựa riêng vào tùy chọn để cho hai instance cùng khai báo một object. Đây là hệ quả thiết kế rút ra từ việc tách tracking, không phải cam kết về mọi đường phát hiện xung đột.
+Do not extrapolate this option into a distributed lock across all instances. When tracking is separated by ID, an instance might not recognize a resource carrying a different ID as managed by one of its own Applications. Therefore, test recognition scope on the actual version; do not rely solely on this option to allow two instances to declare the same object. This is a design implication derived from separating tracking, not a guarantee covering every conflict detection path.
 
-## 8. Kiểm kê trước khi thêm ID cho hệ thống đang chạy
+## 8. Inventory Before Adding an ID to a Running System
 
-Việc thiết lập từ đầu thường rõ hơn thay đổi một bản cài đã quản lý hàng nghìn resource. Trước thay đổi, tạo một hồ sơ tối thiểu:
+Setting this up from the start is usually clearer than changing an installation already managing thousands of resources. Before changing anything, build a minimal record:
 
 ```text
-Control plane và endpoint Argo CD:
-Phiên bản server/controller:
-Nguồn quản lý argocd-cm:
-Tracking method hiện tại:
-Installation ID hiện tại, kể cả rỗng:
-Danh sách cluster/namespace trong phạm vi:
-Application và nguồn mong muốn:
-Writer khác hoặc instance khác cùng truy cập:
-Tài nguyên có dữ liệu và cơ chế phục hồi:
+Argo CD control plane and endpoint:
+Server/controller version:
+Source managing argocd-cm:
+Current tracking method:
+Current installation ID, including empty:
+List of clusters/namespaces in scope:
+Applications and desired sources:
+Other writers or instances with overlapping access:
+Resources holding data and recovery mechanisms:
 ```
 
-Đối chiếu configuration với annotation thật trên một mẫu resource thuộc nhiều Application. Không lấy một ConfigMap thử nghiệm làm đại diện cho mọi loại resource hoặc mọi cluster.
+Cross-check configuration against actual annotations on a sample of resources across multiple Applications. Do not use a single test ConfigMap as representative of every resource type or every cluster.
 
-### Đọc metadata của object cụ thể
+### Reading Metadata of a Specific Object
 
 ```powershell
 $liveObject = kubectl --context workload-prod get deployment catalog-api `
     -n catalog-prod -o json | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0) { throw 'Không đọc được workload cần kiểm kê' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to read workload for inventory' }
 [PSCustomObject]@{
     Namespace = $liveObject.metadata.namespace
     Name = $liveObject.metadata.name
@@ -271,64 +271,64 @@ if ($LASTEXITCODE -ne 0) { throw 'Không đọc được workload cần kiểm k
 }
 ```
 
-Bản ghi này phục vụ đối chiếu, không đủ để kết luận được phép nhận quản lý. Muốn chuyển nguồn phải đọc cả desired manifest, consumer và những operation đang chạy.
+This record supports comparison; it is not sufficient to conclude permission to adopt management. To switch sources, inspect desired manifests, consumers, and active operations as well.
 
-### Những điểm khiến kế hoạch phải được làm rõ hơn
+### Points Requiring Clarification in the Plan
 
-- Một số app dùng mode hoặc metadata lịch sử khác với dự kiến.
-- Một bản cài khác có tên app trùng và scope giao nhau.
-- Có AppProject hoặc automation cho phép deploy ngoài ranh giới đã thống nhất.
-- ApplicationSet hay một nguồn cấp trên có thể tạo lại Application vừa bị sửa.
-- Operator hoặc workflow vận hành vẫn duy trì object dự định chuyển giao.
+- Some apps use a historical mode or metadata different from expectations.
+- Another installation has colliding app names and overlapping scope.
+- An AppProject or automation allows deploying outside agreed boundaries.
+- An ApplicationSet or parent source can recreate an Application that was just edited.
+- An operator or operational workflow still maintains the object slated for handover.
 
-Giải quyết các điểm này trước khi chạy hàng loạt operation để đổi metadata.
+Resolve these points before running bulk operations to update metadata.
 
-## 9. Thay đổi ID là thay đổi cách nhận diện
+## 9. Changing the ID Changes How Recognition Works
 
-Nếu instance trước đây không có ID, resource cũ có thể chưa có installation-id. Khi cấu hình ID mới, không mặc định toàn bộ resource cũ đã lập tức được gắn lại chỉ vì ConfigMap đổi.
+If the instance previously had no ID, old resources may lack `installation-id`. When configuring a new ID, do not assume all old resources are immediately re-tagged simply because the ConfigMap changed.
 
-Cũng không mặc định đảo ConfigMap về giá trị trước đó sẽ đảo toàn bộ metadata đã được các operation trung gian ghi xuống. Cấu hình của controller và trạng thái trên resource là hai phần cần đối chiếu riêng.
+Likewise, do not assume reverting the ConfigMap to its previous value reverses all metadata written by intermediate operations. Controller configuration and resource state are two parts that must be verified separately.
 
-### Một trình tự triển khai có thể review
+### A Reviewable Rollout Sequence
 
-1. Chốt danh sách Application, cluster và resource thuộc đợt thay đổi.
-2. Kiểm tra các nguồn phát sinh operation; ngăn những operation cạnh tranh trong phạm vi đó.
-3. Ghi lại cấu hình/metadata trước thay đổi và phương án phục hồi theo loại resource.
-4. Cập nhật đúng nguồn cấu hình của instance, xác nhận live đã nhận đúng ID/method.
-5. Chọn một Application nhỏ, đọc desired, diff và trạng thái quan sát sau refresh.
-6. Thực hiện operation được review cho nhóm thử nghiệm, chưa dùng prune như phép thử ownership.
-7. Đọc lại metadata, UID, dữ liệu cần giữ và kết quả operation trên từng resource.
-8. Mở rộng theo đợt khi kết quả thử nghiệm khớp tiêu chí đã đặt.
+1. Finalize the list of Applications, clusters, and resources in the change wave.
+2. Check sources generating operations; stop competing operations within that scope.
+3. Record pre-change configuration/metadata and recovery plans by resource type.
+4. Update the proper instance configuration source; confirm the live setup received the right ID/method.
+5. Pick a small Application; inspect desired state, diff, and observed state after refresh.
+6. Execute a reviewed operation for the pilot group without using prune as an ownership test.
+7. Re-read metadata, UID, preserved data, and operation results on each resource.
+8. Expand in waves once pilot results match set criteria.
 
-Trình tự này là khung lập kế hoạch; bước kỹ thuật cụ thể còn phụ thuộc phiên bản, phương thức apply và hiện trạng của hệ thống.
+This sequence is a planning framework; exact technical steps depend on version, apply method, and current system state.
 
-### Tắt automated sync chưa có nghĩa mọi writer đã dừng
+### Disabling Automated Sync Does Not Mean Every Writer Stopped
 
-Người dùng vẫn có thể khởi tạo manual sync, pipeline vẫn có thể gọi API và một operation đã chạy có thể còn đang thực hiện. Nguồn ApplicationSet cũng có thể khôi phục chính sách của Application.
+Users can still trigger manual syncs, pipelines can still call APIs, and an already-started operation may still be running. An ApplicationSet source can also restore an Application's policy.
 
-Trước bước chuyển quan hệ quản lý, xác minh trạng thái operation thật ở các bên liên quan. Không suy rằng một field policy vừa đổi đã là bằng chứng cluster đang yên.
+Before switching management relationships, verify actual operation status across involved parties. Do not treat a newly edited policy field as proof the cluster is idle.
 
-### Vì sao không bật prune để kiểm chứng nhanh?
+### Why Not Enable Prune for a Quick Check?
 
-Một danh sách resource không còn được nhận như trước có thể phản ánh thay đổi tracking, không chứng minh chúng hết nhu cầu. Phép kiểm chứng nên ưu tiên đọc trạng thái và một operation có phạm vi đã review.
+A list of resources no longer recognized as before may reflect a tracking change, not proof that they are no longer needed. Verification should prioritize reading status and performing a reviewed, scoped operation.
 
-Tài nguyên dữ liệu, namespace và tài nguyên cấp cluster cần tiêu chí phục hồi riêng. Không dùng xóa/tạo lại như cách mặc định để làm annotation đẹp.
+Data resources, namespaces, and cluster-scoped resources need dedicated recovery criteria. Do not use delete/recreate as a default way to make annotations look clean.
 
-## 10. Lab: hai Application cùng tên thuộc hai instance độc lập
+## 10. Lab: Two Identically Named Applications in Two Independent Instances
 
-Lab minh họa mô hình không tranh tài nguyên. Cần chuẩn bị trước:
+The lab demonstrates a non-contending model. Prepare in advance:
 
-- Hai Argo CD instance dành riêng cho lab, đã cài và không cùng xử lý một tập Application CR.
-- Hai namespace control plane: `argocd-lab-a`, `argocd-lab-b`.
-- Hai context CLI Argo CD đã đăng nhập: `delivery-lab-a`, `delivery-lab-b`.
-- Một cluster lab với kube-context `workload-lab`; hai namespace đích đã được cấp: `install-id-lab-a`, `install-id-lab-b`.
-- Quyền đọc/cấu hình phù hợp; repository lab có thể được cả hai instance truy cập.
+- Two dedicated lab Argo CD instances, installed and not processing the same set of Application CRs.
+- Two control plane namespaces: `argocd-lab-a`, `argocd-lab-b`.
+- Two logged-in Argo CD CLI contexts: `delivery-lab-a`, `delivery-lab-b`.
+- One lab cluster with kube-context `workload-lab`; two target namespaces pre-provisioned: `install-id-lab-a`, `install-id-lab-b`.
+- Appropriate read/configuration permissions; the lab repository accessible by both instances.
 
-Trong ví dụ, control plane cũng ở cluster lab nên destination dùng URL in-cluster. Nếu control plane ở nơi khác, thay server bằng cluster đích đã đăng ký trên từng instance. Không đổi server theo phỏng đoán.
+In the example, the control planes also reside in the lab cluster, so destinations use the in-cluster URL. If the control planes live elsewhere, replace `server` with the target cluster registered on each instance. Do not change `server` by guessing.
 
-### 10.1. Cấu hình danh tính hai bản cài
+### 10.1. Configure Identity for Both Installations
 
-Tại nguồn quản lý argocd-cm của A:
+In A's source managing `argocd-cm`:
 
 ```yaml
 data:
@@ -336,7 +336,7 @@ data:
   installationID: delivery-lab-a
 ```
 
-Tại nguồn của B:
+In B's source:
 
 ```yaml
 data:
@@ -344,11 +344,11 @@ data:
   installationID: delivery-lab-b
 ```
 
-Áp dụng qua quy trình cấu hình lab, đọc lại hai ConfigMap và xác nhận ID khác nhau trước khi tạo workload. Đây là những instance mới trong bài, không phải thao tác migration hàng loạt hệ thống đang chạy.
+Apply via the lab configuration workflow, read back both ConfigMaps, and confirm distinct IDs before creating workloads. These are new instances in the exercise, not a bulk migration of a running system.
 
-### 10.2. Tạo AppProject giới hạn namespace đích
+### 10.2. Create AppProjects Restricting Target Namespaces
 
-Project cho A:
+Project for A:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -367,7 +367,7 @@ spec:
       kind: ConfigMap
 ```
 
-Project cho B:
+Project for B:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -386,11 +386,11 @@ spec:
       kind: ConfigMap
 ```
 
-Thay repository bằng địa chỉ thật nhất quán trong toàn bộ ví dụ. Các namespace đích được chuẩn bị trước nên Application không cần quyền tạo Namespace cấp cluster.
+Replace the repository consistently with the actual address throughout all examples. Target namespaces are pre-created so Applications do not need cluster-level permission to create Namespaces.
 
-### 10.3. Chuẩn bị hai nguồn có cùng tên resource
+### 10.3. Prepare Two Sources with the Same Resource Name
 
-Trong path `labs/installation-id/a`:
+In path `labs/installation-id/a`:
 
 ```yaml
 apiVersion: v1
@@ -402,7 +402,7 @@ data:
   source: lab-a
 ```
 
-Trong path `labs/installation-id/b`:
+In path `labs/installation-id/b`:
 
 ```yaml
 apiVersion: v1
@@ -414,11 +414,11 @@ data:
   source: lab-b
 ```
 
-Không tự chép tracking annotation vào hai file. Commit/push nguồn rồi xác nhận những tên này chưa bị công cụ khác dùng trong namespace lab.
+Do not manually copy tracking annotations into either file. Commit/push the sources and verify these names are not already used by another tool in the lab namespaces.
 
-### 10.4. Khai báo hai Application cùng tên
+### 10.4. Declare Two Identically Named Applications
 
-Application của A:
+Application for A:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -437,7 +437,7 @@ spec:
     namespace: install-id-lab-a
 ```
 
-Application của B:
+Application for B:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -456,9 +456,9 @@ spec:
     namespace: install-id-lab-b
 ```
 
-Tạo project/Application theo quy trình lab đã cấp quyền. Hai manifest không bật automated sync để người học đọc từng operation.
+Create the projects/Applications following authorized lab procedures. Both manifests keep automated sync off so learners can read each operation.
 
-### 10.5. Review và sync từng bên với context rõ ràng
+### 10.5. Review and Sync Each Side with Explicit Context
 
 ```bash
 argocd --argocd-context delivery-lab-a app diff identity-demo
@@ -470,17 +470,17 @@ argocd --argocd-context delivery-lab-b app sync identity-demo
 argocd --argocd-context delivery-lab-b app get identity-demo --refresh
 ```
 
-`--argocd-context` chọn context server Argo CD. Nó khác với kube-context dùng để đọc cluster qua kubectl. Cơ chế liệt kê/chọn context được mô tả tại [argocd context](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_context/).
+`--argocd-context` selects the Argo CD server context. It differs from kube-context used to read clusters via `kubectl`. Listing and selecting contexts is described at [argocd context](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_context/).
 
-Nếu CLI/server hoặc cách cài yêu cầu tên namespace Application khi truy vấn, dùng tùy chọn tương ứng của phiên bản đang chạy. Không suy từ việc app cùng tên rằng CLI đã trỏ đúng bên.
+If the CLI/server or installation setup requires the Application namespace when querying, pass the corresponding flag for the running version. Do not assume that because the apps share a name, the CLI points to the intended side.
 
-### 10.6. Đối chiếu metadata thật
+### 10.6. Verify Actual Metadata
 
 ```powershell
 foreach ($targetNamespace in @('install-id-lab-a', 'install-id-lab-b')) {
     $item = kubectl --context workload-lab get configmap identity-demo `
         -n $targetNamespace -o json | ConvertFrom-Json
-    if ($LASTEXITCODE -ne 0) { throw "Không đọc được ConfigMap tại $targetNamespace" }
+    if ($LASTEXITCODE -ne 0) { throw "Failed to read ConfigMap in $targetNamespace" }
     [PSCustomObject]@{
         Namespace = $item.metadata.namespace
         Name = $item.metadata.name
@@ -492,90 +492,90 @@ foreach ($targetNamespace in @('install-id-lab-a', 'install-id-lab-b')) {
 }
 ```
 
-Kỳ vọng trong mô hình lab:
+Expectations in the lab model:
 
 | Namespace | Source | Installation ID |
 |---|---|---|
 | install-id-lab-a | lab-a | delivery-lab-a |
 | install-id-lab-b | lab-b | delivery-lab-b |
 
-Đọc cả tracking-id để xác nhận nó tham chiếu đúng ConfigMap trong namespace tương ứng. Ghi UID riêng của hai object.
+Read `tracking-id` as well to confirm it references the right ConfigMap in the corresponding namespace. Record the distinct UIDs of both objects.
 
-Refresh giúp lấy lại dữ liệu Application; nó không phải lệnh nhận quản lý hoặc tự ghi lại annotation trên mọi resource. [argocd app get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/).
+Refresh updates Application data; it is not an adoption command or something that rewrites annotations on all resources. [argocd app get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/).
 
-### 10.7. Kiểm chứng thay đổi độc lập
+### 10.7. Verify Independent Changes
 
-Đổi `data.source` trong nguồn A thành `lab-a-v2`, commit/push, review diff và sync chỉ A. Sau đó đọc cả hai ConfigMap và cả hai Application:
+Change `data.source` in source A to `lab-a-v2`, commit/push, review the diff, and sync only A. Then read both ConfigMaps and both Applications:
 
-- A phản ánh revision và dữ liệu mới.
-- B vẫn có dữ liệu thuộc nguồn B.
-- UID của từng ConfigMap được đối chiếu với operation đã thực hiện.
-- Installation ID không đổi vì bản cài logic không đổi.
+- A reflects the new revision and data.
+- B still retains data from source B.
+- Each ConfigMap's UID is reconciled against the performed operations.
+- Installation IDs remain unchanged because the logical installations did not change.
 
-Đây là kiểm chứng trên hai object độc lập. Nó không chứng minh hai instance có thể an toàn cùng ghi một object.
+This verifies two independent objects. It does not prove two instances can safely write to the same object.
 
-Kết thúc lab, chỉ thu hồi các tài nguyên lab theo hồ sơ đã ghi. Không xóa namespace control plane hoặc instance dùng chung chỉ để dọn một ConfigMap thực hành.
+At the end of the lab, revoke only the lab resources according to the recorded log. Do not delete control plane namespaces or shared instances just to clean up an exercise ConfigMap.
 
-## 11. Chuyển Application từ instance A sang instance B
+## 11. Migrating an Application from Instance A to Instance B
 
-Một migration có thể giữ nguyên object live nhưng đổi nguồn chịu trách nhiệm. Việc này cần một kế hoạch bàn giao thay vì chỉ sửa installation-id bằng kubectl.
+A migration may preserve the live object while changing the accountable source. This requires a handover plan rather than just patching `installation-id` with `kubectl`.
 
-Ví dụ bảng kế hoạch:
+Example plan table:
 
-| Mốc | Instance A | Instance B | Bằng chứng cần giữ |
+| Milestone | Instance A | Instance B | Evidence to Keep |
 |---|---|---|---|
-| Trước chuyển | Nguồn đang có trách nhiệm | Chuẩn bị, chưa operation | Desired, live, UID và dữ liệu |
-| Ngừng writer cũ | Không còn operation cạnh tranh | Chưa nhận quản lý | Policy, automation và operation thật |
-| Nhận quản lý có phạm vi | Không ghi hoặc prune object bàn giao | Thực hiện bước đã review | Diff, result và metadata sau operation |
-| Sau chuyển | Không tái tạo nguồn cũ | Nguồn chịu trách nhiệm mới | Quan hệ tracking và khả năng vận hành |
+| Pre-migration | Source currently accountable | Prepared, no operations yet | Desired, live, UID, and data |
+| Stop old writer | No competing operations left | Not yet adopting | Policies, automation, and actual operations |
+| Scoped adoption | Does not write or prune handed-over object | Executes reviewed step | Diff, result, and post-operation metadata |
+| Post-migration | Does not recreate old source | New accountable source | Tracking relationship and operational readiness |
 
-Đừng xóa Application cũ theo kiểu cascading trước khi đánh giá tài nguyên bên dưới. Cũng đừng bỏ manifest khỏi nguồn cũ trong khi automated prune vẫn có thể chạy mà chưa có cơ chế giữ tài nguyên bàn giao phù hợp.
+Do not cascade-delete the old Application before evaluating underlying resources. Also do not remove manifests from the old source while automated prune can still run without an appropriate retention mechanism for the handed-over resources.
 
-Cần kiểm thử quy trình retention/adoption trên môi trường tương đương, theo phiên bản thật. Không có một lần đổi annotation đơn lẻ bảo đảm chuyển được mọi loại resource, ownerReference, dữ liệu và hành vi apply.
+Test the retention/adoption workflow on an equivalent environment running the actual version. No single annotation edit guarantees transferring every resource type, ownerReference, data item, and apply behavior.
 
-### Khi dừng giữa chừng
+### When Stopping Mid-Way
 
-Nếu mới chuyển được một phần, lập danh sách resource đã mang ID mới, resource còn ID cũ và những operation chưa hoàn tất. Chọn rõ bên tiếp tục quản lý từng nhóm.
+If only partially migrated, list resources already carrying the new ID, resources still carrying the old ID, and incomplete operations. Explicitly pick which side continues managing each group.
 
-Không bật lại đồng thời cả A và B để mong reconcile tự ổn định. Hai nguồn có thể tiếp tục thay metadata hoặc cấu hình qua lại nếu vẫn nhắm cùng object.
+Do not turn both A and B back on simultaneously hoping reconciliation stabilizes on its own. Two sources may continue toggling metadata or configuration if they still target the same object.
 
-## 12. Restore, clone và rollback cấu hình
+## 12. Restore, Clone, and Configuration Rollback
 
-Giả sử backup chứa `installationID: product-main`.
+Suppose a backup contains `installationID: product-main`.
 
-| Mục đích phục hồi | Cách quyết định danh tính |
+| Recovery Goal | How to Decide Identity |
 |---|---|
-| Khôi phục bản cài logic cũ sau sự cố | Đánh giá giữ ID cũ và bảo đảm bản cũ không còn hoạt động cạnh tranh |
-| Tạo một bản cài độc lập để thử nghiệm | Chọn ID riêng và scope riêng trước khi cho phép operation |
-| Migration sang bản cài thay thế | Xác định đây là tiếp nối hay bàn giao, rồi kiểm thử quy trình tương ứng |
+| Restore old logical installation after incident | Evaluate keeping old ID and ensure old instance is no longer actively competing |
+| Create an independent instance for testing | Choose a separate ID and separate scope before allowing operations |
+| Migrate to a replacement instance | Determine whether this is continuation or handover, then test the corresponding workflow |
 
-Argo CD có hướng dẫn export/import phục vụ disaster recovery. Phương án backup cụ thể cần gắn với phiên bản và dữ liệu thực tế được phục hồi. [Disaster Recovery](https://argo-cd.readthedocs.io/en/stable/operator-manual/disaster_recovery/).
+Argo CD provides export/import instructions for disaster recovery. Specific backup plans must align with the version and actual data being restored. [Disaster Recovery](https://argo-cd.readthedocs.io/en/stable/operator-manual/disaster_recovery/).
 
-### Bản sao cấu hình không phải quyết định ownership
+### Cloning Configuration Does Not Decide Ownership
 
-Một bản clone có thể mang nguyên credential, Application, project và ID của bản gốc. Trước khi kết nối tới cluster đang chạy, kiểm tra những phần nào sẽ thực sự hoạt động và ghi xuống API.
+A clone may carry the original's credentials, Applications, projects, and ID. Before connecting to a running cluster, verify which parts will actually activate and write to the API.
 
-Với rollback thay đổi ID, đọc lại cả cấu hình và metadata resource đã được chạm tới. Phục hồi một file cấu hình không tự đảo lịch sử của các operation. Tiêu chí thành công cần nêu bên quản lý cuối cùng và tình trạng dữ liệu/workload, không chỉ giá trị của một key.
+When rolling back an ID change, re-read both the configuration and metadata on touched resources. Restoring a config file does not undo the history of operations. Success criteria should state the final managing side and workload/data health, not just the value of one key.
 
-## 13. Điều tra khi hai instance vẫn gây nhiễu
+## 13. Investigating When Two Instances Still Interfere
 
-| Hiện tượng | Hướng điều tra có mục tiêu |
+| Symptom | Targeted Investigation Path |
 |---|---|
-| Hai instance hiện cùng một resource như của app trùng tên | ID có rỗng/trùng không, mode tracking thật là gì, scope có giao nhau không? |
-| ConfigMap đã có ID mới nhưng resource chưa có | Cấu hình đã đến đúng instance chưa, resource đã trải qua operation phù hợp chưa? |
-| Annotation đổi A/B liên tục | Hai nguồn có cùng desired identity hoặc writer khác đang gắn metadata không? |
-| Sau đổi ID, cây resource thay đổi bất ngờ | Đối chiếu metadata cũ/mới, method, cache và scope quan sát trước khi thao tác |
-| Nâng cấp xong ID trở về cũ | Nguồn quản lý argocd-cm có giữ giá trị đã chọn không? |
-| Không đọc được resource của bên khác | Kiểm tra quyền và phạm vi, không kết luận resource đã bị xóa |
-| ID khác nhưng giá trị spec/data vẫn thay đổi qua lại | Kiểm tra nguồn cùng khai báo một object và quyền ghi thực tế |
-| CRD bị tranh quản lý dù app khác namespace | Đối chiếu danh tính resource cấp cluster, không dùng namespace Application để suy luận |
+| Two instances show the same resource as belonging to same-named apps | Is ID empty/duplicated, what is the actual tracking mode, do scopes overlap? |
+| ConfigMap has new ID, but resource lacks it | Has the config reached the right instance, has the resource undergone a proper operation? |
+| Annotation flips between A and B continuously | Do two sources share desired identity, or is another writer attaching metadata? |
+| After ID change, resource tree shifts unexpectedly | Compare old/new metadata, method, cache, and observation scope before acting |
+| After upgrade, ID reverted to old value | Does the source managing `argocd-cm` preserve the chosen value? |
+| Cannot read the other side's resource | Check permissions and scope; do not conclude the resource was deleted |
+| Different IDs, yet spec/data values still flip back and forth | Check sources declaring the same object and actual write permissions |
+| CRD contested despite apps in different namespaces | Check cluster-scoped resource identity; do not infer from Application namespace |
 
-Thu thập log/controller result và metadata cùng mốc thời gian. Tên manager trong managedFields có thể giống giữa những bản cài; riêng chuỗi manager chưa đủ chứng minh instance nào đã phát lệnh. Khi cần truy vết writer, đối chiếu thêm operation, danh tính API/audit và nguồn khai báo phù hợp.
+Collect controller logs/results and metadata with matching timestamps. Manager names in `managedFields` can look identical across installations; the manager string alone does not prove which instance issued the command. When tracing writers, cross-check operations, API/audit identities, and relevant declaration sources.
 
-Không patch toàn bộ cluster để thêm ID chỉ vì tìm thấy một nhóm resource thiếu annotation. Tập thiếu có thể gồm tài nguyên do operator sinh, tài nguyên dùng chung hoặc object không thuộc phạm vi quản lý của instance đó.
+Do not patch the entire cluster to add an ID simply because you find a group of resources lacking annotations. That group might include operator-generated resources, shared resources, or objects outside that instance's management scope.
 
-## 14. Kết quả cần đạt
+## 14. Desired Outcomes
 
-Thiết kế hoàn chỉnh cần trả lời được ba câu: bản cài Argo CD nào có trách nhiệm, Application nào khai báo resource và danh tính Kubernetes nào được phép thay đổi.
+A complete design should answer three questions: which Argo CD installation is accountable, which Application declares the resource, and which Kubernetes identity is permitted to make changes.
 
-Installation ID ổn định cùng tracking bằng annotation giúp phân biệt các bản cài. Phạm vi nguồn, quyền và quy trình bàn giao giúp giữ vòng đời tài nguyên rõ ràng khi những bản cài đó cùng làm việc với một cluster. Khi đổi ID hoặc đổi instance, dùng bằng chứng trước/sau trên resource thật để xác nhận kết quả, thay vì chỉ nhìn cấu hình control plane.
+A stable installation ID combined with annotation tracking distinguishes installations. Source scope, permissions, and handover procedures keep resource lifecycles clear when those installations work against the same cluster. When changing IDs or switching instances, use before/after evidence on real resources to verify results rather than looking solely at control plane configuration.

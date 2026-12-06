@@ -1,67 +1,67 @@
-# Chờ khởi động, làm nóng và kiểm tra sẵn sàng trước khi thay lô tiếp
+# Waiting for Startup, Warm-Up, and Readiness Before Replacing the Next Batch
 
-**Chương: Triển khai cuốn chiếu**
+**Chapter: Rolling Deployment**
 
-Bài học thuộc dịch vụ `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`. Trong Rolling Update, Kubernetes thay thế Pod theo từng đợt. Để mỗi đợt không làm giảm năng lực phục vụ quá mức, nhóm vận hành cần kiểm soát thời gian khởi động, quá trình làm nóng ứng dụng, readiness và thời điểm Deployment được phép giảm số Pod cũ.
+This lesson belongs to the `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` service. During a Rolling Update, Kubernetes replaces Pods in batches. To prevent any batch from excessively degrading serving capacity, operations teams must govern startup duration, application warm-up, readiness, and the moment the Deployment is allowed to scale down old Pods.
 
-Một Pod mới ở trạng thái Running chưa chắc đã phục vụ request được. Một Pod đã Ready cũng chưa chắc đã ổn định dưới tải. Bài học này làm rõ cách phối hợp `startupProbe`, `readinessProbe`, `minReadySeconds` với `maxSurge` và `maxUnavailable` để chờ phiên bản mới đạt điều kiện trước khi thay lô tiếp theo.
+A new Pod in the `Running` state is not guaranteed to serve requests yet. A Pod that is already `Ready` is not guaranteed to be stable under load either. This lesson clarifies how to coordinate `startupProbe`, `readinessProbe`, and `minReadySeconds` with `maxSurge` and `maxUnavailable` to wait for the new version to meet all conditions before moving to the next batch.
 
-## 1. Một lô Pod mới cần vượt qua những giai đoạn nào?
+## 1. What Stages Must a New Pod Batch Pass Through?
 
-Một lần thay Pod trong Rolling Update thường đi qua các giai đoạn:
+A Pod replacement in a Rolling Update typically goes through these stages:
 
-1. **Được tạo:** Deployment controller tạo Pod mới từ Pod template của revision mới.
-2. **Khởi tạo container:** Kubernetes lập lịch Pod, tải image, mount volume, cấp cấu hình và bắt đầu container.
-3. **Startup:** Ứng dụng nạp cấu hình, khởi tạo runtime, kết nối dependency và hoàn tất các bước khởi động bắt buộc.
-4. **Warm-up:** Ứng dụng chuẩn bị cache, nạp model, biên dịch mã, tạo connection pool hoặc thực hiện tác vụ chuẩn bị để đạt hiệu năng ổn định.
-5. **Readiness:** Readiness probe xác nhận Pod có thể nhận request. Khi Ready, endpoint của Pod có thể được đưa vào Service.
-6. **Ổn định:** Pod duy trì trạng thái Ready liên tục trong khoảng `minReadySeconds` để Deployment tính Pod đó là Available.
-7. **Thay lô tiếp:** Khi ngân sách availability cho phép, Deployment có thể giảm thêm Pod của ReplicaSet cũ và tiếp tục rollout.
+1. **Created:** the Deployment controller creates a new Pod from the new revision's Pod template.
+2. **Container initialization:** Kubernetes schedules the Pod, pulls the image, mounts volumes, provides configs, and starts the container.
+3. **Startup:** the application loads configuration, initializes its runtime, connects to dependencies, and completes required startup steps.
+4. **Warm-up:** the application populates caches, loads models, compiles code, establishes connection pools, or performs preparation tasks to reach steady performance.
+5. **Readiness:** the readiness probe confirms the Pod can accept requests. Once Ready, the Pod's endpoint can be added to the Service.
+6. **Stabilization:** the Pod stays continuously Ready for `minReadySeconds` so the Deployment counts it as Available.
+7. **Next batch:** when the availability budget permits, the Deployment can scale down another old ReplicaSet Pod and continue the rollout.
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 flowchart TD
-    A["Tạo Pod phiên bản mới"] --> B["Schedule, pull image, mount volume"]
+    A["Create new version Pod"] --> B["Schedule, pull image, mount volumes"]
     B --> C["Startup probe"]
-    C -->|Chưa thành công| C
-    C -->|Thành công| D["Ứng dụng thực hiện warm-up"]
+    C -->|Not yet succeeded| C
+    C -->|Succeeded| D["Application performs warm-up"]
     D --> E["Readiness probe"]
-    E -->|Chưa sẵn sàng| E
-    E -->|Ready| F["Pod có thể nhận traffic qua Service"]
-    F --> G["Duy trì Ready trong minReadySeconds"]
-    G -->|Mất Ready| E
-    G -->|Đủ thời gian| H["Pod được tính là Available"]
-    H --> I["Deployment có thể giảm Pod cũ và tiến lô tiếp"]
+    E -->|Not ready| E
+    E -->|Ready| F["Pod can receive traffic via Service"]
+    F --> G["Remain Ready for minReadySeconds"]
+    G -->|Lost Ready| E
+    G -->|Duration met| H["Pod counted as Available"]
+    H --> I["Deployment can scale down old Pod and advance next batch"]
 ~~~
 
-Các giai đoạn có quan hệ với nhau nhưng không đồng nghĩa. Startup probe kiểm soát thời điểm bắt đầu các probe khác. Warm-up là công việc của ứng dụng hoặc quy trình khởi tạo. Readiness kiểm soát khả năng nhận traffic. `minReadySeconds` giúp Deployment chờ thêm trước khi xem Pod là Available.
+These stages are related but not synonymous. The startup probe controls when other probes begin. Warm-up is the responsibility of the application or initialization process. Readiness controls traffic admission. `minReadySeconds` instructs the Deployment to wait longer before treating the Pod as Available.
 
-## 2. Phân biệt Running, Ready và Available
+## 2. Distinguishing Running, Ready, and Available
 
-Ba trạng thái này trả lời ba câu hỏi khác nhau:
+These three states answer three distinct questions:
 
-| Trạng thái | Ý nghĩa | Có đủ để thay Pod cũ không? |
+| State | Meaning | Sufficient to replace old Pods? |
 |---|---|---|
-| Running | Pod đã được bind vào node và ít nhất một container đang chạy hoặc khởi động theo trạng thái Pod | Không |
-| Ready | Các điều kiện readiness của Pod đạt; Pod đủ điều kiện tham gia endpoint phục vụ | Chưa chắc |
-| Available | Pod đã Ready liên tục ít nhất bằng `minReadySeconds` | Là tín hiệu Deployment dùng để tính mức khả dụng trong rollout |
+| Running | Pod is bound to a node and at least one container is running or starting per Pod status | No |
+| Ready | Pod readiness conditions are met; Pod is eligible to join serving endpoints | Not necessarily |
+| Available | Pod has been continuously Ready for at least `minReadySeconds` | Signal the Deployment uses to calculate rollout availability |
 
-Container có thể Running nhưng ứng dụng vẫn đang nạp dữ liệu, chưa mở cổng hoặc chưa kết nối được dependency. Vì vậy, không dùng trạng thái Running làm điều kiện kết thúc giai đoạn thay Pod.
+A container can be Running while the application is still loading data, has not opened its port, or has not connected to dependencies. Therefore, never use `Running` as the completion criterion for a Pod replacement step.
 
-Readiness có ý nghĩa trực tiếp với traffic: khi readiness probe thất bại, Pod không còn được xem là endpoint Ready của Service thông thường. Khi probe thành công, Pod có thể bắt đầu nhận traffic. Do đó, endpoint readiness phải phản ánh khả năng thực tế xử lý request.
+Readiness directly controls traffic: when the readiness probe fails, the Pod is removed from Ready endpoints of a standard Service. When the probe succeeds, the Pod can begin receiving traffic. Thus, the readiness endpoint must reflect actual request-handling capability.
 
-Available có thêm yêu cầu về thời gian. Nếu `minReadySeconds: 20`, Pod phải giữ trạng thái Ready liên tục trong 20 giây trước khi Deployment tính nó là Available. Nếu Pod mất Ready trong khoảng đó, bộ đếm ổn định được tính lại theo trạng thái mới.
+Available adds a time requirement. With `minReadySeconds: 20`, a Pod must remain continuously Ready for 20 seconds before the Deployment counts it as Available. If the Pod loses Ready status during that window, the stabilization timer resets according to the new state.
 
-**Điểm quan trọng:** `minReadySeconds` không trì hoãn thời điểm Service bắt đầu gửi traffic đến Pod. Pod có thể nhận traffic ngay khi Ready, trong khi Deployment vẫn đang chờ hết thời gian minReadySeconds để đánh giá Pod là Available. Nếu cần làm nóng hoàn tất trước khi nhận traffic, hãy giữ readiness ở trạng thái false cho đến khi warm-up hoàn tất.
+**Important point:** `minReadySeconds` does not delay when the Service begins sending traffic to the Pod. A Pod can receive traffic immediately upon becoming Ready while the Deployment is still waiting for `minReadySeconds` to elapse to mark it Available. If warm-up must finish before receiving traffic, keep readiness false until warm-up completes.
 
-## 3. Vai trò của startupProbe, readinessProbe và livenessProbe
+## 3. Roles of startupProbe, readinessProbe, and livenessProbe
 
-### Startup probe: bảo vệ giai đoạn khởi động
+### Startup Probe: Protecting the Startup Phase
 
-Startup probe dành cho ứng dụng mất nhiều thời gian để khởi động. Khi probe này được khai báo, Kubernetes chưa chạy readiness và liveness probe cho container cho đến khi startup probe thành công. Điều này tránh việc liveness kết luận ứng dụng lỗi quá sớm trong lúc khởi động hợp lệ.
+The startup probe is intended for applications that take a long time to start. When defined, Kubernetes delays running readiness and liveness probes on the container until the startup probe succeeds. This prevents liveness from prematurely concluding the application has failed during valid startup.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 startupProbe:
@@ -73,13 +73,13 @@ startupProbe:
   failureThreshold: 36
 ~~~
 
-Với chu kỳ 5 giây và ngưỡng 36 lần thất bại, cấu hình cho phép khoảng thời gian khởi động dài trước khi Kubernetes kết luận startup thất bại; thời gian thực tế còn chịu ảnh hưởng của timeout, lịch thực thi probe và các trường thời gian khác.
+With a 5-second period and a threshold of 36 failures, this configuration allows a long startup window before Kubernetes declares startup failure; actual duration also depends on timeouts, probe scheduling, and other timing fields.
 
-Startup probe cần kiểm tra ứng dụng đã hoàn thành khởi tạo nền tảng cần thiết. Không nên dùng nó để thay thế readiness nếu ứng dụng đã khởi động nhưng chưa sẵn sàng nhận request.
+The startup probe should verify that the application has completed foundational initialization. Do not use it as a substitute for readiness if the application has started up but is not yet ready to accept requests.
 
-### Readiness probe: cổng kiểm soát traffic
+### Readiness Probe: The Traffic Gate
 
-Readiness probe trả lời câu hỏi: “Pod có thể nhận request ngay bây giờ không?”
+The readiness probe answers: "Can the Pod accept requests right now?"
 
 ~~~yaml
 readinessProbe:
@@ -92,19 +92,19 @@ readinessProbe:
   successThreshold: 1
 ~~~
 
-Endpoint `/readyz` nên chỉ trả thành công khi ứng dụng đã:
+The `/readyz` endpoint should return success only when the application has:
 
-- Nạp xong cấu hình bắt buộc.
-- Khởi tạo thành công các thành phần cần cho request.
-- Thiết lập dependency bắt buộc hoặc có phương án degraded mode được chấp nhận.
-- Hoàn tất warm-up cần thiết trước khi nhận traffic.
-- Có khả năng xử lý loại request mà Service sẽ gửi đến.
+- Loaded required configuration.
+- Initialized components needed to handle requests.
+- Established required dependencies or entered an accepted degraded mode.
+- Completed required pre-traffic warm-up.
+- Verified it can process the types of requests the Service will send.
 
-Readiness probe có thể tiếp tục chạy trong suốt vòng đời Pod. Nếu ứng dụng tạm thời quá tải hoặc mất một dependency bắt buộc, readiness có thể chuyển false để tạm ngừng nhận request qua Service.
+The readiness probe continues running throughout the Pod's lifecycle. If the application becomes temporarily overloaded or loses a required dependency, readiness can return false to temporarily stop receiving requests from the Service.
 
-### Liveness probe: phát hiện tiến trình bị kẹt
+### Liveness Probe: Detecting a Stuck Process
 
-Liveness probe kiểm tra tiến trình có còn hoạt động đúng theo điều kiện đã định nghĩa hay không. Nếu thất bại liên tiếp vượt ngưỡng, Kubernetes khởi động lại container.
+The liveness probe checks whether the process is still functioning properly under defined criteria. If consecutive failures exceed the threshold, Kubernetes restarts the container.
 
 ~~~yaml
 livenessProbe:
@@ -116,42 +116,42 @@ livenessProbe:
   failureThreshold: 3
 ~~~
 
-Liveness không nên kiểm tra tất cả dependency theo cách khiến sự cố database hoặc API bên ngoài làm mọi container đồng loạt restart. Readiness có thể phản ánh dependency cần thiết để nhận traffic; liveness nên tập trung vào tình trạng tiến trình mà restart có khả năng khắc phục.
+Liveness should not check every dependency in a way that causes a database or external API outage to restart all containers simultaneously. Readiness can reflect dependencies needed to serve traffic; liveness should focus on process health issues that a restart can actually fix.
 
-## 4. Warm-up phải được thiết kế ở đâu?
+## 4. Where Should Warm-Up Be Designed?
 
-Warm-up là quá trình đưa ứng dụng từ trạng thái vừa khởi động sang trạng thái có thể phục vụ ổn định. Kubernetes không có một trường cấu hình chung tên là warm-up duration cho Deployment. Nhóm phát triển phải thiết kế warm-up phù hợp với ứng dụng và kết nối nó với readiness.
+Warm-up is the process of bringing an application from freshly started to steady-state serving performance. Kubernetes has no generic Deployment field named warm-up duration. Development teams must design warm-up for the application and wire it into readiness.
 
-Một số ví dụ:
+Examples:
 
-| Công việc warm-up | Cách triển khai thường gặp | Điều kiện readiness |
+| Warm-up task | Common implementation | Readiness condition |
 |---|---|---|
-| Nạp cấu hình và metadata | Thực hiện trong quá trình khởi động ứng dụng | Cấu hình bắt buộc đã được xác thực |
-| Khởi tạo connection pool | Ứng dụng mở và kiểm tra kết nối đến database hoặc cache | Pool có đủ kết nối tối thiểu và dependency đáp ứng yêu cầu |
-| Nạp cache | Đọc dữ liệu cần thiết hoặc dựng cache nền | Cache đạt mức sẵn sàng đã định nghĩa |
-| Nạp model hoặc rule engine | Tải model, compile rule hoặc khởi tạo runtime | Model/rule có thể xử lý request |
-| JIT hoặc biên dịch nóng | Thực hiện compile các đường xử lý quan trọng hoặc warm-up có kiểm soát | Các thao tác cần thiết hoàn tất, latency ở mức chấp nhận |
-| Kiểm tra tích hợp | Chạy smoke check nội bộ hoặc synthetic request | Các luồng bắt buộc trả kết quả hợp lệ |
+| Load config and metadata | Performed during application startup | Required configuration validated |
+| Initialize connection pool | Application opens and tests connections to DB or cache | Pool holds minimum connections and dependency responds as required |
+| Populate cache | Fetch required data or build background cache | Cache reaches defined readiness threshold |
+| Load model or rule engine | Download model, compile rules, or initialize runtime | Model/rules can process requests |
+| JIT or hot compilation | Compile critical code paths or run controlled warm-up | Required operations finish and latency reaches acceptable range |
+| Integration self-check | Run internal smoke checks or synthetic requests | Mandatory paths return valid results |
 
-Có ba cách tổ chức phổ biến:
+Three common organizational patterns:
 
-**Cách 1 – Warm-up bên trong ứng dụng trước khi readiness thành công.**
+**Approach 1 – In-app warm-up before readiness succeeds.**
 
-Ứng dụng khởi động, nạp dữ liệu và làm nóng cache. Trong thời gian đó, `/readyz` trả trạng thái chưa sẵn sàng. Khi hoàn tất, endpoint mới trả thành công. Đây là cách phù hợp khi Pod không nên nhận request production trước khi warm-up xong.
+The application starts, loads data, and warms caches. Meanwhile, `/readyz` returns unready. Once finished, the endpoint returns success. This fits cases where a Pod must not receive production requests before warm-up completes.
 
-**Cách 2 – Dùng init container cho bước chuẩn bị trước khi container chính chạy.**
+**Approach 2 – Use an init container for pre-run preparation before the main container starts.**
 
-Init container có thể kiểm tra dependency, tải artifact hoặc chuẩn bị volume. Container ứng dụng chỉ bắt đầu sau khi các init container hoàn thành. Tuy nhiên, init container không thay thế readiness: ứng dụng chính vẫn có thể cần thời gian khởi tạo sau đó.
+An init container can check dependencies, download artifacts, or prepare volumes. The application container starts only after all init containers complete. However, init containers do not replace readiness: the main application may still need initialization time afterward.
 
-**Cách 3 – Warm-up bằng synthetic request có kiểm soát.**
+**Approach 3 – Controlled synthetic-request warm-up.**
 
-Một tiến trình trong ứng dụng hoặc hệ thống triển khai có thể gọi các đường xử lý quan trọng trước khi readiness bật. Cần bảo đảm request này không tạo giao dịch thật, không gửi email, không phát sinh thanh toán và không gây side effect. Dùng dữ liệu thử hoặc endpoint warm-up nội bộ có kiểm soát.
+A process inside the application or deployment pipeline calls critical paths before enabling readiness. Ensure these requests do not create real transactions, send emails, trigger payments, or produce side effects. Use test payloads or a controlled internal warm-up endpoint.
 
-Không nên cố định một khoảng ngủ tùy ý rồi coi ứng dụng chắc chắn đã sẵn sàng. Thời gian khởi động có thể thay đổi theo node, tải, cache và trạng thái dependency. Kiểm tra điều kiện thực tế bằng probe đáng tin cậy sẽ an toàn hơn.
+Do not hardcode an arbitrary sleep duration and assume the application is definitely ready. Startup times vary by node, load, cache state, and dependency health. Checking real state with reliable probes is safer.
 
-## 5. Dùng minReadySeconds để chờ Pod ổn định
+## 5. Using minReadySeconds to Wait for Pod Stability
 
-`minReadySeconds` là số giây tối thiểu một Pod phải duy trì Ready liên tục trước khi Deployment xem Pod là Available. Giá trị mặc định là 0.
+`minReadySeconds` is the minimum number of seconds a Pod must stay continuously Ready before the Deployment considers it Available. The default value is 0.
 
 ~~~yaml
 spec:
@@ -159,27 +159,27 @@ spec:
   progressDeadlineSeconds: 600
 ~~~
 
-Ví dụ đặt `minReadySeconds: 20`:
+Example with `minReadySeconds: 20`:
 
-- Pod mới vượt readiness ở thời điểm T0 và bắt đầu có thể nhận traffic.
-- Trong 20 giây tiếp theo, Deployment chưa tính Pod là Available.
-- Nếu readiness vẫn thành công liên tục đến T0 + 20 giây, Pod được tính là Available.
-- Nếu Pod mất Ready trước thời điểm đó, nó chưa đạt điều kiện Available; sau khi Ready trở lại, thời gian duy trì được tính lại.
+- A new Pod passes readiness at T0 and can start receiving traffic.
+- Over the next 20 seconds, the Deployment does not yet count the Pod as Available.
+- If readiness succeeds continuously through T0 + 20 seconds, the Pod is counted as Available.
+- If the Pod loses Ready status before then, it has not met the Available condition; once Ready again, the stability timer restarts.
 
-Thời gian này hữu ích khi một Pod có thể báo Ready sớm nhưng cần thêm một khoảng quan sát để phát hiện lỗi khởi động muộn, cache chưa ổn định hoặc dependency vừa kết nối đã rớt.
+This window is useful when a Pod reports Ready quickly but needs extra observation time to catch delayed startup failures, unstable caches, or connections that drop shortly after initialization.
 
-Tuy nhiên, `minReadySeconds` không thay thế readiness probe. Nếu readiness trả thành công quá sớm, Pod vẫn có thể nhận traffic ngay trong khoảng chờ. Hãy đặt readiness đúng trước, rồi dùng minReadySeconds làm thời gian xác nhận ổn định bổ sung.
+However, `minReadySeconds` does not replace the readiness probe. If readiness succeeds too early, the Pod can still receive traffic during the wait window. Configure readiness accurately first, then use `minReadySeconds` as an additional stability confirmation period.
 
-Cũng không nên đặt minReadySeconds quá dài mà không có lý do. Nó kéo dài rollout và có thể làm tăng thời gian phát hành. Hãy dựa trên dữ liệu quan sát về thời gian warm-up, lỗi xuất hiện muộn và độ ổn định của ứng dụng.
+Also avoid setting `minReadySeconds` excessively long without reason. It lengthens rollouts and can extend release windows. Base it on observed warm-up times, late-onset errors, and application stability.
 
-## 6. Điều phối lô bằng maxSurge và maxUnavailable
+## 6. Coordinating Batches with maxSurge and maxUnavailable
 
-Rolling Update sử dụng hai tham số để giới hạn số Pod thêm vào và số Pod có thể không khả dụng trong lúc rollout:
+Rolling Update uses two parameters to bound added Pods and Pods allowed to be unavailable during a rollout:
 
-- `maxSurge`: số Pod vượt trên số replica mong muốn mà Deployment được phép tạo thêm trong quá trình cập nhật.
-- `maxUnavailable`: số Pod tối đa có thể không khả dụng so với số replica mong muốn trong quá trình cập nhật.
+- `maxSurge`: number of Pods above desired replicas the Deployment may create during an update.
+- `maxUnavailable`: maximum number of Pods allowed to be unavailable relative to desired replicas during an update.
 
-Với cấu hình số nguyên dễ tính:
+With easy-to-calculate integer values:
 
 ~~~yaml
 replicas: 6
@@ -191,41 +191,41 @@ strategy:
 minReadySeconds: 20
 ~~~
 
-Giả sử có 6 replica:
+Assuming 6 replicas:
 
-- Deployment có thể chạy tối đa 7 Pod trong giai đoạn rollout.
-- Mục tiêu là giữ đủ 6 Pod Available.
-- Một Pod mới được tạo thêm. Khi Pod mới Ready, nó có thể nhận traffic.
-- Pod mới phải duy trì Ready liên tục 20 giây để được tính Available.
-- Vì `maxUnavailable: 0`, Deployment không được chủ động giảm số Pod khả dụng dưới 6 trong rollout.
-- Khi Pod mới đạt Available, controller có thể giảm một Pod cũ, giải phóng chỗ surge và tạo Pod mới tiếp theo.
-- Quy trình lặp lại cho đến khi toàn bộ Pod mới thay thế Pod cũ.
+- The Deployment can run at most 7 Pods during the rollout.
+- The goal is to maintain all 6 Available Pods.
+- One new Pod is created. Once Ready, it can receive traffic.
+- The new Pod must remain continuously Ready for 20 seconds to count as Available.
+- Because `maxUnavailable: 0`, the Deployment cannot proactively drop available Pods below 6 during the rollout.
+- Once the new Pod reaches Available, the controller can scale down one old Pod, freeing surge room to create the next new Pod.
+- The cycle repeats until new Pods replace all old Pods.
 
-Sơ đồ lô minh họa:
+Illustrative batch diagram:
 
 ~~~text
-Ban đầu:       OLD OLD OLD OLD OLD OLD       (6 Pod)
-Tạo surge:     OLD OLD OLD OLD OLD OLD NEW   (7 Pod)
-Chờ startup:   NEW đang khởi tạo, OLD vẫn phục vụ
-Warm-up:       NEW chưa Ready, OLD tiếp tục phục vụ
-Readiness:     NEW Ready, bắt đầu nhận traffic
-Ổn định:       NEW giữ Ready đủ minReadySeconds
-Thay lô:       OLD OLD OLD OLD OLD NEW       (6 Pod)
-Lặp lại:       tạo NEW tiếp theo và tiếp tục kiểm tra
-Kết thúc:      NEW NEW NEW NEW NEW NEW       (6 Pod)
+Initial:       OLD OLD OLD OLD OLD OLD       (6 Pods)
+Create surge:  OLD OLD OLD OLD OLD OLD NEW   (7 Pods)
+Wait startup:  NEW initializing, OLD still serving
+Warm-up:       NEW not Ready yet, OLD keeps serving
+Readiness:     NEW Ready, starts receiving traffic
+Stabilize:     NEW stays Ready for minReadySeconds
+Replace batch: OLD OLD OLD OLD OLD NEW       (6 Pods)
+Repeat:        create next NEW and keep checking
+Complete:      NEW NEW NEW NEW NEW NEW       (6 Pods)
 ~~~
 
-Đây là mô hình giải thích. Số Pod và thứ tự scale thực tế do Deployment controller điều phối theo trạng thái quan sát được, số replica, ngân sách surge/unavailable và các điều kiện khả dụng.
+This is an explanatory model. Actual Pod counts and scaling sequence are orchestrated by the Deployment controller based on observed state, replica counts, surge/unavailable budgets, and availability conditions.
 
-Nếu đặt `maxUnavailable` lớn hơn 0, Deployment có thể giảm số Pod cũ trong khi Pod mới chưa đạt Available, miễn là vẫn nằm trong ngân sách không khả dụng. Vì vậy, nếu mục tiêu là chờ một Pod mới ổn định trước khi giảm Pod cũ tương ứng, đặt `maxUnavailable: 0` và dùng surge nhỏ là cấu hình dễ kiểm soát.
+If `maxUnavailable` is greater than 0, the Deployment may scale down old Pods before new Pods become Available, as long as it stays within the unavailability budget. Therefore, if the goal is to wait for a new Pod to stabilize before scaling down a corresponding old Pod, setting `maxUnavailable: 0` with a small surge is easier to control.
 
-Với `replicas: 6`, cấu hình `maxSurge: 1` và `maxUnavailable: 0` tạo ra cách thay thế từng Pod một. Nếu tăng maxSurge lên 2, có thể tạo tối đa hai Pod mới cùng lúc, và mỗi Pod cần vượt qua các điều kiện readiness/availability tương ứng trước khi controller giải phóng đủ capacity để tiếp tục.
+With `replicas: 6`, `maxSurge: 1` and `maxUnavailable: 0` creates a one-Pod-at-a-time replacement rhythm. Increasing `maxSurge` to 2 allows up to two new Pods concurrently, and each must pass readiness/availability conditions before the controller frees enough capacity to continue.
 
-Khi dùng giá trị phần trăm, Kubernetes làm tròn `maxSurge` lên và `maxUnavailable` xuống. Khi cần một nhịp rollout dễ dự đoán, số nguyên thường giúp người vận hành tính capacity và mức availability rõ ràng hơn.
+When percentages are used, Kubernetes rounds `maxSurge` up and `maxUnavailable` down. When a predictable rollout cadence is needed, integers usually make capacity and availability calculations clearer for operators.
 
-## 7. Manifest Rolling Update mẫu
+## 7. Sample Rolling Update Manifest
 
-Ví dụ đầy đủ dưới đây kết hợp startup, readiness, liveness, thời gian ổn định và thay từng Pod:
+The full example below combines startup, readiness, liveness, stabilization time, and one-by-one Pod replacement:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -289,34 +289,34 @@ spec:
               memory: 768Mi
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- `startupProbe` cho phép ứng dụng có thời gian khởi động dài.
-- Ứng dụng chỉ bật readiness khi warm-up hoàn tất.
-- Pod mới có thể nhận traffic sau khi readiness thành công.
-- `minReadySeconds: 20` yêu cầu Pod giữ Ready liên tục 20 giây để được tính Available.
-- `maxSurge: 1` giới hạn một Pod bổ sung.
-- `maxUnavailable: 0` yêu cầu Deployment giữ đủ số Pod khả dụng theo replica mong muốn trong quá trình rollout.
-- `terminationGracePeriodSeconds: 45` cho Pod cũ thời gian dừng có kiểm soát.
+- `startupProbe` gives the application a long startup window.
+- The application enables readiness only after warm-up finishes.
+- New Pods can receive traffic after readiness succeeds.
+- `minReadySeconds: 20` requires a Pod to stay continuously Ready for 20 seconds to count as Available.
+- `maxSurge: 1` limits extra Pods to one.
+- `maxUnavailable: 0` instructs the Deployment to maintain full desired available Pods during the rollout.
+- `terminationGracePeriodSeconds: 45` gives old Pods a controlled shutdown window.
 
-Manifest này là mẫu cho môi trường staging. Cần điều chỉnh resource, probe path, thời gian và image theo ứng dụng thực tế. Các endpoint `/startupz`, `/readyz` và `/healthz` phải được ứng dụng triển khai đúng.
+This manifest is a staging sample. Adjust resources, probe paths, timings, and images to match the real application. The `/startupz`, `/readyz`, and `/healthz` endpoints must be properly implemented by the application.
 
-## 8. Quan sát và quyết định có tiến sang lô tiếp theo không
+## 8. Observing and Deciding Whether to Advance to the Next Batch
 
-Không nên chỉ nhìn số Pod Ready. Hãy quan sát cả trạng thái Kubernetes và chất lượng request mà Pod mới đang xử lý.
+Do not look solely at Ready Pod counts. Observe both Kubernetes state and the quality of requests handled by new Pods.
 
-| Nhóm | Dữ liệu quan sát | Điều kiện để tiếp tục |
+| Group | Observable data | Condition to proceed |
 |---|---|---|
-| Khởi động | Thời gian schedule, pull image, startup probe | Pod khởi động trong thời gian dự kiến, không lặp lỗi |
-| Warm-up | Cache hit, connection pool, model load, CPU | Các thành phần đạt ngưỡng ổn định |
-| Readiness | Ready condition, probe failure | Pod giữ Ready và endpoint đúng |
-| Availability | Available replicas, thời gian minReadySeconds | Số Pod Available đáp ứng ngân sách rollout |
-| Chất lượng request | 5xx, timeout, p95/p99 latency | Không vượt ngưỡng cảnh báo đã thống nhất |
-| Tài nguyên | CPU, memory, throttling, OOM, network | Không có dấu hiệu saturation bất thường |
-| Nghiệp vụ | Tỷ lệ giao dịch thành công, job hoàn tất | Không giảm so với baseline |
-| Phụ thuộc | Database latency, queue lag, cache | Dependency còn đủ capacity |
+| Startup | Scheduling time, image pull, startup probe | Pods start within expected time without repeated errors |
+| Warm-up | Cache hits, connection pool, model load, CPU | Components reach steady thresholds |
+| Readiness | Ready condition, probe failures | Pods remain Ready and endpoints are accurate |
+| Availability | Available replicas, `minReadySeconds` duration | Available Pod count satisfies rollout budget |
+| Request quality | 5xx, timeouts, p95/p99 latency | Within agreed alert thresholds |
+| Resources | CPU, memory, throttling, OOM, network | No signs of abnormal saturation |
+| Business | Transaction success rate, job completion | No drop relative to baseline |
+| Dependencies | Database latency, queue lag, cache | Dependencies retain sufficient capacity |
 
-Các lệnh quan sát:
+Observation commands:
 
 ~~~bash
 kubectl rollout status deployment/catalog-api -n staging --timeout=10m
@@ -328,47 +328,47 @@ kubectl get endpointslice -n staging -l kubernetes.io/service-name=catalog-api
 kubectl get events -n staging --sort-by=.lastTimestamp
 ~~~
 
-Một Pod mới được tính Available không có nghĩa mọi chỉ số nghiệp vụ đã tốt. Có thể cần thêm thời gian quan sát sau khi nhận traffic, nhất là với workload có tải theo chu kỳ hoặc các luồng ít được gọi. Nếu dùng minReadySeconds, hãy hiểu nó là điều kiện ổn định ở mức Pod; điều kiện tiếp tục theo metrics nghiệp vụ có thể cần progressive delivery controller hoặc quy trình phát hành bổ sung.
+A new Pod being counted as Available does not mean all business metrics are healthy. Additional observation time after receiving traffic may be necessary, especially for workloads with periodic load or infrequently called paths. Understand `minReadySeconds` as a Pod-level stability condition; advancing based on business metrics may require a progressive delivery controller or additional release workflow steps.
 
-Quy trình quyết định:
+Decision workflow:
 
-1. Chờ Pod mới được tạo và khởi động.
-2. Xác nhận startup probe thành công.
-3. Xác nhận warm-up đã hoàn tất và readiness bật.
-4. Theo dõi Pod duy trì Ready đủ minReadySeconds.
-5. Xác nhận số Available replicas không thấp hơn ngưỡng cho phép.
-6. Kiểm tra metrics và request đại diện.
-7. Cho phép tiến thêm lô khi mọi điều kiện đều đạt.
-8. Dừng rollout và điều tra nếu Pod liên tục mất Ready, lỗi tăng hoặc rollout không tiến triển.
+1. Wait for new Pods to be created and started.
+2. Confirm the startup probe succeeds.
+3. Confirm warm-up completes and readiness turns on.
+4. Watch the Pod stay Ready for `minReadySeconds`.
+5. Confirm Available replicas do not fall below the allowed threshold.
+6. Verify metrics and representative requests.
+7. Allow advancing the next batch when all conditions pass.
+8. Pause the rollout and investigate if Pods repeatedly lose Ready, errors climb, or the rollout stalls.
 
-## 9. Xử lý khi Pod mới không đạt điều kiện
+## 9. Handling New Pods That Fail Conditions
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Remediation |
 |---|---|---|
-| Pod Pending | Thiếu CPU/memory, quota, node hoặc PVC chưa sẵn sàng | Kiểm tra events, requests/limits, quota và storage |
-| ImagePullBackOff | Sai image, registry auth hoặc network | Kiểm tra image digest, secret và quyền pull |
-| Startup probe thất bại | Ứng dụng khởi động lỗi hoặc timeout cấu hình quá ngắn | Đọc logs, kiểm tra dependency và điều chỉnh ngưỡng dựa trên dữ liệu |
-| Readiness probe thất bại | Warm-up chưa xong, cấu hình sai hoặc dependency không đáp ứng | Kiểm tra endpoint readiness và log ứng dụng |
-| Pod Ready rồi mất Ready | Ứng dụng quá tải, cache/dependency không ổn định | Kiểm tra metrics, giới hạn tải và readiness condition |
-| Available replicas không tăng | Pod chưa giữ Ready đủ minReadySeconds hoặc không đủ capacity | Xem describe Deployment, Pod condition và events |
-| Rollout đứng lâu | Probe, image, tài nguyên hoặc dependency làm Pod mới không khả dụng | Dừng tiến trình phát hành theo runbook, tìm nguyên nhân trước khi thay đổi tiếp |
-| Lỗi tăng sau khi Pod mới nhận traffic | Warm-up chưa đủ hoặc phiên bản mới có lỗi runtime | Giữ rollout, giảm traffic nếu có routing hỗ trợ hoặc rollback |
+| Pod Pending | Insufficient CPU/memory, quota, nodes, or PVC not ready | Check events, requests/limits, quotas, and storage |
+| ImagePullBackOff | Wrong image, registry auth, or network issue | Verify image digest, secret, and pull permissions |
+| Startup probe failing | Application startup failure or timeout configured too short | Read logs, check dependencies, and tune thresholds using data |
+| Readiness probe failing | Warm-up incomplete, bad config, or unresponsive dependency | Inspect readiness endpoint and application logs |
+| Pod Ready then loses Ready | Application overloaded or unstable cache/dependency | Check metrics, load limits, and readiness conditions |
+| Available replicas not increasing | Pods not staying Ready for `minReadySeconds` or insufficient capacity | Inspect describe Deployment, Pod conditions, and events |
+| Rollout stuck for long | Probes, image, resources, or dependencies prevent new Pods from becoming available | Pause release per runbook and find root cause before further changes |
+| Errors rise after new Pods take traffic | Insufficient warm-up or runtime bug in new version | Hold rollout, reduce traffic if routing supports it, or roll back |
 
-Khi rollout bị chặn, `progressDeadlineSeconds` khiến Deployment báo điều kiện tiến triển thất bại sau khoảng thời gian đã cấu hình. Kubernetes không tự động rollback Deployment chỉ vì deadline này bị vượt. Người vận hành cần đọc trạng thái, quyết định dừng hoặc rollback theo runbook.
+When a rollout is blocked, `progressDeadlineSeconds` causes the Deployment to report a failed progress condition after the configured duration. Kubernetes does not automatically roll back a Deployment simply because this deadline expires. Operators must inspect status and decide to pause or roll back per the runbook.
 
-Có thể dừng rollout đang chạy bằng:
+Pause an ongoing rollout with:
 
 ~~~bash
 kubectl rollout pause deployment/catalog-api -n staging
 ~~~
 
-Sau khi điều tra và chuẩn bị bản sửa, tiếp tục rollout:
+After investigating and preparing a fix, resume the rollout:
 
 ~~~bash
 kubectl rollout resume deployment/catalog-api -n staging
 ~~~
 
-Nếu cần khôi phục revision trước:
+If the previous revision must be restored:
 
 ~~~bash
 kubectl rollout history deployment/catalog-api -n staging
@@ -376,90 +376,90 @@ kubectl rollout undo deployment/catalog-api -n staging
 kubectl rollout status deployment/catalog-api -n staging --timeout=10m
 ~~~
 
-Pause chỉ ngăn controller tiếp tục tiến trình rollout theo thay đổi đang áp dụng; nó không tự chuyển traffic về phiên bản cũ và không thay thế rollback.
+Pause only stops the controller from progressing the active rollout change; it does not automatically shift traffic back to the old version and does not replace a rollback.
 
-## 10. Các giới hạn cần hiểu đúng
+## 10. Limitations to Understand Correctly
 
-- `minReadySeconds` là thời gian Pod phải giữ Ready trước khi được tính Available; nó không trì hoãn traffic sau khi readiness đã thành công.
-- Readiness chỉ kiểm soát endpoint của Pod trong Service thông thường; nó không tự tạo weighted traffic hay chia traffic theo phần trăm.
-- Warm-up phải được ứng dụng hoặc quy trình chuẩn bị thực hiện; Kubernetes không tự hiểu cache hay model đã đủ nóng.
-- `maxUnavailable: 0` yêu cầu giữ đủ số Pod Available trong rollout, nhưng cần capacity cho surge và không bảo đảm dịch vụ không lỗi do dependency, node failure hoặc sự cố ngoài rollout.
-- `progressDeadlineSeconds` báo rollout không tiến triển; nó không tự rollback.
-- `minReadySeconds` và probe chỉ kiểm tra tín hiệu đã định nghĩa. Chúng không thay thế smoke test, metrics, logs, traces và kiểm tra nghiệp vụ.
-- Rolling Update có thể chạy đồng thời phiên bản cũ và mới. API, database schema và message format phải tương thích trong giai đoạn đó.
+- `minReadySeconds` is how long a Pod must remain Ready before counting as Available; it does not delay traffic once readiness succeeds.
+- Readiness only controls Pod endpoints in a standard Service; it does not create weighted traffic or percentage-based traffic splitting.
+- Warm-up must be implemented by the application or preparation workflow; Kubernetes does not automatically know when caches or models are warm.
+- `maxUnavailable: 0` requests preserving full Available Pods during rollout, but requires surge capacity and does not prevent service failures from dependencies, node failures, or non-rollout incidents.
+- `progressDeadlineSeconds` reports stalled rollout progress; it does not automatically roll back.
+- `minReadySeconds` and probes only verify the signals defined. They do not replace smoke tests, metrics, logs, traces, and business checks.
+- Rolling Update can run old and new versions concurrently. APIs, database schemas, and message formats must remain compatible during that phase.
 
-## 11. Bài thực hành: chờ Pod ổn định trước khi thay lô tiếp
+## 11. Practice: Waiting for Pod Stability Before Replacing the Next Batch
 
-Thực hiện trong namespace lab hoặc staging. Dùng dịch vụ có endpoint startup, readiness, liveness và một chỉ số warm-up quan sát được.
+Perform this in a lab or staging namespace using a service with startup, readiness, and liveness endpoints plus an observable warm-up indicator.
 
-**Bước 1 – Thiết lập baseline**
+**Step 1 – Establish a baseline**
 
-- Triển khai phiên bản hiện tại với 6 replica.
-- Ghi lại thời gian khởi động, thời gian warm-up và p95 latency.
-- Xác nhận Service có đủ endpoint Ready.
-- Lưu image digest và revision hiện tại.
+- Deploy the current version with 6 replicas.
+- Record startup time, warm-up time, and p95 latency.
+- Confirm the Service has full Ready endpoints.
+- Save the current image digest and revision.
 
-**Bước 2 – Cấu hình Rolling Update**
+**Step 2 – Configure Rolling Update**
 
-- Đặt `maxSurge: 1` và `maxUnavailable: 0`.
-- Đặt `minReadySeconds: 20` cho bài thử.
-- Cấu hình startup probe, readiness probe và liveness probe.
-- Đảm bảo readiness chỉ thành công sau warm-up.
+- Set `maxSurge: 1` and `maxUnavailable: 0`.
+- Set `minReadySeconds: 20` for the exercise.
+- Configure startup, readiness, and liveness probes.
+- Ensure readiness succeeds only after warm-up finishes.
 
-**Bước 3 – Cập nhật phiên bản**
+**Step 3 – Update the version**
 
-- Thay image sang phiên bản mới.
-- Theo dõi số Pod cũ và mới.
-- Ghi lại thời điểm Pod mới Running, startup thành công, warm-up xong, Ready và Available.
-- Quan sát việc Deployment chỉ giảm Pod cũ tương ứng khi ngân sách availability cho phép.
+- Update the image to the new version.
+- Monitor old and new Pod counts.
+- Record timestamps when new Pods become Running, pass startup, finish warm-up, become Ready, and become Available.
+- Observe that the Deployment scales down a corresponding old Pod only when the availability budget permits.
 
-**Bước 4 – Tạo tình huống warm-up kéo dài**
+**Step 4 – Simulate extended warm-up**
 
-- Trong môi trường lab, cấu hình phiên bản mới warm-up lâu hơn bình thường.
-- Xác nhận readiness vẫn false trong thời gian warm-up.
-- Quan sát Pod cũ tiếp tục phục vụ và rollout chờ.
-- Khi warm-up xong, readiness thành công và Pod duy trì Ready đủ minReadySeconds, quan sát rollout tiếp tục.
+- In the lab environment, configure the new version to warm up longer than normal.
+- Confirm readiness stays false during warm-up.
+- Observe old Pods continuing to serve and the rollout waiting.
+- Once warm-up finishes, readiness succeeds, and the Pod stays Ready for `minReadySeconds`, observe the rollout resuming.
 
-**Bước 5 – Tạo tình huống mất readiness**
+**Step 5 – Simulate loss of readiness**
 
-- Trong lab, tạo một lỗi có kiểm soát khiến readiness thất bại trước khi hết minReadySeconds.
-- Xác nhận Pod chưa được tính Available.
-- Quan sát Deployment giữ lại Pod cũ theo ngân sách maxUnavailable.
-- Khôi phục readiness và theo dõi lại thời gian ổn định.
+- In the lab, inject a controlled failure that causes readiness to fail before `minReadySeconds` elapses.
+- Confirm the Pod is not yet counted as Available.
+- Observe the Deployment retaining old Pods per the `maxUnavailable` budget.
+- Restore readiness and re-observe the stabilization window.
 
-**Bước 6 – Xác minh hoặc rollback**
+**Step 6 – Verify or roll back**
 
-- Kiểm tra toàn bộ replica đã chạy phiên bản mới.
-- So sánh error rate, latency, CPU, memory và chỉ số nghiệp vụ với baseline.
-- Nếu phát hiện lỗi, rollback về revision cũ.
-- Xác nhận Pod cũ Ready, Service có endpoint và dữ liệu vẫn tương thích.
+- Verify all replicas are running the new version.
+- Compare error rate, latency, CPU, memory, and business indicators against the baseline.
+- If errors are detected, roll back to the old revision.
+- Confirm old Pods are Ready, the Service has endpoints, and data remains compatible.
 
-### Phiếu ghi nhận
+### Observation Sheet
 
-| Nội dung | Kết quả cần ghi |
+| Item | Result to record |
 |---|---|
-| Replica / maxSurge / maxUnavailable | Số lượng Pod và ngân sách rollout |
-| Startup duration | Thời gian từ tạo Pod đến startup thành công |
-| Warm-up duration | Thời gian chuẩn bị cache, pool hoặc model |
-| Readiness | Thời điểm Ready và các lần probe thất bại |
-| minReadySeconds | Thời gian duy trì Ready trước Available |
-| Lô tiếp theo | Thời điểm Pod cũ được giảm và Pod mới được tạo |
-| Availability | Số Pod Available trong từng giai đoạn |
-| Chất lượng dịch vụ | Error rate, p95/p99 latency và chỉ số nghiệp vụ |
-| Rollback | Revision, thời gian phục hồi và kết quả xác minh |
+| Replicas / maxSurge / maxUnavailable | Pod counts and rollout budget |
+| Startup duration | Time from Pod creation to startup success |
+| Warm-up duration | Time to populate cache, pool, or model |
+| Readiness | Ready timestamp and probe failures |
+| minReadySeconds | Duration Ready maintained before Available |
+| Next batch | Timestamp old Pod scaled down and new Pod created |
+| Availability | Available Pod count at each stage |
+| Service quality | Error rate, p95/p99 latency, and business indicators |
+| Rollback | Revision, recovery time, and verification results |
 
-## 12. Tiêu chí hoàn thành
+## 12. Completion Criteria
 
-Một rollout cuốn chiếu có chờ ổn định được xem là đạt yêu cầu khi:
+A rolling rollout with stabilization waits is considered satisfactory when:
 
-- Pod mới được tạo từ image và cấu hình đã xác định.
-- Startup probe chỉ cho qua khi ứng dụng hoàn tất khởi động.
-- Warm-up hoàn tất trước khi readiness cho phép nhận traffic.
-- Readiness phản ánh khả năng phục vụ thực tế.
-- Pod duy trì Ready đủ minReadySeconds trước khi được tính Available.
-- maxSurge và maxUnavailable giữ số Pod khả dụng trong giới hạn đã chọn.
-- Người vận hành quan sát được thời điểm thay từng lô và có điều kiện dừng rõ ràng.
-- Metrics, logs và kiểm thử nghiệp vụ xác nhận phiên bản mới ổn định.
-- Có revision và image cũ để rollback; dữ liệu vẫn tương thích với phiên bản cần khôi phục.
+- New Pods are created from the specified image and configuration.
+- The startup probe passes only after application startup completes.
+- Warm-up completes before readiness allows traffic.
+- Readiness reflects real serving capability.
+- Pods remain Ready for `minReadySeconds` before counting as Available.
+- `maxSurge` and `maxUnavailable` keep available Pods within selected limits.
+- Operators can observe each batch replacement and have clear stop conditions.
+- Metrics, logs, and business checks confirm the new version is stable.
+- Previous revisions and images are available for rollback; data remains compatible with the target recovery version.
 
-Kubernetes cung cấp cơ chế điều phối lô và tính khả dụng của Pod. Ứng dụng cung cấp tín hiệu readiness và thực hiện warm-up đúng cách. Nhóm vận hành kết hợp hai phần này với quan sát chất lượng dịch vụ để chỉ tiến sang lô tiếp theo khi phiên bản mới đã chứng minh được khả năng phục vụ ổn định.
+Kubernetes provides batch orchestration and Pod availability tracking. The application provides readiness signals and proper warm-up. Operations teams combine both with service-quality observation to advance to the next batch only after the new version has demonstrated stable serving capability.

@@ -1,69 +1,69 @@
-# Kiểm thử thời điểm chuyển giờ mùa hè và ranh giới ngày trong JDBC
+# Testing Daylight Saving Time Transitions and Day Boundaries in JDBC
 
-Một ứng dụng đặt lịch, quản lý đơn hàng hoặc ghi nhận giao dịch thường phải trả lời những câu hỏi tưởng như đơn giản: “Sự kiện này xảy ra lúc mấy giờ?”, “Những sự kiện nào thuộc ngày 10/03 của người dùng?” hay “Lịch hẹn lúc 01:30 có hợp lệ không?”. Câu trả lời có thể sai vào ngày **chuyển giờ mùa hè (Daylight Saving Time – DST)** hoặc khi chuyển đổi giữa các múi giờ.
+Scheduling, order management, or transaction-recording applications often have to answer seemingly simple questions: "At what time did this event occur?", "Which events belong to the user's March 10?", or "Is an appointment at 01:30 valid?" The answers can go wrong on **Daylight Saving Time (DST)** transition days or when converting across timezones.
 
-Trong chương **Ngày giờ và múi giờ** của **JDBC**, bài này tập trung vào **cách thiết kế và kiểm thử** các phép chuyển đổi thời gian bằng Java `java.time`, cách tạo khoảng ngày chính xác cho truy vấn SQL tham số hóa bằng `PreparedStatement`, và cách kiểm chứng dữ liệu đọc lại bằng `ResultSet`. Mục tiêu là kiểm thử được cả trường hợp bình thường lẫn các thời điểm mà đồng hồ địa phương nhảy tới, quay lùi hoặc đổi sang ngày khác.
+Within the **Date, Time, and Timezones** chapter of **JDBC**, this lesson focuses on **how to design and test** temporal conversions using Java `java.time`, how to construct accurate date intervals for parameterized SQL queries via `PreparedStatement`, and how to verify values read back through `ResultSet`. The goal is to test both normal days and moments when local clocks jump forward, fall back, or cross into a different date.
 
-## 1. Phân biệt ba khái niệm trước khi viết test
+## 1. Distinguish Three Concepts Before Writing Tests
 
-| Khái niệm Java | Ý nghĩa | Ví dụ |
+| Java Concept | Meaning | Example |
 | --- | --- | --- |
-| `Instant` | Một thời điểm tuyệt đối trên trục thời gian UTC | `2024-11-03T05:30:00Z` |
-| `LocalDateTime` | Ngày giờ trên đồng hồ địa phương, **chưa chỉ ra múi giờ** | `2024-11-03T01:30` |
-| `ZonedDateTime` | Ngày giờ địa phương gắn với `ZoneId` và bộ quy tắc lịch sử của vùng | `2024-11-03T01:30-04:00[America/New_York]` |
-| `OffsetDateTime` | Ngày giờ kèm độ lệch UTC tại một thời điểm | `2024-11-03T01:30-04:00` |
-| `LocalDate` | Ngày lịch, không mang giờ hay múi giờ | `2024-11-03` |
+| `Instant` | An absolute point on the UTC timeline | `2024-11-03T05:30:00Z` |
+| `LocalDateTime` | Date and time on a local clock, **without specifying a timezone** | `2024-11-03T01:30` |
+| `ZonedDateTime` | Local date and time paired with a `ZoneId` and the region's historical rules | `2024-11-03T01:30-04:00[America/New_York]` |
+| `OffsetDateTime` | Date and time with a UTC offset at a specific point in time | `2024-11-03T01:30-04:00` |
+| `LocalDate` | Calendar date, carrying no time or timezone | `2024-11-03` |
 
-**`ZoneId` và `ZoneOffset` không tương đương.** `America/New_York` là một vùng có quy tắc chuyển DST theo thời kỳ; `-05:00` chỉ là một độ lệch UTC cố định. Dùng `ZoneOffset.ofHours(-5)` để tính ranh giới ngày ở New York quanh tháng 3 hoặc tháng 11 sẽ bỏ qua thay đổi DST.
+**`ZoneId` and `ZoneOffset` are not equivalent.** `America/New_York` is a region with historical DST transition rules; `-05:00` is merely a fixed UTC offset. Using `ZoneOffset.ofHours(-5)` to compute day boundaries in New York around March or November will miss DST shifts.
 
-Một `Instant` có thể biểu diễn được duy nhất trên trục thời gian. Một `LocalDateTime` chỉ trở thành thời điểm tuyệt đối sau khi ứng dụng biết múi giờ và giải quyết trường hợp giờ địa phương bị **thiếu** hoặc **lặp lại**.
+An `Instant` uniquely pinpoints a position on the timeline. A `LocalDateTime` becomes an absolute instant only once the application knows the timezone and resolves **missing** or **repeated** local hours.
 
-### Liên hệ với SQL và JDBC
+### Connection to SQL and JDBC
 
-| Dữ liệu nghiệp vụ | Kiểu Java nên cân nhắc | Kiểu SQL và lưu ý |
+| Business data | Recommended Java type | SQL type and notes |
 | --- | --- | --- |
-| Ngày sinh/ngày lịch | `LocalDate` | `DATE`; bản thân không chứa múi giờ |
-| Giờ trong ngày chưa gắn ngày và vùng | `LocalTime` | `TIME`; không xác định `Instant` |
-| Ngày giờ địa phương, chưa gắn vùng | `LocalDateTime` | `TIMESTAMP` không có múi giờ; không tự động đại diện cho một `Instant` |
-| Thời điểm xảy ra sự kiện | `Instant` ở tầng nghiệp vụ; `OffsetDateTime` UTC khi bind qua JDBC 4.2 | `TIMESTAMP WITH TIME ZONE` nếu hệ quản trị/driver hỗ trợ đúng quy ước |
-| Lịch hẹn theo giờ địa phương của một địa điểm | `LocalDateTime` + `ZoneId` + chính sách xử lý DST | Có thể cần lưu riêng ngày giờ địa phương, mã vùng và lựa chọn offset, tùy nghiệp vụ |
+| Birth date / calendar date | `LocalDate` | `DATE`; carries no timezone itself |
+| Time of day without date or region | `LocalTime` | `TIME`; does not identify an `Instant` |
+| Local date and time without region | `LocalDateTime` | `TIMESTAMP` without time zone; does not automatically represent an `Instant` |
+| Instant when an event occurred | `Instant` in business layer; UTC `OffsetDateTime` when binding via JDBC 4.2 | `TIMESTAMP WITH TIME ZONE` if DBMS/driver supports the convention properly |
+| Appointment in a location's local time | `LocalDateTime` + `ZoneId` + DST resolution policy | May require storing local date-time, zone ID, and offset choice separately, depending on business rules |
 
-**Không có một quy tắc lưu trữ áp dụng đồng nhất cho mọi cơ sở dữ liệu.** Kiểu `TIMESTAMP WITH TIME ZONE`, việc chuẩn hóa sang UTC và khả năng giữ lại offset/vùng có khác biệt theo hệ quản trị và JDBC driver. Chẳng hạn, kiểu cột mang chữ “time zone” không mặc nhiên lưu `ZoneId` như `America/New_York`. Nếu nghiệp vụ cần nhớ vùng giờ ban đầu, hãy lưu mã vùng trong cột riêng.
+**There is no single storage rule that applies uniformly across every database.** `TIMESTAMP WITH TIME ZONE`, UTC normalization, and retention of offsets/zones vary across DBMSs and JDBC drivers. For instance, a column type containing the words "time zone" does not automatically store a `ZoneId` such as `America/New_York`. If business logic needs to remember the original region, store the zone ID in a separate column.
 
-Các ví dụ JDBC bên dưới chọn hợp đồng rõ ràng: **sự kiện đã xảy ra được biểu diễn bằng `Instant`, cột `occurred_at` hỗ trợ `TIMESTAMP WITH TIME ZONE`, tham số được bind ở UTC**. Khi dùng hệ quản trị khác, hãy kiểm chứng mapping của driver thay vì giả định tất cả cách lưu đều như nhau.
+The JDBC examples below adopt an explicit contract: **occurred events are represented as `Instant`, the `occurred_at` column supports `TIMESTAMP WITH TIME ZONE`, and parameters are bound in UTC**. When using another DBMS, verify your driver's mapping instead of assuming all storage behaves identically.
 
-## 2. DST làm thay đổi những thời điểm nào?
+## 2. Which Instants Do DST Transitions Affect?
 
-Nhiều khu vực trên thế giới điều chỉnh đồng hồ theo mùa; nhiều khu vực khác không áp dụng DST. Những ngày và quy tắc chuyển giờ cũng có thể thay đổi theo lịch sử hoặc chính sách nhà nước. Dùng `ZoneId` và dữ liệu múi giờ của JDK (**tzdb**) để tính toán, không tự mã hóa quy tắc “tháng 3 tăng một giờ, tháng 11 giảm một giờ” cho mọi nơi.
+Many regions adjust clocks seasonally; many others do not observe DST. Transition dates and rules can also change over time due to legislation or historical updates. Use `ZoneId` and the JDK's timezone database (**tzdb**) for calculations rather than hardcoding "spring forward one hour in March, fall back one hour in November" everywhere.
 
-Để có ví dụ kiểm thử cụ thể, xét `America/New_York` trong năm **2024**:
+For concrete test cases, consider `America/New_York` in **2024**:
 
-### 2.1. Khi đồng hồ nhảy tới: giờ không tồn tại (gap)
+### 2.1. Spring Forward: Nonexistent Local Time (Gap)
 
-Ngày **10/03/2024**, đồng hồ ở New York nhảy trực tiếp từ **01:59:59** lên **03:00:00**. Các giờ địa phương từ **02:00** đến trước **03:00** không tồn tại trong vùng giờ này.
+On **2024-03-10**, clocks in New York jumped directly from **01:59:59** to **03:00:00**. Local times from **02:00** up to **03:00** never existed in that timezone.
 
-| `Instant` UTC | Giờ tại New York | Nhận xét |
+| UTC `Instant` | Time in New York | Remarks |
 | --- | --- | --- |
-| `2024-03-10T06:59:59Z` | `01:59:59-05:00` | Trước thời điểm đổi giờ |
-| `2024-03-10T07:00:00Z` | `03:00:00-04:00` | Ngay sau thời điểm đổi giờ |
-| Không có | `2024-03-10 02:30` | Giờ địa phương **không tồn tại** |
+| `2024-03-10T06:59:59Z` | `01:59:59-05:00` | Just before transition |
+| `2024-03-10T07:00:00Z` | `03:00:00-04:00` | Immediately after transition |
+| None | `2024-03-10 02:30` | Local time **does not exist** |
 
-Không có `Instant` nào ánh xạ tới `2024-03-10T02:30` tại `America/New_York`.
+No `Instant` maps to `2024-03-10T02:30` in `America/New_York`.
 
-Nếu giao diện cho người dùng đặt lịch đúng thời điểm này, hệ thống cần quy định **từ chối**, **yêu cầu chọn giờ khác**, hoặc **dịch theo quy tắc nghiệp vụ**. Không để Java tự điều chỉnh âm thầm khi nghiệp vụ cần kiểm tra tính hợp lệ nghiêm ngặt.
+If a UI lets users book an appointment at this time, the system must specify whether to **reject it**, **ask for another time**, or **shift it according to business rules**. Do not let Java silently adjust it when strict validation is required.
 
-### 2.2. Khi đồng hồ quay lùi: giờ xuất hiện hai lần (overlap)
+### 2.2. Fall Back: Repeated Local Time (Overlap)
 
-Ngày **03/11/2024**, đồng hồ New York quay từ **02:00** về **01:00**. Vì vậy `01:30` xảy ra **hai lần**:
+On **2024-11-03**, clocks in New York turned back from **02:00** to **01:00**. Thus `01:30` occurred **twice**:
 
-| Giờ địa phương | Offset | `Instant` UTC |
+| Local time | Offset | UTC `Instant` |
 | --- | --- | --- |
 | `2024-11-03 01:30` | `-04:00` | `2024-11-03T05:30:00Z` |
 | `2024-11-03 01:30` | `-05:00` | `2024-11-03T06:30:00Z` |
 
-Hai sự kiện có thể có cùng nhãn giờ địa phương nhưng cách nhau 60 phút trên trục thời gian. Nếu lưu riêng `LocalDateTime` mà không có vùng và offset đã chọn, dữ liệu không đủ để phân biệt hai thời điểm.
+Two events can carry the exact same local-time label yet sit 60 minutes apart on the timeline. If you store only `LocalDateTime` without the timezone and selected offset, the data cannot distinguish the two instants.
 
-### 2.3. Phát hiện gap/overlap bằng `ZoneRules`
+### 2.3. Detecting Gaps and Overlaps with `ZoneRules`
 
 ```java
 import java.time.LocalDateTime;
@@ -75,24 +75,24 @@ ZoneId zone = ZoneId.of("America/New_York");
 
 LocalDateTime gap = LocalDateTime.of(2024, 3, 10, 2, 30);
 List<ZoneOffset> gapOffsets = zone.getRules().getValidOffsets(gap);
-// 0 offset: giờ địa phương không tồn tại
+// 0 offsets: local time does not exist
 
 LocalDateTime overlap = LocalDateTime.of(2024, 11, 3, 1, 30);
 List<ZoneOffset> overlapOffsets =
     zone.getRules().getValidOffsets(overlap);
-// 2 offset: -04:00 và -05:00
+// 2 offsets: -04:00 and -05:00
 
 LocalDateTime normal = LocalDateTime.of(2024, 2, 15, 10, 0);
 List<ZoneOffset> normalOffsets =
     zone.getRules().getValidOffsets(normal);
-// 1 offset: giờ địa phương được xác định duy nhất
+// 1 offset: local time is uniquely determined
 ```
 
-Có thể dùng số lượng offset hợp lệ làm một bước xác thực:
+You can use the number of valid offsets as a validation step:
 
-- **0 offset:** gap; từ chối hoặc xử lý theo quy tắc đặt lịch.
-- **1 offset:** thời điểm được xác định duy nhất từ ngày giờ địa phương và `ZoneId`.
-- **2 offset:** overlap; cho người dùng chọn lần thứ nhất hay lần thứ hai, hoặc dùng chính sách được công bố rõ ràng.
+- **0 offsets:** gap; reject or handle per scheduling rules.
+- **1 offset:** instant is uniquely determined from local date-time and `ZoneId`.
+- **2 offsets:** overlap; let the user pick the first or second occurrence, or apply a clearly documented policy.
 
 ```java
 import java.time.*;
@@ -107,65 +107,65 @@ public static Instant resolveAppointment(
 
     if (valid.isEmpty()) {
         throw new IllegalArgumentException(
-            "Giờ địa phương không tồn tại trong múi giờ đã chọn"
+            "Local time does not exist in the selected timezone"
         );
     }
     if (valid.size() > 1 && selectedOffset == null) {
         throw new IllegalArgumentException(
-            "Giờ địa phương xuất hiện hai lần, cần chọn offset"
+            "Local time occurs twice; an offset must be selected"
         );
     }
 
     ZoneOffset offset = selectedOffset;
     if (offset == null) {
-        offset = valid.get(0); // Chỉ còn một offset hợp lệ.
+        offset = valid.get(0); // Only one valid offset remains.
     }
     if (!valid.contains(offset)) {
         throw new IllegalArgumentException(
-            "Offset không hợp lệ với thời điểm và vùng giờ"
+            "Offset is not valid for the given time and timezone"
         );
     }
     return local.atOffset(offset).toInstant();
 }
 ```
 
-Đối với **sự kiện đã xảy ra**, thường nên ghi trực tiếp thời điểm tuyệt đối từ đồng hồ hoặc nguồn sự kiện. Đối với **lịch hẹn tương lai theo giờ địa phương**, cần lưu hoặc xử lý đủ thông tin về vùng giờ và chính sách DST. Hai loại nghiệp vụ có yêu cầu khác nhau.
+For **events that already occurred**, generally record the absolute instant directly from the clock or event source. For **future appointments in local time**, store or handle sufficient timezone and DST policy metadata. The two domains have different requirements.
 
-## 3. Ranh giới của một ngày lịch không nhất thiết cách nhau 24 giờ
+## 3. Calendar Day Boundaries Are Not Necessarily 24 Hours Apart
 
-Giả sử người dùng muốn xem sự kiện của **ngày 10/03/2024 tại New York**. “Ngày” ở đây là ngày trên lịch của New York, không phải ngày UTC.
+Suppose a user wants to view events on **2024-03-10 in New York**. "Day" here means New York's calendar day, not the UTC day.
 
-Khoảng tìm kiếm chuẩn là:
+The standard search interval is:
 
 ```text
 [startInclusive, endExclusive)
-= [đầu ngày địa phương, đầu ngày địa phương tiếp theo)
+= [start of local day, start of next local day)
 ```
 
-Với ngày trên:
+For that date:
 
 ```text
-Đầu ngày 10/03 tại New York -> 2024-03-10T05:00:00Z
-Đầu ngày 11/03 tại New York -> 2024-03-11T04:00:00Z
-Khoảng cách thực tế: 23 giờ
+Start of 2024-03-10 in New York -> 2024-03-10T05:00:00Z
+Start of 2024-03-11 in New York -> 2024-03-11T04:00:00Z
+Actual span: 23 hours
 ```
 
-Ngược lại, **ngày 03/11/2024 tại New York dài 25 giờ**:
+Conversely, **2024-11-03 in New York is 25 hours long**:
 
 ```text
-Đầu ngày 03/11 tại New York -> 2024-11-03T04:00:00Z
-Đầu ngày 04/11 tại New York -> 2024-11-04T05:00:00Z
-Khoảng cách thực tế: 25 giờ
+Start of 2024-11-03 in New York -> 2024-11-03T04:00:00Z
+Start of 2024-11-04 in New York -> 2024-11-04T05:00:00Z
+Actual span: 25 hours
 ```
 
 <details>
-<summary>Vì sao một ngày lịch có thể khác 24 giờ?</summary>
+<summary>Why can a calendar day differ from 24 hours?</summary>
 
-Một ngày địa phương là khoảng thời gian trong đó mọi thời điểm được hiển thị cùng một ngày bởi quy tắc múi giờ. Khi offset thay đổi giữa hai đầu ngày, độ dài tính bằng giây cũng thay đổi. Ở các vùng có chuyển đổi gần nửa đêm, thậm chí “00:00” có thể không tồn tại; `LocalDate.atStartOfDay(zone)` trả về thời điểm bắt đầu hợp lệ sớm nhất của ngày đó theo quy tắc Java. Một số trường hợp lịch sử còn có ngày địa phương bị bỏ qua hoàn toàn. Vì vậy phải tính ranh giới **hai đầu ngày riêng biệt**.
+A local day is the interval during which all instants display the same date under timezone rules. When the offset changes between two consecutive midnights, the duration in seconds changes as well. In regions whose transitions happen right at midnight, even "00:00" might not exist; `LocalDate.atStartOfDay(zone)` returns the earliest valid instant of that day per Java's rules. Certain historical cases even skipped an entire calendar date. Therefore, you must compute the boundaries of **both day starts independently**.
 
 </details>
 
-### 3.1. Hàm tạo khoảng ngày an toàn
+### 3.1. Helper to Build Safe Day Bounds
 
 ```java
 import java.time.Instant;
@@ -193,26 +193,26 @@ public final class DayBounds {
 }
 ```
 
-**Đúng:** tính `date.plusDays(1).atStartOfDay(zone)` rồi chuyển sang `Instant`.
+**Right:** compute `date.plusDays(1).atStartOfDay(zone)` and convert to `Instant`.
 
-**Sai trong ngày đổi DST:** lấy `start.plus(Duration.ofHours(24))`, vì phép cộng này giả định mọi ngày đều dài đúng 24 giờ.
+**Wrong on DST days:** taking `start.plus(Duration.ofHours(24))`, because that addition assumes every day is exactly 24 hours long.
 
-**Tránh:** truy vấn `BETWEEN start AND end` khi `end` là đầu ngày kế tiếp, vì `BETWEEN` gồm cả hai đầu và có thể lấy nhầm bản ghi lúc **00:00 ngày sau**.
+**Avoid:** querying `BETWEEN start AND end` when `end` is the start of the next day, because `BETWEEN` is inclusive on both ends and can accidentally include records at **00:00 of the next day**.
 
-### 3.2. Múi giờ khác nhau cho ranh giới ngày khác nhau
+### 3.2. Different Timezones Yield Different Day Boundaries
 
-Ví dụ, đầu ngày **01/01/2024 tại `Asia/Ho_Chi_Minh`** tương ứng:
+For example, the start of **2024-01-01 in `Asia/Ho_Chi_Minh`** corresponds to:
 
 ```text
 2024-01-01 00:00 +07:00
 = 2023-12-31T17:00:00Z
 ```
 
-Một thời điểm có thể thuộc ngày 31/12 tại một khu vực và ngày 01/01 tại khu vực khác. Do đó ứng dụng phải xác định rõ **ngày của ai, trong vùng giờ nào**: khách hàng, chi nhánh, địa điểm diễn ra sự kiện hay UTC. Không lấy `LocalDate.now()` theo múi giờ mặc định của server để thay cho ngày người dùng chọn.
+A single instant can fall on December 31 in one region and January 1 in another. Therefore, the application must clarify **whose day, in which timezone**: customer, branch, event location, or UTC. Never take `LocalDate.now()` in the server's default timezone as a substitute for a user-selected date.
 
-## 4. Áp dụng ranh giới ngày vào truy vấn JDBC
+## 4. Applying Day Boundaries to JDBC Queries
 
-Giả sử bảng `events` lưu thời điểm tuyệt đối của sự kiện ở cột `occurred_at`. Với hệ quản trị hỗ trợ `TIMESTAMP WITH TIME ZONE`, một lược đồ minh họa là:
+Suppose the `events` table stores absolute event instants in `occurred_at`. On a DBMS supporting `TIMESTAMP WITH TIME ZONE`, an illustrative schema is:
 
 ```sql
 CREATE TABLE events (
@@ -222,9 +222,9 @@ CREATE TABLE events (
 );
 ```
 
-Kiểu dữ liệu và cú pháp DDL thực tế có thể khác theo nhà cung cấp; cần kiểm chứng với driver sẽ sử dụng ở production.
+Actual data types and DDL syntax may vary by vendor; verify with the driver used in production.
 
-Truy vấn các sự kiện thuộc **một ngày địa phương** dùng khoảng nửa mở:
+Querying events belonging to **one local day** uses a half-open interval:
 
 ```sql
 SELECT id, occurred_at
@@ -234,9 +234,9 @@ WHERE occurred_at >= ?
 ORDER BY occurred_at, id;
 ```
 
-Hai dấu `?` là **hai `Instant` biên đã chuyển sang UTC**, chứ không phải các chuỗi `2024-03-10 00:00` theo timezone mặc định.
+Both `?` placeholders are **boundary `Instant` values converted to UTC**, not strings like `2024-03-10 00:00` in a default timezone.
 
-Ví dụ repository hoàn chỉnh cho mục tiêu truy vấn danh sách ID bằng JDBC 4.2:
+Complete repository example for querying IDs via JDBC 4.2:
 
 ```java
 import java.sql.Connection;
@@ -302,16 +302,16 @@ public final class EventRepository {
 }
 ```
 
-Ở đây `DataSource` cấp `Connection`; `try-with-resources` đóng `ResultSet`, `PreparedStatement` và `Connection` kể cả khi có ngoại lệ. Đối với các trường hợp cần nhiều thao tác trong cùng một transaction, lớp gọi nên quản lý và truyền `Connection` thay vì để mỗi truy vấn tự mở kết nối.
+Here `DataSource` supplies `Connection`; `try-with-resources` closes `ResultSet`, `PreparedStatement`, and `Connection` even when an exception occurs. When multiple operations must share a single transaction, the caller should manage and pass the `Connection` instead of having each query open its own connection.
 
-Khi đọc thời điểm từ bảng, có thể dùng mapping `ResultSet.getObject(..., OffsetDateTime.class)` nếu driver hỗ trợ chuẩn này:
+When reading instants from the table, you can use `ResultSet.getObject(..., OffsetDateTime.class)` if supported by your driver:
 
 ```java
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 
-// Nằm bên trong vòng while (rs.next()):
+// Inside the while (rs.next()) loop:
 OffsetDateTime stored = rs.getObject(
     "occurred_at",
     OffsetDateTime.class
@@ -320,14 +320,14 @@ Instant eventInstant = stored.toInstant();
 
 ZoneId viewerZone = ZoneId.of("America/New_York");
 String localDisplay = eventInstant.atZone(viewerZone).toString();
-// Hiển thị theo vùng giờ do ứng dụng chọn.
+// Display in the timezone chosen by the application.
 ```
 
-`TIMESTAMP WITH TIME ZONE` và JDBC 4.2 hướng tới mapping với `OffsetDateTime`, nhưng mức hỗ trợ và cách chuẩn hóa giá trị phụ thuộc hệ quản trị và phiên bản driver. Không dựa vào offset nhận được từ `ResultSet` để suy ra vùng giờ ban đầu: nếu cần vùng giờ ban đầu, lưu `ZoneId` riêng. Kiểm thử vòng ghi–đọc trên **cùng loại cơ sở dữ liệu và driver sẽ triển khai**.
+`TIMESTAMP WITH TIME ZONE` and JDBC 4.2 target mapping with `OffsetDateTime`, yet support levels and value normalization depend on the DBMS and driver version. Do not rely on the offset returned from `ResultSet` to infer the original timezone: if you need the original timezone, store `ZoneId` separately. Test write–read round-trips on the **exact database and driver you will deploy**.
 
-## 5. Viết unit test xác nhận các mốc DST
+## 5. Writing Unit Tests to Verify DST Transitions
 
-Ví dụ dùng **JUnit Jupiter (JUnit 5)** và các API `java.time`. Test Java không cần kết nối cơ sở dữ liệu; nó xác minh thuật toán xác định khoảng ngày và xử lý gap/overlap trước khi kiểm thử JDBC.
+Example using **JUnit Jupiter (JUnit 5)** and `java.time` APIs. Pure Java tests require no database connection; they verify the day-interval and gap/overlap algorithms prior to JDBC testing.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -433,7 +433,7 @@ class DayBoundsTest {
             )
         );
 
-        // Cả hai lần xuất hiện của 01:30 đều thuộc cùng ngày.
+        // Both occurrences of 01:30 fall on the same day.
         assertTrue(range.contains(
             Instant.parse("2024-11-03T05:30:00Z")
         ));
@@ -483,11 +483,11 @@ class DayBoundsTest {
 }
 ```
 
-Các mốc này được chọn từ **lịch chuyển DST năm 2024 của New York**; không khẳng định mọi năm hoặc mọi vùng giờ đều chuyển tại cùng mốc. Với bài toán lịch hẹn ở tương lai, kiểm thử thêm các năm nghiệp vụ sử dụng và cập nhật tzdb theo vòng đời sản phẩm.
+These dates come from **New York's 2024 DST transition schedule**; do not assert that every year or every timezone transitions on the same dates. For future scheduling problems, test the actual years your business covers and update tzdb across the product lifecycle.
 
-### 5.1. Nếu ứng dụng tự lấy “hôm nay”
+### 5.1. When the Application Computes "Today"
 
-Các unit test không nên phụ thuộc múi giờ hoặc ngày giờ hiện tại trên máy chạy CI. Có thể tiêm `Clock`:
+Unit tests should never depend on the CI runner's timezone or wall clock. You can inject a `Clock`:
 
 ```java
 Clock clock = Clock.fixed(
@@ -504,7 +504,7 @@ LocalDate todayInTokyo =
 // 2024-03-10
 ```
 
-Test quan trọng hơn nằm ở các `Instant` sát nửa đêm, nơi hai vùng giờ cho **ngày khác nhau**. Ví dụ:
+More critical tests target `Instant` values near midnight, where two timezones produce **different calendar dates**. For example:
 
 ```java
 Instant moment = Instant.parse("2024-01-01T00:30:00Z");
@@ -519,13 +519,13 @@ assertEquals(
 );
 ```
 
-Trong test có tham số múi giờ, nên truyền `ZoneId` tường minh. Tránh `ZoneId.systemDefault()`, `LocalDate.now()` không có `Clock`, hoặc phụ thuộc cấu hình máy phát triển.
+In tests parameterized by timezone, pass `ZoneId` explicitly. Avoid `ZoneId.systemDefault()`, `LocalDate.now()` without `Clock`, or reliance on developer machine configuration.
 
-## 6. Kiểm thử tích hợp JDBC với dữ liệu nằm sát ranh giới
+## 6. JDBC Integration Testing with Boundary-Adjacent Data
 
-Unit test mới xác minh hàm Java. Kiểm thử tích hợp cần xác minh cả **driver**, **mức chính xác timestamp**, **cấu hình session/connection**, **SQL so sánh** và **mapping kết quả**.
+Unit tests only verify Java functions. Integration tests must verify the **driver**, **timestamp precision**, **session/connection settings**, **SQL comparisons**, and **result mappings**.
 
-Dùng một cơ sở dữ liệu thử nghiệm có kiểu cột phù hợp với production; tạo `events` với các `Instant` fixture được bind bằng `OffsetDateTime` UTC:
+Use a test database with column types matching production; seed `events` with fixture `Instant` values bound as UTC `OffsetDateTime`:
 
 ```java
 import java.sql.Connection;
@@ -534,7 +534,7 @@ import java.sql.Types;
 import java.time.Instant;
 import java.time.ZoneOffset;
 
-// Ví dụ bên trong transaction thử nghiệm đã được chuẩn bị:
+// Example inside an already-prepared test transaction:
 String insertSql =
     "INSERT INTO events (id, occurred_at) VALUES (?, ?)";
 
@@ -550,63 +550,63 @@ try (PreparedStatement ps = connection.prepareStatement(insertSql)) {
 }
 ```
 
-Để tránh sai lệch do độ chính xác nano/micro giây khác nhau giữa các hệ quản trị, các fixture minh họa chọn **độ chính xác tới giây**. Đối với ứng dụng dùng độ chính xác cao hơn, cần kiểm thử thêm chính sách làm tròn/cắt phần thập phân khi ghi và đọc.
+To avoid discrepancies from differing nano/microsecond precision across DBMSs, the illustrative fixtures use **whole-second precision**. For applications using finer precision, also test rounding/truncation policies on write and read.
 
-### 6.1. Bộ dữ liệu kiểm thử ngày DST bắt đầu
+### 6.1. Test Dataset for DST Start Day
 
-Với truy vấn ngày **10/03/2024** trong `America/New_York`, khoảng đúng là `[2024-03-10T05:00:00Z, 2024-03-11T04:00:00Z)`.
+When querying **2024-03-10** in `America/New_York`, the exact interval is `[2024-03-10T05:00:00Z, 2024-03-11T04:00:00Z)`.
 
-| ID fixture | Thời điểm lưu UTC | Có trong kết quả? | Giải thích |
+| Fixture ID | Stored UTC instant | Included in result? | Explanation |
 | --- | --- | --- | --- |
-| 100 | `2024-03-10T04:59:59Z` | Không | 1 giây trước khi ngày địa phương bắt đầu |
-| 101 | `2024-03-10T05:00:00Z` | Có | Đúng đầu ngày, bao gồm biên trái |
-| 102 | `2024-03-10T06:59:59Z` | Có | Ngay trước bước nhảy 02:00 → 03:00 |
-| 103 | `2024-03-10T07:00:00Z` | Có | Ngay sau bước nhảy, không có thời điểm 02:xx |
-| 104 | `2024-03-11T03:59:59Z` | Có | Giây cuối trước đầu ngày tiếp theo |
-| 105 | `2024-03-11T04:00:00Z` | Không | Đúng đầu ngày tiếp theo, loại biên phải |
+| 100 | `2024-03-10T04:59:59Z` | No | 1 second before the local day starts |
+| 101 | `2024-03-10T05:00:00Z` | Yes | Exact start of day, left boundary included |
+| 102 | `2024-03-10T06:59:59Z` | Yes | Right before the 02:00 → 03:00 jump |
+| 103 | `2024-03-10T07:00:00Z` | Yes | Right after the jump; no 02:xx instants exist |
+| 104 | `2024-03-11T03:59:59Z` | Yes | Final second before the next day's start |
+| 105 | `2024-03-11T04:00:00Z` | No | Exact start of the next day, right boundary excluded |
 
-Khi gọi `EventRepository.findIdsOnDay(LocalDate.of(2024, 3, 10), ZoneId.of("America/New_York"))` với bảng chỉ chứa sáu fixture trên, kết quả dự kiến theo `ORDER BY` là **`[101, 102, 103, 104]`**.
+Calling `EventRepository.findIdsOnDay(LocalDate.of(2024, 3, 10), ZoneId.of("America/New_York"))` on a table containing only these six fixtures yields **`[101, 102, 103, 104]`** per the `ORDER BY`.
 
-### 6.2. Bộ dữ liệu kiểm thử ngày DST kết thúc
+### 6.2. Test Dataset for DST End Day
 
-Với ngày **03/11/2024**, khoảng là `[2024-11-03T04:00:00Z, 2024-11-04T05:00:00Z)`.
+For **2024-11-03**, the interval is `[2024-11-03T04:00:00Z, 2024-11-04T05:00:00Z)`.
 
-| ID fixture | Thời điểm UTC | Có trong kết quả? | Giải thích |
+| Fixture ID | UTC instant | Included in result? | Explanation |
 | --- | --- | --- | --- |
-| 200 | `2024-11-03T03:59:59Z` | Không | Thuộc ngày địa phương hôm trước |
-| 201 | `2024-11-03T04:00:00Z` | Có | Đúng đầu ngày |
-| 202 | `2024-11-03T05:30:00Z` | Có | Lần đầu của 01:30, offset -04:00 |
-| 203 | `2024-11-03T06:30:00Z` | Có | Lần hai của 01:30, offset -05:00 |
-| 204 | `2024-11-04T04:59:59Z` | Có | Ngay trước ngày tiếp theo |
-| 205 | `2024-11-04T05:00:00Z` | Không | Đúng đầu ngày tiếp theo |
+| 200 | `2024-11-03T03:59:59Z` | No | Belongs to the previous local day |
+| 201 | `2024-11-03T04:00:00Z` | Yes | Exact start of day |
+| 202 | `2024-11-03T05:30:00Z` | Yes | First occurrence of 01:30, offset -04:00 |
+| 203 | `2024-11-03T06:30:00Z` | Yes | Second occurrence of 01:30, offset -05:00 |
+| 204 | `2024-11-04T04:59:59Z` | Yes | Just before the next day |
+| 205 | `2024-11-04T05:00:00Z` | No | Exact start of the next day |
 
-Kết quả dự kiến là **`[201, 202, 203, 204]`**. Đây là kiểm chứng quan trọng: hai bản ghi có nhãn giờ địa phương `01:30` đều phải xuất hiện một lần trong kết quả và đại diện cho **hai `Instant` khác nhau**.
+The expected result is **`[201, 202, 203, 204]`**. This is a vital verification: both records labeled `01:30` local time must appear once in the result and represent **two distinct `Instant` values**.
 
-Một luồng kiểm thử tích hợp có thể thực hiện:
+An integration test workflow can execute as follows:
 
-1. Bắt đầu transaction dành riêng cho test, chèn fixture bằng `PreparedStatement` và `OffsetDateTime` UTC.
-2. Gọi repository với đúng `LocalDate` và `ZoneId`, so sánh **ID thực tế** với danh sách mong đợi.
-3. Đọc lại các giá trị `occurred_at`, chuyển `OffsetDateTime.toInstant()` và kiểm tra chúng giữ đúng `Instant` sau vòng ghi–đọc (trong giới hạn độ chính xác đã chọn).
-4. Dọn fixture qua rollback hoặc cơ chế cleanup độc lập của test để các test không ảnh hưởng nhau.
-5. Chạy trên môi trường giống production; nếu cơ sở dữ liệu cho phép thay timezone session, kiểm thử thêm ít nhất hai cấu hình session để phát hiện chuyển đổi ngầm.
+1. Start a test-scoped transaction and insert fixtures using `PreparedStatement` with UTC `OffsetDateTime`.
+2. Call the repository with the exact `LocalDate` and `ZoneId`, comparing **actual IDs** against the expected list.
+3. Read back `occurred_at` values, call `OffsetDateTime.toInstant()`, and verify they preserve the exact `Instant` across the write–read cycle (within the chosen precision).
+4. Clean up fixtures via rollback or isolated test cleanup so tests do not interfere with one another.
+5. Run on a production-like environment; if the database allows changing session timezones, test under at least two session settings to expose implicit conversions.
 
-**Lưu ý về transaction:** các câu lệnh chèn fixture và truy vấn cần nhìn thấy cùng dữ liệu, nhưng repository mẫu tự tạo `Connection`. Để rollback toàn bộ fixture và truy vấn trong một transaction, hãy cung cấp biến thể repository **nhận `Connection` từ test** hoặc dùng cơ chế quản lý transaction của test framework. Không mặc định rằng hai kết nối độc lập chia sẻ cùng một transaction hay nhìn thấy dữ liệu chưa commit.
+**Transaction note:** fixture inserts and queries must see the same data, yet the sample repository opens its own `Connection`. To roll back all fixtures and queries inside a single transaction, provide a repository variant that **accepts a `Connection` from the test** or uses your test framework's transaction management. Do not assume two independent connections share a transaction or see uncommitted data.
 
-## 7. Những lỗi thường chỉ xuất hiện trong production
+## 7. Bugs That Often Surface Only in Production
 
-### 7.1. Cộng đúng 24 giờ để tìm cuối ngày
+### 7.1. Adding Exactly 24 Hours to Find End of Day
 
 ```java
-// Sai cho ngày có đổi offset:
+// Wrong for days with an offset transition:
 Instant end = start.plus(Duration.ofDays(1));
 
-// Đúng: lấy đầu ngày theo lịch, sau đó tính ra Instant:
+// Right: get start of calendar day, then convert to Instant:
 Instant end = date.plusDays(1).atStartOfDay(zone).toInstant();
 ```
 
-Lỗi này thường làm **bỏ sót** một giờ ở ngày dài 25 giờ hoặc **lấy thừa** một giờ của ngày kế tiếp ở ngày dài 23 giờ.
+This bug typically **drops** one hour on a 25-hour day or **pulls in** one extra hour from the next day on a 23-hour day.
 
-### 7.2. Chuyển `LocalDateTime` sang `Instant` mà không kiểm tra DST
+### 7.2. Converting `LocalDateTime` to `Instant` Without Checking DST
 
 ```java
 LocalDateTime requested =
@@ -614,76 +614,76 @@ LocalDateTime requested =
 
 ZonedDateTime adjusted =
     requested.atZone(ZoneId.of("America/New_York"));
-// java.time có thể điều chỉnh giờ trong gap sang giờ hợp lệ;
-// không đồng nghĩa người dùng đã chọn thời điểm đó.
+// java.time may shift a gap time to a valid hour;
+// that does not mean the user actually chose that time.
 ```
 
-Tương tự, trong overlap, `atZone(zone)` mặc định chọn một offset phù hợp (thường là offset sớm hơn theo tài liệu Java). Nếu bài toán cần phân biệt “lần đầu” và “lần hai”, hãy dùng `ZoneRules.getValidOffsets()` và yêu cầu lựa chọn rõ ràng.
+Similarly, during an overlap, `atZone(zone)` defaults to a valid offset (typically the earlier offset per Java documentation). When the domain needs to distinguish "first" vs. "second," call `ZoneRules.getValidOffsets()` and require an explicit choice.
 
-### 7.3. Dùng độ lệch UTC cố định để thay vùng giờ
+### 7.3. Using a Fixed UTC Offset Instead of a Timezone Region
 
-`-05:00` không thay thế được `America/New_York` cho cả năm. Với lịch hẹn tương lai, offset hiện tại cũng không nhất thiết là offset đúng tại ngày được chọn.
+`-05:00` cannot substitute for `America/New_York` year-round. For future appointments, today's offset is not necessarily the right offset on the selected date.
 
-### 7.4. Dùng timezone mặc định của máy hoặc kết nối một cách ngầm định
+### 7.4. Relying Implicitly on Host or Connection Default Timezones
 
-Máy CI có thể chạy UTC trong khi laptop chạy `Asia/Ho_Chi_Minh`. Việc chuyển đổi qua `java.sql.Timestamp`, `getTimestamp()` hoặc các kiểu SQL không chứa timezone có thể phụ thuộc driver và cấu hình session. Quy định rõ quy tắc lưu, mapping và múi giờ hiển thị, rồi kiểm chứng trên driver đang dùng.
+CI machines may run in UTC while laptops run in `Asia/Ho_Chi_Minh`. Conversions through `java.sql.Timestamp`, `getTimestamp()`, or timezone-less SQL types can depend on driver and session config. Specify storage rules, mappings, and display timezones explicitly, then verify on your active driver.
 
-### 7.5. Dùng `DATE(occurred_at)` để lọc một ngày
+### 7.5. Using `DATE(occurred_at)` to Filter a Day
 
 ```sql
--- Cần cẩn trọng: ngày tính theo timezone nào?
+-- Be careful: which timezone computes the date?
 SELECT id FROM events
 WHERE DATE(occurred_at) = ?;
 ```
 
-Việc ép timestamp thành date có thể dùng múi giờ của session, không phải vùng giờ người dùng chọn; ngoài ra thường khiến chỉ mục trên `occurred_at` khó được tận dụng. Khoảng `occurred_at >= ? AND occurred_at < ?` với hai biên đã tính theo vùng phù hợp dễ kiểm chứng hơn và thường thân thiện với chỉ mục trên cột thời gian.
+Casting a timestamp to a date may use the session timezone rather than the user's chosen zone, and also tends to prevent indexes on `occurred_at` from being utilized. A range `occurred_at >= ? AND occurred_at < ?` with bounds computed in the appropriate zone is easier to verify and typically index-friendly.
 
-### 7.6. Lẫn thời gian tuyệt đối với lịch hẹn tương lai
+### 7.6. Confusing Absolute Time with Future Recurring Schedules
 
-Một giao dịch **đã diễn ra** thường có thể lưu bằng `Instant`. Một cuộc họp **lúc 09:00 mỗi thứ Hai ở New York** là quy tắc theo đồng hồ địa phương; nếu chỉ lưu một `Instant` ban đầu rồi cộng 7×24 giờ để sinh lần tiếp theo, giờ địa phương sẽ bị lệch sau lần đổi DST. Lịch lặp cần giữ quy tắc ngày/giờ địa phương và `ZoneId`, đồng thời xử lý các lần trùng/thiếu theo chính sách.
+A transaction that **has occurred** can usually be stored as an `Instant`. A meeting **at 09:00 every Monday in New York** is a local-clock rule; if you store only one initial `Instant` and keep adding 7×24 hours to generate subsequent occurrences, the local hour will shift after a DST change. Recurring schedules must preserve local date/time rules plus `ZoneId`, resolving overlaps/gaps per policy.
 
-## 8. Ma trận kiểm thử đề xuất
+## 8. Recommended Test Matrix
 
-| Nhóm kiểm thử | Đầu vào trọng tâm | Điều cần xác nhận |
+| Test category | Key inputs | What to confirm |
 | --- | --- | --- |
-| Ngày bình thường | Một `LocalDate` tại vùng không đổi offset trong ngày | Khoảng tương ứng với ngày người dùng chọn |
-| Gap | `2024-03-10T02:30` tại New York | Không có offset hợp lệ; chính sách từ chối/dịch giờ được áp dụng |
-| Ngay trước/sau gap | `06:59:59Z`, `07:00:00Z` | Chuyển từ `01:59:59` sang `03:00` |
-| Overlap | `2024-11-03T01:30` tại New York | Có hai offset và hai `Instant` khác nhau |
-| Ngày DST bắt đầu | `2024-03-10` tại New York | Khoảng ngày dài 23 giờ |
-| Ngày DST kết thúc | `2024-11-03` tại New York | Khoảng ngày dài 25 giờ |
-| Nửa đêm | 1 giây trước, đúng biên, 1 giây sau | Biên trái được lấy, biên phải của ngày kế tiếp bị loại |
-| Khác múi giờ | Cùng `Instant` ở New York và Hồ Chí Minh | Có thể thuộc hai `LocalDate` khác nhau |
-| JDBC ghi–đọc | `OffsetDateTime` UTC, cùng `Instant` | Không bị dịch thời điểm do session, driver hoặc mapping |
-| Độ chính xác DB | Timestamp có phần thập phân giây | Hành vi làm tròn/cắt được kiểm soát |
-| Quy tắc múi giờ thay đổi | Ngày tương lai trên JDK/tzdb dùng thực tế | Quy trình cập nhật dữ liệu vùng giờ và test hồi quy phù hợp |
+| Normal day | A `LocalDate` in a region with no offset change that day | Interval matches the user-selected day |
+| Gap | `2024-03-10T02:30` in New York | Zero valid offsets; rejection/shift policy applied |
+| Right before/after gap | `06:59:59Z`, `07:00:00Z` | Jumps from `01:59:59` to `03:00` |
+| Overlap | `2024-11-03T01:30` in New York | Two distinct offsets and two `Instant` values |
+| DST start day | `2024-03-10` in New York | Day interval spans 23 hours |
+| DST end day | `2024-11-03` in New York | Day interval spans 25 hours |
+| Midnight | 1s before, exact boundary, 1s after | Left boundary included; next day's boundary excluded |
+| Cross-timezone | Same `Instant` in New York and Ho Chi Minh | Can belong to two different `LocalDate` values |
+| JDBC write–read | UTC `OffsetDateTime`, same `Instant` | Instant does not shift due to session, driver, or mapping |
+| DB precision | Timestamp with fractional seconds | Rounding/truncation behavior is controlled |
+| Timezone rule updates | Future dates on the actual JDK/tzdb | Proper tzdb update process and regression tests |
 
-Có thể dùng parameterized tests để mở rộng ma trận này ra nhiều `ZoneId`. Tuy nhiên, đừng mặc định mọi vùng giờ đều đổi DST, hay mọi vùng có DST đều đổi vào 02:00. Các kiểm thử cần xuất phát từ những **quy tắc thời gian thật sự áp dụng cho vùng được chọn**.
+You can use parameterized tests to expand this matrix across multiple `ZoneId` values. However, do not assume every timezone observes DST, or that every DST timezone transitions at 02:00. Tests must reflect the **actual temporal rules governing the selected regions**.
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Self-Check Questions
 
-**Câu 1.** Vì sao truy vấn sự kiện của ngày 10/03/2024 ở New York không nên đặt `end = start + 24h`?
+**Question 1.** Why shouldn't a query for events on 2024-03-10 in New York set `end = start + 24h`?
 
-**Đáp án:** vì ngày đó có DST bắt đầu, chỉ dài **23 giờ** theo thời gian tuyệt đối. Cần tính đầu ngày 11/03 theo `ZoneId` rồi chuyển thành `Instant`.
+**Answer:** because DST begins on that date, making it only **23 hours** long in absolute time. You must compute the start of 2024-03-11 using `ZoneId` and convert it to an `Instant`.
 
-**Câu 2.** `2024-11-03T01:30` tại New York chỉ ra duy nhất một thời điểm không?
+**Question 2.** Does `2024-11-03T01:30` in New York identify a unique instant?
 
-**Đáp án:** không. Có hai offset hợp lệ `-04:00` và `-05:00`, ứng với hai `Instant` khác nhau.
+**Answer:** no. There are two valid offsets, `-04:00` and `-05:00`, corresponding to two distinct `Instant` values.
 
-**Câu 3.** Vì sao `WHERE occurred_at >= ? AND occurred_at < ?` phù hợp hơn `BETWEEN` để lọc một ngày?
+**Question 3.** Why is `WHERE occurred_at >= ? AND occurred_at < ?` better than `BETWEEN` when filtering a single day?
 
-**Đáp án:** vì khoảng nửa mở gồm đầu ngày đang tìm nhưng **loại đầu ngày kế tiếp**. Cùng một bản ghi đúng nửa đêm sẽ không bị lấy vào hai ngày liền kề.
+**Answer:** because a half-open interval includes the start of the target day while **excluding the start of the next day**. A record falling exactly at midnight will not be counted in two adjacent days.
 
-**Câu 4.** Một test chuyển đổi thời gian chạy đúng trên laptop nhưng sai trên CI. Cần xem xét gì đầu tiên?
+**Question 4.** A temporal conversion test passes on a laptop yet fails on CI. What should you check first?
 
-**Đáp án:** múi giờ mặc định của JVM, `Clock` hệ thống, phiên bản quy tắc timezone, timezone session của cơ sở dữ liệu, cách JDBC driver ánh xạ timestamp và độ chính xác của cột.
+**Answer:** JVM default timezone, system `Clock`, timezone database version, database session timezone, how the JDBC driver maps timestamps, and column precision.
 
-**Câu 5.** Lưu `TIMESTAMP WITH TIME ZONE` có đảm bảo truy xuất lại `America/New_York` không?
+**Question 5.** Does storing `TIMESTAMP WITH TIME ZONE` guarantee retrieving `America/New_York`?
 
-**Đáp án:** không. Nhiều hệ quản trị chuẩn hóa hoặc lưu offset mà không giữ mã vùng IANA ban đầu. Nếu cần nhớ vùng giờ để diễn giải hoặc lập lịch theo quy tắc của vùng đó, hãy lưu `ZoneId` riêng.
+**Answer:** no. Many DBMSs normalize or store offsets without retaining the original IANA zone ID. If you need to remember the timezone for interpreting or scheduling under that region's rules, store `ZoneId` separately.
 
-## Tổng kết
+## Summary
 
-Để kiểm thử ngày giờ trong ứng dụng JDBC đáng tin cậy, cần xác định ba điều trước khi viết SQL: **dữ liệu là thời điểm tuyệt đối hay giờ lịch địa phương, ngày được hiểu theo múi giờ nào, và chính sách xử lý DST là gì**. Dùng `Instant` cho sự kiện đã xảy ra, `ZoneId` để xác định ngày và quy tắc vùng giờ, `ZoneRules` để phát hiện gap/overlap, và khoảng **`[đầu ngày, đầu ngày tiếp theo)`** để lọc dữ liệu.
+To test dates and times reliably in JDBC applications, determine three things before writing SQL: **whether the data is an absolute instant or local calendar time, which timezone defines the day, and what the DST handling policy is**. Use `Instant` for events that occurred, `ZoneId` for determining dates and regional rules, `ZoneRules` for detecting gaps/overlaps, and **`[start of day, start of next day)`** intervals for filtering data.
 
-Sau unit test với các mốc DST và ranh giới ngày, hãy kiểm thử tích hợp với **JDBC driver và hệ quản trị thật**, nhất là thao tác bind `PreparedStatement`, đọc lại `ResultSet` và cấu hình timezone của connection. Nhờ đó hệ thống có thể trả kết quả đúng cả trong các ngày chỉ dài 23 giờ, dài 25 giờ và khi người dùng ở nhiều múi giờ khác nhau.
+After unit testing DST milestones and day boundaries, run integration tests against the **real JDBC driver and DBMS**, paying close attention to `PreparedStatement` binding, `ResultSet` reading, and connection timezone settings. That ensures your system returns accurate results on 23-hour days, 25-hour days, and across users in different timezones.

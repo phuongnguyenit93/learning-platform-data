@@ -1,144 +1,144 @@
-# Chọn projection, kích thước trang và số trường cần truyền
+# Choosing Projections, Page Size, and Fields to Transfer
 
-## 1. Vì sao đây là quyết định hiệu năng?
+## 1. Why Is This a Performance Decision?
 
-Trong ứng dụng Java truy cập NoSQL, thời gian của một yêu cầu đọc không chỉ nằm ở câu lệnh truy vấn. Dữ liệu còn phải được tìm trên máy chủ, chuyển qua mạng, giải mã thành đối tượng Java, xử lý nghiệp vụ rồi tuần tự hóa thành phản hồi JSON. Một truy vấn tìm đúng bản ghi nhưng trả về **quá nhiều trường** hoặc **quá nhiều bản ghi cùng lúc** vẫn có thể làm API chậm, tốn bộ nhớ và tăng chi phí vận hành.
+In a Java application accessing NoSQL, the time of a read request is not spent solely in the query statement. Data must also be located on the server, transferred over the network, decoded into Java objects, processed by business logic, and serialized into a JSON response. A query that finds the right records yet returns **too many fields** or **too many records at once** can still make the API slow, consume excessive memory, and raise operating costs.
 
-Ba quyết định có liên hệ trực tiếp:
+Three decisions are directly coupled:
 
-- **Projection**: chọn chính xác thuộc tính/cột cần lấy từ kho dữ liệu.
-- **Kích thước trang (page size)**: giới hạn số phần tử được đọc và đưa đến người dùng trong một lần.
-- **Số trường cần truyền**: thiết kế dạng dữ liệu đầu ra phù hợp với từng mục đích, kể cả các trường lồng nhau và trường có dung lượng lớn.
+- **Projection**: selecting the exact attributes/columns needed from the data store.
+- **Page size**: bounding the number of elements read and delivered to the user in one round.
+- **Fields to transfer**: shaping the output payload to match each use case, including nested fields and large fields.
 
-Mục tiêu là đáp ứng đủ nhu cầu của màn hình hoặc API, giảm lượng dữ liệu đi qua các tầng và giữ độ trễ ổn định khi dữ liệu tăng. Cách triển khai khác nhau giữa **MongoDB** (document), **Redis** (key-value/hash), **Cassandra** (wide-column) và **Neo4j** (graph).
+The goal is to satisfy the exact needs of the screen or API, reduce the volume of data flowing across layers, and keep latency stable as data grows. Implementation details differ across **MongoDB** (document), **Redis** (key-value/hash), **Cassandra** (wide-column), and **Neo4j** (graph).
 
-### 1.1. Đường đi của dữ liệu
+### 1.1. Data Path
 
 ```mermaid
 flowchart LR
-    A[Client yêu cầu danh sách] --> B[Java API]
-    B --> C[Truy vấn có filter, sort và projection]
+    A[Client requests list] --> B[Java API]
+    B --> C[Query with filter, sort, and projection]
     C --> D[(NoSQL)]
-    D --> E[Trang kết quả đã giới hạn]
-    E --> F[Ánh xạ thành DTO]
-    F --> G[JSON chỉ chứa trường cần thiết]
+    D --> E[Bounded result page]
+    E --> F[Map to DTO]
+    F --> G[JSON with only needed fields]
     G --> A
 ```
 
-Nếu tầng cơ sở dữ liệu trả về 100 trường nhưng DTO chỉ dùng 6 trường, thì phần dữ liệu còn lại đã đi qua mạng và được giải mã vô ích. Ngược lại, nếu truy vấn quá ít trường khiến Java phải gửi thêm một truy vấn cho *mỗi* bản ghi để hoàn thiện danh sách, hiệu năng có thể còn tệ hơn do **N+1 queries**.
+If the database layer returns 100 fields while the DTO uses only 6, the remaining data has crossed the network and been decoded for nothing. Conversely, if a query selects too few fields, forcing Java to send an extra query for *each* record to complete the list, performance can become even worse due to **N+1 queries**.
 
-## 2. Phân biệt projection, pagination và DTO
+## 2. Distinguishing Projection, Pagination, and DTOs
 
-| Khái niệm | Tác động chính | Ví dụ |
+| Concept | Primary impact | Example |
 |---|---|---|
-| Projection phía database | Giảm thuộc tính/cột được trả về từ database | Chỉ lấy `id`, `name`, `price` |
-| Giới hạn trang | Giảm số phần tử trong một lượt đáp ứng | 30 sản phẩm/trang |
-| DTO/response projection | Chỉ công bố dữ liệu client thực sự dùng | `ProductListItem` khác `ProductDetail` |
-| Batch/fetch size của driver | Điều khiển số phần tử driver tải qua từng lượt | Cassandra `pageSize = 50` |
-| Index và thiết kế khóa | Quyết định chi phí tìm và sắp xếp dữ liệu | Index theo `category, updatedAt, id` |
+| Database-side projection | Reduces attributes/columns returned from the database | Fetch only `id`, `name`, `price` |
+| Page limit | Reduces elements in a single response | 30 products/page |
+| DTO/response projection | Exposes only data the client actually uses | `ProductListItem` vs `ProductDetail` |
+| Driver batch/fetch size | Controls how many elements the driver fetches per round trip | Cassandra `pageSize = 50` |
+| Index and key design | Determines the cost of locating and sorting data | Index on `category, updatedAt, id` |
 
-**Không đồng nhất projection của DTO với projection ở database.** Việc đọc toàn bộ document rồi bỏ trường ở Java chỉ làm phản hồi nhỏ đi; nó không loại bỏ chi phí đọc, truyền và giải mã những trường không cần.
+**Do not equate DTO projection with database projection.** Reading the entire document and then discarding fields in Java only shrinks the HTTP response; it does not eliminate the cost of reading, transmitting, and decoding unneeded fields.
 
-**Không đồng nhất kích thước trang hiển thị với fetch size nội bộ.** Driver có thể tự tải thêm nhiều trang khi vòng lặp duyệt tiếp. Đọc hết một cursor rồi mới cắt danh sách trong Java không phải là phân trang hiệu quả.
+**Do not equate display page size with internal fetch size.** A driver may automatically load more pages as an iteration loop continues. Reading an entire cursor and then slicing the list in Java is not effective pagination.
 
-## 3. Thiết kế từ nhu cầu dữ liệu của từng endpoint
+## 3. Designing from Each Endpoint's Data Requirements
 
-Giả sử hệ thống bán hàng có màn hình **danh sách đơn hàng** và **chi tiết đơn hàng**.
+Suppose a sales system has an **order list** screen and an **order detail** screen.
 
-| Trường dữ liệu | Danh sách | Chi tiết | Nhận xét |
+| Data field | List | Detail | Notes |
 |---|---:|---:|---|
-| `orderId`, `createdAt`, `status` | Có | Có | Dùng để hiển thị, sắp xếp, tạo cursor |
-| `totalAmount`, `currency` | Có | Có | Dữ liệu nhỏ và cần cho danh sách |
-| `customerId` | Tùy API | Có | Có thể chỉ cần để lọc, không cần trả ra |
-| `lineItems` (nhiều phần tử) | Không | Có | Có thể lớn; hạn chế ở màn hình danh sách |
-| `shippingAddress` | Không | Khi được phép | Chứa dữ liệu riêng tư |
-| `internalNotes`, `auditTrail` | Không | Endpoint chuyên biệt | Không đưa mặc định vào API công khai |
-| `attachmentContent` | Không | Đường dẫn/tải riêng | Không nhúng tệp vào từng dòng danh sách |
+| `orderId`, `createdAt`, `status` | Yes | Yes | Used for display, sorting, and cursor construction |
+| `totalAmount`, `currency` | Yes | Yes | Small data needed in the list |
+| `customerId` | Depends on API | Yes | May be needed only for filtering, not returned |
+| `lineItems` (many elements) | No | Yes | Can be large; avoid on list screen |
+| `shippingAddress` | No | When authorized | Contains private data |
+| `internalNotes`, `auditTrail` | No | Dedicated endpoint | Do not include by default in public APIs |
+| `attachmentContent` | No | Separate path/download | Do not embed files inside each list row |
 
-Từ bảng này, tạo hai hợp đồng phản hồi: `OrderSummaryDto` và `OrderDetailDto`. Endpoint danh sách chỉ truy vấn các cột/thuộc tính tương ứng `OrderSummaryDto`, cộng thêm **khóa cần cho cursor** nếu có phân trang.
+From this table, create two response contracts: `OrderSummaryDto` and `OrderDetailDto`. The list endpoint queries only the columns/attributes corresponding to `OrderSummaryDto`, plus **keys required for the cursor** if paginated.
 
-Một số quy tắc chọn trường:
+Rules for selecting fields:
 
-1. Chỉ lấy trường được sử dụng bởi nghiệp vụ và phản hồi; thuộc tính dùng làm điều kiện lọc không nhất thiết phải được trả về.
-2. Ưu tiên trả các giá trị tóm tắt nhỏ thay vì mảng, blob, lịch sử hoặc đối tượng lồng nhau lớn.
-3. Nếu một trường lồng nhau chỉ cần một thuộc tính, chọn đường dẫn thuộc tính đó khi database hỗ trợ.
-4. Giữ khóa định danh và khóa sắp xếp cần thiết để tạo trang kế tiếp; có thể ẩn chúng khỏi JSON nếu API chỉ dùng cursor đã mã hóa.
-5. Tránh lấy thiếu trường rồi truy vấn lại từng dòng. Khi cần dữ liệu bổ sung của nhiều đối tượng, dùng batch hợp lý hoặc tổ chức lại mô hình đọc.
+1. Fetch only fields used by business logic and the response; attributes used only in filter predicates do not necessarily need to be returned.
+2. Prefer small summary values over arrays, blobs, histories, or large nested objects.
+3. If only one attribute inside a nested field is needed, select that attribute path when the database supports it.
+4. Keep identifier and sort keys needed to build the next page; they can be hidden from JSON if the API uses an opaque encoded cursor.
+5. Avoid under-fetching and then re-querying row by row. When supplementary data for many objects is needed, use appropriate batch lookups or reorganize the read model.
 
-**Ít trường hơn không luôn có nghĩa là rẻ hơn tương ứng.** Chi phí cũng phụ thuộc kích thước từng trường, truy cập index, cách lưu dữ liệu của engine, độ chọn lọc của filter và lượng bản ghi phải xem xét.
+**Fewer fields does not always mean proportionally cheaper.** Cost also depends on field sizes, index access, engine storage layout, filter selectivity, and the number of records examined.
 
-## 4. Chọn kích thước trang dựa trên số byte và độ trễ
+## 4. Choosing Page Size Based on Bytes and Latency
 
-Với danh sách có `n` phần tử và kích thước trung bình của một phần tử sau projection là `b` byte:
+For a list with `n` elements and an average post-projection element size of `b` bytes:
 
 ```text
-Dung lượng dữ liệu trang xấp xỉ: P = n × b
-Thời gian đọc tổng thể ≈ RTT + xử lý truy vấn + truyền dữ liệu + giải mã + tạo response
+Approximate page payload: P = n × b
+Overall read time ≈ RTT + query processing + data transfer + decoding + response building
 ```
 
-Ví dụ: mỗi bản ghi gốc khoảng **8 KiB**. Đọc 1.000 bản ghi cùng lượt tương đương khoảng **8 MiB** dữ liệu thô. Nếu chỉ lấy các trường cần thiết còn **1 KiB/bản ghi**, một trang **20 bản ghi** chỉ khoảng **20 KiB**. Lượng dữ liệu thay đổi khoảng **400 lần** trong ví dụ giả định này, chưa tính nén và chi phí giao thức. Đây là minh họa về dung lượng, không phải lời hứa giảm thời gian 400 lần.
+For example: each original record is roughly **8 KiB**. Reading 1,000 records at once corresponds to about **8 MiB** of raw data. If selecting only needed fields reduces each record to **1 KiB/record**, a page of **20 records** is only about **20 KiB**. Data volume changes by roughly **400×** in this hypothetical example, before compression and protocol overhead. This illustrates payload size, not a promise of a 400× latency speedup.
 
-Có thể bắt đầu với trang 20–50 dòng cho danh sách người dùng và cấu hình giới hạn tối đa (chẳng hạn 100), sau đó đo thực tế. Không có một kích thước trang tối ưu cho mọi loại bản ghi.
+You can start with 20–50 rows per page for user-facing lists and enforce an upper cap (such as 100), then measure in practice. There is no single optimal page size for every record type.
 
-| Page size | Lợi ích | Rủi ro |
+| Page size | Benefits | Risks |
 |---|---|---|
-| Nhỏ (10–20) | Tải nhanh từng trang, ít bộ nhớ đỉnh | Nhiều lượt request khi người dùng xem sâu |
-| Trung bình (20–100) | Thường phù hợp danh sách tương tác | Phải kiểm soát bản ghi lớn |
-| Lớn (hàng trăm+) | Ít lượt request cho tác vụ xử lý theo lô | Tăng payload, thời gian chờ, memory/GC, timeout |
-| Không giới hạn | Đơn giản lúc thử nghiệm | Không an toàn khi dữ liệu hoặc lưu lượng tăng |
+| Small (10–20) | Fast per-page load, low peak memory | Many request round trips when users scroll deep |
+| Medium (20–100) | Often fits interactive lists well | Must control large records |
+| Large (hundreds+) | Fewer round trips for batch processing tasks | Larger payloads, wait times, memory/GC, timeouts |
+| Unbounded | Simple during prototyping | Unsafe as data or traffic grows |
 
-**Một cách chọn có đo lường:**
+**A measurement-based selection approach:**
 
-- Đo kích thước bản ghi **sau projection**, ở mức trung vị và p95, không chỉ lấy trung bình.
-- Đặt ngân sách byte phản hồi phù hợp thiết bị và mạng; ví dụ 100 KiB dữ liệu thô/trang là một điểm thử nghiệm, không phải chuẩn bắt buộc.
-- Chọn `pageSize ≈ byteBudget / estimatedItemBytes`, sau đó chặn trong khoảng min/max do API quy định.
-- Thử các mức 20, 50, 100 với tải tương đương và so sánh p95 latency, bytes transferred, CPU, heap, GC, throughput.
-- Khi bản ghi có kích thước biến thiên mạnh, thêm giới hạn byte/kích thước kết quả hoặc tách trường lớn khỏi endpoint danh sách.
+- Measure record size **after projection** at median and p95, not just the mean.
+- Set a response byte budget suited to devices and networks; for example, 100 KiB raw data/page is an experimental starting point, not a mandatory standard.
+- Pick `pageSize ≈ byteBudget / estimatedItemBytes`, then clamp within API min/max bounds.
+- Test sizes 20, 50, and 100 under equivalent load and compare p95 latency, bytes transferred, CPU, heap, GC, and throughput.
+- When record sizes vary widely, add a byte/result-size cap or move large fields off the list endpoint.
 
-Ở API công khai, **server phải kiểm tra và chặn page size** do client gửi. Một giá trị `limit=1000000` không được đi thẳng vào truy vấn.
+In public APIs, **the server must validate and cap client-supplied page sizes**. A value like `limit=1000000` must never pass straight into a query.
 
-## 5. Chọn cơ chế phân trang phù hợp
+## 5. Choosing the Right Pagination Mechanism
 
-### 5.1. Offset pagination
+### 5.1. Offset Pagination
 
-Cách hiểu: trả các phần tử từ vị trí `offset`, lấy `limit` phần tử.
+Concept: return elements starting at position `offset`, taking `limit` items.
 
 ```text
 GET /products?offset=60&limit=20
 ```
 
-Ưu điểm là dễ triển khai nút “đến trang N” ở những hệ có hỗ trợ offset. Nhược điểm là khi offset lớn, database có thể phải duyệt/bỏ qua nhiều kết quả; khi dữ liệu mới chèn hoặc xóa giữa hai lượt đọc, người dùng có thể gặp phần tử trùng hoặc bị bỏ qua.
+Its advantage is easy implementation of "jump to page N" controls in systems supporting offset. Its drawback is that at large offsets, the database may have to scan/skip many results; when items are inserted or deleted between reads, users can encounter duplicates or skipped items.
 
-### 5.2. Keyset/cursor pagination
+### 5.2. Keyset/Cursor Pagination
 
-Cách hiểu: trang tiếp theo bắt đầu **sau** bản ghi cuối của trang trước, dựa trên thứ tự đã xác định.
+Concept: the next page starts **after** the last record of the previous page, based on a deterministic sort order.
 
 ```text
 GET /orders?limit=20
 GET /orders?limit=20&cursor=<opaque-token>
 ```
 
-Ví dụ sắp xếp giảm dần theo `createdAt`, khi bằng nhau dùng `orderId`:
+Example sorting descending by `createdAt`, breaking ties with `orderId`:
 
 ```text
 ORDER BY createdAt DESC, orderId DESC
-Trang sau: createdAt < lastCreatedAt
+Next page: createdAt < lastCreatedAt
           OR (createdAt = lastCreatedAt AND orderId < lastOrderId)
 ```
 
-Cursor phải lưu đủ cặp giá trị này. Nếu chỉ lưu thời gian tạo, các đơn hàng có cùng timestamp có thể bị lặp hoặc bị mất. Cursor là token do server tạo; cần gắn với điều kiện lọc, tenant/người dùng và chiều sắp xếp, kiểm tra chữ ký hoặc xác thực thích hợp và có thể đặt thời hạn dùng. Không tin dữ liệu cursor do client tự sửa.
+The cursor must store this full pair of values. Storing only the creation timestamp allows orders with identical timestamps to be duplicated or missed. A cursor is a server-generated token; bind it to the filter conditions, tenant/user, and sort direction, validate with appropriate signatures or verification, and optionally expire it. Never trust client-modified cursor data.
 
-Keyset hữu ích cho feed hoặc lịch sử lớn, nhưng cần khóa sắp xếp ổn định và hỗ trợ index/truy vấn phù hợp. Nó cũng không tự bảo đảm ảnh chụp dữ liệu nhất quán nếu tập dữ liệu đang thay đổi: các bản ghi bị cập nhật khóa sắp xếp vẫn có thể dịch chuyển giữa các trang.
+Keyset pagination works well for large feeds or histories, but requires a stable sort key and supporting index/query path. It also does not automatically guarantee a consistent snapshot if the dataset is mutating: records whose sort key is updated can still shift across pages.
 
-### 5.3. Số phần tử thực sự gửi
+### 5.3. Actual Element Count Sent
 
-Một kỹ thuật đơn giản để xác định `hasNext` là đọc `pageSize + 1` phần tử, trả tối đa `pageSize`, và dùng phần tử dư làm tín hiệu còn trang tiếp theo. Không nên truy vấn `COUNT(*)` trên mọi request chỉ để hiển thị tổng số trang nếu việc đếm tốn kém hoặc không thật sự cần.
+A simple technique to determine `hasNext` is to read `pageSize + 1` elements, return at most `pageSize`, and use the extra element as the signal that another page exists. Avoid running `COUNT(*)` on every request just to show total pages if counting is expensive or unnecessary.
 
-Nếu API cần “tổng số kết quả”, hãy đo riêng chi phí của việc đếm; cân nhắc số liệu ước lượng, cache hoặc tác vụ tổng hợp, đồng thời ghi rõ mức độ chính xác.
+If the API requires a "total results" count, measure the counting cost separately; consider approximate counts, caching, or background aggregation jobs, and document the precision level.
 
-## 6. MongoDB: projection ở cấp document
+## 6. MongoDB: Document-Level Projection
 
-Trong MongoDB, áp dụng `find(filter).projection(...).sort(...).limit(...)` để giới hạn cả trường lẫn số document. Ví dụ với **MongoDB Java Sync Driver** (minh họa, các biến `collection`, `customerId`, `afterCreatedAt`, `afterId` đã được khởi tạo):
+In MongoDB, use `find(filter).projection(...).sort(...).limit(...)` to bound both fields and document count. Example with **MongoDB Java Sync Driver** (illustrative; `collection`, `customerId`, `afterCreatedAt`, `afterId` are already initialized):
 
 ```java
 import static com.mongodb.client.model.Filters.*;
@@ -151,7 +151,7 @@ import java.util.List;
 import org.bson.Document;
 import org.bson.types.ObjectId;
 
-int pageSize = 20; // Đã được server kiểm tra giới hạn
+int pageSize = 20; // Already validated and capped by the server
 var filter = eq("customerId", customerId);
 
 if (afterCreatedAt != null && afterId != null) {
@@ -173,48 +173,48 @@ List<Document> rows = collection.find(filter)
 
 boolean hasNext = rows.size() > pageSize;
 List<Document> page = rows.subList(0, Math.min(rows.size(), pageSize));
-// Tạo cursor từ createdAt + _id của phần tử cuối trong page.
+// Build cursor from createdAt + _id of the last element in page.
 ```
 
-Ở đây, `batchSize` là gợi ý số document driver nhận trong một lượt, còn `limit` mới giới hạn số document tối đa được truy vấn. Nên triển khai DTO thay cho việc trả `Document` trực tiếp qua HTTP.
+Here, `batchSize` is a hint for how many documents the driver fetches per round trip, while `limit` caps the maximum documents returned by the query. Map into a DTO instead of returning `Document` directly over HTTP.
 
-Cần lưu ý:
+Things to keep in mind:
 
-- MongoDB mặc định bao gồm `_id` trong inclusion projection, trừ khi loại `_id` một cách tường minh. Ví dụ giữ `_id` để sắp xếp và tạo cursor.
-- Với trường lồng nhau, có thể dùng `include("customer.name", "customer.avatarUrl")` thay vì lấy toàn bộ `customer`.
-- Index phù hợp cho ví dụ là một hướng thử nghiệm: `{ customerId: 1, createdAt: -1, _id: -1 }`. Dùng `explain("executionStats")` để kiểm tra kế hoạch thật; projection nhỏ không khắc phục được filter quét quá nhiều document.
-- *Covered query* có thể tránh đọc document đầy đủ nếu filter, sort và trường cần trả đều được index đáp ứng. Việc trả `_id` mặc định cũng ảnh hưởng đến khả năng này khi `_id` không nằm trong index.
-- Tránh `skip` rất lớn cho các trang sâu. Nếu sort theo nhiều trường, bảo đảm có khóa phụ duy nhất và điều kiện cursor tương ứng.
-- Với document chứa mảng cực lớn, xem xét mô hình tách collection hoặc endpoint riêng; chỉ giảm `limit` chưa xử lý hết nguyên nhân.
+- MongoDB includes `_id` by default in inclusion projections unless explicitly excluded. The example keeps `_id` for sorting and cursor construction.
+- For nested fields, use `include("customer.name", "customer.avatarUrl")` rather than fetching all of `customer`.
+- A candidate index for this example to test is `{ customerId: 1, createdAt: -1, _id: -1 }`. Use `explain("executionStats")` to inspect the actual plan; a small projection cannot fix a filter scanning too many documents.
+- A *covered query* can avoid reading full documents if the filter, sort, and returned fields are all satisfied by the index. Returning `_id` by default affects this if `_id` is not in the index.
+- Avoid very large `skip` values for deep pages. When sorting on multiple fields, ensure a unique tie-breaker key and matching cursor condition.
+- For documents with huge arrays, consider splitting into a separate collection or endpoint; lowering `limit` alone does not address the root cause.
 
-## 7. Redis: lựa chọn trường bắt đầu từ kiểu dữ liệu và cấu trúc key
+## 7. Redis: Field Selection Starts with Data Type and Key Structure
 
-Redis không có một cú pháp projection thống nhất cho mọi cấu trúc dữ liệu. Hiệu quả phụ thuộc kiểu key:
+Redis has no single unified projection syntax across all data structures. Efficiency depends on the key type:
 
-| Kiểu dữ liệu | Cách đọc | Lưu ý |
+| Data type | Read pattern | Notes |
 |---|---|---|
-| String chứa JSON | `GET key` | Thường lấy toàn bộ chuỗi; muốn đọc vài thuộc tính phải cân nhắc mô hình khác |
-| Hash | `HMGET key field1 field2` | Chỉ lấy những hash field cần thiết |
-| Hash | `HGETALL key` | Trả toàn bộ hash, không thích hợp cho tóm tắt khi hash lớn |
-| Sorted set | `ZRANGE`/`ZREVRANGE` theo khoảng | Giới hạn số ID đọc cho danh sách, sau đó tải tóm tắt |
-| RedisJSON (nếu có module) | `JSON.GET` với path | Lấy một số nhánh JSON; phụ thuộc module và cú pháp path |
+| String holding JSON | `GET key` | Usually fetches the entire string; reading only a few attributes requires reconsidering the data model |
+| Hash | `HMGET key field1 field2` | Fetches only the required hash fields |
+| Hash | `HGETALL key` | Returns the entire hash; unsuitable for summaries when the hash is wide |
+| Sorted set | `ZRANGE`/`ZREVRANGE` by range | Bounds the number of IDs read for a list, then loads summaries |
+| RedisJSON (if module installed) | `JSON.GET` with path | Fetches specific JSON branches; depends on module and path syntax |
 
-Ví dụ đơn giản với **Jedis** và một Redis hash:
+Simple example with **Jedis** and a Redis hash:
 
 ```java
-// Hash: user:42 có nhiều field, nhưng danh sách chỉ cần hai field.
+// Hash: user:42 has many fields, but the list only needs two fields.
 List<String> values = jedis.hmget("user:42", "displayName", "avatarUrl");
 String displayName = values.get(0);
 String avatarUrl = values.get(1);
 ```
 
-Khi cần lấy 20 người dùng, tránh gọi tuần tự 20 lần qua mạng nếu latency đáng kể. Có thể dùng pipeline/batching để giảm round-trip, đồng thời giới hạn số key trên một batch. **Pipelining không làm giảm số byte của kết quả**; vẫn phải chọn đúng field.
+When fetching 20 users, avoid 20 sequential network calls if latency matters. Use pipelining/batching to reduce round trips while bounding keys per batch. **Pipelining does not reduce total result bytes**; you must still select only the needed fields.
 
-Redis `SCAN`/`HSCAN` dùng cursor để duyệt tập key/hash theo đợt; thứ tự và số phần tử từng lượt không tương đương phân trang ổn định cho giao diện người dùng. Nếu cần feed có thứ tự, hãy dùng cấu trúc dữ liệu và khóa sắp xếp phù hợp; tránh coi SCAN cursor là trang 1, 2, 3.
+Redis `SCAN`/`HSCAN` use a cursor to iterate over keys/hashes in chunks; their order and per-call element count do not provide stable UI pagination. For ordered feeds, use appropriate data structures and sort keys; avoid treating a SCAN cursor as pages 1, 2, 3.
 
-## 8. Cassandra: chỉ chọn cột cần và hiểu paging state
+## 8. Cassandra: Select Only Needed Columns and Understand Paging State
 
-Trong Cassandra, câu `SELECT *` khiến driver nhận các cột không cần cho màn hình. Chỉ định rõ cột:
+In Cassandra, `SELECT *` causes the driver to receive columns unused by the screen. Explicitly list columns:
 
 ```sql
 SELECT order_id, created_at, status, total_amount
@@ -222,7 +222,7 @@ FROM orders_by_customer
 WHERE customer_id = ?;
 ```
 
-Ví dụ **DataStax Java Driver 4**:
+Example with **DataStax Java Driver 4**:
 
 ```java
 SimpleStatement stmt = SimpleStatement.builder(
@@ -233,22 +233,22 @@ SimpleStatement stmt = SimpleStatement.builder(
     .build();
 
 ResultSet result = session.execute(stmt);
-// Chỉ tiêu thụ số phần tử mà ứng dụng thực sự cần cho một lượt.
+// Consume only the elements the application actually needs for this turn.
 ```
 
-Đây là **fetch size của driver**, không tự động bảo đảm HTTP response chỉ có 50 phần tử. Nếu duyệt `ResultSet` cho đến hết, driver có thể tiếp tục tải nhiều trang. Để thiết kế API phân trang, cần kiểm soát mức tiêu thụ kết quả và quản lý **paging state** của driver theo hợp đồng API.
+This is the **driver's fetch size**; it does not automatically guarantee the HTTP response has only 50 elements. If you iterate `ResultSet` to completion, the driver can keep loading additional pages. To build paginated APIs, control result consumption and manage the driver's **paging state** according to your API contract.
 
-Cassandra có các đặc điểm khác MongoDB:
+Cassandra differs from MongoDB in key ways:
 
-- Tối ưu dựa trên **partition key** và **clustering columns**; hãy thiết kế bảng theo truy vấn, tránh dựa vào quét/filter tùy ý.
-- Không xem `LIMIT n` và `setPageSize(n)` là một: `LIMIT` đặt số dòng tối đa của truy vấn, trong khi page size quản lý lượng dữ liệu fetch từng đợt.
-- Paging state là token tiếp tục truy vấn, phải coi là **opaque**, gắn đúng câu truy vấn/tham số/tenant, và không để người dùng tự sửa. Nó không là ảnh chụp dữ liệu bất biến.
-- Page size tính theo số dòng mong muốn, nhưng lượng byte và bộ nhớ thực tế có thể khác đáng kể vì các cột lớn.
-- Chọn ít cột giúp giảm dữ liệu trả về, nhưng không thay thế việc xử lý **partition quá lớn**, **tombstone nhiều** hoặc truy vấn sai partition key.
+- Optimization revolves around **partition key** and **clustering columns**; design tables for queries rather than relying on arbitrary scans/filters.
+- Do not confuse `LIMIT n` with `setPageSize(n)`: `LIMIT` caps total rows returned by the query, whereas page size controls rows fetched per round trip.
+- Paging state is a query continuation token that must be treated as **opaque**, bound to the exact query/parameters/tenant, and protected against user tampering. It is not an immutable snapshot.
+- Page size counts desired rows, but actual bytes and memory can vary widely due to large columns.
+- Selecting fewer columns reduces returned payload, but does not replace fixing **oversized partitions**, **high tombstone counts**, or wrong partition keys.
 
-## 9. Neo4j: chỉ trả về thuộc tính cần dùng, giới hạn số hàng
+## 9. Neo4j: Return Only Needed Properties, Bound Row Count
 
-Trả nguyên một node hay path khi UI chỉ dùng ba thuộc tính có thể làm phản hồi phình to. Dùng `RETURN` với thuộc tính tường minh:
+Returning an entire node or path when the UI only uses three properties can bloat the response. Use explicit property expressions in `RETURN`:
 
 ```cypher
 MATCH (p:Product {category: $category})
@@ -260,7 +260,7 @@ ORDER BY updatedAt DESC, id DESC
 LIMIT $limit
 ```
 
-Để duyệt trang tiếp theo theo thứ tự giảm dần, thêm điều kiện keyset dựa trên `updatedAt` và `id`, rồi dùng cùng thứ tự `ORDER BY`:
+To fetch the next page in descending order, add a keyset condition on `updatedAt` and `id`, keeping the same `ORDER BY`:
 
 ```cypher
 MATCH (p:Product {category: $category})
@@ -272,24 +272,24 @@ ORDER BY updatedAt DESC, id DESC
 LIMIT $limit
 ```
 
-Khi chưa có cursor, dùng truy vấn đầu tiên; tránh đưa giá trị null vào điều kiện so sánh. Nên thử index kết hợp theo điều kiện tìm kiếm/sắp xếp và kiểm chứng bằng `EXPLAIN`/`PROFILE`.
+When no cursor is present, run the first query; avoid passing null values into comparison predicates. Test composite indexes matching search/sort predicates and verify with `EXPLAIN`/`PROFILE`.
 
-`LIMIT` giảm số hàng được trả ở cuối pipeline, nhưng không bảo đảm mọi phép mở rộng đồ thị trước đó đều rẻ. Một `MATCH` nhiều bước có thể sinh lượng kết quả trung gian rất lớn; cần hạn chế độ sâu, độ rộng traversal, hướng quan hệ và điểm bắt đầu. Tránh lấy toàn bộ node/relationship hoặc danh sách path dài khi chỉ cần bảng tóm tắt.
+`LIMIT` reduces rows returned at the end of the pipeline, but does not guarantee every preceding graph expansion is cheap. A multi-hop `MATCH` can generate a huge intermediate result set; constrain traversal depth, breadth, relationship direction, and start nodes. Avoid returning entire nodes/relationships or long paths when only a summary table is needed.
 
-## 10. Cân đối projection với số lượt truy vấn
+## 10. Balancing Projection Against Query Round Trips
 
-Có hai cực đoan đều kém hiệu quả:
+Two extremes are both inefficient:
 
-- **Lấy dư**: mỗi hàng chứa 100 trường, trong đó 90 trường không dùng.
-- **Lấy quá thiếu**: mỗi hàng chỉ có ID; sau đó Java gọi thêm một truy vấn để lấy tên và trạng thái của từng hàng.
+- **Over-fetching**: every row has 100 fields, 90 of which go unused.
+- **Under-fetching**: every row has only an ID; Java then issues an extra query to fetch name and status for each row.
 
-Giả sử cần trả 30 đơn hàng và tên khách hàng. Nếu tên đã được lưu như dữ liệu tóm tắt ở mô hình đọc, một truy vấn có projection gọn có thể đủ. Nếu tên nằm ở bộ dữ liệu khác, nên đánh giá batch lookup, dữ liệu denormalized phù hợp đặc tính nhất quán, hoặc đổi hợp đồng response. Không tự động mở thêm 30 kết nối/truy vấn riêng lẻ.
+Suppose you need 30 orders along with customer names. If customer name is already stored as summary data in the read model, a single query with a lean projection may suffice. If the name lives in another dataset, evaluate batch lookup, denormalized data suited to consistency requirements, or changing the response contract. Do not automatically issue 30 separate connections/queries.
 
-Mô hình **CQRS/read model** cũng có thể hữu ích cho danh sách truy cập thường xuyên: lưu đúng các trường phục vụ truy vấn đọc, cập nhật bằng cơ chế đồng bộ có kiểm soát. Đánh đổi là chi phí ghi, trùng lặp dữ liệu và độ trễ đồng bộ.
+A **CQRS/read model** pattern can also help for frequently accessed lists: store the exact fields needed for reads and update them via controlled synchronization. The trade-offs are write cost, data duplication, and sync lag.
 
-## 11. Thiết kế API và Java DTO
+## 11. API Design and Java DTOs
 
-Tách rõ input đã kiểm tra, truy vấn có projection và DTO đầu ra:
+Separate validated inputs, projected queries, and output DTOs:
 
 ```java
 record OrderSummaryDto(
@@ -308,78 +308,78 @@ record PageResponse<T>(
 int normalizePageSize(Integer requested) {
     int size = requested == null ? 20 : requested;
     if (size < 1) {
-        throw new IllegalArgumentException("limit phải lớn hơn 0");
+        throw new IllegalArgumentException("limit must be greater than 0");
     }
     return Math.min(size, 100);
 }
 ```
 
-Ở tầng repository, chỉ truy vấn đúng trường phục vụ `OrderSummaryDto` và khóa cursor. Ở tầng service, ánh xạ từng record rồi trả `PageResponse`. Tầng HTTP không serialize trực tiếp entity/database document để tránh vô tình lộ field nội bộ khi schema thay đổi.
+In the repository layer, query only the fields needed for `OrderSummaryDto` and cursor keys. In the service layer, map each record and return `PageResponse`. The HTTP layer must not serialize database entities/documents directly, avoiding accidental exposure of internal fields when schemas evolve.
 
-Nếu frontend dùng infinite scroll, mỗi lần kéo chỉ lấy trang tiếp theo; hủy request không còn cần thiết và ngăn nhiều request trùng. Nếu endpoint dùng cho export hàng triệu bản ghi, nên tách thành luồng xử lý theo batch/backpressure hoặc job export, không nới vô hạn `limit` của API tương tác.
+If the frontend uses infinite scroll, fetch only the next page per scroll; cancel obsolete requests and prevent duplicate concurrent requests. If an endpoint exports millions of records, split it into a batched/backpressured streaming flow or export job rather than endlessly raising `limit` on an interactive API.
 
-## 12. Đo lường và kiểm chứng trước khi kết luận tối ưu
+## 12. Measure and Verify Before Declaring Optimization Complete
 
-Nên đo cùng một tập dữ liệu và các mức tải có thể so sánh. Một lần tối ưu phải cải thiện chỉ số có liên quan, chứ không chỉ làm câu truy vấn trông ngắn hơn.
+Measure against the same dataset and comparable load levels. An optimization must improve relevant metrics, not just make the query look shorter.
 
-| Chỉ số | Vì sao cần đo |
+| Metric | Why measure it |
 |---|---|
-| Query p50/p95/p99 | Phát hiện tăng độ trễ ở các truy vấn đuôi |
-| Response bytes (thô/nén) | Xác nhận projection thực sự giảm dữ liệu |
-| Số records/fields trả về | Phát hiện fetch dư hoặc lấy thiếu |
-| Database execution plan | Kiểm tra scan, sort, index usage, rows examined |
-| Network round-trips | Phát hiện N+1 hoặc paging quá nhỏ |
-| Heap, allocation, GC của JVM | Phát hiện chi phí giải mã và giữ danh sách lớn |
-| Throughput và error/timeout | Kiểm tra hiệu quả dưới tải đồng thời |
+| Query p50/p95/p99 | Detects tail latency increases |
+| Response bytes (raw/compressed) | Confirms projection actually shrinks payload |
+| Records/fields returned | Detects over-fetching or under-fetching |
+| Database execution plan | Checks scans, sorts, index usage, rows examined |
+| Network round-trips | Detects N+1 queries or overly small paging |
+| JVM heap, allocation, GC | Detects decoding costs and holding large lists |
+| Throughput and errors/timeouts | Verifies effectiveness under concurrent load |
 
-Gợi ý công cụ: MongoDB `explain("executionStats")` và profiler; Redis `SLOWLOG` cùng metrics mạng; Cassandra tracing/driver metrics ở môi trường thích hợp; Neo4j `EXPLAIN`/`PROFILE`. Lưu ý `PROFILE` hoặc tracing có thể tạo overhead, vì vậy dùng có chọn lọc.
+Tooling hints: MongoDB `explain("executionStats")` and profiler; Redis `SLOWLOG` plus network metrics; Cassandra tracing/driver metrics in appropriate environments; Neo4j `EXPLAIN`/`PROFILE`. Note that `PROFILE` or tracing can add overhead, so use them selectively.
 
-### Kịch bản benchmark
+### Benchmark Scenario
 
-Giả định 100.000 đơn hàng, mỗi đơn có metadata khoảng 1 KiB và mảng `lineItems` khoảng 7 KiB. So sánh:
+Assume 100,000 orders, each with ~1 KiB metadata and a ~7 KiB `lineItems` array. Compare:
 
-| Phương án | Projection | Số dòng/trang | Mục đích |
+| Option | Projection | Rows/page | Purpose |
 |---|---|---:|---|
-| A | Tất cả trường | 100 | Baseline |
-| B | Trường danh sách (≈1 KiB) | 100 | Tách tác động projection |
-| C | Trường danh sách (≈1 KiB) | 20 | Tách tác động page size |
-| D | Trường danh sách + keyset | 20 | Đo trang sâu, kiểm tra sort/index |
+| A | All fields | 100 | Baseline |
+| B | List fields (≈1 KiB) | 100 | Isolate projection impact |
+| C | List fields (≈1 KiB) | 20 | Isolate page size impact |
+| D | List fields + keyset | 20 | Measure deep pages, inspect sort/index |
 
-Với mỗi phương án, thu thập p95 latency, byte mỗi response, CPU database, heap và số vòng truy vấn; chạy cả trang đầu và trang sâu. Đảm bảo filter, index, dữ liệu, concurrency và warm-up tương đương. Không suy ra tốc độ chỉ từ tỉ lệ byte; kiểm chứng bằng số đo.
+For each option, collect p95 latency, bytes per response, database CPU, heap, and query round trips; run both first page and deep pages. Ensure filters, indexes, data, concurrency, and warm-up match. Do not infer speedup from byte ratios alone; verify with measurements.
 
-## 13. Những lỗi thường gặp và cách sửa
+## 13. Common Mistakes and How to Fix Them
 
-| Lỗi | Hậu quả | Hướng sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| `find()` lấy cả document rồi lọc ở Java | Tốn mạng, bộ nhớ và thời gian giải mã | Projection ngay trong truy vấn |
-| `SELECT *` cho danh sách Cassandra | Trả cột lớn không dùng | Liệt kê cột cụ thể |
-| `HGETALL` cho một hash rất rộng | Tải toàn bộ field | Dùng `HMGET` hoặc đổi cấu trúc key |
-| `RETURN n`/đường đi đầy đủ trong Neo4j | Payload lớn, nhiều object trung gian | `RETURN` các thuộc tính cần thiết |
-| Page size lớn theo ý client | Timeout, tăng GC và memory peak | Mặc định và chặn ngưỡng trên server |
-| Đọc hết cursor rồi `subList()` | Database và driver vẫn tải quá nhiều | Giới hạn tại database và kiểm soát fetch |
-| Sắp xếp chỉ theo timestamp không duy nhất | Trùng/mất bản ghi giữa trang | Thêm khóa phụ duy nhất vào sort và cursor |
-| Dùng offset rất sâu | Duyệt bỏ nhiều bản ghi, nhạy với thay đổi | Keyset/paging state phù hợp hệ lưu trữ |
-| Projection quá ít gây N+1 | Tăng round-trip | Batch lookup hoặc read model |
-| Chỉ nhìn kích thước JSON | Bỏ sót thời gian scan/sort và cost nội bộ | Đo execution plan lẫn API metrics |
+| `find()` fetches full documents and filters in Java | Wastes network, memory, and decode time | Apply projection inside the query |
+| `SELECT *` for Cassandra lists | Returns unused large columns | List specific columns |
+| `HGETALL` on a very wide hash | Loads every field | Use `HMGET` or change key design |
+| `RETURN n`/full paths in Neo4j | Large payloads, many intermediate objects | `RETURN` only needed properties |
+| Arbitrary client-supplied large page sizes | Timeouts, higher GC and memory peaks | Default and enforce server-side upper cap |
+| Reading entire cursor then calling `subList()` | Database and driver still transfer too much | Bound at the database and control fetching |
+| Sorting only by non-unique timestamps | Duplicate/missing records between pages | Add a unique secondary key to sort and cursor |
+| Using very deep offsets | Scans/skips many records, sensitive to mutations | Use keyset/paging state suited to the store |
+| Over-aggressive projection causing N+1 | Increases round trips | Use batch lookup or a read model |
+| Looking only at JSON size | Misses scan/sort time and internal cost | Measure both execution plans and API metrics |
 
-## 14. Bài thực hành
+## 14. Hands-On Exercise
 
-**Bối cảnh:** Một endpoint `GET /orders` dùng MongoDB, trả 200 đơn hàng. Mỗi document gồm `_id`, `customerId`, `createdAt`, `status`, `totalAmount`, `lineItems` và `auditTrail`. Giao diện chỉ hiển thị ngày tạo, trạng thái và tổng tiền; người dùng có thể cuộn để xem tiếp.
+**Context:** A `GET /orders` endpoint using MongoDB returns 200 orders. Each document contains `_id`, `customerId`, `createdAt`, `status`, `totalAmount`, `lineItems`, and `auditTrail`. The UI displays only creation date, status, and total amount; users can scroll to load more.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Đề xuất `OrderSummaryDto` và projection ở database. Giải thích vì sao cần giữ `_id` và `createdAt` để phân trang dù không hiển thị `_id`.
-2. Thiết kế giới hạn trang mặc định 20, tối đa 100 và lấy `pageSize + 1` để tính `hasNext`.
-3. Viết điều kiện lấy trang tiếp theo khi sắp xếp `createdAt DESC, _id DESC`, bao gồm trường hợp nhiều đơn cùng timestamp.
-4. Đề xuất index phục vụ filter `customerId` và thứ tự trên; kiểm tra bằng execution stats.
-5. So sánh p95 latency, response bytes và JVM allocation giữa truy vấn cũ và mới.
+1. Propose `OrderSummaryDto` and the database projection. Explain why `_id` and `createdAt` must be retained for pagination even if `_id` is not displayed.
+2. Design a default page limit of 20, maximum 100, and fetch `pageSize + 1` to compute `hasNext`.
+3. Write the next-page condition when sorting by `createdAt DESC, _id DESC`, including the case where multiple orders share the same timestamp.
+4. Propose an index supporting the `customerId` filter and the sort order above; verify via execution stats.
+5. Compare p95 latency, response bytes, and JVM allocation between the old and new queries.
 
-**Tiêu chí hoàn thành:** Trang đầu và các trang tiếp theo không vượt quá giới hạn, payload không còn `lineItems`/`auditTrail`, không phát sinh N+1 queries; kết quả được đo với dữ liệu đủ lớn. Khi có ghi đồng thời, mô tả rõ tính nhất quán mong muốn và kiểm tra trường hợp phần tử bị cập nhật/xóa giữa hai lần lấy trang.
+**Completion criteria:** First and subsequent pages do not exceed limits, payloads no longer contain `lineItems`/`auditTrail`, no N+1 queries are introduced, and results are measured on a sufficiently large dataset. Under concurrent writes, explicitly state the desired consistency and test cases where items are updated or deleted between page fetches.
 
-## 15. Ghi nhớ khi áp dụng
+## 15. Takeaways for Practice
 
-- Bắt đầu từ **các trường cần hiển thị**, xác định DTO rồi mới viết truy vấn lấy đúng trường.
-- Cân đối **số bản ghi × số byte mỗi bản ghi**, không chỉ đếm số field.
-- Dùng phân trang ở nguồn dữ liệu, thứ tự xác định và cursor/paging state phù hợp từng hệ NoSQL.
-- Chặn page size, tránh N+1, và xem xét index cùng data model khi tối ưu.
-- Đo cả độ trễ truy vấn, payload, round-trip và chi phí JVM; chọn cấu hình dựa trên thử nghiệm của chính ứng dụng.
+- Start from the **fields that need to be displayed**, define the DTO, and only then write the query fetching those exact fields.
+- Balance **record count × bytes per record**, rather than counting fields alone.
+- Paginate at the data source with deterministic ordering and a cursor/paging state suited to each NoSQL system.
+- Cap page sizes, avoid N+1, and consider indexes alongside the data model when optimizing.
+- Measure query latency, payload size, round trips, and JVM cost; choose configurations based on benchmarks of your own application.

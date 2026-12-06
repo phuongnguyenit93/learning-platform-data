@@ -1,39 +1,39 @@
-# Xuất bản gói Python bằng twine và xác thực phù hợp
+# Publishing Python Packages with Twine and Proper Authentication
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chuỗi build và phát hành, một package Python cần đi từ source code thành distribution có thể cài đặt, được kiểm tra, upload tới nơi lưu trữ có kiểm soát và xác minh lại bằng một tài khoản tiêu thụ độc lập. **Twine** là công cụ chuẩn trong hệ sinh thái Python Packaging để upload source distribution và wheel lên package index. Với Sonatype Nexus Repository, đích upload là **PyPI hosted repository**.
+In the build and release pipeline, a Python package must move from source code into an installable distribution, be verified, uploaded to a controlled store, and verified again using an independent consumer account. **Twine** is the standard tool in the Python Packaging ecosystem for uploading source distributions and wheels to a package index. With Sonatype Nexus Repository, the upload target is a **PyPI hosted repository**.
 
-Bài thuộc chương **Python và NuGet** của module vận hành Nexus Repository. Trọng tâm là xuất bản Python package bằng Twine, xác thực an toàn và xác minh sau upload.
+This lesson belongs to the **Python and NuGet** chapter of the Nexus Repository operations module. It focuses on publishing Python packages with Twine, secure authentication, and post-upload verification.
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Phân biệt source distribution (sdist) với wheel (.whl) và hiểu vì sao thường phát hành cả hai.
-- Tạo package bằng pyproject.toml, build vào dist/, kiểm tra metadata/nội dung trước khi upload.
-- Phân biệt URL **Twine upload** trên PyPI hosted với URL **pip Simple API** dùng để cài từ Nexus.
-- Cấu hình .pypirc, biến môi trường TWINE_*, Nexus user token và CA/TLS phù hợp.
-- Upload có chủ đích vào hosted repository bằng quyền publish giới hạn.
-- Xác minh artifact đã tồn tại, tải được qua endpoint đọc, metadata/filename/version hợp lệ và package cài được.
-- Xử lý 401/403/404/409, version bị trùng, lỗi metadata, TLS và sai endpoint.
-- Đưa build, kiểm tra, publish và read-back vào pipeline CI/CD có lưu bằng chứng.
+- Distinguish a source distribution (sdist) from a wheel (`.whl`) and understand why both are typically released.
+- Create a package using `pyproject.toml`, build into `dist/`, and inspect metadata/contents before uploading.
+- Distinguish the **Twine upload** URL on PyPI hosted from the **pip Simple API** URL used to install from Nexus.
+- Configure `.pypirc`, `TWINE_*` environment variables, Nexus user tokens, and appropriate CA/TLS.
+- Upload intentionally to a hosted repository using scoped publish permissions.
+- Verify that the artifact exists, is downloadable via the read endpoint, has valid metadata/filename/version, and installs cleanly.
+- Troubleshoot 401/403/404/409, duplicate versions, metadata errors, TLS issues, and wrong endpoints.
+- Integrate build, verification, publish, and read-back into a CI/CD pipeline with retained evidence.
 
-> **Phạm vi:** Python Packaging hiện đại, build, Twine 7.x và Nexus Repository 3.x. URL, tên repository, package và version trong bài là ví dụ giả định. UI, khả năng user token và hỗ trợ PEP phụ thuộc phiên bản Nexus/edition; kiểm tra instance và tài liệu đúng version trước production. SPECIAL_NOTE được truyền rỗng.
+> **Scope:** Modern Python Packaging, `build`, Twine 7.x, and Nexus Repository 3.x. URLs, repository names, packages, and versions in this lesson are illustrative examples. UI, user token capabilities, and PEP support depend on the Nexus version/edition; verify the actual instance and version-specific documentation before production use. SPECIAL_NOTE is passed empty.
 
-## 1. Vai trò của build frontend, distribution và Twine
+## 1. Roles of the Build Frontend, Distribution, and Twine
 
-Một dự án Python thường có source code và metadata build trong pyproject.toml. Build frontend tạo ra một hoặc nhiều **distribution artifact**:
+A Python project typically has source code and build metadata in `pyproject.toml`. The build frontend produces one or more **distribution artifacts**:
 
-- **Source distribution (sdist)**: thường là file .tar.gz, chứa source và dữ liệu cần để build package.
-- **Wheel**: file .whl, định dạng cài đặt để pip cài trực tiếp; wheel có thể phụ thuộc Python version, ABI và platform nếu có binary extension.
+- **Source distribution (sdist)**: typically a `.tar.gz` file containing source code and data needed to build the package.
+- **Wheel**: a `.whl` file, an installable format for pip to install directly; wheels may depend on Python version, ABI, and platform if they contain binary extensions.
 
-Twine nhận artifact đã build và upload lên package index. Twine không thay thế build backend, không tự quyết định version, không kiểm thử logic ứng dụng và cũng không đảm bảo package an toàn. Quy trình nên tách:
+Twine takes built artifacts and uploads them to a package index. Twine does not replace the build backend, does not decide versions automatically, does not test application logic, and does not guarantee package security. The workflow should be separated:
 
-1. **Build**: tạo sdist/wheel từ source commit đã pin.
-2. **Inspect**: kiểm tra file, metadata, version, dependency và nội dung đóng gói.
-3. **Upload**: dùng Twine gửi distribution tới PyPI hosted.
-4. **Read-back**: đọc metadata/file từ Nexus qua endpoint phù hợp.
-5. **Consume**: cài bằng pip từ Nexus group với identity chỉ đọc.
-6. **Record**: lưu version, commit, SHA-256, build ID, role phát hành và kết quả.
+1. **Build**: generate sdist/wheel from a pinned source commit.
+2. **Inspect**: verify files, metadata, version, dependencies, and packaged contents.
+3. **Upload**: use Twine to send distributions to PyPI hosted.
+4. **Read-back**: read metadata/files back from Nexus via the appropriate endpoint.
+5. **Consume**: install with pip from the Nexus group using a read-only identity.
+6. **Record**: store version, commit, SHA-256, build ID, publishing role, and results.
 
 ~~~mermaid
 flowchart LR
@@ -43,69 +43,69 @@ flowchart LR
     Check --> Upload["twine upload"]
     Upload --> Hosted["Nexus PyPI hosted"]
     Hosted --> Read["Nexus PyPI group / Simple API"]
-    Read --> Consumer["pip install bằng read-only identity"]
+    Read --> Consumer["pip install with read-only identity"]
     Consumer --> Verify["Import, test, hash, record"]
 ~~~
 
-**Phân biệt nhiệm vụ:** build backend tạo package; Twine upload distribution; Nexus xác thực, lưu và phân phối; pip tiêu thụ package. Nếu trộn các nhiệm vụ, pipeline khó xác định lỗi nằm ở build, publication hay repository.
+**Separating responsibilities:** the build backend creates the package; Twine uploads distributions; Nexus authenticates, stores, and serves them; pip consumes the package. Mixing responsibilities makes it harder for pipelines to pinpoint whether failures occurred in the build, publication, or repository.
 
-## 2. PyPI repository trong Nexus: hosted, proxy và group
+## 2. PyPI Repositories in Nexus: Hosted, Proxy, and Group
 
-Nexus hỗ trợ proxy package công cộng từ PyPI, lưu package nội bộ trong PyPI hosted và kết hợp qua PyPI group. Group cung cấp một URL đọc chung cho pip hoặc công cụ tương thích. (Sonatype: https://help.sonatype.com/en/pypi-repositories.html)
+Nexus supports proxying public packages from PyPI, storing internal packages in PyPI hosted, and combining them via a PyPI group. A group provides a single read URL for pip or compatible tools. (Sonatype: https://help.sonatype.com/en/pypi-repositories.html)
 
-| Loại repository | Mục đích | Hành vi |
+| Repository Type | Purpose | Behavior |
 |---|---|---|
-| **PyPI hosted** | Lưu package do tổ chức publish | Nhận upload từ Twine; là đích release |
-| **PyPI proxy** | Cache package từ upstream PyPI | Phục vụ package public đã cache hoặc lấy từ upstream |
-| **PyPI group** | Tổng hợp hosted/proxy/group cùng format | Cung cấp một endpoint đọc cho consumer |
+| **PyPI hosted** | Stores packages published by the organization | Receives uploads from Twine; serves as release target |
+| **PyPI proxy** | Caches packages from upstream PyPI | Serves cached public packages or fetches from upstream |
+| **PyPI group** | Aggregates hosted/proxy/group of the same format | Provides a unified read endpoint for consumers |
 
 ~~~mermaid
 flowchart TD
     Publisher["Protected CI: Twine"] -->|"Upload URL"| Hosted["pypi-internal (hosted)"]
     Hosted --> Group["pypi-all (group)"]
-    Proxy["pypi-org-proxy (proxy)"] -->|"Cache từ"| PyPI["pypi.org"]
+    Proxy["pypi-org-proxy (proxy)"] -->|"Cache from"| PyPI["pypi.org"]
     Proxy --> Group
     Pip["Developer / CI consumer"] -->|"Simple API /simple/"| Group
 ~~~
 
-### 2.1. Tạo PyPI hosted repository
+### 2.1. Creating a PyPI Hosted Repository
 
-Trên Nexus One UI, đường dẫn thường là:
+In the Nexus One UI, the typical path is:
 
-1. Mở **Settings → Repositories**.
-2. Chọn **Create Repository**.
-3. Chọn format **PyPI**, type **Hosted**.
-4. Đặt tên, ví dụ pypi-internal.
-5. Chọn Blob Store đã được quản trị phê duyệt.
-6. Thiết lập các trường theo policy/phiên bản và tạo repository.
+1. Open **Settings → Repositories**.
+2. Select **Create Repository**.
+3. Select format **PyPI**, type **Hosted**.
+4. Enter a name, such as `pypi-internal`.
+5. Choose an administrator-approved Blob Store.
+6. Configure fields according to policy/version and create the repository.
 
-Trong Classic UI, recipe thường hiển thị là pypi (hosted). Các trường có thể khác giữa bản Nexus. Tài khoản thực hiện bước này cần quyền quản trị repository; developer publisher không nên có nx-all chỉ để upload. (Sonatype: https://help.sonatype.com/en/create-a-pypi-repository.html)
+In the Classic UI, the recipe typically appears as `pypi (hosted)`. Fields may vary across Nexus versions. The account performing this step requires repository administration rights; developer publishers should not hold `nx-all` merely to upload. (Sonatype: https://help.sonatype.com/en/create-a-pypi-repository.html)
 
-### 2.2. Tạo proxy và group
+### 2.2. Creating Proxy and Group Repositories
 
-Proxy PyPI trỏ tới upstream PyPI theo cấu hình chính thức của Nexus. Group có thể chứa pypi-internal và pypi-org-proxy, theo thứ tự member do quản trị chọn.
+The PyPI proxy points to upstream PyPI per official Nexus configuration. The group can contain `pypi-internal` and `pypi-org-proxy`, ordered as chosen by administrators.
 
-- Dùng **hosted URL** cho Twine upload.
-- Dùng **group URL + /simple** cho pip install/search.
-- Không upload package vào group read endpoint.
-- Không đưa private hosted vào public group mà ai cũng được đọc.
-- Kiểm tra member order, namespace ownership và quyền đọc thực tế để hạn chế package confusion.
+- Use the **hosted URL** for Twine upload.
+- Use the **group URL + /simple** for pip install/search.
+- Do not upload packages to the group read endpoint.
+- Do not place a private hosted repository into a public group readable by everyone.
+- Verify member order, namespace ownership, and actual read permissions to mitigate package confusion.
 
-### 2.3. Hai URL khác nhau, hai nhiệm vụ khác nhau
+### 2.3. Two Different URLs, Two Different Responsibilities
 
-Giả sử Nexus có hostname nexus.example.org:
+Assume Nexus has hostname `nexus.example.org`:
 
-| Công việc | Endpoint minh họa | Công cụ |
+| Task | Example Endpoint | Tool |
 |---|---|---|
-| Upload package vào hosted | https://nexus.example.org/repository/pypi-internal/ | Twine |
-| Cài package từ group | https://nexus.example.org/repository/pypi-all/simple | pip |
-| Xem package qua Simple API | https://nexus.example.org/repository/pypi-all/simple/acme-billing/ | Browser/curl/pip |
+| Upload package to hosted | https://nexus.example.org/repository/pypi-internal/ | Twine |
+| Install package from group | https://nexus.example.org/repository/pypi-all/simple | pip |
+| View package via Simple API | https://nexus.example.org/repository/pypi-all/simple/acme-billing/ | Browser/curl/pip |
 
-Đừng thêm /simple vào URL upload Twine chỉ vì pip dùng hậu tố này. Cũng đừng đưa URL hosted upload làm pip index nếu người dùng cần phân giải package public qua proxy. Đối chiếu endpoint với Nexus repository type và tài liệu instance.
+Do not append `/simple` to the Twine upload URL just because pip uses that suffix. Likewise, do not use the hosted upload URL as the pip index if users need to resolve public packages via proxy. Cross-check endpoints against the Nexus repository type and instance documentation.
 
-## 3. Cấu trúc một Python package có thể phát hành
+## 3. Structure of a Publishable Python Package
 
-Một project theo chuẩn hiện đại có thể có:
+A project following modern standards may have:
 
 ~~~text
 acme-billing/
@@ -120,11 +120,11 @@ acme-billing/
     └── test_invoice.py
 ~~~
 
-Dùng src layout giúp tránh vô tình import package trực tiếp từ thư mục project khi chưa cài distribution. README và LICENSE cần có nội dung phù hợp với metadata/policy.
+Using a `src` layout helps prevent accidentally importing the package directly from the project folder before installing the distribution. `README` and `LICENSE` must have content compliant with metadata and policy.
 
-### 3.1. Ví dụ pyproject.toml
+### 3.1. Example pyproject.toml
 
-Ví dụ dùng setuptools làm build backend:
+Example using `setuptools` as the build backend:
 
 ~~~toml
 [build-system]
@@ -154,21 +154,21 @@ test = [
 where = ["src"]
 ~~~
 
-Các điểm cần review:
+Points to review:
 
-- name là tên distribution hiển thị trên package index; tên import trong Python có thể khác (acme_billing).
-- version phải hợp lệ theo PEP 440.
-- requires-python mô tả Python version tối thiểu/tương thích.
-- dependencies là dependency runtime, cần được resolve khi consumer cài.
-- optional-dependencies tạo extras; không nên đưa công cụ test vào runtime mặc định nếu người dùng không cần.
-- build-system khai báo backend và build requirements; phiên bản backend nên được quản lý để build tái lập.
-- Trường license/classifier và metadata cần khớp policy của PyPI/Nexus và công ty.
+- `name` is the distribution name displayed on the package index; the Python import name may differ (`acme_billing`).
+- `version` must be valid according to PEP 440.
+- `requires-python` describes minimum/compatible Python versions.
+- `dependencies` are runtime dependencies resolved when consumers install.
+- `optional-dependencies` define extras; do not put test tools into default runtime dependencies if users do not need them.
+- `build-system` declares the backend and build requirements; backend versions should be managed for reproducible builds.
+- License/classifier and metadata fields must match PyPI/Nexus and company policies.
 
-Tên distribution trên package index được normalize theo quy tắc PEP 503: chữ hoa/thường và dấu ., _, - có thể quy về cùng một dạng so sánh. Vì vậy hai tên chỉ khác dấu phân cách có thể xung đột. Chọn namespace thuộc quyền sở hữu tổ chức và kiểm tra tên trước release.
+Distribution names on package indexes are normalized per PEP 503 rules: case and sequences of `.`, `_`, `-` can normalize to the same comparison form. Thus two names differing only by separators can collide. Choose an organization-owned namespace and verify the name before release.
 
-### 3.2. Mã package và test
+### 3.2. Package Code and Tests
 
-src/acme_billing/invoice.py:
+`src/acme_billing/invoice.py`:
 
 ~~~python
 def format_invoice(invoice_id: str, amount: int) -> str:
@@ -177,7 +177,7 @@ def format_invoice(invoice_id: str, amount: int) -> str:
     return f"{invoice_id}:{amount}"
 ~~~
 
-src/acme_billing/__init__.py:
+`src/acme_billing/__init__.py`:
 
 ~~~python
 from .invoice import format_invoice
@@ -185,7 +185,7 @@ from .invoice import format_invoice
 __all__ = ["format_invoice"]
 ~~~
 
-tests/test_invoice.py:
+`tests/test_invoice.py`:
 
 ~~~python
 from acme_billing import format_invoice
@@ -195,13 +195,13 @@ def test_format_invoice():
     assert format_invoice("INV-1042", 2500) == "INV-1042:2500"
 ~~~
 
-Test phải chạy trong môi trường dự án theo quy trình CI trước khi tạo artifact. Không coi twine check là unit test: lệnh này tập trung metadata/README của distribution, không chạy logic package.
+Tests must run in the project environment per the CI workflow before creating artifacts. Do not treat `twine check` as a unit test: that command focuses on distribution metadata/README rendering and does not run package logic.
 
-## 4. Build source distribution và wheel
+## 4. Building Source Distributions and Wheels
 
-### 4.1. Chuẩn bị môi trường build
+### 4.1. Preparing the Build Environment
 
-Dùng Python version được pin theo dự án. Tạo virtual environment:
+Use the Python version pinned by the project. Create a virtual environment:
 
 ~~~bash
 python -m venv .venv
@@ -218,16 +218,16 @@ Windows PowerShell:
 python -m pip install --upgrade pip build twine
 ~~~
 
-Trong CI nghiêm ngặt, không cài --upgrade không giới hạn mỗi lần chạy. Pin build, Twine và backend version trong constraints hoặc build image đã kiểm chứng. Ví dụ trên mô tả thao tác ban đầu, không phải chính sách pin hoàn chỉnh.
+In strict CI, do not run unbounded `--upgrade` on every run. Pin `build`, Twine, and backend versions in constraints or a verified build image. The example above shows initial setup, not a complete pinning policy.
 
-### 4.2. Chạy test và tạo distribution
+### 4.2. Running Tests and Building Distributions
 
 ~~~bash
 python -m pytest
 python -m build
 ~~~
 
-Theo mặc định, python -m build thường tạo cả source distribution và wheel vào dist/:
+By default, `python -m build` typically creates both a source distribution and a wheel under `dist/`:
 
 ~~~text
 dist/
@@ -235,9 +235,9 @@ dist/
 └── acme_billing-1.2.0-py3-none-any.whl
 ~~~
 
-Tên file minh họa. Wheel tag py3-none-any phù hợp với wheel pure Python theo tag đó; package có native extension có thể tạo wheel theo Python ABI/OS/architecture khác. Không đổi tên file thủ công để giả vờ thay compatibility.
+Filenames are illustrative. The `py3-none-any` wheel tag suits pure Python wheels matching that tag; packages with native extensions can produce wheels for specific Python ABIs/OSes/architectures. Do not rename files manually to fake compatibility.
 
-### 4.3. Kiểm tra file build
+### 4.3. Inspecting Built Files
 
 ~~~bash
 python -m twine check dist/*
@@ -245,35 +245,35 @@ python -m zipfile -l dist/acme_billing-1.2.0-py3-none-any.whl
 tar -tzf dist/acme_billing-1.2.0.tar.gz
 ~~~
 
-twine check kiểm tra metadata và long description/rendering theo khả năng Twine. Kiểm tra danh sách file để phát hiện:
+`twine check` checks metadata and long description/rendering within Twine's capabilities. Inspect file listings to detect:
 
-- Thiếu package/module cần thiết.
-- Lộ .env, private key, file chứa secret hoặc dữ liệu test.
-- File build/cache không cần thiết trong distribution.
-- README hoặc license bị thiếu.
-- Wheel/sdist không khớp version hoặc tên dự kiến.
+- Missing required packages or modules.
+- Leaked `.env`, private keys, files containing secrets, or test data.
+- Unnecessary build/cache files inside the distribution.
+- Missing README or license files.
+- Wheel/sdist not matching the expected version or name.
 
-Không giải nén artifact chưa tin cậy vào thư mục làm việc có file quan trọng.
+Do not extract untrusted artifacts into a working directory containing important files.
 
-### 4.4. Kiểm tra metadata thực tế
+### 4.4. Inspecting Actual Metadata
 
-Có thể đọc metadata từ wheel:
+You can extract and read metadata from a wheel:
 
 ~~~bash
 python -m zipfile -e dist/acme_billing-1.2.0-py3-none-any.whl ./wheel-inspect
 ~~~
 
-Sau đó xem file *.dist-info/METADATA trong thư mục inspect. Đối chiếu Name, Version, Requires-Python, Requires-Dist, extras và license. Với sdist, kiểm tra danh sách file trước khi giải nén.
+Then inspect `*.dist-info/METADATA` inside the inspect directory. Verify `Name`, `Version`, `Requires-Python`, `Requires-Dist`, extras, and license. For an sdist, inspect the file list before extracting.
 
-**Không sửa thủ công METADATA trong wheel sau khi build.** Nếu metadata sai, sửa pyproject.toml/backend config, build lại từ source và chạy lại test/check.
+**Do not manually edit METADATA inside a wheel after building.** If metadata is wrong, fix `pyproject.toml`/backend config, rebuild from source, and rerun tests and checks.
 
-## 5. Cấu hình Twine để upload lên Nexus hosted
+## 5. Configuring Twine to Upload to Nexus Hosted
 
-### 5.1. Tạo cấu hình .pypirc
+### 5.1. Creating a .pypirc Configuration
 
-Twine đọc cấu hình repository từ .pypirc trong home directory hoặc file chỉ định bởi --config-file. File nên dùng UTF-8. Chuẩn .pypirc khai báo alias trong [distutils] index-servers, rồi khai báo URL và xác thực trong section tương ứng. (PyPA: https://packaging.python.org/en/latest/specifications/pypirc/)
+Twine reads repository settings from `.pypirc` in the home directory or the file specified by `--config-file`. The file should use UTF-8. Standard `.pypirc` declares aliases under `[distutils]` `index-servers`, then defines the URL and authentication in each corresponding section. (PyPA: https://packaging.python.org/en/latest/specifications/pypirc/)
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~ini
 [distutils]
@@ -286,30 +286,30 @@ username = <NEXUS_UPLOAD_USERNAME>
 password = <NEXUS_UPLOAD_TOKEN_OR_PASSWORD>
 ~~~
 
-Đây là **placeholder**, không phải credential thật. Cơ chế Nexus user token có thể dùng token name code và token passcode; cấu hình phải theo phương thức xác thực của Nexus instance. Không tự áp dụng quy ước PyPI.org API token cho Nexus nếu instance không hỗ trợ.
+These are **placeholders**, not real credentials. Nexus user token mechanisms may use a token name code and token passcode; configure according to the authentication method of your Nexus instance. Do not blindly apply PyPI.org API token conventions to Nexus if the instance does not support them.
 
-File .pypirc chứa credential phải được bảo vệ bằng quyền filesystem và không commit vào Git. Trên Unix/macOS:
+`.pypirc` files containing credentials must be protected with filesystem permissions and never committed to Git. On Unix/macOS:
 
 ~~~bash
 chmod 600 ~/.pypirc
 ~~~
 
-Twine hỗ trợ .pypirc; Sonatype mô tả cách cấu hình Twine cho PyPI hosted trong tài liệu chính thức. (https://help.sonatype.com/en/configure-pypi-with-nexus.html)
+Twine supports `.pypirc`; Sonatype describes how to configure Twine for PyPI hosted in its official documentation. (https://help.sonatype.com/en/configure-pypi-with-nexus.html)
 
-### 5.2. Không dùng .netrc cho Twine
+### 5.2. Do Not Use .netrc for Twine
 
-Một số HTTP client như pip có thể đọc credential từ .netrc; **Twine không hỗ trợ .netrc** theo tài liệu Sonatype. Với Twine, dùng .pypirc, command options hoặc environment variables TWINE_*. Đừng giả định pip cài được private package đồng nghĩa Twine upload được bằng cùng .netrc.
+Some HTTP clients such as pip can read credentials from `.netrc`; **Twine does not support `.netrc`** according to Sonatype documentation. For Twine, use `.pypirc`, command options, or `TWINE_*` environment variables. Do not assume that because pip can install private packages using `.netrc`, Twine can upload using the same `.netrc`.
 
-### 5.3. Dùng biến môi trường trong CI
+### 5.3. Using Environment Variables in CI
 
-Twine hỗ trợ:
+Twine supports:
 
-- TWINE_REPOSITORY hoặc TWINE_REPOSITORY_URL
-- TWINE_USERNAME
-- TWINE_PASSWORD
-- TWINE_CERT khi cần CA certificate tùy chỉnh
+- `TWINE_REPOSITORY` or `TWINE_REPOSITORY_URL`
+- `TWINE_USERNAME`
+- `TWINE_PASSWORD`
+- `TWINE_CERT` when a custom CA certificate is needed
 
-Ví dụ shell:
+Shell example:
 
 ~~~bash
 export TWINE_REPOSITORY_URL="https://nexus.example.org/repository/pypi-internal/"
@@ -319,45 +319,45 @@ export TWINE_PASSWORD="$NEXUS_TWINE_PASSWORD"
 python -m twine upload --non-interactive dist/*
 ~~~
 
-Trong CI, NEXUS_TWINE_USERNAME và NEXUS_TWINE_PASSWORD phải đến từ secret store; không echo, không ghi vào artifact, không truyền qua command line nếu nền tảng/log có thể lưu argument. Chỉ job publish được cấp các biến TWINE_*.
+In CI, `NEXUS_TWINE_USERNAME` and `NEXUS_TWINE_PASSWORD` must come from a secret store; do not echo them, write them to artifacts, or pass them on the command line where platform/logs could capture arguments. Only publish jobs should receive `TWINE_*` variables.
 
-Nếu dùng --repository nexus-hosted, alias phải có trong .pypirc. Nếu dùng TWINE_REPOSITORY_URL, có thể bỏ alias, nhưng URL phải là **hosted upload endpoint**. Option dòng lệnh có thể ưu tiên hơn env/config; xác nhận target trước release. (Twine docs: https://twine.readthedocs.io/en/stable/)
+If using `--repository nexus-hosted`, the alias must exist in `.pypirc`. If using `TWINE_REPOSITORY_URL`, the alias can be omitted, but the URL must be the **hosted upload endpoint**. Command-line options may take precedence over env/config; confirm the target before release. (Twine docs: https://twine.readthedocs.io/en/stable/)
 
-### 5.4. Tách quyền read và publish
+### 5.4. Separating Read and Publish Permissions
 
-| Identity | Quyền cần thiết | Không nên có |
+| Identity | Required Permissions | Should Not Have |
 |---|---|---|
-| Developer/PR test | Read package cần để test | Publish release, repository administration |
-| Protected release CI | Upload vào PyPI hosted được chỉ định | nx-all, xóa package ngoài nhiệm vụ |
-| Consumer CI | Read từ PyPI group/hosted được phê duyệt | Upload hoặc delete |
-| Nexus administrator | Quản trị repository/role/blob store | Dùng admin token cho build thông thường |
+| Developer/PR test | Read packages needed for testing | Publish releases, repository administration |
+| Protected release CI | Upload to the designated PyPI hosted repository | `nx-all`, deleting packages outside scope |
+| Consumer CI | Read from approved PyPI group/hosted | Upload or delete |
+| Nexus administrator | Administer repositories/roles/blob stores | Using admin tokens for routine builds |
 
-Publisher chỉ nên ghi vào hosted cần thiết. Nếu có nhiều team, tách account theo team/repository.
+Publishers should only write to the required hosted repository. If there are multiple teams, separate accounts by team/repository.
 
-## 6. Upload package bằng Twine
+## 6. Uploading Packages with Twine
 
-### 6.1. Kiểm tra target trước khi gửi
+### 6.1. Verifying the Target Before Sending
 
-Trước khi chạy, xác nhận:
+Before running, confirm:
 
-- TWINE_REPOSITORY_URL trỏ đúng pypi-internal hosted, không phải group/proxy.
-- Artifact trong dist/ thuộc đúng project/version dự kiến.
-- Build từ source commit/tag được duyệt.
-- twine check dist/* đã pass.
-- Credential là publisher identity có quyền upload đúng hosted.
-- TLS endpoint là HTTPS và certificate được tin cậy.
+- `TWINE_REPOSITORY_URL` points to the `pypi-internal` hosted repository, not a group or proxy.
+- Artifacts in `dist/` belong to the expected project and version.
+- Built from an approved source commit/tag.
+- `twine check dist/*` passed.
+- Credentials belong to a publisher identity with upload permission to that hosted repository.
+- The TLS endpoint is HTTPS and the certificate is trusted.
 
-Một lỗi nguy hiểm là upload nhầm vào PyPI public hoặc hosted khác. Ghi nhận URL target đã che bí mật trong release log.
+A dangerous mistake is accidentally uploading to public PyPI or another hosted repository. Record the target URL with secrets masked in the release log.
 
-### 6.2. Upload qua alias trong .pypirc
+### 6.2. Uploading via Alias in .pypirc
 
 ~~~bash
 python -m twine upload --repository nexus-hosted dist/*
 ~~~
 
-Twine lấy endpoint và credential từ section nexus-hosted của .pypirc.
+Twine reads the endpoint and credentials from the `nexus-hosted` section of `.pypirc`.
 
-### 6.3. Upload qua URL trực tiếp
+### 6.3. Uploading via Direct URL
 
 ~~~bash
 python -m twine upload \
@@ -365,39 +365,39 @@ python -m twine upload \
   dist/*
 ~~~
 
-Lệnh chỉ rõ upload endpoint. Authentication vẫn phải đến từ cấu hình/secret được bảo vệ hoặc options Twine theo policy. Không thêm /simple vào URL Twine.
+The command specifies the upload endpoint explicitly. Authentication must still come from protected config/secrets or Twine options per policy. Do not append `/simple` to the Twine URL.
 
-### 6.4. Tránh upload trùng version
+### 6.4. Avoiding Duplicate Version Uploads
 
-Python package index thường coi distribution name/version/file là định danh phát hành. Nexus có thể có hành vi overwrite/redeployment phụ thuộc repository settings và format. Dù instance có cho upload lại, không nên xem overwrite release đã tiêu thụ là quy trình sửa lỗi mặc định.
+Python package indexes typically treat distribution name/version/filename as the release identifier. Nexus overwrite/redeployment behavior depends on repository settings and format. Even if an instance permits re-uploading, do not treat overwriting an already consumed release as the default bugfix workflow.
 
-Nếu version 1.2.0 đã publish nhưng wheel chứa code sai:
+If version `1.2.0` was published with buggy wheel code:
 
-1. Chặn promotion/release thông báo nếu chưa phát hành rộng.
-2. Xác minh nội dung Nexus và log publish.
-3. Sửa source, tăng version theo policy (ví dụ 1.2.1), build/test lại.
-4. Publish version mới.
-5. Cập nhật consumer lock/constraints.
-6. Giữ provenance để biết build nào tạo version lỗi.
+1. Block promotion/release announcements if not yet widely released.
+2. Inspect Nexus contents and publish logs.
+3. Fix the source, bump the version per policy (e.g., `1.2.1`), and rebuild/retest.
+4. Publish the new version.
+5. Update consumer locks/constraints.
+6. Retain provenance showing which build produced the faulty version.
 
-Không xóa blob thủ công hoặc thay archive trong storage directory. Dùng chức năng Nexus UI/API được hỗ trợ nếu có quy trình quarantine/delete được duyệt; thông thường phát hành version mới an toàn và truy vết tốt hơn.
+Do not manually delete blobs or alter archives in the storage directory. Use supported Nexus UI/API actions if an approved quarantine/delete process exists; normally, releasing a new version is safer and offers better traceability.
 
-## 7. Xác minh package đã được Nexus nhận
+## 7. Verifying the Package Was Received by Nexus
 
-### 7.1. Kiểm tra trong hosted
+### 7.1. Checking in Hosted
 
-Sau upload, dùng Nexus Browse/Search hoặc API phù hợp để tìm:
+After uploading, use Nexus Browse/Search or the appropriate API to verify:
 
-- PyPI package name và version.
-- Distribution filename .whl và .tar.gz.
-- Kích thước, trạng thái ingest và timestamp nếu UI/API hiển thị.
-- Repository đúng là pypi-internal.
+- PyPI package name and version.
+- Distribution filenames `.whl` and `.tar.gz`.
+- Size, ingest status, and timestamp if displayed by UI/API.
+- Correct repository (`pypi-internal`).
 
-Browse xác nhận asset tồn tại, nhưng chưa chứng minh consumer có quyền đọc. Tiếp tục kiểm thử qua endpoint đọc bằng identity riêng.
+Browse confirms the asset exists, but does not prove consumers have read permissions. Continue testing through the read endpoint using a separate identity.
 
-### 7.2. Hiểu endpoint Simple API
+### 7.2. Understanding Simple API Endpoints
 
-pip dùng Python Simple Repository API theo PEP 503. Với Nexus:
+pip uses the Python Simple Repository API per PEP 503. With Nexus:
 
 ~~~text
 Upload endpoint:
@@ -410,29 +410,29 @@ Project page:
 https://nexus.example.org/repository/pypi-all/simple/acme-billing/
 ~~~
 
-Tên project trong URL Simple API được normalize: lowercase và thay chuỗi ký tự ., _ và - bằng dấu - theo quy tắc canonicalization. Vì vậy Acme_Billing, acme.billing và acme-billing có thể cùng ánh xạ tới acme-billing. Đối chiếu PEP 503 và response Nexus; không đoán path từ tên import Python.
+Project names in Simple API URLs are normalized: lowercased, with runs of `.`, `_`, and `-` replaced by `-` per canonicalization rules. Thus `Acme_Billing`, `acme.billing`, and `acme-billing` all map to `acme-billing`. Cross-check PEP 503 and Nexus responses; do not guess the path from the Python import name.
 
-Thử endpoint project:
+Test the project endpoint:
 
 ~~~bash
 curl -fsS \
   https://nexus.example.org/repository/pypi-all/simple/acme-billing/
 ~~~
 
-Nếu repository private, cung cấp read-only credentials theo cách HTTP client được phê duyệt; không nhúng password vào URL hoặc shell history.
+If the repository is private, supply read-only credentials via an approved HTTP client method; do not embed passwords in URLs or shell history.
 
-### 7.3. Kiểm tra metadata qua Simple API
+### 7.3. Verifying Metadata via Simple API
 
-Nexus hỗ trợ Simple API HTML theo PEP 503. Tùy phiên bản, Nexus hỗ trợ thêm:
+Nexus supports the HTML Simple API per PEP 503. Depending on version, Nexus additionally supports:
 
-- **PEP 658**: metadata distribution riêng được mô tả trong Simple API.
-- **PEP 691**: JSON representation của Simple API qua content negotiation.
-- **PEP 700**: bổ sung version, file size và upload time trong JSON Simple API ở bản Nexus được hỗ trợ.
-- **PEP 714**: cập nhật tên trường core metadata trong Simple API.
+- **PEP 658**: separate distribution metadata described in the Simple API.
+- **PEP 691**: JSON representation of the Simple API via content negotiation.
+- **PEP 700**: additional version, file size, and upload time in the JSON Simple API on supported Nexus versions.
+- **PEP 714**: updated core metadata field names in the Simple API.
 
-Theo tài liệu Sonatype hiện hành, PEP 658/691 có từ Nexus Repository 3.93, PEP 700 có từ 3.94; PEP 714 được nêu trong tài liệu PyPI mới. Xác nhận phiên bản/edition trước khi kỳ vọng các trường mới. (https://help.sonatype.com/en/pypi-repositories.html)
+According to current Sonatype documentation, PEP 658/691 arrived in Nexus Repository 3.93, PEP 700 arrived in 3.94, and PEP 714 is documented in recent PyPI docs. Verify your version/edition before relying on the newer fields. (https://help.sonatype.com/en/pypi-repositories.html)
 
-Có thể thử JSON content negotiation trên instance hỗ trợ:
+You can test JSON content negotiation on a supported instance:
 
 ~~~bash
 curl -fsS \
@@ -440,39 +440,39 @@ curl -fsS \
   https://nexus.example.org/repository/pypi-all/simple/acme-billing/
 ~~~
 
-Nếu server cũ không hỗ trợ JSON Simple API, response có thể là HTML hoặc trạng thái không hỗ trợ; đó không tự động có nghĩa artifact không tồn tại. Dùng HTML PEP 503 và pip client phù hợp để kiểm chứng cơ bản.
+If an older server does not support the JSON Simple API, the response may be HTML or an unsupported status; that does not automatically mean the artifact is missing. Use HTML PEP 503 and an appropriate pip client for baseline verification.
 
-### 7.4. Xác minh checksum
+### 7.4. Verifying Checksums
 
-Sau build, lưu SHA-256 từng distribution:
+After building, record the SHA-256 of each distribution:
 
 ~~~bash
 python -c "import hashlib,pathlib; [print(hashlib.sha256(p.read_bytes()).hexdigest(), p.name) for p in pathlib.Path('dist').glob('*')]"
 ~~~
 
-Sau khi tải artifact từ Nexus về thư mục kiểm tra:
+After downloading artifacts from Nexus into a verification directory:
 
 ~~~bash
 sha256sum dist/*.whl dist/*.tar.gz
 sha256sum downloaded/*
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Get-FileHash .\dist\*.whl -Algorithm SHA256
 Get-FileHash .\downloaded\* -Algorithm SHA256
 ~~~
 
-Hash có giá trị khi so sánh đúng nguồn. Lưu checksum trước upload cùng commit/build ID, sau đó tính lại từ file tải về bằng read-only identity. Nếu khác, dừng promotion và điều tra endpoint, artifact, proxy, storage hoặc việc build lại.
+Hashes are meaningful when comparing against the right source. Store pre-upload checksums along with commit/build ID, then recompute from the file downloaded using a read-only identity. If they differ, halt promotion and investigate the endpoint, artifact, proxy, storage, or rebuild.
 
-## 8. Cài thử từ Nexus bằng pip và môi trường consumer độc lập
+## 8. Test Installing from Nexus with pip and an Independent Consumer Environment
 
-### 8.1. Tách upload credential khỏi read credential
+### 8.1. Separating Upload Credentials from Read Credentials
 
-Publisher dùng credential ghi vào hosted. Consumer dùng account khác, chỉ đọc endpoint group. Đây là cách kiểm chứng quyền thực tế.
+The publisher uses credentials that write to hosted. The consumer uses a different account that only reads the group endpoint. This verifies actual permissions.
 
-Tạo môi trường tiêu thụ mới:
+Create a new consumer environment:
 
 ~~~bash
 python -m venv .venv-consumer
@@ -488,7 +488,7 @@ Windows PowerShell:
 python -m pip install --upgrade pip
 ~~~
 
-### 8.2. Cấu hình pip dùng Nexus group
+### 8.2. Configuring pip to Use the Nexus Group
 
 ~~~bash
 python -m pip install \
@@ -496,37 +496,37 @@ python -m pip install \
   acme-billing==1.2.0
 ~~~
 
-Nếu Nexus yêu cầu xác thực, dùng cấu hình pip/secret store hoặc .netrc được bảo vệ theo policy. Không nhúng username/password vào URL vì có thể lộ qua process list, command history và log.
+If Nexus requires authentication, use pip configuration/secret store or a policy-protected `.netrc`. Do not embed username/password in URLs as they can leak via process lists, command history, and logs.
 
-Không cấu hình --extra-index-url https://pypi.org/simple tùy tiện làm fallback. Khi pip tìm package trong nhiều index, tên package có thể tồn tại ở nhiều nguồn, tạo nguy cơ dependency confusion. Ưu tiên Nexus group làm nguồn duy nhất được quản lý và để Nexus proxy xử lý package public.
+Do not arbitrarily configure `--extra-index-url https://pypi.org/simple` as a fallback. When pip searches for packages across multiple indexes, package names can exist in multiple sources, creating dependency confusion risk. Prefer a Nexus group as the single managed source and let Nexus proxy handle public packages.
 
-### 8.3. Xác minh import và chức năng
+### 8.3. Verifying Import and Functionality
 
 ~~~bash
 python -c "from acme_billing import format_invoice; print(format_invoice('INV-1042', 2500))"
 ~~~
 
-Kết quả kỳ vọng:
+Expected output:
 
 ~~~text
 INV-1042:2500
 ~~~
 
-Sau đó chạy test của consumer hoặc ứng dụng. Nếu pip install pass nhưng import fail, có thể distribution không chứa module đúng, package name khác import name, wheel/sdist build sai hoặc Python version không tương thích.
+Then run consumer or application tests. If `pip install` succeeds but import fails, the distribution may omit the proper module, the package name may differ from the import name, the wheel/sdist build may be broken, or the Python version may be incompatible.
 
-### 8.4. Phân biệt hosted read và group read
+### 8.4. Distinguishing Hosted Read from Group Read
 
-Kiểm tra cùng project path qua:
+Check the same project path through:
 
-- pypi-internal hosted: xác minh package do tổ chức publish.
-- pypi-all group: xác minh consumer đọc được.
-- pypi-org-proxy proxy: xác minh public package qua upstream.
+- `pypi-internal` hosted: verifies the package published by the organization.
+- `pypi-all` group: verifies consumers can read it.
+- `pypi-org-proxy` proxy: verifies public packages via upstream.
 
-Nếu hosted trả 200 nhưng group trả 404/403, xem group membership, quyền đọc, selector và endpoint; không kết luận Twine upload thất bại.
+If hosted returns 200 while group returns 404/403, inspect group membership, read permissions, selectors, and endpoints; do not conclude Twine upload failed.
 
-## 9. CI/CD: build, kiểm tra, publish, read-back
+## 9. CI/CD: Build, Verify, Publish, Read-Back
 
-### 9.1. Pipeline phát hành đề xuất
+### 9.1. Recommended Release Pipeline
 
 ~~~mermaid
 flowchart TD
@@ -545,17 +545,17 @@ flowchart TD
     Smoke --> Report["Store release evidence"]
 ~~~
 
-### 9.2. Phân quyền job
+### 9.2. Job Permissions Separation
 
-- PR job: build/test; có thể read dependencies nhưng không có upload secret.
-- Main branch job: test và artifact checks; không tự publish nếu chưa qua gate.
-- Protected tag/release job: nhận Twine upload credential, upload đúng hosted.
-- Consumer smoke job: dùng read-only credential, cài exact version qua group và chạy import/test.
-- Admin job: quản trị repository/role theo change management, tách biệt pipeline package.
+- PR job: build/test; may read dependencies but has no upload secret.
+- Main branch job: test and artifact checks; does not auto-publish without passing gates.
+- Protected tag/release job: receives Twine upload credentials and uploads to the proper hosted repository.
+- Consumer smoke job: uses read-only credentials, installs the exact version via group, and runs import/tests.
+- Admin job: manages repositories/roles under change management, separate from package pipelines.
 
-Không cấp credential publish cho fork PR hoặc code chưa tin cậy; build backend có thể thực thi code trong quá trình build. CI cần cách ly runner và chỉ cấp secret ở bước upload sau khi build/test đạt.
+Never grant publish credentials to fork PRs or untrusted code; build backends can execute arbitrary code during builds. CI must isolate runners and supply secrets only at the upload stage after build/tests pass.
 
-### 9.3. Ví dụ shell script có kiểm soát
+### 9.3. Controlled Shell Script Example
 
 ~~~bash
 set -euo pipefail
@@ -568,10 +568,10 @@ rm -rf dist
 python -m build
 python -m twine check dist/*
 
-# Ghi checksum trước publish
+# Record checksums before publishing
 python -c "import hashlib,pathlib; [print(hashlib.sha256(p.read_bytes()).hexdigest(), p.name) for p in pathlib.Path('dist').glob('*')]"
 
-# Các biến TWINE_* do secret store cấp cho protected release job.
+# TWINE_* variables are supplied by the secret store to the protected release job.
 test -n "$TWINE_REPOSITORY_URL"
 test -n "$TWINE_USERNAME"
 test -n "$TWINE_PASSWORD"
@@ -579,178 +579,178 @@ test -n "$TWINE_PASSWORD"
 python -m twine upload --non-interactive dist/*
 ~~~
 
-Script minh họa Bash. Windows runner cần cú pháp PowerShell tương ứng. rm -rf dist chỉ dùng trong workspace build tạm được tạo cho release; không chạy tại thư mục chia sẻ/chưa xác minh.
+This script illustrates Bash. Windows runners need equivalent PowerShell syntax. `rm -rf dist` is used only in a temporary build workspace created for the release; never run it in shared/unverified directories.
 
-Tách bước read-back thành job/identity riêng sau upload. Không dùng credential publisher để giả lập consumer.
+Separate the read-back step into an independent job/identity after upload. Do not use publisher credentials to simulate a consumer.
 
-### 9.4. Lưu release evidence
+### 9.4. Retaining Release Evidence
 
-Mỗi bản publish nên lưu:
+Each publication should record:
 
-- Package name/version theo PEP 440 và distribution filenames.
-- Source Git commit/tag và build ID.
-- Python version, build backend, phiên bản build/Twine.
-- Unit test, twine check và security/license scan nếu có.
-- SHA-256 của sdist/wheel trước upload.
-- Nexus hosted target, thời gian upload, identity/role ID (không lưu token).
-- Read-back URL, checksum tải về và kết quả pip install/import smoke test.
-- Người phê duyệt, change/release ticket và liên kết log đã che bí mật.
+- PEP 440 package name/version and distribution filenames.
+- Source Git commit/tag and build ID.
+- Python version, build backend, and `build`/Twine versions.
+- Unit test, `twine check`, and security/license scan results if applicable.
+- Pre-upload SHA-256 of sdist/wheel.
+- Target Nexus hosted repository, upload timestamp, and identity/role ID (do not store tokens).
+- Read-back URL, downloaded checksums, and `pip install`/import smoke test results.
+- Approver, change/release ticket, and link to redacted logs.
 
-## 10. Lỗi thường gặp và cách xử lý
+## 10. Common Errors and Troubleshooting
 
-| Triệu chứng | Khả năng nguyên nhân | Hướng kiểm tra |
+| Symptom | Possible Cause | Investigation Steps |
 |---|---|---|
-| Twine 401 | Username/password/token sai, expired hoặc auth realm không phù hợp | Kiểm tra secret scope, user token và account Nexus |
-| Twine 403 | Principal không có quyền upload vào hosted | Kiểm tra repository target và write privilege |
-| Twine 404 | URL sai, repository name sai, thêm /simple nhầm vào upload URL | Đối chiếu PyPI hosted endpoint |
-| Twine 409/400 | Distribution/version/file đã tồn tại hoặc server từ chối metadata | Kiểm tra version, artifact trùng và response |
-| Repository not found | Alias .pypirc không tồn tại hoặc sai index-servers | Kiểm tra alias và --repository |
-| Upload thành công nhưng pip không tìm package | Group thiếu hosted, pip dùng sai /simple, quyền read không đủ | Test hosted/group project page và pip config |
-| Metadata 200 nhưng tarball lỗi | Link distribution sai, asset thiếu hoặc permission khác | Thử URL file cụ thể bằng read-only identity |
-| Invalid distribution | Metadata/filename/RECORD không hợp lệ hoặc build lỗi | Build lại, twine check, inspect wheel/sdist |
-| Unknown distribution format | File gửi Twine không phải distribution hợp lệ | Chỉ upload artifact build trong dist/ |
-| Unsupported Python version | Requires-Python hoặc wheel tag không phù hợp | Kiểm tra METADATA và wheel tag |
-| TLS verify failed | Runner chưa tin CA của Nexus | Cài CA đúng và cấu hình Twine/pip trust |
-| Checksum read-back khác | Upload nhầm file, proxy trả bản khác, overwrite hoặc corruption | Dừng release, đối chiếu SHA-256 và logs |
-| Package name collision | Tên normalize trùng package đã có | Kiểm tra canonical name và namespace |
-| Timeout sau upload | Server có thể đã nhận file nhưng client chưa nhận response | Kiểm tra Browse/API trước khi retry |
+| Twine 401 | Wrong/expired username/password/token or unsuitable auth realm | Check secret scope, user token, and Nexus account |
+| Twine 403 | Principal lacks permission to upload to hosted | Check target repository and write privilege |
+| Twine 404 | Wrong URL, wrong repository name, accidentally added `/simple` to upload URL | Verify PyPI hosted endpoint |
+| Twine 409/400 | Distribution/version/file already exists or server rejected metadata | Check version, duplicate artifact, and response |
+| Repository not found | `.pypirc` alias does not exist or wrong `index-servers` | Check alias and `--repository` |
+| Upload succeeds but pip cannot find package | Group missing hosted, pip using wrong `/simple`, insufficient read permissions | Test hosted/group project page and pip config |
+| Metadata 200 but tarball fails | Wrong distribution link, missing asset, or different permissions | Test specific file URL with read-only identity |
+| Invalid distribution | Invalid metadata/filename/RECORD or build error | Rebuild, run `twine check`, inspect wheel/sdist |
+| Unknown distribution format | File passed to Twine is not a valid distribution | Upload only artifacts built in `dist/` |
+| Unsupported Python version | `Requires-Python` or wheel tag mismatch | Inspect `METADATA` and wheel tags |
+| TLS verify failed | Runner does not trust Nexus CA | Install proper CA and configure Twine/pip trust |
+| Read-back checksum differs | Uploaded wrong file, proxy served different copy, overwrite, or corruption | Halt release, compare SHA-256 and logs |
+| Package name collision | Normalized name collides with existing package | Check canonical name and namespace |
+| Timeout after upload | Server may have received the file before client got the response | Check Browse/API before retrying |
 
-### 10.1. 401 và 403 không giống nhau
+### 10.1. 401 and 403 Are Not the Same
 
-- **401 Unauthorized** thường cho biết authentication thiếu/sai hoặc không hợp lệ.
-- **403 Forbidden** thường cho biết identity đã được xác định nhưng không được phép upload.
+- **401 Unauthorized** generally indicates missing, wrong, or invalid authentication.
+- **403 Forbidden** generally indicates the identity was authenticated but lacks upload authorization.
 
-Xác minh danh tính, repository target, quyền publish và auth method. Không chuyển sang tài khoản admin chỉ để làm biến mất lỗi.
+Verify identity, target repository, publish privileges, and auth method. Do not switch to an admin account merely to make the error disappear.
 
-### 10.2. Version bị trùng
+### 10.2. Duplicate Versions
 
-Nếu Twine báo server từ chối upload distribution version đã tồn tại:
+If Twine reports the server rejected uploading an existing distribution version:
 
-1. Xác định lần upload trước có thực sự thành công không.
-2. Kiểm tra Nexus Browse và Simple API.
-3. So filename/version/hash với release evidence.
-4. Nếu bản cũ hợp lệ, không upload ghi đè.
-5. Nếu bản cũ sai, theo quy trình incident/quarantine và phát hành version mới.
+1. Determine whether the previous upload actually succeeded.
+2. Inspect Nexus Browse and Simple API.
+3. Compare filename/version/hash against release evidence.
+4. If the previous copy is valid, do not overwrite it.
+5. If the previous copy is faulty, follow incident/quarantine procedures and release a new version.
 
-Không retry mù sau timeout vì server có thể đã nhận artifact nhưng client chưa nhận response.
+Do not retry blindly after a timeout because the server may have received the artifact while the client missed the response.
 
-### 10.3. TLS và CA nội bộ
+### 10.3. TLS and Internal CAs
 
-Dùng HTTPS và certificate chain hợp lệ. Nếu Nexus dùng CA nội bộ, cài CA vào trust store hoặc cấu hình client hỗ trợ CA file theo cách được quản lý. Twine hỗ trợ TWINE_CERT để chỉ định certificate bundle tùy chỉnh; pip có cert/--cert. Không tắt TLS verification trong production.
+Use HTTPS and a valid certificate chain. If Nexus uses an internal CA, install the CA into the trust store or configure the client's supported CA file in a managed way. Twine supports `TWINE_CERT` to specify a custom certificate bundle; pip supports `cert`/`--cert`. Never disable TLS verification in production.
 
-### 10.4. Sdist/wheel khác nội dung
+### 10.4. Sdist and Wheel Content Mismatch
 
-Nếu sdist cài được nhưng wheel import fail, hoặc ngược lại:
+If the sdist installs cleanly while the wheel fails to import, or vice versa:
 
-- So file list và metadata của hai distribution.
-- Kiểm tra package discovery/config build backend.
-- Kiểm tra native extension, build isolation và wheel platform tags.
-- Tạo consumer venv mới, cài từng định dạng nếu cần.
-- Build lại từ cùng commit, pin backend và so checksum.
+- Compare file lists and metadata between the two distributions.
+- Inspect package discovery/build backend configuration.
+- Check native extensions, build isolation, and wheel platform tags.
+- Create a fresh consumer venv and install each format separately if needed.
+- Rebuild from the same commit with a pinned backend and compare checksums.
 
-Không chỉnh archive trong Nexus; thay source/build config và phát hành version mới.
+Do not edit archives inside Nexus; fix source/build config and release a new version.
 
-## 11. Version, tên package và chính sách phát hành
+## 11. Versioning, Package Names, and Release Policies
 
-### 11.1. Quy tắc version Python
+### 11.1. Python Versioning Rules
 
-Python package thường tuân PEP 440:
+Python packages generally follow PEP 440:
 
-| Loại phát hành | Ví dụ | Ý nghĩa |
+| Release Type | Example | Meaning |
 |---|---|---|
-| Stable release | 1.2.0 | Bản ổn định |
-| Patch release | 1.2.1 | Sửa lỗi |
-| Pre-release | 1.3.0rc1 | Candidate |
-| Alpha/beta | 1.3.0a1, 1.3.0b2 | Bản thử nghiệm |
-| Development release | 1.3.0.dev4 | Bản phát triển |
+| Stable release | 1.2.0 | Stable release |
+| Patch release | 1.2.1 | Bug fix |
+| Pre-release | 1.3.0rc1 | Release candidate |
+| Alpha/beta | 1.3.0a1, 1.3.0b2 | Pre-release testing |
+| Development release | 1.3.0.dev4 | Development build |
 
-Không suy quy tắc so sánh version bằng chuỗi. Dùng công cụ PEP 440 như packaging.version.Version nếu cần automation.
+Do not infer version comparison rules using string comparisons. Use a PEP 440 parser such as `packaging.version.Version` in automation.
 
-Nexus/PyPI index có thể hiển thị nhiều release; pip chọn candidate theo specifier, Requires-Python, pre-release policy và constraints. Consumer production nên pin phiên bản hoặc dùng constraints/lockfile được quản lý.
+A Nexus/PyPI index may expose multiple releases; pip selects candidates by specifier, `Requires-Python`, pre-release policy, and constraints. Production consumers should pin versions or use managed constraints/lockfiles.
 
-### 11.2. Không thay đổi nội dung nhưng giữ nguyên version
+### 11.2. Never Change Contents While Keeping the Same Version
 
-Một release đã tiêu thụ cần immutable theo policy. Cùng package/version nhưng binary khác sẽ phá tính tái lập, cache và audit. Nếu cần sửa:
+Consumed releases must remain immutable per policy. Same package/version with different binaries breaks reproducibility, caching, and audits. When a fix is needed:
 
-- Tăng version theo quy tắc phát hành.
-- Build lại từ commit đã review.
-- Tạo checksum mới và read-back.
-- Cập nhật consumer constraints/lock.
-- Giữ liên kết giữa bản lỗi và bản thay thế.
+- Bump the version according to release policy.
+- Rebuild from a reviewed commit.
+- Generate new checksums and perform read-back.
+- Update consumer constraints/locks.
+- Retain a link between the defective version and the replacement version.
 
-### 11.3. Namespace và quyền sở hữu
+### 11.3. Namespaces and Ownership
 
-Tên package công khai có thể bị chiếm trước; package nội bộ nên dùng namespace/tên riêng có owner. Với package trùng tên ở nhiều index, cấu hình nhiều index/fallback có thể tạo dependency confusion. Dùng Nexus group với member đã duyệt, tách private hosted và quản lý quyền đọc.
+Public package names can be squatted; internal packages should use owned namespaces/distinct names. When names collide across multiple indexes, multi-index/fallback configurations can introduce dependency confusion. Use a Nexus group with approved members, isolate private hosted repositories, and manage read permissions.
 
-## 12. Bài tập thực hành
+## 12. Hands-on Exercises
 
-### Bài 1 — Build và kiểm tra package
+### Exercise 1 — Build and Inspect a Package
 
-Từ dự án acme-billing:
+From the `acme-billing` project:
 
-1. Hoàn thiện pyproject.toml với version 1.2.0, requires-python và runtime dependency.
-2. Chạy unit test.
-3. Tạo cả sdist và wheel.
-4. Chạy twine check dist/*.
-5. Liệt kê file trong wheel và sdist.
-6. Tính SHA-256 và lưu cùng commit/build ID.
+1. Complete `pyproject.toml` with version `1.2.0`, `requires-python`, and runtime dependency.
+2. Run unit tests.
+3. Build both sdist and wheel.
+4. Run `twine check dist/*`.
+5. List files inside the wheel and sdist.
+6. Compute SHA-256 and store alongside commit/build ID.
 
-**Kết quả kỳ vọng:** Có hai distribution phù hợp, metadata đúng, không chứa secret/file rác và hash được ghi nhận trước upload.
+**Expected result:** Two appropriate distributions exist, metadata is valid, no secrets or junk files are present, and hashes are recorded prior to upload.
 
-### Bài 2 — Cấu hình .pypirc an toàn
+### Exercise 2 — Configure .pypirc Securely
 
-Tạo alias nexus-hosted trỏ https://nexus.example.org/repository/pypi-internal/. Viết .pypirc placeholder, giải thích quyền file, cách dùng --repository, đưa credential vào secret store và vì sao .netrc không cấu hình Twine.
+Create an alias `nexus-hosted` pointing to `https://nexus.example.org/repository/pypi-internal/`. Write a placeholder `.pypirc`, explain file permissions, how `--repository` works, how credentials belong in a secret store, and why `.netrc` does not configure Twine.
 
-### Bài 3 — Phân biệt upload URL và install URL
+### Exercise 3 — Distinguish Upload URL from Install URL
 
-Với:
+Given:
 
 ~~~text
 Hosted upload: https://nexus.example.org/repository/pypi-internal/
 Group read:    https://nexus.example.org/repository/pypi-all/
 ~~~
 
-Viết lệnh Twine upload và pip install; giải thích /simple dùng phía pip, không thêm vào URL Twine. Sau đó kiểm tra project page canonical path của acme_billing.
+Write the Twine upload and pip install commands; explain why `/simple` is used on the pip side and not added to the Twine URL. Then check the canonical project page path for `acme_billing`.
 
-### Bài 4 — Xử lý 403 và version trùng
+### Exercise 4 — Handle 403 and Duplicate Versions
 
-Twine trả 403 khi upload acme-billing==1.2.0. Sau khi cấp đúng quyền, pipeline retry nhưng server báo file/version tồn tại. Nêu cách kiểm tra lần đầu đã upload thành công chưa, cách so checksum và lý do không ghi đè release.
+Twine returns 403 when uploading `acme-billing==1.2.0`. After granting the right permissions, the pipeline retries, but the server reports the file/version already exists. Describe how to check whether the first attempt succeeded, how to compare checksums, and why releases should not be overwritten.
 
-### Bài 5 — CI consumer read-back
+### Exercise 5 — CI Consumer Read-Back
 
-Thiết kế job sau publish: tạo virtual environment mới; dùng read-only identity; cấu hình pip qua pypi-all/simple; cài exact version; import và gọi format_invoice; tính hash distribution tải về; lưu log đã che secret.
+Design a post-publish job: create a new virtual environment; use a read-only identity; configure pip via `pypi-all/simple`; install the exact version; import and call `format_invoice`; compute the downloaded distribution hash; and save redacted logs.
 
-## 13. Checklist nghiệm thu
+## 13. Acceptance Checklist
 
-- [ ] Package name/version hợp lệ; owner/namespace được xác nhận.
-- [ ] pyproject.toml khai báo build backend, requires-python, dependencies và metadata.
-- [ ] Unit test chạy trước build.
-- [ ] python -m build tạo sdist và wheel mong muốn.
-- [ ] twine check dist/* pass; đã inspect file list và metadata.
-- [ ] Không có credential, private key hoặc dữ liệu ngoài ý muốn trong distribution.
-- [ ] Nexus có PyPI hosted đúng; publisher bị giới hạn vào repository đó.
-- [ ] .pypirc/TWINE_* dùng secret store; không commit hoặc log password/token.
-- [ ] Twine upload URL là hosted root, không phải group /simple.
-- [ ] Upload chạy từ protected release job và source commit/tag được lưu.
-- [ ] Nexus Browse/Simple API xác minh đúng package/version/file.
-- [ ] SHA-256 tải về khớp artifact trước upload.
-- [ ] Consumer dùng read-only identity và pip group /simple.
-- [ ] Cài trong virtual environment mới, import/test thành công.
-- [ ] Version immutable theo policy; sửa package bằng version mới.
-- [ ] CI lưu build ID, commit, tool versions, checksum và read-back.
-- [ ] TLS/CA hợp lệ; không tắt SSL verification để bypass lỗi.
-- [ ] Có runbook cho 401/403/404/409, timeout và upload state không rõ.
+- [ ] Package name/version valid; owner/namespace confirmed.
+- [ ] `pyproject.toml` declares build backend, `requires-python`, dependencies, and metadata.
+- [ ] Unit tests run before build.
+- [ ] `python -m build` produces expected sdist and wheel.
+- [ ] `twine check dist/*` passes; file list and metadata inspected.
+- [ ] No credentials, private keys, or unintended data in distributions.
+- [ ] Nexus has the proper PyPI hosted repository; publisher is scoped to that repository.
+- [ ] `.pypirc`/`TWINE_*` use a secret store; no passwords/tokens committed or logged.
+- [ ] Twine upload URL is the hosted root, not group `/simple`.
+- [ ] Upload runs from a protected release job with source commit/tag recorded.
+- [ ] Nexus Browse/Simple API confirms the right package/version/files.
+- [ ] Downloaded SHA-256 matches pre-upload artifacts.
+- [ ] Consumers use a read-only identity and group `/simple`.
+- [ ] Clean virtual environment install and import/tests succeed.
+- [ ] Versions immutable per policy; package fixes use a new version.
+- [ ] CI records build ID, commit, tool versions, checksums, and read-back.
+- [ ] TLS/CA valid; SSL verification is not disabled to bypass errors.
+- [ ] Runbook exists for 401/403/404/409, timeouts, and unknown upload states.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Sonatype — PyPI Repositories](https://help.sonatype.com/en/pypi-repositories.html): PyPI hosted/proxy/group và Simple Repository API.
-- [Sonatype — Create a PyPI Repository](https://help.sonatype.com/en/create-a-pypi-repository.html): tạo PyPI hosted và group.
-- [Sonatype — Configure PyPI with Nexus](https://help.sonatype.com/en/configure-pypi-with-nexus.html): pip, Poetry, uv, Twine, .pypirc, auth và TLS.
-- [Sonatype — PyPI CLI Usage](https://help.sonatype.com/en/pypi-cli-usage.html): upload bằng Twine/Poetry/uv.
-- [Python Packaging User Guide — Packaging Python Projects](https://packaging.python.org/en/latest/tutorials/packaging-projects/): cấu trúc project, build sdist/wheel và upload.
-- [Python Packaging User Guide — .pypirc specification](https://packaging.python.org/en/latest/specifications/pypirc/): định dạng file cấu hình package index.
-- [Twine documentation](https://twine.readthedocs.io/en/stable/): repository options, authentication, environment variables và upload.
-- [PyPA — Python Simple Repository API (PEP 503)](https://peps.python.org/pep-0503/): project names và Simple API.
-- [PyPA — PEP 440 Version Identification](https://peps.python.org/pep-0440/): version scheme và ordering.
+- [Sonatype — PyPI Repositories](https://help.sonatype.com/en/pypi-repositories.html): PyPI hosted/proxy/group and Simple Repository API.
+- [Sonatype — Create a PyPI Repository](https://help.sonatype.com/en/create-a-pypi-repository.html): creating PyPI hosted and group repositories.
+- [Sonatype — Configure PyPI with Nexus](https://help.sonatype.com/en/configure-pypi-with-nexus.html): pip, Poetry, uv, Twine, `.pypirc`, auth, and TLS.
+- [Sonatype — PyPI CLI Usage](https://help.sonatype.com/en/pypi-cli-usage.html): uploading with Twine/Poetry/uv.
+- [Python Packaging User Guide — Packaging Python Projects](https://packaging.python.org/en/latest/tutorials/packaging-projects/): project structure, building sdist/wheel, and uploading.
+- [Python Packaging User Guide — .pypirc specification](https://packaging.python.org/en/latest/specifications/pypirc/): package index config file format.
+- [Twine documentation](https://twine.readthedocs.io/en/stable/): repository options, authentication, environment variables, and upload.
+- [PyPA — Python Simple Repository API (PEP 503)](https://peps.python.org/pep-0503/): project names and Simple API.
+- [PyPA — PEP 440 Version Identification](https://peps.python.org/pep-0440/): version scheme and ordering.
 - [PyPA — Binary Distribution Format (Wheel, PEP 427)](https://peps.python.org/pep-0427/): wheel format.
 - [PyPA — Source Distribution Format (PEP 625)](https://peps.python.org/pep-0625/): sdist filename format.

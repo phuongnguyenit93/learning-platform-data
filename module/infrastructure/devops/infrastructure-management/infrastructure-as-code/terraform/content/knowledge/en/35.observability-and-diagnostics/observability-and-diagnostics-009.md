@@ -1,29 +1,29 @@
-# Nhận diện trường hợp cấu hình đúng nhưng provider có lỗi hoặc giới hạn
+# Identifying Cases Where Configuration Is Valid but the Provider Has Bugs or Limitations
 
-## Mục tiêu
+## Objective
 
-Một cấu hình Terraform có thể hợp lệ về cú pháp, vượt qua terraform validate và tạo được plan, nhưng vẫn thất bại khi provider gọi API của cloud hoặc dịch vụ đích. Nguyên nhân có thể nằm ở quyền truy cập, quota, giới hạn API, eventual consistency, timeout, khác biệt giữa schema provider và API, lỗi phiên bản plugin hoặc hành vi của dịch vụ. Những tình huống này cần được chẩn đoán theo từng lớp thay vì liên tục sửa HCL hoặc chạy apply lại.
+A Terraform configuration can be syntactically valid, pass `terraform validate`, and generate a plan, yet still fail when the provider calls the cloud or target service API. The cause may lie in access permissions, quotas, API limits, eventual consistency, timeouts, differences between the provider schema and the API, plugin version bugs, or service behavior. These situations must be diagnosed layer by layer rather than repeatedly editing HCL or re-running apply.
 
-Provider là lớp chuyển đổi giữa Terraform và API bên ngoài. Provider đọc schema, xác thực cấu hình, chuyển resource arguments thành API request, xử lý response và đồng bộ kết quả vào state. Provider cũng có thể chuẩn hóa giá trị, retry một số lỗi tạm thời, che khác biệt do API và quyết định thuộc tính nào cần replace. Vì vậy, lỗi có thể phát sinh dù HCL không sai.
+A provider is the translation layer between Terraform and an external API. The provider reads schemas, validates configuration, translates resource arguments into API requests, processes responses, and synchronizes results into state. The provider can also normalize values, retry certain transient errors, abstract API differences, and determine which attributes require replacement. Therefore, errors can arise even when HCL has no mistakes.
 
-Bài học thuộc module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**. Module hướng dẫn thực hành quản lý hạ tầng bằng Terraform và HCL, từ provider, resource, module đến quy trình plan/apply và đồ thị phụ thuộc; đồng thời giúp bạn bảo vệ state, sử dụng backend và khóa, phát hiện drift, kiểm thử thay đổi và tích hợp CI/CD để triển khai hạ tầng có kiểm soát. Trong chương **Quan sát và chẩn đoán**, bài này tập trung nhận diện trường hợp cấu hình đúng nhưng provider có lỗi hoặc giới hạn, thu thập bằng chứng và chọn cách xử lý an toàn.
+This lesson belongs to the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module. The module guides practical infrastructure management with Terraform and HCL, from providers, resources, and modules to plan/apply workflows and the dependency graph; it also helps you protect state, use backends and locking, detect drift, test changes, and integrate CI/CD for controlled infrastructure deployment. Within the **Observability and Diagnostics** chapter, this lesson focuses on identifying cases where configuration is valid but the provider has bugs or limitations, gathering evidence, and choosing safe handling approaches.
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you can:
 
-- Phân biệt lỗi HCL, lỗi schema, lỗi provider, lỗi API và lỗi môi trường chạy.
-- Đọc thông báo lỗi để xác định giai đoạn và request có vấn đề.
-- Kiểm tra provider version, lock file, alias, region, account và identity.
-- Nhận diện throttling, quota, eventual consistency và giới hạn dịch vụ.
-- Hiểu tác động của timeout, retry và parallelism.
-- Nhận biết khác biệt giữa provider schema, API behavior và giá trị thực tế trong state.
-- Điều tra diff lặp lại, drift, ForceNew và lỗi read-after-write.
-- Xử lý apply thất bại một phần mà không tạo resource trùng hoặc làm hỏng state.
-- Thu thập log an toàn và xây dựng báo cáo lỗi provider có thể tái hiện.
-- Chọn workaround hoặc nâng cấp provider dựa trên bằng chứng.
+- Distinguish HCL errors, schema errors, provider errors, API errors, and runtime environment errors.
+- Read error messages to identify the failing phase and request.
+- Check provider version, lock file, alias, region, account, and identity.
+- Identify throttling, quotas, eventual consistency, and service limits.
+- Understand the impact of timeouts, retries, and parallelism.
+- Recognize differences between provider schema, API behavior, and actual values in state.
+- Investigate perpetual diffs, drift, `ForceNew`, and read-after-write errors.
+- Handle partial apply failures without creating duplicate resources or corrupting state.
+- Safely collect logs and build reproducible provider bug reports.
+- Choose workarounds or provider upgrades based on evidence.
 
-## Vì sao HCL đúng nhưng thao tác vẫn thất bại?
+## Why does an operation fail when HCL is valid?
 
-Terraform có nhiều lớp xử lý. terraform validate chủ yếu kiểm tra cấu trúc cấu hình và các ràng buộc tĩnh mà Terraform biết; nó không chứng minh API đích sẽ chấp nhận mọi request, identity có đủ quyền hoặc dịch vụ đang sẵn sàng.
+Terraform has multiple processing layers. `terraform validate` primarily checks configuration structure and static constraints known to Terraform; it does not prove the target API will accept every request, that the identity has sufficient permissions, or that the service is ready.
 
 ~~~mermaid
 flowchart TD
@@ -39,41 +39,41 @@ flowchart TD
     I --> J[Fix config, identity, version or service dependency]
 ~~~
 
-Một cấu hình có thể qua lớp A và B nhưng thất bại ở C đến H. Ví dụ:
+A configuration may pass layers A and B yet fail at C through H. For example:
 
-- Resource type tồn tại nhưng service API chưa bật trong account.
-- Field hợp lệ theo schema nhưng giá trị vượt quota hoặc không được region hỗ trợ.
-- Provider dùng credential đúng định dạng nhưng identity không có quyền trên resource cụ thể.
-- API trả 202 Accepted, resource chưa sẵn sàng khi provider đọc lại.
-- API throttling do nhiều resource được tạo đồng thời.
-- Provider version có bug khi chuyển đổi một field hoặc xử lý response.
-- Dịch vụ chuẩn hóa giá trị khác với giá trị HCL, tạo diff lặp lại.
+- The resource type exists, but the service API is not enabled in the account.
+- A field is valid according to the schema, but its value exceeds quota or is unsupported in the region.
+- The provider uses properly formatted credentials, but the identity lacks permissions on the specific resource.
+- The API returns `202 Accepted`, and the resource is not ready yet when the provider reads it back.
+- API throttling due to many resources being created concurrently.
+- The provider version has a bug when converting a field or processing a response.
+- The service normalizes values differently from HCL, creating a perpetual diff.
 
-Điều quan trọng là xác định lỗi xảy ra ở giai đoạn nào và lớp nào sở hữu hành vi đó.
+The key is determining which phase the error occurred in and which layer owns that behavior.
 
-## Phân loại lỗi theo giai đoạn
+## Classifying errors by phase
 
-| Giai đoạn | Dấu hiệu | Hướng kiểm tra |
+| Phase | Symptoms | Inspection direction |
 |---|---|---|
-| init | Không tải được provider, checksum mismatch, version conflict | Required provider, lock file, registry/mirror, network |
-| Provider configuration | Thiếu endpoint, region hoặc credential | Provider block, environment, alias, identity |
-| Schema/validation | Unsupported argument, invalid type hoặc block | Provider version/schema và resource documentation |
-| Plan/refresh | Read API thất bại, state không khớp, provider crash | Remote object, permission, API response và provider logs |
-| Apply/create | API từ chối request, quota, throttling hoặc timeout | Request parameters, quota, retry, service health |
-| Apply/update | Update không hỗ trợ hoặc provider yêu cầu replacement | API capability, schema ForceNew và lifecycle |
-| Read-after-write | Create thành công nhưng lần đọc kế tiếp chưa thấy object | Eventual consistency và provider retry |
-| Delete | Resource đã bị xóa ngoài Terraform hoặc API không còn truy cập | Remote inventory, state và delete semantics |
-| State refresh | Giá trị thay đổi liên tục hoặc diff không ổn định | API normalization, computed fields và provider bug |
+| init | Cannot download provider, checksum mismatch, version conflict | Required providers, lock file, registry/mirror, network |
+| Provider configuration | Missing endpoint, region, or credentials | Provider block, environment, alias, identity |
+| Schema/validation | Unsupported argument, invalid type, or block | Provider version/schema and resource documentation |
+| Plan/refresh | Read API fails, state mismatch, provider crash | Remote object, permissions, API response, and provider logs |
+| Apply/create | API rejects request, quota, throttling, or timeout | Request parameters, quota, retry, service health |
+| Apply/update | Update unsupported or provider requires replacement | API capability, schema `ForceNew`, and lifecycle |
+| Read-after-write | Create succeeds but subsequent read does not see object | Eventual consistency and provider retries |
+| Delete | Resource was deleted outside Terraform or API is no longer accessible | Remote inventory, state, and delete semantics |
+| State refresh | Values keep changing or unstable diff | API normalization, computed fields, and provider bug |
 
-Không gộp tất cả thành “Terraform lỗi”. Ghi lại lệnh/giai đoạn, resource address, provider source/version, error code và thời điểm để khoanh vùng.
+Do not lump everything together as "Terraform failed". Record the command/phase, resource address, provider source/version, error code, and timestamp to narrow down the scope.
 
-## Bắt đầu bằng provider version và schema
+## Start with provider version and schema
 
-Provider schema thay đổi theo phiên bản. Một field có thể được thêm, đổi kiểu, đổi default hoặc thay đổi cách xử lý replacement. Provider cũ có thể không hiểu thuộc tính mới; provider mới có thể sửa bug hoặc thay đổi behavior.
+Provider schemas change across versions. A field may be added, change type, change defaults, or change replacement behavior. An older provider may not understand a new attribute; a newer provider may fix bugs or change behavior.
 
-### Khóa phiên bản provider
+### Pinning provider versions
 
-Ví dụ khai báo version constraint:
+Example version constraint declaration:
 
 ~~~hcl
 terraform {
@@ -88,36 +88,36 @@ terraform {
 }
 ~~~
 
-Constraint cho biết phạm vi phiên bản được chấp nhận. File .terraform.lock.hcl ghi lại phiên bản provider đã chọn và checksum tương ứng để các lần init có thể cài cùng một binary đã được xác minh. Commit lock file vào source control theo quy trình của dự án.
+The constraint specifies the acceptable version range. The `.terraform.lock.hcl` file records the selected provider version and corresponding checksums so subsequent `init` runs install the same verified binary. Commit the lock file to source control per project procedures.
 
-Không dùng terraform init -upgrade như phản xạ đầu tiên khi gặp lỗi production. Upgrade có thể thay đổi schema, default, diff behavior hoặc yêu cầu Terraform CLI mới hơn. Trước khi nâng cấp:
+Do not use `terraform init -upgrade` as a first reflex when encountering production errors. Upgrading can change schemas, defaults, diff behavior, or require a newer Terraform CLI. Before upgrading:
 
-1. Đọc release notes và changelog của provider.
-2. Xác định phiên bản hiện tại trong lock file.
-3. Tạo nhánh hoặc workspace thử nghiệm.
-4. Chạy init/plan và review diff trên môi trường an toàn.
-5. Kiểm tra resource có thay đổi replacement hoặc state migration không.
-6. Chỉ cập nhật lock file sau khi đã đánh giá kết quả.
+1. Read the provider release notes and changelog.
+2. Identify the current version in the lock file.
+3. Create a test branch or workspace.
+4. Run `init`/`plan` and review diffs in a safe environment.
+5. Check whether resources experience replacement or state migration changes.
+6. Update the lock file only after evaluating the results.
 
-### Kiểm tra schema mà Terraform đang sử dụng
+### Inspecting the schema Terraform is using
 
-Có thể xuất provider schema để xác minh tên argument, kiểu dữ liệu, nested block và thuộc tính computed:
+You can export the provider schema to verify argument names, data types, nested blocks, and computed attributes:
 
 ~~~bash
 terraform providers schema -json
 ~~~
 
-Schema cho biết provider binary hiện tại công bố gì; nó không mô tả đầy đủ mọi giới hạn runtime của API. Hãy đối chiếu thêm tài liệu provider version đang khóa và tài liệu API của dịch vụ.
+The schema shows what the current provider binary exposes; it does not fully describe all runtime API limits. Cross-reference the documentation for the locked provider version and the service's API documentation.
 
-### Provider source và lock file
+### Provider source and lock file
 
-Kiểm tra provider source address, namespace và version constraint. Hai provider có tên hiển thị giống nhau nhưng source khác nhau có thể là hai implementation khác nhau. Trong môi trường có registry mirror, kiểm tra mirror cung cấp đúng version và checksum.
+Check the provider source address, namespace, and version constraint. Two providers with similar display names but different sources may be completely different implementations. In environments with a registry mirror, verify the mirror provides the exact version and checksums.
 
-Không sửa tay checksum trong lock file để vượt qua lỗi. Nếu checksum không khớp, xác minh nguồn binary, mirror và quy trình phân phối provider trước khi tiếp tục.
+Do not manually edit checksums in the lock file to bypass errors. If checksums do not match, verify the binary source, mirror, and provider distribution workflow before proceeding.
 
-## Kiểm tra provider configuration, alias và identity
+## Checking provider configuration, aliases, and identity
 
-Một cấu hình đúng có thể gọi nhầm account, project, subscription hoặc region nếu provider alias và environment không được truyền như dự định.
+A valid configuration can call the wrong account, project, subscription, or region if provider aliases and environments are not passed as intended.
 
 ~~~hcl
 provider "aws" {
@@ -139,7 +139,7 @@ data "aws_vpc" "shared" {
 }
 ~~~
 
-Khi lỗi chỉ xuất hiện ở một resource, kiểm tra resource đó đang dùng provider mặc định hay alias. Child module có thể cần được truyền provider configuration tường minh:
+When an error appears on only one resource, check whether that resource uses the default provider or an alias. Child modules may need provider configurations passed explicitly:
 
 ~~~hcl
 module "network_consumer" {
@@ -151,82 +151,82 @@ module "network_consumer" {
 }
 ~~~
 
-### Những câu hỏi cần xác minh
+### Questions to verify
 
-- Provider đang gọi đúng account/project/subscription không?
-- Region có hỗ trợ loại resource và tính năng đang dùng không?
-- Credential lấy từ environment, profile, OIDC hay assume role?
-- Role session có hết hạn hoặc bị giới hạn bởi session policy không?
-- Child module có nhận đúng provider alias không?
-- Runner có dùng cùng identity như khi kiểm tra thủ công không?
-- Có biến môi trường như AWS_PROFILE, ARM_*, GOOGLE_* hoặc endpoint override làm thay đổi credential chain không?
+- Is the provider calling the right account/project/subscription?
+- Does the region support the resource type and features in use?
+- Are credentials coming from environment, profile, OIDC, or assume role?
+- Did the role session expire or get restricted by a session policy?
+- Did the child module receive the right provider alias?
+- Is the runner using the same identity as manual checks?
+- Are environment variables like `AWS_PROFILE`, `ARM_*`, `GOOGLE_*`, or endpoint overrides altering the credential chain?
 
-Lệnh kiểm tra identity nên được chạy bằng đúng shell và identity của pipeline. Ví dụ AWS có thể dùng aws sts get-caller-identity; Azure và Google Cloud có công cụ tương ứng để hiển thị principal hiện tại. Chỉ kiểm tra danh tính, không in access token hoặc secret ra log.
+Identity verification commands should be run using the exact shell and identity of the pipeline. For example, AWS can use `aws sts get-caller-identity`; Azure and Google Cloud have equivalent tools to display the current principal. Only check identity; do not print access tokens or secrets to logs.
 
-### Authentication khác authorization
+### Authentication differs from authorization
 
-Authentication trả lời “request được gửi bởi ai”; authorization quyết định principal đó có được thực hiện action trên resource hay không. 401 hoặc Unauthenticated thường gợi ý credential thiếu, sai hoặc hết hạn. 403 hoặc AccessDenied thường gợi ý permission, trust policy, resource policy hoặc organization policy.
+Authentication answers "who sent the request"; authorization decides whether that principal is allowed to perform the action on the resource. `401` or `Unauthenticated` usually indicates missing, wrong, or expired credentials. `403` or `AccessDenied` usually indicates permissions, trust policies, resource policies, or organization policies.
 
-Tuy nhiên, mã lỗi không phải lúc nào cũng tuyệt đối: một số dịch vụ trả 404 để che resource mà caller không có quyền nhìn thấy. Đọc error code, request ID và audit log của dịch vụ trước khi kết luận.
+However, error codes are not always absolute: some services return `404` to hide resources the caller lacks permission to view. Read the error code, request ID, and service audit logs before concluding.
 
-## API validation và giới hạn dịch vụ
+## API validation and service limits
 
-Provider schema kiểm tra những điều mà provider biết trước khi gọi API. Dịch vụ đích vẫn có thể áp dụng thêm quy tắc:
+The provider schema validates what the provider knows before calling the API. The target service may still enforce additional rules:
 
-- Tên resource có giới hạn ký tự/độ dài hoặc phải duy nhất toàn cục.
-- Một loại instance/SKU không có ở region đang chọn.
-- Feature chỉ khả dụng với một tier hoặc API version nhất định.
-- Encryption key phải ở cùng region/account hoặc có policy tương thích.
-- Network range, subnet count, attachment hoặc size vượt giới hạn.
-- Resource phụ thuộc service quota, license hoặc feature flag.
-- Organization policy cấm một loại resource dù identity có IAM permission.
+- Resource names have character/length limits or must be globally unique.
+- An instance type/SKU is unavailable in the selected region.
+- A feature is only available on a certain tier or API version.
+- Encryption keys must be in the same region/account or have compatible policies.
+- Network ranges, subnet counts, attachments, or sizes exceed limits.
+- Resources depend on service quotas, licenses, or feature flags.
+- Organization policies prohibit a resource type even when the identity has IAM permissions.
 
-Thông báo InvalidParameter, InvalidConfiguration, QuotaExceeded hoặc FeatureNotAvailable thường là bằng chứng từ service API. Sửa HCL theo yêu cầu thực tế của dịch vụ; đổi provider version không thể làm quota tăng hoặc mở một feature chưa được bật.
+Messages such as `InvalidParameter`, `InvalidConfiguration`, `QuotaExceeded`, or `FeatureNotAvailable` are typically evidence from the service API. Fix HCL to meet the service's actual requirements; changing provider versions cannot increase quotas or enable a disabled feature.
 
-### Kiểm tra quota trước khi apply
+### Checking quotas before apply
 
-Khi một resource tạo được trong môi trường dev nhưng thất bại ở production, so sánh quota và usage của hai account/project. Kiểm tra quota theo region và resource family, không chỉ tổng quota cấp account.
+When a resource succeeds in dev but fails in production, compare quotas and usage across the two accounts/projects. Check quotas by region and resource family, not just account-level totals.
 
-Nếu cần tăng quota, dùng quy trình của cloud provider và chờ xác nhận quota mới đã có hiệu lực. Không lặp lại apply liên tục vì mỗi request có thể tiếp tục bị từ chối hoặc tạo thêm áp lực lên API.
+If a quota increase is needed, use the cloud provider's process and wait for confirmation that the new quota is active. Do not repeatedly re-run apply because each request will continue to fail or add load to the API.
 
-## Eventual consistency và read-after-write
+## Eventual consistency and read-after-write
 
-Nhiều API cloud xử lý thao tác bất đồng bộ. API có thể xác nhận create đã được chấp nhận trong khi inventory, data source hoặc endpoint khác chưa nhìn thấy resource ngay lập tức. Đây là eventual consistency.
+Many cloud APIs process operations asynchronously. An API may confirm a create was accepted while inventory, data sources, or other endpoints do not see the resource immediately. This is eventual consistency.
 
-Ví dụ:
+Example:
 
-1. Terraform gửi request tạo IAM role hoặc network resource.
-2. API trả về ID và trạng thái accepted.
-3. Provider gọi API khác để đọc resource hoặc gắn policy.
-4. Dịch vụ phụ trợ chưa đồng bộ dữ liệu nên trả NotFound hoặc Conflict.
-5. Một khoảng thời gian sau, cùng truy vấn đó thành công.
+1. Terraform sends a request to create an IAM role or network resource.
+2. The API returns an ID and accepted status.
+3. The provider calls another API to read the resource or attach a policy.
+4. The secondary service has not synchronized data yet and returns `NotFound` or `Conflict`.
+5. Some time later, the exact same query succeeds.
 
-Provider tốt thường có retry/backoff cho các trường hợp được biết là tạm thời. Tuy vậy, retry không thể giải quyết mọi lỗi hoặc mọi giới hạn.
+Good providers usually have retry/backoff for known transient cases. However, retries cannot solve every error or every limit.
 
-### Phân biệt lỗi tạm thời và lỗi cấu hình
+### Distinguishing transient errors from configuration errors
 
-| Dấu hiệu | Có thể là lỗi tạm thời | Có thể là lỗi cấu hình/quyền |
+| Symptom | Possibly transient error | Possibly configuration/permission error |
 |---|---|---|
-| NotFound ngay sau create | Read replica chưa đồng bộ | Sai ID, account hoặc region |
-| Conflict khi attach/update | Một thao tác trước chưa hoàn tất | Resource đã ở trạng thái không tương thích |
-| 429/throttling | Request vượt rate limit tạm thời | Pipeline concurrency quá cao hoặc quota API thấp |
-| 5xx | Service incident hoặc backend quá tải | Request gây lỗi dịch vụ do bug/edge case |
-| 401 | Token hết hạn trong job dài | Credential chain sai |
-| 403 | Policy vừa cập nhật chưa propagate | Thiếu IAM/RBAC hoặc organization policy |
+| `NotFound` right after create | Read replica not yet synchronized | Wrong ID, account, or region |
+| `Conflict` on attach/update | Prior operation not finished yet | Resource already in incompatible state |
+| `429`/throttling | Requests temporarily exceed rate limit | Pipeline concurrency too high or low API quota |
+| `5xx` | Service incident or overloaded backend | Request triggers service bug/edge case |
+| `401` | Token expired in long-running job | Broken credential chain |
+| `403` | Newly updated policy not yet propagated | Missing IAM/RBAC or organization policy |
 
-Không retry vô hạn với lỗi InvalidParameter, AccessDenied hoặc cấu hình sai. Retry chỉ hữu ích khi lỗi có khả năng tự hết sau một khoảng thời gian.
+Do not retry indefinitely on `InvalidParameter`, `AccessDenied`, or misconfiguration. Retries are only useful when the error is likely to resolve after a short wait.
 
-### Backoff và timeout
+### Backoff and timeouts
 
-Exponential backoff tăng dần thời gian giữa các lần thử; jitter thêm độ ngẫu nhiên để nhiều worker không retry cùng một thời điểm. Provider SDK có thể đã triển khai retry cho một số status code. Hãy đọc tài liệu provider/SDK để hiểu:
+Exponential backoff progressively increases wait times between attempts; jitter adds randomness so multiple workers do not retry at the same instant. The provider SDK may already implement retries for certain status codes. Read provider/SDK documentation to understand:
 
-- Lỗi nào được retry.
-- Số lần thử tối đa.
-- Thời gian chờ tối đa.
-- Retry có áp dụng cho create/update/delete hay không.
-- Request có an toàn để gửi lại hay không.
+- Which errors are retried.
+- Maximum number of attempts.
+- Maximum wait time.
+- Whether retries apply to create/update/delete.
+- Whether the request is safe to resend.
 
-Không giả định mọi provider có cùng retry policy. Cấu hình timeout thường nằm trong resource-specific timeouts block, nhưng chỉ dùng khi resource/provider hỗ trợ. Ví dụ minh họa:
+Do not assume all providers share the same retry policy. Timeout configuration usually lives in a resource-specific `timeouts` block, used only when the resource/provider supports it. Illustrative example:
 
 ~~~hcl
 resource "aws_db_instance" "application" {
@@ -245,80 +245,80 @@ resource "aws_db_instance" "application" {
 }
 ~~~
 
-Đây là ví dụ về hình thức cấu hình timeout của resource provider; hãy xác minh các operation và argument hỗ trợ theo provider version đang dùng. Tăng timeout chỉ cho phép thao tác chờ lâu hơn. Nó không sửa request sai, permission thiếu hoặc service quota.
+This is an example of how a resource provider's timeout configuration looks; verify supported operations and arguments for the provider version in use. Increasing a timeout only lets the operation wait longer. It does not fix bad requests, missing permissions, or service quotas.
 
-## Throttling, rate limit và parallelism
+## Throttling, rate limits, and parallelism
 
-Terraform thực hiện các thao tác độc lập song song. Khi một cấu hình có nhiều resource hoặc nhiều pipeline cùng gọi một API, request rate có thể vượt giới hạn của dịch vụ.
+Terraform executes independent operations in parallel. When a configuration has many resources or multiple pipelines call the same API concurrently, the request rate can exceed service limits.
 
-Dấu hiệu thường gặp:
+Common symptoms:
 
-- 429 Too Many Requests, Throttling, Rate exceeded.
-- 503 Service Unavailable trong giai đoạn nhiều thao tác.
-- Apply thất bại không ổn định; chạy lại một số resource thì thành công.
-- API audit log ghi nhận request burst từ cùng principal.
+- `429 Too Many Requests`, `Throttling`, `Rate exceeded`.
+- `503 Service Unavailable` during bursts of operations.
+- Apply fails intermittently; retrying a subset of resources succeeds.
+- API audit logs record request bursts from the same principal.
 
-### Giảm mức song song như biện pháp chẩn đoán
+### Reducing parallelism as a diagnostic measure
 
-Terraform CLI có tùy chọn -parallelism để giới hạn số operation đồng thời. Ví dụ:
+Terraform CLI provides the `-parallelism` option to limit concurrent operations. Example:
 
 ~~~bash
 terraform apply -parallelism=5
 ~~~
 
-Giảm parallelism có thể giúp xác định lỗi có liên quan đến tải API hay không và giảm burst tạm thời. Đây không phải cách thay thế quota hoặc retry policy đúng. Nếu pipeline khác vẫn gọi API đồng thời, cần quản lý concurrency ở cấp pipeline/workspace và theo giới hạn của dịch vụ.
+Lowering parallelism can help determine whether an error relates to API load and temporarily reduce bursts. It is not a substitute for proper quotas or retry policies. If other pipelines also call the API concurrently, manage concurrency at the pipeline/workspace level according to service limits.
 
-### Cách xử lý bền vững
+### Sustainable handling
 
-1. Xác định API/action nào bị throttling từ error code và request ID.
-2. Đọc quota/rate limit của dịch vụ theo account, region và operation.
-3. Kiểm tra số pipeline và resource operation chạy đồng thời.
-4. Dùng provider/SDK version có retry behavior phù hợp.
-5. Giảm parallelism có mục tiêu nếu cần để giảm request burst.
-6. Chia rollout thành batch nếu dịch vụ có giới hạn theo thời điểm.
-7. Theo dõi tỷ lệ throttling sau thay đổi.
+1. Identify which API/action is throttled from error codes and request IDs.
+2. Read the service's quota/rate limits by account, region, and operation.
+3. Check the number of concurrent pipelines and resource operations.
+4. Use a provider/SDK version with appropriate retry behavior.
+5. Reduce parallelism selectively if needed to dampen request bursts.
+6. Split rollouts into batches if the service enforces time-window limits.
+7. Monitor throttling rates after changes.
 
-Không thêm time_sleep trước mọi resource. Sleep cố định thường làm pipeline chậm mà không bảo đảm request sẽ qua rate limit hoặc consistency window.
+Do not add `time_sleep` before every resource. Fixed sleeps typically slow down pipelines without guaranteeing requests clear rate limits or consistency windows.
 
-## Provider schema không phải toàn bộ API contract
+## Provider schema is not the entire API contract
 
-Provider schema là giao diện HCL mà provider công bố. API đích có thể có thêm ràng buộc, default, trạng thái hoặc behavior không được thể hiện đầy đủ trong schema.
+The provider schema is the HCL interface exposed by the provider. The target API may have additional constraints, defaults, states, or behaviors not fully represented in the schema.
 
-Ví dụ:
+Examples:
 
-- Provider chấp nhận string nhưng API chỉ chấp nhận một tập giá trị theo region.
-- Field optional được provider gửi default khác với default trên console.
-- API trả giá trị chuẩn hóa, ví dụ tên viết hoa/thường hoặc CIDR canonical.
-- Một field được đánh dấu ForceNew vì provider không hỗ trợ update dù API mới đã hỗ trợ.
-- API thêm thuộc tính mới nhưng provider version chưa expose.
-- API response bỏ qua field khi giá trị bằng default; provider phải suy luận hoặc đọc lại.
+- The provider accepts a string, but the API only accepts a region-specific set of values.
+- An optional field is sent with a different default by the provider than in the console.
+- The API returns normalized values, such as uppercase/lowercase names or canonical CIDRs.
+- A field is marked `ForceNew` because the provider does not support updates even though newer APIs do.
+- The API adds a new attribute, but the provider version has not exposed it yet.
+- The API response omits a field when it equals the default; the provider must infer or re-read it.
 
-Khi cần tính năng mới, kiểm tra API support và provider release notes. Không thêm argument không tồn tại vào HCL rồi kỳ vọng provider sẽ chuyển tiếp trực tiếp.
+When needing new features, check API support and provider release notes. Do not add nonexistent arguments to HCL expecting the provider to forward them directly.
 
-### Optional, computed và default
+### Optional, computed, and defaults
 
-Một số thuộc tính có thể là:
+Attributes can be:
 
-- **Required:** người dùng phải cung cấp.
-- **Optional:** người dùng có thể bỏ qua.
-- **Computed:** provider/API trả về sau khi đọc hoặc tạo.
-- **Optional + Computed:** người dùng có thể đặt giá trị, nếu bỏ qua provider/API quyết định.
+- **Required:** the user must provide a value.
+- **Optional:** the user may omit it.
+- **Computed:** returned by the provider/API after reading or creating.
+- **Optional + Computed:** the user can set a value; if omitted, the provider/API decides.
 
-Nếu bỏ qua một field, giá trị trong state có thể khác điều bạn dự đoán từ console hoặc tài liệu API. Đọc schema của đúng version và kiểm tra state sau refresh.
+If a field is omitted, the value in state may differ from what you expect based on the console or API docs. Read the schema for the exact version and inspect state after refresh.
 
-### Diff normalization và perpetual diff
+### Diff normalization and perpetual diffs
 
-Provider có thể chuẩn hóa giá trị trước khi gửi hoặc sau khi đọc API. Nếu HCL và response khác nhau liên tục, plan có thể hiển thị thay đổi lặp lại dù không có thay đổi nghiệp vụ.
+A provider may normalize values before sending or after reading the API. If HCL and the response continually differ, `plan` may show repeated changes even with no functional change.
 
-Ví dụ:
+Examples:
 
-- API sắp xếp danh sách CIDR hoặc rule theo thứ tự khác.
-- Provider không chuẩn hóa case của một field.
-- API tự thêm default tags hoặc metadata.
-- Một timestamp hoặc generated field thay đổi sau mỗi lần read.
-- Provider xử lý nested block không nhất quán.
+- The API sorts CIDR lists or rules in a different order.
+- The provider does not normalize the casing of a field.
+- The API automatically adds default tags or metadata.
+- A timestamp or generated field changes on every read.
+- The provider handles nested blocks inconsistently.
 
-Hãy kiểm tra diff cụ thể, state hiện tại và response/API behavior. ignore_changes có thể phù hợp với thuộc tính được một hệ thống khác chủ động quản lý, nhưng không nên dùng để che perpetual diff do bug hoặc che drift của thuộc tính bảo mật.
+Inspect the specific diff, current state, and response/API behavior. `ignore_changes` may fit attributes actively managed by another system, yet should not be used to mask perpetual diffs caused by bugs or hide drift on security attributes.
 
 ~~~hcl
 resource "aws_autoscaling_group" "application" {
@@ -332,8 +332,8 @@ resource "aws_autoscaling_group" "application" {
     version = "$Latest"
   }
 
-  # Ví dụ: chỉ bỏ qua desired_capacity khi autoscaler bên ngoài
-  # được xác định là owner của giá trị runtime này.
+  # Example: only ignore desired_capacity when an external autoscaler
+  # is confirmed as the owner of this runtime value.
   desired_capacity = var.initial_capacity
 
   lifecycle {
@@ -342,91 +342,91 @@ resource "aws_autoscaling_group" "application" {
 }
 ~~~
 
-Chỉ áp dụng ignore_changes khi ownership của field đã rõ và có cơ chế quan sát/kiểm soát riêng. Không bỏ qua toàn bộ resource hoặc nhiều field chỉ để plan sạch.
+Only apply `ignore_changes` when field ownership is clear and separate observability/control mechanisms exist. Do not ignore an entire resource or multiple fields just to get a clean plan.
 
-## Update, replacement và giới hạn của provider
+## Updates, replacement, and provider limitations
 
-Terraform plan có thể đề xuất replace vì provider schema đánh dấu một thuộc tính là immutable hoặc ForceNew. Điều này có thể phản ánh giới hạn API, quyết định thiết kế của provider hoặc một phiên bản provider chưa hỗ trợ update.
+`terraform plan` may propose replacement because the provider schema marks an attribute as immutable or `ForceNew`. This can reflect an API limitation, a provider design choice, or a provider version that does not yet support in-place updates.
 
-Trước khi chấp nhận replacement:
+Before accepting replacement:
 
-- Đọc action trong plan và xác định field kích hoạt replacement.
-- Kiểm tra tài liệu provider và API version.
-- Xác minh dịch vụ có hỗ trợ update tại chỗ không.
-- Đánh giá downtime, IP/DNS change, data loss và dependency.
-- Kiểm tra lifecycle như create_before_destroy có khả thi không.
-- Xác định provider version mới có thay đổi behavior hay không.
+- Read the action in the plan and identify which field triggers replacement.
+- Check provider documentation and API version.
+- Verify whether the service supports in-place updates.
+- Assess downtime, IP/DNS changes, data loss, and dependencies.
+- Check whether lifecycle rules such as `create_before_destroy` are viable.
+- Determine whether a newer provider version changes this behavior.
 
-Không xóa ForceNew bằng cách sửa state thủ công. Nếu API hỗ trợ update nhưng provider chưa hỗ trợ, cân nhắc nâng cấp provider, dùng API/native tool có kiểm soát hoặc báo issue cho maintainer. Không để hai công cụ cùng quản lý một resource mà không có ownership boundary.
+Do not remove `ForceNew` by manually editing state. If the API supports updates while the provider does not, consider upgrading the provider, using controlled API/native tools, or filing an issue with maintainers. Do not let two tools write to the same resource without a clear ownership boundary.
 
-## Import và read behavior
+## Import and read behavior
 
-Import có thể thành công nhưng lần refresh tiếp theo vẫn lỗi nếu provider không thể đọc đầy đủ resource, thiếu permission hoặc import ID không đúng format. Import chỉ gắn địa chỉ resource vào state; nó không tự bảo đảm provider có thể quản lý mọi thuộc tính.
+Import may succeed while the subsequent refresh still fails if the provider cannot read the full resource, lacks permissions, or the import ID format is wrong. Import only binds the resource address into state; it does not automatically guarantee the provider can manage every attribute.
 
-Quy trình chẩn đoán:
+Diagnostic workflow:
 
-1. Xác nhận resource tồn tại trong account/region đúng.
-2. Kiểm tra import ID theo tài liệu provider.
-3. Xác nhận identity có quyền read/describe.
-4. Chạy refresh/plan trong môi trường kiểm soát và đọc lỗi gốc.
-5. So sánh thuộc tính API trả về với HCL và provider schema.
-6. Không apply thay đổi cho đến khi hiểu các replacement hoặc delete action được đề xuất.
+1. Confirm the resource exists in the right account/region.
+2. Check the import ID against provider documentation.
+3. Confirm the identity has read/describe permissions.
+4. Run refresh/plan in a controlled environment and read the underlying error.
+5. Compare attributes returned by the API with HCL and the provider schema.
+6. Do not apply changes until proposed replacement or delete actions are understood.
 
-Một số API chỉ trả một phần thuộc tính nếu caller thiếu quyền hoặc resource ở trạng thái đặc biệt. Provider có thể coi field thiếu là null/default và tạo diff. Kiểm tra audit log và permission trước khi sửa cấu hình để khớp với dữ liệu không đầy đủ.
+Some APIs return only partial attributes if the caller lacks permissions or the resource is in a special state. The provider may treat missing fields as null/default and generate a diff. Check audit logs and permissions before editing configuration to match incomplete data.
 
-## Apply thất bại một phần và state
+## Partial apply failures and state
 
-Terraform apply không phải giao dịch ACID bao trùm mọi API. Một số resource có thể đã tạo thành công trước khi resource khác thất bại. Provider có thể timeout sau khi dịch vụ đã tạo resource nhưng trước khi response được ghi vào state.
+`terraform apply` is not an ACID transaction spanning all APIs. Some resources may succeed before another fails. A provider may time out after the service created a resource but before the response is recorded in state.
 
-Ví dụ:
+Example:
 
-1. Terraform gửi create request.
-2. Cloud API tạo resource thành công.
-3. Provider chờ read-after-write nhưng timeout.
-4. Terraform báo lỗi và state có thể chưa ghi đủ thông tin.
-5. Resource vẫn tồn tại trên cloud.
+1. Terraform sends a create request.
+2. The cloud API creates the resource successfully.
+3. The provider waits on read-after-write and times out.
+4. Terraform reports an error and state may not record complete information.
+5. The resource still exists in the cloud.
 
-Nếu chạy lại apply ngay, Terraform có thể cố tạo resource lần nữa hoặc báo tên/ID đã tồn tại.
+If apply is re-run immediately, Terraform may try creating the resource again or report that the name/ID already exists.
 
-### Quy trình phục hồi an toàn
+### Safe recovery workflow
 
-- Giữ lại error message, request ID và log của lần apply.
-- Kiểm tra remote inventory bằng cloud console/API với đúng identity.
-- Kiểm tra state và resource address liên quan.
-- Xác định thao tác cuối cùng có thành công ở phía dịch vụ không.
-- Nếu resource tồn tại nhưng state thiếu, chọn quy trình import/reconciliation phù hợp.
-- Nếu resource chưa tồn tại, xác định nguyên nhân gốc trước khi retry.
-- Sao lưu state theo quy trình backend trước thao tác state repair.
-- Chỉ chạy plan lại sau khi remote object và state đã được đối chiếu.
+- Preserve the error message, request ID, and apply logs.
+- Check remote inventory via cloud console/API with the right identity.
+- Inspect state and relevant resource addresses.
+- Determine whether the last operation succeeded on the service side.
+- If the resource exists yet state lacks it, choose the right import/reconciliation procedure.
+- If the resource does not exist, identify the root cause before retrying.
+- Back up state per backend procedures before state repair operations.
+- Re-run plan only after reconciling remote objects and state.
 
-Không dùng terraform state rm để làm biến mất một lỗi provider nếu resource vẫn còn tồn tại. Không xóa resource thủ công trước khi đánh giá dependency và dữ liệu. Các thao tác state repair cần được review như một thay đổi vận hành quan trọng.
+Do not use `terraform state rm` to make a provider error disappear if the resource still exists. Do not delete resources manually before assessing dependencies and data. State repair operations must be reviewed like critical operational changes.
 
-## Plugin crash và lỗi giao tiếp provider
+## Plugin crashes and provider communication errors
 
-Provider chạy như plugin riêng và giao tiếp với Terraform Core qua protocol. Lỗi có thể do:
+Providers run as separate plugins and communicate with Terraform Core over a protocol. Errors can result from:
 
-- Provider process panic hoặc crash.
-- Terraform Core và provider protocol không tương thích.
-- Binary không đúng OS/architecture.
-- Provider cache hoặc mirror bị hỏng.
-- Lỗi bộ nhớ hoặc bug khi xử lý response lớn.
-- Network/proxy đóng kết nối khi request dài.
+- Provider process panic or crash.
+- Protocol incompatibility between Terraform Core and provider.
+- Binary mismatch for OS/architecture.
+- Corrupt provider cache or mirror.
+- Memory errors or bugs handling large responses.
+- Network/proxy closing connections on long requests.
 
-Dấu hiệu có thể gồm Plugin did not respond, Plugin crashed, RPC error hoặc process exit bất thường. Hãy ghi lại Terraform CLI version, provider source/version, OS/architecture và đoạn log liên quan. Không xóa cache hoặc đổi version hàng loạt trước khi lưu bằng chứng.
+Signs may include `Plugin did not respond`, `Plugin crashed`, RPC errors, or abnormal process exits. Record the Terraform CLI version, provider source/version, OS/architecture, and relevant log excerpts. Do not wipe caches or switch versions en masse before saving evidence.
 
-Nếu lỗi chỉ xảy ra ở một version provider:
+If the error only occurs on one provider version:
 
-1. Xác nhận version thực tế từ lock file.
-2. Tìm issue/changelog của đúng version.
-3. Tạo reproducer nhỏ không chứa secret hoặc dữ liệu production.
-4. Thử phiên bản đã biết ổn định trong môi trường thử nghiệm.
-5. Khóa version tạm thời nếu cần workaround và ghi lại thời hạn review.
+1. Confirm the actual version from the lock file.
+2. Search issues/changelogs for that exact version.
+3. Build a minimal reproducer containing no secrets or production data.
+4. Test a known stable version in a test environment.
+5. Pin the version temporarily if a workaround is needed and record a review deadline.
 
-Không dùng provider binary tự build hoặc mirror không xác minh trong pipeline production.
+Do not use self-built provider binaries or unverified mirrors in production pipelines.
 
-## Quan sát và log provider an toàn
+## Safe provider observability and logging
 
-Terraform có thể ghi log chi tiết khi cần chẩn đoán. Các biến môi trường thường dùng:
+Terraform can write detailed logs when needed for diagnosis. Common environment variables:
 
 ~~~bash
 TF_LOG=DEBUG
@@ -434,33 +434,33 @@ TF_LOG_PROVIDER=TRACE
 TF_LOG_PATH=./terraform-provider-debug.log
 ~~~
 
-Mức log càng chi tiết càng có khả năng chứa request metadata, endpoint, identifier hoặc dữ liệu nhạy cảm. Provider có thể log payload hoặc response ngoài dự kiến. Vì vậy:
+Higher log verbosity increases the likelihood of capturing request metadata, endpoints, identifiers, or sensitive data. Providers may unexpectedly log payloads or responses. Therefore:
 
-- Chỉ bật log trong một lần chạy có mục tiêu.
-- Lưu log ở thư mục hạn chế quyền truy cập.
-- Không commit log vào repository hoặc artifact công khai.
-- Redact token, secret, private key, account metadata và dữ liệu khách hàng trước khi chia sẻ.
-- Tắt debug logging sau khi thu thập đủ bằng chứng.
-- Áp dụng retention ngắn cho log nhạy cảm.
+- Enable logging only for a targeted run.
+- Store logs in a restricted-access directory.
+- Do not commit logs to repositories or public artifacts.
+- Redact tokens, secrets, private keys, account metadata, and customer data before sharing.
+- Turn off debug logging once sufficient evidence is gathered.
+- Apply short retention for sensitive logs.
 
-### Thu thập bằng chứng tối thiểu
+### Collecting minimum evidence
 
-| Bằng chứng | Mục đích |
+| Evidence | Purpose |
 |---|---|
-| Terraform CLI version | Xác định core behavior và protocol compatibility |
-| Provider source/version | Tìm schema, changelog và issue liên quan |
-| .terraform.lock.hcl entry | Xác nhận binary/version/checksum được chọn |
-| Resource address | Xác định resource hoặc data source gây lỗi |
-| Error code/message | Phân loại API validation, permission, quota hoặc timeout |
-| Request/correlation ID | Tìm request trong cloud audit/support log |
-| Timestamp và region | Đối chiếu service health, quota và propagation |
-| Provider alias/account context | Xác định request đi đúng môi trường |
-| Sanitized plan/diff | Hiểu action và field liên quan |
-| Sanitized debug log | Theo dõi request/response và retry |
+| Terraform CLI version | Determine core behavior and protocol compatibility |
+| Provider source/version | Look up schemas, changelogs, and related issues |
+| `.terraform.lock.hcl` entry | Confirm selected binary/version/checksum |
+| Resource address | Identify the failing resource or data source |
+| Error code/message | Classify API validation, permission, quota, or timeout |
+| Request/correlation ID | Locate request in cloud audit/support logs |
+| Timestamp and region | Cross-reference service health, quotas, and propagation |
+| Provider alias/account context | Confirm requests target the right environment |
+| Sanitized plan/diff | Understand relevant actions and fields |
+| Sanitized debug log | Trace requests/responses and retries |
 
-Không gửi raw state hoặc raw plan nếu chưa kiểm tra nội dung. Chúng có thể chứa secret hoặc dữ liệu nhạy cảm ngay cả khi output đã được đánh dấu sensitive.
+Do not send raw state or raw plans without inspecting contents. They may contain secrets or sensitive data even when outputs are marked sensitive.
 
-## Quy trình chẩn đoán có hệ thống
+## Systematic diagnostic workflow
 
 ~~~mermaid
 flowchart TD
@@ -478,118 +478,118 @@ flowchart TD
     J --> K[Review plan and apply under control]
 ~~~
 
-Thực hiện theo thứ tự:
+Follow in order:
 
-1. **Khoanh vùng:** resource address, thao tác create/read/update/delete và thời điểm lỗi.
-2. **Giữ bằng chứng:** error code, request ID, timestamp và plan đã làm sạch.
-3. **Xác minh binary:** Terraform CLI, provider source/version, lock file và schema.
-4. **Xác minh ngữ cảnh:** provider alias, account/project, region, endpoint và identity.
-5. **Phân loại response:** validation, permission, quota, throttling, consistency, service 5xx hay plugin failure.
-6. **Đối chiếu remote và state:** resource đã tồn tại chưa, state đã ghi gì, có drift hoặc partial apply không.
-7. **Chọn biện pháp:** sửa HCL, policy, identity, network, quota, timeout, concurrency hoặc provider version.
-8. **Kiểm tra lại:** plan mới, review replacement/delete, rồi mới apply.
+1. **Scope:** resource address, create/read/update/delete operation, and error timestamp.
+2. **Preserve evidence:** error code, request ID, timestamp, and sanitized plan.
+3. **Verify binaries:** Terraform CLI, provider source/version, lock file, and schema.
+4. **Verify context:** provider alias, account/project, region, endpoint, and identity.
+5. **Classify response:** validation, permission, quota, throttling, consistency, service 5xx, or plugin failure.
+6. **Reconcile remote and state:** does the resource exist, what is in state, is there drift or partial apply?
+7. **Choose remediation:** fix HCL, policy, identity, network, quota, timeout, concurrency, or provider version.
+8. **Re-verify:** new plan, review replacement/delete, then apply.
 
-Tránh thay nhiều yếu tố cùng lúc. Nếu đổi provider version, credential, timeout và HCL trong một lần, bạn sẽ khó biết yếu tố nào đã sửa được lỗi.
+Avoid changing multiple factors at once. Changing provider version, credentials, timeout, and HCL in one pass makes it hard to tell which change resolved the error.
 
-## Ví dụ chẩn đoán theo tình huống
+## Scenario-based diagnostic examples
 
-### Tình huống 1: tạo resource bị AccessDenied
+### Scenario 1: resource creation gets AccessDenied
 
-HCL và plan hợp lệ nhưng apply trả AccessDenied. Kiểm tra principal thực tế, role trust, action và resource scope. Xác minh permission boundary, session policy, resource policy và organization-level policy. Nếu provider alias trỏ sang account khác, policy trên account dự kiến có thể không áp dụng.
+HCL and plan are valid, yet apply returns `AccessDenied`. Check the actual principal, role trust, actions, and resource scope. Verify permission boundaries, session policies, resource policies, and organization-level policies. If the provider alias points to a different account, policies in the expected account may not apply.
 
-Không khắc phục bằng cách cấp AdministratorAccess hoặc wildcard toàn account. Tìm API action bị từ chối từ error/audit log và thêm đúng quyền tối thiểu nếu thay đổi được phê duyệt.
+Do not fix by granting `AdministratorAccess` or account-wide wildcards. Find the denied API action from error/audit logs and add only the minimum required permission if the change is approved.
 
-### Tình huống 2: tạo xong nhưng data source báo NotFound
+### Scenario 2: created successfully, yet data source reports NotFound
 
-Nếu data source đọc resource ngay sau create, có thể API read replica chưa đồng bộ. Kiểm tra resource có tồn tại trong inventory, trạng thái provisioning và request ID. Nếu provider có retry cho lỗi này, xác minh version và timeout. Nếu đây là lỗi consistency đã biết, cân nhắc stage riêng hoặc readiness check; không thêm sleep cố định cho mọi resource.
+If a data source reads a resource immediately after creation, the read replica API may not be synchronized yet. Check whether the resource exists in inventory, provisioning status, and request ID. If the provider has retries for this error, verify version and timeout. If this is a known consistency issue, consider a separate stage or readiness check; do not add fixed sleeps to every resource.
 
-### Tình huống 3: apply bị throttling
+### Scenario 3: apply hits throttling
 
-Nếu nhiều resource cùng gọi một API, xem request rate và số pipeline đồng thời. Thử giảm parallelism có mục tiêu để xác định quan hệ với burst. Sau đó quản lý concurrency, rollout theo batch và kiểm tra retry/backoff của provider. Không coi giảm parallelism là sửa lỗi lâu dài nếu rate limit vẫn bị vượt.
+If many resources call the same API simultaneously, inspect request rates and concurrent pipelines. Test selectively reducing parallelism to establish whether bursts are responsible. Then manage concurrency, roll out in batches, and check provider retry/backoff. Do not treat reducing parallelism as a permanent fix if rate limits are still exceeded.
 
-### Tình huống 4: plan luôn muốn thay đổi cùng một field
+### Scenario 4: plan always wants to change the same field
 
-So sánh HCL, plan, state và giá trị API trả về. Xác định field có bị normalize hoặc default khác nhau không. Kiểm tra provider release notes/issue. Chỉ dùng ignore_changes nếu một controller khác là owner có chủ đích của field đó; nếu là provider bug, lưu reproducer và chọn phiên bản/workaround có kiểm soát.
+Compare HCL, plan, state, and values returned by the API. Check whether the field is normalized or defaulted differently. Inspect provider release notes/issues. Only use `ignore_changes` if another controller is the intentional owner of that field; if it is a provider bug, keep a reproducer and choose a controlled version/workaround.
 
-### Tình huống 5: provider timeout nhưng resource đã tồn tại
+### Scenario 5: provider times out yet resource already exists
 
-Không apply lặp lại ngay. Kiểm tra remote inventory và state, xác định API create đã thành công chưa. Nếu object có nhưng state thiếu, thực hiện import/reconciliation theo resource address và import ID chính xác. Nếu object không có, tìm nguyên nhân timeout rồi mới thử lại.
+Do not immediately re-run apply. Check remote inventory and state to determine whether the API create succeeded. If the object exists while state lacks it, perform import/reconciliation with the exact resource address and import ID. If the object does not exist, find the timeout cause before retrying.
 
-### Tình huống 6: plugin không phản hồi
+### Scenario 6: plugin does not respond
 
-Xác nhận provider binary và Terraform CLI version, lấy log plugin đã làm sạch, tái hiện với một resource tối thiểu. Kiểm tra issue/changelog theo đúng version. Nếu workaround bằng version khác, pin version và kiểm tra plan trước khi áp dụng vào môi trường thật.
+Confirm the provider binary and Terraform CLI version, collect sanitized plugin logs, and reproduce with a minimal resource. Check issues/changelogs for that exact version. If working around with another version, pin the version and inspect the plan before applying to real environments.
 
-## Khi nào cần workaround hoặc báo lỗi provider?
+## When to use a workaround or file a provider bug?
 
-Workaround phù hợp khi có bằng chứng rõ ràng và giới hạn ảnh hưởng. Ví dụ:
+Workarounds are appropriate when evidence is clear and impact is bounded. Examples:
 
-- Tách resource phụ thuộc eventual consistency sang stage sau.
-- Giảm parallelism hoặc chia batch để tránh API throttling.
-- Dùng API version/provider version đã được xác minh hỗ trợ tính năng.
-- Truyền ID ổn định thay vì discovery bằng filter mơ hồ.
-- Dùng data source/output khác khi provider hiện tại không expose field cần thiết.
-- Dùng công cụ native có kiểm soát cho thao tác chưa được provider hỗ trợ, với ownership và state reconciliation được thiết kế rõ.
+- Split resources subject to eventual consistency into a later stage.
+- Lower parallelism or batch rollouts to avoid API throttling.
+- Use a verified API version/provider version supporting the feature.
+- Pass stable IDs instead of ambiguous filter-based discovery.
+- Use another data source/output when the current provider does not expose a needed field.
+- Use controlled native tools for operations not yet supported by the provider, with clearly designed ownership and state reconciliation.
 
-Không nên:
+Do not:
 
-- Che lỗi bằng ignore_errors, try hoặc ignore_changes không có lý do.
-- Thêm sleep dài vào mọi resource.
-- Tắt TLS validation hoặc mở quyền rộng để “thử cho chạy”.
-- Sửa state thủ công khi chưa xác minh remote object.
-- Dùng local-exec để lặp lại API call mà provider vốn phải quản lý.
-- Để Terraform và một công cụ khác cùng ghi một resource.
+- Hide errors with `ignore_errors`, `try`, or `ignore_changes` without justification.
+- Add long sleeps to every resource.
+- Disable TLS validation or open broad permissions just to "try making it work".
+- Manually edit state before verifying remote objects.
+- Use `local-exec` to repeat API calls that the provider is supposed to manage.
+- Let Terraform and another tool both write to the same resource.
 
-### Nội dung một báo cáo provider issue tốt
+### Contents of a good provider issue report
 
-Một báo cáo có thể tái hiện nên bao gồm:
+A reproducible report should include:
 
-- Provider source và version; Terraform CLI version.
-- OS/architecture và cách cài provider.
-- Resource/data source type và resource address đã làm sạch.
-- Cấu hình tối thiểu tái hiện lỗi, thay secret bằng placeholder.
-- Các bước thực hiện và thao tác cụ thể gây lỗi.
-- Error message, API error code, request ID và timestamp đã redacted.
-- Kết quả mong đợi và kết quả thực tế.
-- Có xảy ra ở version trước hay chỉ version hiện tại không.
-- Có workaround nào đã thử và tác động của nó.
+- Provider source and version; Terraform CLI version.
+- OS/architecture and provider installation method.
+- Sanitized resource/data source type and resource address.
+- Minimal configuration reproducing the error, replacing secrets with placeholders.
+- Steps taken and the exact failing operation.
+- Redacted error message, API error code, request ID, and timestamp.
+- Expected result and actual result.
+- Whether it occurred in previous versions or only the current version.
+- Any workarounds attempted and their impact.
 
-Không đính kèm state, plan, kubeconfig, token hoặc log thô nếu chưa rà soát secret và dữ liệu nội bộ.
+Do not attach raw state, plans, kubeconfigs, tokens, or raw logs without scrubbing secrets and internal data.
 
-## Checklist trước khi kết luận provider có bug
+## Checklist before concluding the provider has a bug
 
-- [ ] HCL hợp lệ và đúng schema của provider version đã khóa.
-- [ ] Provider source/version/checksum được xác minh.
-- [ ] Alias, account/project, subscription và region đúng.
-- [ ] Identity thực tế đã được xác minh; authentication và authorization được kiểm tra riêng.
-- [ ] Service API, feature flag và quota đã sẵn sàng.
-- [ ] Network, DNS, proxy và TLS tới API endpoint hoạt động.
-- [ ] Error code, request ID và timestamp đã được thu thập.
-- [ ] Đã phân biệt lỗi permanent với throttling/5xx/eventual consistency.
-- [ ] Timeout/retry/parallelism được kiểm tra theo khả năng provider cụ thể.
-- [ ] Remote object và Terraform state đã được đối chiếu sau partial failure.
-- [ ] Perpetual diff đã được so sánh với API response và provider normalization.
-- [ ] Replacement/ForceNew đã được đánh giá về downtime và data loss.
-- [ ] Debug log đã được bảo vệ và redacted.
-- [ ] Có reproducer tối thiểu trước khi báo provider maintainer.
+- [ ] HCL is valid and conforms to the locked provider version schema.
+- [ ] Provider source/version/checksum verified.
+- [ ] Alias, account/project, subscription, and region are correct.
+- [ ] Actual identity verified; authentication and authorization checked separately.
+- [ ] Service APIs, feature flags, and quotas are ready.
+- [ ] Network, DNS, proxy, and TLS to the API endpoint work.
+- [ ] Error code, request ID, and timestamp collected.
+- [ ] Distinguished permanent errors from throttling/5xx/eventual consistency.
+- [ ] Timeout/retry/parallelism checked against the specific provider's capabilities.
+- [ ] Remote objects and Terraform state reconciled after partial failure.
+- [ ] Perpetual diffs compared against API responses and provider normalization.
+- [ ] Replacement/`ForceNew` evaluated for downtime and data loss.
+- [ ] Debug logs protected and redacted.
+- [ ] Minimal reproducer prepared before reporting to provider maintainers.
 
-## Bài tự kiểm tra
+## Self-check questions
 
-1. Vì sao terraform validate không chứng minh apply sẽ thành công?
-2. Provider schema và service API contract khác nhau ở điểm nào?
-3. Khi nào cần kiểm tra provider alias, account và region?
-4. Phân biệt 401, 403, 404, 429 và 5xx trong chẩn đoán như thế nào?
-5. Eventual consistency tạo ra lỗi read-after-write ra sao?
-6. Vì sao tăng timeout không sửa được quota hoặc request sai?
-7. parallelism giúp chẩn đoán throttling như thế nào và giới hạn của nó là gì?
-8. Perpetual diff có thể đến từ normalization hoặc computed field như thế nào?
-9. Vì sao apply timeout không có nghĩa resource chắc chắn chưa được tạo?
-10. Cần bảo vệ những dữ liệu nào khi bật provider debug logging?
+1. Why does `terraform validate` not prove `apply` will succeed?
+2. How do a provider schema and a service API contract differ?
+3. When should you check provider aliases, account, and region?
+4. How do you distinguish `401`, `403`, `404`, `429`, and `5xx` during diagnosis?
+5. How does eventual consistency cause read-after-write errors?
+6. Why does increasing a timeout not fix quotas or malformed requests?
+7. How does `parallelism` help diagnose throttling and what are its limits?
+8. How can a perpetual diff arise from normalization or computed fields?
+9. Why does an apply timeout not mean the resource was definitely not created?
+10. What data must be protected when enabling provider debug logging?
 
-Bạn hoàn thành bài khi có thể điều tra một lỗi provider bằng bằng chứng, phân biệt lỗi cấu hình với giới hạn dịch vụ hoặc bug plugin, kiểm tra state sau partial failure và đề xuất biện pháp có phạm vi rõ ràng trước khi apply lại.
+You have completed this lesson when you can investigate a provider error with evidence, distinguish configuration errors from service limits or plugin bugs, inspect state after partial failure, and propose a clearly scoped remediation before re-applying.
 
-Khi HCL hợp lệ nhưng provider thất bại, hãy xác định giai đoạn, resource address và API response trước. Kiểm tra version/schema, alias/identity, quota, consistency, timeout và concurrency; sau đó đối chiếu remote object với state. Chỉ retry khi hiểu lỗi có thể tự hết, chỉ dùng workaround khi ownership rõ và luôn bảo vệ log, plan cùng state trong quá trình chẩn đoán.
+When HCL is valid yet the provider fails, identify the phase, resource address, and API response first. Check version/schema, alias/identity, quota, consistency, timeout, and concurrency; then reconcile remote objects with state. Only retry when you understand the error can self-resolve, only use workarounds when ownership is clear, and always protect logs, plans, and state during diagnosis.
 
-## Tài liệu tham khảo
+## References
 
 - [Terraform: Providers](https://developer.hashicorp.com/terraform/language/providers)
 - [Terraform: Dependency lock file](https://developer.hashicorp.com/terraform/language/files/dependency-lock)

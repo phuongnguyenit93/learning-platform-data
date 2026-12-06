@@ -1,52 +1,52 @@
-# Document/literal, RPC và ý nghĩa của kiểu liên kết trong WSDL
+# Document/Literal, RPC, and the Meaning of Binding Styles in WSDL
 
-Trong phát triển dịch vụ SOAP theo hướng **contract-first**, WSDL là bản hợp đồng mô tả cách hệ thống gọi dịch vụ và trao đổi dữ liệu. Hai dịch vụ đều dùng SOAP và cùng nhận một mã đơn hàng nhưng có thể yêu cầu **cấu trúc SOAP Body khác nhau** do kiểu liên kết (*binding style*) của WSDL. Một bên gửi tài liệu XML đại diện cho yêu cầu nghiệp vụ; bên kia gửi lời gọi thao tác với các tham số. Nếu client chỉ biết tên thao tác mà bỏ qua phần binding, thông điệp có thể hợp lệ về cú pháp XML nhưng vẫn bị server từ chối.
+In **contract-first** SOAP service development, WSDL is the contract describing how systems invoke a service and exchange data. Two services may both use SOAP and both accept an order ID, yet require **different SOAP Body structures** due to the WSDL's binding style. One sends an XML document representing a business request; the other sends an operation call with parameters. If a client knows only the operation name and ignores the binding, the message may be syntactically valid XML and still be rejected by the server.
 
-Bài thuộc chương **Giao thức SOAP**, trong phạm vi **SPRING_WEB_SERVICES**: thiết kế XSD/WSDL, ánh xạ JAXB, xây dựng endpoint và SOAP client với Spring Web Services (Spring-WS), xử lý SOAP Fault, interceptor, XML security/WS-Security, chứng chỉ số và kiểm thử tương thích khi tích hợp các hệ thống doanh nghiệp. Các ví dụ sử dụng **WSDL 1.1 và SOAP 1.1** trừ khi có ghi rõ; SOAP 1.2 và WSDL 2.0 có quy tắc binding riêng.
+This lesson belongs to the **SOAP Protocol** chapter, within the scope of **SPRING_WEB_SERVICES**: XSD/WSDL design, JAXB mapping, building endpoints and SOAP clients with Spring Web Services (Spring-WS), SOAP Fault handling, interceptors, XML security/WS-Security, digital certificates, and interoperability testing for enterprise integration. Examples use **WSDL 1.1 and SOAP 1.1** unless explicitly stated otherwise; SOAP 1.2 and WSDL 2.0 have their own binding rules.
 
-## 1. WSDL tách hợp đồng trừu tượng khỏi cách truyền SOAP
+## 1. WSDL Separates the Abstract Contract from the SOAP Transport Representation
 
-Một tài liệu WSDL 1.1 thường có các thành phần sau:
+A WSDL 1.1 document typically consists of the following components:
 
-| Thành phần | Câu hỏi được trả lời | Vai trò trong thiết kế contract-first |
+| Component | Question Answered | Role in Contract-First Design |
 | --- | --- | --- |
-| `wsdl:types` | Dữ liệu có cấu trúc và kiểu gì? | Chứa hoặc nhập XSD, định nghĩa kiểu và phần tử nghiệp vụ |
-| `wsdl:message` | Thông điệp logic gồm những `part` nào? | Liên kết các phần thông điệp với `xs:element` hoặc `xs:type` |
-| `wsdl:portType` | Dịch vụ có những thao tác nào, đầu vào/đầu ra là gì? | Giao diện trừu tượng, chưa nói rõ cách đóng gói SOAP |
-| `wsdl:binding` | Các thao tác được biểu diễn và truyền như thế nào? | Chọn SOAP binding, `style`, `use`, action, header và body |
-| `wsdl:service` / `wsdl:port` | Gọi dịch vụ tại địa chỉ nào qua binding nào? | Gắn binding với endpoint cụ thể qua `soap:address` |
+| `wsdl:types` | What structures and types does the data have? | Embeds or imports XSDs, defining business types and elements |
+| `wsdl:message` | Which `part`s make up a logical message? | Links message parts to an `xs:element` or `xs:type` |
+| `wsdl:portType` | What operations does the service have, and what are their inputs/outputs? | Abstract interface, without specifying SOAP packaging |
+| `wsdl:binding` | How are operations represented and transmitted? | Selects the SOAP binding, `style`, `use`, action, headers, and body |
+| `wsdl:service` / `wsdl:port` | At what address and via which binding is the service called? | Ties a binding to a concrete endpoint via `soap:address` |
 
 ```mermaid
 flowchart TD
-    X["XSD: types và elements"] --> M["WSDL message: part"]
+    X["XSD: types and elements"] --> M["WSDL message: part"]
     M --> P["WSDL portType: operation"]
     P --> B["WSDL binding: SOAP style/use"]
-    B --> S["WSDL service/port: địa chỉ"]
-    B --> W["SOAP Envelope / Body trên đường truyền"]
+    B --> S["WSDL service/port: address"]
+    B --> W["SOAP Envelope / Body on the wire"]
 ```
 
-Ví dụ, `portType` có thao tác `GetInvoice` nhận thông điệp `GetInvoiceInput`. Riêng thông tin đó **không đủ để kết luận** SOAP Body phải là `<GetInvoice>` hay phải gồm các tham số `<invoiceId>`. Cần đọc cả `wsdl:message`, `wsdl:binding`, `soap:binding` và `soap:body`.
+For instance, `portType` has an operation `GetInvoice` accepting message `GetInvoiceInput`. That piece of information alone is **not enough to conclude** whether the SOAP Body must be `<GetInvoice>` or must contain `<invoiceId>` parameter elements. You must inspect `wsdl:message`, `wsdl:binding`, `soap:binding`, and `soap:body`.
 
-Trong WSDL 1.1, namespace của SOAP 1.1 binding extension là:
+In WSDL 1.1, the namespace for the SOAP 1.1 binding extension is:
 
 ```xml
 xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/"
 ```
 
-Namespace trên dành cho **khai báo binding trong WSDL**, khác với namespace của SOAP 1.1 Envelope trên đường truyền (`http://schemas.xmlsoap.org/soap/envelope/`). Không nhầm `wsdl:binding` với cấu hình dependency injection hoặc data binding trong Java.
+That namespace is for **declaring bindings inside WSDL**, distinct from the SOAP 1.1 Envelope namespace on the wire (`http://schemas.xmlsoap.org/soap/envelope/`). Do not confuse `wsdl:binding` with dependency injection configuration or Java data binding.
 
-## 2. Hai trục độc lập: `style` và `use`
+## 2. Two Independent Axes: `style` and `use`
 
-Để đọc tên thường gặp như **document/literal** hoặc **rpc/literal**, cần hiểu đó là sự kết hợp của **hai lựa chọn**.
+To read common names such as **document/literal** or **rpc/literal**, understand that they combine **two separate choices**.
 
 ### 2.1. `soap:binding style="document|rpc"`
 
-`style` quy định cách hiểu nội dung SOAP Body:
+`style` governs how the SOAP Body content is structured:
 
-- **`document`:** SOAP Body mang một hoặc nhiều phần tử biểu diễn tài liệu/thông điệp XML. Trong thực hành tương thích WS-I, phần thông điệp gửi qua Body được tham chiếu bằng phần tử toàn cục XSD; tên phần tử gốc được xác định bởi hợp đồng dữ liệu.
-- **`rpc`:** SOAP Body biểu diễn lời gọi thao tác; có phần tử wrapper mang tên thao tác, bên trong là các phần tử tham số tương ứng với `wsdl:message/wsdl:part`. Cấu trúc wrapper chịu quy tắc RPC của SOAP/WSDL.
+- **`document`:** The SOAP Body carries one or more elements representing an XML document/message. In WS-I-interoperable practice, the message part sent in the Body is referenced via a global XSD element; the root element name is determined by the data contract.
+- **`rpc`:** The SOAP Body represents an operation call; it has a wrapper element named after the operation containing parameter elements corresponding to `wsdl:message/wsdl:part`. The wrapper structure follows SOAP/WSDL RPC rules.
 
-Ví dụ binding SOAP 1.1 khai báo kiểu document:
+Example SOAP 1.1 binding declaring document style:
 
 ```xml
 <soap:binding xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/"
@@ -54,36 +54,36 @@ Ví dụ binding SOAP 1.1 khai báo kiểu document:
               transport="http://schemas.xmlsoap.org/soap/http"/>
 ```
 
-Thuộc tính `transport` ở đây chọn SOAP qua HTTP; nó **không xác định document hay RPC**. Theo WSDL 1.1, `style` ở mức `soap:binding` có mặc định là `document` nếu bỏ qua, nhưng nên khai báo rõ để dễ đọc và tránh nhầm. `soap:operation` có thể khai báo `style` riêng để ghi đè kiểu chung cho từng thao tác.
+The `transport` attribute here selects SOAP over HTTP; it **does not specify document or RPC**. Under WSDL 1.1, `style` on `soap:binding` defaults to `document` when omitted, though declaring it explicitly improves readability and prevents mistakes. `soap:operation` can declare its own `style` to override the shared style per operation.
 
 ### 2.2. `soap:body use="literal|encoded"`
 
-`use` cho biết cách các `message part` được biểu diễn trên đường truyền:
+`use` specifies how `message part`s are represented on the wire:
 
-- **`literal`:** Nội dung được biểu diễn theo định nghĩa/schema tương ứng trong WSDL/XSD và quy tắc SOAP binding; không áp dụng bộ mã hóa SOAP Encoding cho dữ liệu đó.
-- **`encoded`:** Áp dụng quy tắc mã hóa chỉ ra bởi `encodingStyle`, điển hình là SOAP Encoding đời cũ, với các cách biểu diễn như kiểu tham chiếu và mảng mã hóa.
+- **`literal`:** Content is represented directly according to the corresponding schema/definition in WSDL/XSD and SOAP binding rules; SOAP Encoding rules are not applied to that data.
+- **`encoded`:** Applies encoding rules specified by `encodingStyle`, typically legacy SOAP Encoding, using representations such as multi-reference types and encoded arrays.
 
-Ví dụ:
+Example:
 
 ```xml
 <soap:body xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/"
            use="literal"/>
 ```
 
-**`literal` không có nghĩa là chuỗi văn bản thô.** Payload vẫn là XML có namespace, kiểu dữ liệu và cấu trúc. Tương tự, **`document` không có nghĩa là dùng SOAP 1.2**: SOAP version, HTTP transport, `style` và `use` là những khía cạnh khác nhau.
+**`literal` does not mean raw plain text.** The payload is still XML with namespaces, data types, and structure. Similarly, **`document` does not mean SOAP 1.2**: SOAP version, HTTP transport, `style`, and `use` are independent dimensions.
 
-| Kết hợp | Cấu trúc điển hình | Vị thế sử dụng |
+| Combination | Typical Structure | Usage Standing |
 | --- | --- | --- |
-| **Document/literal** | Body chứa phần tử XML mô tả thông điệp nghiệp vụ | Lựa chọn ưu tiên cho SOAP contract-first và tích hợp tương tác tốt |
-| **RPC/literal** | Body có wrapper thao tác và các tham số ở dạng literal | Hợp lệ trong SOAP/WSDL 1.1, có thể dùng khi hợp đồng yêu cầu |
-| **RPC/encoded** | Wrapper RPC kết hợp SOAP Encoding | Thường gặp ở hệ thống cũ; không phù hợp WS-I Basic Profile, dễ gặp khác biệt công cụ |
-| **Document/encoded** | Thông điệp kiểu document dùng encoding | WSDL 1.1 có thể mô tả nhưng không phù hợp thực hành WS-I Basic Profile; hiếm nên chọn cho hợp đồng mới |
+| **Document/literal** | Body contains an XML element describing a business message | Preferred choice for contract-first SOAP and strong interoperability |
+| **RPC/literal** | Body has an operation wrapper and parameters in literal form | Valid in SOAP/WSDL 1.1, usable when required by a contract |
+| **RPC/encoded** | RPC wrapper combined with SOAP Encoding | Found in legacy systems; non-compliant with WS-I Basic Profile, prone to tooling divergence |
+| **Document/encoded** | Document-style message using encoding | Describable in WSDL 1.1 yet non-compliant with WS-I Basic Profile; rarely chosen for new contracts |
 
-**WS-I Basic Profile** hỗ trợ khả năng tương tác cho các cấu hình document/literal và rpc/literal với các ràng buộc bổ sung. Vì thế không đúng khi khẳng định “RPC luôn sai chuẩn”; vấn đề là hiểu và triển khai đúng hợp đồng đã chọn. Phần lớn hợp đồng SOAP doanh nghiệp hiện đại chọn document/literal vì dễ đặt toàn bộ payload dưới XSD và kiểm thử thông điệp nghiệp vụ.
+**WS-I Basic Profile** supports interoperability for document/literal and rpc/literal configurations with additional constraints. Thus, claiming "RPC is always non-standard" is inaccurate; the real task is understanding and implementing the chosen contract correctly. Most modern enterprise SOAP contracts pick document/literal because it places the entire payload cleanly under XSD and makes business message testing straightforward.
 
-## 3. Document/literal: thông điệp XML được xác định từ XSD
+## 3. Document/Literal: The XML Message Is Defined by XSD
 
-Giả sử dịch vụ hóa đơn có thao tác `GetInvoice`. XSD định nghĩa hai phần tử toàn cục `GetInvoice` và `GetInvoiceResponse` với các trường theo thứ tự:
+Suppose an invoicing service has a `GetInvoice` operation. The XSD defines two global elements `GetInvoice` and `GetInvoiceResponse` with ordered fields:
 
 ```xml
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
@@ -109,9 +109,9 @@ Giả sử dịch vụ hóa đơn có thao tác `GetInvoice`. XSD định nghĩa
 </xs:schema>
 ```
 
-### 3.1. WSDL 1.1 document/literal đầy đủ
+### 3.1. Complete Document/Literal WSDL 1.1
 
-WSDL minh họa dưới đây tự chứa XSD trong `wsdl:types`. Trong dự án thật, schema cũng có thể nằm trong file `.xsd` riêng và được nhập vào WSDL:
+The illustrative WSDL below embeds the XSD inside `wsdl:types`. In real projects, the schema may live in a separate `.xsd` file imported into the WSDL:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -181,14 +181,14 @@ WSDL minh họa dưới đây tự chứa XSD trong `wsdl:types`. Trong dự án
 </wsdl:definitions>
 ```
 
-Nhận diện bốn điểm quan trọng:
+Identify four key points:
 
-1. `wsdl:message/wsdl:part` dùng **`element="tns:GetInvoice"`** và **`element="tns:GetInvoiceResponse"`**, trỏ tới phần tử toàn cục trong XSD.
-2. `soap:binding` đặt **`style="document"`**.
-3. Cả input và output dùng **`soap:body use="literal"`**.
-4. SOAP Body không cần sinh thêm wrapper RPC từ tên thao tác; phần tử gốc của payload là phần tử mà message part tham chiếu.
+1. `wsdl:message/wsdl:part` uses **`element="tns:GetInvoice"`** and **`element="tns:GetInvoiceResponse"`**, pointing to global elements in the XSD.
+2. `soap:binding` sets **`style="document"`**.
+3. Both input and output use **`soap:body use="literal"`**.
+4. The SOAP Body does not synthesize an extra RPC wrapper from the operation name; the payload root element is the element referenced by the message part.
 
-Yêu cầu SOAP 1.1 phù hợp WSDL:
+SOAP 1.1 request matching the WSDL:
 
 ```xml
 <soapenv:Envelope
@@ -203,7 +203,7 @@ Yêu cầu SOAP 1.1 phù hợp WSDL:
 </soapenv:Envelope>
 ```
 
-Phản hồi:
+Response:
 
 ```xml
 <soapenv:Envelope
@@ -218,15 +218,15 @@ Phản hồi:
 </soapenv:Envelope>
 ```
 
-Payload có thể được xác thực với phần tử `tns:GetInvoice` trong XSD. Quy tắc `xs:sequence` vẫn kiểm soát thứ tự các trường; `style="document"` không làm mất hiệu lực ràng buộc XSD.
+The payload can be validated directly against the `tns:GetInvoice` element in the XSD. `xs:sequence` rules still enforce field order; `style="document"` does not weaken XSD constraints.
 
-### 3.2. Document/literal **wrapped** và **bare**
+### 3.2. Document/Literal **Wrapped** and **Bare**
 
-Hai tên gọi này mô tả **quy ước cấu trúc**, không phải giá trị thứ ba của thuộc tính `style`. Cả hai đều dùng `style="document"` và `use="literal"`.
+These two terms describe **structural conventions**, not a third value for the `style` attribute. Both use `style="document"` and `use="literal"`.
 
-**Document/literal wrapped** thường sử dụng một phần tử toàn cục có tên trùng thao tác (`GetInvoice`), chứa các trường yêu cầu, cùng phần tử phản hồi theo mẫu `GetInvoiceResponse`. Phần tử wrapper *được khai báo rõ trong XSD*; WSDL input/output thường có một `wsdl:part` tham chiếu phần tử đó. Các công cụ code generation có thể dựa vào quy ước wrapper để tạo chữ ký method thuận tiện, song các tiêu chí nhận dạng chi tiết có thể khác nhau giữa framework.
+**Document/literal wrapped** typically uses a global element matching the operation name (`GetInvoice`) containing the request fields, along with a response element following the pattern `GetInvoiceResponse`. The wrapper element *is explicitly declared in XSD*; WSDL input/output typically has a single `wsdl:part` referencing that element. Code-generation tools can leverage the wrapper convention to generate convenient method signatures, though exact recognition criteria vary across frameworks.
 
-**Document/literal bare** cũng có một phần tử nghiệp vụ toàn cục nhưng không cần trùng tên với thao tác WSDL. Chẳng hạn thao tác trừu tượng tên `RetrieveInvoice` có request body:
+**Document/literal bare** also uses a global business element, yet it does not have to share the WSDL operation name. For example, an abstract operation named `RetrieveInvoice` might have the request body:
 
 ```xml
 <i:InvoiceQuery xmlns:i="https://example.org/invoice/v1">
@@ -234,21 +234,21 @@ Hai tên gọi này mô tả **quy ước cấu trúc**, không phải giá tr�
 </i:InvoiceQuery>
 ```
 
-Khi đó, `wsdl:part element="tns:InvoiceQuery"` và XSD phải khai báo `InvoiceQuery` tương ứng. Dù WSDL operation là `RetrieveInvoice`, SOAP Body vẫn bắt đầu từ `InvoiceQuery`. Cần kiểm tra cấu hình định tuyến Spring-WS theo QName payload, không suy đoán QName từ tên operation.
+In that case, `wsdl:part element="tns:InvoiceQuery"` and the XSD must declare `InvoiceQuery` accordingly. Even though the WSDL operation is `RetrieveInvoice`, the SOAP Body starts with `InvoiceQuery`. Check Spring-WS routing configuration against the payload QName rather than guessing QNames from operation names.
 
-| Điểm so sánh | Document/literal wrapped | Document/literal bare |
+| Comparison Point | Document/Literal Wrapped | Document/Literal Bare |
 | --- | --- | --- |
 | `soap:binding style` | `document` | `document` |
 | `soap:body use` | `literal` | `literal` |
-| Phần tử gốc trong Body | Phần tử toàn cục theo quy ước tên thao tác | Phần tử nghiệp vụ toàn cục do XSD/WSDL chỉ định |
-| Mối quan hệ với operation | Thường có tên request trùng tên operation | Không bắt buộc trùng |
-| Ý nghĩa triển khai | Thân thiện với code generation theo quy ước wrapper | Nhấn mạnh tài liệu/thông điệp độc lập với tên thao tác |
+| Root element inside Body | Global element following operation-naming convention | Global business element specified by XSD/WSDL |
+| Relationship to operation | Request name usually matches operation name | Does not have to match |
+| Implementation implication | Friendly to wrapper-based code generation | Emphasizes a document/message independent of operation names |
 
-Trong thực hành document/literal tương thích rộng, nên định nghĩa payload bằng **một phần tử toàn cục rõ ràng** và giữ XSD là nguồn sự thật. Cách chia thành wrapped hay bare **không thay đổi** bản chất `literal` hoặc ngữ nghĩa SOAP Fault.
+In broadly interoperable document/literal practice, define payloads using **one explicit global element** and keep XSD as the source of truth. Splitting into wrapped or bare **does not alter** `literal` semantics or SOAP Fault semantics.
 
-## 4. RPC/literal: wrapper biểu diễn lời gọi thao tác
+## 4. RPC/Literal: A Wrapper Representing an Operation Call
 
-Xét thao tác `GetPrice` có tham số `sku` và kết quả `amount`. Ở RPC/literal, `wsdl:message` thường khai báo các `part` bằng **`type`** thay vì tham chiếu tới một phần tử gốc XSD:
+Consider a `GetPrice` operation with parameter `sku` and result `amount`. In RPC/literal, `wsdl:message` typically declares `part`s using **`type`** instead of referencing a global XSD root element:
 
 ```xml
 <wsdl:message xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/"
@@ -258,7 +258,7 @@ Xét thao tác `GetPrice` có tham số `sku` và kết quả `amount`. Ở RPC/
 </wsdl:message>
 ```
 
-### 4.1. WSDL 1.1 RPC/literal đầy đủ
+### 4.1. Complete RPC/Literal WSDL 1.1
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -309,7 +309,7 @@ Xét thao tác `GetPrice` có tham số `sku` và kết quả `amount`. Ở RPC/
 </wsdl:definitions>
 ```
 
-Thông điệp trên đường truyền:
+Message on the wire:
 
 ```xml
 <soapenv:Envelope
@@ -323,7 +323,7 @@ Thông điệp trên đường truyền:
 </soapenv:Envelope>
 ```
 
-Phản hồi:
+Response:
 
 ```xml
 <soapenv:Envelope
@@ -337,18 +337,18 @@ Phản hồi:
 </soapenv:Envelope>
 ```
 
-Theo quy tắc RPC của WSDL/SOAP 1.1 được minh họa ở đây:
+Under the WSDL/SOAP 1.1 RPC rules illustrated here:
 
-- `GetPrice` và `GetPriceResponse` là **wrapper lời gọi/đáp ứng RPC** nằm dưới SOAP Body, với namespace lấy từ binding.
-- `sku` và `amount` là **parameter accessors** theo tên `wsdl:part`; ví dụ trên dùng tên không có namespace cho các accessor theo cách biểu diễn RPC/literal thông dụng.
-- Các giá trị `sku`, `amount` có kiểu `xs:string` và `xs:decimal`, và vì `use="literal"` nên chúng **không được SOAP Encoding mã hóa**.
-- Wrapper RPC được tạo bởi quy tắc SOAP binding; **không tự động đồng nghĩa** với một phần tử toàn cục `xs:element name="GetPrice"` trong XSD.
+- `GetPrice` and `GetPriceResponse` are **RPC call/response wrappers** directly under SOAP Body, taking their namespace from the binding.
+- `sku` and `amount` are **parameter accessors** named after `wsdl:part`; the example uses unqualified names for accessors as is standard in RPC/literal.
+- The `sku` and `amount` values have types `xs:string` and `xs:decimal`, and because `use="literal"`, they are **not encoded with SOAP Encoding**.
+- The RPC wrapper is synthesized by SOAP binding rules; it **does not automatically correspond** to a global `xs:element name="GetPrice"` in XSD.
 
-Điểm cuối giải thích vì sao một SOAP Body của RPC/literal có thể *trông giống* document/literal wrapped nhưng cơ chế giải thích qua WSDL khác nhau. Không thể xác định kiểu binding chỉ bằng cách nhìn một payload có thẻ `GetPrice`.
+That last point explains why an RPC/literal SOAP Body can *look* similar to document/literal wrapped while WSDL interprets them via different rules. You cannot determine the binding style merely by looking at a payload containing a `GetPrice` tag.
 
-### 4.2. RPC/literal khác RPC/encoded
+### 4.2. RPC/Literal Differs from RPC/Encoded
 
-RPC là **kiểu tổ chức lời gọi**; encoded là **quy tắc biểu diễn dữ liệu**. Trong RPC/encoded, `soap:body` thường có `use="encoded"` và `encodingStyle` chỉ tới SOAP Encoding, ví dụ:
+RPC is the **call organization style**; encoded is the **data representation rule**. In RPC/encoded, `soap:body` typically has `use="encoded"` and `encodingStyle` pointing to SOAP Encoding, for example:
 
 ```xml
 <soap:body xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/"
@@ -357,13 +357,13 @@ RPC là **kiểu tổ chức lời gọi**; encoded là **quy tắc biểu diễ
            encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"/>
 ```
 
-Khi đó, các client có thể cần hỗ trợ SOAP Encoding, kiểu mảng mã hóa hoặc tham chiếu nhiều nút tùy hợp đồng cụ thể. Đây là nhóm hợp đồng cũ dễ gây vấn đề tương thích giữa các thư viện SOAP. Việc thay `use="encoded"` thành `literal` chỉ trong WSDL **không đủ để chuyển đổi dịch vụ**: phải xem lại mô hình dữ liệu, cấu trúc message part, wire format và mã xử lý của cả hai phía.
+In that setup, clients may need to support SOAP Encoding, encoded array types, or multi-reference nodes depending on the contract. This legacy category frequently causes interoperability issues across SOAP libraries. Merely changing `use="encoded"` to `literal` in the WSDL **is not enough to migrate a service**: you must review the data model, message parts, wire format, and processing code on both sides.
 
-## 5. Tại sao kiểu liên kết ảnh hưởng trực tiếp tới client và server?
+## 5. Why Does Binding Style Directly Affect Client and Server?
 
-### 5.1. So sánh hình dạng payload dưới hai binding
+### 5.1. Comparing Payload Shapes Under Both Bindings
 
-Ví dụ **document/literal** có phần tử toàn cục XSD biểu diễn yêu cầu hóa đơn:
+A **document/literal** example has a global XSD element representing the invoice request:
 
 ```xml
 <i:GetInvoice xmlns:i="https://example.org/invoice/v1">
@@ -371,7 +371,7 @@ Ví dụ **document/literal** có phần tử toàn cục XSD biểu diễn yêu
 </i:GetInvoice>
 ```
 
-Ví dụ **RPC/literal** có wrapper thao tác và parameter accessor:
+An **RPC/literal** example has an operation wrapper and parameter accessor:
 
 ```xml
 <p:GetPrice xmlns:p="https://example.org/pricing/v1">
@@ -379,22 +379,22 @@ Ví dụ **RPC/literal** có wrapper thao tác và parameter accessor:
 </p:GetPrice>
 ```
 
-Cả hai đều chứa wrapper và phần tử con, nhưng ý nghĩa nguồn gốc wrapper khác nhau:
+Both contain a wrapper and child element, yet the origin and meaning of the wrapper differ:
 
-| Khía cạnh | Document/literal | RPC/literal |
+| Aspect | Document/Literal | RPC/Literal |
 | --- | --- | --- |
-| Phần tử gốc dưới Body | Do phần tử XSD được `wsdl:part element=...` tham chiếu | Wrapper thao tác theo quy tắc RPC binding |
-| `wsdl:part` thông dụng | Tham chiếu `element` toàn cục | Tham chiếu `type` của tham số |
-| Cách xác thực payload | Có thể xác thực trực tiếp với phần tử toàn cục XSD | Cần xét quy tắc wrapper và các part/type; không mặc nhiên có global element XSD cho toàn bộ wrapper |
-| JAXB/code generation | Thuận tiện sinh các lớp request/response từ XSD | Cần công cụ/ánh xạ hiểu RPC binding và parameter parts |
-| Đổi tên operation WSDL | Không bắt buộc đổi QName phần tử nghiệp vụ trong bare style | Có thể đổi tên wrapper lời gọi RPC và làm thay đổi wire format |
-| Lựa chọn cho hợp đồng mới | Thường được ưu tiên | Cân nhắc khi cần đáp ứng một hợp đồng RPC có sẵn |
+| Root element under Body | Global XSD element referenced by `wsdl:part element=...` | Operation wrapper per RPC binding rules |
+| Common `wsdl:part` | References a global `element` | References a parameter `type` |
+| How payload is validated | Validated directly against the global XSD element | Requires accounting for wrapper rules and part/type definitions; no default global XSD element for the wrapper |
+| JAXB / code generation | Straightforward generation of request/response classes from XSD | Requires tooling/mapping that understands RPC bindings and parameter parts |
+| Renaming a WSDL operation | Does not necessarily change the business element QName in bare style | Can rename the RPC call wrapper and alter the wire format |
+| Choice for new contracts | Generally preferred | Considered when conforming to an existing RPC contract |
 
-**Không áp đặt** quy tắc của một binding lên binding còn lại. Đặc biệt, SOAP Body chứa một thẻ trùng tên operation **chưa chứng minh** đó là RPC: document/literal wrapped cũng thường mang hình dạng này.
+**Do not impose** one binding's rules onto the other. Specifically, seeing a tag matching the operation name inside the SOAP Body **does not prove** it is RPC: document/literal wrapped frequently has the same shape.
 
-### 5.2. Spring-WS định tuyến theo payload XML
+### 5.2. Spring-WS Routes by XML Payload
 
-Spring Web Services tập trung vào thông điệp XML và hợp đồng XSD. Với ví dụ document/literal, một endpoint minh họa:
+Spring Web Services centers on XML messages and XSD contracts. For the document/literal example, an illustrative endpoint is:
 
 ```java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -420,19 +420,19 @@ public class InvoiceEndpoint {
 }
 ```
 
-`GetInvoice` và `GetInvoiceResponse` là **tên lớp minh họa**; hình dạng lớp được sinh thực tế phụ thuộc XSD, phiên bản JAXB và tùy chọn code generation. Ví dụ giả định Spring-WS đã cấu hình marshaller/unmarshaller tương thích. `@PayloadRoot` khớp **QName của phần tử gốc payload**, không trực tiếp đọc tên `wsdl:portType/wsdl:operation`.
+`GetInvoice` and `GetInvoiceResponse` are **illustrative class names**; actual generated classes depend on XSD, JAXB version, and code-generation options. The example assumes Spring-WS has compatible marshaller/unmarshaller beans configured. `@PayloadRoot` matches the **QName of the payload root element**, without directly reading `wsdl:portType/wsdl:operation` names.
 
-Hệ quả:
+Consequences:
 
-- Với **document/literal wrapped**, phần tử gốc thường cùng tên operation nên hai khái niệm dễ bị nhầm là một.
-- Với **document/literal bare**, operation có thể tên `RetrieveInvoice` nhưng `@PayloadRoot` cần `localPart="InvoiceQuery"` nếu đó là payload thực tế.
-- Với **RPC/literal**, phần tử gốc payload là wrapper RPC; tuy định tuyến XML có thể nhìn thấy wrapper đó, việc chỉ sinh JAXB từ các global XSD elements chưa chắc biểu diễn đầy đủ `message part` của RPC. Cần kiểm tra công cụ tạo client/endpoint có hỗ trợ kiểu binding đã nhận.
+- With **document/literal wrapped**, the root element usually shares the operation name, making it easy to confuse the two concepts.
+- With **document/literal bare**, the operation might be named `RetrieveInvoice`, yet `@PayloadRoot` needs `localPart="InvoiceQuery"` if that is the actual payload.
+- With **RPC/literal**, the payload root element is the RPC wrapper; while XML routing can see that wrapper, generating JAXB solely from global XSD elements may not fully represent RPC `message part`s. Check whether your client/endpoint tooling supports the received binding style.
 
-Spring-WS không biến một WSDL RPC thành hợp đồng document/literal chỉ bằng cách gắn `@Endpoint`. Khi tích hợp RPC/literal hoặc RPC/encoded có sẵn, hãy thử khả năng tương thích WSDL/code generation của stack SOAP đang dùng; có thể cần một bộ thích ứng hoặc công cụ client khác hỗ trợ binding đó.
+Spring-WS does not turn an RPC WSDL into a document/literal contract simply by annotating `@Endpoint`. When integrating with existing RPC/literal or RPC/encoded services, test WSDL/code-generation compatibility on your SOAP stack; an adapter or another client tool supporting that binding may be needed.
 
-### 5.3. SOAP client phải gửi đúng wire format
+### 5.3. SOAP Clients Must Send the Exact Wire Format
 
-Với Spring-WS, `WebServiceTemplate` có thể marshal một đối tượng JAXB thành SOAP payload theo mô hình đã cấu hình:
+In Spring-WS, `WebServiceTemplate` can marshal a JAXB object into a SOAP payload per the configured model:
 
 ```java
 import org.springframework.ws.client.core.WebServiceTemplate;
@@ -458,110 +458,110 @@ public class InvoiceClient {
 }
 ```
 
-Đoạn mã giả định `WebServiceTemplate` được cấu hình `Jaxb2Marshaller` phù hợp với các lớp JAXB. `SoapActionCallback` cung cấp giá trị SOAPAction cần cho hợp đồng HTTP SOAP 1.1 minh họa, nhưng **SOAPAction không quyết định** `style` hay `use`. Một client gửi đúng SOAPAction nhưng sai root element hoặc sai namespace vẫn có thể thất bại.
+This snippet assumes `WebServiceTemplate` is configured with a `Jaxb2Marshaller` matching the JAXB classes. `SoapActionCallback` supplies the `SOAPAction` required by the illustrative SOAP 1.1 HTTP contract, yet **`SOAPAction` does not determine** `style` or `use`. A client sending the right `SOAPAction` with the wrong root element or wrong namespace will still fail.
 
-Đừng tự đổi nội dung XML thành chuỗi JSON, tự đóng gói wrapper RPC hoặc đổi prefix/namespace chỉ vì tên thao tác WSDL trùng với tên method Java.
+Do not convert XML content into a JSON string, manually construct RPC wrappers, or alter prefixes/namespaces merely because a WSDL operation name matches a Java method name.
 
-### 5.4. XSD validation, interceptor và SOAP Fault
+### 5.4. XSD Validation, Interceptors, and SOAP Faults
 
-Trong Spring-WS, interceptor như `PayloadValidatingInterceptor` có thể kiểm tra payload theo XSD. Với document/literal có phần tử toàn cục, việc xác thực trực tiếp nội dung Body là phương án rõ ràng. Với RPC/literal, wrapper RPC có thể không được định nghĩa là một global element trong XSD; vì vậy cần cách xác thực biết đến binding thay vì mặc nhiên truyền wrapper qua schema của document/literal.
+In Spring-WS, interceptors such as `PayloadValidatingInterceptor` can validate payloads against XSD. For document/literal with global elements, validating the Body content directly is straightforward. For RPC/literal, the RPC wrapper may not be defined as a global element in XSD; thus, binding-aware validation is required rather than blindly feeding the wrapper through a document/literal schema.
 
-Khi gặp lỗi:
+When errors occur:
 
-1. XML có thể **well-formed** nhưng không khớp QName hoặc schema.
-2. Marshaller/unmarshaller có thể gặp lỗi vì các lớp JAXB không tương ứng phiên bản hợp đồng.
-3. Endpoint có thể từ chối dữ liệu hợp cấu trúc nhưng sai quy tắc nghiệp vụ.
-4. Spring-WS có thể tạo SOAP Fault theo interceptor và exception resolver đã cấu hình.
+1. XML may be **well-formed** yet fail QName or schema matching.
+2. The marshaller/unmarshaller may fail because JAXB classes do not match the contract version.
+3. The endpoint may reject structurally valid data that violates business rules.
+4. Spring-WS may emit a SOAP Fault per configured interceptors and exception resolvers.
 
-Đối với SOAP 1.1, cần phân biệt ý nghĩa Fault **Client** (thông điệp phía gửi có vấn đề, tùy tình huống) và **Server** (lỗi phía xử lý); SOAP 1.2 dùng thuật ngữ **Sender** và **Receiver**. Không thể suy ra chính xác Fault code chỉ từ hai thuộc tính `style/use` vì cơ chế ánh xạ lỗi còn tùy endpoint và framework.
+For SOAP 1.1, distinguish **Client** faults (problem with sender message, depending on case) from **Server** faults (processing-side error); SOAP 1.2 uses **Sender** and **Receiver**. You cannot deduce exact Fault codes solely from `style/use` because error mapping also depends on endpoints and frameworks.
 
-### 5.5. WS-Security không phụ thuộc document hay RPC
+### 5.5. WS-Security Does Not Depend on Document vs. RPC
 
-XML Signature, mã hóa thông điệp, chứng chỉ và chính sách WS-Security có thể áp dụng trên những thông điệp SOAP dùng các binding khác nhau. Tuy nhiên, vị trí phần tử được ký và QName thực tế quan trọng đối với việc xử lý:
+XML Signatures, message encryption, certificates, and WS-Security policies can apply to SOAP messages across different binding styles. However, the position of signed elements and their actual QNames matter during processing:
 
-- Xác định đúng SOAP Envelope, Header, Body và các phần tử cần xác minh bảo mật.
-- Không tự đổi thứ tự phần tử hoặc thay đổi nội dung được ký trong quá trình “chuyển đổi style”.
-- Xác thực chữ ký, trust chain/chứng chỉ và các yêu cầu WS-Security **riêng** với XSD validation.
+- Identify the exact SOAP Envelope, Header, Body, and elements needing security verification.
+- Never alter element ordering or signed content during a "style conversion."
+- Verify signatures, trust chains/certificates, and WS-Security rules **separately** from XSD validation.
 
-Một thông điệp có chữ ký hợp lệ chưa chắc đúng document/literal hoặc RPC/literal; ngược lại, đúng WSDL không bảo đảm chữ ký hoặc chứng chỉ hợp lệ.
+A message with a valid signature is not guaranteed to match document/literal or RPC/literal; conversely, matching WSDL does not guarantee valid signatures or certificates.
 
-## 6. Đọc WSDL có hệ thống trước khi tích hợp
+## 6. Reading WSDL Systematically Before Integration
 
-Khi nhận WSDL từ đối tác, nên kiểm tra theo thứ tự:
+When receiving a WSDL from a partner, inspect it in this order:
 
-1. **WSDL version và SOAP version.** Xem namespace của `wsdl:definitions`, loại SOAP binding extension (`soap`/`soap12`), Envelope và HTTP Content-Type tương ứng.
-2. **Tìm service, port và binding thực tế.** Một WSDL có thể công bố nhiều binding hoặc nhiều endpoint cho cùng `portType`.
-3. **Đọc `soap:binding style` và khả năng override ở `soap:operation`.** Đừng chỉ nhìn operation.
-4. **Đọc `soap:body use` ở cả input và output.** Ghi nhận `parts`, `namespace` và `encodingStyle` nếu có.
-5. **Tra `wsdl:message/wsdl:part`.** Kiểm tra dùng `element` hay `type` và phần tử/schema đang được tham chiếu.
-6. **Đọc XSD và WSDL imports.** Xác định namespace, thứ tự phần tử, số lần xuất hiện, nullable, kiểu dữ liệu và schema version.
-7. **Kiểm tra SOAPAction, header và fault binding.** Những phần này có thể ràng buộc việc gọi dịch vụ dù SOAP Body hợp lệ.
-8. **Sinh hoặc cấu hình client tương thích**, gửi request thật vào môi trường kiểm thử và so sánh XML trên đường truyền với hợp đồng.
+1. **WSDL version and SOAP version.** Check the `wsdl:definitions` namespace, SOAP binding extension (`soap`/`soap12`), Envelope, and HTTP `Content-Type`.
+2. **Locate the actual service, port, and binding.** One WSDL can publish multiple bindings or endpoints for the same `portType`.
+3. **Read `soap:binding style` and check for overrides on `soap:operation`.** Do not look only at the operation name.
+4. **Read `soap:body use` on both input and output.** Note `parts`, `namespace`, and `encodingStyle` if present.
+5. **Trace `wsdl:message/wsdl:part`.** Check whether `element` or `type` is used and which schema element/type is referenced.
+6. **Inspect XSD and WSDL imports.** Determine namespaces, element order, occurrence constraints, nullability, data types, and schema version.
+7. **Check SOAPAction, headers, and fault bindings.** These can constrain calls even when the SOAP Body is valid.
+8. **Generate or configure a compatible client**, send real requests to a test environment, and compare wire XML against the contract.
 
-> Mẹo đọc nhanh: tìm `soap:binding style`, sau đó tìm `soap:body use`, rồi lần ngược `wsdl:part` đến `xs:element`/`xs:type`. Ba điểm này thường giải thích phần lớn khác biệt document/literal và RPC/literal.
+> Quick reading tip: find `soap:binding style`, then `soap:body use`, then trace `wsdl:part` back to `xs:element`/`xs:type`. Those three checks explain most differences between document/literal and RPC/literal.
 
-### Checklist kiểm thử tương thích
+### Interoperability Test Checklist
 
-| Ca kiểm thử | Mong đợi |
+| Test Case | Expectation |
 | --- | --- |
-| Request document/literal đúng global element XSD | Client/server nhận đúng QName payload và validate được |
-| Payload document có root trùng tên nhưng sai namespace URI | Bị phát hiện sai hợp đồng hoặc không định tuyến đúng |
-| Gửi `<GetInvoice>` khi WSDL bare thực ra yêu cầu `<InvoiceQuery>` | Xác định được sai root element |
-| RPC/literal có wrapper thao tác và đúng parameter parts | Server xử lý được giá trị tham số |
-| RPC/literal thiếu một tham số bắt buộc hoặc sai kiểu | Có lỗi xác thực/ánh xạ phù hợp với hợp đồng |
-| Dùng XML RPC/encoded cho endpoint RPC/literal | Không chấp nhận cách mã hóa không được khai báo |
-| Response theo binding đúng nhưng bị đổi thứ tự XSD | Schema validation phát hiện nếu XSD yêu cầu thứ tự |
-| Client dùng SOAP 1.2 Envelope với SOAP 1.1 binding | Phát hiện sai phiên bản giao thức |
-| SOAPAction khác giá trị hợp đồng/hệ thống yêu cầu | Kiểm thử phản ứng của server/gateway |
-| SOAP Fault khi request sai hoặc xử lý lỗi | Client đọc được Fault code và mô tả đúng giao thức |
-| Payload có chữ ký WS-Security | Xác minh chữ ký/chứng chỉ trên thông điệp thực tế |
-| Sinh lại client sau thay đổi WSDL/XSD | Kiểm tra wire format và tương thích phiên bản |
+| Document/literal request matching global XSD element | Client/server match the payload QName and pass validation |
+| Document payload with matching root name yet wrong namespace URI | Caught as contract mismatch or fails routing |
+| Sending `<GetInvoice>` when bare WSDL expects `<InvoiceQuery>` | Wrong root element is detected |
+| RPC/literal with operation wrapper and valid parameter parts | Server processes parameter values properly |
+| RPC/literal missing a required parameter or wrong type | Contract-aligned validation/mapping error occurs |
+| Sending RPC/encoded XML to an RPC/literal endpoint | Undeclared encoding style is rejected |
+| Response matching binding yet violating XSD element order | Schema validation catches ordering violations if XSD enforces sequence |
+| Client sends SOAP 1.2 Envelope with SOAP 1.1 binding | Protocol version mismatch is detected |
+| SOAPAction differs from contract/system requirement | Observe server/gateway enforcement |
+| SOAP Fault on invalid request or processing failure | Client decodes Fault code and description per protocol |
+| Payload with WS-Security signature | Signature/certificate verified on real wire message |
+| Regenerate client after WSDL/XSD updates | Verify wire format and version compatibility |
 
-Để kiểm thử Spring-WS, có thể dùng `MockWebServiceClient` cho endpoint, `MockWebServiceServer` cho `WebServiceTemplate` và contract test sử dụng XSD/WSDL đã công bố. Nếu tích hợp với dịch vụ RPC cũ, cần một vòng thử nghiệm thực sự giữa hai stack thay vì chỉ dựa vào việc lớp Java compile thành công.
+For testing Spring-WS, use `MockWebServiceClient` for endpoints, `MockWebServiceServer` for `WebServiceTemplate`, and contract tests using the published XSD/WSDL. If integrating with a legacy RPC service, run a real end-to-end test between both stacks rather than relying solely on Java classes compiling cleanly.
 
-## 7. Những nhầm lẫn thường gặp và cách sửa
+## 7. Common Misconceptions and How to Fix Them
 
-**Nhầm 1: “Có thẻ mang tên thao tác trong SOAP Body thì chắc chắn RPC.”** Sai. Document/literal wrapped cũng thường dùng phần tử XSD có tên trùng thao tác. Xem `soap:binding style` và `wsdl:part` để xác định.
+**Misconception 1: "If there is a tag named after the operation in the SOAP Body, it must be RPC."** False. Document/literal wrapped also commonly uses an XSD element named after the operation. Check `soap:binding style` and `wsdl:part` to confirm.
 
-**Nhầm 2: “`literal` nghĩa là không cần XSD.”** Ngược lại, thông điệp literal được ràng buộc bởi định nghĩa kiểu/phần tử, dù mức độ xác thực runtime phải được cấu hình riêng.
+**Misconception 2: "`literal` means no XSD is needed."** On the contrary, literal messages are constrained by element/type definitions, even though runtime validation must be explicitly enabled.
 
-**Nhầm 3: “`wsdl:portType` đủ để viết request.”** `portType` chỉ là giao diện logic; phải đọc binding, message part, XSD và quy tắc SOAP để tạo XML trên đường truyền.
+**Misconception 3: "`wsdl:portType` is enough to construct a request."** `portType` is only the logical interface; you must read the binding, message parts, XSD, and SOAP rules to produce valid wire XML.
 
-**Nhầm 4: “RPC/literal cũng là RPC/encoded.”** Không. Cùng dùng RPC wrapper nhưng khác `use` và cách mã hóa dữ liệu; chuyển đổi giữa chúng có thể làm thay đổi hợp đồng và payload.
+**Misconception 4: "RPC/literal is the same as RPC/encoded."** No. Both use an RPC wrapper, yet they differ in `use` and data encoding; switching between them can break contracts and payloads.
 
-**Nhầm 5: “Đổi tên method Java sẽ tự đổi SOAP operation.”** Không thể suy luận vậy với Spring-WS contract-first. Định tuyến phụ thuộc QName payload, còn tên thao tác xuất phát từ WSDL; hai tên có thể khác nhau ở document/literal bare.
+**Misconception 5: "Renaming a Java method automatically changes the SOAP operation."** You cannot assume that in contract-first Spring-WS. Routing depends on payload QName, while the operation name comes from WSDL; those two names can differ in document/literal bare.
 
-**Nhầm 6: “Cứ gửi đúng SOAPAction là đủ.”** SOAPAction chỉ là một thông tin binding/HTTP; Body, namespace, header, kiểu dữ liệu và chính sách bảo mật vẫn phải đúng.
+**Misconception 6: "Sending the right SOAPAction is all that matters."** SOAPAction is only one binding/HTTP hint; Body, namespaces, headers, data types, and security policies must all still match.
 
-**Nhầm 7: “Gửi XML parse được nghĩa là đúng WSDL.”** Một thông điệp well-formed có thể sai schema, sai wrapper, sai namespace, sai SOAP version hoặc vi phạm bảo mật.
+**Misconception 7: "If the XML parses cleanly, it matches the WSDL."** A well-formed message can still violate schemas, wrappers, namespaces, SOAP versions, or security policies.
 
-## 8. Bài tập đọc hợp đồng
+## 8. Contract Reading Exercises
 
-### Bài tập 1: Xác định kiểu binding
+### Exercise 1: Identify the Binding Style
 
-Cho đoạn WSDL:
+Given the WSDL snippet:
 
 ```xml
 <soap:binding xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/"
               style="rpc"
               transport="http://schemas.xmlsoap.org/soap/http"/>
-<!-- Bên trong wsdl:input: -->
+<!-- Inside wsdl:input: -->
 <soap:body xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/"
            use="literal"
            namespace="https://example.org/catalog/v1"/>
 ```
 
-**Đáp án:** RPC/literal. Wrapper thao tác theo RPC binding; tham số dùng kiểu literal. Không được gọi đây là RPC/encoded vì `use` không phải `encoded`.
+**Answer:** RPC/literal. Operation wrapper follows the RPC binding; parameters use literal representation. It must not be called RPC/encoded because `use` is not `encoded`.
 
-### Bài tập 2: Phân biệt tên operation và payload
+### Exercise 2: Distinguish Operation Name from Payload
 
-WSDL có `wsdl:operation name="LookupCustomer"`, input message gồm một part `element="tns:CustomerLookupRequest"`, binding `style="document"` và `use="literal"`. SOAP Body phải bắt đầu bằng phần tử nào?
+A WSDL defines `wsdl:operation name="LookupCustomer"`, an input message with one part `element="tns:CustomerLookupRequest"`, and a binding with `style="document"` and `use="literal"`. Which element must the SOAP Body start with?
 
-**Đáp án:** `tns:CustomerLookupRequest` theo XSD, không phải tự động là `tns:LookupCustomer`. Đây có thể là document/literal bare.
+**Answer:** `tns:CustomerLookupRequest` per XSD, not automatically `tns:LookupCustomer`. This is likely document/literal bare.
 
-### Bài tập 3: Nhận diện điểm chưa đủ để kết luận
+### Exercise 3: Spot Insufficient Evidence
 
-Một request có dạng:
+A request has the form:
 
 ```xml
 <m:SubmitOrder xmlns:m="https://example.org/order/v1">
@@ -569,26 +569,26 @@ Một request có dạng:
 </m:SubmitOrder>
 ```
 
-Có thể kết luận đây là RPC/literal chỉ từ đoạn này không?
+Can you conclude this is RPC/literal from this snippet alone?
 
-**Đáp án:** Không. Nó có thể là document/literal wrapped nếu `SubmitOrder` là phần tử toàn cục XSD, hoặc là một cách biểu diễn RPC dưới các quy tắc riêng. Cần WSDL binding và message part, đồng thời đối chiếu namespace của parameter accessors.
+**Answer:** No. It could be document/literal wrapped if `SubmitOrder` is a global XSD element, or an RPC representation under specific rules. You need the WSDL binding and message parts, as well as checking the namespaces of parameter accessors.
 
-### Bài tập 4: Chuyển đổi từ RPC/encoded
+### Exercise 4: Migrating Away from RPC/Encoded
 
-Đối tác yêu cầu đổi `use="encoded"` thành `use="literal"` để chạy trên một client chỉ hỗ trợ literal. Có thể chỉ sửa một thuộc tính WSDL rồi triển khai không?
+A partner asks to change `use="encoded"` to `use="literal"` to run on a literal-only client. Can you simply edit that one WSDL attribute and deploy?
 
-**Đáp án:** Không. Phải phân tích cấu trúc request/response, message part, các kiểu mảng và tham chiếu, logic marshal/unmarshal và kiểm thử end-to-end. Thuộc tính mới cần phản ánh một wire format mà server thật sự hỗ trợ.
+**Answer:** No. You must analyze request/response structures, message parts, array and reference types, marshalling/unmarshalling logic, and run end-to-end tests. The new attribute must reflect a wire format the server actually supports.
 
-### Bài tập 5: Ảnh hưởng tới bảo mật
+### Exercise 5: Security Impact
 
-Một gateway xác minh WS-Security signature thành công, sau đó chỉnh SOAP Body từ wrapper RPC sang phần tử document trước khi gửi tiếp. Vì sao cần thận trọng?
+A gateway successfully verifies a WS-Security signature, then transforms the SOAP Body from an RPC wrapper into a document element before forwarding. Why must you be careful?
 
-**Đáp án:** Gateway đang biến đổi cấu trúc thông điệp theo hai hợp đồng có thể khác nhau; phải biết rõ nội dung đã ký, chuỗi tin cậy và chính sách bảo mật. Nếu thay đổi phần tử/nội dung đã ký, chữ ký sẽ không còn áp dụng cho cùng dữ liệu theo cách ban đầu; việc chuyển đổi còn cần validate schema và binding của đích.
+**Answer:** The gateway is mutating the message structure between two potentially different contracts; you must examine exactly what was signed, the trust chain, and the security policy. Altering signed elements/content invalidates the original signature over that data; the transformation must also satisfy the target's schema and binding.
 
-## 9. Ghi nhớ
+## 9. Key Takeaways
 
-- Trong WSDL 1.1, **`soap:binding style`** quyết định cách tổ chức SOAP Body thành tài liệu hay lời gọi RPC; **`soap:body use`** quyết định dạng biểu diễn literal hay encoded.
-- **Document/literal** dựa vào các phần tử nghiệp vụ được định nghĩa trong XSD. **Wrapped** và **bare** là các quy ước bên trong document/literal, không phải hai giá trị khác nhau của `style`.
-- **RPC/literal** có wrapper thao tác và parameter parts, nhưng vẫn dùng dữ liệu literal. **RPC/encoded** là một hợp đồng khác với rủi ro tương thích cao hơn.
-- Muốn đọc đúng wire format, phải kết hợp **`wsdl:message` + `wsdl:portType` + `wsdl:binding` + XSD**, không chỉ xem tên operation.
-- Với Spring-WS contract-first, đối chiếu QName payload của `@PayloadRoot`, mã JAXB, định nghĩa WSDL/XSD và thông điệp thực tế. XSD validation, SOAP Fault và WS-Security cần được kiểm thử độc lập với lựa chọn style/use.
+- In WSDL 1.1, **`soap:binding style`** governs whether the SOAP Body is structured as a document or an RPC call; **`soap:body use`** governs literal vs. encoded representation.
+- **Document/literal** relies on business elements defined in XSD. **Wrapped** and **bare** are conventions within document/literal, not two distinct values of `style`.
+- **RPC/literal** uses an operation wrapper and parameter parts while keeping literal data. **RPC/encoded** is a legacy contract with higher interoperability risk.
+- To read the true wire format, combine **`wsdl:message` + `wsdl:portType` + `wsdl:binding` + XSD**, never relying on operation names alone.
+- In contract-first Spring-WS, align `@PayloadRoot` payload QNames, JAXB code, WSDL/XSD definitions, and actual wire messages. XSD validation, SOAP Faults, and WS-Security must be tested independently of the `style/use` choice.

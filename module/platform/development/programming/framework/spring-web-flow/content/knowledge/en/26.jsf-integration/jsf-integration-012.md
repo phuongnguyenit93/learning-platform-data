@@ -1,42 +1,42 @@
-# Nhúng flow vào một trang theo cơ chế được hỗ trợ
+# Embedding a Flow into a Page via Supported Mechanisms
 
-Trong chương **Tích hợp JSF**, Spring Web Flow có thể điều phối một hành trình nhiều bước và hiển thị các view của hành trình đó bên trong giao diện JSF của ứng dụng. Cơ chế nhúng flow cho phép một trang chủ chứa một vùng tương tác do flow quản lý, ví dụ vùng chọn địa chỉ, cấu hình sản phẩm hoặc tìm kiếm lịch hẹn. Người dùng tiếp tục làm việc trong trang hiện tại trong khi flow xử lý state, event, validation và dữ liệu của phần tương tác được nhúng.
+In the **JSF Integration** chapter, Spring Web Flow can orchestrate a multi-step journey and display its views inside the application's JSF UI. Flow embedding lets a host page contain an interactive region managed by a flow, such as address selection, product configuration, or appointment lookup. Users stay on the current page while the flow handles states, events, validation, and data for the embedded interaction.
 
-Module `SPRING_WEB_FLOW` tập trung mô hình hóa hành trình web nhiều bước qua state, event, transition và subflow; thực hành form binding, validation, quản lý scope và phiên; tích hợp Spring MVC; kiểm thử và phục hồi luồng khi có lỗi. Khi tích hợp JSF, cần hiểu rõ ranh giới giữa trang chủ và flow được nhúng: trang chủ sở hữu bố cục tổng thể, còn flow sở hữu vòng đời thực thi và điều hướng của phần công việc mà nó đảm nhiệm.
+The `SPRING_WEB_FLOW` module focuses on modeling multi-step web journeys with states, events, transitions, and subflows; practicing form binding, validation, scope and session management; integrating with Spring MVC; and testing and recovering flows on errors. When integrating JSF, keep the boundary between the host page and the embedded flow clear: the host page owns the overall layout, while the flow owns the execution lifecycle and navigation of the embedded workflow.
 
-## 1. Nhúng flow giải quyết vấn đề gì?
+## 1. What problem does embedding a flow solve?
 
-Giả sử trang chỉnh sửa hồ sơ khách hàng có một vùng để tìm và chọn địa chỉ giao hàng. Vùng này có thể cần nhiều bước:
+Suppose a customer profile edit page has a region for searching and picking a shipping address. That region may require multiple steps:
 
-1. Tìm địa chỉ theo mã bưu chính hoặc từ khóa.
-2. Chọn một kết quả.
-3. Xác nhận địa chỉ và trả lựa chọn cho trang hồ sơ.
+1. Search addresses by postal code or keyword.
+2. Select a result.
+3. Confirm the address and return the selection to the profile page.
 
-Nếu xây dựng toàn bộ bằng các JSF view riêng, trang chủ phải tự quản lý các bước, trạng thái tìm kiếm, validation và kết quả. Nếu nhúng một flow, phần chọn địa chỉ có thể được mô hình hóa thành một flow độc lập. Trang chủ chỉ cần cung cấp dữ liệu đầu vào cần thiết và tiếp nhận kết quả khi flow kết thúc theo hợp đồng tích hợp.
+If built entirely with standalone JSF views, the host page must manage the steps, search state, validation, and selection itself. By embedding a flow, address selection can be modeled as a self-contained flow. The host page only supplies the required inputs and receives the result when the flow ends per the integration contract.
 
-Một flow được nhúng vẫn là một lần thực thi flow có state và execution context riêng. Nó có thể chuyển giữa các state, nhận event, gọi action và kết thúc. Phần giao diện của flow được đặt trong vùng hiển thị của trang chủ theo cơ chế mà Spring Faces/JSF integration hỗ trợ.
+An embedded flow is still a real flow execution with its own states and execution context. It can transition between states, handle events, run actions, and terminate. Its UI sits inside the host page's display area using the mechanism supported by your Spring Faces/JSF integration.
 
-Nhúng flow hữu ích khi phần tương tác có ý nghĩa riêng, nhiều bước hoặc có thể tái sử dụng ở nhiều trang. Một hộp thoại chỉ có một trường nhập đơn giản thường không cần thêm flow; component JSF thông thường có thể đủ.
+Embedding a flow pays off when the interactive region has its own workflow, multiple steps, or reuse across multiple pages. A simple single-field dialog usually does not need a flow; standard JSF components are enough.
 
-## 2. Phân biệt nhúng flow, include view và subflow
+## 2. Distinguishing embedded flows, view includes, and subflows
 
-Ba cách tổ chức này có mục đích khác nhau:
+These three composition techniques serve different purposes:
 
-| Cơ chế | Điều được tái sử dụng hoặc kết hợp | Có flow execution riêng? | Khi phù hợp |
-|---|---|---:|---|
-| Include JSF view, ví dụ `ui:include` | Nội dung Facelets và component tree | Không tự tạo flow execution | Chia nhỏ bố cục hoặc tái sử dụng một đoạn giao diện |
-| Nhúng flow vào trang | Một hành trình flow hiển thị trong vùng của trang chủ | Có | Một vùng tương tác nhiều bước cần state, event và vòng đời riêng |
-| Subflow | Một flow con được gọi như một phần của flow cha | Có flow session con trong execution của flow cha | Chia nhỏ một hành trình lớn thành các phần nghiệp vụ có hợp đồng input/output |
+| Mechanism | What is reused or composed | Own flow execution? | When appropriate |
+|---|---|---|---|
+| JSF view include, e.g. `ui:include` | Facelets content and component tree | Does not create a flow execution | Splitting layouts or reusing a UI snippet |
+| Embedding a flow in a page | A flow journey rendered inside a host page region | Yes | A multi-step interactive region needing its own states, events, and lifecycle |
+| Subflow | A child flow invoked as part of a parent flow | Has a child flow session inside the parent flow's execution | Breaking a large journey into business units with input/output contracts |
 
-`ui:include` chỉ ghép nội dung view. Nó không tự cung cấp state machine, execution key, transition hay cơ chế kết thúc flow. Subflow là quan hệ điều phối giữa các flow definition trong cùng hành trình cha-con. Nhúng flow vào trang tập trung vào việc đặt một flow execution trong giao diện JSF đang hiển thị.
+`ui:include` only stitches view markup together. It does not supply a state machine, execution key, transitions, or flow termination. A subflow is orchestration between flow definitions within a parent-child journey. Embedding a flow into a page focuses on hosting a flow execution inside an active JSF view.
 
-Không nên dùng include để giả lập một flow nhiều bước bằng các biến view rời rạc. Ngược lại, cũng không cần tạo flow cho mọi đoạn giao diện tĩnh. Chọn cơ chế theo vòng đời và trách nhiệm của phần tương tác.
+Do not use includes to simulate a multi-step flow with scattered view variables. Conversely, do not create a flow for every static UI fragment. Pick the mechanism matching the interaction's lifecycle and responsibilities.
 
-## 3. Cấu trúc tích hợp JSF và Spring Web Flow
+## 3. JSF and Spring Web Flow integration structure
 
-Trong ứng dụng JSF, request đi qua servlet và JSF lifecycle. Spring Faces cung cấp các thành phần tích hợp để flow tham gia vào vòng đời xử lý JSF, duy trì ngữ cảnh cần thiết và phối hợp navigation với flow engine. Một cấu hình JSF thường cần đăng ký `FlowPhaseListener` trong `faces-config.xml` cùng các bean và flow executor mà ứng dụng sử dụng.
+In a JSF application, requests pass through servlets and the JSF lifecycle. Spring Faces provides integration pieces so flows participate in JSF request processing, preserve context, and coordinate navigation with the flow engine. A JSF setup often registers `FlowPhaseListener` in `faces-config.xml` alongside the application's Spring beans and flow executor.
 
-Ví dụ đăng ký phase listener:
+Example phase listener registration:
 
 ```xml
 <lifecycle>
@@ -46,11 +46,11 @@ Ví dụ đăng ký phase listener:
 </lifecycle>
 ```
 
-Đoạn cấu hình minh họa cách Spring Faces tham gia vào JSF lifecycle. Vị trí và cách cấu hình Spring context, flow registry, flow executor, view handler hoặc navigation handler phụ thuộc phiên bản JSF và Spring Web Flow. Cần dùng đúng artifact Spring Faces tương thích với bộ phiên bản Spring Framework, Spring Web Flow và JSF của ứng dụng.
+This snippet illustrates how Spring Faces hooks into the JSF lifecycle. Exact placement and configuration of the Spring context, flow registry, flow executor, view handler, or navigation handler depend on your JSF and Spring Web Flow versions. Use the Spring Faces artifact compatible with your application's Spring Framework, Spring Web Flow, and JSF versions.
 
-Khi nhúng flow, component hoặc tag nhúng do bản Spring Faces hỗ trợ đóng vai trò vùng chứa/điểm khởi chạy flow. Nó kết nối flow được chỉ định với trang JSF hiện tại theo giao thức của framework. Không tự tạo execution bằng cách ghép URL, chèn execution key hoặc gọi trực tiếp servlet API trong Facelets.
+When embedding a flow, the embedding component or tag supported by your Spring Faces version acts as the container/launch point for the flow. It connects the specified flow to the current JSF page using the framework's protocol. Never hand-craft executions by concatenating URLs, injecting execution keys, or calling servlet APIs directly from Facelets.
 
-Ví dụ Facelets dưới đây minh họa ý tưởng sử dụng tag nhúng của Spring Faces; tên namespace, tag và thuộc tính phải được đối chiếu với tag library descriptor của đúng phiên bản đang dùng:
+The Facelets snippet below illustrates the idea of using a Spring Faces embedding tag; exact namespace, tag name, and attributes must be checked against the tag library descriptor of your exact version:
 
 ```xhtml
 <html xmlns="http://www.w3.org/1999/xhtml"
@@ -59,20 +59,20 @@ Ví dụ Facelets dưới đây minh họa ý tưởng sử dụng tag nhúng c�
       xmlns:flow="http://www.springframework.org/tags/faces">
 <h:body>
     <h:form id="customerForm">
-        <h:outputText value="Chỉnh sửa hồ sơ khách hàng" />
+        <h:outputText value="Edit customer profile" />
 
-        <!-- Vùng nhúng flow chọn địa chỉ theo component của Spring Faces. -->
+        <!-- Embedded address-selection flow region via Spring Faces component. -->
         <flow:embed flowId="address-selection" />
     </h:form>
 </h:body>
 </html>
 ```
 
-Đoạn Facelets cho thấy vị trí của vùng flow trong trang chủ. Không coi đây là một component JSF tự định nghĩa hoặc tự thay thế bằng `ui:include`; cú pháp thực tế cần khớp phiên bản Spring Faces được triển khai. Nếu phiên bản đang dùng cung cấp API/component khác cho embedded flow, hãy sử dụng đúng hợp đồng của phiên bản đó thay vì sao chép tag minh họa một cách máy móc.
+This Facelets snippet shows where the flow region sits on the host page. Do not treat it as a custom-defined JSF component or replace it with `ui:include`; actual syntax must match your deployed Spring Faces version. If your version provides a different API/component for embedded flows, follow that version's contract instead of copying the illustrative tag verbatim.
 
-## 4. Flow được nhúng vẫn có flow definition riêng
+## 4. An embedded flow still has its own flow definition
 
-Flow definition mô tả các state và event của phần tương tác. Ví dụ flow chọn địa chỉ có thể gồm state tìm kiếm, state xem kết quả và end state trả lựa chọn:
+The flow definition describes the states and events of the interactive region. For example, an address-selection flow may include a search state, a results state, and an end state returning the choice:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -107,21 +107,21 @@ Flow definition mô tả các state và event của phần tương tác. Ví d�
 </flow>
 ```
 
-Ví dụ tập trung vào cấu trúc flow và hợp đồng kết quả. Trong ứng dụng thật, cần bổ sung cách gán `selectedAddressId`, validation, kiểm tra quyền sở hữu địa chỉ, xử lý lỗi dịch vụ và cấu hình view phù hợp. Flow được nhúng không nên tự tin tưởng `customerId` do trang chủ truyền vào; service phải xác minh người dùng hiện tại được phép truy cập khách hàng đó.
+This example focuses on flow structure and the output contract. In a real app, add assignment of `selectedAddressId`, validation, address ownership checks, service error handling, and proper view configuration. The embedded flow must not blindly trust `customerId` passed by the host page; the service must verify the current user is authorized to access that customer.
 
-Tách flow definition khỏi trang chủ giúp phần chọn địa chỉ có thể được tái sử dụng. Tuy nhiên, flow chỉ nên công bố những input và output mà trang chủ cần; không để trang chủ phụ thuộc vào tên các state nội bộ như `searchAddress` hoặc `chooseAddress` nếu không cần thiết.
+Separating the flow definition from the host page lets the address-selection workflow be reused. However, the flow should expose only the inputs and outputs the host page needs; avoid coupling the host page to internal state names like `searchAddress` or `chooseAddress` unless truly necessary.
 
-## 5. Truyền dữ liệu vào flow và nhận kết quả
+## 5. Passing inputs to the flow and receiving results
 
-Một flow nhúng thường cần dữ liệu đầu vào từ trang chứa nó, ví dụ ID khách hàng hoặc ngữ cảnh nghiệp vụ. Kết quả có thể là ID địa chỉ được chọn, một mã kết quả hoặc một DTO nhỏ. Hãy định nghĩa hợp đồng input/output rõ ràng để trang chủ không phải đọc trực tiếp flow scope nội bộ.
+An embedded flow often needs input data from its host page, such as a customer ID or business context. Output may be a selected address ID, a result code, or a small DTO. Define a clear input/output contract so the host page never has to inspect internal flow scope directly.
 
-Flow definition có thể khai báo input:
+The flow definition can declare inputs:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
     <input name="customerId" />
 
-    <!-- Các state xử lý lựa chọn địa chỉ -->
+    <!-- States handling address selection -->
 
     <end-state id="selected">
         <output name="addressId" value="flowScope.selectedAddressId" />
@@ -129,154 +129,154 @@ Flow definition có thể khai báo input:
 </flow>
 ```
 
-Trang chủ truyền giá trị vào theo API của component/embedded-flow integration trong phiên bản Spring Faces. Khi flow kết thúc, output được trả qua cơ chế callback hoặc kết quả kết thúc mà tích hợp đó hỗ trợ. Không tự suy đoán tên attribute, method callback hoặc expression của component; chúng cần được lấy từ tài liệu/API đúng phiên bản.
+The host page passes values using the component/embedded-flow integration API in your Spring Faces version. When the flow ends, outputs return via the callback or termination result supported by that integration. Do not guess attribute names, callback methods, or component expressions; look them up in the exact version's documentation/API.
 
-Một hợp đồng kết quả tốt có các đặc điểm:
+A clean result contract has these traits:
 
-- Input chỉ gồm dữ liệu tối thiểu để khởi chạy flow.
-- Flow kiểm tra quyền và tải dữ liệu thật từ service/repository.
-- Output có tên và kiểu ổn định, thường là ID hoặc DTO nhỏ.
-- Kết quả hủy, hoàn tất và lỗi được phân biệt rõ.
-- Trang chủ không đọc hoặc sửa trực tiếp các biến trong `flowScope` của flow nhúng.
+- Inputs carry only the minimum data needed to start the flow.
+- The flow verifies permissions and loads real data from services/repositories.
+- Outputs have stable names and types, typically an ID or small DTO.
+- Cancelled, completed, and error outcomes are clearly distinguished.
+- The host page never reads or mutates variables inside the embedded flow's `flowScope` directly.
 
-Ví dụ, flow chọn địa chỉ trả `addressId`. Trang chủ dùng ID đó để tải lại địa chỉ theo quyền của người dùng và cập nhật form khách hàng. Cách này tránh giữ một entity detached hoặc một object graph lớn qua ranh giới giữa hai phần giao diện.
+For instance, the address-selection flow returns `addressId`. The host page uses that ID to reload the address under the user's permissions and update the customer form. This avoids passing detached entities or large object graphs across the UI boundary.
 
-## 6. Vòng đời và phạm vi trạng thái
+## 6. Lifecycles and state scopes
 
-Trang chủ JSF và flow được nhúng có thể cùng tồn tại trong một HTTP session, nhưng không có nghĩa chúng dùng chung mọi trạng thái. Flow execution có scope riêng như `requestScope`, `viewScope`, `flowScope` và `conversationScope` theo cấu hình. Trang JSF có view state riêng được quản lý bởi JSF lifecycle.
+The host JSF page and embedded flow may coexist within one HTTP session, yet they do not share all state. The flow execution has its own scopes such as `requestScope`, `viewScope`, `flowScope`, and `conversationScope` per configuration. The JSF page has its own view state managed by the JSF lifecycle.
 
-| Dữ liệu | Nơi phù hợp | Lý do |
+| Data | Appropriate store | Reason |
 |---|---|---|
-| Giá trị hiển thị riêng của trang chủ | Model/bean của trang JSF | Thuộc giao diện và vòng đời view chủ |
-| Từ khóa tìm kiếm trong flow nhúng | Model của view state hoặc `flowScope` | Thuộc hành trình chọn địa chỉ |
-| Kết quả tìm kiếm cần qua nhiều bước | `flowScope` hoặc repository theo kích thước/vòng đời | Flow cần dùng lại khi chuyển state |
-| ID khách hàng đầu vào | Flow input sau khi xác minh quyền | Là dữ liệu khởi tạo hợp đồng flow |
-| ID địa chỉ được chọn | Flow output khi kết thúc | Là kết quả trả cho trang chủ |
-| Dữ liệu cần tồn tại sau khi flow kết thúc | Kho dữ liệu nghiệp vụ | Flow scope kết thúc theo lifecycle của execution |
+| Host-page display values | JSF page model/bean | Belongs to host UI and view lifecycle |
+| Search keywords in embedded flow | View-state model or `flowScope` | Belongs to the address-selection journey |
+| Search results across steps | `flowScope` or repository sized to lifecycle | Flow needs them across state transitions |
+| Input customer ID | Flow input after permission verification | Contract initialization data |
+| Selected address ID | Flow output on completion | Result returned to host page |
+| Data needed after flow ends | Business database/store | Flow scope ends with the execution lifecycle |
 
-Không đặt đối tượng `FacesContext`, `HttpServletRequest`, response hoặc một JPA entity đang được quản lý vào scope dài hạn. Các đối tượng này có vòng đời phụ thuộc request, JSF lifecycle hoặc persistence context. Giữ DTO và ID giúp flow dễ khôi phục và kiểm thử hơn.
+Never place `FacesContext`, `HttpServletRequest`, responses, or managed JPA entities into long-lived scopes. Those objects depend on request, JSF, or persistence lifecycles. Keeping DTOs and IDs makes flows easier to restore and test.
 
-Nếu trang chủ mở nhiều vùng flow hoặc người dùng mở cùng trang trong nhiều tab, mỗi flow execution cần được nhận diện độc lập. Không dùng một biến session chung như `currentAddressFlow` để lưu trạng thái có thể bị ghi đè giữa các lần thực thi.
+If the host page embeds multiple flow regions or a user opens the page in multiple tabs, each flow execution must be identified independently. Never use a shared session attribute like `currentAddressFlow` that executions can overwrite.
 
-## 7. Điều hướng bên trong vùng nhúng
+## 7. Navigation inside the embedded region
 
-Các event của flow nhúng phải được gửi tới đúng execution. Link hoặc command component của JSF cần tuân theo cơ chế navigation của Spring Faces/flow integration để giữ execution context. Không dùng một `h:commandButton` thông thường rồi tự chuyển URL sang view state tiếp theo nếu flow phải kiểm soát transition.
+Events in the embedded flow must route to the right execution. JSF links or command components must use Spring Faces/flow integration navigation so the execution context stays intact. Do not use a plain `h:commandButton` to jump straight to the next view-state URL when the flow owns transitions.
 
-Trong các view thuộc flow, dùng component command/navigation được hỗ trợ bởi Spring Faces hoặc cơ chế event mà phiên bản flow integration quy định. Event như `search`, `select`, `back` và `cancel` phải khớp với transition trong flow definition. Khi gửi form, cần bảo đảm request được xử lý trong đúng JSF lifecycle và flow execution.
+Inside flow views, use command/navigation components supported by Spring Faces or the event mechanism defined by your flow integration version. Events such as `search`, `select`, `back`, and `cancel` must match transitions in the flow definition. On form submit, ensure the request runs through the proper JSF lifecycle and flow execution.
 
-Nếu một event chỉ cập nhật dữ liệu của vùng nhúng, hãy kiểm tra cách tích hợp hỗ trợ partial processing/rendering. Không mặc định rằng mọi JSF Ajax request đều tương thích với flow execution nếu thiếu phase listener, view state hoặc cơ chế giữ execution key cần thiết.
+If an event only updates data inside the embedded region, verify how the integration supports partial processing/rendering. Do not assume every JSF Ajax request works automatically with a flow execution if the required phase listener, view state, or execution-key preservation is missing.
 
-## 8. Ajax và cập nhật một phần trang
+## 8. Ajax and partial page updates
 
-Một lợi ích thường mong muốn khi nhúng flow là chỉ cập nhật vùng tương tác mà không render lại toàn bộ trang. Với JSF Ajax, cần phân biệt:
+A key benefit of embedding a flow is updating just the interactive region without reloading the entire page. With JSF Ajax, distinguish:
 
-- **Execute/process:** những component nào được decode, validate và cập nhật model trong request.
-- **Render/update:** những component nào được render lại trong response.
-- **Flow event:** event nào được chuyển tới flow execution và transition nào sẽ xử lý event đó.
+- **Execute/process:** which components decode, validate, and update models in the request.
+- **Render/update:** which components re-render in the response.
+- **Flow event:** which event reaches the flow execution and which transition handles it.
 
-Ajax partial processing của JSF và transition của Spring Web Flow là hai tầng phối hợp. Nếu request chỉ process một phần form, các giá trị cần cho validation hoặc action phải nằm trong vùng được xử lý. Nếu flow chuyển sang state khác, component vùng nhúng cần render lại đúng view tương ứng.
+JSF partial processing and Spring Web Flow transitions are two cooperating layers. If a request processes only part of a form, values needed for validation or actions must sit inside the executed region. When the flow moves to another state, the embedded flow component must re-render the corresponding new view.
 
-Không render đồng thời cùng một vùng component từ hai cơ chế điều hướng khác nhau. Kiểm tra client ID/naming container của JSF, đặc biệt khi component flow nằm bên trong form hoặc naming container khác. Nếu dùng nhiều form lồng nhau, cần tuân thủ quy tắc HTML/JSF; không đặt một `h:form` bên trong form cha vì HTML form không được lồng nhau hợp lệ.
+Avoid updating the same component region simultaneously from two different navigation mechanisms. Check JSF client IDs and naming containers, especially when the flow component sits inside another form or naming container. When using multiple forms, follow HTML/JSF rules: never nest an `h:form` inside an enclosing form, because nested HTML forms are invalid.
 
-## 9. Bảo mật khi nhúng flow
+## 9. Security when embedding a flow
 
-Flow nhúng là một phần của giao diện nhưng vẫn nhận dữ liệu từ request và phải tuân thủ các ranh giới bảo mật như mọi endpoint khác.
+An embedded flow is part of a page yet still accepts request data and must enforce security boundaries like any other endpoint.
 
-- Xác minh quyền trên input như `customerId` hoặc `accountId` ở service layer.
-- Không coi việc flow xuất hiện trong trang đã chứng minh người dùng có quyền truy cập dữ liệu.
-- Giữ CSRF protection và cơ chế bảo vệ postback của JSF/Spring Security theo cấu hình ứng dụng.
-- Không đưa execution key hoặc dữ liệu nhạy cảm vào URL, log hoặc HTML tùy tiện.
-- Giới hạn form binding bằng DTO và danh sách property được phép.
-- Kiểm tra quyền ở từng action có side effect, kể cả event được gửi trực tiếp hoặc lặp lại.
-- Khi flow kết thúc hoặc hết hạn, xử lý output và dữ liệu còn lại theo vòng đời được định nghĩa.
+- Verify authorization on inputs like `customerId` or `accountId` in the service layer.
+- Never treat the flow's appearance on a page as proof the user is authorized to access that data.
+- Preserve CSRF protection and JSF/Spring Security postback defenses per application configuration.
+- Do not expose execution keys or sensitive data carelessly in URLs, logs, or HTML.
+- Constrain form binding with DTOs and allowlists of bindable properties.
+- Check permissions on every action with side effects, even for directly crafted or repeated events.
+- When the flow ends or expires, clean up outputs and remaining state according to the defined lifecycle.
 
-Execution key giúp định vị lần thực thi, không phải token xác thực hoặc quyền sở hữu tài nguyên. Người dùng có thể gửi lại một request cũ; service phải bảo đảm thao tác không vượt quyền và side effect quan trọng có tính idempotent.
+An execution key locates a flow run; it is not an authentication token or proof of resource ownership. Users can replay old requests; services must prevent privilege escalation and ensure critical side effects are idempotent.
 
-## 10. Xử lý lỗi và kết thúc flow nhúng
+## 10. Error handling and terminating embedded flows
 
-Flow nhúng cần định nghĩa kết quả hoàn tất, hủy và lỗi. Trang chủ phải biết cách tiếp tục khi flow kết thúc bình thường, bị hủy hoặc không thể khôi phục execution.
+An embedded flow must define completion, cancellation, and error outcomes. The host page must know how to proceed when the flow finishes normally, is cancelled, or fails to restore its execution.
 
-| Tình huống | Hành vi nên có |
+| Situation | Recommended behavior |
 |---|---|
-| Người dùng chọn thành công | Flow trả output theo hợp đồng; trang chủ cập nhật model và vùng hiển thị liên quan |
-| Người dùng hủy | Flow kết thúc với kết quả hủy; trang chủ giữ dữ liệu cũ hoặc đóng vùng nhúng theo yêu cầu |
-| Không tìm thấy kết quả | Flow hiển thị thông báo và cho tìm lại hoặc kết thúc có chủ đích |
-| Dịch vụ tìm kiếm timeout | Hiển thị lỗi có thể thử lại; không làm mất toàn bộ trang chủ |
-| Flow execution hết hạn | Hiển thị thông báo an toàn và cho khởi chạy lại vùng tương tác |
-| Output không hợp lệ hoặc thiếu | Trang chủ kiểm tra hợp đồng và không áp dụng dữ liệu thiếu |
+| User selects successfully | Flow returns output per contract; host page updates its model and related UI regions |
+| User cancels | Flow ends with cancel outcome; host page keeps prior data or closes the embedded region as designed |
+| No results found | Flow displays a message and allows retrying search or exiting cleanly |
+| Search service times out | Show a retryable error without crashing the whole host page |
+| Flow execution expires | Show a safe notice and allow restarting the interactive region |
+| Invalid or missing output | Host page validates the contract and ignores incomplete data |
 
-Không giả định flow nhúng luôn kết thúc bằng output thành công. End state có thể có kết quả khác nhau; trang chủ phải phân biệt chúng. Nếu flow bị lỗi ở tầng execution/repository, callback kết thúc bình thường có thể không được gọi. Trang chủ cần có cơ chế hiển thị trạng thái hết hạn hoặc lỗi chung dựa trên khả năng tích hợp của phiên bản.
+Do not assume an embedded flow always ends with a successful output. Different end states carry different outcomes; the host page must distinguish them. If the flow fails at the execution/repository layer, normal completion callbacks may not run. The host page needs a fallback to display expiration or generic errors based on the integration's capabilities.
 
-Các thao tác ghi dữ liệu quan trọng nên nằm trong service/domain layer với transaction. Nếu flow kết thúc nhưng response bị mất, người dùng có thể gửi lại thao tác. Dùng idempotency key hoặc kiểm tra trạng thái nghiệp vụ để tránh tạo bản ghi trùng.
+Important write operations belong in the service/domain layer within transactions. If a flow finishes yet the response is lost, the user may retry. Use idempotency keys or business-state checks to prevent duplicate records.
 
-## 11. Kiểm thử flow được nhúng trong JSF page
+## 11. Testing flows embedded in JSF pages
 
-Kiểm thử cần bao phủ cả flow execution lẫn cách nó được đặt trong JSF lifecycle và trang chủ. Một flow chạy độc lập đúng chưa đủ chứng minh nó nhúng và render đúng trong trang.
+Tests must cover both flow execution and how it behaves inside the JSF lifecycle and host page. A flow passing standalone tests does not prove it embeds and renders cleanly inside a page.
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Render trang chủ lần đầu | Component nhúng khởi tạo/hiển thị flow đúng flow ID |
-| Truyền input | Flow nhận đúng ID hoặc dữ liệu đầu vào và service kiểm tra quyền |
-| Gửi event trong vùng nhúng | Event được gửi tới đúng execution và transition tương ứng chạy |
-| Validation lỗi | Flow giữ view state của vùng nhúng; trang chủ vẫn giữ trạng thái cần thiết |
-| Chọn một kết quả | Flow kết thúc với output đúng hợp đồng; trang chủ nhận và xác minh output |
-| Hủy flow | Trang chủ xử lý kết quả hủy theo thiết kế |
-| Ajax partial request | Chỉ vùng cần thiết được render lại; JSF lifecycle và flow execution vẫn đồng bộ |
-| Hai flow nhúng hoặc nhiều tab | Execution và scope không bị trộn |
-| Flow hết hạn | Người dùng nhận thông báo và có thể khởi chạy lại an toàn |
-| Request giả mạo hoặc lặp | CSRF, authorization và idempotency được áp dụng |
+| Initial host page render | Embedded component initializes/displays the flow for the right flow ID |
+| Passing inputs | Flow receives input ID/data and service verifies permissions |
+| Firing events in embedded region | Event routes to the right execution and matching transition runs |
+| Validation error | Flow keeps the embedded region's view state; host page keeps required state |
+| Selecting a result | Flow ends with contract-compliant output; host page receives and validates it |
+| Cancelling the flow | Host page handles cancellation outcome as designed |
+| Ajax partial request | Only targeted region re-renders; JSF lifecycle and flow execution stay in sync |
+| Two embedded flows or multiple tabs | Executions and scopes do not bleed across |
+| Expired flow | User sees notice and can safely restart |
+| Forged or replayed requests | CSRF, authorization, and idempotency are enforced |
 
-Có thể kiểm thử flow bằng test support của Spring Web Flow để khởi chạy execution, gửi event và kiểm tra state/output. Với JSF integration, cần thêm kiểm thử tích hợp qua servlet/JSF lifecycle hoặc kiểm thử view/component phù hợp với stack của ứng dụng. API test cụ thể phụ thuộc phiên bản JSF và Spring Faces.
+You can test flows with Spring Web Flow test utilities to launch executions, send events, and inspect state/outputs. For JSF integration, add servlet/JSF lifecycle integration tests or view/component tests suited to your stack. Exact test APIs depend on your JSF and Spring Faces versions.
 
-Một bộ kiểm thử nên có ít nhất một đường đi thành công, một đường validation thất bại, một đường hủy và một trường hợp flow execution hết hạn. Khi kiểm tra output, xác minh trang chủ chỉ áp dụng ID hoặc DTO hợp lệ và tải lại dữ liệu theo quyền, thay vì tin toàn bộ object được trả về.
+A test suite should include at least one happy path, one validation failure path, one cancellation path, and one expired-execution case. When testing outputs, verify the host page accepts only valid IDs or DTOs and reloads data under authorization checks instead of trusting whole returned objects blindly.
 
-## 12. Lỗi tích hợp thường gặp
+## 12. Common integration pitfalls
 
-### Dùng `ui:include` và cho rằng flow đã được nhúng
+### Using `ui:include` and thinking a flow was embedded
 
-Include chỉ ghép Facelets. Nó không tự khởi tạo flow execution hoặc điều phối event. Dùng cơ chế embedding do Spring Faces/phiên bản đang triển khai hỗ trợ.
+Includes only compose Facelets markup. They do not start a flow execution or dispatch events. Use the embedding mechanism supported by your Spring Faces version.
 
-### Tự ghép URL hoặc execution key
+### Hand-crafting URLs or execution keys
 
-Execution key và URL có thể thay đổi theo request và cách repository lưu execution. Dùng component hoặc API flow integration để tạo request đúng execution.
+Execution keys and URLs can change per request and repository implementation. Use the flow integration components or APIs to target the active execution.
 
-### Dùng chung bean trạng thái giữa nhiều flow
+### Sharing stateful beans across multiple flows
 
-Một bean singleton có field mutable lưu từ khóa hoặc kết quả tìm kiếm có thể làm lẫn dữ liệu giữa người dùng. Dùng flow scope/view scope hoặc bean có scope phù hợp với execution.
+A singleton bean with mutable fields for search keywords or results can leak data between users. Use flow scope, view scope, or beans scoped to the execution.
 
-### Trả entity hoặc object lớn về trang chủ
+### Returning entities or huge objects to the host page
 
-Output nên là hợp đồng nhỏ. Trả entity detached có thể mang theo lazy proxy, dữ liệu thừa và ràng buộc persistence. Trả ID hoặc DTO nhỏ rồi tải lại trong service.
+Outputs should follow a minimal contract. Returning detached entities can drag along lazy proxies, excess data, and persistence coupling. Return IDs or small DTOs and reload in services.
 
-### Bỏ qua JSF lifecycle
+### Bypassing the JSF lifecycle
 
-Nếu flow event được gửi qua component không tham gia cơ chế tích hợp, request có thể không được xử lý đúng phase hoặc mất execution context. Dùng component/phase listener tương thích và kiểm thử postback thực tế.
+If flow events fire through components outside the integration mechanism, requests may miss lifecycle phases or lose the execution context. Use compatible components/phase listeners and test real postbacks.
 
-### Nhầm flow nhúng với subflow
+### Confusing embedded flows with subflows
 
-Subflow thuộc một flow cha và kết thúc bằng event/output về cha. Flow nhúng được đặt trong trang JSF để cung cấp một vùng tương tác. Có thể dùng subflow bên trong flow nhúng, nhưng hai khái niệm không thay thế nhau.
+A subflow belongs to a parent flow and returns events/outputs to the parent. An embedded flow lives inside a JSF page to power an interactive region. You can use subflows inside an embedded flow, yet the two concepts do not replace each other.
 
-### Không xử lý kết quả hủy hoặc hết hạn
+### Failing to handle cancellation or expiration
 
-Trang chủ chỉ xử lý trường hợp thành công khiến trạng thái giao diện bị treo khi người dùng hủy hoặc execution hết hạn. Định nghĩa rõ mọi kết quả kết thúc và trạng thái phục hồi.
+A host page handling only success leaves UI state stuck when users cancel or executions expire. Define every terminal outcome and recovery state explicitly.
 
-## 13. Checklist trước khi đưa flow vào trang JSF
+## 13. Checklist before embedding a flow in a JSF page
 
-Trước khi triển khai, hãy xác nhận:
+Before implementing, confirm:
 
-1. Phần tương tác có đủ phức tạp để cần flow execution riêng hay chỉ là một đoạn view tĩnh?
-2. Phiên bản Spring Faces đang dùng cung cấp cơ chế/component nhúng nào và tag/API có đúng với phiên bản đó không?
-3. `FlowPhaseListener` và các thành phần tích hợp JSF/flow đã được đăng ký đúng chưa?
-4. Flow definition có input/output rõ ràng, tối thiểu và ổn định không?
-5. Trang chủ có truyền input theo API được hỗ trợ và xác minh output trước khi áp dụng không?
-6. Các event trong vùng nhúng có đi qua đúng JSF lifecycle và flow execution không?
-7. Naming container, form, client ID và Ajax execute/render có được kiểm tra không?
-8. Dữ liệu được lưu trong scope có vòng đời phù hợp và không chia sẻ nhầm giữa các execution không?
-9. CSRF, authorization, binding whitelist và idempotency được bảo đảm không?
-10. Test đã bao phủ thành công, validation lỗi, hủy, Ajax, nhiều execution và hết hạn chưa?
+1. Is the interaction complex enough to need its own flow execution, or is a static view snippet sufficient?
+2. Which embedding mechanism/component does your Spring Faces version provide, and do tags/APIs match that version?
+3. Are `FlowPhaseListener` and JSF/flow integration beans registered properly?
+4. Does the flow definition have clear, minimal, stable inputs and outputs?
+5. Does the host page pass inputs via supported APIs and validate outputs before applying them?
+6. Do events in the embedded region travel through the proper JSF lifecycle and flow execution?
+7. Have naming containers, forms, client IDs, and Ajax execute/render targets been verified?
+8. Do scoped variables match intended lifetimes without leaking across executions?
+9. Are CSRF, authorization, binding allowlists, and idempotency enforced?
+10. Do tests cover success, validation errors, cancellation, Ajax, concurrent executions, and expiration?
 
-## Kết luận
+## Conclusion
 
-Nhúng flow vào trang JSF cho phép một phần giao diện có hành trình nhiều bước được Spring Web Flow quản lý trong khi vẫn nằm trong bố cục trang chủ. Cơ chế nhúng của Spring Faces kết nối flow execution với JSF lifecycle; flow definition giữ state, event, validation và dữ liệu riêng. Trang chủ và flow trao đổi qua hợp đồng input/output, không cần phụ thuộc vào scope nội bộ của nhau.
+Embedding a flow in a JSF page lets Spring Web Flow manage a multi-step UI journey right inside a host page layout. Spring Faces' embedding mechanism connects the flow execution to the JSF lifecycle; the flow definition isolates its own states, events, validation, and data. The host page and flow communicate through an input/output contract without depending on each other's internal scopes.
 
-Hãy phân biệt embedding với `ui:include` và subflow, dùng component/API đúng phiên bản Spring Faces, giữ execution độc lập và truyền dữ liệu tối thiểu. Kiểm thử cả flow lẫn JSF lifecycle, Ajax, bảo mật, hủy và hết hạn sẽ giúp vùng tương tác nhúng hoạt động ổn định mà không làm rối trạng thái của trang chủ.
+Keep embedding distinct from `ui:include` and subflows, use components/APIs matching your Spring Faces version, keep executions isolated, and pass minimal data. Testing both the flow and the JSF lifecycle, Ajax, security, cancellation, and expiration ensures the embedded interactive region runs reliably without tangling host-page state.

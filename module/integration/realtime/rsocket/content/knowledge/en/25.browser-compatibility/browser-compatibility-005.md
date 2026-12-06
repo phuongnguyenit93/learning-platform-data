@@ -1,12 +1,12 @@
-# Ảnh hưởng của đổi mạng, tab nền và đóng trình duyệt
+# Impact of Network Switching, Background Tabs, and Closing the Browser
 
-RSocket chạy trong trình duyệt thường sử dụng WebSocket làm transport. Kết nối này chịu ảnh hưởng của thay đổi mạng, chính sách tiết kiệm pin, timer throttling, page lifecycle và việc người dùng đóng tab hoặc trình duyệt. Một kết nối đang hoạt động không có nghĩa nó sẽ tồn tại liên tục khi thiết bị chuyển Wi-Fi sang mạng di động, tab bị đưa xuống nền hoặc hệ điều hành tạm dừng trình duyệt.
+RSocket running in a browser typically uses WebSocket as its transport. This connection is affected by network changes, battery-saving policies, timer throttling, page lifecycle events, and users closing tabs or the browser. An active connection does not mean it will stay alive continuously when a device switches from Wi-Fi to cellular, a tab moves to the background, or the operating system suspends the browser.
 
-Ứng dụng web cần coi kết nối RSocket là tài nguyên có thể gián đoạn. Khi kết nối mất, client phải xác định có thể resume phiên cũ hay phải tạo phiên mới, khôi phục các subscription cần thiết và đồng bộ trạng thái nghiệp vụ từ cursor/checkpoint. Với command có tác dụng phụ, retry phải giữ nguyên idempotency key để không thực hiện lặp.
+Web applications must treat an RSocket connection as an interruptible resource. When the connection drops, the client must determine whether the previous session can be resumed or a new session must be created, restore required subscriptions, and synchronize business state from a cursor/checkpoint. For commands with side effects, retries must keep the same idempotency key so they are not executed repeatedly.
 
-## 1. RSocket trong trình duyệt và giới hạn transport
+## 1. RSocket in the Browser and Transport Limitations
 
-Ứng dụng JavaScript chạy trong browser không thể mở TCP socket tùy ý như ứng dụng Java server. Browser cung cấp WebSocket API, vì vậy RSocket client trong browser thường kết nối đến RSocket server qua WebSocket hoặc một gateway hỗ trợ WebSocket.
+JavaScript running in a browser cannot open arbitrary TCP sockets like a Java server application. Browsers provide the WebSocket API, so an RSocket client in the browser typically connects to an RSocket server via WebSocket or a gateway that supports WebSocket.
 
 ```text
 Browser tab
@@ -26,73 +26,73 @@ Browser tab
   RSocket server
 ```
 
-Điều này có một số hệ quả:
+This has several consequences:
 
-- Kết nối phụ thuộc WebSocket handshake, mạng TCP bên dưới và chính sách proxy/firewall.
-- Trang HTTPS nên kết nối bằng `wss://`; mixed content có thể bị browser chặn.
-- Browser không cho JavaScript tự đặt mọi HTTP header trong WebSocket handshake như một HTTP client tùy ý. Authentication thường cần dùng cookie được bảo vệ hoặc RSocket authentication metadata theo thiết kế của hệ thống.
-- Browser và hệ điều hành quyết định khi nào tab được throttle hoặc suspend. JavaScript không thể yêu cầu hệ điều hành giữ tab luôn chạy.
-- Hỗ trợ WebSocket, page lifecycle và các API quan sát mạng khác nhau giữa browser, phiên bản và nền tảng.
+- The connection depends on the WebSocket handshake, the underlying TCP network, and proxy/firewall policies.
+- HTTPS pages should connect using `wss://`; mixed content may be blocked by the browser.
+- Browsers do not allow JavaScript to set arbitrary HTTP headers in the WebSocket handshake like a general HTTP client. Authentication typically requires protected cookies or RSocket authentication metadata depending on the system design.
+- The browser and operating system decide when a tab is throttled or suspended. JavaScript cannot instruct the OS to keep a tab running at all times.
+- Support for WebSocket, page lifecycle, and network-observation APIs varies across browsers, versions, and platforms.
 
-Không nên suy luận rằng một RSocket server hỗ trợ TCP thì browser có thể kết nối trực tiếp đến cổng TCP đó. Phía browser cần một transport mà browser hỗ trợ, phổ biến nhất là WebSocket.
+Do not assume that because an RSocket server supports TCP, a browser can connect directly to that TCP port. The browser needs a transport supported by browsers, most commonly WebSocket.
 
-## 2. Khi đổi mạng, WebSocket hiện tại có thể bị mất
+## 2. When Switching Networks, the Existing WebSocket Can Drop
 
-Ví dụ người dùng đang mở dashboard qua Wi-Fi rồi chuyển sang mạng di động. Địa chỉ IP, route mạng, NAT mapping hoặc đường truyền có thể thay đổi. WebSocket hiện tại thường gắn với một kết nối TCP đã được thiết lập; nó không tự di chuyển sang interface mới chỉ vì thiết bị có Internet trở lại.
+For example, a user opens a dashboard on Wi-Fi and then switches to cellular data. The IP address, network route, NAT mapping, or link may change. An existing WebSocket is typically bound to an established TCP connection; it does not automatically migrate to the new interface simply because the device regains Internet access.
 
 ```text
-Trước khi đổi mạng:
+Before network switch:
 Browser -- Wi-Fi / TCP connection A -- WebSocket -- RSocket server
 
-Chuyển Wi-Fi sang cellular:
-Browser --X connection A không còn hoạt động ổn định
+Switching Wi-Fi to cellular:
+Browser --X connection A is no longer operating reliably
         
-Sau đó:
-Browser -- cellular / TCP connection B -- WebSocket mới -- server
+Afterwards:
+Browser -- cellular / TCP connection B -- new WebSocket -- server
 ```
 
-Một số trường hợp kết nối cũ đóng nhanh và phát `close`; trường hợp khác có thể trở thành half-open: client hoặc server chưa nhận ra peer đã mất cho đến khi keepalive hoặc timeout phát hiện. Vì vậy, ứng dụng cần xử lý cả lỗi tức thời lẫn kết nối im lặng không còn truyền dữ liệu.
+In some cases, the old connection closes quickly and emits `close`; in other cases, it can become half-open: the client or server does not realize the peer is gone until keepalive or a timeout detects it. Therefore, the application must handle both immediate errors and silent connections that no longer transfer data.
 
-Nếu mạng đổi nhưng đường truyền cũ vẫn hoạt động, ứng dụng có thể tiếp tục dùng kết nối đó. Không cần đóng kết nối chỉ vì một API báo thay đổi loại mạng; hãy dựa vào trạng thái transport thực tế và lỗi từ RSocket runtime.
+If the network changes while the old link continues working, the application can keep using that connection. There is no need to close the connection merely because an API reports a network type change; rely on actual transport status and errors from the RSocket runtime.
 
-## 3. `online` và `offline` chỉ là tín hiệu tham khảo
+## 3. `online` and `offline` Are Only Advisory Signals
 
-Browser phát các sự kiện `online` và `offline`, đồng thời cung cấp `navigator.onLine`. Các tín hiệu này hữu ích để điều chỉnh trải nghiệm, nhưng không chứng minh rằng endpoint RSocket của ứng dụng có thể truy cập.
+Browsers emit `online` and `offline` events and expose `navigator.onLine`. These signals are useful for adjusting the user experience, but they do not prove that the application's RSocket endpoint is reachable.
 
-Ví dụ:
+For example:
 
 ```javascript
 window.addEventListener("offline", () => {
-  showConnectionHint("Thiết bị đang offline");
+  showConnectionHint("Device is offline");
 });
 
 window.addEventListener("online", () => {
-  showConnectionHint("Mạng có vẻ đã hoạt động trở lại");
+  showConnectionHint("Network appears to be back");
   scheduleReconnect();
 });
 ```
 
-`navigator.onLine === true` có thể chỉ có nghĩa browser đang có một interface mạng. DNS, VPN, captive portal, proxy hoặc server đích vẫn có thể không truy cập được. Tương tự, `offline` không cho biết chính xác kết nối RSocket đã hỏng ở thời điểm nào.
+`navigator.onLine === true` may simply mean the browser has an active network interface. DNS, VPN, captive portals, proxies, or the target server may still be unreachable. Likewise, `offline` does not tell you the exact moment the RSocket connection broke.
 
-Network Information API như `navigator.connection` có thể cung cấp loại kết nối hoặc thông tin hiệu năng ước lượng ở một số browser, nhưng mức hỗ trợ không đồng đều. Không dùng API này làm điều kiện bắt buộc để ứng dụng hoạt động. Hãy coi nó là gợi ý cho UI hoặc lựa chọn chất lượng dữ liệu.
+The Network Information API such as `navigator.connection` can provide connection type or estimated performance info in some browsers, but support is uneven. Do not make this API a mandatory condition for the application to work. Treat it as a hint for UI or data quality selection.
 
-**Quy tắc:** `online` có thể kích hoạt một lần thử kết nối; chỉ khi WebSocket/RSocket handshake thành công mới đánh dấu session là connected.
+**Rule:** `online` can trigger a connection attempt; mark the session as connected only after the WebSocket/RSocket handshake succeeds.
 
-## 4. Tab nền và timer throttling
+## 4. Background Tabs and Timer Throttling
 
-Khi người dùng chuyển sang tab khác hoặc minimize browser, trang thường chuyển sang trạng thái hidden. Browser có thể giảm tần suất timer, gom các callback hoặc tạm dừng một số công việc để tiết kiệm pin và CPU.
+When a user switches to another tab or minimizes the browser, the page typically transitions to the `hidden` state. The browser may throttle timer frequency, batch callbacks, or pause certain work to save battery and CPU.
 
-Điều này ảnh hưởng đến ứng dụng realtime:
+This affects realtime applications:
 
-- Heartbeat do JavaScript quản lý có thể chạy trễ hơn dự kiến.
-- Xử lý message và cập nhật UI có thể bị trì hoãn.
-- Timer reconnect/backoff không chạy chính xác theo thời gian đặt trước.
-- Một số browser trên mobile có thể suspend toàn bộ trang khi ứng dụng khác chiếm foreground.
-- Khi trang được tiếp tục, queue callback hoặc trạng thái kết nối có thể đã lỗi thời.
+- JavaScript-managed heartbeats may run later than expected.
+- Message processing and UI updates may be delayed.
+- Reconnect/backoff timers do not fire at exact scheduled intervals.
+- Some mobile browsers may suspend the entire page when another app takes the foreground.
+- When the page resumes, callback queues or connection state may already be stale.
 
-Không đặt heartbeat quá ngắn với giả định timer browser luôn chính xác. Nếu server đóng kết nối vì không nhận keepalive trong một khoảng quá ngắn so với hành vi tab nền, ứng dụng có thể tạo nhiều reconnect không cần thiết.
+Do not set a heartbeat too short under the assumption that browser timers are always accurate. If the server closes connections for missing keepalive within a window shorter than background tab throttling, the application may trigger unnecessary reconnects.
 
-Sử dụng Page Visibility API để nhận biết trang đang hiển thị hay ẩn:
+Use the Page Visibility API to detect whether the page is visible or hidden:
 
 ```javascript
 document.addEventListener("visibilitychange", () => {
@@ -105,44 +105,44 @@ document.addEventListener("visibilitychange", () => {
 });
 ```
 
-Không nhất thiết phải đóng RSocket mỗi khi tab chuyển hidden. Nếu kết nối vẫn hữu ích và server cho phép, có thể giữ kết nối nhưng giảm công việc UI. Khi tab trở lại visible, kiểm tra transport và đồng bộ lại dữ liệu trước khi hiển thị trạng thái realtime là mới nhất.
+You do not necessarily have to close RSocket every time a tab becomes hidden. If the connection remains useful and the server allows it, you can keep the connection open while reducing UI work. When the tab returns to `visible`, verify the transport and resynchronize data before presenting realtime state as current.
 
-## 5. Mobile background và hệ điều hành suspend browser
+## 5. Mobile Background and OS Browser Suspension
 
-Trên điện thoại, khi người dùng chuyển sang ứng dụng khác, khóa màn hình hoặc bật chế độ tiết kiệm pin, hệ điều hành có thể đóng băng hoặc kết thúc browser process. Trang có thể không nhận đủ thời gian để chạy cleanup, gửi close frame hoặc lưu trạng thái cuối cùng.
+On mobile devices, when the user switches to another app, locks the screen, or enables battery saver mode, the OS may freeze or terminate the browser process. The page may not get enough time to run cleanup, send a close frame, or save its latest state.
 
-Không thể dựa vào JavaScript timer để bảo đảm một kết nối RSocket được duy trì liên tục khi browser ở background. Nếu sản phẩm cần nhận thông báo khi trang không hoạt động, cần cân nhắc cơ chế nền phù hợp của nền tảng như push notification; WebSocket/RSocket trong một tab bị suspend không phải dịch vụ chạy nền đáng tin cậy.
+You cannot rely on JavaScript timers to guarantee that an RSocket connection stays alive continuously while the browser is in the background. If the product must deliver notifications when the page is inactive, consider platform-appropriate background mechanisms such as push notifications; WebSocket/RSocket inside a suspended tab is not a reliable background service.
 
-Khi browser được mở lại:
+When the browser is reopened:
 
-1. Kiểm tra xem connection object hiện tại còn hợp lệ không.
-2. Nếu transport đã đóng hoặc không phản hồi, chuyển sang reconnect.
-3. Thử resume nếu runtime và server hỗ trợ, đồng thời session vẫn còn trong retention window.
-4. Nếu resume không thành công, tạo RSocket session mới.
-5. Khôi phục subscription và cursor ở tầng ứng dụng.
-6. Đối soát các command đang chờ kết quả bằng idempotency key.
+1. Check whether the current connection object is still valid.
+2. If the transport is closed or unresponsive, transition to reconnect.
+3. Attempt resume if both runtime and server support it and the session is still within its retention window.
+4. If resume does not succeed, create a new RSocket session.
+5. Restore subscriptions and cursors at the application layer.
+6. Reconcile pending commands using idempotency keys.
 
-## 6. Page lifecycle: hidden, pagehide, pageshow và freeze/resume
+## 6. Page Lifecycle: `hidden`, `pagehide`, `pageshow`, and `freeze`/`resume`
 
-Các sự kiện lifecycle cung cấp tín hiệu về trạng thái document. Chúng có thể giúp ứng dụng giảm hoạt động, lưu checkpoint hoặc khôi phục UI, nhưng không phải tất cả đều được hỗ trợ giống nhau trên mọi browser.
+Lifecycle events provide signals about document state. They can help applications throttle activity, save checkpoints, or restore UI, though not all are supported uniformly across browsers.
 
-| Sự kiện/trạng thái | Ý nghĩa | Cách dùng phù hợp |
+| Event/state | Meaning | Appropriate usage |
 |---|---|---|
-| `visibilitychange` | Document chuyển giữa visible và hidden. | Tạm dừng polling/UI nặng; kiểm tra kết nối khi visible trở lại. |
-| `pagehide` | Trang đang rời khỏi document hoặc được đưa vào back-forward cache. | Thực hiện cleanup đồng bộ, đánh dấu trạng thái local; không phụ thuộc async work dài. |
-| `pageshow` | Trang được hiển thị, có thể là lần load mới hoặc khôi phục từ BFCache. | Kiểm tra `event.persisted`, xác minh connection và refresh dữ liệu. |
-| `freeze` / `resume` | Một số browser phát tín hiệu trang bị đóng băng và tiếp tục. | Tạm dừng công việc nền và xác minh lại session khi resume; kiểm tra hỗ trợ browser. |
-| `beforeunload` | Trang sắp unload trong một số tình huống. | Chỉ dùng cho cảnh báo rời trang khi thực sự cần; không dùng làm cơ chế cleanup mạng đáng tin cậy. |
+| `visibilitychange` | Document transitions between visible and hidden. | Pause heavy polling/UI work; verify connection when visible again. |
+| `pagehide` | Page is leaving the document or entering the back-forward cache. | Perform synchronous cleanup, mark local state; do not rely on long async work. |
+| `pageshow` | Page is displayed, either fresh load or restored from BFCache. | Check `event.persisted`, verify connection, and refresh data. |
+| `freeze` / `resume` | Some browsers emit signals when a page is frozen and resumed. | Pause background work and re-verify session on resume; check browser support. |
+| `beforeunload` | Page is about to unload in some scenarios. | Use only to warn before leaving when truly needed; do not use as reliable network cleanup. |
 
-Ví dụ dùng `pagehide` và `pageshow`:
+Example using `pagehide` and `pageshow`:
 
 ```javascript
 window.addEventListener("pagehide", (event) => {
   saveLocalCheckpoint();
   markConnectionAsPossiblyStale();
 
-  // event.persisted cho biết trang có thể được đưa vào BFCache.
-  // Không chờ một request mạng bất đồng bộ ở đây.
+  // event.persisted indicates the page may enter BFCache.
+  // Do not wait for an async network request here.
 });
 
 window.addEventListener("pageshow", (event) => {
@@ -153,13 +153,13 @@ window.addEventListener("pageshow", (event) => {
 });
 ```
 
-Nếu đóng tab thông thường, `pagehide` có thể được phát; nếu browser crash, process bị kill hoặc thiết bị mất điện, không có bảo đảm handler nào chạy. Thiết kế server phải tự phát hiện connection chết bằng timeout/keepalive và cleanup session sau đó.
+On normal tab closure, `pagehide` may fire; if the browser crashes, the process is killed, or power is lost, no handler is guaranteed to run. Server design must independently detect dead connections via timeout/keepalive and clean up sessions afterward.
 
-## 7. Vì sao không dựa vào `beforeunload` để đóng RSocket?
+## 7. Why Not Rely on `beforeunload` to Close RSocket?
 
-`beforeunload` không phải một hook đáng tin cậy cho công việc bất đồng bộ. Browser có thể không phát sự kiện trong một số tình huống kết thúc process; ngay cả khi sự kiện chạy, thời gian thực thi bị giới hạn và các thao tác mạng không được bảo đảm hoàn tất.
+`beforeunload` is not a reliable hook for asynchronous work. Browsers may skip firing the event in several process-termination scenarios; even when it runs, execution time is restricted and network operations are not guaranteed to finish.
 
-Không nên viết logic quan trọng theo kiểu:
+Avoid writing critical logic like:
 
 ```javascript
 window.addEventListener("beforeunload", async () => {
@@ -167,71 +167,71 @@ window.addEventListener("beforeunload", async () => {
 });
 ```
 
-Browser không chờ promise tùy ý hoàn tất trước khi đóng document. Việc gọi `dispose()` có thể hữu ích trong một luồng cleanup chủ động khi ứng dụng vẫn còn thời gian, nhưng không thể dùng `beforeunload` làm bảo đảm server luôn nhận được tín hiệu đóng.
+Browsers do not wait for arbitrary promises to settle before closing a document. Calling `dispose()` can help in an intentional cleanup flow while the application still has time, but `beforeunload` cannot serve as a guarantee that the server always receives a close signal.
 
-Nếu muốn đóng connection khi người dùng chủ động đăng xuất hoặc rời một màn hình, hãy thực hiện trong handler UI khi trang còn hoạt động. Khi tab bị kill bất ngờ, để server phát hiện bằng keepalive timeout và áp dụng chính sách session cleanup.
+If you want to close the connection when the user explicitly logs out or leaves a screen, do so in the UI handler while the page is still active. When a tab is killed unexpectedly, let the server detect it via keepalive timeout and apply its session cleanup policy.
 
-`navigator.sendBeacon()` gửi dữ liệu HTTP nhỏ theo cơ chế best-effort; nó không gửi RSocket frame qua WebSocket và không thay thế close/resume protocol. `fetch(..., { keepalive: true })` cũng là HTTP request, không phải cách tiếp tục một WebSocket session.
+`navigator.sendBeacon()` sends small HTTP payloads on a best-effort basis; it does not send RSocket frames over WebSocket and does not replace the close/resume protocol. `fetch(..., { keepalive: true })` is likewise an HTTP request, not a way to continue a WebSocket session.
 
-## 8. Ảnh hưởng đến RSocket KEEPALIVE
+## 8. Impact on RSocket KEEPALIVE
 
-RSocket có frame `KEEPALIVE` để peer kiểm tra kết nối và có thể xác nhận position đã nhận trong session có resumption. Runtime RSocket thường quản lý keepalive theo cấu hình của client/server.
+RSocket uses `KEEPALIVE` frames for peers to check connection liveness and optionally confirm received positions in sessions with resumption. The RSocket runtime typically manages keepalive per client/server configuration.
 
-Trong browser, keepalive có thể bị ảnh hưởng khi JavaScript event loop bị throttle hoặc suspend. Nếu runtime cần timer JavaScript để phát frame keepalive, frame có thể không được phát đúng lịch trong thời gian tab bị đóng băng. Phía server có thể kết luận peer đã mất sau khi timeout.
+In a browser, keepalive can be affected when the JavaScript event loop is throttled or suspended. If the runtime relies on JavaScript timers to emit keepalive frames, frames may fail to fire on schedule while the tab is frozen. The server may conclude the peer is lost once the timeout expires.
 
-Khi chọn keepalive interval và lifetime, cân nhắc:
+When choosing keepalive interval and lifetime, consider:
 
-- Thời gian tab nền có thể bị throttle.
-- Thời gian hệ điều hành có thể suspend browser trên mobile.
-- Độ trễ mạng di động và các khoảng mất sóng ngắn.
-- Timeout của proxy/load balancer/WebSocket gateway.
-- Chi phí pin và lưu lượng nếu keepalive quá thường xuyên.
+- How long background tabs may be throttled.
+- How long mobile OSes may suspend browsers.
+- Cellular network latency and brief signal dropouts.
+- Proxy/load balancer/WebSocket gateway timeouts.
+- Battery and bandwidth cost if keepalive is too frequent.
 
-Không kéo lifetime vô hạn để che giấu connection chết. Timeout quá dài làm server giữ session và resource lâu hơn; timeout quá ngắn làm reconnect giả tăng. Cần đo trên các browser và thiết bị mục tiêu.
+Do not extend `lifetime` indefinitely to mask dead connections. Overly long timeouts force the server to hold sessions and resources longer; overly short timeouts increase spurious reconnects. Measure on target browsers and devices.
 
-## 9. Resume phiên RSocket sau khi transport bị gián đoạn
+## 9. Resuming an RSocket Session After Transport Interruption
 
-Khi transport bị mất, connection mới không tự động tiếp tục session cũ. Connection resumption chỉ hoạt động nếu:
+When the transport drops, a new connection does not automatically continue the previous session. Connection resumption only works if:
 
-1. Client và server đều hỗ trợ, bật và thương lượng resumption.
-2. Client có resume token/state cần thiết để nhận diện phiên.
-3. Server vẫn giữ session và replay buffer trong thời gian cho phép.
-4. Position được trao đổi cho phép phát lại phần frame còn thiếu.
-5. Client runtime có thể thực hiện resume trên transport mới.
+1. Both client and server support, enable, and negotiate resumption.
+2. The client has the resume token/state required to identify the session.
+3. The server still retains the session and replay buffer within the allowed window.
+4. Exchanged positions allow replaying the missing frames.
+5. The client runtime can execute resume over the new transport.
 
-Trình tự khái quát:
+High-level sequence:
 
 ```text
 Browser tab                         RSocket server
     |                                      |
-    | WebSocket bị mất do đổi mạng         |
+    | WebSocket drops due to network change|
     X                                      X
     |                                      |
-    | tạo WebSocket mới                    |
+    | open new WebSocket                   |
     |                                      |
     | RESUME (token + receive position) -->|
-    |                                      | tìm session và replay buffer
+    |                                      | locate session and replay buffer
     |<------------- RESUME_OK -------------|
     |                                      |
-    | replay frame còn thiếu                |
-    |<========== session tiếp tục =========>|
+    | replay missing frames                |
+    |<========== session continues =======>|
 ```
 
-Nếu resume thành công, runtime có thể khôi phục các stream đang hoạt động theo trạng thái giao thức. Nếu session đã hết hạn, replay buffer không còn đủ dữ liệu hoặc token không hợp lệ, resume bị từ chối và ứng dụng phải chuyển sang session mới.
+If resume succeeds, the runtime can restore active streams at the protocol state level. If the session expired, the replay buffer lacks enough data, or the token is invalid, resume is rejected and the application must start a new session.
 
-Không phải mọi phiên bản RSocket JavaScript hoặc browser client đều hỗ trợ resumption theo cùng cách. Hãy kiểm tra khả năng của thư viện cụ thể, cấu hình server và hành vi khi transport reconnect; đừng suy luận từ việc giao thức RSocket có định nghĩa RESUME rằng client library đang dùng đã triển khai đầy đủ.
+Not every RSocket JavaScript version or browser client supports resumption in the same way. Verify the capabilities of the specific library, server configuration, and transport-reconnect behavior; do not infer from the RSocket protocol defining `RESUME` that your client library implements it completely.
 
-## 10. Resume không thay thế khôi phục trạng thái ứng dụng
+## 10. Resume Does Not Replace Application State Recovery
 
-Ngay cả khi RSocket resume thành công, trạng thái giao diện và dữ liệu nghiệp vụ vẫn cần được quản lý ở tầng ứng dụng. Nếu resume thất bại hoặc người dùng reload tab, client có thể cần mở lại các subscription.
+Even when RSocket resume succeeds, UI state and business data still need management at the application layer. If resume fails or the user reloads the tab, the client may need to reopen subscriptions.
 
-Một mô hình hữu ích:
+A useful mental model:
 
 ```text
 Transport/session state
   - WebSocket connection
   - RSocket session / resume token
-  - stream state và frame positions
+  - stream state and frame positions
 
 Application state
   - subscription intent
@@ -240,9 +240,9 @@ Application state
   - current view/model state
 ```
 
-Transport state có thể biến mất khi page reload hoặc session hết hạn. Application state quan trọng cần được lưu riêng, ví dụ trong IndexedDB hoặc server-side session store. Khi tạo session mới, client dùng cursor để yêu cầu event tiếp theo sau vị trí đã xử lý.
+Transport state can vanish on page reload or session expiration. Important application state should be persisted separately, for instance in IndexedDB or a server-side session store. When starting a new session, the client uses the cursor to request subsequent events after the processed position.
 
-Ví dụ request subscription có cursor:
+Example subscription request with cursor:
 
 ```javascript
 const cursor = await loadLastProcessedCursor("device-42");
@@ -256,46 +256,46 @@ const subscription = await openRSocketStream({
 });
 ```
 
-Đây là pseudocode minh họa hợp đồng ứng dụng; API thực tế phụ thuộc RSocket JavaScript client và codec đang sử dụng. Server cần hỗ trợ truy vấn event theo cursor hoặc một cơ chế replay nghiệp vụ tương đương.
+This is pseudocode illustrating the application contract; actual APIs depend on the RSocket JavaScript client and codec in use. The server must support querying events by cursor or an equivalent business replay mechanism.
 
-Chỉ cập nhật cursor sau khi event đã được xử lý thành công ở phía client. Nếu lưu cursor trước khi cập nhật UI hoặc ghi dữ liệu local hoàn tất, crash có thể làm mất event chưa xử lý. Nếu lưu cursor sau xử lý, event có thể được phát lại khi crash ở giữa; consumer cần idempotent để xử lý trùng an toàn.
+Update the cursor only after an event has been processed successfully on the client. If you save the cursor before UI updates or local persistence finish, a crash can lose unprocessed events. If you save the cursor afterward, an event may be replayed on a mid-flight crash; consumers must be idempotent to handle duplicates safely.
 
-## 11. Reconnect với exponential backoff và jitter
+## 11. Reconnecting with Exponential Backoff and Jitter
 
-Khi resume không khả dụng hoặc bị từ chối, client tạo connection/session mới. Không reconnect liên tục theo vòng lặp tức thời; điều đó có thể gây bão kết nối khi server hoặc mạng đang gặp sự cố.
+When resume is unavailable or rejected, the client creates a new connection/session. Do not reconnect continuously in a tight loop; doing so can trigger connection storms when the server or network is struggling.
 
-Exponential backoff tăng dần thời gian chờ giữa các lần thử:
+Exponential backoff progressively increases wait time between attempts:
 
 \[
 delay_n = \min(maxDelay, baseDelay \times 2^n) + jitter
 \]
 
-Ví dụ cấu hình:
+Example schedule:
 
-| Lần thử | Delay cơ sở minh họa |
+| Attempt | Illustrative base delay |
 |---:|---:|
 | 1 | 500 ms |
 | 2 | 1 s |
 | 3 | 2 s |
 | 4 | 4 s |
-| 5+ | Tối đa 30 s |
+| 5+ | Up to 30 s |
 
-Jitter ngẫu nhiên giúp các client không đồng loạt reconnect cùng một thời điểm sau khi mạng hoặc server phục hồi.
+Random jitter prevents clients from reconnecting simultaneously once the network or server recovers.
 
-Một chiến lược reconnect nên:
+A reconnect strategy should:
 
-- Giới hạn delay tối đa và số lần thử liên tiếp nếu sản phẩm cần.
-- Reset backoff sau khi kết nối ổn định trong một khoảng thời gian, không chỉ sau handshake ngắn.
-- Hủy timer reconnect cũ khi connection mới đã thành công.
-- Dùng `online` như tín hiệu để thử sớm nhưng vẫn xác minh bằng handshake.
-- Khi tab hidden, cho phép timer bị throttle và không tạo vòng lặp bù dồn dập khi tab visible trở lại.
-- Phân biệt lỗi xác thực/authorization với lỗi mạng; không retry credential sai vô hạn.
+- Cap maximum delay and consecutive attempts if the product requires it.
+- Reset backoff only after the connection remains stable for a period, not immediately after a brief handshake.
+- Cancel old reconnect timers once a new connection succeeds.
+- Use `online` as a signal to try early while still verifying via handshake.
+- When the tab is hidden, allow timers to be throttled and avoid bursty catch-up loops when the tab becomes visible again.
+- Distinguish authentication/authorization errors from network errors; do not retry invalid credentials indefinitely.
 
-## 12. Quản lý subscription sau reconnect
+## 12. Managing Subscriptions After Reconnect
 
-Khi tạo RSocket session mới, các stream của session cũ không tự động tồn tại trong session mới. Ứng dụng cần biết subscription nào phải mở lại và với tham số nào.
+When creating a new RSocket session, streams from the old session do not automatically exist in the new session. The application must know which subscriptions to reopen and with which parameters.
 
-Lưu subscription intent thay vì lưu đối tượng subscription runtime:
+Store subscription intent rather than runtime subscription objects:
 
 ```javascript
 const subscriptions = new Map();
@@ -311,42 +311,42 @@ async function restoreSubscriptions() {
 }
 ```
 
-Đoạn code là pseudocode về state quản lý. Trong triển khai thực tế, cần tránh mở lại subscription trùng khi resume đã khôi phục stream cũ. Chỉ chạy `restoreSubscriptions()` khi tạo session mới hoặc sau khi xác định các stream cũ không còn tồn tại.
+This snippet is pseudocode for state management. In real implementations, avoid reopening duplicate subscriptions when resume already restored previous streams. Only run `restoreSubscriptions()` when creating a new session or after confirming old streams no longer exist.
 
-Với mỗi stream, lưu cursor hoặc sequence number do server cấp. Nếu stream có thể phát event trùng sau reconnect, client nên deduplicate theo event ID hoặc cursor và chỉ commit cursor sau khi xử lý xong.
+For each stream, store the server-issued cursor or sequence number. If a stream can emit duplicate events after reconnect, the client should deduplicate by event ID or cursor and commit the cursor only after processing finishes.
 
-## 13. Pending command khi tab bị đóng
+## 13. Pending Commands When a Tab Closes
 
-Nếu tab bị đóng khi command đang chờ, JavaScript có thể mất kết quả response. Server có thể đã thực hiện tác dụng phụ. Khi người dùng mở lại ứng dụng, client cần biết command nào chưa có kết quả.
+If a tab closes while a command is in flight, JavaScript may lose the response. The server may have already executed side effects. When the user reopens the application, the client needs to know which commands lack a confirmed outcome.
 
-Đối với command quan trọng:
+For critical commands:
 
-1. Tạo idempotency key một lần khi tạo command.
-2. Ghi command và key vào IndexedDB/outbox trước khi gửi.
-3. Gửi command qua RSocket.
-4. Khi nhận receipt, đánh dấu command hoàn tất và xóa/đóng outbox record theo chính sách.
-5. Khi khởi động lại, truy vấn trạng thái hoặc gửi lại cùng command và cùng key.
-6. Server deduplicate và trả kết quả đã lưu nếu command đã được xử lý.
+1. Generate an idempotency key once when creating the command.
+2. Persist the command and key to IndexedDB/outbox before sending.
+3. Send the command over RSocket.
+4. Upon receiving a receipt, mark the command completed and clear/close the outbox record per policy.
+5. On restart, query status or resend the same command with the same key.
+6. The server deduplicates and returns the stored outcome if the command was already processed.
 
-Không dựa vào việc tab đóng để kết luận command đã bị hủy. Đóng WebSocket không rollback transaction server. Nếu người dùng cần hủy một lệnh đã gửi, thiết kế một command cancel riêng với authorization và semantics nghiệp vụ rõ ràng.
+Do not rely on tab closure to assume a command was cancelled. Closing a WebSocket does not roll back server transactions. If a user needs to cancel a submitted command, design an explicit cancel command with clear authorization and business semantics.
 
-## 14. Nhiều tab và nhiều cửa sổ
+## 14. Multiple Tabs and Multiple Windows
 
-Một người dùng có thể mở cùng ứng dụng trong nhiều tab. Mỗi tab thường có JavaScript context và WebSocket riêng, trừ khi ứng dụng chủ động chia sẻ kết nối qua kiến trúc như SharedWorker hoặc một service trung gian được hỗ trợ.
+A user may open the same application in multiple tabs. Each tab usually has its own JavaScript context and WebSocket unless the application intentionally shares a connection via an architecture such as `SharedWorker` or a supported intermediary service.
 
-Hệ quả:
+Consequences:
 
-- Mỗi tab có thể tạo một RSocket session và subscription riêng.
-- Cùng một command có thể được gửi từ hai tab nếu UI không phối hợp.
-- Server phải deduplicate bằng idempotency key ở backend; không dựa vào bộ nhớ của một tab.
-- Có thể dùng `BroadcastChannel` hoặc cơ chế đồng bộ phù hợp để truyền trạng thái giữa các tab, nhưng đây không phải bảo đảm giao nhận bền vững.
-- Nếu dùng SharedWorker để chia sẻ WebSocket, cần kiểm tra browser support, lifecycle của worker và hành vi khi mọi tab đóng.
+- Each tab may create its own RSocket session and subscriptions.
+- The same command could be submitted from two tabs if the UI does not coordinate.
+- The server must deduplicate using idempotency keys on the backend; do not rely on a single tab's memory.
+- You can use `BroadcastChannel` or a suitable synchronization mechanism to propagate state across tabs, though this is not durable delivery.
+- If using `SharedWorker` to share a WebSocket, verify browser support, worker lifecycle, and behavior when all tabs close.
 
-Không giả định `localStorage` event hoặc `BroadcastChannel` là distributed lock an toàn cho nghiệp vụ. Quyết định duy nhất cho side effect phải được thực hiện ở server/datastore dùng chung.
+Do not assume `localStorage` events or `BroadcastChannel` act as a safe distributed lock for business operations. The authoritative decision for side effects must live in the shared server/datastore.
 
-## 15. Trạng thái kết nối nên được biểu diễn rõ ràng
+## 15. Connection State Should Be Represented Explicitly
 
-UI không nên chỉ có hai trạng thái `connected` và `disconnected`. Một state machine giúp tránh hiển thị dữ liệu cũ như dữ liệu realtime:
+The UI should not have only two states: `connected` and `disconnected`. A state machine prevents displaying stale data as live realtime data:
 
 ```text
 DISCONNECTED
@@ -369,23 +369,23 @@ CONNECTING
                                 +--> AUTH_REQUIRED / FAILED
 ```
 
-Các trạng thái gợi ý:
+Suggested states:
 
-| Trạng thái | Ý nghĩa UI |
+| State | UI meaning |
 |---|---|
-| `CONNECTING` | Đang thiết lập WebSocket/RSocket. |
-| `CONNECTED` | Transport/session hoạt động và stream cần thiết đã sẵn sàng. |
-| `RECONNECTING` | Connection bị mất, đang chờ lần thử tiếp theo. |
-| `RESUMING` | Đang thử tiếp tục session cũ nếu được hỗ trợ. |
-| `SYNCING` | Đã kết nối nhưng đang replay hoặc đồng bộ dữ liệu ứng dụng. |
-| `AUTH_REQUIRED` | Cần đăng nhập hoặc refresh credential trước khi kết nối. |
-| `FAILED` | Đã vượt chính sách retry hoặc gặp lỗi không thể tự phục hồi. |
+| `CONNECTING` | Establishing WebSocket/RSocket. |
+| `CONNECTED` | Transport/session is active and required streams are ready. |
+| `RECONNECTING` | Connection lost; waiting for next retry. |
+| `RESUMING` | Attempting to continue the previous session if supported. |
+| `SYNCING` | Connected, currently replaying or synchronizing application data. |
+| `AUTH_REQUIRED` | Login or credential refresh needed before connecting. |
+| `FAILED` | Retry policy exhausted or unrecoverable error encountered. |
 
-Đừng chuyển UI sang trạng thái realtime hoàn chỉnh ngay khi WebSocket open. Cần chờ RSocket SETUP, authentication và các subscription quan trọng hoàn tất; sau reconnect có thể còn bước đồng bộ cursor.
+Do not switch the UI to a fully realtime state as soon as the WebSocket opens. Wait for RSocket SETUP, authentication, and critical subscriptions to complete; after reconnect, there may also be a cursor-synchronization step.
 
-## 16. Mẫu điều phối lifecycle và reconnect ở browser
+## 16. Lifecycle and Reconnect Coordination Pattern in the Browser
 
-Ví dụ sau minh họa cách kết hợp các tín hiệu browser với một lớp quản lý RSocket. Các hàm `connectRSocket`, `tryResume`, `openNewSession`, `closeRSocket` và `restoreSubscriptions` là adapter của ứng dụng, không phải API chuẩn chung của mọi RSocket JavaScript client.
+The following example illustrates combining browser signals with an RSocket management layer. Functions like `connectRSocket`, `tryResume`, `openNewSession`, `closeRSocket`, and `restoreSubscriptions` are application adapters, not a standard API across all RSocket JavaScript clients.
 
 ```javascript
 let state = "DISCONNECTED";
@@ -451,143 +451,143 @@ document.addEventListener("visibilitychange", () => {
 
 window.addEventListener("pagehide", () => {
   saveLocalCheckpoint();
-  // Không phụ thuộc async close hoàn tất ở pagehide.
+  // Do not rely on async close completing during pagehide.
 });
 ```
 
-Trong triển khai thực tế, cần thêm xử lý `close`/`error` từ WebSocket hoặc RSocket client, hủy timer khi component unmount, chống reconnect đồng thời và kiểm tra connection generation để callback cũ không ghi đè state của connection mới. `tryResume(...)` chỉ dùng khi thư viện thực sự hỗ trợ resumption và có trạng thái phiên hợp lệ.
+In production code, add `close`/`error` handling from WebSocket or the RSocket client, cancel timers on component unmount, prevent concurrent reconnects, and check connection generation so stale callbacks cannot overwrite the state of a newer connection. Only use `tryResume(...)` when the library truly supports resumption and valid session state exists.
 
-## 17. Bảo mật khi reconnect
+## 17. Security During Reconnect
 
-Reconnect có thể tạo một handshake mới. Nếu token đã hết hạn, server có thể từ chối SETUP hoặc request đầu tiên. Client cần refresh credential theo flow an toàn rồi tạo connection mới.
+A reconnect may trigger a new handshake. If the token has expired, the server can reject SETUP or the first request. The client must refresh credentials via a secure flow and then create a new connection.
 
-Các nguyên tắc:
+Principles:
 
-- Chỉ dùng `wss://` trong production khi trang chạy qua HTTPS.
-- Không lưu password hoặc bearer token dài hạn trong localStorage chỉ để reconnect.
-- Nếu dùng access token, áp dụng thời hạn ngắn và refresh qua cơ chế bảo mật của ứng dụng.
-- Re-authenticate khi tạo session mới; không mặc định security context cũ còn hợp lệ.
-- Kiểm tra authorization lại khi mở subscription hoặc truy vấn dữ liệu sau reconnect.
-- Xác minh `Origin` ở WebSocket endpoint và áp dụng authentication độc lập; Origin không phải cơ chế xác thực user.
-- Không ghi resume token, access token hoặc authentication metadata vào log.
+- Use `wss://` exclusively in production when pages run over HTTPS.
+- Do not store passwords or long-lived bearer tokens in `localStorage` merely for reconnection.
+- If using access tokens, keep lifetimes short and refresh through the application's security flow.
+- Re-authenticate when creating a new session; do not assume the old security context remains valid.
+- Re-verify authorization when reopening subscriptions or querying data after reconnect.
+- Validate `Origin` at the WebSocket endpoint and enforce authentication independently; Origin is not user authentication.
+- Never write resume tokens, access tokens, or authentication metadata to logs.
 
-Resume token có thể cho phép tiếp tục một session đã xác thực, vì vậy cần xem nó như dữ liệu nhạy cảm. Nếu phải lưu qua page reload, cân nhắc threat model XSS, thời gian sống ngắn và ràng buộc token với danh tính/phiên. Không lưu token trong storage lâu dài nếu thư viện hoặc thiết kế server không yêu cầu.
+A resume token may allow continuing an authenticated session, so treat it as sensitive data. If it must persist across page reloads, evaluate the XSS threat model, keep lifetimes short, and bind the token to identity/session. Do not store tokens in persistent storage if the library or server design does not require it.
 
-## 18. Khả năng tương thích giữa browser
+## 18. Cross-Browser Compatibility
 
-Các browser hiện đại thường hỗ trợ WebSocket, nhưng lifecycle và hành vi background khác nhau theo browser, phiên bản và hệ điều hành. Không nên dựa vào một event lifecycle duy nhất để xác định chắc chắn trang sắp bị đóng.
+Modern browsers generally support WebSocket, but lifecycle and background behaviors vary by browser, version, and operating system. Do not rely on a single lifecycle event to determine with certainty that a page is about to close.
 
-| Khả năng | Cách sử dụng | Lưu ý tương thích |
+| Capability | Usage | Compatibility notes |
 |---|---|---|
-| WebSocket | Transport RSocket trong browser. | Kiểm tra endpoint, TLS, proxy và browser mục tiêu. |
-| `online` / `offline` | Gợi ý thay đổi trạng thái mạng. | Không chứng minh server RSocket reachable. |
-| Page Visibility API | Biết tab visible/hidden. | Được hỗ trợ rộng rãi nhưng thời điểm callback vẫn chịu scheduling. |
-| `pagehide` / `pageshow` | Theo dõi navigation và BFCache. | Không bảo đảm chạy khi browser/process bị kill. |
-| `beforeunload` | Cảnh báo người dùng trước khi rời trang. | Không dựa vào để hoàn tất async cleanup hoặc gửi dữ liệu. |
-| `navigator.connection` | Thông tin loại mạng/hiệu năng ước lượng. | Hỗ trợ hạn chế và không đồng nhất; chỉ dùng như hint. |
-| `freeze` / `resume` | Tín hiệu page lifecycle ở một số browser. | Không phổ quát; luôn có fallback qua visibility và connection health. |
-| SharedWorker / BroadcastChannel | Chia sẻ hoặc phối hợp giữa tab. | Hỗ trợ và lifecycle khác nhau; không thay thế backend coordination. |
+| WebSocket | RSocket transport in browsers. | Verify endpoint, TLS, proxies, and target browsers. |
+| `online` / `offline` | Hint of network status changes. | Does not prove the RSocket server is reachable. |
+| Page Visibility API | Detect visible/hidden tab state. | Widely supported, though callback timing remains subject to scheduling. |
+| `pagehide` / `pageshow` | Track navigation and BFCache. | Not guaranteed to run when browser/process is killed. |
+| `beforeunload` | Warn users before leaving the page. | Do not rely on it to complete async cleanup or send data. |
+| `navigator.connection` | Estimated network type/performance info. | Limited and inconsistent support; use only as a hint. |
+| `freeze` / `resume` | Page lifecycle signals in some browsers. | Not universal; always fall back to visibility and connection health. |
+| SharedWorker / BroadcastChannel | Share or coordinate across tabs. | Support and lifecycle vary; does not replace backend coordination. |
 
-Nên kiểm thử trên tổ hợp browser/OS thực tế của sản phẩm, đặc biệt Safari trên iOS, Chrome/Edge trên desktop và browser Android. Cần kiểm tra cả trường hợp tab nền lâu, khóa màn hình, chuyển mạng và quay lại sau khi browser bị suspend.
+Test on the product's real browser/OS combinations, especially Safari on iOS, Chrome/Edge on desktop, and Android browsers. Test prolonged background tabs, screen locks, network switching, and returning after browser suspension.
 
-## 19. Ma trận hành vi và cách phục hồi
+## 19. Behavior and Recovery Matrix
 
-| Sự kiện | Tác động có thể xảy ra | Phản ứng của ứng dụng |
+| Event | Possible impact | Application response |
 |---|---|---|
-| Chuyển Wi-Fi sang cellular | TCP/WebSocket cũ bị reset hoặc treo. | Phát hiện close/timeout, thử resume nếu hỗ trợ, nếu không tạo session mới. |
-| Mất sóng ngắn | Connection tạm thời không truyền dữ liệu. | Backoff có jitter, tránh reconnect vòng lặp. |
-| Tab chuyển hidden | Timer và UI work bị throttle. | Giảm công việc UI; giữ/đóng socket theo policy sản phẩm. |
-| Tab bị freeze | JavaScript và keepalive có thể dừng. | Khi resume, xác minh connection và đồng bộ lại. |
-| Mobile OS suspend browser | Socket có thể bị timeout hoặc process bị kill. | Không dựa vào cleanup; server timeout và client reconnect khi mở lại. |
-| Reload trang | JavaScript context và connection object cũ bị hủy. | Khởi tạo session mới hoặc resume nếu state/token được lưu và runtime hỗ trợ; phục hồi cursor. |
-| Đóng tab bình thường | Browser có thể đóng WebSocket và phát lifecycle event. | Cleanup best-effort; server vẫn cần timeout fallback. |
-| Browser crash / force kill | Không có callback cleanup đáng tin cậy. | Server phát hiện peer mất; client khôi phục state từ durable storage khi khởi động lại. |
-| Token hết hạn khi reconnect | SETUP/authentication bị từ chối. | Refresh credential rồi tạo connection mới; không retry token cũ vô hạn. |
+| Switch Wi-Fi to cellular | Old TCP/WebSocket resets or hangs. | Detect close/timeout, attempt resume if supported, otherwise open a new session. |
+| Brief signal loss | Connection temporarily stops transferring data. | Backoff with jitter, avoid tight reconnect loops. |
+| Tab moves to `hidden` | Timers and UI work get throttled. | Reduce UI work; keep/close socket per product policy. |
+| Tab is frozen | JavaScript and keepalive may stop. | On resume, verify connection and resynchronize. |
+| Mobile OS suspends browser | Socket may time out or process may be killed. | Do not rely on cleanup; server times out and client reconnects on reopen. |
+| Page reload | Old JavaScript context and connection object are destroyed. | Start a new session or resume if state/token is saved and supported; restore cursor. |
+| Normal tab close | Browser may close WebSocket and fire lifecycle events. | Best-effort cleanup; server still needs timeout fallback. |
+| Browser crash / force kill | No reliable cleanup callbacks run. | Server detects dead peer; client recovers state from durable storage on restart. |
+| Token expired during reconnect | SETUP/authentication is rejected. | Refresh credentials then open a new connection; do not retry old tokens forever. |
 
-## 20. Kiểm thử đổi mạng, background và đóng browser
+## 20. Testing Network Switching, Backgrounding, and Browser Closure
 
-Không chỉ kiểm thử bằng cách gọi `socket.dispose()` trong một unit test. Cần mô phỏng các sự kiện ở tầng browser, transport và server.
+Do not test only by calling `socket.dispose()` in a unit test. Simulate events across the browser, transport, and server layers.
 
-Các kịch bản nên có:
+Recommended scenarios:
 
-1. **Đổi mạng:** đang có request-stream, tắt interface Wi-Fi hoặc chuyển mạng; xác minh close/timeout, reconnect và resume/fallback.
-2. **Mất mạng rồi online:** phát `offline`, sau đó `online`; xác minh chỉ một reconnect được lên lịch và trạng thái chỉ thành connected sau handshake.
-3. **Tab nền:** chuyển sang tab khác trong thời gian dài; xác minh timer throttle không tạo reconnect storm và dữ liệu được đồng bộ khi visible.
-4. **Mobile sleep:** khóa màn hình, chờ hệ điều hành suspend, mở lại; xác minh connection được kiểm tra và subscription được khôi phục.
-5. **BFCache:** điều hướng đi rồi quay lại; xác minh `pageshow` với `persisted` và không tạo hai subscription trùng.
-6. **Đóng tab:** đóng tab bình thường; xác minh server cleanup sau close hoặc keepalive timeout.
-7. **Force kill/crash:** kết thúc browser process; xác minh server không phụ thuộc `beforeunload`.
-8. **Resume thành công:** kiểm tra runtime hỗ trợ resume, session server còn hiệu lực và frame chưa xác nhận được phục hồi.
-9. **Resume thất bại:** hết retention hoặc replay buffer không đủ; xác minh client mở session mới và khôi phục cursor ứng dụng.
-10. **Pending command:** ngắt kết nối sau khi gửi command nhưng trước response; khởi động lại và gửi cùng idempotency key, xác minh side effect chỉ xảy ra một lần.
-11. **Authentication expiry:** token hết hạn khi tab nền; xác minh refresh và authentication mới trước khi mở subscription.
-12. **Nhiều tab:** mở cùng ứng dụng trong hai tab; xác minh không giả định một connection dùng chung và server vẫn deduplicate command.
+1. **Network switch:** during an active request-stream, disable the Wi-Fi interface or switch networks; verify close/timeout, reconnect, and resume/fallback.
+2. **Offline then online:** trigger `offline`, then `online`; verify only one reconnect is scheduled and state becomes connected only after handshake.
+3. **Background tab:** switch to another tab for an extended period; verify timer throttling does not cause a reconnect storm and data syncs when visible.
+4. **Mobile sleep:** lock the screen, wait for OS suspension, unlock; verify connection health check and subscription recovery.
+5. **BFCache:** navigate away and back; verify `pageshow` with `persisted` does not create duplicate subscriptions.
+6. **Tab close:** close the tab normally; verify server cleanup after close or keepalive timeout.
+7. **Force kill/crash:** terminate the browser process; verify the server does not depend on `beforeunload`.
+8. **Resume success:** verify runtime supports resume, server session is still valid, and unacknowledged frames recover.
+9. **Resume failure:** retention expired or replay buffer insufficient; verify the client opens a new session and recovers the application cursor.
+10. **Pending command:** disconnect after sending a command but before the response; restart and resend with the same idempotency key, verifying side effects occur once.
+11. **Authentication expiry:** token expires while tab is in background; verify refresh and re-authentication before reopening subscriptions.
+12. **Multiple tabs:** open the app in two tabs; verify nothing assumes a single shared connection and the server still deduplicates commands.
 
-Khi kiểm thử, ghi lại thời điểm lifecycle event, WebSocket close code, RSocket error, số lần reconnect, resume result, session ID/correlation ID, thời gian đồng bộ và số event được replay. Không log credentials hoặc resume token.
+During testing, record lifecycle event timestamps, WebSocket close codes, RSocket errors, reconnect counts, resume outcomes, session ID/correlation ID, sync duration, and replayed event counts. Never log credentials or resume tokens.
 
-## 21. Quan sát và chẩn đoán production
+## 21. Production Observability and Diagnostics
 
-Các metric nên có:
+Recommended metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `rsocket.browser.connect.success` | Số lần browser thiết lập session thành công. |
-| `rsocket.browser.connect.failure` | Số lần handshake hoặc SETUP thất bại. |
-| `rsocket.browser.disconnect` | Số lần connection bị đóng/mất. |
-| `rsocket.browser.reconnect.attempt` | Số lần thử reconnect. |
-| `rsocket.browser.resume.success` | Số lần resume thành công. |
-| `rsocket.browser.resume.rejected` | Số lần resume bị từ chối. |
-| `rsocket.browser.sync.duration` | Thời gian đồng bộ cursor/subscription sau reconnect. |
-| `rsocket.browser.pending.commands` | Số command chưa có kết quả cuối cùng. |
+| `rsocket.browser.connect.success` | Number of successful browser session establishments. |
+| `rsocket.browser.connect.failure` | Number of handshake or SETUP failures. |
+| `rsocket.browser.disconnect` | Number of connection closures/drops. |
+| `rsocket.browser.reconnect.attempt` | Number of reconnect attempts. |
+| `rsocket.browser.resume.success` | Number of successful resumes. |
+| `rsocket.browser.resume.rejected` | Number of rejected resumes. |
+| `rsocket.browser.sync.duration` | Time to synchronize cursors/subscriptions after reconnect. |
+| `rsocket.browser.pending.commands` | Number of commands without a final outcome. |
 
-Phân đoạn metric theo browser family/version, OS, transport endpoint và loại mạng nếu dữ liệu đó được phép thu thập. Tránh đưa IP đầy đủ hoặc dữ liệu định danh cá nhân vào metric label có cardinality cao.
+Segment metrics by browser family/version, OS, transport endpoint, and network type where data collection is permitted. Avoid placing full IP addresses or personally identifiable data into high-cardinality metric labels.
 
-Khi điều tra một kết nối chập chờn, phân biệt:
+When investigating a flaky connection, distinguish:
 
-- WebSocket handshake không thành công.
-- WebSocket đã mở nhưng RSocket SETUP/authentication thất bại.
-- RSocket session bị timeout do keepalive.
-- Resume bị từ chối vì token/session/position/buffer.
-- Resume thành công nhưng application cursor/subscription phục hồi sai.
-- Server đã xử lý command nhưng client mất response.
+- WebSocket handshake failed.
+- WebSocket opened, but RSocket SETUP/authentication failed.
+- RSocket session timed out due to keepalive.
+- Resume was rejected due to token/session/position/buffer.
+- Resume succeeded, but application cursor/subscription recovery failed.
+- Server processed a command, but the client lost the response.
 
-Mỗi trường hợp có hướng xử lý khác nhau; một thông báo chung “network error” không đủ để chẩn đoán.
+Each case has a different root cause and remedy; a generic "network error" message is insufficient for diagnostics.
 
-## 22. Những lỗi thường gặp
+## 22. Common Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Coi `navigator.onLine` là server reachable | UI báo connected dù endpoint không truy cập được. | Chỉ đánh dấu connected sau WebSocket và RSocket SETUP thành công. |
-| Giữ heartbeat quá ngắn | Tab nền bị throttle làm server timeout và reconnect liên tục. | Chọn interval/lifetime theo browser và hạ tầng thực tế. |
-| Nghĩ WebSocket tự chuyển sang mạng mới | Connection TCP cũ có thể đã hỏng. | Reconnect transport; resume chỉ khi runtime và server hỗ trợ. |
-| Dựa vào `beforeunload` để gửi close/command | Async cleanup có thể không chạy xong hoặc không chạy. | Cleanup chủ động khi UI còn hoạt động; server timeout làm fallback. |
-| Nghĩ tab hidden luôn bị đóng socket | Có thể tạo reconnect không cần thiết khi người dùng đổi tab. | Dùng visibility để điều chỉnh công việc và kiểm tra health. |
-| Nghĩ tab nền luôn giữ socket sống | Browser/OS có thể suspend trang. | Thiết kế reconnect và app-level resync. |
-| Coi resume là khôi phục toàn bộ UI state | Resume giao thức không thay thế cursor và state nghiệp vụ. | Lưu subscription intent, cursor và pending command riêng. |
-| Mở lại mọi subscription sau resume thành công | Tạo stream trùng và nhận event hai lần. | Chỉ restore khi session mới hoặc stream cũ không còn. |
-| Retry command với key mới | Tác dụng phụ có thể lặp. | Lưu và dùng lại idempotency key của logical command. |
-| Dùng `sendBeacon` để đóng RSocket | Beacon là HTTP, không phải WebSocket/RSocket frame. | Dùng lifecycle cleanup best-effort và server timeout. |
-| Giả định mọi browser hỗ trợ `navigator.connection` hoặc freeze event | Code có thể không chạy trên browser mục tiêu. | Feature detect và có fallback. |
-| Cho rằng `pagehide` luôn chạy | Browser crash/force kill có thể không phát callback. | Server phải tự phát hiện connection chết. |
+| Treating `navigator.onLine` as server reachability | UI reports connected even when endpoint is unreachable. | Mark connected only after WebSocket and RSocket SETUP succeed. |
+| Keeping heartbeat too short | Background tab throttling triggers server timeouts and constant reconnects. | Choose interval/lifetime suited to real browsers and infrastructure. |
+| Assuming WebSocket migrates automatically to a new network | Old TCP connection may already be broken. | Reconnect transport; resume only if runtime and server support it. |
+| Relying on `beforeunload` to send close/commands | Async cleanup may not finish or may not run. | Clean up proactively while UI is active; use server timeout as fallback. |
+| Assuming hidden tabs always close sockets | May cause unnecessary reconnects when users switch tabs. | Use visibility to throttle UI work and check health. |
+| Assuming background tabs always keep sockets alive | Browser/OS may suspend the page. | Design reconnect and app-level resync. |
+| Treating resume as full UI state recovery | Protocol resume does not replace cursors and business state. | Persist subscription intent, cursors, and pending commands separately. |
+| Reopening all subscriptions after a successful resume | Creates duplicate streams and receives events twice. | Restore only on a new session or when old streams are gone. |
+| Retrying commands with a new key | Side effects may repeat. | Persist and reuse the logical command's idempotency key. |
+| Using `sendBeacon` to close RSocket | Beacon is HTTP, not a WebSocket/RSocket frame. | Use best-effort lifecycle cleanup and server timeouts. |
+| Assuming every browser supports `navigator.connection` or `freeze` | Code may fail on target browsers. | Feature-detect and provide fallbacks. |
+| Assuming `pagehide` always runs | Browser crash/force kill may skip callbacks. | Server must detect dead connections on its own. |
 
-## 23. Checklist thiết kế ứng dụng RSocket trên browser
+## 23. Browser RSocket Application Design Checklist
 
-Trước khi triển khai production, hãy xác định:
+Before deploying to production, confirm:
 
-- Browser client dùng WebSocket transport và endpoint `wss://` phù hợp.
-- `online`/`offline` chỉ là hint; trạng thái kết nối dựa trên handshake/health thật.
-- Visibility và page lifecycle chỉ điều chỉnh công việc, không được coi là bảo đảm cleanup.
-- Keepalive/lifetime phù hợp với timer throttling, mobile sleep và timeout proxy.
-- Reconnect có exponential backoff, jitter và chống nhiều vòng reconnect đồng thời.
-- Resume chỉ được dùng khi client library và server hỗ trợ, session còn hiệu lực.
-- Có fallback tạo session mới và phục hồi subscription/cursor ở tầng ứng dụng.
-- Pending command được lưu bền vững nếu cần sống qua reload/đóng browser.
-- Command có tác dụng phụ dùng idempotency key ổn định qua retry.
-- Authentication được làm mới khi reconnect; resume token và credentials được bảo vệ.
-- Nhiều tab không dựa vào local state để đảm bảo uniqueness nghiệp vụ.
-- Có kiểm thử trên browser/OS mục tiêu với đổi mạng, tab nền, mobile suspend và force kill.
-- Có metric riêng cho WebSocket, SETUP, resume và application resync.
+- Browser client uses the WebSocket transport and an appropriate `wss://` endpoint.
+- `online`/`offline` are hints only; connection status relies on real handshake/health.
+- Visibility and page lifecycle only throttle work and are not treated as guaranteed cleanup.
+- Keepalive/lifetime fit timer throttling, mobile sleep, and proxy timeouts.
+- Reconnect uses exponential backoff, jitter, and prevents concurrent reconnect loops.
+- Resume is used only when both client library and server support it and the session remains valid.
+- Fallback creates a new session and restores subscriptions/cursors at the application layer.
+- Pending commands are durably stored if they must survive browser reload/closure.
+- Commands with side effects use stable idempotency keys across retries.
+- Authentication is refreshed on reconnect; resume tokens and credentials are protected.
+- Multiple tabs do not rely on local state to guarantee business uniqueness.
+- Tested on target browsers/OSes with network switching, background tabs, mobile suspend, and force kill.
+- Separate metrics track WebSocket, SETUP, resume, and application resync.
 
-## Kết luận
+## Conclusion
 
-Đổi mạng có thể làm mất WebSocket/TCP hiện tại; tab nền có thể bị throttle hoặc freeze; mobile OS và việc đóng browser có thể kết thúc trang mà không cho JavaScript đủ thời gian cleanup. `online`, `beforeunload` và các lifecycle event chỉ là tín hiệu best-effort, không phải bảo đảm kết nối hoặc gửi dữ liệu thành công. Ứng dụng RSocket trên browser cần keepalive hợp lý, reconnect có backoff/jitter, thử resume khi runtime/server hỗ trợ, và luôn có phương án tạo session mới. Cursor, subscription intent và pending command phải được quản lý ở tầng ứng dụng; idempotency key bảo vệ side effect khi retry. Kiểm thử trên browser và thiết bị thật là cách xác nhận hành vi phù hợp với môi trường triển khai.
+Network switching can break the current WebSocket/TCP connection; background tabs can be throttled or frozen; mobile OSes and browser closures can terminate a page without giving JavaScript enough time for cleanup. `online`, `beforeunload`, and lifecycle events are best-effort signals, not guarantees of connectivity or successful delivery. RSocket browser applications need sensible keepalive values, reconnect with backoff/jitter, resume when supported by runtime and server, and always a fallback to open a new session. Cursors, subscription intent, and pending commands must be managed at the application layer; idempotency keys protect side effects on retry. Testing on real browsers and devices is the way to verify behavior matches the deployment environment.

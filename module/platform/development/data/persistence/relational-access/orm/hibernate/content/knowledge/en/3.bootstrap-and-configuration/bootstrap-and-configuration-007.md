@@ -1,14 +1,14 @@
-# Kết nối qua DataSource và bộ kết nối dùng chung
+# Connecting via DataSource and Connection Pools
 
-Khi ứng dụng Java dùng Hibernate/JPA để lưu dữ liệu vào cơ sở dữ liệu quan hệ, cấu hình kết nối là một phần quan trọng của bước **khởi tạo và cấu hình**. Một hệ thống phục vụ nhiều yêu cầu đồng thời thường không nên tạo một kết nối TCP/JDBC hoàn toàn mới cho mọi truy vấn. Cách phổ biến là cấu hình `DataSource` và **connection pool** (bộ kết nối dùng chung) để các thao tác mượn rồi trả lại kết nối.
+When a Java application uses Hibernate/JPA to persist data into a relational database, connection setup is a critical part of **bootstrap and configuration**. A system serving concurrent requests should normally not establish a brand-new TCP/JDBC connection for every query. The standard approach is configuring a `DataSource` and a **connection pool** so operations borrow and return connections.
 
-Bài này giải thích `DataSource` là gì, pool hoạt động như thế nào, cách tích hợp với Hibernate, Spring Boot hoặc application server, cách chọn thông số và những vấn đề transaction, tài nguyên, hiệu năng thường gặp.
+This lesson explains what a `DataSource` is, how connection pools work, how to integrate them with Hibernate, Spring Boot, or an application server, how to choose pool settings, and common transaction, resource, and performance issues.
 
-## 1. Từ JDBC Connection đến DataSource
+## 1. From JDBC Connection to DataSource
 
-### 1.1. Kết nối JDBC có chi phí
+### 1.1. JDBC Connections Have Overhead
 
-Với JDBC trực tiếp, ứng dụng có thể mở một kết nối mới như sau:
+With raw JDBC, an application can open a new connection like this:
 
 ~~~java
 try (Connection connection = DriverManager.getConnection(
@@ -29,39 +29,39 @@ try (Connection connection = DriverManager.getConnection(
 }
 ~~~
 
-`DriverManager.getConnection(...)` thường yêu cầu thiết lập kết nối mới qua driver: mở kết nối mạng, xác thực với database và thiết lập session phía server. Khi lặp lại nhiều lần, chi phí này có thể đáng kể. Database cũng phải quản lý tài nguyên cho từng kết nối đang mở.
+`DriverManager.getConnection(...)` typically requires establishing a new connection through the driver: opening a network socket, authenticating with the database, and initializing server-side session state. Repeated frequently, this cost becomes significant. The database must also manage resources for every open connection.
 
-Đoạn ví dụ phù hợp với một chương trình rất nhỏ, nhưng với ứng dụng có nhiều request, thường cần **tái sử dụng kết nối vật lý**.
+This snippet fits a tiny CLI program, whereas applications handling many requests normally need **physical connection reuse**.
 
-### 1.2. DataSource là giao diện lấy kết nối
+### 1.2. DataSource Is the Connection-Provider Interface
 
-`javax.sql.DataSource` là giao diện chuẩn trong Java, cung cấp phương thức:
+`javax.sql.DataSource` is the standard Java interface providing:
 
 ~~~java
 Connection connection = dataSource.getConnection();
 ~~~
 
-**DataSource không đồng nghĩa với pool.** Một implementation của `DataSource` có thể tạo kết nối mới mỗi lần, hoặc có thể quản lý pool để tái sử dụng connection. Cơ chế tùy vào thư viện/container đứng sau nó.
+**`DataSource` is not synonymous with a pool.** A `DataSource` implementation can open a new connection on each call or manage a pool to reuse connections. Behavior depends on the underlying library or container.
 
-| Thành phần | Nhiệm vụ | Ví dụ |
+| Component | Responsibility | Example |
 | --- | --- | --- |
-| `DriverManager` | Lấy kết nối JDBC theo URL và thông tin đăng nhập | `DriverManager.getConnection(...)` |
-| `DataSource` | Giao diện cung cấp `Connection` | `javax.sql.DataSource` |
-| JDBC driver | Giao tiếp với từng loại database | PostgreSQL JDBC Driver, MySQL Connector/J |
-| Connection pool | Giữ và phân phối connection có thể tái sử dụng | HikariCP hoặc pool do application server quản lý |
-| Hibernate | Dùng JDBC connection để thực thi SQL do ORM sinh ra hoặc native SQL | Hibernate `SessionFactory` và `Session` |
+| `DriverManager` | Acquires a JDBC connection from URL and credentials | `DriverManager.getConnection(...)` |
+| `DataSource` | Interface supplying `Connection` instances | `javax.sql.DataSource` |
+| JDBC driver | Communicates with a specific database engine | PostgreSQL JDBC Driver, MySQL Connector/J |
+| Connection pool | Retains and distributes reusable connections | HikariCP or application-server managed pool |
+| Hibernate | Uses JDBC connections to execute ORM-generated or native SQL | Hibernate `SessionFactory` and `Session` |
 
-Lưu ý: JDBC `Connection` là phiên làm việc với database; Hibernate `Session` hoặc JPA `EntityManager` là ngữ cảnh ORM quản lý trạng thái entity. Hai đối tượng này có nhiệm vụ và vòng đời khác nhau.
+Note: a JDBC `Connection` is the database communication session; a Hibernate `Session` or JPA `EntityManager` is the ORM context managing entity state. These two objects have distinct responsibilities and lifecycles.
 
-## 2. Connection pool hoạt động như thế nào?
+## 2. How Does a Connection Pool Work?
 
-Khi ứng dụng khởi tạo pool, pool tạo hoặc chuẩn bị connection theo cấu hình. Khi có yêu cầu:
+When the application initializes a pool, the pool creates or prepares connections according to configuration. When work arrives:
 
-1. Service hoặc Hibernate yêu cầu `Connection` từ `DataSource`.
-2. Pool cho mượn connection đang rảnh. Nếu chưa đủ, pool có thể tạo thêm connection đến giới hạn được cấu hình.
-3. Hibernate hoặc code JDBC gửi SQL, đọc kết quả và hoàn tất transaction.
-4. Khi kết thúc, gọi `connection.close()` trên connection do pool cấp thường là **trả connection về pool**.
-5. Pool kiểm tra, tái sử dụng hoặc loại bỏ các connection không còn dùng được theo chính sách của nó.
+1. A service or Hibernate requests a `Connection` from `DataSource`.
+2. The pool lends an idle connection. If none are idle, it may open a new connection up to its configured maximum.
+3. Hibernate or JDBC code sends SQL, reads results, and completes the transaction.
+4. When done, calling `connection.close()` on a pooled connection typically **returns the connection to the pool**.
+5. The pool validates, reuses, or evicts unusable connections according to its policies.
 
 ~~~mermaid
 flowchart LR
@@ -77,26 +77,26 @@ flowchart LR
     C3 --> DB
 ~~~
 
-Giả sử pool cho phép tối đa 10 connection và 100 request đến cùng lúc: không có nghĩa database mở 100 connection. Những tác vụ chưa mượn được connection sẽ chờ đến khi có connection rảnh hoặc hết thời gian chờ.
+Suppose a pool allows at most 10 connections and 100 requests arrive concurrently: this does not open 100 connections on the database. Tasks that cannot borrow a connection immediately wait until one is returned or the wait timeout expires.
 
-### 2.1. Kết nối logic và kết nối vật lý
+### 2.1. Logical Connections vs. Physical Connections
 
-Với HikariCP, `dataSource.getConnection()` thường trả về một wrapper/proxy đại diện cho connection vật lý. Vì thế:
+With HikariCP, `dataSource.getConnection()` returns a wrapper/proxy representing a physical connection. Because of this:
 
-- `close()` trên connection được mượn thường trả connection về pool, thay vì ngắt socket vật lý ngay.
-- Không nên giữ connection được mượn trong biến toàn cục để sử dụng qua nhiều request.
-- Không chia sẻ cùng một `Connection` cho nhiều thread đồng thời; connection mang trạng thái transaction và driver thường không bảo đảm cách dùng đó an toàn.
-- DataSource của một pool được thiết kế cho nhiều thread cùng yêu cầu connection; nên khởi tạo một lần ở cấp ứng dụng, thay vì một lần cho mỗi request.
+- Calling `close()` on a borrowed connection normally returns it to the pool instead of closing the underlying TCP socket immediately.
+- Never store a borrowed connection in a global variable to reuse across multiple requests.
+- Never share the same `Connection` concurrently across threads; connections carry transaction state and drivers typically do not guarantee concurrent thread safety.
+- A pooled `DataSource` is designed for multiple threads requesting connections; initialize it once at the application level rather than once per request.
 
-### 2.2. Pool cải thiện điều gì?
+### 2.2. What Does a Pool Improve?
 
-Pool chủ yếu giúp giảm chi phí tạo/hủy kết nối và giới hạn số kết nối đồng thời tới database. Pool **không tự tối ưu SQL**: câu `SELECT` thiếu index vẫn chậm, transaction giữ lock lâu vẫn gây chặn, và pool quá lớn có thể làm database quá tải.
+A pool primarily reduces connection creation/teardown overhead and caps concurrent database connections. A pool **does not optimize SQL by itself**: a `SELECT` missing an index remains slow, a transaction holding locks still blocks others, and an oversized pool can overload the database.
 
-## 3. Tạo DataSource với HikariCP trong Java thuần
+## 3. Creating a DataSource with HikariCP in Plain Java
 
-`HikariCP` là implementation pool phổ biến. Với PostgreSQL, runtime cần thư viện HikariCP và PostgreSQL JDBC driver. Trong dự án Spring Boot Data JPA, HikariCP thường đã được đưa vào qua dependency và do Spring tự cấu hình.
+`HikariCP` is a widely used pool implementation. With PostgreSQL, the runtime classpath needs HikariCP and the PostgreSQL JDBC driver. In Spring Boot Data JPA projects, HikariCP is normally brought in via dependencies and auto-configured by Spring.
 
-### 3.1. Cấu hình HikariDataSource
+### 3.1. Configuring HikariDataSource
 
 ~~~java
 import com.zaxxer.hikari.HikariConfig;
@@ -132,17 +132,17 @@ public final class DataSourceFactory {
 }
 ~~~
 
-Ví dụ các biến môi trường cho môi trường phát triển:
+Example environment variables for a development environment:
 
 ~~~text
 APP_DB_URL=jdbc:postgresql://localhost:5432/shop
 APP_DB_USERNAME=shop_app
-APP_DB_PASSWORD=<mat-khau-duoc-quan-ly-an-toan>
+APP_DB_PASSWORD=<securely-managed-password>
 ~~~
 
-Đây là cấu hình minh họa. Trong thực tế, credentials nên được cấp qua cơ chế quản lý secret của môi trường triển khai, không ghi mật khẩu thật vào mã nguồn hoặc log. Với database ngoài mạng tin cậy, cấu hình TLS theo yêu cầu hạ tầng và JDBC driver.
+This is an illustrative configuration. In production, supply credentials through the deployment platform's secret manager, never writing real passwords in source code or logs. For databases outside a trusted network, configure TLS according to infrastructure and JDBC driver requirements.
 
-### 3.2. Mượn và trả connection đúng cách
+### 3.2. Borrowing and Returning Connections Properly
 
 ~~~java
 import javax.sql.DataSource;
@@ -173,28 +173,28 @@ public final class ProductReader {
 }
 ~~~
 
-`try-with-resources` bảo đảm `ResultSet`, `PreparedStatement` và `Connection` được đóng khi bình thường lẫn khi có exception. Nếu `DataSource` dùng pool, việc đóng `Connection` thường đưa nó về pool để có thể cấp lại.
+`try-with-resources` guarantees that `ResultSet`, `PreparedStatement`, and `Connection` are closed both on normal completion and when exceptions occur. When `DataSource` is pooled, closing `Connection` returns it to the pool for reuse.
 
-**Không tạo `new HikariDataSource(...)` trong mỗi phương thức xử lý request.** Các lớp truy cập dữ liệu nên nhận cùng DataSource qua constructor hoặc dependency injection. Nếu ứng dụng kết nối nhiều database độc lập, có thể cần nhiều DataSource, mỗi cái gắn với pool riêng.
+**Never call `new HikariDataSource(...)` inside each request-handling method.** Data-access classes should receive the same `DataSource` via constructor or dependency injection. If an application connects to multiple independent databases, multiple `DataSource` instances may be needed, each backed by its own pool.
 
-### 3.3. Vòng đời pool
+### 3.3. Pool Lifecycle
 
-Mở pool khi ứng dụng khởi động và đóng khi ứng dụng dừng, sau khi những thành phần cần connection đã dừng. Ví dụ chương trình chạy ngắn:
+Open the pool at application startup and close it at application shutdown, after components using connections have stopped. Short-lived program example:
 
 ~~~java
 public static void main(String[] args) throws Exception {
     try (HikariDataSource dataSource = DataSourceFactory.create()) {
         ProductReader reader = new ProductReader(dataSource);
         System.out.println(reader.findName(42L));
-    } // Pool được đóng khi công việc hoàn tất.
+    } // Pool is closed when work completes.
 }
 ~~~
 
-Trong web application hoặc service dài hạn, hãy để Spring hoặc application container quản lý vòng đời pool. Đóng pool trong khi vẫn còn request hoạt động sẽ khiến các thao tác cần connection thất bại.
+In web applications or long-running services, let Spring or the application container manage the pool lifecycle. Closing the pool while requests are still active causes connection-dependent operations to fail.
 
-## 4. Cho Hibernate sử dụng DataSource chung
+## 4. Configuring Hibernate to Share a DataSource
 
-Hibernate có thể lấy connection từ `DataSource` đã tạo thay vì tự tạo connection dựa trên URL, user và password. Khi dùng Hibernate ORM trực tiếp, có thể truyền DataSource vào cấu hình lúc dựng `SessionFactory`:
+Hibernate can obtain connections from an existing `DataSource` instead of creating connections directly from URL, user, and password settings. When using Hibernate ORM directly, pass the `DataSource` into configuration when building `SessionFactory`:
 
 ~~~java
 import com.zaxxer.hikari.HikariDataSource;
@@ -216,9 +216,9 @@ SessionFactory sessionFactory = new MetadataSources(registry)
     .buildSessionFactory();
 ~~~
 
-`Product.class` là entity Hibernate/JPA do dự án định nghĩa, chẳng hạn lớp gắn `@Entity`. Ví dụ trình bày bước khởi tạo: ứng dụng thực tế phải quản lý xử lý lỗi khi tạo factory, đóng `SessionFactory` và pool vào lúc shutdown. Nếu khởi tạo SessionFactory thất bại, phải giải phóng registry/pool đã tạo thành công trước đó.
+`Product.class` is a Hibernate/JPA entity defined by the project, such as a class annotated with `@Entity`. This snippet shows the initialization steps; real applications must handle errors during factory creation and close `SessionFactory` and the pool at shutdown. If `SessionFactory` creation fails, any registry or pool created earlier must be released.
 
-Khi đã cấu hình xong:
+Once configured:
 
 ~~~java
 try (var session = sessionFactory.openSession()) {
@@ -238,23 +238,23 @@ try (var session = sessionFactory.openSession()) {
 }
 ~~~
 
-Vòng đời của các thành phần:
+Component lifecycles:
 
-| Đối tượng | Thời gian tồn tại thường gặp | Cách dùng |
+| Object | Typical Lifespan | Usage |
 | --- | --- | --- |
-| `DataSource` dạng pool | Cả vòng đời ứng dụng | Dùng chung, cung cấp connection cho nhiều luồng |
-| `SessionFactory` / `EntityManagerFactory` | Cả vòng đời ứng dụng | Được thiết kế để chia sẻ và mở session/entity manager |
-| `Session` / `EntityManager` | Theo đơn vị công việc/transaction | Không chia sẻ giữa nhiều thread đồng thời |
-| JDBC `Connection` được mượn | Theo nhu cầu truy vấn/transaction | Dùng trong phạm vi phù hợp rồi trả pool |
-| `PreparedStatement` / `ResultSet` | Theo thao tác SQL | Đóng ngay sau khi dùng |
+| Pooled `DataSource` | Entire application lifetime | Shared across threads, supplies connections |
+| `SessionFactory` / `EntityManagerFactory` | Entire application lifetime | Designed for sharing and opening sessions/entity managers |
+| `Session` / `EntityManager` | Single unit of work / transaction | Do not share concurrently across threads |
+| Borrowed JDBC `Connection` | Query / transaction scope | Used within appropriate bounds and returned to pool |
+| `PreparedStatement` / `ResultSet` | Single SQL operation | Closed immediately after use |
 
-Hibernate có thể mượn connection trễ hơn thời điểm `openSession()` và trả nó tùy chiến lược connection handling, loại transaction và cấu hình. **Một Session không nhất thiết giữ một connection vật lý suốt vòng đời**. Dù vậy, transaction kéo dài hoặc kết quả đang đọc có thể làm connection bị giữ lâu.
+Hibernate may borrow a connection lazily after `openSession()` and release it depending on connection handling strategy, transaction type, and configuration. **A `Session` does not necessarily hold a physical connection for its entire lifetime.** Still, long-running transactions or open result sets can keep connections checked out longer.
 
-Không nên cấu hình nhiều cách lấy connection có xung đột, chẳng hạn vừa đưa `hibernate.connection.datasource` vừa đặt connection provider custom không tương thích. Cần xác định thành phần nào thực sự sở hữu pool.
+Avoid conflicting connection settings, such as supplying `hibernate.connection.datasource` while also setting an incompatible custom connection provider. Clearly determine which component owns the pool.
 
 ## 5. Spring Boot + Spring Data JPA
 
-Trong ứng dụng Spring Boot dùng Hibernate làm JPA provider, đường đi thường là:
+In a Spring Boot application using Hibernate as the JPA provider, the typical path is:
 
 ~~~text
 Controller / Service
@@ -274,7 +274,7 @@ Spring-managed DataSource
        Database
 ~~~
 
-Các dependency Gradle điển hình:
+Typical Gradle dependencies:
 
 ~~~groovy
 dependencies {
@@ -283,7 +283,7 @@ dependencies {
 }
 ~~~
 
-Với hệ thống dependency management phù hợp, Spring Boot quản lý phiên bản phụ thuộc. File `application.yml` minh họa:
+With proper dependency management, Spring Boot manages dependency versions. Illustrative `application.yml`:
 
 ~~~yaml
 spring:
@@ -303,14 +303,14 @@ spring:
       ddl-auto: validate
 ~~~
 
-- `spring.datasource.*` cung cấp cấu hình kết nối.
-- `spring.datasource.hikari.*` cấu hình HikariCP khi Spring Boot dùng HikariCP.
-- `open-in-view: false` tránh giữ persistence context trong suốt quá trình render web response; các truy cập lazy phải được giải quyết qua transaction/fetch plan phù hợp ở service.
-- `ddl-auto: validate` yêu cầu schema đã tồn tại và phù hợp entity. Nó không tạo bảng. Nếu schema chưa được migration hoặc không khớp, ứng dụng có thể không khởi động.
+- `spring.datasource.*` provides connection details.
+- `spring.datasource.hikari.*` configures HikariCP when Spring Boot uses HikariCP.
+- `open-in-view: false` prevents keeping the persistence context open throughout web response rendering; lazy associations must be resolved via appropriate transactions/fetch plans in services.
+- `ddl-auto: validate` requires the schema to already exist and match entities. It does not create tables. If migrations have not run or mismatches exist, startup may fail.
 
-Với cấu hình tự động của Spring Boot, thông thường không cần tự viết thêm một bean `HikariDataSource`. Nếu phải tự cấu hình DataSource bean, cần hiểu cách auto-configuration chọn bean để không vô tình tạo hai pool.
+With Spring Boot auto-configuration, you normally do not define a separate `HikariDataSource` bean manually. If you must define a custom `DataSource` bean, understand how auto-configuration selects beans so you do not accidentally create two pools.
 
-Ví dụ service:
+Service example:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -328,20 +328,20 @@ public class ProductService {
     public void rename(long id, String newName) {
         Product product = productRepository.findById(id)
             .orElseThrow(() -> new IllegalArgumentException(
-                "Không tìm thấy sản phẩm"));
+                "Product not found"));
 
         product.setName(newName);
     }
 }
 ~~~
 
-`ProductRepository` là repository cho entity `Product`. Hibernate sẽ đồng bộ thay đổi theo transaction do Spring quản lý. Service không cần gọi `dataSource.getConnection()` hoặc `commit()` thủ công.
+`ProductRepository` is the repository for `Product`. Hibernate synchronizes changes within the Spring-managed transaction. The service never manually calls `dataSource.getConnection()` or `commit()`.
 
-## 6. DataSource do application server quản lý và JNDI
+## 6. Application-Server Managed DataSource and JNDI
 
-Trong Jakarta EE hoặc ứng dụng triển khai trên application server, container có thể tạo pool, quản lý tài khoản kết nối và cung cấp DataSource qua **JNDI**. Ứng dụng chỉ dùng tên tài nguyên.
+In Jakarta EE or applications deployed to an application server, the container can create the pool, manage credentials, and expose the `DataSource` via **JNDI**. The application references only the resource name.
 
-Ví dụ `META-INF/persistence.xml` cho JPA transaction kiểu JTA:
+Example `META-INF/persistence.xml` for JTA-based JPA transactions:
 
 ~~~xml
 <persistence xmlns="https://jakarta.ee/xml/ns/persistence"
@@ -353,53 +353,53 @@ Ví dụ `META-INF/persistence.xml` cho JPA transaction kiểu JTA:
 </persistence>
 ~~~
 
-Tên `java:comp/env/jdbc/ShopDB` chỉ là ví dụ và phải được bind trong môi trường triển khai. Pool thuộc quyền sở hữu application server, vì vậy ứng dụng **không tự đóng DataSource do container cấp**.
+`java:comp/env/jdbc/ShopDB` is only an example and must be bound in the deployment environment. The pool is owned by the application server, so the application **must not close a container-provided `DataSource`**.
 
-Nếu persistence unit sử dụng transaction kiểu local, có thể cấu hình phần tử `<non-jta-data-source>` cùng `transaction-type="RESOURCE_LOCAL"` theo mô hình triển khai. Không đổi tùy ý JTA thành RESOURCE_LOCAL: khác biệt này quyết định ai quản lý transaction và cách connection tham gia giao dịch.
+If the persistence unit uses local transactions, `<non-jta-data-source>` can be configured alongside `transaction-type="RESOURCE_LOCAL"` as appropriate for the deployment model. Do not switch JTA and RESOURCE_LOCAL arbitrarily: that distinction determines who manages transactions and how connections enlist in them.
 
-JNDI giúp tách thông tin kết nối của từng môi trường khỏi mã ứng dụng. Kích thước pool, tài khoản và chính sách bảo mật có thể được cấu hình tại server.
+JNDI decouples environment-specific connection details from application code. Pool size, accounts, and security policies can be configured at the server level.
 
-## 7. Các thông số connection pool quan trọng
+## 7. Key Connection Pool Parameters
 
-| Thông số HikariCP | Vai trò | Lưu ý |
+| HikariCP Setting | Role | Notes |
 | --- | --- | --- |
-| `maximumPoolSize` | Giới hạn tổng số connection trong pool (đang rảnh và đang dùng) | Không tự động tăng tốc SQL; quá lớn có thể gây quá tải DB |
-| `minimumIdle` | Số connection rảnh pool cố duy trì | Có thể để mặc định nếu không cần điều chỉnh riêng |
-| `connectionTimeout` | Thời gian tối đa một tác vụ chờ mượn connection | Không phải thời gian thực thi SQL |
-| `idleTimeout` | Thời gian connection rảnh có thể bị loại bỏ theo điều kiện pool | Ảnh hưởng phụ thuộc `minimumIdle` và cấu hình khác |
-| `maxLifetime` | Tuổi tối đa dự kiến của connection trong pool | Connection đang sử dụng không bị cưỡng bức đóng chỉ vì đến tuổi |
-| `keepaliveTime` | Chu kỳ kiểm tra/duy trì connection rảnh khi được bật | Phối hợp với giới hạn DB/proxy/network |
-| `validationTimeout` | Giới hạn thời gian cho kiểm tra connection | Khác query timeout |
-| `leakDetectionThreshold` | Ngưỡng phát cảnh báo khi connection bị giữ lâu | Chẩn đoán; không tự động thu hồi tại ngưỡng |
+| `maximumPoolSize` | Caps total connections in the pool (idle + in-use) | Does not automatically speed up SQL; too large can overload the DB |
+| `minimumIdle` | Minimum idle connections the pool tries to maintain | Can be left at default unless custom tuning is needed |
+| `connectionTimeout` | Max wait time for a task to borrow a connection | Not SQL execution time |
+| `idleTimeout` | How long an idle connection may remain before eviction (subject to pool rules) | Effect depends on `minimumIdle` and other settings |
+| `maxLifetime` | Expected maximum lifetime of a connection in the pool | In-use connections are not forcibly closed solely for reaching max lifetime |
+| `keepaliveTime` | Interval to test/keep alive idle connections when enabled | Align with DB/proxy/network timeouts |
+| `validationTimeout` | Timeout for checking if a connection is alive | Distinct from query timeout |
+| `leakDetectionThreshold` | Threshold to log a warning when a connection is held too long | Diagnostic only; does not auto-reclaim at threshold |
 
-Ví dụ `maximumPoolSize = 10` và `connectionTimeout = 30.000ms` chỉ mang tính minh họa, không phải giá trị chuẩn cho mọi hệ thống.
+Example values `maximumPoolSize = 10` and `connectionTimeout = 30,000ms` are illustrative, not universal defaults for every system.
 
-### 7.1. Tính tổng connection trên nhiều instance
+### 7.1. Calculating Total Connections Across Multiple Instances
 
-Giả sử ứng dụng triển khai 4 replica, mỗi replica có pool tối đa 15 connection. Tổng số connection mà riêng ứng dụng này có thể cần là:
+Suppose an application deploys 4 replicas, each with a maximum pool size of 15 connections. The total connections this application alone may demand is:
 
 \[
 4 \times 15 = 60
 \]
 
-Phải tính cả connection từ service khác, job nền, công cụ quản trị và số kết nối dự phòng. Nếu tổng cao hơn giới hạn database hoặc vượt khả năng xử lý thực tế, tăng pool ở từng instance có thể khiến hệ thống kém ổn định.
+You must also account for connections from other services, background jobs, admin tools, and reserve capacity. If the total exceeds database limits or practical capacity, increasing pool size per instance can destabilize the system.
 
-Chọn pool dựa vào mức truy cập database đồng thời, thời gian giữ connection, khả năng xử lý của database và số replica. **Số HTTP request đồng thời không nhất thiết bằng số connection cần dùng**, vì không phải mọi request đều truy cập DB cùng lúc.
+Size pools based on concurrent database demand, connection hold time, database capacity, and replica count. **Concurrent HTTP requests do not necessarily equal needed connections**, because not every request accesses the database simultaneously.
 
-### 7.2. Các timeout có vai trò khác nhau
+### 7.2. Timeouts Have Distinct Roles
 
-- **Connection timeout của pool:** chờ tối đa bao lâu để *mượn connection*.
-- **Query/statement timeout:** thời gian được phép cho *thực thi SQL*, tùy API và JDBC driver.
-- **Transaction timeout:** thời gian tối đa của toàn bộ transaction, nếu transaction manager hỗ trợ/cấu hình.
-- **Connect/socket timeout của driver:** giới hạn ở tầng mạng khi kết nối hoặc đọc/ghi socket.
+- **Pool connection timeout:** max wait to *borrow a connection*.
+- **Query/statement timeout:** max time allowed for *SQL execution*, depending on API and JDBC driver.
+- **Transaction timeout:** max duration of the entire transaction, if supported/configured by the transaction manager.
+- **Driver connect/socket timeout:** network-level limits for establishing a connection or socket read/write.
 
-Tăng `connectionTimeout` sẽ không chữa một truy vấn chậm do thiếu index. `maxLifetime` cũng không phải giới hạn thời gian của transaction.
+Raising `connectionTimeout` will not cure a slow query missing an index. Nor is `maxLifetime` a transaction time limit.
 
-## 8. Transaction và việc dùng connection
+## 8. Transactions and Connection Usage
 
-### 8.1. Với JDBC trực tiếp
+### 8.1. With Direct JDBC
 
-Khi không có transaction manager đứng ngoài, JDBC có thể quản lý transaction thủ công:
+Without an external transaction manager, JDBC manages transactions manually:
 
 ~~~java
 public void transferStock(DataSource ds,
@@ -417,7 +417,7 @@ public void transferStock(DataSource ds,
                 dec.setLong(2, sourceId);
                 dec.setInt(3, quantity);
                 if (dec.executeUpdate() != 1) {
-                    throw new IllegalStateException("Không đủ hàng");
+                    throw new IllegalStateException("Insufficient stock");
                 }
             }
 
@@ -427,7 +427,7 @@ public void transferStock(DataSource ds,
                 inc.setInt(1, quantity);
                 inc.setLong(2, destinationId);
                 if (inc.executeUpdate() != 1) {
-                    throw new IllegalStateException("Không có nơi nhận");
+                    throw new IllegalStateException("Destination missing");
                 }
             }
 
@@ -440,13 +440,13 @@ public void transferStock(DataSource ds,
 }
 ~~~
 
-Ví dụ mô tả hai lệnh UPDATE trong **cùng một connection/transaction**. Để thành nghiệp vụ kho hàng hoàn chỉnh còn cần xét tính cạnh tranh, lock, giới hạn số lượng và idempotency. Ứng dụng phải kết thúc transaction đúng cách trước khi trả connection về pool.
+This example illustrates two UPDATE statements within **the same connection/transaction**. Complete inventory logic also requires handling concurrency, locking, bounds checking, and idempotency. The application must cleanly end the transaction before returning the connection to the pool.
 
-### 8.2. Với transaction do Hibernate hoặc Spring quản lý
+### 8.2. With Hibernate- or Spring-Managed Transactions
 
-Trong ứng dụng JPA/Spring `@Transactional`, transaction manager quản lý kết nối và commit/rollback. Nếu mã tự gọi `dataSource.getConnection()` không qua cơ chế tham gia transaction, SQL mới **có thể dùng một transaction khác**.
+In a JPA/Spring `@Transactional` application, the transaction manager coordinates connections and commit/rollback. If code directly calls `dataSource.getConnection()` outside the transaction-enlistment mechanism, the new SQL **may execute on a separate transaction**.
 
-Để chạy JDBC trên connection đang gắn với Hibernate session, có thể dùng API riêng của Hibernate:
+To run JDBC on the connection currently bound to a Hibernate session, use Hibernate's API:
 
 ~~~java
 import org.hibernate.Session;
@@ -463,101 +463,101 @@ session.doWork(connection -> {
 });
 ~~~
 
-`doWork()` cung cấp connection thuộc session; không tự đóng connection và không tự commit/rollback trong callback. Việc quản lý transaction vẫn thuộc phần bên ngoài. Với Spring JDBC, `JdbcTemplate` cũng có thể tham gia transaction Spring khi DataSource và transaction manager được cấu hình phù hợp.
+`doWork()` supplies the session's connection; do not close the connection or call commit/rollback inside the callback. Transaction lifecycle remains managed outside. With Spring JDBC, `JdbcTemplate` can also participate in Spring transactions when `DataSource` and the transaction manager are properly configured.
 
-**Lưu ý:** Native SQL hoặc JDBC trực tiếp có thể thay đổi dữ liệu trong database mà entity đang được quản lý vẫn giữ giá trị cũ trong persistence context. Khi phối hợp nhiều cách truy cập, cân nhắc `flush()` trước SQL và `refresh()`, `clear()` hay chiến lược đồng bộ sau SQL để tránh đọc dữ liệu cũ. Cùng connection/transaction không có nghĩa entity tự cập nhật.
+**Note:** native SQL or direct JDBC can modify database rows while managed entities in the persistence context still hold stale state. When mixing access mechanisms, consider calling `flush()` before raw SQL and `refresh()`, `clear()`, or another synchronization strategy afterward to avoid reading stale data. Sharing a connection/transaction does not automatically update managed entities.
 
-## 9. Các lỗi kết nối thường gặp
+## 9. Common Connection Errors
 
-### 9.1. Hết thời gian chờ lấy connection
+### 9.1. Connection Acquisition Timeout
 
-Thông báo kiểu `Connection is not available, request timed out` có thể xuất hiện khi pool đã dùng hết connection và không có connection rảnh trước `connectionTimeout`.
+Messages such as `Connection is not available, request timed out` appear when all pool connections are in use and none become free within `connectionTimeout`.
 
-Nguyên nhân có thể gồm:
+Potential causes include:
 
-- Transaction giữ connection lâu, ví dụ gọi API bên ngoài trong khi transaction database vẫn mở.
-- Quên đóng `Connection` ở một nhánh code.
-- SQL chậm, lock wait hoặc DB quá tải.
-- Lưu lượng tăng bất thường hoặc pool nhỏ hơn nhu cầu đồng thời.
-- Mạng/database không cấp được connection mới.
+- Long-running transactions holding connections, e.g., making external HTTP calls while a database transaction remains open.
+- Forgetting to close `Connection` on some code branch.
+- Slow SQL, lock waits, or database overload.
+- Traffic spikes or a pool smaller than concurrent demand.
+- Network/database unable to establish new connections.
 
-Nên quan sát active, idle, pending/waiting, thời gian giữ connection và độ trễ SQL trước khi tăng pool.
+Inspect active, idle, pending/waiting counts, connection hold times, and SQL latency before enlarging the pool.
 
 ### 9.2. `Too many connections`
 
-Database chạm giới hạn kết nối, có thể do nhiều replica, nhiều pool hoặc pool được tạo lặp trong request/repository. Tính tổng connection trên toàn bộ ứng dụng và service khác trước khi thay đổi cấu hình.
+The database hit its connection limit, possibly due to many replicas, multiple pools, or pools instantiated repeatedly per request/repository. Calculate total connections across the entire application and other services before changing configuration.
 
-### 9.3. Connection bị đóng sau thời gian rảnh
+### 9.3. Connections Closed After Idle Periods
 
-Database, proxy, load balancer hoặc thiết bị mạng có thể đóng socket khi idle hoặc quá tuổi. Cần đối chiếu chính sách mạng/DB với `maxLifetime`, `keepaliveTime` và timeout của JDBC driver. Không tăng mọi timeout một cách tùy ý.
+The database, proxy, load balancer, or network equipment can drop idle or aged sockets. Align network/DB idle policies with `maxLifetime`, `keepaliveTime`, and JDBC driver timeouts. Do not increase every timeout arbitrarily.
 
-### 9.4. Sai driver, URL hoặc quyền kết nối
+### 9.4. Wrong Driver, URL, or Permissions
 
-Các lỗi như `No suitable driver`, sai credentials hoặc không thể kết nối thường xuất hiện trước khi ORM chạy query. Kiểm tra runtime classpath của driver, JDBC URL, hostname/port, tài khoản, quyền schema, DNS, firewall và TLS.
+Errors like `No suitable driver`, bad credentials, or unreachable hosts typically surface before the ORM runs queries. Verify the driver on the runtime classpath, JDBC URL, host/port, account, schema privileges, DNS, firewall, and TLS.
 
-### 9.5. Connection leak hoặc giữ quá lâu
+### 9.5. Connection Leaks vs. Long Hold Times
 
-Một connection bị giữ lâu chưa chắc là leak: truy vấn lớn, lock wait hoặc transaction dài cũng có thể có cùng biểu hiện. `leakDetectionThreshold` chỉ tạo log chẩn đoán, không tự động đóng connection. Cần đối chiếu call stack, thời gian transaction và metrics.
+A connection held for a long time is not always a leak: huge queries, lock waits, or long transactions show the same symptom. `leakDetectionThreshold` only logs a diagnostic warning and does not force-close connections. Cross-check stack traces, transaction durations, and metrics.
 
-## 10. Metrics cần theo dõi
+## 10. Metrics to Monitor
 
-| Chỉ số | Cách diễn giải |
+| Metric | Interpretation |
 | --- | --- |
-| Active connections | Nhiều tác vụ đang giữ connection |
-| Idle connections | Số connection sẵn có để cho mượn |
-| Pending threads/waiting requests | Tác vụ đang xếp hàng chờ connection |
-| Connection acquisition time | Độ trễ từ lúc yêu cầu đến lúc mượn được connection |
-| Connection usage/hold time | Thời gian connection bị giữ; liên quan transaction và SQL |
-| Connection creation/failures | Lỗi driver, network, database hoặc giới hạn connection |
-| SQL latency/lock wait | Nút thắt có thể nằm ở database |
+| Active connections | Tasks currently holding a connection |
+| Idle connections | Connections available to lend |
+| Pending threads/waiting requests | Tasks queued waiting for a connection |
+| Connection acquisition time | Latency from requesting to borrowing a connection |
+| Connection usage/hold time | Duration a connection is held; tied to transactions and SQL |
+| Connection creation/failures | Driver, network, database, or connection-limit failures |
+| SQL latency/lock waits | Bottleneck may reside in the database |
 
-HikariCP hỗ trợ xuất metrics qua những cơ chế tích hợp tùy ứng dụng. Trong Spring Boot, Actuator/Micrometer có thể cung cấp các chỉ số pool khi được cấu hình phù hợp. Nên kiểm tra log SQL và thời gian query, nhưng tránh log mật khẩu hoặc dữ liệu nhạy cảm trong bind parameters.
+HikariCP supports exporting metrics through application integrations. In Spring Boot, Actuator/Micrometer can expose pool metrics when appropriately configured. Inspect SQL logs and query durations, while avoiding logging passwords or sensitive bind parameter values.
 
-## 11. Nguyên tắc thiết kế để tránh lỗi
+## 11. Design Principles to Prevent Errors
 
-### 11.1. Chỉ một nơi sở hữu mỗi pool
+### 11.1. Single Owner per Pool
 
-- **Java SE:** ứng dụng tạo HikariDataSource và đóng nó khi shutdown.
-- **Spring Boot:** Spring tự tạo/quản lý DataSource và Hibernate sử dụng bean đó.
-- **Jakarta EE:** container tạo pool; JPA tham chiếu JNDI.
+- **Java SE:** the application creates `HikariDataSource` and closes it at shutdown.
+- **Spring Boot:** Spring creates/manages `DataSource` and Hibernate uses that bean.
+- **Jakarta EE:** the container creates the pool; JPA references it via JNDI.
 
-Không tự tạo thêm pool riêng trong mỗi repository nếu cùng dùng một database và một chính sách truy cập.
+Do not create extra private pools inside repositories targeting the same database and access policy.
 
-### 11.2. Chọn đúng scope
+### 11.2. Choose the Right Scope
 
-DataSource và SessionFactory là các thành phần hạ tầng dùng chung. Session/EntityManager mang trạng thái entity theo đơn vị công việc; Connection mang trạng thái giao dịch; PreparedStatement/ResultSet nằm trong một thao tác SQL. **Dùng chung connection pool không có nghĩa mọi request dùng chung cùng một đối tượng Connection hay Session.**
+`DataSource` and `SessionFactory` are shared infrastructure components. `Session`/`EntityManager` holds entity state per unit of work; `Connection` carries transaction state; `PreparedStatement`/`ResultSet` belong to one SQL execution. **Sharing a connection pool does not mean requests share the same `Connection` or `Session` object.**
 
-### 11.3. Pool không thay transaction
+### 11.3. A Pool Does Not Replace Transactions
 
-Một connection có thể phục vụ nhiều request tại các thời điểm khác nhau, nhưng transaction phải kết thúc đúng trước khi connection được trả và dùng lại. Cần đặt ranh giới transaction rõ trong service, tránh giữ transaction khi làm network I/O không cần thiết và xử lý rollback nhất quán.
+A connection serves different requests over time, so transactions must terminate properly before the connection is returned and reused. Place transaction boundaries clearly in services, avoid holding transactions across unnecessary network I/O, and handle rollbacks consistently.
 
-### 11.4. Đóng tài nguyên theo thứ tự sở hữu
+### 11.4. Close Resources in Reverse Ownership Order
 
-Nếu ứng dụng tạo tất cả tài nguyên, khi shutdown nên ngừng nhận công việc mới, hoàn tất các transaction đang chạy, đóng SessionFactory và các thành phần phụ thuộc, rồi đóng DataSource/pool. Nếu container sở hữu pool, chỉ đóng thành phần do ứng dụng sở hữu.
+If the application creates all resources, at shutdown stop accepting new work, finish active transactions, close `SessionFactory` and dependent components, and finally close `DataSource`/pool. If a container owns the pool, close only the resources owned by the application.
 
-## 12. Kịch bản thực hành từ Java thuần sang Spring Boot
+## 12. Practical Progression from Plain Java to Spring Boot
 
-Giả sử xây dựng API sản phẩm bằng PostgreSQL:
+Suppose you are building a product API backed by PostgreSQL:
 
-**Giai đoạn A — Java thuần:** tạo một HikariDataSource lúc startup, inject vào lớp đọc dữ liệu, dùng `try-with-resources` cho connection và statement. Đóng pool khi dừng chương trình.
+**Phase A — Plain Java:** create one `HikariDataSource` at startup, inject it into data-access classes, and use `try-with-resources` for connections and statements. Close the pool when the program stops.
 
-**Giai đoạn B — Thêm Hibernate:** khởi tạo SessionFactory sử dụng DataSource có sẵn; repository thao tác entity qua Session. Cần thiết kế transaction cho từng đơn vị công việc.
+**Phase B — Add Hibernate:** initialize `SessionFactory` using the existing `DataSource`; repositories manipulate entities via `Session`. Design explicit transaction boundaries for each unit of work.
 
-**Giai đoạn C — Chuyển sang Spring Boot:** đưa URL, credentials và cấu hình pool vào `application.yml`/biến môi trường. Dùng Spring Data JPA cùng `@Transactional` ở service. Xác nhận không còn pool tự tạo trùng lặp.
+**Phase C — Move to Spring Boot:** place URL, credentials, and pool settings in `application.yml`/environment variables. Use Spring Data JPA with `@Transactional` in services. Verify no duplicate self-created pools remain.
 
-**Giai đoạn D — Tăng tải:** triển khai 5 replica, mỗi replica tối đa 10 connection, nghĩa là riêng service này có thể cần tối đa 50 connection. Đo active, waiting, thời gian mượn, thời gian giữ connection và độ trễ SQL trước khi chỉnh pool. Đồng thời kiểm tra giới hạn phía database và các ứng dụng khác.
+**Phase D — Scale Out:** deploy 5 replicas, each with max 10 connections, meaning this service alone can demand up to 50 connections. Measure active, waiting, acquisition time, hold time, and SQL latency before tuning pool size. Also check database limits and other applications.
 
-### Bài tập tự kiểm tra
+### Self-Check Exercises
 
-1. Vì sao tạo `new HikariDataSource(...)` mỗi request có thể gây quá tải database dù mỗi request chỉ gọi một query?
-2. Với DataSource dạng pool, điều gì thường xảy ra khi kết thúc `try (Connection c = dataSource.getConnection())`?
-3. Nếu service có 6 replica, mỗi replica có tối đa 12 connection, riêng service đó có thể cần bao nhiêu connection?
-4. API báo timeout chờ lấy connection. Cần xem những metrics nào trước khi tăng `maximumPoolSize`?
-5. Vì sao tự mượn `DataSource.getConnection()` trong một transaction do Spring/JPA quản lý có thể làm SQL không thuộc cùng transaction?
-6. Vì sao Hibernate `SessionFactory` và `Session` không nên có cùng scope?
+1. Why can calling `new HikariDataSource(...)` per request overload a database even when each request runs only one query?
+2. With a pooled `DataSource`, what normally happens at the end of `try (Connection c = dataSource.getConnection())`?
+3. If a service runs 6 replicas with a max of 12 connections each, how many connections might that service alone request?
+4. An API reports connection acquisition timeouts. Which metrics should be inspected before increasing `maximumPoolSize`?
+5. Why can borrowing `DataSource.getConnection()` directly inside a Spring/JPA-managed transaction cause SQL to execute outside that transaction?
+6. Why should Hibernate `SessionFactory` and `Session` never share the same scope?
 
-**Gợi ý:** (1) nhiều pool tạo ra tổng connection vượt dự kiến; (2) `close()` thường trả connection về pool; (3) `6 × 12 = 72`; (4) active, waiting, thời gian giữ connection và SQL latency; (5) connection mới có thể không được enlist đúng cách; (6) factory là hạ tầng dùng chung còn session giữ trạng thái ORM theo đơn vị công việc.
+**Hints:** (1) multiple pools create far more total connections than expected; (2) `close()` normally returns the connection to the pool; (3) `6 × 12 = 72`; (4) active, waiting, connection hold time, and SQL latency; (5) the new connection may not be enlisted properly; (6) the factory is shared infrastructure whereas a session holds per-unit-of-work ORM state.
 
 ---
 
-Khi khởi tạo Hibernate/JPA, hãy xác định rõ **ai tạo DataSource, ai quản lý pool, ai quản lý transaction và khi nào từng connection được trả lại**. Một DataSource quản lý tập trung giúp tái sử dụng kết nối, kiểm soát tải lên database và ổn định vận hành; mã nghiệp vụ cần giữ transaction, Session/EntityManager và tài nguyên JDBC trong phạm vi phù hợp.
+When bootstrapping Hibernate/JPA, clearly identify **who creates the DataSource, who manages the pool, who manages transactions, and when each connection is returned**. A centrally managed `DataSource` enables connection reuse, caps database load, and stabilizes operations; business code must keep transactions, `Session`/`EntityManager`, and JDBC resources within proper scopes.

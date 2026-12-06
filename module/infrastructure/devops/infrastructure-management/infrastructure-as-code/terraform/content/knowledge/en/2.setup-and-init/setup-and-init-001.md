@@ -1,170 +1,170 @@
-# Cài đặt Terraform CLI và kiểm tra phiên bản đang sử dụng
+# Installing Terraform CLI and Checking the Active Version
 
-Terraform là công cụ hạ tầng dưới dạng mã (Infrastructure as Code, IaC). Người vận hành mô tả tài nguyên cần có bằng ngôn ngữ HCL, sau đó dùng Terraform để đọc cấu hình, lập kế hoạch thay đổi và quản lý vòng đời tài nguyên thông qua các provider. Terraform CLI là chương trình dòng lệnh thực hiện các thao tác này trên máy làm việc hoặc trong pipeline CI/CD.
+Terraform is an Infrastructure as Code (IaC) tool. Operators describe the desired resources using the HCL language, then use Terraform to read the configuration, plan changes, and manage resource lifecycles through providers. The Terraform CLI is the command-line program that performs these operations on a workstation or in a CI/CD pipeline.
 
-Trong quy trình quản lý hạ tầng bằng Terraform, cài đúng Terraform CLI là bước chuẩn bị môi trường. Phiên bản CLI cần tương thích với cấu hình của dự án và quy trình của nhóm. Nếu các thành viên hoặc pipeline dùng những phiên bản không tương thích, cùng một cấu hình có thể cho kết quả kiểm tra khác nhau hoặc không chạy được.
+In the workflow of managing infrastructure with Terraform, installing the right Terraform CLI is the environment preparation step. The CLI version must be compatible with the project's configuration and the team's workflow. If team members or pipelines use incompatible versions, the same configuration may produce different validation results or fail to run.
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-- Chọn bản Terraform CLI phù hợp với hệ điều hành và kiến trúc CPU.
-- Cài Terraform CLI bằng gói nhị phân hoặc trình quản lý gói phù hợp.
-- Cấu hình `PATH` để gọi được lệnh `terraform` từ terminal.
-- Kiểm tra phiên bản và xác định chương trình Terraform đang được hệ điều hành gọi.
-- Hiểu cách dự án khai báo phiên bản CLI được hỗ trợ.
+- Choose the Terraform CLI package suitable for the operating system and CPU architecture.
+- Install Terraform CLI using a binary package or an appropriate package manager.
+- Configure `PATH` so the `terraform` command can be invoked from the terminal.
+- Check the version and identify which Terraform executable is being called by the operating system.
+- Understand how a project declares supported CLI versions.
 
-## 1. Terraform CLI làm gì?
+## 1. What does Terraform CLI do?
 
-Terraform CLI là giao diện dòng lệnh để làm việc với cấu hình Terraform. Một số lệnh thường dùng trong vòng đời triển khai gồm:
+Terraform CLI is the command-line interface for working with Terraform configurations. Some commonly used commands in the deployment lifecycle include:
 
-| Lệnh | Vai trò |
+| Command | Role |
 | --- | --- |
-| `terraform init` | Khởi tạo thư mục làm việc, tải provider và module cần thiết, đồng thời chuẩn bị backend đã cấu hình. |
-| `terraform fmt` | Chuẩn hóa định dạng các tệp cấu hình Terraform. |
-| `terraform validate` | Kiểm tra cú pháp và tính hợp lệ nội bộ của cấu hình. |
-| `terraform plan` | Tính toán và hiển thị các thay đổi dự kiến. |
-| `terraform apply` | Thực hiện các thay đổi đã được duyệt. |
-| `terraform destroy` | Lập kế hoạch và thực hiện việc hủy các tài nguyên do cấu hình quản lý. |
+| `terraform init` | Initializes the working directory, downloads required providers and modules, and prepares the configured backend. |
+| `terraform fmt` | Standardizes the formatting of Terraform configuration files. |
+| `terraform validate` | Checks the syntax and internal validity of the configuration. |
+| `terraform plan` | Calculates and displays the proposed changes. |
+| `terraform apply` | Executes the approved changes. |
+| `terraform destroy` | Plans and executes the destruction of resources managed by the configuration. |
 
-Các lệnh này là một phần của quy trình làm việc; cài CLI không tự tạo hạ tầng và cũng không tự cấp quyền truy cập vào nhà cung cấp đám mây. Để thao tác với một nền tảng cụ thể, người dùng còn cần cấu hình provider và thông tin xác thực phù hợp. Các nội dung đó sẽ được thực hiện ở những bước tiếp theo.
+These commands are part of the workflow; installing the CLI does not automatically create infrastructure, nor does it grant access to a cloud provider. To interact with a specific platform, users also need to configure the appropriate provider and credentials. Those topics will be covered in subsequent steps.
 
-Terraform CLI cũng cần được phân biệt với provider. CLI đọc cấu hình và điều phối hoạt động; provider là thành phần mở rộng giao tiếp với một nền tảng hoặc dịch vụ cụ thể, chẳng hạn một nhà cung cấp đám mây. Provider thường được tải trong bước `terraform init`, vì vậy phiên bản CLI và phiên bản provider là hai thông tin riêng biệt.
+Terraform CLI must also be distinguished from providers. The CLI reads the configuration and orchestrates operations; a provider is an extension component that communicates with a specific platform or service, such as a cloud provider. Providers are typically downloaded during the `terraform init` step, so the CLI version and provider version are two separate pieces of information.
 
-## 2. Chuẩn bị trước khi cài đặt
+## 2. Preparation before installation
 
-Trước khi tải Terraform, hãy xác định ba thông tin:
+Before downloading Terraform, identify three pieces of information:
 
-1. **Hệ điều hành:** Windows, macOS hay một bản phân phối Linux.
-2. **Kiến trúc CPU:** thường là `amd64` (x86-64) hoặc `arm64` (AArch64). Gói cài đặt phải khớp với kiến trúc máy.
-3. **Phiên bản dự án yêu cầu:** nếu làm việc trong một repository có sẵn, hãy kiểm tra khối `terraform` và hướng dẫn môi trường của dự án để biết phiên bản CLI tối thiểu hoặc khoảng phiên bản được hỗ trợ.
+1. **Operating system:** Windows, macOS, or a Linux distribution.
+2. **CPU architecture:** usually `amd64` (x86-64) or `arm64` (AArch64). The installation package must match the machine's architecture.
+3. **Version required by the project:** if working in an existing repository, check the `terraform` block and the project's environment guide to know the minimum CLI version or supported version range.
 
-Chỉ tải Terraform từ trang phân phối chính thức của HashiCorp:
+Download Terraform only from HashiCorp's official distribution pages:
 
-- Hướng dẫn cài đặt: [developer.hashicorp.com/terraform/install](https://developer.hashicorp.com/terraform/install)
-- Các gói phát hành: [releases.hashicorp.com/terraform](https://releases.hashicorp.com/terraform/)
+- Installation guide: [developer.hashicorp.com/terraform/install](https://developer.hashicorp.com/terraform/install)
+- Release packages: [releases.hashicorp.com/terraform](https://releases.hashicorp.com/terraform/)
 
-Trang cài đặt chính thức cung cấp lựa chọn phù hợp theo hệ điều hành. Tránh tải tệp thực thi từ các trang lưu trữ không rõ nguồn gốc. Trong môi trường doanh nghiệp, hãy tuân theo danh sách phần mềm được phê duyệt và quy trình phân phối nội bộ nếu tổ chức có quy định riêng.
+The official installation page provides options tailored to each operating system. Avoid downloading executables from unverified archive sites. In enterprise environments, follow the approved software list and internal distribution process if the organization has specific policies.
 
-## 3. Cài đặt trên Windows
+## 3. Installing on Windows
 
-Có thể cài Terraform trên Windows bằng gói ZIP chính thức. Cách này phù hợp khi cần kiểm soát thư mục cài đặt và không phụ thuộc vào trình quản lý gói.
+You can install Terraform on Windows using the official ZIP package. This approach is suitable when you need to control the installation directory and avoid depending on a package manager.
 
-### Bước 1: Tải gói phù hợp
+### Step 1: Download the appropriate package
 
-Mở trang cài đặt Terraform, chọn Windows và kiến trúc tương ứng với máy. Tải tệp ZIP của phiên bản dự án yêu cầu hoặc phiên bản đã được nhóm phê duyệt.
+Open the Terraform installation page, select Windows and the architecture matching your machine. Download the ZIP file for the version required by the project or approved by your team.
 
-### Bước 2: Giải nén chương trình
+### Step 2: Extract the program
 
-Giải nén `terraform.exe` vào một thư mục ổn định, ví dụ:
+Extract `terraform.exe` into a stable directory, for example:
 
 ```text
 C:\Tools\Terraform\terraform.exe
 ```
 
-Không nên đặt chương trình trong thư mục tải xuống tạm thời vì thư mục đó có thể bị dọn dẹp hoặc di chuyển.
+Do not place the program in a temporary downloads folder because that folder may be cleaned up or moved.
 
-### Bước 3: Thêm thư mục vào PATH
+### Step 3: Add the directory to PATH
 
-Thêm `C:\Tools\Terraform` vào biến môi trường `Path` của tài khoản người dùng hoặc hệ thống:
+Add `C:\Tools\Terraform` to the `Path` environment variable of the user account or system:
 
-1. Mở **Edit the system environment variables**.
-2. Chọn **Environment Variables**.
-3. Chọn biến `Path` trong phần User variables hoặc System variables rồi chọn **Edit**.
-4. Thêm mục `C:\Tools\Terraform` và lưu thay đổi.
-5. Đóng rồi mở lại PowerShell hoặc Windows Terminal để phiên làm việc mới nhận biến môi trường.
+1. Open **Edit the system environment variables**.
+2. Select **Environment Variables**.
+3. Select the `Path` variable under User variables or System variables and click **Edit**.
+4. Add the entry `C:\Tools\Terraform` and save the changes.
+5. Close and reopen PowerShell or Windows Terminal so the new session picks up the updated environment variable.
 
-Có thể thêm đường dẫn tạm thời cho phiên PowerShell hiện tại bằng lệnh sau. Thay đổi này mất đi khi đóng terminal:
+You can temporarily add the path for the current PowerShell session using the following command. This change disappears when the terminal is closed:
 
 ```powershell
 $env:Path += ";C:\Tools\Terraform"
 ```
 
-### Bước 4: Kiểm tra
+### Step 4: Verify
 
-Trong một cửa sổ PowerShell mới, chạy:
+In a new PowerShell window, run:
 
 ```powershell
 terraform version
 Get-Command terraform
 ```
 
-Lệnh đầu tiên hiển thị phiên bản Terraform. Lệnh thứ hai cho biết PowerShell tìm thấy chương trình ở đâu. Có thể dùng `where.exe terraform` để liệt kê các đường dẫn thực thi cùng tên mà Windows tìm thấy.
+The first command displays the Terraform version. The second shows where PowerShell found the executable. You can use `where.exe terraform` to list all executables with the same name found by Windows.
 
-## 4. Cài đặt trên macOS
+## 4. Installing on macOS
 
-Trên macOS, có thể cài Terraform bằng Homebrew hoặc cài gói nhị phân chính thức.
+On macOS, you can install Terraform using Homebrew or the official binary package.
 
-### Cách A: Dùng Homebrew
+### Option A: Using Homebrew
 
-Nếu máy đã cài Homebrew, có thể thêm tap chính thức của HashiCorp và cài Terraform:
+If Homebrew is already installed, you can add HashiCorp's official tap and install Terraform:
 
 ```bash
 brew tap hashicorp/tap
 brew install hashicorp/tap/terraform
 ```
 
-Khi cần cập nhật gói đã cài từ tap này, chạy:
+When you need to update a package installed from this tap, run:
 
 ```bash
 brew update
 brew upgrade hashicorp/tap/terraform
 ```
 
-Homebrew quản lý vị trí cài đặt và liên kết lệnh. Trên máy Apple Silicon, thư mục mặc định của Homebrew thường khác máy Mac dùng bộ xử lý Intel; vì vậy cần bảo đảm cấu hình shell đã đưa thư mục `bin` của Homebrew vào `PATH`.
+Homebrew manages the installation location and command symlinks. On Apple Silicon machines, Homebrew's default directory typically differs from Intel Macs; therefore, ensure your shell configuration includes Homebrew's `bin` directory in `PATH`.
 
-### Cách B: Dùng gói nhị phân
+### Option B: Using the binary package
 
-1. Xác định kiến trúc máy bằng `uname -m`. Kết quả thường là `arm64` trên Apple Silicon hoặc `x86_64` trên máy Intel.
-2. Tải gói macOS có kiến trúc tương ứng từ trang chính thức và giải nén tệp ZIP.
-3. Đưa tệp thực thi `terraform` vào một thư mục nằm trong `PATH`, ví dụ `/usr/local/bin`.
+1. Determine the machine architecture using `uname -m`. The output is usually `arm64` on Apple Silicon or `x86_64` on Intel machines.
+2. Download the macOS package with the matching architecture from the official page and extract the ZIP file.
+3. Place the `terraform` executable into a directory included in `PATH`, such as `/usr/local/bin`.
 
-Ví dụ, nếu đang đứng trong thư mục chứa tệp `terraform` vừa giải nén:
+For example, if you are in the directory containing the extracted `terraform` file:
 
 ```bash
 sudo install -m 0755 terraform /usr/local/bin/terraform
 ```
 
-Nếu `/usr/local/bin` chưa có trong `PATH`, hãy bổ sung thư mục này vào cấu hình shell đang dùng rồi mở terminal mới. Không cần chạy Terraform với quyền quản trị; quyền quản trị ở ví dụ trên chỉ dùng để cài tệp vào thư mục hệ thống.
+If `/usr/local/bin` is not yet in `PATH`, add this directory to your active shell configuration and open a new terminal. Administrative privileges are not required to run Terraform; administrative privileges in the example above are only used to install the file into a system directory.
 
-## 5. Cài đặt trên Linux
+## 5. Installing on Linux
 
-Trên Linux, cần chọn gói đúng với kiến trúc hệ thống. Kiểm tra kiến trúc bằng:
+On Linux, choose the package that matches the system architecture. Check the architecture with:
 
 ```bash
 uname -m
 ```
 
-Ví dụ phổ biến:
+Common examples:
 
-| Kết quả `uname -m` | Loại gói Terraform thường tương ứng |
+| `uname -m` output | Typical corresponding Terraform package |
 | --- | --- |
 | `x86_64` | `linux_amd64` |
 | `aarch64` | `linux_arm64` |
 
-Tên kiến trúc và tên gói có thể được trình bày khác nhau giữa các công cụ; hãy đối chiếu lựa chọn trên trang tải chính thức.
+Architecture names and package names may be presented differently across tools; cross-check the selection on the official download page.
 
-### Cài bằng gói nhị phân chính thức
+### Installing with the official binary package
 
-Sau khi tải đúng tệp ZIP cho Linux, giải nén và cài chương trình vào thư mục thực thi dùng chung. Ví dụ dưới đây minh họa cho máy `x86_64`; thay tên tệp bằng gói đúng với phiên bản và kiến trúc đã tải:
+After downloading the right ZIP file for Linux, extract and install the program into a shared executable directory. The example below illustrates an `x86_64` machine; replace the filename with the package matching the downloaded version and architecture:
 
 ```bash
 unzip terraform_<VERSION>_linux_amd64.zip
 sudo install -o root -g root -m 0755 terraform /usr/local/bin/terraform
 ```
 
-Thay `<VERSION>` bằng số phiên bản thực tế trong tên gói, chẳng hạn `1.x.y`. Sau khi cài, kiểm tra thư mục `/usr/local/bin` có nằm trong `PATH` hay không:
+Replace `<VERSION>` with the actual version number in the package name, such as `1.x.y`. After installing, check whether `/usr/local/bin` is in `PATH`:
 
 ```bash
 printf '%s\n' "$PATH"
 command -v terraform
 ```
 
-Nếu `command -v terraform` không trả về đường dẫn, hãy kiểm tra lại vị trí cài đặt và cấu hình `PATH`. Có thể cài qua kho gói của bản phân phối hoặc kho chính thức của HashiCorp nếu quy trình quản trị máy yêu cầu; các bước cấu hình kho và tên gói phụ thuộc bản phân phối, nên cần theo đúng hướng dẫn chính thức tương ứng.
+If `command -v terraform` does not return a path, re-check the installation location and `PATH` configuration. You can also install via the distribution's package repository or HashiCorp's official repository if machine administration policies require it; repository configuration steps and package names depend on the distribution, so follow the corresponding official instructions.
 
-## 6. Xác minh bản tải xuống và kiểm tra CLI
+## 6. Verifying the download and checking the CLI
 
-Với môi trường yêu cầu kiểm soát nguồn cung phần mềm, hãy xác minh tính toàn vẹn của gói trước khi cài. Trang phát hành của HashiCorp cung cấp tệp checksum và thông tin chữ ký cho các bản phát hành. Tải các tệp xác minh từ cùng trang phát hành, sau đó so sánh checksum của gói đã tải với giá trị được công bố. Chỉ tiếp tục khi giá trị khớp; nếu tổ chức yêu cầu xác minh chữ ký, hãy thực hiện thêm bước xác minh chữ ký theo tài liệu chính thức.
+For environments requiring software supply chain control, verify package integrity before installation. HashiCorp's release page provides checksum files and signature information for releases. Download the verification files from the same release page, then compare the checksum of the downloaded package against the published value. Proceed only when the values match; if your organization requires signature verification, perform the additional signature verification step according to the official documentation.
 
-Các lệnh tính SHA-256 thường dùng:
+Common commands to compute SHA-256:
 
 ```powershell
 # Windows PowerShell
@@ -179,56 +179,56 @@ sha256sum terraform_<VERSION>_linux_amd64.zip
 shasum -a 256 terraform_<VERSION>_darwin_arm64.zip
 ```
 
-Tên tệp trong ví dụ cần được thay bằng tên gói thực tế. Việc tự tính checksum chỉ tạo ra giá trị để đối chiếu; nó không chứng minh nguồn gốc gói nếu không so sánh với checksum hoặc chữ ký đáng tin cậy được công bố qua kênh chính thức.
+Replace the filenames in the examples with the actual package filename. Computing a checksum locally only produces a value for comparison; it does not prove package origin unless compared against a trusted checksum or signature published through an official channel.
 
-Sau khi cài đặt, mở terminal mới và chạy:
+After installation, open a new terminal and run:
 
 ```bash
 terraform version
 ```
 
-Kết quả thường có dạng:
+The output typically looks like:
 
 ```text
 Terraform vX.Y.Z
 on <os>_<architecture>
 ```
 
-Trong đó `X.Y.Z` là phiên bản CLI đang chạy, còn `<os>_<architecture>` mô tả nền tảng của tệp thực thi. Ví dụ, `windows_amd64`, `darwin_arm64` hoặc `linux_amd64` cho biết hệ điều hành và kiến trúc tương ứng.
+Where `X.Y.Z` is the running CLI version, and `<os>_<architecture>` describes the executable's platform. For example, `windows_amd64`, `darwin_arm64`, or `linux_amd64` indicates the corresponding operating system and architecture.
 
-Có thể kiểm tra thêm lệnh trợ giúp:
+You can also check the help command:
 
 ```bash
 terraform -help
 ```
 
-Nếu các lệnh trên chạy được và hiển thị phiên bản mong đợi, Terraform CLI đã có thể được gọi từ terminal hiện tại.
+If the commands above run and display the expected version, Terraform CLI can now be invoked from the current terminal.
 
-## 7. Kiểm tra khi máy có nhiều bản Terraform
+## 7. Checking when multiple Terraform versions exist on a machine
 
-Một máy có thể chứa nhiều bản Terraform do cài thủ công, cài bằng Homebrew hoặc trình quản lý gói, hay còn sót lại từ lần cài trước. Khi gõ `terraform`, hệ điều hành thường chạy tệp đầu tiên được tìm thấy theo thứ tự thư mục trong `PATH`. Vì vậy, việc một lệnh `terraform version` chạy thành công chưa đủ để khẳng định đó là bản mà nhóm dự án muốn sử dụng.
+A machine may contain multiple Terraform installations due to manual installation, Homebrew or package manager installation, or remnants from a previous installation. When you type `terraform`, the operating system usually runs the first executable found according to the order of directories in `PATH`. Therefore, a successful `terraform version` command alone is not enough to confirm it is the version the project team intends to use.
 
-Trên Windows, dùng:
+On Windows, use:
 
 ```powershell
 Get-Command terraform -All
 where.exe terraform
 ```
 
-Trên macOS và Linux, dùng:
+On macOS and Linux, use:
 
 ```bash
 type -a terraform
 command -v terraform
 ```
 
-Đọc các đường dẫn được trả về để xác định bản nào đang được ưu tiên. Nếu có nhiều bản, hãy chọn một cách cài đặt thống nhất, loại bỏ đường dẫn cũ khỏi `PATH` hoặc điều chỉnh thứ tự `PATH` theo quy định của nhóm. Sau khi đổi `PATH`, mở terminal mới; với một số shell, có thể chạy `hash -r` để xóa bộ nhớ đệm đường dẫn lệnh.
+Read the returned paths to determine which version is taking precedence. If multiple installations exist, choose a single standardized installation method, remove old paths from `PATH`, or adjust the `PATH` order according to team guidelines. After changing `PATH`, open a new terminal; in some shells, you can run `hash -r` to clear the command path cache.
 
-## 8. Khai báo phiên bản CLI mà dự án hỗ trợ
+## 8. Declaring supported CLI versions in a project
 
-Một dự án Terraform nên nêu rõ khoảng phiên bản CLI đã được kiểm thử. Việc khai báo giúp thành viên nhóm và pipeline phát hiện sớm môi trường không tương thích.
+A Terraform project should explicitly state the tested CLI version range. This declaration helps team members and pipelines detect incompatible environments early.
 
-Ví dụ, trong một tệp `.tf` của dự án:
+For example, in a `.tf` file of the project:
 
 ```hcl
 terraform {
@@ -236,37 +236,37 @@ terraform {
 }
 ```
 
-Đây là ví dụ minh họa về cú pháp; nhóm dự án phải chọn mốc phiên bản dựa trên phiên bản thực tế đã kiểm thử và các tính năng mà cấu hình sử dụng. Ràng buộc trên cho phép CLI từ `1.6.0` trở lên nhưng thấp hơn `2.0.0`. Khi CLI đang chạy nằm ngoài khoảng này, Terraform sẽ báo lỗi về ràng buộc phiên bản.
+This is an illustrative syntax example; the project team must choose version bounds based on the actual tested version and the features the configuration uses. The constraint above allows CLI versions `1.6.0` and above, but lower than `2.0.0`. When the running CLI falls outside this range, Terraform reports a version constraint error.
 
-`required_version` chỉ kiểm tra phiên bản Terraform CLI. Nó không tự cài đặt, nâng cấp hoặc chuyển đổi CLI trên máy. Thành viên nhóm cần cài một phiên bản phù hợp bằng phương thức quản lý phần mềm đã thống nhất. Trong môi trường có nhiều dự án yêu cầu các phiên bản khác nhau, nhóm có thể dùng trình quản lý phiên bản Terraform để chuyển đổi có kiểm soát, đồng thời vẫn phải bảo đảm CI/CD sử dụng phiên bản tương thích.
+`required_version` only checks the Terraform CLI version. It does not automatically install, upgrade, or switch the CLI on the machine. Team members need to install an appropriate version using the agreed software management method. In environments with multiple projects requiring different versions, teams may use a Terraform version manager for controlled switching, while still ensuring CI/CD uses a compatible version.
 
-Không nhầm ràng buộc CLI với `required_providers`. `required_providers` khai báo các provider mà cấu hình cần và các ràng buộc phiên bản của chúng. Tệp `.terraform.lock.hcl` được Terraform sử dụng để ghi nhận lựa chọn phiên bản provider nhằm giúp các lần khởi tạo sau nhất quán hơn; tệp này không khóa phiên bản Terraform CLI.
+Do not confuse the CLI constraint with `required_providers`. `required_providers` declares the providers the configuration needs and their version constraints. The `.terraform.lock.hcl` file is used by Terraform to record selected provider versions for more consistent subsequent initializations; this file does not lock the Terraform CLI version.
 
-## 9. Một số lỗi cài đặt thường gặp
+## 9. Common installation errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra và xử lý |
+| Symptom | Possible Cause | How to Check and Resolve |
 | --- | --- | --- |
-| `terraform` không được nhận diện hoặc `command not found` | Thư mục chứa chương trình chưa nằm trong `PATH`, hoặc terminal chưa nạp biến môi trường mới. | Kiểm tra vị trí tệp thực thi, xem `PATH`, thêm đúng thư mục và mở terminal mới. |
-| Lệnh chạy nhưng hiển thị phiên bản cũ | Có nhiều bản Terraform và bản cũ đứng trước trong `PATH`. | Dùng `Get-Command -All`, `where.exe` hoặc `type -a` để tìm tất cả đường dẫn; điều chỉnh thứ tự hoặc gỡ bản cũ. |
-| `Permission denied` trên Linux hoặc macOS | Tệp thực thi chưa có quyền chạy hoặc thư mục cài đặt không phù hợp. | Cài lại với quyền phù hợp; nếu cài thủ công, kiểm tra quyền thực thi bằng `chmod +x terraform` trước khi đặt tệp vào thư mục đích. |
-| `Exec format error` hoặc chương trình không khởi chạy | Đã tải nhầm hệ điều hành hoặc kiến trúc CPU. | Kiểm tra `uname -m` và chọn đúng gói cho hệ điều hành, kiến trúc của máy. |
-| Phiên bản CLI không thỏa `required_version` | Dự án yêu cầu một khoảng phiên bản khác với bản đang chạy. | Đọc ràng buộc trong cấu hình, cài phiên bản được dự án hỗ trợ và kiểm tra lại bằng `terraform version`. |
-| Không tải được gói hoặc checksum không khớp | Kết nối, proxy, tệp tải xuống hoặc nguồn tải có vấn đề. | Tải lại từ trang chính thức; kiểm tra proxy và đối chiếu checksum/chữ ký trước khi cài. Không sử dụng gói có checksum không khớp. |
+| `terraform` is not recognized or `command not found` | The directory containing the program is not in `PATH`, or the terminal has not loaded the new environment variable. | Check the executable location, inspect `PATH`, add the right directory, and open a new terminal. |
+| Command runs but displays an old version | Multiple Terraform installations exist and an older one appears earlier in `PATH`. | Use `Get-Command -All`, `where.exe`, or `type -a` to find all paths; adjust the order or remove the old version. |
+| `Permission denied` on Linux or macOS | The executable lacks execute permission or the installation directory is inappropriate. | Reinstall with proper permissions; if installed manually, check execute permission with `chmod +x terraform` before placing the file in the target directory. |
+| `Exec format error` or the program fails to launch | Downloaded the wrong operating system or CPU architecture. | Check `uname -m` and select the right package for the machine's OS and architecture. |
+| CLI version does not satisfy `required_version` | The project requires a different version range than the one running. | Read the constraint in the configuration, install a project-supported version, and recheck with `terraform version`. |
+| Failed to download package or checksum mismatch | Issue with network connection, proxy, DNS, downloaded file, or download source. | Re-download from the official page; check proxy settings and verify checksum/signature before installing. Do not use a package with a checksum mismatch. |
 
-Khi xử lý lỗi, nên xác định trước terminal đang gọi tệp thực thi nào. Điều này giúp phân biệt lỗi cài đặt, lỗi `PATH`, lỗi kiến trúc và lỗi tương thích phiên bản.
+When troubleshooting, first determine which executable the terminal is calling. This helps distinguish installation errors, `PATH` errors, architecture mismatches, and version compatibility errors.
 
-## 10. Quy trình kiểm tra nhanh trước khi làm việc với dự án
+## 10. Quick verification checklist before working on a project
 
-Trước khi chạy các lệnh làm thay đổi hạ tầng, có thể thực hiện lần lượt các bước sau:
+Before running commands that modify infrastructure, you can perform the following steps in order:
 
-1. Xác nhận máy đã cài Terraform từ nguồn được phê duyệt.
-2. Chạy `terraform version` và ghi nhận phiên bản cùng nền tảng hiển thị.
-3. Kiểm tra đường dẫn chương trình bằng lệnh phù hợp với hệ điều hành để phát hiện bản cài trùng lặp.
-4. Đọc `required_version` trong cấu hình dự án và xác nhận CLI đang dùng thỏa điều kiện.
-5. Nếu làm việc theo nhóm hoặc trên CI/CD, đối chiếu cách cài đặt và phiên bản CLI giữa máy cá nhân với pipeline.
+1. Confirm Terraform is installed on the machine from an approved source.
+2. Run `terraform version` and note the displayed version and platform.
+3. Check the executable path using the OS-appropriate command to detect duplicate installations.
+4. Read `required_version` in the project configuration and confirm the active CLI satisfies the condition.
+5. If working in a team or on CI/CD, compare the installation method and CLI version between your personal machine and the pipeline.
 
-Khi các bước này đạt yêu cầu, có thể chuyển sang khởi tạo thư mục làm việc bằng `terraform init`. Bước khởi tạo sẽ tải các provider và module mà cấu hình khai báo, đồng thời chuẩn bị backend nếu dự án sử dụng backend từ xa.
+Once these steps pass, you can proceed to initialize the working directory with `terraform init`. The initialization step downloads the providers and modules declared in the configuration and prepares the backend if the project uses a remote backend.
 
-## Kết luận
+## Conclusion
 
-Terraform CLI là công cụ điều khiển quy trình làm việc với hạ tầng được mô tả bằng HCL. Cài đặt đúng gói theo hệ điều hành và kiến trúc, cấu hình `PATH`, xác minh nguồn tải và kiểm tra bằng `terraform version` giúp bảo đảm terminal đang chạy đúng chương trình. Khai báo `required_version` trong dự án và thống nhất phiên bản trên máy phát triển với CI/CD giúp giảm lỗi do khác biệt môi trường trước khi thực hiện các thay đổi hạ tầng.
+Terraform CLI is the tool that drives the workflow for infrastructure described in HCL. Installing the right package for your OS and architecture, configuring `PATH`, verifying the download source, and checking with `terraform version` ensure the terminal runs the intended executable. Declaring `required_version` in the project and aligning versions between development machines and CI/CD reduce errors caused by environment differences before making infrastructure changes.

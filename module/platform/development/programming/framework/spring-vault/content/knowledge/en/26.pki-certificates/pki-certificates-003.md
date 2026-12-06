@@ -1,36 +1,36 @@
-# Yêu cầu chứng thư theo tên miền, SAN và TTL bằng Spring Vault
+# Requesting Certificates by Domain, SAN, and TTL with Spring Vault
 
-## 1. Mục tiêu và tình huống thực tế
+## 1. Objective and real-world scenario
 
-Trong hệ thống Java dùng HTTPS hoặc mTLS, mỗi dịch vụ cần **chứng thư X.509** xác nhận danh tính của nó. **HashiCorp Vault PKI Secrets Engine** có thể cấp chứng thư từ một CA đã cấu hình, còn **Spring Vault** cho phép Java gọi Vault qua **VaultTemplate/VaultOperations** bằng danh tính workload. Nhờ đó, dịch vụ có thể yêu cầu chứng thư cho tên miền được phép, các tên thay thế (**SAN**) và thời hạn sử dụng (**TTL**) mà không phải cấu hình một chứng thư tĩnh lâu dài.
+In Java systems using HTTPS or mTLS, each service needs an **X.509 certificate** verifying its identity. **HashiCorp Vault PKI Secrets Engine** can issue certificates from a configured CA, while **Spring Vault** lets Java call Vault through **VaultTemplate/VaultOperations** using a workload identity. This allows a service to request certificates for allowed domains, Subject Alternative Names (**SAN**), and validity lifetimes (**TTL**) without configuring a static long-lived certificate.
 
-Bài học này tập trung vào yêu cầu cấp chứng thư, với ví dụ nội bộ:
+This lesson focuses on certificate issuance requests using an internal example:
 
 - **Common Name (CN):** api.example.internal.
-- **DNS Subject Alternative Names (DNS SAN):** api.example.internal và api-alt.example.internal.
-- **TTL mong muốn:** 12 giờ.
-- **PKI mount:** pki; **role cấp chứng thư:** server-int.
-- **Ứng dụng:** một dịch vụ Spring Boot cần chứng thư máy chủ TLS.
+- **DNS Subject Alternative Names (DNS SAN):** api.example.internal and api-alt.example.internal.
+- **Requested TTL:** 12 hours.
+- **PKI mount:** pki; **issuance role:** server-int.
+- **Application:** a Spring Boot service needing a TLS server certificate.
 
-Các tên miền chỉ dùng để minh họa. Trong môi trường thật, thay bằng những DNS name mà ứng dụng thực sự phục vụ và mà vai trò PKI cho phép.
+The domain names are for illustration only. In real environments, replace them with the DNS names the application actually serves and that the PKI role allows.
 
-Sau bài này, bạn sẽ hiểu cách cấu hình chính sách cấp phát ở Vault, dùng **VaultPkiOperations.issueCertificate(...)**, đọc thời hạn thực tế trên chứng thư, xác minh DNS SAN và tránh làm lộ private key.
+After this lesson, you will understand how to configure issuance policies in Vault, use **VaultPkiOperations.issueCertificate(...)**, inspect actual validity periods on the certificate, verify DNS SANs, and avoid exposing the private key.
 
-## 2. Ba tham số chính: CN, SAN và TTL
+## 2. Three primary parameters: CN, SAN, and TTL
 
-| Tham số | Ý nghĩa khi cấp chứng thư | Lưu ý |
+| Parameter | Meaning during issuance | Notes |
 | --- | --- | --- |
-| **CN / common_name** | Tên định danh trong phần Subject của chứng thư, ví dụ api.example.internal. | Các TLS client hiện đại chủ yếu kiểm tra hostname trong **SAN**; chỉ có CN là chưa đủ cho nhiều trường hợp. |
-| **DNS SAN / alt_names** | Danh sách DNS name khác hoặc bổ sung mà chứng thư cho phép dùng, ví dụ api-alt.example.internal. | Từng tên phải phù hợp với policy của **PKI role**. Trong ví dụ, đưa cả CN vào DNS SAN để kiểm tra hostname minh bạch. |
-| **IP SAN / ip_sans** | Địa chỉ IP được đưa vào Subject Alternative Name. | Chỉ dùng nếu thực sự kết nối bằng IP và role cho phép; IP không phải DNS SAN. |
-| **URI SAN / uri_sans** | Danh tính dạng URI, đôi khi sử dụng trong hệ thống service identity. | Cần chính sách URI SAN thích hợp ở role. |
-| **TTL** | Khoảng thời gian chứng thư được yêu cầu có hiệu lực, ví dụ 12h. | Chịu ràng buộc bởi TTL tối đa của role, cấu hình PKI và thời hạn CA/issuer. |
+| **CN / common_name** | Identifier in the Subject field of the certificate, e.g., api.example.internal. | Modern TLS clients verify hostnames primarily via **SAN**; CN alone is insufficient in many cases. |
+| **DNS SAN / alt_names** | List of additional or alternative DNS names the certificate permits, e.g., api-alt.example.internal. | Each name must comply with the **PKI role** policy. In the example, CN is also included in DNS SAN for explicit hostname checking. |
+| **IP SAN / ip_sans** | IP address included in Subject Alternative Name. | Use only if clients genuinely connect by IP and the role permits it; an IP is not a DNS SAN. |
+| **URI SAN / uri_sans** | URI-formatted identity, sometimes used in service identity systems. | Requires an appropriate URI SAN policy on the role. |
+| **TTL** | Requested validity duration for the certificate, e.g., 12h. | Constrained by role max TTL, PKI configuration, and CA/issuer lifetime. |
 
-**CN không thay thế cho SAN.** Khi client kết nối tới **api-alt.example.internal**, nó kiểm tra tên này có nằm trong DNS SAN của chứng thư hay không. Dù CN là **api.example.internal**, kết nối tới tên phụ vẫn hợp lệ về khía cạnh tên miền nếu SAN có tên phụ và chuỗi tin cậy cùng các điều kiện TLS khác đều đạt.
+**CN does not replace SAN.** When a client connects to **api-alt.example.internal**, it checks whether that name is present in the certificate's DNS SANs. Even when CN is **api.example.internal**, connecting to the secondary name is valid for hostname verification if the SAN contains that secondary name and the trust chain and other TLS checks pass.
 
-**TTL không phải TTL của Vault token.** Token ứng dụng có thời hạn và chính sách truy cập riêng; thời hạn chứng thư nằm trong hai trường X.509 **notBefore** và **notAfter**. Token hết hạn không làm chứng thư đã được cấp lập tức hết hạn; ngược lại, chứng thư hết hạn cũng không làm token tự hết hạn.
+**TTL is not the Vault token TTL.** The application token has its own lifetime and access policy; certificate validity is recorded in the X.509 **notBefore** and **notAfter** fields. Token expiration does not immediately expire an already-issued certificate; conversely, certificate expiration does not automatically expire the token.
 
-### Luồng yêu cầu cấp chứng thư
+### Certificate issuance request flow
 
 ~~~mermaid
 sequenceDiagram
@@ -41,32 +41,32 @@ sequenceDiagram
 
     Workload->>Spring: CN + DNS SAN + TTL (12h)
     Spring->>Vault: POST /v1/pki/issue/server-int
-    Note over Spring,Vault: Token workload có quyền update path issue
-    Vault->>Vault: Kiểm tra role, SAN, TTL, issuer
+    Note over Spring,Vault: Workload token has update permission on issue path
+    Vault->>Vault: Validate role, SAN, TTL, issuer
     Vault-->>Spring: Certificate + private_key + CA chain
     Spring-->>Workload: CertificateBundle
-    Workload->>Workload: Kiểm tra SAN và notAfter
-    Workload->>TLS: Cài chứng thư và private key an toàn
+    Workload->>Workload: Verify SAN and notAfter
+    Workload->>TLS: Install certificate and private key securely
 ~~~
 
-Điểm quan trọng là **role ở Vault quyết định tên nào được phép cấp**. Không được suy luận rằng ứng dụng có thể yêu cầu bất kỳ CN, SAN hoặc TTL nào chỉ vì nó đã xác thực thành công vào Vault.
+The key point is that **the Vault role determines which names are allowed to be issued**. Never infer that an application can request any CN, SAN, or TTL merely because it successfully authenticated to Vault.
 
-## 3. Chuẩn bị PKI engine, issuer và role
+## 3. Preparing the PKI engine, issuer, and role
 
-Ví dụ giả định quản trị viên đã bật **pki** và cấu hình một CA/issuer có khả năng ký chứng thư cho **example.internal**. Cách dựng root CA, intermediate CA, chuỗi tin cậy, CRL và OCSP thuộc phần quản trị PKI; trong môi trường thật nên sử dụng quy trình CA/issuer được tổ chức phê duyệt.
+The example assumes an administrator has enabled **pki** and configured a CA/issuer capable of signing certificates for **example.internal**. Building root CAs, intermediate CAs, trust chains, CRLs, and OCSP belongs to PKI administration; real environments should follow organization-approved CA/issuer procedures.
 
-Để kiểm tra mount khi có quyền quản trị:
+To check mounts with administrative permissions:
 
 ~~~bash
 vault secrets list
 
-# Chỉ thực hiện bước này nếu mount pki chưa tồn tại:
+# Only perform this step if the pki mount does not already exist:
 vault secrets enable -path=pki pki
 ~~~
 
-Bật secrets engine **chưa đủ** để cấp chứng thư; phải thiết lập CA/issuer và đường dẫn cấp phát hợp lệ trước khi gọi API issue.
+Enabling the secrets engine **is not enough** to issue certificates; a valid CA/issuer and issuance path must be configured before calling the issue API.
 
-Quản trị viên có thể tạo role demo như sau:
+An administrator can create the demo role as follows:
 
 ~~~bash
 vault write pki/roles/server-int \
@@ -78,17 +78,17 @@ vault write pki/roles/server-int \
   max_ttl="72h"
 ~~~
 
-Ý nghĩa của policy cấp phát:
+Meaning of the issuance policy:
 
-- **allowed_domains="example.internal"** cùng **allow_subdomains=true** cho phép các tên con phù hợp, chẳng hạn **api.example.internal** và **api-alt.example.internal**.
-- **allow_bare_domains=false** không cho yêu cầu chính tên gốc **example.internal**.
-- **allow_ip_sans=false** chặn việc thêm IP SAN tùy ý trong ví dụ.
-- **ttl=24h** là thời hạn mặc định của role nếu yêu cầu không nêu TTL.
-- **max_ttl=72h** giới hạn thời hạn mà role chấp nhận; yêu cầu **12h** nằm trong giới hạn đó.
+- **allowed_domains="example.internal"** together with **allow_subdomains=true** allows matching subdomains such as **api.example.internal** and **api-alt.example.internal**.
+- **allow_bare_domains=false** forbids requesting the bare apex name **example.internal**.
+- **allow_ip_sans=false** blocks arbitrary IP SANs in this example.
+- **ttl=24h** is the role's default lifetime when the request omits a TTL.
+- **max_ttl=72h** caps the lifetime accepted by the role; a **12h** request falls within this limit.
 
-Role chỉ là một phần của chính sách: issuer phải hợp lệ và còn thời hạn phù hợp, còn ứng dụng cần được cấp quyền gọi đúng endpoint.
+The role is only part of the policy: the issuer must be valid with sufficient remaining lifetime, and the application must be authorized to call the right endpoint.
 
-Ví dụ policy HCL dành riêng cho workload có quyền phát hành chứng thư qua role **server-int**:
+Example HCL policy dedicated to a workload authorized to issue certificates via role **server-int**:
 
 ~~~hcl
 path "pki/issue/server-int" {
@@ -96,13 +96,13 @@ path "pki/issue/server-int" {
 }
 ~~~
 
-Quản trị viên gắn policy này với phương thức xác thực workload (ví dụ Kubernetes auth hoặc AppRole) đã thiết lập. Ứng dụng chỉ cần quyền **update** đối với endpoint cấp phát của role cần sử dụng; không cần quyền tạo CA, chỉnh role, đọc private key CA hay cấp token quản trị.
+The administrator attaches this policy to the configured workload authentication method (e.g., Kubernetes auth or AppRole). The application only needs **update** permission on the issuance endpoint for its role; it does not need permissions to create CAs, modify roles, read CA private keys, or issue admin tokens.
 
-**Không sử dụng root token trong ứng dụng.** Cũng không bật tùy chọn cho cấp mọi tên miền để xử lý nhanh lỗi cấu hình, vì điều đó phá vỡ giới hạn danh tính của role.
+**Do not use a root token in the application.** Nor should you enable options that allow issuing any domain as a quick workaround for configuration errors, as that breaks the role's identity boundaries.
 
-## 4. Thử yêu cầu bằng Vault CLI
+## 4. Testing the request with the Vault CLI
 
-Trước khi viết Java, quản trị viên hoặc workload thử nghiệm có thể gọi cùng endpoint bằng Vault CLI:
+Before writing Java code, an administrator or test workload can call the same endpoint using the Vault CLI:
 
 ~~~bash
 vault write -format=json pki/issue/server-int \
@@ -117,9 +117,9 @@ vault write -format=json pki/issue/server-int \
     }'
 ~~~
 
-Lệnh trên chỉ hiển thị thông tin không nhạy cảm, **không in private key**. Tham số **alt_names** là chuỗi các DNS/email SAN phân tách bằng dấu phẩy trong API của Vault; với **ip_sans** và **uri_sans** phải dùng trường riêng.
+The command above prints only non-sensitive metadata and **does not print the private key**. The **alt_names** parameter is a comma-separated string of DNS/email SANs in Vault's API; **ip_sans** and **uri_sans** require separate fields.
 
-Để kiểm tra CN, SAN và thời hạn trên chứng thư vừa cấp:
+To inspect CN, SAN, and validity dates on the newly issued certificate:
 
 ~~~bash
 vault write -format=json pki/issue/server-int \
@@ -130,7 +130,7 @@ vault write -format=json pki/issue/server-int \
   | openssl x509 -noout -subject -dates -ext subjectAltName
 ~~~
 
-Ví dụ dạng thông tin có thể quan sát được (giờ cụ thể thay đổi theo lúc yêu cầu):
+Example of the observable output (exact timestamps vary with request time):
 
 ~~~text
 subject=CN = api.example.internal
@@ -140,20 +140,20 @@ X509v3 Subject Alternative Name:
     DNS:api.example.internal, DNS:api-alt.example.internal
 ~~~
 
-Hai lệnh CLI **phát hành hai chứng thư khác nhau**, vì mỗi lần gọi endpoint issue là một yêu cầu cấp phát mới. Trong ứng dụng thật, cần quản lý vòng đời và lưu bản phát hành tương ứng một cách an toàn. Không lặp lại yêu cầu cấp chỉ để xem lại trường dữ liệu có thể lưu/kiểm tra từ lần cấp trước.
+The two CLI commands **issue two distinct certificates**, because every call to the issue endpoint creates a new issuance. In real applications, manage the lifecycle and store the issued material safely. Do not repeat an issue request merely to re-read fields that could have been saved/checked from the initial issuance.
 
-**Lưu ý bảo mật:** endpoint **issue** trả về **private_key** dưới dạng nội dung nhạy cảm đi cùng chứng thư; không ghi toàn bộ JSON vào console, log, crash report hoặc file nằm trong Git. Chứng thư công khai có thể được quan sát, nhưng private key phải được bảo vệ như một bí mật.
+**Security note:** the **issue** endpoint returns **private_key** as sensitive data alongside the certificate; do not print the full JSON to the console, logs, crash reports, or files committed to Git. The public certificate may be inspected, but the private key must be protected as a secret.
 
-## 5. Gửi CN, SAN và TTL từ Java bằng Spring Vault
+## 5. Sending CN, SAN, and TTL from Java with Spring Vault
 
-Ứng dụng Spring cần dependency **org.springframework.vault:spring-vault-core** (trực tiếp hoặc thông qua cấu hình dependency tương ứng) và một bean **VaultOperations** đã có endpoint Vault, TLS trust và xác thực workload. Trong Spring Cloud Vault, dùng cơ chế cấu hình và đăng nhập đang áp dụng của dự án để cung cấp bean này.
+The Spring application requires the **org.springframework.vault:spring-vault-core** dependency (directly or via the appropriate dependency configuration) and a **VaultOperations** bean configured with the Vault endpoint, TLS trust, and workload authentication. In Spring Cloud Vault, use the project's active configuration and authentication setup to provide this bean.
 
-Spring Vault có hai thành phần cốt lõi:
+Spring Vault offers two core components:
 
-- **VaultOperations.opsForPki("pki")** tạo API truy cập PKI tại mount **pki**. Nếu dùng mount mặc định, có thể gọi **opsForPki()**.
-- **VaultCertificateRequest** biểu diễn yêu cầu gồm **commonName**, **altNames** và **ttl**, sau đó **VaultPkiOperations.issueCertificate(roleName, request)** gửi yêu cầu và nhận **VaultCertificateResponse**.
+- **VaultOperations.opsForPki("pki")** returns the PKI access API at the **pki** mount. If using the default mount, you can call **opsForPki()**.
+- **VaultCertificateRequest** represents a request with **commonName**, **altNames**, and **ttl**, after which **VaultPkiOperations.issueCertificate(roleName, request)** sends the request and returns a **VaultCertificateResponse**.
 
-Ví dụ service:
+Service example:
 
 ~~~java
 import java.security.cert.CertificateException;
@@ -192,32 +192,32 @@ public class ServiceCertificateIssuer {
         VaultCertificateResponse response =
                 pki.issueCertificate(ROLE, request);
 
-        // getRequiredData() báo lỗi nếu response không chứa bundle.
+        // getRequiredData() throws an error if the response does not contain a bundle.
         CertificateBundle bundle = response.getRequiredData();
 
-        // Xác minh chứng thư hiện nằm trong khoảng thời gian có hiệu lực.
+        // Verify the certificate is currently within its validity period.
         X509Certificate x509 = bundle.getX509Certificate();
         x509.checkValidity();
 
-        // Chỉ trả cho thành phần nội bộ được phép cài đặt TLS certificate.
+        // Return only to the internal component authorized to install the TLS certificate.
         return bundle;
     }
 }
 ~~~
 
-Ở ví dụ này:
+In this example:
 
-1. **commonName(COMMON_NAME)** đặt CN mong muốn.
-2. **altNames(...)** gửi danh sách DNS SAN. Khai báo rõ CN trong SAN để chủ động đáp ứng kiểm tra tên miền.
-3. **ttl(Duration.ofHours(12))** gửi thời gian hiệu lực yêu cầu; đây không phải cam kết Vault chắc chắn cấp đúng 12 giờ trong mọi cấu hình.
-4. **issueCertificate(...)** chỉ yêu cầu phát hành theo role; Vault có thể từ chối nếu CN/SAN/TTL vi phạm role hoặc issuer không khả dụng.
-5. **getRequiredData()** lấy **CertificateBundle**, chứa chứng thư X.509, private key do endpoint issue trả về và thông tin CA/issuer đi kèm.
+1. **commonName(COMMON_NAME)** sets the desired CN.
+2. **altNames(...)** sends the list of DNS SANs. Explicitly include the CN in SANs to proactively satisfy hostname verification.
+3. **ttl(Duration.ofHours(12))** sends the requested validity duration; this is not a guarantee Vault will grant exactly 12 hours under every configuration.
+4. **issueCertificate(...)** only requests issuance under the role; Vault may reject it if CN/SAN/TTL violates the role or the issuer is unavailable.
+5. **getRequiredData()** extracts **CertificateBundle**, which contains the X.509 certificate, the private key returned by the issue endpoint, and the accompanying CA/issuer information.
 
-**Private key được sinh ở phía Vault cho request issue và trả về trong response.** Vì ứng dụng nhận private key dưới dạng rõ, cần vận chuyển qua TLS, hạn chế đối tượng tiếp cận và cài đặt vào keystore/TLS runtime an toàn. Không serialize toàn bộ **CertificateBundle** vào response REST công khai hay log đối tượng này.
+**The private key is generated on the Vault side for an issue request and returned in the response.** Since the application receives the private key in plaintext, transport it over TLS, restrict access, and install it securely into the keystore/TLS runtime. Never serialize the full **CertificateBundle** into a public REST response or log this object.
 
-### Đọc thông tin chứng thư để kiểm tra kết quả
+### Inspecting certificate details to verify the result
 
-Một đoạn mã dùng **X509Certificate** có thể đọc thời hạn và SAN trước khi đưa chứng thư vào TLS runtime:
+Code using **X509Certificate** can inspect validity dates and SANs before loading the certificate into the TLS runtime:
 
 ~~~java
 CertificateBundle bundle = certificateIssuer.issue();
@@ -228,54 +228,54 @@ System.out.println("Valid from: " + certificate.getNotBefore());
 System.out.println("Valid until: " + certificate.getNotAfter());
 System.out.println("SAN: " + certificate.getSubjectAlternativeNames());
 
-// Tuyệt đối không in: bundle.getPrivateKey()
+// Never print: bundle.getPrivateKey()
 ~~~
 
-Đoạn minh họa chỉ in metadata của chứng thư. Trong ứng dụng thật, log ở mức phù hợp hoặc thu thập metric về **notAfter**, tránh log SAN/CN nếu đây là metadata nhạy cảm của hệ thống nội bộ.
+The snippet prints only certificate metadata. In real applications, log at an appropriate level or emit metrics on **notAfter**, avoiding logging SANs/CNs if they constitute sensitive internal topology metadata.
 
-Bạn có thể dùng **bundle.getCertificate()** để lấy chứng thư ở dạng đã mã hóa PEM/DER, **bundle.getPrivateKey()** để lấy private key (nhạy cảm), và **bundle.getIssuingCaCertificate()** để lấy chứng thư CA phát hành. Chúng không phải chuỗi có thể thay thế cho nhau: chứng thư công khai được gửi cho peer khi bắt tay TLS; private key phải được giữ bí mật ở phía máy chủ; CA chain cần được peer tin cậy đúng cách.
+You can use **bundle.getCertificate()** to get the PEM/DER-encoded certificate, **bundle.getPrivateKey()** to get the private key (sensitive), and **bundle.getIssuingCaCertificate()** to get the issuing CA certificate. They are not interchangeable strings: the public certificate is sent to peers during the TLS handshake; the private key must remain secret on the server; and the CA chain must be properly trusted by peers.
 
-### Khi nào dùng sign thay vì issue?
+### When to use sign instead of issue?
 
-Với **issueCertificate(...)**, Vault sinh cặp khóa và trả private key kèm chứng thư. Nếu yêu cầu **private key không rời khỏi máy/HSM tạo khóa**, ứng dụng cần tự sinh khóa và tạo **CSR**, rồi dùng **VaultPkiOperations.signCertificateRequest(...)** để Vault ký CSR. Khi đó Vault không cần nhận private key. Đây là khác biệt quan trọng khi chọn luồng PKI cho workload.
+With **issueCertificate(...)**, Vault generates the keypair and returns the private key with the certificate. If policy requires that **the private key never leave the machine/HSM that generated it**, the application must generate its own key and create a **CSR**, then call **VaultPkiOperations.signCertificateRequest(...)** so Vault signs the CSR. Vault then never receives the private key. This is an important distinction when choosing a PKI flow for a workload.
 
-## 6. Những giới hạn TTL phải xác minh
+## 6. TTL constraints to verify
 
-Không nên giả định chứng thư có **notAfter = thời điểm Java gọi API + đúng 12h**. Điều cần kiểm tra là khoảng hiệu lực X.509 thực tế.
+Do not assume a certificate has **notAfter = Java API call time + exact 12h**. You must inspect the actual X.509 validity window.
 
-| Nguồn giới hạn | Tác động |
+| Constraint source | Effect |
 | --- | --- |
-| **TTL yêu cầu (12h)** | Thời lượng mong muốn khi gọi issue. |
-| **Role ttl (24h)** | TTL mặc định nếu ứng dụng không chỉ định giá trị. |
-| **Role max_ttl (72h)** | Chặn yêu cầu vượt quá giới hạn vai trò. |
-| **PKI/system mount TTL** | Có thể tác động tới thời lượng hợp lệ theo cấu hình Vault. |
-| **CA/issuer hết hạn** | Có thể làm Vault rút ngắn hoặc từ chối cấp chứng thư tùy phiên bản/cấu hình; chứng thư không được giả định còn hữu ích sau khi chuỗi CA hết hiệu lực. |
+| **Requested TTL (12h)** | Desired lifetime passed in the issue call. |
+| **Role ttl (24h)** | Default TTL if the application does not specify a value. |
+| **Role max_ttl (72h)** | Blocks requests exceeding the role's maximum. |
+| **PKI/system mount TTL** | Can bound the allowed validity based on Vault configuration. |
+| **CA/issuer expiration** | Can cause Vault to cap or reject issuance depending on version/settings; a certificate must not be assumed useful after the CA chain expires. |
 
-Ví dụ yêu cầu **96h** với role **max_ttl=72h** phải được xem là yêu cầu không hợp lệ theo giới hạn role; không xử lý bằng cách tăng max TTL chỉ để vượt qua lỗi. Nếu không truyền TTL, Vault áp dụng thời hạn mặc định theo chính sách role/engine.
+For example, requesting **96h** against a role with **max_ttl=72h** must be treated as an invalid request under role limits; do not work around it by raising max TTL merely to bypass the error. If no TTL is passed, Vault applies the default lifetime per role/engine policy.
 
-Có thể kiểm tra bằng Java:
+You can verify in Java:
 
 ~~~java
 X509Certificate certificate = bundle.getX509Certificate();
 
-certificate.checkValidity(); // Xác nhận hiện tại nằm trong [notBefore, notAfter].
+certificate.checkValidity(); // Confirms now is within [notBefore, notAfter].
 long secondsRemaining = Duration.between(
         java.time.Instant.now(),
         certificate.getNotAfter().toInstant()
 ).getSeconds();
 
 if (secondsRemaining <= 0) {
-    throw new IllegalStateException("Chứng thư không còn hiệu lực");
+    throw new IllegalStateException("Certificate is no longer valid");
 }
 ~~~
 
-**Đừng dùng TTL của Vault token hoặc lease làm nguồn chuẩn cho ngày hết hạn X.509.** Theo dõi chính trường **notAfter** trong chứng thư và thiết kế luồng cấp lại trước khi hết hạn. Việc bật TTL 12 giờ không khiến ứng dụng tự động thay chứng thư đang phục vụ TLS; cơ chế tự gia hạn/cài đặt lại là phần cần xây dựng riêng.
+**Do not use the Vault token or lease TTL as the source of truth for X.509 expiration.** Track the certificate's **notAfter** field directly and design a reissuance flow before expiration. Setting a 12-hour TTL does not automatically rotate the certificate currently served over TLS; automatic renewal/reinstallation must be built separately.
 
-## 7. Xác minh SAN đúng kiểu dữ liệu
+## 7. Verifying SAN with the right data type
 
-Subject Alternative Name trong X.509 gồm nhiều kiểu. Trong Java, **X509Certificate.getSubjectAlternativeNames()** trả về các mục có type; **type 2** biểu diễn **DNS name**, **type 7** biểu diễn địa chỉ IP.
+Subject Alternative Names in X.509 have multiple types. In Java, **X509Certificate.getSubjectAlternativeNames()** returns typed entries; **type 2** represents a **DNS name**, and **type 7** represents an IP address.
 
-Ví dụ hàm kiểm tra một DNS SAN bắt buộc:
+Example helper to verify a required DNS SAN:
 
 ~~~java
 import java.security.cert.CertificateParsingException;
@@ -298,43 +298,43 @@ public static boolean hasDnsSan(
 }
 ~~~
 
-Ví dụ sử dụng sau khi issue:
+Example usage after issuance:
 
 ~~~java
 X509Certificate cert = certificateIssuer.issue().getX509Certificate();
 
 if (!hasDnsSan(cert, "api.example.internal")
         || !hasDnsSan(cert, "api-alt.example.internal")) {
-    throw new IllegalStateException("Chứng thư thiếu DNS SAN yêu cầu");
+    throw new IllegalStateException("Certificate is missing required DNS SAN");
 }
 ~~~
 
-Hàm trên chỉ kiểm tra **sự hiện diện của DNS SAN được cấp**, không thay thế thuật toán xác minh hostname và toàn bộ TLS peer verification của JDK/HTTP client. Hostname wildcard, IDN, chuỗi CA, mục đích sử dụng khóa, tin cậy CA và revocation cần được xử lý bởi các thành phần TLS được cấu hình đúng chuẩn.
+The helper above only checks **the presence of the issued DNS SAN**; it does not replace hostname verification algorithms or full JDK/HTTP client TLS peer verification. Wildcard hostnames, IDNs, CA chains, key usages, CA trust, and revocation must be handled by properly configured TLS components.
 
-Nếu dịch vụ được truy cập bằng IP, phải yêu cầu **IP SAN** qua **ipSubjectAltNames(...)** và bảo đảm role có **allow_ip_sans=true** cùng ràng buộc đủ chặt. Không nhét địa chỉ IP vào **altNames(...)** với kỳ vọng nó trở thành IP SAN.
+If a service is accessed by IP, you must request an **IP SAN** via **ipSubjectAltNames(...)** and ensure the role has **allow_ip_sans=true** with suitably tight constraints. Do not put an IP address into **altNames(...)** expecting it to become an IP SAN.
 
-## 8. Lỗi thường gặp và cách xử lý
+## 8. Common errors and resolution
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh/xử lý |
+| Symptom | Possible cause | How to verify/resolve |
 | --- | --- | --- |
-| HTTP 403 / permission denied | Token workload thiếu **update** ở **pki/issue/server-int**. | Kiểm tra policy, phương thức auth và path chính xác; không thử bằng root token trong ứng dụng. |
-| Role báo name không hợp lệ | CN hoặc một SAN vượt **allowed_domains**, không được phép wildcard hoặc tên miền sai. | Kiểm tra từng CN/SAN so với role; chỉ yêu cầu danh tính thực sự cần. |
-| TTL không được chấp nhận | TTL vượt **max_ttl** hoặc giới hạn PKI/issuer. | Điều chỉnh TTL trong giới hạn được quản trị cho phép, kiểm tra thời hạn CA. |
-| Chứng thư thiếu tên kết nối | DNS hostname không xuất hiện trong SAN, hoặc đã loại CN khỏi SAN. | Đưa hostname kết nối vào DNS SAN và xác minh chứng thư thực tế. |
-| Truy cập bằng IP bị lỗi | Role chặn IP SAN, hoặc chứng thư chỉ chứa DNS SAN. | Dùng DNS được quản lý hoặc cấu hình IP SAN hợp lệ theo policy. |
-| Java không kết nối được tới Vault | DNS, TLS trust, token hết hạn, network hoặc Vault không sẵn sàng. | Kiểm tra kết nối qua TLS, health và xác thực workload; phân loại 4xx với lỗi hạ tầng. |
-| Trình duyệt/TLS client không tin chứng thư | CA phát hành chưa nằm trong truststore hoặc chain thiếu/sai. | Cài đặt đúng CA trust chain phía client; không tắt certificate validation. |
-| TLS vẫn dùng chứng thư cũ | Đã issue mới nhưng chưa nạp vào TLS runtime, hoặc chưa reload listener. | Thiết lập cơ chế thay keystore/SSL context an toàn và xác minh chứng thư đang được phục vụ. |
+| HTTP 403 / permission denied | Workload token lacks **update** on **pki/issue/server-int**. | Check policy, auth method, and exact path; do not test with a root token in the application. |
+| Role reports invalid name | CN or a SAN exceeds **allowed_domains**, disallowed wildcard, or wrong domain. | Check each CN/SAN against the role; request only genuinely needed identities. |
+| TTL rejected | TTL exceeds **max_ttl** or PKI/issuer limits. | Adjust TTL within admin-permitted limits; check CA expiration. |
+| Certificate missing connection name | DNS hostname is absent from SAN, or CN was excluded from SAN. | Add the connection hostname to DNS SAN and inspect the issued certificate. |
+| IP access fails | Role blocks IP SANs, or certificate contains only DNS SANs. | Use managed DNS or configure valid IP SANs per policy. |
+| Java cannot connect to Vault | DNS, TLS trust, expired token, network, or Vault unavailable. | Verify TLS connectivity, health, and workload auth; separate 4xx from infrastructure errors. |
+| Browser/TLS client rejects certificate | Issuing CA not in truststore or chain missing/incorrect. | Install the proper CA trust chain on the client; never disable certificate validation. |
+| TLS still serves old certificate | New cert issued but not loaded into TLS runtime, or listener not reloaded. | Implement safe keystore/SSL context replacement and verify the actively served certificate. |
 
-Khi gặp lỗi cấp phát, ghi **tên operation**, role, mã phản hồi, trace/correlation ID và thời điểm; tránh ghi request/response nguyên vẹn vì có thể chứa **private_key**, token hoặc thông tin hạ tầng nhạy cảm. Retry có giới hạn cho sự cố tạm thời; không retry liên tục cho yêu cầu sai tên miền hoặc thiếu quyền.
+When issuance errors occur, log **operation name**, role, response code, trace/correlation ID, and timestamp; avoid logging raw requests/responses because they may contain **private_key**, tokens, or sensitive infrastructure details. Use bounded retries for transient failures; do not continuously retry requests with invalid domain names or missing permissions.
 
-Một lần retry **issue** có thể tạo thêm chứng thư mới nếu yêu cầu trước thực ra đã hoàn thành nhưng client mất phản hồi. Cần dự phòng hiện tượng cấp phát lặp, theo dõi serial number và quản lý việc thu hồi chứng thư không còn dùng.
+Retrying an **issue** call can mint an extra certificate if the previous request actually succeeded while the response was lost. Account for duplicate issuances, track serial numbers, and manage revocation of unused certificates.
 
-## 9. Thực hành kiểm thử tích hợp
+## 9. Integration testing practice
 
-Kiểm thử có ý nghĩa cần một Vault test đã bật PKI, CA/issuer hợp lệ, role **server-int** như cấu hình minh họa và workload có đúng quyền issue. Không nên chạy test cấp chứng thư tùy tiện trên PKI production vì mỗi lần chạy tạo một chứng thư mới.
+Meaningful testing requires a test Vault with PKI enabled, a valid CA/issuer, the **server-int** role configured as shown, and a workload with exact issue permissions. Do not run ad-hoc issuance tests against production PKI because every run creates a new certificate.
 
-Ví dụ với JUnit 5 và AssertJ trong ứng dụng Spring Boot đã cấu hình kết nối tới Vault test:
+Example with JUnit 5 and AssertJ in a Spring Boot application configured to connect to a test Vault:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -372,7 +372,7 @@ class ServiceCertificateIssuerIT {
         Instant notAfter = certificate.getNotAfter().toInstant();
         assertThat(notAfter).isAfter(now);
 
-        // Kiểm tra giới hạn rộng để tránh phụ thuộc vài giây trôi qua.
+        // Wide bound check to avoid flakiness from a few elapsed seconds.
         assertThat(notAfter).isBefore(
                 now.plus(Duration.ofHours(12).plusMinutes(10)));
     }
@@ -389,22 +389,22 @@ class ServiceCertificateIssuerIT {
 }
 ~~~
 
-Hàm **hasDnsSan** trong test dùng cùng cách kiểm tra ở mục 7. Giới hạn thời gian phía trên là kỳ vọng cho cấu hình lab **12 giờ**, không phải tiêu chuẩn chung cho mọi Vault role. Nếu Vault/CA được cấu hình thời hạn ngắn hơn, phải điều chỉnh kỳ vọng theo chính sách thực tế.
+The **hasDnsSan** helper in the test uses the same verification logic as section 7. The upper time bound above reflects the **12-hour** lab configuration, not a universal standard for every Vault role. If Vault/CA is configured with shorter lifetimes, adjust expectations to match actual policy.
 
-Các trường hợp test bổ sung nên bao gồm: token không có quyền issue phải bị từ chối; yêu cầu tên miền nằm ngoài **example.internal** phải thất bại; yêu cầu TTL vượt **max_ttl** phải bị từ chối; chứng thư lấy được phải có chuỗi tin cậy phù hợp và có thể phục vụ một kết nối TLS thử nghiệm. Không đưa private key thật vào assertion message hoặc snapshot test.
+Additional test cases should cover: tokens without issue permission must be denied; domain requests outside **example.internal** must fail; TTL requests exceeding **max_ttl** must be rejected; the issued certificate must have a valid trust chain and be able to serve a test TLS connection. Never include real private keys in assertion messages or snapshot tests.
 
-## 10. Checklist vận hành
+## 10. Operational checklist
 
-1. Xác định rõ **hostname thực sự được client kết nối**, đưa hostname đó vào **DNS SAN** và chỉ yêu cầu các SAN cần thiết.
-2. Đảm bảo PKI role có **allowed_domains**, giới hạn SAN, **ttl** và **max_ttl** theo chính sách của tổ chức; workload chỉ có quyền **pki/issue/<role>** cần thiết.
-3. Trong Java, tạo **VaultCertificateRequest** với **commonName**, **altNames**, **ttl**, rồi gọi **VaultOperations.opsForPki(...).issueCertificate(...)**.
-4. Xác minh chứng thư X.509 thực tế: **notBefore**, **notAfter**, DNS SAN và chuỗi CA; chỉ cài private key ở nơi được phép.
-5. Theo dõi hạn dùng **notAfter**, cấp lại và cập nhật TLS listener trước hạn, có quan sát lỗi/độ trễ và chiến lược khôi phục.
-6. Tách riêng luồng **issue** (Vault sinh và trả private key) và **sign CSR** (ứng dụng giữ private key của mình) theo yêu cầu bảo mật.
+1. Clearly identify the **actual hostname clients connect to**, include that hostname in **DNS SAN**, and request only the needed SANs.
+2. Ensure the PKI role defines **allowed_domains**, SAN limits, **ttl**, and **max_ttl** per organizational policy; the workload has only the necessary **pki/issue/<role>** permission.
+3. In Java, build **VaultCertificateRequest** with **commonName**, **altNames**, and **ttl**, then call **VaultOperations.opsForPki(...).issueCertificate(...)**.
+4. Verify the actual X.509 certificate: **notBefore**, **notAfter**, DNS SANs, and CA chain; install the private key only in authorized locations.
+5. Monitor **notAfter** expiration, reissue and update the TLS listener ahead of expiry, with error/latency observability and recovery strategies.
+6. Keep the **issue** flow (Vault generates and returns the private key) separate from the **sign CSR** flow (application retains its own private key) according to security requirements.
 
-Khi hoàn thành bài thực hành, ứng dụng Java đã có thể **yêu cầu chứng thư PKI đúng tên miền, SAN và TTL** bằng Spring Vault, đồng thời kiểm chứng các thuộc tính thực cấp và thực thi ranh giới phân quyền mà HashiCorp Vault đặt ra.
+Upon completing this hands-on lesson, the Java application can **request PKI certificates with the right domain, SAN, and TTL** using Spring Vault, while verifying the issued attributes and enforcing the authorization boundaries defined by HashiCorp Vault.
 
-### Tài liệu tham khảo chính thức
+### Official references
 
 - [Spring Vault — VaultPkiOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultPkiOperations.html).
 - [Spring Vault — VaultCertificateRequest API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultCertificateRequest.html).

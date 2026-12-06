@@ -1,53 +1,53 @@
-# Thời điểm tải khác với cách Hibernate lấy dữ liệu
+# Fetch Timing Differs from How Hibernate Retrieves Data
 
-Khi Hibernate tải một entity có quan hệ tới entity hoặc collection khác, cần trả lời hai câu hỏi riêng:
+When Hibernate loads an entity that has relationships to other entities or collections, two separate questions must be answered:
 
-1. **Khi nào dữ liệu liên quan được tải?** Ngay trong quá trình tải entity gốc hay chỉ khi ứng dụng truy cập quan hệ?
-2. **Hibernate lấy dữ liệu bằng cách nào?** Dùng JOIN trong cùng câu SQL, phát SELECT riêng, gom nhiều lần tải thành một batch hay dùng subselect?
+1. **When is the related data loaded?** Immediately during the loading of the root entity, or only when the application accesses the relationship?
+2. **How does Hibernate retrieve the data?** Using a `JOIN` in the same SQL statement, issuing a separate `SELECT`, batching multiple loads together, or using a subselect?
 
-Hai câu hỏi này thường bị gộp khi cấu hình `FetchType.LAZY` hoặc `FetchType.EAGER`. Nhưng LAZY/EAGER chủ yếu mô tả **thời điểm dữ liệu cần sẵn sàng**; chúng không tự quyết định duy nhất SQL sẽ có JOIN hay SELECT. Hiểu hai chiều này giúp chọn fetch plan phù hợp, tránh N+1 query, tránh tải quá nhiều dữ liệu và không làm API phụ thuộc vào việc session còn mở.
+These two questions are often conflated when configuring `FetchType.LAZY` or `FetchType.EAGER`. However, `LAZY`/`EAGER` primarily describe **when the data must be ready**; they do not exclusively determine whether the SQL will use a `JOIN` or a `SELECT`. Understanding both dimensions helps you choose the right fetch plan, avoid N+1 queries, avoid loading too much data, and avoid coupling your API to an open session.
 
-Bài này dùng Jakarta Persistence và Hibernate ORM 6.x. Các annotation Hibernate-specific như `@Fetch` và `@BatchSize` được ghi rõ. SQL chỉ minh họa hình dạng truy vấn; Hibernate có thể thay đổi alias, thứ tự join và cách render theo mapping, query, phiên bản và `Dialect`.
+This lesson uses Jakarta Persistence and Hibernate ORM 6.x. Hibernate-specific annotations such as `@Fetch` and `@BatchSize` are explicitly noted. SQL snippets only illustrate query shapes; Hibernate may vary aliases, join order, and rendering depending on mapping, query, version, and `Dialect`.
 
-## 1. Hai chiều của fetching: timing và style
+## 1. Two dimensions of fetching: timing and style
 
-**Fetch timing** mô tả dữ liệu cần được nạp sớm hay trì hoãn:
+**Fetch timing** describes whether data needs to be loaded early or delayed:
 
-- **Immediate/eager:** dữ liệu phải sẵn sàng trong quá trình tải entity theo fetch plan đang áp dụng.
-- **Delayed/lazy:** dữ liệu được trì hoãn cho tới khi ứng dụng truy cập hoặc một thao tác khác yêu cầu nó.
+- **Immediate/eager:** data must be ready during entity loading according to the active fetch plan.
+- **Delayed/lazy:** data loading is deferred until the application accesses it or another operation requires it.
 
-**Fetch style** mô tả cách lấy dữ liệu:
+**Fetch style** describes how the data is retrieved:
 
-- **JOIN:** dùng join trong cùng câu SQL với entity gốc.
-- **SELECT:** phát một câu SELECT riêng để tải association/collection.
-- **BATCH:** một SELECT tải nhiều association/proxy cùng lúc theo nhóm ID.
-- **SUBSELECT:** tải collection cho một nhóm owner bằng truy vấn dựa trên truy vấn đã tải các owner đó.
+- **JOIN:** uses a join in the same SQL query as the root entity.
+- **SELECT:** issues a separate `SELECT` statement to load the association/collection.
+- **BATCH:** one `SELECT` loads multiple associations/proxies at once by a group of IDs.
+- **SUBSELECT:** loads collections for a group of owners using a query based on the query that loaded those owners.
 
 ~~~mermaid
 flowchart TD
-    A["Fetch plan"] --> B["Thời điểm tải (when)"]
-    A --> C["Cách lấy dữ liệu (how)"]
+    A["Fetch plan"] --> B["Fetch timing (when)"]
+    A --> C["Fetch style (how)"]
     B --> D["Immediate / Eager"]
     B --> E["Delayed / Lazy"]
     C --> F["JOIN"]
     C --> G["SELECT"]
     C --> H["BATCH"]
     C --> I["SUBSELECT"]
-    D --> J["Dữ liệu sẵn sàng theo plan"]
-    E --> K["Có thể tải khi truy cập"]
-    F --> L["Một SQL có join"]
-    G --> M["SQL riêng"]
-    H --> N["Một SQL cho nhóm ID"]
-    I --> O["Một SQL cho nhóm collection owner"]
+    D --> J["Data ready per plan"]
+    E --> K["May load on access"]
+    F --> L["Single SQL with join"]
+    G --> M["Separate SQL"]
+    H --> N["Single SQL for a group of IDs"]
+    I --> O["Single SQL for a group of collection owners"]
 ~~~
 
-Không phải mọi tổ hợp timing/style đều được dùng giống nhau trong mọi mapping. JOIN thường tải ngay vì dữ liệu đã nằm trong result set; association delayed có thể dùng proxy trước rồi tải bằng SELECT khi được truy cập. BATCH có thể trì hoãn tới lần truy cập đầu tiên nhưng sau đó tải nhiều proxy cùng lúc.
+Not every timing/style combination is used in the same way across all mappings. `JOIN` usually loads immediately because the data is already present in the result set; a delayed association may use a proxy first and then load via `SELECT` when accessed. `BATCH` may defer loading until the first access, and then load multiple pending proxies at once.
 
-**Câu hỏi “LAZY hay EAGER?” không trả lời được “có bao nhiêu câu SQL?”** Muốn biết số query và hình dạng SQL, phải xem fetch style và fetch plan cụ thể.
+**Asking "LAZY or EAGER?" does not answer "how many SQL queries?"** To know the query count and SQL shape, you must inspect the specific fetch style and fetch plan.
 
-## 2. Mô hình ví dụ
+## 2. Example model
 
-Giả sử một cửa hàng có khách hàng, đơn hàng và dòng hàng:
+Suppose a store has customers, purchase orders, and order items:
 
 ~~~java
 import jakarta.persistence.*;
@@ -119,11 +119,11 @@ public class OrderItem {
 }
 ~~~
 
-Ví dụ khai báo association LAZY tường minh để caller chọn dữ liệu cần tải theo use case. Mặc định JPA: `@ManyToOne` và `@OneToOne` là EAGER; `@OneToMany` và `@ManyToMany` là LAZY. LAZY là hint theo JPA; provider có thể có giới hạn hỗ trợ, đặc biệt với basic attribute hoặc quan hệ một-một inverse.
+The example explicitly declares associations as `LAZY` so callers can choose the data to load per use case. JPA defaults: `@ManyToOne` and `@OneToOne` are `EAGER`; `@OneToMany` and `@ManyToMany` are `LAZY`. `LAZY` is a hint in JPA; providers may have support limitations, especially with basic attributes or inverse one-to-one relationships.
 
-## 3. Fetch timing: EAGER và LAZY
+## 3. Fetch timing: EAGER and LAZY
 
-### 3.1. EAGER không có nghĩa là JOIN
+### 3.1. EAGER does not mean JOIN
 
 ~~~java
 @ManyToOne(fetch = FetchType.EAGER)
@@ -131,42 +131,42 @@ Ví dụ khai báo association LAZY tường minh để caller chọn dữ liệ
 private Customer customer;
 ~~~
 
-EAGER yêu cầu association sẵn sàng theo fetch semantics khi entity được trả về. Nhưng Hibernate **không bắt buộc thực hiện bằng một JOIN duy nhất**. Với JPQL/HQL query không có fetch join, Hibernate có thể:
+`EAGER` requires the association to be ready per fetch semantics when the entity is returned. However, Hibernate **is not required to execute this with a single `JOIN`**. For a JPQL/HQL query without a fetch join, Hibernate may:
 
-1. SELECT danh sách đơn hàng.
-2. Đọc customer ID của mỗi hàng.
-3. Phát thêm SELECT để nạp các customer EAGER.
+1. `SELECT` the list of orders.
+2. Read the customer ID from each row.
+3. Issue additional `SELECT` statements to load the `EAGER` customers.
 
-Nếu có nhiều đơn hàng tham chiếu nhiều customer, cách này có thể tạo nhiều truy vấn phụ. EAGER có thể dẫn đến N+1; batch fetching/cache có thể giảm số query nhưng không nên mặc định rằng chúng luôn được bật.
+If many orders reference many distinct customers, this can generate multiple secondary queries. `EAGER` can lead to N+1; batch fetching/caching may reduce the query count, but you should not assume they are always enabled.
 
 ~~~text
-EAGER = yêu cầu về độ sẵn sàng của association.
-JOIN = một cách thực thi fetch.
-EAGER không đồng nghĩa JOIN.
+EAGER = a requirement on association availability.
+JOIN = one way to execute a fetch.
+EAGER is not synonymous with JOIN.
 ~~~
 
-Nếu một use case cần association trong cùng câu SQL, chỉ định fetch join hoặc fetch plan phù hợp thay vì dựa vào EAGER toàn cục.
+If a use case needs an association in the same SQL query, specify a fetch join or an appropriate fetch plan instead of relying on global `EAGER`.
 
-### 3.2. LAZY không có nghĩa “không bao giờ tải”
+### 3.2. LAZY does not mean "never load"
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY)
 private Customer customer;
 ~~~
 
-Khi tải `PurchaseOrder`, Hibernate có thể chỉ tạo proxy/reference cho `Customer`. Khi code gọi:
+When loading `PurchaseOrder`, Hibernate may only create a proxy/reference for `Customer`. When the code calls:
 
 ~~~java
 String customerName = order.getCustomer().getName();
 ~~~
 
-Hibernate khởi tạo reference nếu dữ liệu chưa được tải, thường bằng SELECT. Nếu association đã có trong persistence context hoặc cache phù hợp, không nhất thiết phát thêm SQL.
+Hibernate initializes the reference if the data has not been loaded yet, typically using a `SELECT`. If the association is already in the persistence context or an applicable cache, an extra SQL query is not necessarily issued.
 
-LAZY chỉ trì hoãn tải tới lúc cần; **nó không loại bỏ nhu cầu dữ liệu**. Nếu caller cuối cùng duyệt mọi association, Hibernate vẫn phải tải chúng.
+`LAZY` only defers loading until needed; **it does not eliminate the need for data**. If the caller ends up traversing every association, Hibernate still has to load them.
 
-### 3.3. Basic attribute LAZY
+### 3.3. LAZY basic attributes
 
-Với field đơn giản như nội dung dài, JPA cho phép khai báo:
+For simple fields like long text content, JPA allows declaring:
 
 ~~~java
 @Basic(fetch = FetchType.LAZY)
@@ -174,15 +174,15 @@ Với field đơn giản như nội dung dài, JPA cho phép khai báo:
 private String longDescription;
 ~~~
 
-Để trì hoãn tải basic attribute, Hibernate thường cần bytecode enhancement hỗ trợ lazy attribute loading. Nếu entity chưa được enhancement hoặc môi trường không hỗ trợ, provider có thể tải field sớm. Hibernate còn có lazy groups: nhiều thuộc tính lazy có thể được tải theo nhóm tùy cấu hình. Không giả định mọi basic property trở thành lazy chỉ bằng annotation.
+To defer loading basic attributes, Hibernate usually requires bytecode enhancement supporting lazy attribute loading. If the entity is not enhanced or the environment does not support it, the provider may load the field eagerly. Hibernate also has lazy groups: multiple lazy attributes may be loaded in groups depending on configuration. Do not assume every basic property becomes lazy solely by adding the annotation.
 
-### 3.4. Proxy và thời điểm phát SQL
+### 3.4. Proxies and when SQL is issued
 
-Proxy có thể cung cấp ID mà không tải toàn bộ target. Ví dụ `order.getCustomer().getId()` đôi khi không cần khởi tạo proxy vì ID đã có. Truy cập `getName()` thường cần tải target.
+A proxy can provide the ID without loading the full target. For instance, `order.getCustomer().getId()` sometimes does not need to initialize the proxy because the ID is already known. Accessing `getName()` generally requires loading the target.
 
-Đừng phụ thuộc quá mức vào hình thức runtime proxy: bytecode enhancement, inheritance và mapping có thể thay đổi nó. Dùng DTO/fetch plan để xác định dữ liệu caller cần thay vì để serializer tùy tiện truy cập proxy.
+Do not over-rely on the runtime proxy representation: bytecode enhancement, inheritance, and mapping can change it. Use DTOs/fetch plans to define the data a caller needs rather than letting a serializer arbitrarily touch proxies.
 
-### 3.5. LazyInitializationException là lỗi vòng đời
+### 3.5. LazyInitializationException is a lifecycle error
 
 ~~~java
 PurchaseOrder order;
@@ -190,15 +190,15 @@ try (EntityManager em = emf.createEntityManager()) {
     order = em.find(PurchaseOrder.class, 42L);
 }
 
-// Persistence context đã đóng.
-String name = order.getCustomer().getName(); // Có thể lỗi.
+// Persistence context is closed.
+String name = order.getCustomer().getName(); // May fail.
 ~~~
 
-Nếu `customer` chưa khởi tạo khi context đóng, Hibernate không còn Session để tải dữ liệu và có thể ném `LazyInitializationException`. Hãy tải dữ liệu cần thiết trong transaction rồi trả DTO; không mở Session vô hạn hoặc bật EAGER cho mọi quan hệ chỉ để né lỗi.
+If `customer` is uninitialized when the context closes, Hibernate no longer has an open `Session` to load the data and may throw `LazyInitializationException`. Load the required data within a transaction and return a DTO; do not keep a `Session` open indefinitely or turn every relationship to `EAGER` just to avoid the exception.
 
-## 4. Fetch style JOIN: lấy association trong cùng câu SQL
+## 4. JOIN fetch style: retrieving associations in the same SQL query
 
-### 4.1. Fetch join trong JPQL/HQL
+### 4.1. Fetch join in JPQL/HQL
 
 ~~~java
 PurchaseOrder order = entityManager.createQuery(
@@ -211,7 +211,7 @@ PurchaseOrder order = entityManager.createQuery(
     .getSingleResult();
 ~~~
 
-SQL có thể có dạng:
+The SQL may look like:
 
 ~~~sql
 select o.id, o.customer_id, o.status, c.id, c.name
@@ -220,9 +220,9 @@ join customers c on c.id = o.customer_id
 where o.id = ?;
 ~~~
 
-Từ khóa `fetch` có ý nghĩa quan trọng: `join o.customer` dùng join để lọc/truy vấn theo quan hệ; `join fetch o.customer` yêu cầu nạp association vào entity graph kết quả.
+The `fetch` keyword is significant: `join o.customer` uses a join to filter/query by the relationship; `join fetch o.customer` requests loading the association into the resulting entity graph.
 
-Nếu quan hệ tùy chọn và cần giữ đơn hàng không có customer, dùng `left join fetch`:
+If the relationship is optional and you need to keep orders without a customer, use `left join fetch`:
 
 ~~~java
 List<PurchaseOrder> orders = entityManager.createQuery(
@@ -233,7 +233,7 @@ List<PurchaseOrder> orders = entityManager.createQuery(
     .getResultList();
 ~~~
 
-### 4.2. Fetch join collection
+### 4.2. Collection fetch join
 
 ~~~java
 PurchaseOrder order = entityManager.createQuery(
@@ -246,56 +246,56 @@ PurchaseOrder order = entityManager.createQuery(
     .getSingleResult();
 ~~~
 
-Một câu SQL join `purchase_orders` với `order_items`. Nếu đơn hàng có 5 item, result set có thể chứa 5 dòng cho cùng order ID. Hibernate dựng một root entity và collection từ các dòng đó. `distinct` thường diễn đạt ý định loại trùng root trong JPQL; Hibernate 6 cũng loại duplicate entity root trong các trường hợp fetch join theo semantics của nó. Tuy nhiên, **database vẫn phải xử lý các dòng join**.
+A single SQL statement joins `purchase_orders` with `order_items`. If an order has 5 items, the result set may contain 5 rows for the same order ID. Hibernate builds one root entity and its collection from those rows. `distinct` typically expresses the intent to deduplicate roots in JPQL; Hibernate 6 also deduplicates root entities in fetch join cases per its semantics. However, **the database still has to process the joined rows**.
 
-### 4.3. Lợi ích và chi phí của JOIN
+### 4.3. Benefits and costs of JOIN
 
-| Lợi ích | Chi phí/rủi ro |
+| Benefit | Cost / risk |
 | --- | --- |
-| Ít round trip hơn cho association được fetch | Hàng SQL bị nhân lên khi join collection |
-| Có thể tải graph cần thiết trong một query | Result set rộng, có thể lặp dữ liệu root |
-| Fetch plan rõ tại query | Join nhiều collection có thể tạo Cartesian product |
-| Phù hợp trang chi tiết với graph đã biết | Pagination trên collection fetch join phức tạp |
-| Tránh SELECT phụ cho association đã join | Có thể gặp `MultipleBagFetchException` khi fetch nhiều bag |
+| Fewer round trips for fetched associations | SQL rows multiply when joining collections |
+| Can load the needed graph in one query | Wide result set, repeated root data |
+| Fetch plan is explicit at the query | Joining multiple collections can cause a Cartesian product |
+| Suits detail pages with a known graph | Pagination over collection fetch joins is complex |
+| Avoids secondary `SELECT`s for joined associations | Can hit `MultipleBagFetchException` when fetching multiple bags |
 
-### 4.4. Không fetch join nhiều collection lớn tùy tiện
+### 4.4. Do not arbitrarily fetch join multiple large collections
 
-Giả sử một order có 5 items và 4 notes. Fetch join cả hai collection trong cùng query có thể tạo khoảng 5 × 4 = 20 dòng cho một order, vì các tập con kết hợp thành tích Descartes. Khi số collection lớn, result set phình to nhanh.
+Suppose an order has 5 items and 4 notes. Fetch joining both collections in the same query can produce roughly 5 × 4 = 20 rows for a single order, because the child sets combine into a Cartesian product. When collections are large, the result set inflates rapidly.
 
-Hibernate có thể từ chối fetch đồng thời nhiều bag-valued associations bằng `MultipleBagFetchException` vì không thể tái tạo chính xác bag semantics trong một số trường hợp. Chuyển List thành Set chỉ để né exception không phải lúc nào cũng đúng: nó thay đổi semantics và có thể che dữ liệu trùng hợp lệ.
+Hibernate may reject fetching multiple bag-valued associations simultaneously with `MultipleBagFetchException` because it cannot accurately reconstruct bag semantics in some cases. Changing `List` to `Set` solely to bypass the exception is not always right: it alters semantics and can mask legitimate duplicate data.
 
-Các lựa chọn thường tốt hơn:
+Better alternatives typically include:
 
-- Fetch join một collection, batch fetch collection còn lại.
-- Chia thành hai query trong cùng persistence context.
-- Dùng DTO projection.
-- Dùng collection type có semantics đúng domain, không đổi kiểu chỉ để né lỗi.
+- Fetch join one collection and batch fetch the other.
+- Split into two queries within the same persistence context.
+- Use a DTO projection.
+- Use a collection type whose semantics match the domain, without changing types merely to avoid an error.
 
-### 4.5. Pagination và collection fetch join
+### 4.5. Pagination and collection fetch joins
 
-Không nên mặc định dùng `setFirstResult()`/`setMaxResults()` trên query fetch join collection. SQL pagination cắt **các dòng join**, không nhất thiết cắt đúng số root entity. Hibernate có thể phải áp pagination trong bộ nhớ hoặc cảnh báo/lỗi tùy cấu hình, gây tải quá nhiều dữ liệu.
+Do not default to using `setFirstResult()`/`setMaxResults()` on a collection fetch join query. SQL pagination slices **joined rows**, not necessarily the exact number of root entities. Hibernate may have to apply pagination in memory or warn/fail depending on configuration, loading far too much data.
 
-Một pattern thường dùng:
+A commonly used pattern:
 
-1. Query trang ID của root entities với sort/filter ổn định.
-2. Query thứ hai fetch association cần thiết cho tập ID đó.
-3. Dựng kết quả theo thứ tự ID của trang đầu.
+1. Query a page of root entity IDs with stable sorting/filtering.
+2. Run a second query to fetch the required associations for that set of IDs.
+3. Reassemble the results in the order of the first page's IDs.
 
-Hoặc dùng DTO projection/batch fetching nếu chỉ cần dữ liệu hiển thị. Kiểm tra SQL và execution plan với dữ liệu thật.
+Or use a DTO projection/batch fetching if only display data is needed. Inspect the SQL and execution plan against real data.
 
-## 5. Fetch style SELECT: query riêng khi cần
+## 5. SELECT fetch style: separate query when needed
 
-SELECT fetching tải association bằng câu truy vấn khác với query lấy entity owner:
+`SELECT` fetching loads an association using a different query from the one that retrieved the owner entity:
 
 ~~~text
 Query 1: SELECT orders ...
-Khi truy cập order.customer:
+When accessing order.customer:
 Query 2: SELECT customer WHERE id = ?
 ~~~
 
-Với proxy LAZY, SELECT có thể chỉ phát khi caller truy cập. Với association EAGER không được join, SELECT phụ có thể phát ngay trong quá trình hoàn tất việc tải entity. Vì vậy **SELECT style không quyết định timing**: nó có thể dùng cùng LAZY hoặc EAGER tùy fetch plan.
+With a `LAZY` proxy, the `SELECT` may only be issued when the caller accesses it. With an unjoined `EAGER` association, the secondary `SELECT` may fire immediately while completing entity loading. Therefore, **the `SELECT` style does not determine timing**: it can be used with either `LAZY` or `EAGER` depending on the fetch plan.
 
-### 5.1. N+1 query
+### 5.1. N+1 queries
 
 ~~~java
 List<PurchaseOrder> orders = entityManager.createQuery(
@@ -309,24 +309,24 @@ for (PurchaseOrder order : orders) {
 }
 ~~~
 
-Nếu có N đơn hàng và mỗi customer proxy cần khởi tạo riêng, có thể xảy ra:
+If there are N orders and each customer proxy needs separate initialization, this can happen:
 
 ~~~sql
 select ... from purchase_orders;        -- 1 query
-select ... from customers where id=?;   -- query phụ
-select ... from customers where id=?;   -- query phụ
+select ... from customers where id=?;   -- secondary query
+select ... from customers where id=?;   -- secondary query
 -- ...
 ~~~
 
-Đây là N+1: một query lấy danh sách gốc và nhiều query phụ lấy association. Nếu nhiều order cùng tham chiếu customer đã có trong persistence context/cache, số query có thể ít hơn N; không nên dựa vào điều đó làm chiến lược.
+This is N+1: one query fetching the root list and many secondary queries fetching the association. If multiple orders reference a customer already present in the persistence context/cache, the query count may be lower than N; do not rely on that as a strategy.
 
-### 5.2. SELECT có thể là lựa chọn tốt
+### 5.2. SELECT can be a good choice
 
-SELECT không mặc định xấu. Nó phù hợp khi association không phải lúc nào cũng cần, dữ liệu liên quan lớn, chỉ một phần owner được truy cập, join sẽ nhân số dòng, hoặc batch fetching có thể gom nhiều lần tải. Chọn SELECT có chủ đích và đo round trip thay vì xem mọi SELECT phụ là lỗi.
+`SELECT` is not inherently bad. It fits when an association is not always needed, related data is large, only a subset of owners are accessed, a join would multiply rows, or batch fetching can group multiple loads. Choose `SELECT` deliberately and measure round trips rather than treating every secondary `SELECT` as a bug.
 
-## 6. Fetch style BATCH: gom nhiều proxy hoặc collection
+## 6. BATCH fetch style: grouping multiple proxies or collections
 
-Batch fetching giảm N+1 bằng cách gom ID của nhiều proxy/collection chưa khởi tạo vào một câu SELECT.
+Batch fetching reduces N+1 by combining the IDs of multiple uninitialized proxies/collections into a single `SELECT` statement.
 
 ~~~java
 import org.hibernate.annotations.BatchSize;
@@ -342,9 +342,9 @@ public class Customer {
 }
 ~~~
 
-Khi ứng dụng tải 40 order rồi truy cập customer, Hibernate có thể tải các customer proxy đang chờ theo nhóm tối đa 16 ID, tùy batch queue, cache hit và giới hạn tham số DBMS.
+When the application loads 40 orders and then accesses their customers, Hibernate can load pending customer proxies in groups of up to 16 IDs, depending on the batch queue, cache hits, and DBMS parameter limits.
 
-SQL minh họa:
+Illustrative SQL:
 
 ~~~sql
 select c.id, c.name
@@ -352,11 +352,11 @@ from customers c
 where c.id in (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 ~~~
 
-Nếu 40 customer khác nhau cần tải, có thể cần khoảng 3 batch query thay vì 40 SELECT riêng. Con số thực tế tùy association, proxy đang chờ, cache, parameter limit và cách truy cập.
+If 40 distinct customers need loading, it might take around 3 batch queries instead of 40 separate `SELECT`s. The exact number depends on the association, pending proxies, cache, parameter limits, and access pattern.
 
-### 6.1. Batch size ở entity và collection
+### 6.1. Batch size on entities and collections
 
-`@BatchSize` có thể đặt trên entity để gom entity proxies hoặc trên collection mapping để gom collection owners:
+`@BatchSize` can be placed on an entity to batch entity proxies or on a collection mapping to batch collection owners:
 
 ~~~java
 @OneToMany(mappedBy = "customer", fetch = FetchType.LAZY)
@@ -364,31 +364,31 @@ Nếu 40 customer khác nhau cần tải, có thể cần khoảng 3 batch query
 private List<PurchaseOrder> orders = new ArrayList<>();
 ~~~
 
-Cũng có thể đặt mặc định toàn cục:
+A global default can also be configured:
 
 ~~~properties
 hibernate.default_batch_fetch_size=16
 ~~~
 
-Trong Spring Boot, property thường đặt dưới `spring.jpa.properties.hibernate.default_batch_fetch_size=16`. Chọn batch size theo workload, driver và DBMS parameter limit; batch quá lớn có thể tăng memory/result size.
+In Spring Boot, the property is typically placed under `spring.jpa.properties.hibernate.default_batch_fetch_size=16`. Choose the batch size based on workload, driver, and DBMS parameter limits; an overly large batch can increase memory/result size.
 
-### 6.2. Fetch batch khác JDBC DML batch
+### 6.2. Fetch batching vs. JDBC DML batching
 
-| Cơ chế | Mục đích | Ví dụ |
+| Mechanism | Purpose | Example |
 | --- | --- | --- |
-| Fetch batch | Tải nhiều entity/collection trong một SELECT | `WHERE id IN (?, ?, ...)` |
-| JDBC DML batch | Gom nhiều INSERT/UPDATE/DELETE | `hibernate.jdbc.batch_size` |
-| Application batch | Xử lý nhiều phần tử theo chunk nghiệp vụ | Một transaction cho mỗi chunk |
+| Fetch batch | Load multiple entities/collections in one `SELECT` | `WHERE id IN (?, ?, ...)` |
+| JDBC DML batch | Group multiple `INSERT`/`UPDATE`/`DELETE` statements | `hibernate.jdbc.batch_size` |
+| Application batch | Process many items in business chunks | One transaction per chunk |
 
-`@BatchSize` là cơ chế đọc. Nó không tự bật JDBC insert batching.
+`@BatchSize` is a read mechanism. It does not enable JDBC insert batching.
 
-### 6.3. BATCH vẫn có thể giữ timing LAZY
+### 6.3. BATCH can still keep LAZY timing
 
-Association vẫn LAZY; khi lần đầu một proxy được khởi tạo, Hibernate có thể tải nhiều proxy đang chờ cùng lúc. Đây là ví dụ rõ: timing delayed, style BATCH.
+The association remains `LAZY`; the first time a proxy is initialized, Hibernate can load multiple pending proxies at once. This is a clear example: delayed timing, `BATCH` style.
 
-## 7. Fetch style SUBSELECT: tải collection cho nhóm owner
+## 7. SUBSELECT fetch style: loading collections for a group of owners
 
-SUBSELECT fetching chủ yếu áp dụng cho collection. Khi Hibernate tải một tập owner bằng query, rồi collection của một owner trong tập được khởi tạo, Hibernate có thể tải collection cho **toàn bộ nhóm owner** bằng một SELECT dựa trên truy vấn trước.
+`SUBSELECT` fetching applies primarily to collections. When Hibernate loads a set of owners via a query, and then a collection of one owner in that set is initialized, Hibernate can load the collections for **the entire group of owners** using a `SELECT` based on the previous query.
 
 ~~~java
 import org.hibernate.annotations.Fetch;
@@ -399,7 +399,7 @@ import org.hibernate.annotations.FetchMode;
 private List<PurchaseOrder> orders = new ArrayList<>();
 ~~~
 
-Ví dụ query 20 customer:
+Example querying 20 customers:
 
 ~~~java
 List<Customer> customers = entityManager.createQuery(
@@ -410,7 +410,7 @@ List<Customer> customers = entityManager.createQuery(
     .getResultList();
 ~~~
 
-Khi code truy cập `customers.get(0).getOrders()`, Hibernate có thể tải orders của nhóm customer đó bằng SQL dạng:
+When code accesses `customers.get(0).getOrders()`, Hibernate can load the orders for that group of customers with SQL shaped like:
 
 ~~~sql
 select o.*
@@ -422,44 +422,44 @@ where o.customer_id in (
 );
 ~~~
 
-Đây là SQL minh họa; Hibernate có thể render subselect khác theo query, filter và dialect. Ý nghĩa là một lần khởi tạo collection có thể tải collection cho cả nhóm owner, thay vì một SELECT cho từng customer.
+This is illustrative SQL; Hibernate may render the subselect differently depending on the query, filters, and dialect. The key idea is that a single collection initialization can load the collection for the whole group of owners rather than issuing one `SELECT` per customer.
 
-### 7.1. Khi SUBSELECT hữu ích
+### 7.1. When SUBSELECT is useful
 
-- Ứng dụng tải một nhóm owner rồi duyệt collection của hầu hết owner.
-- Collection có kích thước vừa phải.
-- Muốn giảm N+1 mà không join collection làm nhân dòng root.
-- Query ban đầu tạo tập owner có phạm vi rõ.
+- The application loads a group of owners and traverses the collection of almost every owner.
+- Collection sizes are moderate.
+- You want to reduce N+1 without joining the collection and multiplying root rows.
+- The initial query produces a clearly bounded set of owners.
 
-### 7.2. Khi cần thận trọng
+### 7.2. When to be cautious
 
-- Nếu chỉ truy cập collection của một owner, subselect có thể tải thêm collection không cần.
-- Nếu query owner trả tập rất lớn, kết quả collection có thể tốn memory và DB I/O.
-- Filter, pagination, query shape và persistence context ảnh hưởng nhóm owner.
-- Đây là Hibernate-specific fetch mode, không phải lựa chọn JPQL portable.
+- If only one owner's collection is accessed, a subselect may load unneeded collections for other owners.
+- If the owner query returns a very large set, the collection results can consume significant memory and DB I/O.
+- Filters, pagination, query shape, and persistence context affect the owner group.
+- This is a Hibernate-specific fetch mode, not a portable JPQL option.
 
-BATCH gom ID theo batch size; SUBSELECT dùng tập owner của query trước để tải collection liên quan.
+`BATCH` groups IDs by batch size; `SUBSELECT` uses the owner set from the previous query to load related collections.
 
-## 8. Bảng tổng hợp fetch styles
+## 8. Summary table of fetch styles
 
-| Fetch style | SQL thường gặp | Timing thường thấy | Điểm mạnh | Rủi ro |
+| Fetch style | Typical SQL | Typical timing | Strengths | Risks |
 | --- | --- | --- | --- | --- |
-| JOIN | Một SELECT có JOIN | Immediate trong query | Ít round trip | Dòng trùng, Cartesian product, pagination |
-| SELECT | SELECT riêng theo ID/owner | Immediate hoặc delayed | Chỉ tải khi cần nếu LAZY | N+1 |
-| BATCH | SELECT với nhiều ID trong IN list | Thường delayed tới lần truy cập | Giảm N+1 mà tránh join lớn | Batch size và tải thừa |
-| SUBSELECT | SELECT collection theo tập owner | Thường delayed | Một query cho nhóm collection | Có thể tải quá nhiều owner |
+| JOIN | Single `SELECT` with `JOIN` | Immediate in query | Fewer round trips | Duplicate rows, Cartesian product, pagination |
+| SELECT | Separate `SELECT` by ID/owner | Immediate or delayed | Loads only when needed if `LAZY` | N+1 |
+| BATCH | `SELECT` with multiple IDs in `IN` list | Usually delayed until access | Reduces N+1 while avoiding large joins | Batch size and over-fetching |
+| SUBSELECT | `SELECT` collections by owner set | Usually delayed | One query for a group of collections | May load too many owners |
 
-Không có fetch style tốt nhất cho mọi quan hệ. Trang chi tiết một order có thể hợp JOIN; danh sách order chỉ cần trạng thái có thể không cần customer; trang customer với nhiều collection có thể hợp BATCH/SUBSELECT.
+There is no single best fetch style for every relationship. An order detail page may suit `JOIN`; an order list needing only statuses may not need customers; a customer page with multiple collections may suit `BATCH`/`SUBSELECT`.
 
-## 9. JPA FetchType và Hibernate FetchMode
+## 9. JPA FetchType and Hibernate FetchMode
 
 ### 9.1. JPA `FetchType`
 
-`jakarta.persistence.FetchType` gồm EAGER và LAZY. EAGER yêu cầu dữ liệu association sẵn sàng theo contract; LAZY cho phép provider trì hoãn. JPA không có annotation chuẩn để yêu cầu cụ thể SELECT, BATCH hoặc SUBSELECT.
+`jakarta.persistence.FetchType` consists of `EAGER` and `LAZY`. `EAGER` requires association data to be ready per contract; `LAZY` allows the provider to defer loading. JPA has no standard annotation to specifically request `SELECT`, `BATCH`, or `SUBSELECT`.
 
 ### 9.2. Hibernate `@Fetch`
 
-Hibernate cung cấp `org.hibernate.annotations.Fetch` và `FetchMode`:
+Hibernate provides `org.hibernate.annotations.Fetch` and `FetchMode`:
 
 ~~~java
 @Fetch(FetchMode.SELECT)
@@ -467,21 +467,21 @@ Hibernate cung cấp `org.hibernate.annotations.Fetch` và `FetchMode`:
 private List<PurchaseOrder> orders = new ArrayList<>();
 ~~~
 
-Các mode thường dùng:
+Common modes:
 
-- `FetchMode.SELECT`: tải bằng SELECT riêng.
-- `FetchMode.JOIN`: dùng JOIN; thường kéo theo immediate/eager fetch cho association.
-- `FetchMode.SUBSELECT`: tải collection cho nhóm owner bằng subselect.
+- `FetchMode.SELECT`: loads via separate `SELECT`.
+- `FetchMode.JOIN`: uses `JOIN`; usually implies immediate/eager fetching for the association.
+- `FetchMode.SUBSELECT`: loads collections for a group of owners via subselect.
 
-`@Fetch` là Hibernate-specific. Cấu hình mapping-level JOIN có thể làm association tải sớm dù field khai báo LAZY; hãy kiểm tra semantics của đúng phiên bản. Với nhu cầu riêng của một query, fetch join hoặc EntityGraph thường diễn đạt ý định rõ hơn việc đổi mapping mặc định.
+`@Fetch` is Hibernate-specific. Mapping-level `JOIN` configuration may cause an association to load eagerly even if the field declares `LAZY`; verify the semantics for your exact version. For a single query's specific needs, a fetch join or `EntityGraph` usually expresses intent more clearly than changing the default mapping.
 
-### 9.3. `@BatchSize` không phải FetchType
+### 9.3. `@BatchSize` is not a FetchType
 
-`@BatchSize` điều chỉnh số entity/collection được gom khi Hibernate thực hiện batch fetch. Nó không tự chuyển association từ EAGER thành LAZY hay ngược lại.
+`@BatchSize` adjusts how many entities/collections are grouped when Hibernate performs batch fetching. It does not turn an association from `EAGER` to `LAZY` or vice versa.
 
-## 10. Entity Graph: dữ liệu cần cho một use case
+## 10. Entity Graph: data needed for a use case
 
-JPA Entity Graph cho phép chọn association cần fetch theo một lần query mà không phải thay fetch type mặc định của entity.
+JPA Entity Graph lets you select the associations to fetch for a single query without changing the entity's default fetch type.
 
 ~~~java
 @Entity
@@ -490,11 +490,11 @@ JPA Entity Graph cho phép chọn association cần fetch theo một lần query
     attributeNodes = @NamedAttributeNode("customer")
 )
 public class PurchaseOrder {
-    // Các thuộc tính khác.
+    // Other attributes.
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 EntityGraph<?> graph = entityManager.getEntityGraph(
@@ -508,33 +508,33 @@ PurchaseOrder order = entityManager.find(
 );
 ~~~
 
-Các import còn thiếu trong snippet: `jakarta.persistence.EntityGraph`, `NamedEntityGraph`, `NamedAttributeNode` và `java.util.Map`.
+Missing imports in the snippet: `jakarta.persistence.EntityGraph`, `NamedEntityGraph`, `NamedAttributeNode`, and `java.util.Map`.
 
-Hai hint chính:
+Two main hints:
 
-| Hint | Ngữ nghĩa khái quát |
+| Hint | General semantics |
 | --- | --- |
-| `jakarta.persistence.fetchgraph` | Thuộc tính trong graph được xem là eager cho lần fetch; thuộc tính ngoài graph được xem là lazy theo fetch graph semantics |
-| `jakarta.persistence.loadgraph` | Thuộc tính trong graph được fetch eager; thuộc tính ngoài graph giữ fetch semantics mặc định |
+| `jakarta.persistence.fetchgraph` | Attributes in the graph are treated as eager for this fetch; attributes outside the graph are treated as lazy per fetch graph semantics |
+| `jakarta.persistence.loadgraph` | Attributes in the graph are fetched eagerly; attributes outside the graph keep their default fetch semantics |
 
-EntityGraph xác định **dữ liệu cần fetch**, provider chọn JOIN/SELECT hoặc cách phù hợp; nó không bắt buộc một SQL JOIN duy nhất. Subgraph có thể mô tả đường association lồng nhau. Graph sâu vẫn có thể tạo join lớn, SELECT phụ hoặc Cartesian product.
+`EntityGraph` specifies **what data to fetch**, while the provider chooses `JOIN`, `SELECT`, or another appropriate approach; it does not mandate a single SQL `JOIN`. Subgraphs can describe nested association paths. Deep graphs can still produce large joins, secondary `SELECT`s, or Cartesian products.
 
-## 11. Chọn công cụ theo truy vấn
+## 11. Choosing tools per query
 
-| Công cụ | Phạm vi | Khi phù hợp |
+| Tool | Scope | When suitable |
 | --- | --- | --- |
-| JPQL/HQL `join fetch` | Một query cụ thể | Cần tải association cùng kết quả |
-| JPA EntityGraph | Một lần find/query | Muốn tách fetch plan khỏi JPQL và mapping |
-| `@BatchSize`/default batch size | Mapping/cấu hình Hibernate | Nhiều proxy hoặc collection lazy được truy cập theo nhóm |
-| `@Fetch(SUBSELECT)` | Collection mapping | Tải collection cho tập owner vừa query |
-| `@Fetch(FetchMode.JOIN)` | Mapping association | Quan hệ thường xuyên cần immediate join |
-| DTO projection | Một query cụ thể | Chỉ cần field cho API/report, không cần managed graph |
+| JPQL/HQL `join fetch` | One specific query | Need to load associations alongside results |
+| JPA EntityGraph | One find/query call | Want to decouple fetch plan from JPQL and mapping |
+| `@BatchSize`/default batch size | Hibernate mapping/config | Many lazy proxies or collections accessed in groups |
+| `@Fetch(SUBSELECT)` | Collection mapping | Loading collections for the owner set just queried |
+| `@Fetch(FetchMode.JOIN)` | Association mapping | Relationship frequently requires an immediate join |
+| DTO projection | One specific query | Only need fields for API/report, no managed graph needed |
 
-Không cần chọn duy nhất một công cụ cho toàn hệ thống. Ví dụ: mapping mặc định LAZY, query fetch join customer, collection items batch fetch khi cần. Hãy tránh cấu hình chồng chéo khó dự đoán và giữ fetch plan dễ hiểu theo use case.
+You do not need to pick a single tool for the entire system. For example: default mappings `LAZY`, query fetch joins customer, and items collection uses batch fetching when needed. Avoid overlapping configurations that are hard to predict, and keep fetch plans easy to understand per use case.
 
-## 12. N+1 và các cách xử lý
+## 12. N+1 and handling approaches
 
-Giả sử trang hiển thị 100 đơn hàng, customer name và item count:
+Suppose a page displays 100 orders, customer names, and item counts:
 
 ~~~java
 List<PurchaseOrder> orders = entityManager.createQuery(
@@ -549,9 +549,9 @@ for (PurchaseOrder order : orders) {
 }
 ~~~
 
-Có thể phát sinh một query lấy orders, nhiều query lấy customers và nhiều query lấy items. Số thực tế tùy identity map, cache và batch settings.
+This can trigger one query for orders, many queries for customers, and many queries for items. Actual counts depend on the identity map, cache, and batch settings.
 
-### 12.1. Fetch join to-one
+### 12.1. To-one fetch join
 
 ~~~java
 List<PurchaseOrder> orders = entityManager.createQuery(
@@ -562,15 +562,15 @@ List<PurchaseOrder> orders = entityManager.createQuery(
     .getResultList();
 ~~~
 
-Phù hợp nếu mọi order trên trang đều cần customer. To-one join thường ít làm nhân dòng hơn collection join.
+Suitable if every order on the page needs its customer. A to-one join generally multiplies rows much less than a collection join.
 
-### 12.2. Batch fetch collection
+### 12.2. Batch fetching collections
 
-Giữ items LAZY và thêm `@BatchSize` trên collection hoặc cấu hình mặc định. Khi vòng lặp truy cập items, Hibernate gom owner IDs thành nhóm, tránh join collection làm nhân dòng root.
+Keep `items` `LAZY` and add `@BatchSize` on the collection or configure a default batch size. When the loop accesses `items`, Hibernate groups owner IDs into batches, avoiding collection joins that multiply root rows.
 
 ### 12.3. DTO projection
 
-Nếu chỉ cần ID, customer name và số item, không cần hydrate entity graph:
+If you only need the ID, customer name, and item count, there is no need to hydrate an entity graph:
 
 ~~~java
 public record OrderRow(
@@ -594,11 +594,11 @@ List<OrderRow> rows = entityManager.createQuery(
     .getResultList();
 ~~~
 
-Tên package `com.example.api.OrderRow` là giả định, cần thay theo dự án. Projection trả đúng dữ liệu màn hình và tránh quản lý entity state không cần thiết.
+The package name `com.example.api.OrderRow` is illustrative and should match your project. Projection returns only the screen's required data and avoids managing unnecessary entity state.
 
-### 12.4. Query collection riêng cho một trang ID
+### 12.4. Separate collection query for a page of IDs
 
-Với pagination, có thể lấy trang order IDs trước rồi query items cho các ID đó:
+For pagination, you can fetch the page of order IDs first and then query items for those IDs:
 
 ~~~java
 List<Long> ids = entityManager.createQuery(
@@ -617,137 +617,137 @@ List<OrderItem> items = entityManager.createQuery(
     .getResultList();
 ~~~
 
-Sau đó group items theo order ID hoặc dùng batch fetching. Xử lý trang rỗng và giữ thứ tự root theo danh sách ID ban đầu nếu query thứ hai không có cùng ordering.
+Then group items by order ID or use batch fetching. Handle empty pages and preserve root ordering from the initial ID list if the second query does not share the same ordering.
 
-## 13. To-one và to-many có đặc điểm khác nhau
+## 13. To-one and to-many have different characteristics
 
 ### 13.1. To-one
 
-`@ManyToOne` và `@OneToOne` thường trả về một target. JOIN fetch thường hiệu quả nếu chỉ có một vài to-one cần thiết. Nhưng EAGER mặc định của to-one có thể tạo SELECT phụ khi query root không join, nên thường khai báo LAZY và fetch theo use case.
+`@ManyToOne` and `@OneToOne` generally return a single target. `JOIN` fetching is usually efficient if only a few to-one associations are needed. However, the `EAGER` default on to-one associations can cause secondary `SELECT`s when root queries do not join them, so they are commonly declared `LAZY` and fetched per use case.
 
-Một số one-to-one inverse khó lazy vì Hibernate cần xác định target có tồn tại khi chưa có FK trên phía owner. Bytecode enhancement, shared primary key và mapping cụ thể có thể ảnh hưởng; không giả định LAZY luôn là proxy đơn giản.
+Some inverse one-to-one relationships are difficult to make lazy because Hibernate needs to determine whether the target exists when there is no FK on the owner side. Bytecode enhancement, shared primary keys, and specific mappings can affect this; do not assume `LAZY` is always a simple proxy.
 
 ### 13.2. To-many
 
-`@OneToMany`/`@ManyToMany` có thể trả về rất nhiều hàng. JOIN fetch có nguy cơ nhân số dòng, làm pagination khó và tải collection lớn ngoài ý muốn. BATCH/SUBSELECT thường đáng cân nhắc khi caller cần collection của nhiều owner.
+`@OneToMany`/`@ManyToMany` can return many rows. `JOIN` fetching risks multiplying rows, complicating pagination, and loading large collections unintentionally. `BATCH`/`SUBSELECT` are often worth considering when callers need collections for multiple owners.
 
-Không đặt EAGER cho mọi collection để né LazyInitializationException: nó có thể tải toàn bộ graph trong mọi use case.
+Do not set `EAGER` on every collection to dodge `LazyInitializationException`: it can load the entire graph in every use case.
 
 ### 13.3. Multiple bag fetch
 
-Hibernate có thể báo `MultipleBagFetchException` khi một query fetch đồng thời nhiều bag collections. Đây là giới hạn liên quan bag semantics và việc kết hợp nhiều collection result sets. Có thể fetch một collection, batch collection còn lại, chia query hoặc dùng projection. Không đổi List thành Set chỉ để né lỗi nếu semantics domain cho phép trùng phần tử.
+Hibernate may throw `MultipleBagFetchException` when a single query simultaneously fetches multiple bag collections. This is a limitation related to bag semantics and combining multiple collection result sets. You can fetch one collection and batch the remaining ones, split the queries, or use a projection. Do not switch `List` to `Set` solely to bypass the error if domain semantics allow duplicate elements.
 
-## 14. Fetching và cache: dữ liệu được lấy từ đâu?
+## 14. Fetching and caching: where does data come from?
 
-Fetch style nói về cách Hibernate tổ chức tải association; câu SQL có thực sự tới DB còn phụ thuộc cache:
+Fetch style describes how Hibernate organizes association loading; whether an SQL query actually hits the DB also depends on caches:
 
-- **First-level cache/persistence context:** entity identity đã managed thì Hibernate dùng instance hiện có.
-- **Second-level cache:** nếu bật, entity/collection state có thể được lấy từ cache provider tùy mapping và cache mode.
-- **Query cache:** cache thông tin kết quả query theo cấu hình; không đồng nghĩa cache một object graph dùng chung.
-- **Database buffer/cache:** DBMS có thể phục vụ SQL từ bộ nhớ nội bộ, nhưng JDBC/network round trip vẫn tồn tại.
+- **First-level cache / persistence context:** if an entity identity is already managed, Hibernate reuses the existing instance.
+- **Second-level cache:** if enabled, entity/collection state may be retrieved from the cache provider depending on mapping and cache mode.
+- **Query cache:** caches query result metadata as configured; this is not equivalent to caching a shared object graph.
+- **Database buffer/cache:** the DBMS may serve SQL from internal memory, though the JDBC/network round trip still occurs.
 
-Cache hit có thể giảm SQL nhưng không làm fetch timing và fetch plan trở nên không quan trọng. Khi đo, dùng session mới và kiểm soát cache state; không để first-level cache làm sai số.
+Cache hits can reduce SQL statements, but they do not make fetch timing and fetch plans unimportant. When measuring, use a fresh session and control cache state; do not let the first-level cache skew your numbers.
 
-## 15. Chọn fetch plan theo use case
+## 15. Choosing a fetch plan by use case
 
-| Use case | Fetch plan thường phù hợp | Lý do |
+| Use case | Typically suitable fetch plan | Reason |
 | --- | --- | --- |
-| Danh sách order chỉ hiển thị ID/trạng thái | DTO projection hoặc query root fields | Không cần customer/items |
-| Trang order detail cần customer và vài item | Fetch join to-one + collection có giới hạn hoặc query riêng | Graph cụ thể, tránh tải mọi collection |
-| Danh sách customer rồi duyệt orders của hầu hết customer | Batch hoặc subselect collection | Giảm N+1 mà không join toàn collection |
-| Export dữ liệu lớn theo chunk | DTO/stream phù hợp, context scope có kiểm soát | Tránh giữ entity graph lớn |
-| Cập nhật một order theo ID | Load entity cần thiết, quan hệ khác giữ lazy | Tránh tải dữ liệu không dùng |
-| Báo cáo tổng hợp | Aggregate query/DTO projection | DB tính toán gần dữ liệu |
-| Hiển thị customer name cho mọi order | Fetch join to-one hoặc projection | Tránh SELECT tuần tự |
-| Nhiều collection lớn | Query tách biệt hoặc batch | Tránh Cartesian product/bag-fetch issue |
+| Order list showing only ID/status | DTO projection or query root fields | Customer/items not needed |
+| Order detail page needing customer and a few items | Fetch join to-one + bounded collection or separate query | Specific graph, avoids loading every collection |
+| Customer list then iterating orders for most customers | Batch or subselect collection | Reduces N+1 without joining full collections |
+| Large data export in chunks | Suitable DTO/stream, controlled context scope | Avoids holding large entity graphs |
+| Updating a single order by ID | Load needed entity, keep other relations lazy | Avoids loading unused data |
+| Summary report | Aggregate query / DTO projection | DB computes close to the data |
+| Displaying customer name for every order | Fetch join to-one or projection | Avoids sequential `SELECT`s |
+| Multiple large collections | Separate queries or batch | Avoids Cartesian product / bag-fetch issues |
 
-Một entity mapping có thể được dùng bởi nhiều use case. Đừng chọn EAGER/JOIN toàn cục chỉ vì một màn hình cần nhiều dữ liệu. Hãy để mapping mặc định tối giản và dùng query-specific fetch plan.
+One entity mapping can be used by many use cases. Do not choose global `EAGER`/`JOIN` just because one screen needs extensive data. Keep default mappings minimal and use query-specific fetch plans.
 
-## 16. Quan sát SQL và đo hiệu năng
+## 16. Observing SQL and measuring performance
 
 ### 16.1. SQL logging
 
-Trong Hibernate 6, logger `org.hibernate.SQL` ở mức DEBUG cho thấy SQL; `org.hibernate.orm.jdbc.bind` ở mức TRACE có thể cho thấy bind parameters nếu thật sự cần. Tên logger/cách cấu hình phụ thuộc logging framework. Không bật bind trace rộng rãi ở production nếu tham số có dữ liệu cá nhân hoặc bí mật.
+In Hibernate 6, the `org.hibernate.SQL` logger at `DEBUG` level shows SQL; `org.hibernate.orm.jdbc.bind` at `TRACE` level can show bind parameters when truly needed. Logger names/configuration depend on the logging framework. Do not enable bind tracing broadly in production if parameters contain personal data or secrets.
 
 ~~~properties
-# Ví dụ tên logger, cấu hình qua Logback/Log4j hoặc framework:
+# Example logger names, configured via Logback/Log4j or framework:
 # org.hibernate.SQL = DEBUG
 # org.hibernate.orm.jdbc.bind = TRACE
 ~~~
 
-### 16.2. Đo nhiều hơn số query
+### 16.2. Measure more than query count
 
-Khi so sánh SELECT/JOIN/BATCH/SUBSELECT, ghi nhận:
+When comparing `SELECT`/`JOIN`/`BATCH`/`SUBSELECT`, record:
 
-- Số statement SQL trên một request/unit of work.
-- Số dòng result set và số entity/collection thực sự cần.
-- Thời gian DB, JDBC và tổng latency.
-- Số cột, kích thước payload và lượng dữ liệu tải thừa.
-- Query plan/index của DBMS.
-- Cache hit/miss, session mới hay session đã dùng.
-- Kích thước collection và phân bố association thực tế.
+- Number of SQL statements per request / unit of work.
+- Number of result set rows vs. entities/collections actually needed.
+- DB time, JDBC time, and total latency.
+- Column count, payload size, and amount of over-fetched data.
+- DBMS query plan / indexes.
+- Cache hits/misses, fresh session vs. populated session.
+- Collection sizes and actual association distribution.
 
-Một query duy nhất không luôn nhanh hơn năm query nhỏ. JOIN có thể tạo hàng triệu dòng lặp; nhiều SELECT được gom batch đôi khi tốt hơn. Ngược lại, một to-one join nhỏ thường rẻ hơn hàng chục SELECT tuần tự.
+A single query is not always faster than five small queries. A `JOIN` can produce millions of repeated rows; several batched `SELECT`s are sometimes better. Conversely, one small to-one join is usually cheaper than dozens of sequential `SELECT`s.
 
 ### 16.3. Hibernate statistics
 
-Có thể bật statistics trong môi trường phù hợp:
+Statistics can be enabled in appropriate environments:
 
 ~~~properties
 hibernate.generate_statistics=true
 ~~~
 
-Statistics hỗ trợ quan sát query/entity/collection fetch và cache metrics tùy phiên bản. Nó có overhead; không bật tùy tiện cho mọi production workload. Đối chiếu SQL logging với DB monitoring để có bức tranh đầy đủ.
+Statistics help observe query/entity/collection fetches and cache metrics depending on version. They add overhead; do not enable them indiscriminately for all production workloads. Cross-reference SQL logging with DB monitoring for a complete picture.
 
-## 17. Lỗi thường gặp
+## 17. Common pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| EAGER nhưng vẫn có nhiều SELECT | EAGER yêu cầu timing, không bắt buộc JOIN | Fetch join/entity graph hoặc batch |
-| LAZY nhưng query đã tải quan hệ | Fetch join, entity graph hoặc mapping JOIN | Xem fetch plan lần tải cụ thể |
-| LazyInitializationException | Truy cập association chưa tải sau khi context đóng | Tải trong transaction và trả DTO |
-| N+1 query | Nhiều proxy/collection dùng SELECT riêng | Fetch join to-one, batch/subselect, projection |
-| Nhiều dòng trùng root | Join collection | Giảm số collection join hoặc query riêng |
-| Pagination tải quá nhiều dữ liệu | Pagination trên collection fetch join | Page IDs trước rồi fetch graph |
-| MultipleBagFetchException | Fetch nhiều bag cùng query | Chia query, batch hoặc projection |
-| Batch không giảm query | Không có proxy chờ, mapping/cache hoặc batch config không phù hợp | Xem SQL và batch settings |
-| SUBSELECT tải quá nhiều collection | Tập owner query ban đầu quá rộng | Batch size hoặc query collection có giới hạn |
-| Basic LAZY không hoạt động | Thiếu enhancement hoặc provider không hỗ trợ | Kiểm tra enhancer/version |
-| EAGER toàn cục làm API nặng | Graph mặc định tải dữ liệu không cần | LAZY mapping và fetch plan theo use case |
+| `EAGER` yet still many `SELECT`s | `EAGER` requires timing, does not mandate `JOIN` | Fetch join / entity graph or batch |
+| `LAZY` yet query already loaded relation | Fetch join, entity graph, or `JOIN` mapping | Inspect fetch plan for that specific load |
+| `LazyInitializationException` | Accessing unloaded association after context closes | Load in transaction and return DTO |
+| N+1 queries | Many proxies/collections using separate `SELECT`s | To-one fetch join, batch/subselect, projection |
+| Many duplicate root rows | Collection join | Reduce joined collections or query separately |
+| Pagination loads too much data | Pagination over collection fetch join | Page IDs first then fetch graph |
+| `MultipleBagFetchException` | Fetching multiple bags in the same query | Split queries, batch, or projection |
+| Batch does not reduce queries | No pending proxies, or unsuitable mapping/cache/batch config | Check SQL and batch settings |
+| `SUBSELECT` loads too many collections | Initial owner query set too broad | Batch size or bounded collection query |
+| Basic `LAZY` not working | Missing enhancement or unsupported provider | Check enhancer/version |
+| Global `EAGER` bloats APIs | Default graph loads unused data | `LAZY` mapping and per-use-case fetch plans |
 
-## 18. Quy trình chọn fetching strategy
+## 18. Process for choosing a fetching strategy
 
-1. **Xác định dữ liệu caller cần.** Field nào, association nào, có cần toàn bộ collection không?
-2. **Chọn timing mặc định.** Với association lớn/ít dùng, ưu tiên LAZY; dùng EAGER khi dữ liệu phải luôn sẵn sàng và đã đo hệ quả.
-3. **Chọn style theo hình dạng dữ liệu.** To-one nhỏ thường hợp JOIN; collection lớn có thể hợp BATCH/SUBSELECT hoặc query riêng.
-4. **Đặt fetch plan tại query/use case.** Dùng fetch join hoặc EntityGraph, tránh thay mapping toàn cục chỉ cho một màn hình.
-5. **Kiểm tra N+1 và Cartesian product.** Đếm SQL, xem result rows và số association được tải.
-6. **Xem pagination.** Không fetch join collection lớn rồi áp offset/limit mà chưa hiểu provider thực thi thế nào.
-7. **Kiểm soát cache và persistence context.** Đo trong điều kiện cache phù hợp.
-8. **Đo trên DBMS thật.** So sánh latency, I/O, row count và query plan.
-9. **Giữ transaction boundary hợp lý.** Tải dữ liệu cần cho DTO trong transaction; không dựa vào lazy loading ngoài session.
-10. **Theo dõi production.** Slow query, query count, batch size, memory và cache metrics thay đổi theo dữ liệu thật.
+1. **Identify the data the caller needs.** Which fields, which associations, is the full collection needed?
+2. **Choose default timing.** For large/rarely used associations, prefer `LAZY`; use `EAGER` only when data must always be ready and consequences are measured.
+3. **Choose style by data shape.** Small to-one relations often suit `JOIN`; large collections may suit `BATCH`/`SUBSELECT` or separate queries.
+4. **Place the fetch plan at the query/use case.** Use fetch join or `EntityGraph`, avoiding global mapping changes for a single screen.
+5. **Check for N+1 and Cartesian products.** Count SQL statements, inspect result rows and loaded associations.
+6. **Check pagination.** Do not fetch join large collections and apply offset/limit without understanding how the provider executes it.
+7. **Control caches and persistence context.** Measure under appropriate cache conditions.
+8. **Measure on a real DBMS.** Compare latency, I/O, row count, and query plans.
+9. **Keep reasonable transaction boundaries.** Load data needed for DTOs within the transaction; do not rely on lazy loading outside the session.
+10. **Monitor production.** Slow queries, query counts, batch sizes, memory, and cache metrics change with real data.
 
-## 19. Bài tập tự kiểm tra
+## 19. Self-check exercises
 
-1. `FetchType.EAGER` có bắt buộc Hibernate dùng JOIN không? Nếu không, Hibernate có thể dùng cách nào?
-2. Association LAZY được truy cập lần đầu. Vì sao timing là delayed nhưng style vẫn có thể là SELECT?
-3. Tải 100 order rồi truy cập customer của từng order có thể tạo N+1 như thế nào? Cách nào giảm query mà vẫn giữ LAZY?
-4. `@BatchSize(size = 16)` khác `hibernate.jdbc.batch_size=16` thế nào?
-5. Fetch join hai collection lớn có thể tạo result set phình lên ra sao?
-6. Vì sao pagination trên collection fetch join phức tạp hơn pagination trên root?
-7. `FetchMode.SUBSELECT` gom collection theo phạm vi nào?
-8. EntityGraph quyết định SQL JOIN cụ thể hay mô tả graph cần fetch?
-9. Vì sao `@Basic(fetch = FetchType.LAZY)` có thể cần bytecode enhancement?
-10. Khi API chỉ cần customer name và item count, vì sao DTO projection có thể tốt hơn hydrate toàn bộ graph?
+1. Does `FetchType.EAGER` force Hibernate to use `JOIN`? If not, what approach might Hibernate use?
+2. A `LAZY` association is accessed for the first time. Why is its timing delayed while its style can still be `SELECT`?
+3. How can loading 100 orders and accessing each order's customer create N+1? How can you reduce queries while keeping `LAZY`?
+4. How does `@BatchSize(size = 16)` differ from `hibernate.jdbc.batch_size=16`?
+5. How can fetch joining two large collections cause the result set to inflate?
+6. Why is pagination over a collection fetch join more complex than pagination over the root?
+7. What scope does `FetchMode.SUBSELECT` group collections by?
+8. Does `EntityGraph` dictate a specific SQL `JOIN` or describe the graph to fetch?
+9. Why might `@Basic(fetch = FetchType.LAZY)` require bytecode enhancement?
+10. When an API only needs customer name and item count, why can a DTO projection be better than hydrating the entire graph?
 
-**Gợi ý:** (1) không, có thể SELECT phụ; (2) truy cập kích hoạt SELECT; (3) một query gốc cộng query phụ, dùng fetch join to-one hoặc batch; (4) fetch batch là SELECT nhiều ID, JDBC batch là gom DML; (5) tích số phần tử của các collection; (6) limit cắt row join chứ không phải root; (7) tập owner của query trước; (8) graph mô tả dữ liệu, provider chọn cách; (9) cần intercept access basic field; (10) chỉ tải cột cần dùng.
+**Hints:** (1) No, it may use secondary `SELECT`s; (2) access triggers a `SELECT`; (3) one root query plus secondary queries—use a to-one fetch join or batching; (4) fetch batching is a `SELECT` over multiple IDs, while JDBC batching groups DML; (5) the product of the collection sizes; (6) limit slices joined rows rather than roots; (7) the owner set of the previous query; (8) the graph describes the data, and the provider chooses the execution strategy; (9) access to basic fields must be intercepted; (10) it loads only the needed columns.
 
-## 20. Tài liệu tham khảo
+## 20. References
 
-- [Hibernate ORM 6.6 User Guide – Fetching](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#fetching): fetch timing, fetch styles, batch fetching, subselect và fetch profiles.
-- [Hibernate ORM 6.6 HQL Guide](https://docs.hibernate.org/orm/6.6/querylanguage/html_single/Hibernate_Query_Language.html): join fetch và truy vấn association.
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/): FetchType, EntityGraph, fetch/load graph hints và query semantics.
-- [Hibernate ORM Documentation](https://hibernate.org/orm/documentation/): chọn user guide và migration guide theo phiên bản runtime.
+- [Hibernate ORM 6.6 User Guide – Fetching](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#fetching): fetch timing, fetch styles, batch fetching, subselect, and fetch profiles.
+- [Hibernate ORM 6.6 HQL Guide](https://docs.hibernate.org/orm/6.6/querylanguage/html_single/Hibernate_Query_Language.html): join fetch and association querying.
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/): `FetchType`, `EntityGraph`, fetch/load graph hints, and query semantics.
+- [Hibernate ORM Documentation](https://hibernate.org/orm/documentation/): selecting the user guide and migration guide matching your runtime version.
 
-**Nguyên tắc cần nhớ:** *thời điểm tải* và *cách lấy dữ liệu* là hai chiều riêng. EAGER/LAZY trả lời dữ liệu cần sẵn sàng khi nào; JOIN/SELECT/BATCH/SUBSELECT mô tả cách Hibernate lấy dữ liệu. Chọn timing theo vòng đời và nhu cầu nghiệp vụ, chọn style theo hình dạng truy vấn và kích thước quan hệ, rồi xác nhận bằng SQL, số dòng và query plan.
+**Key takeaway:** *fetch timing* and *how data is retrieved* are two separate dimensions. `EAGER`/`LAZY` answer when data must be ready; `JOIN`/`SELECT`/`BATCH`/`SUBSELECT` describe how Hibernate retrieves it. Choose timing based on lifecycle and business requirements, choose style based on query shape and relationship size, and verify using SQL, row counts, and query plans.

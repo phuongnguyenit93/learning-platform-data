@@ -1,8 +1,8 @@
-# Xử lý trường không nhận diện và giá trị enum không hợp lệ
+# Handling Unrecognized Fields and Invalid Enum Values
 
-Khi deserialize JSON, Jackson có thể gặp hai loại dữ liệu không khớp với model Java: một field không tồn tại trong DTO, hoặc một field có tên hợp lệ nhưng giá trị không thuộc tập enum được khai báo. Hai tình huống này trông giống nhau ở mức “JSON không khớp model”, nhưng chúng là hai vấn đề khác nhau và cần chính sách xử lý riêng.
+When deserializing JSON, Jackson can encounter two kinds of data mismatch against the Java model: a field that does not exist in the DTO, or a field with a valid name whose value does not belong to the declared enum set. These two situations look similar at the level of "JSON does not match the model", yet they are distinct problems and require separate handling policies.
 
-Ví dụ DTO:
+DTO example:
 
 ```java
 public class OrderRequest {
@@ -17,7 +17,7 @@ public enum OrderStatus {
 }
 ```
 
-JSON sau có một trường không nhận diện:
+The following JSON contains an unrecognized field:
 
 ```json
 {
@@ -27,9 +27,9 @@ JSON sau có một trường không nhận diện:
 }
 ```
 
-`campaignCode` không phải property của `OrderRequest`. Đây là **unknown property**.
+`campaignCode` is not a property of `OrderRequest`. This is an **unknown property**.
 
-JSON sau có tên field hợp lệ nhưng enum value không hợp lệ:
+The following JSON has a valid field name but an invalid enum value:
 
 ```json
 {
@@ -38,33 +38,33 @@ JSON sau có tên field hợp lệ nhưng enum value không hợp lệ:
 }
 ```
 
-`status` là property đã biết, nhưng `REFUNDED` không phải hằng enum trong `OrderStatus`. Đây là **unknown enum value**.
+`status` is a known property, but `REFUNDED` is not an enum constant in `OrderStatus`. This is an **unknown enum value**.
 
-Jackson có các cơ chế riêng để từ chối, bỏ qua, thu thập hoặc thay thế những dữ liệu này. Chọn chính sách phù hợp giúp API tương thích khi schema mở rộng mà vẫn phát hiện được dữ liệu sai.
+Jackson provides separate mechanisms to reject, ignore, collect, or substitute such data. Choosing the right policy helps the API stay compatible as schemas evolve while still catching invalid data.
 
-## 1. Phân biệt unknown property và unknown enum value
+## 1. Distinguishing unknown properties from unknown enum values
 
-| Tình huống | Ví dụ | Cơ chế Jackson liên quan |
+| Situation | Example | Relevant Jackson mechanisms |
 |---|---|---|
-| Tên field không có trong DTO | `"campaignCode": "SUMMER"` | `FAIL_ON_UNKNOWN_PROPERTIES`, `@JsonIgnoreProperties`, `@JsonAnySetter`, `DeserializationProblemHandler` |
-| Field có tên hợp lệ, enum literal không tồn tại | `"status": "REFUNDED"` | `READ_UNKNOWN_ENUM_VALUES_AS_NULL`, `READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE`, `@JsonEnumDefaultValue`, custom enum mapping |
-| Field có tên hợp lệ nhưng sai kiểu JSON | `"status": {}` | Coercion/deserializer và xử lý token không mong đợi |
-| Field bị thiếu | Không có key `status` | Giá trị khởi tạo, creator/default và null/missing handling |
-| Field có giá trị JSON null | `"status": null` | Null handling, `@JsonSetter`, `Nulls` |
+| Field name is not in the DTO | `"campaignCode": "SUMMER"` | `FAIL_ON_UNKNOWN_PROPERTIES`, `@JsonIgnoreProperties`, `@JsonAnySetter`, `DeserializationProblemHandler` |
+| Field has a valid name, enum literal does not exist | `"status": "REFUNDED"` | `READ_UNKNOWN_ENUM_VALUES_AS_NULL`, `READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE`, `@JsonEnumDefaultValue`, custom enum mapping |
+| Field has a valid name but wrong JSON type | `"status": {}` | Coercion/deserializer and unexpected token handling |
+| Field is missing | No `status` key | Initial value, creator/default, and null/missing handling |
+| Field has JSON null value | `"status": null` | Null handling, `@JsonSetter`, `Nulls` |
 
-Không nên dùng một cấu hình để giải quyết tất cả các trường hợp. Ví dụ, bỏ qua unknown property không làm cho enum value không hợp lệ trở nên hợp lệ. Tương tự, cho phép enum fallback không ảnh hưởng đến một key hoàn toàn không được DTO nhận diện.
+Do not use a single setting to solve all cases. For example, ignoring unknown properties does not make an invalid enum value valid. Likewise, enabling enum fallback does not affect a key that is completely unrecognized by the DTO.
 
-## 2. Vì sao JSON có thể chứa trường không nhận diện?
+## 2. Why might JSON contain unrecognized fields?
 
-Unknown property thường xuất hiện khi hai phía của API triển khai ở các thời điểm khác nhau:
+Unknown properties often appear when the two sides of an API deploy at different times:
 
-- Producer đã thêm field mới nhưng consumer chưa nâng cấp.
-- Một hệ thống gửi thêm metadata mà DTO hiện tại không cần.
-- Tên field bị sai chính tả hoặc khác naming convention.
-- Client gửi nhầm payload của endpoint khác.
-- JSON có dữ liệu mở rộng do plugin hoặc phiên bản schema mới cung cấp.
+- The producer added a new field, while the consumer has not upgraded yet.
+- An upstream system sends extra metadata that the current DTO does not need.
+- A field name has a typo or follows a different naming convention.
+- The client accidentally sent a payload meant for another endpoint.
+- The JSON includes extension data provided by a plugin or a newer schema version.
 
-Ví dụ consumer chỉ biết:
+For example, the consumer only knows:
 
 ```java
 public class CustomerRequest {
@@ -73,7 +73,7 @@ public class CustomerRequest {
 }
 ```
 
-Producer gửi:
+The producer sends:
 
 ```json
 {
@@ -83,13 +83,13 @@ Producer gửi:
 }
 ```
 
-Nếu consumer chưa cần `preferredLanguage`, có thể bỏ qua hoặc lưu lại field đó tùy yêu cầu. Nhưng nếu field lạ thực ra là `emali` thay vì `email`, bỏ qua âm thầm có thể khiến dữ liệu bắt buộc bị mất. Chính sách phải phản ánh mức độ nghiêm ngặt của hợp đồng.
+If the consumer does not need `preferredLanguage` yet, it can ignore or capture the field depending on requirements. However, if the unknown field is actually `emali` instead of `email`, silently ignoring it could cause required data to be lost. The policy must reflect how strict the contract is.
 
-## 3. Hành vi mặc định: FAIL_ON_UNKNOWN_PROPERTIES
+## 3. Default behavior: FAIL_ON_UNKNOWN_PROPERTIES
 
-Trong Jackson Databind, `DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES` được bật mặc định trong cấu hình thông thường. Khi Jackson gặp property không thể ánh xạ vào DTO và không có cơ chế xử lý khác, nó ném lỗi thay vì âm thầm bỏ qua.
+In Jackson Databind, `DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES` is enabled by default in standard configurations. When Jackson encounters a property that cannot be mapped onto the DTO and no other handling mechanism applies, it throws an error rather than silently skipping it.
 
-Ví dụ:
+Example:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -104,35 +104,35 @@ String json = """
 CustomerRequest request = mapper.readValue(json, CustomerRequest.class);
 ```
 
-Nếu `CustomerRequest` không có property `preferredLanguage`, thao tác deserialize có thể ném `UnrecognizedPropertyException` (một dạng `JsonMappingException`).
+If `CustomerRequest` does not have a `preferredLanguage` property, deserialization may throw `UnrecognizedPropertyException` (a subclass of `JsonMappingException`).
 
-### 3.1. Vì sao mặc định fail hữu ích?
+### 3.1. Why failing by default is useful
 
-Fail sớm giúp phát hiện:
+Failing fast helps catch:
 
-- Field bị gõ sai.
-- Producer gửi nhầm schema.
-- Consumer chưa được nâng cấp theo hợp đồng mới.
-- Payload có dữ liệu ngoài dự kiến.
+- Misspelled fields.
+- Producers sending the wrong schema.
+- Consumers not yet upgraded to the new contract.
+- Payloads containing unexpected data.
 
-Với request quan trọng như thanh toán, quyền truy cập hoặc thay đổi trạng thái, từ chối field lạ có thể giúp tránh việc client nghĩ rằng server đã xử lý một giá trị mà server thực tế bỏ qua.
+For critical requests such as payments, permissions, or state changes, rejecting unknown fields prevents the client from assuming the server processed a value that the server actually ignored.
 
-### 3.2. Tắt fail ở cấp ObjectMapper
+### 3.2. Disabling failure at the ObjectMapper level
 
-Nếu ứng dụng chủ động muốn bỏ qua unknown property trên mọi DTO, có thể tắt feature:
+If the application intentionally wants to ignore unknown properties across all DTOs, disable the feature:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
 mapper.disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 ```
 
-Khi đó, các property không được nhận diện thường bị bỏ qua trong quá trình deserialize.
+Then, unrecognized properties are generally skipped during deserialization.
 
-Đây là cấu hình rộng: nó ảnh hưởng mọi kiểu được mapper xử lý, trừ nơi có cơ chế riêng. Chỉ dùng khi chính sách tương thích này thực sự phù hợp với toàn bộ mapper. Nếu một số request cần nghiêm ngặt và một số request cần linh hoạt, hãy dùng DTO/reader/mapper riêng hoặc cấu hình ở cấp lớp/property.
+This is a broad setting: it affects every type handled by the mapper unless overridden by another mechanism. Use it only when this compatibility policy truly suits the entire mapper. If some requests require strictness and others require flexibility, use separate DTOs/readers/mappers or configure at the class/property level.
 
-## 4. Bỏ qua unknown property bằng @JsonIgnoreProperties
+## 4. Ignoring unknown properties with @JsonIgnoreProperties
 
-Nếu chỉ một DTO cần chấp nhận field lạ, đặt annotation trên class:
+If only one DTO should accept unknown fields, place the annotation on the class:
 
 ```java
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -140,13 +140,13 @@ public class ExternalCustomerPayload {
     private String name;
     private String email;
 
-    // Getter và setter
+    // Getter and setter
 }
 ```
 
-Với annotation này, Jackson bỏ qua các property không được nhận diện khi deserialize `ExternalCustomerPayload`.
+With this annotation, Jackson skips unrecognized properties when deserializing `ExternalCustomerPayload`.
 
-Ví dụ JSON:
+JSON example:
 
 ```json
 {
@@ -156,13 +156,13 @@ Ví dụ JSON:
 }
 ```
 
-`name` và `email` được ánh xạ; `newFieldFromPartner` bị bỏ qua.
+`name` and `email` are mapped; `newFieldFromPartner` is ignored.
 
-### 4.1. Phạm vi của annotation
+### 4.1. Scope of the annotation
 
-`@JsonIgnoreProperties(ignoreUnknown = true)` trên một class áp dụng cho các property của kiểu đó. Nó không tự động làm mọi class lồng bên trong đều bỏ qua field lạ.
+`@JsonIgnoreProperties(ignoreUnknown = true)` on a class applies to properties of that type. It does not automatically make all nested classes inside it ignore unknown fields.
 
-Ví dụ:
+Example:
 
 ```java
 public class PartnerResponse {
@@ -176,11 +176,11 @@ public class PartnerProfile {
 }
 ```
 
-Trong ví dụ, `PartnerProfile` bỏ qua field lạ của chính nó. Nếu JSON có field lạ ở cấp `PartnerResponse`, cần chính sách tương ứng ở class cha hoặc mapper.
+In this example, `PartnerProfile` ignores its own unknown fields. If the JSON has an unknown field at the `PartnerResponse` level, a corresponding policy is needed on the parent class or mapper.
 
-### 4.2. Phân biệt ignoreUnknown với danh sách property bị ignore
+### 4.2. Distinguishing ignoreUnknown from a list of ignored properties
 
-`@JsonIgnoreProperties` còn có thể chỉ định các tên property cần bỏ qua:
+`@JsonIgnoreProperties` can also list specific property names to ignore:
 
 ```java
 @JsonIgnoreProperties({"legacyToken", "internalNote"})
@@ -189,15 +189,15 @@ public class PartnerResponse {
 }
 ```
 
-Đây là danh sách tên đã biết nhưng ứng dụng chủ động không ánh xạ. Nó khác với `ignoreUnknown = true`, vốn cho phép bỏ qua mọi tên không nhận diện.
+This is a list of known names that the application intentionally chooses not to map. It differs from `ignoreUnknown = true`, which allows skipping any unrecognized name.
 
-Nếu bật `DeserializationFeature.FAIL_ON_IGNORED_PROPERTIES`, việc JSON chứa một property đã bị đánh dấu ignore có thể gây lỗi. Feature này khác `FAIL_ON_UNKNOWN_PROPERTIES`: một property bị ignore là tên mà cấu hình đã biết nhưng chủ động loại bỏ.
+If `DeserializationFeature.FAIL_ON_IGNORED_PROPERTIES` is enabled, JSON containing a property marked as ignored can cause an error. This feature differs from `FAIL_ON_UNKNOWN_PROPERTIES`: an ignored property is a name known to the configuration but deliberately excluded.
 
-## 5. Thu thập field động bằng @JsonAnySetter
+## 5. Collecting dynamic fields with @JsonAnySetter
 
-Đôi khi ứng dụng không muốn bỏ qua field lạ mà muốn giữ lại chúng. `@JsonAnySetter` cho phép một method hoặc field nhận các property còn lại sau khi Jackson xử lý các property đã khai báo.
+Sometimes an application does not want to discard unknown fields, but rather retain them. `@JsonAnySetter` lets a method or field receive the remaining properties after Jackson processes declared properties.
 
-Ví dụ lưu dữ liệu mở dưới dạng `Map<String, JsonNode>`:
+Example storing open data as `Map<String, JsonNode>`:
 
 ```java
 public class PartnerResponse {
@@ -233,7 +233,7 @@ public class PartnerResponse {
 }
 ```
 
-Với JSON:
+With JSON:
 
 ```json
 {
@@ -246,27 +246,27 @@ Với JSON:
 }
 ```
 
-Jackson gán `id` và `name` vào property đã khai báo. Các field còn lại được chuyển đến `addExtra()`:
+Jackson assigns `id` and `name` to the declared properties. The remaining fields are passed to `addExtra()`:
 
-- `preferredLanguage` trở thành `TextNode`.
-- `partnerFlags` trở thành `ObjectNode`.
+- `preferredLanguage` becomes a `TextNode`.
+- `partnerFlags` becomes an `ObjectNode`.
 
-Dùng `JsonNode` giúp giữ nguyên kiểu và cấu trúc JSON của dữ liệu mở. Nếu dùng `Object`, các object lồng nhau thường được biểu diễn bằng Map/List và scalar Java; điều đó cũng hợp lệ nhưng tree model cung cấp API rõ ràng hơn để thao tác JSON.
+Using `JsonNode` preserves the JSON types and structure of the open data. If `Object` is used, nested objects are typically represented as `Map`/`List` and Java scalars; that is also valid, though the tree model provides a clearer API for manipulating JSON.
 
-### 5.1. Khi nào dùng JsonAnySetter thay vì ignoreUnknown?
+### 5.1. When to use JsonAnySetter instead of ignoreUnknown
 
-| Nhu cầu | Cơ chế |
+| Need | Mechanism |
 |---|---|
-| Field lạ không có ý nghĩa với consumer | `@JsonIgnoreProperties(ignoreUnknown = true)` |
-| Cần giữ lại metadata do đối tác gửi | `@JsonAnySetter` và Map/JsonNode |
-| Cần log hoặc xử lý tập trung field lạ | `DeserializationProblemHandler` |
-| Cần từ chối field lạ để bảo vệ schema | Giữ `FAIL_ON_UNKNOWN_PROPERTIES` bật |
+| Unknown fields are meaningless to the consumer | `@JsonIgnoreProperties(ignoreUnknown = true)` |
+| Need to retain partner-supplied metadata | `@JsonAnySetter` and `Map`/`JsonNode` |
+| Need centralized logging or handling of unknown fields | `DeserializationProblemHandler` |
+| Need to reject unknown fields to protect the schema | Keep `FAIL_ON_UNKNOWN_PROPERTIES` enabled |
 
-Nếu dùng `@JsonAnySetter`, property lạ đã được xử lý nên không còn đi đến bước fail unknown property thông thường. Hãy xác định rõ field động nào được phép và giới hạn kích thước/kiểu dữ liệu nếu nguồn không đáng tin cậy.
+When using `@JsonAnySetter`, unknown properties are already handled and therefore do not reach the normal unknown-property failure step. Clearly define which dynamic fields are permitted and limit sizes/data types if the source is untrusted.
 
-### 5.2. Ghi lại dữ liệu mở khi serialize
+### 5.2. Writing back open data during serialization
 
-Kết hợp `@JsonAnyGetter` cho phép xuất các entry trong Map như property cùng cấp với field cố định. Ví dụ trên sẽ có thể serialize thành:
+Combining `@JsonAnyGetter` allows exporting map entries as top-level properties alongside fixed fields. The example above can serialize back to:
 
 ```json
 {
@@ -279,11 +279,11 @@ Kết hợp `@JsonAnyGetter` cho phép xuất các entry trong Map như property
 }
 ```
 
-`@JsonAnyGetter` có thể tạo xung đột nếu Map chứa key trùng với property cố định như `id` hoặc `name`. Nên kiểm tra key trước khi lưu và xác định quy tắc ưu tiên rõ ràng.
+`@JsonAnyGetter` can create conflicts if the map contains keys matching fixed properties like `id` or `name`. Validate keys before storing and establish clear precedence rules.
 
-## 6. Xử lý unknown property tập trung bằng DeserializationProblemHandler
+## 6. Centralized unknown property handling with DeserializationProblemHandler
 
-Nếu muốn ghi log, đếm hoặc áp dụng một chính sách chung cho nhiều DTO mà không sửa từng class, có thể đăng ký `DeserializationProblemHandler` trên mapper.
+If you want to log, count, or apply a shared policy across many DTOs without editing each class, register a `DeserializationProblemHandler` on the mapper.
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -297,30 +297,30 @@ mapper.addHandler(new DeserializationProblemHandler() {
             Object beanOrClass,
             String propertyName) throws IOException {
 
-        // Ghi nhận tên property và kiểu bean nếu cần.
+        // Record property name and bean type if needed.
         parser.skipChildren();
         return true;
     }
 });
 ```
 
-Handler được gọi khi Jackson gặp property chưa xử lý. Trả về `true` có nghĩa handler đã xử lý property đó; trả về `false` để Jackson tiếp tục cơ chế xử lý mặc định, thường là báo lỗi nếu `FAIL_ON_UNKNOWN_PROPERTIES` vẫn bật.
+The handler is invoked when Jackson encounters an unhandled property. Returning `true` indicates the handler handled the property; returning `false` tells Jackson to continue with default handling, typically throwing an error if `FAIL_ON_UNKNOWN_PROPERTIES` remains enabled.
 
-`parser.skipChildren()` quan trọng khi giá trị field lạ là object hoặc array. Nó đưa parser qua toàn bộ cấu trúc con để Jackson có thể tiếp tục đọc field tiếp theo. Với scalar, lệnh này không cần bỏ qua node lồng nhau.
+`parser.skipChildren()` is important when the unknown field's value is an object or array. It advances the parser past the entire child structure so Jackson can continue reading the next field. For scalars, this command does not need to skip nested nodes.
 
-### 6.1. Handler không nên âm thầm che mọi lỗi
+### 6.1. Handlers should not silently hide all errors
 
-Một handler có thể log field lạ rồi bỏ qua, nhưng nên ghi nhận đủ ngữ cảnh để điều tra schema drift. Tránh log toàn bộ giá trị nhạy cảm từ JSON; tên field, kiểu DTO và nguồn request thường đã đủ cho telemetry.
+A handler can log unknown fields and skip them, but it should record enough context to investigate schema drift. Avoid logging full sensitive values from JSON; the field name, DTO type, and request source are usually enough for telemetry.
 
-Nếu chỉ một DTO cho phép field lạ, annotation cấp class dễ đọc và ít ảnh hưởng hơn handler toàn mapper. Dùng handler khi cần chính sách tập trung hoặc instrumentation.
+If only one DTO allows unknown fields, a class-level annotation is easier to read and has narrower impact than a mapper-wide handler. Use a handler when a centralized policy or instrumentation is needed.
 
-### 6.2. Thứ tự xử lý
+### 6.2. Order of processing
 
-Jackson chỉ xem property là unknown sau khi các cơ chế property đã khai báo, alias, ignore và any-setter được xem xét. `DeserializationProblemHandler` là điểm mở rộng cho trường hợp còn lại. Vì vậy, nó không thay thế `@JsonAnySetter` khi ứng dụng cần lưu field động vào object.
+Jackson considers a property unknown only after declared properties, aliases, ignores, and any-setters have been checked. `DeserializationProblemHandler` is the extension point for what remains. Therefore, it does not replace `@JsonAnySetter` when the application needs to store dynamic fields on the object.
 
-## 7. Giá trị enum không hợp lệ: hành vi mặc định
+## 7. Invalid enum values: default behavior
 
-Giả sử enum:
+Suppose the enum is:
 
 ```java
 public enum OrderStatus {
@@ -338,20 +338,20 @@ JSON:
 }
 ```
 
-Nếu dùng cấu hình mặc định và không có custom creator/deserializer, Jackson không tìm thấy hằng enum tương ứng và thường ném `InvalidFormatException` (một dạng `JsonMappingException`).
+With default configuration and no custom creator/deserializer, Jackson cannot find a matching enum constant and usually throws `InvalidFormatException` (a subclass of `JsonMappingException`).
 
-Đây là hành vi nghiêm ngặt hữu ích khi enum biểu diễn trạng thái nghiệp vụ mà consumer phải hiểu chính xác. Ví dụ, nếu một phiên bản producer gửi `REFUNDED` nhưng consumer chưa biết trạng thái này, tiếp tục xử lý như `PAID` hoặc `CANCELLED` có thể gây sai logic.
+This strict behavior is helpful when an enum represents business states that the consumer must understand accurately. For example, if a producer sends `REFUNDED` but the consumer does not yet know this status, proceeding as if it were `PAID` or `CANCELLED` could break business logic.
 
-## 8. Chuyển enum không nhận diện thành null
+## 8. Converting unrecognized enum values to null
 
-Nếu hệ thống chấp nhận rằng giá trị enum mới có thể xuất hiện và muốn biểu diễn nó thành null, bật:
+If the system accepts that new enum values may appear and wants to represent them as `null`, enable:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
 mapper.enable(DeserializationFeature.READ_UNKNOWN_ENUM_VALUES_AS_NULL);
 ```
 
-Khi gặp:
+When encountering:
 
 ```json
 {
@@ -359,36 +359,36 @@ Khi gặp:
 }
 ```
 
-Jackson gán `null` cho property enum trong trường hợp phù hợp.
+Jackson assigns `null` to the enum property where applicable.
 
-### 8.1. Khi nào AS_NULL phù hợp?
+### 8.1. When is AS_NULL appropriate?
 
-Chính sách này có thể phù hợp khi:
+This policy can work when:
 
-- Enum chỉ mang tính mô tả phụ, không điều khiển nghiệp vụ quan trọng.
-- Consumer có thể tiếp tục mà không cần phân biệt giá trị mới.
-- Null đã có ý nghĩa rõ ràng trong model.
+- The enum is purely supplementary metadata and does not drive critical business logic.
+- The consumer can proceed without distinguishing the new value.
+- `null` already has a clear meaning in the model.
 
-Không nên dùng nếu null có nghĩa là “chưa được cung cấp” trong khi giá trị lạ thực ra là một trạng thái có thật. Việc chuyển cả hai trường hợp thành null sẽ làm mất thông tin về schema mới.
+Do not use it if `null` means "not provided" while an unknown value actually represents a real state. Turning both cases into `null` loses information about the new schema.
 
-### 8.2. Hành vi với EnumSet và EnumMap
+### 8.2. Behavior with EnumSet and EnumMap
 
-`EnumSet` và key của `EnumMap` không thể chứa null. Khi unknown enum value được chuyển thành null, phần tử/key tương ứng có thể bị bỏ qua thay vì lưu null. Nếu dữ liệu có thể đi vào collection enum, hãy test hành vi cụ thể thay vì giả định một null entry sẽ được giữ.
+`EnumSet` and keys of `EnumMap` cannot contain `null`. When an unknown enum value is converted to `null`, the corresponding element/key may be dropped instead of storing `null`. If data can flow into enum collections, test the exact behavior rather than assuming a `null` entry will be kept.
 
-### 8.3. Null, thiếu field và enum lạ là ba trạng thái khác nhau
+### 8.3. Null, missing field, and unknown enum are three distinct states
 
-| JSON | Kết quả/ý nghĩa |
+| JSON | Result/meaning |
 |---|---|
-| Không có `status` | Field bị thiếu; giá trị khởi tạo hoặc creator quyết định |
-| `"status": null` | Giá trị null tường minh; null handling quyết định |
-| `"status": "REFUNDED"` với AS_NULL | Enum literal lạ được chuyển thành null |
-| `"status": "PAID"` | Enum hợp lệ `OrderStatus.PAID` |
+| Missing `status` | Field is missing; initial value or creator decides |
+| `"status": null` | Explicit null value; null handling decides |
+| `"status": "REFUNDED"` with `AS_NULL` | Unknown enum literal converted to `null` |
+| `"status": "PAID"` | Valid enum `OrderStatus.PAID` |
 
-Nếu ứng dụng cần phân biệt giá trị lạ với null thực sự, hãy dùng default enum hoặc giữ raw value trong DTO trung gian thay vì AS_NULL.
+If the application needs to distinguish an unknown value from an actual `null`, use a default enum constant or keep the raw value in an intermediate DTO instead of `AS_NULL`.
 
-## 9. Dùng hằng mặc định với @JsonEnumDefaultValue
+## 9. Using a default constant with @JsonEnumDefaultValue
 
-Một lựa chọn thường rõ nghĩa hơn null là khai báo hằng enum đại diện cho giá trị chưa biết:
+An option that is often clearer than `null` is declaring an enum constant to represent unknown values:
 
 ```java
 public enum OrderStatus {
@@ -401,14 +401,14 @@ public enum OrderStatus {
 }
 ```
 
-Bật feature:
+Enable the feature:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
 mapper.enable(DeserializationFeature.READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE);
 ```
 
-Khi JSON có:
+When JSON contains:
 
 ```json
 {
@@ -416,51 +416,51 @@ Khi JSON có:
 }
 ```
 
-Jackson ánh xạ `REFUNDED` thành `OrderStatus.UNKNOWN`.
+Jackson maps `REFUNDED` to `OrderStatus.UNKNOWN`.
 
-### 9.1. Chọn đúng một default enum
+### 9.1. Choose exactly one default enum
 
-Đánh dấu một hằng enum duy nhất bằng `@JsonEnumDefaultValue`. Nếu không có hằng được đánh dấu mà feature được bật, Jackson không có giá trị mặc định để dùng và unknown value vẫn có thể gây lỗi. Nếu có nhiều hằng được đánh dấu, lựa chọn không nên được dựa vào; hãy chỉ định một hằng rõ ràng.
+Annotate a single enum constant with `@JsonEnumDefaultValue`. If no constant is marked while the feature is enabled, Jackson has no default value to use and unknown values can still fail. If multiple constants are marked, the choice should not be relied upon; designate a single clear constant.
 
-### 9.2. Ưu tiên default enum so với AS_NULL
+### 9.2. Priority of default enum over AS_NULL
 
-Nếu đồng thời bật `READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE` và `READ_UNKNOWN_ENUM_VALUES_AS_NULL`, chính sách dùng default enum có ưu tiên cao hơn. Hãy tránh bật cả hai nếu không cần thiết để cấu hình dễ hiểu; chọn một semantics phù hợp với domain.
+If both `READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE` and `READ_UNKNOWN_ENUM_VALUES_AS_NULL` are enabled, the default enum policy takes higher priority. Avoid enabling both unnecessarily to keep configuration easy to understand; pick one semantics fitting the domain.
 
-### 9.3. Default enum không xử lý field bị thiếu
+### 9.3. Default enum does not handle missing fields
 
-`@JsonEnumDefaultValue` áp dụng khi JSON có một enum value không nhận diện. Nó không tự gán `UNKNOWN` khi key `status` hoàn toàn bị thiếu. Nếu muốn field thiếu cũng nhận `UNKNOWN`, cần đặt giá trị khởi tạo trong DTO hoặc xử lý bằng creator/default logic.
+`@JsonEnumDefaultValue` applies when JSON contains an unrecognized enum value. It does not automatically assign `UNKNOWN` when the `status` key is completely absent. If a missing field should also receive `UNKNOWN`, set an initial value in the DTO or handle it in creator/default logic.
 
-## 10. Chấp nhận enum không phân biệt chữ hoa/thường
+## 10. Accepting case-insensitive enums
 
-Producer đôi khi gửi `paid`, `Paid` hoặc `PAID`. Nếu hợp đồng cho phép khác biệt chữ hoa/thường, có thể bật:
+Producers sometimes send `paid`, `Paid`, or `PAID`. If the contract permits case differences, enable:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
 mapper.enable(MapperFeature.ACCEPT_CASE_INSENSITIVE_ENUMS);
 ```
 
-Khi đó, enum value có thể được nhận diện mà không phân biệt case theo cơ chế enum deserializer của Jackson.
+Enum values can then be recognized case-insensitively by Jackson's enum deserializer.
 
-Điều này không có nghĩa mọi chuỗi gần giống nhau đều hợp lệ. Ví dụ `"pa id"`, `"payd"` hoặc `"REFUNDED"` vẫn là các giá trị khác và cần chính sách riêng.
+This does not make arbitrary near-matching strings valid. For example, `"pa id"`, `"payd"`, or `"REFUNDED"` are still distinct values requiring their own policy.
 
-### 10.1. Chỉ bật khi hợp đồng cho phép
+### 10.1. Enable only when the contract allows
 
-Nếu enum dùng mã wire phân biệt chữ hoa/thường hoặc các mã legacy có ý nghĩa khác nhau, bật case-insensitive có thể làm mất sự phân biệt. Hãy xem đây là chính sách của mapper, không phải bước normalize vô hại.
+If the enum uses case-sensitive wire codes or legacy codes with distinct meanings, enabling case-insensitivity can erase that distinction. Treat this as a mapper policy, not a harmless normalization step.
 
-Nếu chỉ một enum hoặc một property cần chấp nhận nhiều cách viết, custom creator/deserializer hoặc DTO đầu vào riêng có thể giới hạn ảnh hưởng tốt hơn.
+If only one enum or one property needs to accept multiple spellings, a custom creator/deserializer or dedicated input DTO can limit the impact better.
 
-## 11. Ngăn số JSON được hiểu là ordinal enum
+## 11. Preventing JSON numbers from being interpreted as enum ordinals
 
-Theo mặc định, Jackson có thể đọc một JSON number thành ordinal của enum trong một số cấu hình, ví dụ `0` tương ứng hằng đầu tiên, `1` tương ứng hằng thứ hai. Điều này rất dễ gây lỗi khi thứ tự khai báo enum thay đổi.
+By default, Jackson may read a JSON number as an enum ordinal in some configurations—for example, `0` for the first constant, `1` for the second. This is fragile whenever the enum declaration order changes.
 
-Có thể từ chối số cho enum bằng:
+Reject numbers for enums with:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
 mapper.enable(DeserializationFeature.FAIL_ON_NUMBERS_FOR_ENUMS);
 ```
 
-Ví dụ, JSON:
+For example, the JSON:
 
 ```json
 {
@@ -468,13 +468,13 @@ Ví dụ, JSON:
 }
 ```
 
-sẽ bị từ chối thay vì được diễn giải thành enum theo vị trí.
+will be rejected instead of interpreted positionally as an enum constant.
 
-Đối với API và dữ liệu lưu lâu dài, nên dùng string token ổn định như `"PAID"` hoặc `"paid"`. Ordinal phụ thuộc thứ tự hằng enum và có thể làm dữ liệu cũ đổi ý nghĩa khi source code được sắp xếp lại.
+For APIs and long-lived persisted data, use stable string tokens such as `"PAID"` or `"paid"`. Ordinals depend on enum constant ordering and can silently change the meaning of historical data if source code is reordered.
 
-## 12. Kiểm soát tên enum trong JSON
+## 12. Controlling enum names in JSON
 
-Tên hằng Java không nhất thiết phải là tên wire format. Có thể dùng `@JsonProperty` trên enum constant để đặt giá trị JSON ổn định:
+Java constant names do not have to be the wire format names. Use `@JsonProperty` on enum constants to establish stable JSON values:
 
 ```java
 public enum OrderStatus {
@@ -492,15 +492,15 @@ public enum OrderStatus {
 }
 ```
 
-Nhờ vậy, JSON dùng token chữ thường trong khi code Java vẫn dùng tên constant theo convention. `@JsonProperty` giúp định nghĩa tên external; hãy giữ các tên này ổn định nếu JSON được lưu lâu dài hoặc trao đổi giữa nhiều phiên bản service.
+This lets JSON use lowercase tokens while Java code retains standard constant naming conventions. `@JsonProperty` defines external names; keep these names stable if JSON is persisted long-term or exchanged across multiple service versions.
 
-Nếu bật `READ_ENUMS_USING_TO_STRING`, Jackson dùng `toString()` để đọc enum thay vì tên enum thông thường. Chỉ bật khi ứng dụng chủ động định nghĩa `toString()` như một phần của wire contract. `toString()` thường được dùng cho debug/log; thay đổi nó có thể vô tình làm thay đổi cách đọc JSON.
+If `READ_ENUMS_USING_TO_STRING` is enabled, Jackson uses `toString()` to read enums instead of standard enum names. Enable this only when the application intentionally defines `toString()` as part of the wire contract. `toString()` is often used for debugging/logging; changing it could accidentally alter JSON parsing.
 
-Tương tự, `WRITE_ENUMS_USING_TO_STRING` ảnh hưởng cách serialize enum. Nếu cần wire name ổn định, ưu tiên annotation hoặc một cơ chế mapping tường minh thay vì phụ thuộc chuỗi debug.
+Similarly, `WRITE_ENUMS_USING_TO_STRING` affects enum serialization. When stable wire names are needed, prefer annotations or an explicit mapping mechanism rather than relying on debug strings.
 
-## 13. Dùng @JsonCreator để hỗ trợ alias và chuẩn hóa enum
+## 13. Using @JsonCreator to support aliases and enum normalization
 
-Khi enum cần nhận nhiều tên cũ, trim khoảng trắng hoặc áp dụng mapping nghiệp vụ riêng, có thể dùng static factory với `@JsonCreator`:
+When an enum needs to accept multiple legacy names, trim whitespace, or apply custom business mapping, use a static factory method with `@JsonCreator`:
 
 ```java
 public enum OrderStatus {
@@ -525,11 +525,11 @@ public enum OrderStatus {
 }
 ```
 
-Với JSON `"settled"`, kết quả là `PAID`; `"canceled"` được chuẩn hóa thành `CANCELLED`; mọi giá trị còn lại thành `UNKNOWN`.
+With JSON `"settled"`, the result is `PAID`; `"canceled"` is normalized to `CANCELLED`; any remaining value becomes `UNKNOWN`.
 
-### 13.1. Creator có thể chủ động fail
+### 13.1. A creator can intentionally fail
 
-Nếu muốn chỉ chấp nhận alias đã biết và từ chối giá trị còn lại:
+To accept only known aliases and reject anything else:
 
 ```java
 @JsonCreator
@@ -547,17 +547,17 @@ public static OrderStatus fromJson(String raw) {
 }
 ```
 
-Jackson sẽ bọc lỗi từ creator trong lỗi mapping phù hợp. Thông điệp nên cung cấp ngữ cảnh nhưng tránh đưa dữ liệu nhạy cảm vào log.
+Jackson wraps errors from the creator in an appropriate mapping exception. Messages should provide context while avoiding putting sensitive data into logs.
 
-### 13.2. Creator là chính sách riêng
+### 13.2. A creator is a custom policy
 
-Khi dùng `@JsonCreator`, factory method chịu trách nhiệm quyết định alias, case, whitespace và fallback. Không nên giả định mọi feature enum chuẩn như `READ_UNKNOWN_ENUM_VALUES_AS_NULL` hoặc `READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE` sẽ thay thế logic trong creator theo cùng cách như enum deserializer mặc định.
+When using `@JsonCreator`, the factory method is responsible for deciding aliases, casing, whitespace, and fallback behavior. Do not assume standard enum features like `READ_UNKNOWN_ENUM_VALUES_AS_NULL` or `READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE` will override logic inside the creator in the same way as the default enum deserializer.
 
-Hãy viết test cho creator như một API parse độc lập, bao gồm null, alias, khoảng trắng, case và giá trị không biết.
+Write tests for the creator as a standalone parsing API covering `null`, aliases, whitespace, casing, and unknown values.
 
-## 14. Dùng custom deserializer khi quy tắc enum phức tạp
+## 14. Using a custom deserializer when enum rules are complex
 
-Nếu enum cần nhận cả string và object, hoặc mapping phụ thuộc dữ liệu khác, custom deserializer có thể phù hợp hơn:
+If an enum must accept both strings and objects, or mapping depends on other data, a custom deserializer may fit better:
 
 ```java
 public class OrderStatusDeserializer extends StdDeserializer<OrderStatus> {
@@ -588,7 +588,7 @@ public class OrderStatusDeserializer extends StdDeserializer<OrderStatus> {
 }
 ```
 
-Gắn cho enum hoặc một property:
+Attach it to the enum or to a property:
 
 ```java
 public class OrderRequest {
@@ -597,13 +597,13 @@ public class OrderRequest {
 }
 ```
 
-Nếu mọi property của enum cần cùng quy tắc, có thể đặt annotation trên enum. Nếu chỉ một field nhận dữ liệu legacy, đặt annotation ở property để không làm thay đổi các nơi khác.
+If every property of that enum requires the same rule, place the annotation on the enum. If only one field receives legacy data, place the annotation on that property so other places remain unaffected.
 
-Custom deserializer phải xử lý null theo cơ chế null handling phù hợp. Với token `VALUE_NULL`, Jackson có thể gọi `getNullValue()` thay vì `deserialize()`; override `getNullValue()` nếu semantics riêng yêu cầu.
+A custom deserializer must handle `null` through the appropriate null-handling mechanism. On `VALUE_NULL`, Jackson may call `getNullValue()` instead of `deserialize()`; override `getNullValue()` if custom semantics require it.
 
-## 15. Kết hợp unknown property và enum fallback trong một DTO
+## 15. Combining unknown property and enum fallback in one DTO
 
-Một API đối tác có thể thêm field mới và mở rộng tập enum độc lập. Có thể chọn chính sách cho từng loại:
+A partner API may add new fields and expand enum sets independently. You can pick a policy for each:
 
 ```java
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -611,7 +611,7 @@ public class PartnerOrder {
     private String orderId;
     private PartnerStatus status;
 
-    // Getter và setter
+    // Getter and setter
 }
 
 public enum PartnerStatus {
@@ -631,7 +631,7 @@ ObjectMapper mapper = new ObjectMapper();
 mapper.enable(DeserializationFeature.READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE);
 ```
 
-Với JSON:
+With JSON:
 
 ```json
 {
@@ -643,17 +643,17 @@ Với JSON:
 }
 ```
 
-Kết quả:
+Result:
 
-- `orderId` được ánh xạ bình thường.
-- `status` trở thành `PartnerStatus.UNKNOWN`.
-- `newPartnerMetadata` bị bỏ qua bởi `ignoreUnknown = true`.
+- `orderId` maps normally.
+- `status` becomes `PartnerStatus.UNKNOWN`.
+- `newPartnerMetadata` is ignored by `ignoreUnknown = true`.
 
-Nếu ứng dụng cần giữ metadata mới, thay `ignoreUnknown = true` bằng `@JsonAnySetter` để thu thập field động. Hai chính sách có thể phối hợp với enum fallback nhưng phải được thiết kế độc lập.
+If the application needs to keep new metadata, replace `ignoreUnknown = true` with `@JsonAnySetter` to capture dynamic fields. Both policies can work together with enum fallback, but they must be designed independently.
 
-## 16. Tạo reader riêng cho endpoint có chính sách khác nhau
+## 16. Creating separate readers for endpoints with different policies
 
-Không phải mọi endpoint đều nên dùng cùng một mức độ khoan dung. Có thể tạo `ObjectReader` với feature riêng cho một luồng:
+Not all endpoints should share the same tolerance level. Create an `ObjectReader` with dedicated features for a specific flow:
 
 ```java
 ObjectReader partnerReader = mapper.readerFor(PartnerOrder.class)
@@ -661,17 +661,17 @@ ObjectReader partnerReader = mapper.readerFor(PartnerOrder.class)
     .with(DeserializationFeature.READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE);
 ```
 
-Reader này có cấu hình đọc riêng và có thể tái sử dụng cho dữ liệu đối tác. Mapper gốc vẫn giữ cấu hình nghiêm ngặt cho các request nội bộ.
+This reader carries its own read configuration and can be reused for partner data. The base mapper keeps strict settings for internal requests.
 
-Với enum fallback, feature `READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE` cần enum có một hằng `@JsonEnumDefaultValue`. Nếu không có, reader không tự tạo một hằng mới.
+For enum fallback, `READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE` requires the enum to have a constant marked with `@JsonEnumDefaultValue`. Without one, the reader will not invent a new constant.
 
-Nếu muốn property-level enum policy khác nhau trong cùng một DTO, dùng custom deserializer hoặc tách DTO theo hợp đồng thay vì bật feature toàn mapper.
+If different properties in the same DTO require different enum policies, use custom deserializers or separate contract DTOs instead of flipping mapper-wide features.
 
-## 17. Chẩn đoán lỗi và đọc thông tin exception
+## 17. Diagnosing errors and reading exception details
 
-Khi Jackson từ chối JSON, exception thường chứa loại lỗi, kiểu đích và đường dẫn property.
+When Jackson rejects JSON, the exception typically contains the error type, target type, and property path.
 
-Ví dụ bắt lỗi:
+Catching example:
 
 ```java
 try {
@@ -687,13 +687,13 @@ try {
 }
 ```
 
-`UnrecognizedPropertyException` thường biểu thị tên field không được nhận diện. `InvalidFormatException` thường xuất hiện khi giá trị không thể chuyển thành kiểu đích, chẳng hạn enum literal không hợp lệ hoặc chuỗi không parse được thành số.
+`UnrecognizedPropertyException` usually indicates an unrecognized field name. `InvalidFormatException` usually appears when a value cannot convert to the target type, such as an invalid enum literal or a string that cannot parse as a number.
 
-Không nên chỉ dựa vào message text để phân loại lỗi vì message có thể thay đổi theo phiên bản hoặc locale. Nếu cần phân loại trong ứng dụng, hãy bắt exception subtype phù hợp hoặc kiểm tra cause/path một cách có chủ đích.
+Do not rely solely on message text to classify errors because messages can vary across versions or locales. When classification is needed in the application, catch the appropriate exception subtype or inspect cause/path deliberately.
 
-### 17.1. Path giúp xác định vị trí lỗi
+### 17.1. Path helps locate where the error occurred
 
-Một enum không hợp lệ có thể nằm sâu trong object:
+An invalid enum can lie deep inside an object:
 
 ```json
 {
@@ -705,13 +705,13 @@ Một enum không hợp lệ có thể nằm sâu trong object:
 }
 ```
 
-Thông tin path của `JsonMappingException` giúp xác định chuỗi property dẫn đến lỗi. Khi ghi log, có thể dùng `getPathReference()` hoặc các path segment để bổ sung ngữ cảnh. Tránh log toàn bộ request body nếu có thông tin nhạy cảm.
+The path information on `JsonMappingException` identifies the chain of properties leading to the error. When logging, use `getPathReference()` or path segments to add context. Avoid logging full request bodies if they contain sensitive data.
 
-## 18. Ví dụ JUnit kiểm tra các chính sách
+## 18. JUnit examples verifying the policies
 
-Các test sau minh họa những chính sách độc lập.
+The following tests demonstrate these independent policies.
 
-### 18.1. Unknown property bị từ chối theo mặc định
+### 18.1. Unknown property rejected by default
 
 ```java
 @Test
@@ -724,7 +724,7 @@ void rejectsUnknownPropertyByDefault() {
 }
 ```
 
-### 18.2. Bỏ qua unknown property ở DTO được đánh dấu
+### 18.2. Ignoring unknown property on an annotated DTO
 
 ```java
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -744,7 +744,7 @@ void ignoresUnknownPropertyOnAnnotatedType() throws Exception {
 }
 ```
 
-### 18.3. Unknown enum value bị từ chối mặc định
+### 18.3. Unknown enum value rejected by default
 
 ```java
 @Test
@@ -756,7 +756,7 @@ void rejectsUnknownEnumValueByDefault() {
 }
 ```
 
-### 18.4. Unknown enum value thành default constant
+### 18.4. Unknown enum value mapped to default constant
 
 ```java
 @Test
@@ -773,7 +773,7 @@ void mapsUnknownEnumToDefaultConstant() throws Exception {
 }
 ```
 
-### 18.5. Unknown enum value thành null
+### 18.5. Unknown enum value mapped to null
 
 ```java
 @Test
@@ -790,7 +790,7 @@ void mapsUnknownEnumToNullWhenConfigured() throws Exception {
 }
 ```
 
-### 18.6. Số ordinal bị từ chối
+### 18.6. Numeric ordinal rejected
 
 ```java
 @Test
@@ -803,55 +803,55 @@ void rejectsNumericEnumValues() {
 }
 ```
 
-Các test cần dùng đúng DTO/enum và getter tương ứng trong project. Mục tiêu là xác nhận từng feature với mapper production, không chỉ kiểm tra một JSON tổng hợp.
+Tests should use the actual DTOs/enums and getters in the project. The goal is verifying each feature with the production mapper, not merely testing a synthetic JSON snippet.
 
-## 19. Chọn chính sách theo loại ứng dụng
+## 19. Choosing policies by application type
 
-| Ngữ cảnh | Unknown property | Unknown enum value |
+| Context | Unknown property | Unknown enum value |
 |---|---|---|
-| API nội bộ có schema kiểm soát | Thường giữ fail để phát hiện lệch contract | Thường giữ fail nếu enum điều khiển nghiệp vụ |
-| Consumer đọc dữ liệu từ đối tác có thể thêm field | Bỏ qua hoặc thu thập field mở theo hợp đồng | Dùng default/unknown sentinel nếu có thể tiếp tục an toàn |
-| Lưu trữ event dài hạn | Thường giữ raw extension hoặc version schema rõ ràng | Ưu tiên giữ raw value hoặc default có khả năng quan sát; tránh mất thông tin |
-| Log/telemetry | Có thể bỏ field mới nếu không cần | Có thể dùng UNKNOWN để dashboard vẫn đọc được |
-| Thanh toán, quyền hạn, workflow | Từ chối field sai để phát hiện payload lỗi | Thường từ chối trạng thái không hiểu để tránh quyết định sai |
+| Internal API with controlled schema | Usually keep fail enabled to catch contract drift | Usually keep fail enabled if the enum drives business logic |
+| Consumer reading data from partners that may add fields | Ignore or capture open fields per contract | Use default/unknown sentinel if continuing is safe |
+| Long-term event storage | Often keep raw extensions or explicit schema versions | Prefer retaining raw value or observable default; avoid losing information |
+| Logs/telemetry | Can ignore new fields if unneeded | Can map to `UNKNOWN` so dashboards remain readable |
+| Payments, permissions, workflows | Reject wrong fields to catch invalid payloads | Usually reject unrecognized states to avoid wrong decisions |
 
-Không có một chính sách duy nhất đúng cho mọi hệ thống. Hãy cân nhắc hậu quả của việc bỏ dữ liệu, thay thế dữ liệu hoặc từ chối toàn bộ request.
+No single policy fits every system. Weigh the consequences of dropping data, substituting data, or rejecting the entire request.
 
-## 20. Những lỗi thường gặp
+## 20. Common mistakes
 
-**Tắt `FAIL_ON_UNKNOWN_PROPERTIES` để sửa enum không hợp lệ.** Hai lỗi khác nhau. Feature này chỉ xử lý property name không được nhận diện; enum literal sai cần enum-specific policy hoặc custom mapping.
+**Disabling `FAIL_ON_UNKNOWN_PROPERTIES` to fix invalid enums.** These are two different errors. That feature only handles unrecognized property names; invalid enum literals need an enum-specific policy or custom mapping.
 
-**Dùng `@JsonIgnoreProperties(ignoreUnknown = true)` rồi mong giữ field lạ.** Annotation này bỏ field; dùng `@JsonAnySetter` nếu cần thu thập.
+**Using `@JsonIgnoreProperties(ignoreUnknown = true)` and expecting unknown fields to be retained.** That annotation discards the fields; use `@JsonAnySetter` if you need to collect them.
 
-**Đặt `ignoreUnknown` ở class cha và nghĩ nested DTO cũng được bảo vệ.** Annotation chỉ áp dụng cho kiểu được đánh dấu; kiểm tra từng nested type hoặc dùng cấu hình reader/mapper có phạm vi phù hợp.
+**Putting `ignoreUnknown` on a parent class and assuming nested DTOs are covered.** The annotation applies only to the annotated type; check every nested type or use a reader/mapper configuration with appropriate scope.
 
-**Dùng AS_NULL rồi không phân biệt enum lạ với null thật.** Cả hai có thể trở thành null. Nếu cần biết producer gửi giá trị mới, dùng default sentinel hoặc giữ raw value.
+**Using `AS_NULL` and failing to distinguish unknown enums from actual nulls.** Both become `null`. If you need to know when a producer sent a new value, use a default sentinel or keep the raw value.
 
-**Bật default enum nhưng quên `@JsonEnumDefaultValue`.** Jackson không có constant để chọn. Đánh dấu một hằng duy nhất.
+**Enabling default enum without `@JsonEnumDefaultValue`.** Jackson has no constant to pick. Annotate exactly one constant.
 
-**Cho rằng default enum xử lý field bị thiếu.** Default enum chỉ xử lý literal không nhận diện. Field không có trong JSON cần default/creator logic riêng.
+**Assuming default enum handles missing fields.** Default enum handles only unrecognized literals. Fields omitted from JSON require separate default/creator logic.
 
-**Dùng ordinal enum trong JSON.** Thứ tự hằng có thể thay đổi. Dùng string wire value và cân nhắc `FAIL_ON_NUMBERS_FOR_ENUMS`.
+**Using enum ordinals in JSON.** Constant order can change. Use string wire values and consider `FAIL_ON_NUMBERS_FOR_ENUMS`.
 
-**Bật case-insensitive mà không xem xét contract.** Việc này thay đổi cách nhận diện enum trên phạm vi mapper và có thể làm mất phân biệt case.
+**Enabling case-insensitivity without reviewing the contract.** This alters enum matching across the mapper and may erase case distinctions.
 
-**Dùng `toString()` làm wire value nhưng sau đó thay đổi cách debug.** Chỉ bật `READ_ENUMS_USING_TO_STRING`/`WRITE_ENUMS_USING_TO_STRING` khi `toString()` được coi là contract ổn định.
+**Using `toString()` as the wire value and later changing debug formatting.** Enable `READ_ENUMS_USING_TO_STRING`/`WRITE_ENUMS_USING_TO_STRING` only when `toString()` is treated as a stable contract.
 
-**Custom creator trả UNKNOWN cho mọi giá trị nhưng không ghi nhận raw input.** Điều này có thể che giấu producer mới hoặc lỗi chính tả. Nếu cần quan sát, lưu raw value ở DTO trung gian hoặc ghi telemetry an toàn.
+**Custom creators returning `UNKNOWN` for everything without recording raw input.** This can hide new producer values or typos. If observability is needed, retain the raw value in an intermediate DTO or emit safe telemetry.
 
-## 21. Quy trình thiết kế và kiểm thử
+## 21. Design and testing workflow
 
-1. Phân loại lỗi: tên property lạ, enum literal lạ, sai JSON shape, null hay field thiếu.
-2. Với unknown property, quyết định fail, ignore, capture bằng `@JsonAnySetter` hay xử lý qua handler.
-3. Chọn phạm vi cấu hình: một DTO, một reader hoặc mapper dùng chung.
-4. Với enum, quyết định fail, null, default sentinel, case-insensitive hay custom alias mapping.
-5. Nếu dùng default sentinel, đánh dấu một constant bằng `@JsonEnumDefaultValue` và bật feature tương ứng.
-6. Nếu dùng string enum, đặt wire name ổn định; cân nhắc từ chối numeric ordinal.
-7. Giữ riêng semantics của null và field bị thiếu.
-8. Kiểm tra nested DTO và collection enum, bao gồm hành vi EnumSet/EnumMap.
-9. Viết test cho field lạ ở cấp cha/con, enum hợp lệ/lạ, null, missing, case, số và token sai loại.
-10. Theo dõi lỗi schema drift mà không log dữ liệu nhạy cảm.
+1. Classify the error: unknown property name, unknown enum literal, wrong JSON shape, `null`, or missing field.
+2. For unknown properties, decide between fail, ignore, capture via `@JsonAnySetter`, or handle via a handler.
+3. Choose the configuration scope: single DTO, reader, or shared mapper.
+4. For enums, decide between fail, `null`, default sentinel, case-insensitive, or custom alias mapping.
+5. If using a default sentinel, mark one constant with `@JsonEnumDefaultValue` and enable the corresponding feature.
+6. If using string enums, assign stable wire names; consider rejecting numeric ordinals.
+7. Keep `null` and missing-field semantics distinct.
+8. Check nested DTOs and enum collections, including `EnumSet`/`EnumMap` behavior.
+9. Write tests for unknown fields at parent/child levels, valid/unknown enums, `null`, missing, casing, numbers, and wrong token types.
+10. Monitor schema drift errors without logging sensitive data.
 
-## Kết luận
+## Conclusion
 
-Unknown property và enum value không hợp lệ là hai dạng lệch dữ liệu khác nhau. Với field không nhận diện, Jackson có thể từ chối bằng `FAIL_ON_UNKNOWN_PROPERTIES`, bỏ qua bằng `@JsonIgnoreProperties(ignoreUnknown = true)`, thu thập bằng `@JsonAnySetter` hoặc xử lý tập trung qua `DeserializationProblemHandler`. Với enum literal không biết, có thể giữ hành vi fail mặc định, chuyển thành null, dùng constant `@JsonEnumDefaultValue`, chấp nhận khác biệt chữ hoa/thường hoặc tự định nghĩa alias bằng `@JsonCreator`/custom deserializer. Hãy chọn chính sách theo ý nghĩa nghiệp vụ, phân biệt rõ null với missing và unknown, rồi kiểm tra từng trường hợp bằng mapper thực tế.
+Unknown properties and invalid enum values are two distinct forms of data mismatch. For unrecognized fields, Jackson can reject via `FAIL_ON_UNKNOWN_PROPERTIES`, skip via `@JsonIgnoreProperties(ignoreUnknown = true)`, collect via `@JsonAnySetter`, or handle centrally via `DeserializationProblemHandler`. For unknown enum literals, you can keep default failure behavior, convert to `null`, use a `@JsonEnumDefaultValue` constant, allow case differences, or define custom aliases with `@JsonCreator`/a custom deserializer. Choose policies based on business semantics, keep `null` separate from missing and unknown values, and verify each case using your actual mapper.

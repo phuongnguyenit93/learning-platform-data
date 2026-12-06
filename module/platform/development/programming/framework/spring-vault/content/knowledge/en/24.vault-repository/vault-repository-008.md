@@ -1,55 +1,55 @@
-# Giới hạn truy vấn suy diễn theo thuộc tính định danh
+# Query Derivation Limitations Based on Identifier Properties
 
-## 1. Vấn đề: Repository có nghĩa là tìm kiếm được mọi thuộc tính?
+## 1. The Problem: Does Repository Mean Searching Any Property?
 
-Trong **Spring Vault**, ứng dụng Java dùng `VaultTemplate` hoặc `VaultOperations` để đọc, ghi và xóa secret trong HashiCorp Vault. Khi dữ liệu được ánh xạ thành Java object, **Vault Repository** giúp áp dụng một phần mô hình Spring Data Repository: khai báo entity, `@Id`, interface `CrudRepository` và các phương thức truy vấn suy diễn từ tên method.
+In **Spring Vault**, Java applications use `VaultTemplate` or `VaultOperations` to read, write, and delete secrets in HashiCorp Vault. When data is mapped to Java objects, **Vault Repository** brings part of the Spring Data Repository model into play: declaring entities, `@Id`, a `CrudRepository` interface, and query methods derived from method names.
 
-Dễ xuất hiện ngộ nhận: nếu Spring Data JPA hỗ trợ `findByOwnerTeam(String ownerTeam)` hoặc `findByStatusAndRegion(...)` thì Vault Repository cũng sẽ thực hiện các truy vấn tương tự. **Không đúng.** Vault KV được tổ chức theo **key/path → secret**, không có query engine hoặc secondary index trên các trường JSON bên trong secret. Vault Repository hỗ trợ **derived query với predicate ràng buộc thuộc tính định danh (ID)**, không phải bộ lọc trên các trường nghiệp vụ bất kỳ.
+A common misconception arises: if Spring Data JPA supports `findByOwnerTeam(String ownerTeam)` or `findByStatusAndRegion(...)`, then Vault Repository must support similar queries too. **That is false.** Vault KV is organized around **key/path → secret**, with no query engine or secondary indexes over JSON fields inside a secret. Vault Repository supports **derived queries with predicates restricted to the identifier property (ID)**, not filters over arbitrary business fields.
 
-Ví dụ một entity chứa:
+Suppose an entity contains:
 
-- `id = "orders-prod-gateway"` — định danh ánh xạ tới secret path.
-- `ownerTeam = "payments"` — một trường dữ liệu trong body.
-- `environment = "prod"` — một trường dữ liệu trong body.
-- `clientSecret = "<redacted>"` — giá trị cần bảo vệ.
+- `id = "orders-prod-gateway"` — identifier mapping to the secret path.
+- `ownerTeam = "payments"` — a data field in the body.
+- `environment = "prod"` — a data field in the body.
+- `clientSecret = "<redacted>"` — protected value.
 
-`findByIdStartsWith("orders-prod-")` là truy vấn có dạng được hỗ trợ vì **điều kiện lọc nhắm tới ID**. Ngược lại, `findByOwnerTeam("payments")` **không phải derived query được Vault Repository hỗ trợ**, dù field `ownerTeam` tồn tại trong entity.
+`findByIdStartsWith("orders-prod-")` is a supported query form because **the filter predicate targets the ID**. Conversely, `findByOwnerTeam("payments")` is **not a supported derived query in Vault Repository**, even though `ownerTeam` exists on the entity.
 
-Điểm cần lưu ý thứ hai: **được hỗ trợ về cú pháp không đồng nghĩa được tối ưu trên server**. Với truy vấn theo prefix hoặc regex ID, framework phải làm việc với danh sách key của Vault và áp dụng predicate phía ứng dụng. Khi keyspace lớn, chi phí và quyền `list` có thể trở thành vấn đề chính.
+A second caveat: **syntactically supported does not mean server-optimized**. For ID prefix or regex queries, the framework has to fetch Vault's key list and evaluate predicates on the client side. When a keyspace grows large, the cost and `list` permission requirements can become major constraints.
 
-> Phạm vi bài học: **Vault Repository** của Spring Vault trên KV secrets engine, cách suy diễn truy vấn theo ID, phân biệt lọc/sắp xếp/phân trang, hạn chế hiệu năng và bảo mật. Đây không phải tài liệu về query engine của SQL, Elasticsearch hay một API tìm kiếm secret theo nội dung.
+> Lesson scope: **Vault Repository** in Spring Vault over the KV secrets engine, ID-based query derivation, distinguishing filtering/sorting/paging, and performance and security constraints. This is not documentation for a SQL query engine, Elasticsearch, or a content-based secret search API.
 
-## 2. Các khái niệm nền tảng
+## 2. Foundational Concepts
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 | --- | --- | --- |
-| **Secrets engine mount** | `kv` | Nơi Vault mount KV v1 hoặc KV v2 |
-| **Keyspace** | `integrations` | Tiền tố lưu entity loại `IntegrationSecret` |
-| **ID** | `orders-prod-gateway` | Phần định danh cuối của secret; kiểu `String` |
-| **Logical secret path** | `integrations/orders-prod-gateway` | Đường dẫn logic tương đối với mount |
-| **KV v2 raw data API** | `kv/data/integrations/orders-prod-gateway` | Đường HTTP API thực tế để đọc/ghi secret |
-| **ID predicate** | `IdStartsWith("orders-")` | Điều kiện mà Vault Repository có thể áp dụng lên danh sách key |
-| **Payload property** | `ownerTeam`, `environment` | Field trong JSON secret; không được tự động index để tìm kiếm |
-| **Vault token policy** | `read`/`list` theo path | Xác định workload nào được truy cập key hoặc nhìn thấy danh sách key |
+| **Secrets engine mount** | `kv` | Where Vault mounts KV v1 or KV v2 |
+| **Keyspace** | `integrations` | Prefix storing `IntegrationSecret` entities |
+| **ID** | `orders-prod-gateway` | Final identifier segment of the secret; `String` type |
+| **Logical secret path** | `integrations/orders-prod-gateway` | Logical path relative to the mount |
+| **KV v2 raw data API** | `kv/data/integrations/orders-prod-gateway` | Actual HTTP API path to read/write the secret |
+| **ID predicate** | `IdStartsWith("orders-")` | Condition Vault Repository can apply to the key list |
+| **Payload property** | `ownerTeam`, `environment` | Field inside JSON secret; not auto-indexed for search |
+| **Vault token policy** | `read`/`list` by path | Controls which workloads can read keys or view key lists |
 
-Một **entity ID** có thể được khai báo bằng `@Id` thuộc Spring Data. Thuộc tính tên `id` cũng có thể được coi là định danh khi không gắn annotation, nhưng nên dùng `@Id` để hợp đồng ánh xạ rõ ràng. Với Vault Repository, ID cần là `String`.
+An **entity ID** can be declared with Spring Data's `@Id`. A field named `id` can also be recognized as the identifier without annotation, though explicit `@Id` clarifies the mapping contract. In Vault Repository, the ID must be a `String`.
 
-### Vì sao Vault không thể xử lý `WHERE ownerTeam = 'payments'`?
+### Why can't Vault evaluate `WHERE ownerTeam = 'payments'`?
 
-Vault KV bảo vệ bí mật gắn với đường dẫn. Một request đọc có dạng logic là “đọc key đã biết”, hoặc một request liệt kê là “liệt kê tên key dưới một context”. Vault không cung cấp truy vấn kiểu “đọc mọi JSON, tìm field `ownerTeam` rồi chỉ trả bản ghi khớp” như database có chỉ mục.
+Vault KV protects secrets bound to paths. A read request logically asks "read a known key," and a list request asks "list key names under a context." Vault does not offer queries like "scan all JSON payloads, check `ownerTeam`, and return only matches" the way an indexed database does.
 
-Do đó, Spring Vault Repository chủ yếu có hai chiến lược:
+Consequently, Spring Vault Repository relies primarily on two strategies:
 
-1. Khi **biết đúng ID**, truy cập trực tiếp theo path.
-2. Khi **muốn lọc tập ID**, liệt kê các key nằm trong keyspace rồi xử lý điều kiện định danh trong client, có thể tiếp tục đọc các secret khớp và sắp xếp.
+1. When **the exact ID is known**, access it directly by path.
+2. When **filtering a set of IDs**, list keys under the keyspace, apply identifier predicates client-side, and optionally fetch matching secrets and sort them.
 
-Chiến lược thứ hai có thể tăng số lần gọi API, lượng dữ liệu tải và quyền Vault cần cấp. Nó không nên được dùng để thay thế một hệ thống tìm kiếm nghiệp vụ.
+The second strategy can increase API calls, transferred data volume, and required Vault permissions. It must not be used to replace a business search system.
 
-## 3. Entity và Repository tối thiểu
+## 3. Minimal Entity and Repository
 
-Ví dụ dùng KV engine mount tại `kv`, keyspace `integrations`. Định danh secret do ứng dụng quản lý, chẳng hạn `orders-prod-gateway`.
+Example using a KV engine mounted at `kv` with keyspace `integrations`. Secret identifiers are managed by the application, such as `orders-prod-gateway`.
 
-### 3.1. Khai báo entity
+### 3.1. Entity declaration
 
 ```java
 package com.example.vault;
@@ -68,7 +68,7 @@ public class IntegrationSecret {
     private String clientSecret;
 
     public IntegrationSecret() {
-        // Constructor cho object mapping.
+        // Constructor for object mapping.
     }
 
     public IntegrationSecret(
@@ -100,17 +100,17 @@ public class IntegrationSecret {
 }
 ```
 
-Annotation `@Secret` đánh dấu aggregate root và chỉ ra:
+The `@Secret` annotation marks the aggregate root and defines:
 
-- `value = "integrations"`: **keyspace**; dữ liệu được đặt tại `integrations/<id>` trong mount.
-- `backend = "kv"`: tên KV **mount** của Vault, không phải `data/` hoặc `metadata/`.
-- `@Id String id`: thuộc tính định danh sử dụng để ánh xạ Java object tới key.
+- `value = "integrations"`: **keyspace**; data lives at `integrations/<id>` inside the mount.
+- `backend = "kv"`: Vault KV **mount** name, not `data/` or `metadata/`.
+- `@Id String id`: identifier property mapping the Java object to the key.
 
-**Không lưu giá trị `clientSecret` vào log, `toString()`, exception hay HTTP response**. Entity dùng cho Persistence có thể chứa secret; tách DTO công khai khỏi entity nếu service có API ra ngoài.
+**Never place `clientSecret` values into logs, `toString()`, exceptions, or HTTP responses**. Persistence entities may carry secrets; separate public DTOs from entities whenever a service exposes external APIs.
 
-Khi repository lưu `IntegrationSecret("orders-prod-gateway", ...)`, logical secret path là `integrations/orders-prod-gateway`. Nếu mount `kv` chạy KV v2, HTTP data API phía Vault tương ứng `kv/data/integrations/orders-prod-gateway`. Spring Vault Repository có cơ chế xác định version KV mount và chọn đúng route; không chèn `data/` vào `@Secret.value` hoặc `id`.
+When the repository saves `IntegrationSecret("orders-prod-gateway", ...)`, the logical secret path is `integrations/orders-prod-gateway`. If the `kv` mount runs KV v2, Vault's HTTP data API path is `kv/data/integrations/orders-prod-gateway`. Spring Vault Repository detects the KV mount version and routes accordingly; never embed `data/` inside `@Secret.value` or `id`.
 
-### 3.2. Khai báo Repository
+### 3.2. Repository declaration
 
 ```java
 package com.example.vault;
@@ -122,22 +122,22 @@ import org.springframework.data.repository.CrudRepository;
 public interface IntegrationSecretRepository
         extends CrudRepository<IntegrationSecret, String> {
 
-    // Derived query có điều kiện trên thuộc tính định danh.
+    // Derived queries with predicates on the identifier property.
     List<IntegrationSecret> findByIdStartsWith(String prefix);
 
     List<IntegrationSecret> findByIdIn(List<String> ids);
 
-    // Điều kiện vẫn trên ID, sorting dùng field khác.
+    // Predicate remains on ID; sorting uses another field.
     List<IntegrationSecret>
             findTop5ByIdStartsWithOrderByEnvironmentAsc(String prefix);
 }
 ```
 
-`findById(...)`, `existsById(...)`, `save(...)` và `deleteById(...)` đã có từ `CrudRepository`; không cần khai báo lại. Trong ví dụ này, `findByIdStartsWith(...)` và `findByIdIn(...)` là những derived query dùng predicate trên ID.
+`findById(...)`, `existsById(...)`, `save(...)`, and `deleteById(...)` are already inherited from `CrudRepository`; no need to redeclare them. In this example, `findByIdStartsWith(...)` and `findByIdIn(...)` are derived queries whose predicates operate on ID.
 
-Method có `OrderByEnvironmentAsc` minh họa một điểm dễ hiểu nhầm: **giới hạn chỉ áp dụng cho predicate của truy vấn**, còn sorting có thể dựa vào thuộc tính khác. Điều đó **không** có nghĩa Vault tự sắp xếp theo `environment`; Spring Vault thực hiện phần xử lý cần thiết ở phía client.
+The method with `OrderByEnvironmentAsc` highlights a common point of confusion: **the restriction applies to query predicates**, while sorting can reference another property. That does **not** mean Vault sorts by `environment` server-side; Spring Vault performs the necessary processing on the client side.
 
-### 3.3. Bật repository và dependency
+### 3.3. Enabling repositories and dependencies
 
 ```java
 package com.example.vault;
@@ -149,46 +149,46 @@ import org.springframework.vault.repository.configuration.EnableVaultRepositorie
 @EnableVaultRepositories(
         basePackageClasses = IntegrationSecretRepository.class)
 public class VaultRepositoryConfiguration {
-    // Cấu hình ứng dụng phải cung cấp VaultOperations/VaultTemplate
-    // cùng endpoint, auth, TLS và session management tương ứng.
+    // Application config must supply VaultOperations/VaultTemplate
+    // with the proper endpoint, auth, TLS, and session management.
 }
 ```
 
-Ví dụ dependency Gradle ở mức khái niệm:
+Conceptual Gradle dependency setup:
 
 ```groovy
 dependencies {
     implementation("org.springframework.vault:spring-vault-core")
     implementation("org.springframework.data:spring-data-keyvalue")
-    // spring-data-commons được Spring Data KeyValue sử dụng.
+    // spring-data-commons is pulled in by Spring Data KeyValue.
 }
 ```
 
-Cần quản lý version bằng BOM tương thích của Spring/Spring Data và xác nhận cơ chế cấu hình bean theo **phiên bản thực tế**. `@EnableVaultRepositories` mặc định sử dụng bean `vaultTemplate`/các thành phần KeyValue phù hợp; nếu ứng dụng đã có Spring Cloud Vault autoconfiguration, tránh tạo bean session/client cạnh tranh.
+Manage versions using a compatible Spring/Spring Data BOM and verify bean configuration mechanics for your **exact version**. `@EnableVaultRepositories` defaults to the `vaultTemplate` bean and matching KeyValue components; if Spring Cloud Vault auto-configuration is active, avoid creating competing session/client beans.
 
-Spring Vault Repository là abstraction dựa trên Spring Data **imperative**. Không mặc định suy rằng một `ReactiveCrudRepository` cho Vault sẽ hoạt động chỉ vì cùng dự án dùng WebFlux. Khi cần truy cập non-blocking, đánh giá `ReactiveVaultOperations` riêng.
+Spring Vault Repository is an **imperative** Spring Data abstraction. Do not assume a `ReactiveCrudRepository` works for Vault just because the project uses WebFlux. When non-blocking access is needed, evaluate `ReactiveVaultOperations` separately.
 
-## 4. Truy vấn suy diễn được phép: predicate trên ID
+## 4. Permitted Derived Queries: Predicates on ID
 
-Các tên method sau diễn tả các điều kiện theo **thuộc tính định danh**, không tìm trong JSON payload.
+The following method names express predicates on **the identifier property**, not searches inside the JSON payload.
 
-| Ví dụ | Ý nghĩa đối với ID | Ghi chú |
+| Example | Meaning on ID | Notes |
 | --- | --- | --- |
-| `findByIdStartsWith("orders-")` | ID bắt đầu bằng chuỗi `orders-` | Cần xét chi phí liệt kê keyspace |
-| `findByIdEndsWith("-prod")` | ID có hậu tố `-prod` | Lọc ID ở client |
-| `findByIdContaining("-gateway-")` | ID chứa chuỗi cho trước | Không phải tìm trong field dữ liệu |
-| `findByIdBetween("a", "m")` | ID nằm trong khoảng theo quy tắc so sánh | ID là chuỗi, không phải phép so sánh số |
-| `findByIdGreaterThan("orders-m")` | ID lớn hơn chuỗi mốc | Không hiểu như so sánh timestamp của secret |
-| `findByIdIn(List.of("a", "b"))` | ID thuộc tập truyền vào | Không tự suy rằng một request tối ưu theo index |
-| `findByIdNot("old")` | ID khác chuỗi cho trước | Có thể phải xem nhiều key |
-| `findByIdRegex(Pattern)` | ID khớp regex | Cần giới hạn độ phức tạp và số key |
-| `findByIdStartsWithAndIdEndsWith(...)` | Ghép điều kiện trên ID | Cả hai vế vẫn phải nhắm tới ID |
+| `findByIdStartsWith("orders-")` | ID starts with `"orders-"` | Consider keyspace listing cost |
+| `findByIdEndsWith("-prod")` | ID ends with `"-prod"` | Client-side ID filtering |
+| `findByIdContaining("-gateway-")` | ID contains substring | Does not search inside payload fields |
+| `findByIdBetween("a", "m")` | ID lies in lexicographical range | ID is a string, not a numeric comparison |
+| `findByIdGreaterThan("orders-m")` | ID is greater than threshold string | Not a secret timestamp comparison |
+| `findByIdIn(List.of("a", "b"))` | ID belongs to provided set | Do not assume a single indexed request |
+| `findByIdNot("old")` | ID differs from provided string | May have to inspect many keys |
+| `findByIdRegex(Pattern)` | ID matches regex | Bound regex complexity and key count |
+| `findByIdStartsWithAndIdEndsWith(...)` | Combined conditions on ID | Both predicates must still target ID |
 
-Một số keyword như `In`, `Between`, `Regex` hoặc `Not` có thể được Spring Vault hỗ trợ tùy phiên bản. Hãy xác minh danh sách keyword và chữ ký method trong tài liệu chính thức của bản đang dùng, đồng thời viết test với Vault thật. Đặc biệt, **cú pháp được Spring Data PartTree phân tích không bảo đảm có một query engine server-side tương ứng**.
+Keywords such as `In`, `Between`, `Regex`, or `Not` depend on the Spring Vault version. Verify the supported keyword list and method signatures in your version's official documentation and test against a real Vault. Crucially, **syntax parsed by Spring Data PartTree does not guarantee a corresponding server-side query engine**.
 
-### 4.1. Ví dụ ID cấu trúc theo workload
+### 4.1. Example workload-structured IDs
 
-Giả sử quy ước ID của một ứng dụng là:
+Suppose an application follows this ID convention:
 
 ```text
 integrations/
@@ -198,7 +198,7 @@ integrations/
   inventory-prod-gateway
 ```
 
-Với entity keyspace `integrations`:
+With entity keyspace `integrations`:
 
 ```java
 List<IntegrationSecret> ordersSecrets =
@@ -208,135 +208,135 @@ List<IntegrationSecret> productionOrders =
         repository.findByIdStartsWith("orders-prod-");
 ```
 
-Kết quả lọc theo chuỗi ID, **không** xác nhận nội dung field `environment` là `prod`. Nếu ID và payload mâu thuẫn (ID có `prod` nhưng payload ghi `environment=dev`), derived query vẫn ra kết quả theo ID.
+Results filter by the ID string; they do **not** verify that the `environment` payload field equals `prod`. If the ID and payload disagree (ID contains `prod` while payload has `environment=dev`), the derived query still matches based on the ID.
 
-Quy ước ID có cấu trúc giúp một số truy vấn trở nên biểu diễn được. Tuy vậy, chỉ nên đặt **metadata không nhạy cảm** vào ID; tên secret hoặc đối tác có thể bị lộ khi người dùng có quyền `list`. Không nhét password, access token, email cá nhân hoặc thông tin bí mật vào path.
+Structured IDs make certain lookups expressible. Nevertheless, put only **non-sensitive metadata** in IDs; secret or partner names can be exposed to anyone holding `list` permission. Never embed passwords, access tokens, personal emails, or confidential data in paths.
 
-### 4.2. Các trường hợp không được hỗ trợ
+### 4.2. Unsupported query cases
 
-Các method sau minh họa **điều không nên đưa vào repository Vault** như một derived query:
+The following methods illustrate **what must not be placed in a Vault repository** as derived queries:
 
 ```java
-// KHÔNG khai báo các method này trong Vault Repository thực tế.
-// Ví dụ sai về khả năng query của backend:
+// DO NOT declare these methods in a real Vault Repository.
+// Invalid examples assuming backend payload querying:
 List<IntegrationSecret> findByOwnerTeam(String ownerTeam);
 List<IntegrationSecret> findByEnvironmentAndOwnerTeam(
         String environment, String ownerTeam);
 List<IntegrationSecret> findByClientSecretContaining(String substring);
 ```
 
-Mặc dù những tên method có vẻ hợp lệ trong Spring Data JPA, **Vault Repository không hỗ trợ predicate theo các field này**. Tùy phiên bản và thời điểm query được phân tích, ứng dụng có thể lỗi lúc khởi tạo repository hoặc lúc thực thi. Đừng dựa vào việc code **biên dịch Java thành công** để cho rằng Vault có thể tìm kiếm payload.
+Even though those method names look valid in Spring Data JPA, **Vault Repository does not support predicates on those fields**. Depending on version and query parsing timing, the application can fail at repository initialization or at invocation time. Never assume **Java compilation success** means Vault can search payload contents.
 
-Ngoài ra, **không dùng quy ước tên giống ID để đánh lừa truy vấn**: `findByEnvironment(...)` vẫn là predicate trên field `environment`, dù giá trị của environment có mặt trong ID.
+Furthermore, **never rely on naming similarity to trick queries**: `findByEnvironment(...)` is still a predicate on the `environment` field even if environment names appear inside IDs.
 
-### 4.3. Truy vấn ID bằng direct lookup không giống query by prefix
+### 4.3. Direct ID lookup vs. prefix query
 
-`repository.findById("orders-prod-gateway")` có thể truy cập trực tiếp secret tương ứng. Trong khi đó, `findByIdStartsWith("orders-prod-")` cần có cách **liệt kê các ID** thuộc keyspace trước khi lọc.
+`repository.findById("orders-prod-gateway")` accesses that exact secret directly. In contrast, `findByIdStartsWith("orders-prod-")` must **list IDs** in the keyspace before filtering.
 
-Tương tự, `findByIdIn(ids)` biểu diễn predicate trên ID theo repository query derivation, nhưng không nên mặc định nó thực thi chính xác như một batch các lời gọi `findById` đã biết key. Nếu đã có tập ID nhỏ, có thể cân nhắc các direct lookups có kiểm soát (và kiểm tra yêu cầu đồng thời) thay vì quét keyspace.
+Similarly, `findByIdIn(ids)` expresses an ID predicate via repository query derivation, yet should not be assumed to behave identically to a simple batch of known-key `findById` calls. If you already hold a small set of IDs, consider controlled direct lookups (checking concurrency requirements) rather than scanning the keyspace.
 
-## 5. Repository thực thi derived query như thế nào?
+## 5. How Does the Repository Execute Derived Queries?
 
-Các bước logic của một truy vấn theo ID:
+Logical flow of an ID-based query:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant S as Service Java
+    participant S as Java Service
     participant R as Vault Repository
     participant V as Vault KV engine
-    participant Q as Query processor trong client
+    participant Q as Client query processor
 
     S->>R: findByIdStartsWith("orders-")
     R->>V: LIST keyspace / context
-    V-->>R: Danh sách secret IDs
-    R->>Q: Lọc predicate trên ID
-    Q-->>R: IDs phù hợp
-    loop Với mỗi ID cần materialize
-        R->>V: GET secret theo key
+    V-->>R: List of secret IDs
+    R->>Q: Filter predicate on ID
+    Q-->>R: Matching IDs
+    loop For each ID to materialize
+        R->>V: GET secret by key
         V-->>R: JSON secret data
     end
-    R-->>S: Danh sách entity Java
+    R-->>S: List of Java entities
 ```
 
-Sơ đồ là mô hình luồng tổng quát. Thứ tự chi tiết giữa lọc, sort, offset/limit và việc đọc body **phụ thuộc kiểu query**: ví dụ sort bằng payload field buộc phải tải dữ liệu đủ để sắp xếp.
+This diagram illustrates the general flow. Exact ordering among filtering, sorting, offset/limit, and body fetching **depends on the query**: for example, sorting by a payload field requires loading enough data to sort.
 
-**Không có một request Vault dạng** `GET /query?ownerTeam=payments` do Vault Repository tự sinh ra. Nếu tác vụ cần tìm theo ownerTeam, một repository method chỉ có tên giống SQL không khiến Vault thêm index.
+**Vault Repository never generates a Vault request like** `GET /query?ownerTeam=payments`. If a feature needs searching by `ownerTeam`, writing a SQL-looking repository method name will not magically add indexes to Vault.
 
-### 5.1. LIST khác GET
+### 5.1. LIST vs. GET
 
-- **GET/read:** truy cập secret path đã biết, cần Vault capability `read`.
-- **LIST:** khám phá tên key dưới context, cần capability `list` tại đúng đường dẫn KV metadata/list.
-- **Metadata listing:** đối với KV v2, endpoint liệt kê sử dụng phần `metadata`; nó tách khỏi `data` path dùng để đọc secret.
-- **Repository mount detection:** framework có thể cần gọi `sys/internal/ui/mounts/...` để xác định mount/version KV; policy và cấu hình phải cho phép hoạt động nhận diện mount tương ứng.
+- **GET/read:** accesses a known secret path; requires Vault `read` capability.
+- **LIST:** discovers key names under a context; requires `list` capability on the proper KV metadata/list path.
+- **Metadata listing:** for KV v2, listing endpoints target the `metadata` path, separate from the `data` path used to read secret values.
+- **Repository mount detection:** the framework may call `sys/internal/ui/mounts/...` to detect KV mounts/versions; policies and configs must permit the required mount lookup.
 
-Điều này dẫn tới một tình huống rất thực tế: **`findById` có thể đọc được secret nhưng `findByIdStartsWith` thất bại vì không có quyền `list`**. Không sửa lỗi bằng cách cấp `read` trên toàn mount; cần xác định đúng quyền cần thiết và xem việc liệt kê ID có được nghiệp vụ cho phép không.
+This produces a very common real-world scenario: **`findById` reads secrets cleanly, while `findByIdStartsWith` fails due to missing `list` permission**. Do not fix this by granting `read` across the whole mount; identify the exact required permissions and verify whether ID enumeration is justified by the business case.
 
-### 5.2. Filtering không phải authorization
+### 5.2. Filtering is not authorization
 
-Giả sử API nội bộ nhận `tenantId` rồi gọi:
+Suppose an internal API receives `tenantId` and calls:
 
 ```java
 List<IntegrationSecret> matches =
         repository.findByIdStartsWith(tenantId + "-");
 ```
 
-**Không coi prefix filter là ranh giới bảo mật tenant.** Truy vấn có thể cần list toàn bộ keyspace; token Vault đang dùng quyết định quyền nhìn thấy ID và đọc secret. Nếu service dùng chung một token quá rộng, mã lọc theo prefix không đảm bảo cách ly tenant trong mọi trường hợp.
+**Never treat a prefix filter as a tenant security boundary.** The query may have to list the entire keyspace; the active Vault token decides which IDs are visible and which secrets can be read. If a service shares an overly broad token, prefix filtering in code does not guarantee tenant isolation across all failure paths.
 
-Các biện pháp nên kết hợp:
+Combine these safeguards:
 
-1. Giới hạn danh tính workload bằng Vault role/token policy cho các path được phép.
-2. Xác thực/ủy quyền tenant ở tầng API, không cho caller truyền path tuỳ ý.
-3. Chuẩn hóa và kiểm tra ID/prefix theo allowlist; không tạo path bằng input chứa `../`, slash hoặc ký tự không hợp lệ.
-4. Tách keyspace/mount hoặc token/policy theo tenant hay nhóm workload khi cần ranh giới rõ ràng.
-5. Kiểm tra rằng chức năng `list` không tiết lộ tên secret của tenant khác.
+1. Scope workload identities with Vault role/token policies covering only authorized paths.
+2. Authenticate and authorize tenants at the API layer; never let callers supply arbitrary paths.
+3. Normalize and validate IDs/prefixes against an allowlist; reject inputs containing `../`, slashes, or invalid characters.
+4. Separate keyspaces/mounts or tokens/policies per tenant or workload group whenever strong boundaries are needed.
+5. Verify that `list` cannot expose another tenant's secret names.
 
-## 6. Sorting và paging: hỗ trợ nhưng tốn chi phí
+## 6. Sorting and Paging: Supported but Costly
 
-Một điểm đặc thù trong Spring Vault Repository:
+A distinctive behavior of Spring Vault Repository:
 
-**Predicate chỉ hỗ trợ trên ID; sorting có thể dựa vào thuộc tính khác.** Ví dụ:
+**Predicates are supported only on ID; sorting can reference other properties.** Example:
 
 ```java
 List<IntegrationSecret> firstFive =
         repository.findTop5ByIdStartsWithOrderByEnvironmentAsc("orders-");
 ```
 
-Dòng code này không có nghĩa Vault chạy `ORDER BY environment LIMIT 5` trên server. Repository có thể phải liệt kê ID, lấy những secret thích hợp và sắp xếp các Java object ở phía ứng dụng. Với paging/sorting, tài liệu Spring Vault mô tả việc lấy danh sách ID rồi xử lý để đảm bảo kết quả ổn định ngay cả khi thứ tự LIST của Vault thay đổi; việc tải và sắp xếp dữ liệu có thể khiến chi phí đáng kể.
+This line does not mean Vault runs `ORDER BY environment LIMIT 5` on the server. The repository may have to list IDs, fetch matching secrets, and sort Java objects in the application. For paging/sorting, Spring Vault docs note retrieving ID lists and processing them to ensure stable results even if Vault's LIST order shifts; loading and sorting data can incur significant cost.
 
-| Hoạt động | Điều dễ hiểu nhầm | Thực tế cần tính đến |
+| Operation | Common Misconception | Actual Behavior to Account For |
 | --- | --- | --- |
-| `findByIdStartsWith(prefix)` | Vault tìm prefix bằng index | Query processor lọc danh sách ID |
-| `findTop5ByIdStartsWith(...)` | Vault chỉ đọc tối đa 5 key | Cần đánh giá cách lấy ID và áp dụng limit trong client |
-| `OrderByEnvironmentAsc` | Vault server sort field payload | Sorting theo field có thể phải tải secret và sort trong memory |
-| `Pageable` | Server-side cursor/offset giống database | Offset/limit áp dụng trên tập key/ID; không là cursor query engine |
-| `count()`/`findAll()` | Chỉ một lookup rẻ, không cần list | Có thể liệt kê context; cần cân nhắc số key và quyền |
-| `findByIdRegex(...)` | Có full-text search engine | Regex áp dụng cho chuỗi ID, không cho nội dung JSON |
+| `findByIdStartsWith(prefix)` | Vault searches prefixes via an index | Query processor filters the ID list |
+| `findTop5ByIdStartsWith(...)` | Vault reads at most 5 keys | Check how IDs are fetched and where limits apply client-side |
+| `OrderByEnvironmentAsc` | Vault server sorts payload fields | Field sorting may require loading secrets and sorting in memory |
+| `Pageable` | Database-like server cursor/offset | Offset/limit operates over fetched keys/IDs; not a cursor query engine |
+| `count()`/`findAll()` | Cheap lookup needing no list | Can list the context; weigh key count and permissions |
+| `findByIdRegex(...)` | Full-text search engine | Regex applies to ID strings, not JSON contents |
 
-**Hệ quả:** `Top5` và `Pageable.ofSize(5)` không phải cam kết chi phí O(5) đối với tất cả query. Nếu có 50.000 key, việc tạo trang đầu theo sort trên payload có thể vẫn rất đắt. Không dùng repository query cho listing dashboard quy mô lớn nếu không có giới hạn dữ liệu và phép đo cụ thể.
+**Consequence:** `Top5` and `Pageable.ofSize(5)` do not guarantee O(5) cost for every query. With 50,000 keys, building the first page sorted by a payload field can still be very expensive. Never back large listing dashboards with repository queries without strict data caps and measurements.
 
-### 6.1. Paging và consistency
+### 6.1. Paging and consistency
 
-Vault KV không cung cấp một transaction snapshot cho “LIST tất cả key → lọc → GET từng secret”. Trong thời gian query chạy, một tác vụ khác có thể ghi hoặc xóa secret:
+Vault KV does not provide a transactional snapshot across "LIST all keys → filter → GET each secret." While a query executes, another process can write or delete secrets:
 
-- Một ID xuất hiện trong LIST nhưng GET sau đó trả missing.
-- Một secret được cập nhật giữa hai lượt đọc, khiến kết quả sắp xếp không phản ánh một thời điểm thống nhất.
-- Các trang truy vấn thực hiện ở thời điểm khác nhau có thể trùng hoặc bỏ sót item nếu keyset thay đổi.
-- Pagination dựa trên offset không thích hợp để bảo đảm exactly-once processing trong môi trường cập nhật thường xuyên.
+- An ID appears in LIST, yet the subsequent GET returns missing.
+- A secret updates between reads, so sorted results do not reflect a single consistent point in time.
+- Pages fetched at different times can duplicate or skip items when the keyset changes.
+- Offset-based pagination cannot guarantee exactly-once processing under frequent mutations.
 
-Nếu cần danh sách có consistency và truy vấn phong phú, nên dùng một data store được thiết kế cho indexing/search; Vault tiếp tục giữ nhiệm vụ **bảo vệ và cung cấp secret**, không làm database cho toàn bộ nghiệp vụ.
+If you need consistent lists and rich queries, use a data store built for indexing/search; let Vault continue **protecting and serving secrets** rather than acting as the application's primary database.
 
-### 6.2. Đừng trả entity chứa secret chỉ để liệt kê
+### 6.2. Never return secret-bearing entities just to render a list
 
-Một endpoint kiểu `GET /integrations` chỉ cần ID và mô tả metadata nhưng query repository có thể tải toàn bộ entity, bao gồm `clientSecret`. Nếu trả trực tiếp entity qua REST hoặc log collection khi debug, nguy cơ lộ secret rất cao.
+An endpoint like `GET /integrations` might only need IDs and descriptive metadata, yet a repository query loads whole entities—including `clientSecret`. Returning entities directly over REST or logging collections during debugging creates severe secret-exposure risk.
 
-Hãy tách DTO kết quả, hạn chế quyền của token, giới hạn số kết quả và tránh các endpoint listing public khi không thật sự cần.
+Separate response DTOs, restrict token privileges, cap result sizes, and avoid public listing endpoints unless strictly necessary.
 
-## 7. Quy ước thiết kế ID khi có nhu cầu tìm theo ID
+## 7. ID Design Conventions When Lookup by ID Is Needed
 
-Do predicate tập trung vào ID, việc đặt ID có cấu trúc giúp biểu diễn được truy vấn cần thiết mà không thêm secondary index.
+Because predicates center on ID, structured IDs let you express needed lookups without adding secondary indexes.
 
-Một quy ước minh họa:
+Illustrative convention:
 
 ```text
 <service>-<environment>-<resource>
@@ -346,29 +346,29 @@ orders-dev-gateway
 inventory-prod-gateway
 ```
 
-**Ưu điểm:** có thể dùng `findByIdStartsWith("orders-prod-")` khi tập key nhỏ và việc list được cho phép.
+**Pros:** you can call `findByIdStartsWith("orders-prod-")` when the keyset is small and `list` is permitted.
 
-**Nhược điểm:** dữ liệu không được tối ưu chỉ nhờ tên ID; query vẫn có chi phí list, ID lộ metadata, thay đổi environment có thể đòi hỏi đổi path và không có update nguyên tử xuyên nhiều key. Mã hóa tất cả thuộc tính nghiệp vụ trong ID tạo ràng buộc khó bảo trì.
+**Cons:** data is not indexed just by naming IDs; queries still incur list overhead, IDs reveal metadata, environment changes can force path migrations, and there are no multi-key atomic updates. Packing every business attribute into an ID creates brittle maintenance constraints.
 
-### Các lựa chọn thiết kế và đánh đổi
+### Design options and trade-offs
 
-| Thiết kế | Khi phù hợp | Rủi ro |
+| Design | When It Fits | Risks |
 | --- | --- | --- |
-| ID ngẫu nhiên không chứa metadata | Direct lookup bằng ID đã biết | Không hỗ trợ lọc theo thuộc tính nghiệp vụ |
-| ID có prefix theo workload | Keyspace nhỏ, cần nhóm key theo ID | Tăng khả năng tiết lộ metadata qua LIST |
-| Tách keyspace theo dịch vụ/môi trường | Muốn thu hẹp phạm vi và phân quyền | Cần quản lý nhiều path/role và migration |
-| Dùng mapping metadata bên ngoài | Cần tìm theo ownerTeam/status/region | Phải quản lý index đồng bộ và bảo mật |
-| Dùng database/search chuyên dụng | Cần query/paging/sort phức tạp ở quy mô lớn | Thêm datastore và đồng bộ tham chiếu Vault |
+| Opaque random IDs without metadata | Direct lookup by known ID | Cannot filter by business attributes |
+| Workload-prefixed IDs | Small keyspaces needing ID grouping | Increases metadata leakage via LIST |
+| Separate keyspaces by service/env | Narrowing scope and authorization | More paths/roles and migrations to manage |
+| External metadata mapping | Need search by `ownerTeam`/`status`/`region` | Must keep index synchronized and secured |
+| Dedicated database/search engine | Complex query/paging/sort at scale | Adds another datastore and Vault reference sync |
 
-**Lưu ý:** nếu chọn tách path theo tenant, Vault policy phải được thiết kế đồng bộ; tên path trong code không tự cấp ranh giới phân quyền. Nếu không muốn để lộ `tenantId` trong Vault ID, dùng ID ngẫu nhiên và mapping an toàn trong metadata store riêng.
+**Note:** if partitioning paths per tenant, Vault policies must align accordingly; path conventions in code alone do not enforce authorization boundaries. If you do not want `tenantId` exposed in Vault IDs, use opaque IDs and keep safe mappings in a separate metadata store.
 
-## 8. Khi cần tìm theo field không phải ID
+## 8. When Searching by Non-ID Fields Is Required
 
-Yêu cầu “tìm mọi integration thuộc `ownerTeam=payments`” không thể được giải quyết chỉ bằng derived query của Vault Repository. Một số phương án:
+A requirement like "find every integration owned by `ownerTeam=payments`" cannot be solved purely with Vault Repository derived queries. Options include:
 
-### 8.1. Biết ID ở tầng nghiệp vụ: dùng direct lookup
+### 8.1. ID known in the business layer: use direct lookup
 
-Nếu request đã có `integrationId`, ưu tiên:
+When a request already supplies `integrationId`, prefer:
 
 ```java
 import java.util.Optional;
@@ -390,96 +390,96 @@ public final class IntegrationLookupService {
             throw new IllegalArgumentException("Invalid integration ID");
         }
 
-        // Tầng gọi phải xác thực/ủy quyền quyền truy cập ID này;
-        // regex chỉ kiểm tra format chứ không phải authorization.
+        // Caller must authenticate/authorize access to this ID;
+        // regex validates format, not authorization.
         return repository.findById(integrationId)
                 .map(IntegrationSecret::getClientSecret);
     }
 }
 ```
 
-Ví dụ minh họa API nội bộ. Trong ứng dụng thực, **không trả client secret trực tiếp qua REST**, mà chỉ dùng secret trong thành phần thực thi đúng quyền. Có thể chọn cho service không trả raw secret, mà gọi endpoint bên ngoài hoặc ký request ngay trong lớp tích hợp.
+This illustrates an internal API. In production applications, **never return client secrets directly over REST**; consume secrets strictly inside authorized execution components. Consider having the service avoid returning raw secrets at all, calling external endpoints or signing requests directly inside the integration layer.
 
-Đây là direct lookup, không dùng derived query scan theo field. Cần hạn chế input path và bảo vệ quyền thực tế bằng Vault policy.
+This is a direct lookup rather than a field-scanning derived query. Restrict path inputs and enforce real access rights via Vault policies.
 
-### 8.2. Index metadata bên ngoài — chỉ lưu tham chiếu không nhạy cảm
+### 8.2. External metadata index — store only non-sensitive references
 
-Nếu truy vấn theo `ownerTeam` là nghiệp vụ cốt lõi, có thể lưu **metadata an toàn** và Vault secret ID trong database tìm kiếm:
+If querying by `ownerTeam` is a core workflow, store **safe metadata** and the Vault secret ID in a searchable database:
 
 ```mermaid
 flowchart LR
-    API["API: tìm theo ownerTeam"] --> DB["Metadata store / search index<br/>ownerTeam, environment, vaultSecretId"]
-    DB --> IDs["IDs đã được phép truy cập"]
-    IDs --> VAULT["Vault KV<br/>GET theo từng ID"]
-    VAULT --> SV["Service xử lý secret nội bộ"]
+    API["API: find by ownerTeam"] --> DB["Metadata store / search index<br/>ownerTeam, environment, vaultSecretId"]
+    DB --> IDs["Authorized IDs"]
+    IDs --> VAULT["Vault KV<br/>GET per ID"]
+    VAULT --> SV["Service processes secret internally"]
 ```
 
-Nguyên tắc:
+Principles:
 
-1. Database/index giữ **ID tham chiếu** và metadata thực sự không nhạy cảm; tuyệt đối không replicate `clientSecret`, token, SecretID, private key.
-2. Khi nhận tập IDs từ index, service vẫn phải **kiểm tra quyền ở tầng nghiệp vụ và Vault** trước khi đọc từng secret.
-3. Cần chiến lược cập nhật metadata và secret khi tạo, đổi hoặc xóa: outbox/saga, reconciliation job, version/checkpoint hoặc quy trình cleanup phù hợp.
-4. Chấp nhận **eventual consistency** giữa metadata store và Vault. Index có thể trỏ tới key đã bị xóa hoặc thiếu key vừa tạo.
-5. Giới hạn số secret được đọc trong một request; dùng concurrency cap, timeout và observability.
-6. Kiểm tra yêu cầu tuân thủ: **ngay cả tên ID, ownerTeam và đường dẫn** có thể là metadata nhạy cảm với một số hệ thống.
+1. The database/index stores **reference IDs** and genuinely non-sensitive metadata; never replicate `clientSecret`, tokens, SecretIDs, or private keys.
+2. After receiving IDs from the index, the service must still **enforce business-layer and Vault authorization** before reading each secret.
+3. Maintain a sync strategy for creations, updates, and deletions: outbox/saga, reconciliation jobs, version/checkpoints, or cleanup workflows.
+4. Accept **eventual consistency** between the metadata store and Vault. The index may point to deleted keys or lag behind newly written keys.
+5. Cap how many secrets can be fetched per request; use concurrency caps, timeouts, and observability.
+6. Verify compliance rules: **even IDs, `ownerTeam`, and paths** can constitute sensitive metadata in some systems.
 
-Không cung cấp quyền Vault `list` rộng chỉ vì index cần tìm kiếm. Tách hệ thống tìm kiếm không tự mở rộng quyền của các workload.
+Never grant broad Vault `list` permissions simply because an index handles searching. Separating search should never widen workload privileges.
 
-### 8.3. Client-side filtering sau findAll — chỉ cân nhắc quy mô rất nhỏ
+### 8.3. Client-side filtering after findAll — consider only at tiny scale
 
-Về kỹ thuật, ứng dụng có thể gọi `findAll()` rồi lọc `ownerTeam` bằng Java Stream. Nhưng đó **không phải derived query theo ownerTeam**, đồng thời có thể tải toàn bộ secret vào memory và làm lộ nhiều giá trị ngoài phạm vi cần dùng.
+Technically, an application could call `findAll()` and filter `ownerTeam` with Java Streams. However, that is **not a derived query by `ownerTeam`**, and it loads every secret into memory—exposing far more secrets than necessary.
 
-Chỉ cân nhắc như biện pháp nội bộ có kiểm soát khi **keyspace rất nhỏ**, quyền truy cập rõ ràng, giới hạn số record, không có dữ liệu nhạy cảm không cần thiết và đã đo hiệu năng. Với use case production có tăng trưởng, ưu tiên metadata store hoặc thiết kế lookup theo ID.
+Consider this only as a tightly controlled internal fallback when **the keyspace is tiny**, permissions are explicit, record counts are capped, no excess sensitive data is loaded, and performance is measured. For growing production workloads, prefer a metadata store or ID-based lookup design.
 
-## 9. Policy Vault: đọc ID khác quyền liệt kê ID
+## 9. Vault Policies: Reading an ID Differs from Listing IDs
 
-Một bài thử nghiệm với KV v2 mount `kv`, keyspace `integrations`, có thể dùng policy HCL:
+A test setup with KV v2 mount `kv` and keyspace `integrations` might use an HCL policy:
 
 ```hcl
-# Quyền đọc secret theo ID đã biết.
+# Permission to read secrets by known ID.
 path "kv/data/integrations/*" {
   capabilities = ["read"]
 }
 
-# Nếu thực sự cần derived query phải liệt kê các key.
+# Only if derived queries truly need to list keys.
 path "kv/metadata/integrations" {
   capabilities = ["list"]
 }
 ```
 
-Policy này chỉ là **minh họa trên Vault test**. Mẫu wildcard `*` cho phép đọc nhiều integration, có thể **quá rộng cho production**. Trên hệ thống thật, giới hạn capability theo ứng dụng/môi trường/tenant và chỉ cấp `list` khi được phê duyệt.
+This policy is **illustrative for a test Vault**. The wildcard `*` allows reading multiple integrations, which may be **too broad for production**. In real systems, scope capabilities per app/environment/tenant and grant `list` only when approved.
 
-Với KV v1, đường dẫn read/list tương ứng không có phân đoạn `data/metadata` của KV v2. Spring Vault Repository tự xác định version của mount theo hỗ trợ phiên bản và cấu hình; tài liệu Spring Vault cũng lưu ý việc xác định mount qua endpoint `sys/internal/ui/mounts/...`, do đó workload cần được phép thực hiện **đúng thao tác nhận diện mount** khi backend yêu cầu. Đừng suy rằng thêm `list` cho KV là đủ để giải quyết mọi lỗi bootstrap.
+On KV v1, read/list paths lack KV v2's `data/metadata` segments. Spring Vault Repository detects the mount version based on library version and configuration; Spring Vault docs also note mount lookup via `sys/internal/ui/mounts/...`, so the workload must be permitted to perform **the required mount detection** when the backend expects it. Never assume adding KV `list` alone fixes all bootstrap issues.
 
-### 9.1. So sánh hai chính sách
+### 9.1. Comparing two policies
 
-| Policy của workload | `findById(id)` | `findByIdStartsWith(prefix)` |
+| Workload Policy | `findById(id)` | `findByIdStartsWith(prefix)` |
 | --- | --- | --- |
-| `read` trên đúng secret path, không có `list` | Có thể thành công | Có thể thất bại ở bước liệt kê |
-| `list` trên keyspace, không có `read` | Có thể thất bại ở bước đọc | Có thể nhìn thấy ID nhưng không materialize entity |
-| `read` + `list` đủ trên phạm vi cần thiết | Đọc được secret được cấp quyền | Lọc ID và đọc secret theo scope được cấp |
-| Token root/admin | Có thể “test pass” giả tạo | Che lỗi least-privilege; **không dùng cho app test** |
+| `read` on exact secret path, no `list` | Can succeed | May fail at the listing step |
+| `list` on keyspace, no `read` | May fail at the read step | May see IDs but fail to materialize entities |
+| Sufficient `read` + `list` on required scope | Reads authorized secrets | Filters IDs and reads secrets within scope |
+| Root/admin token | Can produce false-positive "passing tests" | Hides least-privilege bugs; **never use in app tests** |
 
-Kết quả còn phụ thuộc vào việc nhận diện KV mount, auth role, namespace và path thực tế. Khi kiểm thử, dùng token workload và policy định dùng trong production, không dùng root token để kết luận rằng query repository chạy đúng.
+Behavior also depends on KV mount detection, auth role, namespace, and exact paths. Always test with the workload token and policy intended for production rather than using a root token to claim repository queries work.
 
-### 9.2. LIST có thể là rò rỉ metadata
+### 9.2. LIST can leak metadata
 
-Một token có `list` tại `kv/metadata/integrations` có thể biết **tên key** dù không có `read` dữ liệu. Trong nhiều tổ chức, tên service, khách hàng hoặc môi trường thể hiện qua ID cũng là thông tin đáng bảo vệ.
+A token holding `list` on `kv/metadata/integrations` can discover **key names** even without `read` access to secret values. In many organizations, service names, customer names, or environment tags embedded in IDs are sensitive in their own right.
 
-Do đó, query derivation trên ID cần được đánh giá như một tính năng **enumeration**: ai được quyền liệt kê, số lượng key tối đa, tần suất và audit đều cần kiểm soát.
+Evaluate ID-based query derivation as an **enumeration** capability: control who can list, maximum key counts, request frequency, and auditing.
 
-## 10. KV v2, versioning và hành vi delete
+## 10. KV v2, Versioning, and Delete Semantics
 
-Vault Repository có hỗ trợ KV v2 ở các phiên bản Spring Vault mới hơn; tài liệu Spring Vault nêu khả năng tự nhận diện engine version tại runtime. Đừng tự gắn `/data/` vào ID hoặc keyspace để “bật KV v2”.
+Vault Repository supports KV v2 in newer Spring Vault versions; Spring Vault documentation notes runtime engine version detection. Never manually add `/data/` to IDs or keyspaces to "enable KV v2."
 
-Điểm bổ sung cần nhớ khi repository lưu object:
+Key reminders when persisting objects through repositories:
 
-- KV v2 lưu phiên bản của secret; có thể dùng `@Version` cho optimistic locking/CAS khi phù hợp.
-- `save(...)` của repository ghi dữ liệu entity theo cách mapper chuyển thành JSON; nếu có dữ liệu chưa được map mà vẫn nằm cùng path, việc ghi có thể **thay thế body** và làm mất những field đó. Nên quản lý schema keyspace rõ ràng.
-- `delete(...)` trên KV v2 có semantics khác việc **destroy vĩnh viễn mọi version**. Không hiểu `CrudRepository.delete(...)` là dữ liệu đã bị phá hủy không thể phục hồi.
-- `RevisionRepository` (khi có ở phiên bản dùng) cho phép truy cập các revision theo **ID**, không tạo khả năng query theo thuộc tính JSON.
+- KV v2 stores secret versions; use `@Version` for optimistic locking/CAS when appropriate.
+- Repository `save(...)` writes the entity JSON produced by the mapper; if unmapped fields reside at the same path, saving can **replace the body** and drop those fields. Govern keyspace schemas carefully.
+- `delete(...)` on KV v2 has different semantics from **permanently destroying all versions**. Never assume `CrudRepository.delete(...)` irrevocably erases all history.
+- `RevisionRepository` (where supported in your version) retrieves revisions by **ID**, without adding query capabilities over JSON properties.
 
-Ví dụ entity dùng optimistic locking:
+Example entity with optimistic locking:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -496,62 +496,62 @@ class VersionedIntegrationSecret {
 }
 ```
 
-Nếu có hai tiến trình sửa cùng một secret từ version cũ, một thao tác có thể thất bại do CAS. Đây là bảo vệ **ghi đè cạnh tranh theo ID**, không phải tính năng lọc `findByOwnerTeam`. Khi sử dụng, kiểm tra kiểu numeric của field `@Version`, chính sách KV v2 và cách xử lý xung đột `OptimisticLockingFailureException`.
+If two processes edit the same secret starting from an old version, one write fails via CAS. This protects against **concurrent overwrites by ID**, not `findByOwnerTeam` filtering. When using `@Version`, verify numeric field types, KV v2 policies, and conflict handling for `OptimisticLockingFailureException`.
 
-## 11. Hiệu năng, quan sát và xử lý lỗi
+## 11. Performance, Observability, and Troubleshooting
 
-### 11.1. Mô hình chi phí
+### 11.1. Cost model
 
-Giả sử có `N` secret IDs trong keyspace, và `K` IDs thỏa predicate. Một truy vấn theo ID prefix có thể phải nhận danh sách nhiều IDs trước khi xác định `K` secret cần đọc. Nếu sort theo field body, framework có thể phải materialize nhiều hoặc toàn bộ entity thích hợp trước khi sắp xếp.
+Suppose a keyspace holds `N` secret IDs, and `K` IDs match the predicate. A prefix ID query may have to retrieve many IDs before determining which `K` secrets to read. When sorting by a body field, the framework may materialize many or all candidate entities before sorting.
 
-Chi phí thực tế phụ thuộc engine, cách Vault trả LIST, phiên bản repository và mode sorting/paging; tuy nhiên **không có đảm bảo truy vấn prefix có chi phí tỉ lệ với số kết quả cuối cùng** như một query được index.
+Actual cost depends on the engine, how Vault serves LIST, repository version, and sorting/paging mode; still, **there is no guarantee a prefix query costs proportional to final result size** like an indexed query.
 
-Ví dụ `Top10` là giới hạn **đầu ra**, không phải bằng chứng chỉ có 10 network calls. Đo Vault audit/HTTP metrics để biết số LIST/GET thực tế thay vì đoán từ tên method.
+For example, `Top10` caps **output**, not network call count. Measure Vault audit/HTTP metrics to observe actual LIST/GET counts instead of guessing from method names.
 
-### 11.2. Những chỉ số cần theo dõi
+### 11.2. Metrics to monitor
 
-- Thời gian chạy các operation `findById`, `findByIdStartsWith`, `findAll` và `count`.
-- Số lần gọi LIST và GET trên Vault theo keyspace, nhóm workload.
-- Số ID được liệt kê so với số entity trả về, đặc biệt khi filter hiếm.
-- Tỷ lệ `403` thiếu quyền, `404` không thấy key, `429`/`5xx` và network timeout.
-- Memory usage/GC khi sắp xếp hoặc phân trang tập lớn.
-- Mức tăng số key theo thời gian và tỷ lệ request mang predicate rộng.
-- Login/renew/re-auth của `VaultSessionManager`, vì token hết hạn có thể làm repository query giữa chừng thất bại.
+- Execution duration of `findById`, `findByIdStartsWith`, `findAll`, and `count`.
+- LIST and GET call counts against Vault per keyspace and workload group.
+- Listed IDs vs. returned entities, especially for selective filters.
+- Rates of `403` permission denials, `404` missing keys, `429`/`5xx`, and network timeouts.
+- Heap memory/GC pressure when sorting or paging large sets.
+- Key count growth over time and share of requests using broad predicates.
+- `VaultSessionManager` login/renew/re-auth events, since expired tokens cause mid-query repository failures.
 
-Không đưa `clientSecret`, Vault token, SecretID, ciphertext, full JSON entity hoặc tên ID nhạy cảm vào log/metrics/tracing. Nếu cần audit một truy vấn, dùng ID đã được hash/redact và kênh nội bộ có kiểm soát.
+Never put `clientSecret`, Vault tokens, SecretIDs, ciphertexts, full entity JSON, or sensitive ID names into logs, metrics, or traces. If queries must be audited, log hashed/redacted IDs over a controlled internal channel.
 
-### 11.3. Bảng chẩn đoán
+### 11.3. Diagnostic table
 
-| Hiện tượng | Nguyên nhân có thể | Cách xác định |
+| Symptom | Possible Cause | How to Diagnose |
 | --- | --- | --- |
-| Repository không khởi tạo được khi thêm `findByOwnerTeam` | Predicate không nằm trên `@Id` | Chuyển sang direct ID lookup hoặc metadata index |
-| `findById` chạy nhưng `findByIdStartsWith` trả `403` | Thiếu `list` trên context KV | Kiểm tra `metadata` path của KV v2, keyspace và policy |
-| Cả `findById` lẫn query list không hoạt động | Auth role/path, KV mount/version hoặc mount detection permission | Kiểm tra chính xác workload token và `sys/internal/ui/mounts` |
-| `findByIdStartsWith` trả thiếu key | ID không theo quy ước, keyspace sai hoặc concurrent change | Kiểm tra logical path và danh sách IDs trong test |
-| `findTop10ByIdStartsWith` phản hồi chậm | Repository list nhiều IDs hoặc phải fetch/sort entity | Đo số LIST/GET, giới hạn keyspace và thiết kế query |
-| `findAll` tải quá nhiều dữ liệu | Keyspace tăng nhưng API không giới hạn | Không expose endpoint này; thay data store/index |
-| `deleteById` trên KV v2 nhưng phiên bản cũ vẫn còn | Soft delete/versioning semantics | Phân biệt delete, undelete và destroy theo quyền |
-| `save` gây mất field JSON ngoài entity | Mapper ghi lại body secret | Quản lý schema và tránh chia sẻ secret path giữa writer khác |
-| Unit test pass nhưng production `403` | Test dùng root token hoặc mock không kiểm tra policy | Integration test bằng token/policy workload thật |
+| Repository fails to initialize after adding `findByOwnerTeam` | Predicate does not target `@Id` | Switch to direct ID lookup or external metadata index |
+| `findById` works while `findByIdStartsWith` returns `403` | Missing `list` on KV context | Inspect KV v2 `metadata` path, keyspace, and policy |
+| Both `findById` and list queries fail | Auth role/path, KV mount/version, or mount detection permission | Inspect exact workload token and `sys/internal/ui/mounts` |
+| `findByIdStartsWith` misses expected keys | ID violates naming convention, wrong keyspace, or concurrent change | Inspect logical paths and listed IDs in tests |
+| `findTop10ByIdStartsWith` responds slowly | Repository lists many IDs or fetches/sorts entities | Measure LIST/GET counts, shrink keyspace, redesign queries |
+| `findAll` loads too much data | Keyspace grew with an unbounded API | Do not expose endpoint; move to an indexed datastore |
+| `deleteById` on KV v2 leaves old versions intact | Soft delete/versioning semantics | Distinguish delete, undelete, and destroy by permissions |
+| `save` drops JSON fields outside the entity | Mapper rewrites full secret body | Govern schemas and avoid sharing paths across mismatched writers |
+| Unit tests pass, production returns `403` | Tests used root token or mocks that skip policy checks | Run integration tests with real workload tokens/policies |
 
-## 12. Thực hành: chứng minh giới hạn derived query
+## 12. Practice: Demonstrating Derived Query Limits
 
-Dùng Vault thử nghiệm cô lập và KV v2 mount `kv`. Không dùng production secrets hoặc root token trong ứng dụng kiểm thử. Quy trình:
+Use an isolated test Vault and KV v2 mount `kv`. Never use production secrets or root tokens in test applications. Steps:
 
-1. **Khởi tạo dữ liệu:** lưu 4 entity `IntegrationSecret` với ID `orders-dev-gateway`, `orders-prod-gateway`, `orders-prod-billing`, `inventory-prod-gateway`; dùng secret giả như `test-only-credential`.
-2. **Xác minh direct lookup:** gọi `repository.findById("orders-prod-gateway")`, kiểm tra object được trả với đúng ID.
-3. **Lọc ID:** gọi `findByIdStartsWith("orders-prod-")`, xác minh chỉ thu được các ID tương ứng, không suy ra field `ownerTeam`.
-4. **Kiểm thử field khác ID:** thử khai báo `findByOwnerTeam(...)` trong **test repository riêng** và ghi nhận cơ chế từ chối/không hỗ trợ của phiên bản thực tế. Không đưa method sai vào repository production vì có thể khiến application context không khởi động.
-5. **Kiểm thử sorting:** gọi `findTop5ByIdStartsWithOrderByEnvironmentAsc("orders-")`; so sánh thứ tự và quan sát lượng LIST/GET.
-6. **Policy chỉ read:** tạo token test chỉ có `read` đúng secret, không có `list`; kiểm tra direct lookup và derived query để tái hiện thiếu capability.
-7. **Policy có read/list:** cấp `list` trên đúng keyspace, xác minh query hoạt động; kiểm tra token không thể đọc path ngoài scope.
-8. **Đánh giá hiệu năng:** thêm nhiều dummy IDs rồi so sánh latency và số request; giới hạn dataset để không gây tải lớn.
-9. **Thử concurrency:** xóa hoặc cập nhật một secret trong khi đang list/GET; quan sát handling cho dữ liệu mất hoặc thay đổi giữa query.
-10. **Kiểm tra log:** xác nhận không có token, username/password hoặc toàn bộ entity trong exception, stdout hay trace.
+1. **Seed data:** save 4 `IntegrationSecret` entities with IDs `orders-dev-gateway`, `orders-prod-gateway`, `orders-prod-billing`, and `inventory-prod-gateway`; use dummy secrets such as `test-only-credential`.
+2. **Verify direct lookup:** call `repository.findById("orders-prod-gateway")` and assert the returned object has the matching ID.
+3. **Filter by ID:** call `findByIdStartsWith("orders-prod-")` and confirm only matching IDs return, independent of `ownerTeam`.
+4. **Test non-ID field:** test declaring `findByOwnerTeam(...)` in a **separate test repository** and observe how your version rejects/fails it. Do not add broken methods to production repositories, as they can prevent the application context from starting.
+5. **Test sorting:** call `findTop5ByIdStartsWithOrderByEnvironmentAsc("orders-")`; verify ordering and observe LIST/GET volume.
+6. **Read-only policy:** create a test token with `read` on specific secrets and no `list`; run direct lookup vs. derived query to reproduce the missing capability error.
+7. **Read+list policy:** grant `list` on the exact keyspace, verify the query works, and confirm the token cannot read outside its scope.
+8. **Evaluate performance:** seed additional dummy IDs and compare latency/request counts; bound the dataset to avoid excessive load.
+9. **Test concurrency:** delete or update a secret mid-list/GET; observe handling for missing or changing entries during a query.
+10. **Inspect logs:** confirm no tokens, usernames/passwords, or full entities appear in exceptions, stdout, or traces.
 
-### 12.1. Unit test cho logic nghiệp vụ theo ID
+### 12.1. Unit test for ID-based business logic
 
-Ví dụ mock repository để xác nhận service chỉ đọc một ID được phép:
+Example mocking the repository to verify the service reads only an authorized ID:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -585,44 +585,43 @@ class IntegrationLookupServiceTest {
 }
 ```
 
-Unit test này **không chứng minh Vault Repository có query engine**, chỉ kiểm tra service gọi đúng `findById`. Để thử query derivation và policy, phải có **integration test với Vault thật**.
+This unit test **does not prove Vault Repository has a query engine**; it only verifies the service calls `findById`. To verify query derivation and policies, you must run **integration tests against a real Vault**.
 
-### 12.2. Integration test quan trọng hơn cho giới hạn backend
+### 12.2. Why integration tests matter more for backend limits
 
-Trong môi trường test có thể dùng Testcontainers Vault hoặc Vault server cô lập:
+In a test environment using Testcontainers Vault or an isolated Vault server:
 
-- Bật KV v2 mount và tạo data path tương ứng với keyspace.
-- Chạy cấu hình `@EnableVaultRepositories`, Vault client và auth workload bằng dependency thật.
-- Xác nhận framework nhận diện đúng KV mount version; kiểm tra policy cần thiết cho `sys/internal/ui/mounts/...`.
-- Kiểm tra `findByIdStartsWith` có kết quả và thiếu `list` gây từ chối theo hành vi Vault.
-- Kiểm tra reject hoặc failure của method lọc `ownerTeam`, tránh suy từ test mock.
-- Kiểm tra sorting/paging và số API calls trên dataset đủ lớn để bộc lộ chi phí.
-- Kiểm tra không thể đọc hoặc liệt kê ID ngoài phạm vi role/policy; kiểm tra case multi-tenant.
+- Enable a KV v2 mount and create the data path matching the keyspace.
+- Run `@EnableVaultRepositories`, the Vault client, and workload auth with real dependencies.
+- Confirm the framework detects the KV mount version; verify required policies on `sys/internal/ui/mounts/...`.
+- Verify `findByIdStartsWith` returns expected results and missing `list` triggers Vault rejection.
+- Verify rejection/failure of an `ownerTeam` filter method rather than relying on mock assumptions.
+- Test sorting/paging and API call counts on a large enough dataset to expose costs.
+- Verify IDs outside the role/policy scope cannot be read or listed; test multi-tenant boundaries.
 
-Các lỗi permission trong repository được ánh xạ thành exception Java theo từng phiên bản; tránh khẳng định một exception subclass cố định khi chưa quan sát runtime thực tế.
+Permission failures in repositories map to Java exceptions that can vary by version; avoid asserting a rigid exception subclass without observing runtime behavior first.
 
-## 13. Checklist trước khi triển khai
+## 13. Pre-Deployment Checklist
 
-- Xác định mục tiêu: **lookup theo ID** hay **tìm kiếm theo thuộc tính nội dung**. Vault Repository chỉ hỗ trợ derived query predicate theo `@Id`.
-- Khai báo `@Secret` và `@Id String` rõ ràng, đặt mount/keyspace theo thiết kế phân quyền.
-- Ưu tiên `findById(id)` khi đã biết ID; không gọi `findAll()` để tự tìm một key.
-- Hiểu rằng `findByIdStartsWith`, `findByIdIn`, `findByIdRegex` có thể phải liệt kê danh sách IDs và áp dụng predicate ở client.
-- Không dùng `findByOwnerTeam`/`findByEnvironment` như một derived query Vault; chuyển sang metadata index hoặc backend tìm kiếm thích hợp.
-- Sorting theo field khác ID có thể hợp lệ, **nhưng không được đẩy xuống Vault**; paging/`TopN` không đảm bảo ít request hoặc ít memory.
-- Cấp đúng `read` và `list` trên KV v1/v2 path, đồng thời kiểm tra quyền mount detection khi repository khởi tạo.
-- Coi quyền `list` là quyền **nhìn thấy tên secret IDs**, không tự động cấp cho mọi workload.
-- Thiết kế prefix ID không làm lộ thông tin bí mật; kiểm tra input path và **không coi prefix filter là tenant authorization**.
-- Với KV v2, hiểu revision, `@Version`/CAS và delete/undelete/destroy; chúng không tạo secondary index.
-- Không lưu dữ liệu secret trong external index; nếu cần search, chỉ dùng metadata phù hợp và có cơ chế đối soát nhất quán.
-- Giám sát LIST/GET, latency, số IDs, memory, policy denial, token/session lifecycle và giới hạn concurrency.
-- Test với Vault thật và token quyền tối thiểu, không chỉ mock repository; không đưa secret ra log/REST.
+- Clarify the goal: **lookup by ID** vs. **search by payload attributes**. Vault Repository only supports derived query predicates on `@Id`.
+- Declare `@Secret` and `@Id String` explicitly, aligning mounts/keyspaces with your authorization design.
+- Prefer `findById(id)` when the ID is known; never call `findAll()` just to find one key.
+- Recognize that `findByIdStartsWith`, `findByIdIn`, and `findByIdRegex` may list IDs and apply predicates on the client.
+- Never use `findByOwnerTeam`/`findByEnvironment` as a Vault derived query; move those to a metadata index or dedicated search backend.
+- Sorting by non-ID fields may be syntactically valid, **yet is not pushed down to Vault**; paging/`TopN` does not guarantee low request or memory usage.
+- Grant exact `read` and `list` capabilities on KV v1/v2 paths, and verify mount-detection permissions at repository startup.
+- Treat `list` as permission to **see secret ID names**, never granting it automatically to every workload.
+- Keep ID prefixes free of secret data; validate path inputs and **never treat prefix filtering as tenant authorization**.
+- On KV v2, understand revisions, `@Version`/CAS, and delete/undelete/destroy; none of them create secondary indexes.
+- Never store secret values in external indexes; if search is required, store only safe metadata with a consistent reconciliation mechanism.
+- Monitor LIST/GET counts, latency, key counts, memory, policy denials, token/session lifecycles, and concurrency limits.
+- Test against a real Vault with least-privilege tokens rather than mocks alone; keep secrets out of logs and REST responses.
 
-**Ghi nhớ:** Vault Repository dùng mô hình Spring Data nhưng vẫn chịu giới hạn của HashiCorp Vault KV: **định danh quyết định key/path, còn dữ liệu JSON không có index tìm kiếm**. Derived queries chỉ áp dụng predicate lên `@Id`; sorting/paging được xử lý ở phía client và có thể tốn nhiều tài nguyên. Hãy dùng direct lookup theo ID cho secret, cấp quyền `list` một cách thận trọng và đặt truy vấn theo field nghiệp vụ ở một metadata store/search system phù hợp.
+**Remember:** Vault Repository uses the Spring Data model while remaining bound by HashiCorp Vault KV's architecture: **identifiers determine keys/paths, and JSON bodies have no search index**. Derived queries evaluate predicates only on `@Id`; sorting and paging run client-side and can be resource-intensive. Use direct ID lookups for secrets, grant `list` sparingly, and place business-field queries in a dedicated metadata store or search system.
 
-## Tài liệu tham khảo
+## References
 
-- Spring Vault — Vault Repositories, query derivation, paging/sorting và KV v2: https://docs.spring.io/spring-vault/reference/vault/vault-repositories.html
-- Spring Vault — API `VaultQuery` (predicate chỉ theo ID): https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/repository/query/VaultQuery.html
-- Spring Vault — Annotation `@Secret`: https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/repository/mapping/Secret.html
+- Spring Vault — Vault Repositories, query derivation, paging/sorting, and KV v2: https://docs.spring.io/spring-vault/reference/vault/vault-repositories.html
+- Spring Vault — `VaultQuery` API (ID-only predicates): https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/repository/query/VaultQuery.html
+- Spring Vault — `@Secret` annotation: https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/repository/mapping/Secret.html
 - Spring Vault — `@EnableVaultRepositories`: https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/repository/configuration/EnableVaultRepositories.html
-

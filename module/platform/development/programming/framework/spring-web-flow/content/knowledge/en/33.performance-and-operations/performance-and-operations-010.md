@@ -1,90 +1,90 @@
-# Triển khai phiên bản mới khi còn flow đang hoạt động
+# Deploying New Versions While Flows Are Active
 
-Người dùng đang ở bước xem lại đơn hàng của phiên bản A. Trong lúc họ đọc thông tin, đội vận hành triển khai phiên bản B, đổi tên state, thêm trường bắt buộc và thay DTO trong `flowScope`. Vài phút sau, người dùng bấm xác nhận trên trang cũ. Request đó sẽ chạy mã nào, đọc trạng thái nào và có còn hiểu event từ trang cũ không?
+A user is at the order review step on version A. While they are reading the details, the operations team deploys version B, renaming a state, adding a required field, and changing a DTO in `flowScope`. A few minutes later, the user clicks confirm on the old page. Which code will that request execute, which state will it read, and will it still understand the event from the old page?
 
-Đó là câu hỏi triển khai quan trọng của Spring Web Flow. Trong chương **Hiệu năng và vận hành** của module **SPRING_WEB_FLOW**, bài này trình bày cách duy trì hoặc kết thúc có kiểm soát những hành trình web nhiều bước qua state, event, transition và subflow khi thay phiên bản ứng dụng. Binding, validation, scope, phiên, tích hợp Spring MVC và phục hồi lỗi đều là một phần của hợp đồng triển khai.
+That is a critical deployment question for Spring Web Flow. In the **Performance and Operations** chapter of the **SPRING_WEB_FLOW** module, this lesson covers how to maintain or gracefully conclude multi-step web journeys across states, events, transitions, and subflows during application version changes. Binding, validation, scopes, sessions, Spring MVC integration, and error recovery are all part of the deployment contract.
 
-## 1. Phân biệt ba khoảng thời gian
+## 1. Distinguishing Three Timeframes
 
-| Khoảng thời gian | Ví dụ | Ý nghĩa khi triển khai |
+| Timeframe | Example | Deployment Implication |
 | --- | --- | --- |
-| Request đang xử lý | Request xác nhận đang gọi dịch vụ | Cần cho phép hoàn tất hoặc xử lý kết quả chưa xác định |
-| Flow đang hoạt động | Người dùng ở màn hình xem lại, chưa gửi request tiếp | Vẫn cần nơi tiếp nhận request trong tương lai |
-| Dữ liệu nghiệp vụ tồn tại dài hạn | Bản nháp hoặc đơn đã được lưu | Cần đọc được qua các lần triển khai theo hợp đồng dữ liệu |
+| In-flight request | Confirmation request currently calling a service | Must be allowed to finish or have indeterminate results handled |
+| Active flow | User sitting on the review screen, not yet sending the next request | Still needs an endpoint capable of accepting future requests |
+| Long-lived business data | Saved draft or order | Must remain readable across deployments per data contract |
 
-Một server không có request đang chạy vẫn có thể đang giữ hàng nghìn flow chờ người dùng. Ngược lại, một flow kết thúc không có nghĩa mọi tác vụ nghiệp vụ bên ngoài đã dừng.
+A server with zero in-flight requests may still be holding thousands of flows waiting on users. Conversely, an ended flow does not mean all external business jobs have stopped.
 
-Graceful shutdown thường cho request hiện tại một khoảng thời gian để hoàn tất và ngừng nhận request mới. Nó không tự giữ server sống đến khi tất cả người dùng hoàn thành các màn hình đang mở. Phạm vi xử lý request này được mô tả trong [Graceful Shutdown của Spring Boot](https://docs.spring.io/spring-boot/reference/web/graceful-shutdown.html).
+Graceful shutdown typically gives current requests a window to finish while refusing new requests. It does not keep the server alive until every user finishes all open screens. This request-handling scope is described in [Spring Boot Graceful Shutdown](https://docs.spring.io/spring-boot/reference/web/graceful-shutdown.html).
 
-Vì vậy cần tách hai thao tác:
+Therefore, separate two actions:
 
-- **Rút phiên bản cũ khỏi việc nhận flow mới**, trong khi vẫn phục vụ execution cũ.
-- **Dừng tiến trình cũ**, sau khi execution đã hoàn tất hoặc đã có đường phục hồi phù hợp.
+- **Drain the old version from receiving new flows**, while continuing to serve existing executions.
+- **Stop the old process**, after existing executions finish or an appropriate recovery path is active.
 
-Nếu dừng tiến trình ngay sau khi request hiện tại xong, người dùng có thể mất điểm tiếp tục dù shutdown diễn ra hoàn toàn đúng kỹ thuật.
+Stopping the process immediately after current requests drain can cause users to lose their continuation point even when shutdown succeeded cleanly at the HTTP layer.
 
-## 2. Flow execution phụ thuộc vào cả trạng thái và định nghĩa
+## 2. Flow Executions Depend on Both State and Definitions
 
-Một request tiếp tục flow cần nhiều hơn cookie đăng nhập:
+A request resuming a flow needs more than an authentication cookie:
 
-1. Phiên hoặc cơ chế xác định conversation còn hợp lệ.
-2. Execution key còn trỏ đến trạng thái có thể tìm được.
-3. Dữ liệu execution có thể được đọc hoặc giải tuần tự hóa.
-4. Flow definition và state tương ứng vẫn tồn tại.
-5. Event, action, model, view và subflow vẫn đáp ứng hợp đồng của màn hình cũ.
-6. Dữ liệu nghiệp vụ và dịch vụ phía sau còn chấp nhận thao tác đó.
+1. The session or conversation mechanism remains valid.
+2. The execution key still points to a locatable state.
+3. Execution data can be read or deserialized.
+4. The corresponding flow definition and state still exist.
+5. Events, actions, models, views, and subflows still satisfy the contract of the open page.
+6. Business data and backend services still accept the operation.
 
-Repository của Web Flow chịu trách nhiệm lưu, khôi phục và loại bỏ execution theo key; xem [API FlowExecutionRepository](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/FlowExecutionRepository.html).
+Web Flow's repository is responsible for saving, restoring, and removing executions by key; see the [FlowExecutionRepository API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/FlowExecutionRepository.html).
 
-### Snapshot không phải một bản sao đóng gói đầy đủ của ứng dụng
+### Snapshots Are Not a Self-Contained Application Bundle
 
-Trong implementation chuẩn có serialization, flow session giữ flow ID, state ID và scope; tham chiếu định nghĩa/state được khôi phục lại. Có thể đối chiếu tại [FlowSessionImpl](https://github.com/spring-projects/spring-webflow/blob/main/spring-webflow/src/main/java/org/springframework/webflow/engine/impl/FlowSessionImpl.java).
+In the standard serializing implementation, a flow session holds the flow ID, state ID, and scopes; references to definitions/states are reattached upon restoration. You can verify this in [FlowSessionImpl](https://github.com/spring-projects/spring-webflow/blob/main/spring-webflow/src/main/java/org/springframework/webflow/engine/impl/FlowSessionImpl.java).
 
-Khi khôi phục, factory gắn lại định nghĩa flow và tra state theo ID; với subflow, nó còn tra định nghĩa của các session con. Cơ chế này thể hiện trong [FlowExecutionImplFactory.restoreFlowExecution](https://github.com/spring-projects/spring-webflow/blob/main/spring-webflow/src/main/java/org/springframework/webflow/engine/impl/FlowExecutionImplFactory.java).
+During restoration, the factory rebinds the flow definition and looks up the state by ID; for subflows, it also resolves child session definitions. This mechanism is implemented in [FlowExecutionImplFactory.restoreFlowExecution](https://github.com/spring-projects/spring-webflow/blob/main/spring-webflow/src/main/java/org/springframework/webflow/engine/impl/FlowExecutionImplFactory.java).
 
-Hệ quả vận hành: giữ được byte snapshot chưa bảo đảm tiếp tục được flow. Nếu phiên bản mới bỏ state `review`, đổi input của subflow hoặc không còn class DTO cũ, execution vẫn có thể không khôi phục hoặc không xử lý đúng.
+Operational consequence: preserving snapshot bytes does not guarantee a flow can resume. If the new version removes the `review` state, alters subflow inputs, or removes the old DTO class, the execution may still fail to restore or process properly.
 
-Không dựa vào việc execution key có hình thức quen thuộc để kết luận nó tự gắn với một bản build. Việc chọn phiên bản ứng dụng/định nghĩa phục vụ execution cần được thiết kế và kiểm chứng.
+Never assume a familiar-looking execution key automatically pins itself to a specific build. Routing executions to the right application/definition version must be designed and tested.
 
-## 3. Phân loại thay đổi theo rủi ro đối với flow cũ
+## 3. Classifying Changes by Risk to Active Flows
 
-| Thay đổi | Rủi ro chính | Điều kiện cần kiểm chứng |
+| Change | Primary Risk | Condition to Verify |
 | --- | --- | --- |
-| Sửa chữ hoặc màu giao diện | Thường ít ảnh hưởng trạng thái | Trang đã mở vẫn gửi event và field hợp lệ |
-| Thêm trường DTO tùy chọn | Giá trị cũ có thể thiếu/null | Đọc dữ liệu cũ và áp dụng mặc định đúng ý nghĩa |
-| Thêm trường bắt buộc | Form cũ không gửi trường mới | Có bước bổ sung dữ liệu hoặc giữ hợp đồng cũ |
-| Đổi tên state hoặc flow ID | Không tìm được điểm khôi phục | Giữ định nghĩa cũ hoặc có chiến lược phục hồi riêng |
-| Đổi event `confirm` thành `submitOrder` | Trang cũ vẫn gửi event cũ | Tạm chấp nhận hợp đồng event cũ nếu semantics vẫn phù hợp |
-| Đổi kiểu hoặc package của DTO | Lỗi đọc trạng thái | Kiểm thử serializer và classpath qua hai bản |
-| Đổi output subflow | Flow cha không nhận đúng dữ liệu | Giữ hợp đồng cha/con theo phiên bản |
-| Thay dịch vụ/transaction | Tác dụng phụ khác kỳ vọng | Xác nhận idempotency và kết quả nghiệp vụ |
-| Migration database phá hợp đồng cũ | Instance cũ không đọc/ghi được | Mở rộng schema trước, thu hẹp sau khi hết mã cũ |
-| Nâng major framework hoặc serializer | Dữ liệu nội bộ có thể không tương thích | Không giả định framework bảo đảm tương thích execution xuyên major |
+| Text or UI styling tweaks | Usually low impact on state | Open pages still submit valid events and fields |
+| Adding an optional DTO field | Old data may lack/null the value | Read legacy data and apply semantically valid defaults |
+| Adding a required field | Old forms do not submit the new field | Provide a backfill step or keep the old contract |
+| Renaming a state or flow ID | Restoration point cannot be found | Keep the old definition or provide a dedicated recovery strategy |
+| Changing event `confirm` to `submitOrder` | Open pages still send the old event | Temporarily accept the old event contract if semantics still match |
+| Changing DTO type or package | State read failure | Test serializers and classpaths across both builds |
+| Changing subflow output | Parent flow receives unexpected data | Maintain parent/child contract per version |
+| Changing services/transactions | Side effects differ from expectations | Verify idempotency and business outcomes |
+| Breaking database schema migration | Old instances fail to read/write | Expand schema first, contract only after old code is gone |
+| Major framework or serializer upgrade | Internal data may be incompatible | Never assume framework execution compatibility across major versions |
 
-Cùng state ID và cùng tên DTO chưa đủ chứng minh tương thích. Một thay đổi validation có thể khiến người dùng đang ở bước xác nhận bị từ chối vì dữ liệu trước đó chưa được yêu cầu nhập.
+Keeping the same state ID and DTO name is not enough to prove compatibility. A validation rule change can reject a user sitting at confirmation because data wasn't required earlier.
 
-## 4. Chọn chiến lược trước khi bắt đầu rollout
+## 4. Choosing a Strategy Before Rollout Begins
 
-Có bốn lựa chọn phổ biến; có thể phối hợp chúng theo từng loại thay đổi.
+There are four common options; you can combine them based on change type.
 
-| Chiến lược | Khi phù hợp | Chi phí hoặc giới hạn |
+| Strategy | When Appropriate | Costs or Limitations |
 | --- | --- | --- |
-| Phiên bản mới tiếp tục được execution cũ | Thay đổi nhỏ, đã kiểm thử tương thích | Phải giữ hợp đồng đọc và xử lý dữ liệu cũ |
-| Giữ nhóm instance cũ cho flow cũ | Thay đổi lớn, cần tránh đọc chéo phiên bản | Cần định tuyến và giữ tài nguyên trong thời gian chuyển tiếp |
-| Giữ hai định nghĩa flow trong cùng ứng dụng | Mã và runtime có thể phục vụ đồng thời hai hợp đồng | Phải giữ cả action, DTO, subflow và view cần thiết |
-| Dừng có kiểm soát, mở lại từ bản nháp | Không thể tiếp tục execution cũ hoặc có thời hạn bảo trì | Cần lưu bền vững và thông báo rõ cho người dùng |
+| New version resumes old executions | Small changes, compatibility verified | Must preserve contract to read and process legacy data |
+| Keep old instance pool for old flows | Major changes, want to avoid cross-version reads | Requires routing and holding resources during transition |
+| Host two flow definitions in the same app | Codebase and runtime can serve both contracts concurrently | Must retain all needed actions, DTOs, subflows, and views |
+| Controlled stop, reopen from draft | Cannot resume old executions or maintenance window applies | Requires durable storage and clear user messaging |
 
-“Rolling deployment” mô tả cách thay instance, không tự chọn một trong các hợp đồng này. Nếu request tiếp theo có thể rơi vào bất kỳ phiên bản nào, cả hai phía phải đáp ứng tương thích cần thiết hoặc có cơ chế định tuyến ngăn đọc chéo.
+"Rolling deployment" describes how instances are replaced, not which compatibility contract you chose. If the next request can land on either version, both sides must meet the required compatibility or routing must prevent cross-version reads.
 
-## 5. Chiến lược tương thích: kiểm tra cả hai chiều khi cần rollback
+## 5. Compatibility Strategy: Test Both Directions When Rollback Is Needed
 
-Nếu phiên bản B tiếp tục execution do A tạo, phải kiểm tra ít nhất chiều **A ghi → B đọc và xử lý**. Khi A và B cùng đọc/ghi một kho phiên, hoặc khi rollback đưa người dùng từ B về A, cần xem cả chiều **B ghi → A đọc và xử lý**.
+If version B resumes executions created by A, test at least the **A writes → B reads and processes** direction. When A and B share a session store, or when a rollback sends users from B back to A, also verify **B writes → A reads and processes**.
 
-Hai chiều không tự tương đương. B có thể hiểu dữ liệu A nhưng ghi ra giá trị enum hoặc dạng dữ liệu mà A không nhận ra.
+The two directions are not symmetric. B may understand A's data while writing an enum value or data shape that A cannot recognize.
 
-### Tương thích serialization và tương thích nghiệp vụ khác nhau
+### Serialization Compatibility Differs from Business Compatibility
 
-Ví dụ DTO được lưu bằng Java serialization:
+Example DTO stored with Java serialization:
 
 ```java
 import java.io.Serial;
@@ -97,7 +97,7 @@ public final class CheckoutDraft implements Serializable {
     private String draftId;
     private int quantity;
 
-    // Trường tùy chọn thêm ở B; A chưa có trường này.
+    // Optional field added in B; absent in A.
     private String displayNote;
 
     public String getDraftId() {
@@ -114,17 +114,17 @@ public final class CheckoutDraft implements Serializable {
 }
 ```
 
-`serialVersionUID` tường minh giúp kiểm soát nhận dạng serialization, nhưng không sửa được mọi thay đổi không tương thích. Đổi kiểu trường, bỏ class cần thiết hoặc thay giao thức serialization vẫn có thể gây lỗi. Tham khảo [Java SE Serializable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/Serializable.html).
+An explicit `serialVersionUID` helps control serialization identity, yet cannot fix every incompatible change. Changing field types, removing needed classes, or changing serialization protocols can still break reads. See [Java SE Serializable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/Serializable.html).
 
-Khi đọc dữ liệu cũ, trường mới có thể mang giá trị mặc định của cơ chế serialization. Không trông đợi field initializer hoặc constructor của chính lớp `Serializable` luôn chạy như khi tạo đối tượng mới. Getter trên chỉ minh họa chuẩn hóa một ghi chú hiển thị tùy chọn; không nên áp dụng mặc định im lặng cho dữ liệu có ý nghĩa thanh toán hoặc pháp lý.
+When reading legacy data, new fields receive serialization defaults. Do not expect field initializers or constructors of a `Serializable` class to run as they do for new allocations. The getter above merely illustrates normalizing an optional display note; never apply silent defaults to payment or legally binding fields.
 
-Nếu dùng Spring Session Redis, serializer là một phần của hợp đồng phiên. Tài liệu nêu Java serialization là mặc định và cho phép tùy biến serializer; việc đổi serializer không tự chuyển dữ liệu đã lưu sang định dạng mới. Xem [Redis Configurations của Spring Session](https://docs.spring.io/spring-session/reference/configuration/redis.html).
+If using Spring Session Redis, the serializer is part of the session contract. The documentation notes Java serialization as default while allowing custom serializers; changing serializers does not migrate already stored sessions to the new format. See [Spring Session Redis Configurations](https://docs.spring.io/spring-session/reference/configuration/redis.html).
 
-Đổi sang JSON cũng không tự giải quyết mọi vấn đề: còn tên class/type metadata, cấu trúc object, custom serializer, dữ liệu framework và quy tắc bỏ qua trường lạ. Cần kiểm tra chính đồ thị trạng thái mà hệ thống lưu.
+Switching to JSON does not automatically solve everything either: class names/type metadata, object structures, custom serializers, framework internals, and unknown-property policies still apply. Test the actual state graph stored by your system.
 
-## 6. Giữ flow cũ bằng định danh phiên bản riêng
+## 6. Retaining Old Flows Under Versioned Identifiers
 
-Một lựa chọn là đăng ký các định nghĩa có ID riêng trong cấu hình hiện có:
+One option is registering versioned definitions under distinct IDs in existing configuration:
 
 ```xml
 <webflow:flow-registry id="flowRegistry"
@@ -138,90 +138,90 @@ Một lựa chọn là đăng ký các định nghĩa có ID riêng trong cấu 
 </webflow:flow-registry>
 ```
 
-Đây là đoạn cấu hình ghép vào application context đã khai báo namespace `webflow` và builder services phù hợp. Spring Web Flow cho phép đăng ký custom flow ID; xem phần cấu hình flow registry trong [Spring Web Flow Reference Guide](https://docs.spring.io/spring-webflow/docs/current/reference/index.html).
+This configuration snippet fits inside an application context declaring the `webflow` namespace and appropriate builder services. Spring Web Flow permits registering custom flow IDs; see flow registry configuration in the [Spring Web Flow Reference Guide](https://docs.spring.io/spring-webflow/docs/current/reference/index.html).
 
-Quy ước vận hành có thể là:
-
-```text
-Bắt đầu hành trình mới         → checkout-v2
-Tiếp tục execution checkout-v1 → giữ định nghĩa và hợp đồng v1
-Mở lại bản nháp đã lưu         → khởi tạo execution mới theo chính sách hiện tại
-```
-
-`FlowDefinitionRegistry` là nơi chứa và tra định nghĩa, không phải cơ chế tự động migration execution; xem [API FlowDefinitionRegistry](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/definition/registry/FlowDefinitionRegistry.html).
-
-### Những phần phải giữ cùng định nghĩa cũ
-
-- State ID và event mà các trang cũ có thể gửi.
-- Model/binding/validation cần cho dữ liệu cũ.
-- Action bean, chữ ký phương thức và semantics của chúng.
-- View và tài nguyên giao diện cần để render lại hoặc hiển thị lỗi.
-- Subflow ID, input và output theo hợp đồng cũ.
-- Class DTO mà snapshot cũ cần để đọc được dữ liệu.
-
-Chỉ giữ hai XML nhưng cả hai cùng trỏ đến một action đã bị đổi hợp đồng vẫn chưa đủ. Nếu subflow v1 dùng một ID chung bị thay bằng nội dung v2, flow cha cũ vẫn có thể hỏng; cần giữ hoặc version hóa cả ranh giới đó.
-
-ID riêng cũng không chứng minh dữ liệu nội bộ Web Flow qua một lần nâng major framework đọc được. Khi runtime không thể đọc trạng thái cũ, cần giữ runtime cũ hoặc dùng bản nháp bền vững làm điểm chuyển tiếp.
-
-## 7. Rút phiên bản cũ khỏi flow mới nhưng vẫn cho flow cũ tiếp tục
-
-Giả sử có hai nhóm instance A và B. Một quy trình chuyển tiếp có thể là:
-
-1. B được triển khai và kiểm tra sẵn sàng với cấu hình, database và dịch vụ tương ứng.
-2. Hành trình mới được dẫn sang B.
-3. A ngừng nhận flow cấp cao nhất mới, nhưng tiếp tục nhận request của execution đã thuộc A.
-4. Theo dõi số execution còn lại, lỗi tiếp tục flow và thời gian tồn tại.
-5. Đến điều kiện kết thúc đã định, xử lý những execution còn lại qua chính sách bản nháp/phục hồi.
-6. Sau đó mới dừng A và hoàn tất thu hẹp tài nguyên.
-
-Cổng nhận flow mới và định tuyến execution cũ là logic ứng dụng/hạ tầng cần xây dựng; đây không phải một thuộc tính Web Flow tự động thực hiện toàn bộ quy trình.
-
-### Định tuyến phải xảy ra trước khi đọc trạng thái không tương thích
-
-Nếu A và B dùng chung session store nhưng không đọc được dữ liệu của nhau, một cookie định tuyến chỉ được đọc sau khi session đã deserialize là quá muộn. Điểm chọn nhóm phiên bản cần ở ranh giới thích hợp trước bước có nguy cơ đọc nhầm.
-
-Có thể thiết kế nhóm phiên và định tuyến riêng, dùng namespace kho lưu riêng hoặc giữ tương thích serializer. Khi tách phiên, phải xử lý cả đăng nhập, đường dẫn cookie và trải nghiệm chuyển sang flow mới; không mặc định sao chép session giữa hai runtime là an toàn.
-
-Metadata định tuyến không thay thế xác thực hoặc phân quyền. Không để tham số người dùng tự chọn một draft hoặc execution không thuộc quyền của họ.
-
-### Sticky session chỉ giải quyết một phần
-
-Sticky session có thể giúp request quay lại cùng nhóm/instance theo cấu hình, nhưng:
-
-- Node bị dừng hoặc mất vẫn có thể làm mất state chỉ nằm trong bộ nhớ node.
-- Cơ chế failover có thể đưa request đến một bản ứng dụng không tương thích.
-- Session lưu ngoài chỉ giúp chia sẻ/lưu state; không tự cung cấp class và flow definition cũ.
-- Hai tab thuộc cùng phiên có thể mở flow ở hai thời điểm, nên quy tắc định tuyến phải xử lý được tình huống thực tế đó.
-
-Nếu affinity áp dụng toàn phiên, cần quyết định rõ người dùng còn phiên A sẽ mở flow mới ở A, chuyển toàn phiên theo cơ chế đã kiểm chứng hay dùng phạm vi phiên khác. Không hứa “flow mới luôn vào B” khi hạ tầng chỉ có thể ghim cả phiên vào A mà không có cách điều phối thêm.
-
-### Không chặn nhầm subflow
-
-Một execution cũ có thể cần khởi động subflow sau thời điểm ngừng nhận hành trình mới. Nếu admission control chặn mọi lần tạo flow session, hành trình cũ sẽ bị đứt giữa chừng. Chính sách cần phân biệt flow cấp cao nhất mới với session con thuộc execution đang được phép tiếp tục.
-
-## 8. Đặt hạn kết thúc cho giai đoạn chuyển tiếp
-
-Flow có thể tồn tại lâu vì người dùng bỏ tab hoặc liên tục gửi request giữ phiên sống. Không nên chờ vô hạn chỉ vì vẫn còn một execution không phát sinh thao tác nghiệp vụ.
-
-Đặt chính sách dựa trên nhu cầu thật, chẳng hạn:
+An operational convention might look like:
 
 ```text
-Mốc chuyển traffic mới: T0
-Hạn tiếp tục phiên bản cũ: T0 + 45 phút
-Sau hạn: mở trang hướng dẫn, tải bản nháp đã lưu và bắt đầu execution mới
+Start new journey             → checkout-v2
+Resume checkout-v1 execution  → preserve v1 definition and contract
+Reopen saved draft            → launch new execution per current policy
 ```
 
-Khoảng 45 phút là ví dụ để minh họa quyết định vận hành, không phải mặc định của Web Flow. Cần chọn theo thời lượng hành trình, yêu cầu nghiệp vụ và khả năng lưu bản nháp.
+`FlowDefinitionRegistry` holds and looks up definitions—it is not an automatic execution migration engine; see the [FlowDefinitionRegistry API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/definition/registry/FlowDefinitionRegistry.html).
 
-Phân biệt idle timeout, tuổi tuyệt đối của execution và hạn phục vụ một bản triển khai. Nếu timeout được gia hạn theo request, việc polling có thể khiến phiên không hết hạn theo thời gian người vận hành kỳ vọng. Hạn tuyệt đối, nếu cần, phải được ứng dụng hoặc hạ tầng thực thi rõ ràng.
+### Pieces That Must Stay Alongside the Old Definition
 
-Không giảm session timeout đột ngột để ép “hết flow cũ” mà chưa kiểm tra ảnh hưởng đến xác thực, bản nháp và request đang xử lý.
+- State IDs and events that open pages can still submit.
+- Models, bindings, and validations needed for legacy data.
+- Action beans, method signatures, and their semantics.
+- Views and UI assets needed to re-render or show errors.
+- Subflow IDs, inputs, and outputs per the legacy contract.
+- DTO classes required by old snapshots to read stored data.
 
-## 9. Chuẩn bị bản nháp bền vững làm đường phục hồi
+Keeping two XML files that both point to an action whose contract changed is not enough. If subflow v1 shares an ID overwritten with v2 logic, the old parent flow can still break; retain or version that boundary too.
 
-Một flow execution chứa trạng thái giao diện và điểm điều phối; bản nháp bền vững nên chứa dữ liệu nghiệp vụ đủ để mở lại hành trình theo hợp đồng mới.
+Separate IDs also do not prove internal Web Flow data survives a major framework upgrade. When the new runtime cannot read legacy state, keep the old runtime running or use durable drafts as the transition boundary.
 
-Ví dụ dữ liệu bản nháp:
+## 7. Draining Old Versions from New Flows While Serving Active Ones
+
+Suppose there are two instance pools A and B. A transition procedure might follow:
+
+1. Deploy B and verify readiness against matching config, database, and services.
+2. Route new journeys to B.
+3. Stop A from accepting new top-level flows, while continuing to serve requests for executions owned by A.
+4. Monitor remaining active executions, resume error rates, and execution ages.
+5. At the defined cutoff condition, handle remaining executions via draft/recovery policies.
+6. Only then stop A and reclaim resources.
+
+Admission gating for new flows and routing of legacy executions require application/infrastructure logic; Web Flow does not provide a single built-in flag automating the entire workflow.
+
+### Routing Must Happen Before Reading Incompatible State
+
+If A and B share a session store yet cannot deserialize each other's data, reading a routing cookie after session deserialization is already too late. Version-pool selection must happen at an upstream boundary before risking an incompatible read.
+
+You can design separate session pools and routing, use isolated store namespaces, or maintain serializer compatibility. When splitting sessions, handle authentication, cookie paths, and transitions into new flows; never assume copying sessions across two runtimes is safe.
+
+Routing metadata never replaces authentication or authorization. Never let user-supplied parameters pick a draft or execution they do not own.
+
+### Sticky Sessions Solve Only Part of the Problem
+
+Sticky sessions can help route requests back to the same pool/instance per configuration, yet:
+
+- A stopped or crashed node still loses state stored solely in node memory.
+- Failover can send a request to an incompatible application build.
+- External session storage only shares/persists state; it does not supply old classes and flow definitions.
+- Two tabs in the same session may launch flows at different times, so routing rules must handle that real-world scenario.
+
+If affinity is session-wide, decide clearly whether a user with an active session on A opens new flows on A, migrates their entire session via a tested mechanism, or uses a narrower routing scope. Never promise "new flows always go to B" when infrastructure pins the whole session to A with no finer-grained coordination.
+
+### Do Not Accidentally Block Subflows
+
+An old execution may need to start a subflow after the cutoff for new journeys. If admission control blocks every flow session creation, in-flight journeys break mid-way. Policies must distinguish new top-level flows from child sessions belonging to permitted active executions.
+
+## 8. Setting a Cutoff Deadline for the Transition Window
+
+Flows can linger because users abandon tabs or scripts keep sessions alive. Do not wait indefinitely for a single idle execution generating no real business progress.
+
+Set policies grounded in real needs, for example:
+
+```text
+New traffic cutover: T0
+Legacy version resume deadline: T0 + 45 minutes
+After deadline: show guidance page, load saved draft, and start new execution
+```
+
+45 minutes is an example illustrating an operational decision, not a Web Flow default. Choose based on journey duration, business needs, and draft persistence capability.
+
+Distinguish idle timeouts, absolute execution age, and deployment service deadlines. If timeouts refresh on every request, polling can keep a session alive past the operator's intended deadline. Absolute deadlines, when needed, must be explicitly enforced by the application or infrastructure.
+
+Never slash session timeouts abruptly just to force "old flows out" without checking impacts on authentication, drafts, and in-flight requests.
+
+## 9. Preparing Durable Drafts as the Recovery Path
+
+A flow execution holds UI state and orchestration pointers; a durable draft should hold enough business data to reopen the journey under the new contract.
+
+Example draft payload:
 
 ```json
 {
@@ -235,119 +235,119 @@ Ví dụ dữ liệu bản nháp:
 }
 ```
 
-Các trường là quy ước của ứng dụng, không phải định dạng snapshot của Spring Web Flow. Khi lưu thật, cần kiểm soát phiên bản dữ liệu, cập nhật đồng thời và quyền sở hữu.
+These fields are application conventions, not Spring Web Flow's snapshot format. In real persistence, enforce data versioning, concurrency control, and ownership checks.
 
-Đường phục hồi nên thực hiện:
+The recovery path should:
 
-1. Xác thực lại nếu cần, rồi kiểm tra quyền truy cập bản nháp.
-2. Đọc và chuyển dữ liệu bản nháp bằng quy tắc schema của ứng dụng.
-3. Kiểm tra lại giá, tồn kho và validation theo điều kiện hiện tại.
-4. Đối chiếu kết quả yêu cầu đã gửi nếu có khả năng tác dụng phụ đã xảy ra.
-5. Khởi tạo execution mới ở bước hợp lệ, yêu cầu người dùng xem lại thông tin cần thiết.
+1. Re-authenticate if required, then verify draft ownership.
+2. Read and transform draft data using application schema rules.
+3. Re-validate prices, inventory, and validation rules under current conditions.
+4. Reconcile prior submission outcomes if side effects might already have occurred.
+5. Launch a new execution at a valid step, prompting the user to review required details.
 
-Không chép execution key cũ sang URL mới rồi coi đó là migration. Không sửa trực tiếp state ID trong snapshot để “nhảy qua” bước mới; cách đó có thể bỏ qua dữ liệu bắt buộc, on-entry hoặc điều kiện nghiệp vụ.
+Never copy an old execution key onto a new URL and treat that as migration. Never mutate state IDs directly inside snapshots to "skip ahead" to a new step; doing so can bypass required data, `on-entry` actions, or business invariants.
 
-Nếu request trước triển khai đã có thể tạo đơn, cần kiểm tra trạng thái bằng mã yêu cầu và dùng cơ chế idempotency ở dịch vụ. Khôi phục màn hình hoặc rollback bản build không đảo ngược được đơn, thanh toán hay email đã gửi.
+If a pre-deployment request might already have created an order, check status by request key and enforce service-level idempotency. Restoring a screen or rolling back a build cannot undo an already created order, payment, or sent email.
 
-### Thông báo cần phản ánh đúng dữ liệu có thể khôi phục
+### Messages Must Accurately Reflect Recoverable Data
 
-Một thông báo phù hợp có thể là:
+An appropriate notice might be:
 
-> Hệ thống vừa được cập nhật. Hãy mở lại bản nháp và kiểm tra thông tin trước khi tiếp tục.
+> The system was recently updated. Please reopen your draft and review your information before continuing.
 
-Chỉ nói “dữ liệu đã được lưu” nếu có bằng chứng lưu thành công. Nếu dữ liệu chỉ tồn tại trong session không còn đọc được, cần thông báo đúng giới hạn thay vì hứa tiếp tục từ bước cũ.
+Only say "your data has been saved" if you have confirmation of durable persistence. If data lived solely in an unreadable session, state that limitation honestly instead of promising continuation from the old step.
 
-Trang xử lý trường hợp execution không đọc được thường phải nằm ngoài chính flow đó, tại ranh giới tích hợp MVC/Web Flow. Flow chưa khôi phục được không thể tự chạy transition phục hồi bên trong nó. Cần kiểm tra hành vi của handler/adapter thực tế; xem [FlowHandlerAdapter](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/mvc/servlet/FlowHandlerAdapter.html).
+The handler page for unreadable executions usually belongs outside the flow itself, at the MVC/Web Flow integration boundary. An unrecoverable flow cannot execute transitions inside itself. Verify actual handler/adapter behavior; see [FlowHandlerAdapter](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/mvc/servlet/FlowHandlerAdapter.html).
 
-## 10. Database và rollback phải được thiết kế cùng nhau
+## 10. Database Changes and Rollbacks Must Be Designed Together
 
-Khi A và B cùng hoạt động, schema dùng chung cần cho phép cả hai đọc/ghi trong thời gian chuyển tiếp.
+While A and B run side by side, shared schemas must allow both to read and write during the transition window.
 
-Một chuỗi mở rộng rồi thu hẹp có thể là:
+An expand-and-contract sequence might look like:
 
 ```text
-Thêm cấu trúc dữ liệu tương thích
+Add compatible schema structures
         ↓
-Triển khai mã hiểu cả dữ liệu cũ và mới
+Deploy code understanding both old and new data
         ↓
-Chuyển dần hành trình mới, giữ hợp đồng cho hành trình cũ
+Gradually migrate new journeys while honoring legacy contracts
         ↓
-Xác nhận không còn mã/flow cần cấu trúc cũ
+Confirm no code/flows still depend on old structures
         ↓
-Thu hẹp schema trong một đợt triển khai sau
+Contract schema in a subsequent deployment
 ```
 
-Ví dụ, thêm cột tùy chọn rồi backfill có thể phù hợp hơn việc đổi tên và xóa cột đang được A sử dụng ngay trong cùng đợt. Quy tắc cụ thể phụ thuộc schema, transaction và yêu cầu nghiệp vụ.
+For example, adding an optional column and backfilling is safer than renaming or dropping a column actively used by A in the same rollout. Specific rules depend on schemas, transactions, and business needs.
 
-Rollback cần trả lời riêng:
+Rollbacks require dedicated answers:
 
-- A có đọc được trạng thái phiên mà B vừa ghi không?
-- A có còn hiểu schema và dữ liệu mà B đã tạo không?
-- Có thể tiếp tục để execution B ở B trong khi dừng nhận flow B mới không?
-- Nếu không thể, người dùng B sẽ đi qua đường phục hồi nào?
+- Can A read session state just written by B?
+- Does A still understand schemas and records created by B?
+- Can B's active executions keep running on B while stopping new B flows?
+- If not, which recovery path will B's users take?
 
-Đưa traffic về A không đủ nếu A đã không đọc được cookie/session hoặc dữ liệu mới. Một lựa chọn có thể là dừng khởi tạo mới ở B nhưng giữ B phục vụ execution đã tồn tại, thay vì tắt B ngay. Lựa chọn này chỉ phù hợp khi lỗi của B vẫn cho phép tiếp tục các hành trình đó an toàn theo hợp đồng sản phẩm.
+Shifting traffic back to A is insufficient if A cannot read new cookies/sessions or records. One option is halting new launches on B while keeping B up for existing executions instead of killing B immediately—valid only when B's defect still permits safe completion under product policy.
 
-## 11. Kiểm thử bản A và bản B như một chuỗi thực thi
+## 11. Testing Version A and Version B as an Execution Chain
 
-Unit test action hoặc test dùng `setCurrentState()` trong B không chứng minh B đọc được execution do A tạo. Cần giữ trạng thái thật qua hai artifact và thực hiện request tiếp theo bằng cơ chế session/repository giống môi trường triển khai.
+Unit-testing actions or calling `setCurrentState()` in B does not prove B can read executions created by A. Persist real state across two artifacts and send subsequent requests through the deployment-like session/repository stack.
 
-| Kịch bản | Thao tác kiểm thử | Điều cần chứng minh |
+| Scenario | Test Action | What Must Be Proven |
 | --- | --- | --- |
-| Trang A còn mở, B nhận request | Dừng tại view ở A, gửi event sau khi chuyển sang B | Event/field cũ được xử lý hoặc phục hồi đúng |
-| Snapshot A được B đọc | Lưu execution bằng A, khôi phục bằng B | Serializer, class, flow ID và state đều hợp lệ |
-| Đang ở subflow A | Tạo session con, chuyển bản rồi hoàn tất | Flow cha nhận đúng output và tiếp tục đúng |
-| Có lỗi binding trước triển khai | Giữ trang có giá trị thô bị từ chối | Hành vi sau cập nhật không mất dữ liệu ngoài cam kết |
-| Back/refresh sau triển khai | Dùng URL/snapshot lịch sử | Không lỗi bất ngờ hoặc tạo tác dụng phụ trùng |
-| B ghi rồi quay về A | Tiếp tục và lưu trạng thái ở B trước rollback | Tương thích ngược hoặc định tuyến tách biệt có hiệu lực |
-| Node A mất đột ngột | Dừng node khi flow đang chờ | Failover hoặc đường bản nháp hoạt động đúng cam kết |
-| Request xác nhận bị ngắt | Cắt kết nối khi kết quả có thể chưa rõ | Đối chiếu kết quả trước khi thử lại |
-| Hết hạn phục vụ A | Qua mốc kết thúc đã đặt | Thông báo, tải bản nháp và flow mới hoạt động |
+| Page A open, B receives request | Pause at a view on A, send event after switching to B | Legacy event/fields are handled or recovered cleanly |
+| Snapshot A read by B | Save execution on A, restore on B | Serializers, classes, flow IDs, and states are valid |
+| Inside subflow A | Create child session, switch builds, then complete | Parent flow receives expected outputs and resumes properly |
+| Binding error pre-deploy | Keep page with rejected raw input | Post-update behavior loses no promised data |
+| Back/refresh post-deploy | Use historical URL/snapshot | No unexpected errors or duplicate side effects |
+| B writes then rolls back to A | Advance and save state on B before rollback | Backward compatibility or isolated routing holds |
+| Node A crashes unexpectedly | Stop node while flow waits | Failover or draft recovery works as promised |
+| Confirm request interrupted | Drop connection when outcome is ambiguous | Reconcile status before retrying |
+| Service window for A expires | Cross configured cutoff deadline | Notice, draft reload, and fresh flow work properly |
 
-Nếu dùng Java serialization, nên chạy A và B với classpath riêng để tránh vô tình dùng cùng một class trong test rồi kết luận tương thích. Đồng thời kiểm tra đúng serializer session và repository, không chỉ serialize riêng một DTO nhỏ.
+With Java serialization, run A and B on separate classpaths to avoid accidentally sharing classes in tests and falsely claiming compatibility. Also test the real session and repository serializers—not merely serializing a tiny standalone DTO.
 
-Các ca kiểm thử cũng cần cô lập dữ liệu và có cleanup phù hợp; giữ artifact A để kiểm tra tương thích không có nghĩa được dùng lại session của các ca không liên quan.
+Test cases also need data isolation and proper cleanup; keeping artifact A around for compatibility tests must not reuse sessions across unrelated test cases.
 
-## 12. Theo dõi giai đoạn chuyển tiếp bằng chỉ số có ý nghĩa
+## 12. Monitoring the Transition with Meaningful Metrics
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-- Execution cấp cao nhất còn hoạt động theo phiên bản flow/bản triển khai.
-- Tốc độ mở mới và tốc độ kết thúc theo phiên bản.
-- Phân bố thời gian tồn tại và tuổi execution cũ nhất.
-- Tỷ lệ lỗi tìm execution, giải tuần tự hóa, tra state và xử lý event.
-- Tỷ lệ người dùng phải mở lại bản nháp, hoàn tất hoặc bỏ hành trình.
-- Số lần gửi trùng bị chặn, kết quả submit chưa xác định và thời gian đối chiếu.
-- Dung lượng session/snapshot, độ trễ kho phiên và bộ nhớ của nhóm instance cũ.
+- Active top-level executions grouped by flow version/deployment build.
+- Launch rate and completion rate per version.
+- Execution lifetime distribution and age of oldest active execution.
+- Error rates for execution lookup, deserialization, state resolution, and event processing.
+- Rate of users reopening drafts, completing, or abandoning journeys.
+- Blocked duplicate submissions, ambiguous submit outcomes, and reconciliation times.
+- Session/snapshot sizes, session store latency, and memory usage on legacy instances.
 
-Có thể quan sát lifecycle bằng `FlowExecutionListener`, nhưng counter tăng lúc bắt đầu và giảm lúc end-state không tự là số execution chính xác: execution hết hạn, bị loại khỏi repository hoặc mất khi node chết có thể không đi qua đường kết thúc ứng dụng đang đếm. Cần đối soát với vòng đời kho lưu và chính sách hết hạn. Tham khảo [API FlowExecutionListener](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/FlowExecutionListener.html).
+You can observe lifecycles via `FlowExecutionListener`, yet incrementing on start and decrementing on end-state does not guarantee an accurate active count: expired, evicted, or crashed-node executions may skip application termination paths. Reconcile with store lifecycles and expiration policies. See the [FlowExecutionListener API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/FlowExecutionListener.html).
 
-Cũng phải phân biệt execution cấp cao nhất với session subflow để tránh đếm một hành trình nhiều lần. Không gắn raw session ID, execution key hoặc draft ID làm nhãn metric có số lượng giá trị không giới hạn; dùng log có correlation phù hợp khi cần điều tra một trường hợp.
+Also distinguish top-level executions from subflow sessions so one journey isn't counted multiple times. Never put raw session IDs, execution keys, or draft IDs into unbounded metric labels; use correlated logs when investigating individual cases.
 
-### Đừng điều chỉnh giới hạn repository như một cách thay thế migration
+### Do Not Tune Repository Limits as a Migration Substitute
 
-Web Flow cho phép giới hạn số execution theo session và số snapshot lịch sử. Khi vượt số execution cho phép, execution cũ có thể bị loại; snapshot ảnh hưởng khả năng dùng lịch sử trình duyệt. Các giới hạn này được mô tả trong [Tuning Flow Execution Persistence](https://docs.spring.io/spring-webflow/docs/current/reference/index.html).
+Web Flow allows capping executions per session and history snapshots. Exceeding the execution cap can evict older executions; snapshot caps affect browser history navigation. These limits are documented in [Tuning Flow Execution Persistence](https://docs.spring.io/spring-webflow/docs/current/reference/index.html).
 
-Giảm giới hạn giữa đợt rollout có thể làm tăng số người gặp URL cũ không còn dùng được. Tăng giới hạn vô hạn để giữ mọi flow cũng làm tăng chi phí lưu trữ/bộ nhớ. Chọn giới hạn theo khả năng vận hành và trải nghiệm đã kiểm thử, không dùng nó để che một hợp đồng phiên bản chưa được giải quyết.
+Lowering limits mid-rollout increases users hitting invalidated URLs. Raising limits to infinity to preserve every flow drives up storage/memory costs. Choose limits based on operational capacity and tested UX, never to mask an unresolved versioning contract.
 
-## 13. Ví dụ một kế hoạch triển khai cụ thể
+## 13. Example Concrete Deployment Plan
 
-Giả sử flow v2 thêm lựa chọn giao hàng bắt buộc, còn v1 đang có người dùng tại `review`. Đội dự án chọn giữ v1 trong thời gian chuyển tiếp và lưu bản nháp cho ca còn lại.
+Suppose flow v2 adds a mandatory delivery option while v1 still has users at `review`. The team decides to keep v1 during the transition window and save drafts for stragglers.
 
-| Giai đoạn | Hành động | Điều kiện chuyển tiếp |
+| Phase | Action | Gate Criteria |
 | --- | --- | --- |
-| Chuẩn bị | Thêm schema tương thích; giữ v1; kiểm thử v2 và đường bản nháp | Hai hợp đồng chạy được theo phạm vi đã chọn |
-| Khởi động B | Kiểm tra routing, phiên, serializer và dependency | Request thử đi đúng phiên bản |
-| Chuyển mở mới | Dẫn hành trình mới vào v2; không cho khởi tạo v1 mới ngoài chính sách | Không phát sinh v1 mới ngoài dự kiến |
-| Phục vụ phần còn lại | Cho v1 tiếp tục; theo dõi lỗi và tuổi execution | Có đủ dữ liệu quan sát để quyết định kết thúc |
-| Đến hạn | Đưa ca v1 còn lại qua trang mở lại bản nháp | Không tự gửi lại giao dịch chưa rõ kết quả |
-| Dừng A/loại v1 | Chờ request cần xử lý xong; gỡ routing/tài nguyên cũ có kiểm soát | Không còn đường được phép phụ thuộc v1 |
-| Thu hẹp | Xóa hợp đồng hoặc schema cũ ở đợt sau | Hết nhu cầu rollback/đọc dữ liệu cũ theo chính sách |
+| Preparation | Add compatible schema; keep v1; test v2 and draft path | Both contracts operate within defined scope |
+| Start B | Verify routing, sessions, serializers, and dependencies | Canary requests route to intended version |
+| Shift new launches | Route new journeys to v2; block unauthorized v1 launches | Zero unexpected new v1 launches |
+| Serve remaining | Let v1 finish; monitor errors and execution ages | Sufficient observability to decide cutoff |
+| Cutoff | Route remaining v1 runs through draft reopen page | Never auto-replay ambiguous transactions |
+| Stop A / retire v1 | Drain in-flight requests; cleanly remove legacy routes/assets | Zero permitted traffic still depends on v1 |
+| Contract | Remove legacy contracts/schemas in a later deploy | No remaining rollback/legacy-read need per policy |
 
-Các cột này là kế hoạch ứng dụng và vận hành, không phải một danh sách lệnh có thể áp dụng nguyên xi cho mọi hạ tầng.
+These columns represent an application and operations plan, not a rigid command checklist applicable verbatim to every infrastructure.
 
-## 14. Nguyên tắc ghi nhớ
+## 14. Guiding Principles
 
-Triển khai một ứng dụng Spring Web Flow thay đổi cả mã chạy và môi trường cần để tiếp tục một hành trình. Một lần triển khai đáng tin cần xác định rõ **execution cũ sẽ được ai phục vụ, dữ liệu nào còn đọc được, giới hạn chuyển tiếp là gì và người dùng sẽ phục hồi thế nào nếu không thể tiếp tục**.
+Deploying a Spring Web Flow application changes both executable code and the runtime context required to resume a journey. A reliable rollout clearly defines **who serves legacy executions, which data remains readable, what the transition deadline is, and how users recover if continuation fails**.
 
-Giữ một session store không thay thế tương thích phiên bản. Graceful shutdown không thay thế phục vụ flow đang chờ. Bản nháp bền vững không thay thế việc đối chiếu tác dụng phụ đã xảy ra. Khi từng ranh giới được thiết kế và kiểm thử rõ ràng, phiên bản mới mới có thể được đưa vào mà không biến những hành trình đang dở thành lỗi khó phục hồi.
+Keeping a shared session store does not replace version compatibility. Graceful shutdown does not replace serving paused flows. Durable drafts do not replace reconciling already executed side effects. Only when every boundary is explicitly designed and tested can new versions ship without turning in-flight journeys into unrecoverable errors.

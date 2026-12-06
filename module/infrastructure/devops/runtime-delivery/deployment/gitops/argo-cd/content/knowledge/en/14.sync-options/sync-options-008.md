@@ -1,34 +1,34 @@
-# Kiểm soát pruning bằng PruneLast và propagation policy
+# Controlling Pruning with `PruneLast` and Propagation Policies
 
-## 1. Hai câu hỏi khác nhau trong một lần xóa
+## 1. Two Different Questions During a Deletion
 
-Khi một resource không còn trong tập manifest đích, Argo CD có thể prune nó nếu operation cho phép. Nhưng vẫn còn hai quyết định riêng: khi nào gửi yêu cầu xóa và Kubernetes xử lý tài nguyên phụ thuộc ra sao.
+When a resource is no longer in the target manifest set, Argo CD can prune it if the operation permits. Yet two separate decisions remain: when to send the deletion request, and how Kubernetes handles dependent resources.
 
-`PruneLast` liên quan tới thứ tự trong sync operation. `PrunePropagationPolicy` liên quan tới cách request xóa được truyền xuống Kubernetes và cách garbage collection xử lý owner/dependent.
+`PruneLast` relates to ordering within a sync operation. `PrunePropagationPolicy` relates to how deletion requests are passed down to Kubernetes and how garbage collection handles owners and dependents.
 
-Ví dụ, một release tạo cấu hình mới rồi loại bỏ resource cũ. Có thể cần chờ resource mới đạt điều kiện health trước khi prune resource cũ. Khi resource cũ là một Job có Pod con, còn phải quyết định Pod có được dọn theo Job hay được để lại.
+For example, a release creates new configuration and then removes old resources. You may need to wait for new resources to reach healthy conditions before pruning old ones. When the old resource is a Job with child Pods, you must also decide whether Pods are cleaned up with the Job or left behind.
 
-Đổi một tùy chọn không trả lời thay câu hỏi của tùy chọn còn lại. PruneLast không tự giữ Pod sau khi Job bị xóa; orphan propagation không tự chờ rollout mới hoàn tất.
+Changing one option does not answer the question of the other. `PruneLast` does not automatically keep Pods after a Job is deleted; orphan propagation does not automatically wait for a new rollout to finish.
 
-## 2. Prune phải được cho phép trước
+## 2. Prune Must Be Permitted First
 
-Các tùy chọn trong bài không tự biến một operation không prune thành operation có quyền xóa mọi resource dư. Cần kiểm tra chính sách automated prune hoặc lựa chọn prune của manual sync, cùng các chính sách theo resource.
+The options in this lesson do not turn a non-pruning operation into one permitted to delete excess resources. You must check automated prune policy or manual sync prune selection, along with per-resource policies.
 
-| Lớp quyết định | Ví dụ |
+| Decision Layer | Example |
 |---|---|
-| Resource nào là ứng viên prune | Resource được Application quản lý nhưng không còn trong target |
-| Có cho phép prune không | Manual `--prune`, automated policy và tùy chọn áp dụng |
-| Có ngoại lệ giữ/chờ xác nhận không | `Prune=false`, `Prune=confirm` |
-| Prune được xếp khi nào | PruneLast, phase/wave và trạng thái task |
-| Xóa ảnh hưởng dependent thế nào | Foreground, background hoặc orphan |
+| Which resources are prune candidates | Resources managed by the Application but no longer in target |
+| Whether prune is permitted | Manual `--prune`, automated policy, and applied options |
+| Retention/confirmation exceptions | `Prune=false`, `Prune=confirm` |
+| When prune is scheduled | `PruneLast`, phase/wave, and task status |
+| How deletion affects dependents | Foreground, background, or orphan |
 
-Tập đích là đầu ra sau render, không chỉ danh sách file trong Git. Đổi tên resource, namespace, chart values hoặc overlay có thể làm resource cũ trở thành ứng viên prune.
+The target set is the post-render output, not just the file list in Git. Renaming a resource, changing namespaces, chart values, or overlays can make an old resource become a prune candidate.
 
-Trước khi thử thứ tự hoặc propagation, xác nhận đúng Application, destination, revision và tập resource bị xóa. Không dùng một Application có Namespace, CRD hoặc dữ liệu dùng chung làm bài kiểm tra xóa.
+Before testing ordering or propagation, confirm the exact Application, destination, revision, and set of resources being deleted. Do not use an Application containing a `Namespace`, `CRD`, or shared data as a deletion test.
 
-## 3. PruneLast đưa prune về một wave cuối
+## 3. `PruneLast` Moves Pruning to a Final Wave
 
-Cấu hình theo Application:
+Application-level configuration:
 
 ```yaml
 spec:
@@ -37,7 +37,7 @@ spec:
       - PruneLast=true
 ```
 
-Hoặc khai báo trên resource cần xử lý:
+Or declared on a specific resource to handle:
 
 ```yaml
 metadata:
@@ -45,43 +45,43 @@ metadata:
     argocd.argoproj.io/sync-options: PruneLast=true
 ```
 
-Theo tài liệu Argo CD, tùy chọn cho phép prune ở một wave cuối ngầm định sau khi các resource khác đã được triển khai, đạt điều kiện health và những wave trước hoàn thành thành công. Xem [Prune Last](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#prune-last).
+According to Argo CD documentation, the option allows pruning in an implicit final wave after other resources have been deployed, reached healthy status, and earlier waves have completed successfully. See [Prune Last](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#prune-last).
 
-Điều này hữu ích khi cần tránh loại resource cũ trước khi phần thay thế vượt qua các điều kiện đang được quan sát. Nếu phần triển khai trước còn chờ hoặc lỗi, operation có thể chưa đi tới wave prune.
+This is useful when avoiding removal of old resources before replacements pass observed readiness conditions. If earlier deployments are still waiting or fail, the operation may not reach the prune wave.
 
-Với annotation theo resource, triển khai annotation và xác nhận live object đã có nó trước khi loại manifest khỏi nguồn. Khi target không còn object, không thể giả định một annotation chỉ tồn tại trong file đã xóa sẽ được áp dụng lên live resource.
+With a per-resource annotation, deploy the annotation and confirm the live object has it before removing the manifest from source. Once the target no longer contains the object, you cannot assume an annotation that existed only in the deleted file will be applied to the live resource.
 
-PruneLast không phải chính sách lưu giữ. Khi các điều kiện đã đạt và prune được cho phép, resource vẫn có thể bị xóa.
+`PruneLast` is not a retention policy. Once conditions are met and pruning is permitted, the resource can still be deleted.
 
-## 4. “Last” cần được hiểu trong phase và phạm vi operation
+## 4. "Last" Must Be Understood Within Operation Phase and Scope
 
-Không hiểu PruneLast là “sau mọi tác vụ của mọi Application và mọi kiểm tra nghiệp vụ”. Trong triển khai v3.6.3, các task prune tương ứng được chuyển tới wave cuối của phase Sync; phase PostSync là một bước riêng. Xem [sync_context.go tại v3.6.3](https://github.com/argoproj/argo-cd/blob/v3.6.3/gitops-engine/pkg/sync/sync_context.go).
+Do not interpret `PruneLast` as "after every task of every Application and every business check." In the v3.6.3 implementation, eligible prune tasks are moved to the final wave of the `Sync` phase; the `PostSync` phase is a separate step. See [`sync_context.go` at v3.6.3](https://github.com/argoproj/argo-cd/blob/v3.6.3/gitops-engine/pkg/sync/sync_context.go).
 
-Vì vậy, không dùng một PostSync smoke test như bằng chứng rằng resource cũ chắc chắn được giữ cho tới khi smoke test đó thành công. Nếu cần một điều kiện trước khi xóa, thiết kế gate ở vị trí phù hợp với phase/wave và kiểm chứng hành vi thật.
+Therefore, do not use a `PostSync` smoke test as proof that old resources are guaranteed to be kept until that smoke test succeeds. If a prerequisite is needed before deletion, design a gate placed appropriately in phase/wave and verify real behavior.
 
-Tài liệu waves cũng mô tả thứ tự prune đảo chiều so với các wave tạo thông thường. Tuy nhiên, khi nhiều task được gom vào cùng wave cuối, không suy luận chúng sẽ được xóa lần lượt theo thứ tự dòng trong YAML. Một wave có thể chứa nhiều task được xử lý trong cùng giai đoạn. Xem [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
+Waves documentation also describes pruning order as reversed relative to standard creation waves. However, when multiple tasks are grouped into the same final wave, do not infer they will be deleted sequentially in YAML line order. One wave can contain multiple tasks processed in the same stage. See [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
 
-PruneLast chỉ điều phối trong operation đang xét. Nó không tạo một giao dịch hoặc một hàng đợi triển khai toàn cục giữa các Application riêng.
+`PruneLast` coordinates only within the current operation. It does not create a transaction or a global deployment queue across separate Applications.
 
-## 5. Health là điều kiện được cấu hình, không là mọi bằng chứng nghiệp vụ
+## 5. Health Is a Configured Condition, Not Complete Business Proof
 
-Nếu resource mới là Job thường trong phase Sync, Job Complete có thể là điều kiện để tiếp tục. Nếu là Deployment, điều kiện health liên quan tới trạng thái rollout được Argo CD đánh giá. Với custom resource, health có thể phụ thuộc kiểm tra tích hợp hoặc customization.
+If the new resource is a regular Job in the `Sync` phase, `Job Complete` may be the condition to proceed. If it is a Deployment, the health condition relates to rollout status evaluated by Argo CD. For custom resources, health may depend on built-in checks or customizations.
 
-Điều kiện đó cần phù hợp với mục đích giữ resource cũ. Ví dụ, một Deployment khỏe chưa chứng minh traffic đã được chuyển đúng hoặc người dùng không còn truy cập endpoint cũ. Một Service tồn tại chưa chứng minh backend phục vụ đúng dữ liệu.
+That condition must match the reason for keeping the old resource. For instance, a healthy Deployment does not prove traffic has shifted properly or users are no longer hitting the old endpoint. A Service existing does not prove its backend serves correct data.
 
-| Muốn bảo đảm | Bằng chứng cần thiết ngoài tên tùy chọn |
+| Guarantee Desired | Evidence Needed Beyond the Option Name |
 |---|---|
-| Workload mới đã rollout | Trạng thái controller/health đúng phiên bản |
-| Traffic đã chuyển | Routing, kết nối và kiểm tra đường đi thật |
-| Cấu hình cũ không còn người dùng | Cách ứng dụng đọc cấu hình và trạng thái các consumer |
-| Dữ liệu đã di chuyển | Kết quả migration cùng kiểm tra tính toàn vẹn |
-| Có thể xóa tài nguyên ngoài cluster | Contract của operator/finalizer và hệ thống liên quan |
+| New workload rolled out | Controller/health status at the right version |
+| Traffic shifted | Routing, connectivity, and real path checks |
+| Old config has no remaining consumers | How applications read config and consumer states |
+| Data migrated | Migration results plus integrity checks |
+| Safe to delete out-of-cluster resources | Operator/finalizer contracts and associated systems |
 
-Không lấy PruneLast làm lý do bỏ quy trình chuyển dữ liệu hoặc drain traffic. Nó là công cụ điều phối cần nằm trong một thiết kế vòng đời hoàn chỉnh.
+Do not use `PruneLast` as a reason to skip data migration or traffic draining procedures. It is a coordination tool that must sit inside a complete lifecycle design.
 
-## 6. Propagation policy điều khiển quan hệ owner/dependent
+## 6. Propagation Policy Controls Owner/Dependent Relationships
 
-Cấu hình ví dụ:
+Example configuration:
 
 ```yaml
 spec:
@@ -91,79 +91,79 @@ spec:
       - PrunePropagationPolicy=foreground
 ```
 
-Argo CD hỗ trợ `foreground`, `background` và `orphan` cho propagation của prune. Tài liệu hiện hành mô tả foreground là mặc định của Argo CD prune. Không suy ra mặc định này từ một lệnh kubectl delete riêng hoặc từ mặc định API khác. Xem [Resources Prune Deletion Propagation Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#resources-prune-deletion-propagation-policy).
+Argo CD supports `foreground`, `background`, and `orphan` for prune propagation. Current documentation states `foreground` is the default for Argo CD prune. Do not infer this default from a standalone `kubectl delete` command or another API default. See [Resources Prune Deletion Propagation Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#resources-prune-deletion-propagation-policy).
 
-Kubernetes xác định dependent bằng ownerReferences, không chỉ vì hai object cùng namespace hoặc cùng label. Deployment/ReplicaSet/Pod và Job/Pod là các quan hệ thường gặp, nhưng cần đọc metadata thật.
+Kubernetes identifies dependents using `ownerReferences`, not merely because two objects share a namespace or labels. `Deployment`/`ReplicaSet`/`Pod` and `Job`/`Pod` are common relationships, yet you must still inspect real metadata.
 
-Một ConfigMap được Pod tham chiếu không mặc nhiên trở thành owner của Pod. Xóa ConfigMap không có cùng ý nghĩa với xóa một Job là owner của Pod. Kiểm tra quan hệ cụ thể trước khi chọn propagation.
+A ConfigMap referenced by a Pod does not automatically become the Pod's owner. Deleting a ConfigMap does not have the same meaning as deleting a Job that owns a Pod. Verify concrete relationships before selecting propagation.
 
-Argo CD tracking và Kubernetes ownerReferences cũng khác nhau. Tracking giúp gắn resource với Application; ownerReferences phục vụ quan hệ sở hữu của Kubernetes. Cùng xuất hiện trên một object không biến chúng thành một cơ chế.
+Argo CD tracking and Kubernetes `ownerReferences` are also distinct. Tracking associates a resource with an Application; `ownerReferences` serves Kubernetes ownership relationships. Appearing on the same object does not turn them into a single mechanism.
 
-## 7. So sánh foreground, background và orphan
+## 7. Comparing `foreground`, `background`, and `orphan`
 
-| Policy | Hành vi ở cấp owner/dependent | Điểm cần kiểm tra |
+| Policy | Owner/Dependent Level Behavior | What to Check |
 |---|---|---|
-| Foreground | Owner ở trạng thái đang xóa trong lúc xử lý dependent cần chờ theo cơ chế GC | Dependent nào có thể chặn owner, finalizer và quyền quan sát |
-| Background | Owner có thể biến mất trước, dependent được dọn ở nền | Dọn phụ thuộc có thực sự hoàn tất sau đó không? |
-| Orphan | Xóa owner nhưng giữ dependent theo cơ chế orphan | Ai sẽ quản lý và dọn những object còn lại? |
+| `Foreground` | Owner stays in deleting state while dependents requiring wait are cleaned up via GC | Which dependents can block owner, finalizers, and observability |
+| `Background` | Owner may disappear first while dependents are cleaned up in the background | Does dependent cleanup actually finish afterward? |
+| `Orphan` | Deletes owner while keeping dependents as orphans | Who will manage and clean up the remaining objects? |
 
-Foreground không có nghĩa mọi object liên quan về nghiệp vụ đều được tìm thấy và dọn. Các dependent chặn xóa còn phụ thuộc ownerReferences, blockOwnerDeletion và khả năng garbage collector quan sát chúng. Kubernetes mô tả các giới hạn này trong [Garbage Collection](https://kubernetes.io/docs/concepts/architecture/garbage-collection/).
+`Foreground` does not mean every business-related object is discovered and cleaned up. Blocking dependents rely on `ownerReferences`, `blockOwnerDeletion`, and the garbage collector's ability to observe them. Kubernetes documents these boundaries in [Garbage Collection](https://kubernetes.io/docs/concepts/architecture/garbage-collection/).
 
-Background không có nghĩa bỏ qua finalizer hoặc bảo đảm mọi dependent biến mất ngay khi owner không còn. Orphan cũng không tự chuyển quyền quản lý cho Application mới hay tạo controller thay thế.
+`Background` does not mean skipping finalizers or guaranteeing all dependents vanish immediately once the owner is gone. Nor does `Orphan` automatically transfer management to a new Application or create a replacement controller.
 
-Hai policy foreground/background có thể cho kết quả cuối giống nhau trong một lab nhỏ: owner và Pod đều đã mất khi bạn chạy lệnh get. Muốn phân biệt tiến trình, cần quan sát từ trước lúc xóa, thay vì chỉ chụp trạng thái cuối.
+`Foreground` and `background` can yield the same final state in a small lab: both owner and Pod are gone by the time you run `get`. To distinguish their progression, observe from before deletion rather than snapping only the final state.
 
-## 8. Finalizer và deletionTimestamp cần được giải thích riêng
+## 8. Finalizers and `deletionTimestamp` Must Be Explained Separately
 
-Một request xóa có thể được API chấp nhận nhưng object còn hiển thị với `metadata.deletionTimestamp`. Finalizer cho phép controller hoàn tất điều kiện dọn dẹp trước khi API loại object hoàn toàn.
+A deletion request can be accepted by the API while the object remains visible with `metadata.deletionTimestamp`. Finalizers allow controllers to complete cleanup conditions before the API removes the object entirely.
 
 ```sh
 kubectl --context lab-cluster -n pruning-lab get job example -o yaml
 ```
 
-Khi điều tra, đọc deletionTimestamp, finalizers và ownerReferences của owner/dependent. Không xóa finalizer chỉ vì operation đang chờ; phải biết controller nào chịu trách nhiệm và công việc nào còn chưa hoàn tất. Xem [Kubernetes Finalizers](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/).
+When investigating, inspect `deletionTimestamp`, `finalizers`, and `ownerReferences` on both owner and dependents. Do not strip finalizers simply because an operation is waiting; you must know which controller owns them and what work remains unfinished. See [Kubernetes Finalizers](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/).
 
-Tắt auto-prune hoặc đổi propagation sau khi delete đã được gửi không đủ để kết luận request cũ đã được hủy. Một object đã vào quá trình xóa không được khôi phục nguyên trạng chỉ bằng cách thêm lại YAML.
+Turning off auto-prune or changing propagation after a delete has been sent is not enough to conclude the prior request was canceled. An object already undergoing deletion is not restored intact merely by re-adding its YAML.
 
-Nếu phải tạo lại cùng tên, object mới có thể có UID khác và không khôi phục dữ liệu hay tác động bên ngoài đã bị dọn. Với storage/operator, đánh giá chính sách và dữ liệu theo hợp đồng thật của chúng.
+If recreated with the same name, the new object can have a different UID and will not restore cleaned-up data or external side effects. For storage/operators, evaluate policies and data against their actual contracts.
 
-## 9. Không nhầm với xóa Application hoặc retention
+## 9. Do Not Confuse with Application Deletion or Retention
 
-Prune trong bài diễn ra khi Application vẫn tồn tại và một số resource không còn trong target. Xóa Application có cascade/finalizer là luồng riêng; propagation của prune không tự cấu hình toàn bộ hành vi xóa Application.
+Prune in this lesson happens while the Application still exists and certain resources are no longer in the target. Application deletion has cascade/finalizers as a separate flow; prune propagation does not configure all Application deletion behavior.
 
-Tương tự, `PruneLast=true` không thay `Prune=false`, `Prune=confirm` hoặc các lựa chọn giữ resource khi xóa Application. Chúng giải quyết thời điểm, quyền thực hiện và vòng đời khác nhau.
+Similarly, `PruneLast=true` does not replace `Prune=false`, `Prune=confirm`, or resource-retention choices during Application deletion. They address timing, execution permission, and lifecycle separately.
 
-Orphan cũng không phải backup. Một Pod còn lại sau khi Job bị xóa có thể hết người quản lý; nếu đang chạy, nó vẫn có thể dùng tài nguyên hoặc tạo tác động. Nếu chỉ còn dữ liệu trong một object, vẫn cần nơi chịu trách nhiệm cho vòng đời của nó.
+`Orphan` is also not a backup. A Pod left behind after a Job is deleted may have no manager; if still running, it can still consume resources or cause side effects. If data remains inside an object, something must still be responsible for its lifecycle.
 
-Không dùng orphan như cách “an toàn hơn” mà không có kế hoạch cho dependent. Nếu mục tiêu là bàn giao, phải thiết kế bên nhận, ownership và kiểm chứng riêng.
+Do not choose `orphan` as a "safer" approach without a plan for the dependents. If the goal is handoff, design the receiver, ownership, and verification separately.
 
-## 10. Chuẩn bị một cấu hình có thể review
+## 10. Preparing a Reviewable Configuration
 
-Trước operation prune, ghi rõ:
+Before a prune operation, document:
 
-1. Application, project, server/context và destination.
-2. Revision cùng tập resource bị loại khỏi target.
-3. Policy cho phép prune và các ngoại lệ giữ/xác nhận.
-4. PruneLast áp dụng toàn Application hay một resource cụ thể.
-5. Propagation được chọn và ownerReferences thực tế.
-6. Điều kiện health/gate trước khi tới wave cuối.
-7. Cách xác nhận owner và dependent sau operation.
+1. Application, project, server/context, and destination.
+2. Revision and the exact set of resources removed from target.
+3. Policy permitting prune and any keep/confirm exceptions.
+4. Whether `PruneLast` applies Application-wide or to a specific resource.
+5. Chosen propagation and actual `ownerReferences`.
+6. Health/gate conditions required before reaching the final wave.
+7. How owner and dependents are verified after the operation.
 
-Xem manifest đã render, diff và live resource trước khi thao tác. Một lần đổi tên Job có thể tạo Job mới và prune Job cũ; đó khác với việc cập nhật một ConfigMap giữ nguyên tên.
+Inspect rendered manifests, diff, and live resources before acting. Renaming a Job can create a new Job and prune the old one; that differs from updating a ConfigMap in place with the same name.
 
-Nếu Application được quản lý bởi ApplicationSet hoặc một Application cha, sửa tùy chọn ở nguồn chính sách phù hợp rồi đọc lại cấu hình live. Không dựa vào một chỉnh sửa UI có thể bị ghi lại.
+If the Application is managed by an `ApplicationSet` or parent Application, update options in the proper policy source and re-read live config. Do not rely on a UI edit that may be overwritten.
 
-Bài thực hành dùng đồng bộ thủ công để tách rõ thời điểm và phạm vi. Không chạy hàng loạt theo selector trong lúc đang học propagation.
+The hands-on lab uses manual sync to isolate timing and scope clearly. Do not run bulk actions by selector while learning propagation.
 
-## 11. Lab phần A: chờ Job Complete rồi mới prune ConfigMap
+## 11. Lab Part A: Wait for Job `Complete` Before Pruning a ConfigMap
 
-### Điều kiện chuẩn bị
+### Prerequisites
 
-Application lab tên `pruning-lab` đã tồn tại, trỏ tới thư mục Git `labs/pruning-order`, destination namespace `pruning-lab` đã tạo. Application dùng đồng bộ thủ công, không có hook hoặc automation khác tạo/xóa các object của bài.
+A lab Application named `pruning-lab` already exists, pointing to Git directory `labs/pruning-order`, with destination namespace `pruning-lab` created. The Application uses manual sync, with no hooks or other automation creating/deleting the lesson's objects.
 
-Context `lab-argocd` và `lab-cluster` là tên minh họa cần thay bằng giá trị thật. Lab chỉ dùng ConfigMap và Job có Pod chứa lệnh đơn giản, không dùng dữ liệu quan trọng.
+Contexts `lab-argocd` and `lab-cluster` are illustrative names to replace with real values. The lab uses only ConfigMaps and a Job whose Pod runs a simple command, with no critical data.
 
-Cấu hình Application:
+Application configuration:
 
 ```yaml
 spec:
@@ -173,11 +173,11 @@ spec:
       - PrunePropagationPolicy=foreground
 ```
 
-Giữ automated sync tắt, không thêm Force/Replace. Cập nhật qua nơi quản lý Application rồi xác nhận cấu hình live.
+Keep automated sync disabled, and do not add `Force`/`Replace`. Update via the place managing the Application and verify live config.
 
-### Bước 1: tạo trạng thái nền với hai ConfigMap
+### Step 1: Create Baseline State with Two ConfigMaps
 
-Tạo `keep.yaml`:
+Create `keep.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -188,7 +188,7 @@ data:
   release: baseline
 ```
 
-Tạo `old.yaml`:
+Create `old.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -199,11 +199,11 @@ data:
   purpose: observe-prune-timing
 ```
 
-Commit/push A, kiểm tra manifest/destination rồi sync. Xác nhận cả hai ConfigMap tồn tại trong namespace lab.
+Commit/push A, verify manifest/destination, and sync. Confirm both ConfigMaps exist in the lab namespace.
 
-### Bước 2: thay target bằng một Job mới và bỏ ConfigMap cũ
+### Step 2: Replace Target with a New Job and Remove the Old ConfigMap
 
-Giữ `keep.yaml`, bỏ `old.yaml` khỏi Git và thêm `gate-job.yaml`:
+Keep `keep.yaml`, remove `old.yaml` from Git, and add `gate-job.yaml`:
 
 ```yaml
 apiVersion: batch/v1
@@ -247,11 +247,11 @@ spec:
               drop: ["ALL"]
 ```
 
-Đây là Job thường, không có annotation hook. Nó mô phỏng một điều kiện hoàn thành trong phase Sync; không kiểm tra ứng dụng thật. Image cần có `/bin/sh`; dùng mirror/digest đã chuẩn bị nếu môi trường yêu cầu.
+This is a regular Job with no hook annotation. It simulates a completion condition in the `Sync` phase; it does not test a real application. The image needs `/bin/sh`; use a prepared mirror/digest if required by your environment.
 
-Commit/push B. Trước operation, xem diff để xác nhận chỉ ConfigMap lab cũ cần prune và Job mới cần tạo. Nếu có object ngoài dự kiến, dừng thiết kế lượt thử để điều tra phạm vi.
+Commit/push B. Before the operation, check the diff to confirm only the old lab ConfigMap needs pruning and the new Job needs creating. If unexpected objects appear, pause the test run to investigate scope.
 
-### Bước 3: khởi tạo operation rồi quan sát trong lúc gate chạy
+### Step 3: Trigger the Operation and Observe While the Gate Runs
 
 ```sh
 argocd app get pruning-lab --argocd-context lab-argocd --refresh
@@ -259,9 +259,9 @@ argocd app diff pruning-lab --argocd-context lab-argocd
 argocd app sync pruning-lab --argocd-context lab-argocd --prune --async
 ```
 
-`--async` để CLI không giữ terminal chờ toàn bộ operation, giúp quan sát tiếp. Nó không có nghĩa operation đã hoàn tất.
+`--async` prevents the CLI from blocking the terminal waiting for the whole operation, allowing continued observation. It does not mean the operation has finished.
 
-Trong khi Job chưa Complete:
+While the Job is not yet `Complete`:
 
 ```sh
 argocd app get pruning-lab --argocd-context lab-argocd --show-operation
@@ -269,9 +269,9 @@ kubectl --context lab-cluster -n pruning-lab get job pruning-readiness-gate -o y
 kubectl --context lab-cluster -n pruning-lab get configmap pruning-old
 ```
 
-Kỳ vọng ConfigMap cũ vẫn còn khi gate đang được xử lý và operation chưa tới wave prune. Nếu Job chưa chạy vì image/scheduling/policy, ghi rõ nguyên nhân đó; đừng nhầm nó với thời gian sleep cố ý.
+Expect the old ConfigMap is still present while the gate is being processed and the operation has not yet reached the prune wave. If the Job has not started due to image/scheduling/policy, record that cause; do not confuse it with the intentional sleep duration.
 
-### Bước 4: quan sát sau khi gate hoàn thành
+### Step 4: Observe After the Gate Completes
 
 ```sh
 kubectl --context lab-cluster -n pruning-lab wait --for=condition=Complete --timeout=180s job/pruning-readiness-gate
@@ -280,23 +280,23 @@ kubectl --context lab-cluster -n pruning-lab get configmap pruning-old
 kubectl --context lab-cluster -n pruning-lab get configmap pruning-keep
 ```
 
-Sau khi operation xử lý prune xong, `pruning-old` cần không còn, còn `pruning-keep` vẫn tồn tại. Phân biệt `NotFound` của object với lỗi kết nối/forbidden khi diễn giải đầu ra.
+Once the operation finishes processing prune, `pruning-old` should be gone while `pruning-keep` remains. Distinguish an object `NotFound` from connection/forbidden errors when interpreting output.
 
-Nếu không kịp quan sát trước khi Job hoàn thành, trạng thái cuối chưa đủ chứng minh thứ tự. Thử một lượt mới có tên Job riêng và thời gian quan sát phù hợp, thay vì khẳng định từ trí nhớ.
+If you missed observing before the Job finished, the final state alone does not prove ordering. Try a new run with a distinct Job name and suitable observation window instead of asserting from memory.
 
-Không sửa Pod template của Job cũ tùy tiện để chạy lại: Job có vòng đời và các field immutable cần được tôn trọng. Một lượt thử mới nên có định danh rõ và diff đã kiểm tra.
+Do not arbitrarily edit the old Job's Pod template to re-run it: Jobs have a lifecycle and immutable fields that must be respected. A new test run should have a clear identity and an inspected diff.
 
-## 12. Lab phần B: so sánh propagation qua Job và Pod
+## 12. Lab Part B: Comparing Propagation via Job and Pod
 
-### Vì sao không chỉ dùng ConfigMap?
+### Why Not Just Use a ConfigMap?
 
-ConfigMap của phần A không có dependent theo ownerReferences trong bài. Đổi foreground sang background trên nó không cho thấy rõ sự khác biệt dọn Pod. Phần này dùng Job đã hoàn thành và Pod do Job tạo để quan sát quan hệ owner/dependent.
+The ConfigMaps in Part A have no dependents via `ownerReferences` in this lesson. Switching `foreground` to `background` on them will not clearly show differences in Pod cleanup. This part uses a completed Job and its created Pod to observe owner/dependent relationships.
 
-Thực hiện từng policy trong một lượt riêng với tên Job mới, chẳng hạn `gc-foreground-demo`, `gc-background-demo` và `gc-orphan-demo`. Không gom cả ba vào một operation rồi đổi policy giữa chừng.
+Run each policy in a separate iteration with a new Job name, such as `gc-foreground-demo`, `gc-background-demo`, and `gc-orphan-demo`. Do not combine all three into one operation and switch policies mid-way.
 
-### Bước 1: tạo một Job thường cho lượt thử
+### Step 1: Create a Regular Job for the Run
 
-Dùng cấu trúc Job của phần A, đổi tên theo lượt và đổi script thành:
+Use the Job structure from Part A, renaming per run and changing the script to:
 
 ```yaml
 args:
@@ -305,9 +305,9 @@ args:
     exit 0
 ```
 
-Không khai báo TTL hoặc hook-delete-policy. Job là resource thường trong Git để Argo CD quản lý; Pod hoàn thành cần còn đủ lâu để quan sát.
+Do not declare TTL or `hook-delete-policy`. The Job is a regular resource in Git managed by Argo CD; the completed Pod needs to remain long enough to observe.
 
-Giữ một ConfigMap keep trong target, commit/push và sync. Chờ Job Complete, sau đó lấy Job/Pod:
+Keep one `keep` ConfigMap in target, commit/push, and sync. Wait for Job `Complete`, then fetch the Job/Pod:
 
 ```sh
 kubectl --context lab-cluster -n pruning-lab get jobs,pods
@@ -315,11 +315,11 @@ kubectl --context lab-cluster -n pruning-lab get job gc-foreground-demo -o yaml
 kubectl --context lab-cluster -n pruning-lab get pods -l batch.kubernetes.io/job-name=gc-foreground-demo -o yaml
 ```
 
-Thay tên theo lượt. Kiểm tra label thực tế của Pod nếu phiên bản môi trường dùng nhãn khác. Ghi lại tên/UID của Job, tên/UID Pod và ownerReferences của Pod trỏ tới đúng UID Job.
+Substitute the name per run. Check the Pod's actual labels if your environment version uses a different label. Record the Job name/UID, Pod name/UID, and that the Pod's `ownerReferences` points to the exact Job UID.
 
-### Bước 2: đặt propagation cho lượt trước khi bỏ Job khỏi nguồn
+### Step 2: Set Propagation for the Run Before Removing the Job from Source
 
-Với lượt foreground:
+For the foreground run:
 
 ```yaml
 spec:
@@ -329,77 +329,77 @@ spec:
       - PrunePropagationPolicy=foreground
 ```
 
-Hai lượt sau thay giá trị bằng `background` hoặc `orphan`. Xác nhận policy live đã đúng, rồi mới bỏ file manifest Job tương ứng khỏi nguồn.
+For the next two runs, replace the value with `background` or `orphan`. Confirm the live policy is right, and only then remove the corresponding Job manifest file from source.
 
-Mỗi lần, kiểm tra diff chỉ chọn Job lab dự định xóa. Giữ các resource khác nguyên trạng để không nhầm kết quả với một thay đổi release khác.
+Each time, check that the diff selects only the intended lab Job for deletion. Keep other resources unchanged so results are not confused with another release change.
 
-### Bước 3: quan sát từ trước khi gửi prune
+### Step 3: Observe Starting Before Sending Prune
 
-Nếu muốn thấy tiến trình, mở quan sát Job/Pod ở terminal khác trước khi sync. Có thể dùng watch theo phạm vi lab:
+To watch progression, open a Job/Pod watch in another terminal before syncing. You can watch scoped to the lab namespace:
 
 ```sh
 kubectl --context lab-cluster -n pruning-lab get jobs,pods --watch
 ```
 
-Sau commit bỏ Job, chạy manual sync có prune cho đúng Application. Đọc operation và truy vấn trực tiếp theo tên Pod đã ghi, không chỉ theo label sau khi owner biến mất.
+After committing the Job removal, run a manual sync with prune on that exact Application. Read the operation and query directly by the recorded Pod name, not just by label after the owner disappears.
 
-Kỳ vọng chung:
+General expectations:
 
-| Lượt | Owner Job | Pod dependent |
+| Run | Owner Job | Dependent Pod |
 |---|---|---|
-| Foreground | Được xử lý xóa theo luồng foreground | Được dọn theo quan hệ phụ thuộc phù hợp |
-| Background | Có thể biến mất trước tiến trình dọn nền | Được dọn sau đó theo GC, cần quan sát đến kết quả |
-| Orphan | Bị xóa theo policy | Có thể được giữ lại, cần kiểm tra ownerReferences sau đó |
+| `Foreground` | Deleted via foreground flow | Cleaned up per corresponding dependency relationship |
+| `Background` | May disappear before background cleanup finishes | Cleaned up afterward via GC; observe through completion |
+| `Orphan` | Deleted per policy | May be retained; inspect `ownerReferences` afterward |
 
-Trong một cluster nhanh, foreground/background có thể kết thúc trước lần get tiếp theo. Ghi đúng rằng đã quan sát kết quả cuối, không biến nó thành bằng chứng về thứ tự chi tiết chưa ghi nhận.
+In a fast cluster, foreground/background can complete before your next `get`. Record accurately that you observed the final state rather than turning it into unrecorded proof of step-by-step ordering.
 
-Với orphan, Pod còn lại không tự trở thành resource được một Application mới quản lý. Nó cần kế hoạch dọn hoặc bàn giao riêng. Lượt này dùng Pod đã hoàn thành để không cố ý để một tác vụ chạy không giới hạn.
+With `orphan`, the remaining Pod does not automatically become a resource managed by a new Application. It requires its own cleanup or handoff plan. This run uses a completed Pod so an unbounded task is not left running intentionally.
 
-### Bước 4: dọn đúng phạm vi đã biết
+### Step 4: Clean Up Only the Known Scope
 
-Ghi lại những Pod orphan của lượt lab bằng tên và UID. Nếu cần dọn, chỉ xử lý chính những object đã xác nhận của bài theo quy trình lab, không dùng lệnh xóa tất cả Pod trong namespace dùng chung.
+Record any orphaned Pods from the lab run by name and UID. If cleanup is needed, target only the confirmed objects from this lesson per lab procedures—never run a command deleting all Pods in a shared namespace.
 
-Không xóa namespace hoặc Application để thay cho việc hiểu propagation. Những thao tác đó có thể đi qua một luồng vòng đời khác và làm mất bằng chứng của thí nghiệm.
+Do not delete the namespace or Application as a shortcut for understanding propagation. Those actions can go through a different lifecycle flow and erase evidence from the experiment.
 
-Cơ chế quan sát/xóa owner và dependent được trình bày trong [Use Cascading Deletion in a Cluster](https://kubernetes.io/docs/tasks/administer-cluster/use-cascading-deletion/). Bài này sử dụng Argo CD prune để gửi request xóa; lệnh kubectl quan sát không thay thế operation đó.
+The mechanics of observing/deleting owners and dependents are presented in [Use Cascading Deletion in a Cluster](https://kubernetes.io/docs/tasks/administer-cluster/use-cascading-deletion/). This lesson uses Argo CD prune to send the deletion request; `kubectl` observation commands do not replace that operation.
 
-## 13. Khi operation chờ hoặc kết quả khác dự kiến
+## 13. When an Operation Waits or Results Differ from Expected
 
-| Hiện tượng | Hướng kiểm tra |
+| Symptom | What to Investigate |
 |---|---|
-| Prune chưa bắt đầu | Resource/wave trước còn chờ health, Job chưa Complete, operation sai revision hoặc không cho phép prune |
-| Prune bị bỏ qua | `Prune=false`, tập target vẫn còn resource, hoặc resource không thuộc tracking mong muốn |
-| Chờ xác nhận | `Prune=confirm` và phạm vi ứng viên đang chờ |
-| Owner còn ở Terminating | Deletion timestamp, finalizer, dependent chặn và controller liên quan |
-| Owner mất nhưng Pod còn | Background đang dọn, orphan được chọn hoặc quan hệ ownership khác dự kiến |
-| Pod bị tạo lại | Một controller/owner khác hoặc nguồn vẫn còn tạo tác vụ đó |
-| Sync thành công nhưng còn object ngoài ý định | Kiểm tra trực tiếp dependent, propagation và nguồn quản lý khác |
+| Prune has not started | Earlier resources/waves still waiting on health, Job not `Complete`, wrong revision, or prune not permitted |
+| Prune skipped | `Prune=false`, resource still in target, or resource lacks expected tracking |
+| Waiting for confirmation | `Prune=confirm` and candidates awaiting confirmation |
+| Owner stuck in `Terminating` | Deletion timestamp, finalizers, blocking dependents, and involved controllers |
+| Owner gone yet Pod remains | Background cleanup in progress, `orphan` selected, or ownership differed from expected |
+| Pod recreated | Another controller/owner or source still generates that workload |
+| Sync succeeded yet unintended objects remain | Directly inspect dependents, propagation, and other management sources |
 
-Không lấy một dòng “pruned” làm bằng chứng mọi tài nguyên ngoài cluster đã dọn xong. Request, owner lifecycle, dependent lifecycle và tác động bên ngoài cần được kiểm tra theo contract riêng.
+Do not treat a single "pruned" line as proof all out-of-cluster resources finished cleaning up. Requests, owner lifecycle, dependent lifecycle, and external side effects must be checked against their own contracts.
 
-Nếu gate đang lỗi, sửa nguyên nhân. Đừng tắt PruneLast chỉ để resource cũ bị xóa cho operation kết thúc mà chưa đánh giá trạng thái mới có dùng được không.
+If a gate is failing, fix its root cause. Do not turn off `PruneLast` just to get old resources deleted and let the operation finish without verifying whether the new state works.
 
-Nếu đã có delete request ngoài ý định, kiểm tra object thật và những tác động đã xảy ra. Thêm lại manifest hoặc tắt policy không phải phép hoàn tác tổng quát cho việc xóa.
+If an unintended delete request has already been sent, inspect the real object and any side effects that occurred. Re-adding the manifest or turning off the policy is not a general undo for deletion.
 
-## 14. Chọn policy theo vòng đời thay vì theo tốc độ màn hình
+## 14. Choosing a Policy by Lifecycle Rather Than Screen Speed
 
-Foreground phù hợp khi cần theo dõi quá trình dọn dependent gắn với owner, nhưng có thể làm lộ những finalizer/dependency cần xử lý. Background phù hợp với luồng chấp nhận dọn nền và có cách xác minh kết quả sau đó. Orphan chỉ phù hợp khi giữ dependent là một phần thiết kế đã hiểu và có người quản lý tiếp.
+`Foreground` suits cases needing to track cleanup of dependents attached to an owner, though it can surface finalizers/dependencies that require handling. `Background` suits flows accepting asynchronous cleanup with post-check verification. `Orphan` suits only cases where retaining dependents is an understood design with an ongoing manager.
 
-Không chọn background chỉ để owner biến mất nhanh khỏi UI. Không chọn orphan để tránh đọc một lỗi dọn dẹp. Không thêm PruneLast như một cam kết giữ dữ liệu khi thực tế không có backup hoặc quy trình khôi phục.
+Do not pick `background` merely so owners vanish faster from the UI. Do not pick `orphan` to avoid reading a cleanup error. Do not add `PruneLast` as a promise of data preservation when no real backup or recovery procedure exists.
 
-Một biên bản ngắn nên ghi resource bị prune, revision, điều kiện gate, policy truyền xuống, owner/dependent trước và sau, cùng những việc còn phải dọn. Nếu có finalizer, ghi controller và lý do chờ thay vì chỉ ghi “Argo CD bị treo”.
+A brief record should note pruned resources, revision, gate conditions, passed propagation policy, before/after owners and dependents, and remaining cleanup items. If finalizers exist, record the controller and wait reason instead of writing only "Argo CD is stuck."
 
-Sau khi thay đổi cấu trúc ứng dụng, review lại policy. Một resource trước đây không có dependent có thể được operator hoặc controller mới tạo thêm quan hệ vòng đời, làm tác động xóa khác với lần triển khai trước.
+After changing application structure, review the policy again. A resource that previously had no dependents may gain lifecycle relationships from a new operator or controller, making deletion impact differ from earlier deployments.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. PruneLast và PrunePropagationPolicy trả lời hai câu hỏi nào khác nhau?
-2. Bật PruneLast có tự bật quyền prune của manual/automated operation không?
-3. Vì sao không nên giả định PruneLast sẽ chờ PostSync smoke test thành công?
-4. Một Pod tham chiếu ConfigMap có mặc nhiên là dependent theo ownerReferences của ConfigMap đó không?
-5. Foreground/background khác nhau ở tiến trình nào, và vì sao ảnh chụp cuối có thể giống nhau?
-6. Sau orphan, ai chịu trách nhiệm cho Pod còn lại?
-7. DeletionTimestamp chứng minh điều gì và chưa chứng minh điều gì?
-8. Vì sao không nên gỡ finalizer hoặc tắt PruneLast chỉ để operation hết chờ?
+1. Which two different questions do `PruneLast` and `PrunePropagationPolicy` answer?
+2. Does enabling `PruneLast` automatically enable prune permission for manual/automated operations?
+3. Why should you not assume `PruneLast` waits for a `PostSync` smoke test to succeed?
+4. Is a Pod referencing a ConfigMap automatically a dependent under that ConfigMap's `ownerReferences`?
+5. At which progression stage do `foreground` and `background` differ, and why can their final snapshots look identical?
+6. After `orphan`, who is responsible for the remaining Pod?
+7. What does `deletionTimestamp` prove, and what does it not prove?
+8. Why should you not strip finalizers or disable `PruneLast` just to make an operation stop waiting?
 
-Kiểm soát pruning cần nối được thứ tự triển khai, điều kiện health, request xóa và quan hệ dependent. Hai tùy chọn trong bài hỗ trợ những phần khác nhau của chuỗi đó; giá trị của chúng nằm ở một quy trình có đầu vào và bằng chứng rõ ràng.
+Controlling pruning requires connecting deployment order, health conditions, deletion requests, and dependent relationships. The two options in this lesson support different parts of that chain; their value lies in a workflow with clear inputs and evidence.

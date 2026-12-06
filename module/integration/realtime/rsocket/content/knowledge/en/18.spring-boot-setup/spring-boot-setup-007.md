@@ -1,42 +1,42 @@
-# Phân biệt cổng RSocket độc lập với cổng HTTP của ứng dụng
+# Distinguishing the Standalone RSocket Port from the Application HTTP Port
 
-Một ứng dụng Spring Boot có thể cung cấp API HTTP và endpoint RSocket trong cùng một tiến trình. Tuy nhiên, cổng HTTP và cổng RSocket không phải lúc nào cũng là một. Cách chúng được mở phụ thuộc vào transport mà RSocket sử dụng.
+A Spring Boot application can serve HTTP APIs and RSocket endpoints within the same process. However, the HTTP port and the RSocket port are not always the same. How they are exposed depends on the transport used by RSocket.
 
-Với RSocket qua TCP, ứng dụng thường mở một listener TCP riêng bằng spring.rsocket.server.port, bên cạnh cổng web do server.port cấu hình. Với RSocket qua WebSocket, endpoint RSocket được gắn vào web server hiện có, dùng chung cổng HTTP và được phân biệt bằng một đường dẫn WebSocket.
+With RSocket over TCP, the application typically opens a separate TCP listener via `spring.rsocket.server.port`, alongside the web port configured by `server.port`. With RSocket over WebSocket, the RSocket endpoint is attached to the existing web server, sharing the HTTP port and distinguished by a WebSocket path.
 
-Hiểu rõ hai mô hình này giúp cấu hình đúng client, firewall, Docker, Kubernetes, reverse proxy và môi trường triển khai.
+Understanding these two models helps configure clients, firewalls, Docker, Kubernetes, reverse proxies, and deployment environments accurately.
 
-## 1. Hai loại cổng trong một ứng dụng Spring Boot
+## 1. Two Port Types in a Spring Boot Application
 
-server.port là cổng của embedded web server mà Spring Boot sử dụng để nhận HTTP request. Ví dụ, controller REST có thể được truy cập tại http://localhost:8080/api/orders.
+`server.port` is the port of the embedded web server Spring Boot uses to receive HTTP requests. For example, a REST controller may be reachable at `http://localhost:8080/api/orders`.
 
-spring.rsocket.server.port là cổng listener của RSocket server khi transport được cấu hình là TCP. Client RSocket kết nối trực tiếp tới host và cổng này, ví dụ localhost:7000.
+`spring.rsocket.server.port` is the listener port of the RSocket server when the transport is configured as TCP. RSocket clients connect directly to this host and port, such as `localhost:7000`.
 
-| Thuộc tính | Vai trò | Ví dụ |
+| Property | Role | Example |
 |---|---|---|
-| server.port | Cổng HTTP/HTTPS của web server | 8080 |
-| spring.rsocket.server.transport | Chọn transport cho RSocket server | tcp hoặc websocket |
-| spring.rsocket.server.port | Cổng TCP riêng của RSocket server | 7000 |
-| spring.rsocket.server.mapping-path | Đường dẫn WebSocket endpoint khi dùng transport WebSocket | /rsocket |
+| `server.port` | HTTP/HTTPS port of the web server | `8080` |
+| `spring.rsocket.server.transport` | Selects transport for the RSocket server | `tcp` or `websocket` |
+| `spring.rsocket.server.port` | Dedicated TCP port of the RSocket server | `7000` |
+| `spring.rsocket.server.mapping-path` | WebSocket endpoint path when using WebSocket transport | `/rsocket` |
 
-server.port và spring.rsocket.server.port thuộc hai listener khác nhau khi RSocket chạy qua TCP. Chúng có thể cùng nằm trong một ứng dụng, nhưng cần được mở và định tuyến riêng ở tầng mạng.
+`server.port` and `spring.rsocket.server.port` belong to two distinct listeners when RSocket runs over TCP. They can reside in the same application, but they must be opened and routed separately at the network layer.
 
-## 2. Mô hình TCP: HTTP và RSocket dùng hai cổng độc lập
+## 2. TCP Model: HTTP and RSocket Use Two Independent Ports
 
-Khi cấu hình spring.rsocket.server.transport=tcp, Spring Boot khởi tạo RSocket TCP server trên cổng được chỉ định bởi spring.rsocket.server.port. Web server HTTP vẫn sử dụng server.port.
+When `spring.rsocket.server.transport=tcp` is configured, Spring Boot starts an RSocket TCP server on the port specified by `spring.rsocket.server.port`. The HTTP web server continues to use `server.port`.
 
-Ví dụ cấu hình trong application.properties:
+Example configuration in `application.properties`:
 
 ~~~properties
-# Web server nhận REST API và các HTTP request
+# Web server receives REST APIs and HTTP requests
 server.port=8080
 
-# RSocket server mở một TCP listener riêng
+# RSocket server opens a dedicated TCP listener
 spring.rsocket.server.transport=tcp
 spring.rsocket.server.port=7000
 ~~~
 
-Kiến trúc lúc này có hai đường vào:
+The architecture now has two entry points:
 
 ~~~mermaid
 flowchart LR
@@ -46,22 +46,22 @@ flowchart LR
     RS --> APP
 ~~~
 
-Ví dụ, cùng một service nghiệp vụ có thể được gọi từ hai adapter:
+For instance, the same business service can be invoked by two adapters:
 
-- REST controller nhận HTTP request trên cổng 8080.
-- RSocket controller nhận tương tác RSocket trên cổng 7000.
+- A REST controller receives HTTP requests on port 8080.
+- An RSocket controller receives RSocket interactions on port 7000.
 
-Hai adapter có thể gọi chung service, repository và logic nghiệp vụ. Việc dùng chung code không làm hai cổng trở thành một. HTTP client vẫn phải gọi web server; RSocket client vẫn phải kết nối tới RSocket listener.
+Both adapters can call shared services, repositories, and business logic. Sharing application code does not merge the two ports into one. HTTP clients still have to call the web server; RSocket clients still have to connect to the RSocket listener.
 
-### Client kết nối tới đúng cổng
+### Clients Connect to the Right Port
 
-Client HTTP sử dụng URL của web server:
+HTTP clients use the web server's URL:
 
 ~~~java
 String url = "http://localhost:8080/api/orders";
 ~~~
 
-Client RSocket sử dụng host và cổng TCP của RSocket server:
+RSocket clients use the RSocket server's host and TCP port:
 
 ~~~java
 RSocketRequester requester = RSocketRequester.builder()
@@ -69,30 +69,30 @@ RSocketRequester requester = RSocketRequester.builder()
     .block();
 ~~~
 
-Nếu client gọi RSocket vào cổng 8080, kết nối có thể bị từ chối hoặc nhận dữ liệu không đúng giao thức vì cổng đó đang chờ HTTP. Tương tự, gửi HTTP request tới cổng 7000 không làm RSocket server xử lý request như một REST endpoint.
+If an RSocket client connects to port 8080, the connection may be rejected or receive invalid protocol bytes because that port expects HTTP. Likewise, sending an HTTP request to port 7000 will not cause the RSocket server to handle it as a REST endpoint.
 
-### Khi nào dùng TCP riêng?
+### When to Use a Dedicated TCP Port?
 
-Mô hình này phù hợp khi client là service backend hoặc ứng dụng Java có thể mở TCP trực tiếp tới server. Nó cũng phù hợp khi nhóm vận hành muốn tách chính sách mạng, giới hạn truy cập và khả năng mở rộng của lưu lượng realtime khỏi lưu lượng HTTP.
+This model fits when clients are backend services or Java applications that can open direct TCP connections to the server. It also fits when operations teams want to separate network policies, access controls, and scaling rules for realtime traffic from HTTP traffic.
 
-Đổi lại, hạ tầng phải cho phép kết nối TCP tới cổng RSocket. Firewall, security group, load balancer, Docker port mapping và Kubernetes Service đều cần khai báo cổng này nếu client ở ngoài network namespace tương ứng.
+In return, the infrastructure must allow TCP connections to the RSocket port. Firewalls, security groups, load balancers, Docker port mappings, and Kubernetes Services all need to declare this port if clients reside outside the corresponding network namespace.
 
-## 3. Mô hình WebSocket: RSocket dùng chung cổng web server
+## 3. WebSocket Model: RSocket Shares the Web Server Port
 
-RSocket cũng có thể chạy trên WebSocket. Trong mô hình Spring Boot thông thường, WebSocket endpoint được đăng ký trên web server hiện có. Vì vậy, HTTP và RSocket WebSocket có thể dùng chung cổng server.port.
+RSocket can also run over WebSocket. In the standard Spring Boot model, the WebSocket endpoint is registered on the existing web server. Therefore, HTTP and RSocket WebSocket can share `server.port`.
 
-Ví dụ:
+Example:
 
 ~~~properties
-# Web server nhận HTTP và WebSocket Upgrade
+# Web server handles HTTP and WebSocket Upgrade
 server.port=8080
 
-# RSocket sử dụng WebSocket transport
+# RSocket uses WebSocket transport
 spring.rsocket.server.transport=websocket
 spring.rsocket.server.mapping-path=/rsocket
 ~~~
 
-Client HTTP có thể gọi REST endpoint như http://localhost:8080/api/orders. Client RSocket dùng WebSocket URI ws://localhost:8080/rsocket. Cùng cổng 8080, nhưng đường dẫn và giao thức handshake giúp web server phân biệt các request.
+HTTP clients can call REST endpoints such as `http://localhost:8080/api/orders`. RSocket clients use the WebSocket URI `ws://localhost:8080/rsocket`. Both share port 8080, while the path and handshake protocol let the web server distinguish requests.
 
 ~~~mermaid
 flowchart TD
@@ -104,9 +104,9 @@ flowchart TD
     RS --> APP
 ~~~
 
-Trong mô hình này không cần mở thêm một cổng TCP RSocket riêng. RSocket frame được truyền bên trong kết nối WebSocket sau khi HTTP Upgrade thành công.
+In this model, there is no need to open a separate RSocket TCP port. RSocket frames travel inside the WebSocket connection after HTTP Upgrade succeeds.
 
-### Client kết nối qua WebSocket
+### Connecting a Client over WebSocket
 
 ~~~java
 import java.net.URI;
@@ -117,7 +117,7 @@ RSocketRequester requester = RSocketRequester.builder()
     .block();
 ~~~
 
-Khi triển khai HTTPS, dùng wss:// và cấu hình TLS cho web server:
+When deploying over HTTPS, use `wss://` and configure TLS on the web server:
 
 ~~~java
 RSocketRequester requester = RSocketRequester.builder()
@@ -125,40 +125,40 @@ RSocketRequester requester = RSocketRequester.builder()
     .block();
 ~~~
 
-/rsocket là mapping path của WebSocket endpoint, không phải route nghiệp vụ RSocket. Ví dụ route orders.status vẫn được gửi trong metadata của payload sau khi WebSocket đã được nâng cấp và phiên RSocket đã được thiết lập.
+`/rsocket` is the mapping path of the WebSocket endpoint, not an RSocket business route. Routes such as `orders.status` are still sent inside payload metadata after the WebSocket is upgraded and the RSocket session is established.
 
-## 4. Phân biệt mapping path với route RSocket
+## 4. Distinguishing Mapping Path from RSocket Route
 
-Đây là hai khái niệm dễ bị nhầm khi dùng WebSocket:
+These two concepts are easily confused when using WebSocket:
 
-| Thành phần | Ví dụ | Được dùng ở đâu? | Ý nghĩa |
+| Component | Example | Where Used | Meaning |
 |---|---|---|---|
-| WebSocket mapping path | /rsocket | HTTP handshake/Upgrade | Chọn endpoint WebSocket mang RSocket |
-| RSocket route | orders.status | Metadata của frame RSocket | Chọn handler nghiệp vụ sau khi phiên RSocket hoạt động |
-| HTTP path | /api/orders | HTTP request | Chọn REST controller |
+| WebSocket mapping path | `/rsocket` | HTTP handshake/Upgrade | Selects the WebSocket endpoint carrying RSocket |
+| RSocket route | `orders.status` | RSocket frame metadata | Selects the business handler after the RSocket session is active |
+| HTTP path | `/api/orders` | HTTP request | Selects the REST controller |
 
-Ví dụ một client kết nối tới ws://localhost:8080/rsocket, sau đó gửi request tới route orders.status. Phần /rsocket giúp web server chọn đúng WebSocket endpoint. Route orders.status giúp RSocket message handler chọn phương thức nghiệp vụ.
+For example, a client connects to `ws://localhost:8080/rsocket` and then sends a request to route `orders.status`. `/rsocket` lets the web server pick the right WebSocket endpoint. Route `orders.status` lets the RSocket message handler select the business method.
 
-Vì vậy, thay đổi spring.rsocket.server.mapping-path cần cập nhật URI kết nối WebSocket ở client và cấu hình proxy tương ứng. Thay đổi route @MessageMapping cần cập nhật metadata route mà client gửi; không nhất thiết thay đổi URL WebSocket.
+Consequently, changing `spring.rsocket.server.mapping-path` requires updating the client's WebSocket connection URI and proxy configuration. Changing an `@MessageMapping` route requires updating the route metadata sent by clients, without necessarily changing the WebSocket URL.
 
-## 5. Có thể bật cả TCP và WebSocket cùng lúc không?
+## 5. Can Both TCP and WebSocket Be Enabled Simultaneously?
 
-Thuộc tính spring.rsocket.server.transport chọn transport cho RSocket server được Spring Boot auto-configure trong application context. Cấu hình thông thường chọn một transport cho server đó:
+The `spring.rsocket.server.transport` property selects the transport for the RSocket server auto-configured by Spring Boot in the application context. Standard configuration chooses a single transport for that server:
 
-- Chọn tcp để có listener RSocket riêng.
-- Chọn websocket để gắn RSocket vào web server.
+- Choose `tcp` for a dedicated RSocket listener.
+- Choose `websocket` to attach RSocket to the web server.
 
-Không nên khai báo hai giá trị transport cùng lúc trong cùng một thuộc tính hoặc giả định một cấu hình auto-configuration sẽ tự mở cả hai listener. Nếu hệ thống cần đồng thời TCP cho backend và WebSocket cho trình duyệt, có thể cân nhắc:
+Do not specify two transport values in the same property or assume a single auto-configuration will open both listeners automatically. If a system needs both TCP for backends and WebSocket for browsers, consider:
 
-1. Tạo hai ứng dụng hoặc hai deployment riêng, mỗi ứng dụng dùng một transport.
-2. Tạo thêm RSocket server/transport bằng cấu hình Java tùy chỉnh, quản lý riêng lifecycle, port, codec và bảo mật.
-3. Đặt một gateway hoặc adapter phù hợp để tiếp nhận WebSocket và chuyển tiếp tới RSocket TCP backend.
+1. Creating two separate applications or deployments, each using one transport.
+2. Creating an additional RSocket server/transport via custom Java configuration, managing its lifecycle, port, codecs, and security separately.
+3. Placing a gateway or adapter to accept WebSocket and forward to the RSocket TCP backend.
 
-Lựa chọn nào phù hợp phụ thuộc phiên bản Spring Boot, loại web server và yêu cầu vận hành. Khi tự cấu hình nhiều listener, cần bảo đảm chúng không bind trùng cổng và có cơ chế đóng tài nguyên khi ứng dụng dừng.
+Which option fits depends on the Spring Boot version, web server type, and operational requirements. When manually configuring multiple listeners, ensure they do not bind the same port and properly close resources on application shutdown.
 
-## 6. Cấu hình cổng trong Docker
+## 6. Port Configuration in Docker
 
-Khi chạy ứng dụng trong container, cổng bên trong container và cổng được publish ra host là hai khái niệm khác nhau. Với mô hình TCP riêng, ví dụ:
+When running an application in a container, the port inside the container and the port published to the host are two distinct concepts. In the dedicated TCP model, for example:
 
 ~~~properties
 server.port=8080
@@ -166,7 +166,7 @@ spring.rsocket.server.transport=tcp
 spring.rsocket.server.port=7000
 ~~~
 
-Container cần lắng nghe cả hai cổng. Khi chạy Docker, có thể publish chúng độc lập:
+The container must listen on both ports. When running Docker, publish them independently:
 
 ~~~bash
 docker run --name order-service \
@@ -175,9 +175,9 @@ docker run --name order-service \
   order-service:latest
 ~~~
 
-Mapping 8080:8080 đưa HTTP traffic từ host tới web server trong container. Mapping 7000:7000 đưa TCP traffic RSocket tới listener RSocket. Nếu chỉ publish 8080, REST API có thể hoạt động nhưng client RSocket bên ngoài host không thể kết nối trực tiếp tới cổng 7000.
+Mapping `8080:8080` forwards HTTP traffic from the host to the web server in the container. Mapping `7000:7000` forwards RSocket TCP traffic to the RSocket listener. If you only publish 8080, the REST API may work, while external RSocket clients outside the host cannot connect directly to port 7000.
 
-Với mô hình WebSocket, nếu RSocket dùng chung web server port 8080, thường chỉ cần publish cổng web:
+In the WebSocket model, if RSocket shares web server port 8080, usually only the web port needs to be published:
 
 ~~~bash
 docker run --name order-service \
@@ -185,11 +185,11 @@ docker run --name order-service \
   order-service:latest
 ~~~
 
-Client truy cập REST qua HTTP và RSocket qua WebSocket path /rsocket trên cùng cổng. Chỉ publish port không tự cấu hình firewall của máy chủ hoặc security group ở cloud; các lớp mạng đó vẫn phải cho phép lưu lượng cần thiết.
+Clients reach REST over HTTP and RSocket over WebSocket path `/rsocket` on the same port. Publishing a port alone does not configure host firewalls or cloud security groups; those network layers must still permit the required traffic.
 
-## 7. Cấu hình Kubernetes Service
+## 7. Kubernetes Service Configuration
 
-Với RSocket TCP độc lập, Kubernetes Service cần khai báo cả cổng HTTP và RSocket nếu client bên ngoài pod cần truy cập cả hai:
+For standalone RSocket TCP, the Kubernetes Service must declare both HTTP and RSocket ports if clients outside the pod need to reach both:
 
 ~~~yaml
 apiVersion: v1
@@ -211,9 +211,9 @@ spec:
   type: ClusterIP
 ~~~
 
-Service port 80 chuyển tới HTTP listener 8080 trong pod. Service port 7000 chuyển tới RSocket TCP listener 7000. Các service backend trong cluster có thể kết nối tới DNS name của service và port tương ứng.
+Service port 80 routes to HTTP listener 8080 in the pod. Service port 7000 routes to RSocket TCP listener 7000. Backend services in the cluster can connect to the service DNS name and respective port.
 
-Với RSocket WebSocket chia sẻ web server, Service chỉ cần port HTTP:
+For RSocket WebSocket sharing the web server, the Service only needs the HTTP port:
 
 ~~~yaml
 ports:
@@ -223,64 +223,64 @@ ports:
     protocol: TCP
 ~~~
 
-Ingress hoặc gateway HTTP có thể định tuyến tới cùng service và chuyển tiếp WebSocket Upgrade nếu được cấu hình hỗ trợ. Với TCP RSocket, cần một cơ chế expose TCP phù hợp như Service type LoadBalancer, NodePort hoặc TCP proxy; HTTP Ingress thông thường không tự chuyển tiếp giao thức RSocket TCP thô.
+An Ingress or HTTP gateway can route to the same service and forward WebSocket Upgrades if configured to support them. For TCP RSocket, an appropriate TCP exposure mechanism is needed, such as Service type `LoadBalancer`, `NodePort`, or a TCP proxy; standard HTTP Ingresses do not automatically forward raw RSocket TCP.
 
-## 8. Firewall, load balancer và reverse proxy
+## 8. Firewalls, Load Balancers, and Reverse Proxies
 
-Trong mô hình TCP riêng, hạ tầng phải cho phép kết nối TCP tới RSocket port. Hãy kiểm tra:
+In the dedicated TCP model, infrastructure must allow TCP connections to the RSocket port. Check:
 
-- Server bind đúng interface và port, không chỉ bind vào loopback nếu client nằm ngoài container hoặc máy chủ.
-- Firewall và security group cho phép nguồn client truy cập cổng RSocket.
-- Load balancer hỗ trợ TCP forwarding và giữ kết nối lâu dài.
-- Health check được cấu hình phù hợp với loại listener; HTTP health check không thay thế kiểm tra RSocket session.
+- The server binds to the right interface and port, not only loopback if clients live outside the container or host.
+- Firewalls and security groups permit client sources to reach the RSocket port.
+- Load balancers support TCP forwarding and long-lived connections.
+- Health checks match the listener type; an HTTP health check does not substitute for verifying an RSocket session.
 
-Trong mô hình WebSocket, reverse proxy phải hỗ trợ HTTP Upgrade, chuyển tiếp các header cần thiết và duy trì kết nối hai chiều. Cần kiểm tra idle timeout, giới hạn kết nối, TLS termination và path /rsocket.
+In the WebSocket model, reverse proxies must support HTTP Upgrade, forward required headers, and maintain bidirectional connections. Check idle timeouts, connection limits, TLS termination, and the `/rsocket` path.
 
-Đừng giả định proxy xử lý HTTP request ngắn cũng tự động phù hợp với một kết nối realtime sống lâu. Timeout quá ngắn có thể đóng WebSocket khi ứng dụng không gửi dữ liệu trong một khoảng thời gian.
+Never assume a proxy tuned for short HTTP requests automatically works for long-lived realtime connections. Excessively short timeouts can close WebSocket connections when the application sends no data for a period.
 
-## 9. Bảo mật cho hai mô hình cổng
+## 9. Security for Both Port Models
 
-Với HTTP, TLS thường được cấu hình trên web server hoặc reverse proxy. Với RSocket TCP độc lập, cần cấu hình TLS cho listener TCP nếu dữ liệu đi qua mạng không tin cậy. Hai listener có thể có chính sách chứng thư, xác thực và firewall khác nhau.
+For HTTP, TLS is usually configured on the web server or reverse proxy. For standalone RSocket TCP, configure TLS on the TCP listener when data traverses untrusted networks. The two listeners can have separate certificate, authentication, and firewall policies.
 
-Với RSocket WebSocket, dùng wss:// để mã hóa kết nối WebSocket bằng TLS của web server. Nếu TLS kết thúc tại reverse proxy, cần đánh giá bảo vệ chặng từ proxy tới ứng dụng. Việc dùng chung cổng HTTP không đồng nghĩa RSocket tự động được xác thực hoặc phân quyền.
+For RSocket WebSocket, use `wss://` to encrypt the WebSocket connection with the web server's TLS. If TLS terminates at a reverse proxy, evaluate securing the hop from the proxy to the application. Sharing the HTTP port does not mean RSocket is automatically authenticated or authorized.
 
-Trong cả hai mô hình, ứng dụng vẫn phải xác thực peer và kiểm tra quyền truy cập route. Không xem việc kết nối thành công tới cổng TCP hoặc hoàn tất WebSocket Upgrade là bằng chứng người dùng được phép gọi nghiệp vụ.
+In both models, the application must still authenticate peers and check route permissions. Never treat a successful TCP connection or WebSocket Upgrade as proof that a user is authorized to invoke business logic.
 
-## 10. Chẩn đoán khi kết nối sai cổng
+## 10. Diagnosing Wrong-Port Connection Failures
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 |---|---|---|
-| REST API hoạt động nhưng RSocket TCP connection refused | Chưa mở spring.rsocket.server.port hoặc port chưa publish | Kiểm tra transport tcp, port listener, Docker/Kubernetes và firewall |
-| RSocket client kết nối tới server.port nhưng thất bại | Nhầm cổng HTTP với cổng RSocket TCP | Dùng spring.rsocket.server.port trong connectTcp(...) |
-| HTTP request gửi tới RSocket TCP port bị lỗi | Cổng đó không phục vụ HTTP | Gửi HTTP tới server.port |
-| WebSocket handshake trả 404 | Mapping path sai hoặc proxy chưa chuyển tiếp path | Kiểm tra mapping-path và URI client |
-| WebSocket handshake không trả 101 | Proxy, TLS hoặc Upgrade headers không đúng | Kiểm tra reverse proxy và web server |
-| WebSocket kết nối được nhưng route không tồn tại | Nhầm mapping path với route RSocket | Kiểm tra metadata route và @MessageMapping |
-| Chạy local được nhưng container không kết nối được | Chỉ bind loopback hoặc chưa publish port | Kiểm tra bind address và port mapping |
+| REST API works, but RSocket TCP connection refused | `spring.rsocket.server.port` not enabled or not published | Check `tcp` transport, listener port, Docker/Kubernetes, and firewall |
+| RSocket client connects to `server.port` and fails | Confused HTTP port with RSocket TCP port | Use `spring.rsocket.server.port` in `connectTcp(...)` |
+| HTTP request sent to RSocket TCP port fails | That port does not serve HTTP | Send HTTP to `server.port` |
+| WebSocket handshake returns 404 | Wrong mapping path or proxy not forwarding path | Check `mapping-path` and client URI |
+| WebSocket handshake does not return 101 | Proxy, TLS, or Upgrade headers misconfigured | Check reverse proxy and web server |
+| WebSocket connects, but route not found | Confused mapping path with RSocket route | Check route metadata and `@MessageMapping` |
+| Works locally, but container unreachable | Bound only to loopback or port not published | Check bind address and port mappings |
 
-Một quy trình chẩn đoán hiệu quả:
+An effective diagnostic workflow:
 
-1. Xác định RSocket đang dùng TCP hay WebSocket.
-2. Đọc server.port, spring.rsocket.server.transport, spring.rsocket.server.port hoặc mapping-path.
-3. Xác nhận listener thực sự đang mở ở đúng địa chỉ và cổng.
-4. Kiểm tra client dùng đúng API: connectTcp(host, port) hoặc connectWebSocket(uri).
-5. Kiểm tra Docker, Kubernetes, firewall và proxy có chuyển tiếp đúng cổng/path.
-6. Khi transport đã kết nối, mới kiểm tra RSocket SETUP, metadata và route nghiệp vụ.
+1. Identify whether RSocket uses TCP or WebSocket.
+2. Read `server.port`, `spring.rsocket.server.transport`, `spring.rsocket.server.port`, or `mapping-path`.
+3. Verify the listener is actually open on the expected address and port.
+4. Confirm the client uses the right API: `connectTcp(host, port)` or `connectWebSocket(uri)`.
+5. Check whether Docker, Kubernetes, firewalls, and proxies forward the right port/path.
+6. Once the transport connects, inspect RSocket SETUP, metadata, and business routes.
 
-## 11. Checklist triển khai theo môi trường
+## 11. Deployment Checklist by Environment
 
-| Môi trường | HTTP | RSocket TCP | RSocket WebSocket |
+| Environment | HTTP | RSocket TCP | RSocket WebSocket |
 |---|---|---|---|
-| Local development | localhost:8080 | localhost:7000 | ws://localhost:8080/rsocket |
-| Docker | Publish 8080 | Publish 7000 riêng | Publish web port 8080 |
-| Kubernetes nội bộ | Service HTTP port | Service TCP port riêng | Dùng HTTP Service port và mapping path |
-| Qua reverse proxy | HTTP host/path | TCP forwarding riêng | WebSocket Upgrade qua host/path |
-| TLS | HTTPS | TLS trên TCP transport | wss:// |
+| Local development | `localhost:8080` | `localhost:7000` | `ws://localhost:8080/rsocket` |
+| Docker | Publish 8080 | Publish 7000 separately | Publish web port 8080 |
+| Internal Kubernetes | Service HTTP port | Dedicated Service TCP port | Use HTTP Service port and mapping path |
+| Behind reverse proxy | HTTP host/path | Dedicated TCP forwarding | WebSocket Upgrade over host/path |
+| TLS | HTTPS | TLS over TCP transport | `wss://` |
 
-Trước khi phát hành, hãy kiểm tra client cấu hình theo địa chỉ của môi trường đích, không hard-code localhost cho môi trường container hoặc cluster. Có thể dùng biến môi trường hoặc cấu hình profile Spring để thay đổi host, port và URI mà không sửa mã nguồn.
+Before release, ensure clients are configured with the target environment's address rather than hardcoding `localhost` in containers or clusters. Use environment variables or Spring profiles to switch hosts, ports, and URIs without modifying source code.
 
-## 12. Kết luận
+## 12. Conclusion
 
-server.port cấu hình cổng HTTP của web server. Khi RSocket chạy qua TCP, spring.rsocket.server.port cấu hình một listener TCP riêng. Khi RSocket chạy qua WebSocket, endpoint được gắn vào web server và dùng chung server.port, còn spring.rsocket.server.mapping-path xác định đường dẫn Upgrade.
+`server.port` configures the web server's HTTP port. When RSocket runs over TCP, `spring.rsocket.server.port` configures a dedicated TCP listener. When RSocket runs over WebSocket, the endpoint attaches to the web server and shares `server.port`, while `spring.rsocket.server.mapping-path` defines the Upgrade path.
 
-Hãy phân biệt rõ host/port của transport với mapping path WebSocket và route nghiệp vụ RSocket. Cấu hình đúng từ Spring Boot tới client, Docker, Kubernetes và proxy sẽ giúp tránh lỗi kết nối sai cổng và triển khai realtime ổn định hơn.
+Clearly separate transport host/port from WebSocket mapping path and RSocket business routes. Proper configuration across Spring Boot, clients, Docker, Kubernetes, and proxies avoids wrong-port connection failures and enables reliable realtime deployments.

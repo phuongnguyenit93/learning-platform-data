@@ -1,20 +1,20 @@
-# Đóng gói serializer và deserializer bằng SimpleModule
+# Packaging Serializers and Deserializers with SimpleModule
 
-Jackson cho phép tùy biến cách một kiểu Java được ghi thành JSON và cách JSON được đọc thành kiểu Java. Khi chỉ có một property đặc biệt, có thể gắn serializer hoặc deserializer trực tiếp bằng annotation. Nhưng khi một ứng dụng cần tái sử dụng nhiều bộ xử lý, áp dụng chúng cho kiểu thuộc thư viện bên ngoài hoặc giữ domain model không phụ thuộc annotation Jackson, việc đóng gói các thành phần đó thành một module sẽ dễ quản lý hơn.
+Jackson allows customizing how a Java type is written to JSON and how JSON is read into a Java type. When there is only a single special property, a serializer or deserializer can be attached directly using annotations. However, when an application needs to reuse multiple handlers, apply them to types from an external library, or keep the domain model free from Jackson annotations, packaging those components into a module makes management easier.
 
-SimpleModule là lớp tiện ích của Jackson Databind để đăng ký các serializer, deserializer, key serializer, key deserializer và một số thành phần mở rộng khác. Sau khi đăng ký module vào ObjectMapper, các lần serialize và deserialize dùng mapper đó có thể sử dụng những bộ xử lý đã khai báo.
+SimpleModule is a Jackson Databind utility class for registering serializers, deserializers, key serializers, key deserializers, and several other extension components. After registering the module with an ObjectMapper, serialization and deserialization operations using that mapper can utilize the declared handlers.
 
-Bài này tập trung vào cách xây dựng module, đăng ký đúng phạm vi và kiểm thử hai chiều. Cần nhớ rằng serializer chỉ quyết định chiều Java sang JSON; muốn đọc lại JSON thành object, phải có deserializer hoặc một cơ chế binding phù hợp.
+This lesson focuses on how to build a module, register it with the proper scope, and perform round-trip testing. Remember that a serializer only governs the Java-to-JSON direction; to read JSON back into an object, you must have a deserializer or a suitable binding mechanism.
 
-## 1. Module giải quyết vấn đề gì?
+## 1. What Problem Does a Module Solve?
 
-Giả sử ứng dụng có value object Money:
+Suppose the application has a `Money` value object:
 
 ~~~java
 public record Money(BigDecimal amount, String currency) {}
 ~~~
 
-Jackson có thể serialize record theo cấu trúc property mặc định. Nhưng hợp đồng của một hệ thống bên ngoài yêu cầu một dạng wire riêng, chẳng hạn:
+Jackson can serialize the record using its default property structure. However, an external system's contract requires a specific wire format, such as:
 
 ~~~json
 {
@@ -23,9 +23,9 @@ Jackson có thể serialize record theo cấu trúc property mặc định. Như
 }
 ~~~
 
-Ứng dụng cũng muốn kiểm tra chặt rằng amount phải là JSON number, currency phải là JSON string và không chấp nhận field sai kiểu.
+The application also wants to strictly validate that `amount` must be a JSON number, `currency` must be a JSON string, and fields with incorrect types are rejected.
 
-Có thể viết MoneySerializer và MoneyDeserializer. Nếu mỗi class đều được gắn annotation hoặc mỗi service tự tạo mapper riêng, cấu hình có thể bị phân tán. Một module gom các bộ xử lý liên quan vào một đơn vị:
+You can write `MoneySerializer` and `MoneyDeserializer`. If every class is annotated individually or every service creates its own mapper, configuration can become scattered. A module groups related handlers into a single unit:
 
 ~~~text
 Money JSON module
@@ -38,33 +38,33 @@ Money JSON module
   |
   +-- CurrencyKeyDeserializer
   |
-  +-- các cấu hình Jackson liên quan
+  +-- related Jackson configurations
 ~~~
 
-ObjectMapper đăng ký module một lần. Các thành phần dùng mapper đó sẽ có cùng chính sách cho những kiểu đã đăng ký.
+`ObjectMapper` registers the module once. Components using that mapper will share the same policy for the registered types.
 
-SimpleModule đặc biệt hữu ích khi:
+SimpleModule is particularly useful when:
 
-- Nhiều kiểu cần serializer/deserializer tùy biến.
-- Cần đóng gói quy tắc JSON của một integration hoặc bounded context.
-- Không thể sửa class vì kiểu thuộc thư viện bên ngoài.
-- Domain model không muốn phụ thuộc annotation Jackson.
-- Cần đăng ký cách xử lý Map key hoặc các thành phần mở rộng liên quan.
-- Muốn cấu hình mapper tập trung và kiểm thử module như một đơn vị.
+- Multiple types require custom serializers/deserializers.
+- You need to package the JSON rules of an integration or bounded context.
+- You cannot modify the class because the type belongs to an external library.
+- You do not want the domain model to depend on Jackson annotations.
+- You need to register Map key handling or related extension components.
+- You want to centralize mapper configuration and test the module as a unit.
 
-Nếu chỉ có một property cần đổi tên hoặc định dạng theo khả năng có sẵn, annotation thường đơn giản hơn. Module phù hợp khi có logic xử lý thực sự hoặc một nhóm cấu hình cần tái sử dụng.
+If only a single property needs to be renamed or formatted using built-in capabilities, annotations are usually simpler. A module is appropriate when there is real processing logic or a group of configurations that need to be reused.
 
-## 2. SimpleModule thuộc Jackson Databind
+## 2. SimpleModule Belongs to Jackson Databind
 
-SimpleModule nằm trong package:
+SimpleModule resides in the package:
 
 ~~~java
 import com.fasterxml.jackson.databind.module.SimpleModule;
 ~~~
 
-Nó thuộc jackson-databind, không phải jackson-core. Module làm việc với các API Databind như JsonSerializer, JsonDeserializer, KeyDeserializer và ObjectMapper.
+It belongs to `jackson-databind`, not `jackson-core`. The module works with Databind APIs such as `JsonSerializer`, `JsonDeserializer`, `KeyDeserializer`, and `ObjectMapper`.
 
-Với Maven, dependency thường được quản lý bằng Jackson BOM để các artifact có cùng phiên bản:
+With Maven, dependencies are typically managed using the Jackson BOM so that artifacts share the same version:
 
 ~~~xml
 <dependency>
@@ -73,7 +73,7 @@ Với Maven, dependency thường được quản lý bằng Jackson BOM để c
 </dependency>
 ~~~
 
-Với Gradle:
+With Gradle:
 
 ~~~groovy
 dependencies {
@@ -81,19 +81,19 @@ dependencies {
 }
 ~~~
 
-Nếu dự án dùng Spring Boot hoặc một BOM khác, nên để dependency management của dự án quyết định phiên bản thay vì khai báo một phiên bản Jackson riêng lẻ cho module.
+If the project uses Spring Boot or another BOM, let the project's dependency management determine the version rather than declaring a separate Jackson version for the module.
 
-Tạo module có tên:
+Create a named module:
 
 ~~~java
 SimpleModule moneyModule = new SimpleModule("money-json-module");
 ~~~
 
-Tên module giúp nhận diện cấu hình khi debug và có ý nghĩa đối với cơ chế nhận diện module đã đăng ký. Với module dùng chung trong ứng dụng, hãy chọn tên rõ ràng và duy nhất.
+The module name helps identify the configuration during debugging and is meaningful for the registered-module detection mechanism. For a shared module in an application, choose a clear and unique name.
 
-## 3. Viết serializer cho một kiểu Java
+## 3. Writing a Serializer for a Java Type
 
-Serializer nhận giá trị Java và ghi token JSON qua JsonGenerator. Có thể kế thừa StdSerializer để khai báo kiểu được xử lý.
+A serializer receives a Java value and writes JSON tokens via `JsonGenerator`. You can extend `StdSerializer` to declare the handled type.
 
 ~~~java
 import com.fasterxml.jackson.core.JsonGenerator;
@@ -122,15 +122,15 @@ public final class MoneySerializer extends StdSerializer<Money> {
 }
 ~~~
 
-Serializer ghi một object có hai field. amount được ghi bằng writeNumberField nên JSON nhận một number; currency được ghi bằng writeStringField nên JSON nhận một string.
+The serializer writes an object with two fields. `amount` is written using `writeNumberField` so JSON receives a number; `currency` is written using `writeStringField` so JSON receives a string.
 
-Không nên tự ghép chuỗi JSON bằng StringBuilder. JsonGenerator xử lý dấu ngoặc, dấu phẩy, escaping và kiểu token. Nếu đổi writeNumberField thành writeStringField, hợp đồng cũng thay đổi từ number sang string.
+Do not manually concatenate JSON strings using `StringBuilder`. `JsonGenerator` handles braces, commas, escaping, and token types. If you change `writeNumberField` to `writeStringField`, the contract also changes from a number to a string.
 
-Với serializer dùng trong module, constructor của StdSerializer nên khai báo đúng kiểu. Khi đăng ký, truyền cả class và instance serializer để mapping được tường minh.
+For a serializer used in a module, the `StdSerializer` constructor should declare the exact type. When registering, pass both the class and the serializer instance so the mapping is explicit.
 
-## 4. Viết deserializer tương ứng
+## 4. Writing the Corresponding Deserializer
 
-Deserializer thực hiện chiều ngược lại: đọc token từ JsonParser, kiểm tra cấu trúc rồi tạo object Java.
+The deserializer performs the reverse operation: reading tokens from `JsonParser`, validating the structure, and creating the Java object.
 
 ~~~java
 import com.fasterxml.jackson.core.JsonParser;
@@ -251,15 +251,15 @@ public final class MoneyDeserializer extends StdDeserializer<Money> {
 }
 ~~~
 
-Deserializer kiểm tra root là object, đọc từng field theo tên và xác nhận loại token trước khi lấy giá trị. amount chấp nhận VALUE_NUMBER_INT hoặc VALUE_NUMBER_FLOAT vì BigDecimal có thể biểu diễn cả hai. currency chỉ chấp nhận VALUE_STRING.
+The deserializer checks that the root is an object, reads each field by name, and verifies the token type before extracting the value. `amount` accepts `VALUE_NUMBER_INT` or `VALUE_NUMBER_FLOAT` because `BigDecimal` can represent both. `currency` only accepts `VALUE_STRING`.
 
-Ví dụ này bỏ qua field không biết bằng skipChildren(). Nếu hợp đồng yêu cầu từ chối field lạ, thay nhánh default bằng JsonMappingException. Chính sách unknown property cần được chọn rõ trong deserializer tùy biến; đừng giả định cấu hình FAIL_ON_UNKNOWN_PROPERTIES sẽ tự kiểm tra các field mà code custom đã tự đọc.
+This example skips unknown fields using `skipChildren()`. If the contract requires rejecting unknown fields, replace the `default` branch with a `JsonMappingException`. The unknown property policy must be explicitly chosen in a custom deserializer; do not assume `FAIL_ON_UNKNOWN_PROPERTIES` will automatically check fields that custom code reads manually.
 
-Ví dụ cũng từ chối field amount hoặc currency bị lặp. Với một object có nhiều thuộc tính hơn, có thể dùng Set tên field đã thấy hoặc bật strict duplicate detection ở JsonFactory.
+The example also rejects duplicate `amount` or `currency` fields. For an object with more properties, you can use a `Set` of seen field names or enable strict duplicate detection on `JsonFactory`.
 
-## 5. Đăng ký serializer và deserializer trong SimpleModule
+## 5. Registering Serializers and Deserializers in SimpleModule
 
-Sau khi có các lớp xử lý, đăng ký chúng vào module:
+Once you have the handler classes, register them in the module:
 
 ~~~java
 SimpleModule moneyModule = new SimpleModule("money-json-module");
@@ -268,12 +268,12 @@ moneyModule.addSerializer(Money.class, new MoneySerializer());
 moneyModule.addDeserializer(Money.class, new MoneyDeserializer());
 ~~~
 
-Các phương thức này ghép kiểu Java với bộ xử lý tương ứng:
+These methods pair a Java type with its corresponding handler:
 
-- addSerializer(type, serializer) đăng ký cách ghi kiểu.
-- addDeserializer(type, deserializer) đăng ký cách đọc kiểu.
+- `addSerializer(type, serializer)` registers how to write the type.
+- `addDeserializer(type, deserializer)` registers how to read the type.
 
-Tiếp theo, đăng ký module vào ObjectMapper:
+Next, register the module with `ObjectMapper`:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -281,20 +281,20 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Hoặc với mapper được tạo trực tiếp:
+Or with a directly instantiated mapper:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
 mapper.registerModule(moneyModule);
 ~~~
 
-Hai cách đều có mục đích đăng ký module. Dùng builder thường thuận tiện khi muốn hoàn tất cấu hình trước khi tạo mapper. Với ứng dụng có mapper được framework quản lý, cần đăng ký module vào đúng mapper mà HTTP converter hoặc message serializer thực sự sử dụng.
+Both approaches serve the purpose of registering the module. Using the builder is often convenient when you want to finalize configuration before creating the mapper. In applications with a framework-managed mapper, you need to register the module on the exact mapper that the HTTP converter or message serializer actually uses.
 
-Sau khi mapper được cấu hình xong, hãy chia sẻ mapper đó thay vì tạo mapper mới ở từng request. ObjectMapper được thiết kế để dùng chung sau khi cấu hình hoàn tất; không nên thay đổi cấu hình module trong khi các luồng đang serialize/deserialize.
+After the mapper is configured, share that mapper rather than creating a new mapper per request. `ObjectMapper` is designed to be shared once configuration is complete; do not mutate module configuration while threads are serializing/deserializing.
 
-## 6. Ví dụ sử dụng module hai chiều
+## 6. Two-Way Module Usage Example
 
-Sau khi đăng ký, serialize Money:
+After registration, serialize `Money`:
 
 ~~~java
 Money money = new Money(new BigDecimal("1250.50"), "VND");
@@ -302,7 +302,7 @@ Money money = new Money(new BigDecimal("1250.50"), "VND");
 String json = mapper.writeValueAsString(money);
 ~~~
 
-JSON nhận được:
+The resulting JSON:
 
 ~~~json
 {
@@ -311,27 +311,27 @@ JSON nhận được:
 }
 ~~~
 
-Deserialize lại:
+Deserialize it back:
 
 ~~~java
 Money restored = mapper.readValue(json, Money.class);
 ~~~
 
-Deserializer kiểm tra token và tạo Money. Có thể sử dụng cùng mapper cho cả hai chiều.
+The deserializer checks the tokens and creates `Money`. You can use the same mapper for both directions.
 
-Round-trip test giúp xác nhận serializer và deserializer thống nhất với nhau. Nếu serializer ghi amount thành JSON string nhưng deserializer chỉ nhận JSON number, hợp đồng hai chiều sẽ không khớp. Khi hai chiều cố ý khác nhau, cần ghi rõ đó là API chỉ xuất hoặc chỉ nhận.
+Round-trip tests help verify that the serializer and deserializer agree with each other. If the serializer writes `amount` as a JSON string while the deserializer only accepts a JSON number, the two-way contract will mismatch. When the two directions are intentionally different, document clearly that it is an output-only or input-only API.
 
-## 7. Đăng ký key serializer và key deserializer cho Map
+## 7. Registering Key Serializers and Key Deserializers for Map
 
-Một Map được ghi thành JSON object. Giá trị Map được serialize như value thông thường, nhưng key trở thành tên property JSON. Vì vậy, key có cơ chế riêng.
+A `Map` is written as a JSON object. Map values are serialized as regular values, whereas keys become JSON property names. Therefore, keys have their own separate mechanism.
 
-Ví dụ:
+Example:
 
 ~~~java
 Map<Currency, BigDecimal> balances;
 ~~~
 
-Currency là kiểu Java, còn tên field trong JSON phải là chuỗi như USD hoặc VND. Serializer cho value Currency không quyết định cách ghi key này.
+`Currency` is a Java type, while the field name in JSON must be a string such as `USD` or `VND`. A value serializer for `Currency` does not govern how this key is written.
 
 Key serializer:
 
@@ -385,7 +385,7 @@ public final class CurrencyKeyDeserializer extends KeyDeserializer {
 }
 ~~~
 
-Đăng ký trong cùng module:
+Register them in the same module:
 
 ~~~java
 moneyModule.addKeySerializer(
@@ -399,7 +399,7 @@ moneyModule.addKeyDeserializer(
 );
 ~~~
 
-Ví dụ Map:
+Map example:
 
 ~~~java
 Map<Currency, BigDecimal> balances = new HashMap<>();
@@ -409,7 +409,7 @@ balances.put(Currency.getInstance("USD"), new BigDecimal("10.50"));
 String json = mapper.writeValueAsString(balances);
 ~~~
 
-JSON có thể có dạng:
+The JSON can look like:
 
 ~~~json
 {
@@ -418,7 +418,7 @@ JSON có thể có dạng:
 }
 ~~~
 
-Khi đọc:
+When reading:
 
 ~~~java
 JavaType mapType = mapper.getTypeFactory()
@@ -432,22 +432,22 @@ Map<Currency, BigDecimal> restored =
     mapper.readValue(json, mapType);
 ~~~
 
-Key deserializer nhận tên property dạng String và chuyển nó thành Currency. Nếu key không hợp lệ, context.handleWeirdKey báo lỗi mapping theo cơ chế của Jackson.
+The key deserializer receives the property name as a `String` and converts it into a `Currency`. If the key is invalid, `context.handleWeirdKey` reports a mapping error using Jackson's mechanism.
 
-Hãy phân biệt rõ ba vai trò:
+Distinguish the four roles clearly:
 
-| API đăng ký | Xử lý |
+| Registration API | Handles |
 |---|---|
-| addSerializer | Giá trị của một kiểu Java. |
-| addDeserializer | Đọc giá trị JSON thành một kiểu Java. |
-| addKeySerializer | Chuyển Map key thành tên field JSON. |
-| addKeyDeserializer | Chuyển tên field JSON thành Map key Java. |
+| `addSerializer` | Value of a Java type. |
+| `addDeserializer` | Reading a JSON value into a Java type. |
+| `addKeySerializer` | Converting a Map key into a JSON field name. |
+| `addKeyDeserializer` | Converting a JSON field name into a Java Map key. |
 
-Nếu Map dùng key kiểu tùy chỉnh, cần kiểm tra rằng cách chuyển key thành String là duy nhất. Hai key Java khác nhau không nên bị ghi thành cùng một tên JSON.
+If a Map uses a custom key type, verify that converting the key to a `String` produces unique results. Two distinct Java keys should not be written as the same JSON name.
 
-## 8. Serializer cho phần tử collection và value của Map
+## 8. Serializers for Collection Elements and Map Values
 
-Collection có cấu trúc container, còn phần tử bên trong được serialize theo serializer của kiểu phần tử. Nếu module đã đăng ký MoneySerializer cho Money, các property kiểu List<Money> thường sử dụng serializer Money cho từng phần tử.
+A collection has a container structure, while the elements inside are serialized according to the serializer for the element type. If the module has registered `MoneySerializer` for `Money`, properties of type `List<Money>` will normally use the `Money` serializer for each element.
 
 ~~~java
 public record InvoiceResponse(
@@ -456,39 +456,39 @@ public record InvoiceResponse(
 ) {}
 ~~~
 
-Không cần đăng ký một serializer riêng cho List<Money> nếu chỉ muốn từng Money được ghi theo MoneySerializer.
+There is no need to register a separate serializer for `List<Money>` if you only want each `Money` to be written using `MoneySerializer`.
 
-Nếu chỉ một property collection cần cách ghi khác, có thể dùng annotation ở property:
+If only a single collection property needs a different output format, you can use an annotation on the property:
 
 ~~~java
 @JsonSerialize(contentUsing = SpecialMoneySerializer.class)
 private List<Money> specialAmounts;
 ~~~
 
-Các thuộc tính annotation có vai trò khác nhau:
+The annotation attributes have distinct roles:
 
-- using: serializer cho chính property.
-- contentUsing: serializer cho phần tử collection hoặc value của container.
-- keyUsing: serializer cho key của Map.
+- `using`: serializer for the property itself.
+- `contentUsing`: serializer for collection elements or container values.
+- `keyUsing`: serializer for Map keys.
 
-SimpleModule cũng có thể đăng ký serializer theo kiểu phần tử để tái sử dụng trên nhiều collection. Nếu yêu cầu phụ thuộc generic type phức tạp, không nên cố đăng ký một serializer cho List.class rồi kỳ vọng phân biệt được mọi List<Money>, List<String> và List<OtherType>. Type erasure làm cho mapping theo raw class không đủ thông tin về generic argument. Khi cần xử lý generic type nâng cao, hãy xem xét contextual serializer hoặc extension API phù hợp hơn.
+SimpleModule can also register serializers by element type for reuse across multiple collections. If requirements depend on complex generic types, do not try to register a serializer for `List.class` and expect to distinguish every `List<Money>`, `List<String>`, and `List<OtherType>`. Type erasure means mapping by raw class does not provide enough information about generic arguments. When advanced generic type handling is needed, consider a contextual serializer or a more appropriate extension API.
 
-## 9. Module có thể đóng gói nhiều thành phần hơn serializer
+## 9. Modules Can Package More Components Than Serializers
 
-SimpleModule còn hỗ trợ đăng ký các thành phần Databind khác, tùy phiên bản Jackson, chẳng hạn:
+SimpleModule also supports registering other Databind components, depending on the Jackson version, such as:
 
-| Thành phần | Công dụng |
+| Component | Purpose |
 |---|---|
-| addSerializer | Serializer cho kiểu giá trị. |
-| addDeserializer | Deserializer cho kiểu giá trị. |
-| addKeySerializer | Serializer cho Map key. |
-| addKeyDeserializer | Deserializer cho Map key. |
-| addAbstractTypeMapping | Ánh xạ kiểu trừu tượng sang kiểu triển khai. |
-| addBeanSerializerModifier | Điều chỉnh quá trình tạo bean serializer. |
-| addBeanDeserializerModifier | Điều chỉnh quá trình tạo bean deserializer. |
-| addValueInstantiator | Tùy biến cách tạo instance. |
+| `addSerializer` | Serializer for a value type. |
+| `addDeserializer` | Deserializer for a value type. |
+| `addKeySerializer` | Serializer for a Map key. |
+| `addKeyDeserializer` | Deserializer for a Map key. |
+| `addAbstractTypeMapping` | Maps an abstract type to an implementation type. |
+| `addBeanSerializerModifier` | Customizes the bean serializer construction process. |
+| `addBeanDeserializerModifier` | Customizes the bean deserializer construction process. |
+| `addValueInstantiator` | Customizes how instances are created. |
 
-Ví dụ ánh xạ interface sang implementation:
+Example of mapping an interface to an implementation:
 
 ~~~java
 module.addAbstractTypeMapping(
@@ -497,21 +497,21 @@ module.addAbstractTypeMapping(
 );
 ~~~
 
-Khi Jackson cần tạo kiểu PaymentMethod, mapping có thể hướng quá trình tạo object đến CardPaymentMethod. Cần bảo đảm kiểu triển khai tương thích và JSON có đủ thông tin để tạo instance.
+When Jackson needs to instantiate `PaymentMethod`, the mapping can direct object creation to `CardPaymentMethod`. Ensure the implementation type is compatible and the JSON contains enough information to create the instance.
 
-Các modifier và value instantiator là cơ chế mở rộng sâu hơn. Nếu chỉ cần serializer/deserializer cho một kiểu cụ thể, các phương thức addSerializer và addDeserializer là đủ; không nên thêm modifier phức tạp khi chưa có nhu cầu.
+Modifiers and value instantiators are deeper extension mechanisms. If you only need a serializer/deserializer for a specific type, `addSerializer` and `addDeserializer` are sufficient; avoid adding complex modifiers before there is a real need.
 
-API cụ thể có thể khác theo dòng Jackson. Hãy tham chiếu phiên bản jackson-databind mà dự án đang dùng trước khi sử dụng các extension nâng cao.
+Specific APIs may vary across Jackson release lines. Refer to the `jackson-databind` version your project uses before adopting advanced extensions.
 
-## 10. Phân biệt SimpleModule với mix-in
+## 10. Distinguishing SimpleModule from Mix-ins
 
-Module và mix-in giải quyết hai nhu cầu liên quan nhưng khác nhau.
+Modules and mix-ins solve two related but different needs.
 
-**SimpleModule** đăng ký logic thực thi như serializer, deserializer, key serializer và các thành phần Databind.
+**SimpleModule** registers execution logic such as serializers, deserializers, key serializers, and Databind components.
 
-**Mix-in** bổ sung metadata annotation cho một class mà không sửa source class đó. Mix-in thường được gắn bằng ObjectMapper.addMixIn().
+**Mix-ins** add annotation metadata to a class without modifying that class's source code. Mix-ins are typically attached using `ObjectMapper.addMixIn()`.
 
-Ví dụ một class thuộc thư viện bên ngoài:
+Example of a class from an external library:
 
 ~~~java
 public class VendorUser {
@@ -520,7 +520,7 @@ public class VendorUser {
 }
 ~~~
 
-Muốn đổi tên property khi serialize, có thể tạo mix-in:
+To rename a property during serialization, you can create a mix-in:
 
 ~~~java
 abstract class VendorUserMixIn {
@@ -530,7 +530,7 @@ abstract class VendorUserMixIn {
 }
 ~~~
 
-Đăng ký:
+Registration:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -538,15 +538,15 @@ ObjectMapper mapper = new ObjectMapper();
 mapper.addMixIn(VendorUser.class, VendorUserMixIn.class);
 ~~~
 
-Mix-in cho Jackson biết cách áp dụng annotation như thể chúng nằm trên class đích. Nó không tự chứa logic serialize tùy biến.
+A mix-in tells Jackson to apply annotations as if they were on the target class. It does not itself contain custom serialization logic.
 
-Nếu class bên ngoài cần một wire format hoàn toàn riêng, module có thể đăng ký serializer/deserializer. Nếu chỉ cần thêm annotation chuẩn như @JsonProperty, @JsonIgnore hoặc @JsonFormat, mix-in có thể đủ.
+If an external class needs a completely custom wire format, a module can register a serializer/deserializer. If you only need to add standard annotations such as `@JsonProperty`, `@JsonIgnore`, or `@JsonFormat`, a mix-in may be enough.
 
-Có thể kết hợp cả hai: module đóng gói custom handlers, còn mix-in bổ sung annotation cho các property khác. Hãy tránh cấu hình hai cơ chế cùng điều khiển một kiểu theo những cách mâu thuẫn; khi custom serializer đã tự ghi toàn bộ object, nhiều annotation property mặc định có thể không còn tác động đến output đó.
+Both can be combined: a module packages custom handlers, while mix-ins add annotations for other properties. Avoid configuring both mechanisms to control the same type in conflicting ways; when a custom serializer writes the entire object manually, many default property annotations may no longer affect that output.
 
-## 11. Đóng gói module thành class dùng lại
+## 11. Packaging a Module as a Reusable Class
 
-Thay vì tạo và đăng ký SimpleModule rải rác, có thể tạo một factory:
+Instead of creating and registering `SimpleModule` in scattered places, you can create a factory:
 
 ~~~java
 public final class MoneyJacksonModule {
@@ -574,7 +574,7 @@ public final class MoneyJacksonModule {
 }
 ~~~
 
-Cách sử dụng:
+Usage:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -582,22 +582,22 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Factory này giúp các ứng dụng dùng chung một cấu hình Money. Nếu module có nhiều thành phần phụ thuộc nhau, có thể tạo constructor hoặc builder riêng thay vì factory static.
+This factory helps applications share a single `Money` configuration. If the module has multiple interdependent components, you can create a dedicated constructor or builder instead of a static factory.
 
-Một module có thể được đóng gói thành thư viện nội bộ để nhiều service dùng chung. Khi làm vậy:
+A module can be packaged into an internal library for multiple services to share. When doing so:
 
-- Công bố rõ các kiểu Java được hỗ trợ.
-- Tài liệu hóa JSON shape mà serializer tạo ra.
-- Tài liệu hóa input mà deserializer chấp nhận.
-- Đồng bộ phiên bản Jackson với dependency management của ứng dụng.
-- Tránh để module phụ thuộc vào mapper toàn cục hoặc trạng thái mutable của request.
-- Có test độc lập cho module và test tích hợp ở ứng dụng sử dụng nó.
+- Clearly publish the supported Java types.
+- Document the JSON shape produced by the serializer.
+- Document the input accepted by the deserializer.
+- Align the Jackson version with the application's dependency management.
+- Avoid having the module depend on a global mapper or mutable request state.
+- Include standalone tests for the module and integration tests in consuming applications.
 
-## 12. Đăng ký module trong ứng dụng framework
+## 12. Registering a Module in Framework Applications
 
-Trong ứng dụng Java thuần, có thể đăng ký trực tiếp bằng JsonMapper.builder() hoặc ObjectMapper.registerModule().
+In a plain Java application, you can register directly using `JsonMapper.builder()` or `ObjectMapper.registerModule()`.
 
-Trong Spring Boot, các phiên bản auto-configuration thông dụng có thể tự phát hiện bean kiểu Module và đăng ký chúng vào ObjectMapper do framework tạo. Ví dụ:
+In Spring Boot, common auto-configuration versions can automatically detect beans of type `Module` and register them with the framework-created `ObjectMapper`. For example:
 
 ~~~java
 @Configuration
@@ -610,15 +610,15 @@ public class JacksonConfiguration {
 }
 ~~~
 
-Điều này phụ thuộc vào cấu hình và phiên bản Spring Boot. Nếu ứng dụng tự tạo ObjectMapper, dùng custom HttpMessageConverter hoặc có nhiều mapper cho các integration khác nhau, cần đăng ký module vào từng mapper thực sự được sử dụng.
+This behavior depends on the Spring Boot configuration and version. If the application creates its own `ObjectMapper`, uses a custom `HttpMessageConverter`, or has multiple mappers for different integrations, you must register the module on each mapper actually being used.
 
-Một lỗi dễ gặp là tạo module đúng nhưng đăng ký vào mapper không được endpoint sử dụng. Unit test với mapper tự tạo vẫn có thể thành công, trong khi HTTP request thực tế tiếp tục dùng mapper mặc định.
+A common mistake is creating a valid module but registering it on a mapper not used by the endpoint. Unit tests with a manually created mapper may still pass, while actual HTTP requests continue using the default mapper.
 
-Vì vậy, với framework, hãy kiểm tra bean, converter hoặc message codec ở đúng đường dữ liệu. Integration test qua HTTP hoặc message consumer giúp xác nhận module đã được áp dụng thực sự.
+Therefore, with frameworks, check the bean, converter, or message codec on the actual data path. Integration tests through HTTP or message consumers help confirm the module has actually been applied.
 
-## 13. Thứ tự đăng ký và xung đột giữa các module
+## 13. Registration Order and Conflicts Between Modules
 
-Một ứng dụng có thể đăng ký nhiều module:
+An application can register multiple modules:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -628,74 +628,74 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Mỗi module có thể bổ sung handler cho các kiểu khác nhau. Tuy nhiên, nếu hai module cùng đăng ký serializer hoặc deserializer cho một kiểu, cấu hình có thể có xung đột hoặc phụ thuộc vào thứ tự đăng ký và cơ chế lookup của phiên bản Jackson.
+Each module can add handlers for different types. However, if two modules both register a serializer or deserializer for the same type, the configuration can conflict or depend on registration order and the lookup mechanism of the Jackson version.
 
-Không nên để nhiều module cùng định nghĩa một wire representation cho Money mà không có quyết định rõ ràng. Hãy:
+Do not let multiple modules define a wire representation for `Money` without an explicit decision. Ensure:
 
-- Mỗi kiểu wire có một nơi sở hữu chính.
-- Tách mapper nếu hai integration cần biểu diễn khác nhau.
-- Đặt tên module rõ ràng.
-- Kiểm tra thứ tự đăng ký nếu có override có chủ đích.
-- Viết test trên mapper được cấu hình cuối cùng.
+- Each wire type has one primary owner.
+- Separate mappers are used if two integrations require different representations.
+- Modules are named clearly.
+- Registration order is verified if there is an intentional override.
+- Tests are written against the final configured mapper.
 
-Đăng ký cùng một module nhiều lần cũng không phải cách cập nhật serializer. Hãy xây dựng mapper với tập module hoàn chỉnh ngay từ đầu. Nếu cần chính sách khác, tạo mapper hoặc ObjectWriter/ObjectReader phù hợp thay vì thay đổi cấu hình trong lúc xử lý request.
+Registering the same module multiple times is also not a way to update a serializer. Build the mapper with the complete set of modules from the start. If a different policy is needed, create an appropriate mapper or `ObjectWriter`/`ObjectReader` instead of mutating configuration during request processing.
 
-## 14. Giới hạn của đăng ký theo kiểu trong SimpleModule
+## 14. Limitations of Type-Based Registration in SimpleModule
 
-SimpleModule được thiết kế cho các mapping class-to-handler thông dụng. Khi đăng ký serializer cho một class cơ sở hoặc interface, đừng mặc định rằng mọi subtype đều sẽ được xử lý theo đúng serializer đó trong mọi tình huống.
+SimpleModule is designed for common class-to-handler mappings. When registering a serializer for a base class or interface, do not assume every subtype will be handled by that exact serializer in every situation.
 
-Ví dụ:
+Example:
 
 ~~~java
 module.addSerializer(PaymentMethod.class, new PaymentMethodSerializer());
 ~~~
 
-Nếu ứng dụng có CardPaymentMethod và BankTransferMethod, hãy kiểm tra cách Jackson chọn serializer cho từng kiểu runtime. Nếu mỗi subtype có JSON shape riêng, đăng ký serializer cụ thể cho từng subtype hoặc dùng cơ chế polymorphic/extension phù hợp.
+If the application has `CardPaymentMethod` and `BankTransferMethod`, check how Jackson selects the serializer for each runtime type. If each subtype has its own JSON shape, register a specific serializer for each subtype or use an appropriate polymorphic/extension mechanism.
 
-Tương tự, đăng ký cho raw List.class không cung cấp đủ thông tin để phân biệt List<Money> với List<String>. Serializer cho phần tử Money thường là lựa chọn đúng nếu mọi Money trong collection có cùng wire format.
+Similarly, registering for raw `List.class` does not provide enough information to distinguish `List<Money>` from `List<String>`. A serializer for the `Money` element type is usually the right choice if all `Money` instances in collections share the same wire format.
 
-Khi cần matching theo hệ thống kế thừa, generic type hoặc điều kiện phức tạp, có thể cần API mở rộng như Serializers, Deserializers, BeanSerializerModifier hoặc ContextualSerializer. Hãy chọn extension theo yêu cầu thực tế thay vì biến SimpleModule thành một framework registry quá phức tạp.
+When matching by inheritance hierarchy, generic types, or complex conditions is needed, you may need extension APIs such as `Serializers`, `Deserializers`, `BeanSerializerModifier`, or `ContextualSerializer`. Choose an extension based on actual requirements rather than turning `SimpleModule` into an overly complex registry framework.
 
-## 15. Xử lý null trong custom serializer và deserializer
+## 15. Handling Nulls in Custom Serializers and Deserializers
 
-Jackson thường xử lý giá trị null bằng null serializer riêng. Vì vậy, phương thức serialize() của MoneySerializer thường không được gọi với value null trong đường serialize thông thường.
+Jackson normally handles null values using a dedicated null serializer. Therefore, `MoneySerializer.serialize()` is typically not called with a null value in the normal serialization path.
 
-Nếu muốn property null bị bỏ qua, có thể dùng @JsonInclude hoặc cấu hình inclusion trên mapper. Nếu cần null serializer riêng, có thể dùng nullsUsing ở property hoặc cơ chế provider tương ứng.
+If you want null properties to be omitted, you can use `@JsonInclude` or configure inclusion on the mapper. If you need a custom null serializer, you can use `nullsUsing` on the property or the corresponding provider mechanism.
 
-Ở chiều đọc, explicit JSON null có thể được xử lý qua getNullValue() của deserializer hoặc cấu hình null phù hợp. Không nên cho rằng deserialize() luôn được gọi với token VALUE_NULL.
+On the reading side, an explicit JSON null can be handled via the deserializer's `getNullValue()` or appropriate null configuration. Do not assume `deserialize()` is always called with the `VALUE_NULL` token.
 
-Missing property cũng khác explicit null. Deserializer cho một kiểu không tự biết property đã vắng mặt trong object cha nếu Databind không gọi nó cho property đó. Muốn kiểm soát field bắt buộc bị thiếu, cần creator/property validation hoặc custom deserializer cho object cha.
+A missing property also differs from an explicit null. A deserializer for a type does not automatically know that a property was absent in the parent object if Databind does not invoke it for that property. To enforce missing required fields, you need creator/property validation or a custom deserializer for the parent object.
 
-Hãy kiểm thử riêng:
-- Property bị thiếu.
-- Property có JSON null.
-- Property có giá trị đúng kiểu.
-- Property có giá trị rỗng.
-- Property có token sai kiểu.
+Test separately:
+- Missing property.
+- Property with JSON null.
+- Property with a valid-type value.
+- Property with an empty value.
+- Property with a wrong token type.
 
-## 16. Tránh giữ trạng thái theo từng request trong serializer
+## 16. Avoiding Per-Request State in Serializers
 
-Serializer và deserializer được mapper quản lý và có thể được tái sử dụng qua nhiều lần gọi. Không nên lưu dữ liệu tạm của một request vào field mutable của serializer rồi thay đổi khi serialize.
+Serializers and deserializers are managed by the mapper and can be reused across many calls. Do not store temporary per-request data in a mutable field of a serializer and mutate it during serialization.
 
-Không nên:
+Avoid:
 
 ~~~java
 public final class MoneySerializer extends StdSerializer<Money> {
     private String currentCurrency;
 
-    // serialize() cập nhật currentCurrency theo từng value
+    // serialize() updates currentCurrency for each value
 }
 ~~~
 
-Nếu nhiều luồng cùng sử dụng serializer, trạng thái này có thể bị ghi đè và gây kết quả không xác định.
+If multiple threads use the serializer concurrently, this state can be overwritten and cause nondeterministic results.
 
-Serializer nên ưu tiên stateless: nhận value, ghi output, rồi kết thúc. Nếu quy tắc phụ thuộc metadata của property, dùng ContextualSerializer để tạo instance cấu hình theo property thay vì giữ trạng thái request trong một singleton mutable.
+Serializers should preferably be stateless: receive a value, write output, and finish. If rules depend on property metadata, use `ContextualSerializer` to create a per-property configured instance rather than holding request state in a mutable singleton.
 
-Deserializer cũng nên tránh tích lũy dữ liệu giữa các lần gọi. Mọi biến parse như amount, currency và tập field đã thấy phải là biến local trong deserialize().
+Deserializers should also avoid accumulating data across invocations. All parsing variables such as `amount`, `currency`, and the set of seen fields must be local variables inside `deserialize()`.
 
-## 17. Kiểm thử module bằng round-trip test
+## 17. Testing a Module with Round-Trip Tests
 
-Test nên tạo mapper bằng đúng module production sử dụng, sau đó kiểm tra cả serialize lẫn deserialize.
+Tests should build a mapper using the exact module used in production, then verify both serialization and deserialization.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -751,9 +751,9 @@ class MoneyJacksonModuleTest {
 }
 ~~~
 
-Assertion trên so sánh BigDecimal trực tiếp để tránh mất độ chính xác khi chuyển qua double. Với record Money, equals() của BigDecimal phân biệt scale, nên hãy thống nhất scale trong input hoặc so sánh bằng compareTo() nếu hợp đồng không xem scale là khác biệt.
+The assertions above compare `BigDecimal` directly to avoid precision loss from converting via `double`. For the `Money` record, `BigDecimal.equals()` distinguishes scale, so keep scale consistent in inputs or compare using `compareTo()` if the contract does not treat scale as a difference.
 
-Bổ sung test cho Map key:
+Add a test for Map keys:
 
 ~~~java
 @Test
@@ -777,42 +777,41 @@ void roundTripsCurrencyMapKeys() throws Exception {
 }
 ~~~
 
-Cần có thêm test cho key không hợp lệ, field thiếu, null, sai token type, unknown field và duplicate field theo chính sách của module.
+Additional tests are needed for invalid keys, missing fields, nulls, wrong token types, unknown fields, and duplicate fields according to the module's policy.
 
-## 18. Những lỗi thường gặp khi đóng gói module
+## 18. Common Mistakes When Packaging Modules
 
-| Vấn đề | Nguyên nhân thường gặp | Hướng xử lý |
+| Issue | Common Cause | Resolution |
 |---|---|---|
-| Serializer không được gọi | Module chưa đăng ký vào mapper thực tế hoặc kiểu runtime khác kiểu đã đăng ký. | Kiểm tra mapper và kiểu runtime của value. |
-| Deserializer không được gọi | Endpoint đang dùng mapper/converter khác. | Kiểm tra đường binding thực tế. |
-| Map key vẫn sai định dạng | Chỉ đăng ký value serializer. | Đăng ký key serializer/deserializer riêng. |
-| List có phần tử không đúng wire format | Đăng ký serializer cho raw collection thay vì kiểu phần tử. | Đăng ký serializer cho phần tử hoặc dùng contentUsing. |
-| Field lạ vẫn được chấp nhận | Custom deserializer tự bỏ qua unknown field. | Thay skip bằng lỗi nếu hợp đồng yêu cầu strict. |
-| Null không đi qua deserialize() | Jackson dùng null handling riêng. | Xem getNullValue(), null configuration hoặc nullsUsing. |
-| Serializer hoạt động ở unit test nhưng không hoạt động qua HTTP | Test dùng mapper tự tạo khác mapper của framework. | Viết integration test qua đúng endpoint/converter. |
-| Hai module ghi cùng một kiểu khác nhau | Mapping bị đăng ký trùng. | Tách mapper hoặc xác định một handler sở hữu duy nhất. |
-| Serializer gây lỗi khi chạy song song | Có state mutable dùng chung giữa các request. | Giữ serializer stateless hoặc contextual hóa cấu hình. |
+| Serializer is not invoked | Module is not registered on the actual mapper, or runtime type differs from registered type. | Check the mapper and the runtime type of the value. |
+| Deserializer is not invoked | Endpoint uses a different mapper/converter. | Inspect the actual binding path. |
+| Map keys are still formatted incorrectly | Only the value serializer was registered. | Register a separate key serializer/deserializer. |
+| List elements have the wrong wire format | Serializer was registered for raw collection instead of element type. | Register the serializer for the element type or use `contentUsing`. |
+| Unknown fields are still accepted | Custom deserializer skips unknown fields itself. | Replace skip with an error if the contract requires strictness. |
+| Null does not go through `deserialize()` | Jackson uses separate null handling. | Check `getNullValue()`, null configuration, or `nullsUsing`. |
+| Serializer works in unit tests but not over HTTP | Test uses a manually created mapper different from the framework's mapper. | Write an integration test through the actual endpoint/converter. |
+| Two modules write the same type differently | Duplicate mapping registration. | Separate mappers or designate a single owning handler. |
+| Serializer fails under concurrent execution | Mutable state shared across requests. | Keep the serializer stateless or contextualize configuration. |
 
-## 19. Quy trình xây dựng một module có thể tái sử dụng
+## 19. Workflow for Building a Reusable Module
 
-Khi tạo module cho một nhóm kiểu dữ liệu, có thể làm theo trình tự:
+When creating a module for a group of data types, you can follow this sequence:
 
-1. Xác định các kiểu Java và JSON shape mà module chịu trách nhiệm.
-2. Viết serializer cho chiều ghi và deserializer cho chiều đọc nếu cần round-trip.
-3. Viết key serializer/key deserializer riêng cho Map key.
-4. Quy định rõ null, missing, empty, unknown field và duplicate field.
-5. Đăng ký tất cả handler vào một SimpleModule có tên rõ ràng.
-6. Đăng ký module vào ObjectMapper trước khi mapper được dùng.
-7. Nếu dùng mix-in, đăng ký metadata riêng bằng ObjectMapper.addMixIn().
-8. Kiểm thử module độc lập và qua mapper/framework thực tế.
-9. Công bố wire contract cùng phiên bản module.
-10. Tránh đăng ký handler xung đột cho cùng kiểu trong nhiều module.
+1. Identify the Java types and JSON shapes the module is responsible for.
+2. Write the serializer for the write direction and the deserializer for the read direction if round-trip is needed.
+3. Write separate key serializers/key deserializers for Map keys.
+4. Clearly define policies for null, missing, empty, unknown fields, and duplicate fields.
+5. Register all handlers in a clearly named `SimpleModule`.
+6. Register the module on `ObjectMapper` before the mapper is used.
+7. If using mix-ins, register metadata separately via `ObjectMapper.addMixIn()`.
+8. Test the module independently and through the actual mapper/framework.
+9. Publish the wire contract alongside the module version.
+10. Avoid registering conflicting handlers for the same type across multiple modules.
 
-Một module tốt gom các quy tắc có cùng trách nhiệm. Không nên tạo một module khổng lồ chứa mọi serializer của ứng dụng nếu các nhóm dữ liệu thuộc các integration hoặc hợp đồng khác nhau. Tách module giúp mapper chỉ nhận đúng chính sách cần thiết.
+A good module groups rules with a shared responsibility. Do not create a giant module containing every serializer in the application if the data groups belong to different integrations or contracts. Splitting modules ensures mappers receive only the policies they need.
 
-## Kết luận
+## Conclusion
 
-SimpleModule giúp đóng gói serializer, deserializer và các bộ xử lý JSON liên quan thành một đơn vị có thể đăng ký vào ObjectMapper. Dùng addSerializer/addDeserializer cho giá trị, addKeySerializer/addKeyDeserializer cho Map key, rồi đăng ký module trước khi mapper bắt đầu được sử dụng.
+SimpleModule helps package serializers, deserializers, and related JSON handlers into a single unit that can be registered with `ObjectMapper`. Use `addSerializer`/`addDeserializer` for values, `addKeySerializer`/`addKeyDeserializer` for Map keys, and register the module before the mapper begins being used.
 
-Hãy giữ serializer/deserializer stateless, kiểm tra token và null theo hợp đồng, xác nhận mapper thực tế đã nhận module và kiểm thử cả hai chiều. Mix-in bổ sung annotation metadata cho class không thể sửa, còn SimpleModule đăng ký logic xử lý; hai cơ chế có thể phối hợp nhưng không thay thế nhau. Khi nhu cầu chỉ là đổi tên hoặc định dạng chuẩn, annotation vẫn gọn hơn; module phù hợp khi cần tái sử dụng một nhóm quy tắc chuyển đổi có logic rõ ràng.
-
+Keep serializers/deserializers stateless, validate tokens and nulls according to the contract, verify that the actual mapper received the module, and test both directions. Mix-ins add annotation metadata to classes that cannot be modified, while SimpleModule registers processing logic; the two mechanisms can work together, but they do not replace each other. When the requirement is simply renaming or standard formatting, annotations remain more concise; a module is appropriate when you need to reuse a group of conversion rules with explicit logic.

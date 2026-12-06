@@ -1,31 +1,31 @@
-# Volume snapshot, clone và các thành phần bổ sung cần thiết
+# Volume Snapshots, Clones, and Required Add-on Components
 
-Một ứng dụng Kubernetes lưu dữ liệu trong **PersistentVolumeClaim (PVC)** có thể giữ dữ liệu qua lần thay thế Pod, nhưng điều đó không tự tạo **bản sao tại một thời điểm**, **điểm khôi phục** hoặc **bản sao độc lập để kiểm thử**. Khi cần phục hồi sau lỗi thao tác, tạo môi trường thử nghiệm từ dữ liệu mẫu, thực hiện migration hoặc rút ngắn thời gian tạo volume, hai cơ chế thường được xem xét là **CSI Volume Snapshot** và **PVC Volume Cloning**.
+A Kubernetes application storing data in a **PersistentVolumeClaim (PVC)** can preserve data across Pod replacements, yet that alone does not create **point-in-time copies**, **recovery points**, or **independent copies for testing**. When you need recovery after operational mistakes, test environments seeded from sample data, migrations, or faster volume provisioning, two common mechanisms are **CSI Volume Snapshots** and **PVC Volume Cloning**.
 
-Hai cơ chế này khác nhau về API, vòng đời và mục đích. **Snapshot** ghi nhận một trạng thái dữ liệu tại thời điểm logic do hệ thống lưu trữ quản lý và có thể dùng làm nguồn tạo PVC mới. **Clone** dùng một PVC hiện có làm nguồn để cấp phát PVC khác. Cả hai **chỉ hoạt động nếu CSI driver, controller và các thành phần liên quan thực sự hỗ trợ**; không phải cứ có Kubernetes, PVC hoặc StorageClass thì chức năng này sẽ sẵn sàng.
+These two mechanisms differ in API, lifecycle, and purpose. A **Snapshot** captures a logical point-in-time state managed by the storage system and can serve as the source for a new PVC. A **Clone** uses an existing PVC directly as the source to provision another PVC. Both **work only when the CSI driver, controllers, and related components actually support them**; simply having Kubernetes, PVCs, or StorageClasses does not make these features ready.
 
-Trong chương **Lưu trữ bền vững** của mô-đun **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**, bài học kết nối storage với Pod, StatefulSet, scheduling, networking, RBAC, autoscaling, giám sát và khắc phục sự cố workload theo **trạng thái mong muốn và nguyên tắc vận hành an toàn**. Trọng tâm là biết **khi nào cần snapshot, khi nào cần clone, cần cài những gì, cách kiểm chứng kết quả và các giới hạn về dữ liệu**.
+Within the **Persistent Storage** chapter of **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**, this lesson connects storage with Pods, StatefulSets, scheduling, networking, RBAC, autoscaling, monitoring, and workload troubleshooting under **desired state and safe operations** principles. The focus is knowing **when to snapshot, when to clone, what must be installed, how to verify outcomes, and data consistency limitations**.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-- Phân biệt **PVC/PV, VolumeSnapshot, VolumeSnapshotContent, VolumeSnapshotClass** và các thành phần CSI tương ứng.
-- Giải thích vì sao **snapshot CRD, snapshot-controller, CSI external-snapshotter sidecar và driver hỗ trợ** là những điều kiện khác nhau.
-- Tạo snapshot từ PVC, theo dõi `readyToUse`, sau đó tạo PVC mới từ snapshot.
-- Clone một PVC sang PVC khác qua `spec.dataSource` và hiểu giới hạn namespace, StorageClass, volume mode, size và quyền truy cập.
-- Phân biệt **crash-consistent**, **application-consistent**, snapshot storage-native, backup tách failure domain và kế hoạch restore thực tế.
-- Xử lý đúng `deletionPolicy: Delete/Retain`, quyền tạo snapshot/clone, mã hóa và rủi ro sao chép dữ liệu nhạy cảm.
-- Thực hành quy trình **PVC nguồn → snapshot → PVC khôi phục** và **PVC nguồn → PVC clone** trong namespace lab khi cluster đã có CSI capability.
-- Đọc Events, status và controller logs để tìm lỗi provision/snapshot/restore/clone mà không tự chỉnh storage backend sản xuất.
+- Distinguish **PVC/PV, VolumeSnapshot, VolumeSnapshotContent, VolumeSnapshotClass**, and the corresponding CSI components.
+- Explain why **snapshot CRDs, snapshot-controller, CSI external-snapshotter sidecar, and driver support** are distinct prerequisites.
+- Take a snapshot from a PVC, monitor `readyToUse`, and provision a new PVC from that snapshot.
+- Clone a PVC to another PVC via `spec.dataSource` and understand namespace, StorageClass, volume mode, size, and access permission constraints.
+- Distinguish **crash-consistent**, **application-consistent**, storage-native snapshots, failure-domain-isolated backups, and real restore plans.
+- Handle `deletionPolicy: Delete/Retain`, snapshot/clone permissions, encryption, and risks of duplicating sensitive data.
+- Practice the **source PVC → snapshot → restored PVC** and **source PVC → cloned PVC** workflows in a lab namespace when the cluster has CSI support.
+- Read Events, status, and controller logs to diagnose provisioning/snapshot/restore/clone failures without touching production storage backends.
 
-## 1. Phân biệt PV/PVC, snapshot, clone và backup
+## 1. Distinguishing PV/PVC, snapshots, clones, and backups
 
-### 1.1. PVC/PV là nơi ứng dụng dùng storage
+### 1.1. PVC/PV is where applications consume live storage
 
-Một **PersistentVolumeClaim** thể hiện yêu cầu storage của workload, ví dụ dung lượng 10Gi, access mode và StorageClass. PVC được bind tới PersistentVolume tương ứng, có thể được cấp phát động bởi CSI provisioner.
+A **PersistentVolumeClaim** expresses a workload's storage requirement, such as 10Gi capacity, access mode, and StorageClass. The PVC binds to a matching PersistentVolume, often dynamically provisioned by a CSI provisioner.
 
 ```text
 StatefulSet / Pod
-      │ mount
+      │ mounts
       ▼
 PVC data-orders-0
       │ bound
@@ -33,95 +33,95 @@ PVC data-orders-0
 PV pvc-...
       │ volumeHandle / CSI
       ▼
-Storage backend (disk, network storage, block/file system...)
+Storage backend (disk, network storage, block/filesystem...)
 ```
 
-Pod bị thay thế **không nhất thiết** làm PVC mất dữ liệu, nhưng muốn ứng dụng hoạt động trên node mới còn phụ thuộc loại storage, AccessModes, CSI attach/mount, topology và độ khỏe của backend. PVC/PV là cơ chế **sử dụng dữ liệu sống**, không phải lịch sử nhiều phiên bản dữ liệu.
+Replacing a Pod **does not necessarily** lose PVC data, yet whether an app keeps working on a new node still depends on storage type, AccessModes, CSI attach/mount, topology, and backend health. PVCs/PVs manage **live working data**, not versioned data history.
 
-### 1.2. Snapshot là một điểm trạng thái của volume
+### 1.2. A Snapshot is a point-in-time state of a volume
 
-Volume snapshot được tạo từ một PVC có sẵn, qua CSI driver hỗ trợ, và có thể đại diện cho một **point-in-time copy** do storage backend quản lý.
+A volume snapshot is taken from an existing PVC via a supporting CSI driver and can represent a **point-in-time copy** managed by the storage backend.
 
 ```text
-PVC nguồn ──────→ VolumeSnapshot
-                     │
-                     ▼
-             VolumeSnapshotContent
-                     │ CSI snapshotHandle
-                     ▼
-             Snapshot ở storage backend
-                     │
-                     ▼
-             PVC khôi phục (mới)
+Source PVC ──────→ VolumeSnapshot
+                         │
+                         ▼
+                 VolumeSnapshotContent
+                         │ CSI snapshotHandle
+                         ▼
+                 Snapshot on storage backend
+                         │
+                         ▼
+                 Restored PVC (new)
 ```
 
-**Snapshot không phải một folder mà bạn có thể trực tiếp mount giống PVC.** Trong mô hình Kubernetes CSI chuẩn, để sử dụng dữ liệu từ snapshot, bạn thường **tạo PVC mới** có `dataSource` trỏ tới `VolumeSnapshot`, rồi mount PVC đó vào Pod.
+**A snapshot is not a folder you can mount directly like a PVC.** In the standard Kubernetes CSI model, to consume data from a snapshot, you **create a new PVC** whose `dataSource` points to the `VolumeSnapshot`, and then mount that PVC into a Pod.
 
-### 1.3. Clone là PVC mới từ PVC có sẵn
+### 1.3. A Clone is a new PVC from an existing PVC
 
 ```text
-PVC nguồn (Bound) ── CSI clone ──> PVC clone (Bound)
-                                        │
-                                        ▼
-                                    Pod thử nghiệm
+Source PVC (Bound) ── CSI clone ──> Cloned PVC (Bound)
+                                          │
+                                          ▼
+                                      Test Pod
 ```
 
-Clone không cần tạo `VolumeSnapshot` object riêng trước. CSI provisioner/driver thực hiện cấp phát volume mới từ **PVC nguồn**, theo khả năng backend.
+Cloning does not require creating a separate `VolumeSnapshot` object first. The CSI provisioner/driver provisions a new volume directly from the **source PVC** per backend capabilities.
 
-### 1.4. Backup không đồng nghĩa snapshot
+### 1.4. Backups do not equal snapshots
 
-| Cơ chế | Mục đích phổ biến | Giới hạn nổi bật |
+| Mechanism | Common purpose | Key limitations |
 | --- | --- | --- |
-| PVC/PV đang dùng | Dữ liệu hoạt động của ứng dụng | Không lưu lịch sử, không tự bảo vệ khỏi xóa nhầm dữ liệu |
-| CSI VolumeSnapshot | Điểm phục hồi ngắn hạn, copy-on-write/storage-native theo backend | Có thể nằm **cùng failure domain**, phụ thuộc controller/driver/backend |
-| PVC clone | Volume mới để kiểm thử, phân nhánh môi trường, migration | Không tự lưu lịch sử hay bảo đảm độc lập vật lý ở mọi backend |
-| Backup | Bản dữ liệu được quản lý để phục hồi theo RPO/RTO, có thể lưu xa/khác hệ thống | Phải có công cụ, retention, encryption, restore test và quản trị riêng |
-| Application dump/export | Bản dữ liệu theo logic ứng dụng, ví dụ database dump | Tốc độ/độ nhất quán/schema phụ thuộc ứng dụng; cần lưu bền vững |
+| Active PVC/PV | Live application data | Stores no history; does not protect against accidental data deletion |
+| CSI VolumeSnapshot | Short-term recovery point, backend copy-on-write/storage-native | Often shares the **same failure domain**; depends on controller/driver/backend |
+| PVC clone | New volume for testing, environment branching, migration | Does not store history or guarantee physical independence on all backends |
+| Backup | Managed data copy for RPO/RTO recovery, often stored remotely/off-system | Requires dedicated tooling, retention, encryption, restore drills, and governance |
+| Application dump/export | Logical application copy, e.g., database dump | Speed/consistency/schema depend on app; must be stored durably |
 
-**Snapshot nhanh không nhất thiết là backup an toàn.** Nếu snapshot nằm cùng hệ thống lưu trữ với volume nguồn, sự cố ở storage backend có thể ảnh hưởng cả hai. Snapshot có thể tham chiếu block dùng chung hoặc phụ thuộc metadata backend; phải đọc cam kết của nhà cung cấp.
+**A fast snapshot is not automatically a safe backup.** If snapshots reside on the same storage system as the source volume, a storage backend outage can take down both. Snapshots may share underlying blocks or depend on backend metadata; always read the provider's guarantees.
 
-## 2. Kiến trúc CSI snapshot và các thành phần bổ sung
+## 2. CSI snapshot architecture and add-on components
 
-Kubernetes dùng **Container Storage Interface (CSI)** để điều phối storage qua driver. Snapshot là một tập resource và controller bổ sung; **có CSI driver để mount PVC chưa chắc đã đủ để snapshot**.
+Kubernetes uses the **Container Storage Interface (CSI)** to orchestrate storage through drivers. Snapshotting is an add-on set of resources and controllers; **having a CSI driver that mounts PVCs does not mean snapshots are ready**.
 
 ```mermaid
 flowchart TD
-    U["Người dùng / GitOps"] --> VS["VolumeSnapshot (namespaced)"]
+    U["User / GitOps"] --> VS["VolumeSnapshot (namespaced)"]
     VS --> SC["Snapshot controller + CRDs"]
     SC --> VSC["VolumeSnapshotContent (cluster-scoped)"]
     VSC --> ES["CSI external-snapshotter sidecar"]
     ES --> DRIVER["CSI driver (CreateSnapshot/DeleteSnapshot)"]
-    DRIVER --> STORE["Storage backend / snapshot vật lý"]
-    CL["VolumeSnapshotClass (cluster-scoped)"] -. "driver + chính sách xóa" .-> SC
-    REST["PVC mới từ VolumeSnapshot"] --> PROV["CSI external-provisioner"]
+    DRIVER --> STORE["Storage backend / physical snapshot"]
+    CL["VolumeSnapshotClass (cluster-scoped)"] -. "driver + deletion policy" .-> SC
+    REST["New PVC from VolumeSnapshot"] --> PROV["CSI external-provisioner"]
     PROV --> DRIVER
-    STORE -. "Dữ liệu nguồn cho restore" .-> DRIVER
+    STORE -. "Source data for restore" .-> DRIVER
 ```
 
-Sơ đồ thể hiện **các trách nhiệm logic**. Triển khai thực tế có thể dùng controller được quản lý bởi cloud provider hoặc CSI distribution với cách đóng gói khác nhau; cần xác định thành phần nào do nhà cung cấp cluster cài và vận hành.
+This diagram shows **logical responsibilities**. Real deployments may use controllers managed by cloud providers or CSI distributions packaged differently; identify which components your cluster provider installs and operates.
 
-### 2.1. Bảng thành phần bắt buộc và vai trò
+### 2.1. Required components and roles
 
-| Thành phần | Scope/vị trí | Vai trò |
+| Component | Scope/location | Role |
 | --- | --- | --- |
-| `VolumeSnapshot` CRD/object | **Namespaced** | Người dùng yêu cầu snapshot của một PVC hoặc tham chiếu snapshot content có sẵn |
-| `VolumeSnapshotContent` CRD/object | **Cluster-scoped** | Liên kết Snapshot object với snapshot thực của CSI/storage backend |
-| `VolumeSnapshotClass` CRD/object | **Cluster-scoped** | Chọn CSI driver, tham số class và `deletionPolicy` |
-| Snapshot controller | Thành phần control plane bổ sung | Watch và quản lý binding/lifecycle của VolumeSnapshot/Content |
-| CSI `external-snapshotter` sidecar | Gắn với CSI controller deployment | Gọi giao diện CSI tạo/xóa/kiểm tra snapshot qua driver |
-| CSI driver | Vendor/open-source driver tương ứng | Tạo snapshot/clone, quản lý backend, hỗ trợ restore |
-| CSI `external-provisioner` | Sidecar provision PVC/PV | Cấp volume PVC mới, gồm PVC restore hoặc clone khi được hỗ trợ |
-| StorageClass | Cluster-scoped | Chỉ định CSI provisioner và thông số volume mới |
-| PV/PVC | PV cluster-scoped, PVC namespaced | Nguồn snapshot/clone và đích restore/clone |
-| Validation/admission và RBAC | Nền tảng | Kiểm soát schema, quyền, policy và ngăn thao tác trái phép |
+| `VolumeSnapshot` CRD/object | **Namespaced** | User request to snapshot a PVC or bind an existing snapshot content |
+| `VolumeSnapshotContent` CRD/object | **Cluster-scoped** | Links the Snapshot object to the real CSI/storage backend snapshot |
+| `VolumeSnapshotClass` CRD/object | **Cluster-scoped** | Selects the CSI driver, class parameters, and `deletionPolicy` |
+| Snapshot controller | Add-on control-plane component | Watches and manages binding/lifecycle of VolumeSnapshot/Content |
+| CSI `external-snapshotter` sidecar | Paired with CSI controller deployment | Calls CSI RPCs to create/delete/inspect snapshots through the driver |
+| CSI driver | Vendor/open-source driver | Creates snapshots/clones, manages backend, supports restore |
+| CSI `external-provisioner` | Sidecar provisioning PVCs/PVs | Provisions new PVCs, including restored or cloned PVCs when supported |
+| StorageClass | Cluster-scoped | Specifies the CSI provisioner and parameters for new volumes |
+| PV/PVC | PV cluster-scoped, PVC namespaced | Source for snapshot/clone and target for restore/clone |
+| Validation/admission and RBAC | Platform | Validates schemas, enforces permissions/policies, blocks unauthorized actions |
 
-**Lưu ý về webhook:** snapshot validation webhook có thể được cài để xác thực thêm các quy tắc; cách đóng gói/khả dụng tùy phiên bản distribution. **Không gộp nó với snapshot-controller hoặc coi mọi cluster bắt buộc có cùng một tên Pod webhook**.
+**Note on webhooks:** a snapshot validation webhook may be installed to enforce extra rules; packaging and availability depend on distribution version. **Do not confuse it with snapshot-controller or assume every cluster runs a webhook Pod with the same name.**
 
-### 2.2. Không phải resource có sẵn trên cluster Kubernetes mới
+### 2.2. Not built into a fresh Kubernetes cluster by default
 
-Các object `VolumeSnapshot`, `VolumeSnapshotContent` và `VolumeSnapshotClass` thuộc API group `snapshot.storage.k8s.io`, **không phải mặc định có mặt trên mọi cluster Kubernetes**.
+`VolumeSnapshot`, `VolumeSnapshotContent`, and `VolumeSnapshotClass` belong to API group `snapshot.storage.k8s.io`, which is **not present by default on every Kubernetes cluster**.
 
-Kiểm tra bằng lệnh chỉ đọc:
+Check with read-only commands:
 
 ```bash
 kubectl api-resources --api-group=snapshot.storage.k8s.io
@@ -129,24 +129,24 @@ kubectl get volumesnapshotclasses.snapshot.storage.k8s.io
 kubectl get storageclasses.storage.k8s.io
 ```
 
-Nếu lệnh đầu không có resource snapshot, **đừng chỉ tạo manifest VolumeSnapshot rồi kỳ vọng API hiểu**. Cần nhóm nền tảng xác nhận CRD/controller/driver và phiên bản phù hợp. Không tự cài CRD/snapshot-controller trên production để làm lab.
+If the first command shows no snapshot resources, **do not apply a `VolumeSnapshot` manifest expecting the API to understand it**. Have the platform team confirm CRDs, controllers, drivers, and versions. Never install CRDs or snapshot-controller onto production just to run a lab.
 
-### 2.3. Driver hỗ trợ snapshot và clone là hai capability riêng
+### 2.3. Snapshot support and clone support are two separate capabilities
 
-CSI specification có các RPC/capability liên quan, ví dụ `CreateSnapshot`/`DeleteSnapshot`, `CreateVolume` với volume content source, và các tính năng controller khác. Driver có thể hỗ trợ:
+The CSI specification defines distinct RPCs/capabilities such as `CreateSnapshot`/`DeleteSnapshot`, `CreateVolume` with a volume content source, and controller capabilities. A driver can support:
 
-- PVC provisioning nhưng **không snapshot**.
-- Snapshot nhưng không hỗ trợ **PVC cloning**.
-- Clone chỉ trong một topology/volume mode nhất định.
-- Snapshot với điều kiện backend, quota, region hoặc StorageClass riêng.
+- PVC provisioning **without snapshots**.
+- Snapshots without **PVC cloning**.
+- Cloning only within specific topologies or volume modes.
+- Snapshots subject to backend, quota, region, or StorageClass limits.
 
-**Việc có StorageClass `provisioner: driver.example.com` không phải bằng chứng driver đã implement snapshot/clone.** Phải dựa vào capability matrix của CSI driver đúng phiên bản và thử trong sandbox.
+**Seeing `StorageClass provisioner: driver.example.com` is not proof the driver implements snapshots or clones.** Check the capability matrix for your exact CSI driver version and verify in a sandbox.
 
-## 3. Ba resource của CSI VolumeSnapshot
+## 3. Three resources of CSI VolumeSnapshot
 
-### 3.1. `VolumeSnapshot`: yêu cầu trong namespace ứng dụng
+### 3.1. `VolumeSnapshot`: request in the application namespace
 
-Ví dụ:
+Example:
 
 ```yaml
 apiVersion: snapshot.storage.k8s.io/v1
@@ -160,21 +160,21 @@ spec:
     persistentVolumeClaimName: orders-data
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `metadata.namespace: orders`: snapshot object được tạo trong namespace `orders`.
-- `source.persistentVolumeClaimName: orders-data`: PVC nguồn **cùng namespace**.
-- `volumeSnapshotClassName`: chọn class có CSI driver phù hợp với volume nguồn.
-- Không có `spec.storageClassName` trên VolumeSnapshot; StorageClass thuộc PVC/PV.
+- `metadata.namespace: orders`: snapshot object created in namespace `orders`.
+- `source.persistentVolumeClaimName: orders-data`: source PVC in the **same namespace**.
+- `volumeSnapshotClassName`: selects a class whose CSI driver matches the source volume.
+- `VolumeSnapshot` has no `spec.storageClassName`; StorageClass belongs to PVCs/PVs.
 
-Các tên chỉ để minh họa, **không áp dụng nếu object/class không tồn tại**. Đây là **dynamic snapshot** từ PVC hiện có.
+Names are illustrative; **do not apply if the objects/classes do not exist**. This is a **dynamic snapshot** of an existing PVC.
 
-### 3.2. `VolumeSnapshotClass`: chính sách của nền tảng
+### 3.2. `VolumeSnapshotClass`: platform policy
 
-Ví dụ cấu trúc:
+Structural example:
 
 ```yaml
-# Chỉ minh họa; CSI driver name phải là driver được cài thực.
+# Illustrative only; CSI driver name must match an installed driver.
 apiVersion: snapshot.storage.k8s.io/v1
 kind: VolumeSnapshotClass
 metadata:
@@ -184,23 +184,23 @@ deletionPolicy: Delete
 parameters: {}
 ```
 
-`VolumeSnapshotClass` **cấp cluster**, nên thường do đội nền tảng/storage quản lý. `driver` phải khớp CSI driver xử lý PV nguồn; `parameters` nếu có là tham số riêng của driver.
+`VolumeSnapshotClass` is **cluster-scoped** and normally managed by the platform/storage team. `driver` must match the CSI driver backing the source PV; `parameters` (if any) are driver-specific.
 
-Hai lựa chọn xóa quan trọng:
+Two critical deletion choices:
 
-| `deletionPolicy` | Hành vi dự kiến khi xóa VolumeSnapshot | Rủi ro/đòi hỏi vận hành |
+| `deletionPolicy` | Expected behavior when VolumeSnapshot is deleted | Operational risk/requirement |
 | --- | --- | --- |
-| `Delete` | Snapshot controller/sidecar phối hợp xóa VolumeSnapshotContent và snapshot backend được quản lý theo policy | **Dữ liệu điểm khôi phục có thể mất**, phải rõ retention trước khi xóa |
-| `Retain` | Giữ VolumeSnapshotContent/snapshot backend khi VolumeSnapshot bị xóa theo lifecycle | Có thể **tồn lưu chi phí/dữ liệu nhạy cảm**, cần quy trình ownership và dọn thủ công |
+| `Delete` | Snapshot controller/sidecar coordinates deleting `VolumeSnapshotContent` and the managed backend snapshot per policy | **Recovery point data can be lost**; confirm retention before deleting |
+| `Retain` | Keeps `VolumeSnapshotContent`/backend snapshot when `VolumeSnapshot` is deleted per lifecycle | Can **accumulate charges and sensitive data**, requiring ownership and manual cleanup |
 
-`deletionPolicy` của **VolumeSnapshotContent** là yếu tố quyết định lifecycle của backend snapshot. Nó **khác** với `persistentVolumeReclaimPolicy` của PV. Một class `Retain` không phải cơ chế backup hoàn chỉnh, còn `Delete` không được dùng trong retention policy không có kiểm soát.
+**`VolumeSnapshotContent`'s `deletionPolicy`** governs the lifecycle of the backend snapshot. It is **different** from a PV's `persistentVolumeReclaimPolicy`. A `Retain` class is not a full backup strategy, and `Delete` must not be used under unmanaged retention policies.
 
-### 3.3. `VolumeSnapshotContent`: liên kết snapshot với backend
+### 3.3. `VolumeSnapshotContent`: binding snapshots to the backend
 
-Snapshot controller thường tạo/bind một VolumeSnapshotContent khi xử lý dynamic VolumeSnapshot.
+The snapshot controller normally creates and binds a `VolumeSnapshotContent` when reconciling a dynamic `VolumeSnapshot`.
 
 ```yaml
-# Minh họa ý tưởng static snapshot; KHÔNG apply.
+# Illustrative static snapshot concept; DO NOT apply.
 apiVersion: snapshot.storage.k8s.io/v1
 kind: VolumeSnapshotContent
 metadata:
@@ -215,22 +215,22 @@ spec:
     namespace: orders
 ```
 
-Ví dụ này mô tả **static/pre-provisioned snapshot**: đã có một snapshot backend và biết handle do CSI driver quản lý. Không được tự bịa `snapshotHandle`, vì nó là định danh snapshot thực ở storage backend; thông tin handle còn có thể được coi là nhạy cảm trong một số hạ tầng.
+This illustrates a **static/pre-provisioned snapshot**: a backend snapshot already exists with a known handle managed by the CSI driver. Never invent `snapshotHandle`, as it identifies a real snapshot on the storage backend and may even be considered sensitive metadata in some infrastructures.
 
-Với **dynamic snapshot**, ứng dụng bình thường **không nên tự tạo hoặc sửa VolumeSnapshotContent** để “chữa lỗi binding”. Nó là đối tượng cluster-scoped và cần quyền nền tảng; thay đổi sai có thể dẫn đến mất dữ liệu hoặc lẫn snapshot giữa tenant.
+With **dynamic snapshots**, regular applications **should never manually create or edit `VolumeSnapshotContent`** to "fix binding." It is cluster-scoped and requires platform privileges; wrong edits can destroy data or cross-link snapshots between tenants.
 
-### 3.4. Hai kiểu cung cấp snapshot
+### 3.4. Two snapshot provisioning styles
 
-| Kiểu | Người dùng khai báo | Nguồn nội dung |
+| Style | User declares | Content source |
 | --- | --- | --- |
-| **Dynamic provisioning** | VolumeSnapshot trỏ `persistentVolumeClaimName` và class | CSI driver tạo snapshot backend, controller liên kết Content |
-| **Static provisioning** | VolumeSnapshot/VolumeSnapshotContent liên kết snapshot backend đã tồn tại | CSI snapshot handle có thật, được nền tảng chuẩn bị đúng |
+| **Dynamic provisioning** | `VolumeSnapshot` naming `persistentVolumeClaimName` and class | CSI driver creates backend snapshot; controller binds Content |
+| **Static provisioning** | `VolumeSnapshot`/`VolumeSnapshotContent` linking an existing backend snapshot | Real CSI snapshot handle prepared properly by the platform |
 
-Trong học tập và GitOps ứng dụng, **dynamic snapshot trên PVC do mình sở hữu** thường dễ quản lý hơn. Static provisioning cần quyền và kiến thức backend cao hơn, không nên tùy tiện thao tác.
+For learning and application GitOps, **dynamic snapshots from PVCs you own** are easier to govern. Static provisioning demands elevated privileges and backend knowledge; never manipulate it casually.
 
-## 4. Luồng tạo snapshot và cách đọc trạng thái
+## 4. Snapshot creation flow and reading status
 
-### 4.1. Đường xử lý chính
+### 4.1. Main processing path
 
 ```mermaid
 sequenceDiagram
@@ -241,17 +241,17 @@ sequenceDiagram
     participant D as CSI driver / backend
     U->>A: Create VolumeSnapshot (source PVC)
     A-->>C: Watch VolumeSnapshot
-    C->>A: Xác định/bind VolumeSnapshotContent
+    C->>A: Create/bind VolumeSnapshotContent
     S->>D: CreateSnapshot(volumeHandle, params)
     D-->>S: Snapshot ID / status
-    S->>A: Cập nhật VolumeSnapshotContent status
-    C->>A: Cập nhật VolumeSnapshot status, readyToUse
-    U->>A: Read status, Event và Content binding
+    S->>A: Update VolumeSnapshotContent status
+    C->>A: Update VolumeSnapshot status, readyToUse
+    U->>A: Read status, Events, and Content binding
 ```
 
-Sơ đồ là mô hình logic; controller thực tế hoạt động **bất đồng bộ**. Trạng thái PVC hoặc volume backend có thể mất thời gian hội tụ, và các bước tạo snapshot có thể bị retry nếu driver/storage tạm thời không sẵn sàng.
+This diagram is a logical model; real controllers act **asynchronously**. PVC or backend volume states take time to converge, and snapshot creation may retry if the driver or storage is temporarily busy.
 
-### 4.2. Các trường status nên xem
+### 4.2. Status fields to inspect
 
 ```bash
 kubectl -n orders get volumesnapshots.snapshot.storage.k8s.io
@@ -259,93 +259,93 @@ kubectl -n orders get volumesnapshot orders-before-upgrade -o yaml
 kubectl -n orders describe volumesnapshot orders-before-upgrade
 ```
 
-Trong `status`:
+Inside `status`:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `readyToUse` | Snapshot được controller/driver báo sẵn sàng dùng làm nguồn restore |
-| `boundVolumeSnapshotContentName` | Tên VolumeSnapshotContent được bind |
-| `creationTime` | Thời điểm tạo snapshot backend được công bố, nếu có |
-| `restoreSize` | Kích thước cần xem xét khi khôi phục PVC |
-| `error` | Thông tin lỗi snapshot từ controller/driver nếu có |
+| `readyToUse` | Snapshot reported ready by controller/driver to serve as a restore source |
+| `boundVolumeSnapshotContentName` | Name of the bound `VolumeSnapshotContent` |
+| `creationTime` | Timestamp when the backend snapshot was created, if reported |
+| `restoreSize` | Minimum size to account for when restoring a PVC |
+| `error` | Snapshot error details from controller/driver if any |
 
-Một số trường có thể **chưa xuất hiện** trong lúc provisioning hoặc tùy khả năng driver. Không kết luận “snapshot hỏng” chỉ vì `readyToUse` chưa có ngay sau `kubectl apply`.
+Some fields may **be absent initially** during provisioning or depending on driver capabilities. Never assume a snapshot is broken just because `readyToUse` doesn't appear immediately after `kubectl apply`.
 
-### 4.3. `readyToUse=True` chưa phải xác nhận dữ liệu ứng dụng đúng
+### 4.3. `readyToUse=True` is not proof that application data is sound
 
-Nó chứng minh snapshot được **báo có thể dùng để khôi phục** theo trạng thái lưu trữ. Nó **không tự xác nhận**:
+It proves the snapshot is **reported usable for restoration** at the storage layer. It **does not prove**:
 
-- Database đã flush mọi transaction xuống volume.
-- Dữ liệu trên nhiều PVC được chụp **cùng một thời điểm logic**.
-- File system không có corruption hoặc ứng dụng khởi động được sau restore.
-- Snapshot đã được copy ra vùng storage độc lập và tồn tại khi backend chính hỏng.
-- Dữ liệu đáp ứng tiêu chí bảo mật, mã hóa và retention của tổ chức.
+- The database flushed all transactions to the volume.
+- Data across multiple PVCs was captured at the **exact same logical instant**.
+- The filesystem is uncorrupted or the app will start cleanly after restore.
+- The snapshot was copied to an independent storage region and will survive primary backend failure.
+- The data satisfies organizational security, encryption, and retention rules.
 
-Chỉ việc tạo được VolumeSnapshot object **không phải một buổi diễn tập disaster recovery thành công**. Phải tạo PVC restore và kiểm tra dữ liệu/ứng dụng thật.
+Simply seeing a `VolumeSnapshot` object succeed **is not a completed disaster recovery drill**. You must provision a restored PVC and verify real data and application startup.
 
-## 5. Tính nhất quán: crash-consistent và application-consistent
+## 5. Consistency: crash-consistent vs. application-consistent
 
-Đây là vấn đề quan trọng nhất khi dùng snapshot cho database hoặc workload có nhiều file liên quan.
+This is the most critical consideration when snapshotting databases or multi-file workloads.
 
-### 5.1. Snapshot ở mức block/storage không hiểu logic ứng dụng
+### 5.1. Storage/block snapshots do not understand application logic
 
-Một CSI snapshot thông thường có thể cung cấp trạng thái tương tự thời điểm hệ thống đột ngột ngừng nguồn/tiến trình, tùy backend. Đó là mức **crash-consistency** hoặc các bảo đảm cụ thể mà storage provider công bố.
+A typical CSI snapshot captures a state equivalent to a sudden power loss or process crash, depending on the backend. That is **crash-consistency** or whatever provider-specific guarantee is documented.
 
-Ví dụ database có các hoạt động:
+Example database activity:
 
 ```text
-12:00:00.100  App nhận giao dịch
-12:00:00.120  Ghi vào buffer/cache trong process
-12:00:00.150  WAL/log có thể chưa fsync
-12:00:00.170  Storage snapshot được thực hiện
-12:00:00.200  Ứng dụng flush dữ liệu
+12:00:00.100  App receives transaction
+12:00:00.120  Writes to in-process buffer/cache
+12:00:00.150  WAL/log may not be fsynced yet
+12:00:00.170  Storage snapshot executes
+12:00:00.200  App flushes data
 ```
 
-Một snapshot được tạo giữa các bước có thể **không chứa dữ liệu chỉ còn trong bộ nhớ**, dù ứng dụng đã trả một thông báo thành công theo cơ chế riêng. Khả năng recovery còn phụ thuộc WAL, fsync semantics, filesystem và transactional guarantees của DB.
+A snapshot captured mid-flight may **omit data still sitting in memory**, even if the app acknowledged something internally. Recoverability depends on WAL, `fsync` semantics, filesystem behavior, and DB transactional guarantees.
 
-**Không khẳng định mọi snapshot đều crash-consistent tuyệt đối**: độ nhất quán thực tế có thể khác theo driver, filesystem, volume layout và cách ứng dụng ghi. Phải đọc tài liệu của CSI/storage backend.
+**Never claim every snapshot is strictly crash-consistent**: real consistency guarantees vary by driver, filesystem, volume layout, and app write pattern. Always read CSI/storage backend documentation.
 
-### 5.2. Application-consistent snapshot cần phối hợp
+### 5.2. Application-consistent snapshots require coordination
 
-Một quy trình thông dụng:
+A typical workflow:
 
-1. Đặt ứng dụng vào chế độ **quiesce** hoặc tạm dừng những thao tác ghi cần thiết.
-2. Flush dữ liệu, checkpoint hoặc dùng API backup của database.
-3. Kiểm tra transaction/replication state và trạng thái ổn định đủ để snapshot.
-4. Tạo snapshot/nhóm snapshot theo phương án phù hợp.
-5. Xác nhận snapshot backend đã đạt điều kiện cần thiết trước khi tiếp tục.
-6. **Resume ghi trong finally/rollback path**, không để ứng dụng bị freeze vô hạn khi snapshot thất bại.
-7. Khôi phục snapshot vào môi trường test và chạy kiểm tra dữ liệu/ứng dụng.
+1. Put the application into **quiesce** mode or pause required write operations.
+2. Flush data, checkpoint, or invoke the database's backup API.
+3. Confirm transaction/replication state is stable enough for snapshotting.
+4. Trigger the snapshot or group snapshot per chosen strategy.
+5. Confirm the backend snapshot reached the required point before resuming.
+6. **Resume writes in a `finally`/rollback path**, ensuring the app never stays frozen indefinitely if snapshotting fails.
+7. Restore the snapshot into a test environment and validate data and application startup.
 
-Với hệ thống có giao dịch liên tục, một số cơ sở dữ liệu có cơ chế **online backup**, WAL archival, incremental backup hoặc snapshot orchestration riêng cho tính nhất quán. Không tự dùng lệnh `fsfreeze`/kill database production theo hướng dẫn chung; cần runbook do chủ sở hữu database và storage phê duyệt.
+For high-throughput transactional systems, databases often provide **online backup**, WAL archiving, incremental backups, or custom snapshot orchestration for consistency. Never blindly run `fsfreeze` or kill production databases from generic blog tips; follow runbooks approved by database and storage owners.
 
-### 5.3. Nhiều PVC không tự có snapshot nguyên tử
+### 5.3. Multiple PVCs do not snapshot atomically on their own
 
-Một database có thể có PVC riêng cho data, WAL và metadata. Tạo ba `VolumeSnapshot` lần lượt **không đảm bảo tất cả cùng một thời điểm logic**. Nếu cần application consistency xuyên nhiều volume:
+A database may separate data, WAL, and metadata onto distinct PVCs. Creating three `VolumeSnapshot` objects sequentially **does not guarantee all three capture the exact same logical point in time**. For multi-volume application consistency:
 
-- Dùng backup protocol của database.
-- Dùng volume group snapshot chỉ khi **cluster, CRD, CSI driver và storage backend thực sự hỗ trợ** feature tương ứng.
-- Hoặc phối hợp quiesce/flush/restore theo runbook ứng dụng.
+- Use the database's native backup protocol.
+- Use volume group snapshots only when **cluster, CRDs, CSI driver, and storage backend actually support** that feature.
+- Or coordinate quiesce/flush/restore per application runbook.
 
-**VolumeGroupSnapshot là khả năng bổ sung**, không được mặc định có mặt chỉ vì `VolumeSnapshot` được hỗ trợ.
+**`VolumeGroupSnapshot` is an add-on capability**, never assumed available solely because `VolumeSnapshot` works.
 
-### 5.4. Không chỉ kiểm tra file tồn tại
+### 5.4. Check more than whether files exist
 
-Một restore test đúng cho dữ liệu quan trọng có thể cần:
+A proper restore test for critical data should:
 
-- Chạy kiểm tra integrity/checksum hoặc database consistency checks.
-- Khởi động ứng dụng ở môi trường cô lập.
-- Kiểm tra schema version, migration state, WAL replay và dữ liệu nghiệp vụ mẫu.
-- Đo thời gian từ yêu cầu restore đến ứng dụng phục vụ được (**RTO thực tế**).
-- Đối chiếu điểm dữ liệu cuối cùng khôi phục được với mục tiêu **RPO**.
+- Run integrity/checksum or database consistency checks.
+- Boot the application in an isolated environment.
+- Verify schema version, migration state, WAL replay, and sample business records.
+- Measure elapsed time from restore request to healthy service (**actual RTO**).
+- Compare the latest recoverable timestamp against the **RPO** goal.
 
-Một snapshot có `readyToUse=True` nhưng database không thể khởi động **không đáp ứng mục tiêu phục hồi**.
+A snapshot reporting `readyToUse=True` that fails to boot the database **does not meet recovery objectives**.
 
-## 6. Khôi phục snapshot: tạo PVC mới từ `VolumeSnapshot`
+## 6. Restoring a snapshot: creating a new PVC from `VolumeSnapshot`
 
-Đây là thao tác **restore vào PVC mới**, không phải tự động ghi đè PVC đang được application sử dụng.
+Restoration **restores into a new PVC**, never automatically overwriting a PVC currently mounted by a live application.
 
-Ví dụ một PVC đích:
+Example target PVC:
 
 ```yaml
 apiVersion: v1
@@ -366,44 +366,44 @@ spec:
     apiGroup: snapshot.storage.k8s.io
 ```
 
-**Luồng xử lý:**
+**Processing flow:**
 
-1. VolumeSnapshot nguồn phải tồn tại, thuộc namespace phù hợp và được reported ready khi cần sử dụng.
-2. CSI external-provisioner quan sát PVC mới có `dataSource` loại `VolumeSnapshot`.
-3. Driver/storage backend tạo volume đích từ snapshot được tham chiếu.
-4. PVC đích được bind tới PV mới.
-5. Pod mount PVC đích và thực hiện **kiểm tra nội dung/khởi động ứng dụng**.
+1. The source `VolumeSnapshot` must exist in the right namespace and report ready when needed.
+2. The CSI external-provisioner sees the new PVC with `dataSource` of kind `VolumeSnapshot`.
+3. The driver/storage backend creates the target volume from the referenced snapshot.
+4. The target PVC binds to the new PV.
+5. A Pod mounts the target PVC and performs **content verification and application startup**.
 
-### 6.1. Điều kiện tương thích cần kiểm tra
+### 6.1. Compatibility conditions to check
 
-- `storageClassName` của PVC đích phải sử dụng **provisioner/CSI driver tương thích** với snapshot backend. Không có cơ chế chuẩn để đổi snapshot của driver A thành volume của driver B tùy ý.
-- `resources.requests.storage` phải **không nhỏ hơn mức cần thiết để restore** (`restoreSize` hoặc điều kiện driver) và tuân thủ policy/size increment của StorageClass.
-- `volumeMode` (Filesystem/Block) và access mode phải phù hợp với driver/nguồn; không tự chuyển volumeMode khác khi chưa có khả năng hỗ trợ.
-- PVC đích thường nằm trong **cùng namespace với VolumeSnapshot** khi dùng `dataSource` tiêu chuẩn.
-- Nếu StorageClass dùng `WaitForFirstConsumer`, PVC có thể chờ Pod consumer và scheduler quyết định topology trước khi bind; **Pending PVC chưa chắc là lỗi**.
-- Volume được clone/restore **có thể chứa dữ liệu nhạy cảm** y hệt nguồn. RBAC và admission phải kiểm soát người được đọc/khởi chạy Pod trên PVC đích.
+- The target PVC's `storageClassName` must use a **compatible provisioner/CSI driver** matching the snapshot backend. There is no standard mechanism to restore a driver A snapshot onto an arbitrary driver B volume.
+- `resources.requests.storage` must **not be smaller than required for restore** (`restoreSize` or driver minimums) and must respect StorageClass size rules/increments.
+- `volumeMode` (Filesystem/Block) and access modes must fit the driver and source; do not switch `volumeMode` casually without verified support.
+- The target PVC must normally live in the **same namespace as the `VolumeSnapshot`** when using standard `dataSource`.
+- If the StorageClass uses `WaitForFirstConsumer`, the target PVC may wait for a consumer Pod and scheduler topology selection before binding; a **Pending PVC isn't automatically an error**.
+- Restored/cloned volumes **hold the exact same sensitive data** as the source. RBAC and admission must control who can read or start Pods against target PVCs.
 
-### 6.2. Đừng mount đồng thời PVC đang dùng để “restore in place”
+### 6.2. Never mount the live PVC to "restore in place"
 
-Thực hành an toàn:
+Safe practice:
 
 ```text
-PVC nguồn (production) ── tạo snapshot ──> Snapshot S1
-                                          │
-                                          ▼
-                                  PVC restore mới
-                                          │
-                                          ▼
-                               Pod kiểm chứng riêng
+Source PVC (production) ── take snapshot ──> Snapshot S1
+                                                │
+                                                ▼
+                                        New restored PVC
+                                                │
+                                                ▼
+                                     Dedicated verification Pod
 ```
 
-Không dùng `kubectl edit pvc` để cố biến một PVC Bound đang hoạt động thành PVC có `dataSource` mới; các trường PVC có giới hạn chỉnh sửa và **restore không phải phép ghi đè dữ liệu tùy tiện**.
+Do not run `kubectl edit pvc` trying to give an active Bound PVC a new `dataSource`; PVC fields are immutable and **restoration is not an arbitrary in-place overwrite**.
 
-Khi muốn đưa dữ liệu đã khôi phục trở lại production, cần quy trình cutover: tạm dừng writer, kiểm tra consistency, cập nhật StatefulSet/PVC reference khi hợp lệ, cân nhắc AccessModes/attach/detach, DNS/Service, backups và rollback. Nhiều workflow cần copy/migration dữ liệu hoặc thay claim có kiểm soát, không chỉ một lần patch PVC.
+To bring restored data back into production, follow a cutover runbook: pause writers, verify consistency, switch StatefulSet/PVC references cleanly, account for AccessModes/attach/detach, DNS/Service, backups, and rollback. Many workflows require controlled data copy/migration or claim swapping rather than patching one PVC.
 
-## 7. Clone PVC: tạo bản sao trực tiếp từ một claim
+## 7. Cloning a PVC: creating a direct copy from a claim
 
-PVC cloning dùng **PVC nguồn** làm data source của PVC mới:
+PVC cloning uses an **existing PVC** as the `dataSource` of a new PVC:
 
 ```yaml
 apiVersion: v1
@@ -423,129 +423,129 @@ spec:
     name: orders-data
 ```
 
-### 7.1. Điều kiện của PVC clone chuẩn
+### 7.1. Prerequisites for standard PVC cloning
 
-1. PVC nguồn **đã tồn tại và Bound**, có volume được CSI driver hỗ trợ clone.
-2. PVC nguồn và PVC đích **cùng namespace** trong mô hình cloning với `dataSource` tiêu chuẩn.
-3. Hai volume phải phù hợp về **StorageClass/CSI driver** và **volumeMode**, và yêu cầu kích thước của PVC đích phải lớn hơn hoặc bằng PVC nguồn theo yêu cầu cloning.
-4. Driver và external-provisioner phải hỗ trợ CSI volume cloning; không phải CSI driver nào cũng có.
-5. Nếu StorageClass có topology/`WaitForFirstConsumer`, quá trình cấp phát có thể chờ Pod tiêu thụ.
-6. Clone chỉ cho dữ liệu storage; ứng dụng phải biết cách xử lý database identity, node ID, credential và state đã được copy.
+1. The source PVC **exists and is Bound**, backed by a volume whose CSI driver supports cloning.
+2. Source and target PVCs reside in the **same namespace** under standard `dataSource` cloning.
+3. Both volumes align on **StorageClass/CSI driver** and **`volumeMode`**, and the target PVC's size request is greater than or equal to the source PVC per cloning rules.
+4. Both the driver and external-provisioner support CSI volume cloning; not every CSI driver does.
+5. If the StorageClass uses topology/`WaitForFirstConsumer`, provisioning can wait for a consumer Pod.
+6. Cloning duplicates storage bytes only; the application must handle duplicated database identities, node IDs, credentials, and state.
 
-Không suy ra quyền clone từ việc **RBAC có `get pvc`**. Hoạt động tạo PVC đích thông qua data source có thể làm lộ dữ liệu từ PVC nguồn; đây là vấn đề **quyền đọc dữ liệu gián tiếp** cần được kiểm soát bằng namespace isolation, quyền tạo PVC/Pod và admission.
+Do not assume clone permissions come from **RBAC `get pvc`**. Creating a target PVC via `dataSource` can duplicate sensitive data from the source PVC; this is an **indirect data-read risk** that must be governed by namespace isolation, PVC/Pod creation rights, and admission policies.
 
-### 7.2. Clone là đối tượng mới, không phải đồng bộ liên tục
+### 7.2. A clone is a new object, not continuous sync
 
-Sau khi tạo:
+Once created:
 
 ```text
-PVC nguồn ── snapshot/clone nội bộ do CSI backend chọn ──> PVC clone
-     │                                                     │
-     ├── ghi thêm dữ liệu sau thời điểm clone                └── thay đổi riêng
-     └── không tự đồng bộ sang clone
+Source PVC ── internal snapshot/clone chosen by CSI backend ──> Cloned PVC
+     │                                                             │
+     ├── writes after clone time                                   └── independent edits
+     └── do not sync automatically to clone
 ```
 
-Clone **không phải replication realtime**. Các write sau đó tới PVC nguồn **không tự cập nhật vào PVC clone**, và write trên clone không tự sửa nguồn trong mô hình clone hợp lệ. Tuy nhiên backend có thể dùng copy-on-write/shared blocks cho hiệu năng/chi phí, nên **tính độc lập logic không đồng nghĩa đã có hai bản vật lý tách failure domain**.
+Cloning is **not real-time replication**. Subsequent writes to the source PVC **do not propagate to the cloned PVC**, and writes to the clone do not alter the source in valid implementations. Still, the backend may use copy-on-write/shared blocks under the hood for speed/cost, so **logical independence does not automatically mean two physically failure-domain-isolated copies**.
 
-### 7.3. Nguồn đang được mount thì có clone được không?
+### 7.3. Can you clone while the source is mounted?
 
-Một số CSI backend có thể clone từ volume đang được sử dụng; số khác có hạn chế hoặc cần điều kiện đặc biệt. Dù backend cho phép, **dữ liệu sao chép có thể không nhất quán ở tầng ứng dụng nếu writer đang hoạt động**.
+Some CSI backends allow cloning from an actively mounted volume; others impose limits or special conditions. Even when permitted by the backend, **copied data can be application-inconsistent if writers are active**.
 
-Nếu clone để kiểm thử database, hãy phối hợp quiesce/backup/checkpoint hoặc clone từ điểm dữ liệu được phê duyệt theo runbook. Đừng kết luận “clone thành công” đồng nghĩa bản database clone khởi động an toàn và dữ liệu đã được ẩn danh.
+When cloning for database testing, coordinate quiescing/backups/checkpoints or clone from an approved point per runbook. Never assume "clone succeeded" means the cloned database boots safely or that sensitive data is anonymized.
 
-## 8. Snapshot hay clone? Ma trận lựa chọn
+## 8. Snapshot or clone? Selection matrix
 
-| Tiêu chí | Snapshot → restore PVC | PVC clone trực tiếp |
+| Criterion | Snapshot → restore PVC | Direct PVC clone |
 | --- | --- | --- |
-| Nguồn API | `VolumeSnapshot` object của PVC | `PersistentVolumeClaim` nguồn |
-| Object trung gian | Có snapshot/Content/Class | Không cần VolumeSnapshot object do người dùng tạo |
-| Dùng cho nhiều lần restore từ cùng điểm | **Phù hợp**, nếu giữ snapshot và backend cho phép | Muốn một điểm cố định cần quản lý nguồn/trạng thái riêng |
-| Dùng làm checkpoint trước migration | **Phù hợp** sau khi kiểm tra consistency | Có thể tạo bản test, nhưng không tự lưu lịch sử rollback |
-| Tạo bản sao tách môi trường thử nghiệm | Có, qua restore PVC | **Phù hợp** khi muốn clone trực tiếp |
-| Có thể dùng như backup duy nhất | **Không nên** | **Không** |
-| Thành phần CSI cần | CRDs, snapshot-controller, external-snapshotter, driver snapshot, provisioner để restore | CSI driver/provisioner hỗ trợ clone |
-| Quản trị retention | SnapshotClass/Content `deletionPolicy`, backend snapshot | PVC/PV reclaim policy của đích, không có Snapshot object riêng |
-| Nhất quán ứng dụng | Cần phối hợp app nếu yêu cầu | Cũng cần phối hợp nếu nguồn đang được ghi |
-| Chi phí | Theo model snapshot/incremental/retention của backend | Theo volume mới, copy-on-write/capacity của backend |
-| Rủi ro lộ dữ liệu | Người tạo snapshot/restore có thể sao chép data | Người clone PVC có thể sao chép data |
-| Failure domain | Có thể cùng backend với nguồn | Thường cùng hoặc liên quan backend với nguồn |
+| API source | `VolumeSnapshot` object of the PVC | Source `PersistentVolumeClaim` |
+| Intermediate object | Requires Snapshot/Content/Class | No user-created VolumeSnapshot object needed |
+| Multiple restores from one fixed point | **Well suited**, while snapshot is retained and backend permits | Needs separate source/state management to preserve a static point |
+| Pre-migration checkpoint | **Well suited** once consistency is checked | Can create a test copy, but keeps no rollback history on its own |
+| Isolated copy for test environments | Yes, via restored PVC | **Well suited** for direct cloning |
+| Usable as sole backup | **Should not be** | **No** |
+| CSI components needed | CRDs, snapshot-controller, external-snapshotter, snapshot-capable driver, provisioner to restore | Clone-capable CSI driver/provisioner |
+| Retention governance | SnapshotClass/Content `deletionPolicy`, backend snapshot | Target PVC/PV reclaim policy; no separate Snapshot object |
+| App consistency | Requires app coordination if needed | Also requires coordination if source is actively written |
+| Cost | Per backend incremental/snapshot/retention model | Per new volume, copy-on-write/capacity model |
+| Data exposure risk | Creators of snapshots/restores can copy data | Creators of cloned PVCs can copy data |
+| Failure domain | Often shares backend with source | Usually shares or depends on source backend |
 
-**Gợi ý quyết định:** nếu muốn **giữ nhiều điểm khôi phục** và có quy trình retention, dùng snapshot (cùng hệ thống backup phù hợp). Nếu cần **một volume mới từ một PVC đang có** cho thử nghiệm hoặc branching, dùng clone khi driver hỗ trợ. Nếu mục tiêu là **khôi phục sau mất storage backend/region**, cả hai chưa đủ nếu không có bản dữ liệu độc lập.
+**Decision hint:** to **retain multiple recovery points** with retention policies, use snapshots (paired with proper off-cluster backups). To spin up **one new volume from a live PVC** for testing or branching, use cloning when driver-supported. To **survive losing the storage backend or region**, neither suffices without an independent copy.
 
-## 9. Các điều kiện hạ tầng phải có trước khi thao tác
+## 9. Infrastructure prerequisites to verify beforehand
 
-### 9.1. Kiểm kê khả năng cấp volume
+### 9.1. Inventory volume provisioning capabilities
 
 ```bash
 kubectl get storageclasses.storage.k8s.io
 kubectl get storageclasses.storage.k8s.io -o yaml
 
-# Nếu có quyền xem node/PV, chỉ dùng để quan sát
+# Read-only if granted cluster-level PV/node view
 kubectl get persistentvolumes
 kubectl get csidrivers.storage.k8s.io
 ```
 
-Đặc biệt kiểm tra:
+Check specifically:
 
-- StorageClass provisioner có thực sự là driver hỗ trợ snapshot/clone?
-- `volumeBindingMode` là `Immediate` hay `WaitForFirstConsumer`?
-- Có limit/quota dung lượng hoặc snapshot count từ nhà cung cấp?
-- PVC source đã `Bound` và `volumeMode` phù hợp không?
-- Driver có hỗ trợ resize, topology, attach/mount trên node pool đích không?
-- Cluster có chạy snapshot-controller/snapshotter sidecar phù hợp phiên bản không?
+- Does the StorageClass provisioner actually support snapshots/clones?
+- Is `volumeBindingMode` `Immediate` or `WaitForFirstConsumer`?
+- Are there provider capacity or snapshot-count limits/quotas?
+- Is the source PVC `Bound` with a compatible `volumeMode`?
+- Does the driver support resizing, topology, and attach/mount on target node pools?
+- Is the cluster running compatible versions of snapshot-controller/snapshotter sidecars?
 
-Không phải mọi resource cluster-scoped đều hiển thị cho tài khoản namespace-scoped. Nếu `Forbidden`, xin thông tin capability từ nhóm nền tảng thay vì nâng quyền tùy ý.
+Not all cluster-scoped resources are visible to namespace-scoped accounts. On `Forbidden`, request capability info from the platform team instead of escalating privileges yourself.
 
-### 9.2. SnapshotClass phải khớp CSI driver
+### 9.2. SnapshotClass must match the CSI driver
 
-Một trường hợp lỗi phổ biến:
+Common misconfiguration:
 
 ```text
-PVC nguồn → StorageClass provisioner: csi.vendor-a.example
+Source PVC → StorageClass provisioner: csi.vendor-a.example
 VolumeSnapshotClass.driver: csi.vendor-b.example
-                         ↳ Không phải driver của nguồn
+                         ↳ Does not match source driver
 ```
 
-SnapshotClass không được chọn chỉ vì tên có chữ “fast” hoặc “default”. Cần match driver thực tế và các tham số backend. Nếu cluster có **nhiều default VolumeSnapshotClass cho cùng driver**, việc bỏ qua `volumeSnapshotClassName` có thể gây lỗi; chọn class một cách **tường minh** khi phù hợp.
+Never pick a SnapshotClass solely because its name includes "fast" or "default." Match the exact driver and backend parameters. If a cluster has **multiple default VolumeSnapshotClasses for the same driver**, omitting `volumeSnapshotClassName` can fail; specify the class **explicitly** where appropriate.
 
-### 9.3. Storage topology có thể giới hạn restore/clone
+### 9.3. Storage topology can restrict restores and clones
 
-Một volume có thể gắn với **zone, node pool, loại disk hoặc storage array** cụ thể. Khi tạo volume mới từ snapshot/clone:
+A volume can be tied to a specific **zone, node pool, disk type, or storage array**. When creating a new volume from a snapshot/clone:
 
-- Driver có thể yêu cầu restore tại vùng hỗ trợ nguồn.
-- `WaitForFirstConsumer` làm PVC đích chờ Pod consumer để chọn topology.
-- Một snapshot ở region/zone A có thể không được restore trực tiếp ở B nếu nhà cung cấp không hỗ trợ copy.
-- PVC đã Bound có thể không mount được vào node do attach constraint hoặc `ReadWriteOnce`.
+- The driver may require restoring in the source's region/zone.
+- `WaitForFirstConsumer` makes the target PVC wait for a consumer Pod to pick topology.
+- A snapshot in region/zone A may not restore directly into B unless cross-zone/region copying is supported.
+- Even a Bound PVC can fail mounting due to attach limits or `ReadWriteOnce`.
 
-Không “chữa” lỗi bằng cách xóa nodeAffinity, sửa PV cluster-scoped hoặc đổi StorageClass ngẫu nhiên trên production.
+Never "fix" errors by deleting `nodeAffinity`, editing cluster-scoped PVs, or swapping StorageClasses blindly in production.
 
-### 9.4. `ReadWriteOnce` không có nghĩa chỉ một Pod trên toàn cluster
+### 9.4. `ReadWriteOnce` does not mean strictly one Pod cluster-wide
 
-`ReadWriteOnce` thường mô tả volume có thể được mount **read-write bởi một node** tại một thời điểm, tùy driver, chứ không phải nhất thiết độc quyền một Pod. `ReadWriteOncePod` (khi CSI và cluster hỗ trợ) là lựa chọn thể hiện giới hạn theo một Pod.
+`ReadWriteOnce` normally means a volume can be mounted **read-write by one node** at a time per driver, not necessarily exclusive to one Pod. `ReadWriteOncePod` (when supported by CSI and cluster) expresses single-Pod exclusivity.
 
-Khi kiểm thử clone/restore, hãy dùng **PVC đích riêng** và Pod riêng thay vì cố mount PVC nguồn vào nhiều node đồng thời; điều đó có thể phát sinh `Multi-Attach error`.
+When testing clones/restores, use **dedicated target PVCs** and separate Pods instead of trying to mount the source PVC across multiple nodes simultaneously, which can trigger `Multi-Attach error`.
 
-## 10. RBAC, dữ liệu nhạy cảm và rủi ro sao chép
+## 10. RBAC, sensitive data, and duplication risks
 
-Snapshot và clone không chỉ là thao tác storage. Chúng có thể cho phép **nhân bản dữ liệu** ra một Pod mới mà người tạo snapshot/clone kiểm soát.
+Snapshots and clones are not purely storage mechanics. They allow **duplicating data** onto a new Pod controlled by whoever creates the snapshot or clone.
 
-### 10.1. Ai có thể sao chép dữ liệu?
+### 10.1. Who can duplicate data?
 
-Giả sử namespace chứa PVC database có bản ghi khách hàng. Một tài khoản có quyền tạo PVC, tạo VolumeSnapshot và tạo Pod tương ứng có thể tạo bản volume khác để đọc dữ liệu, tùy CSI capability và policy. **Không nên giả định phải có quyền `get secrets` hoặc được gắn vào Pod database gốc mới có thể truy cập dữ liệu trong volume**.
+Suppose a namespace holds a database PVC containing customer records. An account allowed to create PVCs, `VolumeSnapshots`, and Pods can spin up a copy of that volume and read its data, subject to CSI capabilities and cluster policy. **Never assume someone needs `get secrets` or access to the original database Pod to read volume contents.**
 
-Nguyên tắc:
+Principles:
 
-1. Giới hạn **ai được tạo/đọc/xóa VolumeSnapshot** trong namespace có dữ liệu quan trọng.
-2. Giới hạn **ai được tạo PVC từ `dataSource`** và **ai được tạo Pod mount PVC**.
-3. Xem xét admission policy kiểm soát **`dataSource.kind`, `name`, StorageClass, namespace, ownership labels**.
-4. Với snapshot/clone sang môi trường test, cần **mask/anonymize dữ liệu** và tách quyền IAM/network/Secret phù hợp.
-5. Lưu audit về ai tạo snapshot/clone, từ nguồn nào, mục đích và thời hạn lưu.
+1. Restrict **who can create/read/delete `VolumeSnapshots`** in namespaces holding sensitive data.
+2. Restrict **who can create PVCs with `dataSource`** and **who can create Pods mounting PVCs**.
+3. Enforce admission policies governing **`dataSource.kind`, `name`, StorageClass, namespace, and ownership labels**.
+4. When snapshotting/cloning into test environments, **mask/anonymize data** and isolate IAM, networking, and Secrets.
+5. Audit who created snapshots/clones, from which source, for what purpose, and retention limits.
 
-### 10.2. RBAC chuẩn không hạn chế toàn bộ giá trị field
+### 10.2. Standard RBAC does not filter every field value
 
-Role cho phép `create persistentvolumeclaims` **không tự giới hạn** người dùng chỉ được tạo PVC rỗng. Họ có thể tạo PVC với `dataSource` trong phạm vi API cho phép, nếu không có admission/storage policy bổ sung.
+A Role granting `create persistentvolumeclaims` **does not restrict** a user to creating empty PVCs. Without additional admission or storage controls, they can specify `dataSource` within API bounds.
 
-Ví dụ Role **chỉ đọc** snapshot cho operator quan sát:
+Example **read-only** snapshot observer Role:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -562,80 +562,80 @@ rules:
     verbs: ["get", "list", "watch"]
 ```
 
-Đây **không phải quyền tạo snapshot**; cần RoleBinding tới danh tính được phê duyệt nếu muốn sử dụng. Đọc `VolumeSnapshotContent` và `VolumeSnapshotClass` thường liên quan quyền cluster-scoped; không cấp quyền đó cho mọi pipeline app nếu không cần.
+This grants **no permission to create snapshots**; bind it to an approved identity via RoleBinding if needed. Reading `VolumeSnapshotContent` and `VolumeSnapshotClass` typically requires cluster-scoped RBAC; do not grant that to application pipelines unless required.
 
-### 10.3. Mã hóa, Secret và audit
+### 10.3. Encryption, Secrets, and auditing
 
-- Snapshot/clone có thể **sao chép cả dữ liệu nhạy cảm** trong filesystem/database, gồm file credential do ứng dụng ghi vào PV.
-- Nếu volume source được mã hóa, cần hiểu cách backend xử lý **encryption key**, key rotation và quyền restore.
-- Không lưu `snapshotHandle`/backend metadata nhạy cảm trong log công khai.
-- Thực hiện test restore trong namespace/cluster đã được phê duyệt, không đẩy dữ liệu production vào laptop hoặc môi trường chia sẻ.
-- Xóa PVC clone không chứng minh mọi block dữ liệu đã bị xóa vật lý; retention và sanitization phụ thuộc storage backend.
+- Snapshots/clones **copy all sensitive data** inside the filesystem/database, including credential files written into the PV by apps.
+- If the source volume is encrypted, understand how the backend handles **encryption keys**, key rotation, and cross-environment restore permissions.
+- Never log `snapshotHandle` or sensitive backend metadata publicly.
+- Run restore tests in approved namespaces/clusters; never pull production data onto laptops or shared environments.
+- Deleting a cloned PVC does not prove underlying blocks were physically sanitized; retention and sanitization depend on the storage backend.
 
-**Một snapshot hợp lệ về API có thể vi phạm chính sách dữ liệu** nếu người tạo không có quyền sao chép dữ liệu nghiệp vụ. Vì vậy governance của snapshot/clone phải đi cùng RBAC, admission, IAM/storage policy và bảo mật ứng dụng.
+**An API-valid snapshot can still violate data governance policies** if the creator lacks authorization to copy business data. Snapshot/clone governance must combine RBAC, admission, IAM/storage controls, and application security.
 
-## 11. Retention, `Delete`/`Retain` và chi phí
+## 11. Retention, `Delete`/`Retain`, and costs
 
-### 11.1. Ba vòng đời cần quản lý riêng
+### 11.1. Three lifecycles to govern separately
 
 ```text
-PVC/PV nguồn ── nguồn dữ liệu đang hoạt động
+Source PVC/PV ── active working data source
      │
-     └── VolumeSnapshot + VolumeSnapshotContent ── snapshot backend
+     └── VolumeSnapshot + VolumeSnapshotContent ── backend snapshot
                   │
-                  └── PVC/PV restore hoặc clone ── volume dữ liệu mới
+                  └── Restored or cloned PVC/PV ── new data volume
 ```
 
-Một thao tác xóa có thể tác động khác nhau:
+Deletions impact each differently:
 
-| Hành động | Điều không nên giả định |
+| Action | What you must NOT assume |
 | --- | --- |
-| Xóa Pod dùng PVC nguồn | PVC nguồn không tự xóa chỉ vì Pod bị xóa, trừ khi có owner/lifecycle khác |
-| Xóa PVC nguồn sau khi snapshot ready | Không mặc định snapshot backend cũng bị xóa |
-| Xóa VolumeSnapshot với `deletionPolicy: Delete` | **Có thể xóa dữ liệu snapshot backend**; phải xác nhận policy |
-| Xóa VolumeSnapshot với `deletionPolicy: Retain` | Backend snapshot/Content có thể còn, **chi phí và dữ liệu không tự biến mất** |
-| Xóa PVC clone hoặc PVC restore | Volume đích có vòng đời PV/reclaim riêng; không đồng nghĩa xóa snapshot nguồn |
-| Xóa namespace | Không bảo đảm mọi tài nguyên **cluster-scoped** và backend storage sẽ được dọn sạch nếu retention giữ lại |
+| Delete Pod using source PVC | Source PVC is not auto-deleted just because the Pod was deleted, unless another owner/lifecycle deletes it |
+| Delete source PVC after snapshot is ready | Do not assume the backend snapshot is deleted too |
+| Delete `VolumeSnapshot` with `deletionPolicy: Delete` | **May delete backend snapshot data**; confirm policy first |
+| Delete `VolumeSnapshot` with `deletionPolicy: Retain` | Backend snapshot/Content remains; **costs and sensitive data do not vanish** |
+| Delete cloned or restored PVC | Target volume has its own PV/reclaim lifecycle; does not delete the source snapshot |
+| Delete namespace | Does not guarantee **cluster-scoped** resources and backend storage are wiped if retention keeps them |
 
-### 11.2. Khi nào chọn `Retain`?
+### 11.2. When to choose `Retain`?
 
-Có thể chọn nếu tổ chức cần giữ snapshot backend ngay cả khi một VolumeSnapshot object bị xóa nhầm hoặc cần chuyển giao quyền quản lý theo quy trình riêng. Nhưng muốn an toàn phải có:
+Choose `Retain` if your organization needs to keep backend snapshots even if a `VolumeSnapshot` object is accidentally deleted or must be handed off separately. To stay safe, maintain:
 
-- Chủ sở hữu và thông tin tra cứu snapshot/backend handle.
-- Lịch retention, legal hold và chính sách xóa hợp lệ.
-- Quota/billing alert và quy trình cleanup cluster-scoped Content.
-- Kiểm soát quyền truy cập snapshot được giữ lại.
-- Kiểm tra khả năng tái sử dụng snapshot handle bằng static provisioning nếu cần.
+- Designated owners and tracking of snapshot/backend handles.
+- Retention schedules, legal holds, and formal deletion policies.
+- Quota/billing alerts and cleanup workflows for cluster-scoped `VolumeSnapshotContent`.
+- Access controls over retained snapshots.
+- Verified procedures to re-import snapshot handles via static provisioning if needed.
 
-**Đừng đặt `Retain` để “cho chắc” rồi bỏ mặc tài nguyên**. Nó có thể tích lũy snapshot không ai sở hữu và chứa dữ liệu nhạy cảm.
+**Never set `Retain` "just in case" and then abandon the resources.** Unowned snapshots accumulate holding sensitive data and accruing costs.
 
-### 11.3. Tính toán dung lượng và chi phí
+### 11.3. Capacity and cost accounting
 
-Không phải snapshot nào cũng là bản copy toàn bộ với kích thước bằng PVC:
+Not every snapshot is a full copy matching the PVC's size:
 
-- Một số backend dùng incremental/copy-on-write, tính phí theo block khác biệt.
-- Một số backend tính theo logical/physical size, số snapshot, IOPS, throughput, replication hoặc thời gian lưu.
-- Clone có thể tạo bản sao đầy đủ hoặc shared blocks tùy nhà cung cấp.
-- Giữ nhiều snapshot lâu có thể khiến block cũ không được giải phóng sau khi source thay đổi.
+- Some backends use incremental/copy-on-write snapshots, billing only changed blocks.
+- Others bill by logical/physical size, snapshot count, IOPS, throughput, replication, or retention age.
+- Clones may allocate full copies or shared blocks depending on the vendor.
+- Keeping many long-lived snapshots can pin old blocks and prevent space reclamation as the source mutates.
 
-Không dự báo chi phí chỉ bằng phép nhân `số snapshot × dung lượng PVC` mà không đọc mô hình backend. Theo dõi cả số lượng, tuổi, dung lượng thay đổi, storage tier và retention thực tế.
+Never forecast costs purely as `snapshot count × PVC size` without checking the backend pricing model. Monitor snapshot count, age, delta size, storage tier, and actual retention.
 
-## 12. Lab an toàn: snapshot → restore PVC và clone PVC nguồn
+## 12. Safe lab: snapshot → restore PVC and clone source PVC
 
-**Mục tiêu:** tạo PVC nguồn chứa một file giả, chụp snapshot, tạo PVC mới từ snapshot và tạo PVC clone trực tiếp từ nguồn. Sau đó mount mỗi PVC đích vào **Pod đọc riêng** để xác minh cùng nội dung.
+**Objective:** create a source PVC with a dummy file, take a snapshot, restore a new PVC from the snapshot, and clone a PVC directly from the source. Then mount each target PVC into its own **read-only Pod** to confirm identical contents.
 
-**Điều kiện bắt buộc trước khi làm lab:**
+**Mandatory prerequisites before running the lab:**
 
-- Cluster **sandbox** được phép cấp phát storage thật; nếu dùng cloud CSI, tạo PVC/snapshot/clone có thể phát sinh chi phí.
-- Có một **CSI StorageClass** được phê duyệt hỗ trợ **dynamic provisioning và clone**.
-- Có một **VolumeSnapshotClass** khớp driver nguồn và snapshot stack/CRDs/controller đang hoạt động.
-- Quyền tạo namespace, PVC, Pod, VolumeSnapshot; đọc Events/VolumeSnapshot status và dùng `pods/exec`/logs trong namespace lab.
-- Đủ quota/capacity cho ít nhất **ba PVC nhỏ** (nguồn, restore, clone), cùng một snapshot.
-- Không có dữ liệu nhạy cảm; file mẫu chỉ chứa `version=v1`.
+- A **sandbox** cluster authorized to provision real storage; on cloud CSI, PVCs/snapshots/clones can incur costs.
+- An approved **CSI StorageClass** supporting **dynamic provisioning and cloning**.
+- A matching **VolumeSnapshotClass** aligned with the source driver, with the snapshot stack/CRDs/controller running.
+- Permissions to create namespaces, PVCs, Pods, `VolumeSnapshots`, read Events/`VolumeSnapshot` status, and run `pods/exec`/logs in the lab namespace.
+- Enough quota/capacity for at least **three small PVCs** (source, restored, clone) plus one snapshot.
+- No sensitive data; sample file contains only `version=v1`.
 
-**Nếu thiếu một trong các điều kiện, không ép cluster hoạt động bằng cách tự cài CRD/driver hoặc nâng quyền.** Có thể học manifest theo cách read-only và trao đổi capability với nhóm nền tảng.
+**If any prerequisite is missing, never force the cluster by installing CRDs/drivers or escalating privileges.** Study the manifests read-only and discuss capabilities with your platform team.
 
-### 12.1. Chọn StorageClass và SnapshotClass có thật
+### 12.1. Pick real StorageClass and SnapshotClass
 
 ```bash
 kubectl config current-context
@@ -646,22 +646,22 @@ kubectl get volumesnapshotclasses.snapshot.storage.k8s.io
 kubectl api-resources --api-group=snapshot.storage.k8s.io
 ```
 
-Xem chi tiết một class được đội nền tảng xác nhận:
+Inspect the platform-approved classes:
 
 ```bash
-# Thay CSI_LAB_STORAGECLASS và CSI_LAB_SNAPSHOTCLASS bằng tên thật
+# Replace CSI_LAB_STORAGECLASS and CSI_LAB_SNAPSHOTCLASS with real names
 kubectl get storageclass CSI_LAB_STORAGECLASS -o yaml
 kubectl get volumesnapshotclass CSI_LAB_SNAPSHOTCLASS -o yaml
 ```
 
-**Không chạy nguyên văn hai lệnh này**: các token viết hoa là vị trí cần thay. Kiểm tra:
+**Do not run these two commands verbatim**: uppercase tokens are placeholders. Verify:
 
-- `StorageClass.provisioner` tương ứng `VolumeSnapshotClass.driver`.
-- `VolumeSnapshotClass.deletionPolicy` là `Delete` hay `Retain`; biết ai sẽ dọn snapshot backend.
-- Driver hỗ trợ snapshot và clone thực tế trong môi trường sandbox.
-- PVC size tối thiểu mà class chấp nhận; ví dụ dưới dùng `1Gi` và có thể cần điều chỉnh theo policy của sandbox.
+- `StorageClass.provisioner` matches `VolumeSnapshotClass.driver`.
+- Check whether `VolumeSnapshotClass.deletionPolicy` is `Delete` or `Retain` and who cleans up backend snapshots.
+- Confirm the driver supports snapshots and clones in your sandbox.
+- Check minimum PVC sizes accepted by the class; examples below use `1Gi` and may need adjustment per sandbox policy.
 
-### 12.2. Tạo namespace lab
+### 12.2. Create the lab namespace
 
 ```bash
 kubectl create namespace storage-snapshot-lab
@@ -673,9 +673,9 @@ kubectl auth can-i get volumesnapshots.snapshot.storage.k8s.io \
   -n storage-snapshot-lab
 ```
 
-Nếu namespace này đã tồn tại hoặc có owner khác, dùng namespace riêng được phê duyệt và thay tất cả lệnh/manifest tương ứng. **Không xóa namespace dùng chung** chỉ để dọn bài.
+If this namespace already exists or belongs to another owner, use an approved dedicated namespace and update all manifests/commands consistently. **Never delete a shared namespace** just to clean up a lab.
 
-### 12.3. Lưu `01-source-pvc.yaml`
+### 12.3. Save `01-source-pvc.yaml`
 
 ```yaml
 apiVersion: v1
@@ -691,7 +691,7 @@ spec:
       storage: 1Gi
 ```
 
-**Trước khi apply**, thay `CSI_LAB_STORAGECLASS` bằng tên StorageClass thật và kiểm tra class hỗ trợ dung lượng. Nếu `volumeBindingMode: WaitForFirstConsumer`, PVC **có thể Pending cho tới khi Pod sử dụng nó được tạo**; không coi đó là lỗi.
+**Before applying**, replace `CSI_LAB_STORAGECLASS` with the real StorageClass name and verify capacity support. If `volumeBindingMode: WaitForFirstConsumer`, the PVC **may stay Pending until a Pod uses it**; do not treat that as an error.
 
 ```bash
 kubectl -n storage-snapshot-lab apply --dry-run=server \
@@ -700,7 +700,7 @@ kubectl -n storage-snapshot-lab apply -f 01-source-pvc.yaml
 kubectl -n storage-snapshot-lab get pvc snapshot-source -o wide
 ```
 
-### 12.4. Lưu `02-source-writer.yaml` để ghi file giả
+### 12.4. Save `02-source-writer.yaml` to write a dummy file
 
 ```yaml
 apiVersion: v1
@@ -750,7 +750,7 @@ spec:
         claimName: snapshot-source
 ```
 
-Quy trình:
+Workflow:
 
 ```bash
 kubectl -n storage-snapshot-lab apply --dry-run=server \
@@ -765,17 +765,17 @@ kubectl -n storage-snapshot-lab exec pod/source-writer -c writer -- \
   cat /data/version.txt
 ```
 
-Kỳ vọng đọc được:
+Expected output:
 
 ```text
 version=v1
 ```
 
-Lệnh `sync` và việc writer không tiếp tục cập nhật file giúp lab đơn giản, nhưng **không phải quy trình bảo đảm application consistency cho database production**. Nếu `Permission denied` hoặc `FailedMount`, kiểm tra CSI driver, `fsGroup`, mode/permissions và Events; không đổi sang hostPath hoặc tự bật privileged.
+Running `sync` and halting writes keeps the lab simple, yet **is not an application-consistency guarantee for production databases**. On `Permission denied` or `FailedMount`, inspect CSI driver, `fsGroup`, modes/permissions, and Events; never switch to `hostPath` or enable `privileged`.
 
-### 12.5. Tạo snapshot từ PVC nguồn
+### 12.5. Create a snapshot from the source PVC
 
-Lưu `03-snapshot.yaml`:
+Save `03-snapshot.yaml`:
 
 ```yaml
 apiVersion: snapshot.storage.k8s.io/v1
@@ -788,7 +788,7 @@ spec:
     persistentVolumeClaimName: snapshot-source
 ```
 
-Thay `CSI_LAB_SNAPSHOTCLASS` bằng class snapshot thực tương thích với CSI driver nguồn trước khi apply.
+Replace `CSI_LAB_SNAPSHOTCLASS` with the real SnapshotClass compatible with the source CSI driver before applying.
 
 ```bash
 kubectl -n storage-snapshot-lab apply --dry-run=server \
@@ -798,24 +798,24 @@ kubectl -n storage-snapshot-lab apply -f 03-snapshot.yaml
 kubectl -n storage-snapshot-lab get volumesnapshots.snapshot.storage.k8s.io
 kubectl -n storage-snapshot-lab describe volumesnapshot snapshot-v1
 
-# Chờ readyToUse=True khi CRD/controller báo về
+# Wait for readyToUse=true as reported by CRD/controller
 kubectl -n storage-snapshot-lab wait \
   --for=jsonpath='{.status.readyToUse}'=true \
   volumesnapshot/snapshot-v1 --timeout=300s
 ```
 
-Sau đó đọc các trường:
+Then read status fields:
 
 ```bash
 kubectl -n storage-snapshot-lab get volumesnapshot snapshot-v1 \
   -o jsonpath='{.status.readyToUse}{"\n"}{.status.boundVolumeSnapshotContentName}{"\n"}{.status.restoreSize}{"\n"}'
 ```
 
-**Nếu lệnh chờ timeout:** đừng áp dụng restore PVC vội. Xem `status.error`, Events và tham khảo logs snapshot-controller/CSI snapshotter qua nhóm nền tảng. Một snapshot có thể đang tạo hoặc lỗi do quota, class mismatch, backend timeout.
+**If the wait times out:** do not apply the restore PVC yet. Inspect `status.error`, Events, and ask the platform team to check snapshot-controller/CSI snapshotter logs. The snapshot may still be provisioning or failing on quotas, class mismatches, or backend timeouts.
 
-### 12.6. Lưu `04-restore-clone-pvcs.yaml`
+### 12.6. Save `04-restore-clone-pvcs.yaml`
 
-File này tạo **hai PVC mới**: một từ snapshot, một trực tiếp từ PVC nguồn.
+This file creates **two new PVCs**: one restored from the snapshot, one cloned directly from the source PVC.
 
 ```yaml
 apiVersion: v1
@@ -850,7 +850,7 @@ spec:
     name: snapshot-source
 ```
 
-Trước khi apply, thay **cả hai** `CSI_LAB_STORAGECLASS` bằng class đã chọn. Nếu `restoreSize` của snapshot hoặc yêu cầu source PVC lớn hơn 1Gi, hãy điều chỉnh kích thước của PVC đích theo điều kiện driver; đừng tự thu nhỏ data volume.
+Before applying, replace **both** `CSI_LAB_STORAGECLASS` placeholders with the chosen class. If the snapshot's `restoreSize` or source PVC size exceeds `1Gi`, adjust the target PVCs' requests per driver rules; never shrink a data volume.
 
 ```bash
 kubectl -n storage-snapshot-lab apply --dry-run=server \
@@ -862,11 +862,11 @@ kubectl -n storage-snapshot-lab get events \
   --sort-by=.metadata.creationTimestamp
 ```
 
-Nếu PVC đích Pending vì `WaitForFirstConsumer`, tiếp tục tạo Pod đọc ở bước tiếp theo để scheduler chọn topology. Nếu Pending vì `invalid dataSource`, `unsupported cloning`, quota hoặc backend error, phải xử lý capability tương ứng; không thay `dataSource` bằng cấu hình khác một cách tùy tiện.
+If target PVCs stay Pending due to `WaitForFirstConsumer`, proceed to create the reader Pods in the next step so the scheduler picks topology. If they stay Pending due to `invalid dataSource`, `unsupported cloning`, quota, or backend error, resolve the capability gap instead of arbitrarily editing `dataSource`.
 
-### 12.7. Lưu `05-verify-pods.yaml`
+### 12.7. Save `05-verify-pods.yaml`
 
-Hai Pod chỉ **đọc** volume restore/clone:
+Two Pods strictly **reading** the restored and cloned volumes:
 
 ```yaml
 apiVersion: v1
@@ -962,7 +962,7 @@ spec:
         readOnly: true
 ```
 
-Chạy:
+Run:
 
 ```bash
 kubectl -n storage-snapshot-lab apply --dry-run=server \
@@ -979,143 +979,143 @@ kubectl -n storage-snapshot-lab logs pod/restore-reader -c reader
 kubectl -n storage-snapshot-lab logs pod/clone-reader -c reader
 ```
 
-Nếu hai PVC đã bind, CSI mount thành công và dữ liệu được copy đúng, log của **mỗi Pod đọc** sẽ có:
+Once both PVCs bind, CSI mounts succeed, and data copies cleanly, **each reader Pod's** logs should show:
 
 ```text
 version=v1
 ```
 
-Đây là **kết quả mong đợi**, không phải output thực từ cluster được chạy sẵn. Hai PVC đích phải có tên **khác PVC nguồn**; hai Pod đọc cũng là Pod riêng, nên việc đọc không yêu cầu mount đồng thời cùng một PVC nguồn trên nhiều node.
+This is the **expected output**, not captured output from a pre-run cluster. Both target PVCs must have names **different from the source PVC**; the two reader Pods are also separate Pods, so reading does not require concurrently mounting the source PVC across multiple nodes.
 
-**Kiểm chứng đạt yêu cầu học tập** khi có đủ bằng chứng:
+**Learning verification passes** when you collect evidence of:
 
 1. `snapshot-v1.status.readyToUse=True`.
-2. `snapshot-restored.status.phase=Bound` và `snapshot-clone.status.phase=Bound`.
-3. Pod đọc mount thành công và thấy `version=v1` trên từng PVC.
-4. SnapshotClass có deletion policy rõ ràng; PVC đích được cấp bởi CSI StorageClass dự định.
+2. `snapshot-restored.status.phase=Bound` and `snapshot-clone.status.phase=Bound`.
+3. Both reader Pods mount cleanly and read `version=v1` on their respective PVCs.
+4. The SnapshotClass has a clear deletion policy and target PVCs provisioned on the intended CSI StorageClass.
 
-Đối với hệ thống nghiệp vụ thật, bước 3 **chưa đủ** để xác nhận consistency/backup: cần application-level integrity và restore test đầy đủ.
+For real business systems, step 3 **is not enough** to prove consistency/backup quality: full application-level integrity and restore tests are required.
 
-### 12.8. Thử thay đổi dữ liệu sau clone (tùy chọn, chỉ trên sandbox)
+### 12.8. Testing data mutation post-clone (optional, sandbox only)
 
-Clone và restore là **volume khác** với source. Có thể chứng minh thay đổi clone không tự sửa source bằng cách:
+Clones and restores are **separate volumes** from the source. You can verify mutating the clone does not alter the source by:
 
-1. Xóa `clone-reader` để tránh tranh chấp mount/access mode.
-2. Tạo một **Pod riêng** mount PVC `snapshot-clone` có quyền ghi theo chính sách.
-3. Đổi file `version.txt` trên clone thành giá trị giả khác.
-4. Đọc lại `snapshot-source` và `snapshot-restored` để xác nhận chúng không tự thay đổi.
+1. Deleting `clone-reader` to avoid mount/access mode conflicts.
+2. Creating a **dedicated Pod** mounting `snapshot-clone` read-write per policy.
+3. Changing `version.txt` on the clone to another dummy value.
+4. Re-reading `snapshot-source` and `snapshot-restored` to confirm they stayed untouched.
 
-Không thực hiện trên dữ liệu nhạy cảm hoặc volume source production. Vì thay đổi đích và quản lý mount phụ thuộc CSI, phần lab chuẩn **chỉ đọc** để tránh làm dữ liệu mẫu bị thay đổi ngoài ý muốn.
+Never perform this on sensitive data or production source volumes. Because target mutations and mounts depend on CSI, the standard lab stays **read-only** to prevent accidental sample data corruption.
 
-### 12.9. Dọn dẹp và kiểm tra retention
+### 12.9. Cleanup and checking retention
 
-**Trước khi xóa snapshot**, xem `VolumeSnapshotClass.deletionPolicy`. Nếu là **`Retain`**, snapshot backend/VolumeSnapshotContent có thể còn và tính phí sau khi namespace bị xóa. Phải phối hợp nhóm nền tảng xử lý retention, **không xóa namespace rồi giả định sạch hoàn toàn**.
+**Before deleting the snapshot**, verify `VolumeSnapshotClass.deletionPolicy`. If it is **`Retain`**, backend snapshots/`VolumeSnapshotContent` can persist and incur costs even after deleting the namespace. Coordinate retention cleanup with the platform team; **never delete the namespace assuming everything is wiped**.
 
-Nếu đã được xác nhận bài lab không chứa dữ liệu cần giữ và class dùng **`Delete`**, thứ tự dọn gợi ý:
+Once confirmed the lab holds no data worth keeping and the class uses **`Delete`**, suggested cleanup order:
 
 ```bash
-# Xóa Pod trước để giải phóng mount
+# Delete Pods first to release mounts
 kubectl -n storage-snapshot-lab delete -f 05-verify-pods.yaml
 kubectl -n storage-snapshot-lab delete -f 02-source-writer.yaml
 
-# Xóa PVC đích/restore/clone
+# Delete target/restored/cloned PVCs
 kubectl -n storage-snapshot-lab delete -f 04-restore-clone-pvcs.yaml
 
-# Xóa snapshot theo deletionPolicy của VolumeSnapshotContent
+# Delete snapshot per VolumeSnapshotContent deletionPolicy
 kubectl -n storage-snapshot-lab delete -f 03-snapshot.yaml
 
-# Xóa PVC nguồn sau cùng
+# Delete source PVC last
 kubectl -n storage-snapshot-lab delete -f 01-source-pvc.yaml
 ```
 
-Chỉ xóa namespace khi **chính bạn tạo riêng** và đã xác minh các resource/chi phí còn lại:
+Delete the namespace only if **you created it yourself** and verified remaining resources/costs:
 
 ```bash
 kubectl -n storage-snapshot-lab get pvc,volumesnapshots.snapshot.storage.k8s.io
 kubectl delete namespace storage-snapshot-lab
 ```
 
-Nếu class là `Retain`, có snapshot content cluster-scoped, PVC/PV mang reclaim policy `Retain` hoặc CSI controller còn finalizers, cần runbook của nền tảng để xác minh và xử lý. **Không gỡ finalizer, xóa PV/VolumeSnapshotContent cluster-scoped hoặc backend snapshot thủ công** chỉ vì một lệnh `delete` chưa kết thúc.
+If the class uses `Retain`, cluster-scoped `VolumeSnapshotContent` exists, PVs/PVCs use `Retain`, or CSI controllers still hold finalizers, follow the platform runbook to verify and clean up. **Never strip finalizers or manually delete cluster-scoped PVs/`VolumeSnapshotContent`/backend snapshots** just because a `delete` command hasn't finished yet.
 
-## 13. Thiết kế pipeline backup/snapshot an toàn
+## 13. Designing a safe backup/snapshot pipeline
 
-Một pipeline có thể dùng snapshot làm **điểm checkpoint**, nhưng cần các bước rõ ràng và có đầu mối sở hữu:
+A pipeline can use snapshots as **checkpoints**, provided steps and ownership are explicit:
 
 ```mermaid
 flowchart TD
-    PLAN["Chọn RPO/RTO, retention, data classification"] --> PRE["Precheck PVC, driver, quota, backend"]
+    PLAN["Pick RPO/RTO, retention, data classification"] --> PRE["Precheck PVC, driver, quota, backend"]
     PRE --> APP["Quiesce / DB backup protocol"]
-    APP --> SNAP["Tạo VolumeSnapshot và chờ readyToUse"]
-    SNAP --> RESUME["Luôn resume writes theo runbook"]
-    RESUME --> TEST["Tạo PVC restore thử nghiệm"]
-    TEST --> VERIFY{"Integrity + app smoke tests đạt?"}
-    VERIFY -- "Không" --> INC["Báo lỗi, giữ bằng chứng, không xóa bản tốt"]
-    VERIFY -- "Có" --> COPY["Backup/copy sang failure domain độc lập nếu yêu cầu"]
-    COPY --> RET["Retention, encryption, audit, cleanup"]
+    APP --> SNAP["Create VolumeSnapshot and wait readyToUse"]
+    SNAP --> RESUME["Always resume writes per runbook"]
+    RESUME --> TEST["Provision test restored PVC"]
+    TEST --> VERIFY{"Integrity + app smoke tests pass?"}
+    VERIFY -- "No" --> INC["Alert failure, keep evidence, keep good copies"]
+    VERIFY -- "Yes" --> COPY["Copy/back up to independent failure domain if needed"]
+    COPY --> RET["Retention, encryption, auditing, cleanup"]
 ```
 
-### 13.1. Chọn RPO/RTO và chu kỳ snapshot
+### 13.1. Choosing RPO/RTO and snapshot frequency
 
-- **RPO (Recovery Point Objective)**: mức mất dữ liệu thời gian mà hệ thống chấp nhận, ví dụ tối đa 15 phút; không tự đảm bảo bằng việc đặt CronJob mỗi 15 phút nếu snapshot thất bại hoặc dữ liệu không consistent.
-- **RTO (Recovery Time Objective)**: thời gian tối đa chấp nhận để khôi phục dịch vụ, gồm provision PVC, attach/mount, ứng dụng recover, DNS/Service và kiểm tra nghiệp vụ.
-- **Retention**: cần bao nhiêu checkpoint, giữ trong bao lâu, lưu ở đâu và ai được xóa.
-- **Recovery domain**: mất Pod, node, zone, storage backend, cluster hay region sẽ cần các chiến lược khác nhau.
+- **RPO (Recovery Point Objective)**: maximum tolerable time window of data loss (e.g., max 15 minutes); never assumed achieved merely by scheduling a 15-minute CronJob if snapshots fail or lack consistency.
+- **RTO (Recovery Time Objective)**: maximum tolerable time to restore service, covering PVC provisioning, attach/mount, app recovery, DNS/Service, and business verification.
+- **Retention**: how many checkpoints to keep, for how long, where they reside, and who can delete them.
+- **Recovery domain**: losing a Pod, node, zone, storage backend, cluster, or region requires different recovery strategies.
 
-Một snapshot 1 phút có giá trị ít nếu **storage backend chứa cả source/snapshot** bị mất hoàn toàn. Tổ chức cần backup ngoài failure domain và/hoặc replication phù hợp với rủi ro đã xác định.
+A 1-minute snapshot has little value if the **storage backend hosting both source and snapshot** suffers total failure. Organizations need off-failure-domain backups and/or replication aligned with identified risks.
 
-### 13.2. CronJob không tự biến snapshot thành quy trình bảo vệ dữ liệu
+### 13.2. A CronJob does not automatically turn snapshots into data protection
 
-Một CronJob có thể gọi API tạo VolumeSnapshot, nhưng còn phải:
+A CronJob can call the API to create `VolumeSnapshots`, yet it must also:
 
-- Có ServiceAccount/RBAC đúng phạm vi và bảo vệ nguồn dữ liệu.
-- Tránh tạo snapshot chồng nhau không kiểm soát.
-- Chờ `readyToUse`, phát hiện timeout và báo lỗi.
-- Phối hợp backup/flush của ứng dụng, bảo đảm resume writes kể cả khi job fail.
-- Tránh giữ quá nhiều snapshot gây chi phí/áp lực backend.
-- Chọn naming và cleanup idempotent, không xóa snapshot vừa tạo hoặc điểm khôi phục cuối.
+- Run with scoped `ServiceAccount`/RBAC protecting data sources.
+- Prevent overlapping uncoordinated snapshot runs.
+- Wait for `readyToUse`, detect timeouts, and alert on errors.
+- Coordinate application backup/flush hooks, guaranteeing writes resume even if the job fails.
+- Cap snapshot retention to avoid backend pressure and cost spikes.
+- Use idempotent naming and cleanup so it never deletes newly created snapshots or the last recovery point.
 
-Không cấp CronJob `cluster-admin` hay quyền truy cập Secret toàn cluster để tạo snapshot của một PVC ứng dụng.
+Never grant a CronJob `cluster-admin` or cluster-wide Secret access just to snapshot an application's PVC.
 
-### 13.3. Application identity sau restore/clone
+### 13.3. Application identity after restore/clone
 
-Dữ liệu đã clone có thể chứa:
+Cloned data can carry:
 
-- Node ID hoặc cluster membership ID của database.
-- Thông tin leader/election state, replication offsets hoặc transaction log.
-- Endpoint URL, credential, hostnames và config chỉ dành cho production.
-- Dữ liệu khách hàng phải ẩn danh khi đưa sang test.
+- Database node IDs or cluster membership IDs.
+- Leader/election state, replication offsets, or transaction logs.
+- Production-only endpoint URLs, credentials, hostnames, and configs.
+- Customer records that must be anonymized for test environments.
 
-Không khởi chạy **bản clone database production** trong cùng mạng mà không tách identity và egress, vì nó có thể tự kết nối vào cụm production, ghi dữ liệu sai hoặc phát tán credential. Restore test cần namespace/network riêng, NetworkPolicy/Secret riêng và quy trình data masking.
+Never boot a **clone of a production database** on the same network without stripping identity and blocking egress, or it may connect back to the production cluster, corrupt data, or leak credentials. Restore tests need isolated namespaces/networks, dedicated NetworkPolicies/Secrets, and data masking.
 
-## 14. Các lỗi thường gặp và cách chẩn đoán
+## 14. Common errors and troubleshooting
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra và hướng xử lý |
+| Symptom | Likely cause | Inspection and resolution |
 | --- | --- | --- |
-| API không nhận `VolumeSnapshot` | Chưa có snapshot CRDs hoặc API version không phù hợp | `kubectl api-resources --api-group=...`, hỏi nền tảng |
-| VolumeSnapshot tạo được nhưng `readyToUse` mãi trống | Snapshot controller/sidecar/CSI backend chưa xử lý, quota/driver lỗi | `describe volumesnapshot`, status.error, controller logs qua platform |
-| Báo không tìm thấy SnapshotClass | Tên `volumeSnapshotClassName` sai hoặc class chưa được cài | `get volumesnapshotclasses`, xác minh capability |
-| SnapshotClass.driver không khớp PVC | StorageClass provisioner khác CSI driver snapshot | Đối chiếu StorageClass/PV driver/SnapshotClass |
-| Snapshot bị timeout khi PVC đang ghi nhiều | Backend chậm, quota, workload I/O hoặc CSI driver hạn chế | Quan sát backend, application quiesce theo runbook |
-| Snapshot báo ready nhưng dữ liệu DB restore lỗi | Crash consistency không đủ, thiếu WAL, snapshot nhiều PVC lệch thời điểm | Application-consistent backup, integrity test |
-| PVC restore bị Pending | Snapshot chưa ready, driver unsupported, size/class/volumeMode sai, WaitForFirstConsumer | `describe pvc`, Events, snapshot status và topology |
-| PVC clone bị Pending/`unsupported dataSource` | CSI driver/external-provisioner không hỗ trợ clone, PVC source chưa Bound | Kiểm tra capability/version/source PVC |
-| `DataSource` bị API chấp nhận nhưng PV chưa tạo | API validation khác provisioning/backend | Đọc PVC Events, CSI external-provisioner và driver logs |
-| PVC restore request nhỏ hơn `restoreSize` | Không đáp ứng tối thiểu của snapshot/driver | Tăng PVC request cho phù hợp (trước khi Bound) |
-| Pod restore `FailedMount` | CSI node plugin, volume attachment, node/zone affinity | Pod Events, PV topology và driver health |
-| `Multi-Attach error` | Source/PVC đích gắn vào node khác với access mode không cho phép | Ngừng Pod dùng chung, đọc AccessModes và attachment |
-| Clone thành công nhưng ghi dữ liệu trên bản clone ảnh hưởng nhầm production | Ứng dụng dùng credential/endpoint production được copy, hoặc kết nối lại cluster gốc | Tách identity/network/Secret, kiểm tra app config |
-| Xóa VolumeSnapshot nhưng snapshot backend vẫn tồn tại | `deletionPolicy: Retain`, controller/cleanup lỗi | VolumeSnapshotContent/backend inventory, retention runbook |
-| Snapshot backend bị xóa khi xóa object | `Delete` policy và không có backup độc lập | Điều tra deletion policy, quy trình retention/audit |
-| Quota/storage bill tăng sau nhiều snapshot | Incremental history, clone volumes, retained contents | Kiểm kê snapshot age/size, lifecycle và bill |
-| SnapshotClass đúng nhưng không restore qua region | Backend topology/cross-region capability không hỗ trợ | Thiết kế copy/backup tới region đích |
-| Snapshot đã ready nhưng clone PVC trực tiếp thất bại | Snapshot và clone là hai capability CSI khác nhau | Test từng capability, không suy từ snapshot support |
-| Người tạo PVC có thể đọc bản clone dữ liệu nhạy cảm | Quyền tạo PVC dataSource/Pod quá rộng, thiếu admission | Review RBAC, data ownership, admission và audit |
-| Xóa namespace nhưng vẫn còn VolumeSnapshotContent | Content cluster-scoped, policy Retain hoặc finalizer | Nền tảng kiểm kê resource và backend trước khi cleanup |
+| API does not recognize `VolumeSnapshot` | Missing snapshot CRDs or wrong API version | `kubectl api-resources --api-group=...`, check with platform |
+| `VolumeSnapshot` created yet `readyToUse` stays blank | Snapshot controller/sidecar/CSI backend hasn't processed; quota/driver error | `describe volumesnapshot`, `status.error`, controller logs via platform |
+| SnapshotClass not found error | Wrong `volumeSnapshotClassName` or class not installed | `get volumesnapshotclasses`, verify capability |
+| `SnapshotClass.driver` doesn't match PVC | StorageClass provisioner differs from snapshot CSI driver | Cross-check StorageClass/PV driver/SnapshotClass |
+| Snapshot times out under heavy PVC writes | Slow backend, quota, heavy workload I/O, or CSI limit | Monitor backend, apply app quiescing per runbook |
+| Snapshot ready yet restored DB fails | Insufficient crash consistency, missing WAL, multi-PVC skew | App-consistent backups, integrity testing |
+| Restored PVC stays Pending | Snapshot not ready, driver unsupported, wrong size/class/`volumeMode`, `WaitForFirstConsumer` | `describe pvc`, Events, snapshot status, topology |
+| Cloned PVC stays Pending/`unsupported dataSource` | CSI driver/external-provisioner lacks cloning, source PVC unbound | Check capability/version/source PVC |
+| `DataSource` accepted by API yet no PV created | API validation differs from backend provisioning | Inspect PVC Events, CSI external-provisioner, driver logs |
+| Restored PVC request smaller than `restoreSize` | Below snapshot/driver minimum | Raise target PVC request before Bound |
+| Restore Pod `FailedMount` | CSI node plugin, attachment, node/zone affinity | Pod Events, PV topology, driver health |
+| `Multi-Attach error` | Source/target PVC attached on another node incompatible with access mode | Stop shared Pod, check AccessModes and attachments |
+| Clone succeeds yet writes affect production | App used copied production credentials/endpoints or rejoined original cluster | Isolate identity/network/Secrets, audit app config |
+| Deleted `VolumeSnapshot` yet backend snapshot remains | `deletionPolicy: Retain`, controller/cleanup failure | `VolumeSnapshotContent`/backend inventory, retention runbook |
+| Backend snapshot vanished when object deleted | `Delete` policy without independent backup | Review deletion policies, retention, and audits |
+| Quotas/storage bill spike after many snapshots | Incremental chains, cloned volumes, retained contents | Audit snapshot age/size, lifecycles, and billing |
+| SnapshotClass valid yet won't restore cross-region | Backend topology lacks cross-region restore | Design explicit backup/copy to target region |
+| Snapshot ready yet direct PVC clone fails | Snapshot and clone are separate CSI capabilities | Test each capability separately; never infer clone from snapshot |
+| PVC creator can read sensitive cloned data | Over-broad `create pvc dataSource`/Pod permissions; missing admission | Audit RBAC, data ownership, admission, and audit logs |
+| Deleted namespace yet `VolumeSnapshotContent` stays | Cluster-scoped Content, `Retain` policy, or finalizer | Platform inventories resources and backend before cleanup |
 
-### 14.1. Lệnh quan sát theo từng lớp
+### 14.1. Layered inspection commands
 
 ```bash
-# Namespace lab
+# Lab namespace
 kubectl -n storage-snapshot-lab get pvc -o wide
 kubectl -n storage-snapshot-lab get volumesnapshots.snapshot.storage.k8s.io
 kubectl -n storage-snapshot-lab describe volumesnapshot snapshot-v1
@@ -1124,123 +1124,123 @@ kubectl -n storage-snapshot-lab describe pvc snapshot-clone
 kubectl -n storage-snapshot-lab get events \
   --sort-by=.metadata.creationTimestamp
 
-# Cấp cluster, chỉ khi được cấp quyền quan sát
+# Cluster-scoped, only when granted read permissions
 kubectl get volumesnapshotclasses.snapshot.storage.k8s.io
 kubectl get volumesnapshotcontents.snapshot.storage.k8s.io
 kubectl get storageclasses
 ```
 
-Không đọc chi tiết VolumeSnapshotContent hay backend handles của tenant khác khi không được phép. Nếu bị `Forbidden`, hướng xử lý là **escalate cho owner đúng**, không tự cấp cluster-admin.
+Never read `VolumeSnapshotContent` details or backend handles of other tenants without authorization. On `Forbidden`, **escalate to the proper owner** rather than requesting `cluster-admin`.
 
-### 14.2. Phân biệt bốn tầng lỗi
+### 14.2. Distinguish four failure layers
 
-1. **API/CRD/admission:** resource không tạo được, schema sai, RBAC bị từ chối.
-2. **Snapshot controller/CSI sidecar:** object được lưu nhưng không reconcile/bind được hoặc không gọi snapshot thành công.
-3. **Storage backend/provisioning:** snapshot/clone/restore không có đủ quota, capability, topology hoặc key/credential.
-4. **Pod/application:** volume Bound nhưng mount lỗi, permission, dữ liệu không nhất quán hoặc ứng dụng không khởi động được.
+1. **API/CRD/admission:** resource rejected, invalid schema, RBAC denied.
+2. **Snapshot controller/CSI sidecar:** object saved yet fails to reconcile/bind or invoke CSI snapshot cleanly.
+3. **Storage backend/provisioning:** snapshot/clone/restore lacks quota, capability, topology, or keys/credentials.
+4. **Pod/application:** volume Bound yet mount fails, permissions mismatch, data inconsistent, or app fails to start.
 
-Không dùng `kubectl rollout restart` một Deployment để chữa lỗi CSI snapshot controller chưa cài; cũng không sửa SnapshotClass khi nguyên nhân là database crash consistency.
+Never run `kubectl rollout restart` on a Deployment to fix a missing CSI snapshot controller; likewise, never edit a SnapshotClass when the real failure is database crash consistency.
 
-### 14.3. Ba tình huống cụ thể
+### 14.3. Three concrete scenarios
 
-**Tình huống A — PVC nguồn Bound, VolumeSnapshot đã tạo nhưng `readyToUse` luôn False.** Đọc `status.error`, Events và kiểm tra VolumeSnapshotClass.driver trùng CSI PV driver. Nếu tên class đúng, platform cần xem snapshot-controller, CSI snapshotter và backend. Không tạo hàng chục snapshot trùng tên/nguồn để “thử lại” khi chưa biết lỗi.
+**Scenario A — Source PVC Bound, `VolumeSnapshot` created yet `readyToUse` stays False.** Check `status.error`, Events, and confirm `VolumeSnapshotClass.driver` matches the source PV's CSI driver. If the class name is right, ask platform to inspect snapshot-controller, CSI snapshotter, and the backend. Do not spawn dozens of duplicate snapshots to "retry" before identifying the fault.
 
-**Tình huống B — Snapshot ready, PVC restore Bound, nhưng database báo hỏng khi khởi động.** Đây có thể là lỗi **tính nhất quán ứng dụng**: WAL, checkpoint, nhiều PVC lệch nhau hoặc dữ liệu chưa flush. Không kết luận CSI lỗi chỉ vì storage-level snapshot ready. Dùng backup protocol của DB, restore test và kiểm tra consistency.
+**Scenario B — Snapshot ready, restored PVC Bound, yet database reports corruption on boot.** Likely an **application consistency** failure: WAL, checkpointing, multi-PVC skew, or unflushed writes. Do not blame CSI solely because the storage-level snapshot reported ready. Use DB-native backup protocols, restore tests, and consistency checks.
 
-**Tình huống C — Team test clone PVC production rồi clone tự kết nối về database production.** Data copy bao gồm cả state/connection settings và credential. Cần isolate network, thay Secret, reset member identity và ẩn danh dữ liệu trước khi chạy. Nếu dữ liệu nhạy cảm đã bị copy ra nơi không hợp lệ, áp dụng quy trình incident/data governance của tổ chức.
+**Scenario C — QA team clones production PVC and the clone connects back to the production database.** Copied data carries state, connection strings, and credentials. Isolate networking, swap Secrets, reset member identities, and mask data before starting. If sensitive data was copied into an unauthorized space, trigger organizational incident/data governance procedures.
 
-## 15. Checklist trước khi đưa snapshot/clone vào production
+## 15. Checklist before adopting snapshots/clones in production
 
-1. **Rõ mục tiêu:** snapshot checkpoint, restore, clone testing hay backup/DR; không dùng từ “backup” cho mọi thao tác copy.
-2. **Kiểm tra CRDs:** `VolumeSnapshot`/`VolumeSnapshotContent`/`VolumeSnapshotClass` có API version phù hợp.
-3. **Kiểm tra controller:** snapshot-controller, CSI external-snapshotter, external-provisioner và CSI driver được platform hỗ trợ.
-4. **Chọn đúng class:** `VolumeSnapshotClass.driver` khớp CSI của PVC nguồn; StorageClass đích tương thích.
-5. **Xác minh driver capability:** snapshot, restore, clone, expansion, filesystem/block mode và topology là những điều kiện riêng.
-6. **Đặt yêu cầu application consistency:** database quiesce/WAL/checkpoint, nhiều PVC/group snapshot theo khả năng thật.
-7. **Kiểm tra restore:** PVC mới Bound, dữ liệu/ứng dụng khởi động, integrity test và ghi RTO/RPO thực.
-8. **Phân chia quyền:** ai được tạo snapshot, clone, PVC, Pod và ai được truy cập dữ liệu đích.
-9. **Kiểm soát data classification:** mask/anonymize production data khi sang test; bảo vệ snapshot handles/metadata.
-10. **Mã hóa và key:** CSI/backend KMS, rotate/revoke, quyền restore cross-environment và audit.
-11. **Thiết kế retention:** Delete/Retain, PV reclaim policy, owner, chi phí, legal hold và cleanup cluster-scoped Content.
-12. **Giám sát dung lượng/quota:** số snapshot, tuổi, size/changed blocks, volume mới và storage backend costs.
-13. **Tính topology và scheduling:** zone, node pool, `WaitForFirstConsumer`, AccessModes và attach/mount.
-14. **Không sửa PVC Bound tùy tiện:** restore vào PVC mới, kiểm thử rồi cutover qua quy trình ứng dụng.
-15. **Không xem snapshot là DR độc lập:** kiểm tra failure domain, off-cluster backup và recovery path khi backend bị mất.
-16. **Triển khai bằng GitOps/pipeline có kiểm soát:** điều kiện trước/sau, idempotency, deadline và retry có backoff.
-17. **Tránh auto-cleanup sai:** không xóa điểm khôi phục cuối cùng hoặc xóa khi `readyToUse` chưa được xác nhận.
-18. **Quản lý quyền hạ tầng:** không cho app sửa tùy tiện VolumeSnapshotContent/SnapshotClass hoặc storage driver.
-19. **Quan sát theo lớp:** API/CRD → controller/CSI → PV/PVC/binding → Pod mount → application integrity.
-20. **Diễn tập định kỳ:** restore dữ liệu đại diện, kiểm tra schema, network isolation, TLS/Secret và thời gian phục hồi.
+1. **Clarify objective:** snapshot checkpoint, restore, clone testing, or backup/DR; avoid calling every copy a "backup."
+2. **Verify CRDs:** `VolumeSnapshot`/`VolumeSnapshotContent`/`VolumeSnapshotClass` present at matching API versions.
+3. **Verify controllers:** snapshot-controller, CSI external-snapshotter, external-provisioner, and CSI driver supported by platform.
+4. **Select right class:** `VolumeSnapshotClass.driver` matches source PVC's CSI driver; target StorageClass is compatible.
+5. **Confirm driver capabilities:** snapshot, restore, clone, expansion, filesystem/block mode, and topology are distinct checks.
+6. **Define application consistency:** DB quiesce/WAL/checkpointing, multi-PVC/group snapshots per actual support.
+7. **Verify restores:** new PVC Bound, data/app boots cleanly, integrity checks pass, and actual RTO/RPO recorded.
+8. **Scope permissions:** control who creates snapshots, clones, PVCs, Pods, and who reads target data.
+9. **Enforce data classification:** mask/anonymize production data for test copies; protect snapshot handles/metadata.
+10. **Encryption and keys:** CSI/backend KMS, rotation/revocation, cross-environment restore permissions, and auditing.
+11. **Design retention:** `Delete`/`Retain`, PV reclaim policy, ownership, costs, legal holds, and cluster-scoped Content cleanup.
+12. **Monitor capacity/quotas:** snapshot count, age, size/delta blocks, new volumes, and backend storage bills.
+13. **Account for topology and scheduling:** zones, node pools, `WaitForFirstConsumer`, AccessModes, and attach/mount.
+14. **Never edit Bound PVCs casually:** restore into a new PVC, test, and cut over via application procedures.
+15. **Never treat snapshots as standalone DR:** evaluate failure domains, off-cluster backups, and backend-loss recovery paths.
+16. **Deploy via controlled GitOps/pipelines:** pre/post checks, idempotency, deadlines, and backoff retries.
+17. **Avoid faulty auto-cleanup:** never delete the final recovery point or purge snapshots before `readyToUse` confirms.
+18. **Protect infrastructure permissions:** prevent apps from arbitrarily editing `VolumeSnapshotContent`/SnapshotClasses or storage drivers.
+19. **Observe by layer:** API/CRD → controller/CSI → PV/PVC/binding → Pod mount → application integrity.
+20. **Run periodic drills:** restore representative data, check schemas, network isolation, TLS/Secrets, and recovery duration.
 
-## 16. Bài tập tình huống để luyện quyết định
+## 16. Decision-making scenario exercises
 
-### Tình huống 1 — Cần checkpoint trước nâng cấp schema
+### Scenario 1 — Need a checkpoint before a schema upgrade
 
-Một StatefulSet database chuẩn bị upgrade có thể thay đổi schema không tương thích. Team muốn giữ một điểm rollback.
+A StatefulSet database is preparing an upgrade with potentially incompatible schema changes. The team wants a rollback point.
 
-**Câu hỏi:** có đủ nếu tạo `VolumeSnapshot` ngay khi DB đang ghi dữ liệu liên tục không?
+**Question:** Is taking a `VolumeSnapshot` while the DB continuously writes sufficient?
 
-**Định hướng:** không mặc định đủ. Cần backup protocol của DB hoặc quiesce/checkpoint phù hợp, tạo snapshot, chờ ready, restore thử vào môi trường cô lập và xác minh recovery. Sau đó mới thực hiện migration có plan rollback/rollforward. Nếu schema đã thay đổi không thể rollback logic chỉ bằng traffic switch.
+**Guidance:** Not by default. Use the DB's backup protocol or proper quiesce/checkpointing, take the snapshot, wait for ready, test restoring into an isolated environment, and verify recovery. Only then run the migration with a rollback/rollforward plan. Once a schema mutates, logic rollbacks aren't achieved purely by switching traffic.
 
-### Tình huống 2 — Clone dữ liệu production để test hiệu năng
+### Scenario 2 — Cloning production data for performance testing
 
-Team QA muốn clone PVC chứa dữ liệu khách hàng sang namespace thử nghiệm.
+The QA team wants to clone a PVC holding customer data into a test namespace.
 
-**Câu hỏi:** quyền `create pvc` của QA đã đủ hợp lệ về bảo mật chưa?
+**Question:** Is QA's `create pvc` RBAC permission enough for security compliance?
 
-**Định hướng:** không. Cần approval của data owner, clone capability/namespace constraints, ẩn danh dữ liệu, IAM/Secret/network tách biệt, retention ngắn và audit. Nếu cần cross-namespace, `dataSource` tiêu chuẩn không tự cấp quyền; không ép bằng cách mở quyền storage cluster-wide.
+**Guidance:** No. You need data owner approval, clone capability/namespace compliance, data anonymization, isolated IAM/Secrets/networking, short retention, and auditing. Standard `dataSource` does not grant cross-namespace cloning permissions; never work around it by opening cluster-wide storage privileges.
 
-### Tình huống 3 — Snapshot Retain và hóa đơn storage tăng
+### Scenario 3 — Retained snapshots and rising storage bills
 
-Một team xóa hết VolumeSnapshot trong namespace nhưng backend vẫn có nhiều snapshot tính phí.
+A team deletes all `VolumeSnapshots` in their namespace, yet the backend still bills for numerous snapshots.
 
-**Câu hỏi:** bug Kubernetes hay chính sách lifecycle?
+**Question:** Kubernetes bug or lifecycle policy?
 
-**Định hướng:** kiểm tra `deletionPolicy: Retain`, VolumeSnapshotContent cluster-scoped, backend inventory và retention policy. Có thể là hành vi được thiết kế. Nền tảng phải theo dõi cleanup/ownership, không xóa snapshot chưa xác định nội dung.
+**Guidance:** Inspect `deletionPolicy: Retain`, cluster-scoped `VolumeSnapshotContent`, backend inventory, and retention policies. Likely working as designed. The platform must track cleanup and ownership rather than deleting unidentified snapshots blindly.
 
-### Tình huống 4 — PVC clone Pending trên một StorageClass
+### Scenario 4 — Cloned PVC Pending on a StorageClass
 
-PVC nguồn Bound, driver tạo snapshot được, nhưng PVC clone có Events báo unsupported cloning.
+The source PVC is Bound and the driver creates snapshots cleanly, yet the cloned PVC reports `unsupported cloning` in Events.
 
-**Câu hỏi:** có thể suy ra support clone từ support snapshot không?
+**Question:** Can you infer clone support from snapshot support?
 
-**Định hướng:** không. Snapshot/clone là capability riêng. Kiểm tra CSI driver/external-provisioner version, PVC source Bound, StorageClass, volume mode, namespace và Events. Nếu driver không hỗ trợ clone, chọn quy trình restore từ snapshot nếu được hỗ trợ hoặc copy qua ứng dụng theo phương án được duyệt.
+**Guidance:** No. Snapshot and clone are separate capabilities. Check CSI driver/external-provisioner versions, source PVC Bound state, StorageClass, volume mode, namespace, and Events. If cloning is unsupported, restore from a snapshot if supported or copy via approved app-level workflows.
 
-### Tình huống 5 — Backend bị mất hoàn toàn
+### Scenario 5 — Total backend outage
 
-Storage array chứa volume nguồn và toàn bộ snapshot cùng bị hỏng.
+The storage array holding the source volume and all its snapshots fails completely.
 
-**Câu hỏi:** vì sao “snapshot mỗi 5 phút” vẫn không đáp ứng RPO/RTO?
+**Question:** Why did "snapshots every 5 minutes" still fail RPO/RTO?
 
-**Định hướng:** snapshot cùng failure domain có thể mất cùng nguồn. Cần bản backup/replication được kiểm chứng ở vùng/hệ thống độc lập, mã hóa và bản restore test; RPO/RTO phải đo từ dữ liệu thực có thể phục hồi.
+**Guidance:** Snapshots sharing a failure domain can be lost alongside the source. You need verified backups/replication in an independent region/system, encryption, and restore drills; RPO/RTO must be measured against actually recoverable copies.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-1. Vì sao PVC/PV đang Bound không tự tạo lịch sử để rollback dữ liệu ứng dụng?
-2. `VolumeSnapshot`, `VolumeSnapshotContent` và `VolumeSnapshotClass` khác nhau về scope và trách nhiệm?
-3. CSI driver cấp PVC thành công có bảo đảm hỗ trợ VolumeSnapshot và clone không?
-4. Snapshot CRD có mặc định tồn tại trên mọi cluster Kubernetes không?
-5. Vai trò khác nhau của snapshot-controller và CSI external-snapshotter sidecar là gì?
-6. `VolumeSnapshot.spec.source.persistentVolumeClaimName` trỏ tới PVC ở namespace nào?
-7. Vì sao `VolumeSnapshot.status.readyToUse=True` chưa chứng minh database restore được?
-8. Khi khôi phục snapshot, PVC đích khai báo `spec.dataSource.kind` và `apiGroup` ra sao?
-9. Vì sao không nên sửa một PVC đang Bound để “ghi đè bằng snapshot”?
-10. PVC clone chuẩn dùng nguồn là loại resource nào? Có cần VolumeSnapshot trung gian không?
-11. Tại sao volume clone không được coi là bản sao dữ liệu luôn đồng bộ với nguồn?
-12. Khi source PVC và target PVC khác namespace, `dataSource` tiêu chuẩn có tự cho phép clone không?
-13. Khi StorageClass dùng `WaitForFirstConsumer`, PVC đích Pending ngay sau apply có luôn là lỗi không?
-14. `deletionPolicy: Delete` và `Retain` ảnh hưởng snapshot backend như thế nào?
-15. Xóa namespace có đảm bảo snapshot backend `Retain` không còn tính phí không?
-16. `VolumeSnapshotClass.driver` cần quan hệ gì với driver của PVC nguồn?
-17. Snapshot nhiều PVC lần lượt có bảo đảm application-consistent checkpoint cho database không?
-18. Vì sao RPO/RTO không thể xác nhận chỉ bằng việc đặt CronJob tạo snapshot?
-19. Nếu snapshot và volume nguồn nằm cùng storage backend, rủi ro nào vẫn chưa được xử lý?
-20. Vì sao quyền `create persistentvolumeclaims` có thể nhạy cảm khi PVC được tạo với `dataSource`?
-21. Clone database sang môi trường test có thể mang theo loại dữ liệu/identity nguy hiểm nào?
-22. Khác nhau giữa `VolumeSnapshotClass.deletionPolicy` và `PersistentVolume.reclaimPolicy` là gì?
-23. Khi snapshot ready nhưng PVC restore không Bound, phải kiểm tra các tầng nào?
-24. Một bài restore test thành công nên kiểm tra những gì ngoài file tồn tại trên filesystem?
+1. Why doesn't a Bound PVC/PV automatically provide history to roll back application data?
+2. How do `VolumeSnapshot`, `VolumeSnapshotContent`, and `VolumeSnapshotClass` differ in scope and responsibility?
+3. Does a CSI driver provisioning PVCs cleanly guarantee support for `VolumeSnapshots` and cloning?
+4. Do snapshot CRDs exist by default on every Kubernetes cluster?
+5. What are the distinct roles of `snapshot-controller` and the CSI `external-snapshotter` sidecar?
+6. Which namespace does `VolumeSnapshot.spec.source.persistentVolumeClaimName` resolve in?
+7. Why doesn't `VolumeSnapshot.status.readyToUse=True` prove a database can restore cleanly?
+8. When restoring from a snapshot, what do `spec.dataSource.kind` and `apiGroup` specify on the target PVC?
+9. Why shouldn't you edit a Bound PVC to "overwrite it with a snapshot"?
+10. What resource type does standard PVC cloning use as its source? Does it require an intermediate `VolumeSnapshot`?
+11. Why must a cloned volume not be treated as a continuously synchronized replica of the source?
+12. When source and target PVCs are in different namespaces, does standard `dataSource` allow cloning?
+13. When a StorageClass uses `WaitForFirstConsumer`, is a target PVC staying Pending right after apply always an error?
+14. How do `deletionPolicy: Delete` and `Retain` affect backend snapshots?
+15. Does deleting a namespace guarantee `Retain` backend snapshots stop incurring charges?
+16. What relationship must `VolumeSnapshotClass.driver` have with the source PVC's driver?
+17. Does snapshotting multiple PVCs one by one guarantee an application-consistent checkpoint for a database?
+18. Why can't RPO/RTO be confirmed merely by deploying a CronJob that takes snapshots?
+19. If snapshots and source volumes sit on the same storage backend, what risk remains unaddressed?
+20. Why can `create persistentvolumeclaims` permission be sensitive when PVCs can specify `dataSource`?
+21. What dangerous data or identities can cloning a database into a test environment carry over?
+22. What is the difference between `VolumeSnapshotClass.deletionPolicy` and `PersistentVolume.reclaimPolicy`?
+23. When a snapshot is ready yet the restored PVC fails to become Bound, which layers should you inspect?
+24. What should a thorough restore test verify beyond checking that files exist on the filesystem?
 
-**Gợi ý đáp án:** (1) PVC quản lý volume hoạt động, không tự lưu điểm thời gian. (2) Snapshot namespaced là yêu cầu; Content cluster-scoped liên kết backend; Class cluster-scoped chọn CSI driver/policy. (3) Không. (4) Không; phải có CRD và controller tương ứng. (5) Controller quản lý binding/lifecycle object, sidecar gọi CSI driver/backend. (6) Cùng namespace Snapshot. (7) Nó chỉ báo storage-level readiness, không xác nhận consistency ứng dụng. (8) `kind: VolumeSnapshot`, `apiGroup: snapshot.storage.k8s.io`. (9) PVC Bound có field immutability và restore nên tạo PVC mới, cutover có kiểm soát. (10) PVC nguồn; không cần VolumeSnapshot object riêng. (11) Clone là điểm copy logic, không phải replication liên tục. (12) Không, cùng namespace trong cách dùng tiêu chuẩn. (13) Không; có thể chờ consumer/topology. (14) Delete xóa backend snapshot theo policy; Retain giữ Content/backend snapshot. (15) Không. (16) Phải khớp driver tương thích thực. (17) Không; cần group snapshot/app orchestration nếu được hỗ trợ. (18) CronJob không đảm bảo snapshot thành công, consistency hoặc restore time. (19) Backend/failure-domain loss làm mất cả source lẫn snapshot. (20) Có thể tạo bản dữ liệu mới từ PVC/snapshot nguồn nếu thiếu admission/authorization. (21) Credential, cluster ID, DB member state, dữ liệu khách hàng. (22) Một cái quản lý snapshot, cái kia quản lý volume của PV/PVC. (23) CRD/status, external-provisioner/CSI, class/size/mode, quota/topology và Events. (24) App/database integrity, schema, quyền truy cập, network isolation, RPO/RTO và dữ liệu nghiệp vụ mẫu.
+**Answer hints:** (1) PVCs manage live active volumes, not point-in-time history. (2) Snapshot is a namespaced request; Content is cluster-scoped linking the backend; Class is cluster-scoped selecting driver/policy. (3) No. (4) No; CRDs and controllers must be installed. (5) Controller manages object binding/lifecycle; sidecar calls CSI driver/backend. (6) Same namespace as the Snapshot. (7) It signals storage-level readiness only, not application consistency. (8) `kind: VolumeSnapshot`, `apiGroup: snapshot.storage.k8s.io`. (9) Bound PVCs have immutable fields, and restores should target a new PVC with a controlled cutover. (10) Source PVC; no separate VolumeSnapshot object needed. (11) Clone is a point-in-time logical copy, not continuous replication. (12) No, same namespace in standard usage. (13) No; may be waiting for consumer/topology. (14) `Delete` deletes backend snapshot per policy; `Retain` keeps Content/backend snapshot. (15) No. (16) Must match the actual compatible driver. (17) No; requires group snapshots/app orchestration where supported. (18) CronJobs do not guarantee snapshot success, consistency, or restore duration. (19) Backend/failure-domain outage destroys both source and snapshots. (20) Allows duplicating data from source PVCs/snapshots if admission/authorization is absent. (21) Credentials, cluster IDs, DB member state, customer PII. (22) One governs snapshots, the other governs PV/PVC volumes. (23) CRD/status, external-provisioner/CSI, class/size/mode, quotas/topology, Events. (24) App/DB integrity, schemas, permissions, network isolation, RPO/RTO, sample business validation.
 
-**Ghi nhớ:** **Snapshot, clone và backup giải quyết ba bài toán liên quan nhưng không đồng nhất.** `VolumeSnapshot` ghi nhận một điểm trạng thái từ PVC qua **VolumeSnapshotClass/Content, snapshot-controller, CSI snapshotter và driver**; PVC restore sử dụng `dataSource.kind: VolumeSnapshot`. **PVC clone** dùng một **PVC nguồn** làm `dataSource` và cần driver/provisioner hỗ trợ cloning. Dù backend báo `readyToUse` hoặc PVC Bound, vẫn phải kiểm tra **tính nhất quán ứng dụng, quyền truy cập dữ liệu, retention/Delete/Retain, topology, failure domain và khả năng restore theo RPO/RTO**. Hãy thử trong namespace sandbox, đọc trạng thái controller, xác minh dữ liệu ở PVC mới và không dùng storage snapshot cùng backend làm phương án backup duy nhất.
+**Key Takeaways:** **Snapshots, clones, and backups solve three related yet distinct problems.** `VolumeSnapshot` captures a point-in-time state from a PVC via **`VolumeSnapshotClass`/Content, `snapshot-controller`, CSI snapshotter, and driver**; restored PVCs specify `dataSource.kind: VolumeSnapshot`. **PVC cloning** uses a **source PVC** as `dataSource` and requires a clone-capable driver/provisioner. Even when a backend reports `readyToUse` or `PVC Bound`, always verify **application consistency, data access permissions, `Delete`/`Retain` retention, topology, failure domains, and restore compliance with RPO/RTO**. Test in a sandbox namespace, read controller statuses, verify data in the new PVC, and never rely on storage snapshots on the same backend as your sole backup strategy.

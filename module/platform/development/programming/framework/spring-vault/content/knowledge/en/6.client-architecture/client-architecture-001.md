@@ -1,53 +1,53 @@
-# VaultOperations và hợp đồng truy cập đồng bộ
+# VaultOperations and the Synchronous Access Contract
 
-Trong Spring Vault, ứng dụng Java thường cần đọc bí mật, ghi cấu hình nhạy cảm hoặc gọi các dịch vụ như Transit và PKI mà không tự ghép URL, header xác thực và JSON của HashiCorp Vault. **`VaultOperations` là giao diện trung tâm cho các thao tác đồng bộ**, còn **`VaultTemplate` là một hiện thực phổ biến** của giao diện đó. Sự phân tách này giúp mã nghiệp vụ phụ thuộc vào hợp đồng truy cập thay vì phụ thuộc trực tiếp vào HTTP client.
+In Spring Vault, Java applications often need to read secrets, write sensitive configuration, or invoke services such as Transit and PKI without manually assembling HashiCorp Vault URLs, authentication headers, and JSON payloads. **`VaultOperations` is the central interface for synchronous operations**, while **`VaultTemplate` is a common implementation** of that interface. This separation lets business code depend on an access contract rather than directly on an HTTP client.
 
-Bài này thuộc phần **Kiến trúc client** của Spring Vault. Sau khi học, bạn có thể:
+This lesson belongs to the **Client Architecture** section of Spring Vault. After completing it, you can:
 
-- Giải thích vai trò của `VaultOperations`, `VaultTemplate`, `SessionManager` và API của Vault trong một lượt gọi.
-- Chọn thao tác mức thấp (`read`, `write`, `list`, `delete`) hoặc API chuyên biệt cho KV, Transit, PKI.
-- Phân biệt giá trị trả về hợp lệ, trường hợp không tìm thấy, lỗi quyền truy cập và lỗi hạ tầng.
-- Thiết kế ranh giới truy cập secrets có thể kiểm thử, đồng thời hiểu chi phí và giới hạn của lời gọi **blocking**.
+- Explain the roles of `VaultOperations`, `VaultTemplate`, `SessionManager`, and the Vault API in a single call.
+- Choose between low-level operations (`read`, `write`, `list`, `delete`) or specialized APIs for KV, Transit, and PKI.
+- Distinguish valid return values, not-found cases, access-denied errors, and infrastructure failures.
+- Design a testable secret-access boundary while understanding the cost and limits of **blocking** calls.
 
-## 1. VaultOperations đứng ở đâu trong kiến trúc?
+## 1. Where does VaultOperations sit in the architecture?
 
-`VaultOperations` nằm trong package `org.springframework.vault.core`. Đây là **hợp đồng thao tác**, không phải một token, một kết nối mạng hay một kho lưu trữ bí mật. Một đối tượng `VaultOperations` cung cấp các phương thức chung và điểm vào các nhóm API chuyên biệt của Vault.
+`VaultOperations` resides in the `org.springframework.vault.core` package. It is an **operations contract**, not a token, a network connection, or a secret store. A `VaultOperations` instance provides general-purpose methods and entry points to specialized Vault API groups.
 
-`VaultTemplate` triển khai hợp đồng đó. Khi ứng dụng gọi một phương thức, template phối hợp địa chỉ Vault, thành phần lấy token phiên và HTTP client để gửi yêu cầu tương ứng tới Vault. Phần quyền thực thi vẫn do **policy trên máy chủ Vault** quyết định; có phương thức trong Java không đồng nghĩa token được cấp phép gọi phương thức ấy.
+`VaultTemplate` implements that contract. When the application calls a method, the template coordinates the Vault endpoint, the session token provider, and the HTTP client to send the corresponding request to Vault. Execution permissions are still determined by **policies on the Vault server**; having a method in Java does not mean the token is authorized to call it.
 
 ```mermaid
 flowchart LR
-    A["Service / Repository của ứng dụng"] -->|"gọi API đồng bộ"| I["VaultOperations (interface)"]
-    I -. "hiện thực" .-> T["VaultTemplate"]
+    A["Application Service / Repository"] -->|"calls sync API"| I["VaultOperations (interface)"]
+    I -. "implements" .-> T["VaultTemplate"]
     T --> S["SessionManager / ClientAuthentication"]
     T --> H["HTTP client + VaultEndpoint"]
-    S -->|"cung cấp token"| T
+    S -->|"provides token"| T
     H -->|"HTTPS + X-Vault-Token"| V["HashiCorp Vault"]
     V --> P["Auth / Policy / Secrets Engine"]
 ```
 
-Các thành phần có trách nhiệm khác nhau:
+Each component has distinct responsibilities:
 
-| Thành phần | Vai trò | Điều **không** tự bảo đảm |
+| Component | Role | What it does **not** guarantee on its own |
 |---|---|---|
-| `VaultOperations` | Định nghĩa cách gọi Vault và truy cập các nhóm operations | Không định nghĩa cấu hình TLS, thời hạn token hay policy |
-| `VaultTemplate` | Hiện thực thao tác đồng bộ, gửi request và ánh xạ response/lỗi | Không cấp thêm quyền cho token |
-| `VaultEndpoint` | Chỉ ra scheme, host, port của Vault | Không chứng minh Vault đang sẵn sàng |
-| `ClientAuthentication` | Xác thực để lấy token (ví dụ token tĩnh, AppRole, Kubernetes tùy cách cấu hình) | Không tự gia hạn mọi token |
-| `SessionManager` | Cung cấp token phiên cho request; cách lưu/đổi mới token phụ thuộc hiện thực và cấu hình | Không quản lý mặc định mọi lease của dynamic secrets |
-| Vault server | Kiểm tra token, policy và xử lý secret engine | Không bảo đảm thao tác liên tiếp của client tạo thành một transaction |
+| `VaultOperations` | Defines how to call Vault and access operation groups | Does not define TLS configuration, token TTL, or policies |
+| `VaultTemplate` | Implements synchronous operations, sends requests, and maps responses/errors | Does not grant additional permissions to the token |
+| `VaultEndpoint` | Specifies the Vault scheme, host, and port | Does not prove that Vault is available |
+| `ClientAuthentication` | Authenticates to obtain a token (e.g., static token, AppRole, Kubernetes depending on configuration) | Does not automatically renew every token |
+| `SessionManager` | Supplies session tokens for requests; token storage/renewal depends on the implementation and configuration | Does not manage every dynamic secret lease by default |
+| Vault server | Validates tokens, evaluates policies, and processes secret engines | Does not guarantee that consecutive client operations form a transaction |
 
-**Quy tắc thiết kế:** service nghiệp vụ nên khai báo phụ thuộc `VaultOperations` (hoặc một interface domain tự xây trên nó). Chỉ phần cấu hình hạ tầng cần biết đến `VaultTemplate`.
+**Design rule:** business services should declare a dependency on `VaultOperations` (or a custom domain interface built on top of it). Only the infrastructure configuration layer needs to know about `VaultTemplate`.
 
-## 2. “Hợp đồng truy cập đồng bộ” nghĩa là gì?
+## 2. What does the “synchronous access contract” mean?
 
-Một lời gọi đồng bộ có ba đặc điểm:
+A synchronous call has three characteristics:
 
-1. **Thực thi trên luồng đang gọi.** Phương thức chỉ trả quyền điều khiển khi HTTP request được xử lý xong hoặc gặp lỗi/timeout; thời gian chờ mạng làm luồng đó bị chiếm dụng.
-2. **Trả về kiểu dữ liệu trực tiếp.** Ví dụ `VaultResponse`, `List<String>` hoặc `void`, thay vì `Mono`/`Flux` của API reactive.
-3. **Lỗi được phản ánh tại vị trí gọi.** Lỗi phản hồi HTTP, xác thực hoặc kết nối thường đi qua hệ thống ngoại lệ runtime của Spring Vault/Spring HTTP client; mã gọi cần phân biệt với kết quả “không có secret”.
+1. **Executes on the calling thread.** The method returns control only after the HTTP request finishes or fails/times out; network wait time blocks that thread.
+2. **Returns direct data types.** For example, `VaultResponse`, `List<String>`, or `void`, rather than reactive `Mono`/`Flux` types.
+3. **Errors surface at the call site.** HTTP response errors, authentication failures, or connection issues typically propagate through Spring Vault/Spring HTTP client runtime exceptions; calling code must distinguish them from a “secret not found” result.
 
-Luồng xử lý điển hình:
+Typical processing flow:
 
 ```mermaid
 sequenceDiagram
@@ -58,43 +58,43 @@ sequenceDiagram
     participant Vault as Vault HTTP API
     App->>Ops: get("payments/db")
     Ops->>Auth: getSessionToken()
-    Auth-->>Ops: token hợp lệ theo cấu hình phiên
+    Auth-->>Ops: valid token per session config
     Ops->>Vault: GET /v1/secret/data/payments/db
-    Note over Ops,Vault: HTTPS + header X-Vault-Token
+    Note over Ops,Vault: HTTPS + X-Vault-Token header
     Vault-->>Ops: HTTP status + JSON
-    Ops-->>App: dữ liệu đã ánh xạ, null hoặc exception
+    Ops-->>App: mapped data, null, or exception
 ```
 
-Từ “đồng bộ” **không** hàm ý dữ liệu được cache, thao tác là nguyên tử giữa nhiều request hay Vault có transaction cho cả chuỗi `read → modify → write`. Mỗi lần gọi có ranh giới thành công/thất bại riêng. Nếu ứng dụng xử lý hàng nghìn request đồng thời, cần tính cả số luồng chờ, giới hạn kết nối và độ trễ của Vault. Khi cần luồng I/O bất đồng bộ, Spring Vault có API riêng như `ReactiveVaultOperations`/`ReactiveVaultTemplate`; đó là mô hình gọi khác.
+“Synchronous” does **not** imply that data is cached, that operations are atomic across multiple requests, or that Vault provides transactions for a `read → modify → write` sequence. Each call has its own success/failure boundary. If the application handles thousands of concurrent requests, you must account for blocked threads, connection limits, and Vault latency. When asynchronous non-blocking I/O is needed, Spring Vault provides a separate API such as `ReactiveVaultOperations`/`ReactiveVaultTemplate`, which follows a different invocation model.
 
-## 3. Hợp đồng của các thao tác cơ bản
+## 3. Contract of the core operations
 
-Các phương thức mức thấp của `VaultOperations` hoạt động trên **đường dẫn API của Vault** (không phải đường dẫn file). Đường dẫn phải phù hợp với secrets engine và phiên bản engine đã mount.
+The low-level methods of `VaultOperations` operate on **Vault API paths** (not filesystem paths). Paths must match the mounted secrets engine and engine version.
 
-| Thao tác | Ý nghĩa | Kết quả cần xử lý |
+| Operation | Meaning | Result to handle |
 |---|---|---|
-| `read(path)` | Đọc dữ liệu tại một API path | Thường trả `VaultResponse`; có thể trả `null` khi tài nguyên không tồn tại |
-| `write(path, body)` | Gửi payload ghi hoặc gọi endpoint yêu cầu body | Trả `VaultResponse` nếu endpoint có response body; `null` có thể là một phản hồi ghi thành công không có body |
-| `delete(path)` | Gửi yêu cầu xóa tới path | Trả `void` khi request hoàn tất; cách xóa thực tế do engine/endpoint quyết định |
-| `list(path)` | Liệt kê các khóa dưới path nếu endpoint và policy hỗ trợ | Danh sách tên khóa, hoặc `null` khi không có kết quả tương ứng |
-| `opsForKeyValue(mount, backend)` | Lấy nhóm thao tác KV theo mount và KV v1/v2 | Trả một `VaultKeyValueOperations` để xử lý đường dẫn và cấu trúc dữ liệu KV |
-| `opsForTransit()`, `opsForPki()` và các nhóm operations khác | Truy cập API theo nghiệp vụ của secret engine | Hợp đồng riêng cho thao tác mã hóa, chứng chỉ hoặc các chức năng Vault khác |
+| `read(path)` | Reads data at an API path | Usually returns `VaultResponse`; may return `null` when the resource does not exist |
+| `write(path, body)` | Sends a write payload or invokes an endpoint requiring a body | Returns `VaultResponse` if the endpoint returns a body; `null` can represent a successful write with no response body |
+| `delete(path)` | Sends a delete request to a path | Returns `void` when the request completes; actual deletion semantics depend on the engine/endpoint |
+| `list(path)` | Lists keys under a path if supported by the endpoint and policy | List of key names, or `null` when there is no matching result |
+| `opsForKeyValue(mount, backend)` | Obtains KV operations for a mount and KV v1/v2 | Returns a `VaultKeyValueOperations` to handle KV paths and data structures |
+| `opsForTransit()`, `opsForPki()`, and other operation groups | Accesses secret-engine-specific APIs | Dedicated contracts for encryption, certificates, or other Vault features |
 
-**Chú ý về `null`:** “không có body” sau một lệnh ghi không đồng nghĩa lệnh ghi thất bại; ngược lại, `null` khi đọc nên được ứng dụng diễn giải là trạng thái thiếu dữ liệu nếu đó là điều API đang gọi cho phép. Không dùng `null` để biểu diễn chung lỗi `403`, timeout hay Vault không hoạt động. Các lỗi đó cần đi theo nhánh xử lý lỗi.
+**Note on `null`:** “no body” after a write command does not mean the write failed; conversely, `null` on a read should be interpreted by the application as missing data if permitted by the API being called. Do not use `null` as a catch-all representation for `403`, timeouts, or an unavailable Vault server. Those errors must follow the error-handling path.
 
-### Đường dẫn KV v1 và KV v2 không giống nhau
+### KV v1 and KV v2 paths are different
 
-Giả sử secrets engine KV v2 được mount ở `secret/` và bạn muốn lấy khóa logic `payments/db`:
+Suppose a KV v2 secrets engine is mounted at `secret/` and you want to retrieve the logical key `payments/db`:
 
-| Cách truy cập | Ví dụ | Điều cần biết |
+| Access approach | Example | What to know |
 |---|---|---|
-| API mức thấp | `read("secret/data/payments/db")` | Phải tự biết tiền tố `data/` của KV v2 và cấu trúc response lồng nhau |
-| API KV mức cao | `opsForKeyValue("secret", KV_2).get("payments/db")` | Thư viện xử lý định tuyến KV v2 và trả dữ liệu secret theo hợp đồng KV |
-| Liệt kê KV v2 mức thấp | API dưới `secret/metadata/...` | Quyền `list` và đường dẫn metadata khác quyền `read` dữ liệu |
+| Low-level API | `read("secret/data/payments/db")` | You must know the KV v2 `data/` prefix and nested response structure yourself |
+| High-level KV API | `opsForKeyValue("secret", KV_2).get("payments/db")` | The library handles KV v2 routing and returns secret data according to the KV contract |
+| Low-level KV v2 listing | API under `secret/metadata/...` | `list` permissions and metadata paths differ from data `read` permissions |
 
-Với KV v1, endpoint không có tiền tố `data/` và `metadata/` theo cách của KV v2. Vì vậy, việc dùng nhầm `KV_1`/`KV_2` hoặc ghép thủ công path thường gây `404` dù secret có tồn tại trong Vault.
+With KV v1, endpoints do not have the `data/` and `metadata/` prefixes used by KV v2. Therefore, confusing `KV_1`/`KV_2` or manually concatenating paths often causes `404` even when the secret exists in Vault.
 
-Một response KV v2 mức thấp có cấu trúc khái niệm như sau (đã bỏ thông tin phụ):
+A low-level KV v2 response has the following conceptual structure (ancillary fields omitted):
 
 ```json
 {
@@ -110,11 +110,11 @@ Một response KV v2 mức thấp có cấu trúc khái niệm như sau (đã b�
 }
 ```
 
-Lớp `data` bên ngoài là envelope của Vault HTTP API; lớp `data` bên trong chứa các cặp key/value do người dùng ghi. Khi dùng nhóm `VaultKeyValueOperations`, ứng dụng tránh phải tự bóc hai lớp JSON này trong trường hợp thông thường.
+The outer `data` object is the Vault HTTP API envelope; the inner `data` object contains the key/value pairs written by the user. Using `VaultKeyValueOperations` avoids manually unwrapping these two JSON layers in common cases.
 
-## 4. Khởi tạo VaultTemplate và lập trình theo interface
+## 4. Initializing VaultTemplate and programming to the interface
 
-Ví dụ Java sau minh họa **Vault chạy trên máy cục bộ** và token được cấp qua biến môi trường; chỉ dùng HTTP không mã hóa cho lab trên loopback. Trong môi trường thật, cấu hình endpoint HTTPS, xác minh chứng chỉ máy chủ và chọn phương thức xác thực theo workload thay vì phân phối token tĩnh trong mã nguồn.
+The following Java example demonstrates **Vault running locally** with a token supplied via an environment variable; use unencrypted HTTP only for loopback labs. In real environments, configure an HTTPS endpoint, verify the server certificate, and choose a workload-appropriate authentication method rather than distributing static tokens in source code.
 
 ```java
 import java.util.Objects;
@@ -127,7 +127,7 @@ import org.springframework.vault.core.VaultTemplate;
 public final class VaultClientFactory {
     public static VaultOperations localClient() {
         String token = Objects.requireNonNull(
-            System.getenv("VAULT_TOKEN"), "Cần đặt VAULT_TOKEN cho bài lab"
+            System.getenv("VAULT_TOKEN"), "VAULT_TOKEN must be set for the lab"
         );
         VaultEndpoint endpoint = VaultEndpoint.create("127.0.0.1", 8200);
         ClientAuthentication auth = new TokenAuthentication(token);
@@ -136,9 +136,9 @@ public final class VaultClientFactory {
 }
 ```
 
-Để sử dụng trong ứng dụng Spring, có thể đăng ký đối tượng đó làm bean và inject qua kiểu `VaultOperations`. Nếu dự án dùng cơ chế tự cấu hình của Spring Cloud Vault, hãy sử dụng bean client đã được hệ thống tạo và cấu hình thay vì tạo thêm một client với token riêng.
+To use it in a Spring application, register that instance as a bean and inject it via the `VaultOperations` type. If the project uses Spring Cloud Vault auto-configuration, use the system-configured client bean rather than creating another client with a separate token.
 
-Ví dụ sau giới hạn quyền truy cập Vault vào một lớp repository. Nó chỉ trả về thông tin cần thiết cho nghiệp vụ và **phân biệt key chưa tồn tại với lỗi request**:
+The next example restricts Vault access to a repository class. It returns only the information needed by business logic and **distinguishes a missing key from a request failure**:
 
 ```java
 import java.util.Optional;
@@ -177,26 +177,26 @@ public final class PaymentSecretRepository {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `secret` là **mount path**, còn `payments/db` là **đường dẫn secret logic**, không chứa `data/`.
-- `DbCredentials` phải có cấu trúc ánh xạ phù hợp với dữ liệu Vault đang lưu; ví dụ dùng JavaBean với constructor không tham số và getter/setter.
-- `Optional.empty()` chỉ biểu thị trường hợp API trả về thiếu dữ liệu; lỗi `403`, lỗi TLS và timeout không bị nuốt.
-- Không ghi `password`, toàn bộ `VaultResponse` hay token ra log; hạn chế thời gian lưu credentials trong bộ nhớ theo nhu cầu thực tế.
+- `secret` is the **mount path**, while `payments/db` is the **logical secret path**, without `data/`.
+- `DbCredentials` must have a structure that maps cleanly to the data stored in Vault; for example, a JavaBean with a no-arg constructor and getters/setters.
+- `Optional.empty()` represents only the case where the API returns missing data; `403`, TLS errors, and timeouts are not swallowed.
+- Never log `password`, the entire `VaultResponse`, or tokens; limit how long credentials remain in memory according to actual needs.
 
-Nếu cần ghi dữ liệu KV v2, dùng `kv.put("payments/db", payload)` với payload phù hợp. Khi cập nhật theo phiên bản và cần ngăn hai client ghi đè lẫn nhau, hãy xem API `VaultVersionedKeyValueOperations` và cơ chế check-and-set (CAS) của KV v2; chuỗi đọc rồi ghi thông thường không tự bảo đảm kiểm soát cạnh tranh.
+To write KV v2 data, use `kv.put("payments/db", payload)` with an appropriate payload. When updating by version and needing to prevent two clients from overwriting each other, look at `VaultVersionedKeyValueOperations` and KV v2 check-and-set (CAS); a plain read-then-write sequence does not provide concurrency control on its own.
 
-## 5. Quyền truy cập, phiên xác thực và vòng đời secret
+## 5. Permissions, authentication sessions, and secret lifecycles
 
-Luồng bảo mật nên được nhìn thành ba vòng đời tách biệt:
+The security flow should be viewed as three separate lifecycles:
 
-**Xác thực workload → token phiên → request.** Workload chứng minh danh tính qua cơ chế đã cấu hình (chẳng hạn Kubernetes hoặc AppRole); `SessionManager` cung cấp token để template đính kèm vào request. Vault sau đó kiểm tra token và policy cho từng API path.
+**Workload authentication → session token → request.** The workload proves its identity through a configured mechanism (such as Kubernetes or AppRole); `SessionManager` provides the token for the template to attach to requests. Vault then verifies the token and policies for each API path.
 
-**Token hết hạn hoặc bị thu hồi.** Nếu client dùng một `TokenAuthentication` tĩnh, không thể suy ra có cơ chế tự gia hạn token. Khi workload cần duy trì phiên lâu dài, chọn và cấu hình session manager hỗ trợ vòng đời tương ứng, kiểm soát TTL/khả năng renew và cách lấy lại token sau khi xác thực hết hiệu lực.
+**Expired or revoked tokens.** If the client uses a static `TokenAuthentication`, automatic token renewal cannot be assumed. When a workload needs a long-lived session, choose and configure a session manager that supports the corresponding lifecycle, controlling TTL/renewability and how tokens are re-acquired after authentication expires.
 
-**Dynamic secret có lease.** Một lệnh đọc có thể trả credentials kèm lease ID và thời hạn sử dụng. `VaultOperations.read(...)` đơn lẻ không biến credentials đó thành tài nguyên tự gia hạn. Muốn đăng ký theo dõi, renew hoặc revoke lease, cần cơ chế quản lý lease thích hợp của Spring Vault (ví dụ `SecretLeaseContainer`) và kế hoạch thay credentials ở nơi sử dụng.
+**Dynamic secrets with leases.** A read call may return credentials accompanied by a lease ID and validity duration. A standalone `VaultOperations.read(...)` does not turn those credentials into an auto-renewing resource. To register tracking, renew, or revoke leases, use the appropriate Spring Vault lease-management mechanism (such as `SecretLeaseContainer`) along with a plan to rotate credentials at the consumption site.
 
-Ví dụ chính sách tối thiểu cho workload chỉ cần đọc một secret trên KV v2:
+Example minimal policy for a workload that only needs to read a single secret on KV v2:
 
 ```hcl
 path "secret/data/payments/db" {
@@ -204,48 +204,48 @@ path "secret/data/payments/db" {
 }
 ```
 
-Policy này không cấp quyền `list`, `create`, `update` hay đọc secret khác. Nếu ứng dụng cần duyệt danh sách khóa, quyền `list` phải được xem xét riêng cho path **metadata** của KV v2. Không cấp quyền rộng chỉ để tránh một lỗi `403`; trước tiên kiểm tra path thực sự mà client gửi lên.
+This policy does not grant `list`, `create`, `update`, or read access to other secrets. If the application needs to browse keys, `list` permissions must be evaluated separately for the KV v2 **metadata** path. Do not grant broad permissions just to avoid a `403`; first inspect the actual path the client is sending.
 
-## 6. Hợp đồng xử lý kết quả và lỗi
+## 6. Result and error handling contract
 
-Xử lý kết quả phải phân biệt **trạng thái nghiệp vụ** và **sự cố truy cập Vault**. Một chiến lược điển hình:
+Result handling must distinguish between **business state** and **Vault access failures**. A typical strategy:
 
-| Tình huống | Diễn giải | Hành vi đề xuất |
+| Situation | Interpretation | Recommended behavior |
 |---|---|---|
-| `get(...)` trả `null` | Secret không tồn tại hoặc phiên bản đang yêu cầu không có dữ liệu | Trả `Optional.empty()` hoặc thông báo cấu hình bắt buộc đang thiếu |
-| Đọc thành công, thiếu field bắt buộc | Secret tồn tại nhưng sai schema | Báo lỗi cấu hình, không tự đặt mật khẩu/giá trị mặc định |
-| `403 Forbidden` | Token không có capability phù hợp, đã mất hiệu lực hoặc bị từ chối | Kiểm tra chính sách, mount, danh tính workload và vòng đời token |
-| `404 Not Found` | Path/engine/phiên bản không có hoặc request đến endpoint không đúng | Kiểm tra KV v1/v2, mount path và đường dẫn logic; lưu ý API mức cao có thể ánh xạ thành `null` |
-| `429`, `5xx`, timeout hoặc mất kết nối | Vault đang giới hạn/tạm lỗi hoặc mạng có sự cố | Giới hạn thời gian chờ, retry có giới hạn và quan sát nguyên nhân |
-| `put` đã gửi nhưng client timeout | Không biết server đã ghi thành công hay chưa | Đọc lại/truy vết trạng thái; không tự retry vô hạn các lệnh có tác dụng phụ |
+| `get(...)` returns `null` | Secret does not exist or requested version has no data | Return `Optional.empty()` or report that required configuration is missing |
+| Read succeeds, required field missing | Secret exists but has the wrong schema | Report a configuration error; do not supply default passwords or values |
+| `403 Forbidden` | Token lacks required capability, is invalid, or was denied | Check policies, mount, workload identity, and token lifecycle |
+| `404 Not Found` | Path/engine/version does not exist or request targeted the wrong endpoint | Check KV v1/v2, mount path, and logical path; note that high-level APIs may map this to `null` |
+| `429`, `5xx`, timeout, or connection loss | Vault is rate-limiting/transiently failing or network issues occurred | Bound wait time, apply bounded retries, and observe the root cause |
+| `put` sent but client timed out | Unknown whether the server completed the write | Re-read/trace state; do not blindly retry commands with side effects |
 
-Không nên viết logic kiểu `catch (Exception e) { return Optional.empty(); }` quanh thao tác Vault: nó biến sự cố bảo mật hoặc hạ tầng thành “secret chưa được cấu hình”. Thay vào đó, giữ lỗi gốc cho tầng xử lý phù hợp; khi ghi log chỉ lưu thông tin an toàn như operation, mount/đường dẫn đã được phép ghi, mã lỗi, request ID nếu có, độ trễ và correlation ID. Dữ liệu bí mật, giá trị token và payload phải được loại khỏi log/trace.
+Avoid writing logic like `catch (Exception e) { return Optional.empty(); }` around Vault operations: it turns security or infrastructure failures into “secret not configured”. Instead, preserve the original error for the appropriate handling layer; when logging, record only safe details such as the operation, allowed mount/path, status code, request ID if available, latency, and correlation ID. Secret data, token values, and payloads must be excluded from logs and traces.
 
-### Timeout, retry và idempotency
+### Timeouts, retries, and idempotency
 
-`VaultOperations` là interface thao tác, **không phải chính sách resiliency hoàn chỉnh**. Cấu hình timeout kết nối/đọc trên HTTP client dùng bởi `VaultTemplate`, đặt giới hạn đồng thời theo năng lực Vault, và thiết kế fallback phù hợp với dữ liệu nhạy cảm.
+`VaultOperations` is an operations interface, **not a complete resiliency policy**. Configure connect/read timeouts on the HTTP client used by `VaultTemplate`, set concurrency limits based on Vault capacity, and design fallbacks suitable for sensitive data.
 
-- **Đọc secret** thường có thể retry ngắn với exponential backoff và jitter khi lỗi tạm thời, nhưng cần giới hạn tổng thời gian chờ của request nghiệp vụ.
-- **Ghi KV** có thể được lặp lại trong một số điều kiện nếu đã xác minh ngữ nghĩa idempotent, còn cấp token, tạo chứng chỉ PKI, cấp dynamic credentials hoặc gọi thao tác mã hóa có side effect cần đánh giá riêng.
-- Với **timeout sau khi gửi request**, client có thể không biết phía server đã thực thi hay chưa. Không dựa vào việc phương thức ném ngoại lệ để kết luận thao tác chưa diễn ra.
-- Nếu Vault không khả dụng, ứng dụng phải có chính sách rõ ràng: từ chối xử lý phần nghiệp vụ cần secret, hay dùng secret đã cache hợp lệ với TTL và yêu cầu bảo mật cụ thể. Không đặt secret mặc định trong mã nguồn.
+- **Reading secrets** can usually be retried briefly with exponential backoff and jitter on transient errors, while bounding the total wait time of the business request.
+- **Writing KV** may be retried under certain conditions if idempotent semantics are verified, whereas issuing tokens, generating PKI certificates, issuing dynamic credentials, or calling cryptographic operations with side effects require separate evaluation.
+- For **timeouts after sending a request**, the client may not know whether the server executed it. Do not rely on a method throwing an exception to conclude that the operation did not occur.
+- If Vault is unavailable, the application must have a clear policy: reject the business flow requiring the secret, or use validly cached secrets under specific TTL and security requirements. Never hardcode default secrets in source code.
 
-## 7. Kiểm thử hợp đồng ở ba lớp
+## 7. Testing the contract at three layers
 
-**Kiểm thử đơn vị:** truyền một `VaultOperations` giả hoặc mock vào repository, giả lập `VaultKeyValueOperations.get(...)` trả dữ liệu, trả `null` và ném lỗi. Xác nhận repository giữ nguyên ranh giới giữa không tìm thấy và lỗi truy cập. Không cần chạy Vault thật để kiểm tra việc chuyển đổi DTO.
+**Unit testing:** pass a fake or mock `VaultOperations` into the repository, stubbing `VaultKeyValueOperations.get(...)` to return data, return `null`, and throw exceptions. Verify that the repository preserves the boundary between not-found and access errors. You do not need a running Vault instance to verify DTO mapping.
 
-**Kiểm thử tích hợp:** chạy Vault dành riêng cho test, tạo mount KV v2, policy và thông tin xác thực có TTL ngắn. Kiểm tra lần lượt: đọc secret tồn tại; đọc secret không tồn tại; KV v2 version; token chỉ có `read` bị từ chối khi `put`; sửa sai mount path; token hết hạn. Bài test phải dọn dữ liệu và không đẩy secret thật vào repository.
+**Integration testing:** run a dedicated Vault instance for tests, create a KV v2 mount, policies, and short-TTL credentials. Test sequentially: reading an existing secret; reading a missing secret; KV v2 versions; a `read`-only token being rejected on `put`; misconfigured mount path; expired token. Tests must clean up data and never commit real secrets to the repository.
 
-**Kiểm thử hành vi vận hành:** gây timeout, lỗi kết nối hoặc lỗi `5xx` ở client/test proxy. Quan sát số lần retry, tổng độ trễ và nội dung log. Kiểm tra rằng giá trị `password` và `X-Vault-Token` không xuất hiện trong log, trace hoặc thông báo lỗi trả cho người dùng.
+**Operational behavior testing:** induce timeouts, connection errors, or `5xx` responses in the client or a test proxy. Observe retry counts, total latency, and log output. Verify that `password` values and `X-Vault-Token` do not appear in logs, traces, or user-facing error messages.
 
-## 8. Bài thực hành ngắn
+## 8. Short practice exercise
 
-Giả sử Vault dev/test đã có KV v2 tại mount `secret` và dữ liệu `payments/db`. Thực hiện lần lượt:
+Assume a dev/test Vault instance already has KV v2 mounted at `secret` with data at `payments/db`. Perform the following steps:
 
-1. Tạo client `VaultOperations` từ cấu hình test, đưa nó vào `PaymentSecretRepository`, sau đó gọi `findDbCredentials()`. Kiểm tra dữ liệu trả về đúng kiểu và không cần tự xử lý lớp `data.data` của JSON.
-2. Đọc `payments/unknown`, xác nhận repository trả `Optional.empty()` (với trường hợp API trả `null`).
-3. Thử dùng token chỉ có quyền `read` để gọi `put`. Xác nhận request bị Vault từ chối; repository không được biến lỗi thành “không có secret”.
-4. Đổi tạm cấu hình `KV_2` sang `KV_1` trong môi trường test, quan sát lỗi hoặc kết quả thiếu dữ liệu và giải thích tại sao đường dẫn API khác nhau.
-5. Ghi nhận độ trễ và lỗi khi endpoint Vault không kết nối được; kiểm tra timeout và log, đồng thời xác nhận ứng dụng không lộ giá trị secret.
+1. Create a `VaultOperations` client from test configuration, pass it into `PaymentSecretRepository`, and call `findDbCredentials()`. Verify the returned data has the expected type and requires no manual handling of the JSON `data.data` wrapper.
+2. Read `payments/unknown` and confirm the repository returns `Optional.empty()` (when the API returns `null`).
+3. Try calling `put` with a read-only token. Verify Vault rejects the request; the repository must not turn the error into “secret not found”.
+4. Temporarily switch `KV_2` to `KV_1` in the test environment, observe the error or missing-data result, and explain why the API paths differ.
+5. Record latency and errors when the Vault endpoint is unreachable; inspect timeouts and logs, and confirm the application does not leak secret values.
 
-**Tự kiểm tra:** Vì sao cùng một token đọc được `secret/data/payments/db` nhưng không nhất thiết liệt kê được `secret/metadata/payments`? Vì sao `null` của `read` khác với `403`? Vì sao một lần `read` thành công không có nghĩa credentials động sẽ được tự gia hạn? Trả lời được ba câu hỏi này là bạn đã nắm phần cốt lõi của hợp đồng truy cập đồng bộ Spring Vault.
+**Self-check:** Why can a token read `secret/data/payments/db` without necessarily being able to list `secret/metadata/payments`? Why is `null` from `read` different from `403`? Why does a single successful `read` not mean dynamic credentials will renew automatically? If you can answer these three questions, you have mastered the core of the Spring Vault synchronous access contract.

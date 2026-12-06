@@ -1,8 +1,8 @@
-# Đồng bộ tài liệu với hành vi thực tế và kiểm soát sai lệch hợp đồng
+# Synchronizing Documentation With Live Behavior and Controlling Contract Drift
 
-## 1. Khi OpenAPI ghi 201 nhưng server trả 202: tài liệu sai là lỗi tích hợp
+## 1. When OpenAPI Says 201 While the Server Returns 202: Wrong Documentation Is an Integration Bug
 
-Một đội triển khai API cho phép đối tác tạo báo cáo đối soát đơn hàng. Trang tài liệu ghi:
+A team deploys an API allowing partners to generate order reconciliation reports. The documentation page states:
 
 ```http
 POST /v1/report-exports HTTP/1.1
@@ -21,7 +21,7 @@ Content-Type: application/json
 {"id":"exp_901","downloadUrl":"/v1/report-exports/exp_901/content"}
 ```
 
-Đối tác làm đúng tài liệu: sau POST, họ lấy `downloadUrl` và bắt đầu tải file. Nhưng phiên bản server vừa triển khai đã đổi sang xử lý bất đồng bộ:
+The partner follows the documentation: after the POST, they read `downloadUrl` and start downloading the file. Yet the newly deployed server switched to asynchronous processing:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -32,66 +32,66 @@ Retry-After: 10
 {"operationId":"op_901","state":"QUEUED"}
 ```
 
-Đây không chỉ là sai khác mã HTTP: client kỳ vọng **file đã có** nhưng thực tế tác vụ **mới được tiếp nhận**. Nếu SDK chỉ giải mã response kiểu `201`, nó có thể báo lỗi. Nếu một client khác coi `202` là thành công cuối cùng, nó có thể ghi nhận báo cáo chưa tồn tại như đã hoàn tất. Cả hai đều là lỗi trong **hợp đồng tích hợp**.
+This is not just an HTTP code mismatch: the client expects **the file to already exist**, whereas in reality the job has **only been accepted**. If an SDK only decodes the `201` response type, it can fail. If another client treats `202` as final success, it may record a nonexistent report as completed. Both are failures in the **integration contract**.
 
-Một số dạng sai lệch khác:
+Other forms of drift:
 
-- Tài liệu nói `limit` tối đa 100 nhưng gateway từ chối khi vượt 50.
-- OpenAPI ghi body `application/json` nhưng server trả `application/problem+json` không được khai báo.
-- Hợp đồng nói `PATCH` trả `204` nhưng server trả body với `200`, phá code generated SDK.
-- Docs không đề cập `429 Retry-After` trong khi hệ thống thường xuyên rate limit.
-- Swagger UI mô tả field là optional nhưng validator runtime lại yêu cầu.
-- Server mở thêm trường nhạy cảm và SDK cũ không xử lý được.
-- Tài liệu có ví dụ token và email thật, gây rủi ro lộ thông tin.
+- Documentation says `limit` max is 100, while the gateway rejects anything over 50.
+- OpenAPI specifies an `application/json` body, while the server returns an undeclared `application/problem+json`.
+- The contract says `PATCH` returns `204`, while the server returns a body with `200`, breaking generated SDK code.
+- Docs omit `429 Retry-After` even though the system frequently rate-limits callers.
+- Swagger UI lists a field as optional while the runtime validator requires it.
+- The server starts returning a sensitive field and older SDKs fail to handle it.
+- Documentation examples contain real tokens and email addresses, creating data-exposure risk.
 
-**Tài liệu API là một phần của sản phẩm giao tiếp giữa hệ thống, không phải ghi chú tùy chọn sau khi viết code.** Cả mô tả và phần thực thi phải tiến hóa cùng nhau, có bằng chứng kiểm chứng được.
+**API documentation is part of the inter-system communication product, not optional post-coding notes.** Both the description and the implementation must evolve together, backed by verifiable evidence.
 
-Bài **“Đồng bộ tài liệu với hành vi thực tế và kiểm soát sai lệch hợp đồng”** thuộc chương **Đặc tả và tài liệu phục vụ tích hợp** của module `INTEGRATION_API_FUNDAMENTALS`. Module xây nền tảng thiết kế API như **hợp đồng giao tiếp giữa các hệ thống**, từ mô hình request–response, dữ liệu trao đổi và HTTP đến lỗi, phiên bản và khả năng tương thích; đồng thời xem xét bảo mật, độ tin cậy, hiệu năng và cách thiết kế API phù hợp nhu cầu tích hợp.
+The lesson **“Synchronizing Documentation With Live Behavior and Controlling Contract Drift”** belongs to the **API Specifications and Documentation for Integration** chapter of the `INTEGRATION_API_FUNDAMENTALS` module. The module builds the foundation for designing APIs as **communication contracts between systems**, spanning request–response models, exchanged data, and HTTP through errors, versioning, and compatibility, while examining security, reliability, performance, and API design tailored to integration needs.
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Phân biệt **đặc tả mong đợi**, **tài liệu hướng dẫn**, **hành vi thực thi** và **bằng chứng từ môi trường chạy**.
-2. Nhận diện sai lệch (*contract drift*) ở path, method, status, header, body, schema, xác thực, quyền, retry, phân trang và semantics nghiệp vụ.
-3. Dùng OpenAPI, ví dụ kiểm chứng được, provider/consumer contract tests, lint, diff và CI để ngăn drift trước deploy.
-4. Thiết kế cách theo dõi drift trong production mà **không ghi log bí mật hoặc dữ liệu cá nhân**.
-5. Xử lý sự cố, versioning, rollout nhiều môi trường và cơ chế chịu trách nhiệm cập nhật tài liệu.
+1. Distinguish **intended specifications**, **reference guides**, **runtime behavior**, and **evidence from running environments**.
+2. Identify discrepancies (*contract drift*) across paths, methods, statuses, headers, bodies, schemas, authentication, permissions, retries, pagination, and business semantics.
+3. Use OpenAPI, verifiable examples, provider/consumer contract tests, linting, diffs, and CI to prevent drift before deployment.
+4. Design production drift monitoring **without logging secrets or personal data**.
+5. Handle incidents, versioning, multi-environment rollouts, and ownership workflows for keeping documentation updated.
 
-## 2. “Hợp đồng” rộng hơn file OpenAPI
+## 2. A “Contract” Is Broader Than an OpenAPI File
 
-Một API contract gồm những kỳ vọng mà producer và consumer cùng dựa vào, không chỉ một file YAML.
+An API contract encompasses the shared expectations both producer and consumer rely on, not merely a single YAML file.
 
-| Thành phần | Ví dụ | Hậu quả nếu sai |
+| Component | Example | Consequence if Wrong |
 |---|---|---|
-| **Điểm truy cập** | Base URL, path, API version | Client gọi sai nơi |
-| **HTTP method** | GET, POST, PATCH, DELETE | Side effect và retry bị hiểu sai |
-| **Request parameters** | `limit`, `cursor`, `If-Match` | Sai dữ liệu chọn hoặc cập nhật |
-| **Media type** | `application/json`, `application/problem+json` | Parser không biết cách đọc |
-| **Request/response schema** | required, null, enum, format | Validation/deserialization lỗi |
-| **Status codes** | 200, 201, 202, 204, 304, 409, 429 | Client hiểu sai tiến trình |
-| **HTTP response headers** | `Location`, `ETag`, `Retry-After` | Không theo dõi job hoặc retry sai |
-| **Xác thực** | OAuth2 bearer, API key, mTLS | Không kết nối hoặc hạ mức bảo mật |
-| **Phân quyền** | Role, tenant, object ownership | Lộ dữ liệu hoặc từ chối sai |
-| **Hành vi nghiệp vụ** | Đã thanh toán khi nào? Hủy có hoàn tác không? | Trùng tiền, trạng thái sai |
-| **Độ tin cậy** | Idempotency, deadline, retry | Tạo tác vụ trùng và retry storm |
-| **Hiệu năng** | Quota, page max, cache, payload size | Timeout, quá tải |
-| **Tiến hóa** | Default, unknown fields, version | Client cũ ngừng hoạt động |
-| **Thông tin hỗ trợ** | Sandbox, ví dụ, error codes, changelog | Đối tác tự đoán khi tích hợp |
+| **Entry point** | Base URL, path, API version | Clients call the wrong target |
+| **HTTP method** | GET, POST, PATCH, DELETE | Side effects and retries are misunderstood |
+| **Request parameters** | `limit`, `cursor`, `If-Match` | Wrong data selected or updated |
+| **Media type** | `application/json`, `application/problem+json` | Parser cannot decode payload |
+| **Request/response schema** | required, null, enum, format | Validation/deserialization failures |
+| **Status codes** | 200, 201, 202, 204, 304, 409, 429 | Client misreads progress or outcome |
+| **HTTP response headers** | `Location`, `ETag`, `Retry-After` | Cannot track jobs or retry properly |
+| **Authentication** | OAuth2 bearer, API key, mTLS | Connection fails or security degrades |
+| **Authorization** | Role, tenant, object ownership | Data leaks or false denials |
+| **Business behavior** | When is payment settled? Can cancellation undo? | Double charges or wrong state |
+| **Reliability** | Idempotency, deadline, retry | Duplicate jobs and retry storms |
+| **Performance** | Quota, page max, cache, payload size | Timeouts and overload |
+| **Evolution** | Defaults, unknown fields, versioning | Older clients break |
+| **Support info** | Sandbox, examples, error codes, changelog | Partners guess during integration |
 
-OpenAPI giúp mô tả **rất nhiều** thành phần trong bảng, nhưng các yêu cầu như “thời điểm thanh toán thật sự được commit” hoặc “hủy tác vụ là best effort” thường vẫn cần **diễn giải bằng văn bản, sơ đồ trạng thái và kiểm thử hành vi**.
+OpenAPI describes **many** items in this table, yet requirements like “when a payment actually commits” or “job cancellation is best effort” still need **written explanations, state diagrams, and behavioral tests**.
 
-### Ba loại đầu ra nên tách
+### Three Outputs That Should Be Separated
 
-- **Machine-readable specification**: ví dụ OpenAPI 3.1, JSON Schema và các mô tả sự kiện tương ứng.
-- **Human-readable documentation**: giải thích mục đích, mẫu request/response, luồng nghiệp vụ, lỗi, chú ý bảo mật và migration.
-- **Executable evidence**: contract tests, integration tests, synthetic smoke tests và telemetry có thể chứng minh những hành vi đã cam kết.
+- **Machine-readable specification:** e.g., OpenAPI 3.1, JSON Schema, and corresponding event schemas.
+- **Human-readable documentation:** explains purpose, request/response patterns, business flows, errors, security notes, and migration guides.
+- **Executable evidence:** contract tests, integration tests, synthetic smoke tests, and telemetry proving the promised behaviors.
 
-Ba thành phần phải liên kết tới **cùng phiên bản hợp đồng**, không thể để Swagger mới, tài liệu đối tác cũ và production là ba sự thật khác nhau.
+All three must tie back to the **same contract version**—you cannot let new Swagger docs, old partner docs, and production represent three conflicting truths.
 
-## 3. Định nghĩa contract drift: có những dạng nào?
+## 3. Defining Contract Drift: What Forms Does It Take?
 
-*Contract drift* là tình huống tài liệu/đặc tả và hành vi thực tế **không còn thống nhất** trong phạm vi phiên bản và môi trường đã công bố.
+*Contract drift* occurs when documentation/specifications and live behavior **no longer agree** within a published version and environment.
 
-### 3.1. Drift cấu trúc
+### 3.1. Structural Drift
 
 ```text
 OpenAPI: POST /v1/orders returns 201 with:
@@ -101,112 +101,112 @@ Runtime returns:
   201 with { order_id: number, state: string }
 ```
 
-Tên field và type khác; client generated có thể thất bại.
+Field names and types differ; generated clients may fail.
 
-### 3.2. Drift giao thức HTTP
+### 3.2. HTTP Protocol Drift
 
 ```text
 Docs: 201 Created + Location: /v1/orders/{id}
 Runtime: 200 OK without Location
 ```
 
-Client kỳ vọng có URI của tài nguyên mới, nhưng không nhận được.
+The client expects the newly created resource URI, yet receives none.
 
-### 3.3. Drift ngữ nghĩa
+### 3.3. Semantic Drift
 
 ```text
 Docs: "Cancel the payment intent before capture"
 Runtime: "Cancel returns 200 but capture may still proceed silently"
 ```
 
-JSON có thể hợp schema và vẫn **sai lời hứa nghiệp vụ**.
+The JSON may match the schema while still **violating the business promise**.
 
-### 3.4. Drift bảo mật
+### 3.4. Security Drift
 
 ```text
-Docs: mọi GET /v1/orders/{id} cần quyền trên từng order
-Runtime: cache hit bỏ kiểm tra tenant
+Docs: every GET /v1/orders/{id} enforces per-order access control
+Runtime: cache hit skips tenant verification
 ```
 
-Một response `200` hợp schema không chứng minh quyền đúng.
+A schema-valid `200` response does not prove authorization is right.
 
-### 3.5. Drift vận hành
+### 3.5. Operational Drift
 
 ```text
 Docs: limit <= 100, rate limit 1000 requests/minute
 Gateway: limit <= 50, rate limit 200 requests/minute
 ```
 
-Tài liệu kỹ thuật có thể đúng ở backend nhưng **sai đối với hành vi caller thực sự nhìn thấy qua gateway**.
+Technical docs might reflect the backend accurately yet be **wrong for the behavior callers actually observe through the gateway**.
 
-### 3.6. Drift thời gian và trạng thái
+### 3.6. Temporal and State Drift
 
 ```text
 Docs: task operation kept for 7 days
 Runtime: status resource returns 404 after 24 hours
 ```
 
-Một lần chạy thử bình thường không bắt được sai lệch TTL; cần test theo lịch hoặc fake clock.
+A quick manual smoke test will not catch TTL drift; scheduled tests or fake clocks are needed.
 
-## 4. Tại sao drift xuất hiện dù đội có OpenAPI?
+## 4. Why Does Drift Happen Even When Teams Use OpenAPI?
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-1. **Spec và code sửa ở hai pull requests độc lập**, không có điều kiện kiểm chứng.
-2. Một developer thay handler/status nhưng quên update docs.
-3. Gateway, CDN, WAF hoặc proxy thay đổi header/status mà đội API không thấy.
-4. CI chỉ validate syntax YAML, không gửi request tới producer thật.
-5. Generated SDK và tài liệu được build từ **bản spec khác commit**.
-6. Ví dụ copy tay trong README/portal không được chạy lại khi schema đổi.
-7. Nhiều vùng deploy khác version hoặc config khác nhau.
-8. Mock server mô phỏng **spec**, nhưng integration tests không so spec với runtime.
-9. Các trường dữ liệu mới được thêm vào response từ database mapping mà không kiểm tra compatibility.
-10. Những yêu cầu phi cấu trúc như **idempotency, pagination ordering, 404 vs 403** không có tests.
-11. Thông tin rate limit/quota ở gateway không thuộc quyền sở hữu của team viết spec.
-12. Không có người chịu trách nhiệm khi phát hiện sai lệch hoặc không có quy trình deprecation.
+1. **Specs and code are edited in independent pull requests** without cross-verification gates.
+2. A developer changes a handler or status code and forgets to update docs.
+3. A gateway, CDN, WAF, or proxy alters headers/statuses outside the API team's visibility.
+4. CI only validates YAML syntax without sending requests to a real producer.
+5. Generated SDKs and documentation portals are built from **different spec commits**.
+6. Hand-copied examples in READMEs or portals are never re-run when schemas change.
+7. Multiple deployment regions run different versions or configs.
+8. Mock servers simulate the **spec**, while integration tests never compare spec against runtime.
+9. New fields leak into responses from database mappings without compatibility checks.
+10. Non-structural contracts like **idempotency, pagination order, and 404 vs 403** lack tests.
+11. Gateway rate limits/quotas are owned by another team outside the spec authors.
+12. Nobody owns resolving mismatches, or there is no deprecation process.
 
-**Một file OpenAPI hợp cú pháp chỉ chứng minh file đó parse được. Nó không chứng minh server thực hiện đúng.**
+**A syntactically valid OpenAPI file only proves it parses cleanly. It does not prove the server implements it correctly.**
 
-## 5. Chọn nguồn sự thật và xác định thứ tự trách nhiệm
+## 5. Choosing a Source of Truth and Defining Accountability Order
 
-Có thể quản trị API theo **design-first**, **code-first** hoặc **hybrid**, nhưng luôn cần quy tắc rõ về **nguồn hợp đồng được chấp thuận**.
+Teams can govern APIs via **design-first**, **code-first**, or **hybrid** workflows, provided there is a clear rule on the **approved contract source**.
 
-| Cách làm | Mô tả | Điểm mạnh | Nguy cơ |
+| Approach | Description | Strengths | Risks |
 |---|---|---|---|
-| **Design-first** | Thảo luận/duyệt OpenAPI trước khi triển khai; server và client tuân theo contract | Thích hợp phối hợp nhiều đội/đối tác | Spec có thể đi trước code quá xa nếu không có contract tests |
-| **Code-first** | Tạo phần mô tả OpenAPI từ annotation/schema/router | Tài liệu path/types cơ bản gần code | Không tự bao phủ quyền, tác động nghiệp vụ, proxy và ngoại lệ runtime |
-| **Hybrid** | Định nghĩa contract, codegen/validate ở các điểm phù hợp, kiểm tra hai chiều | Linh hoạt theo toolchain | Cần ownership rõ, tránh có nhiều nguồn cạnh tranh |
+| **Design-first** | Discuss/approve OpenAPI before implementation; server and client conform to contract | Ideal for multi-team/partner alignment | Spec can outpace code unless enforced by contract tests |
+| **Code-first** | Generate OpenAPI descriptions from annotations/schemas/routers | Basic paths/types stay close to code | Misses permissions, business effects, proxies, and runtime exceptions |
+| **Hybrid** | Define contract, codegen/validate at key points, verify bidirectionally | Flexible with existing toolchains | Requires clear ownership to avoid competing sources |
 
-### Quy tắc quản trị thiết yếu
+### Essential Governance Rules
 
-- Có **một bản hợp đồng được xét duyệt cho mỗi API version và môi trường phát hành**.
-- Việc sửa code hoặc spec làm thay đổi hành vi phải có **change record** liên kết tới contract.
-- Artifact tài liệu/SDK/mock/test phải dùng **cùng revision** khi build một release.
-- CI phải kiểm chứng **implementation conformance**, không chỉ diff hai mô tả.
-- Release notes nêu phần thay đổi ảnh hưởng consumer.
-- Runtime observations dùng để **phát hiện mismatch**, không âm thầm sửa spec để hợp thức hóa hành vi sai.
+- Maintain **one approved contract per API version and release environment**.
+- Code or spec edits altering behavior require a **change record** linked to the contract.
+- Documentation, SDK, mock, and test artifacts must come from the **same revision** for any release.
+- CI must verify **implementation conformance**, not merely diff two descriptions.
+- Release notes must highlight consumer-impacting changes.
+- Runtime observations exist to **detect mismatches**, not to silently rewrite specs to legitimize buggy behavior.
 
-Một phương pháp “spec-first” không có tests có thể tạo **spec đúng mong muốn nhưng không đúng thực thi**. Một phương pháp “code-first” không có review dễ coi mọi thay đổi bất cẩn trong code là **contract mới được tự động chấp nhận**.
+A “spec-first” workflow without tests produces **specs reflecting wishes rather than execution**. A “code-first” workflow without review treats every careless code change as an **automatically ratified new contract**.
 
-## 6. Truy xuất nguồn gốc: từ yêu cầu nghiệp vụ đến bản phát hành
+## 6. Traceability: From Business Requirements to Release
 
-Một thay đổi tốt có đường truy vết:
+A healthy change carries a clear trace path:
 
 ```mermaid
 flowchart TD
-    A[Nhu cầu tích hợp và behavior mong đợi] --> B[Đề xuất thay đổi hợp đồng]
-    B --> C[Review nghiệp vụ, bảo mật, tương thích]
+    A[Integration needs and expected behavior] --> B[Propose contract change]
+    B --> C[Review business, security, compatibility]
     C --> D[OpenAPI + docs + examples]
     D --> E[Implementation + tests]
     E --> F[CI: lint, schema, contract, integration]
-    F --> G[Release artifact cùng spec revision]
-    G --> H[Staging/sandbox và smoke tests]
-    H --> I[Deploy production theo version/region]
+    F --> G[Release artifacts tied to spec revision]
+    G --> H[Staging/sandbox and smoke tests]
+    H --> I[Deploy production by version/region]
     I --> J[Runtime verification, telemetry, feedback]
     J --> B
 ```
 
-Có thể lưu metadata:
+Metadata can be tracked as:
 
 ```json
 {
@@ -219,44 +219,44 @@ Có thể lưu metadata:
 }
 ```
 
-Đây là **metadata minh họa**, không phải JSON bắt buộc trả cho người dùng. Không để các trường version/revision chứa secret, đường dẫn nội bộ nhạy cảm hoặc thông tin không cần công bố.
+This is **illustrative metadata**, not JSON meant to be returned to end users. Keep version/revision fields free of secrets, sensitive internal paths, or undisclosed internal details.
 
-### Đừng đồng nhất version của tài liệu và URL
+### Do Not Conflate Document Versions With URL Versions
 
-Một bản OpenAPI `info.version: 1.4.2` có thể mô tả một API gọi qua `/v1`. `info.version` là phiên bản **tài liệu/API theo quy ước producer**, không tự là cơ chế routing hay giới hạn URI. Cần mô tả version policy chính xác.
+An OpenAPI `info.version: 1.4.2` can describe an API mounted at `/v1`. `info.version` tracks the **producer's document/API revision**, not routing mechanics or URI constraints. Document your versioning policy explicitly.
 
-## 7. Kiểm kê contract: mỗi endpoint cần những gì?
+## 7. Contract Inventory: What Each Endpoint Needs
 
-Với mỗi operation, tài liệu nên cung cấp tối thiểu:
+For every operation, documentation should cover at least:
 
-| Hạng mục | Nội dung cần mô tả |
+| Item | Details to Document |
 |---|---|
-| Mục tiêu | Use case và tài nguyên nghiệp vụ |
+| Goal | Use case and business resource |
 | Path + method | `GET /v1/orders/{id}` |
-| Authn/authz | Credential, scopes/roles, tenant/object-level access |
-| Parameters | Path, query, headers, allowlist, default, max |
-| Request body | Content type, required/optional/null, giới hạn size |
-| Success responses | Mỗi status có nghĩa gì, body/headers nào |
-| Error responses | 4xx/5xx, error code, retryability, remediation |
+| Authn/authz | Credentials, scopes/roles, tenant/object-level access |
+| Parameters | Path, query, headers, allowlists, defaults, max limits |
+| Request body | Content type, required/optional/null, size limits |
+| Success responses | Meaning of each status, body shape, headers |
+| Error responses | 4xx/5xx, error codes, retryability, remediation |
 | Concurrency | ETag, `If-Match`, conflict semantics |
-| Idempotency | Operation nào cần key; mismatch/retention |
-| Pagination | Filter, sort, cursor, consistency |
-| Cache | `Cache-Control`, `Vary`, `ETag` và data classification |
+| Idempotency | Which operations require a key; mismatch/retention rules |
+| Pagination | Filters, sorting, cursors, consistency |
+| Cache | `Cache-Control`, `Vary`, `ETag`, and data classification |
 | Async | Status resource, polling, cancel, expiry |
-| Quota | Rate limit, `429`, `Retry-After`, batch cost |
-| Examples | Hợp lệ, thiếu quyền, validation, retry, conflict |
-| Compatibility | Field extension, enum, deprecation, version |
-| SLO/limits | Timeout, payload, batch, expected scale nếu công bố |
+| Quota | Rate limits, `429`, `Retry-After`, batch costs |
+| Examples | Valid, unauthorized, validation error, retry, conflict |
+| Compatibility | Field extensions, enums, deprecations, versions |
+| SLO/limits | Timeouts, payload, batch sizes, expected scale if published |
 
-Không phải mọi endpoint đều có tất cả mục trên; nhưng **mục nào ảnh hưởng quyết định client phải có chủ sở hữu và được công bố ở nơi phù hợp**.
+Not every endpoint uses every item above; however, **anything that affects client decisions must have an owner and be documented in the right place**.
 
-### Đặc biệt: không chỉ liệt kê status code
+### Crucially: Do Not Just List Status Codes
 
-Dòng `"409": "Conflict"` trong OpenAPI chưa đủ. Consumer cần biết **conflict gì**, có phải do phiên bản ETag, trạng thái nghiệp vụ, idempotency mismatch hay hạn mức? Hướng xử lý có thể rất khác nhau.
+Writing `"409": "Conflict"` in OpenAPI is not enough. Consumers need to know **what conflicted**—an ETag mismatch, business state, idempotency payload mismatch, or quota limit—because recovery actions differ sharply.
 
-## 8. Ví dụ OpenAPI 3.1 rút gọn: đơn hàng và tác vụ xuất báo cáo
+## 8. Abridged OpenAPI 3.1 Example: Orders and Report Exports
 
-Một đặc tả cho hai dạng hành vi:
+A specification covering two behavioral patterns:
 
 ```yaml
 openapi: 3.1.0
@@ -269,7 +269,7 @@ paths:
   /v1/orders/{orderId}:
     get:
       operationId: getOrder
-      summary: Đọc đơn hàng thuộc phạm vi đã xác thực
+      summary: Read an order within the authenticated scope
       security:
         - bearerAuth: []
       parameters:
@@ -280,43 +280,43 @@ paths:
             type: string
       responses:
         "200":
-          description: Đọc representation hiện tại thành công
+          description: Current representation retrieved successfully
           headers:
             Cache-Control:
               schema:
                 type: string
-              description: Chính sách cache của dữ liệu riêng tư
+              description: Caching policy for private data
             ETag:
               schema:
                 type: string
-              description: Validator cho selected representation
+              description: Validator for the selected representation
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Order"
         "304":
-          description: Chưa thay đổi cho một conditional GET hợp lệ
+          description: Not modified for a valid conditional GET
           headers:
             ETag:
               schema:
                 type: string
         "401":
-          description: Chưa xác thực
+          description: Unauthenticated
         "403":
-          description: Không có quyền
+          description: Forbidden
         "404":
-          description: Không tìm thấy hoặc được che theo chính sách
+          description: Not found or hidden by policy
   /v1/report-exports:
     post:
       operationId: createReportExport
-      summary: Tạo tác vụ xuất báo cáo bất đồng bộ
+      summary: Create an asynchronous report export job
       security:
         - bearerAuth: []
       parameters:
         - name: Idempotency-Key
           in: header
           required: true
-          description: Khóa ổn định cho một ý định tạo export
+          description: Stable key for one export creation intent
           schema:
             type: string
             minLength: 1
@@ -328,14 +328,14 @@ paths:
               $ref: "#/components/schemas/CreateExportRequest"
       responses:
         "202":
-          description: Đã tiếp nhận yêu cầu; chưa bảo đảm kết quả cuối
+          description: Request accepted; final outcome not yet guaranteed
           headers:
             Location:
-              description: URI theo dõi operation của API này
+              description: URI to track this API operation
               schema:
                 type: string
             Retry-After:
-              description: Gợi ý nhịp polling theo contract cụ thể
+              description: Polling interval hint per specific contract
               schema:
                 type: string
           content:
@@ -343,21 +343,21 @@ paths:
               schema:
                 $ref: "#/components/schemas/Operation"
         "400":
-          description: Input sai hoặc thiếu
+          description: Malformed or missing input
         "401":
-          description: Chưa xác thực
+          description: Unauthenticated
         "403":
-          description: Không có quyền tạo export
+          description: Not allowed to create exports
         "409":
-          description: Trạng thái xung đột theo mã lỗi đã công bố
+          description: Conflicting state per published error code
         "429":
-          description: Vượt quota; có thể kèm Retry-After
+          description: Quota exceeded; may include Retry-After
         "503":
-          description: Dịch vụ tạm không sẵn sàng
+          description: Service temporarily unavailable
   /v1/operations/{operationId}:
     get:
       operationId: getOperation
-      summary: Theo dõi trạng thái tác vụ
+      summary: Track operation status
       security:
         - bearerAuth: []
       parameters:
@@ -368,15 +368,15 @@ paths:
             type: string
       responses:
         "200":
-          description: Đọc trạng thái thành công; job có thể chưa hoàn thành
+          description: Status read succeeded; job may still be in progress
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Operation"
         "404":
-          description: Không tồn tại hoặc bị che theo chính sách
+          description: Does not exist or hidden by policy
         "410":
-          description: Tài nguyên trạng thái đã hết hạn truy xuất
+          description: Status resource expired and no longer accessible
 components:
   securitySchemes:
     bearerAuth:
@@ -425,62 +425,62 @@ components:
       additionalProperties: true
 ```
 
-**Đây là OpenAPI đào tạo, không phải hợp đồng production đã hoàn chỉnh.** Nó chưa cung cấp mọi example, schema Problem Details, tất cả field/TTL và chi tiết scope quyền. Đặc tả thể hiện một điểm quan trọng: **tạo report là 202/operation**, không thể để tài liệu văn bản mô tả 201/file tức thì.
+**This is a training OpenAPI excerpt, not a complete production contract.** It omits examples, Problem Details schemas, full field/TTL definitions, and permission scope details. The spec demonstrates one crucial point: **export creation uses `202`/operation**, so prose docs must never describe an instant `201`/file.
 
-### 8.1. 200 trên operation không nghĩa job đã thành công
+### 8.1. A 200 on an Operation Does Not Mean the Job Succeeded
 
-`GET /v1/operations/op_901` có thể trả `200 OK` với `state: RUNNING` hoặc `FAILED`. HTTP `200` xác nhận **request đọc status resource thành công**, không xác nhận công việc nền đã đạt outcome thành công.
+`GET /v1/operations/op_901` can return `200 OK` with `state: RUNNING` or `FAILED`. HTTP `200` confirms **reading the status resource succeeded**, not that the background job reached a successful outcome.
 
-### 8.2. OpenAPI không làm runtime tự tuân thủ
+### 8.2. OpenAPI Does Not Enforce Runtime Compliance on Its Own
 
-Khai báo `additionalProperties: false` trên CreateExportRequest không ngăn một handler bỏ qua unknown input nếu không validate. Khai báo `bearerAuth` không tự đảm bảo mọi gateway/handler kiểm tra quyền. Cần **code, policy và executable tests** tương ứng.
+Declaring `additionalProperties: false` on `CreateExportRequest` does not prevent a handler from ignoring unknown input fields unless runtime validation runs. Declaring `bearerAuth` does not ensure every gateway/handler checks permissions. Matching **code, policies, and executable tests** are required.
 
-## 9. Đồng bộ HTTP method, status và response headers
+## 9. Synchronizing HTTP Methods, Statuses, and Response Headers
 
-HTTP semantics là một trong những nơi dễ drift nhất vì nhiều đội chỉ tập trung vào body JSON.
+HTTP semantics are one of the easiest places to drift because many teams look only at JSON bodies.
 
-| Hành vi | Hợp đồng cần đúng | Drift cần phát hiện |
+| Behavior | Expected Contract | Drift to Catch |
 |---|---|---|
-| `GET` đọc tài nguyên | Không gây side effect nghiệp vụ do client yêu cầu | GET làm ghi/charge ngoài dự đoán |
-| `HEAD` | Semantics như GET nhưng không có response content | API gửi body hoặc metadata sai không giải thích |
-| Tạo resource đồng bộ | Thường `201 Created` và `Location` nếu hợp đồng công bố URI | Đổi sang 200/202 mà không update client |
-| Accepted async | `202 Accepted` + cách theo dõi theo quy ước API | Docs nói completed nhưng job còn queued |
-| Response `204` | Không gửi message body | Handler serialize JSON sau 204 |
-| Conditional GET | `ETag`, `If-None-Match`, `304` theo điều kiện HTTP | Trả 304 trước khi kiểm tra quyền |
-| Concurrency | `If-Match`, `412` khi precondition thất bại | API lặng lẽ ghi đè phiên bản cũ |
-| Redirect | `Location`, method semantics, bảo vệ token | SDK tự theo redirect lộ Authorization |
-| Rate limit | `429`, `Retry-After` nếu có; phạm vi quota | Server giảm tốc nhưng docs khuyên retry ngay |
-| Service temporarily unavailable | `503`, retry theo policy, có thể `Retry-After` | Docs chỉ ghi 500 chung |
-| Expired resource | `404`/`410` tùy lịch sử và privacy | Tài liệu hứa giữ 7 ngày nhưng xóa sớm |
+| `GET` reads a resource | No client-requested business side effects | GET triggers unexpected writes or charges |
+| `HEAD` | Same semantics as GET without response body | API sends a body or mismatched metadata |
+| Synchronous creation | Typically `201 Created` and `Location` if URI published | Switches to 200/202 without updating clients |
+| Accepted async | `202 Accepted` + tracking per API convention | Docs say completed while job is still queued |
+| `204` response | Must not send a message body | Handler serializes JSON after 204 |
+| Conditional GET | `ETag`, `If-None-Match`, `304` per HTTP conditions | Returns 304 before checking authorization |
+| Concurrency | `If-Match`, `412` on failed precondition | API silently overwrites older versions |
+| Redirect | `Location`, method semantics, token safety | SDK follows redirects and leaks `Authorization` |
+| Rate limit | `429`, `Retry-After` if provided; quota scope | Server throttles while docs advise immediate retry |
+| Temporary unavailability | `503`, retry per policy, optional `Retry-After` | Docs only mention generic 500 |
+| Expired resource | `404`/`410` per retention and privacy policy | Docs promise 7-day retention while server deletes early |
 
-### 9.1. Status trả thành công có phải body không?
+### 9.1. Does a Success Status Carry a Body?
 
-Một API trả `204 No Content` không được gửi body. Nếu OpenAPI mô tả `204` cùng `content: application/json` rồi SDK luôn cố giải mã JSON, hai phía không nhất quán. Cần test raw HTTP response, không chỉ object server-side trước khi framework serialize.
+An API returning `204 No Content` must not send a body. If OpenAPI documents `204` alongside `content: application/json` and an SDK tries to parse JSON, the two sides disagree. Test raw HTTP wire responses, not just pre-serialization server objects inside a framework.
 
-### 9.2. Location, Content-Location và Retry-After không thay nhau
+### 9.2. `Location`, `Content-Location`, and `Retry-After` Are Not Interchangeable
 
-`Location` thường được dùng trong create/redirect workflows, `Content-Location` mô tả URI liên quan đến representation và `Retry-After` truyền chỉ dẫn về thời điểm theo HTTP. Tài liệu không nên coi chúng là ba nhãn thay thế cho một “status URL”.
+`Location` is commonly used in creation/redirect workflows, `Content-Location` identifies a URI for the returned representation, and `Retry-After` conveys timing hints per HTTP semantics. Documentation should not treat them as interchangeable labels for a generic “status URL”.
 
-### 9.3. Gateway có thể là nơi phát response
+### 9.3. Gateways Can Generate Responses Themselves
 
-Nếu gateway trả `429` trước backend, việc chỉ test Orders handler sẽ bỏ sót header/payload mà consumer nhận. **Contract ở ranh giới public** phải được kiểm ở đường đi qua gateway/CDN/WAF tương ứng.
+If the gateway emits `429` before reaching the backend, testing only the Orders handler misses the headers and payload consumers actually receive. **Contracts at the public boundary** must be verified along the path through the relevant gateway, CDN, and WAF.
 
-## 10. Đồng bộ request schema và quy tắc validation
+## 10. Synchronizing Request Schemas and Validation Rules
 
-Hợp đồng phải trả lời cụ thể:
+Contracts must answer specifically:
 
-- Trường nào `required`?
-- Trường nào được phép `null`?
-- Khi field vắng mặt, server có default thật sự hay chỉ schema có chú thích `default`?
-- Unknown fields bị từ chối hay bỏ qua?
-- Type là số nguyên, string hay decimal string?
-- Kiểu ngày, timezone, precision và ranh giới thời gian?
-- Giới hạn body, array length, field length, depth?
-- Enum là tập khép kín hay có thể mở?
-- PUT/PATCH có ngữ nghĩa cập nhật và concurrency gì?
-- Field nào chỉ đọc, trường nào có thể ghi, role nào có quyền?
+- Which fields are `required`?
+- Which fields accept `null`?
+- When a field is omitted, does the server apply an actual default or merely annotate `default` in the schema?
+- Are unknown fields rejected or ignored?
+- Is a numeric type an integer, string, or decimal string?
+- What are the date formats, timezones, precision, and boundary rules?
+- What are the body size, array length, field length, and nesting depth limits?
+- Is an enum closed or extensible?
+- What update and concurrency semantics apply to PUT/PATCH?
+- Which fields are read-only vs writable, and by which roles?
 
-Ví dụ drift:
+Drift example:
 
 ```yaml
 # OpenAPI snippet
@@ -495,32 +495,32 @@ properties:
 additionalProperties: false
 ```
 
-Nhưng handler thực tế:
+Yet the live handler accepts:
 
 ```text
 Input: {"customerId":"cust_17","deliveryMethod":"DRONE"}
 Runtime: 201 Created
 
-→ Vi phạm enum contract nếu server chấp nhận DRONE
-  mà tài liệu không công bố; ngược lại, nếu DRONE
-  là tính năng hợp lệ, cần rollout/version/schema đúng.
+→ Violates the enum contract if the server accepts DRONE
+  without documenting it; conversely, if DRONE is a valid
+  feature, update rollout/version/schema properly.
 ```
 
-### 10.1. Test both positive and negative
+### 10.1. Test Both Positive and Negative Inputs
 
-Kiểm thử dữ liệu hợp lệ chưa đủ. Phải gửi thiếu field, null, sai type, enum lạ, unknown key, array vượt max, Unicode và con số vượt safe integer, rồi so status/error/body **và side effect** với hợp đồng.
+Testing valid payloads is insufficient. Send missing fields, nulls, wrong types, unknown enums, unknown keys, oversized arrays, Unicode, and numbers exceeding safe integers, then compare status, error bodies, **and side effects** against the contract.
 
-### 10.2. Đừng hiểu OpenAPI default là runtime guarantee
+### 10.2. Never Treat OpenAPI `default` as a Runtime Guarantee
 
-Schema có `default: 20` cho `limit` là mô tả ý nghĩa; server phải thực hiện đúng. Một số tool sẽ đưa default vào SDK, tool khác không. Không mặc định API framework đã tự điền.
+Putting `default: 20` on `limit` documents intent; the server must still enforce it. Some tools embed defaults in SDKs, while others do not. Never assume your API framework populates schema defaults automatically.
 
-### 10.3. Request vs response có thể mở/đóng khác nhau
+### 10.3. Request vs Response Openness Can Differ
 
-Server có thể từ chối unknown fields ở request command để ngăn silent drop, trong khi client có thể bỏ qua unknown response fields để hỗ trợ tiến hóa additive. Tài liệu phải nói rõ policy hai chiều; OpenAPI schema không tự buộc tất cả deserializers cư xử giống nhau.
+A server may reject unknown fields on command requests to stop silent drops, while clients ignore unknown response fields to support additive evolution. Documentation must state both policies clearly; OpenAPI schemas do not force all deserializers to behave the same way.
 
-## 11. Đồng bộ error contract, không chỉ happy path
+## 11. Synchronizing Error Contracts, Not Just Happy Paths
 
-Một error response dự kiến:
+An expected error response:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -541,63 +541,63 @@ Cache-Control: no-store
 }
 ```
 
-Trong RFC 9457, `type`, `title`, `status`, `detail`, `instance` là các thành phần được xác định của Problem Details; `code` và `invalidParams` là **extension members theo contract ví dụ**, không phải trường bắt buộc của mọi lỗi HTTP.
+In RFC 9457, `type`, `title`, `status`, `detail`, and `instance` are the defined Problem Details members; `code` and `invalidParams` are **extension members in this example contract**, not mandatory fields on every HTTP error.
 
-### Các câu hỏi cần ghi vào docs
+### Questions Documentation Must Answer
 
-- Trong điều kiện nào trả `400` so với `422`?
-- Khi sai credential, có `401` và challenge phù hợp không?
-- Khi caller không có quyền biết tài nguyên tồn tại, API chọn `403` hay `404`?
-- Khi cập nhật xung đột, là `409` hay `412`?
-- Khi idempotency key được dùng lại với payload khác, lỗi có mã nào?
-- Khi `429`, trường hợp nào có `Retry-After`?
-- Khi timeout mà upstream có thể đã commit, client được tra cứu ý định cũ thế nào?
-- Error code có ổn định qua version không; unknown code nên fallback ra sao?
-- Tài liệu có lộ stack trace, nội bộ hoặc PII trong ví dụ không?
+- When is `400` returned instead of `422`?
+- On bad credentials, does `401` include an appropriate challenge?
+- When a caller lacks permission to know a resource exists, does the API return `403` or `404`?
+- On update conflicts, is it `409` or `412`?
+- When an idempotency key is reused with a different payload, what error code is returned?
+- When returning `429`, when is `Retry-After` included?
+- On timeout when upstream may have committed, how does the client look up the original intent?
+- Are error codes stable across versions; how should clients fall back on unknown codes?
+- Do examples leak stack traces, internal details, or PII?
 
-**Không được nâng một 500 ngẫu nhiên thành “hợp đồng chính thức” chỉ vì nó xuất hiện trong production.** Cần xác định đó là lỗi implementation/hạ tầng hay thay đổi chủ đích.
+**Never promote an accidental `500` into an “official contract” just because it occurred in production.** Determine whether it is an implementation/infrastructure bug or an intentional change.
 
-## 12. Đồng bộ xác thực, phân quyền và privacy
+## 12. Synchronizing Authentication, Authorization, and Privacy
 
-OpenAPI có thể khai báo:
+OpenAPI can declare:
 
 ```yaml
 security:
   - bearerAuth: []
 ```
 
-Nhưng điều đó chỉ mô tả cơ chế xác thực ở mức API operation. Nó **không biểu đạt đầy đủ**:
+Yet that only describes authentication at the API operation level. It **does not fully express**:
 
-- Tenant hiện tại được xác định từ đâu?
-- User có được xem một order cụ thể không?
-- Client-credential token được dùng cho những endpoint nào?
-- Có cần scope/role nào ngoài credential không?
-- Trường email, địa chỉ và file download được kiểm tra quyền như thế nào?
-- Permission bị thu hồi giữa lúc request và cache hit có được áp dụng?
-- Những endpoint public thật sự có thể dùng shared cache không?
-- Webhook delivery xác minh chữ ký/certificate thế nào?
-- Những dữ liệu nào không được ghi vào logs, docs và ví dụ?
+- How is the current tenant derived?
+- Is the user permitted to view a specific order?
+- Which endpoints accept client-credentials tokens?
+- Which scopes/roles are required beyond basic authentication?
+- How are emails, addresses, and file downloads access-checked?
+- Is permission revocation respected across in-flight requests and cache hits?
+- Which truly public endpoints may use shared caches?
+- How does webhook delivery verify signatures or certificates?
+- Which fields must be excluded from logs, docs, and examples?
 
-### Một drift bảo mật có thể không bị schema test phát hiện
+### A Security Drift That Schema Tests Miss
 
 ```text
 GET /v1/orders/ord_401
-Token user A → 200 đúng đơn A
-Token user B → 200 cũng đúng schema, nhưng trả đơn của A
+Token user A → 200 with order A
+Token user B → 200 also matches schema, yet returns A's order
 
 OpenAPI schema validation: PASS
-Authorization contract: FAIL nghiêm trọng
+Authorization contract: CRITICAL FAIL
 ```
 
-Do đó cần **cross-user/tenant negative tests** ở producer và gateway, không chỉ kiểm content type hoặc required fields.
+Run **cross-user/tenant negative tests** on both the producer and gateway, not merely content-type or required-field checks.
 
-### Tài liệu không được lưu credential thật
+### Documentation Must Never Store Real Credentials
 
-Ví dụ trên portal và collection thử nghiệm phải dùng **token giả, account giả và dữ liệu tổng hợp/anonymized đã được phép công bố**. Không đưa bearer token, cookie, HMAC secret, signed URL, thông tin cá nhân thật hoặc internal hostname nhạy cảm vào OpenAPI examples.
+Portal examples and test collections must use **dummy tokens, dummy accounts, and approved synthetic/anonymized data**. Never place live bearer tokens, cookies, HMAC secrets, signed URLs, real PII, or sensitive internal hostnames in OpenAPI examples.
 
-## 13. Đồng bộ phân trang, filter và sorting
+## 13. Synchronizing Pagination, Filtering, and Sorting
 
-Một collection contract có thể ghi:
+A collection contract might state:
 
 ```http
 GET /v1/orders?status=READY&sort=createdAt,id&limit=20 HTTP/1.1
@@ -618,22 +618,22 @@ Authorization: Bearer <access_token>
 }
 ```
 
-Những điều **không thể chỉ xem schema là biết**:
+Things **impossible to deduce from schema alone**:
 
-- `limit` mặc định và tối đa; endpoint/gateway có giống nhau không?
-- Filter áp trước hay sau authorization và pagination?
-- `sort` có tie-breaker ổn định không?
-- Cursor có gắn với filter/tenant/sort không?
-- Snapshot nào được bảo đảm khi dữ liệu đang thay đổi?
-- `hasMore` chính xác hay là gợi ý?
-- `totalCount` có cần/được tính chính xác?
-- Các field của item summary có thay đổi theo `fields`/`include` không?
+- Default and maximum `limit`; do endpoint and gateway agree?
+- Are filters applied before or after authorization and pagination?
+- Does `sort` have a stable tie-breaker?
+- Is the cursor bound to filter/tenant/sort?
+- What snapshot guarantees apply while data changes?
+- Is `hasMore` exact or a hint?
+- Is `totalCount` exact or supported at all?
+- Do item summary fields vary with `fields`/`include` parameters?
 
-**Giữ nguyên JSON nhưng thay sort order mặc định có thể là thay đổi hành vi breaking.** Kiểm thử contract phải bao phủ ngữ nghĩa và pagination dưới dữ liệu biến động, không chỉ “GET trả 200, array là array”.
+**Changing the default sort order without touching JSON structure can be a breaking behavioral change.** Contract tests must cover semantics and pagination under changing data, not just “GET returns 200 and items is an array”.
 
-## 14. Đồng bộ cache, ETag và headers liên quan
+## 14. Synchronizing Caching, ETags, and Related Headers
 
-Một tài liệu có thể hứa:
+Documentation might promise:
 
 ```http
 HTTP/1.1 200 OK
@@ -644,7 +644,7 @@ Content-Type: application/json
 {"id":"ord_401","status":"READY"}
 ```
 
-Client gọi lại:
+Client calls again:
 
 ```http
 GET /v1/orders/ord_401 HTTP/1.1
@@ -652,72 +652,72 @@ Authorization: Bearer <access_token>
 If-None-Match: "ord_401-v5"
 ```
 
-Nếu representation chưa thay đổi **và caller hiện vẫn có quyền**, API có thể trả `304 Not Modified`. Nếu quyền đã bị thu hồi, không được trả 304 chỉ vì ETag cũ khớp.
+If the representation is unchanged **and the caller still has access**, the API can return `304 Not Modified`. If access was revoked, never return 304 just because the old ETag matched.
 
-### Những lỗi drift thường thấy
+### Common Drift Mistakes
 
-- Tài liệu nói `no-store` nhưng CDN đã override thành cache public.
-- Docs mô tả `ETag` mà server không phát hoặc không đổi khi response đổi.
-- `Vary` thiếu header/variant ảnh hưởng representation.
-- Shared cache trả dữ liệu user A cho user B vì key thiếu quyền/tenant.
-- Server trả 304 cho client không có cached representation phù hợp.
-- Data expiry hoặc revocation không làm mất quyền đọc cached content đúng chính sách.
-- `Cache-Control: no-cache` bị giải thích sai là “không được lưu”.
+- Docs specify `no-store`, while a CDN overrides it to cache publicly.
+- Docs promise `ETag`, yet the server omits it or fails to update it when representations change.
+- `Vary` omits headers/variants that affect the representation.
+- A shared cache serves user A's response to user B because the key omits auth/tenant context.
+- The server returns 304 to a client with no matching cached representation.
+- Expiry or permission revocation fails to block access to cached content per policy.
+- `Cache-Control: no-cache` is misread as “do not store”.
 
-**`no-cache` cho phép cache lưu nhưng yêu cầu revalidation trước reuse; `no-store` ngăn HTTP cache lưu theo semantics RFC 9111.** Docs nên mô tả lựa chọn phù hợp cho dữ liệu public/private, không chỉ ghi tên directive.
+**`no-cache` allows caches to store responses but requires revalidation before reuse; `no-store` forbids HTTP caches from storing responses per RFC 9111 semantics.** Docs should explain appropriate directives for public vs private data rather than just naming flags.
 
-### 14.1. Những tầng phải được kiểm
+### 14.1. Layers That Must Be Verified
 
-- Origin service và middleware của framework.
-- API Gateway/proxy/CDN.
-- Client HTTP cache và service worker nếu có.
-- Backend application cache như Redis.
-- Configuration khác nhau giữa production/staging/region.
+- Origin service and framework middleware.
+- API Gateway, proxy, and CDN.
+- Client HTTP caches and service workers, if any.
+- Backend application caches such as Redis.
+- Configuration differences across production, staging, and regions.
 
-Một spec đúng tại origin có thể **không còn đúng tại edge**; hành vi ở public boundary mới là điều consumer thực sự thấy.
+A spec that holds at origin can **fail at the edge**; behavior at the public boundary is what consumers actually experience.
 
-## 15. Đồng bộ độ tin cậy, retry, idempotency và tác vụ nền
+## 15. Synchronizing Reliability, Retries, Idempotency, and Background Jobs
 
-Docs hứa “gửi POST lại nếu gặp timeout” mà không có idempotency policy có thể làm trùng thanh toán hay export.
+Docs that advise “retry POST on timeout” without an idempotency policy can cause duplicate payments or exports.
 
-### 15.1. Mất response không chứng minh thao tác thất bại
+### 15.1. A Lost Response Does Not Prove the Operation Failed
 
 ```text
 Client POST /v1/report-exports
-Server tạo op_901 và commit
-Response 202 bị mất do kết nối
-Client retry với key mới
-Server tạo op_902
+Server creates op_901 and commits
+202 response is lost on the wire
+Client retries with a new key
+Server creates op_902
 
-→ Hai công việc cho một ý định của người dùng.
+→ Two jobs for a single user intent.
 ```
 
-Hợp đồng cần công bố `Idempotency-Key`, phạm vi, fingerprint so khớp payload, retention và cách tra lại operation theo ý định. Tests phải mô phỏng **response loss after commit**.
+Contracts must publish `Idempotency-Key`, scoping, payload fingerprinting, retention, and intent-lookup procedures. Tests must simulate **response loss after commit**.
 
-### 15.2. HTTP timeout khác operation deadline
+### 15.2. HTTP Timeouts Differ From Operation Deadlines
 
 ```text
-POST timeout: 10 giây ở client
-Export job execution deadline: 30 phút
-Status retention: 7 ngày
-Result retention: 24 giờ
+POST timeout: 10 seconds on client
+Export job execution deadline: 30 minutes
+Status retention: 7 days
+Result retention: 24 hours
 ```
 
-Các mốc này **khác nhau**; ghi một trường `timeout: 10s` trong docs có thể khiến đối tác nghĩ job bị hủy khi HTTP client ngừng chờ. Cần tách rõ từng khái niệm và state machine.
+These milestones are **distinct**; writing a single `timeout: 10s` in docs can mislead partners into thinking jobs cancel when the HTTP client stops waiting. Separate each concept and its state machine clearly.
 
-### 15.3. Retry-After là một chỉ dẫn có ngữ nghĩa HTTP
+### 15.3. `Retry-After` Has Defined HTTP Semantics
 
-`Retry-After` có thể là **số giây nguyên không âm** hoặc **HTTP-date**, và được dùng trong những ngữ cảnh như `503`, `3xx` hoặc `429`. Với `202` polling, API có thể dùng nó làm gợi ý theo **quy ước được công bố**, không phải mặc định mọi `202` đều có.
+`Retry-After` can be a **non-negative integer of seconds** or an **HTTP-date**, used in contexts like `503`, `3xx`, or `429`. For `202` polling, an API may use it as a hint under a **published convention**, though not every `202` carries one by default.
 
-Contract tests cần kiểm cả định dạng, đơn vị, giá trị hợp lệ, và việc client không retry sớm hơn mốc server yêu cầu.
+Contract tests should verify format, units, valid values, and that clients do not retry before the server-requested interval.
 
-### 15.4. Idempotency không được tự hiểu từ retry
+### 15.4. Retrying Does Not Imply Idempotency
 
-Một request POST non-idempotent không tự trở nên an toàn chỉ vì status `503` có `Retry-After`. Specs và docs phải chỉ cách **tra trạng thái/đối soát** khi kết quả chưa rõ.
+A non-idempotent POST does not become safe merely because a `503` includes `Retry-After`. Specs and docs must explain how to **check status or reconcile** when the outcome is unknown.
 
-## 16. Ví dụ request/response là tài sản kiểm thử, không nên chỉ copy tay
+## 16. Request/Response Examples Are Test Assets, Not Manual Copy-Paste
 
-Một trang API có thể chứa:
+An API page might show:
 
 ```http
 POST /v1/report-exports HTTP/1.1
@@ -728,7 +728,7 @@ Idempotency-Key: export-intent-example-1
 {"from":"2026-11-01","before":"2026-12-01","format":"csv"}
 ```
 
-và response:
+and response:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -738,39 +738,38 @@ Content-Type: application/json
 {"operationId":"op_demo_901","state":"QUEUED"}
 ```
 
-Nếu team sửa schema thành `"operationId" → "id"` nhưng quên ví dụ, tài liệu bắt đầu tự mâu thuẫn. Có thể quản lý ví dụ bằng **golden fixtures** được validate trong CI:
+If the team renames `"operationId"` to `"id"` in the schema and forgets the example, the documentation contradicts itself. Manage examples as **golden fixtures** validated in CI:
 
-1. Parse JSON của ví dụ.
-2. Validate request/response theo schema tương ứng.
-3. Kiểm tra status/media type/headers khớp operation.
-4. Dùng mock hoặc test producer thực trong staging để xác nhận ví dụ vẫn khả thi.
-5. Snapshot/diff ví dụ sau mỗi change; review các khác biệt về ý nghĩa.
-6. Sinh ví dụ người dùng từ **fixture đã được xét duyệt**, không từ traffic production chứa PII.
+1. Parse example JSON.
+2. Validate requests and responses against their matching schemas.
+3. Verify status, media type, and headers match the operation.
+4. Run against a mock or staging producer to confirm examples remain executable.
+5. Snapshot/diff examples on every change; review semantic differences.
+6. Generate user-facing examples from **approved fixtures**, never from PII-laden production traffic.
 
-### 16.1. Ví dụ đúng schema có thể sai nghiệp vụ
+### 16.1. Schema-Valid Examples Can Still Be Semantically Wrong
 
-Một JSON sample hợp type vẫn có thể ghi `state: "SUCCEEDED"` trước khi job tạo file. Do đó phải có **scenario tests** kiểm tra đường chuyển trạng thái hoặc kiểm tra producer thật, không chỉ schema snapshot.
+A type-valid JSON sample might show `state: "SUCCEEDED"` before a job creates a file. Pair schema snapshots with **scenario tests** verifying state transitions or running against a real producer.
 
-### 16.2. Không dùng ID/token có thể gây side effect thật
+### 16.2. Never Use IDs or Tokens That Trigger Real Side Effects
 
-Collection ví dụ nên hướng tới **sandbox/test tenants** và tài nguyên giả; request POST minh họa không được vô tình tạo payment/send email trong production khi người học bấm “Try it out”.
+Example collections should target **sandbox/test tenants** and synthetic resources; an illustrative POST must never charge payments or email real users in production if someone clicks “Try it out”.
 
+## 17. SDKs, Mock Servers, and Portals Must All Flow From the Contract
 
-## 17. SDK, mock server và portal phải cùng xuất phát từ hợp đồng
+An API ecosystem often delivers:
 
-Một hệ sinh thái API có thể cung cấp:
+- A reference documentation portal.
+- Downloadable OpenAPI JSON/YAML.
+- Java, JavaScript, Python, or other language SDKs.
+- Postman collections or `curl` snippets.
+- Mock servers and sandboxes.
+- Webhook/event payload examples.
+- Error handling, migration, and changelog guides.
 
-- Trang tài liệu tham khảo (reference portal).
-- OpenAPI JSON/YAML để tải về.
-- SDK Java, JavaScript, Python hoặc ngôn ngữ khác.
-- Postman collection hoặc mẫu `curl`.
-- Mock server và sandbox.
-- Ví dụ webhook/event payload.
-- Hướng dẫn error handling, migration và changelog.
+If each artifact is edited independently, discrepancies emerge **among the docs themselves**, even before calling the server.
 
-Nếu mỗi artifact được sửa riêng, sai lệch có thể xuất hiện **giữa chính các tài liệu**, ngay cả trước khi gọi server.
-
-### 17.1. Thứ tự phát hành được khuyến nghị
+### 17.1. Recommended Release Pipeline Order
 
 ```text
 Reviewed Contract Revision
@@ -788,108 +787,108 @@ Reviewed Contract Revision
        └─> Changelog + migration guide
 ```
 
-Các công cụ có thể khác nhau, nhưng cần **revision identity** để biết SDK `v1.4.0` được sinh từ đặc tả nào và test với producer revision nào.
+Tooling varies, yet you need **revision identity** to know which spec generated SDK `v1.4.0` and which producer revision it was tested against.
 
-### 17.2. Generated code không tự bảo đảm đúng behavior
+### 17.2. Generated Code Does Not Guarantee Behavioral Compliance
 
-SDK sinh từ OpenAPI thường biết path, request type, response type hoặc status dự kiến. Nó có thể **không biết**:
+SDKs generated from OpenAPI typically know paths, request/response types, and expected statuses. They may **not know**:
 
-- Khoảng chờ `Retry-After` của API cụ thể.
-- Thời điểm một tác vụ `202` thực sự hoàn thành.
-- Idempotency key phải giữ ổn định sau timeout.
-- Độ trễ nhất quán của read model.
-- Quyền object-level của từng user.
-- Điểm không thể hủy hoặc tác động từng phần.
+- Specific `Retry-After` wait rules for your API.
+- When a `202` task actually finishes.
+- That idempotency keys must remain stable after timeouts.
+- Read-model eventual consistency lag.
+- Per-user object-level permissions.
+- Cancellation points of no return or partial side effects.
 
-Phần này cần documentation và logic client tương ứng, đôi khi phải có **SDK integration tests**. Không dựa vào việc codegen thành công để tuyên bố consumer chắc chắn đúng.
+These require documentation, corresponding client logic, and sometimes **SDK integration tests**. Never treat clean code generation as proof that a consumer works properly.
 
-### 17.3. Mock chỉ chứng minh hợp đồng giả lập
+### 17.3. Mocks Only Prove the Simulated Contract
 
-Mock server được cấu hình từ OpenAPI có thể trả đúng `202` trong khi production vẫn trả `201`. Test chỉ chạy với mock chứng minh client hiểu **hợp đồng mong đợi**, chưa chứng minh **producer thực hiện hợp đồng**.
+A mock server configured from OpenAPI may return `202` while production still returns `201`. Tests run solely against mocks prove the client understands the **expected contract**, not that the **producer obeys it**.
 
-Cần ít nhất một đường kiểm tra producer thật tại môi trường kiểm soát, và có kế hoạch xác minh ở ranh giới public sau deploy.
+Maintain at least one test path against a real producer in a controlled environment, plus post-deploy verification at the public boundary.
 
-## 18. Kiểm tra theo nhiều cấp: mỗi cấp bắt một loại drift
+## 18. Multi-Layered Verification: Each Layer Catches Different Drift
 
-Một chiến lược kiểm chứng thường có nhiều lớp:
+A thorough verification strategy spans multiple layers:
 
-| Cấp | Kiểm tra | Bắt được | Không tự bảo đảm |
+| Layer | Checks | Catches | Does Not Guarantee on Its Own |
 |---|---|---|---|
-| **Parse/lint spec** | Cú pháp, references, style và quy tắc tài liệu | OpenAPI lỗi, thiếu mô tả | Runtime có đúng không |
-| **Schema/example validation** | Body sample khớp schema | Required/type/mẫu sai | Workflow và phân quyền |
-| **Provider contract test** | Handler/server thật so với spec | Mismatch status/headers/schema | Mọi đường gateway/region |
-| **Consumer-driven test** | Các expectation consumer đang sử dụng | Thay đổi phá consumer cụ thể | Consumer chưa được ghi nhận |
-| **Integration test** | Gateway, DB, auth, cache, queue, upstream | Sai khác giữa các tầng | Mọi tải/traffic production |
-| **End-to-end journey** | Tác vụ hoàn chỉnh | Lỗi workflow/side effect | Các trường hợp chưa được mô phỏng |
-| **Post-deploy smoke test** | Public endpoint trên release mới | URL/config/route/headers sai | Toàn bộ nghiệp vụ |
-| **Runtime conformance signal** | Quan sát có giới hạn với traffic thật | Drift phát sinh do config/feature flags | Tính đúng 100% của mọi response |
+| **Parse/lint spec** | Syntax, references, style, doc rules | Broken OpenAPI, missing descriptions | Runtime correctness |
+| **Schema/example validation** | Sample bodies match schema | Wrong required/type/examples | Workflows and authorization |
+| **Provider contract test** | Real handler/server vs spec | Status/header/schema mismatches | All gateway/region paths |
+| **Consumer-driven test** | Expectations active consumers rely on | Changes breaking specific consumers | Unregistered consumers |
+| **Integration test** | Gateway, DB, auth, cache, queue, upstream | Cross-layer discrepancies | Full production load/traffic |
+| **End-to-end journey** | Full workflow | Workflow/side-effect bugs | Unmodeled edge cases |
+| **Post-deploy smoke test** | Public endpoints on new release | Wrong URL/config/routing/headers | Full business coverage |
+| **Runtime conformance signal** | Controlled observation on live traffic | Drift from config or feature flags | 100% validation of every response |
 
-**Độ tin cậy đến từ sự phối hợp các lớp, không từ một công cụ duy nhất.**
+**Confidence comes from combining these layers, not from a single tool.**
 
-### 18.1. Đừng làm CI chỉ “OpenAPI parse thành công”
+### 18.1. Do Not Let CI Stop at “OpenAPI Parses Cleanly”
 
-Một tài liệu hợp YAML, tất cả `$ref` đúng và không thiếu `operationId` vẫn có thể nói POST trả `201` trong khi server trả `202`. Phải có **conformance evidence** từ implementation.
+A valid YAML file with working `$ref` links and complete `operationId` values can still claim POST returns `201` while the server returns `202`. Require **conformance evidence** from the implementation.
 
-### 18.2. Test theo rủi ro và thay đổi
+### 18.2. Test According to Risk and Change Impact
 
-Các endpoint thanh toán, cấp quyền, tải dữ liệu nhạy cảm và update trạng thái quan trọng cần kiểm tra kỹ hơn một GET catalog công khai. Có thể phân tầng tests để CI đủ nhanh, nhưng **không được bỏ rủi ro chỉ vì tests khó viết**.
+Endpoints handling payments, permissions, sensitive downloads, and critical state updates demand stricter verification than public catalog GETs. You can tier tests to keep CI fast, yet **never skip critical risks simply because tests are hard to write**.
 
-## 19. Một pipeline CI ngăn contract drift từ pull request
+## 19. A CI Pipeline That Stops Contract Drift at Pull Requests
 
-Một pipeline có thể thiết kế theo luồng:
+A pipeline can follow this flow:
 
 ```mermaid
 flowchart TD
-    A[PR đổi code hoặc contract] --> B[Parse + lint OpenAPI]
+    A[PR changes code or contract] --> B[Parse + lint OpenAPI]
     B --> C[Validate JSON Schema + examples]
-    C --> D[So sánh với contract release cũ]
-    D --> E{Breaking change không được duyệt?}
-    E -- Có --> X[Block PR hoặc yêu cầu version/migration]
-    E -- Không --> F[Build/test provider]
+    C --> D[Diff against previously released contract]
+    D --> E{Unapproved breaking change?}
+    E -- Yes --> X[Block PR or require version/migration]
+    E -- No --> F[Build/test provider]
     F --> G[Provider conformance tests]
     G --> H[Consumer contracts + SDK tests]
     H --> I[Integration/negative/security tests]
-    I --> J{Tất cả gate quan trọng PASS?}
-    J -- Không --> Y[Không tạo release artifact]
-    J -- Có --> K[Đóng gói spec + docs + SDK theo revision]
-    K --> L[Deploy staging và smoke test]
-    L --> M[Phát hành từng đợt + giám sát production]
+    I --> J{All critical gates PASS?}
+    J -- No --> Y[Do not produce release artifacts]
+    J -- Yes --> K[Bundle spec + docs + SDK by revision]
+    K --> L[Deploy staging and run smoke tests]
+    L --> M[Phased rollout + production monitoring]
 ```
 
-Đây là **thiết kế pipeline minh họa**, không phải cam kết một hệ thống CI sẽ tự tạo các gate này. Mỗi nhóm phải chọn công cụ và đánh giá chi phí.
+This is an **illustrative pipeline design**, not a guarantee any CI platform enables these gates automatically. Each team must select tools and weigh costs.
 
-### 19.1. Những điều nên fail build
+### 19.1. Failures That Should Break the Build
 
-- OpenAPI không parse được, `$ref` không resolve hoặc cấu trúc sai.
-- Operation bị xóa/đổi method không theo version policy.
-- Response mẫu không khớp schema đã công bố.
-- Provider trả status/content type/body khác hợp đồng trong test.
-- Field required bị bỏ hoặc kiểu dữ liệu bị thay không có migration.
-- Consumer-driven contract tests của consumer được cam kết hỗ trợ thất bại.
-- Endpoint nhạy cảm mất yêu cầu auth/security test thất bại.
-- Changelog/migration bị thiếu khi quy tắc phát hành yêu cầu.
+- OpenAPI fails to parse, has unresolved `$ref`s, or is structurally invalid.
+- Operations removed or methods changed outside versioning policy.
+- Sample responses fail declared schema validation.
+- Provider returns status, content type, or body diverging from contract in tests.
+- Required fields removed or data types changed without migration.
+- Supported consumer-driven contract tests fail.
+- Sensitive endpoints drop auth requirements or fail security tests.
+- Missing changelog/migration notes when release policy requires them.
 
-### 19.2. Những điều cần review thủ công
+### 19.2. Changes Requiring Manual Review
 
-Không phải mọi diff đều cho phép máy phán “breaking” chính xác. Ví dụ thay `status` từ “đã ghi nhận yêu cầu” sang “đã hoàn thành thanh toán” không đổi schema JSON. Cần người chịu trách nhiệm nghiệp vụ xác nhận ý nghĩa, cập nhật tài liệu, test kịch bản và công bố thay đổi.
+Not every diff allows machines to judge “breaking” accurately. Changing `status` meaning from “request recorded” to “payment settled” leaves JSON schemas untouched. Domain owners must confirm semantic alignment, update docs, test scenarios, and communicate the change.
 
-## 20. Lint và validate OpenAPI: hữu ích nhưng có giới hạn
+## 20. Linting and Validating OpenAPI: Useful Yet Limited
 
-Linting có thể tìm các lỗi kiểu:
+Linting catches issues such as:
 
-- Path parameter `{orderId}` thiếu parameter `in: path`.
-- `$ref` sai hoặc schema không thể resolve.
-- Thiếu `operationId`/summary/description theo style guide nội bộ.
-- Response `204` lại khai báo payload không phù hợp.
-- Các endpoint dùng naming/error conventions không thống nhất.
-- Endpoint cần security nhưng thiếu khai báo.
-- Ví dụ dùng sai format, type hoặc enum.
-- Mô tả `Retry-After` thiếu hoặc không thống nhất với policy.
-- Có schema/operation bị bỏ dùng mà chưa có migration plan.
+- Path parameter `{orderId}` missing a parameter with `in: path`.
+- Broken `$ref` or unresolvable schema.
+- Missing `operationId`, summary, or description per internal style guide.
+- A `204` response improperly declaring a payload.
+- Endpoints using inconsistent naming or error conventions.
+- Endpoints needing security without declaring it.
+- Examples using wrong formats, types, or enum values.
+- Missing or policy-inconsistent `Retry-After` descriptions.
+- Deprecated schemas/operations lacking a migration plan.
 
-### 20.1. Lint có thể kiểm quy tắc nội bộ
+### 20.1. Linters Can Enforce Internal Governance Rules
 
-Ví dụ một rule-set quản trị:
+Example internal rule-set:
 
 ```text
 Every public operation:
@@ -902,31 +901,31 @@ Every public operation:
   - declares 429 and related throttle behavior when rate-limited
 ```
 
-Đây là policy nội bộ minh họa; không phải mỗi mục trên đều bắt buộc theo OpenAPI hoặc HTTP. Điều cần phân biệt là **syntax error**, **style policy violation** và **runtime contract mismatch**.
+This is an illustrative internal policy; not every item is mandated by OpenAPI or HTTP. Distinguish **syntax errors**, **style policy violations**, and **runtime contract mismatches**.
 
-### 20.2. JSON Schema format và validator versions
+### 20.2. JSON Schema Formats and Validator Versions
 
-OpenAPI 3.1 dùng hệ schema phù hợp JSON Schema 2020-12. Tuy nhiên, không phải mọi thư viện đều tự thực thi `format: date-time` như một assertion bắt buộc trong mọi cấu hình. Nếu ứng dụng cần bảo đảm timestamp hợp lệ, phải kiểm tra cụ thể **validator mode và runtime validation**, không chỉ thấy keyword trong schema.
+OpenAPI 3.1 aligns with JSON Schema 2020-12. However, not all libraries enforce `format: date-time` as a strict assertion across all configurations. When valid timestamps matter, check the **validator mode and runtime validation explicitly**, rather than relying on the keyword appearing in the schema.
 
-### 20.3. Không tự coi “không có response schema” là “mọi body đều đúng”
+### 20.3. Never Treat “No Response Schema” as “Any Body Is Fine”
 
-Một response thiếu content schema có thể tránh bị test bắt lỗi, nhưng đó là **lỗ hổng phủ kiểm chứng**. Nếu endpoint trả JSON được consumer dùng, nên mô tả ít nhất những trường và trạng thái mà client phụ thuộc, cùng quy tắc mở rộng.
+Omitting a content schema on a response avoids validation errors, yet creates a **verification blind spot**. If an endpoint returns JSON used by consumers, document at least the fields and states clients depend on along with extension rules.
 
-## 21. Provider contract test: so OpenAPI với server thực thi
+## 21. Provider Contract Tests: Comparing OpenAPI Against the Live Server
 
-Một provider test gửi request vào **implementation đang chạy**, nhận raw HTTP response và đối chiếu:
+A provider test sends requests to a **running implementation**, captures raw HTTP responses, and compares:
 
 - Method/path.
 - Authentication + authorization.
 - Status code.
-- Response `Content-Type` và headers cần thiết.
-- Body schema, required/optional/null.
-- Error shape, failure status.
-- Hành vi do test setup quy định, ví dụ side effect hoặc state transition.
+- Response `Content-Type` and required headers.
+- Body schema, required/optional/null handling.
+- Error shapes and failure statuses.
+- Behaviors dictated by test setup, such as side effects or state transitions.
 
-### 21.1. Ví dụ test behavior `202`
+### 21.1. Example Test for `202` Behavior
 
-Đoạn TypeScript/Node.js sau là **mẫu minh họa** dựa trên server test cô lập; nó chỉ xác minh một phần contract, không thay validation schema/ủy quyền đầy đủ:
+The following TypeScript/Node.js snippet is an **illustrative example** targeting an isolated test server; it checks only part of the contract and does not replace full schema/authorization validation:
 
 ```typescript
 import assert from "node:assert/strict";
@@ -974,27 +973,27 @@ test("POST report exports accepts an asynchronous operation", async () => {
 });
 ```
 
-**Giới hạn của test mẫu:**
+**Limitations of this sample test:**
 
-- `API_TEST_BASE_URL` phải trỏ môi trường an toàn, dữ liệu giả; không chạy test POST tác động nghiệp vụ lên production ngoài quyền.
-- Một idempotency key cố định có thể va chạm khi chạy lặp; test fixture cần cô lập/reset hoặc dùng intent ID riêng phù hợp.
-- Test đang kiểm một đường `QUEUED` dự kiến của fixture; production có thể đưa operation lên `RUNNING` rất nhanh, nên contract thực tế có thể chỉ yêu cầu state thuộc tập hợp non-terminal. Test phải gắn vào **fixture và timing thực sự bảo đảm**.
-- Test chưa kiểm `Location` trỏ đúng operation, quyền, lỗi, schema đầy đủ hay callback.
-- HTTP method/status/headers của **gateway public** có thể khác test gọi nội bộ; cần bổ sung một lớp integration/smoke.
+- `API_TEST_BASE_URL` must point to a safe environment with synthetic data; never run state-mutating POST tests against unauthorized production accounts.
+- A fixed idempotency key collides across repeated runs; test fixtures need isolation/reset or unique intent IDs.
+- The test checks the fixture's expected `QUEUED` state; production might transition quickly to `RUNNING`, so the real contract might allow any non-terminal state. Bind tests to **guarantees actually upheld by the fixture and timing**.
+- It does not verify `Location` resolution, permissions, errors, full schemas, or callbacks.
+- **Public gateway** methods/statuses/headers can differ from internal tests; add an integration/smoke layer.
 
-### 21.2. Khẳng định HTTP body có nghĩa hơn việc đọc object internal
+### 21.2. Asserting on the HTTP Body Matters More Than Internal Objects
 
-Nếu handler trả một object JavaScript hợp lệ nhưng framework/proxy biến thành `204` không body hoặc đổi `Content-Type`, unit test handler có thể PASS trong khi client nhận response sai. Contract tests nên kiểm **HTTP wire representation** tại điểm cần cam kết.
+If a handler returns a valid JavaScript object, yet the framework or proxy turns it into an empty `204` or rewrites `Content-Type`, unit tests pass while clients receive a broken response. Contract tests should inspect the **HTTP wire representation** at the promised boundary.
 
-### 21.3. Kiểm tra side effect
+### 21.3. Verify Side Effects
 
-Với POST tạo operation, kiểm tra database/queue chỉ tạo **một operation** trong phạm vi idempotency. Nếu response mất sau commit, retry cùng key không được tạo operation thứ hai. Test schema riêng không phát hiện được điều đó.
+For POST operations that create jobs, verify in the database/queue that only **one operation** is created per idempotency scope. If a response is lost after commit, retrying with the same key must not spawn a second operation. Schema-only tests never catch this.
 
-## 22. Consumer-driven contract tests: bảo vệ kỳ vọng đang được sử dụng
+## 22. Consumer-Driven Contract Tests: Protecting Active Expectations
 
-Provider có thể cho rằng thêm một trường response là thay đổi không phá vỡ; nhưng SDK cũ dùng strict decoder có thể reject field mới. Một **consumer-driven contract** ghi lại những kỳ vọng mà consumer được hỗ trợ đang dựa vào.
+A provider may assume adding a response field is non-breaking, yet an older SDK using a strict decoder might reject new fields. A **consumer-driven contract** captures the expectations active supported consumers rely on.
 
-Ví dụ:
+Example:
 
 ```text
 Consumer Warehouse UI:
@@ -1011,27 +1010,27 @@ Consumer Report Batch:
   - does not assume file ready at HTTP 202
 ```
 
-Provider verifies các expectation này với implementation thực, không chỉ với mock.
+The provider verifies these expectations against its real implementation, not just mocks.
 
-### 22.1. Điều gì làm consumer contract hữu ích?
+### 22.1. What Makes Consumer Contracts Valuable?
 
-- Nó bắt đúng **field/hành vi consumer thật sự dùng**.
-- Khi provider thay behavior, test phản ánh ảnh hưởng tới người tích hợp cụ thể.
-- Có thể chạy trước khi release để phát hiện incompatibility.
-- Giúp team chủ động liên hệ consumer khi muốn thay đổi contract.
+- They capture **the exact fields and behaviors consumers use**.
+- When provider behavior shifts, tests highlight impact on specific integrators.
+- They run pre-release to catch incompatibilities early.
+- They help teams coordinate proactively with consumers before altering contracts.
 
-### 22.2. Giới hạn
+### 22.2. Limitations
 
-- Một consumer contract không bao phủ những consumer không được ghi nhận.
-- Consumer có thể chưa cập nhật test sau khi business flow đổi.
-- Contract chỉ kiểm những gì đã mô tả, không tự phát hiện lỗ hổng phân quyền, consistency, cache hay retry.
-- Mỗi nhóm consumer có thể trông đợi các trường khác nhau; không nên ép tất cả vào một mock cố định không theo task.
+- Consumer contracts do not cover unrecorded consumers.
+- Consumers may lag in updating tests after business flows evolve.
+- Contracts only verify declared interactions; they do not automatically catch authorization flaws, consistency bugs, caching issues, or retry bugs.
+- Different consumers may expect different fields; avoid forcing all clients onto a single task-agnostic mock.
 
-Cần kết hợp **producer conformance, consumer contracts, security/negative tests và theo dõi phiên bản**.
+Combine **producer conformance, consumer contracts, security/negative tests, and version tracking**.
 
-## 23. Integration tests: kiểm tra cả gateway, cache, queue và upstream
+## 23. Integration Tests: Checking Gateway, Cache, Queue, and Upstream Together
 
-Một request thực đi qua nhiều lớp:
+A real request traverses multiple layers:
 
 ```mermaid
 sequenceDiagram
@@ -1041,43 +1040,43 @@ sequenceDiagram
     participant D as Database
     participant Q as Job Queue
     C->>G: POST /report-exports + token/key
-    G->>A: Forward và áp policy
+    G->>A: Forward and apply policy
     A->>D: Persist operation intent
-    A->>Q: Schedule job theo outbox/policy
+    A->>Q: Schedule job via outbox/policy
     A-->>G: 202 + Location
-    G-->>C: 202 + Location hoặc response đã biến đổi
+    G-->>C: 202 + Location or transformed response
 ```
 
-Dù API handler luôn trả `202`, gateway có thể:
+Even when the API handler always returns `202`, the gateway can:
 
-- Xóa/viết lại `Location`.
-- Trả `429` theo quota chưa được tài liệu hóa.
-- Từ chối header `Idempotency-Key` hoặc giới hạn kích thước khác.
-- Thêm redirect hoặc redirect sai origin.
-- Thay `Content-Type` và body lỗi.
-- Cache một response không được phép.
-- Timeout sau khi backend đã commit.
+- Strip or rewrite `Location`.
+- Return `429` under an undocumented quota.
+- Reject `Idempotency-Key` headers or apply different size caps.
+- Inject redirects or redirect to the wrong origin.
+- Alter `Content-Type` and error bodies.
+- Cache responses that must remain uncached.
+- Time out after the backend already committed.
 
-### Những tests tích hợp quan trọng
+### Key Integration Tests
 
-1. **Public base URL** trỏ đúng deployment/version.
-2. Credential/role/tenant được áp đồng nhất qua gateway và service.
-3. `Location` và status URI dùng được từ bên ngoài.
-4. `Retry-After` và quota semantics nhìn thấy từ client.
-5. Error bodies consistent, không lộ internal PII.
-6. Caching headers và ETag/304 đúng ở edge.
-7. Timeout không gây retry POST trùng tự động tại nhiều tầng.
-8. Operation status đọc được sau restart/worker recovery.
-9. Feature flag/region không tạo response khác contract mà không được khai báo.
-10. Sandbox có thể tái tạo các tình huống đã công bố.
+1. **Public base URL** routes to the right deployment/version.
+2. Credentials, roles, and tenants are enforced uniformly across gateway and service.
+3. `Location` and status URIs work from external callers.
+4. `Retry-After` and quota semantics are observable by clients.
+5. Error bodies remain consistent without exposing internal PII.
+6. Caching headers and `ETag`/`304` behave properly at the edge.
+7. Timeouts do not trigger automatic duplicate POST retries across layers.
+8. Operation status survives restarts and worker recovery.
+9. Feature flags or regions do not yield undocumented contract variations.
+10. Sandboxes reproduce published scenarios reliably.
 
-**Test origin pass không đủ chứng minh public contract pass.**
+**Passing at the origin does not prove the public contract passes.**
 
-## 24. Kiểm thử ngữ nghĩa và trạng thái: ngoài JSON Schema
+## 24. Semantic and State Testing: Beyond JSON Schema
 
-Một response JSON có thể luôn khớp schema trong khi hệ thống xử lý sai.
+A JSON response can match its schema every time while the system mishandles business logic.
 
-### 24.1. Kịch bản trạng thái xuất báo cáo
+### 24.1. Report Export State Scenarios
 
 ```mermaid
 stateDiagram-v2
@@ -1088,98 +1087,98 @@ stateDiagram-v2
     QUEUED --> CANCEL_REQUESTED
     RUNNING --> CANCEL_REQUESTED
     CANCEL_REQUESTED --> CANCELLED
-    CANCEL_REQUESTED --> SUCCEEDED: Đã vượt điểm không thể dừng
+    CANCEL_REQUESTED --> SUCCEEDED: Past point of no return
     SUCCEEDED --> [*]
     FAILED --> [*]
     CANCELLED --> [*]
 ```
 
-Nếu tài liệu nói hủy chỉ là **best effort**, client không được tự coi `202` của yêu cầu cancel là `CANCELLED`. Tests phải kiểm race giữa cancel và commit, retry cancel, cleanup và trạng thái terminal.
+If documentation states cancellation is **best effort**, clients must never treat a cancel request's `202` as `CANCELLED`. Tests should cover races between cancellation and completion, cancellation retries, cleanup, and terminal states.
 
-### 24.2. Kịch bản thanh toán
+### 24.2. Payment Scenarios
 
-Các phép kiểm có thể gồm:
+Tests may verify:
 
-- POST có idempotency key tạo nhiều nhất một ý định thanh toán trong scope.
-- Response timeout sau provider charge không gây double charge khi client retry cùng key.
-- `SUCCEEDED` chỉ khi payment state có đủ bằng chứng theo contract.
-- Client mới không thể lợi dụng unknown field để đổi phí/role.
-- Trả lỗi xung đột/timeout nhưng không tự công bố “chưa trừ tiền” khi kết quả chưa rõ.
+- A POST with an idempotency key creates at most one payment intent within scope.
+- Response timeouts after provider charges do not cause double charges on same-key retries.
+- `SUCCEEDED` occurs only once sufficient contract evidence exists for the payment state.
+- New clients cannot exploit unknown fields to alter fees or roles.
+- Conflict or timeout errors never assert “not charged” when the outcome is unknown.
 
-### 24.3. Kịch bản phân trang
+### 24.3. Pagination Scenarios
 
-Hai trang kết quả phải tuân thủ filter, sort và cursor policy, kể cả khi có insert/delete, không phải chỉ trả một mảng JSON hợp lệ. Nếu API cam kết snapshot, tests cần tạo dữ liệu thay đổi và xác minh snapshot giữ đúng.
+Two consecutive pages must honor filters, sorting, and cursor policies even amid inserts and deletes—not merely return valid JSON arrays. When an API commits to snapshots, tests must mutate data and verify snapshot stability.
 
-### 24.4. Kịch bản bảo mật
+### 24.4. Security Scenarios
 
-Một user B không thể xem, cập nhật hoặc tải file của user A chỉ vì biết ID. Điều này phải đúng ở **cache hit, conditional GET, batch, include, Range và signed URL issuance**.
+User B must never view, update, or download User A's files merely by knowing an ID. This must hold across **cache hits, conditional GETs, batch endpoints, includes, Range requests, and signed URL issuance**.
 
-## 25. Negative tests, boundary tests và mô phỏng lỗi
+## 25. Negative Tests, Boundary Tests, and Fault Injection
 
-Happy path thường không lộ lỗi documentation drift. Hãy thử những trường hợp người tích hợp thực sự gặp:
+Happy paths rarely expose documentation drift. Exercise the failure modes integrators encounter in practice:
 
-| Trường hợp | Điều cần chứng minh |
+| Case | What Must Be Proven |
 |---|---|
-| Request thiếu required field | Status, error code, không side effect |
-| Unknown field sai chính tả | Chính sách reject/ignore đúng, không thành công giả |
-| Field null trong khi schema không cho phép | Validation đúng, không thay đổi dữ liệu |
-| Enum value không được hỗ trợ | Lỗi/fallback hợp đồng |
-| Số lớn, ngày không hợp lệ, Unicode | Type/format/range xử lý nhất quán |
-| Body quá lớn hoặc batch quá nhiều ID | Status/limit công bố, không cạn tài nguyên |
-| Tenant B truy cập ID tenant A | 403/404 theo policy, không rò metadata |
-| Idempotency key cùng payload | Return same intent/result theo retention |
-| Idempotency key khác payload | Lỗi mismatch, không chạy side effect thứ hai |
-| Mất response sau commit | Client có đường tra cứu/reconcile |
-| ETag sai trong PATCH/PUT | 412 nếu precondition thất bại theo contract |
-| File/result hết hạn | 404/410/renew signed URL theo policy |
-| `Retry-After` quá dài | Client không retry sớm vì deadline |
-| Gateway trả 429 trước handler | Error/header đúng theo public contract |
-| Webhook lặp/đến sai thứ tự | Dedup, authoritative status, không ghi đè state |
-| Worker crash giữa commit và event | Outbox/recovery, không mất notification hoặc tạo trùng |
-| Có cache stale và đổi quyền | Không phục vụ data ngoài quyền |
-| Schema version mới ở một region | Mọi caller được route tới version phù hợp |
+| Missing required field | Expected status, error code, zero side effects |
+| Misspelled unknown field | Documented reject/ignore policy, no silent false success |
+| Null in non-nullable field | Proper validation, no state mutation |
+| Unsupported enum value | Contract-defined error or fallback |
+| Huge integers, invalid dates, Unicode | Consistent type/format/range handling |
+| Oversized body or too many batch IDs | Published status/limit, no resource exhaustion |
+| Tenant B accesses Tenant A's ID | 403/404 per policy, no metadata leak |
+| Idempotency key with same payload | Returns original intent/result within retention |
+| Idempotency key with different payload | Mismatch error, no second side effect |
+| Lost response after commit | Client can look up and reconcile |
+| Wrong ETag in PATCH/PUT | 412 when precondition fails per contract |
+| Expired file/result | 404/410 or signed-URL renewal per policy |
+| Excessive `Retry-After` | Client aborts early rather than breaching deadline |
+| Gateway returns 429 before handler | Errors/headers match public contract |
+| Duplicate or out-of-order webhooks | Deduplication, authoritative state checks, no stale overwrites |
+| Worker crash between commit and event | Outbox/recovery without lost notifications or duplicates |
+| Stale cache plus permission change | Never serves revoked data |
+| New schema version in one region | Callers route consistently to compatible versions |
 
-### Không thử bừa ở production
+### Never Probe Destructive Paths Carelessly in Production
 
-Các kịch bản có thể gây mất dữ liệu, charge hoặc spike tải nên chạy ở sandbox/staging với synthetic resources và mock dependencies phù hợp. Production smoke checks phải **an toàn, idempotent hoặc read-only theo hợp đồng** và không vượt quota.
+Scenarios risking data loss, charges, or load spikes belong in sandbox/staging with synthetic resources and appropriate mocks. Production smoke checks must be **safe, idempotent, or read-only per contract** and stay within quotas.
 
-## 26. Contract diff: phát hiện breaking changes trước khi phát hành
+## 26. Contract Diffing: Catching Breaking Changes Before Release
 
-So OpenAPI giữa bản đã phát hành và bản đề xuất có thể chỉ ra:
+Comparing proposed OpenAPI specs against released versions highlights:
 
-- Xóa/đổi path hoặc HTTP method.
-- Bỏ một status/response header client đang phụ thuộc.
-- Chuyển optional thành required trên request.
-- Thắt chặt giới hạn field, array, enum hay body.
-- Đổi type/format, ví dụ integer → string.
-- Bỏ một property response cần thiết.
-- Đổi security requirements hoặc scopes.
-- Bỏ media type đã hỗ trợ.
-- Đổi cách xử lý unknown fields, default, pagination.
-- Thay error contract hoặc retry behavior.
+- Removed or renamed paths or HTTP methods.
+- Dropping a status code or response header clients rely on.
+- Turning optional request fields into required ones.
+- Tightening field, array, enum, or body constraints.
+- Changing types/formats, e.g., integer → string.
+- Removing needed response properties.
+- Changing security requirements or scopes.
+- Dropping supported media types.
+- Altering unknown-field, default, or pagination rules.
+- Changing error contracts or retry behavior.
 
-### 26.1. “Additive” không phải lúc nào tương thích
+### 26.1. “Additive” Changes Are Not Always Compatible
 
-| Thay đổi | Rủi ro |
+| Change | Risk |
 |---|---|
-| Thêm response field | Client strict decoder có thể lỗi; response lớn hơn |
-| Thêm enum value | Exhaustive switch/decision logic có thể lỗi |
-| Thêm optional request field | Client mới gửi tới server cũ có thể bị reject/silent drop |
-| Thêm status `202` vào endpoint trước đây luôn `201` | Thay đổi workflow quan trọng |
-| Thêm required response field | Client mới đọc server cũ có thể lỗi |
-| Thêm authorization scope bắt buộc | Client trước đây thành công nay bị từ chối |
-| Nâng default page size | Tăng bytes, latency và hiệu năng |
-| Đổi cache policy | Tác động staleness/privacy và request rate |
+| Adding a response field | Strict decoders may fail; responses grow larger |
+| Adding an enum value | Exhaustive switches/decision logic may break |
+| Adding an optional request field | New clients hitting older servers may fail or silently drop data |
+| Adding `202` to an endpoint previously always returning `201` | Fundamentally changes client workflows |
+| Adding a required response field | New clients reading older servers may fail |
+| Adding a mandatory authorization scope | Previously succeeding clients get rejected |
+| Raising default page size | Increases payload bytes, latency, and load |
+| Changing cache policy | Impacts staleness, privacy, and request rates |
 
-**Diff tool không tự biết ý nghĩa nghiệp vụ.** Cần người review định nghĩa khi nào thay đổi yêu cầu version mới, migration guide, opt-in hoặc deprecation.
+**Diff tools cannot judge business semantics.** Human reviewers must decide when changes demand a new version, migration guide, opt-in flag, or deprecation window.
 
-### 26.2. Một thay đổi tài liệu cũng có thể breaking
+### 26.2. Documentation-Only Changes Can Also Break Consumers
 
-Nếu producer đã hoạt động sai trong một thời gian và consumer đã dựa vào behavior thực tế, chỉ sửa OpenAPI cho khớp runtime có thể hợp thức hóa một **breaking discrepancy** đối với những consumer làm theo docs. Cần đánh giá phạm vi ảnh hưởng, không tự quyết “runtime là chân lý nên chỉ update docs”.
+If a producer misbehaved for months and consumers built against that live behavior, rewriting OpenAPI to match runtime legalizes a **breaking discrepancy** for consumers who followed the docs. Assess blast radius before assuming “runtime is truth, just patch the docs”.
 
-## 27. Kiểm tra runtime drift có kiểm soát và bảo vệ dữ liệu
+## 27. Controlled Runtime Drift Monitoring and Data Protection
 
-Trong production, telemetry có thể giúp phát hiện response không được công bố hoặc header bị biến đổi:
+In production, lightweight telemetry helps surface undeclared responses or altered headers:
 
 ```json
 {
@@ -1194,296 +1193,296 @@ Trong production, telemetry có thể giúp phát hiện response không đượ
 }
 ```
 
-Đây là log **tổng hợp/minh họa**, không cần chứa raw request/response body hoặc token.
+This is **aggregate/illustrative metadata**, needing neither raw request/response bodies nor tokens.
 
-### 27.1. Những tín hiệu thực tế
+### 27.1. Practical Signals
 
-- Các status code chưa xuất hiện trong approved contract.
-- Media type khác dự kiến.
-- Response mất `Location`/`ETag`/`Retry-After` khi contract yêu cầu.
-- Tỷ lệ schema mismatch ở sampled responses có kiểm soát.
-- Endpoint trả 404/410 trước retention đã công bố.
-- Rate-limit rejection tăng sau đổi gateway config.
-- p95/p99 tăng sau khi thêm fields vào response.
-- SDK deserialization failures do consumer reporting.
-- Các region trả schema/behavior khác nhau cùng một version.
-- Authorization tests phát hiện access khác nhau giữa cache hit và miss.
+- Status codes absent from the approved contract.
+- Unexpected media types.
+- Missing `Location`, `ETag`, or `Retry-After` headers when required by contract.
+- Schema mismatch rates on controlled sampled responses.
+- Endpoints returning 404/410 earlier than published retention.
+- Spikes in rate-limit rejections after gateway config changes.
+- Rising p95/p99 latency after adding response fields.
+- Consumer-reported SDK deserialization errors.
+- Different regions returning conflicting schemas or behaviors under the same version.
+- Authorization tests catching mismatches between cache hits and cache misses.
 
-### 27.2. Không dùng traffic sampling như license ghi PII
+### 27.2. Never Treat Traffic Sampling as a License to Log PII
 
-Tuyệt đối không cần gửi raw bearer token, cookie, card data, địa chỉ hoặc toàn bộ body cá nhân lên hệ thống quan sát chỉ để validate schema. Có thể:
+Never ship raw bearer tokens, cookies, card data, addresses, or full personal payloads into observability backends just to validate schemas. Instead:
 
-- Ghi metadata/status/schema validation result mà không lưu payload.
-- Validate trên đường đi có kiểm soát rồi chỉ xuất **mã lỗi dạng aggregate**.
-- Dùng synthetic canary requests với test credentials.
-- Mask/redact fields/headers theo data classification.
-- Có retention, sampling, quyền đọc và audit cho telemetry.
-- Không ghi raw signed URLs vào logs.
+- Log metadata, statuses, and validation pass/fail counts without storing payloads.
+- Validate inline along controlled paths and emit only **aggregated error codes**.
+- Use synthetic canary requests with test credentials.
+- Mask/redact fields and headers according to data classification.
+- Enforce retention, sampling limits, read permissions, and telemetry audits.
+- Never log raw signed URLs.
 
-### 27.3. Một response chưa thấy trong production không đồng nghĩa không tồn tại
+### 27.3. Unseen Responses in Production Do Not Mean None Exist
 
-Rare errors, edge cases và vùng không có traffic có thể chưa được quan sát. Runtime checking là **một lớp phát hiện**, không thể thay tests hợp đồng các kịch bản khó.
+Rare errors, edge cases, and low-traffic regions may not appear in production telemetry. Runtime monitoring is **one detection layer**, never a replacement for contract testing hard scenarios.
 
-## 28. Môi trường, region và feature flags: cùng tên API chưa chắc cùng behavior
+## 28. Environments, Regions, and Feature Flags: Same API Name Does Not Guarantee Same Behavior
 
-Một đội có:
+A team might have:
 
 ```text
-Sandbox       /v1/report-exports → 202, trả operationId
-Staging       /v1/report-exports → 202, trả operationId
-Production A  /v1/report-exports → 202, trả operationId
-Production B  /v1/report-exports → 201, trả downloadUrl
+Sandbox       /v1/report-exports → 202, returns operationId
+Staging       /v1/report-exports → 202, returns operationId
+Production A  /v1/report-exports → 202, returns operationId
+Production B  /v1/report-exports → 201, returns downloadUrl
 ```
 
-Nếu production B chưa được nâng cấp, spec mới không mô tả chính xác mọi vùng phục vụ người dùng. Một client load-balanced giữa A và B có thể lỗi không ổn định.
+If Production B has not been upgraded, the new spec does not accurately describe all user-facing regions. Clients load-balanced across A and B will fail intermittently.
 
-### Hợp đồng nhiều môi trường cần nêu
+### What Multi-Environment Contracts Must Specify
 
-- Version nào được triển khai ở từng environment/region.
-- Feature nào là **opt-in**, feature nào mặc định.
-- Sandbox có behavior tương ứng hay có giới hạn giả lập.
-- Những chỗ khác nhau (quota, auth, data, billing, webhook delivery) đã được tài liệu hóa.
-- Đường chuyển đổi/migration và thời hạn hỗ trợ bản cũ.
-- Mốc release/spec revision đã được kiểm chứng.
-- Nếu rollback, client mới có còn gửi field mà backend cũ không hiểu không?
+- Which version is deployed in each environment and region.
+- Which features are **opt-in** vs default.
+- Whether sandboxes match real behavior or apply simulated limits.
+- Documented differences (quotas, auth, data, billing, webhook delivery).
+- Migration paths and support windows for older versions.
+- Verified release/spec revisions.
+- On rollback, whether newer clients still send fields older backends reject.
 
-### 28.1. Sandbox không nên tạo tự tin giả
+### 28.1. Sandboxes Should Not Breed False Confidence
 
-Một sandbox luôn trả một JSON tĩnh `200` không giúp đối tác hiểu `429`, `503`, idempotency mismatch, async poll hoặc webhook retry. Có thể cung cấp **test triggers/fixtures** để consumer mô phỏng các nhánh quan trọng, với giới hạn an toàn và docs rõ.
+A sandbox returning static `200` JSON fails to teach partners about `429`, `503`, idempotency mismatches, async polling, or webhook retries. Provide safe **test triggers/fixtures** with clear documentation so consumers can simulate important error branches.
 
-### 28.2. Nếu behavior khác hợp đồng do cấu hình lỗi
+### 28.2. When Misconfiguration Causes Drift
 
-Không nên tự động đổi tài liệu public để mô tả sự cố tạm. Hãy xác định expected contract, mở incident và sửa config/rollout. Nếu hành vi mới được phê duyệt là contract mới, cần version/change-control phù hợp.
+Do not hastily rewrite public docs to match a broken rollout. Identify the intended contract, open an incident, and fix the config or deployment. If the new behavior is approved as the new contract, follow formal versioning and change control.
 
-## 29. Ownership và quy trình cập nhật tài liệu
+## 29. Ownership and Documentation Maintenance Workflows
 
-Một spec có thể bị “mồ côi” khi không team nào chịu trách nhiệm. Cần ít nhất:
+A spec becomes “orphaned” when no team owns it. Assign at least:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 |---|---|
-| **API product/domain owner** | Phê duyệt semantics nghiệp vụ, lifecycle và deprecation |
+| **API product/domain owner** | Approves business semantics, lifecycle, and deprecation |
 | **API implementation owner** | Code, schema enforcement, provider tests |
-| **Security/privacy reviewer** | Xác thực, phân quyền, dữ liệu nhạy cảm, docs examples |
-| **Platform/gateway owner** | Routing, quota, cache, headers và edge behavior |
+| **Security/privacy reviewer** | Auth, permissions, sensitive data, doc examples |
+| **Platform/gateway owner** | Routing, quotas, caching, headers, and edge behavior |
 | **SDK/client owner** | Consumer compatibility, generated SDK tests |
-| **Documentation owner** | Reference, guides, examples, portal, changelog |
-| **Release/SRE owner** | Deployment revision, smoke checks, drift alerts và incident |
+| **Documentation owner** | Reference docs, guides, examples, portal, changelog |
+| **Release/SRE owner** | Deployment revisions, smoke checks, drift alerts, and incidents |
 
-Một người có thể kiêm nhiều vai trò trong nhóm nhỏ. Điều quan trọng là **mỗi điểm khác biệt có đường xử lý và người quyết định**, thay vì chỉ định chung “dev team”.
+One person may cover multiple hats in a small team. What matters is that **every discrepancy has an escalation path and decision maker**, rather than assigning responsibility vaguely to “the dev team”.
 
-### 29.1. Khi PR làm thay đổi contract
+### 29.1. When a PR Changes the Contract
 
-Một checklist review có thể hỏi:
+A review checklist might ask:
 
-1. Thay đổi được mô tả trong OpenAPI chưa?
-2. Bản docs/example tương ứng đã được update chưa?
-3. Runtime validator/schema parser có hỗ trợ không?
-4. Consumer cũ còn hoạt động không?
-5. Có cần migration/deprecation/version?
-6. Security/authz/caching/quota có thay đổi không?
-7. Gateway/CDN có cần config mới không?
-8. Tests positive/negative và provider/consumer có được thêm không?
-9. Monitoring/rollback được chuẩn bị chưa?
-10. Release artifact link tới revision được duyệt chưa?
+1. Is the change described in OpenAPI?
+2. Are corresponding docs and examples updated?
+3. Do runtime validators/schema parsers support it?
+4. Do existing consumers continue working?
+5. Is a migration, deprecation, or version bump required?
+6. Did security, authz, caching, or quotas change?
+7. Does the gateway/CDN require config updates?
+8. Were positive/negative and provider/consumer tests added?
+9. Are monitoring and rollback plans ready?
+10. Do release artifacts link to the approved revision?
 
-### 29.2. Không “cập nhật tài liệu sau deploy” như quy trình mặc định
+### 29.2. Reject “Update Docs After Deploy” as Default Practice
 
-Nếu một thay đổi đã biết sẽ phá client, docs phải được chuẩn bị trước/cùng thời điểm rollout để consumer có thời gian nâng cấp. Với thay đổi không breaking, có thể phát hành docs tương ứng cùng version nhưng không được để ví dụ cũ gây hiểu nhầm trong nhiều tuần.
+If a change is known to break clients, prepare docs before or alongside rollout so consumers have time to upgrade. For non-breaking changes, publish docs with the matching release—never leave stale examples misleading users for weeks.
 
-## 30. Khi phát hiện drift trong production: phân loại và khắc phục
+## 30. When Drift Hits Production: Triage and Remediation
 
-Ví dụ: đối tác thông báo `POST /report-exports` trả 202 nhưng docs vẫn nói 201. Không chỉ sửa một dòng trong Swagger UI; cần tìm **nguyên nhân, phạm vi và tác động**.
+Suppose a partner reports `POST /report-exports` returns `202` while docs still say `201`. Do not simply edit one line in Swagger UI; investigate **root cause, blast radius, and impact**.
 
-### Quy trình xử lý
+### Response Workflow
 
 ```mermaid
 flowchart TD
-    A[Phát hiện mismatch] --> B[Xác minh bằng request và revision an toàn]
-    B --> C[Phân loại: lỗi code, config, spec hay thay đổi có chủ đích]
-    C --> D[Ước lượng consumer, region, security và side effects]
-    D --> E{Có rủi ro khẩn cấp?}
-    E -- Có --> F[Giảm tác động: rollback, feature gate, bypass cache hoặc tạm ngừng]
-    E -- Không --> G[Chọn sửa code hoặc contract qua review]
+    A[Mismatch detected] --> B[Verify safely with request and revision]
+    B --> C[Classify: code bug, config, spec, or intentional change]
+    C --> D[Assess consumers, regions, security, and side effects]
+    D --> E{Urgent risk?}
+    E -- Yes --> F[Mitigate: rollback, feature gate, bypass cache, or pause]
+    E -- No --> G[Choose code fix or contract update via review]
     F --> G
-    G --> H[Thêm regression/contract tests]
-    H --> I[Phát hành docs, SDK, migration nếu cần]
-    I --> J[Theo dõi và đóng incident]
+    G --> H[Add regression/contract tests]
+    H --> I[Publish docs, SDK, migration if needed]
+    I --> J[Monitor and close incident]
 ```
 
-### 30.1. Chọn sửa code hay sửa tài liệu?
+### 30.1. Choosing Code Fix vs Documentation Update
 
-| Tình huống | Hướng chính |
+| Situation | Primary Action |
 |---|---|
-| Code làm sai lời hứa đã chấp thuận | Sửa code/rollback để tuân thủ |
-| Tài liệu lỗi thời, behavior mới đã được phê duyệt và migrate | Sửa docs/examples/SDK, xác minh tương thích |
-| Producer và consumer hiểu khác ý nghĩa nghiệp vụ | Điều chỉnh contract qua review, có thể cần version |
-| Gateway trả response ngoài chính sách | Sửa gateway config và test public boundary |
-| Behavior mới phát sinh ngoài dự định gây lộ dữ liệu | Xử lý như sự cố bảo mật, không chỉ sửa docs |
-| Không xác định hệ thống nào đúng | Không tự suy luận; liên hệ owner, tái hiện và chọn expected semantics |
+| Code violates the approved promise | Fix code or roll back to restore compliance |
+| Docs are stale while new behavior is approved and migrated | Update docs, examples, and SDK; verify compatibility |
+| Producer and consumer interpret business meaning differently | Align contract via review, possibly versioning |
+| Gateway serves responses outside policy | Fix gateway config and test the public boundary |
+| Unintended new behavior leaks data | Treat as a security incident, never just a doc fix |
+| Unclear which system is right | Do not guess; engage owners, reproduce, and decide expected semantics |
 
-### 30.2. Thông báo ảnh hưởng cho consumer
+### 30.2. Communicating Impact to Consumers
 
-Khi thay đổi ảnh hưởng người tích hợp, cần nêu:
+When integrators are affected, communicate:
 
-- Endpoint và phiên bản.
-- Hành vi đã được tài liệu hóa và hành vi thực tế.
-- Thời điểm/phạm vi ảnh hưởng nếu đã xác định.
-- Cách tạm xử lý an toàn; đặc biệt với POST có side effect.
-- Bản sửa/migration và hướng kiểm chứng.
-- Quy tắc idempotency/đối soát nếu đã có operations bị lặp/không rõ kết quả.
+- Affected endpoint and version.
+- Documented behavior vs actual behavior.
+- Timeframe and scope of impact, if known.
+- Safe temporary workarounds, especially for side-effecting POSTs.
+- Remediation/migration steps and how to verify.
+- Idempotency/reconciliation steps if operations may have duplicated or ended ambiguously.
 
-Không hứa “hãy retry tất cả” khi có khả năng double charge hoặc create job trùng.
+Never tell partners to “just retry everything” when duplicate charges or duplicate jobs are possible.
 
-## 31. Tình huống thực hành: tích hợp xuất báo cáo nhiều môi trường
+## 31. Practical Case Study: Multi-Environment Report Export Integration
 
-Một công ty cung cấp `INTEGRATION_API_FUNDAMENTALS` như nền tảng học về cách thiết kế hợp đồng giao tiếp; hãy áp dụng kiến thức vào API xuất báo cáo thực tế dưới đây.
+Suppose an organization uses `INTEGRATION_API_FUNDAMENTALS` to teach communication contract design; apply those principles to the report-export API scenario below.
 
-### Bối cảnh
+### Context
 
-Một đối tác tích hợp Orders API:
+A partner integrates with the Orders API:
 
-- OpenAPI ghi `POST /v1/report-exports` trả `201 Created` với `downloadUrl`.
-- Server mới trả `202 Accepted` với `operationId`.
-- Gateway giới hạn 50 requests/phút nhưng docs ghi 200.
-- `GET /operations/{id}` ở staging có `ETag`, production không có.
-- Một region mới trả `state: "PROCESSING"` trong khi enum chỉ ghi `QUEUED|RUNNING|SUCCEEDED|FAILED`.
-- Khi job hết hạn, một region trả 410, region khác trả 404.
-- Tài liệu giới thiệu `Idempotency-Key` nhưng SDK mặc định tạo key mới ở mỗi retry.
-- Sandbox chỉ có mock `200`, không mô phỏng `429`/`503`.
-- Gateway đôi khi trả HTML khi 502, nhưng SDK luôn parse JSON.
-- Webhook `report-export.succeeded` có event ID; consumer chưa dedup.
-- Response examples trong portal chứa email và đường dẫn file thật từ log cũ.
-- Một developer đề xuất đổi toàn bộ spec cho khớp production hiện tại và bỏ qua tests.
+- OpenAPI says `POST /v1/report-exports` returns `201 Created` with `downloadUrl`.
+- The new server returns `202 Accepted` with `operationId`.
+- The gateway enforces 50 requests/minute while docs claim 200.
+- `GET /operations/{id}` includes `ETag` in staging, yet omits it in production.
+- A new region returns `state: "PROCESSING"`, whereas the enum only lists `QUEUED|RUNNING|SUCCEEDED|FAILED`.
+- When jobs expire, one region returns `410` while another returns `404`.
+- Docs describe `Idempotency-Key`, yet the default SDK generates a fresh key on every retry.
+- Sandbox only mocks `200` and never simulates `429`/`503`.
+- The gateway sometimes returns HTML on `502`, yet the SDK always parses JSON.
+- The `report-export.succeeded` webhook carries an event ID, yet the consumer does not deduplicate.
+- Portal response examples include real emails and file paths copied from old logs.
+- One developer suggests rewriting the entire spec to match current production and skipping tests.
 
-### Nhiệm vụ của bạn
+### Your Tasks
 
-1. Phân loại những mismatch thuộc **schema, HTTP, behavior, auth/privacy và operations**.
-2. Xác định expected contract cho POST export: 201 hay 202? Cần thông tin quyết định nào từ domain owner?
-3. Tác động của 201 → 202 tới các client cũ là gì? Vì sao không chỉ đổi số status?
-4. Đề xuất quy tắc error body khi gateway trả lỗi 502/503; trong điều kiện nào API có thể không kiểm soát được body?
-5. Lập kế hoạch đồng bộ OpenAPI, reference docs, SDK, mock/sandbox và runtime.
-6. Đề xuất provider contract tests cho POST và GET operation.
-7. Đề xuất consumer tests cho polling, unknown state, retry và idempotency.
-8. Thiết kế smoke test sau deploy qua gateway để phát hiện region config drift.
-9. Viết chính sách ví dụ không chứa PII/token hoặc signed URL thật.
-10. Đề xuất version/migration strategy cho client chỉ biết `201`.
-11. Nêu tối thiểu mười test bảo mật/hành vi lỗi.
-12. Lập bảng owner, gate CI, rollback và điều kiện công bố hoàn tất.
+1. Classify the mismatches into **schema, HTTP, behavior, auth/privacy, and operational** drift.
+2. Determine the expected contract for POST export: `201` or `202`? What decisions do you need from the domain owner?
+3. What is the impact of `201 → 202` on older clients? Why is changing the status number insufficient?
+4. Propose error-body rules when the gateway returns `502/503`; under what circumstances might the API not control the response body?
+5. Design a synchronization plan spanning OpenAPI, reference docs, SDKs, mocks/sandboxes, and runtime.
+6. Propose provider contract tests for POST and GET operation endpoints.
+7. Propose consumer tests covering polling, unknown states, retries, and idempotency.
+8. Design post-deploy smoke tests through the gateway to catch regional config drift.
+9. Write a policy keeping examples free of real PII, tokens, or signed URLs.
+10. Propose a versioning/migration strategy for clients expecting only `201`.
+11. List at least ten security and negative-behavior tests.
+12. Create a table of owners, CI gates, rollback plans, and release sign-off criteria.
 
-### Gợi ý giải quyết
+### Solution Hints
 
-- **(1)** 201/202 và Location là HTTP/semantics; state enum là schema; quota/ETag/expiry là operational drift; email thật là privacy incident risk; SDK retry là correctness/reliability.
-- **(2)** Nếu báo cáo tạo bất đồng bộ, 202 + operation status có ý nghĩa hơn; vẫn phải xác nhận contract đã phát hành, migration và consumer impact trước khi chọn.
-- **(3)** Client có thể tải file chưa tồn tại, parse sai body hoặc ghi nhận hoàn thành giả. Cần version/capability/adapter, không chỉ sửa YAML.
-- **(4)** API/gateway nên cố chuẩn hóa lỗi do mình kiểm soát; khi một intermediary/load balancer hỏng, body có thể không theo schema và client cần fallback an toàn theo HTTP status.
-- **(5)** Quản lý spec revision duy nhất, sinh docs/SDK/mock cùng nguồn, provider tests với implementation, e2e qua gateway, post-deploy sampling.
-- **(6)** Kiểm `202`, media type, Location, operationId, trạng thái, authorization và không tạo duplicate jobs.
-- **(7)** Dùng key ổn định, polling có backoff, unknown enum fallback an toàn, kiểm lost-response recovery.
-- **(8)** Chạy synthetic canary từng region, kiểm response headers/status và đối chiếu revision đã phát hành.
-- **(9)** Thay mọi credential và thông tin cá nhân bằng synthetic fixtures; audit artifact docs/SDK/test logs.
-- **(10)** Cần đánh giá breaking change và migration guide cho client 201; có thể duy trì version cũ hoặc opt-in contract mới.
-- **(11)** Test cross-tenant, invalid token, insufficient scope, 429, 503, timeout after commit, status expired, cache permission, unknown fields, webhook dedup và CDN config.
-- **(12)** Mỗi hạng mục có owner, gate, pass/fail criteria và incident escalation.
+- **(1)** `201/202` and `Location` are HTTP/semantic drift; the `state` enum is schema drift; quota/`ETag`/expiry differences are operational drift; real emails pose a privacy incident risk; SDK retry key generation is correctness/reliability drift.
+- **(2)** If reports are generated asynchronously, `202` + operation tracking makes more sense; confirm published commitments, migration paths, and consumer impact before deciding.
+- **(3)** Clients might try downloading a file that does not exist yet, fail JSON parsing, or record premature completion. Versioning, capabilities, or adapters are required—not just editing YAML.
+- **(4)** APIs/gateways should standardize errors they control; when an intermediary or load balancer fails, bodies may deviate from schemas, so clients need safe status-based fallbacks.
+- **(5)** Enforce a single spec revision, generate docs/SDK/mocks from the same source, test provider implementations, verify end-to-end through the gateway, and monitor post-deploy samples.
+- **(6)** Assert `202`, media type, `Location`, `operationId`, state, authorization, and zero duplicate jobs.
+- **(7)** Use stable keys, backoff polling, safe unknown-enum fallbacks, and lost-response recovery tests.
+- **(8)** Run synthetic canaries per region verifying response headers/statuses against the deployed revision.
+- **(9)** Replace all credentials and personal data with synthetic fixtures; audit docs, SDKs, and test logs.
+- **(10)** Treat as a potential breaking change with migration guides for `201` clients; keep the older version or offer an opt-in contract transition.
+- **(11)** Test cross-tenant access, invalid tokens, insufficient scope, `429`, `503`, timeout after commit, expired status, cache permissions, unknown fields, webhook deduplication, and CDN configs.
+- **(12)** Assign each area an owner, CI gate, pass/fail criteria, and incident escalation path.
 
-**Bài tập mở rộng:** Tạo một ma trận ba chiều **endpoint × behavior × môi trường** cho production A/B, staging và sandbox. Mỗi ô ghi expected status/body/header và kết quả test thực tế; dùng màu/nhãn để phát hiện drift. Tạo một “contract diff report” khi thêm enum value hoặc đổi `Idempotency-Key` policy, giải thích tại sao cần review nghiệp vụ ngay cả khi schema diff tool báo additive.
+**Extension exercise:** Build a three-dimensional **endpoint × behavior × environment** matrix across Production A/B, Staging, and Sandbox. Record expected status/body/headers alongside observed test outputs, highlighting drift visually. Produce a “contract diff report” for adding an enum value or altering `Idempotency-Key` retention, explaining why business review is essential even when schema diff tools mark a change additive.
 
-## 32. Ma trận kiểm thử tổng hợp cho tài liệu và runtime
+## 32. Comprehensive Test Matrix for Documentation and Runtime
 
-Một bộ test cần có **trọng tâm bao phủ**, không chỉ nhiều case trùng nhau.
+A strong test suite prioritizes **meaningful coverage**, not redundant cases.
 
-| # | Điều được công bố | Cách xác minh | Kỳ vọng |
+| # | Published Commitment | Verification Method | Expected Outcome |
 |---|---|---|---|
-| 1 | Path/method đúng | Gửi request qua public route | Không bị route nhầm hoặc 404 bất ngờ |
-| 2 | 202 async khi tạo export | Provider test với fixture | Status/body/Location khớp |
-| 3 | 201 chỉ dùng khi resource đã tạo đúng contract | Scenario khác nếu có | Không mô tả 201 cho job chưa hoàn thành |
-| 4 | Request required fields | Thiếu `format` | Lỗi có cấu trúc, không tạo operation |
-| 5 | Unknown fields | Thêm `unexpectedField` | Policy reject/ignore công bố |
-| 6 | Response schema | Validate body runtime | Kiểu/required/null đúng |
-| 7 | Unknown enum | Producer trả value mới có kiểm soát | Client fallback hoặc version đúng |
-| 8 | Authentication | Không gửi/bearer token sai | 401/challenge đúng |
-| 9 | Object-level auth | Tenant B đọc operation A | Không lộ dữ liệu |
-| 10 | Field-level auth | Yêu cầu field riêng | Không trả vượt quyền |
-| 11 | ETag/304 | Conditional GET | Auth trước 304, variant đúng |
-| 12 | Cache-Control | Qua CDN và browser | Không shared-cache PII |
-| 13 | Pagination | Filter/sort/cursor nhiều trang | Dữ liệu đúng scope và order |
-| 14 | Default/max `limit` | Không gửi và gửi quá max | Hành vi đúng tài liệu |
-| 15 | 429/Retry-After | Vượt quota có kiểm soát | Đúng status/header và phạm vi quota |
-| 16 | 503/gateway errors | Giả lập upstream unavailable | Client xử lý body bất định an toàn |
-| 17 | Idempotent POST retry | Lost response after commit | Chỉ một operation/intent |
-| 18 | Idempotency mismatch | Cùng key, payload khác | Lỗi, không tác động thứ hai |
-| 19 | Async operation states | Poll đến terminal | Transition đúng policy |
-| 20 | Cancel behavior | Race cancel/complete | Không xác nhận CANCELLED sai |
-| 21 | Expiry | Fake clock qua status/result TTL | 404/410/metadata đúng |
-| 22 | Webhook dedup | Gửi event lặp | Không chạy side effect trùng |
-| 23 | Webhook auth | Chữ ký sai | Không dispatch |
-| 24 | Docs examples | Validate fixture theo spec | Không sai schema, không chứa PII |
-| 25 | Generated SDK | Test consumer V1/V2 | Không parse lỗi hoặc workflow sai |
-| 26 | Mock vs provider | Cùng scenario test | Không có khác biệt chưa công bố |
-| 27 | Region rollout | Test ở từng region | Contract/version được phục vụ đúng |
-| 28 | Gateway header transformations | So origin vs edge | Các header bắt buộc không bị mất |
-| 29 | Schema diff | So approved spec vs proposal | Breaking changes được review |
-| 30 | Runtime drift signal | Synthetic/sampled metadata | Cảnh báo sai lệch mà không lưu PII |
-| 31 | Rollback | Chạy với dữ liệu đã tạo ở version mới | Không mất dữ liệu/side effect ngoài ý định |
-| 32 | Documentation publication | Build docs từ release revision | Không phục vụ spec cũ nhầm release mới |
+| 1 | Correct path/method | Send requests via public route | No misrouting or unexpected 404 |
+| 2 | `202` async on export creation | Provider test with fixtures | Status, body, and `Location` match |
+| 3 | `201` only when resource exists per contract | Alternate scenarios if supported | Never document `201` for unfinished jobs |
+| 4 | Required request fields | Omit `format` | Structured error, no operation created |
+| 5 | Unknown fields | Include `unexpectedField` | Matches documented reject/ignore policy |
+| 6 | Response schema | Validate runtime body | Types, requiredness, and nullability match |
+| 7 | Unknown enum | Producer emits controlled new value | Client falls back or handles version properly |
+| 8 | Authentication | Omit token / invalid bearer token | Proper `401`/challenge |
+| 9 | Object-level auth | Tenant B reads Tenant A's operation | Zero data leakage |
+| 10 | Field-level auth | Request restricted fields | Never returns unauthorized fields |
+| 11 | `ETag`/`304` | Conditional GET | Auth checked before `304`, variant honored |
+| 12 | `Cache-Control` | Through CDN and browser | No shared-cache storage of PII |
+| 13 | Pagination | Filters/sorts/cursors across pages | Correct scope and ordering |
+| 14 | Default/max `limit` | Omitted and over-max requests | Matches documented limits |
+| 15 | `429`/`Retry-After` | Controlled quota exhaustion | Right status, header, and quota scope |
+| 16 | `503`/gateway errors | Simulate upstream unavailability | Client handles non-JSON bodies safely |
+| 17 | Idempotent POST retry | Lost response after commit | Single logical operation/intent |
+| 18 | Idempotency mismatch | Same key, different payload | Error returned, no second side effect |
+| 19 | Async operation states | Poll until terminal | Transitions follow policy |
+| 20 | Cancellation behavior | Cancel/complete race | Never falsely reports `CANCELLED` |
+| 21 | Expiry | Fake clock past status/result TTL | `404`/`410`/metadata matches policy |
+| 22 | Webhook dedup | Deliver duplicate events | No duplicate side effects |
+| 23 | Webhook auth | Invalid signature | Rejected before dispatch |
+| 24 | Doc examples | Validate fixtures against spec | Schema-valid, zero PII |
+| 25 | Generated SDK | Test V1/V2 consumers | No parsing or workflow failures |
+| 26 | Mock vs provider | Same scenario suite | Zero undocumented differences |
+| 27 | Region rollout | Test each region | Correct contract/version served |
+| 28 | Gateway header changes | Compare origin vs edge | Required headers preserved |
+| 29 | Schema diff | Compare approved spec vs proposal | Breaking changes reviewed |
+| 30 | Runtime drift signal | Synthetic/sampled metadata | Alerts on drift without storing PII |
+| 31 | Rollback | Operate against new-version data | No data loss or unintended effects |
+| 32 | Documentation publishing | Build docs from release revision | Never serves stale specs for new releases |
 
-### 32.1. Những bài test không nên chỉ dựa vào HTTP code
+### 32.1. Failures That HTTP Status Codes Alone Will Miss
 
-`POST /report-exports` trả 202 nhưng thực tế tạo hai operations do retry → **contract failure** dù status hợp lệ.
+`POST /report-exports` returns `202` yet creates two operations on retry → **contract failure** despite a valid status.
 
-`GET /orders/{id}` trả 200 với đủ field, nhưng là dữ liệu của tenant khác → **security contract failure** dù JSON hợp schema.
+`GET /orders/{id}` returns `200` with all fields, yet belongs to another tenant → **security contract failure** despite matching JSON Schema.
 
-`GET /orders?limit=20` trả array 20 items nhưng lọc quyền sau phân trang → có thể **lọt dữ liệu hoặc thiếu trang**, dù response schema pass.
+`GET /orders?limit=20` returns a 20-item array yet filters authorization after pagination → can **leak existence or produce short pages** even though schema checks pass.
 
-`POST /cancel` trả 202 rồi báo `CANCELLED` trong khi payment đã charge → **semantic drift**.
+`POST /cancel` returns `202` and reports `CANCELLED` while payment was already captured → **semantic drift**.
 
-## 33. Checklist giữ tài liệu đúng qua vòng đời API
+## 33. Checklist for Keeping Documentation Accurate Throughout the API Lifecycle
 
-- [ ] Có một bản contract được phê duyệt cho mỗi release/version công bố.
-- [ ] Tài liệu, OpenAPI, examples, SDK và mock gắn cùng spec revision.
-- [ ] Có owner cho semantics nghiệp vụ, implementation, gateway, security, docs và release.
-- [ ] Mỗi endpoint có method/path, auth, parameters, body, status, headers và errors.
-- [ ] Request/response schema phân biệt required/optional/null/default/unknown.
-- [ ] JSON Schema/OpenAPI validators được cấu hình phù hợp phiên bản công bố.
-- [ ] Status 200/201/202/204/304/4xx/5xx được mô tả đúng ngữ nghĩa.
-- [ ] `Location`, `ETag`, `Cache-Control`, `Retry-After` và media type được test.
-- [ ] Error codes và Problem Details extensions có ví dụ không chứa dữ liệu thật.
-- [ ] Phân quyền tenant/object/field được kiểm riêng ngoài schema validation.
-- [ ] Pagination/filter/sort/cursor có semantics và tests dưới dữ liệu thay đổi.
-- [ ] Idempotency/retry/timeout/lost-response được công bố và có kịch bản test.
-- [ ] Async operation, webhook, cancellation và retention có state machine/contract rõ.
-- [ ] Cache/CDN/gateway behavior được kiểm ở public boundary.
-- [ ] Lint, `$ref` resolution, schema validation và examples checks chạy trong CI.
-- [ ] Provider tests so response implementation thật với approved spec.
-- [ ] Consumer-driven contracts bảo vệ những consumer đang được hỗ trợ.
-- [ ] Negative/boundary/security tests kiểm cả side effects.
-- [ ] Contract diff xác định breaking changes cần review và migration.
-- [ ] Release notes, deprecation và version policy được cập nhật cùng deployment.
-- [ ] Sandbox/mock mô phỏng các nhánh lỗi quan trọng, không chỉ happy path.
-- [ ] Staging/production/regions có mapping version và smoke checks phù hợp.
-- [ ] Telemetry phát hiện unexpected status/schema/header không log secret/PII.
-- [ ] Có quy trình triage và quyết định **sửa code hay sửa docs** khi phát hiện drift.
-- [ ] Không tự đồng nhất runtime hiện tại với hành vi đúng đã được phê duyệt.
-- [ ] Mỗi thay đổi có rollback strategy cho cả code, dữ liệu và consumer behavior.
-- [ ] Docs/portal không để user chạy nhầm request có side effect thật.
-- [ ] CI pass và readback thành công không bị hiểu là bảo đảm học thuật hay vận hành hoàn hảo; vẫn cần QA chuyên môn và xác minh thực tế.
+- [ ] Maintain one approved contract per published release/version.
+- [ ] Pin documentation, OpenAPI, examples, SDKs, and mocks to the same spec revision.
+- [ ] Assign owners for business semantics, implementation, gateway, security, docs, and releases.
+- [ ] Ensure every endpoint documents method/path, auth, parameters, bodies, statuses, headers, and errors.
+- [ ] Distinguish required, optional, nullable, default, and unknown fields in schemas.
+- [ ] Configure JSON Schema/OpenAPI validators matching the published spec version.
+- [ ] Document `200/201/202/204/304/4xx/5xx` with accurate semantics.
+- [ ] Test `Location`, `ETag`, `Cache-Control`, `Retry-After`, and media types.
+- [ ] Provide synthetic examples for error codes and Problem Details extensions with zero real data.
+- [ ] Test tenant, object, and field authorization independently of schema validation.
+- [ ] Define and test pagination, filtering, sorting, and cursor semantics under changing data.
+- [ ] Publish and test idempotency, retry, timeout, and lost-response recovery workflows.
+- [ ] Define clear state machines and contracts for async jobs, webhooks, cancellation, and retention.
+- [ ] Test caching, CDN, and gateway behavior at the public boundary.
+- [ ] Run linting, `$ref` resolution, schema validation, and example checks in CI.
+- [ ] Run provider contract tests comparing real server responses against the approved spec.
+- [ ] Protect supported consumers with consumer-driven contract tests.
+- [ ] Include negative, boundary, and security tests checking side effects.
+- [ ] Run contract diffs to catch breaking changes requiring review and migration.
+- [ ] Ship release notes, deprecations, and version policies alongside deployments.
+- [ ] Ensure sandboxes and mocks exercise key error branches, not just the happy path.
+- [ ] Map versions and run smoke checks across staging, production, and all regions.
+- [ ] Emit telemetry flagging unexpected statuses, schemas, or headers without logging secrets or PII.
+- [ ] Establish triage rules deciding whether to **fix code or update docs** when drift appears.
+- [ ] Never equate current runtime behavior with approved intended behavior automatically.
+- [ ] Maintain rollback strategies covering code, data, and consumer compatibility for every change.
+- [ ] Ensure docs/portals prevent users from accidentally firing requests with real side effects.
+- [ ] Never mistake green CI and clean readbacks for formal proof or flawless production behavior; dedicated QA and live verification remain essential.
 
-## 34. Ghi nhớ
+## 34. Key Takeaways
 
-**Tài liệu API là một phần của hợp đồng giao tiếp**, không phải bản mô tả phụ có thể chậm vài phiên bản. Nếu OpenAPI hứa `201 Created` mà runtime trả `202 Accepted`, hoặc nếu spec hứa `no-store` nhưng CDN trả data người dùng từ shared cache, đó là những sai lệch có thể làm hỏng tích hợp và an toàn dữ liệu.
+**API documentation is part of the communication contract**, not a side artifact allowed to lag several releases behind. If OpenAPI promises `201 Created` while runtime returns `202 Accepted`, or if the spec mandates `no-store` while the CDN serves user data from a shared cache, those discrepancies break integrations and endanger data security.
 
-**Đồng bộ hợp đồng cần ba nguồn bằng chứng bổ sung cho nhau:** (1) bản đặc tả và tài liệu đã được review, (2) tests chạy với **implementation thực** — bao gồm provider, consumer, integration và kịch bản nghiệp vụ — và (3) kiểm chứng sau triển khai tại ranh giới mà caller thực sự sử dụng. Kiểm tra cú pháp OpenAPI hoặc code generation thành công **không đủ** để khẳng định behavior đúng.
+**Synchronizing a contract requires three complementary sources of evidence:** (1) reviewed specifications and documentation, (2) tests against the **real implementation**—covering provider, consumer, integration, and business scenarios—and (3) post-deployment verification at the boundary callers actually hit. Clean OpenAPI syntax checks or successful code generation are **never enough** to confirm proper behavior.
 
-**Kiểm soát drift là một quy trình liên tục.** Đặt owner cho mỗi contract, liên kết spec revision với docs/examples/SDK, phát hiện breaking diff trong CI, xác nhận authz/HTTP semantics, kiểm gateway/region sau deploy, quan sát những mismatch cần thiết mà không ghi raw PII/token, và có đường sửa code/config hoặc cập nhật contract có phê duyệt. Với thay đổi có tác động nghiệp vụ, không sửa tài liệu để hợp thức hóa lỗi hiện hữu khi chưa đánh giá consumer và rủi ro.
+**Controlling drift is a continuous discipline.** Assign contract owners, tie docs, examples, and SDKs to a single spec revision, catch breaking diffs in CI, test authz and HTTP semantics, check gateways and regions after deploy, monitor discrepancies safely without logging raw PII or tokens, and enforce clear paths for fixing code/config or approving contract updates. For changes with business impact, never edit documentation merely to legitimize existing bugs without assessing consumer risk.
 
-**Trong module `INTEGRATION_API_FUNDAMENTALS`**, thực hành này kết nối mọi kiến thức về HTTP, dữ liệu, bảo mật, phiên bản, độ tin cậy và hiệu năng thành một mục tiêu chung: **consumer có thể tin rằng điều API công bố chính là điều nó thực hiện trong phạm vi hợp đồng đã được chọn**.
+**Within `INTEGRATION_API_FUNDAMENTALS`**, this discipline connects HTTP semantics, data modeling, security, versioning, reliability, and performance toward one shared goal: **consumers can trust that what an API publishes matches what it executes within the chosen contract**.
 
-**Tài liệu tham khảo:**
+**References:**
 
-- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html) — biểu diễn API operations, request/response bodies, headers, schema, security và examples.
-- [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12) — object validation, required, null, keywords, format và schema composition.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) — HTTP methods, response semantics, status codes, conditional requests và representation metadata.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111) — Cache-Control, validators, shared/private cache và reuse.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457) — lỗi có cấu trúc và extension members.
-- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585) — `429 Too Many Requests` và những mã liên quan.
-- [RFC 6902 — JSON Patch](https://www.rfc-editor.org/rfc/rfc6902) và [RFC 7396 — JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396) — ngữ nghĩa cập nhật từng phần.
-- [OWASP API Security Top 10](https://owasp.org/API-Security/) — rủi ro phân quyền và sử dụng tài nguyên khi thực thi API.
+- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html) — defining API operations, request/response bodies, headers, schemas, security, and examples.
+- [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12) — object validation, requiredness, null handling, format keywords, and schema composition.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) — HTTP methods, response semantics, status codes, conditional requests, and representation metadata.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111) — Cache-Control, validators, shared/private caches, and reuse rules.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457) — structured errors and extension members.
+- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585) — `429 Too Many Requests` and related status codes.
+- [RFC 6902 — JSON Patch](https://www.rfc-editor.org/rfc/rfc6902) and [RFC 7396 — JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396) — partial-update semantics.
+- [OWASP API Security Top 10](https://owasp.org/API-Security/) — authorization and resource-consumption risks in API execution.

@@ -1,26 +1,26 @@
-# WebClient bất đồng bộ, hủy lời gọi và xử lý lỗi
+# Asynchronous WebClient, Call Cancellation, and Error Handling
 
-Một REST API cần đọc giá và tồn kho từ hai dịch vụ có độ trễ khác nhau. Khi nhiều request chờ mạng, cách gọi đồng bộ gây áp lực lên thread pool. **Spring WebClient** cung cấp HTTP reactive để tổ hợp I/O không chặn, đặt deadline, xử lý lỗi và hủy subscription.
+A REST API needs to read prices and inventory from two services with different latencies. When many requests wait on the network, synchronous calls put pressure on thread pools. **Spring WebClient** provides reactive HTTP to compose non-blocking I/O, enforce deadlines, handle errors, and cancel subscriptions.
 
-**Hủy Mono không bảo đảm server đích đã ngừng**, và **timeout không chứng minh operation thất bại**. Đặc biệt khi tạo đơn/hoàn tiền, cần idempotency và đối soát. Bài thuộc chương **Client Java** của **INTEGRATION_API_REST**, gắn HTTP, Java/Spring, bảo mật và kiểm thử.
+**Canceling a Mono does not guarantee the target server stopped**, and **a timeout does not prove the operation failed**. Especially when creating orders or refunds, idempotency and reconciliation are essential. This lesson belongs to the **Java Clients** chapter of **INTEGRATION_API_REST**, connecting HTTP, Java/Spring, security, and testing.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Dùng **WebClient**, **Mono**, **Flux** để gửi HTTP bất đồng bộ mà không gọi **block()** trong pipeline reactive.
-2. Phân biệt **subscription**, **cancellation**, **timeout**, **HTTP status lỗi** và **lỗi kết nối**; hiểu giới hạn hủy công việc ở bên kia mạng.
-3. Thiết kế error mapping cho **4xx/5xx**, response body Problem Details, **429 Retry-After**, lỗi decode và lỗi downstream.
-4. Thiết lập **connect timeout, response timeout, total deadline, connection pool, concurrency limit** theo SLO.
-5. Retry có chọn lọc, backoff/jitter và bảo vệ **POST/PUT** bằng idempotency, precondition hoặc đối soát trạng thái.
-6. Tránh rò token, SSRF, trộn dữ liệu tenant; giữ context bảo mật và trace qua pipeline.
-7. Kiểm thử request/response, timeout, cancel, retry và kết quả không chắc chắn bằng **StepVerifier**, HTTP mock server và fault injection.
+1. Use **WebClient**, **Mono**, and **Flux** to send asynchronous HTTP without calling **block()** inside reactive pipelines.
+2. Distinguish **subscription**, **cancellation**, **timeout**, **error HTTP statuses**, and **connection errors**; understand the limits of canceling work across the network.
+3. Design error mapping for **4xx/5xx**, Problem Details response bodies, **429 Retry-After**, decode errors, and downstream failures.
+4. Configure **connect timeout, response timeout, total deadline, connection pool, and concurrency limits** per SLOs.
+5. Retry selectively with backoff/jitter and protect **POST/PUT** via idempotency, preconditions, or status reconciliation.
+6. Prevent token leaks, SSRF, and cross-tenant data mixing; propagate security and trace context through pipelines.
+7. Test requests/responses, timeouts, cancellation, retries, and uncertain outcomes with **StepVerifier**, HTTP mock servers, and fault injection.
 
-**WebClient xử lý HTTP; nghiệp vụ quyết định retry, quyền và kết quả commit.**
+**WebClient handles HTTP; business logic decides retries, permissions, and commit outcomes.**
 
-## 2. Mô hình bất đồng bộ: từ Publisher đến HTTP
+## 2. Asynchronous model: from Publisher to HTTP
 
-**WebClient** tạo reactive publisher: **Mono<T>** có 0–1 phần tử, **Flux<T>** có nhiều phần tử. Với publisher “cold”, dựng pipeline **chưa gửi HTTP**; subscription mới kích hoạt.
+**WebClient** creates reactive publishers: **Mono<T>** emits 0–1 items, **Flux<T>** emits multiple items. For a "cold" publisher, assembling the pipeline **does not yet send HTTP**; subscription triggers execution.
 
 ~~~mermaid
 sequenceDiagram
@@ -28,41 +28,41 @@ sequenceDiagram
     participant C as Spring API
     participant W as WebClient
     participant P as Remote pricing API
-    C->>W: Tạo Mono<Price>
-    Note over W: Chưa gửi I/O khi chỉ dựng pipeline
-    C->>W: HTTP framework subscribe
+    C->>W: Build Mono<Price>
+    Note over W: No I/O sent when merely building pipeline
+    C->>W: HTTP framework subscribes
     W->>P: GET /v1/prices/{id}
     P-->>W: 200 + JSON
     W-->>C: onNext(Price), onComplete()
 ~~~
 
-Trong **WebFlux**, controller trả Mono/Flux để framework quản lý subscription và cancellation. **MVC** cũng dùng WebClient được qua **CompletableFuture/DeferredResult/Mono** hoặc ranh giới blocking có chủ đích. Không **block()** trên event loop.
+In **WebFlux**, controllers return Mono/Flux so the framework manages subscription and cancellation. **MVC** can also use WebClient via **CompletableFuture/DeferredResult/Mono** or an intentional blocking boundary. Never call **block()** on the event loop.
 
 ~~~java
-// WebFlux: framework subscribe vào Mono để sinh HTTP response.
+// WebFlux: framework subscribes to Mono to produce the HTTP response.
 @GetMapping("/v1/products/{id}/price")
 public Mono<PriceView> price(@PathVariable String id) {
     return pricingClient.findPrice(id);
 }
 ~~~
 
-Publisher cold được **subscribe hai lần** thường gửi **hai request**. Không gọi subscribe() trong controller rồi trả response ngay; hãy trả publisher hoặc quản lý job bền vững.
+A cold publisher **subscribed twice** normally sends **two requests**. Do not call `subscribe()` inside a controller and return a response immediately; return the publisher or manage a durable job.
 
-### 2.1. Async không có nghĩa mọi bước đều non-blocking
+### 2.1. Async does not mean every step is non-blocking
 
-| Thành phần | Đặc tính | Lưu ý |
+| Component | Characteristic | Note |
 |---|---|---|
-| WebClient + Reactor Netty | Gửi/nhận HTTP không chặn | Connection pool, network timeout vẫn giới hạn |
-| Reactor operator map | Xử lý đồng bộ khi có tín hiệu | Không gọi JDBC, Thread.sleep hay CPU dài |
-| RestTemplate/RestClient đồng bộ | Blocking đối với caller | Phù hợp ở MVC, không đặt trên event loop |
-| JDBC/JPA, SDK chỉ có API sync | Blocking | Dùng scheduler thích hợp hoặc giữ mô hình imperative |
-| R2DBC, reactive driver hỗ trợ thật | Non-blocking theo driver | Không tự bảo đảm truy vấn hoặc transaction tối ưu |
+| WebClient + Reactor Netty | Non-blocking HTTP send/receive | Connection pools and network timeouts still bound it |
+| Reactor operator map | Synchronous execution on signal | Never run JDBC, Thread.sleep, or long CPU work |
+| Synchronous RestTemplate/RestClient | Blocking for caller | Suits MVC, never place on event loop |
+| JDBC/JPA, sync-only SDKs | Blocking | Use an appropriate scheduler or keep an imperative model |
+| R2DBC, true reactive drivers | Non-blocking at driver level | Does not automatically guarantee optimal queries or transactions |
 
-Khi bắt buộc gọi blocking API, dùng **Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())** và giới hạn tải. Đây là cầu nối, **không biến JDBC thành non-blocking**.
+When calling a blocking API is unavoidable, use **Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())** with load limits. That is a bridge; **it does not turn JDBC into non-blocking I/O**.
 
-## 3. Hợp đồng HTTP của một Java client
+## 3. HTTP contract of a Java client
 
-Ví dụ client đọc giá:
+Example price-reading client:
 
 ~~~http
 GET /v1/prices/p-17 HTTP/1.1
@@ -81,25 +81,25 @@ ETag: "price-p17-v8"
 {"productId":"p-17","amountMinor":3590000,"currency":"VND"}
 ~~~
 
-Phân biệt **200/204**, **401/403**, **404**, **409/412**, **429/503** theo contract; không map mọi non-2xx thành một lỗi rồi retry vô hạn.
+Distinguish **200/204**, **401/403**, **404**, **409/412**, and **429/503** per contract; do not map every non-2xx into a single error and retry endlessly.
 
-| Phản hồi/điều kiện | Phân loại phía client | Hành động điển hình |
+| Response/condition | Client classification | Typical action |
 |---|---|---|
-| 2xx + JSON hợp lệ | Success | Parse DTO, kiểm tra dữ liệu nghiệp vụ |
-| 204 khi contract cho phép | Success không body | Trả Mono.empty hoặc trạng thái phù hợp |
-| 400/422 | Request sai hoặc không xử lý được | Sửa payload, không retry tự động |
-| 401/403 | Authentication/authorization | Xác minh credentials/quyền; không retry mù |
-| 404 | Không tìm thấy/không công bố | Chỉ chuyển thành empty nếu contract cho phép |
-| 409/412 | Conflict/precondition | Đọc lại trạng thái, xử lý xung đột |
-| 429 | Rate limited | Tôn trọng Retry-After và retry budget |
-| 500/502/503/504 | Lỗi server/gateway/dependency | Có thể retry có chọn lọc nếu operation an toàn |
-| TCP/TLS/DNS timeout hoặc connection reset | Lỗi transport, **không có HTTP status** | Phân biệt chưa gửi/chưa nhận với commit không rõ |
+| 2xx + valid JSON | Success | Parse DTO, validate business data |
+| 204 when contract allows | Bodyless success | Return Mono.empty or appropriate state |
+| 400/422 | Bad request or unprocessable | Fix payload, do not auto-retry |
+| 401/403 | Authentication/authorization | Verify credentials/permissions; no blind retry |
+| 404 | Not found/unpublished | Convert to empty only if contract allows |
+| 409/412 | Conflict/precondition | Re-read state, resolve conflict |
+| 429 | Rate limited | Respect Retry-After and retry budget |
+| 500/502/503/504 | Server/gateway/dependency error | Selective retry if operation is safe |
+| TCP/TLS/DNS timeout or connection reset | Transport error, **no HTTP status** | Separate unsent/unreceived from uncertain commit |
 
-**202 Accepted** chỉ xác nhận tiếp nhận; với **Location tới job**, client GET trạng thái thay vì gửi lại POST bằng key mới.
+**202 Accepted** only confirms acceptance; with a **Location to a job**, the client GETs status rather than resending POST with a new key.
 
-## 4. Cấu hình WebClient rõ timeout và nguồn tin cậy
+## 4. Configuring WebClient with explicit timeouts and trusted sources
 
-Ví dụ **Spring Boot 3 / Java 17** sử dụng **Reactor Netty**. Các giá trị là giả định minh họa, cần chỉnh theo SLO và đo với downstream thật:
+Example in **Spring Boot 3 / Java 17** using **Reactor Netty**. Values are illustrative assumptions and must be tuned to SLOs and measured against real downstream systems:
 
 ~~~java
 import io.netty.channel.ChannelOption;
@@ -142,9 +142,9 @@ class PricingClientConfig {
 }
 ~~~
 
-**pricing.base-url** phải là HTTPS/host từ cấu hình trusted, không lấy từ query/body (**SSRF**). Giám sát pool active/idle/pending. Connect, response và pending-acquire timeout bảo vệ các bước khác nhau, **không thay deadline toàn workflow**.
+**pricing.base-url** must be HTTPS/host from trusted configuration, never taken from query/body (**SSRF**). Monitor pool active/idle/pending counts. Connect, response, and pending-acquire timeouts protect distinct steps—**they do not replace a full workflow deadline**.
 
-### 4.1. Service client tạo và trả Mono
+### 4.1. Service client creating and returning Mono
 
 ~~~java
 import java.util.Objects;
@@ -173,32 +173,32 @@ class PricingClient {
 }
 ~~~
 
-Mẫu giả định auth đã cấu hình riêng. Production phải gắn token phù hợp, validate ID và **không đưa JWT vào URI/log**.
+The sample assumes auth is configured separately. Production code must attach proper tokens, validate IDs, and **never put JWTs in URIs/logs**.
 
-Mặc định, **retrieve()** tạo tín hiệu lỗi cho **HTTP 4xx/5xx**, thường dưới dạng **WebClientResponseException**. Với lỗi transport chưa có response, thường là **WebClientRequestException** hoặc lỗi nền tùy connector. **Không coi Mono.empty từ API lấy giá là “giá bằng 0”** nếu hợp đồng không cho phép.
+By default, **retrieve()** emits an error signal for **HTTP 4xx/5xx**, usually as **WebClientResponseException**. Transport failures without a response typically yield **WebClientRequestException** or an underlying connector error. **Never treat Mono.empty from a pricing API as "price is 0"** if the contract does not allow it.
 
-## 5. Hủy lời gọi: cancellation là tín hiệu cục bộ
+## 5. Canceling calls: cancellation is a local signal
 
-Reactive Streams cho phép **Subscriber** hủy **Subscription**. Trong Reactor, khi **Disposable.dispose()**, **take(n)**, client đóng kết nối hoặc **timeout()** xảy ra, tín hiệu cancel có thể lan upstream đến publisher của WebClient. Reactor Netty có thể ngừng đọc, giải phóng connection hoặc đóng request tùy trạng thái giao thức.
+Reactive Streams allow a **Subscriber** to cancel a **Subscription**. In Reactor, when **Disposable.dispose()**, **take(n)**, client disconnection, or **timeout()** occurs, the cancel signal can propagate upstream to WebClient's publisher. Reactor Netty may stop reading, release the connection, or close the request depending on protocol state.
 
-**Không có bảo đảm rằng server đích ngừng xử lý.** Các mốc khác nhau dẫn tới hậu quả khác nhau:
+**There is no guarantee the target server stops processing.** Different timing leads to different consequences:
 
-| Lúc hủy | Điều có thể đã xảy ra | Client biết chắc điều gì? |
+| When canceled | What may have happened | What the client knows for sure |
 |---|---|---|
-| Trước subscription | Chưa kích hoạt cold publisher | Lời gọi từ publisher đó chưa được thực hiện |
-| Đang đợi connection | Tác vụ chờ có thể bị hủy | Không phải đã nhận HTTP status |
-| Sau khi gửi GET | Remote có thể đang xử lý | Không còn chờ kết quả; chưa biết remote xử lý đến đâu |
-| Sau khi gửi POST | Remote có thể đã commit | Không được kết luận POST thất bại |
-| Remote đã trả response, client chưa decode | Response có thể bị bỏ | Server có thể đã thành công |
-| Publisher đã hoàn thành | Hủy muộn không làm đảo ngược kết quả | Không có rollback từ cancellation |
+| Before subscription | Cold publisher not yet triggered | No call was made by that publisher |
+| Waiting for connection | Pending acquisition may cancel | No HTTP status received |
+| After sending GET | Remote may still be processing | No longer waiting; remote progress unknown |
+| After sending POST | Remote may have committed | Cannot conclude POST failed |
+| Remote responded, client not yet decoded | Response may be discarded | Server may have succeeded |
+| Publisher already completed | Late cancel does not undo results | Cancellation causes no rollback |
 
-### 5.1. Hủy thủ công ở ranh giới imperative
+### 5.1. Manual cancellation at an imperative boundary
 
 ~~~java
 import reactor.core.Disposable;
 import reactor.core.publisher.SignalType;
 
-// Chỉ minh họa cho một tác vụ do code imperative sở hữu lifecycle.
+// Illustrative only for a task whose lifecycle is owned by imperative code.
 Disposable running = pricingClient.findPrice("p-17")
         .doOnCancel(() -> metrics.incrementCancel())
         .doFinally(signal -> metrics.recordTermination(signal))
@@ -206,15 +206,15 @@ Disposable running = pricingClient.findPrice("p-17")
                 price -> handlePrice(price),
                 error -> handleError(error));
 
-// Chỉ chủ sở hữu subscription mới quyết định hủy.
+// Only the subscription owner decides when to cancel.
 running.dispose();
 ~~~
 
-Ví dụ giả định **metrics, handlePrice, handleError** có implementation. **Không dùng subscribe() thủ công trong WebFlux controller**: làm vậy tách task khỏi lifecycle request, làm mất error propagation và dễ tạo side effect chạy “mồ côi”. Khi controller trả Mono, framework quản lý subscription.
+The example assumes **metrics, handlePrice, handleError** have implementations. **Never call subscribe() manually in a WebFlux controller**: doing so detaches the task from the request lifecycle, drops error propagation, and risks "orphaned" side effects. Returning the Mono lets the framework manage subscription.
 
-**doOnCancel** chỉ quan sát cancel, không xác nhận server dừng. **doFinally** phân biệt complete/error/cancel; cancel thường **không phát onError** cho subscriber đã hủy.
+**doOnCancel** only observes cancellation; it does not confirm the server stopped. **doFinally** distinguishes complete/error/cancel; cancellation normally **does not emit onError** to the canceled subscriber.
 
-### 5.2. timeout() khác hủy chủ động
+### 5.2. timeout() differs from active cancellation
 
 ~~~java
 import java.time.Duration;
@@ -233,11 +233,11 @@ class PricingDeadlineExceededException extends RuntimeException {
 }
 ~~~
 
-**timeout** phát onError downstream và cancel upstream, nhưng request có thể đã tới server. Connect/Netty response timeout có thể là lỗi connector khác với **java.util.concurrent.TimeoutException** của Reactor.
+**timeout** emits onError downstream and cancels upstream, yet the request may already have reached the server. Connect/Netty response timeouts may manifest as connector exceptions distinct from Reactor's **java.util.concurrent.TimeoutException**.
 
-Deadline phải theo ngân sách **toàn request**; hai hop nối tiếp 2 giây có thể vượt budget 3 giây. Không để retry kéo dài vô hạn.
+Deadlines must follow the **whole-request** budget; two sequential 2-second hops can exceed a 3-second budget. Never let retries extend indefinitely.
 
-### 5.3. Streaming và cancel khi đã nhận đủ dữ liệu
+### 5.3. Streaming and canceling after enough items arrive
 
 ~~~java
 import org.springframework.http.MediaType;
@@ -257,16 +257,16 @@ Flux<ServerSentEvent<StockEvent>> firstTen =
             .take(10);
 ~~~
 
-**take(10)** cancel upstream sau 10 event; SSE server có thể phát tiếp trước khi phát hiện. Giới hạn buffer/slow consumer; hỗ trợ **Last-Event-ID** nếu contract yêu cầu.
+**take(10)** cancels upstream after 10 events; the SSE server may emit more before noticing. Bound buffers/slow consumers; support **Last-Event-ID** if required by contract.
 
-## 6. Phân biệt lỗi HTTP, transport, decode và cancel
+## 6. Distinguishing HTTP, transport, decode, and cancel errors
 
-WebClient có hai cấp API thường gặp:
+WebClient offers two common API levels:
 
-- **retrieve()** thuận tiện khi response thành công có schema đơn giản và các status lỗi được map qua **onStatus**.
-- **exchangeToMono()/exchangeToFlux()** phù hợp khi cần kiểm soát từng status, headers và cách tiêu thụ body. Hãy **consume hoặc release response body**, không giữ **ClientResponse** cho một luồng xử lý ngoài vòng đời do API quản lý.
+- **retrieve()** is convenient when success responses have a simple schema and error statuses map via **onStatus**.
+- **exchangeToMono()/exchangeToFlux()** fits when explicit control over each status, headers, and body consumption is needed. Always **consume or release the response body**, and never hold onto **ClientResponse** outside the API-managed lifecycle.
 
-### 6.1. retrieve() và mapping có chủ đích
+### 6.1. retrieve() with intentional mapping
 
 ~~~java
 import org.springframework.http.HttpHeaders;
@@ -307,11 +307,11 @@ Mono<PriceView> query(WebClient webClient, String id) {
 }
 ~~~
 
-Ví dụ này không cố phản chiếu toàn bộ **body lỗi**. Các nhánh onStatus chỉ map exception; **retrieve** quản lý việc giải phóng body không được sử dụng theo lifecycle của nó. Nếu cần đọc lỗi dạng **application/problem+json**, đặt giới hạn kích thước/charset, parse qua DTO **được whitelist**, không lấy raw detail từ upstream làm nội dung công khai. Giá 404 từ dịch vụ định giá có thể mang nghĩa **giá chưa được phát hành**, **không tự đồng nghĩa sản phẩm của API tổng hợp phải trả 404**.
+This example avoids reflecting entire **error bodies**. The `onStatus` branches simply map exceptions; **retrieve** handles releasing unused bodies per its lifecycle. When reading **application/problem+json** errors, enforce size/charset limits, parse through a **whitelisted** DTO, and never expose raw upstream `detail` publicly. A 404 from a pricing service may mean **the price is not yet published**, which **does not automatically mean the aggregator API's product must return 404**.
 
-**WebClientResponseException** mang HTTP status và có thể chứa response body/headers; **WebClientRequestException** thường mô tả lỗi kết nối hoặc request không nhận được HTTP response. Cần phân biệt thêm **DecodingException**, lỗi schema, dữ liệu trái hợp đồng, và cancellation. Không log exception hoặc request đầy đủ khi chúng có thể chứa token, email, thông tin giá nội bộ.
+**WebClientResponseException** carries HTTP status and possibly response body/headers; **WebClientRequestException** typically describes connection errors or requests receiving no HTTP response. Also distinguish **DecodingException**, schema errors, off-contract data, and cancellation. Never log full exceptions or requests when they may contain tokens, emails, or internal pricing data.
 
-### 6.2. exchangeToMono() khi cần phân nhánh status và headers
+### 6.2. exchangeToMono() when branching on status and headers
 
 ~~~java
 import org.springframework.http.HttpHeaders;
@@ -340,30 +340,30 @@ Mono<PriceView> loadExplicit(WebClient client, String id) {
                             .then(Mono.error(
                                     new RemoteRateLimited(retryAfter)));
                 }
-                // Lấy WebClientResponseException có status/headers/body
-                // theo giới hạn buffer do codec/client cấu hình.
+                // Obtain WebClientResponseException with status/headers/body
+                // bounded by codec/client buffer limits.
                 return response.createException().flatMap(Mono::error);
             });
 }
 ~~~
 
-Ví dụ **không tự theo redirect 3xx**; nếu upstream trả 302, nhánh mặc định phát lỗi theo chính sách này. Với **204**, contract tìm giá bắt buộc có body nên cũng được xem là vi phạm giao thức. Trong thực tế nên map 2xx khác/redirect theo hợp đồng rõ ràng; không mặc định 3xx là JSON thành công. **Không trả ClientResponse để decode sau** khi exchangeToMono hoàn tất: body có thể đã được release.
+This example **does not auto-follow 3xx redirects**; if upstream returns 302, the default branch emits an error per this policy. On **204**, the price-lookup contract requires a body, so it is also treated as a protocol violation. In practice, map other 2xx/redirects explicitly per contract; never treat 3xx as JSON success. **Never return ClientResponse to decode later** after `exchangeToMono` exits: the body may already have been released.
 
-### 6.3. Lỗi cục bộ không được biến thành dữ liệu giả
+### 6.3. Local errors must not be turned into fake data
 
 ~~~java
-// Anti-pattern: che mất phân biệt timeout với tồn kho thật bằng 0.
+// Anti-pattern: hides the difference between timeout and real zero stock.
 Mono<Long> stock = inventoryClient.loadStock(id)
         .onErrorReturn(0L);
 ~~~
 
-Điều này có thể khiến hệ thống kết luận “hết hàng” thay vì “không đọc được tồn kho”, làm sai nghiệp vụ và số liệu. Nếu fallback là yêu cầu đã được chấp thuận (ví dụ bản cache còn hạn), trả kèm dấu **stale/degraded** theo contract, giới hạn tuổi dữ liệu và metric; không âm thầm làm lỗi biến mất.
+This can trick the system into concluding "out of stock" instead of "failed to read stock", corrupting business decisions and metrics. If a fallback is an approved requirement (such as a valid cached value), return it flagged as **stale/degraded** per contract, bounded by age and instrumented with metrics; never silently erase errors.
 
-## 7. Retry, deadline và tính đúng của tác động nghiệp vụ
+## 7. Retries, deadlines, and correctness of business side effects
 
-**retryWhen** trong Reactor thường **subscribe lại nguồn**. Với WebClient cold publisher, mỗi lần retry có thể gửi **một HTTP request mới**. Nếu lần trước đã được server xử lý nhưng response mất, retry là lời gọi mới với hệ quả phải được kiểm soát.
+**retryWhen** in Reactor normally **resubscribes to the source**. With a WebClient cold publisher, each retry can send **a new HTTP request**. If the previous attempt was already processed by the server but the response was lost, the retry is a fresh call whose side effects must be controlled.
 
-### 7.1. GET an toàn để retry không có nghĩa retry vô hạn
+### 7.1. GET being safe to retry does not mean infinite retries
 
 ~~~java
 import java.time.Duration;
@@ -373,7 +373,7 @@ import reactor.util.retry.Retry;
 
 boolean retryableGet(Throwable failure) {
     if (failure instanceof WebClientRequestException) {
-        return true; // Cần lọc lỗi TLS/cấu hình cố định ở production.
+        return true; // Filter out permanent TLS/config errors in production.
     }
     if (failure instanceof RemotePricingFailure remote) {
         return remote.upstreamStatus == 502
@@ -393,9 +393,9 @@ Mono<PriceView> findPriceReliably(String id) {
 }
 ~~~
 
-Đây là **đoạn minh họa trong một class service**, không phải tệp Java độc lập. **2 retry** nghĩa là tối đa hai lần thử thêm sau lần đầu. Timeout bên ngoài bao phủ chuỗi retry, trong khi connect/response timeout tầng Netty vẫn được cấu hình riêng. Production phải phân biệt lỗi transport tạm thời với TLS/host sai cố định, có retry budget và circuit breaker/admission control khi upstream quá tải.
+This is an **illustrative snippet inside a service class**, not a standalone Java file. **2 retries** means at most two additional attempts after the initial call. The outer timeout bounds the entire retry chain, while Netty's connect/response timeouts remain configured separately. Production code must distinguish transient transport glitches from permanent TLS/bad-host errors, enforce a retry budget, and apply circuit breakers/admission control when upstream is overloaded.
 
-### 7.2. Retry-After không chỉ là ngủ một số giây
+### 7.2. Retry-After is more than sleeping a number of seconds
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -405,9 +405,9 @@ Content-Type: application/problem+json
 {"type":"about:blank","title":"Rate limit exceeded","status":429}
 ~~~
 
-Theo HTTP, **Retry-After** có thể là **số giây không âm** hoặc **HTTP-date**. Client phải parse cả hai dạng; clamp theo deadline và clock skew; dùng jitter, rate limit/concurrency limit và không retry khi ngân sách thời gian đã hết. **Retry.backoff mặc định không tự đọc Retry-After**. Nếu không thể chờ an toàn, trả lỗi cho caller hoặc lập lịch công việc bền vững theo workflow; đừng giữ hàng nghìn subscription ngủ. Retry-After cũng có thể đi cùng **503**.
+Per HTTP, **Retry-After** can be a **non-negative number of seconds** or an **HTTP-date**. Clients must parse both forms; clamp against deadlines and clock skew; apply jitter, rate/concurrency limits; and stop retrying once the time budget runs out. **Default Retry.backoff does not automatically read Retry-After.** If waiting safely is infeasible, fail back to the caller or schedule durable workflow work; never keep thousands of subscriptions sleeping. Retry-After can also accompany **503**.
 
-### 7.3. POST có side effect: dùng Idempotency-Key
+### 7.3. Side-effecting POSTs: use Idempotency-Key
 
 ~~~http
 POST /v1/payments/refunds HTTP/1.1
@@ -419,11 +419,11 @@ Idempotency-Key: refund-order-918-001
 {"paymentId":"pay-918","amountMinor":359000}
 ~~~
 
-Giả sử downstream **commit hoàn tiền** nhưng đường truyền đứt trước khi client nhận response. Client thấy connection reset/timeout và **không biết hoàn tiền đã thực hiện hay chưa**. Hủy request, retryWhen hay Netty close connection **không hoàn tác** tác động đã commit.
+Suppose downstream **commits the refund** but the connection drops before the client receives the response. The client sees a connection reset/timeout and **cannot tell whether the refund executed**. Canceling the request, retryWhen, or Netty closing the socket **does not undo** committed effects.
 
-Hợp đồng đúng cần **Idempotency-Key có scope/TTL**, fingerprint của payload, lưu kết quả logical operation, và phân biệt key trùng với payload khác. Retry bằng **cùng key và payload**, không tự tạo key mới. Phải có **GET operation/refund status** hoặc reconciliation nếu trạng thái chưa rõ; với PUT/PATCH cần xét semantics và **If-Match** để ngăn lost update. WebClient **không thể tạo exactly-once side effect** chỉ bằng operator. Với job dài, thiết kế **202 + Location**, operation bền vững và scanner.
+A sound contract needs an **Idempotency-Key with scope/TTL**, payload fingerprinting, durable logical-operation outcome storage, and distinguishing key reuse with a different payload. Retry with the **same key and payload**, never generating a new key. Provide **GET operation/refund status** or reconciliation when state is unclear; for PUT/PATCH, evaluate semantics and **If-Match** to prevent lost updates. WebClient **cannot achieve exactly-once side effects** via operators alone. For long jobs, design **202 + Location**, durable operations, and scanners.
 
-### 7.4. Giới hạn fan-out và tổng thời gian
+### 7.4. Limiting fan-out and total duration
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -432,18 +432,18 @@ Flux<PriceView> prices = Flux.fromIterable(productIds)
         .flatMap(id -> findPriceReliably(id), 8);
 ~~~
 
-**8** giới hạn số publisher inner đồng thời tại operator này, không thay connection pool/rate limiter toàn dịch vụ. Với tập productIds lớn, cần giới hạn input và dùng chunking/pagination; không **collectList()** cho stream không giới hạn. Quản lý deadline theo **toàn workflow**, không chỉ cộng timeout của từng hop.
+**8** bounds concurrent inner publishers at this operator; it does not replace service-wide connection pools or rate limiters. For large `productIds` sets, bound inputs and use chunking/pagination; never call **collectList()** on unbounded streams. Manage deadlines for the **entire workflow**, rather than merely summing per-hop timeouts.
 
-## 8. Bảo mật và observability cho Java HTTP client
+## 8. Security and observability for Java HTTP clients
 
-### 8.1. Token, tenant và địa chỉ đích
+### 8.1. Tokens, tenants, and target destinations
 
 ~~~java
-// Anti-pattern: SSRF nếu URL đến từ người gọi không đáng tin.
+// Anti-pattern: SSRF if URL comes from an untrusted caller.
 webClient.get().uri(requestUrl).retrieve().bodyToMono(String.class);
 ~~~
 
-Dùng **baseUrl được allowlist và lấy từ cấu hình đáng tin**, **URI template** cho path/query; validate tenant/owner tại service. Dùng service-to-service OAuth2 với đúng **audience/scope**, TLS/mTLS theo kiến trúc; không forward inbound JWT sang một host khác theo mặc định. Ví dụ với token lấy từ nguồn đáng tin:
+Use an **allowlisted baseUrl from trusted configuration** and **URI templates** for paths/queries; validate tenant/owner in the service. Use service-to-service OAuth2 with the right **audience/scope** and TLS/mTLS per architecture; never forward inbound JWTs to another host by default. Example obtaining tokens from a trusted source:
 
 ~~~java
 interface ServiceTokenSource {
@@ -460,36 +460,36 @@ Mono<PriceView> authenticatedPrice(
 }
 ~~~
 
-Không log token, URL chứa query nhạy cảm hay toàn bộ **WebClientResponseException.getResponseBodyAsString()**. Nếu dùng auth filter, không refresh token vô hạn khi 401: phân biệt token hết hạn có thể refresh với thiếu quyền/sai audience. Với multi-tenant, downstream cũng phải kiểm tra scope/ownership; client chỉ gửi tenant được suy từ identity đáng tin.
+Never log tokens, URLs containing sensitive queries, or full **WebClientResponseException.getResponseBodyAsString()**. If using an auth filter, never refresh tokens infinitely on 401: separate refreshable expired tokens from missing permissions/wrong audience. In multi-tenant systems, downstream must still verify scope/ownership; the client only sends tenant info derived from trusted identity.
 
-### 8.2. Context và metrics trong reactive pipeline
+### 8.2. Context and metrics in reactive pipelines
 
-Reactive pipeline có thể tiếp tục trên thread khác; **ThreadLocal/MDC thủ công** không mặc định đi theo tín hiệu. Dùng **Reactor Context**, Spring Security reactive context và thư viện tracing/context propagation được hỗ trợ, không giữ principal trong mutable field dùng chung.
+Reactive pipelines can resume on different threads; **manual ThreadLocal/MDC** does not follow signals by default. Use **Reactor Context**, Spring Security reactive context, and supported tracing/context propagation libraries; never hold principals in shared mutable fields.
 
-Metric nên có **method, route template, upstream service, status family, retry reason, timeout, cancel, pool pending, p95/p99**. Không dùng raw URL có ID/secret hoặc userId làm metric tag. **doOnError** để telemetry, không đặt side effect nghiệp vụ có thể được subscribe lặp.
+Metrics should capture **method, route template, upstream service, status family, retry reason, timeout, cancel, pool pending, p95/p99**. Never put raw URLs containing IDs/secrets or userIds into metric tags. Use **doOnError** for telemetry, not business side effects that could run repeatedly on resubscription.
 
-### 8.3. Giới hạn response body và streaming
+### 8.3. Response body bounds and streaming
 
-WebClient codec có **maxInMemorySize** để tránh buffer quá lớn. Với file lớn/NDJSON/SSE, xử lý theo stream, không giữ toàn bộ response bằng byte array/collectList không giới hạn. Nếu tự xử lý **DataBuffer**, phải release/discard đúng API để tránh leak pooled buffer.
+WebClient codecs provide **maxInMemorySize** to prevent oversized buffering. For large files/NDJSON/SSE, stream incrementally rather than holding entire responses in unbounded byte arrays or `collectList`. If handling **DataBuffer** directly, release/discard via proper APIs to avoid leaking pooled buffers.
 
-**Content-Type**, Content-Length và JSON body từ upstream đều là dữ liệu cần validate. Không phản chiếu error detail chưa lọc tới người dùng cuối; tại API của mình hãy tạo **Problem Details** với mã ổn định, HTTP status đúng và trace ID an toàn.
+**Content-Type**, Content-Length, and JSON bodies from upstream are all inputs requiring validation. Never reflect unfiltered error details to end users; in your own API, emit **Problem Details** with stable codes, accurate HTTP statuses, and safe trace IDs.
 
-## 9. Kiểm thử: response, lỗi và hủy lời gọi
+## 9. Testing: responses, errors, and call cancellation
 
-| Tình huống | Kỹ thuật | Điều phải chứng minh |
+| Scenario | Technique | What must be proven |
 |---|---|---|
-| GET 200 với JSON | HTTP mock server | Đúng method/path, parse PriceView |
-| 404 hoặc 429 | Fake ClientResponse/HTTP stub | Mã lỗi riêng, Retry-After được giữ |
-| 503 có body lỗi | HTTP stub | Không coi là thành công, không lộ raw detail |
-| Server đóng kết nối giữa chừng | Socket fault injection | Transport error khác HTTP status |
-| Response quá lớn/JSON sai | Stub body và codec limit | Không OOM hoặc trả dữ liệu giả |
-| Mono được subscribe hai lần | Đếm request tới mock server | Hiểu cold publisher và tác động lặp |
-| Cancel trước response | StepVerifier + ExchangeFunction | Upstream nhận tín hiệu cancel |
-| Timeout sau POST đã commit | Mock server commit rồi ngắt mạng | Đối soát theo operation ID, không hoàn tiền trùng |
-| 503/429 liên tục | Test retry + virtual time | Có max attempts, jitter/budget hợp lý |
-| Tenant khác hoặc URL bị sửa | Security/integration test | Không lộ token, không gọi host tùy ý |
+| GET 200 with JSON | HTTP mock server | Correct method/path, parses PriceView |
+| 404 or 429 | Fake ClientResponse/HTTP stub | Distinct error code, Retry-After preserved |
+| 503 with error body | HTTP stub | Not treated as success, raw detail not leaked |
+| Server closes connection mid-way | Socket fault injection | Transport error distinct from HTTP status |
+| Oversized response/malformed JSON | Stub body and codec limit | No OOM or fabricated data |
+| Mono subscribed twice | Count requests at mock server | Demonstrates cold publisher and repeated calls |
+| Cancel before response | StepVerifier + ExchangeFunction | Upstream receives cancel signal |
+| Timeout after committed POST | Mock server commits then drops socket | Reconciled by operation ID, no duplicate refund |
+| Repeated 503/429 | Retry test + virtual time | Bounded max attempts and reasonable jitter/budget |
+| Cross-tenant or tampered URL | Security/integration test | No token leak, no arbitrary host called |
 
-**StepVerifier** kiểm tra tín hiệu Reactor mà không cần bật HTTP server thật. Ví dụ dùng **ExchangeFunction** giả:
+**StepVerifier** tests Reactor signals without starting a real HTTP server. Example using a fake **ExchangeFunction**:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -539,26 +539,26 @@ class WebClientSignalTest {
 }
 ~~~
 
-Cần dependency **reactor-test**, JUnit 5 và spring-webflux cho mã trên; **PriceView** lấy từ phần 4. Test thứ hai **chỉ xác nhận tín hiệu cancel đến ExchangeFunction giả**, **không chứng minh server thật dừng xử lý**. Với I/O thật, dùng MockWebServer/WireMock hoặc server thử nghiệm để tạo delayed response, reset connection, HTTP 429 và 503. Dùng **StepVerifier.withVirtualTime** cho delay/backoff thuần Reactor; virtual time không thay thế network timeout thực của Netty.
+This snippet needs **reactor-test**, JUnit 5, and spring-webflux; **PriceView** comes from section 4. The second test **only confirms the cancel signal reaches the fake ExchangeFunction**, **not that a real server stopped processing**. For real I/O, use MockWebServer/WireMock or a test server to inject delayed responses, connection resets, HTTP 429, and 503. Use **StepVerifier.withVirtualTime** for pure Reactor delays/backoff; virtual time does not replace real Netty network timeouts.
 
-## 10. Bài tập: client xử lý thanh toán và kho
+## 10. Exercise: payment and inventory client
 
-Một API checkout phải gọi **GET tồn kho**, **POST giữ hàng**, sau đó **POST thanh toán**. Tồn kho có p99 800 ms, thanh toán có thể timeout sau khi commit. Gateway quy định tổng deadline **4 giây** và bên kho có thể trả **429 Retry-After: 3**.
+A checkout API must call **GET inventory**, **POST reserve**, then **POST payment**. Inventory has a p99 of 800 ms, and payment can time out after commit. The gateway enforces a **4-second** overall deadline, and inventory may return **429 Retry-After: 3**.
 
-Hãy thiết kế: **(1)** chuỗi WebClient Mono và deadline; **(2)** lỗi nào được retry; **(3)** khi nào cancel upstream; **(4)** idempotency key và tra trạng thái thanh toán sau timeout; **(5)** test cho client ngắt kết nối, 429, 503 và commit-mất-response; **(6)** cách bảo vệ token/tenant.
+Design: **(1)** WebClient Mono chain and deadline; **(2)** which errors are retried; **(3)** when upstream is canceled; **(4)** idempotency keys and querying payment status after timeout; **(5)** tests for client disconnect, 429, 503, and commit-lost-response; **(6)** token/tenant protection.
 
-**Gợi ý:** GET kho có thể retry có giới hạn, nhưng 429 cần xem budget 4 giây có đủ chờ 3 giây hay không. POST giữ hàng/thanh toán phải có operation ID/key ổn định và endpoint tra trạng thái; cancellation **không hủy giao dịch đã commit**. Phát lỗi nghiệp vụ hoặc 202/job theo hợp đồng, không tự coi timeout là “chưa thanh toán”.
+**Hints:** Inventory GET can retry finitely, though 429 must check whether the 4-second budget fits a 3-second wait. Reserve/payment POSTs must use stable operation IDs/keys and status-query endpoints; cancellation **never undoes committed transactions**. Emit a business error or 202/job per contract rather than assuming timeout means "unpaid".
 
-## 11. Checklist và tài liệu tham khảo
+## 11. Checklist and references
 
-- [ ] Controller reactive **trả Mono/Flux**, không subscribe/block thủ công.
-- [ ] Phân biệt status HTTP, transport failure, decode error, timeout và cancel.
-- [ ] Có connect/response timeout, deadline tổng, pool và concurrency limit.
-- [ ] Retry có max attempts/budget; 429/Retry-After được xử lý có chủ đích.
-- [ ] POST side effect có idempotency và reconciliation khi response mất.
-- [ ] Token, URI, tenant, body lỗi và telemetry được bảo vệ.
-- [ ] Test tín hiệu Reactor và fault injection qua HTTP server thật.
+- [ ] Reactive controllers **return Mono/Flux**, never subscribing or blocking manually.
+- [ ] Distinguish HTTP status, transport failure, decode error, timeout, and cancel.
+- [ ] Enforce connect/response timeouts, overall deadline, pool, and concurrency limits.
+- [ ] Retries have max attempts/budgets; 429/Retry-After is handled intentionally.
+- [ ] Side-effecting POSTs have idempotency and reconciliation when responses drop.
+- [ ] Tokens, URIs, tenants, error bodies, and telemetry are protected.
+- [ ] Test Reactor signals and fault injection against real HTTP servers.
 
-Tham khảo: **Spring WebClient**, https://docs.spring.io/spring-framework/reference/web/webflux-webclient.html; **Project Reactor Reference**, https://projectreactor.io/docs/core/release/reference/; **Reactor Netty HTTP Client**, https://projectreactor.io/docs/netty/release/reference/http-client.html; **RFC 9110 HTTP Semantics**, https://www.rfc-editor.org/rfc/rfc9110.html; **RFC 9457 Problem Details**, https://www.rfc-editor.org/rfc/rfc9457.html.
+References: **Spring WebClient**, https://docs.spring.io/spring-framework/reference/web/webflux-webclient.html; **Project Reactor Reference**, https://projectreactor.io/docs/core/release/reference/; **Reactor Netty HTTP Client**, https://projectreactor.io/docs/netty/release/reference/http-client.html; **RFC 9110 HTTP Semantics**, https://www.rfc-editor.org/rfc/rfc9110.html; **RFC 9457 Problem Details**, https://www.rfc-editor.org/rfc/rfc9457.html.
 
-**Kết luận:** WebClient giúp tổ hợp I/O HTTP **bất đồng bộ**, nhưng tính đúng đến từ **hợp đồng status/error, giới hạn tài nguyên, cancellation được hiểu đúng và idempotency của tác động nghiệp vụ**. Hủy subscription có thể ngừng chờ kết quả ở client, **không phải giao dịch đảo ngược ở server**.
+**Conclusion:** WebClient enables composing **asynchronous** HTTP I/O, yet correctness comes from **status/error contracts, resource limits, properly understood cancellation, and idempotent business effects**. Canceling a subscription stops the client from waiting; **it is not a server-side rollback transaction**.

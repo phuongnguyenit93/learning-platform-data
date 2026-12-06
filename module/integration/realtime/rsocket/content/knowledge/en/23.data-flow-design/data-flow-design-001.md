@@ -1,14 +1,14 @@
-# Chọn nguồn dữ liệu theo từng đăng ký hoặc dùng chung cho nhiều bên nhận
+# Choosing Between Per-Subscription and Shared Data Sources for Multiple Receivers
 
-Khi một route RSocket trả về `Flux<T>`, mỗi client đăng ký nhận dữ liệu có thể tạo một luồng xử lý riêng, hoặc nhiều client có thể cùng nhận dữ liệu từ một nguồn được chia sẻ. Hai cách này có chi phí, vòng đời và ngữ nghĩa khác nhau. Chọn sai có thể khiến server mở quá nhiều query, đọc cùng một nguồn nhiều lần, giữ tài nguyên sau khi client rời đi hoặc làm một subscriber chậm ảnh hưởng tới tất cả subscriber còn lại.
+When an RSocket route returns a `Flux<T>`, each client subscribing to receive data can create its own processing stream, or multiple clients can receive data from a single shared source. These two approaches differ in cost, lifecycle, and semantics. Choosing the wrong one can cause the server to open too many queries, read the same source multiple times, keep resources alive after clients leave, or allow a slow subscriber to affect all remaining subscribers.
 
-Trong module `INTEGRATION_REALTIME_RSOCKET`, bài toán này thường xuất hiện với telemetry, trạng thái thiết bị, sự kiện hệ thống và các phiên realtime. Bài viết trình bày cách phân biệt nguồn cold theo từng subscription với nguồn hot/shared multicast, cách triển khai trong Reactor và Spring RSocket, cùng những quyết định về backpressure, bảo mật và vòng đời.
+In the `INTEGRATION_REALTIME_RSOCKET` module, this problem commonly arises with telemetry, device state, system events, and realtime sessions. This article explains how to distinguish a per-subscription cold source from a hot/shared multicast source, how to implement them in Reactor and Spring RSocket, and the decisions around backpressure, security, and lifecycle.
 
-## 1. Hai cách tổ chức nguồn dữ liệu
+## 1. Two Ways to Organize a Data Source
 
-### 1.1. Nguồn riêng cho từng subscription
+### 1.1. Per-Subscription Source
 
-Với nguồn cold, mỗi lần có subscriber mới, publisher thực hiện công việc tạo dữ liệu cho subscriber đó. Ví dụ, mỗi client mở Request-Stream sẽ tạo một query R2DBC riêng hoặc một subscription riêng tới API downstream.
+With a cold source, each time a new subscriber joins, the publisher performs the work to produce data for that subscriber. For example, each client opening a Request-Stream creates a separate R2DBC query or a separate subscription to a downstream API.
 
 ```text
 Client A ── REQUEST_STREAM ──> Handler ──> Query A ──> Database
@@ -16,11 +16,11 @@ Client B ── REQUEST_STREAM ──> Handler ──> Query B ──> Database
 Client C ── REQUEST_STREAM ──> Handler ──> Query C ──> Database
 ```
 
-Mỗi subscription có demand, cancellation và trạng thái riêng. Khi client A hủy stream, query A có thể được dừng mà không hủy query B hoặc C.
+Each subscription has its own demand, cancellation, and state. When client A cancels the stream, query A can be stopped without cancelling query B or C.
 
-### 1.2. Một nguồn dùng chung cho nhiều subscriber
+### 1.2. One Shared Source for Multiple Subscribers
 
-Với nguồn shared, ứng dụng chỉ mở một subscription tới nguồn upstream rồi multicast các sự kiện tới nhiều subscriber RSocket.
+With a shared source, the application opens only one subscription to the upstream source and multicasts events to multiple RSocket subscribers.
 
 ```text
                          ┌──> Client A
@@ -28,28 +28,28 @@ Sensor / Broker ─> Shared feed ──> Client B
                          └──> Client C
 ```
 
-Ví dụ, một adapter đăng ký callback thiết bị một lần và chia sẻ các sự kiện tới nhiều client đang theo dõi cùng feed. Cách này tránh tạo một listener hoặc một consumer upstream cho mỗi client, nhưng cần có chính sách cho subscriber mới, subscriber chậm và subscriber rời đi.
+For example, an adapter registers a device callback once and shares the events with multiple clients watching the same feed. This avoids creating one listener or one upstream consumer per client, but it requires policies for new subscribers, slow subscribers, and departing subscribers.
 
-## 2. So sánh nguồn riêng và nguồn dùng chung
+## 2. Comparing Per-Subscription and Shared Sources
 
-| Tiêu chí | Nguồn riêng theo subscription | Nguồn dùng chung |
+| Criterion | Per-Subscription Source | Shared Source |
 |---|---|---|
-| Số subscription upstream | Thường một cho mỗi client | Thường một cho nhóm subscriber đang chia sẻ |
-| Trạng thái | Độc lập theo subscriber | Có trạng thái upstream chung và trạng thái downstream riêng |
-| Demand | Mỗi subscriber điều tiết nguồn của mình | Demand có thể được phối hợp qua toán tử multicast hoặc cần buffer/drop riêng |
-| Cancellation | Hủy một subscriber thường dừng nguồn riêng của subscriber đó | Hủy một subscriber không nên dừng nguồn khi subscriber khác còn dùng; nguồn dừng theo chính sách lifecycle |
-| Dữ liệu lịch sử | Mỗi query có thể trả snapshot riêng | Subscriber mới thường chỉ thấy sự kiện từ lúc tham gia, trừ khi có replay/cache |
-| Tài nguyên | Có thể tăng theo số client | Giảm số nguồn upstream nhưng cần quản lý fan-out và buffer |
-| Cách ly dữ liệu | Dễ gắn query/filter/transaction riêng | Phải kiểm soát tenant, quyền và filter ở từng nhánh subscriber |
-| Trường hợp phù hợp | Query cá nhân hóa, dữ liệu theo quyền, truy vấn có bộ lọc riêng | Telemetry chung, feed sự kiện, nguồn callback đắt hoặc broker subscription dùng chung |
+| Upstream subscriptions | Usually one per client | Usually one for the sharing group of subscribers |
+| State | Independent per subscriber | Shared upstream state and per-downstream state |
+| Demand | Each subscriber throttles its own source | Demand can be coordinated via multicast operators or require per-branch buffers/drops |
+| Cancellation | Cancelling one subscriber usually stops that subscriber's own source | Cancelling one subscriber should not stop the source while others still use it; the source stops per lifecycle policy |
+| Historical data | Each query can return its own snapshot | New subscribers usually only see events from the time they join, unless replay/cache is used |
+| Resources | Can grow with the number of clients | Reduces upstream sources, but fan-out and buffers must be managed |
+| Data isolation | Easy to attach separate queries/filters/transactions | Must enforce tenant, permissions, and filters on each subscriber branch |
+| Best suited for | Personalized queries, permission-scoped data, queries with custom filters | Shared telemetry, event feeds, expensive callback sources, or shared broker subscriptions |
 
-Không có lựa chọn đúng cho mọi route. Hãy chọn theo ngữ nghĩa dữ liệu và cách nguồn upstream hoạt động, sau đó đo số subscription, chi phí query, buffer và tác động của subscriber chậm.
+There is no single right choice for every route. Choose based on data semantics and how the upstream source behaves, then measure subscription counts, query costs, buffers, and the impact of slow subscribers.
 
-## 3. Nguồn cold: tạo dữ liệu theo từng lần đăng ký
+## 3. Cold Sources: Creating Data per Subscription
 
-Trong Reactor, nhiều publisher từ database reactive hoặc lời gọi reactive HTTP là cold: công việc bắt đầu khi có subscription. `Flux.defer(...)` giúp trì hoãn việc tạo publisher nguồn tới thời điểm subscriber đăng ký, nhờ đó mỗi subscriber có thể nhận một query mới.
+In Reactor, many publishers from reactive databases or reactive HTTP calls are cold: work begins upon subscription. `Flux.defer(...)` defers creating the source publisher until the moment a subscriber subscribes, allowing each subscriber to receive a fresh query.
 
-Ví dụ service tạo query telemetry riêng:
+Example service creating a separate telemetry query:
 
 ```java
 @Service
@@ -77,7 +77,7 @@ public class TelemetryHistoryService {
 }
 ```
 
-Handler RSocket trả publisher cho từng request:
+RSocket handler returning a publisher per request:
 
 ```java
 @Controller
@@ -102,23 +102,23 @@ public class TelemetryHandler {
 }
 ```
 
-Mỗi lần client gọi route `telemetry.watch`, Spring tạo một tương tác và service trả một publisher. Khi publisher được subscribe, `defer` gọi repository để mở nguồn dữ liệu cho subscriber đó. Việc lọc theo tenant được thực hiện ở server bằng danh tính đã xác thực, không tin tenant ID do client tự khai báo.
+Each time a client invokes the `telemetry.watch` route, Spring creates an interaction and the service returns a publisher. When the publisher is subscribed to, `defer` calls the repository to open the data source for that subscriber. Tenant filtering is performed on the server using the authenticated identity, without trusting a client-supplied tenant ID.
 
-### 3.1. Khi nào nên tạo nguồn riêng?
+### 3.1. When Should You Create a Separate Source?
 
-Nguồn riêng thường phù hợp khi:
+A separate source is usually appropriate when:
 
-- Mỗi client có bộ lọc, khoảng thời gian hoặc quyền truy cập khác nhau.
-- Mỗi subscriber cần snapshot nhất quán hoặc transaction riêng.
-- Nguồn hỗ trợ cancellation theo subscriber, ví dụ query cursor của R2DBC.
-- Số subscriber đồng thời đủ thấp để server chịu được số query hoặc upstream request tương ứng.
-- Việc một subscriber chậm không được làm chậm subscriber khác.
+- Each client has different filters, time ranges, or access permissions.
+- Each subscriber needs a consistent snapshot or its own transaction.
+- The source supports per-subscriber cancellation, such as an R2DBC query cursor.
+- Concurrent subscribers are low enough for the server to handle the corresponding number of queries or upstream requests.
+- One slow subscriber must not slow down other subscribers.
 
-Đổi lại, nếu 2.000 client cùng gọi một route và mỗi lần mở query phức tạp, database có thể phải xử lý 2.000 query. Cần giới hạn số subscription đồng thời, giới hạn khoảng thời gian truy vấn và theo dõi connection pool.
+On the other hand, if 2,000 clients call the same route concurrently and each opens a complex query, the database may have to process 2,000 queries. You need to limit concurrent subscriptions, restrict query time ranges, and monitor the connection pool.
 
-## 4. Nguồn shared: multicast một upstream cho nhiều subscriber
+## 4. Shared Sources: Multicasting One Upstream to Multiple Subscribers
 
-Khi nhiều client cần cùng một feed, có thể chia sẻ một publisher upstream bằng `publish().refCount(1)`. Publisher bắt đầu kết nối tới nguồn khi subscriber đầu tiên tham gia; khi subscriber cuối cùng hủy, upstream được disconnect. Subscriber tiếp theo có thể kích hoạt một kết nối nguồn mới.
+When multiple clients need the same feed, you can share a single upstream publisher using `publish().refCount(1)`. The publisher connects to the source when the first subscriber joins; when the last subscriber cancels, the upstream is disconnected. A subsequent subscriber can trigger a new source connection.
 
 ```java
 @Service
@@ -141,9 +141,9 @@ public class SharedTelemetryFeed {
 }
 ```
 
-`SensorGateway.events()` đại diện cho publisher từ SDK thiết bị hoặc broker. `Flux.defer` tạo subscription nguồn mới khi nhóm subscriber bắt đầu lại sau khi đã không còn subscriber nào. `publish().refCount(1)` chia sẻ một subscription upstream giữa các subscriber đồng thời và disconnect khi subscriber cuối cùng rời đi.
+`SensorGateway.events()` represents a publisher from a device SDK or broker. `Flux.defer` creates a new source subscription when a group of subscribers restarts after there were zero subscribers. `publish().refCount(1)` shares one upstream subscription among concurrent subscribers and disconnects when the last subscriber leaves.
 
-Handler vẫn tạo một nhánh riêng cho mỗi client:
+The handler still creates a separate branch for each client:
 
 ```java
 @MessageMapping("telemetry.live")
@@ -155,64 +155,64 @@ public Flux<TelemetryEvent> live(
 }
 ```
 
-Mỗi subscriber có filter riêng sau nguồn shared. Cần bảo đảm filter được thực hiện phía server trước khi serialize và gửi payload; không gửi toàn bộ feed tới client rồi trông chờ client tự lọc.
+Each subscriber has its own filter after the shared source. Make sure filtering is performed on the server before serializing and sending the payload; do not send the entire feed to the client and expect the client to filter it.
 
-### 4.1. `share()`, `publish()` và `refCount()`
+### 4.1. `share()`, `publish()`, and `refCount()`
 
-Các API Reactor thường gặp có ngữ nghĩa khác nhau:
+Common Reactor APIs have different semantics:
 
-| API | Hành vi chính | Điểm cần lưu ý |
+| API | Primary Behavior | Points to Note |
 |---|---|---|
-| `publish()` | Tạo `ConnectableFlux` để nhiều subscriber dùng chung một upstream khi kết nối được kích hoạt. | Cần quyết định lúc connect/disconnect. |
-| `publish().refCount(1)` | Tự kết nối khi có subscriber đầu tiên và ngắt khi subscriber cuối cùng hủy. | Hợp với nguồn chỉ cần hoạt động khi có người nhận. |
-| `share()` | Cách viết ngắn cho mô hình chia sẻ/ref-count phổ biến. | Ít thể hiện rõ chính sách kết nối; dùng `publish().refCount(...)` khi cần diễn đạt lifecycle cụ thể. |
-| `autoConnect(1)` | Kết nối sau khi đủ số subscriber; không tự ngắt chỉ vì subscriber rời đi. | Phù hợp nguồn sống theo lifecycle ứng dụng, nhưng cần đóng/dispose rõ ràng. |
-| `replay(n)` | Giữ lại tối đa `n` phần tử gần nhất cho subscriber đến sau khi kết nối còn hoạt động. | Có chi phí bộ nhớ và có thể giữ dữ liệu nhạy cảm/cũ. |
-| `cache()` | Lưu và phát lại dữ liệu đã phát theo chính sách cache. | Với nguồn vô hạn, có thể giữ dữ liệu không giới hạn và không phù hợp làm live feed mặc định. |
+| `publish()` | Creates a `ConnectableFlux` so multiple subscribers share one upstream once connected. | Requires deciding when to connect/disconnect. |
+| `publish().refCount(1)` | Automatically connects on the first subscriber and disconnects when the last subscriber cancels. | Suitable for sources that only need to be active while there are receivers. |
+| `share()` | Shorthand for the common shared/ref-count pattern. | Less explicit about connection policy; use `publish().refCount(...)` when you need to express a specific lifecycle. |
+| `autoConnect(1)` | Connects after reaching the subscriber count; does not automatically disconnect just because subscribers leave. | Suitable for application-lifecycle sources, but requires explicit closing/disposing. |
+| `replay(n)` | Retains up to the last `n` elements for late subscribers while the connection remains active. | Incurs memory cost and may retain sensitive/stale data. |
+| `cache()` | Stores and replays emitted data according to the cache policy. | For unbounded sources, can retain data indefinitely and is unsuitable as a default live feed. |
 
-Chọn `refCount` nếu nguồn chỉ cần hoạt động khi có subscriber. Chọn lifecycle gắn với ứng dụng nếu nguồn cần chạy liên tục ngay cả khi không có client. Trong trường hợp đó, phải có hook đóng nguồn khi ứng dụng shutdown.
+Choose `refCount` if the source only needs to run when subscribers are present. Choose an application-tied lifecycle if the source needs to run continuously even with no clients. In that case, you must have a hook to close the source on application shutdown.
 
-## 5. Subscriber đến muộn: live-only hay cần replay?
+## 5. Late Subscribers: Live-Only or Replay?
 
-Nguồn shared kiểu multicast thường chỉ phát sự kiện mới cho subscriber đang tham gia. Một client kết nối sau sẽ không tự nhận lại những sự kiện đã phát trước khi nó subscribe.
+A multicast-style shared source typically only emits new events to currently joined subscribers. A client that connects later will not automatically receive events emitted before it subscribed.
 
-| Nhu cầu | Cách tổ chức |
+| Requirement | Organization Approach |
 |---|---|
-| Chỉ cần dữ liệu mới kể từ lúc đăng ký | Shared live feed, không replay. |
-| Cần một số sự kiện gần nhất | Replay buffer có giới hạn số phần tử hoặc thời gian. |
-| Cần lịch sử đầy đủ | Đọc snapshot/lịch sử từ database hoặc event store rồi chuyển sang live feed. |
-| Cần phát lại sau khi mất kết nối | Dùng sequence/cursor và cơ chế lưu bền vững; không dựa riêng vào bộ nhớ của `cache()`. |
+| Only need new data from the time of subscription | Shared live feed, no replay. |
+| Need a few most recent events | Replay buffer bounded by item count or time. |
+| Need full history | Read snapshot/history from a database or event store, then switch to the live feed. |
+| Need replay after disconnect | Use a sequence/cursor and durable storage; do not rely solely on `cache()` memory. |
 
-Nếu dùng replay, đặt giới hạn rõ ràng về số phần tử hoặc thời gian lưu. Một feed phát 500 event/giây với replay 60 giây có thể giữ tới 30.000 event cho mỗi vùng replay. Nếu mỗi event chứa payload lớn, chi phí heap tăng nhanh.
+If using replay, set clear limits on item count or retention time. A feed emitting 500 events/second with a 60-second replay can hold up to 30,000 events per replay region. If each event has a large payload, heap usage grows rapidly.
 
-Không dùng `cache()` không giới hạn cho một nguồn realtime vô hạn. Với dữ liệu theo tenant hoặc người dùng, replay/cache cần được phân vùng theo quyền truy cập; không để một cache toàn cục phát dữ liệu của tenant này sang tenant khác do filter sai hoặc thứ tự operator không phù hợp.
+Do not use unbounded `cache()` for an infinite realtime stream. For per-tenant or per-user data, replay/cache must be partitioned by access permissions; do not let a global cache leak one tenant's data to another due to misconfigured filters or improper operator ordering.
 
-### 5.1. Kết hợp snapshot và live feed
+### 5.1. Combining Snapshot and Live Feed
 
-Một màn hình thường cần cả lịch sử ban đầu lẫn cập nhật mới. Có thể đọc snapshot tới một sequence boundary rồi đăng ký live feed từ sequence tiếp theo:
+A screen often needs both initial history and new updates. You can read a snapshot up to a sequence boundary and then subscribe to the live feed from the next sequence:
 
 ```text
-1. Đọc snapshot có watermark = 4200
-2. Đăng ký live feed với afterSequence = 4200
-3. Bỏ event <= 4200 nếu nguồn có thể phát trùng
-4. Ghép snapshot với event mới theo sequence
+1. Read snapshot with watermark = 4200
+2. Subscribe to live feed with afterSequence = 4200
+3. Discard events <= 4200 if the source may emit duplicates
+4. Merge snapshot with new events in sequence order
 ```
 
-Nếu chỉ gọi query lịch sử rồi sau đó mới subscribe live feed, có thể bỏ lỡ event phát ra giữa hai thao tác. Cần watermark, cursor hoặc cơ chế subscribe-before-snapshot có quy tắc deduplicate để tránh gap/duplicate.
+If you simply run a history query and then subscribe to the live feed afterward, events emitted between the two operations can be missed. You need a watermark, cursor, or subscribe-before-snapshot mechanism with deduplication rules to avoid gaps/duplicates.
 
-## 6. Backpressure khi nhiều subscriber dùng chung nguồn
+## 6. Backpressure When Multiple Subscribers Share a Source
 
-Nguồn riêng có thể điều tiết độc lập theo demand của từng client. Với nguồn multicast, một publisher upstream phải phục vụ nhiều nhánh subscriber, do đó cần chọn chính sách khi tốc độ tiêu thụ khác nhau.
+A separate source can be throttled independently based on each client's demand. With a multicast source, a single upstream publisher must serve multiple subscriber branches, so you must choose a policy when consumption rates differ.
 
-### 6.1. Subscriber chậm có thể ảnh hưởng cả nhóm
+### 6.1. A Slow Subscriber Can Affect the Entire Group
 
-Toán tử `publish()` của Reactor phối hợp demand giữa các subscriber. Khi một subscriber chưa có demand, upstream có thể bị tạm dừng để không phát vượt nhu cầu chung. Điều này giữ backpressure, nhưng subscriber chậm có thể làm chậm cả feed dùng chung.
+Reactor's `publish()` operator coordinates demand across subscribers. When one subscriber has no demand, the upstream may be paused so it does not emit beyond common demand. This preserves backpressure, but a slow subscriber can slow down the entire shared feed.
 
-Nếu mọi subscriber cần nhận đầy đủ từng event theo thứ tự, việc phối hợp demand có thể là lựa chọn đúng. Nếu feed là telemetry trạng thái mới nhất và có thể bỏ các giá trị trung gian, cần chính sách buffer/drop riêng cho mỗi nhánh.
+If every subscriber must receive every event in full and in order, coordinating demand may be the right choice. If the feed is latest-state telemetry and intermediate values can be dropped, you need per-branch buffer/drop policies.
 
-### 6.2. Buffer hữu hạn cho từng nhánh
+### 6.2. Bounded Buffer per Branch
 
-Ví dụ một client theo dõi vị trí thiết bị chỉ cần trạng thái gần nhất. Có thể đặt buffer hữu hạn và bỏ phần tử cũ nhất khi client không theo kịp:
+For example, a client tracking device location only needs the most recent state. You can add a bounded buffer and drop the oldest item when the client cannot keep up:
 
 ```java
 public Flux<TelemetryEvent> watchLatest(
@@ -230,57 +230,57 @@ public Flux<TelemetryEvent> watchLatest(
 }
 ```
 
-Buffer nằm trên nhánh subscriber, giới hạn tối đa 128 phần tử. Khi vượt giới hạn, `DROP_OLDEST` bỏ trạng thái cũ và giữ dữ liệu mới hơn. Đây là lựa chọn có thể chấp nhận cho một số telemetry hoặc vị trí; không phù hợp cho command, giao dịch tài chính hay event cần xử lý đầy đủ.
+The buffer sits on the subscriber branch, limited to a maximum of 128 elements. When the limit is exceeded, `DROP_OLDEST` discards old state and keeps newer data. This is acceptable for some telemetry or locations; it is not suitable for commands, financial transactions, or events that require complete processing.
 
-Buffer hữu hạn không biến dữ liệu thành durable. Khi buffer đầy, dữ liệu vẫn bị loại bỏ theo chính sách. Cần đo số phần tử bị drop và hiển thị/ghi nhận tình trạng mất dữ liệu nếu nghiệp vụ cần.
+A bounded buffer does not make data durable. When the buffer fills up, data is still discarded according to policy. You should measure dropped items and surface/record data loss if required by the business.
 
-### 6.3. Không dùng một chiến lược drop cho mọi loại dữ liệu
+### 6.3. Do Not Use One Drop Strategy for All Data Types
 
-| Loại dữ liệu | Chính sách thường phù hợp |
+| Data Type | Usually Appropriate Policy |
 |---|---|
-| Vị trí con trỏ, telemetry trạng thái mới nhất | Có thể `DROP_OLDEST` hoặc latest-value nếu chấp nhận bỏ trạng thái trung gian. |
-| Metric quan sát có thể lấy mẫu | Sampling, aggregation hoặc buffer hữu hạn. |
-| Lệnh điều khiển thiết bị | Không drop âm thầm; cần xác nhận, sequence và queue có giới hạn. |
-| Sự kiện giao dịch/kiểm toán | Durable log/broker, offset hoặc acknowledgement; không dựa vào in-memory multicast. |
-| Notification có thể truy vấn lại | Lưu trạng thái bền vững và cho phép client đọc lại theo cursor. |
+| Cursor position, latest-state telemetry | Can use `DROP_OLDEST` or latest-value if dropping intermediate states is acceptable. |
+| Observable metrics that can be sampled | Sampling, aggregation, or bounded buffer. |
+| Device control commands | Do not drop silently; require confirmation, sequence numbers, and bounded queues. |
+| Transaction/audit events | Durable log/broker, offsets, or acknowledgements; do not rely on in-memory multicast. |
+| Re-queryable notifications | Persist state durably and allow clients to re-read by cursor. |
 
-Nếu một subscriber chậm không được phép ảnh hưởng subscriber khác và cũng không được mất event, cân nhắc tách consumer/queue riêng cho từng subscriber hoặc dùng broker có retention/offset. Một shared `Flux` trong bộ nhớ không thể tự cung cấp mọi bảo đảm giao nhận.
+If a slow subscriber must not affect other subscribers and must not lose events either, consider separating a dedicated consumer/queue per subscriber or using a broker with retention/offsets. An in-memory shared `Flux` cannot provide all delivery guarantees on its own.
 
-## 7. Multicast khác với competing consumers
+## 7. Multicast Differs from Competing Consumers
 
-Chia sẻ một nguồn cho nhiều bên nhận thường có nghĩa **mỗi subscriber nhận một bản của mỗi event**. Đây là multicast/pub-sub.
+Sharing a source across multiple receivers usually means **each subscriber receives a copy of every event**. This is multicast/pub-sub.
 
-Trong mô hình competing consumers hoặc consumer group, nhiều worker chia nhau xử lý event; mỗi event thường được giao cho một worker trong nhóm theo semantics của broker. Hai mô hình phục vụ mục đích khác nhau:
+In the competing consumers or consumer group model, multiple workers share the load of processing events; each event is typically delivered to one worker in the group per broker semantics. The two models serve different purposes:
 
-| Mục tiêu | Mô hình |
+| Goal | Model |
 |---|---|
-| Mỗi client đang xem dashboard đều nhận cùng bản cập nhật | Multicast/pub-sub |
-| Nhiều worker chia tải xử lý một hàng đợi công việc | Competing consumers/consumer group |
-| Mỗi người dùng có lịch sử và trạng thái riêng | Subscription/queue hoặc query riêng theo người dùng |
-| Cần lưu và phát lại event sau khi client offline | Durable topic/log với cursor hoặc offset |
+| Every client viewing a dashboard receives the same update | Multicast/pub-sub |
+| Multiple workers share the load of processing a work queue | Competing consumers/consumer group |
+| Each user has separate history and state | Per-user subscription/queue or query |
+| Need to store and replay events after a client goes offline | Durable topic/log with cursor or offset |
 
-Không dùng một multicast in-memory để thay thế hàng đợi công việc. Nếu mọi consumer cùng nhận mọi event rồi cùng xử lý side effect, hệ thống có thể thực hiện cùng một công việc nhiều lần.
+Do not use an in-memory multicast to replace a work queue. If every consumer receives every event and processes side effects, the system may execute the same work multiple times.
 
-## 8. Bảo mật và cách ly dữ liệu khi dùng nguồn shared
+## 8. Security and Data Isolation When Using Shared Sources
 
-Nguồn shared làm giảm số upstream subscription nhưng tăng yêu cầu cách ly ở mỗi nhánh downstream. Một lỗi filter có thể khiến event của tenant hoặc thiết bị khác được phát tới client không có quyền.
+A shared source reduces the number of upstream subscriptions but increases isolation requirements on each downstream branch. A filter bug can cause events from another tenant or device to be emitted to an unauthorized client.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- Lấy tenant/principal từ cơ chế xác thực của server; không tin tenant ID do client tự gửi.
-- Áp dụng filter theo tenant và resource ở server trước khi serialize event.
-- Không cache hoặc replay dữ liệu cá nhân qua một vùng cache toàn cục nếu chưa có partition theo quyền.
-- Kiểm tra quyền khi mở stream và khi quyền có thể thay đổi trong lúc stream còn sống.
-- Hủy nhánh subscription khi client rời đi hoặc quyền truy cập bị thu hồi.
-- Không ghi raw event chứa thông tin cá nhân/credential vào log chỉ để debug fan-out.
+- Obtain the tenant/principal from the server's authentication mechanism; do not trust a client-supplied tenant ID.
+- Apply tenant and resource filters on the server before serializing events.
+- Do not cache or replay personal data through a global cache region without permission-based partitioning.
+- Check permissions when opening a stream and when permissions can change while the stream is alive.
+- Cancel the subscriber branch when the client leaves or access is revoked.
+- Do not log raw events containing personal data/credentials just to debug fan-out.
 
-Ví dụ, `sharedFeed` có thể chứa event từ nhiều thiết bị. Mỗi handler phải lấy tenant từ `Principal` đã xác thực rồi lọc ở server. Không gửi toàn bộ feed cho một client để client tự quyết định event nào thuộc về mình.
+For example, `sharedFeed` might contain events from many devices. Each handler must extract the tenant from the authenticated `Principal` and filter on the server. Do not send the entire feed to a client and let the client decide which events belong to it.
 
-## 9. Vòng đời nguồn upstream
+## 9. Upstream Source Lifecycle
 
-Nguồn shared cần một chủ sở hữu vòng đời rõ ràng. Với `publish().refCount(1)`, nguồn được kết nối khi subscriber đầu tiên tham gia và bị hủy khi subscriber cuối cùng rời đi. Cần kiểm tra `gateway.events()` có thực sự unregister listener/đóng broker consumer khi cancellation hay không.
+A shared source needs a clear lifecycle owner. With `publish().refCount(1)`, the source connects when the first subscriber joins and is cancelled when the last subscriber leaves. Verify whether `gateway.events()` actually unregisters listeners/closes the broker consumer upon cancellation.
 
-Với nguồn sống theo vòng đời ứng dụng, có thể chủ động connect và giữ `Disposable` để dispose khi shutdown:
+For a source tied to the application lifecycle, you can actively connect and retain the `Disposable` to dispose of on shutdown:
 
 ```java
 @Component
@@ -307,73 +307,73 @@ public class ApplicationTelemetryFeed implements DisposableBean {
 }
 ```
 
-Trong ví dụ, nguồn được kết nối ngay khi bean được tạo và tồn tại cho tới khi ứng dụng shutdown. Nếu không có subscriber, nguồn vẫn có thể hoạt động và tiêu thụ tài nguyên. Chỉ dùng cách này khi thật sự cần feed luôn chạy; nếu nguồn chỉ cần khi có người xem, `refCount` thường phù hợp hơn.
+In this example, the source connects as soon as the bean is created and remains active until application shutdown. Even with zero subscribers, the source may stay active and consume resources. Only use this approach when the feed truly must run continuously; if the source is only needed when viewers are present, `refCount` is usually more appropriate.
 
-Khi server restart, nguồn in-memory được tạo lại và subscriber RSocket hiện tại sẽ mất kết nối. Nếu cần tiếp tục dữ liệu sau restart, dùng broker/event store bền vững và sequence/cursor; không coi `Flux` trong bộ nhớ là trạng thái phục hồi.
+When the server restarts, the in-memory source is recreated and existing RSocket subscribers will lose their connections. If data must continue across restarts, use a durable broker/event store and sequences/cursors; do not treat an in-memory `Flux` as recoverable state.
 
-## 10. Kết hợp nguồn riêng và nguồn dùng chung
+## 10. Combining Per-Subscription and Shared Sources
 
-Một ứng dụng không cần chọn một chiến lược duy nhất cho mọi route. Có thể dùng nguồn shared cho feed thô và nguồn riêng cho truy vấn lịch sử hoặc filter cá nhân:
+An application does not need to pick a single strategy for every route. You can use a shared source for the raw feed and per-subscription sources for historical queries or personal filters:
 
 ```text
                          ┌─> subscriber A filter tenant/device
 Gateway / Broker ─> Shared live feed ─┼─> subscriber B filter tenant/device
                          └─> subscriber C filter tenant/device
 
-Client D ── REQUEST_STREAM ──> History query riêng ──> Database
-Client E ── REQUEST_STREAM ──> History query riêng ──> Database
+Client D ── REQUEST_STREAM ──> Separate history query ──> Database
+Client E ── REQUEST_STREAM ──> Separate history query ──> Database
 ```
 
-Ví dụ route có thể tách:
+Example route separation:
 
-- `telemetry.live`: dùng nguồn shared để nhận event mới.
-- `telemetry.history`: query riêng theo thiết bị, khoảng thời gian và quyền của từng subscriber.
-- `telemetry.snapshot`: Request-Response trả trạng thái tại một thời điểm.
+- `telemetry.live`: uses a shared source to receive new events.
+- `telemetry.history`: separate query per device, time range, and subscriber permissions.
+- `telemetry.snapshot`: Request-Response returning state at a point in time.
 
-Nếu cần kết hợp history và live, hãy dùng sequence/watermark như phần trước để không bỏ lỡ event ở ranh giới chuyển đổi. Cách tổ chức này vừa tránh lặp lại nguồn live đắt tiền, vừa giữ query lịch sử và quyền truy cập độc lập.
+If you need to combine history and live data, use sequences/watermarks as described earlier so no events are missed at the transition boundary. This organization avoids duplicating expensive live sources while keeping historical queries and access permissions independent.
 
-## 11. Ma trận quyết định
+## 11. Decision Matrix
 
-| Điều kiện | Chọn nguồn riêng | Chọn nguồn shared |
+| Condition | Choose Per-Subscription Source | Choose Shared Source |
 |---|---|---|
-| Mỗi client có query/filter khác nhau | Có | Chỉ share nguồn thô rồi filter riêng nếu an toàn |
-| Nguồn upstream mở connection/listener tốn kém | Cân nhắc giới hạn số client | Thường phù hợp |
-| Cần transaction/snapshot riêng | Phù hợp | Không nên share kết quả transaction |
-| Client có thể đến và rời liên tục | Mỗi nguồn tạo/hủy riêng | Dùng `refCount` nếu nguồn chỉ cần khi có người nhận |
-| Cần mọi subscriber nhận cùng event | Tạo nguồn riêng có thể lặp công việc | Multicast phù hợp |
-| Một subscriber chậm không được làm chậm người khác | Dễ cô lập demand | Cần buffer/drop/queue riêng cho từng nhánh |
-| Không được mất event | Cần nguồn/queue bền vững riêng hoặc cursor | Shared in-memory không đủ; dùng durable broker/log |
-| Dữ liệu cá nhân theo tenant | Dễ cô lập query | Cần partition/filter và kiểm tra quyền chặt chẽ |
+| Each client has different queries/filters | Yes | Only share the raw source and filter separately if safe |
+| Upstream source has expensive connection/listener setup | Consider limiting client count | Usually suitable |
+| Need separate transaction/snapshot | Suitable | Should not share transaction results |
+| Clients join and leave continuously | Created/destroyed per source | Use `refCount` if source is only needed when receivers exist |
+| Every subscriber needs the same events | Separate sources may duplicate work | Multicast is suitable |
+| One slow subscriber must not slow others | Easy to isolate demand | Requires per-branch buffer/drop/queue |
+| Events must not be lost | Need dedicated durable source/queue or cursor | In-memory shared is insufficient; use durable broker/log |
+| Tenant-private data | Easy to isolate queries | Requires strict partitioning/filtering and authorization checks |
 
-Trước khi triển khai, hãy ước lượng số subscriber đồng thời, tốc độ event, kích thước payload, thời gian sống stream, chi phí mở nguồn và mức độ mất dữ liệu cho phép. Dùng những số liệu này để chọn mô hình thay vì chỉ dựa vào việc code ngắn hơn.
+Before implementing, estimate concurrent subscriber counts, event rates, payload sizes, stream lifetimes, source startup costs, and acceptable data loss. Use these numbers to pick a model rather than choosing solely for shorter code.
 
-## 12. Kiểm thử và quan sát
+## 12. Testing and Observability
 
-Nên kiểm thử cả số subscription upstream lẫn hành vi của từng subscriber:
+Test both the number of upstream subscriptions and the behavior of individual subscribers:
 
-1. Với nguồn cold, tạo hai subscriber và xác nhận nguồn được subscribe hai lần.
-2. Hủy subscriber thứ nhất; xác nhận chỉ query/nguồn của subscriber đó bị cancel.
-3. Với `publish().refCount(1)`, tạo nhiều subscriber đồng thời và xác nhận chỉ có một subscription upstream.
-4. Hủy một subscriber nhưng giữ subscriber khác; xác nhận nguồn shared vẫn hoạt động.
-5. Hủy subscriber cuối cùng; xác nhận nguồn upstream được cancel/unregister.
-6. Cho subscriber mới tham gia sau khi feed đã phát event; xác nhận live-only không phát lại event cũ.
-7. Kiểm tra replay/cache có giới hạn và không giữ dữ liệu vượt retention đã định.
-8. Làm một subscriber chậm; xác nhận chính sách publish/backpressure/buffer/drop hoạt động như thiết kế.
-9. Gửi event của nhiều tenant; xác nhận mỗi subscriber chỉ nhận dữ liệu được phép.
-10. Restart nguồn/server; xác nhận reconnect, snapshot và cursor xử lý gap/duplicate theo yêu cầu.
+1. For a cold source, create two subscribers and verify the source is subscribed to twice.
+2. Cancel the first subscriber; verify only that subscriber's query/source is cancelled.
+3. With `publish().refCount(1)`, create multiple concurrent subscribers and verify there is only one upstream subscription.
+4. Cancel one subscriber while keeping another; verify the shared source remains active.
+5. Cancel the last subscriber; verify the upstream source is cancelled/unregistered.
+6. Have a new subscriber join after the feed has emitted events; verify live-only does not replay old events.
+7. Verify replay/cache is bounded and does not retain data past the configured retention.
+8. Slow down one subscriber; verify the publish/backpressure/buffer/drop policy behaves as designed.
+9. Emit events from multiple tenants; verify each subscriber only receives authorized data.
+10. Restart the source/server; verify reconnect, snapshot, and cursor handle gaps/duplicates as required.
 
-Các chỉ số nên theo dõi:
+Metrics to monitor:
 
-- Số subscriber RSocket đang hoạt động theo route.
-- Số subscription upstream và số lần connect/disconnect nguồn.
-- Throughput event, số byte fan-out và số bản sao được phát.
-- Buffer occupancy, số event bị drop và số subscriber chậm.
-- Query count, thời gian query, connection pool và cancellation count.
-- Số lần subscriber join/leave, thời gian stream sống và lỗi nguồn upstream.
-- Số event bị trùng hoặc gap theo sequence nếu có replay/snapshot.
+- Active RSocket subscribers per route.
+- Upstream subscription count and source connect/disconnect counts.
+- Event throughput, fan-out bytes, and emitted copy count.
+- Buffer occupancy, dropped events, and slow subscriber count.
+- Query count, query duration, connection pool usage, and cancellation count.
+- Subscriber join/leave counts, stream lifetime, and upstream source errors.
+- Duplicate or sequence-gap event counts if replay/snapshot is used.
 
-Trong test tích hợp, kiểm tra hành vi qua `RSocketRequester` thật để xác nhận nhiều client có semantics đúng như nguồn riêng/shared dự kiến; unit test cho `Flux` không đủ để kiểm tra route, cancellation và network disconnect.
+In integration tests, verify behavior through a real `RSocketRequester` to confirm multiple clients exhibit the expected per-subscription/shared semantics; unit tests on `Flux` are not enough to verify routes, cancellation, and network disconnects.
 
-## 13. Kết luận
+## 13. Conclusion
 
-Chọn nguồn riêng theo subscription khi mỗi client cần query, quyền, transaction hoặc cancellation độc lập. Chọn nguồn shared khi nhiều client cần cùng một feed và chi phí mở nguồn upstream lớn; dùng multicast có lifecycle rõ ràng như `publish().refCount(1)` nếu nguồn chỉ cần hoạt động khi có người nhận. Với nguồn shared, phải quyết định subscriber đến muộn có replay hay không, cách xử lý subscriber chậm, giới hạn buffer, cách ly tenant và hành vi khi nguồn/server restart. Với event không được phép mất hoặc cần xử lý bền vững, dùng broker/event store có cursor thay vì chỉ dựa vào một publisher trong bộ nhớ.
+Choose a per-subscription source when each client needs independent queries, permissions, transactions, or cancellation. Choose a shared source when multiple clients need the same feed and opening upstream sources is expensive; use a multicast with a clear lifecycle such as `publish().refCount(1)` if the source only needs to run while receivers are present. With a shared source, you must decide whether late subscribers get replay, how to handle slow subscribers, buffer limits, tenant isolation, and behavior on source/server restarts. For events that must not be lost or require durable processing, use a broker/event store with a cursor rather than relying solely on an in-memory publisher.

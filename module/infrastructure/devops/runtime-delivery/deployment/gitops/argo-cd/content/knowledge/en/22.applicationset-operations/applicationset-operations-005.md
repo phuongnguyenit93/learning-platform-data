@@ -1,74 +1,74 @@
-# Quản lý trường được bỏ qua và giới hạn sửa Application được sinh
+# Managing Ignored Fields and Edit Restrictions on Generated Applications
 
-## Mục tiêu và tình huống mở đầu
+## Objectives and Opening Scenario
 
-Một ApplicationSet quản lý nhiều Application. Nhóm vận hành muốn tạm giữ revision khác cho một ứng dụng, trong khi template vẫn quản lý project, destination và các cấu hình còn lại. Một công cụ khác cần ghi annotation chứa mã sự cố mà không bị controller xóa.
+An ApplicationSet manages multiple Applications. An operations team wants to temporarily hold a different revision on one application while the template continues managing `project`, `destination`, and the remaining settings. Another tool needs to write an annotation carrying an incident ticket ID without the controller overwriting it.
 
-Nếu bỏ qua toàn bộ spec, hệ thống mất quá nhiều quyền kiểm soát từ khai báo. Nếu không có ngoại lệ, controller có thể ghi lại những thay đổi live cần thiết. Nếu cấp quyền update rộng chỉ vì muốn sửa một field, người dùng có thể sửa cả những field ngoài nhu cầu.
+If the entire spec is ignored, the system loses too much declarative control. If no exceptions exist, the controller overwrites necessary live changes. If broad update permissions are granted just so someone can edit one field, users can alter fields beyond their intended scope.
 
-Bài học thuộc phạm vi DEVOPS_ARGO_CD: Git là nguồn trạng thái mong muốn, ApplicationSet sinh Application và Argo CD đối soát workload với Kubernetes. Mục tiêu là quản lý ngoại lệ có phạm vi rõ và giới hạn đúng chủ thể sửa, thay vì để nhiều công cụ tranh nhau cùng một field.
+This lesson falls within the scope of DEVOPS_ARGO_CD: Git is the source of desired state, ApplicationSet generates Applications, and Argo CD reconciles workloads against Kubernetes. The goal is managing tightly scoped exceptions and restricting exactly which actors can edit fields, instead of letting multiple tools fight over the same field.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Lập hợp đồng sở hữu field giữa template, generator, người vận hành và công cụ khác.
-- Dùng ignoreApplicationDifferences với JSON Pointer hoặc JQ theo scope cụ thể.
-- Dùng preservedFields cho metadata phù hợp.
-- Đọc policy create/update/delete hiệu lực của controller.
-- Hiểu giới hạn MergePatch khi ngoại lệ nằm trong list.
-- Phân biệt cơ chế giữ field với RBAC/admission.
-- Kiểm chứng ngoại lệ bằng ca canary/control và cập nhật không bị ignore.
-- Đóng ngoại lệ và đưa trạng thái cuối về nguồn khai báo.
+- Define a field ownership contract across templates, generators, operators, and external tools.
+- Use `ignoreApplicationDifferences` with JSON Pointers or JQ expressions at specific scopes.
+- Use `preservedFields` for appropriate metadata.
+- Determine the controller's effective create/update/delete policy.
+- Understand MergePatch limitations when exceptions reside inside lists.
+- Distinguish field-retention mechanisms from RBAC and admission controls.
+- Verify exceptions using canary/control cases and non-ignored updates.
+- Close exceptions and bring final state back to the declarative source.
 
-Các ví dụ và kết quả lab là kỳ vọng để kiểm chứng trên phiên bản của môi trường. Bài không khẳng định đã thực thi các lệnh trên cluster cụ thể.
+Examples and lab outcomes are expectations to verify against your environment's version. This lesson does not claim to have run commands on a specific cluster.
 
-## 1. Bắt đầu bằng hợp đồng sở hữu field
+## 1. Start with a Field Ownership Contract
 
-### 1.1. Một field nên có một chủ thể chịu trách nhiệm chính
+### 1.1. Every Field Should Have One Primary Responsible Actor
 
-Ví dụ:
+Example:
 
-| Field | Chủ thể chính | Có ngoại lệ? | Cách kết thúc |
+| Field | Primary Owner | Exceptions Allowed? | How It Ends |
 |---|---|---|---|
-| spec.project | Nền tảng qua template | Không cho nhóm tự sửa | Review thay đổi nền tảng |
-| spec.destination | Nền tảng qua template/dữ liệu được duyệt | Theo quy trình di chuyển | Cập nhật nguồn |
-| spec.source.targetRevision | Quy trình phát hành | Có thể cho một app lab/hotfix | Đưa revision cuối vào dữ liệu generator |
-| Một annotation ticket | Công cụ vận hành | Được giữ theo key | Xóa ticket/đóng incident theo owner |
-| spec.syncPolicy.automated.enabled | Chính sách triển khai | Có thể tạm pause theo scope | Khôi phục và xác nhận live |
-| status | Controller tương ứng | Không là cấu hình người dùng | Không sửa như desired spec |
+| `spec.project` | Platform via template | Not self-editable by app teams | Platform change review |
+| `spec.destination` | Platform via template/approved data | Per migration workflow | Update authoritative source |
+| `spec.source.targetRevision` | Release workflow | Possible for a lab/hotfix app | Bring final revision into generator data |
+| A ticket annotation | Operations tooling | Preserved by key | Remove ticket / close incident per owner |
+| `spec.syncPolicy.automated.enabled` | Deployment policy | Temporarily pausable by scope | Restore and verify live state |
+| `status` | Corresponding controllers | Not user configuration | Do not edit as desired spec |
 
-Bảng phải phản ánh hệ thống thật. Không chọn ignore chỉ vì một field thường xuyên xuất hiện trong diff; cần biết tại sao nó khác và ai sẽ chịu trách nhiệm giá trị live.
+The table must reflect your real system. Do not choose ignore rules simply because a field keeps appearing in diffs; understand why it differs and who owns the live value.
 
-### 1.2. Có ba câu hỏi riêng
+### 1.2. Three Separate Questions
 
 ~~~text
-1. Controller có ghi lại field khi reconcile không?
-2. Chủ thể nào có quyền gửi thay đổi field?
-3. Giá trị nào được phép và được audit như thế nào?
+1. Does the controller overwrite the field during reconciliation?
+2. Which actors have permission to submit changes to the field?
+3. Which values are allowed and how are they audited?
 ~~~
 
-Ignore chủ yếu trả lời câu 1. RBAC và admission cùng quy trình Git trả lời những phần khác của câu 2 và 3.
+Ignore rules primarily answer Question 1. RBAC, admission control, and Git workflows answer Questions 2 and 3.
 
-Một field được controller giữ không tự có nghĩa mọi người được phép sửa. Một field không được ignore cũng không đủ bảo vệ nếu người có quyền sửa có thể gây tác động trước khi bị ghi lại.
+A field retained by the controller does not mean everyone is permitted to edit it. Conversely, an un-ignored field is not sufficiently protected if authorized editors can trigger side effects before reconciliation reverts it.
 
-## 2. Phân biệt các cơ chế dễ nhầm
+## 2. Distinguishing Commonly Confused Mechanisms
 
-| Cơ chế | Phạm vi |
+| Mechanism | Scope |
 |---|---|
-| ApplicationSet.spec.ignoreApplicationDifferences | Khác biệt giữa Application mong muốn từ parent và Application live |
-| ApplicationSet.spec.preservedFields | Những key annotation/label live cần được bảo toàn theo cơ chế tương ứng |
-| ApplicationSet.spec.syncPolicy.applicationsSync | Loại thao tác ApplicationSet controller được thực hiện với child |
-| Application.spec.ignoreDifferences | Khác biệt giữa manifest workload mong muốn và workload live |
-| RespectIgnoreDifferences | Cách sync xử lý các phần ignore ở tầng workload |
-| Argo CD RBAC/Kubernetes RBAC | Ai được gọi thao tác trên các resource/object |
-| Admission | Nội dung yêu cầu có đáp ứng policy khi gửi tới Kubernetes không |
+| `ApplicationSet.spec.ignoreApplicationDifferences` | Differences between the parent's desired Application and the live Application |
+| `ApplicationSet.spec.preservedFields` | Live annotation/label keys to preserve under its corresponding mechanism |
+| `ApplicationSet.spec.syncPolicy.applicationsSync` | Types of operations the ApplicationSet controller may perform on children |
+| `Application.spec.ignoreDifferences` | Differences between desired workload manifests and live workloads |
+| `RespectIgnoreDifferences` | How sync handles ignored sections at the workload layer |
+| Argo CD RBAC / Kubernetes RBAC | Who may invoke actions on resources/objects |
+| Admission | Whether request content satisfies policy when submitted to Kubernetes |
 
-Cấu hình ignoreDifferences trong Application con không tự ngăn ApplicationSet ghi lại revision của chính Application đó. Ngược lại, ignoreApplicationDifferences không tự ngăn Argo CD sửa Deployment.
+Configuring `ignoreDifferences` inside a child Application does not stop the ApplicationSet from overwriting that Application's own revision. Conversely, `ignoreApplicationDifferences` does not stop Argo CD from modifying a Deployment.
 
-Tài liệu diff mô tả lớp workload; tài liệu ApplicationSet resource modification mô tả lớp child Application. [Diff customization](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/), [ApplicationSet modification control](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
+Diff documentation covers the workload layer; ApplicationSet resource modification docs cover the child Application layer. [Diff customization](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/), [ApplicationSet modification control](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
 
-## 3. IgnoreApplicationDifferences có scope cụ thể
+## 3. ignoreApplicationDifferences Has Explicit Scope
 
-### 3.1. Bỏ qua một field của một Application
+### 3.1. Ignoring One Field of One Application
 
 ~~~yaml
 spec:
@@ -78,15 +78,15 @@ spec:
         - /spec/source/targetRevision
 ~~~
 
-Rule nhắm Application tên fields-canary trong tập parent quản lý. Nó không phải một rule toàn cluster áp dụng cho mọi Application cùng tên ở mọi hệ thống.
+This rule targets the Application named `fields-canary` within the parent's managed set. It is not a cluster-wide rule applying to every Application of that name across all systems.
 
-Nếu bỏ name, rule có thể áp dụng cho toàn bộ Application được parent quản lý theo cơ chế phiên bản. Dùng scope hẹp khi nhu cầu chỉ thuộc một ứng dụng.
+If `name` is omitted, the rule can apply to all Applications managed by the parent depending on your version's behavior. Keep scope narrow when an exception belongs to a single application.
 
-Rule không sửa giá trị live. Nó thay cách controller xử lý khác biệt tương ứng. Người hoặc công cụ được giao vẫn cần thực hiện cập nhật qua đường được phép.
+The rule does not modify live values itself; it alters how the controller treats that difference. The designated person or tool must still apply updates through an authorized path.
 
-### 3.2. JSON Pointer là đường dẫn trong JSON
+### 3.2. JSON Pointer Is a Path Within JSON
 
-Ví dụ:
+Examples:
 
 ~~~text
 /spec/source/targetRevision
@@ -94,53 +94,53 @@ Ví dụ:
 /metadata/annotations/ops.example.com~1ticket
 ~~~
 
-Trong key annotation ops.example.com/ticket, dấu chéo bên trong key được viết ~1. Ký tự tilde được escape thành ~0 theo JSON Pointer.
+In the annotation key `ops.example.com/ticket`, the slash inside the key is written as `~1`. Tilde characters are escaped as `~0` per JSON Pointer syntax.
 
-Đừng viết:
+Do not write:
 
 ~~~text
 /metadata/annotations/ops.example.com/ticket
 ~~~
 
-rồi kỳ vọng nó chọn cùng key. Đường đó mô tả cấu trúc token khác.
+expecting it to match the same key. That path describes a different nested token structure.
 
-JSON Pointer dùng quy tắc của RFC 6901, không phải đường dẫn filesystem hay regex. [RFC 6901](https://www.rfc-editor.org/rfc/rfc6901).
+JSON Pointer follows RFC 6901 rules, not filesystem paths or regex. [RFC 6901](https://www.rfc-editor.org/rfc/rfc6901).
 
-### 3.3. Field tồn tại, bị xóa và parent object khác nhau
+### 3.3. Existing Fields, Removed Fields, and Parent Objects Differ
 
-Bỏ qua /spec/syncPolicy/automated/enabled không đồng nghĩa bỏ qua mọi thay đổi của /spec/syncPolicy.
+Ignoring `/spec/syncPolicy/automated/enabled` does not mean ignoring every change to `/spec/syncPolicy`.
 
-Nếu công cụ khác xóa cả automated object hoặc thêm một syncOption khác, rule hẹp có thể không bao phủ ý định đó. Cần kiểm tra cả trường hợp thêm/xóa cấu trúc cha, không chỉ đổi một boolean khi object đã có.
+If another tool deletes the entire `automated` object or adds another `syncOption`, a narrow rule may not cover that intent. Test both adding and deleting parent structures, not just toggling a boolean when the object already exists.
 
-Đừng mở rộng ignore sang cả syncPolicy chỉ để mọi thao tác live “được giữ”. Những field như prune, retry và sync options có tác động riêng cần review.
+Do not widen the ignore rule to all of `syncPolicy` just to make every live change "stick." Fields like `prune`, `retry`, and `syncOptions` carry distinct impacts requiring review.
 
-### 3.4. Ignore không phải desired value
+### 3.4. Ignore Is Not the Desired Value
 
-Một template main cùng rule ignore revision có thể cho phép live giữ hotfix. Preview vẫn có thể hiển thị main vì đó là đầu ra template.
+A template targeting `main` paired with a revision ignore rule lets live state hold a hotfix. Preview output can still show `main` because that is what the template renders.
 
-Vì vậy, khi báo cáo cần có:
+Therefore, reporting should capture:
 
 ~~~text
-Template mong muốn:
+Desired template value:
   main
 
-Field được giao tạm cho live:
-  targetRevision của fields-canary
+Field temporarily delegated to live:
+  targetRevision of fields-canary
 
-Giá trị live được phép:
+Approved live value:
   hotfix-lab
 
-Người sở hữu và thời hạn:
-  Đã ghi nhận trong hồ sơ ngoại lệ
+Owner and expiration:
+  Recorded in the exception registry
 ~~~
 
-Nếu chỉ đọc Git, người vận hành chưa biết đầy đủ trạng thái ngoại lệ đang hoạt động.
+Reading Git alone will not tell operators the full state of active exceptions.
 
-## 4. Chọn field bằng JQ và giới hạn list
+## 4. Selecting Fields with JQ and List Limitations
 
-### 4.1. JQ cho cấu trúc cần điều kiện
+### 4.1. JQ for Conditional Structures
 
-Với multi-source Application:
+For a multi-source Application:
 
 ~~~yaml
 spec:
@@ -153,7 +153,7 @@ spec:
       targetRevision: main
 ~~~
 
-Một rule có thể chọn revision của nguồn values:
+A rule can target the `values` source's revision:
 
 ~~~yaml
 spec:
@@ -163,57 +163,57 @@ spec:
         - '.spec.sources[] | select(.ref == "values").targetRevision'
 ~~~
 
-Điều kiện phải chọn đúng phần tử. Nếu nhiều source cùng có ref hoặc thuộc tính được dùng để chọn, rule có thể rộng hơn dự định.
+The predicate must select the exact element. If multiple sources share the same `ref` or matching attribute, the rule becomes broader than intended.
 
-Nếu chọn theo repoURL nhưng Application có nhiều source cùng repository, cần thêm điều kiện hoặc thiết kế định danh source rõ ràng. Không mặc định URL duy nhất trong mọi cấu hình.
+If selecting by `repoURL` when an Application has multiple sources from the same repository, add further conditions or assign distinct identifiers. Never assume URLs are unique in every configuration.
 
-### 4.2. JSON Pointer theo chỉ số list dễ đổi nghĩa
+### 4.2. Index-Based JSON Pointers on Lists Easily Shift Meaning
 
 ~~~text
 /spec/sources/0/targetRevision
 ~~~
 
-Đường này chọn phần tử ở vị trí 0, không phải một nguồn có danh tính nghiệp vụ cố định. Reorder sources có thể làm nó trỏ sang nguồn khác.
+This path selects index `0`, not a source with a stable business identity. Reordering sources causes it to point to a different source.
 
-JQ có thể giúp chọn theo thuộc tính, nhưng không loại bỏ mọi giới hạn của cách patch list.
+JQ helps select by attribute, yet it does not eliminate all limitations of list patching.
 
-### 4.3. MergePatch có thể thay cả list
+### 4.3. MergePatch Can Replace the Entire List
 
-Tài liệu ApplicationSet mô tả cơ chế cập nhật dùng MergePatch, trong đó một thay đổi list có thể thay toàn bộ list. Vì vậy, dù một revision trong sources được ignore, một thay đổi không bị ignore trong cùng sources có thể kéo field đó về template.
+ApplicationSet documentation notes that updates use MergePatch, where changing a list can replace the whole list. Thus, even if one `targetRevision` inside `sources` is ignored, a non-ignored change elsewhere in `sources` can reset that field back to the template.
 
-Ví dụ:
+Example:
 
 ~~~text
 Live:
   app source revision = main
   values source revision = hotfix-values
 
-Ignore:
+Ignored:
   values source targetRevision
 
-Parent cập nhật:
-  app source path hoặc revision thay đổi
+Parent updates:
+  app source path or revision changes
 
-Kết quả cần kiểm chứng:
-  Toàn bộ sources có thể bị thay.
-  hotfix-values có thể không còn được giữ.
+Outcome to verify:
+  The entire sources list may be replaced.
+  hotfix-values may no longer be retained.
 ~~~
 
-Đừng gọi rule đó là khóa bảo toàn độc lập cho từng phần tử. RFC 7396 mô tả cách JSON Merge Patch xử lý giá trị/list; Argo CD áp dụng thêm logic so sánh và ignore của nó, nên phải kiểm tra hành vi đúng phiên bản. [RFC 7396](https://www.rfc-editor.org/rfc/rfc7396).
+Do not treat such a rule as an independent per-element lock. RFC 7396 defines how JSON Merge Patch handles values and lists; Argo CD applies additional comparison and ignore logic, so verify exact behavior on your version. [RFC 7396](https://www.rfc-editor.org/rfc/rfc7396).
 
-### 4.4. Ca kiểm tra tối thiểu cho list
+### 4.4. Minimum Test Cases for Lists
 
-Cần có ba ca:
+Include three cases:
 
-1. Chỉ field đang ignore thay đổi ở live.
-2. Một field không bị ignore trong cùng phần tử thay đổi.
-3. Một phần tử khác trong cùng list thay đổi hoặc list được reorder.
+1. Only the ignored field changes in live state.
+2. A non-ignored field inside the same list element changes.
+3. Another element in the same list changes, or the list is reordered.
 
-Nếu yêu cầu vận hành bắt buộc field phải giữ qua mọi cập nhật list mà release không bảo đảm, đổi thiết kế ownership hoặc quy trình. Không chỉ thêm nhiều biểu thức ignore rồi giả định vấn đề đã hết.
+If operational requirements demand preserving a field across any list edit and your release cannot guarantee it, change the ownership design or workflow rather than piling on more ignore expressions assuming the problem disappears.
 
-## 5. PreservedFields cho annotation và label
+## 5. preservedFields for Annotations and Labels
 
-### 5.1. Cấu hình theo key metadata
+### 5.1. Configure by Metadata Key
 
 ~~~yaml
 spec:
@@ -224,81 +224,81 @@ spec:
       - ops.example.com/maintenance
 ~~~
 
-Các key ở đây là tên annotation/label nguyên vẹn, không dùng escape JSON Pointer.
+Keys here are raw annotation/label names without JSON Pointer escaping.
 
-Preserved fields phù hợp khi một công cụ vận hành quản lý metadata của Application, chẳng hạn ticket hoặc trạng thái điều phối, và ApplicationSet cần không ghi đè key đó trong quá trình reconcile.
+Preserved fields work well when an operational tool manages Application metadata—such as tickets or orchestration state—and the ApplicationSet must avoid overwriting those keys during reconciliation.
 
-Nó không phải cơ chế giữ một field spec bất kỳ. Đừng đưa /spec/source/targetRevision vào danh sách annotations rồi kỳ vọng cùng hiệu quả.
+It is not a mechanism for retaining arbitrary spec fields. Do not put `/spec/source/targetRevision` under `annotations` expecting the same effect.
 
-### 5.2. Không tự tạo giá trị
+### 5.2. Does Not Auto-Create Values
 
-Khai báo preserved key không tự tạo annotation hoặc label đó. Nếu key chưa có, cần nguồn được giao ghi giá trị theo hợp đồng.
+Declaring a preserved key does not create that annotation or label automatically. If missing, the designated writer must supply the value per contract.
 
-Với triển khai v3.6.0 được đối chiếu, controller lấy giá trị preserved đang có trên child và đưa vào metadata dùng để cập nhật. Vì vậy, một giá trị live đã tồn tại có thể được giữ ngay cả khi template có giá trị khác cùng key.
+In the referenced `v3.6.0` implementation, the controller reads existing preserved values from the child and carries them into the metadata used for updates. Hence an existing live value can persist even if the template specifies a different value for that same key.
 
-Nếu muốn template giành lại quyền sở hữu, cần đóng preserved rule và xác nhận live sau reconciliation. Chỉ sửa template cùng key có thể chưa đạt mục tiêu.
+If the template needs to reclaim ownership, remove the preserved rule and verify live state after reconciliation. Editing the template's value for that key alone may not accomplish it.
 
-### 5.3. Cấu hình toàn cục cũng ảnh hưởng
+### 5.3. Global Configurations Also Apply
 
-Controller có thể có global preserved annotations/labels, cùng một số annotation được xử lý đặc biệt. Chỉ đọc preservedFields của một parent chưa đủ giải thích mọi key live được giữ.
+The controller may configure global preserved annotations/labels, plus certain annotations handled specially. Reading a single parent's `preservedFields` is not enough to explain every live key that persists.
 
-Khi điều tra, kiểm kê cấu hình controller và release. Không dùng annotation refresh/notification đặc biệt làm ca đại diện cho mọi metadata.
+When investigating, inventory controller settings and release notes. Do not treat special refresh/notification annotations as representative of all metadata behavior.
 
-### 5.4. Metadata có thể mang quyền
+### 5.4. Metadata Can Carry Authority
 
-Một label maintenance có thể được hệ thống khác dùng để bỏ qua rollout, chọn cluster hoặc cấp ngoại lệ policy. Khi đó quyền sửa label là quyền có tác động thực tế.
+A `maintenance` label might be used by another system to skip rollouts, select clusters, or grant policy exceptions. In such cases, permission to edit that label carries real operational impact.
 
-Không coi annotation/label là an toàn chỉ vì nó không nằm trong spec. Cần bảo vệ những key có ý nghĩa quyền, vòng đời hoặc định tuyến.
+Do not assume annotations/labels are harmless just because they live outside `spec`. Protect keys carrying privilege, lifecycle, or routing meaning.
 
-## 6. Giới hạn sửa bằng policy của ApplicationSet
+## 6. Restricting Edits via ApplicationSet Policy
 
-### 6.1. Policy điều khiển controller, không điều khiển người dùng
+### 6.1. Policy Controls the Controller, Not Users
 
-| Policy hiệu lực | Create child | Update child | Delete do thay đổi tập |
+| Effective Policy | Create Child | Update Child | Delete on Set Drift |
 |---|---|---|---|
-| sync | Có | Có | Có |
-| create-only | Có | Không | Không |
-| create-update | Có | Có | Không |
-| create-delete | Có | Không | Có |
+| `sync` | Yes | Yes | Yes |
+| `create-only` | Yes | No | No |
+| `create-update` | Yes | Yes | No |
+| `create-delete` | Yes | No | Yes |
 
-Một field applicationsSync trong parent chỉ có tác dụng theo cấu hình controller và cơ chế cho phép override của release. Nếu global policy đang được dùng mà override chưa bật, đừng mặc định field parent thắng.
+A parent's `applicationsSync` field takes effect depending on controller settings and release override rules. If a global policy is active without overrides enabled, do not assume the parent's field wins.
 
-Đọc policy hiệu lực trước khi dùng một ca “ignore hoạt động”. Nếu controller bị chặn mọi update, field live được giữ chưa chứng minh rule ignore đã đúng.
+Check the effective policy before trusting a test claiming "ignore works." If the controller is blocked from all updates, a live field staying put does not prove the ignore rule is correct.
 
-### 6.2. Create-only không phải pause toàn bộ hệ thống
+### 6.2. create-only Does Not Pause the Whole System
 
-Khi controller không update child:
+When the controller stops updating children:
 
-- Các Application hiện có vẫn có thể đọc source.
-- Auto-sync của child vẫn có thể hoạt động.
-- Người có quyền vẫn có thể manual sync.
-- Operation đã được chấp nhận vẫn cần đánh giá.
-- Tạo mới hoặc xóa còn phụ thuộc policy được chọn.
-- GC khi parent bị xóa là một đường vòng đời khác.
+- Existing Applications can still read sources.
+- Child auto-sync can still operate.
+- Authorized users can still run manual syncs.
+- Already accepted operations still require assessment.
+- Creation or deletion still depends on the selected policy.
+- GC when the parent is deleted follows a separate lifecycle path.
 
-Vì vậy, không dùng create-only như một nút dừng workload mà không kiểm tra tầng Application.
+Therefore, do not use `create-only` as a workload freeze button without checking the Application layer.
 
-### 6.3. Không dùng global policy cho một ngoại lệ nhỏ
+### 6.3. Do Not Use Global Policy for a Small Exception
 
-Thay policy toàn controller có thể ảnh hưởng mọi ApplicationSet trong cài đặt. Nếu nhu cầu chỉ là giữ ticket hoặc tạm thay revision một child, chọn cơ chế phạm vi nhỏ phù hợp.
+Changing controller-wide policy affects every ApplicationSet in the installation. If you only need to keep a ticket or temporarily hold one child's revision, use an appropriately narrow mechanism.
 
-Ngược lại, một hệ thống muốn chỉ tạo Application ban đầu rồi giao quản lý cho chủ thể khác cần một thiết kế ownership rõ hơn một danh sách ignore ngày càng dài.
+Conversely, a system meant only to bootstrap initial Applications and hand management to another actor needs a clear ownership design rather than an ever-growing list of ignores.
 
-## 7. RBAC và admission mới giới hạn chủ thể sửa
+## 7. Only RBAC and Admission Restrict Who Can Edit
 
-### 7.1. Ignore không phải ACL theo field
+### 7.1. Ignore Is Not a Field-Level ACL
 
-Một rule ignore revision không tự nói “người này chỉ sửa được revision”. Người có applications update qua Argo CD API có thể được phép sửa nhiều phần cấu hình Application theo đường endpoint và ràng buộc liên quan.
+An ignore rule on `revision` does not say "this user can only edit revision." Anyone holding `applications` `update` via the Argo CD API may be allowed to edit broad parts of the Application configuration depending on endpoints and constraints.
 
-RBAC theo resource/action/object không phải một whitelist JSON field. Cú pháp action update/* ở Argo CD còn có ý nghĩa liên quan managed resource theo cơ chế fine-grained RBAC; nó không phải cách viết JSON Pointer cho Application.spec.
+Resource/action/object RBAC is not a JSON field whitelist. The `update/*` action syntax in Argo CD relates to managed resources under fine-grained RBAC; it is not JSON Pointer syntax for `Application.spec`.
 
-Đối chiếu đúng bản Argo CD để hiểu quyền update, sync, override, delete và các action liên quan. [RBAC Argo CD](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/).
+Check your exact Argo CD version to understand `update`, `sync`, `override`, `delete`, and related actions. [Argo CD RBAC](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/).
 
-### 7.2. Mô hình người dùng chỉ xem/sync
+### 7.2. View/Sync-Only User Model
 
-Một thiết kế ưu tiên Git có thể cấp quyền xem và sync theo phạm vi, giữ thay đổi spec qua PR được review.
+A Git-first design can grant view and sync rights within a scope while keeping spec changes inside reviewed PRs.
 
-Ví dụ policy minh họa:
+Illustrative policy snippet:
 
 ~~~csv
 p, role:team-a-operator, applications, get, team-a/*, allow
@@ -306,47 +306,47 @@ p, role:team-a-operator, applications, sync, team-a/*, allow
 g, academy:team-a, role:team-a-operator
 ~~~
 
-Đây không phải bộ RBAC hoàn chỉnh. Quyền hiệu lực còn có baseline, role khác, group, project role và cấu hình phiên bản. Việc không có dòng update trong đoạn ví dụ chưa chứng minh user thực tế bị từ chối update.
+This is not a complete RBAC setup. Effective permissions also involve baselines, other roles, groups, project roles, and version configurations. Absence of an `update` line here does not by itself prove a real user is denied `update`.
 
-Sync cũng có thể gây thay đổi workload theo operation/configuration, gồm các tác động cần review. Không gọi role xem/sync là chỉ đọc.
+`sync` can also modify workloads depending on operations and configurations, including impacts needing review. Do not describe view/sync roles as read-only.
 
-### 7.3. Kubernetes direct write là một cửa khác
+### 7.3. Direct Kubernetes Writes Are Another Entry Point
 
-Nếu người dùng có kubeconfig cho phép patch Application CR trong namespace điều khiển, việc họ không có nút sửa UI chưa đóng đường sửa trực tiếp.
+If users have a kubeconfig permitting them to patch Application CRs in the control namespace, lacking an Edit button in the UI does not close direct edits.
 
-Kubernetes RBAC cũng thường giới hạn resource/verb/namespace, không phải mọi field nội dung. Khi cần cho một chủ thể sửa đúng một số field, cần thiết kế API trung gian hoặc admission phù hợp, cùng kiểm tra quyền thật.
+Kubernetes RBAC also typically restricts resource/verb/namespace rather than individual content fields. When an actor should edit only certain fields, design an intermediary API or admission policy alongside real permission tests.
 
-### 7.4. Admission cần xét oldObject, object và writer
+### 7.4. Admission Must Inspect oldObject, object, and Writer Identity
 
-Một policy nội dung có thể kiểm tra rằng với nhóm chủ thể cụ thể, chỉ các field được giao thay đổi còn project/source/destination phải giữ nguyên hoặc thuộc allowlist.
+A content policy can verify that for specific actors, only delegated fields changed while `project`, `source`, and `destination` remain unchanged or within an allowlist.
 
-Cần hiện thực chính xác trên schema, version và kiểu request của hệ thống. Controller cập nhật child và người dùng cập nhật child có thể có danh tính Kubernetes khác nhau; Argo CD API có thể gửi request theo service account máy chủ thay vì username người dùng ở lớp Kubernetes.
+Implement this accurately against your cluster's schema, version, and request types. The controller updating a child and a user updating a child may carry different Kubernetes identities; the Argo CD API server may submit requests under its own service account rather than the end user's username at the Kubernetes layer.
 
-Vì vậy, không giả định admission luôn thấy tác giả Git hoặc user Argo CD trực tiếp. Không tin annotation “updated-by” do người viết tự đặt làm bằng chứng danh tính.
+Thus, do not assume admission always sees the Git author or Argo CD user directly. Never trust a writer-supplied `updated-by` annotation as identity proof.
 
-Policy còn cần binding/match để thực sự áp dụng. [Validating Admission Policy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/).
+Policies also require matching bindings to actually enforce. [Validating Admission Policy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/).
 
-## 8. Lab: một ngoại lệ revision và một key metadata được bảo toàn
+## 8. Lab: One Revision Exception and One Preserved Metadata Key
 
-### 8.1. Chuẩn bị
+### 8.1. Preparation
 
-Dùng Argo CD lab riêng, context Kubernetes platform-lab và Argo CD context lab. Các CR trong ví dụ ở namespace argocd.
+Use a dedicated Argo CD lab, Kubernetes context `platform-lab`, and Argo CD context `lab`. Example CRs reside in namespace `argocd`.
 
-Chuẩn bị:
+Prepare:
 
-- Repository thật thay URL example.
-- Hai revision main và hotfix-lab cùng chứa demo/config với ConfigMap vô hại.
-- AppProject field-lab cho phép source, cluster và hai namespace field-canary/field-control.
-- Namespace đã được nền tảng tạo nếu chuyển sang sync workload.
-- Controller cho phép update child.
-- Không có global rule khác che các field thử.
-- Không có child trùng tên từ parent khác.
+- A real repository replacing example URLs.
+- Two revisions, `main` and `hotfix-lab`, both containing `demo/config` with a harmless ConfigMap.
+- AppProject `field-lab` allowing the source, cluster, and namespaces `field-canary`/`field-control`.
+- Pre-created namespaces by the platform if you later test workload sync.
+- Controller permitting child updates.
+- No other global rules masking tested fields.
+- No identically named children from another parent.
 
-Lab không bật auto-sync và không cần sync workload để kiểm tra quyền sở hữu field. Điều này giúp tránh revision thử gây tác động thực thi.
+The lab disables auto-sync and does not require syncing workloads to verify field ownership. This prevents test revisions from causing runtime side effects.
 
-### 8.2. Parent mẫu
+### 8.2. Sample Parent
 
-Lưu field-contract-lab.yaml:
+Save `field-contract-lab.yaml`:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -392,11 +392,11 @@ spec:
         namespace: '{{.targetNamespace}}'
 ~~~
 
-Project, source và destination của lab phải được chuẩn bị phù hợp. Không dùng một repository placeholder để kết luận lỗi source là lỗi ignore.
+Lab project, source, and destinations must be properly prepared. Do not use a placeholder repository and mistake a source error for an ignore error.
 
-Rule revision chỉ nhắm canary. Preserved annotation là một lựa chọn metadata của parent, không có scope name trong cấu trúc preservedFields này; nếu chỉ muốn ngoại lệ cho một child, có thể chọn ignore metadata có name theo thiết kế.
+The revision rule targets only `canary`. The preserved annotation is a parent-wide metadata option lacking a `name` scope in this `preservedFields` structure; if you want a metadata exception for one child only, use a `name`-scoped ignore rule by design.
 
-### 8.3. Preview và áp dụng
+### 8.3. Preview and Apply
 
 ~~~bash
 argocd appset generate field-contract-lab.yaml --argocd-context lab -o yaml
@@ -406,13 +406,13 @@ kubectl --context platform-lab apply -f field-contract-lab.yaml
 kubectl --context platform-lab -n argocd get applications -l app.kubernetes.io/part-of=field-contract-lab -o yaml
 ~~~
 
-Kỳ vọng hai child fields-canary và fields-control cùng revision main. Annotation ticket chưa tự xuất hiện chỉ vì đã khai báo preservedFields.
+Expect both children—`fields-canary` and `fields-control`—at revision `main`. The `ticket` annotation does not appear automatically merely because `preservedFields` is declared.
 
-Đọc owner reference để xác minh đúng parent. Preview mô tả Application được sinh, không tự hiển thị mọi ngoại lệ live đang được giữ.
+Inspect owner references to confirm the right parent. Preview describes generated Applications; it does not display live exceptions currently retained.
 
-### 8.4. Thay revision trên cả hai child
+### 8.4. Change Revision on Both Children
 
-Trên Bash:
+In Bash:
 
 ~~~bash
 kubectl --context platform-lab -n argocd patch application fields-canary --type merge -p '{"spec":{"source":{"targetRevision":"hotfix-lab"}}}'
@@ -420,46 +420,46 @@ kubectl --context platform-lab -n argocd patch application fields-canary --type 
 kubectl --context platform-lab -n argocd patch application fields-control --type merge -p '{"spec":{"source":{"targetRevision":"hotfix-lab"}}}'
 ~~~
 
-Đây là thao tác với credential lab có quyền tương ứng, không phải đề xuất cấp update rộng cho người dùng production.
+This uses authorized lab credentials; it is not a recommendation to grant broad update access to production users.
 
-Đọc lại ngay để xác định request được nhận. Sau đó yêu cầu/quan sát reconciliation theo cơ chế phiên bản:
+Read back immediately to confirm the patches landed. Then trigger/observe reconciliation per your version's mechanism:
 
 ~~~bash
 kubectl --context platform-lab -n argocd annotate applicationset field-contract-lab argocd.argoproj.io/application-set-refresh=true --overwrite
 ~~~
 
-Kỳ vọng sau khi controller xử lý:
+Expected state after controller processing:
 
 ~~~text
-fields-canary: hotfix-lab được giữ theo rule.
-fields-control: trở lại main vì không có rule tương ứng.
+fields-canary: hotfix-lab is retained per rule.
+fields-control: reverts to main because no matching rule applies.
 ~~~
 
-Nếu cả hai đều giữ, kiểm tra policy update/global ignore/controller trước khi gọi ca thành công. Nếu cả hai đều về main, kiểm tra name, path, rule live và phiên bản.
+If both retain `hotfix-lab`, inspect update policy, global ignores, and controller before calling the test successful. If both revert to `main`, check `name`, path, live rule, and version.
 
-### 8.5. Ghi annotation được preserved
+### 8.5. Write the Preserved Annotation
 
 ~~~bash
 kubectl --context platform-lab -n argocd annotate application fields-canary ops.example.com/ticket=INC-LAB-42 --overwrite
 ~~~
 
-Đổi template-generation trong parent từ v1 sang v2, preview và áp dụng lại parent. Việc này tạo một thay đổi không bị ignore để kiểm tra controller vẫn cập nhật child.
+Bump `template-generation` in the parent from `v1` to `v2`, preview, and re-apply the parent. This introduces a non-ignored change to prove the controller still updates children.
 
-Kỳ vọng:
+Expected results:
 
-| Child/field | Kết quả |
+| Child / Field | Outcome |
 |---|---|
-| fields-canary revision | Vẫn hotfix-lab theo ngoại lệ |
-| fields-control revision | Main |
-| template-generation cả hai child | V2 |
-| ticket của canary | INC-LAB-42 được giữ |
-| ticket của control | Không tự có nếu chưa được ghi |
+| `fields-canary` revision | Remains `hotfix-lab` per exception |
+| `fields-control` revision | `main` |
+| `template-generation` on both children | `v2` |
+| `canary` ticket | `INC-LAB-42` preserved |
+| `control` ticket | Absent if never written |
 
-Ca này mạnh hơn việc chỉ đọc child ngay sau annotate, vì đã có một thay đổi template buộc quan sát lại quá trình update.
+This test is stronger than reading children immediately after annotating because a template change forces an observed update cycle.
 
-### 8.6. Thử quyền sửa như một phép đo riêng
+### 8.6. Test Edit Permissions as a Separate Measurement
 
-Với phiên Argo CD của thành viên chỉ được xem/sync theo thiết kế:
+Using an Argo CD session for a member restricted to view/sync by design:
 
 ~~~bash
 argocd account get-user-info --argocd-context team-a-member -o yaml
@@ -467,34 +467,34 @@ argocd account get-user-info --argocd-context team-a-member -o yaml
 argocd account can-i update applications 'field-lab/fields-canary' --argocd-context team-a-member
 ~~~
 
-Kỳ vọng deny chỉ khi quyền hiệu lực đã được cấu hình như vậy. Rule ignore không quyết định câu trả lời can-i.
+Expect `no` (deny) only when effective permissions are actually configured that way. Ignore rules do not decide `can-i` results.
 
-Nếu mục tiêu cần chứng minh endpoint hoặc Kubernetes direct write, thực hiện phép thử lab riêng bằng đúng danh tính và policy. Không suy từ một lệnh can-i rằng mọi cửa ghi đã bị đóng.
+If you need to prove API endpoints or direct Kubernetes writes, run dedicated lab tests with the exact identity and policy. Do not conclude from one `can-i` command that every write path is closed.
 
-### 8.7. Đóng ngoại lệ revision
+### 8.7. Close the Revision Exception
 
-Chọn một trạng thái cuối rõ ràng:
+Choose a clear end state:
 
-- Muốn quay về main: giữ template main và bỏ rule ignore sau khi đánh giá tác động.
-- Muốn giữ hotfix lâu dài: biểu diễn revision trong nguồn dữ liệu/template phù hợp trước khi bỏ rule.
+- To return to `main`: keep template at `main` and remove the ignore rule after assessing impact.
+- To keep the hotfix permanently: represent that revision in generator data or the template properly before removing the rule.
 
-Với lab quay về main, loại bỏ rule revision khỏi parent, áp dụng, refresh và đọc lại child. Kỳ vọng fields-canary trở lại main khi update được phép.
+For the lab's return to `main`, remove the revision rule from the parent, apply, refresh, and re-read the child. Expect `fields-canary` to revert to `main` when updates are permitted.
 
-Không bỏ rule trên ứng dụng auto-sync production mà chưa đánh giá rollout. Trong lab chính không bật auto-sync nên chỉ kiểm tra spec.
+Do not remove a rule on a production auto-sync app without assessing the resulting rollout. The main lab leaves auto-sync off so only spec is checked.
 
-### 8.8. Đóng preserved metadata
+### 8.8. Close Preserved Metadata
 
-Quyết định ticket cần còn hay không và ai quản lý về sau. Nếu template cần sở hữu key trở lại, cập nhật hợp đồng, bỏ preserved rule và kiểm chứng reconciliation.
+Decide whether the `ticket` should stay and who owns it going forward. If the template should reclaim ownership of the key, update the contract, remove the preserved rule, and verify reconciliation.
 
-Không mặc định việc đổi giá trị ticket trong template khi preserved vẫn hoạt động sẽ ghi đè live. Đọc output và live để thấy nguồn nào đang được ưu tiên.
+Do not assume editing the ticket value in the template overwrites live state while preservation remains active. Check generated output and live state to see which source wins.
 
-Khi dọn lab, kiểm kê parent/child/finalizer trước; preserve true không phải lời cho phép xóa namespace dùng chung. Nếu chỉ kiểm tra child và chưa sync workload, ghi nhận rõ điều đó.
+When cleaning up the lab, inventory parent, children, and finalizers first; `preserve: true` is not permission to delete shared namespaces. If you only tested child CRs without syncing workloads, note that clearly.
 
-## 9. Quản lý ngoại lệ auto-sync
+## 9. Managing Auto-Sync Exceptions
 
-Một ngoại lệ auto-sync cần cụ thể hơn câu “cho phép tắt sync”.
+An auto-sync exception needs to be more specific than "allow turning sync off."
 
-Với release hỗ trợ field enabled:
+For releases supporting the `enabled` field:
 
 ~~~yaml
 spec:
@@ -504,165 +504,165 @@ spec:
         - /spec/syncPolicy/automated/enabled
 ~~~
 
-Cần kiểm tra:
+Check:
 
 ~~~text
-Automated object đã tồn tại chưa?
-Công cụ thao tác đổi enabled hay xóa cả object?
-Enabled false có được bản CRD/controller hỗ trợ không?
-Parent/global policy có ảnh hưởng không?
-Operation đang chạy có cần xử lý riêng không?
-Manual sync còn được cho phép không?
-Thời hạn ngoại lệ là bao lâu?
+Does the automated object already exist?
+Does the tool toggle enabled or delete the entire object?
+Is enabled: false supported by the CRD/controller version?
+Do parent/global policies interfere?
+Do running operations require separate handling?
+Is manual sync still permitted?
+How long does the exception last?
 ~~~
 
-Enabled null hoặc automated object rỗng có thể mang ý nghĩa bật tự động sync theo cơ chế được tài liệu mô tả. Không dùng null như từ đồng nghĩa chắc chắn với false. [Automated sync policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
+`enabled: null` or an empty `automated` object can mean enabling auto-sync under documented semantics. Do not treat `null` as a guaranteed synonym for `false`. [Automated sync policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
 
-Nếu bản cũ chưa có enabled, chọn quy trình phù hợp release thay vì đưa field mới vào rồi bỏ qua warning.
+If an older release lacks `enabled`, choose a release-appropriate workflow rather than injecting an unsupported field and ignoring warnings.
 
-Đừng ignore toàn bộ syncPolicy khi chỉ cần một công tắc. Phạm vi rộng có thể khiến prune, retry hoặc sync options mất nguồn quản lý như dự kiến.
+Do not ignore all of `syncPolicy` when you only need one toggle. A broad scope can strip management from `prune`, `retry`, or `syncOptions`.
 
-## 10. Thiết kế policy cho nhiều nhóm
+## 10. Designing Policies for Multiple Teams
 
-### 10.1. Giữ field ranh giới ở nền tảng
+### 10.1. Keep Boundary Fields with the Platform
 
-Những field như project, destination server, repository và nguồn credential thường cần owner nền tảng hoặc quy trình phát hành được duyệt.
+Fields such as `project`, `destination.server`, repositories, and credential sources generally need platform ownership or an approved release workflow.
 
-Không đưa chúng vào ignore rộng để nhóm ứng dụng tự sửa mà vẫn gọi hệ thống là được giới hạn bởi template. Khi field bị giao cho live, template không còn là rào chắn duy nhất.
+Do not place them in broad ignores for app teams to self-edit while still claiming the system is constrained by the template. Once delegated to live state, the template is no longer the sole guardrail.
 
-### 10.2. Phân biệt tham số nghiệp vụ và ngoại lệ vận hành
+### 10.2. Distinguish Business Parameters from Operational Exceptions
 
-Một revision khác theo môi trường là nhu cầu phát hành thường xuyên, nên có thể là tham số generator được review. Một hotfix tạm trong sự cố có thể dùng ngoại lệ với thời hạn.
+An environment-specific revision is a routine release need and belongs in reviewed generator parameters. A temporary hotfix during an incident justifies a time-bound exception.
 
-Nếu cùng một ngoại lệ liên tục được gia hạn, đó là dấu hiệu mô hình dữ liệu chưa biểu diễn đúng nhu cầu. Cần đưa khác biệt vào nguồn khai báo thay vì để live thành nguồn bí mật thứ hai.
+If the same exception keeps getting renewed, the data model is failing to express real needs. Move the variance into declarative sources instead of turning live state into a second hidden source of truth.
 
-### 10.3. Hạn chế quyền sửa chính rule ignore
+### 10.3. Restrict Who Can Edit Ignore Rules Themselves
 
-Ai sửa được parent hoặc nguồn Git chứa rule có thể mở rộng ngoại lệ. Vì vậy, kiểm soát quyền ApplicationSet và review Git là một phần của ranh giới.
+Anyone who can edit the parent or the Git source containing rules can broaden exceptions. Consequently, ApplicationSet permissions and Git reviews form part of the security boundary.
 
-Không chỉ hạn chế người patch child trong khi cho cùng người đó tự merge một rule /spec áp dụng toàn bộ tập.
+Do not restrict users from patching children while letting those same users merge a `/spec` ignore rule applying to the entire fleet.
 
-## 11. Quan sát field bị ignore
+## 11. Observing Ignored Fields
 
-Ignore không có nghĩa không cần quan sát. Cần báo cáo định kỳ hoặc theo sự kiện về:
+Ignored does not mean unmonitored. Generate periodic or event-driven reports on:
 
-- Field live khác template nhưng được phép.
-- Giá trị hiện tại và nguồn chịu trách nhiệm.
-- Ngoại lệ quá hạn.
-- App không còn khớp name của rule.
-- Rule rộng không còn lý do.
-- Child được tạo lại nên giá trị ngoại lệ cũ không còn.
-- Thay đổi list có thể làm ngoại lệ bị reset.
-- Writer khác đang tranh field.
+- Live fields differing from the template intentionally.
+- Current values and responsible owners.
+- Expired exceptions.
+- Apps no longer matching a rule's `name`.
+- Broad rules lacking justification.
+- Recreated children that lost prior live exception values.
+- List changes that could reset exceptions.
+- Competing writers contesting the same field.
 
-Một dashboard chỉ hiển thị ApplicationSet không lỗi có thể không cho thấy revision live được giữ ngoài Git. Bằng chứng vận hành cần phản ánh những field chủ động giao quyền.
+A dashboard showing only "ApplicationSet has no errors" hides live revisions drifting from Git. Operational evidence must surface delegated fields.
 
-Không bỏ qua mọi khác biệt để làm trạng thái “xanh” nếu không có owner và lý do cụ thể.
+Do not ignore differences indiscriminately just to turn statuses "green" without explicit owners and rationale.
 
-## 12. Chẩn đoán rule không như dự kiến
+## 12. Diagnosing Unexpected Rule Behavior
 
-| Hiện tượng | Điều cần kiểm tra |
+| Symptom | What to Check |
 |---|---|
-| Field vẫn bị ghi lại | Rule name/path, source hay sources, cấu trúc cha, phiên bản |
-| Field không bị ghi lại dù rule sai | Controller không update, global ignore/preserved, lỗi reconcile |
-| Metadata giữ giá trị cũ | Preserved key có live precedence, global config |
-| Template sửa nhưng child không đổi | Ignore, policy create-only/create-delete, generator override |
-| Rule JQ không tác dụng | Selector có chọn đúng phần tử không, key có tồn tại không |
-| Một source thay làm ngoại lệ source khác mất | MergePatch thay list |
-| Reorder list đổi field được chọn | JSON Pointer theo chỉ số hoặc điều kiện không ổn định |
-| User sửa được ngoài field được giao | Ignore không phải ACL; RBAC/admission hoặc API trung gian |
-| User bị chặn dù field đã ignore | Quyền API/Kubernetes, project hoặc admission chưa cho |
-| Auto-sync bật lại | Parent sở hữu field hoặc rule hẹp không bao phủ thao tác |
-| Xóa child rồi tạo lại mất ngoại lệ | Ngoại lệ live không phải dữ liệu khai báo ban đầu |
-| Parent rule bị trả về cũ | Parent được GitOps/Helm/operator khác quản lý |
+| Field still gets overwritten | Rule `name`/path, `source` vs `sources`, parent structure, version |
+| Field not overwritten despite broken rule | Controller blocked from updating, global ignore/preserve, reconcile errors |
+| Metadata keeps old value | Preserved key has live precedence, global config |
+| Template edited yet child unchanged | Ignore rule, `create-only`/`create-delete` policy, generator override |
+| JQ rule has no effect | Does selector match right element, does key exist |
+| Changing one source drops another's exception | MergePatch replacing list |
+| Reordering list changes selected field | Index-based JSON Pointer or unstable predicate |
+| User edits outside delegated fields | Ignore is not an ACL; check RBAC/admission or intermediary API |
+| User blocked despite ignored field | API/Kubernetes permissions, project, or admission denying write |
+| Auto-sync turns back on | Parent owns field or narrow rule missed the mutation |
+| Deleting/recreating child loses exception | Live exception wasn't in initial declarative data |
+| Parent rule reverts to old config | Parent managed by another GitOps/Helm/operator source |
 
-Để điều tra, thu thập ba bản: nguồn parent/generator ở revision cụ thể, output generate và Application live.
+To investigate, collect three snapshots: parent/generator source at the specific revision, `generate` output, and live Application.
 
-Nếu cần debug patch controller, dùng mức log theo quy trình môi trường và bảo vệ dữ liệu trong spec/template. Không bật debug toàn cục chỉ để thử một key metadata mà không đánh giá phạm vi.
+If controller patch debugging is needed, use log levels per environment policy while protecting sensitive spec/template data. Do not enable global debug logging just to test one metadata key without assessing scope.
 
-## 13. Các ca kiểm tra nên giữ cùng cấu hình
+## 13. Test Cases to Maintain Alongside Configuration
 
-| Ca | Mục đích |
+| Case | Purpose |
 |---|---|
-| Canary ignored, control không ignored | Chứng minh scope name |
-| Cập nhật một field không ignored | Chứng minh controller vẫn update |
-| Missing field và thêm/xóa object cha | Chứng minh rule đúng cấu trúc |
-| Annotation có dấu chéo | Kiểm tra JSON Pointer escape |
-| Preserved key chưa có | Chứng minh rule không tự tạo giá trị |
-| Preserved key live khác template | Kiểm tra nguồn ưu tiên theo release |
-| List có field khác đổi | Kiểm tra MergePatch limitation |
-| Global policy khác parent policy | Xác định cấu hình hiệu lực |
-| User không có update | Tách ACL khỏi ignore |
-| Người có direct Kubernetes write | Đánh giá cửa ghi khác |
-| Child bị tạo lại trong lab | Xem giá trị khởi tạo và ngoại lệ mất/được phục hồi ra sao |
-| Bỏ rule | Chứng minh quyền sở hữu trở lại nguồn khai báo |
+| Canary ignored, control un-ignored | Prove `name` scoping |
+| Update a non-ignored field | Prove controller still updates |
+| Missing field and add/remove parent object | Prove structural accuracy of rule |
+| Annotation containing slashes | Verify JSON Pointer escaping |
+| Unset preserved key | Prove rule does not auto-create values |
+| Preserved live key differs from template | Verify release-specific source precedence |
+| Another field in list changes | Verify MergePatch limitation |
+| Global policy differs from parent policy | Confirm effective policy |
+| User without `update` permission | Separate ACL from ignore |
+| User with direct Kubernetes write | Evaluate alternative write paths |
+| Child recreated in lab | Observe initial values and how exceptions reset/recover |
+| Remove rule | Prove ownership returns to declarative source |
 
-Các ca cần tập trung vào hành vi ranh giới, không lặp lại từng ký tự của YAML. Một ca đọc ngay sau patch chưa đủ chứng minh thay đổi tồn tại qua reconciliation.
+Tests should focus on boundary behavior rather than echoing YAML line by line. Reading immediately after a patch is insufficient to prove a change survives reconciliation.
 
-## 14. Hồ sơ ngoại lệ và đóng thay đổi
+## 14. Exception Record and Change Closure
 
-Mẫu:
+Template:
 
 ~~~text
 ApplicationSet:
 Application:
-Field hoặc metadata key:
-Cơ chế: ignore / preserved / policy quản lý khác
+Field or metadata key:
+Mechanism: ignore / preserved / other management policy
 
-Lý do:
-Owner giá trị live:
-Danh tính được sửa:
-Giá trị được phép:
-Nguồn kiểm soát quyền:
-Thời hạn:
-Revision parent/generator:
+Reason:
+Owner of live value:
+Authorized editor identity:
+Allowed values:
+Permission control source:
+Expiration:
+Parent/generator revision:
 
-Bằng chứng:
-  Giá trị template:
-  Giá trị live:
+Evidence:
+  Template value:
+  Live value:
   Canary/control:
-  Reconcile có cập nhật field khác:
-  Ca list nếu có:
-  Ca quyền sửa:
-  Phần chưa kiểm chứng:
+  Reconcile updates other fields:
+  List case if applicable:
+  Edit-permission check:
+  Unverified aspects:
 
-Kết thúc:
-  Trạng thái cuối đã đưa vào nguồn:
-  Rule đã thu hẹp/gỡ:
-  Live đã xác nhận:
-  Workload/operation liên quan:
+Closure:
+  Final state pushed to source:
+  Rule narrowed/removed:
+  Live state verified:
+  Related workloads/operations:
 ~~~
 
-Trước khi gỡ ngoại lệ, đánh giá tác động của việc field quay về template. Với revision hoặc auto-sync, tác động có thể tới workload; với metadata điều phối, có thể ảnh hưởng hệ thống khác.
+Before removing an exception, evaluate the impact of the field snapping back to the template. For revisions or auto-sync, impacts can reach workloads; for coordination metadata, other systems may react.
 
-Revert rule không tự rollback dữ liệu đã thay đổi hoặc chấm dứt một operation đang chạy. Cần quan sát kết quả sau cùng ở đúng tầng.
+Reverting a rule does not roll back altered data or halt a running operation. Verify final outcomes at the appropriate layer.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. IgnoreApplicationDifferences có tự cấp quyền update không?
-2. Field không bị ignore có thể vẫn bị người dùng sửa trong một khoảng thời gian không?
-3. Khi nào dùng preservedFields thay vì ignore spec?
-4. Key annotation có dấu chéo được viết thế nào trong JSON Pointer?
-5. Preserved key chưa tồn tại có tự được tạo không?
-6. Vì sao sửa template cùng key preserved có thể chưa đổi live?
-7. Create-only có dừng auto-sync workload không?
-8. Vì sao cần một control Application không có ignore trong lab?
-9. Một revision nằm trong sources list có giới hạn gì?
-10. Scope name bỏ trống có thể làm rule rộng ra như thế nào?
-11. Quyền applications update có phải ACL theo JSON field không?
-12. Admission có luôn nhìn thấy trực tiếp username của tác giả Git không?
-13. Một ngoại lệ dài hạn lặp lại gợi ý vấn đề thiết kế nào?
-14. Cần kiểm tra gì khi đóng ngoại lệ auto-sync hoặc revision?
+1. Does `ignoreApplicationDifferences` automatically grant `update` permission?
+2. Can a non-ignored field still be edited temporarily by an authorized user?
+3. When should you use `preservedFields` instead of ignoring a spec field?
+4. How is an annotation key containing a slash written in JSON Pointer?
+5. Is a non-existent preserved key automatically created?
+6. Why might changing a template's value for a preserved key fail to update live state?
+7. Does `create-only` stop workload auto-sync?
+8. Why include an un-ignored control Application in the lab?
+9. What limitation applies to a revision inside a `sources` list?
+10. How can omitting `name` widen an ignore rule's scope?
+11. Is the `applications update` permission a per-JSON-field ACL?
+12. Does Kubernetes admission always see the Git author's username directly?
+13. What design problem does a repeatedly renewed long-term exception indicate?
+14. What must be checked when closing an auto-sync or revision exception?
 
-Bài thực hành đạt mục tiêu khi người học xác định rõ chủ thể sở hữu từng field, chứng minh ngoại lệ hẹp tồn tại qua reconciliation và kiểm tra quyền sửa bằng một cơ chế độc lập.
+The lab meets its goal when learners assign clear owners per field, prove narrow exceptions survive reconciliation, and test edit permissions through an independent mechanism.
 
-## Tài liệu đối chiếu
+## Reference Documentation
 
-Các hành vi ignore, preserved và policy cần đối chiếu đúng release, CRD và cấu hình controller. Không suy từ một kết quả metadata sang mọi field spec hoặc mọi cấu trúc list.
+Ignore, preserve, and policy behaviors must be verified against your exact release, CRDs, and controller settings. Never extrapolate from one metadata test to all spec fields or list structures.
 
 - [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/)
 - [ApplicationSet specification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/applicationset-specification/)
 - [Argo CD RBAC](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/)
-- [Diff customization](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/) và [automated sync](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/)
+- [Diff customization](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/) and [automated sync](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/)
 - [Validating Admission Policy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/)
-- [RFC 6901 JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901) và [RFC 7396 JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396)
+- [RFC 6901 JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901) and [RFC 7396 JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396)

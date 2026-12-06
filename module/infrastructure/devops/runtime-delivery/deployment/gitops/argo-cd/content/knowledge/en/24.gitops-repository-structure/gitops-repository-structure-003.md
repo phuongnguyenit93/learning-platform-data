@@ -1,24 +1,24 @@
-# Quản lý Application và AppProject bằng cấu hình khai báo
+# Managing Applications and AppProjects Declaratively
 
-Application và AppProject đều là Kubernetes custom resource của Argo CD. Khi khai báo chúng trong Git, đội vận hành có thể xem diff, review thay đổi, tạo lại cấu hình và biết ứng dụng đang dùng repo, revision, destination cùng phạm vi quyền nào. Đây là cách đưa chính cấu hình phân phối ứng dụng vào luồng GitOps.
+Application and AppProject are both Argo CD Kubernetes custom resources. Declaring them in Git enables operations teams to view diffs, review changes, recreate configurations, and see which repository, revision, destination, and permission scope an application uses. This brings application delivery configuration itself into the GitOps workflow.
 
-Trong module **DEVOPS_ARGO_CD**, Git lưu trạng thái mong muốn, Argo CD đối soát trạng thái đó với Kubernetes. Với Application/AppProject theo khai báo, có hai lớp đối soát: lớp quản lý cấu hình Argo CD và lớp triển khai workload. Một Application cha đã Synced chưa chứng minh workload của mọi Application con đã sẵn sàng.
+In the **DEVOPS_ARGO_CD** module, Git stores the desired state, and Argo CD reconciles that state with Kubernetes. With declarative Applications/AppProjects, there are two reconciliation layers: the layer managing Argo CD configuration and the layer deploying workloads. A parent Application reaching Synced does not prove that the workloads of all child Applications are ready.
 
-Bài học xây dựng ví dụ tự chứa cho một ứng dụng `shop-dev`: repo điều khiển lưu AppProject và Application; repo workload lưu một ConfigMap dùng thử. Các tên repo, namespace và commit trong bài là dữ liệu minh họa, cần thay bằng môi trường lab thực tế trước khi chạy.
+This lesson builds a self-contained example for a `shop-dev` application: the control repo stores the AppProject and Application; the workload repo stores a test ConfigMap. The repository names, namespaces, and commits in this lesson are illustrative data that must be replaced with your actual lab environment before running.
 
-## 1. Application mô tả việc phân phối, AppProject mô tả phạm vi cho phép
+## 1. Application Describes Delivery; AppProject Describes the Allowed Scope
 
-Một Application trả lời: lấy manifest ở đâu, revision nào, render từ path/chart nào, đưa vào cluster/namespace nào và sync theo chính sách nào. AppProject trả lời: nhóm Application này được dùng những nguồn nào, đến những đích nào, quản lý loại resource nào và ai được thao tác qua Argo CD.
+An Application answers: where to fetch manifests, which revision, which path/chart to render from, which cluster/namespace to deploy into, and which sync policy to use. An AppProject answers: which sources this group of Applications may use, which destinations they may target, which resource kinds they may manage, and who can operate on them through Argo CD.
 
-| Resource | Các field chính | Điều không tự thực hiện |
+| Resource | Key fields | What it does not automatically do |
 |---|---|---|
-| Application | `project`, `source`/`sources`, `destination`, `syncPolicy` | Không tự tạo quyền Kubernetes cho credential đích |
-| AppProject | `sourceRepos`, `destinations`, quy tắc resource, `roles` | Không tự tạo repo credential hoặc đăng ký cluster |
-| Repository/cluster Secret | Cấu hình kết nối và credential | Không thay thế project policy hay quy trình review Git |
+| Application | `project`, `source`/`sources`, `destination`, `syncPolicy` | Does not grant Kubernetes permissions for the target credential |
+| AppProject | `sourceRepos`, `destinations`, resource rules, `roles` | Does not create repo credentials or register clusters |
+| Repository/cluster Secret | Connection settings and credentials | Does not replace project policy or Git review workflows |
 
-Application tham chiếu AppProject qua `spec.project`. AppProject phải tồn tại trong phạm vi Argo CD đang sử dụng. Trong lab này, cả hai resource nằm ở namespace quản lý `argocd`; workload nằm ở namespace `shop-dev` của cluster đích.
+An Application references an AppProject via `spec.project`. The AppProject must exist within the Argo CD scope in use. In this lab, both resources reside in the `argocd` management namespace; the workload resides in the `shop-dev` namespace on the target cluster.
 
-Phân biệt hai namespace:
+Distinguish the two namespaces:
 
 ```yaml
 metadata:
@@ -28,33 +28,33 @@ spec:
     namespace: shop-dev
 ```
 
-Namespace ở metadata là nơi lưu Application CR. Namespace ở destination là nơi đặt các resource workload namespaced khi manifest không chỉ định namespace khác. Chúng không phải cùng một giá trị theo mặc định.
+The namespace in metadata is where the Application CR is stored. The namespace in destination is where namespaced workload resources are placed when manifests do not specify another namespace. They do not default to the same value.
 
-Cấu trúc cơ bản được mô tả tại [Declarative Setup](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/) và [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
+The basic structure is documented in [Declarative Setup](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/) and [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
 
-## 2. Quyền sửa cấu hình triển khai phải phù hợp quyền được giao
+## 2. Permission to Edit Deployment Config Must Match Delegated Authority
 
-Khi một repo chứa Application/AppProject, người sửa repo đó có thể thay đổi source, destination, project hoặc policy. Đó là quyền điều khiển triển khai, không chỉ quyền sửa mã ứng dụng.
+When a repo holds Applications/AppProjects, anyone editing that repo can alter sources, destinations, projects, or policies. That is deployment control authority, not merely application code editing permission.
 
-Đặc biệt, Application có thể tạo Application khác hoặc AppProject trong namespace Argo CD là luồng quản trị. Một project được phép deploy vào namespace cài Argo CD cần được bảo vệ như miền quản trị. Người chỉ cần thay ConfigMap ứng dụng không nên được tự sửa project để cho phép mọi cluster hoặc chuyển Application sang một project rộng hơn.
+In particular, an Application capable of creating other Applications or AppProjects in the Argo CD namespace is an administrative flow. A project permitted to deploy into the namespace hosting Argo CD must be protected as an administrative domain. Someone who only needs to change an application ConfigMap should not be able to edit a project to allow all clusters or move an Application into a broader project.
 
-Tài liệu [Cluster Bootstrapping](https://argo-cd.readthedocs.io/en/stable/operator-manual/cluster-bootstrapping/#app-of-apps-pattern-alternative) xem App of Apps là công cụ dành cho quản trị viên và yêu cầu kiểm soát quyền ghi repo cha, nhất là field `project` của Application con.
+The [Cluster Bootstrapping](https://argo-cd.readthedocs.io/en/stable/operator-manual/cluster-bootstrapping/#app-of-apps-pattern-alternative) documentation treats App of Apps as an administrator tool and requires controlling write access to the parent repo, especially the `project` field of child Applications.
 
-Một cách phân trách nhiệm:
+An illustrative responsibility split:
 
-| Nội dung | Người/nhóm sở hữu minh họa |
+| Content | Illustrative owner |
 |---|---|
-| Bootstrap project và root Application | Quản trị nền tảng |
-| AppProject của team | Nền tảng phối hợp với owner team |
-| Source/revision/destination của Application | Luồng review được giao cho từng môi trường |
-| Manifest workload | Team ứng dụng trong phạm vi repo được phép |
-| Credential repo/cluster | Hệ thống quản lý secret và nhóm phụ trách truy cập |
+| Bootstrap project and root Application | Platform administrators |
+| Team AppProjects | Platform in coordination with team owner |
+| Application source/revision/destination | Delegated per-environment review flow |
+| Workload manifests | Application team within allowed repo scope |
+| Repo/cluster credentials | Secret management system and access team |
 
-Thư mục trong Git giúp tổ chức ownership, nhưng không tự là hàng rào phân quyền. Cần kết hợp quyền repository, branch protection, rule review và quyền Argo CD/Kubernetes. Đừng dựa vào việc file nằm dưới `teams/shop/` để kết luận người sửa file không ảnh hưởng nơi khác.
+Directories in Git help organize ownership, but they are not by themselves an access control barrier. You must combine repository permissions, branch protection, review rules, and Argo CD/Kubernetes permissions. Do not rely on a file being under `teams/shop/` to conclude its editor cannot affect elsewhere.
 
-## 3. Khai báo AppProject có phạm vi hẹp cho ứng dụng
+## 3. Declaring a Narrowly Scoped AppProject for the Application
 
-Ví dụ `project-shop-dev.yaml` cho repo workload và namespace dùng thử. Đổi URL repo thành repo thật:
+Example `project-shop-dev.yaml` for the workload repo and test namespace. Replace the repo URL with a real repo:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -87,17 +87,17 @@ spec:
         - p, proj:shop-dev:deployer, applications, sync, shop-dev/shop-dev, allow
 ```
 
-Lab chỉ triển khai ConfigMap nên whitelist tương ứng không có Deployment hay Secret. Khi chuyển sang workload thật, mở đúng những loại resource cần dùng và đánh giá quyền Kubernetes đích tương ứng; không dùng `*` chỉ để bỏ qua một lỗi project.
+The lab only deploys ConfigMaps, so the corresponding whitelist excludes Deployments or Secrets. When moving to real workloads, open only the required resource kinds and evaluate the corresponding target Kubernetes permissions; do not use `*` just to bypass a project error.
 
-`sourceRepos` cho phép dùng repo, không cấp credential đọc repo đó. `destinations` cho phép đích, không cấp quyền tạo resource ở Kubernetes. Role `deployer` kiểm soát thao tác qua Argo CD; nhóm SSO phải được hệ thống xác thực cung cấp đúng và người dùng có thể còn quyền từ các role khác.
+`sourceRepos` permits using the repo; it does not grant credentials to read that repo. `destinations` permits the target; it does not grant permissions to create resources in Kubernetes. The `deployer` role controls actions through Argo CD; SSO groups must be accurately provided by the authentication system, and users may still hold permissions from other roles.
 
-Finalizer trên AppProject giúp ngăn xóa project khi vẫn còn Application tham chiếu. Nó có ý nghĩa khác resource deletion finalizer trên Application: một cái bảo vệ quan hệ project, một cái có thể điều khiển cleanup workload.
+The finalizer on AppProject helps prevent deleting the project while Applications still reference it. It has a different meaning from the resource deletion finalizer on an Application: one protects project references, while the other can govern workload cleanup.
 
-Không dùng project `default` như một vùng hạn chế sẵn có. Project mặc định được tạo với cấu hình rộng khi khởi tạo; một project riêng giúp thấy rõ ranh giới mong muốn. Xem [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/) và [Project Specification](https://argo-cd.readthedocs.io/en/stable/operator-manual/project-specification/).
+Do not use the `default` project as a pre-built restricted zone. The default project is created with broad permissions upon initialization; a dedicated project makes desired boundaries explicit. See [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/) and [Project Specification](https://argo-cd.readthedocs.io/en/stable/operator-manual/project-specification/).
 
-## 4. Khai báo Application tham chiếu project và revision cụ thể
+## 4. Declaring an Application Referencing a Specific Project and Revision
 
-Ví dụ `application-shop-dev.yaml`:
+Example `application-shop-dev.yaml`:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -121,17 +121,17 @@ spec:
     namespace: shop-dev
 ```
 
-Thay `<WORKLOAD_COMMIT_SHA>` bằng SHA thực có manifest cần triển khai. `path` tính từ gốc repo của chính `source.repoURL`, không phải từ repo đang chứa file Application. Đây là lỗi dễ gặp khi tách repo điều khiển và repo workload.
+Replace `<WORKLOAD_COMMIT_SHA>` with a real SHA containing the manifests to deploy. `path` is relative to the root of `source.repoURL` itself, not the repo containing the Application file. This is a common mistake when separating control and workload repos.
 
-Ví dụ dùng local cluster nơi Argo CD chạy, với endpoint `https://kubernetes.default.svc`. Nếu muốn đưa workload sang cluster từ xa, đăng ký cluster trước rồi thay server ở **cả Application và AppProject** cho khớp. Application destination dùng `server` hoặc `name`, không đặt cả hai trong cùng một destination.
+The example uses the local cluster where Argo CD runs, via endpoint `https://kubernetes.default.svc`. If deploying workloads to a remote cluster, register the cluster first and then update the server in **both the Application and AppProject** to match. An Application destination uses either `server` or `name`, never both in the same destination.
 
-Application này chưa bật automated sync. Argo CD có thể đọc desired state và tính diff, nhưng bước ghi workload sẽ được người có quyền yêu cầu sync. Không cần nhúng credential vào Application: chúng được cung cấp qua cấu hình kết nối phù hợp.
+This Application does not have automated sync enabled yet. Argo CD can read desired state and compute diffs, while writing workloads requires an authorized user to request a sync. No credentials need to be embedded in the Application: they are supplied through appropriate connection configuration.
 
-Cũng chưa thêm resource deletion finalizer vào Application lab. Điều đó cho phép tập trung vào tạo/cập nhật cấu hình trước khi lựa chọn vòng đời xóa. Tuy nhiên, thao tác CLI delete có cascade có thể thêm finalizer để thực hiện cleanup; đừng suy rằng không có finalizer trong Git là chặn được mọi đường cascade.
+No resource deletion finalizer has been added to the lab Application yet. That allows focusing on creation/update configuration before choosing a deletion lifecycle. However, a cascading CLI delete operation can add the finalizer to perform cleanup; do not assume lacking a finalizer in Git blocks every cascade path.
 
-## 5. Tổ chức repo để nhìn rõ hai lớp cấu hình
+## 5. Organizing Repos to Separate Both Configuration Layers Clearly
 
-Repo điều khiển `gitops-control`:
+Control repo `gitops-control`:
 
 ```text
 gitops-control/
@@ -146,7 +146,7 @@ gitops-control/
             └── application-shop-dev.yaml
 ```
 
-Repo workload `shop-config`:
+Workload repo `shop-config`:
 
 ```text
 shop-config/
@@ -156,7 +156,7 @@ shop-config/
         └── configmap.yaml
 ```
 
-Hai file project/application ở phần trước nằm cùng thư mục control. `clusters/dev/control/kustomization.yaml`:
+The project/application files from the previous sections live together in the control folder. `clusters/dev/control/kustomization.yaml`:
 
 ```yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -166,7 +166,7 @@ resources:
   - application-shop-dev.yaml
 ```
 
-`environments/dev/kustomization.yaml` ở repo workload:
+`environments/dev/kustomization.yaml` in the workload repo:
 
 ```yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -187,13 +187,13 @@ data:
   releaseMarker: v1
 ```
 
-Workload manifest không chỉ định namespace nên được đặt vào destination `shop-dev`. Không thêm file bootstrap root vào thư mục root đang render, tránh để ví dụ tự quản lý root Application mà chưa có kế hoạch ownership rõ ràng.
+The workload manifest does not specify a namespace, so it is placed into destination `shop-dev`. Do not add root bootstrap files into the rendered directory, avoiding having the example self-manage the root Application without a clear ownership plan.
 
-Tách hai repo là một lựa chọn tổ chức cho bài học. Có thể dùng monorepo nếu quyền review và cấu trúc phù hợp. Điểm bắt buộc cần hiểu là file Application mô tả source riêng; repo chứa file đó và repo chứa workload có thể khác nhau, và revision của chúng là hai quyết định độc lập.
+Separating into two repos is an organizational choice for this lesson. A monorepo can be used if review permissions and structure fit. The essential point to understand is that the Application file describes its own source; the repo holding that file and the repo holding workloads can be different, and their revisions are two independent decisions.
 
-## 6. Chuẩn bị bootstrap project cho lớp quản trị
+## 6. Preparing a Bootstrap Project for the Administrative Layer
 
-Trước khi một root Application tạo project/application con, chính root phải thuộc một project đã có. Đây là điểm bootstrap cần thực hiện bằng danh tính quản trị ban đầu hoặc công cụ bootstrap đã xác định.
+Before a root Application can create child projects/applications, the root itself must belong to an existing project. This is the bootstrap point that must be performed using an initial administrative identity or a defined bootstrap tool.
 
 `bootstrap/project-platform-bootstrap.yaml`:
 
@@ -220,21 +220,21 @@ spec:
       kind: Application
 ```
 
-Project này có khả năng tạo/sửa AppProject và Application trong namespace quản lý, vì vậy vẫn là cấu hình quản trị dù whitelist chỉ có hai kind. Không giao quyền sửa repo điều khiển hoặc sync root cho người chỉ cần thay workload trong namespace ứng dụng.
+This project can create/edit AppProjects and Applications in the management namespace, so it remains an administrative configuration even though its whitelist only includes two kinds. Do not grant control repo edit rights or root sync permissions to people who only need to modify workloads in application namespaces.
 
-Không cần dùng project này để quản lý cả Secret, ConfigMap hệ thống hay cài đặt Argo CD. Nếu mở rộng phạm vi tự quản lý Argo CD, cần một thiết kế và quy trình phục hồi tương ứng, không lặng lẽ thêm wildcard vào ví dụ bootstrap.
+There is no need to use this project to also manage Secrets, system ConfigMaps, or the Argo CD installation itself. If expanding scope to self-manage Argo CD, a dedicated design and recovery plan is needed rather than quietly adding wildcards to the bootstrap example.
 
-Các điều kiện trước khi bootstrap:
+Prerequisites before bootstrapping:
 
-- Argo CD và CRD Application/AppProject đã được cài phù hợp phiên bản.
-- Repo điều khiển và repo workload đã có credential đọc nếu cần.
-- Người bootstrap có quyền tạo project/root Application trong namespace quản lý.
-- Namespace `shop-dev` đã được nền tảng tạo và credential local cluster đủ quyền đọc/ghi ConfigMap lab.
-- Repo/commit placeholder đã được thay; thư mục render ra đúng những resource mong đợi.
+- Argo CD and Application/AppProject CRDs are installed at compatible versions.
+- Read credentials for both the control repo and workload repo are configured if needed.
+- The bootstrap operator has permission to create projects/root Applications in the management namespace.
+- The `shop-dev` namespace has been created by the platform, and the local cluster credential has permission to read/write lab ConfigMaps.
+- Repo/commit placeholders have been replaced; the directory renders the exact expected resources.
 
-Một AppProject khai báo repo URL không tạo repo credential. Root cũng không tự cài các CRD của chính nó khi Argo CD chưa được bootstrap. Phải có điểm khởi đầu rõ ràng bên ngoài vòng đối soát đó.
+An AppProject declaring a repo URL does not create repo credentials. Nor does root install its own CRDs before Argo CD is bootstrapped. There must be a clear starting point outside that reconciliation loop.
 
-## 7. Root Application quản lý project và Application con
+## 7. Root Application Managing Child Project and Application
 
 `bootstrap/root-dev.yaml`:
 
@@ -257,24 +257,24 @@ spec:
     namespace: argocd
 ```
 
-Root theo dõi nhánh `main` của repo điều khiển để nhận cấu hình đã review. Có thể pin root ở commit SHA nếu quy trình promotion yêu cầu; khi đó phải có bước cập nhật revision root để nhận commit mới. Không coi pin SHA là vẫn tự theo mọi commit về sau.
+Root tracks the `main` branch of the control repo to pick up reviewed configuration. Root can be pinned to a commit SHA if promotion workflows require it; in that case, an explicit step to update root's revision is needed to receive new commits. Do not treat a SHA pin as still automatically following future commits.
 
 ```mermaid
 flowchart TD
-    B[Bootstrap project và root-dev] --> R[Root đọc gitops-control]
+    B[Bootstrap project and root-dev] --> R[Root reads gitops-control]
     R --> P[AppProject shop-dev]
     R --> C[Application shop-dev]
-    C --> G[Đọc shop-config tại workload SHA]
-    G --> W[ConfigMap trong namespace shop-dev]
+    C --> G[Reads shop-config at workload SHA]
+    G --> W[ConfigMap in shop-dev namespace]
 ```
 
-Đây là App of Apps ở phạm vi nhỏ, cùng quản lý thêm AppProject. Root sync các custom resource quản lý; Application con sync ConfigMap workload. Hai operation có kết quả và lỗi riêng.
+This is App of Apps at a small scale, also managing an AppProject. Root syncs management custom resources; the child Application syncs the workload ConfigMap. The two operations have separate outcomes and errors.
 
-Ví dụ chưa bật auto-sync cho root hay con để người học nhìn rõ từng bước. Sau khi hiểu luồng, có thể chọn bật tự động hóa theo môi trường và quyền sở hữu. Không cần biến mọi thay đổi cấu trúc repo thành một thao tác tự động prune ngay từ lần bootstrap đầu.
+The example has not enabled auto-sync for either root or child so learners can clearly observe each step. Once the flow is understood, automation can be enabled based on environment and ownership. Not every repository structural change needs to become an automatic prune operation during initial bootstrap.
 
-## 8. Bootstrap và kiểm tra hai operation riêng biệt
+## 8. Bootstrap and Verify Two Separate Operations
 
-Trong repo điều khiển, kiểm tra output Kustomize trước:
+In the control repo, check Kustomize output first:
 
 ```bash
 kubectl kustomize clusters/dev/control
@@ -282,17 +282,17 @@ kubectl --context management apply --dry-run=server --validate=strict \
   -k clusters/dev/control
 ```
 
-Output phải có đúng AppProject `shop-dev` và Application `shop-dev`, với namespace `argocd`. Server-side dry-run kiểm tra API server nhận resource và schema; nó không chứng minh Argo CD đọc repo thành công, project policy đúng cho workload hoặc credential có quyền sync đích.
+The output must contain exactly AppProject `shop-dev` and Application `shop-dev`, with namespace `argocd`. Server-side dry-run checks that the API server accepts the resources and schema; it does not prove Argo CD can read the repo, that project policy allows the workload, or that credentials have permission to sync the target.
 
-Trong repo workload, kiểm tra riêng:
+In the workload repo, check separately:
 
 ```bash
 kubectl kustomize environments/dev
 ```
 
-Output chỉ là ConfigMap `shop-settings` cho bài lab. Hai block trên được chạy từ gốc của hai repo tương ứng, không phải cùng một thư mục làm việc.
+The output is only ConfigMap `shop-settings` for the lab. The two command blocks above run from the roots of their respective repos, not the same working directory.
 
-Tạo namespace workload nếu chưa có, rồi bootstrap project/root từ repo điều khiển:
+Create the workload namespace if it does not exist, then bootstrap the project/root from the control repo:
 
 ```bash
 kubectl --context management create namespace shop-dev
@@ -300,9 +300,9 @@ kubectl --context management apply -f bootstrap/project-platform-bootstrap.yaml
 kubectl --context management apply -f bootstrap/root-dev.yaml
 ```
 
-Nếu namespace đã tồn tại, kiểm tra đúng môi trường lab rồi bỏ qua lệnh tạo. `management` là context cluster đang cài Argo CD và cũng là cluster workload local của ví dụ. Không đổi context ngầm giữa các bước.
+If the namespace already exists, verify it belongs to the right lab environment and skip creation. `management` is the cluster context running Argo CD and also the local workload cluster in this example. Do not silently switch contexts between steps.
 
-Sau đó xem diff và sync root:
+Next, inspect diff and sync root:
 
 ```bash
 argocd app get root-dev
@@ -313,7 +313,7 @@ kubectl --context management -n argocd get appproject shop-dev
 kubectl --context management -n argocd get application shop-dev
 ```
 
-Root sync xong mới có cấu hình project/application con ở live. Vì child chưa bật auto-sync, tiếp tục kiểm tra và sync child:
+Only after root finishes syncing do the live child project/application configurations exist. Since the child does not have auto-sync enabled, proceed to inspect and sync the child:
 
 ```bash
 argocd app get shop-dev
@@ -324,34 +324,34 @@ kubectl --context management -n shop-dev get configmap shop-settings \
   -o jsonpath='{.data.releaseMarker}'
 ```
 
-Kết quả cuối phải là `v1`. Lệnh `app wait --sync` cho biết đạt trạng thái sync theo điều kiện chờ, không biến ConfigMap thành một bài kiểm tra readiness của dịch vụ. Với Deployment thật, cần chờ cả health và kiểm tra ứng dụng tương ứng.
+The final output must be `v1`. `app wait --sync` indicates reaching synced state under the wait condition, not turning a ConfigMap into a service readiness check. With real Deployments, wait for health as well and run appropriate application checks.
 
-Một lần bootstrap đạt yêu cầu phải có bằng chứng ở ba nơi: root đã apply cấu hình quản lý; child đọc đúng revision/source và sync được; resource live nằm đúng destination. Không chỉ nhìn thấy tên Application trên UI rồi kết luận workload đã triển khai.
+A successful bootstrap requires evidence in three places: root has applied the management config; the child read the right revision/source and synced; and the live resource resides in the right destination. Do not look only at the Application name in the UI and conclude the workload is deployed.
 
-## 9. Sync wave giải quyết thứ tự apply, không tạo điều phối toàn hệ thống
+## 9. Sync Waves Solve Apply Order, Not System-Wide Orchestration
 
-Project trong ví dụ có wave `-10`, Application con có wave `0`. Khi root thực hiện sync, thứ tự này giúp AppProject được apply trước Application tham chiếu nó.
+The project in the example has wave `-10`, and the child Application has wave `0`. When root syncs, this ordering helps apply the AppProject before the Application that references it.
 
-| Lớp thao tác | Resource đang được root xem xét | Ý nghĩa của trạng thái |
+| Operation layer | Resources evaluated by root | Meaning of state |
 |---|---|---|
-| Root sync | AppProject và Application CR | Cấu hình quản lý đã được apply/đối soát |
-| Child sync | ConfigMap workload | Desired state workload đã được áp dụng |
-| Kubernetes controller của workload thật | Pod, replica, điều kiện resource | Workload đang tiến triển hoặc sẵn sàng |
+| Root sync | AppProject and Application CRs | Management configuration has been applied/reconciled |
+| Child sync | Workload ConfigMap | Workload desired state has been applied |
+| Kubernetes controllers of real workloads | Pods, replicas, resource conditions | Workload is progressing or ready |
 
-Sync wave chỉ có ý nghĩa trong operation của Application đang quản lý các resource đó. Đặt wave trên hai Application con không tự đảm bảo workload của con thứ nhất đã Healthy trước khi con thứ hai bắt đầu trong mọi bản cài.
+Sync waves only have meaning within the operation of the Application managing those resources. Putting waves on two child Applications does not automatically ensure the first child's workload is Healthy before the second begins across all installations.
 
-Tài liệu health mô tả health assessment mặc định của `argoproj.io/Application` đã được bỏ từ 1.8; nếu muốn dùng health của child cho cách điều phối App of Apps, phải thiết kế health customization phù hợp và kiểm thử. Không tự thêm một script luôn trả Healthy để làm root đi tiếp. Xem [Resource Health](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/#argocd-app) và [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
+The health documentation notes that default health assessment for `argoproj.io/Application` was removed in 1.8; if you want to use child health for App of Apps orchestration, you must design and test an appropriate health customization. Do not add a script that always returns Healthy just to push root forward. See [Resource Health](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/#argocd-app) and [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
 
-Bài lab chỉ cần thứ tự project trước Application và kiểm tra child riêng. Với quan hệ triển khai nhiều Application phức tạp, cần chọn cơ chế điều phối phù hợp thay vì biến một loạt annotation thành giả định phụ thuộc toàn hệ thống.
+The lab only needs project-before-Application ordering and separate child verification. For complex multi-Application deployment dependencies, choose a proper orchestration mechanism instead of turning a series of annotations into assumptions of system-wide dependency handling.
 
-## 10. Thay đổi hằng ngày qua Git và promotion revision
+## 10. Daily Changes Through Git and Revision Promotion
 
-Một luồng cập nhật có thể tách thành hai thay đổi rõ ràng:
+An update flow can be split into two distinct changes:
 
-1. Team sửa manifest workload, kiểm tra render và merge vào repo `shop-config`.
-2. Luồng promotion cập nhật `targetRevision` của Application `shop-dev` sang workload SHA mới trong repo điều khiển, rồi review/merge.
+1. The team edits workload manifests, verifies rendering, and merges into `shop-config`.
+2. The promotion flow updates Application `shop-dev`'s `targetRevision` to the new workload SHA in the control repo, then reviews/merges.
 
-Root theo nhánh `main`, nên sau khi nhận commit điều khiển mới nó có diff trên Application con. Trong baseline manual sync, chạy root sync để cập nhật Application CR, sau đó sync child để đưa workload mới xuống cluster.
+Root tracks the `main` branch, so after receiving the new control commit it shows a diff on the child Application. In the manual sync baseline, run root sync to update the Application CR, then sync the child to roll out the new workload to the cluster.
 
 ```bash
 argocd app diff root-dev
@@ -361,21 +361,21 @@ argocd app diff shop-dev
 argocd app sync shop-dev
 ```
 
-Ví dụ đổi `releaseMarker` từ `v1` sang `v2` ở repo workload rồi cập nhật child `targetRevision` sang SHA chứa `v2`. Sau hai bước sync, đọc lại ConfigMap live để xác nhận. Nếu child vẫn pin SHA cũ, việc repo workload có commit mới không tự thay desired state của child.
+For example, change `releaseMarker` from `v1` to `v2` in the workload repo, then update the child's `targetRevision` to the SHA containing `v2`. After both sync steps, read the live ConfigMap again to confirm. While the child still pins the old SHA, new commits in the workload repo do not automatically change the child's desired state.
 
-| Cách chọn revision | Hành vi | Điều cần tổ chức |
+| Revision choice | Behavior | Operational requirement |
 |---|---|---|
-| Pin commit SHA | Desired state ổn định tại nội dung commit đã chọn | Cần thay SHA để promotion |
-| Theo branch | Nhận thay đổi của branch khi Argo CD refresh/reconcile | Review và quyền merge branch là một phần kiểm soát phát hành |
-| Theo tag | Dễ biểu diễn phiên bản | Cần quy ước tag không bị di chuyển ngoài ý muốn |
+| Pin commit SHA | Desired state stable at selected commit contents | Must update SHA to promote |
+| Track branch | Receives branch changes on Argo CD refresh/reconcile | Branch review and merge permissions are part of release control |
+| Track tag | Easy to represent versions | Requires convention ensuring tags are not moved unexpectedly |
 
-Đổi AppProject là thay đổi quyền hoặc phạm vi. Review cần xem diff các source repo, destination, loại resource và role; không xử lý như một thay đổi marker ứng dụng thông thường.
+Changing an AppProject is a permission or scope change. Reviews must inspect diffs of source repos, destinations, resource kinds, and roles; do not treat it like a routine application marker change.
 
-`sourceRepos` là điều kiện ở cấp repo, không phải một cơ chế chia quyền review cho từng file trong repo. Khi cần phân quyền theo phần cấu hình, thiết kế quyền Git và policy phù hợp thay vì giả định `path` của Application tự tạo ranh giới người sửa.
+`sourceRepos` is a repo-level condition, not a mechanism for splitting review permissions per file inside a repo. When permissions must be divided by config section, design appropriate Git permissions and policies rather than assuming an Application's `path` automatically creates an editor boundary.
 
-## 11. Auto-sync và drift ở hai lớp
+## 11. Auto-Sync and Drift Across Both Layers
 
-Sau baseline, có thể bật auto-sync cho root bằng cách sửa **nguồn định nghĩa root** trong `bootstrap/root-dev.yaml` rồi áp dụng theo quy trình bootstrap. Fragment minh họa:
+After the baseline, auto-sync can be enabled on root by editing **root's source definition** in `bootstrap/root-dev.yaml` and applying via the bootstrap process. Illustrative fragment:
 
 ```yaml
 spec:
@@ -386,27 +386,27 @@ spec:
       selfHeal: true
 ```
 
-Fragment này được hợp nhất vào root hiện hữu, không dùng để thay một Application đầy đủ. `prune: false` trong ví dụ cho phép bắt đầu tự động apply/sửa drift mà chưa tự động xóa resource khi file biến mất khỏi Git. Manual sync có yêu cầu prune riêng vẫn cần được đánh giá.
+This fragment is merged into the existing root, not used to replace a complete Application. `prune: false` in the example enables automatic applying/drift correction without automatically deleting resources when files disappear from Git. Manual syncs requesting prune separately still need evaluation.
 
-Nếu bật fragment tương tự trên Application con, sửa `application-shop-dev.yaml` trong repo điều khiển. Không chỉ đổi live child bằng CLI rồi kỳ vọng nó tồn tại lâu dài: root có thể đưa child trở lại nội dung đang khai báo.
+If enabling a similar fragment on the child Application, edit `application-shop-dev.yaml` in the control repo. Do not merely modify the live child via CLI and expect it to persist: root can revert the child back to its declared contents.
 
-| Drift | Ai đối soát? | Điều kiện để tự sửa |
+| Drift | Who reconciles? | Condition for self-correction |
 |---|---|---|
-| Label/project/source của child Application khác Git điều khiển | Root Application | Root sync/self-heal theo policy hiệu lực |
-| ConfigMap workload khác Git workload | Child Application | Child sync/self-heal theo policy hiệu lực |
-| AppProject live có destination rộng hơn nguồn khai báo | Root đang quản lý project | Root sync/self-heal, nếu field đó không bị bỏ qua |
-| Root Application bị sửa live | Nguồn bootstrap hoặc hệ thống đang quản lý root | Không tự được bảo vệ chỉ vì root quản lý con |
+| Child Application labels/project/source differ from control Git | Root Application | Root sync/self-heal per active policy |
+| Workload ConfigMap differs from workload Git | Child Application | Child sync/self-heal per active policy |
+| Live AppProject has broader destination than declared source | Root managing the project | Root sync/self-heal, if field is not ignored |
+| Root Application edited live | Bootstrap source or system managing root | Not automatically protected just because root manages children |
 
-Có thể diễn tập drift nhẹ trên label đã được khai báo của child khi root selfHeal thật sự được bật:
+You can drill minor drift on a declared label of the child once root `selfHeal` is genuinely enabled:
 
 ```bash
 kubectl --context management -n argocd label application shop-dev \
   environment=live-test --overwrite
 ```
 
-Theo dõi root và label live; kỳ vọng label trở lại `dev` sau reconcile phù hợp, trừ khi bản cài có ignore/mutation làm thay đổi hành vi. Kiểm tra bằng field thực, không chỉ đợi một khoảng thời gian cố định rồi kết luận.
+Observe root and the live label; expect the label to return to `dev` after reconciliation, unless the installation has ignores/mutations altering behavior. Check the actual field rather than waiting a fixed amount of time and assuming.
 
-Để thấy khác biệt hai lớp, giữ child ở chế độ manual rồi sửa ConfigMap live trong lab:
+To see the difference between the two layers, keep the child on manual mode and modify the live ConfigMap in the lab:
 
 ```bash
 kubectl --context management -n shop-dev patch configmap shop-settings \
@@ -415,32 +415,32 @@ argocd app get root-dev
 argocd app get shop-dev
 ```
 
-Root có thể vẫn Synced vì Application CR và AppProject không đổi. Child mới là nơi phản ánh drift ConfigMap. Xem child diff rồi sync để khôi phục marker theo workload SHA đang pin. Sau bài diễn tập, kiểm tra lại giá trị live đúng desired state.
+Root may remain Synced because the Application CR and AppProject did not change. The child is what reflects the ConfigMap drift. Inspect the child diff and sync to restore the marker according to the pinned workload SHA. After the drill, verify the live value matches desired state.
 
-Không dùng `ignoreDifferences` rộng để che mọi drift của Application con. Nếu cần ngoại lệ vận hành tạm thời, phải xác định field, nguồn sở hữu, thời hạn và cách đưa về Git. Bỏ qua khác biệt source/project/destination có thể làm mất ý nghĩa quản lý khai báo.
+Do not use broad `ignoreDifferences` to mask all child Application drift. If a temporary operational exception is needed, identify the fields, owning source, expiration, and path back to Git. Ignoring source/project/destination differences can defeat declarative management.
 
-## 12. Thiết kế prune, finalizer và xóa cấu hình
+## 12. Designing Prune, Finalizers, and Configuration Deletion
 
-Có ba loại xóa dễ nhầm:
+Three types of deletion are easily confused:
 
-- File workload bị bỏ khỏi source của child.
-- File Application con bị bỏ khỏi source của root.
-- Root Application hoặc AppProject bị xóa khỏi Kubernetes.
+- A workload file is removed from the child's source.
+- A child Application file is removed from root's source.
+- The root Application or AppProject is deleted from Kubernetes.
 
-Nếu root prune một Application con, đó là xóa Application CR. Resource workload có bị xóa tiếp hay không phụ thuộc finalizer và đường xóa của child. Việc `child.syncPolicy.automated.prune` là false không tự ngăn mọi cleanup khi **Application bị xóa**.
+If root prunes a child Application, that deletes the Application CR. Whether workload resources are subsequently deleted depends on finalizers and the child's deletion path. Setting `child.syncPolicy.automated.prune` to false does not automatically prevent cleanup when **the Application itself is deleted**.
 
-| Thay đổi | Cần kiểm tra trước |
+| Change | What to check first |
 |---|---|
-| Bỏ ConfigMap khỏi repo workload | Child prune và chính sách giữ resource |
-| Bỏ file Application khỏi repo điều khiển | Root prune, child finalizer, nguồn có tạo lại không |
-| Bỏ AppProject khỏi root source | Còn Application tham chiếu không, finalizer project |
-| Xóa root bằng CLI | Cascade/non-cascade và resource mà root đang quản lý |
-| Đổi tên Application file nhưng giữ `metadata.name` | Có thể chỉ đổi vị trí file; vẫn kiểm tra output render |
-| Đổi `metadata.name` Application | Có thể là tạo Application mới và bỏ Application cũ |
+| Removing ConfigMap from workload repo | Child prune and resource retention policy |
+| Removing Application file from control repo | Root prune, child finalizers, whether source recreates it |
+| Removing AppProject from root source | Whether Applications still reference it, project finalizer |
+| Deleting root via CLI | Cascade/non-cascade and resources root manages |
+| Renaming Application file while keeping `metadata.name` | May only move file location; still check rendered output |
+| Changing Application `metadata.name` | May create a new Application and drop the old one |
 
-Trong baseline không auto-prune và chưa thêm child resource deletion finalizer, việc xóa file chưa tự thành một kế hoạch dọn ứng dụng. Resource có thể được giữ nhưng sẽ cần ownership rõ. Ngược lại, bật prune/finalizer có thể biến một thay đổi Git thành hành động xóa thực tế ở nhiều lớp.
+In the baseline without auto-prune and without adding a child resource deletion finalizer, deleting a file does not automatically form an application cleanup plan. Resources may be left behind and will need clear ownership. Conversely, enabling prune/finalizers can turn a Git change into actual deletion across multiple layers.
 
-Nếu muốn cascade lifecycle, khai báo finalizer trên Application theo quyết định đã review:
+If cascade lifecycle is desired, declare the finalizer on the Application following a reviewed decision:
 
 ```yaml
 metadata:
@@ -448,64 +448,64 @@ metadata:
     - resources-finalizer.argocd.argoproj.io
 ```
 
-Không thêm nó như một boilerplate vô hại. Với root, nó có thể kéo theo xóa các resource quản lý gồm child Application và project; với child, nó có thể kéo theo xóa workload. Phải đọc cả hai cấp trước khi xóa.
+Do not add it as harmless boilerplate. On root, it can cascade-delete managed resources including child Applications and projects; on a child, it can cascade-delete workloads. Both levels must be read before deleting.
 
-AppProject finalizer có thể giữ project ở Terminating khi còn Application tham chiếu. Xử lý tham chiếu và thứ tự teardown, không xóa toàn bộ finalizer để làm giao diện sạch nhanh. Cơ chế được mô tả tại [App Deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/) và [Project Specification](https://argo-cd.readthedocs.io/en/stable/operator-manual/project-specification/).
+The AppProject finalizer can keep a project in Terminating while Applications still reference it. Resolve references and teardown order rather than stripping all finalizers just to clean up the UI quickly. The mechanism is described in [App Deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/) and [Project Specification](https://argo-cd.readthedocs.io/en/stable/operator-manual/project-specification/).
 
-Khi tháo lab, trước tiên chọn giữ hay xóa ConfigMap; kiểm soát root để nó không tạo lại child; xử lý child theo quyết định đó; sau cùng mới gỡ project/root còn lại. Không chạy một lệnh delete hàng loạt theo folder khi chưa biết output và vòng đời của từng resource.
+When tearing down the lab, first decide whether to keep or delete the ConfigMap; control root so it does not recreate the child; handle the child per that decision; and finally remove the remaining project/root. Do not run a bulk delete command by folder without knowing each resource's output and lifecycle.
 
-## 13. Chuyển cấu hình có sẵn sang khai báo mà không tạo quản lý chồng chéo
+## 13. Migrating Existing Configuration to Declarative Without Overlapping Management
 
-Nếu Application/AppProject đã được tạo bằng UI/CLI, việc chuyển sang Git nên bắt đầu từ inventory hiện tại. Ghi lại tên, namespace, project, source/revision/path, destination, syncPolicy, finalizer và người đang quản lý.
+If Applications/AppProjects were created via UI/CLI, moving to Git should start from the current inventory. Record names, namespaces, projects, source/revision/path, destinations, syncPolicy, finalizers, and current owners.
 
-Có thể lấy object live làm tài liệu tham khảo, nhưng không commit nguyên output của API như desired state. Loại những field sinh bởi hệ thống như `status`, UID, resourceVersion, managedFields và timestamp; xem riêng field operation đang chạy. Giữ lại cấu hình có chủ đích như finalizer hoặc annotation cần thiết sau khi đã hiểu ý nghĩa.
+You can use live objects as reference, but do not commit raw API output as desired state. Strip system-generated fields like `status`, UID, resourceVersion, managedFields, and timestamps; inspect any running operation field separately. Retain intentional settings like required finalizers or annotations after verifying their meaning.
 
-Các giá trị Helm/Kustomize hoặc annotation có thể chứa dữ liệu nhạy cảm, nên phải xem trước khi đưa bản export vào repo. Credential repo/cluster không được nhập vào Application chỉ để làm cấu hình “tự chứa”.
+Helm/Kustomize values or annotations may contain sensitive data, so inspect them before placing exports in a repo. Repo/cluster credentials must not be imported into an Application just to make config "self-contained."
 
-Một thứ tự chuyển ownership có thể là:
+A possible ownership transfer sequence:
 
-1. Tạo manifest sạch với cùng tên/namespace và cùng desired spec cần giữ.
-2. Render và so sánh với live để phát hiện thay đổi ngoài ý định.
-3. Chọn duy nhất nguồn sẽ quản lý object sau chuyển đổi.
-4. Bổ sung resource vào root hoặc luồng khai báo, kiểm tra diff trước sync.
-5. Sync, đọc lại live và xác nhận workload không bị retarget/đổi revision ngoài kế hoạch.
-6. Ngừng các job hoặc thao tác định kỳ cũ có thể ghi lại cấu hình khác.
+1. Create clean manifests with the same name/namespace and desired spec to retain.
+2. Render and compare against live to catch unintended changes.
+3. Choose the single source that will manage the object after migration.
+4. Add resources to root or the declarative flow, inspecting diffs before syncing.
+5. Sync, read live state, and confirm workloads are not unintentionally retargeted or switched in revision.
+6. Stop old jobs or periodic operations that might overwrite different configuration.
 
-Không đổi tên Application chỉ để phù hợp tên folder trong cùng lần chuyển ownership. Tên resource mới có thể tạo một Application thứ hai cùng quản lý workload, còn Application cũ có thể bị prune. Nếu cần đổi tên, thực hiện như thay đổi vòng đời riêng.
+Do not rename an Application just to match a folder name during the same ownership transfer. A new resource name can spawn a second Application managing the same workload while the old Application gets pruned. If renaming is needed, perform it as a separate lifecycle change.
 
-Đổi project cũng cần thứ tự: tạo project mới với phạm vi đủ trước; cập nhật các Application được chọn; xác minh quyền và sync; sau đó mới thu hẹp/gỡ project cũ khi không còn tham chiếu. Không xóa project cũ trước rồi để các Application thiếu project trong quá trình chuyển.
+Changing projects also requires ordering: create the new project with sufficient scope first; update the selected Applications; verify permissions and sync; only then narrow/remove the old project once no references remain. Do not delete the old project first and leave Applications missing a project mid-transition.
 
-Revert commit có thể khôi phục desired spec, nhưng không tự phục hồi dữ liệu đã xóa hoặc undo mọi tác dụng của một lần sync. Với thay đổi source/destination, cần xem state thực trước khi sync bản revert, nhất là khi bản trước đã quản lý resource ở một cluster khác.
+A commit revert can restore desired spec, but it does not automatically recover deleted data or undo all side effects of a sync. With source/destination changes, inspect actual state before syncing a revert, especially if the prior revision managed resources in another cluster.
 
-## 14. Kiểm tra trước merge và chẩn đoán lỗi
+## 14. Pre-Merge Checks and Troubleshooting
 
-Trước merge, kiểm tra output render thay vì chỉ đọc từng file riêng. Một overlay có thể thay project, namespace hoặc revision khác với ý định trong base.
+Before merging, check rendered output rather than reading individual files in isolation. An overlay can change project, namespace, or revision differently from the base's intent.
 
-| Nhóm kiểm tra | Câu hỏi cần trả lời |
+| Check category | Questions to answer |
 |---|---|
-| Danh tính resource | Tên/namespace có duy nhất và đúng Argo CD instance không? |
-| Source | Repo thật, path/chart đúng, revision tồn tại, credential có sẵn không? |
-| Destination | Cluster đã được quản lý, namespace đã có hoặc có quy trình tạo chưa? |
-| Project | Repo/đích/kind được cho phép, role đúng phạm vi không? |
-| Vòng đời | Auto-sync, selfHeal, prune và finalizer tác động ở lớp nào? |
-| Ownership | Root, ApplicationSet, CLI hay công cụ khác cùng ghi object không? |
-| Kết quả render | Có resource ngoài ý định, Secret nhạy cảm hoặc bootstrap tự lặp không? |
+| Resource identity | Are name/namespace unique and targeting the right Argo CD instance? |
+| Source | Is the repo real, path/chart right, revision present, credentials available? |
+| Destination | Is the cluster managed, and does the namespace exist or have a creation flow? |
+| Project | Are repo/target/kind permitted, and are roles scoped correctly? |
+| Lifecycle | At which layer do auto-sync, selfHeal, prune, and finalizers act? |
+| Ownership | Do root, ApplicationSet, CLI, or other tools also write this object? |
+| Render result | Are there unintended resources, sensitive Secrets, or self-bootstrapping loops? |
 
-Có thể dùng `kubectl diff -k clusters/dev/control` để xem so sánh với cluster quản lý; công cụ có thể trả mã khác không chỉ vì lỗi, chẳng hạn có khác biệt cần áp dụng. Khi tự động hóa, xử lý exit code theo tài liệu và công cụ đang dùng. Dry-run/schema không thay cho kiểm tra quyền Argo CD hoặc kết nối repo/cluster.
+You can use `kubectl diff -k clusters/dev/control` to compare against the management cluster; the tool may return a non-zero exit code not only on errors, such as when differences exist to apply. When automating, handle exit codes per your tool's documentation. Dry-run/schema checks do not replace verifying Argo CD project policy or repo/cluster connectivity.
 
-| Triệu chứng | Kiểm tra ưu tiên |
+| Symptom | Priority check |
 |---|---|
-| Root không đọc repo | Repo credential, URL, revision và kết nối của repo-server |
-| Root báo không cho phép AppProject/Application | Whitelist và destination của project bootstrap |
-| Child không thấy project | Project đã được apply chưa, namespace quản lý và tên tham chiếu |
-| Child source không được phép | `sourceRepos` của đúng project, URL thực tế được dùng |
-| Child destination bị từ chối | Server/namespace và phạm vi project hiệu lực |
-| Sync workload Forbidden | Kubernetes RBAC của credential đích, không chỉ project role |
-| Root Synced nhưng workload chưa đổi | Child operation, workload SHA pin và chế độ sync của child |
-| Sửa live bị trả lại | Nguồn Git/root/ApplicationSet vẫn sở hữu field đó |
-| Xóa file nhưng object còn | Prune chưa bật/chưa yêu cầu, resource retention hoặc finalizer |
-| Project Terminating | Application vẫn tham chiếu project hoặc cleanup chưa hoàn tất |
+| Root cannot read repo | Repo credentials, URL, revision, and repo-server connectivity |
+| Root reports AppProject/Application disallowed | Whitelist and destination of the bootstrap project |
+| Child cannot find project | Whether project is applied, management namespace, and referenced name |
+| Child source disallowed | `sourceRepos` of the right project, actual URL in use |
+| Child destination rejected | Server/namespace and effective project scope |
+| Workload sync Forbidden | Kubernetes RBAC of target credential, not just project role |
+| Root Synced but workload unchanged | Child operation, pinned workload SHA, and child sync mode |
+| Live edit reverted | Control Git/root/ApplicationSet still owns that field |
+| File deleted but object remains | Prune disabled/not requested, resource retention, or finalizers |
+| Project Terminating | Applications still reference the project or cleanup is incomplete |
 
-Hoàn thành bài thực hành khi root tạo được project và Application con từ repo điều khiển, child triển khai đúng workload SHA vào đúng namespace, một lần promotion đổi marker thành công, drift được giải thích đúng lớp, và kế hoạch xóa có kết quả giữ/xóa resource rõ ràng.
+The exercise is complete when root creates the child project and Application from the control repo, the child deploys the exact workload SHA into the right namespace, a promotion successfully updates the marker, drift is explained at the correct layer, and a deletion plan clearly accounts for retaining/deleting resources.
 
-Quản lý khai báo đem lại khả năng tái tạo và review cấu hình phân phối khi mỗi resource có nguồn sở hữu duy nhất, quyền sửa phù hợp và bằng chứng ở cả lớp điều khiển lẫn workload. Giữ các ranh giới đó rõ ràng giúp Application và AppProject trong Git trở thành cấu hình vận hành có thể kiểm chứng, thay vì chỉ là bản sao YAML của những gì đang hiện trên UI.
+Declarative management brings reproducibility and reviewability to delivery configuration when every resource has a single owning source, appropriate edit permissions, and evidence across both control and workload layers. Keeping those boundaries clear turns Applications and AppProjects in Git into verifiable operational configuration rather than mere YAML copies of what appears in the UI.

@@ -1,34 +1,34 @@
-# Lập chỉ mục Software Catalog và TechDocs
+# Indexing Software Catalog and TechDocs
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của Backstage Search và phân biệt Search với search engine.
-- Mô tả luồng dữ liệu từ Catalog/TechDocs qua collator, indexer tới search engine.
-- Cài đặt và đăng ký Catalog collator, TechDocs collator trong backend.
-- Hiểu cách chọn Lunr, PostgreSQL hoặc Elasticsearch/OpenSearch cho từng môi trường.
-- Cấu hình lịch lập chỉ mục và bộ lọc dữ liệu.
-- Giải thích điều kiện để một TechDocs site được đưa vào chỉ mục.
-- Tùy biến metadata, viết custom collator và mở rộng kết quả tìm kiếm.
-- Kiểm tra freshness, authorization và các lỗi thường gặp trong quá trình indexing.
+- Explain the role of Backstage Search and distinguish Search from a search engine.
+- Describe the data flow from Catalog/TechDocs through collators and the indexer to the search engine.
+- Install and register the Catalog collator and TechDocs collator in the backend.
+- Understand how to choose Lunr, PostgreSQL, or Elasticsearch/OpenSearch for each environment.
+- Configure indexing schedules and data filters.
+- Explain the conditions for a TechDocs site to be included in the index.
+- Customize metadata, write custom collators, and extend search results.
+- Verify freshness, authorization, and common indexing errors.
 
-## 1. Vì sao developer portal cần lập chỉ mục?
+## 1. Why Does a Developer Portal Need Indexing?
 
-Một developer portal chỉ thực sự hữu ích khi lập trình viên tìm được đúng Component, API hoặc trang hướng dẫn tại thời điểm cần. Nếu phải mở Catalog rồi lọc từng owner, hoặc mở từng TechDocs site để tìm một câu lệnh vận hành, người dùng vẫn phải tự lần theo cấu trúc của tổ chức.
+A developer portal is only truly useful when developers can find the right Component, API, or guide page at the moment they need it. If they have to open the Catalog and filter by each owner, or open individual TechDocs sites to look up an operational command, users still have to manually navigate the organization's structure.
 
-Backstage Search tạo một điểm tìm kiếm chung cho nội dung trong portal. Trong module **DEVOPS_BACKSTAGE**, hai nguồn dữ liệu quan trọng nhất là:
+Backstage Search creates a central search entry point for content across the portal. In the **DEVOPS_BACKSTAGE** module, the two most important data sources are:
 
-- **Software Catalog:** các entity như Component, API, System, Resource, Domain và Group.
-- **TechDocs:** các trang tài liệu được generate từ Markdown và liên kết với Catalog entity.
+- **Software Catalog:** entities such as Component, API, System, Resource, Domain, and Group.
+- **TechDocs:** documentation pages generated from Markdown and linked to Catalog entities.
 
-Ví dụ, khi người dùng tìm `orders`, Search có thể trả về Component `orders-api`, API contract của service và các trang TechDocs nói về cách phát triển hoặc xử lý sự cố. Kết quả có thể chứa title, đoạn nội dung phù hợp, owner, loại tài liệu và liên kết mở đúng trang.
+For example, when a user searches for `orders`, Search can return the `orders-api` Component, the service's API contract, and TechDocs pages explaining development or troubleshooting. Results can contain the title, matching content snippet, owner, document type, and a link opening the exact page.
 
-Backstage Search là một lớp tích hợp giữa ứng dụng Backstage và search engine. Nó cung cấp cơ chế thu thập tài liệu, lập chỉ mục, truy vấn và hiển thị kết quả; tổ chức có thể chọn search engine và mở rộng những nguồn dữ liệu được tìm kiếm. [Search Overview](https://backstage.io/docs/features/search/)
+Backstage Search is an integration layer between the Backstage application and a search engine. It provides mechanisms for collecting documents, indexing, querying, and rendering results; organizations can select the search engine and extend which data sources are searchable. [Search Overview](https://backstage.io/docs/features/search/)
 
-## 2. Kiến trúc lập chỉ mục
+## 2. Indexing Architecture
 
-Luồng indexing có thể hình dung như sau:
+The indexing flow can be visualized as follows:
 
 ~~~mermaid
 flowchart TD
@@ -49,42 +49,42 @@ flowchart TD
     API --> UI
 ~~~
 
-Các thành phần có nhiệm vụ riêng:
+Each component has a distinct responsibility:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| **Collator** | Đọc một nguồn dữ liệu và chuyển nội dung thành các search document |
-| **Search document** | Biểu diễn một mục có thể tìm kiếm, tối thiểu có title, text và location |
-| **Decorator/transformer** | Bổ sung, sửa hoặc loại metadata trong lúc indexing |
-| **Indexer** | Nhận các document đã xử lý và ghi vào index |
-| **Search engine** | Lưu index và thực hiện truy vấn |
-| **Query translator** | Chuyển query trừu tượng của Backstage sang dạng truy vấn mà engine hiểu |
-| **Scheduler** | Lập lịch để collator thu thập và xây dựng lại index |
-| **Search Page** | Nhận từ khóa, filter, loại kết quả và hiển thị kết quả cho người dùng |
+| **Collator** | Reads a data source and converts content into search documents |
+| **Search document** | Represents a searchable item, containing at least title, text, and location |
+| **Decorator/transformer** | Adds, modifies, or removes metadata during indexing |
+| **Indexer** | Receives processed documents and writes them to the index |
+| **Search engine** | Stores the index and executes queries |
+| **Query translator** | Converts Backstage abstract queries into queries understood by the engine |
+| **Scheduler** | Schedules collators to collect and rebuild indexes |
+| **Search Page** | Accepts keywords, filters, result types, and displays results to users |
 
-### 2.1. Document và index
+### 2.1. Documents and Indexes
 
-Một search document đại diện cho một mục có thể tìm thấy. Với Catalog, document có thể đại diện cho một Component hoặc API. Với TechDocs, document thường đại diện cho một trang tài liệu.
+A search document represents a discoverable item. For Catalog, a document can represent a Component or API. For TechDocs, a document typically represents a documentation page.
 
-Document cơ bản có:
+A basic document contains:
 
-- `title`: tên hiển thị của mục.
-- `text`: nội dung được dùng để so khớp từ khóa và tạo đoạn trích.
-- `location`: URL hoặc đường dẫn đích khi người dùng mở kết quả.
+- `title`: display name of the item.
+- `text`: content used for keyword matching and generating snippets.
+- `location`: target URL or path when the user opens the result.
 
-Collator có thể thêm metadata như `kind`, `owner`, `lifecycle`, `namespace`, `type`, `path` hoặc `tags`. Mỗi loại document được lưu trong index tương ứng để truy vấn có thể lọc theo loại.
+Collators can add metadata such as `kind`, `owner`, `lifecycle`, `namespace`, `type`, `path`, or `tags`. Each document type is stored in its corresponding index so queries can filter by type.
 
-### 2.2. Collator và decorator
+### 2.2. Collators and Decorators
 
-Collator quyết định nguồn nào được đưa vào Search. Catalog collator lấy entity từ Catalog; TechDocs collator lấy trang từ các TechDocs site đủ điều kiện. Một custom collator có thể đọc dữ liệu từ hệ thống khác như ADR, wiki hoặc API nội bộ.
+Collators determine which sources are brought into Search. The Catalog collator fetches entities from the Catalog; the TechDocs collator fetches pages from eligible TechDocs sites. A custom collator can read data from other systems such as ADRs, wikis, or internal APIs.
 
-Decorator nằm giữa luồng document và indexer. Ví dụ, Catalog collator biết owner của Component nhưng không biết mức độ sử dụng service. Một decorator có thể bổ sung số liệu usage hoặc quality score để kết quả được xếp hạng hữu ích hơn.
+Decorators sit between the document stream and the indexer. For instance, the Catalog collator knows a Component's owner but not the service's usage level. A decorator can add usage metrics or quality scores so results are ranked more helpfully.
 
-Decorator cũng có thể loại metadata hoặc lọc document. Vì vậy, hãy xác định rõ field nào là nội dung tìm kiếm, field nào là metadata hiển thị và field nào phục vụ authorization.
+Decorators can also remove metadata or filter documents. Therefore, clearly define which fields are searchable content, which are display metadata, and which serve authorization.
 
-## 3. Cài đặt Search backend
+## 3. Installing the Search Backend
 
-Với backend dùng PostgreSQL và cần lập chỉ mục Catalog cùng TechDocs, cài các package sau nếu ứng dụng chưa có:
+For a backend using PostgreSQL that needs to index both Catalog and TechDocs, install the following packages if the app does not already have them:
 
 ~~~bash
 yarn --cwd packages/backend add \
@@ -94,7 +94,7 @@ yarn --cwd packages/backend add \
   @backstage/plugin-search-backend-module-techdocs
 ~~~
 
-Đăng ký plugin và các module trong `packages/backend/src/index.ts`:
+Register the plugin and modules in `packages/backend/src/index.ts`:
 
 ~~~ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -109,21 +109,21 @@ backend.add(import('@backstage/plugin-search-backend-module-techdocs'));
 backend.start();
 ~~~
 
-Search backend cung cấp API truy vấn. Search engine module cung cấp cách lưu và tìm document. Catalog và TechDocs modules đăng ký collator tương ứng. Trong một số app được tạo từ template, một hoặc nhiều module có thể đã được đăng ký; hãy kiểm tra backend hiện tại trước khi thêm lần nữa.
+The Search backend provides the query API. The Search engine module provides how documents are stored and searched. The Catalog and TechDocs modules register their respective collators. In some template-generated apps, one or more modules may already be registered; check the current backend before adding them again.
 
-## 4. Chọn search engine
+## 4. Choosing a Search Engine
 
-Backstage hỗ trợ các lựa chọn phổ biến sau:
+Backstage supports the following common options:
 
-| Engine | Đặc điểm | Khi phù hợp |
+| Engine | Characteristics | When Suitable |
 | --- | --- | --- |
-| **Lunr** | In-memory, cấu hình đơn giản, đi kèm Search backend | Phát triển local, demo hoặc kiểm tra nhanh |
-| **PostgreSQL** | Dùng database PostgreSQL của Backstage, không cần vận hành thêm search cluster | Portal vừa và nhỏ muốn giảm số dịch vụ hạ tầng |
-| **Elasticsearch / OpenSearch** | Search engine chuyên dụng, có khả năng mở rộng và tùy chỉnh truy vấn | Portal lớn, cần tách tải tìm kiếm khỏi database ứng dụng |
+| **Lunr** | In-memory, simple configuration, bundled with Search backend | Local development, demos, or quick verification |
+| **PostgreSQL** | Uses Backstage's PostgreSQL database, no extra search cluster to operate | Small and medium portals wanting to reduce infrastructure services |
+| **Elasticsearch / OpenSearch** | Dedicated search engine with scalability and query customization | Large portals needing to offload search traffic from the application database |
 
-Lunr hữu ích trong quá trình phát triển nhưng Backstage không khuyến nghị dùng nó cho production. Search module PostgreSQL yêu cầu PostgreSQL 12 trở lên; tài liệu hiện hành đánh dấu hỗ trợ PostgreSQL ở mức Community. Tài liệu Search Engines hiện liệt kê Elasticsearch từ 8.19 trở lên và OpenSearch 1.x/2.x; cần kiểm tra compatibility matrix của phiên bản Backstage và engine đang triển khai trước khi nâng cấp. [Search Engines](https://backstage.io/docs/features/search/search-engines/)
+Lunr is useful during development, but Backstage does not recommend it for production. The PostgreSQL Search module requires PostgreSQL 12 or higher; current documentation marks PostgreSQL support as Community-supported. Current Search Engines documentation lists Elasticsearch 8.19+ and OpenSearch 1.x/2.x; check the compatibility matrix for your Backstage version and deployed engine before upgrading. [Search Engines](https://backstage.io/docs/features/search/search-engines/)
 
-Ví dụ cấu hình kết nối PostgreSQL nếu Backstage chưa có cấu hình database:
+Example PostgreSQL connection configuration if Backstage does not yet have database configuration:
 
 ~~~yaml
 backend:
@@ -137,9 +137,9 @@ backend:
       database: backstage
 ~~~
 
-Search PostgreSQL sử dụng database manager của Backstage. Không commit thông tin kết nối thật vào repository; dùng biến môi trường hoặc secret manager theo môi trường triển khai.
+PostgreSQL Search uses Backstage's database manager. Do not commit real connection details to the repository; use environment variables or a secret manager per deployment environment.
 
-Nếu dùng Elasticsearch/OpenSearch, cấu hình node và credential theo nhà cung cấp. Ví dụ minh họa:
+If using Elasticsearch/OpenSearch, configure the node and credentials according to the provider. Illustrative example:
 
 ~~~yaml
 search:
@@ -151,29 +151,29 @@ search:
       password: ${SEARCH_ENGINE_PASSWORD}
 ~~~
 
-Tên provider và các trường cấu hình phải khớp module engine đã cài. Với AWS OpenSearch hoặc Elastic Cloud, có thể cần cấu hình provider/credential riêng theo hướng dẫn của module tương ứng.
+Provider names and configuration fields must match the installed engine module. With AWS OpenSearch or Elastic Cloud, separate provider/credential settings may be required per the respective module's documentation.
 
-## 5. Lập chỉ mục Software Catalog
+## 5. Indexing Software Catalog
 
-Catalog collator thu thập entity trong Software Catalog và chuyển chúng thành search document. Những field thường có ích cho tìm kiếm và lọc gồm:
+The Catalog collator collects entities in the Software Catalog and converts them into search documents. Fields commonly useful for searching and filtering include:
 
-- Tên và mô tả entity.
-- Kind và namespace.
+- Entity name and description.
+- Kind and namespace.
 - Owner.
 - Lifecycle.
-- Type của Component hoặc API.
-- URL dẫn về trang entity trong Backstage.
+- Component or API type.
+- URL leading to the entity page in Backstage.
 
-Catalog collator có thể được đăng ký qua module `@backstage/plugin-search-backend-module-catalog`. Nếu cần thêm thủ công:
+The Catalog collator can be registered via `@backstage/plugin-search-backend-module-catalog`. If adding manually:
 
 ~~~ts
 backend.add(import('@backstage/plugin-search-backend'));
 backend.add(import('@backstage/plugin-search-backend-module-catalog'));
 ~~~
 
-### 5.1. Lịch chạy Catalog collator
+### 5.1. Catalog Collator Schedule
 
-Lịch mặc định của Catalog collator là 10 phút một lần. Có thể thay đổi bằng `app-config.yaml`:
+The default schedule for the Catalog collator is once every 10 minutes. It can be changed in `app-config.yaml`:
 
 ~~~yaml
 search:
@@ -188,13 +188,13 @@ search:
           minutes: 15
 ~~~
 
-`frequency` là khoảng thời gian giữa các lần chạy; `timeout` giới hạn thời gian một lần indexing được phép chạy. `initialDelay` giúp trì hoãn lần chạy đầu khi backend vừa khởi động.
+`frequency` is the interval between runs; `timeout` limits how long an indexing run is allowed to take. `initialDelay` delays the first run when the backend has just started.
 
-Nếu Catalog có ít thay đổi, có thể tăng chu kỳ để giảm tải. Nếu metadata thay đổi thường xuyên và người dùng cần kết quả cập nhật nhanh, có thể giảm chu kỳ nhưng phải đo thời gian indexing và tải lên database/search engine.
+If the Catalog changes infrequently, you can increase the interval to reduce load. If metadata changes often and users need fast updates, you can shorten the interval, but you must measure indexing duration and load on the database/search engine.
 
-### 5.2. Lọc entity được đưa vào index
+### 5.2. Filtering Entities to Be Indexed
 
-Không phải portal nào cũng muốn lập chỉ mục mọi entity. Ví dụ, chỉ index Component và API đang ở lifecycle production:
+Not every portal wants to index every entity. For example, indexing only Components and APIs in production lifecycle:
 
 ~~~yaml
 search:
@@ -205,9 +205,9 @@ search:
         spec.lifecycle: production
 ~~~
 
-Trong ví dụ này, entity phải thỏa mãn `kind` là Component hoặc API và `spec.lifecycle` là `production`.
+In this example, entities must satisfy `kind` being Component or API and `spec.lifecycle` being `production`.
 
-Có thể dùng danh sách điều kiện để biểu diễn các nhánh OR:
+A list of condition objects can be used to represent OR branches:
 
 ~~~yaml
 search:
@@ -220,24 +220,24 @@ search:
           spec.lifecycle: experimental
 ~~~
 
-Ví dụ trên đưa vào index các API có `spec.type: openapi` hoặc các Component có `spec.lifecycle: experimental`. Cú pháp filter dựa trên `EntityFilterQuery`; các field và giá trị phải khớp với entity metadata thực tế.
+The example above indexes APIs with `spec.type: openapi` or Components with `spec.lifecycle: experimental`. Filter syntax is based on `EntityFilterQuery`; fields and values must match actual entity metadata.
 
-Lưu ý: filter của collator quyết định entity nào được lập chỉ mục. Nó là công cụ quản lý phạm vi tìm kiếm, không thay thế authorization. Nếu người dùng không được phép đọc một entity, backend vẫn phải áp dụng permission policy khi trả kết quả.
+Note: collator filters determine which entities are indexed. They are a search scope management tool and do not replace authorization. If a user is not permitted to read an entity, the backend must still enforce permission policies when returning results.
 
-## 6. Lập chỉ mục TechDocs
+## 6. Indexing TechDocs
 
-TechDocs collator thu thập các trang từ TechDocs site được liên kết với Catalog entity. Khác với Catalog collator vốn lập chỉ mục entity, TechDocs collator giúp người dùng tìm nội dung bên trong tài liệu, ví dụ một lệnh deploy, tên biến cấu hình hoặc quy trình khôi phục.
+The TechDocs collator collects pages from TechDocs sites linked to Catalog entities. Unlike the Catalog collator, which indexes entities, the TechDocs collator helps users search content inside documentation, such as a deploy command, configuration variable name, or recovery procedure.
 
-Điều kiện quan trọng: TechDocs collator mặc định chỉ xét các Catalog entity có annotation `backstage.io/techdocs-ref`. Nếu Component chưa có annotation này, site của nó sẽ không được TechDocs collator đưa vào index theo mặc định.
+Important condition: by default, the TechDocs collator only considers Catalog entities with the `backstage.io/techdocs-ref` annotation. If a Component lacks this annotation, its site will not be indexed by the TechDocs collator by default.
 
-Ví dụ `catalog-info.yaml`:
+Example `catalog-info.yaml`:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: orders-api
-  description: API quản lý đơn hàng
+  description: Orders management API
   annotations:
     backstage.io/techdocs-ref: dir:.
 spec:
@@ -246,17 +246,17 @@ spec:
   owner: group:default/payments-platform
 ~~~
 
-TechDocs site cần được generate và có thể truy cập thông qua cấu hình TechDocs. Collator đọc nội dung đã generate, tạo document cho các trang và lưu metadata như title, path, owner, lifecycle, location.
+The TechDocs site must be generated and accessible via the TechDocs configuration. The collator reads the generated content, creates documents for the pages, and stores metadata such as title, path, owner, lifecycle, and location.
 
-### 6.1. Đăng ký TechDocs collator
+### 6.1. Registering the TechDocs Collator
 
-Thêm module nếu backend chưa có:
+Add the module if the backend does not have it yet:
 
 ~~~ts
 backend.add(import('@backstage/plugin-search-backend-module-techdocs'));
 ~~~
 
-Lịch mặc định của TechDocs collator cũng là 10 phút. Có thể điều chỉnh độc lập với Catalog:
+The default schedule for the TechDocs collator is also 10 minutes. It can be tuned independently from the Catalog:
 
 ~~~yaml
 search:
@@ -271,13 +271,13 @@ search:
           minutes: 15
 ~~~
 
-Catalog và TechDocs có lịch riêng vì tần suất thay đổi của entity metadata có thể khác với nội dung tài liệu. Ví dụ, Component owner ít đổi nhưng TechDocs có thể được cập nhật sau mỗi lần merge tài liệu.
+Catalog and TechDocs have separate schedules because entity metadata update frequency can differ from documentation content frequency. For example, a Component owner rarely changes, whereas TechDocs may be updated after every documentation merge.
 
-### 6.2. Lọc thêm TechDocs entity
+### 6.2. Additional Filtering for TechDocs Entities
 
-Mặc định collator đã lọc theo annotation TechDocs. Nếu cần giới hạn theo kind, lifecycle hoặc annotation riêng, có thể dùng extension point `techDocsCollatorEntityFilterExtensionPoint` để bổ sung filter từ Catalog API hoặc một hàm lọc entity.
+By default, the collator already filters by the TechDocs annotation. If you need to restrict by kind, lifecycle, or a custom annotation, you can use the `techDocsCollatorEntityFilterExtensionPoint` to add filters from the Catalog API or an entity filter function.
 
-Ví dụ về ý tưởng lọc:
+Illustrative filtering example:
 
 ~~~ts
 customCollatorFilter.setEntityFilterFunction((entities: Entity[]) =>
@@ -287,15 +287,15 @@ customCollatorFilter.setEntityFilterFunction((entities: Entity[]) =>
 );
 ~~~
 
-Đoạn code trên chỉ minh họa điều kiện lọc; cần đăng ký module Search backend và extension point đúng theo phiên bản package đang sử dụng. Nếu dùng annotation riêng, hãy thống nhất schema và giá trị giữa các repository.
+The snippet above only illustrates the filter condition; you must register the Search backend module and extension point matching your installed package version. If using a custom annotation, standardize the schema and values across repositories.
 
-## 7. Tùy biến document trước khi indexing
+## 7. Customizing Documents Before Indexing
 
-Đôi khi metadata mặc định chưa đủ cho trải nghiệm tìm kiếm. Ví dụ, người dùng muốn lọc Component theo tier hoặc TechDocs theo nhóm chủ đề.
+Sometimes default metadata is not sufficient for the search experience. For example, users may want to filter Components by tier or TechDocs by topic group.
 
-Default collator factory hỗ trợ transformer để bổ sung field. Với Catalog, có thể dùng `entityTransformer`; với TechDocs có thể dùng `entityTransformer` và `documentTransformer`.
+Default collator factories support transformers to add fields. For Catalog, you can use `entityTransformer`; for TechDocs, you can use `entityTransformer` and `documentTransformer`.
 
-Ví dụ thêm tag từ Catalog entity:
+Example adding tags from a Catalog entity:
 
 ~~~ts
 const catalogEntityTransformer = (entity: Entity) => ({
@@ -304,7 +304,7 @@ const catalogEntityTransformer = (entity: Entity) => ({
 });
 ~~~
 
-Ví dụ thêm tag từ entity vào TechDocs document:
+Example adding tags from an entity to a TechDocs document:
 
 ~~~ts
 const techDocsEntityTransformer = (entity: Entity) => ({
@@ -312,32 +312,32 @@ const techDocsEntityTransformer = (entity: Entity) => ({
 });
 ~~~
 
-Khi tùy biến, hãy giữ lại các field mặc định cần thiết. Search document phải còn title, text và location hợp lệ. Không được dùng `entityTransformer` để sửa `authorization`; location chỉ có thể tùy chỉnh bằng `locationTemplate`. Đây là giới hạn quan trọng để tránh vô tình làm sai liên kết hoặc chính sách hiển thị kết quả. [Search How-To Guides](https://backstage.io/docs/features/search/how-to-guides/)
+When customizing, preserve the required default fields. A search document must still have valid title, text, and location. Do not use `entityTransformer` to modify `authorization`; `location` can only be customized via `locationTemplate`. This is an important restriction to avoid accidentally breaking links or result visibility policies. [Search How-To Guides](https://backstage.io/docs/features/search/how-to-guides/)
 
-### 7.1. Decorator để làm giàu kết quả
+### 7.1. Decorators to Enrich Results
 
-Nếu dữ liệu bổ sung không thuộc Catalog hoặc TechDocs, decorator có thể lấy thông tin từ một nguồn khác rồi gắn vào document trước khi ghi index. Ví dụ:
+If additional data does not belong to Catalog or TechDocs, a decorator can fetch information from another source and attach it to documents before writing to the index. For example:
 
-- Thêm usage score từ hệ thống analytics.
-- Thêm trạng thái chứng nhận bảo mật.
-- Thêm thông tin ngày cập nhật gần nhất.
-- Chuẩn hóa tag hoặc từ khóa nội bộ.
+- Adding usage scores from an analytics system.
+- Adding security certification status.
+- Adding last updated date information.
+- Normalizing internal tags or keywords.
 
-Không nên thêm dữ liệu có tính thay đổi liên tục vào document nếu việc đồng bộ quá tốn kém. Hãy cân nhắc độ trễ, chi phí lấy dữ liệu và cách xử lý khi nguồn bổ sung không phản hồi.
+Avoid adding frequently changing data to documents if synchronization is too costly. Weigh latency, fetch overhead, and how to handle unresponsive supplemental sources.
 
-## 8. Viết custom collator cho nguồn dữ liệu khác
+## 8. Writing a Custom Collator for Other Data Sources
 
-Backstage Search có thể index dữ liệu ngoài Catalog và TechDocs. Ví dụ, tổ chức muốn tìm kiếm Architecture Decision Records (ADR) hoặc runbook lưu trong một API nội bộ.
+Backstage Search can index data outside Catalog and TechDocs. For example, an organization may want to search Architecture Decision Records (ADRs) or runbooks stored in an internal API.
 
-Có thể tạo module bằng lệnh:
+You can scaffold a module with the command:
 
 ~~~bash
 yarn new --select search-collator-module
 ~~~
 
-Template tạo backend module để đăng ký collator và một collator factory để lấy dữ liệu. Mỗi document được yield tối thiểu cần có `title`, `text` và `location`.
+The template generates a backend module to register the collator and a collator factory to fetch data. Each yielded document must at minimum contain `title`, `text`, and `location`.
 
-Ví dụ rút gọn:
+Condensed example:
 
 ~~~ts
 import {
@@ -376,171 +376,171 @@ export class RunbookCollatorFactory implements DocumentCollatorFactory {
 }
 ~~~
 
-Đây là phần lõi minh họa cho việc yield document; module thực tế còn cần factory registration, logger, cấu hình endpoint, lịch chạy và xử lý credential. Với nguồn lớn, dùng cursor-based pagination thay vì tải toàn bộ dữ liệu vào bộ nhớ. [Writing Custom Collators](https://backstage.io/docs/features/search/custom-collators/)
+This core snippet illustrates yielding documents; a real module also needs factory registration, logger, endpoint configuration, run schedule, and credential handling. For large sources, use cursor-based pagination instead of loading all data into memory. [Writing Custom Collators](https://backstage.io/docs/features/search/custom-collators/)
 
-## 9. Cấu hình Search frontend
+## 9. Configuring the Search Frontend
 
-Trong frontend system mới, cài:
+In the new frontend system, install:
 
 ~~~bash
 yarn --cwd packages/app add @backstage/plugin-search @backstage/plugin-search-react
 ~~~
 
-Search plugin cung cấp trang `/search`, mục điều hướng ở sidebar và search modal. Khi cài plugin Catalog và TechDocs tương ứng, frontend tự khám phá các result list item như `CatalogSearchResultListItem` và `TechDocsSearchResultListItem`.
+The Search plugin provides the `/search` page, sidebar navigation item, and search modal. When the corresponding Catalog and TechDocs plugins are installed, the frontend automatically discovers result list items such as `CatalogSearchResultListItem` and `TechDocsSearchResultListItem`.
 
-Search page có thể kết hợp:
+The Search page can combine:
 
-- Search bar để nhập từ khóa.
-- Filter theo loại document hoặc metadata.
-- Result list để hiển thị title, text snippet và link.
-- Pagination để điều hướng qua nhiều trang kết quả.
+- A search bar for entering keywords.
+- Filters by document type or metadata.
+- A result list displaying title, text snippet, and link.
+- Pagination to navigate across multiple pages of results.
 
-Search Context giữ trạng thái từ khóa, filter, document type, kết quả và page cursor. Các component như `SearchBar`, `SearchFilter` và `SearchResult` dùng chung context để cập nhật giao diện.
+Search Context maintains the state of keywords, filters, document types, results, and page cursor. Components like `SearchBar`, `SearchFilter`, and `SearchResult` share this context to update the UI.
 
-### 9.1. Filter và loại kết quả
+### 9.1. Filters and Result Types
 
-Người dùng có thể thu hẹp kết quả theo loại, ví dụ chỉ xem Catalog entity hoặc chỉ xem TechDocs. Frontend system mới hỗ trợ extension point để đăng ký filter tùy chỉnh bằng `SearchFilterBlueprint` hoặc `SearchFilterResultTypeBlueprint`.
+Users can narrow results by type, such as viewing only Catalog entities or only TechDocs. The new frontend system supports extension points to register custom filters using `SearchFilterBlueprint` or `SearchFilterResultTypeBlueprint`.
 
-Nếu cần giao diện riêng cho một loại document, có thể tạo `SearchResultListItemBlueprint` và dùng predicate kiểm tra `result.type`. Ví dụ, result type `runbooks` có thể hiển thị icon cảnh báo, owner và đường dẫn runbook.
+If a dedicated UI is needed for a document type, you can create a `SearchResultListItemBlueprint` and use a predicate checking `result.type`. For example, the `runbooks` result type can display a warning icon, owner, and runbook path.
 
-Với ứng dụng còn dùng frontend system cũ, cách cấu hình trang Search và component khác với hướng dẫn cho frontend system mới. Hãy chọn tài liệu phù hợp với frontend system của ứng dụng. [Getting Started with Search](https://backstage.io/docs/features/search/getting-started/)
+For apps still using the old frontend system, configuring the Search page and components differs from the new frontend system instructions. Follow the documentation suited to your app's frontend system. [Getting Started with Search](https://backstage.io/docs/features/search/getting-started/)
 
-## 10. Lịch indexing, freshness và vận hành
+## 10. Indexing Schedule, Freshness, and Operations
 
-Backstage Search xây dựng lại index theo lịch. Đây không phải cơ chế cập nhật tức thời theo từng thay đổi của repository. Nếu Catalog collator chạy mỗi 10 phút, một thay đổi owner có thể chưa xuất hiện trong Search ngay sau khi merge hoặc ingest.
+Backstage Search rebuilds indexes on a schedule. It is not an instant update mechanism per repository change. If the Catalog collator runs every 10 minutes, an owner change may not appear in Search immediately after merge or ingestion.
 
-Một số điểm vận hành cần theo dõi:
+Operational metrics to monitor:
 
-| Chỉ số/hiện tượng | Ý nghĩa |
+| Metric/Phenomenon | Meaning |
 | --- | --- |
-| Thời gian chạy collator | Nguồn dữ liệu có đang tăng nhanh hay không |
-| Số document được yield | Có entity hoặc trang tài liệu bị bỏ sót không |
-| Thời gian index | Search engine có đang chịu tải cao không |
-| Lần chạy thành công gần nhất | Index có đang stale không |
-| Timeout/failure | Collator có lấy đủ dữ liệu trước khi hết thời gian không |
-| Dung lượng index | Số lượng document và metadata có tăng bất thường không |
+| Collator runtime | Whether the data source is growing rapidly |
+| Yielded document count | Whether entities or documentation pages are being missed |
+| Indexing duration | Whether the search engine is under heavy load |
+| Last successful run | Whether the index is stale |
+| Timeouts/failures | Whether the collator fetches all data before timing out |
+| Index size | Whether document counts and metadata are growing abnormally |
 
-Khi chạy nhiều Search backend node, dùng scheduler có cơ chế distributed coordination để tránh các lần indexing đè lên nhau. Với Lunr in-memory, nhiều node có thể có index độc lập; cần một scheduler không phân tán hoặc một database không phân tán phù hợp để giữ tính nhất quán, hoặc chuyển sang engine dùng storage chia sẻ.
+When running multiple Search backend nodes, use a scheduler with distributed coordination to prevent overlapping indexing runs. With in-memory Lunr, multiple nodes can hold independent indexes; use a non-distributed scheduler or an appropriate non-distributed database to maintain consistency, or switch to an engine with shared storage.
 
-Với Elasticsearch, mỗi lần indexing tạo index mới và di chuyển alias sang index mới sau khi thành công. Engine giữ index hiện tại và index trước đó trong một khoảng thời gian để các truy vấn đang chạy có thể hoàn tất. Vì vậy, cần dự trù dung lượng cho nhiều index trong thời gian refresh.
+With Elasticsearch, each indexing run creates a new index and moves the alias to the new index upon success. The engine retains both the current index and the previous index for a period so in-flight queries can finish. Therefore, allocate storage capacity for multiple indexes during refresh windows.
 
-## 11. Authorization và dữ liệu nhạy cảm trong Search
+## 11. Authorization and Sensitive Data in Search
 
-Search result có thể hiển thị title, snippet và location của document. Nếu một tài liệu bị giới hạn theo quyền, cần bảo đảm search result cũng tuân theo cùng chính sách. Ẩn một link ở frontend không đủ để bảo vệ dữ liệu nếu API vẫn trả nội dung.
+Search results can display document titles, snippets, and locations. If a document is access-restricted, ensure search results adhere to the same policy. Hiding a link in the frontend is not enough to protect data if the API still returns the content.
 
-Search document có field `authorization` tùy chọn với `resourceRef`. Field này cung cấp định danh resource để Search xác định người dùng nào được nhìn thấy kết quả. Các kiểu document của Catalog và TechDocs đều có thể chứa metadata authorization này.
+Search documents have an optional `authorization` field with `resourceRef`. This field provides a resource identifier for Search to determine which users can see the result. Both Catalog and TechDocs document types can carry this authorization metadata.
 
-Khi viết custom collator hoặc transformer:
+When writing custom collators or transformers:
 
-- Xác định document có cần gắn resource authorization hay không.
-- Không xóa hoặc ghi đè `authorization.resourceRef` của document có bảo vệ.
-- Không đưa secret, token, password hoặc thông tin vận hành nhạy cảm vào `text`.
-- Kiểm thử bằng user có quyền và user không có quyền.
-- Kiểm tra cả Search API trực tiếp, không chỉ giao diện.
+- Determine whether documents require resource authorization attached.
+- Do not remove or overwrite `authorization.resourceRef` on protected documents.
+- Do not put secrets, tokens, passwords, or sensitive operational details into `text`.
+- Test with both authorized and unauthorized users.
+- Test the Search API directly, not just the UI.
 
-Catalog và TechDocs transformer có giới hạn không được sửa `authorization`. Nếu cần thay đổi cách kiểm soát kết quả, hãy thiết kế permission policy và resource reference đúng ở lớp tạo document, thay vì sửa metadata authorization trong transformer. [CatalogEntityDocument API](https://backstage.io/api/next/interfaces/_backstage_plugin-catalog-common.index.CatalogEntityDocument.html) · [TechDocsDocument API](https://backstage.io/api/next/interfaces/_backstage_plugin-techdocs-node.TechDocsDocument.html)
+Catalog and TechDocs transformers are restricted from modifying `authorization`. If you need to change how results are controlled, design the permission policy and resource reference properly at the document creation layer instead of modifying authorization metadata in a transformer. [CatalogEntityDocument API](https://backstage.io/api/next/interfaces/_backstage_plugin-catalog-common.index.CatalogEntityDocument.html) · [TechDocsDocument API](https://backstage.io/api/next/interfaces/_backstage_plugin-techdocs-node.TechDocsDocument.html)
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Không có kết quả Catalog | Catalog collator chưa được đăng ký hoặc filter loại entity | Kiểm tra backend module và `search.collators.catalog.filter` |
-| Không có kết quả TechDocs | Entity thiếu `backstage.io/techdocs-ref` hoặc site chưa được generate/publish | Kiểm tra annotation, TechDocs site và collator logs |
-| Nội dung mới chưa xuất hiện | Collator chưa tới lịch chạy hoặc lần chạy gần nhất thất bại | Kiểm tra schedule, timeout và log indexing |
-| Kết quả bị lặp | Có nhiều collator cùng index một nguồn hoặc document ID không ổn định | Rà soát module đăng ký và quy tắc định danh document |
-| Search backend không kết nối được engine | Sai URL, credential, network hoặc engine version | Kiểm tra config, secret và compatibility |
-| Search chạy tốt local nhưng chậm production | Đang dùng Lunr in-memory hoặc index quá lớn | Chọn engine production và đo thời gian indexing |
-| Một số trang TechDocs không được index | TechDocs entity filter hoặc source site không đầy đủ | Kiểm tra annotation, filter extension và build site |
-| Filter không trả đúng entity | Dùng sai path hoặc sai kiểu dữ liệu trong EntityFilterQuery | Đối chiếu Catalog entity và cú pháp filter |
-| Result link mở sai trang | `location` được tạo sai trong transformer/collator | Kiểm tra `location` và `locationTemplate` |
-| User không có quyền vẫn thấy snippet | Thiếu authorization metadata hoặc policy chưa áp dụng cho Search | Kiểm tra `authorization.resourceRef`, Permission Framework và API response |
-| Nhiều backend node có index khác nhau | Dùng Lunr in-memory với scheduler không phù hợp | Dùng scheduler/database không phân tán hoặc engine chia sẻ |
+| No Catalog results | Catalog collator not registered or filter excludes entities | Check backend module and `search.collators.catalog.filter` |
+| No TechDocs results | Entity missing `backstage.io/techdocs-ref` or site not generated/published | Check annotation, TechDocs site, and collator logs |
+| New content not appearing | Collator hasn't reached scheduled run or last run failed | Check schedule, timeout, and indexing logs |
+| Duplicate results | Multiple collators indexing the same source or unstable document IDs | Review registered modules and document identification rules |
+| Search backend cannot connect to engine | Wrong URL, credentials, network, or engine version | Check config, secrets, and compatibility |
+| Search works locally but slow in production | Using in-memory Lunr or index too large | Choose a production engine and measure indexing time |
+| Some TechDocs pages not indexed | TechDocs entity filter or incomplete source site | Check annotation, filter extension, and site build |
+| Filter returns wrong entities | Wrong path or data type in EntityFilterQuery | Cross-check Catalog entity and filter syntax |
+| Result link opens wrong page | Incorrect `location` generated in transformer/collator | Check `location` and `locationTemplate` |
+| Unauthorized user sees snippets | Missing authorization metadata or policy not applied to Search | Check `authorization.resourceRef`, Permission Framework, and API response |
+| Multiple backend nodes have different indexes | Using in-memory Lunr with unsuitable scheduler | Use non-distributed scheduler/database or a shared engine |
 
-## 13. Quy trình thực hành end-to-end
+## 13. End-to-End Practice Workflow
 
-Thực hiện với một Component tên `orders-api`:
+Perform with a Component named `orders-api`:
 
-1. Đăng ký Component trong Catalog với owner và lifecycle hợp lệ.
-2. Thêm annotation `backstage.io/techdocs-ref`.
-3. Xác nhận TechDocs site đã được generate và Reader mở được.
-4. Cài Search backend, engine và hai collator Catalog/TechDocs.
-5. Cài Search frontend và mở `/search`.
-6. Chạy hoặc chờ lịch indexing đầu tiên.
-7. Tìm `orders-api` và xác nhận Catalog entity xuất hiện.
-8. Tìm một thuật ngữ chỉ có trong trang TechDocs, xác nhận trang tương ứng xuất hiện.
-9. Thay đổi description hoặc nội dung tài liệu.
-10. Chờ collator chạy lại và xác nhận kết quả mới.
-11. Thử filter theo document type, owner hoặc lifecycle.
-12. Kiểm thử bằng user có quyền và user không có quyền nếu hệ thống bật Permission Framework.
+1. Register the Component in the Catalog with a valid owner and lifecycle.
+2. Add the `backstage.io/techdocs-ref` annotation.
+3. Confirm the TechDocs site is generated and openable in the Reader.
+4. Install the Search backend, engine, and the two Catalog/TechDocs collators.
+5. Install the Search frontend and open `/search`.
+6. Trigger or wait for the first indexing schedule.
+7. Search for `orders-api` and confirm the Catalog entity appears.
+8. Search for a term present only in a TechDocs page and confirm the corresponding page appears.
+9. Modify the description or documentation content.
+10. Wait for the collator to run again and confirm the new results.
+11. Try filtering by document type, owner, or lifecycle.
+12. Test with an authorized user and an unauthorized user if the Permission Framework is enabled.
 
-Kết quả mong đợi là người dùng tìm được cả entity và nội dung tài liệu từ một trang Search, kết quả có link đúng và được cập nhật theo lịch indexing.
+The expected outcome is that users can find both the entity and documentation content from a single Search page, results have valid links, and updates appear according to the indexing schedule.
 
-## 14. Bài tập thực hành
+## 14. Hands-On Exercises
 
-### Bài tập A — Đăng ký hai collator mặc định
+### Exercise A — Register the Two Default Collators
 
-Một Backstage backend đã có PostgreSQL nhưng chưa index Catalog và TechDocs.
+A Backstage backend already has PostgreSQL but does not yet index Catalog and TechDocs.
 
-Yêu cầu:
+Requirements:
 
-1. Cài Search backend, PostgreSQL module, Catalog collator và TechDocs collator.
-2. Đăng ký các module trong `createBackend()`.
-3. Giải thích vai trò từng module.
-4. Xác nhận Search frontend có thể query hai loại document.
+1. Install Search backend, PostgreSQL module, Catalog collator, and TechDocs collator.
+2. Register the modules in `createBackend()`.
+3. Explain the role of each module.
+4. Confirm the Search frontend can query both document types.
 
-### Bài tập B — Chọn filter cho Catalog
+### Exercise B — Choosing Catalog Filters
 
-Portal có nhiều entity thử nghiệm, nhưng trang Search chỉ nên hiển thị Component production và OpenAPI.
+The portal has many experimental entities, but the Search page should only show production Components and OpenAPI APIs.
 
-Yêu cầu:
+Requirements:
 
-1. Viết `search.collators.catalog.filter`.
-2. Giải thích khác nhau giữa điều kiện AND trong một object và OR giữa các object trong array filter.
-3. Xác nhận entity bị loại khỏi index nhưng vẫn còn trong Catalog.
-4. Giải thích vì sao filter không thay thế authorization.
+1. Write `search.collators.catalog.filter`.
+2. Explain the difference between AND conditions within one object and OR across objects in the filter array.
+3. Confirm excluded entities are omitted from the index while remaining in the Catalog.
+4. Explain why filters do not replace authorization.
 
-### Bài tập C — Tìm nguyên nhân TechDocs không xuất hiện
+### Exercise C — Diagnosing Missing TechDocs
 
-Component đã có trong Catalog nhưng tìm kiếm không trả về trang tài liệu.
+A Component is in the Catalog, but searching does not return its documentation pages.
 
-Yêu cầu:
+Requirements:
 
-1. Kiểm tra annotation `backstage.io/techdocs-ref`.
-2. Kiểm tra site đã được generate/publish.
-3. Kiểm tra TechDocs collator và lịch chạy.
-4. Kiểm tra custom entity filter nếu có.
-5. Đề xuất cách xác nhận document đã được index.
+1. Check the `backstage.io/techdocs-ref` annotation.
+2. Check whether the site has been generated/published.
+3. Check the TechDocs collator and its run schedule.
+4. Check custom entity filters if present.
+5. Propose how to verify documents have been indexed.
 
-### Bài tập D — Tùy biến metadata kết quả
+### Exercise D — Customizing Result Metadata
 
-Nhóm Platform muốn tìm Component theo tag và ưu tiên service có usage cao.
+The Platform team wants to search Components by tag and prioritize services with high usage.
 
-Yêu cầu:
+Requirements:
 
-1. Dùng `entityTransformer` để thêm tags.
-2. Đề xuất decorator lấy usage score từ hệ thống analytics.
-3. Giữ nguyên các field bắt buộc và authorization metadata.
-4. Thiết kế cách xử lý khi analytics API không phản hồi.
+1. Use `entityTransformer` to add tags.
+2. Propose a decorator fetching usage scores from an analytics system.
+3. Preserve required fields and authorization metadata.
+4. Design how to handle an unresponsive analytics API.
 
-### Bài tập E — Viết custom collator
+### Exercise E — Writing a Custom Collator
 
-Runbook đang nằm trong API nội bộ và cần được tìm kiếm cùng TechDocs.
+Runbooks reside in an internal API and need to be searchable alongside TechDocs.
 
-Yêu cầu:
+Requirements:
 
-1. Tạo module bằng `yarn new --select search-collator-module`.
-2. Viết collator yield document có title, text và location.
-3. Thêm pagination, timeout và logging.
-4. Tạo result list item cho `type` riêng.
-5. Kiểm thử quyền truy cập và link của kết quả.
+1. Create a module using `yarn new --select search-collator-module`.
+2. Write a collator yielding documents with title, text, and location.
+3. Add pagination, timeout, and logging.
+4. Create a result list item for the custom `type`.
+5. Test access permissions and result links.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-Backstage Search kết nối nguồn dữ liệu với search engine thông qua collator và indexer. Catalog collator lập chỉ mục entity; TechDocs collator lập chỉ mục các trang thuộc entity có annotation `backstage.io/techdocs-ref`. Decorator và transformer làm giàu metadata, scheduler giữ index được cập nhật theo lịch, còn frontend cung cấp query, filter và result list.
+Backstage Search connects data sources with a search engine through collators and the indexer. The Catalog collator indexes entities; the TechDocs collator indexes pages belonging to entities with the `backstage.io/techdocs-ref` annotation. Decorators and transformers enrich metadata, the scheduler keeps indexes updated on a schedule, and the frontend provides queries, filters, and result lists.
 
-Hãy chọn search engine phù hợp với quy mô, cấu hình lịch riêng cho từng collator, kiểm tra TechDocs annotation và giữ metadata authorization khi tùy biến document. Khi indexing và permission được thiết kế cùng nhau, lập trình viên có thể tìm đúng service và đúng hướng dẫn trong developer portal mà vẫn giữ được ranh giới truy cập của tổ chức.
+Choose a search engine suited to scale, configure separate schedules per collator, verify TechDocs annotations, and preserve authorization metadata when customizing documents. When indexing and permissions are designed together, developers can find the right services and guides in the developer portal while maintaining organizational access boundaries.
 
-## Tài liệu chính thức để đối chiếu
+## Official Reference Documentation
 
 - [Backstage Search Overview](https://backstage.io/docs/features/search/)
 - [Getting Started with Search](https://backstage.io/docs/features/search/getting-started/)

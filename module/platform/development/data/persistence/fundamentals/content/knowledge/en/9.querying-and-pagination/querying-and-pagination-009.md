@@ -1,32 +1,32 @@
-# Tính nhất quán của các trang khi có ghi đồng thời
+# Consistency of Pages Under Concurrent Writes
 
-Một API phân trang có thể hoạt động đúng khi dữ liệu đứng yên nhưng trả kết quả khó hiểu khi người dùng khác đồng thời thêm, sửa hoặc xóa bản ghi. Người xem danh sách có thể gặp **một mục xuất hiện hai lần**, **một mục bị bỏ qua**, hoặc **số lượng tổng không khớp với các hàng đang hiển thị**.
+A pagination API may work properly when data is static yet produce confusing results when other users concurrently insert, update, or delete records. Users browsing a list can encounter **an item appearing twice**, **an item being skipped**, or **total counts disagreeing with the displayed rows**.
 
-Đây là bài toán về **tính nhất quán của truy vấn và phân trang dưới cập nhật đồng thời**. Thiết kế cần xác định rõ người dùng đang duyệt một tập dữ liệu thay đổi liên tục hay một ảnh chụp dữ liệu tại một thời điểm, sau đó chọn thứ tự sắp xếp, kiểu phân trang, mức cô lập và hợp đồng API phù hợp.
+This is the problem of **query and pagination consistency under concurrent updates**. The design must clarify whether users are browsing a continuously changing dataset or a point-in-time snapshot, then choose the appropriate ordering, pagination mechanism, isolation level, and API contract.
 
-Bài học thuộc chương **Truy vấn và phân trang** của module `DATA_PERSISTENCE_FUNDAMENTALS`. Nội dung liên hệ với thiết kế truy vấn và chỉ mục, giao dịch và MVCC, kiểm soát đồng thời, ranh giới persistence trong Java, xử lý lỗi kết nối, hiệu năng, bảo mật và độ nhất quán giữa các nguồn dữ liệu.
+This lesson belongs to the **Querying and Pagination** chapter of the `DATA_PERSISTENCE_FUNDAMENTALS` module. It connects query and index design, transactions and MVCC, concurrency control, Java persistence boundaries, connection error handling, performance, security, and consistency across data sources.
 
-## 1. “Nhất quán khi phân trang” có nhiều nghĩa
+## 1. "Pagination Consistency" Has Multiple Meanings
 
-Trước khi chọn `OFFSET` hay cursor, cần xác định điều người dùng cần được bảo đảm. Có ít nhất bốn khía cạnh:
+Before picking `OFFSET` or cursors, determine what guarantees users actually need. There are at least four dimensions:
 
-1. **Thứ tự xác định (deterministic ordering):** cùng một trạng thái dữ liệu phải có thứ tự rõ ràng, không phụ thuộc thứ tự vật lý ngẫu nhiên của hàng.
-2. **Duyệt không lặp và không bỏ sót do dịch chuyển trang:** khi tiếp tục từ trang trước, những hàng đã thấy không bất ngờ xuất hiện lại và hàng ở ranh giới không bị bỏ qua chỉ vì bản ghi khác được thêm/xóa phía trước.
-3. **Ảnh chụp nhất quán (snapshot consistency):** mọi trang phản ánh cùng một trạng thái dữ liệu tại một thời điểm, dù nguồn vẫn tiếp tục được cập nhật.
-4. **Nhất quán giữa dữ liệu và tổng số:** số hàng, tổng kết quả và các trang được tính từ cùng phạm vi dữ liệu hoặc cùng snapshot theo hợp đồng.
+1. **Deterministic ordering:** a given data state must have an unambiguous order, independent of incidental physical row placement.
+2. **Traversing without duplicates or omissions from page shifts:** when advancing from the previous page, already-seen rows do not unexpectedly reappear and boundary rows are not skipped merely because other records were added or deleted ahead of them.
+3. **Snapshot consistency:** every page reflects the exact same point-in-time state of the data, even as the underlying store keeps updating.
+4. **Consistency between data and totals:** row counts, summary totals, and pages are computed from the same scope or the same snapshot as specified by the contract.
 
-Các bảo đảm này **không đồng nghĩa**:
+These guarantees are **not synonymous**:
 
-- Sắp xếp ổn định không tự tạo snapshot.
-- Keyset pagination giảm lỗi dịch chuyển do offset nhưng không đóng băng dữ liệu.
-- Một transaction snapshot có thể giữ dữ liệu ổn định nhưng không tự làm truy vấn rẻ hơn.
-- Tổng số chính xác có thể tốn kém và có thể không cần thiết với mọi giao diện.
+- Deterministic sorting does not automatically create a snapshot.
+- Keyset pagination reduces offset-shift bugs, yet does not freeze data.
+- A snapshot transaction keeps data stable, yet does not make queries cheaper.
+- Exact counts can be expensive and may be unnecessary for every UI.
 
-Ví dụ một bảng bài viết có hàng nghìn bản ghi. Người dùng mở trang đầu, sau đó một tác giả xuất bản bài mới và một quản trị viên xóa bài cũ. Trang thứ hai cần phản ánh dữ liệu theo cách nào? Không có một câu trả lời đúng cho mọi sản phẩm. **Hợp đồng phân trang phải nói rõ dữ liệu là live hay snapshot.**
+Consider an articles table with thousands of rows. A user opens page 1; then an author publishes a new article and an administrator deletes an old one. How should page 2 reflect the data? There is no single right answer for every product. **The pagination contract must state clearly whether the list is live or a snapshot.**
 
-## 2. Vì sao OFFSET pagination bị lặp hoặc bỏ sót?
+## 2. Why Does OFFSET Pagination Duplicate or Skip Rows?
 
-Cách phân trang quen thuộc:
+The familiar pagination query:
 
 ~~~sql
 SELECT id, title, created_at
@@ -35,7 +35,7 @@ ORDER BY created_at DESC
 LIMIT 3 OFFSET 0;
 ~~~
 
-Trang tiếp theo:
+Next page:
 
 ~~~sql
 SELECT id, title, created_at
@@ -44,61 +44,61 @@ ORDER BY created_at DESC
 LIMIT 3 OFFSET 3;
 ~~~
 
-Giả sử ban đầu thứ tự là:
+Suppose the initial ordering is:
 
 ~~~text
 A, B, C, D, E, F, G, H, ...
 ~~~
 
-Trang 1 lấy `A, B, C`. Trước khi người dùng tải trang 2, một bản ghi mới `X` được chèn lên đầu danh sách:
+Page 1 fetches `A, B, C`. Before the user loads page 2, a new record `X` is inserted at the top of the list:
 
 ~~~text
 X, A, B, C, D, E, F, G, H, ...
 ~~~
 
-Trang 2 vẫn dùng `OFFSET 3` nên trả:
+Page 2 still uses `OFFSET 3`, so it returns:
 
 ~~~text
 C, D, E
 ~~~
 
-Bản ghi `C` bị lặp lại vì vị trí của các hàng phía sau đã dịch chuyển.
+Record `C` is duplicated because the positions of trailing rows shifted down.
 
-Một tình huống ngược lại xảy ra khi hàng phía trước bị xóa. Ban đầu người dùng đã thấy `A, B, C`; sau đó `A` bị xóa:
+The opposite happens when an earlier row is deleted. Initially the user saw `A, B, C`; then `A` is deleted:
 
 ~~~text
 B, C, D, E, F, G, H, ...
 ~~~
 
-Trang 2 với `OFFSET 3` bắt đầu từ `E`, nên `D` bị bỏ qua dù chưa từng xuất hiện trên trang 1.
+Page 2 with `OFFSET 3` starts at `E`, so `D` is skipped without ever appearing on page 1.
 
-| Thay đổi trước ranh giới trang | Hệ quả với OFFSET cố định |
+| Change ahead of page boundary | Consequence with fixed OFFSET |
 | --- | --- |
-| Chèn thêm hàng ở phía trước | Các hàng dịch xuống; có thể lặp hàng đã xem |
-| Xóa hàng ở phía trước | Các hàng dịch lên; có thể bỏ qua hàng chưa xem |
-| Cập nhật cột sắp xếp | Hàng có thể chuyển từ trang này sang trang khác |
-| Thêm hoặc xóa hàng sau ranh giới | Có thể thay đổi nội dung trang sau và tổng số |
+| Row inserted ahead | Rows shift down; previously seen row may repeat |
+| Row deleted ahead | Rows shift up; unseen row may be skipped |
+| Sort column updated | Row may jump from one page to another |
+| Rows inserted or deleted past boundary | Alters later page contents and total counts |
 
-**OFFSET không sai về cú pháp.** Nó trả về các hàng ở vị trí tương đối trong kết quả truy vấn tại thời điểm câu lệnh chạy. Vấn đề xuất hiện khi ứng dụng kỳ vọng nhiều request độc lập sẽ cùng đại diện cho một danh sách bất biến trong khi dữ liệu đang thay đổi.
+**OFFSET has no syntax error.** It returns the rows at a relative position in the query result at the moment the statement runs. Problems arise when an application expects multiple independent requests to represent one immutable list while data is mutating.
 
-### OFFSET còn có vấn đề hiệu năng
+### OFFSET Also Has Performance Issues
 
-Để lấy `LIMIT 20 OFFSET 100000`, database thường phải xác định và bỏ qua một lượng lớn hàng trước khi trả 20 hàng cuối; mức chi phí cụ thể phụ thuộc query plan, index, filter và engine. Offset càng sâu có thể càng tốn công.
+To return `LIMIT 20 OFFSET 100000`, the database normally must identify and discard a huge number of rows before returning the final 20; the exact cost depends on the query plan, indexes, filters, and engine. Deeper offsets tend to get more expensive.
 
-OFFSET vẫn phù hợp khi:
+OFFSET remains appropriate when:
 
-- Tập dữ liệu nhỏ hoặc thay đổi ít.
-- Người dùng cần nhảy tới trang số cụ thể.
-- Giao diện quản trị chấp nhận danh sách live, không yêu cầu snapshot.
-- Độ sâu phân trang bị giới hạn và đã đo hiệu năng.
+- The dataset is small or rarely mutates.
+- Users need to jump to specific page numbers.
+- Admin UIs accept a live list without snapshot guarantees.
+- Pagination depth is bounded and performance is measured.
 
-Nếu cần duyệt sâu trên luồng dữ liệu thay đổi thường xuyên, nên đánh giá keyset/cursor hoặc snapshot.
+When deep traversal over frequently changing streams is required, evaluate keyset/cursor or snapshots.
 
-## 3. Trước hết phải có thứ tự sắp xếp toàn phần
+## 3. First, Establish a Total Sort Order
 
-Một truy vấn phân trang cần một **thứ tự toàn phần (total order)**. Chỉ sắp theo trường có thể trùng không đủ để xác định vị trí duy nhất của mỗi hàng.
+A paginated query requires a **total order**. Sorting solely by a field that can repeat is insufficient to fix every row's position uniquely.
 
-Ví dụ:
+For example:
 
 ~~~sql
 SELECT id, title, created_at
@@ -107,9 +107,9 @@ ORDER BY created_at DESC
 LIMIT 20;
 ~~~
 
-Nếu nhiều bài có cùng `created_at`, database không được yêu cầu phải xếp chúng theo một thứ tự cố định. Một hàng có thể xuất hiện ở ranh giới trang khác nhau giữa các lần chạy, tùy kế hoạch thực thi và các thay đổi nội bộ.
+If multiple articles share the same `created_at`, the database is not required to place them in a fixed order. A row can land on different sides of a page boundary across runs, depending on execution plans and internal storage changes.
 
-Thêm một khóa duy nhất làm tiêu chí phân xử:
+Add a unique key as a tie-breaker:
 
 ~~~sql
 SELECT id, title, created_at
@@ -118,29 +118,29 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ~~~
 
-Ở đây `id` duy nhất, nên cặp `(created_at, id)` xác định thứ tự rõ ràng. Khi `created_at` trùng, `id` quyết định hàng nào đứng trước.
+Here `id` is unique, so `(created_at, id)` defines an unambiguous order. When `created_at` ties, `id` decides which row precedes which.
 
-### Những nguyên tắc của ORDER BY dùng cho phân trang
+### Principles for Pagination ORDER BY Clauses
 
-- Thứ tự phải bao gồm **khóa phân xử duy nhất**, thường là primary key.
-- Quy định rõ `ASC` hoặc `DESC` cho từng trường.
-- Nếu trường sắp xếp có thể `NULL`, phải xác định `NULLS FIRST`/`NULLS LAST` và quy tắc cursor tương ứng; cách đơn giản là chọn trường sắp xếp `NOT NULL`.
-- Trường dùng để tiếp tục cursor nên ổn định. Nếu người dùng có thể sửa `created_at` hoặc `priority` khiến hàng di chuyển, keyset vẫn có thể lặp hoặc bỏ qua.
-- Bộ lọc và thứ tự phải giữ nguyên trong suốt một chuỗi phân trang; nếu người dùng đổi filter, cursor cũ không còn hợp lệ.
+- Ordering must include a **unique tie-breaker**, usually the primary key.
+- Explicitly specify `ASC` or `DESC` for every column.
+- If a sort column can be `NULL`, specify `NULLS FIRST`/`NULLS LAST` and matching cursor rules; the simplest approach is picking `NOT NULL` sort columns.
+- Keys used for cursor continuation should be stable. If users can edit `created_at` or `priority` and move rows around, keyset can still duplicate or skip.
+- Filters and ordering must stay identical throughout a pagination sequence; if the user changes filters, the old cursor becomes invalid.
 
-**Không có ORDER BY thì không có bảo đảm thứ tự.** Primary key cũng không đồng nghĩa kết quả tự động được trả theo thứ tự khóa chính.
+**Without `ORDER BY`, no order is guaranteed.** Having a primary key does not mean results automatically come back in primary-key order.
 
-## 4. Keyset pagination: tiếp tục từ khóa của hàng cuối
+## 4. Keyset Pagination: Resuming from the Last Row's Key
 
-**Keyset pagination** (còn gọi là seek pagination) dùng giá trị sắp xếp của hàng cuối trang trước làm điểm tiếp tục. Thay vì nói “bỏ qua 20 hàng”, ứng dụng nói “lấy các hàng đứng sau khóa này trong thứ tự đã chọn”.
+**Keyset pagination** (also called seek pagination) uses the sort values of the previous page's last row as the continuation point. Instead of saying "skip 20 rows," the application says "fetch rows after this key in the chosen order."
 
-Giả sử thứ tự là:
+Suppose the sort order is:
 
 ~~~sql
 ORDER BY created_at DESC, id DESC
 ~~~
 
-Trang đầu:
+First page:
 
 ~~~sql
 SELECT id, title, created_at
@@ -150,14 +150,14 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ~~~
 
-Giả sử hàng cuối trang có:
+Suppose the last row on the page has:
 
 ~~~text
 created_at = 2026-11-21T10:00:00Z
 id         = 501
 ~~~
 
-Trang kế tiếp dùng điều kiện nhỏ hơn cặp khóa đó:
+The next page filters for keys smaller than that pair:
 
 ~~~sql
 SELECT id, title, created_at
@@ -174,53 +174,53 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ~~~
 
-Cặp `(created_at, id)` được so sánh theo đúng thứ tự giảm dần. Một cách viết PostgreSQL ngắn hơn, khi hai trường đều `NOT NULL` và cùng hướng sắp xếp, là:
+The `(created_at, id)` pair is compared in proper descending order. A shorter PostgreSQL syntax, when both columns are `NOT NULL` and share the same sort direction, is:
 
 ~~~sql
 AND (created_at, id) < (:last_created_at, :last_id)
 ~~~
 
-Với thứ tự tăng dần, điều kiện tiếp tục đổi thành `>`. Nếu thứ tự trộn ASC/DESC, có NULL hoặc nhiều trường, phải xây dựng điều kiện so sánh theo từng thành phần đúng với thứ tự; không dùng máy móc một phép so sánh tuple.
+For ascending order, the continuation operator flips to `>`. When mixing ASC/DESC, handling NULLs, or sorting across many columns, write out the component-wise comparison matching the exact order; never apply tuple comparison mechanically.
 
-### Vì sao keyset tránh dịch chuyển offset?
+### Why Does Keyset Avoid Offset Shifts?
 
-Nếu có bản ghi mới đứng trước hàng cuối trang hiện tại, điều kiện “nhỏ hơn khóa cuối” không làm vị trí bắt đầu bị dịch chuyển. Trang sau tiếp tục từ **giá trị khóa đã lưu**, không phụ thuộc số lượng hàng đứng trước.
+If a new record lands ahead of the current page's last row, the "less than last key" condition does not shift the starting position. The next page continues from **the saved key value**, independent of how many rows sit ahead of it.
 
-Tuy nhiên, keyset **không tự tạo snapshot**:
+However, keyset **does not automatically create a snapshot**:
 
-- Một bản ghi mới có khóa sắp xếp nằm sau cursor có thể xuất hiện ở trang sau.
-- Một hàng đã xem bị xóa thì không còn xuất hiện trong lần đọc tiếp theo.
-- Một hàng chưa xem bị cập nhật khóa sắp xếp để chuyển lên trước cursor có thể bị bỏ qua.
-- Một hàng đã xem bị cập nhật khóa để chuyển xuống sau cursor có thể xuất hiện lần nữa.
-- Bộ lọc thay đổi có thể làm hàng đi vào hoặc ra khỏi tập kết quả.
+- A new record with a sort key falling behind the cursor can appear on a later page.
+- An already-seen row that gets deleted simply stops existing on subsequent reads.
+- An unseen row whose sort key updates to jump ahead of the cursor can be skipped.
+- A previously seen row whose sort key updates to drop behind the cursor can appear again.
+- Changing filtered attributes can move rows into or out of the result set.
 
-Do đó, keyset thường cung cấp **duyệt ổn định hơn trong luồng live** khi dùng khóa sắp xếp bất biến, nhưng không bảo đảm toàn bộ các trang là một ảnh chụp bất biến.
+Consequently, keyset typically provides **more stable live-stream traversal** with immutable sort keys, yet does not guarantee all pages come from an immutable snapshot.
 
-## 5. Cursor là hợp đồng tiếp tục, không phải số trang
+## 5. A Cursor Is a Continuation Contract, Not a Page Number
 
-API có thể trả:
+An API can return:
 
 ~~~json
 {
   "items": [
-    { "id": 510, "title": "Bài viết A" },
-    { "id": 509, "title": "Bài viết B" }
+    { "id": 510, "title": "Article A" },
+    { "id": 509, "title": "Article B" }
   ],
   "nextCursor": "eyJjcmVhdGVkQXQiOi..."
 }
 ~~~
 
-Cursor đại diện cho điểm tiếp tục, thường mã hóa:
+The cursor represents a continuation point, typically encoding:
 
-- Giá trị các trường sắp xếp của hàng cuối cùng đã trả.
-- Phiên bản định dạng cursor.
-- Bộ lọc hoặc dấu vân tay của truy vấn.
-- Hướng duyệt và có thể cả kích thước trang.
-- Thông tin snapshot/high-water mark nếu thiết kế có hỗ trợ.
+- Sort field values of the last returned row.
+- Cursor format version.
+- Filters or a query fingerprint.
+- Traversal direction and potentially page size.
+- Snapshot/high-water mark metadata if supported by the design.
 
-Cursor thường được serialize thành JSON rồi Base64 URL-safe để thuận tiện truyền qua HTTP. **Base64 không phải mã hóa bảo mật và không chống sửa đổi.** Nếu client có thể thay cursor, server cần kiểm tra chữ ký HMAC hoặc dùng token ngẫu nhiên tra cứu trạng thái phía server. Không đưa bí mật vào cursor chỉ vì nó khó đọc.
+Cursors are often serialized to JSON and URL-safe Base64 for convenient HTTP transport. **Base64 is neither secure encryption nor tamper protection.** If clients could modify cursors, the server must verify an HMAC signature or use a random token mapped to server-side state. Never put secrets inside a cursor merely because it looks unreadable.
 
-Ví dụ payload nội bộ:
+Example internal payload:
 
 ~~~json
 {
@@ -232,40 +232,40 @@ Ví dụ payload nội bộ:
 }
 ~~~
 
-### Cursor không thay thế xác thực và phân quyền
+### Cursors Do Not Replace Authentication and Authorization
 
-Ngay cả khi cursor có `tenant_id` hoặc filter hash, server vẫn phải xác định tenant từ danh tính đã xác thực và kiểm tra quyền ở mỗi request. Không tin một tenant ID do client sửa trong token không có chữ ký. Nếu cursor được ký, chữ ký giúp phát hiện sửa đổi nhưng **không che giấu nội dung**; cần token opaque nếu dữ liệu cursor không nên bị nhìn thấy.
+Even when a cursor holds `tenant_id` or a filter hash, the server must still resolve the tenant from authenticated identity and check permissions on every request. Never trust an unsigned client-editable tenant ID inside a token. When a cursor is signed, the signature detects tampering yet **does not hide contents**; use an opaque token when cursor contents should not be exposed.
 
-Khi cursor gắn với filter, nếu request kế tiếp thay đổi `status`, từ khóa tìm kiếm hoặc sort order, server nên từ chối cursor không tương thích hoặc yêu cầu bắt đầu chuỗi mới. Điều này tránh dùng một điểm tiếp tục trong tập kết quả khác.
+When a cursor is bound to filters, if a subsequent request changes `status`, search keywords, or sort order, the server should reject the incompatible cursor or require starting a new sequence. This prevents applying a continuation marker from a different result set.
 
-## 6. So sánh OFFSET, keyset và snapshot
+## 6. Comparing OFFSET, Keyset, and Snapshot
 
-| Tiêu chí | OFFSET/LIMIT | Keyset/cursor | Snapshot pagination |
+| Criterion | OFFSET/LIMIT | Keyset/cursor | Snapshot pagination |
 | --- | --- | --- | --- |
-| Tiếp tục trang | Vị trí số hàng | Giá trị khóa cuối | Vị trí trong một tập dữ liệu đã chụp |
-| Nhảy trực tiếp tới trang N | Thuận tiện | Khó; thường phải đi tuần tự | Có thể nếu snapshot có chỉ mục vị trí |
-| Chèn/xóa phía trước | Có thể lặp/bỏ sót | Ít bị dịch chuyển ranh giới | Không làm thay đổi snapshot đã chụp |
-| Cập nhật trường sắp xếp | Có thể đổi vị trí | Có thể đi qua cursor gây lặp/bỏ sót | Snapshot giữ giá trị tại thời điểm chụp nếu dữ liệu/version được giữ |
-| Dữ liệu mới | Có thể làm dịch offset | Có thể xuất hiện nếu nằm sau cursor | Không xuất hiện trong snapshot cũ |
-| Độ sâu lớn | Có thể tốn kém | Thường hiệu quả với index phù hợp | Phụ thuộc chi phí tạo/lưu snapshot |
-| Độ phức tạp | Thấp | Trung bình; cursor và điều kiện phức hợp | Cao; quản lý snapshot, retention và cleanup |
-| Hợp với | Bảng nhỏ, admin, trang số | Feed, lịch sử, danh sách lớn | Báo cáo, export, duyệt yêu cầu point-in-time |
+| Page continuation | Row position number | Last row's key values | Position within a captured dataset |
+| Jump straight to page N | Convenient | Difficult; typically sequential | Possible if snapshot has positional indexes |
+| Inserts/deletes ahead | Can duplicate/skip | Rarely shifts boundary | Does not alter the captured snapshot |
+| Sort-field updates | Can change position | Can cross cursor, causing duplicates/skips | Snapshot keeps capture-time values if data/versions retained |
+| New records | Can shift offsets | Can appear if placed behind cursor | Excluded from older snapshot |
+| Deep pages | Can become expensive | Usually efficient with matching index | Depends on snapshot creation/storage cost |
+| Complexity | Low | Medium; composite cursors and predicates | High; snapshot lifecycle, retention, and cleanup |
+| Best suited for | Small tables, admin UIs, numbered pages | Feeds, histories, large lists | Reports, exports, point-in-time traversals |
 
-Không có một phương án tốt nhất cho mọi API. Hãy chọn dựa trên yêu cầu người dùng: **trang live có thể thay đổi** hay **tập kết quả phải ổn định trong suốt quá trình duyệt**.
+No single option fits every API. Choose based on user requirements: **a live list that can evolve** vs. **a fixed result set throughout traversal**.
 
-## 7. MVCC và snapshot của giao dịch
+## 7. MVCC and Transaction Snapshots
 
-Nhiều database hiện đại dùng **Multi-Version Concurrency Control (MVCC)** để cho phép giao dịch đọc một phiên bản dữ liệu phù hợp trong khi giao dịch khác cập nhật. PostgreSQL là ví dụ cụ thể:
+Many modern databases use **Multi-Version Concurrency Control (MVCC)** so transactions read a consistent version of data while other transactions update concurrently. PostgreSQL is a concrete example:
 
-- Ở mức cô lập mặc định **READ COMMITTED**, mỗi câu lệnh SQL thường nhìn thấy một snapshot tại thời điểm câu lệnh bắt đầu.
-- Ở mức **REPEATABLE READ**, các câu lệnh trong cùng transaction nhìn dữ liệu theo cùng snapshot được xác lập cho transaction, theo quy tắc MVCC của PostgreSQL.
-- **SERIALIZABLE** bổ sung kiểm tra để kết quả giao dịch tương đương một thứ tự tuần tự hợp lệ; transaction có thể bị hủy với serialization failure và cần retry toàn bộ transaction theo chính sách.
+- At the default **READ COMMITTED** level, each SQL statement typically sees a snapshot as of when that statement begins.
+- At **REPEATABLE READ**, statements within the same transaction read from the same transaction-level snapshot per PostgreSQL MVCC rules.
+- **SERIALIZABLE** adds checks so transaction outcomes match some valid serial execution; transactions can abort with serialization failures and require full-transaction retries per policy.
 
-Vì vậy, hai câu `SELECT` chạy ở hai request HTTP riêng, mỗi request có transaction riêng ở READ COMMITTED, có thể nhìn thấy hai trạng thái khác nhau dù đều dùng cùng filter và ORDER BY.
+Hence, two `SELECT` statements executed across two separate HTTP requests, each running its own READ COMMITTED transaction, can observe two different states even with identical filters and `ORDER BY`.
 
-### Snapshot trong một transaction ngắn
+### Snapshot Within a Short Transaction
 
-Với báo cáo cần đọc nhiều phần dữ liệu như một snapshot nhất quán, có thể thực hiện các trang trong cùng transaction REPEATABLE READ:
+For a report needing to read multiple slices against one consistent snapshot, pages can execute inside the same `REPEATABLE READ` transaction:
 
 ~~~sql
 BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
@@ -276,7 +276,7 @@ WHERE tenant_id = 7
 ORDER BY created_at DESC, id DESC
 LIMIT 20 OFFSET 0;
 
--- Một request trang kế tiếp trong cùng transaction:
+-- Next page query inside the same transaction:
 SELECT id, created_at, title
 FROM articles
 WHERE tenant_id = 7
@@ -286,11 +286,11 @@ LIMIT 20 OFFSET 20;
 COMMIT;
 ~~~
 
-Hai câu SELECT trong cùng transaction PostgreSQL REPEATABLE READ sử dụng cùng snapshot, nên các thay đổi commit sau khi snapshot được thiết lập không làm thay đổi tập dữ liệu nhìn thấy trong transaction đó.
+Both `SELECT`s inside the same PostgreSQL `REPEATABLE READ` transaction share the same snapshot, so changes committed after the snapshot was established do not alter the rows visible in that transaction.
 
-**Điều kiện quan trọng:** cả hai câu lệnh phải chạy trong **cùng transaction và cùng connection/session**. Nếu mỗi trang là một HTTP request mở connection và transaction mới, không có bảo đảm tự động dùng lại snapshot trước đó.
+**Critical condition:** both statements must run inside the **same transaction and the same connection/session**. If each page is an HTTP request opening a fresh connection and transaction, there is no automatic reuse of the earlier snapshot.
 
-### Ví dụ JDBC đọc nhiều trang trong cùng snapshot
+### JDBC Example Reading Multiple Pages in the Same Snapshot
 
 ~~~java
 import java.sql.Connection;
@@ -337,7 +337,7 @@ public final class ArticleSnapshotReader {
                         try (ResultSet rows = statement.executeQuery()) {
                             while (rows.next()) {
                                 rowsRead++;
-                                // Xử lý/ghi kết quả trang hiện tại.
+                                // Process/write current page results.
                             }
                         }
                     }
@@ -362,35 +362,35 @@ public final class ArticleSnapshotReader {
 }
 ~~~
 
-Đây là ví dụ đọc liên tục trong **một lần chạy**, không phải mô hình khuyến nghị giữ transaction suốt thời gian người dùng bấm trang. Nó minh họa rằng snapshot phải tồn tại xuyên tất cả các câu lệnh. Với PostgreSQL, driver và transaction manager phải được cấu hình phù hợp; không gọi API theo cách làm transaction tự commit giữa các trang.
+This example reads sequentially in **a single execution**, not as a pattern for keeping a transaction open while a user clicks pages. It demonstrates that the snapshot must span all statements. With PostgreSQL, configure the driver and transaction manager appropriately; avoid API patterns that auto-commit between pages.
 
-### Vì sao không nên giữ transaction qua nhiều lần người dùng bấm trang?
+### Why Avoid Holding Transactions Across User Page Clicks?
 
-Một transaction REPEATABLE READ sống lâu có chi phí:
+A long-lived `REPEATABLE READ` transaction carries real costs:
 
-- Giữ connection trong pool trong suốt thời gian duyệt.
-- Giữ snapshot cũ, có thể cản trở vacuum dọn các phiên bản hàng không còn cần thiết.
-- Tăng rủi ro timeout, ngắt kết nối và giữ tài nguyên nếu người dùng bỏ trang.
-- Khó quản lý khi người dùng mở nhiều tab hoặc tiếp tục sau nhiều phút.
-- Không phù hợp với các phiên phân trang kéo dài hoặc client không đáng tin cậy.
+- Pins a pool connection for the entire browsing duration.
+- Retains an old snapshot, which can block vacuum from reclaiming dead row versions.
+- Increases timeout risks, disconnect errors, and leaked resources if the user closes the tab.
+- Complicates load balancing across instances or resuming after minutes of inactivity.
+- Fails the "always fresh" expectation of live feeds.
 
-Do đó, **transaction snapshot ngắn** phù hợp cho một báo cáo/export có kiểm soát thời gian hơn là giữ một transaction mở trong suốt hành trình duyệt HTTP nhiều phút.
+Therefore, **short snapshot transactions** suit time-bounded reports or exports better than holding a transaction open across multi-minute HTTP browsing sessions.
 
-## 8. Các cách giữ snapshot qua nhiều request HTTP
+## 8. Ways to Preserve a Snapshot Across Multiple HTTP Requests
 
-Nếu yêu cầu thực sự là “tất cả trang phải phản ánh đúng dữ liệu tại thời điểm bắt đầu”, cần một cơ chế snapshot có vòng đời độc lập với một câu SQL.
+If the requirement genuinely states "all pages must reflect exact data as of start time," you need a snapshot mechanism whose lifecycle is independent of a single SQL session.
 
-### Cách A — materialize danh sách ID hoặc kết quả
+### Approach A — Materialize the ID List or Results
 
-Khi người dùng bắt đầu export:
+When the user triggers an export:
 
-1. Tạo một `snapshot_id`.
-2. Chạy truy vấn trong transaction nhất quán và ghi các ID theo thứ tự vào bảng snapshot.
-3. Mỗi request tiếp theo đọc ID từ bảng snapshot theo số thứ tự.
-4. Nếu cần giá trị nội dung cũng bất biến, phải lưu phiên bản hoặc dữ liệu cần thiết tại thời điểm chụp; chỉ lưu ID không đóng băng nội dung hàng.
-5. Hết hạn snapshot thì dọn các hàng snapshot theo TTL.
+1. Generate a `snapshot_id`.
+2. Run the query in a consistent transaction and write ordered IDs into a snapshot table.
+3. Subsequent requests read IDs from the snapshot table by ordinal position.
+4. If content values must also stay immutable, capture those values or version IDs at snapshot time; saving only IDs does not freeze row contents.
+5. Expire and clean up snapshot rows according to TTL.
 
-Bảng minh họa:
+Illustrative table:
 
 ~~~sql
 CREATE TABLE export_snapshot_items (
@@ -402,7 +402,7 @@ CREATE TABLE export_snapshot_items (
 );
 ~~~
 
-Trang 2 có thể truy vấn:
+Page 2 can query:
 
 ~~~sql
 SELECT ordinal, article_id
@@ -413,31 +413,31 @@ ORDER BY ordinal
 LIMIT 100;
 ~~~
 
-Cách này cố định **tập ID và thứ tự**, nhưng nếu nội dung bài viết thay đổi sau khi snapshot được tạo, đọc lại bảng `articles` vẫn có thể thấy nội dung mới. Muốn nội dung nhất quán, cần snapshot giá trị cần xuất, lưu version ID và truy xuất phiên bản đó, hoặc dùng một read model/versioned data có khả năng đọc tại thời điểm chụp.
+This fixes **the ID set and ordering**, yet if article contents change after snapshot creation, re-reading the `articles` table can still see new content. For consistent content, snapshot the exported values, store and read specific version IDs, or use a versioned read model capable of point-in-time reads.
 
-### Cách B — dữ liệu có version hoặc temporal history
+### Approach B — Versioned Data or Temporal History
 
-Nếu hệ thống lưu phiên bản dữ liệu với mốc hiệu lực, truy vấn có thể đọc trạng thái tại một version/time cụ thể. Mỗi cursor mang snapshot version hoặc mốc thời gian theo hợp đồng. Cách này cần mô hình lưu lịch sử, quy tắc retention và truy vấn đúng version; chỉ thêm `updated_at` không tự tạo khả năng truy vấn lịch sử.
+If the system stores row versions with effective timestamps, queries can read state as of a specific version or timestamp. Each cursor carries the contracted snapshot version or timestamp. This requires historical storage models, retention policies, and version-aware queries; merely adding `updated_at` does not provide historical query capability.
 
-### Cách C — xuất dữ liệu bất đồng bộ
+### Approach C — Asynchronous Data Export
 
-Với export rất lớn:
+For very large exports:
 
-- Client tạo yêu cầu export.
-- Worker chạy truy vấn snapshot trong transaction hoặc dùng cơ chế nhất quán phù hợp.
-- Worker ghi kết quả thành file ở kho lưu trữ.
-- Client phân trang/tải file đã tạo hoặc nhận trạng thái tiến độ.
-- File export có thời hạn, quyền truy cập và checksum.
+- Client submits an export request.
+- Worker executes the snapshot query in a transaction or uses an appropriate consistency mechanism.
+- Worker writes results to a file in storage.
+- Client paginates/downloads the generated file or polls job status.
+- Export files have expiration, access control, and checksums.
 
-Đây thường là cách dễ quản lý hơn việc giữ một transaction database mở trong suốt quá trình client tải hàng triệu bản ghi.
+This is usually far easier to operate than holding a database transaction open while a client slowly downloads millions of rows.
 
-### Cẩn trọng với exported database snapshot
+### Caution with Exported Database Snapshots
 
-Một số database, trong đó có PostgreSQL, có cơ chế export/import snapshot giữa các transaction theo điều kiện cụ thể. Cơ chế này yêu cầu transaction giữ snapshot tồn tại trong thời gian các transaction khác import và có giới hạn vòng đời; nó **không biến snapshot thành token HTTP bền vững miễn phí**. Cần đánh giá kỹ việc giữ transaction, connection và tài nguyên vacuum trước khi chọn.
+Some databases, including PostgreSQL, offer snapshot export/import across transactions under strict conditions. This mechanism requires keeping the exporting transaction alive while other transactions import it and imposes lifecycle constraints; it **does not turn database snapshots into free durable HTTP tokens**. Evaluate transaction retention, connection pinning, and vacuum impact carefully before adopting it.
 
-## 9. Tổng số kết quả cũng có thể không nhất quán
+## 9. Total Result Counts Can Also Be Inconsistent
 
-API thường trả:
+APIs often return:
 
 ~~~json
 {
@@ -448,19 +448,19 @@ API thường trả:
 }
 ~~~
 
-Nếu câu `COUNT(*)` và câu lấy dữ liệu chạy ở hai transaction/statement READ COMMITTED khác thời điểm, tổng số có thể không khớp với danh sách.
+If `COUNT(*)` and the data query run in separate READ COMMITTED statements or transactions at different moments, the total count can disagree with the returned items.
 
-Ví dụ:
+For example:
 
-1. Query COUNT trả `100`.
-2. Một transaction khác thêm 2 hàng.
-3. Query trang đầu trả dữ liệu thuộc tập có `102` hàng.
+1. `COUNT` returns `100`.
+2. Another transaction commits 2 new rows.
+3. The page query returns items drawn from a `102`-row set.
 
-Đây không nhất thiết là lỗi database; mỗi câu lệnh đã nhìn snapshot khác nhau. Nếu API cam kết total và items cùng phản ánh một snapshot, phải tính chúng trong cùng snapshot transaction hoặc cùng một truy vấn có cấu trúc phù hợp.
+This is not necessarily a database bug; each statement simply saw a different snapshot. If the API promises total and items reflect the exact same snapshot, compute them inside the same snapshot transaction or a suitably structured single query.
 
-### Có thật sự cần total chính xác?
+### Do You Really Need an Exact Total?
 
-Nhiều giao diện chỉ cần biết **có trang kế tiếp hay không**. Khi đó, truy vấn `LIMIT pageSize + 1` giúp xác định `hasNext` mà không cần chạy COUNT toàn bộ:
+Many UIs only need to know **whether a next page exists**. Querying `LIMIT pageSize + 1` detects `hasNext` without running a full COUNT:
 
 ~~~sql
 SELECT id, title, created_at
@@ -470,53 +470,53 @@ ORDER BY created_at DESC, id DESC
 LIMIT 21;
 ~~~
 
-Nếu page size là 20:
+If page size is 20:
 
-- Trả tối đa 20 hàng.
-- Nếu truy vấn trả 21 hàng, đặt `hasNext = true` và bỏ hàng thứ 21 khỏi response.
-- Cursor tiếp theo được tạo từ **hàng thứ 20 đã trả**, không phải hàng phụ thứ 21.
+- Return at most 20 rows.
+- If 21 rows come back, set `hasNext = true` and drop the 21st row from the response.
+- Build the next cursor from **the 20th returned row**, not the extra 21st row.
 
-Nếu cần total chính xác, hãy công bố rõ đó là total của snapshot nào. Nếu chấp nhận ước lượng hoặc dữ liệu trễ, ghi rõ semantics để client không coi nó là con số đồng bộ tuyệt đối.
+When an exact total is required, disclose which snapshot it belongs to. When estimates or lagged counts are acceptable, state the semantics clearly so clients do not treat them as strictly synchronous counts.
 
-## 10. Keyset và dữ liệu có thể thay đổi
+## 10. Keyset and Mutable Data
 
-Keyset hoạt động tốt nhất khi trường sắp xếp là **bất biến và có thứ tự rõ ràng**, ví dụ `created_at` do server cấp cùng `id` duy nhất. Nhưng có nhiều feed sắp theo trường có thể đổi:
+Keyset works best when sort fields are **immutable and strictly ordered**, such as server-assigned `created_at` paired with a unique `id`. Yet many feeds sort by mutable fields:
 
 ~~~sql
 ORDER BY priority DESC, updated_at DESC, id DESC
 ~~~
 
-Một bản ghi chưa được xem có thể tăng `priority` và di chuyển lên phía trước cursor. Một bản ghi đã xem có thể giảm priority và chuyển xuống phía sau cursor. Khi người dùng tải trang tiếp theo, có thể gặp bỏ sót hoặc lặp.
+An unseen record can increase in `priority` and jump ahead of the cursor. An already-seen record can drop in priority and move behind the cursor. Loading the next page can encounter skips or duplicates.
 
-Các lựa chọn:
+Options:
 
-- Dùng thứ tự bất biến như `created_at, id` nếu nghiệp vụ chấp nhận.
-- Định nghĩa feed live: cho phép dữ liệu mới hoặc thay đổi xuất hiện theo quy tắc đã công bố.
-- Nếu cần snapshot, dùng transaction snapshot hoặc materialize/versioned result.
-- Nếu dùng `updated_at`, chấp nhận rằng hàng được cập nhật có thể xuất hiện lại theo phiên bản mới hoặc phải thiết kế một feed theo sự kiện.
-- Với dữ liệu có trạng thái, quyết định một hàng chuyển ra khỏi filter giữa lúc duyệt sẽ bị bỏ khỏi trang sau hay vẫn được giữ trong snapshot.
+- Use immutable keys like `created_at, id` if the business accepts it.
+- Define a live feed contract: allow new or updated records to appear per documented rules.
+- If a snapshot is needed, use a transaction snapshot or materialized/versioned results.
+- If sorting by `updated_at`, accept that updated items may resurface as new versions or design an event-based feed.
+- For stateful items, decide whether a row leaving the filter mid-traversal drops from later pages or remains inside a snapshot.
 
-### High-water mark có giải quyết mọi thay đổi không?
+### Does a High-Water Mark Solve All Mutations?
 
-Một cách giới hạn feed là lấy ID lớn nhất ở trang đầu và thêm:
+One feed-bounding trick captures the highest ID on page 1 and appends:
 
 ~~~sql
 AND id <= :initial_max_id
 ~~~
 
-Điều này có thể chặn một số bản ghi mới có ID lớn hơn mốc ban đầu. Nhưng **không phải snapshot tổng quát**:
+This blocks some newer records with larger IDs from entering. Yet it is **not a general-purpose snapshot**:
 
-- Sequence/identity thường cấp ID trước khi transaction commit; transaction có ID nhỏ hơn vẫn có thể commit sau khi mốc được đọc.
-- ID không đảm bảo thứ tự commit hoặc thời điểm nghiệp vụ.
-- Hàng cũ có thể bị sửa hoặc xóa.
-- Một hàng có ID nhỏ hơn mốc có thể được chèn sau đó nếu ứng dụng tự cấp ID.
-- Các bộ lọc khác vẫn có thể thay đổi.
+- Sequences/identities typically allocate IDs before transaction commit; a transaction with a smaller ID may commit after the watermark was read.
+- IDs do not guarantee commit order or business timestamps.
+- Older rows can still be updated or deleted.
+- A row with a smaller ID might be inserted later if IDs are application-supplied.
+- Other filter columns can still change.
 
-High-water mark hữu ích như **giới hạn phạm vi** cho một số feed, nhưng không thay thế snapshot khi cần point-in-time consistency nghiêm ngặt.
+A high-water mark is useful as a **scope bound** on certain feeds, not a replacement for snapshots when strict point-in-time consistency is needed.
 
-## 11. Thiết kế chỉ mục cho keyset pagination
+## 11. Index Design for Keyset Pagination
 
-Giả sử query luôn lọc theo tenant và sắp xếp bài mới nhất:
+Suppose queries always filter by tenant and sort newest articles first:
 
 ~~~sql
 SELECT id, title, created_at
@@ -530,14 +530,14 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ~~~
 
-Một index ứng viên trong PostgreSQL:
+A candidate PostgreSQL index:
 
 ~~~sql
 CREATE INDEX idx_articles_tenant_created_id
 ON articles (tenant_id, created_at DESC, id DESC);
 ~~~
 
-Vì `tenant_id` là điều kiện bằng, các cột tiếp theo hỗ trợ điều kiện seek và thứ tự. Nếu có filter trạng thái phổ biến:
+Because `tenant_id` is an equality predicate, the trailing columns support both the seek predicate and sort order. With a common status filter:
 
 ~~~sql
 WHERE tenant_id = ?
@@ -545,29 +545,29 @@ WHERE tenant_id = ?
 ORDER BY created_at DESC, id DESC
 ~~~
 
-có thể đánh giá index:
+evaluate an index such as:
 
 ~~~sql
 CREATE INDEX idx_articles_tenant_status_created_id
 ON articles (tenant_id, status, created_at DESC, id DESC);
 ~~~
 
-Không nên tạo mọi index có thể nghĩ ra. Mỗi index làm tăng dung lượng và chi phí ghi; chọn theo workload, độ chọn lọc, tần suất query và kế hoạch thực thi. Kiểm tra bằng `EXPLAIN (ANALYZE, BUFFERS)` trong môi trường phù hợp.
+Do not create every conceivable index. Every index adds storage and write costs; choose based on workload, selectivity, query frequency, and execution plans. Verify with `EXPLAIN (ANALYZE, BUFFERS)` in a suitable environment.
 
-### Thứ tự cột trong index phải khớp đường truy cập
+### Index Column Order Must Match the Access Path
 
-Một index `(created_at, id, tenant_id)` không nhất thiết thay thế tốt index `(tenant_id, created_at, id)` cho truy vấn lọc tenant rồi seek theo thời gian. Quy tắc leftmost prefix và cách optimizer dùng index phụ thuộc engine; cần kiểm tra plan thực tế.
+An index `(created_at, id, tenant_id)` is not a clean drop-in substitute for `(tenant_id, created_at, id)` when filtering by tenant and seeking by timestamp. Leftmost prefix rules and index scan behavior depend on the engine; always inspect the actual plan.
 
-Nếu dùng nhiều kiểu sort, mỗi kiểu có thể cần index riêng hoặc đánh đổi giữa số lượng index và độ linh hoạt của API. Hạn chế client chọn tùy ý hàng chục cột sắp xếp vì khó bảo đảm hiệu năng và cursor semantics.
+Supporting many sort modes may demand separate indexes or trading off index count against API flexibility. Limit clients from picking dozens of arbitrary sort columns, which makes performance and cursor semantics hard to guarantee.
 
-## 12. Triển khai keyset bằng Java JDBC
+## 12. Keyset Implementation in Java JDBC
 
-Ví dụ dưới đây lấy trang tiếp theo trong PostgreSQL, sắp xếp giảm dần theo `created_at` và `id`. Giả định:
+The example below fetches the next page in PostgreSQL, sorted descending by `created_at` and `id`. Assumptions:
 
-- `created_at` là `TIMESTAMPTZ NOT NULL`.
-- `id` là khóa duy nhất và không đổi.
-- `tenant_id` được lấy từ ngữ cảnh đã xác thực.
-- Cursor đã được xác minh và giải mã trước khi gọi repository.
+- `created_at` is `TIMESTAMPTZ NOT NULL`.
+- `id` is unique and immutable.
+- `tenant_id` comes from the authenticated context.
+- Cursor was already verified and decoded before calling the repository.
 
 ~~~java
 import java.sql.Connection;
@@ -597,7 +597,7 @@ public final class ArticlePageRepository {
     public Page nextPage(long tenantId, Cursor cursor, int pageSize)
             throws SQLException {
         if (tenantId <= 0 || pageSize < 1 || pageSize > 100) {
-            throw new IllegalArgumentException("Tham số phân trang không hợp lệ");
+            throw new IllegalArgumentException("Invalid pagination parameters");
         }
 
         String sql = """
@@ -650,23 +650,23 @@ public final class ArticlePageRepository {
 }
 ~~~
 
-Phương thức trên minh họa **trang kế tiếp**, không phải trang đầu: trang đầu cần query riêng không có điều kiện cursor và cũng lấy `pageSize + 1` hàng. Nếu `rows` rỗng, không tạo cursor tiếp theo. Cursor được lấy từ hàng cuối **đã trả cho client**.
+This method illustrates **subsequent pages**, not the first page: the first page needs a separate query without the cursor condition, likewise fetching `pageSize + 1` rows. When `rows` is empty, no next cursor is generated. The cursor comes from the last row **actually returned to the client**.
 
-Trong triển khai thật, cần thêm:
+In a production implementation, add:
 
-- Kiểm tra cursor đúng version, đúng sort order và đúng filter.
-- Chữ ký hoặc token opaque để chống sửa cursor.
-- Timeout, metrics, cancellation và xử lý lỗi kết nối.
-- Giới hạn page size phía server.
-- Quy tắc null và timezone/precision thống nhất.
-- Trả cursor rỗng khi không còn trang tiếp theo theo hợp đồng API.
-- Đảm bảo không giữ connection trong lúc client đọc response lâu hơn cần thiết.
+- Cursor checks for matching version, sort order, and filters.
+- Signatures or opaque tokens to prevent cursor tampering.
+- Timeouts, metrics, cancellation, and connection error handling.
+- Server-side page-size caps.
+- Consistent null rules and timezone/precision handling.
+- Returning an empty cursor when no more pages remain per the API contract.
+- Ensuring connections are not held open while clients slowly consume responses.
 
-Đoạn code dùng `OffsetDateTime` cho `TIMESTAMPTZ` với driver PostgreSQL hỗ trợ JDBC tương ứng. Kiểu mapping thời gian phải được xác minh theo phiên bản driver và schema thực tế.
+The code uses `OffsetDateTime` for `TIMESTAMPTZ` with a compatible PostgreSQL JDBC driver. Verify temporal type mapping against your actual driver version and schema.
 
-### Trang đầu và trang kế tiếp
+### First Page and Next Page
 
-Trang đầu:
+First page:
 
 ~~~sql
 SELECT id, created_at, title
@@ -676,7 +676,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT :page_size_plus_one;
 ~~~
 
-Trang tiếp theo:
+Next page:
 
 ~~~sql
 SELECT id, created_at, title
@@ -687,13 +687,13 @@ ORDER BY created_at DESC, id DESC
 LIMIT :page_size_plus_one;
 ~~~
 
-Cả hai truy vấn phải dùng cùng filter, cùng thứ tự và cùng định nghĩa dữ liệu. Nếu tenant, trạng thái hoặc từ khóa tìm kiếm thay đổi, hãy bắt đầu cursor mới.
+Both queries must share the exact same filters, sort order, and data definition. If tenant, status, or search keywords change, issue a fresh cursor.
 
-## 13. Phân trang ngược và điều hướng giao diện
+## 13. Backward Pagination and UI Navigation
 
-Keyset thường được mô tả theo chiều “next”. Nếu giao diện cần nút “previous”, có thể lưu cursor ở đầu trang hiện tại hoặc đảo hướng truy vấn.
+Keyset is usually described in the "next" direction. If the UI needs a "previous" button, store a cursor for the start of the current page and reverse the query direction.
 
-Với thứ tự hiển thị giảm dần `created_at DESC, id DESC`, để lấy các hàng **mới hơn** hàng đầu tiên hiện tại, truy vấn có thể dùng điều kiện lớn hơn và đảo ORDER BY:
+For descending display order `created_at DESC, id DESC`, to fetch rows **newer** than the current page's first row, use `>` and flip ORDER BY:
 
 ~~~sql
 SELECT id, title, created_at
@@ -704,174 +704,174 @@ ORDER BY created_at ASC, id ASC
 LIMIT :page_size_plus_one;
 ~~~
 
-Kết quả được đọc theo chiều ngược để lấy trang gần nhất, sau đó ứng dụng đảo danh sách trước khi trả về theo thứ tự giảm dần. Chi tiết cursor đầu/cuối và cách xử lý trang đầu tiên cần được quy định rõ.
+Results are read backward to grab the rows nearest the boundary, and the application reverses the list before returning in descending order. Edge behavior for start/end cursors and reaching page 1 must be specified cleanly.
 
-Nếu UI cần nhảy từ trang 2 sang trang 17, keyset không cung cấp vị trí số trang miễn phí. Có thể dùng OFFSET cho các tập nhỏ, lưu checkpoint cursor theo mốc, hoặc materialize thứ tự. Đừng thêm tính năng nhảy trang tùy ý mà không tính chi phí truy cập sâu.
+If the UI needs to jump directly from page 2 to page 17, keyset does not provide page-number positions for free. Consider bounded OFFSET for small datasets, checkpointed anchor cursors, or materialized rankings. Do not add arbitrary page jumping without accounting for deep-access costs.
 
-## 14. Đọc từ replica và tính nhất quán sau ghi
+## 14. Reading from Replicas and Read-After-Write Consistency
 
-Một nguồn khác gây bất ngờ là **read replica**. Ứng dụng ghi dữ liệu vào primary rồi đọc trang tiếp theo từ replica chưa bắt kịp. Người dùng có thể không thấy bản ghi vừa tạo hoặc nhìn thấy dữ liệu cũ hơn.
+Another source of surprises is **read replicas**. The application writes to the primary and then reads the next page from a lagging replica. Users may fail to see newly created records or observe stale state.
 
-Cần xác định hợp đồng:
+Define the contract:
 
-- **Eventual consistency:** chấp nhận replica trễ trong một khoảng được đo/giám sát.
-- **Read-your-writes:** sau khi ghi thành công, người dùng phải thấy thay đổi của chính họ; có thể đọc từ primary trong một thời gian, định tuyến theo session/LSN hoặc cơ chế tương đương do hệ quản trị hỗ trợ.
-- **Monotonic reads:** một người dùng không nên thấy trạng thái quay ngược khi chuyển giữa replica có độ trễ khác nhau; cần định tuyến/session consistency phù hợp.
-- **Snapshot across pages:** các trang cần cùng phiên bản dữ liệu; chỉ pin cùng một replica cũng chưa chắc giữ cùng snapshot nếu mỗi request là transaction mới.
+- **Eventual consistency:** tolerate replica lag within measured/monitored bounds.
+- **Read-your-writes:** after a successful write, the user must see their own change; route reads to the primary temporarily, stick by session/LSN, or use another DBMS-supported mechanism.
+- **Monotonic reads:** a user should not see state jump backward when routed between replicas at different lags; apply sticky routing or session consistency.
+- **Snapshot across pages:** pages share one data version; pinning one replica alone does not share snapshots across separate transactions.
 
-Cursor có thể chứa một mốc version/LSN nếu hệ thống có cơ chế đảm bảo replica đã replay đến mốc đó. Nhưng **chỉ nhét timestamp vào cursor không làm replica nhất quán**; server phải biết cách chờ hoặc định tuyến theo khả năng thực tế của hệ thống.
+A cursor can carry a version/LSN marker if the system can wait for or route to a replica caught up to that marker. Yet **simply stuffing a timestamp into a cursor does not make a replica consistent**; the server must actually enforce waiting or routing per system capabilities.
 
-Với nghiệp vụ quan trọng, không nên mặc định đọc từ replica là tương đương đọc primary ngay sau commit. Cần đo replication lag và xác định cách xử lý khi replica chưa đạt yêu cầu.
+For critical workflows, never assume reading a replica immediately equals reading the primary post-commit. Measure replication lag and define behavior when replicas fall behind.
 
-## 15. Bảo mật và độ bền của cursor
+## 15. Cursor Security and Durability
 
-Cursor là dữ liệu đầu vào từ client ở các request sau. Các kiểm soát cần có:
+Cursors come back as client input on follow-up requests. Essential controls:
 
-1. **Ký hoặc tra cứu token:** HMAC bảo vệ tính toàn vẹn; token ngẫu nhiên tra cứu server-side có thể ẩn nội dung.
-2. **Ràng buộc filter:** cursor chỉ dùng cho tenant, quyền, filter và sort mà nó được tạo ra.
-3. **Không thay quyền:** cursor không phải access token và không cấp quyền đọc hàng.
-4. **Giới hạn kích thước:** từ chối token quá dài hoặc payload không hợp lệ trước khi truy vấn database.
-5. **Versioning:** khi đổi cách sort hoặc schema cursor, xử lý token cũ theo quy tắc rõ ràng.
-6. **Expiry:** cursor có thể hết hạn nếu gắn với snapshot hoặc trạng thái lưu phía server; với cursor thuần keyset có thể không cần expiry dài ngắn giống nhau, nhưng vẫn nên có chính sách.
-7. **Không lộ thông tin nhạy cảm:** HMAC không mã hóa; tránh nhúng email, thông tin cá nhân hoặc dữ liệu nội bộ không cần thiết.
+1. **Sign or look up tokens:** HMAC protects integrity; random server-side lookup tokens hide contents.
+2. **Bind filters:** cursors apply only to the tenant, permissions, filters, and sort order they were created for.
+3. **Never replace authorization:** a cursor is not an access token and grants no permission to read rows.
+4. **Cap token size:** reject oversized tokens or invalid payloads before querying the database.
+5. **Versioning:** when sort orders or cursor schemas change, handle old tokens with clear rules.
+6. **Expiry:** cursors can expire when tied to snapshots or server-side state; even pure keyset cursors benefit from an expiration policy.
+7. **Avoid leaking sensitive info:** HMAC does not encrypt; avoid embedding emails, PII, or internal details unnecessarily.
 
-Một cursor hợp lệ chỉ chứng minh token phù hợp hợp đồng phân trang; repository vẫn phải áp dụng filter tenant và quyền truy cập trong câu truy vấn.
+A valid cursor only proves the token fits the pagination contract; the repository must still enforce tenant and permission filters in the SQL query.
 
-## 16. Kiểm thử tính nhất quán khi có ghi đồng thời
+## 16. Testing Consistency Under Concurrent Writes
 
-Kiểm thử phân trang chỉ với một dataset đứng yên sẽ không phát hiện các lỗi dịch chuyển. Nên tạo kịch bản có đồng thời:
+Testing pagination solely on a static dataset misses drift bugs. Build concurrent test scenarios:
 
-### Kịch bản A — insert trước ranh giới
+### Scenario A — Insert Ahead of Boundary
 
-1. Tạo 100 hàng có thứ tự xác định.
-2. Lấy trang đầu với page size 20.
-3. Chèn một hàng mới đứng trước tất cả các hàng hiện tại.
-4. Lấy trang 2 bằng OFFSET.
-5. Kiểm tra hàng cuối trang 1 có bị lặp hay không.
-6. Chạy lại cùng tình huống bằng keyset.
+1. Seed 100 deterministically ordered rows.
+2. Fetch page 1 with page size 20.
+3. Insert a new row sorting ahead of all existing rows.
+4. Fetch page 2 via OFFSET.
+5. Check whether the last row of page 1 repeats.
+6. Repeat the same scenario using keyset.
 
-Kỳ vọng: OFFSET có thể lặp hàng; keyset không bị dịch ranh giới bởi hàng mới nằm trước cursor, nếu sort key của các hàng hiện tại không đổi.
+Expected: OFFSET can duplicate rows; keyset avoids shifting the boundary on pre-cursor inserts when existing sort keys do not change.
 
-### Kịch bản B — delete trước ranh giới
+### Scenario B — Delete Ahead of Boundary
 
-1. Lấy trang đầu.
-2. Xóa một hàng đứng trước trang 2.
-3. Tiếp tục OFFSET.
-4. So sánh với keyset.
+1. Fetch page 1.
+2. Delete a row ahead of page 2.
+3. Continue with OFFSET.
+4. Compare with keyset.
 
-Kỳ vọng: OFFSET có thể bỏ qua hàng kế tiếp; keyset vẫn tiếp tục theo khóa cuối, trừ khi chính hàng mục tiêu bị xóa hoặc thay đổi khóa/filter.
+Expected: OFFSET can skip the next row; keyset resumes from the last key, unless the target row itself was deleted or changed its key/filter match.
 
-### Kịch bản C — cập nhật trường sắp xếp
+### Scenario C — Updating Sort Fields
 
-Một hàng chưa xem đổi `priority` hoặc `created_at` để di chuyển qua cursor. Kiểm tra lặp/bỏ sót và xác định đây là hành vi được chấp nhận của feed live hay vi phạm snapshot contract.
+An unseen row updates `priority` or `created_at` to jump across the cursor. Verify duplicates/omissions and clarify whether that matches acceptable live-feed behavior or violates a snapshot contract.
 
-### Kịch bản D — snapshot transaction
+### Scenario D — Snapshot Transaction
 
-1. Mở transaction REPEATABLE READ.
-2. Đọc trang đầu.
-3. Transaction khác insert/update/delete rồi commit.
-4. Đọc trang hai trong transaction đầu.
-5. Xác minh các hàng nhìn thấy vẫn theo snapshot ban đầu.
-6. Thử chạy trang hai bằng connection/transaction mới và quan sát khác biệt.
+1. Open a `REPEATABLE READ` transaction.
+2. Read page 1.
+3. Another transaction inserts/updates/deletes and commits.
+4. Read page 2 inside the first transaction.
+5. Verify visible rows remain at the initial snapshot.
+6. Try reading page 2 on a fresh connection/transaction and observe the difference.
 
-### Kịch bản E — COUNT và trang dữ liệu
+### Scenario E — COUNT and Data Pages
 
-Chạy COUNT và query page trong các transaction khác nhau, đồng thời chèn/xóa bản ghi. Xác minh API có thể trả total và items không cùng snapshot. Sau đó thử cùng transaction snapshot nếu sản phẩm yêu cầu total chính xác.
+Run COUNT and page queries in separate transactions while inserting/deleting records. Verify the API can return total and items from different snapshots. Then test inside a single snapshot transaction if exact alignment is required.
 
-### Kịch bản F — tenant và cursor bị sửa
+### Scenario F — Tenant and Tampered Cursors
 
-Sửa filter, sort hoặc tenant trong cursor, thay đổi byte token, gửi token quá dài và gửi token hết hạn. Server phải từ chối theo hợp đồng và không trả dữ liệu ngoài phạm vi quyền.
+Modify filter, sort, or tenant inside a cursor, flip bytes, send oversized tokens, and send expired tokens. The server must reject them per contract and never return unauthorized data.
 
-Các test nên kiểm tra **ID thực tế của các hàng đã trả, thứ tự, tính duy nhất, số lượng, snapshot/version và quyền truy cập**. Chỉ kiểm tra HTTP 200 không chứng minh phân trang đúng.
+Tests should assert **actual returned row IDs, ordering, uniqueness, counts, snapshot/versions, and access rights**. Merely asserting HTTP 200 proves nothing about pagination correctness.
 
-## 17. Chỉ số vận hành cần theo dõi
+## 17. Operational Metrics to Monitor
 
-| Nhóm | Chỉ số |
+| Category | Metric |
 | --- | --- |
-| Trải nghiệm | p50/p95/p99 latency theo page size và kiểu truy vấn |
-| Thông lượng | Số trang/giây, số hàng trả về/giây |
-| Database | Rows scanned/returned, buffer hit/read, CPU và I/O |
-| Truy vấn | Query plan, index usage, số lần sort, offset depth |
-| Đồng thời | Lock wait, deadlock, transaction duration |
-| Snapshot | Tuổi transaction lâu nhất, snapshot giữ lâu, tác động vacuum |
-| Cursor | Token lỗi/hết hạn, cursor không tương thích filter/sort |
-| Replica | Replication lag, read-after-write miss |
-| Độ đúng | ID lặp, khoảng khóa bị bỏ, số chênh lệch giữa total và items theo snapshot |
+| Experience | p50/p95/p99 latency by page size and query type |
+| Throughput | Pages/sec, rows returned/sec |
+| Database | Rows scanned/returned, buffer hit/read, CPU, and I/O |
+| Queries | Query plans, index usage, sort counts, offset depth |
+| Concurrency | Lock waits, deadlocks, transaction duration |
+| Snapshots | Oldest transaction age, long-held snapshots, vacuum impact |
+| Cursors | Invalid/expired token rate, filter/sort mismatches |
+| Replicas | Replication lag, read-after-write misses |
+| Correctness | Duplicate IDs, skipped key ranges, snapshot total vs. items mismatches |
 
-Phân tích theo **loại truy vấn và page depth**. Một trang đầu nhanh không chứng minh trang 5.000 nhanh; một p99 tổng thể cũng có thể che khuất truy vấn sâu hoặc filter hiếm.
+Break down metrics by **query type and page depth**. A fast page 1 does not prove page 5,000 is fast; an overall p99 can mask deep queries or rare filters.
 
-Không đưa token cursor, tenant ID nhạy cảm, email hoặc nội dung filter tự do vào nhãn metrics có cardinality cao. Dùng tracing và log có kiểm soát để điều tra mà không làm lộ dữ liệu người dùng.
+Never attach cursor tokens, sensitive tenant IDs, emails, or free-form filter values as high-cardinality metric labels. Use controlled tracing and logging to investigate without leaking user data.
 
-## 18. Chọn hợp đồng phân trang cho từng use case
+## 18. Choosing a Pagination Contract per Use Case
 
-| Use case | Hướng tiếp cận thường phù hợp | Điều phải công bố |
+| Use case | Typically suitable approach | What must be disclosed |
 | --- | --- | --- |
-| Danh sách quản trị nhỏ, có nhảy trang | OFFSET/LIMIT + ORDER BY toàn phần | Danh sách live; có thể thay đổi giữa các trang |
-| Feed bài viết mới | Keyset theo created_at + ID | Bản ghi mới có thể xuất hiện tùy vị trí khóa; không phải snapshot |
-| Lịch sử giao dịch bất biến | Keyset theo thời gian/ID ổn định | Quy tắc lưu giữ và thứ tự |
-| Báo cáo cần tổng chính xác | Snapshot transaction ngắn hoặc materialized snapshot | Thời điểm chụp và phạm vi dữ liệu |
-| Export hàng triệu dòng | Job export bất đồng bộ từ snapshot | Trạng thái job, file, expiry, checksum |
-| Danh sách đọc từ replica | Keyset hoặc offset cùng chính sách consistency | Replica lag, read-your-writes và định tuyến |
-| Search index đồng bộ bất đồng bộ | Cursor theo sort key của index | Độ trễ đồng bộ và xử lý tài liệu thay đổi |
+| Small admin table with page jumps | OFFSET/LIMIT + total ORDER BY | Live list; may shift across pages |
+| New-articles feed | Keyset by `created_at` + ID | New items may appear depending on key position; not a snapshot |
+| Immutable transaction history | Keyset by stable timestamp/ID | Retention rules and ordering |
+| Report needing exact totals | Short snapshot transaction or materialized snapshot | Capture timestamp and data scope |
+| Multi-million-row export | Asynchronous export job from snapshot | Job status, file, expiry, checksum |
+| Lists read from replicas | Keyset or offset + consistency policy | Replica lag, read-your-writes, and routing |
+| Async-synced search index | Cursor on index sort key | Sync lag and handling of mutating docs |
 
-Không nên dùng một loại phân trang duy nhất cho mọi API chỉ vì framework có sẵn một interface `Pageable`. Một abstraction tốt cần cho phép sản phẩm chọn semantics và giới hạn phù hợp.
+Do not force one pagination style across every API just because a framework ships a `Pageable` interface. Good abstractions let products choose matching semantics and bounds.
 
-## 19. Những nhầm lẫn thường gặp
+## 19. Common Misconceptions
 
-**“ORDER BY created_at là đủ để phân trang ổn định.”** Không nếu nhiều hàng có cùng timestamp. Thêm khóa duy nhất làm tiêu chí phân xử.
+**"`ORDER BY created_at` guarantees stable pagination."** Not when timestamps tie. Append a unique key as a tie-breaker.
 
-**“OFFSET luôn trả đúng trang tiếp theo.”** Nó trả vị trí tương đối trong kết quả hiện tại; insert/delete phía trước có thể làm lặp hoặc bỏ sót.
+**"OFFSET always returns the exact next page."** It returns a relative slice of the current result; inserts/deletes ahead can cause duplicates or skips.
 
-**“Keyset đảm bảo tất cả trang cùng một snapshot.”** Không. Nó tiếp tục theo khóa, còn dữ liệu phía sau cursor vẫn có thể được thêm, sửa hoặc xóa.
+**"Keyset guarantees all pages share a snapshot."** No. It resumes by key, while rows behind the cursor can still be inserted, updated, or deleted.
 
-**“Giữ cùng replica là đủ để có snapshot.”** Không. Hai transaction riêng trên cùng replica vẫn có thể nhìn snapshot khác nhau.
+**"Sticking to one replica suffices for a snapshot."** No. Two separate transactions on the same replica can still observe different snapshots.
 
-**“REPEATABLE READ có thể giữ mở cho tới khi người dùng duyệt xong.”** Có thể làm về mặt kỹ thuật trong một số kiến trúc nhưng thường giữ connection và snapshot quá lâu; cần cân nhắc vacuum, pool, timeout và vòng đời session.
+**"`REPEATABLE READ` can be held open until the user finishes browsing."** Technically possible in some setups, yet usually pins connections and snapshots far too long; weigh vacuum, pools, timeouts, and session lifecycles.
 
-**“Cursor Base64 không thể bị sửa.”** Sai. Base64 chỉ là encoding; cần HMAC hoặc token opaque nếu phải bảo vệ tính toàn vẹn.
+**"Base64 cursors cannot be edited."** False. Base64 is plain encoding; use HMAC or opaque tokens to protect integrity.
 
-**“Có total chính xác là trải nghiệm tốt hơn.”** Không phải lúc nào cũng vậy. COUNT có thể tốn kém và lệch snapshot; nhiều UI chỉ cần `hasNext`.
+**"Having an exact total always gives better UX."** Not always. COUNT can be expensive and snapshot-skewed; many UIs only need `hasNext`.
 
-**“High-water mark ID là snapshot.”** Không. ID không đảm bảo thứ tự commit, và hàng cũ vẫn có thể đổi hoặc bị xóa.
+**"A high-water mark ID is a snapshot."** No. IDs do not guarantee commit order, and older rows can still mutate or be deleted.
 
-**“Keyset loại bỏ nhu cầu index.”** Sai. Keyset cần index phù hợp để seek và sort hiệu quả.
+**"Keyset eliminates the need for indexes."** False. Keyset relies on suitable indexes to seek and sort efficiently.
 
-**“Mọi thay đổi đồng thời đều là lỗi phân trang.”** Không. Nếu API công bố feed live, một bản ghi mới xuất hiện ở trang sau có thể là hành vi đúng. Lỗi nằm ở việc semantics không được xác định hoặc không được thực hiện như đã cam kết.
+**"All concurrent anomalies are pagination bugs."** No. If an API documents a live feed, newly arriving rows on later pages can be valid behavior. The bug is failing to specify or uphold the promised semantics.
 
-## 20. Câu hỏi tự kiểm tra và bài tập
+## 20. Self-Check Questions and Exercises
 
-**Câu 1.** Trang đầu dùng `ORDER BY created_at DESC LIMIT 20` nhưng không có khóa phụ. Vì sao hàng ở ranh giới trang có thể xuất hiện không ổn định?
+**Question 1.** Page 1 uses `ORDER BY created_at DESC LIMIT 20` without a secondary key. Why can boundary rows appear inconsistently?
 
-**Đáp án:** Nhiều hàng có thể cùng `created_at`, nên thứ tự giữa chúng không được xác định duy nhất. Thêm khóa duy nhất, ví dụ `ORDER BY created_at DESC, id DESC`.
+**Answer:** Multiple rows can share `created_at`, leaving their relative order indeterminate. Append a unique key such as `ORDER BY created_at DESC, id DESC`.
 
-**Câu 2.** Một hàng mới được chèn lên đầu danh sách sau khi người dùng xem trang 1. Vì sao trang 2 với OFFSET có thể lặp hàng cuối trang 1?
+**Question 2.** A new row is inserted at the head after a user views page 1. Why can OFFSET page 2 repeat page 1's last item?
 
-**Đáp án:** Vị trí của các hàng cũ dịch xuống một vị trí, nhưng offset vẫn bỏ qua cùng số hàng như trước; do đó một hàng đã thấy có thể nằm lại trong phần được trả.
+**Answer:** Existing rows shifted down one slot, yet offset still skips the same number of leading positions; thus an already-seen item lands inside the returned slice.
 
-**Câu 3.** Keyset theo `(created_at, id)` có đảm bảo dữ liệu ở trang sau đúng như lúc người dùng bắt đầu duyệt không?
+**Question 3.** Does keyset on `(created_at, id)` guarantee page 2 data matches the exact state when browsing started?
 
-**Đáp án:** Không. Nó tránh dịch chuyển offset khi hàng mới nằm trước cursor, nhưng hàng phía sau có thể được thêm, sửa hoặc xóa. Cần snapshot nếu muốn point-in-time consistency.
+**Answer:** No. It avoids offset shifts when new rows appear ahead of the cursor, yet rows behind it can still be inserted, edited, or deleted. Use snapshots if point-in-time consistency is required.
 
-**Câu 4.** PostgreSQL READ COMMITTED chạy hai câu SELECT trong cùng transaction có chắc dùng cùng snapshot không?
+**Question 4.** Under PostgreSQL `READ COMMITTED`, do two SELECT statements in the same transaction necessarily read the same snapshot?
 
-**Đáp án:** Không. Ở READ COMMITTED, mỗi statement có snapshot riêng. REPEATABLE READ trong cùng transaction mới giữ snapshot nhất quán theo semantics PostgreSQL.
+**Answer:** No. Under READ COMMITTED, each statement gets its own snapshot. Only `REPEATABLE READ` inside the same transaction maintains a consistent snapshot per PostgreSQL semantics.
 
-**Câu 5.** Vì sao không nên giữ transaction REPEATABLE READ mở trong vài phút khi client bấm từng trang?
+**Question 5.** Why avoid keeping a `REPEATABLE READ` transaction open for minutes while a client clicks page by page?
 
-**Đáp án:** Nó giữ connection và snapshot lâu, có thể làm tăng áp lực lên connection pool và cản vacuum dọn phiên bản cũ. Nên cân nhắc cursor live, materialized snapshot hoặc export job.
+**Answer:** It pins a connection and snapshot, straining the connection pool and hindering vacuum cleanup of old row versions. Consider live cursors, materialized snapshots, or export jobs.
 
-**Câu 6.** API cần tổng số chính xác và các hàng thuộc cùng snapshot. Có thể chạy COUNT và SELECT page trong hai request riêng với transaction mặc định không?
+**Question 6.** An API needs exact total counts and page items from the same snapshot. Can it run COUNT and SELECT page in separate requests using default transactions?
 
-**Đáp án:** Không bảo đảm. Cần cùng snapshot transaction hoặc một snapshot/materialization được quản lý cho cả total và dữ liệu.
+**Answer:** Not guaranteed. Both must run within one snapshot transaction or a managed snapshot/materialization.
 
-**Bài tập A — mô phỏng OFFSET:** Tạo 60 bài viết, page size 10. Lấy trang 1, chèn một bài có sort key lớn nhất rồi lấy trang 2 bằng OFFSET. Ghi lại ID lặp. Làm lại với xóa một bài trước ranh giới và xác định ID bị bỏ.
+**Exercise A — Simulate OFFSET:** Seed 60 articles, page size 10. Fetch page 1, insert an article with the largest sort key, then fetch page 2 via OFFSET. Record the duplicated ID. Repeat by deleting an article ahead of the boundary and identify the skipped ID.
 
-**Bài tập B — xây keyset:** Tạo query PostgreSQL với `tenant_id`, `status` và `created_at DESC, id DESC`. Viết cursor gồm lastCreatedAt, lastId, sort version và filter fingerprint. Tạo index ghép phù hợp và kiểm tra plan với dữ liệu đủ lớn.
+**Exercise B — Build Keyset:** Create a PostgreSQL query with `tenant_id`, `status`, and `created_at DESC, id DESC`. Design a cursor carrying `lastCreatedAt`, `lastId`, sort version, and filter fingerprint. Add a matching composite index and inspect the plan on sufficiently large data.
 
-**Bài tập C — snapshot export:** Thiết kế một job export 1 triệu đơn hàng sao cho mọi hàng và total phản ánh cùng thời điểm. So sánh giữ một transaction read-only trong worker với materialize ID/giá trị, nêu chi phí và cách cleanup.
+**Exercise C — Snapshot Export:** Design an export job for 1 million orders where every row and total reflect one point in time. Compare keeping a read-only transaction in the worker against materializing IDs/values, noting costs and cleanup.
 
-**Bài tập D — test concurrency:** Dùng hai connection JDBC độc lập. Connection A đọc trang đầu; connection B chèn, xóa hoặc sửa khóa sắp xếp; connection A tiếp tục trang 2. Chạy các biến thể READ COMMITTED, REPEATABLE READ, OFFSET và keyset; ghi lại khác biệt và giải thích theo hợp đồng API.
+**Exercise D — Concurrency Test:** Use two independent JDBC connections. Connection A reads page 1; Connection B inserts, deletes, or updates sort keys; Connection A reads page 2. Run variations across `READ COMMITTED`, `REPEATABLE READ`, OFFSET, and keyset; record differences and explain them against the API contract.
 
-**Bài tập E — đọc từ replica:** Giả lập replica lag sau khi người dùng tạo bài viết. Thiết kế cách đảm bảo read-your-writes hoặc giải thích rõ thời gian trễ được chấp nhận. Không dùng timestamp cursor như một cơ chế đồng bộ giả định.
+**Exercise E — Replica Reads:** Simulate replica lag after creating an article. Design a read-your-writes guarantee or explain acceptable lag tolerances. Do not rely on a timestamp cursor as a fake synchronization mechanism.
 
-Khi thiết kế phân trang, hãy trả lời trước **người dùng đang duyệt một luồng live hay một snapshot cố định**. Sau đó chọn thứ tự toàn phần, OFFSET hoặc keyset, mức snapshot, cursor, index và chính sách đọc replica phù hợp. Sự nhất quán không đến chỉ từ câu SQL có LIMIT; nó đến từ hợp đồng dữ liệu được xác định rõ và được duy trì trong toàn bộ vòng đời truy vấn.
+When designing pagination, first answer **whether users are browsing a live stream or a fixed snapshot**. Then choose total ordering, OFFSET or keyset, snapshot level, cursors, indexes, and replica read policies accordingly. Consistency comes not from adding `LIMIT` to SQL, but from a clearly defined data contract upheld across the entire query lifecycle.

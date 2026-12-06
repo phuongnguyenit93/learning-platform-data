@@ -1,55 +1,55 @@
-# Giới hạn phạm vi bảo vệ của leasing trên từng kết nối
+# Per-connection protection scope of leasing
 
-RSocket hỗ trợ **leasing** để responder kiểm soát số request mà một requester được phép khởi tạo trong một khoảng thời gian. Một lease grant mang hai thông tin: thời gian hiệu lực (TTL) và số request được cấp. Cơ chế này giúp server điều tiết việc tiếp nhận request trên từng kết nối khi tải tăng, hàng đợi đầy hoặc tài nguyên phía sau bị giới hạn.
+RSocket supports **leasing** so a responder can control the number of requests a requester is allowed to initiate over a time period. A lease grant carries two pieces of information: validity duration (TTL) and granted request count. This mechanism helps the server regulate request admission per connection when load rises, queues fill up, or backend resources are constrained.
 
-Phạm vi của lease rất quan trọng. Một lease được gửi qua một RSocket connection và bảo vệ request được khởi tạo trên chính kết nối đó. Nếu cùng một người dùng mở nhiều kết nối, mỗi kết nối có thể nhận một grant riêng. Vì vậy, leasing theo kết nối không tự động trở thành quota toàn cục theo user, tenant hay service. Muốn bảo vệ các phạm vi đó, server cần phối hợp lease với bộ cấp quota dùng chung.
+The scope of a lease is crucial. A lease is sent over an RSocket connection and protects requests initiated on that exact connection. If the same user opens multiple connections, each connection can receive its own grant. Therefore, per-connection leasing does not automatically become a global quota per user, tenant, or service. To protect those broader scopes, the server must coordinate leases with a shared quota allocator.
 
-Bài học này giải thích vòng đời lease, phạm vi đếm request, khác biệt với backpressure và giới hạn concurrency, cùng cách thiết kế chính sách leasing trong Java và Spring RSocket.
+This lesson explains the lease lifecycle, request-counting scope, differences from backpressure and concurrency limits, and how to design leasing policies in Java and Spring RSocket.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích một lease grant gồm TTL và số request được phép.
-- Xác định leasing bảo vệ request trên một connection như thế nào.
-- Phân biệt request được khởi tạo với các payload tiếp theo của một stream.
-- Hiểu giới hạn của leasing khi một client mở nhiều kết nối.
-- Kết hợp lease theo connection với quota theo user, tenant và toàn service.
-- Phân biệt leasing với Reactive Streams demand, byte rate limit và giới hạn request đồng thời.
-- Thiết kế cấp phát, làm mới và giám sát lease theo tải thực tế.
+- Explain a lease grant consisting of TTL and allowed request count.
+- Identify how leasing protects requests on a single connection.
+- Distinguish initiated requests from subsequent payloads of a stream.
+- Understand the limitation of leasing when a client opens multiple connections.
+- Combine per-connection leases with user, tenant, and service-wide quotas.
+- Distinguish leasing from Reactive Streams demand, byte rate limits, and concurrent request limits.
+- Design lease issuance, renewal, and monitoring based on actual load.
 
-## 1. Leasing là gì?
+## 1. What is leasing?
 
-Leasing là cơ chế admission control ở tầng giao thức RSocket. Responder cấp cho requester một lượng quyền khởi tạo request trong một khoảng thời gian. Requester phải tôn trọng quyền được cấp và chỉ gửi request mới khi còn lease hợp lệ.
+Leasing is an admission control mechanism at the RSocket protocol layer. The responder grants the requester an allowance to initiate requests over a period of time. The requester must respect the granted permission and send new requests only while a valid lease remains.
 
-Một lease grant có hai thành phần:
+A lease grant has two components:
 
-- **TTL (time to live)**: khoảng thời gian grant còn hiệu lực.
-- **Allowed requests**: số request requester được phép khởi tạo trong thời gian đó.
+- **TTL (time to live)**: duration for which the grant remains valid.
+- **Allowed requests**: number of requests the requester is allowed to initiate during that time.
 
-Ví dụ, responder cấp một lease có TTL 10 giây và 40 request. Requester có thể khởi tạo tối đa 40 request trong thời gian grant còn hiệu lực. Nếu đã dùng hết 40 quyền trước khi hết 10 giây, requester phải chờ grant tiếp theo. Nếu TTL hết trước khi dùng hết số quyền, phần quyền chưa dùng cũng hết hiệu lực.
+For example, the responder grants a lease with a 10-second TTL and 40 requests. The requester can initiate at most 40 requests while the grant remains valid. If all 40 credits are used before 10 seconds elapse, the requester must wait for the next grant. If the TTL expires before all credits are used, the unused credits also expire.
 
 ~~~text
 Lease grant:
-    TTL              = 10 giây
+    TTL              = 10 seconds
     Allowed requests = 40
 
 Requester:
-    Khởi tạo request 1  -> còn 39
-    Khởi tạo request 2  -> còn 38
+    Initiate request 1  -> 39 remaining
+    Initiate request 2  -> 38 remaining
     ...
-    Khởi tạo request 40 -> còn 0
+    Initiate request 40 -> 0 remaining
 
-Không còn quyền khởi tạo request mới cho đến grant tiếp theo.
+No permission left to initiate new requests until the next grant.
 ~~~
 
-Leasing là chính sách cấp quyền gửi request trong một khoảng thời gian. Nó không phải một thông điệp xác thực và không chứng minh requester có quyền truy cập dữ liệu nghiệp vụ.
+Leasing is a policy for granting request-sending permissions over a time window. It is not an authentication message and does not prove the requester is authorized to access business data.
 
 ### 1.1. Lease frame
 
-RSocket biểu diễn việc cấp lease bằng frame **LEASE**. Frame này mang TTL và số request được phép. Requester nhận grant và theo dõi quyền còn lại trong vòng đời kết nối.
+RSocket represents lease grants using the **LEASE** frame. This frame carries the TTL and the allowed request count. The requester receives the grant and tracks remaining permissions throughout the connection lifecycle.
 
-Khi sử dụng leasing, requester báo hiệu khả năng hỗ trợ lease trong quá trình SETUP. Responder gửi các LEASE frame để cấp hoặc làm mới quyền. Cả hai phía cần bật và triển khai cơ chế leasing tương thích; ứng dụng không nên giả định server sẽ tự gửi lease nếu requester không tham gia cơ chế này.
+When using leasing, the requester signals lease support during SETUP. The responder sends LEASE frames to issue or renew permissions. Both sides must enable and implement compatible leasing mechanisms; applications should not assume the server will automatically send leases if the requester does not participate in the mechanism.
 
 ~~~mermaid
 sequenceDiagram
@@ -60,212 +60,212 @@ sequenceDiagram
     C->>S: REQUEST_RESPONSE
     C->>S: REQUEST_STREAM
     C->>S: REQUEST_FNF
-    Note over C: Quyền khởi tạo request giảm theo grant
-    S-->>C: LEASE (grant tiếp theo)
+    Note over C: Request-initiation credits decrease per grant
+    S-->>C: LEASE (next grant)
     C->>S: REQUEST_CHANNEL
 ~~~
 
-Sơ đồ mô tả luồng khái niệm. Cách cấu hình cụ thể phụ thuộc phiên bản rsocket-java hoặc Spring RSocket đang dùng.
+The diagram depicts the conceptual flow. Exact configuration depends on the rsocket-java or Spring RSocket version in use.
 
-### 1.2. Request nào tiêu thụ lease?
+### 1.2. Which requests consume a lease?
 
-Lease giới hạn số interaction request được requester khởi tạo. Các loại request có thể gồm:
+Leases limit the number of request interactions initiated by the requester. These request types include:
 
-| Interaction | Có tiêu thụ một quyền khởi tạo? | Giải thích |
+| Interaction | Consumes one initiation credit? | Explanation |
 |---|---:|---|
-| Request-response | Có | Một request tạo một interaction và chờ một response |
-| Fire-and-forget | Có | Một request được gửi dù không có response stream |
-| Request-stream | Có | Một request khởi tạo stream response |
-| Request-channel | Có | Request đầu tiên khởi tạo channel hai chiều |
+| Request-response | Yes | One request creates one interaction and awaits one response |
+| Fire-and-forget | Yes | One request is sent even without a response stream |
+| Request-stream | Yes | One request initiates a response stream |
+| Request-channel | Yes | The first request initiates a bidirectional channel |
 
-Các PAYLOAD tiếp theo trong một request-stream hoặc request-channel đang tồn tại không phải những request khởi tạo mới. Chúng thuộc interaction đã mở. Tương tự, REQUEST_N là tín hiệu cấp thêm demand cho phần tử của stream, không phải một request mới tiêu thụ lease.
+Subsequent PAYLOAD frames within an existing request-stream or request-channel are not new initiated requests. They belong to the already opened interaction. Similarly, REQUEST_N is a signal granting additional demand for stream items, not a new request consuming a lease.
 
-Điểm này giúp phân biệt lease với flow control: lease đếm việc khởi tạo interaction, còn demand điều tiết số payload mà subscriber có thể nhận trong stream.
+This point helps distinguish leases from flow control: leases count interaction initiations, while demand regulates how many payloads a subscriber can receive within a stream.
 
-## 2. Phạm vi của lease là từng RSocket connection
+## 2. A lease's scope is each individual RSocket connection
 
-RSocket có thể multiplex nhiều interaction trên cùng một connection. Lease được cấp qua connection đó và giới hạn tổng số request mà requester có thể khởi tạo trên chính connection đó trong grant còn hiệu lực.
+RSocket can multiplex many interactions over a single connection. A lease is granted over that connection and limits the total number of requests the requester can initiate on that same connection while the grant remains valid.
 
-Ví dụ, một client mở một TCP connection đến server và sử dụng nó cho nhiều route:
+For example, a client opens one TCP connection to the server and uses it for multiple routes:
 
-- orders.find dùng request-response.
-- notifications.live dùng request-stream.
-- audit.record dùng fire-and-forget.
+- orders.find uses request-response.
+- notifications.live uses request-stream.
+- audit.record uses fire-and-forget.
 
-Các request khởi tạo trên cùng connection cùng tiêu thụ ngân sách lease của connection. Lease không tự chia riêng 40 quyền cho mỗi route.
+Requests initiated on the same connection share the connection's lease budget. The lease does not automatically allocate 40 separate credits per route.
 
 ~~~mermaid
 flowchart TD
-    C["Một RSocket connection"]
-    C --> L["Một lease grant: 40 request / 10 giây"]
+    C["One RSocket connection"]
+    C --> L["One lease grant: 40 requests / 10 seconds"]
     L --> A["orders.find"]
     L --> B["notifications.live"]
     L --> D["audit.record"]
-    A --> R["Cùng tiêu thụ ngân sách connection"]
+    A --> R["Share the connection's budget"]
     B --> R
     D --> R
 ~~~
 
-Điều này có nghĩa lease là một lớp bảo vệ ở ranh giới kết nối. Responder có thể giảm grant cho một connection mà không cần thay đổi payload hoặc logic của từng route.
+This means leasing acts as a protection layer at the connection boundary. The responder can lower the grant for a connection without changing payloads or per-route logic.
 
-### 2.1. Nhiều connection tạo ra nhiều ngân sách riêng
+### 2.1. Multiple connections create multiple separate budgets
 
-Giả sử một user mở ba RSocket connection đến cùng service. Nếu mỗi connection nhận 40 request trong 10 giây, tổng quyền khởi tạo có thể đạt:
+Suppose one user opens three RSocket connections to the same service. If each connection receives 40 requests per 10 seconds, total initiation rights can reach:
 
-**3 × 40 = 120 request trong 10 giây**
+**3 × 40 = 120 requests in 10 seconds**
 
-Nếu user mở thêm connection, tổng ngân sách theo connection cũng có thể tăng theo. Do đó, lease riêng lẻ không ngăn được một user tiêu thụ nhiều tài nguyên bằng cách mở nhiều connection.
+If the user opens more connections, the total per-connection budget can grow accordingly. Hence, leasing alone does not prevent a user from consuming excessive resources by opening multiple connections.
 
-| Phạm vi | Số connection | Grant mỗi connection | Tổng quyền tối đa theo grant |
+| Scope | Connections | Grant per connection | Total maximum allowance per grant |
 |---|---:|---:|---:|
-| Một client | 1 | 40 request/10 giây | 40 request/10 giây |
-| Một client | 3 | 40 request/10 giây | 120 request/10 giây |
-| Một client | 5 | 40 request/10 giây | 200 request/10 giây |
+| One client | 1 | 40 requests/10 seconds | 40 requests/10 seconds |
+| One client | 3 | 40 requests/10 seconds | 120 requests/10 seconds |
+| One client | 5 | 40 requests/10 seconds | 200 requests/10 seconds |
 
-Các con số trên giả định mọi connection đều nhận cùng grant và chưa có quota ở phạm vi rộng hơn. Trong production, responder nên phân bổ grant theo danh tính và ngân sách tổng để nhiều connection không cộng dồn thành một lỗ hổng quá tải.
+These numbers assume every connection receives the same grant and no broader-scope quota is in place. In production, the responder should allocate grants based on identity and total budget so multiple connections do not stack into an overload loophole.
 
-### 2.2. Kết nối mới có vòng đời lease mới
+### 2.2. New connections have a new lease lifecycle
 
-Khi client reconnect, nó tạo một RSocket connection mới. Connection mới cần tham gia lại quá trình leasing và nhận grant của chính nó. Không nên coi quyền chưa dùng trên connection cũ là tự động chuyển sang connection mới.
+When a client reconnects, it creates a new RSocket connection. The new connection must rejoin the leasing process and receive its own grant. Unused credits on the old connection must not be treated as automatically transferring to the new connection.
 
-Tương tự, đóng connection làm kết thúc phạm vi của grant gắn với connection đó. Các request đang chạy phải được quản lý theo vòng đời interaction, timeout và cancellation; việc đóng connection không biến lease thành một kho quota có thể chuyển giữa các kết nối.
+Likewise, closing a connection ends the scope of the grant tied to that connection. In-flight requests must be managed via interaction lifecycles, timeouts, and cancellation; closing a connection does not turn a lease into a quota pool transferable across connections.
 
-## 3. TTL và số request cùng giới hạn việc khởi tạo
+## 3. TTL and request count jointly limit initiation
 
-Một grant có hai điều kiện dừng độc lập:
+A grant has two independent stopping conditions:
 
-1. Số request được cấp đã dùng hết.
-2. Thời gian TTL đã hết.
+1. The granted request count is exhausted.
+2. The TTL duration has expired.
 
-Điều kiện nào xảy ra trước sẽ ngăn requester khởi tạo request mới bằng grant đó.
+Whichever condition occurs first prevents the requester from initiating new requests under that grant.
 
 ~~~mermaid
 flowchart TD
-    A["Requester nhận lease"] --> B{"Còn request budget?"}
-    B -- Không --> E["Chờ lease mới"]
-    B -- Có --> C{"TTL còn hiệu lực?"}
-    C -- Không --> E
-    C -- Có --> D["Cho phép khởi tạo request"]
-    D --> F["Giảm request budget"]
+    A["Requester receives lease"] --> B{"Request budget left?"}
+    B -- No --> E["Wait for new lease"]
+    B -- Yes --> C{"TTL still valid?"}
+    C -- No --> E
+    C -- Yes --> D["Allow initiating request"]
+    D --> F["Decrement request budget"]
     F --> B
 ~~~
 
-### 3.1. TTL không phải timeout của request
+### 3.1. TTL is not a request timeout
 
-TTL của lease xác định thời gian requester còn được phép bắt đầu request mới bằng grant đó. Nó không phải thời gian tối đa để một request hoàn tất.
+A lease's TTL specifies how long the requester is still allowed to start new requests under that grant. It is not the maximum time for a request to finish.
 
-Ví dụ:
+For example:
 
-- Một request-stream được khởi tạo khi lease còn hiệu lực.
-- Sau đó TTL của lease hết.
-- Stream đã khởi tạo có thể tiếp tục chạy cho đến khi hoàn tất, bị cancel, timeout hoặc connection bị đóng.
-- Requester không được dùng grant đã hết hạn để khởi tạo interaction mới.
+- A request-stream is initiated while the lease is valid.
+- Later, the lease's TTL expires.
+- The initiated stream can continue running until completion, cancellation, timeout, or connection closure.
+- The requester must not use the expired grant to initiate new interactions.
 
-Nếu cần giới hạn thời gian xử lý của từng request, hãy dùng timeout hoặc deadline ở tầng ứng dụng. Nếu cần giới hạn số stream đang hoạt động, hãy dùng concurrency/admission limit riêng.
+If you need to limit processing time per request, use application-layer timeouts or deadlines. If you need to limit active streams, use separate concurrency/admission limits.
 
-### 3.2. Số request không phải số request đồng thời
+### 3.2. Request count is not concurrent request count
 
-Một lease cho phép 40 request trong 10 giây không có nghĩa chỉ có tối đa 40 request đang chạy, cũng không có nghĩa tối đa 4 request mỗi giây.
+A lease allowing 40 requests in 10 seconds does not mean at most 40 requests are running concurrently, nor does it mean at most 4 requests per second.
 
-Requester có thể khởi tạo nhiều request gần nhau trong một burst, rồi dùng hết budget trước khi TTL kết thúc. Một request-stream dài hạn có thể vẫn đang hoạt động sau khi requester đã tiêu thụ hết quyền khởi tạo. Vì vậy, cần thêm giới hạn:
+The requester can initiate many requests close together in a burst and exhaust the budget before the TTL ends. A long-lived request-stream can remain active after the requester has consumed all initiation credits. Therefore, additional limits are needed for:
 
-- Số request-response đang xử lý đồng thời.
-- Số stream đang hoạt động trên một connection.
-- Số channel đang mở.
-- Số công việc đang chờ downstream.
+- Concurrent request-response operations in progress.
+- Active streams on a connection.
+- Open channels.
+- Pending downstream work.
 
-Lease kiểm soát tốc độ chấp nhận request theo grant; concurrency limit kiểm soát số công việc cùng tồn tại.
+Leases control request acceptance rate per grant; concurrency limits control how many jobs coexist simultaneously.
 
-## 4. Leasing khác gì các cơ chế điều tiết khác?
+## 4. How does leasing differ from other throttling mechanisms?
 
-Nhiều cơ chế cùng bảo vệ server nhưng kiểm soát các đại lượng khác nhau:
+Several mechanisms work together to protect the server, each controlling a different quantity:
 
-| Cơ chế | Kiểm soát | Phạm vi thường gặp |
+| Mechanism | Controls | Typical scope |
 |---|---|---|
-| Leasing | Số interaction request được khởi tạo trong TTL | Một RSocket connection |
-| Reactive Streams demand / REQUEST_N | Số phần tử stream được phép phát | Một subscription/stream |
-| Concurrency limit | Số công việc đang chạy đồng thời | Route, service, tenant hoặc instance |
-| Rate limiter | Số request trong một cửa sổ thời gian hoặc tốc độ trung bình | User, tenant, route hoặc service |
-| Byte rate limiter | Số byte truyền trong một đơn vị thời gian | Stream, connection, tenant hoặc service |
-| Message size limit | Kích thước một payload hoặc frame | Message/connection |
-| Circuit breaker | Ngăn gọi tiếp đến dependency đang lỗi | Dependency hoặc route |
+| Leasing | Number of request interactions initiated within TTL | One RSocket connection |
+| Reactive Streams demand / REQUEST_N | Number of stream items allowed to emit | One subscription/stream |
+| Concurrency limit | Number of jobs running simultaneously | Route, service, tenant, or instance |
+| Rate limiter | Number of requests in a time window or average rate | User, tenant, route, or service |
+| Byte rate limiter | Bytes transmitted per unit time | Stream, connection, tenant, or service |
+| Message size limit | Size of a single payload or frame | Message/connection |
+| Circuit breaker | Prevents further calls to a failing dependency | Dependency or route |
 
-### 4.1. Leasing và backpressure
+### 4.1. Leasing and backpressure
 
-Backpressure điều tiết tốc độ truyền phần tử sau khi một stream đã được tạo. Leasing điều tiết việc tạo interaction mới trước khi request được chấp nhận.
+Backpressure regulates item transmission speed after a stream has been created. Leasing regulates creating new interactions before a request is accepted.
 
-Ví dụ:
+For example:
 
-- Client đã có một request-stream và đang nhận dữ liệu chậm. REQUEST_N điều chỉnh lượng payload server được phép phát.
-- Client muốn mở thêm một request-stream. Lease quyết định connection còn quyền khởi tạo request mới hay không.
+- The client already has a request-stream and receives data slowly. REQUEST_N adjusts how many payloads the server may emit.
+- The client wants to open another request-stream. The lease decides whether the connection still has permission to initiate a new request.
 
-Hai cơ chế bổ sung cho nhau. Không dùng leasing để thay thế flow control của stream.
+Both mechanisms complement each other. Do not use leasing to replace stream flow control.
 
-### 4.2. Leasing và rate limiting
+### 4.2. Leasing and rate limiting
 
-Một lease cấp N request trong TTL có thể tạo ra giới hạn số request trong khoảng thời gian đó, nhưng cách cấp grant cho phép burst. Nếu cần giới hạn đều theo thời gian, ví dụ tối đa 5 request mỗi giây với burst tối đa 2, hãy dùng rate limiter có thuật toán và cửa sổ phù hợp.
+A lease granting N requests in a TTL can cap request count over that interval, yet the grant structure permits bursts. If you need an even time-based limit—such as at most 5 requests per second with a burst of at most 2—use a rate limiter with an appropriate algorithm and window.
 
-Leasing thường hữu ích khi responder muốn chủ động cấp hoặc thu hồi năng lực tiếp nhận theo từng connection. Rate limiter thường hữu ích khi cần áp dụng quota nghiệp vụ theo user, tenant hoặc route bất kể số connection.
+Leasing is particularly useful when the responder wants to proactively grant or revoke admission capacity per connection. Rate limiters are particularly useful when applying business quotas by user, tenant, or route regardless of connection count.
 
-### 4.3. Leasing và byte quota
+### 4.3. Leasing and byte quotas
 
-Lease đếm request khởi tạo, không đếm byte. Một request-response nhỏ và một request-stream tạo payload lớn đều tiêu thụ quyền khởi tạo theo interaction, dù chi phí tài nguyên rất khác nhau.
+Leases count initiated requests, not bytes. A tiny request-response and a request-stream producing huge payloads both consume initiation credit per interaction, despite vastly different resource costs.
 
-Nếu cần bảo vệ băng thông hoặc bộ nhớ, kết hợp lease với max payload size, byte rate limiter và queue có giới hạn theo byte.
+To protect bandwidth or memory, combine leasing with max payload size, byte rate limiters, and byte-bounded queues.
 
-## 5. Thiết kế chính sách lease theo connection
+## 5. Designing per-connection lease policies
 
-Responder nên cấp lease dựa trên khả năng tiếp nhận hiện tại và danh tính đã xác thực của connection. Một chính sách có thể xét:
+The responder should issue leases based on current admission capacity and the connection's authenticated identity. A policy can evaluate:
 
-- CPU và memory pressure của instance.
-- Độ dài hàng đợi xử lý.
-- Số request và stream đang hoạt động.
-- Tình trạng dependency như database hoặc message broker.
-- Quota còn lại của user hoặc tenant.
-- Loại client và mức dịch vụ đã được cấp.
+- Instance CPU and memory pressure.
+- Processing queue depth.
+- Active requests and streams.
+- Health of dependencies such as databases or message brokers.
+- Remaining user or tenant quota.
+- Client type and granted service tier.
 
-Không nên cấp một grant cố định lớn cho mọi connection nếu tải hệ thống thay đổi. Một connection mới không nhất thiết có nghĩa service đang đủ tài nguyên để nhận thêm request.
+Avoid issuing a large fixed grant to every connection when system load fluctuates. A new connection does not necessarily mean the service has enough resources to accept more requests.
 
-### 5.1. Phân bổ ngân sách từ quota tổng
+### 5.1. Allocating budget from a total quota
 
-Một cách thiết kế là phân tầng ngân sách:
+One design pattern is hierarchical budget allocation:
 
-1. Global admission controller xác định tổng số request mới mà service có thể nhận trong một khoảng thời gian.
-2. Quota manager chia ngân sách cho tenant hoặc user theo chính sách.
-3. Lease allocator phân bổ một phần ngân sách tenant cho từng connection đang hoạt động.
-4. RSocket responder gửi lease grant tương ứng trên từng connection.
+1. A global admission controller determines the total number of new requests the service can accept over a time window.
+2. A quota manager divides the budget across tenants or users by policy.
+3. A lease allocator assigns a portion of the tenant budget to each active connection.
+4. The RSocket responder sends corresponding lease grants on each connection.
 
 ~~~mermaid
 flowchart TD
-    G["Global capacity / quota"] --> T["Quota theo tenant"]
-    T --> U["Quota theo user"]
+    G["Global capacity / quota"] --> T["Quota by tenant"]
+    T --> U["Quota by user"]
     U --> C1["Lease allocator: connection A"]
     U --> C2["Lease allocator: connection B"]
     C1 --> L1["LEASE A"]
     C2 --> L2["LEASE B"]
 ~~~
 
-Việc phân bổ phải bảo đảm tổng grant đang hiệu lực không vượt ngân sách đã dành cho phạm vi cha, hoặc phải chấp nhận rõ ràng mức overcommit được thiết kế. Nếu mỗi connection tự tính grant mà không chia sẻ trạng thái quota, nhiều connection có thể cùng cấp vượt ngân sách tenant.
+Allocation must ensure total active grants do not exceed the parent scope's reserved budget, or else explicitly accept a designed overcommit factor. If each connection calculates grants independently without sharing quota state, multiple connections can together issue beyond the tenant's budget.
 
-### 5.2. Cân bằng giữa TTL và request budget
+### 5.2. Balancing TTL and request budget
 
-TTL ngắn giúp responder điều chỉnh grant thường xuyên khi tải thay đổi, nhưng tăng tần suất gửi lease và yêu cầu requester cập nhật quyền liên tục. TTL dài giảm overhead quản lý nhưng khiến grant đã cấp khó phản ánh nhanh tình trạng mới.
+Short TTLs let the responder adjust grants frequently as load shifts, but increase lease frame frequency and require the requester to refresh permissions continually. Long TTLs reduce management overhead but make already issued grants slow to reflect changed conditions.
 
-Request budget lớn cho phép burst cao hơn. Budget nhỏ làm admission chặt hơn nhưng có thể khiến client phải chờ grant thường xuyên.
+Large request budgets allow higher bursts. Small budgets tighten admission but can force clients to wait frequently for grants.
 
-Hãy chọn TTL và budget dựa trên:
+Choose TTL and budget based on:
 
-- Độ biến động tải.
-- Thời gian phản hồi của client.
-- Mức burst mà server có thể chịu.
-- Chi phí của một request trung bình và request tốn tài nguyên nhất.
-- Độ trễ cập nhật quota giữa các instance.
+- Load volatility.
+- Client response expectations.
+- Burst level the server can tolerate.
+- Cost of an average request and the most expensive request.
+- Quota update latency across instances.
 
-Một request budget không thay thế đánh giá chi phí. Nếu một route tạo truy vấn rất nặng, có thể cần quota riêng cho route hoặc trọng số chi phí thay vì tính mọi request như nhau.
+A request budget does not replace cost estimation. If one route triggers very heavy queries, you may need route-specific quotas or cost weights rather than treating all requests identically.
 
-## 6. Ví dụ Java: tạo lease grant
+## 6. Java example: creating a lease grant
 
-Trong rsocket-java, lease được biểu diễn bằng đối tượng **Lease** với TTL và số request được phép. Ví dụ tạo một grant:
+In rsocket-java, a lease is represented by a **Lease** object with a TTL and allowed request count. Example creating a grant:
 
 ~~~java
 import io.rsocket.lease.Lease;
@@ -277,11 +277,11 @@ Lease grant = Lease.create(
 );
 ~~~
 
-Grant trên cho phép tối đa 40 request trong 10 giây trên connection mà responder gửi grant đó.
+The grant above allows at most 40 requests within 10 seconds on the connection over which the responder sends it.
 
-### 6.1. Tách quyết định quota khỏi transport
+### 6.1. Separating quota decisions from transport
 
-Nên đặt logic tính ngân sách trong một thành phần riêng:
+Place budget calculation logic in a separate component:
 
 ~~~java
 public record LeaseBudget(
@@ -294,9 +294,9 @@ public interface LeaseBudgetAllocator {
 }
 ~~~
 
-**ConnectionIdentity** là context nội bộ do ứng dụng tạo sau khi xác thực connection. Allocator có thể hỏi quota manager về ngân sách tenant, kiểm tra tải instance và quyết định số request được cấp cho connection.
+**ConnectionIdentity** is an internal context created by the application after authenticating the connection. The allocator can query the quota manager for tenant budget, check instance load, and decide how many requests to grant to the connection.
 
-Một publisher grant có thể được tạo từ kết quả allocator:
+A grant publisher can be created from the allocator's result:
 
 ~~~java
 Flux<Lease> grantsFor(ConnectionIdentity connection) {
@@ -308,11 +308,11 @@ Flux<Lease> grantsFor(ConnectionIdentity connection) {
 }
 ~~~
 
-Đây là lớp logic minh họa. Cách nối publisher lease vào RSocketServer phụ thuộc phiên bản rsocket-java: hãy cấu hình lease supplier/lease publisher tại server và bảo đảm publisher được gắn với đúng connection. Không dùng một publisher hoặc counter dùng chung nếu mục tiêu là quản lý ngân sách riêng từng connection mà không có cơ chế phân bổ rõ ràng.
+This is an illustrative logic layer. How the lease publisher is wired into RSocketServer depends on the rsocket-java version: configure the lease supplier/lease publisher on the server and ensure the publisher is bound to the proper connection. Do not use a single shared publisher or counter if the goal is managing separate per-connection budgets without an explicit allocation mechanism.
 
-### 6.2. Cấp grant dựa trên tải
+### 6.2. Issuing grants based on load
 
-Ví dụ allocator có thể giảm số request khi hàng đợi tăng:
+For example, the allocator can reduce request counts when the queue grows:
 
 ~~~java
 Mono<LeaseBudget> allocate(ConnectionIdentity connection) {
@@ -342,52 +342,52 @@ Mono<LeaseBudget> allocate(ConnectionIdentity connection) {
 }
 ~~~
 
-Các ngưỡng trong ví dụ chỉ là giá trị minh họa, cần hiệu chỉnh bằng kiểm thử tải và SLO của hệ thống. Khi allocator không cấp grant mới, requester không có quyền khởi tạo request mới cho đến khi nhận được lease hợp lệ tiếp theo. Ứng dụng nên có cơ chế phục hồi và cấp lease mới khi tải giảm.
+The thresholds in this example are purely illustrative and must be calibrated through load testing and system SLOs. When the allocator emits no new grant, the requester has no permission to initiate new requests until receiving the next valid lease. The application should have a recovery mechanism to issue new leases when load drops.
 
-### 6.3. Bật leasing ở requester
+### 6.3. Enabling leasing on the requester
 
-Requester phải tham gia cơ chế leasing và tuân thủ grant do responder gửi. Với rsocket-java, cấu hình leasing trên RSocketConnector theo API của phiên bản đang dùng. Sau khi leasing được bật, không tự gửi request vượt số quyền còn lại hoặc sau khi TTL hết.
+The requester must participate in the leasing mechanism and obey grants sent by the responder. With rsocket-java, configure leasing on RSocketConnector using the API of the version in use. Once leasing is enabled, do not send requests exceeding remaining credits or after TTL expiration.
 
-Trình tự cấu hình ở client có dạng:
+The client-side configuration flow looks like:
 
 ~~~text
 RSocketConnector builder
-    -> bật lease handling
-    -> kết nối transport
-    -> nhận và theo dõi LEASE frame
-    -> chỉ khởi tạo request khi còn grant hợp lệ
+    -> enable lease handling
+    -> connect transport
+    -> receive and track LEASE frames
+    -> initiate requests only while a valid grant remains
 ~~~
 
-Tên method và overload để bật lease handling có thể khác giữa các phiên bản rsocket-java. Hãy kiểm tra API đúng với dependency đang sử dụng; không thay bằng một bộ đếm client tự viết rồi giả định nó đồng bộ với lease của protocol.
+Method names and overloads for enabling lease handling may vary between rsocket-java versions. Check the exact API for your dependency; do not replace it with a custom client counter assuming it stays synchronized with protocol leases.
 
-## 7. Giới hạn bảo vệ trên từng connection trong Spring RSocket
+## 7. Per-connection protection limits in Spring RSocket
 
-Spring RSocket cung cấp handler như **@MessageMapping**, nhưng lease là cơ chế của RSocket protocol layer. Việc một handler trả về **Mono** hoặc **Flux** không tự bật leasing. Cần cấu hình RSocket server/connector để trao đổi lease frame ở tầng giao thức.
+Spring RSocket provides handlers such as **@MessageMapping**, yet leasing belongs to the RSocket protocol layer. Having a handler return **Mono** or **Flux** does not automatically enable leasing. You must configure the RSocket server/connector to exchange lease frames at the protocol layer.
 
-Trong ứng dụng Spring Boot, có thể tổ chức trách nhiệm như sau:
+In a Spring Boot application, responsibilities can be organized as follows:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Authentication/security | Xác minh credential và tạo danh tính connection |
-| Connection registry | Theo dõi connection ID, Principal và tenant |
-| Global quota manager | Giữ ngân sách tổng theo service, tenant hoặc user |
-| Per-connection lease allocator | Chia ngân sách thành TTL và request count cho connection |
-| RSocket server lease configuration | Phát LEASE frame trên connection tương ứng |
-| Request handler | Xác minh quyền nghiệp vụ và xử lý request |
-| Concurrency limiter | Giới hạn số công việc đang chạy |
-| Stream flow control | Điều tiết payload trong request-stream/channel |
+| Authentication/security | Verify credentials and build connection identity |
+| Connection registry | Track connection ID, Principal, and tenant |
+| Global quota manager | Maintain total budget per service, tenant, or user |
+| Per-connection lease allocator | Divide budget into TTL and request count per connection |
+| RSocket server lease configuration | Emit LEASE frames on the corresponding connection |
+| Request handler | Verify business authorization and process requests |
+| Concurrency limiter | Limit number of running tasks |
+| Stream flow control | Regulate payloads in request-stream/channel |
 
-### 7.1. Không đặt quota toàn tenant chỉ trong handler của một connection
+### 7.1. Do not keep tenant-wide quotas only inside a single connection's handler
 
-Giả sử một tenant có 10 connection đến cùng service. Nếu mỗi handler hoặc connection tự giữ một counter 100 request, tenant có thể tạo tổng cộng 1.000 request trong cùng phạm vi thời gian.
+Suppose a tenant has 10 connections to the same service. If each handler or connection keeps its own counter of 100 requests, the tenant can generate 1,000 requests total within the same time scope.
 
-Quota theo tenant phải nằm trong một thành phần chia sẻ trạng thái giữa các connection, hoặc được phân bổ trước thành các phần không vượt tổng ngân sách. Lease allocator chỉ phát grant trong phần ngân sách mà connection được cấp.
+Per-tenant quotas must reside in a component sharing state across connections, or be pre-allocated into shares that do not exceed the total budget. The lease allocator issues grants only within the budget slice allocated to that connection.
 
-### 7.2. Request-stream dài hạn
+### 7.2. Long-lived request-streams
 
-Một request-stream tiêu thụ một quyền khởi tạo khi được mở. Sau đó stream có thể phát nhiều payload và tồn tại lâu hơn TTL của lease ban đầu.
+A request-stream consumes one initiation credit when opened. Afterward, the stream can emit many payloads and outlive the initial lease's TTL.
 
-Vì vậy, nếu server muốn giới hạn số stream đồng thời, cần một stream registry hoặc concurrency limiter. Ví dụ:
+Therefore, if the server needs to limit concurrent streams, it needs a stream registry or concurrency limiter. For example:
 
 ~~~java
 return streamConcurrencyLimiter.acquire(principal.getName())
@@ -396,120 +396,120 @@ return streamConcurrencyLimiter.acquire(principal.getName())
                         .doFinally(signal -> permit.release()));
 ~~~
 
-Đây là mã minh họa cho admission permit ở tầng ứng dụng. Permit phải được giải phóng khi stream hoàn tất, lỗi hoặc bị cancel. Không dùng request budget của lease như số lượng stream đang mở.
+This is illustrative code for an application-layer admission permit. The permit must be released when the stream completes, errors, or is canceled. Do not treat the lease's request budget as the count of open streams.
 
-## 8. Xử lý khi hết lease hoặc lease hết hạn
+## 8. Handling lease exhaustion or expiration
 
-Requester có thể gặp các tình huống:
+A requester can encounter these situations:
 
-- Chưa nhận lease đầu tiên.
-- Đã dùng hết allowed requests.
-- TTL của grant hiện tại đã hết.
-- Connection bị ngắt trước khi nhận grant tiếp theo.
-- Responder tạm thời không cấp grant mới do quá tải.
+- Has not received the first lease yet.
+- Has exhausted allowed requests.
+- Current grant's TTL has expired.
+- Connection disconnected before receiving the next grant.
+- Responder temporarily stops issuing new grants due to overload.
 
-Ứng dụng cần xác định hành vi phù hợp:
+The application must define appropriate behavior:
 
-1. Không khởi tạo request mới khi không có quyền lease hợp lệ.
-2. Chờ grant mới hoặc báo trạng thái tạm thời cho tầng gọi.
-3. Dùng timeout cho thời gian chờ lease để caller không đợi vô hạn.
-4. Áp dụng retry có backoff và jitter khi nghiệp vụ cho phép.
-5. Không tạo vòng lặp reconnect liên tục chỉ để lấy lease mới.
+1. Never initiate new requests without valid lease permission.
+2. Wait for a new grant or report a temporary status to the calling layer.
+3. Apply a timeout to lease wait time so callers do not wait indefinitely.
+4. Apply retries with backoff and jitter when business logic permits.
+5. Do not create continuous reconnect loops just to obtain a new lease.
 
-Việc hết lease không tự động có nghĩa request đang chạy bị hủy. Các interaction đã được khởi tạo vẫn cần timeout, cancellation và quản lý tài nguyên riêng.
+Lease expiration does not automatically mean active requests are canceled. Already initiated interactions still require their own timeouts, cancellation, and resource management.
 
-### 8.1. Retry và idempotency
+### 8.1. Retries and idempotency
 
-Nếu client không thể gửi request vì hết lease, request chưa được khởi tạo trên connection đó. Khi nhận grant mới, client có thể thử lại theo chính sách.
+If a client cannot send a request because the lease ran out, the request was never initiated on that connection. When a new grant arrives, the client can retry according to policy.
 
-Nếu connection mất sau khi request đã được gửi, client có thể không biết server đã xử lý hay chưa. Đây là tình huống retry có nguy cơ lặp thao tác. Với lệnh tạo dữ liệu hoặc thanh toán, hãy dùng idempotency key và xử lý deduplication ở server.
+If the connection drops after a request has been sent, the client may not know whether the server processed it. This is a scenario where retrying risks duplicating operations. For data-creation or payment commands, use idempotency keys and server-side deduplication.
 
-Không retry liên tục ngay khi nhận tín hiệu hết lease. Backoff giúp tránh tạo thêm áp lực vào thời điểm server đang giảm admission.
+Do not retry continuously as soon as a lease-exhaustion signal arrives. Backoff avoids adding extra pressure precisely when the server is reducing admission.
 
-## 9. Các lỗi thiết kế thường gặp
+## 9. Common design mistakes
 
-### Nghĩ lease là quota toàn user
+### Thinking leases are user-wide quotas
 
-Lease chỉ bảo vệ connection được cấp grant. Một user mở nhiều connection có thể có nhiều grant. Hãy phối hợp với quota theo danh tính.
+A lease protects only the connection to which the grant was issued. One user opening multiple connections can hold multiple grants. Coordinate with identity-based quotas.
 
-### Coi allowed requests là số request đồng thời
+### Treating allowed requests as concurrent request limits
 
-Đây là số request được khởi tạo trong grant, không phải giới hạn số request đang chạy. Dùng concurrency limiter riêng.
+This is the number of requests initiated within a grant, not the cap on simultaneously running requests. Use a separate concurrency limiter.
 
-### Coi TTL là timeout của stream
+### Treating TTL as a stream timeout
 
-TTL hết chỉ ngăn request mới dùng grant cũ. Stream đã mở cần timeout và cancellation riêng.
+TTL expiration only blocks new requests using the old grant. Opened streams need their own timeouts and cancellation.
 
-### Dùng lease thay cho REQUEST_N
+### Using leases instead of REQUEST_N
 
-Lease không điều tiết số payload trong stream. Dùng Reactive Streams demand và RSocket flow control.
+Leases do not regulate the number of payloads in a stream. Use Reactive Streams demand and RSocket flow control.
 
-### Dùng lease thay cho byte quota
+### Using leases instead of byte quotas
 
-Một request có thể truyền ít hoặc rất nhiều byte. Đặt max message size và byte rate limiter nếu cần bảo vệ băng thông.
+One request may transfer very few or very many bytes. Set max message size and byte rate limiters if bandwidth protection is needed.
 
-### Cấp cùng grant lớn cho mọi connection
+### Issuing the same large grant to every connection
 
-Nhiều connection sẽ cộng dồn ngân sách và có thể vượt năng lực service. Cấp grant từ global/tenant quota manager.
+Multiple connections will stack budgets and can exceed service capacity. Issue grants from a global/tenant quota manager.
 
-### Không gắn grant với danh tính đã xác thực
+### Failing to bind grants to authenticated identity
 
-Nếu quota theo tenant hoặc user, server cần xác thực connection trước và ánh xạ Principal vào quota policy. Không tin tenant ID do client tự khai.
+If quotas apply per tenant or user, the server must authenticate the connection first and map the Principal to the quota policy. Never trust self-declared tenant IDs from clients.
 
-### Không giám sát lease grant và request bị từ chối
+### Failing to monitor lease grants and rejected requests
 
-Nếu không đo số grant, số quyền còn lại, số request bị chặn và tải tại thời điểm cấp, khó biết leasing đang bảo vệ service hay làm giảm throughput không cần thiết.
+Without measuring issued grants, remaining credits, blocked requests, and load at grant time, it is hard to tell whether leasing is protecting the service or unnecessarily degrading throughput.
 
-## 10. Quan sát và kiểm thử leasing
+## 10. Observing and testing leasing
 
-Nên thu thập metric theo connection và theo phạm vi quota rộng hơn:
+Collect metrics both per connection and across broader quota scopes:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Active RSocket connections | Số connection đang hoạt động |
-| Lease grants issued | Số grant đã cấp |
-| Allowed requests per grant | Ngân sách request của từng grant |
-| Lease TTL | Thời gian hiệu lực grant |
-| Lease budget remaining | Số quyền còn lại nếu thư viện cung cấp |
-| Requests admitted | Số request được khởi tạo thành công |
-| Requests blocked by lease | Số request bị chặn hoặc phải chờ do lease |
-| Active streams/channels | Số interaction dài hạn đang mở |
-| Per-tenant aggregate grants | Tổng grant đã phân bổ cho tenant |
-| Queue depth and CPU | Tín hiệu tải dùng để quyết định grant |
+| Active RSocket connections | Number of active connections |
+| Lease grants issued | Number of grants issued |
+| Allowed requests per grant | Request budget of each grant |
+| Lease TTL | Grant validity duration |
+| Lease budget remaining | Remaining credits if exposed by the library |
+| Requests admitted | Number of successfully initiated requests |
+| Requests blocked by lease | Number of requests blocked or forced to wait due to leases |
+| Active streams/channels | Number of long-lived interactions currently open |
+| Per-tenant aggregate grants | Total grants allocated to a tenant |
+| Queue depth and CPU | Load signals used to decide grants |
 
-Không gắn connection ID hoặc user ID có độ phân biệt cao làm label metric không giới hạn vì có thể tạo cardinality lớn. Dùng log có kiểm soát hoặc trace để điều tra từng connection.
+Avoid using high-cardinality connection IDs or user IDs as unbounded metric labels, as this can cause high cardinality. Use controlled logging or tracing to investigate individual connections.
 
-### 10.1. Các kịch bản kiểm thử
+### 10.1. Test scenarios
 
-1. Kết nối requester có bật leasing và xác minh responder gửi grant.
-2. Gửi request đến khi dùng hết allowed requests; xác minh request mới phải chờ grant mới.
-3. Để TTL hết khi vẫn còn request budget; xác minh grant cũ không được dùng để khởi tạo request mới.
-4. Mở nhiều request-stream trên một connection; xác minh chúng dùng chung request budget của connection.
-5. Mở nhiều connection cho cùng một Principal; xác minh global/tenant quota không bị nhân lên ngoài chính sách.
-6. Giữ một stream đang hoạt động qua thời điểm TTL hết; xác minh lease expiry không bị nhầm thành timeout stream.
-7. Đóng connection và reconnect; xác minh connection mới nhận grant theo chính sách mới.
-8. Tạm dừng cấp grant khi service quá tải; xác minh requester chờ hoặc báo lỗi có kiểm soát.
-9. Kiểm tra retry của thao tác có side effect với idempotency key.
+1. Connect a requester with leasing enabled and verify the responder sends a grant.
+2. Send requests until allowed requests are exhausted; verify new requests must wait for a new grant.
+3. Let TTL expire while request budget still remains; verify the old grant cannot be used to initiate new requests.
+4. Open multiple request-streams on one connection; verify they share the connection's request budget.
+5. Open multiple connections for the same Principal; verify global/tenant quotas are not multiplied beyond policy.
+6. Keep a stream active across TTL expiration; verify lease expiry is not mistaken for a stream timeout.
+7. Close the connection and reconnect; verify the new connection receives grants under the new policy.
+8. Pause issuing grants when the service is overloaded; verify the requester waits or reports errors in a controlled manner.
+9. Test retries of operations with side effects using an idempotency key.
 
-## 11. Checklist triển khai
+## 11. Implementation checklist
 
-Trước khi bật leasing trong production, hãy xác nhận:
+Before enabling leasing in production, verify:
 
-1. Cả requester và responder đều hỗ trợ leasing và thương lượng đúng trong SETUP.
-2. Lease grant được gửi trên đúng RSocket connection.
-3. TTL và allowed requests được chọn theo năng lực thực tế.
-4. Các request type khởi tạo đều tuân thủ lease.
-5. Nhiều route multiplex trên cùng connection cùng chịu ngân sách lease của connection.
-6. Nhiều connection được điều tiết bằng quota theo user/tenant/service khi cần.
-7. Có concurrency limit cho request đang chạy và stream dài hạn.
-8. Có flow control riêng cho payload của request-stream và request-channel.
-9. Có max message size và byte quota nếu cần bảo vệ bộ nhớ/băng thông.
-10. Lease expiry không bị dùng nhầm làm request timeout.
-11. Retry có backoff và idempotency khi thao tác có side effect.
-12. Có metric cho grant, request bị chặn, connection và tải hệ thống.
+1. Both requester and responder support leasing and negotiate properly in SETUP.
+2. Lease grants are sent on the right RSocket connection.
+3. TTL and allowed requests are chosen based on real capacity.
+4. All initiating request types obey leases.
+5. Multiple routes multiplexed on the same connection share the connection's lease budget.
+6. Multiple connections are throttled by user/tenant/service quotas when needed.
+7. Concurrency limits exist for active requests and long-lived streams.
+8. Separate flow control exists for request-stream and request-channel payloads.
+9. Max message size and byte quotas exist if memory/bandwidth protection is required.
+10. Lease expiry is not misused as a request timeout.
+11. Retries use backoff and idempotency for operations with side effects.
+12. Metrics exist for grants, blocked requests, connections, and system load.
 
-## 12. Tổng kết
+## 12. Summary
 
-Leasing cho phép responder cấp số request được khởi tạo trong một TTL cho requester trên một RSocket connection. Các interaction request-response, fire-and-forget, request-stream và request-channel tiêu thụ quyền khi được khởi tạo; các payload tiếp theo của stream và REQUEST_N không phải request khởi tạo mới.
+Leasing lets a responder grant an allowance of request initiations within a TTL to a requester on a single RSocket connection. Request-response, fire-and-forget, request-stream, and request-channel interactions consume credits when initiated; subsequent stream payloads and REQUEST_N are not new request initiations.
 
-Phạm vi connection là giới hạn cốt lõi của leasing. Nhiều connection của cùng user hoặc tenant có thể nhận nhiều grant, nên quota rộng hơn phải được quản lý bởi thành phần dùng chung và phân bổ xuống từng connection. Kết hợp leasing với concurrency limit, Reactive Streams demand, byte quota, timeout và observability sẽ bảo vệ cả khả năng tiếp nhận request lẫn tài nguyên xử lý thực tế của hệ thống.
+Connection scope is the core boundary of leasing. Multiple connections from the same user or tenant can receive multiple grants, so broader quotas must be managed by a shared component and allocated down to individual connections. Combining leasing with concurrency limits, Reactive Streams demand, byte quotas, timeouts, and observability protects both request admission capacity and actual processing resources.

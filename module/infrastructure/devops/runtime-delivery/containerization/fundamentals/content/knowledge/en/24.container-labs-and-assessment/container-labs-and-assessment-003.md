@@ -1,31 +1,31 @@
-# Lab viết Dockerfile multi-stage cho ứng dụng Java và chạy bằng user không root
+# Lab Writing a Multi-Stage Dockerfile for a Java Application and Running as a Non-Root User
 
-Trong chương **Bài thực hành tổng hợp và đánh giá năng lực nền tảng**, bài lab này xây dựng image Java bằng Dockerfile multi-stage, sau đó chạy ứng dụng trong runtime image bằng một user không có quyền root. Người học đi qua toàn bộ luồng từ cấu trúc project, Maven build, phân tách build stage và runtime stage, thiết lập quyền filesystem, chạy container, kiểm tra process identity và xác minh ứng dụng hoạt động.
+In the **Comprehensive Hands-On Labs and Fundamental Competency Assessment** chapter, this lab builds a Java image using a multi-stage Dockerfile and then runs the application in a runtime image as a non-root user. Learners walk through the entire workflow from project structure, Maven build, separating the build stage and runtime stage, setting filesystem permissions, running the container, checking process identity, and verifying the application works.
 
-Với **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, mục tiêu là hiểu image đóng gói artifact và dependency, runtime tạo tiến trình được cô lập, còn user/group cùng quyền filesystem quyết định tiến trình có thể làm gì bên trong container. Multi-stage build giúp tách JDK, Maven và source/build tool khỏi image chạy thật. Chạy bằng UID/GID không phải root giúp giảm tác động nếu ứng dụng bị khai thác hoặc có lỗi. Bài lab dùng một ứng dụng Java nhỏ chạy HTTP server để có thể kiểm tra bằng request thực tế; các bước tương tự áp dụng cho ứng dụng Spring Boot hoặc Java service hiện có.
+For **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, the objective is to understand that an image packages artifacts and dependencies, the runtime creates an isolated process, and user/group settings along with filesystem permissions determine what that process can do inside the container. Multi-stage builds separate the JDK, Maven, and source/build tools from the actual runtime image. Running with a non-root UID/GID reduces impact if the application is exploited or malfunctions. This lab uses a small Java application running an HTTP server so it can be verified with real requests; the same steps apply to existing Spring Boot or Java services.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcomes
 
-Sau bài lab, người học có thể:
+After completing this lab, learners will be able to:
 
-- Giải thích sự khác nhau giữa build stage và runtime stage.
-- Viết Dockerfile có ít nhất hai stage với tên rõ ràng.
-- Dùng JDK/Maven để biên dịch và đóng gói ứng dụng Java.
-- Chỉ copy artifact cần thiết từ build stage sang runtime stage.
-- Chọn runtime image có JRE phù hợp với ứng dụng.
-- Tạo user/group với UID/GID cố định và không phải root.
-- Cấp quyền chỉ cho những thư mục ứng dụng cần sử dụng.
-- Chạy Java process bằng user đã tạo thông qua chỉ thị USER.
-- Kiểm tra user hiệu lực, log, port và endpoint.
-- Giới hạn quyền runtime bằng read-only root filesystem, tmpfs và bỏ Linux capabilities khi phù hợp.
-- Chẩn đoán lỗi sai đường dẫn JAR, permission denied, thiếu runtime dependency hoặc ứng dụng chỉ bind vào localhost.
+- Explain the difference between a build stage and a runtime stage.
+- Write a Dockerfile with at least two clearly named stages.
+- Use the JDK/Maven to compile and package a Java application.
+- Copy only the required artifacts from the build stage to the runtime stage.
+- Select a runtime image with an appropriate JRE for the application.
+- Create a user/group with a fixed, non-root UID/GID.
+- Grant permissions only to directories the application needs to use.
+- Run the Java process as the created user via the `USER` instruction.
+- Inspect the effective user, logs, ports, and endpoints.
+- Restrict runtime privileges using a read-only root filesystem, `tmpfs`, and dropping Linux capabilities where appropriate.
+- Diagnose errors such as incorrect JAR paths, permission denied, missing runtime dependencies, or an application binding only to `localhost`.
 
-## 2. Kiến trúc của bài lab
+## 2. Lab Architecture
 
-Dockerfile sẽ tạo hai stage:
+The Dockerfile creates two stages:
 
-1. **build:** dùng Maven và JDK để tải dependency, biên dịch source, chạy kiểm thử và tạo JAR.
-2. **runtime:** dùng JRE để chạy JAR. Stage này tạo user/group ứng dụng, chuẩn bị thư mục cần ghi và đặt USER sang UID/GID không phải root.
+1. **build:** uses Maven and the JDK to download dependencies, compile source code, run tests, and build the JAR.
+2. **runtime:** uses a JRE to run the JAR. This stage creates the application user/group, prepares writable directories, and sets `USER` to a non-root UID/GID.
 
 ~~~mermaid
 flowchart TD
@@ -41,40 +41,40 @@ flowchart TD
     J --> K["Container process runs non-root"]
 ~~~
 
-Image cuối chỉ chứa runtime filesystem và JAR được copy từ build stage. Source code, Maven, compiler và Maven local repository không được đưa vào runtime stage, trừ khi Dockerfile chủ động copy chúng.
+The final image contains only the runtime filesystem and the JAR copied from the build stage. Source code, Maven, the compiler, and the Maven local repository are not included in the runtime stage unless the Dockerfile explicitly copies them.
 
-### 2.1. Vì sao dùng multi-stage?
+### 2.1. Why Use Multi-Stage?
 
-Nếu dùng một stage duy nhất dựa trên Maven/JDK, image chạy cuối có thể mang theo:
+If a single stage based on Maven/JDK is used, the final runtime image may carry:
 
-- Maven và plugin build.
-- JDK compiler, debugger và công cụ phát triển.
-- Source code và test source.
-- Maven local repository.
-- File trung gian trong target.
-- Package chỉ cần trong lúc build.
+- Maven and build plugins.
+- The JDK compiler, debugger, and development tools.
+- Source code and test sources.
+- The Maven local repository.
+- Intermediate files in `target`.
+- Packages needed only during build time.
 
-Multi-stage cho phép build trong một stage rồi copy đúng artifact sang stage cuối. Lợi ích thường thấy là runtime image gọn hơn, ít công cụ hơn và giảm bề mặt tấn công. Kích thước thực tế phụ thuộc base image, dependency và artifact; multi-stage không tự động bảo đảm image nhỏ nếu runtime stage vẫn cài nhiều package không cần thiết.
+Multi-stage builds allow building in one stage and copying only the exact artifact to the final stage. Typical benefits include a leaner runtime image, fewer tools, and a reduced attack surface. Actual size depends on the base image, dependencies, and artifacts; multi-stage does not automatically guarantee a small image if the runtime stage still installs many unnecessary packages.
 
-### 2.2. Vì sao chạy bằng user không phải root?
+### 2.2. Why Run as a Non-Root User?
 
-Mặc định, nếu image không khai báo USER khác, tiến trình trong container thường chạy với user root trong user namespace của container. User này không nhất thiết là root trên host theo mọi cấu hình, nhưng vẫn có quyền cao bên trong namespace và filesystem mà container được cấp.
+By default, if an image does not declare another `USER`, processes inside the container usually run as `root` within the container's user namespace. This user is not necessarily `root` on the host under all configurations, yet still holds elevated privileges within the namespace and filesystem granted to the container.
 
-Chạy bằng UID/GID riêng giúp:
+Running with a dedicated UID/GID helps:
 
-- Hạn chế khả năng sửa các file thuộc root trong image.
-- Giảm tác động của lỗ hổng ứng dụng.
-- Hạn chế quyền ghi vào filesystem.
-- Làm rõ quyền sở hữu file và volume.
-- Hỗ trợ chính sách runtime yêu cầu non-root.
+- Limit the ability to modify root-owned files in the image.
+- Reduce the impact of application vulnerabilities.
+- Restrict write permissions on the filesystem.
+- Clarify file and volume ownership.
+- Support runtime policies requiring non-root execution.
 
-Non-root không thay thế các biện pháp khác như giới hạn capability, seccomp, read-only root filesystem, network policy và resource limits.
+Non-root execution does not replace other controls such as capability restrictions, seccomp, read-only root filesystems, network policies, and resource limits.
 
-## 3. Chuẩn bị môi trường và cấu trúc project
+## 3. Preparing the Environment and Project Structure
 
-Bài lab giả định có Docker Engine hoặc Docker Desktop, Docker CLI, Maven image có JDK và quyền build/run image. Các lệnh được viết theo cú pháp Docker CLI; nếu dùng PowerShell, có thể chạy từng lệnh riêng hoặc dùng cú pháp xuống dòng phù hợp với shell.
+This lab assumes Docker Engine or Docker Desktop, Docker CLI, a Maven image with JDK, and permissions to build and run images. Commands are written using Docker CLI syntax; if using PowerShell, run each command individually or use line-continuation syntax appropriate for your shell.
 
-Tạo một thư mục mới, ví dụ:
+Create a new directory, for example:
 
 ~~~text
 java-nonroot-lab/
@@ -89,9 +89,9 @@ java-nonroot-lab/
                     └── Application.java
 ~~~
 
-Project mẫu dùng Java 21 và Maven. Ứng dụng mở cổng 8080, trả nội dung đơn giản để kiểm tra container đang chạy. Nếu người học đã có ứng dụng Java, có thể giữ source và build configuration hiện tại, chỉ cần bảo đảm artifact được tạo đúng đường dẫn mà Dockerfile copy.
+The sample project uses Java 21 and Maven. The application opens port 8080 and returns a simple response to verify the container is running. If learners already have a Java application, they can keep their existing source and build configuration, as long as the artifact is generated at the exact path the Dockerfile copies.
 
-### 3.1. Kiểm tra Docker daemon
+### 3.1. Checking the Docker Daemon
 
 ~~~bash
 docker version
@@ -99,21 +99,21 @@ docker info --format '{{.OSType}}/{{.Architecture}}'
 docker context show
 ~~~
 
-Xác nhận Docker CLI kết nối đúng daemon. Trên Docker Desktop, Linux container thường chạy trong Linux VM; image và container được quản lý bởi daemon tương ứng với context hiện tại.
+Confirm the Docker CLI is connected to the right daemon. On Docker Desktop, Linux containers usually run inside a Linux VM; images and containers are managed by the daemon corresponding to the current context.
 
-### 3.2. Kiểm tra Java/Maven của project (tùy chọn)
+### 3.2. Checking Project Java/Maven (Optional)
 
-Nếu có Maven cài trên máy phát triển:
+If Maven is installed on the development machine:
 
 ~~~bash
 mvn -version
 ~~~
 
-Lệnh này chỉ giúp hiểu toolchain local. Bài lab vẫn build trong Docker build stage, nên máy phát triển không bắt buộc phải cài JDK/Maven nếu Docker daemon có thể pull các build image cần thiết.
+This command only helps inspect the local toolchain. The lab still builds inside the Docker build stage, so the development machine does not need JDK/Maven installed if the Docker daemon can pull the required build images.
 
-## 4. Tạo ứng dụng Java mẫu
+## 4. Creating the Sample Java Application
 
-Tạo file src/main/java/com/example/Application.java:
+Create `src/main/java/com/example/Application.java`:
 
 ~~~java
 package com.example;
@@ -163,13 +163,13 @@ public final class Application {
 }
 ~~~
 
-Ứng dụng dùng ServerSocket của Java để lắng nghe HTTP đơn giản trên 0.0.0.0:8080. Bind vào 0.0.0.0 cho phép kết nối tới cổng container thông qua port mapping. Nếu bind vào 127.0.0.1, ứng dụng chỉ lắng nghe loopback bên trong network namespace của container và kết nối từ host thường không tới được.
+The application uses Java's `ServerSocket` to listen for simple HTTP requests on `0.0.0.0:8080`. Binding to `0.0.0.0` allows connections to reach the container port via port mapping. If bound to `127.0.0.1`, the application listens only on the loopback interface inside the container's network namespace, and connections from the host will typically fail to reach it.
 
-Ứng dụng này chỉ phục vụ mục đích lab, xử lý tuần tự và không phải HTTP server production. Với ứng dụng thật, dùng framework/server phù hợp và cấu hình graceful shutdown, timeout, concurrency và observability.
+This application is solely for lab purposes; it handles requests sequentially and is not a production HTTP server. For real applications, use an appropriate framework/server and configure graceful shutdown, timeouts, concurrency, and observability.
 
-## 5. Tạo Maven pom.xml
+## 5. Creating Maven `pom.xml`
 
-Tạo file pom.xml ở thư mục gốc:
+Create `pom.xml` in the root directory:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -214,20 +214,20 @@ Tạo file pom.xml ở thư mục gốc:
 </project>
 ~~~
 
-Các điểm quan trọng:
+Key points:
 
-- maven.compiler.release chọn Java API/language level 21.
-- finalName đặt tên artifact thành app.jar.
-- maven-jar-plugin ghi Main-Class vào manifest để có thể chạy bằng java -jar.
-- target/app.jar là đường dẫn mà Dockerfile sẽ copy sang runtime stage.
+- `maven.compiler.release` selects Java API/language level 21.
+- `finalName` names the artifact `app.jar`.
+- `maven-jar-plugin` writes `Main-Class` to the manifest so it can run with `java -jar`.
+- `target/app.jar` is the path the Dockerfile will copy into the runtime stage.
 
-Nếu dùng Spring Boot, cấu hình spring-boot-maven-plugin và dependency tương ứng để tạo executable JAR. Khi đó cần xác nhận packaging/repackage goal đã tạo đúng file target/app.jar. Không giả định mọi JAR do Maven tạo đều có Main-Class hoặc có thể chạy bằng java -jar.
+If using Spring Boot, configure `spring-boot-maven-plugin` and the corresponding dependencies to build an executable JAR. Verify that the `package`/`repackage` goal produces `target/app.jar` at the expected path. Do not assume every JAR built by Maven includes a `Main-Class` or can run via `java -jar`.
 
-Với project multi-module, cần copy parent POM và POM của các module cần thiết trước bước resolve dependency. Dockerfile mẫu ở bài này dành cho project Maven đơn module.
+For multi-module projects, copy the parent POM and necessary module POMs before the dependency resolution step. The sample Dockerfile in this lab is intended for a single-module Maven project.
 
-## 6. Tạo .dockerignore
+## 6. Creating `.dockerignore`
 
-Tạo .dockerignore:
+Create `.dockerignore`:
 
 ~~~text
 .git
@@ -242,46 +242,46 @@ build/
 docker-inventory/
 ~~~
 
-.dockerignore loại các file không cần thiết khỏi build context. Điều này giúp:
+`.dockerignore` excludes unnecessary files from the build context. This helps:
 
-- Giảm dữ liệu gửi tới Docker daemon/builder.
-- Tránh copy artifact cũ từ máy phát triển.
-- Giảm khả năng cache bị vô hiệu hóa bởi file không liên quan.
-- Hạn chế đưa file môi trường hoặc log nhạy cảm vào build context.
+- Reduce data sent to the Docker daemon/builder.
+- Avoid copying stale artifacts from the development machine.
+- Reduce cache invalidation caused by unrelated files.
+- Prevent sensitive environment files or logs from entering the build context.
 
-Nếu project cần một file cấu hình mẫu để build/test, chỉ loại các file secret thực tế, không loại nhầm tài nguyên cần thiết. Không dùng Dockerfile COPY để đưa secret vào image. Với build cần credential tải dependency riêng tư, dùng BuildKit secret mount và không lưu credential trong ARG, ENV hoặc layer.
+If the project requires a sample config file for build/test, exclude only actual secret files and do not accidentally exclude needed resources. Never use Dockerfile `COPY` to bake secrets into an image. For builds requiring credentials to fetch private dependencies, use BuildKit secret mounts and do not store credentials in `ARG`, `ENV`, or layers.
 
-## 7. Viết Dockerfile multi-stage
+## 7. Writing the Multi-Stage Dockerfile
 
-Tạo Dockerfile ở thư mục gốc:
+Create `Dockerfile` in the root directory:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
 
-# Stage 1: build artifact bằng Maven và JDK
+# Stage 1: build artifact with Maven and JDK
 FROM maven:3.9-eclipse-temurin-21 AS build
 
 WORKDIR /workspace
 
-# Copy pom trước để tận dụng cache dependency
+# Copy pom first to leverage dependency caching
 COPY pom.xml ./
 
 RUN --mount=type=cache,target=/root/.m2 \
     mvn -B dependency:go-offline
 
-# Copy source sau khi dependency metadata đã ổn định
+# Copy source after dependency metadata is stable
 COPY src ./src
 
-# Compile, test và package
+# Compile, test, and package
 RUN --mount=type=cache,target=/root/.m2 \
     mvn -B clean verify
 
-# Stage 2: runtime chỉ cần JRE
+# Stage 2: runtime needs only JRE
 FROM eclipse-temurin:21-jre AS runtime
 
 WORKDIR /app
 
-# Tạo group/user có UID/GID cố định và chuẩn bị thư mục ghi
+# Create group/user with fixed UID/GID and prepare writable directories
 RUN groupadd --gid 10001 app \
     && useradd --uid 10001 --gid 10001 \
        --no-create-home \
@@ -291,14 +291,14 @@ RUN groupadd --gid 10001 app \
     && mkdir -p /app /tmp/app \
     && chown 10001:10001 /app /tmp/app
 
-# Chỉ copy artifact cần chạy từ build stage
+# Copy only the runnable artifact from the build stage
 COPY --from=build --chown=10001:10001 \
     /workspace/target/app.jar /app/app.jar
 
 ENV PORT=8080
 ENV JAVA_TOOL_OPTIONS="-Djava.io.tmpdir=/tmp/app"
 
-# Từ đây tiến trình mặc định chạy với UID/GID không phải root
+# From here on, the default process runs with a non-root UID/GID
 USER 10001:10001
 
 EXPOSE 8080
@@ -306,33 +306,33 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-### 7.1. Phân tích build stage
+### 7.1. Analyzing the Build Stage
 
-FROM maven:3.9-eclipse-temurin-21 AS build dùng image có Maven và JDK 21. Alias build giúp stage sau tham chiếu artifact qua COPY --from=build.
+`FROM maven:3.9-eclipse-temurin-21 AS build` uses an image containing Maven and JDK 21. The `build` alias lets subsequent stages reference artifacts via `COPY --from=build`.
 
-Copy POM riêng trước source giúp layer resolve dependency được tái sử dụng khi chỉ thay đổi mã nguồn:
+Copying the POM separately before source files allows the dependency-resolution layer to be reused when only source code changes:
 
 ~~~dockerfile
 COPY pom.xml ./
 RUN --mount=type=cache,target=/root/.m2 mvn -B dependency:go-offline
 ~~~
 
-Cache mount /root/.m2 giữ Maven repository trong BuildKit cache; nó không được copy vào runtime image.
+The `/root/.m2` cache mount keeps the Maven repository in BuildKit's cache; it is not copied into the runtime image.
 
-Sau đó source được copy và build:
+Then source code is copied and built:
 
 ~~~dockerfile
 COPY src ./src
 RUN --mount=type=cache,target=/root/.m2 mvn -B clean verify
 ~~~
 
-verify chạy các phase trước đó trong Maven lifecycle, bao gồm test nếu project có test được cấu hình. Nếu test thất bại, build stage dừng và Docker không tạo image cuối thành công.
+`verify` runs the preceding phases in the Maven lifecycle, including tests if configured. If tests fail, the build stage stops and Docker will not produce the final image.
 
-### 7.2. Phân tích runtime stage
+### 7.2. Analyzing the Runtime Stage
 
-FROM eclipse-temurin:21-jre AS runtime dùng JRE thay vì JDK/Maven. Ứng dụng Java cần JVM để chạy nhưng không cần compiler trong môi trường production thông thường.
+`FROM eclipse-temurin:21-jre AS runtime` uses a JRE instead of the JDK/Maven. Java applications need a JVM to run, but do not need a compiler in typical production environments.
 
-Tạo group và user với ID cố định:
+Creating a group and user with fixed IDs:
 
 ~~~dockerfile
 RUN groupadd --gid 10001 app \
@@ -343,138 +343,138 @@ RUN groupadd --gid 10001 app \
        app
 ~~~
 
-Numeric UID/GID giúp quyền file dễ dự đoán hơn khi làm việc với volume hoặc hệ thống orchestration. Tên user là app; tiến trình được chạy bằng UID/GID 10001.
+Numeric UID/GID values make file permissions more predictable when working with volumes or orchestration systems. The user name is `app`; processes run under UID/GID 10001.
 
-Chuẩn bị thư mục và ownership:
+Preparing directories and ownership:
 
 ~~~dockerfile
 mkdir -p /app /tmp/app \
 && chown 10001:10001 /app /tmp/app
 ~~~
 
-Thư mục /app cần quyền đọc JAR; /tmp/app là nơi JVM có thể ghi file tạm theo cấu hình.
+`/app` needs read access to the JAR; `/tmp/app` is where the JVM can write temporary files as configured.
 
-Chỉ copy JAR đã đóng gói từ build stage:
+Copying only the packaged JAR from the build stage:
 
 ~~~dockerfile
 COPY --from=build --chown=10001:10001 \
     /workspace/target/app.jar /app/app.jar
 ~~~
 
-Tùy chọn --chown đặt owner của file thành UID/GID runtime. Không copy Maven, JDK, source hoặc toàn bộ workspace.
+The `--chown` flag sets file ownership to the runtime UID/GID. Do not copy Maven, the JDK, source code, or the entire workspace.
 
-Chỉ thị USER áp dụng cho user mặc định khi container chạy. Vì ENTRYPOINT nằm sau USER, Java process mặc định chạy với UID/GID 10001.
+The `USER` instruction sets the default user when the container runs. Because `ENTRYPOINT` appears after `USER`, the Java process defaults to running under UID/GID 10001.
 
-### 7.3. Vì sao dùng exec form cho ENTRYPOINT?
+### 7.3. Why Use Exec Form for `ENTRYPOINT`?
 
 ~~~dockerfile
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Exec form khởi chạy Java trực tiếp thay vì thêm shell làm lớp trung gian. Điều này giúp Java trở thành tiến trình chính của container và nhận signal từ runtime trực tiếp hơn. Khi nhận SIGTERM, ứng dụng cần xử lý shutdown đúng cách; Docker sẽ gửi SIGKILL sau thời gian grace period nếu tiến trình không dừng.
+Exec form launches Java directly rather than wrapping it in an intermediate shell. This makes Java the container's main process so it receives signals directly from the runtime. Upon receiving `SIGTERM`, the application should handle shutdown properly; Docker will send `SIGKILL` after the grace period if the process does not stop.
 
-Nếu cần wrapper script, script nên kết thúc bằng exec java ... để thay thế shell bằng ứng dụng.
+If a wrapper script is needed, it should end with `exec java ...` to replace the shell with the application.
 
-### 7.4. Vai trò của EXPOSE
+### 7.4. Role of `EXPOSE`
 
-EXPOSE 8080 là metadata mô tả cổng ứng dụng dự kiến lắng nghe. Nó không tự publish cổng ra host. Khi chạy cần port mapping như -p 8080:8080, hoặc cấu hình network/orchestrator tương ứng.
+`EXPOSE 8080` is metadata describing the port the application expects to listen on. It does not publish the port to the host. When running, you need a port mapping such as `-p 8080:8080`, or equivalent network/orchestrator configuration.
 
-## 8. Hiểu UID/GID và quyền filesystem
+## 8. Understanding UID/GID and Filesystem Permissions
 
-Linux kernel kiểm tra quyền truy cập dựa trên UID, GID, supplementary groups, mode bits, ACL, mount option và các policy bảo mật khác. Tên user chỉ là nhãn trong user/group database; kernel chủ yếu dùng numeric ID.
+The Linux kernel checks access permissions based on UID, GID, supplementary groups, mode bits, ACLs, mount options, and other security policies. Usernames are merely labels in the user/group database; the kernel primarily operates on numeric IDs.
 
-### 8.1. UID/GID cố định
+### 8.1. Fixed UID/GID
 
-Trong bài lab:
+In this lab:
 
 ~~~text
 app user:  UID 10001
 app group: GID 10001
 ~~~
 
-Cần tránh chọn UID/GID đã được dùng bởi user khác trong image hoặc hệ thống mount có quy ước riêng. Với nền tảng có user namespace remapping, UID bên trong container có thể được ánh xạ sang UID khác trên host.
+Avoid picking a UID/GID already used by another user in the image or conflicting with mount conventions. On platforms with user namespace remapping, UIDs inside the container may map to different UIDs on the host.
 
-### 8.2. USER phải được đặt sau các thao tác cần quyền root
+### 8.2. `USER` Must Come After Operations Requiring Root
 
-Các thao tác như cài package, tạo user/group, đổi owner thường cần quyền root trong build. Dockerfile thực hiện các thao tác này trước USER.
+Operations such as installing packages, creating users/groups, and changing ownership typically require root privileges during the build. The Dockerfile performs these steps before `USER`.
 
-Sau USER, lệnh RUN tiếp theo cũng chạy bằng user đã chọn trừ khi chỉ định USER khác. Vì vậy, sắp xếp chỉ thị hợp lý để không phải quay lại root không cần thiết.
+After `USER`, subsequent `RUN` instructions also execute as the selected user unless another `USER` is specified. Order instructions logically so you do not have to switch back to root unnecessarily.
 
-### 8.3. Chỉ cấp quyền ghi ở nơi cần thiết
+### 8.3. Grant Write Permissions Only Where Needed
 
-Ứng dụng mẫu chỉ cần:
+The sample application only needs to:
 
-- Đọc /app/app.jar.
-- Ghi vào /tmp/app nếu JVM cần temporary file.
-- Ghi vào volume cụ thể nếu nghiệp vụ có lưu dữ liệu.
+- Read `/app/app.jar`.
+- Write to `/tmp/app` if the JVM requires temporary files.
+- Write to a specific volume if business logic persists data.
 
-Không cần cấp quyền ghi toàn bộ /app, /etc hoặc root filesystem. Nếu ứng dụng cần ghi upload/data, tạo thư mục riêng, mount volume vào đúng path và đặt UID/GID/permission phù hợp.
+There is no need to grant write access across `/app`, `/etc`, or the entire root filesystem. If the application needs to write uploads or data, create a dedicated directory, mount a volume at the exact path, and set appropriate UID/GID and permissions.
 
-### 8.4. COPY --chown và chown trong RUN
+### 8.4. `COPY --chown` vs. `chown` in `RUN`
 
-Có thể thay đổi owner lúc copy:
+You can set ownership during copy:
 
 ~~~dockerfile
 COPY --from=build --chown=10001:10001 /workspace/target/app.jar /app/app.jar
 ~~~
 
-Cách này tránh thêm một layer chỉ để chown file sau khi copy. Nếu dùng COPY mặc định, file thường thuộc root; user 10001 vẫn có thể đọc nếu mode cho phép, nhưng cần kiểm tra quyền thực tế.
+This avoids adding an extra layer solely to `chown` the file after copying. With a default `COPY`, files are typically owned by root; user 10001 may still be able to read them if mode bits allow, but verify actual permissions.
 
-Với thư mục đã tồn tại, có thể dùng chown trong RUN. Tránh chmod -R 777; nó cấp quyền quá rộng và che khuất thiết kế ownership.
+For existing directories, `chown` can be run inside `RUN`. Avoid `chmod -R 777`; it grants overly broad permissions and masks ownership design issues.
 
-## 9. Build image
+## 9. Building the Image
 
-Từ thư mục chứa Dockerfile, chạy:
+From the directory containing `Dockerfile`, run:
 
 ~~~bash
 docker build --progress=plain -t java-nonroot:1.0 .
 ~~~
 
---progress=plain hiển thị log build rõ hơn để quan sát dependency resolution, compile, test và package.
+`--progress=plain` displays clearer build logs to observe dependency resolution, compilation, testing, and packaging.
 
-BuildKit được dùng cho cú pháp cache mount trong Dockerfile. Docker hiện đại thường bật BuildKit mặc định; nếu môi trường không hỗ trợ syntax hoặc cache mount, kiểm tra Docker Engine/Buildx và cấu hình builder.
+BuildKit is used for the cache mount syntax in the Dockerfile. Modern Docker generally enables BuildKit by default; if the environment does not support the syntax or cache mounts, check Docker Engine/Buildx and the builder configuration.
 
-### 9.1. Quan sát các stage
+### 9.1. Observing the Stages
 
-Trong output, tìm:
+In the output, look for:
 
-- Stage build dùng Maven/JDK.
-- Bước dependency:go-offline.
-- Bước copy source.
-- Bước mvn clean verify.
-- Stage runtime dùng JRE.
-- Bước tạo user/group.
-- Bước copy JAR từ stage build.
+- The `build` stage using Maven/JDK.
+- The `dependency:go-offline` step.
+- The source copy step.
+- The `mvn clean verify` step.
+- The `runtime` stage using JRE.
+- The user/group creation step.
+- The step copying the JAR from the `build` stage.
 
-Nếu build thất bại ở dependency:go-offline, kiểm tra POM, network, registry/mirror Maven và quyền truy cập dependency. Nếu thất bại ở verify, đọc test/compiler output trước khi sửa Dockerfile.
+If the build fails at `dependency:go-offline`, check `pom.xml`, network connectivity, the Maven registry/mirror, and dependency access permissions. If it fails at `verify`, inspect test/compiler output before editing the Dockerfile.
 
-### 9.2. Kiểm tra image vừa tạo
+### 9.2. Inspecting the Newly Built Image
 
 ~~~bash
 docker image ls java-nonroot
 docker image inspect java-nonroot:1.0
 ~~~
 
-Xem user và command:
+Inspect user and command settings:
 
 ~~~bash
 docker image inspect --format 'User={{.Config.User}} Entrypoint={{json .Config.Entrypoint}} Cmd={{json .Config.Cmd}}' java-nonroot:1.0
 ~~~
 
-Kết quả User=10001:10001 xác nhận image khai báo user runtime không phải root. Đây là cấu hình image; vẫn nên xác minh process khi container thực sự chạy và kiểm tra xem lệnh runtime có override user hay không.
+Output showing `User=10001:10001` confirms the image declares a non-root runtime user. This is image metadata; you should still verify the running process when the container actually starts and check whether runtime commands override the user.
 
-### 9.3. So sánh build stage và runtime image
+### 9.3. Comparing the Build Stage and Runtime Image
 
 ~~~bash
 docker image ls
 docker history java-nonroot:1.0
 ~~~
 
-Không nên chỉ dựa vào một con số size để kết luận multi-stage đã tối ưu. Hãy kiểm tra layer/history và xác nhận runtime image không chứa Maven, compiler, source hay build cache.
+Do not rely on a single size number alone to conclude multi-stage is optimal. Inspect layers/history and verify the runtime image does not contain Maven, the compiler, source code, or build caches.
 
-## 10. Chạy container bằng user không root
+## 10. Running the Container as a Non-Root User
 
-Chạy container:
+Run the container:
 
 ~~~bash
 docker run -d \
@@ -485,31 +485,31 @@ docker run -d \
   java-nonroot:1.0
 ~~~
 
-Các tham số:
+Parameters:
 
-- -d: chạy container ở chế độ nền.
-- --name: đặt tên dễ nhận diện.
-- -p 8080:8080: ánh xạ cổng host 8080 tới cổng container 8080.
-- --memory=512m: đặt memory limit cho bài lab.
-- --cpus=1: giới hạn CPU tương đương một core theo cơ chế Docker.
-- Image reference: image vừa build.
+- `-d`: runs the container in the background.
+- `--name`: assigns an easily recognizable name.
+- `-p 8080:8080`: maps host port 8080 to container port 8080.
+- `--memory=512m`: sets a memory limit for the lab.
+- `--cpus=1`: limits CPU equivalent to one core via Docker's mechanism.
+- Image reference: the newly built image.
 
-Giới hạn tài nguyên chỉ là giá trị thực hành; workload thật cần sizing dựa trên đo đạc và yêu cầu dịch vụ. Nếu host đã dùng cổng 8080, chọn cổng host khác, ví dụ -p 18080:8080.
+Resource limits here are practice values; real workloads require sizing based on measurement and service requirements. If port 8080 is already used on the host, pick another host port, such as `-p 18080:8080`.
 
-### 10.1. Kiểm tra trạng thái và log
+### 10.1. Checking Status and Logs
 
 ~~~bash
 docker ps --filter name=java-nonroot
 docker logs --tail 100 java-nonroot
 ~~~
 
-Log dự kiến có thông điệp:
+Expected log message:
 
 ~~~text
 Listening on 0.0.0.0:8080
 ~~~
 
-Nếu container chuyển sang Exited, xem:
+If the container enters `Exited`, check:
 
 ~~~bash
 docker ps -a --filter name=java-nonroot
@@ -517,39 +517,39 @@ docker inspect --format 'Status={{.State.Status}} Exit={{.State.ExitCode}} Error
 docker logs java-nonroot
 ~~~
 
-Không kết luận lỗi do non-root chỉ từ việc container thoát. Kiểm tra command, JAR path, port, exception và permission trong log.
+Do not immediately blame non-root execution just because the container exited. Check the command, JAR path, port, exceptions, and permissions in the logs.
 
-### 10.2. Gửi HTTP request
+### 10.2. Sending an HTTP Request
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~bash
 curl -i http://localhost:8080/
 ~~~
 
-Trên Windows PowerShell có thể gọi curl.exe:
+On Windows PowerShell, call `curl.exe`:
 
 ~~~powershell
 curl.exe -i http://localhost:8080/
 ~~~
 
-Kết quả mong đợi là HTTP 200 và body OK. Nếu request thất bại, kiểm tra container có Running không, log có thông báo bind port không, port mapping có đúng không và host port có bị chiếm không.
+Expected result is HTTP 200 and body `OK`. If the request fails, verify the container is `Running`, logs confirm port binding, port mapping is accurate, and the host port is not occupied.
 
-### 10.3. Kiểm tra process user
+### 10.3. Checking the Process User
 
-Xem user được cấu hình:
+Check configured user:
 
 ~~~bash
 docker inspect --format 'ConfiguredUser={{.Config.User}}' java-nonroot
 ~~~
 
-Xem process:
+Check running process:
 
 ~~~bash
 docker top java-nonroot
 ~~~
 
-Tùy hệ điều hành và runtime, cột USER trong docker top có thể hiển thị tên hoặc numeric ID. Có thể kiểm tra bên trong container nếu image có lệnh id:
+Depending on the OS and runtime, the `USER` column in `docker top` may show a name or numeric ID. You can check inside the container if the image includes the `id` command:
 
 ~~~bash
 docker exec java-nonroot id
@@ -557,32 +557,32 @@ docker exec java-nonroot id -u
 docker exec java-nonroot id -g
 ~~~
 
-Kết quả mong đợi là UID 10001 và GID 10001. Nếu image tối giản không có id, dùng metadata và process listing từ host thay vì thêm công cụ debug vào runtime image.
+Expected output is UID `10001` and GID `10001`. If a minimal image lacks `id`, use metadata and host process listings instead of adding debugging tools to the runtime image.
 
-### 10.4. Kiểm tra quyền ghi
+### 10.4. Checking Write Permissions
 
-Thử ghi vào thư mục ứng dụng:
+Try writing to the application directory:
 
 ~~~bash
 docker exec java-nonroot touch /app/should-not-write
 ~~~
 
-Lệnh này được kỳ vọng thất bại do /app không được cấp quyền ghi cho user sau khi artifact đã được copy. Đây là kiểm tra quyền, không phải lỗi của image.
+This command is expected to fail because `/app` is not writable by the user after the artifact is copied. This is a permission check, not an image bug.
 
-Thử ghi vào thư mục tạm:
+Try writing to the temporary directory:
 
 ~~~bash
 docker exec java-nonroot touch /tmp/app/write-test
 docker exec java-nonroot rm /tmp/app/write-test
 ~~~
 
-Lệnh ghi tạm được kỳ vọng thành công vì thư mục đã được tạo và ownership chuyển cho UID/GID 10001.
+Writing to the temp directory is expected to succeed because the directory was created and ownership was assigned to UID/GID 10001.
 
-Nếu image không có touch hoặc rm, có thể dùng một công cụ Java nhỏ hoặc kiểm tra bằng ứng dụng; không cần cài package vào runtime chỉ để thực hiện một phép thử.
+If the image lacks `touch` or `rm`, use a small Java utility or test through the application; do not install packages into the runtime just to run one check.
 
-## 11. Chạy với read-only root filesystem
+## 11. Running with a Read-Only Root Filesystem
 
-Sau khi container chạy đúng bằng non-root, có thể tăng cường bằng cách khóa root filesystem ở chế độ chỉ đọc và chỉ cấp một vùng ghi tạm.
+After confirming the container runs properly as non-root, you can harden it further by locking the root filesystem as read-only and providing only a temporary writable area.
 
 ~~~bash
 docker run -d \
@@ -598,20 +598,20 @@ docker run -d \
   java-nonroot:1.0
 ~~~
 
-Giải thích:
+Explanation:
 
-- --read-only: root filesystem của container chỉ đọc.
-- --tmpfs: tạo vùng filesystem tạm trong memory cho /tmp/app.
-- uid=10001,gid=10001: gán ownership cho user runtime.
-- noexec,nosuid: hạn chế thực thi file và setuid trong tmpfs.
-- --cap-drop=ALL: bỏ Linux capabilities mặc định được cấp thêm cho container.
-- no-new-privileges:true: ngăn tiến trình có được quyền cao hơn thông qua cơ chế như setuid.
-- --pids-limit: giới hạn số process/task.
-- --memory và --cpus: giới hạn tài nguyên cho lab.
+- `--read-only`: mounts the container's root filesystem as read-only.
+- `--tmpfs`: creates an in-memory temporary filesystem for `/tmp/app`.
+- `uid=10001,gid=10001`: sets ownership to the runtime user.
+- `noexec,nosuid`: restricts binary execution and setuid inside `tmpfs`.
+- `--cap-drop=ALL`: drops default Linux capabilities added to the container.
+- `no-new-privileges:true`: prevents processes from gaining higher privileges via mechanisms like setuid.
+- `--pids-limit`: limits the number of processes/tasks.
+- `--memory` and `--cpus`: resource limits for the lab.
 
-Ứng dụng mẫu chỉ cần đọc JAR và mở socket ở cổng cao hơn 1024, nên không cần Linux capability đặc biệt. JVM dùng /tmp/app theo JAVA_TOOL_OPTIONS. Với ứng dụng thực tế, kiểm tra tất cả đường dẫn ghi, thư mục log, cache, file upload, PID và socket trước khi bật read-only.
+The sample application only needs to read the JAR and open a socket on a port above 1024, so it needs no special Linux capabilities. The JVM uses `/tmp/app` per `JAVA_TOOL_OPTIONS`. For real applications, audit all write paths, log directories, caches, upload directories, PID files, and sockets before enabling read-only mode.
 
-### 11.1. Kiểm tra container read-only
+### 11.1. Verifying the Read-Only Container
 
 ~~~bash
 docker ps --filter name=java-nonroot-ro
@@ -620,31 +620,31 @@ curl.exe -i http://localhost:18080/
 docker inspect --format 'User={{.Config.User}} Readonly={{.HostConfig.ReadonlyRootfs}}' java-nonroot-ro
 ~~~
 
-Nếu container thoát, xem log để xác định ứng dụng có cố ghi vào đường dẫn không được mount hay không. Không bỏ --read-only ngay lập tức mà chưa xác định đường dẫn cần ghi.
+If the container exits, check logs to determine whether the application tried writing to an unmounted path. Do not immediately remove `--read-only` without identifying which path needed writes.
 
-### 11.2. Khi nào cần volume thay cho tmpfs?
+### 11.2. When Do You Need a Volume Instead of `tmpfs`?
 
-tmpfs phù hợp dữ liệu tạm thời không cần tồn tại sau khi container dừng. Dữ liệu nghiệp vụ cần tồn tại qua recreate phải dùng volume hoặc external storage phù hợp.
+`tmpfs` is suitable for temporary data that does not need to survive after the container stops. Business data that must persist across recreates must use a volume or appropriate external storage.
 
-Ví dụ nếu ứng dụng ghi file upload vào /var/lib/app/uploads, tạo thư mục và cấp ownership cho UID 10001 trong image, sau đó mount volume đúng đường dẫn. Không dùng tmpfs cho dữ liệu cần lưu bền vững.
+For example, if the application writes uploads to `/var/lib/app/uploads`, create the directory and assign ownership to UID 10001 in the image, then mount a volume at that exact path. Do not use `tmpfs` for data requiring persistence.
 
-## 12. Dockerfile cho ứng dụng Java hiện có
+## 12. Adapting the Dockerfile for Existing Java Applications
 
-Project thực tế có thể khác project mẫu. Trước khi áp dụng, xác định:
+Real projects may differ from the sample project. Before applying this pattern, identify:
 
-- Build tool: Maven hay Gradle.
+- Build tool: Maven or Gradle.
 - Java release/bytecode version.
-- Đường dẫn và tên artifact.
-- Executable JAR hay thin JAR cần dependency ngoài.
-- Runtime JRE/JDK cần thiết.
-- Native library hoặc JNI dependency.
-- User hiện tại và thư mục cần ghi.
-- Port và health endpoint.
-- Config/secret được cung cấp khi chạy.
+- Artifact path and name.
+- Executable JAR or thin JAR needing external dependencies.
+- Required JRE/JDK runtime.
+- Native libraries or JNI dependencies.
+- Existing user and directories requiring write access.
+- Ports and health endpoints.
+- Runtime configuration and secrets.
 
-### 12.1. Maven project tạo Spring Boot executable JAR
+### 12.1. Maven Project Producing a Spring Boot Executable JAR
 
-Nếu project dùng Spring Boot Maven Plugin, build stage vẫn có thể dùng Maven/JDK. Cần bảo đảm plugin tạo executable JAR và finalName khớp đường dẫn copy.
+If the project uses the Spring Boot Maven Plugin, the build stage can still use Maven/JDK. Ensure the plugin produces an executable JAR and `finalName` matches the copy path.
 
 ~~~xml
 <build>
@@ -658,31 +658,31 @@ Nếu project dùng Spring Boot Maven Plugin, build stage vẫn có thể dùng 
 </build>
 ~~~
 
-Đoạn trên giả định phiên bản plugin được quản lý bởi Spring Boot parent hoặc dependency management. Nếu không, khai báo phiên bản plugin theo BOM/parent của project.
+The snippet above assumes the plugin version is managed by the Spring Boot parent or dependency management. Otherwise, declare the plugin version according to your project's BOM/parent.
 
-Sau build, xác minh:
+After building, verify:
 
 ~~~bash
 ls -l target/
 jar tf target/app.jar
 ~~~
 
-Trên Windows có thể dùng Get-ChildItem target để xem artifact. Kiểm tra JAR chứa launcher/dependency theo packaging mode đã chọn.
+On Windows you can use `Get-ChildItem target` to inspect artifacts. Confirm the JAR includes the launcher/dependencies according to your chosen packaging mode.
 
-### 12.2. Nếu artifact không phải target/app.jar
+### 12.2. When the Artifact Is Not `target/app.jar`
 
-Không đổi Dockerfile bằng wildcard mơ hồ nếu thư mục target có nhiều JAR. Xác định chính xác file output và copy rõ ràng:
+Do not change the Dockerfile to use an ambiguous wildcard if `target` contains multiple JARs. Identify the exact output file and copy it explicitly:
 
 ~~~dockerfile
 COPY --from=build --chown=10001:10001 \
     /workspace/target/catalog-service-2.4.0.jar /app/app.jar
 ~~~
 
-Một tên cố định thông qua finalName thường giúp Dockerfile dễ bảo trì hơn.
+A fixed name configured via `finalName` usually makes the Dockerfile easier to maintain.
 
-### 12.3. Project Gradle
+### 12.3. Gradle Projects
 
-Với Gradle, build stage có thể dùng image JDK và chạy Gradle Wrapper:
+With Gradle, the build stage can use a JDK image and run the Gradle Wrapper:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jdk AS build
@@ -694,7 +694,7 @@ COPY src ./src
 RUN ./gradlew --no-daemon clean test bootJar
 ~~~
 
-Runtime stage vẫn dùng JRE và user non-root:
+The runtime stage still uses a JRE and a non-root user:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre AS runtime
@@ -711,41 +711,41 @@ USER 10001:10001
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Điều chỉnh tên file JAR theo task Gradle thực tế. Với multi-module Gradle, cần copy wrapper, settings, build scripts và module source phù hợp để dependency resolution hoạt động.
+Adjust the JAR filename to match the actual Gradle task. For multi-module Gradle builds, copy the wrapper, settings, build scripts, and relevant module sources so dependency resolution succeeds.
 
-## 13. Tối ưu cache và kích thước image
+## 13. Optimizing Cache and Image Size
 
-### 13.1. Sắp xếp COPY theo mức độ thay đổi
+### 13.1. Ordering `COPY` by Frequency of Change
 
-Copy POM trước source giúp cache dependency layer được giữ khi chỉ thay Java code. Nếu copy toàn bộ source trước rồi mới resolve dependency, mỗi thay đổi source có thể làm bước dependency chạy lại.
+Copying the POM before source files keeps the dependency layer cached when only Java code changes. If all source files are copied before resolving dependencies, every source edit can trigger dependency resolution again.
 
-### 13.2. Dùng BuildKit cache mount
+### 13.2. Using BuildKit Cache Mounts
 
-RUN --mount=type=cache,target=/root/.m2 giữ Maven repository giữa các lần build theo builder/cache policy. Cache mount không được đưa vào runtime image.
+`RUN --mount=type=cache,target=/root/.m2` preserves the Maven repository across builds according to the builder/cache policy. Cache mounts are not included in the runtime image.
 
-Cache có thể không được chia sẻ giữa các builder hoặc pipeline nếu cấu hình khác nhau. Cache chỉ là tối ưu hiệu năng; build phải vẫn có thể hoàn tất khi cache trống.
+Caches might not be shared across different builders or pipelines depending on configuration. Caching is purely a performance optimization; the build must still succeed with an empty cache.
 
-### 13.3. Không copy build tool vào runtime
+### 13.3. Do Not Copy Build Tools into Runtime
 
-Dùng COPY --from=build cho artifact cần thiết. Tránh COPY --from=build /workspace /workspace vì cách đó có thể mang theo source, target trung gian và file không cần thiết.
+Use `COPY --from=build` only for necessary artifacts. Avoid `COPY --from=build /workspace /workspace`, which can bring source code, intermediate `target` files, and unnecessary files into the final image.
 
-### 13.4. Chọn JRE phù hợp
+### 13.4. Choosing an Appropriate JRE
 
-JRE thường đủ cho ứng dụng chạy Java. Nếu ứng dụng cần công cụ hoặc module đặc biệt, xác định dependency cụ thể trước khi chọn JDK runtime.
+A JRE is usually sufficient for running Java applications. If an application requires specific tools or modules, identify exact dependencies before opting for a JDK runtime.
 
-Có thể dùng base image nhỏ hơn, nhưng phải kiểm tra CA certificates, timezone, locale, libc và native dependency. Image nhỏ nhưng thiếu runtime file sẽ làm container lỗi khi chạy.
+Smaller base images can be used, but you must verify CA certificates, timezone data, locale, libc, and native dependencies. A small image missing runtime files will cause the container to fail at runtime.
 
-### 13.5. Ghim base image có kiểm soát
+### 13.5. Pinning Base Images with Control
 
-Tag như eclipse-temurin:21-jre dễ đọc nhưng có thể được cập nhật. Với quy trình production, cân nhắc pin digest và cập nhật có chủ đích để vừa tái lập build vừa nhận bản vá bảo mật.
+Tags like `eclipse-temurin:21-jre` are readable but can be updated over time. In production workflows, consider pinning digests and updating deliberately to achieve both reproducible builds and security patches.
 
-Không pin digest rồi bỏ quên cập nhật. Cần quy trình định kỳ theo dõi base image mới, rebuild và test.
+Do not pin a digest and then forget to update it. Maintain a regular process to monitor new base images, rebuild, and test.
 
-## 14. Xử lý cấu hình và secret lúc runtime
+## 14. Handling Configuration and Secrets at Runtime
 
-Không đưa config theo môi trường hoặc secret vào image nếu chúng cần thay đổi giữa dev, staging và production.
+Do not bake environment-specific configuration or secrets into the image if they need to change across dev, staging, and production.
 
-Có thể truyền biến môi trường:
+Environment variables can be passed at runtime:
 
 ~~~bash
 docker run -d \
@@ -755,37 +755,37 @@ docker run -d \
   java-nonroot:1.0
 ~~~
 
-Với secret, dùng cơ chế secret của nền tảng hoặc file mount có quyền phù hợp. Không đưa password/token vào Dockerfile ARG, ENV, command line hoặc build log.
+For secrets, use the platform's secret mechanism or a file mount with appropriate permissions. Never place passwords/tokens in Dockerfile `ARG`, `ENV`, command lines, or build logs.
 
-Nếu config file được mount vào container, kiểm tra user 10001 có quyền đọc. Với file secret, giới hạn quyền truy cập và tránh in nội dung ra logs.
+If a config file is mounted into the container, verify user 10001 has read permission. For secret files, restrict access permissions and avoid printing contents to logs.
 
 ## 15. Troubleshooting
 
-### 15.1. Build không tìm thấy target/app.jar
+### 15.1. Build Cannot Find `target/app.jar`
 
-Nguyên nhân thường gặp:
+Common causes:
 
-- Maven build thất bại trước package.
-- POM chưa cấu hình finalName.
-- Project dùng Spring Boot plugin nhưng chưa tạo executable JAR.
-- Artifact nằm trong module con.
-- Dockerfile copy sai đường dẫn.
+- Maven build failed before `package`.
+- `pom.xml` did not configure `finalName`.
+- Project uses Spring Boot plugin but did not build an executable JAR.
+- Artifact resides inside a submodule.
+- Dockerfile copies the wrong path.
 
-Kiểm tra build log và danh sách artifact sau build. Chỉnh đúng output path thay vì copy một wildcard có thể match nhiều file.
+Check build logs and list artifacts after building. Fix the exact output path instead of copying a wildcard that may match multiple files.
 
-### 15.2. mvn dependency:go-offline thất bại
+### 15.2. `mvn dependency:go-offline` Fails
 
-Kiểm tra:
+Check:
 
-- POM có hợp lệ không.
-- Maven Central/mirror có truy cập được không.
-- Proxy/certificate có được cấu hình không.
-- Dependency riêng tư có cần credential không.
-- Multi-module project có thiếu parent/module POM trong build context không.
+- Whether `pom.xml` is valid.
+- Whether Maven Central/mirror is reachable.
+- Whether proxy/certificates are configured.
+- Whether private dependencies require credentials.
+- Whether a multi-module project is missing parent/module POMs in the build context.
 
-Với credential private repository, dùng BuildKit secret mount theo hướng dẫn của Maven/repository; không bake credential vào layer.
+For private repository credentials, use a BuildKit secret mount per Maven/repository guidance; do not bake credentials into image layers.
 
-### 15.3. Container thoát ngay
+### 15.3. Container Exits Immediately
 
 ~~~bash
 docker ps -a --filter name=java-nonroot
@@ -793,130 +793,130 @@ docker inspect --format 'Exit={{.State.ExitCode}} Error={{.State.Error}}' java-n
 docker logs java-nonroot
 ~~~
 
-Kiểm tra JAR, Java version, exception lúc startup, port đã dùng và biến môi trường bắt buộc. Container chạy một tiến trình chính; nếu Java process kết thúc, container chuyển sang Exited.
+Check the JAR, Java version, startup exceptions, occupied ports, and required environment variables. A container runs one main process; if the Java process terminates, the container transitions to `Exited`.
 
-### 15.4. Permission denied
+### 15.4. Permission Denied
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- JAR hoặc thư mục cha không cho UID 10001 đọc.
-- Thư mục temp chưa được tạo hoặc ownership sai.
-- Volume được mount với owner/group không phù hợp.
-- Host bind mount có UID/GID khác.
-- Read-only root filesystem nhưng ứng dụng ghi vào đường dẫn chưa được mount.
+- JAR or parent directory is not readable by UID 10001.
+- Temp directory was not created or has incorrect ownership.
+- Mounted volume has incompatible owner/group.
+- Host bind mount has a different UID/GID.
+- Read-only root filesystem is enabled while the application writes to an unmounted path.
 
-Kiểm tra COPY --chown, chown, mount và đường dẫn ghi. Chỉ cấp quyền cho thư mục cần thiết; không dùng chmod 777 để bỏ qua việc xác định owner.
+Check `COPY --chown`, `chown`, mounts, and write paths. Grant permissions only to required directories; do not use `chmod 777` to bypass ownership determination.
 
-### 15.5. Ứng dụng chạy nhưng host không truy cập được
+### 15.5. Application Runs but Host Cannot Reach It
 
-Kiểm tra:
+Check:
 
-- App bind vào 0.0.0.0, không chỉ 127.0.0.1.
-- Docker run có -p hostPort:containerPort.
-- Cổng container và cổng host đúng.
-- Host port không bị process khác chiếm.
-- Firewall hoặc network policy không chặn kết nối.
-- Ứng dụng thực sự đang lắng nghe.
+- App binds to `0.0.0.0`, not just `127.0.0.1`.
+- `docker run` includes `-p hostPort:containerPort`.
+- Container port and host port are correct.
+- Host port is not occupied by another process.
+- Firewall or network policy is not blocking the connection.
+- Application is actually listening.
 
-EXPOSE không tự publish port.
+`EXPOSE` does not automatically publish ports.
 
-### 15.6. JVM không ghi được file tạm
+### 15.6. JVM Cannot Write Temporary Files
 
-Kiểm tra java.io.tmpdir, ownership của thư mục và mount. Bài lab đặt JAVA_TOOL_OPTIONS để JVM dùng /tmp/app. Nếu bật read-only root filesystem, phải mount tmpfs hoặc volume vào đúng đường dẫn đó.
+Check `java.io.tmpdir`, directory ownership, and mounts. The lab sets `JAVA_TOOL_OPTIONS` so the JVM uses `/tmp/app`. If read-only root filesystem is enabled, you must mount `tmpfs` or a volume at that exact path.
 
-### 15.7. Volume không cho user non-root ghi
+### 15.7. Volume Is Not Writable by Non-Root User
 
-Named volume mới có thể được tạo với ownership mặc định không phù hợp. Bind mount còn phụ thuộc owner/mode của host filesystem và user namespace mapping.
+A new named volume may be created with default ownership that does not match. Bind mounts also depend on host filesystem owner/mode and user namespace mapping.
 
-Cần chọn chiến lược ownership rõ ràng: chuẩn bị volume bằng init step có kiểm soát, dùng driver hỗ trợ UID/GID, hoặc cấu hình host path phù hợp. Không giả định chown trong Dockerfile sẽ thay đổi ownership của volume được mount lúc runtime; mount sẽ che thư mục image tại destination.
+Choose a clear ownership strategy: prepare the volume via a controlled init step, use a driver supporting UID/GID options, or configure the host path appropriately. Do not assume `chown` in a Dockerfile changes ownership of a volume mounted at runtime; mounting overlays the image directory at the destination.
 
-### 15.8. Image chạy trên môi trường này nhưng lỗi ở môi trường khác
+### 15.8. Image Runs in One Environment but Fails in Another
 
-Kiểm tra platform, Java runtime version, libc, architecture, native dependency và base image digest. Với image đa kiến trúc, xác minh manifest platform được chọn. Nếu dùng native module, build/test cho từng platform.
+Check platform, Java runtime version, libc, architecture, native dependencies, and base image digest. For multi-arch images, verify the selected platform manifest. If native modules are used, build and test for each target platform.
 
-## 16. Đánh giá mức độ hardening
+## 16. Hardening Assessment
 
-| Biện pháp | Cách áp dụng | Điều cần xác minh |
+| Control | How Applied | What to Verify |
 |---|---|---|
-| Non-root | USER 10001:10001 | Process thực tế không chạy UID 0 |
-| Runtime image tối giản | Chỉ dùng JRE và artifact | Không có Maven/JDK/source không cần thiết |
-| Read-only rootfs | --read-only | Ứng dụng không ghi vào root filesystem |
-| Writable temp riêng | tmpfs tại /tmp/app | UID/GID runtime ghi được |
-| Drop capabilities | --cap-drop=ALL | Ứng dụng vẫn hoạt động không cần capability |
-| No new privileges | no-new-privileges:true | Không có yêu cầu setuid/escalation |
-| Resource limits | CPU, memory, PIDs | Không quá thấp làm workload lỗi |
-| Secret runtime | Secret mount/platform secret | Không xuất hiện trong image/layer/log |
-| Image provenance | Digest, SBOM, scan | Có thể truy xuất artifact đã triển khai |
+| Non-root | `USER 10001:10001` | Actual process does not run as UID 0 |
+| Minimal runtime image | JRE and artifact only | No unnecessary Maven/JDK/source present |
+| Read-only rootfs | `--read-only` | Application does not write to root filesystem |
+| Separate writable temp | `tmpfs` at `/tmp/app` | Runtime UID/GID can write |
+| Drop capabilities | `--cap-drop=ALL` | Application still works without capabilities |
+| No new privileges | `no-new-privileges:true` | No setuid/privilege escalation needed |
+| Resource limits | CPU, memory, PIDs | Not set too low causing workload failures |
+| Runtime secrets | Secret mount / platform secrets | Absent from image/layers/logs |
+| Image provenance | Digest, SBOM, scan | Deployed artifact is traceable |
 
-Không bật mọi tùy chọn mà không kiểm tra workload. Một ứng dụng có thể cần ghi vào thư mục cụ thể hoặc cần capability đặc biệt theo thiết kế; hãy xác định nhu cầu, cấp tối thiểu và ghi lại lý do.
+Do not enable every option blindly without testing the workload. An application may need to write to a specific directory or require a specific capability by design; identify the requirement, grant the minimum needed, and document the rationale.
 
-## 17. Bài tập mở rộng
+## 17. Extended Exercises
 
-### Bài tập A: chứng minh Maven/JDK không nằm trong runtime image
+### Exercise A: Prove Maven/JDK Are Not in the Runtime Image
 
-- Build image bằng Dockerfile multi-stage.
-- Kiểm tra image history và filesystem.
-- Xác minh lệnh mvn không có trong runtime stage.
-- So sánh kích thước với image một stage dùng Maven/JDK.
-- Ghi nhận khác biệt và giải thích phần nào đến từ base image, dependency và layer.
+- Build the image with the multi-stage Dockerfile.
+- Inspect image history and filesystem.
+- Verify the `mvn` command does not exist in the runtime stage.
+- Compare size with a single-stage image using Maven/JDK.
+- Record differences and explain what portion comes from base images, dependencies, and layers.
 
-### Bài tập B: chạy với UID/GID khác
+### Exercise B: Run with a Different UID/GID
 
-Thử đổi UID/GID thành 12001 trong Dockerfile. Cập nhật ownership của /app và /tmp/app, build lại và kiểm tra process user. Quan sát lỗi nếu quên đổi ownership.
+Try changing UID/GID to `12001` in the Dockerfile. Update ownership of `/app` and `/tmp/app`, rebuild, and verify the process user. Observe the failure if ownership is forgotten.
 
-### Bài tập C: bật read-only root filesystem
+### Exercise C: Enable Read-Only Root Filesystem
 
-Chạy với --read-only nhưng bỏ tmpfs. Quan sát JVM/app có cần ghi file tạm hay không. Sau đó thêm tmpfs đúng path và kiểm tra lại. Ghi rõ sự khác nhau giữa lỗi do quyền và lỗi do filesystem chỉ đọc.
+Run with `--read-only` while omitting `tmpfs`. Observe whether the JVM/application needs to write temporary files. Then add `tmpfs` at the exact path and retest. Document the difference between permission errors and read-only filesystem errors.
 
-### Bài tập D: mount volume
+### Exercise D: Mount a Volume
 
-Tạo volume lab riêng, mount vào /var/lib/app và sửa ứng dụng ghi dữ liệu thử nghiệm vào đó. Kiểm tra quyền UID 10001. Sau khi recreate container, xác minh dữ liệu còn tồn tại.
+Create a dedicated lab volume, mount it at `/var/lib/app`, and modify the application to write test data there. Check UID 10001 permissions. After recreating the container, verify the data persists.
 
-### Bài tập E: giảm runtime dependency
+### Exercise E: Reduce Runtime Dependencies
 
-Thử chuyển sang một JRE base image khác hoặc image tối giản hơn. Kiểm tra CA certificates, timezone, native library và startup. Không đánh đổi tính tương thích chỉ để giảm vài MB.
+Try switching to another JRE base image or a smaller image. Check CA certificates, timezone, native libraries, and startup. Do not trade compatibility merely to save a few MB.
 
-### Bài tập F: kiểm tra shutdown signal
+### Exercise F: Test Shutdown Signals
 
-Gửi lệnh stop và đo thời gian ứng dụng dừng. Với ứng dụng framework, triển khai shutdown hook/graceful shutdown và xác minh request đang xử lý được kết thúc theo chính sách.
+Send `stop` and measure how long the application takes to stop. With a framework-based application, implement a shutdown hook or graceful shutdown and verify in-flight requests finish according to policy.
 
-## 18. Dọn dẹp tài nguyên lab
+## 18. Cleaning Up Lab Resources
 
-Sau khi hoàn tất và lưu kết quả, dừng và xóa đúng container do bài lab tạo:
+After completing and saving results, stop and remove only the containers created by this lab:
 
 ~~~bash
 docker stop java-nonroot java-nonroot-ro
 docker rm java-nonroot java-nonroot-ro
 ~~~
 
-Nếu container không tồn tại hoặc đã được xóa, Docker có thể báo lỗi cho tên tương ứng; kiểm tra docker ps -a trước khi chạy lại.
+If a container does not exist or was already removed, Docker may report an error for that name; check `docker ps -a` before retrying.
 
-Xóa image lab khi không cần nữa:
+Remove the lab image when no longer needed:
 
 ~~~bash
 docker image rm java-nonroot:1.0
 ~~~
 
-Chỉ xóa image và container có đúng tên lab. Không dùng docker system prune để dọn toàn bộ daemon. Nếu đã tạo volume trong bài tập mở rộng, chỉ xóa volume lab sau khi xác nhận không còn dữ liệu cần giữ.
+Remove only images and containers carrying the lab names. Do not run `docker system prune` to clean the entire daemon. If volumes were created in extended exercises, remove lab volumes only after confirming no data needs to be kept.
 
-## 19. Tiêu chí hoàn thành bài lab
+## 19. Lab Completion Criteria
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 |---|---|
-| Multi-stage build | Dockerfile có build và runtime stage riêng |
-| Build thành công | docker build hoàn tất và mvn verify thành công |
-| Artifact đúng | target/app.jar được copy từ build stage |
-| Runtime dùng JRE | Stage cuối dựa trên JRE phù hợp |
-| User không root | Image Config.User là 10001:10001 và process xác minh tương ứng |
-| Quyền filesystem | JAR đọc được, /app không ghi tùy tiện, /tmp/app ghi được |
-| Container hoạt động | Trạng thái Running và log cho biết server lắng nghe |
-| HTTP kiểm tra được | Request tới host port trả HTTP 200 |
-| Hardening tùy chọn | Read-only, tmpfs, drop capabilities và no-new-privileges được kiểm thử |
-| Dọn lab đúng phạm vi | Chỉ xóa tài nguyên mang tên lab |
+| Multi-stage build | Dockerfile has separate build and runtime stages |
+| Successful build | `docker build` completes and `mvn verify` passes |
+| Correct artifact | `target/app.jar` is copied from the build stage |
+| Runtime uses JRE | Final stage is based on an appropriate JRE |
+| Non-root user | Image `Config.User` is `10001:10001` and process verification matches |
+| Filesystem permissions | JAR is readable, `/app` is not arbitrarily writable, `/tmp/app` is writable |
+| Running container | Status `Running` and logs confirm server listening |
+| HTTP verifiable | Request to host port returns HTTP 200 |
+| Optional hardening | Read-only, `tmpfs`, drop capabilities, and `no-new-privileges` tested |
+| Scoped lab cleanup | Only lab-named resources removed |
 
-Nếu một tiêu chí chưa đạt, ghi lại lệnh, output liên quan, nguyên nhân dự kiến và cách kiểm tra tiếp. Không đánh dấu hoàn thành chỉ vì image build thành công; cần xác minh container thực sự chạy bằng user không root và phục vụ request.
+If a criterion is not met, record the command, relevant output, suspected cause, and next verification step. Do not mark complete merely because the image built; verify the container actually runs as non-root and serves requests.
 
-## 20. Mẫu báo cáo kết quả
+## 20. Result Report Template
 
 ~~~text
 JAVA MULTI-STAGE NON-ROOT LAB
@@ -976,60 +976,60 @@ Cleanup:
 - Lab volumes/networks:
 ~~~
 
-Không đưa secret, token hoặc thông tin môi trường nhạy cảm vào báo cáo. Nếu một mục không áp dụng, ghi N/A thay vì suy đoán.
+Do not include secrets, tokens, or sensitive environment details in the report. If an item does not apply, write `N/A` instead of guessing.
 
-## 21. Lỗi thiết kế cần tránh
+## 21. Design Mistakes to Avoid
 
-**Dùng một stage Maven/JDK cho production.** Runtime image mang theo compiler và build tool không cần thiết. Tách build và runtime stage.
+**Using a single Maven/JDK stage for production.** The runtime image carries unnecessary compilers and build tools. Separate the build and runtime stages.
 
-**Copy toàn bộ workspace sang runtime.** Điều này có thể mang source, cache và file trung gian vào image cuối. Chỉ copy artifact và runtime asset cần thiết.
+**Copying the entire workspace to runtime.** This can bring source code, caches, and intermediate files into the final image. Copy only required artifacts and runtime assets.
 
-**Đặt USER trước khi tạo thư mục và copy artifact.** Build step có thể thiếu quyền thực hiện thao tác cần thiết. Chuẩn bị filesystem, ownership rồi chuyển USER.
+**Placing `USER` before creating directories and copying artifacts.** Build steps may lack permissions for required operations. Prepare the filesystem and ownership, then switch `USER`.
 
-**Tạo user nhưng không đổi ownership.** Java process chạy non-root nhưng không đọc được JAR hoặc không ghi được thư mục cần thiết. Kiểm tra UID/GID và mode thực tế.
+**Creating a user without updating ownership.** The Java process runs non-root but cannot read the JAR or write to necessary directories. Check numeric UID/GID and actual mode bits.
 
-**Chạy bằng tên user nhưng không hiểu UID/GID.** Volume hoặc user namespace dựa trên numeric ID. Ghi rõ UID/GID và mapping khi cần.
+**Running by username without understanding UID/GID.** Volumes or user namespaces rely on numeric IDs. Specify numeric UID/GID and mappings when needed.
 
-**Dùng chmod 777.** Quyền quá rộng làm mất lợi ích của non-root. Chỉ cấp quyền cần thiết cho đúng thư mục.
+**Using `chmod 777`.** Overly broad permissions negate the benefits of non-root. Grant only necessary permissions to the exact directories needed.
 
-**Dùng shell form cho tiến trình chính mà không kiểm tra signal.** Shell có thể trở thành PID 1 và không chuyển tiếp signal như mong muốn. Dùng exec form hoặc wrapper có exec.
+**Using shell form for the main process without checking signals.** The shell can become PID 1 and fail to forward signals as expected. Use exec form or a wrapper script with `exec`.
 
-**Cho rằng EXPOSE mở port.** EXPOSE chỉ là metadata. Cần publish port hoặc cấu hình network tương ứng.
+**Assuming `EXPOSE` opens a port.** `EXPOSE` is only metadata. Publish ports or configure networking explicitly.
 
-**Bind ứng dụng vào localhost trong container.** Host không truy cập được qua port mapping. Bind vào interface phù hợp như 0.0.0.0.
+**Binding the application to `localhost` inside the container.** The host cannot reach it through port mapping. Bind to an appropriate interface such as `0.0.0.0`.
 
-**Đưa secret vào build ARG/ENV.** Giá trị có thể xuất hiện trong metadata hoặc layer. Dùng secret mount và inject secret lúc runtime.
+**Putting secrets in build `ARG`/`ENV`.** Values can appear in metadata or image layers. Use secret mounts and inject secrets at runtime.
 
-**Giả định mọi ứng dụng chỉ ghi vào /tmp.** Framework có thể ghi log, cache, upload hoặc file pid ở đường dẫn khác. Kiểm tra hành vi thực tế trước khi bật read-only rootfs.
+**Assuming applications write only to `/tmp`.** Frameworks may write logs, caches, uploads, or PID files elsewhere. Verify actual behavior before enabling read-only rootfs.
 
-**Giả định non-root tự động bảo vệ volume.** Quyền volume phụ thuộc owner, mode, driver và user namespace. Kiểm tra trên mount thực tế.
+**Assuming non-root automatically protects volumes.** Volume permissions depend on owner, mode, driver, and user namespaces. Verify on actual mounts.
 
-## 22. Checklist cuối bài
+## 22. End-of-Lab Checklist
 
-- [ ] Project có cấu trúc Maven và artifact name xác định.
-- [ ] .dockerignore loại file không cần thiết và secret local.
-- [ ] Dockerfile có build stage và runtime stage riêng.
-- [ ] Build stage dùng JDK/Maven tương thích.
-- [ ] Dependency được resolve trước khi copy source để tận dụng cache.
-- [ ] mvn clean verify hoàn tất.
-- [ ] Runtime stage dùng JRE phù hợp.
-- [ ] Chỉ copy JAR và runtime asset cần thiết.
-- [ ] User/group được tạo với UID/GID xác định.
-- [ ] Thư mục cần thiết có ownership phù hợp.
-- [ ] Dockerfile đặt USER trước ENTRYPOINT.
-- [ ] ENTRYPOINT dùng exec form.
-- [ ] Java process thực tế không chạy UID 0.
-- [ ] Ứng dụng bind đúng interface và cổng.
-- [ ] Container Running, logs rõ ràng và HTTP test thành công.
-- [ ] Quyền ghi /app và /tmp/app đã được kiểm tra.
-- [ ] Read-only rootfs và tmpfs được thử nếu phù hợp.
-- [ ] CPU, memory và PIDs limit được đặt theo workload.
-- [ ] Secret không bị bake vào image hoặc log.
-- [ ] Đã lưu digest/config để có thể truy xuất image đã build.
-- [ ] Chỉ dọn đúng container/image/volume/network của lab.
+- [ ] Project has a Maven structure and defined artifact name.
+- [ ] `.dockerignore` excludes unnecessary files and local secrets.
+- [ ] Dockerfile has separate build and runtime stages.
+- [ ] Build stage uses a compatible JDK/Maven image.
+- [ ] Dependencies are resolved before copying source to leverage caching.
+- [ ] `mvn clean verify` succeeds.
+- [ ] Runtime stage uses an appropriate JRE.
+- [ ] Only the JAR and required runtime assets are copied.
+- [ ] User/group created with defined UID/GID.
+- [ ] Required directories have appropriate ownership.
+- [ ] Dockerfile places `USER` before `ENTRYPOINT`.
+- [ ] `ENTRYPOINT` uses exec form.
+- [ ] Java process actually runs with non-zero UID.
+- [ ] Application binds to the proper interface and port.
+- [ ] Container is `Running`, logs are clear, and HTTP test passes.
+- [ ] Write permissions for `/app` and `/tmp/app` have been verified.
+- [ ] Read-only rootfs and `tmpfs` tested where appropriate.
+- [ ] CPU, memory, and PIDs limits set per workload.
+- [ ] Secrets are not baked into images or logs.
+- [ ] Digest/config saved for traceability of built image.
+- [ ] Only lab containers/images/volumes/networks removed.
 
-## 23. Kết luận
+## 23. Conclusion
 
-Dockerfile multi-stage tách công cụ build khỏi môi trường chạy: Maven và JDK thực hiện resolve dependency, compile, test và package; runtime stage chỉ nhận JRE cùng artifact cần thiết. Cách tổ chức này giảm thành phần không cần thiết trong image cuối và làm rõ ranh giới giữa build-time dependency với runtime dependency.
+A multi-stage Dockerfile separates build tools from the runtime environment: Maven and JDK handle dependency resolution, compilation, testing, and packaging; the runtime stage receives only the JRE and required artifacts. This organization removes unnecessary components from the final image and clarifies the boundary between build-time and runtime dependencies.
 
-Chạy ứng dụng bằng user không phải root yêu cầu tạo UID/GID, chuẩn bị ownership cho file và thư mục cần dùng, rồi đặt USER trước ENTRYPOINT. Cấu hình đó chỉ có ý nghĩa khi process thực tế chạy đúng user và filesystem không cấp quyền ghi rộng hơn nhu cầu. Sau khi build, hãy xác minh image metadata, process identity, logs, port và request thực tế; tiếp đó thử read-only root filesystem, tmpfs, drop capabilities và resource limits theo yêu cầu ứng dụng. Khi hoàn thành cả build, runtime và kiểm tra quyền, người học có một quy trình có thể áp dụng cho Java service trong môi trường phát triển và triển khai container.
+Running an application as a non-root user requires creating a UID/GID, preparing ownership for needed files and directories, and placing `USER` before `ENTRYPOINT`. That configuration is meaningful only when the process actually runs as the intended user and the filesystem does not grant broader write permissions than required. After building, verify image metadata, process identity, logs, ports, and real requests; then test read-only root filesystem, `tmpfs`, capability dropping, and resource limits per application requirements. Completing build, runtime, and permission verification gives learners a workflow ready for Java services in containerized development and deployment environments.
